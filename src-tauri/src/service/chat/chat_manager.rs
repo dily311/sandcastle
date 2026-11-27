@@ -166,19 +166,47 @@ fn images_feature_on(app: &AppHandle) -> bool {
     crate::sys::plugins::is_enabled(app, IMAGES_FEATURE)
 }
 
-async fn load_enabled_images(app: &AppHandle, db: &crate::db::conn::DbPool, character_id: &str) -> Result<Vec<CharacterImage>> {
+struct LoadedCharacterImages {
+    /// AI 컨텍스트(`{{img_keys}}`)에 보낼 현재 선택 버전(또는 기본) 에셋
+    prompt: Vec<CharacterImage>,
+    /// 응답 `<cg>키</cg>` 검증용: 현재 선택 버전을 우선하고, 없는 키워드는 기본("") 에셋으로 폴백
+    resolvable: Vec<CharacterImage>,
+}
+
+async fn load_enabled_images(app: &AppHandle, db: &crate::db::conn::DbPool, character_id: &str) -> Result<LoadedCharacterImages> {
     if character_id.is_empty() {
-        return Ok(vec![]);
+        return Ok(LoadedCharacterImages {
+            prompt: vec![],
+            resolvable: vec![],
+        });
     }
     let base = crate::commands::character_image::app_data_dir(app)?;
     let rows = crate::db::character_image::get_character_images(db, character_id, true).await?;
     // 캐릭터가 고른 에셋 폴더만 AI 컨텍스트에 보낸다 (미선택 시 기본 = 하위 폴더 없는 루트 에셋만)
     let version = crate::db::character_image::get_asset_version(db, character_id).await?;
-    Ok(rows
-        .into_iter()
-        .filter(|r| in_version(&r.folder, version.as_deref()))
-        .map(|r| CharacterImage::from_row(r, &base))
-        .collect())
+    let all: Vec<CharacterImage> = rows.into_iter().map(|r| CharacterImage::from_row(r, &base)).collect();
+    Ok(partition_version_images(&all, version.as_deref()))
+}
+
+fn partition_version_images(all: &[CharacterImage], version: Option<&str>) -> LoadedCharacterImages {
+    let prompt: Vec<CharacterImage> = all.iter().filter(|i| in_version(&i.folder, version)).cloned().collect();
+    let has_version = version.map(str::trim).is_some_and(|v| !v.is_empty());
+    if !has_version {
+        return LoadedCharacterImages {
+            resolvable: prompt.clone(),
+            prompt,
+        };
+    }
+    let mut resolvable = prompt.clone();
+    for img in all.iter().filter(|i| i.folder.trim().is_empty()) {
+        if !resolvable
+            .iter()
+            .any(|p| p.key.eq_ignore_ascii_case(&img.key) || p.key.to_lowercase() == img.key.to_lowercase())
+        {
+            resolvable.push(img.clone());
+        }
+    }
+    LoadedCharacterImages { prompt, resolvable }
 }
 
 /// 고른 에셋 버전/폴더(None = 기본, 즉 하위 폴더가 없는 루트 에셋만)에 속하는지 판별
@@ -191,7 +219,23 @@ fn in_version(folder: &str, version: Option<&str>) -> bool {
 
 #[cfg(test)]
 mod asset_version_tests {
-    use super::in_version;
+    use super::{in_version, partition_version_images};
+    use crate::models::character_image::CharacterImage;
+
+    fn mk(id: &str, key: &str, folder: &str) -> CharacterImage {
+        CharacterImage {
+            id: id.into(),
+            character_id: "c1".into(),
+            key: key.into(),
+            path: format!("/data/{id}.webp"),
+            thumbnail_path: None,
+            enabled: true,
+            sort_order: 0,
+            created_at: 0,
+            updated_at: 0,
+            folder: folder.into(),
+        }
+    }
 
     #[test]
     fn default_uses_only_root_assets_and_selected_uses_only_that_folder() {
@@ -207,6 +251,23 @@ mod asset_version_tests {
         assert!(!in_version("", Some("v1")));
         assert!(!in_version("v2", Some("v1")));
         assert!(in_version("v2/summer", Some("v2/summer")));
+    }
+
+    #[test]
+    fn resolvable_images_prefer_selected_version_and_fallback_to_default_root() {
+        let all = vec![
+            mk("r-smile", "smile", ""),
+            mk("r-cry", "cry", ""),
+            mk("v1-winter", "winter", "v1"),
+            mk("v2-smile", "smile", "v2"),
+            mk("v2-special", "special", "v2"),
+        ];
+        let p = partition_version_images(&all, Some("v2"));
+        assert_eq!(p.prompt.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), vec!["v2-smile", "v2-special"]);
+        assert_eq!(
+            p.resolvable.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            vec!["v2-smile", "v2-special", "r-cry"]
+        );
     }
 }
 
@@ -541,22 +602,35 @@ async fn enrich_context(
     }
 
     let images_on = app.is_some_and(images_feature_on);
-    let images = match (app, other.character_id()) {
+    let loaded_images = match (app, other.character_id()) {
         (Some(a), Some(cid)) if images_on => load_enabled_images(a, db, cid).await?,
-        _ => vec![],
+        _ => LoadedCharacterImages {
+            prompt: vec![],
+            resolvable: vec![],
+        },
     };
     let group_cg = settings.0.lock().map(|s| s.cg_group_variants).unwrap_or(false);
-    let images = if group_cg { super::chat_images::group_variants(images) } else { images };
-    match image_rules(&images, preset_prompts) {
+    let prompt_images = if group_cg {
+        super::chat_images::group_variants(loaded_images.prompt)
+    } else {
+        loaded_images.prompt
+    };
+    let images = if group_cg {
+        super::chat_images::group_variants(loaded_images.resolvable)
+    } else {
+        loaded_images.resolvable
+    };
+    match image_rules(&prompt_images, preset_prompts) {
         Some(rules) => {
             context.image_prompt = Some(rules);
-            context.image_keys = super::chat_images::image_keys(&images);
+            context.image_keys = super::chat_images::image_keys(&prompt_images);
         }
-        None => {
+        None if images.is_empty() => {
             for item in context.history.iter_mut() {
                 item.content = strip_cg_tags(&item.content);
             }
         }
+        None => {}
     }
 
     // 유틸 지시문은 프리셋 블록의 매크로 자리에만 들어간다 (ADR-030 추가: {{auto_image}}·{{multi_char}}·{{vars}})

@@ -195,7 +195,13 @@
 		const path = ownerOf(m)?.avatar;
 		return path ? fileSrc(path) : null;
 	}
-	const imageVariants = $derived(cgVariants(library.imagesInUse(charId).map((i) => ({ key: i.key, src: imageSrc(i) ?? null })), !!appSetting.value?.cgGroupVariants));
+	const imageVariants = $derived(
+		cgVariants(
+			(library.images[charId] ?? []).map((i) => ({ key: i.key, src: imageSrc(i) ?? null, folder: i.folder })),
+			!!appSetting.value?.cgGroupVariants,
+			library.assetVersion[charId] ?? null,
+		),
+	);
 	const chapters = $derived.by(() => {
 		const out: Record<string, number> = {};
 		let n = 0;

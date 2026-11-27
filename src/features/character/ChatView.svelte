@@ -228,8 +228,14 @@
 		const path = ownerOf(m)?.avatar;
 		return path ? fileSrc(path) : null;
 	}
-	// 키 → 그림들. "같은 키 묶기"(5-E-25)를 켜면 smile-1·smile-2도 smile로 찾고, 메시지마다 하나를 고른다
-	const imageVariants = $derived(cgVariants(library.imagesInUse(charId).map((i) => ({ key: i.key, src: imageSrc(i) ?? null })), !!appSetting.value?.cgGroupVariants));
+	// 키 → 그림들. 선택된 에셋 버전을 우선 쓰고, 없는 키워드는 기본("") 폴더 에셋으로 폴백한다
+	const imageVariants = $derived(
+		cgVariants(
+			(library.images[charId] ?? []).map((i) => ({ key: i.key, src: imageSrc(i) ?? null, folder: i.folder })),
+			!!appSetting.value?.cgGroupVariants,
+			library.assetVersion[charId] ?? null,
+		),
+	);
 	const images = $derived(pickVariants(imageVariants, "live"));
 
 	// 챕터 번호

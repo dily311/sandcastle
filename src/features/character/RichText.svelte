@@ -2,6 +2,7 @@
 	// 메시지·캐릭터 개요 공통 본문 (format.ts의 블록을 그린다, 5-E-27 GFM)
 	import { HtmlView } from "$shared/ui";
 	import { renderUiHtml } from "$shared/html/markdown";
+	import { lookupCg } from "./cgVariants";
 	import type { Block } from "./format";
 	import { isStatusPin, pinKey } from "$features/status/pin";
 	import { panel } from "$app/panel.svelte";
@@ -9,6 +10,27 @@
 	/** collapsePins: 상태창 블록을 본문에서 숨기고 고정 자리로 보낸다 (Set이면 선택된 출처만 숨김) */
 	let { blocks, images = {}, collapsePins = false }: { blocks: Block[]; images?: Record<string, string>; collapsePins?: boolean | ReadonlySet<string> } = $props();
 	const isCollapsedPin = (b: Block) => !!collapsePins && isStatusPin(b) && (collapsePins === true || collapsePins.has(pinKey(b)));
+
+	const escAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+	/** 코드 블록 밖 HTML(`<div>…<cg>키</cg>…</div>`) 안에 들어간 `<cg>` 태그도 에셋 그림으로 치환한다 */
+	function renderUiHtmlWithCg(code: string): string {
+		if (!/<cg>/i.test(code)) return renderUiHtml(code);
+		const slots: { key: string; src: string }[] = [];
+		const marked = code.replace(/<cg>\s*([^<]+?)\s*<\/cg>/gi, (_, rawKey: string) => {
+			const key = rawKey.trim();
+			const src = lookupCg(images, key);
+			if (!src) return "";
+			const idx = slots.push({ key, src }) - 1;
+			return `@@SC_CG_SLOT_${idx}@@`;
+		});
+		const html = renderUiHtml(marked);
+		if (!slots.length) return html;
+		return html.replace(/@@SC_CG_SLOT_(\d+)@@/g, (m, n: string) => {
+			const slot = slots[Number(n)];
+			if (!slot) return m;
+			return `<figure class="cg sc-cg"><img src="${escAttr(slot.src)}" alt="${escAttr(slot.key)}" loading="lazy" /><figcaption>${escAttr(slot.key)}</figcaption></figure>`;
+		});
+	}
 </script>
 
 {#each blocks as b, i (i)}
@@ -19,11 +41,14 @@
 		<div class="md sc-md">{@html b.html}</div>
 	{:else if b.kind === "html" && b.scripts === false}
 		<!-- 코드 블록 밖 HTML: 안의 글도 마크다운으로, 허용 목록으로 거른 뒤 UI로 바로 그린다 (JS 없음) -->
-		<div class="ui-html md sc-md sc-ui-html">{@html renderUiHtml(b.code)}</div>
+		<div class="ui-html md sc-md sc-ui-html">{@html renderUiHtmlWithCg(b.code)}</div>
 	{:else if b.kind === "html"}
 		<HtmlView code={b.code} />
-	{:else if b.kind === "cg" && images[b.key]}
-		<figure class="cg sc-cg"><img src={images[b.key]} alt={b.key} loading="lazy" /><figcaption>{b.key}</figcaption></figure>
+	{:else if b.kind === "cg"}
+		{@const src = lookupCg(images, b.key)}
+		{#if src}
+			<figure class="cg sc-cg"><img {src} alt={b.key} loading="lazy" /><figcaption>{b.key}</figcaption></figure>
+		{/if}
 	{/if}
 {/each}
 

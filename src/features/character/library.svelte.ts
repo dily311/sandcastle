@@ -17,6 +17,7 @@ import type {
 import { call, commands } from "$shared/ipc/client";
 import { toasts } from "$shared/stores/toast.svelte";
 import { logs } from "$shared/stores/log.svelte";
+import { resolveVersionItems } from "./cgVariants";
 
 const tr = (key: string, values?: Record<string, string | number>) => get(_)(key, values ? { values } : undefined);
 
@@ -328,10 +329,9 @@ class Library {
 		await call(commands.setCharacterAssetVersion(charId, version), src);
 		this.assetVersion[charId] = version;
 	}
-	/** 대화에 쓰는 그림: 미선택 시 기본(루트 폴더)만, 버전을 고르면 해당 폴더 에셋만 사용 */
-	imagesInUse(charId: string) {
-		const v = (this.assetVersion[charId] ?? "").trim().toLowerCase();
-		return (this.images[charId] ?? []).filter((i) => (i.folder ?? "").trim().toLowerCase() === v);
+	/** 대화에 쓰는 그림: 미선택 시 기본(루트 폴더), 버전을 고르면 선택 폴더 우선 + 없는 키워드는 기본 폴더 에셋으로 폴백 */
+	imagesInUse(charId: string, group = false) {
+		return resolveVersionItems(this.images[charId] ?? [], this.assetVersion[charId], group);
 	}
 	async addImages(charId: string, paths: string[]) {
 		if (!paths.length) return;

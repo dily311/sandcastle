@@ -26,7 +26,9 @@
 	import { CONV_SORT_KEYS, CONV_SORT_LABEL, compareConversations, type ConvSortBy } from "./convSort";
 	import { charActions, convActions } from "./actions";
 	import { fillNames, toBlocks } from "./format";
+	import { cgVariants, pickVariants } from "./cgVariants";
 	import RichText from "./RichText.svelte";
+	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { drops, extOf, storeFile } from "$app/drop.svelte";
 
@@ -231,7 +233,18 @@
 
 	// ---- 상세 ----
 	const character = $derived(library.character(charId));
-	const overviewImages = $derived(charId ? Object.fromEntries((library.images[charId] ?? []).map((i) => [i.key, imageSrc(i) ?? ""])) : {});
+	const overviewImages = $derived(
+		charId
+			? pickVariants(
+					cgVariants(
+						(library.images[charId] ?? []).map((i) => ({ key: i.key, src: imageSrc(i) ?? null, folder: i.folder })),
+						!!appSetting.value?.cgGroupVariants,
+						library.assetVersion[charId] ?? null,
+					),
+					charId,
+				)
+			: {},
+	);
 	$effect(() => {
 		if (charId && !edit && !convId && !library.images[charId]) void library.loadImages(charId);
 	});

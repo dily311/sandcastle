@@ -20,6 +20,7 @@
 	import { library, type Conversation } from "$features/character/library.svelte";
 	import { ChatSession, type Message } from "$features/character/session.svelte";
 	import { toBlocks } from "$features/character/format";
+	import { cgVariants, lookupCg, pickVariants } from "$features/character/cgVariants";
 	import RichText from "$features/character/RichText.svelte";
 	import SelectionMenu, { type CardInput } from "$features/character/SelectionMenu.svelte";
 	import TextCardDialog from "$features/character/TextCardDialog.svelte";
@@ -58,7 +59,16 @@
 		return multi ? splitSpeakers(text, ch?.name ?? "") : [{ text }];
 	}
 	const imgChar = $derived(ch?.kind === "character" ? ch.id : null);
-	const images = $derived(Object.fromEntries((library.images[imgChar ?? ""] ?? []).map((i) => [i.key, imageSrc(i) ?? ""])));
+	const imageVariants = $derived(
+		imgChar
+			? cgVariants(
+					(library.images[imgChar] ?? []).map((i) => ({ key: i.key, src: imageSrc(i) ?? null, folder: i.folder })),
+					!!appSetting.value?.cgGroupVariants,
+					library.assetVersion[imgChar] ?? null,
+				)
+			: {},
+	);
+	const images = $derived(pickVariants(imageVariants, conv.id));
 	let draft = $state("");
 	let scroller: HTMLDivElement | undefined = $state();
 	/** 입력창 옆 + 버튼 아래 메뉴 열림 여부 */
@@ -592,8 +602,8 @@
 						{:else}
 							{#each r.lines ?? [] as l, i (i)}
 								<div class="line">
-									{#if l.kind === "image" && images[l.text]}
-										<img class="photo" src={images[l.text]} alt={l.text} loading="lazy" />
+									{#if l.kind === "image" && lookupCg(images, l.text)}
+										<img class="photo" src={lookupCg(images, l.text)} alt={l.text} loading="lazy" />
 									{:else if l.kind === "photo"}
 										<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.drawnPhotoAlt")} loading="lazy" />
 									{:else if l.kind === "html" && plugins.on("status") && isStatusPin({ kind: "html", code: l.text })}
