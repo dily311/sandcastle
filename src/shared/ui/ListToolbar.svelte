@@ -17,6 +17,9 @@
 		placeholder?: string;
 		filters?: ListOption[];
 		filter?: string;
+		/** 다중 체크박스 필터 모드: selectedFilters 배열을 넘기면 체크박스로 여러 필터를 동시 선택한다 */
+		multiFilter?: boolean;
+		selectedFilters?: string[];
 		sorts?: ListOption[];
 		sort?: string;
 		/** 여러 개 선택 모드 (선택한 것을 지우거나 태그를 닮). canSelect가 없으면 버튼을 숨김 */
@@ -29,6 +32,8 @@
 		placeholder,
 		filters = [],
 		filter = $bindable("all"),
+		multiFilter = false,
+		selectedFilters = $bindable<string[]>([]),
 		sorts = [],
 		sort = $bindable(""),
 		selecting = $bindable(false),
@@ -43,7 +48,26 @@
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		menu = { at: { x: r.right, y: r.bottom + 4, align: "end" }, label, items: opts.map((o) => ({ label: o.label, icon: o.value === cur ? Check : undefined, onselect: () => set(o.value) })) };
 	}
-	const activeFilterLabel = $derived(filter !== "all" ? filters.find((f) => f.value === filter)?.label : undefined);
+	function toggleMultiFilter(v: string) {
+		if (v === "all") {
+			selectedFilters = [];
+			return;
+		}
+		selectedFilters = selectedFilters.includes(v) ? selectedFilters.filter((x) => x !== v) : [...selectedFilters, v];
+	}
+	function openMultiFilterMenu(e: MouseEvent) {
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		menu = {
+			at: { x: r.right, y: r.bottom + 4, align: "end" },
+			label: $_("common.filter"),
+			items: filters.map((o) => ({
+				label: o.label,
+				checked: o.value === "all" ? selectedFilters.length === 0 : selectedFilters.includes(o.value),
+				onselect: () => toggleMultiFilter(o.value),
+			})),
+		};
+	}
+	const activeFilterLabel = $derived(!multiFilter && filter !== "all" ? filters.find((f) => f.value === filter)?.label : undefined);
 	const sortActive = $derived(sorts.length > 1 && !!sort && sort !== sorts[0].value);
 </script>
 
@@ -53,7 +77,15 @@
 			<Input bind:value={query} placeholder={effectivePlaceholder} aria-label={effectivePlaceholder} autofocus>{#snippet leading()}<Search />{/snippet}</Input>
 		</div>
 	{/if}
-	{#if activeFilterLabel}
+	{#if multiFilter && selectedFilters.length}
+		{#each selectedFilters as fv (fv)}
+			{@const lbl = filters.find((f) => f.value === fv)?.label ?? fv}
+			<button type="button" class="filter-chip" title={$_("common.clearFilter")} onclick={() => toggleMultiFilter(fv)}>
+				<span>{lbl}</span>
+				<span class="x" aria-hidden="true">×</span>
+			</button>
+		{/each}
+	{:else if activeFilterLabel}
 		<button type="button" class="filter-chip" title={$_("common.clearFilter")} onclick={() => (filter = "all")}>
 			<span>{activeFilterLabel}</span>
 			<span class="x" aria-hidden="true">×</span>
@@ -61,7 +93,11 @@
 	{/if}
 	<IconButton size="sm" label={$_("common.search")} active={searchOpen || !!query} onclick={() => ((searchOpen = !searchOpen), !searchOpen && (query = ""))}><Search /></IconButton>
 	{#if filters.length > 1}
-		<IconButton size="sm" label="{$_('common.filter')} ({filters.find((f) => f.value === filter)?.label ?? ''})" active={filter !== "all"} onclick={(e) => open(e, $_("common.filter"), filters, filter, (v) => (filter = v))}><Filter /></IconButton>
+		{#if multiFilter}
+			<IconButton size="sm" label={$_("common.filter")} active={selectedFilters.length > 0} onclick={openMultiFilterMenu}><Filter /></IconButton>
+		{:else}
+			<IconButton size="sm" label="{$_('common.filter')} ({filters.find((f) => f.value === filter)?.label ?? ''})" active={filter !== "all"} onclick={(e) => open(e, $_("common.filter"), filters, filter, (v) => (filter = v))}><Filter /></IconButton>
+		{/if}
 	{/if}
 	{#if sorts.length > 1}
 		<IconButton size="sm" label="{$_('common.sort')} ({sorts.find((s) => s.value === sort)?.label ?? ''})" active={sortActive} onclick={(e) => open(e, $_("common.sort"), sorts, sort, (v) => (sort = v))}><ArrowUpDown /></IconButton>

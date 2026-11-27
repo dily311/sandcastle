@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Button, Input, Select, Switch } from "$shared/ui";
+	import { Upload } from "@lucide/svelte";
+	import { Avatar, Button, Input, Select, Switch } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { pickFiles } from "$shared/ipc/dialog";
 	import { layout } from "$app/layout.svelte";
+	import { theme } from "$app/theme.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { library } from "$features/character/library.svelte";
@@ -15,7 +17,7 @@
 	import PromptSlotEditor from "./PromptSlotEditor.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import TypingIndicator from "$features/character/TypingIndicator.svelte";
-	import type { DoneNotify_Serialize as NotifySetting, NotifySoundMode, TypingIndicator_Serialize as TypingSetting, TypingStyle } from "$ipc/bindings";
+	import type { AvatarFrameShape, DoneNotify_Serialize as NotifySetting, NotifySoundMode, TypingIndicator_Serialize as TypingSetting, TypingStyle } from "$ipc/bindings";
 	import ProfilePicker, { type ProfileOption } from "$/shared/ui/ProfilePicker.svelte";
 	import { playNotifySound } from "$app/notifySound";
 
@@ -90,6 +92,18 @@
 		defaultPersona = id;
 		await call(commands.setSystemDefaultPersona(id), { source: "settings" });
 	}
+
+	const FRAME_OPTIONS = $derived<{ value: AvatarFrameShape; label: string }[]>([
+		{ value: "none", label: $_("settings.themeSec.frameNone") },
+		{ value: "rect", label: $_("settings.themeSec.frameRect") },
+		{ value: "square", label: $_("settings.themeSec.frameSquare") },
+		{ value: "circle", label: $_("settings.themeSec.frameCircle") },
+		{ value: "custom", label: $_("settings.themeSec.frameCustom") },
+	]);
+	async function uploadFrame(target: "char" | "user") {
+		const [p] = await pickFiles([{ name: $_("settings.more.picFilter"), extensions: ["png", "jpg", "jpeg", "webp", "gif", "avif", "svg"] }], false);
+		if (p) await theme.uploadAvatarFrame(target, p);
+	}
 </script>
 
 <Section title={$_("settings.chatSec.title")} lead={$_("settings.chatSec.lead")}>
@@ -97,6 +111,60 @@
 		<Group>
 			<Row label={$_("settings.chatSec.sendOnEnter")} desc={$_("settings.chatSec.sendOnEnterDesc")} nowrap>
 				<Switch checked={s.sendOnEnter} label={$_("settings.chatSec.sendOnEnter")} hideLabel onchange={(v) => appSetting.update({ sendOnEnter: v })} />
+			</Row>
+		</Group>
+
+		<Group title={$_("settings.themeSec.chatDisplayGroup")}>
+			<Row label={$_("settings.themeSec.showTimestamps")} desc={$_("settings.themeSec.showTimestampsDesc")} nowrap>
+				<Switch checked={theme.setting.chat?.showTimestamps ?? true} label={$_("settings.themeSec.showTimestamps")} hideLabel onchange={(v) => theme.updateChat({ showTimestamps: v })} />
+			</Row>
+			<Row label={$_("settings.themeSec.showAvatars")} desc={$_("settings.themeSec.showAvatarsDesc")} nowrap>
+				<Switch checked={theme.setting.chat?.showAvatars ?? true} label={$_("settings.themeSec.showAvatars")} hideLabel onchange={(v) => theme.updateChat({ showAvatars: v })} />
+			</Row>
+			<Row label={$_("settings.themeSec.charFrame")} desc={$_("settings.themeSec.charFrameDesc")}>
+				<div class="frame-ctrl">
+					{#if (theme.setting.chat?.charAvatarFrame ?? "circle") !== "none"}
+						<Avatar
+							name="C"
+							size={28}
+							shape={(theme.setting.chat?.charAvatarFrame ?? "circle") as Exclude<AvatarFrameShape, "none">}
+							frameSrc={theme.setting.chat?.charAvatarFrame === "custom" ? fileSrc(theme.setting.chat?.charAvatarFrameImage) : null}
+						/>
+					{/if}
+					<Select
+						value={theme.setting.chat?.charAvatarFrame ?? "circle"}
+						options={FRAME_OPTIONS}
+						aria-label={$_("settings.themeSec.charFrame")}
+						onchange={(e) => theme.updateChat({ charAvatarFrame: e.currentTarget.value as AvatarFrameShape })}
+					/>
+					{#if theme.setting.chat?.charAvatarFrame === "custom"}
+						<Button size="sm" variant="secondary" onclick={() => uploadFrame("char")}>{#snippet icon()}<Upload />{/snippet}{theme.setting.chat?.charAvatarFrameImage ? $_("settings.themeSec.changeFrame") : $_("settings.themeSec.uploadFrame")}</Button>
+					{/if}
+				</div>
+			</Row>
+			<Row label={$_("settings.themeSec.userFrame")} desc={$_("settings.themeSec.userFrameDesc")}>
+				<div class="frame-ctrl">
+					{#if (theme.setting.chat?.userAvatarFrame ?? "circle") !== "none"}
+						<Avatar
+							name="U"
+							size={28}
+							shape={(theme.setting.chat?.userAvatarFrame ?? "circle") as Exclude<AvatarFrameShape, "none">}
+							frameSrc={theme.setting.chat?.userAvatarFrame === "custom" ? fileSrc(theme.setting.chat?.userAvatarFrameImage) : null}
+						/>
+					{/if}
+					<Select
+						value={theme.setting.chat?.userAvatarFrame ?? "circle"}
+						options={FRAME_OPTIONS}
+						aria-label={$_("settings.themeSec.userFrame")}
+						onchange={(e) => theme.updateChat({ userAvatarFrame: e.currentTarget.value as AvatarFrameShape })}
+					/>
+					{#if theme.setting.chat?.userAvatarFrame === "custom"}
+						<Button size="sm" variant="secondary" onclick={() => uploadFrame("user")}>{#snippet icon()}<Upload />{/snippet}{theme.setting.chat?.userAvatarFrameImage ? $_("settings.themeSec.changeFrame") : $_("settings.themeSec.uploadFrame")}</Button>
+					{/if}
+				</div>
+			</Row>
+			<Row label={$_("settings.themeSec.multiCharAvatars")} desc={$_("settings.themeSec.multiCharAvatarsDesc")} nowrap>
+				<Switch checked={theme.setting.chat?.showMultiCharAvatars ?? false} label={$_("settings.themeSec.multiCharAvatars")} hideLabel onchange={(v) => theme.updateChat({ showMultiCharAvatars: v })} />
 			</Row>
 		</Group>
 
@@ -227,6 +295,19 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-3);
+		min-width: 0;
+		max-width: 100%;
+	}
+	.frame-ctrl {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		flex-wrap: nowrap;
+		min-width: 0;
+		max-width: 100%;
+	}
+	.frame-ctrl :global(.avatar) {
+		flex: none;
 	}
 	.typing-preview {
 		flex-shrink: 0;

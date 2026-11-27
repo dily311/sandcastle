@@ -35,6 +35,9 @@ pub struct AppSetting {
     /// 작업·사용량 상세 기록 보존 기간(일). None = 계속 보관(기본). 지난 상세는 일별 합계로 남긴다 (1-A-4)
     #[serde(default)]
     pub usage_retention_days: Option<u32>,
+    /// 휴지통 사용 여부 (기본 켜짐. 끄면 삭제 시 바로 영구 삭제)
+    #[serde(default = "default_true")]
+    pub trash_enabled: bool,
     /// 휴지통 보존 기간(일). None = 계속 보관. 지난 것은 휴지통을 열거나 새로 지울 때 정리 (2-A-3)
     #[serde(default = "default_trash_retention_days")]
     pub trash_retention_days: Option<u32>,
@@ -207,6 +210,7 @@ impl Default for AppSetting {
             phone_mode_prompt: default_phone_mode_prompt(),
             home: HomeSetting::default(),
             usage_retention_days: None,
+            trash_enabled: true,
             trash_retention_days: default_trash_retention_days(),
             check_updates_on_start: false,
             cg_group_variants: false,

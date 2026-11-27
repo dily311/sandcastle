@@ -3,10 +3,12 @@
 	// 예산 한도·API별 사용량·단가표는 BudgetSection으로 분리
 	import { onDestroy, onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { RefreshCw, Square, Trash2 } from "@lucide/svelte";
+	import { RefreshCw, Square, Trash2, X } from "@lucide/svelte";
 	import type { AiCallLog_Serialize as CallLog, TaskHistoryItem_Serialize as HistoryItem, TaskInfo_Serialize as TaskInfo } from "$ipc/bindings";
 	import { localizeBackendError, localizeTaskFeature, localizeTaskLabel, localizeTaskStatus } from "$lib/utils/backendI18n";
 	import { Badge, Button, EmptyState, Segmented, Select, Switch } from "$shared/ui";
+	import { syncProgressState } from "$app/syncProgress.svelte";
+	import { jobs } from "$shared/stores/jobs.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { onEvent } from "$shared/ipc/events";
@@ -169,9 +171,30 @@
 				</div>
 				<Button size="sm" variant="ghost" onclick={() => cancel(t.id)}>{#snippet icon()}<Square />{/snippet}{$_("settings.activitySec.stop")}</Button>
 			</div>
-		{:else}
-			<p class="empty">{$_("settings.activitySec.noRunning")}</p>
 		{/each}
+		{#each syncProgressState.active as bg (bg.key)}
+			<div class="item">
+				<div class="main">
+					<Badge tone="info">{bg.title}</Badge>
+					<span class="label">{bg.text}</span>
+				</div>
+				{#if bg.key === "job" && jobs.current?.stoppable}
+					<Button size="sm" variant="ghost" disabled={jobs.stopping} onclick={() => jobs.stop()}>{#snippet icon()}<Square />{/snippet}{$_("settings.activitySec.stop")}</Button>
+				{/if}
+			</div>
+		{/each}
+		{#each jobs.waiting as w (w.id)}
+			<div class="item">
+				<div class="main">
+					<Badge tone="neutral">{w.group}</Badge>
+					<span class="label">{w.label}</span>
+				</div>
+				<Button size="sm" variant="ghost" onclick={() => jobs.remove(w.id)}>{#snippet icon()}<X />{/snippet}{$_("common.cancel")}</Button>
+			</div>
+		{/each}
+		{#if !active.length && !syncProgressState.active.length && !jobs.waiting.length}
+			<p class="empty">{$_("settings.activitySec.noRunning")}</p>
+		{/if}
 	</Group>
 
 	<Group title={$_("settings.activitySec.recent")} flush>

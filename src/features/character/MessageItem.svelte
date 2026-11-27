@@ -626,20 +626,43 @@
 		text-decoration: underline;
 	}
 
-	/* 배경 이미지가 활성화된 대화 화면: AI 메시지는 배경 위에 깔끔히 띄우고, 유저 메시지는 유리 카드 스타일 */
+	/* 배경 이미지가 활성화된 대화 화면: article.text가 아닌 개별 메시지 버블에 가림막을 적용 */
+	:global(:root[data-bg-image]) .block {
+		background: color-mix(
+			in srgb,
+			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) calc(var(--chat-bg-scrim-alpha, 0.35) * 100%),
+			transparent
+		);
+		border-radius: var(--radius-lg);
+		padding: var(--space-3) var(--space-4);
+		backdrop-filter: blur(10px);
+		-webkit-backdrop-filter: blur(10px);
+	}
 	:global(:root[data-bg-image]) .block:hover {
-		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 34%, transparent);
+		background: color-mix(
+			in srgb,
+			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) min(95%, calc(var(--chat-bg-scrim-alpha, 0.35) * 100% + 10%)),
+			transparent
+		);
 	}
 	:global(:root[data-bg-image]) .user {
 		border: 1px solid color-mix(in oklab, var(--text) 16%, transparent);
 		border-radius: var(--radius-lg);
-		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 54%, transparent);
+		background: color-mix(
+			in srgb,
+			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) min(95%, calc(var(--chat-bg-scrim-alpha, 0.35) * 100% + 15%)),
+			transparent
+		);
 		backdrop-filter: blur(12px);
 		-webkit-backdrop-filter: blur(12px);
 		padding: var(--space-3) var(--space-4);
 	}
 	:global(:root[data-bg-image]) .user:hover {
-		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 64%, transparent);
+		background: color-mix(
+			in srgb,
+			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) min(98%, calc(var(--chat-bg-scrim-alpha, 0.35) * 100% + 22%)),
+			transparent
+		);
 		border-color: color-mix(in oklab, var(--text) 24%, transparent);
 	}
 	:global(:root[data-theme="dark"][data-bg-image]) .ai {

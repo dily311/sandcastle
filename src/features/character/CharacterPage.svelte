@@ -8,7 +8,7 @@
 	import { Camera, Copy, ImagePlus, Move, Pin, PinOff, X as XIcon } from "@lucide/svelte";
 	import { ChevronRight, Download, Ellipsis, Gamepad2, MessageSquarePlus, Pencil, Plus, Star, StarOff, Trash2, Upload, UserRound, Users } from "@lucide/svelte";
 	import type { GameProject_Serialize as GameProject } from "$ipc/bindings";
-	import { Avatar, Button, ContextMenu, ListToolbar, SelectBar, SplitButton, Dialog, EmptyState, IconButton, Segmented, Spinner, type MenuItem } from "$shared/ui";
+	import { Avatar, Badge, Button, ContextMenu, ItemCard, ListToolbar, SelectBar, SplitButton, Dialog, EmptyState, IconButton, Segmented, Spinner, type MenuItem } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import type { CharacterStats } from "$ipc/bindings";
@@ -619,7 +619,7 @@
 				<SplitButton label={$_("common.create")} onclick={createCharacter} menuLabel={$_("common.import")} items={[{ label: $_("characterPage.importFiles"), icon: Upload, onselect: importFiles }]} />
 			</ListToolbar>
 		</header>
-		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(list.map((c) => c.id)))} ondelete={removePicked} />{/if}
+		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(list.map((c) => c.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} />{/if}
 		{#if !library.characters.length}
 			<EmptyState title={$_("characterPage.emptyTitle")} description={$_("characterPage.emptyDesc")}>
 				{#snippet icon()}<Users />{/snippet}
@@ -632,56 +632,29 @@
 					{@const imgPos = ch.avatar && ch.avatarFit ? `${ch.avatarFit.x ?? 50}% ${ch.avatarFit.y ?? 50}%` : !ch.avatar && ch.cover ? `center ${ch.coverY ?? 50}%` : undefined}
 					{@const summary = firstLine(ch.description)}
 					{@const selected = picked.has(ch.id)}
-					<!-- 카드 전체가 버튼 역할. 안쪽에 메뉴 버튼이 있어 div[role=button] 사용 -->
-					<div
-						class="char-card"
-						class:selected
-						role="button"
-						tabindex="0"
-						aria-pressed={selecting ? selected : undefined}
-						aria-label={ch.name}
+					<ItemCard
+						title={ch.name}
+						desc={summary || null}
+						image={cardImg}
+						ratio="3 / 4"
+						imagePosition={imgPos}
+						{selecting}
+						{selected}
 						onclick={() => (selecting ? pickChar(ch.id) : open(ch.id))}
-						onkeydown={(e) => {
-							if (e.target !== e.currentTarget) return;
-							if (e.key === "Enter" || e.key === " ") {
-								e.preventDefault();
-								if (selecting) pickChar(ch.id);
-								else open(ch.id);
-							}
-						}}
 						oncontextmenu={(e) => openCardMenu(e, ch)}
 					>
-						{#if cardImg}
-							<img class="char-img" src={cardImg} alt="" loading="lazy" style:object-position={imgPos} />
-						{:else}
-							<div class="char-fallback" style:--card-bg={ch.color ?? `oklch(0.45 0.08 ${[...ch.name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 17)})`}>
-								<span class="char-initial" aria-hidden="true">{(ch.name.trim()[0] ?? "?").toUpperCase()}</span>
-							</div>
-						{/if}
-						<div class="char-top">
-							{#if selecting}
-								<span class="char-check" aria-hidden="true">{selected ? "✓" : ""}</span>
-							{:else if ch.favorite}
-								<span class="char-fav" title={$_("characterPage.favMenu")}><Star /></span>
-							{:else}
-								<span></span>
-							{/if}
-							{#if !selecting}
-								<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-								<span class="char-menu" onclick={(e) => e.stopPropagation()}>
-									<IconButton label={$_("characterPage.itemMenuAria", { values: { title: ch.name } })} size="sm" onclick={(e) => openCardMenu(e, ch)}><Ellipsis /></IconButton>
-								</span>
-							{/if}
-						</div>
-						<div class="char-overlay">
-							<b class="char-name" title={ch.name}>{ch.name}</b>
-							{#if summary}<p class="char-desc">{summary}</p>{/if}
-							<div class="char-meta">
-								{#each ch.tags.slice(0, 3) as t (t)}<span class="char-tag">#{t}</span>{/each}
-								{#if convs.length}<span class="char-count">{$_("characterPage.convCountBadge", { values: { count: convs.length } })}</span>{/if}
-							</div>
-						</div>
-					</div>
+						{#snippet fallback()}
+							<Avatar name={ch.name} color={ch.color} size={64} />
+						{/snippet}
+						{#snippet menu()}
+							<IconButton label={$_("characterPage.itemMenuAria", { values: { title: ch.name } })} size="sm" onclick={(e) => openCardMenu(e, ch)}><Ellipsis /></IconButton>
+						{/snippet}
+						{#snippet badges()}
+							{#if ch.favorite}<Badge tone="accent"><Star size={11} /></Badge>{/if}
+							{#each ch.tags.slice(0, 3) as t (t)}<Badge>#{t}</Badge>{/each}
+							{#if convs.length}<Badge>{$_("characterPage.convCountBadge", { values: { count: convs.length } })}</Badge>{/if}
+						{/snippet}
+					</ItemCard>
 				{:else}
 					<p class="none">{$_("characterPage.noResults")}</p>
 				{/each}
@@ -729,182 +702,10 @@
 	}
 	.grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(min(200px, 44%), 1fr));
-		gap: var(--space-4);
+		grid-template-columns: repeat(auto-fill, minmax(min(180px, 45%), 1fr));
+		gap: var(--space-3);
 		max-width: var(--page-wide);
 		margin: 0 auto;
-	}
-	.char-card {
-		position: relative;
-		aspect-ratio: 3 / 4;
-		border-radius: var(--radius-lg);
-		border: 1px solid var(--border);
-		background: var(--surface);
-		overflow: hidden;
-		cursor: pointer;
-		-webkit-user-select: none;
-		user-select: none;
-		-webkit-touch-callout: none;
-		transition:
-			transform var(--duration-fast) var(--ease),
-			border-color var(--duration-fast) var(--ease),
-			box-shadow var(--duration-fast) var(--ease);
-	}
-	.char-card:hover {
-		border-color: var(--border-strong);
-		box-shadow: var(--shadow-md);
-		transform: translateY(-2px);
-	}
-	.char-card:focus-visible {
-		outline: 2px solid var(--focus-ring);
-		outline-offset: 2px;
-	}
-	.char-card.selected {
-		border-color: var(--accent);
-		box-shadow: 0 0 0 2px var(--accent);
-	}
-	.char-img {
-		position: absolute;
-		inset: 0;
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		display: block;
-		transition: transform 240ms var(--ease);
-	}
-	.char-card:hover .char-img {
-		transform: scale(1.03);
-	}
-	.char-fallback {
-		position: absolute;
-		inset: 0;
-		display: grid;
-		place-items: center;
-		background: linear-gradient(160deg, var(--card-bg), color-mix(in oklab, var(--card-bg) 55%, #000));
-	}
-	.char-initial {
-		font-size: 3rem;
-		font-weight: 700;
-		color: rgb(255 255 255 / 0.85);
-		text-shadow: 0 2px 10px rgb(0 0 0 / 0.25);
-		transform: translateY(-16%);
-	}
-	.char-top {
-		position: absolute;
-		top: var(--space-2);
-		left: var(--space-2);
-		right: var(--space-2);
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		z-index: 2;
-		pointer-events: none;
-	}
-	.char-check {
-		display: grid;
-		place-items: center;
-		width: 24px;
-		height: 24px;
-		border: 2px solid #fff;
-		border-radius: 6px;
-		background: rgb(0 0 0 / 0.45);
-		color: #fff;
-		font-size: 13px;
-		font-weight: 700;
-	}
-	.char-card.selected .char-check {
-		background: var(--accent);
-	}
-	.char-fav {
-		display: grid;
-		place-items: center;
-		width: 26px;
-		height: 26px;
-		border-radius: var(--radius-full);
-		background: rgb(0 0 0 / 0.45);
-		color: #facc15;
-		backdrop-filter: blur(4px);
-	}
-	.char-fav :global(svg) {
-		width: 14px;
-		height: 14px;
-		fill: currentColor;
-	}
-	.char-menu {
-		pointer-events: auto;
-		border-radius: var(--radius-full);
-		background: rgb(0 0 0 / 0.42);
-		backdrop-filter: blur(4px);
-		opacity: 0;
-		transition: opacity var(--duration-fast) var(--ease);
-	}
-	.char-menu :global(button) {
-		color: #fff;
-	}
-	.char-card:hover .char-menu,
-	.char-card:focus-within .char-menu {
-		opacity: 1;
-	}
-	@media (hover: none) {
-		.char-menu {
-			opacity: 1;
-		}
-	}
-	.char-overlay {
-		position: absolute;
-		inset: auto 0 0 0;
-		padding: var(--space-10) var(--space-3) var(--space-3);
-		background: linear-gradient(to top, rgb(0 0 0 / 0.88) 0%, rgb(0 0 0 / 0.56) 55%, transparent 100%);
-		color: #fff;
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		z-index: 1;
-		pointer-events: none;
-	}
-	.char-name {
-		font-size: var(--text-md);
-		font-weight: 700;
-		line-height: 1.25;
-		color: #fff;
-		text-shadow: 0 1px 3px rgb(0 0 0 / 0.5);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.char-desc {
-		margin: 0;
-		font-size: var(--text-xs);
-		line-height: 1.4;
-		color: rgb(255 255 255 / 0.88);
-		text-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
-		display: -webkit-box;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
-		-webkit-box-orient: vertical;
-		overflow: hidden;
-	}
-	.char-meta {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 4px;
-		margin-top: 2px;
-		min-height: 20px;
-	}
-	.char-tag,
-	.char-count {
-		font-size: 11px;
-		line-height: 1.2;
-		padding: 2px 6px;
-		border-radius: var(--radius-full);
-		background: rgb(255 255 255 / 0.16);
-		color: rgb(255 255 255 / 0.92);
-		backdrop-filter: blur(4px);
-		max-width: 100%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.detail {
 		height: 100%;

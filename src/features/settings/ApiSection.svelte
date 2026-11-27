@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { KeyRound, Plus, Zap } from "@lucide/svelte";
-	import { Badge, Button, EmptyState } from "$shared/ui";
+	import { KeyRound, Pencil, Plus, Trash2, Zap } from "@lucide/svelte";
+	import { Badge, Button, EmptyState, IconButton } from "$shared/ui";
 	import { localizeApiTestReply } from "$lib/utils/backendI18n";
 	import { nav } from "$app/nav.svelte";
 	import { call, commands } from "$shared/ipc/client";
@@ -76,8 +76,8 @@
 					{:else if !a.verified}
 						<Badge tone="neutral">{$_("settings.apiSec.unverified")}</Badge>
 					{/if}
-					<Button size="sm" variant="ghost" onclick={() => remove(a)}>{$_("common.delete")}</Button>
-					<Button size="sm" onclick={() => open(a.id)}>{$_("common.edit")}</Button>
+					<IconButton size="sm" label={$_("common.edit")} onclick={() => open(a.id)}><Pencil /></IconButton>
+					<IconButton size="sm" variant="danger" label={$_("common.delete")} onclick={() => remove(a)}><Trash2 /></IconButton>
 					<Button size="sm" variant="soft" loading={testing === a.id} disabled={testing !== null} onclick={() => test(a)}>{#snippet icon()}<Zap />{/snippet}{$_("settings.apiSec.test")}</Button>
 				</Row>
 			{/each}

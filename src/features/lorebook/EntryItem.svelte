@@ -141,12 +141,20 @@
 	.entry[draggable="true"]:not(.open) {
 		cursor: grab;
 	}
-	/* 손잡이는 터치 화면에서만 (마우스는 줄 전체를 끈다) */
+	/* 정규식 UI처럼 맨 왼쪽에 잡을 수 있는 드래그 핸들 항상 표시 */
 	.grip {
-		display: none;
+		display: flex;
 		align-items: center;
+		padding: 4px 2px;
 		color: var(--text-faint);
 		cursor: grab;
+		flex: none;
+	}
+	.grip:hover {
+		color: var(--text-muted);
+	}
+	.grip:active {
+		cursor: grabbing;
 	}
 	.grip :global(svg) {
 		width: 16px;
@@ -154,7 +162,6 @@
 	}
 	@media (pointer: coarse) {
 		.grip {
-			display: flex;
 			padding: var(--space-2);
 			margin: calc(var(--space-2) * -1) 0;
 		}

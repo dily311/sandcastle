@@ -918,6 +918,8 @@ export type AppSetting_Deserialize = {
 	checkUpdatesOnStart?: boolean,
 	/**  작업·사용량 상세 기록 보존 기간(일). None = 계속 보관(기본). 지난 상세는 일별 합계로 남긴다 (1-A-4) */
 	usageRetentionDays?: number | null,
+	/**  휴지통 사용 여부 (기본 켜짐. 끄면 삭제 시 바로 영구 삭제) */
+	trashEnabled?: boolean,
 	/**  휴지통 보존 기간(일). None = 계속 보관. 지난 것은 휴지통을 열거나 새로 지울 때 정리 (2-A-3) */
 	trashRetentionDays?: number | null,
 	/**  대화 CG: `이름.png`·`이름-1.png`…을 키 `이름` 하나로 묶고 보일 때 그중 하나를 무작위로 (5-E-25, 기본 꺼짐) */
@@ -960,6 +962,8 @@ export type AppSetting_Serialize = {
 	checkUpdatesOnStart: boolean,
 	/**  작업·사용량 상세 기록 보존 기간(일). None = 계속 보관(기본). 지난 상세는 일별 합계로 남긴다 (1-A-4) */
 	usageRetentionDays: number | null,
+	/**  휴지통 사용 여부 (기본 켜짐. 끄면 삭제 시 바로 영구 삭제) */
+	trashEnabled: boolean,
 	/**  휴지통 보존 기간(일). None = 계속 보관. 지난 것은 휴지통을 열거나 새로 지울 때 정리 (2-A-3) */
 	trashRetentionDays: number | null,
 	/**  대화 CG: `이름.png`·`이름-1.png`…을 키 `이름` 하나로 묶고 보일 때 그중 하나를 무작위로 (5-E-25, 기본 꺼짐) */

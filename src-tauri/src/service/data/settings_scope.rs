@@ -37,6 +37,7 @@ pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     ("app-setting/home", Scope::Shared),
     ("app-setting/checkUpdatesOnStart", Scope::Device),
     ("app-setting/usageRetentionDays", Scope::Device),
+    ("app-setting/trashEnabled", Scope::Device),
     ("app-setting/trashRetentionDays", Scope::Device),
     ("app-setting/cgGroupVariants", Scope::Shared),
     ("app-setting/doneNotify", Scope::Device), // 알림은 기기마다 (아이콘 경로도 그 기기 것)

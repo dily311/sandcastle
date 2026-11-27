@@ -174,13 +174,29 @@ fn trash_retention(app: &AppHandle) -> Option<u32> {
         .and_then(|s| s.trash_retention_days)
 }
 
-/// 지우기 커맨드들이 부른다: 휴지통으로 옮기고, 보존 기간이 지난 것을 정리한다
+fn trash_enabled(app: &AppHandle) -> bool {
+    use tauri::Manager;
+    app.state::<crate::sys::settings::SettingsState<crate::models::settings::AppSetting>>()
+        .0
+        .lock()
+        .ok()
+        .map(|s| s.trash_enabled)
+        .unwrap_or(true)
+}
+
+/// 지우기 커맨드들이 부른다: 휴지통이 켜져 있으면 휴지통으로 옮기고, 꺼져 있으면 바로 영구 삭제한다
 pub async fn move_to_trash(app: &AppHandle, state: &AppState, kind: TrashKind, id: &str) -> Result<TrashItem> {
     let base = app_data_dir(app)?;
     let item = trash::move_to_trash(&state.db, &base, kind, id).await?;
     // 지운 대화의 메모리 색인 행도 지운다 (벡터 캐시는 남겨 되살리면 다시 임베딩하지 않게)
     if kind == TrashKind::Conversation {
         crate::service::memory::maintain::after_conversation_deleted(app, id);
+    }
+    if !trash_enabled(app) {
+        if trash::purge(&state.db, &base, &item.id).await.unwrap_or(false) {
+            crate::service::memory::maintain::after_permanent_delete(app, &state.db);
+        }
+        return Ok(item);
     }
     match trash::purge_expired(&state.db, &base, trash_retention(app)).await {
         Ok(n) if n > 0 => crate::service::memory::maintain::after_permanent_delete(app, &state.db),

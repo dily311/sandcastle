@@ -5,8 +5,8 @@
 	import { pickFiles } from "$shared/ipc/dialog";
 	import { drops, isImageAvif, storeFile } from "$app/drop.svelte";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
-	import type { AvatarFrameShape, CssThemeMeta_Serialize as ThemeMeta } from "$ipc/bindings";
-	import { Avatar, Button, ContextMenu, Input, Segmented, Select, Slider, Switch, Textarea, type MenuItem } from "$shared/ui";
+	import type { CssThemeMeta_Serialize as ThemeMeta } from "$ipc/bindings";
+	import { Button, ContextMenu, Input, Segmented, Select, Slider, Switch, Textarea, type MenuItem } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { ACCENTS, accentValue, isHexColor } from "$shared/ui/accents";
 	import { GRAYS } from "$shared/ui/grays";
@@ -63,20 +63,6 @@
 			},
 		}),
 	);
-	// ---- 아바타 프레임 (캐릭터 / 유저 페르소나 별도 설정) ----
-	const FRAME_OPTIONS = $derived<{ value: AvatarFrameShape; label: string }[]>([
-		{ value: "none", label: $_("settings.themeSec.frameNone") },
-		{ value: "rect", label: $_("settings.themeSec.frameRect") },
-		{ value: "square", label: $_("settings.themeSec.frameSquare") },
-		{ value: "circle", label: $_("settings.themeSec.frameCircle") },
-		{ value: "custom", label: $_("settings.themeSec.frameCustom") },
-	]);
-	async function uploadFrame(target: "char" | "user") {
-		const [path] = await pickFiles([{ name: $_("settings.more.frameImgFilter"), extensions: ["png", "webp", "gif", "avif", "svg", "jpg", "jpeg"] }], false);
-		if (!path) return;
-		await theme.uploadAvatarFrame(target, path);
-		toasts.success(target === "char" ? $_("settings.more.charFrameApplied") : $_("settings.more.userFrameApplied"));
-	}
 	// 이 화면에 놓은 그림은 배경으로
 	$effect(() =>
 		drops.register({
@@ -234,60 +220,6 @@
 		</Row>
 	</Group>
 
-	<Group title={$_("settings.themeSec.chatDisplayGroup")}>
-		<Row label={$_("settings.themeSec.showTimestamps")} desc={$_("settings.themeSec.showTimestampsDesc")} nowrap>
-			<Switch checked={theme.setting.chat?.showTimestamps ?? true} label={$_("settings.themeSec.showTimestamps")} hideLabel onchange={(v) => theme.updateChat({ showTimestamps: v })} />
-		</Row>
-		<Row label={$_("settings.themeSec.showAvatars")} desc={$_("settings.themeSec.showAvatarsDesc")} nowrap>
-			<Switch checked={theme.setting.chat?.showAvatars ?? true} label={$_("settings.themeSec.showAvatars")} hideLabel onchange={(v) => theme.updateChat({ showAvatars: v })} />
-		</Row>
-		<Row label={$_("settings.themeSec.charFrame")} desc={$_("settings.themeSec.charFrameDesc")}>
-			<div class="frame-ctrl">
-				{#if (theme.setting.chat?.charAvatarFrame ?? "circle") !== "none"}
-					<Avatar
-						name="C"
-						size={28}
-						shape={(theme.setting.chat?.charAvatarFrame ?? "circle") as Exclude<AvatarFrameShape, "none">}
-						frameSrc={theme.setting.chat?.charAvatarFrame === "custom" ? fileSrc(theme.setting.chat?.charAvatarFrameImage) : null}
-					/>
-				{/if}
-				<Select
-					value={theme.setting.chat?.charAvatarFrame ?? "circle"}
-					options={FRAME_OPTIONS}
-					aria-label={$_("settings.themeSec.charFrame")}
-					onchange={(e) => theme.updateChat({ charAvatarFrame: e.currentTarget.value as AvatarFrameShape })}
-				/>
-				{#if theme.setting.chat?.charAvatarFrame === "custom"}
-					<Button size="sm" variant="secondary" onclick={() => uploadFrame("char")}>{#snippet icon()}<Upload />{/snippet}{theme.setting.chat?.charAvatarFrameImage ? $_("settings.themeSec.changeFrame") : $_("settings.themeSec.uploadFrame")}</Button>
-				{/if}
-			</div>
-		</Row>
-		<Row label={$_("settings.themeSec.userFrame")} desc={$_("settings.themeSec.userFrameDesc")}>
-			<div class="frame-ctrl">
-				{#if (theme.setting.chat?.userAvatarFrame ?? "circle") !== "none"}
-					<Avatar
-						name="U"
-						size={28}
-						shape={(theme.setting.chat?.userAvatarFrame ?? "circle") as Exclude<AvatarFrameShape, "none">}
-						frameSrc={theme.setting.chat?.userAvatarFrame === "custom" ? fileSrc(theme.setting.chat?.userAvatarFrameImage) : null}
-					/>
-				{/if}
-				<Select
-					value={theme.setting.chat?.userAvatarFrame ?? "circle"}
-					options={FRAME_OPTIONS}
-					aria-label={$_("settings.themeSec.userFrame")}
-					onchange={(e) => theme.updateChat({ userAvatarFrame: e.currentTarget.value as AvatarFrameShape })}
-				/>
-				{#if theme.setting.chat?.userAvatarFrame === "custom"}
-					<Button size="sm" variant="secondary" onclick={() => uploadFrame("user")}>{#snippet icon()}<Upload />{/snippet}{theme.setting.chat?.userAvatarFrameImage ? $_("settings.themeSec.changeFrame") : $_("settings.themeSec.uploadFrame")}</Button>
-				{/if}
-			</div>
-		</Row>
-		<Row label={$_("settings.themeSec.multiCharAvatars")} desc={$_("settings.themeSec.multiCharAvatarsDesc")} nowrap>
-			<Switch checked={theme.setting.chat?.showMultiCharAvatars ?? false} label={$_("settings.themeSec.multiCharAvatars")} hideLabel onchange={(v) => theme.updateChat({ showMultiCharAvatars: v })} />
-		</Row>
-	</Group>
-
 	<Group title={$_("settings.themeSec.bgGroup")}>
 		<div class="bg-row">
 			<p class="bg-desc">{$_("settings.themeSec.bgDesc")}</p>
@@ -376,13 +308,6 @@
 {#if menu}<ContextMenu at={menu.at} items={menu.items} label={$_("settings.more.themeMenuAria")} onclose={() => (menu = null)} />{/if}
 
 <style>
-	.frame-ctrl {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		flex-wrap: wrap;
-		justify-content: flex-end;
-	}
 	.bg-row {
 		padding: var(--space-4) 0;
 	}

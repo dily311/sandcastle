@@ -1444,6 +1444,12 @@
 			"dbCheckDesc": "DB가 손상되지 않았는지, 캐릭터 폴더에 아무 데도 쓰이지 않는 파일이 있는지 봄. 아무것도 지우지 않음",
 			"checkBtn": "점검",
 			"orphanGroup": "고아 채팅 ({count})",
+			"trashEnabledLabel": "휴지통 사용",
+			"trashEnabledDesc": "끄면 캐릭터·대화 등을 지울 때 휴지통에 남기지 않고 바로 영구 삭제함",
+			"trashManageLabel": "휴지통 관리",
+			"trashManageDesc": "지운 항목을 되살리거나 영구 삭제하고 보관 기간을 정함",
+			"orphanManageLabel": "고아 채팅 관리",
+			"manageBtn": "관리",
 			"counts": {
 				"characters": "캐릭터",
 				"conversations": "대화",

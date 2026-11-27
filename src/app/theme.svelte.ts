@@ -221,14 +221,24 @@ class Theme {
 		const bgValue = gradient
 			? gradientCss(gradient)
 			: `url("${(url ?? "").replace(/"/g, "%22")}")`;
+		// 투명화 범위는 사이드바·오른쪽 패널로 한정한다 (컨텍스트 메뉴·다이얼로그·폰 기기 등은 불투명 유지)
+		// 라이트 모드는 80%, 다크 모드는 기존 농도 유지
+		const panelBg = this.dark
+			? `color-mix(in srgb, ${baseBg} 74%, transparent)`
+			: `color-mix(in srgb, ${baseBg} 80%, transparent)`;
+		const panelSurface = this.dark
+			? `color-mix(in srgb, ${baseSurface} 80%, transparent)`
+			: `color-mix(in srgb, ${baseSurface} 80%, transparent)`;
+		const panelSurface2 = this.dark
+			? `color-mix(in srgb, ${baseSurface2} 72%, transparent)`
+			: `color-mix(in srgb, ${baseSurface2} 80%, transparent)`;
+		const panelSunken = this.dark
+			? `color-mix(in srgb, ${baseSunken} 68%, transparent)`
+			: `color-mix(in srgb, ${baseSunken} 80%, transparent)`;
 		root.dataset.bgImage = "";
 		el.textContent = [
 			`:root[data-bg-image] {`,
 			`  --bg-solid: ${baseBg};`,
-			`  --bg: color-mix(in srgb, ${baseBg} 74%, transparent);`,
-			`  --surface: color-mix(in srgb, ${baseSurface} 80%, transparent);`,
-			`  --surface-2: color-mix(in srgb, ${baseSurface2} 72%, transparent);`,
-			`  --bg-sunken: color-mix(in srgb, ${baseSunken} 68%, transparent);`,
 			`  --chat-bg-image: ${bgValue};`,
 			`  --chat-bg-scrim-color: ${scrimColor};`,
 			`  --chat-bg-scrim-alpha: ${scrim};`,
@@ -236,10 +246,13 @@ class Theme {
 			`:root[data-bg-image] body {`,
 			`  background: ${baseBg} ${bgValue} center / cover no-repeat fixed;`,
 			`}`,
-			`:root[data-bg-image] .titlebar,`,
 			`:root[data-bg-image] .sidebar,`,
 			`:root[data-bg-image] .convs,`,
 			`:root[data-bg-image] .sc-side-panel {`,
+			`  --bg: ${panelBg};`,
+			`  --surface: ${panelSurface};`,
+			`  --surface-2: ${panelSurface2};`,
+			`  --bg-sunken: ${panelSunken};`,
 			`  backdrop-filter: blur(18px);`,
 			`  -webkit-backdrop-filter: blur(18px);`,
 			`}`,

@@ -26,6 +26,8 @@
 	import CgSection from "./CgSection.svelte";
 	import ThemeEditor from "./ThemeEditor.svelte";
 	import FontManagerSection from "./FontManagerSection.svelte";
+	import TrashPage from "./TrashPage.svelte";
+	import OrphanChatsPage from "./OrphanChatsPage.svelte";
 	import ApiEditor from "./ApiEditor.svelte";
 	import ChatSection from "./ChatSection.svelte";
 	import PhoneSection from "./PhoneSection.svelte";
@@ -149,6 +151,9 @@
 		q ? groups.map((g) => ({ ...g, items: g.items.filter((i) => `${i.label} ${i.keywords}`.toLowerCase().includes(q)) })).filter((g) => g.items.length) : groups,
 	);
 	const current = $derived(all.find((i) => i.id === tab) ?? all[0]);
+	const currentId = $derived(current.id);
+	const CurrentView = $derived(current.view);
+	const currentProps = $derived(current.props);
 
 	// 탭 전환도 페이지 이동 기록에 남김 (뒤로·앞으로 가기로 설정 탭 간 이동 가능)
 	function select(id: SettingsTab) {
@@ -156,10 +161,13 @@
 	}
 
 	let body: HTMLDivElement | undefined = $state();
+	let lastNavKey = "";
 	$effect(() => {
-		void current.id;
-		void edit;
-		body?.scrollTo({ top: 0 });
+		const navKey = `${currentId}:${edit ?? ""}`;
+		if (navKey !== lastNavKey) {
+			lastNavKey = navKey;
+			body?.scrollTo({ top: 0 });
+		}
 	});
 </script>
 
@@ -189,15 +197,19 @@
 
 	<div class="body" bind:this={body}>
 		<div class="inner">
-			{#if current.id === "theme" && edit === "fonts"}
+			{#if currentId === "theme" && edit === "fonts"}
 				<FontManagerSection />
-			{:else if current.id === "theme" && edit}
+			{:else if currentId === "theme" && edit}
 				{#key edit}<ThemeEditor editKey={edit} />{/key}
-			{:else if current.id === "api" && edit}
+			{:else if currentId === "api" && edit}
 				{#key edit}<ApiEditor editId={edit} />{/key}
+			{:else if currentId === "data" && edit === "trash"}
+				<TrashPage />
+			{:else if currentId === "data" && edit === "orphans"}
+				<OrphanChatsPage />
 			{:else}
-				{#key current.id}
-					<current.view {...current.props ?? {}} />
+				{#key currentId}
+					<CurrentView {...currentProps ?? {}} />
 				{/key}
 			{/if}
 		</div>

@@ -58,11 +58,43 @@ const channels: Record<ChannelKey, ChannelState> = {
 
 let watching = false;
 let currentStepText = $state("");
+export interface ActiveBgTask {
+	key: ChannelKey;
+	title: string;
+	text: string;
+	current?: number;
+	total?: number;
+	indeterminate?: boolean;
+}
+let activeBgTasks = $state<ActiveBgTask[]>([]);
 let jobMeta: { title: string; label: string; queueDone: number; queueTotal: number } | null = null;
+
+function setActiveBgTask(key: ChannelKey, formatted: FormattedProgress) {
+	const entry: ActiveBgTask = {
+		key,
+		title: formatted.title,
+		text: formatted.text,
+		current: formatted.toastProgress.current,
+		total: formatted.toastProgress.total,
+		indeterminate: formatted.toastProgress.indeterminate,
+	};
+	const idx = activeBgTasks.findIndex((t) => t.key === key);
+	if (idx >= 0) activeBgTasks = activeBgTasks.map((t, i) => (i === idx ? entry : t));
+	else activeBgTasks = [...activeBgTasks, entry];
+}
+
+function clearActiveBgTask(key: ChannelKey) {
+	if (activeBgTasks.some((t) => t.key === key)) {
+		activeBgTasks = activeBgTasks.filter((t) => t.key !== key);
+	}
+}
 
 export const syncProgressState = {
 	get step() {
 		return currentStepText;
+	},
+	get active(): ActiveBgTask[] {
+		return activeBgTasks;
 	},
 };
 
@@ -128,6 +160,7 @@ function postNativeForChannel(ch: ChannelState, formatted: FormattedProgress) {
 function updateChannel(key: ChannelKey, formatted: FormattedProgress, delayMs = 0) {
 	const ch = channels[key];
 	ch.active = true;
+	setActiveBgTask(key, formatted);
 
 	// 짧은 단건 작업(delayMs > 0)은 지연 시간 안에 끝나면 토스트·Android 포그라운드 알림 모두 깜빡이지 않게 대기한다
 	if (delayMs > 0 && ch.toastId === null && ch.lastNativePayload === null) {
@@ -174,6 +207,7 @@ function finishChannel(key: ChannelKey) {
 	ch.lastNativePayload = null;
 	ch.lastNativeSentAt = 0;
 	ch.active = false;
+	clearActiveBgTask(key);
 	ch.holds = 0;
 	ch.manualCounter = false;
 	ch.delayToastMs = 0;

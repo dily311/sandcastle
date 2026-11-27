@@ -1087,18 +1087,14 @@
 		border-radius: var(--radius-lg);
 	}
 
-	/* 배경 이미지가 설정된 경우: body의 고정 배경을 그대로 비추고 본문(article.text)에만 가림막을 얹음 */
+	/* 배경 이미지가 설정된 경우: body의 고정 배경을 그대로 비추고 가림막은 개별 메시지 버블에 적용 */
 	:global(:root[data-bg-image]) .reader {
 		background: transparent;
 		isolation: isolate;
 	}
 	:global(:root[data-bg-image]) .text {
 		min-height: 100%;
-		background: color-mix(
-			in srgb,
-			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) calc(var(--chat-bg-scrim-alpha, 0.35) * 100%),
-			transparent
-		);
+		background: transparent;
 	}
 	:global(:root[data-bg-image]) .scroll,
 	:global(:root[data-bg-image]) .composer {

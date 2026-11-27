@@ -636,6 +636,9 @@
 			{#if assetPicking}
 				<div class="apick">
 					<button class="link" onclick={() => (assetPicked = new Set(browsedAssets.directItems.map((a) => a.id)))}>{$_("chatPanel.selectAll")}</button>
+					{#if assetPicked.size}
+						<button class="link" onclick={() => (assetPicked = new Set())}>{$_("settings.dataSec.deselectAll")}</button>
+					{/if}
 					<span class="sp"></span>
 					<Button size="sm" variant="danger" disabled={!assetPicked.size} onclick={removePickedAssets}>{#snippet icon()}<Trash2 />{/snippet}{$_("chatPanel.deleteCountBtn", { values: { count: assetPicked.size } })}</Button>
 				</div>

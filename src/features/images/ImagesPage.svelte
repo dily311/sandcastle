@@ -5,9 +5,9 @@
 	import { _ } from "svelte-i18n";
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { onMount } from "svelte";
-	import { ArrowUpDown, Check, ChevronRight, Ellipsis, Folder, Info, Plus, Copy, ExternalLink, Eye, Filter, FolderOpen, MessageSquare, Pencil, Search, Sparkles, Tag, Trash2, Upload, Wand2, X } from "@lucide/svelte";
+	import { ArrowUpDown, Check, ChevronRight, Ellipsis, Folder, FolderInput, FolderPlus, FolderTree, Info, LayoutGrid, Plus, Copy, ExternalLink, Eye, Filter, FolderOpen, MessageSquare, Pencil, Search, Sparkles, Tag, Trash2, Upload, Wand2, X } from "@lucide/svelte";
 	import type { GeneratedImage_Serialize as GeneratedImage } from "$ipc/bindings";
-	import { Badge, Button, ContextMenu, EmptyState, IconButton, ItemCard, ListToolbar, Segmented, SelectBar, SplitButton, Spinner, type MenuItem } from "$shared/ui";
+	import { Badge, Button, ContextMenu, EmptyState, IconButton, ItemCard, ListToolbar, SelectBar, SplitButton, Spinner, type MenuItem } from "$shared/ui";
 	import { imageViewer } from "$shared/stores/imageViewer.svelte";
 	import { browseFolder, splitFolderPath } from "$shared/utils/assetFolders";
 	import { call, commands } from "$shared/ipc/client";
@@ -70,25 +70,72 @@
 	let query = $state("");
 	let searchOpen = $state(false);
 	let sort = $state<string>("new");
+	let selectedFilters = $state<string[]>([]);
 	let viewMode = $state<"folder" | "flat">("folder");
 	let folderPath = $state<string[]>([]);
+
+	// 관리용 사용자 폴더 (localStorage 보관)
+	const CUSTOM_FOLDERS_KEY = "sc.images.customFolders";
+	const CUSTOM_MAP_KEY = "sc.images.customFolderMap";
+	function loadJson<T>(key: string, fallback: T): T {
+		try {
+			const raw = localStorage.getItem(key);
+			return raw ? (JSON.parse(raw) as T) : fallback;
+		} catch {
+			return fallback;
+		}
+	}
+	let customFolders = $state<string[]>(loadJson<string[]>(CUSTOM_FOLDERS_KEY, []));
+	let customFolderMap = $state<Record<string, string>>(loadJson<Record<string, string>>(CUSTOM_MAP_KEY, {}));
+	function saveCustomFolders(next: string[]) {
+		customFolders = next;
+		try {
+			localStorage.setItem(CUSTOM_FOLDERS_KEY, JSON.stringify(next));
+		} catch {}
+	}
+	function saveCustomMap(next: Record<string, string>) {
+		customFolderMap = next;
+		try {
+			localStorage.setItem(CUSTOM_MAP_KEY, JSON.stringify(next));
+		} catch {}
+	}
+	async function createFolder() {
+		const name = await promptText({ title: $_("imagesPage.newFolderTitle"), message: $_("imagesPage.newFolderMsg"), input: { value: "", placeholder: $_("imagesPage.newFolderPlaceholder") }, confirmLabel: $_("common.create") });
+		const clean = name?.trim().replace(/[\\/]+/g, "/").replace(/^\/+|\/+$/g, "");
+		if (!clean) return;
+		const full = folderPath.length ? `${folderPath.join("/")}/${clean}` : clean;
+		if (!customFolders.includes(full)) saveCustomFolders([...customFolders, full]);
+		viewMode = "folder";
+	}
+	async function moveToFolder(img: GeneratedImage, folder: string | null) {
+		const next = { ...customFolderMap };
+		if (folder) next[img.path] = folder;
+		else delete next[img.path];
+		saveCustomMap(next);
+	}
+
 	const SORTS = $derived([
 		{ value: "new", label: $_("imagesPage.sortNew") },
 		{ value: "old", label: $_("imagesPage.sortOld") },
 		{ value: "name", label: $_("imagesPage.sortName") },
 	]);
-	const filtered = $derived(
-		filter === "all" ? images : filter.startsWith("tag:") ? images.filter((i) => i.tags.includes(filter.slice(4))) : images.filter((i) => i.source === filter),
-	);
+	const filtered = $derived.by(() => {
+		if (!selectedFilters.length) return images;
+		return images.filter((i) =>
+			selectedFilters.some((f) => (f.startsWith("tag:") ? i.tags.includes(f.slice(4)) : i.source === f)),
+		);
+	});
 	const shown = $derived.by(() => {
 		const q = query.trim().toLowerCase();
-		const list = q ? filtered.filter((i) => title(i).toLowerCase().includes(q) || i.prompt.toLowerCase().includes(q) || (i.folder ?? "").toLowerCase().includes(q) || i.tags.some((t) => t.includes(q))) : filtered;
+		const list = q ? filtered.filter((i) => title(i).toLowerCase().includes(q) || i.prompt.toLowerCase().includes(q) || (i.folder ?? "").toLowerCase().includes(q) || (customFolderMap[i.path] ?? "").toLowerCase().includes(q) || i.tags.some((t) => t.includes(q))) : filtered;
 		const by = sort === "name" ? (a: GeneratedImage, b: GeneratedImage) => title(a).localeCompare(title(b), "ko") : sort === "old" ? (a: GeneratedImage, b: GeneratedImage) => a.createdAt - b.createdAt : (a: GeneratedImage, b: GeneratedImage) => b.createdAt - a.createdAt;
 		return [...list].sort(by);
 	});
-	const sourceGrouped = $derived(filter === "all" || filter.startsWith("tag:"));
+	const sourceGrouped = $derived(selectedFilters.length !== 1 || selectedFilters[0].startsWith("tag:"));
 	const useFolderView = $derived(viewMode === "folder" && !query.trim());
 	function imageFolderSegments(img: GeneratedImage): string[] {
+		const assigned = customFolderMap[img.path];
+		if (assigned) return splitFolderPath(assigned);
 		const sub = splitFolderPath(img.folder);
 		return sourceGrouped ? [img.source, ...sub] : sub;
 	}
@@ -96,7 +143,25 @@
 		if (depth === 0 && sourceGrouped) return SOURCE[seg] ?? seg;
 		return seg;
 	}
-	const browsed = $derived(browseFolder(shown, imageFolderSegments, folderPath));
+	const browsed = $derived.by(() => {
+		const base = browseFolder(shown, imageFolderSegments, folderPath);
+		// 비어 있는 사용자 폴더도 현재 계층에 표시
+		const existing = new Set(base.subfolders.map((f) => f.name.toLowerCase()));
+		const extra = [...base.subfolders];
+		const prefix = folderPath.map((s) => s.toLowerCase());
+		for (const cf of customFolders) {
+			const segs = splitFolderPath(cf);
+			if (segs.length <= prefix.length) continue;
+			if (!prefix.every((p, i) => segs[i].toLowerCase() === p)) continue;
+			const child = segs[prefix.length];
+			if (!existing.has(child.toLowerCase())) {
+				existing.add(child.toLowerCase());
+				extra.push({ name: child, path: [...folderPath, child], count: 0 });
+			}
+		}
+		extra.sort((a, b) => a.name.localeCompare(b.name, "ko", { numeric: true }));
+		return { subfolders: extra, directItems: base.directItems };
+	});
 	const activeList = $derived(useFolderView ? browsed.directItems : shown);
 	// ---- 많이 있을 때: 처음엔 BATCH장만 그리고 끝에 닿으면 더 (1-D-5) ----
 	// 3000장을 한 번에 그리면 화면이 몇 초 멈췄다. 고르기·모두 선택·찾기는 전체(activeList)를 그대로 쓴다
@@ -105,11 +170,11 @@
 	const rendered = $derived(activeList.slice(0, limit));
 	// 거르기·정렬·찾기·폴더를 바꾸면 처음부터
 	$effect(() => {
-		void filter;
+		void selectedFilters;
 		folderPath = [];
 	});
 	$effect(() => {
-		void filter;
+		void selectedFilters;
 		void sort;
 		void query;
 		void viewMode;
@@ -163,6 +228,18 @@
 								children: [
 									...allTags.map((t) => ({ label: `#${tagLabel(t)}`, checked: img.tags.includes(t), disabled: t === "preset" && !img.tags.includes(t) && !canPreset(img), onselect: () => toggleTag(img, t) })),
 									{ label: $_("imagesPage.newTagMenu"), icon: Plus, separator: true, onselect: () => addCustomTag(img) },
+								],
+							},
+						]
+					: []),
+				...(customFolders.length
+					? [
+							{
+								label: $_("imagesPage.moveFolderMenu"),
+								icon: FolderInput,
+								children: [
+									...(customFolderMap[img.path] ? [{ label: $_("imagesPage.resetFolderMenu"), onselect: () => moveToFolder(img, null) }] : []),
+									...customFolders.map((cf) => ({ label: cf, checked: customFolderMap[img.path] === cf, onselect: () => moveToFolder(img, customFolderMap[img.path] === cf ? null : cf) })),
 								],
 							},
 						]
@@ -435,15 +512,11 @@
 				<h1>{$_("nav.images")}</h1>
 				<span class="count">{images.length}{$_("common.unitImage")}</span>
 			</div>
-			<ListToolbar bind:query bind:filter bind:sort bind:selecting placeholder={$_("imagesPage.searchPlaceholder")} filters={FILTERS} sorts={SORTS} canSelect={images.some(owned)}>
-				<Segmented
-					label={$_("imagesPage.viewModeAria")}
-					bind:value={viewMode}
-					options={[
-						{ value: "folder", label: $_("imagesPage.viewFolders") },
-						{ value: "flat", label: $_("imagesPage.viewAll") },
-					]}
-				/>
+			<ListToolbar bind:query multiFilter bind:selectedFilters bind:sort bind:selecting placeholder={$_("imagesPage.searchPlaceholder")} filters={FILTERS} sorts={SORTS} canSelect={images.some(owned)}>
+				<IconButton size="sm" label={viewMode === "folder" ? $_("imagesPage.viewAll") : $_("imagesPage.viewFolders")} active={viewMode === "folder"} onclick={() => (viewMode = viewMode === "folder" ? "flat" : "folder")}>
+					{#if viewMode === "folder"}<FolderTree />{:else}<LayoutGrid />{/if}
+				</IconButton>
+				<IconButton size="sm" label={$_("imagesPage.newFolderTitle")} onclick={createFolder}><FolderPlus /></IconButton>
 				{#if plugins.on("imagegen")}
 					<SplitButton label={creating ? $_("common.close") : $_("common.create")} onclick={() => (creating = !creating)} menuLabel={$_("common.import")} items={[{ label: $_("imagesPage.uploadFileMenu"), icon: Upload, onselect: upload }]} />
 				{:else}
@@ -468,13 +541,13 @@
 			</EmptyState>
 		{:else}
 			{#if selecting}
-				<SelectBar count={picked.size} unit={$_("common.unitImage")} onall={() => (picked = new Set(activeList.filter(owned).map((i) => i.path)))} ondelete={removePicked}>
+				<SelectBar count={picked.size} unit={$_("common.unitImage")} onall={() => (picked = new Set(activeList.filter(owned).map((i) => i.path)))} onclear={() => (picked = new Set())} ondelete={removePicked}>
 					<Button size="sm" variant="ghost" disabled={!picked.size} onclick={bulkTagMenu}>{#snippet icon()}<Tag />{/snippet}{$_("imagesPage.bulkTagLabel")}</Button>
 				</SelectBar>
 			{/if}
 			{#if useFolderView && folderPath.length}
 				<nav class="crumb-bar" aria-label={$_("imagesPage.viewFolders")}>
-					<button class="crumb" onclick={() => (folderPath = [])}>{sourceGrouped ? $_("imagesPage.rootFolderLabel") : (SOURCE[filter] ?? filter)}</button>
+					<button class="crumb" onclick={() => (folderPath = [])}>{sourceGrouped ? $_("imagesPage.rootFolderLabel") : (SOURCE[selectedFilters[0]] ?? selectedFilters[0])}</button>
 					{#each folderPath as seg, i (i)}
 						<ChevronRight class="csep" />
 						<button class="crumb" class:cur={i === folderPath.length - 1} onclick={() => (folderPath = folderPath.slice(0, i + 1))}>{folderLabel(seg, i)}</button>

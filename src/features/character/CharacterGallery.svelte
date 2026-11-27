@@ -2,9 +2,9 @@
 	import { _ } from "svelte-i18n";
 	// 캐릭터 상세 > 갤러리 탭: 캐릭터 에셋 관리 + 이 캐릭터 대화에서 생성된 이미지 관리
 	import { onMount } from "svelte";
-	import { ChevronRight, Folder, FolderArchive, ImagePlus, MessageSquare, Pencil, Trash2 } from "@lucide/svelte";
+	import { ChevronRight, Folder, FolderArchive, FolderInput, FolderPlus, FolderTree, ImagePlus, LayoutGrid, MessageSquare, Pencil, Trash2 } from "@lucide/svelte";
 	import type { GeneratedImage_Serialize as GeneratedImage } from "$ipc/bindings";
-	import { Badge, Button, EmptyState, IconButton, ListToolbar, Segmented, Select, Spinner, Switch } from "$shared/ui";
+	import { Badge, Button, EmptyState, IconButton, ListToolbar, Segmented, Select, SelectBar, Spinner, Switch } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
@@ -19,17 +19,70 @@
 
 	let sub = $state<"assets" | "generated">("assets");
 	let query = $state("");
-	let assetFilter = $state("all");
+	let selectedFilters = $state<string[]>([]);
 	let assetSort = $state("order");
+	let viewMode = $state<"folder" | "flat">("folder");
 	let assetPath = $state<string[]>([]);
+	let selecting = $state(false);
+	let picked = $state<Set<string>>(new Set());
 	let genSort = $state("new");
 	let genImages = $state<GeneratedImage[]>([]);
 	let genLoading = $state(false);
 	let genLoadedFor = "";
 
+	$effect(() => {
+		if (!selecting) picked = new Set();
+	});
+
+	// 관리용 빈 폴더 보관 (에셋이 들어가기 전에도 폴더가 보이도록)
+	const CHAR_FOLDERS_KEY = "sc.charAssets.customFolders";
+	function loadCharFolders(): Record<string, string[]> {
+		try {
+			const raw = localStorage.getItem(CHAR_FOLDERS_KEY);
+			return raw ? (JSON.parse(raw) as Record<string, string[]>) : {};
+		} catch {
+			return {};
+		}
+	}
+	let customFoldersByChar = $state<Record<string, string[]>>(loadCharFolders());
+	const customFolders = $derived(customFoldersByChar[charId] ?? []);
+	function saveCustomFolders(next: string[]) {
+		customFoldersByChar = { ...customFoldersByChar, [charId]: next };
+		try {
+			localStorage.setItem(CHAR_FOLDERS_KEY, JSON.stringify(customFoldersByChar));
+		} catch {}
+	}
+	async function createFolder() {
+		const name = await promptText({ title: $_("imagesPage.newFolderTitle"), message: $_("imagesPage.newFolderMsg"), input: { value: "", placeholder: $_("imagesPage.newFolderPlaceholder") }, confirmLabel: $_("common.create") });
+		const clean = name?.trim().replace(/[\\/]+/g, "/").replace(/^\/+|\/+$/g, "");
+		if (!clean) return;
+		const full = assetPath.length ? `${assetPath.join("/")}/${clean}` : clean;
+		if (!customFolders.includes(full)) saveCustomFolders([...customFolders, full]);
+		viewMode = "folder";
+	}
+	async function moveAssetFolder(img: CharacterImage) {
+		const f = await promptText({ title: $_("chatPanel.folderPromptTitle"), message: $_("chatPanel.folderPromptMsg"), input: { value: img.folder, placeholder: $_("chatPanel.folderPlaceholder") }, confirmLabel: $_("chatPanel.moveConfirm") });
+		if (f === null || f === undefined || f.trim() === img.folder) return;
+		await library.updateImage(img, { folder: f.trim() });
+	}
+	function pickAsset(id: string) {
+		const next = new Set(picked);
+		if (next.has(id)) next.delete(id);
+		else next.add(id);
+		picked = next;
+	}
+	async function removePickedAssets() {
+		const list = assets.filter((a) => picked.has(a.id));
+		if (!list.length) return;
+		if (!(await confirmAction({ title: $_("charGallery.deleteAssetTitle"), message: $_("chatPanel.deleteAssetsMsg", { values: { count: list.length } }), confirmLabel: $_("common.delete"), danger: true }))) return;
+		for (const a of list) await library.removeImage(a);
+		picked = new Set();
+		selecting = false;
+	}
+
 	const assets = $derived(library.images[charId] ?? []);
 	const convIds = $derived(new Set(library.conversations.filter((c) => c.characterId === charId).map((c) => c.id)));
-	const folders = $derived([...new Set(assets.map((a) => a.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko", { numeric: true })));
+	const folders = $derived([...new Set([...assets.map((a) => a.folder).filter(Boolean), ...customFolders])].sort((a, b) => a.localeCompare(b, "ko", { numeric: true })));
 	const activeVersion = $derived(library.assetVersion[charId] ?? null);
 	const currentFolderKey = $derived(joinFolderPath(assetPath));
 	const currentFolderActive = $derived(matchesAssetVersion(currentFolderKey, activeVersion));
@@ -52,10 +105,11 @@
 
 	const filteredAssets = $derived.by(() => {
 		const q = query.trim().toLowerCase();
+		const stateFilters = selectedFilters.filter((f) => f === "on" || f === "off");
+		const folderFilters = selectedFilters.filter((f) => f.startsWith("folder:"));
 		const list = assets.filter((a) => {
-			if (assetFilter === "on" && !a.enabled) return false;
-			if (assetFilter === "off" && a.enabled) return false;
-			if (assetFilter.startsWith("folder:") && (a.folder ?? "") !== assetFilter.slice(7)) return false;
+			if (stateFilters.length && !stateFilters.some((f) => (f === "on" ? a.enabled : !a.enabled))) return false;
+			if (folderFilters.length && !folderFilters.some((f) => (a.folder ?? "") === f.slice(7))) return false;
 			return !q || a.key.toLowerCase().includes(q) || (a.folder ?? "").toLowerCase().includes(q);
 		});
 		if (assetSort === "name") return [...list].sort((a, b) => a.key.localeCompare(b.key, "ko"));
@@ -63,8 +117,25 @@
 		return list;
 	});
 
-	const useFolderTree = $derived(!query.trim() && !assetFilter.startsWith("folder:"));
-	const browsedAssets = $derived(browseFolder(filteredAssets, (a) => splitFolderPath(a.folder), assetPath));
+	const useFolderTree = $derived(viewMode === "folder" && !query.trim() && !selectedFilters.some((f) => f.startsWith("folder:")));
+	const browsedAssets = $derived.by(() => {
+		const base = browseFolder(filteredAssets, (a) => splitFolderPath(a.folder), assetPath);
+		const existing = new Set(base.subfolders.map((f) => f.name.toLowerCase()));
+		const extra = [...base.subfolders];
+		const prefix = assetPath.map((s) => s.toLowerCase());
+		for (const cf of customFolders) {
+			const segs = splitFolderPath(cf);
+			if (segs.length <= prefix.length) continue;
+			if (!prefix.every((p, i) => segs[i].toLowerCase() === p)) continue;
+			const child = segs[prefix.length];
+			if (!existing.has(child.toLowerCase())) {
+				existing.add(child.toLowerCase());
+				extra.push({ name: child, path: [...assetPath, child], count: 0 });
+			}
+		}
+		extra.sort((a, b) => a.name.localeCompare(b.name, "ko", { numeric: true }));
+		return { subfolders: extra, directItems: base.directItems };
+	});
 	const visibleAssets = $derived(useFolderTree ? browsedAssets.directItems : filteredAssets);
 
 	const charGenImages = $derived.by(() => {
@@ -142,7 +213,11 @@
 		/>
 		<div class="right">
 			{#if sub === "assets"}
-				<ListToolbar bind:query bind:filter={assetFilter} bind:sort={assetSort} placeholder={$_("charGallery.searchAssetPlaceholder")} filters={ASSET_FILTERS} sorts={ASSET_SORTS}>
+				<ListToolbar bind:query multiFilter bind:selectedFilters bind:sort={assetSort} bind:selecting placeholder={$_("charGallery.searchAssetPlaceholder")} filters={ASSET_FILTERS} sorts={ASSET_SORTS} canSelect={!!assets.length}>
+					<IconButton size="sm" label={viewMode === "folder" ? $_("imagesPage.viewAll") : $_("imagesPage.viewFolders")} active={viewMode === "folder"} onclick={() => (viewMode = viewMode === "folder" ? "flat" : "folder")}>
+						{#if viewMode === "folder"}<FolderTree />{:else}<LayoutGrid />{/if}
+					</IconButton>
+					<IconButton size="sm" label={$_("imagesPage.newFolderTitle")} onclick={createFolder}><FolderPlus /></IconButton>
 					<Button size="sm" variant="secondary" onclick={uploadZip}>{#snippet icon()}<FolderArchive />{/snippet}ZIP</Button>
 					<Button size="sm" variant="primary" onclick={uploadAssets}>{#snippet icon()}<ImagePlus />{/snippet}{$_("charGallery.addAssetBtn")}</Button>
 				</ListToolbar>
@@ -153,6 +228,9 @@
 	</div>
 
 	{#if sub === "assets"}
+		{#if selecting}
+			<SelectBar count={picked.size} unit={$_("common.unitImage")} onall={() => (picked = new Set(visibleAssets.map((a) => a.id)))} onclear={() => (picked = new Set())} ondelete={removePickedAssets} />
+		{/if}
 		{#if folders.length && useFolderTree}
 			<div class="folder-toolbar">
 				<nav class="crumb-nav" aria-label={$_("charGallery.assetVersionLabel")}>
@@ -211,7 +289,7 @@
 		{#if visibleAssets.length}
 			<div class="grid">
 				{#each visibleAssets as img (img.id)}
-					<div class="card" class:off={!img.enabled || !matchesAssetVersion(img.folder, activeVersion)}>
+					<div class="card" class:off={!img.enabled || !matchesAssetVersion(img.folder, activeVersion)} class:picked={selecting && picked.has(img.id)} onclick={() => selecting && pickAsset(img.id)}>
 						<div class="thumb">
 							{#if imageSrc(img)}
 								<img src={imageSrc(img)} alt={img.key} loading="lazy" />
@@ -225,6 +303,7 @@
 							<div class="bot-row">
 								{#if img.folder && !useFolderTree}<Badge>{img.folder}</Badge>{:else}<span></span>{/if}
 								<div class="acts">
+									<IconButton size="sm" label={$_("chatPanel.folderPromptTitle")} onclick={() => moveAssetFolder(img)}><FolderInput /></IconButton>
 									<IconButton size="sm" label={$_("charGallery.renameKeyAria")} onclick={() => renameAsset(img)}><Pencil /></IconButton>
 									<IconButton size="sm" variant="danger" label={$_("common.delete")} onclick={() => removeAsset(img)}><Trash2 /></IconButton>
 								</div>
@@ -305,6 +384,10 @@
 	}
 	.card.off {
 		opacity: 0.55;
+	}
+	.card.picked {
+		border-color: var(--accent);
+		box-shadow: 0 0 0 2px var(--accent);
 	}
 	.thumb {
 		aspect-ratio: 3 / 4;

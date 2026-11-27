@@ -13,14 +13,15 @@
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 
-	onMount(() => void plugins.load());
+	onMount(() => {
+		if (!plugins.loaded) void plugins.load();
+	});
 
 	const GROUPS = $derived<{ title: string; ids: PluginId[] }[]>([
 		{ title: $_("corePlugins.groups.screen"), ids: ["phone", "game", "widget"] },
 		{ title: $_("corePlugins.groups.chat"), ids: ["chat.images", "html", "regex", "lint", "rewrite", "status"] },
 		{ title: $_("corePlugins.groups.ai"), ids: ["translate", "tts", "imagegen", "memory", "summary", "ghostwrite", "slash"] },
 		{ title: $_("corePlugins.groups.data"), ids: ["sync"] },
-		{ title: $_("corePlugins.groups.ext"), ids: ["community"] },
 	]);
 	/** 세부 설정 탭이 있는 플러그인 */
 	const TAB: Partial<Record<PluginId, SettingsTab>> = { phone: "phone", widget: "widget", regex: "regex", translate: "translate", tts: "tts", imagegen: "imagegen", sync: "sync", community: "community", lint: "lint", memory: "memory", summary: "summary", rewrite: "rewrite", ghostwrite: "ghostwrite", slash: "quickreply" };

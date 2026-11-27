@@ -61,10 +61,15 @@ import type { Snippet } from "svelte";
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-		flex-shrink: 0;
+		flex: 0 1 auto;
+		min-width: 0;
 		/* 행보다 넓은 조작 요소(색 목록·버튼 둘 이상)는 행 폭 안에서 줄을 바꿈 */
-		max-width: 400px;
+		max-width: min(400px, 100%);
 		flex-wrap: wrap;
+	}
+	.ctl > :global(*) {
+		max-width: 100%;
+		min-width: 0;
 	}
 	/* 글이 길어도 단어 중간이 아니라 칸 안에서 줄바꿈 */
 	.txt {

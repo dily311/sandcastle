@@ -266,7 +266,7 @@
 				<SplitButton label={$_("common.create")} onclick={create} menuLabel={$_("common.import")} items={[{ label: $_("lorebook.importJson"), icon: Upload, onselect: importFiles }]} />
 			</ListToolbar>
 		</header>
-		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(shown.map((b) => b.id)))} ondelete={removePicked} />{/if}
+		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(shown.map((b) => b.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} />{/if}
 		{#if lorebook.books.length}
 			<ul class="book-list">
 				{#each shown as b (b.id)}
@@ -299,7 +299,15 @@
 								<span class="book-icon" aria-hidden="true"><BookOpen /></span>
 							{/if}
 							<div class="book-main">
-								<b class="book-title">{b.name}</b>
+								<div class="book-title-row">
+									<b class="book-title">{b.name}</b>
+									{#if !selecting}
+										<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+										<span class="book-more" onclick={(e) => e.stopPropagation()}>
+											<IconButton label={$_("lorebook.itemMenuAria", { values: { name: b.name } })} size="sm" variant="ghost" onclick={(e) => bookMenu(e, b)}><Ellipsis /></IconButton>
+										</span>
+									{/if}
+								</div>
 								{#if b.description}<p class="book-desc">{b.description}</p>{/if}
 								{#if users.length}
 									<div class="book-badges">
@@ -312,11 +320,7 @@
 							</div>
 							<span class="book-meta">{$_("lorebook.bookMeta", { values: { entries: n?.entries ?? 0 } })}{n && n.enabled !== n.entries ? $_("lorebook.bookMetaEnabled", { values: { enabled: n.enabled } }) : ""} · {relative(b.updatedAt)}</span>
 							{#if !selecting}
-								<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-								<span class="book-actions" onclick={(e) => e.stopPropagation()}>
-									<IconButton label={$_("lorebook.itemMenuAria", { values: { name: b.name } })} size="sm" variant="ghost" onclick={(e) => bookMenu(e, b)}><Ellipsis /></IconButton>
-									<span class="book-chev" aria-hidden="true"><ChevronRight /></span>
-								</span>
+								<span class="book-chev" aria-hidden="true"><ChevronRight /></span>
 							{/if}
 						</div>
 					</li>
@@ -514,17 +518,22 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	.book-title-row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		min-width: 0;
+	}
+	.book-more {
+		display: inline-flex;
+		align-items: center;
+		flex: none;
+	}
 	.book-badges {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 4px;
 		margin-top: 2px;
-	}
-	.book-actions {
-		display: flex;
-		align-items: center;
-		gap: var(--space-1);
-		flex: none;
 	}
 	.book-chev {
 		display: grid;

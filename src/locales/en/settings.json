@@ -1444,6 +1444,12 @@
 			"dbCheckDesc": "Checks DB integrity and scans for unused files in character folders without deleting anything.",
 			"checkBtn": "Check",
 			"orphanGroup": "Orphaned Chats ({count})",
+			"trashEnabledLabel": "Enable Trash",
+			"trashEnabledDesc": "When off, deleting characters or chats permanently removes them immediately instead of moving to Trash.",
+			"trashManageLabel": "Manage Trash",
+			"trashManageDesc": "Restore or permanently delete trashed items and configure retention.",
+			"orphanManageLabel": "Manage Orphaned Chats",
+			"manageBtn": "Manage",
 			"counts": {
 				"characters": "Characters",
 				"conversations": "Chats",

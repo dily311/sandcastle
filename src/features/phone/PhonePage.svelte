@@ -15,10 +15,11 @@
 	import { promptText } from "$shared/stores/confirm.svelte";
 	import { nav, type PhoneApp } from "$app/nav.svelte";
 	import { library, type Conversation } from "$features/character/library.svelte";
-	import { lookup, phone, WALLPAPERS, wallpaperCss, type Who } from "./phone.svelte";
+	import { lookup, phone, wallpaperCss, type Who } from "./phone.svelte";
 	import PhoneRoom from "./PhoneRoom.svelte";
 	import PhoneProfile, { type ProfileTarget } from "./PhoneProfile.svelte";
 	import PhonePanel from "./PhonePanel.svelte";
+	import PhoneSettings from "./PhoneSettings.svelte";
 	import PhoneAlbum from "./PhoneAlbum.svelte";
 	import PhoneCamera from "./PhoneCamera.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
@@ -483,36 +484,8 @@
 					<span><strong>{owner.name}</strong><small>{$_("phoneUi.phoneOwnerMeta", { values: { kind: phone.isCharacterPhone ? $_("phoneUi.kindChar") : $_("phoneUi.kindPersonaShort") } })}</small></span>
 					<ChevronRight />
 				</button>
-				<p class="section">{$_("phoneUi.personaPhonesSec")}</p>
-				<div class="group">
-					{#each library.personas as p (p.id)}
-						{@const on = phone.prefs.owner?.kind === "persona" && phone.prefs.owner.id === p.id}
-						<button class="opt" onclick={() => phone.switchOwner({ kind: "persona", id: p.id })}>
-							<Avatar name={p.name} src={fileSrc(p.avatar)} fit={p.avatarFit} color={p.color || null} size={28} />{p.name}
-							{#if on}<span class="check">✓</span>{/if}
-						</button>
-					{/each}
-				</div>
-				<p class="section">{$_("phoneUi.charPhonesSec")}</p>
-				<div class="group">
-					{#each library.characters as c (c.id)}
-						{@const on = phone.prefs.owner?.kind === "character" && phone.prefs.owner.id === c.id}
-						<button class="opt" onclick={() => phone.switchOwner({ kind: "character", id: c.id })}>
-							<Avatar name={c.name} src={fileSrc(c.avatar)} fit={c.avatarFit} color={c.color} size={28} />{c.name}
-							{#if on}<span class="check">✓</span>{/if}
-						</button>
-					{/each}
-				</div>
-				<p class="section">{$_("phoneUi.wallpaperSec")}</p>
-				<div class="walls">
-					{#each Object.entries(WALLPAPERS) as [id, bg] (id)}
-						<button class="wall" class:on={phone.wallpaper === id} style:background={bg} aria-label={$_("phoneUi.wallpaperAria", { values: { id } })} onclick={() => phone.setWallpaper(id)}></button>
-					{/each}
-				</div>
-				<p class="section">{$_("phoneUi.displaySec")}</p>
-				<div class="group">
-					<button class="opt" onclick={() => phone.setDisplay("mockup")}>{$_("phoneUi.displayMockup")}{#if phone.prefs.display === "mockup"}<span class="check">✓</span>{/if}</button>
-					<button class="opt" onclick={() => phone.setDisplay("full")}>{$_("phoneUi.displayFull")}{#if phone.prefs.display === "full"}<span class="check">✓</span>{/if}</button>
+				<div class="settings-body">
+					<PhoneSettings />
 				</div>
 			</div>
 		{/if}
@@ -545,13 +518,17 @@
 		justify-content: center;
 		height: 100%;
 		padding: var(--space-6);
-		background:
-			radial-gradient(circle at 30% 20%, var(--accent-soft), transparent 55%),
-			var(--bg-sunken);
+		background: var(--bg-sunken);
 		overflow: auto;
+	}
+	:global(:root[data-bg-image]) .stage {
+		background: transparent;
 	}
 	.stage.full {
 		padding: 0;
+	}
+	.settings-body {
+		padding: 16px;
 	}
 	.device {
 		position: relative;

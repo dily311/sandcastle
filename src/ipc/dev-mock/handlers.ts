@@ -25,6 +25,7 @@ const db = {
 		lastPlayedGameId: null,
 		phoneModePrompt: "[폰 메신저 대화]",
 		usageRetentionDays: null,
+		trashEnabled: true,
 		trashRetentionDays: 30,
 		checkUpdatesOnStart: false,
 		cgGroupVariants: false,

@@ -70,7 +70,7 @@
 </script>
 
 {#if conv && session && shared.has(panel.tab)}
-	<ChatPanel {conv} {session} {chapters} onjump={onjump ?? (() => {})} {oncard} {onopen} {draft} />
+	<ChatPanel {conv} {session} {chapters} onjump={onjump ?? (() => {})} {oncard} {onopen} {me} {draft} />
 {:else if shared.has(panel.tab)}
 	<div class="panel-body">
 		<p class="hint">{$_("phoneExtra.openRoomHint", { values: { what: panel.tab === "context" ? $_("phoneExtra.whatContext") : $_("phoneExtra.whatSettings") } })}</p>
