@@ -101,6 +101,45 @@ pub fn map_qr_set(json: &Value, fallback_name: &str, warnings: &mut Vec<String>)
     })
 }
 
+/// 샌드캐슬 빠른 답장 세트 → SillyTavern QuickReplies/*.json 모양
+pub fn qr_set_to_st(set: &crate::models::quick_reply::QuickReplySet) -> Value {
+    let qr_list: Vec<Value> = set
+        .items
+        .iter()
+        .enumerate()
+        .map(|(idx, item)| {
+            serde_json::json!({
+                "id": idx + 1,
+                "icon": "",
+                "showLabel": false,
+                "label": item.label,
+                "title": item.label,
+                "message": item.message,
+                "contextList": [],
+                "preventAutoExecute": true,
+                "isHidden": item.hidden,
+                "executeOnStartup": false,
+                "executeOnUser": false,
+                "executeOnAi": false,
+                "executeOnChatChange": false,
+                "executeOnGroupMemberDraft": false,
+                "executeOnNewChat": false,
+                "automationId": "",
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "version": 2,
+        "name": set.name,
+        "disableSend": !set.auto_send,
+        "placeBeforeInput": false,
+        "injectInput": false,
+        "color": "rgba(0, 0, 0, 0)",
+        "onlyBorderColor": false,
+        "qrList": qr_list,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

@@ -233,6 +233,7 @@ pub async fn export_game_session(state: State<'_, AppState>, session_id: String,
             created_at: messages.first().map_or(0, |m| m.created_at),
             conv_meta: None,
             messages: &messages,
+            persona_file: None,
         },
         &JsonlOptions::default(),
     );
@@ -369,6 +370,7 @@ pub async fn export_conversation(state: State<'_, AppState>, id: String, format:
                 created_at: conv.created_at,
                 conv_meta: conv.meta.as_ref(),
                 messages: &messages,
+                persona_file: None,
             },
             &JsonlOptions {
                 cg_as_img: format == "jsonl-img",

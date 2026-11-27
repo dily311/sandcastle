@@ -221,10 +221,10 @@ export const commands = {
 	detectSillytavern: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<SillyTavernKind>("detect_sillytavern", { path }, options),
 	/**
 	 *  SillyTavern 전체 데이터 가져오기 (사용자 폴더 `data/default-user`를 압축한 zip).
-	 *  캐릭터·채팅·로어북·프리셋·정규식·페르소나를 새로 만들기만 한다 (지금 데이터는 그대로).
+	 *  캐릭터·이미지 에셋·채팅·로어북·프리셋·정규식·페르소나·배경·빠른 답장을 새로 만들기만 한다 (지금 데이터는 그대로).
 	 */
 	importSillytavernData: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<SillyTavernDataImport>("import_sillytavern_data", { path }, options),
-	/**  샌드캐슬 데이터를 SillyTavern 사용자 폴더 모양 zip으로 (캐릭터 카드·채팅·로어북·페르소나·전역 정규식) */
+	/**  샌드캐슬 데이터를 SillyTavern 사용자 폴더 모양 zip으로 (캐릭터 카드·이미지 에셋·채팅·로어북·페르소나·전역 정규식·배경·빠른 답장) */
 	exportSillytavernData: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<SillyTavernDataExport>("export_sillytavern_data", { path }, options),
 	/**  프리셋 하나를 SillyTavern Chat Completion 프리셋(.json)으로 (프리셋에 묶인 정규식 포함) */
 	exportPresetSillytavern: (id: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("export_preset_sillytavern", { id, path }, options),
@@ -5205,22 +5205,28 @@ export type Severity = "error" | "warning";
 
 export type SillyTavernDataExport = {
 	characters: number,
+	characterImages: number,
 	chats: number,
 	books: number,
 	presets: number,
 	personas: number,
 	regex: number,
+	backgrounds: number,
+	quickReplies: number,
 	/**  넣지 못한 것 (이름: 이유) */
 	warnings: string[],
 };
 
 export type SillyTavernDataImport = {
 	characters: number,
+	characterImages: number,
 	chats: number,
 	books: number,
 	presets: number,
 	regex: number,
 	personas: number,
+	backgrounds: number,
+	quickReplies: number,
 	/**  가져오지 못했거나 건너뛴 것 (파일 이름: 이유) */
 	warnings: string[],
 };

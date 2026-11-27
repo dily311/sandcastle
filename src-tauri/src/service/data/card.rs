@@ -16,6 +16,13 @@ use crate::{
 
 /// 카드 JSON (V2)
 pub fn card_json(c: &Character, book_name: Option<&str>, entries: &[WorldInfoEntry]) -> Value {
+    let mut extensions = serde_json::Map::new();
+    if let Some(world) = book_name.filter(|s| !s.trim().is_empty()) {
+        extensions.insert("world".into(), json!(world));
+    }
+    if c.favorite {
+        extensions.insert("fav".into(), json!(true));
+    }
     let mut data = json!({
         "name": c.name,
         "description": c.description,
@@ -30,7 +37,8 @@ pub fn card_json(c: &Character, book_name: Option<&str>, entries: &[WorldInfoEnt
         "tags": c.tags,
         "creator": "",
         "character_version": "",
-        "extensions": {},
+        "fav": c.favorite,
+        "extensions": Value::Object(extensions),
     });
     if !entries.is_empty() {
         data["character_book"] = json!({

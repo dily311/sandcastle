@@ -160,6 +160,12 @@ pub fn map_card(card: &Value) -> Result<ImportedCharacter> {
     };
 
     let regex = map_regex_scripts(&data["extensions"]["regex_scripts"], RegexScope::Character, None, &mut warnings);
+    let fav_val = |v: &Value| match v {
+        Value::Bool(b) => *b,
+        Value::String(s) => s.eq_ignore_ascii_case("true"),
+        _ => false,
+    };
+    let favorite = fav_val(&data["fav"]) || fav_val(&card["fav"]) || fav_val(&data["extensions"]["fav"]);
 
     Ok(ImportedCharacter {
         character: CharacterInput {
@@ -178,7 +184,7 @@ pub fn map_card(card: &Value) -> Result<ImportedCharacter> {
             category: None,
             default_persona_id: None,
             default_prompt_preset_id: None,
-            favorite: false,
+            favorite,
         },
         book,
         regex,

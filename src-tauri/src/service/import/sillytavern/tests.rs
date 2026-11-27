@@ -583,8 +583,11 @@ fn st_zip_unpacks_only_what_it_imports_and_skips_oversized() {
     for (name, bytes) in [
         ("u/characters/a.png", vec![1u8; 10]),
         ("u/characters/a/joy.png", vec![1; 10]),
+        ("u/characters/a/v2/sad.png", vec![1; 10]),
         ("u/chats/a/c.jsonl", vec![1; 10]),
         ("u/backgrounds/bg.png", vec![1; 10]),
+        ("u/QuickReplies/qr.json", b"{}".to_vec()),
+        ("u/extensions/ext/index.js", vec![1; 10]),
         ("u/settings.json", b"{}".to_vec()),
         ("u/worlds/big.json", vec![b' '; 5000]),
     ] {
@@ -599,10 +602,13 @@ fn st_zip_unpacks_only_what_it_imports_and_skips_oversized() {
     };
     let skipped = data::extract_zip(&zip_path, &out, limits).unwrap();
     assert!(out.join("u/characters/a.png").is_file());
+    assert!(out.join("u/characters/a/joy.png").is_file(), "캐릭터 에셋 이미지는 푼다");
+    assert!(out.join("u/characters/a/v2/sad.png").is_file(), "하위 버전 폴더 에셋도 푼다");
     assert!(out.join("u/chats/a/c.jsonl").is_file());
+    assert!(out.join("u/backgrounds/bg.png").is_file(), "배경 이미지는 푼다");
+    assert!(out.join("u/QuickReplies/qr.json").is_file(), "빠른 답장은 푼다");
     assert!(out.join("u/settings.json").is_file());
-    assert!(!out.join("u/characters/a/joy.png").exists(), "표정 그림은 풀지 않음");
-    assert!(!out.join("u/backgrounds").exists(), "배경은 풀지 않음");
+    assert!(!out.join("u/extensions").exists(), "확장 프로그램은 풀지 않음");
     assert!(!out.join("u/worlds/big.json").exists());
     assert_eq!(skipped.len(), 1, "{skipped:?}");
     assert!(skipped[0].starts_with("u/worlds/big.json"));
@@ -642,7 +648,7 @@ async fn st_data_export_round_trips_through_our_own_import() {
     let before_personas = crate::db::conversation::get_all_personas(&db).await.unwrap().len();
 
     let zip_path = dir.path().join("out.zip");
-    let r = data_export::export_data_zip(&db, &zip_path).await.unwrap();
+    let r = data_export::export_data_zip(&db, dir.path(), &zip_path).await.unwrap();
     assert_eq!((r.characters, r.chats, r.books, r.regex), (1, 1, 1, 1), "{:?}", r.warnings);
     assert_eq!(r.personas, before_personas);
 
@@ -980,7 +986,7 @@ async fn st_data_export_and_import_emit_progress_up_to_total() {
     let zip_path = app.path().join("exported-st.zip");
     let export_events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let export_sink = export_events.clone();
-    let exported = data_export::export_data_zip_with_progress(&db, &zip_path, &move |p| {
+    let exported = data_export::export_data_zip_with_progress(&db, app.path(), &[], &zip_path, &move |p| {
         export_sink.lock().unwrap().push(p);
     })
     .await
@@ -1013,4 +1019,187 @@ async fn st_data_export_and_import_emit_progress_up_to_total() {
         let evs = zip_import_events.lock().unwrap();
         assert!(evs.iter().any(|p| p.phase == "extracting" && p.current == p.total && p.total.unwrap_or(0) > 0));
     }
+}
+
+#[tokio::test]
+async fn st_data_round_trips_persona_alias_connections_assets_backgrounds_quick_replies_and_fav() {
+    let db = pool().await;
+    let app = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let u = src.path();
+    for d in ["worlds", "characters/Aria/v2", "chats/Aria", "User Avatars", "backgrounds", "QuickReplies"] {
+        std::fs::create_dir_all(u.join(d)).unwrap();
+    }
+
+    let mut png_bytes = vec![];
+    image::RgbImage::from_pixel(4, 4, image::Rgb([12, 34, 56]))
+        .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+        .unwrap();
+
+    write(
+        &u.join("worlds"),
+        "Academy.json",
+        json!({ "entries": { "0": { "key": ["halo"], "content": "Neutral zone academy" } } })
+            .to_string()
+            .as_bytes(),
+    );
+    write(
+        &u.join("characters"),
+        "Aria.json",
+        json!({
+            "spec": "chara_card_v2",
+            "data": {
+                "name": "Aria",
+                "first_mes": "Welcome.",
+                "fav": true,
+                "extensions": { "world": "Academy" }
+            }
+        })
+        .to_string()
+        .as_bytes(),
+    );
+    write(&u.join("characters/Aria"), "smile.png", &png_bytes);
+    write(&u.join("characters/Aria/v2"), "happy.png", &png_bytes);
+    let chat_jsonl = format!(
+        "{}\n{}\n",
+        json!({ "user_name": "Po", "character_name": "Aria", "chat_metadata": {} }),
+        json!({ "name": "Aria", "is_user": false, "is_system": false, "send_date": "2026-03-18T12:00:00Z", "mes": "Hello Po!" }),
+    );
+    write(&u.join("chats/Aria"), "episode1.jsonl", chat_jsonl.as_bytes());
+    write(&u.join("User Avatars"), "po.png", &png_bytes);
+    write(&u.join("backgrounds"), "night.png", &png_bytes);
+    write(
+        &u.join("QuickReplies"),
+        "Actions.json",
+        json!({
+            "version": 2,
+            "name": "Actions",
+            "disableSend": true,
+            "qrList": [{ "label": "Nod", "message": "*nods*", "isHidden": false }]
+        })
+        .to_string()
+        .as_bytes(),
+    );
+    write(
+        u,
+        "settings.json",
+        json!({
+            "power_user": {
+                "default_persona": "po.png",
+                "personas": { "po.png": "Po" },
+                "persona_descriptions": {
+                    "po.png": {
+                        "description": "Fallen angel",
+                        "title": "천지청:시민상담부",
+                        "lorebook": "Academy",
+                        "connections": [
+                            { "type": "character", "id": "Aria.png" },
+                            { "type": "chat", "id": "episode1" }
+                        ]
+                    }
+                }
+            }
+        })
+        .to_string()
+        .as_bytes(),
+    );
+
+    let r = data::import_data_dir(&db, app.path(), u).await.unwrap();
+    assert_eq!(
+        (r.characters, r.character_images, r.chats, r.books, r.personas, r.backgrounds, r.quick_replies),
+        (1, 2, 1, 1, 1, 1, 1),
+        "{:?}",
+        r.warnings
+    );
+    assert_eq!(r.imported_backgrounds.len(), 1);
+    assert!(std::path::Path::new(&r.imported_backgrounds[0]).is_file());
+
+    let chars = crate::db::conversation::get_all_characters(&db).await.unwrap();
+    let aria = chars.iter().find(|c| c.name == "Aria").unwrap();
+    let personas = crate::db::conversation::get_all_personas(&db).await.unwrap();
+    let po = personas.iter().find(|p| p.name == "Po").unwrap();
+    let books = crate::db::conversation::get_all_worldinfo_books(&db).await.unwrap();
+    let academy = books.iter().find(|b| b.name == "Academy").unwrap();
+    let convs = crate::db::conversation::get_all_conversations(&db).await.unwrap();
+    let ep1 = convs.iter().find(|c| c.title == "episode1").unwrap();
+    let imgs = crate::db::character_image::get_character_images(&db, &aria.id, false).await.unwrap();
+    let qrs = crate::db::quick_reply::get_all_quick_reply_sets(&db).await.unwrap();
+
+    assert!(aria.favorite, "카드 fav → favorite");
+    assert_eq!(
+        aria.default_persona_id.as_deref(),
+        Some(po.id.as_str()),
+        "character connection → default_persona_id"
+    );
+    assert_eq!(ep1.persona_id, po.id, "chat connection → conversation.persona_id");
+    assert_eq!(po.alias.as_deref(), Some("천지청:시민상담부"), "ST title → SC alias");
+    assert_eq!(po.world_info_ids, vec![academy.id.clone()], "ST lorebook → persona.world_info_ids");
+    assert!(po.is_system_default, "ST default_persona → is_system_default");
+    assert!(imgs.iter().any(|i| i.key == "smile" && i.folder.is_empty()));
+    assert!(imgs.iter().any(|i| i.key == "happy" && i.folder == "v2"));
+    assert_eq!(qrs.len(), 1);
+    assert_eq!(qrs[0].name, "Actions");
+    assert!(!qrs[0].auto_send);
+
+    // 내보내기 → 다시 가져오기로 왕복 검증
+    let zip_path = app.path().join("roundtrip-st.zip");
+    let exported = data_export::export_data_zip_with_progress(&db, app.path(), &r.imported_backgrounds, &zip_path, &|_| {})
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            exported.characters,
+            exported.character_images,
+            exported.chats,
+            exported.books,
+            exported.backgrounds,
+            exported.quick_replies,
+        ),
+        (1, 2, 1, 1, 1, 1),
+        "{:?}",
+        exported.warnings
+    );
+
+    let mut z = zip::ZipArchive::new(std::fs::File::open(&zip_path).unwrap()).unwrap();
+    let mut pjson = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("default-user/personas.json").unwrap(), &mut pjson).unwrap();
+    let pval: serde_json::Value = serde_json::from_str(&pjson).unwrap();
+    assert_eq!(pval["default_persona"], "Po.png");
+    assert_eq!(pval["persona_descriptions"]["Po.png"]["title"], "천지청:시민상담부");
+    assert_eq!(pval["persona_descriptions"]["Po.png"]["lorebook"], "Academy");
+    let conns = pval["persona_descriptions"]["Po.png"]["connections"].as_array().unwrap();
+    assert!(conns.iter().any(|c| c["type"] == "character" && c["id"] == "Aria.png"));
+    assert!(conns.iter().any(|c| c["type"] == "chat" && c["id"] == "episode1"));
+
+    let db2 = pool().await;
+    let app2 = tempfile::tempdir().unwrap();
+    let back = data::import_data_zip(&db2, app2.path(), &zip_path).await.unwrap();
+    assert_eq!(
+        (
+            back.characters,
+            back.character_images,
+            back.chats,
+            back.books,
+            back.backgrounds,
+            back.quick_replies
+        ),
+        (1, 2, 1, 1, 1, 1),
+        "{:?}",
+        back.warnings
+    );
+    let chars2 = crate::db::conversation::get_all_characters(&db2).await.unwrap();
+    let aria2 = chars2.iter().find(|c| c.name == "Aria").unwrap();
+    let personas2 = crate::db::conversation::get_all_personas(&db2).await.unwrap();
+    let po2 = personas2.iter().find(|p| p.name == "Po").unwrap();
+    let convs2 = crate::db::conversation::get_all_conversations(&db2).await.unwrap();
+    let ep1_2 = convs2.iter().find(|c| c.title == "episode1").unwrap();
+    let imgs2 = crate::db::character_image::get_character_images(&db2, &aria2.id, false).await.unwrap();
+    assert!(aria2.favorite);
+    assert_eq!(aria2.default_persona_id.as_deref(), Some(po2.id.as_str()));
+    assert_eq!(ep1_2.persona_id, po2.id);
+    assert_eq!(po2.alias.as_deref(), Some("천지청:시민상담부"));
+    assert!(po2.is_system_default);
+    assert_eq!(po2.world_info_ids.len(), 1);
+    assert!(imgs2.iter().any(|i| i.key == "smile" && i.folder.is_empty()));
+    assert!(imgs2.iter().any(|i| i.key == "happy" && i.folder == "v2"));
 }

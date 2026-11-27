@@ -1,12 +1,14 @@
 //! SillyTavern 전체 데이터 가져오기 (5-E-20-4-1).
 //! SillyTavern의 사용자 폴더(`data/default-user`)를 압축한 zip — 또는 그 폴더 — 에서 한 번에 가져온다.
 //!
-//! 순서: 로어북(worlds) → 캐릭터(characters, 카드의 `extensions.world`로 로어북 연결) → 채팅(chats/<캐릭터 파일 이름>)
-//! → 프리셋(OpenAI Settings) → 정규식(settings.json의 extension_settings.regex, 전역) → 페르소나(settings.json의 power_user + User Avatars).
+//! 순서: 로어북(worlds) → 캐릭터(characters, 카드의 `extensions.world`로 로어북 연결) → 캐릭터 이미지 에셋(characters/<이름>/, 하위 폴더=버전)
+//! → 채팅(chats/<캐릭터 파일 이름>) → 프리셋(OpenAI Settings) → 전역 정규식(settings.json의 extension_settings.regex)
+//! → 페르소나(settings.json의 power_user 또는 personas.json + User Avatars, 별칭·로어북·봇/채팅 연결 포함)
+//! → 배경(backgrounds) → 빠른 답장(QuickReplies).
 //! 하나가 실패해도 나머지는 계속하고, 실패·건너뛴 것은 warnings로 돌려준다. 새로 만들기만 하고 지금 데이터는 고치지 않는다
-//! (다시 가져오면 같은 것이 한 벌 더 생긴다). 단체 채팅·배경·테마·확장 프로그램은 가져오지 않는다.
+//! (다시 가져오면 같은 것이 한 벌 더 생긴다). 단체 채팅·테마·확장 프로그램은 가져오지 않는다.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::Read,
     path::{Component, Path, PathBuf},
 };
@@ -45,10 +47,19 @@ pub const ZIP_LIMITS: ZipLimits = ZipLimits {
     ratio: 200,
 };
 
-/// 가져올 파일만: 바로 위 폴더가 아래 중 하나이거나, `chats/<캐릭터>/` 안이거나, `settings.json`.
-/// `characters/<이름>/`(표정 그림)·배경·사용자 그림·확장 프로그램은 쓰지 않으므로 풀지 않는다
+const IMAGE_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "avif"];
+
+fn is_image_name(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| IMAGE_EXTS.iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+/// 가져올 파일만: 바로 위 폴더가 아래 중 하나이거나, `chats/<캐릭터>/` 안이거나,
+/// `characters/<캐릭터>/...` 이미지 에셋, `backgrounds/...` 이미지, `settings.json` / `personas.json`.
 fn wanted(rel: &Path) -> bool {
-    const DIRS: [&str; 10] = [
+    const DIRS: [&str; 11] = [
         "characters",
         "worlds",
         "OpenAI Settings",
@@ -59,6 +70,7 @@ fn wanted(rel: &Path) -> bool {
         "context",
         "User Avatars",
         "groups",
+        "QuickReplies",
     ];
     let parts: Vec<String> = rel
         .components()
@@ -71,20 +83,46 @@ fn wanted(rel: &Path) -> bool {
     if n == 0 || parts.iter().any(|p| p == "__MACOSX" || p.starts_with('.')) {
         return false;
     }
-    parts[n - 1] == "settings.json" || (n >= 2 && DIRS.contains(&parts[n - 2].as_str())) || (n >= 3 && parts[n - 3] == "chats")
+    let last = parts[n - 1].as_str();
+    if last == "settings.json" || last == "personas.json" {
+        return true;
+    }
+    if n >= 2 && DIRS.contains(&parts[n - 2].as_str()) {
+        return true;
+    }
+    if n >= 3 && parts[n - 3] == "chats" {
+        return true;
+    }
+    if is_image_name(last) {
+        // characters/<캐릭터 이름>/[버전 폴더/...]/<이미지>
+        if parts.iter().position(|p| p == "characters").is_some_and(|i| i + 2 < n) {
+            return true;
+        }
+        // backgrounds/[하위 폴더/...]/<이미지>
+        if parts.iter().position(|p| p == "backgrounds").is_some_and(|i| i + 1 < n) {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SillyTavernDataImport {
     pub characters: usize,
+    pub character_images: usize,
     pub chats: usize,
     pub books: usize,
     pub presets: usize,
     pub regex: usize,
     pub personas: usize,
+    pub backgrounds: usize,
+    pub quick_replies: usize,
     /// 가져오지 못했거나 건너뛴 것 (파일 이름: 이유)
     pub warnings: Vec<String>,
+    /// 새로 복사된 배경 이미지 절대 경로 (커맨드에서 ThemeSetting.backgrounds에 등록)
+    #[serde(skip)]
+    pub imported_backgrounds: Vec<String>,
 }
 
 /// zip을 임시 폴더에 풀어 가져온다 (끝나면 지움)
@@ -251,9 +289,15 @@ pub async fn import_data_dir_with_progress(
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or(Value::Null);
+    let personas_backup: Value = std::fs::read(root.join("personas.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or(Value::Null);
 
     let world_files = files_in(&root.join("worlds"), &["json"]);
     let char_files = files_in(&root.join("characters"), &["png", "json"]);
+    let char_asset_dirs = collect_character_asset_dirs(&root.join("characters"));
+    let char_asset_count: usize = char_asset_dirs.values().map(Vec::len).sum();
     let mut chat_dirs: Vec<PathBuf> = std::fs::read_dir(root.join("chats"))
         .map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
         .unwrap_or_default();
@@ -267,11 +311,31 @@ pub async fn import_data_dir_with_progress(
         .collect();
     let chat_file_count: usize = chat_dir_files.iter().map(|(_, f)| f.len()).sum();
     let preset_files = files_in(&root.join("OpenAI Settings"), &["json"]);
+    let bg_files = collect_images_recursive(&root.join("backgrounds"));
+    let qr_files = files_in(&root.join("QuickReplies"), &["json"]);
     let regex_scripts_opt = settings
         .pointer("/extension_settings/regex")
         .filter(|v| v.as_array().is_some_and(|a| !a.is_empty()));
-    let mut persona_items: Vec<(&String, &str)> = settings
-        .pointer("/power_user/personas")
+    let persona_root_from_settings = settings.pointer("/power_user/personas").and_then(Value::as_object).is_some();
+    let personas_obj = if persona_root_from_settings {
+        settings.pointer("/power_user/personas")
+    } else {
+        personas_backup.get("personas")
+    };
+    let persona_descriptions = if persona_root_from_settings {
+        settings.pointer("/power_user/persona_descriptions")
+    } else {
+        personas_backup.get("persona_descriptions")
+    };
+    let default_persona_file: Option<&str> = if persona_root_from_settings {
+        settings.pointer("/power_user/default_persona")
+    } else {
+        personas_backup.get("default_persona")
+    }
+    .and_then(Value::as_str)
+    .map(str::trim)
+    .filter(|s| !s.is_empty());
+    let mut persona_items: Vec<(&String, &str)> = personas_obj
         .and_then(Value::as_object)
         .map(|personas| {
             let mut list: Vec<(&String, &str)> = personas
@@ -282,8 +346,15 @@ pub async fn import_data_dir_with_progress(
             list
         })
         .unwrap_or_default();
-    let total_items =
-        (world_files.len() + char_files.len() + chat_file_count + preset_files.len() + usize::from(regex_scripts_opt.is_some()) + persona_items.len()) as u32;
+    let total_items = (world_files.len()
+        + char_files.len()
+        + char_asset_count
+        + chat_file_count
+        + preset_files.len()
+        + usize::from(regex_scripts_opt.is_some())
+        + persona_items.len()
+        + bg_files.len()
+        + qr_files.len()) as u32;
     let mut done_items = 0u32;
     let throttle = StProgressThrottle::new(progress);
     if total_items > 0 {
@@ -310,6 +381,7 @@ pub async fn import_data_dir_with_progress(
 
     // 2. 캐릭터: 파일 이름(채팅 폴더 이름과 같음) → 새 캐릭터 id
     let mut chars: HashMap<String, String> = HashMap::new();
+    let mut char_names_by_id: HashMap<String, String> = HashMap::new();
     for p in char_files {
         // SillyTavern은 카드에 character_book이 있어도 worlds/<extensions.world>.json으로 꺼내 두고 그쪽을 쓴다.
         // worlds에서 이미 가져온 로어북이 있으면 카드 안의 character_book을 중복 생성하지 않고 worlds 것만 연결한다.
@@ -326,6 +398,7 @@ pub async fn import_data_dir_with_progress(
                         out.warnings.push(format!("{}: 로어북 연결 못 함 ({})", label(&p, &root), e));
                     }
                 }
+                char_names_by_id.insert(character.id.clone(), character.name);
                 chars.insert(stem(&p), character.id);
             }
             Ok(_) => out.warnings.push(format!("{}: 캐릭터 카드가 아님", label(&p, &root))),
@@ -339,6 +412,8 @@ pub async fn import_data_dir_with_progress(
 
     // 3. 채팅: chats/<캐릭터 파일 이름>/*.jsonl. 카드가 없는 폴더는 이름만 있는 캐릭터를 만들어 붙인다.
     //    분기(헤더 chat_metadata.main_chat = 부모 채팅 파일 이름)는 다 가져온 뒤 부모 대화에 잇는다
+    let mut chats_by_stem: HashMap<String, Vec<String>> = HashMap::new();
+    let mut chat_meta_personas: Vec<(String, String)> = vec![];
     for (d, chat_files) in chat_dir_files {
         let folder = d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let mut character_id = chars.get(&folder).cloned();
@@ -365,6 +440,7 @@ pub async fn import_data_dir_with_progress(
                         out.characters += 1;
                         out.warnings
                             .push(format!("chats/{folder}: 카드가 없어 이름만 있는 캐릭터 '{name}'를 만들어 붙임"));
+                        char_names_by_id.insert(id.clone(), name);
                         chars.insert(folder.clone(), id.clone());
                         character_id = Some(id);
                         result = import_file_with(
@@ -384,6 +460,18 @@ pub async fn import_data_dir_with_progress(
             match result {
                 Ok(SillyTavernImport::Chat { conversation, .. }) => {
                     out.chats += 1;
+                    let chat_stem = stem(&p);
+                    chats_by_stem.entry(chat_stem.clone()).or_default().push(conversation.id.clone());
+                    if let Some(pf) = conversation
+                        .meta
+                        .as_ref()
+                        .and_then(|m| m.pointer("/sillytavern/chatMetadata/persona"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        chat_meta_personas.push((conversation.id.clone(), pf.to_string()));
+                    }
                     let parent = conversation
                         .meta
                         .as_ref()
@@ -391,7 +479,7 @@ pub async fn import_data_dir_with_progress(
                         .and_then(Value::as_str)
                         .map(|s| s.trim().trim_end_matches(".jsonl").to_string())
                         .filter(|s| !s.is_empty());
-                    imported.push((stem(&p), conversation.id, parent));
+                    imported.push((chat_stem, conversation.id, parent));
                 }
                 Ok(_) => out.chats += 1,
                 Err(e) => out.warnings.push(format!("{}: {}", label(&p, &root), e)),
@@ -412,6 +500,40 @@ pub async fn import_data_dir_with_progress(
                 _ => out
                     .warnings
                     .push(format!("chats/{folder}/{name}: 부모 채팅 '{parent}'이 없어 분기로 잇지 못함")),
+            }
+        }
+    }
+
+    // 3-2. 캐릭터 이미지 에셋: characters/<캐릭터 이름>/[버전 폴더/]*.{png,jpg,webp,gif,avif}
+    if !char_asset_dirs.is_empty() {
+        let mut by_char_name: HashMap<String, Option<String>> = HashMap::new();
+        for (cid, cname) in &char_names_by_id {
+            by_char_name
+                .entry(cname.clone())
+                .and_modify(|slot| *slot = None)
+                .or_insert_with(|| Some(cid.clone()));
+        }
+        let mut asset_dir_keys: Vec<&String> = char_asset_dirs.keys().collect();
+        asset_dir_keys.sort();
+        for dir_name in asset_dir_keys {
+            let items = &char_asset_dirs[dir_name];
+            let target_char = chars.get(dir_name).cloned().or_else(|| by_char_name.get(dir_name).and_then(Clone::clone));
+            let Some(cid) = target_char else {
+                done_items += items.len() as u32;
+                if throttle.emit(StProgress::counted("import", "images", done_items, total_items)) {
+                    tokio::task::yield_now().await;
+                }
+                continue;
+            };
+            for (img_path, folder) in items {
+                match crate::service::chat::chat_images::add_images_in(db, app_data_dir, &cid, &[(img_path.clone(), folder.clone())]).await {
+                    Ok(added) => out.character_images += added.len(),
+                    Err(e) => out.warnings.push(format!("{}: {}", label(img_path, &root), e)),
+                }
+                done_items += 1;
+                if throttle.emit(StProgress::counted("import", "images", done_items, total_items)) {
+                    tokio::task::yield_now().await;
+                }
             }
         }
     }
@@ -451,39 +573,161 @@ pub async fn import_data_dir_with_progress(
         }
     }
 
-    // 6. 페르소나: power_user.personas {그림 파일: 이름}, persona_descriptions {그림 파일: {description}}
+    // 6. 페르소나: power_user.personas {그림 파일: 이름}, persona_descriptions {그림 파일: {description, title, lorebook, connections}}
+    let mut personas_by_file: HashMap<String, String> = HashMap::new();
+    let mut bound_convs: HashSet<String> = HashSet::new();
     if !persona_items.is_empty() {
-        let descriptions = settings.pointer("/power_user/persona_descriptions");
         let avatar_dir = app_data_dir.join("characters").join("avatars");
         for (file, name) in persona_items.drain(..) {
-            let description = descriptions
-                .and_then(|d| d.get(file))
+            let desc_obj = persona_descriptions.and_then(|d| d.get(file));
+            let description = desc_obj
                 .and_then(|d| d.get("description"))
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
+            let alias = desc_obj
+                .and_then(|d| d.get("title"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let lorebook_id = desc_obj
+                .and_then(|d| d.get("lorebook"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(|lb| books.get(lb).cloned());
+            let is_default = default_persona_file.is_some_and(|d| d == file.as_str());
             let src = root.join("User Avatars").join(file);
             let avatar = (src.is_file() && !file.contains(['/', '\\']))
                 .then(|| crate::commands::conversation::copy_avatar(&avatar_dir, &src.to_string_lossy(), "persona").ok())
                 .flatten();
+            let world_info_ids = lorebook_id.iter().cloned().collect::<Vec<_>>();
             let input = crate::models::conversation::PersonaInput {
                 name: name.to_string(),
-                alias: None,
+                alias,
                 avatar,
                 description,
-                world_info_ids: vec![],
+                world_info_ids: world_info_ids.clone(),
                 tags: vec![],
                 color: String::new(),
                 is_system_default: false,
             };
             match db::conversation::create_persona(db, input).await {
-                Ok(_) => out.personas += 1,
+                Ok(persona) => {
+                    out.personas += 1;
+                    personas_by_file.insert(file.clone(), persona.id.clone());
+                    if !world_info_ids.is_empty() {
+                        if let Ok(mut tx) = db.begin().await {
+                            let _ = db::conversation::replace_persona_worldinfo(&mut tx, &persona.id, &world_info_ids).await;
+                            let _ = tx.commit().await;
+                        }
+                    }
+                    if is_default {
+                        let _ = set_default_persona_flags(db, &persona.id).await;
+                    }
+                    if let Some(conns) = desc_obj.and_then(|d| d.get("connections")).and_then(Value::as_array) {
+                        for conn in conns {
+                            let kind = conn.get("type").and_then(Value::as_str).unwrap_or_default();
+                            let Some(raw_id) = conn.get("id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+                                continue;
+                            };
+                            match kind {
+                                "character" => {
+                                    let stem_key = Path::new(raw_id)
+                                        .file_stem()
+                                        .map(|s| s.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| raw_id.to_string());
+                                    if let Some(cid) = chars.get(raw_id).or_else(|| chars.get(&stem_key)) {
+                                        if let Err(e) = bind_character_persona(db, cid, &persona.id).await {
+                                            out.warnings.push(format!("페르소나 {name} 봇 연결 못 함 ({e})"));
+                                        }
+                                    }
+                                }
+                                "chat" => {
+                                    let chat_key = raw_id.trim_end_matches(".jsonl");
+                                    if let Some(conv_ids) = chats_by_stem.get(chat_key) {
+                                        for conv_id in conv_ids {
+                                            if let Err(e) = bind_conversation_persona(db, conv_id, &persona.id).await {
+                                                out.warnings.push(format!("페르소나 {name} 채팅 연결 못 함 ({e})"));
+                                            } else {
+                                                bound_convs.insert(conv_id.clone());
+                                            }
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
                 Err(e) => out.warnings.push(format!("페르소나 {name}: {e}")),
             }
             done_items += 1;
             if throttle.emit(StProgress::counted("import", "personas", done_items, total_items)) {
                 tokio::task::yield_now().await;
             }
+        }
+    }
+    // 채팅 헤더의 chat_metadata.persona로 잠긴 페르소나도 연결 (connections에 없던 경우 보완)
+    for (conv_id, persona_file) in chat_meta_personas {
+        if bound_convs.contains(&conv_id) {
+            continue;
+        }
+        if let Some(pid) = personas_by_file.get(&persona_file) {
+            let _ = bind_conversation_persona(db, &conv_id, pid).await;
+        }
+    }
+
+    // 7. 배경 이미지: backgrounds/* → app_data_dir/backgrounds/
+    if !bg_files.is_empty() {
+        let bg_dir = app_data_dir.join("backgrounds");
+        if let Err(e) = std::fs::create_dir_all(&bg_dir) {
+            out.warnings.push(format!("배경 폴더를 만들지 못함 ({e})"));
+            done_items += bg_files.len() as u32;
+            if throttle.emit(StProgress::counted("import", "backgrounds", done_items, total_items)) {
+                tokio::task::yield_now().await;
+            }
+        } else {
+            for src in bg_files {
+                match copy_background_image(&src, &bg_dir) {
+                    Ok(dest_path) => {
+                        out.backgrounds += 1;
+                        out.imported_backgrounds.push(dest_path);
+                    }
+                    Err(e) => out.warnings.push(format!("{}: {}", label(&src, &root), e)),
+                }
+                done_items += 1;
+                if throttle.emit(StProgress::counted("import", "backgrounds", done_items, total_items)) {
+                    tokio::task::yield_now().await;
+                }
+            }
+        }
+    }
+
+    // 8. 빠른 답장: QuickReplies/*.json
+    for p in qr_files {
+        let imported = std::fs::read(&p)
+            .map_err(|e| AppError::io(e.to_string()))
+            .and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| AppError::validation(e.to_string(), None)))
+            .and_then(|json| {
+                let mut w = vec![];
+                let set = super::quick_reply::map_qr_set(&json, &stem(&p), &mut w)?;
+                Ok((set, w))
+            });
+        match imported {
+            Ok((set, w)) => match db::quick_reply::upsert_quick_reply_set(db, &set).await {
+                Ok(_) => {
+                    out.quick_replies += 1;
+                    out.warnings.extend(w.into_iter().map(|m| format!("{}: {m}", label(&p, &root))));
+                }
+                Err(e) => out.warnings.push(format!("{}: {e}", label(&p, &root))),
+            },
+            Err(e) => out.warnings.push(format!("{}: {e}", label(&p, &root))),
+        }
+        done_items += 1;
+        if throttle.emit(StProgress::counted("import", "quickReplies", done_items, total_items)) {
+            tokio::task::yield_now().await;
         }
     }
 
@@ -570,5 +814,140 @@ async fn link_branch(db: &DbPool, id: &str, parent_id: &str) -> Result<()> {
     };
     let branch = serde_json::json!({ "branch": { "parentId": parent_id, "messageId": at.id, "seq": at.seq } });
     db::chat_ui::patch_conversation_meta(db, id, &branch).await?;
+    Ok(())
+}
+
+/// `characters/<캐릭터 이름>/` 하위 폴더 안의 이미지 에셋을 수집한다.
+/// 캐릭터 폴더 바로 아래 파일은 `folder = ""`, 하위 폴더(`v1/smile.png`, `v2/summer/smile.png`)는 그 상대 폴더 경로(40자 제한)를 판 이름으로 쓴다.
+fn collect_character_asset_dirs(characters_dir: &Path) -> HashMap<String, Vec<(PathBuf, String)>> {
+    let mut map: HashMap<String, Vec<(PathBuf, String)>> = HashMap::new();
+    let Ok(entries) = std::fs::read_dir(characters_dir) else {
+        return map;
+    };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let dir_name = entry.file_name().to_string_lossy().to_string();
+        if dir_name.starts_with('.') || dir_name == "__MACOSX" {
+            continue;
+        }
+        let mut items = vec![];
+        walk_character_assets(&dir, &dir, &mut items);
+        if !items.is_empty() {
+            items.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+            map.insert(dir_name, items);
+        }
+    }
+    map
+}
+
+fn walk_character_assets(root: &Path, cur: &Path, out: &mut Vec<(PathBuf, String)>) {
+    let Ok(entries) = std::fs::read_dir(cur) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name == "__MACOSX" {
+            continue;
+        }
+        if p.is_dir() {
+            walk_character_assets(root, &p, out);
+        } else if p.is_file() && is_image_name(&name) {
+            let folder = p
+                .parent()
+                .and_then(|parent| parent.strip_prefix(root).ok())
+                .map(|rel| {
+                    rel.components()
+                        .filter_map(|c| match c {
+                            Component::Normal(s) => Some(s.to_string_lossy().trim().to_string()),
+                            _ => None,
+                        })
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("/")
+                        .chars()
+                        .take(40)
+                        .collect::<String>()
+                })
+                .unwrap_or_default();
+            out.push((p, folder));
+        }
+    }
+}
+
+/// 폴더 아래의 모든 이미지 파일(재귀, 이름순)
+fn collect_images_recursive(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || name == "__MACOSX" {
+                continue;
+            }
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.is_file() && is_image_name(&name) {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn copy_background_image(src: &Path, bg_dir: &Path) -> Result<String> {
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|e| IMAGE_EXTS.contains(&e.as_str()))
+        .ok_or_else(|| AppError::validation("지원하지 않는 배경 이미지 형식입니다", None))?;
+    let bytes = std::fs::read(src)?;
+    if !infer::is_image(&bytes) {
+        return Err(AppError::validation("유효한 이미지 파일이 아닙니다", None));
+    }
+    let dest = bg_dir.join(format!("{}.{ext}", uuid::Uuid::new_v4()));
+    std::fs::write(&dest, bytes)?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
+async fn bind_character_persona(db: &DbPool, character_id: &str, persona_id: &str) -> Result<()> {
+    let now = chrono::Utc::now().timestamp_millis();
+    sqlx::query("UPDATE characters SET default_persona_id = ?, updated_at = ? WHERE id = ?")
+        .bind(persona_id)
+        .bind(now)
+        .bind(character_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+async fn bind_conversation_persona(db: &DbPool, conversation_id: &str, persona_id: &str) -> Result<()> {
+    let now = chrono::Utc::now().timestamp_millis();
+    sqlx::query("UPDATE conversations SET persona_id = ?, updated_at = ? WHERE id = ?")
+        .bind(persona_id)
+        .bind(now)
+        .bind(conversation_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+async fn set_default_persona_flags(db: &DbPool, persona_id: &str) -> Result<()> {
+    let now = chrono::Utc::now().timestamp_millis();
+    sqlx::query("UPDATE personas SET is_system_default = CASE WHEN id = ? THEN 1 ELSE 0 END, updated_at = ?")
+        .bind(persona_id)
+        .bind(now)
+        .execute(db)
+        .await?;
+    let _ = db::conversation::set_system_default_persona(db, persona_id).await;
     Ok(())
 }

@@ -235,6 +235,9 @@ export function formatStProgress(p: StProgress): FormattedProgress {
 	else if (p.phase === "presets" && hasCounts) text = tr("settings.dataSec.stStepPresets", { current: cur, total: tot, pct });
 	else if (p.phase === "regex" && hasCounts) text = tr("settings.dataSec.stStepRegex", { current: cur, total: tot, pct });
 	else if (p.phase === "personas" && hasCounts) text = tr("settings.dataSec.stStepPersonas", { current: cur, total: tot, pct });
+	else if (p.phase === "images" && hasCounts) text = tr("settings.dataSec.stStepImages", { current: cur, total: tot, pct });
+	else if (p.phase === "backgrounds" && hasCounts) text = tr("settings.dataSec.stStepBackgrounds", { current: cur, total: tot, pct });
+	else if (p.phase === "quickReplies" && hasCounts) text = tr("settings.dataSec.stStepQuickReplies", { current: cur, total: tot, pct });
 	else if (p.phase === "files" && hasCounts) text = tr("settings.dataSec.stStepFiles", { current: cur, total: tot, pct });
 	else if (p.phase === "finishing") {
 		text = hasCounts ? tr("settings.dataSec.stStepFinishingCount", { current: cur, total: tot, pct }) : tr("settings.dataSec.stStepFinishing");

@@ -19,6 +19,8 @@ pub struct JsonlChat<'a> {
     pub created_at: i64,
     pub conv_meta: Option<&'a Value>,
     pub messages: &'a [Message],
+    /// 채팅에 고정된 페르소나 아바타 파일 이름 (SillyTavern chat_metadata.persona)
+    pub persona_file: Option<&'a str>,
 }
 
 fn iso(ms: i64) -> String {
@@ -66,17 +68,29 @@ pub fn strip_game_tags(text: &str) -> String {
 pub fn to_jsonl(chat: &JsonlChat, opts: &JsonlOptions) -> String {
     let body = |s: &str| if opts.cg_as_img { cg_to_img(s) } else { s.to_string() };
     let note = chat.conv_meta.and_then(|m| m.get("authorNote"));
+    let mut chat_metadata = serde_json::Map::new();
+    chat_metadata.insert(
+        "note_prompt".into(),
+        json!(note.and_then(|n| n.get("text")).and_then(Value::as_str).unwrap_or_default()),
+    );
+    chat_metadata.insert(
+        "note_depth".into(),
+        json!(note
+            .and_then(|n| n.get("depth"))
+            .and_then(Value::as_u64)
+            .unwrap_or(crate::service::chat::notes::DEFAULT_DEPTH as u64)),
+    );
+    chat_metadata.insert("note_interval".into(), json!(1));
+    // 1 = 대화 안 깊이 (샌드캐슬 작가 노트와 같은 자리)
+    chat_metadata.insert("note_position".into(), json!(1));
+    if let Some(persona) = chat.persona_file.filter(|s| !s.is_empty()) {
+        chat_metadata.insert("persona".into(), json!(persona));
+    }
     let mut lines = vec![json!({
         "user_name": chat.user_name,
         "character_name": chat.char_name,
         "create_date": iso(chat.created_at),
-        "chat_metadata": {
-            "note_prompt": note.and_then(|n| n.get("text")).and_then(Value::as_str).unwrap_or_default(),
-            "note_depth": note.and_then(|n| n.get("depth")).and_then(Value::as_u64).unwrap_or(crate::service::chat::notes::DEFAULT_DEPTH as u64),
-            "note_interval": 1,
-            // 1 = 대화 안 깊이 (샌드캐슬 작가 노트와 같은 자리)
-            "note_position": 1,
-        },
+        "chat_metadata": Value::Object(chat_metadata),
     })
     .to_string()];
     for m in chat.messages {
@@ -176,6 +190,7 @@ mod tests {
                 created_at: 1_700_000_000_000,
                 conv_meta: Some(&meta),
                 messages: &msgs,
+                persona_file: None,
             },
             &JsonlOptions { cg_as_img: true },
         );

@@ -51,7 +51,7 @@
 				endStProgress();
 				started = false;
 			}
-			if (r) toasts.success($_("settings.dataSec.stExported", { values: { characters: r.characters, chats: r.chats, books: r.books, presets: r.presets, personas: r.personas, regex: r.regex } }));
+			if (r) toasts.success($_("settings.dataSec.stExported", { values: { characters: r.characters, characterImages: r.characterImages, chats: r.chats, books: r.books, presets: r.presets, personas: r.personas, regex: r.regex, backgrounds: r.backgrounds, quickReplies: r.quickReplies } }));
 			if (r?.warnings.length) toasts.error($_("settings.dataSec.stExportWarnings", { values: { count: r.warnings.length } }), r.warnings.map(localizeImportWarning).join("\n"));
 		} finally {
 			if (started) endStProgress();
@@ -78,7 +78,7 @@
 			endStProgress();
 			started = false;
 			stResult = r;
-			toasts.success($_("settings.dataSec.stImported", { values: { characters: r.characters, chats: r.chats, books: r.books, presets: r.presets, regex: r.regex, personas: r.personas } }));
+			toasts.success($_("settings.dataSec.stImported", { values: { characters: r.characters, characterImages: r.characterImages, chats: r.chats, books: r.books, presets: r.presets, regex: r.regex, personas: r.personas, backgrounds: r.backgrounds, quickReplies: r.quickReplies } }));
 			await Promise.all([load(), library.load()]);
 		} finally {
 			if (started) endStProgress();
