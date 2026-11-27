@@ -301,6 +301,28 @@ pub async fn display_messages(
         .collect())
 }
 
+/// 프롬프트 캐싱 진단 정보 (컨텍스트 미터의 캐싱 상태 원·툴팁에서 사용)
+#[derive(Debug, Clone, Default, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextCacheDiag {
+    /// 대화 앞부분 중 다음 턴에도 그대로 유지되는 고정 구간 추정 토큰
+    pub stable_prefix_tokens: u32,
+    /// 컨텍스트 한도로 오래된 대화가 잘려 매 턴 대화 기록 앞부분이 밀리는지
+    pub history_truncated: bool,
+    /// 작가 노트·깊이 지정 블록이 대화 중간에 끼어 고정 앞부분을 자르는지
+    pub mid_chat_injection: bool,
+    /// 상단 고정 구간에 실시간 시각 매크로({{phone_time}}, {{phone_datetime}})가 들어 있는지
+    pub has_volatile_time_macro: bool,
+    /// 대화 기록 앞에 키워드 발동형(비상시) 월드인포가 배치되어 있는지
+    pub has_dynamic_wi_before_chat: bool,
+    /// 상단 고정 구간에 AI 변수({{vars}} / {{getvar::}})가 들어 있는지
+    pub has_vars_in_system: bool,
+    /// 직전 AI 응답에서 공급자가 알려준 프롬프트 캐시 적중 토큰 수
+    pub last_cached_tokens: Option<u64>,
+    /// 직전 AI 응답을 만든 모델 id
+    pub last_model: Option<String>,
+}
+
 /// 컨텍스트 사용량 (오른쪽 패널). 대화 화면은 지금 상태로 계산하고, 게임은 마지막 프롬프트 기준
 #[derive(serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -319,12 +341,18 @@ pub struct ContextUsage {
     pub reserved: u32,
     pub preset_id: Option<String>,
     pub preset_name: Option<String>,
+    /// 현재 적용된 API 연결 형식 (openai / claude / gemini / vertexai)
+    pub api_format: Option<String>,
+    /// 현재 적용된 API 연결 주소
+    pub base_url: Option<String>,
     /// 커뮤니티 플러그인이 마지막 응답에 더한 프롬프트 블록 (6-D-5)
     pub plugins: Vec<crate::service::community::prompt_hook::PluginPromptUse>,
     /// 마지막 응답에서 지난 대화를 떠올린 기록 (3-C-5). 자동 회상이 꺼져 있으면 None
     pub memory_recall: Option<crate::service::memory::recall::RecallMeta>,
     /// 지금 컨텍스트에 들어가는 대화 요약 (3-D, 시스템 토큰에 포함)
     pub summary: Option<crate::service::summary::SummaryUse>,
+    /// 프롬프트 캐싱 진단 정보
+    pub cache: Option<ContextCacheDiag>,
 }
 
 #[tauri::command]

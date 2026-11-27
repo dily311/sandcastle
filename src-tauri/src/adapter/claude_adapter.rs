@@ -213,6 +213,7 @@ impl AiProvider for ClaudeClient {
                     content,
                     finish_reason: reason.map(str::to_string),
                     usage: super::usage_from(&json["usage"], "input_tokens", "output_tokens"),
+                    cached_tokens: json["usage"]["cache_read_input_tokens"].as_u64(),
                     stop: stop_kind(reason, !tool_calls.is_empty()),
                     tool_calls,
                     state: None,
@@ -257,6 +258,9 @@ impl AiProvider for ClaudeClient {
                     if let Some((i, o)) = super::usage_from(&json["message"]["usage"], "input_tokens", "output_tokens") {
                         out.usage = Some((i, o));
                     }
+                    if let Some(c) = json["message"]["usage"]["cache_read_input_tokens"].as_u64() {
+                        out.cached_tokens = Some(c);
+                    }
                 }
                 "message_delta" => {
                     if let Some(reason) = json["delta"]["stop_reason"].as_str() {
@@ -265,6 +269,9 @@ impl AiProvider for ClaudeClient {
                     if let Some(o) = json["usage"]["output_tokens"].as_u64() {
                         let input = out.usage.map_or(0, |(i, _)| i);
                         out.usage = Some((input, o));
+                    }
+                    if let Some(c) = json["usage"]["cache_read_input_tokens"].as_u64() {
+                        out.cached_tokens = Some(c);
                     }
                 }
                 "message_stop" => return Ok(false),

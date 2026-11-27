@@ -1561,6 +1561,49 @@ export type CompactResult = {
 
 export type ConflictChoice = "keep_local" | "use_remote" | "dismiss";
 
+/**  프롬프트 캐싱 진단 정보 (컨텍스트 미터의 캐싱 상태 원·툴팁에서 사용) */
+export type ContextCacheDiag = ContextCacheDiag_Serialize | ContextCacheDiag_Deserialize;
+
+/**  프롬프트 캐싱 진단 정보 (컨텍스트 미터의 캐싱 상태 원·툴팁에서 사용) */
+export type ContextCacheDiag_Deserialize = {
+	/**  대화 앞부분 중 다음 턴에도 그대로 유지되는 고정 구간 추정 토큰 */
+	stablePrefixTokens: number,
+	/**  컨텍스트 한도로 오래된 대화가 잘려 매 턴 대화 기록 앞부분이 밀리는지 */
+	historyTruncated: boolean,
+	/**  작가 노트·깊이 지정 블록이 대화 중간에 끼어 고정 앞부분을 자르는지 */
+	midChatInjection: boolean,
+	/**  상단 고정 구간에 실시간 시각 매크로({{phone_time}}, {{phone_datetime}})가 들어 있는지 */
+	hasVolatileTimeMacro: boolean,
+	/**  대화 기록 앞에 키워드 발동형(비상시) 월드인포가 배치되어 있는지 */
+	hasDynamicWiBeforeChat: boolean,
+	/**  상단 고정 구간에 AI 변수({{vars}} / {{getvar::}})가 들어 있는지 */
+	hasVarsInSystem: boolean,
+	/**  직전 AI 응답에서 공급자가 알려준 프롬프트 캐시 적중 토큰 수 */
+	lastCachedTokens?: number | null,
+	/**  직전 AI 응답을 만든 모델 id */
+	lastModel?: string | null,
+};
+
+/**  프롬프트 캐싱 진단 정보 (컨텍스트 미터의 캐싱 상태 원·툴팁에서 사용) */
+export type ContextCacheDiag_Serialize = {
+	/**  대화 앞부분 중 다음 턴에도 그대로 유지되는 고정 구간 추정 토큰 */
+	stablePrefixTokens: number,
+	/**  컨텍스트 한도로 오래된 대화가 잘려 매 턴 대화 기록 앞부분이 밀리는지 */
+	historyTruncated: boolean,
+	/**  작가 노트·깊이 지정 블록이 대화 중간에 끼어 고정 앞부분을 자르는지 */
+	midChatInjection: boolean,
+	/**  상단 고정 구간에 실시간 시각 매크로({{phone_time}}, {{phone_datetime}})가 들어 있는지 */
+	hasVolatileTimeMacro: boolean,
+	/**  대화 기록 앞에 키워드 발동형(비상시) 월드인포가 배치되어 있는지 */
+	hasDynamicWiBeforeChat: boolean,
+	/**  상단 고정 구간에 AI 변수({{vars}} / {{getvar::}})가 들어 있는지 */
+	hasVarsInSystem: boolean,
+	/**  직전 AI 응답에서 공급자가 알려준 프롬프트 캐시 적중 토큰 수 */
+	lastCachedTokens: number | null,
+	/**  직전 AI 응답을 만든 모델 id */
+	lastModel: string | null,
+};
+
 /**  컨텍스트 사용량 (오른쪽 패널). 대화 화면은 지금 상태로 계산하고, 게임은 마지막 프롬프트 기준 */
 export type ContextUsage = ContextUsage_Serialize | ContextUsage_Deserialize;
 
@@ -1580,12 +1623,18 @@ export type ContextUsage_Deserialize = {
 	reserved: number,
 	presetId?: string | null,
 	presetName?: string | null,
+	/**  현재 적용된 API 연결 형식 (openai / claude / gemini / vertexai) */
+	apiFormat?: string | null,
+	/**  현재 적용된 API 연결 주소 */
+	baseUrl?: string | null,
 	/**  커뮤니티 플러그인이 마지막 응답에 더한 프롬프트 블록 (6-D-5) */
 	plugins: PluginPromptUse[],
 	/**  마지막 응답에서 지난 대화를 떠올린 기록 (3-C-5). 자동 회상이 꺼져 있으면 None */
 	memoryRecall?: RecallMeta_Deserialize | null,
 	/**  지금 컨텍스트에 들어가는 대화 요약 (3-D, 시스템 토큰에 포함) */
 	summary?: SummaryUse | null,
+	/**  프롬프트 캐싱 진단 정보 */
+	cache?: ContextCacheDiag_Deserialize | null,
 };
 
 /**  컨텍스트 사용량 (오른쪽 패널). 대화 화면은 지금 상태로 계산하고, 게임은 마지막 프롬프트 기준 */
@@ -1604,12 +1653,18 @@ export type ContextUsage_Serialize = {
 	reserved: number,
 	presetId: string | null,
 	presetName: string | null,
+	/**  현재 적용된 API 연결 형식 (openai / claude / gemini / vertexai) */
+	apiFormat: string | null,
+	/**  현재 적용된 API 연결 주소 */
+	baseUrl: string | null,
 	/**  커뮤니티 플러그인이 마지막 응답에 더한 프롬프트 블록 (6-D-5) */
 	plugins: PluginPromptUse[],
 	/**  마지막 응답에서 지난 대화를 떠올린 기록 (3-C-5). 자동 회상이 꺼져 있으면 None */
 	memoryRecall: RecallMeta_Serialize | null,
 	/**  지금 컨텍스트에 들어가는 대화 요약 (3-D, 시스템 토큰에 포함) */
 	summary: SummaryUse | null,
+	/**  프롬프트 캐싱 진단 정보 */
+	cache: ContextCacheDiag_Serialize | null,
 };
 
 /**  continue_game / load_save의 응답. events는 항상 비어 있고(새로 생긴 일이 없다), 화면은 state + history로 복원한다. */

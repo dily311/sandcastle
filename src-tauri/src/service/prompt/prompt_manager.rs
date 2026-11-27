@@ -64,6 +64,14 @@ pub fn set_phone_clock(enabled: bool, date: String, time: String) {
     }
 }
 
+/// 폰 시각이 사용자 지정 값으로 고정되어 있는지 (꺼져 있으면 시스템 현재 시각을 써서 매 분 바뀐다)
+pub fn is_phone_clock_fixed() -> bool {
+    PHONE_CLOCK
+        .get()
+        .and_then(|l| l.read().ok())
+        .is_some_and(|g| g.enabled && !g.time.trim().is_empty())
+}
+
 fn current_phone_clock() -> (String, String, String) {
     let now = chrono::Local::now();
     let sys_date = now.format("%Y-%m-%d").to_string();

@@ -39,6 +39,7 @@ pub struct AiRequest {
 pub struct AiResponse {
     pub content: String,
     pub finish_reason: Option<String>,
+    pub cached_tokens: Option<u64>,
     pub profile_id: String,
     pub model: String,
 }
@@ -422,6 +423,7 @@ impl AiService {
         let response = AiResponse {
             content: std::mem::take(&mut generation.content),
             finish_reason: generation.finish_reason.clone(),
+            cached_tokens: generation.cached_tokens,
             profile_id: profile.id.clone(),
             model: profile.model.clone(),
         };

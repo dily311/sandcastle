@@ -572,7 +572,31 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		const msgs = msgsOf(conversationId as string).filter((m) => !(m.meta as { hidden?: boolean } | null)?.hidden);
 		const history = msgs.reduce((n, m) => n + Math.ceil(m.content.length / 1.5), 0);
 		const presetId = c.promptPresetId || "default";
-		return { used: 640 + history, system: 640, history, historyCount: msgs.length, limit: 8192, reserved: 1024, presetId, presetName: presetId === "default" ? "기본 배치" : presetId, plugins: [], memoryRecall: null, summary: null };
+		return {
+			used: 640 + history,
+			system: 640,
+			history,
+			historyCount: msgs.length,
+			limit: 8192,
+			reserved: 1024,
+			presetId,
+			presetName: presetId === "default" ? "기본 배치" : presetId,
+			apiFormat: "gemini",
+			baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+			plugins: [],
+			memoryRecall: null,
+			summary: null,
+			cache: {
+				stablePrefixTokens: 640 + history,
+				historyTruncated: false,
+				midChatInjection: false,
+				hasVolatileTimeMacro: false,
+				hasDynamicWiBeforeChat: false,
+				hasVarsInSystem: false,
+				lastCachedTokens: null,
+				lastModel: "gemini-3.7-flash",
+			},
+		};
 	},
 	update_message_meta: ({ id, meta }) => {
 		const m = messages.find((x) => x.id === id);

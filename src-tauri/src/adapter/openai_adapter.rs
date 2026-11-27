@@ -183,11 +183,19 @@ impl OpenAIClient {
             content: msg["content"].as_str().unwrap_or_default().to_string(),
             finish_reason: reason.map(str::to_string),
             usage: super::usage_from(&json["usage"], "prompt_tokens", "completion_tokens"),
+            cached_tokens: openai_cached_tokens(&json["usage"]),
             stop: stop_kind(reason, !tool_calls.is_empty()),
             tool_calls,
             state: None,
         })
     }
+}
+
+fn openai_cached_tokens(usage: &Value) -> Option<u64> {
+    usage["prompt_tokens_details"]["cached_tokens"]
+        .as_u64()
+        .or_else(|| usage["prompt_cache_hit_tokens"].as_u64())
+        .or_else(|| usage["cached_tokens"].as_u64())
 }
 
 #[async_trait]
@@ -250,6 +258,9 @@ impl AiProvider for OpenAIClient {
             // 스트림 끝에 usage를 보내는 공급자도 있다 (보내지 않으면 앱이 추정)
             if let Some(u) = super::usage_from(&json["usage"], "prompt_tokens", "completion_tokens") {
                 out.usage = Some(u);
+            }
+            if let Some(c) = openai_cached_tokens(&json["usage"]) {
+                out.cached_tokens = Some(c);
             }
             Ok(true)
         })

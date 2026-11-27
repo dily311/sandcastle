@@ -174,6 +174,8 @@
 	}
 	$effect(() => {
 		void sessionId;
+		void options?.apiProfileId;
+		void appSetting.value?.selectedApiProfile;
 		void runtimeStore.value; // 한 턴이 끝날 때마다
 		void loadUsage();
 	});
@@ -322,7 +324,7 @@
 	<div class="panel-body preset-edit">
 		<section>
 			<h4>{$_("gamePlayExtra.contextHeading")}</h4>
-			<ContextMeter {usage} basis="last" model={activeModel} price={modelPrice} />
+			<ContextMeter {usage} basis="last" model={activeModel} apiFormat={effectiveApi?.formatType ?? null} baseUrl={effectiveApi?.baseUrl ?? null} price={modelPrice} />
 		</section>
 		<section>
 			<h4>{$_("gamePlayExtra.presetLabel")} <span class="faint">{options?.promptPresetId ? $_("gamePlayExtra.presetPickedHere") : $_("gamePlayExtra.appDefault")}</span></h4>

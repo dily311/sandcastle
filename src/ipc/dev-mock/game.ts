@@ -221,7 +221,31 @@ export const gameHandlers: Record<string, (a: Args) => unknown> = {
 		sessionOptions[sessionId as string] = { ...cur, apiProfileId, promptPresetId, ...(playerId ? { playerId } : {}) };
 		return null;
 	},
-	game_context_usage: () => ({ used: 2100, system: 1400, history: 700, historyCount: 9, limit: 16384, reserved: 1024, presetId: "default", presetName: "기본 배치", plugins: [] }),
+	game_context_usage: () => ({
+		used: 2100,
+		system: 1400,
+		history: 700,
+		historyCount: 9,
+		limit: 16384,
+		reserved: 1024,
+		presetId: "default",
+		presetName: "기본 배치",
+		apiFormat: "gemini",
+		baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+		plugins: [],
+		memoryRecall: null,
+		summary: null,
+		cache: {
+			stablePrefixTokens: 2100,
+			historyTruncated: false,
+			midChatInjection: false,
+			hasVolatileTimeMacro: false,
+			hasDynamicWiBeforeChat: false,
+			hasVarsInSystem: false,
+			lastCachedTokens: 1400,
+			lastModel: "gemini-2.5-flash",
+		},
+	}),
 	reset: () => {
 		state = { ...state, currentSceneId: "s1", availableChoices: ["c1", "c2"], locationId: "l1" };
 		return null;

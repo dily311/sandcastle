@@ -449,19 +449,42 @@ pub async fn game_context_usage(
     session_id: String,
 ) -> Result<crate::commands::chat::ContextUsage, AppError> {
     use crate::service::{
-        chat::chat_manager::{count_prompt_usage, current_conv_request, LAST_GAME_PROMPT},
+        chat::chat_manager::{compute_prompt_cache_diag, count_prompt_usage, current_conv_request, post_chat_sources, LAST_GAME_PROMPT},
         prompt::prompt_manager::{chat_options_from, context_limit_from, PromptManager, DEFAULT_CONTEXT_LIMIT as CONTEXT_LIMIT},
     };
-    let (_, preset) = crate::db::game::get_game_session_options(&state.db, &session_id).await?;
-    let fallback = current_conv_request(&settings).map(|r| r.preset_id).unwrap_or_default();
+    let (api_id, preset) = crate::db::game::get_game_session_options(&state.db, &session_id).await?;
+    let fallback_req = current_conv_request(&settings).ok();
+    let fallback = fallback_req.as_ref().map(|r| r.preset_id.clone()).unwrap_or_default();
+    let active_api_id = api_id
+        .filter(|s| !s.is_empty())
+        .or_else(|| fallback_req.as_ref().map(|r| r.api_profile_id.clone()).filter(|s| !s.is_empty()));
+    let active_api = match active_api_id.as_deref() {
+        Some(id) => crate::db::ai_service::get_api_profile(&state.db, id).await.ok(),
+        None => None,
+    };
     let preset_id = preset.filter(|s| !s.is_empty()).or(Some(fallback).filter(|s| !s.is_empty()));
     let loaded = PromptManager::load_preset(&state.db, preset_id.as_deref())
         .await
         .map_err(|e| AppError::internal(e.to_string()))?;
     let limit = loaded.as_ref().and_then(|p| context_limit_from(&p.preset)).unwrap_or(CONTEXT_LIMIT);
     let reserved = loaded.as_ref().and_then(|p| chat_options_from(&p.preset).max_tokens).unwrap_or(0);
-    let prompt = LAST_GAME_PROMPT.lock().ok().and_then(|m| m.get(&session_id).cloned());
-    let (system, history, history_count) = prompt.as_ref().map_or((0, 0, 0), count_prompt_usage);
+    let last_entry = LAST_GAME_PROMPT.lock().ok().and_then(|m| m.get(&session_id).cloned());
+    let prompt = last_entry.as_ref().map(|e| &e.prompt);
+    let (system, history, history_count) = prompt.map_or((0, 0, 0), count_prompt_usage);
+    let post_chat = post_chat_sources(loaded.as_ref());
+    let cache = last_entry.as_ref().map(|e| {
+        let (stable_prefix_tokens, mid_chat_injection) = compute_prompt_cache_diag(&e.prompt, false, &post_chat);
+        crate::commands::chat::ContextCacheDiag {
+            stable_prefix_tokens,
+            history_truncated: false,
+            mid_chat_injection,
+            has_volatile_time_macro: false,
+            has_dynamic_wi_before_chat: false,
+            has_vars_in_system: false,
+            last_cached_tokens: e.cached_tokens,
+            last_model: Some(e.model.clone()).filter(|m| !m.is_empty()),
+        }
+    });
     Ok(crate::commands::chat::ContextUsage {
         used: prompt.map(|_| system + history),
         system,
@@ -471,11 +494,14 @@ pub async fn game_context_usage(
         reserved,
         preset_name: loaded.as_ref().map(|p| p.preset.name.clone()),
         preset_id,
+        api_format: active_api.as_ref().map(|p| p.format_type.clone()),
+        base_url: active_api.as_ref().map(|p| p.base_url.clone()),
         // 게임 대사에는 플러그인 프롬프트 훅을 쓰지 않는다
         plugins: vec![],
         // 자동 회상은 채팅에서만 (게임 대사에는 쓰지 않음)
         memory_recall: None,
         summary: None,
+        cache,
     })
 }
 

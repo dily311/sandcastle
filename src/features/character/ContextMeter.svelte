@@ -1,18 +1,23 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
-	// 컨텍스트 사용량 막대: 시스템(규칙·캐릭터·월드인포·노트) / 대화 기록 / 응답 몫 / 남은 칸 + 예상 비용
+	// 컨텍스트 사용량 막대: 시스템(규칙·캐릭터·월드인포·노트) / 대화 기록 / 응답 몫 / 남은 칸 + 예상 비용·캐싱 상태
 	import type { ContextUsage, ModelPriceInfo } from "$ipc/bindings";
+	import { evaluateContextCache } from "./contextCache";
 
 	let {
 		usage,
 		basis = "current",
 		model = null,
+		apiFormat = null,
+		baseUrl = null,
 		price = undefined,
 		draftTokens = 0,
 	}: {
 		usage: ContextUsage | null;
 		basis?: "current" | "last";
 		model?: string | null;
+		apiFormat?: string | null;
+		baseUrl?: string | null;
 		/** undefined = 조회 전/생략, null = 단가 없음 */
 		price?: ModelPriceInfo | null;
 		/** 입력칸에 작성 중인 글의 추정 토큰 */
@@ -52,7 +57,65 @@
 	const inputCost = $derived(price ? (inputTokens * inputRate) / 1_000_000 : 0);
 	const maxOutputCost = $derived(price ? (outputTokens * outputRate) / 1_000_000 : 0);
 	const maxTotalCost = $derived(inputCost + maxOutputCost);
+
+	const cacheInfo = $derived(
+		evaluateContextCache({
+			usage,
+			model,
+			apiFormat,
+			baseUrl,
+			t: $_,
+		}),
+	);
+
+	let btnEl = $state<HTMLButtonElement | null>(null);
+	let hovering = $state(false);
+	let focused = $state(false);
+	let pinned = $state(false);
+	const tipOpen = $derived(hovering || focused || pinned);
+	let tipStyle = $state({ left: 8, width: 260, top: null as number | null, bottom: null as number | null });
+
+	function portal(node: HTMLElement) {
+		document.body.appendChild(node);
+		return { destroy: () => node.remove() };
+	}
+
+	function placeTip() {
+		if (!btnEl || typeof window === "undefined") return;
+		const r = btnEl.getBoundingClientRect();
+		const margin = 8;
+		const width = Math.min(280, Math.max(180, window.innerWidth - margin * 2));
+		const center = r.left + r.width / 2 - width / 2;
+		const left = Math.max(margin, Math.min(center, window.innerWidth - width - margin));
+		if (r.top >= 150) {
+			tipStyle = { left, width, top: null, bottom: window.innerHeight - r.top + 8 };
+		} else {
+			tipStyle = { left, width, top: r.bottom + 8, bottom: null };
+		}
+	}
+
+	$effect(() => {
+		if (!tipOpen) return;
+		void cacheInfo;
+		placeTip();
+	});
+
+	const tipId = $props.id();
 </script>
+
+<svelte:window
+	onresize={() => tipOpen && placeTip()}
+	onscrollcapture={() => tipOpen && placeTip()}
+	onpointerdown={(e) => {
+		if (pinned && btnEl && !btnEl.contains(e.target as Node)) pinned = false;
+	}}
+	onkeydown={(e) => {
+		if (e.key === "Escape" && (pinned || focused)) {
+			pinned = false;
+			focused = false;
+		}
+	}}
+/>
 
 <div class="meter" aria-label={$_("contextMeter.aria")}>
 	{#if !usage}
@@ -96,31 +159,90 @@
 		{/if}
 	{/if}
 	<p class="faint small">{basis === "last" ? $_("contextMeter.basisLast") : $_("contextMeter.basisCurrent")}{usage?.presetName ? $_("contextMeter.presetSuffix", { values: { name: usage.presetName } }) : ""}</p>
-	{#if basis === "current" && usage?.used != null && model}
+	{#if usage}
 		<div class="cost" aria-label={$_("contextMeter.costAria")}>
-			{#if price}
-				<div class="cost-head">
-					<span>{$_("contextMeter.costAria")} <small>{$_("contextMeter.costPerRun")}</small></span>
+			<div class="cost-head">
+				<span class="cost-title">
+					<span>{$_("contextMeter.costAria")}{#if usage.used != null && model && price} <small>{$_("contextMeter.costPerRun")}</small>{/if}</span>
+					<button
+						type="button"
+						class="cache-btn"
+						data-state={cacheInfo.state}
+						aria-label={`${$_("contextMeter.cacheAria")}: ${cacheInfo.title}`}
+						aria-describedby={tipOpen ? tipId : undefined}
+						aria-expanded={tipOpen}
+						bind:this={btnEl}
+						onmouseenter={() => {
+							hovering = true;
+							placeTip();
+						}}
+						onmouseleave={() => (hovering = false)}
+						onfocus={() => {
+							focused = true;
+							placeTip();
+						}}
+						onblur={() => (focused = false)}
+						onclick={() => {
+							pinned = !pinned;
+							if (pinned) placeTip();
+						}}
+					>
+						<span class="cache-dot" aria-hidden="true"></span>
+					</button>
+				</span>
+				{#if usage.used == null}
+					<span class="faint small">—</span>
+				{:else if !model}
+					<span class="faint small">{$_("contextMeter.noModel")}</span>
+				{:else if price}
 					<b>
 						{fmtUsd(inputCost)}{#if outputTokens > 0 && outputRate > 0} ~ {fmtUsd(maxTotalCost)}{/if}
 					</b>
-				</div>
-				<p class="faint small">
-					{$_("contextMeter.costInput", { values: { tokens: n(inputTokens), cost: fmtUsd(inputCost) } })}{#if outputTokens > 0 && outputRate > 0}{$_("contextMeter.costOutput", { values: { tokens: n(outputTokens), cost: fmtUsd(maxOutputCost) } })}{/if}
-				</p>
-				<p class="faint small">
-					{model} · ${inputRate}/${outputRate} / 1M{price.builtin ? $_("contextMeter.priceBuiltin") : $_("contextMeter.priceCustom")}
-				</p>
-			{:else if price === null}
-				<div class="cost-head">
-					<span>{$_("contextMeter.costAria")}</span>
+				{:else if price === null}
 					<span class="faint small">{$_("contextMeter.noPrice")}</span>
-				</div>
-				<p class="faint small">{$_("contextMeter.noPriceDesc", { values: { model } })}</p>
+				{:else}
+					<span class="faint small">…</span>
+				{/if}
+			</div>
+			{#if usage.used != null && model}
+				{#if price}
+					<p class="faint small">
+						{$_("contextMeter.costInput", { values: { tokens: n(inputTokens), cost: fmtUsd(inputCost) } })}{#if outputTokens > 0 && outputRate > 0}{$_("contextMeter.costOutput", { values: { tokens: n(outputTokens), cost: fmtUsd(maxOutputCost) } })}{/if}
+					</p>
+					<p class="faint small">
+						{model} · ${inputRate}/${outputRate} / 1M{price.builtin ? $_("contextMeter.priceBuiltin") : $_("contextMeter.priceCustom")}
+					</p>
+				{:else if price === null}
+					<p class="faint small">{$_("contextMeter.noPriceDesc", { values: { model } })}</p>
+				{/if}
 			{/if}
 		</div>
 	{/if}
 </div>
+
+{#if tipOpen}
+	<div
+		use:portal
+		id={tipId}
+		role="tooltip"
+		class="cache-tip"
+		data-state={cacheInfo.state}
+		style:left="{tipStyle.left}px"
+		style:width="{tipStyle.width}px"
+		style:top={tipStyle.top != null ? `${tipStyle.top}px` : undefined}
+		style:bottom={tipStyle.bottom != null ? `${tipStyle.bottom}px` : undefined}
+	>
+		<div class="cache-tip-head">
+			<span class="cache-dot" data-state={cacheInfo.state} aria-hidden="true"></span>
+			<b>{cacheInfo.title}</b>
+		</div>
+		<ul class="cache-tip-list">
+			{#each cacheInfo.reasons as reason, i (i)}
+				<li>{reason}</li>
+			{/each}
+		</ul>
+	</div>
+{/if}
 
 <style>
 	.meter {
@@ -216,15 +338,93 @@
 	}
 	.cost-head {
 		display: flex;
-		align-items: baseline;
+		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-2);
 		font-size: var(--text-xs);
 		color: var(--text-muted);
 	}
+	.cost-title {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+	}
 	.cost-head b {
 		font-size: var(--text-sm);
 		color: var(--text);
 		font-variant-numeric: tabular-nums;
+	}
+	.cache-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 18px;
+		height: 18px;
+		padding: 0;
+		border: none;
+		border-radius: 999px;
+		background: transparent;
+		cursor: help;
+		flex-shrink: 0;
+	}
+	.cache-btn:hover,
+	.cache-btn:focus-visible {
+		background: var(--surface-hover);
+		outline: none;
+	}
+	.cache-btn:focus-visible {
+		box-shadow: 0 0 0 2px var(--accent);
+	}
+	.cache-dot {
+		width: 9px;
+		height: 9px;
+		border-radius: 999px;
+		background: var(--text-faint, #8b8f99);
+		box-shadow: 0 0 0 2px color-mix(in oklab, var(--text-faint, #8b8f99) 24%, transparent);
+		transition: background 150ms ease, box-shadow 150ms ease;
+	}
+	.cache-btn[data-state="active"] .cache-dot,
+	.cache-dot[data-state="active"] {
+		background: var(--success, #22c55e);
+		box-shadow: 0 0 0 2px color-mix(in oklab, var(--success, #22c55e) 28%, transparent);
+	}
+	.cache-btn[data-state="inactive"] .cache-dot,
+	.cache-dot[data-state="inactive"] {
+		background: var(--danger, #ef4444);
+		box-shadow: 0 0 0 2px color-mix(in oklab, var(--danger, #ef4444) 28%, transparent);
+	}
+	.cache-tip {
+		position: fixed;
+		z-index: 1200;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		color: var(--text);
+		box-shadow: var(--shadow-lg);
+		font-size: var(--text-xs);
+		line-height: 1.45;
+		pointer-events: none;
+	}
+	.cache-tip-head {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.cache-tip-head b {
+		font-size: var(--text-xs);
+		font-weight: 600;
+	}
+	.cache-tip-list {
+		margin: 0;
+		padding-left: 14px;
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+		color: var(--text-muted);
 	}
 </style>

@@ -123,6 +123,7 @@
 	const assetUsageStamp = $derived((library.images[conv.characterId] ?? []).map((a) => `${a.id}:${a.key}:${a.enabled ? 1 : 0}:${a.folder}`).join(","));
 	$effect(() => {
 		void conv.id;
+		void conv.apiProfileId;
 		void conv.promptPresetId;
 		void conv.personaId;
 		void conv.worldInfoIds;
@@ -135,6 +136,7 @@
 		void character?.worldInfoIds;
 		void persona?.id;
 		void persona?.description;
+		void appSetting.value?.selectedApiProfile;
 		void appSetting.value?.selectedPreset;
 		void appSetting.value?.cgGroupVariants;
 		void library.assetVersion[conv.characterId];
@@ -777,7 +779,7 @@
 		<div class="panel-body preset-edit">
 			<section>
 				<h4>{$_("chatPanel.contextHeading")}</h4>
-				<ContextMeter {usage} model={activeModel} price={modelPrice} {draftTokens} />
+				<ContextMeter {usage} model={activeModel} apiFormat={effectiveApi?.formatType ?? null} baseUrl={effectiveApi?.baseUrl ?? null} price={modelPrice} {draftTokens} />
 			</section>
 			<section>
 				<h4>{$_("chatPanel.presetHeading")} <span class="faint">{conv.promptPresetId ? $_("chatPanel.presetConvPicked") : $_("chatPanel.presetDefaultPicked")}</span></h4>

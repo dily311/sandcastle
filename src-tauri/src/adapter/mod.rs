@@ -58,6 +58,8 @@ pub struct Generation {
     pub finish_reason: Option<String>,
     /// 공급자가 알려준 토큰 사용량 (입력, 출력). 없으면 None → 앱이 추정 (ResourceManager)
     pub usage: Option<(u64, u64)>,
+    /// 공급자가 알려준 프롬프트 캐시 적중 입력 토큰 수 (없으면 None)
+    pub cached_tokens: Option<u64>,
     /// 모델이 한 도구 호출 (도구를 보내지 않았으면 늘 비어 있다). 스트림이 끝난 뒤에 모아서 돌려준다
     pub tool_calls: Vec<ToolCall>,
     /// 멈춘 이유를 정규화한 것 (원문은 `finish_reason`)

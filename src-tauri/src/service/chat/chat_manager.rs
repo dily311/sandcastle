@@ -43,7 +43,7 @@ const EVENT_DIALOGUE_DONE: &str = "chat:dialogue:done";
 use crate::service::prompt::prompt_manager::{DEFAULT_CONTEXT_LIMIT, DEFAULT_WORLD_INFO_RATIO, HISTORY_FETCH_LIMIT};
 
 pub struct ChatRequest {
-    api_profile_id: String,
+    pub(crate) api_profile_id: String,
     /// 폰의 기본 API를 따라갈 때 폰 설정의 모델 (ADR-020)
     model: Option<String>,
     pub(crate) preset_id: String,
@@ -337,7 +337,14 @@ impl ChatManager {
             })
             .await?;
         if let Ok(mut map) = LAST_GAME_PROMPT.lock() {
-            map.insert(target.session_id, prompt);
+            map.insert(
+                target.session_id,
+                LastGamePrompt {
+                    prompt,
+                    cached_tokens: response.cached_tokens,
+                    model: response.model.clone(),
+                },
+            );
         }
         Ok(response.content)
     }
@@ -413,8 +420,15 @@ pub struct GameChatTarget {
     pub model: Option<String>,
 }
 
+#[derive(Clone)]
+pub(crate) struct LastGamePrompt {
+    pub prompt: PromptMessage,
+    pub cached_tokens: Option<u64>,
+    pub model: String,
+}
+
 /// 게임 세션별 마지막으로 보낸 프롬프트 (컨텍스트 사용량 표시용, 앱을 끄면 사라짐)
-pub(crate) static LAST_GAME_PROMPT: LazyLock<Mutex<HashMap<String, PromptMessage>>> = LazyLock::new(Default::default);
+pub(crate) static LAST_GAME_PROMPT: LazyLock<Mutex<HashMap<String, LastGamePrompt>>> = LazyLock::new(Default::default);
 
 /// 한 차례의 종류
 pub enum TurnKind {
@@ -653,6 +667,157 @@ async fn enrich_context(
     })
 }
 
+/// 프리셋에서 대화 기록(`chatHistory`) 뒤에 배치된 고정 슬롯 목록을 구한다 (대화 기록이 0개일 때 뒤쪽 블록이 고정 앞부분에 섞이지 않도록 구분).
+pub(crate) fn post_chat_sources(preset: Option<&crate::service::prompt::prompt_manager::LoadedPreset>) -> Vec<(&'static str, Option<String>)> {
+    let Some(p) = preset.filter(|p| !p.blocks.is_empty()) else {
+        return vec![];
+    };
+    let mut rel: Vec<_> = p.blocks.iter().filter(|b| b.enabled && b.position != "in_chat").collect();
+    rel.sort_by_key(|b| b.sort_order);
+    let mut after_chat = false;
+    let mut out = vec![];
+    for b in rel {
+        let norm = b.identifier.to_ascii_lowercase().replace('_', "");
+        if !after_chat {
+            if norm == "chathistory" {
+                after_chat = true;
+            }
+            continue;
+        }
+        match norm.as_str() {
+            "chardescription" => out.push(("character", None)),
+            "personadescription" => out.push(("persona", None)),
+            "dialogueexamples" | "mesexamples" => out.push(("examples", None)),
+            "worldinfo" | "worldinfobefore" | "worldinfoafter" => out.push(("world_info", None)),
+            "chathistory" => {}
+            _ => out.push(("preset", Some(b.name.clone()))),
+        }
+    }
+    out
+}
+
+/// 조립된 프롬프트에서 다음 턴에도 바뀌지 않고 유지되는 앞부분 토큰 수와 중간 주입 여부를 센다.
+pub(crate) fn compute_prompt_cache_diag(prompt: &PromptMessage, history_truncated: bool, post_chat: &[(&str, Option<String>)]) -> (u32, bool) {
+    let mut seen_chat = false;
+    let mut stable = 0u32;
+    let mut mid_chat_injection = false;
+    for (idx, m) in prompt.messages.iter().enumerate() {
+        let t = m.token.max(0) as u32;
+        let kind = m.source.as_ref().map(|s| s.kind.as_str());
+        if !seen_chat {
+            match kind {
+                Some("chat") => {
+                    seen_chat = true;
+                    if history_truncated {
+                        break;
+                    }
+                    stable += t;
+                }
+                Some("author_note" | "inject") => {
+                    if prompt
+                        .messages
+                        .iter()
+                        .skip(idx + 1)
+                        .any(|x| x.source.as_ref().map(|s| s.kind.as_str()) == Some("chat"))
+                    {
+                        mid_chat_injection = true;
+                    }
+                    break;
+                }
+                Some("user_input" | "recall" | "qr" | "regen_extra") => break,
+                _ => {
+                    let src_name = m.source.as_ref().and_then(|s| s.name.as_deref());
+                    if let Some(k) = kind {
+                        if post_chat.iter().any(|(pk, pn)| *pk == k && pn.as_deref() == src_name) {
+                            break;
+                        }
+                    }
+                    stable += t;
+                }
+            }
+        } else if kind == Some("chat") {
+            stable += t;
+        } else {
+            if prompt
+                .messages
+                .iter()
+                .skip(idx + 1)
+                .any(|x| x.source.as_ref().map(|s| s.kind.as_str()) == Some("chat"))
+            {
+                mid_chat_injection = true;
+            }
+            break;
+        }
+    }
+    (stable, mid_chat_injection)
+}
+
+fn inspect_prefix_volatility(
+    character: &crate::models::conversation::Character,
+    persona: &crate::models::conversation::Persona,
+    preset: Option<&crate::service::prompt::prompt_manager::LoadedPreset>,
+    context: &ChatContext,
+) -> (bool, bool, bool) {
+    let clock_fixed = crate::service::prompt::prompt_manager::is_phone_clock_fixed();
+    let has_time = |s: &str| {
+        let l = s.to_ascii_lowercase();
+        l.contains("{{phone_time}}") || l.contains("{{phone_datetime}}")
+    };
+    let has_var = |s: &str| {
+        let l = s.to_ascii_lowercase();
+        l.contains("{{getvar::") || l.contains("{{getglobalvar::")
+    };
+    let has_vars_slot = |s: &str| s.to_ascii_lowercase().contains("{{vars}}");
+
+    let mut prefix_texts: Vec<&str> = vec![character.description.as_str(), persona.description.as_str()];
+    if let Some(s) = character.system_prompt_override.as_deref() {
+        prefix_texts.push(s);
+    }
+    if let Some(s) = character.example_dialogue.as_deref() {
+        prefix_texts.push(s);
+    }
+
+    let mut wi_before_chat = true;
+    let mut vars_slot_in_prefix = context.util_prompts.contains_key("vars") && preset.is_none_or(|p| p.blocks.is_empty());
+
+    if let Some(p) = preset.filter(|p| !p.blocks.is_empty()) {
+        let mut rel: Vec<_> = p.blocks.iter().filter(|b| b.enabled && b.position != "in_chat").collect();
+        rel.sort_by_key(|b| b.sort_order);
+        let mut wi_idx = None;
+        let mut ch_idx = None;
+        for (i, b) in rel.iter().enumerate() {
+            let norm = b.identifier.to_ascii_lowercase().replace('_', "");
+            match norm.as_str() {
+                "worldinfo" | "worldinfobefore" | "worldinfoafter" if wi_idx.is_none() => wi_idx = Some(i),
+                "chathistory" if ch_idx.is_none() => ch_idx = Some(i),
+                _ => {}
+            }
+            if ch_idx.is_none() {
+                prefix_texts.push(b.content.as_str());
+                if context.util_prompts.contains_key("vars") && has_vars_slot(&b.content) {
+                    vars_slot_in_prefix = true;
+                }
+            }
+        }
+        wi_before_chat = match (wi_idx, ch_idx) {
+            (None, _) => true,
+            (Some(w), Some(c)) => w < c,
+            (Some(_), None) => true,
+        };
+    }
+
+    let has_dynamic_wi_before_chat = wi_before_chat && context.world_info.iter().any(|e| e.enabled && !e.constant && !e.content.trim().is_empty());
+    if wi_before_chat {
+        for e in context.world_info.iter().filter(|e| e.enabled) {
+            prefix_texts.push(e.content.as_str());
+        }
+    }
+
+    let has_volatile_time_macro = !clock_fixed && prefix_texts.iter().any(|s| has_time(s));
+    let has_vars_in_system = vars_slot_in_prefix || prefix_texts.iter().any(|s| has_var(s));
+    (has_volatile_time_macro, has_dynamic_wi_before_chat, has_vars_in_system)
+}
+
 /// 지금 대화·설정 상태로 컨텍스트 사용량을 계산한다 (외부 호출·저장 부작용 없음).
 pub async fn compute_context_usage(
     app: Option<&AppHandle>,
@@ -685,6 +850,18 @@ pub async fn compute_context_usage(
     let reserved = preset.as_ref().and_then(|p| chat_options_from(&p.preset).max_tokens).unwrap_or(0);
     let preset_name = preset.as_ref().map(|p| p.preset.name.clone());
 
+    let api_id = conv
+        .api_profile_id
+        .clone()
+        .filter(|s| !s.is_empty())
+        .or_else(|| Some(fallback.api_profile_id.clone()).filter(|s| !s.is_empty()));
+    let active_api = match api_id.as_deref() {
+        Some(id) => crate::db::ai_service::get_api_profile(db, id).await.ok(),
+        None => None,
+    };
+    let api_format = active_api.as_ref().map(|p| p.format_type.clone());
+    let base_url = active_api.as_ref().map(|p| p.base_url.clone());
+
     let Some(character) = character else {
         return Ok(crate::commands::chat::ContextUsage {
             used: None,
@@ -695,9 +872,12 @@ pub async fn compute_context_usage(
             reserved,
             preset_id,
             preset_name,
+            api_format,
+            base_url,
             plugins: vec![],
             memory_recall: None,
             summary: None,
+            cache: None,
         });
     };
 
@@ -802,7 +982,14 @@ pub async fn compute_context_usage(
     .await?;
     let _ = apply_prompt_regex(&regex, &mut context, "", &[RegexTarget::Prompt]);
 
-    let (used, system, history, history_count) = match PromptManager.build(
+    let raw_chat_count = context
+        .history
+        .iter()
+        .filter(|h| h.source.is_none() && (!h.content.trim().is_empty() || !h.images.is_empty()))
+        .count() as u32;
+    let (has_volatile_time_macro, has_dynamic_wi_before_chat, has_vars_in_system) = inspect_prefix_volatility(&character, &persona, preset.as_ref(), &context);
+
+    let (used, system, history, history_count, stable_prefix_tokens, history_truncated, mid_chat_injection) = match PromptManager.build(
         PromptRequest {
             context,
             user_message: String::new(),
@@ -815,7 +1002,10 @@ pub async fn compute_context_usage(
     ) {
         Ok(prompt) => {
             let (s, h, c) = count_prompt_usage(&prompt);
-            (Some(s + h), s, h, c)
+            let truncated = c < raw_chat_count;
+            let post_chat = post_chat_sources(preset.as_ref());
+            let (stable, mid_inj) = compute_prompt_cache_diag(&prompt, truncated, &post_chat);
+            (Some(s + h), s, h, c, stable, truncated, mid_inj)
         }
         Err(AppError::Validation {
             code: ErrorCode::AiContextOverflow,
@@ -823,12 +1013,12 @@ pub async fn compute_context_usage(
             ..
         }) => {
             let fixed = details.as_ref().and_then(|d| d.get("fixedTokens")).and_then(Value::as_u64).unwrap_or(0) as u32;
-            (Some(fixed), fixed, 0, 0)
+            (Some(fixed), fixed, 0, 0, fixed, raw_chat_count > 0, false)
         }
         Err(e) => return Err(e),
     };
 
-    // 보내기 시점에만 도는 플러그인 훅·자동 회상은 현재 켜져 있을 때만 마지막 응답 기록을 참고용으로 붙인다
+    // 보내기 시점에만 도는 플러그인 훅·자동 회상 및 직전 응답의 실제 캐시 적중 정보 조회
     let community_on = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::COMMUNITY));
     let recall_on = app.is_some_and(|a| {
         crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY)
@@ -839,23 +1029,26 @@ pub async fn compute_context_usage(
     });
     let mut plugins = vec![];
     let mut memory_recall = None;
-    if community_on || recall_on {
-        let recent = crate::db::conversation::get_messages(db, conversation_id, 10, None).await.unwrap_or_default();
-        if let Some(m) = recent.iter().rev().find(|m| m.role == "assistant" && !is_hidden(m.meta.as_ref())) {
+    let mut last_cached_tokens = None;
+    let mut last_model = None;
+    let recent = crate::db::conversation::get_messages(db, conversation_id, 10, None).await.unwrap_or_default();
+    if let Some(m) = recent.iter().rev().find(|m| m.role == "assistant" && !is_hidden(m.meta.as_ref())) {
+        if let Some(meta) = m.meta.as_ref() {
+            last_cached_tokens = meta.pointer("/info/cachedTokens").and_then(Value::as_u64);
+            last_model = meta
+                .pointer("/info/model")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
             if community_on {
-                plugins = m
-                    .meta
-                    .as_ref()
-                    .and_then(|meta| meta.pointer("/info/pluginPrompt"))
+                plugins = meta
+                    .pointer("/info/pluginPrompt")
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
                     .unwrap_or_default();
             }
             if recall_on {
-                memory_recall = m
-                    .meta
-                    .as_ref()
-                    .and_then(|meta| meta.pointer("/info/memoryRecall"))
-                    .and_then(|v| serde_json::from_value(v.clone()).ok());
+                memory_recall = meta.pointer("/info/memoryRecall").and_then(|v| serde_json::from_value(v.clone()).ok());
             }
         }
     }
@@ -869,9 +1062,21 @@ pub async fn compute_context_usage(
         reserved,
         preset_id,
         preset_name,
+        api_format,
+        base_url,
         plugins,
         memory_recall,
         summary: summary_use,
+        cache: Some(crate::commands::chat::ContextCacheDiag {
+            stable_prefix_tokens,
+            history_truncated,
+            mid_chat_injection,
+            has_volatile_time_macro,
+            has_dynamic_wi_before_chat,
+            has_vars_in_system,
+            last_cached_tokens,
+            last_model,
+        }),
     })
 }
 
@@ -1254,19 +1459,24 @@ impl ChatManager {
             )
             .await
         };
-        let (raw, model, finish_reason, prompt, cancelled): (String, String, Option<String>, Option<PromptMessage>, bool) = match outcome {
-            Ok((
-                AiResponse {
-                    content, model, finish_reason, ..
-                },
-                prompt,
-            )) => (content, model, finish_reason, Some(prompt), false),
-            // 사용자가 멈추면 받은 데까지 저장하지만, 자동 재생성이 멈춘 것은 버린다 (반쯤 쓴 글이 스와이프로 쌓이면 안 됨)
-            Err(_) if cancel.is_cancelled() && !received.trim().is_empty() && !matches!(kind, TurnKind::Regenerate { auto: Some(_), .. }) => {
-                (received, String::new(), None, None, true)
-            }
-            Err(e) => return Err(e),
-        };
+        let (raw, model, finish_reason, cached_tokens, prompt, cancelled): (String, String, Option<String>, Option<u64>, Option<PromptMessage>, bool) =
+            match outcome {
+                Ok((
+                    AiResponse {
+                        content,
+                        model,
+                        finish_reason,
+                        cached_tokens,
+                        ..
+                    },
+                    prompt,
+                )) => (content, model, finish_reason, cached_tokens, Some(prompt), false),
+                // 사용자가 멈추면 받은 데까지 저장하지만, 자동 재생성이 멈춘 것은 버린다 (반쯤 쓴 글이 스와이프로 쌓이면 안 됨)
+                Err(_) if cancel.is_cancelled() && !received.trim().is_empty() && !matches!(kind, TurnKind::Regenerate { auto: Some(_), .. }) => {
+                    (received, String::new(), None, None, None, true)
+                }
+                Err(e) => return Err(e),
+            };
 
         let result = regex.apply(&raw, RegexPlacement::AiOutput, &[RegexTarget::Stored], Some(0));
         // <image> 그림 프롬프트는 본문에서 빼서 meta에 (자동 생성이 꺼져 있어도 태그는 지운다)
@@ -1311,6 +1521,7 @@ impl ChatManager {
             "genStarted": gen_started,
             "genFinished": now_ms(),
             "finishReason": finish_reason,
+            "cachedTokens": cached_tokens,
             "cancelled": cancelled,
             "pluginPrompt": plugin_prompt,
             "memoryRecall": recall_meta,
@@ -2208,5 +2419,83 @@ mod context_usage_tests {
         let u_over = compute_context_usage(None, &pool, &settings, &conv_id).await.unwrap();
         assert!(u_over.used.unwrap_or(0) > 5);
         assert_eq!(u_over.history_count, 0);
+    }
+
+    #[tokio::test]
+    async fn computes_context_cache_diagnostics_for_prefix_and_volatility() {
+        let pool = test_pool().await;
+        let settings = SettingsState(Mutex::new(AppSetting::default()));
+        let conv_id = create_conv(&pool).await;
+
+        let u0 = compute_context_usage(None, &pool, &settings, &conv_id).await.unwrap();
+        let c0 = u0.cache.expect("initial cache diag present");
+        assert!(
+            c0.stable_prefix_tokens > 0 && c0.stable_prefix_tokens < u0.system,
+            "대화 기록 뒤 블록(Reminder)은 고정 앞부분에서 제외됨"
+        );
+
+        chat_ui::push_message(
+            &pool,
+            MessageInput {
+                conversation_id: conv_id.clone(),
+                seq: 0,
+                role: "user".into(),
+                name: None,
+                content: "안녕하세요!".into(),
+                character_id: None,
+                meta: None,
+            },
+        )
+        .await
+        .unwrap();
+        chat_ui::push_message(
+            &pool,
+            MessageInput {
+                conversation_id: conv_id.clone(),
+                seq: 0,
+                role: "assistant".into(),
+                name: None,
+                content: "반갑습니다, 여행자님.".into(),
+                character_id: None,
+                meta: Some(json!({ "info": { "model": "gpt-4o", "cachedTokens": 1280 } })),
+            },
+        )
+        .await
+        .unwrap();
+
+        let u1 = compute_context_usage(None, &pool, &settings, &conv_id).await.unwrap();
+        let c1 = u1.cache.expect("cache diag present");
+        assert_eq!(
+            c1.stable_prefix_tokens,
+            c0.stable_prefix_tokens + u1.history,
+            "대화 기록이 잘리지 않으면 상단 고정 앞부분 + 대화 기록 전체가 고정 앞부분이 됨"
+        );
+        assert!(!c1.history_truncated);
+        assert!(!c1.mid_chat_injection);
+        assert!(!c1.has_volatile_time_macro);
+        assert_eq!(c1.last_cached_tokens, Some(1280));
+        assert_eq!(c1.last_model.as_deref(), Some("gpt-4o"));
+
+        // 깊이 1 작가 노트는 마지막 메시지 앞에 끼어들어 고정 앞부분을 자른다
+        chat_ui::patch_conversation_meta(
+            &pool,
+            &conv_id,
+            &json!({ "authorNote": { "text": "분위기를 차분하게 유지할 것.", "depth": 1 } }),
+        )
+        .await
+        .unwrap();
+        let u2 = compute_context_usage(None, &pool, &settings, &conv_id).await.unwrap();
+        let c2 = u2.cache.expect("cache diag present");
+        assert!(c2.mid_chat_injection);
+        assert!(c2.stable_prefix_tokens < c1.stable_prefix_tokens);
+
+        // 캐릭터 설명에 실시간 시각 매크로가 있으면 변동 경고 플래그가 켜진다
+        sqlx::query("UPDATE characters SET description = '지금 시각은 {{phone_time}}이다.' WHERE id = 'c1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let u3 = compute_context_usage(None, &pool, &settings, &conv_id).await.unwrap();
+        let c3 = u3.cache.expect("cache diag present");
+        assert!(c3.has_volatile_time_macro);
     }
 }
