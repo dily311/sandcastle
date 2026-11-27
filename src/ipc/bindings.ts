@@ -3234,6 +3234,21 @@ export type Issue = {
 	text: string,
 };
 
+/**  파일 작업 대기열(`jobs.run` / `jobs.add`) 내부 세부 진행률 (`job::progress` 이벤트 페이로드) */
+export type JobProgressEvent = JobProgressEvent_Serialize | JobProgressEvent_Deserialize;
+
+/**  파일 작업 대기열(`jobs.run` / `jobs.add`) 내부 세부 진행률 (`job::progress` 이벤트 페이로드) */
+export type JobProgressEvent_Deserialize = {
+	current?: number | null,
+	total?: number | null,
+};
+
+/**  파일 작업 대기열(`jobs.run` / `jobs.add`) 내부 세부 진행률 (`job::progress` 이벤트 페이로드) */
+export type JobProgressEvent_Serialize = {
+	current: number | null,
+	total: number | null,
+};
+
 export type LegacyQuickReplySet = LegacyQuickReplySet_Serialize | LegacyQuickReplySet_Deserialize;
 
 export type LegacyQuickReplySet_Deserialize = {

@@ -1,7 +1,12 @@
 //! 데이터 관리 커맨드: 조회 / 캐릭터 팩 / 전체 백업·복원
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
-use tauri::{AppHandle, State};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::{
     commands::character_image::app_data_dir,
@@ -14,6 +19,41 @@ use crate::{
     },
     state::AppState,
 };
+
+pub const JOB_PROGRESS_EVENT: &str = "job::progress";
+
+/// 파일 작업 대기열(`jobs.run` / `jobs.add`) 내부 세부 진행률 (`job::progress` 이벤트 페이로드)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct JobProgressEvent {
+    pub current: Option<u32>,
+    pub total: Option<u32>,
+}
+
+/// 수천 개 항목 반복 시 IPC·Android 알림 과부하를 막는 스로틀 (0·1·완료·단계 변경은 즉시 전달)
+pub fn job_progress_emitter(app: AppHandle) -> Arc<dyn Fn(u32, u32) + Send + Sync> {
+    let last = Mutex::new(None::<Instant>);
+    Arc::new(move |current: u32, total: u32| {
+        if total == 0 {
+            return;
+        }
+        let now = Instant::now();
+        let force = current <= 1 || current >= total;
+        if let Ok(mut guard) = last.lock() {
+            if !force && guard.is_some_and(|t| now.duration_since(t) < Duration::from_millis(80)) {
+                return;
+            }
+            *guard = Some(now);
+        }
+        let _ = app.emit(
+            JOB_PROGRESS_EVENT,
+            JobProgressEvent {
+                current: Some(current),
+                total: Some(total),
+            },
+        );
+    })
+}
 
 /// 캐릭터 → 채팅 트리, 개수, 저장 공간
 #[tauri::command]
@@ -81,12 +121,20 @@ pub async fn check_data(app: AppHandle, state: State<'_, AppState>) -> Result<cr
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_conversations(app: AppHandle, state: State<'_, AppState>, ids: Vec<String>) -> Result<u64> {
+    let total = ids.len() as u32;
+    let emit = job_progress_emitter(app.clone());
+    if total > 1 {
+        emit(0, total);
+    }
     let mut n = 0;
-    for id in &ids {
+    for (i, id) in ids.iter().enumerate() {
         match move_to_trash(&app, &state, TrashKind::Conversation, id).await {
             Ok(_) => n += 1,
             Err(crate::error::AppError::NotFound { .. }) => {}
             Err(e) => return Err(e),
+        }
+        if total > 1 {
+            emit((i + 1) as u32, total);
         }
     }
     Ok(n)
@@ -175,7 +223,8 @@ pub async fn purge_trash_item(app: AppHandle, state: State<'_, AppState>, id: St
 #[tauri::command]
 #[specta::specta]
 pub async fn empty_trash(app: AppHandle, state: State<'_, AppState>) -> Result<u32> {
-    let n = trash::purge_all(&state.db, &app_data_dir(&app)?).await?;
+    let emit = job_progress_emitter(app.clone());
+    let n = trash::purge_all_with_progress(&state.db, &app_data_dir(&app)?, emit.as_ref()).await?;
     if n > 0 {
         crate::service::memory::maintain::after_permanent_delete(&app, &state.db);
     }
@@ -214,14 +263,16 @@ pub async fn import_character_pack(app: AppHandle, state: State<'_, AppState>, p
 #[tauri::command]
 #[specta::specta]
 pub async fn export_backup(app: AppHandle, state: State<'_, AppState>, path: String) -> Result<BackupSummary> {
-    backup::export_backup(&state.db, &app_data_dir(&app)?, &PathBuf::from(path)).await
+    let emit = job_progress_emitter(app.clone());
+    backup::export_backup_with_progress(&state.db, &app_data_dir(&app)?, &PathBuf::from(path), emit).await
 }
 
 /// 복원 준비: 백업을 검사해서 스테이징에 풀어 둔다. 실제 교체는 `restart_app` 후 시작할 때.
 #[tauri::command]
 #[specta::specta]
 pub async fn prepare_restore(app: AppHandle, path: String) -> Result<RestorePreview> {
-    backup::prepare_restore(&app_data_dir(&app)?, &PathBuf::from(path)).await
+    let emit = job_progress_emitter(app.clone());
+    backup::prepare_restore_with_progress(&app_data_dir(&app)?, &PathBuf::from(path), emit).await
 }
 
 /// 준비해 둔 복원 취소

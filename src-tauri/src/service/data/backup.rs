@@ -37,7 +37,7 @@ use crate::{
 };
 
 use super::{
-    archive::{extract_file, extract_prefix, open_archive, read_json, write_dir, write_file, write_json, zip_err},
+    archive::{extract_file, open_archive, read_json, safe_relative, walk_files, write_file, write_json, zip_err},
     overview::{totals, DataTotals},
 };
 
@@ -126,6 +126,15 @@ async fn read_migrations(db: &DbPool) -> Result<Vec<MigrationInfo>> {
 // =======================================
 
 pub async fn export_backup(db: &DbPool, app_data_dir: &Path, out: &Path) -> Result<BackupSummary> {
+    export_backup_with_progress(db, app_data_dir, out, std::sync::Arc::new(|_, _| {})).await
+}
+
+pub async fn export_backup_with_progress(
+    db: &DbPool,
+    app_data_dir: &Path,
+    out: &Path,
+    progress: std::sync::Arc<dyn Fn(u32, u32) + Send + Sync>,
+) -> Result<BackupSummary> {
     let tmp_dir = app_data_dir.join("tmp");
     std::fs::create_dir_all(&tmp_dir)?;
     let snapshot = tmp_dir.join(format!("{}.db", Uuid::new_v4()));
@@ -150,19 +159,48 @@ pub async fn export_backup(db: &DbPool, app_data_dir: &Path, out: &Path) -> Resu
             if let Some(parent) = out_path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
+            let settings = base.join(SETTINGS_FILE);
+            let has_settings = settings.is_file();
+            let mut entries: Vec<(String, PathBuf)> = vec![];
+            for dir in BACKUP_DIRS {
+                let d = base.join(dir);
+                if !d.is_dir() {
+                    continue;
+                }
+                for p in walk_files(&d)? {
+                    let rel = p
+                        .strip_prefix(&d)
+                        .map_err(|e| AppError::internal(e.to_string()))?
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    entries.push((format!("files/{dir}/{rel}"), p));
+                }
+            }
+            let total = (1 + usize::from(has_settings) + entries.len() + 1) as u32;
+            let mut done = 0u32;
+            progress(0, total);
+
             let mut zip = zip::ZipWriter::new(std::fs::File::create(&out_path)?);
             write_json(&mut zip, "manifest.json", &m)?;
             write_file(&mut zip, DB_FILE, &snap)?;
-            let mut count = 1;
-            let settings = base.join(SETTINGS_FILE);
-            if settings.is_file() {
+            let mut count = 1u64;
+            done += 1;
+            progress(done, total);
+
+            if has_settings {
                 write_file(&mut zip, SETTINGS_FILE, &settings)?;
                 count += 1;
+                done += 1;
+                progress(done, total);
             }
-            for dir in BACKUP_DIRS {
-                count += write_dir(&mut zip, &base.join(dir), &format!("files/{dir}"))?.0;
+            for (name, p) in entries {
+                write_file(&mut zip, &name, &p)?;
+                count += 1;
+                done += 1;
+                progress(done, total);
             }
             zip.finish().map_err(zip_err)?;
+            progress(total, total);
             Ok(count)
         })
         .await
@@ -203,15 +241,23 @@ pub fn pending_restore(app_data_dir: &Path) -> Option<BackupManifest> {
 }
 
 pub async fn prepare_restore(app_data_dir: &Path, backup: &Path) -> Result<RestorePreview> {
+    prepare_restore_with_progress(app_data_dir, backup, std::sync::Arc::new(|_, _| {})).await
+}
+
+pub async fn prepare_restore_with_progress(
+    app_data_dir: &Path,
+    backup: &Path,
+    progress: std::sync::Arc<dyn Fn(u32, u32) + Send + Sync>,
+) -> Result<RestorePreview> {
     let stage = staging(app_data_dir);
-    let result = prepare_inner(&stage, backup).await;
+    let result = prepare_inner(&stage, backup, progress).await;
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&stage);
     }
     result
 }
 
-async fn prepare_inner(stage: &Path, backup: &Path) -> Result<RestorePreview> {
+async fn prepare_inner(stage: &Path, backup: &Path, progress: std::sync::Arc<dyn Fn(u32, u32) + Send + Sync>) -> Result<RestorePreview> {
     let _ = std::fs::remove_dir_all(stage);
     std::fs::create_dir_all(stage)?;
 
@@ -229,15 +275,41 @@ async fn prepare_inner(stage: &Path, backup: &Path) -> Result<RestorePreview> {
                 "더 새 버전의 앱에서 만든 백업입니다. 앱을 업데이트해 주세요",
             ));
         }
+        let dirs = manifest.included_dirs();
+        for dir in &dirs {
+            // 빈 폴더도 만들어 둔다: 백업에 비어 있던 폴더는 복원 뒤에도 비어 있어야 함
+            std::fs::create_dir_all(st.join(dir))?;
+        }
+        let total = (a.len() + 1) as u32;
+        progress(0, total);
         extract_file(&mut a, DB_FILE, &st.join(DB_FILE))?;
         if a.by_name(SETTINGS_FILE).is_ok() {
             extract_file(&mut a, SETTINGS_FILE, &st.join(SETTINGS_FILE))?;
         }
-        for dir in manifest.included_dirs() {
-            // 빈 폴더도 만들어 둔다: 백업에 비어 있던 폴더는 복원 뒤에도 비어 있어야 함
-            std::fs::create_dir_all(st.join(dir))?;
-            extract_prefix(&mut a, &format!("files/{dir}"), &st.join(dir))?;
+        let prefixes: Vec<(String, PathBuf)> = dirs.iter().map(|d| (format!("files/{d}/"), st.join(d))).collect();
+        for i in 0..a.len() {
+            let mut entry = a.by_index(i).map_err(zip_err)?;
+            let name = entry.name().replace('\\', "/");
+            if !entry.is_dir() {
+                if let Some((_, dest_root)) = prefixes.iter().find(|(pre, _)| name.starts_with(pre.as_str())) {
+                    let pre = prefixes.iter().find(|(pre, _)| name.starts_with(pre.as_str())).unwrap().0.as_str();
+                    let rel = &name[pre.len()..];
+                    if !rel.is_empty() {
+                        if entry.enclosed_name().is_none() {
+                            return Err(AppError::archive(ErrorCode::ArchiveUnsafePath, format!("잘못된 경로: {name}")));
+                        }
+                        let target = dest_root.join(safe_relative(rel)?);
+                        if let Some(parent) = target.parent() {
+                            std::fs::create_dir_all(parent)?;
+                        }
+                        let mut out = std::fs::File::create(&target)?;
+                        std::io::copy(&mut entry, &mut out)?;
+                    }
+                }
+            }
+            progress((i + 1) as u32, total);
         }
+        progress(total, total);
         Ok(manifest)
     })
     .await

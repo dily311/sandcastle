@@ -14,7 +14,7 @@
 	import { dropPaths, extOf } from "$app/drop.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { clearNativeDriveToken, hasNativeDrive, NativeDriveError, prepareDrive, runWithDriveAuth, unmetered } from "$app/androidDrive";
-	import { syncProgressState } from "$app/syncProgress.svelte";
+	import { beginJobScope, endJobScope, stepJobScope, syncProgressState } from "$app/syncProgress.svelte";
 	import { current, ensureLoaded, save as savePart } from "./pluginSettingForm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { absolute, relative } from "$shared/time";
@@ -223,20 +223,49 @@
 	async function exportBundle() {
 		const d = new Date();
 		const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}`;
+		let scoped = false;
 		try {
-			const r = await saveTo(`sandcastle-sync-${stamp}.scsync`, [SYNC_FILES], (path) => {
-				busy = "export";
-				return jobs.run($_("settings.syncSec.exportFileJob"), () => call(commands.exportSyncBundle(path, includeFiles), src), { group: $_("settings.syncSec.exportFileGroup") });
-			});
+			const r = await saveTo(
+				`sandcastle-sync-${stamp}.scsync`,
+				[SYNC_FILES],
+				(path) => {
+					busy = "export";
+					return jobs.run($_("settings.syncSec.exportFileJob"), () => call(commands.exportSyncBundle(path, includeFiles), src), { group: $_("settings.syncSec.exportFileGroup") });
+				},
+				{
+					onSaveStart: () => {
+						scoped = true;
+						busy = "export";
+						beginJobScope($_("settings.syncSec.exportFileGroup"), $_("settings.syncSec.exportFileJob"));
+					},
+					onDeliverStart: () => stepJobScope($_("settings.syncSec.exportFileGroup"), $_("settings.dataSec.stStepFinishing")),
+				},
+			);
+			if (scoped) {
+				endJobScope();
+				scoped = false;
+			}
 			if (r) toasts.success($_("settings.syncSec.exportedToast", { values: { rows: n(r.rows), blobs: n(r.blobs), files: n(r.files), size: size(r.bytes) } }));
 		} finally {
+			if (scoped) endJobScope();
 			busy = null;
 		}
 	}
 
 	async function openBundle() {
-		const [path] = await pickFiles([SYNC_FILES], false);
-		if (path) await openBundleAt(path);
+		let scoped = false;
+		try {
+			const [path] = await pickFiles([SYNC_FILES], false, {
+				onStageStart: () => {
+					scoped = true;
+					busy = "open";
+					beginJobScope($_("settings.syncSec.openBundle"));
+				},
+			});
+			if (path) await openBundleAt(path);
+		} finally {
+			if (scoped) endJobScope();
+		}
 	}
 	// 끌어다 놓아도 미리보기부터 (합치기는 그 뒤 버튼). 큰 묶음은 버튼으로
 	$effect(() =>

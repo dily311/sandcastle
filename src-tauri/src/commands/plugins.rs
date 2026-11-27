@@ -325,8 +325,26 @@ pub fn list_generated_images(app: AppHandle) -> Result<Vec<tools::GeneratedImage
 /// 갤러리에 그림 올리기 (복사, AI 생성 정보는 파일에서 읽어 정리). 이미지 생성 플러그인이 꺼져 있어도 된다 (AI 호출 없음)
 #[tauri::command]
 #[specta::specta]
-pub fn import_gallery_images(app: AppHandle, paths: Vec<String>) -> Result<Vec<tools::GeneratedImage>> {
-    tools::import_images(&generated_dir(&app)?, &paths)
+pub async fn import_gallery_images(app: AppHandle, paths: Vec<String>) -> Result<Vec<tools::GeneratedImage>> {
+    let dir = generated_dir(&app)?;
+    let emit = crate::commands::data::job_progress_emitter(app.clone());
+    tokio::task::spawn_blocking(move || -> Result<Vec<tools::GeneratedImage>> {
+        let total = paths.len() as u32;
+        if total > 1 {
+            emit(0, total);
+        }
+        let mut out = Vec::with_capacity(paths.len());
+        for (i, p) in paths.into_iter().enumerate() {
+            let mut one = tools::import_images(&dir, &[p])?;
+            out.append(&mut one);
+            if total > 1 {
+                emit((i + 1) as u32, total);
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))?
 }
 
 /// 경로 하나를 캐릭터 CG 에셋 또는 갤러리 이미지에서 지운다 (지웠으면 true)
@@ -515,10 +533,18 @@ pub async fn delete_gallery_images(
         .fetch_all(&state.db)
         .await
         .map_err(AppError::from)?;
+    let total = paths.len().min(500) as u32;
+    let emit = crate::commands::data::job_progress_emitter(app.clone());
+    if total > 1 {
+        emit(0, total);
+    }
     let mut n = 0;
-    for p in paths.iter().take(500) {
+    for (i, p) in paths.iter().take(500).enumerate() {
         if delete_image_or_asset(&state.db, &dir, &data_dir, &assets, p).await? {
             n += 1;
+        }
+        if total > 1 {
+            emit((i + 1) as u32, total);
         }
     }
     forget_backgrounds(&app, &theme, &paths)?;

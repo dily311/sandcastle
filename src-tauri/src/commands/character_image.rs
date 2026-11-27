@@ -7,7 +7,7 @@ use crate::{
     db,
     error::{AppError, Result},
     models::character_image::{CharacterImage, CharacterImageUpdate},
-    service::chat::chat_images::{add_images, normalize_key, remove_image_files},
+    service::chat::chat_images::{add_images_with_progress, normalize_key, remove_image_files},
     state::AppState,
 };
 
@@ -33,7 +33,8 @@ pub async fn list_character_images(app: AppHandle, state: State<'_, AppState>, c
 pub async fn add_character_images(app: AppHandle, state: State<'_, AppState>, character_id: String, paths: Vec<String>) -> Result<Vec<CharacterImage>> {
     let base = app_data_dir(&app)?;
     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-    add_images(&state.db, &base, &character_id, &paths).await
+    let emit = crate::commands::data::job_progress_emitter(app.clone());
+    add_images_with_progress(&state.db, &base, &character_id, &paths, emit.as_ref()).await
 }
 
 /// ZIP으로 에셋 한꺼번에 넣기 (파일 이름이 키, 같은 키는 덮어씀)
@@ -47,7 +48,8 @@ pub async fn add_character_images_zip(app: AppHandle, state: State<'_, AppState>
     let paths = tokio::task::spawn_blocking(move || crate::service::chat::chat_images::extract_zip_images(&zip, &tmp2))
         .await
         .map_err(|e| AppError::internal(e.to_string()))??;
-    let result = crate::service::chat::chat_images::add_images_in(&state.db, &base, &character_id, &paths).await;
+    let emit = crate::commands::data::job_progress_emitter(app.clone());
+    let result = crate::service::chat::chat_images::add_images_in_with_progress(&state.db, &base, &character_id, &paths, emit.as_ref()).await;
     let _ = std::fs::remove_dir_all(&tmp);
     result
 }

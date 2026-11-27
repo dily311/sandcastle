@@ -5,7 +5,6 @@
 	import { ConfirmHost, ImageViewerHost, installImageZoom, Spinner, Toasts } from "$shared/ui";
 	import { library } from "$features/character/library.svelte";
 	import CharacterPage from "$features/character/CharacterPage.svelte";
-	import JobProgress from "./JobProgress.svelte";
 	import { captureGlobalErrors, logs } from "$shared/stores/log.svelte";
 	import { lastRoute, nav, saveLastRoute } from "./nav.svelte";
 	import { theme } from "./theme.svelte";
@@ -166,7 +165,6 @@
 <DropLayer />
 <ExportPicker />
 <Toasts />
-<JobProgress />
 <ConfirmHost />
 <ImageViewerHost />
 <PluginHost enabled={plugins.on("community")} />

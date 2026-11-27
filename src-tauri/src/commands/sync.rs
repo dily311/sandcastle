@@ -195,9 +195,10 @@ pub async fn apply_sync_bundle(app: AppHandle, state: State<'_, AppState>, tasks
     let before = settings_map(&app)?;
     let mut settings = before.clone();
     let p = PathBuf::from(path);
+    let emit = crate::commands::data::job_progress_emitter(app.clone());
     let applied = tasks
         .run_inline(job("동기화 파일 합치기"), |_| {
-            sync_exchange::apply(&state.db, &base, &mut settings, &me.id, &p)
+            sync_exchange::apply_with_progress(&state.db, &base, &mut settings, &me.id, &p, emit.as_ref())
         })
         .await?;
     put::<AppSetting>(&app, &before, &settings)?;

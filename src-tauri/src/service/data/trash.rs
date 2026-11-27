@@ -482,22 +482,33 @@ pub async fn purge(db: &SqlitePool, base: &Path, trash_id: &str) -> Result<bool>
 
 /// 휴지통 비우기. 지운 개수
 pub async fn purge_all(db: &SqlitePool, base: &Path) -> Result<u32> {
-    purge_where(db, base, i64::MAX).await
+    purge_all_with_progress(db, base, &|_, _| {}).await
+}
+
+pub async fn purge_all_with_progress(db: &SqlitePool, base: &Path, progress: &(dyn Fn(u32, u32) + Send + Sync)) -> Result<u32> {
+    purge_where(db, base, i64::MAX, progress).await
 }
 
 /// 보존 기간이 지난 것 정리. None = 계속 보관
 pub async fn purge_expired(db: &SqlitePool, base: &Path, retention_days: Option<u32>) -> Result<u32> {
     let Some(days) = retention_days else { return Ok(0) };
-    purge_where(db, base, now_ms() - i64::from(days) * 86_400_000).await
+    purge_where(db, base, now_ms() - i64::from(days) * 86_400_000, &|_, _| {}).await
 }
 
-async fn purge_where(db: &SqlitePool, base: &Path, before: i64) -> Result<u32> {
+async fn purge_where(db: &SqlitePool, base: &Path, before: i64, progress: &(dyn Fn(u32, u32) + Send + Sync)) -> Result<u32> {
     let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM trash_items WHERE deleted_at < ?")
         .bind(before)
         .fetch_all(db)
         .await?;
-    for id in &ids {
+    let total = ids.len() as u32;
+    if total > 1 {
+        progress(0, total);
+    }
+    for (i, id) in ids.iter().enumerate() {
         purge(db, base, id).await?;
+        if total > 1 {
+            progress((i + 1) as u32, total);
+        }
     }
     Ok(ids.len() as u32)
 }

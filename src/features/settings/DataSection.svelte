@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { jobs } from "$shared/stores/jobs.svelte";
-	import { beginStProgress, endStProgress, stepStProgress } from "$app/syncProgress.svelte";
+	import { beginJobScope, beginStProgress, endJobScope, endStProgress, stepJobScope, stepStProgress } from "$app/syncProgress.svelte";
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { ChevronDown, ChevronRight, Link2, RotateCcw, Save, ShieldCheck, Trash2, Upload } from "@lucide/svelte";
@@ -157,19 +157,48 @@
 	async function backup() {
 		const d = new Date();
 		const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+		let scoped = false;
 		try {
-			const r = await saveTo(`sandcastle-${stamp}.scbackup`, [BACKUP_FILES], (path) => {
-				busy = "backup";
-				return jobs.run($_("settings.dataSec.backupBtn"), () => call(commands.exportBackup(path), src), { group: $_("settings.dataSec.backupGroup") });
-			});
+			const r = await saveTo(
+				`sandcastle-${stamp}.scbackup`,
+				[BACKUP_FILES],
+				(path) => {
+					busy = "backup";
+					return jobs.run($_("settings.dataSec.backupBtn"), () => call(commands.exportBackup(path), src), { group: $_("settings.dataSec.backupGroup") });
+				},
+				{
+					onSaveStart: () => {
+						scoped = true;
+						busy = "backup";
+						beginJobScope($_("settings.dataSec.backupGroup"), $_("settings.dataSec.backupBtn"));
+					},
+					onDeliverStart: () => stepJobScope($_("settings.dataSec.backupGroup"), $_("settings.dataSec.stStepFinishing")),
+				},
+			);
+			if (scoped) {
+				endJobScope();
+				scoped = false;
+			}
 			if (r) toasts.success($_("settings.dataSec.backupDone", { values: { size: bytes(r.bytes), count: r.fileCount } }));
 		} finally {
+			if (scoped) endJobScope();
 			busy = null;
 		}
 	}
 	async function restore() {
-		const [path] = await pickFiles([BACKUP_FILES], false);
-		if (path) await restoreFrom(path);
+		let scoped = false;
+		try {
+			const [path] = await pickFiles([BACKUP_FILES], false, {
+				onStageStart: () => {
+					scoped = true;
+					busy = "restore";
+					beginJobScope($_("settings.dataSec.prepareRestoreGroup"));
+				},
+			});
+			if (path) await restoreFrom(path);
+		} finally {
+			if (scoped) endJobScope();
+		}
 	}
 	// 끌어다 놓아도 같은 확인을 거침 (놓은 파일은 통째로 읽혀 옮겨지므로 아주 큰 백업은 버튼으로)
 	$effect(() =>
