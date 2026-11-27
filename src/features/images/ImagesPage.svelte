@@ -5,10 +5,11 @@
 	import { _ } from "svelte-i18n";
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { onMount } from "svelte";
-	import { ArrowUpDown, Check, Ellipsis, Info, Plus, Copy, ExternalLink, Eye, Filter, FolderOpen, MessageSquare, Pencil, Search, Sparkles, Tag, Trash2, Upload, Wand2, X } from "@lucide/svelte";
+	import { ArrowUpDown, Check, ChevronRight, Ellipsis, Folder, Info, Plus, Copy, ExternalLink, Eye, Filter, FolderOpen, MessageSquare, Pencil, Search, Sparkles, Tag, Trash2, Upload, Wand2, X } from "@lucide/svelte";
 	import type { GeneratedImage_Serialize as GeneratedImage } from "$ipc/bindings";
-	import { Badge, Button, ContextMenu, EmptyState, IconButton, ItemCard, ListToolbar, SelectBar, SplitButton, Spinner, type MenuItem } from "$shared/ui";
+	import { Badge, Button, ContextMenu, EmptyState, IconButton, ItemCard, ListToolbar, Segmented, SelectBar, SplitButton, Spinner, type MenuItem } from "$shared/ui";
 	import { imageViewer } from "$shared/stores/imageViewer.svelte";
+	import { browseFolder, splitFolderPath } from "$shared/utils/assetFolders";
 	import { call, commands } from "$shared/ipc/client";
 	import { fileSrc } from "$shared/ipc/file";
 	import { pickFiles } from "$shared/ipc/dialog";
@@ -65,10 +66,12 @@
 			.map(([value, label]) => ({ value, label: `${label} ${images.filter((i) => i.source === value).length}` }))
 			.filter((o) => !o.label.endsWith(" 0")),
 	]);
-	// ---- 거르기 · 찾기 · 정렬 ----
+	// ---- 거르기 · 찾기 · 정렬 · 폴더 ----
 	let query = $state("");
 	let searchOpen = $state(false);
 	let sort = $state<string>("new");
+	let viewMode = $state<"folder" | "flat">("folder");
+	let folderPath = $state<string[]>([]);
 	const SORTS = $derived([
 		{ value: "new", label: $_("imagesPage.sortNew") },
 		{ value: "old", label: $_("imagesPage.sortOld") },
@@ -79,20 +82,38 @@
 	);
 	const shown = $derived.by(() => {
 		const q = query.trim().toLowerCase();
-		const list = q ? filtered.filter((i) => title(i).toLowerCase().includes(q) || i.prompt.toLowerCase().includes(q) || i.tags.some((t) => t.includes(q))) : filtered;
+		const list = q ? filtered.filter((i) => title(i).toLowerCase().includes(q) || i.prompt.toLowerCase().includes(q) || (i.folder ?? "").toLowerCase().includes(q) || i.tags.some((t) => t.includes(q))) : filtered;
 		const by = sort === "name" ? (a: GeneratedImage, b: GeneratedImage) => title(a).localeCompare(title(b), "ko") : sort === "old" ? (a: GeneratedImage, b: GeneratedImage) => a.createdAt - b.createdAt : (a: GeneratedImage, b: GeneratedImage) => b.createdAt - a.createdAt;
 		return [...list].sort(by);
 	});
+	const sourceGrouped = $derived(filter === "all" || filter.startsWith("tag:"));
+	const useFolderView = $derived(viewMode === "folder" && !query.trim());
+	function imageFolderSegments(img: GeneratedImage): string[] {
+		const sub = splitFolderPath(img.folder);
+		return sourceGrouped ? [img.source, ...sub] : sub;
+	}
+	function folderLabel(seg: string, depth: number): string {
+		if (depth === 0 && sourceGrouped) return SOURCE[seg] ?? seg;
+		return seg;
+	}
+	const browsed = $derived(browseFolder(shown, imageFolderSegments, folderPath));
+	const activeList = $derived(useFolderView ? browsed.directItems : shown);
 	// ---- 많이 있을 때: 처음엔 BATCH장만 그리고 끝에 닿으면 더 (1-D-5) ----
-	// 3000장을 한 번에 그리면 화면이 몇 초 멈췄다. 고르기·모두 선택·찾기는 전체(shown)를 그대로 쓴다
+	// 3000장을 한 번에 그리면 화면이 몇 초 멈췄다. 고르기·모두 선택·찾기는 전체(activeList)를 그대로 쓴다
 	const BATCH = 120;
 	let limit = $state(BATCH);
-	const rendered = $derived(shown.slice(0, limit));
-	// 거르기·정렬·찾기를 바꾸면 처음부터
+	const rendered = $derived(activeList.slice(0, limit));
+	// 거르기·정렬·찾기·폴더를 바꾸면 처음부터
+	$effect(() => {
+		void filter;
+		folderPath = [];
+	});
 	$effect(() => {
 		void filter;
 		void sort;
 		void query;
+		void viewMode;
+		void folderPath;
 		limit = BATCH;
 	});
 	/** 목록 끝 표시가 보이면 더 그린다 */
@@ -415,6 +436,14 @@
 				<span class="count">{images.length}{$_("common.unitImage")}</span>
 			</div>
 			<ListToolbar bind:query bind:filter bind:sort bind:selecting placeholder={$_("imagesPage.searchPlaceholder")} filters={FILTERS} sorts={SORTS} canSelect={images.some(owned)}>
+				<Segmented
+					label={$_("imagesPage.viewModeAria")}
+					bind:value={viewMode}
+					options={[
+						{ value: "folder", label: $_("imagesPage.viewFolders") },
+						{ value: "flat", label: $_("imagesPage.viewAll") },
+					]}
+				/>
 				{#if plugins.on("imagegen")}
 					<SplitButton label={creating ? $_("common.close") : $_("common.create")} onclick={() => (creating = !creating)} menuLabel={$_("common.import")} items={[{ label: $_("imagesPage.uploadFileMenu"), icon: Upload, onselect: upload }]} />
 				{:else}
@@ -439,32 +468,64 @@
 			</EmptyState>
 		{:else}
 			{#if selecting}
-				<SelectBar count={picked.size} unit={$_("common.unitImage")} onall={() => (picked = new Set(shown.filter(owned).map((i) => i.path)))} ondelete={removePicked}>
+				<SelectBar count={picked.size} unit={$_("common.unitImage")} onall={() => (picked = new Set(activeList.filter(owned).map((i) => i.path)))} ondelete={removePicked}>
 					<Button size="sm" variant="ghost" disabled={!picked.size} onclick={bulkTagMenu}>{#snippet icon()}<Tag />{/snippet}{$_("imagesPage.bulkTagLabel")}</Button>
 				</SelectBar>
 			{/if}
-			<div class="grid">
-				{#each rendered as img (img.path)}
-					<ItemCard
-						title={title(img)}
-						image={fileSrc(img.path)}
-						ratio="3 / 4"
-						{selecting}
-						selected={picked.has(img.path)}
-						locked={!owned(img)}
-						onclick={() => (selecting ? pick(img) : openViewer(img))}
-						oncontextmenu={(e) => imageMenu(e, img)}
-					>
-						{#snippet badges()}
-							<Badge>{SOURCE[img.source] ?? img.source}</Badge>
-							{#each img.tags.filter((t) => t !== "upload" || img.source !== "upload") as t (t)}<Badge tone="accent">#{tagLabel(t)}</Badge>{/each}
-						{/snippet}
-					</ItemCard>
-				{/each}
-			</div>
-			{#if rendered.length < shown.length}
-				<!-- 끝에 닿으면 저절로, 안 되면 눌러서 -->
-				<button class="more" use:more onclick={() => (limit += BATCH)}>{$_("imagesPage.showMore")} <small>{$_("imagesPage.remainingCount", { values: { count: shown.length - rendered.length } })}</small></button>
+			{#if useFolderView && folderPath.length}
+				<nav class="crumb-bar" aria-label={$_("imagesPage.viewFolders")}>
+					<button class="crumb" onclick={() => (folderPath = [])}>{sourceGrouped ? $_("imagesPage.rootFolderLabel") : (SOURCE[filter] ?? filter)}</button>
+					{#each folderPath as seg, i (i)}
+						<ChevronRight class="csep" />
+						<button class="crumb" class:cur={i === folderPath.length - 1} onclick={() => (folderPath = folderPath.slice(0, i + 1))}>{folderLabel(seg, i)}</button>
+					{/each}
+				</nav>
+			{/if}
+			{#if useFolderView && browsed.subfolders.length}
+				<div class="folder-grid">
+					{#each browsed.subfolders as f (f.name)}
+						<button class="folder-card" onclick={() => (folderPath = f.path)}>
+							<div class="folder-thumb">
+								{#if f.preview}
+									<img src={fileSrc(f.preview.path)} alt="" loading="lazy" />
+								{:else}
+									<Folder />
+								{/if}
+							</div>
+							<div class="folder-meta">
+								<b title={folderLabel(f.name, folderPath.length)}><Folder />{folderLabel(f.name, folderPath.length)}</b>
+								<small>{f.count}{$_("common.unitImage")}</small>
+							</div>
+						</button>
+					{/each}
+				</div>
+			{/if}
+			{#if rendered.length}
+				<div class="grid">
+					{#each rendered as img (img.path)}
+						<ItemCard
+							title={title(img)}
+							image={fileSrc(img.path)}
+							ratio="3 / 4"
+							{selecting}
+							selected={picked.has(img.path)}
+							locked={!owned(img)}
+							onclick={() => (selecting ? pick(img) : openViewer(img))}
+							oncontextmenu={(e) => imageMenu(e, img)}
+						>
+							{#snippet badges()}
+								<Badge>{SOURCE[img.source] ?? img.source}</Badge>
+								{#each img.tags.filter((t) => t !== "upload" || img.source !== "upload") as t (t)}<Badge tone="accent">#{tagLabel(t)}</Badge>{/each}
+							{/snippet}
+						</ItemCard>
+					{/each}
+				</div>
+				{#if rendered.length < activeList.length}
+					<!-- 끝에 닿으면 저절로, 안 되면 눌러서 -->
+					<button class="more" use:more onclick={() => (limit += BATCH)}>{$_("imagesPage.showMore")} <small>{$_("imagesPage.remainingCount", { values: { count: activeList.length - rendered.length } })}</small></button>
+				{/if}
+			{:else if useFolderView && !browsed.subfolders.length}
+				<EmptyState title={$_("imagesPage.folderEmptyHint")} description={$_("imagesPage.emptyDesc")} />
 			{/if}
 		{/if}
 	</div>
@@ -538,6 +599,101 @@
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(min(180px, 45%), 1fr));
 		gap: var(--space-3);
+	}
+	.crumb-bar {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		flex-wrap: wrap;
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+	}
+	.crumb-bar :global(.csep) {
+		width: 14px;
+		height: 14px;
+		color: var(--text-faint);
+	}
+	.crumb {
+		border: none;
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--text-sm);
+		padding: 2px 6px;
+		border-radius: var(--radius-sm);
+		cursor: pointer;
+	}
+	.crumb:hover {
+		background: var(--bg-sunken);
+		color: var(--text);
+	}
+	.crumb.cur {
+		color: var(--text);
+		font-weight: 600;
+	}
+	.folder-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(180px, 45%), 1fr));
+		gap: var(--space-3);
+	}
+	.folder-card {
+		display: flex;
+		flex-direction: column;
+		padding: 0;
+		text-align: left;
+		font: inherit;
+		color: inherit;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		overflow: hidden;
+		cursor: pointer;
+		transition: border-color 0.15s ease;
+	}
+	.folder-card:hover {
+		border-color: var(--accent);
+	}
+	.folder-thumb {
+		aspect-ratio: 16 / 10;
+		background: var(--bg-sunken);
+		display: grid;
+		place-items: center;
+		overflow: hidden;
+		color: var(--text-faint);
+	}
+	.folder-thumb img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
+	}
+	.folder-meta {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		padding: var(--space-2) var(--space-3);
+		min-width: 0;
+	}
+	.folder-meta b {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: var(--text-sm);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.folder-meta b :global(svg) {
+		width: 15px;
+		height: 15px;
+		flex: none;
+		color: var(--accent);
+	}
+	.folder-meta small {
+		font-size: var(--text-xs);
+		color: var(--text-faint);
 	}
 	.vhead {
 		display: flex;

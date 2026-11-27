@@ -3074,6 +3074,8 @@ export type GeneratedImage_Serialize = {
 	tags: string[],
 	/**  다른 곳(캐릭터·페르소나·에셋)의 그림: 갤러리에서 지우거나 태그를 달 수 없다 (저장하지 않음) */
 	readonly: boolean,
+	/**  폴더 구조 표시용 논리 폴더 경로 (예: 캐릭터 에셋의 `"Aria"` 또는 `"Aria/v2"`) */
+	folder: string | null,
 };
 
 /**  대필 설정. 켜짐/꺼짐은 코어 플러그인 `ghostwrite`(기본 꺼짐) */

@@ -172,7 +172,7 @@ async fn load_enabled_images(app: &AppHandle, db: &crate::db::conn::DbPool, char
     }
     let base = crate::commands::character_image::app_data_dir(app)?;
     let rows = crate::db::character_image::get_character_images(db, character_id, true).await?;
-    // 캐릭터가 판을 골랐으면 그 판과 공통 그림만 (5-E-21)
+    // 캐릭터가 고른 에셋 폴더만 AI 컨텍스트에 보낸다 (미선택 시 기본 = 하위 폴더 없는 루트 에셋만)
     let version = crate::db::character_image::get_asset_version(db, character_id).await?;
     Ok(rows
         .into_iter()
@@ -181,11 +181,32 @@ async fn load_enabled_images(app: &AppHandle, db: &crate::db::conn::DbPool, char
         .collect())
 }
 
-/// 고른 판(None = 전체)에서 이 그림을 쓰는가: 공통(폴더 없음)은 늘 쓴다
+/// 고른 에셋 버전/폴더(None = 기본, 즉 하위 폴더가 없는 루트 에셋만)에 속하는지 판별
 fn in_version(folder: &str, version: Option<&str>) -> bool {
-    match version {
-        None => true,
-        Some(v) => folder.is_empty() || folder.eq_ignore_ascii_case(v),
+    match version.map(str::trim).filter(|v| !v.is_empty()) {
+        None => folder.trim().is_empty(),
+        Some(v) => folder.trim().eq_ignore_ascii_case(v),
+    }
+}
+
+#[cfg(test)]
+mod asset_version_tests {
+    use super::in_version;
+
+    #[test]
+    fn default_uses_only_root_assets_and_selected_uses_only_that_folder() {
+        // 미선택(기본): 루트("")만 포함, 하위 폴더는 제외
+        assert!(in_version("", None));
+        assert!(in_version("", Some("")));
+        assert!(!in_version("v1", None));
+        assert!(!in_version("v2/summer", None));
+
+        // 특정 버전 선택: 해당 폴더만 포함, 루트·다른 폴더 제외
+        assert!(in_version("v1", Some("v1")));
+        assert!(in_version("V1", Some("v1")));
+        assert!(!in_version("", Some("v1")));
+        assert!(!in_version("v2", Some("v1")));
+        assert!(in_version("v2/summer", Some("v2/summer")));
     }
 }
 

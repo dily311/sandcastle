@@ -328,10 +328,10 @@ class Library {
 		await call(commands.setCharacterAssetVersion(charId, version), src);
 		this.assetVersion[charId] = version;
 	}
-	/** 대화에 쓰는 그림: 고른 판과 공통(폴더 없음). 판을 고르지 않으면 전체 */
+	/** 대화에 쓰는 그림: 미선택 시 기본(루트 폴더)만, 버전을 고르면 해당 폴더 에셋만 사용 */
 	imagesInUse(charId: string) {
-		const v = this.assetVersion[charId];
-		return (this.images[charId] ?? []).filter((i) => !v || !i.folder || i.folder.toLowerCase() === v.toLowerCase());
+		const v = (this.assetVersion[charId] ?? "").trim().toLowerCase();
+		return (this.images[charId] ?? []).filter((i) => (i.folder ?? "").trim().toLowerCase() === v);
 	}
 	async addImages(charId: string, paths: string[]) {
 		if (!paths.length) return;

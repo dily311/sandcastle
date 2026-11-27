@@ -413,6 +413,9 @@ pub struct GeneratedImage {
     /// 다른 곳(캐릭터·페르소나·에셋)의 그림: 갤러리에서 지우거나 태그를 달 수 없다 (저장하지 않음)
     #[serde(default, skip_deserializing)]
     pub readonly: bool,
+    /// 폴더 구조 표시용 논리 폴더 경로 (예: 캐릭터 에셋의 `"Aria"` 또는 `"Aria/v2"`)
+    #[serde(default, skip_deserializing)]
+    pub folder: Option<String>,
 }
 
 impl GeneratedImage {
@@ -436,6 +439,7 @@ impl GeneratedImage {
             name: Some(name),
             tags,
             readonly: true,
+            folder: None,
         }
     }
 }
@@ -537,6 +541,7 @@ pub fn import_images(out_dir: &Path, paths: &[String]) -> Result<Vec<GeneratedIm
             name: src.file_name().map(|n| n.to_string_lossy().into_owned()),
             tags: vec!["upload".into()],
             readonly: false,
+            folder: None,
         };
         std::fs::write(out_dir.join(format!("{id}.json")), serde_json::to_vec(&info)?)?;
         out.push(info);
@@ -639,6 +644,7 @@ fn save_image(png: Vec<u8>, setting: &ImageGenSetting, prompt: &str, out_dir: &P
         name: None,
         tags: vec![],
         readonly: false,
+        folder: None,
     };
     std::fs::write(out_dir.join(format!("{id}.json")), serde_json::to_vec(&info)?)?;
     Ok(info)
@@ -766,6 +772,7 @@ pub fn list_images(out_dir: &Path) -> Vec<GeneratedImage> {
                     name: p.file_name().map(|n| n.to_string_lossy().into_owned()),
                     tags: vec![],
                     readonly: false,
+                    folder: None,
                     created_at: std::fs::metadata(&p)
                         .and_then(|m| m.modified())
                         .ok()

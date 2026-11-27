@@ -460,14 +460,17 @@ pub async fn list_all_images(
         }
     }
     let names: std::collections::HashMap<&str, &str> = chars.iter().map(|(id, n, _, _)| (id.as_str(), n.as_str())).collect();
-    let assets: Vec<(String, String, String)> = sqlx::query_as("SELECT character_id, key, file_path FROM character_images")
+    let assets: Vec<(String, String, String, String)> = sqlx::query_as("SELECT character_id, key, file_path, folder FROM character_images")
         .fetch_all(&state.db)
         .await
         .map_err(AppError::from)?;
-    for (cid, key, rel) in assets {
+    for (cid, key, rel, folder) in assets {
         let abs = data_dir.join(&rel).to_string_lossy().into_owned();
         if exists(&abs) {
-            let mut g = G::external(abs, "asset", format!("{} · {key}", names.get(cid.as_str()).unwrap_or(&"?")), vec![]);
+            let char_name = *names.get(cid.as_str()).unwrap_or(&"?");
+            let mut g = G::external(abs, "asset", format!("{char_name} · {key}"), vec![]);
+            let f = folder.trim();
+            g.folder = Some(if f.is_empty() { char_name.to_string() } else { format!("{char_name}/{f}") });
             g.readonly = false; // CG 에셋은 갤러리에서도 지울 수 있다 (태그는 달지 않음)
             out.push(g);
         }

@@ -3,7 +3,7 @@
 	import UtilMacroNote from "./UtilMacroNote.svelte";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { PictureInPicture2, ArrowUpDown, ChevronRight, GripVertical, Bookmark, Check, ChevronDown, Eye, EyeOff, FileArchive, Folder, IdCard, ImagePlus, Pencil, Plus, Search, Trash2, UserCog, X, ChevronsDownUp, ChevronsUpDown } from "@lucide/svelte";
-	import { Avatar, Button, ChipPicker, ContextMenu, IconButton, Input, ProfilePicker, Select, Spinner, Switch, type MenuItem, type ProfileOption } from "$shared/ui";
+	import { Avatar, Badge, Button, ChipPicker, ContextMenu, IconButton, Input, ProfilePicker, Select, Spinner, Switch, type MenuItem, type ProfileOption } from "$shared/ui";
 	import { bookmarks, bookmarksOf, onCurrentSwipe, type ChatBookmark } from "./bookmarks";
 	import { assetImport } from "./assetImport.svelte";
 	import { importPresetPaths } from "$features/settings/presetImport";
@@ -34,6 +34,7 @@
 	import { Sortable, moveItem } from "$shared/dnd/sortable.svelte";
 	import { imageSrc } from "$shared/ipc/file";
 	import { imageViewer } from "$shared/stores/imageViewer.svelte";
+	import { browseFolder, joinFolderPath, matchesAssetVersion, splitFolderPath } from "$shared/utils/assetFolders";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { convActions } from "./actions";
 	import { plugins } from "$shared/stores/plugins.svelte";
@@ -317,10 +318,17 @@
 
 	// ---- 에셋 ----
 	const assets = $derived(library.images[conv.characterId] ?? []);
-	// 판 폴더 (5-E-21): ZIP의 하위 폴더(v1/·v2/)가 판이 된다. 캐릭터마다 쓸 판을 고르면 그 판과 공통 그림만 대화에 쓴다
-	const folders = $derived([...new Set(assets.map((a) => a.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko")));
+	// 에셋 폴더/버전: 미선택 시 기본(루트 폴더 ""만 AI 컨텍스트에 전송), 선택 시 해당 폴더만 전송
+	const folders = $derived([...new Set(assets.map((a) => a.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko", { numeric: true })));
 	const version = $derived(library.assetVersion[conv.characterId] ?? null);
-	const inUse = (a: CharacterImage) => !version || !a.folder || a.folder.toLowerCase() === version.toLowerCase();
+	const inUse = (a: CharacterImage) => matchesAssetVersion(a.folder, version);
+	let assetPath = $state<string[]>([]);
+	$effect(() => {
+		void conv.characterId;
+		assetPath = [];
+	});
+	const currentFolderKey = $derived(joinFolderPath(assetPath));
+	const currentFolderActive = $derived(matchesAssetVersion(currentFolderKey, version));
 	async function moveAsset(a: CharacterImage) {
 		const f = await promptText({ title: $_("chatPanel.folderPromptTitle"), message: $_("chatPanel.folderPromptMsg"), input: { value: a.folder, placeholder: $_("chatPanel.folderPlaceholder") }, confirmLabel: $_("chatPanel.moveConfirm") });
 		if (f === null || f === undefined || f.trim() === a.folder) return;
@@ -376,6 +384,7 @@
 	const sortedAssets = $derived(
 		assetSort === "name" ? [...assets].sort((a, b) => a.key.localeCompare(b.key, "ko")) : assetSort === "new" ? [...assets].sort((a, b) => b.createdAt - a.createdAt) : assets,
 	);
+	const browsedAssets = $derived(browseFolder(sortedAssets, (a) => splitFolderPath(a.folder), assetPath));
 	let assetPicking = $state(false);
 	let assetPicked = $state<Set<string>>(new Set());
 	function pickAsset(a: CharacterImage) {
@@ -593,38 +602,81 @@
 				<label class="row"
 					><span>{$_("chatPanel.assetVersionLabel")}</span><Select
 						value={version ?? ""}
-						options={[{ value: "", label: $_("chatPanel.allOption") }, ...folders.map((f) => ({ value: f, label: f }))]}
+						options={[{ value: "", label: $_("chatPanel.defaultFolderOption") }, ...folders.map((f) => ({ value: f, label: f }))]}
 						aria-label={$_("chatPanel.assetVersionAria")}
-						onchange={(e) => void library.setAssetVersion(conv.characterId, e.currentTarget.value || null)}
+						onchange={(e) => {
+							const next = e.currentTarget.value || null;
+							void library.setAssetVersion(conv.characterId, next);
+							assetPath = splitFolderPath(next);
+						}}
 					/></label
 				>
+				<div class="afolder-bar">
+					<nav class="acrumb" aria-label={$_("chatPanel.assetVersionAria")}>
+						<button class="crumb" class:cur={!assetPath.length} onclick={() => (assetPath = [])}>{$_("chatPanel.defaultFolderOption")}</button>
+						{#each assetPath as seg, i (i)}
+							<ChevronRight class="csep" />
+							<button class="crumb" class:cur={i === assetPath.length - 1} onclick={() => (assetPath = assetPath.slice(0, i + 1))}>{seg}</button>
+						{/each}
+					</nav>
+					{#if currentFolderActive}
+						<Badge tone="accent">{$_("chatPanel.activeFolderBadge")}</Badge>
+					{:else}
+						<button class="use-folder" onclick={() => void library.setAssetVersion(conv.characterId, currentFolderKey || null)}>{$_("chatPanel.useThisFolderBtn")}</button>
+					{/if}
+				</div>
 			{/if}
 			<div class="atools">
-				<span class="faint">{$_("chatPanel.assetsCountHint", { values: { count: assets.length } })}</span>
+				<span class="faint">{$_("chatPanel.assetsCountHint", { values: { count: browsedAssets.directItems.length } })}</span>
 				<IconButton label={$_("chatPanel.sortAria")} size="sm" onclick={assetSortMenu}><ArrowUpDown /></IconButton>
-				<IconButton label={$_("chatPanel.multiDeleteAria")} size="sm" active={assetPicking} disabled={!assets.length} onclick={() => ((assetPicking = !assetPicking), (assetPicked = new Set()))}><Trash2 /></IconButton>
+				<IconButton label={$_("chatPanel.multiDeleteAria")} size="sm" active={assetPicking} disabled={!browsedAssets.directItems.length} onclick={() => ((assetPicking = !assetPicking), (assetPicked = new Set()))}><Trash2 /></IconButton>
 				<IconButton label={$_("chatPanel.importImagesAria")} size="sm" onclick={addImages}><ImagePlus /></IconButton>
 				<IconButton label={$_("chatPanel.importZipAria")} size="sm" onclick={addZip}><FileArchive /></IconButton>
 			</div>
 			{#if assetPicking}
 				<div class="apick">
-					<button class="link" onclick={() => (assetPicked = new Set(assets.map((a) => a.id)))}>{$_("chatPanel.selectAll")}</button>
+					<button class="link" onclick={() => (assetPicked = new Set(browsedAssets.directItems.map((a) => a.id)))}>{$_("chatPanel.selectAll")}</button>
 					<span class="sp"></span>
 					<Button size="sm" variant="danger" disabled={!assetPicked.size} onclick={removePickedAssets}>{#snippet icon()}<Trash2 />{/snippet}{$_("chatPanel.deleteCountBtn", { values: { count: assetPicked.size } })}</Button>
 				</div>
 			{/if}
 			{#if assets.length}
-				<div class="agrid">
-					{#each sortedAssets as a (a.id)}
-						<button class="tile" class:off={!a.enabled || !inUse(a)} class:picked={assetPicked.has(a.id)} title={a.enabled ? a.key : $_("chatPanel.assetHiddenTitle", { values: { key: a.key } })} onclick={() => (assetPicking ? pickAsset(a) : openAsset(a))} oncontextmenu={(e) => assetMenu(e, a)}>
-							<span class="thumb">
-								<img src={imageSrc(a, true)} alt="" loading="lazy" />
-								{#if !a.enabled}<EyeOff />{/if}
-							</span>
-							<span class="key">{#if a.folder}<small class="ver">{a.folder}</small> {/if}{a.key}</span>
-						</button>
-					{/each}
-				</div>
+				{#if browsedAssets.subfolders.length}
+					<div class="afolders">
+						{#each browsedAssets.subfolders as f (f.name)}
+							{@const fKey = joinFolderPath(f.path)}
+							{@const isActive = matchesAssetVersion(fKey, version)}
+							<button class="fcard" class:active={isActive} onclick={() => (assetPath = f.path)}>
+								<span class="fthumb">
+									{#if f.preview && imageSrc(f.preview, true)}
+										<img src={imageSrc(f.preview, true)} alt="" loading="lazy" />
+									{:else}
+										<Folder />
+									{/if}
+								</span>
+								<span class="fmeta">
+									<span class="fname"><Folder />{f.name}</span>
+									<span class="fsub">{f.count}{#if isActive} · {$_("chatPanel.activeFolderBadge")}{/if}</span>
+								</span>
+							</button>
+						{/each}
+					</div>
+				{/if}
+				{#if browsedAssets.directItems.length}
+					<div class="agrid">
+						{#each browsedAssets.directItems as a (a.id)}
+							<button class="tile" class:off={!a.enabled || !inUse(a)} class:picked={assetPicked.has(a.id)} title={a.enabled ? a.key : $_("chatPanel.assetHiddenTitle", { values: { key: a.key } })} onclick={() => (assetPicking ? pickAsset(a) : openAsset(a))} oncontextmenu={(e) => assetMenu(e, a)}>
+								<span class="thumb">
+									<img src={imageSrc(a, true)} alt="" loading="lazy" />
+									{#if !a.enabled}<EyeOff />{/if}
+								</span>
+								<span class="key">{a.key}</span>
+							</button>
+						{/each}
+					</div>
+				{:else if !browsedAssets.subfolders.length}
+					<p class="none">{$_("chatPanel.folderEmptyHint")}</p>
+				{/if}
 			{:else}
 				<p class="none">{$_("chatPanel.noAssetsHint")}</p>
 			{/if}
@@ -1297,11 +1349,120 @@
 		padding: 0;
 		text-align: left;
 	}
-	.ver {
-		padding: 0 4px;
-		border-radius: var(--radius-sm);
-		background: var(--surface-2);
+	.afolder-bar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+		flex-wrap: wrap;
+	}
+	.acrumb {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		flex-wrap: wrap;
+		min-width: 0;
+	}
+	.acrumb :global(.csep) {
+		width: 12px;
+		height: 12px;
+		color: var(--text-faint);
+	}
+	.crumb {
+		border: none;
+		background: transparent;
 		color: var(--text-muted);
-		font-size: 0.85em;
+		font: inherit;
+		font-size: var(--text-xs);
+		padding: 2px 5px;
+		border-radius: var(--radius-sm);
+		cursor: pointer;
+	}
+	.crumb:hover {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+	.crumb.cur {
+		color: var(--text);
+		font-weight: 600;
+	}
+	.use-folder {
+		border: 1px solid var(--border);
+		background: var(--surface);
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--text-xs);
+		padding: 2px 8px;
+		border-radius: var(--radius-full, 999px);
+		cursor: pointer;
+	}
+	.use-folder:hover {
+		border-color: var(--accent);
+		color: var(--accent-text);
+	}
+	.afolders {
+		display: grid;
+		grid-template-columns: repeat(2, 1fr);
+		gap: var(--space-2);
+	}
+	.fcard {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-1);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+		min-width: 0;
+	}
+	.fcard:hover,
+	.fcard.active {
+		border-color: var(--accent);
+	}
+	.fthumb {
+		width: 34px;
+		height: 34px;
+		border-radius: var(--radius-sm);
+		background: var(--bg-sunken);
+		display: grid;
+		place-items: center;
+		overflow: hidden;
+		flex: none;
+		color: var(--text-faint);
+	}
+	.fthumb img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
+	}
+	.fmeta {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+	.fname {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		font-size: var(--text-xs);
+		font-weight: 600;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.fname :global(svg) {
+		width: 12px;
+		height: 12px;
+		flex: none;
+		color: var(--accent);
+	}
+	.fsub {
+		font-size: 11px;
+		color: var(--text-faint);
 	}
 </style>
