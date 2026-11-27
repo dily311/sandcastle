@@ -16,6 +16,7 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { absolute, relative } from "$shared/time";
 	import { library } from "$features/character/library.svelte";
+	import { quickReplies } from "$features/slash/quickReply.svelte";
 	import Section from "./Section.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
@@ -81,7 +82,7 @@
 			started = false;
 			stResult = r;
 			toasts.success($_("settings.dataSec.stImported", { values: { characters: r.characters, characterImages: r.characterImages, chats: r.chats, books: r.books, presets: r.presets, regex: r.regex, personas: r.personas, backgrounds: r.backgrounds, quickReplies: r.quickReplies } }));
-			await Promise.all([load(), library.load()]);
+			await Promise.all([load(), library.load(), quickReplies.load(true)]);
 		} finally {
 			if (started) endStProgress();
 			busy = null;

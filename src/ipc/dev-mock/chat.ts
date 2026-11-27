@@ -629,6 +629,8 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		return saved;
 	},
 	delete_quick_reply_set: ({ id }) => ((quickReplySets = quickReplySets.filter((s) => s.id !== id)), null),
+	export_quick_reply_set: () => null,
+	read_quick_reply_files: () => [[], []],
 	// /gen (5-E-20-5): 지시를 받아 짧은 글을 돌려줌
 	slash_generate: async ({ prompt }) => {
 		if (String(prompt).includes("천천히")) await sleep(3000);

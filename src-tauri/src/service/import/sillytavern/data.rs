@@ -382,21 +382,29 @@ pub async fn import_data_dir_with_progress(
     // 2. 캐릭터: 파일 이름(채팅 폴더 이름과 같음) → 새 캐릭터 id
     let mut chars: HashMap<String, String> = HashMap::new();
     let mut char_names_by_id: HashMap<String, String> = HashMap::new();
+    let mut card_qr_refs: Vec<(String, String, bool)> = vec![];
     for p in char_files {
         // SillyTavern은 카드에 character_book이 있어도 worlds/<extensions.world>.json으로 꺼내 두고 그쪽을 쓴다.
         // worlds에서 이미 가져온 로어북이 있으면 카드 안의 character_book을 중복 생성하지 않고 worlds 것만 연결한다.
         let linked = linked_world(&p).and_then(|w| books.get(&w).cloned());
+        let linked_qrs = linked_card_qr_names(&p);
         let opts = ImportOptions {
             skip_character_book: linked.is_some(),
             ..Default::default()
         };
         match import_file_with(db, app_data_dir, &p, opts).await {
-            Ok(SillyTavernImport::Character { character, .. }) => {
+            Ok(SillyTavernImport::Character {
+                character, quick_reply_count, ..
+            }) => {
                 out.characters += 1;
+                out.quick_replies += quick_reply_count;
                 if let Some(book) = linked {
                     if let Err(e) = link_book(db, &character.id, &book).await {
                         out.warnings.push(format!("{}: 로어북 연결 못 함 ({})", label(&p, &root), e));
                     }
+                }
+                for (qr_name, enabled) in linked_qrs {
+                    card_qr_refs.push((qr_name, character.id.clone(), enabled));
                 }
                 char_names_by_id.insert(character.id.clone(), character.name);
                 chars.insert(stem(&p), character.id);
@@ -539,9 +547,19 @@ pub async fn import_data_dir_with_progress(
     }
 
     // 4. 프리셋 (Chat Completion). 다른 API 폴더(TextGen·Kobold·NovelAI Settings)는 샘플러 값뿐이라 건너뜀
+    let mut preset_qr_refs: Vec<(String, String, bool)> = vec![];
     for p in preset_files {
+        let linked_qrs = linked_preset_qr_names(&p);
         match import_file_with(db, app_data_dir, &p, ImportOptions::default()).await {
-            Ok(SillyTavernImport::Preset { .. }) => out.presets += 1,
+            Ok(SillyTavernImport::Preset {
+                preset_id, quick_reply_count, ..
+            }) => {
+                out.presets += 1;
+                out.quick_replies += quick_reply_count;
+                for (qr_name, enabled) in linked_qrs {
+                    preset_qr_refs.push((qr_name, preset_id.clone(), enabled));
+                }
+            }
             Ok(_) => out.warnings.push(format!("{}: 프리셋이 아님", label(&p, &root))),
             Err(e) => out.warnings.push(format!("{}: {}", label(&p, &root), e)),
         }
@@ -705,24 +723,93 @@ pub async fn import_data_dir_with_progress(
         }
     }
 
-    // 8. 빠른 답장: QuickReplies/*.json
+    // 8. 빠른 답장: QuickReplies/*.json (전역 / 프리셋 전용 / 캐릭터 전용 연결 반영)
+    let (global_qr_map, settings_char_qr) = parse_st_qr_settings(&settings);
+    let mut unique_char_by_name: HashMap<String, Option<String>> = HashMap::new();
+    for (cid, cname) in &char_names_by_id {
+        unique_char_by_name
+            .entry(cname.clone())
+            .and_modify(|slot| *slot = None)
+            .or_insert_with(|| Some(cid.clone()));
+    }
     for p in qr_files {
-        let imported = std::fs::read(&p)
+        let raw_json = std::fs::read(&p)
             .map_err(|e| AppError::io(e.to_string()))
-            .and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| AppError::validation(e.to_string(), None)))
-            .and_then(|json| {
-                let mut w = vec![];
-                let set = super::quick_reply::map_qr_set(&json, &stem(&p), &mut w)?;
-                Ok((set, w))
-            });
-        match imported {
-            Ok((set, w)) => match db::quick_reply::upsert_quick_reply_set(db, &set).await {
-                Ok(_) => {
-                    out.quick_replies += 1;
-                    out.warnings.extend(w.into_iter().map(|m| format!("{}: {m}", label(&p, &root))));
+            .and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| AppError::validation(e.to_string(), None)));
+        let file_stem = stem(&p);
+        match raw_json {
+            Ok(json) => {
+                // 샌드캐슬에서 내보낸 zip의 캐릭터·프리셋 전용 사본은 2·4단계에서 이미 해당 범위로 들어갔으므로 건너뛴다
+                if matches!(json.get("sandcastleScope").and_then(Value::as_str), Some("character" | "preset")) {
+                    done_items += 1;
+                    if throttle.emit(StProgress::counted("import", "quickReplies", done_items, total_items)) {
+                        tokio::task::yield_now().await;
+                    }
+                    continue;
                 }
-                Err(e) => out.warnings.push(format!("{}: {e}", label(&p, &root))),
-            },
+                let mut w = vec![];
+                match super::quick_reply::map_qr_set(&json, &file_stem, &mut w) {
+                    Ok(base_set) => {
+                        let matches_key = |candidate: &str| candidate == base_set.name || candidate == file_stem;
+                        let mut char_targets: Vec<(String, bool)> = vec![];
+                        for (set_name, raw_char, enabled) in &settings_char_qr {
+                            if !matches_key(set_name) {
+                                continue;
+                            }
+                            let c_stem = Path::new(raw_char)
+                                .file_stem()
+                                .map(|s| s.to_string_lossy().to_string())
+                                .unwrap_or_else(|| raw_char.clone());
+                            if let Some(cid) = chars
+                                .get(raw_char)
+                                .or_else(|| chars.get(&c_stem))
+                                .cloned()
+                                .or_else(|| unique_char_by_name.get(raw_char).and_then(Clone::clone))
+                            {
+                                if !char_targets.iter().any(|(id, _)| id == &cid) {
+                                    char_targets.push((cid, *enabled));
+                                }
+                            }
+                        }
+                        for (set_name, cid, enabled) in &card_qr_refs {
+                            if matches_key(set_name) && !char_targets.iter().any(|(id, _)| id == cid) {
+                                char_targets.push((cid.clone(), *enabled));
+                            }
+                        }
+                        let mut preset_targets: Vec<(String, bool)> = vec![];
+                        for (set_name, pid, enabled) in &preset_qr_refs {
+                            if matches_key(set_name) && !preset_targets.iter().any(|(id, _)| id == pid) {
+                                preset_targets.push((pid.clone(), *enabled));
+                            }
+                        }
+                        let global_entry = global_qr_map.get(&base_set.name).or_else(|| global_qr_map.get(&file_stem)).copied();
+                        let mut targets: Vec<(&str, Option<String>, bool)> = vec![];
+                        for (pid, en) in preset_targets {
+                            targets.push(("preset", Some(pid), en));
+                        }
+                        for (cid, en) in char_targets {
+                            targets.push(("character", Some(cid), en));
+                        }
+                        if let Some(en) = global_entry {
+                            targets.insert(0, ("global", None, en));
+                        } else if targets.is_empty() {
+                            targets.push(("global", None, base_set.enabled));
+                        }
+                        out.warnings.extend(w.into_iter().map(|m| format!("{}: {m}", label(&p, &root))));
+                        for (scope, scope_id, enabled) in targets {
+                            let mut set = base_set.clone();
+                            set.scope = scope.to_string();
+                            set.scope_id = scope_id;
+                            set.enabled = enabled;
+                            match db::quick_reply::upsert_quick_reply_set(db, &set).await {
+                                Ok(_) => out.quick_replies += 1,
+                                Err(e) => out.warnings.push(format!("{}: {e}", label(&p, &root))),
+                            }
+                        }
+                    }
+                    Err(e) => out.warnings.push(format!("{}: {e}", label(&p, &root))),
+                }
+            }
             Err(e) => out.warnings.push(format!("{}: {e}", label(&p, &root))),
         }
         done_items += 1;
@@ -748,6 +835,101 @@ fn linked_world(card: &Path) -> Option<String> {
         .map(str::trim)
         .filter(|w| !w.is_empty())
         .map(str::to_string)
+}
+
+fn extract_qr_set_refs(v: &Value, out: &mut Vec<(String, bool)>) {
+    match v {
+        Value::String(s) if !s.trim().is_empty() => out.push((s.trim().to_string(), true)),
+        Value::Array(arr) => {
+            for item in arr {
+                if item.get("qrList").is_some() {
+                    continue;
+                }
+                extract_qr_set_refs(item, out);
+            }
+        }
+        Value::Object(obj) => {
+            if obj.get("qrList").is_some() {
+                return;
+            }
+            if let Some(name) = obj
+                .get("set")
+                .or_else(|| obj.get("name"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let enabled = obj.get("isVisible").or_else(|| obj.get("enabled")).and_then(Value::as_bool).unwrap_or(true);
+                out.push((name.to_string(), enabled));
+            }
+            if let Some(list) = obj.get("setList").or_else(|| obj.get("sets")) {
+                extract_qr_set_refs(list, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 캐릭터 카드가 이름으로 가리키는 빠른 답장 세트 목록 (`extensions.quick_reply` / `quickReply`)
+fn linked_card_qr_names(card: &Path) -> Vec<(String, bool)> {
+    let Some(bytes) = std::fs::read(card).ok() else { return vec![] };
+    let Some(json) = super::detect(&bytes).ok().map(|x| x.1) else {
+        return vec![];
+    };
+    let ext = if json["data"].is_object() {
+        &json["data"]["extensions"]
+    } else {
+        &json["extensions"]
+    };
+    let mut out = vec![];
+    for key in ["quick_reply", "quickReply", "quick_replies"] {
+        extract_qr_set_refs(&ext[key], &mut out);
+    }
+    out
+}
+
+/// 프리셋 파일이 이름으로 가리키는 빠른 답장 세트 목록 (`extensions.quickReply`, `extensions.SPreset.QuickReplyBinding` 등)
+fn linked_preset_qr_names(preset_path: &Path) -> Vec<(String, bool)> {
+    let Some(bytes) = std::fs::read(preset_path).ok() else {
+        return vec![];
+    };
+    let Some(json) = serde_json::from_slice::<Value>(&bytes).ok() else {
+        return vec![];
+    };
+    let mut out = vec![];
+    let ext = &json["extensions"];
+    for key in ["quick_reply", "quickReply", "quick_replies"] {
+        extract_qr_set_refs(&ext[key], &mut out);
+    }
+    extract_qr_set_refs(&ext["SPreset"]["QuickReplyBinding"], &mut out);
+    extract_qr_set_refs(&ext["SPreset"]["quickReply"], &mut out);
+    out
+}
+
+/// `settings.json`의 `extension_settings.quickReplyV2` (및 구형 `quickReply`)에서 전역·캐릭터별 빠른 답장 세트 연결을 읽는다
+fn parse_st_qr_settings(settings: &Value) -> (HashMap<String, bool>, Vec<(String, String, bool)>) {
+    let mut global_map: HashMap<String, bool> = HashMap::new();
+    let mut char_refs: Vec<(String, String, bool)> = vec![];
+    for ptr in ["/extension_settings/quickReplyV2", "/extension_settings/quickReply"] {
+        let Some(qr) = settings.pointer(ptr) else { continue };
+        let mut globals = vec![];
+        extract_qr_set_refs(&qr["config"]["setList"], &mut globals);
+        extract_qr_set_refs(&qr["setList"], &mut globals);
+        extract_qr_set_refs(&qr["presets"], &mut globals);
+        for (name, en) in globals {
+            global_map.entry(name).or_insert(en);
+        }
+        if let Some(char_cfg) = qr.get("charConfig").and_then(Value::as_object) {
+            for (char_key, cfg_val) in char_cfg {
+                let mut list = vec![];
+                extract_qr_set_refs(cfg_val, &mut list);
+                for (set_name, en) in list {
+                    char_refs.push((set_name, char_key.clone(), en));
+                }
+            }
+        }
+    }
+    (global_map, char_refs)
 }
 
 async fn link_book(db: &DbPool, character_id: &str, book_id: &str) -> Result<()> {

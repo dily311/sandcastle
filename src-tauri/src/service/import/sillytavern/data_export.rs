@@ -316,8 +316,9 @@ pub async fn export_data_zip_with_progress(
         }
     }
 
-    // 프리셋 (Chat Completion, 프리셋에 묶인 정규식 포함)
+    // 프리셋 (Chat Completion, 프리셋에 묶인 정규식·빠른 답장 포함)
     let mut preset_names = HashSet::new();
+    let mut exported_preset_ids: HashSet<String> = HashSet::new();
     for p in presets {
         match super::preset::preset_st_json(db, &p.id).await {
             Ok((name, json)) => {
@@ -326,6 +327,7 @@ pub async fn export_data_zip_with_progress(
                     &format!("OpenAI Settings/{file}.json"),
                     serde_json::to_string_pretty(&json).unwrap_or_default().as_bytes(),
                 )?;
+                exported_preset_ids.insert(p.id);
                 out.presets += 1;
             }
             Err(e) => out.warnings.push(format!("프리셋 {}: {e}", p.name)),
@@ -424,11 +426,13 @@ pub async fn export_data_zip_with_progress(
         }
     }
 
-    // 빠른 답장 세트: QuickReplies/
+    // 빠른 답장 세트: QuickReplies/ (캐릭터·프리셋 안에 이미 포함된 세트는 sandcastleScope 표시를 남겨 재가져오기 중복 방지)
     let mut qr_names = HashSet::new();
     for set in qr_sets {
         let file = unique_name(&set.name, &mut qr_names);
-        let val = super::quick_reply::qr_set_to_st(&set);
+        let embedded_elsewhere = (set.scope == "character" && set.scope_id.as_deref().is_some_and(|cid| char_stem_by_id.contains_key(cid)))
+            || (set.scope == "preset" && set.scope_id.as_deref().is_some_and(|pid| exported_preset_ids.contains(pid)));
+        let val = super::quick_reply::qr_set_to_st_with_scope(&set, embedded_elsewhere);
         zip.add(
             &format!("QuickReplies/{file}.json"),
             serde_json::to_string_pretty(&val).unwrap_or_default().as_bytes(),

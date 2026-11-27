@@ -298,6 +298,14 @@
 		min-width: 0;
 		max-width: 100%;
 	}
+	.typing-row :global(.select),
+	.frame-ctrl :global(.select) {
+		min-width: 130px;
+		flex: 1 1 auto;
+	}
+	.frame-ctrl :global(.btn) {
+		flex: none;
+	}
 	.frame-ctrl {
 		display: flex;
 		align-items: center;

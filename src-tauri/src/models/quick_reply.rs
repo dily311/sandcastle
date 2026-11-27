@@ -4,7 +4,7 @@ use sqlx::FromRow;
 
 pub use crate::models::settings::QuickReply;
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickReplySet {
     pub id: String,

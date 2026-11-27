@@ -34,6 +34,7 @@ async fn imports_png_card_with_book_regex_and_avatar() {
         world_info_book_id,
         regex_count,
         warnings,
+        ..
     } = import_file(&db, dir.path(), &path, None).await.unwrap()
     else {
         panic!("캐릭터여야 함")
@@ -85,6 +86,7 @@ async fn imported_preset_drives_prompt_assembly() {
         block_count,
         regex_count,
         warnings,
+        ..
     } = import_file(&db, dir.path(), &path, None).await.unwrap()
     else {
         panic!("프리셋이어야 함")
@@ -192,6 +194,7 @@ async fn import_seraphina(db: &DbPool, dir: &Path) -> (Character, String) {
         world_info_book_id,
         regex_count,
         warnings,
+        ..
     } = import_file(db, dir, &st_sample("character/default_Seraphina.png"), None).await.unwrap()
     else {
         panic!("캐릭터여야 함")
@@ -1202,4 +1205,143 @@ async fn st_data_round_trips_persona_alias_connections_assets_backgrounds_quick_
     assert_eq!(po2.world_info_ids.len(), 1);
     assert!(imgs2.iter().any(|i| i.key == "smile" && i.folder.is_empty()));
     assert!(imgs2.iter().any(|i| i.key == "happy" && i.folder == "v2"));
+}
+
+#[tokio::test]
+async fn quick_replies_roundtrip_across_global_preset_character_scopes() {
+    let db = pool().await;
+    let src = tempfile::tempdir().unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let u = src.path();
+    for d in ["characters", "OpenAI Settings", "QuickReplies"] {
+        std::fs::create_dir_all(u.join(d)).unwrap();
+    }
+
+    let card = json!({
+        "spec": "chara_card_v2",
+        "spec_version": "2.0",
+        "data": { "name": "Aria", "description": "Knight", "first_mes": "Hello." }
+    });
+    let card_png = card::tests::png_with_text("chara", &BASE64_STANDARD.encode(card.to_string()));
+    std::fs::write(u.join("characters/Aria.png"), card_png).unwrap();
+
+    let preset_json = json!({
+        "prompts": [{ "identifier": "main", "name": "Main", "role": "system", "content": "System" }],
+        "prompt_order": [{ "character_id": 100001, "order": [{ "identifier": "main", "enabled": true }] }],
+        "extensions": {
+            "SPreset": {
+                "QuickReplyBinding": { "setList": [{ "set": "PresetQR", "isVisible": true }] }
+            }
+        }
+    });
+    std::fs::write(u.join("OpenAI Settings/RP.json"), preset_json.to_string()).unwrap();
+
+    for (name, label_txt, msg_txt) in [
+        ("GlobalQR", "공통", "/echo global"),
+        ("PresetQR", "프리셋용", "/echo preset"),
+        ("CharQR", "아리아용", "/echo aria"),
+    ] {
+        std::fs::write(
+            u.join(format!("QuickReplies/{name}.json")),
+            json!({
+                "version": 2,
+                "name": name,
+                "disableSend": false,
+                "qrList": [{ "label": label_txt, "message": msg_txt, "isHidden": false }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    std::fs::write(
+        u.join("settings.json"),
+        json!({
+            "extension_settings": {
+                "quickReplyV2": {
+                    "config": { "setList": [{ "set": "GlobalQR", "isVisible": true }] },
+                    "charConfig": {
+                        "Aria.png": { "setList": [{ "set": "CharQR", "isVisible": true }] }
+                    }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let r = data::import_data_dir(&db, app.path(), u).await.unwrap();
+    assert_eq!((r.characters, r.presets, r.quick_replies), (1, 1, 3), "{:?}", r.warnings);
+
+    let aria = crate::db::conversation::get_all_characters(&db)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == "Aria")
+        .unwrap();
+    let rp_preset = crate::db::ai_service::get_all_prompt_presets(&db)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|p| p.name == "RP")
+        .unwrap();
+    let qrs = crate::db::quick_reply::get_all_quick_reply_sets(&db).await.unwrap();
+    assert_eq!(qrs.len(), 3);
+    assert!(qrs.iter().any(|s| s.name == "GlobalQR" && s.scope == "global" && s.scope_id.is_none()));
+    assert!(qrs
+        .iter()
+        .any(|s| s.name == "PresetQR" && s.scope == "preset" && s.scope_id.as_deref() == Some(rp_preset.id.as_str())));
+    assert!(qrs
+        .iter()
+        .any(|s| s.name == "CharQR" && s.scope == "character" && s.scope_id.as_deref() == Some(aria.id.as_str())));
+
+    // 단일 카드·단일 프리셋 내보내기 → 가져오기 시에도 전용 빠른 답장이 유지되는지 확인
+    let card_out = app.path().join("aria-exported.png");
+    crate::service::data::card::export_card(&db, &aria.id, "png", &card_out).await.unwrap();
+    let (_, preset_st) = preset::preset_st_json(&db, &rp_preset.id).await.unwrap();
+    let preset_out = write(app.path(), "rp-exported.json", preset_st.to_string().as_bytes());
+
+    let db_single = pool().await;
+    let app_single = tempfile::tempdir().unwrap();
+    let SillyTavernImport::Character {
+        character: aria_re,
+        quick_reply_count: char_qr_n,
+        ..
+    } = import_file(&db_single, app_single.path(), &card_out, None).await.unwrap()
+    else {
+        panic!("캐릭터여야 함")
+    };
+    assert_eq!(char_qr_n, 1);
+    let SillyTavernImport::Preset {
+        preset_id: rp_re_id,
+        quick_reply_count: preset_qr_n,
+        ..
+    } = import_file(&db_single, app_single.path(), &preset_out, None).await.unwrap()
+    else {
+        panic!("프리셋이어야 함")
+    };
+    assert_eq!(preset_qr_n, 1);
+    let single_qrs = crate::db::quick_reply::get_all_quick_reply_sets(&db_single).await.unwrap();
+    assert_eq!(single_qrs.len(), 2);
+    assert!(single_qrs
+        .iter()
+        .any(|s| s.name == "CharQR" && s.scope == "character" && s.scope_id.as_deref() == Some(aria_re.id.as_str())));
+    assert!(single_qrs
+        .iter()
+        .any(|s| s.name == "PresetQR" && s.scope == "preset" && s.scope_id.as_deref() == Some(rp_re_id.as_str())));
+
+    // 전체 데이터 zip 내보내기 → 다시 가져와도 중복 없이 전역/프리셋/캐릭터 범위가 그대로 유지됨
+    let zip_path = app.path().join("qr-scopes.zip");
+    let exported = data_export::export_data_zip(&db, app.path(), &zip_path).await.unwrap();
+    assert_eq!(exported.quick_replies, 3);
+
+    let db2 = pool().await;
+    let app2 = tempfile::tempdir().unwrap();
+    let back = data::import_data_zip(&db2, app2.path(), &zip_path).await.unwrap();
+    assert_eq!(back.quick_replies, 3, "{:?}", back.warnings);
+    let qrs2 = crate::db::quick_reply::get_all_quick_reply_sets(&db2).await.unwrap();
+    assert_eq!(qrs2.len(), 3);
+    assert_eq!(qrs2.iter().filter(|s| s.scope == "global").count(), 1);
+    assert_eq!(qrs2.iter().filter(|s| s.scope == "preset").count(), 1);
+    assert_eq!(qrs2.iter().filter(|s| s.scope == "character").count(), 1);
 }

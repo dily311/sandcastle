@@ -376,6 +376,11 @@ class Library {
 	async importSillyTavern(path: string, characterId: string | null = null, opts: { quiet?: boolean } = {}) {
 		const r = await call(commands.importSillytavern(path, null, characterId, null), src);
 		const warnings = r.warnings.map(localizeImportWarning);
+		if (r.kind === "quickReply" || (r.kind === "character" && r.quickReplyCount > 0)) {
+			void import("$features/slash/quickReply.svelte")
+				.then(({ quickReplies }) => quickReplies.load(true))
+				.catch(() => {});
+		}
 		if (opts.quiet) {
 			for (const w of warnings) logs.add("warn", "import", w);
 			return r;
@@ -383,7 +388,10 @@ class Library {
 		await this.load();
 		if (r.kind === "character") toasts.success(tr("chatExtra.charImportedToast", { name: r.character.name }));
 		else if (r.kind === "chat") toasts.success(tr("chatExtra.chatImportedToast", { count: r.messageCount }));
-		else toasts.success(tr("chatExtra.importedToast"));
+		else if (r.kind === "quickReply") {
+			const buttons = r.sets.reduce((n, s) => n + s.items.length, 0);
+			toasts.success(tr("settings.quickReplySec.importedToast", { sets: r.sets.length, buttons }));
+		} else toasts.success(tr("chatExtra.importedToast"));
 		for (const w of warnings) toasts.info(w);
 		return r;
 	}

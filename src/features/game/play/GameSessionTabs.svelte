@@ -2,18 +2,22 @@
 	import { _ } from "svelte-i18n";
 	// 게임 패널의 공통 탭 (대화·폰과 같은 자리): 대화 설정 / 컨텍스트·프리셋 / 분기
 	// 게임은 대화방 대신 '세션(플레이 기록)' 단위라서 설정·분기도 세션에 붙는다.
-	import { Bookmark, BookmarkPlus, CornerDownRight, GitBranch, Play } from "@lucide/svelte";
-	import type { ContextUsage, GamePlayerSessions_Serialize as Session, GameSave_Serialize as Save, GameSessionOptions_Serialize as Options, TurnPoint } from "$ipc/bindings";
+	import { Bookmark, BookmarkPlus, CornerDownRight, Download, GitBranch, MessageSquare, Pencil, Play, Plus, Trash2, UserCog } from "@lucide/svelte";
+	import type { ContextUsage, GamePlayerSessions_Serialize as Session, GameSave_Serialize as Save, GameSessionOptions_Serialize as Options, ModelPriceInfo, TurnPoint } from "$ipc/bindings";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { gameStore } from "../runtime/gameStore.svelte";
+	import { games } from "../game.svelte";
 	import { Button, IconButton, Select, ProfilePicker, type ProfileOption } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
 	import { panel } from "$app/panel.svelte";
 	import { call, commands } from "$shared/ipc/client";
+	import { saveTo } from "$shared/ipc/dialog";
+	import { beginStProgress, endStProgress, stepStProgress } from "$app/syncProgress.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { relative } from "$shared/time";
 	import { library } from "$features/character/library.svelte";
 	import ContextMeter from "$features/character/ContextMeter.svelte";
+	import OptionLock from "$features/character/OptionLock.svelte";
 	import PresetInline from "$features/settings/PresetInline.svelte";
 	import ModelPicker from "$features/settings/ModelPicker.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
@@ -27,7 +31,7 @@
 		if (!library.loaded) void library.load();
 	});
 
-	// ---- 대화 설정: 세션의 API · 프리셋 · 플레이어 ----
+	// ---- 대화 설정: 세션의 API · 모델 · 프리셋 · 플레이어 (ChatPanel과 동일한 자물쇠·바로가기 구성) ----
 	let options = $state<Options | null>(null);
 	async function loadOptions() {
 		options = await call(commands.getGameSessionOptions(sessionId), { ...src, silent: true }).catch(() => null);
@@ -50,12 +54,117 @@
 		options = { ...next, apiProfileId: next.apiProfileId || null, promptPresetId: next.promptPresetId || null, model: apiChanged ? null : nextModel };
 		void loadUsage();
 	}
+	const lockedApi = $derived(!!options?.apiProfileId);
+	const lockedModel = $derived(!!options?.model);
+	const lockedPreset = $derived(!!options?.promptPresetId);
 	// 이 플레이가 쓰는 API 프로필 (정한 것, 없으면 앱 기본값) — 모델 고르기가 그 프로필의 목록을 보여준다
 	const effectiveApi = $derived(library.apis.find((a) => a.id === (options?.apiProfileId || appSetting.value?.selectedApiProfile || "")));
-	/** 모델을 고르면 그 API도 이 플레이에 못 박는다 (앱 기본 API가 나중에 바뀌어도 모델이 엉뚱한 공급자로 가지 않게) */
+	const shownModel = $derived(options?.model || (!lockedApi ? appSetting.value?.selectedModel : null) || null);
+	const shownPreset = $derived(options?.promptPresetId || appSetting.value?.selectedPreset || null);
+	const activeModel = $derived(shownModel || effectiveApi?.model || null);
+	let modelPrice = $state<ModelPriceInfo | null | undefined>(undefined);
+	let priceSeq = 0;
+	$effect(() => {
+		const m = activeModel;
+		const seq = ++priceSeq;
+		if (!m) {
+			modelPrice = null;
+			return;
+		}
+		modelPrice = undefined;
+		void call(commands.getModelPrice(m), { source: "budget", silent: true })
+			.then((p) => {
+				if (seq === priceSeq) modelPrice = p;
+			})
+			.catch(() => {
+				if (seq === priceSeq) modelPrice = null;
+			});
+	});
+	function toggleApi() {
+		if (lockedApi) void setOption({ apiProfileId: "" }, null);
+		else if (effectiveApi) void setOption({ apiProfileId: effectiveApi.id });
+	}
+	function toggleModel() {
+		if (lockedModel) void setOption({}, null);
+		else if (shownModel) {
+			if (!lockedApi && effectiveApi) void setOption({ apiProfileId: effectiveApi.id }, shownModel);
+			else void setOption({}, shownModel);
+		}
+	}
+	function togglePreset() {
+		if (lockedPreset) void setOption({ promptPresetId: "" });
+		else if (shownPreset) void setOption({ promptPresetId: shownPreset });
+	}
+	function pickApi(id: string) {
+		if (!lockedApi) return void appSetting.update({ selectedApiProfile: id || null });
+		void setOption({ apiProfileId: id });
+	}
+	/** 모델을 고르면: 풀린 상태면 전역 모델을 바꾸고, 잠긴 상태면 이 플레이에 저장 (API가 안 잡혀 있으면 함께 고정) */
 	function pickModel(model: string | null) {
-		if (!options?.apiProfileId && effectiveApi) return setOption({ apiProfileId: effectiveApi.id }, model);
-		return setOption({}, model);
+		if (!lockedModel && !lockedApi) return void appSetting.update({ selectedModel: model });
+		if (!options?.apiProfileId && effectiveApi) return void setOption({ apiProfileId: effectiveApi.id }, model);
+		return void setOption({}, model);
+	}
+	function pickPreset(id: string) {
+		if (!lockedPreset) return void appSetting.update({ selectedPreset: id || "default" });
+		void setOption({ promptPresetId: id });
+	}
+
+	let exporting = $state(false);
+	let copyingToChat = $state(false);
+	async function exportSessionJsonl() {
+		const title = `${gameStore.project?.title ?? "game"} - ${runtimeStore.currentScene?.name ?? $_("gameUi.startScene")}`;
+		exporting = true;
+		let started = false;
+		try {
+			const n = await saveTo(
+				`${title}.jsonl`,
+				[{ name: $_("gameUi.stChatFile"), extensions: ["jsonl"] }],
+				(path) => call(commands.exportGameSession(sessionId, path), src),
+				{
+					onSaveStart: () => {
+						started = true;
+						beginStProgress({ kind: "export", initialPhase: "chats", delayToastMs: 150 });
+					},
+					onDeliverStart: () => stepStProgress({ kind: "export", phase: "finishing", current: null, total: null }),
+				},
+			);
+			if (started) {
+				endStProgress();
+				started = false;
+			}
+			if (n != null) toasts.success($_("gameUi.exportedMsgsToast", { values: { count: n } }));
+		} finally {
+			if (started) endStProgress();
+			exporting = false;
+		}
+	}
+	async function copySessionToChat() {
+		if (copyingToChat) return;
+		copyingToChat = true;
+		try {
+			const r = await call(commands.copyGameToCharacter(gameId, sessionId), src);
+			await library.load();
+			const convId = r.conversation?.id;
+			toasts.show({
+				tone: "success",
+				message: convId ? $_("gameUi.copiedChatToast", { values: { name: r.character.name } }) : $_("gameUi.copiedCharBookToast", { values: { name: r.character.name } }),
+				action: { label: $_("gameUi.openBtn"), run: () => nav.go({ page: "character", charId: r.character.id, convId }) },
+			});
+		} finally {
+			copyingToChat = false;
+		}
+	}
+	async function removeCurrentSession() {
+		const ok = await confirmAction({
+			title: $_("gameUi.deleteSessionTitle"),
+			message: $_("gameUi.deleteSessionMsg", { values: { when: $_("gamePlayExtra.currentBadge") } }),
+			confirmLabel: $_("common.delete"),
+			danger: true,
+		});
+		if (!ok) return;
+		await games.removeSession(sessionId);
+		void nav.replace({ page: "game", gameId });
 	}
 
 	// ---- 컨텍스트: 이번에 앱을 켠 뒤 마지막으로 보낸 프롬프트 ----
@@ -68,7 +177,7 @@
 		void runtimeStore.value; // 한 턴이 끝날 때마다
 		void loadUsage();
 	});
-	const activePresetId = $derived(options?.promptPresetId || usage?.presetId || null);
+	const activePresetId = $derived(shownPreset || usage?.presetId || null);
 
 	// ---- 분기: 세션 나무 + 책갈피 ----
 	let sessions = $state<Session[]>([]);
@@ -157,32 +266,69 @@
 {#if panel.tab === "settings"}
 	<div class="panel-body">
 		<section>
-			<h4>{$_("gamePlayExtra.thisPlayHeading")} <span class="faint">{$_("gamePlayExtra.thisPlaySub")}</span></h4>
+			<h4>{$_("gamePlayExtra.thisPlayHeading")}</h4>
 			{#if options}
-				<label class="row"><span>API</span><Select value={options.apiProfileId ?? DEFAULT} options={apiOptions} onchange={(e) => setOption({ apiProfileId: e.currentTarget.value })} /></label>
-				<div class="row"><span>{$_("gamePlayExtra.modelLabel")}</span><ModelPicker profile={effectiveApi} value={options.model} onchange={pickModel} label={$_("gamePlayExtra.modelAria")} /></div>
-				<label class="row"><span>{$_("gamePlayExtra.presetLabel")}</span><Select value={options.promptPresetId ?? DEFAULT} options={presetOptions} onchange={(e) => setOption({ promptPresetId: e.currentTarget.value })} /></label>
+				<div class="row">
+					<span>API</span>
+					<div class="with-btn">
+						<Select value={effectiveApi?.id ?? DEFAULT} options={effectiveApi ? apiOptions.slice(1) : apiOptions} aria-label="API" onchange={(e) => pickApi(e.currentTarget.value)} />
+						<IconButton label={$_("chatPanel.openApiSettingsAria")} size="sm" onclick={() => nav.go({ page: "settings", tab: "api" })}><Plus /></IconButton>
+						<OptionLock locked={lockedApi} from={$_("chatPanel.fromGlobal")} disabled={!lockedApi && !effectiveApi} onclick={toggleApi} />
+					</div>
+				</div>
+				<div class="row">
+					<span>{$_("gamePlayExtra.modelLabel")}</span>
+					<div class="with-btn">
+						<ModelPicker profile={effectiveApi} value={shownModel} onchange={pickModel} label={$_("gamePlayExtra.modelAria")} />
+						<OptionLock locked={lockedModel} from={$_("chatPanel.fromGlobal")} disabled={!lockedModel && !shownModel} onclick={toggleModel} />
+					</div>
+				</div>
+				<div class="row">
+					<span>{$_("gamePlayExtra.presetLabel")}</span>
+					<div class="with-btn">
+						<Select value={shownPreset ?? DEFAULT} options={shownPreset ? presetOptions.slice(1) : presetOptions} aria-label={$_("gamePlayExtra.presetAria")} onchange={(e) => pickPreset(e.currentTarget.value)} />
+						<IconButton label={`${$_("chatPanel.quickEditPresetAria")}${usage?.presetName ? ` (${usage.presetName})` : ""}`} size="sm" onclick={() => (panel.tab = "context")}><Pencil /></IconButton>
+						<OptionLock locked={lockedPreset} from={$_("chatPanel.fromGlobal")} disabled={!lockedPreset && !shownPreset} onclick={togglePreset} />
+					</div>
+				</div>
 				<div class="row">
 					<span>{$_("gamePlayExtra.playerLabel")}</span>
-					<ProfilePicker label={$_("gamePlayExtra.changePlayerAria")} options={personaOptions} value={options.playerId} onchange={(id) => setOption({ playerId: id })} />
+					<div class="with-btn">
+						<ProfilePicker label={$_("gamePlayExtra.changePlayerAria")} options={personaOptions} value={options.playerId} onchange={(id) => setOption({ playerId: id })} onmanage={() => nav.go({ page: "persona" })} manageLabel={$_("chatPanel.managePersonaLabel")} />
+						<IconButton label={$_("chatPanel.managePersonaLabel")} size="sm" onclick={() => nav.go({ page: "persona" })}><UserCog /></IconButton>
+					</div>
 				</div>
-				<p class="hint">{$_("gamePlayExtra.playerHint")}</p>
 			{:else}
 				<p class="hint">{$_("gamePlayExtra.loading")}</p>
 			{/if}
+		</section>
+		<hr />
+		<section>
+			<h4>{$_("chatPanel.exportHeading")}</h4>
+			<div class="export-acts">
+				<Button size="sm" loading={exporting} onclick={exportSessionJsonl}>{#snippet icon()}<Download />{/snippet}{$_("gameUi.stChatFile")} (.jsonl)</Button>
+				<Button size="sm" variant="ghost" loading={copyingToChat} onclick={copySessionToChat}>{#snippet icon()}<MessageSquare />{/snippet}{$_("gameUi.copyToCharBook")}</Button>
+			</div>
+		</section>
+		<hr />
+		<section>
+			<Button block variant="danger" onclick={removeCurrentSession}>
+				{#snippet icon()}<Trash2 />{/snippet}
+				{$_("gameUi.deleteSessionTitle")}
+			</Button>
 		</section>
 	</div>
 {:else if panel.tab === "context"}
 	<div class="panel-body preset-edit">
 		<section>
 			<h4>{$_("gamePlayExtra.contextHeading")}</h4>
-			<ContextMeter {usage} basis="last" />
+			<ContextMeter {usage} basis="last" model={activeModel} price={modelPrice} />
 		</section>
 		<section>
 			<h4>{$_("gamePlayExtra.presetLabel")} <span class="faint">{options?.promptPresetId ? $_("gamePlayExtra.presetPickedHere") : $_("gamePlayExtra.appDefault")}</span></h4>
-			<Select value={options?.promptPresetId ?? DEFAULT} options={presetOptions} aria-label={$_("gamePlayExtra.presetAria")} onchange={(e) => setOption({ promptPresetId: e.currentTarget.value })} />
+			<Select value={shownPreset ?? DEFAULT} options={shownPreset ? presetOptions.slice(1) : presetOptions} aria-label={$_("gamePlayExtra.presetAria")} onchange={(e) => pickPreset(e.currentTarget.value)} />
 		</section>
-		<PresetInline presetId={activePresetId} onsaved={loadUsage} model={options?.model || effectiveApi?.model || null} />
+		<PresetInline presetId={activePresetId} onsaved={loadUsage} model={activeModel} />
 	</div>
 {:else}
 	<div class="panel-body">
@@ -243,6 +389,28 @@
 		align-items: center;
 		gap: var(--space-2);
 		font-size: var(--text-sm);
+	}
+	.with-btn {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		min-width: 0;
+		overflow: hidden;
+	}
+	.with-btn > :global(:first-child) {
+		flex: 1;
+		min-width: 0;
+	}
+	.export-acts {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+	hr {
+		width: 100%;
+		margin: 0;
+		border: none;
+		border-top: 1px solid var(--border);
 	}
 	.hint {
 		margin: 0;

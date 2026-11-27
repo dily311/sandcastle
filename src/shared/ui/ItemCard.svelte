@@ -16,6 +16,8 @@
 		imagePosition?: string;
 		/** 그림이 없을 때 (아바타·아이콘) */
 		fallback?: Snippet;
+		/** 이름 바로 옆 표시 (예: 즐겨찾기 별) */
+		titleAfter?: Snippet;
 		/** 뱃지 */
 		badges?: Snippet;
 		/** 카드 아래 추가 동작 (예: 이어서 대화) */
@@ -29,7 +31,7 @@
 		onclick: () => void;
 		oncontextmenu?: (e: MouseEvent) => void;
 	}
-	let { title, desc, meta, image, ratio = "16 / 10", imagePosition, fallback, badges, footer, menu, selecting = false, selected = false, locked = false, onclick, oncontextmenu }: Props = $props();
+	let { title, desc, meta, image, ratio = "16 / 10", imagePosition, fallback, titleAfter, badges, footer, menu, selecting = false, selected = false, locked = false, onclick, oncontextmenu }: Props = $props();
 
 	function onkeydown(e: KeyboardEvent) {
 		if (e.target !== e.currentTarget) return;
@@ -54,7 +56,10 @@
 	</div>
 	<div class="body">
 		<div class="titlerow">
-			<b class="title" title={title}>{title}</b>
+			<span class="title-main">
+				<b class="title" title={title}>{title}</b>
+				{#if titleAfter}<span class="title-after">{@render titleAfter()}</span>{/if}
+			</span>
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (안쪽 버튼이 키보드를 받음) -->
 			{#if menu && !selecting}<span class="menu" onclick={stop}>{@render menu()}</span>{/if}
 		</div>
@@ -161,12 +166,24 @@
 		gap: var(--space-1);
 		min-width: 0;
 	}
-	.title {
+	.title-main {
 		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 4px;
+	}
+	.title {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.title-after {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		color: var(--accent);
 	}
 	.menu {
 		flex-shrink: 0;
@@ -185,6 +202,9 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 4px;
+	}
+	.badges:empty {
+		display: none;
 	}
 	.meta {
 		color: var(--text-faint);

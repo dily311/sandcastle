@@ -237,6 +237,8 @@ export const commands = {
 	listQuickReplySets: (options?: InvokeOptions) => __TAURI_INVOKE<QuickReplySet_Serialize[]>("list_quick_reply_sets", undefined, options),
 	upsertQuickReplySet: (input: QuickReplySetInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<QuickReplySet_Serialize>("upsert_quick_reply_set", { input }, options),
 	deleteQuickReplySet: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_quick_reply_set", { id }, options),
+	/**  빠른 답장 세트 하나를 SillyTavern 호환 `.json`으로 내보낸다 */
+	exportQuickReplySet: (id: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("export_quick_reply_set", { id, path }, options),
 	/**  캐릭터 → 채팅 트리, 개수, 저장 공간 */
 	getDataOverview: (options?: InvokeOptions) => __TAURI_INVOKE<DataOverview_Serialize>("get_data_overview", undefined, options),
 	/**  DB 점검: 무결성(PRAGMA integrity_check)과 아무 데도 쓰이지 않는 파일 목록. 지우지 않는다 */
@@ -5239,11 +5241,11 @@ export type SillyTavernDataImport = {
 
 export type SillyTavernImport = SillyTavernImport_Serialize | SillyTavernImport_Deserialize;
 
-export type SillyTavernImport_Deserialize = { kind: "character"; character: Character_Deserialize; worldInfoBookId?: string | null; regexCount: number; warnings: string[] } | { kind: "preset"; presetId: string; name: string; blockCount: number; regexCount: number; warnings: string[] } | { kind: "regex"; scripts: RegexScript_Deserialize[]; warnings: string[] } | { kind: "worldInfo"; book: WorldInfoBook_Deserialize; entryCount: number; warnings: string[] } | { kind: "chat"; conversation: Conversation_Deserialize; messageCount: number; hiddenCount: number; warnings: string[] };
+export type SillyTavernImport_Deserialize = { kind: "character"; character: Character_Deserialize; worldInfoBookId?: string | null; regexCount: number; quickReplyCount: number; warnings: string[] } | { kind: "preset"; presetId: string; name: string; blockCount: number; regexCount: number; quickReplyCount: number; warnings: string[] } | { kind: "regex"; scripts: RegexScript_Deserialize[]; warnings: string[] } | { kind: "quickReply"; sets: QuickReplySet_Deserialize[]; warnings: string[] } | { kind: "worldInfo"; book: WorldInfoBook_Deserialize; entryCount: number; warnings: string[] } | { kind: "chat"; conversation: Conversation_Deserialize; messageCount: number; hiddenCount: number; warnings: string[] };
 
-export type SillyTavernImport_Serialize = { kind: "character"; character: Character_Serialize; worldInfoBookId: string | null; regexCount: number; warnings: string[] } | { kind: "preset"; presetId: string; name: string; blockCount: number; regexCount: number; warnings: string[] } | { kind: "regex"; scripts: RegexScript_Serialize[]; warnings: string[] } | { kind: "worldInfo"; book: WorldInfoBook_Serialize; entryCount: number; warnings: string[] } | { kind: "chat"; conversation: Conversation_Serialize; messageCount: number; hiddenCount: number; warnings: string[] };
+export type SillyTavernImport_Serialize = { kind: "character"; character: Character_Serialize; worldInfoBookId: string | null; regexCount: number; quickReplyCount: number; warnings: string[] } | { kind: "preset"; presetId: string; name: string; blockCount: number; regexCount: number; quickReplyCount: number; warnings: string[] } | { kind: "regex"; scripts: RegexScript_Serialize[]; warnings: string[] } | { kind: "quickReply"; sets: QuickReplySet_Serialize[]; warnings: string[] } | { kind: "worldInfo"; book: WorldInfoBook_Serialize; entryCount: number; warnings: string[] } | { kind: "chat"; conversation: Conversation_Serialize; messageCount: number; hiddenCount: number; warnings: string[] };
 
-export type SillyTavernKind = "character" | "preset" | "regex" | "worldInfo" | "chat";
+export type SillyTavernKind = "character" | "preset" | "regex" | "quickReply" | "worldInfo" | "chat";
 
 /**  열지 못해 건너뛴 기기의 묶음 (더 새 앱에서 만든 것, 깨진 것 등). 다른 기기와의 동기화는 막지 않는다 — 이유를 보여 주고 다음 동기화 때 다시 본다 */
 export type SkippedDevice = {

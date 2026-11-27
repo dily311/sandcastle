@@ -3,6 +3,7 @@
 // 누르면: `/`로 시작하면 스크립트, 아니면 세트의 autoSend에 따라 보내기(AI 답장 요금) 또는 입력칸에 넣기.
 import type { QuickReplySetInput, QuickReplySet_Serialize as QuickReplySet, QuickReply_Serialize as QuickReply } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
+import { saveTo, JSON_FILES } from "$shared/ipc/dialog";
 import { library, type Conversation } from "$features/character/library.svelte";
 import type { ChatSession } from "$features/character/session.svelte";
 import { isSlash, runSlash } from "./commands";
@@ -10,6 +11,8 @@ import { presetOf } from "$features/character/presetMacros.svelte";
 
 export type { QuickReply, QuickReplySet };
 export type Scope = "global" | "character" | "preset";
+export const QR_SCOPES: Scope[] = ["global", "preset", "character"];
+const SCOPE_RANK: Record<string, number> = { global: 0, preset: 1, character: 2 };
 const src = { source: "slash" };
 
 class QuickReplyStore {
@@ -60,11 +63,27 @@ class QuickReplyStore {
 }
 export const quickReplies = new QuickReplyStore();
 
-/** 범위로 이 대화에 해당하는 세트 (켜짐·대화에서 끈 것과 상관없이) */
+/** 범위로 이 대화에 해당하는 세트 (켜짐·대화에서 끈 것과 상관없이, 전역 → 프리셋 → 캐릭터 순) */
 export function setsInScope(conv: Conversation | undefined, sets: QuickReplySet[] = quickReplies.sets): QuickReplySet[] {
-	if (!conv) return sets.filter((s) => s.scope === "global");
-	const preset = presetOf(conv);
-	return sets.filter((s) => s.scope === "global" || (s.scope === "character" && s.scopeId === conv.characterId) || (s.scope === "preset" && !!preset && s.scopeId === preset));
+	const filtered = !conv
+		? sets.filter((s) => s.scope === "global")
+		: (() => {
+				const preset = presetOf(conv);
+				return sets.filter(
+					(s) =>
+						s.scope === "global" ||
+						(s.scope === "preset" && !!preset && s.scopeId === preset) ||
+						(s.scope === "character" && s.scopeId === conv.characterId),
+				);
+			})();
+	return [...filtered].sort((a, b) => (SCOPE_RANK[a.scope] ?? 9) - (SCOPE_RANK[b.scope] ?? 9) || a.sortOrder - b.sortOrder);
+}
+
+/** 빠른 답장 세트 하나를 SillyTavern 호환 `.json`으로 내보내기 */
+export async function exportQuickReplySetFile(set: QuickReplySet): Promise<boolean> {
+	const safe = (set.name || "quick-reply").trim().replace(/[\\/:*?"<>|]/g, "_") || "quick-reply";
+	const ok = await saveTo(`${safe}.json`, [JSON_FILES], (path) => call(commands.exportQuickReplySet(set.id, path), src).then(() => true));
+	return !!ok;
 }
 
 /** 이 대화에서 끈 세트 id */

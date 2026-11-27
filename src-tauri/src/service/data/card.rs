@@ -94,6 +94,18 @@ pub async fn card_bytes(db: &DbPool, character_id: &str, format: &str) -> Result
             ext.insert("regex_scripts".into(), Value::Array(scripts));
         }
     }
+    // 이 캐릭터 전용 빠른 답장 세트 → data.extensions.quick_replies
+    let qr_sets: Vec<Value> = crate::db::quick_reply::get_all_quick_reply_sets(db)
+        .await?
+        .iter()
+        .filter(|s| s.scope == "character" && s.scope_id.as_deref() == Some(character_id))
+        .map(crate::service::import::sillytavern::quick_reply::qr_set_to_st)
+        .collect();
+    if !qr_sets.is_empty() {
+        if let Some(ext) = card.pointer_mut("/data/extensions").and_then(Value::as_object_mut) {
+            ext.insert("quick_replies".into(), Value::Array(qr_sets));
+        }
+    }
     let bytes = match format {
         "json" => serde_json::to_vec_pretty(&card).map_err(|e| AppError::internal(e.to_string()))?,
         "png" => {

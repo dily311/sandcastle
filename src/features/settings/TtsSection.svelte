@@ -91,6 +91,15 @@
 		display: flex;
 		gap: var(--space-2);
 		align-items: center;
+		min-width: 0;
+		max-width: 100%;
+	}
+	.voice :global(.select) {
+		min-width: 130px;
+		flex: 1 1 auto;
+	}
+	.voice :global(.btn) {
+		flex: none;
 	}
 	.slider {
 		padding: var(--space-2) var(--space-3);

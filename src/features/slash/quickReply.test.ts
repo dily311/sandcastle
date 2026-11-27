@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("$shared/ipc/client", () => ({ call: vi.fn(), commands: {} }));
+vi.mock("$shared/ipc/dialog", () => ({ saveTo: vi.fn(), JSON_FILES: { name: "JSON", extensions: ["json"] } }));
 vi.mock("$shared/stores/appSetting.svelte", () => ({ appSetting: { value: { selectedPreset: "app-preset" } } }));
 vi.mock("$features/character/library.svelte", () => ({ library: { character: (id: string) => (id === "ch" ? { defaultPromptPresetId: null } : undefined) } }));
 vi.mock("./commands", () => ({ isSlash: (t: string) => t.startsWith("/"), runSlash: vi.fn() }));
@@ -8,15 +9,19 @@ vi.mock("./commands", () => ({ isSlash: (t: string) => t.startsWith("/"), runSla
 const { buttonsOf, runQuickReply, setsFor, setsInScope } = await import("./quickReply.svelte");
 
 const item = (id: string, label: string, message: string, hidden = false) => ({ id, label, message, hidden });
-const set = (id: string, scope: string, scopeId: string | null, items = [item(`${id}1`, `${id} 버튼`, "안녕")], enabled = true) =>
-	({ id, name: `${id} 세트`, scope, scopeId, enabled, autoSend: false, items, sortOrder: 0, createdAt: 0, updatedAt: 0 }) as never;
+const set = (id: string, scope: string, scopeId: string | null, items = [item(`${id}1`, `${id} 버튼`, "안녕")], enabled = true, sortOrder = 0) =>
+	({ id, name: `${id} 세트`, scope, scopeId, enabled, autoSend: false, items, sortOrder, createdAt: 0, updatedAt: 0 }) as never;
 const SETS = [set("g", "global", null), set("c", "character", "ch"), set("other", "character", "other-ch"), set("p", "preset", "app-preset"), set("q", "preset", "conv-preset"), set("off", "global", null, undefined, false)];
 const conv = (meta: unknown = null, promptPresetId: string | null = null) => ({ id: "c1", characterId: "ch", promptPresetId, meta }) as never;
 
 describe("빠른 답장 범위", () => {
-	it("전역 + 이 캐릭터 + 이 대화의 프리셋(대화 → 캐릭터 → 앱 기본) 세트만, 꺼 둔 세트는 빼고", () => {
-		expect(setsFor(conv(), SETS).map((s: { id: string }) => s.id)).toEqual(["g", "c", "p"]);
-		expect(setsFor(conv(null, "conv-preset"), SETS).map((s: { id: string }) => s.id)).toEqual(["g", "c", "q"]);
+	it("전역 → 프리셋(대화 → 캐릭터 → 앱 기본) → 이 캐릭터 순서로, 꺼 둔 세트는 빼고", () => {
+		expect(setsFor(conv(), SETS).map((s: { id: string }) => s.id)).toEqual(["g", "p", "c"]);
+		expect(setsFor(conv(null, "conv-preset"), SETS).map((s: { id: string }) => s.id)).toEqual(["g", "q", "c"]);
+	});
+	it("같은 범위 안에서는 sortOrder 순서를 따른다", () => {
+		const mixed = [set("c2", "character", "ch", undefined, true, 2), set("p1", "preset", "app-preset", undefined, true, 1), set("g2", "global", null, undefined, true, 5), set("c1", "character", "ch", undefined, true, 0), set("g1", "global", null, undefined, true, 1)];
+		expect(setsInScope(conv(), mixed).map((s: { id: string }) => s.id)).toEqual(["g1", "g2", "p1", "c1", "c2"]);
 	});
 	it("대화에서 끈 세트(meta.quickReplyOff)는 빼되, 범위 목록에는 남는다 (다시 켤 수 있게)", () => {
 		expect(setsFor(conv({ quickReplyOff: ["c"] }), SETS).map((s: { id: string }) => s.id)).toEqual(["g", "p"]);

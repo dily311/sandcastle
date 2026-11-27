@@ -646,11 +646,13 @@
 						{#snippet fallback()}
 							<Avatar name={ch.name} color={ch.color} size={64} />
 						{/snippet}
+						{#snippet titleAfter()}
+							{#if ch.favorite}<Star size={13} fill="currentColor" />{/if}
+						{/snippet}
 						{#snippet menu()}
 							<IconButton label={$_("characterPage.itemMenuAria", { values: { title: ch.name } })} size="sm" onclick={(e) => openCardMenu(e, ch)}><Ellipsis /></IconButton>
 						{/snippet}
 						{#snippet badges()}
-							{#if ch.favorite}<Badge tone="accent"><Star size={11} /></Badge>{/if}
 							{#each ch.tags.slice(0, 3) as t (t)}<Badge>#{t}</Badge>{/each}
 							{#if convs.length}<Badge>{$_("characterPage.convCountBadge", { values: { count: convs.length } })}</Badge>{/if}
 						{/snippet}

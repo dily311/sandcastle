@@ -276,7 +276,7 @@ const EXACT_RULES: &[(&str, &str)] = &[
     ),
     ("부모와 같은 메시지가 없음", "errors.detail.stBranchNoCommonMsg"),
     (
-        "SillyTavern 캐릭터 카드·프리셋·정규식·월드인포 중 어느 것도 아닙니다",
+        "SillyTavern 캐릭터 카드·프리셋·정규식·빠른 답장·월드인포 중 어느 것도 아닙니다",
         "errors.detail.stUnrecognizedJson",
     ),
     ("채팅에 메시지가 없습니다", "errors.detail.stChatEmpty"),
@@ -285,6 +285,7 @@ const EXACT_RULES: &[(&str, &str)] = &[
         "errors.detail.stChatUnknownOwner",
     ),
     ("가져올 수 있는 정규식이 없습니다", "errors.detail.stNoRegexToImport"),
+    ("가져올 수 있는 빠른 답장이 없습니다", "errors.detail.stNoQrToImport"),
     ("SillyTavern 빠른 답장 세트가 아닙니다 (qrList가 없음)", "errors.detail.stNotQrSet"),
     ("이 게임의 세션이 아닙니다", "errors.detail.gameWrongSession"),
     ("이 게임의 대화가 아닙니다", "errors.detail.gameWrongConversation"),
