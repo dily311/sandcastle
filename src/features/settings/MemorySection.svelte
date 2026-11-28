@@ -68,7 +68,8 @@
 		await refresh();
 	}
 	function open(h: SearchHit) {
-		void nav.go({ page: "character", convId: h.conversationId });
+		const charId = library.conversation(h.conversationId)?.characterId;
+		void nav.go({ page: "character", charId, convId: h.conversationId, msgId: h.firstMessageId });
 	}
 </script>
 

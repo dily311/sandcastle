@@ -55,7 +55,7 @@
 	import { convActions } from "./actions";
 	import { nav } from "$/app/nav.svelte";
 
-	let { charId, convId, onopen }: { charId: string; convId: string; onopen: (id: string) => void } = $props();
+	let { charId, convId, msgId, onopen }: { charId: string; convId: string; /** 열면 이 메시지로 (찾기 결과) */ msgId?: string; onopen: (id: string) => void } = $props();
 
 	const conv = $derived(library.conversation(convId));
 	// "최근 본" 정렬용: 대화를 열 때마다 (이 기기에만)
@@ -81,6 +81,10 @@
 		});
 	});
 
+	// 다른 대화의 메시지로 갈 때(분기·찾기 결과, 3-C-4-1): 정해 둔 시간 뒤가 아니라 그 대화를 다 읽은 뒤,
+	// 맨 아래로 내리는 대신 그 메시지로 간다. 다 읽었는데 메시지가 없으면(지워졌거나 최근 2000개 밖) 맨 아래
+	let pendingJump: { conv: string; msg: string } | null = null;
+
 	// 대화가 바뀌면 새 세션
 	let session = $state<ChatSession | null>(null);
 	$effect(() => {
@@ -90,7 +94,12 @@
 		void s.load().then(() => {
 			// 불러온 뒤에는 시작을 고정 (새 메시지가 와도 위쪽이 사라지지 않게)
 			shownFrom = Math.max(0, s.messages.length - PAGE);
-			void scrollToEnd(true);
+			const p = pendingJump;
+			pendingJump = null;
+			if (p && p.conv === s.convId && s.messages.some((m) => m.id === p.msg)) {
+				stick = false;
+				void tick().then(() => jumpTo(p.msg));
+			} else void scrollToEnd(true);
 		});
 	});
 
@@ -426,8 +435,15 @@
 	function openAt(id: string, messageId?: string) {
 		if (id === convId) return messageId && jumpTo(messageId);
 		onopen(id);
-		if (messageId) setTimeout(() => jumpTo(messageId), 400);
+		if (messageId) pendingJump = { conv: id, msg: messageId };
 	}
+	// 주소로 받은 메시지 (설정 > 메모리의 찾기 결과 등): 이미 읽은 대화면 바로, 아니면 다 읽은 뒤에
+	$effect(() => {
+		if (!msgId) return;
+		const s = untrack(() => session);
+		if (s && s.convId === convId && !s.loading) void jumpTo(msgId);
+		else pendingJump = { conv: convId, msg: msgId };
+	});
 	// 분기 경로: 맨 위 조상 › … › 지금. 갈래가 있으면 그 수도
 	const path = $derived(conv ? pathOf(conv) : []);
 	const kids = $derived(conv ? childrenOf(conv.id).length : 0);

@@ -144,7 +144,7 @@
 				{#if r.page === "home"}
 					<HomePage />
 				{:else if r.page === "character"}
-					<CharacterPage charId={r.charId} convId={r.convId} edit={r.edit} />
+					<CharacterPage charId={r.charId} convId={r.convId} edit={r.edit} msgId={r.msgId} />
 				{:else if r.page === "game"}
 					{#if plugins.on("game")}<GamePage gameId={r.gameId} sessionId={r.sessionId} edit={r.edit} />{:else}<PluginOff id="game" name={$_("settings.tabs.game")} />{/if}
 				{:else if r.page === "phone"}

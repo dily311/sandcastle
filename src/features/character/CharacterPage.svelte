@@ -33,7 +33,7 @@
 	import { drops, extOf, storeFile } from "$app/drop.svelte";
 
 	// 캐릭터 목록 → 캐릭터 상세 → 대화 상세 (대화 목록·폴더는 대화 상세의 왼쪽 사이드바)
-	let { charId, convId, edit = false }: { charId?: string; convId?: string; edit?: boolean } = $props();
+	let { charId, convId, edit = false, msgId }: { charId?: string; convId?: string; edit?: boolean; msgId?: string } = $props();
 
 	$effect(() => {
 		if (!library.loaded) void library.load();
@@ -490,7 +490,7 @@
 	{#if library.conversation(convId)?.readMode}
 		<ReadView {charId} {convId} onopen={(id) => open(charId, id)} />
 	{:else}
-		<ChatView {charId} {convId} onopen={(id) => open(charId, id)} />
+		<ChatView {charId} {convId} {msgId} onopen={(id) => open(charId, id)} />
 	{/if}
 {:else if charId && character && edit}
 	{#key character.id}

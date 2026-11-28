@@ -4,7 +4,7 @@ export type PhoneApp = "home" | "messages" | "contacts" | "photos" | "camera" | 
 export type Route =
 	| { page: "home" }
 	| { page: "phone"; app?: PhoneApp; convId?: string }
-	| { page: "character"; charId?: string; convId?: string; edit?: boolean }
+	| { page: "character"; charId?: string; convId?: string; edit?: boolean; /** 열면 이 메시지로 (찾기 결과) */ msgId?: string }
 	| { page: "game"; gameId?: string; sessionId?: string; edit?: boolean }
 	| { page: "persona"; personaId?: string }
 	| { page: "lorebook"; bookId?: string }
