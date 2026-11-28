@@ -85,6 +85,11 @@ pub fn finish_prompt(prompt: &mut crate::models::ai_service::PromptMessage, inst
 fn strip_label(line: &str, name: &str) -> Option<String> {
     let t = line.trim_start().trim_start_matches(['*', '_', '[']);
     let rest = t.strip_prefix(name)?;
+    // 다인봇 감정 (5-F-2-3): `이름|감정:` — 감정 부분은 건너뜀
+    let rest = match rest.strip_prefix('|') {
+        Some(r) => r.trim_start_matches(|c: char| c != ':' && c != '：' && c != ']' && c != '*'),
+        None => rest,
+    };
     let rest = rest.trim_start_matches(['*', '_', ']']).trim_start();
     let rest = rest.strip_prefix(':').or_else(|| rest.strip_prefix('：'))?;
     Some(rest.trim_start().to_string())
@@ -248,5 +253,7 @@ mod tests {
             Some("가자.\n민: 빨리."),
             "내 이름은 자르지 않음"
         );
+        // 감정 붙은 말머리 (5-F-2-3): 내 말머리는 벗기고, 남의 감정 말머리에서 자름
+        assert_eq!(clean_output("민|smile: 가자.\n유나|cry: 싫어!", "민", &others).as_deref(), Some("가자."));
     }
 }

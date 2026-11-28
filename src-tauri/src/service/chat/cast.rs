@@ -13,25 +13,69 @@ use crate::{
 /// 등장인물로 보는 로어북 분류 (ADR-023)
 pub const CAST_CATEGORY: &str = "캐릭터";
 
-/// 여러 캐릭터 대화의 등장인물 이름: 켜진 로어북 '캐릭터' 분류 항목의 제목, 없으면 첫 키워드 (겹치면 한 번)
-pub fn cast_names(entries: &[crate::models::conversation::WorldInfoEntry]) -> Vec<String> {
-    let mut out: Vec<String> = vec![];
+/// 등장인물 (이름, 그 이름의 항목 id들). 켜진 로어북 '캐릭터' 분류 항목의 제목, 없으면 첫 키워드. 같은 이름은 한 사람
+fn cast_entries(entries: &[crate::models::conversation::WorldInfoEntry]) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = vec![];
     for e in entries.iter().filter(|e| e.enabled && e.category.trim() == CAST_CATEGORY) {
         let name = match e.comment.trim() {
             "" => e.keys.first().map(|k| k.trim().to_string()).unwrap_or_default(),
             c => c.to_string(),
         };
-        if !name.is_empty() && !out.contains(&name) {
-            out.push(name);
+        if name.is_empty() {
+            continue;
+        }
+        match out.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, ids)) => ids.push(e.id.clone()),
+            None => out.push((name, vec![e.id.clone()])),
         }
     }
     out
 }
 
-/// 다인봇 지시 (프리셋 블록의 `{{multi_char}}` 자리). 등장인물이 없으면 None — 지시를 보내지 않는다
-pub fn multi_char_prompt(entries: &[crate::models::conversation::WorldInfoEntry], preset: &crate::service::app_prompts::PresetPrompts) -> Option<String> {
-    let names = cast_names(entries);
-    (!names.is_empty()).then(|| crate::service::app_prompts::multi_char(&names, preset))
+/// 여러 캐릭터 대화의 등장인물 이름 (겹치면 한 번)
+pub fn cast_names(entries: &[crate::models::conversation::WorldInfoEntry]) -> Vec<String> {
+    cast_entries(entries).into_iter().map(|(n, _)| n).collect()
+}
+
+/// 감정 목록 글: 비었으면 빈 글, 있으면 ` (emotions: smile, cry)`
+pub fn emotions_text(emotions: &[String]) -> String {
+    match emotions.is_empty() {
+        true => String::new(),
+        false => format!(" (emotions: {})", emotions.join(", ")),
+    }
+}
+
+/// 다인봇 지시 (프리셋 블록의 `{{multi_char}}` 자리, 5-F-2-1·5-F-2-3). 등장인물이 없으면 None — 지시를 보내지 않는다.
+/// 사람마다 그림이 있는 감정 이름을 붙이고(`{{names}}`), 메인 캐릭터는 `char_emotions`(지금 판의 켜진 에셋 키, `{{char_emotions}}`)
+pub async fn multi_char_prompt(
+    db: &DbPool,
+    entries: &[crate::models::conversation::WorldInfoEntry],
+    char_emotions: &[String],
+    preset: &crate::service::app_prompts::PresetPrompts,
+) -> Option<String> {
+    let cast = cast_entries(entries);
+    if cast.is_empty() {
+        return None;
+    }
+    let ids: Vec<String> = cast.iter().flat_map(|(_, ids)| ids.clone()).collect();
+    let images = wi_img::get_all_worldinfo_entry_images(db, &ids).await.unwrap_or_default();
+    let names: Vec<String> = cast
+        .iter()
+        .map(|(name, ids)| {
+            let mut emotions: Vec<String> = vec![];
+            for r in images.iter().filter(|r| ids.contains(&r.entry_id) && !r.emotion.is_empty()) {
+                if !emotions.iter().any(|e| e.eq_ignore_ascii_case(&r.emotion)) {
+                    emotions.push(r.emotion.clone());
+                }
+            }
+            format!("{name}{}", emotions_text(&emotions))
+        })
+        .collect();
+    Some(crate::service::app_prompts::multi_char(
+        &names.join(", "),
+        &emotions_text(char_emotions),
+        preset,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -161,27 +205,6 @@ mod tests {
             e("꺼짐", &["꺼짐"], "캐릭터", false),
         ];
         assert_eq!(cast_names(&entries), vec!["유나".to_string(), "세라".to_string()]);
-    }
-
-    /// 5-F-2-1: 등장인물이 있을 때만 다인봇 지시 (이름이 채워짐)
-    #[test]
-    fn multi_char_prompt_only_with_a_cast() {
-        let none = crate::service::app_prompts::PresetPrompts::default();
-        assert_eq!(multi_char_prompt(&[], &none), None);
-        let e = crate::models::conversation::WorldInfoEntry {
-            id: "1".into(),
-            book_id: "b".into(),
-            keys: vec!["유나".into()],
-            secondary_keys: vec![],
-            content: String::new(),
-            enabled: true,
-            priority: 0,
-            constant: false,
-            comment: "유나".into(),
-            category: CAST_CATEGORY.into(),
-        };
-        let p = multi_char_prompt(&[e], &none).expect("등장인물이 있음");
-        assert!(p.starts_with("[Multiple characters]") && p.contains("유나"), "{p}");
     }
 }
 

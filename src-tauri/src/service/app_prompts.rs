@@ -28,16 +28,19 @@ After finishing your reply, at the very end, write ONE English prompt for drawin
 - No dialogue, explanations or sentences. 40 tags or fewer.
 - The reader never sees this tag. Do not mention it in the reply.";
 
-/// 다인봇 (5-F-2): {{names}} = 로어북 '캐릭터' 분류의 등장인물 이름. 인물 설정은 이름이 나올 때만 따로 들어간다
+/// 다인봇 (5-F-2): {{names}} = 로어북 '캐릭터' 분류의 등장인물 이름(그림이 있는 감정을 붙여서), {{char_emotions}} = 메인 캐릭터의 감정.
+/// 인물 설정은 이름이 나올 때만 따로 들어간다. 감정이 있는 사람은 `이름|감정: 대사` (5-F-2-3)
 pub const DEFAULT_MULTI_CHAR: &str = "[Multiple characters]
-Besides {{char}}, these characters can appear in this story: {{names}}. A character's details are provided when they come up.
-- Write each line someone speaks as `Name: text` on its own line, using the exact name. Write narration without a name.
+Besides {{char}}{{char_emotions}}, these characters can appear in this story: {{names}}. A character's details are provided when they come up.
+- Write each line someone speaks as `Name: text` on its own line, using the exact name. If that person has emotions listed, write `Name|emotion: text` instead, with the one emotion from their list that fits the line. Write narration without a name.
 - Only characters who are present take part. Never write {{user}}'s words or actions.
 - Write in the same language as the conversation.";
 
-/// 다인봇 지시 (등장인물 이름을 채워서)
-pub fn multi_char(names: &[String], preset: &PresetPrompts) -> String {
-    pick_in(preset, "multiChar", |p| &p.multi_char, DEFAULT_MULTI_CHAR).replace("{{names}}", &names.join(", "))
+/// 다인봇 지시 (등장인물 목록·메인 캐릭터 감정을 채워서)
+pub fn multi_char(names: &str, char_emotions: &str, preset: &PresetPrompts) -> String {
+    pick_in(preset, "multiChar", |p| &p.multi_char, DEFAULT_MULTI_CHAR)
+        .replace("{{names}}", names)
+        .replace("{{char_emotions}}", char_emotions)
 }
 
 /// AI 변수 (5-F-4-4, ADR-030): {{var_list}} = 보이는 변수 한 줄씩 (종류·범위·쓰기 가능·지금 값)
@@ -338,7 +341,7 @@ mod tests {
         let settings = serde_json::json!({ "temperature": 1, "appPrompts": { "vars": " V {{var_list}} ", "multiChar": "  ", "translate": "x", "summary": 3 } });
         let p = PresetPrompts::from_settings(Some(&settings));
         assert_eq!(vars("hp: 3", &p), "V hp: 3", "프리셋 값이 먼저 (앞뒤 공백은 뗌)");
-        assert!(multi_char(&["유나".into()], &p).starts_with("[Multiple characters]"), "빈 글이면 전역·기본");
+        assert!(multi_char("유나", "", &p).starts_with("[Multiple characters]"), "빈 글이면 전역·기본");
         assert!(!p.0.contains_key("translate"), "프리셋이 고칠 수 없는 슬롯은 무시");
         assert!(summary(&p).contains("{max}"), "글이 아니면 무시");
         assert!(PresetPrompts::from_settings(None).0.is_empty());

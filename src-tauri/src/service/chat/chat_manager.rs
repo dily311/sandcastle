@@ -690,7 +690,9 @@ async fn enrich_context(
             .insert("auto_image".into(), crate::service::app_prompts::auto_image(preset_prompts));
     }
     // 다인봇 (5-F-2-1, ADR-023): 대화에 걸린 로어북에 '캐릭터' 분류 항목이 있으면 그 이름들을 알린다 (인물 설정은 키워드가 나올 때 월드인포로)
-    if let Some(rule) = super::cast::multi_char_prompt(&context.world_info, preset_prompts) {
+    // 메인 캐릭터의 감정 = 이 대화에 쓰는 에셋 키 (5-F-2-3, 캐릭터 이미지 기능이 켜졌을 때)
+    let char_emotions: Vec<String> = prompt_images.iter().map(|i| i.key.clone()).collect();
+    if let Some(rule) = super::cast::multi_char_prompt(db, &context.world_info, &char_emotions, preset_prompts).await {
         context.util_prompts.insert("multi_char".into(), rule);
     }
     // AI 변수 (5-F-4-4): 보이는 변수의 지금 값과 <updateVar> 쓰는 법 (스위치가 켜졌을 때만 — 응답마다 토큰이 늚)

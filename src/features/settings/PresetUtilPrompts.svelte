@@ -16,7 +16,7 @@
 	const SLOTS = $derived<{ key: keyof AppPrompts; label: string; vars: string }[]>([
 		{ key: "chatImages", label: $_("settings.more3.utilSlotChatImages"), vars: "{{img_keys}} · {{img_inprompt}}" },
 		{ key: "autoImage", label: $_("settings.more3.utilSlotAutoImage"), vars: "{{auto_image}}" },
-		{ key: "multiChar", label: $_("settings.more3.utilSlotMultiChar"), vars: "{{names}} · {{multi_char}}" },
+		{ key: "multiChar", label: $_("settings.more3.utilSlotMultiChar"), vars: "{{names}} · {{char_emotions}} · {{multi_char}}" },
 		{ key: "vars", label: $_("settings.more3.utilSlotVars"), vars: "{{var_list}} · {{vars}}" },
 		{ key: "summary", label: $_("settings.more3.utilSlotSummary"), vars: "{max}" },
 		{ key: "ghost", label: $_("settings.more3.utilSlotGhost"), vars: "{{user}} · {{char}} · {{length}}" },

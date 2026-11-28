@@ -279,7 +279,7 @@
 		</Group>
 
 		<Group title={$_("settings.chatSec.multiCharGroup")}>
-			<PromptSlotEditor key="multiChar" desc={$_("settings.more.multiCharPromptDesc")} vars={"{{names}} · {{multi_char}}"} />
+			<PromptSlotEditor key="multiChar" desc={$_("settings.more.multiCharPromptDesc")} vars={"{{names}} · {{char_emotions}} · {{multi_char}}"} />
 		</Group>
 
 		{#if plugins.on("status")}

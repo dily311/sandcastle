@@ -105,6 +105,41 @@ async fn book_trash_takes_and_restores_cast_images() {
     assert!(Path::new(&added[0].path).exists(), "파일도 돌아옴");
 }
 
+/// 5-F-2-1·5-F-2-3: 등장인물이 있을 때만 다인봇 지시, 그림이 있는 감정(기본 그림 빼고)을 사람마다, 메인 캐릭터 감정도
+#[tokio::test]
+async fn multi_char_prompt_lists_emotions_per_person() {
+    let e = env().await;
+    let none = crate::service::app_prompts::PresetPrompts::default();
+    assert_eq!(multi_char_prompt(&e.db, &[], &[], &none).await, None);
+    let entry = crate::models::conversation::WorldInfoEntry {
+        id: "e1".into(),
+        book_id: "b1".into(),
+        keys: vec!["유나".into()],
+        secondary_keys: vec![],
+        content: String::new(),
+        enabled: true,
+        priority: 0,
+        constant: false,
+        comment: "유나".into(),
+        category: CAST_CATEGORY.into(),
+    };
+    let plain = multi_char_prompt(&e.db, std::slice::from_ref(&entry), &[], &none)
+        .await
+        .expect("등장인물이 있음");
+    assert!(plain.contains("these characters can appear in this story: 유나. "), "{plain}");
+    assert!(plain.contains("Besides {{char}}, these"), "메인 감정이 없으면 빈 글: {plain}");
+
+    let src = e._dir.path();
+    let added = add_entry_images(&e.db, &e.base, "e1", &[png(src, "smile.png"), png(src, "cry.png"), png(src, "base.png")])
+        .await
+        .unwrap();
+    set_entry_image_emotion(&e.db, &e.base, &added[2].id, "").await.unwrap();
+    let p = multi_char_prompt(&e.db, &[entry], &["joy".into()], &none).await.unwrap();
+    assert!(p.contains("유나 (emotions: smile, cry)"), "{p}");
+    assert!(p.contains("{{char}} (emotions: joy)"), "{p}");
+    assert!(p.contains("`Name|emotion: text`"), "{p}");
+}
+
 #[test]
 fn folders_refuse_path_characters() {
     assert_eq!(entry_dir("b1", "../x"), None);
