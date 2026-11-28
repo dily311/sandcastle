@@ -146,6 +146,8 @@ const EXACT_RULES: &[(&str, &str)] = &[
     ("프로필 생성 지시가 비어 있습니다", "errors.detail.phoneEmptyGenPrompt"),
     ("연락처 캐릭터가 지워짐", "errors.detail.phoneContactCharDeleted"),
     ("연락처 페르소나가 지워짐", "errors.detail.phoneContactPersonaDeleted"),
+    ("폰과 연결은 일반 대화와 폰 대화 사이에만 할 수 있음", "errors.detail.phoneLinkKinds"),
+    ("이 캐릭터가 등장하지 않는 폰 대화", "errors.detail.phoneLinkOtherCharacter"),
     ("이름이 비었음", "errors.detail.nameEmptyShort"),
     ("이름이 비어 있습니다", "errors.detail.nameEmpty"),
     ("이름을 입력하세요", "errors.detail.enterName"),

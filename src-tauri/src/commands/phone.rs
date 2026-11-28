@@ -6,16 +6,19 @@ use tauri::{ipc::Channel, AppHandle, State};
 
 use crate::{
     commands::chat::into_app_error,
-    db::phone::{self, Who},
+    db::{
+        conversation,
+        phone::{self, Who},
+    },
     error::{AppError, Result},
     models::{
         ai_service::StreamPayload,
-        conversation::{Message, PhoneContact},
+        conversation::{Conversation, Message, PhoneContact},
         settings::AppSetting,
     },
-    service::chat::chat_manager::ChatManager,
+    service::chat::{chat_manager::ChatManager, link},
     state::AppState,
-    sys::settings::SettingsState,
+    sys::{plugins, settings::SettingsState},
     task::{CreateTaskRequest, TaskManager, TaskOwner, TaskType},
 };
 
@@ -104,4 +107,50 @@ pub async fn phone_generate_profile(
                 .map_err(into_app_error)
         })
         .await
+}
+
+// ---------- 폰 ↔ 대화 연결 (5-H-1, ADR-034 ⓐ) ----------
+
+/// 대화(일반 또는 폰)와 상대 대화를 잇고 "폰과 연결"을 켠다. 고친 대화를 돌려준다
+#[tauri::command]
+#[specta::specta]
+pub async fn link_phone_conversation(app: AppHandle, state: State<'_, AppState>, conversation_id: String, other_id: String) -> Result<Conversation> {
+    plugins::require(&app, plugins::id::PHONE)?;
+    link::link(&state.db, &conversation_id, &other_id).await?;
+    Ok(conversation::get_conversation(&state.db, &conversation_id).await?)
+}
+
+/// 연결을 풀어 두 쪽 모두 처음 상태로
+#[tauri::command]
+#[specta::specta]
+pub async fn unlink_phone_conversation(state: State<'_, AppState>, conversation_id: String) -> Result<Conversation> {
+    link::unlink(&state.db, &conversation_id).await?;
+    Ok(conversation::get_conversation(&state.db, &conversation_id).await?)
+}
+
+/// 대화 옵션 "폰과 연결" 켜기/끄기 (고른 상대는 남김)
+#[tauri::command]
+#[specta::specta]
+pub async fn set_phone_link_on(app: AppHandle, state: State<'_, AppState>, conversation_id: String, on: bool) -> Result<Conversation> {
+    if on {
+        plugins::require(&app, plugins::id::PHONE)?;
+    }
+    link::set_on(&state.db, &conversation_id, on).await?;
+    Ok(conversation::get_conversation(&state.db, &conversation_id).await?)
+}
+
+/// 이을 수 있는 상대 대화 목록
+#[tauri::command]
+#[specta::specta]
+pub async fn list_phone_link_candidates(app: AppHandle, state: State<'_, AppState>, conversation_id: String) -> Result<Vec<Conversation>> {
+    plugins::require(&app, plugins::id::PHONE)?;
+    link::candidates(&state.db, &conversation_id).await
+}
+
+/// 지금 이어진 상대 대화 (옵션이 꺼졌거나 상대가 지워졌으면 null)
+#[tauri::command]
+#[specta::specta]
+pub async fn get_phone_link_partner(state: State<'_, AppState>, conversation_id: String) -> Result<Option<Conversation>> {
+    let c = conversation::get_conversation(&state.db, &conversation_id).await?;
+    link::partner(&state.db, &c).await
 }

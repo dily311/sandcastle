@@ -267,6 +267,17 @@ const conv = (id: string) => {
 	if (!c) throw { code: "RESOURCE_NOT_FOUND", category: "NOT_FOUND", message: "대화를 찾을 수 없음", retryable: false };
 	return c;
 };
+type PhoneLink = { on: boolean; id: string | null };
+const linkOf = (c: Conv): PhoneLink => ({ on: false, id: null, ...((c.meta as { phoneLink?: PhoneLink } | null)?.phoneLink ?? {}) });
+/** 대화 meta.phoneLink 바꾸기 (onlyIfPointsTo가 있으면 그 대화를 가리킬 때만) */
+const setLink = (id: string, link: PhoneLink | null, onlyIfPointsTo?: string) => {
+	const c = convs.find((x) => x.id === id);
+	if (!c || (onlyIfPointsTo && linkOf(c).id !== onlyIfPointsTo)) return;
+	const meta: Record<string, unknown> = { ...((c.meta as object) ?? {}) };
+	if (link) meta.phoneLink = link;
+	else delete meta.phoneLink;
+	c.meta = meta as never;
+};
 const msgsOf = (id: string) => messages.filter((m) => m.conversationId === id).sort((a, b) => a.createdAt - b.createdAt);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -602,6 +613,43 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		const m = messages.find((x) => x.id === id);
 		if (m) m.meta = meta as never;
 		return null;
+	},
+	// 폰 ↔ 대화 연결 (5-H-1): service/chat/link.rs 흉내 — meta.phoneLink = { on, id }
+	link_phone_conversation: ({ conversationId, otherId }) => {
+		const a = conv(conversationId);
+		const b = conv(otherId);
+		for (const c of [a, b]) {
+			const old = linkOf(c).id;
+			if (old && old !== a.id && old !== b.id) setLink(old, null, c.id);
+		}
+		setLink(a.id, { on: true, id: b.id });
+		setLink(b.id, { on: true, id: a.id });
+		return view(a);
+	},
+	unlink_phone_conversation: ({ conversationId }) => {
+		const c = conv(conversationId);
+		const l = linkOf(c);
+		if (l.id) setLink(l.id, null, c.id);
+		setLink(c.id, l.on ? { on: true, id: null } : null);
+		return view(c);
+	},
+	set_phone_link_on: ({ conversationId, on }) => {
+		const c = conv(conversationId);
+		const l = linkOf(c);
+		const other = l.id ? convs.find((x) => x.id === l.id) : undefined;
+		if (other && linkOf(other).id === c.id) setLink(other.id, { ...linkOf(other), on: on as boolean });
+		setLink(c.id, { ...l, on: on as boolean });
+		return view(c);
+	},
+	list_phone_link_candidates: ({ conversationId }) => {
+		const me = conv(conversationId);
+		return convs.filter((c) => c.id !== me.id && (c.mode === "phone") !== (me.mode === "phone") && c.characterId === me.characterId).map(view);
+	},
+	get_phone_link_partner: ({ conversationId }) => {
+		const me = conv(conversationId);
+		const l = linkOf(me);
+		const o = l.on && l.id ? convs.find((x) => x.id === l.id) : undefined;
+		return o && linkOf(o).id === me.id ? view(o) : null;
 	},
 	patch_conversation_meta: ({ id, patch }) => {
 		const c = conv(id);

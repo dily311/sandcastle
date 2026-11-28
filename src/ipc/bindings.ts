@@ -74,6 +74,16 @@ export const commands = {
 	phonePeek: (conversationId: string, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<Message_Serialize[]>("phone_peek", { conversationId, onEvent }, options),
 	/**  폰 캐릭터 개인 페이지(SNS 프로필·상태 메시지·게시물)를 대화 맥락을 바탕으로 AI가 생성한다 */
 	phoneGenerateProfile: (conversationId: string, prompt: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("phone_generate_profile", { conversationId, prompt }, options),
+	/**  대화(일반 또는 폰)와 상대 대화를 잇고 "폰과 연결"을 켠다. 고친 대화를 돌려준다 */
+	linkPhoneConversation: (conversationId: string, otherId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("link_phone_conversation", { conversationId, otherId }, options),
+	/**  연결을 풀어 두 쪽 모두 처음 상태로 */
+	unlinkPhoneConversation: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("unlink_phone_conversation", { conversationId }, options),
+	/**  대화 옵션 "폰과 연결" 켜기/끄기 (고른 상대는 남김) */
+	setPhoneLinkOn: (conversationId: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_link_on", { conversationId, on }, options),
+	/**  이을 수 있는 상대 대화 목록 */
+	listPhoneLinkCandidates: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize[]>("list_phone_link_candidates", { conversationId }, options),
+	/**  지금 이어진 상대 대화 (옵션이 꺼졌거나 상대가 지워졌으면 null) */
+	getPhoneLinkPartner: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize | null>("get_phone_link_partner", { conversationId }, options),
 	/**  이 AI 메시지를 만들 때 실제로 보낸 프롬프트 (없으면 null: 가져온 메시지, 취소된 응답 등) */
 	getMessagePrompt: (messageId: string, options?: InvokeOptions) => __TAURI_INVOKE<PromptMessage_Serialize | null>("get_message_prompt", { messageId }, options),
 	listConversationFolders: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ConversationFolder[]>("list_conversation_folders", { characterId }, options),

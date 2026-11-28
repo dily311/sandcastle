@@ -8,6 +8,7 @@
 	import { assetImport } from "./assetImport.svelte";
 	import { importPresetPaths } from "$features/settings/presetImport";
 	import NotesPanel from "./NotesPanel.svelte";
+	import PhoneLinkRow from "./PhoneLinkRow.svelte";
 	import BranchTree from "./BranchTree.svelte";
 	import BookPicker from "$features/lorebook/BookPicker.svelte";
 	import ContextMeter from "./ContextMeter.svelte";
@@ -808,6 +809,7 @@
 						</div>
 					{/if}
 				</div>
+				{#if plugins.on("phone")}<PhoneLinkRow {conv} />{/if}
 			</section>
 			<hr />
 			<section>

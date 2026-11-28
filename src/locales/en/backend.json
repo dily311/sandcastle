@@ -261,6 +261,8 @@
 			"phoneEmptyGenPrompt": "Profile generation instruction is empty",
 			"phoneContactCharDeleted": "Contact's character was deleted",
 			"phoneContactPersonaDeleted": "Contact's persona was deleted",
+			"phoneLinkKinds": "Only a chat and a phone chat can be linked",
+			"phoneLinkOtherCharacter": "This character is not in that phone chat",
 			"unknownKindArg": "Unknown kind: {kind}",
 			"whatNotFound": "{what} not found",
 			"nameEmptyShort": "Name is empty",
