@@ -392,9 +392,9 @@ mod tests {
     }
 
     async fn sync(d: &Dev, t: &FolderTarget) -> SyncRunReport {
-        tokio::time::sleep(std::time::Duration::from_millis(4)).await;
+        crate::service::data::test_clock::tick(&d.db).await;
         let r = run(&d.db, &d.base, &mut Map::new(), &d.id, t, &|_| {}).await.unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(4)).await;
+        crate::service::data::test_clock::tick(&d.db).await;
         r
     }
 
@@ -664,7 +664,7 @@ mod tests {
         std::fs::write(&blob, b"half-written").unwrap();
 
         // 내용이 해시와 다른 파일: 멈추고, 행은 하나도 합치지 않음 (파일보다 DB를 먼저 바꾸지 않으므로)
-        tokio::time::sleep(std::time::Duration::from_millis(4)).await;
+        crate::service::data::test_clock::tick(&a.db).await;
         let err = run(&b.db, &b.base, &mut Map::new(), &b.id, &folder, &|_| {}).await.expect_err("멈춰야 함");
         assert!(err.to_string().contains("해시와 다름"), "{err}");
         assert!(names(&b).await.is_empty(), "DB는 그대로");
@@ -725,7 +725,7 @@ mod tests {
                 .unwrap();
         }
         sync(&a, &folder).await;
-        tokio::time::sleep(std::time::Duration::from_millis(4)).await;
+        crate::service::data::test_clock::tick(&a.db).await;
 
         // 1) 받다가 끊김: 오류로 멈추고 아무것도 합치지 않음 (이 묶음을 본 것으로 적지 않음)
         let flaky = Flaky {
@@ -761,7 +761,7 @@ mod tests {
         crate::service::device::set_name(&a.base, "  내 PC  ").unwrap();
         add_char(&a, "c1", "Aria").await;
         sync(&a, &folder).await;
-        tokio::time::sleep(std::time::Duration::from_millis(4)).await;
+        crate::service::data::test_clock::tick(&a.db).await;
         sync(&b, &folder).await;
         let name: Option<String> = sqlx::query_scalar("SELECT name FROM sync_peers").fetch_one(&b.db).await.unwrap();
         assert_eq!(name.as_deref(), Some("내 PC"));

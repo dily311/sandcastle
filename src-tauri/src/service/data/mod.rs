@@ -34,4 +34,6 @@ pub mod sync_target;
 pub mod trash;
 
 #[cfg(test)]
+mod test_clock;
+#[cfg(test)]
 mod tests;

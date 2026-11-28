@@ -240,7 +240,7 @@
 
 **1-K 품질·반응 속도 (정식 릴리스 기준 Q3·Q7, 2026-11-29 사용자 요청)**
 - [x] 1-K-1 clippy 경고 180 이하 (2026-11-29) — `cargo clippy --all-targets` lib test 기준 206 → **42**(lib 192 → 40). `cargo clippy --fix`(불필요한 빌림 85개 등 기계적 수정) + 손으로 3곳: 속성 뒤 빈 줄(`models/ai_service.rs`), 자동 수정이 `entry` API로 바꿔 깨지는 곳(`game/runtime/repository.rs` — 읽기에 await가 있어 `get` 확인으로). 동작 변경 없음. 완료: `cargo test` 485 통과, fmt.
-- [ ] 1-K-2 흔들리는 동기화 시험 — 4ms 쉬기로 밀리초 시각을 벌리던 시험(`a_corrupted_file_in_the_folder_stops_before_the_database_changes_and_resumes_after_repair`, `first_reply_applies_edits_and_deletes_thanks_to_acks`, `same_row_edited_on_both_keeps_both`)을 시계 주입으로. 어디: 동기화 서비스·시험. 완료: 쉬기 없이 통과, 전체 실행 반복에서 안정.
+- [x] 1-K-2 흔들리는 동기화 시험 (2026-11-29) — 고정 4ms 쉬기를 `service/data/test_clock.rs`의 `tick(db)`로: SQLite(`julianday('now')`)와 Rust(`chrono`) 두 시계가 모두 앞의 값을 넘을 때까지 1ms씩 기다림. 원인: 시각은 SQLite 트리거와 Rust 두 곳에서 찍히고, Windows에서 SQLite 시계의 눈금이 굵어(약 15ms) 4ms 뒤에도 같은 밀리초가 나올 수 있었음. 어디: `sync_merge_tests.rs`·`sync_run.rs` 시험. 완료: 동기화 시험 29개, 전체 `cargo test --lib` 3번 연속 485 통과. **계획과 다르게**: "시계 주입" 대신 "시계가 넘어갈 때까지 기다리기" — 시각을 찍는 곳에 SQLite 트리거(920·921)가 있어 시계를 주입할 수 없음(트리거를 바꾸면 이미 있는 마이그레이션을 고쳐야 함).
 - [ ] 1-K-3 나눠 그리기 공용화 + 캐릭터 페이지 — 이미지 페이지의 "처음 N개만 그리고 끝에 닿으면 더"(1-D-5)를 공용(`src/shared/ui`)으로 빼고, 캐릭터 페이지의 캐릭터 목록·최근 대화·북마크에 적용. 찾기·거르기·전체 선택은 전체 목록 그대로. 완료: 1000개 넘는 가짜 데이터로 미리보기에서 처음 그리는 수가 N개, 끝에서 더 그려짐, `pnpm check`·`test:run`.
 - [ ] 1-K-4 나머지 큰 목록 — 페르소나, 대화 목록(`ConvSidebar`), 로어북 책·항목, 휴지통, 고아 대화, 로그, 폰 채팅 목록, 캐릭터 에셋 갤러리. 한 번에 다 보여야 하는 것(설정 묶음·선택지 등)은 제외. 완료: 미리보기, `pnpm check`·`test:run`.
 

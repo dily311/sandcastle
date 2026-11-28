@@ -44,7 +44,7 @@ M26 다국어 지원(`5-C-2-0~10`, ADR-032)과 M27(1-J)은 끝나 `docs/마일�
 
 **품질** (정식 릴리스 기준 Q3)
 - ~~clippy 경고 205~~ → 1-K-1에서 42(2026-11-29).
-- 흔들리는 시험 — 4ms 쉬기로 밀리초 시각을 벌리는 동기화 시험들이 부하가 크면 전체 실행 중 가끔 실패(혼자 3번은 통과): `a_corrupted_file_in_the_folder_stops_before_the_database_changes_and_resumes_after_repair`, `first_reply_applies_edits_and_deletes_thanks_to_acks`(11-22), `same_row_edited_on_both_keeps_both`(11-23). 시계 주입으로 바꿀 것.
+- ~~흔들리는 동기화 시험~~ → 1-K-2에서 시계가 넘어갈 때까지 기다리기로(2026-11-29).
 
 **5-G 소급 기록에서 남은 확인**
 - 5-G-13 API·모델 따로 저장: ADR-020·028에 바뀐 점을 적어야 하는지.
