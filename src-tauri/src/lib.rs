@@ -382,6 +382,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         read_quick_reply_files,
         list_quick_reply_sets,
         upsert_quick_reply_set,
+        toggle_quick_reply_set,
         delete_quick_reply_set,
         export_quick_reply_set,
         // data manager
@@ -741,6 +742,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         read_quick_reply_files,
         list_quick_reply_sets,
         upsert_quick_reply_set,
+        toggle_quick_reply_set,
         delete_quick_reply_set,
         export_quick_reply_set,
         // data manager

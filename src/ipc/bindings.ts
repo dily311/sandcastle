@@ -236,6 +236,7 @@ export const commands = {
 	/**  목록. 처음 한 번, 예전처럼 설정에 둔 세트(5-E-20-5-3)가 있으면 전역 세트로 옮기고 설정에서 비운다 */
 	listQuickReplySets: (options?: InvokeOptions) => __TAURI_INVOKE<QuickReplySet_Serialize[]>("list_quick_reply_sets", undefined, options),
 	upsertQuickReplySet: (input: QuickReplySetInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<QuickReplySet_Serialize>("upsert_quick_reply_set", { input }, options),
+	toggleQuickReplySet: (id: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("toggle_quick_reply_set", { id, enabled }, options),
 	deleteQuickReplySet: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_quick_reply_set", { id }, options),
 	/**  빠른 답장 세트 하나를 SillyTavern 호환 `.json`으로 내보낸다 */
 	exportQuickReplySet: (id: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("export_quick_reply_set", { id, path }, options),

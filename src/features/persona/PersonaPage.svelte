@@ -235,8 +235,8 @@
 						<button class:on={current?.id === p.id} aria-current={current?.id === p.id ? "page" : undefined} onclick={() => select(p.id)} oncontextmenu={(e) => openRowMenu(e, p)}>
 							<Avatar name={p.name} src={fileSrc(p.avatar)} fit={p.avatarFit} color={p.color || null} size={36} />
 							<span class="t">
-								<b>{p.alias?.trim() || p.name}{#if p.id === defaultId}<Star class="star" aria-label={$_("persona.defaultAria")} />{/if}</b>
-								<span class="faint">{p.alias?.trim() ? `${p.name} · ` : ""}{(p.description ?? "").split("\n")[0] || $_("persona.noDesc")}</span>
+								<b>{p.name}{#if p.id === defaultId}<Star class="star" aria-label={$_("persona.defaultAria")} />{/if}</b>
+								<span class="faint">{p.alias}</span>
 							</span>
 						</button>
 					</li>

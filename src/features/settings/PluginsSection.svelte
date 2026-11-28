@@ -24,7 +24,7 @@
 		{ title: $_("corePlugins.groups.data"), ids: ["sync"] },
 	]);
 	/** 세부 설정 탭이 있는 플러그인 */
-	const TAB: Partial<Record<PluginId, SettingsTab>> = { phone: "phone", widget: "widget", regex: "regex", translate: "translate", tts: "tts", imagegen: "imagegen", sync: "sync", community: "community", lint: "lint", memory: "memory", summary: "summary", rewrite: "rewrite", ghostwrite: "ghostwrite", slash: "quickreply" };
+	const TAB: Partial<Record<PluginId, SettingsTab>> = { phone: "phone", game: "game", "chat.images": "cg", widget: "widget", regex: "regex", translate: "translate", tts: "tts", imagegen: "imagegen", sync: "sync", community: "community", lint: "lint", memory: "memory", summary: "summary", rewrite: "rewrite", ghostwrite: "ghostwrite", slash: "quickreply" };
 	const byId = (id: string) => plugins.list.find((p) => p.id === id);
 </script>
 
@@ -38,7 +38,7 @@
 					{@const loc = localizeCorePlugin(p)}
 					<Row label={loc.name} desc={loc.description} nowrap>
 						{#if p.desktopOnly && layout.mobile}<Badge>{$_("corePlugins.desktopOnly")}</Badge>{/if}
-						{#if tab && p.enabled}<IconButton label="{loc.name} {$_('nav.settings')}" size="sm" onclick={() => nav.replace({ page: "settings", tab })}><Settings2 /></IconButton>{/if}
+						{#if tab && p.enabled}<IconButton label="{loc.name} {$_('nav.settings')}" size="sm" onclick={() => nav.go({ page: "settings", tab })}><Settings2 /></IconButton>{/if}
 						<Switch checked={p.enabled} label={loc.name} hideLabel disabled={p.desktopOnly && layout.mobile} onchange={(v) => plugins.set(id, v)} />
 					</Row>
 				{/if}

@@ -162,13 +162,13 @@
 				<small>{$_("settings.quickReplySec.buttonCount", { values: { count: s.items.length } })}</small>
 			</button>
 			<IconButton size="sm" variant="ghost" label={$_("settings.quickReplySec.exportSetAria", { values: { name: s.name || $_("settings.quickReplySec.unnamedSet") } })} onclick={() => exportSet(s)}><Upload /></IconButton>
+			<IconButton label={$_("settings.quickReplySec.deleteTitle")} size="sm" variant="danger" onclick={() => removeSet(s)}><Trash2 /></IconButton>
 			<Switch checked={s.enabled} label={$_("settings.quickReplySec.useSetAria", { values: { name: s.name } })} hideLabel onchange={(v) => ((s.enabled = v), changed(s))} />
 		</div>
 		{#if open[s.id]}
 			<div class="set-body">
 				<Row label={$_("settings.quickReplySec.name")}>
 					<Input bind:value={s.name} oninput={() => changed(s)} aria-label={$_("settings.quickReplySec.setNameAria")} />
-					<IconButton label={$_("settings.quickReplySec.deleteTitle")} size="sm" variant="ghost" onclick={() => removeSet(s)}><Trash2 /></IconButton>
 				</Row>
 				<Row label={$_("settings.quickReplySec.applyScope")}>
 					<Select value={s.scope} options={SCOPES} onchange={(e) => setScope(s, e.currentTarget.value as Scope)} aria-label={$_("settings.quickReplySec.scopeAria")} />
@@ -185,7 +185,7 @@
 							<div class="head">
 								<Input bind:value={q.label} oninput={() => changed(s)} placeholder={$_("settings.quickReplySec.buttonNamePlaceholder")} aria-label={$_("settings.quickReplySec.buttonNamePlaceholder")} />
 								<Switch checked={!q.hidden} label={$_("settings.quickReplySec.showInBarAria")} hideLabel onchange={(v) => ((q.hidden = !v), changed(s))} />
-								<IconButton label={$_("settings.quickReplySec.deleteButtonAria")} size="sm" variant="ghost" onclick={() => (s.items.splice(j, 1), changed(s))}><Trash2 /></IconButton>
+								<IconButton label={$_("settings.quickReplySec.deleteButtonAria")} size="sm" variant="danger" onclick={() => (s.items.splice(j, 1), changed(s))}><Trash2 /></IconButton>
 							</div>
 							<Textarea bind:value={q.message} oninput={() => changed(s)} rows={2} autosize maxRows={12} placeholder={$_("settings.quickReplySec.contentPlaceholder")} aria-label={$_("settings.quickReplySec.contentAria")} />
 						</div>
@@ -244,7 +244,7 @@
 	.filter-bar {
 		display: flex;
 		flex-wrap: wrap;
-		margin-bottom: var(--space-4);
+		margin: var(--space-4) 0;
 	}
 	.group-acts {
 		display: inline-flex;

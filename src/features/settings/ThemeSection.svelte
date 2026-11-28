@@ -347,7 +347,7 @@
 		border: 2px solid var(--bg-sunken);
 		border-radius: 50%;
 		box-shadow: 0 0 0 1px var(--border-strong);
-		background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
+		background: conic-gradient(from 0deg, #ef4444, #f59e0b, #22c55e, #3b82f6, #a855f7, #ef4444);
 		cursor: pointer;
 	}
 	.accents input.custom.on {

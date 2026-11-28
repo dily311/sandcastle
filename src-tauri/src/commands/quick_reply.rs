@@ -62,6 +62,13 @@ pub async fn upsert_quick_reply_set(state: State<'_, AppState>, input: QuickRepl
 
 #[tauri::command]
 #[specta::specta]
+pub async fn toggle_quick_reply_set(state: State<'_, AppState>, id: String, enabled: bool) -> Result<()> {
+    quick_reply::toggle_quick_reply_set(&state.db, &id, enabled).await?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn delete_quick_reply_set(state: State<'_, AppState>, id: String) -> Result<()> {
     quick_reply::delete_quick_reply_set(&state.db, &id).await?;
     Ok(())

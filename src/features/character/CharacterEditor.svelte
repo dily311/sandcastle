@@ -2,7 +2,7 @@
 	import { _ } from "svelte-i18n";
 	import { onMount } from "svelte";
 	import { ArrowUp, Camera, Crop, Plus, Trash2, X } from "@lucide/svelte";
-	import type { CharacterInput_Deserialize as CharacterInput, WorldInfoBook_Serialize as Book } from "$ipc/bindings";
+	import type { CharacterInput_Deserialize as CharacterInput } from "$ipc/bindings";
 	import { Avatar, AvatarFitDialog, Button, ColorPicker, Field, IconButton, Input, Select, TagInput, Textarea } from "$shared/ui";
 	import type { AvatarFit } from "$ipc/bindings";
 	import { call, commands } from "$shared/ipc/client";
@@ -12,6 +12,7 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { nav } from "$app/nav.svelte";
 	import { dropPaths } from "$app/drop.svelte";
+	import BookPicker from "$features/lorebook/BookPicker.svelte";
 	import { library, type Character, type VarDef } from "./library.svelte";
 	import VarDefsEditor from "./VarDefsEditor.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
@@ -36,7 +37,6 @@
 	let worldInfoIds = $state<string[]>([...c0.worldInfoIds]);
 	let tagInput: ReturnType<typeof TagInput> | undefined = $state();
 
-	let books = $state<Book[]>([]);
 	let saving = $state(false);
 	// 변수 정의 (5-F-4-3): 상태창·변수 플러그인이 켜졌을 때만 읽고 보인다. 저장 버튼으로 같이 저장
 	const varsOn = plugins.on("status");
@@ -46,7 +46,6 @@
 	let statusTemplate = $state("");
 	let statusTemplateOriginal = $state("");
 	onMount(async () => {
-		books = await call(commands.getAllWorldinfoBooks(), { ...src, silent: true }).catch(() => []);
 		if (varsOn) {
 			varDefs = (await library.loadVarDefs(c0.id)).map((d) => ({ ...d }));
 			varDefsOriginal = JSON.stringify(varDefs);
@@ -169,9 +168,6 @@
 	function makePrimary(i: number) {
 		firsts = [firsts[i], ...firsts.filter((_, k) => k !== i)];
 	}
-	function toggleBook(id: string) {
-		worldInfoIds = worldInfoIds.includes(id) ? worldInfoIds.filter((b) => b !== id) : [...worldInfoIds, id];
-	}
 
 	const SECTIONS = $derived([
 		{ id: "basic", label: $_("charEditor.secBasic") },
@@ -288,15 +284,7 @@
 						</Field>
 					</div>
 					<Field label={$_("charEditor.wiField")} hint={$_("charEditor.wiHint")}>
-						{#if books.length}
-							<div class="chips">
-								{#each books as b (b.id)}
-									<button class="chip" class:on={worldInfoIds.includes(b.id)} aria-pressed={worldInfoIds.includes(b.id)} title={b.description ?? undefined} onclick={() => toggleBook(b.id)}>{b.name}</button>
-								{/each}
-							</div>
-						{:else}
-							<p class="faint small">{$_("charEditor.noWiBooks")}</p>
-						{/if}
+						<BookPicker label={$_("charEditor.wiField")} value={worldInfoIds} onchange={(ids) => (worldInfoIds = ids)} />
 					</Field>
 				</div>
 			</section>
@@ -476,27 +464,6 @@
 	}
 	.small {
 		font-size: var(--text-xs);
-	}
-	.chips {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-1);
-	}
-	.chip {
-		height: 28px;
-		padding: 0 var(--space-3);
-		border: 1px solid var(--border-strong);
-		border-radius: 999px;
-		background: var(--surface);
-		color: var(--text-muted);
-		font: inherit;
-		font-size: var(--text-sm);
-		cursor: pointer;
-	}
-	.chip.on {
-		border-color: var(--accent);
-		background: var(--accent-soft);
-		color: var(--text);
 	}
 	@media (max-width: 860px) {
 		.layout {

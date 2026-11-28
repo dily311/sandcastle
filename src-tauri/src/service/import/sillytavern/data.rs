@@ -919,12 +919,15 @@ fn parse_st_qr_settings(settings: &Value) -> (HashMap<String, bool>, Vec<(String
         for (name, en) in globals {
             global_map.entry(name).or_insert(en);
         }
-        if let Some(char_cfg) = qr.get("charConfig").and_then(Value::as_object) {
-            for (char_key, cfg_val) in char_cfg {
-                let mut list = vec![];
-                extract_qr_set_refs(cfg_val, &mut list);
-                for (set_name, en) in list {
-                    char_refs.push((set_name, char_key.clone(), en));
+
+        for key in ["charConfig", "characterConfigs"] {
+            if let Some(char_cfg) = qr.get(key).and_then(Value::as_object) {
+                for (char_key, cfg_val) in char_cfg {
+                    let mut list = vec![];
+                    extract_qr_set_refs(cfg_val, &mut list);
+                    for (set_name, en) in list {
+                        char_refs.push((set_name, char_key.clone(), en));
+                    }
                 }
             }
         }

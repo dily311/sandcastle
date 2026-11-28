@@ -128,7 +128,7 @@
 	.prog {
 		width: 100%;
 		height: 5px;
-		accent-color: var(--accent);
+		accent-color: var(--text);
 	}
 	small {
 		color: var(--text-faint);

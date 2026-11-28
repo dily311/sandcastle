@@ -4,6 +4,7 @@
 	import Button from "./Button.svelte";
 	import Dialog from "./Dialog.svelte";
 	import Input from "./Input.svelte";
+	import Textarea from "./Textarea.svelte";
 
 	let value = $state("");
 	let picked = $state<string[]>([]);
@@ -44,8 +45,7 @@
 					ok();
 				}}
 			>
-				<!-- svelte-ignore a11y_autofocus -->
-				<Input bind:value placeholder={req.input.placeholder} aria-label={req.title} autofocus />
+				<Textarea bind:value rows={4} autosize maxRows={16} placeholder={req.input.placeholder} autofocus />
 			</form>
 		{/if}
 		{#snippet footer()}

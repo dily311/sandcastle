@@ -3,7 +3,7 @@
 	// 빠른 답장 검색 목록 (5-E-20-5-5): 버튼 줄의 "모두 보기"와 오른쪽 패널 "빠른 답장" 탭이 같이 쓴다.
 	// 전역 / 프리셋 전용 / 캐릭터 전용 범위별로 구분하여 보여 주고, 세트 가져오기·내보내기·버튼 추가·편집·삭제·순서 이동 지원
 	import { onMount } from "svelte";
-	import { ArrowDown, ArrowUp, ChevronRight, Download, GripVertical, Pencil, Play, Plus, Search, Trash2, Upload } from "@lucide/svelte";
+	import { ChevronRight, Download, GripVertical, Pencil, Play, Plus, Search, Trash2, Upload } from "@lucide/svelte";
 	import { Button, Dialog, Field, IconButton, Input, Switch, Textarea } from "$shared/ui";
 	import { Sortable, moveItem } from "$shared/dnd/sortable.svelte";
 	import { localizeImportWarning } from "$lib/utils/backendI18n";
@@ -13,7 +13,7 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import type { Conversation } from "$features/character/library.svelte";
 	import type { ChatSession } from "$features/character/session.svelte";
-	import { buttonsOf, exportQuickReplySetFile, newId, offIds, QR_SCOPES, quickReplies, runQuickReply, setsInScope, toggleForConv, toInput, type QuickButton, type QuickReply, type QuickReplySet, type Scope } from "./quickReply.svelte";
+	import { buttonsOf, exportQuickReplySetFile, newId, QR_SCOPES, quickReplies, runQuickReply, setsInScope, toggleForConv, toInput, type QuickButton, type QuickReply, type QuickReplySet, type Scope } from "./quickReply.svelte";
 	import { slashRuns } from "./running.svelte";
 
 	interface Props {
@@ -34,11 +34,10 @@
 	$effect(() => {
 		if (autofocus) input?.focus();
 	});
-	const sets = $derived(setsInScope(conv).filter((s) => s.enabled));
-	const off = $derived(offIds(conv));
+	const sets = $derived(setsInScope(conv));
 	const groups = $derived(
 		sets
-			.map((set) => ({ set, on: !off.includes(set.id), buttons: buttonsOf([set], query) }))
+			.map((set) => ({ set, on: set.enabled, buttons: buttonsOf([set], query) }))
 			.filter((g) => !query.trim() || g.buttons.length),
 	);
 	const scopeLabel = (scope: string) =>
@@ -110,14 +109,6 @@
 		const to = snap.items.findIndex((x) => x.id === toId);
 		if (from < 0 || to < 0 || from === to) return;
 		snap.items = moveItem(snap.items, from, to);
-		await quickReplies.save(toInput(snap));
-	}
-	async function stepItem(set: QuickReplySet, itemId: string, dir: -1 | 1) {
-		const snap = structuredClone($state.snapshot(set)) as QuickReplySet;
-		const idx = snap.items.findIndex((x) => x.id === itemId);
-		const next = idx + dir;
-		if (idx < 0 || next < 0 || next >= snap.items.length) return;
-		snap.items = moveItem(snap.items, idx, next);
 		await quickReplies.save(toInput(snap));
 	}
 	const sorters = new Map<string, Sortable>();
@@ -211,7 +202,7 @@
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 						<span class="head-sw" onclick={(e) => e.stopPropagation()}>
 							<IconButton size="sm" label={$_("extraTools.qrExportSetAria", { values: { name: g.set.name || $_("extraTools.qrUnnamedSet") } })} onclick={() => exportSet(g.set)}><Upload /></IconButton>
-							<Switch checked={g.on} label={$_("extraTools.qrToggleSetAria", { values: { name: g.set.name } })} hideLabel onchange={() => conv && void toggleForConv(conv, g.set.id)} />
+							<Switch checked={g.on} label={$_("extraTools.qrToggleSetAria", { values: { name: g.set.name } })} hideLabel onchange={(checked) => conv && void toggleForConv(g.set.id, checked)} />
 						</span>
 					</summary>
 					{#if g.on}
@@ -227,10 +218,6 @@
 										<span class="msg">{b.q.message}</span>
 									</div>
 									<div class="acts">
-										{#if canReorder && g.buttons.length > 1}
-											<IconButton size="sm" label={$_("extraTools.qrMoveUpAria")} disabled={i === 0} onclick={() => stepItem(g.set, b.q.id, -1)}><ArrowUp /></IconButton>
-											<IconButton size="sm" label={$_("extraTools.qrMoveDownAria")} disabled={i === g.buttons.length - 1} onclick={() => stepItem(g.set, b.q.id, 1)}><ArrowDown /></IconButton>
-										{/if}
 										<IconButton size="sm" label={$_("extraTools.qrEditItemAria", { values: { name: b.q.label || $_("extraTools.qrToolbarAria") } })} onclick={() => startEdit(g.set, b.q)}><Pencil /></IconButton>
 										<IconButton size="sm" variant="danger" label={$_("extraTools.qrDeleteItemAria", { values: { name: b.q.label || $_("extraTools.qrToolbarAria") } })} onclick={() => removeItem(g.set, b.q)}><Trash2 /></IconButton>
 										<IconButton size="sm" variant="soft" label={$_("extraTools.qrRunItemAria", { values: { name: b.q.label || $_("extraTools.qrToolbarAria") } })} disabled={busy} onclick={() => press(b)}><Play /></IconButton>

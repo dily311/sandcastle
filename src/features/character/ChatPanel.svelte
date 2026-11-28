@@ -244,7 +244,7 @@
 		const own = character?.defaultPersonaId;
 		if (own && own !== id) charStillWins($_("chatPanel.kindPersona"), library.persona(own)?.name);
 	}
-	const personaOptions = $derived<ProfileOption[]>(library.personas.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })));
+	const personaOptions = $derived<ProfileOption[]>(library.personas.map((p) => ({ id: p.id, name: p.name, display: p.alias, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })));
 
 	// ---- 정규식: 이 대화에 걸리는 것 (전역 + 이 캐릭터 + 이 프리셋) ----
 	let scripts = $state<RegexScript[]>([]);
@@ -601,8 +601,9 @@
 			{/if}
 			{#if assetImport.busy}<p class="abusy" role="status"><Spinner />{assetImport.busy}</p>{/if}
 			{#if folders.length}
-				<label class="row"
-					><span>{$_("chatPanel.assetVersionLabel")}</span><Select
+				<label class="row">
+					<span>{$_("chatPanel.assetVersionLabel")}</span>
+					<Select
 						value={version ?? ""}
 						options={[{ value: "", label: $_("chatPanel.defaultFolderOption") }, ...folders.map((f) => ({ value: f, label: f }))]}
 						aria-label={$_("chatPanel.assetVersionAria")}
@@ -611,22 +612,8 @@
 							void library.setAssetVersion(conv.characterId, next);
 							assetPath = splitFolderPath(next);
 						}}
-					/></label
-				>
-				<div class="afolder-bar">
-					<nav class="acrumb" aria-label={$_("chatPanel.assetVersionAria")}>
-						<button class="crumb" class:cur={!assetPath.length} onclick={() => (assetPath = [])}>{$_("chatPanel.defaultFolderOption")}</button>
-						{#each assetPath as seg, i (i)}
-							<ChevronRight class="csep" />
-							<button class="crumb" class:cur={i === assetPath.length - 1} onclick={() => (assetPath = assetPath.slice(0, i + 1))}>{seg}</button>
-						{/each}
-					</nav>
-					{#if currentFolderActive}
-						<Badge tone="accent">{$_("chatPanel.activeFolderBadge")}</Badge>
-					{:else}
-						<button class="use-folder" onclick={() => void library.setAssetVersion(conv.characterId, currentFolderKey || null)}>{$_("chatPanel.useThisFolderBtn")}</button>
-					{/if}
-				</div>
+					/>
+					</label>
 			{/if}
 			<div class="atools">
 				<span class="faint">{$_("chatPanel.assetsCountHint", { values: { count: browsedAssets.directItems.length } })}</span>
@@ -646,27 +633,6 @@
 				</div>
 			{/if}
 			{#if assets.length}
-				{#if browsedAssets.subfolders.length}
-					<div class="afolders">
-						{#each browsedAssets.subfolders as f (f.name)}
-							{@const fKey = joinFolderPath(f.path)}
-							{@const isActive = matchesAssetVersion(fKey, version)}
-							<button class="fcard" class:active={isActive} onclick={() => (assetPath = f.path)}>
-								<span class="fthumb">
-									{#if f.preview && imageSrc(f.preview, true)}
-										<img src={imageSrc(f.preview, true)} alt="" loading="lazy" />
-									{:else}
-										<Folder />
-									{/if}
-								</span>
-								<span class="fmeta">
-									<span class="fname"><Folder />{f.name}</span>
-									<span class="fsub">{f.count}{#if isActive} · {$_("chatPanel.activeFolderBadge")}{/if}</span>
-								</span>
-							</button>
-						{/each}
-					</div>
-				{/if}
 				{#if browsedAssets.directItems.length}
 					<div class="agrid">
 						{#each browsedAssets.directItems as a (a.id)}

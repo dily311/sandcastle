@@ -56,6 +56,14 @@ class QuickReplyStore {
 		else this.sets.push(saved);
 		return saved;
 	}
+	async toggle(id: string, enabled: boolean) {
+		const i = this.sets.findIndex((s) => s.id === id);
+		const target = this.sets[i];
+		if (target && target.enabled !== enabled) {
+			await call(commands.toggleQuickReplySet(id, enabled));
+			this.sets[i] = {...target, enabled}
+		}
+	}
 	async remove(id: string) {
 		await call(commands.deleteQuickReplySet(id), src);
 		this.sets = this.sets.filter((s) => s.id !== id);
@@ -86,22 +94,15 @@ export async function exportQuickReplySetFile(set: QuickReplySet): Promise<boole
 	return !!ok;
 }
 
-/** 이 대화에서 끈 세트 id */
-export function offIds(conv: Conversation | undefined): string[] {
-	const ids = (conv?.meta as { quickReplyOff?: unknown } | null)?.quickReplyOff;
-	return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string") : [];
-}
-
 /** 이 대화의 버튼에 쓰일 세트 */
 export function setsFor(conv: Conversation | undefined, sets: QuickReplySet[] = quickReplies.sets): QuickReplySet[] {
-	const off = offIds(conv);
-	return setsInScope(conv, sets).filter((s) => s.enabled && !off.includes(s.id));
+	return setsInScope(conv, sets).filter((s) => s.enabled);
 }
 
 /** 대화에서 세트 끄고 켜기 */
-export async function toggleForConv(conv: Conversation, setId: string) {
-	const off = offIds(conv);
-	await library.patchMeta(conv.id, { quickReplyOff: off.includes(setId) ? off.filter((x) => x !== setId) : [...off, setId] });
+export async function toggleForConv(id: string, enabled: boolean) {
+	await quickReplies.toggle(id, enabled);
+	
 }
 
 /** 버튼 하나와 그 세트 (검색·모두 보기용) */

@@ -10,7 +10,7 @@
 	import { slashRuns } from "$features/slash/running.svelte";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { tick, untrack } from "svelte";
-	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable } from "@lucide/svelte";
+	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable } from "@lucide/svelte";
 	import { bookmarks, bookmarksOf, type ChatBookmark } from "./bookmarks";
 	import { findTextRange } from "./highlight";
 	import { childrenOf, pathOf } from "./branches";
@@ -506,9 +506,37 @@
 		if (!c) return [];
 		const parent = (c.meta as { branch?: { parentId: string } } | null)?.branch?.parentId;
 		const folders = library.foldersOf(charId ?? "");
+		const navChildren: MenuItem[] = [
+			{ label: $_("nav.character"), icon: Users, onselect: () => nav.go({ page: "character" }) },
+			...(charId
+				? [
+						{
+							label: character?.name ?? $_("chatView.goCharPage"),
+							icon: UserRound,
+							onselect: () => nav.go({ page: "character", charId: charId ?? undefined }),
+						},
+					]
+				: []),
+			...(parent && library.conversation(parent)
+				? [{ label: $_("chatView.goParentMenu"), icon: CornerUpLeft, separator: true, onselect: () => nav.go({ page: "character", charId, convId: parent }) }]
+				: []),
+		];
 		return [
-			...(charId ? [{ label: $_("chatView.goCharPage"), icon: UserRound, onselect: () => nav.go({ page: "character", charId: charId ?? undefined }) }] : []),
-			{ label: $_("chatView.renameMenu"), icon: Pencil, separator: !!charId, onselect: startRename },
+			{ label: $_("chatView.navigateMenu"), icon: CornerUpLeft, children: navChildren },
+			...(charId
+				? [
+						{
+							label: $_("chatView.newConvMenu"),
+							icon: Plus,
+							separator: true,
+							onselect: async () => {
+								const created = await library.createConversation(charId);
+								onopen(created.id);
+							},
+						},
+					]
+				: []),
+			{ label: $_("chatView.renameMenu"), icon: Pencil, separator: true, onselect: startRename },
 			{ label: c.pinned ? $_("chatView.unpinMenu") : $_("chatView.pinMenu"), icon: c.pinned ? PinOff : Pin, onselect: () => library.togglePin(convId) },
 			{
 				label: $_("chatView.forkMenu"),
@@ -531,9 +559,6 @@
 					toasts.success($_("chatView.branchCreatedToast"));
 				},
 			},
-			...(parent && library.conversation(parent)
-				? [{ label: $_("chatView.goParentMenu"), icon: CornerUpLeft, onselect: () => nav.go({ page: "character", charId, convId: parent }) }]
-				: []),
 			...folders.map((f, i) => ({
 				label: $_("chatView.moveFolderMenu", { values: { name: f.name } }),
 				icon: Folder,
@@ -544,9 +569,8 @@
 			...(c.folderId ? [{ label: $_("chatView.removeFolderMenu"), icon: FolderMinus, onselect: () => library.move(convId, null) }] : []),
 			{ label: $_("chatView.exportMenu"), icon: Download, separator: true, onselect: () => convActions.exportMenu(c) },
 			{ label: $_("common.delete"), icon: Trash2, danger: true, onselect: () => convActions.remove(c) },
-
-		]
-	})
+		];
+	});
 
 	function openMenu(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -558,7 +582,7 @@
 		const cur = conv.title ?? "";
 		const t = await promptText({ title: $_("chatView.renameConvTitle"), input: { value: cur, placeholder: $_("chatView.renameConvPlaceholder") }, confirmLabel: $_("chatView.renameConfirm") });
 		if (t === null || t === undefined) return;
-		if (draft.trim() && draft.trim() !== conv.title) await library.rename(conv.id, draft);
+		if (t.trim() && t.trim() !== conv.title) await library.rename(conv.id, t);
 	}
 </script>
 
@@ -577,29 +601,6 @@
 		<header class="bar" class:listing={listShown}>
 			<div class="left">
 				<IconButton label={listShown ? $_("chatView.closeListAria") : $_("chatView.openListAria")} size="sm" active={listShown} onclick={toggleList}><Scroll /></IconButton>
-				<!-- <div class="branch-nav">
-					{#if path.length > 1}
-						<nav class="bpath" aria-label={$_("uiPolish.branchPathAria")}>
-							<GitBranch />
-							{#each path.slice(0, -1) as step, i (step.conv?.id ?? `gone-${i}`)}
-								{#if step.conv}
-									<button onclick={() => openAt(step.conv!.id, step.branchAt?.messageId)} title="'{step.conv.title}'로 (#{step.branchAt?.seq}에서 갈라짐)">
-										{step.conv.title}<span>#{step.branchAt?.seq}</span>
-									</button>
-								{:else}
-									<span class="gone" title="원래 대화는 지워졌음">지운 대화<span>#{step.branchAt?.seq}</span></span>
-								{/if}
-								<ChevronRight />
-							{/each}
-							<b>지금</b>
-						</nav>
-					{/if}
-					{#if kids}
-						<button class="branch" onclick={() => { panel.tab = "branches"; if (!panel.open) panel.toggle(); }} title="이 대화에서 갈라진 대화 보기">
-							<GitBranch />갈래 {kids}개
-						</button>
-					{/if}
-				</div> -->
 			</div>
 			<div>
 				<IconButton label={$_("chatView.readModeAria")} size="sm" onclick={toReadMode}><BookOpen /></IconButton>
@@ -824,98 +825,6 @@
 	.bar .left {
 		display: flex;
 	}
-
-	/* .branch-nav {
-		display: flex;
-		align-items: center;
-		background: var(--surface);
-	}
-	.bpath {
-		display: flex;
-		align-items: center;
-		gap: 2px;
-		min-width: 0;
-		overflow: hidden;
-		font-size: var(--text-xs);
-		color: var(--text-muted);
-		background: var(--surface);
-	}
-	.bpath > :global(svg) {
-		flex: none;
-		width: 13px;
-		height: 13px;
-		margin-right: 4px;
-		color: var(--accent);
-	}
-	.bpath :global(svg:not(:first-child)) {
-		flex: none;
-		width: 12px;
-		height: 12px;
-		color: var(--text-faint);
-	}
-	.bpath button,
-	.bpath .gone {
-		display: inline-flex;
-		align-items: baseline;
-		gap: 4px;
-		min-width: 0;
-		max-width: 180px;
-		padding: 3px 6px;
-		border: none;
-		border-radius: var(--radius-xs);
-		background: transparent;
-		color: inherit;
-		font: inherit;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		cursor: pointer;
-	}
-	.bpath button:hover {
-		background: var(--surface-hover);
-		color: var(--text);
-	}
-	.bpath .gone {
-		cursor: default;
-		font-style: italic;
-	}
-	.bpath span span,
-	.bpath button span {
-		color: var(--text-faint);
-		font-variant-numeric: tabular-nums;
-	}
-	.bpath b {
-		flex: none;
-		padding: 3px 6px;
-		color: var(--text);
-	}
-	.branch {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		min-width: 0;
-		height: 26px;
-		padding: 0 var(--space-2);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-full);
-		background: var(--surface-2);
-		color: var(--text-muted);
-		font: inherit;
-		font-size: var(--text-xs);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		cursor: pointer;
-	}
-	.branch:hover {
-		border-color: var(--accent);
-		color: var(--text);
-	}
-	.branch :global(svg) {
-		width: 13px;
-		height: 13px;
-		flex-shrink: 0;
-	} */
 	.attach-strip {
 		display: flex;
 		flex-wrap: wrap;

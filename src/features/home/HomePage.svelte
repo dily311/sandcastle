@@ -99,7 +99,9 @@
 			<h1>{greeting}</h1>
 		</div>
 		{#if !editing}
-			<Button size="sm" variant="secondary" onclick={startEdit}>{#snippet icon()}<Pencil />{/snippet}{$_("home.customize")}</Button>
+			<div class="editBtn">
+				<Button size="sm" variant="secondary" onclick={startEdit}>{#snippet icon()}<Pencil />{/snippet}{$_("home.customize")}</Button>
+			</div>
 		{/if}
 	</header>
 
@@ -215,6 +217,13 @@
 		justify-content: space-between;
 		gap: var(--space-3);
 	}
+	.editBtn {
+		opacity: 0;
+	}
+	.hero:hover .editBtn {
+		opacity: 1;
+	}
+	
 	.date {
 		color: var(--text-muted);
 		font-size: var(--text-sm);

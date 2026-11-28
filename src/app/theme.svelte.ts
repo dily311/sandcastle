@@ -253,8 +253,6 @@ class Theme {
 			`  --surface: ${panelSurface};`,
 			`  --surface-2: ${panelSurface2};`,
 			`  --bg-sunken: ${panelSunken};`,
-			`  backdrop-filter: blur(18px);`,
-			`  -webkit-backdrop-filter: blur(18px);`,
 			`}`,
 		].join("\n");
 	}

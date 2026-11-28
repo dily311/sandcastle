@@ -232,7 +232,13 @@
 </div>
 
 <style>
+	.panel-body,
+	.panel-body section {
+		flex: 1;
+	}
+
 	.graph-scroll {
+		height: 100%;
 		overflow-x: auto;
 		padding-bottom: var(--space-3);
 	}

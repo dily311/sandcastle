@@ -6,7 +6,7 @@
 	import { RefreshCw, Square, Trash2, X } from "@lucide/svelte";
 	import type { AiCallLog_Serialize as CallLog, TaskHistoryItem_Serialize as HistoryItem, TaskInfo_Serialize as TaskInfo } from "$ipc/bindings";
 	import { localizeBackendError, localizeTaskFeature, localizeTaskLabel, localizeTaskStatus } from "$lib/utils/backendI18n";
-	import { Badge, Button, EmptyState, Segmented, Select, Switch } from "$shared/ui";
+	import { Badge, Button, EmptyState, IconButton, Segmented, Select, Switch } from "$shared/ui";
 	import { syncProgressState } from "$app/syncProgress.svelte";
 	import { jobs } from "$shared/stores/jobs.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
@@ -157,7 +157,7 @@
 
 <Section title={$_("settings.activitySec.title")} lead={$_("settings.activitySec.lead")}>
 	{#snippet actions()}
-		<Button size="sm" disabled={loading} onclick={load}>{#snippet icon()}<RefreshCw />{/snippet}{$_("common.refresh")}</Button>
+		<IconButton label={$_("common.refresh")} size="sm" disabled={loading} onclick={load}><RefreshCw /></IconButton>
 	{/snippet}
 
 	<Group title={$_("settings.activitySec.running")}>

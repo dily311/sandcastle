@@ -10,6 +10,7 @@
 	export interface ProfileOption {
 		id: string;
 		name: string;
+		display: string | null;
 		avatar?: string | null;
 		/** 프로필 그림 확대·위치 (5-E-17-3) */
 		avatarFit?: AvatarFit | null;
@@ -88,7 +89,7 @@
 			{#each g.items as o (o.id)}
 				<button role="option" aria-selected={o.id === value} class:on={o.id === value} onclick={() => pick(o.id)}>
 					<Avatar name={o.name} src={fileSrc(o.avatar)} fit={o.avatarFit} color={o.color || null} size={28} />
-					<span class="pt"><b>{o.name}</b>{#if o.description}<small>{o.description}</small>{/if}</span>
+					<span class="pt"><b>{o.name}</b>{#if o.display}<small>{o.display}</small>{/if}</span>
 				</button>
 			{/each}
 		{/each}
@@ -113,7 +114,7 @@
 	<Avatar name={current?.name ?? "?"} src={fileSrc(current?.avatar)} fit={current?.avatarFit} color={current?.color || null} size={40} />
 	<span class="pt">
 		<b>{current?.name ?? $_("common.none")}</b>
-		{#if hint}<small>{hint}</small>{:else if current?.description}<small>{current.description}</small>{/if}
+		{#if hint}<small>{hint}</small>{:else if current?.display}<small>{current.display}</small>{/if}
 	</span>
 </button>
 

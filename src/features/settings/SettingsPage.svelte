@@ -41,6 +41,9 @@
 	import QuickReplySection from "./QuickReplySection.svelte";
 	import TtsSection from "./TtsSection.svelte";
 	import ImageGenSection from "./ImageGenSection.svelte";
+	import ImageGenPresetsPage from "./ImageGenPresetsPage.svelte";
+	import WidgetMusicPage from "./WidgetMusicPage.svelte";
+	import WidgetMascotSettings from "./WidgetMascotSettings.svelte";
 	import { plugins, type PluginId } from "$shared/stores/plugins.svelte";
 
 	let { tab: routeTab, edit }: { tab?: SettingsTab; edit?: string } = $props();
@@ -207,6 +210,16 @@
 				<TrashPage />
 			{:else if currentId === "data" && edit === "orphans"}
 				<OrphanChatsPage />
+			{:else if currentId === "imagegen" && edit === "presets"}
+				<ImageGenPresetsPage />
+			{:else if currentId === "widget" && edit === "music"}
+				<WidgetMusicPage />
+			{:else if currentId === "widget" && edit === "shimeji"}
+				<WidgetMascotSettings />
+			{:else if currentId === "widget" && edit?.startsWith("shimeji:")}
+				{#key edit}<WidgetMascotSettings editId={edit.slice(8)} />{/key}
+			{:else if currentId === "community" && edit}
+				{#key edit}<CommunityPluginSettings pluginId={edit} />{/key}
 			{:else}
 				{#key currentId}
 					<CurrentView {...currentProps ?? {}} />

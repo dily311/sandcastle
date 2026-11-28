@@ -3,7 +3,7 @@
 	import { _ } from "svelte-i18n";
 	import { ArrowLeft, Link2, Trash2 } from "@lucide/svelte";
 	import type { DataOverview_Serialize as Overview } from "$ipc/bindings";
-	import { Badge, Button, Select, Spinner } from "$shared/ui";
+	import { Badge, Button, IconButton, Select, Spinner } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
@@ -56,14 +56,14 @@
 	}
 </script>
 
-<Section title={$_("settings.dataSec.orphanGroup", { values: { count: data?.orphanConversations.length ?? 0 } })} lead={$_("settings.dataSec.orphanDesc")}>
+<Section title={$_("settings.dataSec.orphanGroup")} lead={$_("settings.dataSec.orphanDesc")}>
 	{#snippet actions()}
 		<Button size="sm" variant="ghost" onclick={() => nav.go({ page: "settings", tab: "data" })}>{#snippet icon()}<ArrowLeft />{/snippet}{$_("common.back")}</Button>
 	{/snippet}
 	{#if !data}
 		<div class="loading"><Spinner /></div>
 	{:else}
-		<Group title={$_("settings.dataSec.orphanGroup", { values: { count: data.orphanConversations.length } })}>
+		<Group title={$_("settings.dataSec.orphanGroup")}>
 			{#snippet aside()}
 				{#if data?.orphanConversations.length}
 					<div class="orphan-bar">
@@ -95,7 +95,7 @@
 								{#if charOptions.length}
 									<Button size="sm" variant="ghost" title={$_("settings.dataSec.linkToCharTitle")} onclick={() => reassignOrphans([v.id])}>{#snippet icon()}<Link2 />{/snippet}{$_("settings.dataSec.linkBtn")}</Button>
 								{/if}
-								<Button size="sm" variant="ghost" aria-label={$_("common.delete")} onclick={() => removeOrphans([v.id])}>{#snippet icon()}<Trash2 />{/snippet}</Button>
+								<IconButton size="sm" variant="danger" label={$_("common.delete")} onclick={() => removeOrphans([v.id])}><Trash2 /></IconButton>
 							</div>
 						</li>
 					{/each}

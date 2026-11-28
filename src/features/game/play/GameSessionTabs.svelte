@@ -43,7 +43,7 @@
 	const DEFAULT = "";
 	const apiOptions = $derived([{ value: DEFAULT, label: $_("gamePlayExtra.appDefault") }, ...library.apis.map((a) => ({ value: a.id, label: `${a.name} · ${a.model}` }))]);
 	const presetOptions = $derived([{ value: DEFAULT, label: $_("gamePlayExtra.appDefault") }, ...library.presets.map((p) => ({ value: p.id, label: p.name }))]);
-	const personaOptions = $derived<ProfileOption[]>(library.personas.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })));
+	const personaOptions = $derived<ProfileOption[]>(library.personas.map((p) => ({ id: p.id, name: p.name, display: p.alias, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })));
 	async function setOption(p: Partial<{ apiProfileId: string; promptPresetId: string; playerId: string }>, model?: string | null) {
 		if (!options) return;
 		const next = { ...options, ...p };

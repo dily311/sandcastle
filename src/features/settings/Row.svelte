@@ -87,16 +87,20 @@ import type { Snippet } from "svelte";
 	}
 
 	@container settings-row (max-width: 600px) {
-		.row:not(.stacked) .row-inner {
+		.row:not(.stacked):not(.nowrap):not(:has(.ctl [role="switch"])) .row-inner {
 			flex-direction: column;
 			align-items: stretch;
 			gap: var(--space-2);
 		}
-		.row:not(.stacked) .ctl {
+		.row:not(.stacked):not(.nowrap):not(:has(.ctl [role="switch"])) .ctl {
 			max-width: 100%;
 			width: 100%;
 			justify-content: flex-start;
 			flex-wrap: wrap;
+		}
+		.row:not(.stacked):is(.nowrap, :has(.ctl [role="switch"])) .ctl {
+			flex-shrink: 0;
+			max-width: none;
 		}
 	}
 </style>

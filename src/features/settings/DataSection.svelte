@@ -371,7 +371,7 @@
 			</Row>
 		</Group>
 
-		<Group title={$_("settings.dataSec.orphanGroup", { values: { count: data.orphanConversations.length } })}>
+		<Group title={$_("settings.dataSec.orphanGroup")}>
 			<Row label={$_("settings.dataSec.orphanManageLabel")} desc={$_("settings.dataSec.orphanDesc")}>
 				<Button size="sm" variant="secondary" onclick={() => nav.go({ page: "settings", tab: "data", edit: "orphans" })}>
 					{$_("settings.dataSec.manageBtn")} ({data.orphanConversations.length})

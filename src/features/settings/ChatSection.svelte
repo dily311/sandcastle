@@ -33,7 +33,7 @@
 	const apiOptions = $derived([{ value: "", label: $_("settings.chatSec.notSelected") }, ...library.apis.map((a) => ({ value: a.id, label: a.model ? `${a.name} · ${a.model}` : `${a.name} (${a.provider})` }))]);
 	const selectedApi = $derived(library.apis.find((a) => a.id === (s?.selectedApiProfile ?? "")));
 	const presetOptions = $derived(library.presets.map((p) => ({ value: p.id, label: p.name })));
-	const personaOptions = $derived<ProfileOption[]>(library.personas.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })));
+	const personaOptions = $derived<ProfileOption[]>(library.personas.map((p) => ({ id: p.id, name: p.name, display: p.alias, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })));
 
 	// 끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐): 제목 글, 아이콘, 소리
 	const notify = $derived<NotifySetting>({
