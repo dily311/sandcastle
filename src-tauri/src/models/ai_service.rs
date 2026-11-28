@@ -239,6 +239,15 @@ pub struct ChatContext {
     pub image_keys: Option<String>,
     /// 대화 유틸 지시문 (매크로 이름 → 글): {{auto_image}}·{{multi_char}}·{{vars}}. 프리셋 블록이 매크로를 쓴 자리에만 들어간다 (ADR-030 추가)
     pub util_prompts: std::collections::BTreeMap<String, String>,
+    /// 매크로 {{phone_link}}: 이어진 폰 ↔ 대화의 상대 쪽 최근 메시지 (5-H-2, ADR-034). 자리에 따로 된 메시지로 들어간다
+    pub phone_link: Option<PhoneLinkPrompt>,
+}
+
+/// `{{phone_link}}` 글과 출처 ("phone" = 폰 대화에서, "chat" = 일반 대화에서)
+#[derive(Debug, Serialize, Clone, PartialEq, specta::Type)]
+pub struct PhoneLinkPrompt {
+    pub text: String,
+    pub from: String,
 }
 
 /// 프롬프트 메시지가 어느 시스템에서 주입되었는지 ('보낸 컨텍스트' 표시용, 공급자 요청에는 쓰지 않음)

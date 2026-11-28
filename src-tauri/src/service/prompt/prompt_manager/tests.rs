@@ -9,6 +9,7 @@ fn ctx() -> ChatContext {
         image_prompt: None,
         image_keys: None,
         util_prompts: Default::default(),
+        phone_link: None,
         system_rules: vec!["Stay in character as {{char}}.".into()],
         char_name: Some("Aria".into()),
         user_name: Some("Min".into()),
@@ -470,4 +471,52 @@ fn image_rules_go_where_the_preset_puts_img_inprompt() {
     );
     // 다른 유틸 매크로도 그 자리에서 풀리고, 이번 대화에 없는 것(auto_image)은 빈 글
     assert!(s.iter().any(|x| x.starts_with("[변수] Aria hp 3|")), "{s:?}");
+}
+
+/// 5-H-2 (ADR-034 ⓔ): 연결 글은 {{phone_link}} 자리에만, 블록 바로 뒤에 따로 된 메시지로 (출처 phone_link)
+#[test]
+fn phone_link_goes_only_where_the_preset_puts_the_macro() {
+    let mut c = ctx();
+    c.util_prompts.insert("vars".into(), "[변수]".into());
+    c.phone_link = Some(crate::models::ai_service::PhoneLinkPrompt {
+        text: "[Linked phone chat]\nAria: 내일 7시 역 앞".into(),
+        from: "phone".into(),
+    });
+    let plain = preset(
+        vec![block("main", "system", "You are {{char}}.", 0), block("chatHistory", "user", "", 1)],
+        json!({}),
+    );
+    let p = PromptManager.build(request(c.clone(), "hi"), Some(&plain)).unwrap();
+    assert!(p.messages.iter().all(|m| !m.content.contains("역 앞")));
+
+    let placed = preset(
+        vec![
+            block("main", "system", "You are {{char}}.", 0),
+            block("utils", "system", "{{vars}}\n{{Phone_Link}}", 1),
+            block("chatHistory", "user", "", 2),
+        ],
+        json!({}),
+    );
+    let p = PromptManager.build(request(c.clone(), "hi"), Some(&placed)).unwrap();
+    let i = p.messages.iter().position(|m| m.content.trim() == "[변수]").expect("utils block");
+    let link = &p.messages[i + 1];
+    assert_eq!(link.content, "[Linked phone chat]\nAria: 내일 7시 역 앞");
+    assert_eq!(link.source, Some(PromptSource::named("phone_link", "phone")));
+    assert_eq!(p.messages.iter().filter(|m| m.content.contains("역 앞")).count(), 1);
+
+    // 연결이 없으면 자리만 비고 메시지는 생기지 않음
+    c.phone_link = None;
+    let p = PromptManager.build(request(c.clone(), "hi"), Some(&placed)).unwrap();
+    assert!(p.messages.iter().all(|m| m.source.as_ref().is_none_or(|s| s.kind != "phone_link")));
+
+    // 프리셋이 없을 때의 기본 배치에도 자리가 있다 (기본 프리셋 utils 블록과 같게)
+    c.phone_link = Some(crate::models::ai_service::PhoneLinkPrompt {
+        text: "[Linked main story]".into(),
+        from: "chat".into(),
+    });
+    let p = PromptManager.build(request(c, "hi"), None).unwrap();
+    assert!(p
+        .messages
+        .iter()
+        .any(|m| m.content == "[Linked main story]" && m.source == Some(PromptSource::named("phone_link", "chat"))));
 }

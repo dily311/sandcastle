@@ -589,6 +589,7 @@ async fn enrich_context(
     conv: &crate::models::conversation::Conversation,
     fallback: &ChatRequest,
     other: &Side,
+    preset_id: Option<&str>,
     preset_prompts: &crate::service::app_prompts::PresetPrompts,
     var_defs: &[crate::models::conversation::VarDef],
     base_vars: &Map<String, Value>,
@@ -610,6 +611,37 @@ async fn enrich_context(
     } else {
         None
     };
+
+    // 폰 ↔ 대화 연결 (5-H-2, ADR-034): 옵션이 켜진 짝이 있을 때만 상대 대화를 읽는다. 새 AI 호출은 없다
+    if let Some(a) = app.filter(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::PHONE)) {
+        if super::link::link_of(conv.meta.as_ref()).on {
+            let (recent, percent) = a
+                .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+                .and_then(|s| s.0.lock().ok().map(|p| (p.phone.link_recent, p.phone.link_budget_percent)))
+                .unwrap_or((10, 10));
+            let limit = match preset_id {
+                Some(id) => PromptManager::load_preset(db, Some(id))
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|p| crate::service::prompt::prompt_manager::context_limit_from(&p.preset)),
+                None => None,
+            }
+            .unwrap_or(DEFAULT_CONTEXT_LIMIT);
+            let budget = limit as usize * percent.min(100) as usize / 100;
+            // 상대 쪽을 읽지 못해도 보내기는 막지 않는다 (연결 글만 빠짐)
+            match super::link::block_for(db, conv, recent, budget).await {
+                Ok(Some(b)) => {
+                    context.phone_link = Some(crate::models::ai_service::PhoneLinkPrompt {
+                        text: b.text,
+                        from: b.from.into(),
+                    })
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("[phone-link] 연결 글을 만들지 못함: {e}"),
+            }
+        }
+    }
 
     if let Some(prompt) = ConversationMode::parse_or_default(&conv.mode).system_prompt(&fallback.phone_mode_prompt) {
         context.system_rules.push(prompt);
@@ -962,6 +994,7 @@ pub async fn compute_context_usage(
         &conv,
         &fallback,
         &other,
+        preset_id.as_deref(),
         &preset_prompts,
         &var_defs,
         &base_vars,
@@ -1309,6 +1342,7 @@ impl ChatManager {
             &conv,
             &fallback,
             &other,
+            Some(preset_id.as_str()),
             &preset_prompts,
             &var_defs,
             &base_vars,

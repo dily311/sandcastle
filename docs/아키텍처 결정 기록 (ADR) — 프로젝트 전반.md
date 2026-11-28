@@ -1171,3 +1171,9 @@ Complete Submission + Task
 - 잇기·켜기는 폰 코어 플러그인이 켜져 있어야 한다(`plugins::require`), 끄기·풀기는 언제나 된다.
 - 화면: 대화 패널 "이 대화"에 스위치 + 상대 고르기(`PhoneLinkRow.svelte`). 폰 대화방 오른쪽 패널도 같은 `ChatPanel`을 써서 한 컴포넌트로 두 쪽을 덮는다. 후보 목록은 옵션을 켰을 때만 읽는다.
 
+**추가 (2026-11-29, 5-H-2 구현에서 정한 것)**
+- 글 모양(영어, 원문 그대로): 머리말 `[Linked phone chat — text messages between A and B, oldest first. …]`(상대가 폰) 또는 `[Linked main story — recent scene between A and B, …]`(상대가 일반 대화), `이름: 내용` 줄, 끝에 `[Last message: YYYY-MM-DD HH:MM]`(기기 시간대). 이름은 상대 대화에서 본 이름(캐릭터 폰이면 주인·연락처). 숨긴 메시지·빈 글·system 줄은 뺀다.
+- 개수·몫: 설정 `phone.linkRecent`(기본 10, 0이면 건네지 않음)·`phone.linkBudgetPercent`(기본 10%, 그 대화가 쓰는 프리셋의 컨텍스트 한도 기준). 가장 최근 것부터 채우고 넘치면 오래된 것을 뺀다. 두 값은 이야기 설정이라 동기화(Shared).
+- 자리: `{{phone_link}}`가 있는 글 블록 **바로 뒤에 따로 된 system 메시지**로 둔다(블록 글과 섞지 않음) — 보낸 컨텍스트에서 출처 "연결된 폰/대화"로 보이게. 대화 중간(in_chat) 블록에서는 글 그대로 바꾼다. 프리셋이 없을 때의 기본 배치와 기본 프리셋 `utils` 블록(마이그레이션 013)에 자리를 더했다.
+- 실행 자리: `enrich_context` 한 곳(보내기·다시 생성·이어 쓰기·폰 보내기·컨텍스트 계산). 폰 코어 플러그인이 꺼졌거나 옵션이 꺼졌으면 상대 대화·프리셋을 읽지 않는다. 상대 쪽을 읽다 실패해도 보내기는 막지 않고 연결 글만 뺀다.
+

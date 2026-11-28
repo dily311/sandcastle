@@ -93,6 +93,8 @@ pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     ("plugin-setting/phone/customDatetimeEnabled", Scope::Shared), // 폰 날짜·시간은 이야기 설정
     ("plugin-setting/phone/customDate", Scope::Shared),
     ("plugin-setting/phone/customTime", Scope::Shared),
+    ("plugin-setting/phone/linkRecent", Scope::Shared), // 폰 ↔ 대화 연결 (5-H-2)
+    ("plugin-setting/phone/linkBudgetPercent", Scope::Shared),
     ("plugin-setting/prompts", Scope::Shared),
     ("plugin-setting/ghost", Scope::Device),      // 대필 API·옵션은 기기마다
     ("plugin-setting/quickReply", Scope::Shared), // 빠른 답장 세트는 내가 쓴 글이라 같이 씀

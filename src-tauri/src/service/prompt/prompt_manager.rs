@@ -267,9 +267,9 @@ impl PromptManager {
         let mut history_placed = false;
         for slot in layout {
             match slot {
-                Slot::Text { role, content, name } => {
+                Slot::Text { role, content, source } => {
                     if !content.trim().is_empty() {
-                        out.push((role, content, vec![], Some(PromptSource::named("preset", name))));
+                        out.push((role, content, vec![], Some(source)));
                     }
                 }
                 Slot::Section {
@@ -359,7 +359,7 @@ enum Slot {
     Text {
         role: PromptRole,
         content: String,
-        name: String,
+        source: PromptSource,
     },
     Section {
         section: Section,
@@ -402,23 +402,43 @@ fn default_layout(macros: &Macros) -> Vec<Slot> {
         role: PromptRole::System,
         label: Some(macros.apply(label)),
     };
-    vec![
+    let mut out = vec![
         section(Section::WorldInfo, "[World Info]"),
         section(Section::CharDescription, "[Character: {{char}}]"),
         section(Section::PersonaDescription, "[User: {{user}}]"),
         section(Section::DialogueExamples, "[Example Dialogue]"),
-        // 유틸 지시문 자리 (기본 프리셋의 'utils' 블록과 같게, ADR-030 추가). 꺼진 기능은 빈 글이라 빠짐
-        Slot::Text {
-            role: PromptRole::System,
-            content: macros.apply(DEFAULT_UTILS_BLOCK),
-            name: "유틸 지시문".into(),
-        },
-        Slot::Section {
-            section: Section::ChatHistory,
-            role: PromptRole::User,
-            label: None,
-        },
-    ]
+    ];
+    // 유틸 지시문 자리 (기본 프리셋의 'utils' 블록과 같게, ADR-030 추가). 꺼진 기능은 빈 글이라 빠짐
+    out.extend(text_slots(PromptRole::System, DEFAULT_UTILS_BLOCK, "유틸 지시문", macros));
+    out.push(Slot::Section {
+        section: Section::ChatHistory,
+        role: PromptRole::User,
+        label: None,
+    });
+    out
+}
+
+/// 글 블록 하나. `{{phone_link}}` 자리가 있으면 그 글은 블록 바로 뒤에 따로 된 메시지로 둔다
+/// (출처를 "폰"/"대화"로 보이고, 블록의 나머지와 섞이지 않게 — 5-H-2)
+fn text_slots(role: PromptRole, raw: &str, name: &str, macros: &Macros) -> Vec<Slot> {
+    let preset = || PromptSource::named("preset", name);
+    let Some(at) = raw.to_ascii_lowercase().find(PHONE_LINK_MACRO) else {
+        return vec![Slot::Text {
+            role,
+            content: macros.apply(raw),
+            source: preset(),
+        }];
+    };
+    let rest = format!("{}{}", &raw[..at], &raw[at + PHONE_LINK_MACRO.len()..]);
+    let mut out = text_slots(role, &rest, name, macros);
+    if let Some(link) = &macros.phone_link {
+        out.push(Slot::Text {
+            role,
+            content: link.text.clone(),
+            source: PromptSource::named("phone_link", link.from.clone()),
+        });
+    }
+    out
 }
 
 fn layout_from_preset(preset: &LoadedPreset, generation_type: GenerationType, macros: &Macros, main_override: Option<&str>) -> (Vec<Slot>, Vec<InChat>) {
@@ -454,11 +474,7 @@ fn layout_from_preset(preset: &LoadedPreset, generation_type: GenerationType, ma
                     Some(o) if b.identifier.eq_ignore_ascii_case("main") => o,
                     _ => b.content.as_str(),
                 };
-                layout.push(Slot::Text {
-                    role,
-                    content: macros.apply(content),
-                    name: block_name,
-                })
+                layout.extend(text_slots(role, content, &block_name, macros))
             }
         }
     }
@@ -675,20 +691,25 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
 
 /// 대화 유틸 지시문 매크로 (ChatContext.util_prompts의 키). `{{img_inprompt}}`와 함께 프리셋이 자리를 정한다 (ADR-030 추가)
 pub const UTIL_MACROS: &[&str] = &["auto_image", "multi_char", "vars"];
-/// 프리셋이 없을 때의 유틸 자리 (migration 011의 기본 프리셋 'utils' 블록과 같은 글)
-const DEFAULT_UTILS_BLOCK: &str = "{{img_inprompt}}\n{{multi_char}}\n{{auto_image}}\n{{vars}}";
+/// 프리셋이 없을 때의 유틸 자리 (migration 011·013의 기본 프리셋 'utils' 블록과 같은 글)
+const DEFAULT_UTILS_BLOCK: &str = "{{img_inprompt}}\n{{multi_char}}\n{{auto_image}}\n{{vars}}\n{{phone_link}}";
+/// 폰 ↔ 대화 연결 자리 (5-H-2, ADR-034 ⓔ). 소문자로 찾는다
+const PHONE_LINK_MACRO: &str = "{{phone_link}}";
 
 /// `{{char}}`, `{{user}}`, `{{getvar::x}}` 등 치환. 모르는 매크로는 그대로 둔다.
 struct Macros {
     values: Vec<(&'static str, String)>,
     /// 변수 매크로용 (ChatContext.extra_data)
     extra: serde_json::Value,
+    /// {{phone_link}} (글 블록에서는 따로 된 메시지로 — text_slots)
+    phone_link: Option<crate::models::ai_service::PhoneLinkPrompt>,
 }
 
 impl Macros {
     fn from_context(ctx: &ChatContext) -> Self {
         let (phone_date, phone_time, phone_datetime) = current_phone_clock();
         let base = Self {
+            phone_link: None,
             extra: ctx.extra_data.clone(),
             values: vec![
                 ("char", ctx.char_name.clone().unwrap_or_else(|| "Assistant".into())),
@@ -723,7 +744,13 @@ impl Macros {
         values.push(("mesexamples", examples));
         values.push(("img_keys", img_keys));
         values.push(("img_inprompt", img_inprompt));
-        Self { values, extra }
+        // 대화 중간(in_chat) 블록에서는 글 그대로 바꾼다
+        values.push(("phone_link", ctx.phone_link.as_ref().map(|l| l.text.clone()).unwrap_or_default()));
+        Self {
+            values,
+            extra,
+            phone_link: ctx.phone_link.clone(),
+        }
     }
 
     fn apply(&self, text: &str) -> String {

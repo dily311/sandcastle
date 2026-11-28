@@ -150,3 +150,74 @@ async fn only_chat_and_phone_with_the_same_character_can_link() {
     let back: Vec<String> = candidates(&pool, &char_phone).await.unwrap().into_iter().map(|c| c.id).collect();
     assert!(back.contains(&chat) && back.contains(&chat2) && !back.contains(&other_phone));
 }
+
+async fn say(pool: &SqlitePool, conv_id: &str, seq: i64, role: &str, content: &str, meta: Option<serde_json::Value>) {
+    conv::insert_message_at(
+        pool,
+        crate::models::conversation::MessageInput {
+            conversation_id: conv_id.into(),
+            seq,
+            role: role.into(),
+            name: None,
+            content: content.into(),
+            character_id: None,
+            meta,
+        },
+        1_800_000_000_000 + seq * 60_000,
+    )
+    .await
+    .unwrap();
+}
+
+/// 5-H-2: 폰에서 정한 일이 일반 대화 쪽 글에, 일반 대화의 장면이 폰 쪽 글에 (양방향, 이름은 상대 대화에서 본 이름)
+#[tokio::test]
+async fn block_carries_recent_messages_both_ways() {
+    let pool = pool().await;
+    let chat = new_conv(&pool, "t", "chat", None).await;
+    let phone = new_conv(&pool, "t", "phone", None).await;
+    say(&pool, &phone, 1, "user", "내일 몇 시?", None).await;
+    say(&pool, &phone, 2, "assistant", "내일 7시 역 앞", None).await;
+    say(&pool, &phone, 3, "assistant", "안 보이는 메모", Some(json!({ "hidden": true }))).await;
+    say(&pool, &chat, 1, "assistant", "*T가 문을 연다*", None).await;
+    link(&pool, &chat, &phone).await.unwrap();
+
+    let to_chat = block_for(&pool, &get(&pool, &chat).await, 10, 10_000).await.unwrap().unwrap();
+    assert_eq!(to_chat.from, "phone");
+    assert!(to_chat.text.starts_with("[Linked phone chat"), "{}", to_chat.text);
+    assert!(to_chat.text.contains("user: 내일 몇 시?\nT: 내일 7시 역 앞"), "{}", to_chat.text);
+    assert!(!to_chat.text.contains("안 보이는 메모"));
+
+    let to_phone = block_for(&pool, &get(&pool, &phone).await, 10, 10_000).await.unwrap().unwrap();
+    assert_eq!(to_phone.from, "chat");
+    assert!(to_phone.text.contains("T: *T가 문을 연다*"), "{}", to_phone.text);
+
+    // 옵션이 꺼지면 아무것도 섞이지 않음
+    set_on(&pool, &chat, false).await.unwrap();
+    assert_eq!(block_for(&pool, &get(&pool, &chat).await, 10, 10_000).await.unwrap(), None);
+    assert_eq!(block_for(&pool, &get(&pool, &phone).await, 10, 10_000).await.unwrap(), None);
+}
+
+/// ⓓ: 최근 N개, 예산(토큰) 안에서 최근 것부터 — 넘치면 오래된 것이 빠진다
+#[tokio::test]
+async fn block_keeps_the_newest_within_count_and_budget() {
+    let pool = pool().await;
+    let chat = new_conv(&pool, "t", "chat", None).await;
+    let phone = new_conv(&pool, "t", "phone", None).await;
+    for i in 1..=5 {
+        say(&pool, &phone, i, "assistant", &format!("메시지 {i}"), None).await;
+    }
+    link(&pool, &chat, &phone).await.unwrap();
+    let c = get(&pool, &chat).await;
+
+    let two = block_for(&pool, &c, 2, 10_000).await.unwrap().unwrap().text;
+    assert!(two.contains("메시지 4\nT: 메시지 5") && !two.contains("메시지 3"), "{two}");
+
+    let header = crate::service::prompt::token::count_tokens(
+        "[Linked phone chat — text messages between user and T, oldest first. This happened on the phone; both sides know it.]",
+    );
+    let line = crate::service::prompt::token::count_tokens("T: 메시지 5");
+    let tight = block_for(&pool, &c, 10, header + line).await.unwrap().unwrap().text;
+    assert!(tight.contains("메시지 5") && !tight.contains("메시지 4"), "{tight}");
+    // 머리말도 안 들어가면 없음
+    assert_eq!(block_for(&pool, &c, 10, 1).await.unwrap(), None);
+}

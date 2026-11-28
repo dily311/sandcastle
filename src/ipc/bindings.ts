@@ -4290,6 +4290,10 @@ export type PhoneSetting_Deserialize = {
 	customDate?: string,
 	/**  직접 설정한 폰 시간 (HH:MM) */
 	customTime?: string,
+	/**  폰 ↔ 대화 연결: 상대 쪽 최근 메시지 몇 개를 건넬지 (ADR-034 ⓓ, 0이면 건네지 않음) */
+	linkRecent?: number,
+	/**  폰 ↔ 대화 연결: 그 메시지들이 쓸 수 있는 프리셋 컨텍스트의 몫(%) — 넘치면 오래된 것부터 뺌 */
+	linkBudgetPercent?: number,
 };
 
 /**  폰 대화의 기본 API·프리셋 (대화에 따로 고르지 않았을 때. 비우면 앱 기본값) */
@@ -4304,6 +4308,10 @@ export type PhoneSetting_Serialize = {
 	customDate: string,
 	/**  직접 설정한 폰 시간 (HH:MM) */
 	customTime: string,
+	/**  폰 ↔ 대화 연결: 상대 쪽 최근 메시지 몇 개를 건넬지 (ADR-034 ⓓ, 0이면 건네지 않음) */
+	linkRecent: number,
+	/**  폰 ↔ 대화 연결: 그 메시지들이 쓸 수 있는 프리셋 컨텍스트의 몫(%) — 넘치면 오래된 것부터 뺌 */
+	linkBudgetPercent: number,
 };
 
 export type Playlist = Playlist_Serialize | Playlist_Deserialize;

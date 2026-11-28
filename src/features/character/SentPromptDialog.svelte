@@ -30,6 +30,9 @@
 		plugin: $_("chatExtra.sources.plugin"),
 		regen_extra: $_("chatExtra.sources.regen_extra"),
 	});
+	// 폰 ↔ 대화 연결 글(5-H-2)은 어느 쪽에서 왔는지가 이름이다 (name = "phone" | "chat")
+	const srcLabel = (s: { kind: string; name?: string | null }) =>
+		s.kind === "phone_link" ? $_(s.name === "phone" ? "chatExtra.sources.phone_link_phone" : "chatExtra.sources.phone_link_chat") : (sourceName[s.kind] ?? s.kind);
 </script>
 
 <Dialog
@@ -47,7 +50,7 @@
 				<li>
 					<details class="prole">
 						<summary>
-							<b>{roleName[pm.role] ?? pm.role}</b>{#if pm.source}<span class="psrc" data-kind={pm.source.kind}>{sourceName[pm.source.kind] ?? pm.source.kind}</span>{#if pm.source.name}<span class="pname">{pm.source.name}</span>{/if}{/if}<span class="ptok">{$_("chatExtra.sentPrompt.tokens", { values: { count: pm.token } })}</span>
+							<b>{roleName[pm.role] ?? pm.role}</b>{#if pm.source}<span class="psrc" data-kind={pm.source.kind}>{srcLabel(pm.source)}</span>{#if pm.source.name && pm.source.kind !== "phone_link"}<span class="pname">{pm.source.name}</span>{/if}{/if}<span class="ptok">{$_("chatExtra.sentPrompt.tokens", { values: { count: pm.token } })}</span>
 						</summary>
 						<pre>{pm.content}</pre>
 					</details>

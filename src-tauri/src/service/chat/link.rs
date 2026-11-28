@@ -5,16 +5,23 @@
 //!   meta라서 동기화·백업·휴지통 복원에 그대로 따라간다.
 //! - `on`은 대화 옵션 "폰과 연결"(기본 꺼짐). 끄면 고른 상대는 남기되 상대 대화를 읽지 않는다.
 //! - 상대가 지워졌거나(휴지통 포함 — 행이 없음) 상대가 다른 대화를 가리키면 연결은 없는 것으로 본다.
+//! - 프롬프트(5-H-2): 상대 쪽 최근 메시지 원문을 `{{phone_link}}` 자리에만 넣는다(ADR-034 ⓓ·ⓔ). 새 AI 호출은 없다.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
 use sqlx::SqlitePool;
 
 use crate::{
-    db::conversation::{get_all_conversations, get_conversation},
+    db::conversation::{get_all_conversations, get_character, get_conversation, get_messages, get_persona, resolve_conv_persona},
     error::{AppError, Result},
     models::conversation::Conversation,
-    service::chat::phone::phone_meta,
+    service::{
+        chat::{
+            context_manager::is_hidden,
+            phone::{phone_meta, sides},
+        },
+        prompt::token::count_tokens,
+    },
 };
 
 const KEY: &str = "phoneLink";
@@ -164,6 +171,70 @@ pub async fn candidates(db: &SqlitePool, conv_id: &str) -> Result<Vec<Conversati
     let me = get_conversation(db, conv_id).await?;
     let all = get_all_conversations(db).await?;
     Ok(all.into_iter().filter(|c| c.id != me.id && check_pair(&me, c).is_ok()).collect())
+}
+
+/// `{{phone_link}}` 자리에 들어갈 글과 그 출처(상대가 폰이면 "phone", 일반 대화면 "chat")
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkBlock {
+    pub text: String,
+    pub from: &'static str,
+}
+
+/// 상대 대화의 (나, 상대) 이름. 상대 대화 쪽에서 본 이름이다
+async fn names_of(db: &SqlitePool, c: &Conversation) -> Result<(String, String)> {
+    let character = get_character(db, &c.character_id).await?;
+    let persona_id = resolve_conv_persona(db, &c.persona_id, &c.character_id).await;
+    let persona = match get_persona(db, &persona_id).await {
+        Ok(p) => p,
+        Err(_) => return Ok(("User".into(), character.name)),
+    };
+    let (me, them, _) = sides(db, c.meta.as_ref(), &character, &persona).await?;
+    Ok((me.name, them.name))
+}
+
+/// 이어진 상대 쪽 최근 메시지 `recent`개 원문(가장 최근 것부터 `budget` 토큰 안). 연결이 없거나 보일 메시지가 없으면 None
+pub async fn block_for(db: &SqlitePool, conv: &Conversation, recent: u32, budget: usize) -> Result<Option<LinkBlock>> {
+    let Some(other) = partner(db, conv).await? else { return Ok(None) };
+    if recent == 0 || budget == 0 {
+        return Ok(None);
+    }
+    let msgs = get_messages(db, &other.id, i64::from(recent), None).await?;
+    let (me, them) = names_of(db, &other).await?;
+    let from = if is_phone(&other) { "phone" } else { "chat" };
+    let header = if from == "phone" {
+        format!("[Linked phone chat — text messages between {me} and {them}, oldest first. This happened on the phone; both sides know it.]")
+    } else {
+        format!("[Linked main story — recent scene between {me} and {them}, oldest first. This happened in person; both sides know it.]")
+    };
+    let mut used = count_tokens(&header);
+    let mut lines = vec![];
+    let mut last_at = None;
+    for m in msgs.iter().rev() {
+        if is_hidden(m.meta.as_ref()) || m.content.trim().is_empty() || !matches!(m.role.as_str(), "user" | "assistant") {
+            continue;
+        }
+        let who = match m.role.as_str() {
+            "user" => me.as_str(),
+            _ => m.name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&them),
+        };
+        let line = format!("{who}: {}", m.content.trim());
+        let t = count_tokens(&line);
+        if used + t > budget {
+            break;
+        }
+        used += t;
+        last_at.get_or_insert(m.created_at);
+        lines.push(line);
+    }
+    let Some(at) = last_at else { return Ok(None) };
+    lines.reverse();
+    let when = chrono::DateTime::from_timestamp_millis(at)
+        .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+        .unwrap_or_default();
+    Ok(Some(LinkBlock {
+        text: format!("{header}\n{}\n[Last message: {when}]", lines.join("\n")),
+        from,
+    }))
 }
 
 #[cfg(test)]
