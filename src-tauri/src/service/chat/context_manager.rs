@@ -45,6 +45,7 @@ impl ContextManager {
             image_keys: None,
             util_prompts: Default::default(),
             phone_link: None,
+            phone_clock: None,
             system_rules: vec![],
             char_name: Some(character.name.clone()),
             user_name: Some(persona.name.clone()),

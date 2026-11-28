@@ -72,6 +72,11 @@ pub fn is_phone_clock_fixed() -> bool {
         .is_some_and(|g| g.enabled && !g.time.trim().is_empty())
 }
 
+/// 지금 앱 전체 폰 시각 "YYYY-MM-DD HH:MM"
+pub fn current_phone_datetime() -> String {
+    current_phone_clock().2
+}
+
 fn current_phone_clock() -> (String, String, String) {
     let now = chrono::Local::now();
     let sys_date = now.format("%Y-%m-%d").to_string();
@@ -707,7 +712,11 @@ struct Macros {
 
 impl Macros {
     fn from_context(ctx: &ChatContext) -> Self {
-        let (phone_date, phone_time, phone_datetime) = current_phone_clock();
+        // 연결된 짝의 이야기 시각이 있으면 그것, 없으면 앱 전체 폰 시각 (5-H-4)
+        let (phone_date, phone_time, phone_datetime) = match ctx.phone_clock.as_deref().and_then(|c| c.split_once(' ')) {
+            Some((d, t)) => (d.to_string(), t.to_string(), format!("{d} {t}")),
+            None => current_phone_clock(),
+        };
         let base = Self {
             phone_link: None,
             extra: ctx.extra_data.clone(),

@@ -12,15 +12,16 @@ use specta::Type;
 use sqlx::SqlitePool;
 
 use crate::{
-    db::conversation::{get_all_conversations, get_character, get_conversation, get_messages, get_persona, resolve_conv_persona},
+    db::conversation::{get_all_conversations, get_character, get_character_var_defs, get_conversation, get_messages, get_persona, resolve_conv_persona},
     error::{AppError, Result},
     models::conversation::Conversation,
     service::{
         chat::{
             context_manager::is_hidden,
             phone::{phone_meta, sides},
+            vars::{any_visible, current_vars, story_clock},
         },
-        prompt::token::count_tokens,
+        prompt::{prompt_manager::current_phone_datetime, token::count_tokens},
     },
 };
 
@@ -192,11 +193,46 @@ async fn names_of(db: &SqlitePool, c: &Conversation) -> Result<(String, String)>
     Ok((me.name, them.name))
 }
 
-/// 이어진 상대 쪽 최근 메시지 `recent`개 원문(가장 최근 것부터 `budget` 토큰 안).
-/// `with_summary`(요약 플러그인이 켜짐)면 상대 쪽에 이미 만든 요약을 앞에 덧붙인다 — 새 요약 호출은 없다(5-H-3).
-/// 연결이 없거나 건넬 글이 없으면 None
-pub async fn block_for(db: &SqlitePool, conv: &Conversation, recent: u32, budget: usize, with_summary: bool) -> Result<Option<LinkBlock>> {
+/// 보낼 때 이 대화에 섞을 것 (연결이 켜진 짝이 있을 때만)
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkPrompt {
+    /// `{{phone_link}}` 글
+    pub block: Option<LinkBlock>,
+    /// 두 쪽이 함께 쓰는 이야기 시각 (`ChatContext.phone_clock`)
+    pub clock: Option<String>,
+}
+
+/// 보낼 때 섞을 연결 글과 시각 (ADR-034). 옵션이 꺼졌거나 짝이 없으면 상대를 읽지 않고 None.
+/// - 시각(ⓑ): AI 변수가 켜져 있고(`ai_vars`) 일반 대화 캐릭터에 `datetime` 변수가 있으면 일반 대화의 그 값이 두 쪽의 폰 시각.
+///   아니면 앱 전체 폰 시각을 쓰고, 일반 대화 쪽 연결 글에 그 시각 한 줄을 넣는다
+pub async fn prompt_for(db: &SqlitePool, conv: &Conversation, recent: u32, budget: usize, with_summary: bool, ai_vars: bool) -> Result<Option<LinkPrompt>> {
     let Some(other) = partner(db, conv).await? else { return Ok(None) };
+    let chat = if is_phone(conv) { &other } else { conv };
+    let clock = match ai_vars {
+        true => {
+            let defs = get_character_var_defs(db, &chat.character_id).await.unwrap_or_default();
+            any_visible(&defs).then(|| story_clock(&defs, &current_vars(chat.meta.as_ref()))).flatten()
+        }
+        false => None,
+    };
+    let mut block = block_for(db, &other, recent, budget, with_summary).await?;
+    if clock.is_none() && !is_phone(conv) {
+        let line = format!("[Phone clock now: {}]", current_phone_datetime());
+        block = Some(match block {
+            Some(mut b) => {
+                b.text = format!("{}\n{line}", b.text);
+                b
+            }
+            None => LinkBlock { text: line, from: "phone" },
+        });
+    }
+    Ok(Some(LinkPrompt { block, clock }))
+}
+
+/// 상대(`other`) 쪽 최근 메시지 `recent`개 원문(가장 최근 것부터 `budget` 토큰 안).
+/// `with_summary`(요약 플러그인이 켜짐)면 상대 쪽에 이미 만든 요약을 앞에 덧붙인다 — 새 요약 호출은 없다(5-H-3).
+/// 건넬 글이 없으면 None
+pub async fn block_for(db: &SqlitePool, other: &Conversation, recent: u32, budget: usize, with_summary: bool) -> Result<Option<LinkBlock>> {
     if budget == 0 {
         return Ok(None);
     }
@@ -205,8 +241,8 @@ pub async fn block_for(db: &SqlitePool, conv: &Conversation, recent: u32, budget
     } else {
         get_messages(db, &other.id, i64::from(recent), None).await?
     };
-    let (me, them) = names_of(db, &other).await?;
-    let from = if is_phone(&other) { "phone" } else { "chat" };
+    let (me, them) = names_of(db, other).await?;
+    let from = if is_phone(other) { "phone" } else { "chat" };
     let header = if from == "phone" {
         format!("[Linked phone chat — text messages between {me} and {them}, oldest first. This happened on the phone; both sides know it.]")
     } else {

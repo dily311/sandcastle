@@ -10,6 +10,7 @@ fn ctx() -> ChatContext {
         image_keys: None,
         util_prompts: Default::default(),
         phone_link: None,
+        phone_clock: None,
         system_rules: vec!["Stay in character as {{char}}.".into()],
         char_name: Some("Aria".into()),
         user_name: Some("Min".into()),
@@ -519,4 +520,18 @@ fn phone_link_goes_only_where_the_preset_puts_the_macro() {
         .messages
         .iter()
         .any(|m| m.content == "[Linked main story]" && m.source == Some(PromptSource::named("phone_link", "chat"))));
+}
+
+/// 5-H-4: 연결된 짝의 이야기 시각이 있으면 {{phone_*}} 매크로가 그 시각
+#[test]
+fn phone_clock_macros_follow_the_linked_story_clock() {
+    let mut c = ctx();
+    c.system_rules = vec!["{{phone_date}}|{{phone_time}}|{{phone_datetime}}".into()];
+    c.phone_clock = Some("2026-03-02 19:30".into());
+    let p = PromptManager.build(request(c, "hi"), None).unwrap();
+    assert!(
+        p.messages.iter().any(|m| m.content.contains("2026-03-02|19:30|2026-03-02 19:30")),
+        "{:?}",
+        shape(&p)
+    );
 }

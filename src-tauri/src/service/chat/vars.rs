@@ -129,6 +129,18 @@ fn typed(d: &VarDef, raw: Option<&str>) -> Value {
     }
 }
 
+/// 이야기 시각 예약 변수 (ADR-034 ⓑ): 캐릭터 변수 정의에 이 이름이 있으면 폰 ↔ 대화 연결의 두 쪽 시각
+pub const CLOCK_KEY: &str = "datetime";
+
+/// 이야기 시각 "YYYY-MM-DD HH:MM" — `datetime` 정의가 있고 값이 그 꼴일 때만
+pub fn story_clock(defs: &[VarDef], vars: &Map<String, Value>) -> Option<String> {
+    let d = defs.iter().find(|d| d.key == CLOCK_KEY)?;
+    let v = value_of(vars, d)?;
+    chrono::NaiveDateTime::parse_from_str(v.trim(), "%Y-%m-%d %H:%M")
+        .ok()
+        .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
+}
+
 /// AI에게 보이는 변수(읽기 허용)가 있나
 pub fn any_visible(defs: &[VarDef]) -> bool {
     defs.iter().any(|d| d.ai_read || d.ai_write)

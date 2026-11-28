@@ -241,6 +241,9 @@ pub struct ChatContext {
     pub util_prompts: std::collections::BTreeMap<String, String>,
     /// 매크로 {{phone_link}}: 이어진 폰 ↔ 대화의 상대 쪽 최근 메시지 (5-H-2, ADR-034). 자리에 따로 된 메시지로 들어간다
     pub phone_link: Option<PhoneLinkPrompt>,
+    /// 이 대화의 폰 시각 "YYYY-MM-DD HH:MM" ({{phone_date}}·{{phone_time}}·{{phone_datetime}}). 없으면 앱 전체 폰 시각
+    /// (연결된 짝의 이야기 시각 변수 `datetime` — 5-H-4, ADR-034 ⓑ)
+    pub phone_clock: Option<String>,
 }
 
 /// `{{phone_link}}` 글과 출처 ("phone" = 폰 대화에서, "chat" = 일반 대화에서)

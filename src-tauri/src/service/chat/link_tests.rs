@@ -41,6 +41,12 @@ async fn get(pool: &SqlitePool, id: &str) -> Conversation {
     conv::get_conversation(pool, id).await.unwrap()
 }
 
+/// 이어진 상대 쪽 글 (짝이 없으면 None)
+async fn blk(pool: &SqlitePool, c: &Conversation, recent: u32, budget: usize, summary: bool) -> Option<LinkBlock> {
+    let o = partner(pool, c).await.unwrap()?;
+    block_for(pool, &o, recent, budget, summary).await.unwrap()
+}
+
 async fn partner_id(pool: &SqlitePool, id: &str) -> Option<String> {
     partner(pool, &get(pool, id).await).await.unwrap().map(|c| c.id)
 }
@@ -181,20 +187,20 @@ async fn block_carries_recent_messages_both_ways() {
     say(&pool, &chat, 1, "assistant", "*T가 문을 연다*", None).await;
     link(&pool, &chat, &phone).await.unwrap();
 
-    let to_chat = block_for(&pool, &get(&pool, &chat).await, 10, 10_000, false).await.unwrap().unwrap();
+    let to_chat = blk(&pool, &get(&pool, &chat).await, 10, 10_000, false).await.unwrap();
     assert_eq!(to_chat.from, "phone");
     assert!(to_chat.text.starts_with("[Linked phone chat"), "{}", to_chat.text);
     assert!(to_chat.text.contains("user: 내일 몇 시?\nT: 내일 7시 역 앞"), "{}", to_chat.text);
     assert!(!to_chat.text.contains("안 보이는 메모"));
 
-    let to_phone = block_for(&pool, &get(&pool, &phone).await, 10, 10_000, false).await.unwrap().unwrap();
+    let to_phone = blk(&pool, &get(&pool, &phone).await, 10, 10_000, false).await.unwrap();
     assert_eq!(to_phone.from, "chat");
     assert!(to_phone.text.contains("T: *T가 문을 연다*"), "{}", to_phone.text);
 
     // 옵션이 꺼지면 아무것도 섞이지 않음
     set_on(&pool, &chat, false).await.unwrap();
-    assert_eq!(block_for(&pool, &get(&pool, &chat).await, 10, 10_000, false).await.unwrap(), None);
-    assert_eq!(block_for(&pool, &get(&pool, &phone).await, 10, 10_000, false).await.unwrap(), None);
+    assert_eq!(blk(&pool, &get(&pool, &chat).await, 10, 10_000, false).await, None);
+    assert_eq!(blk(&pool, &get(&pool, &phone).await, 10, 10_000, false).await, None);
 }
 
 /// ⓓ: 최근 N개, 예산(토큰) 안에서 최근 것부터 — 넘치면 오래된 것이 빠진다
@@ -209,17 +215,17 @@ async fn block_keeps_the_newest_within_count_and_budget() {
     link(&pool, &chat, &phone).await.unwrap();
     let c = get(&pool, &chat).await;
 
-    let two = block_for(&pool, &c, 2, 10_000, false).await.unwrap().unwrap().text;
+    let two = blk(&pool, &c, 2, 10_000, false).await.unwrap().text;
     assert!(two.contains("메시지 4\nT: 메시지 5") && !two.contains("메시지 3"), "{two}");
 
     let header = crate::service::prompt::token::count_tokens(
         "[Linked phone chat — text messages between user and T, oldest first. This happened on the phone; both sides know it.]",
     );
     let line = crate::service::prompt::token::count_tokens("T: 메시지 5");
-    let tight = block_for(&pool, &c, 10, header + line, false).await.unwrap().unwrap().text;
+    let tight = blk(&pool, &c, 10, header + line, false).await.unwrap().text;
     assert!(tight.contains("메시지 5") && !tight.contains("메시지 4"), "{tight}");
     // 머리말도 안 들어가면 없음
-    assert_eq!(block_for(&pool, &c, 10, 1, false).await.unwrap(), None);
+    assert_eq!(blk(&pool, &c, 10, 1, false).await, None);
 }
 
 /// 5-H-3: 요약 플러그인이 켜졌으면 상대 쪽에 이미 만든 요약을 덧붙인다(바꾸지 않음). 꺼졌으면 없음
@@ -233,10 +239,10 @@ async fn summary_is_appended_only_when_the_summary_plugin_is_on() {
     link(&pool, &chat, &phone).await.unwrap();
     let c = get(&pool, &chat).await;
 
-    let off = block_for(&pool, &c, 10, 10_000, false).await.unwrap().unwrap().text;
+    let off = blk(&pool, &c, 10, 10_000, false).await.unwrap().text;
     assert!(!off.contains("주말에"), "{off}");
 
-    let on = block_for(&pool, &c, 10, 10_000, true).await.unwrap().unwrap().text;
+    let on = blk(&pool, &c, 10, 10_000, true).await.unwrap().text;
     let (s, m) = (
         on.find("둘은 주말에 만나기로 했다").expect("summary"),
         on.find("T: 내일 7시 역 앞").expect("recent"),
@@ -245,6 +251,67 @@ async fn summary_is_appended_only_when_the_summary_plugin_is_on() {
     assert!(on.contains("[Summary of earlier events there]"));
 
     // 요약 쪽 대화(일반 대화)에는 요약이 없으니 원문만
-    let back = block_for(&pool, &get(&pool, &phone).await, 10, 10_000, true).await.unwrap();
+    let back = blk(&pool, &get(&pool, &phone).await, 10, 10_000, true).await;
     assert_eq!(back, None, "일반 대화에 메시지·요약이 없으면 건넬 글이 없음");
+}
+
+fn clock_def() -> crate::models::conversation::VarDef {
+    crate::models::conversation::VarDef {
+        key: "datetime".into(),
+        description: String::new(),
+        kind: Default::default(),
+        default_value: Some("2026-03-01 09:00".into()),
+        min: None,
+        max: None,
+        max_step: None,
+        ai_read: true,
+        ai_write: true,
+    }
+}
+
+/// 5-H-4 (ⓑ): AI 변수가 켜져 있고 `datetime`이 있으면 일반 대화의 그 값이 두 쪽의 시각, 변수가 바뀌면 폰 쪽도 따라감
+#[tokio::test]
+async fn both_sides_share_the_story_clock_when_ai_vars_are_on() {
+    let pool = pool().await;
+    conv::upsert_character_var_defs(&pool, "t", &[clock_def()]).await.unwrap();
+    let chat = new_conv(&pool, "t", "chat", None).await;
+    let phone = new_conv(&pool, "t", "phone", None).await;
+    link(&pool, &chat, &phone).await.unwrap();
+
+    let at = |c: Conversation| {
+        let pool = pool.clone();
+        async move { prompt_for(&pool, &c, 10, 10_000, false, true).await.unwrap().unwrap().clock }
+    };
+    // 값이 없으면 정의의 처음 값
+    assert_eq!(at(get(&pool, &chat).await).await.as_deref(), Some("2026-03-01 09:00"));
+    assert_eq!(at(get(&pool, &phone).await).await.as_deref(), Some("2026-03-01 09:00"));
+    // 일반 대화 AI가 <updateVar>로 바꾼 뒤 (= meta.variables) 폰 쪽 시각이 따라감
+    crate::db::chat_ui::patch_conversation_meta(&pool, &chat, &json!({ "variables": { "datetime": "2026-03-02 19:30" } }))
+        .await
+        .unwrap();
+    assert_eq!(at(get(&pool, &phone).await).await.as_deref(), Some("2026-03-02 19:30"));
+    assert_eq!(at(get(&pool, &chat).await).await.as_deref(), Some("2026-03-02 19:30"));
+    // 시각이 함께 맞으면 일반 대화 쪽에 폰 시각 줄을 따로 넣지 않음
+    let p = prompt_for(&pool, &get(&pool, &chat).await, 10, 10_000, false, true).await.unwrap().unwrap();
+    assert!(p.block.is_none_or(|b| !b.text.contains("Phone clock")));
+}
+
+/// AI 변수가 꺼졌거나 `datetime`이 없으면: 두 쪽 모두 앱 전체 폰 시각, 일반 대화 쪽 글에 그 시각 한 줄
+#[tokio::test]
+async fn without_story_clock_the_chat_side_gets_the_phone_clock_line() {
+    let pool = pool().await;
+    conv::upsert_character_var_defs(&pool, "t", &[clock_def()]).await.unwrap();
+    let chat = new_conv(&pool, "t", "chat", None).await;
+    let phone = new_conv(&pool, "t", "phone", None).await;
+    link(&pool, &chat, &phone).await.unwrap();
+
+    let c = prompt_for(&pool, &get(&pool, &chat).await, 10, 10_000, false, false).await.unwrap().unwrap();
+    assert_eq!(c.clock, None);
+    let line = c.block.expect("메시지가 없어도 시각 줄은 있음").text;
+    assert!(line.starts_with("[Phone clock now: "), "{line}");
+    let p = prompt_for(&pool, &get(&pool, &phone).await, 10, 10_000, false, false).await.unwrap().unwrap();
+    assert_eq!(p, LinkPrompt { block: None, clock: None });
+    // 짝이 없으면 아무것도 (시각 줄도 없음)
+    set_on(&pool, &chat, false).await.unwrap();
+    assert_eq!(prompt_for(&pool, &get(&pool, &chat).await, 10, 10_000, false, false).await.unwrap(), None);
 }
