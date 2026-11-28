@@ -6,7 +6,7 @@
 	import { Camera, Image as ImageIcon } from "@lucide/svelte";
 	import { BatteryFull, ChevronLeft, ChevronRight, Contact, MessageCircle, Pencil, Plus, Search, Settings, Signal, Trash2, Users, Wifi } from "@lucide/svelte";
 	import { entryTitle, lorebook } from "$features/lorebook/lorebook.svelte";
-	import { Avatar, ContextMenu, Spinner, type MenuItem } from "$shared/ui";
+	import { Avatar, ContextMenu, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { call, commands } from "$shared/ipc/client";
 	import { toasts } from "$shared/stores/toast.svelte";
@@ -254,6 +254,13 @@
 		};
 	}
 	const kindLabel = (k: string) => (k === "persona" ? $_("phoneUi.kindPersona") : $_("phoneUi.kindChar"));
+	// 나눠 그리기 (1-K-4, Q7): 처음 몇 개만 그리고 끝에서 더. 거르기·찾기가 바뀌면 처음부터
+	const chatPager = new Pager();
+	$effect(() => {
+		void search;
+		void phone.prefs.owner;
+		chatPager.reset();
+	});
 </script>
 
 <div class="phone-page sc-phone">
@@ -406,7 +413,7 @@
 					<label class="search"><Search /><input bind:value={search} placeholder={$_("phoneUi.searchChatPlaceholder")} aria-label={$_("phoneUi.searchChatPlaceholder")} /></label>
 				{/if}
 				<ul class="list">
-					{#each chats as c (c.id)}
+					{#each chatPager.take(chats) as c (c.id)}
 						{@const w = lookup(phone.contactOf(c))}
 						{@const p = phone.previews[c.id]}
 						<li>
@@ -425,6 +432,7 @@
 						</li>
 					{/each}
 				</ul>
+				<ShowMore pager={chatPager} total={chats.length} />
 			{/if}
 			<nav class="kakao-tabs" aria-label={$_("phoneUi.messengerTabsAria")}>
 				<button type="button" class:on={messengerTab === "friends"} onclick={() => ((messengerTab = "friends"), (search = ""))}>

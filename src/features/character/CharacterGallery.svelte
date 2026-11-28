@@ -4,7 +4,7 @@
 	import { onMount } from "svelte";
 	import { ChevronRight, Folder, FolderArchive, FolderInput, FolderPlus, FolderTree, ImagePlus, LayoutGrid, MessageSquare, Pencil, Trash2 } from "@lucide/svelte";
 	import type { GeneratedImage_Serialize as GeneratedImage } from "$ipc/bindings";
-	import { Badge, Button, EmptyState, IconButton, ListToolbar, Segmented, Select, SelectBar, Spinner, Switch } from "$shared/ui";
+	import { Badge, Button, EmptyState, IconButton, ListToolbar, Segmented, Select, SelectBar, Spinner, Switch, ShowMore, Pager } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
@@ -199,6 +199,22 @@
 		genImages = genImages.filter((x) => x.path !== img.path);
 		toasts.success($_("charGallery.deletedImgToast"));
 	}
+	// 나눠 그리기 (1-K-4, Q7): 처음 몇 개만 그리고 끝에서 더. 거르기·찾기가 바뀌면 처음부터
+	const assetPager = new Pager();
+	$effect(() => {
+		void charId;
+		void query;
+		void selectedFilters;
+		void assetSort;
+		void viewMode;
+		void assetPath;
+		assetPager.reset();
+	});
+	const genPager = new Pager();
+	$effect(() => {
+		void charId;
+		genPager.reset();
+	});
 </script>
 
 <div class="gallery-wrap">
@@ -288,7 +304,7 @@
 		{/if}
 		{#if visibleAssets.length}
 			<div class="grid">
-				{#each visibleAssets as img (img.id)}
+				{#each assetPager.take(visibleAssets) as img (img.id)}
 					<div class="card" class:off={!img.enabled || !matchesAssetVersion(img.folder, activeVersion)} class:picked={selecting && picked.has(img.id)} onclick={() => selecting && pickAsset(img.id)}>
 						<div class="thumb">
 							{#if imageSrc(img)}
@@ -311,6 +327,7 @@
 						</div>
 					</div>
 				{/each}
+				<ShowMore pager={assetPager} total={visibleAssets.length} />
 			</div>
 		{:else if !(useFolderTree && browsedAssets.subfolders.length)}
 			<EmptyState title={assets.length ? (useFolderTree ? $_("charGallery.folderEmptyHint") : $_("charGallery.noResults")) : $_("charGallery.noAssetsTitle")} description={$_("charGallery.noAssetsDesc")} />
@@ -319,7 +336,7 @@
 		<div class="center"><Spinner /></div>
 	{:else if charGenImages.length}
 		<div class="grid">
-			{#each charGenImages as img (img.path)}
+			{#each genPager.take(charGenImages) as img (img.path)}
 				<div class="card">
 					<div class="thumb">
 						<img src={fileSrc(img.path)} alt={img.name || img.prompt || $_("charGallery.genAlt")} loading="lazy" />
@@ -338,6 +355,7 @@
 					</div>
 				</div>
 			{/each}
+			<ShowMore pager={genPager} total={charGenImages.length} />
 		</div>
 	{:else}
 		<EmptyState title={query.trim() ? $_("charGallery.noResults") : $_("charGallery.noGenTitle")} description={$_("charGallery.noGenDesc")} />

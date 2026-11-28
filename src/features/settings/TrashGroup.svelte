@@ -5,7 +5,7 @@
 	import { _ } from "svelte-i18n";
 	import { RotateCcw, Trash2 } from "@lucide/svelte";
 	import type { TrashItem } from "$ipc/bindings";
-	import { Badge, Button, Select, Spinner } from "$shared/ui";
+	import { Badge, Button, Select, Spinner, ShowMore, Pager } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
@@ -99,6 +99,8 @@
 		await load();
 	}
 	const size = (b: number) => (b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))}KB` : `${(b / 1024 / 1024).toFixed(1)}MB`);
+	// 나눠 그리기 (1-K-4, Q7): 처음 몇 개만 그리고 끝에서 더. 거르기·찾기가 바뀌면 처음부터
+	const trashPager = new Pager();
 </script>
 
 <Group title={$_("settings.trash.title")}>
@@ -114,7 +116,7 @@
 		<p class="empty">{$_("settings.trash.emptyState")}</p>
 	{:else}
 		<ul class="items">
-			{#each items as it (it.id)}
+			{#each trashPager.take(items) as it (it.id)}
 				<li>
 					<Badge>{$_(`settings.trash.kind.${it.kind}`)}</Badge>
 					<div class="txt">
@@ -130,6 +132,7 @@
 				</li>
 			{/each}
 		</ul>
+		<ShowMore pager={trashPager} total={items.length} />
 	{/if}
 </Group>
 

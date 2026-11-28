@@ -9,7 +9,7 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { relative } from "$shared/time";
 	import { library, type Conversation } from "$features/character/library.svelte";
-	import { CONV_SORT_KEYS, CONV_SORT_LABEL, compareConversations, isConvSortBy, type ConvSortBy } from "$features/character/convSort";
+	import { CONV_SORT_KEYS, CONV_SORT_LABEL, sortConversations, isConvSortBy, type ConvSortBy } from "$features/character/convSort";
 	import { convActions } from "$features/character/actions";
 	import { branchOf } from "$features/character/branches";
 	import { nav, type Page } from "./nav.svelte";
@@ -164,8 +164,8 @@
 			return true;
 		}),
 	);
-	const cmp = (a: Conversation, b: Conversation) => compareConversations(a, b, sortBy, desc);
-	const pinned = $derived(base.filter((c) => c.pinned).sort(cmp));
+	const sorted = (list: Conversation[]) => sortConversations(list, sortBy, desc);
+	const pinned = $derived(sorted(base.filter((c) => c.pinned)));
 	const unpinned = $derived(base.filter((c) => !c.pinned));
 	/** 이 대화에서 갈라져 나온 대화 수 (고정된 것 포함) */
 	const forkCount = $derived.by(() => {
@@ -189,9 +189,9 @@
 		return m;
 	});
 	const roots = $derived.by(() => {
-		if (subGroup !== "forked") return [...unpinned].sort(cmp);
+		if (subGroup !== "forked") return sorted(unpinned);
 		const inTree = new Set([...kids.values()].flat().map((c) => c.id));
-		return unpinned.filter((c) => !inTree.has(c.id)).sort(cmp);
+		return sorted(unpinned.filter((c) => !inTree.has(c.id)));
 	});
 	const rootsShown = $derived(roots.slice(0, shown));
 	/** 그룹화: 묶음마다 따로 몇 개를 보이는지 (없으면 shown) */

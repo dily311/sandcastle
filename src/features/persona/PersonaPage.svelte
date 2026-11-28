@@ -6,7 +6,7 @@
 	import { onMount } from "svelte";
 	import { Copy, Plus, Search, Star, Trash2, UserCircle, Users } from "@lucide/svelte";
 	import type { AvatarFit, PersonaInput_Deserialize as PersonaInput, WorldInfoBook_Serialize as Book } from "$ipc/bindings";
-	import { Avatar, Button, ContextMenu, EmptyState, IconButton, Input, Spinner, type MenuItem } from "$shared/ui";
+	import { Avatar, Button, ContextMenu, EmptyState, IconButton, Input, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { fileSrc } from "$shared/ipc/file";
 	import { pickFiles, IMAGE_FILES } from "$shared/ipc/dialog";
@@ -215,6 +215,12 @@
 			],
 		};
 	}
+	// 나눠 그리기 (1-K-4, Q7): 처음 몇 개만 그리고 끝에서 더. 거르기·찾기가 바뀌면 처음부터
+	const personaPager = new Pager();
+	$effect(() => {
+		void q;
+		personaPager.reset();
+	});
 </script>
 
 {#if !library.loaded || !ready}
@@ -230,7 +236,7 @@
 			</div>
 			<p class="side-count">{$_("persona.count", { values: { count: library.personas.length } })}</p>
 			<ul>
-				{#each list as p (p.id)}
+				{#each personaPager.take(list) as p (p.id)}
 					<li>
 						<button class:on={current?.id === p.id} aria-current={current?.id === p.id ? "page" : undefined} onclick={() => select(p.id)} oncontextmenu={(e) => openRowMenu(e, p)}>
 							<Avatar name={p.name} src={fileSrc(p.avatar)} fit={p.avatarFit} color={p.color || null} size={36} />
@@ -244,6 +250,7 @@
 					<li class="none faint">{q ? $_("persona.noResults") : $_("persona.emptyList")}</li>
 				{/each}
 			</ul>
+			<ShowMore pager={personaPager} total={list.length} />
 		</aside>
 
 		<main class="main">

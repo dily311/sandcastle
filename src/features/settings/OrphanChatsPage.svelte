@@ -3,7 +3,7 @@
 	import { _ } from "svelte-i18n";
 	import { ArrowLeft, Link2, Trash2 } from "@lucide/svelte";
 	import type { DataOverview_Serialize as Overview } from "$ipc/bindings";
-	import { Badge, Button, IconButton, Select, Spinner } from "$shared/ui";
+	import { Badge, Button, IconButton, Select, Spinner, ShowMore, Pager } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
@@ -54,6 +54,8 @@
 		if (removed !== undefined) toasts.success($_("settings.dataSec.orphanDeleteDone", { values: { count: removed } }));
 		await Promise.all([load(), library.load()]);
 	}
+	// 나눠 그리기 (1-K-4, Q7): 처음 몇 개만 그리고 끝에서 더. 거르기·찾기가 바뀌면 처음부터
+	const orphanPager = new Pager();
 </script>
 
 <Section title={$_("settings.dataSec.orphanGroup")} lead={$_("settings.dataSec.orphanDesc")}>
@@ -82,7 +84,7 @@
 			{/snippet}
 			{#if data.orphanConversations.length}
 				<ul class="orphan-list">
-					{#each data.orphanConversations as v (v.id)}
+					{#each orphanPager.take(data.orphanConversations) as v (v.id)}
 						<li class="orphan-row">
 							<label>
 								<input type="checkbox" checked={orphanPicked.has(v.id)} onchange={(e) => pickOrphan(v.id, e.currentTarget.checked)} />
@@ -100,6 +102,7 @@
 						</li>
 					{/each}
 				</ul>
+				<ShowMore pager={orphanPager} total={data.orphanConversations.length} />
 			{:else}
 				<p class="orphan-empty">{$_("settings.dataSec.orphanEmpty")}</p>
 			{/if}

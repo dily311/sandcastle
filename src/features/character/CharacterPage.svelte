@@ -23,7 +23,7 @@
 	import CharacterEditor from "./CharacterEditor.svelte";
 	import CharacterGallery from "./CharacterGallery.svelte";
 	import { library, type Character, type Conversation } from "./library.svelte";
-	import { CONV_SORT_KEYS, CONV_SORT_LABEL, compareConversations, type ConvSortBy } from "./convSort";
+	import { CONV_SORT_KEYS, CONV_SORT_LABEL, sortConversations, type ConvSortBy } from "./convSort";
 	import { charActions, convActions } from "./actions";
 	import { fillNames, toBlocks } from "./format";
 	import { cgVariants, pickVariants } from "./cgVariants";
@@ -301,9 +301,11 @@
 			(convFilter === "read" && !!c.readMode) ||
 			(convFilter === "chat" && !c.readMode) ||
 			(convFilter.startsWith("folder:") && c.folderId === convFilter.slice(7));
-		return recent
-			.filter((c) => pass(c) && (!q || c.title.toLowerCase().includes(q)))
-			.sort((a, b) => compareConversations(a, b, convSort, convSort !== "name"));
+		return sortConversations(
+			recent.filter((c) => pass(c) && (!q || c.title.toLowerCase().includes(q))),
+			convSort,
+			convSort !== "name",
+		);
 	});
 	// 북마크 탭: 이 캐릭터의 대화마다 남긴 북마크 (대화 meta, 새로 읽지 않음)
 	const marks = $derived(recent.flatMap((c) => bookmarksOf(c).map((b) => ({ ...b, conv: c }))).sort((a, b) => b.createdAt - a.createdAt));

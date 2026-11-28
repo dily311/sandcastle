@@ -5,7 +5,7 @@
 	import type { PanicEntry } from "$ipc/bindings";
 	import { call, commands } from "$shared/ipc/client";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
-	import { Badge, Button, EmptyState, Segmented } from "$shared/ui";
+	import { Badge, Button, EmptyState, Segmented, ShowMore, Pager } from "$shared/ui";
 	import { logs, type LogEntry, type LogLevel } from "$shared/stores/log.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import Section from "./Section.svelte";
@@ -67,6 +67,12 @@ ${d}` : ""}`);
 			toasts.error($_("settings.more.copyFailToast"));
 		}
 	}
+	// 나눠 그리기 (1-K-4, Q7): 처음 몇 개만 그리고 끝에서 더. 거르기·찾기가 바뀌면 처음부터
+	const logPager = new Pager();
+	$effect(() => {
+		void level;
+		logPager.reset();
+	});
 </script>
 
 <Section title={$_("settings.logSec.title")} lead={$_("settings.logSec.lead")}>
@@ -87,7 +93,7 @@ ${d}` : ""}`);
 		/>
 	</div>
 	<Group flush>
-		{#each shown as l (l.id)}
+		{#each logPager.take(shown) as l (l.id)}
 			{@const d = detail(l)}
 			<div class="row">
 				<div class="line-wrap">
@@ -104,6 +110,7 @@ ${d}` : ""}`);
 		{:else}
 			<EmptyState title={$_("settings.logSec.emptyTitle")} description={$_("settings.logSec.emptyDesc")} />
 		{/each}
+		<ShowMore pager={logPager} total={shown.length} />
 	</Group>
 
 	<SyncRunsGroup />

@@ -95,14 +95,18 @@ class Library {
 		if (apis) this.apis = apis;
 	}
 
+	// id로 찾기: 목록이 바뀔 때 한 번 만든 색인 — 대화마다 캐릭터를 찾는 목록(사이드바 등)이 대화 수 × 캐릭터 수가 되지 않게 (1-K-4, Q7)
+	private charById = $derived(new Map(this.characters.map((c) => [c.id, c])));
+	private convById = $derived(new Map(this.conversations.map((c) => [c.id, c])));
+	private personaById = $derived(new Map(this.personas.map((p) => [p.id, p])));
 	character(id: string | null | undefined) {
-		return this.characters.find((c) => c.id === id);
+		return id ? this.charById.get(id) : undefined;
 	}
 	conversation(id: string | null | undefined) {
-		return this.conversations.find((c) => c.id === id);
+		return id ? this.convById.get(id) : undefined;
 	}
 	persona(id: string | null | undefined) {
-		return this.personas.find((p) => p.id === id);
+		return id ? this.personaById.get(id) : undefined;
 	}
 	/** 전역 기본 페르소나 (사이드바에서 고름, ADR-028) */
 	defaultPersonaId = $state<string | null>(null);

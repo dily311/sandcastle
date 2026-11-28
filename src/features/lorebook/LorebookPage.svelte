@@ -4,7 +4,7 @@
 	import { onMount } from "svelte";
 	// 로어북 화면: 책 목록 → 책 하나(이름·설명, 쓰는 곳, 항목 편집)
 	import { BookOpen, Check, ChevronRight, Download, Ellipsis, Funnel, Pencil, Plus, Search, Trash2, Upload } from "@lucide/svelte";
-	import { Avatar, Badge, Button, ContextMenu, EmptyState, ExportSplit, IconButton, Input, ListToolbar, SelectBar, SplitButton, Spinner, type MenuItem } from "$shared/ui";
+	import { Avatar, Badge, Button, ContextMenu, EmptyState, ExportSplit, IconButton, Input, ListToolbar, SelectBar, SplitButton, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
 	import { drops, extOf, storeFile } from "$app/drop.svelte";
 	import { JSON_FILES, pickFiles } from "$shared/ipc/dialog";
@@ -195,6 +195,22 @@
 		entryQuery = "";
 		openId = lorebook.addDraft(bookId).id;
 	}
+	// 나눠 그리기 (1-K-4, Q7): 처음 몇 개만 그리고 끝에서 더. 거르기·찾기가 바뀌면 처음부터
+	const entryPager = new Pager();
+	$effect(() => {
+		void bookId;
+		void filter;
+		void categoryFilter;
+		void entryQuery;
+		entryPager.reset();
+	});
+	const bookPager = new Pager();
+	$effect(() => {
+		void query;
+		void bookFilter;
+		void bookSort;
+		bookPager.reset();
+	});
 </script>
 
 {#if !lorebook.loaded}
@@ -238,7 +254,7 @@
 			<div class="center"><Spinner /></div>
 		{:else if shownEntries.length}
 			<ul class="entries">
-				{#each shownEntries as e, i (e.id)}
+				{#each entryPager.take(shownEntries) as e, i (e.id)}
 					<EntryItem
 						drag={sort.item(i)}
 						grip={sort.handle(i)}
@@ -251,6 +267,7 @@
 					/>
 				{/each}
 			</ul>
+			<ShowMore pager={entryPager} total={shownEntries.length} />
 		{:else}
 			<EmptyState title={entries.length ? $_("lorebook.noMatchEntryTitle") : $_("lorebook.noEntryTitle")} description={entries.length ? $_("lorebook.noMatchEntryDesc") : $_("lorebook.noEntryDesc")} />
 		{/if}
@@ -269,7 +286,7 @@
 		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(shown.map((b) => b.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} />{/if}
 		{#if lorebook.books.length}
 			<ul class="book-list">
-				{#each shown as b (b.id)}
+				{#each bookPager.take(shown) as b (b.id)}
 					{@const u = lorebook.usage(b.id)}
 					{@const n = lorebook.counts[b.id]}
 					{@const users = [...u.characters, ...u.personas]}
@@ -328,6 +345,7 @@
 					<li class="faint empty-row">{$_("lorebook.noMatchBook")}</li>
 				{/each}
 			</ul>
+			<ShowMore pager={bookPager} total={shown.length} />
 		{:else}
 			<EmptyState title={$_("lorebook.emptyTitle")} description={$_("lorebook.emptyDesc")}>
 				{#snippet icon()}<BookOpen />{/snippet}
