@@ -1365,9 +1365,32 @@ impl ChatManager {
             vec![]
         };
 
+        let regex = RegexProcessor::load(
+            db,
+            Some(&conv.character_id),
+            Some(&preset_id),
+            RegexMacros {
+                char_name: other.name.clone(),
+                user_name: me.name.clone(),
+            },
+        )
+        .await?;
+
         // 지난 대화 떠올리기: 보낼 때마다 질의 임베딩 1회가 자동 실행으로 듦 (사용자가 켠 스위치가 있을 때만). 실패하면 기억 없이 보냄
         let recall_meta = match recall_plan {
             Some(plan) => {
+                // 질의도 AI에게 보내는 글과 같게 저장용·프롬프트용 정규식을 거친다 (3-C-5-1)
+                let query_input = match already_stored {
+                    true => regex.apply(&input, RegexPlacement::UserInput, &[RegexTarget::Prompt], Some(0)),
+                    false => {
+                        let stored = regex.apply(&input, RegexPlacement::UserInput, &[RegexTarget::Stored], Some(0));
+                        regex.apply(&stored, RegexPlacement::UserInput, &[RegexTarget::Prompt], Some(0))
+                    }
+                };
+                let query_tail = plan
+                    .last_assistant
+                    .as_deref()
+                    .map(|t| regex.apply(t, RegexPlacement::AiOutput, &[RegexTarget::Prompt], Some(1)));
                 let (tasks, ai, store) = (
                     app.state::<Arc<crate::task::TaskManager>>(),
                     app.state::<Arc<AiService>>(),
@@ -1382,8 +1405,8 @@ impl ChatManager {
                     profile: &plan.profile,
                     conversation_id,
                     character_id: &conv.character_id,
-                    input: &input,
-                    last_assistant: plan.last_assistant.as_deref(),
+                    input: &query_input,
+                    last_assistant: query_tail.as_deref(),
                     window_ids: &plan.window,
                     reuse: plan.reuse.as_deref(),
                     chat_cancel: cancel,
@@ -1416,17 +1439,6 @@ impl ChatManager {
                 source: Some(crate::models::ai_service::PromptSource::of("regen_extra")),
             });
         }
-
-        let regex = RegexProcessor::load(
-            db,
-            Some(&conv.character_id),
-            Some(&preset_id),
-            RegexMacros {
-                char_name: other.name.clone(),
-                user_name: me.name.clone(),
-            },
-        )
-        .await?;
 
         // 새 입력은 저장용 정규식을 거쳐 먼저 저장한다 (응답이 실패해도 입력은 남는다)
         let mut user_msg = None;
