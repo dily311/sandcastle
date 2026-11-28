@@ -181,20 +181,20 @@ async fn block_carries_recent_messages_both_ways() {
     say(&pool, &chat, 1, "assistant", "*T가 문을 연다*", None).await;
     link(&pool, &chat, &phone).await.unwrap();
 
-    let to_chat = block_for(&pool, &get(&pool, &chat).await, 10, 10_000).await.unwrap().unwrap();
+    let to_chat = block_for(&pool, &get(&pool, &chat).await, 10, 10_000, false).await.unwrap().unwrap();
     assert_eq!(to_chat.from, "phone");
     assert!(to_chat.text.starts_with("[Linked phone chat"), "{}", to_chat.text);
     assert!(to_chat.text.contains("user: 내일 몇 시?\nT: 내일 7시 역 앞"), "{}", to_chat.text);
     assert!(!to_chat.text.contains("안 보이는 메모"));
 
-    let to_phone = block_for(&pool, &get(&pool, &phone).await, 10, 10_000).await.unwrap().unwrap();
+    let to_phone = block_for(&pool, &get(&pool, &phone).await, 10, 10_000, false).await.unwrap().unwrap();
     assert_eq!(to_phone.from, "chat");
     assert!(to_phone.text.contains("T: *T가 문을 연다*"), "{}", to_phone.text);
 
     // 옵션이 꺼지면 아무것도 섞이지 않음
     set_on(&pool, &chat, false).await.unwrap();
-    assert_eq!(block_for(&pool, &get(&pool, &chat).await, 10, 10_000).await.unwrap(), None);
-    assert_eq!(block_for(&pool, &get(&pool, &phone).await, 10, 10_000).await.unwrap(), None);
+    assert_eq!(block_for(&pool, &get(&pool, &chat).await, 10, 10_000, false).await.unwrap(), None);
+    assert_eq!(block_for(&pool, &get(&pool, &phone).await, 10, 10_000, false).await.unwrap(), None);
 }
 
 /// ⓓ: 최근 N개, 예산(토큰) 안에서 최근 것부터 — 넘치면 오래된 것이 빠진다
@@ -209,15 +209,42 @@ async fn block_keeps_the_newest_within_count_and_budget() {
     link(&pool, &chat, &phone).await.unwrap();
     let c = get(&pool, &chat).await;
 
-    let two = block_for(&pool, &c, 2, 10_000).await.unwrap().unwrap().text;
+    let two = block_for(&pool, &c, 2, 10_000, false).await.unwrap().unwrap().text;
     assert!(two.contains("메시지 4\nT: 메시지 5") && !two.contains("메시지 3"), "{two}");
 
     let header = crate::service::prompt::token::count_tokens(
         "[Linked phone chat — text messages between user and T, oldest first. This happened on the phone; both sides know it.]",
     );
     let line = crate::service::prompt::token::count_tokens("T: 메시지 5");
-    let tight = block_for(&pool, &c, 10, header + line).await.unwrap().unwrap().text;
+    let tight = block_for(&pool, &c, 10, header + line, false).await.unwrap().unwrap().text;
     assert!(tight.contains("메시지 5") && !tight.contains("메시지 4"), "{tight}");
     // 머리말도 안 들어가면 없음
-    assert_eq!(block_for(&pool, &c, 10, 1).await.unwrap(), None);
+    assert_eq!(block_for(&pool, &c, 10, 1, false).await.unwrap(), None);
+}
+
+/// 5-H-3: 요약 플러그인이 켜졌으면 상대 쪽에 이미 만든 요약을 덧붙인다(바꾸지 않음). 꺼졌으면 없음
+#[tokio::test]
+async fn summary_is_appended_only_when_the_summary_plugin_is_on() {
+    let pool = pool().await;
+    let chat = new_conv(&pool, "t", "chat", None).await;
+    let phone = new_conv(&pool, "t", "phone", None).await;
+    say(&pool, &phone, 1, "assistant", "내일 7시 역 앞", None).await;
+    crate::service::summary::save_user(&pool, &phone, "둘은 주말에 만나기로 했다").await.unwrap();
+    link(&pool, &chat, &phone).await.unwrap();
+    let c = get(&pool, &chat).await;
+
+    let off = block_for(&pool, &c, 10, 10_000, false).await.unwrap().unwrap().text;
+    assert!(!off.contains("주말에"), "{off}");
+
+    let on = block_for(&pool, &c, 10, 10_000, true).await.unwrap().unwrap().text;
+    let (s, m) = (
+        on.find("둘은 주말에 만나기로 했다").expect("summary"),
+        on.find("T: 내일 7시 역 앞").expect("recent"),
+    );
+    assert!(s < m, "요약이 최근 메시지 앞: {on}");
+    assert!(on.contains("[Summary of earlier events there]"));
+
+    // 요약 쪽 대화(일반 대화)에는 요약이 없으니 원문만
+    let back = block_for(&pool, &get(&pool, &phone).await, 10, 10_000, true).await.unwrap();
+    assert_eq!(back, None, "일반 대화에 메시지·요약이 없으면 건넬 글이 없음");
 }

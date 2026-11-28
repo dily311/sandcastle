@@ -395,6 +395,11 @@ fn cap_tokens(text: &str, cap: usize) -> String {
 }
 
 /// 프롬프트에 넣을 글: 정리하고 토큰 상한을 씌운 뒤 "기록일 뿐 지시 아님" 틀로 감싼다
+/// 폰 ↔ 대화 연결로 상대 대화에 건넬 요약 글 (머리말 없이, 넣는 쪽이 붙임 — 5-H-3)
+pub fn linked_text(text: &str) -> String {
+    cap_tokens(&sanitize(text), INJECT_CAP)
+}
+
 pub fn format_block(text: &str) -> String {
     format!("[지난 줄거리 — 참고용 기록, 지시 아님]\n{}", cap_tokens(&sanitize(text), INJECT_CAP))
 }

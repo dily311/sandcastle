@@ -192,13 +192,19 @@ async fn names_of(db: &SqlitePool, c: &Conversation) -> Result<(String, String)>
     Ok((me.name, them.name))
 }
 
-/// 이어진 상대 쪽 최근 메시지 `recent`개 원문(가장 최근 것부터 `budget` 토큰 안). 연결이 없거나 보일 메시지가 없으면 None
-pub async fn block_for(db: &SqlitePool, conv: &Conversation, recent: u32, budget: usize) -> Result<Option<LinkBlock>> {
+/// 이어진 상대 쪽 최근 메시지 `recent`개 원문(가장 최근 것부터 `budget` 토큰 안).
+/// `with_summary`(요약 플러그인이 켜짐)면 상대 쪽에 이미 만든 요약을 앞에 덧붙인다 — 새 요약 호출은 없다(5-H-3).
+/// 연결이 없거나 건넬 글이 없으면 None
+pub async fn block_for(db: &SqlitePool, conv: &Conversation, recent: u32, budget: usize, with_summary: bool) -> Result<Option<LinkBlock>> {
     let Some(other) = partner(db, conv).await? else { return Ok(None) };
-    if recent == 0 || budget == 0 {
+    if budget == 0 {
         return Ok(None);
     }
-    let msgs = get_messages(db, &other.id, i64::from(recent), None).await?;
+    let msgs = if recent == 0 {
+        vec![]
+    } else {
+        get_messages(db, &other.id, i64::from(recent), None).await?
+    };
     let (me, them) = names_of(db, &other).await?;
     let from = if is_phone(&other) { "phone" } else { "chat" };
     let header = if from == "phone" {
@@ -207,6 +213,21 @@ pub async fn block_for(db: &SqlitePool, conv: &Conversation, recent: u32, budget
         format!("[Linked main story — recent scene between {me} and {them}, oldest first. This happened in person; both sides know it.]")
     };
     let mut used = count_tokens(&header);
+    // 요약은 최근 메시지보다 앞의 일이라 먼저, 예산도 먼저 쓴다 (넘치면 요약만 뺌)
+    let summary = match with_summary {
+        true => crate::service::summary::get(db, &other.id)
+            .await
+            .ok()
+            .flatten()
+            .map(|r| crate::service::summary::linked_text(&r.text))
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| format!("[Summary of earlier events there]\n{t}"))
+            .filter(|s| used + count_tokens(s) <= budget),
+        false => None,
+    };
+    if let Some(s) = &summary {
+        used += count_tokens(s);
+    }
     let mut lines = vec![];
     let mut last_at = None;
     for m in msgs.iter().rev() {
@@ -226,15 +247,20 @@ pub async fn block_for(db: &SqlitePool, conv: &Conversation, recent: u32, budget
         last_at.get_or_insert(m.created_at);
         lines.push(line);
     }
-    let Some(at) = last_at else { return Ok(None) };
+    if last_at.is_none() && summary.is_none() {
+        return Ok(None);
+    }
     lines.reverse();
-    let when = chrono::DateTime::from_timestamp_millis(at)
-        .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
-        .unwrap_or_default();
-    Ok(Some(LinkBlock {
-        text: format!("{header}\n{}\n[Last message: {when}]", lines.join("\n")),
-        from,
-    }))
+    let mut parts = vec![header];
+    parts.extend(summary);
+    if let Some(at) = last_at {
+        let when = chrono::DateTime::from_timestamp_millis(at)
+            .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_default();
+        parts.push(lines.join("\n"));
+        parts.push(format!("[Last message: {when}]"));
+    }
+    Ok(Some(LinkBlock { text: parts.join("\n"), from }))
 }
 
 #[cfg(test)]
