@@ -1741,6 +1741,8 @@ impl ChatManager {
             }
         }
         let history: Vec<(String, String)> = context.history.iter().map(|h| (h.role.clone(), h.content.clone())).collect();
+        // 여러 캐릭터 대화: 로어북 '캐릭터' 분류의 등장인물 이름으로도 자른다 (AI가 그 사람 몫을 이어 쓴 것)
+        let cast = super::ghost::cast_names(&context.world_info);
         let samples = super::ghost::style_samples(&history);
         let instruction = super::ghost::build_instruction(&me.name, &other.name, brief.as_deref(), &samples, cfg);
 
@@ -1785,7 +1787,8 @@ impl ChatManager {
                 },
             )
             .await?;
-        super::ghost::clean_output(&response.content, &me.name, &other.name)
+        let others: Vec<&str> = std::iter::once(other.name.as_str()).chain(cast.iter().map(String::as_str)).collect();
+        super::ghost::clean_output(&response.content, &me.name, &others)
             .ok_or_else(|| AppError::validation("대필 결과가 비어 있음 — 다시 눌러 보세요", None).into())
     }
 

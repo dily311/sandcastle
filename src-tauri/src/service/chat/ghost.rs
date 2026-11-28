@@ -99,14 +99,34 @@ fn unwrap_quotes(s: &str) -> &str {
     s
 }
 
-/// 결과 정리: 앞의 "내 이름:" 말머리·감싼 따옴표를 벗기고, 상대 이름으로 시작하는 줄부터는 잘라 낸다(AI가 상대 몫까지 이어 쓴 것). 비면 None
-pub fn clean_output(text: &str, me: &str, other: &str) -> Option<String> {
+/// 등장인물로 보는 로어북 분류 (ADR-023)
+pub const CAST_CATEGORY: &str = "캐릭터";
+
+/// 여러 캐릭터 대화의 등장인물 이름: 켜진 로어북 '캐릭터' 분류 항목의 제목, 없으면 첫 키워드 (겹치면 한 번)
+pub fn cast_names(entries: &[crate::models::conversation::WorldInfoEntry]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for e in entries.iter().filter(|e| e.enabled && e.category.trim() == CAST_CATEGORY) {
+        let name = match e.comment.trim() {
+            "" => e.keys.first().map(|k| k.trim().to_string()).unwrap_or_default(),
+            c => c.to_string(),
+        };
+        if !name.is_empty() && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// 결과 정리: 앞의 "내 이름:" 말머리·감싼 따옴표를 벗기고, 다른 사람(상대·등장인물 `others`) 이름으로 시작하는 줄부터는
+/// 잘라 낸다(AI가 남의 몫까지 이어 쓴 것). 내 이름과 같은 이름은 자르지 않는다. 비면 None
+pub fn clean_output(text: &str, me: &str, others: &[&str]) -> Option<String> {
+    let others: Vec<&str> = others.iter().map(|o| o.trim()).filter(|o| !o.is_empty() && *o != me.trim()).collect();
     let mut lines: Vec<String> = vec![];
     for (i, line) in text.trim().lines().enumerate() {
         let mine = if i == 0 { strip_label(line, me) } else { None };
         let line = mine.unwrap_or_else(|| line.to_string());
-        if !other.trim().is_empty() && strip_label(&line, other).is_some() {
-            break; // 상대의 말을 쓰기 시작함 — 여기서부터 버림
+        if others.iter().any(|o| strip_label(&line, o).is_some()) {
+            break; // 다른 사람의 말을 쓰기 시작함 — 여기서부터 버림
         }
         lines.push(line);
     }
@@ -211,25 +231,64 @@ mod tests {
 
     #[test]
     fn output_loses_labels_quotes_and_the_other_sides_lines() {
-        assert_eq!(clean_output("민: 같이 가자.", "민", "아리아").as_deref(), Some("같이 가자."));
-        assert_eq!(clean_output("**민**: “좋아, 가자.”", "민", "아리아").as_deref(), Some("좋아, 가자."));
-        assert_eq!(clean_output("\"그래, 가자\"", "민", "아리아").as_deref(), Some("그래, 가자"));
+        assert_eq!(clean_output("민: 같이 가자.", "민", &["아리아"]).as_deref(), Some("같이 가자."));
+        assert_eq!(clean_output("**민**: “좋아, 가자.”", "민", &["아리아"]).as_deref(), Some("좋아, 가자."));
+        assert_eq!(clean_output("\"그래, 가자\"", "민", &["아리아"]).as_deref(), Some("그래, 가자"));
         assert_eq!(
-            clean_output("그래, 가자.\n아리아: 좋아요!\n(아리아가 웃었다)", "민", "아리아").as_deref(),
+            clean_output("그래, 가자.\n아리아: 좋아요!\n(아리아가 웃었다)", "민", &["아리아"]).as_deref(),
             Some("그래, 가자."),
             "상대 몫은 버림"
         );
         assert_eq!(
-            clean_output("그래, \"가자\" 하고 말했다", "민", "아리아").as_deref(),
+            clean_output("그래, \"가자\" 하고 말했다", "민", &["아리아"]).as_deref(),
             Some("그래, \"가자\" 하고 말했다"),
             "안쪽 따옴표는 그대로"
         );
         assert_eq!(
-            clean_output("아리아: 내가 먼저 말할게", "민", "아리아"),
+            clean_output("아리아: 내가 먼저 말할게", "민", &["아리아"]),
             None,
             "처음부터 상대 말이면 비었다고 봄"
         );
-        assert_eq!(clean_output("  \n ", "민", "아리아"), None);
-        assert_eq!(clean_output(&"가".repeat(5000), "민", "아리아").unwrap().chars().count(), MAX_OUTPUT_CHARS);
+        assert_eq!(clean_output("  \n ", "민", &["아리아"]), None);
+        assert_eq!(clean_output(&"가".repeat(5000), "민", &["아리아"]).unwrap().chars().count(), MAX_OUTPUT_CHARS);
+    }
+
+    /// 여러 캐릭터 대화 (5-D-1): 상대뿐 아니라 등장인물 이름으로 시작하는 줄부터 버림, 내 이름과 같은 등장인물은 무시
+    #[test]
+    fn output_is_cut_at_any_cast_name() {
+        let others = ["아리아", "유나", "민"];
+        assert_eq!(
+            clean_output("문을 열었다.\n유나: 나도 갈래!\n아리아: 좋아요.", "민", &others).as_deref(),
+            Some("문을 열었다.")
+        );
+        assert_eq!(
+            clean_output("민: 가자.\n민: 빨리.", "민", &others).as_deref(),
+            Some("가자.\n민: 빨리."),
+            "내 이름은 자르지 않음"
+        );
+    }
+
+    #[test]
+    fn cast_names_come_from_enabled_character_entries() {
+        let e = |comment: &str, keys: &[&str], category: &str, enabled: bool| crate::models::conversation::WorldInfoEntry {
+            id: comment.into(),
+            book_id: "b".into(),
+            keys: keys.iter().map(|k| k.to_string()).collect(),
+            secondary_keys: vec![],
+            content: String::new(),
+            enabled,
+            priority: 0,
+            constant: false,
+            comment: comment.into(),
+            category: category.into(),
+        };
+        let entries = [
+            e("유나", &["유나"], "캐릭터", true),
+            e("", &["세라", "S"], "캐릭터", true),
+            e("유나", &[], "캐릭터", true),
+            e("숲", &["숲"], "장소", true),
+            e("꺼짐", &["꺼짐"], "캐릭터", false),
+        ];
+        assert_eq!(cast_names(&entries), vec!["유나".to_string(), "세라".to_string()]);
     }
 }
