@@ -194,7 +194,7 @@
 	{:else}
 		<Group flush>
 			<EmptyState title={$_("settings.imageGenSec.presetGroup")} description={$_("settings.more2.noPresetsHint")}>
-				<Button size="sm" variant="primary" onclick={uploadPreset}>{#snippet icon()}<Upload />{/snippet}{$_("settings.imageGenSec.uploadImage")}</Button>
+				{#snippet action()}<Button size="sm" variant="primary" onclick={uploadPreset}>{#snippet icon()}<Upload />{/snippet}{$_("settings.imageGenSec.uploadImage")}</Button>{/snippet}
 			</EmptyState>
 		</Group>
 	{/if}

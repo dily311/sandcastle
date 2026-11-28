@@ -320,7 +320,7 @@
 			{:else}
 				<Group flush>
 					<EmptyState title={$_("settings.widgetSec.tabShimeji")} description={$_("settings.mascot.emptyDesc")}>
-						<Button size="sm" variant="primary" onclick={addMascot}>{#snippet icon()}<Plus />{/snippet}{$_("settings.mascot.createFirstBtn")}</Button>
+						{#snippet action()}<Button size="sm" variant="primary" onclick={addMascot}>{#snippet icon()}<Plus />{/snippet}{$_("settings.mascot.createFirstBtn")}</Button>{/snippet}
 					</EmptyState>
 				</Group>
 			{/if}
