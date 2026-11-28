@@ -605,7 +605,14 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 			apiFormat: "gemini",
 			baseUrl: "https://generativelanguage.googleapis.com/v1beta",
 			plugins: [],
-			memoryRecall: null,
+			// 회상 표시 확인용 (3-C-5-2): 같은 캐릭터의 다른 대화 첫 메시지 하나
+			memoryRecall: (() => {
+				const other = convs.find((x) => x.characterId === c.characterId && x.id !== c.id && x.mode !== "phone");
+				const first = other ? msgsOf(other.id)[0] : undefined;
+				return other && first
+					? { status: "used", reason: null, tokens: 120, hits: [{ conversationId: other.id, conversationTitle: other.title, firstMessageId: first.id, lastMessageId: first.id, score: 0.8, tokens: 120 }] }
+					: null;
+			})(),
 			summary: null,
 			cache: {
 				stablePrefixTokens: 640 + history,

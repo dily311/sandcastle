@@ -12,6 +12,7 @@
 		baseUrl = null,
 		price = undefined,
 		draftTokens = 0,
+		onopenhit,
 	}: {
 		usage: ContextUsage | null;
 		basis?: "current" | "last";
@@ -22,6 +23,8 @@
 		price?: ModelPriceInfo | null;
 		/** 입력칸에 작성 중인 글의 추정 토큰 */
 		draftTokens?: number;
+		/** 회상한 대화로 가기 (3-C-5-2). 없으면 이름만 */
+		onopenhit?: (conversationId: string, messageId: string) => void;
 	} = $props();
 
 	const n = (v: number) => v.toLocaleString();
@@ -147,7 +150,17 @@
 		{#if usage.memoryRecall}
 			<!-- 자동 회상 (3-C-5): 지난 대화에서 가져온 글 -->
 			{#if usage.memoryRecall.status === "used"}
-				<p class="faint small plugins">{$_("contextMeter.memoryRecalled", { values: { items: usage.memoryRecall.hits.map((h) => `${h.conversationTitle || $_("contextMeter.untitled")} ${n(h.tokens)}`).join(" · ") } })} <small>({basis === "last" ? $_("contextMeter.inChat") : $_("contextMeter.lastReply")} · {$_("contextMeter.totalTokens", { values: { count: n(usage.memoryRecall.tokens) } })})</small></p>
+				<p class="faint small plugins">
+					{$_("contextMeter.memoryRecalledLabel")}
+					{#each usage.memoryRecall.hits as h, i (h.conversationId + h.firstMessageId)}
+						{#if i > 0}·{/if}
+						{#if onopenhit}
+							<button type="button" class="hit" title={$_("contextMeter.openRecalledAria")} onclick={() => onopenhit(h.conversationId, h.firstMessageId)}>{h.conversationTitle || $_("contextMeter.untitled")}</button>
+						{:else}{h.conversationTitle || $_("contextMeter.untitled")}{/if}
+						{n(h.tokens)}
+					{/each}
+					<small>({basis === "last" ? $_("contextMeter.inChat") : $_("contextMeter.lastReply")} · {$_("contextMeter.totalTokens", { values: { count: n(usage.memoryRecall.tokens) } })})</small>
+				</p>
 			{:else}
 				<p class="faint small plugins">{$_("contextMeter.memorySkipped", { values: { reason: RECALL_REASON[usage.memoryRecall.reason ?? ""] ?? usage.memoryRecall.reason ?? "" } })}{#if basis === "current"} <small>({$_("contextMeter.lastReply")})</small>{/if}</p>
 			{/if}
@@ -426,5 +439,14 @@
 		flex-direction: column;
 		gap: 3px;
 		color: var(--text-muted);
+	}
+	.hit {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--accent-text);
+		font: inherit;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 </style>
