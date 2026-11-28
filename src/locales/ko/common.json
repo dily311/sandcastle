@@ -4,6 +4,8 @@
 		"error": "에러 페이지"
 	},
 	"common": {
+		"showMore": "더 보기",
+		"remainingCount": "({count}개 남음)",
 		"save": "저장",
 		"cancel": "취소",
 		"confirm": "확인",

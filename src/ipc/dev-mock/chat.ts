@@ -258,6 +258,16 @@ function addMsg(conv: Conv, role: "user" | "assistant", content: string, ago: nu
 	addMsg(p, "assistant", "제 오두막이에요\n조금 더 쉬어요", 8);
 }
 
+// 큰 데이터 확인용 (1-K-3, Q7): 주소에 ?many 를 붙이면 캐릭터·대화를 1500개씩 더한다 (미리보기 전용)
+// (?many=chars 또는 ?many=convs 면 그쪽만)
+const many = typeof location !== "undefined" ? new URLSearchParams(location.search).get("many") : null;
+if (many !== null) {
+	for (let i = 0; i < 1500; i++) {
+		if (many !== "convs") characters.push(character(`many${i}`, `테스트 캐릭터 ${i}`, `많은 데이터 확인용 ${i}`, { tags: [i % 2 ? "짝" : "홀"] }));
+		if (many !== "chars") addConv({ title: `세라 대화 ${i}`, characterId: "sera" }, 3000 + i);
+	}
+}
+
 const view = (c: Conv): Conversation_Serialize => {
 	const mine = messages.filter((m) => m.conversationId === c.id);
 	return { ...c, messageCount: mine.length, lastMessageAt: mine.length ? Math.max(...mine.map((m) => m.createdAt)) : null };

@@ -8,7 +8,7 @@
 	import { Camera, Copy, ImagePlus, Move, Pin, PinOff, X as XIcon } from "@lucide/svelte";
 	import { ChevronRight, Download, Ellipsis, Gamepad2, MessageSquarePlus, Pencil, Plus, Star, StarOff, Trash2, Upload, UserRound, Users } from "@lucide/svelte";
 	import type { GameProject_Serialize as GameProject } from "$ipc/bindings";
-	import { Avatar, Badge, Button, ContextMenu, ItemCard, ListToolbar, SelectBar, SplitButton, Dialog, EmptyState, IconButton, Segmented, Spinner, type MenuItem } from "$shared/ui";
+	import { Avatar, Badge, Button, ContextMenu, ItemCard, ListToolbar, SelectBar, SplitButton, Dialog, EmptyState, IconButton, Segmented, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import type { CharacterStats } from "$ipc/bindings";
@@ -52,6 +52,7 @@
 	$effect(() => {
 		if (!selecting) picked = new Set();
 	});
+	const nameOrder = new Intl.Collator("ko");
 	const lastActive = (id: string) => (library.convsOf(id)[0] ? lastAt(library.convsOf(id)[0]) : 0);
 	const allTags = $derived([...new Set(library.characters.flatMap((c) => c.tags))].sort((a, b) => a.localeCompare(b, "ko")));
 	const FILTERS = $derived([
@@ -74,13 +75,42 @@
 			(filter === "chat" && library.convsOf(c.id).length > 0) ||
 			(filter === "nochat" && !library.convsOf(c.id).length) ||
 			(filter.startsWith("tag:") && c.tags.includes(filter.slice(4)));
+		// 정렬 열쇠는 한 번만 구한다 — 비교마다 대화 색인을 읽으면 캐릭터 1500개에서 60ms 넘게 걸렸다 (1-K-3, Q7)
+		const rows = library.characters
+			.filter((c) => pass(c) && (!q || c.name.toLowerCase().includes(q) || c.tags.some((t) => t.toLowerCase().includes(q))))
+			.map((c) => ({ c, last: sort === "recent" ? lastActive(c.id) : 0 }));
+		type Row = (typeof rows)[number];
 		const by =
 			sort === "name"
-				? (a: Character, b: Character) => a.name.localeCompare(b.name, "ko")
+				? (a: Row, b: Row) => nameOrder.compare(a.c.name, b.c.name)
 				: sort === "new"
-					? (a: Character, b: Character) => b.createdAt - a.createdAt
-					: (a: Character, b: Character) => Number(b.favorite) - Number(a.favorite) || lastActive(b.id) - lastActive(a.id) || a.name.localeCompare(b.name, "ko");
-		return library.characters.filter((c) => pass(c) && (!q || c.name.toLowerCase().includes(q) || c.tags.some((t) => t.toLowerCase().includes(q)))).sort(by);
+					? (a: Row, b: Row) => b.c.createdAt - a.c.createdAt
+					: (a: Row, b: Row) => Number(b.c.favorite) - Number(a.c.favorite) || b.last - a.last || nameOrder.compare(a.c.name, b.c.name);
+		return rows.sort(by).map((r) => r.c);
+	});
+	// 나눠 그리기 (1-K-3): 거르기·정렬·찾기·캐릭터가 바뀌면 처음부터
+	const charPager = new Pager();
+	const convPager = new Pager();
+	const markPager = new Pager();
+	$effect(() => {
+		void query;
+		void filter;
+		void sort;
+		charPager.reset();
+	});
+	$effect(() => {
+		void charId;
+		void convQuery;
+		void convFilter;
+		void convSort;
+		convPager.reset();
+	});
+	$effect(() => {
+		void charId;
+		void markQuery;
+		void markFilter;
+		void markSort;
+		markPager.reset();
 	});
 	function pickChar(id: string) {
 		const next = new Set(picked);
@@ -558,7 +588,7 @@
 					</div>
 				{/if}
 				<ul class="recent marks">
-					{#each filteredMarks as b (b.conv.id + b.id)}
+					{#each markPager.take(filteredMarks) as b (b.conv.id + b.id)}
 						<li class="recent-row">
 							<button class="row-main" onclick={() => open(character.id, b.conv.id)}>
 								<span><b class="mark-text">{b.text}</b><small>{b.conv.title} · {relative(b.createdAt)}</small></span>
@@ -573,6 +603,7 @@
 						<li class="none">{marks.length ? $_("characterPage.noResults") : $_("characterPage.noMarksHint")}</li>
 					{/each}
 				</ul>
+				<ShowMore pager={markPager} total={filteredMarks.length} />
 			{:else if tab === "gallery"}
 				<CharacterGallery charId={character.id} />
 			{:else if tab === "stats"}
@@ -600,7 +631,7 @@
 					</div>
 				{/if}
 				<ul class="recent">
-					{#each filteredRecent as c (c.id)}
+					{#each convPager.take(filteredRecent) as c (c.id)}
 						<li class="recent-row" oncontextmenu={(e) => openConvMenu(e, c)}>
 							<button class="row-main" onclick={() => open(character.id, c.id)}>
 								<span><b>{c.title}</b><small title={absolute(lastAt(c))}>{$_("characterPage.lastActiveMeta", { values: { when: relative(lastAt(c)), count: c.messageCount } })}</small></span>
@@ -614,6 +645,7 @@
 						<li class="none">{recent.length ? $_("characterPage.noResults") : $_("characterPage.noConvsYet")}</li>
 					{/each}
 				</ul>
+				<ShowMore pager={convPager} total={filteredRecent.length} />
 			{/if}
 		</div>
 	</div>
@@ -639,7 +671,7 @@
 			</EmptyState>
 		{:else}
 			<div class="grid">
-				{#each list as ch (ch.id)}
+				{#each charPager.take(list) as ch (ch.id)}
 					{@const convs = library.convsOf(ch.id)}
 					{@const cardImg = fileSrc(ch.avatar) ?? fileSrc(ch.cover)}
 					{@const imgPos = ch.avatar && ch.avatarFit ? `${ch.avatarFit.x ?? 50}% ${ch.avatarFit.y ?? 50}%` : !ch.avatar && ch.cover ? `center ${ch.coverY ?? 50}%` : undefined}
@@ -673,6 +705,7 @@
 				{:else}
 					<p class="none">{$_("characterPage.noResults")}</p>
 				{/each}
+				<ShowMore pager={charPager} total={list.length} />
 			</div>
 		{/if}
 	</div>

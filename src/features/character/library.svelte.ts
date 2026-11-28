@@ -116,8 +116,21 @@ class Library {
 		this.defaultPersonaId = id;
 	}
 	/** 최근 활동 순 (폰 대화는 폰 화면에서만 보임) */
-	convsOf(charId: string) {
-		return this.conversations.filter((c) => c.characterId === charId && c.mode !== "phone").sort((a, b) => lastAt(b) - lastAt(a));
+	/** 캐릭터별 일반 대화(최근 순). 목록이 바뀔 때 한 번만 만든다 — 캐릭터 목록 정렬이 캐릭터마다 부르므로 (1-K-3, Q7) */
+	private convIndex = $derived.by(() => {
+		const out = new Map<string, Conversation[]>();
+		for (const c of this.conversations) {
+			if (c.mode === "phone") continue;
+			const list = out.get(c.characterId);
+			if (list) list.push(c);
+			else out.set(c.characterId, [c]);
+		}
+		for (const list of out.values()) list.sort((a, b) => lastAt(b) - lastAt(a));
+		return out;
+	});
+	/** 읽기 전용 (고치려면 복사해서) */
+	convsOf(charId: string): readonly Conversation[] {
+		return this.convIndex.get(charId) ?? [];
 	}
 	foldersOf(charId: string) {
 		return this.folders.filter((f) => f.characterId === charId);

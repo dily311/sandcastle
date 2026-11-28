@@ -4,6 +4,8 @@
 		"error": "Error Page"
 	},
 	"common": {
+		"showMore": "Show more",
+		"remainingCount": "({count} more)",
 		"save": "Save",
 		"cancel": "Cancel",
 		"confirm": "Confirm",

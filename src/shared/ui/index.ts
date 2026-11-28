@@ -32,3 +32,5 @@ export { default as SelectBar } from "./SelectBar.svelte";
 export { default as ItemCard } from "./ItemCard.svelte";
 export { default as ProviderIcon, providerOf } from "./ProviderIcon.svelte";
 export { default as ProfilePicker, type ProfileOption } from "./ProfilePicker.svelte";
+export { default as ShowMore } from "./ShowMore.svelte";
+export { Pager, PAGE_BATCH } from "./pager.svelte";
