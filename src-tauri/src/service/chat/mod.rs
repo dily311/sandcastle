@@ -1,3 +1,4 @@
+pub mod cast;
 pub mod chat_images;
 pub mod chat_manager;
 pub mod chat_task;

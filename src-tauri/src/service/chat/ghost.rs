@@ -99,24 +99,6 @@ fn unwrap_quotes(s: &str) -> &str {
     s
 }
 
-/// 등장인물로 보는 로어북 분류 (ADR-023)
-pub const CAST_CATEGORY: &str = "캐릭터";
-
-/// 여러 캐릭터 대화의 등장인물 이름: 켜진 로어북 '캐릭터' 분류 항목의 제목, 없으면 첫 키워드 (겹치면 한 번)
-pub fn cast_names(entries: &[crate::models::conversation::WorldInfoEntry]) -> Vec<String> {
-    let mut out: Vec<String> = vec![];
-    for e in entries.iter().filter(|e| e.enabled && e.category.trim() == CAST_CATEGORY) {
-        let name = match e.comment.trim() {
-            "" => e.keys.first().map(|k| k.trim().to_string()).unwrap_or_default(),
-            c => c.to_string(),
-        };
-        if !name.is_empty() && !out.contains(&name) {
-            out.push(name);
-        }
-    }
-    out
-}
-
 /// 결과 정리: 앞의 "내 이름:" 말머리·감싼 따옴표를 벗기고, 다른 사람(상대·등장인물 `others`) 이름으로 시작하는 줄부터는
 /// 잘라 낸다(AI가 남의 몫까지 이어 쓴 것). 내 이름과 같은 이름은 자르지 않는다. 비면 None
 pub fn clean_output(text: &str, me: &str, others: &[&str]) -> Option<String> {
@@ -266,29 +248,5 @@ mod tests {
             Some("가자.\n민: 빨리."),
             "내 이름은 자르지 않음"
         );
-    }
-
-    #[test]
-    fn cast_names_come_from_enabled_character_entries() {
-        let e = |comment: &str, keys: &[&str], category: &str, enabled: bool| crate::models::conversation::WorldInfoEntry {
-            id: comment.into(),
-            book_id: "b".into(),
-            keys: keys.iter().map(|k| k.to_string()).collect(),
-            secondary_keys: vec![],
-            content: String::new(),
-            enabled,
-            priority: 0,
-            constant: false,
-            comment: comment.into(),
-            category: category.into(),
-        };
-        let entries = [
-            e("유나", &["유나"], "캐릭터", true),
-            e("", &["세라", "S"], "캐릭터", true),
-            e("유나", &[], "캐릭터", true),
-            e("숲", &["숲"], "장소", true),
-            e("꺼짐", &["꺼짐"], "캐릭터", false),
-        ];
-        assert_eq!(cast_names(&entries), vec!["유나".to_string(), "세라".to_string()]);
     }
 }
