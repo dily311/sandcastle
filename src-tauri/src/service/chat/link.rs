@@ -305,7 +305,7 @@ pub async fn block_for(
         // 요약이 켜져 있으면 그 턴의 요약(peekSummary)만 (5-H-5)
         let line = if is_peek(m.meta.as_ref()) {
             match peek_summary_of(m.meta.as_ref()).filter(|_| with_summary) {
-                Some(s) => format!("[Summary of a chat they had: {s}]"),
+                Some(s) => app_prompts::peek_summary_line(s, preset),
                 None => continue,
             }
         } else {

@@ -876,6 +876,10 @@ export type AppPrompts_Deserialize = {
 	phoneLinkPhone?: PromptSlot,
 	/**  폰 ↔ 대화 연결 (5-H-8): 폰 대화가 받는 연결된 일반 대화의 글 틀 (같은 자리표시, {{link_clock}}은 비어 있음) */
 	phoneLinkChat?: PromptSlot,
+	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
+	peekSummary?: PromptSlot,
+	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
+	peekSummaryLine?: PromptSlot,
 };
 
 /**  앱이 AI에 보내는 고정 지시문. 자리마다 사용자가 여러 개 만들어 두고 하나를 고른다 (고르지 않으면 기본값) */
@@ -913,6 +917,10 @@ export type AppPrompts_Serialize = {
 	phoneLinkPhone: PromptSlot,
 	/**  폰 ↔ 대화 연결 (5-H-8): 폰 대화가 받는 연결된 일반 대화의 글 틀 (같은 자리표시, {{link_clock}}은 비어 있음) */
 	phoneLinkChat: PromptSlot,
+	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
+	peekSummary: PromptSlot,
+	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
+	peekSummaryLine: PromptSlot,
 };
 
 export type AppSetting = AppSetting_Serialize | AppSetting_Deserialize;

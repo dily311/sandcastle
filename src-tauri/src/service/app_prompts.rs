@@ -129,6 +129,19 @@ pub const DEFAULT_PHONE_LINK_CHAT: &str =
 {{link_messages}}
 [Last message: {{link_last}}]";
 
+/// 엿보기 요약 지시 (5-H-9): 요약 플러그인이 켜졌고 그 폰 방이 일반 대화와 이어졌을 때만 엿보기 규칙의 형식 목록 끝에 붙는다
+pub const DEFAULT_PEEK_SUMMARY: &str = "- After the messages, add one last line `<summary>…</summary>`: one or two sentences in the third person and past tense on what the two of them talked about or agreed on in these new messages. It is a private note, not a message.";
+
+/// 연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약)
+pub const DEFAULT_PEEK_SUMMARY_LINE: &str = "[Summary of a chat they had: {{peek_summary}}]";
+
+pub fn peek_summary(preset: &PresetPrompts) -> String {
+    pick_in(preset, "peekSummary", |p| &p.peek_summary, DEFAULT_PEEK_SUMMARY)
+}
+pub fn peek_summary_line(summary: &str, preset: &PresetPrompts) -> String {
+    pick_in(preset, "peekSummaryLine", |p| &p.peek_summary_line, DEFAULT_PEEK_SUMMARY_LINE).replace("{{peek_summary}}", summary)
+}
+
 /// 연결 글 틀 (from = 상대가 "phone"이면 폰 대화의 글, 아니면 일반 대화의 글)
 pub fn phone_link(from: &str, preset: &PresetPrompts) -> String {
     match from {
@@ -193,6 +206,8 @@ impl PresetPrompts {
         "phoneSns",
         "phoneLinkPhone",
         "phoneLinkChat",
+        "peekSummary",
+        "peekSummaryLine",
         "gameRules",
         "sceneRules",
     ];
@@ -258,6 +273,8 @@ pub fn defaults() -> AppPrompts {
         phone_sns: default_slot(DEFAULT_PHONE_SNS),
         phone_link_phone: default_slot(DEFAULT_PHONE_LINK_PHONE),
         phone_link_chat: default_slot(DEFAULT_PHONE_LINK_CHAT),
+        peek_summary: default_slot(DEFAULT_PEEK_SUMMARY),
+        peek_summary_line: default_slot(DEFAULT_PEEK_SUMMARY_LINE),
     }
 }
 
@@ -361,5 +378,22 @@ mod phone_link_tests {
         let mine = PresetPrompts::from_settings(Some(&serde_json::json!({ "appPrompts": { "phoneLinkPhone": "MY {{link_messages}}" } })));
         assert_eq!(phone_link("phone", &mine), "MY {{link_messages}}");
         assert!(phone_link("chat", &mine).starts_with("[Linked main story"));
+    }
+}
+
+#[cfg(test)]
+mod peek_summary_tests {
+    use super::*;
+
+    /// 5-H-9: 엿보기 요약 지시·한 줄은 프리셋이 고친 글이 먼저, {{peek_summary}}를 채움
+    #[test]
+    fn peek_summary_slots_follow_preset_and_fill() {
+        assert!(peek_summary(&NO_PRESET).contains("<summary>"));
+        assert_eq!(peek_summary_line("They met.", &NO_PRESET), "[Summary of a chat they had: They met.]");
+        let mine = PresetPrompts::from_settings(Some(
+            &serde_json::json!({ "appPrompts": { "peekSummary": "MY RULE", "peekSummaryLine": "(폰) {{peek_summary}}" } }),
+        ));
+        assert_eq!(peek_summary(&mine), "MY RULE");
+        assert_eq!(peek_summary_line("만남", &mine), "(폰) 만남");
     }
 }

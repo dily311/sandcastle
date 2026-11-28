@@ -140,6 +140,8 @@
 			<!-- 연결 글 틀 (5-H-8): 프리셋 > 여기 > 기본값 -->
 			<PromptSlotEditor key="phoneLinkPhone" desc={$_("phoneExtra.linkPhonePromptDesc")} vars={"{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}"} />
 			<PromptSlotEditor key="phoneLinkChat" desc={$_("phoneExtra.linkChatPromptDesc")} vars={"{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}"} />
+			<PromptSlotEditor key="peekSummary" desc={$_("phoneExtra.peekSummaryPromptDesc")} vars={"<summary>"} />
+			<PromptSlotEditor key="peekSummaryLine" desc={$_("phoneExtra.peekSummaryLineDesc")} vars={"{{peek_summary}}"} />
 		</section>
 
 		<section>

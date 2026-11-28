@@ -123,6 +123,8 @@
 		"linkBudgetLabel": "Context share (%)",
 		"linkPhonePromptDesc": "What the main chat receives from its linked phone chat. Lines whose placeholders are all empty are dropped",
 		"linkChatPromptDesc": "What the phone chat receives from its linked main chat",
+		"peekSummaryPromptDesc": "Asks the peek reply to end with a summary of the turn. Added only when summaries are on and this room is linked to a chat",
+		"peekSummaryLineDesc": "The line that stands in for a peek turn in the link text",
 		"openBtn": "Open",
 		"deletePhotoTitle": "Delete Photo",
 		"deletePhotoMsg": "Delete this image file? (Also removed from Images gallery.)",

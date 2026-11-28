@@ -113,10 +113,6 @@ pub fn apply_sides(ctx: &mut ChatContext, me: &Side, other: &Side) {
     ctx.main_prompt = other.main_prompt.clone();
 }
 
-/// 엿보기 응답 끝에 AI가 쓰게 하는 요약 지시 (5-H-5, ADR-034 ⑤ⓒ). 요약 플러그인이 켜지고 일반 대화와 이어졌을 때만 붙인다
-const PEEK_SUMMARY_RULE: &str = "\n- After the messages, add one last line `<summary>…</summary>`: one or two sentences in the third person and past tense \
-     on what the two of them talked about or agreed on in these new messages. It is a private note, not a message.";
-
 /// 엿보기 응답에서 `<summary>` 태그를 뗀다 (본문, 요약). 여러 개면 마지막 것
 pub fn take_peek_summary(text: &str) -> (String, Option<String>) {
     let lower = text.to_ascii_lowercase();
@@ -142,8 +138,8 @@ pub fn take_peek_summary(text: &str) -> (String, Option<String>) {
     (out, summary)
 }
 
-/// 엿보기용 규칙. 두 사람 모두 AI가 씀. `with_summary`면 끝에 `<summary>` 한 줄을 쓰게 함
-pub fn peek_rule(me: &Side, other: &Side, with_summary: bool) -> String {
+/// 엿보기용 규칙. 두 사람 모두 AI가 씀. `summary_rule`(앱 프롬프트 `peekSummary`)이 있으면 형식 목록 끝에 붙임
+pub fn peek_rule(me: &Side, other: &Side, summary_rule: Option<&str>) -> String {
     let rule = format!(
         "[Messenger peek]\nContinue the smartphone messenger chat between {me} and {other}. You write the messages of both people.\n\
          - Write the next 2 to 6 messages. One person may send several in a row.\n\
@@ -155,10 +151,10 @@ pub fn peek_rule(me: &Side, other: &Side, with_summary: bool) -> String {
         me_desc = me.description.trim(),
         other_desc = other.description.trim(),
     );
-    match with_summary {
+    match summary_rule.map(str::trim).filter(|r| !r.is_empty()) {
         // 지시 줄은 형식 목록 끝(인물 설명 앞)에
-        true => rule.replacen("\n\n[", &format!("{PEEK_SUMMARY_RULE}\n\n["), 1),
-        false => rule,
+        Some(r) => rule.replacen("\n\n[", &format!("\n{r}\n\n["), 1),
+        None => rule,
     }
 }
 
@@ -296,8 +292,8 @@ mod tests {
             name: "Sera".into(),
             ..me.clone()
         };
-        let off = peek_rule(&me, &other, false);
-        let on = peek_rule(&me, &other, true);
+        let off = peek_rule(&me, &other, None);
+        let on = peek_rule(&me, &other, Some(crate::service::app_prompts::DEFAULT_PEEK_SUMMARY));
         assert!(!off.contains("<summary>"));
         // 형식 목록까지는 같고, 요약 지시가 인물 설명 앞에 더해짐
         let head = &off[..off.find("\n\n[").unwrap()];

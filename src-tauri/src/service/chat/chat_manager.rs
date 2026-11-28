@@ -1896,7 +1896,14 @@ impl ChatManager {
         // 엿보기 요약 (5-H-5, ADR-034 ⓒ): 요약 플러그인이 켜졌고 일반 대화와 이어졌을 때만 — 보낼 곳이 없으면 토큰만 늚
         let with_summary =
             crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SUMMARY) && super::link::partner(db, &conv).await.ok().flatten().is_some();
-        context.system_rules.push(phone_sides::peek_rule(&me, &other, with_summary));
+        // 지시 글은 앱 프롬프트 peekSummary (프리셋 > 전역 > 기본값, 5-H-9) — 요약을 쓸 때만 프리셋을 읽는다
+        let summary_rule = match with_summary {
+            true => Some(crate::service::app_prompts::peek_summary(
+                &crate::service::app_prompts::PresetPrompts::load(db, &preset_id).await,
+            )),
+            false => None,
+        };
+        context.system_rules.push(phone_sides::peek_rule(&me, &other, summary_rule.as_deref()));
 
         let gen_started = now_ms();
         let mut received = String::new();
