@@ -227,7 +227,7 @@ mod tests {
         // 기본 단가표에 있으면 그쪽이 먼저 (날짜별 인상도 표의 값)
         assert_eq!(default_price_on("gemini-4-argon", "2026-12-01").map(|p| p.input), Some(4.0));
         // 목록에 단가를 적지 않은 모델은 계속 단가 없음
-        assert!(default_price_on("gemini-4-neon", TODAY).is_none());
+        assert!(default_price_on("gpt-5.6-luna", TODAY).is_none());
     }
 
     #[test]

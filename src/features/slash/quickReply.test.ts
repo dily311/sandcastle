@@ -23,9 +23,9 @@ describe("빠른 답장 범위", () => {
 		const mixed = [set("c2", "character", "ch", undefined, true, 2), set("p1", "preset", "app-preset", undefined, true, 1), set("g2", "global", null, undefined, true, 5), set("c1", "character", "ch", undefined, true, 0), set("g1", "global", null, undefined, true, 1)];
 		expect(setsInScope(conv(), mixed).map((s: { id: string }) => s.id)).toEqual(["g1", "g2", "p1", "c1", "c2"]);
 	});
-	it("대화에서 끈 세트(meta.quickReplyOff)는 빼되, 범위 목록에는 남는다 (다시 켤 수 있게)", () => {
-		expect(setsFor(conv({ quickReplyOff: ["c"] }), SETS).map((s: { id: string }) => s.id)).toEqual(["g", "p"]);
-		expect(setsInScope(conv({ quickReplyOff: ["c"] }), SETS).map((s: { id: string }) => s.id)).toContain("c");
+	it("꺼 둔 세트는 버튼에서 빠지되, 범위 목록에는 남는다 (다시 켤 수 있게)", () => {
+		expect(setsFor(conv(), SETS).map((s: { id: string }) => s.id)).not.toContain("off");
+		expect(setsInScope(conv(), SETS).map((s: { id: string }) => s.id)).toContain("off");
 	});
 	it("검색: 이름·내용·세트 이름에서 모든 낱말을 찾는다, 숨긴 버튼은 빠짐", () => {
 		const s = [set("a", "global", null, [item("1", "빠른 지시", "/input 내용? | /gen {{pipe}}"), item("2", "인사", "안녕 반가워"), item("3", "숨김", "x", true)])];

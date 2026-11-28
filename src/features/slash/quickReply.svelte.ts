@@ -1,5 +1,5 @@
 // 빠른 답장 (5-E-20-5-3·4, ADR-025): 세트는 DB(quick_reply_sets), 정규식처럼 전역·프리셋·캐릭터 전용.
-// 대화에 보이는 세트 = 켜 둔 세트 중 전역 + 이 대화 캐릭터 전용 + 이 대화 프리셋 전용, 대화에서 끈 것(meta.quickReplyOff)은 뺌.
+// 대화에 보이는 세트 = 켜 둔 세트 중 전역 + 이 대화 캐릭터 전용 + 이 대화 프리셋 전용. 끄기는 세트 자체(enabled)로만 한다.
 // 누르면: `/`로 시작하면 스크립트, 아니면 세트의 autoSend에 따라 보내기(AI 답장 요금) 또는 입력칸에 넣기.
 import type { QuickReplySetInput, QuickReplySet_Serialize as QuickReplySet, QuickReply_Serialize as QuickReply } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";

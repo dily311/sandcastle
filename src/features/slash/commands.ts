@@ -9,7 +9,7 @@ import { toasts } from "$shared/stores/toast.svelte";
 import { pluginSetting } from "$shared/stores/aiTools.svelte";
 import { library } from "$features/character/library.svelte";
 import type { ChatSession } from "$features/character/session.svelte";
-import { quickReplies, toInput } from "./quickReply.svelte";
+import { quickReplies } from "./quickReply.svelte";
 import { slashRuns } from "./running.svelte";
 import { ghost } from "$features/ghost/ghost.svelte";
 import { plugins } from "$shared/stores/plugins.svelte";
@@ -148,15 +148,8 @@ export function slashEnv(session: ChatSession, opts: SlashOpts = {}): ScriptEnv 
 		if (!s) throw new ScriptError(tr("slash.qrSetNotFound", { name }));
 		return s;
 	};
-	const setEnabled = async (name: string, on: boolean) => {
-		const s = setOf(name);
-		await quickReplies.save(toInput({ ...s, enabled: on }));
-	};
-	const setInChat = async (name: string, on: boolean) => {
-		const s = setOf(name);
-		const off = ((conv()?.meta as { quickReplyOff?: string[] } | null)?.quickReplyOff ?? []).filter((x) => x !== s.id);
-		await library.patchMeta(convId, { quickReplyOff: on ? off : [...off, s.id] });
-	};
+	// 대화별 끄기는 없다(세트 자체의 켜기/끄기만) — qr-chat-set-*도 SillyTavern 스크립트 호환으로 같은 일을 한다
+	const setEnabled = (name: string, on: boolean) => quickReplies.toggle(setOf(name).id, on);
 
 	const commandsTable: Record<string, Handler> = {
 		// 보내기 (AI를 부르지 않음)
@@ -277,8 +270,8 @@ export function slashEnv(session: ChatSession, opts: SlashOpts = {}): ScriptEnv 
 		// 빠른 답장 세트 켜고 끄기: /qr-set-on 이름 (전체), /qr-chat-set-on 이름 (이 대화)
 		"qr-set-on": ({ unnamed }) => setEnabled(text(unnamed), true),
 		"qr-set-off": ({ unnamed }) => setEnabled(text(unnamed), false),
-		"qr-chat-set-on": ({ unnamed }) => setInChat(text(unnamed), true),
-		"qr-chat-set-off": ({ unnamed }) => setInChat(text(unnamed), false),
+		"qr-chat-set-on": ({ unnamed }) => setEnabled(text(unnamed), true),
+		"qr-chat-set-off": ({ unnamed }) => setEnabled(text(unnamed), false),
 		// 메시지 정리
 		del: async ({ unnamed }) => {
 			const n = Math.max(1, Number(text(unnamed)) || 1);
