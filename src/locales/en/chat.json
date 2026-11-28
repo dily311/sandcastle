@@ -308,6 +308,8 @@
 		"phoneLinkPickAria": "Linked chat",
 		"phoneLinkNone": "No linked chat",
 		"phoneLinkNoCandidates": "No chats to link",
+		"phoneLinkOpenAria": "Open linked chat",
+		"phoneLinkClockLabel": "Story time",
 		"apiConvAria": "API for this chat",
 		"openApiSettingsAria": "Open API settings",
 		"modelLabel": "Model",

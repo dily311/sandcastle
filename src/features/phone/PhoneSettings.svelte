@@ -62,6 +62,10 @@
 		const time = plug?.phone.customTime || nowTimeStr();
 		void save("phone", { customDatetimeEnabled: v, customDate: date, customTime: time });
 	}
+	const clampInt = (v: string, min: number, max: number, fallback: number) => {
+		const n = Math.round(Number(v));
+		return Number.isFinite(n) && v.trim() !== "" ? Math.min(max, Math.max(min, n)) : fallback;
+	};
 	function resetClockToNow() {
 		void save("phone", { customDate: nowDateStr(), customTime: nowTimeStr() });
 	}
@@ -118,6 +122,21 @@
 			<p class="hint">
 				{$_("phoneExtra.clockMacroHint")}
 			</p>
+		</section>
+
+		<!-- 폰 ↔ 대화 연결 (5-H-6, ADR-034 ⓓ): 이어진 상대 쪽 글을 얼마나 건넬지 -->
+		<section>
+			<h4>{$_("phoneExtra.linkHeading")}</h4>
+			<div class="dt-grid">
+				<label class="field">
+					<span>{$_("phoneExtra.linkRecentLabel")}</span>
+					<Input type="number" min="0" max="50" value={String(plug.phone.linkRecent ?? 10)} aria-label={$_("phoneExtra.linkRecentLabel")} onchange={(e) => save("phone", { linkRecent: clampInt(e.currentTarget.value, 0, 50, 10) })} />
+				</label>
+				<label class="field">
+					<span>{$_("phoneExtra.linkBudgetLabel")}</span>
+					<Input type="number" min="1" max="50" value={String(plug.phone.linkBudgetPercent ?? 10)} aria-label={$_("phoneExtra.linkBudgetLabel")} onchange={(e) => save("phone", { linkBudgetPercent: clampInt(e.currentTarget.value, 1, 50, 10) })} />
+				</label>
+			</div>
 		</section>
 
 		<section>

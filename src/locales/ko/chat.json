@@ -308,6 +308,8 @@
 		"phoneLinkPickAria": "연결할 대화",
 		"phoneLinkNone": "연결된 대화 없음",
 		"phoneLinkNoCandidates": "이을 수 있는 대화가 없음",
+		"phoneLinkOpenAria": "연결된 대화 열기",
+		"phoneLinkClockLabel": "이야기 시각",
 		"apiConvAria": "이 대화의 API",
 		"openApiSettingsAria": "API 설정 열기",
 		"modelLabel": "모델",
