@@ -151,7 +151,7 @@ pub fn crossed_minute_of_day(from_seconds: i64, to_seconds: i64, minute: u32) ->
 impl Condition {
     pub fn eval(&self, s: &EngineState) -> bool {
         match self {
-            Condition::FlagGte { key, value } => s.flags.get(key).and_then(|v| v.as_f64()).map_or(false, |v| v >= *value as f64),
+            Condition::FlagGte { key, value } => s.flags.get(key).and_then(|v| v.as_f64()).is_some_and(|v| v >= *value as f64),
             Condition::FlagEq { key, value } => s.flags.get(key) == Some(value),
             Condition::MinTime { seconds } => s.game_time >= *seconds,
             Condition::InLocation { location_id } => s.location_id.as_deref() == Some(location_id.as_str()),
@@ -247,8 +247,8 @@ pub fn roll_encounter<R: Rng>(
     let idx: Vec<usize> = entries
         .iter()
         .enumerate()
-        .filter(|(_, e)| e.time_period_id.as_deref().map_or(true, |p| p == state.time_period_id))
-        .filter(|(_, e)| e.weather_id.as_deref().map_or(true, |w| w == state.weather_id))
+        .filter(|(_, e)| e.time_period_id.as_deref().is_none_or(|p| p == state.time_period_id))
+        .filter(|(_, e)| e.weather_id.as_deref().is_none_or(|w| w == state.weather_id))
         .filter(|(_, e)| !cooling_down.contains(&e.event_id))
         .filter(|(_, e)| e.conditions.iter().all(|c| c.eval(state)))
         .map(|(i, _)| i)
@@ -459,7 +459,7 @@ mod tests {
         assert_eq!(resolve_time_period(&periods, 300 * 60), Some("dawn".into()));
         assert_eq!(resolve_time_period(&periods, 600 * 60), Some("day".into()));
         assert_eq!(resolve_time_period(&periods, 23 * 3600), Some("night".into())); // 23:00
-        assert_eq!(resolve_time_period(&periods, 1 * 3600), Some("night".into()));
+        assert_eq!(resolve_time_period(&periods, 3600), Some("night".into()));
         // 01:00 (자정 넘김)
     }
 
@@ -507,7 +507,7 @@ mod tests {
         let changes = plan_ai_changes(&flags, &effect, &rules, 5);
         // set은 max_step(3) 때문에 9→6, add는 그 뒤가 아니라 원래 flags 기준으로 9+3→10(max)
         assert!(changes.iter().all(|(k, _, _)| k == "affection"));
-        assert!(changes.iter().all(|(_, _, new)| new.as_i64().map_or(false, |n| (0..=10).contains(&n))));
+        assert!(changes.iter().all(|(_, _, new)| new.as_i64().is_some_and(|n| (0..=10).contains(&n))));
     }
 
     #[test]

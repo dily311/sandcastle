@@ -39,9 +39,9 @@ fn get_timestamp(time: SystemTime) -> i64 {
     time.duration_since(UNIX_EPOCH).map_err(|e| e.to_string()).unwrap().as_secs() as i64
 }
 pub fn get_mtime(path: &Path) -> i64 {
-    let metadata = fs::metadata(&path).ok();
-    let mtime = metadata.and_then(|m| m.modified().ok()).map(|t| get_timestamp(t)).unwrap_or(0);
-    mtime
+    let metadata = fs::metadata(path).ok();
+
+    metadata.and_then(|m| m.modified().ok()).map(get_timestamp).unwrap_or(0)
 }
 
 fn delete_album_art(cache_dir: &PathBuf, file_name: &str) -> Result<(), AppError> {
@@ -64,9 +64,9 @@ pub fn save_album_art_with_options(picture: &Picture, file_name: &str, cache_dir
     }
     let buffer = picture.data();
 
-    save_image_to_thumbnail(save_dir.clone().join("512"), &file_name, buffer, 512)?;
-    save_image_to_thumbnail(save_dir.clone().join("128"), &file_name, buffer, 128)?;
-    save_image_to_origin(save_dir.clone(), &file_name, buffer)
+    save_image_to_thumbnail(save_dir.clone().join("512"), file_name, buffer, 512)?;
+    save_image_to_thumbnail(save_dir.clone().join("128"), file_name, buffer, 128)?;
+    save_image_to_origin(save_dir.clone(), file_name, buffer)
 }
 
 pub fn parse_music_metadata(path: &PathBuf, mtime: i64, cache_dir: &PathBuf) -> Result<MusicMetaInput, AppError> {
@@ -182,7 +182,7 @@ pub async fn folder_indexing(pool: &DbPool, folder_path: String, cache_dir: &Pat
         if !final_found_paths.contains(&cache_item.path) {
             db::widget::delete_music_meta(&*pool, &cache_item.path).await?;
             if !cache_item.album_art.is_empty() {
-                delete_album_art(&*cache_dir, &cache_item.album_art)?;
+                delete_album_art(&cache_dir, &cache_item.album_art)?;
             }
         }
     }
@@ -204,9 +204,9 @@ pub async fn folder_indexing(pool: &DbPool, folder_path: String, cache_dir: &Pat
 pub async fn set_album_art(file_path: String, img_path: String, cache_dir: &PathBuf) -> Result<String, AppError> {
     // 파일 열기 및 태그 로드
     let mut tagged_file = Probe::open(&file_path)
-        .map_err(|e| AppError::validation(format!("파일 여는 중 오류: {}", e.to_string()), None))?
+        .map_err(|e| AppError::validation(format!("파일 여는 중 오류: {}", e), None))?
         .read()
-        .map_err(|e| AppError::validation(format!("파일 여는 중 오류: {}", e.to_string()), None))?;
+        .map_err(|e| AppError::validation(format!("파일 여는 중 오류: {}", e), None))?;
 
     // 파일명 fallback
     let path = PathBuf::from(&file_path);
@@ -221,11 +221,11 @@ pub async fn set_album_art(file_path: String, img_path: String, cache_dir: &Path
     let tag = tagged_file.primary_tag_mut().ok_or_else(|| AppError::io("태그 생성 실패"))?;
 
     // 이미지 파일 읽기
-    let image_file = File::open(&img_path).map_err(|e| AppError::io(format!("이미지 파일 로드 실패: {}", e.to_string())))?;
+    let image_file = File::open(&img_path).map_err(|e| AppError::io(format!("이미지 파일 로드 실패: {}", e)))?;
     let mut reader = BufReader::new(image_file);
 
     // Picture 객체 생성
-    let picture = Picture::from_reader(&mut reader).map_err(|e| AppError::io(format!("객체 생성 중 실패: {}", e.to_string())))?;
+    let picture = Picture::from_reader(&mut reader).map_err(|e| AppError::io(format!("객체 생성 중 실패: {}", e)))?;
     let picture_size = picture.data().len();
     if picture_size > 1_000_000 {
         // 에러를 생성하고 명시적으로 반환(return)하도록 수정

@@ -112,7 +112,7 @@ pub fn find(id: &str) -> Option<Template> {
 
 /// 이 템플릿으로 게임을 만들 때 가져오는 템플릿 패키지(.tgame) 바이트.
 pub fn package_bytes(id: &str) -> Option<&'static [u8]> {
-    BUNDLED.iter().find(|b| parse(b).map_or(false, |t| t.id == id)).map(|b| b.package)
+    BUNDLED.iter().find(|b| parse(b).is_some_and(|t| t.id == id)).map(|b| b.package)
 }
 
 #[cfg(test)]

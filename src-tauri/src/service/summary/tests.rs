@@ -92,7 +92,7 @@ fn ctx<'a>(e: &'a Env, conv: &'a str, limit: usize) -> RunCtx<'a> {
 fn mm(i: usize, len: usize) -> MemMsg {
     MemMsg {
         id: format!("m{i}"),
-        role: if i % 2 == 0 { "user".into() } else { "assistant".into() },
+        role: if i.is_multiple_of(2) { "user".into() } else { "assistant".into() },
         name: None,
         content: "가".repeat(len),
         hidden: false,

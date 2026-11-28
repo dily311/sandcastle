@@ -17,6 +17,12 @@ impl AppBackgroundService {
     }
 }
 
+impl Default for AppBackgroundService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[async_trait]
 impl<R: Runtime> BackgroundService<R> for AppBackgroundService {
     async fn init(&mut self, _ctx: &ServiceContext<R>) -> Result<(), ServiceError> {

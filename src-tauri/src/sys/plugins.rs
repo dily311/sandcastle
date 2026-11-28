@@ -214,7 +214,7 @@ const CATALOG: &[Def] = &[
 ];
 
 fn default_of(plugin_id: &str) -> bool {
-    CATALOG.iter().find(|d| d.id == plugin_id).map_or(true, |d| d.default_enabled)
+    CATALOG.iter().find(|d| d.id == plugin_id).is_none_or(|d| d.default_enabled)
 }
 
 /// 저장값(없으면 기본값)으로 켜져 있는가

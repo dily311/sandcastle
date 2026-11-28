@@ -95,7 +95,7 @@ where
     let now = chrono::Utc::now().timestamp_millis();
     let result = sqlx::query("UPDATE conversations SET updated_at = ? WHERE id = ?")
         .bind(now)
-        .bind(&id)
+        .bind(id)
         .execute(executor)
         .await?;
     if result.rows_affected() == 0 {
@@ -231,14 +231,14 @@ where
     .bind(&input.description)
     .bind(&tags_json)
     .bind(&input.color)
-    .bind(&input.is_system_default)
+    .bind(input.is_system_default)
     .bind(now)
     .bind(now)
     .execute(executor)
     .await?;
 
     Ok(Persona {
-        id: id,
+        id,
         name: input.name,
         alias,
         avatar: input.avatar,
@@ -274,7 +274,7 @@ where
     .bind(&tags_json)
     .bind(&input.color)
     .bind(now)
-    .bind(&id)
+    .bind(id)
     .execute(executor)
     .await?;
     Ok(())
@@ -506,7 +506,7 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     let row = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM conversations WHERE character_id = ?")
-        .bind(&character_id)
+        .bind(character_id)
         .fetch_one(executor)
         .await?;
 
@@ -722,9 +722,9 @@ where
     .bind(&input.color)
     .bind(&input.default_persona_id)
     .bind(&input.default_prompt_preset_id)
-    .bind(&input.favorite)
+    .bind(input.favorite)
     .bind(now)
-    .bind(&id)
+    .bind(id)
     .execute(executor)
     .await?;
 
@@ -739,7 +739,7 @@ where
         UPDATE characters SET favorite=? WHERE id=?",
     )
     .bind(is_favorite)
-    .bind(&id)
+    .bind(id)
     .execute(executor)
     .await?;
 
@@ -805,7 +805,7 @@ pub async fn delete_worldinfo_book<'e, E>(executor: E, id: &str) -> Result<bool,
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM worldinfo_books WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM worldinfo_books WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -853,7 +853,7 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     let rows = sqlx::query_as::<_, WorldInfoEntryRow>("SELECT * FROM worldinfo_entries WHERE book_id = ? ORDER BY priority DESC")
-        .bind(&book_id)
+        .bind(book_id)
         .fetch_all(executor)
         .await?;
     Ok(rows.into_iter().map(Into::into).collect())
@@ -947,7 +947,7 @@ pub async fn delete_worldinfo_entry<'e, E>(executor: E, id: &str) -> Result<bool
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM worldinfo_entries WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM worldinfo_entries WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -1027,12 +1027,12 @@ where
     let rows = match before {
         Some(b) => {
             sqlx::query_as::<_, MessageRow>("SELECT * FROM messages WHERE conversation_id = ? AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?")
-                .bind(&conversation_id)
+                .bind(conversation_id)
                 .bind(b)
                 .bind(limit)
         }
         None => sqlx::query_as::<_, MessageRow>("SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?")
-            .bind(&conversation_id)
+            .bind(conversation_id)
             .bind(limit),
     }
     .fetch_all(executor)
@@ -1067,7 +1067,7 @@ where
     )
     .bind(&id)
     .bind(&input.conversation_id)
-    .bind(&input.seq)
+    .bind(input.seq)
     .bind(&input.role)
     .bind(&input.name)
     .bind(&input.content)

@@ -22,7 +22,7 @@ M26 다국어 지원(`5-C-2-0~10`, ADR-032)과 M27(1-J)은 끝나 `docs/마일�
 | ⓓ | 10개, 프리셋 컨텍스트의 10% 안(사용자 조절 가능) |
 | ⓔ | 추천대로 — 프리셋 매크로 `{{phone_link}}` 자리에만, 기본 프리셋 `utils` 블록에 자리 추가, 없으면 옵션 밑 안내 |
 
-다른 후보 (R1 뒤): R2 게임 capabilities 편집기 반영 + 템플릿 레지스트리·전환(`4-B-1~3` · `4-C-1`), Q3 clippy 경고 205 → 180 이하·동기화 시험 시계 주입, Q6 접근성 최소선.
+다른 후보 (R1 뒤): R2 게임 capabilities 편집기 반영 + 템플릿 레지스트리·전환(`4-B-1~3` · `4-C-1`), Q3(1-K 진행 중), Q6 접근성 최소선.
 
 ## 최근 완료 (1-J 드라이브 동기화·알림 수정, M26 다국어 및 v0.4.0 — `docs/마일스톤 기록.md` · `plans/roadmap.md`)
 
@@ -43,7 +43,7 @@ M26 다국어 지원(`5-C-2-0~10`, ADR-032)과 M27(1-J)은 끝나 `docs/마일�
 - 편집기에서 꺼진 기능 탭 숨기기(4-B-1 일부), 실제 AI로 각본가 플랜 확인.
 
 **품질** (정식 릴리스 기준 Q3)
-- clippy 경고 **205**(기준 180): 기존 게임 코드 경고 11개(191)에 `feature/front`·시메지 병합으로 14개가 더 늘어남(`2fa17d4` 측정).
+- ~~clippy 경고 205~~ → 1-K-1에서 42(2026-11-29).
 - 흔들리는 시험 — 4ms 쉬기로 밀리초 시각을 벌리는 동기화 시험들이 부하가 크면 전체 실행 중 가끔 실패(혼자 3번은 통과): `a_corrupted_file_in_the_folder_stops_before_the_database_changes_and_resumes_after_repair`, `first_reply_applies_edits_and_deletes_thanks_to_acks`(11-22), `same_row_edited_on_both_keeps_both`(11-23). 시계 주입으로 바꿀 것.
 
 **5-G 소급 기록에서 남은 확인**

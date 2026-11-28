@@ -133,7 +133,7 @@ async fn character_pack_round_trip_merges_with_new_ids() {
         .await
         .unwrap();
     let out = base_a.join("exports/seraphina.scpack");
-    let summary = pack::export_pack(&db_a, &base_a, &[old_id.clone()], None, &out).await.unwrap();
+    let summary = pack::export_pack(&db_a, &base_a, std::slice::from_ref(&old_id), None, &out).await.unwrap();
     assert_eq!((summary.character_count, summary.conversation_count, summary.message_count), (1, 1, 12));
 
     let (_b, base_b, db_b) = app_dir().await;

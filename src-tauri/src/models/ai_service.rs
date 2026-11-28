@@ -424,14 +424,12 @@ pub struct ChatMessageResponse {
 // ---------------------------------------------------------
 #[derive(Serialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
-
 pub struct DialogueTokenEvent {
     pub conversation_id: String,
     pub delta: String,
 }
 #[derive(Serialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
-
 pub struct DialogueDoneEvent {
     pub conversation_id: String,
     pub full_message: String,
@@ -441,7 +439,6 @@ pub struct DialogueDoneEvent {
 
 #[derive(Serialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
-
 pub struct DialogueErrorEvent {
     pub conversation_id: String,
     pub error: AppErrorResponse,
@@ -481,8 +478,8 @@ pub struct OpenaiChatCompletionRequest {
 impl OpenaiChatCompletionRequest {
     pub fn from_row(model: String, messages: Vec<OpenaiChatMessage>, options: ChatOptions) -> Self {
         Self {
-            model: model,
-            messages: messages,
+            model,
+            messages,
             stream: options.stream,
             temperature: options.temperature,
             max_tokens: options.max_tokens,
@@ -552,9 +549,9 @@ pub struct AnthropicChatCompletionRequest {
 impl AnthropicChatCompletionRequest {
     pub fn from_row(model: String, messages: Vec<AnthropicChatMessage>, options: ChatOptions) -> Self {
         Self {
-            model: model,
+            model,
             stream: options.stream,
-            messages: messages,
+            messages,
             max_tokens: options.max_tokens.unwrap_or_default(),
             temperature: options.temperature,
             top_p: options.top_p,
@@ -620,7 +617,7 @@ pub struct GeminiChatRequest {
 impl GeminiChatRequest {
     pub fn from_row(contents: Vec<GeminiContent>, options: ChatOptions) -> Self {
         Self {
-            contents: contents,
+            contents,
             generation_config: Some(GeminiGenerationConfig {
                 max_output_tokens: options.max_tokens,
                 temperature: options.temperature,

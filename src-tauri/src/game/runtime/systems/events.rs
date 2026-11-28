@@ -46,7 +46,7 @@ pub(super) fn engine_state(state: &GameState, time_from: i64) -> EngineState {
 }
 
 pub(in crate::game::runtime) fn conditions_pass(def: &GameDefinition, event_id: &str, es: &EngineState) -> bool {
-    def.event_conditions.get(event_id).map_or(true, |cs| cs.iter().all(|c| c.eval(es)))
+    def.event_conditions.get(event_id).is_none_or(|cs| cs.iter().all(|c| c.eval(es)))
 }
 
 /// repeat_policy/쿨다운 확인. cooldowns에는 이 세션에서 한 번이라도 발동한 이벤트가 전부 들어 있다
@@ -54,7 +54,7 @@ pub(in crate::game::runtime) fn conditions_pass(def: &GameDefinition, event_id: 
 pub(in crate::game::runtime) fn can_fire(state: &GameState, e: &GameEvents) -> bool {
     match e.repeat_policy.as_str() {
         "once" => !state.cooldowns.contains_key(&e.id),
-        _ => state.cooldowns.get(&e.id).map_or(true, |t| state.game_time - *t >= e.cooldown_seconds),
+        _ => state.cooldowns.get(&e.id).is_none_or(|t| state.game_time - *t >= e.cooldown_seconds),
     }
 }
 
@@ -142,7 +142,7 @@ fn roll_random(def: &GameDefinition, state: &mut GameState, es: &EngineState, rn
     // random 이벤트만 후보. 쿨다운/once로 못 나가는 이벤트는 cooling_down 목록으로 넘겨서 제외시킨다.
     let entries: Vec<Entry> = def
         .entries_for_table(&table.id)
-        .filter(|row| def.events.get(&row.event_id).map_or(false, |e| e.trigger_type == "random"))
+        .filter(|row| def.events.get(&row.event_id).is_some_and(|e| e.trigger_type == "random"))
         .map(|row| Entry {
             id: row.id.clone(),
             event_id: row.event_id.clone(),
@@ -154,7 +154,7 @@ fn roll_random(def: &GameDefinition, state: &mut GameState, es: &EngineState, rn
         .collect();
     let cooling_down: Vec<String> = entries
         .iter()
-        .filter(|en| def.events.get(&en.event_id).map_or(true, |e| !can_fire(state, e)))
+        .filter(|en| def.events.get(&en.event_id).is_none_or(|e| !can_fire(state, e)))
         .map(|en| en.event_id.clone())
         .collect();
 

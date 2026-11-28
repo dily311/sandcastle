@@ -74,7 +74,7 @@ fn period_tuples(definition: &GameDefinition) -> Vec<(String, u32, u32)> {
 
 /// null이거나 빈 객체면 "없음"으로 본다 (DB의 NULL이 Value::Null로 온다).
 fn json_is_empty(v: &serde_json::Value) -> bool {
-    v.is_null() || v.as_object().map_or(false, |o| o.is_empty())
+    v.is_null() || v.as_object().is_some_and(|o| o.is_empty())
 }
 
 /// 정의에서 사라진 위치/씬/날씨를 가리키는 상태를 되돌린다.
@@ -102,20 +102,20 @@ fn repair_state(def: &GameDefinition, state: &mut GameState) {
     // 사라진 캐릭터/위치를 가리키는 NPC 상태는 정리한다 (위치만 사라졌으면 "어디에도 없음"으로).
     state.npc_states.retain(|id, _| def.character(id).is_some());
     for n in state.npc_states.values_mut() {
-        if n.location_id.as_deref().map_or(false, |l| def.location(l).is_none()) {
+        if n.location_id.as_deref().is_some_and(|l| def.location(l).is_none()) {
             n.location_id = None;
             n.status = "absent".into();
         }
     }
     // 정의에서 지워진 아이템은 인벤토리에서 뺀다.
     if let Some(inv) = state.inventory_json.as_object_mut() {
-        inv.retain(|id, v| def.items.contains_key(id) && v.as_i64().map_or(false, |n| n > 0));
+        inv.retain(|id, v| def.items.contains_key(id) && v.as_i64().is_some_and(|n| n > 0));
     }
-    if state.current_scene_id.as_deref().map_or(false, |id| def.scene(id).is_none()) {
+    if state.current_scene_id.as_deref().is_some_and(|id| def.scene(id).is_none()) {
         state.current_scene_id = None;
     }
     if let Some(arr) = state.pending_scenes_json.as_array() {
-        let kept: Vec<&serde_json::Value> = arr.iter().filter(|v| v.as_str().map_or(false, |id| def.scene(id).is_some())).collect();
+        let kept: Vec<&serde_json::Value> = arr.iter().filter(|v| v.as_str().is_some_and(|id| def.scene(id).is_some())).collect();
         state.pending_scenes_json = serde_json::json!(kept);
     }
 }
@@ -366,7 +366,7 @@ impl GameRuntime {
                     .ok_or_else(|| AppError::validation(format!("존재하지 않는 캐릭터입니다: {game_character_id}"), None))?;
                 // 위치를 추적하는 NPC(스폰 규칙이 있는 캐릭터)는 같은 위치에 있을 때만 말을 걸 수 있다.
                 // 스폰 규칙이 없는 캐릭터는 항상 가능하다 (스폰을 안 쓰는 기존 게임이 안 깨지게).
-                let tracked = self.definition.spawn_locations.get(&game_character_id).map_or(false, |v| !v.is_empty());
+                let tracked = self.definition.spawn_locations.get(&game_character_id).is_some_and(|v| !v.is_empty());
                 if tracked {
                     let here = self.state.npc_states.get(&game_character_id).and_then(|n| n.location_id.as_deref());
                     if here.is_none() || here != self.state.location_id.as_deref() {
@@ -685,7 +685,7 @@ impl GameRuntime {
                     .state
                     .pending_scenes_json
                     .as_array()
-                    .map_or(false, |a| a.iter().any(|v| v.as_str() == Some(scene.id.as_str())));
+                    .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(scene.id.as_str())));
                 if self.state.current_scene_id.as_deref() == Some(scene.id.as_str()) || queued {
                     return Err(ActionBlocked::new("alreadyQueued", "이미 열려 있거나 대기 중인 씬입니다"));
                 }
@@ -739,7 +739,7 @@ impl GameRuntime {
             .current_scene_id
             .as_deref()
             .and_then(|id| self.definition.scene(id))
-            .map_or(false, |s| s.is_ending != Some(true) && definition::scene_flag(s, "aiContinue", true))
+            .is_some_and(|s| s.is_ending != Some(true) && definition::scene_flag(s, "aiContinue", true))
     }
 
     /// 지금 씬의 minTurns (AI가 씬을 끝낼 수 있게 되는 플레이어 입력 횟수).
@@ -952,7 +952,7 @@ mod capability_tests {
         rt.definition
             .location_connections
             .iter()
-            .find(|c| c.from_id == here && c.condition.as_deref().map_or(true, |s| s.trim().is_empty()))
+            .find(|c| c.from_id == here && c.condition.as_deref().is_none_or(|s| s.trim().is_empty()))
             .map(|c| (c.to_id.clone(), c.travel_seconds))
     }
 

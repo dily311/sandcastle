@@ -55,7 +55,7 @@ pub fn run() {
     let mut builder = tauri::Builder::default()
         // 플러그인 등록
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_background_service::init_with_service(|| service::AppBackgroundService::new()))
+        .plugin(tauri_plugin_background_service::init_with_service(service::AppBackgroundService::new))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_dialog::init())

@@ -296,7 +296,7 @@ fn raw_validate(def: &GameDefinition) -> Vec<Raw> {
     let mut newly_fired_items = Vec::new();
     for i in &items {
         check_effect(&mut out, &format!("아이템 '{}' (사용 효과)", i.name), &i.use_effect);
-        if !(i.use_condition.is_null() || i.use_condition.as_object().map_or(false, |o| o.is_empty()))
+        if !(i.use_condition.is_null() || i.use_condition.as_object().is_some_and(|o| o.is_empty()))
             && serde_json::from_value::<Condition>(i.use_condition.clone()).is_err()
         {
             warn(
@@ -378,7 +378,7 @@ fn raw_validate(def: &GameDefinition) -> Vec<Raw> {
             err(&mut out, "NPC 스폰 규칙이 존재하지 않는 위치를 가리킵니다", target.clone());
         }
         let c = &s.condition_json;
-        if !(c.is_null() || c.as_object().map_or(false, |o| o.is_empty())) && serde_json::from_value::<Condition>(c.clone()).is_err() {
+        if !(c.is_null() || c.as_object().is_some_and(|o| o.is_empty())) && serde_json::from_value::<Condition>(c.clone()).is_err() {
             warn(&mut out, "NPC 스폰 규칙의 조건을 읽을 수 없어 그 위치에는 절대 나오지 않습니다", target);
         }
     }
@@ -444,7 +444,7 @@ fn raw_validate(def: &GameDefinition) -> Vec<Raw> {
             }
             _ => {}
         }
-        if e.requires_npc && def.event_npc_pool.get(&e.id).map_or(true, |p| p.is_empty()) {
+        if e.requires_npc && def.event_npc_pool.get(&e.id).is_none_or(|p| p.is_empty()) {
             warn(&mut out, "NPC가 필요한 이벤트인데 후보 풀이 비어 있습니다", target);
         }
     }

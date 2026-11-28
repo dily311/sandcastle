@@ -167,7 +167,7 @@ impl Allowed {
     }
 
     fn speaker_ok(&self, id: &str) -> bool {
-        self.speakers.as_ref().map_or(true, |s| s.contains(id))
+        self.speakers.as_ref().is_none_or(|s| s.contains(id))
     }
 }
 

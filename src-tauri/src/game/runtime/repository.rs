@@ -154,10 +154,12 @@ impl<'a> GameRepository for SqlxGameRepository<'a> {
             .cloned()
             .collect();
         for book_id in wanted {
-            if !book_entries.contains_key(&book_id) {
-                let entries = get_all_worldinfo_entries(pool, &book_id).await?;
-                book_entries.insert(book_id, entries.into_iter().filter(|e| e.enabled).collect());
+            // 읽는 데 await가 있어 entry API를 쓸 수 없다
+            if book_entries.get(&book_id).is_some() {
+                continue;
             }
+            let entries = get_all_worldinfo_entries(pool, &book_id).await?;
+            book_entries.insert(book_id, entries.into_iter().filter(|e| e.enabled).collect());
         }
         let entries_of = |ids: &[String]| -> Vec<WorldInfoEntry> { ids.iter().filter_map(|id| book_entries.get(id)).flatten().cloned().collect() };
         let game_world_info = entries_of(&project.world_info_ids);
@@ -248,7 +250,7 @@ impl<'a> GameRepository for SqlxGameRepository<'a> {
         let rows = get_session_game_character_state_snapshots(self.pool, session_id).await?;
         let mut latest: HashMap<String, (u32, super::state::NpcState)> = HashMap::new();
         for r in rows {
-            let newer = latest.get(&r.game_character_id).map_or(true, |(seq, _)| r.seq >= *seq);
+            let newer = latest.get(&r.game_character_id).is_none_or(|(seq, _)| r.seq >= *seq);
             if newer {
                 latest.insert(
                     r.game_character_id,

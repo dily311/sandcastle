@@ -29,7 +29,7 @@ async fn detail(state: &AppState, id: &str) -> Result<PromptPresetDetail> {
 #[specta::specta]
 pub async fn list_prompt_presets(state: State<'_, AppState>) -> Result<Vec<PromptPresets>> {
     let mut list = db::get_all_prompt_presets(&state.db).await?;
-    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    list.sort_by_key(|a| a.name.to_lowercase());
     Ok(list)
 }
 

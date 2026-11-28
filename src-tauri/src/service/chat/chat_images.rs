@@ -450,7 +450,7 @@ mod tests {
         assert!(extract_zip_images(&zip, &out).is_err());
         assert!(!out.exists(), "거절하면 아무것도 풀지 않음");
         // 딱 한도면 통과 (내용은 그림이 아니어도 파일은 풀림)
-        let ok = zip_with(&dir, &names[..MAX_ZIP_IMAGES].to_vec());
+        let ok = zip_with(&dir, &names[..MAX_ZIP_IMAGES]);
         assert_eq!(extract_zip_images(&ok, &out).unwrap().len(), MAX_ZIP_IMAGES);
         std::fs::remove_dir_all(dir).ok();
     }

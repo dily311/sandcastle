@@ -133,7 +133,7 @@ pub async fn delete_game_project<'e, E>(executor: E, id: &str) -> Result<bool, E
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_projects WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_projects WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -173,7 +173,7 @@ where
         ORDER BY key
         "#,
     )
-    .bind(&game_id)
+    .bind(game_id)
     .fetch_all(executor)
     .await?;
     Ok(state_defs.into_iter().map(Into::into).collect())
@@ -219,7 +219,7 @@ pub async fn delete_game_state_def<'e, E>(executor: E, id: &str) -> Result<bool,
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_state_defs WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_state_defs WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -231,7 +231,7 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     let result = sqlx::query("DELETE FROM game_state_defs WHERE game_id = ?")
-        .bind(&game_id)
+        .bind(game_id)
         .execute(executor)
         .await?;
     Ok(result.rows_affected() != 0)
@@ -354,7 +354,7 @@ pub async fn delete_game_character<'e, E>(executor: E, id: &str) -> Result<bool,
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_characters WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_characters WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -470,7 +470,7 @@ where
     .bind(&id)
     .bind(&input.game_character_id)
     .bind(&input.location_id)
-    .bind(&input.spawn_weight)
+    .bind(input.spawn_weight)
     .bind(condition_json)
     .bind(now)
     .bind(now)
@@ -483,7 +483,7 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     let result = sqlx::query("DELETE FROM game_character_spawn_locations WHERE id = ?")
-        .bind(&id)
+        .bind(id)
         .execute(executor)
         .await?;
     Ok(result.rows_affected() != 0)
@@ -567,7 +567,7 @@ pub async fn delete_game_asset<'e, E>(executor: E, id: &str) -> Result<bool, Err
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_assets WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_assets WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -742,9 +742,9 @@ where
     .bind(&input.description)
     .bind(&input.prompt)
     .bind(&input.negative_prompt)
-    .bind(&input.seed)
+    .bind(input.seed)
     .bind(&input.generation_params)
-    .bind(&input.ai_usable)
+    .bind(input.ai_usable)
     .execute(executor)
     .await?;
 
@@ -860,7 +860,7 @@ where
     .bind(&id)
     .bind(game_id)
     .bind(&input.name)
-    .bind(&input.danger_level)
+    .bind(input.danger_level)
     .bind(&input.default_weather_pool_id)
     .bind(settings_json)
     .bind(now)
@@ -873,7 +873,7 @@ pub async fn delete_game_map<'e, E>(executor: E, id: &str) -> Result<bool, Error
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_maps WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_maps WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -942,7 +942,7 @@ pub async fn delete_game_zone<'e, E>(executor: E, id: &str) -> Result<bool, Erro
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_map_zones WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_map_zones WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -1006,7 +1006,7 @@ pub async fn delete_game_locations<'e, E>(executor: E, id: &str) -> Result<bool,
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_locations WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_locations WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -1060,7 +1060,7 @@ where
     )
     .bind(&input.from_id)
     .bind(&input.to_id)
-    .bind(&input.travel_seconds)
+    .bind(input.travel_seconds)
     .bind(&input.condition)
     .bind(settings_json)
     .execute(executor)
@@ -1092,7 +1092,7 @@ where
             .bind(game_id)
             .fetch_all(executor)
             .await?;
-    Ok(result.into_iter().map(Into::into).collect())
+    Ok(result.into_iter().collect())
 }
 pub async fn get_game_time_period<'e, E>(executor: E, id: &str) -> Result<GameTimePeriods, Error>
 where
@@ -1102,7 +1102,7 @@ where
         .bind(id)
         .fetch_one(executor)
         .await?;
-    Ok(result.into())
+    Ok(result)
 }
 
 pub async fn upsert_game_time_period<'e, E>(executor: E, game_id: &str, input: GameTimePeriodsInput) -> Result<(), Error>
@@ -1126,9 +1126,9 @@ where
     .bind(&id)
     .bind(game_id)
     .bind(&input.name)
-    .bind(&input.sort_order)
-    .bind(&input.start_minute)
-    .bind(&input.end_minute)
+    .bind(input.sort_order)
+    .bind(input.start_minute)
+    .bind(input.end_minute)
     .execute(executor)
     .await?;
     Ok(())
@@ -1137,7 +1137,7 @@ pub async fn delete_game_time_period<'e, E>(executor: E, id: &str) -> Result<boo
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_time_periods WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_time_periods WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -1194,8 +1194,8 @@ where
     .bind(&id)
     .bind(game_id)
     .bind(&input.name)
-    .bind(&input.encounter_rate_modifier)
-    .bind(&input.visibility_modifier)
+    .bind(input.encounter_rate_modifier)
+    .bind(input.visibility_modifier)
     .bind(now)
     .bind(now)
     .execute(executor)
@@ -1206,7 +1206,7 @@ pub async fn delete_game_weather_type<'e, E>(executor: E, id: &str) -> Result<bo
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_weather_types WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_weather_types WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -1269,7 +1269,7 @@ pub async fn delete_game_weather_pool<'e, E>(executor: E, id: &str) -> Result<bo
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_weather_pools WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_weather_pools WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -1303,7 +1303,7 @@ where
     )
     .bind(&input.pool_id)
     .bind(&input.weather_id)
-    .bind(&input.weight)
+    .bind(input.weight)
     .execute(executor)
     .await?;
     Ok(())
@@ -1340,7 +1340,7 @@ where
     .bind(&input.from_weather_id)
     .bind(&input.to_weather_id)
     .bind(&input.map_id)
-    .bind(&input.probability)
+    .bind(input.probability)
     .execute(executor)
     .await?;
     Ok(())
@@ -1421,10 +1421,10 @@ where
     .bind(&input.repeat_policy)
     .bind(&input.name)
     .bind(&input.description)
-    .bind(&input.requires_npc)
+    .bind(input.requires_npc)
     .bind(&config_json)
     .bind(&effect_json)
-    .bind(&input.cooldown_seconds)
+    .bind(input.cooldown_seconds)
     .bind(now)
     .bind(now)
     .execute(executor)
@@ -1435,7 +1435,7 @@ pub async fn delete_game_event<'e, E>(executor: E, id: &str) -> Result<bool, Err
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_events WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_events WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -1493,10 +1493,7 @@ pub async fn delete_game_event_conditions<'e, E>(executor: E, id: &str) -> Resul
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_event_conditions WHERE id = ?")
-        .bind(&id)
-        .execute(executor)
-        .await?;
+    let result = sqlx::query("DELETE FROM game_event_conditions WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -1566,7 +1563,7 @@ pub async fn delete_game_interactables<'e, E>(executor: E, id: &str) -> Result<b
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_interactables WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_interactables WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -1600,7 +1597,7 @@ where
     )
     .bind(event_id)
     .bind(&input.game_character_id)
-    .bind(&input.spawn_weight)
+    .bind(input.spawn_weight)
     .execute(executor)
     .await?;
     Ok(())
@@ -1672,7 +1669,7 @@ where
     .bind(&input.map_id)
     .bind(&input.zone_id)
     .bind(&input.location_id)
-    .bind(&input.base_trigger_chance)
+    .bind(input.base_trigger_chance)
     .execute(executor)
     .await?;
     Ok(())
@@ -1681,10 +1678,7 @@ pub async fn delete_game_encounter_table<'e, E>(executor: E, id: &str) -> Result
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_encounter_tables WHERE id = ?")
-        .bind(&id)
-        .execute(executor)
-        .await?;
+    let result = sqlx::query("DELETE FROM game_encounter_tables WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -1739,7 +1733,7 @@ where
     .bind(&id)
     .bind(&input.encounter_table_id)
     .bind(&input.event_id)
-    .bind(&input.weight)
+    .bind(input.weight)
     .bind(&input.time_period_id)
     .bind(&input.weather_id)
     .execute(executor)
@@ -1751,7 +1745,7 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     let result = sqlx::query("DELETE FROM game_encounter_entries WHERE id = ?")
-        .bind(&id)
+        .bind(id)
         .execute(executor)
         .await?;
     Ok(result.rows_affected() != 0)
@@ -1771,7 +1765,7 @@ where
     ORDER BY sort_order, id
     ",
     )
-    .bind(&game_id)
+    .bind(game_id)
     .fetch_all(executor)
     .await?;
     Ok(rows)
@@ -1939,7 +1933,7 @@ pub async fn delete_game_choice<'e, E>(executor: E, id: &str) -> Result<bool, Er
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_choices WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_choices WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -2042,7 +2036,7 @@ pub async fn delete_game_branches<'e, E>(executor: E, id: &str) -> Result<bool, 
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_branches WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_branches WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -2099,7 +2093,7 @@ pub async fn delete_game_ending<'e, E>(executor: E, id: &str) -> Result<bool, Er
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_endings WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_endings WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 // ---------------------------------------------------------
@@ -2151,10 +2145,10 @@ where
     .bind(&input.description)
     .bind(&input.icon)
     .bind(&input.kind)
-    .bind(&input.max_stack)
-    .bind(&input.is_unique)
-    .bind(&input.is_key)
-    .bind(&input.consumable)
+    .bind(input.max_stack)
+    .bind(input.is_unique)
+    .bind(input.is_key)
+    .bind(input.consumable)
     .bind(&input.use_effect)
     .bind(&input.use_condition)
     .bind(&input.on_acquire_event_id)
@@ -2169,7 +2163,7 @@ pub async fn delete_game_item<'e, E>(executor: E, id: &str) -> Result<bool, Erro
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_items WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_items WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 // ---------------------------------------------------------
@@ -2229,7 +2223,7 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     let result = sqlx::query("DELETE FROM game_relationship_defs WHERE id = ?")
-        .bind(&id)
+        .bind(id)
         .execute(executor)
         .await?;
     Ok(result.rows_affected() != 0)
@@ -2313,7 +2307,7 @@ where
     .bind(&input.current_zone_id)
     .bind(&input.current_location_id)
     .bind(&input.current_weather_id)
-    .bind(&input.game_time)
+    .bind(input.game_time)
     .bind(flags_json)
     .bind(&input.parent_session_id)
     .bind(pending_scenes_json)
@@ -2321,8 +2315,8 @@ where
     .bind(relationships_json)
     .bind(stage_json)
     .bind(zone_weather_json)
-    .bind(&input.forked_from_seq)
-    .bind(&input.head_seq)
+    .bind(input.forked_from_seq)
+    .bind(input.head_seq)
     .bind(now)
     .execute(executor)
     .await?;
@@ -2332,7 +2326,7 @@ pub async fn delete_game_player_sessions<'e, E>(executor: E, id: &str) -> Result
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_player_sessions WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_player_sessions WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -2626,10 +2620,10 @@ where
         "#,
     )
     .bind(&input.session_id)
-    .bind(&input.seq)
+    .bind(input.seq)
     .bind(&input.kind)
     .bind(payload_json)
-    .bind(&input.game_time)
+    .bind(input.game_time)
     .bind(now)
     .execute(executor)
     .await?;
@@ -2744,7 +2738,7 @@ where
         "#,
     )
     .bind(&input.session_id)
-    .bind(&input.seq)
+    .bind(input.seq)
     .bind(&plan_json)
     .bind(&reason)
     .execute(executor)
@@ -2877,7 +2871,7 @@ where
         "#,
     )
     .bind(&input.session_id)
-    .bind(&input.seq)
+    .bind(input.seq)
     .bind(&relationships_json)
     .bind(now)
     .execute(executor)
@@ -3013,7 +3007,7 @@ where
         "#,
     )
     .bind(&input.session_id)
-    .bind(&input.seq)
+    .bind(input.seq)
     .bind(&input.game_character_id)
     .bind(&input.current_location_id)
     .bind(&input.status)
@@ -3144,10 +3138,10 @@ where
         "#,
     )
     .bind(&input.session_id)
-    .bind(&input.seq)
+    .bind(input.seq)
     .bind(&input.event_id)
     .bind(&input.weather_id)
-    .bind(&input.triggered_at)
+    .bind(input.triggered_at)
     .bind(&result_json)
     .execute(executor)
     .await?;
@@ -3210,10 +3204,10 @@ where
         "#,
     )
     .bind(&input.session_id)
-    .bind(&input.seq)
+    .bind(input.seq)
     .bind(&input.game_character_id)
     .bind(&input.role)
-    .bind(&input.sort_order)
+    .bind(input.sort_order)
     .execute(executor)
     .await?;
     Ok(())
@@ -3504,7 +3498,7 @@ where
         "#,
     )
     .bind(&id)
-    .bind(&input.seq)
+    .bind(input.seq)
     .bind(conversation_id)
     .bind(&input.role)
     .bind(&input.name)
@@ -3533,7 +3527,7 @@ pub async fn delete_game_message<'e, E>(executor: E, id: &str) -> Result<bool, E
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM game_messages WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM game_messages WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -3551,7 +3545,7 @@ where
     .bind(game_id)
     .fetch_all(executor)
     .await?;
-    Ok(result.into_iter().map(Into::into).collect())
+    Ok(result.into_iter().collect())
 }
 pub async fn get_game_conversations_participant<'e, E>(executor: E, conversation_id: &str) -> Result<GameConversationParticipants, Error>
 where
@@ -3563,7 +3557,7 @@ where
     .bind(conversation_id)
     .fetch_one(executor)
     .await?;
-    Ok(result.into())
+    Ok(result)
 }
 pub async fn forked_game_conversations_participant<'e, E>(executor: E, conversation_id: &str, new_conversation_id: &str) -> Result<(), Error>
 where

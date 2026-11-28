@@ -147,8 +147,8 @@ pub fn candidates(def: &GameDefinition) -> Vec<Candidate> {
 
 fn is_candidate(def: &GameDefinition, kind: SuggestionKind, id: &str) -> bool {
     match kind {
-        SuggestionKind::Event => def.events.get(id).map_or(false, event_plan_usable),
-        SuggestionKind::Scene => def.scene(id).map_or(false, scene_plan_usable),
+        SuggestionKind::Event => def.events.get(id).is_some_and(event_plan_usable),
+        SuggestionKind::Scene => def.scene(id).is_some_and(scene_plan_usable),
     }
 }
 
@@ -850,13 +850,13 @@ mod tests {
             id: ev.clone(),
             reason: String::new(),
         };
-        let conditions_ok = def.event_conditions.get(&ev).map_or(true, |c| c.is_empty());
+        let conditions_ok = def.event_conditions.get(&ev).is_none_or(|c| c.is_empty());
         match rt.stage_plan_suggestion(1, &s_event) {
             Ok(events) => {
                 assert!(events
                     .iter()
                     .any(|e| matches!(e, GameEvent::EventTriggered { event_id, .. } if *event_id == ev)));
-                let again = rt.stage_plan_suggestion(1, &s_event).err().expect("같은 플랜의 같은 제안은 한 번만");
+                let again = rt.stage_plan_suggestion(1, &s_event).expect_err("같은 플랜의 같은 제안은 한 번만");
                 assert_eq!(crate::game::runtime::ActionBlocked::reason(&again).as_deref(), Some("alreadyStaged"));
             }
             Err(e) => {
@@ -924,7 +924,7 @@ mod tests {
         let ev = def
             .events
             .values()
-            .find(|e| e.trigger_type == "manual" && def.event_conditions.get(&e.id).map_or(true, |c| c.is_empty()))
+            .find(|e| e.trigger_type == "manual" && def.event_conditions.get(&e.id).is_none_or(|c| c.is_empty()))
             .map(|e| e.id.clone());
         let Some(ev) = ev else { return }; // 조건 없는 manual 이벤트가 없는 템플릿이면 건너뛴다
         def.events.get_mut(&ev).unwrap().config_json = serde_json::json!({ "planUsable": true });

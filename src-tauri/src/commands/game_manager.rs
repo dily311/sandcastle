@@ -114,7 +114,7 @@ pub async fn open_game(app: AppHandle, state: State<'_, AppState>, game_id: Stri
 
     {
         let mut runtime = state.active_runtime.lock().await;
-        if runtime.as_ref().map_or(false, |r| r.definition().game_id != game_id) {
+        if runtime.as_ref().is_some_and(|r| r.definition().game_id != game_id) {
             *runtime = None;
         }
     }

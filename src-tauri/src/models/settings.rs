@@ -410,7 +410,7 @@ pub struct CssTheme {
     pub chat: Option<ThemeChatSetting>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
+#[derive(Debug, Serialize, Deserialize, Clone, specta::Type, Default)]
 pub struct FeatureSetting {
     pub feature: HashMap<String, bool>,
 }
@@ -424,12 +424,6 @@ impl FeatureSetting {
         }
         let mut subs = self.feature.iter().filter(|(k, _)| k.starts_with("widget.")).peekable();
         subs.peek().is_none() || subs.any(|(_, on)| *on)
-    }
-}
-
-impl Default for FeatureSetting {
-    fn default() -> Self {
-        Self { feature: HashMap::new() }
     }
 }
 

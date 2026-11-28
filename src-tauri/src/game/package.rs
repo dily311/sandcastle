@@ -474,15 +474,15 @@ pub async fn save_definition(
     let keep_char_ids = ids(&data.characters, |x| x.id.as_deref());
     let mut dependent_assets: HashSet<String> = HashSet::new();
     for b in &data.background_assets {
-        let dangling = b.location_id.as_ref().map_or(false, |l| !keep_loc_ids.contains(l))
-            || b.time_id.as_ref().map_or(false, |t| !keep_time_ids.contains(t))
-            || b.weather_id.as_ref().map_or(false, |w| !keep_weather_ids.contains(w));
+        let dangling = b.location_id.as_ref().is_some_and(|l| !keep_loc_ids.contains(l))
+            || b.time_id.as_ref().is_some_and(|t| !keep_time_ids.contains(t))
+            || b.weather_id.as_ref().is_some_and(|w| !keep_weather_ids.contains(w));
         if dangling {
             dependent_assets.extend(b.base.id.clone());
         }
     }
     for c in &data.character_assets {
-        if c.game_character_id.as_ref().map_or(false, |id| !keep_char_ids.contains(id)) {
+        if c.game_character_id.as_ref().is_some_and(|id| !keep_char_ids.contains(id)) {
             dependent_assets.extend(c.base.id.clone());
         }
     }
@@ -510,11 +510,9 @@ pub async fn save_definition(
     let mut removed_files: Vec<String> = Vec::new();
     // 에셋을 가장 먼저 지운다 (기본 행을 지우면 종류별 하위 행은 CASCADE로 같이 지워진다).
     for a in &existing.assets.all {
-        if !keep_assets.contains(&a.id) || dependent_assets.contains(&a.id) {
-            if delete_game_asset(&mut *tx, &a.id).await? {
-                *deleted.entry("assets").or_default() += 1;
-                removed_files.push(a.file_path.clone());
-            }
+        if (!keep_assets.contains(&a.id) || dependent_assets.contains(&a.id)) && delete_game_asset(&mut *tx, &a.id).await? {
+            *deleted.entry("assets").or_default() += 1;
+            removed_files.push(a.file_path.clone());
         }
     }
     // 자식 쪽부터 지운다. (FK가 CASCADE/SET NULL이라 순서가 틀려도 대부분 되지만, 명시적으로 의존 순서를 지킨다.)
@@ -763,7 +761,7 @@ async fn import_into<R: std::io::Read + std::io::Seek>(
             continue;
         }
         let out_path = dest.join(rel_path);
-        if !out_path.starts_with(&dest) {
+        if !out_path.starts_with(dest) {
             return Err(AppError::archive(ErrorCode::ArchiveUnsafePath, "경로 탈출이 감지됐습니다"));
         }
         if entry.is_dir() {

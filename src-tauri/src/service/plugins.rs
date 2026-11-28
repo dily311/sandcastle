@@ -295,7 +295,7 @@ pub async fn image_prompt(ai: &AiService, setting: &ImageGenSetting, chat_profil
         };
         let rules = crate::service::app_prompts::image_prompt(image_is_novelai(ai, setting, chat_profile).await);
         let model = own_model(&setting.prompt_api_profile_id, &setting.prompt_model);
-        ask(ai, pick_profile(&setting.prompt_api_profile_id, chat_profile)?, model, rules.into(), user, 300).await?
+        ask(ai, pick_profile(&setting.prompt_api_profile_id, chat_profile)?, model, rules, user, 300).await?
     } else {
         speakable(message, false)
     };

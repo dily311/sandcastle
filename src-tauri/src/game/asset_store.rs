@@ -172,7 +172,7 @@ fn trimmed(v: &Option<String>) -> Option<String> {
 }
 
 fn too_long(v: &Option<String>, max: usize) -> bool {
-    v.as_deref().map_or(false, |s| s.chars().count() > max)
+    v.as_deref().is_some_and(|s| s.chars().count() > max)
 }
 
 /// 카테고리별 필수값과 참조(캐릭터/위치/시간대/날씨)를 정의에 비춰 확인한다. 키는 따로 정한다.
@@ -306,7 +306,7 @@ pub fn asset_references(def: &GameDefinition, asset_id: &str) -> Vec<String> {
             return false;
         };
         def.character(character_id)
-            .map_or(false, |c| c.name.trim().to_lowercase() == t || c.id.to_lowercase() == t)
+            .is_some_and(|c| c.name.trim().to_lowercase() == t || c.id.to_lowercase() == t)
     };
     let breaks: Box<dyn Fn(&str, &Option<String>, &str) -> bool + '_> = match base.category.as_str() {
         "cg" => Box::new(|name, _, value| name == "cg" && value == base.key),

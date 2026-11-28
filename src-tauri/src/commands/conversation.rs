@@ -64,10 +64,7 @@ pub async fn create_conversation(state: State<'_, AppState>, mut input: Conversa
     };
     // character_id가 실제로 존재하는지 확인: 없는 캐릭터로 대화가 생기는 걸 막음
     if !conversation::char_exists(&state.db, &input.character_id).await? {
-        return Err(AppError::validation(
-            "존재하지 않는 캐릭터입니다",
-            Some(json!({"data": &input.character_id}).into()),
-        ));
+        return Err(AppError::validation("존재하지 않는 캐릭터입니다", Some(json!({"data": &input.character_id}))));
     }
 
     let conversation = conversation::create_conversation(&state.db, input).await?;

@@ -101,7 +101,7 @@ async fn handle_fs_event(pool: &mut DbPool, event: notify::Event, cache_dir: &Pa
                     let mtime = get_mtime(&path);
 
                     // DB에 UPSERT (있으면 수정 시간 갱신, 없으면 추가)
-                    let parsed_result = parse_music_metadata(&path, mtime, &cache_dir).map_err(|e| e.to_string());
+                    let parsed_result = parse_music_metadata(&path, mtime, cache_dir).map_err(|e| e.to_string());
                     match parsed_result {
                         Ok(data) => {
                             let result = db::widget::upsert_music_meta(&*pool, data).await;

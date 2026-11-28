@@ -5,7 +5,7 @@ use std::{fs, path::PathBuf};
 
 fn save_image(image: DynamicImage, save_dir: &PathBuf) -> Result<()> {
     image
-        .save_with_format(&save_dir, image::ImageFormat::WebP)
+        .save_with_format(save_dir, image::ImageFormat::WebP)
         .map_err(|e| AppError::io(e.to_string()))?;
     Ok(())
 }
@@ -41,5 +41,5 @@ pub fn image_to_base64(buffer: &[u8]) -> String {
     let encoded = BASE64_STANDARD.encode(buffer);
     let mime_type = infer::get(buffer).map(|kind| kind.mime_type()).unwrap_or("image/jpeg");
 
-    return format!("data:{};base64,{}", mime_type, encoded);
+    format!("data:{};base64,{}", mime_type, encoded)
 }
