@@ -61,6 +61,9 @@ pub fn after_response(app: &AppHandle, conv: &Conversation, api_profile_id: &str
         let ai = app.state::<Arc<AiService>>();
         let tasks = app.state::<Arc<TaskManager>>();
         let (limit, prompts) = preset_of(&state.db, &preset).await;
+        let regex = crate::service::chat::regex_processor::RegexProcessor::for_conversation(&state.db, &conv_id, Some(&preset))
+            .await
+            .ok();
         let ctx = RunCtx {
             db: &state.db,
             ai: &ai,
@@ -71,6 +74,7 @@ pub fn after_response(app: &AppHandle, conv: &Conversation, api_profile_id: &str
             limit_tokens: limit,
             guards: &GLOBAL,
             prompts: &prompts,
+            regex: regex.as_ref(),
         };
         match run_once(&ctx, true).await {
             Ok(RunOutcome::Failed(reason)) => eprintln!("[summary] 자동 요약 실패({reason}) — 메시지가 더 쌓인 뒤에 다시"),

@@ -452,6 +452,8 @@ pub struct RunCtx<'a> {
     pub guards: &'a Guards,
     /// 대화 프리셋이 고친 요약 지시 (ADR-030)
     pub prompts: &'a crate::service::app_prompts::PresetPrompts,
+    /// 프롬프트용 정규식 (3-D-1): 요약 입력도 AI에게 보내는 글과 같게. None이면 원문
+    pub regex: Option<&'a crate::service::chat::regex_processor::RegexProcessor>,
 }
 
 fn reason_of(e: &AppError) -> String {
@@ -483,7 +485,21 @@ pub async fn run_once(c: &RunCtx<'_>, auto: bool) -> Result<RunOutcome> {
         return Ok(RunOutcome::NotDue);
     }
     let vis = visible(&msgs);
-    let lines = vis[plan.start..plan.end].iter().map(|m| chunker::line_of(m)).collect::<Vec<_>>().join("\n");
+    // 요약 입력도 대화와 같게 프롬프트용 정규식을 거친다 (3-D-1). 깊이는 대화 끝에서 센 메시지 수
+    let total = vis.len();
+    let lines = vis[plan.start..plan.end]
+        .iter()
+        .enumerate()
+        .map(|(i, m)| match (c.regex, crate::models::regex::RegexPlacement::for_role(&m.role)) {
+            (Some(rx), Some(place)) => {
+                let depth = total - (plan.start + i);
+                let content = rx.apply(&m.content, place, &[crate::models::regex::RegexTarget::Prompt], Some(depth));
+                chunker::line_of(&MemMsg { content, ..(*m).clone() })
+            }
+            _ => chunker::line_of(m),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     let (prev, edited, expected_rev) = match &row {
         Some(r) => (r.text.as_str(), r.edited_by_user, Some(r.rev)),
         None => ("", false, None),
