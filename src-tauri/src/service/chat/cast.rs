@@ -1,6 +1,15 @@
 //! 다인봇의 등장인물 (5-F-2, ADR-023): 대화에 걸린 로어북의 '캐릭터' 분류 항목.
 //! 등장인물이 있으면 다인봇 지시(`{{multi_char}}`)를 보내고(5-F-2-1), 대필은 그 이름들에서 자른다(5-D-1).
 
+use std::path::{Path, PathBuf};
+
+use crate::{
+    db::{conn::DbPool, worldinfo_image as wi_img},
+    error::{AppError, Result},
+    models::worldinfo_image::{WorldinfoEntryImage, WorldinfoEntryImageRow},
+    service::chat::chat_images::{key_from_path, remove_image_files, store_image_in},
+};
+
 /// 등장인물로 보는 로어북 분류 (ADR-023)
 pub const CAST_CATEGORY: &str = "캐릭터";
 
@@ -23,6 +32,107 @@ pub fn cast_names(entries: &[crate::models::conversation::WorldInfoEntry]) -> Ve
 pub fn multi_char_prompt(entries: &[crate::models::conversation::WorldInfoEntry], preset: &crate::service::app_prompts::PresetPrompts) -> Option<String> {
     let names = cast_names(entries);
     (!names.is_empty()).then(|| crate::service::app_prompts::multi_char(&names, preset))
+}
+
+// ---------------------------------------------------------------------------
+// 등장인물 그림 (5-F-2-2): 로어북 '캐릭터' 항목의 감정 이름별 그림
+// ---------------------------------------------------------------------------
+
+/// 등장인물 그림 폴더 (앱 데이터 폴더 기준). id에 경로 문자가 있으면 None
+pub fn entry_dir(book_id: &str, entry_id: &str) -> Option<PathBuf> {
+    let safe = |s: &str| !s.is_empty() && !s.contains(['/', '\\', '.']);
+    (safe(book_id) && safe(entry_id)).then(|| PathBuf::from("characters").join("cast").join(book_id).join(entry_id))
+}
+
+/// 로어북 하나의 등장인물 그림 폴더
+pub fn book_dir(book_id: &str) -> Option<PathBuf> {
+    (!book_id.is_empty() && !book_id.contains(['/', '\\', '.'])).then(|| PathBuf::from("characters").join("cast").join(book_id))
+}
+
+/// 감정 이름 정리: 빈 글 = 기본 그림. `|`·`:`·태그 문자는 형식(`이름|감정:`)을 깨므로 못 씀
+pub fn normalize_emotion(raw: &str) -> Result<String> {
+    let e = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if e.chars().any(|c| matches!(c, '|' | ':' | '：' | '<' | '>' | '/' | '\\' | ',')) {
+        return Err(AppError::validation("감정 이름에는 | : < > / \\ , 를 쓸 수 없습니다", None));
+    }
+    if e.chars().count() > 40 {
+        return Err(AppError::validation("감정 이름은 40자 이하로 정해 주세요", None));
+    }
+    Ok(e)
+}
+
+async fn book_of(db: &DbPool, entry_id: &str) -> Result<String> {
+    sqlx::query_scalar::<_, String>("SELECT book_id FROM worldinfo_entries WHERE id = ?")
+        .bind(entry_id)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| AppError::not_found("로어북 항목을 찾을 수 없습니다"))
+}
+
+/// 그림 넣기: 감정 이름은 파일 이름(SillyTavern 표정 스프라이트처럼 `smile.png` → smile). 같은 감정이 있으면 그 그림을 바꿈
+pub async fn add_entry_images(db: &DbPool, base: &Path, entry_id: &str, paths: &[PathBuf]) -> Result<Vec<WorldinfoEntryImage>> {
+    let book_id = book_of(db, entry_id).await?;
+    let dir = entry_dir(&book_id, entry_id).ok_or_else(|| AppError::validation("잘못된 항목 id", None))?;
+    let mut out = vec![];
+    for source in paths {
+        let emotion = normalize_emotion(&key_from_path(source)).unwrap_or_default();
+        let existing = wi_img::get_all_worldinfo_entry_images(db, &[entry_id.to_string()])
+            .await?
+            .into_iter()
+            .find(|r| r.emotion.eq_ignore_ascii_case(&emotion));
+        let id = existing.as_ref().map(|r| r.id.clone()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let (file_path, thumb_path) = {
+            let (base, dir, id, source) = (base.to_path_buf(), dir.clone(), id.clone(), source.clone());
+            tokio::task::spawn_blocking(move || store_image_in(&base, &dir, &id, &source))
+                .await
+                .map_err(|e| AppError::internal(e.to_string()))??
+        };
+        let now = chrono::Utc::now().timestamp_millis();
+        let row = WorldinfoEntryImageRow {
+            id,
+            entry_id: entry_id.to_string(),
+            // 바꿀 때는 원래 감정 이름(대소문자 포함)을 그대로
+            emotion: existing.as_ref().map(|r| r.emotion.clone()).unwrap_or(emotion),
+            file_path,
+            thumb_path: Some(thumb_path),
+            sort_order: match &existing {
+                Some(r) => r.sort_order,
+                None => wi_img::next_worldinfo_entry_image_order(db, entry_id).await?,
+            },
+            created_at: existing.as_ref().map(|r| r.created_at).unwrap_or(now),
+            updated_at: now,
+        };
+        wi_img::upsert_worldinfo_entry_image(db, &row).await?;
+        out.push(WorldinfoEntryImage::from_row(row, base));
+    }
+    Ok(out)
+}
+
+/// 감정 이름 바꾸기 (같은 항목에 같은 이름이 있으면 거절)
+pub async fn set_entry_image_emotion(db: &DbPool, base: &Path, id: &str, emotion: &str) -> Result<WorldinfoEntryImage> {
+    let mut row = wi_img::get_worldinfo_entry_image(db, id).await?;
+    let emotion = normalize_emotion(emotion)?;
+    if wi_img::worldinfo_entry_emotion_exists(db, &row.entry_id, &emotion, Some(id)).await? {
+        return Err(AppError::validation(format!("이 인물에 이미 같은 감정이 있습니다: {emotion}"), None));
+    }
+    row.emotion = emotion;
+    row.updated_at = chrono::Utc::now().timestamp_millis();
+    wi_img::upsert_worldinfo_entry_image(db, &row).await?;
+    Ok(WorldinfoEntryImage::from_row(row, base))
+}
+
+pub async fn delete_entry_image(db: &DbPool, base: &Path, id: &str) -> Result<()> {
+    let row = wi_img::get_worldinfo_entry_image(db, id).await?;
+    wi_img::delete_worldinfo_entry_image(db, id).await?;
+    remove_image_files(base, &[&row.file_path, row.thumb_path.as_deref().unwrap_or_default()]);
+    Ok(())
+}
+
+/// 항목을 지웠을 때 그 그림 폴더 (행은 FK로 같이 지워짐)
+pub fn remove_entry_dir(base: &Path, book_id: &str, entry_id: &str) {
+    if let Some(d) = entry_dir(book_id, entry_id) {
+        let _ = std::fs::remove_dir_all(base.join(d));
+    }
 }
 
 #[cfg(test)]
@@ -74,3 +184,7 @@ mod tests {
         assert!(p.starts_with("[Multiple characters]") && p.contains("유나"), "{p}");
     }
 }
+
+#[cfg(test)]
+#[path = "cast_tests.rs"]
+mod storage_tests;

@@ -19,3 +19,4 @@ pub mod schema;
 pub mod translation;
 pub mod usage;
 pub mod widget;
+pub mod worldinfo_image;

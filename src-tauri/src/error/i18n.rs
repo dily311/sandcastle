@@ -176,6 +176,10 @@ const EXACT_RULES: &[(&str, &str)] = &[
     ("로어북 이름은 비어있을 수 없습니다", "errors.detail.lorebookNameEmpty"),
     ("이미지 키가 비어 있습니다", "errors.detail.charImgEmptyKey"),
     ("이미지 키에는 < > / \\ , 를 쓸 수 없습니다", "errors.detail.charImgInvalidKeyChars"),
+    ("감정 이름에는 | : < > / \\ , 를 쓸 수 없습니다", "errors.detail.castEmotionBadChars"),
+    ("감정 이름은 40자 이하로 정해 주세요", "errors.detail.castEmotionTooLong"),
+    ("로어북 항목을 찾을 수 없습니다", "errors.detail.castEntryNotFound"),
+    ("잘못된 항목 id", "errors.detail.castBadEntryId"),
     ("프리셋 이름이 비어 있습니다", "errors.detail.presetNameEmpty"),
     (
         "preset_type은 chat_completion 또는 text_completion이어야 합니다",
@@ -912,6 +916,11 @@ const TEMPLATE_RULES: &[TemplateRule] = &[
         key: "errors.detail.charImgDuplicateKey",
         segs: &["이 판에 이미 같은 키가 있습니다: ", ""],
         args: &["key"],
+    },
+    TemplateRule {
+        key: "errors.detail.castEmotionDuplicate",
+        segs: &["이 인물에 이미 같은 감정이 있습니다: ", ""],
+        args: &["emotion"],
     },
     TemplateRule {
         key: "errors.detail.fontTooLargeMb",

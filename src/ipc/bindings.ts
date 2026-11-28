@@ -478,6 +478,13 @@ export const commands = {
 	getWorldinfoEntries: (bookId: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldInfoEntry[]>("get_worldinfo_entries", { bookId }, options),
 	upsertWorldinfoEntry: (input: WorldInfoEntryInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldInfoEntry>("upsert_worldinfo_entry", { input }, options),
 	deleteWorldinfoEntry: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_worldinfo_entry", { id }, options),
+	/**  로어북 항목들의 등장인물 그림 */
+	listWorldinfoEntryImages: (entryIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<WorldinfoEntryImage_Serialize[]>("list_worldinfo_entry_images", { entryIds }, options),
+	/**  그림 넣기 (감정 이름 = 파일 이름, 같은 감정이면 그림을 바꿈) */
+	addWorldinfoEntryImages: (entryId: string, paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<WorldinfoEntryImage_Serialize[]>("add_worldinfo_entry_images", { entryId, paths }, options),
+	/**  감정 이름 바꾸기 (빈 글 = 기본 그림) */
+	updateWorldinfoEntryImage: (id: string, input: WorldinfoEntryImageInput, options?: InvokeOptions) => __TAURI_INVOKE<WorldinfoEntryImage_Serialize>("update_worldinfo_entry_image", { id, input }, options),
+	deleteWorldinfoEntryImage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_worldinfo_entry_image", { id }, options),
 	/**  책 이름·설명 바꾸기 */
 	updateWorldinfoBook: (id: string, input: WorldInfoBookInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_worldinfo_book", { id, input }, options),
 	/**  책마다 항목 수 (목록 화면) */
@@ -6704,4 +6711,34 @@ export type WorldInfoSetting_Serialize = {
 	scanDepth: number,
 	/**  발동된 월드인포 항목의 내용에서 추가 키워드를 재귀 탐색할 최대 깊이 (0 = 재귀 없음, 1~10) */
 	maxRecursionDepth: number,
+};
+
+/**  프런트 전달용. 경로는 절대 경로 */
+export type WorldinfoEntryImage = WorldinfoEntryImage_Serialize | WorldinfoEntryImage_Deserialize;
+
+/**  감정 이름 바꾸기 */
+export type WorldinfoEntryImageInput = {
+	emotion: string,
+};
+
+/**  프런트 전달용. 경로는 절대 경로 */
+export type WorldinfoEntryImage_Deserialize = {
+	id: string,
+	entryId: string,
+	emotion: string,
+	path: string,
+	thumbnailPath?: string | null,
+	sortOrder: number,
+	updatedAt: number,
+};
+
+/**  프런트 전달용. 경로는 절대 경로 */
+export type WorldinfoEntryImage_Serialize = {
+	id: string,
+	entryId: string,
+	emotion: string,
+	path: string,
+	thumbnailPath: string | null,
+	sortOrder: number,
+	updatedAt: number,
 };

@@ -74,6 +74,11 @@ pub fn relative_dir(character_id: &str) -> PathBuf {
 /// 사용자가 고른 파일을 읽어 webp 원본 + 썸네일로 저장. (원본 상대 경로, 썸네일 상대 경로) 반환.
 /// 이미지 디코딩/인코딩이 무거우므로 blocking 스레드에서 부를 것.
 pub fn store_image_file(app_data_dir: &Path, character_id: &str, image_id: &str, source: &Path) -> Result<(String, String)> {
+    store_image_in(app_data_dir, &relative_dir(character_id), image_id, source)
+}
+
+/// `rel_dir`(앱 데이터 폴더 기준)에 webp 원본 + `thumb/` 썸네일로 저장. (원본 상대 경로, 썸네일 상대 경로)
+pub fn store_image_in(app_data_dir: &Path, rel_dir: &Path, image_id: &str, source: &Path) -> Result<(String, String)> {
     let meta = std::fs::metadata(source).map_err(|e| AppError::io(format!("파일을 열 수 없습니다 ({}): {e}", source.display())))?;
     if !meta.is_file() {
         return Err(AppError::validation("파일이 아닙니다", None));
@@ -89,8 +94,7 @@ pub fn store_image_file(app_data_dir: &Path, character_id: &str, image_id: &str,
         return Err(AppError::validation(format!("이미지 파일이 아닙니다: {}", source.display()), None));
     }
 
-    let rel_dir = relative_dir(character_id);
-    let abs_dir = app_data_dir.join(&rel_dir);
+    let abs_dir = app_data_dir.join(rel_dir);
     crate::sys::image::save_image_to_origin(abs_dir.clone(), image_id, &bytes)?;
     crate::sys::image::save_image_to_thumbnail(abs_dir.join("thumb"), image_id, &bytes, THUMBNAIL_SIZE)?;
 

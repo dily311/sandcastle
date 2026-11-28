@@ -52,6 +52,9 @@ async fn referenced(db: &DbPool, base: &Path) -> Result<HashSet<String>> {
         "SELECT avatar FROM personas WHERE avatar IS NOT NULL",
         "SELECT file_path FROM character_images",
         "SELECT thumb_path FROM character_images WHERE thumb_path IS NOT NULL",
+        // 등장인물 그림 (5-F-2-2) — 빠지면 고아 파일로 보여 정리 때 지워진다
+        "SELECT file_path FROM worldinfo_entry_images",
+        "SELECT thumb_path FROM worldinfo_entry_images WHERE thumb_path IS NOT NULL",
     ] {
         paths.extend(sqlx::query_scalar::<_, String>(sql).fetch_all(db).await?);
     }

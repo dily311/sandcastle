@@ -202,6 +202,8 @@ fn owned_files(base: &Path, kind: TrashKind, id: &str, row: &Map<String, Value>)
     match kind {
         TrashKind::Character => vec![PathBuf::from("characters").join(id)],
         TrashKind::Game => vec![PathBuf::from("games").join(id)],
+        // 로어북: 등장인물 그림 폴더 (5-F-2-2)
+        TrashKind::WorldinfoBook => crate::service::chat::cast::book_dir(id).into_iter().collect(),
         TrashKind::UserPlugin => vec![PathBuf::from(crate::service::community::PLUGINS_DIR).join(id)],
         TrashKind::Persona => {
             // 앱이 복사해 둔 아바타만 (사용자가 가진 원본 경로는 건드리지 않음)

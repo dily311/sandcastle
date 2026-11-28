@@ -4,6 +4,7 @@ use crate::error::{AppError, Result};
 use crate::models::conversation::*;
 use crate::models::regex::{RegexPlacement, RegexTarget};
 use crate::models::settings::AppSetting;
+use crate::models::worldinfo_image::{WorldinfoEntryImage, WorldinfoEntryImageInput};
 use crate::service::chat::regex_processor::RegexProcessor;
 use crate::service::data::trash::{TrashItem, TrashKind};
 use crate::state::AppState;
@@ -523,12 +524,67 @@ pub async fn upsert_worldinfo_entry(state: State<'_, AppState>, input: WorldInfo
 
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_worldinfo_entry(state: State<'_, AppState>, id: String) -> Result<()> {
+pub async fn delete_worldinfo_entry(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> Result<()> {
+    let book_id: Option<String> = sqlx::query_scalar("SELECT book_id FROM worldinfo_entries WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?;
     let result = conversation::delete_worldinfo_entry(&state.db, &id).await?;
     if !result {
         return Err(AppError::not_found(format!("월드인포 항목을 찾을 수 없습니다: {id}")));
     }
+    // 등장인물 그림 (5-F-2-2): 행은 FK로 같이 지워지고 파일 폴더는 여기서
+    if let (Some(b), Ok(base)) = (book_id, crate::commands::character_image::app_data_dir(&app)) {
+        crate::service::chat::cast::remove_entry_dir(&base, &b, &id);
+    }
     Ok(())
+}
+
+// =======================================
+// 등장인물 그림 (5-F-2-2, ADR-023 추가)
+// =======================================
+
+/// 로어북 항목들의 등장인물 그림
+#[tauri::command]
+#[specta::specta]
+pub async fn list_worldinfo_entry_images(app: tauri::AppHandle, state: State<'_, AppState>, entry_ids: Vec<String>) -> Result<Vec<WorldinfoEntryImage>> {
+    let base = crate::commands::character_image::app_data_dir(&app)?;
+    let rows = crate::db::worldinfo_image::get_all_worldinfo_entry_images(&state.db, &entry_ids).await?;
+    Ok(rows.into_iter().map(|r| WorldinfoEntryImage::from_row(r, &base)).collect())
+}
+
+/// 그림 넣기 (감정 이름 = 파일 이름, 같은 감정이면 그림을 바꿈)
+#[tauri::command]
+#[specta::specta]
+pub async fn add_worldinfo_entry_images(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    entry_id: String,
+    paths: Vec<String>,
+) -> Result<Vec<WorldinfoEntryImage>> {
+    let base = crate::commands::character_image::app_data_dir(&app)?;
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
+    crate::service::chat::cast::add_entry_images(&state.db, &base, &entry_id, &paths).await
+}
+
+/// 감정 이름 바꾸기 (빈 글 = 기본 그림)
+#[tauri::command]
+#[specta::specta]
+pub async fn update_worldinfo_entry_image(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    input: WorldinfoEntryImageInput,
+) -> Result<WorldinfoEntryImage> {
+    let base = crate::commands::character_image::app_data_dir(&app)?;
+    crate::service::chat::cast::set_entry_image_emotion(&state.db, &base, &id, &input.emotion).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_worldinfo_entry_image(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> Result<()> {
+    let base = crate::commands::character_image::app_data_dir(&app)?;
+    crate::service::chat::cast::delete_entry_image(&state.db, &base, &id).await
 }
 
 // =======================================
