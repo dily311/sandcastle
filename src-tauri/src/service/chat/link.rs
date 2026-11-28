@@ -193,6 +193,16 @@ async fn names_of(db: &SqlitePool, c: &Conversation) -> Result<(String, String)>
     Ok((me.name, them.name))
 }
 
+/// 엿보기로 만든 메시지인가 (meta.info.peek)
+fn is_peek(meta: Option<&Value>) -> bool {
+    meta.and_then(|m| m.pointer("/info/peek")).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// 엿보기 턴의 요약 (그 턴의 마지막 메시지 meta.peekSummary)
+fn peek_summary_of(meta: Option<&Value>) -> Option<&str> {
+    meta?.get("peekSummary")?.as_str().map(str::trim).filter(|s| !s.is_empty())
+}
+
 /// 보낼 때 이 대화에 섞을 것 (연결이 켜진 짝이 있을 때만)
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinkPrompt {
@@ -270,11 +280,20 @@ pub async fn block_for(db: &SqlitePool, other: &Conversation, recent: u32, budge
         if is_hidden(m.meta.as_ref()) || m.content.trim().is_empty() || !matches!(m.role.as_str(), "user" | "assistant") {
             continue;
         }
-        let who = match m.role.as_str() {
-            "user" => me.as_str(),
-            _ => m.name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&them),
+        // 엿보기(AI가 두 사람 몫을 쓴 캐릭터끼리의 대화)는 원문을 건네지 않는다(ADR-034 ⑤).
+        // 요약이 켜져 있으면 그 턴의 요약(peekSummary)만 (5-H-5)
+        let line = if is_peek(m.meta.as_ref()) {
+            match peek_summary_of(m.meta.as_ref()).filter(|_| with_summary) {
+                Some(s) => format!("[Summary of a chat they had: {s}]"),
+                None => continue,
+            }
+        } else {
+            let who = match m.role.as_str() {
+                "user" => me.as_str(),
+                _ => m.name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&them),
+            };
+            format!("{who}: {}", m.content.trim())
         };
-        let line = format!("{who}: {}", m.content.trim());
         let t = count_tokens(&line);
         if used + t > budget {
             break;

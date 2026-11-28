@@ -315,3 +315,33 @@ async fn without_story_clock_the_chat_side_gets_the_phone_clock_line() {
     set_on(&pool, &chat, false).await.unwrap();
     assert_eq!(prompt_for(&pool, &get(&pool, &chat).await, 10, 10_000, false, false).await.unwrap(), None);
 }
+
+/// 5-H-5 (ⓒ·⑤): 엿보기 원문은 건네지 않고, 요약이 켜졌을 때 그 턴의 요약만
+#[tokio::test]
+async fn peek_originals_stay_out_and_only_their_summary_goes() {
+    let pool = pool().await;
+    let chat = new_conv(&pool, "t", "chat", None).await;
+    let phone = new_conv(&pool, "t", "phone", None).await;
+    say(&pool, &phone, 1, "user", "내가 보낸 말", None).await;
+    say(&pool, &phone, 2, "assistant", "엿보기 원문 하나", Some(json!({ "info": { "peek": true } }))).await;
+    say(
+        &pool,
+        &phone,
+        3,
+        "assistant",
+        "엿보기 원문 둘",
+        Some(json!({ "info": { "peek": true }, "peekSummary": "They agreed to meet at the station." })),
+    )
+    .await;
+    link(&pool, &chat, &phone).await.unwrap();
+    let c = get(&pool, &chat).await;
+
+    let off = blk(&pool, &c, 10, 10_000, false).await.unwrap().text;
+    assert!(
+        off.contains("내가 보낸 말") && !off.contains("엿보기 원문") && !off.contains("station"),
+        "{off}"
+    );
+    let on = blk(&pool, &c, 10, 10_000, true).await.unwrap().text;
+    assert!(!on.contains("엿보기 원문"), "{on}");
+    assert!(on.contains("[Summary of a chat they had: They agreed to meet at the station.]"), "{on}");
+}

@@ -113,9 +113,38 @@ pub fn apply_sides(ctx: &mut ChatContext, me: &Side, other: &Side) {
     ctx.main_prompt = other.main_prompt.clone();
 }
 
-/// 엿보기용 규칙. 두 사람 모두 AI가 씀
-pub fn peek_rule(me: &Side, other: &Side) -> String {
-    format!(
+/// 엿보기 응답 끝에 AI가 쓰게 하는 요약 지시 (5-H-5, ADR-034 ⑤ⓒ). 요약 플러그인이 켜지고 일반 대화와 이어졌을 때만 붙인다
+const PEEK_SUMMARY_RULE: &str = "\n- After the messages, add one last line `<summary>…</summary>`: one or two sentences in the third person and past tense \
+     on what the two of them talked about or agreed on in these new messages. It is a private note, not a message.";
+
+/// 엿보기 응답에서 `<summary>` 태그를 뗀다 (본문, 요약). 여러 개면 마지막 것
+pub fn take_peek_summary(text: &str) -> (String, Option<String>) {
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut summary = None;
+    let mut i = 0;
+    while let Some(start) = lower[i..].find("<summary>").map(|p| p + i) {
+        out.push_str(&text[i..start]);
+        let body = start + "<summary>".len();
+        match lower[body..].find("</summary>") {
+            Some(end) => {
+                summary = Some(text[body..body + end].trim().to_string()).filter(|s| !s.is_empty());
+                i = body + end + "</summary>".len();
+            }
+            // 닫는 태그가 없으면 끝까지 요약으로 (응답이 잘린 경우)
+            None => {
+                summary = Some(text[body..].trim().to_string()).filter(|s| !s.is_empty());
+                i = text.len();
+            }
+        }
+    }
+    out.push_str(&text[i..]);
+    (out, summary)
+}
+
+/// 엿보기용 규칙. 두 사람 모두 AI가 씀. `with_summary`면 끝에 `<summary>` 한 줄을 쓰게 함
+pub fn peek_rule(me: &Side, other: &Side, with_summary: bool) -> String {
+    let rule = format!(
         "[Messenger peek]\nContinue the smartphone messenger chat between {me} and {other}. You write the messages of both people.\n\
          - Write the next 2 to 6 messages. One person may send several in a row.\n\
          - One message per line, always in the form `{me}: text` or `{other}: text`.\n\
@@ -125,7 +154,12 @@ pub fn peek_rule(me: &Side, other: &Side) -> String {
         other = other.name,
         me_desc = me.description.trim(),
         other_desc = other.description.trim(),
-    )
+    );
+    match with_summary {
+        // 지시 줄은 형식 목록 끝(인물 설명 앞)에
+        true => rule.replacen("\n\n[", &format!("{PEEK_SUMMARY_RULE}\n\n["), 1),
+        false => rule,
+    }
 }
 
 /// 엿보기 기록: 대화 기록을 "이름: 내용" 줄로 (AI가 같은 형식으로 이어 쓰게)
@@ -231,5 +265,43 @@ mod tests {
         }];
         peek_history(&mut h, &me, &other);
         assert_eq!(h[0].content, "Aria: 안녕\nAria: 뭐 해?");
+    }
+
+    /// 5-H-5: <summary>는 떼어 내고(말풍선에 안 보임) 내용을 돌려준다
+    #[test]
+    fn peek_summary_tag_is_taken_out() {
+        let (body, s) = take_peek_summary("Aria: 내일 봐\nSera: 7시!\n<summary>Aria and Sera agreed to meet at 7.</summary>");
+        assert_eq!(s.as_deref(), Some("Aria and Sera agreed to meet at 7."));
+        assert_eq!(
+            parse_peek(&body, "Aria", "Sera"),
+            vec![(true, "내일 봐".to_string()), (false, "7시!".to_string())]
+        );
+        // 없으면 그대로, 잘려 닫는 태그가 없으면 끝까지
+        assert_eq!(take_peek_summary("Aria: 안녕"), ("Aria: 안녕".to_string(), None));
+        assert_eq!(take_peek_summary("Aria: 응\n<SUMMARY>They said hi").1.as_deref(), Some("They said hi"));
+    }
+
+    /// 요약이 꺼지면 지시가 없다 (토큰이 늘지 않음)
+    #[test]
+    fn peek_rule_asks_for_summary_only_when_on() {
+        let me = Side {
+            kind: "character".into(),
+            id: "a".into(),
+            name: "Aria".into(),
+            description: "기사".into(),
+            example_dialogue: None,
+            main_prompt: None,
+        };
+        let other = Side {
+            name: "Sera".into(),
+            ..me.clone()
+        };
+        let off = peek_rule(&me, &other, false);
+        let on = peek_rule(&me, &other, true);
+        assert!(!off.contains("<summary>"));
+        // 형식 목록까지는 같고, 요약 지시가 인물 설명 앞에 더해짐
+        let head = &off[..off.find("\n\n[").unwrap()];
+        assert!(on.contains("<summary>") && on.starts_with(head));
+        assert!(on.find("<summary>").unwrap() < on.find("[Aria]").unwrap(), "{on}");
     }
 }

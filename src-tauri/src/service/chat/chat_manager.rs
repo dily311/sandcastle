@@ -1893,7 +1893,10 @@ impl ChatManager {
         for item in context.history.iter_mut() {
             item.content = strip_cg_tags(&item.content);
         }
-        context.system_rules.push(phone_sides::peek_rule(&me, &other));
+        // 엿보기 요약 (5-H-5, ADR-034 ⓒ): 요약 플러그인이 켜졌고 일반 대화와 이어졌을 때만 — 보낼 곳이 없으면 토큰만 늚
+        let with_summary =
+            crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SUMMARY) && super::link::partner(db, &conv).await.ok().flatten().is_some();
+        context.system_rules.push(phone_sides::peek_rule(&me, &other, with_summary));
 
         let gen_started = now_ms();
         let mut received = String::new();
@@ -1936,8 +1939,13 @@ impl ChatManager {
             "peek": true,
         });
 
+        // <summary>는 말풍선에 보이지 않게 떼어 마지막 엿보기 메시지 meta(peekSummary)에 둔다
+        let (raw, peek_summary) = phone_sides::take_peek_summary(&raw);
+        let peek_summary = peek_summary.filter(|_| with_summary);
+        let lines = phone_sides::parse_peek(&strip_cg_tags(&raw), &me.name, &other.name);
+        let last = lines.len().saturating_sub(1);
         let mut saved = vec![];
-        for (mine, text) in phone_sides::parse_peek(&strip_cg_tags(&raw), &me.name, &other.name) {
+        for (i, (mine, text)) in lines.into_iter().enumerate() {
             let side: &Side = if mine { &me } else { &other };
             let role = if mine { "user" } else { "assistant" };
             let msg = chat_ui::push_message(
@@ -1949,10 +1957,16 @@ impl ChatManager {
                     name: Some(side.name.clone()),
                     content: text,
                     character_id: side.character_id().map(str::to_string),
-                    meta: Some(json!({
-                        "sender": { "type": role, "name": side.name, "id": side.id, "kind": side.kind },
-                        "info": info,
-                    })),
+                    meta: Some({
+                        let mut m = json!({
+                            "sender": { "type": role, "name": side.name, "id": side.id, "kind": side.kind },
+                            "info": info,
+                        });
+                        if let (true, Some(s)) = (i == last, &peek_summary) {
+                            m["peekSummary"] = json!(s);
+                        }
+                        m
+                    }),
                 },
             )
             .await
