@@ -631,7 +631,7 @@ async fn enrich_context(
             .unwrap_or(DEFAULT_CONTEXT_LIMIT);
             let budget = limit as usize * percent.min(100) as usize / 100;
             // 상대 쪽을 읽지 못해도 보내기는 막지 않는다 (연결 글만 빠짐)
-            match super::link::prompt_for(db, conv, recent, budget, summary_on, ai_vars).await {
+            match super::link::prompt_for(db, conv, recent, budget, summary_on, ai_vars, preset_prompts).await {
                 Ok(Some(p)) => {
                     context.phone_link = p.block.map(|b| crate::models::ai_service::PhoneLinkPrompt {
                         text: b.text,

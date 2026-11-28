@@ -734,6 +734,11 @@ pub struct AppPrompts {
     pub phone_profile: PromptSlot,
     /// 폰 SNS 페이지 AI 생성 지시문 ({{char}} = 캐릭터 이름)
     pub phone_sns: PromptSlot,
+    /// 폰 ↔ 대화 연결 (5-H-8): 일반 대화가 받는 연결된 폰 대화의 글 틀. 프리셋 블록의 {{phone_link}} 자리에
+    /// ({{link_me}}·{{link_them}} = 폰 쪽 두 사람, {{link_summary}}·{{link_messages}}·{{link_last}}·{{link_clock}})
+    pub phone_link_phone: PromptSlot,
+    /// 폰 ↔ 대화 연결 (5-H-8): 폰 대화가 받는 연결된 일반 대화의 글 틀 (같은 자리표시, {{link_clock}}은 비어 있음)
+    pub phone_link_chat: PromptSlot,
 }
 
 /// 사용자가 만든 프롬프트 하나

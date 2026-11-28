@@ -121,6 +121,8 @@
 		"linkHeading": "Chat link",
 		"linkRecentLabel": "Recent messages to share",
 		"linkBudgetLabel": "Context share (%)",
+		"linkPhonePromptDesc": "What the main chat receives from its linked phone chat. Lines whose placeholders are all empty are dropped",
+		"linkChatPromptDesc": "What the phone chat receives from its linked main chat",
 		"openBtn": "Open",
 		"deletePhotoTitle": "Delete Photo",
 		"deletePhotoMsg": "Delete this image file? (Also removed from Images gallery.)",

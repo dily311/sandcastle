@@ -121,6 +121,8 @@
 		"linkHeading": "대화 연결",
 		"linkRecentLabel": "건넬 최근 메시지",
 		"linkBudgetLabel": "컨텍스트 몫 (%)",
+		"linkPhonePromptDesc": "일반 대화가 받는 연결된 폰 대화의 글. 자리표시가 모두 빈 줄은 빠짐",
+		"linkChatPromptDesc": "폰 대화가 받는 연결된 일반 대화의 글",
 		"openBtn": "열기",
 		"deletePhotoTitle": "사진 삭제",
 		"deletePhotoMsg": "이 그림 파일을 지움 (이미지 갤러리에서도 사라짐)",

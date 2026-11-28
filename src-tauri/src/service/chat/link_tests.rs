@@ -2,6 +2,7 @@ use serde_json::json;
 use sqlx::sqlite::SqlitePoolOptions;
 
 use super::*;
+use crate::service::app_prompts::{self, NO_PRESET};
 use crate::{db::conversation as conv, models::conversation::ConversationInput};
 
 async fn pool() -> SqlitePool {
@@ -44,7 +45,7 @@ async fn get(pool: &SqlitePool, id: &str) -> Conversation {
 /// 이어진 상대 쪽 글 (짝이 없으면 None)
 async fn blk(pool: &SqlitePool, c: &Conversation, recent: u32, budget: usize, summary: bool) -> Option<LinkBlock> {
     let o = partner(pool, c).await.unwrap()?;
-    block_for(pool, &o, recent, budget, summary).await.unwrap()
+    block_for(pool, &o, recent, budget, summary, None, &NO_PRESET).await.unwrap()
 }
 
 async fn partner_id(pool: &SqlitePool, id: &str) -> Option<String> {
@@ -218,9 +219,18 @@ async fn block_keeps_the_newest_within_count_and_budget() {
     let two = blk(&pool, &c, 2, 10_000, false).await.unwrap().text;
     assert!(two.contains("메시지 4\nT: 메시지 5") && !two.contains("메시지 3"), "{two}");
 
-    let header = crate::service::prompt::token::count_tokens(
-        "[Linked phone chat — text messages between user and T, oldest first. This happened on the phone; both sides know it.]",
-    );
+    // 틀(머리말·마지막 시각 줄)이 먼저 예산을 쓴다
+    let header = crate::service::prompt::token::count_tokens(&app_prompts::fill_lines(
+        app_prompts::DEFAULT_PHONE_LINK_PHONE,
+        &[
+            ("{{link_me}}", "user"),
+            ("{{link_them}}", "T"),
+            ("{{link_summary}}", ""),
+            ("{{link_messages}}", ""),
+            ("{{link_last}}", "0000-00-00 00:00"),
+            ("{{link_clock}}", ""),
+        ],
+    ));
     let line = crate::service::prompt::token::count_tokens("T: 메시지 5");
     let tight = blk(&pool, &c, 10, header + line, false).await.unwrap().text;
     assert!(tight.contains("메시지 5") && !tight.contains("메시지 4"), "{tight}");
@@ -280,7 +290,7 @@ async fn both_sides_share_the_story_clock_when_ai_vars_are_on() {
 
     let at = |c: Conversation| {
         let pool = pool.clone();
-        async move { prompt_for(&pool, &c, 10, 10_000, false, true).await.unwrap().unwrap().clock }
+        async move { prompt_for(&pool, &c, 10, 10_000, false, true, &NO_PRESET).await.unwrap().unwrap().clock }
     };
     // 값이 없으면 정의의 처음 값
     assert_eq!(at(get(&pool, &chat).await).await.as_deref(), Some("2026-03-01 09:00"));
@@ -292,7 +302,10 @@ async fn both_sides_share_the_story_clock_when_ai_vars_are_on() {
     assert_eq!(at(get(&pool, &phone).await).await.as_deref(), Some("2026-03-02 19:30"));
     assert_eq!(at(get(&pool, &chat).await).await.as_deref(), Some("2026-03-02 19:30"));
     // 시각이 함께 맞으면 일반 대화 쪽에 폰 시각 줄을 따로 넣지 않음
-    let p = prompt_for(&pool, &get(&pool, &chat).await, 10, 10_000, false, true).await.unwrap().unwrap();
+    let p = prompt_for(&pool, &get(&pool, &chat).await, 10, 10_000, false, true, &NO_PRESET)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(p.block.is_none_or(|b| !b.text.contains("Phone clock")));
 }
 
@@ -305,15 +318,25 @@ async fn without_story_clock_the_chat_side_gets_the_phone_clock_line() {
     let phone = new_conv(&pool, "t", "phone", None).await;
     link(&pool, &chat, &phone).await.unwrap();
 
-    let c = prompt_for(&pool, &get(&pool, &chat).await, 10, 10_000, false, false).await.unwrap().unwrap();
+    let c = prompt_for(&pool, &get(&pool, &chat).await, 10, 10_000, false, false, &NO_PRESET)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(c.clock, None);
     let line = c.block.expect("메시지가 없어도 시각 줄은 있음").text;
-    assert!(line.starts_with("[Phone clock now: "), "{line}");
-    let p = prompt_for(&pool, &get(&pool, &phone).await, 10, 10_000, false, false).await.unwrap().unwrap();
+    assert!(line.starts_with("[Linked phone chat") && line.contains("\n[Phone clock now: "), "{line}");
+    assert!(!line.contains("[Last message") && !line.contains("[Summary"), "빈 자리표시 줄은 빠짐: {line}");
+    let p = prompt_for(&pool, &get(&pool, &phone).await, 10, 10_000, false, false, &NO_PRESET)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(p, LinkPrompt { block: None, clock: None });
     // 짝이 없으면 아무것도 (시각 줄도 없음)
     set_on(&pool, &chat, false).await.unwrap();
-    assert_eq!(prompt_for(&pool, &get(&pool, &chat).await, 10, 10_000, false, false).await.unwrap(), None);
+    assert_eq!(
+        prompt_for(&pool, &get(&pool, &chat).await, 10, 10_000, false, false, &NO_PRESET).await.unwrap(),
+        None
+    );
 }
 
 /// 5-H-5 (ⓒ·⑤): 엿보기 원문은 건네지 않고, 요약이 켜졌을 때 그 턴의 요약만

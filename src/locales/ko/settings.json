@@ -1138,6 +1138,8 @@
 			"utilSlotGhost": "대필",
 			"utilSlotPhoneProfile": "폰 프로필 꾸미기",
 			"utilSlotPhoneSns": "폰 SNS 페이지 생성",
+			"utilSlotPhoneLinkPhone": "폰 연결 (일반 대화가 받는 폰 대화)",
+			"utilSlotPhoneLinkChat": "폰 연결 (폰 대화가 받는 일반 대화)",
 			"utilSlotGameRules": "게임 규칙",
 			"utilSlotSceneRules": "씬 규칙",
 			"utilVarsOnePerLine": "한 줄에 규칙 하나",

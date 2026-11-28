@@ -869,6 +869,13 @@ export type AppPrompts_Deserialize = {
 	phoneProfile?: PromptSlot,
 	/**  폰 SNS 페이지 AI 생성 지시문 ({{char}} = 캐릭터 이름) */
 	phoneSns?: PromptSlot,
+	/**
+	 *  폰 ↔ 대화 연결 (5-H-8): 일반 대화가 받는 연결된 폰 대화의 글 틀. 프리셋 블록의 {{phone_link}} 자리에
+	 *  ({{link_me}}·{{link_them}} = 폰 쪽 두 사람, {{link_summary}}·{{link_messages}}·{{link_last}}·{{link_clock}})
+	 */
+	phoneLinkPhone?: PromptSlot,
+	/**  폰 ↔ 대화 연결 (5-H-8): 폰 대화가 받는 연결된 일반 대화의 글 틀 (같은 자리표시, {{link_clock}}은 비어 있음) */
+	phoneLinkChat?: PromptSlot,
 };
 
 /**  앱이 AI에 보내는 고정 지시문. 자리마다 사용자가 여러 개 만들어 두고 하나를 고른다 (고르지 않으면 기본값) */
@@ -899,6 +906,13 @@ export type AppPrompts_Serialize = {
 	phoneProfile: PromptSlot,
 	/**  폰 SNS 페이지 AI 생성 지시문 ({{char}} = 캐릭터 이름) */
 	phoneSns: PromptSlot,
+	/**
+	 *  폰 ↔ 대화 연결 (5-H-8): 일반 대화가 받는 연결된 폰 대화의 글 틀. 프리셋 블록의 {{phone_link}} 자리에
+	 *  ({{link_me}}·{{link_them}} = 폰 쪽 두 사람, {{link_summary}}·{{link_messages}}·{{link_last}}·{{link_clock}})
+	 */
+	phoneLinkPhone: PromptSlot,
+	/**  폰 ↔ 대화 연결 (5-H-8): 폰 대화가 받는 연결된 일반 대화의 글 틀 (같은 자리표시, {{link_clock}}은 비어 있음) */
+	phoneLinkChat: PromptSlot,
 };
 
 export type AppSetting = AppSetting_Serialize | AppSetting_Deserialize;

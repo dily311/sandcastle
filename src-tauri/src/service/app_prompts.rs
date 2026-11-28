@@ -113,6 +113,45 @@ Format:
 }
 Include 3 to 4 items in posts.";
 
+/// 폰 ↔ 대화 연결 (5-H-8, ADR-034): 일반 대화가 받는 연결된 폰 대화의 글.
+/// 자리표시가 들어 있는데 모두 빈 줄은 빠진다 (요약이 없으면 요약 줄, 메시지가 없으면 마지막 시각 줄 등)
+pub const DEFAULT_PHONE_LINK_PHONE: &str =
+    "[Linked phone chat — text messages between {{link_me}} and {{link_them}}, oldest first. This happened on the phone; both sides know it.]
+[Summary of earlier events there] {{link_summary}}
+{{link_messages}}
+[Last message: {{link_last}}]
+[Phone clock now: {{link_clock}}]";
+
+/// 폰 ↔ 대화 연결: 폰 대화가 받는 연결된 일반 대화의 글
+pub const DEFAULT_PHONE_LINK_CHAT: &str =
+    "[Linked main story — recent scene between {{link_me}} and {{link_them}}, oldest first. This happened in person; both sides know it.]
+[Summary of earlier events there] {{link_summary}}
+{{link_messages}}
+[Last message: {{link_last}}]";
+
+/// 연결 글 틀 (from = 상대가 "phone"이면 폰 대화의 글, 아니면 일반 대화의 글)
+pub fn phone_link(from: &str, preset: &PresetPrompts) -> String {
+    match from {
+        "phone" => pick_in(preset, "phoneLinkPhone", |p| &p.phone_link_phone, DEFAULT_PHONE_LINK_PHONE),
+        _ => pick_in(preset, "phoneLinkChat", |p| &p.phone_link_chat, DEFAULT_PHONE_LINK_CHAT),
+    }
+}
+
+/// 틀 채우기: `values`의 자리표시를 바꾸고, 자리표시가 있었는데 모두 빈 값인 줄은 뺀다
+pub fn fill_lines(template: &str, values: &[(&str, &str)]) -> String {
+    template
+        .lines()
+        .filter_map(|line| {
+            let used: Vec<_> = values.iter().filter(|(k, _)| line.contains(k)).collect();
+            if !used.is_empty() && used.iter().all(|(_, v)| v.trim().is_empty()) {
+                return None;
+            }
+            Some(values.iter().fold(line.to_string(), |l, (k, v)| l.replace(k, v)))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 static OVERRIDES: LazyLock<RwLock<AppPrompts>> = LazyLock::new(Default::default);
 
 /// 설정을 불러오거나 저장할 때 넣는다
@@ -152,6 +191,8 @@ impl PresetPrompts {
         "ghost",
         "phoneProfile",
         "phoneSns",
+        "phoneLinkPhone",
+        "phoneLinkChat",
         "gameRules",
         "sceneRules",
     ];
@@ -215,6 +256,8 @@ pub fn defaults() -> AppPrompts {
         ghost: default_slot(DEFAULT_GHOST),
         phone_profile: default_slot(DEFAULT_PHONE_PROFILE),
         phone_sns: default_slot(DEFAULT_PHONE_SNS),
+        phone_link_phone: default_slot(DEFAULT_PHONE_LINK_PHONE),
+        phone_link_chat: default_slot(DEFAULT_PHONE_LINK_CHAT),
     }
 }
 
@@ -294,5 +337,29 @@ mod tests {
         assert_eq!(slot.chosen(), Some("y"));
         let missing = PromptSlot { selected: "z".into(), ..slot };
         assert_eq!(missing.chosen(), None, "없는 id면 기본값");
+    }
+}
+
+#[cfg(test)]
+mod phone_link_tests {
+    use super::*;
+
+    /// 5-H-8: 틀의 자리표시를 채우고, 자리표시가 있는데 모두 빈 줄은 뺀다. 프리셋이 고친 틀이 먼저
+    #[test]
+    fn phone_link_template_fills_and_drops_empty_lines() {
+        let out = fill_lines(
+            "[Head {{link_me}}/{{link_them}}]\nS: {{link_summary}}\n{{link_messages}}\n[Last {{link_last}}]\nplain",
+            &[
+                ("{{link_me}}", "A"),
+                ("{{link_them}}", "B"),
+                ("{{link_summary}}", ""),
+                ("{{link_messages}}", "A: hi"),
+                ("{{link_last}}", ""),
+            ],
+        );
+        assert_eq!(out, "[Head A/B]\nA: hi\nplain");
+        let mine = PresetPrompts::from_settings(Some(&serde_json::json!({ "appPrompts": { "phoneLinkPhone": "MY {{link_messages}}" } })));
+        assert_eq!(phone_link("phone", &mine), "MY {{link_messages}}");
+        assert!(phone_link("chat", &mine).starts_with("[Linked main story"));
     }
 }
