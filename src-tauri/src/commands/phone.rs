@@ -424,3 +424,22 @@ pub async fn restore_phone_schedule(app: AppHandle, state: State<'_, AppState>, 
 pub async fn set_phone_transfer_status(state: State<'_, AppState>, message_id: String, status: String) -> Result<bool> {
     crate::service::chat::phone_extras::set_transfer_status(&state.db, &message_id, &status).await
 }
+
+/// 대화 캡처 저장 (5-K-4): 화면이 만든 PNG(base64)를 갤러리에, 그 대화와 폰 주인 앨범에 묶음
+#[tauri::command]
+#[specta::specta]
+pub async fn save_phone_capture(
+    app: AppHandle,
+    conversation_id: String,
+    png_base64: String,
+    album: Option<String>,
+) -> Result<crate::service::plugins::GeneratedImage> {
+    use base64::Engine;
+    use tauri::Manager;
+    let b64 = png_base64.split_once(',').map(|(_, b)| b).unwrap_or(&png_base64);
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .map_err(|e| AppError::validation(format!("캡처 그림을 읽지 못함: {e}"), None))?;
+    let dir = app.path().app_data_dir().map_err(|e| AppError::internal(e.to_string()))?.join("generated");
+    crate::service::plugins::save_capture(&dir, &png, &conversation_id, album)
+}

@@ -5,7 +5,7 @@
 	import { ensurePhoneOptions, phoneOptions } from "./phoneOptions.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openChatWindow } from "$app/windows/open";
-	import { Banknote, Smile, Bell, BellOff, PenLine, Pin, Star, Undo2, Zap } from "@lucide/svelte";
+	import { Banknote, Scissors, Smile, Bell, BellOff, PenLine, Pin, Star, Undo2, Zap } from "@lucide/svelte";
 	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
 	import StickerPicker from "./StickerPicker.svelte";
 	import { transferLine } from "./extras";
@@ -98,6 +98,64 @@
 	let transferOpen = $state(false);
 	/** 이모티콘 고르기 (5-K-3): + 메뉴 대신 보이는 판, 고르면 바로 보냄 */
 	let stickerOpen = $state(false);
+	// 캡처 (5-K-4, ADR-039 ④): 메시지를 골라 한 장의 PNG로 갤러리(폰 사진첩)에. 이름·프로필 숨기기 선택
+	let capturing = $state(false);
+	let picked = $state<Record<string, boolean>>({});
+	let anon = $state(false);
+	let shooting = $state(false);
+	const pickedCount = $derived(Object.values(picked).filter(Boolean).length);
+	function pickFrom(e: MouseEvent) {
+		if (!capturing) return;
+		const g = (e.target as Element).closest<HTMLElement>("[id^='msg-']");
+		if (!g) return;
+		e.preventDefault();
+		e.stopPropagation();
+		const id = g.id.slice(4);
+		picked = { ...picked, [id]: !picked[id] };
+	}
+	function endCapture() {
+		capturing = false;
+		picked = {};
+		anon = false;
+	}
+	async function saveCapture() {
+		if (!scroller || !pickedCount) return;
+		shooting = true;
+		await tick();
+		try {
+			const { toPng } = await import("html-to-image");
+			// 배경: 대화방에서 처음 보이는 배경색 (스크롤 영역은 투명)
+			let bg = "";
+			for (let el: HTMLElement | null = scroller; el && !bg; el = el.parentElement) {
+				const c = getComputedStyle(el).backgroundColor;
+				if (c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c)) bg = c;
+			}
+			// 높이: 고른 메시지만 남긴 내용 높이 (스크롤 영역의 고정 높이가 아니라)
+			const old = scroller.getAttribute("style") ?? "";
+			scroller.style.flex = "none";
+			scroller.style.height = "auto";
+			scroller.style.overflow = "visible";
+			const h = scroller.scrollHeight;
+			let png: string;
+			try {
+				png = await toPng(scroller, {
+					pixelRatio: 2,
+					// 웹 글꼴을 그림에 넣으면 큰 한글 글꼴 때문에 수십 초 걸림 → 시스템 글꼴로
+					skipFonts: true,
+					height: h,
+					backgroundColor: bg || "#ffffff",
+				});
+			} finally {
+				scroller.setAttribute("style", old);
+			}
+			const o = phone.prefs.owner;
+			await call(commands.savePhoneCapture(conv.id, png, o ? `${o.kind}:${o.id}` : null), { source: "phone" });
+			toasts.success($_("phoneUi.captureSaved"));
+			endCapture();
+		} finally {
+			shooting = false;
+		}
+	}
 	async function sendSticker(key: string) {
 		stickerOpen = false;
 		draft = [draft.trim(), `<sticker>${key}</sticker>`].filter(Boolean).join("\n");
@@ -560,6 +618,7 @@
 				{ label: $_("phoneUi.peekMenu"), icon: Eye, disabled: session.busy, onselect: peek },
 				{ label: $_("phoneUi.regenLastMenu"), icon: RefreshCw, disabled: session.busy || !lastAi || session.last?.id !== lastAi.id, onselect: again },
 				{ label: novelView ? $_("phoneUi.toMessengerView") : $_("phoneUi.toNovelView"), icon: novelView ? MessageCircle : BookOpen, separator: true, onselect: () => (novelView = !novelView) },
+				{ label: $_("phoneUi.captureMenu"), icon: Scissors, disabled: novelView, onselect: () => ((capturing = true), (picked = {})) },
 				{
 					label: $_("phoneUi.moveToChatTab"),
 					icon: ExternalLink,
@@ -592,7 +651,8 @@
 		</span>
 	</div>
 
-	<div class="msgs sc-phone-msgs" class:novel={novelView} bind:this={scroller}>
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+	<div class="msgs sc-phone-msgs" class:novel={novelView} class:capture-mode={capturing} class:shooting class:anon={shooting && anon} bind:this={scroller} onclickcapture={pickFrom}>
 		{#if session.loading}
 			<p class="hint">{$_("phoneUi.loading")}</p>
 		{:else if !rows.length}
@@ -678,7 +738,7 @@
 			{#if r.kind === "date"}
 				<div class="date">{r.date}</div>
 			{:else if r.mine}
-				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="me sc-bubble-group sc-bubble-me" class:cont={r.cont} role="group" oncontextmenu={(e) => bubbleMenu(e, r)}>
+				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="me sc-bubble-group sc-bubble-me" class:cont={r.cont} class:picked={!!(r.msg && picked[r.msg.id])} role="group" oncontextmenu={(e) => bubbleMenu(e, r)}>
 					{#if r.msg && editingId === r.msg.id}
 						<div class="inline-edit bubble-edit">
 							<Textarea
@@ -720,7 +780,7 @@
 					{/if}
 				</div>
 			{:else}
-				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="them sc-bubble-group sc-bubble-them" class:cont={r.cont} role="group" oncontextmenu={(e) => bubbleMenu(e, r)}>
+				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="them sc-bubble-group sc-bubble-them" class:cont={r.cont} class:picked={!!(r.msg && picked[r.msg.id])} role="group" oncontextmenu={(e) => bubbleMenu(e, r)}>
 					{#if !r.cont}{@const who = speakerLook(r.speaker)}<button type="button" class="av-btn" title={$_("phoneUi.viewProfileTitle", { values: { name: who.name } })} onclick={() => openProfilePage(r.speaker)}><Avatar name={who.name} src={fileSrc(who.avatar)} fit={who.avatarFit} color={who.color} size={36} /></button>{:else}<span class="pad"></span>{/if}
 					<div class="stack">
 						{#if !r.cont}<span class="name sc-bubble-name">{speakerLook(r.speaker).name}</span>{/if}
@@ -832,6 +892,7 @@
 		</div>
 	{/if}
 	<form
+		hidden={capturing}
 		class="input sc-phone-input"
 		onsubmit={(e) => {
 			e.preventDefault();
@@ -850,6 +911,14 @@
 			<button class="send" class:on={!!draft.trim() || pendingImages.length > 0} aria-label={$_("phoneUi.sendAria")} disabled={!draft.trim() && !pendingImages.length}><Send /></button>
 		{/if}
 	</form>
+	{#if capturing}
+		<div class="capture-bar sc-phone-capture-bar">
+			<span>{$_("phoneUi.capturePicked", { values: { n: pickedCount } })}</span>
+			<label class="anon"><input type="checkbox" bind:checked={anon} />{$_("phoneUi.captureAnon")}</label>
+			<Button size="sm" variant="ghost" onclick={endCapture}>{$_("common.cancel")}</Button>
+			<Button size="sm" loading={shooting} disabled={!pickedCount} onclick={saveCapture}>{$_("common.save")}</Button>
+		</div>
+	{/if}
 	{#if stickerOpen}
 		<StickerPicker onpick={(k) => void sendSticker(k)} />
 	{/if}
@@ -1309,6 +1378,48 @@
 	}
 	.tray-ic.peek-ic {
 		background: #5856d6;
+	}
+	/* 캡처 (5-K-4): 고르는 동안 고른 것 표시, 찍을 때는 고른 것만 */
+	.capture-mode [id^="msg-"] {
+		cursor: pointer;
+		border-radius: var(--radius-md);
+	}
+	.capture-mode [id^="msg-"].picked {
+		background: var(--accent-soft);
+		outline: 2px solid var(--accent);
+	}
+	.shooting [id^="msg-"]:not(.picked),
+	.shooting .date {
+		display: none;
+	}
+	.shooting [id^="msg-"].picked {
+		background: transparent;
+		outline: none;
+	}
+	.anon .av-btn,
+	.anon .name {
+		visibility: hidden;
+	}
+	.input[hidden] {
+		display: none;
+	}
+	.capture-bar {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		border-top: 1px solid var(--border);
+		font-size: var(--text-sm);
+	}
+	.capture-bar > span {
+		flex: 1;
+	}
+	.capture-bar .anon {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		font-size: var(--text-xs);
+		color: var(--text-muted);
 	}
 	.tray-ic.sticker-ic {
 		background: #ff6b81;

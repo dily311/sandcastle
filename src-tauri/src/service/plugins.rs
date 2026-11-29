@@ -549,6 +549,38 @@ pub fn import_images(out_dir: &Path, paths: &[String]) -> Result<Vec<GeneratedIm
     Ok(out)
 }
 
+/// PNG 파일 머리 8바이트
+const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+/// 대화 캡처를 갤러리에 저장 (5-K-4, ADR-039 ④): PNG 바이트, source "capture", 그 대화에 묶음(폰 사진첩에 보임)
+pub fn save_capture(out_dir: &Path, png: &[u8], conversation_id: &str, album: Option<String>) -> Result<GeneratedImage> {
+    if !png.starts_with(&PNG_SIGNATURE) {
+        return Err(AppError::validation("PNG 그림이 아닙니다", None));
+    }
+    std::fs::create_dir_all(out_dir)?;
+    let id = uuid::Uuid::new_v4();
+    let path = out_dir.join(format!("{id}.png"));
+    std::fs::write(&path, png)?;
+    let now = chrono::Utc::now();
+    let info = GeneratedImage {
+        path: path.to_string_lossy().into_owned(),
+        prompt: String::new(),
+        model: String::new(),
+        source: "capture".into(),
+        message_id: None,
+        conversation_id: Some(conversation_id.to_string()),
+        created_at: now.timestamp_millis(),
+        meta: vec![],
+        album,
+        name: Some(format!("capture_{}.png", now.format("%Y%m%d_%H%M%S"))),
+        tags: vec!["capture".into()],
+        readonly: false,
+        folder: None,
+    };
+    std::fs::write(out_dir.join(format!("{id}.json")), serde_json::to_vec(&info)?)?;
+    Ok(info)
+}
+
 /// 프롬프트로 그림을 만들어 out_dir에 png(+ 정보 .json)로 저장한다. message = (메시지 id, 대화 id)
 pub async fn generate_image(
     ai: &AiService,
@@ -834,6 +866,22 @@ mod tests {
         assert_eq!(own_model(&api, "  "), None, "비우면 그 API의 기본 모델");
         assert_eq!(own_model(&None, "m1"), None, "API가 앱·대화 기본이면 모델도 따르지 않는다");
         assert_eq!(own_model(&Some(String::new()), "m1"), None);
+    }
+
+    #[test]
+    fn capture_is_saved_to_the_gallery_with_its_chat() {
+        let dir = std::env::temp_dir().join(format!("sc-capture-{}", uuid::Uuid::new_v4()));
+        let png = [PNG_SIGNATURE.as_slice(), b"rest"].concat();
+        let g = save_capture(&dir, &png, "c1", Some("persona:min".into())).unwrap();
+        assert_eq!(
+            (g.source.as_str(), g.conversation_id.as_deref(), g.album.as_deref()),
+            ("capture", Some("c1"), Some("persona:min"))
+        );
+        let listed = list_images(&dir);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].tags, vec!["capture".to_string()]);
+        assert!(save_capture(&dir, b"not png", "c1", None).is_err(), "PNG만");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
