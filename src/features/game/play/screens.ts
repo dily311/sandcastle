@@ -31,6 +31,12 @@ const SCREENS: Record<string, PlayScreen> = {
 		load: () => import("./vn/VisualNovelTemplatePlay.svelte"),
 		panelTabs: [{ id: "theme", labelKey: "gameUi.panelTheme", icon: Palette as unknown as Component, load: () => import("./vn/VnThemePanel.svelte") }],
 	},
+	// 대화 화면 (4-C-1-1): 메신저처럼 대사 기록 + 아래 선택지·입력. 지도·시간을 보이지 않음
+	chat: {
+		id: "chat",
+		load: () => import("./chat/ChatTemplatePlay.svelte"),
+		panelTabs: [],
+	},
 };
 
 /** 화면이 없는(옛·알 수 없는) 템플릿이 쓰는 화면 */
@@ -39,6 +45,7 @@ export const DEFAULT_SCREEN = "visual-novel";
 /** 템플릿 → 기본 화면 */
 const TEMPLATE_SCREEN: Record<string, string> = {
 	"dating-sim": "visual-novel",
+	dialogue: "chat",
 };
 
 export function screenById(id: string | null | undefined): PlayScreen {

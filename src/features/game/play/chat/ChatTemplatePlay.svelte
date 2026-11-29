@@ -1,0 +1,336 @@
+<script lang="ts">
+	// 대화 화면 (4-C-1-1, 화면 레지스트리 `chat`): 메신저처럼 대사 기록이 위로 쌓이고, 아래에 선택지·직접 입력.
+	// 지도·시간은 보이지 않는다. 진행은 비주얼노벨 화면과 같은 엔진 명령(선택·씬 입력·NPC 대화)이고,
+	// 기록은 세션에 저장된 대사 기록(transcript)을 그대로 읽어 두 화면이 같은 기록을 보인다 (4-B-3).
+	import { _ } from "svelte-i18n";
+	import { onMount, tick } from "svelte";
+	import { Channel } from "@tauri-apps/api/core";
+	import { DoorOpen, LogOut, Send, Square } from "@lucide/svelte";
+	import type { StreamPayload, TranscriptEntry_Serialize as Entry } from "$ipc/bindings";
+	import type { GameCommand, NpcReply } from "$features/game/types";
+	import { Avatar } from "$shared/ui";
+	import { call, commands, toAppError } from "$shared/ipc/client";
+	import { gameStore, assetUrl } from "$features/game/runtime/gameStore.svelte";
+	import { runtimeStore } from "$features/game/runtime/runtimeStore.svelte";
+	import { reportGameError } from "$features/game/errors";
+	import type { PlayScreenProps } from "../screens";
+
+	let { gameId, sessionId }: PlayScreenProps = $props();
+
+	let entries = $state<Entry[]>([]);
+	let busy = $state(false);
+	let streaming = $state("");
+	let input = $state("");
+	let error = $state<string | null>(null);
+	/** AI가 응답에 붙인 제안 선택지 (choicePresented) */
+	let suggested = $state<string[]>([]);
+	let log: HTMLDivElement | undefined = $state();
+	let cancelled = false;
+
+	const sceneOpen = $derived(Boolean(runtimeStore.currentSceneId));
+	const sceneChat = $derived(Boolean(runtimeStore.state?.sceneChat));
+	const activeNpcId = $derived(runtimeStore.activeNpcId ?? null);
+	/** 입력을 보낼 곳: 열린 씬(AI 이어가기 가능)이면 서술자, 아니면 대화 중인 NPC. 없으면 입력칸 숨김 */
+	const target = $derived<{ kind: "scene" } | { kind: "npc"; id: string } | null>(
+		sceneOpen ? (sceneChat ? { kind: "scene" } : null) : activeNpcId ? { kind: "npc", id: activeNpcId } : null,
+	);
+	const choices = $derived(activeNpcId ? [] : (runtimeStore.currentChoices ?? []));
+	const idle = $derived(!sceneOpen && !activeNpcId);
+
+	/** 화면에 보일 줄: 연출만 있는 줄·빈 줄은 뺌 */
+	const lines = $derived(
+		entries.flatMap((e) =>
+			e.lines
+				.filter((l) => l.text?.trim())
+				.map((l, i) => ({ key: `${e.seq}:${i}`, speaker: l.speaker, text: l.text, mine: l.speaker === "player" || (e.kind === "message" && e.role === "user") })),
+		),
+	);
+
+	function character(id: string | null) {
+		return id ? gameStore.view?.characters.find((c) => c.id === id) : undefined;
+	}
+	/** 캐릭터의 기본 그림: 서 있는 그림 중 normal → 첫 그림 */
+	function portrait(id: string | null): string | null {
+		const assets = (gameStore.view?.assets.characters ?? []).filter((a) => a.characterId === id && a.usage === "standing");
+		const a = assets.find((x) => x.emotion === "normal") ?? assets[0];
+		return a ? assetUrl(a.path) : null;
+	}
+
+	async function reload() {
+		const page = await call(commands.readTranscript(sessionId, null, 300), { source: "game", silent: true }).catch(() => null);
+		if (page) entries = page.entries;
+		await tick();
+		log?.scrollTo({ top: log.scrollHeight });
+	}
+
+	onMount(async () => {
+		busy = true;
+		try {
+			if (!gameStore.view) await gameStore.loadBundle(gameId);
+			if (runtimeStore.state?.sessionId !== sessionId) await runtimeStore.loadState(sessionId);
+			await reload();
+		} finally {
+			busy = false;
+		}
+	});
+
+	async function run(command: GameCommand) {
+		if (busy) return;
+		busy = true;
+		error = null;
+		suggested = [];
+		try {
+			await runtimeStore.dispatchCommand(command);
+		} catch (e) {
+			reportGameError(e, gameStore.project?.id);
+			error = toAppError(e).message;
+		} finally {
+			busy = false;
+			await reload();
+		}
+	}
+
+	async function say() {
+		const text = input.trim();
+		const t = target;
+		if (!text || !t || busy) return;
+		busy = true;
+		error = null;
+		suggested = [];
+		cancelled = false;
+		input = "";
+		try {
+			const channel = new Channel<StreamPayload>();
+			channel.onmessage = (p) => {
+				streaming += p.chunk;
+				void tick().then(() => log?.scrollTo({ top: log.scrollHeight }));
+			};
+			const request = t.kind === "scene" ? commands.sceneSay(text, channel) : commands.npcSay(t.id, text, channel);
+			const reply = (await call(request, { source: "game", silent: true })) as unknown as NpcReply;
+			runtimeStore.setState({ state: reply.state, events: reply.events, history: { entries: [], hasMore: false, oldestSeq: 0 } });
+			suggested = reply.events.flatMap((ev) => (ev.type === "choicePresented" ? ev.choices : []));
+		} catch (e) {
+			if (!cancelled) {
+				reportGameError(e, gameStore.project?.id);
+				error = toAppError(e).message;
+				input = text;
+			}
+		} finally {
+			streaming = "";
+			busy = false;
+			await reload();
+		}
+	}
+	async function stop() {
+		cancelled = true;
+		const tasks = await call(commands.listActiveTasks(), { source: "game", silent: true }).catch(() => []);
+		for (const t of tasks.filter((t) => t.feature === "game" && t.ownerRef === sessionId)) void call(commands.cancelTask(t.id), { source: "game", silent: true }).catch(() => {});
+	}
+	function pickSuggested(text: string) {
+		input = text;
+		void say();
+	}
+</script>
+
+<div class="chat-play sc-game-chat">
+	<div class="log" bind:this={log}>
+		{#each lines as l (l.key)}
+			{#if l.mine}
+				<p class="me sc-game-chat-me">{l.text}</p>
+			{:else if l.speaker}
+				{@const c = character(l.speaker)}
+				<div class="them sc-game-chat-them">
+					<Avatar name={c?.name ?? "?"} src={portrait(l.speaker)} size={36} />
+					<div>
+						<b>{c?.name ?? l.speaker}</b>
+						<p>{l.text}</p>
+					</div>
+				</div>
+			{:else}
+				<p class="narr sc-game-chat-narration">{l.text}</p>
+			{/if}
+		{/each}
+		{#if streaming}<p class="narr live">{streaming}</p>{/if}
+	</div>
+
+	<div class="dock">
+		{#if error}<p class="err" role="alert">{error}</p>{/if}
+		{#if choices.length}
+			<ol class="choices" aria-label={$_("gameUi.choicesAria")}>
+				{#each choices as c (c.id)}
+					<li><button type="button" disabled={busy} onclick={() => run({ type: "choose", choiceId: c.id })}>{c.text}</button></li>
+				{/each}
+			</ol>
+		{/if}
+		{#if suggested.length}
+			<ol class="choices suggest" aria-label={$_("gameUi.suggestAria")}>
+				{#each suggested as s, i (i)}
+					<li><button type="button" disabled={busy} onclick={() => pickSuggested(s)}>{s}</button></li>
+				{/each}
+			</ol>
+		{/if}
+		{#if idle && runtimeStore.nearbyCharacters.length}
+			<ul class="acts" aria-label={$_("gameUi.nextActionsAria")}>
+				{#each runtimeStore.nearbyCharacters as c (c.id)}
+					<li><button type="button" disabled={busy} onclick={() => run({ type: "talk", gameCharacterId: c.id })}>{$_("gameUi.talkToAction", { values: { name: c.name } })}</button></li>
+				{/each}
+			</ul>
+		{:else if idle && !choices.length && !busy}
+			<p class="idle">{$_("gameUi.nothingToDo")}</p>
+		{/if}
+		{#if target}
+			<form
+				class="input"
+				onsubmit={(e) => {
+					e.preventDefault();
+					void say();
+				}}
+			>
+				<input bind:value={input} placeholder={$_("gameUi.inputPlaceholder")} aria-label={$_("gameUi.inputAria")} disabled={busy} />
+				{#if busy && streaming}
+					<button type="button" class="primary" onclick={stop}><Square />{$_("gameUi.stopBtn")}</button>
+				{:else}
+					<button type="submit" class="primary" disabled={busy || !input.trim()}><Send />{$_("gameUi.sendBtn")}</button>
+				{/if}
+			</form>
+		{/if}
+		<div class="end">
+			{#if activeNpcId}<button type="button" disabled={busy} onclick={() => run({ type: "stopTalk" })}><LogOut />{$_("gameUi.stopTalkBtn")}</button>{/if}
+			{#if sceneOpen && sceneChat}<button type="button" disabled={busy} onclick={() => run({ type: "endScene" })}><DoorOpen />{$_("gameUi.endSceneBtn")}</button>{/if}
+		</div>
+	</div>
+</div>
+
+<style>
+	.chat-play {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		max-width: var(--page-reading);
+		margin: 0 auto;
+	}
+	.log {
+		flex: 1;
+		min-height: 0;
+		overflow: auto;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		padding: var(--space-4);
+	}
+	.log p {
+		margin: 0;
+		white-space: pre-wrap;
+	}
+	.me {
+		align-self: flex-end;
+		max-width: 80%;
+		padding: var(--space-2) var(--space-3);
+		border-radius: var(--radius-lg);
+		background: var(--accent-soft);
+	}
+	.them {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: var(--space-2);
+		max-width: 85%;
+	}
+	.them b {
+		font-size: var(--text-sm);
+	}
+	.them p {
+		padding: var(--space-2) var(--space-3);
+		border-radius: var(--radius-lg);
+		background: var(--surface-2);
+	}
+	.narr {
+		align-self: center;
+		max-width: 90%;
+		color: var(--text-muted);
+		font-style: italic;
+		text-align: center;
+	}
+	.live {
+		opacity: 0.8;
+	}
+	.dock {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		padding: var(--space-3) var(--space-4) var(--space-4);
+		border-top: 1px solid var(--border);
+	}
+	.choices,
+	.acts {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.choices button,
+	.acts button,
+	.end button,
+	.input button {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.choices button {
+		width: 100%;
+	}
+	.suggest button {
+		border-style: dashed;
+	}
+	.input {
+		display: flex;
+		gap: var(--space-2);
+	}
+	.input input {
+		flex: 1;
+		min-width: 0;
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		color: inherit;
+		font: inherit;
+	}
+	.input .primary {
+		background: var(--accent);
+		color: var(--text-on-accent);
+		border-color: transparent;
+	}
+	.end {
+		display: flex;
+		gap: var(--space-2);
+		justify-content: flex-end;
+	}
+	.end:empty {
+		display: none;
+	}
+	.idle,
+	.err {
+		margin: 0;
+		font-size: var(--text-sm);
+	}
+	.idle {
+		color: var(--text-muted);
+	}
+	.err {
+		color: var(--danger);
+	}
+	:global(.chat-play svg) {
+		width: 16px;
+		height: 16px;
+	}
+</style>

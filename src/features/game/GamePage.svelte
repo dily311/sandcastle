@@ -5,6 +5,7 @@
 	import GameDetail from "./GameDetail.svelte";
 	// 플레이 화면은 템플릿마다 화면 레지스트리에서 쓸 때만 불러온다 (4-B-2)
 	import { screenForTemplate } from "./play/screens";
+	import { effectiveCaps, type Caps } from "./editor/editorCaps";
 	import GameEditor from "./editor/GameEditor.svelte";
 	import { games } from "./game.svelte";
 	import GamePanel from "./play/GamePanel.svelte";
@@ -21,7 +22,15 @@
 
 	// 오른쪽 패널은 플레이 중에만
 	const playing = $derived(!!(gameId && sessionId));
-	const screen = $derived(screenForTemplate(games.game(gameId)?.templateId));
+	const game = $derived(games.game(gameId));
+	const screen = $derived(screenForTemplate(game?.templateId));
+	// 꺼진 기능의 패널 탭은 숨김 (지도) — 편집기와 같은 규칙 (4-B-1)
+	const caps = $derived(
+		effectiveCaps(
+			game ? (games.template(game.templateId)?.capabilities as Partial<Caps> | undefined) : null,
+			(game?.settingsJson as { capabilities?: Record<string, unknown> } | null)?.capabilities,
+		),
+	);
 	$effect(() => {
 		if (!playing) return;
 		return panel.register([
@@ -29,7 +38,7 @@
 			{ id: "context", label: $_("gameUi.panelContext"), icon: Gauge },
 			{ id: "branches", label: $_("gameUi.panelBranches"), icon: GitBranch },
 			{ id: "actions", label: $_("gameUi.panelActions"), icon: Compass },
-			{ id: "map", label: $_("gameUi.panelMap"), icon: MapIcon },
+			...(caps.map ? [{ id: "map", label: $_("gameUi.panelMap"), icon: MapIcon }] : []),
 			{ id: "status", label: $_("gameUi.panelStatus"), icon: Activity },
 			{ id: "relations", label: $_("gameUi.panelRelations"), icon: HeartHandshake },
 			{ id: "items", label: $_("gameUi.panelItems"), icon: Package },
