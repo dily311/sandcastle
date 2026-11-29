@@ -105,7 +105,8 @@
 		"stopScriptAria": "스크립트 멈추기",
 		"stopAria": "멈추기",
 		"sendAria": "보내기",
-		"chatGone": "대화를 찾을 수 없습니다"
+		"chatGone": "대화를 찾을 수 없습니다",
+		"openMessengerWindow": "메신저 창으로 열기"
 	},
 	"phoneExtra": {
 		"kindPersona": "페르소나",

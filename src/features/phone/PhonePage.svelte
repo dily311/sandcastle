@@ -4,7 +4,7 @@
 	import { lastAt } from "$features/character/library.svelte";
 	import { onMount } from "svelte";
 	import { Camera, Image as ImageIcon } from "@lucide/svelte";
-	import { BatteryFull, ChevronLeft, ChevronRight, Contact, MessageCircle, Pencil, Plus, Search, Settings, Signal, Trash2, Users, Wifi } from "@lucide/svelte";
+	import { BatteryFull, ChevronLeft, ChevronRight, Contact, ExternalLink, MessageCircle, Pencil, Plus, Search, Settings, Signal, Trash2, Users, Wifi } from "@lucide/svelte";
 	import { entryTitle, lorebook } from "$features/lorebook/lorebook.svelte";
 	import { Avatar, ContextMenu, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
@@ -30,6 +30,8 @@
 	import { panel } from "$app/panel.svelte";
 	import { Bookmark, Database, GitBranch, Gauge, Images, Info, ListTree, SlidersHorizontal, SpellCheck, Zap } from "@lucide/svelte";
 	import { ChatSession } from "$features/character/session.svelte";
+	import { layout } from "$app/layout.svelte";
+	import { openChatWindow, openMessengerWindow } from "$app/windows/open";
 	import type { ChatBookmark } from "$features/character/bookmarks";
 	import { current as currentPluginSetting, ensureLoaded as ensurePluginSetting } from "$features/settings/pluginSettingForm.svelte";
 
@@ -212,6 +214,8 @@
 		picker = null;
 		const c = await phone.open(w);
 		if (!c) return;
+		// 메신저 창에서는 대화방을 저마다 창으로 (5-I-2)
+		if (messenger) return void openChatWindow(c.id, lookup(w)?.name ?? c.title);
 		nav.go({ page: "phone", app: "messages", convId: c.id });
 	}
 	function closeRoom() {
@@ -288,12 +292,14 @@
 	});
 </script>
 
-<div class="phone-page sc-phone">
-<div class="stage" class:full={phone.prefs.display === "full"}>
-	<div class="device" class:framed={phone.prefs.display === "mockup"} style:--wall={wallpaperCss(phone.wallpaper)}>
-		<div class="status" class:on-wall={screen === "home"}>
-			<span>{clock}</span><span class="icons"><Signal /><Wifi /><BatteryFull /></span>
-		</div>
+<div class="phone-page sc-phone" class:messenger>
+<div class="stage" class:full={messenger || phone.prefs.display === "full"}>
+	<div class="device" class:framed={!messenger && phone.prefs.display === "mockup"} class:messenger style:--wall={wallpaperCss(phone.wallpaper)}>
+		{#if !messenger}
+			<div class="status" class:on-wall={screen === "home"}>
+				<span>{clock}</span><span class="icons"><Signal /><Wifi /><BatteryFull /></span>
+			</div>
+		{/if}
 
 		{#if !ready}
 			<div class="center"><Spinner /></div>
@@ -360,7 +366,10 @@
 			{#if messengerTab === "friends"}
 				<div class="app-bar">
 					<h2>{$_("phoneUi.friendsTitle")}</h2>
-					<span class="bar-icons"><button class="plain" aria-label={$_("phoneUi.addContact")} onclick={() => (picker = "contact")}><Plus /></button></span>
+					<span class="bar-icons">
+						{#if !messenger && layout.desktop}<button class="plain" aria-label={$_("phoneUi.openMessengerWindow")} title={$_("phoneUi.openMessengerWindow")} onclick={() => void openMessengerWindow()}><ExternalLink /></button>{/if}
+						<button class="plain" aria-label={$_("phoneUi.addContact")} onclick={() => (picker = "contact")}><Plus /></button>
+					</span>
 				</div>
 				<div class="me-card">
 					<Avatar name={owner.name} src={fileSrc(owner.avatar)} fit={owner.avatarFit} color={owner.color} size={52} />
@@ -523,10 +532,10 @@
 			</div>
 		{/if}
 
-		<button class="home-indicator" aria-label={$_("phoneUi.homeAria")} onclick={() => go("home")}></button>
+		{#if !messenger}<button class="home-indicator" aria-label={$_("phoneUi.homeAria")} onclick={() => go("home")}></button>{/if}
 	</div>
 </div>
-{#if panel.open && ready}
+{#if panel.open && ready && !messenger}
 	<SidePanel label={$_("phoneUi.panelAria")}><PhonePanel {room} session={roomSession} onopen={openRoom} onjump={jumpInRoom} oncard={cardFromPanel} draft={roomDraft} /></SidePanel>
 {/if}
 </div>
@@ -999,6 +1008,34 @@
 		background: var(--surface-2);
 		padding: 6px 0 22px;
 		flex: none;
+	}
+	/* 메신저 창 (5-I-2): 폰 테두리 없이, 탭은 왼쪽 세로 줄 (카카오톡 PC처럼) */
+	.stage.full:has(.device.messenger) {
+		padding: 0;
+	}
+	.device.messenger {
+		padding-left: var(--messenger-rail);
+	}
+	.device.messenger .kakao-tabs {
+		position: absolute;
+		inset: 0 auto 0 0;
+		width: var(--messenger-rail);
+		flex-direction: column;
+		justify-content: flex-start;
+		gap: var(--space-3);
+		padding: var(--space-4) 0;
+		border-top: none;
+		border-right: 1px solid var(--border);
+	}
+	.device.messenger .kakao-tabs button {
+		flex: none;
+	}
+	.device.messenger .kakao-tabs button > span:not(.tab-ic) {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
 	}
 	.kakao-tabs button {
 		flex: 1;

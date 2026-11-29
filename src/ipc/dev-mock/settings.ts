@@ -324,6 +324,9 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 	},
 	// 미리 쓴 선톡 (5-A-6-6): 미리보기에서는 없음
 	get_pending_proactive: () => [],
+	// 메신저·대화방 창 (5-I): 미리보기에는 창이 없음
+	open_messenger_window: () => null,
+	open_chat_window: () => null,
 	cancel_pending_proactive: () => 0,
 	get_phone_schedule: ({ characterId }) => schedules[characterId as string] ?? [],
 	set_phone_schedule: ({ characterId, slots }) => {
