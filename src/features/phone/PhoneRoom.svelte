@@ -1,6 +1,10 @@
 <script lang="ts">
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
+	import { remoteTyping } from "./typing.svelte";
+	import { layout } from "$app/layout.svelte";
+	import { openChatWindow } from "$app/windows/open";
+	import { Pin, PinOff } from "@lucide/svelte";
 	import { isHiddenReply, lifeOf } from "./life";
 	import { _ } from "svelte-i18n";
 	import { getAppLocale } from "$lib/utils/i18n";
@@ -152,7 +156,19 @@
 		card = { text: mark.text, speaker: m?.name ?? (m?.role === "assistant" ? ch?.name : me?.name), time: m?.createdAt };
 	}
 
+	// 대화방 창 (5-I-3): 맨 위 고정. 다른 창에서 받는 중이면 "입력 중…" (데스크톱에서만 듣는다)
+	let pinned = $state(false);
+	async function togglePin() {
+		pinned = !pinned;
+		if (__IS_TAURI__) {
+			const { getCurrentWindow } = await import("@tauri-apps/api/window");
+			await getCurrentWindow().setAlwaysOnTop(pinned);
+		}
+	}
+	const otherWindowTyping = $derived(layout.desktop && !session.live && !session.busy && remoteTyping.busy(conv.id));
+
 	onMount(async () => {
+		if (layout.desktop) remoteTyping.listen();
 		void appSetting.load();
 		if (imgChar && !library.images[imgChar]) void library.loadImages(imgChar);
 		await session.load();
@@ -380,6 +396,8 @@
 			if (!parts.length) push({ key: "live-ai", at: now, mine: false, lines: [], pending: true });
 			parts.forEach((p, i) => push({ key: `live-ai-${i}`, at: now, mine: false, lines: bubbles(p.text), speaker: p.speaker, pending: true }));
 		}
+		// 다른 창이 이 대화의 응답을 받는 중 (5-I-3). 일과가 있는 상대는 답이 늦게 오므로 보이지 않음
+		if (otherWindowTyping && !lifeOn) push({ key: "remote-typing", at: Date.now(), mine: false, lines: [], pending: true });
 		return out;
 	});
 	/** 상대가 아직 답하지 않은 내 마지막 메시지 → "1" */
@@ -500,10 +518,17 @@
 <div class="room sc-phone-room">
 	<div class="room-bar sc-phone-room-bar">
 		<div class="room-title-wrap">
-			<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>
+			{#if !windowed}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
 			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong><ScheduleDot characterId={ch?.id} /></span>
 		</div>
-		<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
+		<span class="bar-btns">
+			{#if windowed}
+				<button class="plain" aria-label={pinned ? $_("phoneUi.unpinWindow") : $_("phoneUi.pinWindow")} aria-pressed={pinned} title={pinned ? $_("phoneUi.unpinWindow") : $_("phoneUi.pinWindow")} onclick={togglePin}>{#if pinned}<PinOff />{:else}<Pin />{/if}</button>
+			{:else if layout.desktop}
+				<button class="plain" aria-label={$_("phoneUi.openChatWindow")} title={$_("phoneUi.openChatWindow")} onclick={() => void openChatWindow(conv.id, ch?.name ?? conv.title)}><ExternalLink /></button>
+			{/if}
+			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
+		</span>
 	</div>
 
 	<div class="msgs sc-phone-msgs" class:novel={novelView} bind:this={scroller}>
@@ -1241,5 +1266,10 @@
 		align-self: flex-end;
 		font-size: 1rem;
 		line-height: 1;
+	}
+	.bar-btns {
+		display: flex;
+		align-items: center;
+		gap: 2px;
 	}
 </style>

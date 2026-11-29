@@ -106,7 +106,10 @@
 		"stopAria": "Stop",
 		"sendAria": "Send",
 		"chatGone": "Chat not found",
-		"openMessengerWindow": "Open in messenger window"
+		"openMessengerWindow": "Open in messenger window",
+		"pinWindow": "Keep on top",
+		"unpinWindow": "Stop keeping on top",
+		"openChatWindow": "Open in new window"
 	},
 	"phoneExtra": {
 		"kindPersona": "Persona",

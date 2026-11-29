@@ -10,6 +10,7 @@ export const getCurrentWindow = () => ({
   toggleMaximize: () => {return},
   close: () => {return},
   setDecorations: async (_on: boolean) => {return},
+  setAlwaysOnTop: async (_on: boolean) => {return},
 });
 
 export const Window = () => ({});
