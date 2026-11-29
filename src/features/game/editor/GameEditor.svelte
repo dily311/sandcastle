@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from "svelte";
+	import { effectiveCaps, tabShown, type Caps } from "./editorCaps";
 	import { _ } from "svelte-i18n";
 	import {
 		AlertTriangle,
@@ -68,6 +69,16 @@
 		["time", $_("gameEditor.capTime")],
 	] as const);
 	const capOn = (key: string) => (settingObj().capabilities ?? {})[key] !== false;
+	// 템플릿이 허용한 기능 (4-B-1): 템플릿이 끈 기능은 게임에서 켤 수 없고, 꺼진 기능의 탭은 숨김
+	let templateCaps = $state<Partial<Caps> | null>(null);
+	$effect(() => {
+		const tid = data?.project.templateId;
+		if (!tid) return;
+		void call(commands.listTemplates(), { ...src, silent: true })
+			.then((list) => (templateCaps = (list.find((t) => t.id === tid)?.capabilities as Partial<Caps> | undefined) ?? null))
+			.catch(() => {});
+	});
+	const caps = $derived(effectiveCaps(templateCaps, data ? settingObj().capabilities : null));
 	function setCap(key: string, on: boolean) {
 		if (!data) return;
 		const o = settingObj();
@@ -178,6 +189,11 @@
 				]
 			: [],
 	);
+	const shownTabs = $derived(tabs.filter((t) => tabShown(t.id, caps)));
+	// 보던 탭의 기능을 끄면 프로젝트 탭으로
+	$effect(() => {
+		if (data && !tabShown(tab, caps)) tab = "project";
+	});
 	const errors = $derived(issues.filter((i) => i.severity === "error"));
 </script>
 
@@ -205,7 +221,7 @@
 
 		<div class="layout">
 			<nav class="side" aria-label={$_("gameEditor.editItemsAria")}>
-				{#each tabs as t (t.id)}
+				{#each shownTabs as t (t.id)}
 					<button class:on={tab === t.id} aria-current={tab === t.id ? "page" : undefined} onclick={() => (tab = t.id)}>
 						<t.icon /><span>{t.label}</span>{#if t.count !== undefined}<small>{t.count}</small>{/if}
 					</button>
@@ -243,7 +259,7 @@
 						<h2>{$_("gameEditor.capsHeading")}</h2>
 						<div class="card">
 							{#each CAPS as [key, label] (key)}
-								{#key data.project.settingsJson}<Switch checked={capOn(key)} label={label} onchange={(v) => setCap(key, v)} />{/key}
+								{#key data.project.settingsJson}<Switch checked={capOn(key) && templateCaps?.[key] !== false} disabled={templateCaps?.[key] === false} label={label} onchange={(v) => setCap(key, v)} />{/key}
 							{/each}
 						</div>
 						<h2>{$_("gameEditor.customCssHeading")}</h2>

@@ -314,7 +314,7 @@
 **4-A 미결 정리** (2026-11-18 1-F-2로 흡수해 끝 — 남은 항목은 감사표 `docs/ADR 미결 정리.md`의 번호로) — 게임 ADR의 "미결·후속 작업"과 "ADR-018 갱신"의 후속 항목을 코드와 대조한다. 이미 된 것은 ADR에서 지우고, 남은 것(예: AI의 아이템 지급, 게임 삭제 시 로어북 정리, 일지 성장 정책)을 항목별로 처리한다.
 
 **4-B 템플릿 구조**
-- 4-B-1 capabilities 강제 — 꺼진 능력의 행동은 엔진이 거절하고(`GAME_ACTION_BLOCKED`에 이유 추가), `get_game_view`가 꺼진 것을 빼고, 편집기도 해당 탭을 숨긴다. 어디: `game/template.rs`, `game/engine.rs`, `game/guard.rs`, `features/game/editor/`.
+- [x] 4-B-1 capabilities 강제 (2026-11-29 마무리) — 엔진 거절(`capabilityDisabled`)과 `get_game_view`의 가리기는 이미 있었음(`game/runtime/mod.rs` 시험 포함). 남았던 편집기 몫: 실제로 쓰는 기능 = 템플릿이 허용한 것 AND 게임 설정이 끄지 않은 것(`editorCaps.ts`, 백엔드와 같은 규칙), 꺼진 기능만 쓰는 탭 숨김(지도 = 위치, 시간대·날씨 = 시간), 보던 탭이 숨겨지면 프로젝트 탭으로, 템플릿이 끈 기능은 스위치를 잠금. 어디: `GameEditor.svelte`, `editorCaps.ts`. 완료: `editorCaps` 시험 2개, 미리보기(시간 끄면 시간대·날씨, 위치 끄면 지도 탭이 사라짐), `pnpm check` 오류 0.
 - 4-B-2 화면 레지스트리 — 템플릿 id → 플레이 컴포넌트를 필요할 때 불러온다(Lazy Initialization). 공용(런타임 store·대사 기록·세션 탭)과 템플릿별 화면을 나눈다. 어디: `features/game/play/`, `features/game/runtime/`.
 - 4-B-3 템플릿 전환 표시 — 규칙 템플릿(엔진이 무엇을 허용하나)과 화면 템플릿(어떻게 그리나)을 나눈다. 게임이 쓰는 capabilities를 화면 템플릿이 모두 지원할 때만 전환할 수 있다. 고른 화면은 세션 옵션에 저장하고 게임 데이터는 바꾸지 않는다. 완료: 같은 세션을 두 화면으로 번갈아 열어도 진행 상태가 같다.
 - 4-B-4 버전 검사 — 템플릿 패키지의 format_version·apiVersion이 맞지 않으면 여는 대신 이유를 보여준다.
