@@ -700,6 +700,10 @@
 		"charFallback": "캐릭터"
 	},
 	"lorebook": {
+		"castField": "등장인물 그림",
+		"castDefault": "기본",
+		"castEmotionAria": "감정 이름",
+		"castAdd": "그림 추가",
 		"filterAll": "전부 {count}",
 		"filterUsed": "쓰이는 것",
 		"filterUnused": "안 쓰이는 것",

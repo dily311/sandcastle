@@ -700,6 +700,10 @@
 		"charFallback": "Character"
 	},
 	"lorebook": {
+		"castField": "Cast images",
+		"castDefault": "Default",
+		"castEmotionAria": "Emotion name",
+		"castAdd": "Add images",
 		"filterAll": "All {count}",
 		"filterUsed": "In Use",
 		"filterUnused": "Unused",
