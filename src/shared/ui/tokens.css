@@ -55,7 +55,8 @@
 	--accent-soft: color-mix(in oklab, var(--accent) 12%, var(--surface));
 	--accent-soft-hover: color-mix(in oklab, var(--accent) 20%, var(--surface));
 	--accent-text: color-mix(in oklab, var(--accent) 78%, var(--text));
-	--focus-ring: color-mix(in oklab, var(--accent) 45%, transparent);
+	/* 초점 테두리는 섞지 않은 강조색 — 옅게 섞으면 밝은 테마·사용자 테마에서 잘 안 보인다 (5-C-3-2, Q6 ②) */
+	--focus-ring: var(--accent);
 
 	/* ---- 상태색 ---- */
 	--danger: #c8463c;
