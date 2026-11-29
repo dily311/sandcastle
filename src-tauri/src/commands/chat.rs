@@ -321,6 +321,12 @@ pub struct ContextCacheDiag {
     pub last_cached_tokens: Option<u64>,
     /// 직전 AI 응답을 만든 모델 id
     pub last_model: Option<String>,
+    /// 직전 AI 응답이 끝난 시각 (ms). 캐시가 시간이 지나 사라졌는지 가늠한다
+    pub last_response_at: Option<i64>,
+    /// 직전 요청 뒤 고정 앞부분(설정·캐릭터·월드인포 등)이 바뀌었는지 — 다음 요청은 캐시를 새로 만든다
+    pub prefix_changed: bool,
+    /// 직전보다 앞선 응답 중 캐시를 쓴 것이 있었는지
+    pub had_earlier_hit: bool,
 }
 
 /// 컨텍스트 사용량 (오른쪽 패널). 대화 화면은 지금 상태로 계산하고, 게임은 마지막 프롬프트 기준

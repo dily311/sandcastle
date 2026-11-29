@@ -248,6 +248,9 @@ export const gameHandlers: Record<string, (a: Args) => unknown> = {
 			hasVarsInSystem: false,
 			lastCachedTokens: 1400,
 			lastModel: "gemini-2.5-flash",
+			lastResponseAt: Date.now() - 60_000,
+			prefixChanged: false,
+			hadEarlierHit: true,
 		},
 	}),
 	reset: () => {

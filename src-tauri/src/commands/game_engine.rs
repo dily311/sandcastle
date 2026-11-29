@@ -496,6 +496,10 @@ pub async fn game_context_usage(
             has_vars_in_system: false,
             last_cached_tokens: e.cached_tokens,
             last_model: Some(e.model.clone()).filter(|m| !m.is_empty()),
+            // 게임은 마지막으로 보낸 프롬프트만 알아서 시간·앞부분 비교는 하지 않는다
+            last_response_at: None,
+            prefix_changed: false,
+            had_earlier_hit: false,
         }
     });
     Ok(crate::commands::chat::ContextUsage {

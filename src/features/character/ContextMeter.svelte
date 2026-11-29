@@ -61,6 +61,14 @@
 	const maxOutputCost = $derived(price ? (outputTokens * outputRate) / 1_000_000 : 0);
 	const maxTotalCost = $derived(inputCost + maxOutputCost);
 
+	// 캐시 수명이 지나면 초록 → 빨강으로 바뀌게 시계를 돌린다 (캐시를 쓴 응답이 있을 때만)
+	let now = $state(Date.now());
+	$effect(() => {
+		if (!usage?.cache?.lastResponseAt || !usage.cache.lastCachedTokens) return;
+		now = Date.now();
+		const id = setInterval(() => (now = Date.now()), 30_000);
+		return () => clearInterval(id);
+	});
 	const cacheInfo = $derived(
 		evaluateContextCache({
 			usage,
@@ -68,6 +76,7 @@
 			apiFormat,
 			baseUrl,
 			t: $_,
+			now,
 		}),
 	);
 
@@ -248,6 +257,7 @@
 		<div class="cache-tip-head">
 			<span class="cache-dot" data-state={cacheInfo.state} aria-hidden="true"></span>
 			<b>{cacheInfo.title}</b>
+			{#if cacheInfo.kind}<span class="cache-kind">{cacheInfo.kind}</span>{/if}
 		</div>
 		<ul class="cache-tip-list">
 			{#each cacheInfo.reasons as reason, i (i)}
@@ -402,8 +412,8 @@
 		background: var(--success, #22c55e);
 		box-shadow: 0 0 0 2px color-mix(in oklab, var(--success, #22c55e) 28%, transparent);
 	}
-	.cache-btn[data-state="inactive"] .cache-dot,
-	.cache-dot[data-state="inactive"] {
+	.cache-btn[data-state="broken"] .cache-dot,
+	.cache-dot[data-state="broken"] {
 		background: var(--danger, #ef4444);
 		box-shadow: 0 0 0 2px color-mix(in oklab, var(--danger, #ef4444) 28%, transparent);
 	}
@@ -431,6 +441,11 @@
 	.cache-tip-head b {
 		font-size: var(--text-xs);
 		font-weight: 600;
+	}
+	.cache-kind {
+		margin-left: auto;
+		font-size: var(--text-xs);
+		color: var(--text-faint);
 	}
 	.cache-tip-list {
 		margin: 0;

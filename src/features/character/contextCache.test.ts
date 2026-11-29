@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ContextCacheDiag, ContextUsage } from "$ipc/bindings";
-import { evaluateContextCache, type TranslateFn } from "./contextCache";
+import { CACHE_TTL_MS, evaluateContextCache, type TranslateFn } from "./contextCache";
 
 const mockT: TranslateFn = (key, opts) => {
 	const vals = opts?.values
@@ -10,6 +10,8 @@ const mockT: TranslateFn = (key, opts) => {
 		: "";
 	return vals ? `${key}(${vals})` : key;
 };
+
+const NOW = 10_000_000;
 
 function makeUsage(overrides: Partial<ContextUsage> = {}, diagOverrides: Partial<ContextCacheDiag> | null = {}): ContextUsage {
 	const cache: ContextCacheDiag | null =
@@ -24,6 +26,9 @@ function makeUsage(overrides: Partial<ContextUsage> = {}, diagOverrides: Partial
 					hasVarsInSystem: false,
 					lastCachedTokens: null,
 					lastModel: null,
+					lastResponseAt: null,
+					prefixChanged: false,
+					hadEarlierHit: false,
 					...diagOverrides,
 				};
 	return {
@@ -45,127 +50,93 @@ function makeUsage(overrides: Partial<ContextUsage> = {}, diagOverrides: Partial
 	};
 }
 
-describe("evaluateContextCache", () => {
-	it("returns unknown (gray) when usage or prompt is missing", () => {
-		const res = evaluateContextCache({ usage: null, model: "gpt-4o", t: mockT });
-		expect(res.state).toBe("unknown");
-		expect(res.reasons).toContain("contextMeter.cacheReasonNoPrompt");
+const run = (usage: ContextUsage | null, model: string | null) => evaluateContextCache({ usage, model, t: mockT, now: NOW });
+const has = (reasons: string[], key: string) => reasons.some((r) => r.startsWith(key));
 
-		const resNoUsed = evaluateContextCache({ usage: makeUsage({ used: null }), model: "gpt-4o", t: mockT });
-		expect(resNoUsed.state).toBe("unknown");
-		expect(resNoUsed.reasons).toContain("contextMeter.cacheReasonNoPrompt");
+describe("evaluateContextCache — 회색(시작 전) · 초록(쓰는 중) · 빨강(끊김)", () => {
+	it("프롬프트·모델이 없으면 회색", () => {
+		expect(run(null, "gpt-4o").state).toBe("idle");
+		expect(run(makeUsage({ used: null }), "gpt-4o").reasons).toContain("contextMeter.cacheReasonNoPrompt");
+		const noModel = evaluateContextCache({ usage: makeUsage({ apiFormat: null, baseUrl: null }), model: null, t: mockT });
+		expect(noModel.state).toBe("idle");
+		expect(noModel.reasons).toContain("contextMeter.cacheReasonNoModel");
 	});
 
-	it("returns unknown (gray) when model or API connection is missing", () => {
-		const res = evaluateContextCache({ usage: makeUsage({ apiFormat: null, baseUrl: null }), model: null, t: mockT });
-		expect(res.state).toBe("unknown");
-		expect(res.reasons).toContain("contextMeter.cacheReasonNoModel");
+	it("캐시를 쓸 수 있는 길이여도 아직 쓴 응답이 없으면 회색 (예전에는 항상 초록이던 버그)", () => {
+		const eligible = run(makeUsage({ apiFormat: "gemini" }, { stablePrefixTokens: 1500 }), "gemini-2.5-flash");
+		expect(eligible.state).toBe("idle");
+		expect(has(eligible.reasons, "contextMeter.cacheReasonEligible")).toBe(true);
+		expect(eligible.kind).toBe("contextMeter.cacheKindImplicit");
 	});
 
-	it("marks OpenAI gpt-4o active (green) when prefix >= 1024 and inactive (red) when below 1024", () => {
-		const ok = evaluateContextCache({
-			usage: makeUsage({}, { stablePrefixTokens: 1200, lastCachedTokens: 1024, lastModel: "gpt-4o" }),
-			model: "gpt-4o",
-			t: mockT,
-		});
+	it("직전 응답이 캐시를 썼고 수명 안이며 앞부분이 그대로면 초록", () => {
+		const ok = run(makeUsage({}, { stablePrefixTokens: 1200, lastCachedTokens: 1024, lastModel: "gpt-4o", lastResponseAt: NOW - 60_000 }), "gpt-4o");
 		expect(ok.state).toBe("active");
-		expect(ok.reasons.some((r) => r.startsWith("contextMeter.cacheReasonConfirmedHit"))).toBe(true);
-
-		const short = evaluateContextCache({
-			usage: makeUsage({}, { stablePrefixTokens: 600 }),
-			model: "gpt-4o",
-			t: mockT,
-		});
-		expect(short.state).toBe("inactive");
-		expect(short.reasons.some((r) => r.startsWith("contextMeter.cacheReasonBelowMin"))).toBe(true);
+		expect(has(ok.reasons, "contextMeter.cacheReasonConfirmedHit")).toBe(true);
 	});
 
-	it("distinguishes Gemini 2.5 Flash (1024) vs Pro (2048) thresholds and older Gemini 1.5", () => {
-		const flashOk = evaluateContextCache({
-			usage: makeUsage({ apiFormat: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta" }, { stablePrefixTokens: 1500 }),
-			model: "gemini-2.5-flash",
-			t: mockT,
-		});
-		expect(flashOk.state).toBe("active");
-
-		const proShort = evaluateContextCache({
-			usage: makeUsage({ apiFormat: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta" }, { stablePrefixTokens: 1500 }),
-			model: "gemini-2.5-pro",
-			t: mockT,
-		});
-		expect(proShort.state).toBe("inactive");
-		expect(proShort.reasons.some((r) => r.startsWith("contextMeter.cacheReasonBelowMin"))).toBe(true);
-
-		const legacy = evaluateContextCache({
-			usage: makeUsage({ apiFormat: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta" }, { stablePrefixTokens: 4000 }),
-			model: "gemini-1.5-pro",
-			t: mockT,
-		});
-		expect(legacy.state).toBe("inactive");
-		expect(legacy.reasons.some((r) => r.startsWith("contextMeter.cacheReasonUnsupportedModel"))).toBe(true);
+	it("쓰던 캐시가 시간이 지나면 빨강", () => {
+		const expired = run(makeUsage({}, { lastCachedTokens: 1024, lastModel: "gpt-4o", lastResponseAt: NOW - CACHE_TTL_MS - 1 }), "gpt-4o");
+		expect(expired.state).toBe("broken");
+		expect(has(expired.reasons, "contextMeter.cacheReasonExpired")).toBe(true);
 	});
 
-	it("marks Anthropic Claude inactive without breakpoints unless proxy reports cache hits", () => {
-		const direct = evaluateContextCache({
-			usage: makeUsage({ apiFormat: "claude", baseUrl: "https://api.anthropic.com" }, { stablePrefixTokens: 3000 }),
-			model: "claude-sonnet-4-5",
-			t: mockT,
-		});
-		expect(direct.state).toBe("inactive");
+	it("쓰던 캐시가 고정 앞부분이 바뀌면 빨강", () => {
+		const changed = run(makeUsage({}, { lastCachedTokens: 1024, lastModel: "gpt-4o", lastResponseAt: NOW, prefixChanged: true }), "gpt-4o");
+		expect(changed.state).toBe("broken");
+		expect(changed.reasons).toContain("contextMeter.cacheReasonPrefixChanged");
+	});
+
+	it("앞에서 캐시를 쓰다가 직전 응답이 못 쓰면 빨강", () => {
+		const miss = run(makeUsage({}, { lastCachedTokens: 0, lastModel: "gpt-4o", hadEarlierHit: true }), "gpt-4o");
+		expect(miss.state).toBe("broken");
+		expect(miss.reasons).toContain("contextMeter.cacheReasonMissAfterHit");
+	});
+
+	it("쓰다가 설정 때문에 안 되게 되면(시각 매크로) 빨강, 처음부터면 회색", () => {
+		const nowVolatile = run(makeUsage({}, { lastCachedTokens: 1024, lastModel: "gpt-4.1", lastResponseAt: NOW, hasVolatileTimeMacro: true }), "gpt-4.1");
+		expect(nowVolatile.state).toBe("broken");
+		expect(nowVolatile.reasons).toContain("contextMeter.cacheReasonVolatileTime");
+		const neverCached = run(makeUsage({}, { stablePrefixTokens: 2500, hasVolatileTimeMacro: true }), "gpt-4.1");
+		expect(neverCached.state).toBe("idle");
+		expect(neverCached.reasons).toContain("contextMeter.cacheReasonVolatileTime");
+	});
+
+	it("모델을 바꾸면 캐시를 새로 시작한 것으로 본다 (회색)", () => {
+		const switched = run(makeUsage({}, { lastCachedTokens: 0, lastModel: "gpt-4o", hadEarlierHit: true }), "gpt-4.1");
+		expect(switched.state).toBe("idle");
+	});
+
+	it("모델별 최소 길이·지원 안 하는 모델은 회색으로 이유를 보여준다", () => {
+		const proShort = run(makeUsage({ apiFormat: "gemini" }, { stablePrefixTokens: 1500 }), "gemini-2.5-pro");
+		expect(proShort.state).toBe("idle");
+		expect(has(proShort.reasons, "contextMeter.cacheReasonBelowMin")).toBe(true);
+		const legacy = run(makeUsage({ apiFormat: "gemini" }, { stablePrefixTokens: 4000 }), "gemini-1.5-pro");
+		expect(has(legacy.reasons, "contextMeter.cacheReasonUnsupportedModel")).toBe(true);
+		const truncatedShort = run(makeUsage({}, { stablePrefixTokens: 500, historyTruncated: true }), "gpt-4.1");
+		expect(has(truncatedShort.reasons, "contextMeter.cacheReasonHistoryOverflowShort")).toBe(true);
+		const midInjectShort = run(makeUsage({}, { stablePrefixTokens: 700, midChatInjection: true }), "gpt-4.1");
+		expect(has(midInjectShort.reasons, "contextMeter.cacheReasonMidInjectionShort")).toBe(true);
+	});
+
+	it("Claude는 명시적 지점이 없어 회색, 프록시가 적중을 알려 주면 초록", () => {
+		const direct = run(makeUsage({ apiFormat: "claude", baseUrl: "https://api.anthropic.com" }, { stablePrefixTokens: 3000 }), "claude-sonnet-4-5");
+		expect(direct.state).toBe("idle");
+		expect(direct.kind).toBe("contextMeter.cacheKindNone");
 		expect(direct.reasons).toContain("contextMeter.cacheReasonClaudeNoBreakpoint");
-
-		const proxyHit = evaluateContextCache({
-			usage: makeUsage(
-				{ apiFormat: "claude", baseUrl: "https://my-proxy.example.com" },
-				{ stablePrefixTokens: 3000, lastCachedTokens: 2048, lastModel: "claude-sonnet-4-5" },
-			),
-			model: "claude-sonnet-4-5",
-			t: mockT,
-		});
+		const proxyHit = run(
+			makeUsage({ apiFormat: "claude", baseUrl: "https://my-proxy.example.com" }, { stablePrefixTokens: 3000, lastCachedTokens: 2048, lastModel: "claude-sonnet-4-5", lastResponseAt: NOW }),
+			"claude-sonnet-4-5",
+		);
 		expect(proxyHit.state).toBe("active");
 	});
 
-	it("explains volatile time macros, sliding window truncation, and mid-chat injection", () => {
-		const volatileTime = evaluateContextCache({
-			usage: makeUsage({}, { stablePrefixTokens: 2500, hasVolatileTimeMacro: true }),
-			model: "gpt-4.1",
-			t: mockT,
-		});
-		expect(volatileTime.state).toBe("inactive");
-		expect(volatileTime.reasons).toContain("contextMeter.cacheReasonVolatileTime");
-
-		const truncatedShort = evaluateContextCache({
-			usage: makeUsage({}, { stablePrefixTokens: 500, historyTruncated: true }),
-			model: "gpt-4.1",
-			t: mockT,
-		});
-		expect(truncatedShort.state).toBe("inactive");
-		expect(truncatedShort.reasons.some((r) => r.startsWith("contextMeter.cacheReasonHistoryOverflowShort"))).toBe(true);
-
-		const midInjectShort = evaluateContextCache({
-			usage: makeUsage({}, { stablePrefixTokens: 700, midChatInjection: true }),
-			model: "gpt-4.1",
-			t: mockT,
-		});
-		expect(midInjectShort.state).toBe("inactive");
-		expect(midInjectShort.reasons.some((r) => r.startsWith("contextMeter.cacheReasonMidInjectionShort"))).toBe(true);
-	});
-
-	it("handles third-party OpenAI-compatible servers as unknown until telemetry confirms hit or multi-turn miss", () => {
-		const unknownCompat = evaluateContextCache({
-			usage: makeUsage({ apiFormat: "openai", baseUrl: "http://localhost:8000/v1", historyCount: 2 }, { lastCachedTokens: 0 }),
-			model: "qwen2.5-72b",
-			t: mockT,
-		});
-		expect(unknownCompat.state).toBe("unknown");
+	it("호환 서버는 적중이 확인되기 전까지 회색", () => {
+		const unknownCompat = run(makeUsage({ apiFormat: "openai", baseUrl: "http://localhost:8000/v1", historyCount: 2 }, { lastCachedTokens: 0 }), "qwen2.5-72b");
+		expect(unknownCompat.state).toBe("idle");
 		expect(unknownCompat.reasons).toContain("contextMeter.cacheReasonCompatUnknown");
-
-		const zeroMultiTurn = evaluateContextCache({
-			usage: makeUsage({ apiFormat: "openai", baseUrl: "http://localhost:8000/v1", historyCount: 6 }, { lastCachedTokens: 0 }),
-			model: "qwen2.5-72b",
-			t: mockT,
-		});
-		expect(zeroMultiTurn.state).toBe("inactive");
+		const zeroMultiTurn = run(makeUsage({ apiFormat: "openai", baseUrl: "http://localhost:8000/v1", historyCount: 6 }, { lastCachedTokens: 0 }), "qwen2.5-72b");
+		expect(zeroMultiTurn.state).toBe("idle");
 		expect(zeroMultiTurn.reasons).toContain("contextMeter.cacheReasonZeroHit");
 	});
 });

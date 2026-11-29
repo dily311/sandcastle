@@ -1,10 +1,16 @@
 import type { ContextUsage } from "$ipc/bindings";
 
-export type CacheStatusState = "active" | "inactive" | "unknown";
+/** idle = 아직 캐시를 쓴 적 없음(회색), active = 캐시를 쓰는 중(초록), broken = 쓰다가 끊김(빨강) */
+export type CacheStatusState = "idle" | "active" | "broken";
+
+/** implicit = 공급자가 알아서 캐싱(앱이 지점을 정하지 않음), none = 캐싱하려면 명시적 지점이 필요한데 앱이 두지 않음 */
+export type CacheKind = "implicit" | "none";
 
 export interface CacheEvaluation {
 	state: CacheStatusState;
 	title: string;
+	/** 어떤 캐싱인지 한 줄 (모델을 모르면 null) */
+	kind: string | null;
 	reasons: string[];
 }
 
@@ -19,7 +25,12 @@ export interface EvaluateContextCacheInput {
 	apiFormat?: string | null;
 	baseUrl?: string | null;
 	t: TranslateFn;
+	/** 지금 시각 (ms, 시험용) */
+	now?: number;
 }
+
+/** 공급자 자동 캐시가 남아 있다고 볼 시간. OpenAI·Gemini·Claude의 기본 캐시 수명이 5분 안팎이라 보수적으로 5분 */
+export const CACHE_TTL_MS = 5 * 60_000;
 
 type ProviderPolicy =
 	| { kind: "auto"; minTokens: number }
@@ -95,160 +106,69 @@ function resolvePolicy(format: string, url: string, rawModel: string): ProviderP
 	return { kind: "compatible" };
 }
 
-export function evaluateContextCache({ usage, model, apiFormat, baseUrl, t }: EvaluateContextCacheInput): CacheEvaluation {
+export function evaluateContextCache({ usage, model, apiFormat, baseUrl, t, now = Date.now() }: EvaluateContextCacheInput): CacheEvaluation {
 	const fmt = (v: number) => v.toLocaleString();
+	const idle = (reasons: string[], kind: string | null = null): CacheEvaluation => ({ state: "idle", title: t("contextMeter.cacheIdle"), kind, reasons });
 
-	if (!usage || usage.used == null) {
-		return {
-			state: "unknown",
-			title: t("contextMeter.cacheUnknown"),
-			reasons: [t("contextMeter.cacheReasonNoPrompt")],
-		};
-	}
+	if (!usage || usage.used == null) return idle([t("contextMeter.cacheReasonNoPrompt")]);
 
 	const format = (apiFormat ?? usage.apiFormat ?? "").trim().toLowerCase();
 	const url = (baseUrl ?? usage.baseUrl ?? "").trim().toLowerCase();
 	const effectiveModel = (model || usage.cache?.lastModel || "").trim();
-
-	if (!effectiveModel || (!format && !url)) {
-		return {
-			state: "unknown",
-			title: t("contextMeter.cacheUnknown"),
-			reasons: [t("contextMeter.cacheReasonNoModel")],
-		};
-	}
+	if (!effectiveModel || (!format && !url)) return idle([t("contextMeter.cacheReasonNoModel")]);
 
 	const diag = usage.cache ?? null;
 	const sameLastModel = !diag?.lastModel || diag.lastModel.toLowerCase() === effectiveModel.toLowerCase();
 	const lastCached = sameLastModel ? (diag?.lastCachedTokens ?? null) : null;
+	const hit = lastCached != null && lastCached > 0;
+	// 캐시를 쓴 적이 있나: 직전 응답 또는 그 앞 응답 (모델이 바뀌었으면 새로 시작)
+	const everHit = hit || (sameLastModel && !!diag?.hadEarlierHit);
 	const prefix = diag ? diag.stablePrefixTokens : usage.system;
 	const policy = resolvePolicy(format, url, effectiveModel);
+	const kind = t(policy.kind === "claude_no_breakpoint" ? "contextMeter.cacheKindNone" : "contextMeter.cacheKindImplicit");
 
-	if (policy.kind === "claude_no_breakpoint") {
-		if (lastCached != null && lastCached > 0 && !diag?.hasVolatileTimeMacro) {
-			return {
-				state: "active",
-				title: t("contextMeter.cacheActive"),
-				reasons: [t("contextMeter.cacheReasonConfirmedHit", { values: { cached: fmt(lastCached) } })],
-			};
-		}
-		const reasons = [t("contextMeter.cacheReasonClaudeNoBreakpoint")];
-		if (diag?.hasVolatileTimeMacro) reasons.push(t("contextMeter.cacheReasonVolatileTime"));
-		return {
-			state: "inactive",
-			title: t("contextMeter.cacheInactive"),
-			reasons,
-		};
+	// 모델·연결 때문에 캐시가 안 된다고 보는 이유 — 공급자가 적중을 알려 주면(프록시 등) 맞지 않으므로 적중이 없을 때만
+	const modelBlockers: string[] = [];
+	if (policy.kind === "claude_no_breakpoint") modelBlockers.push(t("contextMeter.cacheReasonClaudeNoBreakpoint"));
+	if (policy.kind === "unsupported") modelBlockers.push(t("contextMeter.cacheReasonUnsupportedModel", { values: { model: effectiveModel } }));
+	// 프롬프트 때문에 다음 요청이 캐시를 못 쓰는 이유 (길이·변하는 매크로)
+	const blockers: string[] = [];
+	if (diag?.hasVolatileTimeMacro) blockers.push(t("contextMeter.cacheReasonVolatileTime"));
+	if (policy.kind === "auto" && prefix < policy.minTokens) {
+		const values = { prefix: fmt(prefix), min: fmt(policy.minTokens) };
+		if (diag?.historyTruncated) blockers.push(t("contextMeter.cacheReasonHistoryOverflowShort", { values }));
+		else if (diag?.midChatInjection) blockers.push(t("contextMeter.cacheReasonMidInjectionShort", { values }));
+		else blockers.push(t("contextMeter.cacheReasonBelowMin", { values }));
 	}
+	const notes: string[] = [];
+	if (diag?.historyTruncated && policy.kind === "auto" && prefix >= policy.minTokens) notes.push(t("contextMeter.cacheNoteHistoryTruncated", { values: { prefix: fmt(prefix) } }));
+	if (diag?.hasDynamicWiBeforeChat) notes.push(t("contextMeter.cacheNoteDynamicWi"));
+	if (diag?.hasVarsInSystem) notes.push(t("contextMeter.cacheNoteVarsInSystem"));
 
-	if (policy.kind === "unsupported") {
-		if (lastCached != null && lastCached > 0 && !diag?.hasVolatileTimeMacro) {
-			return {
-				state: "active",
-				title: t("contextMeter.cacheActive"),
-				reasons: [t("contextMeter.cacheReasonConfirmedHit", { values: { cached: fmt(lastCached) } })],
-			};
-		}
-		return {
-			state: "inactive",
-			title: t("contextMeter.cacheInactive"),
-			reasons: [t("contextMeter.cacheReasonUnsupportedModel", { values: { model: effectiveModel } })],
-		};
+	// 아직 시작 전: 캐시를 쓴 응답이 없음
+	if (!everHit) {
+		if (modelBlockers.length || blockers.length) return idle([...modelBlockers, ...blockers], kind);
+		const reasons =
+			policy.kind === "auto"
+				? [t("contextMeter.cacheReasonEligible", { values: { prefix: fmt(prefix), min: fmt(policy.minTokens) } })]
+				: [t("contextMeter.cacheReasonCompatUnknown")];
+		if (lastCached === 0 && usage.historyCount >= 4) reasons.push(t("contextMeter.cacheReasonZeroHit"));
+		return idle([...reasons, ...notes], kind);
 	}
 
-	if (policy.kind === "compatible") {
-		if (diag?.hasVolatileTimeMacro) {
-			return {
-				state: "inactive",
-				title: t("contextMeter.cacheInactive"),
-				reasons: [t("contextMeter.cacheReasonVolatileTime")],
-			};
-		}
-		if (lastCached != null && lastCached > 0) {
-			const reasons = [t("contextMeter.cacheReasonConfirmedHit", { values: { cached: fmt(lastCached) } })];
-			if (diag?.hasDynamicWiBeforeChat) reasons.push(t("contextMeter.cacheNoteDynamicWi"));
-			if (diag?.hasVarsInSystem) reasons.push(t("contextMeter.cacheNoteVarsInSystem"));
-			return {
-				state: "active",
-				title: t("contextMeter.cacheActive"),
-				reasons,
-			};
-		}
-		if (lastCached === 0 && usage.historyCount >= 4) {
-			return {
-				state: "inactive",
-				title: t("contextMeter.cacheInactive"),
-				reasons: [t("contextMeter.cacheReasonZeroHit")],
-			};
-		}
-		return {
-			state: "unknown",
-			title: t("contextMeter.cacheUnknown"),
-			reasons: [t("contextMeter.cacheReasonCompatUnknown")],
-		};
-	}
-
-	// policy.kind === "auto"
-	const { minTokens } = policy;
-	const failReasons: string[] = [];
-	if (diag?.hasVolatileTimeMacro) {
-		failReasons.push(t("contextMeter.cacheReasonVolatileTime"));
-	}
-	if (prefix < minTokens) {
-		if (diag?.historyTruncated) {
-			failReasons.push(
-				t("contextMeter.cacheReasonHistoryOverflowShort", {
-					values: { prefix: fmt(prefix), min: fmt(minTokens) },
-				}),
-			);
-		} else if (diag?.midChatInjection) {
-			failReasons.push(
-				t("contextMeter.cacheReasonMidInjectionShort", {
-					values: { prefix: fmt(prefix), min: fmt(minTokens) },
-				}),
-			);
-		} else {
-			failReasons.push(
-				t("contextMeter.cacheReasonBelowMin", {
-					values: { prefix: fmt(prefix), min: fmt(minTokens) },
-				}),
-			);
-		}
-	}
-
-	if (failReasons.length > 0) {
-		return {
-			state: "inactive",
-			title: t("contextMeter.cacheInactive"),
-			reasons: failReasons,
-		};
-	}
-
-	const reasons: string[] = [];
-	if (lastCached != null && lastCached > 0) {
-		reasons.push(t("contextMeter.cacheReasonConfirmedHit", { values: { cached: fmt(lastCached) } }));
-	}
-	reasons.push(
-		t("contextMeter.cacheReasonEligible", {
-			values: { prefix: fmt(prefix), min: fmt(minTokens) },
-		}),
-	);
-	if (lastCached === 0 && usage.historyCount >= 4) {
-		reasons.push(t("contextMeter.cacheReasonZeroHit"));
-	}
-	if (diag?.historyTruncated) {
-		reasons.push(t("contextMeter.cacheNoteHistoryTruncated", { values: { prefix: fmt(prefix) } }));
-	}
-	if (diag?.hasDynamicWiBeforeChat) {
-		reasons.push(t("contextMeter.cacheNoteDynamicWi"));
-	}
-	if (diag?.hasVarsInSystem) {
-		reasons.push(t("contextMeter.cacheNoteVarsInSystem"));
-	}
+	// 쓰던 캐시가 끊겼나: 직전 응답이 못 씀 / 시간이 지남 / 고정 앞부분이 바뀜 / 이제 캐시가 안 되는 설정
+	const broken: string[] = [];
+	if (!hit) broken.push(t("contextMeter.cacheReasonMissAfterHit"), ...modelBlockers);
+	const lastAt = diag?.lastResponseAt ?? null;
+	if (hit && lastAt != null && now - lastAt > CACHE_TTL_MS) broken.push(t("contextMeter.cacheReasonExpired", { values: { min: CACHE_TTL_MS / 60_000 } }));
+	if (diag?.prefixChanged) broken.push(t("contextMeter.cacheReasonPrefixChanged"));
+	broken.push(...blockers);
+	if (broken.length) return { state: "broken", title: t("contextMeter.cacheBroken"), kind, reasons: broken };
 
 	return {
 		state: "active",
 		title: t("contextMeter.cacheActive"),
-		reasons,
+		kind,
+		reasons: [t("contextMeter.cacheReasonConfirmedHit", { values: { cached: fmt(lastCached ?? 0) } }), ...notes],
 	};
 }

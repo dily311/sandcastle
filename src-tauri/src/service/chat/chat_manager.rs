@@ -748,6 +748,23 @@ pub(crate) fn post_chat_sources(preset: Option<&crate::service::prompt::prompt_m
 }
 
 /// 조립된 프롬프트에서 다음 턴에도 바뀌지 않고 유지되는 앞부분 토큰 수와 중간 주입 여부를 센다.
+/// 다음 요청에도 그대로일 고정 앞부분의 지문. 직전 요청과 비교해 캐시가 이어지는지 본다.
+/// 대화 기록·끼워 넣은 블록 앞까지 해시하고, 보낼 때만 붙는 블록(플러그인·고스트)은 빼서 다시 계산한 프롬프트와 같은 값이 나오게 한다.
+pub(crate) fn fixed_prefix_hash(prompt: &PromptMessage) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for m in &prompt.messages {
+        match m.source.as_ref().map(|s| s.kind.as_str()) {
+            Some("chat" | "author_note" | "inject" | "user_input" | "recall" | "qr" | "regen_extra") => break,
+            Some("plugin" | "ghost") => continue,
+            _ => {}
+        }
+        format!("{:?}", m.role).hash(&mut h);
+        m.content.hash(&mut h);
+    }
+    format!("{:016x}", h.finish())
+}
+
 pub(crate) fn compute_prompt_cache_diag(prompt: &PromptMessage, history_truncated: bool, post_chat: &[(&str, Option<String>)]) -> (u32, bool) {
     let mut seen_chat = false;
     let mut stable = 0u32;
@@ -1041,7 +1058,7 @@ pub async fn compute_context_usage(
         .count() as u32;
     let (has_volatile_time_macro, has_dynamic_wi_before_chat, has_vars_in_system) = inspect_prefix_volatility(&character, &persona, preset.as_ref(), &context);
 
-    let (used, system, history, history_count, stable_prefix_tokens, history_truncated, mid_chat_injection) = match PromptManager.build(
+    let (used, system, history, history_count, stable_prefix_tokens, history_truncated, mid_chat_injection, prefix_hash) = match PromptManager.build(
         PromptRequest {
             context,
             user_message: String::new(),
@@ -1057,7 +1074,7 @@ pub async fn compute_context_usage(
             let truncated = c < raw_chat_count;
             let post_chat = post_chat_sources(preset.as_ref());
             let (stable, mid_inj) = compute_prompt_cache_diag(&prompt, truncated, &post_chat);
-            (Some(s + h), s, h, c, stable, truncated, mid_inj)
+            (Some(s + h), s, h, c, stable, truncated, mid_inj, Some(fixed_prefix_hash(&prompt)))
         }
         Err(AppError::Validation {
             code: ErrorCode::AiContextOverflow,
@@ -1065,7 +1082,7 @@ pub async fn compute_context_usage(
             ..
         }) => {
             let fixed = details.as_ref().and_then(|d| d.get("fixedTokens")).and_then(Value::as_u64).unwrap_or(0) as u32;
-            (Some(fixed), fixed, 0, 0, fixed, raw_chat_count > 0, false)
+            (Some(fixed), fixed, 0, 0, fixed, raw_chat_count > 0, false, None)
         }
         Err(e) => return Err(e),
     };
@@ -1083,10 +1100,29 @@ pub async fn compute_context_usage(
     let mut memory_recall = None;
     let mut last_cached_tokens = None;
     let mut last_model = None;
+    let mut last_response_at = None;
+    let mut prefix_changed = false;
     let recent = crate::db::conversation::get_messages(db, conversation_id, 10, None).await.unwrap_or_default();
-    if let Some(m) = recent.iter().rev().find(|m| m.role == "assistant" && !is_hidden(m.meta.as_ref())) {
+    let mut replies = recent.iter().rev().filter(|m| m.role == "assistant" && !is_hidden(m.meta.as_ref()));
+    let last_reply = replies.next();
+    // 그보다 앞선 응답 중 캐시를 쓴 것이 있었나 (캐싱이 "끊겼다"와 "아직 시작 전"을 가름)
+    let had_earlier_hit = replies.any(|m| {
+        m.meta
+            .as_ref()
+            .and_then(|v| v.pointer("/info/cachedTokens"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            > 0
+    });
+    if let Some(m) = last_reply {
         if let Some(meta) = m.meta.as_ref() {
             last_cached_tokens = meta.pointer("/info/cachedTokens").and_then(Value::as_u64);
+            last_response_at = meta.pointer("/info/genFinished").and_then(Value::as_i64);
+            // 직전 요청의 고정 앞부분과 지금 것이 다르면 다음 요청은 캐시를 새로 만든다 (지문이 없는 옛 응답은 비교하지 않음)
+            prefix_changed = match (meta.pointer("/info/prefixHash").and_then(Value::as_str), prefix_hash.as_deref()) {
+                (Some(before), Some(now)) => before != now,
+                _ => false,
+            };
             last_model = meta
                 .pointer("/info/model")
                 .and_then(Value::as_str)
@@ -1128,6 +1164,9 @@ pub async fn compute_context_usage(
             has_vars_in_system,
             last_cached_tokens,
             last_model,
+            last_response_at,
+            prefix_changed,
+            had_earlier_hit,
         }),
     })
 }
@@ -1587,6 +1626,8 @@ impl ChatManager {
             "genFinished": now_ms(),
             "finishReason": finish_reason,
             "cachedTokens": cached_tokens,
+            // 캐시가 이어지는지 다음에 비교할 고정 앞부분 지문
+            "prefixHash": prompt.as_ref().map(fixed_prefix_hash),
             "cancelled": cancelled,
             "pluginPrompt": plugin_prompt,
             "memoryRecall": recall_meta,
@@ -2586,6 +2627,76 @@ mod context_usage_tests {
         let u3 = compute_context_usage(None, &pool, &settings, &conv_id).await.unwrap();
         let c3 = u3.cache.expect("cache diag present");
         assert!(c3.has_volatile_time_macro);
+        assert!(!c3.prefix_changed, "지문이 없는 옛 응답은 비교하지 않음");
+        assert!(!c3.had_earlier_hit, "앞선 응답이 없음");
+        assert_eq!(c3.last_response_at, None);
+
+        // 캐시를 쓴 응답 뒤에 다른 앞부분으로 보낸 응답(적중 0): 앞선 적중이 있었고, 앞부분이 바뀜, 끝난 시각
+        chat_ui::push_message(
+            &pool,
+            MessageInput {
+                conversation_id: conv_id.clone(),
+                seq: 0,
+                role: "assistant".into(),
+                name: None,
+                content: "다음 응답.".into(),
+                character_id: None,
+                meta: Some(json!({ "info": { "model": "gpt-4o", "cachedTokens": 0, "genFinished": 123, "prefixHash": "다른 지문" } })),
+            },
+        )
+        .await
+        .unwrap();
+        let c4 = compute_context_usage(None, &pool, &settings, &conv_id)
+            .await
+            .unwrap()
+            .cache
+            .expect("cache diag present");
+        assert_eq!(c4.last_cached_tokens, Some(0));
+        assert!(c4.had_earlier_hit);
+        assert!(c4.prefix_changed);
+        assert_eq!(c4.last_response_at, Some(123));
+    }
+}
+
+#[cfg(test)]
+mod prefix_hash_tests {
+    use super::fixed_prefix_hash;
+    use crate::models::ai_service::{ChatOptions, PromptMessage, PromptMessageItem, PromptRole, PromptSource};
+
+    fn item(kind: &str, content: &str) -> PromptMessageItem {
+        PromptMessageItem {
+            role: PromptRole::System,
+            content: content.into(),
+            token: 1,
+            images: vec![],
+            source: Some(PromptSource { kind: kind.into(), name: None }),
+        }
+    }
+    fn prompt(items: Vec<PromptMessageItem>) -> PromptMessage {
+        PromptMessage {
+            chat_options: ChatOptions::default(),
+            messages: items,
+        }
+    }
+
+    #[test]
+    fn hashes_only_the_fixed_part_before_chat() {
+        let base = fixed_prefix_hash(&prompt(vec![item("preset", "규칙"), item("character", "세라"), item("chat", "안녕")]));
+        // 대화 기록이 늘어도, 보낼 때만 붙는 플러그인 블록이 있어도 같음
+        assert_eq!(
+            base,
+            fixed_prefix_hash(&prompt(vec![
+                item("preset", "규칙"),
+                item("plugin", "x"),
+                item("character", "세라"),
+                item("chat", "다른 말")
+            ]))
+        );
+        // 앞부분이 바뀌면 다름
+        assert_ne!(
+            base,
+            fixed_prefix_hash(&prompt(vec![item("preset", "규칙"), item("character", "세라피나"), item("chat", "안녕")]))
+        );
     }
 }
 
