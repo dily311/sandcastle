@@ -344,7 +344,7 @@
 
 **5-A 선톡·스케줄·호감도** (플러그인 `proactive`, 기본 off, ADR-036 — 2026-11-29 사용자 요청·합의로 범위를 넓힘) — 선행: 1-A
 - [x] 5-A-1 ADR — ADR-036(스케줄·호감도·대화 의지 W·답장 지연·읽음/읽씹/반응·선톡 안전장치·범위).
-- 5-A-2 데이터 — 코어 플러그인 `proactive`(기본 꺼짐), `phone_schedules`(캐릭터별 칸 JSON), `phone_contacts.affection`(0~100, 기본 50)·`proactive`(기본 0)·`last_proactive_at`, 변경 추적 트리거, 쓰이지 않던 `proactive_settings` 지우기. 순수 계산(지금 칸·바쁨·색·W·지연·λ)과 시험. 어디: 마이그레이션 122·937, `service/phone/schedule.rs`. 완료: 계산 시험·마이그레이션 시험.
+- [x] 5-A-2 데이터 (2026-11-29) — 코어 플러그인 `proactive`("스케줄·선톡", 기본 꺼짐, 설정 > 코어 플러그인의 화면 묶음), `phone_schedules`(캐릭터별 칸 JSON, 마이그레이션 122), 연락처는 `phone_links`(주인·연락처가 페르소나/캐릭터 — 캐릭터 폰도 됨)에 `affection`(0~100, 기본 50)·`proactive`(기본 0)·`last_proactive_at`, 변경 추적·지운 기록 트리거와 쓰이지 않던 `proactive_settings` 지우기(937 — 920·921이 그 표를 가리켜 그 뒤). 순수 계산(`service/chat/schedule.rs`: 칸 찾기(자정·토→일 넘김, 겹치면 나중 칸), 색, W, 지연, 깨는 시각까지, λ, 확인 간격 안 확률). DB(`db/phone.rs`: 호감도 정하기·±3 더하기·선톡 스위치·스케줄 읽기/저장)와 커맨드(`set_phone_contact_affection`·`set_phone_contact_proactive`·`get_phone_schedule`·`set_phone_schedule`, 쓰기는 기능이 켜졌을 때만). 완료: 계산 시험 5, DB 시험(기본값·자르기·±3·저장/지움), 변경 추적 시험, `cargo test` 512.
 - 5-A-3 표시 — 친구 목록·채팅방 머리 "● 하는 일"(색), 프로필에 오늘 타임라인·호감도. 완료: 미리보기.
 - 5-A-4 편집 — 스케줄 편집(기본 틀 3개, 칸 추가·고치기), 호감도 슬라이더. 완료: 미리보기·저장 시험.
 - 5-A-5 답장 지연·읽음·읽씹·반응 — 상태와 규칙을 프롬프트에, `<seen/>`·`<react>`·`<affection>` 처리, `deliverAt`·`readAt` 저장과 화면에서 숨김·"1". 완료: 시험(태그·지연 계산)·미리보기.

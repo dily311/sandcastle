@@ -10,4 +10,5 @@ pub mod notes;
 pub mod phone;
 pub mod regex_processor;
 pub mod rewrite;
+pub mod schedule;
 pub mod vars;

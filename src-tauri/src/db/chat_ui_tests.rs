@@ -241,6 +241,32 @@ async fn phone_contacts_are_per_persona() {
     assert!(phone::list_contacts(&pool, Who { kind: "persona", id: "p2" }).await.unwrap().is_empty());
 
     assert!(phone::set_status(&pool, me, c1, "훈련 중").await.unwrap());
+    // 호감도·선톡 (5-A): 기본 50·꺼짐, 0~100으로 자르고 AI는 한 번에 ±3까지
+    let contact = phone::list_contacts(&pool, me)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.contact_id == c1.id)
+        .unwrap();
+    assert_eq!((contact.affection, contact.proactive), (50, false));
+    assert!(phone::set_affection(&pool, me, c1, 250).await.unwrap());
+    assert_eq!(phone::add_affection(&pool, me, c1, -10).await.unwrap(), Some(97));
+    assert_eq!(phone::add_affection(&pool, me, c1, 9).await.unwrap(), Some(100));
+    assert!(phone::set_proactive(&pool, me, c1, true).await.unwrap());
+    // 스케줄: 저장·읽기, 빈 목록이면 지움
+    use crate::service::chat::schedule::ScheduleSlot;
+    let slots = vec![ScheduleSlot {
+        days: vec![1, 2],
+        start: "09:00".into(),
+        end: "18:00".into(),
+        activity: "수업".into(),
+        busy: 85,
+        sleep: false,
+    }];
+    phone::upsert_phone_schedules(&pool, c1.id, &slots).await.unwrap();
+    assert_eq!(phone::get_phone_schedules(&pool, c1.id).await.unwrap(), slots);
+    phone::upsert_phone_schedules(&pool, c1.id, &[]).await.unwrap();
+    assert!(phone::get_phone_schedules(&pool, c1.id).await.unwrap().is_empty());
     assert_eq!(phone::list_contacts(&pool, me).await.unwrap()[0].status, "훈련 중");
 
     // 캐릭터 폰: 주인 = 캐릭터, 연락처 = 페르소나

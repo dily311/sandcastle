@@ -49,6 +49,8 @@ pub mod id {
     pub const SLASH: &str = "slash";
     /// 상태창·변수 (5-F-4, ADR-029): 대화·전역 변수 보기·고치기, 상태창 고정 자리
     pub const STATUS: &str = "status";
+    /// 폰 스케줄·호감도·답장 지연·선톡 (5-A, ADR-036)
+    pub const PROACTIVE: &str = "proactive";
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -193,6 +195,14 @@ const CATALOG: &[Def] = &[
         id: id::SLASH,
         name: "슬래시 커맨드·빠른 답장",
         description: "입력칸에서 /로 시작하는 커맨드와 스크립트 실행 (SillyTavern 방식). /gen 같은 AI 커맨드는 실행할 때마다 응답 하나의 요금이 듦",
+        default_enabled: false,
+        desktop_only: false,
+    },
+    // 선톡은 사용자가 안 볼 때 요금이 나가므로 기본 꺼짐. 켜도 선톡은 연락처마다 따로 켠다 (ADR-036)
+    Def {
+        id: id::PROACTIVE,
+        name: "스케줄·선톡",
+        description: "폰 캐릭터의 하루 일과·호감도에 따라 답장 빠르기가 달라지고, 한가할 때 먼저 말을 걸 수 있음",
         default_enabled: false,
         desktop_only: false,
     },

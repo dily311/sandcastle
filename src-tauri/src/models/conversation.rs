@@ -648,6 +648,12 @@ pub struct PhoneContact {
     pub status: String,
     pub sort_order: i64,
     pub created_at: i64,
+    /// 호감도 0~100 (5-A, ADR-036)
+    pub affection: i64,
+    /// 이 연락처가 먼저 말을 걸 수 있는가 (기본 꺼짐)
+    pub proactive: bool,
+    /// 마지막 선톡 시각 (ms)
+    pub last_proactive_at: Option<i64>,
 }
 
 fn half() -> f64 {

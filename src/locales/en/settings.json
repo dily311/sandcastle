@@ -1823,6 +1823,10 @@
 				"name": "Status Window & Variables",
 				"desc": "Inspect and edit conversation variables and collect status windows in one view"
 			},
+			"proactive": {
+				"name": "Schedules & first messages",
+				"desc": "Phone characters reply faster or slower by their daily schedule and affection, and can message you first when free. First messages are turned on per contact and each one costs one reply"
+			},
 			"community": {
 				"name": "Community Plugins",
 				"desc": "Install custom or third-party plugins from files with isolated permissions"

@@ -75,6 +75,66 @@ pub async fn set_phone_contact_status(
     Ok(())
 }
 
+/// 연락처 호감도 (5-A, 0~100)
+#[tauri::command]
+#[specta::specta]
+pub async fn set_phone_contact_affection(
+    state: State<'_, AppState>,
+    owner_kind: String,
+    owner_id: String,
+    contact_kind: String,
+    contact_id: String,
+    affection: i64,
+) -> Result<()> {
+    if !phone::set_affection(&state.db, who(&owner_kind, &owner_id)?, who(&contact_kind, &contact_id)?, affection).await? {
+        return Err(AppError::not_found("연락처를 찾을 수 없습니다"));
+    }
+    Ok(())
+}
+
+/// 연락처가 먼저 말을 걸 수 있는가 (5-A, 기본 꺼짐). 스케줄·선톡 기능이 켜져 있어야 함
+#[tauri::command]
+#[specta::specta]
+pub async fn set_phone_contact_proactive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    owner_kind: String,
+    owner_id: String,
+    contact_kind: String,
+    contact_id: String,
+    enabled: bool,
+) -> Result<()> {
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::PROACTIVE)?;
+    if !phone::set_proactive(&state.db, who(&owner_kind, &owner_id)?, who(&contact_kind, &contact_id)?, enabled).await? {
+        return Err(AppError::not_found("연락처를 찾을 수 없습니다"));
+    }
+    Ok(())
+}
+
+/// 캐릭터의 스케줄 칸 (5-A)
+#[tauri::command]
+#[specta::specta]
+pub async fn get_phone_schedule(state: State<'_, AppState>, character_id: String) -> Result<Vec<crate::service::chat::schedule::ScheduleSlot>> {
+    Ok(phone::get_phone_schedules(&state.db, &character_id).await?)
+}
+
+/// 캐릭터의 스케줄 저장 (빈 목록이면 스케줄 없음)
+#[tauri::command]
+#[specta::specta]
+pub async fn set_phone_schedule(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    character_id: String,
+    slots: Vec<crate::service::chat::schedule::ScheduleSlot>,
+) -> Result<()> {
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::PROACTIVE)?;
+    if slots.len() > 64 {
+        return Err(AppError::validation("스케줄 칸은 64개까지입니다", None));
+    }
+    phone::upsert_phone_schedules(&state.db, &character_id, &slots).await?;
+    Ok(())
+}
+
 /// 엿보기: 캐릭터 폰의 대화를 AI가 두 사람 몫 모두 이어서 씀. 새로 저장된 메시지들을 돌려준다
 #[tauri::command]
 #[specta::specta]

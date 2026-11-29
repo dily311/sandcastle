@@ -66,10 +66,18 @@ export const commands = {
 	chatContinue: (conversationId: string, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<ChatTurn_Serialize>("chat_continue", { conversationId, onEvent }, options),
 	/**  진행 중인 응답 멈추기 (받은 데까지는 저장됨). 멈출 게 있었으면 true */
 	chatCancel: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("chat_cancel", { conversationId }, options),
-	listPhoneContacts: (ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<PhoneContact[]>("list_phone_contacts", { ownerKind, ownerId }, options),
-	addPhoneContact: (ownerKind: string, ownerId: string, contactKind: string, contactId: string, options?: InvokeOptions) => __TAURI_INVOKE<PhoneContact>("add_phone_contact", { ownerKind, ownerId, contactKind, contactId }, options),
+	listPhoneContacts: (ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<PhoneContact_Serialize[]>("list_phone_contacts", { ownerKind, ownerId }, options),
+	addPhoneContact: (ownerKind: string, ownerId: string, contactKind: string, contactId: string, options?: InvokeOptions) => __TAURI_INVOKE<PhoneContact_Serialize>("add_phone_contact", { ownerKind, ownerId, contactKind, contactId }, options),
 	removePhoneContact: (ownerKind: string, ownerId: string, contactKind: string, contactId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_phone_contact", { ownerKind, ownerId, contactKind, contactId }, options),
 	setPhoneContactStatus: (ownerKind: string, ownerId: string, contactKind: string, contactId: string, status: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_contact_status", { ownerKind, ownerId, contactKind, contactId, status }, options),
+	/**  연락처 호감도 (5-A, 0~100) */
+	setPhoneContactAffection: (ownerKind: string, ownerId: string, contactKind: string, contactId: string, affection: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_contact_affection", { ownerKind, ownerId, contactKind, contactId, affection }, options),
+	/**  연락처가 먼저 말을 걸 수 있는가 (5-A, 기본 꺼짐). 스케줄·선톡 기능이 켜져 있어야 함 */
+	setPhoneContactProactive: (ownerKind: string, ownerId: string, contactKind: string, contactId: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_contact_proactive", { ownerKind, ownerId, contactKind, contactId, enabled }, options),
+	/**  캐릭터의 스케줄 칸 (5-A) */
+	getPhoneSchedule: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ScheduleSlot_Serialize[]>("get_phone_schedule", { characterId }, options),
+	/**  캐릭터의 스케줄 저장 (빈 목록이면 스케줄 없음) */
+	setPhoneSchedule: (characterId: string, slots: ScheduleSlot_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_schedule", { characterId, slots }, options),
 	/**  엿보기: 캐릭터 폰의 대화를 AI가 두 사람 몫 모두 이어서 씀. 새로 저장된 메시지들을 돌려준다 */
 	phonePeek: (conversationId: string, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<Message_Serialize[]>("phone_peek", { conversationId, onEvent }, options),
 	/**  폰 캐릭터 개인 페이지(SNS 프로필·상태 메시지·게시물)를 대화 맥락을 바탕으로 AI가 생성한다 */
@@ -4362,7 +4370,10 @@ export type Persona_Serialize = {
 };
 
 /**  폰 연락처. 주인(폰 주인)과 연락처가 각각 페르소나 또는 캐릭터 */
-export type PhoneContact = {
+export type PhoneContact = PhoneContact_Serialize | PhoneContact_Deserialize;
+
+/**  폰 연락처. 주인(폰 주인)과 연락처가 각각 페르소나 또는 캐릭터 */
+export type PhoneContact_Deserialize = {
 	/**  "persona" | "character" */
 	ownerKind: string,
 	ownerId: string,
@@ -4372,6 +4383,31 @@ export type PhoneContact = {
 	status: string,
 	sortOrder: number,
 	createdAt: number,
+	/**  호감도 0~100 (5-A, ADR-036) */
+	affection: number,
+	/**  이 연락처가 먼저 말을 걸 수 있는가 (기본 꺼짐) */
+	proactive: boolean,
+	/**  마지막 선톡 시각 (ms) */
+	lastProactiveAt?: number | null,
+};
+
+/**  폰 연락처. 주인(폰 주인)과 연락처가 각각 페르소나 또는 캐릭터 */
+export type PhoneContact_Serialize = {
+	/**  "persona" | "character" */
+	ownerKind: string,
+	ownerId: string,
+	/**  "persona" | "character" */
+	contactKind: string,
+	contactId: string,
+	status: string,
+	sortOrder: number,
+	createdAt: number,
+	/**  호감도 0~100 (5-A, ADR-036) */
+	affection: number,
+	/**  이 연락처가 먼저 말을 걸 수 있는가 (기본 꺼짐) */
+	proactive: boolean,
+	/**  마지막 선톡 시각 (ms) */
+	lastProactiveAt: number | null,
 };
 
 /**  폰 대화의 기본 API·프리셋 (대화에 따로 고르지 않았을 때. 비우면 앱 기본값) */
@@ -5359,6 +5395,28 @@ export type SaveReport = {
 	deleted: { [key in string]: number },
 	/**  저장 후 상태의 진단 결과 (open_game의 diagnostics와 같은 형식) */
 	diagnostics: Issue[],
+};
+
+export type ScheduleSlot = ScheduleSlot_Serialize | ScheduleSlot_Deserialize;
+
+export type ScheduleSlot_Deserialize = {
+	/**  0 = 일요일 … 6 = 토요일 */
+	days: number[],
+	start: string,
+	end: string,
+	activity?: string,
+	busy?: number,
+	sleep?: boolean,
+};
+
+export type ScheduleSlot_Serialize = {
+	/**  0 = 일요일 … 6 = 토요일 */
+	days: number[],
+	start: string,
+	end: string,
+	activity: string,
+	busy: number,
+	sleep: boolean,
 };
 
 export type SearchHit = {
