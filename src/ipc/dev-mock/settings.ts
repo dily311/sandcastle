@@ -331,6 +331,9 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 	open_chat_window: () => null,
 	cancel_pending_proactive: () => 0,
 	get_phone_schedule: ({ characterId }) => schedules[characterId as string] ?? [],
+	// AI가 고치기 전 일과 (5-J-5): 미리보기에서는 세라만 있음
+	phone_schedule_has_prev: ({ characterId }) => characterId === "sera",
+	restore_phone_schedule: () => true,
 	// AI 일과 만들기 (5-J-4): 가짜 한 주
 	generate_phone_schedule: () => [
 		{ days: [0, 1, 2, 3, 4, 5, 6], start: "23:00", end: "06:30", activity: "잠", busy: 0, sleep: true },

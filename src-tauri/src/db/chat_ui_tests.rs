@@ -268,6 +268,28 @@ async fn phone_contacts_are_per_persona() {
     }];
     phone::upsert_phone_schedules(&pool, c1.id, &slots).await.unwrap();
     assert_eq!(phone::get_phone_schedules(&pool, c1.id).await.unwrap(), slots);
+    // AI 일과 고치기 (5-J-5): 오늘 잠깐 바꾸기, 주간 일과는 이전 것을 남기고 한 단계 되돌리기
+    use crate::service::chat::schedule::ScheduleOverride;
+    let over = ScheduleOverride {
+        activity: "저녁 약속".into(),
+        busy: 40,
+        sleep: false,
+        from: 100,
+        until: 200,
+        set_at: 5,
+    };
+    assert!(phone::set_phone_schedule_override(&pool, c1.id, Some(&over)).await.unwrap());
+    assert_eq!(phone::get_phone_schedule_override(&pool, c1.id).await.unwrap(), Some(over));
+    assert!(!phone::has_phone_schedule_prev(&pool, c1.id).await.unwrap());
+    let mut new_week = slots.clone();
+    new_week[0].activity = "회사".into();
+    assert!(phone::replace_phone_schedules_keep_prev(&pool, c1.id, &new_week).await.unwrap());
+    assert_eq!(phone::get_phone_schedules(&pool, c1.id).await.unwrap(), new_week);
+    assert!(phone::has_phone_schedule_prev(&pool, c1.id).await.unwrap());
+    assert!(phone::restore_phone_schedules_prev(&pool, c1.id).await.unwrap());
+    assert_eq!(phone::get_phone_schedules(&pool, c1.id).await.unwrap(), slots);
+    assert!(!phone::restore_phone_schedules_prev(&pool, c1.id).await.unwrap(), "한 단계만");
+    assert!(!phone::set_phone_schedule_override(&pool, "없음", None).await.unwrap(), "일과가 없으면 못 바꿈");
     phone::upsert_phone_schedules(&pool, c1.id, &[]).await.unwrap();
     assert!(phone::get_phone_schedules(&pool, c1.id).await.unwrap().is_empty());
     assert_eq!(phone::list_contacts(&pool, me).await.unwrap()[0].status, "훈련 중");

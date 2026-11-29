@@ -126,10 +126,13 @@ pub struct PhoneScheduleStatus {
 #[specta::specta]
 pub async fn phone_schedule_statuses(state: State<'_, AppState>, character_ids: Vec<String>) -> Result<Vec<PhoneScheduleStatus>> {
     let wm = crate::service::chat::schedule::now_week_minute();
+    let now = chrono::Utc::now().timestamp_millis();
     let mut out = Vec::new();
     for id in character_ids.into_iter().take(200) {
         let slots = phone::get_phone_schedules(&state.db, &id).await?;
-        let status = (!slots.is_empty()).then(|| crate::service::chat::schedule::status_at(&slots, wm));
+        let over = phone::get_phone_schedule_override(&state.db, &id).await?;
+        // 오늘 잠깐 바꾼 것(5-J-5)이 지금을 덮으면 그것
+        let status = (!slots.is_empty()).then(|| crate::service::chat::schedule::status_with(&slots, over.as_ref(), wm, now));
         out.push(PhoneScheduleStatus { character_id: id, status });
     }
     Ok(out)
@@ -398,4 +401,19 @@ pub async fn generate_phone_schedule(
         })
         .await?;
     crate::service::chat::schedule_gen::parse_week(&text).map_err(|e| AppError::validation(e, None))
+}
+
+/// AI가 고치기 전 일과가 남아 있는가 (5-J-5, 되돌리기 단추)
+#[tauri::command]
+#[specta::specta]
+pub async fn phone_schedule_has_prev(state: State<'_, AppState>, character_id: String) -> Result<bool> {
+    Ok(phone::has_phone_schedule_prev(&state.db, &character_id).await?)
+}
+
+/// AI가 고치기 전 일과로 되돌리기
+#[tauri::command]
+#[specta::specta]
+pub async fn restore_phone_schedule(app: AppHandle, state: State<'_, AppState>, character_id: String) -> Result<bool> {
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::SCHEDULE)?;
+    Ok(phone::restore_phone_schedules_prev(&state.db, &character_id).await?)
 }

@@ -365,6 +365,7 @@
 		"aiMakeReplace": "Replace the current blocks with an AI-made weekly schedule? Nothing changes until you save.",
 		"aiMakeTitle": "Make schedule with AI",
 		"dayPick": "Pick a day",
-		"dayEmpty": "Nothing scheduled; free all day"
+		"dayEmpty": "Nothing scheduled; free all day",
+		"restorePrev": "Back to the schedule before AI changes"
 	}
 }

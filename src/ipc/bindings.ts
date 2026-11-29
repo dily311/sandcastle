@@ -94,6 +94,10 @@ export const commands = {
 	 *  저장하지 않고 칸 목록을 돌려준다 — 편집 창이 채우고 사용자가 저장
 	 */
 	generatePhoneSchedule: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ScheduleSlot_Serialize[]>("generate_phone_schedule", { characterId }, options),
+	/**  AI가 고치기 전 일과가 남아 있는가 (5-J-5, 되돌리기 단추) */
+	phoneScheduleHasPrev: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("phone_schedule_has_prev", { characterId }, options),
+	/**  AI가 고치기 전 일과로 되돌리기 */
+	restorePhoneSchedule: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("restore_phone_schedule", { characterId }, options),
 	/**  캐릭터의 스케줄 저장 (빈 목록이면 스케줄 없음) */
 	setPhoneSchedule: (characterId: string, slots: ScheduleSlot_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_schedule", { characterId, slots }, options),
 	/**  엿보기: 캐릭터 폰의 대화를 AI가 두 사람 몫 모두 이어서 씀. 새로 저장된 메시지들을 돌려준다 */

@@ -211,3 +211,65 @@ pub async fn get_phone_conversations_of(pool: &SqlitePool, character_id: &str) -
     .fetch_all(pool)
     .await
 }
+
+/// 오늘 잠깐 바꾼 일과 (5-J-5)
+pub async fn get_phone_schedule_override(pool: &SqlitePool, character_id: &str) -> Result<Option<crate::service::chat::schedule::ScheduleOverride>, Error> {
+    let raw: Option<Option<String>> = sqlx::query_scalar("SELECT override_json FROM phone_schedules WHERE character_id = ?")
+        .bind(character_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(raw.flatten().and_then(|j| serde_json::from_str(&j).ok()))
+}
+
+/// 오늘 잠깐 바꾸기 저장 (일과가 있을 때만 — 없으면 false)
+pub async fn set_phone_schedule_override(
+    pool: &SqlitePool,
+    character_id: &str,
+    over: Option<&crate::service::chat::schedule::ScheduleOverride>,
+) -> Result<bool, Error> {
+    let json = over.map(|o| serde_json::to_string(o).unwrap_or_default());
+    let r = sqlx::query("UPDATE phone_schedules SET override_json = ?, updated_at = ? WHERE character_id = ?")
+        .bind(json)
+        .bind(chrono::Utc::now().timestamp_millis())
+        .bind(character_id)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+/// AI가 주간 일과를 바꿈: 이전 일과를 남긴다 (한 단계 되돌리기). 일과가 없으면 false
+pub async fn replace_phone_schedules_keep_prev(
+    pool: &SqlitePool,
+    character_id: &str,
+    slots: &[crate::service::chat::schedule::ScheduleSlot],
+) -> Result<bool, Error> {
+    let json = serde_json::to_string(slots).unwrap_or_else(|_| "[]".into());
+    let r = sqlx::query("UPDATE phone_schedules SET prev_slots_json = slots_json, slots_json = ?, updated_at = ? WHERE character_id = ?")
+        .bind(json)
+        .bind(chrono::Utc::now().timestamp_millis())
+        .bind(character_id)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+/// 이전 일과로 되돌리기 (남은 것이 있을 때만)
+pub async fn restore_phone_schedules_prev(pool: &SqlitePool, character_id: &str) -> Result<bool, Error> {
+    let r = sqlx::query(
+        "UPDATE phone_schedules SET slots_json = prev_slots_json, prev_slots_json = NULL, updated_at = ? WHERE character_id = ? AND prev_slots_json IS NOT NULL",
+    )
+    .bind(chrono::Utc::now().timestamp_millis())
+    .bind(character_id)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+/// 되돌릴 이전 일과가 있는가
+pub async fn has_phone_schedule_prev(pool: &SqlitePool, character_id: &str) -> Result<bool, Error> {
+    let v: Option<i64> = sqlx::query_scalar("SELECT 1 FROM phone_schedules WHERE character_id = ? AND prev_slots_json IS NOT NULL")
+        .bind(character_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(v.is_some())
+}

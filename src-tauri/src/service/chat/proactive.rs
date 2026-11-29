@@ -40,12 +40,15 @@ pub fn proactive_on(app: &AppHandle) -> bool {
     plugins::is_enabled(app, plugins::id::PHONE) && phone_opts(app).is_some_and(|p| p.proactive)
 }
 
-/// 스케줄 기능이 켜져 있으면 캐릭터의 일과, 아니면 빈 일과(= 늘 한가함 B=20)
-pub async fn slots_of(app: &AppHandle, db: &crate::db::conn::DbPool, character_id: &str) -> Vec<schedule::ScheduleSlot> {
+/// 스케줄 기능이 켜져 있으면 캐릭터의 일과와 오늘 잠깐 바꾼 것, 아니면 빈 일과(= 늘 한가함 B=20)
+pub async fn schedule_of(app: &AppHandle, db: &crate::db::conn::DbPool, character_id: &str) -> schedule::CharSchedule {
     if !plugins::is_enabled(app, plugins::id::SCHEDULE) {
-        return vec![];
+        return schedule::CharSchedule::default();
     }
-    phone::get_phone_schedules(db, character_id).await.unwrap_or_default()
+    schedule::CharSchedule {
+        slots: phone::get_phone_schedules(db, character_id).await.unwrap_or_default(),
+        over: phone::get_phone_schedule_override(db, character_id).await.ok().flatten(),
+    }
 }
 pub const CHECK_MINUTES: u32 = 15;
 const MIN_GAP_MS: i64 = 2 * 3600 * 1000;
@@ -168,6 +171,8 @@ pub fn decide(c: &Candidate, now: i64, total_today: i64, quiet: bool, roll: f64)
 #[derive(Debug, Clone)]
 pub struct PlanLink {
     pub slots: Vec<schedule::ScheduleSlot>,
+    /// 오늘 잠깐 바꾼 것 (5-J-5)
+    pub over: Option<schedule::ScheduleOverride>,
     /// 수다스러움
     pub talkativeness: i64,
     pub last_at: Option<i64>,
@@ -210,7 +215,7 @@ pub fn plan_ahead(
         let at = now + ahead as i64 * 60_000;
         let wm = (week_minute + ahead) % WEEK;
         for (i, l) in links.iter().enumerate() {
-            let st = schedule::status_at(&l.slots, wm);
+            let st = schedule::status_with(&l.slots, l.over.as_ref(), wm, at);
             let c = Candidate {
                 rate: schedule::proactive_rate(st.busy, st.sleep, l.talkativeness.clamp(0, 100) as u8),
                 last_at: l.last_at,
@@ -373,13 +378,14 @@ async fn plan_on_leave(app: &AppHandle) -> Result<(), AppError> {
     let total: i64 = counts.values().sum();
     let mut rows = Vec::new();
     for l in phone::get_all_proactive_links(db).await? {
-        let slots = slots_of(app, db, &l.contact_id).await;
+        let sc = schedule_of(app, db, &l.contact_id).await;
         let Some((conv_id, unanswered)) = conv_of(db, &l).await? else { continue };
         if super::chat_task::active_task_of(app, &conv_id).await?.is_some() {
             continue;
         }
         let plan = PlanLink {
-            slots,
+            slots: sc.slots,
+            over: sc.over,
             talkativeness: l.talkativeness,
             last_at: l.last_proactive_at,
             today: counts.get(&l.contact_id).copied().unwrap_or(0),
@@ -458,8 +464,7 @@ async fn check(app: &AppHandle, window: u32) -> Result<(), AppError> {
     links.sort_by(|a, b| a.0.total_cmp(&b.0));
 
     for (_, roll, l) in links {
-        let slots = slots_of(app, db, &l.contact_id).await;
-        let st = schedule::status_at(&slots, wm);
+        let st = schedule_of(app, db, &l.contact_id).await.status(wm, now);
         let Some((conv_id, unanswered)) = conv_of(db, &l).await? else { continue };
         let c = Candidate {
             rate: schedule::proactive_rate(st.busy, st.sleep, l.talkativeness.clamp(0, 100) as u8),
@@ -521,6 +526,7 @@ mod tests {
     fn link(slots: Vec<schedule::ScheduleSlot>) -> PlanLink {
         PlanLink {
             slots,
+            over: None,
             talkativeness: 80,
             last_at: None,
             today: 0,

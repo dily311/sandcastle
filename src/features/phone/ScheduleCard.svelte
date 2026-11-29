@@ -2,7 +2,7 @@
 	// 프로필의 일과·호감도 (5-A-3, ADR-036): 지금 상태(색 원), 한 주 일과 목록, 이 연락처의 호감도.
 	// "스케줄·선톡" 기능이 꺼져 있거나 일과가 없으면 지금 상태·목록은 보이지 않는다.
 	import { _ } from "svelte-i18n";
-	import { MessageCircleMore, Pencil, SkipForward } from "@lucide/svelte";
+	import { MessageCircleMore, Pencil, SkipForward, Undo2 } from "@lucide/svelte";
 	import { Button, Switch } from "$shared/ui";
 	import ScheduleEditor from "./ScheduleEditor.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
@@ -37,7 +37,16 @@
 		void call(commands.getPhoneSchedule(id), { source: "phone", silent: true })
 			.then((s) => (slots = s))
 			.catch(() => (slots = []));
+		void call(commands.phoneScheduleHasPrev(id), { source: "phone", silent: true }).then((v) => (hasPrev = v));
 	});
+	// AI가 주간 일과를 고쳤으면 그 전 일과로 되돌리기 (5-J-5)
+	let hasPrev = $state(false);
+	async function restorePrev() {
+		if (!(await call(commands.restorePhoneSchedule(characterId), { source: "phone" }))) return;
+		slots = await call(commands.getPhoneSchedule(characterId), { source: "phone", silent: true });
+		hasPrev = false;
+		void phoneSchedule.refresh([characterId]);
+	}
 
 	// 선톡 (5-A-8, ADR-038): 폰 옵션 "선톡"이 켜져 있고 페르소나 폰의 연락처일 때 (일과는 없어도 됨). 다음 확인 시각과 "이번은 건너뛰기"
 	const canProactive = $derived(!!who && phone.prefs.owner?.kind === "persona" && phoneOptions.proactive);
@@ -98,6 +107,7 @@
 		{/if}
 		{#if !slots.length}<p class="none">{$_("phoneSchedule.noSchedule")}</p>{/if}
 		<Button size="sm" variant="ghost" onclick={() => (editing = true)}>{#snippet icon()}<Pencil />{/snippet}{$_("phoneSchedule.editBtn")}</Button>
+		{#if hasPrev}<Button size="sm" variant="ghost" onclick={restorePrev}>{#snippet icon()}<Undo2 />{/snippet}{$_("phoneSchedule.restorePrev")}</Button>{/if}
 		{/if}
 		{#if canProactive && who}
 			<div class="pro">

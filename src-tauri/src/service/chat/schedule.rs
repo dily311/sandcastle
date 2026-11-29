@@ -47,6 +47,63 @@ pub struct ScheduleStatus {
     pub band: Band,
 }
 
+/// "HH:MM" → 하루 안의 분 (24:00까지)
+pub fn minutes_of(hhmm: &str) -> Option<u32> {
+    minutes(hhmm)
+}
+
+/// AI가 오늘 잠깐 바꾼 상태 (5-J-5, ADR-038 ⑤): 폰 시계 주 안의 분 [from, until), 하루가 지나면 쓰지 않음
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleOverride {
+    pub activity: String,
+    pub busy: u8,
+    pub sleep: bool,
+    pub from: u32,
+    pub until: u32,
+    /// 바꾼 실제 시각 (ms)
+    pub set_at: i64,
+}
+
+impl ScheduleOverride {
+    pub fn covers(&self, wm: u32, now_ms: i64) -> bool {
+        if now_ms - self.set_at > 24 * 3600 * 1000 {
+            return false;
+        }
+        if self.from <= self.until {
+            wm >= self.from && wm < self.until
+        } else {
+            wm >= self.from || wm < self.until
+        }
+    }
+}
+
+/// 캐릭터의 일과와 오늘 잠깐 바꾼 것 (스케줄 기능이 꺼져 있으면 빈 것 = 늘 한가함)
+#[derive(Debug, Clone, Default)]
+pub struct CharSchedule {
+    pub slots: Vec<ScheduleSlot>,
+    pub over: Option<ScheduleOverride>,
+}
+
+impl CharSchedule {
+    pub fn status(&self, wm: u32, now_ms: i64) -> ScheduleStatus {
+        status_with(&self.slots, self.over.as_ref(), wm, now_ms)
+    }
+}
+
+/// 오늘 잠깐 바꾼 것이 그 시각을 덮으면 그것, 아니면 일과
+pub fn status_with(slots: &[ScheduleSlot], over: Option<&ScheduleOverride>, wm: u32, now_ms: i64) -> ScheduleStatus {
+    match over.filter(|o| o.covers(wm, now_ms)) {
+        Some(o) => ScheduleStatus {
+            activity: o.activity.clone(),
+            busy: if o.sleep { 0 } else { o.busy.min(100) },
+            sleep: o.sleep,
+            band: band(o.busy, o.sleep),
+        },
+        None => status_at(slots, wm),
+    }
+}
+
 fn minutes(hhmm: &str) -> Option<u32> {
     let (h, m) = hhmm.trim().split_once(':')?;
     let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);

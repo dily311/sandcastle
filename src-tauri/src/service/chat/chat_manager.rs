@@ -1307,18 +1307,27 @@ impl ChatManager {
             .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
             .and_then(|s| s.0.lock().ok().map(|g| g.phone.reply_life))
             .unwrap_or(false);
-        let life_slots = if other.kind == "character" {
-            super::proactive::slots_of(app, db, &other.id).await
+        let life_sched = if other.kind == "character" {
+            super::proactive::schedule_of(app, db, &other.id).await
         } else {
-            vec![]
+            super::schedule::CharSchedule::default()
         };
+        // 대화 중 AI가 일과를 고침 (5-J-5, ADR-038 ⑤): 스케줄 기능 + 옵션 + 일과가 있는 캐릭터 (대화 종류와 상관없음)
+        let schedule_edit = other.kind == "character"
+            && !life_sched.slots.is_empty()
+            && app
+                .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+                .and_then(|s| s.0.lock().ok().map(|g| g.schedule.ai_edit))
+                .unwrap_or(false);
+        let schedule_wm = super::schedule::now_week_minute();
+        let schedule_rule = schedule_edit.then(|| super::schedule_edit::rule(&other.name, &life_sched.slots, &life_sched.status(schedule_wm, now_ms())));
         let life = super::phone_life::load(
             reply_life || matches!(kind, TurnKind::Proactive { .. }),
             db,
             matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone),
             (&me.kind, &me.id),
             (&other.kind, &other.id),
-            life_slots,
+            life_sched,
             ahead_minutes,
         )
         .await;
@@ -1392,6 +1401,9 @@ impl ChatManager {
             Some(l) => context.system_rules.push(super::phone_life::rule(l, &other.name, &me.name)),
             None if proactive => return Err(AppError::validation("선톡은 폰 대화의 캐릭터 연락처에만", None).into()),
             None => {}
+        }
+        if let Some(r) = &schedule_rule {
+            context.system_rules.push(r.clone());
         }
 
         // 이번에 보낼 사용자 입력: 새로 쓴 것, 또는 (다시 생성일 때) 기록의 마지막 사용자 메시지
@@ -1643,6 +1655,13 @@ impl ChatManager {
         let auto_image_prompt = auto_image_prompt.filter(|_| auto_image);
         let (content, used_images) = sanitize_cg_tags(&result, &images);
         // 폰 생활감 태그 (5-A-5): 읽씹·반응·호감 변화. 새 응답(보내기·답 받기)에서만 지연을 건다
+        // 일과 고치기 태그 (5-J-5): 옵션이 켜졌을 때만 떼고 적용
+        let (content, schedule_edits) = if schedule_rule.is_some() {
+            let (c, e) = super::schedule_edit::take_tags(&content);
+            (c, Some(e))
+        } else {
+            (content, None)
+        };
         // 선톡은 답이 아니라서 지연·읽음·반응이 없다 (태그는 떼기만)
         let new_reply = target.is_none() && continue_of.is_none() && !proactive;
         let (content, life_choice) = match &life {
@@ -1709,6 +1728,12 @@ impl ChatManager {
                 info["seenOnly"] = json!(true);
             }
         }
+        if let Some(e) = schedule_edits.as_ref().filter(|e| e.now.is_some() || e.week.is_some()) {
+            info["scheduleEdit"] = json!({
+                "now": e.now.as_ref().map(|(a, _, u)| format!("{a} ~{u}")),
+                "week": e.week.is_some(),
+            });
+        }
         if proactive {
             info["proactive"] = json!(true);
             if let Some(at) = deliver_at.filter(|at| *at > now_ms()) {
@@ -1761,6 +1786,21 @@ impl ChatManager {
         if let Some(prompt) = prompt {
             if let Ok(v) = serde_json::to_value(&prompt) {
                 chat_ui::save_prompt(db, &assistant.id, &v).await.map_err(AppError::from)?;
+            }
+        }
+        // AI 일과 고치기 (5-J-5): 오늘 잠깐 바꾸기, 주간 일과(이전 일과 보관). 실패해도 응답은 그대로
+        if let Some(e) = &schedule_edits {
+            if let Some((activity, busy, until)) = &e.now {
+                if let Some(o) = super::schedule_edit::override_of(activity, *busy, until, schedule_wm, now_ms()) {
+                    if let Err(err) = crate::db::phone::set_phone_schedule_override(db, &other.id, Some(&o)).await {
+                        eprintln!("[schedule] 오늘 일과를 바꾸지 못함: {err}");
+                    }
+                }
+            }
+            if let Some(week) = &e.week {
+                if let Err(err) = crate::db::phone::replace_phone_schedules_keep_prev(db, &other.id, week).await {
+                    eprintln!("[schedule] 주간 일과를 바꾸지 못함: {err}");
+                }
             }
         }
         // 폰 생활감 (5-A-5): 이모지 반응은 내 마지막 말에 (실패해도 응답은 그대로)

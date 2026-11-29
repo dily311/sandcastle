@@ -47,7 +47,7 @@ pub async fn load(
     phone_mode: bool,
     owner: (&str, &str),
     contact: (&str, &str),
-    slots: Vec<ScheduleSlot>,
+    sched: schedule::CharSchedule,
     ahead_minutes: u32,
 ) -> Option<PhoneLife> {
     if !enabled || !phone_mode || contact.0 != "character" {
@@ -60,8 +60,8 @@ pub async fn load(
         owner_id: owner.1.into(),
         contact_kind: contact.0.into(),
         contact_id: contact.1.into(),
-        status: schedule::status_at(&slots, wm),
-        slots,
+        status: sched.status(wm, chrono::Utc::now().timestamp_millis() + ahead_minutes as i64 * 60_000),
+        slots: sched.slots,
         talkativeness,
         week_minute: wm,
     })
@@ -177,7 +177,12 @@ pub fn take_tags(text: &str) -> (String, Choice) {
 
 /// (보일 때까지 초, 읽을 때까지 초). 읽음은 지연의 1/3, 자는 중이면 깨는 시각에
 pub fn delays(life: &PhoneLife) -> (u64, u64) {
-    let deliver = schedule::reply_delay_at(&life.slots, life.week_minute, life.talkativeness.clamp(0, 100) as u8);
+    // 깨어 있으면 지금 상태(오늘 잠깐 바꾼 것 포함)로, 자는 중이면 일과로 깨는 시각까지
+    let deliver = if life.status.sleep {
+        schedule::reply_delay_at(&life.slots, life.week_minute, life.talkativeness.clamp(0, 100) as u8)
+    } else {
+        schedule::reply_delay_secs(life.will())
+    };
     let read = if life.status.sleep {
         schedule::minutes_until_awake(&life.slots, life.week_minute) as u64 * 60
     } else {

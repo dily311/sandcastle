@@ -365,6 +365,7 @@
 		"aiMakeReplace": "지금 칸을 AI가 만든 한 주 일과로 바꿀까요? 저장하기 전에는 바뀌지 않습니다.",
 		"aiMakeTitle": "AI로 일과 만들기",
 		"dayPick": "요일 고르기",
-		"dayEmpty": "이 날은 일과가 없어 한가함"
+		"dayEmpty": "이 날은 일과가 없어 한가함",
+		"restorePrev": "AI가 고치기 전 일과로"
 	}
 }
