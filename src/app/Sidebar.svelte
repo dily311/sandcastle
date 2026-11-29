@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { displayKeys, shortcuts } from "./shortcuts.svelte";
 	import { lastAt } from "$features/character/library.svelte";
 	import { _ } from "svelte-i18n";
 	import { BookOpen, Check, ChevronsUpDown, Copy, Download, ArrowUpDown, ChevronDown, Ellipsis, Gamepad2, GitBranch, House, Pencil, Pin, PinOff, Plus, Search, Settings, Smartphone, Trash2, UserCog, Users, Images, ListFilter, X } from "@lucide/svelte";
@@ -27,6 +28,11 @@
 		{ page: "images", label: $_("nav.images"), icon: Images },
 	]);
 	const items = $derived(allItems.filter((i) => !i.plugin || plugins.on(i.plugin)));
+	/** 메뉴에도 단축키를 (5-C-1-2, 같은 동작 목록) */
+	function keyHint(actionId: string, label: string): string {
+		const k = shortcuts.keysOf(actionId)[0];
+		return k ? `${label} (${displayKeys(k).join("+")})` : label;
+	}
 
 	$effect(() => {
 		if (!library.loaded) void library.load();
@@ -439,7 +445,7 @@
 <aside class="sidebar sc-sidebar" aria-label={$_("settings.chrome.appMenuAria")} style:--sidebar-width="{layout.sidebarWidth}px">
 	<nav aria-label={$_("settings.chrome.navAria")}>
 		{#each items as it (it.page)}
-			<button class="item" class:on={cur.page === it.page} aria-current={cur.page === it.page ? "page" : undefined} onclick={() => nav.go({ page: it.page } as never)}>
+			<button class="item" class:on={cur.page === it.page} aria-current={cur.page === it.page ? "page" : undefined} title={keyHint(`nav.${it.page}`, it.label)} aria-keyshortcuts={shortcuts.keysOf(`nav.${it.page}`)[0]?.replace("Mod", "Control")} onclick={() => nav.go({ page: it.page } as never)}>
 				<it.icon />{it.label}
 			</button>
 		{/each}

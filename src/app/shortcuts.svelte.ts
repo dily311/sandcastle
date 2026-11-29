@@ -88,6 +88,8 @@ function load(): Record<string, string[]> {
 class Shortcuts {
 	/** 사용자가 바꾼 키 (동작 id → 키들, 빈 배열 = 키 없음) */
 	overrides = $state<Record<string, string[]>>(load());
+	/** 설정 화면에서 새 키를 기록하는 중 (그동안 단축키를 실행하지 않음) */
+	recording = $state(false);
 
 	keysOf(id: string): string[] {
 		return this.overrides[id] ?? ACTIONS.find((a) => a.id === id)?.defaultKeys ?? [];
@@ -124,7 +126,7 @@ class Shortcuts {
 
 	/** 눌린 키에 맞는 동작을 찾아 실행. 실행했으면 true */
 	handle(e: KeyboardEvent): boolean {
-		if (e.defaultPrevented || e.isComposing) return false;
+		if (this.recording || e.defaultPrevented || e.isComposing) return false;
 		const combo = comboOf(e);
 		if (!combo) return false;
 		const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable='true']");
