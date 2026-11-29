@@ -41,7 +41,13 @@
 	import { isStatusPin } from "$features/status/pin";
 	import { panel } from "$app/panel.svelte";
 
-	let { conv, onback, session: given }: { conv: Conversation; onback: () => void; session?: ChatSession } = $props();
+	// windowed: 대화방 창(5-I-3) — 뒤로 단추 대신 창 단추
+	let {
+		conv,
+		onback,
+		session: given,
+		windowed = false,
+	}: { conv: Conversation; onback: () => void; session?: ChatSession; windowed?: boolean } = $props();
 
 	// 폰 화면이 만든 세션을 같이 씀 (오른쪽 패널의 목차·컨텍스트도 같은 메시지를 봄)
 	// svelte-ignore state_referenced_locally

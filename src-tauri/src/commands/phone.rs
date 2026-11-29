@@ -305,3 +305,39 @@ pub async fn get_pending_proactive(state: State<'_, AppState>) -> Result<Vec<Pen
 pub async fn cancel_pending_proactive(app: AppHandle) -> Result<u32> {
     Ok(crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::All).await as u32)
 }
+
+/// 메신저 창 열기 (데스크톱, 5-I-1). 이미 있으면 앞으로
+#[tauri::command]
+#[specta::specta]
+pub async fn open_messenger_window(app: AppHandle, title: String) -> Result<()> {
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::PHONE)?;
+    #[cfg(desktop)]
+    {
+        crate::sys::windows::open_messenger(&app, &title).map_err(|e| AppError::internal(e.to_string()))
+    }
+    #[cfg(mobile)]
+    {
+        let _ = title;
+        Err(AppError::validation("메신저 창은 데스크톱에서만", None))
+    }
+}
+
+/// 대화방 창 열기 (데스크톱, 5-I-1). 같은 대화를 여러 창에 열 수 있다
+#[tauri::command]
+#[specta::specta]
+pub async fn open_chat_window(app: AppHandle, state: State<'_, AppState>, conversation_id: String, title: String) -> Result<()> {
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::PHONE)?;
+    let conv = conversation::get_conversation(&state.db, &conversation_id).await?;
+    if conv.mode != "phone" {
+        return Err(AppError::validation("폰 대화만 대화방 창으로 열 수 있음", None));
+    }
+    #[cfg(desktop)]
+    {
+        crate::sys::windows::open_chat(&app, &conversation_id, &title).map_err(|e| AppError::internal(e.to_string()))
+    }
+    #[cfg(mobile)]
+    {
+        let _ = title;
+        Err(AppError::validation("대화방 창은 데스크톱에서만", None))
+    }
+}

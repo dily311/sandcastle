@@ -34,7 +34,8 @@
 	import { current as currentPluginSetting, ensureLoaded as ensurePluginSetting } from "$features/settings/pluginSettingForm.svelte";
 
 	type Screen = PhoneApp | "room";
-	let { app, convId }: { app?: PhoneApp; convId?: string } = $props();
+	// messenger: 메신저 창(5-I-2) — 폰 테두리 없이 목록만, 대화방은 대화방 창으로
+	let { app, convId, messenger = false }: { app?: PhoneApp; convId?: string; messenger?: boolean } = $props();
 	/** 이 폰 주인 앨범 키 (카메라 그림) */
 	const albumKey = $derived(phone.prefs.owner ? `${phone.prefs.owner.kind}:${phone.prefs.owner.id}` : "");
 	const room = $derived<Conversation | null>(convId ? (library.conversation(convId) ?? null) : null);

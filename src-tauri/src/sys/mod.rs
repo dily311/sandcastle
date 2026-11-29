@@ -8,3 +8,5 @@ pub mod settings;
 pub mod themes;
 #[cfg(desktop)]
 pub mod tray;
+#[cfg(desktop)]
+pub mod windows;

@@ -104,7 +104,8 @@
 		"inputAria": "Message",
 		"stopScriptAria": "Stop script",
 		"stopAria": "Stop",
-		"sendAria": "Send"
+		"sendAria": "Send",
+		"chatGone": "Chat not found"
 	},
 	"phoneExtra": {
 		"kindPersona": "Persona",

@@ -83,6 +83,10 @@ export const commands = {
 	getPendingProactive: (options?: InvokeOptions) => __TAURI_INVOKE<PendingProactive_Serialize[]>("get_pending_proactive", undefined, options),
 	/**  예약된 선톡 취소 (메시지와 예약 알림을 지움). 지운 수 */
 	cancelPendingProactive: (options?: InvokeOptions) => __TAURI_INVOKE<number>("cancel_pending_proactive", undefined, options),
+	/**  메신저 창 열기 (데스크톱, 5-I-1). 이미 있으면 앞으로 */
+	openMessengerWindow: (title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_messenger_window", { title }, options),
+	/**  대화방 창 열기 (데스크톱, 5-I-1). 같은 대화를 여러 창에 열 수 있다 */
+	openChatWindow: (conversationId: string, title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_chat_window", { conversationId, title }, options),
 	/**  캐릭터의 스케줄 저장 (빈 목록이면 스케줄 없음) */
 	setPhoneSchedule: (characterId: string, slots: ScheduleSlot_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_schedule", { characterId, slots }, options),
 	/**  엿보기: 캐릭터 폰의 대화를 AI가 두 사람 몫 모두 이어서 씀. 새로 저장된 메시지들을 돌려준다 */

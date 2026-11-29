@@ -3,6 +3,8 @@ import "$shared/ui/base.css";
 import { initI18n } from "$lib/utils/i18n";
 import { mount } from "svelte";
 import AppShell from "$app/AppShell.svelte";
+import WindowShell from "$app/windows/WindowShell.svelte";
+import { currentWindowKind } from "$app/windows/windowKind";
 import { bootstrapWidgetFeatures } from "$lib/features/widgetFeatures.svelte";
 import { appSetting } from "$shared/stores/appSetting.svelte";
 import { logs } from "$shared/stores/log.svelte";
@@ -33,6 +35,12 @@ async function boot() {
 	watchSystemInsets();
 	const target = document.getElementById("app")!;
 	document.getElementById("boot-splash")?.remove();
+	// 메신저·대화방 창 (5-I, ADR-037): 같은 index.html, 메인 셸 대신 가벼운 창 화면
+	const win = currentWindowKind();
+	if (win) {
+		mount(WindowShell, { target, props: { win } });
+		return;
+	}
 	mount(AppShell, { target });
 
 	// Android: AI 작업이 도는 동안 앱이 얼지 않게 (화면 꺼짐·뒤로 가기)
