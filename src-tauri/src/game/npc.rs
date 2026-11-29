@@ -43,6 +43,9 @@ pub(crate) const SCENE_PARTICIPANTS_KEY: &str = "_scene";
 const MAX_UPDATE_TAGS: usize = 3; // 한 응답에서 읽을 <updateVar> 태그 수
 const MAX_AI_REL_CHANGES: usize = 3; // 한 응답에서 적용할 관계 축 변경 수
 const MAX_AI_CHANGES: usize = 3; // 한 응답에서 적용할 변수 변경 수
+const MAX_AI_ITEMS: usize = 1; // 한 응답에서 줄 수 있는 아이템 수 (4-A-2)
+/// AI의 아이템 지급 규칙 (줄 수 있는 아이템이 있을 때만 붙는다)
+pub const GIVE_ITEM_RULE: &str = "Only when the story actually hands the player an item from the '줄 수 있는 아이템' (items you may give) list below, write <giveItem>item name</giveItem> at the end of your reply. At most one item per reply, only names from that list, and only when it really happens in the story. If nothing is given, do not use the tag. The player never sees this tag.";
 
 /// 분당 호출 수만 막는 간단한 슬라이딩 윈도우. 토큰/비용 기준 예산은 별도 테이블이 필요해서 TODO.
 /// state.ai_rate_limit: Mutex<HashMap<String, VecDeque<i64>>> (game_id -> 타임스탬프들).
@@ -180,6 +183,7 @@ async fn snapshot(state: &State<'_, AppState>, character_id: &str) -> Result<Npc
                 "writable": rule.writable, "min": rule.min, "max": rule.max, "maxStep": rule.max_step,
             }))
         }).collect::<Vec<_>>(),
+        "givableItems": crate::game::state_prompt::givable_items(def),
     });
 
     // 관계: 이 대화 상대와 (플레이어 또는 지금 같은 위치에 있는 NPC) 사이의 것만, 변화가 큰 순서로 몇 개만.
@@ -455,6 +459,17 @@ async fn converse(
         history,
         extra_data: snap.extra_data,
     };
+    // 게임 상태(변수·관계·인물·연출 목록 등)를 캐릭터 설정 뒤에 — 규칙이 가리키는 목록들 (4-A-1)
+    if let Some(block) = crate::game::state_prompt::state_block(&context.extra_data) {
+        context.character_info = Some(match context.character_info.take() {
+            Some(c) if !c.trim().is_empty() => format!("{c}\n\n{block}"),
+            _ => block,
+        });
+    }
+    // 줄 수 있는 아이템이 있는 게임에서만 지급 규칙을 더한다 (4-A-2)
+    if context.extra_data.get("givableItems").and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty()) {
+        context.system_rules.push(GIVE_ITEM_RULE.to_string());
+    }
     if let Some(guide) = &story_guide {
         context.system_rules.push(crate::game::story_plan::NPC_GUIDE_RULE.to_string());
         context.character_info = Some(match context.character_info.take() {
@@ -492,6 +507,7 @@ async fn converse(
     let (text, var_tags) = extract_tag(&text_without_choices, "updateVar");
     let (text, rel_tags) = extract_targeted(&text, "updateRel");
     let (text, scene_tags) = extract_tag(&text, "scene");
+    let (text, item_tags) = extract_tag(&text, "giveItem");
     // 씬 끝내기는 씬 입력에서만 받는다 (1:1 대화에는 끝낼 씬이 없다).
     let wants_end = matches!(mode, Mode::Scene) && scene_tags.iter().any(|t| t.trim().eq_ignore_ascii_case("end"));
     let effects: Vec<serde_json::Value> = var_tags.iter().take(MAX_UPDATE_TAGS).filter_map(|t| serde_json::from_str(t).ok()).collect();
@@ -513,6 +529,8 @@ async fn converse(
         // 변수 변경은 "계획"만 세우고 메시지가 저장된 뒤에 적용한다 — 저장에 실패했는데 변수만 바뀌어
         // 있는 일이 없게 하려는 것. 계획에 쓸 현재 값은 이 락 안에서 읽으니 어긋나지 않는다.
         let changes = runtime.plan_ai_changes(&effects, MAX_AI_CHANGES);
+        // 아이템: 제작자가 허용한(aiGivable) 것만, 한 응답에 하나 (4-A-2)
+        let items = runtime.plan_ai_items(&item_tags, MAX_AI_ITEMS);
         // 관계는 "이 NPC가 플레이어에게 느끼는 것"(npc>player)만 AI가 바꿀 수 있다.
         // 화자/연출 대상으로 쓸 수 있는 인물: 같은 위치의 NPC (+ 1:1 대화 상대).
         let mut speakers: std::collections::HashSet<String> = runtime.present_npc_ids().into_iter().collect();
@@ -645,10 +663,10 @@ async fn converse(
 
         // 메시지가 저장된 뒤에 변수 변경을 적용한다. 이 경로는 프론트가 부를 수 있는 커맨드가 아니라
         // 런타임 안쪽 메서드라, AI(와 그 응답을 조작할 수 있는 입력)가 허용 목록 밖을 건드릴 수 없다.
-        let mut events = if changes.is_empty() && rel_changes.is_empty() {
+        let mut events = if changes.is_empty() && rel_changes.is_empty() && items.is_empty() {
             vec![]
         } else {
-            runtime.apply_ai_changes(changes, rel_changes)
+            runtime.apply_ai_changes(changes, rel_changes, items)
         };
         // AI가 씬을 끝내려 하면: 플레이어 입력이 minTurns 이상 오간 뒤에만 받아들인다 (너무 일찍 끝나는 걸 막는다).
         if wants_end {
@@ -832,6 +850,7 @@ async fn snapshot_scene(state: &State<'_, AppState>) -> Result<NpcSnapshot, AppE
             "effects": crate::game::stage::SCREEN_EFFECTS,
             "motions": crate::game::stage::MOTIONS,
         },
+        "givableItems": crate::game::state_prompt::givable_items(def),
     });
 
     let mut character_world_info = Vec::new();

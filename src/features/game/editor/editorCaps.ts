@@ -14,8 +14,8 @@ export function effectiveCaps(template: Partial<Caps> | null | undefined, gameOf
 	return out;
 }
 
-/** 탭이 기대는 기능. 그 기능이 꺼지면 탭을 숨긴다 (지도 = 장소, 시간·날씨 = 시간) */
-const TAB_NEEDS: Record<string, CapKey> = { maps: "location", time: "time", weather: "time" };
+/** 탭이 기대는 기능. 그 기능이 꺼지면 탭을 숨긴다 (지도 = 장소, 시간·날씨 = 시간, 소지품 = 소지품) */
+const TAB_NEEDS: Record<string, CapKey> = { maps: "location", time: "time", weather: "time", items: "inventory" };
 
 export function tabShown(tab: string, caps: Caps): boolean {
 	const need = TAB_NEEDS[tab];

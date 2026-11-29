@@ -16,5 +16,7 @@ describe("편집기 기능 (4-B-1)", () => {
 		expect(tabShown("weather", c)).toBe(false);
 		expect(tabShown("scenes", c)).toBe(true);
 		expect(tabShown("maps", effectiveCaps({}, {}))).toBe(true);
+		expect(tabShown("items", c)).toBe(true);
+		expect(tabShown("items", effectiveCaps({}, { inventory: false }))).toBe(false);
 	});
 });

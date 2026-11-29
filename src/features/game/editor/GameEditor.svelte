@@ -15,6 +15,7 @@
 		Users,
 		Variable,
 		X,
+			Package,
 	} from "@lucide/svelte";
 	import type { PackageData } from "$features/game/types";
 	import type { Issue } from "$ipc/bindings";
@@ -29,6 +30,7 @@
 	import "./editor.css";
 	import SceneEditorSection from "./SceneEditorSection.svelte";
 	import StateDefEditorSection from "./StateDefEditorSection.svelte";
+	import ItemEditorSection from "./ItemEditorSection.svelte";
 	import MapEditorSection from "./MapEditorSection.svelte";
 	import CharacterEditorSection from "./CharacterEditorSection.svelte";
 	import WeatherEditorSection from "./WeatherEditorSection.svelte";
@@ -39,7 +41,7 @@
 	let { gameId }: { gameId: string } = $props();
 	const src = { source: "game" };
 
-	type Tab = "project" | "scenes" | "stateDefs" | "characters" | "maps" | "weather" | "time" | "event" | "assets";
+	type Tab = "project" | "scenes" | "stateDefs" | "items" | "characters" | "maps" | "weather" | "time" | "event" | "assets";
 	let tab = $state<Tab>("project");
 	let data = $state<PackageData | null>(null);
 
@@ -183,6 +185,7 @@
 					{ id: "maps", label: $_("gameEditor.tabMaps"), icon: MapIcon, count: data.locations.length, hint: $_("gameEditor.tabMapsHint") },
 					{ id: "event", label: $_("gameEditor.tabEvent"), icon: Sparkles, count: data.events.length, hint: $_("gameEditor.tabEventHint") },
 					{ id: "stateDefs", label: $_("gameEditor.tabStateDefs"), icon: Variable, count: data.stateDefs.length, hint: $_("gameEditor.tabStateDefsHint") },
+					{ id: "items", label: $_("gameEditor.tabItems"), icon: Package, count: data.items.length, hint: $_("gameEditor.tabItemsHint") },
 					{ id: "time", label: $_("gameEditor.tabTime"), icon: Clock3, count: data.timePeriods.length, hint: $_("gameEditor.tabTimeHint") },
 					{ id: "weather", label: $_("gameEditor.tabWeather"), icon: CloudSun, count: data.weatherTypes.length, hint: $_("gameEditor.tabWeatherHint") },
 					{ id: "assets", label: $_("gameEditor.tabAssets"), icon: Image, count: assetCount, hint: $_("gameEditor.tabAssetsHint") },
@@ -273,6 +276,8 @@
 					<SceneEditorSection bind:scenes={data.scenes} gameId={data.project.id} />
 				{:else if tab === "stateDefs"}
 					<StateDefEditorSection bind:stateDefs={data.stateDefs} gameId={data.project.id} />
+				{:else if tab === "items"}
+					<ItemEditorSection bind:items={data.items} gameId={data.project.id} />
 				{:else if tab === "characters"}
 					<CharacterEditorSection
 						bind:characters={data.characters}

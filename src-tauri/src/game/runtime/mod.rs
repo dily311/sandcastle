@@ -885,10 +885,38 @@ impl GameRuntime {
         }
     }
 
+    /// AI가 준다고 한 아이템 (4-A-2): 이름 또는 id로 찾고, 소지품 기능이 켜져 있고 제작자가 허용(aiGivable)한 것만, 최대 max개.
+    /// 최대 수량·하나만 소지는 인벤토리 시스템이 지킨다.
+    pub fn plan_ai_items(&self, tags: &[String], max: usize) -> Vec<String> {
+        if !self.definition.capabilities().inventory {
+            return vec![];
+        }
+        let mut out: Vec<String> = Vec::new();
+        for tag in tags {
+            if out.len() >= max {
+                break;
+            }
+            let want = tag.trim();
+            let found = self
+                .definition
+                .items
+                .values()
+                .find(|i| i.id == want || i.name.trim().eq_ignore_ascii_case(want))
+                .filter(|i| crate::game::state_prompt::ai_givable(i));
+            if let Some(item) = found {
+                if !out.contains(&item.id) {
+                    out.push(item.id.clone());
+                }
+            }
+        }
+        out
+    }
+
     pub fn apply_ai_changes(
         &mut self,
         changes: Vec<(String, serde_json::Value, serde_json::Value)>,
         relations: Vec<(String, String, String, i64, i64)>,
+        items: Vec<String>,
     ) -> Vec<GameEvent> {
         self.state.turn_fired = false;
         self.queue
@@ -900,6 +928,8 @@ impl GameRuntime {
                 axis,
                 delta: new - old,
             }));
+        self.queue
+            .extend(items.into_iter().map(|item_id| GameEvent::ItemChangeRequested { item_id, delta: 1 }));
         self.process_events()
     }
 
@@ -1079,6 +1109,34 @@ mod capability_tests {
         let view = rt.definition().view();
         assert_eq!(view["locations"].as_array().unwrap().len(), 0);
         assert_eq!(view["interactables"].as_array().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn ai_gives_only_items_the_author_allowed() {
+        let mut def = definition_with(serde_json::json!({})).await;
+        let mut ids: Vec<String> = def.items.keys().cloned().collect();
+        ids.sort();
+        let (allowed, other) = (ids[0].clone(), ids[1].clone());
+        let allowed_name = def.items[&allowed].name.clone();
+        def.items.get_mut(&allowed).unwrap().settings_json = serde_json::json!({ "aiGivable": true });
+        let mut rt = runtime(def);
+
+        // 이름으로도 찾고, 허용 안 된 아이템·없는 이름은 버리고, 한 응답에 하나
+        let tags = vec![other.clone(), format!(" {allowed_name} "), allowed.clone(), "없는 아이템".into()];
+        assert_eq!(rt.plan_ai_items(&tags, 1), vec![allowed.clone()]);
+        assert!(rt.plan_ai_items(std::slice::from_ref(&other), 1).is_empty(), "제작자가 허용하지 않은 아이템");
+
+        let events = rt.apply_ai_changes(vec![], vec![], vec![allowed.clone()]);
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, GameEvent::ItemAdded { item_id, quantity: 1 } if *item_id == allowed)));
+        assert_eq!(rt.state.inventory_json.get(&allowed).and_then(|v| v.as_i64()), Some(1));
+
+        // 소지품 기능이 꺼진 게임은 줄 수 없음
+        let mut off = definition_with(serde_json::json!({ "inventory": false })).await;
+        let off_id = off.items.keys().next().cloned().unwrap(); // 새로 불러온 게임이라 id가 다르다
+        off.items.get_mut(&off_id).unwrap().settings_json = serde_json::json!({ "aiGivable": true });
+        assert!(runtime(off).plan_ai_items(&[off_id], 1).is_empty());
     }
 
     #[tokio::test]
