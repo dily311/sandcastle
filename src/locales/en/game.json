@@ -116,6 +116,7 @@
 		"screenChat": "Chat",
 		"screenRpg": "2D map",
 		"rpgMapAria": "Map, now at {place}",
+		"rpgMapRole": "map, move with arrow keys",
 		"gamePanelAria": "Game panel",
 		"meFallback": "Me",
 		"axisAffection": "Affection",

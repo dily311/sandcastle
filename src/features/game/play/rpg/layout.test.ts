@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { layoutLocations } from "./layout";
+import { layoutLocations, neighborInDirection } from "./layout";
 
 const loc = (id: string, settings?: unknown) => ({ id, settings });
 
@@ -35,5 +35,25 @@ describe("RPG 타일 배치 (4-C-2-1)", () => {
 	it("목록에 없는 장소로 가는 길은 무시", () => {
 		const m = layoutLocations([loc("a")], [{ fromId: "a", toId: "ghost" }], "a");
 		expect([...m.keys()]).toEqual(["a"]);
+	});
+});
+
+describe("방향키 이동 (4-C-2-3)", () => {
+	const cells = new Map([
+		["a", { x: 0, y: 0 }],
+		["b", { x: 1, y: 0 }],
+		["c", { x: 1, y: 1 }],
+		["d", { x: 0, y: 2 }],
+	]);
+	it("그 방향의 갈 수 있는 곳 중 곧게 놓인 가까운 곳", () => {
+		expect(neighborInDirection(cells, "a", ["b", "c", "d"], "right")).toBe("b");
+		expect(neighborInDirection(cells, "a", ["c", "d"], "down")).toBe("d"); // 곧게 아래인 d가 비스듬한 c보다 먼저
+		expect(neighborInDirection(cells, "a", ["c"], "down")).toBe("c");
+		expect(neighborInDirection(cells, "a", ["c", "d"], "right")).toBe("c");
+	});
+	it("그 방향에 갈 곳이 없거나 지금 칸을 모르면 null", () => {
+		expect(neighborInDirection(cells, "a", ["b", "c"], "left")).toBeNull();
+		expect(neighborInDirection(cells, "a", ["b"], "up")).toBeNull();
+		expect(neighborInDirection(cells, "nowhere", ["b"], "right")).toBeNull();
 	});
 });

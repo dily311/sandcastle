@@ -6,7 +6,7 @@
 	import { gameStore } from "$features/game/runtime/gameStore.svelte";
 	import { runtimeStore } from "$features/game/runtime/runtimeStore.svelte";
 	import { playBridge } from "$features/game/runtime/playBridge.svelte";
-	import { layoutLocations } from "./layout";
+	import { layoutLocations, neighborInDirection, type Direction } from "./layout";
 	import { RpgScene, type RpgModel } from "./rpgScene";
 
 	let host: HTMLDivElement | undefined = $state();
@@ -57,9 +57,31 @@
 		const m = model;
 		if (ready) scene?.update(m);
 	});
+
+	// 방향키 이동 (4-C-2-3): 지도에 초점이 있을 때 그 방향의 갈 수 있는 이웃 타일로
+	const KEYS: Record<string, Direction> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+	function onKey(e: KeyboardEvent) {
+		const dir = KEYS[e.key];
+		const m = model;
+		if (!dir || !m.at || m.busy) return;
+		e.preventDefault();
+		const cells = new Map(m.tiles.map((t) => [t.id, t.cell]));
+		const to = neighborInDirection(cells, m.at, m.tiles.filter((t) => t.reachable).map((t) => t.id), dir);
+		if (to) playBridge.dispatch?.({ type: "moveTo", locationId: to });
+	}
 </script>
 
-<div class="rpg-map sc-game-rpg-map" bind:this={host} role="img" aria-label={$_("gameUi.rpgMapAria", { values: { place: runtimeStore.currentLocation?.name ?? "" } })}></div>
+<!-- 방향키로 움직이는 지도라 초점·키 입력을 받는다 (오른쪽 패널 지도 탭이 같은 일을 목록으로 함) -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+<div
+	class="rpg-map sc-game-rpg-map"
+	bind:this={host}
+	role="application"
+	tabindex="0"
+	aria-roledescription={$_("gameUi.rpgMapRole")}
+	aria-label={$_("gameUi.rpgMapAria", { values: { place: runtimeStore.currentLocation?.name ?? "" } })}
+	aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
+	onkeydown={onKey}></div>
 
 <style>
 	.rpg-map {
@@ -69,6 +91,10 @@
 		min-height: 0;
 		overflow: hidden;
 		touch-action: manipulation;
+	}
+	.rpg-map:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
 	}
 	.rpg-map :global(canvas) {
 		display: block;

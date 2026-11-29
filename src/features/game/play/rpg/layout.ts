@@ -74,3 +74,29 @@ export function layoutLocations(locations: LayoutLocation[], connections: Layout
 	}
 	return out;
 }
+
+export type Direction = "up" | "down" | "left" | "right";
+const STEP: Record<Direction, Cell> = { up: { x: 0, y: -1 }, down: { x: 0, y: 1 }, left: { x: -1, y: 0 }, right: { x: 1, y: 0 } };
+
+/**
+ * 방향키 이동 (4-C-2-3): 지금 칸에서 그 방향에 있는 갈 수 있는 장소 중 가장 가까운 것.
+ * 그 방향 쪽(내적 > 0)만 보고, 곧게 놓인 것을 먼저(벗어난 정도를 거리의 두 배로 셈).
+ */
+export function neighborInDirection(cells: Map<string, Cell>, at: string, reachable: Iterable<string>, dir: Direction): string | null {
+	const here = cells.get(at);
+	if (!here) return null;
+	const d = STEP[dir];
+	let best: { id: string; score: number } | null = null;
+	for (const id of reachable) {
+		const c = cells.get(id);
+		if (!c || id === at) continue;
+		const dx = c.x - here.x;
+		const dy = c.y - here.y;
+		const along = dx * d.x + dy * d.y;
+		if (along <= 0) continue;
+		const off = Math.abs(dx * d.y) + Math.abs(dy * d.x);
+		const score = along + off * 2;
+		if (!best || score < best.score) best = { id, score };
+	}
+	return best?.id ?? null;
+}
