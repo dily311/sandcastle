@@ -45,6 +45,8 @@
 		"unitPerson": " characters"
 	},
 	"nav": {
+		"bottomAria": "Main screens",
+		"more": "More",
 		"home": "Home",
 		"character": "Characters",
 		"phone": "Phone",

@@ -45,6 +45,8 @@
 		"unitPerson": "명"
 	},
 	"nav": {
+		"bottomAria": "주요 화면",
+		"more": "더 보기",
 		"home": "홈",
 		"character": "캐릭터",
 		"phone": "폰",
