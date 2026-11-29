@@ -1411,6 +1411,12 @@ impl ChatManager {
         if let Some(r) = &schedule_rule {
             context.system_rules.push(r.clone());
         }
+        // 폰 메신저 부가 기능 규칙 (5-K, ADR-039): 송금·이모티콘. 폰 대화에서만
+        let phone_mode = matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone);
+        if phone_mode {
+            let stickers = super::phone_extras::sticker_names(app);
+            context.system_rules.push(super::phone_extras::rule(&other.name, &me.name, &stickers));
+        }
 
         // 이번에 보낼 사용자 입력: 새로 쓴 것, 또는 (다시 생성일 때) 기록의 마지막 사용자 메시지
         let (input, already_stored, generation_type) = match (&kind, &target) {
@@ -1668,6 +1674,12 @@ impl ChatManager {
         } else {
             (content, None)
         };
+        // 송금 받기·돌려주기 태그 (5-K-2): 폰 대화에서만
+        let (content, transfer_action) = if phone_mode {
+            super::phone_extras::take_tags(&content)
+        } else {
+            (content, super::phone_extras::TransferAction::None)
+        };
         // 선톡은 답이 아니라서 지연·읽음·반응이 없다 (태그는 떼기만)
         let new_reply = target.is_none() && continue_of.is_none() && !proactive;
         let (content, life_choice) = match &life {
@@ -1793,6 +1805,10 @@ impl ChatManager {
             if let Ok(v) = serde_json::to_value(&prompt) {
                 chat_ui::save_prompt(db, &assistant.id, &v).await.map_err(AppError::from)?;
             }
+        }
+        // AI의 송금 받기·돌려주기 (5-K-2): 내 마지막 대기 송금에
+        if let Err(err) = super::phone_extras::apply_action(db, conversation_id, transfer_action).await {
+            eprintln!("[phone] 송금 상태를 바꾸지 못함: {err}");
         }
         // AI 일과 고치기 (5-J-5): 오늘 잠깐 바꾸기, 주간 일과(이전 일과 보관). 실패해도 응답은 그대로
         if let Some(e) = &schedule_edits {

@@ -5,7 +5,10 @@
 	import { ensurePhoneOptions, phoneOptions } from "./phoneOptions.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openChatWindow } from "$app/windows/open";
-	import { Bell, BellOff, PenLine, Pin, Star, Undo2, Zap } from "@lucide/svelte";
+	import { Banknote, Bell, BellOff, PenLine, Pin, Star, Undo2, Zap } from "@lucide/svelte";
+	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
+	import { transferLine } from "./extras";
+	import { Dialog, Input } from "$shared/ui";
 	import { isHiddenReply, lifeOf } from "./life";
 	import { _ } from "svelte-i18n";
 	import { getAppLocale } from "$lib/utils/i18n";
@@ -90,6 +93,17 @@
 	let plusOpen = $state(false);
 	/** 몰래 보내기 (5-K-1, ADR-039 ①): 켜 둔 동안 보내는 글은 저장만 하고 응답을 부르지 않음 (요금 없음) */
 	let silent = $state(false);
+	/** 송금 (5-K-2): 금액·메모를 받아 카드 줄을 보냄 (몰래 보내기면 저장만) */
+	let transferOpen = $state(false);
+	let transferAmount = $state(10000);
+	let transferMemo = $state("");
+	async function sendTransfer() {
+		if (!(transferAmount > 0)) return;
+		transferOpen = false;
+		draft = [draft.trim(), transferLine(transferAmount, transferMemo)].filter(Boolean).join("\n");
+		transferMemo = "";
+		await send();
+	}
 	/** 사칭 모드: 켜면 내가 보낸 메시지가 상대방(assistant) 메시지로 전송됨 */
 	let impersonating = $state(false);
 	/** 첨부할 이미지 경로 목록 */
@@ -688,6 +702,8 @@
 								{/if}
 								{#if l.kind === "photo"}
 									<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.attachedPhotoAlt")} loading="lazy" />
+								{:else if l.kind === "transfer"}
+									<PhoneSpecialBubble line={l} msg={r.msg} mine />
 								{:else}
 									<div class="b sc-bubble">{l.text}</div>
 								{/if}
@@ -735,6 +751,8 @@
 											<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
 										{:else if l.kind === "html"}
 											<div class="html-card"><HtmlView code={l.text} /></div>
+										{:else if l.kind === "transfer"}
+											<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load()} />
 										{:else}
 											<div class="b sc-bubble">{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}</div>
 										{/if}
@@ -759,6 +777,8 @@
 										<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
 									{:else if l.kind === "html"}
 										<div class="html-card"><HtmlView code={l.text} /></div>
+									{:else if l.kind === "transfer"}
+										<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load()} />
 									{:else}
 										<div class="b sc-bubble">{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}</div>
 									{/if}
@@ -836,6 +856,10 @@
 				<span class="tray-ic nudge"><MessageCirclePlus /></span>
 				<span>{$_("finalPolish.phoneNudge")}</span>
 			</button>
+			<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((plusOpen = false), (transferOpen = true))}>
+				<span class="tray-ic transfer-ic"><Banknote /></span>
+				<span>{$_("phoneUi.trayTransfer")}</span>
+			</button>
 			<button type="button" class="tray-btn" class:active={silent} onclick={() => ((silent = !silent), (impersonating = false), (plusOpen = false))}>
 				<span class="tray-ic silent-ic"><EyeOff /></span>
 				<span>{silent ? $_("phoneUi.silentOff") : $_("phoneUi.traySilent")}</span>
@@ -875,6 +899,17 @@
 	{/if}
 </div>
 {/if}
+
+<Dialog bind:open={transferOpen} title={$_("phoneUi.trayTransfer")}>
+	<div class="transfer-form">
+		<label>{$_("phoneUi.transferAmount")}<Input type="number" min="1" step="1000" bind:value={transferAmount} /></label>
+		<label>{$_("phoneUi.transferMemo")}<Input bind:value={transferMemo} maxlength={40} placeholder={$_("phoneUi.transferMemoPlaceholder")} /></label>
+	</div>
+	{#snippet footer()}
+		<Button variant="ghost" onclick={() => (transferOpen = false)}>{$_("common.cancel")}</Button>
+		<Button variant="primary" disabled={!(transferAmount > 0)} onclick={sendTransfer}>{$_("phoneUi.transferSend")}</Button>
+	{/snippet}
+</Dialog>
 
 {#if menu}
 	<ContextMenu at={menu.at} items={menu.items} footer={menu.footer} label={$_("finalPolish.phoneMsgMenuAria")} onclose={() => (menu = null)} />
@@ -1259,6 +1294,22 @@
 	}
 	.tray-ic.peek-ic {
 		background: #5856d6;
+	}
+	.tray-ic.transfer-ic {
+		background: #ffcd4a;
+		color: #2b2100;
+	}
+	.transfer-form {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+	.transfer-form label {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		font-size: var(--text-sm);
+		color: var(--text-muted);
 	}
 	.tray-ic.silent-ic {
 		background: #8e8e93;

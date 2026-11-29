@@ -745,6 +745,14 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 	},
 	save_message_prompt: ({ messageId, prompt }) => ((mockPrompts[String(messageId)] = prompt), null),
 	slash_cancel: () => true,
+	// 송금 카드 받기·돌려주기 (5-K-2)
+	set_phone_transfer_status: ({ messageId, status }) => {
+		const m = messages.find((x) => x.id === messageId);
+		const cur = (m?.meta as { transfer?: { status?: string } } | null)?.transfer?.status ?? "pending";
+		if (!m || cur !== "pending") return false;
+		m.meta = { ...(m.meta as object), transfer: { status, at: now() } } as typeof m.meta;
+		return true;
+	},
 	append_message: ({ input }) => {
 		const c = conv(input.conversationId);
 		const m = addMsg(c, input.role, input.content, 0, input.meta ?? {});

@@ -644,3 +644,22 @@ async fn read_mode_conversation_refuses_generation() {
     let b = ui::copy_conversation(&pool, &id, "분기", None).await.unwrap();
     assert!(!conv::get_conversation(&pool, &b).await.unwrap().read_mode);
 }
+
+#[tokio::test]
+async fn transfer_cards_are_accepted_or_returned_once() {
+    use crate::service::chat::phone_extras::{apply_action, set_transfer_status, TransferAction};
+    let pool = pool().await;
+    let conv = new_conv(&pool).await;
+    let card = ui::push_message(&pool, msg(&conv, "user", "밥값\n<transfer amount=\"30000\" memo=\"점심\"/>")).await.unwrap();
+    let plain = ui::push_message(&pool, msg(&conv, "user", "그냥 말")).await.unwrap();
+    // 카드가 아닌 메시지는 바뀌지 않음
+    assert!(!set_transfer_status(&pool, &plain.id, "accepted").await.unwrap());
+    assert!(set_transfer_status(&pool, &card.id, "nope").await.is_err());
+    // AI가 받기 → 내 마지막 대기 송금
+    assert!(apply_action(&pool, &conv, TransferAction::Accept).await.unwrap());
+    let m = ui::get_message(&pool, &card.id).await.unwrap();
+    assert_eq!(m.meta.as_ref().and_then(|v| v.pointer("/transfer/status")).and_then(|v| v.as_str()), Some("accepted"));
+    // 한 번만
+    assert!(!set_transfer_status(&pool, &card.id, "returned").await.unwrap());
+    assert!(!apply_action(&pool, &conv, TransferAction::Return).await.unwrap(), "대기 송금이 없음");
+}

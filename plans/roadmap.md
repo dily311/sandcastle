@@ -576,7 +576,7 @@
 
 **5-K 폰 대화 기능** (폰 기능 안, ADR-039 — 2026-11-30 사용자 요청·합의)
 - [x] 5-K-1 몰래 보내기 (2026-11-30) — + 메뉴 "몰래 보내기" 켬/끔(켜 둔 동안 띠 "몰래 보내는 중 — 답장을 부르지 않아요"), 보내면 기존 `append_message`로 내 말만 저장(meta `silent`, 작업·요금 없음, 입력 정규식은 그대로), 말풍선 시각 옆 눈 가림 표시. 다음 응답·선톡 때 그대로 기록에 들어감. `append_message`: 그림만 있어도 됨, 사용자 말이면 그 대화의 미리 쓴 선톡을 지움. 선톡 규칙: 마지막이 답하지 않은 내 말이면 "막 봤으니 그것도 보고" 아니면 예전대로. 어디: `PhoneRoom.svelte`, `commands/conversation.rs`, `phone_life.rs`·`chat_manager.rs`. 완료: 규칙 시험, `cargo test`, 미리보기(몰래 보내기 → 표시·"1"·응답 없음). **계획과 다르게**: 새 커맨드 대신 사칭이 쓰던 `append_message`를 씀.
-- 5-K-2 송금 카드 — + 메뉴 송금(금액·메모), 카드 말풍선·받기/돌려주기, AI 태그(보내기·받기·돌려주기). 완료: 태그·상태 시험, 미리보기.
+- [x] 5-K-2 송금 카드 (2026-11-30) — 글 줄 `<transfer amount="N" memo="…"/>`가 카드 말풍선(원 표기, 메모, 상태). 상태는 메시지 meta `transfer.status`(없으면 대기), 받는 쪽이 받기·돌려주기(상대 카드에 단추, 커맨드 `set_phone_transfer_status`, 한 번만). AI에게 가는 기록은 태그에 상태를 붙이고, 폰 대화 규칙에 송금 태그 쓰는 법, AI의 `<transfer-accept/>`·`<transfer-return/>`은 떼어 내 마지막 대기 송금에 적용. + 메뉴 "송금"(금액·메모 창, 몰래 보내기면 저장만). 채팅 목록 미리보기 "송금". 어디: `phone_extras.rs`, `context_manager.rs`·`chat_manager.rs`, `commands/phone.rs`, `phone/extras.ts`·`PhoneSpecialBubble.svelte`·`PhoneRoom.svelte`·`phone.svelte.ts`. 완료: 시험(태그 떼기·상태 붙이기, DB 받기 한 번, 줄 읽기·만들기), 미리보기(사칭으로 받은 카드 → 받기 → "받음"). **하지 못한 것**: 실제 공급자가 송금 태그를 쓰는지.
 - 5-K-3 이모티콘 팩 — 갤러리 그림에 `sticker:<팩>` 태그, 입력칸 이모티콘 고르기·팩 만들기, `<sticker>` 말풍선, AI가 보낼 수 있는 이름 목록. 완료: 시험, 미리보기.
 - 5-K-4 캡처 — 범위 고르기, PNG 만들기(`html-to-image`), 갤러리 저장. 완료: 미리보기.
 

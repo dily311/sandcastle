@@ -8,6 +8,7 @@ pub mod link;
 pub mod lint;
 pub mod notes;
 pub mod phone;
+pub mod phone_extras;
 pub mod phone_life;
 pub mod proactive;
 pub mod regex_processor;

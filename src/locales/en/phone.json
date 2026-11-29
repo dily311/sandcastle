@@ -119,7 +119,18 @@
 		"traySilent": "Send quietly",
 		"silentOff": "Stop sending quietly",
 		"silentBanner": "Sending quietly — no reply is requested",
-		"silentMark": "Sent quietly"
+		"silentMark": "Sent quietly",
+		"trayTransfer": "Send money",
+		"transferAmount": "Amount (KRW)",
+		"transferMemo": "Memo",
+		"transferMemoPlaceholder": "For lunch",
+		"transferSend": "Send",
+		"transferAccept": "Accept",
+		"transferReturn": "Return",
+		"transferAccepted": "Accepted",
+		"transferReturned": "Returned",
+		"transferPending": "Not accepted yet",
+		"transferPreview": "Money transfer"
 	},
 	"phoneExtra": {
 		"kindPersona": "Persona",

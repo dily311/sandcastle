@@ -417,3 +417,10 @@ pub async fn restore_phone_schedule(app: AppHandle, state: State<'_, AppState>, 
     crate::sys::plugins::require(&app, crate::sys::plugins::id::SCHEDULE)?;
     Ok(phone::restore_phone_schedules_prev(&state.db, &character_id).await?)
 }
+
+/// 송금 카드 받기·돌려주기 (5-K-2). status: "accepted" | "returned". 대기 중이었으면 true
+#[tauri::command]
+#[specta::specta]
+pub async fn set_phone_transfer_status(state: State<'_, AppState>, message_id: String, status: String) -> Result<bool> {
+    crate::service::chat::phone_extras::set_transfer_status(&state.db, &message_id, &status).await
+}

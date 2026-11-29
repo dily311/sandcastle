@@ -119,7 +119,18 @@
 		"traySilent": "몰래 보내기",
 		"silentOff": "몰래 보내기 끄기",
 		"silentBanner": "몰래 보내는 중 — 답장을 부르지 않아요",
-		"silentMark": "몰래 보낸 메시지"
+		"silentMark": "몰래 보낸 메시지",
+		"trayTransfer": "송금",
+		"transferAmount": "금액 (원)",
+		"transferMemo": "메모",
+		"transferMemoPlaceholder": "밥값",
+		"transferSend": "보내기",
+		"transferAccept": "받기",
+		"transferReturn": "돌려주기",
+		"transferAccepted": "받음",
+		"transferReturned": "돌려줌",
+		"transferPending": "받기 전",
+		"transferPreview": "송금"
 	},
 	"phoneExtra": {
 		"kindPersona": "페르소나",
