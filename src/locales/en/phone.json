@@ -86,6 +86,7 @@
 		"meFallback": "Me",
 		"viewProfileTitle": "View {name}'s profile",
 		"editMsgAria": "Edit message",
+		"hiddenMsg": "Hidden from AI · Click to expand",
 		"foldedMsg": "Collapsed message · Click to expand",
 		"attachedPhotoAlt": "Attached photo",
 		"drawnPhotoAlt": "Generated photo",
@@ -349,6 +350,8 @@
 		"bgLabel": "Get texts while the app is closed",
 		"bgCost": "When you leave the app, the next text is written ahead, which costs one reply at that moment. At most once per absence; the notification may arrive tens of minutes late.",
 		"bgNoNotify": "Notifications are off, so the scheduled notification won't appear.",
-		"bgPending": "Scheduled {time} · {name}"
+		"bgPending": "Scheduled {time} · {name}",
+		"bgLabelDesktop": "Get texts after closing the window",
+		"bgCostDesktop": "Closing the window keeps the app in the tray to keep checking; each text costs one reply. Quit from the tray icon."
 	}
 }

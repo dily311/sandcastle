@@ -6,3 +6,5 @@ pub mod panic_log;
 pub mod plugins;
 pub mod settings;
 pub mod themes;
+#[cfg(desktop)]
+pub mod tray;

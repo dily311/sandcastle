@@ -20,7 +20,8 @@
 	import { call, commands } from "$shared/ipc/client";
 	import type { PendingProactive } from "$ipc/bindings";
 
-	// 앱을 닫아도 선톡 받기 (5-A-6-6, Android, 기본 꺼짐): 떠날 때 미리 써 두고 보일 시각에 예약 알림
+	// 앱을 닫아도 선톡 받기 (기본 꺼짐). Android(5-A-6-6): 떠날 때 미리 써 두고 보일 시각에 예약 알림.
+	// 데스크톱(5-A-9): 창을 닫으면 트레이에 남아 15분 확인이 계속 돌고 OS 알림으로 받음
 	const BG = "proactive.background";
 	const android = (() => {
 		try {
@@ -33,9 +34,9 @@
 	let pending = $state<PendingProactive[]>([]);
 	let notifyDenied = $state(false);
 	$effect(() => {
-		if (!android || !plugins.on("proactive")) return;
+		if (!plugins.on("proactive")) return;
 		void call(commands.getFeatureSetting(), { source: "phone", silent: true }).then((f) => (bgOn = f.feature[BG] ?? false));
-		void call(commands.getPendingProactive(), { source: "phone", silent: true }).then((p) => (pending = p));
+		if (android) void call(commands.getPendingProactive(), { source: "phone", silent: true }).then((p) => (pending = p));
 	});
 	async function setBackground(on: boolean) {
 		await call(commands.updateFeatureSetting(BG, on), { source: "phone" });
@@ -158,14 +159,14 @@
 			</p>
 		</section>
 
-		{#if android && plugins.on("proactive")}
+		{#if plugins.on("proactive")}
 			<section>
 				<h4>{$_("phoneSchedule.bgHeading")}</h4>
 				<div class="row-toggle">
-					<span>{$_("phoneSchedule.bgLabel")}</span>
-					<Switch checked={bgOn} label={$_("phoneSchedule.bgLabel")} hideLabel onchange={(v) => void setBackground(v)} />
+					<span>{android ? $_("phoneSchedule.bgLabel") : $_("phoneSchedule.bgLabelDesktop")}</span>
+					<Switch checked={bgOn} label={android ? $_("phoneSchedule.bgLabel") : $_("phoneSchedule.bgLabelDesktop")} hideLabel onchange={(v) => void setBackground(v)} />
 				</div>
-				<p class="hint">{$_("phoneSchedule.bgCost")}</p>
+				<p class="hint">{android ? $_("phoneSchedule.bgCost") : $_("phoneSchedule.bgCostDesktop")}</p>
 				{#if bgOn && notifyDenied}<p class="hint warn">{$_("phoneSchedule.bgNoNotify")}</p>{/if}
 				{#each pending as p (p.messageId)}
 					<div class="row-toggle">

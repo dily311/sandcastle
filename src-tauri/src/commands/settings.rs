@@ -249,6 +249,11 @@ pub async fn update_feature_setting(app: AppHandle, state: State<'_, SettingsSta
             crate::service::chat::proactive::stop();
         }
     }
+    // 데스크톱 트레이 (5-A-9): 기능·백그라운드 스위치에 맞춰 두거나 치운다
+    #[cfg(desktop)]
+    if id == crate::sys::plugins::id::PROACTIVE || id == crate::service::chat::proactive::BACKGROUND {
+        crate::sys::tray::sync(&app);
+    }
     // 기능이나 백그라운드 스위치를 끄면 미리 써 둔 선톡과 예약 알림도 (5-A-6-5)
     if !enabled && (id == crate::sys::plugins::id::PROACTIVE || id == crate::service::chat::proactive::BACKGROUND) {
         crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::All).await;

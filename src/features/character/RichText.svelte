@@ -209,7 +209,6 @@
 	.md :global(p.say.pic .av) {
 		width: var(--control-lg);
 		height: var(--control-lg);
-		border-radius: var(--radius-sm);
 	}
 	.md :global(p.say .name) {
 		font-weight: 600;

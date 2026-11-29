@@ -6,7 +6,7 @@
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { onMount, tick } from "svelte";
-	import { BookOpen, ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, FileSearch, ImagePlus, Languages, Menu, MessageCircle, MessageCirclePlus, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserRoundPen, Volume2, X } from "@lucide/svelte";
+	import { BookOpen, ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, EyeOff, FileSearch, ImagePlus, Languages, Menu, MessageCircle, MessageCirclePlus, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserRoundPen, Volume2, X } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import Ghostwrite from "$features/ghost/Ghostwrite.svelte";
 	import { ghost } from "$features/ghost/ghost.svelte";
@@ -21,7 +21,7 @@
 	import { theme } from "$app/theme.svelte";
 	import { nav } from "$app/nav.svelte";
 	import { library, type Conversation } from "$features/character/library.svelte";
-	import { ChatSession, type Message } from "$features/character/session.svelte";
+	import { ChatSession, metaOf, type Message } from "$features/character/session.svelte";
 	import { toBlocks } from "$features/character/format";
 	import { cgVariants, lookupCg, pickVariants } from "$features/character/cgVariants";
 	import RichText from "$features/character/RichText.svelte";
@@ -81,6 +81,8 @@
 	let impersonating = $state(false);
 	/** 첨부할 이미지 경로 목록 */
 	let pendingImages = $state<string[]>([]);
+	/** 숨긴 메시지 id, 화면 표시 여부 */
+	let hidden = $state<Record<string, boolean>>({});
 	/** 접은 메시지 id */
 	let folded = $state<Record<string, boolean>>({});
 	/** 인라인 편집 중인 메시지 id와 초안 */
@@ -418,6 +420,7 @@
 		if (window.getSelection()?.toString().trim()) return;
 		e.preventDefault();
 		const m = r.msg;
+		const meta = metaOf(m);
 		const isFolded = !!folded[m.id];
 		menu = {
 			at: { x: e.clientX, y: e.clientY },
@@ -432,6 +435,7 @@
 						),
 				},
 				{ label: $_("phoneUi.editMenu"), icon: Pencil, onselect: () => startEdit(m) },
+				{ label: meta.hidden ? $_("msgItem.showToAi") : $_("msgItem.hideFromAi"), icon: meta.hidden ? Eye : EyeOff, onselect: () => session.setHidden(m, !meta.hidden) },
 				{ label: isFolded ? $_("phoneUi.expand") : $_("phoneUi.collapse"), icon: isFolded ? ChevronsUpDown : ChevronsDownUp, onselect: () => (folded[m.id] = !isFolded) },
 				{ label: $_("phoneUi.viewPromptMenu"), icon: FileSearch, separator: true, onselect: () => void showPrompt(m) },
 				...(m.id === session.last?.id && m.role === "assistant" ? [{ label: $_("phoneUi.regenReplyMenu"), icon: RefreshCw, onselect: again }] : []),
@@ -489,8 +493,10 @@
 {:else}
 <div class="room sc-phone-room">
 	<div class="room-bar sc-phone-room-bar">
-		<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>
-		<span class="room-title"><strong>{ch?.name ?? conv.title}</strong><ScheduleDot characterId={ch?.id} /></span>
+		<div class="room-title-wrap">
+			<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>
+			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong><ScheduleDot characterId={ch?.id} /></span>
+		</div>
 		<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
 	</div>
 
@@ -641,6 +647,31 @@
 									<Button size="sm" variant="primary" onclick={() => r.msg && saveEdit(r.msg)}>{$_("common.save")}</Button>
 								</div>
 							</div>
+						{:else if r.msg && metaOf(r.msg).hidden}
+							<div class="line">
+								<button type="button" class="b folded-b" onclick={() => r.msg && (hidden[r.msg.id] = !hidden[r.msg.id])}>{$_("phoneUi.hiddenMsg")}</button>
+								{#if !r.pending}<span class="t">{r.time}</span>{/if}
+							</div>
+							
+							{#if !!hidden[r.msg.id]}
+								{#each r.lines ?? [] as l, i (i)}
+									<div class="line">
+										{#if l.kind === "image" && lookupCg(images, l.text)}
+											<img class="photo" src={lookupCg(images, l.text)} alt={l.text} loading="lazy" />
+										{:else if l.kind === "photo"}
+											<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.drawnPhotoAlt")} loading="lazy" />
+										{:else if l.kind === "html" && plugins.on("status") && isStatusPin({ kind: "html", code: l.text })}
+											<!-- 상태창은 접고 상태 탭에 가장 최근 것 하나만 (5-F-4-2) -->
+											<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
+										{:else if l.kind === "html"}
+											<div class="html-card"><HtmlView code={l.text} /></div>
+										{:else}
+											<div class="b sc-bubble">{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}</div>
+										{/if}
+										{#if i === (r.lines?.length ?? 0) - 1 && !r.pending}<span class="t">{r.time}</span>{/if}
+									</div>
+								{/each}
+							{/if}
 						{:else if r.msg && folded[r.msg.id]}
 							<div class="line">
 								<button type="button" class="b folded-b" onclick={() => r.msg && (folded[r.msg.id] = false)}>{$_("phoneUi.foldedMsg")}</button>
@@ -765,9 +796,15 @@
 	.room-bar {
 		display: flex;
 		align-items: center;
+		justify-content: space-between;
 		gap: 10px;
 		padding: 6px 14px 10px;
 		border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+	}
+	.room-title-wrap {
+		display: flex;
+		align-items: center;
+		gap: 10px;
 	}
 	.room-bar strong {
 		flex: 1;

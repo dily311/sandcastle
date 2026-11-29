@@ -183,6 +183,9 @@ pub fn run() {
         app.manage(SettingsState(Mutex::new(plugin_setting)));
         // 선톡 확인 타이머 (5-A-7): "스케줄·선톡"이 켜져 있을 때만
         service::chat::proactive::start(&settings_handle);
+        // 창을 닫아도 선톡 받기 (데스크톱 5-A-9): 켜져 있으면 트레이
+        #[cfg(desktop)]
+        sys::tray::sync(&settings_handle);
 
         // 4. 테마 매니저 초기화
         let app_dir = app.path().app_data_dir().expect("App data dir not found");
@@ -261,6 +264,18 @@ pub fn run() {
                 event: tauri::WindowEvent::Focused(true),
                 ..
             } => service::chat::proactive::on_return(app),
+            // 데스크톱: "창을 닫아도 선톡 받기"가 켜져 있으면 메인 창을 닫을 때 끝내지 않고 트레이로 숨긴다 (5-A-9)
+            #[cfg(desktop)]
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } if label == "main" && sys::tray::keep_running_on_close(app) => {
+                api.prevent_close();
+                if let Some(w) = tauri::Manager::get_webview_window(app, "main") {
+                    let _ = w.hide();
+                }
+            }
             _ => {}
         })
 }

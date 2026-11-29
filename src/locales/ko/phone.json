@@ -86,6 +86,7 @@
 		"meFallback": "나",
 		"viewProfileTitle": "{name} 개인 페이지 보기",
 		"editMsgAria": "메시지 편집",
+		"hiddenMsg": "AI에게 숨긴 메시지 · 눌러서 펼치기",
 		"foldedMsg": "접힌 메시지 · 눌러서 펼치기",
 		"attachedPhotoAlt": "첨부 사진",
 		"drawnPhotoAlt": "그린 사진",
@@ -349,6 +350,8 @@
 		"bgLabel": "앱을 닫아도 선톡 받기",
 		"bgCost": "앱을 떠날 때 다음 선톡을 미리 써 두어 그때 응답 하나의 요금이 듭니다. 떠날 때마다 많아야 한 번, 알림은 몇십 분 늦을 수 있습니다.",
 		"bgNoNotify": "알림 권한이 꺼져 있어 예약 알림이 뜨지 않습니다.",
-		"bgPending": "예약됨 {time} · {name}"
+		"bgPending": "예약됨 {time} · {name}",
+		"bgLabelDesktop": "창을 닫아도 선톡 받기",
+		"bgCostDesktop": "창을 닫으면 트레이에 남아 선톡을 계속 확인하고, 보낼 때마다 응답 하나의 요금이 듭니다. 끝내려면 트레이 아이콘의 종료."
 	}
 }
