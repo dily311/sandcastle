@@ -70,6 +70,7 @@ const replies = () => $$(`//div[contains(normalize-space(.), "${REPLY}")]`);
 describe("키보드만으로 (Q6)", () => {
 	let fake;
 	let profileId;
+	let characterId;
 
 	before(async () => {
 		fake = await startFakeOpenAI();
@@ -86,7 +87,8 @@ describe("키보드만으로 (Q6)", () => {
 			{ timeout: 30_000, interval: 500, timeoutMsg: "앱 화면이 뜨지 않음" },
 		);
 		// 준비: 캐릭터·가짜 공급자 연결·폰 기능 (화면 조작이 아니라 시험 데이터)
-		await must("import_sillytavern", { path: card, name: null, characterId: null, presetId: null });
+		const imported = await must("import_sillytavern", { path: card, name: null, characterId: null, presetId: null });
+		characterId = imported.character?.id;
 		const p = await must("create_api_profile", {
 			input: { name: "E2E 키보드", provider: "openai", formatType: "openai", baseUrl: fake.url, model: "fake-model" },
 			apiKey: "sk-e2e-keyboard",
@@ -102,6 +104,8 @@ describe("키보드만으로 (Q6)", () => {
 		await onPage("character").catch(() => {});
 		await browser.execute(() => localStorage.removeItem("sandcastle.lastRoute")).catch(() => {});
 		if (profileId) await invoke("delete_api_profile", { id: profileId });
+		// 가져온 캐릭터(와 대화)를 치워 다음 스펙(smoke)이 새 캐릭터에서 시작하게
+		if (characterId) await invoke("delete_character", { id: characterId });
 		await invoke("update_feature_setting", { id: "phone", enabled: false });
 		await fake?.close();
 	});
