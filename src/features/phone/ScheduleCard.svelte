@@ -2,14 +2,22 @@
 	// 프로필의 일과·호감도 (5-A-3, ADR-036): 지금 상태(색 원), 한 주 일과 목록, 이 연락처의 호감도.
 	// "스케줄·선톡" 기능이 꺼져 있거나 일과가 없으면 지금 상태·목록은 보이지 않는다.
 	import { _ } from "svelte-i18n";
-	import { Heart } from "@lucide/svelte";
+	import { Heart, Pencil } from "@lucide/svelte";
+	import { Button } from "$shared/ui";
+	import ScheduleEditor from "./ScheduleEditor.svelte";
+	import { phoneSchedule } from "./schedule.svelte";
+	import { phone, type Who } from "./phone.svelte";
 	import type { ScheduleSlot } from "$ipc/bindings";
 	import { call, commands } from "$shared/ipc/client";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { bandOf, daysLabel, sortSlots } from "./scheduleView";
 
-	let { characterId, affection = null }: { characterId: string; affection?: number | null } = $props();
+	let { characterId, who = null, affection = null }: { characterId: string; who?: Who | null; affection?: number | null } = $props();
+	let editing = $state(false);
+	/** 슬라이더를 움직이는 동안의 값 (놓으면 저장) */
+	let dragging = $state<number | null>(null);
+	const shownAffection = $derived(dragging ?? affection);
 
 	let slots = $state<ScheduleSlot[]>([]);
 	$effect(() => {
@@ -29,6 +37,13 @@
 </script>
 
 {#if plugins.on("proactive")}
+	<ScheduleEditor
+		bind:open={editing}
+		{characterId}
+		onsaved={(s) => {
+			slots = s;
+			void phoneSchedule.refresh([characterId]);
+		}} />
 	<section class="sched-card sc-phone-schedule-card" aria-label={$_("phoneSchedule.cardAria")}>
 		<div class="now"><ScheduleDot {characterId} /></div>
 		{#if slots.length}
@@ -42,12 +57,25 @@
 				{/each}
 			</ul>
 		{/if}
-		{#if affection != null}
-			<p class="aff" aria-label={$_("phoneSchedule.affectionAria", { values: { n: affection } })}>
+		{#if !slots.length}<p class="none">{$_("phoneSchedule.noSchedule")}</p>{/if}
+		<Button size="sm" variant="ghost" onclick={() => (editing = true)}>{#snippet icon()}<Pencil />{/snippet}{$_("phoneSchedule.editBtn")}</Button>
+		{#if shownAffection != null}
+			<label class="aff">
 				<Heart aria-hidden="true" />
-				<span class="bar" aria-hidden="true"><span style:width="{Math.max(0, Math.min(100, affection))}%"></span></span>
-				<b>{affection}</b>
-			</p>
+				<span class="sr-only">{$_("phoneSchedule.affection")}</span>
+				<input
+					type="range"
+					min="0"
+					max="100"
+					value={shownAffection}
+					disabled={!who}
+					oninput={(e) => (dragging = Number(e.currentTarget.value))}
+					onchange={async (e) => {
+						if (who) await phone.setAffection(who, Number(e.currentTarget.value));
+						dragging = null;
+					}} />
+				<b>{shownAffection}</b>
+			</label>
 		{/if}
 	</section>
 {/if}
@@ -119,16 +147,21 @@
 		height: 14px;
 		color: var(--danger);
 	}
-	.bar {
+	.aff input {
 		flex: 1;
-		height: 6px;
-		border-radius: 999px;
-		background: var(--surface-2);
-		overflow: hidden;
+		accent-color: var(--danger);
 	}
-	.bar span {
-		display: block;
-		height: 100%;
-		background: var(--danger);
+	.none {
+		margin: 0;
+		font-size: var(--text-xs);
+		color: var(--text-muted);
+		text-align: center;
+	}
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
 	}
 </style>

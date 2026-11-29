@@ -306,6 +306,39 @@
 			"6": "토"
 		},
 		"cardAria": "일과와 호감도",
-		"affectionAria": "호감도 {n}"
+		"affectionAria": "호감도 {n}",
+		"noSchedule": "일과가 없음 — 바쁨 없이 바로 답함",
+		"editBtn": "일과 고치기",
+		"editTitle": "일과",
+		"affection": "호감도",
+		"templatePick": "기본 틀로 시작…",
+		"templateTitle": "기본 틀",
+		"templateReplace": "지금 일과를 이 틀로 바꿀까요?",
+		"templateUse": "바꾸기",
+		"addSlot": "칸 추가",
+		"daysAria": "요일",
+		"startAria": "시작",
+		"endAria": "끝",
+		"activityPlaceholder": "하는 일 (예: 수업)",
+		"activityAria": "하는 일",
+		"removeSlot": "칸 지우기",
+		"busyLabel": "바쁨",
+		"empty": "칸이 없음. 기본 틀로 시작하거나 칸을 더하세요",
+		"saved": "일과를 저장함",
+		"tpl": {
+			"student": "학생",
+			"worker": "직장인",
+			"nightOwl": "밤형",
+			"sleep": "잠",
+			"class": "수업",
+			"lunch": "점심",
+			"club": "동아리",
+			"homework": "숙제",
+			"commute": "출근",
+			"work": "일",
+			"errands": "볼일",
+			"nightWork": "야간 작업",
+			"gym": "운동"
+		}
 	}
 }

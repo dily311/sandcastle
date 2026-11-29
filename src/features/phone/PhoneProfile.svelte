@@ -321,7 +321,7 @@
 		</button>
 		<!-- 일과·호감도 (5-A-3): 캐릭터 연락처만 -->
 		{#if target.who?.kind === "character"}
-			<ScheduleCard characterId={target.who.id} affection={contactAffection} />
+			<ScheduleCard characterId={target.who.id} who={target.who} affection={contactAffection} />
 		{/if}
 	</section>
 

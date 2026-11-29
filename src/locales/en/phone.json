@@ -306,6 +306,39 @@
 			"6": "Sat"
 		},
 		"cardAria": "Schedule and affection",
-		"affectionAria": "Affection {n}"
+		"affectionAria": "Affection {n}",
+		"noSchedule": "No schedule — replies right away",
+		"editBtn": "Edit schedule",
+		"editTitle": "Schedule",
+		"affection": "Affection",
+		"templatePick": "Start from a template…",
+		"templateTitle": "Template",
+		"templateReplace": "Replace the current schedule with this template?",
+		"templateUse": "Replace",
+		"addSlot": "Add slot",
+		"daysAria": "Days",
+		"startAria": "Start",
+		"endAria": "End",
+		"activityPlaceholder": "Activity (e.g. class)",
+		"activityAria": "Activity",
+		"removeSlot": "Remove slot",
+		"busyLabel": "Busy",
+		"empty": "No slots. Start from a template or add a slot",
+		"saved": "Schedule saved",
+		"tpl": {
+			"student": "Student",
+			"worker": "Office worker",
+			"nightOwl": "Night owl",
+			"sleep": "Sleep",
+			"class": "Class",
+			"lunch": "Lunch",
+			"club": "Club",
+			"homework": "Homework",
+			"commute": "Commute",
+			"work": "Work",
+			"errands": "Errands",
+			"nightWork": "Night work",
+			"gym": "Gym"
+		}
 	}
 }
