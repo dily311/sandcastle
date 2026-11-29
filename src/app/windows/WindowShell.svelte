@@ -13,9 +13,17 @@
 	import MessengerWindow from "./MessengerWindow.svelte";
 	import ChatWindow from "./ChatWindow.svelte";
 	import type { WindowKind } from "./windowKind";
+	import WindowTitlebar from "./WindowTitlebar.svelte";
+	import { phone, lookup } from "$features/phone/phone.svelte";
 
 	let { win }: { win: WindowKind } = $props();
 	let ready = $state(false);
+	// 대화방 창 제목 = 상대 이름 (없으면 대화 제목)
+	const chatTitle = $derived.by(() => {
+		if (win.kind !== "chat" || !ready) return null;
+		const c = library.conversation(win.conv);
+		return c ? (lookup(phone.contactOf(c))?.name ?? c.title) : null;
+	});
 
 	onMount(() => installImageZoom());
 	onMount(async () => {
@@ -28,6 +36,7 @@
 </script>
 
 <main class="win sc-messenger-window">
+	<WindowTitlebar title={win.kind === "messenger" ? $_("phoneUi.appMessages") : (chatTitle ?? $_("phoneUi.appMessages"))} />
 	{#if !ready}
 		<div class="center"><Spinner label={$_("boot.loadingLibrary")} /></div>
 	{:else if !plugins.on("phone")}
