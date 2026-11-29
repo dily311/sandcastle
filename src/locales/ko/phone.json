@@ -154,7 +154,8 @@
 		"stickerDescPlaceholder": "뜻: 예) 손 흔들며 인사",
 		"stickerDescHint": "뜻은 이모티콘을 보낼 때 AI에게 같이 가요. 이름은 「팩/이름」으로 쓰여요.",
 		"stickerNoPacks": "팩이 없어요. 새 팩에서 그림을 골라 만드세요.",
-		"stickerSummary": "팩 {packs}개 · 이모티콘 {count}개"
+		"stickerSummary": "팩 {packs}개 · 이모티콘 {count}개",
+		"silentChip": "몰래 보냄"
 	},
 	"phoneExtra": {
 		"kindPersona": "페르소나",

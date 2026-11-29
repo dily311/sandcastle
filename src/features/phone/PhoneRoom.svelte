@@ -783,8 +783,7 @@
 						{#each r.lines ?? [] as l, i (i)}
 							<div class="line">
 								{#if i === (r.lines?.length ?? 0) - 1}
-									<span class="t">{#if (r.msg?.meta as { silent?: boolean } | null | undefined)?.silent}<span class="silent-mark" title={$_("phoneUi.silentMark")}><EyeOff aria-label={$_("phoneUi.silentMark")} /></span>{/if}{#if unreadMine === r.key}<span class="read">1</span>{/if}{r.pending ? "" : r.time}</span>
-									{#if reactionOf(r.msg)}<span class="react sc-phone-reaction" aria-label={$_("phoneSchedule.reactionAria", { values: { emoji: reactionOf(r.msg) } })}>{reactionOf(r.msg)}</span>{/if}
+									<span class="t">{#if unreadMine === r.key}<span class="read">1</span>{/if}{r.pending ? "" : r.time}</span>
 								{/if}
 								{#if l.kind === "photo"}
 									<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.attachedPhotoAlt")} loading="lazy" />
@@ -795,6 +794,13 @@
 								{/if}
 							</div>
 						{/each}
+						<!-- 말풍선 아래 칩 (5-M-1, 디스코드처럼): 상대의 이모지 반응, 몰래 보낸 표시 -->
+						{#if reactionOf(r.msg) || (r.msg?.meta as { silent?: boolean } | null | undefined)?.silent}
+							<div class="chips">
+								{#if reactionOf(r.msg)}<span class="chip react sc-phone-reaction" aria-label={$_("phoneSchedule.reactionAria", { values: { emoji: reactionOf(r.msg) } })}><span class="emo">{reactionOf(r.msg)}</span><span class="n">1</span></span>{/if}
+								{#if (r.msg?.meta as { silent?: boolean } | null | undefined)?.silent}<span class="chip silent sc-phone-silent-chip" title={$_("phoneUi.silentMark")}><EyeOff aria-hidden="true" />{$_("phoneUi.silentChip")}</span>{/if}
+							</div>
+						{/if}
 					{/if}
 				</div>
 			{:else}
@@ -1465,15 +1471,6 @@
 		background: var(--surface-2);
 		color: var(--text-muted);
 	}
-	.silent-mark {
-		display: inline-flex;
-		margin-right: 2px;
-		color: var(--text-faint);
-	}
-	.silent-mark :global(svg) {
-		width: 11px;
-		height: 11px;
-	}
 	.tray-ic.qr-ic {
 		background: #ffcc00;
 	}
@@ -1556,10 +1553,37 @@
 		align-items: center;
 		min-width: 0;
 	}
-	.react {
-		align-self: flex-end;
-		font-size: 1rem;
+	/* 말풍선 아래 칩 (5-M-1) */
+	.chips {
+		display: flex;
+		gap: 4px;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+	.chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		height: 22px;
+		padding: 0 8px;
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		background: var(--surface-2);
+		color: var(--text-muted);
+		font-size: var(--text-xs);
 		line-height: 1;
+	}
+	.chip.react {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+		color: var(--text);
+	}
+	.chip .emo {
+		font-size: 0.95rem;
+	}
+	.chip :global(svg) {
+		width: 12px;
+		height: 12px;
 	}
 	.bar-btns {
 		display: flex;
