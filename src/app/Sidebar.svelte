@@ -337,10 +337,13 @@
 	}
 
 	// ---- 대화 동작 메뉴 (… 버튼 / 오른쪽 클릭) ----
-	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[] } | null>(null);
+	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; convId?: string } | null>(null);
+	/** 메뉴가 열려 있는 대화 (… 단추의 aria-expanded) */
+	const menuFor = $derived(menu?.convId ?? null);
 	function convMenu(c: Conversation, at: { x: number; y: number; align?: "start" | "end" }) {
 		menu = {
 			at,
+			convId: c.id,
 			items: [
 				{
 					label: $_("settings.chrome.rename"),
@@ -435,7 +438,7 @@
 		{#if showForks && (forks || branchOf(c))}
 			<span class="fork" title={forks ? $_("settings.chrome.forksCountTitle", { values: { count: forks } }) : $_("settings.chrome.forkedFromTitle")}><GitBranch />{#if forks}{forks}{/if}</span>
 		{/if}
-		<button class="more" aria-label={$_("settings.chrome.convMenuAria", { values: { title: c.title } })} title={$_("settings.chrome.menuTitle")} onclick={(e) => openMenu(e, c)}><Ellipsis /></button>
+		<button class="more" aria-label={$_("settings.chrome.convMenuAria", { values: { title: c.title } })} title={$_("settings.chrome.menuTitle")} aria-haspopup="menu" aria-expanded={menuFor === c.id} onclick={(e) => openMenu(e, c)}><Ellipsis /></button>
 	</li>
 	{#if sub.length && !folded.has(c.id)}
 		{#each sub as k (k.id)}{@render row(k, depth + 1)}{/each}
@@ -934,7 +937,10 @@
 		position: absolute;
 		top: 3px;
 		right: 4px;
-		display: none;
+		/* 숨길 때도 display는 두고 투명하게: 숨긴 요소는 포커스를 받지 못해 메뉴를 닫을 때 돌아올 수 없다 (5-C-3-4) */
+		display: grid;
+		opacity: 0;
+		pointer-events: none;
 		place-items: center;
 		width: 24px;
 		height: 24px;
@@ -954,8 +960,10 @@
 		color: var(--text);
 	}
 	.row:hover .more,
-	.row:focus-within .more {
-		display: grid;
+	.row:focus-within .more,
+	.more[aria-expanded="true"] {
+		opacity: 1;
+		pointer-events: auto;
 	}
 	.row:hover .fork,
 	.row:focus-within .fork {

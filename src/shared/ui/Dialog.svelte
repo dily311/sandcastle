@@ -19,10 +19,21 @@
 	let dialog: HTMLDialogElement | undefined = $state();
 	const titleId = `dlg-${Math.random().toString(36).slice(2, 9)}`;
 
+	// 연 자리 (5-C-3-4, Q6 ②): showModal이 열린 동안 포커스를 가두고, 닫으면 여기로 되돌린다 (브라우저마다 다를 수 있어 직접)
+	let opener: HTMLElement | null = null;
 	$effect(() => {
 		if (!dialog) return;
-		if (open && !dialog.open) dialog.showModal();
+		if (open && !dialog.open) {
+			opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+			dialog.showModal();
+		}
 		if (!open && dialog.open) dialog.close();
+		if (!open && opener) {
+			const back = opener;
+			opener = null;
+			// 닫는 중에 다른 곳을 눌렀으면 그대로 둔다
+			if (back.isConnected && (document.activeElement === document.body || !document.activeElement || dialog.contains(document.activeElement))) back.focus();
+		}
 	});
 
 	function close() {

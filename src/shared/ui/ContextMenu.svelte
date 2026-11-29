@@ -22,6 +22,7 @@
 </script>
 
 <script lang="ts">
+	import { onDestroy } from "svelte";
 	/**
 	 * 오른쪽 클릭 메뉴. 사용:
 	 *   let menu = $state<{ x: number; y: number } | null>(null);
@@ -100,17 +101,40 @@
 		overflows = r.height > window.innerHeight - margin * 2;
 	}
 
+	// 연 자리 (5-C-3-4, Q6 ②): 메뉴를 연 버튼 등. 닫히면 포커스를 돌려준다
+	let opener: HTMLElement | null = null;
+
 	// 화면 밖으로 나가지 않게 위치 보정, 첫 항목에 포커스
 	$effect(() => {
 		if (!at || !el) return;
 		void items;
 		void openSub;
+		if (!opener && document.activeElement instanceof HTMLElement && !el.contains(document.activeElement)) opener = document.activeElement;
 		placeMenu();
 		el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
 	});
+	/** 닫힐 때 연 자리로 포커스를 — 메뉴 안에 있던 포커스가 사라졌을 때만 (밖을 눌러 닫았으면 그쪽에 둔다).
+	 *  부모가 `{#if}`로 메뉴째 없애기도 하므로 없어질 때도 부르고, 메뉴가 문서에서 빠진 다음 차례에 본다 */
+	function restoreFocus() {
+		const back = opener;
+		opener = null;
+		if (!back) return;
+		setTimeout(() => {
+			if (back.isConnected && (document.activeElement === document.body || !document.activeElement)) back.focus();
+		});
+	}
+	$effect(() => {
+		if (!at) restoreFocus();
+	});
+	onDestroy(restoreFocus);
 
 	function onkeydown(e: KeyboardEvent) {
 		if (e.key === "Escape") return onclose();
+		// 메뉴는 Tab으로 빠져나가지 않고 닫는다 (WAI-ARIA 메뉴 패턴)
+		if (e.key === "Tab") {
+			e.preventDefault();
+			return onclose();
+		}
 		if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
 		e.preventDefault();
 		const buttons = [...(el?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
