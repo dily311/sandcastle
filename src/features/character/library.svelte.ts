@@ -99,6 +99,11 @@ class Library {
 	private charById = $derived(new Map(this.characters.map((c) => [c.id, c])));
 	private convById = $derived(new Map(this.conversations.map((c) => [c.id, c])));
 	private personaById = $derived(new Map(this.personas.map((p) => [p.id, p])));
+	/** 이름으로 찾기 (같은 이름이면 앞의 것) — 다인봇 말한 사람 그림 (5-F-2-4) */
+	private charByName = $derived(new Map([...this.characters].reverse().map((c) => [c.name, c])));
+	characterByName(name: string) {
+		return this.charByName.get(name);
+	}
 	character(id: string | null | undefined) {
 		return id ? this.charById.get(id) : undefined;
 	}

@@ -18,6 +18,8 @@
 	import { theme } from "$app/theme.svelte";
 	import { nav } from "$app/nav.svelte";
 	import { library, type Conversation } from "$features/character/library.svelte";
+	import { castStore } from "$features/character/castStore.svelte";
+	import { splitWho } from "$features/character/castLook";
 	import { ChatSession, type Message } from "$features/character/session.svelte";
 	import { toBlocks } from "$features/character/format";
 	import { cgVariants, lookupCg, pickVariants } from "$features/character/cgVariants";
@@ -48,11 +50,25 @@
 	const me = $derived(phone.owner);
 	// 멀티 프로필 그림: 테마 설정에서 켰으면 답장의 `이름: 대사` 줄을 사람별 말풍선으로
 	const multi = $derived(theme.chat.showMultiCharAvatars);
-	/** 말한 사람의 그림: 대화 상대 → 같은 이름의 캐릭터 카드 → 이름 첫 글자 */
-	function speakerLook(name: string | undefined) {
-		if (!name || name === ch?.name) return { name: ch?.name ?? "?", avatar: ch?.avatar ?? null, avatarFit: ch?.avatarFit ?? null, color: ch?.color };
-		const c = library.characters.find((x) => x.name === name);
-		return { name, avatar: c?.avatar ?? null, avatarFit: c?.avatarFit ?? null, color: undefined };
+	// 단체 대화의 말머리 `이름|감정` (5-F-2-4): 감정 그림은 일반 대화와 같은 고르기 (켜졌을 때만 읽음)
+	const mainCharId = $derived(ch?.kind === "character" ? ch.id : null);
+	$effect(() => {
+		if (multi) castStore.ensure(conv.id, mainCharId);
+	});
+	const avatarOf = $derived(multi ? castStore.avatarOf(conv.id, mainCharId) : undefined);
+	/** 말한 사람의 그림: 감정 그림(있으면) → 대화 상대 → 같은 이름의 캐릭터 카드 → 이름 첫 글자 */
+	function speakerLook(raw: string | undefined) {
+		const who = raw ? splitWho(raw) : { name: "", emotion: null };
+		const base =
+			!who.name || who.name === ch?.name
+				? { name: ch?.name ?? "?", avatar: ch?.avatar ?? null, avatarFit: ch?.avatarFit ?? null, color: ch?.color }
+				: (() => {
+						const c = library.characterByName(who.name);
+						return { name: who.name, avatar: c?.avatar ?? null, avatarFit: c?.avatarFit ?? null, color: undefined };
+					})();
+		const pic = avatarOf?.(base.name, who.emotion);
+		// 감정 그림은 맞춤 위치(avatarFit)가 아바타 것이 아니므로 버림
+		return pic && pic !== fileSrc(base.avatar) ? { ...base, avatar: pic, avatarFit: null } : base;
 	}
 	/** 답장 한 개 → 말한 사람별 묶음 (단체 대화가 아니면 대화 상대 하나) */
 	function speakers(text: string): { speaker?: string; text: string }[] {
@@ -574,7 +590,7 @@
 				</div>
 			{:else}
 				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="them sc-bubble-group sc-bubble-them" class:cont={r.cont} role="group" oncontextmenu={(e) => bubbleMenu(e, r)}>
-					{#if !r.cont}{@const who = speakerLook(r.speaker)}<button type="button" class="av-btn" title={$_("phoneUi.viewProfileTitle", { values: { name: who.name } })} onclick={() => openProfilePage(r.speaker)}><Avatar name={who.name} src={fileSrc(who.avatar)} fit={who.avatarFit} color={who.color} size={36} /></button>{:else}<span class="pad"></span>{/if}
+					{#if !r.cont}{@const who = speakerLook(r.speaker)}<button type="button" class="av-btn" title={$_("phoneUi.viewProfileTitle", { values: { name: who.name } })} onclick={() => openProfilePage(r.speaker ? splitWho(r.speaker).name : undefined)}><Avatar name={who.name} src={fileSrc(who.avatar)} fit={who.avatarFit} color={who.color} size={36} /></button>{:else}<span class="pad"></span>{/if}
 					<div class="stack">
 						{#if !r.cont}<span class="name sc-bubble-name">{speakerLook(r.speaker).name}</span>{/if}
 						{#if r.msg && editingId === r.msg.id}

@@ -18,4 +18,11 @@ describe("폰 단체 대화: 말한 사람별로 나누기", () => {
 	it("지문·대사 기호로 시작하는 줄은 이름으로 보지 않는다", () => {
 		expect(splitSpeakers('*웃으며: 손을 흔든다*\n"안녕: 친구"', "유나")).toEqual([{ speaker: "유나", text: '*웃으며: 손을 흔든다*\n"안녕: 친구"' }]);
 	});
+	it("감정 말머리 `이름|감정:`는 말머리째로 사람을 나눈다 (감정이 바뀌면 새 묶음 — 그림이 바뀜, 5-F-2-4)", () => {
+		expect(splitSpeakers("유나|smile: 안녕\n유나|cry: 흑\n카이: 응", "유나")).toEqual([
+			{ speaker: "유나|smile", text: "안녕" },
+			{ speaker: "유나|cry", text: "흑" },
+			{ speaker: "카이", text: "응" },
+		]);
+	});
 });

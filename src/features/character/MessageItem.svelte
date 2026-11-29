@@ -2,6 +2,7 @@
 	import { _ } from "svelte-i18n";
 	import { nav } from "$app/nav.svelte";
 	import { library } from "./library.svelte";
+	import { castStore } from "./castStore.svelte";
 	import { Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, Languages, Pencil, RefreshCw, Square, Trash2, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
@@ -108,17 +109,15 @@
 	// 멀티 프로필 그림: 테마 설정에서 켰으면 `캐릭터이름: 대사`의 이름 부분을 아바타로 교체해 표시
 	const conv = $derived(library.conversation(session.convId));
 	const multi = $derived(theme.chat.showMultiCharAvatars);
-	const speakerAvatars = $derived.by(() => {
-		if (!multi) return {};
-		const map: Record<string, string | null> = {};
-		for (const c of library.characters) map[c.name] = fileSrc(c.avatar) ?? null;
-		const ch = conv ? library.character(conv.characterId) : undefined;
-		if (ch) map[ch.name] = fileSrc(ch.avatar) ?? null;
-		return map;
+	// `이름|감정: 대사`면 감정 그림 (5-F-2-4): 앱 캐릭터의 에셋 → 로어북 등장인물 그림 → 이름 첫 글자
+	$effect(() => {
+		if (!multi || !conv) return;
+		castStore.ensure(conv.id, conv.characterId);
 	});
+	const speakerAvatar = $derived(multi && conv ? castStore.avatarOf(conv.id, conv.characterId) : undefined);
 	/** AI가 바꾼 변수 (5-F-4-4) — 상태창·변수 플러그인이 켜졌을 때만 보인다 */
 	const varChanges = $derived(plugins.on("status") ? (((msg.meta as { varChanges?: { key: string; from: string | null; to: string }[] } | null)?.varChanges) ?? []) : []);
-	const blocks = $derived(toBlocks(text, { safeHtml: plugins.on("html"), speakers: multi, avatars: speakerAvatars }));
+	const blocks = $derived(toBlocks(text, { safeHtml: plugins.on("html"), speakers: multi, avatarOf: speakerAvatar }));
 	const swipes = $derived(meta.swipes?.length ?? 0);
 	const swipeId = $derived(meta.swipeId ?? 0);
 	const model = $derived(meta.info?.model || undefined);

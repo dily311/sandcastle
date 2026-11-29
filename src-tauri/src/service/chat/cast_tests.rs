@@ -140,6 +140,40 @@ async fn multi_char_prompt_lists_emotions_per_person() {
     assert!(p.contains("`Name|emotion: text`"), "{p}");
 }
 
+/// 5-F-2-4: 대화에 걸린 로어북(캐릭터에 걸린 것 포함)의 등장인물과 그 그림
+#[tokio::test]
+async fn conversation_cast_comes_from_linked_lorebooks() {
+    let e = env().await;
+    sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', 'Aria', 0, 0)")
+        .execute(&e.db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO character_worldinfo (character_id, book_id) VALUES ('c1', 'b1')")
+        .execute(&e.db)
+        .await
+        .unwrap();
+    let conv = crate::db::conversation::create_conversation(
+        &e.db,
+        crate::models::conversation::ConversationInput {
+            title: "t".into(),
+            character_id: "c1".into(),
+            persona_id: "default".into(),
+            world_info_ids: vec![],
+            mode: "chat".into(),
+            meta: None,
+            images_enabled: None,
+        },
+    )
+    .await
+    .unwrap();
+    let src = e._dir.path();
+    add_entry_images(&e.db, &e.base, "e1", &[png(src, "smile.png")]).await.unwrap();
+    let cast = conversation_cast(&e.db, &e.base, &conv.id).await.unwrap();
+    assert_eq!(cast.len(), 1);
+    assert_eq!(cast[0].name, "유나");
+    assert_eq!(cast[0].images.iter().map(|i| i.emotion.as_str()).collect::<Vec<_>>(), vec!["smile"]);
+}
+
 #[test]
 fn folders_refuse_path_characters() {
     assert_eq!(entry_dir("b1", "../x"), None);

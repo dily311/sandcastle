@@ -12,6 +12,14 @@ const wiEntries = [
 	{ id: "we2", bookId: "wb1", comment: "그림자 송곳니", keys: ["늑대", "그림자 송곳니"], secondaryKeys: [], content: "숲을 노리는 늑대 무리.", enabled: true, priority: 90, constant: false },
 	{ id: "we3", bookId: "wb1", comment: "세계 규칙", keys: [], secondaryKeys: [], content: "이 세계에는 마법이 존재함.", enabled: true, priority: 200, constant: true },
 	{ id: "we4", bookId: "wb2", comment: "", keys: ["지하철"], secondaryKeys: [], content: "2호선은 늘 붐빔.", enabled: false, priority: 50, constant: false },
+	// 다인봇 등장인물 (5-F-2-4·5 확인용)
+	{ id: "we5", bookId: "wb1", comment: "유나", keys: ["유나"], secondaryKeys: [], content: "숲의 견습 마법사.", enabled: true, priority: 80, constant: false, category: "캐릭터" },
+];
+
+/** 등장인물 그림 (worldinfo_entry_images 흉내) */
+let wiImages = [
+	{ id: "wi1", entryId: "we5", emotion: "smile", path: "https://placehold.co/96x96/png?text=smile", thumbnailPath: null as string | null, sortOrder: 0, updatedAt: 0 },
+	{ id: "wi2", entryId: "we5", emotion: "cry", path: "https://placehold.co/96x96/png?text=cry", thumbnailPath: null as string | null, sortOrder: 1, updatedAt: 0 },
 ];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -357,6 +365,24 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 		else wiEntries.push(e);
 		return { ...e };
 	},
+	list_worldinfo_entry_images: ({ entryIds }) => wiImages.filter((i) => (entryIds as string[]).includes(i.entryId)),
+	add_worldinfo_entry_images: ({ entryId, paths }) =>
+		(paths as string[]).map((p, n) => {
+			const emotion = (p.split(/[\\/]/).pop() ?? "").replace(/\.[^.]+$/, "");
+			const img = { id: `wi${Date.now().toString(36)}${n}`, entryId: entryId as string, emotion, path: `https://placehold.co/96x96/png?text=${encodeURIComponent(emotion)}`, thumbnailPath: null, sortOrder: wiImages.length, updatedAt: Date.now() };
+			wiImages = [...wiImages.filter((i) => !(i.entryId === entryId && i.emotion.toLowerCase() === emotion.toLowerCase())), img];
+			return img;
+		}),
+	update_worldinfo_entry_image: ({ id, input }) => {
+		const img = wiImages.find((i) => i.id === id)!;
+		img.emotion = (input as { emotion: string }).emotion.trim();
+		return { ...img };
+	},
+	delete_worldinfo_entry_image: ({ id }) => ((wiImages = wiImages.filter((i) => i.id !== id)), null),
+	list_conversation_cast: () =>
+		wiEntries
+			.filter((e) => (e as { category?: string }).category === "캐릭터" && e.enabled)
+			.map((e) => ({ name: e.comment || e.keys[0], images: wiImages.filter((i) => i.entryId === e.id) })),
 	delete_worldinfo_entry: ({ id }) => {
 		wiEntries.splice(wiEntries.findIndex((e) => e.id === id), 1);
 		return null;

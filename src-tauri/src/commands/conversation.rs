@@ -544,6 +544,18 @@ pub async fn delete_worldinfo_entry(app: tauri::AppHandle, state: State<'_, AppS
 // 등장인물 그림 (5-F-2-2, ADR-023 추가)
 // =======================================
 
+/// 이 대화의 등장인물과 그림 (5-F-2-4) — 화면이 `이름|감정` 말머리에 그림을 붙일 때
+#[tauri::command]
+#[specta::specta]
+pub async fn list_conversation_cast(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    conversation_id: String,
+) -> Result<Vec<crate::service::chat::cast::CastMember>> {
+    let base = crate::commands::character_image::app_data_dir(&app)?;
+    crate::service::chat::cast::conversation_cast(&state.db, &base, &conversation_id).await
+}
+
 /// 로어북 항목들의 등장인물 그림
 #[tauri::command]
 #[specta::specta]

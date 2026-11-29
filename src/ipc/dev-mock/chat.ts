@@ -249,6 +249,8 @@ function addMsg(conv: Conv, role: "user" | "assistant", content: string, ago: nu
 	addMsg(b, "user", "안녕", 300);
 	const f = addConv({ title: "늑대 무리 습격", characterId: "sera", meta: { sillytavern: {} } }, 4000);
 	for (let i = 0; i < 6; i++) addMsg(f, i % 2 ? "user" : "assistant", `${i + 1}번째 메시지`, 4000 - i);
+	// 다인봇 감정 말머리 (5-F-2-4 확인용)
+	addMsg(b, "assistant", "유나|smile: 안녕하세요! 저는 견습 마법사예요.\n유나|cry: 그런데 길을 잃었어요…\nSeraphina: 걱정 마요, 데려다줄게요.", 299);
 	const c = addConv({ title: "성 앞의 약속", characterId: "aria" }, 1500);
 	addMsg(c, "assistant", '"기사가 되면 꼭 지켜줄게."', 1500);
 	// 폰 대화 (Min의 폰)

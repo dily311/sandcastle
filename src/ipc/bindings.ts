@@ -480,6 +480,8 @@ export const commands = {
 	deleteWorldinfoEntry: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_worldinfo_entry", { id }, options),
 	/**  로어북 항목들의 등장인물 그림 */
 	listWorldinfoEntryImages: (entryIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<WorldinfoEntryImage_Serialize[]>("list_worldinfo_entry_images", { entryIds }, options),
+	/**  이 대화의 등장인물과 그림 (5-F-2-4) — 화면이 `이름|감정` 말머리에 그림을 붙일 때 */
+	listConversationCast: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize[]>("list_conversation_cast", { conversationId }, options),
 	/**  그림 넣기 (감정 이름 = 파일 이름, 같은 감정이면 그림을 바꿈) */
 	addWorldinfoEntryImages: (entryId: string, paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<WorldinfoEntryImage_Serialize[]>("add_worldinfo_entry_images", { entryId, paths }, options),
 	/**  감정 이름 바꾸기 (빈 글 = 기본 그림) */
@@ -1237,6 +1239,21 @@ export type Capabilities_Serialize = {
 	location: boolean,
 	/**  시간/날씨 개념을 쓰는가. 빠져 있으면 켜진 것으로 본다. */
 	time: boolean,
+};
+
+/**  화면용 등장인물 (5-F-2-4): 이름과 그 사람의 그림들 */
+export type CastMember = CastMember_Serialize | CastMember_Deserialize;
+
+/**  화면용 등장인물 (5-F-2-4): 이름과 그 사람의 그림들 */
+export type CastMember_Deserialize = {
+	name: string,
+	images: WorldinfoEntryImage_Deserialize[],
+};
+
+/**  화면용 등장인물 (5-F-2-4): 이름과 그 사람의 그림들 */
+export type CastMember_Serialize = {
+	name: string,
+	images: WorldinfoEntryImage_Serialize[],
 };
 
 export type CgAssetsInput = CgAssetsInput_Serialize | CgAssetsInput_Deserialize;

@@ -32,6 +32,36 @@ fn cast_entries(entries: &[crate::models::conversation::WorldInfoEntry]) -> Vec<
     out
 }
 
+/// 화면용 등장인물 (5-F-2-4): 이름과 그 사람의 그림들
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CastMember {
+    pub name: String,
+    pub images: Vec<WorldinfoEntryImage>,
+}
+
+/// 이 대화의 등장인물과 그림 (대화·캐릭터·페르소나에 걸린 켜진 로어북 — 보낼 때와 같은 범위)
+pub async fn conversation_cast(db: &DbPool, base: &Path, conversation_id: &str) -> Result<Vec<CastMember>> {
+    let conv = crate::db::conversation::get_conversation(db, conversation_id).await?;
+    let persona_id = crate::db::conversation::resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await;
+    let entries = crate::db::conversation::get_all_conv_worldinfo_book_with_entries(db, conversation_id, &conv.character_id, &persona_id).await?;
+    let cast = cast_entries(&entries);
+    let ids: Vec<String> = cast.iter().flat_map(|(_, ids)| ids.clone()).collect();
+    let rows = wi_img::get_all_worldinfo_entry_images(db, &ids).await?;
+    Ok(cast
+        .into_iter()
+        .map(|(name, ids)| CastMember {
+            name,
+            images: rows
+                .iter()
+                .filter(|r| ids.contains(&r.entry_id))
+                .cloned()
+                .map(|r| WorldinfoEntryImage::from_row(r, base))
+                .collect(),
+        })
+        .collect())
+}
+
 /// 여러 캐릭터 대화의 등장인물 이름 (겹치면 한 번)
 pub fn cast_names(entries: &[crate::models::conversation::WorldInfoEntry]) -> Vec<String> {
     cast_entries(entries).into_iter().map(|(n, _)| n).collect()

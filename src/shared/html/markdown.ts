@@ -35,8 +35,8 @@ export interface MarkdownOpts {
 	allowHtml?: boolean;
 	/** `이름: 대사` 줄을 말한 사람으로 */
 	speakers?: boolean;
-	/** 말한 사람 이름 → 그림 주소 (없으면 이름 첫 글자) */
-	avatars?: Record<string, string | null>;
+	/** 말한 사람 이름·감정(`이름|감정:`, 5-F-2-4) → 그림 주소 (없으면 이름 첫 글자) */
+	avatarOf?: (name: string, emotion: string | null) => string | null;
 }
 
 /** 말한 사람 줄이 각자 문단이 되게: 그런 줄 앞에 빈 줄 (코드 블록 안은 그대로) */
@@ -115,11 +115,15 @@ function decorate(html: string, opts: MarkdownOpts): string {
 			if (!m) continue;
 			const rest = (first.textContent ?? "").slice(m[0].length);
 			if (!rest.trim() && !first.nextSibling) continue;
-			const name = m[1].trim();
+			// `이름|감정` (5-F-2-4): 이름만 보이고 감정은 그림 고르기에
+			const bar = m[1].indexOf("|");
+			const name = (bar < 0 ? m[1] : m[1].slice(0, bar)).trim();
+			const emotion = bar < 0 ? null : m[1].slice(bar + 1).trim() || null;
 			first.textContent = rest;
 			const who = doc.createElement("span");
 			who.className = "who sc-speaker";
-			const src = opts.avatars?.[name];
+			if (emotion) who.dataset.emotion = emotion;
+			const src = opts.avatarOf?.(name, emotion);
 			const av = doc.createElement(src ? "img" : "span");
 			av.className = "av";
 			if (src) av.setAttribute("src", src);
