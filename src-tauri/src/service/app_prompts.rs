@@ -94,6 +94,20 @@ Format:
 }";
 
 /// 폰 SNS 페이지 AI 생성 지시문 ({{char}} = 캐릭터 이름)
+pub const DEFAULT_SCHEDULE: &str = "Create a realistic weekly routine for {{char}} based on the character description below.
+
+Character: {{char}}
+Description:
+{{description}}
+
+Output only a raw JSON array with no explanation or code fences. Each item is one time block:
+{\"days\": [numbers 0-6, 0 = Sunday], \"start\": \"HH:MM\", \"end\": \"HH:MM\", \"activity\": \"what {{char}} is doing, short, in the language of the description\", \"busy\": 0-100, \"sleep\": true or false}
+Rules:
+- Cover the whole week including sleep. Weekdays, Saturday and Sunday may differ; give days different blocks when {{char}}'s life calls for it.
+- busy: 80-100 cannot use the phone (work, class, training), 50-79 can glance at it, 1-49 free time. Sleeping: \"sleep\": true and busy 0.
+- A block may cross midnight (end earlier than start). Times not covered count as free time. When blocks overlap, the later item wins.
+- 8 to 30 blocks.";
+
 pub const DEFAULT_PHONE_SNS: &str = "Based on the conversation so far and {{char}}'s character settings, generate an Instagram-style personal social feed for '{{char}}' as a single JSON object.
 Output only a raw JSON object with no explanation or code fences. Write all text values (except handle) in the language of the conversation.
 Format:
@@ -274,6 +288,7 @@ pub fn defaults() -> AppPrompts {
         ghost: default_slot(DEFAULT_GHOST),
         phone_profile: default_slot(DEFAULT_PHONE_PROFILE),
         phone_sns: default_slot(DEFAULT_PHONE_SNS),
+        schedule: default_slot(DEFAULT_SCHEDULE),
         phone_link_phone: default_slot(DEFAULT_PHONE_LINK_PHONE),
         phone_link_chat: default_slot(DEFAULT_PHONE_LINK_CHAT),
         peek_summary: default_slot(DEFAULT_PEEK_SUMMARY),
@@ -286,6 +301,13 @@ pub fn ghost(me: &str, other: &str, len: &str) -> String {
         .replace("{{user}}", me)
         .replace("{{char}}", other)
         .replace("{{length}}", len)
+}
+
+/// AI 한 주 일과 만들기 지시 (프리셋 없이 돌아 전역·기본만)
+pub fn schedule(char_name: &str, description: &str) -> String {
+    pick(|p| &p.schedule, DEFAULT_SCHEDULE)
+        .replace("{{char}}", char_name)
+        .replace("{{description}}", description.trim())
 }
 
 pub fn translate(lang: &str) -> String {

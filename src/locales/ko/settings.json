@@ -37,7 +37,8 @@
 			"summary": "대화 요약",
 			"tts": "음성 읽기",
 			"imagegen": "이미지 생성",
-			"widget": "위젯"
+			"widget": "위젯",
+			"schedule": "스케줄"
 		},
 		"tabKeywords": {
 			"communityPlugin": "커뮤니티 플러그인 설정 community plugin settings",
@@ -68,7 +69,8 @@
 			"budget": "예산 한도 사용량 토큰 비용 단가 budget limit usage token cost price",
 			"data": "백업 복원 저장 공간 휴지통 고아 채팅 data backup restore storage trash orphan",
 			"sync": "기기 동기화 구글 드라이브 sync device google drive",
-			"log": "오류 경고 기록 로그 log error warning crash"
+			"log": "오류 경고 기록 로그 log error warning crash",
+			"schedule": "schedule routine busy 스케줄 일과 바쁨"
 		},
 		"general": {
 			"title": "기본 설정",
@@ -1736,8 +1738,17 @@
 				"budget": "budget limit usage token cost 예산 한도 사용량 토큰 비용",
 				"data": "backup restore storage trash orphan chat data 백업 복원 저장 공간 휴지통 고아 채팅",
 				"sync": "device sync drive folder 기기 동기화",
-				"log": "error warning log 오류 경고 기록"
+				"log": "error warning log 오류 경고 기록",
+				"schedule": "schedule routine busy 스케줄 일과 바쁨"
 			}
+		},
+		"scheduleSec": {
+			"title": "스케줄",
+			"lead": "캐릭터마다 한 주 일과(지금 하는 일·바쁨). 켜 두면 선톡·답장 빠르기가 바쁨을 따릅니다.",
+			"aiEdit": "대화 중 AI가 일과를 고침",
+			"aiEditDesc": "대화 흐름에 따라 오늘 하는 일을 잠깐 바꾸고, 캐릭터의 생활이 바뀌면 주간 일과를 고칩니다. 바꾸기 전 일과는 남깁니다.",
+			"promptGroup": "일과 만들기 프롬프트",
+			"promptDesc": "친구 프로필의 일과 고치기 > AI로 만들기에서 씁니다. 캐릭터 이름과 설명만 보냅니다."
 		}
 	},
 	"corePlugins": {

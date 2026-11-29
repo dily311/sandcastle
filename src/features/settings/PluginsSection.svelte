@@ -24,7 +24,7 @@
 		{ title: $_("corePlugins.groups.data"), ids: ["sync"] },
 	]);
 	/** 세부 설정 탭이 있는 플러그인 */
-	const TAB: Partial<Record<PluginId, SettingsTab>> = { phone: "phone", game: "game", "chat.images": "cg", widget: "widget", regex: "regex", translate: "translate", tts: "tts", imagegen: "imagegen", sync: "sync", community: "community", lint: "lint", memory: "memory", summary: "summary", rewrite: "rewrite", ghostwrite: "ghostwrite", slash: "quickreply" };
+	const TAB: Partial<Record<PluginId, SettingsTab>> = { phone: "phone", game: "game", "chat.images": "cg", widget: "widget", regex: "regex", translate: "translate", tts: "tts", imagegen: "imagegen", sync: "sync", community: "community", lint: "lint", memory: "memory", summary: "summary", rewrite: "rewrite", ghostwrite: "ghostwrite", slash: "quickreply", schedule: "schedule" };
 	const byId = (id: string) => plugins.list.find((p) => p.id === id);
 </script>
 

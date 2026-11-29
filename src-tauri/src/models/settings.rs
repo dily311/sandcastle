@@ -514,6 +514,17 @@ pub struct PluginSetting {
     /// 상태창·변수 (5-F-4, ADR-029) — 기기 전용
     #[serde(default)]
     pub status: StatusSetting,
+    /// 스케줄 (ADR-038 ①). 켜짐/꺼짐은 코어 플러그인 `schedule`, 일과 만들기 프롬프트는 앱 프롬프트 `schedule`
+    #[serde(default)]
+    pub schedule: ScheduleSetting,
+}
+
+/// 스케줄 플러그인 옵션
+#[derive(Debug, Serialize, Deserialize, Clone, Default, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ScheduleSetting {
+    /// 대화 중 AI가 일과를 고침 (ADR-038 ⑤): 오늘 잠깐 바꾸기, 생활이 바뀌면 주간 일과. 기본 꺼짐
+    pub ai_edit: bool,
 }
 
 /// 상태창·변수 플러그인 설정
@@ -784,6 +795,8 @@ pub struct AppPrompts {
     pub phone_profile: PromptSlot,
     /// 폰 SNS 페이지 AI 생성 지시문 ({{char}} = 캐릭터 이름)
     pub phone_sns: PromptSlot,
+    /// AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명)
+    pub schedule: PromptSlot,
     /// 폰 ↔ 대화 연결 (5-H-8): 일반 대화가 받는 연결된 폰 대화의 글 틀. 프리셋 블록의 {{phone_link}} 자리에
     /// ({{link_me}}·{{link_them}} = 폰 쪽 두 사람, {{link_summary}}·{{link_messages}}·{{link_last}}·{{link_clock}})
     pub phone_link_phone: PromptSlot,

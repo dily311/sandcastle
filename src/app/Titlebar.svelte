@@ -51,6 +51,7 @@
 		summary: $_("settings.tabs.summary"),
 		rewrite: $_("settings.tabs.rewrite"),
 		ghostwrite: $_("settings.tabs.ghostwrite"),
+		schedule: $_("settings.tabs.schedule"),
 		quickreply: $_("settings.tabs.quickreply"),
 	});
 	// 대화 화면이면 그 대화 (제목 고치기·동작 메뉴)

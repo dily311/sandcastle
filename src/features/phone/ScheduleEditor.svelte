@@ -2,7 +2,7 @@
 	// 일과 고치기 (5-A-4, ADR-036 ②): 기본 틀에서 시작해 칸을 더하고 고친다. 칸 = 요일들 · 시작–끝 · 하는 일 · 바쁨(또는 자는 중).
 	// 끝이 시작보다 이르면 다음 날로 넘어간다(23:00–07:00). 겹치면 아래에 적은 칸이 이긴다.
 	import { _ } from "svelte-i18n";
-	import { Plus, Trash2 } from "@lucide/svelte";
+	import { Plus, Sparkles, Trash2 } from "@lucide/svelte";
 	import type { ScheduleSlot } from "$ipc/bindings";
 	import { Button, Dialog, IconButton, Input, Select, Switch } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
@@ -15,6 +15,19 @@
 	type Draft = { days: number[]; start: string; end: string; activity: string; busy: number; sleep: boolean };
 	let slots = $state<Draft[]>([]);
 	let saving = $state(false);
+	let making = $state(false);
+
+	/** AI로 한 주 일과 만들기 (5-J-4): 편집 칸만 채우고 저장은 사용자가 */
+	async function makeWithAi() {
+		if (slots.length && !(await confirmAction({ title: $_("phoneSchedule.aiMakeTitle"), message: $_("phoneSchedule.aiMakeReplace"), confirmLabel: $_("phoneSchedule.aiMake") }))) return;
+		making = true;
+		try {
+			const s = await call(commands.generatePhoneSchedule(characterId), { source: "phone" });
+			slots = s.map((x) => ({ days: [...x.days], start: x.start, end: x.end, activity: x.activity ?? "", busy: x.busy ?? 0, sleep: x.sleep ?? false }));
+		} finally {
+			making = false;
+		}
+	}
 
 	$effect(() => {
 		if (!open) return;
@@ -89,7 +102,9 @@
 		<div class="top">
 			<Select value="" options={templateOptions} aria-label={$_("phoneSchedule.templatePick")} onchange={(e) => void useTemplate(e.currentTarget.value)} />
 			<Button size="sm" variant="secondary" onclick={add}>{#snippet icon()}<Plus />{/snippet}{$_("phoneSchedule.addSlot")}</Button>
+			<Button size="sm" variant="secondary" loading={making} onclick={makeWithAi}>{#snippet icon()}<Sparkles />{/snippet}{$_("phoneSchedule.aiMake")}</Button>
 		</div>
+		<p class="cost">{$_("phoneSchedule.aiMakeCost")}</p>
 		{#each slots as s, i (i)}
 			<div class="slot" data-band={bandOf(s.sleep ? 0 : s.busy, s.sleep)}>
 				<div class="days" role="group" aria-label={$_("phoneSchedule.daysAria")}>
@@ -136,6 +151,12 @@
 		display: flex;
 		gap: var(--space-2);
 		align-items: center;
+		flex-wrap: wrap;
+	}
+	.cost {
+		margin: 0;
+		font-size: var(--text-xs);
+		color: var(--text-faint);
 	}
 	.slot {
 		display: flex;

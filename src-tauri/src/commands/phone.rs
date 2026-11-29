@@ -343,3 +343,59 @@ pub async fn open_chat_window(app: AppHandle, state: State<'_, AppState>, conver
         Err(AppError::validation("대화방 창은 데스크톱에서만", None))
     }
 }
+
+/// AI로 한 주 일과 만들기 (5-J-4, ADR-038 ④). 캐릭터 이름·설명과 프롬프트만 보낸다. 사용자가 누른 것(`run_by = user`).
+/// 저장하지 않고 칸 목록을 돌려준다 — 편집 창이 채우고 사용자가 저장
+#[tauri::command]
+#[specta::specta]
+pub async fn generate_phone_schedule(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tasks: State<'_, Arc<TaskManager>>,
+    settings: State<'_, SettingsState<AppSetting>>,
+    ai: State<'_, Arc<crate::service::ai::AiService>>,
+    character_id: String,
+) -> Result<Vec<crate::service::chat::schedule::ScheduleSlot>> {
+    use crate::models::ai_service::{ChatOptions, PromptMessage, PromptMessageItem, PromptRole, PromptSource};
+    use crate::service::ai::AiRequest;
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::SCHEDULE)?;
+    let ch = conversation::get_character(&state.db, &character_id).await?;
+    let instruction = crate::service::app_prompts::schedule(&ch.name, &ch.description);
+    // API: 폰 기본 → 앱 기본 (ADR-038 ④)
+    let mut fb = crate::service::chat::chat_manager::current_conv_request(&settings).map_err(into_app_error)?;
+    crate::service::chat::chat_manager::phone_defaults(&app, "phone", &mut fb);
+    if fb.api_profile_id.is_empty() {
+        return Err(AppError::validation("API를 먼저 고르세요 (설정 > API 키)", None));
+    }
+    let ai = ai.inner().clone();
+    let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, crate::sys::plugins::id::SCHEDULE, "일과 만들기", false).owner_ref(&character_id);
+    let text: String = tasks
+        .run_inline(job, |cancel| async move {
+            let prompt = PromptMessage {
+                chat_options: ChatOptions {
+                    stream: false,
+                    ..Default::default()
+                },
+                messages: vec![PromptMessageItem {
+                    role: PromptRole::User,
+                    content: instruction,
+                    token: 0,
+                    images: vec![],
+                    source: Some(PromptSource::of("schedule")),
+                }],
+            };
+            ai.generate(
+                AiRequest {
+                    profile_id: fb.api_profile_id.clone(),
+                    model: fb.model.clone(),
+                    prompt,
+                },
+                &cancel,
+                |_| {},
+            )
+            .await
+            .map(|r| r.content)
+        })
+        .await?;
+    crate::service::chat::schedule_gen::parse_week(&text).map_err(|e| AppError::validation(e, None))
+}

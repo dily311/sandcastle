@@ -89,6 +89,11 @@ export const commands = {
 	openMessengerWindow: (title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_messenger_window", { title }, options),
 	/**  대화방 창 열기 (데스크톱, 5-I-1). 같은 대화를 여러 창에 열 수 있다 */
 	openChatWindow: (conversationId: string, title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_chat_window", { conversationId, title }, options),
+	/**
+	 *  AI로 한 주 일과 만들기 (5-J-4, ADR-038 ④). 캐릭터 이름·설명과 프롬프트만 보낸다. 사용자가 누른 것(`run_by = user`).
+	 *  저장하지 않고 칸 목록을 돌려준다 — 편집 창이 채우고 사용자가 저장
+	 */
+	generatePhoneSchedule: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ScheduleSlot_Serialize[]>("generate_phone_schedule", { characterId }, options),
 	/**  캐릭터의 스케줄 저장 (빈 목록이면 스케줄 없음) */
 	setPhoneSchedule: (characterId: string, slots: ScheduleSlot_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_schedule", { characterId, slots }, options),
 	/**  엿보기: 캐릭터 폰의 대화를 AI가 두 사람 몫 모두 이어서 씀. 새로 저장된 메시지들을 돌려준다 */
@@ -901,6 +906,8 @@ export type AppPrompts_Deserialize = {
 	phoneProfile?: PromptSlot,
 	/**  폰 SNS 페이지 AI 생성 지시문 ({{char}} = 캐릭터 이름) */
 	phoneSns?: PromptSlot,
+	/**  AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명) */
+	schedule?: PromptSlot,
 	/**
 	 *  폰 ↔ 대화 연결 (5-H-8): 일반 대화가 받는 연결된 폰 대화의 글 틀. 프리셋 블록의 {{phone_link}} 자리에
 	 *  ({{link_me}}·{{link_them}} = 폰 쪽 두 사람, {{link_summary}}·{{link_messages}}·{{link_last}}·{{link_clock}})
@@ -942,6 +949,8 @@ export type AppPrompts_Serialize = {
 	phoneProfile: PromptSlot,
 	/**  폰 SNS 페이지 AI 생성 지시문 ({{char}} = 캐릭터 이름) */
 	phoneSns: PromptSlot,
+	/**  AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명) */
+	schedule: PromptSlot,
 	/**
 	 *  폰 ↔ 대화 연결 (5-H-8): 일반 대화가 받는 연결된 폰 대화의 글 틀. 프리셋 블록의 {{phone_link}} 자리에
 	 *  ({{link_me}}·{{link_them}} = 폰 쪽 두 사람, {{link_summary}}·{{link_messages}}·{{link_last}}·{{link_clock}})
@@ -4708,6 +4717,8 @@ export type PluginSetting_Deserialize = {
 	quickReply?: QuickReplySetting_Deserialize,
 	/**  상태창·변수 (5-F-4, ADR-029) — 기기 전용 */
 	status?: StatusSetting_Deserialize,
+	/**  스케줄 (ADR-038 ①). 켜짐/꺼짐은 코어 플러그인 `schedule`, 일과 만들기 프롬프트는 앱 프롬프트 `schedule` */
+	schedule?: ScheduleSetting_Deserialize,
 };
 
 export type PluginSetting_Serialize = {
@@ -4733,6 +4744,8 @@ export type PluginSetting_Serialize = {
 	quickReply: QuickReplySetting_Serialize,
 	/**  상태창·변수 (5-F-4, ADR-029) — 기기 전용 */
 	status: StatusSetting_Serialize,
+	/**  스케줄 (ADR-038 ①). 켜짐/꺼짐은 코어 플러그인 `schedule`, 일과 만들기 프롬프트는 앱 프롬프트 `schedule` */
+	schedule: ScheduleSetting_Serialize,
 };
 
 export type PluginVersion = PluginVersion_Serialize | PluginVersion_Deserialize;
@@ -5467,6 +5480,21 @@ export type SaveReport = {
 	deleted: { [key in string]: number },
 	/**  저장 후 상태의 진단 결과 (open_game의 diagnostics와 같은 형식) */
 	diagnostics: Issue[],
+};
+
+/**  스케줄 플러그인 옵션 */
+export type ScheduleSetting = ScheduleSetting_Serialize | ScheduleSetting_Deserialize;
+
+/**  스케줄 플러그인 옵션 */
+export type ScheduleSetting_Deserialize = {
+	/**  대화 중 AI가 일과를 고침 (ADR-038 ⑤): 오늘 잠깐 바꾸기, 생활이 바뀌면 주간 일과. 기본 꺼짐 */
+	aiEdit?: boolean,
+};
+
+/**  스케줄 플러그인 옵션 */
+export type ScheduleSetting_Serialize = {
+	/**  대화 중 AI가 일과를 고침 (ADR-038 ⑤): 오늘 잠깐 바꾸기, 생활이 바뀌면 주간 일과. 기본 꺼짐 */
+	aiEdit: boolean,
 };
 
 export type ScheduleSlot = ScheduleSlot_Serialize | ScheduleSlot_Deserialize;

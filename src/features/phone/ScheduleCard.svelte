@@ -52,6 +52,11 @@
 		check = await call(commands.setProactiveSkip(!check.skip), { source: "phone" });
 	}
 
+	// 요일별로 보기 (5-J-4): 오늘 요일부터, 월~일 단추
+	const WEEK = [1, 2, 3, 4, 5, 6, 0];
+	let day = $state(new Date().getDay());
+	const daySlots = $derived(sortSlots(slots.filter((s) => s.days.includes(day))));
+
 	const names = $derived({
 		everyday: $_("phoneSchedule.everyday"),
 		weekdays: $_("phoneSchedule.weekdays"),
@@ -74,13 +79,20 @@
 		{#if plugins.on("schedule")}
 		<div class="now"><ScheduleDot {characterId} /></div>
 		{#if slots.length}
+			<div class="week" role="tablist" aria-label={$_("phoneSchedule.dayPick")}>
+				{#each WEEK as d (d)}
+					<button type="button" role="tab" aria-selected={day === d} class:on={day === d} onclick={() => (day = d)}>{$_(`phoneSchedule.day.${d}`)}</button>
+				{/each}
+			</div>
 			<ul>
-				{#each sortSlots(slots) as s, i (i)}
+				{#each daySlots as s, i (i)}
 					<li data-band={bandOf(s.busy ?? 0, s.sleep ?? false)}>
 						<i aria-hidden="true"></i>
 						<span class="when">{daysLabel(s.days, names)} {s.start}–{s.end}</span>
 						<span class="what">{s.activity || (s.sleep ? $_("phoneSchedule.sleeping") : "")}</span>
 					</li>
+				{:else}
+					<li class="empty-day">{$_("phoneSchedule.dayEmpty")}</li>
 				{/each}
 			</ul>
 		{/if}
@@ -165,6 +177,30 @@
 	}
 	li[data-band="free"] i {
 		background: var(--success);
+	}
+	.week {
+		display: flex;
+		gap: 2px;
+	}
+	.week button {
+		flex: 1;
+		padding: 2px 0;
+		border: none;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--text-xs);
+		cursor: pointer;
+	}
+	.week button.on {
+		background: var(--accent-soft);
+		color: var(--text);
+		font-weight: 600;
+	}
+	.empty-day {
+		display: block;
+		color: var(--text-muted);
 	}
 	.when {
 		color: var(--text-muted);

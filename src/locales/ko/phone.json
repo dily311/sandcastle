@@ -359,6 +359,12 @@
 		"replyLife": "답장 반응 (늦게 오는 답·읽음·읽씹·이모지)",
 		"proactiveOption": "선톡",
 		"proactiveCost": "선톡은 친구 프로필에서 「먼저 연락」을 켠 캐릭터만, 보낼 때마다 응답 하나의 요금이 듭니다.",
-		"talkativeness": "수다스러움"
+		"talkativeness": "수다스러움",
+		"aiMake": "AI로 만들기",
+		"aiMakeCost": "AI로 만들 때마다 응답 하나의 요금이 듭니다.",
+		"aiMakeReplace": "지금 칸을 AI가 만든 한 주 일과로 바꿀까요? 저장하기 전에는 바뀌지 않습니다.",
+		"aiMakeTitle": "AI로 일과 만들기",
+		"dayPick": "요일 고르기",
+		"dayEmpty": "이 날은 일과가 없어 한가함"
 	}
 }

@@ -2,7 +2,7 @@
 	import { layout } from "$app/layout.svelte";
 	import { _ } from "svelte-i18n";
 	import type { Component } from "svelte";
-	import { Activity, ArrowLeftRight, BookOpen, Gamepad2, Images, AudioLines, Blocks, Database, ImagePlus, Keyboard, KeyRound, Languages, ListChecks, MemoryStick, NotebookText, PenLine, RefreshCw, Wallet, Zap, MessagesSquare, Music, Palette, Puzzle, Regex, ScrollText, Search, Settings2, SlidersHorizontal, Smartphone } from "@lucide/svelte";
+	import { Activity, ArrowLeftRight, BookOpen, Gamepad2, Images, AudioLines, Blocks, Database, ImagePlus, Keyboard, KeyRound, Languages, ListChecks, MemoryStick, NotebookText, PenLine, CalendarClock, RefreshCw, Wallet, Zap, MessagesSquare, Music, Palette, Puzzle, Regex, ScrollText, Search, Settings2, SlidersHorizontal, Smartphone } from "@lucide/svelte";
 	import { Badge, Input } from "$shared/ui";
 	import { nav, type SettingsTab } from "$app/nav.svelte";
 	import { logs } from "$shared/stores/log.svelte";
@@ -38,6 +38,7 @@
 	import SummarySection from "./SummarySection.svelte";
 	import RewriteSection from "./RewriteSection.svelte";
 	import GhostSection from "./GhostSection.svelte";
+	import ScheduleSection from "./ScheduleSection.svelte";
 	import QuickReplySection from "./QuickReplySection.svelte";
 	import TtsSection from "./TtsSection.svelte";
 	import ImageGenSection from "./ImageGenSection.svelte";
@@ -111,6 +112,7 @@
 				{ id: "lint", label: $_("settings.tabs.lint"), icon: ListChecks, keywords: $_("settings.extra.tabKeywords.lint"), view: LintSection, plugin: "lint" },
 				{ id: "memory", label: $_("settings.tabs.memory"), icon: MemoryStick, keywords: $_("settings.extra.tabKeywords.memory"), view: MemorySection, plugin: "memory" },
 				{ id: "ghostwrite", label: $_("settings.tabs.ghostwrite"), icon: PenLine, keywords: $_("settings.extra.tabKeywords.ghostwrite"), view: GhostSection, plugin: "ghostwrite" },
+				{ id: "schedule", label: $_("settings.tabs.schedule"), icon: CalendarClock, keywords: $_("settings.extra.tabKeywords.schedule"), view: ScheduleSection, plugin: "schedule" },
 				{ id: "quickreply", label: $_("settings.tabs.quickreply"), icon: Zap, keywords: $_("settings.extra.tabKeywords.quickreply"), view: QuickReplySection, plugin: "slash" },
 				{ id: "rewrite", label: $_("settings.tabs.rewrite"), icon: RefreshCw, keywords: $_("settings.extra.tabKeywords.rewrite"), view: RewriteSection, plugin: "rewrite" },
 				{ id: "summary", label: $_("settings.tabs.summary"), icon: NotebookText, keywords: $_("settings.extra.tabKeywords.summary"), view: SummarySection, plugin: "summary" },

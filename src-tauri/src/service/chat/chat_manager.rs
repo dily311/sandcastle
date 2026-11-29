@@ -45,7 +45,7 @@ use crate::service::prompt::prompt_manager::{DEFAULT_CONTEXT_LIMIT, DEFAULT_WORL
 pub struct ChatRequest {
     pub(crate) api_profile_id: String,
     /// 폰의 기본 API를 따라갈 때 폰 설정의 모델 (ADR-020)
-    model: Option<String>,
+    pub(crate) model: Option<String>,
     pub(crate) preset_id: String,
     phone_mode_prompt: String,
     /// 전역 추론 강도 (5-E-29-3): 자물쇠를 풀어 둔 대화가 쓴다
@@ -85,7 +85,7 @@ fn with_global_vars(app: &AppHandle, ctx: &mut crate::models::ai_service::ChatCo
 }
 
 /// 폰 대화면 폰 플러그인의 기본 API·프리셋을 앱 기본값보다 앞에 둔다 (대화에 고른 값이 가장 먼저)
-fn phone_defaults(app: &AppHandle, mode: &str, req: &mut ChatRequest) {
+pub(crate) fn phone_defaults(app: &AppHandle, mode: &str, req: &mut ChatRequest) {
     if mode != "phone" {
         return;
     }

@@ -225,6 +225,7 @@ const base: Record<string, Handler> = {
 			peekSummary: d("- After the messages, add one last line `<summary>…</summary>`."),
 			peekSummaryLine: d("[Summary of a chat they had: {{peek_summary}}]"),
 			phoneSns: d("지금까지의 대화와 캐릭터 설정을 바탕으로 '{{char}}'의 인스타그램 스타일 개인 SNS 페이지를 JSON으로만 생성해줘."),
+			schedule: d("Create a realistic weekly routine for {{char}} based on the character description below.\n\nCharacter: {{char}}\nDescription:\n{{description}}"),
 		};
 	},
 	cancel_task: () => null,

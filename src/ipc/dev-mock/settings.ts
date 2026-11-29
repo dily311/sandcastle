@@ -331,6 +331,15 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 	open_chat_window: () => null,
 	cancel_pending_proactive: () => 0,
 	get_phone_schedule: ({ characterId }) => schedules[characterId as string] ?? [],
+	// AI 일과 만들기 (5-J-4): 가짜 한 주
+	generate_phone_schedule: () => [
+		{ days: [0, 1, 2, 3, 4, 5, 6], start: "23:00", end: "06:30", activity: "잠", busy: 0, sleep: true },
+		{ days: [1, 2, 3, 4, 5], start: "07:00", end: "12:00", activity: "약초 채집", busy: 70, sleep: false },
+		{ days: [1, 3, 5], start: "13:00", end: "17:00", activity: "숲 순찰", busy: 90, sleep: false },
+		{ days: [2, 4], start: "13:00", end: "16:00", activity: "약 만들기", busy: 60, sleep: false },
+		{ days: [6], start: "10:00", end: "15:00", activity: "마을 장터", busy: 55, sleep: false },
+		{ days: [0], start: "11:00", end: "14:00", activity: "호숫가 산책", busy: 20, sleep: false },
+	],
 	set_phone_schedule: ({ characterId, slots }) => {
 		schedules[characterId as string] = slots as ScheduleSlot[];
 		return null;

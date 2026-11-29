@@ -13,4 +13,5 @@ pub mod proactive;
 pub mod regex_processor;
 pub mod rewrite;
 pub mod schedule;
+pub mod schedule_gen;
 pub mod vars;

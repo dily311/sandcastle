@@ -359,6 +359,12 @@
 		"replyLife": "Reply behavior (late replies, read marks, read-no-reply, emoji)",
 		"proactiveOption": "Proactive texts",
 		"proactiveCost": "Only characters with 'Texts first' on in their profile; each text costs one reply.",
-		"talkativeness": "Talkativeness"
+		"talkativeness": "Talkativeness",
+		"aiMake": "Make with AI",
+		"aiMakeCost": "Each AI generation costs one reply.",
+		"aiMakeReplace": "Replace the current blocks with an AI-made weekly schedule? Nothing changes until you save.",
+		"aiMakeTitle": "Make schedule with AI",
+		"dayPick": "Pick a day",
+		"dayEmpty": "Nothing scheduled; free all day"
 	}
 }

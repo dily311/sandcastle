@@ -37,7 +37,8 @@
 			"summary": "Chat Summary",
 			"tts": "Text-to-Speech",
 			"imagegen": "Image Generation",
-			"widget": "Widget"
+			"widget": "Widget",
+			"schedule": "Schedule"
 		},
 		"tabKeywords": {
 			"communityPlugin": "커뮤니티 플러그인 설정 community plugin settings",
@@ -68,7 +69,8 @@
 			"budget": "예산 한도 사용량 토큰 비용 단가 budget limit usage token cost price",
 			"data": "백업 복원 저장 공간 휴지통 고아 채팅 data backup restore storage trash orphan",
 			"sync": "기기 동기화 구글 드라이브 sync device google drive",
-			"log": "오류 경고 기록 로그 log error warning crash"
+			"log": "오류 경고 기록 로그 log error warning crash",
+			"schedule": "schedule routine busy"
 		},
 		"general": {
 			"title": "General",
@@ -1736,8 +1738,17 @@
 				"budget": "budget limit usage token cost",
 				"data": "backup restore storage trash orphan chat data",
 				"sync": "device sync drive folder",
-				"log": "error warning log"
+				"log": "error warning log",
+				"schedule": "schedule routine busy"
 			}
+		},
+		"scheduleSec": {
+			"title": "Schedule",
+			"lead": "A weekly routine per character (what they are doing, how busy). When on, proactive texts and reply speed follow how busy they are.",
+			"aiEdit": "AI edits the schedule during chats",
+			"aiEditDesc": "Following the conversation, the AI briefly changes what the character is doing today, and edits the weekly schedule when the character's life changes. The previous schedule is kept.",
+			"promptGroup": "Schedule generation prompt",
+			"promptDesc": "Used by Edit schedule > Make with AI in a friend's profile. Only the character's name and description are sent."
 		}
 	},
 	"corePlugins": {
