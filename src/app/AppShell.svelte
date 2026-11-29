@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { shortcuts } from "./shortcuts.svelte";
+	import CommandPalette from "./CommandPalette.svelte";
 	import { checkOnStart } from "./updateCheck";
 	import { watchAutoSync } from "./autoSync.svelte";
 	import { onMount } from "svelte";
@@ -104,14 +106,8 @@
 	ontouchmove={touchMove}
 	onkeydown={(e) => {
 		if (e.key === "Escape" && layout.drawer) return layout.closeDrawer();
-		if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
-			e.preventDefault();
-			layout.toggleSidebar();
-			return;
-		}
-		if (!e.altKey) return;
-		if (e.key === "ArrowLeft") nav.back();
-		if (e.key === "ArrowRight") nav.forward();
+		// 단축키는 동작 목록 하나로 (5-C-1): 설정 > 단축키에서 바꿀 수 있고 명령 팔레트도 같은 목록
+		shortcuts.handle(e);
 	}}
 	onmouseup={(e) => {
 		if (e.button === 3) nav.back();
@@ -121,6 +117,7 @@
 
 <div class="app sc-app" data-page={nav.current.page} class:desktop={!layout.mobile} class:mobile={layout.mobile}>
 	<Titlebar />
+	<CommandPalette />
 	{#if !ready}
 		<div class="boot-screen" role="status" aria-live="polite" out:fade={{ duration: 180 }}>
 			<div class="boot-card">

@@ -466,5 +466,16 @@
 			"forest": "Forest",
 			"contrast": "High Contrast"
 		}
+	},
+	"shortcuts": {
+		"palette": "Command palette",
+		"paletteSearch": "Find a command",
+		"paletteEmpty": "Nothing matches",
+		"persona": "Personas",
+		"openShortcuts": "Open shortcut settings",
+		"back": "Back",
+		"forward": "Forward",
+		"toggleSidebar": "Toggle sidebar",
+		"togglePanel": "Toggle right panel"
 	}
 }
