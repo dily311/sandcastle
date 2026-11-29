@@ -2,42 +2,41 @@
 // 본문을 고치지 않고 CSS Custom Highlight API(::highlight(bookmark))로 범위만 칠하므로 글·복사·선택에 영향이 없다.
 // 칠하는 색은 shared/ui/base.css의 ::highlight(bookmark).
 
-const BLOCK = "p, blockquote, h2, h3, h4, li, figcaption";
-const SKIP = ".who, .actions, .swipe, .tr-note, .fold, .folded-line, button, textarea, input";
+/**
+ * 본문이 아닌 곳: 머리줄(번호·이름·시각)·도구 줄·번역 안내·접기·CG 그림 이름·버튼.
+ * 북마크 글을 뽑을 때(SelectionMenu)와 칠할 때(여기)가 같은 것을 빼야 고른 글을 다시 찾을 수 있다.
+ */
+export const NOT_BODY = ".who, .actions, .swipe, .tr-note, .fold, .folded-line, figcaption, button, textarea, input";
+const SKIP = NOT_BODY;
 
 interface Flat {
 	text: string;
 	at: { node: Text; offset: number }[];
 }
 
-/** 본문 글을 공백 하나로 합쳐 한 줄로 만들고, 각 글자가 어느 글 노드의 몇 번째인지 함께 돌려준다 */
+/**
+ * 본문 글에서 공백을 모두 뺀 한 줄과, 각 글자가 어느 글 노드의 몇 번째인지.
+ * 고른 글(selection.toString)은 문단·`<br>`·목록 사이에 줄바꿈이 들어가지만 본문의 글 노드에는 없으므로
+ * 공백을 양쪽에서 다 빼고 맞춘다 (여러 줄 북마크가 말풍선에서 안 칠해지던 버그).
+ */
 function flatten(root: Element): Flat {
 	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
 	const text: string[] = [];
 	const at: Flat["at"] = [];
-	const push = (c: string, node: Text, offset: number) => {
-		text.push(c);
-		at.push({ node, offset });
-	};
-	let prevBlock: Element | null = null;
 	for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
 		const parent = n.parentElement;
 		if (!parent || parent.closest(SKIP)) continue;
-		// 문단이 바뀌면 고른 글(selection.toString)에는 줄바꿈이 들어 있으므로 공백 하나를 끼움
-		const block = parent.closest(BLOCK);
-		if (text.length && text[text.length - 1] !== " " && block !== prevBlock) push(" ", n, 0);
-		prevBlock = block;
 		const data = n.data;
 		for (let i = 0; i < data.length; i++) {
-			if (/\s/.test(data[i])) {
-				if (text.length && text[text.length - 1] !== " ") push(" ", n, i);
-			} else push(data[i], n, i);
+			if (/\s/.test(data[i])) continue;
+			text.push(data[i]);
+			at.push({ node: n, offset: i });
 		}
 	}
 	return { text: text.join(""), at };
 }
 
-const squash = (s: string) => s.replace(/\s+/g, " ").trim();
+const squash = (s: string) => s.replace(/\s+/g, "");
 
 /** 본문(root)에서 text가 있는 자리를 Range로. 못 찾으면 null (글이 고쳐졌거나 다른 스와이프) */
 export function findTextRange(root: Element, text: string): Range | null {

@@ -9,6 +9,7 @@
 <script lang="ts">
 	// 글을 끌어서 고르면: 북마크 / 이미지 카드 플로팅 버튼 (대화 화면·읽기 화면이 같이 씀, 5-E-6-2)
 	// 우클릭은 가로채지 않고 브라우저/OS 기본 컨텍스트 메뉴(복사·번역 등)가 그대로 열리게 둔다.
+	import { NOT_BODY } from "./highlight";
 	import { Bookmark, IdCard } from "@lucide/svelte";
 	import { _ } from "svelte-i18n";
 	import { bookmarks } from "./bookmarks";
@@ -30,8 +31,8 @@
 	let { scroller, conv, session, characterName, disabled = false, oncard }: Props = $props();
 
 	let bar = $state<{ x: number; y: number; text: string; messageId: string } | null>(null);
-	/** 본문이 아닌 곳: 머리줄(번호·이름·시각)·도구 줄·번역 안내·접기·CG 그림 이름 */
-	const inMeta = (n: Element | null) => !!n?.closest(".who, .actions, .swipe, .tr-note, .fold, figcaption");
+	/** 본문이 아닌 곳 — 칠할 때(highlight.ts)와 같은 목록 */
+	const inMeta = (n: Element | null) => !!n?.closest(NOT_BODY);
 	/** 고른 글 중 한 메시지 본문에 든 부분. 끝까지 끌어 도구 줄·다음 칸까지 넘어가도 본문만 잘라 쓴다 */
 	function pickedText(): { text: string; messageId: string; rect: DOMRect } | null {
 		const sel = window.getSelection();
