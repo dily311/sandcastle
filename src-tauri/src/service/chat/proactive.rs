@@ -262,7 +262,10 @@ async fn check(app: &AppHandle, window: u32) -> Result<(), AppError> {
         return Ok(());
     }
     let db = &app.state::<AppState>().db;
-    let mut counts: HashMap<String, i64> = phone::get_proactive_counts_since(db, local_midnight_ms()).await?.into_iter().collect();
+    let mut counts: HashMap<String, i64> = phone::get_proactive_counts_since(db, local_midnight_ms(), local_midnight_ms() + 86_400_000)
+        .await?
+        .into_iter()
+        .collect();
     let mut total: i64 = counts.values().sum();
     let wm = schedule::now_week_minute();
     let now = now_ms();
@@ -315,7 +318,7 @@ async fn check(app: &AppHandle, window: u32) -> Result<(), AppError> {
             id: &l.contact_id,
         };
         phone::set_last_proactive_at(db, owner, contact, now).await?;
-        super::chat_task::submit_auto(app, &conv_id, super::chat_task::ChatJob::Proactive, FEATURE, "선톡").await?;
+        super::chat_task::submit_auto(app, &conv_id, super::chat_task::ChatJob::Proactive { deliver_at: None }, FEATURE, "선톡").await?;
         total += 1;
         *counts.entry(l.contact_id.clone()).or_default() += 1;
     }
@@ -373,7 +376,7 @@ mod tests {
         let busy_then_free = link(vec![plan_slot("09:00", "12:00", 90, false)]);
         let mut always = || 0.0;
         assert_eq!(
-            plan_ahead(&[busy_then_free.clone()], now, wm, 600, &off, 0, &mut always),
+            plan_ahead(std::slice::from_ref(&busy_then_free), now, wm, 600, &off, 0, &mut always),
             Some((0, now + 2 * H))
         );
         // 처음부터 한가하면 30분 뒤

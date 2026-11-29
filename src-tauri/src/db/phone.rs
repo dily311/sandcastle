@@ -178,14 +178,17 @@ pub async fn set_last_proactive_at(pool: &SqlitePool, owner: Who<'_>, contact: W
     Ok(())
 }
 
-/// `since` 뒤에 저장된 선톡 메시지 수를 캐릭터별로 (하루 상한)
-pub async fn get_proactive_counts_since(pool: &SqlitePool, since: i64) -> Result<Vec<(String, i64)>, Error> {
+/// [since, until) 사이에 보이는(보일) 선톡 메시지 수를 캐릭터별로 (하루 상한). 미리 쓴 선톡은 보일 시각(`deliverAt`)의 날에 센다
+pub async fn get_proactive_counts_since(pool: &SqlitePool, since: i64, until: i64) -> Result<Vec<(String, i64)>, Error> {
     sqlx::query_as(
         "SELECT c.character_id, COUNT(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
-         WHERE m.role = 'assistant' AND m.created_at >= ? AND json_extract(m.meta, '$.info.proactive') = 1 AND c.character_id IS NOT NULL
+         WHERE m.role = 'assistant' AND COALESCE(json_extract(m.meta, '$.info.deliverAt'), m.created_at) >= ?
+           AND COALESCE(json_extract(m.meta, '$.info.deliverAt'), m.created_at) < ?
+           AND json_extract(m.meta, '$.info.proactive') = 1 AND c.character_id IS NOT NULL
          GROUP BY c.character_id",
     )
     .bind(since)
+    .bind(until)
     .fetch_all(pool)
     .await
 }

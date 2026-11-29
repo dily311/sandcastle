@@ -459,8 +459,9 @@ pub enum TurnKind {
     Reply,
     /// 마지막 AI 메시지에 이어 쓴다 ("이어서 응답 받기", 5-E-26). 빈 보내기(`Send("")`)는 이어 쓰지 않고 새 AI 메시지를 만든다
     Continue,
-    /// 캐릭터가 먼저 말을 건다 (선톡, 5-A-7). 사용자 입력 없이 폰 생활감 규칙 대신 선톡 규칙으로 응답 하나
-    Proactive,
+    /// 캐릭터가 먼저 말을 건다 (선톡, 5-A-7). 사용자 입력 없이 폰 생활감 규칙 대신 선톡 규칙으로 응답 하나.
+    /// `deliver_at`: 미리 쓰는 선톡(5-A-6-3) — 그 시각의 폰 시계·일과로 쓰고 그때까지 숨긴다
+    Proactive { deliver_at: Option<i64> },
 }
 
 fn now_ms() -> i64 {
@@ -1297,12 +1298,17 @@ impl ChatManager {
         // 나/상대: 캐릭터 폰이면 주인 캐릭터와 연락처, 아니면 페르소나와 캐릭터
         let (me, other, char_phone) = phone_sides::sides(db, conv.meta.as_ref(), &character, &persona).await?;
         // 폰 생활감 (5-A-5, ADR-036): 기능이 켜져 있고 상대 캐릭터에 일과가 있을 때만
+        let ahead_minutes = match &kind {
+            TurnKind::Proactive { deliver_at: Some(at) } => ((at - now_ms()) / 60_000).max(0) as u32,
+            _ => 0,
+        };
         let life = super::phone_life::load(
             crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::PROACTIVE),
             db,
             matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone),
             (&me.kind, &me.id),
             (&other.kind, &other.id),
+            ahead_minutes,
         )
         .await;
 
@@ -1322,7 +1328,7 @@ impl ChatManager {
                     _ => return Err(AppError::validation("다시 만들 AI 메시지가 없음", None).into()),
                 }
             }
-            TurnKind::Send(..) | TurnKind::Reply | TurnKind::Continue | TurnKind::Proactive => None,
+            TurnKind::Send(..) | TurnKind::Reply | TurnKind::Continue | TurnKind::Proactive { .. } => None,
         };
         // AI 변수 (5-F-4-4): 다시 만들면 그 메시지가 바꾼 몫을 먼저 되돌린 값이 기준 (프롬프트에도 그 값)
         let var_defs = ai_var_defs(app, db, &conv.character_id).await;
@@ -1357,7 +1363,19 @@ impl ChatManager {
         if char_phone {
             phone_sides::apply_sides(&mut context, &me, &other);
         }
-        let proactive = matches!(kind, TurnKind::Proactive);
+        let proactive = matches!(kind, TurnKind::Proactive { .. });
+        // 미리 쓰는 선톡: 보일 시각의 폰 시계로 ({{phone_time}} 등)
+        let deliver_at = match &kind {
+            TurnKind::Proactive { deliver_at } => *deliver_at,
+            _ => None,
+        };
+        if let Some(at) = deliver_at {
+            let base = context
+                .phone_clock
+                .clone()
+                .unwrap_or_else(|| crate::service::prompt::prompt_manager::current_phone_clock().2);
+            context.phone_clock = super::phone_life::shift_clock(&base, (at - now_ms()) / 60_000).or(Some(base));
+        }
         match &life {
             Some(l) if proactive => context.system_rules.push(super::phone_life::proactive_rule(l, &other.name, &me.name)),
             Some(l) => context.system_rules.push(super::phone_life::rule(l, &other.name, &me.name)),
@@ -1401,7 +1419,7 @@ impl ChatManager {
                 }
                 _ => return Err(AppError::validation("응답할 사용자 메시지가 없음 (이미 응답했을 수 있음)", None).into()),
             },
-            (TurnKind::Proactive, _) => (String::new(), true, GenerationType::Normal),
+            (TurnKind::Proactive { .. }, _) => (String::new(), true, GenerationType::Normal),
             _ => unreachable!(),
         };
 
@@ -1682,6 +1700,9 @@ impl ChatManager {
         }
         if proactive {
             info["proactive"] = json!(true);
+            if let Some(at) = deliver_at.filter(|at| *at > now_ms()) {
+                info["deliverAt"] = json!(at);
+            }
         }
 
         let mut assistant = match (&target, &continue_of) {

@@ -38,7 +38,8 @@ impl PhoneLife {
 }
 
 /// 이 대화에 생활감을 쓰는가. (주인 종류, id) · (상대 종류, id)는 phone_sides의 두 쪽
-pub async fn load(enabled: bool, db: &DbPool, phone_mode: bool, owner: (&str, &str), contact: (&str, &str)) -> Option<PhoneLife> {
+/// `ahead_minutes`: 미리 쓰는 선톡이면 보일 때까지 남은 분 (그 시각의 일과로)
+pub async fn load(enabled: bool, db: &DbPool, phone_mode: bool, owner: (&str, &str), contact: (&str, &str), ahead_minutes: u32) -> Option<PhoneLife> {
     if !enabled || !phone_mode || contact.0 != "character" {
         return None;
     }
@@ -56,7 +57,7 @@ pub async fn load(enabled: bool, db: &DbPool, phone_mode: bool, owner: (&str, &s
         .ok()
         .flatten()
         .unwrap_or(50);
-    let wm = schedule::now_week_minute();
+    let wm = (schedule::now_week_minute() + ahead_minutes) % (7 * 24 * 60);
     Some(PhoneLife {
         owner_kind: owner.0.into(),
         owner_id: owner.1.into(),
@@ -123,6 +124,18 @@ pub async fn react_last_user(db: &DbPool, conversation_id: &str, emoji: &str, at
     }
     crate::db::conversation::update_message(db, &m.id, &m.content, &Some(meta)).await?;
     Ok(())
+}
+
+/// 아직 보이지 않은 미리 쓴 선톡인가 (meta.info.proactive + deliverAt > now)
+pub fn pending_proactive(meta: Option<&serde_json::Value>, now: i64) -> bool {
+    let Some(info) = meta.and_then(|m| m.get("info")) else { return false };
+    info.get("proactive").and_then(|v| v.as_bool()).unwrap_or(false) && info.get("deliverAt").and_then(|v| v.as_i64()).is_some_and(|at| at > now)
+}
+
+/// 폰 시계 글("YYYY-MM-DD HH:MM")을 분만큼 옮긴다 (미리 쓰는 선톡의 보일 시각). 읽을 수 없으면 None
+pub fn shift_clock(datetime: &str, minutes: i64) -> Option<String> {
+    let t = chrono::NaiveDateTime::parse_from_str(datetime.trim(), "%Y-%m-%d %H:%M").ok()?;
+    Some((t + chrono::Duration::minutes(minutes)).format("%Y-%m-%d %H:%M").to_string())
 }
 
 /// AI가 고른 것
@@ -201,6 +214,20 @@ pub fn delays(life: &PhoneLife) -> (u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shifts_the_phone_clock_and_hides_pending_proactive() {
+        assert_eq!(shift_clock("2026-11-30 23:30", 45).as_deref(), Some("2026-12-01 00:15"));
+        assert_eq!(shift_clock("2026-11-30 10:00", 0).as_deref(), Some("2026-11-30 10:00"));
+        assert_eq!(shift_clock("어제 밤", 10), None);
+        let pending = serde_json::json!({ "info": { "proactive": true, "deliverAt": 500 } });
+        assert!(pending_proactive(Some(&pending), 400));
+        assert!(!pending_proactive(Some(&pending), 500), "보일 시각이 되면 기록에 들어감");
+        assert!(
+            !pending_proactive(Some(&serde_json::json!({ "info": { "deliverAt": 500 } })), 0),
+            "늦게 오는 답은 해당 없음"
+        );
+    }
 
     #[test]
     fn takes_tags_out_of_the_reply() {

@@ -331,8 +331,28 @@ async fn proactive_candidates_counts_and_conversations() {
     ui::push_message(&pool, pro).await.unwrap();
     let convs = phone::get_phone_conversations_of(&pool, "c1").await.unwrap();
     assert_eq!(convs, vec![(phone_conv.clone(), Some("default".to_string()), true)]);
-    assert_eq!(phone::get_proactive_counts_since(&pool, 0).await.unwrap(), vec![("c1".to_string(), 1)]);
-    assert!(phone::get_proactive_counts_since(&pool, i64::MAX).await.unwrap().is_empty(), "오늘 것만");
+    assert_eq!(
+        phone::get_proactive_counts_since(&pool, 0, i64::MAX).await.unwrap(),
+        vec![("c1".to_string(), 1)]
+    );
+    assert!(
+        phone::get_proactive_counts_since(&pool, i64::MAX - 1, i64::MAX).await.unwrap().is_empty(),
+        "오늘 것만"
+    );
+    // 미리 쓴 선톡(5-A-6-3)은 보일 시각의 날에 센다: 내일 보일 것은 오늘 수에 없음
+    let day = 86_400_000_i64;
+    let today = chrono::Utc::now().timestamp_millis() / day * day;
+    let mut later = msg(&phone_conv, "assistant", "내일 봐");
+    later.meta = Some(serde_json::json!({ "info": { "proactive": true, "deliverAt": today + day + 1000 } }));
+    ui::push_message(&pool, later).await.unwrap();
+    assert_eq!(
+        phone::get_proactive_counts_since(&pool, today, today + day).await.unwrap(),
+        vec![("c1".to_string(), 1)]
+    );
+    assert_eq!(
+        phone::get_proactive_counts_since(&pool, today + day, today + 2 * day).await.unwrap(),
+        vec![("c1".to_string(), 1)]
+    );
     // 답하면 더는 "답 없는 선톡"이 아님
     ui::push_message(&pool, msg(&phone_conv, "user", "산책 중")).await.unwrap();
     assert!(!phone::get_phone_conversations_of(&pool, "c1").await.unwrap()[0].2);

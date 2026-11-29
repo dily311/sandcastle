@@ -58,8 +58,11 @@ pub enum ChatJob {
     Peek,
     /// 마지막 AI 메시지에 이어 쓰기 (5-E-26)
     Continue,
-    /// 선톡 (5-A-7): 스케줄러가 낸 자동 작업
-    Proactive,
+    /// 선톡 (5-A-7): 스케줄러가 낸 자동 작업. `deliver_at`이 있으면 미리 쓰는 선톡(5-A-6-3, 그때 보이고 알림은 예약)
+    Proactive {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        deliver_at: Option<i64>,
+    },
 }
 
 /// 대화 id → 지금 기다리는 커맨드의 스트리밍 Channel
@@ -123,13 +126,15 @@ impl TaskExecutor for ChatTaskExecutor {
             ChatJob::Regenerate { auto, .. } => auto.clone(),
             _ => None,
         };
-        let channel = if auto.is_some() || job == ChatJob::Proactive {
+        let channel = if auto.is_some() || matches!(job, ChatJob::Proactive { .. }) {
             None
         } else {
             streams().get(&conversation_id).cloned()
         };
 
-        let proactive = job == ChatJob::Proactive;
+        // 바로 보이는 선톡만 지금 알림 (미리 쓴 것은 보일 시각에 예약 알림)
+        let proactive_now = matches!(job, ChatJob::Proactive { deliver_at: None });
+        let proactive_later = matches!(job, ChatJob::Proactive { deliver_at: Some(_) });
         let kind = match job {
             ChatJob::Peek => {
                 let saved = ChatManager
@@ -145,7 +150,7 @@ impl TaskExecutor for ChatTaskExecutor {
             }
             ChatJob::Regenerate { swipe, extra, auto } => TurnKind::Regenerate { swipe, extra, auto },
             ChatJob::Continue => TurnKind::Continue,
-            ChatJob::Proactive => TurnKind::Proactive,
+            ChatJob::Proactive { deliver_at } => TurnKind::Proactive { deliver_at },
             ChatJob::Send { text, attachments, ghost } => {
                 if input_already_saved(db, &conversation_id, &task.id).await? {
                     TurnKind::Reply
@@ -179,8 +184,10 @@ impl TaskExecutor for ChatTaskExecutor {
             }
             // 앱이 가려져 있으면 알림 (재개·자동 재생성 마무리 포함). 선톡은 "메시지가 옴"
             let name = turn.assistant.name.as_deref().unwrap_or("AI");
-            if proactive {
+            if proactive_now {
                 crate::service::notify::proactive_arrived(&self.app, name);
+            } else if proactive_later {
+                // 알림은 보일 시각에 (5-A-6-4)
             } else {
                 crate::service::notify::reply_done(&self.app, name);
             }
@@ -268,7 +275,7 @@ pub async fn run(app: &AppHandle, conversation_id: &str, job: ChatJob, channel: 
         ChatJob::Regenerate { swipe: true, .. } => "다른 응답",
         ChatJob::Regenerate { swipe: false, .. } => "다시 생성",
         ChatJob::Peek => "엿보기",
-        ChatJob::Proactive => "선톡",
+        ChatJob::Proactive { .. } => "선톡",
     };
     let payload = serde_json::to_value(&job).map_err(|e| AppError::internal(e.to_string()))?;
     let handle = manager
@@ -350,13 +357,18 @@ mod tests {
                 }),
             },
             ChatJob::Peek,
-            ChatJob::Proactive,
+            ChatJob::Proactive { deliver_at: None },
+            ChatJob::Proactive { deliver_at: Some(1_800_000) },
         ];
         for job in jobs {
             let v = serde_json::to_value(&job).unwrap();
             assert_eq!(serde_json::from_value::<ChatJob>(v).unwrap(), job);
         }
         assert_eq!(serde_json::to_value(ChatJob::Peek).unwrap(), serde_json::json!({ "kind": "peek" }));
+        assert_eq!(
+            serde_json::to_value(ChatJob::Proactive { deliver_at: None }).unwrap(),
+            serde_json::json!({ "kind": "proactive" })
+        );
         // 지시가 생기기 전에 저장된 작업도 읽힌다
         let old = serde_json::json!({ "kind": "regenerate", "swipe": true });
         assert_eq!(

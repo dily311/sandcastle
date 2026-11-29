@@ -26,10 +26,13 @@ impl ContextManager {
             .cloned()
             .unwrap_or_else(|| serde_json::json!({}));
 
+        let now_ms = chrono::Utc::now().timestamp_millis();
         // 숨긴 메시지(meta.hidden, SillyTavern의 is_system)는 화면에만 남고 AI에게는 보내지 않는다
         let history = messages
             .into_iter()
             .filter(|m| !is_hidden(m.meta.as_ref()))
+            // 미리 쓴 선톡(5-A-6-3): 보일 시각 전에는 AI 기록에도 없다
+            .filter(|m| !crate::service::chat::phone_life::pending_proactive(m.meta.as_ref(), now_ms))
             // 읽씹(5-A-5): 글 없는 응답은 AI에게 보내지 않는다
             .filter(|m| {
                 !m.meta
