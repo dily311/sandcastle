@@ -426,7 +426,9 @@
 							gameStore.view?.locations.find((location) => location.id === arrivalEvent.to),
 						)
 					: null;
-			if (!acceptResponseLines(arrivalLine ? [arrivalLine] : [])) {
+			// 고른 선택지는 플레이어의 대사로 대사창 맨 앞에 (다른 대사와 같이)
+			const chosenLine = choiceText ? [playerLine(choiceText)] : [];
+			if (!acceptResponseLines([...chosenLine, ...(arrivalLine ? [arrivalLine] : [])])) {
 				if (command.type === "interact") {
 					// 조사했는데 이벤트·대사가 하나도 없음: 눌렀는데 반응이 없어 보이지 않게 명시한다
 					acceptResponseLines([{ kind: LineKind.Narration, speaker: null, text: $_("gameUi.nothingHappened"), cues: [] } as StageLine]);
@@ -473,7 +475,8 @@
 		if (!input || !target || isLoading) return;
 		sendError = null;
 		cancelled = false;
-		const prefix = opts.keepLines ? scriptLines : [];
+		// 플레이어가 한 말(직접 입력·제안 선택지)도 대사창에 먼저. 이어지는 선택지는 이미 고른 줄이 앞에 있음
+		const prefix = opts.keepLines ? scriptLines : [playerLine(input)];
 		const startAt = opts.keepLines ? lineIndex : 0;
 		try {
 			isLoading = true;
@@ -501,6 +504,10 @@
 			streamingText = "";
 			isLoading = false;
 		}
+	}
+
+	function playerLine(text: string): StageLine {
+		return { kind: LineKind.Dialogue, speaker: "player", text, cues: [] } as StageLine;
 	}
 
 	/** AI 응답(새로 받은 것, 다시 만든 것)을 무대에 올림. prefix가 있으면 그 뒤에 붙이고 startAt 줄부터 보여준다 */

@@ -157,7 +157,7 @@ export const gameHandlers: Record<string, (a: Args) => unknown> = {
 		return {
 			state: structuredClone(state),
 			events: [{ type: "choicePresented", choices: ["오두막으로 가 보자고 한다", "조금 더 쉬었다 간다"] }],
-			lines: [line("dialogue", "player", input), line("narration", null, "잠시 정적이 흐르고, 엘리안이 고개를 끄덕인다."), line("dialogue", "gc1", "그럼 조금만 더 기다려 봐요. 해가 뜨면 길이 보일 거예요.")],
+			lines: [line("narration", null, "잠시 정적이 흐르고, 엘리안이 고개를 끄덕인다."), line("dialogue", "gc1", "그럼 조금만 더 기다려 봐요. 해가 뜨면 길이 보일 거예요.")],
 			text: `나: ${input}
 잠시 정적이 흐르고, 엘리안이 고개를 끄덕인다.
 엘리안: 그럼 조금만 더 기다려 봐요.`,

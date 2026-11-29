@@ -8,10 +8,11 @@
 	import { DoorOpen, LogOut, Send, Square } from "@lucide/svelte";
 	import type { StreamPayload, TranscriptEntry_Serialize as Entry } from "$ipc/bindings";
 	import type { GameCommand, NpcReply } from "$features/game/types";
-	import { Avatar } from "$shared/ui";
+	import { Avatar, Spinner } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { gameStore, assetUrl } from "$features/game/runtime/gameStore.svelte";
 	import { runtimeStore } from "$features/game/runtime/runtimeStore.svelte";
+	import { playBridge } from "$features/game/runtime/playBridge.svelte";
 	import { reportGameError } from "$features/game/errors";
 	import type { PlayScreenProps } from "../screens";
 
@@ -129,6 +130,18 @@
 		const tasks = await call(commands.listActiveTasks(), { source: "game", silent: true }).catch(() => []);
 		for (const t of tasks.filter((t) => t.feature === "game" && t.ownerRef === sessionId)) void call(commands.cancelTask(t.id), { source: "game", silent: true }).catch(() => {});
 	}
+	// 오른쪽 패널(이동·행동)도 이 화면을 거쳐 명령을 보내고, 생성 중에는 패널 버튼도 잠근다
+	const bridgeRun = (command: GameCommand) => void run(command);
+	$effect(() => {
+		playBridge.dispatch = bridgeRun;
+		return () => {
+			if (playBridge.dispatch === bridgeRun) playBridge.dispatch = null;
+		};
+	});
+	$effect(() => {
+		playBridge.loading = busy;
+	});
+
 	function pickSuggested(text: string) {
 		void say(text);
 	}
@@ -152,7 +165,8 @@
 				<p class="narr sc-game-chat-narration">{l.text}</p>
 			{/if}
 		{/each}
-		{#if streaming}<p class="narr live">{streaming}</p>{/if}
+		{#if streaming}<p class="narr live">{streaming}</p>
+		{:else if busy}<p class="narr live"><Spinner label={$_("gameUi.generatingAria")} /></p>{/if}
 	</div>
 
 	<div class="dock">
@@ -288,6 +302,11 @@
 	}
 	.choices button {
 		width: 100%;
+	}
+	/* 생성 중에는 잠긴 것이 보이게 */
+	.dock button:disabled {
+		opacity: 0.5;
+		cursor: default;
 	}
 	.suggest button {
 		border-style: dashed;
