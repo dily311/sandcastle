@@ -20,7 +20,7 @@
 	import PhonePage from "$features/phone/PhonePage.svelte";
 	import GamePage from "$features/game/GamePage.svelte";
 	import LorebookPage from "$features/lorebook/LorebookPage.svelte";
-	import { fade, fly } from "svelte/transition";
+	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
 	import { panel } from "./panel.svelte";
 	import { recoverInterruptedChats } from "$features/character/recovery";
 	import { plugins } from "$shared/stores/plugins.svelte";

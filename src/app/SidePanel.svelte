@@ -4,7 +4,7 @@
 	import type { Snippet } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { X } from "@lucide/svelte";
-	import { fade, fly } from "svelte/transition";
+	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
 	import IconButton from "$shared/ui/IconButton.svelte";
 	import { layout } from "./layout.svelte";
 	import { panel } from "./panel.svelte";

@@ -20,7 +20,7 @@
 	import { statusView } from "$features/status/statusView.svelte";
 	import StatusFloat from "$features/status/StatusFloat.svelte";
 	import StatusTop from "$features/status/StatusTop.svelte";
-	import { fade, fly } from "svelte/transition";
+	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
 	import { drops, extOf, isImage, storeFile } from "$app/drop.svelte";
 	import { Button, type MenuItem } from "$shared/ui";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";

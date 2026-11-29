@@ -2,7 +2,7 @@
 	// 읽기 화면 (5-E-6-2, ADR-031): 읽기 모드로 둔 대화. 메시지는 읽기 전용, 입력칸·생성·수정 없음.
 	// 있는 것: 목차·북마크·분기·상태 패널, 글 골라 북마크·카드, 메시지의 복사·여기서 분기·만든 음성 듣기, 채팅 모드로 돌아가기
 	import { tick } from "svelte";
-	import { fade, fly } from "svelte/transition";
+	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
 	import { _ } from "svelte-i18n";
 	import { Bookmark, GitBranch, ListTree, Palette, Pen, Scroll, Variable } from "@lucide/svelte";
 	import SidePanel from "$app/SidePanel.svelte";
