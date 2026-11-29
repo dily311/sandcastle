@@ -145,6 +145,67 @@ pub fn decide(c: &Candidate, now: i64, total_today: i64, quiet: bool, roll: f64)
     Ok(())
 }
 
+/// 미리 정하기 (5-A-6-2)의 연락처 하나
+#[derive(Debug, Clone)]
+pub struct PlanLink {
+    pub slots: Vec<schedule::ScheduleSlot>,
+    pub affection: i64,
+    pub last_at: Option<i64>,
+    pub today: i64,
+    pub unanswered: bool,
+}
+
+/// 앱을 떠날 때 미리 정하는 범위: 30분 뒤부터 8시간까지, 15분 간격
+const PLAN_FIRST_STEP: u32 = 2;
+const PLAN_LAST_STEP: u32 = 32;
+const WEEK: u32 = 7 * 24 * 60;
+
+/// 앞으로의 15분 확인을 흉내 내 보낼 것 하나를 고른다: (연락처 순번, 보일 시각 ms). 많아야 하나 (떠날 때마다 한 번).
+/// - `week_minute`: 지금 폰 시계의 주 안 분 (일과 판정), `local_minute`: 지금 기기 시각의 하루 안 분 (조용한 시간·자정)
+/// - 조용한 시간에 닿으면 거기서 멈춘다. 기기 시각 자정을 넘으면 하루 수를 0부터
+/// - `roll`: 확인마다 연락처마다 하나씩 부르는 0~1 난수 (시험에서는 고정)
+pub fn plan_ahead(
+    links: &[PlanLink],
+    now: i64,
+    week_minute: u32,
+    local_minute: u32,
+    quiet: &crate::models::settings::QuietHours,
+    total_today: i64,
+    roll: &mut impl FnMut() -> f64,
+) -> Option<(usize, i64)> {
+    let mut total = total_today;
+    let mut today: Vec<i64> = links.iter().map(|l| l.today).collect();
+    let mut crossed = false;
+    for step in PLAN_FIRST_STEP..=PLAN_LAST_STEP {
+        let ahead = step * CHECK_MINUTES;
+        let local = local_minute + ahead;
+        if local >= 24 * 60 && !crossed {
+            crossed = true;
+            total = 0;
+            today.iter_mut().for_each(|t| *t = 0);
+        }
+        if crate::service::notify::in_quiet(quiet, local % (24 * 60)) {
+            return None;
+        }
+        let at = now + ahead as i64 * 60_000;
+        let wm = (week_minute + ahead) % WEEK;
+        for (i, l) in links.iter().enumerate() {
+            let st = schedule::status_at(&l.slots, wm);
+            let c = Candidate {
+                rate: schedule::proactive_rate(st.busy, st.sleep, l.affection.clamp(0, 100) as u8),
+                last_at: l.last_at,
+                today: today[i],
+                unanswered: l.unanswered,
+                window: CHECK_MINUTES,
+            };
+            if decide(&c, at, total, false, roll()).is_ok() {
+                return Some((i, at));
+            }
+        }
+    }
+    None
+}
+
 fn quiet_now(app: &AppHandle) -> bool {
     use chrono::Timelike;
     let Some(cfg) = app
@@ -275,6 +336,126 @@ mod tests {
             unanswered: false,
             window: CHECK_MINUTES,
         }
+    }
+
+    fn plan_slot(start: &str, end: &str, busy: u8, sleep: bool) -> schedule::ScheduleSlot {
+        schedule::ScheduleSlot {
+            days: vec![0, 1, 2, 3, 4, 5, 6],
+            start: start.into(),
+            end: end.into(),
+            activity: "x".into(),
+            busy,
+            sleep,
+        }
+    }
+
+    fn link(slots: Vec<schedule::ScheduleSlot>) -> PlanLink {
+        PlanLink {
+            slots,
+            affection: 80,
+            last_at: None,
+            today: 0,
+            unanswered: false,
+        }
+    }
+
+    #[test]
+    fn plans_one_message_at_the_first_free_check() {
+        use crate::models::settings::QuietHours;
+        let off = QuietHours {
+            enabled: false,
+            start: "23:00".into(),
+            end: "07:00".into(),
+        };
+        let now = 100 * H;
+        // 월요일 10:00 (폰 시계·기기 시각 같음), 12:00까지 바쁨 → 첫 확인은 12:00
+        let wm = schedule::week_minute(1, 10 * 60);
+        let busy_then_free = link(vec![plan_slot("09:00", "12:00", 90, false)]);
+        let mut always = || 0.0;
+        assert_eq!(
+            plan_ahead(&[busy_then_free.clone()], now, wm, 600, &off, 0, &mut always),
+            Some((0, now + 2 * H))
+        );
+        // 처음부터 한가하면 30분 뒤
+        assert_eq!(plan_ahead(&[link(vec![])], now, wm, 600, &off, 0, &mut always), Some((0, now + H / 2)));
+        // 확률이 늘 밖이면 없음
+        let mut never = || 1.0;
+        assert_eq!(plan_ahead(&[link(vec![])], now, wm, 600, &off, 0, &mut never), None);
+        // 8시간 내내 바쁘거나 자면 없음
+        let busy = link(vec![plan_slot("00:00", "23:59", 90, false)]);
+        let asleep = link(vec![plan_slot("00:00", "23:59", 0, true)]);
+        assert_eq!(plan_ahead(&[busy, asleep], now, wm, 600, &off, 0, &mut always), None);
+        // 상한·답 없는 선톡
+        assert_eq!(plan_ahead(&[link(vec![])], now, wm, 600, &off, TOTAL_DAILY, &mut always), None);
+        assert_eq!(
+            plan_ahead(
+                &[PlanLink {
+                    unanswered: true,
+                    ..link(vec![])
+                }],
+                now,
+                wm,
+                600,
+                &off,
+                0,
+                &mut always
+            ),
+            None
+        );
+        // 2시간 간격: 한 시간 전에 보냈으면 한 시간 뒤부터
+        assert_eq!(
+            plan_ahead(
+                &[PlanLink {
+                    last_at: Some(now - H),
+                    ..link(vec![])
+                }],
+                now,
+                wm,
+                600,
+                &off,
+                0,
+                &mut always
+            ),
+            Some((0, now + H))
+        );
+        // 둘 중 앞 연락처가 바쁘면 뒤 연락처
+        let busy = link(vec![plan_slot("00:00", "23:59", 90, false)]);
+        assert_eq!(plan_ahead(&[busy, link(vec![])], now, wm, 600, &off, 0, &mut always), Some((1, now + H / 2)));
+    }
+
+    #[test]
+    fn planning_stops_at_quiet_hours_and_resets_at_midnight() {
+        use crate::models::settings::QuietHours;
+        let quiet = QuietHours {
+            enabled: true,
+            start: "23:00".into(),
+            end: "07:00".into(),
+        };
+        let now = 100 * H;
+        let mut always = || 0.0;
+        // 22:30에 떠나면 첫 확인(23:00)이 조용한 시간 → 없음
+        assert_eq!(
+            plan_ahead(
+                &[link(vec![])],
+                now,
+                schedule::week_minute(1, 22 * 60 + 30),
+                22 * 60 + 30,
+                &quiet,
+                0,
+                &mut always
+            ),
+            None
+        );
+        // 조용한 시간이 꺼져 있으면 자정을 넘으며 하루 수가 0부터: 오늘 상한이어도 자정 뒤 첫 확인에
+        let off = QuietHours { enabled: false, ..quiet };
+        let full = PlanLink {
+            today: PER_CHARACTER_DAILY,
+            ..link(vec![])
+        };
+        assert_eq!(
+            plan_ahead(&[full], now, schedule::week_minute(1, 23 * 60), 23 * 60, &off, 0, &mut always),
+            Some((0, now + H))
+        );
     }
 
     #[test]
