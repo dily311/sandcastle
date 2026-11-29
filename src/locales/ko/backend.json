@@ -544,6 +544,8 @@
 			"gameSceneChatDisabled": "이 씬에서는 씬 입력을 쓸 수 없습니다 (엔딩 씬이거나 AI 이어가기가 꺼진 씬)",
 			"gameNoOpenScene": "열려 있는 씬이 없습니다",
 			"gameInvalidEngineVer": "패키지의 엔진 버전을 읽을 수 없습니다: {ver}",
+			"gamePackageFormatUnsupported": "이 게임 패키지의 형식(버전 {ver})은 이 앱이 읽을 수 없습니다 (읽을 수 있는 형식: {supported})",
+			"gameTemplateApiMismatch": "이 게임은 템플릿 API {game}로 만들어져 지금 템플릿(API {template})으로 열 수 없습니다",
 			"gameNeedsNewerEngine": "이 게임은 앱 {min} 이상이 필요합니다 (지금 {cur}). 앱을 업데이트해 주세요",
 			"gamePkgTooLarge": "패키지 크기가 너무 큽니다",
 			"gamePkgUnsafePath": "잘못된 경로가 포함된 패키지입니다",

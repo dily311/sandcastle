@@ -398,6 +398,39 @@ fn parse_version(v: &str) -> Option<[u64; 3]> {
 
 /// 패키지가 요구하는 엔진 버전보다 이 앱이 오래됐으면 가져오지 않는다 (모르는 데이터를 반쯤 읽는 대신 거절).
 /// 버전을 읽을 수 없는 패키지도 거절한다.
+/// 이 앱이 읽을 수 있는 패키지 형식 (manifest.format_version). 형식을 바꾸면 여기에 더하고 읽는 길을 만든다 (4-B-4)
+pub const SUPPORTED_FORMAT_VERSIONS: &[&str] = &["1"];
+
+pub fn check_format_version(format_version: &str) -> Result<(), AppError> {
+    if SUPPORTED_FORMAT_VERSIONS.contains(&format_version.trim()) {
+        return Ok(());
+    }
+    Err(AppError::validation(
+        format!(
+            "이 게임 패키지의 형식(버전 {})은 이 앱이 읽을 수 없습니다 (읽을 수 있는 형식: {})",
+            format_version.trim(),
+            SUPPORTED_FORMAT_VERSIONS.join(", ")
+        ),
+        None,
+    ))
+}
+
+/// 게임이 만들어진 템플릿 API와 지금 템플릿 API의 큰 번호가 같아야 연다 (4-B-4). 큰 번호가 다르면 규칙이 바뀐 것이다.
+pub fn check_api_version(game_api: &str, template_api: &str) -> Result<(), AppError> {
+    let major = |v: &str| v.trim().split('.').next().unwrap_or("").trim().to_string();
+    if major(game_api) == major(template_api) {
+        return Ok(());
+    }
+    Err(AppError::validation(
+        format!(
+            "이 게임은 템플릿 API {}로 만들어져 지금 템플릿(API {})으로 열 수 없습니다",
+            game_api.trim(),
+            template_api.trim()
+        ),
+        None,
+    ))
+}
+
 pub fn check_engine_version(min_engine_version: &str, engine_version: &str) -> Result<(), AppError> {
     let required =
         parse_version(min_engine_version).ok_or_else(|| AppError::validation(format!("패키지의 엔진 버전을 읽을 수 없습니다: {min_engine_version}"), None))?;
@@ -778,6 +811,7 @@ async fn import_into<R: std::io::Read + std::io::Seek>(
 
     let manifest_raw = manifest_raw.ok_or_else(|| AppError::validation("manifest.json이 없습니다", None))?;
     let manifest: Manifest = serde_json::from_str(&manifest_raw)?;
+    check_format_version(&manifest.format_version)?;
     check_engine_version(&manifest.min_engine_version, env!("CARGO_PKG_VERSION"))?;
 
     let data_raw = data_raw.ok_or_else(|| AppError::validation("data/definition.json이 없습니다", None))?;
@@ -927,7 +961,7 @@ fn sanitize_filename(name: &str) -> String {
 
 #[cfg(test)]
 mod engine_version_tests {
-    use super::check_engine_version;
+    use super::{check_api_version, check_engine_version, check_format_version};
 
     #[test]
     fn rejects_packages_for_newer_engines() {
@@ -936,5 +970,14 @@ mod engine_version_tests {
         assert!(check_engine_version("0.2.0", "0.1.9").is_err());
         assert!(check_engine_version("1.0.0-beta", "0.9.0").is_err());
         assert!(check_engine_version("최신", "0.1.0").is_err());
+        // 4-B-4: 형식·템플릿 API
+        assert!(check_format_version("1").is_ok());
+        assert!(check_format_version(" 1 ").is_ok());
+        assert!(check_format_version("2").is_err());
+        assert!(check_api_version("1.0", "1").is_ok(), "큰 번호가 같으면 열린다");
+        assert!(check_api_version("1.3", "1.0").is_ok());
+        assert!(check_api_version("2.0", "1").is_err());
+        let msg = check_api_version("2.0", "1").unwrap_err().to_string();
+        assert!(msg.contains("2.0") && msg.contains("API 1"), "{msg}");
     }
 }

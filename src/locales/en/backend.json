@@ -544,6 +544,8 @@
 			"gameSceneChatDisabled": "Scene input is unavailable here (ending scene or AI continuation disabled)",
 			"gameNoOpenScene": "No scene is currently open",
 			"gameInvalidEngineVer": "Invalid engine version in package: {ver}",
+			"gamePackageFormatUnsupported": "This app can't read this game package format (version {ver}; readable: {supported})",
+			"gameTemplateApiMismatch": "This game was made for template API {game} and can't be opened with the current template (API {template})",
 			"gameNeedsNewerEngine": "This game requires app version {min} or newer (current: {cur}). Please update Sandcastle",
 			"gamePkgTooLarge": "Game package is too large",
 			"gamePkgUnsafePath": "Game package contains an unsafe path",

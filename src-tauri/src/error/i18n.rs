@@ -508,6 +508,16 @@ const TEMPLATE_RULES: &[TemplateRule] = &[
         args: &["ver"],
     },
     TemplateRule {
+        key: "errors.detail.gamePackageFormatUnsupported",
+        segs: &["이 게임 패키지의 형식(버전 ", ")은 이 앱이 읽을 수 없습니다 (읽을 수 있는 형식: ", ")"],
+        args: &["ver", "supported"],
+    },
+    TemplateRule {
+        key: "errors.detail.gameTemplateApiMismatch",
+        segs: &["이 게임은 템플릿 API ", "로 만들어져 지금 템플릿(API ", ")으로 열 수 없습니다"],
+        args: &["game", "template"],
+    },
+    TemplateRule {
         key: "errors.detail.gameNeedsNewerEngine",
         segs: &["이 게임은 앱 ", " 이상이 필요합니다 (지금 ", "). 앱을 업데이트해 주세요"],
         args: &["min", "cur"],
