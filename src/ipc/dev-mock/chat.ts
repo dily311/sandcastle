@@ -410,6 +410,20 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		g.tags = tags as string[];
 		return g;
 	},
+	// 이모티콘 뜻 (5-L-1)
+	set_image_description: ({ path, description }) => {
+		const g = gallery.find((x) => x.path === path)! as MockImage & { description?: string | null };
+		g.description = (description as string).trim() || null;
+		return g;
+	},
+	// 그림 가져오기: 미리보기에는 파일이 없어 이름만 쓴 자리 그림
+	import_gallery_images: ({ paths }) =>
+		(paths as string[]).map((p) => {
+			const name = p.split(/[\/]/).pop() ?? "img.png";
+			const g = img({ path: `https://placehold.co/160x160/png?text=${encodeURIComponent(name)}`, source: "upload", name, tags: ["upload"] });
+			gallery.push(g);
+			return g;
+		}),
 	rename_gallery_image: ({ path, name }) => {
 		const g = gallery.find((x) => x.path === path)!;
 		g.name = name as string;
