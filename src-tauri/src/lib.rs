@@ -276,6 +276,13 @@ pub fn run() {
                     let _ = w.hide();
                 }
             }
+            // 메인 창이 정말 닫히면 메신저·대화방 창도 닫아 앱이 예전처럼 끝난다 (5-I-4)
+            #[cfg(desktop)]
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { .. },
+                ..
+            } if label == "main" => sys::windows::close_all(app),
             _ => {}
         })
 }

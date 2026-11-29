@@ -249,6 +249,11 @@ pub async fn update_feature_setting(app: AppHandle, state: State<'_, SettingsSta
             crate::service::chat::proactive::stop();
         }
     }
+    // 폰 기능을 끄면 메신저·대화방 창도 닫는다 (5-I-4)
+    #[cfg(desktop)]
+    if id == crate::sys::plugins::id::PHONE && !enabled {
+        crate::sys::windows::close_all(&app);
+    }
     // 데스크톱 트레이 (5-A-9): 기능·백그라운드 스위치에 맞춰 두거나 치운다
     #[cfg(desktop)]
     if id == crate::sys::plugins::id::PROACTIVE || id == crate::service::chat::proactive::BACKGROUND {

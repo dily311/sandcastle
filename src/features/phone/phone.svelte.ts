@@ -176,8 +176,28 @@ class PhoneState {
 		}
 	}
 
+	private syncing = false;
+	/** 다른 창(메신저·대화방 창, 5-I-4)이 고친 폰 설정(주인·읽음 등)을 따라간다. 주인이 바뀌면 목록도 새로 */
+	private followOtherWindows() {
+		if (this.syncing || typeof window === "undefined") return;
+		this.syncing = true;
+		window.addEventListener("storage", (e) => {
+			if (e.key !== KEY) return;
+			const before = ownerKey(this.prefs.owner);
+			this.prefs = loadPrefs();
+			if (ownerKey(this.prefs.owner) !== before) void Promise.all([this.loadContacts(), this.loadPreviews()]);
+			else for (const id of Object.keys(this.previews)) if ((this.prefs.lastRead[id] ?? 0) > 0) void this.refreshUnread(id);
+		});
+	}
+	/** 읽음 시각이 바뀐 대화의 안 읽은 수만 다시 (메시지는 그대로) */
+	private refreshUnread(convId: string) {
+		const p = this.previews[convId];
+		if (p && p.at <= (this.prefs.lastRead[convId] ?? 0)) p.unread = 0;
+	}
+
 	/** 폰 주인: 저장한 값 → 시스템 기본 페르소나 → 첫 페르소나 */
 	async init() {
+		this.followOtherWindows();
 		if (!library.loaded) await library.load();
 		if (!lookup(this.prefs.owner)) {
 			const conv = await call(commands.getConvSettings(), { ...src, silent: true }).catch(() => null);
