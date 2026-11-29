@@ -32,7 +32,7 @@ class CastStore {
 	}
 
 	/** 말한 사람 그림 고르기. 대화의 캐릭터가 같은 이름의 다른 캐릭터보다 먼저 */
-	avatarOf(convId: string, mainCharId: string | null | undefined): (name: string, emotion: string | null) => string | null {
+	avatarOf(convId: string, mainCharId: string | null | undefined): (name: string, emotion: string | null) => { src: string; full: string } | null {
 		const cast = this.byConv[convId] ?? [];
 		const main = library.character(mainCharId);
 		const look = (c: NonNullable<ReturnType<typeof library.character>>): LookCharacter => ({
@@ -45,7 +45,10 @@ class CastStore {
 			const c = main && main.name === name ? main : library.characterByName(name);
 			return c ? look(c) : undefined;
 		};
-		return (name, emotion) => fileSrc(lookFor({ name, emotion }, characterOf, cast)) ?? null;
+		return (name, emotion) => {
+			const l = lookFor({ name, emotion }, characterOf, cast);
+			return l ? { src: fileSrc(l.src) ?? l.src, full: fileSrc(l.full) ?? l.full } : null;
+		};
 	}
 }
 export const castStore = new CastStore();

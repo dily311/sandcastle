@@ -22,7 +22,8 @@ export function installImageZoom(): () => void {
 		if (e.defaultPrevented || e.button !== 0) return;
 		const img = zoomTarget(e.target);
 		if (!img) return;
-		imageViewer.open({ src: img.currentSrc || img.src, name: img.dataset.name || undefined, ...viewerActionsOf(img) });
+		// 작은 그림(썸네일)이면 data-full의 원래 그림을 크게 (다인봇 감정 그림 등, 5-F-2-8)
+		imageViewer.open({ src: img.dataset.full || img.currentSrc || img.src, name: img.dataset.name || undefined, ...viewerActionsOf(img) });
 	};
 	window.addEventListener("click", onclick);
 	return () => window.removeEventListener("click", onclick);

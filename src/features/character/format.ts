@@ -29,7 +29,7 @@ interface Opts {
 	safeHtml?: boolean;
 	speakers?: boolean;
 	/** 말한 사람 이름·감정 → 그림 주소 (다인봇, 5-F-2-4) */
-	avatarOf?: (name: string, emotion: string | null) => string | null;
+	avatarOf?: (name: string, emotion: string | null) => { src: string; full: string } | null;
 }
 
 /** 코드 블록 밖에 HTML 태그가 있는가 (캐릭터 소개처럼 HTML로 쓴 글) */

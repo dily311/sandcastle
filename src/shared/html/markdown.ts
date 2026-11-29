@@ -36,7 +36,7 @@ export interface MarkdownOpts {
 	/** `이름: 대사` 줄을 말한 사람으로 */
 	speakers?: boolean;
 	/** 말한 사람 이름·감정(`이름|감정:`, 5-F-2-4) → 그림 주소 (없으면 이름 첫 글자) */
-	avatarOf?: (name: string, emotion: string | null) => string | null;
+	avatarOf?: (name: string, emotion: string | null) => { src: string; full: string } | null;
 }
 
 /** 말한 사람 줄이 각자 문단이 되게: 그런 줄 앞에 빈 줄 (코드 블록 안은 그대로) */
@@ -124,21 +124,30 @@ function decorate(html: string, opts: MarkdownOpts): string {
 			const who = doc.createElement("span");
 			who.className = "who sc-speaker";
 			if (emotion) who.dataset.emotion = emotion;
-			const src = opts.avatarOf?.(name, emotion);
-			const av = doc.createElement(src ? "img" : "span");
+			const look = opts.avatarOf?.(name, emotion);
+			const av = doc.createElement(look ? "img" : "span");
 			av.className = "av";
-			if (src) av.setAttribute("src", src);
-			else av.textContent = [...name][0] ?? "?";
+			if (look) {
+				// 그림이 있으면 이름은 그림이 대신함 (5-F-2-8) — 읽는 프로그램·크게 보기에는 이름을 남김
+				av.setAttribute("src", look.src);
+				av.setAttribute("alt", name);
+				av.setAttribute("title", name);
+				av.dataset.name = name;
+				av.dataset.full = look.full;
+			} else av.textContent = [...name][0] ?? "?";
 			who.append(av);
 			const line = doc.createElement("span");
 			line.className = "line";
-			const b = doc.createElement("b");
-			b.className = "who name";
-			b.textContent = name;
-			line.append(b, " ", ...Array.from(p.childNodes));
+			if (!look) {
+				const b = doc.createElement("b");
+				b.className = "who name";
+				b.textContent = name;
+				line.append(b, " ");
+			}
+			line.append(...Array.from(p.childNodes));
 			p.replaceChildren(who, line);
 			p.classList.add("say");
-			if (src) p.classList.add("pic");
+			if (look) p.classList.add("pic");
 		}
 	}
 	return doc.body.innerHTML;

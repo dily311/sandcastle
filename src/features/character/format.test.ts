@@ -82,17 +82,18 @@ describe("HTML (5-E-9·5-E-27)", () => {
 
 describe("다인봇 말한 사람 (5-F-2)", () => {
 	it("`이름: 대사` 줄은 말한 사람(그림·이름), 켜지 않으면 그대로", () => {
-		const h = md(toBlocks('유나: "안녕" *웃는다*\n미나：응\n그냥 지문', { speakers: true, avatarOf: (n) => (n === "유나" ? "asset://yuna.png" : null) }));
+		const h = md(toBlocks('유나: "안녕" *웃는다*\n미나：응\n그냥 지문', { speakers: true, avatarOf: (n) => (n === "유나" ? { src: "asset://yuna-t.png", full: "asset://yuna.png" } : null) }));
 		// 두 칸 (5-F-2-6): 그림 | "이름 대사"
-		expect(h).toContain('<p class="say pic"><span class="who sc-speaker"><img class="av" src="asset://yuna.png"></span><span class="line"><b class="who name">유나</b> <q>"안녕"</q> <em>웃는다</em></span></p>');
+		// 그림이 있으면 이름은 그림이 대신 (alt·title), 크게 볼 때는 원래 그림 (5-F-2-8)
+		expect(h).toContain('<p class="say pic"><span class="who sc-speaker"><img class="av" src="asset://yuna-t.png" alt="유나" title="유나" data-name="유나" data-full="asset://yuna.png"></span><span class="line"><q>"안녕"</q> <em>웃는다</em></span></p>');
 		expect(h).toContain('<p class="say"><span class="who sc-speaker"><span class="av">미</span></span><span class="line"><b class="who name">미나</b> 응<br>그냥 지문</span></p>');
 		expect(md(toBlocks("유나: 안녕"))).not.toContain("say");
 	});
 	it("지문·대사로 시작하거나 이름이 길면 말한 사람이 아님", () => {
 		// 감정 말머리 (5-F-2-4): 이름만 보이고 감정은 그림 고르기에
 		const seen: [string, string | null][] = [];
-		const e = md(toBlocks("유나|smile: 좋아", { speakers: true, avatarOf: (n, emo) => (seen.push([n, emo]), emo === "smile" ? "asset://smile.png" : null) }));
-		expect(e).toContain('<p class="say pic"><span class="who sc-speaker" data-emotion="smile"><img class="av" src="asset://smile.png"></span><span class="line"><b class="who name">유나</b> 좋아</span></p>');
+		const e = md(toBlocks("유나|smile: 좋아", { speakers: true, avatarOf: (n, emo) => (seen.push([n, emo]), emo === "smile" ? { src: "asset://smile.png", full: "asset://smile.png" } : null) }));
+		expect(e).toContain('<p class="say pic"><span class="who sc-speaker" data-emotion="smile"><img class="av" src="asset://smile.png" alt="유나" title="유나" data-name="유나" data-full="asset://smile.png"></span><span class="line">좋아</span></p>');
 		expect(seen).toEqual([["유나", "smile"]]);
 		expect(md(toBlocks("*그녀가 말했다: 좋아*", { speakers: true }))).not.toContain("say");
 		expect(md(toBlocks("이것은 아주 아주 아주 아주 긴 문장의 앞부분: 뒤", { speakers: true }))).not.toContain("say");

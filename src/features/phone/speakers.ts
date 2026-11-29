@@ -14,7 +14,8 @@ export function splitSpeakers(content: string, main: string): SpeakerPart[] {
 		const line = raw.trim();
 		if (!line) continue;
 		const m = SAY.exec(line);
-		const speaker = m ? m[1].trim().replace(/^\*+|\*+$/g, "") : null;
+		// `이름|감정` 말머리 (5-F-2-3)의 감정은 폰에서 쓰지 않음 — 같은 사람은 한 묶음, 정해진 프로필 그림 (5-F-2-8)
+		const speaker = m ? m[1].split("|")[0].trim().replace(/^\*+|\*+$/g, "") || null : null;
 		const text = m ? line.slice(m[0].length) : line;
 		const last = out.at(-1);
 		if (speaker && last?.speaker !== speaker) {

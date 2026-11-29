@@ -34,23 +34,30 @@ export interface LookCast {
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-/** 그림 경로 (썸네일이 있으면 썸네일). 없으면 null → 이름 첫 글자 */
-export function lookFor(who: Who, characterOf: (name: string) => LookCharacter | undefined, cast: LookCast[]): string | null {
+/** 고른 그림: 보일 그림(썸네일이 있으면 썸네일)과 크게 볼 원래 그림 */
+export interface Look {
+	src: string;
+	full: string;
+}
+const pic = (p: { path: string; thumbnailPath?: string | null }): Look => ({ src: p.thumbnailPath || p.path, full: p.path });
+
+/** 그림. 없으면 null → 이름 첫 글자 */
+export function lookFor(who: Who, characterOf: (name: string) => LookCharacter | undefined, cast: LookCast[]): Look | null {
 	const ch = characterOf(who.name);
 	if (ch) {
 		if (who.emotion && ch.assets?.length) {
 			const usable = ch.assets.filter((a) => a.enabled && same(a.key, who.emotion!));
 			const ver = (ch.version ?? "").toLowerCase();
 			const hit = usable.find((a) => a.folder.toLowerCase() === ver) ?? usable.find((a) => !a.folder);
-			if (hit) return hit.thumbnailPath || hit.path;
+			if (hit) return pic(hit);
 		}
-		if (ch.avatar) return ch.avatar;
+		if (ch.avatar) return { src: ch.avatar, full: ch.avatar };
 	}
 	const member = cast.find((m) => m.name === who.name);
 	if (member?.images.length) {
 		const img =
 			(who.emotion && member.images.find((i) => same(i.emotion, who.emotion!))) || member.images.find((i) => !i.emotion) || member.images[0];
-		return img.thumbnailPath || img.path;
+		return pic(img);
 	}
 	return null;
 }
