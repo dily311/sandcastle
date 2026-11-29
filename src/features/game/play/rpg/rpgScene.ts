@@ -23,6 +23,8 @@ export interface RpgModel {
 	people: { name: string; image: string | null }[];
 	/** 플레이어 그림 (페르소나 프로필) */
 	meImage: string | null;
+	/** 지도 그림 (뒤에 옅게 깔림) */
+	background: string | null;
 	/** 명령 처리 중 (누를 수 없음) */
 	busy: boolean;
 	meLabel: string;
@@ -175,6 +177,22 @@ export class RpgScene {
 		const oy = (h - size * rows) / 2;
 		for (const t of model.tiles) {
 			this.centers.set(t.id, { x: ox + (t.cell.x - minX + 0.5) * size, y: oy + (t.cell.y - minY + 0.5) * size });
+		}
+
+		// 지도 그림: 타일이 놓인 칸 전체를 덮게, 옅게
+		const bgTex = this.texture(model.background);
+		if (bgTex) {
+			const bg = new pixi.Sprite(bgTex);
+			const areaW = size * cols + pad * 2;
+			const areaH = size * rows + pad * 2;
+			const scale = Math.max(areaW / bgTex.width, areaH / bgTex.height);
+			bg.scale.set(scale);
+			bg.anchor.set(0.5);
+			bg.position.set(w / 2, h / 2);
+			bg.alpha = 0.35;
+			const clip = new pixi.Graphics().roundRect(ox - pad, oy - pad, areaW, areaH, 12).fill(0xffffff);
+			bg.mask = clip;
+			layer.addChild(clip, bg);
 		}
 
 		// 길

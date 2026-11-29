@@ -62,6 +62,17 @@
 	// 3. 현재 선택된 존에 속한 로케이션(Location)들 필터링
 	let currentLocations = $derived(activeZone ? locations.filter((l) => l.zoneId === activeZone.id) : []);
 	let filteredLocations = $derived(currentLocations.map((location, index) => ({ location, index })).filter(({ location }) => location.name.toLowerCase().includes(hierarchySearch.trim().toLowerCase()) || interactables.some((item) => item.locationId === location.id && item.name.toLowerCase().includes(hierarchySearch.trim().toLowerCase()))));
+	/** 2D 지도의 배경 그림 (settings.mapImage = 게임 폴더 안 경로) */
+	function mapImageOf(map: { settingsJson: unknown }): string | null {
+		const v = settingsOf(map).mapImage;
+		return typeof v === "string" && v ? v : null;
+	}
+	function setMapImage(map: { settingsJson: unknown }, path: string) {
+		const { mapImage: _old, ...rest } = settingsOf(map);
+		void _old;
+		map.settingsJson = path ? { ...rest, mapImage: path } : rest;
+	}
+
 	/** 2D 지도의 칸 자리 (settings.mapPos). 둘 다 있어야 쓴다 */
 	type MapPos = { x?: number; y?: number };
 	function settingsOf(loc: { settingsJson: unknown }): Record<string, unknown> {
@@ -570,6 +581,16 @@
 				<div class="field">
 					<label for="map_name">{$_("gameEditor.mapNameLabel")}</label>
 					<input id="map_name" type="text" bind:value={activeMap.name} />
+				</div>
+				<!-- 2D 지도 화면 뒤에 깔 그림 (4-C-2-5): 게임의 배경 그림 중에서 -->
+				<div class="field">
+					<label for="map_image">{$_("gameEditor.mapImageLabel")}</label>
+					<select id="map_image" value={mapImageOf(activeMap) ?? ""} onchange={(e) => setMapImage(activeMap!, e.currentTarget.value)}>
+						<option value="">{$_("gameEditor.mapImageNone")}</option>
+						{#each backgroundAssets.filter((asset) => asset.kind === "image" && asset.filePath) as asset (asset.id ?? asset.filePath)}
+							<option value={asset.filePath}>{asset.name}</option>
+						{/each}
+					</select>
 				</div>
 				<div class="field">
 					<label for="map_danger">{$_("gameEditor.dangerLevelLabel")}</label>

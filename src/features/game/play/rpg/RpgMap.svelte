@@ -24,6 +24,12 @@
 		if (!library.loaded) void library.load();
 	});
 
+	/** 지도 그림 (4-C-2-5): 지금 지도 설정의 mapImage */
+	function mapImage(): string | null {
+		const path = (runtimeStore.currentMap?.settings as { mapImage?: unknown } | null | undefined)?.mapImage;
+		return typeof path === "string" && path ? assetUrl(path) : null;
+	}
+
 	/** 인물 말 그림 (4-C-2-4): 서 있는 그림 중 normal → 첫 그림 (대화 화면 프로필과 같은 규칙) */
 	function portrait(id: string): string | null {
 		const assets = (gameStore.view?.assets.characters ?? []).filter((a) => a.characterId === id && a.usage === "standing");
@@ -58,6 +64,7 @@
 			paths: paths.map((c) => ({ from: c.fromId, to: c.toId })),
 			at,
 			people: runtimeStore.nearbyCharacters.map((c) => ({ name: c.name, image: portrait(c.id) })),
+			background: mapImage(),
 			meImage: fileSrc(library.personas.find((p) => p.id === playerId)?.avatar ?? null),
 			busy: playBridge.loading || !playBridge.dispatch,
 			meLabel: $_("gameUi.meFallback").slice(0, 1),

@@ -584,6 +584,8 @@
 		"zoneNameLabel": "Zone Name",
 		"editMapHeading": "Edit Map:",
 		"mapNameLabel": "Map Name",
+		"mapImageLabel": "2D map image",
+		"mapImageNone": "None",
 		"dangerLevelLabel": "Danger Level",
 		"defaultWeatherPoolLabel": "Default Weather Pool",
 		"noWeatherPool": "Do not use default weather pool",

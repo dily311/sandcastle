@@ -584,6 +584,8 @@
 		"zoneNameLabel": "존 이름",
 		"editMapHeading": "맵 편집:",
 		"mapNameLabel": "맵 이름",
+		"mapImageLabel": "2D 지도 그림",
+		"mapImageNone": "없음",
 		"dangerLevelLabel": "위험도 (Danger Level)",
 		"defaultWeatherPoolLabel": "기본 날씨 풀",
 		"noWeatherPool": "기본 날씨 풀 사용 안 함",
