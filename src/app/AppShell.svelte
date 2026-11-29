@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { edgeOf, swipeOf } from "./gesture";
 	import { announcer } from "$shared/stores/announce.svelte";
 	import { shortcuts } from "./shortcuts.svelte";
 	import CommandPalette from "./CommandPalette.svelte";
@@ -47,16 +48,22 @@
 	});
 
 	// 모바일: 화면 왼쪽 끝에서 오른쪽으로 쓸면 서랍 열기
-	let swipe: { x: number; y: number } | null = null;
+	// 가장자리에서 안쪽으로 쓸기 (5-C-4-1): 왼쪽 → 서랍(사이드바), 오른쪽 → 오른쪽 패널. 좁은 화면에서만
+	let swipe: { x: number; y: number; edge: "left" | "right" } | null = null;
 	function touchStart(e: TouchEvent) {
 		const t = e.touches[0];
-		swipe = layout.narrow && !layout.drawer && t.clientX < 24 ? { x: t.clientX, y: t.clientY } : null;
+		const edge = layout.narrow && !layout.drawer && !panel.open ? edgeOf(t.clientX, window.innerWidth) : null;
+		swipe = edge ? { x: t.clientX, y: t.clientY, edge } : null;
 	}
 	function touchMove(e: TouchEvent) {
 		if (!swipe) return;
 		const t = e.touches[0];
-		if (t.clientX - swipe.x > 60 && Math.abs(t.clientY - swipe.y) < 40) {
+		const dir = swipeOf(swipe, { x: t.clientX, y: t.clientY });
+		if (swipe.edge === "left" && dir === "right") {
 			layout.drawer = true;
+			swipe = null;
+		} else if (swipe.edge === "right" && dir === "left" && panel.tabs.length) {
+			panel.toggle();
 			swipe = null;
 		}
 	}

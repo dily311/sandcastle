@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { edgeOf, swipeOf } from "$app/gesture";
 	import { _ } from "svelte-i18n";
 	import { nav } from "$app/nav.svelte";
 	import { library } from "./library.svelte";
@@ -120,6 +121,23 @@
 	const blocks = $derived(toBlocks(text, { safeHtml: plugins.on("html"), speakers: multi, avatarOf: speakerAvatar }));
 	const swipes = $derived(meta.swipes?.length ?? 0);
 	const swipeId = $derived(meta.swipeId ?? 0);
+	// 마지막 AI 메시지를 옆으로 쓸면 다른 응답 (5-C-4-1): 왼쪽 = 다음, 오른쪽 = 이전.
+	// 끝에서 쓸어도 새 응답은 만들지 않는다 — 요금이 드는 호출이라 잘못 쓸어서 생기지 않게 "새 응답" 단추로만 (Explicit Execution)
+	let touchFrom: { x: number; y: number } | null = null;
+	function swipeStart(e: TouchEvent) {
+		const t = e.touches[0];
+		const canSwipe = isAi && isLast && !editing && !live && !readonly && !session.busy && swipes > 1;
+		touchFrom = canSwipe && !edgeOf(t.clientX, window.innerWidth) ? { x: t.clientX, y: t.clientY } : null;
+	}
+	function swipeMove(e: TouchEvent) {
+		if (!touchFrom) return;
+		const t = e.touches[0];
+		const dir = swipeOf(touchFrom, { x: t.clientX, y: t.clientY });
+		if (!dir) return;
+		touchFrom = null;
+		if (dir === "left" && swipeId < swipes - 1) void session.swipe(msg, 1);
+		else if (dir === "right" && swipeId > 0) void session.swipe(msg, -1);
+	}
 	const model = $derived(meta.info?.model || undefined);
 	/** 응답 길이 한도에서 끊긴 답 (5-E-20-6-6) */
 	const truncated = $derived(["length", "max_tokens", "MAX_TOKENS"].includes(String((meta.info as { finishReason?: string } | undefined)?.finishReason ?? "")));
@@ -274,7 +292,7 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div bind:this={el} class="block sc-msg" class:ai={isAi} class:user={!isAi} class:sc-msg-ai={isAi} class:sc-msg-user={!isAi} class:sc-msg-hidden={meta.hidden} class:hidden={meta.hidden} class:selecting class:picked={selected} id="msg-{msg.id}" data-no={no} class:tapped onclick={tap} oncontextmenu={openMenu}>
+<div bind:this={el} class="block sc-msg" class:ai={isAi} class:user={!isAi} class:sc-msg-ai={isAi} class:sc-msg-user={!isAi} class:sc-msg-hidden={meta.hidden} class:hidden={meta.hidden} class:selecting class:picked={selected} id="msg-{msg.id}" data-no={no} class:tapped onclick={tap} oncontextmenu={openMenu} ontouchstart={swipeStart} ontouchmove={swipeMove}>
 	<div class="who sc-msg-head">
 		{#if selecting}<input class="pick" type="checkbox" checked={selected} aria-label={$_("msgItem.selectMsgAria", { values: { no } })} onclick={(e) => e.stopPropagation()} onchange={(e) => onselect?.(msg, e.currentTarget.checked)} />{/if}
 		{#if avatar !== undefined && avatarShape !== "none"}<Avatar name={msg.name ?? (isAi ? "AI" : $_("msgItem.meFallback"))} src={avatar} fit={avatarFit} shape={avatarShape} frameSrc={avatarFrameSrc} size={avatarShape === "rect" || avatarShape === "custom" ? 30 : 24} />{/if}
