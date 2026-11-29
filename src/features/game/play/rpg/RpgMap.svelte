@@ -3,13 +3,33 @@
 	// 이동은 플레이 화면의 다리(playBridge)로 보내 대사·연출이 같은 길로 나온다. 키보드·화면 읽기는 오른쪽 패널의 지도 탭이 같은 일을 한다.
 	import { _ } from "svelte-i18n";
 	import { onMount } from "svelte";
-	import { gameStore } from "$features/game/runtime/gameStore.svelte";
+	import { gameStore, assetUrl } from "$features/game/runtime/gameStore.svelte";
+	import { library } from "$features/character/library.svelte";
+	import { fileSrc } from "$shared/ipc/file";
+	import { call, commands } from "$shared/ipc/client";
 	import { runtimeStore } from "$features/game/runtime/runtimeStore.svelte";
 	import { playBridge } from "$features/game/runtime/playBridge.svelte";
 	import { layoutLocations, neighborInDirection, type Direction } from "./layout";
 	import { RpgScene, type RpgModel } from "./rpgScene";
 
+	let { sessionId }: { sessionId: string } = $props();
 	let host: HTMLDivElement | undefined = $state();
+	/** 이 플레이의 플레이어(페르소나) — 말 그림에 쓴다 */
+	let playerId = $state<string | null>(null);
+	$effect(() => {
+		const id = sessionId;
+		void call(commands.getGameSessionOptions(id), { source: "game", silent: true })
+			.then((o) => (playerId = o.playerId))
+			.catch(() => {});
+		if (!library.loaded) void library.load();
+	});
+
+	/** 인물 말 그림 (4-C-2-4): 서 있는 그림 중 normal → 첫 그림 (대화 화면 프로필과 같은 규칙) */
+	function portrait(id: string): string | null {
+		const assets = (gameStore.view?.assets.characters ?? []).filter((a) => a.characterId === id && a.usage === "standing");
+		const a = assets.find((x) => x.emotion === "normal") ?? assets[0];
+		return a ? assetUrl(a.path) : null;
+	}
 	let scene: RpgScene | null = null;
 	let ready = $state(false);
 
@@ -37,7 +57,8 @@
 			tiles: locations.map((l) => ({ id: l.id, name: l.name, cell: cells.get(l.id) ?? { x: 0, y: 0 }, here: l.id === at, reachable: canMove && l.id !== at && reachable.has(l.id) })),
 			paths: paths.map((c) => ({ from: c.fromId, to: c.toId })),
 			at,
-			people: runtimeStore.nearbyCharacters.map((c) => c.name),
+			people: runtimeStore.nearbyCharacters.map((c) => ({ name: c.name, image: portrait(c.id) })),
+			meImage: fileSrc(library.personas.find((p) => p.id === playerId)?.avatar ?? null),
 			busy: playBridge.loading || !playBridge.dispatch,
 			meLabel: $_("gameUi.meFallback").slice(0, 1),
 		};

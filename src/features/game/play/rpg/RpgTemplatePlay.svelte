@@ -9,7 +9,7 @@
 </script>
 
 <div class="rpg-play sc-game-rpg">
-	<div class="map"><RpgMap /></div>
+	<div class="map"><RpgMap {sessionId} /></div>
 	<div class="talk"><ChatTemplatePlay {gameId} {sessionId} /></div>
 </div>
 

@@ -19,8 +19,10 @@ export interface RpgModel {
 	paths: { from: string; to: string }[];
 	/** 플레이어가 있는 장소 */
 	at: string | null;
-	/** 같은 장소의 인물 이름 */
-	people: string[];
+	/** 같은 장소의 인물 (그림이 있으면 말에 그림, 없으면 첫 글자) */
+	people: { name: string; image: string | null }[];
+	/** 플레이어 그림 (페르소나 프로필) */
+	meImage: string | null;
 	/** 명령 처리 중 (누를 수 없음) */
 	busy: boolean;
 	meLabel: string;
@@ -64,8 +66,11 @@ export class RpgScene {
 	private model: RpgModel | null = null;
 	private centers = new Map<string, { x: number; y: number }>();
 	private destroyed = false;
+	private observer: ResizeObserver | null = null;
 	private tween: { from: { x: number; y: number }; to: { x: number; y: number }; t: number } | null = null;
 	private lastAt: string | null = null;
+	/** 그림 주소 → 불러온 텍스처 (실패하면 null — 첫 글자로 그린다) */
+	private textures = new Map<string, import("pixi.js").Texture | null>();
 
 	constructor(private onTap: (locationId: string) => void) {}
 
@@ -84,6 +89,9 @@ export class RpgScene {
 		this.layer = new pixi.Container();
 		app.stage.addChild(this.layer);
 		app.renderer.on("resize", () => this.draw());
+		// resizeTo는 창 크기만 본다 — 화면을 바꾸거나 패널을 열어 칸 크기만 바뀌어도 맞춘다
+		this.observer = new ResizeObserver(() => this.app?.resize());
+		this.observer.observe(host);
 		app.ticker.add((tk) => this.step(tk.deltaMS));
 		this.draw();
 	}
@@ -95,8 +103,45 @@ export class RpgScene {
 
 	destroy() {
 		this.destroyed = true;
+		this.observer?.disconnect();
 		this.app?.destroy({ removeView: true }, { children: true });
 		this.app = null;
+	}
+
+	/** 그림을 한 번만 불러 두고, 다 불러오면 다시 그린다 (게임 그림 주소가 캔버스에 못 쓰이면 첫 글자 그대로) */
+	private texture(url: string | null): import("pixi.js").Texture | null {
+		if (!url || !this.pixi) return null;
+		if (this.textures.has(url)) return this.textures.get(url) ?? null;
+		this.textures.set(url, null);
+		void this.pixi.Assets.load(url)
+			.then((tex) => {
+				this.textures.set(url, tex);
+				if (!this.destroyed) this.draw();
+			})
+			.catch(() => {});
+		return null;
+	}
+
+	/** 둥근 말: 그림이 있으면 동그랗게 자른 그림, 없으면 색 원 + 글자 */
+	private disc(r: number, image: string | null, label: string, fill: number, ring: number, textColor: number): Container {
+		const pixi = this.pixi!;
+		const c = new pixi.Container();
+		const tex = this.texture(image);
+		if (tex) {
+			const sprite = new pixi.Sprite(tex);
+			const scale = (r * 2) / Math.min(tex.width, tex.height);
+			sprite.scale.set(scale);
+			sprite.anchor.set(0.5, 0.35); // 서 있는 그림은 위쪽(얼굴)이 보이게
+			const mask = new pixi.Graphics().circle(0, 0, r).fill(0xffffff);
+			sprite.mask = mask;
+			c.addChild(mask, sprite, new pixi.Graphics().circle(0, 0, r).stroke({ width: 2, color: ring }));
+			return c;
+		}
+		c.addChild(new pixi.Graphics().circle(0, 0, r).fill(fill).stroke({ width: 2, color: ring }));
+		const text = new pixi.Text({ text: label, style: { fontSize: r * 0.85, fill: textColor, fontWeight: "600" } });
+		text.anchor.set(0.5);
+		c.addChild(text);
+		return c;
 	}
 
 	private step(ms: number) {
@@ -172,24 +217,16 @@ export class RpgScene {
 		// 같은 장소의 인물 (플레이어 옆 작은 점)
 		const here = model.at ? this.centers.get(model.at) : null;
 		if (here) {
-			model.people.slice(0, 4).forEach((name, i) => {
-				const npc = new pixi.Container();
+			model.people.slice(0, 4).forEach((person, i) => {
 				const r = Math.max(9, size * 0.09);
-				npc.addChild(new pixi.Graphics().circle(0, 0, r).fill(colors.surface2).stroke({ width: 1.5, color: colors.muted }));
-				const initial = new pixi.Text({ text: name.slice(0, 1), style: { fontSize: r, fill: colors.text } });
-				initial.anchor.set(0.5);
-				npc.addChild(initial);
+				const npc = this.disc(r, person.image, person.name.slice(0, 1), colors.surface2, colors.muted, colors.text);
 				npc.position.set(here.x + (i - (Math.min(model.people.length, 4) - 1) / 2) * r * 2.4, here.y + tileSize * 0.05);
 				layer.addChild(npc);
 			});
 
 			// 플레이어
-			const token = new pixi.Container();
 			const r = Math.max(12, size * 0.13);
-			token.addChild(new pixi.Graphics().circle(0, 0, r).fill(colors.accent).stroke({ width: 2, color: colors.surface }));
-			const me = new pixi.Text({ text: model.meLabel, style: { fontSize: r * 0.85, fill: colors.onAccent, fontWeight: "600" } });
-			me.anchor.set(0.5);
-			token.addChild(me);
+			const token = this.disc(r, model.meImage, model.meLabel, colors.accent, colors.accent, colors.onAccent);
 			const target = { x: here.x, y: here.y - tileSize * 0.18 };
 			// 장소가 바뀌었으면 이전 자리에서 걸어간다
 			if (previousToken && this.lastAt && this.lastAt !== model.at) {
