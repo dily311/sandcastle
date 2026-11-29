@@ -23,6 +23,8 @@
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { runtimeStore } from "../runtime/runtimeStore.svelte";
 	import { formatGameTime } from "./playUtils";
+	import { screenForSession, screensFor } from "./screens";
+	import { sessionScreen } from "./sessionScreen.svelte";
 
 	let { gameId, sessionId }: { gameId: string; sessionId: string } = $props();
 	const src = { source: "game" };
@@ -41,6 +43,14 @@
 		void loadOptions();
 	});
 	const DEFAULT = "";
+	// 화면 (4-B-3): 이 게임이 쓰는 기능을 모두 그리는 화면만. 하나뿐이면 고를 것이 없어 숨김
+	const gameCaps = $derived(games.caps(gameId));
+	const screenOptions = $derived(screensFor(gameCaps).map((s) => ({ value: s.id, label: $_(s.labelKey) })));
+	const currentScreen = $derived(screenForSession(sessionScreen.chosen, games.game(gameId)?.templateId, gameCaps).id);
+	function pickScreen(id: string) {
+		const fallback = screenForSession(null, games.game(gameId)?.templateId, gameCaps).id;
+		void sessionScreen.set(sessionId, id === fallback ? null : id);
+	}
 	const apiOptions = $derived([{ value: DEFAULT, label: $_("gamePlayExtra.appDefault") }, ...library.apis.map((a) => ({ value: a.id, label: `${a.name} · ${a.model}` }))]);
 	const presetOptions = $derived([{ value: DEFAULT, label: $_("gamePlayExtra.appDefault") }, ...library.presets.map((p) => ({ value: p.id, label: p.name }))]);
 	const personaOptions = $derived<ProfileOption[]>(library.personas.map((p) => ({ id: p.id, name: p.name, display: p.alias, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })));
@@ -293,6 +303,12 @@
 						<OptionLock locked={lockedPreset} from={$_("chatPanel.fromGlobal")} disabled={!lockedPreset && !shownPreset} onclick={togglePreset} />
 					</div>
 				</div>
+				{#if screenOptions.length > 1}
+					<div class="row">
+						<span>{$_("gameUi.screenLabel")}</span>
+						<Select value={currentScreen} options={screenOptions} aria-label={$_("gameUi.screenLabel")} onchange={(e) => pickScreen(e.currentTarget.value)} />
+					</div>
+				{/if}
 				<div class="row">
 					<span>{$_("gamePlayExtra.playerLabel")}</span>
 					<div class="with-btn">

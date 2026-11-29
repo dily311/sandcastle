@@ -3655,14 +3655,43 @@ where
     Ok(())
 }
 
+/// 이 플레이의 화면 id (NULL = 템플릿의 기본 화면, 4-B-3)
+pub async fn get_game_session_screen<'e, E>(executor: E, session_id: &str) -> Result<Option<String>, Error>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    let row = sqlx::query_scalar::<_, Option<String>>("SELECT screen FROM game_session_options WHERE session_id = ?")
+        .bind(session_id)
+        .fetch_optional(executor)
+        .await?;
+    Ok(row.flatten())
+}
+
+/// 이 플레이의 화면 저장. 다른 설정(API·프리셋·모델)은 그대로. 빈 값 = 템플릿의 기본 화면
+pub async fn set_game_session_screen<'e, E>(executor: E, session_id: &str, screen: Option<&str>) -> Result<(), Error>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(
+        "INSERT INTO game_session_options (session_id, screen, updated_at) VALUES (?,?,?)
+         ON CONFLICT(session_id) DO UPDATE SET screen = excluded.screen, updated_at = excluded.updated_at",
+    )
+    .bind(session_id)
+    .bind(screen.map(str::trim).filter(|s| !s.is_empty()))
+    .bind(chrono::Utc::now().timestamp_millis())
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
 /// 분기: 부모 세션의 AI 설정을 새 세션으로
 pub async fn forked_game_session_options<'e, E>(executor: E, parent_session_id: &str, new_session_id: &str) -> Result<(), Error>
 where
     E: Executor<'e, Database = Sqlite>,
 {
     sqlx::query(
-        "INSERT OR IGNORE INTO game_session_options (session_id, api_profile_id, prompt_preset_id, model, updated_at)
-         SELECT ?, api_profile_id, prompt_preset_id, model, updated_at FROM game_session_options WHERE session_id = ?",
+        "INSERT OR IGNORE INTO game_session_options (session_id, api_profile_id, prompt_preset_id, model, screen, updated_at)
+         SELECT ?, api_profile_id, prompt_preset_id, model, screen, updated_at FROM game_session_options WHERE session_id = ?",
     )
     .bind(new_session_id)
     .bind(parent_session_id)
@@ -3728,6 +3757,24 @@ mod session_options_tests {
             Some("m1"),
             "분기는 모델도 가져감"
         );
+
+        // 화면 (4-B-3): 다른 설정을 건드리지 않고, 분기가 가져감
+        assert_eq!(get_game_session_screen(&pool, "s1").await.unwrap(), None, "없으면 템플릿의 기본 화면");
+        set_game_session_screen(&pool, "s1", Some("chat")).await.unwrap();
+        assert_eq!(get_game_session_screen(&pool, "s1").await.unwrap().as_deref(), Some("chat"));
+        assert_eq!(get_game_session_model(&pool, "s1").await.unwrap().as_deref(), Some("m1"), "화면만 바뀜");
+        sqlx::query("INSERT INTO game_player_sessions (id, game_id, player_id, head_seq) VALUES ('s3', 'g', 'default', 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        forked_game_session_options(&pool, "s1", "s3").await.unwrap();
+        assert_eq!(
+            get_game_session_screen(&pool, "s3").await.unwrap().as_deref(),
+            Some("chat"),
+            "분기는 화면도 가져감"
+        );
+        set_game_session_screen(&pool, "s1", Some(" ")).await.unwrap();
+        assert_eq!(get_game_session_screen(&pool, "s1").await.unwrap(), None, "빈 값은 기본 화면으로");
         set_game_session_options(&pool, "s1", Some("api2"), None, Some("m1")).await.unwrap();
         assert_eq!(get_game_session_model(&pool, "s1").await.unwrap(), None, "API를 바꾸면 모델은 초기화");
         set_game_session_options(&pool, "s3", None, None, None).await.unwrap();

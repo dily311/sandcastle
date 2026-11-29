@@ -392,6 +392,8 @@ pub struct GameSessionOptions {
     pub prompt_preset_id: Option<String>,
     /// 이 플레이의 모델 (None = API의 기본 모델, ADR-020)
     pub model: Option<String>,
+    /// 이 플레이의 화면 id (None = 템플릿의 기본 화면, 4-B-3)
+    pub screen: Option<String>,
     pub player_id: String,
 }
 
@@ -402,12 +404,23 @@ pub async fn get_game_session_options(state: State<'_, AppState>, session_id: St
     let session = get_game_player_sessions(&state.db, &session_id).await?;
     let (api_profile_id, prompt_preset_id) = crate::db::game::get_game_session_options(&state.db, &session_id).await?;
     let model = crate::db::game::get_game_session_model(&state.db, &session_id).await?;
+    let screen = crate::db::game::get_game_session_screen(&state.db, &session_id).await?;
     Ok(GameSessionOptions {
         api_profile_id,
         prompt_preset_id,
         model,
+        screen,
         player_id: session.player_id,
     })
+}
+
+/// 이 플레이를 그릴 화면 고르기 (4-B-3). 화면만 바뀌고 게임 데이터·진행 상태는 그대로. 빈 값 = 템플릿의 기본 화면
+#[tauri::command]
+#[specta::specta]
+pub async fn set_game_session_screen(state: State<'_, AppState>, session_id: String, screen: Option<String>) -> Result<(), AppError> {
+    get_game_player_sessions(&state.db, &session_id).await?;
+    crate::db::game::set_game_session_screen(&state.db, &session_id, screen.as_deref()).await?;
+    Ok(())
 }
 
 /// 세션의 AI 설정·플레이어 페르소나 바꾸기. 비운 값은 앱 기본값.

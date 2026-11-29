@@ -133,6 +133,8 @@ export const commands = {
 	 *  플레이어를 바꿨고 지금 열린 세션이면 런타임을 다시 불러와 바로 반영한다.
 	 */
 	setGameSessionOptions: (sessionId: string, apiProfileId: string | null, promptPresetId: string | null, playerId: string | null, model: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_game_session_options", { sessionId, apiProfileId, promptPresetId, playerId, model }, options),
+	/**  이 플레이를 그릴 화면 고르기 (4-B-3). 화면만 바뀌고 게임 데이터·진행 상태는 그대로. 빈 값 = 템플릿의 기본 화면 */
+	setGameSessionScreen: (sessionId: string, screen: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_game_session_screen", { sessionId, screen }, options),
 	/**  게임 세션의 컨텍스트 사용량: 이번에 앱을 켠 뒤 마지막으로 보낸 프롬프트 기준 */
 	gameContextUsage: (sessionId: string, options?: InvokeOptions) => __TAURI_INVOKE<ContextUsage_Serialize>("game_context_usage", { sessionId }, options),
 	/**  게임 메시지 고치기 (AI 응답은 줄로 다시 나눠 화면·지난 대사에 반영) */
@@ -3067,6 +3069,8 @@ export type GameSessionOptions_Deserialize = {
 	promptPresetId?: string | null,
 	/**  이 플레이의 모델 (None = API의 기본 모델, ADR-020) */
 	model?: string | null,
+	/**  이 플레이의 화면 id (None = 템플릿의 기본 화면, 4-B-3) */
+	screen?: string | null,
 	playerId: string,
 };
 
@@ -3075,6 +3079,8 @@ export type GameSessionOptions_Serialize = {
 	promptPresetId: string | null,
 	/**  이 플레이의 모델 (None = API의 기본 모델, ADR-020) */
 	model: string | null,
+	/**  이 플레이의 화면 id (None = 템플릿의 기본 화면, 4-B-3) */
+	screen: string | null,
 	playerId: string,
 };
 

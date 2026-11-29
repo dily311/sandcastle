@@ -12,6 +12,7 @@ import type {
 } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
 import { gameStore } from "$features/game/runtime/gameStore.svelte";
+import { effectiveCaps, type Caps } from "./editor/editorCaps";
 
 const t = (k: string, values?: Record<string, string | number>) => get(_)(k, values ? { values } : undefined);
 
@@ -49,6 +50,14 @@ class Games {
 	}
 	template(id: string) {
 		return this.templates.find((t) => t.id === id);
+	}
+	/** 이 게임이 쓰는 기능: 템플릿이 허용 AND 게임 설정이 끄지 않음 (4-B-1) */
+	caps(id: string | null | undefined): Caps {
+		const g = this.game(id);
+		return effectiveCaps(
+			g ? (this.template(g.templateId)?.capabilities as Partial<Caps> | undefined) : null,
+			(g?.settingsJson as { capabilities?: Record<string, unknown> } | null)?.capabilities,
+		);
 	}
 
 	/** 게임 열기 (백엔드의 "지금 게임"을 바꿈). 세션 목록도 다시 읽음 */

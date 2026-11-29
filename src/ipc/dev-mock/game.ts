@@ -221,6 +221,10 @@ export const gameHandlers: Record<string, (a: Args) => unknown> = {
 		sessionOptions[sessionId as string] = { ...cur, apiProfileId, promptPresetId, ...(playerId ? { playerId } : {}) };
 		return null;
 	},
+	set_game_session_screen: ({ sessionId, screen }) => {
+		sessionOptions[sessionId as string] = { ...(sessionOptions[sessionId as string] ?? {}), screen: (screen as string | null) || null };
+		return null;
+	},
 	game_context_usage: () => ({
 		used: 2100,
 		system: 1400,

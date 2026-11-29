@@ -1029,7 +1029,7 @@ mod capability_tests {
         let errors: Vec<_> = validate::validate(&def).into_iter().filter(|i| i.severity == Severity::Error).collect();
         assert!(errors.is_empty(), "진단 오류 없음: {:?}", errors.iter().map(|i| &i.message).collect::<Vec<_>>());
 
-        let mut rt = GameRuntime::from_new_game(std::sync::Arc::new(def), "s".into(), "player".into()).expect("시작");
+        let mut rt = GameRuntime::from_new_game(std::sync::Arc::new(def), "s".into(), "default".into()).expect("시작");
         let render = rt.render_state();
         assert!(
             render.location_id.is_none() && render.map_id.is_none() && render.available_moves.is_empty(),
@@ -1051,6 +1051,17 @@ mod capability_tests {
             .expect("선택지");
         rt.dispatch(GameCommand::Choose { choice_id: choice }).expect("선택지 진행");
         assert!(rt.dispatch(GameCommand::AdvanceTime { minutes: 10 }).is_err(), "시간은 꺼짐");
+
+        // 화면 바꾸기 (4-B-3): 세션 옵션의 화면만 바뀌고, 다시 열면 진행 상태가 그대로다
+        let repo = repository::SqlxGameRepository::new(&pool);
+        rt.save(&repo, &game_id).await.expect("저장");
+        let before = serde_json::to_value(&rt.state).unwrap();
+        for screen in [Some("visual-novel"), Some("chat"), None] {
+            crate::db::game::set_game_session_screen(&pool, "s", screen).await.unwrap();
+            let def = std::sync::Arc::new(test_support::definition(&pool, &game_id).await);
+            let reopened = GameRuntime::load(&repo, def, "s").await.expect("다시 열기");
+            assert_eq!(serde_json::to_value(&reopened.state).unwrap(), before, "{screen:?} 화면으로 열어도 진행이 같음");
+        }
     }
 
     #[tokio::test]
