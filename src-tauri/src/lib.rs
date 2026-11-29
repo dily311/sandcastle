@@ -241,7 +241,19 @@ pub fn run() {
     });
 
     // 실행
-    builder.run(tauri::generate_context!()).expect("error while running tauri application")
+    builder
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| match event {
+            // 앱이 앞으로 돌아옴: 멈춰 있던 동안의 선톡 확인을 한 번 따라잡는다 (5-A-6-1)
+            #[cfg(mobile)]
+            tauri::RunEvent::Resumed => service::chat::proactive::catch_up(app),
+            tauri::RunEvent::WindowEvent {
+                event: tauri::WindowEvent::Focused(true),
+                ..
+            } => service::chat::proactive::catch_up(app),
+            _ => {}
+        })
 }
 
 /// 커맨드 이벤트 페이로드처럼 커맨드 시그니처에 안 나오지만 프론트가 알아야 하는 타입

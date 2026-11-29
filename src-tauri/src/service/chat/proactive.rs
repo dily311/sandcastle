@@ -32,6 +32,7 @@ pub const CHECK_MINUTES: u32 = 15;
 const MIN_GAP_MS: i64 = 2 * 3600 * 1000;
 const PER_CHARACTER_DAILY: i64 = 3;
 const TOTAL_DAILY: i64 = 10;
+const MAX_CATCH_UP_MINUTES: u32 = 120;
 
 static LOOP: LazyLock<Mutex<Option<CancellationToken>>> = LazyLock::new(Default::default);
 /// 다음 확인 시각 (ms, 0 = 확인하지 않음)
@@ -66,7 +67,7 @@ pub fn start(app: &AppHandle) {
             if SKIP_NEXT.swap(false, Ordering::Relaxed) {
                 continue;
             }
-            if let Err(e) = check(&app).await {
+            if let Err(e) = check(&app, CHECK_MINUTES).await {
                 eprintln!("[proactive] 확인 실패: {e}");
             }
         }
@@ -103,6 +104,8 @@ pub struct Candidate {
     pub today: i64,
     /// 대화의 마지막 메시지가 아직 답을 받지 못한 선톡
     pub unanswered: bool,
+    /// 이번 판정이 맡는 시간(분): 평소 15분, 돌아올 때 따라잡기는 지난 시간(2시간까지)
+    pub window: u32,
 }
 
 #[derive(Debug, PartialEq)]
@@ -136,7 +139,7 @@ pub fn decide(c: &Candidate, now: i64, total_today: i64, quiet: bool, roll: f64)
     if c.rate <= 0.0 {
         return Err(Skip::NotFree);
     }
-    if roll >= schedule::proactive_chance(c.rate, CHECK_MINUTES) {
+    if roll >= schedule::proactive_chance(c.rate, c.window) {
         return Err(Skip::Dice);
     }
     Ok(())
@@ -163,8 +166,34 @@ fn local_midnight_ms() -> i64 {
         .unwrap_or_else(|| n.timestamp_millis() - 86_400_000)
 }
 
-/// 확인 한 번: 후보마다 판정하고, 보낼 것은 작업으로 낸다
-async fn check(app: &AppHandle) -> Result<(), AppError> {
+/// 따라잡기 창: 지난 확인 예정에서 지금까지 + 한 번 몫, 2시간까지
+pub fn catch_up_window(next_at: i64, now: i64) -> u32 {
+    let late = ((now - next_at).max(0) / 60_000) as u32;
+    (late + CHECK_MINUTES).min(MAX_CATCH_UP_MINUTES)
+}
+
+/// 앱이 앞으로 돌아옴 (5-A-6-1): 확인 예정이 1분 넘게 지났으면(기기가 잠들었거나 앱이 멈춰 있었음) 지난 시간만큼 한 번 바로 확인하고 타이머를 다시 맞춘다
+pub fn catch_up(app: &AppHandle) {
+    let Some((next_at, skip)) = next_check() else { return };
+    let now = now_ms();
+    if now - next_at < 60_000 {
+        return;
+    }
+    let window = catch_up_window(next_at, now);
+    stop();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if !skip {
+            if let Err(e) = check(&app, window).await {
+                eprintln!("[proactive] 따라잡기 확인 실패: {e}");
+            }
+        }
+        start(&app);
+    });
+}
+
+/// 확인 한 번: 후보마다 판정하고, 보낼 것은 작업으로 낸다. `window`는 이번 판정이 맡는 분
+async fn check(app: &AppHandle, window: u32) -> Result<(), AppError> {
     if !plugins::is_enabled(app, FEATURE) {
         return Ok(());
     }
@@ -207,6 +236,7 @@ async fn check(app: &AppHandle) -> Result<(), AppError> {
             last_at: l.last_proactive_at,
             today: counts.get(&l.contact_id).copied().unwrap_or(0),
             unanswered,
+            window,
         };
         if decide(&c, now, total, false, roll).is_err() {
             continue;
@@ -243,7 +273,26 @@ mod tests {
             last_at: None,
             today: 0,
             unanswered: false,
+            window: CHECK_MINUTES,
         }
+    }
+
+    #[test]
+    fn catch_up_covers_the_missed_time_up_to_two_hours() {
+        let at = 100 * H;
+        assert_eq!(catch_up_window(at, at + 60_000), CHECK_MINUTES + 1);
+        assert_eq!(catch_up_window(at, at + H), 60 + CHECK_MINUTES);
+        assert_eq!(catch_up_window(at, at + 10 * H), MAX_CATCH_UP_MINUTES, "오래 비워도 2시간 몫");
+        // 창이 길수록 보낼 확률이 크고, 그래도 간격·상한은 그대로
+        let c = cand();
+        let long = Candidate {
+            window: MAX_CATCH_UP_MINUTES,
+            ..cand()
+        };
+        let roll = schedule::proactive_chance(c.rate, CHECK_MINUTES) + 0.01;
+        assert_eq!(decide(&c, at, 0, false, roll), Err(Skip::Dice));
+        assert_eq!(decide(&long, at, 0, false, roll), Ok(()));
+        assert_eq!(decide(&Candidate { last_at: Some(at - H), ..long }, at, 0, false, 0.0), Err(Skip::TooSoon));
     }
 
     #[test]
