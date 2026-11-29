@@ -112,7 +112,8 @@
 		await quickReplies.save(toInput(snap));
 	}
 	const sorters = new Map<string, Sortable>();
-	function sorterFor(set: QuickReplySet, buttons: QuickButton[]) {
+	// 템플릿에서 부르므로 상태를 바꾸지 않는다 (state_unsafe_mutation). 켜기·끄기는 아래 $effect에서
+	function sorterFor(set: QuickReplySet) {
 		let s = sorters.get(set.id);
 		if (!s) {
 			s = new Sortable((from, to) => {
@@ -125,9 +126,11 @@
 			});
 			sorters.set(set.id, s);
 		}
-		s.enabled = canReorder && buttons.length > 1;
 		return s;
 	}
+	$effect(() => {
+		for (const g of groups) sorterFor(g.set).enabled = canReorder && g.buttons.length > 1;
+	});
 
 	// ---- 편집 / 버튼 추가 다이얼로그 ----
 	let editOpen = $state(false);
@@ -193,7 +196,7 @@
 		<div class="scope-sec">
 			<span class="scope-title">{sec.title}</span>
 			{#each sec.groups as g (g.set.id)}
-				{@const sort = sorterFor(g.set, g.buttons)}
+				{@const sort = sorterFor(g.set)}
 				<details class="qr-group" class:off={!g.on} open>
 					<summary class="qr-head">
 						<ChevronRight class="caret" />
