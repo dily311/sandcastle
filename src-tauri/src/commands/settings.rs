@@ -249,6 +249,10 @@ pub async fn update_feature_setting(app: AppHandle, state: State<'_, SettingsSta
             crate::service::chat::proactive::stop();
         }
     }
+    // 기능이나 백그라운드 스위치를 끄면 미리 써 둔 선톡과 예약 알림도 (5-A-6-5)
+    if !enabled && (id == crate::sys::plugins::id::PROACTIVE || id == crate::service::chat::proactive::BACKGROUND) {
+        crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::All).await;
+    }
     // 모든 창에 먼저 알린다 (메인 창은 코어 플러그인, 위젯 창은 하위 기능). 닫을 창에 닫은 뒤 보내면
     // "잘못된 창 핸들" 오류가 나므로 알림 → 창 열고 닫기 순서
     let json = json!({"id": id, "enabled": enabled});

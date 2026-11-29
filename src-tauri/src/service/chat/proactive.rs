@@ -303,6 +303,44 @@ pub fn on_return(app: &AppHandle) {
     }
 }
 
+/// 무엇의 미리 쓴 선톡을 지울까 (5-A-6-5)
+#[derive(Debug, Clone, Copy)]
+pub enum Cancel<'a> {
+    All,
+    Conversation(&'a str),
+    Character(&'a str),
+}
+
+/// 미리 쓴 선톡을 고른다 — 순수 (시험용): (메시지 id, 대화 id, 캐릭터 id, 보일 시각) 중 지울 메시지 id
+pub fn pick_cancel(pending: &[(String, String, Option<String>, i64)], what: Cancel<'_>) -> Vec<String> {
+    pending
+        .iter()
+        .filter(|(_, conv, ch, _)| match what {
+            Cancel::All => true,
+            Cancel::Conversation(c) => conv == c,
+            Cancel::Character(c) => ch.as_deref() == Some(c),
+        })
+        .map(|(id, ..)| id.clone())
+        .collect()
+}
+
+/// 아직 보이지 않은 미리 쓴 선톡과 그 예약 알림을 지운다 (5-A-6-5). 사용자가 보지 않은 앱의 글이라 확인 없이 지운다.
+/// 그 대화에 보내기, 연락처·기능·백그라운드 스위치 끔, 건너뛰기, 대화 지우기에서 부른다. 지운 수
+pub async fn cancel_pending(app: &AppHandle, what: Cancel<'_>) -> usize {
+    let db = &app.state::<AppState>().db;
+    let Ok(pending) = phone::get_all_pending_proactive(db, now_ms()).await else {
+        return 0;
+    };
+    let ids = pick_cancel(&pending, what);
+    for id in &ids {
+        crate::service::notify::cancel_proactive(app, id);
+        if let Err(e) = crate::db::conversation::delete_message(db, id).await {
+            eprintln!("[proactive] 미리 쓴 선톡을 지우지 못함: {e}");
+        }
+    }
+    ids.len()
+}
+
 async fn plan_on_leave(app: &AppHandle) -> Result<(), AppError> {
     let skip = SKIP_NEXT.swap(false, Ordering::Relaxed);
     if skip {
@@ -579,6 +617,18 @@ mod tests {
             plan_ahead(&[full], now, schedule::week_minute(1, 23 * 60), 23 * 60, &off, 0, &mut always),
             Some((0, now + H))
         );
+    }
+
+    #[test]
+    fn cancel_picks_by_conversation_character_or_all() {
+        let p = vec![
+            ("m1".to_string(), "c-a".to_string(), Some("sera".to_string()), 1),
+            ("m2".to_string(), "c-b".to_string(), Some("aria".to_string()), 2),
+        ];
+        assert_eq!(pick_cancel(&p, Cancel::All), vec!["m1", "m2"]);
+        assert_eq!(pick_cancel(&p, Cancel::Conversation("c-b")), vec!["m2"]);
+        assert_eq!(pick_cancel(&p, Cancel::Character("sera")), vec!["m1"]);
+        assert!(pick_cancel(&p, Cancel::Character("none")).is_empty());
     }
 
     #[test]

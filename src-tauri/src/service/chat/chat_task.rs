@@ -266,6 +266,11 @@ pub async fn run(app: &AppHandle, conversation_id: &str, job: ChatJob, channel: 
         }
     }
 
+    // 사용자가 그 대화에 보내면 미리 써 둔 선톡은 맞지 않게 되므로 지운다 (5-A-6-5)
+    if matches!(job, ChatJob::Send { .. }) {
+        super::proactive::cancel_pending(app, super::proactive::Cancel::Conversation(conversation_id)).await;
+    }
+
     // 실행 기록에 보일 기능·이름: 폰 대화면 phone, 아니면 chat
     let is_phone = crate::db::conversation::get_conversation(&app.state::<AppState>().db, conversation_id)
         .await

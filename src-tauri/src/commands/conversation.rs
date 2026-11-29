@@ -82,6 +82,8 @@ pub async fn touch_conversation(state: State<'_, AppState>, id: String) -> Resul
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_conversation(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> Result<TrashItem> {
+    // 미리 써 둔 선톡의 예약 알림이 남지 않게 (5-A-6-5)
+    crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::Conversation(&id)).await;
     move_to_trash(&app, &state, TrashKind::Conversation, &id).await
 }
 

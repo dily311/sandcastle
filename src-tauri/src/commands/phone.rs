@@ -108,6 +108,9 @@ pub async fn set_phone_contact_proactive(
     if !phone::set_proactive(&state.db, who(&owner_kind, &owner_id)?, who(&contact_kind, &contact_id)?, enabled).await? {
         return Err(AppError::not_found("연락처를 찾을 수 없습니다"));
     }
+    if !enabled && contact_kind == "character" {
+        crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::Character(&contact_id)).await;
+    }
     Ok(())
 }
 
@@ -263,5 +266,9 @@ pub async fn get_proactive_check() -> Result<ProactiveCheck> {
 pub async fn set_proactive_skip(app: AppHandle, skip: bool) -> Result<ProactiveCheck> {
     crate::sys::plugins::require(&app, crate::sys::plugins::id::PROACTIVE)?;
     crate::service::chat::proactive::set_skip_next(skip);
+    // 건너뛰면 이미 써 둔 것도 (5-A-6-5)
+    if skip {
+        crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::All).await;
+    }
     Ok(proactive_check())
 }

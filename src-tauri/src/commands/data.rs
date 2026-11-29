@@ -128,6 +128,7 @@ pub async fn delete_conversations(app: AppHandle, state: State<'_, AppState>, id
     }
     let mut n = 0;
     for (i, id) in ids.iter().enumerate() {
+        crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::Conversation(id)).await;
         match move_to_trash(&app, &state, TrashKind::Conversation, id).await {
             Ok(_) => n += 1,
             Err(crate::error::AppError::NotFound { .. }) => {}

@@ -353,6 +353,14 @@ async fn proactive_candidates_counts_and_conversations() {
         phone::get_proactive_counts_since(&pool, today + day, today + 2 * day).await.unwrap(),
         vec![("c1".to_string(), 1)]
     );
+    // 아직 보이지 않은 미리 쓴 선톡 목록 (5-A-6-4·5): 보일 시각이 지나면 빠짐
+    let pending = phone::get_all_pending_proactive(&pool, today).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(
+        (pending[0].1.as_str(), pending[0].2.as_deref(), pending[0].3),
+        (phone_conv.as_str(), Some("c1"), today + day + 1000)
+    );
+    assert!(phone::get_all_pending_proactive(&pool, today + day + 1000).await.unwrap().is_empty());
     // 답하면 더는 "답 없는 선톡"이 아님
     ui::push_message(&pool, msg(&phone_conv, "user", "산책 중")).await.unwrap();
     assert!(!phone::get_phone_conversations_of(&pool, "c1").await.unwrap()[0].2);
