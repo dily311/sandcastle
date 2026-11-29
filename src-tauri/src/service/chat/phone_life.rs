@@ -92,7 +92,8 @@ Optional tags at the end of your reply (the user never sees them):\n\
 }
 
 /// 선톡 규칙 (5-A-7): 캐릭터가 지금 상태에서 먼저 보내는 짧은 메시지
-pub fn proactive_rule(life: &PhoneLife, char_name: &str, user_name: &str) -> String {
+/// `user_waiting`: 마지막 메시지가 답하지 않은 내 말(몰래 보내기 등, 5-K-1)이면 그것도 보고 먼저 연락하듯
+pub fn proactive_rule(life: &PhoneLife, char_name: &str, user_name: &str, user_waiting: bool) -> String {
     let st = &life.status;
     let doing = if st.activity.is_empty() {
         "free time".to_string()
@@ -101,7 +102,12 @@ pub fn proactive_rule(life: &PhoneLife, char_name: &str, user_name: &str) -> Str
     };
     format!(
         "[Phone status] Right now {char_name} is: {doing} (busy {busy}/100). Talkativeness: {talk}/100.
-{user_name} has not sent anything new. {char_name} picks up the phone and texts {user_name} first, on their own initiative, like a real person would at this moment: short and casual, about what they are doing, something they remembered from earlier, or just to say hi. Do not answer an old message as if it were new, and do not use <seen/> or <react>.",
+{waiting}{char_name} picks up the phone and texts {user_name} first, on their own initiative, like a real person would at this moment: short and casual, about what they are doing, something they remembered from earlier, or just to say hi. Do not use <seen/> or <react>.",
+        waiting = if user_waiting {
+            format!("{user_name}'s last messages have not been answered yet; {char_name} has just noticed them, so naturally take them into account. ")
+        } else {
+            format!("{user_name} has not sent anything new; do not answer an old message as if it were new. ")
+        },
         busy = st.busy,
         talk = life.talkativeness.clamp(0, 100),
     )
@@ -267,7 +273,11 @@ mod tests {
         assert!(deliver >= read);
         assert!(rule(&busy, "세라", "민").contains("busy 90/100"));
         assert!(rule(&asleep, "세라", "민").contains("asleep"));
-        let first = proactive_rule(&busy, "세라", "민");
+        let first = proactive_rule(&busy, "세라", "민", false);
+        assert!(
+            proactive_rule(&busy, "세라", "민", true).contains("not been answered yet"),
+            "답 안 한 내 말이 있으면 그것도 보게"
+        );
         assert!(
             first.contains("texts 민 first") && !first.contains("Willingness"),
             "선톡 규칙은 답장 규칙과 다름"

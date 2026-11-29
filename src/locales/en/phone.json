@@ -115,7 +115,11 @@
 		"favoriteChat": "Favorite",
 		"unfavoriteChat": "Remove favorite",
 		"trayQuickReply": "Quick replies",
-		"trayGhostwrite": "Ghostwrite"
+		"trayGhostwrite": "Ghostwrite",
+		"traySilent": "Send quietly",
+		"silentOff": "Stop sending quietly",
+		"silentBanner": "Sending quietly — no reply is requested",
+		"silentMark": "Sent quietly"
 	},
 	"phoneExtra": {
 		"kindPersona": "Persona",

@@ -115,7 +115,11 @@
 		"favoriteChat": "즐겨찾기",
 		"unfavoriteChat": "즐겨찾기 빼기",
 		"trayQuickReply": "빠른 답장",
-		"trayGhostwrite": "대필"
+		"trayGhostwrite": "대필",
+		"traySilent": "몰래 보내기",
+		"silentOff": "몰래 보내기 끄기",
+		"silentBanner": "몰래 보내는 중 — 답장을 부르지 않아요",
+		"silentMark": "몰래 보낸 메시지"
 	},
 	"phoneExtra": {
 		"kindPersona": "페르소나",

@@ -88,6 +88,8 @@
 	let scroller: HTMLDivElement | undefined = $state();
 	/** 입력창 옆 + 버튼 아래 메뉴 열림 여부 */
 	let plusOpen = $state(false);
+	/** 몰래 보내기 (5-K-1, ADR-039 ①): 켜 둔 동안 보내는 글은 저장만 하고 응답을 부르지 않음 (요금 없음) */
+	let silent = $state(false);
 	/** 사칭 모드: 켜면 내가 보낸 메시지가 상대방(assistant) 메시지로 전송됨 */
 	let impersonating = $state(false);
 	/** 첨부할 이미지 경로 목록 */
@@ -233,6 +235,30 @@
 					meta: {
 						sender: { type: "assistant", name: ch?.name ?? conv.title, id: ch?.id ?? null },
 						impersonated: true,
+						...(imgs.length ? { attachments: imgs } : {}),
+					},
+				}),
+				{ source: "phone" },
+			);
+			session.messages = [...session.messages, saved];
+			await library.refresh(conv.id);
+			await done();
+			return;
+		}
+		// 몰래 보내기: 내 말로 저장만 (다음 응답·선톡 때 기록에 들어감)
+		if (silent) {
+			const o = phone.prefs.owner;
+			const saved = await call(
+				commands.appendMessage({
+					conversationId: conv.id,
+					seq: (session.last?.seq ?? 0) + 1,
+					role: "user",
+					name: me?.name ?? null,
+					content: text,
+					characterId: null,
+					meta: {
+						sender: { type: "user", name: me?.name ?? null, id: o?.id ?? null, kind: o?.kind ?? null },
+						silent: true,
 						...(imgs.length ? { attachments: imgs } : {}),
 					},
 				}),
@@ -657,7 +683,7 @@
 						{#each r.lines ?? [] as l, i (i)}
 							<div class="line">
 								{#if i === (r.lines?.length ?? 0) - 1}
-									<span class="t">{#if unreadMine === r.key}<span class="read">1</span>{/if}{r.pending ? "" : r.time}</span>
+									<span class="t">{#if (r.msg?.meta as { silent?: boolean } | null | undefined)?.silent}<span class="silent-mark" title={$_("phoneUi.silentMark")}><EyeOff aria-label={$_("phoneUi.silentMark")} /></span>{/if}{#if unreadMine === r.key}<span class="read">1</span>{/if}{r.pending ? "" : r.time}</span>
 									{#if reactionOf(r.msg)}<span class="react sc-phone-reaction" aria-label={$_("phoneSchedule.reactionAria", { values: { emoji: reactionOf(r.msg) } })}>{reactionOf(r.msg)}</span>{/if}
 								{/if}
 								{#if l.kind === "photo"}
@@ -765,6 +791,12 @@
 			{/each}
 		</div>
 	{/if}
+	{#if silent}
+		<div class="imp-banner silent-banner">
+			<span><EyeOff /> {$_("phoneUi.silentBanner")}</span>
+			<button type="button" onclick={() => (silent = false)}>{$_("phoneUi.silentOff")}</button>
+		</div>
+	{/if}
 	{#if impersonating}
 		<div class="imp-banner">
 			<span><UserRoundPen /> <b>{ch?.name ?? $_("phoneUi.partnerFallback")}</b> {$_("phoneUi.impersonateBanner")}</span>
@@ -803,6 +835,10 @@
 			<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((plusOpen = false), void nudge())}>
 				<span class="tray-ic nudge"><MessageCirclePlus /></span>
 				<span>{$_("finalPolish.phoneNudge")}</span>
+			</button>
+			<button type="button" class="tray-btn" class:active={silent} onclick={() => ((silent = !silent), (impersonating = false), (plusOpen = false))}>
+				<span class="tray-ic silent-ic"><EyeOff /></span>
+				<span>{silent ? $_("phoneUi.silentOff") : $_("phoneUi.traySilent")}</span>
 			</button>
 			{#if plugins.on("slash")}
 				<button type="button" class="tray-btn" class:active={qrOpen} onclick={() => ((qrOpen = !qrOpen), (plusOpen = false))}>
@@ -1223,6 +1259,22 @@
 	}
 	.tray-ic.peek-ic {
 		background: #5856d6;
+	}
+	.tray-ic.silent-ic {
+		background: #8e8e93;
+	}
+	.silent-banner {
+		background: var(--surface-2);
+		color: var(--text-muted);
+	}
+	.silent-mark {
+		display: inline-flex;
+		margin-right: 2px;
+		color: var(--text-faint);
+	}
+	.silent-mark :global(svg) {
+		width: 11px;
+		height: 11px;
 	}
 	.tray-ic.qr-ic {
 		background: #ffcc00;

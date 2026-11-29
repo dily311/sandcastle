@@ -383,8 +383,20 @@ pub async fn get_messages(state: State<'_, AppState>, conversation_id: String, l
 
 #[tauri::command]
 #[specta::specta]
-pub async fn append_message(state: State<'_, AppState>, settings: State<'_, SettingsState<AppSetting>>, mut input: MessageInput) -> Result<Message> {
-    if input.content.is_empty() && input.role == "user" {
+pub async fn append_message(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    settings: State<'_, SettingsState<AppSetting>>,
+    mut input: MessageInput,
+) -> Result<Message> {
+    // 그림만 보내는 것은 괜찮다 (몰래 보내기, 5-K-1)
+    let has_attachments = input
+        .meta
+        .as_ref()
+        .and_then(|m| m.get("attachments"))
+        .and_then(|a| a.as_array())
+        .is_some_and(|a| !a.is_empty());
+    if input.content.is_empty() && input.role == "user" && !has_attachments {
         return Err(AppError::validation("빈 메시지는 전송할 수 없습니다", None));
     }
     // 사용자 입력은 저장 전에 정규식(user_input / stored) 적용
@@ -394,6 +406,10 @@ pub async fn append_message(state: State<'_, AppState>, settings: State<'_, Sett
         input.content = regex.apply(&input.content, RegexPlacement::UserInput, &[RegexTarget::Stored], Some(0));
     }
     let conversation_id = input.conversation_id.clone();
+    // 사용자가 그 대화에 말하면(몰래 보내기 포함) 미리 써 둔 선톡은 맞지 않게 되므로 지운다 (5-A-6-5)
+    if input.role == "user" {
+        crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::Conversation(&conversation_id)).await;
+    }
     let mes = conversation::append_message(&state.db, input).await?;
     // 메시지 업데이트 시간 업데이트
     conversation::touch_conversation(&state.db, &conversation_id).await?;

@@ -1397,7 +1397,13 @@ impl ChatManager {
             context.phone_clock = super::phone_life::shift_clock(&base, (at - now_ms()) / 60_000).or(Some(base));
         }
         match &life {
-            Some(l) if proactive => context.system_rules.push(super::phone_life::proactive_rule(l, &other.name, &me.name)),
+            Some(l) if proactive => {
+                // 마지막이 답하지 않은 내 말(몰래 보내기 등)인가 (5-K-1)
+                let user_waiting = context.history.last().is_some_and(|h| h.role == "user");
+                context
+                    .system_rules
+                    .push(super::phone_life::proactive_rule(l, &other.name, &me.name, user_waiting))
+            }
             Some(l) => context.system_rules.push(super::phone_life::rule(l, &other.name, &me.name)),
             None if proactive => return Err(AppError::validation("선톡은 폰 대화의 캐릭터 연락처에만", None).into()),
             None => {}
