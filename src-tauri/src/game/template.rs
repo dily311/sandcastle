@@ -147,6 +147,36 @@ mod tests {
             zip.by_name("data/definition.json").expect("definition.json").read_to_string(&mut text).unwrap();
             let data: crate::game::package::PackageData = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", t.id));
             assert_eq!(data.project.template_id, t.id, "패키지의 template_id가 템플릿 id와 달라야 하지 않는다");
+            // 4-B-4·4-C-3: 이 앱이 읽는 형식이고, 게임의 템플릿 API가 템플릿과 맞아야 한다
+            let mut manifest = String::new();
+            zip.by_name("manifest.json").expect("manifest.json").read_to_string(&mut manifest).unwrap();
+            let manifest: crate::game::package::Manifest = serde_json::from_str(&manifest).unwrap();
+            crate::game::package::check_format_version(&manifest.format_version).unwrap_or_else(|e| panic!("{}: {e}", t.id));
+            crate::game::package::check_api_version(&data.project.api_version, &t.api_version).unwrap_or_else(|e| panic!("{}: {e}", t.id));
+        }
+    }
+
+    /// 4-C-3: 번들 템플릿마다 — 가져오고, 진단 오류 없이, 새 게임을 시작할 수 있다 (새 템플릿을 더하면 자동으로 시험된다)
+    #[tokio::test]
+    async fn every_bundled_template_imports_and_starts() {
+        use crate::game::validate::{self, Severity};
+        for t in all() {
+            let root = tempfile::tempdir().unwrap();
+            let pool = crate::game::test_support::pool().await;
+            let bytes = package_bytes(&t.id).unwrap();
+            let game_id = crate::game::package::import_bytes(&pool, root.path(), bytes, None)
+                .await
+                .unwrap_or_else(|e| panic!("{}: 가져오기 실패 {e}", t.id));
+            let def = crate::game::test_support::definition(&pool, &game_id).await;
+            let errors: Vec<_> = validate::validate(&def).into_iter().filter(|i| i.severity == Severity::Error).collect();
+            assert!(
+                errors.is_empty(),
+                "{}: 진단 오류 {:?}",
+                t.id,
+                errors.iter().map(|i| &i.message).collect::<Vec<_>>()
+            );
+            crate::game::runtime::GameRuntime::from_new_game(std::sync::Arc::new(def), "s".into(), "default".into())
+                .unwrap_or_else(|e| panic!("{}: 새 게임 시작 실패 {e:?}", t.id));
         }
     }
 
