@@ -13,14 +13,15 @@ use crate::{
 /// 등장인물로 보는 로어북 분류 (ADR-023)
 pub const CAST_CATEGORY: &str = "캐릭터";
 
-/// 등장인물 (이름, 그 이름의 항목 id들). 켜진 로어북 '캐릭터' 분류 항목의 제목, 없으면 첫 키워드. 같은 이름은 한 사람
+/// 등장인물 (이름, 그 이름의 항목 id들). 켜진 로어북 '캐릭터' 분류 항목의 대사 이름(5-F-2-6) → 제목 → 첫 키워드. 같은 이름은 한 사람
 fn cast_entries(entries: &[crate::models::conversation::WorldInfoEntry]) -> Vec<(String, Vec<String>)> {
     let mut out: Vec<(String, Vec<String>)> = vec![];
     for e in entries.iter().filter(|e| e.enabled && e.category.trim() == CAST_CATEGORY) {
-        let name = match e.comment.trim() {
-            "" => e.keys.first().map(|k| k.trim().to_string()).unwrap_or_default(),
-            c => c.to_string(),
-        };
+        let name = [e.cast_name.trim(), e.comment.trim(), e.keys.first().map(|k| k.trim()).unwrap_or_default()]
+            .into_iter()
+            .find(|n| !n.is_empty())
+            .unwrap_or_default()
+            .to_string();
         if name.is_empty() {
             continue;
         }
@@ -226,6 +227,7 @@ mod tests {
             constant: false,
             comment: comment.into(),
             category: category.into(),
+            cast_name: String::new(),
         };
         let entries = [
             e("유나", &["유나"], "캐릭터", true),
@@ -235,6 +237,12 @@ mod tests {
             e("꺼짐", &["꺼짐"], "캐릭터", false),
         ];
         assert_eq!(cast_names(&entries), vec!["유나".to_string(), "세라".to_string()]);
+        // 대사 이름이 있으면 그것 (5-F-2-6)
+        let named = crate::models::conversation::WorldInfoEntry {
+            cast_name: "Yuna".into(),
+            ..e("유나", &["유나"], "캐릭터", true)
+        };
+        assert_eq!(cast_names(&[named]), vec!["Yuna".to_string()]);
     }
 }
 

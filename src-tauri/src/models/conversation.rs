@@ -321,6 +321,9 @@ pub struct WorldInfoEntryRow {
     /// 분류 (5-F-1)
     #[sqlx(default)]
     pub category: String,
+    /// 다인봇 대사 이름 (5-F-2-6)
+    #[sqlx(default)]
+    pub cast_name: String,
 }
 
 #[derive(Serialize, Clone, specta::Type)]
@@ -338,6 +341,8 @@ pub struct WorldInfoEntry {
     pub comment: String,
     /// 분류: 캐릭터·장소·아이템·이벤트·세계 또는 사용자가 만든 것. 빈 글 = 분류 없음 (5-F-1)
     pub category: String,
+    /// 다인봇 대사 이름: AI에게 알리고 말머리에 쓰는 이름. 비우면 제목 → 첫 키워드 (5-F-2-6)
+    pub cast_name: String,
 }
 
 impl From<WorldInfoEntryRow> for WorldInfoEntry {
@@ -353,6 +358,7 @@ impl From<WorldInfoEntryRow> for WorldInfoEntry {
             constant: r.constant != 0,
             comment: r.comment.unwrap_or_default(),
             category: r.category,
+            cast_name: r.cast_name,
         }
     }
 }
@@ -374,6 +380,9 @@ pub struct WorldInfoEntryInput {
     /// 분류 (없으면 빈 값, 5-F-1)
     #[serde(default)]
     pub category: String,
+    /// 다인봇 대사 이름 (없으면 빈 값, 5-F-2-6)
+    #[serde(default)]
+    pub cast_name: String,
 }
 
 impl From<WorldInfoEntry> for WorldInfoEntryInput {
@@ -389,6 +398,7 @@ impl From<WorldInfoEntry> for WorldInfoEntryInput {
             constant: v.constant,
             comment: v.comment,
             category: v.category,
+            cast_name: v.cast_name,
         }
     }
 }

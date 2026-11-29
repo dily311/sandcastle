@@ -102,6 +102,9 @@ struct PackEntry {
     comment: String,
     #[serde(default)]
     category: String,
+    /// 다인봇 대사 이름 (5-F-2-6, 예전 팩에는 없음)
+    #[serde(default)]
+    cast_name: String,
 }
 
 #[derive(Serialize, Deserialize, specta::Type)]
@@ -240,6 +243,7 @@ pub async fn export_pack(
             .map(|e| PackEntry {
                 comment: e.comment,
                 category: e.category,
+                cast_name: e.cast_name,
                 keys: e.keys,
                 secondary_keys: e.secondary_keys,
                 content: e.content,
@@ -405,6 +409,7 @@ async fn import_pack_inner(
                 WorldInfoEntryInput {
                     comment: e.comment,
                     category: e.category,
+                    cast_name: e.cast_name,
                     id: None,
                     book_id: book.id.clone(),
                     keys: e.keys,

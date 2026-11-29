@@ -823,7 +823,7 @@ where
 {
     let rows = sqlx::query_as::<_, WorldInfoEntryRow>(
         r#"
-        SELECT id, book_id, keys, secondary_keys, content, enabled, priority, constant, comment, category
+        SELECT id, book_id, keys, secondary_keys, content, enabled, priority, constant, comment, category, cast_name
         FROM worldinfo_entries
         WHERE enabled = 1
         AND book_id IN (
@@ -868,14 +868,14 @@ where
     let skeys_json = serde_json::to_string(&input.secondary_keys).unwrap_or_default();
 
     sqlx::query(
-        "INSERT INTO worldinfo_entries (id, book_id, keys, secondary_keys, content, enabled, priority, constant, comment, category)
-         VALUES (?,?,?,?,?,?,?,?,?,?)
+        "INSERT INTO worldinfo_entries (id, book_id, keys, secondary_keys, content, enabled, priority, constant, comment, category, cast_name)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET
            keys=excluded.keys, 
            secondary_keys=excluded.secondary_keys, 
            content=excluded.content,
            enabled=excluded.enabled, priority=excluded.priority, 
-           constant=excluded.constant, comment=excluded.comment, category=excluded.category",
+           constant=excluded.constant, comment=excluded.comment, category=excluded.category, cast_name=excluded.cast_name",
     )
     .bind(&id)
     .bind(&input.book_id)
@@ -887,12 +887,14 @@ where
     .bind(input.constant as i64)
     .bind(&input.comment)
     .bind(input.category.trim())
+    .bind(input.cast_name.trim())
     .execute(executor)
     .await?;
 
     Ok(WorldInfoEntry {
         comment: input.comment,
         category: input.category.trim().to_string(),
+        cast_name: input.cast_name.trim().to_string(),
         id,
         book_id: input.book_id,
         keys: input.keys,

@@ -122,6 +122,7 @@ async fn multi_char_prompt_lists_emotions_per_person() {
         constant: false,
         comment: "유나".into(),
         category: CAST_CATEGORY.into(),
+        cast_name: String::new(),
     };
     let plain = multi_char_prompt(&e.db, std::slice::from_ref(&entry), &[], &none)
         .await

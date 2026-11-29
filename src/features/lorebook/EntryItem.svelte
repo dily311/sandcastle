@@ -95,7 +95,8 @@
 	</div>
 	{#if open}
 		<div class="body">
-			<Field label={$_("lorebook.titleField")} hint={$_("lorebook.titleHint")}>
+			<!-- '캐릭터' 항목은 대사 이름이 비면 제목이 AI에게 가므로 "보내지 않음" 안내를 뺌 (5-F-2-6) -->
+			<Field label={$_("lorebook.titleField")} hint={draft.category.trim() === CAST_CATEGORY ? undefined : $_("lorebook.titleHint")}>
 				<Input bind:value={draft.comment} placeholder={draft.keys.join(", ") || $_("lorebook.titlePlaceholder")} />
 			</Field>
 			<Field label={$_("lorebook.catField")}>
@@ -105,6 +106,12 @@
 				</datalist>
 			</Field>
 			<!-- 다인봇 등장인물 그림 (5-F-2-5): '캐릭터' 분류이고 저장된 항목일 때 -->
+			{#if draft.category.trim() === CAST_CATEGORY}
+				<!-- 다인봇 대사 이름 (5-F-2-6): AI에게 알리고 말머리에 쓰는 이름. 비우면 제목 → 첫 키워드 -->
+				<Field label={$_("lorebook.castNameField")}>
+					<Input bind:value={draft.castName} placeholder={draft.comment.trim() || draft.keys[0] || ""} maxlength={24} />
+				</Field>
+			{/if}
 			{#if draft.category.trim() === CAST_CATEGORY && !isDraft(draft)}
 				<Field label={$_("lorebook.castField")}>
 					<CastImages entryId={draft.id} />

@@ -48,6 +48,7 @@ fn wi(id: &str, keys: &[&str], content: &str, constant: bool, priority: i64) -> 
     WorldInfoEntry {
         comment: String::new(),
         category: String::new(),
+        cast_name: String::new(),
         id: id.into(),
         book_id: "b".into(),
         keys: keys.iter().map(|s| s.to_string()).collect(),

@@ -127,7 +127,7 @@ class Lorebook {
 	// ---- 항목 ----
 	/** 아직 저장하지 않은 새 항목 (키워드를 넣으면 저장됨) */
 	addDraft(bookId: string): Entry {
-		const e: Entry = { id: `${DRAFT}${Date.now().toString(36)}`, bookId, keys: [], secondaryKeys: [], content: "", enabled: true, priority: 100, constant: false, comment: "", category: "" };
+		const e: Entry = { id: `${DRAFT}${Date.now().toString(36)}`, bookId, keys: [], secondaryKeys: [], content: "", enabled: true, priority: 100, constant: false, comment: "", category: "", castName: "" };
 		this.entries[bookId] = [e, ...(this.entries[bookId] ?? [])];
 		return e;
 	}

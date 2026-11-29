@@ -700,6 +700,7 @@
 		"charFallback": "Character"
 	},
 	"lorebook": {
+		"castNameField": "Speaker name",
 		"castField": "Cast images",
 		"castDefault": "Default",
 		"castEmotionAria": "Emotion name",

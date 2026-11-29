@@ -6677,6 +6677,8 @@ export type WorldInfoEntry = {
 	comment: string,
 	/**  분류: 캐릭터·장소·아이템·이벤트·세계 또는 사용자가 만든 것. 빈 글 = 분류 없음 (5-F-1) */
 	category: string,
+	/**  다인봇 대사 이름: AI에게 알리고 말머리에 쓰는 이름. 비우면 제목 → 첫 키워드 (5-F-2-6) */
+	castName: string,
 };
 
 export type WorldInfoEntryInput = WorldInfoEntryInput_Serialize | WorldInfoEntryInput_Deserialize;
@@ -6694,6 +6696,8 @@ export type WorldInfoEntryInput_Deserialize = {
 	comment?: string,
 	/**  분류 (없으면 빈 값, 5-F-1) */
 	category?: string,
+	/**  다인봇 대사 이름 (없으면 빈 값, 5-F-2-6) */
+	castName?: string,
 };
 
 export type WorldInfoEntryInput_Serialize = {
@@ -6709,6 +6713,8 @@ export type WorldInfoEntryInput_Serialize = {
 	comment: string,
 	/**  분류 (없으면 빈 값, 5-F-1) */
 	category: string,
+	/**  다인봇 대사 이름 (없으면 빈 값, 5-F-2-6) */
+	castName: string,
 };
 
 /**  로어북(월드인포) 스캔 설정 */
