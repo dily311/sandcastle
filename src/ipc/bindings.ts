@@ -6212,6 +6212,10 @@ export type TranscriptEntry_Deserialize = {
 	role?: string | null,
 	/**  Message일 때 어느 게임 대화의 메시지인지 */
 	conversationId?: string | null,
+	/**  Moved일 때 도착한 장소 */
+	locationId?: string | null,
+	/**  Chose일 때 고른 선택지 */
+	choiceId?: string | null,
 	lines: StageLine_Deserialize[],
 };
 
@@ -6225,10 +6229,18 @@ export type TranscriptEntry_Serialize = {
 	role: string | null,
 	/**  Message일 때 어느 게임 대화의 메시지인지 */
 	conversationId: string | null,
+	/**  Moved일 때 도착한 장소 */
+	locationId: string | null,
+	/**  Chose일 때 고른 선택지 */
+	choiceId: string | null,
 	lines: StageLine_Serialize[],
 };
 
-export type TranscriptKind = "sceneScript" | "message";
+export type TranscriptKind = "sceneScript" | "message" | 
+/**  장소 이동 (다시 볼 때 짧은 서술로). 줄은 비어 있고 location_id만 */
+"moved" | 
+/**  고른 선택지 (다시 볼 때 플레이어의 말로). 줄은 비어 있고 choice_id만 — 글은 게임 데이터에서 찾는다 */
+"chose";
 
 export type TranscriptPage = TranscriptPage_Serialize | TranscriptPage_Deserialize;
 

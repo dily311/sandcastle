@@ -254,8 +254,51 @@ export function getConnectionRequirement(
 	return { isMet, label };
 }
 
-/** 이어하기 때 보여 줄 첫 줄: 마지막으로 플레이어가 한 말(고른 선택지·직접 쓴 말)의 자리. 없으면 처음(0) */
-export function lastPlayerLine(lines: StageLine[]): number {
-	for (let i = lines.length - 1; i >= 0; i -= 1) if (lines[i].speaker === "player") return i;
-	return 0;
+/** 기록 항목 (read_transcript의 항목 중 여기서 쓰는 것) */
+export interface ReplayEntry {
+	kind: "sceneScript" | "message" | "moved" | "chose";
+	locationId?: string | null;
+	choiceId?: string | null;
+	lines: unknown[];
+}
+
+/**
+ * 다시 볼 기록을 대사창 줄로 (이어하기·대화 화면).
+ * - 장소 이동은 "○○(으)로 이동했다." 서술 한 줄, 고른 선택지는 플레이어의 말
+ * - 선택지가 씬을 이어 AI에 같은 글을 보낸 경우(바로 뒤 플레이어 말이 같은 글)는 한 번만
+ * - start: 마지막으로 플레이어가 한 말의 자리, 없으면 마지막 대본·대화의 처음 — 이미 본 것을 처음부터 다시 틀지 않는다
+ */
+export function replayScript(
+	entries: ReplayEntry[],
+	view: { locations: { id: string; name: string }[]; scenes: { choices: { id: string; text: string }[] }[] } | null | undefined,
+): { lines: StageLine[]; start: number } {
+	const lines: StageLine[] = [];
+	let lastPlayer = -1;
+	let lastBlock = 0;
+	const choiceText = (id: string) => view?.scenes.flatMap((sc) => sc.choices).find((c) => c.id === id)?.text;
+	entries.forEach((e, i) => {
+		if (e.kind === "moved") {
+			const name = view?.locations.find((l) => l.id === e.locationId)?.name;
+			if (name) lines.push({ kind: LineKind.Narration, speaker: null, text: t("gamePlayUtils.movedTo", { name, particle: directionParticle(name) }), cues: [] });
+			return;
+		}
+		if (e.kind === "chose") {
+			const text = e.choiceId ? choiceText(e.choiceId) : undefined;
+			const next = entries[i + 1];
+			const said = next?.kind === "message" && (next.lines as StageLine[]).some((l) => l.speaker === "player" && l.text.trim() === text?.trim());
+			if (text && !said) {
+				lastPlayer = lines.length;
+				lines.push({ kind: LineKind.Dialogue, speaker: "player", text, cues: [] });
+			}
+			return;
+		}
+		const folded = foldDirectionLines(e.lines as StageLine[]);
+		if (!folded.length) return;
+		lastBlock = lines.length;
+		folded.forEach((l, j) => {
+			if (l.speaker === "player") lastPlayer = lines.length + j;
+		});
+		lines.push(...folded);
+	});
+	return { lines, start: lastPlayer >= 0 ? lastPlayer : lastBlock };
 }

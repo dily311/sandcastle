@@ -15,6 +15,7 @@
 	import { playBridge } from "$features/game/runtime/playBridge.svelte";
 	import { reportGameError } from "$features/game/errors";
 	import type { PlayScreenProps } from "../screens";
+	import { replayScript } from "../playUtils";
 
 	let { gameId, sessionId }: PlayScreenProps = $props();
 
@@ -37,13 +38,11 @@
 	const choices = $derived(activeNpcId ? [] : (runtimeStore.currentChoices ?? []));
 	const idle = $derived(!sceneOpen && !activeNpcId);
 
-	/** 화면에 보일 줄: 연출만 있는 줄·빈 줄은 뺌 */
+	/** 화면에 보일 줄: 이동은 서술, 고른 선택지는 내 말 (비주얼노벨 이어하기와 같은 규칙). 빈 줄은 뺌 */
 	const lines = $derived(
-		entries.flatMap((e) =>
-			e.lines
-				.filter((l) => l.text?.trim())
-				.map((l, i) => ({ key: `${e.seq}:${i}`, speaker: l.speaker, text: l.text, mine: l.speaker === "player" || (e.kind === "message" && e.role === "user") })),
-		),
+		replayScript(entries, gameStore.view)
+			.lines.filter((l) => l.text?.trim())
+			.map((l, i) => ({ key: i, speaker: l.speaker, text: l.text, mine: l.speaker === "player" })),
 	);
 
 	function character(id: string | null) {

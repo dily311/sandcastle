@@ -19,6 +19,10 @@ use sqlx::SqlitePool;
 pub enum TranscriptKind {
     SceneScript,
     Message,
+    /// 장소 이동 (다시 볼 때 짧은 서술로). 줄은 비어 있고 location_id만
+    Moved,
+    /// 고른 선택지 (다시 볼 때 플레이어의 말로). 줄은 비어 있고 choice_id만 — 글은 게임 데이터에서 찾는다
+    Chose,
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -33,6 +37,10 @@ pub struct TranscriptEntry {
     pub role: Option<String>,
     /// Message일 때 어느 게임 대화의 메시지인지
     pub conversation_id: Option<String>,
+    /// Moved일 때 도착한 장소
+    pub location_id: Option<String>,
+    /// Chose일 때 고른 선택지
+    pub choice_id: Option<String>,
     pub lines: Vec<StageLine>,
 }
 
@@ -62,8 +70,36 @@ pub fn entries_from_journal(rows: &[GameJournal]) -> Vec<TranscriptEntry> {
     for r in rows {
         let payload = &r.payload_json;
         let text = |k: &str| payload.get(k).and_then(|v| v.as_str()).map(str::to_string);
+        let event_type = payload.get("type").and_then(|t| t.as_str());
+        // 이동·선택은 줄 없이 무엇이 있었는지만 (화면이 장소 이름·선택지 글로 줄을 만든다)
+        let marker = |kind, location_id, choice_id| TranscriptEntry {
+            seq: r.seq,
+            game_time: r.game_time,
+            kind,
+            scene_id: None,
+            role: None,
+            conversation_id: None,
+            location_id,
+            choice_id,
+            lines: vec![],
+        };
+        match (r.kind.as_str(), event_type) {
+            ("event", Some("locationChanged")) => {
+                if let Some(to) = text("to") {
+                    out.push(marker(TranscriptKind::Moved, Some(to), None));
+                }
+                continue;
+            }
+            ("event", Some("choiceMade")) => {
+                if let Some(id) = text("choiceId") {
+                    out.push(marker(TranscriptKind::Chose, None, Some(id)));
+                }
+                continue;
+            }
+            _ => {}
+        }
         let (kind, scene_id, role, conversation_id) = match r.kind.as_str() {
-            "event" if payload.get("type").and_then(|t| t.as_str()) == Some("sceneScript") => (TranscriptKind::SceneScript, text("sceneId"), None, None),
+            "event" if event_type == Some("sceneScript") => (TranscriptKind::SceneScript, text("sceneId"), None, None),
             "message" => (TranscriptKind::Message, None, text("role"), text("conversationId")),
             _ => continue,
         };
@@ -80,6 +116,8 @@ pub fn entries_from_journal(rows: &[GameJournal]) -> Vec<TranscriptEntry> {
             scene_id,
             role,
             conversation_id,
+            location_id: None,
+            choice_id: None,
             lines,
         });
     }
@@ -138,10 +176,12 @@ fn is_anchor(row: &GameJournal, scope: &CurrentScope) -> bool {
 }
 
 fn in_scope(e: &TranscriptEntry, scope: &CurrentScope) -> bool {
+    // 이동·선택은 "지금 씬·대화"의 기록(대사 기록 창)에는 넣지 않는다
     match scope {
         CurrentScope::Scene { scene_id, conversation_ids } => match e.kind {
             TranscriptKind::SceneScript => e.scene_id.as_deref() == Some(scene_id.as_str()),
             TranscriptKind::Message => e.conversation_id.as_ref().is_some_and(|c| conversation_ids.contains(c)),
+            TranscriptKind::Moved | TranscriptKind::Chose => false,
         },
         CurrentScope::Talk { conversation_id, .. } => e.kind == TranscriptKind::Message && e.conversation_id.is_some() && e.conversation_id == *conversation_id,
     }
@@ -314,10 +354,39 @@ mod tests {
             row(6, "message", json!({ "role": "user" })), // 줄이 없는 옛 항목
         ];
         let e = entries_from_journal(&rows);
-        assert_eq!(e.iter().map(|x| x.seq).collect::<Vec<_>>(), vec![1, 3]); // 오름차순, 텍스트가 있는 것만
+        assert_eq!(e.iter().map(|x| x.seq).collect::<Vec<_>>(), vec![1, 3]); // 오름차순, 텍스트가 있는 것만 (moveTo 명령은 기록이 아님)
         assert_eq!(e[0].kind, TranscriptKind::SceneScript);
         assert_eq!(e[0].scene_id.as_deref(), Some("sc1"));
         assert_eq!(e[1].role.as_deref(), Some("assistant"));
+    }
+
+    #[test]
+    fn moves_and_choices_become_markers() {
+        let rows = vec![
+            row(1, "event", json!({ "type": "sceneScript", "sceneId": "sc1", "lines": [line("대본")] })),
+            row(2, "command", json!({ "type": "choose", "choiceId": "c1" })),
+            row(
+                3,
+                "event",
+                json!({ "type": "choiceMade", "choiceId": "c1", "nextSceneId": null, "effect": null, "continuesScene": false }),
+            ),
+            row(4, "event", json!({ "type": "locationChanged", "from": "l1", "to": "l2" })),
+            row(5, "event", json!({ "type": "locationChanged", "from": "l2" })), // 도착지 없는 옛 형식은 건너뜀
+        ];
+        let e = entries_from_journal(&rows);
+        assert_eq!(
+            e.iter().map(|x| (x.seq, x.kind)).collect::<Vec<_>>(),
+            vec![(1, TranscriptKind::SceneScript), (3, TranscriptKind::Chose), (4, TranscriptKind::Moved)]
+        );
+        assert_eq!(e[1].choice_id.as_deref(), Some("c1"));
+        assert_eq!(e[2].location_id.as_deref(), Some("l2"));
+        assert!(e[1].lines.is_empty() && e[2].lines.is_empty());
+        // 지금 씬 기록(대사 기록 창)에는 들어가지 않음
+        let scope = CurrentScope::Scene {
+            scene_id: "sc1".into(),
+            conversation_ids: vec![],
+        };
+        assert_eq!(current_entries(&rows, &scope).len(), 1);
     }
 
     #[test]

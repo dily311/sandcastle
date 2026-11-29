@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GameDefinition, RenderState } from "$features/game/types";
-import { formatGameTime, getConnectionRequirement, lastPlayerLine, normalizeCueType } from "./playUtils";
+import { formatGameTime, getConnectionRequirement, normalizeCueType, replayScript } from "./playUtils";
 
 describe("formatGameTime", () => {
 	it("초를 하루 기준 HH:MM으로 바꾼다", () => {
@@ -97,11 +97,48 @@ describe("itemGainLines", () => {
 	});
 });
 
-describe("lastPlayerLine (이어하기 첫 줄)", () => {
-	const line = (speaker: string | null, text: string) => ({ kind: speaker ? "dialogue" : "narration", speaker, text, cues: [] }) as unknown as StageLine;
-	it("마지막 플레이어 줄부터, 없으면 처음부터", () => {
-		expect(lastPlayerLine([line(null, "대본"), line("player", "첫 말"), line("gc1", "대답"), line("player", "둘째 말"), line("gc1", "또 대답")])).toBe(3);
-		expect(lastPlayerLine([line(null, "대본"), line("gc1", "대사")])).toBe(0);
-		expect(lastPlayerLine([])).toBe(0);
+describe("replayScript (다시 볼 기록)", () => {
+	const line = (speaker: string | null, text: string) => ({ kind: speaker ? "dialogue" : "narration", speaker, text, cues: [] });
+	const view = { locations: [{ id: "l2", name: "오두막" }], scenes: [{ choices: [{ id: "c1", text: "따라간다" }, { id: "c2", text: "기다린다" }] }] };
+	it("이동은 서술로, 고른 선택지는 플레이어 말로 이어 붙이고, 마지막 플레이어 말부터", () => {
+		const r = replayScript(
+			[
+				{ kind: "sceneScript", lines: [line(null, "대본")] },
+				{ kind: "chose", choiceId: "c1", lines: [] },
+				{ kind: "moved", locationId: "l2", lines: [] },
+				{ kind: "sceneScript", lines: [line(null, "오두막 안"), line("gc1", "쉬어요")] },
+			],
+			view,
+		);
+		expect(r.lines.map((l) => l.speaker)).toEqual([null, "player", null, null, "gc1"]);
+		expect(r.lines[1].text).toBe("따라간다");
+		expect(r.lines[2].text).toContain("오두막"); // 이동 서술
+		expect(r.lines[3].text).toBe("오두막 안");
+		expect(r.start).toBe(1);
+	});
+	it("씬을 잇는 선택지가 같은 글로 AI에 보내졌으면 한 번만", () => {
+		const r = replayScript(
+			[
+				{ kind: "chose", choiceId: "c2", lines: [] },
+				{ kind: "message", lines: [line("player", "기다린다")] },
+				{ kind: "message", lines: [line("gc1", "그래요")] },
+			],
+			view,
+		);
+		expect(r.lines.filter((l) => l.speaker === "player")).toHaveLength(1);
+		expect(r.start).toBe(0);
+	});
+	it("플레이어 말이 없으면 마지막 대본의 처음부터, 모르는 장소·선택지는 건너뜀", () => {
+		const r = replayScript(
+			[
+				{ kind: "sceneScript", lines: [line(null, "앞 씬")] },
+				{ kind: "moved", locationId: "없음", lines: [] },
+				{ kind: "chose", choiceId: "없음", lines: [] },
+				{ kind: "sceneScript", lines: [line(null, "새 씬 1"), line(null, "새 씬 2")] },
+			],
+			view,
+		);
+		expect(r.lines).toHaveLength(3);
+		expect(r.start).toBe(1);
 	});
 });

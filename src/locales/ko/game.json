@@ -287,6 +287,7 @@
 		"timePeriodFallback": "시간대",
 		"weatherFallback": "날씨",
 		"itemGainedOne": "{name}{particle} 얻었다.",
+		"movedTo": "{name}{particle} 이동했다.",
 		"itemGainedCount": "{name} {count}개를 얻었다.",
 		"durationHours": "{h}시간",
 		"durationMinutes": "{m}분",

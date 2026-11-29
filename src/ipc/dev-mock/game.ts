@@ -191,7 +191,15 @@ export const gameHandlers: Record<string, (a: Args) => unknown> = {
 	}),
 	read_journal: () => [],
 	read_transcript: () => ({
-		entries: [{ seq: 1, gameTime: 8 * 3600, kind: "sceneScript", sceneId: "s1", role: null, lines: intro[0].lines }],
+		// 이어하기 확인용: 대본 → 선택지 → 이동 → 다음 씬 대본 → 플레이어 말 → 대답
+		entries: [
+			{ seq: 1, gameTime: 8 * 3600, kind: "sceneScript", sceneId: "s1", role: null, conversationId: null, locationId: null, choiceId: null, lines: intro[0].lines },
+			{ seq: 3, gameTime: 8 * 3600, kind: "chose", sceneId: null, role: null, conversationId: null, locationId: null, choiceId: "c1", lines: [] },
+			{ seq: 4, gameTime: 8 * 3600, kind: "moved", sceneId: null, role: null, conversationId: null, locationId: "l2", choiceId: null, lines: [] },
+			{ seq: 5, gameTime: 8 * 3600, kind: "sceneScript", sceneId: "s2", role: null, conversationId: null, locationId: null, choiceId: null, lines: [line("narration", null, "작은 오두막 안, 장작이 타닥거린다."), line("dialogue", "gc1", "여기서 쉬어요. 차를 내올게요.")] },
+			{ seq: 7, gameTime: 8 * 3600, kind: "message", sceneId: null, role: "user", conversationId: "gconv1", locationId: null, choiceId: null, lines: [line("dialogue", "player", "여기가 어디죠?")] },
+			{ seq: 8, gameTime: 8 * 3600, kind: "message", sceneId: null, role: "assistant", conversationId: "gconv1", locationId: null, choiceId: null, lines: [line("dialogue", "gc1", "엘도리아 숲의 제 오두막이에요.")] },
+		],
 		hasMore: false,
 		oldestSeq: 1,
 	}),
