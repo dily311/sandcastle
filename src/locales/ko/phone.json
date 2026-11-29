@@ -155,7 +155,10 @@
 		"stickerDescHint": "뜻은 이모티콘을 보낼 때 AI에게 같이 가요. 이름은 「팩/이름」으로 쓰여요.",
 		"stickerNoPacks": "팩이 없어요. 새 팩에서 그림을 골라 만드세요.",
 		"stickerSummary": "팩 {packs}개 · 이모티콘 {count}개",
-		"silentChip": "몰래 보냄"
+		"silentChip": "몰래 보냄",
+		"panelSchedule": "일과",
+		"scheduleOf": "{name}의 일과",
+		"scheduleNoFocus": "채팅방이나 친구 프로필을 열면 그 캐릭터의 일과가 보여요."
 	},
 	"phoneExtra": {
 		"kindPersona": "페르소나",

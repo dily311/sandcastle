@@ -23,7 +23,7 @@
 	import type { AvatarFit } from "$ipc/bindings";
 	import { phone, type PhoneProfileData, type Who } from "./phone.svelte";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
-	import ScheduleCard from "./ScheduleCard.svelte";
+	import ScheduleDot from "./ScheduleDot.svelte";
 	import { gradientCss, gradientOf } from "$shared/ui/backgrounds";
 	import { theme } from "$app/theme.svelte";
 
@@ -53,9 +53,6 @@
 	const DEFAULT_COVER =
 		"linear-gradient(165deg, #3c3a44 0%, #5c5358 38%, #342f36 72%, #1d1b20 100%)";
 
-	const contactProactive = $derived(
-		target.who ? (phone.contacts.find((c) => c.contactKind === target.who?.kind && c.contactId === target.who?.id)?.proactive ?? false) : false,
-	);
 	const contactStatus = $derived(
 		target.who ? (phone.contacts.find((c) => c.contactKind === target.who?.kind && c.contactId === target.who?.id)?.status ?? "") : "",
 	);
@@ -319,9 +316,9 @@
 		<button type="button" class="kk-status" title={$_("phoneProfileUi.editStatusTitle")} onclick={openEdit}>
 			{displayStatus || $_("phoneProfileUi.emptyStatusPrompt")}
 		</button>
-		<!-- 일과·호감도 (5-A-3): 캐릭터 연락처만 -->
+		<!-- 지금 상태 (색 원) — 일과·먼저 연락은 오른쪽 패널 "일과" 탭으로 (5-M-3) -->
 		{#if target.who?.kind === "character"}
-			<ScheduleCard characterId={target.who.id} who={target.who} proactive={contactProactive} />
+			<div class="kk-now"><ScheduleDot characterId={target.who.id} /></div>
 		{/if}
 	</section>
 
@@ -754,5 +751,10 @@
 		gap: 8px;
 		padding: 10px 16px 18px;
 		border-top: 1px solid var(--border);
+	}
+	.kk-now {
+		display: flex;
+		justify-content: center;
+		margin-top: var(--space-2);
 	}
 </style>

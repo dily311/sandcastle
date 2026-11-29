@@ -155,7 +155,10 @@
 		"stickerDescHint": "The meaning is sent to the AI with the emoticon. Names are used as “pack/name”.",
 		"stickerNoPacks": "No packs yet. Pick images under New pack to make one.",
 		"stickerSummary": "{packs} packs · {count} emoticons",
-		"silentChip": "Sent quietly"
+		"silentChip": "Sent quietly",
+		"panelSchedule": "Schedule",
+		"scheduleOf": "{name}'s schedule",
+		"scheduleNoFocus": "Open a chat or a friend's profile to see that character's schedule."
 	},
 	"phoneExtra": {
 		"kindPersona": "Persona",

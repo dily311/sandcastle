@@ -14,6 +14,7 @@
 	import { library, type Conversation } from "$features/character/library.svelte";
 	import { lookup, phone, type Who } from "./phone.svelte";
 	import PhoneSettings from "./PhoneSettings.svelte";
+	import ScheduleCard from "./ScheduleCard.svelte";
 
 	let {
 		room,
@@ -22,8 +23,11 @@
 		onjump,
 		oncard,
 		draft,
+		focus = null,
 	}: {
 		room: Conversation | null;
+		/** 일과 탭의 상대 (5-M-3): 열어 둔 프로필 또는 채팅방 상대 */
+		focus?: Who | null;
 		session: ChatSession | null;
 		onopen: (id: string, messageId?: string) => void;
 		onjump?: (messageId: string, mark?: ChatBookmark) => void;
@@ -69,7 +73,20 @@
 	});
 </script>
 
-{#if conv && session && shared.has(panel.tab)}
+{#if panel.tab === "schedule"}
+	<!-- 일과 (5-M-3): 프로필에서 옮김 — 지금 상태·요일별 일과·고치기·되돌리기·먼저 연락 -->
+	{@const who = focus ? lookup(focus) : null}
+	<div class="panel-body">
+		{#if focus && who}
+			<section>
+				<h4>{$_("phoneUi.scheduleOf", { values: { name: who.name } })}</h4>
+				<ScheduleCard characterId={focus.id} who={focus} proactive={phone.contacts.find((c) => c.contactKind === focus.kind && c.contactId === focus.id)?.proactive ?? false} />
+			</section>
+		{:else}
+			<p class="hint">{$_("phoneUi.scheduleNoFocus")}</p>
+		{/if}
+	</div>
+{:else if conv && session && shared.has(panel.tab)}
 	<ChatPanel {conv} {session} {chapters} onjump={onjump ?? (() => {})} {oncard} {onopen} {me} {draft} />
 {:else if shared.has(panel.tab)}
 	<div class="panel-body">

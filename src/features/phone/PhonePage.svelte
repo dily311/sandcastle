@@ -30,7 +30,7 @@
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import SidePanel from "$app/SidePanel.svelte";
 	import { panel } from "$app/panel.svelte";
-	import { Bookmark, Database, GitBranch, Gauge, Images, Info, ListTree, SlidersHorizontal, SpellCheck, Zap } from "@lucide/svelte";
+	import { Bookmark, CalendarClock, Database, GitBranch, Gauge, Images, Info, ListTree, SlidersHorizontal, SpellCheck, Zap } from "@lucide/svelte";
 	import { ChatSession } from "$features/character/session.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openChatWindow, openMessengerWindow } from "$app/windows/open";
@@ -113,6 +113,10 @@
 			.filter((g) => g.entries.length > 0);
 	});
 
+	// 오른쪽 패널 "일과" 탭 (5-M-3): 열어 둔 프로필의 상대, 없으면 채팅방 상대 (캐릭터만)
+	const focusWho = $derived<Who | null>(viewingProfile?.target.who ?? (room ? phone.contactOf(room) : null));
+	const scheduleTab = $derived((plugins.on("schedule") || phoneOptions.proactive) && focusWho?.kind === "character");
+
 	// 오른쪽 패널: 채팅방을 열면 ChatView와 동일한 탭 구성 + 폰 정보
 	$effect(() =>
 		panel.register([
@@ -130,6 +134,7 @@
 						...(plugins.on("status") ? [{ id: "status", label: $_("chatView.tabStatus"), icon: Variable }] : []),
 					]
 				: []),
+			...(scheduleTab ? [{ id: "schedule", label: $_("phoneUi.panelSchedule"), icon: CalendarClock }] : []),
 			{ id: "info", label: $_("phoneUi.panelInfo"), icon: Info },
 		]),
 	);
@@ -538,7 +543,7 @@
 	</div>
 </div>
 {#if panel.open && ready && !messenger}
-	<SidePanel label={$_("phoneUi.panelAria")}><PhonePanel {room} session={roomSession} onopen={openRoom} onjump={jumpInRoom} oncard={cardFromPanel} draft={roomDraft} /></SidePanel>
+	<SidePanel label={$_("phoneUi.panelAria")}><PhonePanel {room} focus={focusWho} session={roomSession} onopen={openRoom} onjump={jumpInRoom} oncard={cardFromPanel} draft={roomDraft} /></SidePanel>
 {/if}
 </div>
 
