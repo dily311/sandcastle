@@ -340,6 +340,10 @@
 			"nightWork": "야간 작업",
 			"gym": "운동"
 		},
-		"reactionAria": "반응 {emoji}"
+		"reactionAria": "반응 {emoji}",
+		"proactive": "먼저 연락",
+		"nextCheck": "다음 확인 {time}",
+		"skip": "이번은 건너뛰기",
+		"unskip": "건너뛰기 취소"
 	}
 }

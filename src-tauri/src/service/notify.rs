@@ -77,6 +77,8 @@ pub fn localize_pair(target_name: &str, body: &str, lang: &str) -> (String, Stri
         other => {
             if let Some(who) = other.strip_suffix("의 응답이 도착함") {
                 format!("Reply from {who} arrived")
+            } else if let Some(who) = other.strip_suffix("에게서 메시지가 옴") {
+                format!("New message from {who}")
             } else if let Some(n) = other.strip_prefix("드라이브 동기화 파일 ").and_then(|s| s.strip_suffix("개를 삭제했습니다")) {
                 format!("Deleted {n} sync files from Google Drive")
             } else if let Some(reason) = other.strip_prefix("드라이브 데이터 삭제 실패: ") {
@@ -167,6 +169,11 @@ fn read_cfg_and_lang(app: &AppHandle) -> (Option<DoneNotify>, String) {
 /// 응답이 도착함 (켜져 있고 앱이 가려져 있을 때만). 실패해도 대화에는 영향 없음
 pub fn reply_done(app: &AppHandle, char_name: &str) {
     notify_kind(app, NotifyKind::Reply, char_name, &format!("{char_name}의 응답이 도착함"));
+}
+
+/// 캐릭터가 먼저 보낸 메시지(선톡, 5-A-8). 응답 알림과 같은 종류·조용한 시간을 따른다
+pub fn proactive_arrived(app: &AppHandle, char_name: &str) {
+    notify_kind(app, NotifyKind::Reply, char_name, &format!("{char_name}에게서 메시지가 옴"));
 }
 
 /// 일반 작업이 끝남 (켜져 있고 앱이 가려져 있을 때만). 실패해도 작업 결과에는 영향 없음
@@ -417,6 +424,11 @@ mod tests {
         assert_eq!(
             localize_pair("아리아", "아리아의 응답이 도착함", "en"),
             ("아리아".into(), "Reply from 아리아 arrived".into())
+        );
+        assert_eq!(
+            localize_pair("아리아", "아리아에게서 메시지가 옴", "en"),
+            ("아리아".into(), "New message from 아리아".into()),
+            "선톡 알림 (5-A-8)"
         );
         assert_eq!(
             localize_pair("게임 대화", "캐릭터 응답이 도착함", "en"),

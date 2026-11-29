@@ -77,6 +77,9 @@ export const commands = {
 	/**  캐릭터의 스케줄 칸 (5-A) */
 	getPhoneSchedule: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ScheduleSlot_Serialize[]>("get_phone_schedule", { characterId }, options),
 	phoneScheduleStatuses: (characterIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<PhoneScheduleStatus_Serialize[]>("phone_schedule_statuses", { characterIds }, options),
+	getProactiveCheck: (options?: InvokeOptions) => __TAURI_INVOKE<ProactiveCheck_Serialize>("get_proactive_check", undefined, options),
+	/**  다음 선톡 확인 한 번 건너뛰기 (다시 부르면 `skip = false`로 취소) */
+	setProactiveSkip: (skip: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ProactiveCheck_Serialize>("set_proactive_skip", { skip }, options),
 	/**  캐릭터의 스케줄 저장 (빈 목록이면 스케줄 없음) */
 	setPhoneSchedule: (characterId: string, slots: ScheduleSlot_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_schedule", { characterId, slots }, options),
 	/**  엿보기: 캐릭터 폰의 대화를 AI가 두 사람 몫 모두 이어서 씀. 새로 저장된 메시지들을 돌려준다 */
@@ -4735,6 +4738,21 @@ export type PostProcessResult = {
 	/**  이 플러그인이 글을 바꿨나 */
 	changed: boolean,
 	notes: PluginNote[],
+};
+
+/**  선톡 다음 확인 (5-A-8). 타이머가 없으면(기능 꺼짐) `next_at`이 None */
+export type ProactiveCheck = ProactiveCheck_Serialize | ProactiveCheck_Deserialize;
+
+/**  선톡 다음 확인 (5-A-8). 타이머가 없으면(기능 꺼짐) `next_at`이 None */
+export type ProactiveCheck_Deserialize = {
+	nextAt?: number | null,
+	skip: boolean,
+};
+
+/**  선톡 다음 확인 (5-A-8). 타이머가 없으면(기능 꺼짐) `next_at`이 None */
+export type ProactiveCheck_Serialize = {
+	nextAt: number | null,
+	skip: boolean,
 };
 
 export type PromptBlockInput = PromptBlockInput_Serialize | PromptBlockInput_Deserialize;

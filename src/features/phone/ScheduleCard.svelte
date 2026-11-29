@@ -2,18 +2,23 @@
 	// 프로필의 일과·호감도 (5-A-3, ADR-036): 지금 상태(색 원), 한 주 일과 목록, 이 연락처의 호감도.
 	// "스케줄·선톡" 기능이 꺼져 있거나 일과가 없으면 지금 상태·목록은 보이지 않는다.
 	import { _ } from "svelte-i18n";
-	import { Heart, Pencil } from "@lucide/svelte";
-	import { Button } from "$shared/ui";
+	import { Heart, Pencil, SkipForward } from "@lucide/svelte";
+	import { Button, Switch } from "$shared/ui";
 	import ScheduleEditor from "./ScheduleEditor.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
 	import { phone, type Who } from "./phone.svelte";
-	import type { ScheduleSlot } from "$ipc/bindings";
+	import type { ProactiveCheck, ScheduleSlot } from "$ipc/bindings";
 	import { call, commands } from "$shared/ipc/client";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { bandOf, daysLabel, sortSlots } from "./scheduleView";
 
-	let { characterId, who = null, affection = null }: { characterId: string; who?: Who | null; affection?: number | null } = $props();
+	let {
+		characterId,
+		who = null,
+		affection = null,
+		proactive = false,
+	}: { characterId: string; who?: Who | null; affection?: number | null; proactive?: boolean } = $props();
 	let editing = $state(false);
 	/** 슬라이더를 움직이는 동안의 값 (놓으면 저장) */
 	let dragging = $state<number | null>(null);
@@ -27,6 +32,19 @@
 			.then((s) => (slots = s))
 			.catch(() => (slots = []));
 	});
+
+	// 선톡 (5-A-8): 페르소나 폰의 연락처만, 일과가 있을 때. 다음 확인 시각과 "이번은 건너뛰기"
+	const canProactive = $derived(!!who && phone.prefs.owner?.kind === "persona" && slots.length > 0);
+	let check = $state<ProactiveCheck | null>(null);
+	$effect(() => {
+		if (!canProactive || !proactive) return;
+		void call(commands.getProactiveCheck(), { source: "phone", silent: true }).then((c) => (check = c));
+	});
+	const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+	async function toggleSkip() {
+		if (!check) return;
+		check = await call(commands.setProactiveSkip(!check.skip), { source: "phone" });
+	}
 
 	const names = $derived({
 		everyday: $_("phoneSchedule.everyday"),
@@ -59,6 +77,17 @@
 		{/if}
 		{#if !slots.length}<p class="none">{$_("phoneSchedule.noSchedule")}</p>{/if}
 		<Button size="sm" variant="ghost" onclick={() => (editing = true)}>{#snippet icon()}<Pencil />{/snippet}{$_("phoneSchedule.editBtn")}</Button>
+		{#if canProactive && who}
+			<div class="pro">
+				<Switch checked={proactive} label={$_("phoneSchedule.proactive")} onchange={(v) => void phone.setProactive(who, v)} />
+				{#if proactive && check?.nextAt}
+					<span class="next" class:skip={check.skip}>{$_("phoneSchedule.nextCheck", { values: { time: clock(check.nextAt) } })}</span>
+					<Button size="sm" variant="ghost" aria-pressed={check.skip} onclick={toggleSkip}>
+						{#snippet icon()}<SkipForward />{/snippet}{check.skip ? $_("phoneSchedule.unskip") : $_("phoneSchedule.skip")}
+					</Button>
+				{/if}
+			</div>
+		{/if}
 		{#if shownAffection != null}
 			<label class="aff">
 				<Heart aria-hidden="true" />
@@ -163,5 +192,18 @@
 		height: 1px;
 		overflow: hidden;
 		clip: rect(0 0 0 0);
+	}
+	.pro {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		font-size: var(--text-xs);
+	}
+	.next {
+		color: var(--text-muted);
+	}
+	.next.skip {
+		text-decoration: line-through;
 	}
 </style>

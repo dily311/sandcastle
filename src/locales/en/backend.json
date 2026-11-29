@@ -687,7 +687,8 @@
 			"widget": "Widget",
 			"sync": "Sync",
 			"game.storyplan": "Story Planner",
-			"image_auto": "Auto Image"
+			"image_auto": "Auto Image",
+			"proactive": "Proactive text"
 		},
 		"status": {
 			"pending": "Pending",
@@ -735,7 +736,8 @@
 			"syncMerge": "Merge sync bundle",
 			"syncDrive": "Google Drive sync",
 			"syncFolder": "Folder sync",
-			"driveWipe": "Delete Drive data"
+			"driveWipe": "Delete Drive data",
+			"proactive": "Proactive text"
 		}
 	},
 	"quota": {

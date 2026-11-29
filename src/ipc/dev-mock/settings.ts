@@ -101,6 +101,9 @@ function detail(id: string): PromptPresetDetail_Serialize {
 	return { preset, blocks: [...(blocks.get(id) ?? [])] };
 }
 
+const proactiveNext = Date.now() + 15 * 60_000;
+let proactiveSkip = false;
+
 export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 	// ---- 테마 ----
 	get_theme_list: () => [...themes].map(([filename, t]) => ({ filename, name: t.name, author: t.author, version: t.version, colors: t.colors })),
@@ -312,6 +315,12 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 		const c = contacts.find((x) => x.ownerKind === ownerKind && x.ownerId === ownerId && x.contactKind === contactKind && x.contactId === contactId);
 		if (c) c.proactive = enabled as boolean;
 		return null;
+	},
+	// 선톡 다음 확인 (5-A-8): 가짜로 15분 뒤
+	get_proactive_check: () => ({ nextAt: proactiveNext, skip: proactiveSkip }),
+	set_proactive_skip: ({ skip }) => {
+		proactiveSkip = skip as boolean;
+		return { nextAt: proactiveNext, skip: proactiveSkip };
 	},
 	get_phone_schedule: ({ characterId }) => schedules[characterId as string] ?? [],
 	set_phone_schedule: ({ characterId, slots }) => {

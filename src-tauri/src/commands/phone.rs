@@ -235,3 +235,33 @@ pub async fn get_phone_link_partner(state: State<'_, AppState>, conversation_id:
     let c = conversation::get_conversation(&state.db, &conversation_id).await?;
     link::partner(&state.db, &c).await
 }
+
+/// 선톡 다음 확인 (5-A-8). 타이머가 없으면(기능 꺼짐) `next_at`이 None
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProactiveCheck {
+    pub next_at: Option<i64>,
+    pub skip: bool,
+}
+
+fn proactive_check() -> ProactiveCheck {
+    match crate::service::chat::proactive::next_check() {
+        Some((at, skip)) => ProactiveCheck { next_at: Some(at), skip },
+        None => ProactiveCheck { next_at: None, skip: false },
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_proactive_check() -> Result<ProactiveCheck> {
+    Ok(proactive_check())
+}
+
+/// 다음 선톡 확인 한 번 건너뛰기 (다시 부르면 `skip = false`로 취소)
+#[tauri::command]
+#[specta::specta]
+pub async fn set_proactive_skip(app: AppHandle, skip: bool) -> Result<ProactiveCheck> {
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::PROACTIVE)?;
+    crate::service::chat::proactive::set_skip_next(skip);
+    Ok(proactive_check())
+}

@@ -340,6 +340,10 @@
 			"nightWork": "Night work",
 			"gym": "Gym"
 		},
-		"reactionAria": "Reaction {emoji}"
+		"reactionAria": "Reaction {emoji}",
+		"proactive": "Texts first",
+		"nextCheck": "Next check {time}",
+		"skip": "Skip this one",
+		"unskip": "Undo skip"
 	}
 }

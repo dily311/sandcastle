@@ -687,7 +687,8 @@
 			"widget": "위젯",
 			"sync": "동기화",
 			"game.storyplan": "각본가",
-			"image_auto": "자동 그림"
+			"image_auto": "자동 그림",
+			"proactive": "선톡"
 		},
 		"status": {
 			"pending": "대기",
@@ -735,7 +736,8 @@
 			"syncMerge": "동기화 파일 합치기",
 			"syncDrive": "구글 드라이브 동기화",
 			"syncFolder": "폴더 동기화",
-			"driveWipe": "드라이브 데이터 지우기"
+			"driveWipe": "드라이브 데이터 지우기",
+			"proactive": "선톡"
 		}
 	},
 	"quota": {

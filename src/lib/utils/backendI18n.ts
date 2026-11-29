@@ -140,6 +140,7 @@ const TASK_LABEL_MAP: Record<string, string> = {
 	"다른 응답": "newSwipe", // i18n-ignore
 	"다시 생성": "regenerate", // i18n-ignore
 	"엿보기": "peek", // i18n-ignore
+	"선톡": "proactive", // i18n-ignore
 	"API 연결 확인": "apiCheck", // i18n-ignore
 	"각본가": "storyPlanner", // i18n-ignore
 	"대필": "ghostwrite", // i18n-ignore

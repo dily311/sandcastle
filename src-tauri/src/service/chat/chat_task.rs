@@ -129,6 +129,7 @@ impl TaskExecutor for ChatTaskExecutor {
             streams().get(&conversation_id).cloned()
         };
 
+        let proactive = job == ChatJob::Proactive;
         let kind = match job {
             ChatJob::Peek => {
                 let saved = ChatManager
@@ -176,8 +177,13 @@ impl TaskExecutor for ChatTaskExecutor {
             if let Some(a) = &auto {
                 rewrite::finish_chain(&self.app, db, &conversation_id, &turn.assistant, a.attempt).await;
             }
-            // 앱이 가려져 있으면 알림 (재개·자동 재생성 마무리 포함)
-            crate::service::notify::reply_done(&self.app, turn.assistant.name.as_deref().unwrap_or("AI"));
+            // 앱이 가려져 있으면 알림 (재개·자동 재생성 마무리 포함). 선톡은 "메시지가 옴"
+            let name = turn.assistant.name.as_deref().unwrap_or("AI");
+            if proactive {
+                crate::service::notify::proactive_arrived(&self.app, name);
+            } else {
+                crate::service::notify::reply_done(&self.app, name);
+            }
         }
         let mut ids: Vec<String> = turn.user.into_iter().map(|m| m.id).collect();
         ids.push(turn.assistant.id);

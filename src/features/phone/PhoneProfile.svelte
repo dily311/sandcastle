@@ -56,6 +56,9 @@
 	const contactAffection = $derived(
 		target.who ? (phone.contacts.find((c) => c.contactKind === target.who?.kind && c.contactId === target.who?.id)?.affection ?? null) : null,
 	);
+	const contactProactive = $derived(
+		target.who ? (phone.contacts.find((c) => c.contactKind === target.who?.kind && c.contactId === target.who?.id)?.proactive ?? false) : false,
+	);
 	const contactStatus = $derived(
 		target.who ? (phone.contacts.find((c) => c.contactKind === target.who?.kind && c.contactId === target.who?.id)?.status ?? "") : "",
 	);
@@ -321,7 +324,7 @@
 		</button>
 		<!-- 일과·호감도 (5-A-3): 캐릭터 연락처만 -->
 		{#if target.who?.kind === "character"}
-			<ScheduleCard characterId={target.who.id} who={target.who} affection={contactAffection} />
+			<ScheduleCard characterId={target.who.id} who={target.who} affection={contactAffection} proactive={contactProactive} />
 		{/if}
 	</section>
 
