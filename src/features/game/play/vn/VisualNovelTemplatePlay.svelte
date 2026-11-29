@@ -25,7 +25,7 @@
 		itemGainLines,
 		normalizeCueType,
 		type PlayAction,
-	} from "./playUtils";
+	} from "../playUtils";
 	import { gameStore } from "$features/game/runtime/gameStore.svelte";
 	import { assetUrl } from "$features/game/runtime/gameStore.svelte";
 	import { runtimeStore } from "$features/game/runtime/runtimeStore.svelte";

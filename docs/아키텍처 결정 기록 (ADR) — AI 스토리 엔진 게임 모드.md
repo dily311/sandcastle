@@ -381,6 +381,10 @@ reason(BlockReason): conditionNotMet, sceneActive, notPresent, noRoute, noActive
 - 꺼진 기능의 값은 get_game_view(maps/zones/connections, locations/interactables, timePeriods/weatherTypes는 빈 배열)와 RenderState(mapId/zoneId/locationId, gameTime/timePeriodId/weatherId는 null, availableMoves는 빈 배열), NPC/씬 프롬프트에서 빠진다. view에는 실제 값 `capabilities`가 추가된다.
 - validate: 발동할 수 없는 이벤트(time 꺼짐 + scheduled/random, 이동 꺼짐 + location, location 꺼짐 + interaction)는 Error, 시작 값에 고정되는 시간/위치 조건과 만날 수 없는 NPC는 Warning.
 
+**추가 (2026-11-29, 로드맵 4-B-1·4-B-2)**
+- 4-B-1: 편집기도 같은 규칙(템플릿이 허용한 것 AND 게임 설정이 끄지 않은 것)으로 꺼진 기능의 탭을 숨긴다(지도 = 위치, 시간대·날씨 = 시간). 템플릿이 끈 기능은 게임 설정에서 켤 수 없게 잠근다.
+- 4-B-2: 플레이 화면은 화면 레지스트리(`features/game/play/screens.ts`)가 화면 id → 컴포넌트를 쓸 때만 불러온다. 템플릿은 기본 화면을 하나 갖고(지금 `dating-sim` → `visual-novel`), 모르는 템플릿은 비주얼노벨. 화면 전용 오른쪽 패널 탭(비주얼노벨 테마)도 화면이 함께 준다. 공용은 `play/`(세션·월드 탭, `playUtils`)와 `runtime/`(store), 화면별은 `play/<화면>/`. 화면 고르기(같은 세션을 다른 화면으로)는 4-B-3에서 세션 옵션으로.
+
 ## ADR-018 갱신 — 에셋 추가/삭제 커맨드
 
 **상태** Accepted

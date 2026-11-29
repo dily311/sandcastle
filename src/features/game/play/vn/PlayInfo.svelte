@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import { ChevronDown, Clock3, CloudSun, Film, MapPin, Music } from "@lucide/svelte";
-	import { formatGameTime } from "./playUtils";
+	import { formatGameTime } from "../playUtils";
 
 	// 무대 위에 떠 있는 정보 상자: 씬 · 장소 · 날씨 · 시각(누르면 시간 보내기)
 	// (예전 머리줄을 없애고 무대를 넓게. 지도·소지품·지난 대사는 오른쪽 패널)

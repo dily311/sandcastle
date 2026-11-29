@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import { AudioLines, ChevronLeft, ChevronRight, ChevronsRight, Clock, Copy, DoorOpen, EyeOff, ImagePlus, Languages, LogOut, MapPin, Maximize2, MessageCircle, Minimize2, Pencil, Play, RefreshCw, ScrollText, Search, Send, Square, Volume2, VolumeX } from "@lucide/svelte";
-	import type { PlayAction } from "./playUtils";
+	import type { PlayAction } from "../playUtils";
 	import { HtmlView } from "$shared/ui";
 	import { wholeHtmlBlock } from "$shared/html/blocks";
 	import type { Choice, StageLine } from "$features/game/types";
-	import { isNarration } from "./playUtils";
+	import { isNarration } from "../playUtils";
 
 	// 화면 아래 대사창: 대사 읽기 → 다 읽으면 선택지 / 대화 입력
 	type Props = {

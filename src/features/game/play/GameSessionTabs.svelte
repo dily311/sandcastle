@@ -22,7 +22,7 @@
 	import ModelPicker from "$features/settings/ModelPicker.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { runtimeStore } from "../runtime/runtimeStore.svelte";
-	import { formatGameTime } from "./vn/playUtils";
+	import { formatGameTime } from "./playUtils";
 
 	let { gameId, sessionId }: { gameId: string; sessionId: string } = $props();
 	const src = { source: "game" };
