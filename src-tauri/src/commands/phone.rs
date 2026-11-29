@@ -104,7 +104,7 @@ pub async fn set_phone_contact_proactive(
     contact_id: String,
     enabled: bool,
 ) -> Result<()> {
-    crate::sys::plugins::require(&app, crate::sys::plugins::id::PROACTIVE)?;
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::PHONE)?;
     if !phone::set_proactive(&state.db, who(&owner_kind, &owner_id)?, who(&contact_kind, &contact_id)?, enabled).await? {
         return Err(AppError::not_found("연락처를 찾을 수 없습니다"));
     }
@@ -151,7 +151,7 @@ pub async fn set_phone_schedule(
     character_id: String,
     slots: Vec<crate::service::chat::schedule::ScheduleSlot>,
 ) -> Result<()> {
-    crate::sys::plugins::require(&app, crate::sys::plugins::id::PROACTIVE)?;
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::SCHEDULE)?;
     if slots.len() > 64 {
         return Err(AppError::validation("스케줄 칸은 64개까지입니다", None));
     }
@@ -264,7 +264,9 @@ pub async fn get_proactive_check() -> Result<ProactiveCheck> {
 #[tauri::command]
 #[specta::specta]
 pub async fn set_proactive_skip(app: AppHandle, skip: bool) -> Result<ProactiveCheck> {
-    crate::sys::plugins::require(&app, crate::sys::plugins::id::PROACTIVE)?;
+    if !crate::service::chat::proactive::proactive_on(&app) {
+        return Err(AppError::validation("선톡이 꺼져 있습니다 (설정 > 폰)", None));
+    }
     crate::service::chat::proactive::set_skip_next(skip);
     // 건너뛰면 이미 써 둔 것도 (5-A-6-5)
     if skip {

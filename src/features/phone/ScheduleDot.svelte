@@ -7,7 +7,7 @@
 
 	let { characterId, compact = false }: { characterId: string | null | undefined; compact?: boolean } = $props();
 
-	const st = $derived(plugins.on("proactive") && characterId ? phoneSchedule.statuses[characterId] : null);
+	const st = $derived(plugins.on("schedule") && characterId ? phoneSchedule.statuses[characterId] : null);
 	const label = $derived(st ? st.activity || (st.sleep ? $_("phoneSchedule.sleeping") : $_("phoneSchedule.free")) : "");
 </script>
 

@@ -1302,12 +1302,23 @@ impl ChatManager {
             TurnKind::Proactive { deliver_at: Some(at) } => ((at - now_ms()) / 60_000).max(0) as u32,
             _ => 0,
         };
+        // 답장 반응은 폰 옵션, 선톡 차례는 언제나 (선톡 규칙에 지금 상태가 필요). 일과는 스케줄 기능이 켜져 있을 때만 (ADR-038)
+        let reply_life = app
+            .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+            .and_then(|s| s.0.lock().ok().map(|g| g.phone.reply_life))
+            .unwrap_or(false);
+        let life_slots = if other.kind == "character" {
+            super::proactive::slots_of(app, db, &other.id).await
+        } else {
+            vec![]
+        };
         let life = super::phone_life::load(
-            crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::PROACTIVE),
+            reply_life || matches!(kind, TurnKind::Proactive { .. }),
             db,
             matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone),
             (&me.kind, &me.id),
             (&other.kind, &other.id),
+            life_slots,
             ahead_minutes,
         )
         .await;
@@ -1379,7 +1390,7 @@ impl ChatManager {
         match &life {
             Some(l) if proactive => context.system_rules.push(super::phone_life::proactive_rule(l, &other.name, &me.name)),
             Some(l) => context.system_rules.push(super::phone_life::rule(l, &other.name, &me.name)),
-            None if proactive => return Err(AppError::validation("선톡은 스케줄·선톡 기능이 켜져 있고 일과가 있는 폰 연락처에만", None).into()),
+            None if proactive => return Err(AppError::validation("선톡은 폰 대화의 캐릭터 연락처에만", None).into()),
             None => {}
         }
 

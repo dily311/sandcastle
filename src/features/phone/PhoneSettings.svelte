@@ -22,7 +22,6 @@
 
 	// 앱을 닫아도 선톡 받기 (기본 꺼짐). Android(5-A-6-6): 떠날 때 미리 써 두고 보일 시각에 예약 알림.
 	// 데스크톱(5-A-9): 창을 닫으면 트레이에 남아 15분 확인이 계속 돌고 OS 알림으로 받음
-	const BG = "proactive.background";
 	const android = (() => {
 		try {
 			return platform() === "android";
@@ -30,17 +29,14 @@
 			return false;
 		}
 	})();
-	let bgOn = $state(false);
 	let pending = $state<PendingProactive[]>([]);
 	let notifyDenied = $state(false);
 	$effect(() => {
-		if (!plugins.on("proactive")) return;
-		void call(commands.getFeatureSetting(), { source: "phone", silent: true }).then((f) => (bgOn = f.feature[BG] ?? false));
-		if (android) void call(commands.getPendingProactive(), { source: "phone", silent: true }).then((p) => (pending = p));
+		if (!android || !plug?.phone.proactive) return;
+		void call(commands.getPendingProactive(), { source: "phone", silent: true }).then((p) => (pending = p));
 	});
 	async function setBackground(on: boolean) {
-		await call(commands.updateFeatureSetting(BG, on), { source: "phone" });
-		bgOn = on;
+		save("phone", { proactiveBackground: on });
 		if (on) notifyDenied = !(await call(commands.requestNotifyPermission(), { source: "phone", silent: true }).catch(() => false));
 		else pending = [];
 	}
@@ -159,23 +155,33 @@
 			</p>
 		</section>
 
-		{#if plugins.on("proactive")}
-			<section>
-				<h4>{$_("phoneSchedule.bgHeading")}</h4>
+		<!-- 답장 반응·선톡 (ADR-038 ②): 폰 옵션, 스케줄 기능 없이도 돈다 -->
+		<section>
+			<h4>{$_("phoneSchedule.bgHeading")}</h4>
+			<div class="row-toggle">
+				<span>{$_("phoneSchedule.replyLife")}</span>
+				<Switch checked={!!plug.phone.replyLife} label={$_("phoneSchedule.replyLife")} hideLabel onchange={(v) => save("phone", { replyLife: v })} />
+			</div>
+			<div class="row-toggle">
+				<span>{$_("phoneSchedule.proactiveOption")}</span>
+				<Switch checked={!!plug.phone.proactive} label={$_("phoneSchedule.proactiveOption")} hideLabel onchange={(v) => save("phone", { proactive: v })} />
+			</div>
+			<p class="hint">{$_("phoneSchedule.proactiveCost")}</p>
+			{#if plug.phone.proactive}
 				<div class="row-toggle">
 					<span>{android ? $_("phoneSchedule.bgLabel") : $_("phoneSchedule.bgLabelDesktop")}</span>
-					<Switch checked={bgOn} label={android ? $_("phoneSchedule.bgLabel") : $_("phoneSchedule.bgLabelDesktop")} hideLabel onchange={(v) => void setBackground(v)} />
+					<Switch checked={!!plug.phone.proactiveBackground} label={android ? $_("phoneSchedule.bgLabel") : $_("phoneSchedule.bgLabelDesktop")} hideLabel onchange={(v) => void setBackground(v)} />
 				</div>
-				<p class="hint">{android ? $_("phoneSchedule.bgCost") : $_("phoneSchedule.bgCostDesktop")}</p>
-				{#if bgOn && notifyDenied}<p class="hint warn">{$_("phoneSchedule.bgNoNotify")}</p>{/if}
+				{#if plug.phone.proactiveBackground}<p class="hint">{android ? $_("phoneSchedule.bgCost") : $_("phoneSchedule.bgCostDesktop")}</p>{/if}
+				{#if plug.phone.proactiveBackground && notifyDenied}<p class="hint warn">{$_("phoneSchedule.bgNoNotify")}</p>{/if}
 				{#each pending as p (p.messageId)}
 					<div class="row-toggle">
 						<span>{$_("phoneSchedule.bgPending", { values: { time: clock(p.deliverAt), name: charName(p.characterId) } })}</span>
 						<Button size="sm" variant="ghost" onclick={cancelPending}>{$_("common.cancel")}</Button>
 					</div>
 				{/each}
-			</section>
-		{/if}
+			{/if}
+		</section>
 
 		<!-- 폰 ↔ 대화 연결 (5-H-6, ADR-034 ⓓ): 이어진 상대 쪽 글을 얼마나 건넬지 -->
 		<section>

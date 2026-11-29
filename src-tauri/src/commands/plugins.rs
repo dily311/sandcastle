@@ -59,11 +59,29 @@ pub fn default_app_prompts() -> crate::models::settings::AppPrompts {
 
 #[tauri::command]
 #[specta::specta]
-pub fn update_plugin_setting(app: AppHandle, state: State<'_, SettingsState<PluginSetting>>, setting: PluginSetting) -> Result<PluginSetting> {
-    {
+pub async fn update_plugin_setting(app: AppHandle, state: State<'_, SettingsState<PluginSetting>>, setting: PluginSetting) -> Result<PluginSetting> {
+    let before = {
         let mut cur = state.0.lock().map_err(|_| AppError::internal("settings lock poisoned"))?;
+        let before = cur.phone.clone();
         *cur = setting.clone();
         save(&app, &*cur)?;
+        before
+    };
+    // 선톡 옵션 (ADR-038 ②): 켜면 타이머, 끄면 멈추고 미리 써 둔 선톡·예약 알림도 지움. 트레이는 백그라운드 옵션을 따름
+    let (was, now) = (&before, &setting.phone);
+    if was.proactive != now.proactive {
+        if now.proactive {
+            crate::service::chat::proactive::start(&app);
+        } else {
+            crate::service::chat::proactive::stop();
+        }
+    }
+    if (was.proactive && !now.proactive) || (was.proactive_background && !now.proactive_background) {
+        crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::All).await;
+    }
+    #[cfg(desktop)]
+    if was.proactive != now.proactive || was.proactive_background != now.proactive_background {
+        crate::sys::tray::sync(&app);
     }
     crate::service::app_prompts::set(&setting.prompts);
     crate::service::prompt::prompt_manager::set_phone_clock(

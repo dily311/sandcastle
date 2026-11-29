@@ -292,9 +292,9 @@ async fn proactive_candidates_counts_and_conversations() {
     };
     let c1 = Who { kind: "character", id: "c1" };
     phone::add_contact(&pool, me, c1).await.unwrap();
-    // 선톡을 켜도 일과가 없으면 후보가 아님
+    // 선톡을 켜면 일과가 없어도 후보 (ADR-038: 스케줄 없으면 늘 한가함)
     phone::set_proactive(&pool, me, c1, true).await.unwrap();
-    assert!(phone::get_all_proactive_links(&pool).await.unwrap().is_empty());
+    assert_eq!(phone::get_all_proactive_links(&pool).await.unwrap().len(), 1);
     let slot = ScheduleSlot {
         days: vec![0, 1, 2, 3, 4, 5, 6],
         start: "09:00".into(),

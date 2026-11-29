@@ -27,14 +27,31 @@ use crate::{
     sys::{plugins, settings::SettingsState},
 };
 
-pub const FEATURE: &str = plugins::id::PROACTIVE;
+/// 작업 기록의 기능 id (실행 기록 "선톡")
+pub const FEATURE: &str = "proactive";
+
+fn phone_opts(app: &AppHandle) -> Option<crate::models::settings::PhoneSetting> {
+    app.try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+        .and_then(|s| s.0.lock().ok().map(|g| g.phone.clone()))
+}
+
+/// 선톡이 켜져 있는가: 폰 기능 + 폰 옵션 "선톡" (ADR-038 ②)
+pub fn proactive_on(app: &AppHandle) -> bool {
+    plugins::is_enabled(app, plugins::id::PHONE) && phone_opts(app).is_some_and(|p| p.proactive)
+}
+
+/// 스케줄 기능이 켜져 있으면 캐릭터의 일과, 아니면 빈 일과(= 늘 한가함 B=20)
+pub async fn slots_of(app: &AppHandle, db: &crate::db::conn::DbPool, character_id: &str) -> Vec<schedule::ScheduleSlot> {
+    if !plugins::is_enabled(app, plugins::id::SCHEDULE) {
+        return vec![];
+    }
+    phone::get_phone_schedules(db, character_id).await.unwrap_or_default()
+}
 pub const CHECK_MINUTES: u32 = 15;
 const MIN_GAP_MS: i64 = 2 * 3600 * 1000;
 const PER_CHARACTER_DAILY: i64 = 3;
 const TOTAL_DAILY: i64 = 10;
 const MAX_CATCH_UP_MINUTES: u32 = 120;
-/// 백그라운드 스위치의 저장 칸 (기능 저장소, 기본 꺼짐)
-pub const BACKGROUND: &str = "proactive.background";
 
 static LOOP: LazyLock<Mutex<Option<CancellationToken>>> = LazyLock::new(Default::default);
 /// 다음 확인 시각 (ms, 0 = 확인하지 않음)
@@ -48,7 +65,7 @@ fn now_ms() -> i64 {
 
 /// 기능이 켜져 있으면 확인 타이머를 시작한다 (이미 돌면 그대로)
 pub fn start(app: &AppHandle) {
-    if !plugins::is_enabled(app, FEATURE) {
+    if !proactive_on(app) {
         return;
     }
     let mut slot = LOOP.lock().unwrap_or_else(|e| e.into_inner());
@@ -266,13 +283,9 @@ async fn conv_of(db: &crate::db::conn::DbPool, l: &phone::ProactiveLinkRow) -> R
     Ok(None)
 }
 
-/// "앱을 닫아도 선톡 받기 (Android)" (5-A-6, 기본 꺼짐). 기능 저장소의 하위 칸 — 칸이 없으면 꺼짐으로 본다
+/// "앱·창을 닫아도 선톡 받기" (5-A-6·9, 폰 옵션, 기본 꺼짐)
 pub fn background_on(app: &AppHandle) -> bool {
-    plugins::is_enabled(app, FEATURE)
-        && app
-            .try_state::<SettingsState<crate::models::settings::FeatureSetting>>()
-            .and_then(|s| s.0.lock().ok().and_then(|f| f.feature.get(BACKGROUND).copied()))
-            .unwrap_or(false)
+    proactive_on(app) && phone_opts(app).is_some_and(|p| p.proactive_background)
 }
 
 /// 앱을 떠나 확인 타이머를 멈춘 상태인가 (돌아오면 따라잡기 대신 타이머만 다시)
@@ -359,10 +372,7 @@ async fn plan_on_leave(app: &AppHandle) -> Result<(), AppError> {
     let total: i64 = counts.values().sum();
     let mut rows = Vec::new();
     for l in phone::get_all_proactive_links(db).await? {
-        let slots = phone::get_phone_schedules(db, &l.contact_id).await?;
-        if slots.is_empty() {
-            continue;
-        }
+        let slots = slots_of(app, db, &l.contact_id).await;
         let Some((conv_id, unanswered)) = conv_of(db, &l).await? else { continue };
         if super::chat_task::active_task_of(app, &conv_id).await?.is_some() {
             continue;
@@ -422,7 +432,7 @@ async fn plan_on_leave(app: &AppHandle) -> Result<(), AppError> {
 
 /// 확인 한 번: 후보마다 판정하고, 보낼 것은 작업으로 낸다. `window`는 이번 판정이 맡는 분
 async fn check(app: &AppHandle, window: u32) -> Result<(), AppError> {
-    if !plugins::is_enabled(app, FEATURE) {
+    if !proactive_on(app) {
         return Ok(());
     }
     if quiet_now(app) {
@@ -447,10 +457,7 @@ async fn check(app: &AppHandle, window: u32) -> Result<(), AppError> {
     links.sort_by(|a, b| a.0.total_cmp(&b.0));
 
     for (_, roll, l) in links {
-        let slots = phone::get_phone_schedules(db, &l.contact_id).await?;
-        if slots.is_empty() {
-            continue;
-        }
+        let slots = slots_of(app, db, &l.contact_id).await;
         let st = schedule::status_at(&slots, wm);
         let Some((conv_id, unanswered)) = conv_of(db, &l).await? else { continue };
         let c = Candidate {

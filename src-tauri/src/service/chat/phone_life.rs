@@ -37,14 +37,19 @@ impl PhoneLife {
     }
 }
 
-/// 이 대화에 생활감을 쓰는가. (주인 종류, id) · (상대 종류, id)는 phone_sides의 두 쪽
+/// 이 대화에 생활감을 쓰는가. (주인 종류, id) · (상대 종류, id)는 phone_sides의 두 쪽.
+/// `enabled`: 답장 반응 옵션(또는 선톡 차례). `slots`: 스케줄 기능이 켜져 있을 때의 일과(없으면 늘 한가함 — ADR-038 ②)
 /// `ahead_minutes`: 미리 쓰는 선톡이면 보일 때까지 남은 분 (그 시각의 일과로)
-pub async fn load(enabled: bool, db: &DbPool, phone_mode: bool, owner: (&str, &str), contact: (&str, &str), ahead_minutes: u32) -> Option<PhoneLife> {
+pub async fn load(
+    enabled: bool,
+    db: &DbPool,
+    phone_mode: bool,
+    owner: (&str, &str),
+    contact: (&str, &str),
+    slots: Vec<ScheduleSlot>,
+    ahead_minutes: u32,
+) -> Option<PhoneLife> {
     if !enabled || !phone_mode || contact.0 != "character" {
-        return None;
-    }
-    let slots = crate::db::phone::get_phone_schedules(db, contact.1).await.ok()?;
-    if slots.is_empty() {
         return None;
     }
     let affection: i64 = sqlx::query_scalar("SELECT affection FROM phone_links WHERE owner_kind = ? AND owner_id = ? AND contact_kind = ? AND contact_id = ?")

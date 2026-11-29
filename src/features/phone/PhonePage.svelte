@@ -20,6 +20,7 @@
 	import PhoneRoom from "./PhoneRoom.svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
+	import { phoneOptions } from "./phoneOptions.svelte";
 	import PhoneProfile, { type ProfileTarget } from "./PhoneProfile.svelte";
 	import PhonePanel from "./PhonePanel.svelte";
 	import PhoneSettings from "./PhoneSettings.svelte";
@@ -66,9 +67,9 @@
 			void phone.loadPreviews();
 		}
 	});
-	// 선톡처럼 화면이 기다리지 않은 응답이 저장되면 목록·안 읽음 수를 새로 (5-A-8). 기능이 켜져 있을 때만 듣는다
+	// 선톡처럼 화면이 기다리지 않은 응답이 저장되면 목록·안 읽음 수를 새로 (5-A-8). 선톡 옵션이 켜져 있을 때만 듣는다
 	$effect(() => {
-		if (!ready || !plugins.on("proactive")) return;
+		if (!ready || !phoneOptions.proactive) return;
 		let off: (() => void) | null = null;
 		let gone = false;
 		void onEvent<{ conversationId: string }>("chat:dialogue:done", ({ conversationId }) => {
@@ -285,7 +286,7 @@
 
 	// 스케줄 상태 (5-A-3): 기능이 켜져 있을 때만, 이 폰의 캐릭터 연락처를 1분마다
 	$effect(() => {
-		if (!plugins.on("proactive")) return;
+		if (!plugins.on("schedule")) return;
 		const ids = phone.contacts.filter((c) => c.contactKind === "character").map((c) => c.contactId);
 		if (!ids.length) return;
 		return phoneSchedule.track(ids);

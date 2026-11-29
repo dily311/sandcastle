@@ -49,8 +49,8 @@ pub mod id {
     pub const SLASH: &str = "slash";
     /// 상태창·변수 (5-F-4, ADR-029): 대화·전역 변수 보기·고치기, 상태창 고정 자리
     pub const STATUS: &str = "status";
-    /// 폰 스케줄·호감도·답장 지연·선톡 (5-A, ADR-036)
-    pub const PROACTIVE: &str = "proactive";
+    /// 캐릭터 일과 (스케줄, ADR-038 ①). 선톡·답장 반응은 폰 옵션이고 이 기능에 기대지 않는다
+    pub const SCHEDULE: &str = "schedule";
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -198,11 +198,11 @@ const CATALOG: &[Def] = &[
         default_enabled: false,
         desktop_only: false,
     },
-    // 선톡은 사용자가 안 볼 때 요금이 나가므로 기본 꺼짐. 켜도 선톡은 연락처마다 따로 켠다 (ADR-036)
+    // 캐릭터 일과 (ADR-038 ①). AI 일과 만들기는 누를 때만 요금
     Def {
-        id: id::PROACTIVE,
-        name: "스케줄·선톡",
-        description: "폰 캐릭터의 하루 일과·호감도에 따라 답장 빠르기가 달라지고, 한가할 때 먼저 말을 걸 수 있음",
+        id: id::SCHEDULE,
+        name: "스케줄",
+        description: "캐릭터마다 한 주 일과(지금 하는 일·바쁨). AI로 만들고, 켜 두면 선톡·답장 빠르기가 바쁨을 따름",
         default_enabled: false,
         desktop_only: false,
     },

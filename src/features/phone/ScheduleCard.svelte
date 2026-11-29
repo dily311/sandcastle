@@ -12,6 +12,7 @@
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { bandOf, daysLabel, sortSlots } from "./scheduleView";
+	import { phoneOptions } from "./phoneOptions.svelte";
 
 	let {
 		characterId,
@@ -26,15 +27,15 @@
 
 	let slots = $state<ScheduleSlot[]>([]);
 	$effect(() => {
-		if (!plugins.on("proactive")) return;
+		if (!plugins.on("schedule")) return;
 		const id = characterId;
 		void call(commands.getPhoneSchedule(id), { source: "phone", silent: true })
 			.then((s) => (slots = s))
 			.catch(() => (slots = []));
 	});
 
-	// 선톡 (5-A-8): 페르소나 폰의 연락처만, 일과가 있을 때. 다음 확인 시각과 "이번은 건너뛰기"
-	const canProactive = $derived(!!who && phone.prefs.owner?.kind === "persona" && slots.length > 0);
+	// 선톡 (5-A-8, ADR-038): 폰 옵션 "선톡"이 켜져 있고 페르소나 폰의 연락처일 때 (일과는 없어도 됨). 다음 확인 시각과 "이번은 건너뛰기"
+	const canProactive = $derived(!!who && phone.prefs.owner?.kind === "persona" && phoneOptions.proactive);
 	let check = $state<ProactiveCheck | null>(null);
 	$effect(() => {
 		if (!canProactive || !proactive) return;
@@ -54,7 +55,7 @@
 	});
 </script>
 
-{#if plugins.on("proactive")}
+{#if plugins.on("schedule")}
 	<ScheduleEditor
 		bind:open={editing}
 		{characterId}
@@ -62,7 +63,10 @@
 			slots = s;
 			void phoneSchedule.refresh([characterId]);
 		}} />
+{/if}
+{#if plugins.on("schedule") || canProactive || shownAffection != null}
 	<section class="sched-card sc-phone-schedule-card" aria-label={$_("phoneSchedule.cardAria")}>
+		{#if plugins.on("schedule")}
 		<div class="now"><ScheduleDot {characterId} /></div>
 		{#if slots.length}
 			<ul>
@@ -77,6 +81,7 @@
 		{/if}
 		{#if !slots.length}<p class="none">{$_("phoneSchedule.noSchedule")}</p>{/if}
 		<Button size="sm" variant="ghost" onclick={() => (editing = true)}>{#snippet icon()}<Pencil />{/snippet}{$_("phoneSchedule.editBtn")}</Button>
+		{/if}
 		{#if canProactive && who}
 			<div class="pro">
 				<Switch checked={proactive} label={$_("phoneSchedule.proactive")} onchange={(v) => void phone.setProactive(who, v)} />

@@ -146,7 +146,7 @@ pub async fn set_status(pool: &SqlitePool, owner: Who<'_>, contact: Who<'_>, sta
     Ok(r.rows_affected() > 0)
 }
 
-/// 선톡 후보 연락처 (5-A-7): 선톡을 켠 페르소나 폰의 캐릭터 연락처 중 일과가 있는 것
+/// 선톡 후보 연락처 (5-A-7): 선톡을 켠 페르소나 폰의 캐릭터 연락처 (일과는 없어도 됨 — ADR-038)
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ProactiveLinkRow {
     pub owner_id: String,
@@ -158,7 +158,6 @@ pub struct ProactiveLinkRow {
 pub async fn get_all_proactive_links(pool: &SqlitePool) -> Result<Vec<ProactiveLinkRow>, Error> {
     sqlx::query_as(
         "SELECT l.owner_id, l.contact_id, l.affection, l.last_proactive_at FROM phone_links l
-         JOIN phone_schedules s ON s.character_id = l.contact_id
          WHERE l.proactive = 1 AND l.owner_kind = 'persona' AND l.contact_kind = 'character'",
     )
     .fetch_all(pool)

@@ -2,6 +2,7 @@
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
 	import { remoteTyping } from "./typing.svelte";
+	import { ensurePhoneOptions, phoneOptions } from "./phoneOptions.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openChatWindow } from "$app/windows/open";
 	import { Pin, PinOff } from "@lucide/svelte";
@@ -169,6 +170,7 @@
 
 	onMount(async () => {
 		if (layout.desktop) remoteTyping.listen();
+		ensurePhoneOptions();
 		void appSetting.load();
 		if (imgChar && !library.images[imgChar]) void library.loadImages(imgChar);
 		await session.load();
@@ -329,8 +331,8 @@
 		}, Math.max(500, t - Date.now() + 50));
 		return () => clearTimeout(id);
 	});
-	/** 이 상대에게 일과가 있어 답이 늦게 올 수 있는가 — 그동안 받는 글을 미리 보여주지 않는다 */
-	const lifeOn = $derived(plugins.on("proactive") && !!ch?.id && !!phoneSchedule.statuses[ch.id]);
+	/** 답장 반응(폰 옵션)이 켜져 있어 답이 늦게 올 수 있는가 — 그동안 받는 글을 미리 보여주지 않는다 (ADR-038) */
+	const lifeOn = $derived(phoneOptions.replyLife && !!ch?.id);
 	const hiddenReply = (m: Message) => isHiddenReply(m, now);
 	/** 내 말에 붙은 반응 (읽은 뒤에 보임) */
 	const reactionOf = (m: Message | undefined) => {
