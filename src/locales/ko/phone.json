@@ -109,7 +109,13 @@
 		"openMessengerWindow": "메신저 창으로 열기",
 		"pinWindow": "맨 위에 고정",
 		"unpinWindow": "맨 위 고정 풀기",
-		"openChatWindow": "새 창으로 열기"
+		"openChatWindow": "새 창으로 열기",
+		"muteChat": "알림 끄기",
+		"unmuteChat": "알림 켜기",
+		"favoriteChat": "즐겨찾기",
+		"unfavoriteChat": "즐겨찾기 빼기",
+		"trayQuickReply": "빠른 답장",
+		"trayGhostwrite": "대필"
 	},
 	"phoneExtra": {
 		"kindPersona": "페르소나",

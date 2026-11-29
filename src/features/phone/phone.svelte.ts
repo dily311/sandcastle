@@ -162,6 +162,11 @@ export function parsePeek(text: string, me: string, other: string): { mine: bool
 	return out;
 }
 
+/** 즐겨찾기한 채팅방인가 (대화 meta.chatFavorite) */
+export const favorite = (c: Conversation) => ((c.meta as { chatFavorite?: boolean } | null)?.chatFavorite ? 1 : 0);
+/** 알림을 끈 채팅방인가 (대화 meta.chatMuted) */
+export const muted = (c: Conversation) => !!(c.meta as { chatMuted?: boolean } | null)?.chatMuted;
+
 class PhoneState {
 	prefs = $state<Prefs>(loadPrefs());
 	contacts = $state<PhoneContact[]>([]);
@@ -253,7 +258,8 @@ class PhoneState {
 						: !m && (c.personaId === o.id || (!c.personaId && library.convPersonaId(c) === o.id));
 				return mine && !!lookup(this.contactOf(c));
 			})
-			.sort((a, b) => (this.previews[b.id]?.at ?? lastAt(b)) - (this.previews[a.id]?.at ?? lastAt(a)));
+			// 즐겨찾기(5-J-6) 먼저, 그다음 최근 순
+			.sort((a, b) => favorite(b) - favorite(a) || (this.previews[b.id]?.at ?? lastAt(b)) - (this.previews[a.id]?.at ?? lastAt(a)));
 	}
 	get unread() {
 		return this.chats.reduce((n, c) => n + (this.previews[c.id]?.unread ?? 0), 0);

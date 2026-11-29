@@ -182,9 +182,17 @@ impl TaskExecutor for ChatTaskExecutor {
             if let Some(a) = &auto {
                 rewrite::finish_chain(&self.app, db, &conversation_id, &turn.assistant, a.attempt).await;
             }
-            // 앱이 가려져 있으면 알림 (재개·자동 재생성 마무리 포함). 선톡은 "메시지가 옴"
+            // 앱이 가려져 있으면 알림 (재개·자동 재생성 마무리 포함). 선톡은 "메시지가 옴". 알림을 끈 대화(5-J-6)는 없음
             let name = turn.assistant.name.as_deref().unwrap_or("AI");
-            if proactive_now {
+            let muted = crate::db::conversation::get_conversation(db, &conversation_id)
+                .await
+                .ok()
+                .and_then(|c| c.meta)
+                .and_then(|m| m.get("chatMuted").and_then(|v| v.as_bool()))
+                .unwrap_or(false);
+            if muted {
+                // 알림 없음
+            } else if proactive_now {
                 crate::service::notify::proactive_arrived(&self.app, name);
             } else if proactive_later {
                 // 보일 시각에 OS 예약 알림 (5-A-6-4, Android)

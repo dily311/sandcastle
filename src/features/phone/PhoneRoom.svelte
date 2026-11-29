@@ -5,7 +5,7 @@
 	import { ensurePhoneOptions, phoneOptions } from "./phoneOptions.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openChatWindow } from "$app/windows/open";
-	import { Pin, PinOff } from "@lucide/svelte";
+	import { Bell, BellOff, PenLine, Pin, Star, Undo2, Zap } from "@lucide/svelte";
 	import { isHiddenReply, lifeOf } from "./life";
 	import { _ } from "svelte-i18n";
 	import { getAppLocale } from "$lib/utils/i18n";
@@ -416,7 +416,19 @@
 	const lastAi = $derived([...session.messages].reverse().find((m) => m.role === "assistant"));
 
 	// ---- 메뉴 ----
-	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[] } | null>(null);
+	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; footer?: MenuItem[] } | null>(null);
+	// 대화방 ≡ 메뉴 아래 줄 (5-J-6): 알림 끄기·즐겨찾기(대화 meta)·맨 위 고정(대화방 창)
+	const roomMeta = $derived((library.conversation(conv.id)?.meta ?? {}) as { chatMuted?: boolean; chatFavorite?: boolean });
+	function roomFooter(): MenuItem[] {
+		return [
+			{ id: "mute", label: roomMeta.chatMuted ? $_("phoneUi.unmuteChat") : $_("phoneUi.muteChat"), icon: roomMeta.chatMuted ? BellOff : Bell, checked: !!roomMeta.chatMuted, onselect: () => void library.patchMeta(conv.id, { chatMuted: roomMeta.chatMuted ? null : true }) },
+			{ id: "fav", label: roomMeta.chatFavorite ? $_("phoneUi.unfavoriteChat") : $_("phoneUi.favoriteChat"), icon: Star, checked: !!roomMeta.chatFavorite, onselect: () => void library.patchMeta(conv.id, { chatFavorite: roomMeta.chatFavorite ? null : true }) },
+			{ id: "pin", label: pinned ? $_("phoneUi.unpinWindow") : $_("phoneUi.pinWindow"), icon: Pin, checked: pinned, visible: windowed, onselect: () => void togglePin() },
+		];
+	}
+	// + 메뉴로 옮긴 빠른 답장·대필 (5-J-6): 빠른 답장 줄은 + 메뉴에서 켤 때만 보임
+	let qrOpen = $state(false);
+	let ghostRef = $state<{ press: () => void } | null>(null);
 	/** 번역이 있는 메시지 중 원문을 보기로 한 것 */
 	let originals = $state<Record<string, boolean>>({});
 
@@ -510,6 +522,7 @@
 					},
 				},
 			],
+			footer: roomFooter(),
 		};
 	}
 </script>
@@ -524,9 +537,7 @@
 			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong><ScheduleDot characterId={ch?.id} /></span>
 		</div>
 		<span class="bar-btns">
-			{#if windowed}
-				<button class="plain" aria-label={pinned ? $_("phoneUi.unpinWindow") : $_("phoneUi.pinWindow")} aria-pressed={pinned} title={pinned ? $_("phoneUi.unpinWindow") : $_("phoneUi.pinWindow")} onclick={togglePin}>{#if pinned}<PinOff />{:else}<Pin />{/if}</button>
-			{:else if layout.desktop}
+			{#if !windowed && layout.desktop}
 				<button class="plain" aria-label={$_("phoneUi.openChatWindow")} title={$_("phoneUi.openChatWindow")} onclick={() => void openChatWindow(conv.id, ch?.name ?? conv.title)}><ExternalLink /></button>
 			{/if}
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
@@ -739,7 +750,7 @@
 		{/if}
 	</div>
 
-	{#if plugins.on("slash")}
+	{#if plugins.on("slash") && qrOpen}
 		<div class="qr sc-phone-quick-reply">
 			<QuickReplyBar {session} conv={library.conversation(conv.id) ?? conv} getDraft={() => draft} setDraft={(v) => (draft = v)} />
 		</div>
@@ -769,7 +780,7 @@
 	>
 		<button type="button" class="plus-btn" class:on={plusOpen} aria-label={$_("phoneUi.plusMenuAria")} aria-expanded={plusOpen} onclick={() => (plusOpen = !plusOpen)}><Plus /></button>
 		{#if plugins.on("ghostwrite")}
-			<Ghostwrite convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
+			<Ghostwrite bind:this={ghostRef} headless convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
 		{/if}
 		<textarea bind:value={draft} rows="1" readonly={ghost.isRunning(session.convId)} placeholder={impersonating ? $_("phoneUi.impersonatePlaceholder", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } }) : phone.isCharacterPhone ? $_("phoneUi.sendAsPlaceholder", { values: { name: me?.name ?? $_("phoneUi.meFallback") } }) : $_("phoneUi.inputPlaceholder")} aria-label={$_("phoneUi.inputAria")} {onkeydown}></textarea>
 		{#if session.busy || scriptRunning}
@@ -793,6 +804,31 @@
 				<span class="tray-ic nudge"><MessageCirclePlus /></span>
 				<span>{$_("finalPolish.phoneNudge")}</span>
 			</button>
+			{#if plugins.on("slash")}
+				<button type="button" class="tray-btn" class:active={qrOpen} onclick={() => ((qrOpen = !qrOpen), (plusOpen = false))}>
+					<span class="tray-ic qr-ic"><Zap /></span>
+					<span>{$_("phoneUi.trayQuickReply")}</span>
+				</button>
+			{/if}
+			{#if plugins.on("ghostwrite")}
+				{#if ghost.isRunning(session.convId)}
+					<button type="button" class="tray-btn" onclick={() => ((plusOpen = false), ghost.cancel(session.convId))}>
+						<span class="tray-ic ghost-ic"><Square /></span>
+						<span>{$_("extraTools.ghostStopAria")}</span>
+					</button>
+				{:else}
+					<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((plusOpen = false), ghostRef?.press())}>
+						<span class="tray-ic ghost-ic"><PenLine /></span>
+						<span>{$_("phoneUi.trayGhostwrite")}</span>
+					</button>
+					{#if ghost.canUndo(session.convId, draft)}
+						<button type="button" class="tray-btn" onclick={() => ((plusOpen = false), ghost.undo(session.convId, (v) => (draft = v)))}>
+							<span class="tray-ic ghost-ic"><Undo2 /></span>
+							<span>{$_("extraTools.ghostUndoAria")}</span>
+						</button>
+					{/if}
+				{/if}
+			{/if}
 			{#if phone.isCharacterPhone}
 				<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((plusOpen = false), void peek())}>
 					<span class="tray-ic peek-ic"><Eye /></span>
@@ -805,7 +841,7 @@
 {/if}
 
 {#if menu}
-	<ContextMenu at={menu.at} items={menu.items} label={$_("finalPolish.phoneMsgMenuAria")} onclose={() => (menu = null)} />
+	<ContextMenu at={menu.at} items={menu.items} footer={menu.footer} label={$_("finalPolish.phoneMsgMenuAria")} onclose={() => (menu = null)} />
 {/if}
 
 <SelectionMenu {scroller} conv={library.conversation(conv.id) ?? conv} {session} characterName={ch?.name} disabled={!!editingId} oncard={(c) => (card = c)} />
@@ -1187,6 +1223,12 @@
 	}
 	.tray-ic.peek-ic {
 		background: #5856d6;
+	}
+	.tray-ic.qr-ic {
+		background: #ffcc00;
+	}
+	.tray-ic.ghost-ic {
+		background: #af52de;
 	}
 	.av-btn {
 		padding: 0;

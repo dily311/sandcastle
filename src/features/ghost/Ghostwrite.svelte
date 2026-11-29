@@ -7,7 +7,14 @@
 	import { ghost } from "./ghost.svelte";
 	import { pluginSetting } from "$shared/stores/aiTools.svelte";
 
-	let { convId, getDraft, setDraft, disabled = false }: { convId: string; getDraft: () => string; setDraft: (v: string) => void; disabled?: boolean } = $props();
+	// headless: 단추를 그리지 않고 창만 (폰은 + 메뉴에서 `press`를 부름, 5-J-6)
+	let {
+		convId,
+		getDraft,
+		setDraft,
+		disabled = false,
+		headless = false,
+	}: { convId: string; getDraft: () => string; setDraft: (v: string) => void; disabled?: boolean; headless?: boolean } = $props();
 
 	// 설정 값(초안 없이 바로 요청)을 쓰므로 한 번 불러 둔다
 	onMount(() => {
@@ -25,7 +32,7 @@
 		if (!running && !draft.trim()) ghost.cleared(convId);
 	});
 
-	function press() {
+	export function press() {
 		if (direct) return void ghost.run(convId, null, getDraft, setDraft);
 		brief = getDraft(); // 이미 쓴 글이 있으면 그것이 초안
 		open = true;
@@ -36,7 +43,9 @@
 	}
 </script>
 
-{#if running}
+{#if headless}
+	<!-- 단추는 부르는 쪽에 -->
+{:else if running}
 	<IconButton label={$_("extraTools.ghostStopAria")} onclick={() => ghost.cancel(convId)}><Square /></IconButton>
 {:else}
 	<IconButton label={$_("extraTools.ghostRunAria")} onclick={press} {disabled}><PenLine /></IconButton>

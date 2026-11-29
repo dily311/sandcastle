@@ -109,7 +109,13 @@
 		"openMessengerWindow": "Open in messenger window",
 		"pinWindow": "Keep on top",
 		"unpinWindow": "Stop keeping on top",
-		"openChatWindow": "Open in new window"
+		"openChatWindow": "Open in new window",
+		"muteChat": "Mute notifications",
+		"unmuteChat": "Unmute notifications",
+		"favoriteChat": "Favorite",
+		"unfavoriteChat": "Remove favorite",
+		"trayQuickReply": "Quick replies",
+		"trayGhostwrite": "Ghostwrite"
 	},
 	"phoneExtra": {
 		"kindPersona": "Persona",

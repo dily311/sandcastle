@@ -16,7 +16,8 @@
 	import { promptText } from "$shared/stores/confirm.svelte";
 	import { nav, type PhoneApp } from "$app/nav.svelte";
 	import { library, type Conversation } from "$features/character/library.svelte";
-	import { lookup, phone, wallpaperCss, type Who } from "./phone.svelte";
+	import { favorite, lookup, muted, phone, wallpaperCss, type Who } from "./phone.svelte";
+	import { BellOff, Star } from "@lucide/svelte";
 	import PhoneRoom from "./PhoneRoom.svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
@@ -455,7 +456,7 @@
 							<button onclick={() => w && openChat(w)} oncontextmenu={(e) => roomMenu(e, c)}>
 								<Avatar name={w?.name ?? "?"} src={fileSrc(w?.avatar)} fit={w?.avatarFit} color={w?.color} size={46} />
 								<span class="main">
-									<span class="row"><strong>{w?.name ?? c.title}</strong><span class="time">{when(p?.at ?? lastAt(c))}</span></span>
+									<span class="row"><strong>{w?.name ?? c.title}</strong>{#if favorite(c)}<Star class="fav" aria-label={$_("phoneUi.favoriteChat")} />{/if}{#if muted(c)}<BellOff class="muted" aria-label={$_("phoneUi.unmuteChat")} />{/if}<span class="time">{when(p?.at ?? lastAt(c))}</span></span>
 									<span class="row"><span class="last">{p?.text || $_("phoneUi.startChatHint")}</span>{#if p?.unread}<span class="badge">{p.unread}</span>{/if}</span>
 								</span>
 							</button>
@@ -1092,5 +1093,15 @@
 			border: none;
 			border-radius: 0;
 		}
+	}
+	.list :global(.fav),
+	.list :global(.muted) {
+		width: 12px;
+		height: 12px;
+		flex: none;
+		color: var(--text-faint);
+	}
+	.list :global(.fav) {
+		color: var(--warning);
 	}
 </style>

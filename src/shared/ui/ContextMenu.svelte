@@ -34,10 +34,12 @@
 		/** align "end": x가 메뉴의 오른쪽 끝 (버튼 오른쪽 끝에 맞춰 버튼 아래에 띄울 때). 메뉴 실제 폭으로 맞춘다 */
 		at: { x: number; y: number; align?: "start" | "end" } | null;
 		items: MenuItem[];
+		/** 메뉴 아래 줄의 아이콘 단추 (알림·즐겨찾기·고정처럼 켜고 끄는 것). checked면 켜진 모양 */
+		footer?: MenuItem[];
 		label?: string;
 		onclose: () => void;
 	}
-	let { at, items, label, onclose }: Props = $props();
+	let { at, items, footer = [], label, onclose }: Props = $props();
 	const resolvedLabel = $derived(label ?? $_("ui.menu"));
 
 	let el: HTMLDivElement | undefined = $state();
@@ -197,10 +199,41 @@
 				{/if}
 			{/if}
 		{/each}
+		{#if footer.filter((f) => f.visible !== false).length}
+			<div class="sep" role="separator"></div>
+			<div class="foot">
+				{#each footer.filter((f) => f.visible !== false) as f (f.id ?? f.label)}
+					<button
+						type="button"
+						class="foot-btn"
+						class:on={f.checked}
+						aria-label={f.label}
+						title={f.label}
+						aria-pressed={f.checked}
+						disabled={f.disabled}
+						onclick={() => {
+							f.onselect?.();
+							onclose();
+						}}>{#if f.icon}<f.icon />{/if}</button>
+				{/each}
+			</div>
+		{/if}
 	</div>
 {/if}
 
 <style>
+	.foot {
+		display: flex;
+		gap: 2px;
+	}
+	.foot-btn {
+		justify-content: center;
+		width: 34px;
+		color: var(--text-muted);
+	}
+	.foot-btn.on {
+		color: var(--accent);
+	}
 	.menu {
 		position: fixed;
 		z-index: var(--z-menu);
