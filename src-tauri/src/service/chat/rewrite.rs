@@ -184,7 +184,7 @@ pub fn schedule(app: &AppHandle, conversation_id: &str, assistant: &Message, p: 
             extra: Some(p.instruction),
             auto: Some(ctx),
         };
-        if let Err(e) = submit_auto(&app, &conv, job, &label).await {
+        if let Err(e) = submit_auto(&app, &conv, job, FEATURE, &label).await {
             eprintln!("[rewrite] 자동 재생성을 시작하지 못함: {e}");
             emit_active(&app, &conv, false);
         }

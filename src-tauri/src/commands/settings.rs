@@ -241,6 +241,14 @@ pub async fn update_feature_setting(app: AppHandle, state: State<'_, SettingsSta
     if id == crate::sys::plugins::id::REGEX {
         crate::service::chat::regex_processor::set_enabled(enabled);
     }
+    // 선톡 확인 타이머는 기능이 켜져 있는 동안만 (5-A-7)
+    if id == crate::sys::plugins::id::PROACTIVE {
+        if enabled {
+            crate::service::chat::proactive::start(&app);
+        } else {
+            crate::service::chat::proactive::stop();
+        }
+    }
     // 모든 창에 먼저 알린다 (메인 창은 코어 플러그인, 위젯 창은 하위 기능). 닫을 창에 닫은 뒤 보내면
     // "잘못된 창 핸들" 오류가 나므로 알림 → 창 열고 닫기 순서
     let json = json!({"id": id, "enabled": enabled});

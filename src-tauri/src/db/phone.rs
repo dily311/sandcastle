@@ -145,3 +145,62 @@ pub async fn set_status(pool: &SqlitePool, owner: Who<'_>, contact: Who<'_>, sta
         .await?;
     Ok(r.rows_affected() > 0)
 }
+
+/// 선톡 후보 연락처 (5-A-7): 선톡을 켠 페르소나 폰의 캐릭터 연락처 중 일과가 있는 것
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ProactiveLinkRow {
+    pub owner_id: String,
+    pub contact_id: String,
+    pub affection: i64,
+    pub last_proactive_at: Option<i64>,
+}
+
+pub async fn get_all_proactive_links(pool: &SqlitePool) -> Result<Vec<ProactiveLinkRow>, Error> {
+    sqlx::query_as(
+        "SELECT l.owner_id, l.contact_id, l.affection, l.last_proactive_at FROM phone_links l
+         JOIN phone_schedules s ON s.character_id = l.contact_id
+         WHERE l.proactive = 1 AND l.owner_kind = 'persona' AND l.contact_kind = 'character'",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// 선톡을 보낸(또는 보내려 한) 시각 — 실패해도 남겨 같은 연락처에 곧바로 다시 보내지 않는다
+pub async fn set_last_proactive_at(pool: &SqlitePool, owner: Who<'_>, contact: Who<'_>, at: i64) -> Result<(), Error> {
+    sqlx::query("UPDATE phone_links SET last_proactive_at = ? WHERE owner_kind = ? AND owner_id = ? AND contact_kind = ? AND contact_id = ?")
+        .bind(at)
+        .bind(owner.kind)
+        .bind(owner.id)
+        .bind(contact.kind)
+        .bind(contact.id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// `since` 뒤에 저장된 선톡 메시지 수를 캐릭터별로 (하루 상한)
+pub async fn get_proactive_counts_since(pool: &SqlitePool, since: i64) -> Result<Vec<(String, i64)>, Error> {
+    sqlx::query_as(
+        "SELECT c.character_id, COUNT(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
+         WHERE m.role = 'assistant' AND m.created_at >= ? AND json_extract(m.meta, '$.info.proactive') = 1 AND c.character_id IS NOT NULL
+         GROUP BY c.character_id",
+    )
+    .bind(since)
+    .fetch_all(pool)
+    .await
+}
+
+/// 캐릭터와의 페르소나 폰 대화 (캐릭터 폰·읽기 모드 제외): (대화 id, 대화의 페르소나 id, 마지막 메시지가 답을 받지 못한 선톡인가). 최근 대화부터
+pub async fn get_phone_conversations_of(pool: &SqlitePool, character_id: &str) -> Result<Vec<(String, Option<String>, bool)>, Error> {
+    sqlx::query_as(
+        "SELECT c.id, c.persona_id,
+                COALESCE((SELECT m.role = 'assistant' AND json_extract(m.meta, '$.info.proactive') = 1
+                          FROM messages m WHERE m.conversation_id = c.id ORDER BY m.seq DESC LIMIT 1), 0)
+         FROM conversations c
+         WHERE c.mode = 'phone' AND c.character_id = ? AND c.read_mode = 0 AND json_extract(c.meta, '$.phone.owner') IS NULL
+         ORDER BY c.updated_at DESC",
+    )
+    .bind(character_id)
+    .fetch_all(pool)
+    .await
+}

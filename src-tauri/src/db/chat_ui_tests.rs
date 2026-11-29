@@ -282,6 +282,63 @@ async fn phone_contacts_are_per_persona() {
 }
 
 #[tokio::test]
+async fn proactive_candidates_counts_and_conversations() {
+    use crate::db::phone::{self, Who};
+    use crate::service::chat::schedule::ScheduleSlot;
+    let pool = pool().await;
+    let me = Who {
+        kind: "persona",
+        id: "default",
+    };
+    let c1 = Who { kind: "character", id: "c1" };
+    phone::add_contact(&pool, me, c1).await.unwrap();
+    // 선톡을 켜도 일과가 없으면 후보가 아님
+    phone::set_proactive(&pool, me, c1, true).await.unwrap();
+    assert!(phone::get_all_proactive_links(&pool).await.unwrap().is_empty());
+    let slot = ScheduleSlot {
+        days: vec![0, 1, 2, 3, 4, 5, 6],
+        start: "09:00".into(),
+        end: "10:00".into(),
+        activity: "산책".into(),
+        busy: 10,
+        sleep: false,
+    };
+    phone::upsert_phone_schedules(&pool, c1.id, &[slot]).await.unwrap();
+    let links = phone::get_all_proactive_links(&pool).await.unwrap();
+    assert_eq!((links.len(), links[0].affection, links[0].last_proactive_at), (1, 50, None));
+    phone::set_last_proactive_at(&pool, me, c1, 1234).await.unwrap();
+    assert_eq!(phone::get_all_proactive_links(&pool).await.unwrap()[0].last_proactive_at, Some(1234));
+
+    // 폰 대화만 (일반 대화·캐릭터 폰 제외), 마지막이 답 없는 선톡인지
+    new_conv(&pool).await;
+    let phone_conv = conv::create_conversation(
+        &pool,
+        ConversationInput {
+            title: "폰".into(),
+            character_id: "c1".into(),
+            persona_id: "default".into(),
+            world_info_ids: vec![],
+            mode: "phone".into(),
+            meta: None,
+            images_enabled: None,
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    let mut pro = msg(&phone_conv, "assistant", "뭐 해?");
+    pro.meta = Some(serde_json::json!({ "info": { "proactive": true } }));
+    ui::push_message(&pool, pro).await.unwrap();
+    let convs = phone::get_phone_conversations_of(&pool, "c1").await.unwrap();
+    assert_eq!(convs, vec![(phone_conv.clone(), Some("default".to_string()), true)]);
+    assert_eq!(phone::get_proactive_counts_since(&pool, 0).await.unwrap(), vec![("c1".to_string(), 1)]);
+    assert!(phone::get_proactive_counts_since(&pool, i64::MAX).await.unwrap().is_empty(), "오늘 것만");
+    // 답하면 더는 "답 없는 선톡"이 아님
+    ui::push_message(&pool, msg(&phone_conv, "user", "산책 중")).await.unwrap();
+    assert!(!phone::get_phone_conversations_of(&pool, "c1").await.unwrap()[0].2);
+}
+
+#[tokio::test]
 async fn character_update_saves_notes_links_and_defaults() {
     let pool = pool().await;
     sqlx::query("INSERT INTO worldinfo_books (id, name, created_at, updated_at) VALUES ('b1', 'b1', 0, 0)")

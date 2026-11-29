@@ -181,6 +181,8 @@ pub fn run() {
             plugin_setting.phone.custom_time.clone(),
         );
         app.manage(SettingsState(Mutex::new(plugin_setting)));
+        // 선톡 확인 타이머 (5-A-7): "스케줄·선톡"이 켜져 있을 때만
+        service::chat::proactive::start(&settings_handle);
 
         // 4. 테마 매니저 초기화
         let app_dir = app.path().app_data_dir().expect("App data dir not found");

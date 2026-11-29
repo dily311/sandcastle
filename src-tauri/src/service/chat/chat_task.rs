@@ -58,6 +58,8 @@ pub enum ChatJob {
     Peek,
     /// 마지막 AI 메시지에 이어 쓰기 (5-E-26)
     Continue,
+    /// 선톡 (5-A-7): 스케줄러가 낸 자동 작업
+    Proactive,
 }
 
 /// 대화 id → 지금 기다리는 커맨드의 스트리밍 Channel
@@ -116,12 +118,16 @@ impl TaskExecutor for ChatTaskExecutor {
         let state = self.app.state::<AppState>();
         let settings = self.app.state::<SettingsState<AppSetting>>();
         let db = &state.db;
-        // 자동 재생성은 사용자의 화면에 스트리밍하지 않는다 (사용자 명령의 Channel을 가로채지 않음)
+        // 자동 재생성·선톡은 사용자의 화면에 스트리밍하지 않는다 (사용자 명령의 Channel을 가로채지 않음)
         let auto = match &job {
             ChatJob::Regenerate { auto, .. } => auto.clone(),
             _ => None,
         };
-        let channel = if auto.is_some() { None } else { streams().get(&conversation_id).cloned() };
+        let channel = if auto.is_some() || job == ChatJob::Proactive {
+            None
+        } else {
+            streams().get(&conversation_id).cloned()
+        };
 
         let kind = match job {
             ChatJob::Peek => {
@@ -138,6 +144,7 @@ impl TaskExecutor for ChatTaskExecutor {
             }
             ChatJob::Regenerate { swipe, extra, auto } => TurnKind::Regenerate { swipe, extra, auto },
             ChatJob::Continue => TurnKind::Continue,
+            ChatJob::Proactive => TurnKind::Proactive,
             ChatJob::Send { text, attachments, ghost } => {
                 if input_already_saved(db, &conversation_id, &task.id).await? {
                     TurnKind::Reply
@@ -189,15 +196,16 @@ pub(crate) async fn active_task_of(app: &AppHandle, conversation_id: &str) -> Re
     active_task(&*manager(app)?, conversation_id).await
 }
 
-/// 자동 재생성 작업을 낸다 (기다리지 않음). `run_by = auto`, 기능 `rewrite` — 예산 한도가 막고, 사용자가 보내면 먼저 멈춘다
-pub(crate) async fn submit_auto(app: &AppHandle, conversation_id: &str, job: ChatJob, label: &str) -> Result<(), AppError> {
+/// 자동 작업을 낸다 (기다리지 않음, 다시 시도 없음). `run_by = auto` — 예산 한도가 막고, 사용자가 보내면 먼저 멈춘다.
+/// 기능: 자동 재생성 `rewrite`, 선톡 `proactive`
+pub(crate) async fn submit_auto(app: &AppHandle, conversation_id: &str, job: ChatJob, feature: &str, label: &str) -> Result<(), AppError> {
     let manager = manager(app)?;
     let payload = serde_json::to_value(&job).map_err(|e| AppError::internal(e.to_string()))?;
     manager
         .submit(
             CreateTaskRequest::new(TaskType::ChatStream, TaskOwner::Chat, payload)
                 .owner_ref(conversation_id)
-                .feature(rewrite::FEATURE)
+                .feature(feature)
                 .label(label)
                 .run_by(crate::task::RunBy::Auto),
         )
@@ -225,9 +233,9 @@ pub async fn run(app: &AppHandle, conversation_id: &str, job: ChatJob, channel: 
         map.insert(conversation_id.to_string(), channel);
         StreamSlot(conversation_id.to_string())
     };
-    // 지난 실행에서 다시 시도한 작업이 아직 돌고 있을 수 있다. 자동 재생성이 돌고 있으면 사용자가 우선 — 먼저 멈추고 이어 간다
+    // 지난 실행에서 다시 시도한 작업이 아직 돌고 있을 수 있다. 자동 작업(자동 재생성·선톡)이 돌고 있으면 사용자가 우선 — 먼저 멈추고 이어 간다
     if let Some(t) = active_task(&manager, conversation_id).await? {
-        if t.feature.as_deref() != Some(rewrite::FEATURE) {
+        if t.run_by != crate::task::RunBy::Auto {
             return Err(busy());
         }
         manager.cancel(&t.id).await?;
@@ -254,6 +262,7 @@ pub async fn run(app: &AppHandle, conversation_id: &str, job: ChatJob, channel: 
         ChatJob::Regenerate { swipe: true, .. } => "다른 응답",
         ChatJob::Regenerate { swipe: false, .. } => "다시 생성",
         ChatJob::Peek => "엿보기",
+        ChatJob::Proactive => "선톡",
     };
     let payload = serde_json::to_value(&job).map_err(|e| AppError::internal(e.to_string()))?;
     let handle = manager
@@ -335,6 +344,7 @@ mod tests {
                 }),
             },
             ChatJob::Peek,
+            ChatJob::Proactive,
         ];
         for job in jobs {
             let v = serde_json::to_value(&job).unwrap();

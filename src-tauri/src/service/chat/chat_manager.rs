@@ -459,6 +459,8 @@ pub enum TurnKind {
     Reply,
     /// 마지막 AI 메시지에 이어 쓴다 ("이어서 응답 받기", 5-E-26). 빈 보내기(`Send("")`)는 이어 쓰지 않고 새 AI 메시지를 만든다
     Continue,
+    /// 캐릭터가 먼저 말을 건다 (선톡, 5-A-7). 사용자 입력 없이 폰 생활감 규칙 대신 선톡 규칙으로 응답 하나
+    Proactive,
 }
 
 fn now_ms() -> i64 {
@@ -1320,7 +1322,7 @@ impl ChatManager {
                     _ => return Err(AppError::validation("다시 만들 AI 메시지가 없음", None).into()),
                 }
             }
-            TurnKind::Send(..) | TurnKind::Reply | TurnKind::Continue => None,
+            TurnKind::Send(..) | TurnKind::Reply | TurnKind::Continue | TurnKind::Proactive => None,
         };
         // AI 변수 (5-F-4-4): 다시 만들면 그 메시지가 바꾼 몫을 먼저 되돌린 값이 기준 (프롬프트에도 그 값)
         let var_defs = ai_var_defs(app, db, &conv.character_id).await;
@@ -1355,8 +1357,12 @@ impl ChatManager {
         if char_phone {
             phone_sides::apply_sides(&mut context, &me, &other);
         }
-        if let Some(l) = &life {
-            context.system_rules.push(super::phone_life::rule(l, &other.name, &me.name));
+        let proactive = matches!(kind, TurnKind::Proactive);
+        match &life {
+            Some(l) if proactive => context.system_rules.push(super::phone_life::proactive_rule(l, &other.name, &me.name)),
+            Some(l) => context.system_rules.push(super::phone_life::rule(l, &other.name, &me.name)),
+            None if proactive => return Err(AppError::validation("선톡은 스케줄·선톡 기능이 켜져 있고 일과가 있는 폰 연락처에만", None).into()),
+            None => {}
         }
 
         // 이번에 보낼 사용자 입력: 새로 쓴 것, 또는 (다시 생성일 때) 기록의 마지막 사용자 메시지
@@ -1395,6 +1401,7 @@ impl ChatManager {
                 }
                 _ => return Err(AppError::validation("응답할 사용자 메시지가 없음 (이미 응답했을 수 있음)", None).into()),
             },
+            (TurnKind::Proactive, _) => (String::new(), true, GenerationType::Normal),
             _ => unreachable!(),
         };
 
@@ -1607,11 +1614,12 @@ impl ChatManager {
         let auto_image_prompt = auto_image_prompt.filter(|_| auto_image);
         let (content, used_images) = sanitize_cg_tags(&result, &images);
         // 폰 생활감 태그 (5-A-5): 읽씹·반응·호감 변화. 새 응답(보내기·답 받기)에서만 지연을 건다
-        let new_reply = target.is_none() && continue_of.is_none();
+        // 선톡은 답이 아니라서 지연·읽음·반응이 없다 (태그는 떼기만)
+        let new_reply = target.is_none() && continue_of.is_none() && !proactive;
         let (content, life_choice) = match &life {
             Some(_) => {
                 let (c, choice) = super::phone_life::take_tags(&content);
-                (c, Some(choice))
+                (c, (!proactive).then_some(choice))
             }
             None => (content, None),
         };
@@ -1671,6 +1679,9 @@ impl ChatManager {
             if choice.seen_only {
                 info["seenOnly"] = json!(true);
             }
+        }
+        if proactive {
+            info["proactive"] = json!(true);
         }
 
         let mut assistant = match (&target, &continue_of) {

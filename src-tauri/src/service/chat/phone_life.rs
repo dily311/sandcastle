@@ -94,6 +94,22 @@ Optional tags at the end of your reply (the user never sees them):\n\
     )
 }
 
+/// 선톡 규칙 (5-A-7): 캐릭터가 지금 상태에서 먼저 보내는 짧은 메시지
+pub fn proactive_rule(life: &PhoneLife, char_name: &str, user_name: &str) -> String {
+    let st = &life.status;
+    let doing = if st.activity.is_empty() {
+        "free time".to_string()
+    } else {
+        st.activity.clone()
+    };
+    format!(
+        "[Phone status] Right now {char_name} is: {doing} (busy {busy}/100). Affection toward {user_name}: {aff}/100.
+{user_name} has not sent anything new. {char_name} picks up the phone and texts {user_name} first, on their own initiative, like a real person would at this moment: short and casual, about what they are doing, something they remembered from earlier, or just to say hi. Do not answer an old message as if it were new, and do not use <seen/> or <react>.",
+        busy = st.busy,
+        aff = life.affection.clamp(0, 100),
+    )
+}
+
 /// 대화의 마지막 사용자 메시지에 이모지 반응을 남긴다 (meta.reaction, 읽은 시각에 보이게 meta.reactionAt)
 pub async fn react_last_user(db: &DbPool, conversation_id: &str, emoji: &str, at: Option<i64>) -> Result<(), crate::error::AppError> {
     let msgs = crate::db::conversation::get_messages(db, conversation_id, 20, None).await?;
@@ -249,5 +265,10 @@ mod tests {
         assert!(deliver >= read);
         assert!(rule(&busy, "세라", "민").contains("busy 90/100"));
         assert!(rule(&asleep, "세라", "민").contains("asleep"));
+        let first = proactive_rule(&busy, "세라", "민");
+        assert!(
+            first.contains("texts 민 first") && !first.contains("Willingness"),
+            "선톡 규칙은 답장 규칙과 다름"
+        );
     }
 }
