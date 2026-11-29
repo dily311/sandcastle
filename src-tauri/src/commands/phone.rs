@@ -272,3 +272,36 @@ pub async fn set_proactive_skip(app: AppHandle, skip: bool) -> Result<ProactiveC
     }
     Ok(proactive_check())
 }
+
+/// 아직 보이지 않은 미리 쓴 선톡 (5-A-6-6): 화면의 "예약됨"
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingProactive {
+    pub message_id: String,
+    pub conversation_id: String,
+    pub character_id: Option<String>,
+    pub deliver_at: i64,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_pending_proactive(state: State<'_, AppState>) -> Result<Vec<PendingProactive>> {
+    let now = chrono::Utc::now().timestamp_millis();
+    Ok(phone::get_all_pending_proactive(&state.db, now)
+        .await?
+        .into_iter()
+        .map(|(message_id, conversation_id, character_id, deliver_at)| PendingProactive {
+            message_id,
+            conversation_id,
+            character_id,
+            deliver_at,
+        })
+        .collect())
+}
+
+/// 예약된 선톡 취소 (메시지와 예약 알림을 지움). 지운 수
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_pending_proactive(app: AppHandle) -> Result<u32> {
+    Ok(crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::All).await as u32)
+}

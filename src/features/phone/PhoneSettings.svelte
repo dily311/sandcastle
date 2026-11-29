@@ -15,6 +15,40 @@
 	import { pickFiles } from "$shared/ipc/dialog";
 	import { dropPaths, isImageAvif } from "$app/drop.svelte";
 	import { phone, type Who } from "./phone.svelte";
+	import { platform } from "@tauri-apps/plugin-os";
+	import { plugins } from "$shared/stores/plugins.svelte";
+	import { call, commands } from "$shared/ipc/client";
+	import type { PendingProactive } from "$ipc/bindings";
+
+	// 앱을 닫아도 선톡 받기 (5-A-6-6, Android, 기본 꺼짐): 떠날 때 미리 써 두고 보일 시각에 예약 알림
+	const BG = "proactive.background";
+	const android = (() => {
+		try {
+			return platform() === "android";
+		} catch {
+			return false;
+		}
+	})();
+	let bgOn = $state(false);
+	let pending = $state<PendingProactive[]>([]);
+	let notifyDenied = $state(false);
+	$effect(() => {
+		if (!android || !plugins.on("proactive")) return;
+		void call(commands.getFeatureSetting(), { source: "phone", silent: true }).then((f) => (bgOn = f.feature[BG] ?? false));
+		void call(commands.getPendingProactive(), { source: "phone", silent: true }).then((p) => (pending = p));
+	});
+	async function setBackground(on: boolean) {
+		await call(commands.updateFeatureSetting(BG, on), { source: "phone" });
+		bgOn = on;
+		if (on) notifyDenied = !(await call(commands.requestNotifyPermission(), { source: "phone", silent: true }).catch(() => false));
+		else pending = [];
+	}
+	async function cancelPending() {
+		await call(commands.cancelPendingProactive(), { source: "phone" });
+		pending = [];
+	}
+	const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+	const charName = (id: string | null | undefined) => library.characters.find((c) => c.id === id)?.name ?? "";
 
 	let phonePrompt = $state("");
 	onMount(async () => {
@@ -124,6 +158,24 @@
 			</p>
 		</section>
 
+		{#if android && plugins.on("proactive")}
+			<section>
+				<h4>{$_("phoneSchedule.bgHeading")}</h4>
+				<div class="row-toggle">
+					<span>{$_("phoneSchedule.bgLabel")}</span>
+					<Switch checked={bgOn} label={$_("phoneSchedule.bgLabel")} hideLabel onchange={(v) => void setBackground(v)} />
+				</div>
+				<p class="hint">{$_("phoneSchedule.bgCost")}</p>
+				{#if bgOn && notifyDenied}<p class="hint warn">{$_("phoneSchedule.bgNoNotify")}</p>{/if}
+				{#each pending as p (p.messageId)}
+					<div class="row-toggle">
+						<span>{$_("phoneSchedule.bgPending", { values: { time: clock(p.deliverAt), name: charName(p.characterId) } })}</span>
+						<Button size="sm" variant="ghost" onclick={cancelPending}>{$_("common.cancel")}</Button>
+					</div>
+				{/each}
+			</section>
+		{/if}
+
 		<!-- 폰 ↔ 대화 연결 (5-H-6, ADR-034 ⓓ): 이어진 상대 쪽 글을 얼마나 건넬지 -->
 		<section>
 			<h4>{$_("phoneExtra.linkHeading")}</h4>
@@ -216,6 +268,9 @@
 	}
 	.hint {
 		margin: 0;
+	}
+	.hint.warn {
+		color: var(--warning);
 	}
 	.end {
 		display: flex;

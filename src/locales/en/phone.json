@@ -344,6 +344,11 @@
 		"proactive": "Texts first",
 		"nextCheck": "Next check {time}",
 		"skip": "Skip this one",
-		"unskip": "Undo skip"
+		"unskip": "Undo skip",
+		"bgHeading": "Proactive texts",
+		"bgLabel": "Get texts while the app is closed",
+		"bgCost": "When you leave the app, the next text is written ahead, which costs one reply at that moment. At most once per absence; the notification may arrive tens of minutes late.",
+		"bgNoNotify": "Notifications are off, so the scheduled notification won't appear.",
+		"bgPending": "Scheduled {time} · {name}"
 	}
 }

@@ -80,6 +80,9 @@ export const commands = {
 	getProactiveCheck: (options?: InvokeOptions) => __TAURI_INVOKE<ProactiveCheck_Serialize>("get_proactive_check", undefined, options),
 	/**  다음 선톡 확인 한 번 건너뛰기 (다시 부르면 `skip = false`로 취소) */
 	setProactiveSkip: (skip: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ProactiveCheck_Serialize>("set_proactive_skip", { skip }, options),
+	getPendingProactive: (options?: InvokeOptions) => __TAURI_INVOKE<PendingProactive_Serialize[]>("get_pending_proactive", undefined, options),
+	/**  예약된 선톡 취소 (메시지와 예약 알림을 지움). 지운 수 */
+	cancelPendingProactive: (options?: InvokeOptions) => __TAURI_INVOKE<number>("cancel_pending_proactive", undefined, options),
 	/**  캐릭터의 스케줄 저장 (빈 목록이면 스케줄 없음) */
 	setPhoneSchedule: (characterId: string, slots: ScheduleSlot_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_schedule", { characterId, slots }, options),
 	/**  엿보기: 캐릭터 폰의 대화를 AI가 두 사람 몫 모두 이어서 씀. 새로 저장된 메시지들을 돌려준다 */
@@ -4308,6 +4311,25 @@ export type PanicEntry_Serialize = {
 	message: string,
 	/**  파일:줄 */
 	location: string | null,
+};
+
+/**  아직 보이지 않은 미리 쓴 선톡 (5-A-6-6): 화면의 "예약됨" */
+export type PendingProactive = PendingProactive_Serialize | PendingProactive_Deserialize;
+
+/**  아직 보이지 않은 미리 쓴 선톡 (5-A-6-6): 화면의 "예약됨" */
+export type PendingProactive_Deserialize = {
+	messageId: string,
+	conversationId: string,
+	characterId?: string | null,
+	deliverAt: number,
+};
+
+/**  아직 보이지 않은 미리 쓴 선톡 (5-A-6-6): 화면의 "예약됨" */
+export type PendingProactive_Serialize = {
+	messageId: string,
+	conversationId: string,
+	characterId: string | null,
+	deliverAt: number,
 };
 
 export type Persona = Persona_Serialize | Persona_Deserialize;

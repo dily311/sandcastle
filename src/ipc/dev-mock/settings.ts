@@ -322,6 +322,9 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 		proactiveSkip = skip as boolean;
 		return { nextAt: proactiveNext, skip: proactiveSkip };
 	},
+	// 미리 쓴 선톡 (5-A-6-6): 미리보기에서는 없음
+	get_pending_proactive: () => [],
+	cancel_pending_proactive: () => 0,
 	get_phone_schedule: ({ characterId }) => schedules[characterId as string] ?? [],
 	set_phone_schedule: ({ characterId, slots }) => {
 		schedules[characterId as string] = slots as ScheduleSlot[];
