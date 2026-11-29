@@ -11,6 +11,7 @@ export const getCurrentWindow = () => ({
   close: () => {return},
   setDecorations: async (_on: boolean) => {return},
   setAlwaysOnTop: async (_on: boolean) => {return},
+  startDragging: async () => {return},
 });
 
 export const Window = () => ({});

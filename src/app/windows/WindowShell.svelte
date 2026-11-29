@@ -14,6 +14,15 @@
 	import ChatWindow from "./ChatWindow.svelte";
 	import type { WindowKind } from "./windowKind";
 	import WindowTitlebar from "./WindowTitlebar.svelte";
+	import { shouldDrag } from "./dragAnywhere";
+
+	// 프레임 없는 창이면 빈 곳 어디든 잡아 끈다 (5-J-1)
+	async function dragFrom(e: MouseEvent) {
+		if (!__IS_TAURI__ || e.button !== 0 || e.detail > 1 || !theme.setting.isFrameless) return;
+		if (!shouldDrag(e.target as Element)) return;
+		const { getCurrentWindow } = await import("@tauri-apps/api/window");
+		void getCurrentWindow().startDragging();
+	}
 	import { phone, lookup } from "$features/phone/phone.svelte";
 
 	let { win }: { win: WindowKind } = $props();
@@ -35,7 +44,8 @@
 	});
 </script>
 
-<main class="win sc-messenger-window">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<main class="win sc-messenger-window" onmousedown={dragFrom}>
 	<WindowTitlebar title={win.kind === "messenger" ? $_("phoneUi.appMessages") : (chatTitle ?? $_("phoneUi.appMessages"))} />
 	{#if !ready}
 		<div class="center"><Spinner label={$_("boot.loadingLibrary")} /></div>
