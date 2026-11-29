@@ -478,7 +478,8 @@
 		"back": "뒤로",
 		"forward": "앞으로",
 		"toggleSidebar": "사이드바 열고 닫기",
-		"togglePanel": "오른쪽 패널 열고 닫기"
+		"togglePanel": "오른쪽 패널 열고 닫기",
+		"silentSend": "몰래 보내기 (응답 없이 저장)"
 	},
 	"onboarding": {
 		"title": "시작하기",

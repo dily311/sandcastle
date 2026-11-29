@@ -5,6 +5,7 @@ import { nav, type Page } from "./nav.svelte";
 import { layout } from "./layout.svelte";
 import { panel } from "./panel.svelte";
 import { plugins, type PluginId } from "$shared/stores/plugins.svelte";
+import { silentSend } from "./silentSend.svelte";
 
 export type ActionGroup = "nav" | "view" | "app";
 
@@ -43,6 +44,8 @@ export const ACTIONS: Action[] = [
 	{ id: "nav.forward", labelKey: "shortcuts.forward", group: "nav", defaultKeys: ["Alt+ArrowRight"], run: () => nav.forward() },
 	{ id: "view.sidebar", labelKey: "shortcuts.toggleSidebar", group: "view", defaultKeys: ["Mod+B"], run: () => layout.toggleSidebar() },
 	{ id: "view.panel", labelKey: "shortcuts.togglePanel", group: "view", defaultKeys: ["Mod+J"], run: () => panel.toggle(), available: () => panel.tabs.length > 0 },
+	// 몰래 보내기 (5-L-3): 응답 없이 지금 입력을 저장 — 폰 대화방·일반 대화 입력칸
+	{ id: "chat.silentSend", labelKey: "shortcuts.silentSend", group: "app", defaultKeys: ["Mod+Shift+Enter"], run: () => silentSend.run(), available: () => silentSend.available },
 ];
 
 const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
@@ -124,14 +127,14 @@ class Shortcuts {
 		}
 	}
 
-	/** 눌린 키에 맞는 동작을 찾아 실행. 실행했으면 true */
-	handle(e: KeyboardEvent): boolean {
+	/** 눌린 키에 맞는 동작을 찾아 실행. 실행했으면 true. only: 이 동작들만 (메신저·대화방 창) */
+	handle(e: KeyboardEvent, only?: string[]): boolean {
 		if (this.recording || e.defaultPrevented || e.isComposing) return false;
 		const combo = comboOf(e);
 		if (!combo) return false;
 		const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable='true']");
 		if (typing && !/^(Mod|Ctrl|Alt)\+/.test(combo)) return false;
-		const action = ACTIONS.find((a) => this.keysOf(a.id).includes(combo) && (a.available?.() ?? true));
+		const action = ACTIONS.find((a) => (!only || only.includes(a.id)) && this.keysOf(a.id).includes(combo) && (a.available?.() ?? true));
 		if (!action) return false;
 		e.preventDefault();
 		action.run();

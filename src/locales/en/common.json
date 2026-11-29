@@ -478,7 +478,8 @@
 		"back": "Back",
 		"forward": "Forward",
 		"toggleSidebar": "Toggle sidebar",
-		"togglePanel": "Toggle right panel"
+		"togglePanel": "Toggle right panel",
+		"silentSend": "Send quietly (save without a reply)"
 	},
 	"onboarding": {
 		"title": "Getting started",

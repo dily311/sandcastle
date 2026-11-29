@@ -190,7 +190,8 @@
 		"continueMenu": "이어서 응답 받기",
 		"regenLastMenu": "마지막 응답 재생성",
 		"multiDeleteMenu": "메시지 여러 개 지우기",
-		"sidePanelAria": "대화 패널"
+		"sidePanelAria": "대화 패널",
+		"silentSaved": "몰래 보냈어요 (응답을 부르지 않음)"
 	},
 	"chatPanel": {
 		"appDefault": "앱 기본값",

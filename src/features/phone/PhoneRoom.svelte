@@ -9,6 +9,8 @@
 	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
 	import StickerPicker from "./StickerPicker.svelte";
 	import { stickerLine, type Sticker } from "./stickers.svelte";
+	import { silentSend } from "$app/silentSend.svelte";
+	import { onDestroy } from "svelte";
 	import { transferLine } from "./extras";
 	import { Dialog, Input } from "$shared/ui";
 	import { isHiddenReply, lifeOf } from "./life";
@@ -95,6 +97,20 @@
 	let plusOpen = $state(false);
 	/** 몰래 보내기 (5-K-1, ADR-039 ①): 켜 둔 동안 보내는 글은 저장만 하고 응답을 부르지 않음 (요금 없음) */
 	let silent = $state(false);
+	/** 단축키 몰래 보내기 (5-L-3): 이번 한 번만 */
+	async function sendSilentlyOnce() {
+		if (session.busy || (!draft.trim() && !pendingImages.length)) return;
+		const prev = silent;
+		silent = true;
+		try {
+			await send();
+		} finally {
+			silent = prev;
+		}
+	}
+	const sendSilentlyOnceRef = () => void sendSilentlyOnce();
+	const unregisterSilent = silentSend.register(sendSilentlyOnceRef);
+	onDestroy(unregisterSilent);
 	/** 송금 (5-K-2): 금액·메모를 받아 카드 줄을 보냄 (몰래 보내기면 저장만) */
 	let transferOpen = $state(false);
 	/** 이모티콘 고르기 (5-K-3): + 메뉴 대신 보이는 판, 고르면 바로 보냄 */
@@ -905,7 +921,7 @@
 		{#if plugins.on("ghostwrite")}
 			<Ghostwrite bind:this={ghostRef} headless convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
 		{/if}
-		<textarea bind:value={draft} rows="1" readonly={ghost.isRunning(session.convId)} placeholder={impersonating ? $_("phoneUi.impersonatePlaceholder", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } }) : phone.isCharacterPhone ? $_("phoneUi.sendAsPlaceholder", { values: { name: me?.name ?? $_("phoneUi.meFallback") } }) : $_("phoneUi.inputPlaceholder")} aria-label={$_("phoneUi.inputAria")} {onkeydown}></textarea>
+		<textarea bind:value={draft} rows="1" readonly={ghost.isRunning(session.convId)} placeholder={impersonating ? $_("phoneUi.impersonatePlaceholder", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } }) : phone.isCharacterPhone ? $_("phoneUi.sendAsPlaceholder", { values: { name: me?.name ?? $_("phoneUi.meFallback") } }) : $_("phoneUi.inputPlaceholder")} aria-label={$_("phoneUi.inputAria")} {onkeydown} onfocus={() => silentSend.register(sendSilentlyOnceRef)}></textarea>
 		{#if session.busy || scriptRunning}
 			<!-- 스크립트가 돌면 스크립트째 멈춤 (5-E-20-6-8), 아니면 응답만 -->
 			<button type="button" class="send on" aria-label={scriptRunning ? $_("phoneUi.stopScriptAria") : $_("phoneUi.stopAria")} onclick={() => (scriptRunning ? slashRuns.stop(session.convId, session) : session.cancel())}><Square /></button>

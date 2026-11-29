@@ -15,6 +15,7 @@
 	import type { WindowKind } from "./windowKind";
 	import WindowTitlebar from "./WindowTitlebar.svelte";
 	import { shouldDrag } from "./dragAnywhere";
+	import { shortcuts } from "$app/shortcuts.svelte";
 
 	// 프레임 없는 창이면 빈 곳 어디든 잡아 끈다 (5-J-1)
 	async function dragFrom(e: MouseEvent) {
@@ -44,6 +45,8 @@
 	});
 </script>
 
+<!-- 메신저·대화방 창에서는 몰래 보내기 단축키만 (5-L-3) -->
+<svelte:window onkeydown={(e) => shortcuts.handle(e, ["chat.silentSend"])} />
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <main class="win sc-messenger-window" onmousedown={dragFrom}>
 	<WindowTitlebar title={win.kind === "messenger" ? $_("phoneUi.appMessages") : (chatTitle ?? $_("phoneUi.appMessages"))} />

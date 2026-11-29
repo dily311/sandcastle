@@ -9,7 +9,8 @@
 	import QuickReplyBar from "$features/slash/QuickReplyBar.svelte";
 	import { slashRuns } from "$features/slash/running.svelte";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
-	import { tick, untrack } from "svelte";
+	import { onDestroy, tick, untrack } from "svelte";
+	import { silentSend } from "$app/silentSend.svelte";
 	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable } from "@lucide/svelte";
 	import { bookmarks, bookmarksOf, type ChatBookmark } from "./bookmarks";
 	import { findTextRange } from "./highlight";
@@ -346,6 +347,55 @@
 		await session.send(text, paths, items.map((p) => p.url), ghost.takeUsed(session.convId));
 		for (const p of items) URL.revokeObjectURL(p.url);
 	}
+
+	/** 몰래 보내기 (5-L-3): 응답 없이 내 말로 저장만. 다음 응답 때 기록에 들어감 (요금 없음) */
+	async function sendSilent() {
+		if (!session || session.busy || sending) return;
+		const text = draft.trim();
+		const items = pending;
+		if (!text && !items.length) return;
+		const conv = library.conversation(convId);
+		if (!conv) return;
+		sending = true;
+		let paths: string[];
+		try {
+			paths = await Promise.all(items.map((p) => storeFile(p.file, true)));
+		} catch {
+			sending = false;
+			return;
+		}
+		const persona = library.persona(library.convPersonaId(conv));
+		try {
+			const saved = await call(
+				commands.appendMessage({
+					conversationId: convId,
+					seq: (session.last?.seq ?? 0) + 1,
+					role: "user",
+					name: persona?.name ?? null,
+					content: text,
+					characterId: null,
+					meta: {
+						sender: { type: "user", name: persona?.name ?? null, id: persona?.id ?? null, kind: "persona" },
+						silent: true,
+						...(paths.length ? { attachments: paths } : {}),
+					},
+				}),
+				{ source: "chat" },
+			);
+			draft = "";
+			pending = [];
+			stick = true;
+			session.messages = [...session.messages, saved];
+			await library.refresh(convId);
+			toasts.success($_("chatView.silentSaved"));
+		} finally {
+			sending = false;
+			for (const p of items) URL.revokeObjectURL(p.url);
+		}
+	}
+	const sendSilentRef = () => void sendSilent();
+	const unregisterSilent = silentSend.register(sendSilentRef);
+	onDestroy(unregisterSilent);
 
 	let readerEl: HTMLElement | undefined = $state();
 	// 파일을 끌어다 놓으면: 이미지는 첨부, .jsonl은 이 캐릭터의 대화로 가져오기
@@ -717,7 +767,7 @@
 				{#if session && plugins.on("ghostwrite")}
 					<Ghostwrite convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
 				{/if}
-				<Textarea class="sc-input" bind:value={draft} rows={1} autosize maxRows={8} placeholder={!layout.desktop ? $_("chatView.inputPlaceholderMobile") : appSetting.sendOnEnter ? $_("chatView.inputPlaceholderEnter") : $_("chatView.inputPlaceholderCtrlEnter")} aria-label={$_("chatView.inputAria")} readonly={!!session && ghost.isRunning(session.convId)} {onkeydown} {onpaste} />
+				<Textarea class="sc-input" bind:value={draft} rows={1} autosize maxRows={8} placeholder={!layout.desktop ? $_("chatView.inputPlaceholderMobile") : appSetting.sendOnEnter ? $_("chatView.inputPlaceholderEnter") : $_("chatView.inputPlaceholderCtrlEnter")} aria-label={$_("chatView.inputAria")} readonly={!!session && ghost.isRunning(session.convId)} {onkeydown} {onpaste} onfocus={() => silentSend.register(sendSilentRef)} />
 				{#if session && (session.busy || slashRuns.isRunning(session.convId))}
 					<!-- 스크립트가 돌면 스크립트째 멈춤 (5-E-20-6-8), 아니면 응답만 -->
 					<IconButton label={slashRuns.isRunning(session.convId) ? $_("chatView.stopScriptAria") : $_("chatView.stopGenAria")} variant="solid" onclick={() => (session && slashRuns.isRunning(session.convId) ? slashRuns.stop(session.convId, session) : session?.cancel())}><Square /></IconButton>

@@ -190,7 +190,8 @@
 		"continueMenu": "Continue Last Reply",
 		"regenLastMenu": "Regenerate Last Reply",
 		"multiDeleteMenu": "Delete Multiple Messages",
-		"sidePanelAria": "Chat panel"
+		"sidePanelAria": "Chat panel",
+		"silentSaved": "Sent quietly (no reply requested)"
 	},
 	"chatPanel": {
 		"appDefault": "App Default",
