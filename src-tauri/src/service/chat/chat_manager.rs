@@ -1294,6 +1294,15 @@ impl ChatManager {
 
         // 나/상대: 캐릭터 폰이면 주인 캐릭터와 연락처, 아니면 페르소나와 캐릭터
         let (me, other, char_phone) = phone_sides::sides(db, conv.meta.as_ref(), &character, &persona).await?;
+        // 폰 생활감 (5-A-5, ADR-036): 기능이 켜져 있고 상대 캐릭터에 일과가 있을 때만
+        let life = super::phone_life::load(
+            crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::PROACTIVE),
+            db,
+            matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone),
+            (&me.kind, &me.id),
+            (&other.kind, &other.id),
+        )
+        .await;
 
         // 다시 생성할 대상
         let target = match kind {
@@ -1345,6 +1354,9 @@ impl ChatManager {
         with_global_vars(app, &mut context);
         if char_phone {
             phone_sides::apply_sides(&mut context, &me, &other);
+        }
+        if let Some(l) = &life {
+            context.system_rules.push(super::phone_life::rule(l, &other.name, &me.name));
         }
 
         // 이번에 보낼 사용자 입력: 새로 쓴 것, 또는 (다시 생성일 때) 기록의 마지막 사용자 메시지
@@ -1594,6 +1606,15 @@ impl ChatManager {
         let var_changes = super::vars::plan(&var_defs, &base_vars, &var_tags);
         let auto_image_prompt = auto_image_prompt.filter(|_| auto_image);
         let (content, used_images) = sanitize_cg_tags(&result, &images);
+        // 폰 생활감 태그 (5-A-5): 읽씹·반응·호감 변화. 새 응답(보내기·답 받기)에서만 지연을 건다
+        let new_reply = target.is_none() && continue_of.is_none();
+        let (content, life_choice) = match &life {
+            Some(_) => {
+                let (c, choice) = super::phone_life::take_tags(&content);
+                (c, Some(choice))
+            }
+            None => (content, None),
+        };
         // 메시지 linter (3-B, ADR-014): 정규식·태그 정리 뒤, 저장 직전. 플러그인 후처리(화면)보다 먼저라 플러그인은 늘 검사된 글을 받는다
         let (content, lint_meta) = super::lint::apply_to_response(app, &content, &me.name, is_truncated(finish_reason.as_deref()));
         // 자동 재생성 (3-B-4): linter가 걸었고 켜져 있으면 다음 시도가 필요하다 — 응답이 취소된 것에는 이어가지 않는다
@@ -1637,6 +1658,20 @@ impl ChatManager {
             "rewritePending": rewrite_pending,
         });
         let images_json = serde_json::to_value(&used_images).unwrap_or(Value::Array(vec![]));
+        let mut info = info;
+        if let (Some(l), Some(choice)) = (&life, &life_choice) {
+            if new_reply && !cancelled {
+                let (deliver, read) = super::phone_life::delays(l);
+                let now = now_ms();
+                if deliver >= 5 {
+                    info["deliverAt"] = json!(now + deliver as i64 * 1000);
+                }
+                info["readAt"] = json!(now + read as i64 * 1000);
+            }
+            if choice.seen_only {
+                info["seenOnly"] = json!(true);
+            }
+        }
 
         let mut assistant = match (&target, &continue_of) {
             (None, Some(old)) => {
@@ -1683,6 +1718,17 @@ impl ChatManager {
         if let Some(prompt) = prompt {
             if let Ok(v) = serde_json::to_value(&prompt) {
                 chat_ui::save_prompt(db, &assistant.id, &v).await.map_err(AppError::from)?;
+            }
+        }
+        // 폰 생활감 (5-A-5): 이모지 반응은 내 마지막 말에, 호감 변화는 연락처에 (실패해도 응답은 그대로)
+        if let (Some(l), Some(choice)) = (&life, &life_choice) {
+            if let Some(emoji) = &choice.reaction {
+                if let Err(e) = super::phone_life::react_last_user(db, conversation_id, emoji, info.get("readAt").and_then(Value::as_i64)).await {
+                    eprintln!("[phone-life] 반응을 남기지 못함: {e}");
+                }
+            }
+            if let Some(d) = choice.affection {
+                let _ = crate::db::phone::add_affection(db, l.owner(), l.contact(), d).await;
             }
         }
         // AI 변수 (5-F-4-4): 바뀐 몫을 메시지(지금 스와이프)에 남기고 대화 변수에 적용. 다시 만든 경우 앞 몫은 이미 되돌렸다.

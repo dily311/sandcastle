@@ -339,6 +339,7 @@
 			"errands": "Errands",
 			"nightWork": "Night work",
 			"gym": "Gym"
-		}
+		},
+		"reactionAria": "Reaction {emoji}"
 	}
 }

@@ -30,6 +30,14 @@ impl ContextManager {
         let history = messages
             .into_iter()
             .filter(|m| !is_hidden(m.meta.as_ref()))
+            // 읽씹(5-A-5): 글 없는 응답은 AI에게 보내지 않는다
+            .filter(|m| {
+                !m.meta
+                    .as_ref()
+                    .and_then(|v| v.pointer("/info/seenOnly"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+            })
             .map(|m| HistoryItem {
                 images: attachments_of(m.meta.as_ref()),
                 role: m.role,

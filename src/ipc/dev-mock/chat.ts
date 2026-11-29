@@ -258,6 +258,10 @@ function addMsg(conv: Conv, role: "user" | "assistant", content: string, ago: nu
 	addMsg(p, "assistant", "눈 떴어요?\n어제 숲에서 쓰러져 있길래 데려왔어요", 10);
 	addMsg(p, "user", "여기 어디예요??", 9);
 	addMsg(p, "assistant", "제 오두막이에요\n조금 더 쉬어요", 8);
+	// 폰 생활감 (5-A-5): 반응이 붙은 내 말, 30초 뒤 읽고 90초 뒤 오는 답
+	addMsg(p, "user", "고마워요 ㅠㅠ", 3, { reaction: "❤️", reactionAt: now() - 2 * MIN });
+	addMsg(p, "user", "지금 뭐 해요?", 1);
+	addMsg(p, "assistant", "약초 손질 중이에요\n이따 얘기해요", 1, { info: { model: "gemini-3.7-flash", readAt: now() + 30_000, deliverAt: now() + 90_000 } });
 }
 
 // 큰 데이터 확인용 (1-K-3, Q7): 주소에 ?many 를 붙이면 캐릭터·대화를 1500개씩 더한다 (미리보기 전용)

@@ -339,6 +339,7 @@
 			"errands": "볼일",
 			"nightWork": "야간 작업",
 			"gym": "운동"
-		}
+		},
+		"reactionAria": "반응 {emoji}"
 	}
 }

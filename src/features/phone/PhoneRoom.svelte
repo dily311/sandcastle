@@ -1,5 +1,7 @@
 <script lang="ts">
 	import ScheduleDot from "./ScheduleDot.svelte";
+	import { phoneSchedule } from "./schedule.svelte";
+	import { isHiddenReply, lifeOf } from "./life";
 	import { _ } from "svelte-i18n";
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
@@ -279,6 +281,39 @@
 	const day = (t: number) => new Date(t).toLocaleDateString(dateLoc, { year: "numeric", month: "long", day: "numeric", weekday: "long" });
 	const hm = (t: number) => new Date(t).toLocaleTimeString(dateLoc, { hour: "numeric", minute: "2-digit" });
 
+	// ---- 폰 생활감 (5-A-5, ADR-036): 늦게 오는 답·읽음·읽씹·반응 ----
+	/** 지금 시각 — 다음에 보일·읽힐 시각에만 다시 잰다 (늘 돌지 않음) */
+	let now = $state(Date.now());
+	const nextAt = $derived.by(() => {
+		let next = Infinity;
+		for (const m of session.messages) {
+			const i = lifeOf(m);
+			const r = (m.meta as { reactionAt?: number } | null)?.reactionAt;
+			for (const t of [i.deliverAt, i.readAt, r]) if (typeof t === "number" && t > now && t < next) next = t;
+		}
+		return Number.isFinite(next) ? next : null;
+	});
+	$effect(() => {
+		const t = nextAt;
+		if (t == null) return;
+		const id = setTimeout(() => {
+			now = Date.now();
+			// 방에 있는 동안 도착한 답은 읽은 것
+			phone.markRead(conv.id);
+			phone.setPreview(conv.id, session.messages);
+			void scrollDown();
+		}, Math.max(500, t - Date.now() + 50));
+		return () => clearTimeout(id);
+	});
+	/** 이 상대에게 일과가 있어 답이 늦게 올 수 있는가 — 그동안 받는 글을 미리 보여주지 않는다 */
+	const lifeOn = $derived(plugins.on("proactive") && !!ch?.id && !!phoneSchedule.statuses[ch.id]);
+	const hiddenReply = (m: Message) => isHiddenReply(m, now);
+	/** 내 말에 붙은 반응 (읽은 뒤에 보임) */
+	const reactionOf = (m: Message | undefined) => {
+		const meta = m?.meta as { reaction?: string; reactionAt?: number } | null | undefined;
+		return meta?.reaction && (meta.reactionAt ?? 0) <= now ? meta.reaction : null;
+	};
+
 	const rows = $derived.by(() => {
 		const out: Row[] = [];
 		let lastDay = "";
@@ -297,6 +332,7 @@
 			lastSpeaker = r.speaker;
 		};
 		for (const m of session.messages) {
+			if (hiddenReply(m)) continue;
 			const tr = plugins.on("translate") ? translationOf(m) : null;
 			const content = live?.kind === "regenerate" && live.targetId === m.id ? live.text : tr && !originals[m.id] ? tr.text : (session.display[m.id] ?? m.content);
 			// 이미지 생성 플러그인으로 그린 사진 + 사용자가 첨부한 사진은 말풍선 뒤에 사진으로
@@ -330,6 +366,8 @@
 		if (live?.kind === "send") {
 			const now = Date.now();
 			if (live.userText) push({ key: "live-user", at: now, mine: true, lines: bubbles(live.userText) });
+			// 일과가 있는 상대는 답이 늦게 오므로 받는 중인 글을 미리 보여주지 않는다
+			if (lifeOn) return out;
 			const parts = speakers(live.text).filter((p) => p.text);
 			if (!parts.length) push({ key: "live-ai", at: now, mine: false, lines: [], pending: true });
 			parts.forEach((p, i) => push({ key: `live-ai-${i}`, at: now, mine: false, lines: bubbles(p.text), speaker: p.speaker, pending: true }));
@@ -339,7 +377,13 @@
 	/** 상대가 아직 답하지 않은 내 마지막 메시지 → "1" */
 	const unreadMine = $derived.by(() => {
 		const last = rows.filter((r) => r.kind === "msg" && !r.pending).at(-1);
-		return last?.mine ? last.key : null;
+		if (!last?.mine) return null;
+		// 숨겨 둔 답(늦게 오는 답·읽씹)이 이미 읽혔으면 "1"이 사라진다
+		const lastUser = session.messages.findLastIndex((m) => m.role === "user");
+		const reply = session.messages.slice(lastUser + 1).find((m) => m.role === "assistant");
+		const readAt = reply ? lifeOf(reply).readAt : undefined;
+		if (reply && (readAt == null || readAt <= now)) return null;
+		return last.key;
 	});
 	const lastAi = $derived([...session.messages].reverse().find((m) => m.role === "assistant"));
 
@@ -564,6 +608,7 @@
 							<div class="line">
 								{#if i === (r.lines?.length ?? 0) - 1}
 									<span class="t">{#if unreadMine === r.key}<span class="read">1</span>{/if}{r.pending ? "" : r.time}</span>
+									{#if reactionOf(r.msg)}<span class="react sc-phone-reaction" aria-label={$_("phoneSchedule.reactionAria", { values: { emoji: reactionOf(r.msg) } })}>{reactionOf(r.msg)}</span>{/if}
 								{/if}
 								{#if l.kind === "photo"}
 									<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.attachedPhotoAlt")} loading="lazy" />
@@ -1148,5 +1193,10 @@
 		flex-direction: column;
 		align-items: center;
 		min-width: 0;
+	}
+	.react {
+		align-self: flex-end;
+		font-size: 1rem;
+		line-height: 1;
 	}
 </style>
