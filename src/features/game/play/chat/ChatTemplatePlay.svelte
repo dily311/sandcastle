@@ -9,7 +9,7 @@
 	import type { StreamPayload, TranscriptEntry_Serialize as Entry } from "$ipc/bindings";
 	import type { GameCommand, NpcReply } from "$features/game/types";
 	import { Avatar } from "$shared/ui";
-	import { call, commands, toAppError } from "$shared/ipc/client";
+	import { call, commands } from "$shared/ipc/client";
 	import { gameStore, assetUrl } from "$features/game/runtime/gameStore.svelte";
 	import { runtimeStore } from "$features/game/runtime/runtimeStore.svelte";
 	import { reportGameError } from "$features/game/errors";
@@ -21,7 +21,6 @@
 	let busy = $state(false);
 	let streaming = $state("");
 	let input = $state("");
-	let error = $state<string | null>(null);
 	/** AI가 응답에 붙인 제안 선택지 (choicePresented) */
 	let suggested = $state<string[]>([]);
 	let log: HTMLDivElement | undefined = $state();
@@ -74,31 +73,35 @@
 		}
 	});
 
+	// 오류는 알림(토스트)으로만 보인다. dispatchCommand는 실패를 직접 알리므로 여기서 다시 알리지 않는다
 	async function run(command: GameCommand) {
 		if (busy) return;
 		busy = true;
-		error = null;
 		suggested = [];
+		// 선택지 문구는 고르기 전에 읽어 둔다 (고른 뒤에는 씬이 바뀔 수 있다)
+		const choiceText = command.type === "choose" ? runtimeStore.currentChoices.find((c) => c.id === command.choiceId)?.text : undefined;
+		let continueWith: string | null = null;
 		try {
 			await runtimeStore.dispatchCommand(command);
+			// 씬이 이어지는 선택지: 비주얼노벨 화면과 같이 고른 문구로 AI 서술을 이어 받는다
+			const continues = (runtimeStore.events ?? []).some((e) => e.type === "choiceMade" && e.continuesScene);
+			if (continues && choiceText && runtimeStore.state?.sceneChat) continueWith = choiceText;
 		} catch (e) {
-			reportGameError(e, gameStore.project?.id);
-			error = toAppError(e).message;
+			console.error("Game command failed:", e);
 		} finally {
 			busy = false;
 			await reload();
 		}
+		if (continueWith) await say(continueWith, true);
 	}
 
-	async function say() {
-		const text = input.trim();
+	async function say(text = input.trim(), fromChoice = false) {
 		const t = target;
 		if (!text || !t || busy) return;
 		busy = true;
-		error = null;
 		suggested = [];
 		cancelled = false;
-		input = "";
+		if (!fromChoice) input = "";
 		try {
 			const channel = new Channel<StreamPayload>();
 			channel.onmessage = (p) => {
@@ -110,10 +113,10 @@
 			runtimeStore.setState({ state: reply.state, events: reply.events, history: { entries: [], hasMore: false, oldestSeq: 0 } });
 			suggested = reply.events.flatMap((ev) => (ev.type === "choicePresented" ? ev.choices : []));
 		} catch (e) {
+			// 멈춘 것은 오류가 아님. 직접 쓴 말은 입력칸에 되돌려 다시 보낼 수 있게
 			if (!cancelled) {
 				reportGameError(e, gameStore.project?.id);
-				error = toAppError(e).message;
-				input = text;
+				if (!fromChoice) input = text;
 			}
 		} finally {
 			streaming = "";
@@ -127,8 +130,7 @@
 		for (const t of tasks.filter((t) => t.feature === "game" && t.ownerRef === sessionId)) void call(commands.cancelTask(t.id), { source: "game", silent: true }).catch(() => {});
 	}
 	function pickSuggested(text: string) {
-		input = text;
-		void say();
+		void say(text);
 	}
 </script>
 
@@ -154,7 +156,6 @@
 	</div>
 
 	<div class="dock">
-		{#if error}<p class="err" role="alert">{error}</p>{/if}
 		{#if choices.length}
 			<ol class="choices" aria-label={$_("gameUi.choicesAria")}>
 				{#each choices as c (c.id)}
@@ -318,16 +319,10 @@
 	.end:empty {
 		display: none;
 	}
-	.idle,
-	.err {
+	.idle {
 		margin: 0;
 		font-size: var(--text-sm);
-	}
-	.idle {
 		color: var(--text-muted);
-	}
-	.err {
-		color: var(--danger);
 	}
 	:global(.chat-play svg) {
 		width: 16px;

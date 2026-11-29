@@ -555,13 +555,14 @@ pub async fn refresh_story_plan(
 ) -> Result<Option<crate::game::story_plan::StoryPlanRecord>, AppError> {
     use tauri::Manager;
     let game_id = current_game_id(&state)?;
-    let profile_id = settings
-        .0
-        .lock()
-        .map_err(|_| AppError::internal("settings lock poisoned"))?
-        .selected_api_profile
-        .clone()
-        .unwrap_or_default();
+    // 각본가는 앱의 API·모델로 부른다 (모델이 비면 기본 모델이 빈 프로필에서 404)
+    let (profile_id, model) = {
+        let s = settings.0.lock().map_err(|_| AppError::internal("settings lock poisoned"))?;
+        (
+            s.selected_api_profile.clone().unwrap_or_default(),
+            s.selected_model.clone().filter(|m| !m.trim().is_empty()),
+        )
+    };
     let ai = app
         .try_state::<std::sync::Arc<crate::service::ai::AiService>>()
         .ok_or_else(|| AppError::internal("AiService가 초기화되지 않았습니다"))?
@@ -577,7 +578,7 @@ pub async fn refresh_story_plan(
     )
     .owner_ref(&game_id);
     let tasks = tasks.inner().clone();
-    let out = crate::game::story_plan::refresh(state.inner(), &game_id, profile_id, force.unwrap_or(false), |request| async move {
+    let out = crate::game::story_plan::refresh(state.inner(), &game_id, profile_id, model, force.unwrap_or(false), |request| async move {
         tasks.run_inline(job, |_| async move { Ok(ai.generate_once(request).await?.content) }).await
     })
     .await?;

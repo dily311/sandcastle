@@ -537,7 +537,14 @@ async fn recent_story(db: &SqlitePool, def: &GameDefinition, session_id: &str, h
 /// 체크포인트면(또는 force) 각본가를 불러 새 플랜을 저장한다. 꺼져 있거나 체크포인트가 아니면 None.
 /// generate는 AI 호출이다 (앱에서는 AiService::generate_once, 테스트에서는 가짜 응답).
 /// AI를 기다리는 동안에는 런타임 락을 잡지 않고, 돌아온 뒤 같은 세션인지 확인하고 저장한다.
-pub async fn refresh<F, Fut>(state: &AppState, game_id: &str, profile_id: String, force: bool, generate: F) -> Result<Option<StoryPlanRecord>, AppError>
+pub async fn refresh<F, Fut>(
+    state: &AppState,
+    game_id: &str,
+    profile_id: String,
+    model: Option<String>,
+    force: bool,
+    generate: F,
+) -> Result<Option<StoryPlanRecord>, AppError>
 where
     F: FnOnce(AiRequest) -> Fut,
     Fut: Future<Output = Result<String, AppError>>,
@@ -589,12 +596,7 @@ where
     prompt.chat_options.temperature = Some(0.7);
 
     // 2) AI 호출 (락 없이)
-    let raw = generate(AiRequest {
-        profile_id,
-        prompt,
-        model: None,
-    })
-    .await?;
+    let raw = generate(AiRequest { profile_id, prompt, model }).await?;
     let plan =
         parse_plan(&raw, &def).map_err(|why| AppError::ai_provider(ErrorCode::AiProviderError, format!("각본가 응답을 읽을 수 없습니다: {why}"), true))?;
 
@@ -951,7 +953,7 @@ mod tests {
             "suggestions": [{ "kind": "event", "id": ev, "reason": "지금" }]
         })
         .to_string();
-        let record = refresh(&state, &game_id, "profile".into(), false, |req| async move {
+        let record = refresh(&state, &game_id, "profile".into(), None, false, |req| async move {
             assert!(!req.prompt.chat_options.stream);
             Ok(reply)
         })
@@ -967,7 +969,7 @@ mod tests {
         assert_eq!(stored.reason, "session_start");
 
         // 체크포인트가 아니면 부르지 않는다
-        let none = refresh(&state, &game_id, "profile".into(), false, |_| async { panic!("부르면 안 된다") })
+        let none = refresh(&state, &game_id, "profile".into(), None, false, |_| async { panic!("부르면 안 된다") })
             .await
             .unwrap();
         assert!(none.is_none());

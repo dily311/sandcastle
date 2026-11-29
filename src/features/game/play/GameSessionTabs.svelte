@@ -69,7 +69,9 @@
 	const lockedPreset = $derived(!!options?.promptPresetId);
 	// 이 플레이가 쓰는 API 프로필 (정한 것, 없으면 앱 기본값) — 모델 고르기가 그 프로필의 목록을 보여준다
 	const effectiveApi = $derived(library.apis.find((a) => a.id === (options?.apiProfileId || appSetting.value?.selectedApiProfile || "")));
-	const shownModel = $derived(options?.model || (!lockedApi ? appSetting.value?.selectedModel : null) || null);
+	// 백엔드 game_model과 같은 규칙: 앱 기본 API를 따라가거나 같은 API를 정했으면 앱에서 고른 모델
+	const followsAppModel = $derived(!lockedApi || options?.apiProfileId === appSetting.value?.selectedApiProfile);
+	const shownModel = $derived(options?.model || (followsAppModel ? appSetting.value?.selectedModel : null) || null);
 	const shownPreset = $derived(options?.promptPresetId || appSetting.value?.selectedPreset || null);
 	const activeModel = $derived(shownModel || effectiveApi?.model || null);
 	let modelPrice = $state<ModelPriceInfo | null | undefined>(undefined);

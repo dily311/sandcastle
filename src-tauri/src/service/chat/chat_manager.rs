@@ -123,6 +123,20 @@ fn conv_model(conv: &crate::models::conversation::Conversation) -> Option<String
     conv.model.clone().filter(|m| !m.trim().is_empty())
 }
 
+/// 게임 플레이가 쓸 모델 (ADR-020).
+/// - 플레이에 API를 정하고 모델도 골랐으면 그 모델
+/// - 플레이가 앱 기본 API를 따라가면(또는 정한 API가 앱 기본 API와 같으면) 앱에서 고른 모델 — 대화와 같은 규칙
+/// - 다른 API를 정해 두고 모델을 안 골랐으면 그 API의 기본 모델(None)
+///
+/// 앱에서 고른 모델을 빼먹으면 기본 모델이 비어 있는 프로필(예: Vertex)은 모델 이름 없이 불려 404가 난다.
+pub fn game_model(session_api: Option<&str>, session_model: Option<String>, global_api: &str, global_model: Option<String>) -> Option<String> {
+    let picked = |m: Option<String>| m.filter(|m| !m.trim().is_empty());
+    match session_api.filter(|s| !s.is_empty()) {
+        Some(api) => picked(session_model).or_else(|| if api == global_api { picked(global_model) } else { None }),
+        None => picked(global_model),
+    }
+}
+
 /// 대화에 고정된 모델이 없을 때 쓸 전역/폰 기본 모델
 fn fallback_model(_conv: &crate::models::conversation::Conversation, model: &Option<String>) -> Option<String> {
     model.clone()
@@ -287,13 +301,10 @@ impl ChatManager {
         target: GameChatTarget,
     ) -> Result<String> {
         let chat_req = current_conv_request(settings)?;
-        let game_model = target
-            .api_profile_id
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .and(target.model.clone())
-            .filter(|m| !m.trim().is_empty());
-        let profile = target.api_profile_id.filter(|s| !s.is_empty()).unwrap_or(chat_req.api_profile_id);
+        let session_api = target.api_profile_id.filter(|s| !s.is_empty());
+        let game_model = game_model(session_api.as_deref(), target.model, &chat_req.api_profile_id, chat_req.model.clone());
+        let effort = conv_effort(None, chat_req.reasoning_effort.as_deref());
+        let profile = session_api.unwrap_or(chat_req.api_profile_id);
         let preset = target.prompt_preset_id.filter(|s| !s.is_empty()).unwrap_or(chat_req.preset_id);
         // 스트리밍: 받은 조각은 호출자(game::npc)가 태그를 걸러 화면으로 보낸다
         let streaming = on_delta.is_some();
@@ -323,7 +334,7 @@ impl ChatManager {
                     &state.db,
                     profile,
                     game_model,
-                    None,
+                    effort,
                     Some(preset),
                     context,
                     message,
@@ -2575,5 +2586,29 @@ mod context_usage_tests {
         let u3 = compute_context_usage(None, &pool, &settings, &conv_id).await.unwrap();
         let c3 = u3.cache.expect("cache diag present");
         assert!(c3.has_volatile_time_macro);
+    }
+}
+
+#[cfg(test)]
+mod game_model_tests {
+    use super::game_model;
+
+    fn m(s: &str) -> Option<String> {
+        Some(s.to_string())
+    }
+
+    #[test]
+    fn game_follows_the_app_model_unless_the_play_picks_another_api() {
+        // 앱 기본 API를 따라가는 플레이: 앱에서 고른 모델 (Vertex처럼 기본 모델이 빈 프로필의 404를 막음)
+        assert_eq!(game_model(None, None, "vertex", m("gemini-3.8-flash")), m("gemini-3.8-flash"));
+        assert_eq!(game_model(Some(""), None, "vertex", m("gemini-3.8-flash")), m("gemini-3.8-flash"));
+        // 플레이가 고른 모델이 먼저
+        assert_eq!(game_model(Some("vertex"), m("gemini-pro"), "vertex", m("gemini-3.8-flash")), m("gemini-pro"));
+        // 앱 기본과 같은 API를 정해 두고 모델을 안 골랐으면 앱 모델
+        assert_eq!(game_model(Some("vertex"), None, "vertex", m("gemini-3.8-flash")), m("gemini-3.8-flash"));
+        // 다른 API를 정해 두고 모델을 안 골랐으면 그 API의 기본 모델
+        assert_eq!(game_model(Some("openai"), None, "vertex", m("gemini-3.8-flash")), None);
+        // 빈 이름은 고르지 않은 것
+        assert_eq!(game_model(None, None, "vertex", m("  ")), None);
     }
 }
