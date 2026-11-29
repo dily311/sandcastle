@@ -5,8 +5,9 @@
 	import { ensurePhoneOptions, phoneOptions } from "./phoneOptions.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openChatWindow } from "$app/windows/open";
-	import { Banknote, Bell, BellOff, PenLine, Pin, Star, Undo2, Zap } from "@lucide/svelte";
+	import { Banknote, Smile, Bell, BellOff, PenLine, Pin, Star, Undo2, Zap } from "@lucide/svelte";
 	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
+	import StickerPicker from "./StickerPicker.svelte";
 	import { transferLine } from "./extras";
 	import { Dialog, Input } from "$shared/ui";
 	import { isHiddenReply, lifeOf } from "./life";
@@ -95,6 +96,13 @@
 	let silent = $state(false);
 	/** 송금 (5-K-2): 금액·메모를 받아 카드 줄을 보냄 (몰래 보내기면 저장만) */
 	let transferOpen = $state(false);
+	/** 이모티콘 고르기 (5-K-3): + 메뉴 대신 보이는 판, 고르면 바로 보냄 */
+	let stickerOpen = $state(false);
+	async function sendSticker(key: string) {
+		stickerOpen = false;
+		draft = [draft.trim(), `<sticker>${key}</sticker>`].filter(Boolean).join("\n");
+		await send();
+	}
 	let transferAmount = $state(10000);
 	let transferMemo = $state("");
 	async function sendTransfer() {
@@ -702,7 +710,7 @@
 								{/if}
 								{#if l.kind === "photo"}
 									<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.attachedPhotoAlt")} loading="lazy" />
-								{:else if l.kind === "transfer"}
+								{:else if l.kind === "transfer" || l.kind === "sticker"}
 									<PhoneSpecialBubble line={l} msg={r.msg} mine />
 								{:else}
 									<div class="b sc-bubble">{l.text}</div>
@@ -751,7 +759,7 @@
 											<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
 										{:else if l.kind === "html"}
 											<div class="html-card"><HtmlView code={l.text} /></div>
-										{:else if l.kind === "transfer"}
+										{:else if l.kind === "transfer" || l.kind === "sticker"}
 											<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load()} />
 										{:else}
 											<div class="b sc-bubble">{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}</div>
@@ -777,7 +785,7 @@
 										<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
 									{:else if l.kind === "html"}
 										<div class="html-card"><HtmlView code={l.text} /></div>
-									{:else if l.kind === "transfer"}
+									{:else if l.kind === "transfer" || l.kind === "sticker"}
 										<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load()} />
 									{:else}
 										<div class="b sc-bubble">{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}</div>
@@ -830,7 +838,7 @@
 			void send();
 		}}
 	>
-		<button type="button" class="plus-btn" class:on={plusOpen} aria-label={$_("phoneUi.plusMenuAria")} aria-expanded={plusOpen} onclick={() => (plusOpen = !plusOpen)}><Plus /></button>
+		<button type="button" class="plus-btn" class:on={plusOpen} aria-label={$_("phoneUi.plusMenuAria")} aria-expanded={plusOpen} onclick={() => ((plusOpen = !plusOpen), (stickerOpen = false))}><Plus /></button>
 		{#if plugins.on("ghostwrite")}
 			<Ghostwrite bind:this={ghostRef} headless convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
 		{/if}
@@ -842,6 +850,9 @@
 			<button class="send" class:on={!!draft.trim() || pendingImages.length > 0} aria-label={$_("phoneUi.sendAria")} disabled={!draft.trim() && !pendingImages.length}><Send /></button>
 		{/if}
 	</form>
+	{#if stickerOpen}
+		<StickerPicker onpick={(k) => void sendSticker(k)} />
+	{/if}
 	{#if plusOpen}
 		<div class="plus-tray" role="menu" aria-label={$_("finalPolish.phoneTrayAria")}>
 			<button type="button" class="tray-btn" onclick={pickImages}>
@@ -855,6 +866,10 @@
 			<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((plusOpen = false), void nudge())}>
 				<span class="tray-ic nudge"><MessageCirclePlus /></span>
 				<span>{$_("finalPolish.phoneNudge")}</span>
+			</button>
+			<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((plusOpen = false), (stickerOpen = true))}>
+				<span class="tray-ic sticker-ic"><Smile /></span>
+				<span>{$_("phoneUi.trayStickers")}</span>
 			</button>
 			<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((plusOpen = false), (transferOpen = true))}>
 				<span class="tray-ic transfer-ic"><Banknote /></span>
@@ -1294,6 +1309,9 @@
 	}
 	.tray-ic.peek-ic {
 		background: #5856d6;
+	}
+	.tray-ic.sticker-ic {
+		background: #ff6b81;
 	}
 	.tray-ic.transfer-ic {
 		background: #ffcd4a;

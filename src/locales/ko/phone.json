@@ -130,7 +130,14 @@
 		"transferAccepted": "받음",
 		"transferReturned": "돌려줌",
 		"transferPending": "받기 전",
-		"transferPreview": "송금"
+		"transferPreview": "송금",
+		"trayStickers": "이모티콘",
+		"stickerPacks": "이모티콘 팩",
+		"stickerAddTitle": "이모티콘 추가",
+		"stickerPackName": "넣을 팩 이름 (새 이름이면 새 팩)",
+		"stickerEmpty": "이모티콘이 없어요. +로 그림을 골라 팩을 만드세요.",
+		"stickerMissing": "(이모티콘 {name})",
+		"stickerPreview": "이모티콘"
 	},
 	"phoneExtra": {
 		"kindPersona": "페르소나",

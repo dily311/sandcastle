@@ -127,7 +127,8 @@ export interface Preview {
 /** 폰 메시지 한 줄 → 말풍선 여러 개 (줄바꿈마다 하나, <cg>키</cg>는 사진) */
 /** 말풍선 한 줄: 글 / 캐릭터 에셋(<cg>, text는 키) / HTML 코드 블록 / 그린 사진(text는 파일 경로) */
 /** transfer: 송금 카드(5-K-2, text = JSON {amount, memo}) */
-export type BubbleLine = { kind: "text" | "image" | "html" | "photo" | "transfer"; text: string };
+/** sticker: 이모티콘(5-K-3, text = "팩/이름") */
+export type BubbleLine = { kind: "text" | "image" | "html" | "photo" | "transfer" | "sticker"; text: string };
 
 export function bubbles(content: string): BubbleLine[] {
 	// ```html``` 블록은 말풍선으로 쪼개지 않고 통째로 하나 (HtmlView로 그림)
@@ -142,6 +143,8 @@ function textBubbles(content: string): BubbleLine[] {
 		.map((l) => {
 			const t = parseTransfer(l);
 			if (t) return { kind: "transfer" as const, text: JSON.stringify(t) };
+			const st = /^<sticker>\s*([^<]+?)\s*<\/sticker>$/i.exec(l);
+			if (st) return { kind: "sticker" as const, text: st[1] };
 			const m = /^<cg>\s*([^<]+?)\s*<\/cg>$/i.exec(l);
 			return m ? { kind: "image" as const, text: m[1] } : { kind: "text" as const, text: l.replace(/<\/?cg>/gi, "") };
 		});
@@ -383,7 +386,7 @@ class PhoneState {
 		const read = this.prefs.lastRead[convId] ?? 0;
 		const lastLine = bubbles(last.content).at(-1);
 		this.previews[convId] = {
-			text: lastLine ? (lastLine.kind === "image" ? get(_)("phoneStore.photoPreview") : lastLine.kind === "transfer" ? get(_)("phoneUi.transferPreview") : lastLine.text) : "",
+			text: lastLine ? (lastLine.kind === "image" ? get(_)("phoneStore.photoPreview") : lastLine.kind === "transfer" ? get(_)("phoneUi.transferPreview") : lastLine.kind === "sticker" ? get(_)("phoneUi.stickerPreview") : lastLine.text) : "",
 			at: arrivedAt(last),
 			role: last.role,
 			unread: msgs.filter((m) => m.role === "assistant" && arrivedAt(m) > read).reduce((n, m) => n + Math.max(1, bubbles(m.content).length), 0),

@@ -1,11 +1,18 @@
 <script lang="ts">
-	// 폰 말풍선의 특별한 줄 (5-K, ADR-039): 송금 카드
+	// 폰 말풍선의 특별한 줄 (5-K, ADR-039): 송금 카드, 이모티콘
 	import { _, locale } from "svelte-i18n";
 	import { Banknote } from "@lucide/svelte";
 	import type { Message } from "$ipc/bindings";
 	import { call, commands } from "$shared/ipc/client";
 	import type { BubbleLine } from "./phone.svelte";
 	import { transferOf, transferStatus } from "./extras";
+	import { stickers } from "./stickers.svelte";
+	import { fileSrc } from "$shared/ipc/file";
+	import { onMount } from "svelte";
+
+	onMount(() => {
+		if (!stickers.loaded) void stickers.load();
+	});
 
 	let { line, msg, mine, onchange }: { line: BubbleLine; msg?: Message; mine: boolean; onchange?: () => void } = $props();
 
@@ -26,7 +33,10 @@
 	}
 </script>
 
-{#if t}
+{#if line.kind === "sticker"}
+	{@const p = stickers.pathOf(line.text)}
+	{#if p}<img class="sticker sc-phone-sticker" src={fileSrc(p)} alt={line.text} title={line.text} loading="lazy" />{:else}<span class="sticker-missing">{$_("phoneUi.stickerMissing", { values: { name: line.text } })}</span>{/if}
+{:else if t}
 	<div class="transfer sc-phone-transfer" data-status={status}>
 		<div class="top"><Banknote aria-hidden="true" /><b>{money(t.amount)}</b></div>
 		{#if t.memo}<p class="memo">{t.memo}</p>{/if}
@@ -46,6 +56,15 @@
 {/if}
 
 <style>
+	.sticker {
+		width: 120px;
+		height: 120px;
+		object-fit: contain;
+	}
+	.sticker-missing {
+		font-size: var(--text-xs);
+		color: var(--text-muted);
+	}
 	.transfer {
 		width: 200px;
 		max-width: 100%;

@@ -184,6 +184,9 @@ const gallery: MockImage[] = [
 		tags: ["preset"],
 	}),
 	img({ path: "https://placehold.co/600x400/png?text=upload", source: "upload", name: "my_scene.png", tags: ["upload"], createdAt: Date.now() - 7200_000 }),
+	// 이모티콘 팩 (5-K-3)
+	img({ path: "https://placehold.co/160x160/png?text=hi", source: "upload", name: "안녕.png", tags: ["upload", "sticker:토끼"] }),
+	img({ path: "https://placehold.co/160x160/png?text=lol", source: "upload", name: "웃음.png", tags: ["upload", "sticker:토끼"] }),
 ];
 /** 갤러리 밖 그림 (캐릭터 에셋 등) */
 const externalImages: MockImage[] = [img({ path: "https://placehold.co/400x400/png?text=cg", source: "asset", name: "Seraphina · smile", readonly: true, createdAt: Date.now() - 86_400_000 })];

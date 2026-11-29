@@ -75,9 +75,36 @@ pub fn with_transfer_status(content: &str, meta: Option<&serde_json::Value>) -> 
         .join("\n")
 }
 
-/// AI가 보낼 수 있는 이모티콘 이름 ("팩/이름", 40개까지) — 5-K-3에서 갤러리 태그로 채운다
-pub fn sticker_names(_app: &tauri::AppHandle) -> Vec<String> {
-    vec![]
+/// 이모티콘 태그 앞붙이 (갤러리 그림 태그 `sticker:<팩>`)
+pub const STICKER_TAG: &str = "sticker:";
+
+/// 이모티콘 하나의 이름 "팩/이름" (이름은 원래 파일 이름 또는 파일 이름에서 확장자를 뺀 것)
+pub fn sticker_key(pack: &str, name: Option<&str>, path: &str) -> String {
+    let base = name
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| path.rsplit(['/', '\\']).next().unwrap_or(path));
+    let stem = base.rsplit_once('.').map(|(s, _)| s).unwrap_or(base);
+    format!("{}/{}", pack.trim(), stem.trim())
+}
+
+/// AI가 보낼 수 있는 이모티콘 이름 ("팩/이름", 40개까지): 갤러리에서 `sticker:<팩>` 태그가 붙은 그림
+pub fn sticker_names(app: &tauri::AppHandle) -> Vec<String> {
+    use tauri::Manager;
+    let Ok(dir) = app.path().app_data_dir() else { return vec![] };
+    let mut out: Vec<String> = crate::service::plugins::list_images(&dir.join("generated"))
+        .iter()
+        .flat_map(|g| {
+            g.tags
+                .iter()
+                .filter_map(|t| t.strip_prefix(STICKER_TAG))
+                .map(|pack| sticker_key(pack, g.name.as_deref(), &g.path))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out.truncate(40);
+    out
 }
 
 /// 송금 상태 바꾸기: 대기인 송금 카드만 (받기·돌려주기는 한 번)
@@ -154,5 +181,8 @@ mod tests {
         assert!(!has_transfer("송금 얘기만"));
         assert!(rule("세라", "민", &["팩/하트".into()]).contains("팩/하트"));
         assert!(!rule("세라", "민", &[]).contains("Emoticons"));
+        assert_eq!(sticker_key("곰", Some("안녕.png"), "x"), "곰/안녕");
+        assert_eq!(sticker_key("곰", None, "C:\\gen\\웃음.webp"), "곰/웃음");
+        assert_eq!(sticker_key(" 곰 ", Some(""), "a/b/화남.gif"), "곰/화남");
     }
 }
