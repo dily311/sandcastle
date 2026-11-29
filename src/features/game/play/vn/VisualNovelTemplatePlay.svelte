@@ -3,7 +3,7 @@
 	import { onMount, tick } from "svelte";
 	import { Channel } from "@tauri-apps/api/core";
 	import type { StreamPayload } from "$ipc/bindings";
-	import type { AssetRef, GameCommand, GameJournal, NpcReply, StageLine } from "$features/game/types";
+	import type { AssetRef, GameCommand, NpcReply, StageLine } from "$features/game/types";
 	import { LineKind } from "$features/game/types";
 	import { call, commands, toAppError } from "$shared/ipc/client";
 	import { layout } from "$app/layout.svelte";
@@ -23,6 +23,7 @@
 		foldDirectionLines,
 		getStageLines,
 		itemGainLines,
+		lastPlayerLine,
 		normalizeCueType,
 		type PlayAction,
 	} from "../playUtils";
@@ -351,28 +352,22 @@
 		return true;
 	}
 
-	async function restoreCurrentSceneLines() {
-		if (scriptLines.length || !runtimeStore?.currentSceneId) return;
-		const sessions = await call(commands.listSessions(), { source: "game", silent: true });
-		const session = sessions.find((item) => item.id === sessionId);
-		const toSeq = session?.headSeq ?? 1000;
-		const history = (await call(commands.readJournal(sessionId, Math.max(0, toSeq - 1000), toSeq), { source: "game", silent: true })) as unknown as GameJournal[];
-		const savedScript = [...history]
-			.sort((a, b) => a.seq - b.seq)
-			.reverse()
-			.map((row) => row.payloadJson as { type?: string; sceneId?: string; lines?: unknown })
-			.find(
-				(payload) =>
-					payload.type === "sceneScript" &&
-					payload.sceneId === runtimeStore?.currentSceneId &&
-					Array.isArray(payload.lines),
-			);
-		if (Array.isArray(savedScript?.lines) && savedScript.lines.length) {
-			scriptLines = foldDirectionLines(savedScript.lines as StageLine[]);
-			lineIndex = 0;
-			scriptFinished = false;
-			prepareLinePresentation(scriptLines);
-		}
+	/**
+	 * 이어하기·불러오기: 지금 씬(또는 씬 밖 1:1 대화)이 시작된 뒤의 기록을 그대로 다시 올린다.
+	 * 고른 선택지·직접 쓴 말(플레이어 줄)과 그 응답까지 있으므로, 마지막으로 플레이어가 한 말부터 보여 준다.
+	 * 아직 한 말이 없으면 씬 대본의 처음부터 (이전 줄은 ◀로 다시 볼 수 있다).
+	 */
+	async function restoreCurrentLines(): Promise<boolean> {
+		if (!runtimeStore?.currentSceneId && !runtimeStore?.activeNpcId) return false;
+		const page = await call(commands.readCurrentTranscript(200), { source: "game", silent: true }).catch(() => null);
+		const lines = foldDirectionLines((page?.entries ?? []).flatMap((e) => e.lines as unknown as StageLine[]));
+		if (!lines.length) return false;
+		scriptLines = lines;
+		scriptFinished = false;
+		prepareLinePresentation(lines);
+		lineIndex = lastPlayerLine(lines);
+		if (lineIndex > 0) rebuildLinePresentation(lineIndex);
+		return true;
 	}
 
 	async function initSession() {
@@ -380,8 +375,8 @@
 			isLoading = true;
 			if (!gameStore.view) await gameStore.loadBundle(gameId);
 			if (runtimeStore?.state?.sessionId !== sessionId) await runtimeStore.loadState(sessionId);
-			if (!acceptResponseLines()) syncBgmFromStage();
-			await restoreCurrentSceneLines();
+			// 저장된 지금 씬·대화의 기록이 먼저. 남아 있는 직전 명령의 이벤트(씬 대본 등)를 다시 틀면 처음부터 시작하는 것처럼 보인다
+			if (!(await restoreCurrentLines()) && !acceptResponseLines()) syncBgmFromStage();
 		} catch (error) {
 			console.error("Failed to initialize game session:", error);
 		} finally {

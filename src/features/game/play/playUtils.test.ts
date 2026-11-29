@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GameDefinition, RenderState } from "$features/game/types";
-import { formatGameTime, getConnectionRequirement, normalizeCueType } from "./playUtils";
+import { formatGameTime, getConnectionRequirement, lastPlayerLine, normalizeCueType } from "./playUtils";
 
 describe("formatGameTime", () => {
 	it("초를 하루 기준 HH:MM으로 바꾼다", () => {
@@ -94,5 +94,14 @@ describe("itemGainLines", () => {
 		} finally {
 			await setAppLocale("ko", { persistSetting: false });
 		}
+	});
+});
+
+describe("lastPlayerLine (이어하기 첫 줄)", () => {
+	const line = (speaker: string | null, text: string) => ({ kind: speaker ? "dialogue" : "narration", speaker, text, cues: [] }) as unknown as StageLine;
+	it("마지막 플레이어 줄부터, 없으면 처음부터", () => {
+		expect(lastPlayerLine([line(null, "대본"), line("player", "첫 말"), line("gc1", "대답"), line("player", "둘째 말"), line("gc1", "또 대답")])).toBe(3);
+		expect(lastPlayerLine([line(null, "대본"), line("gc1", "대사")])).toBe(0);
+		expect(lastPlayerLine([])).toBe(0);
 	});
 });

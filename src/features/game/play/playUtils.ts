@@ -253,3 +253,9 @@ export function getConnectionRequirement(
 	}
 	return { isMet, label };
 }
+
+/** 이어하기 때 보여 줄 첫 줄: 마지막으로 플레이어가 한 말(고른 선택지·직접 쓴 말)의 자리. 없으면 처음(0) */
+export function lastPlayerLine(lines: StageLine[]): number {
+	for (let i = lines.length - 1; i >= 0; i -= 1) if (lines[i].speaker === "player") return i;
+	return 0;
+}

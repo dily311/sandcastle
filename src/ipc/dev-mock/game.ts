@@ -196,7 +196,11 @@ export const gameHandlers: Record<string, (a: Args) => unknown> = {
 		oldestSeq: 1,
 	}),
 	read_current_transcript: () => ({
-		entries: [{ seq: 1, gameTime: 8 * 3600, kind: "sceneScript", sceneId: "s1", role: null, conversationId: null, lines: intro[0].lines }],
+		entries: [
+			{ seq: 1, gameTime: 8 * 3600, kind: "sceneScript", sceneId: "s1", role: null, conversationId: null, lines: intro[0].lines },
+			{ seq: 3, gameTime: 8 * 3600, kind: "message", sceneId: null, role: "user", conversationId: "gconv1", lines: [line("dialogue", "player", "여기가 어디죠?")] },
+			{ seq: 4, gameTime: 8 * 3600, kind: "message", sceneId: null, role: "assistant", conversationId: "gconv1", lines: [line("dialogue", "gc1", "엘도리아 숲이에요. 제가 지키는 곳이죠.")] },
+		],
 		hasMore: false,
 		oldestSeq: 1,
 	}),
