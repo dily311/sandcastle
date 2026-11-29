@@ -39,16 +39,32 @@ const focused = (sel, text) =>
 		text ?? "",
 	);
 
+/** 지금 포커스가 무엇인지 (실패 안내용) */
+const describeFocus = () =>
+	browser.execute(() => {
+		const el = document.activeElement;
+		if (!el || el === document.body) return "(body)";
+		return `${el.tagName.toLowerCase()}${el.getAttribute("role") ? `[role=${el.getAttribute("role")}]` : ""} "${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 30)}"`;
+	});
+
 /** Tab(또는 Shift+Tab)만 눌러 sel에 포커스를 옮긴다. 못 닿으면 실패 — 키보드로 갈 수 없는 것 */
-async function tabTo(sel, { text, max = 120, back = false } = {}) {
+async function tabTo(sel, { text, max = 300, back = false } = {}) {
+	const seen = [];
 	for (let i = 0; i < max; i++) {
 		if (await focused(sel, text)) return;
 		await browser.keys(back ? ["Shift", "Tab"] : ["Tab"]);
+		if (i % 10 === 0) seen.push(await describeFocus());
 	}
-	throw new Error(`키보드(Tab)로 ${sel}${text ? ` "${text}"` : ""}에 닿지 못함`);
+	throw new Error(`키보드(Tab)로 ${sel}${text ? ` "${text}"` : ""}에 닿지 못함. 지나간 곳(10번마다): ${seen.slice(-12).join(" → ")}`);
 }
 
 const shortcut = (...keys) => browser.keys(["Control", ...keys]);
+/** 단축키로 연 화면이 정말 열렸는지 */
+const onPage = (page) =>
+	browser.waitUntil(() => browser.execute((p) => document.querySelector(".app")?.dataset.page === p, page), {
+		timeout: 10_000,
+		timeoutMsg: `${page} 화면이 열리지 않음 (단축키)`,
+	});
 const replies = () => $$(`//div[contains(normalize-space(.), "${REPLY}")]`);
 
 describe("키보드만으로 (Q6)", () => {
@@ -81,6 +97,9 @@ describe("키보드만으로 (Q6)", () => {
 		await browser.refresh();
 	});
 	after(async () => {
+		// 앱은 마지막 화면을 기억한다 — 다음 스펙(smoke)이 캐릭터 화면에서 시작하게 돌려 둔다
+		await shortcut("2").catch(() => {});
+		await onPage("character").catch(() => {});
 		if (profileId) await invoke("delete_api_profile", { id: profileId });
 		await invoke("update_feature_setting", { id: "phone", enabled: false });
 		await fake?.close();
@@ -88,6 +107,7 @@ describe("키보드만으로 (Q6)", () => {
 
 	it("캐릭터를 고르고 대화를 보낸다", async () => {
 		await shortcut("2"); // 캐릭터 화면 (Ctrl+2)
+		await onPage("character");
 		await tabTo("[role='button'][aria-label='Pebble']");
 		await browser.keys(["Enter"]);
 		await tabTo("button", { text: "대화 시작" });
@@ -109,6 +129,7 @@ describe("키보드만으로 (Q6)", () => {
 
 	it("설정을 키보드로 바꾼다", async () => {
 		await shortcut(","); // 설정 (Ctrl+,)
+		await onPage("settings");
 		await tabTo("[role='switch']");
 		const before = await browser.execute(() => document.activeElement?.getAttribute("aria-checked"));
 		await browser.keys([" "]);
@@ -121,6 +142,7 @@ describe("키보드만으로 (Q6)", () => {
 
 	it("폰 대화를 키보드로 보낸다", async () => {
 		await shortcut("3"); // 폰 (Ctrl+3)
+		await onPage("phone");
 		await tabTo("button[aria-label='메시지']");
 		await browser.keys(["Enter"]);
 		await tabTo("button[aria-label='새 채팅']");
