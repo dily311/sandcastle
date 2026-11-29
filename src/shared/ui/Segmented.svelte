@@ -42,14 +42,20 @@
 </div>
 
 <style>
+	/* 좁은 화면·긴 이름(영어)에서는 줄을 바꾸지 않고 옆으로 밀어 본다 (5-C-2-10) */
 	.segmented {
 		display: inline-flex;
+		max-width: 100%;
+		overflow-x: auto;
+		scrollbar-width: none;
 		padding: 3px;
 		gap: 2px;
 		background: var(--bg-sunken);
 		border-radius: var(--radius-sm);
 	}
 	button {
+		flex: none;
+		white-space: nowrap;
 		height: calc(var(--control-md) - 6px);
 		padding: 0 var(--space-3);
 		border: none;
