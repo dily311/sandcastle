@@ -78,6 +78,8 @@
 
 	let generating = $state(false);
 	let editing = $state(false);
+	/** 수다스러움 (5-M-4): 캐릭터 프로필 편집 안에서 (캐릭터마다, ADR-038) */
+	let editTalk = $state<number | null>(null);
 	let muted = $state(true);
 	let playing = $state(false);
 
@@ -111,10 +113,13 @@
 		editBgmTitle = profile.bgmTitle ?? "";
 		editBgmArtist = profile.bgmArtist ?? "";
 		editCover = profile.coverImage ?? null;
+		editTalk = null;
+		if (target.who?.kind === "character") void phone.talkativeness(target.who.id).then((v) => (editTalk = v));
 		editing = true;
 	}
 
 	function saveEdit() {
+		if (target.who?.kind === "character" && editTalk != null) void phone.setTalkativeness(target.who.id, editTalk);
 		persist({
 			...profile,
 			status: editStatus.trim(),
@@ -366,6 +371,12 @@
 						<Input bind:value={editBgmArtist} placeholder={$_("phoneProfileUi.bgmArtistPlaceholder")} />
 					</label>
 				</div>
+				{#if target.who?.kind === "character" && editTalk != null}
+					<label class="kk-field kk-talk">
+						<span>{$_("phoneSchedule.talkativeness")} <b>{editTalk}</b></span>
+						<input type="range" min="0" max="100" bind:value={editTalk} aria-label={$_("phoneSchedule.talkativeness")} />
+					</label>
+				{/if}
 				<div class="kk-cover-row">
 					<span>{$_("phoneProfileUi.bgImageLabel")}</span>
 					<div class="kk-cover-btns">
@@ -722,6 +733,9 @@
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
+	}
+	.kk-talk input {
+		accent-color: var(--accent);
 	}
 	.kk-field span,
 	.kk-cover-row > span {

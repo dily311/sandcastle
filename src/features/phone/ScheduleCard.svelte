@@ -2,7 +2,7 @@
 	// 프로필의 일과·호감도 (5-A-3, ADR-036): 지금 상태(색 원), 한 주 일과 목록, 이 연락처의 호감도.
 	// "스케줄·선톡" 기능이 꺼져 있거나 일과가 없으면 지금 상태·목록은 보이지 않는다.
 	import { _ } from "svelte-i18n";
-	import { MessageCircleMore, Pencil, SkipForward, Undo2 } from "@lucide/svelte";
+	import { Pencil, SkipForward, Undo2 } from "@lucide/svelte";
 	import { Button, Switch } from "$shared/ui";
 	import ScheduleEditor from "./ScheduleEditor.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
@@ -20,15 +20,6 @@
 		proactive = false,
 	}: { characterId: string; who?: Who | null; proactive?: boolean } = $props();
 	let editing = $state(false);
-	/** 슬라이더를 움직이는 동안의 값 (놓으면 저장) */
-	let dragging = $state<number | null>(null);
-	// 수다스러움 (ADR-038 ③): 캐릭터마다, 폰 주인과 상관없음
-	let talk = $state<number | null>(null);
-	$effect(() => {
-		const id = characterId;
-		void phone.talkativeness(id).then((v) => (talk = v));
-	});
-	const shownTalk = $derived(dragging ?? talk);
 
 	let slots = $state<ScheduleSlot[]>([]);
 	$effect(() => {
@@ -83,7 +74,7 @@
 			void phoneSchedule.refresh([characterId]);
 		}} />
 {/if}
-{#if plugins.on("schedule") || canProactive || shownTalk != null}
+{#if plugins.on("schedule") || canProactive}
 	<section class="sched-card sc-phone-schedule-card" aria-label={$_("phoneSchedule.cardAria")}>
 		{#if plugins.on("schedule")}
 		<div class="now"><ScheduleDot {characterId} /></div>
@@ -119,25 +110,6 @@
 					</Button>
 				{/if}
 			</div>
-		{/if}
-		{#if shownTalk != null}
-			<label class="aff" title={$_("phoneSchedule.talkativeness")}>
-				<MessageCircleMore aria-hidden="true" />
-				<span class="sr-only">{$_("phoneSchedule.talkativeness")}</span>
-				<input
-					type="range"
-					min="0"
-					max="100"
-					value={shownTalk}
-					oninput={(e) => (dragging = Number(e.currentTarget.value))}
-					onchange={async (e) => {
-						const v = Number(e.currentTarget.value);
-						await phone.setTalkativeness(characterId, v);
-						talk = v;
-						dragging = null;
-					}} />
-				<b>{shownTalk}</b>
-			</label>
 		{/if}
 	</section>
 {/if}
@@ -221,34 +193,11 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.aff {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		margin: 0;
-		font-size: var(--text-xs);
-	}
-	.aff :global(svg) {
-		width: 14px;
-		height: 14px;
-		color: var(--accent);
-	}
-	.aff input {
-		flex: 1;
-		accent-color: var(--accent);
-	}
 	.none {
 		margin: 0;
 		font-size: var(--text-xs);
 		color: var(--text-muted);
 		text-align: center;
-	}
-	.sr-only {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip: rect(0 0 0 0);
 	}
 	.pro {
 		display: flex;
