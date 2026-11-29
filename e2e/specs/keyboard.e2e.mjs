@@ -100,6 +100,7 @@ describe("키보드만으로 (Q6)", () => {
 		// 앱은 마지막 화면을 기억한다 — 다음 스펙(smoke)이 캐릭터 화면에서 시작하게 돌려 둔다
 		await shortcut("2").catch(() => {});
 		await onPage("character").catch(() => {});
+		await browser.execute(() => localStorage.removeItem("sandcastle.lastRoute")).catch(() => {});
 		if (profileId) await invoke("delete_api_profile", { id: profileId });
 		await invoke("update_feature_setting", { id: "phone", enabled: false });
 		await fake?.close();
@@ -130,6 +131,9 @@ describe("키보드만으로 (Q6)", () => {
 	it("설정을 키보드로 바꾼다", async () => {
 		await shortcut(","); // 설정 (Ctrl+,)
 		await onPage("settings");
+		// 좁은 창에서는 설정 목록만 보이므로 항목을 골라 들어간다 (넓은 창에서도 같은 길)
+		await tabTo("button", { text: "기본 설정" });
+		await browser.keys(["Enter"]);
 		await tabTo("[role='switch']");
 		const before = await browser.execute(() => document.activeElement?.getAttribute("aria-checked"));
 		await browser.keys([" "]);
@@ -144,6 +148,9 @@ describe("키보드만으로 (Q6)", () => {
 		await shortcut("3"); // 폰 (Ctrl+3)
 		await onPage("phone");
 		await tabTo("button[aria-label='메시지']");
+		await browser.keys(["Enter"]);
+		// 메신저는 친구 탭으로 열린다 — 채팅 탭으로 옮겨야 "새 채팅"이 있다
+		await tabTo("button", { text: "채팅" });
 		await browser.keys(["Enter"]);
 		await tabTo("button[aria-label='새 채팅']");
 		await browser.keys(["Enter"]);
