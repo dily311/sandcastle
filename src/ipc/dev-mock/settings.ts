@@ -1,5 +1,5 @@
 // 설정 화면용 가짜 백엔드 (테마·API·프리셋·정규식·데이터·위젯)
-import type { DataOverview_Serialize, GameProject_Serialize, PhoneContact, PromptBlocks_Serialize, PromptPresetDetail_Serialize } from "../bindings";
+import type { DataOverview_Serialize, GameProject_Serialize, PhoneContact, PromptBlocks_Serialize, PromptPresetDetail_Serialize, ScheduleSlot } from "../bindings";
 import { mockData } from "./chat";
 import { gameView } from "./game";
 
@@ -41,6 +41,13 @@ let mockMascotSetting: any = {
 	pairChatDistancePx: 260,
 };
 let defaultPersona = "default";
+const schedules: Record<string, ScheduleSlot[]> = {
+	sera: [
+		{ days: [0, 1, 2, 3, 4, 5, 6], start: "23:00", end: "07:00", activity: "잠", busy: 0, sleep: true },
+		{ days: [1, 2, 3, 4, 5], start: "09:00", end: "17:00", activity: "약초 손질", busy: 85, sleep: false },
+		{ days: [0, 1, 2, 3, 4, 5, 6], start: "19:00", end: "21:00", activity: "숲 순찰", busy: 60, sleep: false },
+	],
+};
 const contacts: PhoneContact[] = [
 	{ ownerKind: "persona", ownerId: "min", contactKind: "character", contactId: "sera", status: "숲의 오두막", sortOrder: 0, createdAt: 0, affection: 50, proactive: false, lastProactiveAt: null },
 	{ ownerKind: "persona", ownerId: "min", contactKind: "character", contactId: "aria", status: "기사단 훈련 중", sortOrder: 1, createdAt: 0, affection: 50, proactive: false, lastProactiveAt: null },
@@ -295,6 +302,27 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 		if (c) c.status = status;
 		return null;
 	},
+	// 스케줄·호감도 (5-A): 세라는 일과가 있고 지금은 "약초 손질"(바쁨 85), 아리아는 일과 없음
+	set_phone_contact_affection: ({ ownerKind, ownerId, contactKind, contactId, affection }) => {
+		const c = contacts.find((x) => x.ownerKind === ownerKind && x.ownerId === ownerId && x.contactKind === contactKind && x.contactId === contactId);
+		if (c) c.affection = Math.max(0, Math.min(100, affection as number));
+		return null;
+	},
+	set_phone_contact_proactive: ({ ownerKind, ownerId, contactKind, contactId, enabled }) => {
+		const c = contacts.find((x) => x.ownerKind === ownerKind && x.ownerId === ownerId && x.contactKind === contactKind && x.contactId === contactId);
+		if (c) c.proactive = enabled as boolean;
+		return null;
+	},
+	get_phone_schedule: ({ characterId }) => schedules[characterId as string] ?? [],
+	set_phone_schedule: ({ characterId, slots }) => {
+		schedules[characterId as string] = slots as ScheduleSlot[];
+		return null;
+	},
+	phone_schedule_statuses: ({ characterIds }) =>
+		(characterIds as string[]).map((id) => ({
+			characterId: id,
+			status: schedules[id]?.length ? { activity: "약초 손질", busy: 85, sleep: false, band: "busy" as const } : null,
+		})),
 	phone_peek: async ({ conversationId, onEvent }) => {
 		const conv = convs.find((c) => c.id === conversationId)!;
 		const phoneMeta = (conv.meta as { phone?: { owner: { kind: string; id: string }; contact: { kind: string; id: string } } } | null)?.phone;

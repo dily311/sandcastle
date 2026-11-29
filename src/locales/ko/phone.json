@@ -283,5 +283,29 @@
 	"phoneStore": {
 		"defaultChatTitle": "폰 대화",
 		"photoPreview": "사진"
+	},
+	"phoneSchedule": {
+		"sleeping": "자는 중",
+		"free": "한가함",
+		"band": {
+			"busy": "완전 바쁨",
+			"medium": "조금 바쁨",
+			"free": "여가 시간",
+			"sleep": "자는 중"
+		},
+		"everyday": "매일",
+		"weekdays": "평일",
+		"weekend": "주말",
+		"day": {
+			"0": "일",
+			"1": "월",
+			"2": "화",
+			"3": "수",
+			"4": "목",
+			"5": "금",
+			"6": "토"
+		},
+		"cardAria": "일과와 호감도",
+		"affectionAria": "호감도 {n}"
 	}
 }

@@ -77,7 +77,7 @@ pub fn current_phone_datetime() -> String {
     current_phone_clock().2
 }
 
-fn current_phone_clock() -> (String, String, String) {
+pub(crate) fn current_phone_clock() -> (String, String, String) {
     let now = chrono::Local::now();
     let sys_date = now.format("%Y-%m-%d").to_string();
     let sys_time = now.format("%H:%M").to_string();

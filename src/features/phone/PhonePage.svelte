@@ -17,6 +17,8 @@
 	import { library, type Conversation } from "$features/character/library.svelte";
 	import { lookup, phone, wallpaperCss, type Who } from "./phone.svelte";
 	import PhoneRoom from "./PhoneRoom.svelte";
+	import ScheduleDot from "./ScheduleDot.svelte";
+	import { phoneSchedule } from "./schedule.svelte";
 	import PhoneProfile, { type ProfileTarget } from "./PhoneProfile.svelte";
 	import PhonePanel from "./PhonePanel.svelte";
 	import PhoneSettings from "./PhoneSettings.svelte";
@@ -261,6 +263,14 @@
 		void phone.prefs.owner;
 		chatPager.reset();
 	});
+
+	// 스케줄 상태 (5-A-3): 기능이 켜져 있을 때만, 이 폰의 캐릭터 연락처를 1분마다
+	$effect(() => {
+		if (!plugins.on("proactive")) return;
+		const ids = phone.contacts.filter((c) => c.contactKind === "character").map((c) => c.contactId);
+		if (!ids.length) return;
+		return phoneSchedule.track(ids);
+	});
 </script>
 
 <div class="phone-page sc-phone">
@@ -365,7 +375,7 @@
 									oncontextmenu={(e) => contactMenu(e, who!, c.status)}
 								>
 									<Avatar name={who!.name} src={fileSrc(who!.avatar)} fit={who!.avatarFit} color={who!.color} size={42} />
-									<span class="main"><strong>{who!.name}</strong>{#if c.status}<span class="last">{c.status}</span>{:else if phone.isCharacterPhone && c.contactKind === "persona"}<span class="last">{$_("phoneUi.kindPersona")}</span>{/if}</span>
+									<span class="main"><strong>{who!.name}</strong><ScheduleDot characterId={c.contactKind === "character" ? c.contactId : null} compact />{#if c.status}<span class="last">{c.status}</span>{:else if phone.isCharacterPhone && c.contactKind === "persona"}<span class="last">{$_("phoneUi.kindPersona")}</span>{/if}</span>
 								</button>
 							</li>
 						{:else}
@@ -474,7 +484,7 @@
 							oncontextmenu={(e) => contactMenu(e, who!, c.status)}
 						>
 							<Avatar name={who!.name} src={fileSrc(who!.avatar)} fit={who!.avatarFit} color={who!.color} size={40} />
-							<span class="main"><strong>{who!.name}</strong>{#if c.status}<span class="last">{c.status}</span>{:else if phone.isCharacterPhone && c.contactKind === "persona"}<span class="last">{$_("phoneUi.kindPersona")}</span>{/if}</span>
+							<span class="main"><strong>{who!.name}</strong><ScheduleDot characterId={c.contactKind === "character" ? c.contactId : null} compact />{#if c.status}<span class="last">{c.status}</span>{:else if phone.isCharacterPhone && c.contactKind === "persona"}<span class="last">{$_("phoneUi.kindPersona")}</span>{/if}</span>
 						</button>
 					</li>
 				{:else}

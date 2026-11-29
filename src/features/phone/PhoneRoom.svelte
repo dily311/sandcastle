@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ScheduleDot from "./ScheduleDot.svelte";
 	import { _ } from "svelte-i18n";
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
@@ -445,7 +446,7 @@
 <div class="room sc-phone-room">
 	<div class="room-bar sc-phone-room-bar">
 		<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>
-		<strong>{ch?.name ?? conv.title}</strong>
+		<span class="room-title"><strong>{ch?.name ?? conv.title}</strong><ScheduleDot characterId={ch?.id} /></span>
 		<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
 	</div>
 
@@ -1141,5 +1142,11 @@
 		flex-wrap: wrap;
 		gap: var(--space-2);
 		margin: var(--space-1) 0;
+	}
+	.room-title {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		min-width: 0;
 	}
 </style>

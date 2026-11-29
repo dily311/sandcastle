@@ -53,6 +53,24 @@ fn minutes(hhmm: &str) -> Option<u32> {
     (h <= 24 && m < 60 && h * 60 + m <= DAY).then_some(h * 60 + m)
 }
 
+/// 폰 시계("YYYY-MM-DD", "HH:MM") → 한 주 안의 분. 읽을 수 없으면 None
+pub fn week_minute_of(date: &str, time: &str) -> Option<u32> {
+    use chrono::Datelike;
+    let d = chrono::NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d").ok()?;
+    let m = minutes(time)?;
+    Some(week_minute(d.weekday().num_days_from_sunday() as u8, m))
+}
+
+/// 지금 폰 시계로 한 주 안의 분 (ADR-036 ④: 폰 시계 기준)
+pub fn now_week_minute() -> u32 {
+    let (date, time, _) = crate::service::prompt::prompt_manager::current_phone_clock();
+    week_minute_of(&date, &time).unwrap_or_else(|| {
+        use chrono::{Datelike, Timelike};
+        let n = chrono::Local::now();
+        week_minute(n.weekday().num_days_from_sunday() as u8, n.hour() * 60 + n.minute())
+    })
+}
+
 /// 한 주 안의 분 (일요일 0:00 = 0)
 pub fn week_minute(weekday: u8, minute_of_day: u32) -> u32 {
     (weekday as u32 % 7) * DAY + minute_of_day.min(DAY - 1)
@@ -205,6 +223,14 @@ mod tests {
         assert_eq!(status_at(&s, week_minute(0, 2 * 60)).band, Band::Sleep); // 토 23시 잠이 한 주를 돌아 일요일 새벽
         let free = status_at(&s, week_minute(6, 15 * 60)); // 토 15:00: 칸 없음
         assert_eq!((free.busy, free.band, free.activity.as_str()), (FREE_BUSY, Band::Free, ""));
+    }
+
+    #[test]
+    fn phone_clock_to_week_minute() {
+        // 2026-11-29는 일요일
+        assert_eq!(week_minute_of("2026-11-29", "00:30"), Some(30));
+        assert_eq!(week_minute_of("2026-11-30", "09:00"), Some(week_minute(1, 9 * 60)));
+        assert_eq!(week_minute_of("이상한 날", "09:00"), None);
     }
 
     #[test]

@@ -111,6 +111,27 @@ pub async fn set_phone_contact_proactive(
     Ok(())
 }
 
+/// 캐릭터의 지금 스케줄 상태 (폰 시계 기준). 스케줄이 없는 캐릭터는 None (5-A-3)
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneScheduleStatus {
+    pub character_id: String,
+    pub status: Option<crate::service::chat::schedule::ScheduleStatus>,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn phone_schedule_statuses(state: State<'_, AppState>, character_ids: Vec<String>) -> Result<Vec<PhoneScheduleStatus>> {
+    let wm = crate::service::chat::schedule::now_week_minute();
+    let mut out = Vec::new();
+    for id in character_ids.into_iter().take(200) {
+        let slots = phone::get_phone_schedules(&state.db, &id).await?;
+        let status = (!slots.is_empty()).then(|| crate::service::chat::schedule::status_at(&slots, wm));
+        out.push(PhoneScheduleStatus { character_id: id, status });
+    }
+    Ok(out)
+}
+
 /// 캐릭터의 스케줄 칸 (5-A)
 #[tauri::command]
 #[specta::specta]

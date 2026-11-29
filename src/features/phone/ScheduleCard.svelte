@@ -1,0 +1,134 @@
+<script lang="ts">
+	// 프로필의 일과·호감도 (5-A-3, ADR-036): 지금 상태(색 원), 한 주 일과 목록, 이 연락처의 호감도.
+	// "스케줄·선톡" 기능이 꺼져 있거나 일과가 없으면 지금 상태·목록은 보이지 않는다.
+	import { _ } from "svelte-i18n";
+	import { Heart } from "@lucide/svelte";
+	import type { ScheduleSlot } from "$ipc/bindings";
+	import { call, commands } from "$shared/ipc/client";
+	import { plugins } from "$shared/stores/plugins.svelte";
+	import ScheduleDot from "./ScheduleDot.svelte";
+	import { bandOf, daysLabel, sortSlots } from "./scheduleView";
+
+	let { characterId, affection = null }: { characterId: string; affection?: number | null } = $props();
+
+	let slots = $state<ScheduleSlot[]>([]);
+	$effect(() => {
+		if (!plugins.on("proactive")) return;
+		const id = characterId;
+		void call(commands.getPhoneSchedule(id), { source: "phone", silent: true })
+			.then((s) => (slots = s))
+			.catch(() => (slots = []));
+	});
+
+	const names = $derived({
+		everyday: $_("phoneSchedule.everyday"),
+		weekdays: $_("phoneSchedule.weekdays"),
+		weekend: $_("phoneSchedule.weekend"),
+		day: (d: number) => $_(`phoneSchedule.day.${d}`),
+	});
+</script>
+
+{#if plugins.on("proactive")}
+	<section class="sched-card sc-phone-schedule-card" aria-label={$_("phoneSchedule.cardAria")}>
+		<div class="now"><ScheduleDot {characterId} /></div>
+		{#if slots.length}
+			<ul>
+				{#each sortSlots(slots) as s, i (i)}
+					<li data-band={bandOf(s.busy ?? 0, s.sleep ?? false)}>
+						<i aria-hidden="true"></i>
+						<span class="when">{daysLabel(s.days, names)} {s.start}–{s.end}</span>
+						<span class="what">{s.activity || (s.sleep ? $_("phoneSchedule.sleeping") : "")}</span>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		{#if affection != null}
+			<p class="aff" aria-label={$_("phoneSchedule.affectionAria", { values: { n: affection } })}>
+				<Heart aria-hidden="true" />
+				<span class="bar" aria-hidden="true"><span style:width="{Math.max(0, Math.min(100, affection))}%"></span></span>
+				<b>{affection}</b>
+			</p>
+		{/if}
+	</section>
+{/if}
+
+<style>
+	.sched-card {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		width: min(100%, 320px);
+		margin: var(--space-2) auto 0;
+		padding: var(--space-3);
+		border-radius: var(--radius-lg);
+		background: color-mix(in oklab, var(--surface) 80%, transparent);
+		text-align: left;
+	}
+	.now {
+		display: flex;
+		justify-content: center;
+	}
+	ul {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		font-size: var(--text-xs);
+	}
+	li {
+		display: grid;
+		grid-template-columns: 8px auto minmax(0, 1fr);
+		align-items: center;
+		gap: var(--space-2);
+	}
+	li i {
+		width: 8px;
+		height: 8px;
+		border-radius: 999px;
+		background: var(--text-faint);
+	}
+	li[data-band="busy"] i {
+		background: var(--danger);
+	}
+	li[data-band="medium"] i {
+		background: var(--warning);
+	}
+	li[data-band="free"] i {
+		background: var(--success);
+	}
+	.when {
+		color: var(--text-muted);
+		white-space: nowrap;
+	}
+	.what {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.aff {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		margin: 0;
+		font-size: var(--text-xs);
+	}
+	.aff :global(svg) {
+		width: 14px;
+		height: 14px;
+		color: var(--danger);
+	}
+	.bar {
+		flex: 1;
+		height: 6px;
+		border-radius: 999px;
+		background: var(--surface-2);
+		overflow: hidden;
+	}
+	.bar span {
+		display: block;
+		height: 100%;
+		background: var(--danger);
+	}
+</style>

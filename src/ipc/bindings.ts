@@ -76,6 +76,7 @@ export const commands = {
 	setPhoneContactProactive: (ownerKind: string, ownerId: string, contactKind: string, contactId: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_contact_proactive", { ownerKind, ownerId, contactKind, contactId, enabled }, options),
 	/**  캐릭터의 스케줄 칸 (5-A) */
 	getPhoneSchedule: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ScheduleSlot_Serialize[]>("get_phone_schedule", { characterId }, options),
+	phoneScheduleStatuses: (characterIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<PhoneScheduleStatus_Serialize[]>("phone_schedule_statuses", { characterIds }, options),
 	/**  캐릭터의 스케줄 저장 (빈 목록이면 스케줄 없음) */
 	setPhoneSchedule: (characterId: string, slots: ScheduleSlot_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_schedule", { characterId, slots }, options),
 	/**  엿보기: 캐릭터 폰의 대화를 AI가 두 사람 몫 모두 이어서 씀. 새로 저장된 메시지들을 돌려준다 */
@@ -1125,6 +1126,8 @@ export type BackupSummary = {
 	fileCount: number,
 	totals: DataTotals,
 };
+
+export type Band = "busy" | "medium" | "free" | "sleep";
 
 export type Beat = {
 	title: string,
@@ -4410,6 +4413,21 @@ export type PhoneContact_Serialize = {
 	lastProactiveAt: number | null,
 };
 
+/**  캐릭터의 지금 스케줄 상태 (폰 시계 기준). 스케줄이 없는 캐릭터는 None (5-A-3) */
+export type PhoneScheduleStatus = PhoneScheduleStatus_Serialize | PhoneScheduleStatus_Deserialize;
+
+/**  캐릭터의 지금 스케줄 상태 (폰 시계 기준). 스케줄이 없는 캐릭터는 None (5-A-3) */
+export type PhoneScheduleStatus_Deserialize = {
+	characterId: string,
+	status?: ScheduleStatus | null,
+};
+
+/**  캐릭터의 지금 스케줄 상태 (폰 시계 기준). 스케줄이 없는 캐릭터는 None (5-A-3) */
+export type PhoneScheduleStatus_Serialize = {
+	characterId: string,
+	status: ScheduleStatus | null,
+};
+
 /**  폰 대화의 기본 API·프리셋 (대화에 따로 고르지 않았을 때. 비우면 앱 기본값) */
 export type PhoneSetting = PhoneSetting_Serialize | PhoneSetting_Deserialize;
 
@@ -5417,6 +5435,15 @@ export type ScheduleSlot_Serialize = {
 	activity: string,
 	busy: number,
 	sleep: boolean,
+};
+
+/**  지금 상태 */
+export type ScheduleStatus = {
+	/**  하는 일 (칸이 없으면 빈 글 — 화면이 "한가함"으로) */
+	activity: string,
+	busy: number,
+	sleep: boolean,
+	band: Band,
 };
 
 export type SearchHit = {

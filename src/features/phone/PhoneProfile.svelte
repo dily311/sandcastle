@@ -23,6 +23,7 @@
 	import type { AvatarFit } from "$ipc/bindings";
 	import { phone, type PhoneProfileData, type Who } from "./phone.svelte";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
+	import ScheduleCard from "./ScheduleCard.svelte";
 	import { gradientCss, gradientOf } from "$shared/ui/backgrounds";
 	import { theme } from "$app/theme.svelte";
 
@@ -52,6 +53,9 @@
 	const DEFAULT_COVER =
 		"linear-gradient(165deg, #3c3a44 0%, #5c5358 38%, #342f36 72%, #1d1b20 100%)";
 
+	const contactAffection = $derived(
+		target.who ? (phone.contacts.find((c) => c.contactKind === target.who?.kind && c.contactId === target.who?.id)?.affection ?? null) : null,
+	);
 	const contactStatus = $derived(
 		target.who ? (phone.contacts.find((c) => c.contactKind === target.who?.kind && c.contactId === target.who?.id)?.status ?? "") : "",
 	);
@@ -315,6 +319,10 @@
 		<button type="button" class="kk-status" title={$_("phoneProfileUi.editStatusTitle")} onclick={openEdit}>
 			{displayStatus || $_("phoneProfileUi.emptyStatusPrompt")}
 		</button>
+		<!-- 일과·호감도 (5-A-3): 캐릭터 연락처만 -->
+		{#if target.who?.kind === "character"}
+			<ScheduleCard characterId={target.who.id} affection={contactAffection} />
+		{/if}
 	</section>
 
 	<!-- 하단 3버튼 바 -->

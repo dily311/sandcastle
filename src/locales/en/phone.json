@@ -283,5 +283,29 @@
 	"phoneStore": {
 		"defaultChatTitle": "Phone Chat",
 		"photoPreview": "Photo"
+	},
+	"phoneSchedule": {
+		"sleeping": "Sleeping",
+		"free": "Free",
+		"band": {
+			"busy": "Very busy",
+			"medium": "Somewhat busy",
+			"free": "Free time",
+			"sleep": "Sleeping"
+		},
+		"everyday": "Every day",
+		"weekdays": "Weekdays",
+		"weekend": "Weekends",
+		"day": {
+			"0": "Sun",
+			"1": "Mon",
+			"2": "Tue",
+			"3": "Wed",
+			"4": "Thu",
+			"5": "Fri",
+			"6": "Sat"
+		},
+		"cardAria": "Schedule and affection",
+		"affectionAria": "Affection {n}"
 	}
 }
