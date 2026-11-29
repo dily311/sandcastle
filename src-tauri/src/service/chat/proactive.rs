@@ -33,6 +33,8 @@ const MIN_GAP_MS: i64 = 2 * 3600 * 1000;
 const PER_CHARACTER_DAILY: i64 = 3;
 const TOTAL_DAILY: i64 = 10;
 const MAX_CATCH_UP_MINUTES: u32 = 120;
+/// 백그라운드 스위치의 저장 칸 (기능 저장소, 기본 꺼짐)
+pub const BACKGROUND: &str = "proactive.background";
 
 static LOOP: LazyLock<Mutex<Option<CancellationToken>>> = LazyLock::new(Default::default);
 /// 다음 확인 시각 (ms, 0 = 확인하지 않음)
@@ -253,6 +255,133 @@ pub fn catch_up(app: &AppHandle) {
     });
 }
 
+/// 이 연락처의 페르소나 폰 대화 (대화의 페르소나가 비었으면 캐릭터 기본 → 앱 기본으로 정해진 것): (대화 id, 답 없는 선톡이 마지막인가)
+async fn conv_of(db: &crate::db::conn::DbPool, l: &phone::ProactiveLinkRow) -> Result<Option<(String, bool)>, AppError> {
+    for (id, persona, unanswered) in phone::get_phone_conversations_of(db, &l.contact_id).await? {
+        let p = crate::db::conversation::resolve_conv_persona(db, persona.as_deref().unwrap_or(""), &l.contact_id).await;
+        if p == l.owner_id {
+            return Ok(Some((id, unanswered)));
+        }
+    }
+    Ok(None)
+}
+
+/// "앱을 닫아도 선톡 받기 (Android)" (5-A-6, 기본 꺼짐). 기능 저장소의 하위 칸 — 칸이 없으면 꺼짐으로 본다
+pub fn background_on(app: &AppHandle) -> bool {
+    plugins::is_enabled(app, FEATURE)
+        && app
+            .try_state::<SettingsState<crate::models::settings::FeatureSetting>>()
+            .and_then(|s| s.0.lock().ok().and_then(|f| f.feature.get(BACKGROUND).copied()))
+            .unwrap_or(false)
+}
+
+/// 앱을 떠나 확인 타이머를 멈춘 상태인가 (돌아오면 따라잡기 대신 타이머만 다시)
+static LEFT: AtomicBool = AtomicBool::new(false);
+
+/// 앱을 떠남 (Android onPause, 5-A-6-4). 백그라운드 스위치가 켜져 있으면 확인 타이머를 멈추고(닫힌 동안 아무것도 돌지 않음)
+/// 앞으로 보낼 선톡 하나를 정해 지금 써 둔다. 보일 시각에 OS 예약 알림이 뜬다
+pub fn on_leave(app: &AppHandle) {
+    if !background_on(app) {
+        return;
+    }
+    stop();
+    LEFT.store(true, Ordering::Relaxed);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = plan_on_leave(&app).await {
+            eprintln!("[proactive] 떠날 때 선톡 정하기 실패: {e}");
+        }
+    });
+}
+
+/// 앱이 앞으로 돌아옴: 떠날 때 멈춘 타이머면 다시 시작(미리 쓴 선톡이 빈 시간을 맡았음), 아니면 따라잡기
+pub fn on_return(app: &AppHandle) {
+    if LEFT.swap(false, Ordering::Relaxed) {
+        start(app);
+    } else {
+        catch_up(app);
+    }
+}
+
+async fn plan_on_leave(app: &AppHandle) -> Result<(), AppError> {
+    let skip = SKIP_NEXT.swap(false, Ordering::Relaxed);
+    if skip {
+        return Ok(());
+    }
+    let db = &app.state::<AppState>().db;
+    let now = now_ms();
+    // 떠날 때마다 많아야 하나: 아직 보이지 않은 선톡이 있으면 새로 쓰지 않는다
+    if !phone::get_all_pending_proactive(db, now).await?.is_empty() {
+        return Ok(());
+    }
+    let counts: HashMap<String, i64> = phone::get_proactive_counts_since(db, local_midnight_ms(), local_midnight_ms() + 86_400_000)
+        .await?
+        .into_iter()
+        .collect();
+    let total: i64 = counts.values().sum();
+    let mut rows = Vec::new();
+    for l in phone::get_all_proactive_links(db).await? {
+        let slots = phone::get_phone_schedules(db, &l.contact_id).await?;
+        if slots.is_empty() {
+            continue;
+        }
+        let Some((conv_id, unanswered)) = conv_of(db, &l).await? else { continue };
+        if super::chat_task::active_task_of(app, &conv_id).await?.is_some() {
+            continue;
+        }
+        let plan = PlanLink {
+            slots,
+            affection: l.affection,
+            last_at: l.last_proactive_at,
+            today: counts.get(&l.contact_id).copied().unwrap_or(0),
+            unanswered,
+        };
+        rows.push((conv_id, l, plan));
+    }
+    let quiet = app
+        .try_state::<SettingsState<AppSetting>>()
+        .and_then(|s| s.0.lock().ok().map(|g| g.done_notify.quiet.clone()))
+        .unwrap_or_default();
+    let local_minute = {
+        use chrono::Timelike;
+        let n = chrono::Local::now();
+        n.hour() * 60 + n.minute()
+    };
+    // 난수 생성기는 await를 넘기지 않게 이 안에서만
+    let picked = {
+        let mut rng = rand::rng();
+        let mut keyed: Vec<(f64, usize)> = (0..rows.len()).map(|i| (rng.random::<f64>(), i)).collect();
+        keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let order: Vec<usize> = keyed.into_iter().map(|(_, i)| i).collect();
+        let links: Vec<PlanLink> = order.iter().map(|&i| rows[i].2.clone()).collect();
+        plan_ahead(&links, now, schedule::now_week_minute(), local_minute, &quiet, total, &mut || {
+            rng.random::<f64>()
+        })
+        .map(|(i, at)| (order[i], at))
+    };
+    let Some((i, deliver_at)) = picked else { return Ok(()) };
+    let (conv_id, l, _) = &rows[i];
+    let owner = Who {
+        kind: "persona",
+        id: &l.owner_id,
+    };
+    let contact = Who {
+        kind: "character",
+        id: &l.contact_id,
+    };
+    // 간격은 보일 시각부터 (그 전에 또 보내지 않게)
+    phone::set_last_proactive_at(db, owner, contact, deliver_at).await?;
+    super::chat_task::submit_auto(
+        app,
+        conv_id,
+        super::chat_task::ChatJob::Proactive { deliver_at: Some(deliver_at) },
+        FEATURE,
+        "선톡",
+    )
+    .await?;
+    Ok(())
+}
+
 /// 확인 한 번: 후보마다 판정하고, 보낼 것은 작업으로 낸다. `window`는 이번 판정이 맡는 분
 async fn check(app: &AppHandle, window: u32) -> Result<(), AppError> {
     if !plugins::is_enabled(app, FEATURE) {
@@ -285,16 +414,7 @@ async fn check(app: &AppHandle, window: u32) -> Result<(), AppError> {
             continue;
         }
         let st = schedule::status_at(&slots, wm);
-        // 이 페르소나의 폰 대화 (대화의 페르소나가 비었으면 캐릭터 기본 → 앱 기본으로 정해진 것)
-        let mut conv = None;
-        for (id, persona, unanswered) in phone::get_phone_conversations_of(db, &l.contact_id).await? {
-            let p = crate::db::conversation::resolve_conv_persona(db, persona.as_deref().unwrap_or(""), &l.contact_id).await;
-            if p == l.owner_id {
-                conv = Some((id, unanswered));
-                break;
-            }
-        }
-        let Some((conv_id, unanswered)) = conv else { continue };
+        let Some((conv_id, unanswered)) = conv_of(db, &l).await? else { continue };
         let c = Candidate {
             rate: schedule::proactive_rate(st.busy, st.sleep, l.affection.clamp(0, 100) as u8),
             last_at: l.last_proactive_at,

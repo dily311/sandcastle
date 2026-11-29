@@ -176,6 +176,61 @@ pub fn proactive_arrived(app: &AppHandle, char_name: &str) {
     notify_kind(app, NotifyKind::Reply, char_name, &format!("{char_name}에게서 메시지가 옴"));
 }
 
+/// 알림 번호: 메시지 id에서 늘 같은 수 (예약을 지울 때 다시 구함)
+pub fn proactive_notification_id(message_id: &str) -> i32 {
+    // FNV-1a 32비트, 양수
+    let mut h: u32 = 0x811c_9dc5;
+    for b in message_id.bytes() {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    (h & 0x7fff_ffff) as i32
+}
+
+/// 미리 쓴 선톡의 예약 알림 (5-A-6-4, Android). 앱이 닫혀 있어도 그 시각에 OS가 띄운다(유휴 중 허용, 정확한 알람 권한은 쓰지 않아 늦을 수 있음).
+/// 잠금 화면에 글이 보이지 않게 본문은 "○○에게서 메시지가 옴"만. 알림이 꺼져 있거나 응답 알림 종류가 꺼져 있으면 예약하지 않는다
+pub fn schedule_proactive(app: &AppHandle, char_name: &str, message_id: &str, at_ms: i64) {
+    let (cfg_opt, lang) = read_cfg_and_lang(app);
+    let Some(cfg) = cfg_opt.filter(|c| c.enabled && c.kinds.reply) else { return };
+    let (target, body) = localize_pair(char_name, &format!("{char_name}에게서 메시지가 옴"), &lang);
+    let title = title_of_lang(&cfg, &target, &lang);
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_notification::{NotificationExt, Schedule};
+        let Ok(date) = time::OffsetDateTime::from_unix_timestamp(at_ms / 1000) else {
+            return;
+        };
+        let r = app
+            .notification()
+            .builder()
+            .id(proactive_notification_id(message_id))
+            .title(title)
+            .body(body)
+            .schedule(Schedule::At {
+                date,
+                repeating: false,
+                allow_while_idle: true,
+            })
+            .show();
+        if let Err(e) = r {
+            eprintln!("[notify] 선톡 알림을 예약하지 못함: {e}");
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = (title, body, message_id, at_ms);
+}
+
+/// 예약한 선톡 알림 지우기 (5-A-6-5)
+pub fn cancel_proactive(app: &AppHandle, message_id: &str) {
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        let _ = app.notification().cancel(vec![proactive_notification_id(message_id)]);
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = (app, message_id);
+}
+
 /// 일반 작업이 끝남 (켜져 있고 앱이 가려져 있을 때만). 실패해도 작업 결과에는 영향 없음
 pub fn task_done(app: &AppHandle, target_name: &str, body: &str) {
     notify_kind(app, NotifyKind::Task, target_name, body);
@@ -424,6 +479,11 @@ mod tests {
         assert_eq!(
             localize_pair("아리아", "아리아의 응답이 도착함", "en"),
             ("아리아".into(), "Reply from 아리아 arrived".into())
+        );
+        let id = proactive_notification_id("m-123");
+        assert!(
+            id >= 0 && id == proactive_notification_id("m-123") && id != proactive_notification_id("m-124"),
+            "같은 메시지는 같은 번호"
         );
         assert_eq!(
             localize_pair("아리아", "아리아에게서 메시지가 옴", "en"),

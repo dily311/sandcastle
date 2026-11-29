@@ -193,6 +193,19 @@ pub async fn get_proactive_counts_since(pool: &SqlitePool, since: i64, until: i6
     .await
 }
 
+/// 아직 보이지 않은 미리 쓴 선톡 (5-A-6): (메시지 id, 대화 id, 캐릭터 id, 보일 시각). 보일 시각 순
+pub async fn get_all_pending_proactive(pool: &SqlitePool, now: i64) -> Result<Vec<(String, String, Option<String>, i64)>, Error> {
+    sqlx::query_as(
+        "SELECT m.id, m.conversation_id, c.character_id, json_extract(m.meta, '$.info.deliverAt') AS at
+         FROM messages m JOIN conversations c ON c.id = m.conversation_id
+         WHERE m.role = 'assistant' AND json_extract(m.meta, '$.info.proactive') = 1 AND json_extract(m.meta, '$.info.deliverAt') > ?
+         ORDER BY at",
+    )
+    .bind(now)
+    .fetch_all(pool)
+    .await
+}
+
 /// 캐릭터와의 페르소나 폰 대화 (캐릭터 폰·읽기 모드 제외): (대화 id, 대화의 페르소나 id, 마지막 메시지가 답을 받지 못한 선톡인가). 최근 대화부터
 pub async fn get_phone_conversations_of(pool: &SqlitePool, character_id: &str) -> Result<Vec<(String, Option<String>, bool)>, Error> {
     sqlx::query_as(

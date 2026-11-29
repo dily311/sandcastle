@@ -4741,6 +4741,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tiktoken",
+ "time",
  "tokio",
  "tokio-tungstenite",
  "tokio-util",

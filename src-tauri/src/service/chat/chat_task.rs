@@ -187,7 +187,10 @@ impl TaskExecutor for ChatTaskExecutor {
             if proactive_now {
                 crate::service::notify::proactive_arrived(&self.app, name);
             } else if proactive_later {
-                // 알림은 보일 시각에 (5-A-6-4)
+                // 보일 시각에 OS 예약 알림 (5-A-6-4, Android)
+                if let Some(at) = turn.assistant.meta.as_ref().and_then(|m| m.pointer("/info/deliverAt")).and_then(|v| v.as_i64()) {
+                    crate::service::notify::schedule_proactive(&self.app, name, &turn.assistant.id, at);
+                }
             } else {
                 crate::service::notify::reply_done(&self.app, name);
             }

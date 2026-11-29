@@ -245,13 +245,22 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| match event {
-            // 앱이 앞으로 돌아옴: 멈춰 있던 동안의 선톡 확인을 한 번 따라잡는다 (5-A-6-1)
+            // 앱이 앞으로 돌아옴: 멈춰 있던 동안의 선톡 확인을 한 번 따라잡거나, 떠날 때 멈춘 타이머를 다시 (5-A-6-1·4)
             #[cfg(mobile)]
-            tauri::RunEvent::Resumed => service::chat::proactive::catch_up(app),
+            tauri::RunEvent::WindowEvent {
+                event: tauri::WindowEvent::Resumed,
+                ..
+            } => service::chat::proactive::on_return(app),
+            // Android onPause: 백그라운드 선톡이 켜져 있으면 미리 써 두고 타이머를 멈춘다 (5-A-6-4)
+            #[cfg(mobile)]
+            tauri::RunEvent::WindowEvent {
+                event: tauri::WindowEvent::Suspended,
+                ..
+            } => service::chat::proactive::on_leave(app),
             tauri::RunEvent::WindowEvent {
                 event: tauri::WindowEvent::Focused(true),
                 ..
-            } => service::chat::proactive::catch_up(app),
+            } => service::chat::proactive::on_return(app),
             _ => {}
         })
 }
