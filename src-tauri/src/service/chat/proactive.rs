@@ -168,7 +168,8 @@ pub fn decide(c: &Candidate, now: i64, total_today: i64, quiet: bool, roll: f64)
 #[derive(Debug, Clone)]
 pub struct PlanLink {
     pub slots: Vec<schedule::ScheduleSlot>,
-    pub affection: i64,
+    /// 수다스러움
+    pub talkativeness: i64,
     pub last_at: Option<i64>,
     pub today: i64,
     pub unanswered: bool,
@@ -211,7 +212,7 @@ pub fn plan_ahead(
         for (i, l) in links.iter().enumerate() {
             let st = schedule::status_at(&l.slots, wm);
             let c = Candidate {
-                rate: schedule::proactive_rate(st.busy, st.sleep, l.affection.clamp(0, 100) as u8),
+                rate: schedule::proactive_rate(st.busy, st.sleep, l.talkativeness.clamp(0, 100) as u8),
                 last_at: l.last_at,
                 today: today[i],
                 unanswered: l.unanswered,
@@ -379,7 +380,7 @@ async fn plan_on_leave(app: &AppHandle) -> Result<(), AppError> {
         }
         let plan = PlanLink {
             slots,
-            affection: l.affection,
+            talkativeness: l.talkativeness,
             last_at: l.last_proactive_at,
             today: counts.get(&l.contact_id).copied().unwrap_or(0),
             unanswered,
@@ -461,7 +462,7 @@ async fn check(app: &AppHandle, window: u32) -> Result<(), AppError> {
         let st = schedule::status_at(&slots, wm);
         let Some((conv_id, unanswered)) = conv_of(db, &l).await? else { continue };
         let c = Candidate {
-            rate: schedule::proactive_rate(st.busy, st.sleep, l.affection.clamp(0, 100) as u8),
+            rate: schedule::proactive_rate(st.busy, st.sleep, l.talkativeness.clamp(0, 100) as u8),
             last_at: l.last_proactive_at,
             today: counts.get(&l.contact_id).copied().unwrap_or(0),
             unanswered,
@@ -520,7 +521,7 @@ mod tests {
     fn link(slots: Vec<schedule::ScheduleSlot>) -> PlanLink {
         PlanLink {
             slots,
-            affection: 80,
+            talkativeness: 80,
             last_at: None,
             today: 0,
             unanswered: false,

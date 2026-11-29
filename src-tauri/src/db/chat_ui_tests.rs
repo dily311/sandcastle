@@ -241,17 +241,20 @@ async fn phone_contacts_are_per_persona() {
     assert!(phone::list_contacts(&pool, Who { kind: "persona", id: "p2" }).await.unwrap().is_empty());
 
     assert!(phone::set_status(&pool, me, c1, "훈련 중").await.unwrap());
-    // 호감도·선톡 (5-A): 기본 50·꺼짐, 0~100으로 자르고 AI는 한 번에 ±3까지
+    // 선톡 스위치 (5-A): 기본 꺼짐
     let contact = phone::list_contacts(&pool, me)
         .await
         .unwrap()
         .into_iter()
         .find(|c| c.contact_id == c1.id)
         .unwrap();
-    assert_eq!((contact.affection, contact.proactive), (50, false));
-    assert!(phone::set_affection(&pool, me, c1, 250).await.unwrap());
-    assert_eq!(phone::add_affection(&pool, me, c1, -10).await.unwrap(), Some(97));
-    assert_eq!(phone::add_affection(&pool, me, c1, 9).await.unwrap(), Some(100));
+    assert!(!contact.proactive);
+    // 수다스러움 (ADR-038 ③): 캐릭터마다, 기본 50, 0~100으로 자름
+    assert_eq!(phone::get_character_talkativeness(&pool, c1.id).await.unwrap(), 50);
+    assert!(phone::set_character_talkativeness(&pool, c1.id, 250).await.unwrap());
+    assert_eq!(phone::get_character_talkativeness(&pool, c1.id).await.unwrap(), 100);
+    assert!(!phone::set_character_talkativeness(&pool, "없음", 10).await.unwrap());
+    phone::set_character_talkativeness(&pool, c1.id, 50).await.unwrap();
     assert!(phone::set_proactive(&pool, me, c1, true).await.unwrap());
     // 스케줄: 저장·읽기, 빈 목록이면 지움
     use crate::service::chat::schedule::ScheduleSlot;
@@ -305,7 +308,7 @@ async fn proactive_candidates_counts_and_conversations() {
     };
     phone::upsert_phone_schedules(&pool, c1.id, &[slot]).await.unwrap();
     let links = phone::get_all_proactive_links(&pool).await.unwrap();
-    assert_eq!((links.len(), links[0].affection, links[0].last_proactive_at), (1, 50, None));
+    assert_eq!((links.len(), links[0].talkativeness, links[0].last_proactive_at), (1, 50, None));
     phone::set_last_proactive_at(&pool, me, c1, 1234).await.unwrap();
     assert_eq!(phone::get_all_proactive_links(&pool).await.unwrap()[0].last_proactive_at, Some(1234));
 

@@ -61,33 +61,23 @@ pub async fn remove_contact(pool: &SqlitePool, owner: Who<'_>, contact: Who<'_>)
     Ok(r.rows_affected() > 0)
 }
 
-/// 호감도 (0~100으로 자름)
-pub async fn set_affection(pool: &SqlitePool, owner: Who<'_>, contact: Who<'_>, value: i64) -> Result<bool, Error> {
-    let r = sqlx::query("UPDATE phone_links SET affection = ? WHERE owner_kind = ? AND owner_id = ? AND contact_kind = ? AND contact_id = ?")
+/// 캐릭터의 수다스러움 (ADR-038 ③, 0~100, 기본 50). 캐릭터가 없으면 50
+pub async fn get_character_talkativeness(pool: &SqlitePool, character_id: &str) -> Result<i64, Error> {
+    Ok(sqlx::query_scalar("SELECT talkativeness FROM characters WHERE id = ?")
+        .bind(character_id)
+        .fetch_optional(pool)
+        .await?
+        .unwrap_or(50))
+}
+
+/// 수다스러움 정하기 (0~100으로 자름)
+pub async fn set_character_talkativeness(pool: &SqlitePool, character_id: &str, value: i64) -> Result<bool, Error> {
+    let r = sqlx::query("UPDATE characters SET talkativeness = ? WHERE id = ?")
         .bind(value.clamp(0, 100))
-        .bind(owner.kind)
-        .bind(owner.id)
-        .bind(contact.kind)
-        .bind(contact.id)
+        .bind(character_id)
         .execute(pool)
         .await?;
     Ok(r.rows_affected() > 0)
-}
-
-/// 호감도를 조금 바꿈 (AI의 `<affection>` — 한 번에 ±3까지, 0~100). 바뀐 값을 돌려준다
-pub async fn add_affection(pool: &SqlitePool, owner: Who<'_>, contact: Who<'_>, delta: i64) -> Result<Option<i64>, Error> {
-    let d = delta.clamp(-3, 3);
-    sqlx::query_scalar(
-        "UPDATE phone_links SET affection = MAX(0, MIN(100, affection + ?))
-         WHERE owner_kind = ? AND owner_id = ? AND contact_kind = ? AND contact_id = ? RETURNING affection",
-    )
-    .bind(d)
-    .bind(owner.kind)
-    .bind(owner.id)
-    .bind(contact.kind)
-    .bind(contact.id)
-    .fetch_optional(pool)
-    .await
 }
 
 /// 선톡 허용 (연락처마다, 기본 꺼짐)
@@ -151,13 +141,15 @@ pub async fn set_status(pool: &SqlitePool, owner: Who<'_>, contact: Who<'_>, sta
 pub struct ProactiveLinkRow {
     pub owner_id: String,
     pub contact_id: String,
-    pub affection: i64,
+    /// 상대 캐릭터의 수다스러움
+    pub talkativeness: i64,
     pub last_proactive_at: Option<i64>,
 }
 
 pub async fn get_all_proactive_links(pool: &SqlitePool) -> Result<Vec<ProactiveLinkRow>, Error> {
     sqlx::query_as(
-        "SELECT l.owner_id, l.contact_id, l.affection, l.last_proactive_at FROM phone_links l
+        "SELECT l.owner_id, l.contact_id, c.talkativeness, l.last_proactive_at FROM phone_links l
+         JOIN characters c ON c.id = l.contact_id
          WHERE l.proactive = 1 AND l.owner_kind = 'persona' AND l.contact_kind = 'character'",
     )
     .fetch_all(pool)

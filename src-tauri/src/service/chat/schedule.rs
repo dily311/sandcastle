@@ -139,12 +139,12 @@ pub fn status_at(slots: &[ScheduleSlot], wm: u32) -> ScheduleStatus {
 }
 
 /// 대화 의지 W (0~1)
-pub fn will(busy: u8, sleep: bool, affection: u8) -> f64 {
+pub fn will(busy: u8, sleep: bool, talkativeness: u8) -> f64 {
     if sleep {
         return 0.0;
     }
     let free = 1.0 - busy.min(100) as f64 / 100.0;
-    free.powf(1.5) * (0.3 + 0.7 * affection.min(100) as f64 / 100.0)
+    free.powf(1.5) * (0.3 + 0.7 * talkativeness.min(100) as f64 / 100.0)
 }
 
 /// 답장 지연(초): 20초 × 540^(1 − W)
@@ -164,23 +164,23 @@ pub fn minutes_until_awake(slots: &[ScheduleSlot], wm: u32) -> u32 {
 }
 
 /// 이 시각에 보낸 말에 답하기까지 걸리는 초
-pub fn reply_delay_at(slots: &[ScheduleSlot], wm: u32, affection: u8) -> u64 {
+pub fn reply_delay_at(slots: &[ScheduleSlot], wm: u32, talkativeness: u8) -> u64 {
     let st = status_at(slots, wm);
     if st.sleep {
         // 깨는 시각 + 깨어서의 지연
         let wake = minutes_until_awake(slots, wm);
         let after = status_at(slots, (wm + wake) % WEEK);
-        return wake as u64 * 60 + reply_delay_secs(will(after.busy, after.sleep, affection));
+        return wake as u64 * 60 + reply_delay_secs(will(after.busy, after.sleep, talkativeness));
     }
-    reply_delay_secs(will(st.busy, st.sleep, affection))
+    reply_delay_secs(will(st.busy, st.sleep, talkativeness))
 }
 
 /// 선톡 기대 횟수 (시간당)
-pub fn proactive_rate(busy: u8, sleep: bool, affection: u8) -> f64 {
-    if sleep || busy >= 50 || affection < 30 {
+pub fn proactive_rate(busy: u8, sleep: bool, talkativeness: u8) -> f64 {
+    if sleep || busy >= 50 || talkativeness < 30 {
         return 0.0;
     }
-    0.5 * (1.0 - busy as f64 / 50.0) * (affection.min(100) as f64 / 100.0).powi(2)
+    0.5 * (1.0 - busy as f64 / 50.0) * (talkativeness.min(100) as f64 / 100.0).powi(2)
 }
 
 /// `check_minutes`분 동안 한 번 이상 선톡할 확률 (포아송): 1 − e^(−λ·t)

@@ -1,8 +1,8 @@
 //! 폰 대화의 "생활감" (5-A-5, ADR-036): 일과·호감도로 정한 지금 상태를 AI에게 주고, AI가 고른 읽음·읽씹·반응·호감 변화를 처리한다.
 //!
 //! - 켜지는 조건: 코어 플러그인 `proactive`가 켜져 있고, 폰 대화이고, 상대가 일과가 있는 캐릭터
-//! - AI 태그 (본문에서 뗌, 사용자는 보지 않음): `<seen/>` 읽기만(글 없음), `<react>😂</react>` 내 마지막 말에 이모지,
-//!   `<affection>+1</affection>` 호감 변화(±3까지)
+//! - AI 태그 (본문에서 뗌, 사용자는 보지 않음): `<seen/>` 읽기만(글 없음), `<react>😂</react>` 내 마지막 말에 이모지
+//! - 빠르기는 상대 캐릭터의 수다스러움(ADR-038 ③)과, 스케줄 기능이 켜져 있으면 그 바쁨
 //! - 답장 지연: 보낸 순간 만든 응답에 보일 시각(`deliverAt`)과 읽은 시각(`readAt`)을 남긴다 (화면이 그때까지 숨김)
 use super::schedule::{self, ScheduleSlot, ScheduleStatus};
 use crate::db::conn::DbPool;
@@ -14,7 +14,8 @@ pub struct PhoneLife {
     pub contact_kind: String,
     pub contact_id: String,
     pub slots: Vec<ScheduleSlot>,
-    pub affection: i64,
+    /// 상대 캐릭터의 수다스러움 0~100
+    pub talkativeness: i64,
     pub status: ScheduleStatus,
     pub week_minute: u32,
 }
@@ -33,7 +34,7 @@ impl PhoneLife {
         }
     }
     pub fn will(&self) -> f64 {
-        schedule::will(self.status.busy, self.status.sleep, self.affection.clamp(0, 100) as u8)
+        schedule::will(self.status.busy, self.status.sleep, self.talkativeness.clamp(0, 100) as u8)
     }
 }
 
@@ -52,16 +53,7 @@ pub async fn load(
     if !enabled || !phone_mode || contact.0 != "character" {
         return None;
     }
-    let affection: i64 = sqlx::query_scalar("SELECT affection FROM phone_links WHERE owner_kind = ? AND owner_id = ? AND contact_kind = ? AND contact_id = ?")
-        .bind(owner.0)
-        .bind(owner.1)
-        .bind(contact.0)
-        .bind(contact.1)
-        .fetch_optional(db)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(50);
+    let talkativeness = crate::db::phone::get_character_talkativeness(db, contact.1).await.unwrap_or(50);
     let wm = (schedule::now_week_minute() + ahead_minutes) % (7 * 24 * 60);
     Some(PhoneLife {
         owner_kind: owner.0.into(),
@@ -70,7 +62,7 @@ pub async fn load(
         contact_id: contact.1.into(),
         status: schedule::status_at(&slots, wm),
         slots,
-        affection,
+        talkativeness,
         week_minute: wm,
     })
 }
@@ -90,13 +82,12 @@ pub fn rule(life: &PhoneLife, char_name: &str, user_name: &str) -> String {
     let busy = if st.sleep { "asleep".to_string() } else { format!("busy {}/100", st.busy) };
     let will = (life.will() * 100.0).round() as i64;
     format!(
-        "[Phone status] Right now {char_name} is: {doing} ({busy}). Affection toward {user_name}: {aff}/100. Willingness to reply now: {will}/100.\n\
+        "[Phone status] Right now {char_name} is: {doing} ({busy}). Talkativeness (how much {char_name} likes to chat): {talk}/100. Willingness to reply now: {will}/100.\n\
 Act consistently with this, like a real person on their phone: when busy or willingness is low, reply briefly, react, or only read; when free and willingness is high, reply naturally.\n\
 Optional tags at the end of your reply (the user never sees them):\n\
 - <seen/> — {char_name} reads the message but does not reply now. Write nothing else when you use it.\n\
-- <react>emoji</react> — one emoji reaction to {user_name}'s last message (alone or with a reply).\n\
-- <affection>+1</affection> — only when this exchange really changes how {char_name} feels about {user_name}; between -3 and +3. Usually do not use it.",
-        aff = life.affection.clamp(0, 100),
+- <react>emoji</react> — one emoji reaction to {user_name}'s last message (alone or with a reply).",
+        talk = life.talkativeness.clamp(0, 100),
     )
 }
 
@@ -109,10 +100,10 @@ pub fn proactive_rule(life: &PhoneLife, char_name: &str, user_name: &str) -> Str
         st.activity.clone()
     };
     format!(
-        "[Phone status] Right now {char_name} is: {doing} (busy {busy}/100). Affection toward {user_name}: {aff}/100.
+        "[Phone status] Right now {char_name} is: {doing} (busy {busy}/100). Talkativeness: {talk}/100.
 {user_name} has not sent anything new. {char_name} picks up the phone and texts {user_name} first, on their own initiative, like a real person would at this moment: short and casual, about what they are doing, something they remembered from earlier, or just to say hi. Do not answer an old message as if it were new, and do not use <seen/> or <react>.",
         busy = st.busy,
-        aff = life.affection.clamp(0, 100),
+        talk = life.talkativeness.clamp(0, 100),
     )
 }
 
@@ -148,7 +139,6 @@ pub fn shift_clock(datetime: &str, minutes: i64) -> Option<String> {
 pub struct Choice {
     pub seen_only: bool,
     pub reaction: Option<String>,
-    pub affection: Option<i64>,
 }
 
 fn take_between(text: &str, open: &str, close: &str) -> (String, Option<String>) {
@@ -180,34 +170,14 @@ pub fn take_tags(text: &str) -> (String, Choice) {
             reaction = Some(inner.chars().take(8).collect());
         }
     }
-    let mut affection = None;
-    while let (rest, Some(inner)) = take_between(&t, "<affection>", "</affection>") {
-        t = rest;
-        if affection.is_none() {
-            affection = inner
-                .trim_start_matches('+')
-                .trim()
-                .parse::<i64>()
-                .ok()
-                .map(|d| d.clamp(-3, 3))
-                .filter(|d| *d != 0);
-        }
-    }
     let t = t.trim().to_string();
     let seen_only = seen && t.is_empty();
-    (
-        t,
-        Choice {
-            seen_only,
-            reaction,
-            affection,
-        },
-    )
+    (t, Choice { seen_only, reaction })
 }
 
 /// (보일 때까지 초, 읽을 때까지 초). 읽음은 지연의 1/3, 자는 중이면 깨는 시각에
 pub fn delays(life: &PhoneLife) -> (u64, u64) {
-    let deliver = schedule::reply_delay_at(&life.slots, life.week_minute, life.affection.clamp(0, 100) as u8);
+    let deliver = schedule::reply_delay_at(&life.slots, life.week_minute, life.talkativeness.clamp(0, 100) as u8);
     let read = if life.status.sleep {
         schedule::minutes_until_awake(&life.slots, life.week_minute) as u64 * 60
     } else {
@@ -236,14 +206,13 @@ mod tests {
 
     #[test]
     fn takes_tags_out_of_the_reply() {
-        let (t, c) = take_tags("좋아! <react>😂</react> 이따 봐<affection>+2</affection>");
+        let (t, c) = take_tags("좋아! <react>😂</react> 이따 봐");
         assert_eq!(t, "좋아!  이따 봐");
         assert_eq!(
             c,
             Choice {
                 seen_only: false,
                 reaction: Some("😂".into()),
-                affection: Some(2)
             }
         );
 
@@ -257,15 +226,11 @@ mod tests {
         let (_, c) = take_tags("<react>❤️</react>");
         assert_eq!((c.seen_only, c.reaction.as_deref()), (false, Some("❤️")));
 
-        let (_, c) = take_tags("음 <affection>+9</affection>");
-        assert_eq!(c.affection, Some(3), "±3까지");
-        let (_, c) = take_tags("음 <affection>0</affection>");
-        assert_eq!(c.affection, None);
         let (t, c) = take_tags("평범한 답");
         assert_eq!((t.as_str(), c), ("평범한 답", Choice::default()));
     }
 
-    fn life(slots: Vec<ScheduleSlot>, wm: u32, affection: i64) -> PhoneLife {
+    fn life(slots: Vec<ScheduleSlot>, wm: u32, talkativeness: i64) -> PhoneLife {
         PhoneLife {
             owner_kind: "persona".into(),
             owner_id: "p".into(),
@@ -273,7 +238,7 @@ mod tests {
             contact_id: "c".into(),
             status: schedule::status_at(&slots, wm),
             slots,
-            affection,
+            talkativeness,
             week_minute: wm,
         }
     }

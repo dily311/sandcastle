@@ -70,8 +70,10 @@ export const commands = {
 	addPhoneContact: (ownerKind: string, ownerId: string, contactKind: string, contactId: string, options?: InvokeOptions) => __TAURI_INVOKE<PhoneContact_Serialize>("add_phone_contact", { ownerKind, ownerId, contactKind, contactId }, options),
 	removePhoneContact: (ownerKind: string, ownerId: string, contactKind: string, contactId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_phone_contact", { ownerKind, ownerId, contactKind, contactId }, options),
 	setPhoneContactStatus: (ownerKind: string, ownerId: string, contactKind: string, contactId: string, status: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_contact_status", { ownerKind, ownerId, contactKind, contactId, status }, options),
-	/**  연락처 호감도 (5-A, 0~100) */
-	setPhoneContactAffection: (ownerKind: string, ownerId: string, contactKind: string, contactId: string, affection: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_contact_affection", { ownerKind, ownerId, contactKind, contactId, affection }, options),
+	/**  캐릭터의 수다스러움 (ADR-038 ③) */
+	getCharacterTalkativeness: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("get_character_talkativeness", { characterId }, options),
+	/**  수다스러움 정하기 (0~100) */
+	setCharacterTalkativeness: (characterId: string, value: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_character_talkativeness", { characterId, value }, options),
 	/**  연락처가 먼저 말을 걸 수 있는가 (5-A, 기본 꺼짐). 스케줄·선톡 기능이 켜져 있어야 함 */
 	setPhoneContactProactive: (ownerKind: string, ownerId: string, contactKind: string, contactId: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_contact_proactive", { ownerKind, ownerId, contactKind, contactId, enabled }, options),
 	/**  캐릭터의 스케줄 칸 (5-A) */
@@ -4415,8 +4417,6 @@ export type PhoneContact_Deserialize = {
 	status: string,
 	sortOrder: number,
 	createdAt: number,
-	/**  호감도 0~100 (5-A, ADR-036) */
-	affection: number,
 	/**  이 연락처가 먼저 말을 걸 수 있는가 (기본 꺼짐) */
 	proactive: boolean,
 	/**  마지막 선톡 시각 (ms) */
@@ -4434,8 +4434,6 @@ export type PhoneContact_Serialize = {
 	status: string,
 	sortOrder: number,
 	createdAt: number,
-	/**  호감도 0~100 (5-A, ADR-036) */
-	affection: number,
 	/**  이 연락처가 먼저 말을 걸 수 있는가 (기본 꺼짐) */
 	proactive: boolean,
 	/**  마지막 선톡 시각 (ms) */

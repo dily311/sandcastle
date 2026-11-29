@@ -49,10 +49,10 @@ const schedules: Record<string, ScheduleSlot[]> = {
 	],
 };
 const contacts: PhoneContact[] = [
-	{ ownerKind: "persona", ownerId: "min", contactKind: "character", contactId: "sera", status: "숲의 오두막", sortOrder: 0, createdAt: 0, affection: 50, proactive: false, lastProactiveAt: null },
-	{ ownerKind: "persona", ownerId: "min", contactKind: "character", contactId: "aria", status: "기사단 훈련 중", sortOrder: 1, createdAt: 0, affection: 50, proactive: false, lastProactiveAt: null },
-	{ ownerKind: "character", ownerId: "aria", contactKind: "character", contactId: "sera", status: "", sortOrder: 0, createdAt: 0, affection: 50, proactive: false, lastProactiveAt: null },
-	{ ownerKind: "character", ownerId: "aria", contactKind: "persona", contactId: "min", status: "숲에서 만난 여행자", sortOrder: 1, createdAt: 0, affection: 50, proactive: false, lastProactiveAt: null },
+	{ ownerKind: "persona", ownerId: "min", contactKind: "character", contactId: "sera", status: "숲의 오두막", sortOrder: 0, createdAt: 0, proactive: false, lastProactiveAt: null },
+	{ ownerKind: "persona", ownerId: "min", contactKind: "character", contactId: "aria", status: "기사단 훈련 중", sortOrder: 1, createdAt: 0, proactive: false, lastProactiveAt: null },
+	{ ownerKind: "character", ownerId: "aria", contactKind: "character", contactId: "sera", status: "", sortOrder: 0, createdAt: 0, proactive: false, lastProactiveAt: null },
+	{ ownerKind: "character", ownerId: "aria", contactKind: "persona", contactId: "min", status: "숲에서 만난 여행자", sortOrder: 1, createdAt: 0, proactive: false, lastProactiveAt: null },
 ];
 const gameList: GameProject_Serialize[] = [{ id: "g1", title: "숲의 수수께끼", description: "숲에서 길을 잃은 당신과 견습 마법사의 일주일", templateId: "dating-sim", version: "1.0.0", apiVersion: "1", coverImage: null, startSceneKey: null, startMapId: null, startLocationId: null, worldInfoIds: [], customCss: null, settingsJson: { storyPlan: { enabled: true } }, createdAt: 0, updatedAt: Date.now() - 3_600_000 }, { id: "g2", title: "다락방의 편지", description: "대화 화면 확인용 (대화 전용 템플릿)", templateId: "dialogue", version: "1.0.0", apiVersion: "1", coverImage: null, startSceneKey: null, startMapId: null, startLocationId: null, worldInfoIds: [], customCss: null, settingsJson: {}, createdAt: 0, updatedAt: Date.now() - 7_200_000 }];
 const session = (id: string, scene: string, ago: number, seq: number) => ({ id, gameId: "g1", playerId: "min", currentSceneId: scene, currentMapId: null, currentZoneId: null, currentLocationId: null, currentWeatherId: null, gameTime: 8 * 3600 + seq * 600, flagsJson: {}, parentSessionId: null, pendingScenesJson: [], inventoryJson: {}, relationshipsJson: {}, stageJson: {}, forkedFromSeq: null, headSeq: seq, createdAt: Date.now() - ago, updatedAt: Date.now() - ago });
@@ -101,6 +101,7 @@ function detail(id: string): PromptPresetDetail_Serialize {
 	return { preset, blocks: [...(blocks.get(id) ?? [])] };
 }
 
+const talkativeness: Record<string, number> = { sera: 70 };
 const proactiveNext = Date.now() + 15 * 60_000;
 let proactiveSkip = false;
 
@@ -292,7 +293,7 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 	list_phone_contacts: ({ ownerKind, ownerId }) => contacts.filter((c) => c.ownerKind === ownerKind && c.ownerId === ownerId),
 	add_phone_contact: ({ ownerKind, ownerId, contactKind, contactId }) => {
 		let c = contacts.find((x) => x.ownerKind === ownerKind && x.ownerId === ownerId && x.contactKind === contactKind && x.contactId === contactId);
-		if (!c) contacts.push((c = { ownerKind, ownerId, contactKind, contactId, status: "", sortOrder: contacts.length, createdAt: now(), affection: 50, proactive: false, lastProactiveAt: null }));
+		if (!c) contacts.push((c = { ownerKind, ownerId, contactKind, contactId, status: "", sortOrder: contacts.length, createdAt: now(), proactive: false, lastProactiveAt: null }));
 		return c;
 	},
 	remove_phone_contact: ({ ownerKind, ownerId, contactKind, contactId }) => {
@@ -306,9 +307,10 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 		return null;
 	},
 	// 스케줄·호감도 (5-A): 세라는 일과가 있고 지금은 "약초 손질"(바쁨 85), 아리아는 일과 없음
-	set_phone_contact_affection: ({ ownerKind, ownerId, contactKind, contactId, affection }) => {
-		const c = contacts.find((x) => x.ownerKind === ownerKind && x.ownerId === ownerId && x.contactKind === contactKind && x.contactId === contactId);
-		if (c) c.affection = Math.max(0, Math.min(100, affection as number));
+	// 수다스러움 (ADR-038 ③): 캐릭터마다
+	get_character_talkativeness: ({ characterId }) => talkativeness[characterId as string] ?? 50,
+	set_character_talkativeness: ({ characterId, value }) => {
+		talkativeness[characterId as string] = Math.max(0, Math.min(100, value as number));
 		return null;
 	},
 	set_phone_contact_proactive: ({ ownerKind, ownerId, contactKind, contactId, enabled }) => {

@@ -53,9 +53,6 @@
 	const DEFAULT_COVER =
 		"linear-gradient(165deg, #3c3a44 0%, #5c5358 38%, #342f36 72%, #1d1b20 100%)";
 
-	const contactAffection = $derived(
-		target.who ? (phone.contacts.find((c) => c.contactKind === target.who?.kind && c.contactId === target.who?.id)?.affection ?? null) : null,
-	);
 	const contactProactive = $derived(
 		target.who ? (phone.contacts.find((c) => c.contactKind === target.who?.kind && c.contactId === target.who?.id)?.proactive ?? false) : false,
 	);
@@ -324,7 +321,7 @@
 		</button>
 		<!-- 일과·호감도 (5-A-3): 캐릭터 연락처만 -->
 		{#if target.who?.kind === "character"}
-			<ScheduleCard characterId={target.who.id} who={target.who} affection={contactAffection} proactive={contactProactive} />
+			<ScheduleCard characterId={target.who.id} who={target.who} proactive={contactProactive} />
 		{/if}
 	</section>
 

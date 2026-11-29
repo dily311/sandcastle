@@ -284,13 +284,12 @@ class PhoneState {
 		this.contacts = this.contacts.filter((c) => !(c.contactKind === w.kind && c.contactId === w.id));
 	}
 	/** 호감도 0~100 (5-A-4) */
-	async setAffection(w: Who, value: number) {
-		const o = this.prefs.owner;
-		if (!o) return;
-		const v = Math.max(0, Math.min(100, Math.round(value)));
-		await call(commands.setPhoneContactAffection(o.kind, o.id, w.kind, w.id, v), src);
-		const c = this.contacts.find((x) => x.contactKind === w.kind && x.contactId === w.id);
-		if (c) c.affection = v;
+	/** 캐릭터의 수다스러움 (ADR-038 ③, 0~100) */
+	async talkativeness(characterId: string) {
+		return call(commands.getCharacterTalkativeness(characterId), { ...src, silent: true }).catch(() => 50);
+	}
+	async setTalkativeness(characterId: string, value: number) {
+		await call(commands.setCharacterTalkativeness(characterId, Math.max(0, Math.min(100, Math.round(value)))), src);
 	}
 	/** 이 연락처가 먼저 말을 걸 수 있는가 (5-A-8, 기본 꺼짐) */
 	async setProactive(w: Who, on: boolean) {

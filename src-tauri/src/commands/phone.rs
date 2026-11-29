@@ -75,19 +75,19 @@ pub async fn set_phone_contact_status(
     Ok(())
 }
 
-/// 연락처 호감도 (5-A, 0~100)
+/// 캐릭터의 수다스러움 (ADR-038 ③)
 #[tauri::command]
 #[specta::specta]
-pub async fn set_phone_contact_affection(
-    state: State<'_, AppState>,
-    owner_kind: String,
-    owner_id: String,
-    contact_kind: String,
-    contact_id: String,
-    affection: i64,
-) -> Result<()> {
-    if !phone::set_affection(&state.db, who(&owner_kind, &owner_id)?, who(&contact_kind, &contact_id)?, affection).await? {
-        return Err(AppError::not_found("연락처를 찾을 수 없습니다"));
+pub async fn get_character_talkativeness(state: State<'_, AppState>, character_id: String) -> Result<i64> {
+    Ok(phone::get_character_talkativeness(&state.db, &character_id).await?)
+}
+
+/// 수다스러움 정하기 (0~100)
+#[tauri::command]
+#[specta::specta]
+pub async fn set_character_talkativeness(state: State<'_, AppState>, character_id: String, value: i64) -> Result<()> {
+    if !phone::set_character_talkativeness(&state.db, &character_id, value).await? {
+        return Err(AppError::not_found("캐릭터를 찾을 수 없습니다"));
     }
     Ok(())
 }

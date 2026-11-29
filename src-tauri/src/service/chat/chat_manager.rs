@@ -1763,15 +1763,12 @@ impl ChatManager {
                 chat_ui::save_prompt(db, &assistant.id, &v).await.map_err(AppError::from)?;
             }
         }
-        // 폰 생활감 (5-A-5): 이모지 반응은 내 마지막 말에, 호감 변화는 연락처에 (실패해도 응답은 그대로)
-        if let (Some(l), Some(choice)) = (&life, &life_choice) {
+        // 폰 생활감 (5-A-5): 이모지 반응은 내 마지막 말에 (실패해도 응답은 그대로)
+        if let (Some(_), Some(choice)) = (&life, &life_choice) {
             if let Some(emoji) = &choice.reaction {
                 if let Err(e) = super::phone_life::react_last_user(db, conversation_id, emoji, info.get("readAt").and_then(Value::as_i64)).await {
                     eprintln!("[phone-life] 반응을 남기지 못함: {e}");
                 }
-            }
-            if let Some(d) = choice.affection {
-                let _ = crate::db::phone::add_affection(db, l.owner(), l.contact(), d).await;
             }
         }
         // AI 변수 (5-F-4-4): 바뀐 몫을 메시지(지금 스와이프)에 남기고 대화 변수에 적용. 다시 만든 경우 앞 몫은 이미 되돌렸다.
