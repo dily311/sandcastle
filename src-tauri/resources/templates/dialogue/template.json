@@ -1,0 +1,15 @@
+{
+  "id": "dialogue",
+  "name": "Dialogue",
+  "apiVersion": "1",
+  "templateVersion": "1.0.0",
+  "capabilities": {
+    "choices": true,
+    "freeText": true,
+    "inventory": true,
+    "map": false,
+    "aiNarration": true,
+    "location": false,
+    "time": false
+  }
+}

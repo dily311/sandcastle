@@ -1015,6 +1015,44 @@ mod capability_tests {
         );
     }
 
+    /// 4-C-1: 대화 전용 템플릿 — 지도·위치·시간이 꺼진 채 새 게임을 시작하고 선택지로 진행한다 (보이지 않는 무대는 있음)
+    #[tokio::test]
+    async fn dialogue_template_starts_and_plays_without_map_or_time() {
+        let root = tempfile::tempdir().unwrap();
+        let pool = test_support::pool().await;
+        let bytes = crate::game::template::package_bytes("dialogue").expect("대화 전용 템플릿");
+        let game_id = crate::game::package::import_bytes(&pool, root.path(), bytes, None).await.expect("import");
+        let def = test_support::definition(&pool, &game_id).await;
+        assert_eq!(def.project.template_id, "dialogue");
+        let caps = def.capabilities();
+        assert!(!caps.map && !caps.location && !caps.time && caps.choices && caps.free_text);
+        let errors: Vec<_> = validate::validate(&def).into_iter().filter(|i| i.severity == Severity::Error).collect();
+        assert!(errors.is_empty(), "진단 오류 없음: {:?}", errors.iter().map(|i| &i.message).collect::<Vec<_>>());
+
+        let mut rt = GameRuntime::from_new_game(std::sync::Arc::new(def), "s".into(), "player".into()).expect("시작");
+        let render = rt.render_state();
+        assert!(
+            render.location_id.is_none() && render.map_id.is_none() && render.available_moves.is_empty(),
+            "무대는 보이지 않음"
+        );
+        let view = rt.definition().view();
+        assert_eq!(view["capabilities"]["time"], false);
+        assert_eq!(view["locations"].as_array().unwrap().len(), 0);
+
+        // 시작 씬의 선택지로 진행
+        let scene = rt.state.current_scene_id.clone().expect("시작 씬");
+        let choice = rt
+            .definition()
+            .scenes
+            .iter()
+            .find(|s| s.id == scene)
+            .and_then(|s| s.choices.as_ref().and_then(|c| c.first()))
+            .map(|c| c.id.clone())
+            .expect("선택지");
+        rt.dispatch(GameCommand::Choose { choice_id: choice }).expect("선택지 진행");
+        assert!(rt.dispatch(GameCommand::AdvanceTime { minutes: 10 }).is_err(), "시간은 꺼짐");
+    }
+
     #[tokio::test]
     async fn location_off_also_blocks_interaction_and_hides_place() {
         let def = definition_with(serde_json::json!({ "location": false })).await;

@@ -93,10 +93,17 @@ struct Bundled {
     package: &'static [u8],
 }
 
-const BUNDLED: &[Bundled] = &[Bundled {
-    template_json: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/templates/dating-sim/template.json")),
-    package: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/templates/dating-sim/package.tgame")),
-}];
+const BUNDLED: &[Bundled] = &[
+    Bundled {
+        template_json: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/templates/dating-sim/template.json")),
+        package: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/templates/dating-sim/package.tgame")),
+    },
+    // 대화 전용 (4-C-1): 지도·위치·시간을 끈 템플릿. 엔진이 시작 위치를 요구해서 보이지 않는 무대 하나(위치·구역·지도·날씨)는 있다
+    Bundled {
+        template_json: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/templates/dialogue/template.json")),
+        package: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/templates/dialogue/package.tgame")),
+    },
+];
 
 fn parse(b: &Bundled) -> Option<Template> {
     serde_json::from_str(b.template_json).ok()
