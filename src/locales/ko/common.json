@@ -488,5 +488,8 @@
 		"charAction": "캐릭터로",
 		"chatTitle": "첫 대화 시작",
 		"chatAction": "대화하러"
+	},
+	"a11y": {
+		"replyArrived": "{name}의 응답이 도착함"
 	}
 }

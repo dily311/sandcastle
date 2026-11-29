@@ -1,3 +1,6 @@
+import { announce } from "$shared/stores/announce.svelte";
+import { get } from "svelte/store";
+import { _ } from "svelte-i18n";
 // 열린 대화 하나: 메시지 목록, 보내기·다시 생성·멈추기(스트리밍), 스와이프, 수정·숨김·챕터·삭제
 // 메시지 저장은 백엔드(chat_send / chat_regenerate)가 하고, 여기서는 결과만 반영한다.
 import { Channel } from "@tauri-apps/api/core";
@@ -42,10 +45,20 @@ function watchDone() {
 	if (listening) return;
 	listening = true;
 	void onEvent<{ conversationId: string }>("chat:dialogue:done", ({ conversationId }) => {
+		let shown = false;
 		for (const ref of open) {
 			const s = ref.deref();
 			if (!s) open.delete(ref);
-			else if (s.convId === conversationId && !s.busy) void s.load().then(() => s.finishRewrite()).catch(() => {});
+			else if (s.convId === conversationId) {
+				shown = true;
+				if (!s.busy) void s.load().then(() => s.finishRewrite()).catch(() => {});
+			}
+		}
+		// 보고 있는 대화의 응답이 끝나면 화면 읽기에 한 번 (5-C-3-5, Q6 ⑤) — 받는 조각마다 읽지 않는다
+		if (shown) {
+			const conv = library.conversations.find((c) => c.id === conversationId);
+			const name = library.characters.find((c) => c.id === conv?.characterId)?.name ?? "AI";
+			announce(get(_)("a11y.replyArrived", { values: { name } }));
 		}
 		void library.refresh(conversationId);
 	});

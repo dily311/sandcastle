@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { announcer } from "$shared/stores/announce.svelte";
 	import { shortcuts } from "./shortcuts.svelte";
 	import CommandPalette from "./CommandPalette.svelte";
 	import { checkOnStart } from "./updateCheck";
@@ -118,6 +119,8 @@
 <div class="app sc-app" data-page={nav.current.page} class:desktop={!layout.mobile} class:mobile={layout.mobile}>
 	<Titlebar />
 	<CommandPalette />
+	<!-- 화면 읽기 알림 (5-C-3-5): 응답이 끝나면 한 번 -->
+	<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcer.text}</div>
 	{#if !ready}
 		<div class="boot-screen" role="status" aria-live="polite" out:fade={{ duration: 180 }}>
 			<div class="boot-card">

@@ -488,5 +488,8 @@
 		"charAction": "Go to characters",
 		"chatTitle": "Start your first chat",
 		"chatAction": "Start chatting"
+	},
+	"a11y": {
+		"replyArrived": "{name} replied"
 	}
 }
