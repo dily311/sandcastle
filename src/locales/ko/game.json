@@ -114,6 +114,8 @@
 		"screenLabel": "화면",
 		"screenVisualNovel": "비주얼노벨",
 		"screenChat": "대화",
+		"screenRpg": "2D 지도",
+		"rpgMapAria": "지도, 지금 {place}",
 		"gamePanelAria": "게임 패널",
 		"meFallback": "나",
 		"axisAffection": "호감",

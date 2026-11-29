@@ -1,0 +1,76 @@
+<script lang="ts">
+	// 2D RPG 지도 (4-C-2-1): 지금 지도의 장소를 타일로, 길을 선으로, 플레이어를 말로. 갈 수 있는 타일을 누르면(터치 포함) 이동한다.
+	// 이동은 플레이 화면의 다리(playBridge)로 보내 대사·연출이 같은 길로 나온다. 키보드·화면 읽기는 오른쪽 패널의 지도 탭이 같은 일을 한다.
+	import { _ } from "svelte-i18n";
+	import { onMount } from "svelte";
+	import { gameStore } from "$features/game/runtime/gameStore.svelte";
+	import { runtimeStore } from "$features/game/runtime/runtimeStore.svelte";
+	import { playBridge } from "$features/game/runtime/playBridge.svelte";
+	import { layoutLocations } from "./layout";
+	import { RpgScene, type RpgModel } from "./rpgScene";
+
+	let host: HTMLDivElement | undefined = $state();
+	let scene: RpgScene | null = null;
+	let ready = $state(false);
+
+	const model = $derived.by<RpgModel>(() => {
+		const view = gameStore.view;
+		const mapId = runtimeStore.state?.mapId;
+		const locations = (view?.locations ?? []).filter((l) => runtimeStore.mapZones.some((z) => z.id === l.zoneId));
+		const ids = new Set(locations.map((l) => l.id));
+		const connections = (view?.connections ?? []).filter((c) => ids.has(c.fromId) && ids.has(c.toId));
+		const at = runtimeStore.currentLocationId ?? null;
+		// 배치는 지도의 첫 장소에서 — 지금 위치에서 퍼지면 움직일 때마다 지도 전체가 다시 놓인다
+		const cells = layoutLocations(locations, connections);
+		const canMove = Boolean(runtimeStore.canWait);
+		const reachable = new Set(runtimeStore.destinations.filter((d) => !runtimeStore.moveBlock(d.toId)).map((d) => d.toId));
+		// 같은 길이 양쪽으로 있으면 한 번만 그린다
+		const seen = new Set<string>();
+		const paths = connections.filter((c) => {
+			const k = [c.fromId, c.toId].sort().join("|");
+			if (seen.has(k)) return false;
+			seen.add(k);
+			return true;
+		});
+		void mapId;
+		return {
+			tiles: locations.map((l) => ({ id: l.id, name: l.name, cell: cells.get(l.id) ?? { x: 0, y: 0 }, here: l.id === at, reachable: canMove && l.id !== at && reachable.has(l.id) })),
+			paths: paths.map((c) => ({ from: c.fromId, to: c.toId })),
+			at,
+			people: runtimeStore.nearbyCharacters.map((c) => c.name),
+			busy: playBridge.loading || !playBridge.dispatch,
+			meLabel: $_("gameUi.meFallback").slice(0, 1),
+		};
+	});
+
+	onMount(() => {
+		const s = new RpgScene((locationId) => playBridge.dispatch?.({ type: "moveTo", locationId }));
+		scene = s;
+		void s.init(host!).then(() => (ready = true));
+		return () => {
+			s.destroy();
+			scene = null;
+		};
+	});
+
+	$effect(() => {
+		const m = model;
+		if (ready) scene?.update(m);
+	});
+</script>
+
+<div class="rpg-map sc-game-rpg-map" bind:this={host} role="img" aria-label={$_("gameUi.rpgMapAria", { values: { place: runtimeStore.currentLocation?.name ?? "" } })}></div>
+
+<style>
+	.rpg-map {
+		position: relative;
+		width: 100%;
+		height: 100%;
+		min-height: 0;
+		overflow: hidden;
+		touch-action: manipulation;
+	}
+	.rpg-map :global(canvas) {
+		display: block;
+	}
+</style>

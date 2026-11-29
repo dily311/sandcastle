@@ -20,8 +20,8 @@ describe("게임 화면 레지스트리 (4-B-2)", () => {
 
 describe("플레이별 화면 고르기 (4-B-3)", () => {
 	it("게임이 쓰는 기능을 모두 그리는 화면만 고를 수 있다", () => {
-		expect(screensFor(all).map((s) => s.id)).toEqual(["visual-novel"]);
-		expect(screensFor(dialogue).map((s) => s.id)).toEqual(["visual-novel", "chat"]);
+		expect(screensFor(all).map((s) => s.id)).toEqual(["visual-novel", "rpg"]);
+		expect(screensFor(dialogue).map((s) => s.id)).toEqual(["visual-novel", "rpg", "chat"]);
 		// Dating Sim이라도 게임 설정에서 지도·장소·시간을 끄면 대화 화면으로 열 수 있다
 		expect(screensFor(effectiveCaps(null, { map: false, location: false, time: false })).map((s) => s.id)).toContain("chat");
 	});
@@ -29,6 +29,7 @@ describe("플레이별 화면 고르기 (4-B-3)", () => {
 		expect(screenForSession("visual-novel", "dialogue", dialogue).id).toBe("visual-novel");
 		expect(screenForSession(null, "dialogue", dialogue).id).toBe("chat");
 		expect(screenForSession("chat", "dating-sim", all).id).toBe("visual-novel");
+		expect(screenForSession("rpg", "dating-sim", all).id).toBe("rpg");
 		expect(screenForSession("gone", "dialogue", dialogue).id).toBe("chat");
 	});
 });

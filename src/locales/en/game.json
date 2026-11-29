@@ -114,6 +114,8 @@
 		"screenLabel": "Screen",
 		"screenVisualNovel": "Visual novel",
 		"screenChat": "Chat",
+		"screenRpg": "2D map",
+		"rpgMapAria": "Map, now at {place}",
 		"gamePanelAria": "Game panel",
 		"meFallback": "Me",
 		"axisAffection": "Affection",
