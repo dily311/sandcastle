@@ -507,6 +507,13 @@ pub async fn list_all_images(
 }
 
 /// 갤러리 그림의 태그 바꾸기 ("preset" / "upload" / "background" 등). 배경 태그는 테마 배경 목록에도 넣고 뺀다
+/// 갤러리 그림의 설명 (5-L-1, 이모티콘 뜻). 비우면 지움
+#[tauri::command]
+#[specta::specta]
+pub fn set_image_description(app: AppHandle, path: String, description: String) -> Result<tools::GeneratedImage> {
+    tools::set_image_description(&generated_dir(&app)?, &path, &description)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn set_image_tags(

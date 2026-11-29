@@ -408,6 +408,9 @@ pub struct GeneratedImage {
     #[serde(default)]
     pub name: Option<String>,
     /// 태그: "preset"(생성 프리셋으로 씀) / "upload"(그냥 올린 그림) / "background"(배경) 등
+    /// 설명 (이모티콘 뜻 등, 5-L-1). 비면 없음
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     /// 다른 곳(캐릭터·페르소나·에셋)의 그림: 갤러리에서 지우거나 태그를 달 수 없다 (저장하지 않음)
@@ -438,6 +441,7 @@ impl GeneratedImage {
             album: None,
             name: Some(name),
             tags,
+            description: None,
             readonly: true,
             folder: None,
         }
@@ -460,6 +464,23 @@ pub fn rename_image(out_dir: &Path, path: &str, name: &str) -> Result<GeneratedI
         .find(|i| Path::new(&i.path) == Path::new(path))
         .ok_or_else(|| AppError::not_found("그림을 찾을 수 없습니다"))?;
     info.name = Some(name.chars().take(200).collect());
+    std::fs::write(Path::new(&info.path).with_extension("json"), serde_json::to_vec(&info)?)?;
+    Ok(info)
+}
+
+/// 갤러리 그림의 설명 바꾸기 (5-L-1, 이모티콘 뜻 등). 비우면 지움. out_dir 안의 그림만
+pub fn set_image_description(out_dir: &Path, path: &str, description: &str) -> Result<GeneratedImage> {
+    let target = std::fs::canonicalize(path).map_err(|_| AppError::not_found("그림을 찾을 수 없습니다"))?;
+    let root = std::fs::canonicalize(out_dir).map_err(|_| AppError::not_found("그림 폴더가 없습니다"))?;
+    if !target.starts_with(&root) {
+        return Err(AppError::validation("갤러리의 그림에만 설명을 달 수 있습니다", None));
+    }
+    let mut info = list_images(out_dir)
+        .into_iter()
+        .find(|i| Path::new(&i.path) == Path::new(path))
+        .ok_or_else(|| AppError::not_found("그림을 찾을 수 없습니다"))?;
+    let d: String = description.trim().chars().take(200).collect();
+    info.description = (!d.is_empty()).then_some(d);
     std::fs::write(Path::new(&info.path).with_extension("json"), serde_json::to_vec(&info)?)?;
     Ok(info)
 }
@@ -540,6 +561,7 @@ pub fn import_images(out_dir: &Path, paths: &[String]) -> Result<Vec<GeneratedIm
             album: None,
             name: src.file_name().map(|n| n.to_string_lossy().into_owned()),
             tags: vec!["upload".into()],
+            description: None,
             readonly: false,
             folder: None,
         };
@@ -574,6 +596,7 @@ pub fn save_capture(out_dir: &Path, png: &[u8], conversation_id: &str, album: Op
         album,
         name: Some(format!("capture_{}.png", now.format("%Y%m%d_%H%M%S"))),
         tags: vec!["capture".into()],
+        description: None,
         readonly: false,
         folder: None,
     };
@@ -675,6 +698,7 @@ fn save_image(png: Vec<u8>, setting: &ImageGenSetting, prompt: &str, out_dir: &P
         album: None,
         name: None,
         tags: vec![],
+        description: None,
         readonly: false,
         folder: None,
     };
@@ -803,6 +827,7 @@ pub fn list_images(out_dir: &Path) -> Vec<GeneratedImage> {
                     album: None,
                     name: p.file_name().map(|n| n.to_string_lossy().into_owned()),
                     tags: vec![],
+                    description: None,
                     readonly: false,
                     folder: None,
                     created_at: std::fs::metadata(&p)

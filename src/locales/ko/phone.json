@@ -135,13 +135,14 @@
 		"stickerPacks": "이모티콘 팩",
 		"stickerAddTitle": "이모티콘 추가",
 		"stickerPackName": "넣을 팩 이름 (새 이름이면 새 팩)",
-		"stickerEmpty": "이모티콘이 없어요. +로 그림을 골라 팩을 만드세요.",
+		"stickerEmpty": "이모티콘이 없어요. 설정 > 폰 > 이모티콘에서 팩을 만드세요.",
 		"stickerMissing": "(이모티콘 {name})",
 		"stickerPreview": "이모티콘",
 		"captureMenu": "캡처",
 		"capturePicked": "{n}개 고름",
 		"captureAnon": "이름·프로필 숨기기",
-		"captureSaved": "캡처를 사진첩에 저장했어요"
+		"captureSaved": "캡처를 사진첩에 저장했어요",
+		"stickerManage": "팩 관리"
 	},
 	"phoneExtra": {
 		"kindPersona": "페르소나",

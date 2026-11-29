@@ -143,7 +143,8 @@ function textBubbles(content: string): BubbleLine[] {
 		.map((l) => {
 			const t = parseTransfer(l);
 			if (t) return { kind: "transfer" as const, text: JSON.stringify(t) };
-			const st = /^<sticker>\s*([^<]+?)\s*<\/sticker>$/i.exec(l);
+			// title="뜻"이 붙을 수 있음 (5-L-1)
+			const st = /^<sticker(?:\s+title="[^"]*")?>\s*([^<]+?)\s*<\/sticker>$/i.exec(l);
 			if (st) return { kind: "sticker" as const, text: st[1] };
 			const m = /^<cg>\s*([^<]+?)\s*<\/cg>$/i.exec(l);
 			return m ? { kind: "image" as const, text: m[1] } : { kind: "text" as const, text: l.replace(/<\/?cg>/gi, "") };

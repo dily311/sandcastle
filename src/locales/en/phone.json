@@ -135,13 +135,14 @@
 		"stickerPacks": "Emoticon packs",
 		"stickerAddTitle": "Add emoticons",
 		"stickerPackName": "Pack name (a new name makes a new pack)",
-		"stickerEmpty": "No emoticons yet. Pick images with + to make a pack.",
+		"stickerEmpty": "No emoticons yet. Make a pack in Settings > Phone > Emoticons.",
 		"stickerMissing": "(emoticon {name})",
 		"stickerPreview": "Emoticon",
 		"captureMenu": "Capture",
 		"capturePicked": "{n} selected",
 		"captureAnon": "Hide names and photos",
-		"captureSaved": "Capture saved to Photos"
+		"captureSaved": "Capture saved to Photos",
+		"stickerManage": "Manage packs"
 	},
 	"phoneExtra": {
 		"kindPersona": "Persona",

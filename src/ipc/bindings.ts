@@ -682,8 +682,12 @@ export const commands = {
 	 *  다른 곳의 그림은 readonly (갤러리에서 지우거나 태그를 달지 않고, 원래 화면에서 관리)
 	 */
 	listAllImages: (options?: InvokeOptions) => __TAURI_INVOKE<GeneratedImage_Serialize[]>("list_all_images", undefined, options),
-	/**  갤러리 그림의 태그 바꾸기 ("preset" / "upload" / "background" 등). 배경 태그는 테마 배경 목록에도 넣고 뺀다 */
 	setImageTags: (path: string, tags: string[], options?: InvokeOptions) => __TAURI_INVOKE<GeneratedImage_Serialize>("set_image_tags", { path, tags }, options),
+	/**
+	 *  갤러리 그림의 태그 바꾸기 ("preset" / "upload" / "background" 등). 배경 태그는 테마 배경 목록에도 넣고 뺀다
+	 *  갤러리 그림의 설명 (5-L-1, 이모티콘 뜻). 비우면 지움
+	 */
+	setImageDescription: (path: string, description: string, options?: InvokeOptions) => __TAURI_INVOKE<GeneratedImage_Serialize>("set_image_description", { path, description }, options),
 	/**  여러 그림 한 번에 지우기 (갤러리 그림만, 다른 곳의 그림은 건너뜀). 지운 수를 돌려준다 */
 	deleteGalleryImages: (paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("delete_gallery_images", { paths }, options),
 	/**  갤러리 그림의 보일 이름 바꾸기 */
@@ -3233,7 +3237,11 @@ export type GeneratedImage_Deserialize = {
 	album?: string | null,
 	/**  원래 파일 이름 (올린 그림) */
 	name?: string | null,
-	/**  태그: "preset"(생성 프리셋으로 씀) / "upload"(그냥 올린 그림) / "background"(배경) 등 */
+	/**
+	 *  태그: "preset"(생성 프리셋으로 씀) / "upload"(그냥 올린 그림) / "background"(배경) 등
+	 *  설명 (이모티콘 뜻 등, 5-L-1). 비면 없음
+	 */
+	description?: string | null,
 	tags?: string[],
 };
 
@@ -3254,7 +3262,11 @@ export type GeneratedImage_Serialize = {
 	album: string | null,
 	/**  원래 파일 이름 (올린 그림) */
 	name: string | null,
-	/**  태그: "preset"(생성 프리셋으로 씀) / "upload"(그냥 올린 그림) / "background"(배경) 등 */
+	/**
+	 *  태그: "preset"(생성 프리셋으로 씀) / "upload"(그냥 올린 그림) / "background"(배경) 등
+	 *  설명 (이모티콘 뜻 등, 5-L-1). 비면 없음
+	 */
+	description?: string,
 	tags: string[],
 	/**  다른 곳(캐릭터·페르소나·에셋)의 그림: 갤러리에서 지우거나 태그를 달 수 없다 (저장하지 않음) */
 	readonly: boolean,

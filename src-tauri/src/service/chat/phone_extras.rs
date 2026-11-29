@@ -13,7 +13,7 @@ pub fn rule(char_name: &str, user_name: &str, stickers: &[String]) -> String {
     );
     if !stickers.is_empty() {
         s.push_str(&format!(
-            "\nEmoticons appear on their own line as <sticker>name</sticker>. {char_name} may send one of these (exact name) when it fits: {}.",
+            "\nEmoticons appear on their own line as <sticker>name</sticker> (a title attribute, if any, says what it means). {char_name} may send one of these (exact name, without the meaning) when it fits: {}.",
             stickers.join(", ")
         ));
     }
@@ -87,7 +87,15 @@ pub fn sticker_key(pack: &str, name: Option<&str>, path: &str) -> String {
     format!("{}/{}", pack.trim(), stem.trim())
 }
 
-/// AI가 보낼 수 있는 이모티콘 이름 ("팩/이름", 40개까지): 갤러리에서 `sticker:<팩>` 태그가 붙은 그림
+/// 이모티콘 목록 한 줄: "팩/이름" 또는 설명이 있으면 "팩/이름 — 설명" (5-L-1)
+pub fn sticker_entry(key: &str, description: Option<&str>) -> String {
+    match description.map(str::trim).filter(|d| !d.is_empty()) {
+        Some(d) => format!("{key} — {d}"),
+        None => key.to_string(),
+    }
+}
+
+/// AI가 보낼 수 있는 이모티콘 ("팩/이름 — 설명", 40개까지): 갤러리에서 `sticker:<팩>` 태그가 붙은 그림
 pub fn sticker_names(app: &tauri::AppHandle) -> Vec<String> {
     use tauri::Manager;
     let Ok(dir) = app.path().app_data_dir() else { return vec![] };
@@ -97,7 +105,7 @@ pub fn sticker_names(app: &tauri::AppHandle) -> Vec<String> {
             g.tags
                 .iter()
                 .filter_map(|t| t.strip_prefix(STICKER_TAG))
-                .map(|pack| sticker_key(pack, g.name.as_deref(), &g.path))
+                .map(|pack| sticker_entry(&sticker_key(pack, g.name.as_deref(), &g.path), g.description.as_deref()))
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -184,5 +192,7 @@ mod tests {
         assert_eq!(sticker_key("곰", Some("안녕.png"), "x"), "곰/안녕");
         assert_eq!(sticker_key("곰", None, "C:\\gen\\웃음.webp"), "곰/웃음");
         assert_eq!(sticker_key(" 곰 ", Some(""), "a/b/화남.gif"), "곰/화남");
+        assert_eq!(sticker_entry("곰/안녕", Some(" 손 흔들며 인사 ")), "곰/안녕 — 손 흔들며 인사");
+        assert_eq!(sticker_entry("곰/안녕", Some("")), "곰/안녕");
     }
 }

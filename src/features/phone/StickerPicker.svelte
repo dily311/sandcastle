@@ -1,40 +1,43 @@
 <script lang="ts">
-	// 이모티콘 고르기 (5-K-3): 팩 탭, 그림을 누르면 바로 보냄. "추가"로 그림 파일을 골라 팩에 넣음
+	// 이모티콘 고르기 (5-K-3·5-L): 팩 탭은 대표 그림, 그림을 누르면 바로 보냄. 팩 만들기·고치기는 설정 > 폰 > 이모티콘 (5-L-2)
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Plus } from "@lucide/svelte";
+	import { Settings2 } from "@lucide/svelte";
 	import { fileSrc } from "$shared/ipc/file";
-	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
-	import { promptText } from "$shared/stores/confirm.svelte";
-	import { stickers } from "./stickers.svelte";
+	import { nav } from "$app/nav.svelte";
+	import { currentWindowKind } from "$app/windows/windowKind";
+	import { stickers, type Sticker } from "./stickers.svelte";
+	import { stickerManager } from "./stickerManager.svelte";
 
-	let { onpick }: { onpick: (key: string) => void } = $props();
+	let { onpick }: { onpick: (s: Sticker) => void } = $props();
 	let pack = $state<string | null>(null);
 	onMount(() => void stickers.load());
-	const current = $derived(pack ?? stickers.packs[0] ?? null);
+	const current = $derived(pack ?? stickers.packs[0]?.name ?? null);
 	const items = $derived(stickers.list.filter((s) => s.pack === current));
+	// 메신저·대화방 창에는 설정 화면이 없어 관리 단추를 두지 않음
+	const canManage = !currentWindowKind();
 
-	async function add() {
-		const name = await promptText({ title: $_("phoneUi.stickerAddTitle"), message: $_("phoneUi.stickerPackName"), input: { value: current ?? "" } });
-		if (!name?.trim()) return;
-		const paths = await pickFiles([IMAGE_FILES], true);
-		if (!paths?.length) return;
-		await stickers.add(name.trim(), paths);
-		pack = name.trim();
+	function manage() {
+		stickerManager.open = true;
+		nav.go({ page: "settings", tab: "phone" });
 	}
 </script>
 
 <div class="picker sc-phone-stickers">
 	<div class="tabs" role="tablist" aria-label={$_("phoneUi.stickerPacks")}>
-		{#each stickers.packs as p (p)}
-			<button type="button" role="tab" aria-selected={current === p} class:on={current === p} onclick={() => (pack = p)}>{p}</button>
+		{#each stickers.packs as p (p.name)}
+			<button type="button" role="tab" aria-selected={current === p.name} aria-label={p.name} title={p.name} class:on={current === p.name} onclick={() => (pack = p.name)}>
+				{#if p.cover}<img src={fileSrc(p.cover)} alt="" />{:else}{p.name}{/if}
+			</button>
 		{/each}
-		<button type="button" class="add" aria-label={$_("phoneUi.stickerAddTitle")} title={$_("phoneUi.stickerAddTitle")} onclick={add}><Plus /></button>
+		{#if canManage}
+			<button type="button" class="manage" aria-label={$_("phoneUi.stickerManage")} title={$_("phoneUi.stickerManage")} onclick={manage}><Settings2 /></button>
+		{/if}
 	</div>
 	{#if items.length}
 		<div class="grid">
 			{#each items as s (s.key)}
-				<button type="button" class="st" title={s.key} aria-label={s.key} onclick={() => onpick(s.key)}><img src={fileSrc(s.path)} alt="" loading="lazy" /></button>
+				<button type="button" class="st" title={s.description || s.name} aria-label={s.description || s.name} onclick={() => onpick(s)}><img src={fileSrc(s.path)} alt="" loading="lazy" /></button>
 			{/each}
 		</div>
 	{:else}
@@ -58,27 +61,35 @@
 	}
 	.tabs button {
 		flex: none;
-		padding: 2px 10px;
-		border: 1px solid var(--border);
-		border-radius: 999px;
+		display: grid;
+		place-items: center;
+		min-width: 36px;
+		height: 36px;
+		padding: 2px 8px;
+		border: 1px solid transparent;
+		border-radius: var(--radius-md);
 		background: transparent;
 		color: var(--text-muted);
 		font: inherit;
 		font-size: var(--text-xs);
 		cursor: pointer;
 	}
+	.tabs button img {
+		width: 28px;
+		height: 28px;
+		object-fit: contain;
+	}
 	.tabs button.on {
 		background: var(--accent-soft);
+		border-color: var(--accent);
 		color: var(--text);
 	}
-	.tabs .add {
-		display: grid;
-		place-items: center;
-		padding: 2px 6px;
+	.tabs .manage {
+		margin-left: auto;
 	}
-	.tabs .add :global(svg) {
-		width: 14px;
-		height: 14px;
+	.tabs .manage :global(svg) {
+		width: 16px;
+		height: 16px;
 	}
 	.grid {
 		display: grid;

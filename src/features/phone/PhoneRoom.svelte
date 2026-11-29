@@ -8,6 +8,7 @@
 	import { Banknote, Scissors, Smile, Bell, BellOff, PenLine, Pin, Star, Undo2, Zap } from "@lucide/svelte";
 	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
 	import StickerPicker from "./StickerPicker.svelte";
+	import { stickerLine, type Sticker } from "./stickers.svelte";
 	import { transferLine } from "./extras";
 	import { Dialog, Input } from "$shared/ui";
 	import { isHiddenReply, lifeOf } from "./life";
@@ -156,9 +157,10 @@
 			shooting = false;
 		}
 	}
-	async function sendSticker(key: string) {
+	async function sendSticker(s: Sticker) {
 		stickerOpen = false;
-		draft = [draft.trim(), `<sticker>${key}</sticker>`].filter(Boolean).join("\n");
+		// 뜻이 있으면 줄에 같이 (5-L-1)
+		draft = [draft.trim(), stickerLine(s)].filter(Boolean).join("\n");
 		await send();
 	}
 	let transferAmount = $state(10000);
