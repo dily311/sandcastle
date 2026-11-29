@@ -184,19 +184,17 @@
 		color: var(--accent-text, var(--accent));
 	}
 	/* 다인봇 말한 사람 (5-F-2) */
+	/* 두 칸: 그림 | "이름 대사" (5-F-2-6). 대사가 길면 오른쪽 칸 안에서 줄바꿈 */
 	.md :global(p.say) {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		column-gap: var(--space-2);
+		align-items: start;
+	}
+	.md :global(p.say .sc-speaker) {
 		display: flex;
-		align-items: baseline;
-		flex-wrap: wrap;
-		gap: 0 6px;
 	}
-	.md :global(.who) {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		align-self: center;
-	}
-	.md :global(.who .av) {
+	.md :global(p.say .av) {
 		width: 20px;
 		height: 20px;
 		border-radius: 50%;
@@ -207,7 +205,13 @@
 		font-size: 11px;
 		font-weight: 600;
 	}
-	.md :global(.who b) {
+	/* 그림이 있으면 감정이 보이게 크게 (이름 첫 글자는 작게 그대로) */
+	.md :global(p.say.pic .av) {
+		width: var(--control-lg);
+		height: var(--control-lg);
+		border-radius: var(--radius-sm);
+	}
+	.md :global(p.say .name) {
 		font-weight: 600;
 	}
 	/* 코드 블록 밖 HTML (ADR-004 추가) */

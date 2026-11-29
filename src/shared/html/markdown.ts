@@ -120,6 +120,7 @@ function decorate(html: string, opts: MarkdownOpts): string {
 			const name = (bar < 0 ? m[1] : m[1].slice(0, bar)).trim();
 			const emotion = bar < 0 ? null : m[1].slice(bar + 1).trim() || null;
 			first.textContent = rest;
+			// 두 칸 (5-F-2-6): 왼쪽 그림, 오른쪽 "이름 대사"를 한 줄로 — 대사가 길어도 그림 아래로 내려가지 않고 오른쪽 칸에서 줄바꿈
 			const who = doc.createElement("span");
 			who.className = "who sc-speaker";
 			if (emotion) who.dataset.emotion = emotion;
@@ -128,11 +129,16 @@ function decorate(html: string, opts: MarkdownOpts): string {
 			av.className = "av";
 			if (src) av.setAttribute("src", src);
 			else av.textContent = [...name][0] ?? "?";
+			who.append(av);
+			const line = doc.createElement("span");
+			line.className = "line";
 			const b = doc.createElement("b");
+			b.className = "who name";
 			b.textContent = name;
-			who.append(av, b);
-			p.prepend(who);
+			line.append(b, " ", ...Array.from(p.childNodes));
+			p.replaceChildren(who, line);
 			p.classList.add("say");
+			if (src) p.classList.add("pic");
 		}
 	}
 	return doc.body.innerHTML;
