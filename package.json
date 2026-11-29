@@ -21,6 +21,7 @@
     "version:check": "node scripts/version.mjs",
     "version:set": "node scripts/version.mjs",
     "i18n:check": "node scripts/check-i18n.mjs",
+    "a11y:check": "node scripts/check-a11y.mjs",
     "i18n:baseline": "node scripts/check-i18n.mjs --write-baseline"
   },
   "license": "AGPL-3.0",
