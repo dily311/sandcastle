@@ -44,7 +44,16 @@
 		soundMode: s?.doneNotify?.soundMode ?? "default",
 		soundPath: s?.doneNotify?.soundPath ?? null,
 		soundVolume: s?.doneNotify?.soundVolume ?? 0.8,
+		kinds: s?.doneNotify?.kinds ?? { reply: true, task: true, failure: true, sync: true },
+		quiet: s?.doneNotify?.quiet ?? { enabled: false, start: "23:00", end: "07:00" },
 	});
+	// 종류별 켬/끔 (5-C-5)
+	const notifyKinds = $derived<{ key: keyof NotifySetting["kinds"]; label: string }[]>([
+		{ key: "reply", label: $_("settings.chatSec.notifyKindReply") },
+		{ key: "task", label: $_("settings.chatSec.notifyKindTask") },
+		{ key: "failure", label: $_("settings.chatSec.notifyKindFailure") },
+		{ key: "sync", label: $_("settings.chatSec.notifyKindSync") },
+	]);
 	const notifySoundModes = $derived<{ value: NotifySoundMode; label: string }[]>([
 		{ value: "default", label: $_("settings.chatSec.soundDefault") },
 		{ value: "mute", label: $_("settings.chatSec.soundMute") },
@@ -237,6 +246,24 @@
 						</div>
 					</Row>
 				{/if}
+				<!-- 무엇을 알릴지 (5-C-5): 앱이 앞에 있으면 알리지 않는 것은 그대로 -->
+				{#each notifyKinds as k (k.key)}
+					<Row label={k.label} nowrap>
+						<Switch checked={notify.kinds[k.key]} label={k.label} hideLabel onchange={(v) => setNotify({ kinds: { ...notify.kinds, [k.key]: v } })} />
+					</Row>
+				{/each}
+				<Row label={$_("settings.chatSec.quietHours")} desc={$_("settings.chatSec.quietHoursDesc")} nowrap>
+					<Switch checked={notify.quiet.enabled} label={$_("settings.chatSec.quietHours")} hideLabel onchange={(v) => setNotify({ quiet: { ...notify.quiet, enabled: v } })} />
+				</Row>
+				{#if notify.quiet.enabled}
+					<Row label={$_("settings.chatSec.quietFrom")}>
+						<div class="quiet-times">
+							<Input type="time" value={notify.quiet.start} aria-label={$_("settings.chatSec.quietFrom")} onchange={(e) => setNotify({ quiet: { ...notify.quiet, start: e.currentTarget.value || "23:00" } })} />
+							<span aria-hidden="true">~</span>
+							<Input type="time" value={notify.quiet.end} aria-label={$_("settings.chatSec.quietTo")} onchange={(e) => setNotify({ quiet: { ...notify.quiet, end: e.currentTarget.value || "07:00" } })} />
+						</div>
+					</Row>
+				{/if}
 				<Row label={$_("settings.chatSec.test")}>
 					<Button size="sm" variant="secondary" onclick={sendTestNotify}>{$_("settings.chatSec.testNotify")}</Button>
 				</Row>
@@ -360,5 +387,10 @@
 		font-size: var(--text-xs);
 		color: var(--text-muted);
 		text-align: right;
+	}
+	.quiet-times {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
 	}
 </style>

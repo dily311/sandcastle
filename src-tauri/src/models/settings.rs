@@ -159,6 +159,50 @@ fn default_true() -> bool {
     true
 }
 
+/// 알림 종류별 켬/끔 (5-C-5). 기본은 모두 켬 (전에 하던 그대로)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NotifyKinds {
+    /// AI 응답 도착 (대화·게임)
+    pub reply: bool,
+    /// 작업 완료 (그림·요약·메모리 색인·대필·각본가·가져오기/내보내기 등)
+    pub task: bool,
+    /// 실패 (동기화·가져오기 실패 등)
+    pub failure: bool,
+    /// 동기화 완료
+    pub sync: bool,
+}
+
+impl Default for NotifyKinds {
+    fn default() -> Self {
+        Self {
+            reply: true,
+            task: true,
+            failure: true,
+            sync: true,
+        }
+    }
+}
+
+/// 조용한 시간 (5-C-5): 이 사이에는 알림을 띄우지 않는다. "HH:MM", 밤을 넘기면 (23:00~07:00) 다음 날까지
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QuietHours {
+    pub enabled: bool,
+    pub start: String,
+    pub end: String,
+}
+
+impl Default for QuietHours {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            start: "23:00".into(),
+            end: "07:00".into(),
+        }
+    }
+}
+
 /// 끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐)
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
@@ -178,6 +222,10 @@ pub struct DoneNotify {
     pub sound_path: Option<String>,
     /// 커스텀 알림음 볼륨 (0.0 ~ 1.0, 기본 0.8)
     pub sound_volume: f32,
+    /// 종류별 켬/끔 (5-C-5)
+    pub kinds: NotifyKinds,
+    /// 조용한 시간 (5-C-5)
+    pub quiet: QuietHours,
 }
 
 impl Default for DoneNotify {
@@ -190,6 +238,8 @@ impl Default for DoneNotify {
             sound_mode: NotifySoundMode::Default,
             sound_path: None,
             sound_volume: 0.8,
+            kinds: NotifyKinds::default(),
+            quiet: QuietHours::default(),
         }
     }
 }

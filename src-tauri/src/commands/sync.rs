@@ -323,7 +323,7 @@ pub async fn sync_now(
             put::<ThemeSetting>(&app, &before, &settings)?;
             put::<PluginSetting>(&app, &before, &settings)?;
             if !auto || !r.merged.is_empty() || r.files_down > 0 || r.files_up > 0 {
-                crate::service::notify::system_notify(&app, notify_target, "동기화가 완료됨", false);
+                crate::service::notify::system_notify(&app, crate::service::notify::NotifyKind::Sync, notify_target, "동기화가 완료됨", false);
             }
         }
         Err(e) if e.is_drive_auth_required() => {
@@ -339,7 +339,13 @@ pub async fn sync_now(
                 .execute(&state.db)
                 .await?;
             if !auto {
-                crate::service::notify::system_notify(&app, notify_target, &format!("동기화 실패: {}", e.to_response().message), false);
+                crate::service::notify::system_notify(
+                    &app,
+                    crate::service::notify::NotifyKind::Failure,
+                    notify_target,
+                    &format!("동기화 실패: {}", e.to_response().message),
+                    false,
+                );
             }
         }
     }
@@ -513,7 +519,13 @@ pub async fn drive_logout(app: AppHandle, state: State<'_, AppState>, tasks: Sta
             Ok(n) => removed = n,
             Err(e) if e.is_drive_auth_required() => return Err(e),
             Err(e) => {
-                crate::service::notify::system_notify(&app, "구글 드라이브", &format!("드라이브 데이터 삭제 실패: {}", e.to_response().message), true);
+                crate::service::notify::system_notify(
+                    &app,
+                    crate::service::notify::NotifyKind::Failure,
+                    "구글 드라이브",
+                    &format!("드라이브 데이터 삭제 실패: {}", e.to_response().message),
+                    true,
+                );
                 return Err(e);
             }
         }
@@ -527,7 +539,13 @@ pub async fn drive_logout(app: AppHandle, state: State<'_, AppState>, tasks: Sta
         }
     })?;
     if delete_remote {
-        crate::service::notify::system_notify(&app, "구글 드라이브", &format!("드라이브 동기화 파일 {removed}개를 삭제했습니다"), true);
+        crate::service::notify::system_notify(
+            &app,
+            crate::service::notify::NotifyKind::Sync,
+            "구글 드라이브",
+            &format!("드라이브 동기화 파일 {removed}개를 삭제했습니다"),
+            true,
+        );
     }
     Ok(removed)
 }

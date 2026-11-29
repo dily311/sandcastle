@@ -2073,6 +2073,10 @@ export type DoneNotify_Deserialize = {
 	soundPath?: string | null,
 	/**  커스텀 알림음 볼륨 (0.0 ~ 1.0, 기본 0.8) */
 	soundVolume?: number | null,
+	/**  종류별 켬/끔 (5-C-5) */
+	kinds?: NotifyKinds_Deserialize,
+	/**  조용한 시간 (5-C-5) */
+	quiet?: QuietHours_Deserialize,
 };
 
 /**  끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐) */
@@ -2090,6 +2094,10 @@ export type DoneNotify_Serialize = {
 	soundPath: string | null,
 	/**  커스텀 알림음 볼륨 (0.0 ~ 1.0, 기본 0.8) */
 	soundVolume: number | null,
+	/**  종류별 켬/끔 (5-C-5) */
+	kinds: NotifyKinds_Serialize,
+	/**  조용한 시간 (5-C-5) */
+	quiet: QuietHours_Serialize,
 };
 
 export type DriveStatus = DriveStatus_Serialize | DriveStatus_Deserialize;
@@ -4014,6 +4022,33 @@ export type NewGameAsset_Serialize = {
 	weatherId: string | null,
 };
 
+/**  알림 종류별 켬/끔 (5-C-5). 기본은 모두 켬 (전에 하던 그대로) */
+export type NotifyKinds = NotifyKinds_Serialize | NotifyKinds_Deserialize;
+
+/**  알림 종류별 켬/끔 (5-C-5). 기본은 모두 켬 (전에 하던 그대로) */
+export type NotifyKinds_Deserialize = {
+	/**  AI 응답 도착 (대화·게임) */
+	reply?: boolean,
+	/**  작업 완료 (그림·요약·메모리 색인·대필·각본가·가져오기/내보내기 등) */
+	task?: boolean,
+	/**  실패 (동기화·가져오기 실패 등) */
+	failure?: boolean,
+	/**  동기화 완료 */
+	sync?: boolean,
+};
+
+/**  알림 종류별 켬/끔 (5-C-5). 기본은 모두 켬 (전에 하던 그대로) */
+export type NotifyKinds_Serialize = {
+	/**  AI 응답 도착 (대화·게임) */
+	reply: boolean,
+	/**  작업 완료 (그림·요약·메모리 색인·대필·각본가·가져오기/내보내기 등) */
+	task: boolean,
+	/**  실패 (동기화·가져오기 실패 등) */
+	failure: boolean,
+	/**  동기화 완료 */
+	sync: boolean,
+};
+
 /**  알림 소리 방식 */
 export type NotifySoundMode = 
 /**  OS 기본 알림음 */
@@ -5014,6 +5049,23 @@ export type QuickReply_Serialize = {
 	message: string,
 	/**  버튼 줄에 보이지 않음 (스크립트에서만 쓰는 것) */
 	hidden: boolean,
+};
+
+/**  조용한 시간 (5-C-5): 이 사이에는 알림을 띄우지 않는다. "HH:MM", 밤을 넘기면 (23:00~07:00) 다음 날까지 */
+export type QuietHours = QuietHours_Serialize | QuietHours_Deserialize;
+
+/**  조용한 시간 (5-C-5): 이 사이에는 알림을 띄우지 않는다. "HH:MM", 밤을 넘기면 (23:00~07:00) 다음 날까지 */
+export type QuietHours_Deserialize = {
+	enabled?: boolean,
+	start?: string,
+	end?: string,
+};
+
+/**  조용한 시간 (5-C-5): 이 사이에는 알림을 띄우지 않는다. "HH:MM", 밤을 넘기면 (23:00~07:00) 다음 날까지 */
+export type QuietHours_Serialize = {
+	enabled: boolean,
+	start: string,
+	end: string,
 };
 
 /**  공급자 계정의 잔여 (구독형은 우리 앱이 막지 않고 보여주기만 한다. 요금 없음, 누를 때만 읽음) */

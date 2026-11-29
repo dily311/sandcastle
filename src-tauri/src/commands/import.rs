@@ -95,8 +95,20 @@ pub async fn import_sillytavern_data(
         }
     }
     match &res {
-        Ok(_) => crate::service::notify::system_notify(&app, "SillyTavern", "SillyTavern 데이터 가져오기가 완료됨", false),
-        Err(e) => crate::service::notify::system_notify(&app, "SillyTavern", &format!("SillyTavern 가져오기 실패: {e}"), false),
+        Ok(_) => crate::service::notify::system_notify(
+            &app,
+            crate::service::notify::NotifyKind::Task,
+            "SillyTavern",
+            "SillyTavern 데이터 가져오기가 완료됨",
+            false,
+        ),
+        Err(e) => crate::service::notify::system_notify(
+            &app,
+            crate::service::notify::NotifyKind::Failure,
+            "SillyTavern",
+            &format!("SillyTavern 가져오기 실패: {e}"),
+            false,
+        ),
     }
     res
 }
@@ -119,8 +131,20 @@ pub async fn export_sillytavern_data(
         crate::service::import::sillytavern::data_export::export_data_zip_with_progress(&state.db, &base, &backgrounds, &PathBuf::from(path), &progress).await;
     let _ = app.emit(ST_PROGRESS_EVENT, StProgress::done("export"));
     match &res {
-        Ok(_) => crate::service::notify::system_notify(&app, "SillyTavern", "SillyTavern 데이터 내보내기가 완료됨", false),
-        Err(e) => crate::service::notify::system_notify(&app, "SillyTavern", &format!("SillyTavern 내보내기 실패: {e}"), false),
+        Ok(_) => crate::service::notify::system_notify(
+            &app,
+            crate::service::notify::NotifyKind::Task,
+            "SillyTavern",
+            "SillyTavern 데이터 내보내기가 완료됨",
+            false,
+        ),
+        Err(e) => crate::service::notify::system_notify(
+            &app,
+            crate::service::notify::NotifyKind::Failure,
+            "SillyTavern",
+            &format!("SillyTavern 내보내기 실패: {e}"),
+            false,
+        ),
     }
     res
 }

@@ -95,6 +95,54 @@ pub fn localize_pair(target_name: &str, body: &str, lang: &str) -> (String, Stri
     (loc_target.to_string(), loc_body)
 }
 
+/// 알림 종류 (5-C-5): 설정의 종류별 켬/끔과 짝
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotifyKind {
+    Reply,
+    Task,
+    Failure,
+    Sync,
+}
+
+/// "HH:MM" → 하루 중 분
+fn minutes_of(hhmm: &str) -> Option<u32> {
+    let (h, m) = hhmm.trim().split_once(':')?;
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// 지금(하루 중 분)이 조용한 시간 안인가. 시작 > 끝이면 밤을 넘긴다 (23:00~07:00)
+pub fn in_quiet(quiet: &crate::models::settings::QuietHours, now_min: u32) -> bool {
+    if !quiet.enabled {
+        return false;
+    }
+    let (Some(start), Some(end)) = (minutes_of(&quiet.start), minutes_of(&quiet.end)) else {
+        return false;
+    };
+    match start.cmp(&end) {
+        std::cmp::Ordering::Less => now_min >= start && now_min < end,
+        std::cmp::Ordering::Greater => now_min >= start || now_min < end,
+        std::cmp::Ordering::Equal => false,
+    }
+}
+
+/// 이 종류의 알림을 띄워도 되는가 (5-C-5). `waiting`은 사용자가 결과를 기다리는 일(조용한 시간도 무시)
+pub fn allowed(cfg: &DoneNotify, kind: NotifyKind, now_min: u32, waiting: bool) -> bool {
+    let on = match kind {
+        NotifyKind::Reply => cfg.kinds.reply,
+        NotifyKind::Task => cfg.kinds.task,
+        NotifyKind::Failure => cfg.kinds.failure,
+        NotifyKind::Sync => cfg.kinds.sync,
+    };
+    on && (waiting || !in_quiet(&cfg.quiet, now_min))
+}
+
+fn now_minutes() -> u32 {
+    use chrono::Timelike;
+    let t = chrono::Local::now();
+    t.hour() * 60 + t.minute()
+}
+
 /// 앱 창이 앞에 있고 포커스가 잡혀 있으면 알리지 않는다 (보고 있으니까)
 fn app_in_front(app: &AppHandle) -> bool {
     let Some(w) = app.get_webview_window("main") else {
@@ -118,11 +166,16 @@ fn read_cfg_and_lang(app: &AppHandle) -> (Option<DoneNotify>, String) {
 
 /// 응답이 도착함 (켜져 있고 앱이 가려져 있을 때만). 실패해도 대화에는 영향 없음
 pub fn reply_done(app: &AppHandle, char_name: &str) {
-    task_done(app, char_name, &format!("{char_name}의 응답이 도착함"));
+    notify_kind(app, NotifyKind::Reply, char_name, &format!("{char_name}의 응답이 도착함"));
 }
 
 /// 일반 작업이 끝남 (켜져 있고 앱이 가려져 있을 때만). 실패해도 작업 결과에는 영향 없음
 pub fn task_done(app: &AppHandle, target_name: &str, body: &str) {
+    notify_kind(app, NotifyKind::Task, target_name, body);
+}
+
+/// 종류를 정해 알림 (5-C-5: 종류별 켬/끔·조용한 시간)
+pub fn notify_kind(app: &AppHandle, kind: NotifyKind, target_name: &str, body: &str) {
     let (cfg_opt, lang) = read_cfg_and_lang(app);
     let (target_loc, body_loc) = localize_pair(target_name, body, &lang);
     // 위젯 시메지에도 알림 이벤트를 전달한다 (OS 알림 설정과 무관하게 시메지가 반응할 수 있도록)
@@ -136,7 +189,7 @@ pub fn task_done(app: &AppHandle, target_name: &str, body: &str) {
     let Some(cfg) = cfg_opt.filter(|c| c.enabled) else {
         return;
     };
-    if app_in_front(app) {
+    if app_in_front(app) || !allowed(&cfg, kind, now_minutes(), false) {
         return;
     }
     if let Err(e) = dispatch(app, &cfg, &lang, &target_loc, &body_loc) {
@@ -156,7 +209,7 @@ pub fn init_on_startup(app: &AppHandle) {
 
 /// 동기화·드라이브 데이터 삭제 등 백그라운드 시스템 작업 알림.
 /// `even_in_front`가 true면 앱이 앞에 있어도 OS 알림을 함께 띄운다 (드라이브 데이터 삭제 결과 등).
-pub fn system_notify(app: &AppHandle, target_name: &str, body: &str, even_in_front: bool) {
+pub fn system_notify(app: &AppHandle, kind: NotifyKind, target_name: &str, body: &str, even_in_front: bool) {
     let (cfg_opt, lang) = read_cfg_and_lang(app);
     let (target_loc, body_loc) = localize_pair(target_name, body, &lang);
     let _ = app.emit(
@@ -170,6 +223,10 @@ pub fn system_notify(app: &AppHandle, target_name: &str, body: &str, even_in_fro
         return;
     }
     let cfg = cfg_opt.unwrap_or_default();
+    // 기다리는 결과(even_in_front)는 조용한 시간에도 알린다 — 종류를 끈 것은 지킨다
+    if !allowed(&cfg, kind, now_minutes(), even_in_front) {
+        return;
+    }
     if let Err(e) = dispatch(app, &cfg, &lang, &target_loc, &body_loc) {
         eprintln!("[notify] 시스템 알림을 띄우지 못함: {e}");
     }
@@ -388,5 +445,55 @@ mod tests {
         assert_eq!(c.sound_mode, NotifySoundMode::Default);
         assert!(c.sound_path.is_none());
         assert!((c.sound_volume - 0.8).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn quiet_hours_and_kinds() {
+        use crate::models::settings::QuietHours;
+        let night = QuietHours {
+            enabled: true,
+            start: "23:00".into(),
+            end: "07:00".into(),
+        };
+        assert!(in_quiet(&night, 23 * 60 + 30), "밤을 넘기는 구간: 23:30");
+        assert!(in_quiet(&night, 3 * 60));
+        assert!(!in_quiet(&night, 7 * 60), "끝 시각은 포함하지 않음");
+        assert!(!in_quiet(&night, 12 * 60));
+        let day = QuietHours {
+            enabled: true,
+            start: "13:00".into(),
+            end: "14:00".into(),
+        };
+        assert!(in_quiet(&day, 13 * 60 + 10) && !in_quiet(&day, 14 * 60 + 1));
+        assert!(
+            !in_quiet(
+                &QuietHours {
+                    enabled: false,
+                    ..night.clone()
+                },
+                0
+            ),
+            "꺼져 있으면 아님"
+        );
+        assert!(
+            !in_quiet(
+                &QuietHours {
+                    enabled: true,
+                    start: "아무".into(),
+                    end: "07:00".into()
+                },
+                0
+            ),
+            "읽을 수 없으면 아님"
+        );
+
+        let mut cfg = DoneNotify::default();
+        assert!(allowed(&cfg, NotifyKind::Reply, 0, false), "기본은 모두 켬");
+        cfg.kinds.sync = false;
+        assert!(!allowed(&cfg, NotifyKind::Sync, 12 * 60, true), "끈 종류는 기다리는 결과라도 안 띄움");
+        cfg.quiet = night;
+        assert!(!allowed(&cfg, NotifyKind::Reply, 0, false), "조용한 시간");
+        assert!(allowed(&cfg, NotifyKind::Failure, 0, true), "기다리는 결과는 조용한 시간에도");
+        assert!(allowed(&cfg, NotifyKind::Task, 12 * 60, false));
     }
 }
