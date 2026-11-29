@@ -477,5 +477,16 @@
 		"forward": "앞으로",
 		"toggleSidebar": "사이드바 열고 닫기",
 		"togglePanel": "오른쪽 패널 열고 닫기"
+	},
+	"onboarding": {
+		"title": "시작하기",
+		"hide": "시작 안내 닫기",
+		"done": "끝남",
+		"apiTitle": "AI 연결 (API 키)",
+		"apiAction": "연결하기",
+		"charTitle": "캐릭터 만들기 또는 가져오기",
+		"charAction": "캐릭터로",
+		"chatTitle": "첫 대화 시작",
+		"chatAction": "대화하러"
 	}
 }

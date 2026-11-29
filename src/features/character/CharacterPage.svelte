@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Onboarding from "$features/home/Onboarding.svelte";
 	import { chatImport } from "./chatImport.svelte";
 	import { runWithStProgress } from "$app/syncProgress.svelte";
 	import { _ } from "svelte-i18n";
@@ -668,8 +669,14 @@
 		</header>
 		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(list.map((c) => c.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} />{/if}
 		{#if !library.characters.length}
+			<!-- 처음이면 시작 안내 (5-C-6), 빈 목록에서 바로 만들기·가져오기 -->
+			<Onboarding />
 			<EmptyState title={$_("characterPage.emptyTitle")} description={$_("characterPage.emptyDesc")}>
 				{#snippet icon()}<Users />{/snippet}
+				{#snippet action()}
+					<Button onclick={createCharacter}>{$_("common.create")}</Button>
+					<Button variant="secondary" onclick={importFiles}>{#snippet icon()}<Upload />{/snippet}{$_("characterPage.importFiles")}</Button>
+				{/snippet}
 			</EmptyState>
 		{:else}
 			<div class="grid">

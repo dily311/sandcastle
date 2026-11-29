@@ -477,5 +477,16 @@
 		"forward": "Forward",
 		"toggleSidebar": "Toggle sidebar",
 		"togglePanel": "Toggle right panel"
+	},
+	"onboarding": {
+		"title": "Getting started",
+		"hide": "Close the getting started guide",
+		"done": "Done",
+		"apiTitle": "Connect an AI (API key)",
+		"apiAction": "Connect",
+		"charTitle": "Create or import a character",
+		"charAction": "Go to characters",
+		"chatTitle": "Start your first chat",
+		"chatAction": "Start chatting"
 	}
 }

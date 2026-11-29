@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Onboarding from "./Onboarding.svelte";
 	// 홈: 사용자가 꾸미는 첫 화면. 블록(이어하기·빠른 실행·즐겨찾기·게임·내 글)을 켜고 끄고 순서를 바꾼다.
 	// AI를 부르지 않는다 (보여주기만). 설정은 앱 설정의 home에 저장
 	import { lastAt } from "$features/character/library.svelte";
@@ -104,6 +105,8 @@
 			</div>
 		{/if}
 	</header>
+
+	{#if !editing}<Onboarding />{/if}
 
 	{#if editing}
 		<section class="card edit">
