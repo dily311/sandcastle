@@ -79,6 +79,9 @@ pub struct BackupManifest {
     /// 백업에 든 폴더. 복원은 이 폴더만 바꾸고 나머지는 그대로 둔다 (v1 백업은 비어 있음 → V1_DIRS)
     #[serde(default)]
     pub dirs: Vec<String>,
+    /// 암호화 방식 (5-O-7, ADR-041 ⑦): 자리만 둔다 — 지금은 늘 비우고, 값이 있는 백업은 열지 않는다 (동기화 묶음과 같은 모양, ADR-011 ⑤)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<String>,
 }
 
 impl BackupManifest {
@@ -152,6 +155,7 @@ pub async fn export_backup_with_progress(
             app_data_dir: app_data_dir.to_string_lossy().to_string(),
             totals: totals(db).await?,
             dirs: BACKUP_DIRS.iter().map(|d| d.to_string()).collect(),
+            encryption: None,
         };
 
         let (base, out_path, snap, m) = (app_data_dir.to_path_buf(), out.to_path_buf(), snapshot.clone(), manifest.clone());
@@ -240,6 +244,26 @@ pub fn pending_restore(app_data_dir: &Path) -> Option<BackupManifest> {
     serde_json::from_slice(&raw).ok()
 }
 
+/// 열 수 있는 백업인가 (형식·버전·암호화)
+fn check_manifest(m: &BackupManifest) -> Result<()> {
+    if m.format != BACKUP_FORMAT {
+        return Err(AppError::archive(ErrorCode::ArchiveInvalid, "Sandcastle 백업 파일이 아닙니다"));
+    }
+    if m.version > BACKUP_VERSION {
+        return Err(AppError::archive(
+            ErrorCode::ArchiveInvalid,
+            "더 새 버전의 앱에서 만든 백업입니다. 앱을 업데이트해 주세요",
+        ));
+    }
+    if let Some(e) = &m.encryption {
+        return Err(AppError::archive(
+            ErrorCode::ArchiveInvalid,
+            format!("암호화된 백업({e})은 아직 열 수 없습니다"),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn prepare_restore(app_data_dir: &Path, backup: &Path) -> Result<RestorePreview> {
     prepare_restore_with_progress(app_data_dir, backup, std::sync::Arc::new(|_, _| {})).await
 }
@@ -266,15 +290,7 @@ async fn prepare_inner(stage: &Path, backup: &Path, progress: std::sync::Arc<dyn
     let manifest: BackupManifest = tokio::task::spawn_blocking(move || -> Result<BackupManifest> {
         let mut a = open_archive(&bk)?;
         let manifest: BackupManifest = read_json(&mut a, "manifest.json")?;
-        if manifest.format != BACKUP_FORMAT {
-            return Err(AppError::archive(ErrorCode::ArchiveInvalid, "Sandcastle 백업 파일이 아닙니다"));
-        }
-        if manifest.version > BACKUP_VERSION {
-            return Err(AppError::archive(
-                ErrorCode::ArchiveInvalid,
-                "더 새 버전의 앱에서 만든 백업입니다. 앱을 업데이트해 주세요",
-            ));
-        }
+        check_manifest(&manifest)?;
         let dirs = manifest.included_dirs();
         for dir in &dirs {
             // 빈 폴더도 만들어 둔다: 백업에 비어 있던 폴더는 복원 뒤에도 비어 있어야 함
@@ -490,4 +506,28 @@ async fn replace_paths_in_db(db: &DbPool, pairs: &[(String, String)]) -> Result<
     }
     tx.commit().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::*;
+
+    fn manifest() -> serde_json::Value {
+        serde_json::json!({
+            "format": BACKUP_FORMAT, "version": BACKUP_VERSION, "appVersion": "1", "createdAt": 0, "schemaVersion": 1,
+            "migrations": [], "appDataDir": "", "totals": serde_json::to_value(DataTotals::default()).unwrap()
+        })
+    }
+
+    /// 5-O-7: 암호화 칸 — 없으면(예전 백업 포함) 열고, 값이 있으면 거절. 만드는 백업에는 칸을 쓰지 않음
+    #[test]
+    fn encryption_field_is_reserved() {
+        let plain: BackupManifest = serde_json::from_value(manifest()).unwrap();
+        assert!(plain.encryption.is_none() && check_manifest(&plain).is_ok());
+        assert!(!serde_json::to_string(&plain).unwrap().contains("encryption"));
+        let mut v = manifest();
+        v["encryption"] = "aes-256-gcm".into();
+        let enc: BackupManifest = serde_json::from_value(v).unwrap();
+        assert!(check_manifest(&enc).unwrap_err().to_string().contains("암호화"));
+    }
 }

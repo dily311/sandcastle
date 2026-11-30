@@ -1187,6 +1187,8 @@ export type BackupManifest_Deserialize = {
 	totals: DataTotals,
 	/**  백업에 든 폴더. 복원은 이 폴더만 바꾸고 나머지는 그대로 둔다 (v1 백업은 비어 있음 → V1_DIRS) */
 	dirs?: string[],
+	/**  암호화 방식 (5-O-7, ADR-041 ⑦): 자리만 둔다 — 지금은 늘 비우고, 값이 있는 백업은 열지 않는다 (동기화 묶음과 같은 모양, ADR-011 ⑤) */
+	encryption?: string | null,
 };
 
 export type BackupManifest_Serialize = {
@@ -1201,6 +1203,8 @@ export type BackupManifest_Serialize = {
 	totals: DataTotals,
 	/**  백업에 든 폴더. 복원은 이 폴더만 바꾸고 나머지는 그대로 둔다 (v1 백업은 비어 있음 → V1_DIRS) */
 	dirs: string[],
+	/**  암호화 방식 (5-O-7, ADR-041 ⑦): 자리만 둔다 — 지금은 늘 비우고, 값이 있는 백업은 열지 않는다 (동기화 묶음과 같은 모양, ADR-011 ⑤) */
+	encryption?: string,
 };
 
 export type BackupSummary = {
