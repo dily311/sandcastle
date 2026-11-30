@@ -71,6 +71,8 @@ const personas: Persona_Serialize[] = [
 const presets: PromptPresets_Serialize[] = [
 	{ id: "default", name: "기본 배치", description: null, presetType: "chat_completion", sourceFormat: "native", configJson: {}, settingsJson: null, compatibilityJson: null, createdAt: 0, updatedAt: 0 },
 	{ id: "st", name: "Default (ST)", description: null, presetType: "chat_completion", sourceFormat: "sillytavern", configJson: {}, settingsJson: null, compatibilityJson: null, createdAt: 0, updatedAt: 0 },
+	// 폰 SNS 기본 프리셋 (migration 126)
+	{ id: "sns", name: "SNS", description: null, presetType: "chat_completion", sourceFormat: "native", configJson: {}, settingsJson: { temperature: 1, max_tokens: 16000, context_size: 32768, top_p: 0.95, stream: false }, compatibilityJson: null, createdAt: 0, updatedAt: 0 },
 ];
 
 const apis: ApiProfiles[] = [{ id: "gemini", name: "Gemini", provider: "google", formatType: "google", baseUrl: "", model: "gemini-3.7-flash", customModels: [], verified: true, createdAt: 0, updatedAt: 0 }];

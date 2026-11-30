@@ -548,7 +548,7 @@
 	</div>
 </div>
 {#if panel.open && ready && !messenger}
-	<SidePanel label={$_("phoneUi.panelAria")}><PhonePanel {room} focus={focusWho} session={roomSession} onopen={openRoom} onjump={jumpInRoom} oncard={cardFromPanel} draft={roomDraft} /></SidePanel>
+	<SidePanel label={$_("phoneUi.panelAria")}><PhonePanel {room} sns={screen === "sns"} focus={focusWho} session={roomSession} onopen={openRoom} onjump={jumpInRoom} oncard={cardFromPanel} draft={roomDraft} /></SidePanel>
 {/if}
 </div>
 

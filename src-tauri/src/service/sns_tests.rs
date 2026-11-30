@@ -87,11 +87,16 @@ async fn prompt_carries_accounts_summaries_and_recent_lines_but_not_hidden_peek_
     assert_eq!(kinds, [(phone_conv.as_str(), "phone"), (chat.as_str(), "chat"), (aria_phone.as_str(), "phone")]);
 
     let now = HashMap::from([("sera".to_string(), "picking herbs".to_string())]);
-    let (text, used) = build_prompt(&db, "Min", 10, &accounts, &sources, std::slice::from_ref(&aria_phone), &now)
+    let (parts, used) = feed_parts(&db, "Min", 10, &accounts, &sources, std::slice::from_ref(&aria_phone), &now)
         .await
         .unwrap();
-    assert!(text.contains("10 new posts") && text.contains("Min sees"), "{text}");
-    assert!(text.contains("- Seraphina (now: picking herbs): A forest guardian"), "{text}");
+    assert!(parts.rules.contains("10 new posts") && parts.rules.contains("Min sees"), "{}", parts.rules);
+    assert!(
+        parts.accounts.contains("- Seraphina (now: picking herbs): A forest guardian"),
+        "{}",
+        parts.accounts
+    );
+    let text = &parts.message;
     assert!(text.contains("Min: 내일 장 보러 갈래?") && text.contains("Seraphina: 좋아요, 약초도 사요"));
     assert!(text.contains("Summary: Min woke up in Seraphina's cottage.") && text.contains("*늑대가 운다*"));
     assert!(!text.contains("비밀 메모") && !text.contains("엿보기 원문"), "숨김·엿보기는 빠짐");
@@ -198,16 +203,15 @@ async fn reply_and_react_prompts_and_parsing() {
     .unwrap();
     let post = saved[0].clone();
 
-    let r = reply_prompt(&db, &post, "Min").await.unwrap();
-    assert!(
-        r.contains("You are Seraphina") && r.contains("Min just left") && r.contains("A forest guardian"),
-        "{r}"
-    );
-    assert!(r.contains("Post by Seraphina: 약초 말리는 중") && r.contains("(Photo: herbs)") && r.contains("Aria: 좋다"));
+    let r = reply_parts(&db, &post, "Min").await.unwrap();
+    assert!(r.rules.contains("You are Seraphina") && r.rules.contains("Min just left"), "{}", r.rules);
+    assert!(r.accounts.contains("- Seraphina: A forest guardian"), "{}", r.accounts);
+    let m = &r.message;
+    assert!(m.contains("Post by Seraphina: 약초 말리는 중") && m.contains("(Photo: herbs)") && m.contains("Aria: 좋다"));
     assert_eq!(clean_reply("\"Seraphina: 고마워요! 놀러 와요\"", "Seraphina"), "고마워요! 놀러 와요");
 
-    let k = react_prompt(&post, "Min", &accounts);
-    assert!(k.contains("Min just posted") && k.contains("- Aria: A knight in training.") && k.contains("[Post]"));
+    let k = react_parts(&post, "Min", &accounts);
+    assert!(k.rules.contains("Min just posted") && k.accounts.contains("- Aria: A knight in training.") && k.message.starts_with("[Post]"));
     let (likes, comments) = parse_react(
         r#"{"likes":"12","comments":[{"author":"aria","text":"멋져요"},{"author":"Min","text":"자화자찬"},{"author":"bakery","text":"🍞"}]}"#,
         &post.id,
@@ -225,4 +229,74 @@ async fn reply_and_react_prompts_and_parsing() {
 
     let after = save_react(&db, &post, likes, comments).await.unwrap();
     assert_eq!((after.likes, after.comments.len()), (12, 3));
+}
+
+/// 5-M-11: 기본 SNS 프리셋으로 조립 — 지시·계정 자리, 월드인포(캐릭터 로어북의 상시 항목·최근 일 키워드), 프리셋의 응답 몫
+#[tokio::test]
+async fn assembles_with_the_sns_preset_and_world_info() {
+    let db = pool().await;
+    let phone_conv = new_conv(&db, "sera", "phone", "Seraphina").await;
+    say(&db, &phone_conv, 1, "user", "약초 시장 같이 가요", None).await;
+    sqlx::query("INSERT INTO worldinfo_books (id, name) VALUES ('b1', 'Eldoria'), ('b2', 'Other')")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO character_worldinfo (character_id, book_id) VALUES ('sera', 'b1')")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO worldinfo_entries (id, book_id, keys, content, constant) VALUES
+         ('e1', 'b1', '[]', 'Eldoria is a quiet forest kingdom.', 1),
+         ('e2', 'b1', '[\"약초 시장\"]', 'The herb market opens on Sundays.', 0),
+         ('e3', 'b1', '[\"용\"]', 'Dragons sleep in the north.', 0),
+         ('e4', 'b2', '[]', 'Not attached to anyone.', 1)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let accounts = accounts(&db, "persona", "min").await.unwrap();
+    let sources = sources(&db, "persona", "min", &accounts).await.unwrap();
+    let (parts, _) = feed_parts(&db, "Min", 10, &accounts, &sources, &[], &HashMap::new()).await.unwrap();
+    let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
+    let wi = world_info(&db, "persona", "min", &ids, &sources).await.unwrap();
+    assert_eq!(wi.len(), 3, "붙은 로어북(b1)의 켜진 항목만");
+
+    let prompt = assemble(&db, DEFAULT_PRESET, "Min", parts, wi).await.unwrap();
+    let all: Vec<&str> = prompt.messages.iter().map(|m| m.content.as_str()).collect();
+    let joined = all.join("\n---\n");
+    assert!(all[0].contains("10 new posts"), "지시가 맨 앞 블록: {joined}");
+    assert!(
+        joined.contains("Eldoria is a quiet forest kingdom.") && joined.contains("The herb market opens on Sundays."),
+        "{joined}"
+    );
+    assert!(
+        !joined.contains("Dragons sleep") && !joined.contains("Not attached"),
+        "키워드 없는 항목·안 붙은 로어북은 빠짐"
+    );
+    assert!(joined.contains("[Accounts]\n- Seraphina") && joined.contains("Write the feed now."), "{joined}");
+    assert_eq!((prompt.chat_options.max_tokens, prompt.chat_options.stream), (Some(16000), false));
+
+    assert!(
+        assemble(&db, "nope", "Min", react_parts(&saved_post(&db).await, "Min", &accounts), vec![])
+            .await
+            .is_err(),
+        "프리셋이 없으면 오류"
+    );
+}
+
+async fn saved_post(db: &SqlitePool) -> SnsPost {
+    let accounts = accounts(db, "persona", "min").await.unwrap();
+    let items = parse_posts(
+        r#"{"posts":[{"author":"Seraphina","caption":"x"}]}"#,
+        "instagram",
+        "persona",
+        "min",
+        "Min",
+        &accounts,
+        1,
+    )
+    .unwrap();
+    save_posts(db, items).await.unwrap().remove(0)
 }

@@ -695,7 +695,8 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
 }
 
 /// 대화 유틸 지시문 매크로 (ChatContext.util_prompts의 키). `{{img_inprompt}}`와 함께 프리셋이 자리를 정한다 (ADR-030 추가)
-pub const UTIL_MACROS: &[&str] = &["auto_image", "multi_char", "vars"];
+/// `sns_rules`·`sns_accounts`: 폰 SNS 프리셋 (5-M-11) — 대화에서는 비어 있음
+pub const UTIL_MACROS: &[&str] = &["auto_image", "multi_char", "vars", "sns_rules", "sns_accounts"];
 /// 프리셋이 없을 때의 유틸 자리 (migration 011·013의 기본 프리셋 'utils' 블록과 같은 글)
 const DEFAULT_UTILS_BLOCK: &str = "{{img_inprompt}}\n{{multi_char}}\n{{auto_image}}\n{{vars}}\n{{phone_link}}";
 /// 폰 ↔ 대화 연결 자리 (5-H-2, ADR-034 ⓔ). 소문자로 찾는다

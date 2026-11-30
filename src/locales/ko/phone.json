@@ -407,6 +407,9 @@
 		"likeAria": "좋아요",
 		"unlikeAria": "좋아요 취소",
 		"likes": "좋아요 {n}개",
+		"more": "더보기",
+		"showComment": "댓글 보기",
+		"hiddenComment": "댓글 숨기기",
 		"commentPlaceholder": "댓글 달기…",
 		"commentAria": "댓글",
 		"commentSend": "댓글 보내기",
@@ -425,8 +428,10 @@
 		"drawAll": "새로고침 때 모두 그리기",
 		"drawAllCost": "켜면 새로고침마다 게시물 수만큼 이미지 요금이 들어요.",
 		"typing": "답글 다는 중…",
-		"previewAria": "보낼 내용 보기",
-		"previewTitle": "새로고침에 보낼 내용",
-		"previewMeta": "약 {tokens}토큰 · 응답 한도 {max}토큰 · 넣은 대화 {n}개"
+		"previewAria": "프리셋·보낼 내용 (오른쪽 패널)",
+		"previewMeta": "약 {tokens}토큰 · 응답 몫 {max}토큰 · 넣은 대화 {n}개",
+		"presetHeading": "SNS 프리셋",
+		"sendHeading": "보낼 내용",
+		"reloadPreview": "보낼 내용 다시 만들기"
 	}
 }

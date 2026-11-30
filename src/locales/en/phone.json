@@ -407,6 +407,9 @@
 		"likeAria": "Like",
 		"unlikeAria": "Unlike",
 		"likes": "{n} likes",
+		"more": "more",
+		"showComment": "Show comments",
+		"hiddenComment": "Hide comments",
 		"commentPlaceholder": "Add a comment…",
 		"commentAria": "Comment",
 		"commentSend": "Send comment",
@@ -425,8 +428,10 @@
 		"drawAll": "Draw all on refresh",
 		"drawAllCost": "When on, each refresh costs one image per post.",
 		"typing": "Replying…",
-		"previewAria": "Show what will be sent",
-		"previewTitle": "What refresh will send",
-		"previewMeta": "About {tokens} tokens · reply limit {max} tokens · {n} chats included"
+		"previewAria": "Preset and what will be sent (right panel)",
+		"previewMeta": "About {tokens} tokens · reply {max} tokens · {n} chats included",
+		"presetHeading": "SNS preset",
+		"sendHeading": "What will be sent",
+		"reloadPreview": "Rebuild preview"
 	}
 }

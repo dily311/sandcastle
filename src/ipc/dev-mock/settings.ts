@@ -93,6 +93,15 @@ const blocks = new Map<string, PromptBlocks_Serialize[]>([
 		],
 	],
 	["st", [block("st", 0, "main", "Main Prompt", "Write {{char}}'s next reply.")]],
+	[
+		"sns",
+		[
+			block("sns", 0, "main", "SNS Rules", "{{sns_rules}}"),
+			block("sns", 1, "worldInfoBefore", "World Info"),
+			block("sns", 2, "sns_accounts", "Accounts", "[Accounts]\n{{sns_accounts}}"),
+			block("sns", 3, "chatHistory", "Recent Events"),
+		],
+	],
 ]);
 
 function detail(id: string): PromptPresetDetail_Serialize {

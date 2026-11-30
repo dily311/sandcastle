@@ -5,7 +5,7 @@ import { appSetting } from "$shared/stores/appSetting.svelte";
 import { library, type Conversation } from "./library.svelte";
 
 /** 유틸 지시문 매크로 (백엔드 prompt_manager의 img_inprompt + UTIL_MACROS) */
-export type UtilMacro = "img_inprompt" | "multi_char" | "auto_image" | "vars" | "phone_link";
+export type UtilMacro = "img_inprompt" | "multi_char" | "auto_image" | "vars" | "phone_link" | "sns_rules" | "sns_accounts";
 
 /** 이 대화에 쓰이는 프리셋 (대화 → 캐릭터 기본 → 앱 기본) */
 export function presetOf(conv: Conversation): string | null {

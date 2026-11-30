@@ -132,7 +132,7 @@ export const commands = {
 	listSnsSources: (ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsSource[]>("list_sns_sources", { ownerKind, ownerId }, options),
 	/**  피드 새로고침 (5-M-2-2, ADR-040): AI 한 번(작업 `sns`, 사용자 실행)으로 게시물 N개. `exclude` = 끈 대화 id */
 	snsRefresh: (snsApp: string, ownerKind: string, ownerId: string, exclude: string[], options?: InvokeOptions) => __TAURI_INVOKE<SnsRefresh_Serialize>("sns_refresh", { snsApp, ownerKind, ownerId, exclude }, options),
-	snsPreview: (ownerKind: string, ownerId: string, exclude: string[], options?: InvokeOptions) => __TAURI_INVOKE<SnsPreview>("sns_preview", { ownerKind, ownerId, exclude }, options),
+	snsPreview: (ownerKind: string, ownerId: string, exclude: string[], options?: InvokeOptions) => __TAURI_INVOKE<SnsPreview_Serialize>("sns_preview", { ownerKind, ownerId, exclude }, options),
 	/**  내 댓글에 게시물 주인이 답글 (5-M-2-5): 내가 댓글을 보낸 뒤 화면이 부른다 — AI 한 번. 새 답글을 돌려준다 */
 	snsReply: (postId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsComment_Serialize>("sns_reply", { postId }, options),
 	/**  내 게시물에 연락처 캐릭터들의 반응 (5-M-2-5): 올린 뒤 화면이 부른다 — AI 한 번. 댓글·좋아요가 붙은 게시물을 돌려준다 */
@@ -5845,14 +5845,48 @@ export type SnsPost_Serialize = {
 	comments: SnsComment_Serialize[],
 };
 
-/**  보낼 내용 미리 보기 (5-M-9): 새로고침이 보낼 프롬프트 그대로 — AI 호출 없음 */
-export type SnsPreview = {
-	prompt: string,
+/**  보낼 내용 미리 보기 (5-M-9·5-M-12): 새로고침이 보낼 프롬프트 그대로 — AI 호출 없음 */
+export type SnsPreview = SnsPreview_Serialize | SnsPreview_Deserialize;
+
+/**  보낼 내용 미리 보기 (5-M-9·5-M-12): 새로고침이 보낼 프롬프트 그대로 — AI 호출 없음 */
+export type SnsPreview_Deserialize = {
+	messages: SnsPromptItem_Deserialize[],
 	used: SnsSource[],
 	/**  프롬프트의 대략의 토큰 수 */
 	tokens: number,
-	/**  이 호출의 응답 한도 */
-	maxTokens: number,
+	/**  응답 몫 (프리셋) */
+	maxTokens?: number | null,
+	presetId: string,
+};
+
+/**  보낼 내용 미리 보기 (5-M-9·5-M-12): 새로고침이 보낼 프롬프트 그대로 — AI 호출 없음 */
+export type SnsPreview_Serialize = {
+	messages: SnsPromptItem_Serialize[],
+	used: SnsSource[],
+	/**  프롬프트의 대략의 토큰 수 */
+	tokens: number,
+	/**  응답 몫 (프리셋) */
+	maxTokens: number | null,
+	presetId: string,
+};
+
+/**  보낼 메시지 하나 (5-M-12 패널에서 보임) */
+export type SnsPromptItem = SnsPromptItem_Serialize | SnsPromptItem_Deserialize;
+
+/**  보낼 메시지 하나 (5-M-12 패널에서 보임) */
+export type SnsPromptItem_Deserialize = {
+	role: string,
+	content: string,
+	/**  어느 블록에서 왔는가 (main·worldInfo·sns_accounts·user_input 등) */
+	source?: string | null,
+};
+
+/**  보낼 메시지 하나 (5-M-12 패널에서 보임) */
+export type SnsPromptItem_Serialize = {
+	role: string,
+	content: string,
+	/**  어느 블록에서 왔는가 (main·worldInfo·sns_accounts·user_input 등) */
+	source: string | null,
 };
 
 /**  새로고침 결과: 새 게시물(새것부터)과 실제로 넣은 대화 */
@@ -5879,6 +5913,8 @@ export type SnsSetting_Deserialize = {
 	feedCount?: number,
 	/**  새로고침 때 모든 게시물 그림을 그림 (5-M-2-4). 기본 꺼짐 — 이미지 자동 생성이 켜졌을 때만 쓰임, 게시물마다 이미지 요금 */
 	drawAll?: boolean,
+	/**  새로고침·답글·반응을 조립할 프리셋 (5-M-11). 비우면 기본 SNS 프리셋 `sns` */
+	presetId?: string | null,
 };
 
 /**  폰 SNS 옵션 */
@@ -5887,6 +5923,8 @@ export type SnsSetting_Serialize = {
 	feedCount: number,
 	/**  새로고침 때 모든 게시물 그림을 그림 (5-M-2-4). 기본 꺼짐 — 이미지 자동 생성이 켜졌을 때만 쓰임, 게시물마다 이미지 요금 */
 	drawAll: boolean,
+	/**  새로고침·답글·반응을 조립할 프리셋 (5-M-11). 비우면 기본 SNS 프리셋 `sns` */
+	presetId: string | null,
 };
 
 /**  프롬프트에 넣을 수 있는 대화 하나 (화면의 칩) */

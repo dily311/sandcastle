@@ -14,13 +14,14 @@ use sqlx::SqlitePool;
 
 use crate::{
     db::{
-        conversation::{get_all_conversations, get_character, get_messages, get_persona},
+        conversation::{get_all_conv_worldinfo_book_with_entries, get_all_conversations, get_character, get_messages, get_persona},
         phone::{self, Who},
         sns,
     },
     error::{AppError, Result},
     models::{
-        conversation::Conversation,
+        ai_service::{ChatContext, GenerationType, PromptMessage, PromptRequest},
+        conversation::{Conversation, WorldInfoEntry},
         sns::{SnsCommentInput, SnsPost, SnsPostInput},
     },
     service::{
@@ -39,10 +40,8 @@ const LINE_CHARS: usize = 200;
 const DESC_CHARS: usize = 400;
 /// AI가 쓴 "몇 분 전"의 상한 (일주일)
 const MAX_MINUTES_AGO: i64 = 7 * 24 * 60;
-/// 호출마다의 응답 한도 (5-M-9). 게시물 10~15개 JSON은 1천 토큰을 넘고, 추론 모델은 생각에 쓴 토큰도 이 한도에서 빠진다
-pub const FEED_MAX_TOKENS: u32 = 16_000;
-pub const REPLY_MAX_TOKENS: u32 = 4_000;
-pub const REACT_MAX_TOKENS: u32 = 6_000;
+/// 기본 SNS 프리셋 (migration 126). 응답 몫·컨텍스트 크기·온도는 프리셋이 정한다 (5-M-11)
+pub const DEFAULT_PRESET: &str = "sns";
 /// 읽지 못한 응답을 로그에 남길 때의 글자 수
 const RAW_CHARS: usize = 600;
 
@@ -219,8 +218,33 @@ async fn source_text(db: &SqlitePool, s: &SnsSource, owner: &str) -> Result<Opti
     Ok(Some(out))
 }
 
-/// 새로고침 프롬프트와 실제로 넣은 출처. `now`: 계정 id → 지금 하는 일(스케줄이 켜졌을 때만 채움)
-pub async fn build_prompt(
+/// SNS 프롬프트 조각 (5-M-11): 프리셋 블록의 `{{sns_rules}}`·`{{sns_accounts}}` 자리와 사용자 메시지(대화 기록 자리, 월드인포 키워드도 여기서 찾음)
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnsParts {
+    pub rules: String,
+    pub accounts: String,
+    pub message: String,
+}
+
+fn accounts_text(accounts: &[Account], now: &HashMap<String, String>) -> String {
+    accounts
+        .iter()
+        .map(|a| {
+            let mut l = format!("- {}", a.name);
+            if let Some(n) = now.get(&a.id).filter(|n| !n.trim().is_empty()) {
+                l.push_str(&format!(" (now: {n})"));
+            }
+            if !a.description.trim().is_empty() {
+                l.push_str(&format!(": {}", a.description.split_whitespace().collect::<Vec<_>>().join(" ")));
+            }
+            l
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 새로고침 조각과 실제로 넣은 출처. `now`: 계정 id → 지금 하는 일(스케줄이 켜졌을 때만 채움)
+pub async fn feed_parts(
     db: &SqlitePool,
     owner: &str,
     count: u32,
@@ -228,18 +252,7 @@ pub async fn build_prompt(
     sources: &[SnsSource],
     exclude: &[String],
     now: &HashMap<String, String>,
-) -> Result<(String, Vec<SnsSource>)> {
-    let mut text = app_prompts::sns_instagram(owner, count.clamp(MIN_COUNT, MAX_COUNT));
-    text.push_str("\n\n[Accounts]");
-    for a in accounts {
-        text.push_str(&format!("\n- {}", a.name));
-        if let Some(n) = now.get(&a.id).filter(|n| !n.trim().is_empty()) {
-            text.push_str(&format!(" (now: {n})"));
-        }
-        if !a.description.trim().is_empty() {
-            text.push_str(&format!(": {}", a.description.split_whitespace().collect::<Vec<_>>().join(" ")));
-        }
-    }
+) -> Result<(SnsParts, Vec<SnsSource>)> {
     let mut used = vec![];
     let mut events = vec![];
     for s in sources.iter().filter(|s| !exclude.contains(&s.conversation_id)) {
@@ -248,11 +261,78 @@ pub async fn build_prompt(
             used.push(s.clone());
         }
     }
+    let mut message = String::new();
     if !events.is_empty() {
-        text.push_str("\n\n[Recent events]\n");
-        text.push_str(&events.join("\n\n"));
+        message.push_str("[Recent events]\n");
+        message.push_str(&events.join("\n\n"));
+        message.push_str("\n\n");
     }
-    Ok((text, used))
+    message.push_str("Write the feed now.");
+    Ok((
+        SnsParts {
+            rules: app_prompts::sns_instagram(owner, count.clamp(MIN_COUNT, MAX_COUNT)),
+            accounts: accounts_text(accounts, now),
+            message,
+        },
+        used,
+    ))
+}
+
+/// 넣을 로어북 항목 (ADR-040 추가 5-M-11): 계정마다 그 캐릭터의 로어북 + 폰 주인(페르소나·캐릭터)의 로어북 + 그 캐릭터와의 폰 대화·이어진 대화에 붙인 로어북.
+/// 켜는 것은 대화와 같은 규칙(상시 항목 + 사용자 메시지·기록에서 키워드)으로 조립기가 한다
+pub async fn world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, character_ids: &[String], sources: &[SnsSource]) -> Result<Vec<WorldInfoEntry>> {
+    let persona = if owner_kind == "persona" { owner_id } else { "" };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = vec![];
+    let mut add = |entries: Vec<WorldInfoEntry>| {
+        for e in entries {
+            if seen.insert(e.id.clone()) {
+                out.push(e);
+            }
+        }
+    };
+    if owner_kind == "character" {
+        add(get_all_conv_worldinfo_book_with_entries(db, "", owner_id, "").await?);
+    }
+    for cid in character_ids {
+        let convs: Vec<&str> = sources.iter().filter(|s| &s.character_id == cid).map(|s| s.conversation_id.as_str()).collect();
+        for conv in if convs.is_empty() { vec![""] } else { convs } {
+            add(get_all_conv_worldinfo_book_with_entries(db, conv, cid, persona).await?);
+        }
+    }
+    Ok(out)
+}
+
+/// 프리셋으로 조립 (5-M-11): 응답 몫·컨텍스트 크기·온도·월드인포 비율은 프리셋 값. 프리셋이 없으면 오류
+pub async fn assemble(db: &SqlitePool, preset_id: &str, owner: &str, parts: SnsParts, world_info: Vec<WorldInfoEntry>) -> Result<PromptMessage> {
+    use crate::service::prompt::prompt_manager::{PromptManager, DEFAULT_CONTEXT_LIMIT, DEFAULT_WORLD_INFO_RATIO};
+    let preset = PromptManager::load_preset(db, Some(preset_id))
+        .await?
+        .ok_or_else(|| AppError::validation("SNS 프리셋이 없음 — 폰 화면 오른쪽 패널의 컨텍스트 탭에서 고르세요", None))?;
+    let mut util_prompts = std::collections::BTreeMap::new();
+    util_prompts.insert("sns_rules".to_string(), parts.rules);
+    util_prompts.insert("sns_accounts".to_string(), parts.accounts);
+    let context = ChatContext {
+        char_name: Some(owner.to_string()),
+        user_name: Some(owner.to_string()),
+        world_info,
+        util_prompts,
+        extra_data: serde_json::json!({}),
+        ..Default::default()
+    };
+    let mut prompt = PromptManager.build(
+        PromptRequest {
+            context,
+            user_message: parts.message,
+            preset_id: Some(preset_id.to_string()),
+            context_limit: DEFAULT_CONTEXT_LIMIT,
+            world_info_ratio: DEFAULT_WORLD_INFO_RATIO,
+            generation_type: GenerationType::Normal,
+        },
+        Some(&preset),
+    )?;
+    prompt.chat_options.stream = false;
+    Ok(prompt)
 }
 
 #[derive(Debug, Deserialize)]
@@ -432,8 +512,8 @@ fn thread_of(post: &SnsPost) -> String {
     t
 }
 
-/// 답글 지시 (5-M-2-5): 게시물 주인이 마지막 댓글(폰 주인)에 답함. 캐릭터면 설명도
-pub async fn reply_prompt(db: &SqlitePool, post: &SnsPost, owner: &str) -> Result<String> {
+/// 답글 조각 (5-M-2-5): 게시물 주인이 마지막 댓글(폰 주인)에 답함. 캐릭터면 설명도 계정 자리에
+pub async fn reply_parts(db: &SqlitePool, post: &SnsPost, owner: &str) -> Result<SnsParts> {
     let about = match (post.author_kind.as_str(), post.author_id.as_deref()) {
         ("character", Some(id)) => get_character(db, id)
             .await
@@ -441,17 +521,15 @@ pub async fn reply_prompt(db: &SqlitePool, post: &SnsPost, owner: &str) -> Resul
             .unwrap_or_default(),
         _ => String::new(),
     };
-    let mut t = app_prompts::sns_reply(&post.author_name, owner);
-    if !about.trim().is_empty() {
-        t.push_str(&format!(
-            "\n\n[{}]\n{}",
-            post.author_name,
-            about.split_whitespace().collect::<Vec<_>>().join(" ")
-        ));
-    }
-    t.push_str("\n\n[Thread]\n");
-    t.push_str(&thread_of(post));
-    Ok(t)
+    let accounts = match about.split_whitespace().collect::<Vec<_>>().join(" ") {
+        a if a.is_empty() => format!("- {}", post.author_name),
+        a => format!("- {}: {a}", post.author_name),
+    };
+    Ok(SnsParts {
+        rules: app_prompts::sns_reply(&post.author_name, owner),
+        accounts,
+        message: format!("[Thread]\n{}", thread_of(post)),
+    })
 }
 
 /// 답글 다듬기: 따옴표·"이름:" 머리를 떼고 한 덩어리로
@@ -462,19 +540,13 @@ pub fn clean_reply(text: &str, author: &str) -> String {
     t.split_whitespace().collect::<Vec<_>>().join(" ").trim_matches('"').trim().to_string()
 }
 
-/// 반응 지시 (5-M-2-5): 폰 주인이 올린 게시물에 연락처 캐릭터들(과 곁다리)이 댓글·좋아요
-pub fn react_prompt(post: &SnsPost, owner: &str, accounts: &[Account]) -> String {
-    let mut t = app_prompts::sns_react(owner);
-    t.push_str("\n\n[Accounts]");
-    for a in accounts {
-        t.push_str(&format!("\n- {}", a.name));
-        if !a.description.trim().is_empty() {
-            t.push_str(&format!(": {}", a.description.split_whitespace().collect::<Vec<_>>().join(" ")));
-        }
+/// 반응 조각 (5-M-2-5): 폰 주인이 올린 게시물에 연락처 캐릭터들(과 곁다리)이 댓글·좋아요
+pub fn react_parts(post: &SnsPost, owner: &str, accounts: &[Account]) -> SnsParts {
+    SnsParts {
+        rules: app_prompts::sns_react(owner),
+        accounts: accounts_text(accounts, &HashMap::new()),
+        message: format!("[Post]\n{}", thread_of(post)),
     }
-    t.push_str("\n\n[Post]\n");
-    t.push_str(&thread_of(post));
-    t
 }
 
 /// 반응 JSON `{ "likes": n, "comments": [{ "author", "text" }] }` → (새 좋아요 수, 댓글들). 폰 주인 이름 댓글은 버림

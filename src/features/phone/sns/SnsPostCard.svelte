@@ -34,6 +34,8 @@
 		{ label: $_("common.delete"), danger: true, onselect: () => ondelete(post) },
 	]);
 
+	let open = $state(false);
+
 	async function send() {
 		const t = draft.trim();
 		if (!t) return;
@@ -74,27 +76,34 @@
 
 	<div class="acts">
 		<button class="plain" class:liked={post.liked} aria-label={post.liked ? $_("phoneSns.unlikeAria") : $_("phoneSns.likeAria")} aria-pressed={post.liked} onclick={() => void snsFeed.like(post)}><Heart /></button>
-		<MessageCircle aria-hidden="true" />
+		<button class="plain" onclick={() => open = !open} aria-label={post.liked ? $_("phoneSns.showComment") : $_("phoneSns.hiddenComment")}><MessageCircle /></button>
 		<span class="likes">{$_("phoneSns.likes", { values: { n: post.likes } })}</span>
 	</div>
 
-	{#if post.caption}<p class="caption"><b>{post.handle || post.authorName}</b> {post.caption}</p>{/if}
-	{#each post.comments as c (c.id)}
-		<p class="comment"><b>{c.authorName}</b> {c.text}</p>
-	{/each}
-	{#if snsFeed.waiting[post.id]}<p class="comment typing" aria-live="polite">{$_("phoneSns.typing")}</p>{/if}
-	<time datetime={new Date(post.createdAt).toISOString()}>{relative(post.createdAt)}</time>
+	{#if post.caption}
+		<div class="caption" class:hidden={!open}>
+			<p class="caption-text"><b>{post.handle || post.authorName}</b> {post.caption}</p>
+			{#if !open}<button class="more" onclick={() => open = !open}>{$_("phoneSns.more")}</button>{/if}
+		</div>
+	{/if}
+	{#if open}
+		{#each post.comments as c (c.id)}
+			<p class="comment"><b>{c.authorName}</b> {c.text}</p>
+		{/each}
+		{#if snsFeed.waiting[post.id]}<p class="comment typing" aria-live="polite">{$_("phoneSns.typing")}</p>{/if}
+		<time datetime={new Date(post.createdAt).toISOString()}>{relative(post.createdAt)}</time>
 
-	<form
-		class="reply"
-		onsubmit={(e) => {
-			e.preventDefault();
-			void send();
-		}}
-	>
-		<input bind:value={draft} placeholder={$_("phoneSns.commentPlaceholder")} aria-label={$_("phoneSns.commentAria")} />
-		<button class="plain" type="submit" aria-label={$_("phoneSns.commentSend")} disabled={!draft.trim()}><Send /></button>
-	</form>
+		<form
+			class="reply"
+			onsubmit={(e) => {
+				e.preventDefault();
+				void send();
+			}}
+		>
+			<input bind:value={draft} placeholder={$_("phoneSns.commentPlaceholder")} aria-label={$_("phoneSns.commentAria")} />
+			<button class="plain" type="submit" aria-label={$_("phoneSns.commentSend")} disabled={!draft.trim()}><Send /></button>
+		</form>
+	{/if}
 </article>
 <ContextMenu at={menu} {items} label={$_("phoneSns.postMenuAria")} onclose={() => (menu = null)} />
 
@@ -102,7 +111,7 @@
 	.post {
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		gap: 12px;
 		padding-bottom: 14px;
 		border-bottom: 1px solid var(--sns-line);
 	}
@@ -149,8 +158,8 @@
 	}
 	.plain :global(svg),
 	.acts > :global(svg) {
-		width: 22px;
-		height: 22px;
+		width: 18px;
+		height: 18px;
 	}
 	.liked {
 		color: var(--danger);
@@ -160,6 +169,7 @@
 	}
 	.photo {
 		width: 100%;
+		max-height: 268px;
 		aspect-ratio: 1;
 		object-fit: cover;
 		display: block;
@@ -192,16 +202,32 @@
 		font-size: 13px;
 		font-weight: 600;
 	}
-	.caption,
+	.caption {
+		overflow: hidden;
+		padding: 0 12px;
+		gap: 8px;
+	}
+
+	.caption .more {
+		padding: 0;
+		font-size: var(--text-sm);
+		border-radius: var(--radius-xs);
+		color: var(--sns-faint);
+		border: none;
+		background: none;
+		white-space: nowrap;
+	}
+
+	.caption-text,
 	.comment {
 		margin: 0;
-		padding: 0 12px;
 		font-size: 13px;
 		line-height: 1.45;
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
 	.comment {
+		padding: 0 12px;
 		color: var(--sns-text-soft);
 	}
 	.typing {

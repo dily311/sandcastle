@@ -530,6 +530,8 @@ pub struct SnsSetting {
     pub feed_count: u32,
     /// 새로고침 때 모든 게시물 그림을 그림 (5-M-2-4). 기본 꺼짐 — 이미지 자동 생성이 켜졌을 때만 쓰임, 게시물마다 이미지 요금
     pub draw_all: bool,
+    /// 새로고침·답글·반응을 조립할 프리셋 (5-M-11). 비우면 기본 SNS 프리셋 `sns`
+    pub preset_id: Option<String>,
 }
 
 impl Default for SnsSetting {
@@ -537,6 +539,7 @@ impl Default for SnsSetting {
         Self {
             feed_count: 10,
             draw_all: false,
+            preset_id: None,
         }
     }
 }
