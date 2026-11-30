@@ -574,6 +574,7 @@ async fn character_var_defs_round_trip() {
         max_step: Some(1.0),
         ai_read: true,
         ai_write: false,
+        triggers: vec![],
     }];
     assert!(conv::upsert_character_var_defs(&pool, "c1", &defs).await.unwrap());
     assert_eq!(conv::get_character_var_defs(&pool, "c1").await.unwrap(), defs);

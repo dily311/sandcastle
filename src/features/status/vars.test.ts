@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { VarDef } from "$features/character/library.svelte";
 import { coerceVar, varRows } from "./vars";
 
-const def = (key: string, p: Partial<VarDef> = {}): VarDef => ({ key, description: "", kind: "string", defaultValue: null, min: null, max: null, maxStep: null, aiRead: false, aiWrite: false, ...p });
+const def = (key: string, p: Partial<VarDef> = {}): VarDef => ({ key, description: "", kind: "string", defaultValue: null, min: null, max: null, maxStep: null, aiRead: false, aiWrite: false, triggers: [], ...p });
 
 describe("변수 정의 쓰기 (5-F-4-3)", () => {
 	it("정의된 변수가 정의 순서대로 먼저(값이 없어도), 정의 없는 것은 그 뒤에 이름순", () => {

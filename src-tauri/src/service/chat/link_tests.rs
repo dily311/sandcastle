@@ -276,6 +276,7 @@ fn clock_def() -> crate::models::conversation::VarDef {
         max_step: None,
         ai_read: true,
         ai_write: true,
+        triggers: vec![],
     }
 }
 

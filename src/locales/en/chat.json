@@ -1131,7 +1131,8 @@
 			"regen_extra": "Extra Instruction",
 			"ghost": "Ghostwrite",
 			"phone_link_phone": "Linked phone",
-			"phone_link_chat": "Linked chat"
+			"phone_link_chat": "Linked chat",
+			"var_trigger": "Variable trigger"
 		},
 		"sentPrompt": {
 			"title": "Sent Context",

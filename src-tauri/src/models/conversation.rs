@@ -43,6 +43,27 @@ pub struct VarDef {
     pub ai_read: bool,
     #[serde(default)]
     pub ai_write: bool,
+    /// 변수 트리거 (5-O-5, ADR-041 ⑤): 조건이 맞는 동안 매 응답에 넣을 글
+    #[serde(default)]
+    pub triggers: Vec<VarTrigger>,
+}
+
+/// 변수 트리거 하나: 지금 값 `op` `value`가 맞으면 `text`를 `position`(before·after·chat) 자리에 (chat이면 기록 뒤에서 `depth`번째 앞)
+#[derive(Serialize, Deserialize, specta::Type, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VarTrigger {
+    /// "<" ">" "=" "<=" ">=" "!=" (글·참거짓은 = · != 만)
+    pub op: String,
+    pub value: String,
+    pub text: String,
+    #[serde(default = "trigger_after")]
+    pub position: String,
+    #[serde(default)]
+    pub depth: u32,
+}
+
+fn trigger_after() -> String {
+    "after".into()
 }
 
 // ---------- 프로필 그림 맞추기 (5-E-17-3) ----------

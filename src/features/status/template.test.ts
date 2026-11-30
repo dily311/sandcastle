@@ -6,7 +6,7 @@ describe("상태창 틀 (5-F-4-5)", () => {
 		const out = fillTemplate("<b>{{char}}</b> HP {{getvar::hp}} / 기분 {{ GETVAR:: mood }} / 날씨 {{getglobalvar::weather}} / {{user}} {{unknown}} [{{getvar::none}}]", {
 			vars: { hp: "70" },
 			globals: { weather: "비" },
-			defs: [{ key: "mood", description: "", kind: "string", defaultValue: "평온", min: null, max: null, maxStep: null, aiRead: false, aiWrite: false }],
+			defs: [{ key: "mood", description: "", kind: "string", defaultValue: "평온", min: null, max: null, maxStep: null, aiRead: false, aiWrite: false, triggers: [] }],
 			char: "Aria",
 			user: "민",
 		});

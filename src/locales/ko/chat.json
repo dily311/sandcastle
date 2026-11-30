@@ -1131,7 +1131,8 @@
 			"regen_extra": "추가 지시",
 			"ghost": "대필",
 			"phone_link_phone": "연결된 폰",
-			"phone_link_chat": "연결된 대화"
+			"phone_link_chat": "연결된 대화",
+			"var_trigger": "변수 트리거"
 		},
 		"sentPrompt": {
 			"title": "보낸 컨텍스트",

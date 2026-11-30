@@ -324,6 +324,66 @@ pub async fn branch_vars(db: &sqlx::SqlitePool, source_id: &str, new_id: &str, a
     .await
 }
 
+/// 트리거 조건 (5-O-5): 둘 다 수면 수로, 아니면 글로(= · != 만)
+fn trigger_holds(op: &str, cur: &str, value: &str) -> bool {
+    let (c, v) = (cur.trim(), value.trim());
+    match (c.parse::<f64>(), v.parse::<f64>()) {
+        (Ok(a), Ok(b)) => match op {
+            "<" => a < b,
+            ">" => a > b,
+            "<=" => a <= b,
+            ">=" => a >= b,
+            "!=" => a != b,
+            _ => a == b,
+        },
+        _ => match op {
+            "!=" => !c.eq_ignore_ascii_case(v),
+            "=" => c.eq_ignore_ascii_case(v),
+            _ => false,
+        },
+    }
+}
+
+/// 지금 조건이 맞는 트리거 (변수 키, 트리거). 값은 대화 값, 없으면 정의의 처음 값. 값이 아예 없으면 평가하지 않는다
+pub fn triggered<'a>(defs: &'a [VarDef], vars: &Map<String, Value>) -> Vec<(&'a str, &'a crate::models::conversation::VarTrigger)> {
+    let mut out = vec![];
+    for d in defs {
+        let cur = vars.get(&d.key).map(as_text).or_else(|| d.default_value.clone());
+        let Some(cur) = cur else { continue };
+        for t in &d.triggers {
+            if !t.text.trim().is_empty() && trigger_holds(&t.op, &cur, &t.value) {
+                out.push((d.key.as_str(), t));
+            }
+        }
+    }
+    out
+}
+
+/// 맞은 트리거의 글을 넣는다 (`/inject`와 같은 자리: 앞·뒤는 앱 규칙, chat은 기록 뒤에서 depth번째 앞에 출처 `var_trigger`)
+pub fn apply_triggers(ctx: &mut crate::models::ai_service::ChatContext, defs: &[VarDef], vars: &Map<String, Value>) {
+    let char_name = ctx.char_name.clone().unwrap_or_default();
+    let user_name = ctx.user_name.clone().unwrap_or_default();
+    for (key, t) in triggered(defs, vars) {
+        let text = t.text.trim().replace("{{char}}", &char_name).replace("{{user}}", &user_name);
+        match t.position.as_str() {
+            "before" => ctx.system_rules.insert(0, text),
+            "chat" => {
+                let at = ctx.history.len().saturating_sub(t.depth as usize);
+                ctx.history.insert(
+                    at,
+                    crate::models::ai_service::HistoryItem {
+                        images: vec![],
+                        role: "system".into(),
+                        content: text,
+                        source: Some(crate::models::ai_service::PromptSource::named("var_trigger", key)),
+                    },
+                );
+            }
+            _ => ctx.system_rules.push(text),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,6 +399,7 @@ mod tests {
             max_step: None,
             ai_read: false,
             ai_write: false,
+            triggers: vec![],
         }
     }
 
@@ -510,6 +571,50 @@ mod tests {
         assert!(
             prompt_rule(&[def("x")], &vars, &Default::default()).is_none(),
             "보이는 변수가 없으면 규칙도 없음"
+        );
+    }
+
+    /// 5-O-5: 변수 트리거 조건·주입
+    #[test]
+    fn triggers_fire_while_condition_holds() {
+        use crate::models::conversation::VarTrigger;
+        let t = |op: &str, value: &str, text: &str, position: &str, depth: u32| VarTrigger {
+            op: op.into(),
+            value: value.into(),
+            text: text.into(),
+            position: position.into(),
+            depth,
+        };
+        let mut hp = hp_def();
+        hp.default_value = Some("100".into());
+        hp.triggers = vec![t("<", "20", "{{char}} is badly hurt.", "chat", 0), t(">=", "100", "Full health.", "after", 0)];
+        let mut mood = def("mood");
+        mood.triggers = vec![t("=", "angry", "{{char}} is angry at {{user}}.", "before", 0), t(">", "x", "never", "after", 0)];
+        let defs = vec![hp, mood];
+
+        // 값이 없으면 처음 값(100): Full health만
+        let keys: Vec<&str> = triggered(&defs, &Map::new()).iter().map(|(_, t)| t.text.as_str()).collect();
+        assert_eq!(keys, ["Full health."]);
+
+        let vars: Map<String, Value> = serde_json::from_value(serde_json::json!({ "hp": 12, "mood": "Angry" })).unwrap();
+        let mut ctx = crate::models::ai_service::ChatContext {
+            char_name: Some("Aria".into()),
+            user_name: Some("Min".into()),
+            system_rules: vec!["rule".into()],
+            ..Default::default()
+        };
+        ctx.history.push(crate::models::ai_service::HistoryItem {
+            images: vec![],
+            role: "user".into(),
+            content: "hi".into(),
+            source: None,
+        });
+        apply_triggers(&mut ctx, &defs, &vars);
+        assert_eq!(ctx.system_rules, ["Aria is angry at Min.", "rule"]);
+        let last = ctx.history.last().unwrap();
+        assert_eq!(
+            (last.content.as_str(), last.source.as_ref().unwrap().name.as_deref()),
+            ("Aria is badly hurt.", Some("hp"))
         );
     }
 }

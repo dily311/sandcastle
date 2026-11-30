@@ -465,7 +465,7 @@ export const commands = {
 	deliverSavedFile: (tmp: string, uri: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("deliver_saved_file", { tmp, uri }, options),
 	/**  여러 대화를 한 번에 휴지통으로 (대화마다 휴지통 항목 하나). 옮긴 개수를 돌려준다. */
 	deleteConversations: (ids: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("delete_conversations", { ids }, options),
-	/**  고아 채팅(캐릭터가 지워진 대화)을 다른 캐릭터에 다시 연결한다. 연결한 개수를 돌려준다. */
+	/**  대화를 다른 캐릭터로 옮긴다 (고아 채팅 다시 잇기, 대화 메뉴 "다른 캐릭터로 옮기기" — 5-O-3). 옮긴 개수를 돌려준다. */
 	reassignConversationsCharacter: (ids: string[], characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("reassign_conversations_character", { ids, characterId }, options),
 	/**
 	 *  캐릭터 팩 내보내기. `path`는 프론트의 저장 대화상자에서 고른 경로 (.scpack).
@@ -7081,6 +7081,8 @@ export type VarDef_Deserialize = {
 	/**  AI가 지금 값을 읽을 수 있나 / 바꿀 수 있나 (5-F-4-4에서 씀) */
 	aiRead?: boolean,
 	aiWrite?: boolean,
+	/**  변수 트리거 (5-O-5, ADR-041 ⑤): 조건이 맞는 동안 매 응답에 넣을 글 */
+	triggers?: VarTrigger_Deserialize[],
 };
 
 /**  캐릭터에 두는 변수 정의. 값은 대화 meta.variables (글자). 정의 없는 변수는 지금처럼 */
@@ -7097,10 +7099,35 @@ export type VarDef_Serialize = {
 	/**  AI가 지금 값을 읽을 수 있나 / 바꿀 수 있나 (5-F-4-4에서 씀) */
 	aiRead: boolean,
 	aiWrite: boolean,
+	/**  변수 트리거 (5-O-5, ADR-041 ⑤): 조건이 맞는 동안 매 응답에 넣을 글 */
+	triggers: VarTrigger_Serialize[],
 };
 
 /**  변수 종류 (게임 변수의 number·boolean·string과 같음) */
 export type VarKind = "number" | "boolean" | "string";
+
+/**  변수 트리거 하나: 지금 값 `op` `value`가 맞으면 `text`를 `position`(before·after·chat) 자리에 (chat이면 기록 뒤에서 `depth`번째 앞) */
+export type VarTrigger = VarTrigger_Serialize | VarTrigger_Deserialize;
+
+/**  변수 트리거 하나: 지금 값 `op` `value`가 맞으면 `text`를 `position`(before·after·chat) 자리에 (chat이면 기록 뒤에서 `depth`번째 앞) */
+export type VarTrigger_Deserialize = {
+	/**  "<" ">" "=" "<=" ">=" "!=" (글·참거짓은 = · != 만) */
+	op: string,
+	value: string,
+	text: string,
+	position?: string,
+	depth?: number,
+};
+
+/**  변수 트리거 하나: 지금 값 `op` `value`가 맞으면 `text`를 `position`(before·after·chat) 자리에 (chat이면 기록 뒤에서 `depth`번째 앞) */
+export type VarTrigger_Serialize = {
+	/**  "<" ">" "=" "<=" ">=" "!=" (글·참거짓은 = · != 만) */
+	op: string,
+	value: string,
+	text: string,
+	position: string,
+	depth: number,
+};
 
 export type VertexKeyInfo = VertexKeyInfo_Serialize | VertexKeyInfo_Deserialize;
 

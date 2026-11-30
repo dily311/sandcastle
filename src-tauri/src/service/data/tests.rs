@@ -125,6 +125,7 @@ async fn character_pack_round_trip_merges_with_new_ids() {
         max_step: Some(10.0),
         ai_read: true,
         ai_write: true,
+        triggers: vec![],
     };
     db::conversation::upsert_character_var_defs(&db_a, &old_id, std::slice::from_ref(&hp))
         .await

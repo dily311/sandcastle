@@ -315,7 +315,19 @@
 		"imgMetaSampler": "샘플러",
 		"imgMetaSeed": "시드",
 		"imgMetaNoise": "노이즈 스케줄",
-		"imgMetaSmea": "SMEA"
+		"imgMetaSmea": "SMEA",
+		"trigAfter": "앱 규칙 끝",
+		"trigBefore": "앱 규칙 앞",
+		"trigChat": "대화 중 (뒤에서 n번째)",
+		"trigOpAria": "{name} 조건",
+		"trigValuePlaceholder": "값",
+		"trigValueAria": "{name} 비교 값",
+		"trigPosAria": "넣을 자리",
+		"trigDepthTitle": "대화 기록 뒤에서 몇 번째 앞",
+		"trigDeleteAria": "트리거 지우기",
+		"trigTextPlaceholder": "조건이 맞는 동안 넣을 글 ({{char}}·{{user}})",
+		"trigTextAria": "{name} 트리거 글",
+		"trigAdd": "트리거 더하기"
 	},
 	"androidDrive": {
 		"unavailable": "이 기기에서는 쓸 수 없음",

@@ -3,8 +3,10 @@
 	// 정의는 선택 — 정의 없는 변수도 지금처럼 쓴다. 값은 대화마다(상태 탭). 저장은 캐릭터 편집의 저장 버튼으로
 	import { Plus, Trash2 } from "@lucide/svelte";
 	import { _ } from "svelte-i18n";
-	import { Button, IconButton, Input, Select, Switch } from "$shared/ui";
+	import { Button, IconButton, Input, Select, Switch, Textarea } from "$shared/ui";
 	import type { VarDef } from "./library.svelte";
+	/** 트리거 한 줄 (백엔드 기본값을 채운 모양) */
+	type VarTrigger = { op: string; value: string; text: string; position: string; depth: number };
 
 	let { defs = $bindable() }: { defs: VarDef[] } = $props();
 
@@ -14,7 +16,28 @@
 		{ value: "boolean", label: $_("finalPolish.varKindBoolean") },
 	]);
 	const num = (v: string) => (v.trim() === "" || !Number.isFinite(Number(v)) ? null : Number(v));
-	const blank = (): VarDef => ({ key: "", description: "", kind: "number", defaultValue: null, min: null, max: null, maxStep: null, aiRead: true, aiWrite: false });
+	const blank = (): VarDef => ({ key: "", description: "", kind: "number", defaultValue: null, min: null, max: null, maxStep: null, aiRead: true, aiWrite: false, triggers: [] });
+
+	// 변수 트리거 (5-O-5, ADR-041 ⑤): 조건이 맞는 동안 매 응답에 넣을 글
+	const OPS_NUM = ["<", "<=", "=", ">=", ">", "!="];
+	const OPS_TEXT = ["=", "!="];
+	const opLabel: Record<string, string> = { "<": "<", "<=": "≤", "=": "=", ">=": "≥", ">": ">", "!=": "≠" };
+	const POSITIONS = $derived([
+		{ value: "after", label: $_("finalPolish.trigAfter") },
+		{ value: "before", label: $_("finalPolish.trigBefore") },
+		{ value: "chat", label: $_("finalPolish.trigChat") },
+	]);
+	const trigs = (d: VarDef): VarTrigger[] => (d.triggers ?? []).map((t) => ({ ...t, position: t.position ?? "after", depth: t.depth ?? 0 }));
+	function addTrig(i: number) {
+		const d = defs[i];
+		patch(i, { triggers: [...trigs(d), { op: d.kind === "number" ? "<" : "=", value: "", text: "", position: "after", depth: 0 }] });
+	}
+	function patchTrig(i: number, k: number, p: Partial<VarTrigger>) {
+		patch(i, { triggers: trigs(defs[i]).map((t, j) => (j === k ? { ...t, ...p } : t)) });
+	}
+	function removeTrig(i: number, k: number) {
+		patch(i, { triggers: trigs(defs[i]).filter((_t, j) => j !== k) });
+	}
 	function add() {
 		defs = [...defs, blank()];
 	}
@@ -57,6 +80,21 @@
 				<Switch checked={d.aiRead} label={$_("finalPolish.varAiRead")} disabled={d.aiWrite} onchange={(v) => patch(i, { aiRead: v })} />
 				<Switch checked={d.aiWrite} label={$_("finalPolish.varAiWrite")} onchange={(v) => patch(i, { aiWrite: v })} />
 			</div>
+			<!-- 트리거 (5-O-5) -->
+			{#each trigs(d) as t, k (k)}
+				<div class="trig sc-var-trigger">
+					<div class="line trig-cond">
+						<span class="vname">{vname}</span>
+						<Select value={t.op} options={(d.kind === "number" ? OPS_NUM : OPS_TEXT).map((o) => ({ value: o, label: opLabel[o] }))} aria-label={$_("finalPolish.trigOpAria", { values: { name: vname } })} onchange={(e) => patchTrig(i, k, { op: e.currentTarget.value })} />
+						<Input value={t.value} placeholder={$_("finalPolish.trigValuePlaceholder")} aria-label={$_("finalPolish.trigValueAria", { values: { name: vname } })} oninput={(e) => patchTrig(i, k, { value: e.currentTarget.value })} />
+						<Select value={t.position} options={POSITIONS} aria-label={$_("finalPolish.trigPosAria")} onchange={(e) => patchTrig(i, k, { position: e.currentTarget.value })} />
+						{#if t.position === "chat"}<Input type="number" min="0" max="50" value={String(t.depth)} title={$_("finalPolish.trigDepthTitle")} aria-label={$_("finalPolish.trigDepthTitle")} oninput={(e) => patchTrig(i, k, { depth: Math.max(0, Math.min(50, Number(e.currentTarget.value) || 0)) })} />{/if}
+						<IconButton label={$_("finalPolish.trigDeleteAria")} size="sm" onclick={() => removeTrig(i, k)}><Trash2 /></IconButton>
+					</div>
+					<Textarea value={t.text} rows={2} placeholder={$_("finalPolish.trigTextPlaceholder")} aria-label={$_("finalPolish.trigTextAria", { values: { name: vname } })} oninput={(e) => patchTrig(i, k, { text: e.currentTarget.value })} />
+				</div>
+			{/each}
+			<Button size="sm" variant="ghost" onclick={() => addTrig(i)}>{#snippet icon()}<Plus />{/snippet}{$_("finalPolish.trigAdd")}</Button>
 		</div>
 	{/each}
 	<Button size="sm" onclick={add}>{#snippet icon()}<Plus />{/snippet}{$_("finalPolish.varAddBtn")}</Button>
@@ -90,5 +128,21 @@
 	.line.ai {
 		display: flex;
 		gap: var(--space-4);
+	}
+	.trig {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		padding: var(--space-2);
+		border-left: 2px solid var(--accent);
+		background: var(--surface);
+	}
+	.line.trig-cond {
+		display: flex;
+		flex-wrap: wrap;
+	}
+	.vname {
+		font-size: var(--text-xs);
+		color: var(--text-muted);
 	}
 </style>

@@ -32,6 +32,7 @@
 		inject: $_("chatExtra.sources.inject"),
 		plugin: $_("chatExtra.sources.plugin"),
 		regen_extra: $_("chatExtra.sources.regen_extra"),
+		var_trigger: $_("chatExtra.sources.var_trigger"),
 	});
 	// 폰 ↔ 대화 연결 글(5-H-2)은 어느 쪽에서 왔는지가 이름이다 (name = "phone" | "chat")
 	const srcLabel = (s: { kind: string; name?: string | null }) =>

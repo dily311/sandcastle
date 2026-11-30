@@ -315,7 +315,19 @@
 		"imgMetaSampler": "Sampler",
 		"imgMetaSeed": "Seed",
 		"imgMetaNoise": "Noise Schedule",
-		"imgMetaSmea": "SMEA"
+		"imgMetaSmea": "SMEA",
+		"trigAfter": "End of app rules",
+		"trigBefore": "Start of app rules",
+		"trigChat": "In chat (n from the end)",
+		"trigOpAria": "{name} condition",
+		"trigValuePlaceholder": "Value",
+		"trigValueAria": "{name} value to compare",
+		"trigPosAria": "Where to insert",
+		"trigDepthTitle": "How many messages from the end",
+		"trigDeleteAria": "Delete trigger",
+		"trigTextPlaceholder": "Text to insert while the condition holds ({{char}}, {{user}})",
+		"trigTextAria": "{name} trigger text",
+		"trigAdd": "Add trigger"
 	},
 	"androidDrive": {
 		"unavailable": "Not available on this device",

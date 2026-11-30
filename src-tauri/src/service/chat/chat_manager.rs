@@ -611,6 +611,10 @@ async fn enrich_context(
 ) -> Result<EnrichedContext> {
     // 대화별 메모·작가 노트 (오른쪽 패널)
     crate::service::chat::notes::apply(context, conv.meta.as_ref());
+    // 변수 트리거 (5-O-5, ADR-041 ⑤): 상태창·변수 플러그인이 켜졌을 때만
+    if app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::STATUS)) {
+        super::vars::apply_triggers(context, var_defs, base_vars);
+    }
 
     // 대화 요약 (3-D, ADR-016): 켜져 있으면 시스템 규칙 끝에 (history에 넣으면 토큰 한도에서 가장 먼저 잘림)
     let summary_on = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::SUMMARY));
