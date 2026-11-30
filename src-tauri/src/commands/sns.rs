@@ -112,7 +112,10 @@ pub async fn delete_sns_comment(state: State<'_, AppState>, id: String) -> Resul
     Ok(sns::delete_sns_comments(&state.db, &id).await?)
 }
 
-/// SNS AI 호출 한 번 (TaskManager 작업, 기능 `sns`, 사용자 실행). API는 폰 기본 → 앱 기본 (일과 만들기와 같음)
+/// SNS AI 호출 한 번 (TaskManager 작업, 사용자 실행). API는 폰 기본 → 앱 기본 (일과 만들기와 같음).
+/// `max_tokens`: 이 호출의 응답 한도 (추론 모델은 생각에 쓴 토큰도 여기서 빠지므로 넉넉히 — 5-M-9).
+/// 돌려주는 것: (받은 글, 한도에서 잘렸는가). 빈 응답은 오류
+#[allow(clippy::too_many_arguments)]
 async fn ask(
     app: &AppHandle,
     settings: &SettingsState<AppSetting>,
@@ -121,7 +124,8 @@ async fn ask(
     label: &str,
     owner_ref: &str,
     instruction: String,
-) -> Result<String> {
+    max_tokens: u32,
+) -> Result<(String, bool)> {
     use crate::models::ai_service::{ChatOptions, PromptMessage, PromptMessageItem, PromptRole, PromptSource};
     use crate::service::ai::AiRequest;
     let mut fb = crate::service::chat::chat_manager::current_conv_request(settings).map_err(into_app_error)?;
@@ -131,11 +135,12 @@ async fn ask(
     }
     let ai = ai.clone();
     let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, plugins::id::PHONE, label, false).owner_ref(owner_ref);
-    tasks
+    let (text, finish) = tasks
         .run_inline(job, |cancel| async move {
             let prompt = PromptMessage {
                 chat_options: ChatOptions {
                     stream: false,
+                    max_tokens: Some(max_tokens),
                     ..Default::default()
                 },
                 messages: vec![PromptMessageItem {
@@ -156,9 +161,19 @@ async fn ask(
                 |_| {},
             )
             .await
-            .map(|r| r.content)
+            .map(|r| (r.content, r.finish_reason))
         })
-        .await
+        .await?;
+    let cut = crate::service::chat::chat_manager::is_truncated(finish.as_deref());
+    if text.trim().is_empty() {
+        let msg = if cut {
+            "AI가 응답 한도에 닿아 빈 응답을 돌려줌 (추론 모델이면 생각에 한도를 다 썼을 수 있음)"
+        } else {
+            "AI가 빈 응답을 돌려줌"
+        };
+        return Err(AppError::validation(msg, Some(serde_json::json!({ "finishReason": finish }))));
+    }
+    Ok((text, cut))
 }
 
 /// 새로고침에 넣을 수 있는 대화 (화면의 칩, AI 호출 없음)
@@ -169,6 +184,64 @@ pub async fn list_sns_sources(app: AppHandle, state: State<'_, AppState>, owner_
     check_owner(&owner_kind)?;
     let accounts = feed::accounts(&state.db, &owner_kind, &owner_id).await?;
     feed::sources(&state.db, &owner_kind, &owner_id, &accounts).await
+}
+
+/// 새로고침 프롬프트 (새로고침과 미리 보기가 같이 씀): (폰 주인 이름, 계정, 프롬프트, 넣은 대화)
+async fn refresh_prompt(
+    app: &AppHandle,
+    db: &sqlx::SqlitePool,
+    owner_kind: &str,
+    owner_id: &str,
+    exclude: &[String],
+) -> Result<(String, Vec<feed::Account>, String, Vec<SnsSource>)> {
+    let owner = feed::owner_name(db, owner_kind, owner_id).await?;
+    let accounts = feed::accounts(db, owner_kind, owner_id).await?;
+    if accounts.is_empty() {
+        return Err(AppError::validation("폰 연락처에 캐릭터가 없음 — 연락처를 먼저 더하세요", None));
+    }
+    let sources = feed::sources(db, owner_kind, owner_id, &accounts).await?;
+    // 지금 하는 일: 스케줄이 켜졌을 때만 (schedule_of가 꺼져 있으면 빈 일과)
+    let mut now = HashMap::new();
+    let wm = crate::service::chat::schedule::now_week_minute();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    for a in &accounts {
+        let sched = crate::service::chat::proactive::schedule_of(app, db, &a.id).await;
+        if !sched.slots.is_empty() {
+            now.insert(a.id.clone(), sched.status(wm, now_ms).activity);
+        }
+    }
+    let count = app
+        .try_state::<SettingsState<PluginSetting>>()
+        .and_then(|s| s.0.lock().ok().map(|p| p.sns.feed_count))
+        .unwrap_or(10);
+    let (prompt, used) = feed::build_prompt(db, &owner, count, &accounts, &sources, exclude, &now).await?;
+    Ok((owner, accounts, prompt, used))
+}
+
+/// 보낼 내용 미리 보기 (5-M-9): 새로고침이 보낼 프롬프트 그대로 — AI 호출 없음
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SnsPreview {
+    pub prompt: String,
+    pub used: Vec<SnsSource>,
+    /// 프롬프트의 대략의 토큰 수
+    pub tokens: u32,
+    /// 이 호출의 응답 한도
+    pub max_tokens: u32,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn sns_preview(app: AppHandle, state: State<'_, AppState>, owner_kind: String, owner_id: String, exclude: Vec<String>) -> Result<SnsPreview> {
+    plugins::require(&app, plugins::id::PHONE)?;
+    check_owner(&owner_kind)?;
+    let (_, _, prompt, used) = refresh_prompt(&app, &state.db, &owner_kind, &owner_id, &exclude).await?;
+    Ok(SnsPreview {
+        tokens: crate::service::prompt::token::count_tokens(&prompt) as u32,
+        prompt,
+        used,
+        max_tokens: feed::FEED_MAX_TOKENS,
+    })
 }
 
 /// 새로고침 결과: 새 게시물(새것부터)과 실제로 넣은 대화
@@ -198,28 +271,8 @@ pub async fn sns_refresh(
     check_app(&sns_app)?;
     check_owner(&owner_kind)?;
     let db = &state.db;
-    let owner = feed::owner_name(db, &owner_kind, &owner_id).await?;
-    let accounts = feed::accounts(db, &owner_kind, &owner_id).await?;
-    if accounts.is_empty() {
-        return Err(AppError::validation("폰 연락처에 캐릭터가 없음 — 연락처를 먼저 더하세요", None));
-    }
-    let sources = feed::sources(db, &owner_kind, &owner_id, &accounts).await?;
-    // 지금 하는 일: 스케줄이 켜졌을 때만 (schedule_of가 꺼져 있으면 빈 일과)
-    let mut now = HashMap::new();
-    let wm = crate::service::chat::schedule::now_week_minute();
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    for a in &accounts {
-        let sched = crate::service::chat::proactive::schedule_of(&app, db, &a.id).await;
-        if !sched.slots.is_empty() {
-            now.insert(a.id.clone(), sched.status(wm, now_ms).activity);
-        }
-    }
-    let count = app
-        .try_state::<SettingsState<PluginSetting>>()
-        .and_then(|s| s.0.lock().ok().map(|p| p.sns.feed_count))
-        .unwrap_or(10);
-    let (instruction, used) = feed::build_prompt(db, &owner, count, &accounts, &sources, &exclude, &now).await?;
-    let text = ask(&app, &settings, &tasks, &ai, "SNS 새로고침", &owner_id, instruction).await?;
+    let (owner, accounts, instruction, used) = refresh_prompt(&app, db, &owner_kind, &owner_id, &exclude).await?;
+    let (text, cut) = ask(&app, &settings, &tasks, &ai, "SNS 새로고침", &owner_id, instruction, feed::FEED_MAX_TOKENS).await?;
     let items = feed::parse_posts(
         &text,
         &sns_app,
@@ -228,7 +281,8 @@ pub async fn sns_refresh(
         &owner,
         &accounts,
         chrono::Utc::now().timestamp_millis(),
-    )?;
+    )
+    .map_err(|e| feed::explain(e, &text, cut))?;
     let posts = feed::save_posts(db, items).await?;
     Ok(SnsRefresh { posts, used })
 }
@@ -252,7 +306,7 @@ pub async fn sns_reply(
     }
     let owner = feed::owner_name(db, &post.owner_kind, &post.owner_id).await?;
     let instruction = feed::reply_prompt(db, &post, &owner).await?;
-    let text = ask(&app, &settings, &tasks, &ai, "SNS 답글", &post.owner_id, instruction).await?;
+    let (text, _) = ask(&app, &settings, &tasks, &ai, "SNS 답글", &post.owner_id, instruction, feed::REPLY_MAX_TOKENS).await?;
     let reply = feed::clean_reply(&text, &post.author_name);
     if reply.is_empty() {
         return Err(AppError::validation("답글이 비어 있음", None));
@@ -298,7 +352,8 @@ pub async fn sns_react(
         return Err(AppError::validation("폰 연락처에 캐릭터가 없음", None));
     }
     let instruction = feed::react_prompt(&post, &owner, &accounts);
-    let text = ask(&app, &settings, &tasks, &ai, "SNS 반응", &post.owner_id, instruction).await?;
-    let (likes, comments) = feed::parse_react(&text, &post.id, &owner, &accounts, chrono::Utc::now().timestamp_millis())?;
+    let (text, cut) = ask(&app, &settings, &tasks, &ai, "SNS 반응", &post.owner_id, instruction, feed::REACT_MAX_TOKENS).await?;
+    let (likes, comments) =
+        feed::parse_react(&text, &post.id, &owner, &accounts, chrono::Utc::now().timestamp_millis()).map_err(|e| feed::explain(e, &text, cut))?;
     feed::save_react(db, &post, likes, comments).await
 }

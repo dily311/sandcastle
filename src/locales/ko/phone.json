@@ -424,6 +424,9 @@
 		"drawCost": "그림 한 장의 이미지 요금",
 		"drawAll": "새로고침 때 모두 그리기",
 		"drawAllCost": "켜면 새로고침마다 게시물 수만큼 이미지 요금이 들어요.",
-		"typing": "답글 다는 중…"
+		"typing": "답글 다는 중…",
+		"previewAria": "보낼 내용 보기",
+		"previewTitle": "새로고침에 보낼 내용",
+		"previewMeta": "약 {tokens}토큰 · 응답 한도 {max}토큰 · 넣은 대화 {n}개"
 	}
 }

@@ -39,6 +39,54 @@ const LINE_CHARS: usize = 200;
 const DESC_CHARS: usize = 400;
 /// AI가 쓴 "몇 분 전"의 상한 (일주일)
 const MAX_MINUTES_AGO: i64 = 7 * 24 * 60;
+/// 호출마다의 응답 한도 (5-M-9). 게시물 10~15개 JSON은 1천 토큰을 넘고, 추론 모델은 생각에 쓴 토큰도 이 한도에서 빠진다
+pub const FEED_MAX_TOKENS: u32 = 16_000;
+pub const REPLY_MAX_TOKENS: u32 = 4_000;
+pub const REACT_MAX_TOKENS: u32 = 6_000;
+/// 읽지 못한 응답을 로그에 남길 때의 글자 수
+const RAW_CHARS: usize = 600;
+
+/// 읽기 실패에 받은 글 앞부분과 잘림 여부를 붙인다 (설정 > 로그에서 볼 수 있게)
+pub fn explain(e: AppError, text: &str, cut: bool) -> AppError {
+    let head: String = text.chars().take(RAW_CHARS).collect();
+    let msg = if cut {
+        "SNS 응답이 한도에서 잘려 읽지 못함 — 게시물 수를 줄이거나 다시 시도".to_string()
+    } else {
+        e.to_response().message
+    };
+    AppError::validation(msg, Some(serde_json::json!({ "response": head, "truncated": cut })))
+}
+
+/// JSON 시작 이후의 글 (코드 펜스·앞말 무시)
+fn json_tail(text: &str) -> Option<&str> {
+    let t = text.trim();
+    t.find('{').map(|i| &t[i..])
+}
+
+/// `"posts": [` 뒤의 게시물 객체를 끝까지 온 것만 하나씩 읽는다 (응답이 중간에 잘려도 앞의 게시물은 살림)
+fn salvage_posts(text: &str) -> Vec<RawPost> {
+    let Some(key) = text.find("\"posts\"") else { return vec![] };
+    let Some(open) = text[key..].find('[') else { return vec![] };
+    let mut pos = key + open + 1;
+    let mut out = vec![];
+    loop {
+        let rest = &text[pos..];
+        let skip = rest.len() - rest.trim_start_matches(|c: char| c.is_whitespace() || c == ',').len();
+        pos += skip;
+        if !text[pos..].starts_with('{') {
+            break;
+        }
+        let mut it = serde_json::Deserializer::from_str(&text[pos..]).into_iter::<RawPost>();
+        match it.next() {
+            Some(Ok(p)) => {
+                pos += it.byte_offset();
+                out.push(p);
+            }
+            _ => break,
+        }
+    }
+    out
+}
 
 /// 올릴 수 있는 계정 (폰 주인의 연락처 캐릭터)
 #[derive(Debug, Clone, PartialEq)]
@@ -269,18 +317,25 @@ pub fn parse_posts(
     accounts: &[Account],
     now_ms: i64,
 ) -> Result<Vec<(SnsPostInput, Vec<SnsCommentInput>)>> {
-    let cleaned = text.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```");
-    let (start, end) = (cleaned.find('{'), cleaned.rfind('}'));
-    let json = match (start, end) {
-        (Some(s), Some(e)) if e > s => &cleaned[s..=e],
-        _ => return Err(AppError::validation("SNS 응답에서 JSON을 찾지 못함", None)),
+    let Some(tail) = json_tail(text) else {
+        return Err(AppError::validation("SNS 응답에 JSON이 없음 (지시대로 쓰지 않음)", None));
     };
     #[derive(Deserialize)]
     struct Root {
         #[serde(default)]
         posts: Vec<RawPost>,
     }
-    let root: Root = serde_json::from_str(json).map_err(|e| AppError::validation(format!("SNS 응답 JSON을 읽지 못함: {e}"), None))?;
+    // 한 덩어리로 읽고(뒤에 붙은 말은 무시), 안 되면 끝까지 온 게시물만 건진다
+    let whole = serde_json::Deserializer::from_str(tail)
+        .into_iter::<Root>()
+        .next()
+        .and_then(|r| r.ok())
+        .map(|r| r.posts);
+    let posts = match whole {
+        Some(p) if !p.is_empty() => p,
+        _ => salvage_posts(tail),
+    };
+    let root = Root { posts };
     let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
     let who = |name: &str| -> (String, Option<String>) {
         match accounts.iter().find(|a| same(&a.name, name)) {
@@ -424,11 +479,8 @@ pub fn react_prompt(post: &SnsPost, owner: &str, accounts: &[Account]) -> String
 
 /// 반응 JSON `{ "likes": n, "comments": [{ "author", "text" }] }` → (새 좋아요 수, 댓글들). 폰 주인 이름 댓글은 버림
 pub fn parse_react(text: &str, post_id: &str, owner: &str, accounts: &[Account], now_ms: i64) -> Result<(Option<i64>, Vec<SnsCommentInput>)> {
-    let cleaned = text.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```");
-    let (start, end) = (cleaned.find('{'), cleaned.rfind('}'));
-    let json = match (start, end) {
-        (Some(s), Some(e)) if e > s => &cleaned[s..=e],
-        _ => return Err(AppError::validation("반응 응답에서 JSON을 찾지 못함", None)),
+    let Some(json) = json_tail(text) else {
+        return Err(AppError::validation("반응 응답에 JSON이 없음 (지시대로 쓰지 않음)", None));
     };
     #[derive(Deserialize)]
     struct Root {
@@ -437,7 +489,11 @@ pub fn parse_react(text: &str, post_id: &str, owner: &str, accounts: &[Account],
         #[serde(default)]
         comments: Vec<RawComment>,
     }
-    let root: Root = serde_json::from_str(json).map_err(|e| AppError::validation(format!("반응 응답 JSON을 읽지 못함: {e}"), None))?;
+    let root: Root = serde_json::Deserializer::from_str(json)
+        .into_iter::<Root>()
+        .next()
+        .ok_or_else(|| AppError::validation("반응 응답 JSON을 읽지 못함", None))?
+        .map_err(|e| AppError::validation(format!("반응 응답 JSON을 읽지 못함: {e}"), None))?;
     let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
     let comments: Vec<SnsCommentInput> = root
         .comments

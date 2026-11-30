@@ -424,6 +424,9 @@
 		"drawCost": "Costs one image",
 		"drawAll": "Draw all on refresh",
 		"drawAllCost": "When on, each refresh costs one image per post.",
-		"typing": "Replying…"
+		"typing": "Replying…",
+		"previewAria": "Show what will be sent",
+		"previewTitle": "What refresh will send",
+		"previewMeta": "About {tokens} tokens · reply limit {max} tokens · {n} chats included"
 	}
 }

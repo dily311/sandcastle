@@ -132,6 +132,7 @@ export const commands = {
 	listSnsSources: (ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsSource[]>("list_sns_sources", { ownerKind, ownerId }, options),
 	/**  피드 새로고침 (5-M-2-2, ADR-040): AI 한 번(작업 `sns`, 사용자 실행)으로 게시물 N개. `exclude` = 끈 대화 id */
 	snsRefresh: (snsApp: string, ownerKind: string, ownerId: string, exclude: string[], options?: InvokeOptions) => __TAURI_INVOKE<SnsRefresh_Serialize>("sns_refresh", { snsApp, ownerKind, ownerId, exclude }, options),
+	snsPreview: (ownerKind: string, ownerId: string, exclude: string[], options?: InvokeOptions) => __TAURI_INVOKE<SnsPreview>("sns_preview", { ownerKind, ownerId, exclude }, options),
 	/**  내 댓글에 게시물 주인이 답글 (5-M-2-5): 내가 댓글을 보낸 뒤 화면이 부른다 — AI 한 번. 새 답글을 돌려준다 */
 	snsReply: (postId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsComment_Serialize>("sns_reply", { postId }, options),
 	/**  내 게시물에 연락처 캐릭터들의 반응 (5-M-2-5): 올린 뒤 화면이 부른다 — AI 한 번. 댓글·좋아요가 붙은 게시물을 돌려준다 */
@@ -5842,6 +5843,16 @@ export type SnsPost_Serialize = {
 	updatedAt: number,
 	/**  오래된 것부터 */
 	comments: SnsComment_Serialize[],
+};
+
+/**  보낼 내용 미리 보기 (5-M-9): 새로고침이 보낼 프롬프트 그대로 — AI 호출 없음 */
+export type SnsPreview = {
+	prompt: string,
+	used: SnsSource[],
+	/**  프롬프트의 대략의 토큰 수 */
+	tokens: number,
+	/**  이 호출의 응답 한도 */
+	maxTokens: number,
 };
 
 /**  새로고침 결과: 새 게시물(새것부터)과 실제로 넣은 대화 */

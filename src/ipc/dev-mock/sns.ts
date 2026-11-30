@@ -44,6 +44,12 @@ const sources: SnsSource[] = [
 export const snsHandlers: Record<string, Handler> = {
 	list_sns_posts: ({ snsApp, ownerKind, ownerId }) => posts.filter((p) => p.app === snsApp && p.ownerKind === ownerKind && p.ownerId === ownerId).sort((a, b) => b.createdAt - a.createdAt),
 	list_sns_sources: () => sources,
+	sns_preview: ({ exclude }) => {
+		const ex = (exclude as string[]) ?? [];
+		const used = sources.filter((s) => !ex.includes(s.conversationId));
+		const prompt = "You write the Instagram feed that Min sees in this story right now: 10 new posts, as one JSON object and nothing else (no code fences).\n…\n\n[Accounts]\n- Seraphina: A gentle forest guardian.\n- Aria: A knight in training.\n\n[Recent events]\n" + used.map((s) => `[${s.kind === "phone" ? "text messages" : "story scene"} between Min and ${s.characterName}]\nMin: 여기 어디예요??\n${s.characterName}: 제 오두막이에요`).join("\n\n");
+		return { prompt, used, tokens: Math.round(prompt.length / 3), maxTokens: 16000 };
+	},
 	sns_refresh: async ({ ownerKind, ownerId, exclude }) => {
 		await new Promise((r) => setTimeout(r, 600));
 		const o = base(String(ownerKind), String(ownerId));

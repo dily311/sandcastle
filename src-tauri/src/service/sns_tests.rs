@@ -152,6 +152,34 @@ async fn save_posts_stores_comments_newest_post_first() {
 }
 
 #[test]
+fn truncated_or_chatty_responses_still_give_complete_posts() {
+    let accounts = vec![Account {
+        id: "sera".into(),
+        name: "Seraphina".into(),
+        description: String::new(),
+    }];
+    let now = 1_800_000_000_000;
+    // 한도에서 잘림: 끝까지 온 두 개만
+    let cut = r#"Sure! ```json
+{"posts":[{"author":"Seraphina","caption":"하나","minutesAgo":1},
+ {"author":"Cafe","caption":"둘, {괄호} 포함","minutesAgo":2},
+ {"author":"Seraphina","caption":"셋인데 잘"#;
+    let items = parse_posts(cut, "instagram", "persona", "min", "Min", &accounts, now).unwrap();
+    assert_eq!(items.iter().map(|(p, _)| p.caption.as_str()).collect::<Vec<_>>(), ["하나", "둘, {괄호} 포함"]);
+    // JSON 뒤에 덧붙인 말
+    let chatty = r#"{"posts":[{"author":"Seraphina","caption":"끝"}]} 이렇게 만들었어요 :)"#;
+    assert_eq!(parse_posts(chatty, "instagram", "persona", "min", "Min", &accounts, now).unwrap().len(), 1);
+    // JSON이 아예 없음 → 설명에 받은 글이 붙음
+    let e = parse_posts("죄송하지만 만들 수 없어요", "instagram", "persona", "min", "Min", &accounts, now).unwrap_err();
+    let r = explain(e, "죄송하지만 만들 수 없어요", false).to_response();
+    assert!(r.message.contains("JSON이 없음"), "{}", r.message);
+    assert_eq!(r.details.unwrap()["response"], "죄송하지만 만들 수 없어요");
+    // 잘렸으면 잘렸다고
+    let e = parse_posts("{\"posts\":[{\"author\":\"Sera", "instagram", "persona", "min", "Min", &accounts, now).unwrap_err();
+    assert!(explain(e, "x", true).to_response().message.contains("한도에서 잘려"));
+}
+
+#[test]
 fn handle_from_name() {
     assert_eq!(handle_of("Forest Cafe"), "forest_cafe");
     assert_eq!(handle_of("세라"), "세라");

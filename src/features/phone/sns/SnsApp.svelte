@@ -3,8 +3,9 @@
 	// 새로고침은 AI 한 번(누를 때만). 위의 칩 = 새로고침에 넣을 대화 — 눌러 끄면 그 대화는 읽지 않는다.
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { ChevronLeft, ImagePlus, Plus, RefreshCw, X } from "@lucide/svelte";
-	import { Avatar, Button, Input, Textarea } from "$shared/ui";
+	import { ChevronLeft, FileSearch, ImagePlus, Plus, RefreshCw, X } from "@lucide/svelte";
+	import { Avatar, Button, Dialog, Input, Spinner, Textarea } from "$shared/ui";
+	import type { SnsPreview } from "$ipc/bindings";
 	import { call, commands } from "$shared/ipc/client";
 	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { fileSrc } from "$shared/ipc/file";
@@ -26,6 +27,15 @@
 	});
 	// 새로고침 때 모두 그리기 (5-M-2-4): 옵션 + 그림 생성·이미지 자동 생성이 켜졌을 때만
 	const drawAll = $derived(!!pluginSetting.value?.sns?.drawAll && plugins.on("imageauto") && plugins.on("imagegen"));
+
+	// ---- 보낼 내용 (5-M-9): 새로고침이 보낼 프롬프트 그대로, AI 호출 없음 ----
+	let previewOpen = $state(false);
+	let preview = $state<SnsPreview | null>(null);
+	async function openPreview() {
+		previewOpen = true;
+		preview = null;
+		preview = await call(commands.snsPreview(owner.kind, owner.id, snsFeed.exclude), { source: "sns" }).catch(() => null);
+	}
 
 	// ---- 화면 상태 ----
 	let account = $state<Author | null>(null);
@@ -104,6 +114,7 @@
 			<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (account ? (account = null) : onback())}><ChevronLeft /></button>
 			<h2 class="logo">{account ? account.name : $_("phoneSns.appName")}</h2>
 			{#if !account}
+				<button class="plain" aria-label={$_("phoneSns.previewAria")} title={$_("phoneSns.previewAria")} onclick={openPreview}><FileSearch /></button>
 				<button class="plain" aria-label={$_("phoneSns.newPost")} onclick={startNew}><Plus /></button>
 				<button class="plain" class:spin={snsFeed.refreshing} aria-label={$_("phoneSns.refresh")} title={$_("phoneSns.refreshCost")} disabled={snsFeed.refreshing} onclick={() => void snsFeed.refresh(drawAll)}><RefreshCw /></button>
 			{/if}
@@ -137,7 +148,33 @@
 	{/if}
 </div>
 
+<Dialog bind:open={previewOpen} title={$_("phoneSns.previewTitle")} size="lg">
+	{#if preview}
+		<p class="meta">{$_("phoneSns.previewMeta", { values: { tokens: preview.tokens, max: preview.maxTokens, n: preview.used.length } })}</p>
+		<pre class="prompt">{preview.prompt}</pre>
+	{:else}
+		<Spinner />
+	{/if}
+</Dialog>
+
 <style>
+	.meta {
+		margin: 0 0 var(--space-2);
+		font-size: var(--text-xs);
+		color: var(--text-muted);
+	}
+	.prompt {
+		margin: 0;
+		max-height: 60vh;
+		overflow: auto;
+		padding: var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		font-size: var(--text-xs);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
 	.sns {
 		--sns-line: color-mix(in srgb, currentColor 12%, transparent);
 		--sns-faint: color-mix(in srgb, currentColor 55%, transparent);
