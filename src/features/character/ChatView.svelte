@@ -11,7 +11,7 @@
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { onDestroy, tick, untrack } from "svelte";
 	import { silentSend } from "$app/silentSend.svelte";
-	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable, Smartphone, ArrowRightLeft } from "@lucide/svelte";
+	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable, Smartphone, ArrowRightLeft, CalendarClock } from "@lucide/svelte";
 	import MoveConvDialog from "./MoveConvDialog.svelte";
 	import { switchSides, takeFirstReply } from "$features/phone/switch.svelte";
 	import { bookmarks, bookmarksOf, type ChatBookmark } from "./bookmarks";
@@ -153,6 +153,8 @@
 			{ id: "assets", label: $_("chatView.tabAssets"), icon: Images },
 			...(plugins.on("slash") ? [{ id: "quickreply", label: $_("chatView.tabQuickReply"), icon: Zap }] : []),
 			...(plugins.on("status") ? [{ id: "status", label: $_("chatView.tabStatus"), icon: Variable }] : []),
+			// 일과 (5-O-6-1, ADR-041 ⑥): 스케줄 기능이 켜졌을 때 그 대화 캐릭터의 일과
+			...(plugins.on("schedule") ? [{ id: "schedule", label: $_("chatView.tabSchedule"), icon: CalendarClock }] : []),
 			{ id: "theme", label: $_("chatView.tabTheme"), icon: Palette },
 		]),
 	);

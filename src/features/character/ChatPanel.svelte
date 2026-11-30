@@ -50,6 +50,7 @@
 	import ThemePanel from "./ThemePanel.svelte";
 	import SentPromptDialog from "./SentPromptDialog.svelte";
 	import WorldInfoHits from "./WorldInfoHits.svelte";
+	import ScheduleCard from "$features/phone/ScheduleCard.svelte";
 	import type { WorldInfoHit } from "$ipc/bindings";
 
 	interface Props {
@@ -578,7 +579,15 @@
 </script>
 
 
-	{#if panel.tab === "theme"}
+	{#if panel.tab === "schedule" && plugins.on("schedule")}
+		<!-- 일과 (5-O-6-1): 오늘 일과·지금 상태 (폰 프로필과 같은 카드, 선톡 칸은 폰에서만) -->
+		<div class="panel-body">
+			<section>
+				<h4>{$_("phoneUi.scheduleOf", { values: { name: library.character(conv.characterId)?.name ?? "" } })}</h4>
+				<ScheduleCard characterId={conv.characterId} />
+			</section>
+		</div>
+	{:else if panel.tab === "theme"}
 		<ThemePanel />
 	{:else if panel.tab === "quickreply" && draft}
 		<div class="panel-body">

@@ -191,7 +191,8 @@
 		"regenLastMenu": "Regenerate Last Reply",
 		"multiDeleteMenu": "Delete Multiple Messages",
 		"sidePanelAria": "Chat panel",
-		"silentSaved": "Sent quietly (no reply requested)"
+		"silentSaved": "Sent quietly (no reply requested)",
+		"tabSchedule": "Schedule"
 	},
 	"chatPanel": {
 		"appDefault": "App Default",
