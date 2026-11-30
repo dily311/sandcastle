@@ -420,6 +420,10 @@
 		"locationPlaceholder": "Location (optional)",
 		"deleteTitle": "Delete post",
 		"deleteMsg": "This post and its comments move to the trash.",
-		"deleted": "Moved to trash"
+		"deleted": "Moved to trash",
+		"draw": "Draw this photo",
+		"drawCost": "Costs one image",
+		"drawAll": "Draw all on refresh",
+		"drawAllCost": "When on, each refresh costs one image per post."
 	}
 }

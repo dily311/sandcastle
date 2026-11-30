@@ -12,13 +12,20 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import type { SnsPost } from "$ipc/bindings";
 	import { lookup, type Who } from "../phone.svelte";
+	import { plugins } from "$shared/stores/plugins.svelte";
+	import { pluginSetting } from "$shared/stores/aiTools.svelte";
 	import { SNS_APP, snsFeed, type Author } from "./feed.svelte";
 	import SnsPostCard from "./SnsPostCard.svelte";
 
 	let { owner, onback }: { owner: Who; onback: () => void } = $props();
 	const me = $derived.by<Author>(() => ({ kind: owner.kind, id: owner.id, name: lookup(owner)?.name ?? "" }));
 
-	onMount(() => void snsFeed.load(owner));
+	onMount(() => {
+		void snsFeed.load(owner);
+		if (!pluginSetting.value) void pluginSetting.load();
+	});
+	// 새로고침 때 모두 그리기 (5-M-2-4): 옵션 + 그림 생성·이미지 자동 생성이 켜졌을 때만
+	const drawAll = $derived(!!pluginSetting.value?.sns?.drawAll && plugins.on("imageauto") && plugins.on("imagegen"));
 
 	// ---- 화면 상태 ----
 	let account = $state<Author | null>(null);
@@ -96,7 +103,7 @@
 			<h2 class="logo">{account ? account.name : $_("phoneSns.appName")}</h2>
 			{#if !account}
 				<button class="plain" aria-label={$_("phoneSns.newPost")} onclick={startNew}><Plus /></button>
-				<button class="plain" class:spin={snsFeed.refreshing} aria-label={$_("phoneSns.refresh")} title={$_("phoneSns.refreshCost")} disabled={snsFeed.refreshing} onclick={() => void snsFeed.refresh()}><RefreshCw /></button>
+				<button class="plain" class:spin={snsFeed.refreshing} aria-label={$_("phoneSns.refresh")} title={$_("phoneSns.refreshCost")} disabled={snsFeed.refreshing} onclick={() => void snsFeed.refresh(drawAll)}><RefreshCw /></button>
 			{/if}
 		</div>
 

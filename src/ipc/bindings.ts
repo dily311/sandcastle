@@ -5854,12 +5854,16 @@ export type SnsSetting = SnsSetting_Serialize | SnsSetting_Deserialize;
 export type SnsSetting_Deserialize = {
 	/**  새로고침 한 번의 게시물 수 (5~15) */
 	feedCount?: number,
+	/**  새로고침 때 모든 게시물 그림을 그림 (5-M-2-4). 기본 꺼짐 — 이미지 자동 생성이 켜졌을 때만 쓰임, 게시물마다 이미지 요금 */
+	drawAll?: boolean,
 };
 
 /**  폰 SNS 옵션 */
 export type SnsSetting_Serialize = {
 	/**  새로고침 한 번의 게시물 수 (5~15) */
 	feedCount: number,
+	/**  새로고침 때 모든 게시물 그림을 그림 (5-M-2-4). 기본 꺼짐 — 이미지 자동 생성이 켜졌을 때만 쓰임, 게시물마다 이미지 요금 */
+	drawAll: boolean,
 };
 
 /**  프롬프트에 넣을 수 있는 대화 하나 (화면의 칩) */

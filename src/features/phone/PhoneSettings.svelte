@@ -257,6 +257,14 @@
 				<span>{$_("phoneSns.feedCount")}</span>
 				<Input type="number" min="5" max="15" value={String(plug?.sns?.feedCount ?? 10)} aria-label={$_("phoneSns.feedCount")} onchange={(e) => save("sns", { feedCount: clampInt(e.currentTarget.value, 5, 15, 10) })} />
 			</label>
+			{#if plugins.on("imageauto") && plugins.on("imagegen")}
+				<!-- 새로고침 때 모두 그리기 (5-M-2-4): 기본 꺼짐, 새로고침마다 게시물 수만큼 이미지 요금 -->
+				<div class="row-toggle">
+					<span>{$_("phoneSns.drawAll")}</span>
+					<Switch checked={!!plug?.sns?.drawAll} label={$_("phoneSns.drawAll")} hideLabel onchange={(v) => save("sns", { drawAll: v })} />
+				</div>
+				<p class="hint">{$_("phoneSns.drawAllCost")}</p>
+			{/if}
 			<PromptSlotEditor key="snsInstagram" desc={$_("phoneExtra.snsPromptDesc")} vars={"{{owner}} · {{count}}"} />
 		</section>
 	{/if}

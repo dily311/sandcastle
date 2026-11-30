@@ -420,6 +420,10 @@
 		"locationPlaceholder": "위치 (선택)",
 		"deleteTitle": "게시물 지우기",
 		"deleteMsg": "이 게시물과 댓글을 휴지통으로 옮겨요.",
-		"deleted": "휴지통으로 옮겼어요"
+		"deleted": "휴지통으로 옮겼어요",
+		"draw": "이 사진 그리기",
+		"drawCost": "그림 한 장의 이미지 요금",
+		"drawAll": "새로고침 때 모두 그리기",
+		"drawAllCost": "켜면 새로고침마다 게시물 수만큼 이미지 요금이 들어요."
 	}
 }

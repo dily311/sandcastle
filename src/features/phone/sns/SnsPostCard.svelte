@@ -1,8 +1,9 @@
 <script lang="ts">
 	// 피드의 게시물 하나 (5-M-2-3): 올린 사람·그림(없으면 그림 설명 카드)·좋아요·글·댓글
 	import { _ } from "svelte-i18n";
-	import { Ellipsis, Heart, MessageCircle, Send } from "@lucide/svelte";
-	import { Avatar, ContextMenu, type MenuItem } from "$shared/ui";
+	import { Ellipsis, Heart, MessageCircle, Send, Sparkles } from "@lucide/svelte";
+	import { Avatar, Button, ContextMenu, type MenuItem } from "$shared/ui";
+	import { plugins } from "$shared/stores/plugins.svelte";
 	import { fileSrc } from "$shared/ipc/file";
 	import { relative } from "$shared/time";
 	import type { SnsPost } from "$ipc/bindings";
@@ -60,8 +61,13 @@
 	{#if post.imagePath}
 		<img class="photo" src={fileSrc(post.imagePath)} alt={post.imagePrompt || post.caption} loading="lazy" />
 	{:else if post.imagePrompt}
-		<!-- 그림 설명 카드 (ADR-040 ④) — 그리기는 5-M-2-4 -->
-		<div class="photo text-photo"><p>{post.imagePrompt}</p></div>
+		<!-- 그림 설명 카드 (ADR-040 ④): 그림 생성이 켜졌으면 눌러서 한 장 그리기 (이미지 요금 1회) -->
+		<div class="photo text-photo">
+			<p>{post.imagePrompt}</p>
+			{#if plugins.on("imagegen")}
+				<Button size="sm" variant="secondary" loading={!!snsFeed.drawing[post.id]} title={$_("phoneSns.drawCost")} onclick={() => void snsFeed.draw(post)}>{#snippet icon()}<Sparkles />{/snippet}{$_("phoneSns.draw")}</Button>
+			{/if}
+		</div>
 	{/if}
 
 	<div class="acts">
@@ -156,8 +162,11 @@
 		display: block;
 	}
 	.text-photo {
-		display: grid;
-		place-items: center;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 14px;
 		padding: 24px;
 		background: var(--sns-card);
 	}

@@ -28,6 +28,8 @@ class SnsFeed {
 	used = $state<string[] | null>(null);
 	loading = $state(false);
 	refreshing = $state(false);
+	/** 그리는 중인 게시물 id */
+	drawing = $state<Record<string, boolean>>({});
 	private excludeAll = $state<Record<string, string[]>>(loadExclude());
 
 	private get key() {
@@ -57,18 +59,39 @@ class SnsFeed {
 		}
 	}
 
-	/** 새로고침 (AI 한 번 — 누른 것이 실행 주체) */
-	async refresh() {
+	/** 새로고침 (AI 한 번 — 누른 것이 실행 주체). `drawAll`이면 새 게시물 그림을 하나씩 그린다(게시물마다 이미지 요금) */
+	async refresh(drawAll = false) {
 		const o = this.owner;
 		if (!o || this.refreshing) return;
 		this.refreshing = true;
+		let fresh: SnsPost[] = [];
 		try {
 			const r = await call(commands.snsRefresh(SNS_APP, o.kind, o.id, this.exclude), src);
 			if (this.owner !== o) return;
+			fresh = r.posts;
 			this.posts = [...r.posts, ...this.posts];
 			this.used = r.used.map((s) => s.conversationId);
 		} finally {
 			this.refreshing = false;
+		}
+		// 하나가 실패하면 나머지는 그리지 않는다 (자동 재시도 없음)
+		if (drawAll) for (const p of fresh) if (p.imagePrompt.trim() && !(await this.draw(p))) break;
+	}
+
+	/** 그림 설명으로 그 게시물 그림 한 장 (그림 생성, 이미지 요금 1회). 폰 주인 사진첩에도 남는다 */
+	async draw(p: SnsPost): Promise<boolean> {
+		const o = this.owner;
+		if (!o || this.drawing[p.id] || !p.imagePrompt.trim()) return false;
+		this.drawing[p.id] = true;
+		try {
+			const img = await call(commands.generateImageFromPrompt(p.imagePrompt, false, "phone", null, `${o.kind}:${o.id}`), src);
+			const cur = this.posts.find((x) => x.id === p.id) ?? p;
+			await this.save({ ...toInput(cur), imagePath: img.path });
+			return true;
+		} catch {
+			return false;
+		} finally {
+			delete this.drawing[p.id];
 		}
 	}
 
@@ -102,6 +125,28 @@ class SnsFeed {
 		const cur = this.posts.find((x) => x.id === p.id);
 		if (cur) cur.comments = cur.comments.filter((x) => x.id !== c.id);
 	}
+}
+
+/** 저장된 게시물 → 고칠 입력 */
+export function toInput(p: SnsPost): SnsPostInput {
+	return {
+		id: p.id,
+		app: p.app,
+		ownerKind: p.ownerKind,
+		ownerId: p.ownerId,
+		authorKind: p.authorKind,
+		authorId: p.authorId ?? null,
+		authorName: p.authorName,
+		handle: p.handle,
+		caption: p.caption,
+		imagePrompt: p.imagePrompt,
+		imagePath: p.imagePath ?? null,
+		location: p.location,
+		likes: p.likes,
+		liked: p.liked,
+		meta: p.meta ?? null,
+		createdAt: p.createdAt,
+	};
 }
 
 export const snsFeed = new SnsFeed();
