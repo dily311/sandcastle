@@ -550,6 +550,8 @@ impl Default for SnsSetting {
 pub struct ScheduleSetting {
     /// 대화 중 AI가 일과를 고침 (ADR-038 ⑤): 오늘 잠깐 바꾸기, 생활이 바뀌면 주간 일과. 기본 꺼짐
     pub ai_edit: bool,
+    /// 대화 중 AI가 약속을 기록 (5-O-6-3, ADR-041 ⑥): 약속을 정하면 응답 끝 태그. 기본 꺼짐 (응답마다 지시 토큰)
+    pub ai_appointments: bool,
 }
 
 /// 상태창·변수 플러그인 설정

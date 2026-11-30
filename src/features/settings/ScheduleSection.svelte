@@ -19,6 +19,10 @@
 			<Row label={$_("settings.scheduleSec.aiEdit")} desc={$_("settings.scheduleSec.aiEditDesc")}>
 				<Switch checked={!!cur.schedule?.aiEdit} label={$_("settings.scheduleSec.aiEdit")} hideLabel onchange={(v) => save("schedule", { aiEdit: v })} />
 			</Row>
+			<!-- AI가 약속을 기록 (5-O-6-3) -->
+			<Row label={$_("settings.scheduleSec.aiAppointments")} desc={$_("settings.scheduleSec.aiAppointmentsDesc")}>
+				<Switch checked={!!cur.schedule?.aiAppointments} label={$_("settings.scheduleSec.aiAppointments")} hideLabel onchange={(v) => save("schedule", { aiAppointments: v })} />
+			</Row>
 		</Group>
 		<Group title={$_("settings.scheduleSec.promptGroup")}>
 			<PromptSlotEditor key="schedule" desc={$_("settings.scheduleSec.promptDesc")} vars={"{{char}} · {{description}}"} />

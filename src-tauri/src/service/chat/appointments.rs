@@ -47,6 +47,63 @@ pub async fn rule_for(db: &SqlitePool, character_id: &str, persona_id: &str, cha
     rule(&list, chrono::Utc::now().timestamp_millis(), char_name, user_name)
 }
 
+/// AI가 약속을 기록하는 지시 (5-O-6-3): 옵션이 켜졌을 때 응답 규칙 끝에. 상대적인 날("내일")을 풀 수 있게 지금 시각을 같이
+pub fn ai_rule(char_name: &str, user_name: &str, now: i64) -> String {
+    format!(
+        "[Recording appointments]\nIf in this reply {char_name} and {user_name} clearly agree to meet or do something at a specific time, add at the very end: <appointment at=\"YYYY-MM-DD HH:MM\">short description</appointment>. Now is {}; resolve words like \"tomorrow\" from it. Only for a clear agreement, at most once. Never mention the tag.",
+        when(now)
+    )
+}
+
+/// 응답에서 약속 태그를 뗀다 (본문, [(시각 ms, 내용)]). 시각을 읽지 못한 태그는 버린다
+pub fn take_tags(text: &str) -> (String, Vec<(i64, String)>) {
+    const OPEN: &str = "<appointment";
+    const CLOSE: &str = "</appointment>";
+    let mut out = String::with_capacity(text.len());
+    let mut found = vec![];
+    let mut rest = text;
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let Some(i) = lower.find(OPEN) else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..i]);
+        let after = &rest[i..];
+        let lower_after = &lower[i..];
+        let Some(gt) = after.find('>') else { break };
+        let head = &after[..gt];
+        let (body, next) = match lower_after.find(CLOSE) {
+            Some(j) if j > gt => (&after[gt + 1..j], &after[j + CLOSE.len()..]),
+            _ => (&after[gt + 1..], ""),
+        };
+        let at = head
+            .split("at=")
+            .nth(1)
+            .map(|v| {
+                v.trim()
+                    .trim_start_matches(['"', '\''])
+                    .split(['"', '\''])
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string()
+            })
+            .and_then(|v| chrono::NaiveDateTime::parse_from_str(&v, "%Y-%m-%d %H:%M").ok())
+            .and_then(|t| chrono::TimeZone::from_local_datetime(&chrono::Local, &t).single())
+            .map(|t| t.timestamp_millis());
+        let title = body.trim();
+        if let (Some(at), false) = (at, title.is_empty()) {
+            found.push((at, title.to_string()));
+        }
+        rest = next;
+    }
+    if found.is_empty() && !text.to_ascii_lowercase().contains(OPEN) {
+        return (text.to_string(), found);
+    }
+    (out.trim_end().to_string(), found)
+}
+
 #[cfg(test)]
 mod tests {
     use sqlx::sqlite::SqlitePoolOptions;
@@ -106,5 +163,20 @@ mod tests {
 
         assert!(delete_appointments(&db, &old).await.unwrap());
         assert!(rule(&[], now, "S", "M").is_none());
+    }
+
+    /// 5-O-6-3: AI 약속 태그 떼기
+    #[test]
+    fn takes_appointment_tags() {
+        let (body, found) = take_tags("좋아, 내일 7시에 역 앞에서!\n<appointment at=\"2026-12-01 19:00\">역 앞에서 만나기</appointment>");
+        assert_eq!(body, "좋아, 내일 7시에 역 앞에서!");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1, "역 앞에서 만나기");
+        let t = chrono::DateTime::from_timestamp_millis(found[0].0).unwrap().with_timezone(&chrono::Local);
+        assert_eq!(t.format("%Y-%m-%d %H:%M").to_string(), "2026-12-01 19:00");
+        // 시각을 못 읽으면 버리되 태그는 뗌
+        assert_eq!(take_tags("응 <APPOINTMENT at='언젠가'>뭔가</APPOINTMENT>"), ("응".to_string(), vec![]));
+        assert_eq!(take_tags("태그 없음"), ("태그 없음".to_string(), vec![]));
+        assert!(ai_rule("Sera", "Min", 1_800_000_000_000).contains("<appointment at="));
     }
 }

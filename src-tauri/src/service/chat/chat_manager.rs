@@ -1366,6 +1366,15 @@ impl ChatManager {
                 .unwrap_or(false);
         let schedule_wm = super::schedule::now_week_minute();
         let schedule_rule = schedule_edit.then(|| super::schedule_edit::rule(&other.name, &life_sched.slots, &life_sched.status(schedule_wm, now_ms())));
+        // AI가 약속을 기록 (5-O-6-3, ADR-041 ⑥): 스케줄 기능 + 옵션 + 캐릭터와 페르소나 사이
+        let appointment_rule = (other.kind == "character"
+            && me.kind == "persona"
+            && crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SCHEDULE)
+            && app
+                .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+                .and_then(|s| s.0.lock().ok().map(|g| g.schedule.ai_appointments))
+                .unwrap_or(false))
+        .then(|| super::appointments::ai_rule(&other.name, &me.name, now_ms()));
         let life = super::phone_life::load(
             reply_life || matches!(kind, TurnKind::Proactive { .. }),
             db,
@@ -1454,6 +1463,9 @@ impl ChatManager {
             None => {}
         }
         if let Some(r) = &schedule_rule {
+            context.system_rules.push(r.clone());
+        }
+        if let Some(r) = &appointment_rule {
             context.system_rules.push(r.clone());
         }
         // 폰 메신저 부가 기능 규칙 (5-K, ADR-039): 송금·이모티콘. 폰 대화에서만
@@ -1732,6 +1744,12 @@ impl ChatManager {
         } else {
             (content, None)
         };
+        // 약속 태그 (5-O-6-3): 옵션이 켜졌을 때만 떼고, 응답을 저장한 뒤 약속으로
+        let (content, new_appointments) = if appointment_rule.is_some() {
+            super::appointments::take_tags(&content)
+        } else {
+            (content, vec![])
+        };
         // 송금 받기·돌려주기 태그 (5-K-2): 폰 대화에서만
         let (content, transfer_action) = if phone_mode {
             super::phone_extras::take_tags(&content)
@@ -1876,6 +1894,22 @@ impl ChatManager {
         // AI의 송금 받기·돌려주기 (5-K-2): 내 마지막 대기 송금에
         if let Err(err) = super::phone_extras::apply_action(db, conversation_id, transfer_action).await {
             eprintln!("[phone] 송금 상태를 바꾸지 못함: {err}");
+        }
+        // AI가 정한 약속 (5-O-6-3): 실패해도 응답은 그대로
+        for (at, title) in &new_appointments {
+            let input = crate::models::appointment::AppointmentInput {
+                id: None,
+                character_id: other.id.clone(),
+                persona_id: me.id.clone(),
+                at: *at,
+                title: title.clone(),
+                status: "planned".into(),
+                source: "ai".into(),
+                conversation_id: Some(conversation_id.to_string()),
+            };
+            if let Err(err) = crate::db::appointment::upsert_appointments(db, &input).await {
+                eprintln!("[schedule] 약속을 적지 못함: {err}");
+            }
         }
         // AI 일과 고치기 (5-J-5): 오늘 잠깐 바꾸기, 주간 일과(이전 일과 보관). 실패해도 응답은 그대로
         if let Some(e) = &schedule_edits {
