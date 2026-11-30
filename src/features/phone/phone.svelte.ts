@@ -39,32 +39,8 @@ export function wallpaperCss(value: string | null | undefined): string {
 	return url ? `center / cover no-repeat url("${url.replace(/"/g, "%22")}")` : WALLPAPERS.sea;
 }
 
-export interface PhonePostComment {
-	id: string;
-	author: string;
-	text: string;
-}
-
-export interface PhonePost {
-	id: string;
-	caption: string;
-	image?: string | null;
-	location?: string;
-	date: string;
-	likes: number;
-	liked?: boolean;
-	comments: PhonePostComment[];
-	mood?: string;
-}
-
 export interface PhoneProfileData {
-	handle: string;
 	status: string;
-	bio: string;
-	link: string;
-	followers: string;
-	following: string;
-	posts: PhonePost[];
 	/** 카카오톡 스타일 프로필 배경 이미지 경로 (없으면 기본 그라데이션) */
 	coverImage?: string | null;
 	/** 카카오톡 스타일 프로필 상단 플로팅 메모 문구 */

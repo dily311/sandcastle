@@ -60,13 +60,7 @@
 	const stored = $derived(phone.getProfile(target.key));
 	const profile = $derived<PhoneProfileData>(
 		stored ?? {
-			handle: target.name.toLowerCase().replace(/\s+/g, "_") || "user",
 			status: contactStatus,
-			bio: "",
-			link: "",
-			followers: "0",
-			following: "0",
-			posts: [],
 			coverImage: null,
 			note: "",
 			bgmTitle: "",

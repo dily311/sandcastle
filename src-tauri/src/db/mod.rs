@@ -16,6 +16,7 @@ pub mod phone;
 pub mod quick_reply;
 pub mod regex;
 pub mod schema;
+pub mod sns;
 pub mod translation;
 pub mod usage;
 pub mod widget;

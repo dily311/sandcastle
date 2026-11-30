@@ -116,6 +116,18 @@ export const commands = {
 	setPhoneLinkOn: (conversationId: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_link_on", { conversationId, on }, options),
 	/**  이을 수 있는 상대 대화 목록 */
 	listPhoneLinkCandidates: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize[]>("list_phone_link_candidates", { conversationId }, options),
+	/**  그 앱·폰 주인의 게시물 (새것부터, 댓글 포함) */
+	listSnsPosts: (snsApp: string, ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize[]>("list_sns_posts", { snsApp, ownerKind, ownerId }, options),
+	/**  게시물 쓰기·고치기 (id가 있으면 고침) */
+	saveSnsPost: (input: SnsPostInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize>("save_sns_post", { input }, options),
+	/**  게시물 지우기 → 휴지통 (댓글도 같이, 되살릴 수 있음) */
+	deleteSnsPost: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<TrashItem>("delete_sns_post", { id }, options),
+	/**  좋아요 (AI를 부르지 않음) */
+	setSnsPostLiked: (id: string, liked: boolean, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize>("set_sns_post_liked", { id, liked }, options),
+	/**  댓글 쓰기·고치기 */
+	saveSnsComment: (input: SnsCommentInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SnsComment_Serialize>("save_sns_comment", { input }, options),
+	/**  댓글 지우기 (화면에서 확인을 받음) */
+	deleteSnsComment: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("delete_sns_comment", { id }, options),
 	/**
 	 *  넘어가기 요약 (5-M-6-1, ADR-034 추가 5-M-6): 떠나는 대화(`conversation_id`)에서 그사이 일을 요약해 이어진 상대 대화에 둔다.
 	 *  사용자가 넘어가기를 누를 때만 부른다(요금, 작업 하나). 그사이 대화가 없으면 AI를 부르지 않고 null
@@ -5670,6 +5682,148 @@ export type SlashGenResult = {
 	prompt: Value,
 };
 
+export type SnsComment = SnsComment_Serialize | SnsComment_Deserialize;
+
+export type SnsCommentInput = SnsCommentInput_Serialize | SnsCommentInput_Deserialize;
+
+export type SnsCommentInput_Deserialize = {
+	/**  없으면 새로 만든다 */
+	id?: string | null,
+	postId: string,
+	authorKind: string,
+	authorId?: string | null,
+	authorName: string,
+	text: string,
+	/**  없으면 지금 */
+	createdAt?: number | null,
+};
+
+export type SnsCommentInput_Serialize = {
+	/**  없으면 새로 만든다 */
+	id: string | null,
+	postId: string,
+	authorKind: string,
+	authorId: string | null,
+	authorName: string,
+	text: string,
+	/**  없으면 지금 */
+	createdAt: number | null,
+};
+
+export type SnsComment_Deserialize = {
+	id: string,
+	postId: string,
+	authorKind: string,
+	authorId?: string | null,
+	authorName: string,
+	text: string,
+	createdAt: number,
+	updatedAt: number,
+};
+
+export type SnsComment_Serialize = {
+	id: string,
+	postId: string,
+	authorKind: string,
+	authorId: string | null,
+	authorName: string,
+	text: string,
+	createdAt: number,
+	updatedAt: number,
+};
+
+export type SnsPost = SnsPost_Serialize | SnsPost_Deserialize;
+
+export type SnsPostInput = SnsPostInput_Serialize | SnsPostInput_Deserialize;
+
+export type SnsPostInput_Deserialize = {
+	/**  없으면 새로 만든다 */
+	id?: string | null,
+	app: string,
+	ownerKind: string,
+	ownerId: string,
+	authorKind: string,
+	authorId?: string | null,
+	authorName: string,
+	handle: string,
+	caption: string,
+	imagePrompt: string,
+	imagePath?: string | null,
+	location: string,
+	likes: number,
+	liked: boolean,
+	meta?: Value | null,
+	/**  없으면 지금 (고칠 때는 원래 시각을 둔다) */
+	createdAt?: number | null,
+};
+
+export type SnsPostInput_Serialize = {
+	/**  없으면 새로 만든다 */
+	id: string | null,
+	app: string,
+	ownerKind: string,
+	ownerId: string,
+	authorKind: string,
+	authorId: string | null,
+	authorName: string,
+	handle: string,
+	caption: string,
+	imagePrompt: string,
+	imagePath: string | null,
+	location: string,
+	likes: number,
+	liked: boolean,
+	meta: Value | null,
+	/**  없으면 지금 (고칠 때는 원래 시각을 둔다) */
+	createdAt: number | null,
+};
+
+export type SnsPost_Deserialize = {
+	id: string,
+	app: string,
+	ownerKind: string,
+	ownerId: string,
+	authorKind: string,
+	authorId?: string | null,
+	authorName: string,
+	handle: string,
+	caption: string,
+	/**  그림 설명 (그림이 없으면 글 카드) */
+	imagePrompt: string,
+	imagePath?: string | null,
+	location: string,
+	likes: number,
+	liked: boolean,
+	meta?: Value | null,
+	createdAt: number,
+	updatedAt: number,
+	/**  오래된 것부터 */
+	comments: SnsComment_Deserialize[],
+};
+
+export type SnsPost_Serialize = {
+	id: string,
+	app: string,
+	ownerKind: string,
+	ownerId: string,
+	authorKind: string,
+	authorId: string | null,
+	authorName: string,
+	handle: string,
+	caption: string,
+	/**  그림 설명 (그림이 없으면 글 카드) */
+	imagePrompt: string,
+	imagePath: string | null,
+	location: string,
+	likes: number,
+	liked: boolean,
+	meta: Value | null,
+	createdAt: number,
+	updatedAt: number,
+	/**  오래된 것부터 */
+	comments: SnsComment_Serialize[],
+};
+
 /**  SillyTavern 가져오기·내보내기 실시간 진행률 (`st::progress` 이벤트 페이로드, 1-J-6) */
 export type StProgress = StProgress_Serialize | StProgress_Deserialize;
 
@@ -6576,7 +6730,9 @@ export type TrashItem = {
 
 export type TrashKind = "character" | "persona" | "conversation" | "worldinfo_book" | "prompt_preset" | "game" | "game_session" | 
 /**  커뮤니티 플러그인 (6-D-1) — 폴더 plugins/<id>와 기기 상태 */
-"user_plugin";
+"user_plugin" | 
+/**  폰 SNS 게시물 (5-M-2-1) — 댓글도 같이 */
+"sns_post";
 
 export type TtsSetting = TtsSetting_Serialize | TtsSetting_Deserialize;
 

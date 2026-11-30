@@ -37,6 +37,8 @@ pub enum TrashKind {
     GameSession,
     /// 커뮤니티 플러그인 (6-D-1) — 폴더 plugins/<id>와 기기 상태
     UserPlugin,
+    /// 폰 SNS 게시물 (5-M-2-1) — 댓글도 같이
+    SnsPost,
 }
 
 impl TrashKind {
@@ -50,6 +52,7 @@ impl TrashKind {
             Self::Game => "game_projects",
             Self::GameSession => "game_player_sessions",
             Self::UserPlugin => "user_plugins",
+            Self::SnsPost => "sns_posts",
         }
     }
     /// phone_links는 FK가 아니라 트리거로 지워진다(캐릭터·페르소나)
@@ -185,6 +188,15 @@ fn label_of(kind: TrashKind, row: &Map<String, Value>, game_title: Option<String
         TrashKind::Conversation => s("title"),
         TrashKind::Game => s("title"),
         TrashKind::GameSession => format!("{} 플레이 기록", game_title.unwrap_or_default()).trim().to_string(),
+        TrashKind::SnsPost => {
+            let c = s("caption");
+            let first: String = c.lines().next().unwrap_or("").chars().take(30).collect();
+            if first.is_empty() {
+                s("author_name")
+            } else {
+                first
+            }
+        }
         _ => s("name"),
     };
     if l.is_empty() {

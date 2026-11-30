@@ -11,6 +11,7 @@ pub mod quick_reply;
 pub mod regex;
 pub mod settings;
 pub mod slash;
+pub mod sns;
 pub mod summary;
 pub mod sync;
 pub mod task;
