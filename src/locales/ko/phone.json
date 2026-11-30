@@ -424,5 +424,23 @@
 		"dayPick": "요일 고르기",
 		"dayEmpty": "이 날은 일과가 없어 한가함",
 		"restorePrev": "AI가 고치기 전 일과로"
+	},
+	"phoneSwitch": {
+		"toPhone": "폰으로 이어 가기",
+		"toChat": "대화로 이어 가기",
+		"createPhoneTitle": "폰 대화를 만들까요?",
+		"createPhoneMsg": "{name}와(과)의 폰 대화를 만들어 이 대화와 연결해요.",
+		"createChatTitle": "새 대화를 만들까요?",
+		"createChatMsg": "{name}와(과)의 새 대화를 만들어 이 폰 대화와 연결해요.",
+		"createConfirm": "만들고 넘어가기",
+		"summarizing": "그사이 일을 요약하는 중…",
+		"summaryFailed": "요약하지 못해 최근 메시지만 넘겨요",
+		"handoffFromPhone": "폰에서 이어 온 장면",
+		"handoffFromChat": "대화에서 이어 온 장면",
+		"handoffAria": "이어 온 장면 요약",
+		"clearHandoff": "이어 온 요약 지우기",
+		"linkPhoneTitle": "폰 대화와 연결할까요?",
+		"linkPhoneMsg": "{name}와(과)의 폰 대화를 이 대화와 연결해요. 그 폰 대화가 다른 대화와 이어져 있었다면 그 연결은 풀려요.",
+		"linkConfirm": "연결하고 넘어가기"
 	}
 }

@@ -5,7 +5,8 @@
 	import { ensurePhoneOptions, phoneOptions } from "./phoneOptions.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openChatWindow } from "$app/windows/open";
-	import { Download, Images, Banknote, Scissors, Smile, Bell, BellOff, PenLine, Pin, Star, Undo2, Zap } from "@lucide/svelte";
+	import { switchSides } from "./switch.svelte";
+	import { Download, Footprints, Images, Banknote, Scissors, Smile, Bell, BellOff, PenLine, Pin, Star, Undo2, Zap } from "@lucide/svelte";
 	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
 	import StickerPicker from "./StickerPicker.svelte";
 	import { stickerLine, type Sticker } from "./stickers.svelte";
@@ -679,6 +680,8 @@
 				{ label: $_("phoneUi.regenLastMenu"), icon: RefreshCw, disabled: session.busy || !lastAi || session.last?.id !== lastAi.id, onselect: again },
 				{ label: novelView ? $_("phoneUi.toMessengerView") : $_("phoneUi.toNovelView"), icon: novelView ? MessageCircle : BookOpen, separator: true, onselect: () => (novelView = !novelView) },
 				{ label: $_("phoneUi.captureMenu"), icon: Scissors, disabled: novelView, onselect: () => ((capturing = true), (picked = {})) },
+				// 대화로 이어 가기 (5-M-6-2): 이어진 일반 대화로, 그사이 일을 요약해 건넴
+				{ label: $_("phoneSwitch.toChat"), icon: Footprints, separator: true, onselect: () => void switchSides(conv) },
 				{
 					label: $_("phoneUi.moveToChatTab"),
 					icon: ExternalLink,

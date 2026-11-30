@@ -197,11 +197,12 @@ class Library {
 	}
 
 	/** 폰 대화: 페르소나(폰 주인)와 캐릭터 한 쌍에 하나. 첫 인사 없이 빈 대화로 시작 */
+	/** 페르소나 폰에서 이 캐릭터와의 대화 (캐릭터 폰 대화(meta.phone)는 빼고) */
+	findPhoneConversation(personaId: string, charId: string): Conversation | undefined {
+		return this.conversations.find((c) => c.mode === "phone" && c.personaId === personaId && c.characterId === charId && !(c.meta as { phone?: unknown } | null)?.phone);
+	}
 	async phoneConversation(personaId: string, charId: string): Promise<Conversation> {
-		// 캐릭터 폰 대화(meta.phone)는 빼고
-		const found = this.conversations.find(
-			(c) => c.mode === "phone" && c.personaId === personaId && c.characterId === charId && !(c.meta as { phone?: unknown } | null)?.phone,
-		);
+		const found = this.findPhoneConversation(personaId, charId);
 		if (found) return found;
 		const ch = this.character(charId);
 		const conv = await call(

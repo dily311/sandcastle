@@ -424,5 +424,23 @@
 		"dayPick": "Pick a day",
 		"dayEmpty": "Nothing scheduled; free all day",
 		"restorePrev": "Back to the schedule before AI changes"
+	},
+	"phoneSwitch": {
+		"toPhone": "Continue on phone",
+		"toChat": "Continue in chat",
+		"createPhoneTitle": "Create a phone chat?",
+		"createPhoneMsg": "A phone chat with {name} will be created and linked to this chat.",
+		"createChatTitle": "Create a new chat?",
+		"createChatMsg": "A new chat with {name} will be created and linked to this phone chat.",
+		"createConfirm": "Create and switch",
+		"summarizing": "Summarizing what happened…",
+		"summaryFailed": "Couldn't summarize — only recent messages carry over",
+		"handoffFromPhone": "Scene carried over from the phone",
+		"handoffFromChat": "Scene carried over from the chat",
+		"handoffAria": "Carried-over scene summary",
+		"clearHandoff": "Clear carried-over summary",
+		"linkPhoneTitle": "Link the phone chat?",
+		"linkPhoneMsg": "Your phone chat with {name} will be linked to this chat. If it was linked to another chat, that link is removed.",
+		"linkConfirm": "Link and switch"
 	}
 }

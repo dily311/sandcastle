@@ -4,8 +4,9 @@
 	// - 연결된 대화로 이동, 지금 프리셋에 {{phone_link}} 자리가 없으면 안내
 	// - 폰 방에서: 이야기 시각(짝 일반 대화의 datetime 변수)을 보이고 고치면 그 변수에 씀 (ⓑ)
 	import { _ } from "svelte-i18n";
-	import { ExternalLink } from "@lucide/svelte";
-	import { IconButton, Input, Select, Switch } from "$shared/ui";
+	import { ExternalLink, Trash2 } from "@lucide/svelte";
+	import { IconButton, Input, Select, Switch, Textarea } from "$shared/ui";
+	import { handoffOf } from "$features/phone/switch.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { nav } from "$app/nav.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
@@ -64,6 +65,13 @@
 		void nav.go(p.mode === "phone" ? { page: "phone", app: "messages", convId: p.id } : { page: "character", charId: p.characterId, convId: p.id });
 	}
 
+	// ---- 이어 온 장면 (5-M-6-2): 짝에서 넘어올 때 받은 요약. 연결 글 맨 앞에 들어감 ----
+	const handoff = $derived.by(() => {
+		const h = handoffOf(conv);
+		return h && partner && h.from === (partner.mode === "phone" ? "phone" : "chat") ? h : null;
+	});
+	const editHandoff = (text: string) => apply(commands.setPhoneHandoff(conv.id, text), []);
+
 	// ---- 이야기 시각 (폰 방에서만, AI 변수가 켜졌고 짝 일반 대화 캐릭터에 datetime이 있을 때) ----
 	const aiVars = $derived(plugins.on("status") && !!pluginSetting.value?.status?.aiVars);
 	const chatSide = $derived(conv.mode === "phone" && aiVars ? partner : undefined);
@@ -99,6 +107,15 @@
 		{/if}
 		{#if partner}
 			<UtilMacroNote presetId={preset} macro="phone_link" />
+			{#if handoff}
+				<div class="handoff">
+					<div class="h-head">
+						<span>{$_(handoff.from === "phone" ? "phoneSwitch.handoffFromPhone" : "phoneSwitch.handoffFromChat")}</span>
+						<IconButton label={$_("phoneSwitch.clearHandoff")} size="sm" onclick={() => void editHandoff("")}><Trash2 /></IconButton>
+					</div>
+					<Textarea value={handoff.text} rows={3} aria-label={$_("phoneSwitch.handoffAria")} onchange={(e) => void editHandoff(e.currentTarget.value)} />
+				</div>
+			{/if}
 			{#if clockDef}
 				<label class="clock">
 					<span>{$_("chatPanel.phoneLinkClockLabel")}</span>
@@ -134,5 +151,17 @@
 	}
 	.faint {
 		margin: 0;
+	}
+	.handoff {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.h-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		color: var(--text-muted);
+		font-size: var(--text-xs);
 	}
 </style>
