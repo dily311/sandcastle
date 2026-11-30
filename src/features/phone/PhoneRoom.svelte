@@ -5,14 +5,14 @@
 	import { ensurePhoneOptions, phoneOptions } from "./phoneOptions.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openChatWindow } from "$app/windows/open";
-	import { Banknote, Scissors, Smile, Bell, BellOff, PenLine, Pin, Star, Undo2, Zap } from "@lucide/svelte";
+	import { Download, Images, Banknote, Scissors, Smile, Bell, BellOff, PenLine, Pin, Star, Undo2, Zap } from "@lucide/svelte";
 	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
 	import StickerPicker from "./StickerPicker.svelte";
 	import { stickerLine, type Sticker } from "./stickers.svelte";
 	import { silentSend } from "$app/silentSend.svelte";
 	import { onDestroy } from "svelte";
 	import { transferLine } from "./extras";
-	import { Dialog, Input } from "$shared/ui";
+	import { Dialog, IconButton, Input } from "$shared/ui";
 	import { isHiddenReply, lifeOf } from "./life";
 	import { _ } from "svelte-i18n";
 	import { getAppLocale } from "$lib/utils/i18n";
@@ -25,7 +25,7 @@
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Avatar, Button, ContextMenu, HtmlView, Textarea, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
-	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
+	import { IMAGE_FILES, pickFiles, saveTo } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
@@ -135,10 +135,22 @@
 		picked = {};
 		anon = false;
 	}
-	async function saveCapture() {
-		if (!scroller || !pickedCount) return;
+	/** 고른 메시지를 PNG(data URL)로 (5-K-4·5-M-5): 모바일 폭(`--capture-width`), 고른 메시지가 걸친 날짜 줄도 함께 */
+	async function shoot(): Promise<string | null> {
+		if (!scroller || !pickedCount) return null;
 		shooting = true;
 		await tick();
+		// 날짜 줄: 고른 메시지 앞의 가장 가까운 것만 남김
+		const kept: Element[] = [];
+		let lastDate: Element | null = null;
+		for (const el of scroller.querySelectorAll(".date, [id^='msg-']")) {
+			if (el.classList.contains("date")) lastDate = el;
+			else if (el.classList.contains("picked") && lastDate && !kept.includes(lastDate)) {
+				lastDate.classList.add("keep-date");
+				kept.push(lastDate);
+			}
+		}
+		const old = scroller.getAttribute("style") ?? "";
 		try {
 			const { toPng } = await import("html-to-image");
 			// 배경: 대화방에서 처음 보이는 배경색 (스크롤 영역은 투명)
@@ -147,30 +159,60 @@
 				const c = getComputedStyle(el).backgroundColor;
 				if (c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c)) bg = c;
 			}
-			// 높이: 고른 메시지만 남긴 내용 높이 (스크롤 영역의 고정 높이가 아니라)
-			const old = scroller.getAttribute("style") ?? "";
+			// 폭은 모바일 폭, 높이는 고른 메시지만 남긴 내용 높이
 			scroller.style.flex = "none";
+			scroller.style.width = "var(--capture-width)";
 			scroller.style.height = "auto";
 			scroller.style.overflow = "visible";
-			const h = scroller.scrollHeight;
-			let png: string;
-			try {
-				png = await toPng(scroller, {
-					pixelRatio: 2,
-					// 웹 글꼴을 그림에 넣으면 큰 한글 글꼴 때문에 수십 초 걸림 → 시스템 글꼴로
-					skipFonts: true,
-					height: h,
-					backgroundColor: bg || "#ffffff",
-				});
-			} finally {
-				scroller.setAttribute("style", old);
-			}
-			const o = phone.prefs.owner;
-			await call(commands.savePhoneCapture(conv.id, png, o ? `${o.kind}:${o.id}` : null), { source: "phone" });
-			toasts.success($_("phoneUi.captureSaved"));
-			endCapture();
+			await tick();
+			return await toPng(scroller, {
+				pixelRatio: 2,
+				// 웹 글꼴을 그림에 넣으면 큰 한글 글꼴 때문에 수십 초 걸림 → 시스템 글꼴로
+				skipFonts: true,
+				width: scroller.offsetWidth,
+				height: scroller.scrollHeight,
+				backgroundColor: bg || "#ffffff",
+			});
 		} finally {
+			scroller.setAttribute("style", old);
+			for (const d of kept) d.classList.remove("keep-date");
 			shooting = false;
+		}
+	}
+	const captureName = () => `capture_${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "")}.png`;
+	/** 폰 사진첩(갤러리)에 */
+	async function captureToGallery() {
+		const png = await shoot();
+		if (!png) return;
+		const o = phone.prefs.owner;
+		await call(commands.savePhoneCapture(conv.id, png, o ? `${o.kind}:${o.id}` : null), { source: "phone" });
+		toasts.success($_("phoneUi.captureSaved"));
+		endCapture();
+	}
+	/** 그림 파일로 내려받기 (저장 위치 고르기) */
+	async function captureDownload() {
+		const png = await shoot();
+		if (!png) return;
+		const b64 = png.split(",")[1] ?? "";
+		const done = await saveTo(captureName(), [IMAGE_FILES], async (path) => {
+			await call(commands.savePngFile(path, b64), { source: "phone" });
+			return true;
+		});
+		if (!done) return;
+		toasts.success($_("phoneUi.captureDownloaded"));
+		endCapture();
+	}
+	/** 클립보드에 복사 */
+	async function captureCopy() {
+		const png = await shoot();
+		if (!png) return;
+		try {
+			const blob = await (await fetch(png)).blob();
+			await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+			toasts.success($_("phoneUi.captureCopied"));
+			endCapture();
+		} catch (e) {
+			toasts.error($_("phoneUi.captureCopyFailed"), String(e));
 		}
 	}
 	async function sendSticker(s: Sticker) {
@@ -940,7 +982,9 @@
 			<span>{$_("phoneUi.capturePicked", { values: { n: pickedCount } })}</span>
 			<label class="anon"><input type="checkbox" bind:checked={anon} />{$_("phoneUi.captureAnon")}</label>
 			<Button size="sm" variant="ghost" onclick={endCapture}>{$_("common.cancel")}</Button>
-			<Button size="sm" loading={shooting} disabled={!pickedCount} onclick={saveCapture}>{$_("common.save")}</Button>
+			<IconButton size="sm" label={$_("phoneUi.captureToGallery")} disabled={!pickedCount || shooting} onclick={captureToGallery}><Images /></IconButton>
+			<IconButton size="sm" label={$_("phoneUi.captureDownload")} disabled={!pickedCount || shooting} onclick={captureDownload}><Download /></IconButton>
+			<IconButton size="sm" label={$_("phoneUi.captureCopy")} disabled={!pickedCount || shooting} onclick={captureCopy}><Copy /></IconButton>
 		</div>
 	{/if}
 	{#if stickerOpen}
@@ -1413,7 +1457,7 @@
 		outline: 2px solid var(--accent);
 	}
 	.shooting [id^="msg-"]:not(.picked),
-	.shooting .date {
+	.shooting .date:not(.keep-date) {
 		display: none;
 	}
 	.shooting [id^="msg-"].picked {

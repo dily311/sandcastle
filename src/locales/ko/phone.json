@@ -158,7 +158,13 @@
 		"silentChip": "몰래 보냄",
 		"panelSchedule": "일과",
 		"scheduleOf": "{name}의 일과",
-		"scheduleNoFocus": "채팅방이나 친구 프로필을 열면 그 캐릭터의 일과가 보여요."
+		"scheduleNoFocus": "채팅방이나 친구 프로필을 열면 그 캐릭터의 일과가 보여요.",
+		"captureToGallery": "폰 사진첩에 저장",
+		"captureDownload": "그림 파일로 저장",
+		"captureCopy": "클립보드에 복사",
+		"captureDownloaded": "캡처를 저장했어요",
+		"captureCopied": "캡처를 복사했어요",
+		"captureCopyFailed": "캡처를 복사하지 못했어요"
 	},
 	"phoneExtra": {
 		"kindPersona": "페르소나",

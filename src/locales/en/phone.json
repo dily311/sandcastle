@@ -158,7 +158,13 @@
 		"silentChip": "Sent quietly",
 		"panelSchedule": "Schedule",
 		"scheduleOf": "{name}'s schedule",
-		"scheduleNoFocus": "Open a chat or a friend's profile to see that character's schedule."
+		"scheduleNoFocus": "Open a chat or a friend's profile to see that character's schedule.",
+		"captureToGallery": "Save to phone photos",
+		"captureDownload": "Save as image file",
+		"captureCopy": "Copy to clipboard",
+		"captureDownloaded": "Capture saved",
+		"captureCopied": "Capture copied",
+		"captureCopyFailed": "Couldn't copy the capture"
 	},
 	"phoneExtra": {
 		"kindPersona": "Persona",
