@@ -164,7 +164,8 @@
 		"captureCopy": "Copy to clipboard",
 		"captureDownloaded": "Capture saved",
 		"captureCopied": "Capture copied",
-		"captureCopyFailed": "Couldn't copy the capture"
+		"captureCopyFailed": "Couldn't copy the capture",
+		"panelPhoneHeading": "Phone"
 	},
 	"phoneExtra": {
 		"kindPersona": "Persona",
@@ -174,10 +175,6 @@
 		"meOwnerLabel": "Me (Phone Owner)",
 		"ownerHintChar": "Character phone · Switching opens their phone",
 		"ownerHintPersona": "Switching opens their phone",
-		"openRoomHint": "Open a chat room to view its {what} here.",
-		"whatContext": "context & preset",
-		"whatSettings": "settings",
-		"defaultApiHint": "Set default API and preset for new phone chats in Settings > Phone.",
 		"partnerHeading": "Contact",
 		"linkHeading": "Chat link",
 		"linkRecentLabel": "Recent messages to share",
@@ -247,7 +244,7 @@
 		"revertBtn": "Revert",
 		"profilePromptHeading": "Phone Profile AI Decoration Prompt",
 		"profilePromptDesc": "Instruction sent when clicking 'AI Decorate' on a contact's profile.",
-		"snsPromptHeading": "Phone SNS AI Generation Prompt",
+		"snsPromptHeading": "Phone SNS (Instagram)",
 		"snsPromptDesc": "Instruction sent when you refresh the SNS feed (the app appends contacts and recent events)",
 		"charNameVar": "'{{char}}' character name",
 		"phoneChatFallback": "Phone Chat",

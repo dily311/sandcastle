@@ -164,7 +164,8 @@
 		"captureCopy": "클립보드에 복사",
 		"captureDownloaded": "캡처를 저장했어요",
 		"captureCopied": "캡처를 복사했어요",
-		"captureCopyFailed": "캡처를 복사하지 못했어요"
+		"captureCopyFailed": "캡처를 복사하지 못했어요",
+		"panelPhoneHeading": "폰"
 	},
 	"phoneExtra": {
 		"kindPersona": "페르소나",
@@ -174,10 +175,6 @@
 		"meOwnerLabel": "나 (폰 주인)",
 		"ownerHintChar": "캐릭터 폰 · 바꾸면 그 폰으로 넘어감",
 		"ownerHintPersona": "바꾸면 그 사람의 폰으로 넘어감",
-		"openRoomHint": "채팅방을 열면 그 대화의 {what}이 여기 보임",
-		"whatContext": "컨텍스트·프리셋",
-		"whatSettings": "설정",
-		"defaultApiHint": "새 채팅방의 기본 API·프리셋은 설정 > 폰에서 정함",
 		"partnerHeading": "상대",
 		"linkHeading": "대화 연결",
 		"linkRecentLabel": "건넬 최근 메시지",
@@ -247,7 +244,7 @@
 		"revertBtn": "되돌리기",
 		"profilePromptHeading": "폰 프로필 AI 꾸미기 프롬프트",
 		"profilePromptDesc": "폰 친구 프로필에서 'AI 꾸미기'를 눌렀을 때 보내는 지시문",
-		"snsPromptHeading": "폰 SNS 페이지 AI 생성 프롬프트",
+		"snsPromptHeading": "폰 SNS (인스타그램)",
 		"snsPromptDesc": "SNS 피드를 새로고침할 때 보내는 지시 (연락처·최근 일은 앱이 뒤에 붙임)",
 		"charNameVar": "'{{char}}' 캐릭터 이름",
 		"phoneChatFallback": "폰 대화",

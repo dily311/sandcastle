@@ -2,9 +2,14 @@
 	import { _ } from "svelte-i18n";
 	// 폰 화면의 오른쪽 패널
 	// - 대화방이면 대화 화면과 같은 공통 탭(대화 설정 · 컨텍스트·프리셋 · 분기)을 ChatPanel로 그대로
+	// - 대화방 밖(5-M-8): 개요 = 폰 주인·새 채팅방 기본값, 컨텍스트 = 폰 기본 프리셋의 블록 — 폰에 들어오면 늘 보임
 	// - '정보' 탭: 상대 카드와 폰 설정
 	import { ExternalLink } from "@lucide/svelte";
-	import { Avatar, Button, type ProfileOption } from "$shared/ui";
+	import { Avatar, Button, ProfilePicker, type ProfileOption } from "$shared/ui";
+	import PresetInline from "$features/settings/PresetInline.svelte";
+	import { current } from "$features/settings/pluginSettingForm.svelte";
+	import { appSetting } from "$shared/stores/appSetting.svelte";
+	import PhoneDefaults from "./PhoneDefaults.svelte";
 	import { panel } from "$app/panel.svelte";
 	import ChatPanel from "$features/character/ChatPanel.svelte";
 	import type { ChatBookmark } from "$features/character/bookmarks";
@@ -64,6 +69,14 @@
 		const [kind, ...rest] = id.split(":");
 		void phone.switchOwner({ kind: kind as Who["kind"], id: rest.join(":") });
 	}
+	// 대화방 밖 컨텍스트: 새 채팅방이 쓸 프리셋 (폰 기본 → 앱 기본)
+	const plug = $derived(current());
+	const defaultPreset = $derived(plug?.phone.presetId || appSetting.value?.selectedPreset || null);
+	const defaultPresetName = $derived(library.presets.find((p) => p.id === defaultPreset)?.name ?? "");
+	$effect(() => {
+		if (!appSetting.value) void appSetting.load();
+	});
+
 	const me = $derived({
 		label: $_("phoneExtra.meOwnerLabel"),
 		options: ownerOptions,
@@ -88,10 +101,25 @@
 	</div>
 {:else if conv && session && shared.has(panel.tab)}
 	<ChatPanel {conv} {session} {chapters} onjump={onjump ?? (() => {})} {oncard} {onopen} {me} {draft} />
+{:else if panel.tab === "context"}
+	<!-- 대화방 밖 (5-M-8): 새 채팅방이 쓸 프리셋의 블록 -->
+	<div class="panel-body preset-edit">
+		<section>
+			<h4>{$_("chatPanel.presetHeading")} <span class="hint">{defaultPresetName}</span></h4>
+			<PresetInline presetId={defaultPreset} />
+		</section>
+	</div>
 {:else if shared.has(panel.tab)}
+	<!-- 대화방 밖 (5-M-8): 폰 개요 — 폰 주인과 새 채팅방 기본값 -->
 	<div class="panel-body">
-		<p class="hint">{$_("phoneExtra.openRoomHint", { values: { what: panel.tab === "context" ? $_("phoneExtra.whatContext") : $_("phoneExtra.whatSettings") } })}</p>
-		<p class="hint">{$_("phoneExtra.defaultApiHint")}</p>
+		<section>
+			<h4>{$_("phoneUi.panelPhoneHeading")}</h4>
+			<ProfilePicker label={me.label} options={me.options} value={me.value} hint={me.hint} onchange={me.onchange} />
+		</section>
+		<section>
+			<h4>{$_("phoneExtra.newRoomDefaultsHeading")}</h4>
+			<PhoneDefaults onpreset={() => (panel.tab = "context")} />
+		</section>
 	</div>
 {:else}
 <div class="panel-body">
@@ -116,6 +144,14 @@
 {/if}
 
 <style>
+	/* 좁은 패널에서 프리셋 편집기 (ChatPanel과 같음) */
+	.preset-edit :global(.sliders) {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.preset-edit :global(.row:not(.stacked)) {
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
 	.card {
 		display: flex;
 		align-items: center;

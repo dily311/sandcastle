@@ -6,9 +6,9 @@
 	import { Button, Input, ProfilePicker, Segmented, Select, Switch, Textarea, type ProfileOption } from "$shared/ui";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
 	import { library } from "$features/character/library.svelte";
-	import ModelPicker from "$features/settings/ModelPicker.svelte";
 	import PromptSlotEditor from "$features/settings/PromptSlotEditor.svelte";
-	import { chatApiOptions, current, ensureLoaded, orNull, save } from "$features/settings/pluginSettingForm.svelte";
+	import { current, ensureLoaded, save } from "$features/settings/pluginSettingForm.svelte";
+	import PhoneDefaults from "./PhoneDefaults.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { theme } from "$app/theme.svelte";
@@ -55,7 +55,6 @@
 	});
 	const s = $derived(appSetting.value);
 	const plug = $derived(current());
-	const presetOptions = $derived([{ value: "", label: $_("phoneExtra.appDefaultPreset") }, ...library.presets.map((p) => ({ value: p.id, label: p.name }))]);
 	async function savePrompt() {
 		await appSetting.update({ phoneModePrompt: phonePrompt });
 		toasts.success($_("phoneExtra.savedToast"));
@@ -215,20 +214,7 @@
 
 		<section>
 			<h4>{$_("phoneExtra.newRoomDefaultsHeading")}</h4>
-			<label class="field"
-				><span>API <small>{$_("phoneExtra.apiRoomPriority")}</small></span>
-				<Select value={plug.phone.apiProfileId ?? ""} options={chatApiOptions($_("phoneExtra.appDefaultApi"))} onchange={(e) => save("phone", { apiProfileId: orNull(e.currentTarget.value) })} />
-			</label>
-			{#if plug.phone.apiProfileId}
-				<label class="field"
-					><span>{$_("phoneExtra.modelLabel")} <small>{$_("phoneExtra.modelDefaultHint")}</small></span>
-					<ModelPicker profile={library.apis.find((a) => a.id === plug?.phone.apiProfileId)} value={plug.phone.model || null} onchange={(m) => save("phone", { model: m ?? "" })} label={$_("phoneExtra.modelAria")} />
-				</label>
-			{/if}
-			<label class="field"
-				><span>{$_("phoneExtra.presetLabel")} <small>{$_("phoneExtra.presetHint")}</small></span>
-				<Select value={plug.phone.presetId ?? ""} options={presetOptions} onchange={(e) => save("phone", { presetId: orNull(e.currentTarget.value) })} />
-			</label>
+			<PhoneDefaults />
 		</section>
 	{/if}
 
