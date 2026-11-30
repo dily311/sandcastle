@@ -611,6 +611,14 @@ async fn enrich_context(
 ) -> Result<EnrichedContext> {
     // 대화별 메모·작가 노트 (오른쪽 패널)
     crate::service::chat::notes::apply(context, conv.meta.as_ref());
+    // 약속 (5-O-6-2, ADR-041 ⑥): 스케줄 기능이 켜졌을 때 대화 캐릭터 × 페르소나의 다가오는 약속
+    if app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::SCHEDULE)) {
+        let persona_id = resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await;
+        let (char_name, user_name) = (context.char_name.clone().unwrap_or_default(), context.user_name.clone().unwrap_or_default());
+        if let Some(rule) = super::appointments::rule_for(db, &conv.character_id, &persona_id, &char_name, &user_name).await {
+            context.system_rules.push(rule);
+        }
+    }
     // 변수 트리거 (5-O-5, ADR-041 ⑤): 상태창·변수 플러그인이 켜졌을 때만
     if app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::STATUS)) {
         super::vars::apply_triggers(context, var_defs, base_vars);

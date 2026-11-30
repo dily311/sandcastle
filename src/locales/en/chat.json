@@ -1234,5 +1234,15 @@
 			"confirm": "Move",
 			"done": "Moved to {name}"
 		}
+	},
+	"appointments": {
+		"heading": "Appointments",
+		"doneAria": "Mark {title} done",
+		"byAi": "by AI",
+		"deleteTitle": "Delete appointment",
+		"deleteAria": "Delete {title}",
+		"whenAria": "Appointment time",
+		"titlePlaceholder": "New appointment",
+		"add": "Add appointment"
 	}
 }

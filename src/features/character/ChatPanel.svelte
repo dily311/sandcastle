@@ -51,6 +51,7 @@
 	import SentPromptDialog from "./SentPromptDialog.svelte";
 	import WorldInfoHits from "./WorldInfoHits.svelte";
 	import ScheduleCard from "$features/phone/ScheduleCard.svelte";
+	import AppointmentsCard from "./AppointmentsCard.svelte";
 	import type { WorldInfoHit } from "$ipc/bindings";
 
 	interface Props {
@@ -586,6 +587,8 @@
 				<h4>{$_("phoneUi.scheduleOf", { values: { name: library.character(conv.characterId)?.name ?? "" } })}</h4>
 				<ScheduleCard characterId={conv.characterId} />
 			</section>
+			<!-- 약속 (5-O-6-2) -->
+			<AppointmentsCard characterId={conv.characterId} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
 		</div>
 	{:else if panel.tab === "theme"}
 		<ThemePanel />

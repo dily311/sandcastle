@@ -116,6 +116,12 @@ export const commands = {
 	setPhoneLinkOn: (conversationId: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_link_on", { conversationId, on }, options),
 	/**  이을 수 있는 상대 대화 목록 */
 	listPhoneLinkCandidates: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize[]>("list_phone_link_candidates", { conversationId }, options),
+	/**  그 캐릭터 × 페르소나의 약속 (시각 순) */
+	listAppointments: (characterId: string, personaId: string, options?: InvokeOptions) => __TAURI_INVOKE<Appointment_Serialize[]>("list_appointments", { characterId, personaId }, options),
+	/**  약속 적기·고치기 */
+	saveAppointment: (input: AppointmentInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Appointment_Serialize>("save_appointment", { input }, options),
+	/**  약속 지우기 (화면에서 확인) */
+	deleteAppointment: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("delete_appointment", { id }, options),
 	/**  그 앱·폰 주인의 게시물 (새것부터, 댓글 포함) */
 	listSnsPosts: (snsApp: string, ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize[]>("list_sns_posts", { snsApp, ownerKind, ownerId }, options),
 	/**  게시물 쓰기·고치기 (id가 있으면 고침) */
@@ -1114,6 +1120,66 @@ export type AppSetting_Serialize = {
 	typing: TypingIndicator_Serialize,
 	/**  로어북(월드인포) 스캔 깊이·재귀 최대 깊이 설정 */
 	worldInfo: WorldInfoSetting_Serialize,
+};
+
+export type Appointment = Appointment_Serialize | Appointment_Deserialize;
+
+export type AppointmentInput = AppointmentInput_Serialize | AppointmentInput_Deserialize;
+
+export type AppointmentInput_Deserialize = {
+	/**  없으면 새로 */
+	id?: string | null,
+	characterId: string,
+	personaId: string,
+	at: number,
+	title: string,
+	status: string,
+	source: string,
+	conversationId?: string | null,
+};
+
+export type AppointmentInput_Serialize = {
+	/**  없으면 새로 */
+	id: string | null,
+	characterId: string,
+	personaId: string,
+	at: number,
+	title: string,
+	status: string,
+	source: string,
+	conversationId: string | null,
+};
+
+export type Appointment_Deserialize = {
+	id: string,
+	characterId: string,
+	personaId: string,
+	/**  약속 시각 (ms) */
+	at: number,
+	title: string,
+	/**  planned / done / cancelled */
+	status: string,
+	/**  user / ai */
+	source: string,
+	conversationId?: string | null,
+	createdAt: number,
+	updatedAt: number,
+};
+
+export type Appointment_Serialize = {
+	id: string,
+	characterId: string,
+	personaId: string,
+	/**  약속 시각 (ms) */
+	at: number,
+	title: string,
+	/**  planned / done / cancelled */
+	status: string,
+	/**  user / ai */
+	source: string,
+	conversationId: string | null,
+	createdAt: number,
+	updatedAt: number,
 };
 
 export type AssetRef = {

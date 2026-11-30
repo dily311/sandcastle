@@ -493,3 +493,44 @@ pub async fn save_phone_capture(
     let dir = app.path().app_data_dir().map_err(|e| AppError::internal(e.to_string()))?.join("generated");
     crate::service::plugins::save_capture(&dir, &png, &conversation_id, album)
 }
+
+// ---------- 약속 (5-O-6-2, ADR-041 ⑥) ----------
+
+/// 그 캐릭터 × 페르소나의 약속 (시각 순)
+#[tauri::command]
+#[specta::specta]
+pub async fn list_appointments(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    character_id: String,
+    persona_id: String,
+) -> Result<Vec<crate::models::appointment::Appointment>> {
+    plugins::require(&app, plugins::id::SCHEDULE)?;
+    Ok(crate::db::appointment::get_all_appointments(&state.db, &character_id, &persona_id).await?)
+}
+
+/// 약속 적기·고치기
+#[tauri::command]
+#[specta::specta]
+pub async fn save_appointment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: crate::models::appointment::AppointmentInput,
+) -> Result<crate::models::appointment::Appointment> {
+    plugins::require(&app, plugins::id::SCHEDULE)?;
+    if input.title.trim().is_empty() {
+        return Err(AppError::validation("약속 내용이 비어 있음", None));
+    }
+    if !crate::models::appointment::STATUSES.contains(&input.status.as_str()) {
+        return Err(AppError::validation(format!("모르는 상태: {}", input.status), None));
+    }
+    let id = crate::db::appointment::upsert_appointments(&state.db, &input).await?;
+    Ok(crate::db::appointment::get_appointment(&state.db, &id).await?)
+}
+
+/// 약속 지우기 (화면에서 확인)
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_appointment(state: State<'_, AppState>, id: String) -> Result<bool> {
+    Ok(crate::db::appointment::delete_appointments(&state.db, &id).await?)
+}

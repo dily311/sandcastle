@@ -1,3 +1,4 @@
+pub mod appointments;
 pub mod cast;
 pub mod chat_images;
 pub mod chat_manager;

@@ -1234,5 +1234,15 @@
 			"confirm": "옮기기",
 			"done": "{name}(으)로 옮겼어요"
 		}
+	},
+	"appointments": {
+		"heading": "약속",
+		"doneAria": "{title} 끝냄",
+		"byAi": "AI가 적음",
+		"deleteTitle": "약속 지우기",
+		"deleteAria": "{title} 지우기",
+		"whenAria": "약속 시각",
+		"titlePlaceholder": "새 약속",
+		"add": "약속 더하기"
 	}
 }

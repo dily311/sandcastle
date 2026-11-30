@@ -114,7 +114,26 @@ const talkativeness: Record<string, number> = { sera: 70 };
 const proactiveNext = Date.now() + 15 * 60_000;
 let proactiveSkip = false;
 
+// 약속 (5-O-6-2)
+const appointments: Record<string, unknown>[] = [
+	{ id: "ap1", characterId: "sera", personaId: "min", at: Date.now() + 26 * 3600_000, title: "역 앞에서 만나 약초 시장 가기", status: "planned", source: "user", conversationId: null, createdAt: 0, updatedAt: 0 },
+];
+
 export const settingsHandlers: Record<string, (a: Args) => unknown> = {
+	list_appointments: ({ characterId, personaId }) => appointments.filter((x) => x.characterId === characterId && x.personaId === personaId).sort((x, y) => (x.at as number) - (y.at as number)),
+	save_appointment: ({ input }) => {
+		const i = input as Record<string, unknown>;
+		const old = i.id ? appointments.find((x) => x.id === i.id) : undefined;
+		if (old) return Object.assign(old, i, { updatedAt: Date.now() });
+		const n = { ...i, id: `ap${appointments.length + 1}`, createdAt: Date.now(), updatedAt: Date.now() };
+		appointments.push(n);
+		return n;
+	},
+	delete_appointment: ({ id }) => {
+		const k = appointments.findIndex((x) => x.id === id);
+		if (k >= 0) appointments.splice(k, 1);
+		return k >= 0;
+	},
 	// ---- 테마 ----
 	get_theme_list: () => [...themes].map(([filename, t]) => ({ filename, name: t.name, author: t.author, version: t.version, colors: t.colors })),
 	load_theme: ({ filename }) => {

@@ -1,3 +1,4 @@
+pub mod appointment;
 pub mod settings;
 
 // DB
