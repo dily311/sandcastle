@@ -21,7 +21,6 @@
 		{ key: "summary", label: $_("settings.more3.utilSlotSummary"), vars: "{max}" },
 		{ key: "ghost", label: $_("settings.more3.utilSlotGhost"), vars: "{{user}} · {{char}} · {{length}}" },
 		{ key: "phoneProfile", label: $_("settings.more3.utilSlotPhoneProfile"), vars: "{{char}}" },
-		{ key: "phoneSns", label: $_("settings.more3.utilSlotPhoneSns"), vars: "{{char}}" },
 		{ key: "phoneLinkPhone", label: $_("settings.more3.utilSlotPhoneLinkPhone"), vars: "{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}" },
 		{ key: "phoneLinkChat", label: $_("settings.more3.utilSlotPhoneLinkChat"), vars: "{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}" },
 		{ key: "peekSummary", label: $_("settings.more3.utilSlotPeekSummary"), vars: "<summary>" },

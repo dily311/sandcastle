@@ -1,13 +1,23 @@
 //! 폰 SNS 앱 커맨드 (5-M-2-1, ADR-040): 게시물·댓글 저장. 코어 플러그인 `sns`가 꺼져 있으면 거절한다
-use tauri::{AppHandle, State};
+use std::{collections::HashMap, sync::Arc};
+
+use tauri::{AppHandle, Manager, State};
 
 use crate::{
+    commands::chat::into_app_error,
     db::sns,
     error::{AppError, Result},
-    models::sns::{SnsComment, SnsCommentInput, SnsPost, SnsPostInput, APPS, AUTHOR_KINDS},
-    service::data::trash::{TrashItem, TrashKind},
+    models::{
+        settings::{AppSetting, PluginSetting},
+        sns::{SnsComment, SnsCommentInput, SnsPost, SnsPostInput, APPS, AUTHOR_KINDS},
+    },
+    service::{
+        data::trash::{TrashItem, TrashKind},
+        sns::{self as feed, SnsSource},
+    },
     state::AppState,
-    sys::plugins,
+    sys::{plugins, settings::SettingsState},
+    task::{CreateTaskRequest, TaskManager, TaskOwner, TaskType},
 };
 
 fn check_app(app: &str) -> Result<()> {
@@ -100,4 +110,113 @@ pub async fn save_sns_comment(app: AppHandle, state: State<'_, AppState>, input:
 #[specta::specta]
 pub async fn delete_sns_comment(state: State<'_, AppState>, id: String) -> Result<bool> {
     Ok(sns::delete_sns_comments(&state.db, &id).await?)
+}
+
+/// 새로고침에 넣을 수 있는 대화 (화면의 칩, AI 호출 없음)
+#[tauri::command]
+#[specta::specta]
+pub async fn list_sns_sources(app: AppHandle, state: State<'_, AppState>, owner_kind: String, owner_id: String) -> Result<Vec<SnsSource>> {
+    plugins::require(&app, plugins::id::SNS)?;
+    check_owner(&owner_kind)?;
+    let accounts = feed::accounts(&state.db, &owner_kind, &owner_id).await?;
+    feed::sources(&state.db, &owner_kind, &owner_id, &accounts).await
+}
+
+/// 새로고침 결과: 새 게시물(새것부터)과 실제로 넣은 대화
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SnsRefresh {
+    pub posts: Vec<SnsPost>,
+    pub used: Vec<SnsSource>,
+}
+
+/// 피드 새로고침 (5-M-2-2, ADR-040): AI 한 번(작업 `sns`, 사용자 실행)으로 게시물 N개. `exclude` = 끈 대화 id
+#[tauri::command]
+#[specta::specta]
+#[allow(clippy::too_many_arguments)]
+pub async fn sns_refresh(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tasks: State<'_, Arc<TaskManager>>,
+    settings: State<'_, SettingsState<AppSetting>>,
+    ai: State<'_, Arc<crate::service::ai::AiService>>,
+    sns_app: String,
+    owner_kind: String,
+    owner_id: String,
+    exclude: Vec<String>,
+) -> Result<SnsRefresh> {
+    use crate::models::ai_service::{ChatOptions, PromptMessage, PromptMessageItem, PromptRole, PromptSource};
+    use crate::service::ai::AiRequest;
+    plugins::require(&app, plugins::id::SNS)?;
+    check_app(&sns_app)?;
+    check_owner(&owner_kind)?;
+    let db = &state.db;
+    let owner = feed::owner_name(db, &owner_kind, &owner_id).await?;
+    let accounts = feed::accounts(db, &owner_kind, &owner_id).await?;
+    if accounts.is_empty() {
+        return Err(AppError::validation("폰 연락처에 캐릭터가 없음 — 연락처를 먼저 더하세요", None));
+    }
+    let sources = feed::sources(db, &owner_kind, &owner_id, &accounts).await?;
+    // 지금 하는 일: 스케줄이 켜졌을 때만 (schedule_of가 꺼져 있으면 빈 일과)
+    let mut now = HashMap::new();
+    let wm = crate::service::chat::schedule::now_week_minute();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    for a in &accounts {
+        let sched = crate::service::chat::proactive::schedule_of(&app, db, &a.id).await;
+        if !sched.slots.is_empty() {
+            now.insert(a.id.clone(), sched.status(wm, now_ms).activity);
+        }
+    }
+    let count = app
+        .try_state::<SettingsState<PluginSetting>>()
+        .and_then(|s| s.0.lock().ok().map(|p| p.sns.feed_count))
+        .unwrap_or(10);
+    let (instruction, used) = feed::build_prompt(db, &owner, count, &accounts, &sources, &exclude, &now).await?;
+    // API: 폰 기본 → 앱 기본 (일과 만들기와 같음)
+    let mut fb = crate::service::chat::chat_manager::current_conv_request(&settings).map_err(into_app_error)?;
+    crate::service::chat::chat_manager::phone_defaults(&app, "phone", &mut fb);
+    if fb.api_profile_id.is_empty() {
+        return Err(AppError::validation("API를 먼저 고르세요 (설정 > API 키)", None));
+    }
+    let ai = ai.inner().clone();
+    let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, plugins::id::SNS, "SNS 새로고침", false).owner_ref(&owner_id);
+    let text: String = tasks
+        .run_inline(job, |cancel| async move {
+            let prompt = PromptMessage {
+                chat_options: ChatOptions {
+                    stream: false,
+                    ..Default::default()
+                },
+                messages: vec![PromptMessageItem {
+                    role: PromptRole::User,
+                    content: instruction,
+                    token: 0,
+                    images: vec![],
+                    source: Some(PromptSource::of("sns")),
+                }],
+            };
+            ai.generate(
+                AiRequest {
+                    profile_id: fb.api_profile_id.clone(),
+                    model: fb.model.clone(),
+                    prompt,
+                },
+                &cancel,
+                |_| {},
+            )
+            .await
+            .map(|r| r.content)
+        })
+        .await?;
+    let items = feed::parse_posts(
+        &text,
+        &sns_app,
+        &owner_kind,
+        &owner_id,
+        &owner,
+        &accounts,
+        chrono::Utc::now().timestamp_millis(),
+    )?;
+    let posts = feed::save_posts(db, items).await?;
+    Ok(SnsRefresh { posts, used })
 }

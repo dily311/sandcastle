@@ -517,6 +517,23 @@ pub struct PluginSetting {
     /// 스케줄 (ADR-038 ①). 켜짐/꺼짐은 코어 플러그인 `schedule`, 일과 만들기 프롬프트는 앱 프롬프트 `schedule`
     #[serde(default)]
     pub schedule: ScheduleSetting,
+    /// 폰 SNS (5-M-2, ADR-040). 켜짐/꺼짐은 코어 플러그인 `sns`
+    #[serde(default)]
+    pub sns: SnsSetting,
+}
+
+/// 폰 SNS 옵션
+#[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SnsSetting {
+    /// 새로고침 한 번의 게시물 수 (5~15)
+    pub feed_count: u32,
+}
+
+impl Default for SnsSetting {
+    fn default() -> Self {
+        Self { feed_count: 10 }
+    }
 }
 
 /// 스케줄 플러그인 옵션
@@ -793,8 +810,8 @@ pub struct AppPrompts {
     pub ghost: PromptSlot,
     /// 폰 메신저 프로필 AI 꾸미기 지시문 ({{char}} = 캐릭터 이름)
     pub phone_profile: PromptSlot,
-    /// 폰 SNS 페이지 AI 생성 지시문 ({{char}} = 캐릭터 이름)
-    pub phone_sns: PromptSlot,
+    /// 폰 SNS 피드 새로고침 지시 (5-M-2-2, {{owner}}·{{count}})
+    pub sns_instagram: PromptSlot,
     /// AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명)
     pub schedule: PromptSlot,
     /// 폰 ↔ 대화 연결 (5-H-8): 일반 대화가 받는 연결된 폰 대화의 글 틀. 프리셋 블록의 {{phone_link}} 자리에

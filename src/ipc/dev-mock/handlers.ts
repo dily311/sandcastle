@@ -228,7 +228,7 @@ const base: Record<string, Handler> = {
 			switchSummary: d("[Scene handoff]\nThe story is about to move {{switch_to}}. Summarize what happened (from \"{{switch_first}}\" to the end)."),
 			switchHandoff: d("[What just happened {{handoff_where}}, right before this] {{handoff}}"),
 			switchOffer: d("[Moving the scene]\nIf the story naturally moves {{switch_to}}, add <switch/> at the very end."),
-			phoneSns: d("지금까지의 대화와 캐릭터 설정을 바탕으로 '{{char}}'의 인스타그램 스타일 개인 SNS 페이지를 JSON으로만 생성해줘."),
+			snsInstagram: d("You write the Instagram feed that {{owner}} sees in this story right now: {{count}} new posts, as one JSON object."),
 			schedule: d("Create a realistic weekly routine for {{char}} based on the character description below.\n\nCharacter: {{char}}\nDescription:\n{{description}}"),
 		};
 	},

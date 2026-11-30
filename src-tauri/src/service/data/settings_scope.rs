@@ -104,6 +104,7 @@ pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     ("plugin-setting/quickReply", Scope::Shared), // 빠른 답장 세트는 내가 쓴 글이라 같이 씀
     ("plugin-setting/rewrite", Scope::Device),
     ("plugin-setting/schedule", Scope::Shared), // 스케줄 옵션 (ADR-038)
+    ("plugin-setting/sns", Scope::Shared),      // 폰 SNS 옵션 (ADR-040) — 이야기 설정
     ("plugin-setting/status", Scope::Device),   // AI 변수 바꾸기는 토큰이 드는 스위치라 기기마다 켠다    // 요금이 나가는 자동 동작은 기기마다 켠다
     ("plugin-setting/summary", Scope::Device),  // 요약 API는 기기마다
     ("plugin-setting/memory", Scope::Device),   // 임베딩 API·모델은 기기마다 (벡터 파일도 기기 전용)

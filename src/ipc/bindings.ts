@@ -128,6 +128,10 @@ export const commands = {
 	saveSnsComment: (input: SnsCommentInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SnsComment_Serialize>("save_sns_comment", { input }, options),
 	/**  댓글 지우기 (화면에서 확인을 받음) */
 	deleteSnsComment: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("delete_sns_comment", { id }, options),
+	/**  새로고침에 넣을 수 있는 대화 (화면의 칩, AI 호출 없음) */
+	listSnsSources: (ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsSource[]>("list_sns_sources", { ownerKind, ownerId }, options),
+	/**  피드 새로고침 (5-M-2-2, ADR-040): AI 한 번(작업 `sns`, 사용자 실행)으로 게시물 N개. `exclude` = 끈 대화 id */
+	snsRefresh: (snsApp: string, ownerKind: string, ownerId: string, exclude: string[], options?: InvokeOptions) => __TAURI_INVOKE<SnsRefresh_Serialize>("sns_refresh", { snsApp, ownerKind, ownerId, exclude }, options),
 	/**
 	 *  넘어가기 요약 (5-M-6-1, ADR-034 추가 5-M-6): 떠나는 대화(`conversation_id`)에서 그사이 일을 요약해 이어진 상대 대화에 둔다.
 	 *  사용자가 넘어가기를 누를 때만 부른다(요금, 작업 하나). 그사이 대화가 없으면 AI를 부르지 않고 null
@@ -935,8 +939,8 @@ export type AppPrompts_Deserialize = {
 	ghost?: PromptSlot,
 	/**  폰 메신저 프로필 AI 꾸미기 지시문 ({{char}} = 캐릭터 이름) */
 	phoneProfile?: PromptSlot,
-	/**  폰 SNS 페이지 AI 생성 지시문 ({{char}} = 캐릭터 이름) */
-	phoneSns?: PromptSlot,
+	/**  폰 SNS 피드 새로고침 지시 (5-M-2-2, {{owner}}·{{count}}) */
+	snsInstagram?: PromptSlot,
 	/**  AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명) */
 	schedule?: PromptSlot,
 	/**
@@ -984,8 +988,8 @@ export type AppPrompts_Serialize = {
 	ghost: PromptSlot,
 	/**  폰 메신저 프로필 AI 꾸미기 지시문 ({{char}} = 캐릭터 이름) */
 	phoneProfile: PromptSlot,
-	/**  폰 SNS 페이지 AI 생성 지시문 ({{char}} = 캐릭터 이름) */
-	phoneSns: PromptSlot,
+	/**  폰 SNS 피드 새로고침 지시 (5-M-2-2, {{owner}}·{{count}}) */
+	snsInstagram: PromptSlot,
 	/**  AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명) */
 	schedule: PromptSlot,
 	/**
@@ -4783,6 +4787,8 @@ export type PluginSetting_Deserialize = {
 	status?: StatusSetting_Deserialize,
 	/**  스케줄 (ADR-038 ①). 켜짐/꺼짐은 코어 플러그인 `schedule`, 일과 만들기 프롬프트는 앱 프롬프트 `schedule` */
 	schedule?: ScheduleSetting_Deserialize,
+	/**  폰 SNS (5-M-2, ADR-040). 켜짐/꺼짐은 코어 플러그인 `sns` */
+	sns?: SnsSetting_Deserialize,
 };
 
 export type PluginSetting_Serialize = {
@@ -4810,6 +4816,8 @@ export type PluginSetting_Serialize = {
 	status: StatusSetting_Serialize,
 	/**  스케줄 (ADR-038 ①). 켜짐/꺼짐은 코어 플러그인 `schedule`, 일과 만들기 프롬프트는 앱 프롬프트 `schedule` */
 	schedule: ScheduleSetting_Serialize,
+	/**  폰 SNS (5-M-2, ADR-040). 켜짐/꺼짐은 코어 플러그인 `sns` */
+	sns: SnsSetting_Serialize,
 };
 
 export type PluginVersion = PluginVersion_Serialize | PluginVersion_Deserialize;
@@ -5822,6 +5830,46 @@ export type SnsPost_Serialize = {
 	updatedAt: number,
 	/**  오래된 것부터 */
 	comments: SnsComment_Serialize[],
+};
+
+/**  새로고침 결과: 새 게시물(새것부터)과 실제로 넣은 대화 */
+export type SnsRefresh = SnsRefresh_Serialize | SnsRefresh_Deserialize;
+
+/**  새로고침 결과: 새 게시물(새것부터)과 실제로 넣은 대화 */
+export type SnsRefresh_Deserialize = {
+	posts: SnsPost_Deserialize[],
+	used: SnsSource[],
+};
+
+/**  새로고침 결과: 새 게시물(새것부터)과 실제로 넣은 대화 */
+export type SnsRefresh_Serialize = {
+	posts: SnsPost_Serialize[],
+	used: SnsSource[],
+};
+
+/**  폰 SNS 옵션 */
+export type SnsSetting = SnsSetting_Serialize | SnsSetting_Deserialize;
+
+/**  폰 SNS 옵션 */
+export type SnsSetting_Deserialize = {
+	/**  새로고침 한 번의 게시물 수 (5~15) */
+	feedCount?: number,
+};
+
+/**  폰 SNS 옵션 */
+export type SnsSetting_Serialize = {
+	/**  새로고침 한 번의 게시물 수 (5~15) */
+	feedCount: number,
+};
+
+/**  프롬프트에 넣을 수 있는 대화 하나 (화면의 칩) */
+export type SnsSource = {
+	conversationId: string,
+	/**  "phone" (폰 대화) / "chat" (이어진 일반 대화) */
+	kind: string,
+	title: string,
+	characterId: string,
+	characterName: string,
 };
 
 /**  SillyTavern 가져오기·내보내기 실시간 진행률 (`st::progress` 이벤트 페이로드, 1-J-6) */

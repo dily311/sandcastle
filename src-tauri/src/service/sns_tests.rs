@@ -1,0 +1,158 @@
+use serde_json::json;
+use sqlx::sqlite::SqlitePoolOptions;
+
+use super::*;
+use crate::{
+    db::conversation as conv,
+    models::conversation::{ConversationInput, MessageInput},
+};
+
+async fn pool() -> SqlitePool {
+    let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+    sqlx::query("PRAGMA foreign_keys = ON").execute(&pool).await.unwrap();
+    sqlx::migrate!("src/db/migrations").run(&pool).await.unwrap();
+    sqlx::query("INSERT INTO characters (id, name, description, created_at, updated_at) VALUES ('sera', 'Seraphina', 'A forest guardian who loves herbs.', 0, 0), ('aria', 'Aria', 'A knight in training.', 0, 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO personas (id, name, created_at, updated_at) VALUES ('min', 'Min', 0, 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for c in ["sera", "aria"] {
+        phone::add_contact(&pool, Who { kind: "persona", id: "min" }, Who { kind: "character", id: c })
+            .await
+            .unwrap();
+    }
+    pool
+}
+
+async fn new_conv(pool: &SqlitePool, character: &str, mode: &str, title: &str) -> String {
+    conv::create_conversation(
+        pool,
+        ConversationInput {
+            title: title.into(),
+            character_id: character.into(),
+            persona_id: "min".into(),
+            world_info_ids: vec![],
+            mode: mode.into(),
+            meta: None,
+            images_enabled: None,
+        },
+    )
+    .await
+    .unwrap()
+    .id
+}
+
+async fn say(pool: &SqlitePool, conv_id: &str, seq: i64, role: &str, content: &str, meta: Option<serde_json::Value>) {
+    conv::insert_message_at(
+        pool,
+        MessageInput {
+            conversation_id: conv_id.into(),
+            seq,
+            role: role.into(),
+            name: None,
+            content: content.into(),
+            character_id: None,
+            meta,
+        },
+        1_800_000_000_000 + seq * 60_000,
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn prompt_carries_accounts_summaries_and_recent_lines_but_not_hidden_peek_or_excluded() {
+    let db = pool().await;
+    let phone_conv = new_conv(&db, "sera", "phone", "Seraphina").await;
+    let chat = new_conv(&db, "sera", "chat", "숲에서 깨어남").await;
+    link::link(&db, &chat, &phone_conv).await.unwrap();
+    let aria_phone = new_conv(&db, "aria", "phone", "Aria").await;
+    say(&db, &phone_conv, 1, "user", "내일 장 보러 갈래?", None).await;
+    say(&db, &phone_conv, 2, "assistant", "좋아요, 약초도 사요", None).await;
+    say(&db, &phone_conv, 3, "assistant", "비밀 메모", Some(json!({ "hidden": true }))).await;
+    say(&db, &phone_conv, 4, "assistant", "엿보기 원문", Some(json!({ "info": { "peek": true } }))).await;
+    say(&db, &chat, 5, "assistant", "*늑대가 운다*", None).await;
+    crate::service::summary::save_user(&db, &chat, "Min woke up in Seraphina's cottage.")
+        .await
+        .unwrap();
+    say(&db, &aria_phone, 6, "user", "검술 연습 어땠어?", None).await;
+
+    let accounts = accounts(&db, "persona", "min").await.unwrap();
+    assert_eq!(accounts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Seraphina", "Aria"]);
+    let sources = sources(&db, "persona", "min", &accounts).await.unwrap();
+    let kinds: Vec<_> = sources.iter().map(|s| (s.conversation_id.as_str(), s.kind.as_str())).collect();
+    assert_eq!(kinds, [(phone_conv.as_str(), "phone"), (chat.as_str(), "chat"), (aria_phone.as_str(), "phone")]);
+
+    let now = HashMap::from([("sera".to_string(), "picking herbs".to_string())]);
+    let (text, used) = build_prompt(&db, "Min", 10, &accounts, &sources, std::slice::from_ref(&aria_phone), &now)
+        .await
+        .unwrap();
+    assert!(text.contains("10 new posts") && text.contains("Min sees"), "{text}");
+    assert!(text.contains("- Seraphina (now: picking herbs): A forest guardian"), "{text}");
+    assert!(text.contains("Min: 내일 장 보러 갈래?") && text.contains("Seraphina: 좋아요, 약초도 사요"));
+    assert!(text.contains("Summary: Min woke up in Seraphina's cottage.") && text.contains("*늑대가 운다*"));
+    assert!(!text.contains("비밀 메모") && !text.contains("엿보기 원문"), "숨김·엿보기는 빠짐");
+    assert!(!text.contains("검술 연습"), "끈 대화는 읽지 않음");
+    assert_eq!(used.iter().map(|s| s.conversation_id.clone()).collect::<Vec<_>>(), [phone_conv, chat]);
+}
+
+#[test]
+fn parse_maps_accounts_extras_and_drops_owner_lines() {
+    let accounts = vec![Account {
+        id: "sera".into(),
+        name: "Seraphina".into(),
+        description: String::new(),
+    }];
+    let text = r#"```json
+{"posts":[
+ {"author":"seraphina","caption":"오늘 딴 약초 🌿","image":"herbs on a wooden table","likes":"31","minutesAgo":20,
+  "comments":[{"author":"Min","text":"예쁘다"},{"author":"forest_cafe","text":"우리 가게에도 와요"}]},
+ {"author":"Forest Cafe","handle":"@forest.cafe","caption":"신메뉴","image":"","minutesAgo":999999},
+ {"author":"Min","caption":"내가 쓴 척"},
+ {"author":"","caption":"이름 없음"}
+]}
+```"#;
+    let now = 1_800_000_000_000;
+    let items = parse_posts(text, "instagram", "persona", "min", "Min", &accounts, now).unwrap();
+    assert_eq!(items.len(), 2);
+    let (p, comments) = &items[0];
+    assert_eq!(
+        (p.author_kind.as_str(), p.author_id.as_deref(), p.author_name.as_str()),
+        ("character", Some("sera"), "Seraphina")
+    );
+    assert_eq!((p.handle.as_str(), p.likes, p.created_at), ("seraphina", 31, Some(now - 20 * 60_000)));
+    assert_eq!(
+        comments.iter().map(|c| c.author_name.as_str()).collect::<Vec<_>>(),
+        ["forest_cafe"],
+        "폰 주인 댓글은 버림"
+    );
+    let (extra, _) = &items[1];
+    assert_eq!(
+        (extra.author_kind.as_str(), extra.author_id.as_deref(), extra.handle.as_str()),
+        ("extra", None, "forest.cafe")
+    );
+    assert_eq!(extra.created_at, Some(now - 7 * 24 * 60 * 60_000), "몇 분 전은 일주일까지");
+    assert!(parse_posts("no json", "instagram", "persona", "min", "Min", &accounts, now).is_err());
+    assert!(parse_posts(r#"{"posts":[]}"#, "instagram", "persona", "min", "Min", &accounts, now).is_err());
+}
+
+#[tokio::test]
+async fn save_posts_stores_comments_newest_post_first() {
+    let db = pool().await;
+    let accounts = accounts(&db, "persona", "min").await.unwrap();
+    let text = r#"{"posts":[{"author":"Aria","caption":"old","minutesAgo":90},{"author":"Seraphina","caption":"new","minutesAgo":5,"comments":[{"author":"Aria","text":"👍"}]}]}"#;
+    let items = parse_posts(text, "instagram", "persona", "min", "Min", &accounts, 1_800_000_000_000).unwrap();
+    let saved = save_posts(&db, items).await.unwrap();
+    assert_eq!(saved.iter().map(|p| p.caption.as_str()).collect::<Vec<_>>(), ["new", "old"]);
+    assert_eq!(saved[0].comments[0].author_id.as_deref(), Some("aria"));
+    assert_eq!(sns::get_all_sns_posts(&db, "instagram", "persona", "min").await.unwrap().len(), 2);
+}
+
+#[test]
+fn handle_from_name() {
+    assert_eq!(handle_of("Forest Cafe"), "forest_cafe");
+    assert_eq!(handle_of("세라"), "세라");
+}

@@ -108,27 +108,20 @@ Rules:
 - A block may cross midnight (end earlier than start). Times not covered count as free time. When blocks overlap, the later item wins.
 - 8 to 30 blocks.";
 
-pub const DEFAULT_PHONE_SNS: &str = "Based on the conversation so far and {{char}}'s character settings, generate an Instagram-style personal social feed for '{{char}}' as a single JSON object.
-Output only a raw JSON object with no explanation or code fences. Write all text values (except handle) in the language of the conversation.
+/// 폰 SNS 피드 새로고침 (5-M-2-2, ADR-040): {{owner}} = 폰 주인, {{count}} = 게시물 수. 계정·최근 일은 앱이 뒤에 붙인다
+pub const DEFAULT_SNS_INSTAGRAM: &str = "You write the Instagram feed that {{owner}} sees in this story right now: {{count}} new posts, as one JSON object and nothing else (no code fences).
+- Most posts come from the accounts under [Accounts], in each one's own voice, reflecting their personality, what they are doing now, and the recent events below. Add a few posts from other accounts that fit the world (friends, shops, strangers, local news) with made-up names.
+- Never write a post or a comment as {{owner}}. Other accounts may comment on posts, and may mention {{owner}}.
+- Write captions and comments in the language of the recent events (or of the account descriptions if there are none).
+- image: one English description of the photo for an image model (subjects, setting, lighting, framing), never text in the image.
 Format:
-{
-  \"handle\": \"lowercase_handle_id\",
-  \"status\": \"Short note bubble status (within 20 characters)\",
-  \"bio\": \"Bio reflecting {{char}}'s personality (1-3 lines, \\n allowed)\",
-  \"link\": \"Location or short link label (optional, empty string if none)\",
-  \"followers\": \"Follower count string (e.g. 128 or 1.2k)\",
-  \"following\": \"Following count string (e.g. 42)\",
-  \"posts\": [
-    {
-      \"caption\": \"Recent post caption in {{char}}'s voice (hashtags allowed)\",
-      \"location\": \"Location (optional)\",
-      \"date\": \"Relative time in the conversation's language (e.g. 2h ago, Yesterday)\",
-      \"likes\": 24,
-      \"comments\": [{ \"author\": \"Commenter name\", \"text\": \"Short comment\" }]
-    }
-  ]
+{\"posts\":[{\"author\":\"exact account name\",\"handle\":\"lowercase_handle\",\"caption\":\"caption with hashtags if natural\",\"location\":\"\",\"image\":\"photo description\",\"likes\":24,\"minutesAgo\":35,\"comments\":[{\"author\":\"name\",\"text\":\"short comment\"}]}]}";
+
+pub fn sns_instagram(owner: &str, count: u32) -> String {
+    pick(|p| &p.sns_instagram, DEFAULT_SNS_INSTAGRAM)
+        .replace("{{owner}}", owner)
+        .replace("{{count}}", &count.to_string())
 }
-Include 3 to 4 items in posts.";
 
 /// 폰 ↔ 대화 연결 (5-H-8, ADR-034): 일반 대화가 받는 연결된 폰 대화의 글.
 /// 자리표시가 들어 있는데 모두 빈 줄은 빠진다 (요약이 없으면 요약 줄, 메시지가 없으면 마지막 시각 줄 등)
@@ -258,7 +251,6 @@ impl PresetPrompts {
         "summary",
         "ghost",
         "phoneProfile",
-        "phoneSns",
         "phoneLinkPhone",
         "phoneLinkChat",
         "peekSummary",
@@ -328,7 +320,7 @@ pub fn defaults() -> AppPrompts {
         vars: default_slot(DEFAULT_VARS),
         ghost: default_slot(DEFAULT_GHOST),
         phone_profile: default_slot(DEFAULT_PHONE_PROFILE),
-        phone_sns: default_slot(DEFAULT_PHONE_SNS),
+        sns_instagram: default_slot(DEFAULT_SNS_INSTAGRAM),
         schedule: default_slot(DEFAULT_SCHEDULE),
         phone_link_phone: default_slot(DEFAULT_PHONE_LINK_PHONE),
         phone_link_chat: default_slot(DEFAULT_PHONE_LINK_CHAT),

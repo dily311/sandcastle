@@ -249,10 +249,17 @@
 		<PromptSlotEditor key="phoneProfile" desc={$_("phoneExtra.profilePromptDesc")} vars={$_("phoneExtra.charNameVar")} />
 	</section>
 
-	<section>
-		<h4>{$_("phoneExtra.snsPromptHeading")}</h4>
-		<PromptSlotEditor key="phoneSns" desc={$_("phoneExtra.snsPromptDesc")} vars={$_("phoneExtra.charNameVar")} />
-	</section>
+	{#if plugins.on("sns")}
+		<!-- 폰 SNS (5-M-2, ADR-040): 새로고침 한 번의 게시물 수와 지시 -->
+		<section>
+			<h4>{$_("phoneExtra.snsPromptHeading")}</h4>
+			<label class="field">
+				<span>{$_("phoneSns.feedCount")}</span>
+				<Input type="number" min="5" max="15" value={String(plug?.sns?.feedCount ?? 10)} aria-label={$_("phoneSns.feedCount")} onchange={(e) => save("sns", { feedCount: clampInt(e.currentTarget.value, 5, 15, 10) })} />
+			</label>
+			<PromptSlotEditor key="snsInstagram" desc={$_("phoneExtra.snsPromptDesc")} vars={"{{owner}} · {{count}}"} />
+		</section>
+	{/if}
 </div>
 
 <style>

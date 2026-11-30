@@ -1156,7 +1156,6 @@
 			"utilSlotSummary": "Chat Summary",
 			"utilSlotGhost": "Ghostwrite",
 			"utilSlotPhoneProfile": "Phone Profile",
-			"utilSlotPhoneSns": "Phone SNS Page",
 			"utilSlotPhoneLinkPhone": "Phone link (phone chat seen by the main chat)",
 			"utilSlotPhoneLinkChat": "Phone link (main chat seen by the phone chat)",
 			"utilSlotPeekSummary": "Peek summary instruction",
