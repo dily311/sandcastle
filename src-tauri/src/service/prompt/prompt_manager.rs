@@ -27,6 +27,7 @@ use crate::{
     models::{
         ai_service::{
             ChatContext, ChatOptions, GenerationType, PromptBlocks, PromptMessage, PromptMessageItem, PromptPresets, PromptRequest, PromptRole, PromptSource,
+            WorldInfoHit,
         },
         conversation::WorldInfoEntry,
     },
@@ -208,7 +209,12 @@ impl PromptManager {
         } else {
             (remaining as f64 * ratio) as usize
         };
-        let world_info = select_world_info(ctx, &user_message, wi_budget, &macros);
+        let (world_info, wi_hits): (Vec<String>, Vec<WorldInfoHit>) = select_world_info(ctx, &user_message, wi_budget, &macros).into_iter().unzip();
+        // 월드인포 메시지의 출처에 켜진 항목을 싣는다 (5-O-2: 보낸 프롬프트·미리보기에서 보임)
+        let wi_source = PromptSource {
+            entries: wi_hits,
+            ..PromptSource::of("world_info")
+        };
         let wi_label = layout.iter().find_map(|s| match s {
             Slot::Section {
                 section: Section::WorldInfo,
@@ -264,7 +270,7 @@ impl PromptManager {
         });
         if !has_wi_slot {
             if let Some(wi) = &world_info_text {
-                out.push((PromptRole::System, wi.clone(), vec![], Some(PromptSource::of("world_info"))));
+                out.push((PromptRole::System, wi.clone(), vec![], Some(wi_source.clone())));
             }
         }
 
@@ -284,7 +290,7 @@ impl PromptManager {
                 } => {
                     if !wi_placed {
                         if let Some(wi) = &world_info_text {
-                            out.push((role, wi.clone(), vec![], Some(PromptSource::of("world_info"))));
+                            out.push((role, wi.clone(), vec![], Some(wi_source.clone())));
                         }
                         wi_placed = true;
                     }
@@ -520,13 +526,21 @@ fn interleave_in_chat(chat: Vec<Line>, in_chat: &[InChat]) -> Vec<Line> {
 // 월드인포
 // =======================================
 
-fn select_world_info(ctx: &ChatContext, user_message: &str, budget: usize, macros: &Macros) -> Vec<String> {
+fn select_world_info(ctx: &ChatContext, user_message: &str, budget: usize, macros: &Macros) -> Vec<(String, WorldInfoHit)> {
     let scan_depth = WI_SCAN_DEPTH.load(std::sync::atomic::Ordering::Relaxed);
     let max_depth = WI_MAX_DEPTH.load(std::sync::atomic::Ordering::Relaxed);
     select_world_info_with(ctx, user_message, budget, macros, scan_depth, max_depth)
 }
 
-fn select_world_info_with(ctx: &ChatContext, user_message: &str, budget: usize, macros: &Macros, scan_depth: usize, max_depth: usize) -> Vec<String> {
+/// 켤 항목의 (글, 켜진 이유). 예산을 넘는 항목은 건너뛴다
+fn select_world_info_with(
+    ctx: &ChatContext,
+    user_message: &str,
+    budget: usize,
+    macros: &Macros,
+    scan_depth: usize,
+    max_depth: usize,
+) -> Vec<(String, WorldInfoHit)> {
     if budget == 0 || ctx.world_info.is_empty() {
         return vec![];
     }
@@ -547,17 +561,19 @@ fn select_world_info_with(ctx: &ChatContext, user_message: &str, budget: usize, 
         .collect();
 
     let mut active_indices = std::collections::HashSet::new();
-    let mut active: Vec<(usize, &WorldInfoEntry)> = Vec::new();
+    // (원래 순서, 항목, 이유, 맞은 키)
+    let mut active: Vec<(usize, &WorldInfoEntry, &'static str, Option<String>)> = Vec::new();
     let mut newly_added: Vec<&WorldInfoEntry> = Vec::new();
 
     // 1차 스캔: 상시 항목 + 대화/사용자 메시지 키워드 매칭
     for &(idx, e) in &candidates {
-        if e.constant || world_info_matches(e, &scan) {
+        if e.constant {
             active_indices.insert(idx);
-            active.push((idx, e));
-            if !e.constant {
-                newly_added.push(e);
-            }
+            active.push((idx, e, "constant", None));
+        } else if let Some(key) = world_info_match(e, &scan) {
+            active_indices.insert(idx);
+            active.push((idx, e, "keyword", Some(key)));
+            newly_added.push(e);
         }
     }
 
@@ -576,34 +592,55 @@ fn select_world_info_with(ctx: &ChatContext, user_message: &str, budget: usize, 
             if active_indices.contains(&idx) {
                 continue;
             }
-            if world_info_matches(e, &rec_scan) {
+            if let Some(key) = world_info_match(e, &rec_scan) {
                 active_indices.insert(idx);
-                active.push((idx, e));
+                active.push((idx, e, "recursive", Some(key)));
                 newly_added.push(e);
             }
         }
     }
 
     // 상시 항목 먼저, 그다음 우선순위 높은 순, 같으면 원래 순서
-    active.sort_by(|(ia, a), (ib, b)| b.constant.cmp(&a.constant).then(b.priority.cmp(&a.priority)).then(ia.cmp(ib)));
+    active.sort_by(|(ia, a, ..), (ib, b, ..)| b.constant.cmp(&a.constant).then(b.priority.cmp(&a.priority)).then(ia.cmp(ib)));
 
     let mut used = crate::service::prompt::token::MESSAGE_OVERHEAD;
     let mut out = vec![];
-    for (_, e) in active {
+    for (_, e, reason, key) in active {
         let content = macros.apply(e.content.trim());
         let t = count_tokens(&content) + 1;
         if used.saturating_add(t) > budget {
             continue; // 큰 항목 하나 때문에 작은 항목까지 빠지지 않도록 건너뛰기만 함
         }
         used += t;
-        out.push(content);
+        let title = Some(e.comment.trim())
+            .filter(|t| !t.is_empty())
+            .or_else(|| e.keys.first().map(|k| k.trim()))
+            .unwrap_or("")
+            .to_string();
+        out.push((
+            content,
+            WorldInfoHit {
+                entry_id: e.id.clone(),
+                book_id: e.book_id.clone(),
+                title,
+                reason: reason.to_string(),
+                key,
+            },
+        ));
     }
     out
 }
 
-fn world_info_matches(entry: &WorldInfoEntry, scan: &str) -> bool {
-    let hit = |keys: &[String]| keys.iter().map(|k| k.trim().to_lowercase()).any(|k| !k.is_empty() && scan.contains(&k));
-    hit(&entry.keys) && (entry.secondary_keys.is_empty() || hit(&entry.secondary_keys))
+/// 맞은 첫 키워드 (보조 키가 있으면 그것도 맞아야 함). 안 맞으면 None
+fn world_info_match(entry: &WorldInfoEntry, scan: &str) -> Option<String> {
+    let first = |keys: &[String]| {
+        keys.iter()
+            .map(|k| k.trim())
+            .find(|k| !k.is_empty() && scan.contains(&k.to_lowercase()))
+            .map(str::to_string)
+    };
+    let key = first(&entry.keys)?;
+    (entry.secondary_keys.is_empty() || first(&entry.secondary_keys).is_some()).then_some(key)
 }
 
 // =======================================

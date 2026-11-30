@@ -836,7 +836,7 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 			chatOptions: {},
 			messages: [
 				{ role: "system", content: "[앱 규칙] 캐릭터를 연기한다.", token: 12, source: { kind: "preset", name: "Main Prompt" } },
-				{ role: "system", content: "엘도리아는 고대의 숲이다.", token: 18, source: { kind: "world_info" } },
+				{ role: "system", content: "엘도리아는 고대의 숲이다.", token: 18, source: { kind: "world_info", entries: [{ entryId: "we1", bookId: "wb1", title: "엘도리아", reason: "constant" }, { entryId: "we2", bookId: "wb1", title: "숲의 오두막", reason: "keyword", key: "오두막" }] } },
 				{ role: "system", content: characters[0].description, token: 48, source: { kind: "character" } },
 				{ role: "user", content: "여기가 어디죠?", token: 6, source: { kind: "user_input" } },
 			],

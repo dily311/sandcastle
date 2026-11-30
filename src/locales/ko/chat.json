@@ -335,7 +335,8 @@
 		"addCharRegexBtn": "이 캐릭터 정규식 추가",
 		"exportHeading": "내보내기",
 		"deleteConvBtn": "이 대화 삭제",
-		"previewPromptAria": "보낼 프롬프트 보기"
+		"previewPromptAria": "보낼 프롬프트 보기",
+		"lastWiHeading": "마지막 응답에 켜진 로어북"
 	},
 	"msgItem": {
 		"drawingToast": "장면을 그리는 중… (잠시 걸림)",
@@ -1216,6 +1217,11 @@
 			"notWorldInfoToast": "로어북 파일이 아님. 캐릭터·프리셋은 각 화면에서 가져옴",
 			"importedToast": "''{name}'' 가져옴 · 항목 {count}개",
 			"copySuffix": "{title} 사본"
+		},
+		"wiHits": {
+			"constant": "상시",
+			"keyword": "키워드 \"{key}\"",
+			"recursive": "다른 항목에서 \"{key}\""
 		}
 	}
 }

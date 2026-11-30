@@ -262,6 +262,24 @@ pub struct PromptSource {
     /// 프리셋 블록 이름, 플러그인 이름, /inject id 등 세부 이름
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// 월드인포 메시지면 켜진 항목과 이유 (5-O-2, ADR-041 ② — "로어북 작동 기록")
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<WorldInfoHit>,
+}
+
+/// 켜진 로어북 항목 하나 (5-O-2)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldInfoHit {
+    pub entry_id: String,
+    pub book_id: String,
+    /// 항목 제목 (없으면 첫 키워드)
+    pub title: String,
+    /// "constant"(상시) / "keyword"(대화·입력에서 키워드) / "recursive"(다른 항목 글에서 키워드)
+    pub reason: String,
+    /// 맞은 키워드
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 impl PromptSource {
@@ -269,6 +287,7 @@ impl PromptSource {
         Self {
             kind: kind.to_string(),
             name: None,
+            entries: vec![],
         }
     }
 
@@ -278,6 +297,7 @@ impl PromptSource {
         Self {
             kind: kind.to_string(),
             name: (!trimmed.is_empty()).then(|| trimmed.to_string()),
+            entries: vec![],
         }
     }
 }

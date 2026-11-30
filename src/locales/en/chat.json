@@ -335,7 +335,8 @@
 		"addCharRegexBtn": "Add Character Regex",
 		"exportHeading": "Export",
 		"deleteConvBtn": "Delete This Chat",
-		"previewPromptAria": "Show prompt to be sent"
+		"previewPromptAria": "Show prompt to be sent",
+		"lastWiHeading": "Lorebook entries in the last reply"
 	},
 	"msgItem": {
 		"drawingToast": "Drawing scene… (this may take a moment)",
@@ -1216,6 +1217,11 @@
 			"notWorldInfoToast": "Not a lorebook file. Import characters and presets from their own screens.",
 			"importedToast": "Imported ''{name}'' · {count} entries",
 			"copySuffix": "{title} (Copy)"
+		},
+		"wiHits": {
+			"constant": "Always",
+			"keyword": "Keyword \"{key}\"",
+			"recursive": "From another entry \"{key}\""
 		}
 	}
 }

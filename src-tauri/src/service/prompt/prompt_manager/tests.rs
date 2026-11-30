@@ -536,3 +536,38 @@ fn phone_clock_macros_follow_the_linked_story_clock() {
         shape(&p)
     );
 }
+
+/// 5-O-2: 월드인포 메시지 출처에 켜진 항목과 이유 (상시·키워드·재귀, 맞은 키)
+#[test]
+fn world_info_source_records_which_entries_fired_and_why() {
+    let mut c = ctx();
+    let mut titled = wi("w1", &["castle"], "The castle has a [[dragon gate]].", false, 0);
+    titled.comment = "Castle".into();
+    c.world_info = vec![
+        wi("w0", &[], "The kingdom is at peace.", true, 0),
+        titled,
+        wi("w2", &["dragon gate"], "The gate opens at dawn.", false, 0),
+        wi("w3", &["sea"], "Not mentioned.", false, 0),
+    ];
+    let p = select_world_info_with(&c, "We reach the CASTLE.", usize::MAX, &Macros::from_context(&c), 2, 1);
+    let hits: Vec<(String, String, String, Option<String>)> = p
+        .iter()
+        .map(|(_, h)| (h.entry_id.clone(), h.title.clone(), h.reason.clone(), h.key.clone()))
+        .collect();
+    assert_eq!(
+        hits,
+        [
+            ("w0".into(), String::new(), "constant".into(), None),
+            ("w1".into(), "Castle".into(), "keyword".into(), Some("castle".into())),
+            ("w2".into(), "dragon gate".into(), "recursive".into(), Some("dragon gate".into())),
+        ]
+    );
+
+    let prompt = PromptManager.build(request(c, "We reach the castle."), None).unwrap();
+    let src = prompt
+        .messages
+        .iter()
+        .find_map(|m| m.source.as_ref().filter(|s| s.kind == "world_info"))
+        .unwrap();
+    assert_eq!(src.entries.len(), 2, "재귀 깊이 기본 0이면 상시·키워드 둘: {:?}", src.entries);
+}

@@ -2872,7 +2872,7 @@ mod prefix_hash_tests {
             content: content.into(),
             token: 1,
             images: vec![],
-            source: Some(PromptSource { kind: kind.into(), name: None }),
+            source: Some(PromptSource::of(kind)),
         }
     }
     fn prompt(items: Vec<PromptMessageItem>) -> PromptMessage {

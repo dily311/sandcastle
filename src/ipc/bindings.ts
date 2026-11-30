@@ -5126,6 +5126,8 @@ export type PromptSource_Deserialize = {
 	kind: string,
 	/**  프리셋 블록 이름, 플러그인 이름, /inject id 등 세부 이름 */
 	name?: string | null,
+	/**  월드인포 메시지면 켜진 항목과 이유 (5-O-2, ADR-041 ② — "로어북 작동 기록") */
+	entries?: WorldInfoHit_Deserialize[],
 };
 
 /**  프롬프트 메시지가 어느 시스템에서 주입되었는지 ('보낸 컨텍스트' 표시용, 공급자 요청에는 쓰지 않음) */
@@ -5134,6 +5136,8 @@ export type PromptSource_Serialize = {
 	kind: string,
 	/**  프리셋 블록 이름, 플러그인 이름, /inject id 등 세부 이름 */
 	name?: string,
+	/**  월드인포 메시지면 켜진 항목과 이유 (5-O-2, ADR-041 ② — "로어북 작동 기록") */
+	entries?: WorldInfoHit_Serialize[],
 };
 
 /**  사용자가 만든 프롬프트 하나 */
@@ -7287,6 +7291,33 @@ export type WorldInfoEntryInput_Serialize = {
 	category: string,
 	/**  다인봇 대사 이름 (없으면 빈 값, 5-F-2-6) */
 	castName: string,
+};
+
+/**  켜진 로어북 항목 하나 (5-O-2) */
+export type WorldInfoHit = WorldInfoHit_Serialize | WorldInfoHit_Deserialize;
+
+/**  켜진 로어북 항목 하나 (5-O-2) */
+export type WorldInfoHit_Deserialize = {
+	entryId: string,
+	bookId: string,
+	/**  항목 제목 (없으면 첫 키워드) */
+	title: string,
+	/**  "constant"(상시) / "keyword"(대화·입력에서 키워드) / "recursive"(다른 항목 글에서 키워드) */
+	reason: string,
+	/**  맞은 키워드 */
+	key?: string | null,
+};
+
+/**  켜진 로어북 항목 하나 (5-O-2) */
+export type WorldInfoHit_Serialize = {
+	entryId: string,
+	bookId: string,
+	/**  항목 제목 (없으면 첫 키워드) */
+	title: string,
+	/**  "constant"(상시) / "keyword"(대화·입력에서 키워드) / "recursive"(다른 항목 글에서 키워드) */
+	reason: string,
+	/**  맞은 키워드 */
+	key?: string,
 };
 
 /**  로어북(월드인포) 스캔 설정 */

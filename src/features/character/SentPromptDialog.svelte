@@ -3,6 +3,7 @@
 	// `preview`면 아직 보내지 않은 다음 응답의 프롬프트 (5-O-1, 컨텍스트 탭) — 메시지 없음
 	import { _ } from "svelte-i18n";
 	import { Dialog } from "$shared/ui";
+	import WorldInfoHits from "./WorldInfoHits.svelte";
 	import type { ChatSession, Message } from "./session.svelte";
 
 	interface Props {
@@ -54,6 +55,7 @@
 						<summary>
 							<b>{roleName[pm.role] ?? pm.role}</b>{#if pm.source}<span class="psrc" data-kind={pm.source.kind}>{srcLabel(pm.source)}</span>{#if pm.source.name && pm.source.kind !== "phone_link"}<span class="pname">{pm.source.name}</span>{/if}{/if}<span class="ptok">{$_("chatExtra.sentPrompt.tokens", { values: { count: pm.token } })}</span>
 						</summary>
+						{#if pm.source?.entries?.length}<div class="phits"><WorldInfoHits entries={pm.source.entries} /></div>{/if}
 						<pre>{pm.content}</pre>
 					</details>
 				</li>
@@ -84,6 +86,9 @@
 	}
 	.prole summary {
 		cursor: pointer;
+	}
+	.phits {
+		margin: var(--space-2) 0;
 	}
 	.prole summary > b {
 		margin-right: var(--space-2);

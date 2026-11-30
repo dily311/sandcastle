@@ -49,6 +49,8 @@
 	import QuickReplyList from "$features/slash/QuickReplyList.svelte";
 	import ThemePanel from "./ThemePanel.svelte";
 	import SentPromptDialog from "./SentPromptDialog.svelte";
+	import WorldInfoHits from "./WorldInfoHits.svelte";
+	import type { WorldInfoHit } from "$ipc/bindings";
 
 	interface Props {
 		conv: Conversation;
@@ -176,6 +178,22 @@
 			});
 	});
 	// 입력칸에 작성 중인 글의 추정 토큰 (ASCII ~4자/토큰, 한글·CJK ~1.5자/토큰)
+	// 마지막 응답에 켜진 로어북 (5-O-2): 컨텍스트 탭을 볼 때 그 응답의 보낸 프롬프트에서
+	const lastAiId = $derived([...session.messages].reverse().find((m) => m.role === "assistant")?.id ?? null);
+	let lastHits = $state<WorldInfoHit[]>([]);
+	$effect(() => {
+		const id = lastAiId;
+		if (panel.tab !== "context" || !id) return void (lastHits = []);
+		const m = session.messages.find((x) => x.id === id);
+		if (!m) return;
+		void session
+			.sentPrompt(m)
+			.then((p) => {
+				if (lastAiId === id) lastHits = (p?.messages ?? []).flatMap((x) => x.source?.entries ?? []);
+			})
+			.catch(() => (lastHits = []));
+	});
+
 	// 보낼 프롬프트 미리보기 (5-O-1)
 	let previewPrompt = $state<{ msg: null; data: Awaited<ReturnType<ChatSession["sentPrompt"]>> } | null>(null);
 	async function openPreview() {
@@ -760,6 +778,12 @@
 				</h4>
 				<ContextMeter {usage} model={activeModel} apiFormat={effectiveApi?.formatType ?? null} baseUrl={effectiveApi?.baseUrl ?? null} price={modelPrice} {draftTokens} onopenhit={(id, messageId) => onopen(id, messageId)} />
 			</section>
+			{#if lastHits.length}
+				<section>
+					<h4>{$_("chatPanel.lastWiHeading")}</h4>
+					<WorldInfoHits entries={lastHits} />
+				</section>
+			{/if}
 			<section>
 				<h4>{$_("chatPanel.presetHeading")} <span class="faint">{conv.promptPresetId ? $_("chatPanel.presetConvPicked") : $_("chatPanel.presetDefaultPicked")}</span></h4>
 				<Select value={lockable ? (shownPreset ?? DEFAULT) : (conv.promptPresetId ?? DEFAULT)} options={presetOptions} aria-label={$_("chatPanel.presetConvAria")} onchange={(e) => void pickPreset(e.currentTarget.value)} />
