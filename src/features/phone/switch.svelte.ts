@@ -34,8 +34,17 @@ export function openConversation(c: Conversation) {
 	void nav.go(c.mode === "phone" ? { page: "phone", app: "messages", convId: c.id } : { page: "character", charId: c.characterId, convId: c.id });
 }
 
-/** 짝 대화로 넘어간다. 넘어간 대화(취소하면 null). `offered`: AI 제안 단추로 넘어감 (5-M-6-3) */
-export async function switchSides(c: Conversation, _opts: { offered?: boolean } = {}): Promise<Conversation | null> {
+// 도착 첫 응답 (5-M-6-4): AI 제안 단추로 넘어갔을 때만 — 도착한 화면이 세션을 불러온 뒤 한 번 빈 보내기(요금 1회, 사용자 클릭이 실행 주체)
+let firstReply: string | null = null;
+/** 이 대화가 도착 첫 응답을 받아야 하는가 (한 번만 true) */
+export function takeFirstReply(convId: string): boolean {
+	if (firstReply !== convId) return false;
+	firstReply = null;
+	return true;
+}
+
+/** 짝 대화로 넘어간다. 넘어간 대화(취소하면 null). `offered`: AI 제안 단추로 넘어감 → 도착한 쪽이 먼저 한 번 응답 */
+export async function switchSides(c: Conversation, opts: { offered?: boolean } = {}): Promise<Conversation | null> {
 	const toPhone = c.mode !== "phone";
 	let other = pairOf(c);
 	if (!other) {
@@ -48,7 +57,9 @@ export async function switchSides(c: Conversation, _opts: { offered?: boolean } 
 			confirmLabel: tr(kind === "linkPhone" ? "phoneSwitch.linkConfirm" : "phoneSwitch.createConfirm"),
 		});
 		if (!ok) return null;
-		const made = toPhone ? await library.phoneConversation(library.convPersonaId(c), c.characterId) : await library.createConversation(c.characterId);
+		// 폰 → 대화: 페르소나 폰이면 폰 주인 페르소나로 (캐릭터 폰은 기본 페르소나)
+		const ownerPersona = (c.meta as { phone?: unknown } | null)?.phone ? "" : c.personaId;
+		const made = toPhone ? await library.phoneConversation(library.convPersonaId(c), c.characterId) : await library.createConversation(c.characterId, ownerPersona);
 		const before = linkOf(made).id;
 		await call(commands.linkPhoneConversation(c.id, made.id), src);
 		if (before) await library.refresh(before);
@@ -68,6 +79,7 @@ export async function switchSides(c: Conversation, _opts: { offered?: boolean } 
 	await library.refresh(c.id);
 	await library.refresh(other.id);
 	const target = library.conversation(other.id) ?? other;
+	firstReply = opts.offered ? target.id : null;
 	openConversation(target);
 	return target;
 }

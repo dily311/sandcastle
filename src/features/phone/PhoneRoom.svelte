@@ -5,7 +5,7 @@
 	import { ensurePhoneOptions, phoneOptions } from "./phoneOptions.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openChatWindow } from "$app/windows/open";
-	import { switchSides } from "./switch.svelte";
+	import { switchSides, takeFirstReply } from "./switch.svelte";
 	import SwitchOffer from "./SwitchOffer.svelte";
 	import { Download, Footprints, Images, Banknote, Scissors, Smile, Bell, BellOff, PenLine, Pin, Star, Undo2, Zap } from "@lucide/svelte";
 	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
@@ -320,6 +320,8 @@
 		await session.load();
 		phone.markRead(conv.id);
 		await scrollDown();
+		// AI 제안으로 넘어왔으면 상대가 먼저 한 번 (5-M-6-4)
+		if (takeFirstReply(conv.id)) void nudge();
 	});
 
 	async function scrollDown() {
