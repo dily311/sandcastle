@@ -201,6 +201,9 @@
 			<PromptSlotEditor key="phoneLinkChat" desc={$_("phoneExtra.linkChatPromptDesc")} vars={"{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}"} />
 			<PromptSlotEditor key="peekSummary" desc={$_("phoneExtra.peekSummaryPromptDesc")} vars={"<summary>"} />
 			<PromptSlotEditor key="peekSummaryLine" desc={$_("phoneExtra.peekSummaryLineDesc")} vars={"{{peek_summary}}"} />
+			<!-- 넘어가기 요약 (5-M-6-1) -->
+			<PromptSlotEditor key="switchSummary" desc={$_("phoneExtra.switchSummaryDesc")} vars={"{{switch_to}} · {{switch_first}}"} />
+			<PromptSlotEditor key="switchHandoff" desc={$_("phoneExtra.switchHandoffDesc")} vars={"{{handoff_where}} · {{handoff}}"} />
 		</section>
 
 		<section>

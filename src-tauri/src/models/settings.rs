@@ -806,6 +806,10 @@ pub struct AppPrompts {
     pub peek_summary: PromptSlot,
     /// 연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약)
     pub peek_summary_line: PromptSlot,
+    /// 넘어가기 요약 지시 (5-M-6-1, {{switch_to}}·{{switch_first}})
+    pub switch_summary: PromptSlot,
+    /// 도착한 쪽 연결 글 맨 앞의 넘어가기 요약 한 줄 ({{handoff_where}}·{{handoff}})
+    pub switch_handoff: PromptSlot,
 }
 
 /// 사용자가 만든 프롬프트 하나

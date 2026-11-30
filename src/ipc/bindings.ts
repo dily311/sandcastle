@@ -116,6 +116,13 @@ export const commands = {
 	setPhoneLinkOn: (conversationId: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_link_on", { conversationId, on }, options),
 	/**  이을 수 있는 상대 대화 목록 */
 	listPhoneLinkCandidates: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize[]>("list_phone_link_candidates", { conversationId }, options),
+	/**
+	 *  넘어가기 요약 (5-M-6-1, ADR-034 추가 5-M-6): 떠나는 대화(`conversation_id`)에서 그사이 일을 요약해 이어진 상대 대화에 둔다.
+	 *  사용자가 넘어가기를 누를 때만 부른다(요금, 작업 하나). 그사이 대화가 없으면 AI를 부르지 않고 null
+	 */
+	phoneSwitchSummary: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Handoff | null>("phone_switch_summary", { conversationId }, options),
+	/**  받은 넘어가기 요약 고치기 (빈 글이면 지움). 고친 대화를 돌려준다 */
+	setPhoneHandoff: (conversationId: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_handoff", { conversationId, text }, options),
 	/**  지금 이어진 상대 대화 (옵션이 꺼졌거나 상대가 지워졌으면 null) */
 	getPhoneLinkPartner: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize | null>("get_phone_link_partner", { conversationId }, options),
 	/**  이 AI 메시지를 만들 때 실제로 보낸 프롬프트 (없으면 null: 가져온 메시지, 취소된 응답 등) */
@@ -931,6 +938,10 @@ export type AppPrompts_Deserialize = {
 	peekSummary?: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
 	peekSummaryLine?: PromptSlot,
+	/**  넘어가기 요약 지시 (5-M-6-1, {{switch_to}}·{{switch_first}}) */
+	switchSummary?: PromptSlot,
+	/**  도착한 쪽 연결 글 맨 앞의 넘어가기 요약 한 줄 ({{handoff_where}}·{{handoff}}) */
+	switchHandoff?: PromptSlot,
 };
 
 /**  앱이 AI에 보내는 고정 지시문. 자리마다 사용자가 여러 개 만들어 두고 하나를 고른다 (고르지 않으면 기본값) */
@@ -974,6 +985,10 @@ export type AppPrompts_Serialize = {
 	peekSummary: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
 	peekSummaryLine: PromptSlot,
+	/**  넘어가기 요약 지시 (5-M-6-1, {{switch_to}}·{{switch_first}}) */
+	switchSummary: PromptSlot,
+	/**  도착한 쪽 연결 글 맨 앞의 넘어가기 요약 한 줄 ({{handoff_where}}·{{handoff}}) */
+	switchHandoff: PromptSlot,
 };
 
 export type AppSetting = AppSetting_Serialize | AppSetting_Deserialize;
@@ -3303,6 +3318,15 @@ export type GhostSetting_Serialize = {
 	guide: string,
 	/**  펜 버튼을 누르면 초안 작성 없이 바로 AI에게 요청 (한 번 누르면 한 번의 요금) */
 	sendWithoutDraft: boolean,
+};
+
+/**  도착한 쪽이 받은 넘어가기 요약 */
+export type Handoff = {
+	text: string,
+	/**  떠나온 쪽: "phone" / "chat" */
+	from: string,
+	/**  넘어온 시각 (ms) */
+	at: number,
 };
 
 /**  홈 화면: 보일 블록과 순서, 인사말, 내 글. 리소스를 쓰지 않는 화면이라 블록은 기본으로 보인다 */

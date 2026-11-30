@@ -16,4 +16,5 @@ pub mod rewrite;
 pub mod schedule;
 pub mod schedule_edit;
 pub mod schedule_gen;
+pub mod switch;
 pub mod vars;

@@ -1189,7 +1189,9 @@
 			"conflictAckBtn": "확인함",
 			"conflictViewRemote": "받은 내용 보기",
 			"previewCharName": "캐릭터",
-			"previewUserName": "나"
+			"previewUserName": "나",
+			"utilSlotSwitchSummary": "넘어가기 요약 지시",
+			"utilSlotSwitchHandoff": "넘어가기 요약 한 줄 (연결 글 맨 앞)"
 		},
 		"presetEditor": {
 			"markerCharDesc": "캐릭터 설명",

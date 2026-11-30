@@ -694,6 +694,29 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		const o = l.on && l.id ? convs.find((x) => x.id === l.id) : undefined;
 		return o && linkOf(o).id === me.id ? view(o) : null;
 	},
+	// 넘어가기 요약 (5-M-6-1): 가짜 요약을 이어진 상대 대화 meta에
+	phone_switch_summary: ({ conversationId }) => {
+		const me = conv(conversationId);
+		const l = linkOf(me);
+		const o = l.on && l.id ? convs.find((x) => x.id === l.id) : undefined;
+		if (!o) throw new Error("이어진 대화가 없음");
+		const at = Date.now();
+		const h = { text: "(가짜 요약) 두 사람은 역 앞에서 헤어졌고, 도착하면 연락하기로 했다.", from: me.mode === "phone" ? "phone" : "chat", at };
+		o.meta = { ...((o.meta as object) ?? {}), phoneHandoff: h };
+		me.meta = { ...((me.meta as object) ?? {}), phoneSwitchedAt: at };
+		return h;
+	},
+	set_phone_handoff: ({ conversationId, text }) => {
+		const c = conv(conversationId);
+		const meta: Record<string, unknown> = { ...((c.meta as object) ?? {}) };
+		const h = meta.phoneHandoff as { text: string } | undefined;
+		if (h) {
+			if (String(text).trim()) meta.phoneHandoff = { ...h, text: String(text).trim() };
+			else delete meta.phoneHandoff;
+		}
+		c.meta = meta as never;
+		return view(c);
+	},
 	patch_conversation_meta: ({ id, patch }) => {
 		const c = conv(id);
 		const meta: Record<string, unknown> = { ...((c.meta as object) ?? {}) };

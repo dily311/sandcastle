@@ -250,7 +250,9 @@
 		"snsPromptHeading": "폰 SNS 페이지 AI 생성 프롬프트",
 		"snsPromptDesc": "폰 개인 SNS 페이지에서 AI 생성을 눌렀을 때 보내는 지시문",
 		"charNameVar": "'{{char}}' 캐릭터 이름",
-		"phoneChatFallback": "폰 대화"
+		"phoneChatFallback": "폰 대화",
+		"switchSummaryDesc": "대화 ↔ 폰으로 넘어갈 때 그사이 일을 요약하는 지시 (누를 때만 AI 호출)",
+		"switchHandoffDesc": "넘어간 쪽 연결 글 맨 앞에 들어가는 요약 한 줄"
 	},
 	"phoneProfileUi": {
 		"savedToast": "프로필을 저장함",

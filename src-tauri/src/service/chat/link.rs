@@ -195,7 +195,7 @@ async fn names_of(db: &SqlitePool, c: &Conversation) -> Result<(String, String)>
 }
 
 /// 엿보기로 만든 메시지인가 (meta.info.peek)
-fn is_peek(meta: Option<&Value>) -> bool {
+pub(crate) fn is_peek(meta: Option<&Value>) -> bool {
     meta.and_then(|m| m.pointer("/info/peek")).and_then(Value::as_bool).unwrap_or(false)
 }
 
@@ -236,7 +236,19 @@ pub async fn prompt_for(
     };
     // 이야기 시각을 맞추지 못하면 일반 대화 쪽 글에 지금 폰 시각 ({{link_clock}})
     let phone_clock = (clock.is_none() && !is_phone(conv)).then(current_phone_datetime);
-    let block = block_for(db, &other, recent, budget, with_summary, phone_clock.as_deref(), preset).await?;
+    // 넘어가기 요약 (5-M-6-1): 이 대화가 상대 쪽에서 넘어올 때 받은 요약을 연결 글 맨 앞에. 예산을 먼저 쓰고 넘치면 뺀다
+    let from = if is_phone(&other) { "phone" } else { "chat" };
+    let handoff = super::switch::handoff_line(conv.meta.as_ref(), from, preset).filter(|h| count_tokens(h) <= budget);
+    let rest = budget.saturating_sub(handoff.as_deref().map(count_tokens).unwrap_or(0));
+    let block = block_for(db, &other, recent, rest, with_summary, phone_clock.as_deref(), preset).await?;
+    let block = match (handoff, block) {
+        (Some(h), Some(b)) => Some(LinkBlock {
+            text: format!("{h}\n{}", b.text),
+            from: b.from,
+        }),
+        (Some(h), None) => Some(LinkBlock { text: h, from }),
+        (None, b) => b,
+    };
     Ok(Some(LinkPrompt { block, clock }))
 }
 

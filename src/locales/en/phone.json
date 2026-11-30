@@ -250,7 +250,9 @@
 		"snsPromptHeading": "Phone SNS AI Generation Prompt",
 		"snsPromptDesc": "Instruction sent when clicking AI Generate on a character's SNS page.",
 		"charNameVar": "'{{char}}' character name",
-		"phoneChatFallback": "Phone Chat"
+		"phoneChatFallback": "Phone Chat",
+		"switchSummaryDesc": "Instruction that summarizes what happened when you switch between chat and phone (an AI call only when you switch)",
+		"switchHandoffDesc": "Summary line placed at the top of the link text on the side you switched to"
 	},
 	"phoneProfileUi": {
 		"savedToast": "Profile saved",

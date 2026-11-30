@@ -26,6 +26,8 @@
 		{ key: "phoneLinkChat", label: $_("settings.more3.utilSlotPhoneLinkChat"), vars: "{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}" },
 		{ key: "peekSummary", label: $_("settings.more3.utilSlotPeekSummary"), vars: "<summary>" },
 		{ key: "peekSummaryLine", label: $_("settings.more3.utilSlotPeekSummaryLine"), vars: "{{peek_summary}}" },
+		{ key: "switchSummary", label: $_("settings.more3.utilSlotSwitchSummary"), vars: "{{switch_to}} · {{switch_first}}" },
+		{ key: "switchHandoff", label: $_("settings.more3.utilSlotSwitchHandoff"), vars: "{{handoff_where}} · {{handoff}}" },
 		{ key: "gameRules", label: $_("settings.more3.utilSlotGameRules"), vars: $_("settings.more3.utilVarsOnePerLine") },
 		{ key: "sceneRules", label: $_("settings.more3.utilSlotSceneRules"), vars: $_("settings.more3.utilVarsOnePerLine") },
 	]);

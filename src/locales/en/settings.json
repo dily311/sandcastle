@@ -1189,7 +1189,9 @@
 			"conflictAckBtn": "Acknowledge",
 			"conflictViewRemote": "View incoming data",
 			"previewCharName": "Character",
-			"previewUserName": "User"
+			"previewUserName": "User",
+			"utilSlotSwitchSummary": "Switch summary instruction",
+			"utilSlotSwitchHandoff": "Switch summary line (top of link text)"
 		},
 		"presetEditor": {
 			"markerCharDesc": "Character Description",
