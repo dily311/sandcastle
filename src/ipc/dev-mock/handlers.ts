@@ -6,6 +6,7 @@ import { gameHandlers } from "./game";
 import { withTrash } from "./trash";
 import { syncHandlers } from "./sync";
 import { communityHandlers } from "./community";
+import { snsHandlers } from "./sns";
 import type { AppSetting_Serialize, FeatureSetting, ThemeSetting } from "../bindings";
 
 type Args = Record<string, unknown>;
@@ -238,6 +239,7 @@ const base: Record<string, Handler> = {
 	...gameHandlers,
 	...syncHandlers,
 	...communityHandlers,
+	...snsHandlers,
 	// ---- 위젯 (브라우저에서 위젯 화면 확인용) ----
 	get_widget_music_settings: () => ({ resize: false, isMiniPlayer: false, isImgEdit: false, isPlayListOpen: false, pos: null, selectedFolder: null, currentPlaylistId: "default", currentSongIndex: 0, audio: { muted: false, volume: 0.7, loopMode: 0, isShuffle: false } }),
 	save_widget_music_settings: () => null,
