@@ -39,6 +39,8 @@
 		if (!t) return;
 		draft = "";
 		await snsFeed.comment(post, me, t);
+		// 남의 게시물이면 주인이 답글 (AI 한 번)
+		if (!(post.authorKind === me.kind && post.authorId === me.id)) void snsFeed.reply(post);
 	}
 </script>
 
@@ -80,6 +82,7 @@
 	{#each post.comments as c (c.id)}
 		<p class="comment"><b>{c.authorName}</b> {c.text}</p>
 	{/each}
+	{#if snsFeed.waiting[post.id]}<p class="comment typing" aria-live="polite">{$_("phoneSns.typing")}</p>{/if}
 	<time datetime={new Date(post.createdAt).toISOString()}>{relative(post.createdAt)}</time>
 
 	<form
@@ -200,6 +203,10 @@
 	}
 	.comment {
 		color: var(--sns-text-soft);
+	}
+	.typing {
+		color: var(--sns-faint);
+		font-style: italic;
 	}
 	time {
 		padding: 0 12px;

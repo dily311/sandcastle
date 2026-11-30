@@ -252,7 +252,9 @@
 		"charNameVar": "'{{char}}' character name",
 		"phoneChatFallback": "Phone Chat",
 		"switchSummaryDesc": "Instruction that summarizes what happened when you switch between chat and phone (an AI call only when you switch)",
-		"switchHandoffDesc": "Summary line placed at the top of the link text on the side you switched to"
+		"switchHandoffDesc": "Summary line placed at the top of the link text on the side you switched to",
+		"snsReplyDesc": "Instruction for the post owner's reply to your comment (one AI call per comment)",
+		"snsReactDesc": "Instruction for your contacts' reactions to your post (one AI call per post)"
 	},
 	"phoneProfileUi": {
 		"savedToast": "Profile saved",
@@ -424,6 +426,7 @@
 		"draw": "Draw this photo",
 		"drawCost": "Costs one image",
 		"drawAll": "Draw all on refresh",
-		"drawAllCost": "When on, each refresh costs one image per post."
+		"drawAllCost": "When on, each refresh costs one image per post.",
+		"typing": "Replying…"
 	}
 }

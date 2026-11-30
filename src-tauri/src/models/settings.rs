@@ -534,7 +534,10 @@ pub struct SnsSetting {
 
 impl Default for SnsSetting {
     fn default() -> Self {
-        Self { feed_count: 10, draw_all: false }
+        Self {
+            feed_count: 10,
+            draw_all: false,
+        }
     }
 }
 
@@ -814,6 +817,10 @@ pub struct AppPrompts {
     pub phone_profile: PromptSlot,
     /// 폰 SNS 피드 새로고침 지시 (5-M-2-2, {{owner}}·{{count}})
     pub sns_instagram: PromptSlot,
+    /// 폰 SNS 답글 지시 (5-M-2-5, {{author}}·{{owner}})
+    pub sns_reply: PromptSlot,
+    /// 폰 SNS 반응 지시 (5-M-2-5, {{owner}})
+    pub sns_react: PromptSlot,
     /// AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명)
     pub schedule: PromptSlot,
     /// 폰 ↔ 대화 연결 (5-H-8): 일반 대화가 받는 연결된 폰 대화의 글 틀. 프리셋 블록의 {{phone_link}} 자리에

@@ -112,6 +112,55 @@ pub async fn delete_sns_comment(state: State<'_, AppState>, id: String) -> Resul
     Ok(sns::delete_sns_comments(&state.db, &id).await?)
 }
 
+/// SNS AI 호출 한 번 (TaskManager 작업, 기능 `sns`, 사용자 실행). API는 폰 기본 → 앱 기본 (일과 만들기와 같음)
+async fn ask(
+    app: &AppHandle,
+    settings: &SettingsState<AppSetting>,
+    tasks: &TaskManager,
+    ai: &Arc<crate::service::ai::AiService>,
+    label: &str,
+    owner_ref: &str,
+    instruction: String,
+) -> Result<String> {
+    use crate::models::ai_service::{ChatOptions, PromptMessage, PromptMessageItem, PromptRole, PromptSource};
+    use crate::service::ai::AiRequest;
+    let mut fb = crate::service::chat::chat_manager::current_conv_request(settings).map_err(into_app_error)?;
+    crate::service::chat::chat_manager::phone_defaults(app, "phone", &mut fb);
+    if fb.api_profile_id.is_empty() {
+        return Err(AppError::validation("API를 먼저 고르세요 (설정 > API 키)", None));
+    }
+    let ai = ai.clone();
+    let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, plugins::id::SNS, label, false).owner_ref(owner_ref);
+    tasks
+        .run_inline(job, |cancel| async move {
+            let prompt = PromptMessage {
+                chat_options: ChatOptions {
+                    stream: false,
+                    ..Default::default()
+                },
+                messages: vec![PromptMessageItem {
+                    role: PromptRole::User,
+                    content: instruction,
+                    token: 0,
+                    images: vec![],
+                    source: Some(PromptSource::of("sns")),
+                }],
+            };
+            ai.generate(
+                AiRequest {
+                    profile_id: fb.api_profile_id.clone(),
+                    model: fb.model.clone(),
+                    prompt,
+                },
+                &cancel,
+                |_| {},
+            )
+            .await
+            .map(|r| r.content)
+        })
+        .await
+}
+
 /// 새로고침에 넣을 수 있는 대화 (화면의 칩, AI 호출 없음)
 #[tauri::command]
 #[specta::specta]
@@ -145,8 +194,6 @@ pub async fn sns_refresh(
     owner_id: String,
     exclude: Vec<String>,
 ) -> Result<SnsRefresh> {
-    use crate::models::ai_service::{ChatOptions, PromptMessage, PromptMessageItem, PromptRole, PromptSource};
-    use crate::service::ai::AiRequest;
     plugins::require(&app, plugins::id::SNS)?;
     check_app(&sns_app)?;
     check_owner(&owner_kind)?;
@@ -172,42 +219,7 @@ pub async fn sns_refresh(
         .and_then(|s| s.0.lock().ok().map(|p| p.sns.feed_count))
         .unwrap_or(10);
     let (instruction, used) = feed::build_prompt(db, &owner, count, &accounts, &sources, &exclude, &now).await?;
-    // API: 폰 기본 → 앱 기본 (일과 만들기와 같음)
-    let mut fb = crate::service::chat::chat_manager::current_conv_request(&settings).map_err(into_app_error)?;
-    crate::service::chat::chat_manager::phone_defaults(&app, "phone", &mut fb);
-    if fb.api_profile_id.is_empty() {
-        return Err(AppError::validation("API를 먼저 고르세요 (설정 > API 키)", None));
-    }
-    let ai = ai.inner().clone();
-    let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, plugins::id::SNS, "SNS 새로고침", false).owner_ref(&owner_id);
-    let text: String = tasks
-        .run_inline(job, |cancel| async move {
-            let prompt = PromptMessage {
-                chat_options: ChatOptions {
-                    stream: false,
-                    ..Default::default()
-                },
-                messages: vec![PromptMessageItem {
-                    role: PromptRole::User,
-                    content: instruction,
-                    token: 0,
-                    images: vec![],
-                    source: Some(PromptSource::of("sns")),
-                }],
-            };
-            ai.generate(
-                AiRequest {
-                    profile_id: fb.api_profile_id.clone(),
-                    model: fb.model.clone(),
-                    prompt,
-                },
-                &cancel,
-                |_| {},
-            )
-            .await
-            .map(|r| r.content)
-        })
-        .await?;
+    let text = ask(&app, &settings, &tasks, &ai, "SNS 새로고침", &owner_id, instruction).await?;
     let items = feed::parse_posts(
         &text,
         &sns_app,
@@ -219,4 +231,74 @@ pub async fn sns_refresh(
     )?;
     let posts = feed::save_posts(db, items).await?;
     Ok(SnsRefresh { posts, used })
+}
+
+/// 내 댓글에 게시물 주인이 답글 (5-M-2-5): 내가 댓글을 보낸 뒤 화면이 부른다 — AI 한 번. 새 답글을 돌려준다
+#[tauri::command]
+#[specta::specta]
+pub async fn sns_reply(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tasks: State<'_, Arc<TaskManager>>,
+    settings: State<'_, SettingsState<AppSetting>>,
+    ai: State<'_, Arc<crate::service::ai::AiService>>,
+    post_id: String,
+) -> Result<SnsComment> {
+    plugins::require(&app, plugins::id::SNS)?;
+    let db = &state.db;
+    let post = sns::get_sns_post(db, &post_id).await?;
+    if post.author_kind == post.owner_kind && post.author_id.as_deref() == Some(post.owner_id.as_str()) {
+        return Err(AppError::validation("내 게시물에는 답글을 받지 않음 (반응은 올릴 때)", None));
+    }
+    let owner = feed::owner_name(db, &post.owner_kind, &post.owner_id).await?;
+    let instruction = feed::reply_prompt(db, &post, &owner).await?;
+    let text = ask(&app, &settings, &tasks, &ai, "SNS 답글", &post.owner_id, instruction).await?;
+    let reply = feed::clean_reply(&text, &post.author_name);
+    if reply.is_empty() {
+        return Err(AppError::validation("답글이 비어 있음", None));
+    }
+    let id = sns::upsert_sns_comments(
+        db,
+        &SnsCommentInput {
+            id: None,
+            post_id: post.id.clone(),
+            author_kind: post.author_kind.clone(),
+            author_id: post.author_id.clone(),
+            author_name: post.author_name.clone(),
+            text: reply,
+            created_at: None,
+        },
+    )
+    .await?;
+    sns::get_sns_post(db, &post.id)
+        .await?
+        .comments
+        .into_iter()
+        .find(|c| c.id == id)
+        .ok_or_else(|| AppError::not_found("답글을 찾을 수 없음"))
+}
+
+/// 내 게시물에 연락처 캐릭터들의 반응 (5-M-2-5): 올린 뒤 화면이 부른다 — AI 한 번. 댓글·좋아요가 붙은 게시물을 돌려준다
+#[tauri::command]
+#[specta::specta]
+pub async fn sns_react(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tasks: State<'_, Arc<TaskManager>>,
+    settings: State<'_, SettingsState<AppSetting>>,
+    ai: State<'_, Arc<crate::service::ai::AiService>>,
+    post_id: String,
+) -> Result<SnsPost> {
+    plugins::require(&app, plugins::id::SNS)?;
+    let db = &state.db;
+    let post = sns::get_sns_post(db, &post_id).await?;
+    let owner = feed::owner_name(db, &post.owner_kind, &post.owner_id).await?;
+    let accounts = feed::accounts(db, &post.owner_kind, &post.owner_id).await?;
+    if accounts.is_empty() {
+        return Err(AppError::validation("폰 연락처에 캐릭터가 없음", None));
+    }
+    let instruction = feed::react_prompt(&post, &owner, &accounts);
+    let text = ask(&app, &settings, &tasks, &ai, "SNS 반응", &post.owner_id, instruction).await?;
+    let (likes, comments) = feed::parse_react(&text, &post.id, &owner, &accounts, chrono::Utc::now().timestamp_millis())?;
+    feed::save_react(db, &post, likes, comments).await
 }

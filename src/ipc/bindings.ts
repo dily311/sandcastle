@@ -132,6 +132,10 @@ export const commands = {
 	listSnsSources: (ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsSource[]>("list_sns_sources", { ownerKind, ownerId }, options),
 	/**  피드 새로고침 (5-M-2-2, ADR-040): AI 한 번(작업 `sns`, 사용자 실행)으로 게시물 N개. `exclude` = 끈 대화 id */
 	snsRefresh: (snsApp: string, ownerKind: string, ownerId: string, exclude: string[], options?: InvokeOptions) => __TAURI_INVOKE<SnsRefresh_Serialize>("sns_refresh", { snsApp, ownerKind, ownerId, exclude }, options),
+	/**  내 댓글에 게시물 주인이 답글 (5-M-2-5): 내가 댓글을 보낸 뒤 화면이 부른다 — AI 한 번. 새 답글을 돌려준다 */
+	snsReply: (postId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsComment_Serialize>("sns_reply", { postId }, options),
+	/**  내 게시물에 연락처 캐릭터들의 반응 (5-M-2-5): 올린 뒤 화면이 부른다 — AI 한 번. 댓글·좋아요가 붙은 게시물을 돌려준다 */
+	snsReact: (postId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize>("sns_react", { postId }, options),
 	/**
 	 *  넘어가기 요약 (5-M-6-1, ADR-034 추가 5-M-6): 떠나는 대화(`conversation_id`)에서 그사이 일을 요약해 이어진 상대 대화에 둔다.
 	 *  사용자가 넘어가기를 누를 때만 부른다(요금, 작업 하나). 그사이 대화가 없으면 AI를 부르지 않고 null
@@ -941,6 +945,10 @@ export type AppPrompts_Deserialize = {
 	phoneProfile?: PromptSlot,
 	/**  폰 SNS 피드 새로고침 지시 (5-M-2-2, {{owner}}·{{count}}) */
 	snsInstagram?: PromptSlot,
+	/**  폰 SNS 답글 지시 (5-M-2-5, {{author}}·{{owner}}) */
+	snsReply?: PromptSlot,
+	/**  폰 SNS 반응 지시 (5-M-2-5, {{owner}}) */
+	snsReact?: PromptSlot,
 	/**  AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명) */
 	schedule?: PromptSlot,
 	/**
@@ -990,6 +998,10 @@ export type AppPrompts_Serialize = {
 	phoneProfile: PromptSlot,
 	/**  폰 SNS 피드 새로고침 지시 (5-M-2-2, {{owner}}·{{count}}) */
 	snsInstagram: PromptSlot,
+	/**  폰 SNS 답글 지시 (5-M-2-5, {{author}}·{{owner}}) */
+	snsReply: PromptSlot,
+	/**  폰 SNS 반응 지시 (5-M-2-5, {{owner}}) */
+	snsReact: PromptSlot,
 	/**  AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명) */
 	schedule: PromptSlot,
 	/**

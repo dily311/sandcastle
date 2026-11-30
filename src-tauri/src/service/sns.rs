@@ -365,6 +365,135 @@ pub async fn save_posts(db: &SqlitePool, items: Vec<(SnsPostInput, Vec<SnsCommen
     Ok(saved)
 }
 
+/// 게시물 글과 댓글 줄 (오래된 것부터)
+fn thread_of(post: &SnsPost) -> String {
+    let mut t = format!("Post by {}: {}", post.author_name, post.caption.trim());
+    if !post.image_prompt.trim().is_empty() {
+        t.push_str(&format!("\n(Photo: {})", post.image_prompt.trim()));
+    }
+    for c in &post.comments {
+        t.push_str(&format!("\n{}: {}", c.author_name, c.text.trim()));
+    }
+    t
+}
+
+/// 답글 지시 (5-M-2-5): 게시물 주인이 마지막 댓글(폰 주인)에 답함. 캐릭터면 설명도
+pub async fn reply_prompt(db: &SqlitePool, post: &SnsPost, owner: &str) -> Result<String> {
+    let about = match (post.author_kind.as_str(), post.author_id.as_deref()) {
+        ("character", Some(id)) => get_character(db, id)
+            .await
+            .map(|c| c.description.chars().take(DESC_CHARS).collect::<String>())
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    let mut t = app_prompts::sns_reply(&post.author_name, owner);
+    if !about.trim().is_empty() {
+        t.push_str(&format!(
+            "\n\n[{}]\n{}",
+            post.author_name,
+            about.split_whitespace().collect::<Vec<_>>().join(" ")
+        ));
+    }
+    t.push_str("\n\n[Thread]\n");
+    t.push_str(&thread_of(post));
+    Ok(t)
+}
+
+/// 답글 다듬기: 따옴표·"이름:" 머리를 떼고 한 덩어리로
+pub fn clean_reply(text: &str, author: &str) -> String {
+    let t = text.trim().trim_matches('"').trim();
+    let prefix = format!("{author}:");
+    let t = t.strip_prefix(&prefix).unwrap_or(t).trim();
+    t.split_whitespace().collect::<Vec<_>>().join(" ").trim_matches('"').trim().to_string()
+}
+
+/// 반응 지시 (5-M-2-5): 폰 주인이 올린 게시물에 연락처 캐릭터들(과 곁다리)이 댓글·좋아요
+pub fn react_prompt(post: &SnsPost, owner: &str, accounts: &[Account]) -> String {
+    let mut t = app_prompts::sns_react(owner);
+    t.push_str("\n\n[Accounts]");
+    for a in accounts {
+        t.push_str(&format!("\n- {}", a.name));
+        if !a.description.trim().is_empty() {
+            t.push_str(&format!(": {}", a.description.split_whitespace().collect::<Vec<_>>().join(" ")));
+        }
+    }
+    t.push_str("\n\n[Post]\n");
+    t.push_str(&thread_of(post));
+    t
+}
+
+/// 반응 JSON `{ "likes": n, "comments": [{ "author", "text" }] }` → (새 좋아요 수, 댓글들). 폰 주인 이름 댓글은 버림
+pub fn parse_react(text: &str, post_id: &str, owner: &str, accounts: &[Account], now_ms: i64) -> Result<(Option<i64>, Vec<SnsCommentInput>)> {
+    let cleaned = text.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```");
+    let (start, end) = (cleaned.find('{'), cleaned.rfind('}'));
+    let json = match (start, end) {
+        (Some(s), Some(e)) if e > s => &cleaned[s..=e],
+        _ => return Err(AppError::validation("반응 응답에서 JSON을 찾지 못함", None)),
+    };
+    #[derive(Deserialize)]
+    struct Root {
+        #[serde(default)]
+        likes: Option<Value>,
+        #[serde(default)]
+        comments: Vec<RawComment>,
+    }
+    let root: Root = serde_json::from_str(json).map_err(|e| AppError::validation(format!("반응 응답 JSON을 읽지 못함: {e}"), None))?;
+    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    let comments: Vec<SnsCommentInput> = root
+        .comments
+        .into_iter()
+        .filter(|c| !c.author.trim().is_empty() && !c.text.trim().is_empty() && !same(&c.author, owner))
+        .enumerate()
+        .map(|(i, c)| {
+            let acc = accounts.iter().find(|a| same(&a.name, &c.author));
+            SnsCommentInput {
+                id: None,
+                post_id: post_id.into(),
+                author_kind: if acc.is_some() { "character".into() } else { "extra".into() },
+                author_id: acc.map(|a| a.id.clone()),
+                author_name: acc.map(|a| a.name.clone()).unwrap_or_else(|| c.author.trim().to_string()),
+                text: c.text.trim().to_string(),
+                created_at: Some(now_ms + i as i64),
+            }
+        })
+        .collect();
+    let likes = as_i64(root.likes.as_ref()).map(|n| n.max(0));
+    if comments.is_empty() && likes.is_none() {
+        return Err(AppError::validation("반응 응답에 쓸 것이 없음", None));
+    }
+    Ok((likes, comments))
+}
+
+/// 반응 저장: 좋아요 수(내가 누른 것은 따로 더함)와 댓글
+pub async fn save_react(db: &SqlitePool, post: &SnsPost, likes: Option<i64>, comments: Vec<SnsCommentInput>) -> Result<SnsPost> {
+    if let Some(n) = likes {
+        let mut input = SnsPostInput {
+            id: Some(post.id.clone()),
+            app: post.app.clone(),
+            owner_kind: post.owner_kind.clone(),
+            owner_id: post.owner_id.clone(),
+            author_kind: post.author_kind.clone(),
+            author_id: post.author_id.clone(),
+            author_name: post.author_name.clone(),
+            handle: post.handle.clone(),
+            caption: post.caption.clone(),
+            image_prompt: post.image_prompt.clone(),
+            image_path: post.image_path.clone(),
+            location: post.location.clone(),
+            likes: n + i64::from(post.liked),
+            liked: post.liked,
+            meta: post.meta.clone(),
+            created_at: Some(post.created_at),
+        };
+        input.likes = input.likes.max(post.likes);
+        sns::upsert_sns_posts(db, &input).await?;
+    }
+    for c in comments {
+        sns::upsert_sns_comments(db, &c).await?;
+    }
+    Ok(sns::get_sns_post(db, &post.id).await?)
+}
+
 #[cfg(test)]
 #[path = "sns_tests.rs"]
 mod tests;

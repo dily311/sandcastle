@@ -230,6 +230,8 @@ const base: Record<string, Handler> = {
 			switchHandoff: d("[What just happened {{handoff_where}}, right before this] {{handoff}}"),
 			switchOffer: d("[Moving the scene]\nIf the story naturally moves {{switch_to}}, add <switch/> at the very end."),
 			snsInstagram: d("You write the Instagram feed that {{owner}} sees in this story right now: {{count}} new posts, as one JSON object."),
+			snsReply: d("You are {{author}} on Instagram. {{owner}} just left the last comment on your post below."),
+			snsReact: d("{{owner}} just posted the Instagram post below. Write how people react, as one JSON object."),
 			schedule: d("Create a realistic weekly routine for {{char}} based on the character description below.\n\nCharacter: {{char}}\nDescription:\n{{description}}"),
 		};
 	},

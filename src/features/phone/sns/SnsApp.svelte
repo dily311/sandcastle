@@ -52,7 +52,7 @@
 		const c = composing;
 		if (!c || (!c.caption.trim() && !c.imagePath && !c.imagePrompt.trim())) return;
 		const old = c.id ? snsFeed.posts.find((p) => p.id === c.id) : undefined;
-		await snsFeed.save({
+		const saved = await snsFeed.save({
 			id: c.id,
 			app: SNS_APP,
 			ownerKind: owner.kind,
@@ -71,6 +71,8 @@
 			createdAt: c.createdAt,
 		});
 		composing = null;
+		// 새 게시물이면 연락처들의 반응 (AI 한 번 — 올리기가 실행 주체)
+		if (!c.id) void snsFeed.react(saved);
 	}
 	async function remove(p: SnsPost) {
 		if (!(await confirmAction({ title: $_("phoneSns.deleteTitle"), message: $_("phoneSns.deleteMsg"), confirmLabel: $_("common.delete"), danger: true }))) return;

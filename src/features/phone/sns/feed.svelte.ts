@@ -120,6 +120,34 @@ class SnsFeed {
 		if (cur) cur.comments = [...cur.comments, c];
 		return c;
 	}
+	/** 답글을 기다리는 게시물 id */
+	waiting = $state<Record<string, boolean>>({});
+	/** 내 댓글에 게시물 주인의 답글 (AI 한 번 — 댓글 보내기가 실행 주체) */
+	async reply(p: SnsPost) {
+		if (this.waiting[p.id]) return;
+		this.waiting[p.id] = true;
+		try {
+			const c = await call(commands.snsReply(p.id), src);
+			const cur = this.posts.find((x) => x.id === p.id);
+			if (cur) cur.comments = [...cur.comments, c];
+		} catch {
+			// 알림은 call이 띄움 — 내 댓글은 남아 있다
+		} finally {
+			delete this.waiting[p.id];
+		}
+	}
+	/** 내 게시물에 연락처의 반응 (AI 한 번 — 올리기가 실행 주체) */
+	async react(p: SnsPost) {
+		if (this.waiting[p.id]) return;
+		this.waiting[p.id] = true;
+		try {
+			this.put(await call(commands.snsReact(p.id), src));
+		} catch {
+			// 게시물은 남아 있다
+		} finally {
+			delete this.waiting[p.id];
+		}
+	}
 	async removeComment(p: SnsPost, c: SnsComment) {
 		await call(commands.deleteSnsComment(c.id), src);
 		const cur = this.posts.find((x) => x.id === p.id);

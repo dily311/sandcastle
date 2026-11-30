@@ -117,6 +117,24 @@ pub const DEFAULT_SNS_INSTAGRAM: &str = "You write the Instagram feed that {{own
 Format:
 {\"posts\":[{\"author\":\"exact account name\",\"handle\":\"lowercase_handle\",\"caption\":\"caption with hashtags if natural\",\"location\":\"\",\"image\":\"photo description\",\"likes\":24,\"minutesAgo\":35,\"comments\":[{\"author\":\"name\",\"text\":\"short comment\"}]}]}";
 
+/// 폰 SNS 답글 (5-M-2-5): {{author}} = 게시물 주인, {{owner}} = 폰 주인. 설명·글타래는 앱이 뒤에 붙인다
+pub const DEFAULT_SNS_REPLY: &str = "You are {{author}} on Instagram. {{owner}} just left the last comment on your post below. Write {{author}}'s reply comment: one or two short sentences in {{author}}'s voice, in the language of the comment. Output only the reply text, without a name or quotes.";
+
+/// 폰 SNS 반응 (5-M-2-5): {{owner}} = 폰 주인. 계정·게시물은 앱이 뒤에 붙인다
+pub const DEFAULT_SNS_REACT: &str = "{{owner}} just posted the Instagram post below. Write how people react, as one JSON object and nothing else (no code fences): {\"likes\": number of likes, \"comments\": [{\"author\": \"name\", \"text\": \"short comment\"}]}.
+- 2 to 4 comments, mostly from the accounts under [Accounts] in their own voice, maybe one from another fitting account with a made-up name.
+- Never write a comment as {{owner}}. Write in the language of the post.";
+
+pub fn sns_reply(author: &str, owner: &str) -> String {
+    pick(|p| &p.sns_reply, DEFAULT_SNS_REPLY)
+        .replace("{{author}}", author)
+        .replace("{{owner}}", owner)
+}
+
+pub fn sns_react(owner: &str) -> String {
+    pick(|p| &p.sns_react, DEFAULT_SNS_REACT).replace("{{owner}}", owner)
+}
+
 pub fn sns_instagram(owner: &str, count: u32) -> String {
     pick(|p| &p.sns_instagram, DEFAULT_SNS_INSTAGRAM)
         .replace("{{owner}}", owner)
@@ -321,6 +339,8 @@ pub fn defaults() -> AppPrompts {
         ghost: default_slot(DEFAULT_GHOST),
         phone_profile: default_slot(DEFAULT_PHONE_PROFILE),
         sns_instagram: default_slot(DEFAULT_SNS_INSTAGRAM),
+        sns_reply: default_slot(DEFAULT_SNS_REPLY),
+        sns_react: default_slot(DEFAULT_SNS_REACT),
         schedule: default_slot(DEFAULT_SCHEDULE),
         phone_link_phone: default_slot(DEFAULT_PHONE_LINK_PHONE),
         phone_link_chat: default_slot(DEFAULT_PHONE_LINK_CHAT),

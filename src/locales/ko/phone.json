@@ -252,7 +252,9 @@
 		"charNameVar": "'{{char}}' 캐릭터 이름",
 		"phoneChatFallback": "폰 대화",
 		"switchSummaryDesc": "대화 ↔ 폰으로 넘어갈 때 그사이 일을 요약하는 지시 (누를 때만 AI 호출)",
-		"switchHandoffDesc": "넘어간 쪽 연결 글 맨 앞에 들어가는 요약 한 줄"
+		"switchHandoffDesc": "넘어간 쪽 연결 글 맨 앞에 들어가는 요약 한 줄",
+		"snsReplyDesc": "내 댓글에 게시물 주인이 답글을 달 때의 지시 (댓글 보낼 때마다 AI 한 번)",
+		"snsReactDesc": "내 게시물에 연락처들이 반응할 때의 지시 (올릴 때마다 AI 한 번)"
 	},
 	"phoneProfileUi": {
 		"savedToast": "프로필을 저장함",
@@ -424,6 +426,7 @@
 		"draw": "이 사진 그리기",
 		"drawCost": "그림 한 장의 이미지 요금",
 		"drawAll": "새로고침 때 모두 그리기",
-		"drawAllCost": "켜면 새로고침마다 게시물 수만큼 이미지 요금이 들어요."
+		"drawAllCost": "켜면 새로고침마다 게시물 수만큼 이미지 요금이 들어요.",
+		"typing": "답글 다는 중…"
 	}
 }

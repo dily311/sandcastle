@@ -266,6 +266,8 @@
 				<p class="hint">{$_("phoneSns.drawAllCost")}</p>
 			{/if}
 			<PromptSlotEditor key="snsInstagram" desc={$_("phoneExtra.snsPromptDesc")} vars={"{{owner}} · {{count}}"} />
+			<PromptSlotEditor key="snsReply" desc={$_("phoneExtra.snsReplyDesc")} vars={"{{author}} · {{owner}}"} />
+			<PromptSlotEditor key="snsReact" desc={$_("phoneExtra.snsReactDesc")} vars={"{{owner}}"} />
 		</section>
 	{/if}
 </div>

@@ -89,6 +89,22 @@ export const snsHandlers: Record<string, Handler> = {
 		p?.comments.push(c as never);
 		return c;
 	},
+	sns_reply: async ({ postId }) => {
+		await new Promise((r) => setTimeout(r, 500));
+		const p = posts.find((x) => x.id === postId);
+		if (!p) throw new Error("게시물 없음");
+		const c = comment({ id: null, postId: p.id, authorKind: p.authorKind, authorId: p.authorId ?? null, authorName: p.authorName, text: "고마워요! 다음에 같이 가요 😊", createdAt: null });
+		p.comments.push(c as never);
+		return c;
+	},
+	sns_react: async ({ postId }) => {
+		await new Promise((r) => setTimeout(r, 500));
+		const p = posts.find((x) => x.id === postId);
+		if (!p) throw new Error("게시물 없음");
+		p.likes = 12 + (p.liked ? 1 : 0);
+		for (const [name, id, text] of [["Seraphina", "sera", "예쁘다! 🌿"], ["Aria", "aria", "나도 데려가요"]] as const) p.comments.push(comment({ id: null, postId: p.id, authorKind: "character", authorId: id, authorName: name, text, createdAt: null }) as never);
+		return p;
+	},
 	delete_sns_comment: ({ id }) => {
 		for (const p of posts) p.comments = p.comments.filter((c) => c.id !== id);
 		return true;

@@ -156,3 +156,45 @@ fn handle_from_name() {
     assert_eq!(handle_of("Forest Cafe"), "forest_cafe");
     assert_eq!(handle_of("세라"), "세라");
 }
+
+#[tokio::test]
+async fn reply_and_react_prompts_and_parsing() {
+    let db = pool().await;
+    let accounts = accounts(&db, "persona", "min").await.unwrap();
+    let text = r#"{"posts":[{"author":"Seraphina","caption":"약초 말리는 중","image":"herbs","minutesAgo":5,"comments":[{"author":"Aria","text":"좋다"}]}]}"#;
+    let saved = save_posts(
+        &db,
+        parse_posts(text, "instagram", "persona", "min", "Min", &accounts, 1_800_000_000_000).unwrap(),
+    )
+    .await
+    .unwrap();
+    let post = saved[0].clone();
+
+    let r = reply_prompt(&db, &post, "Min").await.unwrap();
+    assert!(
+        r.contains("You are Seraphina") && r.contains("Min just left") && r.contains("A forest guardian"),
+        "{r}"
+    );
+    assert!(r.contains("Post by Seraphina: 약초 말리는 중") && r.contains("(Photo: herbs)") && r.contains("Aria: 좋다"));
+    assert_eq!(clean_reply("\"Seraphina: 고마워요! 놀러 와요\"", "Seraphina"), "고마워요! 놀러 와요");
+
+    let k = react_prompt(&post, "Min", &accounts);
+    assert!(k.contains("Min just posted") && k.contains("- Aria: A knight in training.") && k.contains("[Post]"));
+    let (likes, comments) = parse_react(
+        r#"{"likes":"12","comments":[{"author":"aria","text":"멋져요"},{"author":"Min","text":"자화자찬"},{"author":"bakery","text":"🍞"}]}"#,
+        &post.id,
+        "Min",
+        &accounts,
+        5,
+    )
+    .unwrap();
+    assert_eq!(likes, Some(12));
+    assert_eq!(
+        comments.iter().map(|c| (c.author_kind.as_str(), c.author_name.as_str())).collect::<Vec<_>>(),
+        [("character", "Aria"), ("extra", "bakery")]
+    );
+    assert!(parse_react("{}", &post.id, "Min", &accounts, 5).is_err());
+
+    let after = save_react(&db, &post, likes, comments).await.unwrap();
+    assert_eq!((after.likes, after.comments.len()), (12, 3));
+}
