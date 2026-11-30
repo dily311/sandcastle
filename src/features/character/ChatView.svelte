@@ -11,7 +11,8 @@
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { onDestroy, tick, untrack } from "svelte";
 	import { silentSend } from "$app/silentSend.svelte";
-	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable, Smartphone } from "@lucide/svelte";
+	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable, Smartphone, ArrowRightLeft } from "@lucide/svelte";
+	import MoveConvDialog from "./MoveConvDialog.svelte";
 	import { switchSides, takeFirstReply } from "$features/phone/switch.svelte";
 	import { bookmarks, bookmarksOf, type ChatBookmark } from "./bookmarks";
 	import { findTextRange } from "./highlight";
@@ -51,7 +52,7 @@
 	import { chatImport } from "./chatImport.svelte";
 	import { cgVariants, pickVariants } from "./cgVariants";
 	import { viewed } from "./viewed.svelte";
-	import { library } from "./library.svelte";
+	import { library, type Conversation } from "./library.svelte";
 	import { ChatSession, metaOf, type Message } from "./session.svelte";
 	import { call, commands } from "$/shared/ipc/client";
 	import { convActions } from "./actions";
@@ -608,6 +609,8 @@
 			// 폰으로 이어 가기 (5-M-6-2): 이어진 폰 대화로, 그사이 일을 요약해 건넴
 			...(plugins.on("phone") ? [{ label: $_("phoneSwitch.toPhone"), icon: Smartphone, separator: true, onselect: () => void switchSides(c) }] : []),
 			{ label: $_("chatView.renameMenu"), icon: Pencil, separator: true, onselect: startRename },
+			// 다른 캐릭터로 옮기기 (5-O-3)
+			...(c.mode !== "phone" ? [{ label: $_("chatExtra.moveConv.menu"), icon: ArrowRightLeft, onselect: () => (moving = c) }] : []),
 			{ label: c.pinned ? $_("chatView.unpinMenu") : $_("chatView.pinMenu"), icon: c.pinned ? PinOff : Pin, onselect: () => library.togglePin(convId) },
 			{
 				label: $_("chatView.forkMenu"),
@@ -642,6 +645,9 @@
 			{ label: $_("common.delete"), icon: Trash2, danger: true, onselect: () => convActions.remove(c) },
 		];
 	});
+
+	/** 다른 캐릭터로 옮기는 중인 대화 (5-O-3) */
+	let moving = $state<Conversation | null>(null);
 
 	function openMenu(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -826,6 +832,7 @@
 
 <TextCardDialog {card} {charId} {convId} onclose={() => (card = null)} />
 
+<MoveConvDialog bind:conv={moving} />
 <SentPromptDialog {prompt} messageIndex={prompt ? (session?.messages.indexOf(prompt.msg) ?? 0) : 0} onclose={() => (prompt = null)} />
 
 <style>

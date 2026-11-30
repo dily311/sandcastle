@@ -20,6 +20,7 @@ pub mod check;
 pub mod fonts;
 pub mod overview;
 pub mod pack;
+pub mod reassign;
 pub mod settings_scope;
 pub mod sync_bundle;
 pub mod sync_conflicts;

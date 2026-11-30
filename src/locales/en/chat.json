@@ -1222,6 +1222,14 @@
 			"constant": "Always",
 			"keyword": "Keyword \"{key}\"",
 			"recursive": "From another entry \"{key}\""
+		},
+		"moveConv": {
+			"menu": "Move to another character",
+			"title": "Move to another character",
+			"pick": "Move to",
+			"hint": "Only the chat's character changes. Earlier messages keep their names, the folder is cleared and any phone link is removed.",
+			"confirm": "Move",
+			"done": "Moved to {name}"
 		}
 	}
 }
