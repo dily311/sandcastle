@@ -1,15 +1,17 @@
 <script lang="ts">
-	// 보낸 메시지 컨텍스트 확인 창 (ChatView와 PhoneRoom이 동일하게 사용)
+	// 보낸 메시지 컨텍스트 확인 창 (ChatView와 PhoneRoom이 동일하게 사용).
+	// `preview`면 아직 보내지 않은 다음 응답의 프롬프트 (5-O-1, 컨텍스트 탭) — 메시지 없음
 	import { _ } from "svelte-i18n";
 	import { Dialog } from "$shared/ui";
 	import type { ChatSession, Message } from "./session.svelte";
 
 	interface Props {
-		prompt: { msg: Message; data: Awaited<ReturnType<ChatSession["sentPrompt"]>> | null } | null;
+		prompt: { msg: Message | null; data: Awaited<ReturnType<ChatSession["sentPrompt"]>> | null } | null;
 		messageIndex?: number;
+		preview?: boolean;
 		onclose: () => void;
 	}
-	let { prompt, messageIndex = 0, onclose }: Props = $props();
+	let { prompt, messageIndex = 0, preview = false, onclose }: Props = $props();
 
 	const roleName = $derived<Record<string, string>>({ system: $_("chatExtra.roles.system"), user: $_("chatExtra.roles.user"), assistant: $_("chatExtra.roles.assistant") });
 	const sourceName = $derived<Record<string, string>>({
@@ -37,8 +39,8 @@
 
 <Dialog
 	open={!!prompt}
-	title={$_("chatExtra.sentPrompt.title")}
-	description={prompt ? $_("chatExtra.sentPrompt.desc", { values: { index: messageIndex + 1 } }) : ""}
+	title={preview ? $_("chatExtra.sentPrompt.previewTitle") : $_("chatExtra.sentPrompt.title")}
+	description={preview ? $_("chatExtra.sentPrompt.previewDesc") : prompt ? $_("chatExtra.sentPrompt.desc", { values: { index: messageIndex + 1 } }) : ""}
 	size="lg"
 	{onclose}
 >

@@ -186,6 +186,8 @@ export const commands = {
 	 */
 	storeDroppedFile: (name: string, dataBase64: string, keep: boolean, appendTo: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("store_dropped_file", { name, dataBase64, keep, appendTo }, options),
 	contextUsage: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<ContextUsage_Serialize>("context_usage", { conversationId }, options),
+	/**  보낼 프롬프트 미리보기 (5-O-1): 입력칸 글까지 넣어 다음 응답에 보낼 프롬프트를 조립 (AI 호출 없음) */
+	previewPrompt: (conversationId: string, draft: string, options?: InvokeOptions) => __TAURI_INVOKE<PromptMessage_Serialize>("preview_prompt", { conversationId, draft }, options),
 	/**  메시지들을 화면용으로: 표시용 정규식 + {{char}}/{{user}} 이름. 순서대로, 마지막이 가장 최근 */
 	displayMessages: (conversationId: string, items: DisplayItem[], options?: InvokeOptions) => __TAURI_INVOKE<string[]>("display_messages", { conversationId, items }, options),
 	/**  세션의 AI 설정과 플레이어 페르소나 */

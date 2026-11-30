@@ -334,7 +334,8 @@
 		"noRegexHint": "이 대화에 걸리는 정규식 없음",
 		"addCharRegexBtn": "이 캐릭터 정규식 추가",
 		"exportHeading": "내보내기",
-		"deleteConvBtn": "이 대화 삭제"
+		"deleteConvBtn": "이 대화 삭제",
+		"previewPromptAria": "보낼 프롬프트 보기"
 	},
 	"msgItem": {
 		"drawingToast": "장면을 그리는 중… (잠시 걸림)",
@@ -1135,7 +1136,9 @@
 			"desc": "#{index} 응답을 만들 때 보낸 프롬프트",
 			"summary": "메시지 {count}개 · 약 {tokens} 토큰",
 			"tokens": "{count} 토큰",
-			"empty": "기록 없음 (가져온 메시지, 멈춘 응답, 이 기능 이전에 만든 응답)"
+			"empty": "기록 없음 (가져온 메시지, 멈춘 응답, 이 기능 이전에 만든 응답)",
+			"previewTitle": "보낼 프롬프트 (미리보기)",
+			"previewDesc": "지금 입력칸 글까지 넣어 조립한 다음 응답의 프롬프트. 자동 회상·플러그인 훅은 보낼 때 더해짐"
 		},
 		"lintNote": {
 			"reasonBudget": "예산 한도",

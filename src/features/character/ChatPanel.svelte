@@ -2,7 +2,7 @@
 	import { _ } from "svelte-i18n";
 	import UtilMacroNote from "./UtilMacroNote.svelte";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
-	import { PictureInPicture2, ArrowUpDown, ChevronRight, GripVertical, Bookmark, Check, ChevronDown, Eye, EyeOff, FileArchive, Folder, IdCard, ImagePlus, Pencil, Plus, Search, Trash2, UserCog, X, ChevronsDownUp, ChevronsUpDown } from "@lucide/svelte";
+	import { FileSearch, PictureInPicture2, ArrowUpDown, ChevronRight, GripVertical, Bookmark, Check, ChevronDown, Eye, EyeOff, FileArchive, Folder, IdCard, ImagePlus, Pencil, Plus, Search, Trash2, UserCog, X, ChevronsDownUp, ChevronsUpDown } from "@lucide/svelte";
 	import { Avatar, Badge, Button, ChipPicker, ContextMenu, IconButton, Input, ProfilePicker, Select, Spinner, Switch, type MenuItem, type ProfileOption } from "$shared/ui";
 	import { bookmarks, bookmarksOf, onCurrentSwipe, type ChatBookmark } from "./bookmarks";
 	import { assetImport } from "./assetImport.svelte";
@@ -48,6 +48,7 @@
 	import MemorySearch from "$features/memory/MemorySearch.svelte";
 	import QuickReplyList from "$features/slash/QuickReplyList.svelte";
 	import ThemePanel from "./ThemePanel.svelte";
+	import SentPromptDialog from "./SentPromptDialog.svelte";
 
 	interface Props {
 		conv: Conversation;
@@ -175,6 +176,13 @@
 			});
 	});
 	// 입력칸에 작성 중인 글의 추정 토큰 (ASCII ~4자/토큰, 한글·CJK ~1.5자/토큰)
+	// 보낼 프롬프트 미리보기 (5-O-1)
+	let previewPrompt = $state<{ msg: null; data: Awaited<ReturnType<ChatSession["sentPrompt"]>> } | null>(null);
+	async function openPreview() {
+		const data = await call(commands.previewPrompt(conv.id, draft?.get() ?? ""), { source: "chat" });
+		previewPrompt = { msg: null, data };
+	}
+
 	const draftTokens = $derived.by(() => {
 		const t = draft?.get().trim() ?? "";
 		if (!t) return 0;
@@ -745,7 +753,11 @@
 	{:else if panel.tab === "context"}
 		<div class="panel-body preset-edit">
 			<section>
-				<h4>{$_("chatPanel.contextHeading")}</h4>
+				<h4 class="h-row">
+					<span>{$_("chatPanel.contextHeading")}</span>
+					<!-- 보낼 프롬프트 미리보기 (5-O-1): 입력칸 글까지 넣어 조립, AI 호출 없음 -->
+					<IconButton size="sm" label={$_("chatPanel.previewPromptAria")} onclick={() => void openPreview()}><FileSearch /></IconButton>
+				</h4>
 				<ContextMeter {usage} model={activeModel} apiFormat={effectiveApi?.formatType ?? null} baseUrl={effectiveApi?.baseUrl ?? null} price={modelPrice} {draftTokens} onopenhit={(id, messageId) => onopen(id, messageId)} />
 			</section>
 			<section>
@@ -869,6 +881,8 @@
 			</section>
 		</div>
 	{/if}
+
+<SentPromptDialog prompt={previewPrompt} preview onclose={() => (previewPrompt = null)} />
 
 <style>
 	.wi {
@@ -1437,5 +1451,10 @@
 	.fsub {
 		font-size: 11px;
 		color: var(--text-faint);
+	}
+	.h-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
 	}
 </style>

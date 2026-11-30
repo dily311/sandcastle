@@ -896,6 +896,32 @@ pub async fn compute_context_usage(
     settings: &SettingsState<AppSetting>,
     conversation_id: &str,
 ) -> std::result::Result<crate::commands::chat::ContextUsage, AppError> {
+    compute_context(app, db, settings, conversation_id, "").await.map(|(u, _)| u)
+}
+
+/// 보낼 프롬프트 미리보기 (5-O-1, ADR-041 ①): 컨텍스트 계산과 같은 조립에 입력칸 글을 이번 사용자 메시지로 넣어 돌려준다 (AI 호출 없음).
+/// 보낼 때만 도는 자동 회상·커뮤니티 플러그인 훅은 들어 있지 않다
+pub async fn preview_prompt(
+    app: Option<&AppHandle>,
+    db: &crate::db::conn::DbPool,
+    settings: &SettingsState<AppSetting>,
+    conversation_id: &str,
+    draft: &str,
+) -> std::result::Result<PromptMessage, AppError> {
+    compute_context(app, db, settings, conversation_id, draft)
+        .await?
+        .1
+        .ok_or_else(|| AppError::validation("프롬프트가 컨텍스트 한도를 넘어 조립하지 못함", None))
+}
+
+/// 컨텍스트 계산 (+ 조립한 프롬프트). `draft`는 이번 사용자 메시지 자리 (사용량 계산은 빈 글)
+async fn compute_context(
+    app: Option<&AppHandle>,
+    db: &crate::db::conn::DbPool,
+    settings: &SettingsState<AppSetting>,
+    conversation_id: &str,
+    draft: &str,
+) -> std::result::Result<(crate::commands::chat::ContextUsage, Option<PromptMessage>), AppError> {
     use crate::error::ErrorCode;
     use crate::service::prompt::prompt_manager::{chat_options_from, context_limit_from};
 
@@ -934,22 +960,25 @@ pub async fn compute_context_usage(
     let base_url = active_api.as_ref().map(|p| p.base_url.clone());
 
     let Some(character) = character else {
-        return Ok(crate::commands::chat::ContextUsage {
-            used: None,
-            system: 0,
-            history: 0,
-            history_count: 0,
-            limit,
-            reserved,
-            preset_id,
-            preset_name,
-            api_format,
-            base_url,
-            plugins: vec![],
-            memory_recall: None,
-            summary: None,
-            cache: None,
-        });
+        return Ok((
+            crate::commands::chat::ContextUsage {
+                used: None,
+                system: 0,
+                history: 0,
+                history_count: 0,
+                limit,
+                reserved,
+                preset_id,
+                preset_name,
+                api_format,
+                base_url,
+                plugins: vec![],
+                memory_recall: None,
+                summary: None,
+                cache: None,
+            },
+            None,
+        ));
     };
 
     let persona_id = resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await;
@@ -1061,10 +1090,11 @@ pub async fn compute_context_usage(
         .count() as u32;
     let (has_volatile_time_macro, has_dynamic_wi_before_chat, has_vars_in_system) = inspect_prefix_volatility(&character, &persona, preset.as_ref(), &context);
 
+    let mut built = None;
     let (used, system, history, history_count, stable_prefix_tokens, history_truncated, mid_chat_injection, prefix_hash) = match PromptManager.build(
         PromptRequest {
             context,
-            user_message: String::new(),
+            user_message: draft.to_string(),
             preset_id: preset_id.clone(),
             context_limit: DEFAULT_CONTEXT_LIMIT,
             world_info_ratio: DEFAULT_WORLD_INFO_RATIO,
@@ -1077,7 +1107,9 @@ pub async fn compute_context_usage(
             let truncated = c < raw_chat_count;
             let post_chat = post_chat_sources(preset.as_ref());
             let (stable, mid_inj) = compute_prompt_cache_diag(&prompt, truncated, &post_chat);
-            (Some(s + h), s, h, c, stable, truncated, mid_inj, Some(fixed_prefix_hash(&prompt)))
+            let hash = fixed_prefix_hash(&prompt);
+            built = Some(prompt);
+            (Some(s + h), s, h, c, stable, truncated, mid_inj, Some(hash))
         }
         Err(AppError::Validation {
             code: ErrorCode::AiContextOverflow,
@@ -1144,7 +1176,7 @@ pub async fn compute_context_usage(
         }
     }
 
-    Ok(crate::commands::chat::ContextUsage {
+    let usage = crate::commands::chat::ContextUsage {
         used,
         system,
         history,
@@ -1171,7 +1203,8 @@ pub async fn compute_context_usage(
             prefix_changed,
             had_earlier_hit,
         }),
-    })
+    };
+    Ok((usage, built))
 }
 
 /// 자동 회상에 필요한 것 (3-C-5)

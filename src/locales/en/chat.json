@@ -334,7 +334,8 @@
 		"noRegexHint": "No regex scripts apply to this chat",
 		"addCharRegexBtn": "Add Character Regex",
 		"exportHeading": "Export",
-		"deleteConvBtn": "Delete This Chat"
+		"deleteConvBtn": "Delete This Chat",
+		"previewPromptAria": "Show prompt to be sent"
 	},
 	"msgItem": {
 		"drawingToast": "Drawing scene… (this may take a moment)",
@@ -1135,7 +1136,9 @@
 			"desc": "Prompt sent when generating reply #{index}",
 			"summary": "{count} messages · ~{tokens} tokens",
 			"tokens": "{count} tokens",
-			"empty": "No prompt record (imported message, interrupted reply, or created before this feature)"
+			"empty": "No prompt record (imported message, interrupted reply, or created before this feature)",
+			"previewTitle": "Prompt to be sent (preview)",
+			"previewDesc": "The next reply's prompt, built with what's in the input box. Auto recall and plugin hooks are added when you send"
 		},
 		"lintNote": {
 			"reasonBudget": "Budget limit",

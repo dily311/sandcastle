@@ -814,6 +814,20 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		);
 		return null;
 	},
+	// 보낼 프롬프트 미리보기 (5-O-1)
+	preview_prompt: ({ conversationId, draft }) => {
+		const c = convs.find((x) => x.id === conversationId);
+		const ch = characters.find((x) => x.id === c?.characterId);
+		return {
+			chatOptions: {},
+			messages: [
+				{ role: "system", content: "[앱 규칙] 캐릭터를 연기한다.", token: 12, source: { kind: "preset", name: "Main Prompt" } },
+				{ role: "system", content: "엘도리아는 고대의 숲이다.", token: 18, source: { kind: "world_info" } },
+				{ role: "system", content: ch?.description ?? "", token: 48, source: { kind: "character" } },
+				...(String(draft ?? "").trim() ? [{ role: "user", content: String(draft), token: 6, source: { kind: "user_input" } }] : []),
+			],
+		};
+	},
 	get_message_prompt: ({ messageId }) => {
 		if (mockPrompts[String(messageId)]) return mockPrompts[String(messageId)];
 		const m = messages.find((m) => m.id === messageId);

@@ -372,6 +372,19 @@ pub async fn context_usage(
     crate::service::chat::chat_manager::compute_context_usage(Some(&app), &state.db, &settings, &conversation_id).await
 }
 
+/// 보낼 프롬프트 미리보기 (5-O-1): 입력칸 글까지 넣어 다음 응답에 보낼 프롬프트를 조립 (AI 호출 없음)
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_prompt(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: State<'_, SettingsState<AppSetting>>,
+    conversation_id: String,
+    draft: String,
+) -> Result<crate::models::ai_service::PromptMessage> {
+    crate::service::chat::chat_manager::preview_prompt(Some(&app), &state.db, &settings, &conversation_id, &draft).await
+}
+
 /// 대화 하나를 파일로 내보내기. format: "jsonl"(SillyTavern 채팅) | "jsonl-img"(같은데 `<cg>키</cg>` → `{{img::키}}`) | "txt"(읽기용 글)
 #[tauri::command]
 #[specta::specta]
