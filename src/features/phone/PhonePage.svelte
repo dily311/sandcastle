@@ -5,7 +5,6 @@
 	import { onMount } from "svelte";
 	import { Aperture, Camera, Image as ImageIcon } from "@lucide/svelte";
 	import SnsApp from "./sns/SnsApp.svelte";
-	import PluginOff from "$app/PluginOff.svelte";
 	import { BatteryFull, ChevronLeft, ChevronRight, Contact, ExternalLink, MessageCircle, Pencil, Plus, Search, Settings, Signal, Trash2, Users, Wifi } from "@lucide/svelte";
 	import { entryTitle, lorebook } from "$features/lorebook/lorebook.svelte";
 	import { Avatar, ContextMenu, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
@@ -327,7 +326,7 @@
 					<button class="app" onclick={() => go("contacts")}><span class="ic contact"><Contact /></span>{$_("phoneUi.appContacts")}</button>
 					<button class="app" onclick={() => go("photos")}><span class="ic photos"><ImageIcon /></span>{$_("phoneUi.appPhotos")}</button>
 					{#if plugins.on("imagegen")}<button class="app" onclick={() => go("camera")}><span class="ic camera"><Camera /></span>{$_("phoneUi.appCamera")}</button>{/if}
-					{#if plugins.on("sns")}<button class="app" onclick={() => go("sns")}><span class="ic sns"><Aperture /></span>{$_("phoneSns.appName")}</button>{/if}
+					<button class="app" onclick={() => go("sns")}><span class="ic sns"><Aperture /></span>{$_("phoneSns.appName")}</button>
 					<button class="app" onclick={() => go("settings")}><span class="ic set"><Settings /></span>{$_("phoneUi.appSettings")}</button>
 				</div>
 				<div class="dock">
@@ -339,8 +338,8 @@
 		{:else if screen === "photos"}
 			<PhoneAlbum album={albumKey} chatIds={phone.chats.map((c) => c.id)} onback={() => go("home")} oncamera={plugins.on("imagegen") ? () => go("camera") : undefined} />
 		{:else if screen === "sns"}
-			<!-- 폰 SNS (5-M-2-3, ADR-040) -->
-			{#if plugins.on("sns")}<SnsApp owner={phone.prefs.owner ?? { kind: owner.kind, id: owner.id }} onback={() => go("home")} />{:else}<PluginOff id="sns" name={$_("phoneSns.appName")} />{/if}
+			<!-- 폰 SNS (5-M-2, ADR-040): 폰 기능의 앱 — 새로고침·반응은 누를 때만 AI 호출 -->
+			<SnsApp owner={phone.prefs.owner ?? { kind: owner.kind, id: owner.id }} onback={() => go("home")} />
 		{:else if screen === "camera"}
 			<PhoneCamera album={albumKey} onback={() => go("home")} onalbum={() => go("photos")} />
 		{:else if screen === "room" && room}

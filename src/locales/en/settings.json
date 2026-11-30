@@ -1844,10 +1844,6 @@
 			"schedule": {
 				"name": "Schedule",
 				"desc": "A weekly routine per character (what they are doing, how busy). Made by AI; when on, proactive texts and reply speed follow how busy they are. Each AI generation costs one reply"
-			},
-			"sns": {
-				"name": "Phone SNS",
-				"desc": "An SNS app (Instagram) on the phone home screen: a feed from your contacts' characters, likes, comments and posts. Each refresh, comment or post costs one AI reply"
 			}
 		}
 	}

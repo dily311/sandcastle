@@ -249,8 +249,7 @@
 		<PromptSlotEditor key="phoneProfile" desc={$_("phoneExtra.profilePromptDesc")} vars={$_("phoneExtra.charNameVar")} />
 	</section>
 
-	{#if plugins.on("sns")}
-		<!-- 폰 SNS (5-M-2, ADR-040): 새로고침 한 번의 게시물 수와 지시 -->
+		<!-- 폰 SNS (5-M-2, ADR-040 — 폰 기능의 앱): 새로고침 한 번의 게시물 수와 지시 -->
 		<section>
 			<h4>{$_("phoneExtra.snsPromptHeading")}</h4>
 			<label class="field">
@@ -269,7 +268,6 @@
 			<PromptSlotEditor key="snsReply" desc={$_("phoneExtra.snsReplyDesc")} vars={"{{author}} · {{owner}}"} />
 			<PromptSlotEditor key="snsReact" desc={$_("phoneExtra.snsReactDesc")} vars={"{{owner}}"} />
 		</section>
-	{/if}
 </div>
 
 <style>

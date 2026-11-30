@@ -1,4 +1,4 @@
-//! 폰 SNS 앱 커맨드 (5-M-2-1, ADR-040): 게시물·댓글 저장. 코어 플러그인 `sns`가 꺼져 있으면 거절한다
+//! 폰 SNS 앱 커맨드 (5-M-2, ADR-040): 폰 기능의 앱 — 폰 코어 플러그인이 꺼져 있으면 거절한다 (따로 된 플러그인 없음)
 use std::{collections::HashMap, sync::Arc};
 
 use tauri::{AppHandle, Manager, State};
@@ -51,7 +51,7 @@ fn check_author(kind: &str, id: &Option<String>, name: &str) -> Result<()> {
 #[tauri::command]
 #[specta::specta]
 pub async fn list_sns_posts(app: AppHandle, state: State<'_, AppState>, sns_app: String, owner_kind: String, owner_id: String) -> Result<Vec<SnsPost>> {
-    plugins::require(&app, plugins::id::SNS)?;
+    plugins::require(&app, plugins::id::PHONE)?;
     check_app(&sns_app)?;
     check_owner(&owner_kind)?;
     Ok(sns::get_all_sns_posts(&state.db, &sns_app, &owner_kind, &owner_id).await?)
@@ -61,7 +61,7 @@ pub async fn list_sns_posts(app: AppHandle, state: State<'_, AppState>, sns_app:
 #[tauri::command]
 #[specta::specta]
 pub async fn save_sns_post(app: AppHandle, state: State<'_, AppState>, input: SnsPostInput) -> Result<SnsPost> {
-    plugins::require(&app, plugins::id::SNS)?;
+    plugins::require(&app, plugins::id::PHONE)?;
     check_app(&input.app)?;
     check_owner(&input.owner_kind)?;
     check_author(&input.author_kind, &input.author_id, &input.author_name)?;
@@ -83,7 +83,7 @@ pub async fn delete_sns_post(app: AppHandle, state: State<'_, AppState>, id: Str
 #[tauri::command]
 #[specta::specta]
 pub async fn set_sns_post_liked(app: AppHandle, state: State<'_, AppState>, id: String, liked: bool) -> Result<SnsPost> {
-    plugins::require(&app, plugins::id::SNS)?;
+    plugins::require(&app, plugins::id::PHONE)?;
     sns::update_sns_post_liked(&state.db, &id, liked).await?;
     Ok(sns::get_sns_post(&state.db, &id).await?)
 }
@@ -92,7 +92,7 @@ pub async fn set_sns_post_liked(app: AppHandle, state: State<'_, AppState>, id: 
 #[tauri::command]
 #[specta::specta]
 pub async fn save_sns_comment(app: AppHandle, state: State<'_, AppState>, input: SnsCommentInput) -> Result<SnsComment> {
-    plugins::require(&app, plugins::id::SNS)?;
+    plugins::require(&app, plugins::id::PHONE)?;
     check_author(&input.author_kind, &input.author_id, &input.author_name)?;
     if input.text.trim().is_empty() {
         return Err(AppError::validation("댓글이 비어 있음", None));
@@ -130,7 +130,7 @@ async fn ask(
         return Err(AppError::validation("API를 먼저 고르세요 (설정 > API 키)", None));
     }
     let ai = ai.clone();
-    let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, plugins::id::SNS, label, false).owner_ref(owner_ref);
+    let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, plugins::id::PHONE, label, false).owner_ref(owner_ref);
     tasks
         .run_inline(job, |cancel| async move {
             let prompt = PromptMessage {
@@ -165,7 +165,7 @@ async fn ask(
 #[tauri::command]
 #[specta::specta]
 pub async fn list_sns_sources(app: AppHandle, state: State<'_, AppState>, owner_kind: String, owner_id: String) -> Result<Vec<SnsSource>> {
-    plugins::require(&app, plugins::id::SNS)?;
+    plugins::require(&app, plugins::id::PHONE)?;
     check_owner(&owner_kind)?;
     let accounts = feed::accounts(&state.db, &owner_kind, &owner_id).await?;
     feed::sources(&state.db, &owner_kind, &owner_id, &accounts).await
@@ -194,7 +194,7 @@ pub async fn sns_refresh(
     owner_id: String,
     exclude: Vec<String>,
 ) -> Result<SnsRefresh> {
-    plugins::require(&app, plugins::id::SNS)?;
+    plugins::require(&app, plugins::id::PHONE)?;
     check_app(&sns_app)?;
     check_owner(&owner_kind)?;
     let db = &state.db;
@@ -244,7 +244,7 @@ pub async fn sns_reply(
     ai: State<'_, Arc<crate::service::ai::AiService>>,
     post_id: String,
 ) -> Result<SnsComment> {
-    plugins::require(&app, plugins::id::SNS)?;
+    plugins::require(&app, plugins::id::PHONE)?;
     let db = &state.db;
     let post = sns::get_sns_post(db, &post_id).await?;
     if post.author_kind == post.owner_kind && post.author_id.as_deref() == Some(post.owner_id.as_str()) {
@@ -289,7 +289,7 @@ pub async fn sns_react(
     ai: State<'_, Arc<crate::service::ai::AiService>>,
     post_id: String,
 ) -> Result<SnsPost> {
-    plugins::require(&app, plugins::id::SNS)?;
+    plugins::require(&app, plugins::id::PHONE)?;
     let db = &state.db;
     let post = sns::get_sns_post(db, &post_id).await?;
     let owner = feed::owner_name(db, &post.owner_kind, &post.owner_id).await?;

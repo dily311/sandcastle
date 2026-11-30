@@ -51,8 +51,6 @@ pub mod id {
     pub const STATUS: &str = "status";
     /// 캐릭터 일과 (스케줄, ADR-038 ①). 선톡·답장 반응은 폰 옵션이고 이 기능에 기대지 않는다
     pub const SCHEDULE: &str = "schedule";
-    /// 폰 SNS 앱 (5-M-2, ADR-040): 피드 새로고침·반응은 누를 때만 요금
-    pub const SNS: &str = "sns";
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -205,14 +203,6 @@ const CATALOG: &[Def] = &[
         id: id::SCHEDULE,
         name: "스케줄",
         description: "캐릭터마다 한 주 일과(지금 하는 일·바쁨). AI로 만들고, 켜 두면 선톡·답장 빠르기가 바쁨을 따름",
-        default_enabled: false,
-        desktop_only: false,
-    },
-    // 폰 SNS (ADR-040). 새로고침·댓글·게시물 반응은 누를 때마다 AI 한 번
-    Def {
-        id: id::SNS,
-        name: "폰 SNS",
-        description: "폰 홈의 SNS 앱(인스타그램): 연락처 캐릭터들의 피드, 좋아요·댓글·게시물. 새로고침·댓글·게시물마다 AI 응답 하나의 요금",
         default_enabled: false,
         desktop_only: false,
     },
