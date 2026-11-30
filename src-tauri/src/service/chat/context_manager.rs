@@ -44,7 +44,8 @@ impl ContextManager {
             .map(|m| HistoryItem {
                 images: attachments_of(m.meta.as_ref()),
                 // 송금 카드는 지금 상태를 붙여서 (5-K-2)
-                content: crate::service::chat::phone_extras::with_transfer_status(&m.content, m.meta.as_ref()),
+                // 사용자 삽화는 AI에 보내지 않는다 (5-O-4)
+                content: crate::service::chat::phone_extras::with_transfer_status(&crate::service::chat::illust::strip(&m.content), m.meta.as_ref()),
                 role: m.role,
                 source: None,
             })

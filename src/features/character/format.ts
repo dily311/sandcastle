@@ -13,6 +13,8 @@ export type Block =
 	/** 마크다운을 그린 HTML (이미 거름) */
 	| { kind: "md"; html: string }
 	| { kind: "cg"; key: string }
+	/** 사용자 삽화 (5-O-4): 본문의 `<illust>경로</illust>` — 화면에서만, AI에는 보내지 않음 */
+	| { kind: "illust"; path: string }
 	| {
 			kind: "html";
 			code: string;
@@ -23,6 +25,7 @@ export type Block =
 	  };
 
 const CG = /<cg>\s*([^<]+?)\s*<\/cg>/gi;
+const ILLUST = /<illust>\s*([^<]+?)\s*<\/illust>/gi;
 
 interface Opts {
 	rawHtml?: boolean;
@@ -225,8 +228,17 @@ function safeHtmlBlocks(text: string, opts: Opts): Block[] {
 	return out;
 }
 
-/** 글 → 마크다운 블록 (<cg>는 따로 떼어 문단 사이에) */
+/** 글 → 마크다운 블록 (<cg>·<illust>는 따로 떼어 문단 사이에) */
 function textBlocks(content: string, opts: Opts): Block[] {
+	const blocks: Block[] = [];
+	content.split(ILLUST).forEach((part, k) => {
+		if (k % 2 === 1) return void blocks.push({ kind: "illust", path: part.trim() });
+		blocks.push(...cgBlocks(part, opts));
+	});
+	return blocks;
+}
+
+function cgBlocks(content: string, opts: Opts): Block[] {
 	const blocks: Block[] = [];
 	content.split(CG).forEach((chunk, i) => {
 		if (i % 2 === 1) return void blocks.push({ kind: "cg", key: chunk.trim() });
@@ -239,7 +251,7 @@ function textBlocks(content: string, opts: Opts): Block[] {
 
 /** 목차·검색용 한 줄 요약 */
 export function preview(content: string, max = 40): string {
-	const t = content.replace(CG, "").replace(/[*"“”`#>]/g, "").replace(/\s+/g, " ").trim();
+	const t = content.replace(CG, "").replace(ILLUST, "").replace(/[*"“”`#>]/g, "").replace(/\s+/g, " ").trim();
 	return t.length > max ? `${t.slice(0, max)}…` : t;
 }
 

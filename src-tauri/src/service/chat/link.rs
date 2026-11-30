@@ -325,7 +325,7 @@ pub async fn block_for(
                 "user" => me.as_str(),
                 _ => m.name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&them),
             };
-            format!("{who}: {}", m.content.trim())
+            format!("{who}: {}", super::illust::strip(&m.content).trim())
         };
         let t = count_tokens(&line);
         if used + t > budget {

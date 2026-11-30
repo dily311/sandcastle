@@ -396,7 +396,8 @@
 		"newSwipeAria": "새 응답 만들기 (스와이프)",
 		"nextSwipeAria": "다음 응답",
 		"markMenuAria": "북마크 메뉴",
-		"msgMenuAria": "메시지 {no} 메뉴"
+		"msgMenuAria": "메시지 {no} 메뉴",
+		"insertIllust": "그림 넣기"
 	},
 	"convCard": {
 		"rename": "이름 바꾸기",

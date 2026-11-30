@@ -122,6 +122,9 @@ function textBubbles(content: string): BubbleLine[] {
 			// title="뜻"이 붙을 수 있음 (5-L-1)
 			const st = /^<sticker(?:\s+title="[^"]*")?>\s*([^<]+?)\s*<\/sticker>$/i.exec(l);
 			if (st) return { kind: "sticker" as const, text: st[1] };
+			// 사용자 삽화 (5-O-4): 한 줄짜리는 사진 말풍선으로
+			const il = /^<illust>\s*([^<]+?)\s*<\/illust>$/i.exec(l);
+			if (il) return { kind: "photo" as const, text: il[1] };
 			const m = /^<cg>\s*([^<]+?)\s*<\/cg>$/i.exec(l);
 			return m ? { kind: "image" as const, text: m[1] } : { kind: "text" as const, text: l.replace(/<\/?cg>/gi, "") };
 		});

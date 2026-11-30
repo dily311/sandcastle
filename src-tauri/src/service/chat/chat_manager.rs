@@ -1467,7 +1467,7 @@ impl ChatManager {
         // 이번에 보낼 사용자 입력: 새로 쓴 것, 또는 (다시 생성일 때) 기록의 마지막 사용자 메시지
         let (input, already_stored, generation_type) = match (&kind, &target) {
             (TurnKind::Send(text, images, _), _) => {
-                let t = text.trim().to_string();
+                let t = super::illust::strip(text.trim());
                 context.user_images = images.clone();
                 let gt = if continue_of.is_some() {
                     GenerationType::Continue

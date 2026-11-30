@@ -194,7 +194,13 @@ async fn source_text(db: &SqlitePool, s: &SnsSource, owner: &str) -> Result<Opti
                 "user" => owner,
                 _ => m.name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&s.character_name),
             };
-            let text: String = m.content.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LINE_CHARS).collect();
+            let text: String = crate::service::chat::illust::strip(&m.content)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(LINE_CHARS)
+                .collect();
             format!("{who}: {text}")
         })
         .collect();

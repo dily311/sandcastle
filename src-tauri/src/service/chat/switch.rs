@@ -72,7 +72,13 @@ pub fn window(msgs: &[Message], since: Option<i64>) -> Vec<&Message> {
 
 /// 요약 지시 (도착할 쪽 `to`, 범위의 첫 메시지 `first`)
 pub fn instruction(to: &str, first: &str, preset: &PresetPrompts) -> String {
-    let first: String = first.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(FIRST_CHARS).collect();
+    let first: String = super::illust::strip(first)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(FIRST_CHARS)
+        .collect();
     app_prompts::switch_summary(to, &first, preset)
 }
 

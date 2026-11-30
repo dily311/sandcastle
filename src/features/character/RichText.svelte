@@ -3,6 +3,7 @@
 	import { HtmlView } from "$shared/ui";
 	import { renderUiHtml } from "$shared/html/markdown";
 	import { lookupCg } from "./cgVariants";
+	import { fileSrc } from "$shared/ipc/file";
 	import type { Block } from "./format";
 	import { isStatusPin, pinKey } from "$features/status/pin";
 	import { panel } from "$app/panel.svelte";
@@ -44,6 +45,9 @@
 		<div class="ui-html md sc-md sc-ui-html">{@html renderUiHtmlWithCg(b.code)}</div>
 	{:else if b.kind === "html"}
 		<HtmlView code={b.code} />
+	{:else if b.kind === "illust"}
+		<!-- 사용자 삽화 (5-O-4) -->
+		<figure class="illust sc-illust"><img src={fileSrc(b.path)} alt="" loading="lazy" /></figure>
 	{:else if b.kind === "cg"}
 		{@const src = lookupCg(images, b.key)}
 		{#if src}
@@ -243,5 +247,14 @@
 		color: var(--text-faint);
 		opacity: 0;
 		height: 0;
+	}
+	.illust {
+		margin: var(--space-2) 0;
+	}
+	.illust img {
+		max-width: 100%;
+		max-height: 60vh;
+		border-radius: var(--radius-md);
+		display: block;
 	}
 </style>

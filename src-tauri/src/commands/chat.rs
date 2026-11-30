@@ -430,7 +430,8 @@ pub async fn export_conversation(state: State<'_, AppState>, id: String, format:
                     .name
                     .clone()
                     .unwrap_or_else(|| if m.role == "user" { user_name.clone() } else { char_name.clone() });
-                s.push_str(&format!("{name}:\n{}\n\n", m.content.trim()));
+                // 사용자 삽화(5-O-4)는 텍스트로 내보내지 않는다
+                s.push_str(&format!("{name}:\n{}\n\n", crate::service::chat::illust::strip(&m.content)));
             }
             s
         }

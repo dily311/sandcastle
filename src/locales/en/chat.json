@@ -396,7 +396,8 @@
 		"newSwipeAria": "Generate new swipe",
 		"nextSwipeAria": "Next swipe",
 		"markMenuAria": "Bookmark menu",
-		"msgMenuAria": "Message {no} menu"
+		"msgMenuAria": "Message {no} menu",
+		"insertIllust": "Insert image"
 	},
 	"convCard": {
 		"rename": "Rename",

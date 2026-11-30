@@ -20,6 +20,8 @@
 	import TypingIndicator from "./TypingIndicator.svelte";
 	import { metaOf, type ChatSession, type Message } from "./session.svelte";
 	import { fileSrc } from "$shared/ipc/file";
+	import { call, commands } from "$shared/ipc/client";
+	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { layout } from "$app/layout.svelte";
 	import PluginProcessNote from "$features/community/PluginProcessNote.svelte";
 	import LintNote from "./LintNote.svelte";
@@ -153,6 +155,17 @@
 	const preview = $derived(text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120));
 
 	let editing = $state(false);
+	/** 고치는 중 커서 자리에 사용자 삽화 넣기 (5-O-4): 그림을 갤러리로 가져와 그 경로로 */
+	async function insertIllust() {
+		const [path] = (await pickFiles([IMAGE_FILES], false)) ?? [];
+		if (!path) return;
+		const [img] = await call(commands.importGalleryImages([path]), { source: "chat" });
+		if (!img?.path) return;
+		const ta = el?.querySelector<HTMLTextAreaElement>(".edit textarea");
+		const at = ta ? ta.selectionStart : draft.length;
+		const tag = `\n<illust>${img.path}</illust>\n`;
+		draft = draft.slice(0, at) + tag + draft.slice(at);
+	}
 	// 터치 화면: 메시지를 누르면 도구 줄을 보이고, 다른 곳을 누르면 숨김
 	let tapped = $state(false);
 	let el: HTMLDivElement | undefined = $state();
@@ -375,6 +388,9 @@
 		<div class="edit">
 			<Textarea bind:value={draft} autosize maxRows={20} aria-label={$_("msgItem.editAria")} />
 			<div class="edit-btns">
+				<!-- 사용자 삽화 (5-O-4): 커서 자리에 <illust>, AI에는 보내지 않음 -->
+				<Button size="sm" variant="ghost" onclick={insertIllust}>{#snippet icon()}<ImagePlus />{/snippet}{$_("msgItem.insertIllust")}</Button>
+				<span class="grow"></span>
 				<Button size="sm" variant="ghost" onclick={() => (editing = false)}>{$_("common.cancel")}</Button>
 				<Button size="sm" variant="primary" onclick={saveEdit}>{$_("common.save")}</Button>
 			</div>
@@ -705,5 +721,8 @@
 		border-color: color-mix(in oklab, var(--text) 16%, transparent);
 		backdrop-filter: blur(10px);
 		-webkit-backdrop-filter: blur(10px);
+	}
+	.grow {
+		flex: 1;
 	}
 </style>
