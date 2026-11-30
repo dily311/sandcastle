@@ -23,6 +23,7 @@
 	import { layout } from "$app/layout.svelte";
 	import PluginProcessNote from "$features/community/PluginProcessNote.svelte";
 	import LintNote from "./LintNote.svelte";
+	import SwitchOffer from "$features/phone/SwitchOffer.svelte";
 	import { lintOf } from "./lint";
 	import { pluginProcessOf } from "$features/community/postprocess";
 
@@ -392,6 +393,10 @@
 			<RichText {blocks} {images} collapsePins={plugins.on("status") && msg.role === "assistant" ? (pinnedKeys ?? true) : false} />
 		{:else if live}
 			<div class="typing"><TypingIndicator name={msg.name ?? ""} /></div>
+		{/if}
+		{#if isAi && !live && !readonly && plugins.on("phone") && (meta.info as { switchOffer?: string } | undefined)?.switchOffer}
+			<!-- AI가 제안한 넘어가기 (5-M-6-3) -->
+			<SwitchOffer convId={msg.conversationId} />
 		{/if}
 		{#if varChanges.length && !live}
 			<!-- AI가 바꾼 변수 (5-F-4-4): 이 응답(스와이프)이 바꾼 몫. 다시 만들면 되돌린다 -->

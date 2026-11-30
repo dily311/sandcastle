@@ -1191,7 +1191,8 @@
 			"previewCharName": "Character",
 			"previewUserName": "User",
 			"utilSlotSwitchSummary": "Switch summary instruction",
-			"utilSlotSwitchHandoff": "Switch summary line (top of link text)"
+			"utilSlotSwitchHandoff": "Switch summary line (top of link text)",
+			"utilSlotSwitchOffer": "Switch suggestion instruction"
 		},
 		"presetEditor": {
 			"markerCharDesc": "Character Description",

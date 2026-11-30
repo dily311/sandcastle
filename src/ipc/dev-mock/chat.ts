@@ -255,12 +255,13 @@ function addMsg(conv: Conv, role: "user" | "assistant", content: string, ago: nu
 	// 다인봇 감정 말머리 (5-F-2-4 확인용)
 	addMsg(b, "assistant", "유나|smile: 안녕하세요! 저는 견습 마법사예요.\n유나|cry: 그런데 길을 잃었어요…\nSeraphina: 걱정 마요, 데려다줄게요.", 299);
 	const c = addConv({ title: "성 앞의 약속", characterId: "aria" }, 1500);
-	addMsg(c, "assistant", '"기사가 되면 꼭 지켜줄게."', 1500);
+	// AI가 넘어가기 제안 (5-M-6-3): 응답 끝 <switch/>를 뗀 자리
+	addMsg(c, "assistant", '"기사가 되면 꼭 지켜줄게. 도착하면 문자할게."', 1500, { info: { model: "gemini-3.7-flash", switchOffer: "phone" } });
 	// 폰 대화 (Min의 폰)
 	const p = addConv({ title: "Seraphina", characterId: "sera", mode: "phone" }, 8);
 	addMsg(p, "assistant", "눈 떴어요?\n어제 숲에서 쓰러져 있길래 데려왔어요", 10);
 	addMsg(p, "user", "여기 어디예요??", 9);
-	addMsg(p, "assistant", "제 오두막이에요\n조금 더 쉬어요", 8);
+	addMsg(p, "assistant", "제 오두막이에요\n조금 더 쉬어요\n일어나면 거실로 나와요", 8, { info: { model: "gemini-3.7-flash", switchOffer: "chat" } });
 	// 폰 생활감 (5-A-5): 반응이 붙은 내 말, 30초 뒤 읽고 90초 뒤 오는 답
 	addMsg(p, "user", "고마워요 ㅠㅠ", 3, { reaction: "❤️", reactionAt: now() - 2 * MIN });
 	addMsg(p, "user", "지금 뭐 해요?", 1);

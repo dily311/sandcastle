@@ -441,6 +441,9 @@
 		"clearHandoff": "Clear carried-over summary",
 		"linkPhoneTitle": "Link the phone chat?",
 		"linkPhoneMsg": "Your phone chat with {name} will be linked to this chat. If it was linked to another chat, that link is removed.",
-		"linkConfirm": "Link and switch"
+		"linkConfirm": "Link and switch",
+		"offerOption": "AI suggests switching",
+		"offerCost": "When on, every reply uses a few more tokens for the instruction.",
+		"offerPromptDesc": "Instruction that adds <switch/> when the scene moves to the phone or to meeting in person"
 	}
 }

@@ -6,6 +6,7 @@
 	import { layout } from "$app/layout.svelte";
 	import { openChatWindow } from "$app/windows/open";
 	import { switchSides } from "./switch.svelte";
+	import SwitchOffer from "./SwitchOffer.svelte";
 	import { Download, Footprints, Images, Banknote, Scissors, Smile, Bell, BellOff, PenLine, Pin, Star, Undo2, Zap } from "@lucide/svelte";
 	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
 	import StickerPicker from "./StickerPicker.svelte";
@@ -924,6 +925,10 @@
 							{/each}
 							{#if r.pending && !(r.lines?.length)}
 								<div class="line"><div class="b typing"><TypingIndicator name={ch?.name ?? ""} /></div></div>
+							{/if}
+							{#if r.msg && !r.pending && !capturing && (metaOf(r.msg).info as { switchOffer?: string } | undefined)?.switchOffer}
+								<!-- AI가 제안한 넘어가기 (5-M-6-3) -->
+								<SwitchOffer convId={conv.id} />
 							{/if}
 						{/if}
 					</div>

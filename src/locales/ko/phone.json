@@ -441,6 +441,9 @@
 		"clearHandoff": "이어 온 요약 지우기",
 		"linkPhoneTitle": "폰 대화와 연결할까요?",
 		"linkPhoneMsg": "{name}와(과)의 폰 대화를 이 대화와 연결해요. 그 폰 대화가 다른 대화와 이어져 있었다면 그 연결은 풀려요.",
-		"linkConfirm": "연결하고 넘어가기"
+		"linkConfirm": "연결하고 넘어가기",
+		"offerOption": "AI가 넘어가기 제안",
+		"offerCost": "켜면 응답마다 지시 글만큼 토큰이 늘어요.",
+		"offerPromptDesc": "장면이 폰/만남으로 넘어갈 때 <switch/>를 달게 하는 지시"
 	}
 }

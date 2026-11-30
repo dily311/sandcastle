@@ -942,6 +942,8 @@ export type AppPrompts_Deserialize = {
 	switchSummary?: PromptSlot,
 	/**  도착한 쪽 연결 글 맨 앞의 넘어가기 요약 한 줄 ({{handoff_where}}·{{handoff}}) */
 	switchHandoff?: PromptSlot,
+	/**  AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}}) */
+	switchOffer?: PromptSlot,
 };
 
 /**  앱이 AI에 보내는 고정 지시문. 자리마다 사용자가 여러 개 만들어 두고 하나를 고른다 (고르지 않으면 기본값) */
@@ -989,6 +991,8 @@ export type AppPrompts_Serialize = {
 	switchSummary: PromptSlot,
 	/**  도착한 쪽 연결 글 맨 앞의 넘어가기 요약 한 줄 ({{handoff_where}}·{{handoff}}) */
 	switchHandoff: PromptSlot,
+	/**  AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}}) */
+	switchOffer: PromptSlot,
 };
 
 export type AppSetting = AppSetting_Serialize | AppSetting_Deserialize;
@@ -4533,6 +4537,8 @@ export type PhoneSetting_Deserialize = {
 	proactive?: boolean,
 	/**  앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐 */
 	proactiveBackground?: boolean,
+	/**  AI가 넘어가기 제안 (5-M-6-3): 장면이 폰/만남으로 넘어갈 때 응답 끝 태그 → 말풍선 아래 단추. 기본 꺼짐 (응답마다 지시 토큰) */
+	switchOffer?: boolean,
 };
 
 /**  폰 대화의 기본 API·프리셋 (대화에 따로 고르지 않았을 때. 비우면 앱 기본값) */
@@ -4557,6 +4563,8 @@ export type PhoneSetting_Serialize = {
 	proactive: boolean,
 	/**  앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐 */
 	proactiveBackground: boolean,
+	/**  AI가 넘어가기 제안 (5-M-6-3): 장면이 폰/만남으로 넘어갈 때 응답 끝 태그 → 말풍선 아래 단추. 기본 꺼짐 (응답마다 지시 토큰) */
+	switchOffer: boolean,
 };
 
 export type Playlist = Playlist_Serialize | Playlist_Deserialize;

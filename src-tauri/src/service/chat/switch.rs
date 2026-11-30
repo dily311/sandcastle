@@ -129,6 +129,35 @@ where
     Ok(Some(h))
 }
 
+/// AI 제안 태그 (5-M-6-3): `<switch/>`(대소문자·빈칸·여닫는 꼴 상관없이)를 모두 떼고, 하나라도 있었는가
+pub fn take_offer(text: &str) -> (String, bool) {
+    let mut out = String::with_capacity(text.len());
+    let mut found = false;
+    let mut rest = text;
+    while let Some(i) = rest.find('<') {
+        let tail = &rest[i + 1..];
+        let end = tail.find('>');
+        let inner = end.map(|e| tail[..e].trim().trim_start_matches('/').trim_end_matches('/').trim().to_ascii_lowercase());
+        match (end, inner.as_deref()) {
+            (Some(e), Some("switch")) => {
+                found = true;
+                out.push_str(&rest[..i]);
+                rest = &tail[e + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..=i]);
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    if found {
+        (out.trim_end().to_string(), true)
+    } else {
+        (text.to_string(), false)
+    }
+}
+
 /// 연결 글 앞에 넣을 한 줄: 이 대화가 받은 요약이 지금 이어진 상대 쪽(`partner_kind`)에서 온 것일 때만
 pub fn handoff_line(meta: Option<&Value>, partner_kind: &str, preset: &PresetPrompts) -> Option<String> {
     let h = handoff_of(meta).filter(|h| h.from == partner_kind)?;

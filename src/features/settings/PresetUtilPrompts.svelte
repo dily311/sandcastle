@@ -28,6 +28,7 @@
 		{ key: "peekSummaryLine", label: $_("settings.more3.utilSlotPeekSummaryLine"), vars: "{{peek_summary}}" },
 		{ key: "switchSummary", label: $_("settings.more3.utilSlotSwitchSummary"), vars: "{{switch_to}} · {{switch_first}}" },
 		{ key: "switchHandoff", label: $_("settings.more3.utilSlotSwitchHandoff"), vars: "{{handoff_where}} · {{handoff}}" },
+		{ key: "switchOffer", label: $_("settings.more3.utilSlotSwitchOffer"), vars: "{{switch_to}} · <switch/>" },
 		{ key: "gameRules", label: $_("settings.more3.utilSlotGameRules"), vars: $_("settings.more3.utilVarsOnePerLine") },
 		{ key: "sceneRules", label: $_("settings.more3.utilSlotSceneRules"), vars: $_("settings.more3.utilVarsOnePerLine") },
 	]);

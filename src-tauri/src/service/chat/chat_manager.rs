@@ -1413,6 +1413,19 @@ impl ChatManager {
         }
         // 폰 메신저 부가 기능 규칙 (5-K, ADR-039): 송금·이모티콘. 폰 대화에서만
         let phone_mode = matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone);
+        // AI가 넘어가기 제안 (5-M-6-3): 폰 기능 + 옵션. 선톡에는 넣지 않는다
+        let switch_offer = !proactive
+            && crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::PHONE)
+            && app
+                .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+                .and_then(|s| s.0.lock().ok().map(|g| g.phone.switch_offer))
+                .unwrap_or(false);
+        if switch_offer {
+            context.system_rules.push(crate::service::app_prompts::switch_offer(
+                if phone_mode { "chat" } else { "phone" },
+                &preset_prompts,
+            ));
+        }
         if phone_mode {
             let stickers = super::phone_extras::sticker_names(app);
             context.system_rules.push(super::phone_extras::rule(&other.name, &me.name, &stickers));
@@ -1680,6 +1693,12 @@ impl ChatManager {
         } else {
             (content, super::phone_extras::TransferAction::None)
         };
+        // AI가 넘어가기 제안 태그 (5-M-6-3): 옵션이 켜졌을 때만 떼고 meta.info.switchOffer에 넘어갈 곳
+        let (content, offered) = if switch_offer {
+            super::switch::take_offer(&content)
+        } else {
+            (content, false)
+        };
         // 선톡은 답이 아니라서 지연·읽음·반응이 없다 (태그는 떼기만)
         let new_reply = target.is_none() && continue_of.is_none() && !proactive;
         let (content, life_choice) = match &life {
@@ -1751,6 +1770,9 @@ impl ChatManager {
                 "now": e.now.as_ref().map(|(a, _, u)| format!("{a} ~{u}")),
                 "week": e.week.is_some(),
             });
+        }
+        if offered {
+            info["switchOffer"] = json!(if phone_mode { "chat" } else { "phone" });
         }
         if proactive {
             info["proactive"] = json!(true);

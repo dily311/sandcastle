@@ -1191,7 +1191,8 @@
 			"previewCharName": "캐릭터",
 			"previewUserName": "나",
 			"utilSlotSwitchSummary": "넘어가기 요약 지시",
-			"utilSlotSwitchHandoff": "넘어가기 요약 한 줄 (연결 글 맨 앞)"
+			"utilSlotSwitchHandoff": "넘어가기 요약 한 줄 (연결 글 맨 앞)",
+			"utilSlotSwitchOffer": "넘어가기 제안 지시"
 		},
 		"presetEditor": {
 			"markerCharDesc": "캐릭터 설명",

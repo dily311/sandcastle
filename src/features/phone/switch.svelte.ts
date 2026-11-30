@@ -34,8 +34,8 @@ export function openConversation(c: Conversation) {
 	void nav.go(c.mode === "phone" ? { page: "phone", app: "messages", convId: c.id } : { page: "character", charId: c.characterId, convId: c.id });
 }
 
-/** 짝 대화로 넘어간다. 넘어간 대화(취소하면 null) */
-export async function switchSides(c: Conversation): Promise<Conversation | null> {
+/** 짝 대화로 넘어간다. 넘어간 대화(취소하면 null). `offered`: AI 제안 단추로 넘어감 (5-M-6-3) */
+export async function switchSides(c: Conversation, _opts: { offered?: boolean } = {}): Promise<Conversation | null> {
 	const toPhone = c.mode !== "phone";
 	let other = pairOf(c);
 	if (!other) {

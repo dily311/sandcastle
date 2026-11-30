@@ -166,11 +166,23 @@ The story is about to move {{switch_to}}. Summarize what happened in the latest 
 /// 넘어가기 요약 한 줄 (5-M-6-1): 도착한 쪽 연결 글 맨 앞. {{handoff_where}} = 떠나온 곳, {{handoff}} = 요약
 pub const DEFAULT_SWITCH_HANDOFF: &str = "[What just happened {{handoff_where}}, right before this] {{handoff}}";
 
-pub fn switch_summary(to: &str, first: &str, preset: &PresetPrompts) -> String {
-    let to = match to {
+/// AI가 넘어가기 제안 (5-M-6-3): 옵션이 켜졌을 때 응답마다 규칙 끝에. {{switch_to}} = 넘어갈 곳
+pub const DEFAULT_SWITCH_OFFER: &str = "[Moving the scene]
+If at the end of this reply the story naturally moves {{switch_to}} (for example they part ways and promise to text, or agree to meet up), add <switch/> as the very last thing. Use it only at such a turning point, not every reply. Never mention or explain the tag; it becomes a button for the user.";
+
+fn switch_to_text(to: &str) -> &'static str {
+    match to {
         "phone" => "to text messages on the phone",
         _ => "back to meeting in person (the main story)",
-    };
+    }
+}
+
+pub fn switch_offer(to: &str, preset: &PresetPrompts) -> String {
+    pick_in(preset, "switchOffer", |p| &p.switch_offer, DEFAULT_SWITCH_OFFER).replace("{{switch_to}}", switch_to_text(to))
+}
+
+pub fn switch_summary(to: &str, first: &str, preset: &PresetPrompts) -> String {
+    let to = switch_to_text(to);
     pick_in(preset, "switchSummary", |p| &p.switch_summary, DEFAULT_SWITCH_SUMMARY)
         .replace("{{switch_to}}", to)
         .replace("{{switch_first}}", first)
@@ -253,6 +265,7 @@ impl PresetPrompts {
         "peekSummaryLine",
         "switchSummary",
         "switchHandoff",
+        "switchOffer",
         "gameRules",
         "sceneRules",
     ];
@@ -323,6 +336,7 @@ pub fn defaults() -> AppPrompts {
         peek_summary_line: default_slot(DEFAULT_PEEK_SUMMARY_LINE),
         switch_summary: default_slot(DEFAULT_SWITCH_SUMMARY),
         switch_handoff: default_slot(DEFAULT_SWITCH_HANDOFF),
+        switch_offer: default_slot(DEFAULT_SWITCH_OFFER),
     }
 }
 

@@ -5,7 +5,7 @@ use sqlx::sqlite::SqlitePoolOptions;
 
 use super::*;
 use crate::service::{
-    app_prompts::NO_PRESET,
+    app_prompts::{self, NO_PRESET},
     chat::link::{self, link},
 };
 use crate::{db::conversation as conv, models::conversation::ConversationInput};
@@ -163,6 +163,21 @@ async fn nothing_new_means_no_call_and_failure_writes_nothing() {
     assert!(run(&pool, &chat, &phone, at(3), Ok("  ".into()), &seen).await.is_err());
     assert_eq!(handoff_of(get(&pool, &phone).await.meta.as_ref()), None);
     assert_eq!(get(&pool, &chat).await.meta.unwrap()[SWITCHED_KEY], json!(at(1)));
+}
+
+#[test]
+fn offer_tag_is_taken_off_in_any_form() {
+    assert_eq!(take_offer("그럼 이따 문자할게!\n<switch/>"), ("그럼 이따 문자할게!".into(), true));
+    assert_eq!(take_offer("응 <SWITCH /> 끝"), ("응  끝".into(), true));
+    assert_eq!(take_offer("<switch></switch>안녕"), ("안녕".into(), true));
+    assert_eq!(take_offer("a < b, <i>em</i>"), ("a < b, <i>em</i>".into(), false));
+    assert_eq!(take_offer("no tag"), ("no tag".into(), false));
+}
+
+#[test]
+fn offer_rule_names_where_the_story_goes() {
+    assert!(app_prompts::switch_offer("phone", &NO_PRESET).contains("to text messages on the phone"));
+    assert!(app_prompts::switch_offer("chat", &NO_PRESET).contains("meeting in person"));
 }
 
 #[tokio::test]
