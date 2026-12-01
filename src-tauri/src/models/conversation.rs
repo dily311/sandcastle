@@ -653,7 +653,11 @@ pub struct ConversationOptions {
 pub struct ChatTurn {
     /// 이번에 저장된 사용자 메시지 (이어쓰기·다시 생성이면 없음)
     pub user: Option<Message>,
-    pub assistant: Message,
+    /// 즉시 생성된 AI 응답. 엔진 지연 답장 예약 시에는 None
+    pub assistant: Option<Message>,
+    /// 엔진 지연 답장이 예약된 경우 도착 예정 시각 (Unix ms)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delayed_until: Option<i64>,
 }
 
 /// 폰 연락처. 주인(폰 주인)과 연락처가 각각 페르소나 또는 캐릭터

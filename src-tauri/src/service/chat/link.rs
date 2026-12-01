@@ -307,10 +307,15 @@ pub async fn block_for(
     if used > budget {
         return Ok(None);
     }
+    let now = chrono::Utc::now().timestamp_millis();
     let mut lines = vec![];
     let mut last_at = None;
     for m in msgs.iter().rev() {
-        if is_hidden(m.meta.as_ref()) || m.content.trim().is_empty() || !matches!(m.role.as_str(), "user" | "assistant") {
+        if is_hidden(m.meta.as_ref())
+            || super::phone_life::pending_delivery(m.meta.as_ref(), now)
+            || m.content.trim().is_empty()
+            || !matches!(m.role.as_str(), "user" | "assistant")
+        {
             continue;
         }
         // 엿보기(AI가 두 사람 몫을 쓴 캐릭터끼리의 대화)는 원문을 건네지 않는다(ADR-034 ⑤).

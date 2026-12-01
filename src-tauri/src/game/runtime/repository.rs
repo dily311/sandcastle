@@ -33,6 +33,8 @@ pub trait GameRepository {
     async fn append_event_log_character(&self, entry: GameEventLogCharactersInput) -> Result<()>;
     /// 세션의 NPC 상태: 캐릭터별 가장 최근(seq가 가장 큰) 기록.
     async fn load_npc_states(&self, session_id: &str) -> Result<HashMap<String, super::state::NpcState>>;
+    /// 이어하기 때 복원할 AI 생성 선택지 (열린 씬이 있을 때만 최신 state 스냅샷 또는 마지막 AI 메시지 meta에서 읽는다).
+    async fn load_ai_choices(&self, session_id: &str, current_scene_id: Option<&str>) -> Result<Vec<String>>;
 }
 
 pub struct SqlxGameRepository<'a> {
@@ -269,5 +271,55 @@ impl<'a> GameRepository for SqlxGameRepository<'a> {
 
     async fn append_event_log_character(&self, entry: GameEventLogCharactersInput) -> Result<()> {
         Ok(upsert_game_event_log_character(self.pool, entry).await?)
+    }
+
+    async fn load_ai_choices(&self, session_id: &str, current_scene_id: Option<&str>) -> Result<Vec<String>> {
+        // 1:1 NPC 대화(active_npc_id)는 이어하기 때 항상 닫힌 상태로 시작하므로 열린 씬이 없으면 AI 선택지도 비운다.
+        if current_scene_id.is_none() {
+            return Ok(vec![]);
+        }
+        // 1) 최신 state 일지 스냅샷에 ai_choices가 있으면 그대로 복원 (새 세션·분기·책갈피)
+        let latest_state: Option<(String,)> =
+            sqlx::query_as("SELECT payload_json FROM game_journal WHERE session_id = ? AND kind = 'state' ORDER BY seq DESC LIMIT 1")
+                .bind(session_id)
+                .fetch_optional(self.pool)
+                .await?;
+        if let Some((raw,)) = latest_state {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(arr) = val.get("ai_choices").and_then(|v| v.as_array()) {
+                    return Ok(arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect());
+                }
+            }
+        }
+        // 2) 이전 버전 세션 호환: 최신 비-state 일지가 assistant 메시지면 game_messages.meta.choices에서 복원
+        let latest_entry: Option<(u32, String, String)> =
+            sqlx::query_as("SELECT seq, kind, payload_json FROM game_journal WHERE session_id = ? AND kind != 'state' ORDER BY seq DESC LIMIT 1")
+                .bind(session_id)
+                .fetch_optional(self.pool)
+                .await?;
+        if let Some((seq, kind, raw)) = latest_entry {
+            if kind == "message" {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if val.get("role").and_then(|v| v.as_str()) == Some("assistant") {
+                        if let Some(conv_id) = val.get("conversationId").and_then(|v| v.as_str()) {
+                            let meta_row: Option<(Option<String>,)> =
+                                sqlx::query_as("SELECT meta FROM game_messages WHERE conversation_id = ? AND seq = ? LIMIT 1")
+                                    .bind(conv_id)
+                                    .bind(seq as i64)
+                                    .fetch_optional(self.pool)
+                                    .await?;
+                            if let Some((Some(meta_raw),)) = meta_row {
+                                if let Ok(meta) = serde_json::from_str::<serde_json::Value>(&meta_raw) {
+                                    if let Some(arr) = meta.get("choices").and_then(|v| v.as_array()) {
+                                        return Ok(arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(vec![])
     }
 }

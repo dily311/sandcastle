@@ -114,6 +114,9 @@ fn repair_state(def: &GameDefinition, state: &mut GameState) {
     if state.current_scene_id.as_deref().is_some_and(|id| def.scene(id).is_none()) {
         state.current_scene_id = None;
     }
+    if state.current_scene_id.is_none() {
+        state.ai_choices.clear();
+    }
     if let Some(arr) = state.pending_scenes_json.as_array() {
         let kept: Vec<&serde_json::Value> = arr.iter().filter(|v| v.as_str().is_some_and(|id| def.scene(id).is_some())).collect();
         state.pending_scenes_json = serde_json::json!(kept);
@@ -246,6 +249,7 @@ impl GameRuntime {
                 .and_then(|k| definition.scenes.iter().find(|s| &s.scene_key == k))
                 .map(|s| s.id.clone()),
             pending_scenes_json: serde_json::json!([]),
+            ai_choices: Vec::new(),
             active_npc_id: None,
             flags: initial_flags,
             inventory_json: serde_json::json!({}),
@@ -275,6 +279,7 @@ impl GameRuntime {
         // 에디터에서 정의가 바뀌었을 수 있다 (id 보존 저장이라도 행을 지웠으면 FK가 NULL로 만든다).
         // 사라진 위치/씬/날씨를 가리키는 세션은 여기서 안전한 값으로 되돌린다.
         repair_state(&definition, &mut state);
+        state.ai_choices = repository.load_ai_choices(session_id, state.current_scene_id.as_deref()).await?;
         // 지금 이미 참인 auto 이벤트는 "참인 상태"로 표시만 해둔다 (이어하기 직후 재발동 방지).
         systems::prime_auto_state(&definition, &mut state);
 
@@ -297,11 +302,35 @@ impl GameRuntime {
         self.state.turn_fired = false; // random 억제 플래그는 dispatch마다 새로 시작
         self.handle_command(command)?;
         let events = self.process_events();
+        // 장면·대화·위치 전환이나 선택지 실행이 일어나면 이전 AI 선택지는 더 이상 유효하지 않다
+        if events.iter().any(|e| {
+            matches!(
+                e,
+                GameEvent::SceneChanged { .. }
+                    | GameEvent::SceneExited { .. }
+                    | GameEvent::ChoiceMade { .. }
+                    | GameEvent::DialogueStarted { .. }
+                    | GameEvent::DialogueEnded { .. }
+                    | GameEvent::LocationChanged { .. }
+                    | GameEvent::GameEnded { .. }
+            )
+        }) {
+            self.state.ai_choices.clear();
+        }
         self.note_story_plan_turn(&events);
         Ok(GameResponse {
             events,
             state: self.render_state(),
         })
+    }
+
+    /// AI 응답에서 나온 선택지(<choice>)를 상태에 반영한다. 씬/대화가 모두 닫혔으면 비운다.
+    pub fn set_ai_choices(&mut self, choices: Vec<String>) {
+        if self.state.current_scene_id.is_some() || self.state.active_npc_id.is_some() {
+            self.state.ai_choices = choices;
+        } else {
+            self.state.ai_choices.clear();
+        }
     }
 
     fn emit(&mut self, event: GameEvent) {

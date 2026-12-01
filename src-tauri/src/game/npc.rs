@@ -673,6 +673,8 @@ async fn converse(
             let allowed = user_turns >= runtime.scene_min_turns();
             events.extend(runtime.end_scene_by_ai(allowed));
         }
+        // AI가 제안한 선택지를 런타임 상태에 기록 (이어하기·분기·책갈피에서도 복원되도록 checkpoint/record 직전에 반영)
+        runtime.set_ai_choices(choices.clone());
         // AI 대화 한 번도 StoryPlan의 한 턴이다 (씬 종료 등 체크포인트도 여기서 표시된다).
         runtime.note_story_plan_turn(&events);
         if events.is_empty() {

@@ -230,6 +230,8 @@ pub struct SnsParts {
     pub rules: String,
     pub accounts: String,
     pub message: String,
+    /// 게시물에 첨부된 이미지 파일 경로 (사용자 등록 사진·그린 사진 → 멀티모달 AI 입력)
+    pub images: Vec<String>,
 }
 
 fn accounts_text(accounts: &[Account], now: &HashMap<String, String>) -> String {
@@ -279,20 +281,25 @@ pub async fn feed_parts(
             rules: app_prompts::sns_instagram(owner, count.clamp(MIN_COUNT, MAX_COUNT)),
             accounts: accounts_text(accounts, now),
             message,
+            images: vec![],
         },
         used,
     ))
 }
 
-/// 넣을 로어북 항목 (ADR-040 추가 5-M-11): 계정마다 그 캐릭터의 로어북 + 폰 주인(페르소나·캐릭터)의 로어북 + 그 캐릭터와의 폰 대화·이어진 대화에 붙인 로어북.
+/// 넣을 로어북 항목 (ADR-040 추가 5-M-11, "캐릭터" 분류는 늘): 계정마다 그 캐릭터의 로어북 + 폰 주인(페르소나·캐릭터)의 로어북 + 그 캐릭터와의 폰 대화·이어진 대화에 붙인 로어북.
 /// 켜는 것은 대화와 같은 규칙(상시 항목 + 사용자 메시지·기록에서 키워드)으로 조립기가 한다
 pub async fn world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, character_ids: &[String], sources: &[SnsSource]) -> Result<Vec<WorldInfoEntry>> {
     let persona = if owner_kind == "persona" { owner_id } else { "" };
     let mut seen = std::collections::HashSet::new();
     let mut out = vec![];
+    // "캐릭터" 분류 항목은 키워드가 없어도 모두 넣는다 (사용자 요청: SNS는 등장인물 정보가 늘 필요) — 상시 항목처럼, 예산 규칙은 그대로
     let mut add = |entries: Vec<WorldInfoEntry>| {
-        for e in entries {
+        for mut e in entries {
             if seen.insert(e.id.clone()) {
+                if e.category.trim() == crate::service::chat::cast::CAST_CATEGORY {
+                    e.constant = true;
+                }
                 out.push(e);
             }
         }
@@ -321,6 +328,7 @@ pub async fn assemble(db: &SqlitePool, preset_id: &str, owner: &str, parts: SnsP
     let context = ChatContext {
         char_name: Some(owner.to_string()),
         user_name: Some(owner.to_string()),
+        user_images: parts.images,
         world_info,
         util_prompts,
         extra_data: serde_json::json!({}),
@@ -506,11 +514,22 @@ pub async fn save_posts(db: &SqlitePool, items: Vec<(SnsPostInput, Vec<SnsCommen
     Ok(saved)
 }
 
+fn post_images(post: &SnsPost) -> Vec<String> {
+    post.image_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| vec![p.to_string()])
+        .unwrap_or_default()
+}
+
 /// 게시물 글과 댓글 줄 (오래된 것부터)
 fn thread_of(post: &SnsPost) -> String {
     let mut t = format!("Post by {}: {}", post.author_name, post.caption.trim());
     if !post.image_prompt.trim().is_empty() {
         t.push_str(&format!("\n(Photo: {})", post.image_prompt.trim()));
+    } else if post.image_path.as_deref().is_some_and(|p| !p.trim().is_empty()) {
+        t.push_str("\n(Photo attached)");
     }
     for c in &post.comments {
         t.push_str(&format!("\n{}: {}", c.author_name, c.text.trim()));
@@ -535,6 +554,7 @@ pub async fn reply_parts(db: &SqlitePool, post: &SnsPost, owner: &str) -> Result
         rules: app_prompts::sns_reply(&post.author_name, owner),
         accounts,
         message: format!("[Thread]\n{}", thread_of(post)),
+        images: post_images(post),
     })
 }
 
@@ -552,6 +572,7 @@ pub fn react_parts(post: &SnsPost, owner: &str, accounts: &[Account]) -> SnsPart
         rules: app_prompts::sns_react(owner),
         accounts: accounts_text(accounts, &HashMap::new()),
         message: format!("[Post]\n{}", thread_of(post)),
+        images: post_images(post),
     }
 }
 

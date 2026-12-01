@@ -31,8 +31,8 @@ impl ContextManager {
         let history = messages
             .into_iter()
             .filter(|m| !is_hidden(m.meta.as_ref()))
-            // 미리 쓴 선톡(5-A-6-3): 보일 시각 전에는 AI 기록에도 없다
-            .filter(|m| !crate::service::chat::phone_life::pending_proactive(m.meta.as_ref(), now_ms))
+            // 미리 쓴 선톡·미도착 지연 답장: 보일 시각 전에는 AI 기록에도 없다
+            .filter(|m| !crate::service::chat::phone_life::pending_delivery(m.meta.as_ref(), now_ms))
             // 읽씹(5-A-5): 글 없는 응답은 AI에게 보내지 않는다
             .filter(|m| {
                 !m.meta

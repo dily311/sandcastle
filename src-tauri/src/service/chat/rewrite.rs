@@ -246,10 +246,11 @@ pub async fn finish_exhausted(db: &SqlitePool, message_id: &str, cfg: &RewriteSe
         best = counts.iter().rposition(|c| *c == min).unwrap_or(current);
     }
     if best != current {
+        let prev_vars = super::vars::changes_of(Some(&meta));
         let s = swipes[best].clone();
         let content = s.get("content").and_then(Value::as_str).unwrap_or_default().to_string();
         meta["swipeId"] = json!(best);
-        for key in ["info", "images", "lint"] {
+        for key in ["info", "images", "lint", "varChanges"] {
             match s.pointer(&format!("/meta/{key}")) {
                 Some(v) => meta[key] = v.clone(),
                 None => {
@@ -259,6 +260,7 @@ pub async fn finish_exhausted(db: &SqlitePool, message_id: &str, cfg: &RewriteSe
                 }
             }
         }
+        let next_vars = super::vars::changes_of(Some(&meta));
         note(&mut meta, "exhausted", json!({ "attempts": attempts }));
         sqlx::query("UPDATE messages SET content = ?, meta = ?, updated_at = ? WHERE id = ?")
             .bind(&content)
@@ -267,6 +269,15 @@ pub async fn finish_exhausted(db: &SqlitePool, message_id: &str, cfg: &RewriteSe
             .bind(message_id)
             .execute(db)
             .await?;
+        if !prev_vars.is_empty() || !next_vars.is_empty() {
+            if let Ok(Some(conv_id)) = sqlx::query_scalar::<_, String>("SELECT conversation_id FROM messages WHERE id = ?")
+                .bind(message_id)
+                .fetch_optional(db)
+                .await
+            {
+                let _ = super::vars::swap_changes(db, &conv_id, &prev_vars, &next_vars).await;
+            }
+        }
     } else {
         note(&mut meta, "exhausted", json!({ "attempts": attempts }));
         write_meta(db, message_id, &meta).await?;

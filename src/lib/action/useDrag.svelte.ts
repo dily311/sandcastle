@@ -150,7 +150,7 @@ export function draggable(options: Options = {}): Attachment<HTMLElement> {
 			}
 
 			function cleanup() {
-				moveTarget.removeEventListener("click", handleSnapOn);
+				moveTarget.removeEventListener("dblclick", handleSnapOn);
 				moveTarget.classList.remove("drag");
 				window.removeEventListener("mousemove", handleMouseMove);
 				window.removeEventListener("mouseup", handleMouseUp);

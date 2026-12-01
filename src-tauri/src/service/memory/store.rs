@@ -71,12 +71,19 @@ impl MemoryStore {
         Ok(g.as_ref().expect("방금 열었음").clone())
     }
 
-    /// 파일이 있을 때만 연다 (상태 보기·미리보기가 파일을 만들지 않게)
+    /// 파일이 있을 때만 연다 (상태 보기·미리보기가 파일을 만들지 않게).
+    /// wipe()와의 경합으로 빈 DB 파일이 재생성되지 않도록 pool 뮤텍스 안에서 존재 여부를 확인한다.
     pub async fn pool_if_exists(&self) -> Result<Option<SqlitePool>> {
-        if !self.exists() && self.pool.lock().await.is_none() {
+        let mut g = self.pool.lock().await;
+        if let Some(p) = g.as_ref() {
+            return Ok(Some(p.clone()));
+        }
+        if !self.exists() {
             return Ok(None);
         }
-        self.pool().await.map(Some)
+        let p = self.open().await?;
+        *g = Some(p.clone());
+        Ok(Some(p))
     }
 
     /// 전부 지우기: 연결을 닫고 파일을 지운다

@@ -28,6 +28,8 @@ class SnsFeed {
 	used = $state<string[] | null>(null);
 	loading = $state(false);
 	refreshing = $state(false);
+	private loadToken = 0;
+	private refreshToken = 0;
 	/** 그리는 중인 게시물 id */
 	drawing = $state<Record<string, boolean>>({});
 	private excludeAll = $state<Record<string, string[]>>(loadExclude());
@@ -46,16 +48,17 @@ class SnsFeed {
 	}
 
 	async load(owner: Who) {
+		const token = ++this.loadToken;
 		this.owner = owner;
 		this.used = null;
 		this.loading = true;
 		try {
 			const [posts, sources] = await Promise.all([call(commands.listSnsPosts(SNS_APP, owner.kind, owner.id), src), call(commands.listSnsSources(owner.kind, owner.id), src)]);
-			if (this.owner !== owner) return;
+			if (this.loadToken !== token) return;
 			this.posts = posts;
 			this.sources = sources;
 		} finally {
-			this.loading = false;
+			if (this.loadToken === token) this.loading = false;
 		}
 	}
 
@@ -63,16 +66,17 @@ class SnsFeed {
 	async refresh(drawAll = false) {
 		const o = this.owner;
 		if (!o || this.refreshing) return;
+		const token = ++this.refreshToken;
 		this.refreshing = true;
 		let fresh: SnsPost[] = [];
 		try {
 			const r = await call(commands.snsRefresh(SNS_APP, o.kind, o.id, this.exclude), src);
-			if (this.owner !== o) return;
+			if (this.refreshToken !== token || this.owner !== o) return;
 			fresh = r.posts;
 			this.posts = [...r.posts, ...this.posts];
 			this.used = r.used.map((s) => s.conversationId);
 		} finally {
-			this.refreshing = false;
+			if (this.refreshToken === token) this.refreshing = false;
 		}
 		// 하나가 실패하면 나머지는 그리지 않는다 (자동 재시도 없음)
 		if (drawAll) for (const p of fresh) if (p.imagePrompt.trim() && !(await this.draw(p))) break;

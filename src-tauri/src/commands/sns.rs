@@ -309,6 +309,17 @@ pub async fn sns_refresh(
     Ok(SnsRefresh { posts, used })
 }
 
+/// 게시물 이미지 경로가 앱 데이터 상대 경로라면 절대 경로로 풀어준다 (멀티모달 AI 전송용)
+fn resolve_sns_images(app: &AppHandle, parts: &mut feed::SnsParts) {
+    let Ok(base) = app.path().app_data_dir() else { return };
+    for p in &mut parts.images {
+        let path = std::path::Path::new(p.as_str());
+        if !path.is_absolute() {
+            *p = base.join(path).to_string_lossy().into_owned();
+        }
+    }
+}
+
 /// 내 댓글에 게시물 주인이 답글 (5-M-2-5): 내가 댓글을 보낸 뒤 화면이 부른다 — AI 한 번. 새 답글을 돌려준다
 #[tauri::command]
 #[specta::specta]
@@ -327,7 +338,8 @@ pub async fn sns_reply(
         return Err(AppError::validation("내 게시물에는 답글을 받지 않음 (반응은 올릴 때)", None));
     }
     let owner = feed::owner_name(db, &post.owner_kind, &post.owner_id).await?;
-    let parts = feed::reply_parts(db, &post, &owner).await?;
+    let mut parts = feed::reply_parts(db, &post, &owner).await?;
+    resolve_sns_images(&app, &mut parts);
     let ids: Vec<String> = post.author_id.iter().filter(|_| post.author_kind == "character").cloned().collect();
     let sources = match ids.first() {
         Some(_) => {
@@ -383,7 +395,8 @@ pub async fn sns_react(
     if accounts.is_empty() {
         return Err(AppError::validation("폰 연락처에 캐릭터가 없음", None));
     }
-    let parts = feed::react_parts(&post, &owner, &accounts);
+    let mut parts = feed::react_parts(&post, &owner, &accounts);
+    resolve_sns_images(&app, &mut parts);
     let sources = feed::sources(db, &post.owner_kind, &post.owner_id, &accounts).await?;
     let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
     let wi = feed::world_info(db, &post.owner_kind, &post.owner_id, &ids, &sources).await?;

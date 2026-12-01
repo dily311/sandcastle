@@ -69,9 +69,9 @@
 			void phone.loadPreviews();
 		}
 	});
-	// 선톡처럼 화면이 기다리지 않은 응답이 저장되면 목록·안 읽음 수를 새로 (5-A-8). 선톡 옵션이 켜져 있을 때만 듣는다
+	// 선톡·지연 답장처럼 화면이 기다리지 않은 응답이 저장되면 목록·안 읽음 수를 새로 (5-A-8, ADR-036 추가)
 	$effect(() => {
-		if (!ready || !phoneOptions.proactive) return;
+		if (!ready || (!phoneOptions.proactive && !phoneOptions.replyLife)) return;
 		let off: (() => void) | null = null;
 		let gone = false;
 		void onEvent<{ conversationId: string }>("chat:dialogue:done", ({ conversationId }) => {

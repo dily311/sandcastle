@@ -138,6 +138,9 @@ class RuntimeStore {
 	get currentChoices() {
 		return this.currentScene?.choices.filter((c) => this.availableChoices?.includes(c.id)) ?? [];
 	}
+	get aiChoices(): string[] {
+		return this.#store?.state.aiChoices ?? [];
+	}
 
 	get inventoryEntries() {
 		return Object.entries((runtimeStore.inventory ?? {}) as Record<string, number>)

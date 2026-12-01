@@ -277,6 +277,9 @@ pub async fn prepare_restore_with_progress(
     let result = prepare_inner(&stage, backup, progress).await;
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&stage);
+    } else {
+        // 재시작 시 복원과 동기화 되돌리기가 겹쳐 DB를 덮어쓰지 않도록 상호 배타를 보장한다
+        super::sync_conflicts::cancel_rollback(app_data_dir);
     }
     result
 }

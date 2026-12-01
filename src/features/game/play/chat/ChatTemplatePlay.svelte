@@ -19,12 +19,14 @@
 
 	let { gameId, sessionId }: PlayScreenProps = $props();
 
+	type ChatPlayPhase = "initializing" | "idle" | "dispatching" | "streaming";
 	let entries = $state<Entry[]>([]);
-	let busy = $state(false);
+	let phase = $state<ChatPlayPhase>("initializing");
+	const busy = $derived(phase !== "idle");
 	let streaming = $state("");
 	let input = $state("");
-	/** AI가 응답에 붙인 제안 선택지 (choicePresented) */
-	let suggested = $state<string[]>([]);
+	/** AI가 응답에 붙인 제안 선택지 — 백엔드 RenderState.aiChoices에서 복원·동기화된다 */
+	const suggested = $derived(runtimeStore.aiChoices);
 	let log: HTMLDivElement | undefined = $state();
 	let cancelled = false;
 
@@ -35,7 +37,8 @@
 	const target = $derived<{ kind: "scene" } | { kind: "npc"; id: string } | null>(
 		sceneOpen ? (sceneChat ? { kind: "scene" } : null) : activeNpcId ? { kind: "npc", id: activeNpcId } : null,
 	);
-	const choices = $derived(activeNpcId ? [] : (runtimeStore.currentChoices ?? []));
+	/** AI 선택지가 있거나 생성 중이면 정적 씬 선택지를 대체한다 */
+	const choices = $derived(activeNpcId || suggested.length > 0 || phase === "streaming" ? [] : (runtimeStore.currentChoices ?? []));
 	const idle = $derived(!sceneOpen && !activeNpcId);
 
 	/** 화면에 보일 줄: 이동은 서술, 고른 선택지는 내 말 (비주얼노벨 이어하기와 같은 규칙). 빈 줄은 뺌 */
@@ -63,21 +66,20 @@
 	}
 
 	onMount(async () => {
-		busy = true;
+		phase = "initializing";
 		try {
 			if (!gameStore.view) await gameStore.loadBundle(gameId);
 			if (runtimeStore.state?.sessionId !== sessionId) await runtimeStore.loadState(sessionId);
 			await reload();
 		} finally {
-			busy = false;
+			phase = "idle";
 		}
 	});
 
 	// 오류는 알림(토스트)으로만 보인다. dispatchCommand는 실패를 직접 알리므로 여기서 다시 알리지 않는다
 	async function run(command: GameCommand) {
 		if (busy) return;
-		busy = true;
-		suggested = [];
+		phase = "dispatching";
 		// 선택지 문구는 고르기 전에 읽어 둔다 (고른 뒤에는 씬이 바뀔 수 있다)
 		const choiceText = command.type === "choose" ? runtimeStore.currentChoices.find((c) => c.id === command.choiceId)?.text : undefined;
 		let continueWith: string | null = null;
@@ -89,7 +91,7 @@
 		} catch (e) {
 			console.error("Game command failed:", e);
 		} finally {
-			busy = false;
+			phase = "idle";
 			await reload();
 		}
 		if (continueWith) await say(continueWith, true);
@@ -98,8 +100,7 @@
 	async function say(text = input.trim(), fromChoice = false) {
 		const t = target;
 		if (!text || !t || busy) return;
-		busy = true;
-		suggested = [];
+		phase = "streaming";
 		cancelled = false;
 		if (!fromChoice) input = "";
 		try {
@@ -111,7 +112,6 @@
 			const request = t.kind === "scene" ? commands.sceneSay(text, channel) : commands.npcSay(t.id, text, channel);
 			const reply = (await call(request, { source: "game", silent: true })) as unknown as NpcReply;
 			runtimeStore.setState({ state: reply.state, events: reply.events, history: { entries: [], hasMore: false, oldestSeq: 0 } });
-			suggested = reply.events.flatMap((ev) => (ev.type === "choicePresented" ? ev.choices : []));
 		} catch (e) {
 			// 멈춘 것은 오류가 아님. 직접 쓴 말은 입력칸에 되돌려 다시 보낼 수 있게
 			if (!cancelled) {
@@ -120,7 +120,7 @@
 			}
 		} finally {
 			streaming = "";
-			busy = false;
+			phase = "idle";
 			await reload();
 		}
 	}
@@ -201,7 +201,7 @@
 				}}
 			>
 				<input bind:value={input} placeholder={$_("gameUi.inputPlaceholder")} aria-label={$_("gameUi.inputAria")} disabled={busy} />
-				{#if busy && streaming}
+				{#if phase === "streaming"}
 					<button type="button" class="primary" onclick={stop}><Square />{$_("gameUi.stopBtn")}</button>
 				{:else}
 					<button type="submit" class="primary" disabled={busy || !input.trim()}><Send />{$_("gameUi.sendBtn")}</button>

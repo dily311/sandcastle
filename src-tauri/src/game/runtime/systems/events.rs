@@ -80,13 +80,9 @@ fn fire(def: &GameDefinition, state: &mut GameState, e: &GameEvents, rng: &mut S
     if let Some(npc) = &npc_id {
         let prev = state.npc_states.get(npc).and_then(|n| n.location_id.clone());
         if prev != state.location_id {
-            state.npc_states.insert(
-                npc.clone(),
-                super::super::state::NpcState {
-                    location_id: state.location_id.clone(),
-                    status: "active".into(),
-                },
-            );
+            state
+                .npc_states
+                .insert(npc.clone(), super::super::state::NpcState::at(state.location_id.clone()));
             out.push(GameEvent::NpcMoved {
                 game_character_id: npc.clone(),
                 from: prev,

@@ -302,6 +302,8 @@ export interface RenderState {
 	currentSceneId: string | null;
 	activeNpcId: string | null;
 	availableChoices: string[];
+	/** AI가 생성한 선택지(<choice>). 비어 있지 않으면 화면에서 정적 씬 선택지를 대체한다 */
+	aiChoices?: string[];
 	availableMoves: AvailableMove[];
 	/** 씬 입력(sceneSay)과 씬 끝내기를 쓸 수 있는가 (씬이 열려 있고 엔딩이 아니며 AI 이어가기가 켜져 있음) */
 	sceneChat: boolean;

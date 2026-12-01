@@ -183,6 +183,8 @@ pub fn run() {
         app.manage(SettingsState(Mutex::new(plugin_setting)));
         // 선톡 확인 타이머 (5-A-7): "스케줄·선톡"이 켜져 있을 때만
         service::chat::proactive::start(&settings_handle);
+        // 지연 답장 복구 (ADR-036 추가): 꺼져 있던 동안 예약된 답장 타이머·기한 지난 답장 처리
+        service::chat::delayed_reply::restore_all(&settings_handle);
         // 창을 닫아도 선톡 받기 (데스크톱 5-A-9): 켜져 있으면 트레이
         #[cfg(desktop)]
         sys::tray::sync(&settings_handle);
@@ -253,7 +255,10 @@ pub fn run() {
             tauri::RunEvent::WindowEvent {
                 event: tauri::WindowEvent::Resumed,
                 ..
-            } => service::chat::proactive::on_return(app),
+            } => {
+                service::chat::proactive::on_return(app);
+                service::chat::delayed_reply::restore_all(app);
+            }
             // Android onPause: 백그라운드 선톡이 켜져 있으면 미리 써 두고 타이머를 멈춘다 (5-A-6-4)
             #[cfg(mobile)]
             tauri::RunEvent::WindowEvent {
@@ -263,7 +268,10 @@ pub fn run() {
             tauri::RunEvent::WindowEvent {
                 event: tauri::WindowEvent::Focused(true),
                 ..
-            } => service::chat::proactive::on_return(app),
+            } => {
+                service::chat::proactive::on_return(app);
+                service::chat::delayed_reply::restore_all(app);
+            }
             // 데스크톱: "창을 닫아도 선톡 받기"가 켜져 있으면 메인 창을 닫을 때 끝내지 않고 트레이로 숨긴다 (5-A-9)
             #[cfg(desktop)]
             tauri::RunEvent::WindowEvent {

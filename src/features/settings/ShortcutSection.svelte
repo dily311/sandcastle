@@ -1,6 +1,7 @@
 <script lang="ts">
 	// 단축키 (5-C-1-2): 동작 목록(app/shortcuts.svelte.ts)의 키를 보고 바꾼다. 바꾼 키는 이 기기에만.
 	// 바꾸기를 누르면 다음에 누른 키를 기록(Esc 취소). 다른 동작이 쓰는 키면 그 이름을 알리고 받지 않는다.
+	import { onDestroy } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { RotateCcw, X } from "@lucide/svelte";
 	import { Button, IconButton } from "$shared/ui";
@@ -29,6 +30,8 @@
 		recordingId = null;
 		shortcuts.recording = false;
 	}
+	// 키 기록 중 다른 화면으로 이동해도 전역 shortcuts.recording이 잠겨 남지 않도록 반드시 해제한다
+	onDestroy(stopRecording);
 	function onKey(e: KeyboardEvent) {
 		if (!recordingId) return;
 		e.preventDefault();

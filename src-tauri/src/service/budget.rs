@@ -24,47 +24,77 @@ use crate::{
 /// "이번만 계속"을 누르고 다시 실행하기까지 기다리는 시간
 const ALLOW_WINDOW: Duration = Duration::from_secs(120);
 
-#[derive(Debug)]
-struct Allowance {
-    until: Instant,
-    /// 허용을 처음 쓴 작업 (같은 작업의 다음 호출도 통과)
-    task_id: Option<String>,
+/// "이번만 계속" 1회 허용 상태 머신:
+/// `None` --(allow_once)--> `Armed { until }` --(take by task)--> `Claimed { until, task_id }`
+#[derive(Debug, Default)]
+enum OverrideAllowance {
+    #[default]
+    None,
+    Armed {
+        until: Instant,
+    },
+    Claimed {
+        until: Instant,
+        task_id: String,
+    },
 }
 
-static ALLOW: Mutex<Option<Allowance>> = Mutex::new(None);
+impl OverrideAllowance {
+    fn consume(&mut self, now: Instant, task_id: Option<&str>) -> bool {
+        match self {
+            Self::None => false,
+            Self::Armed { until } => {
+                if now > *until {
+                    *self = Self::None;
+                    return false;
+                }
+                match task_id {
+                    Some(id) => {
+                        *self = Self::Claimed {
+                            until: *until,
+                            task_id: id.to_string(),
+                        };
+                        true
+                    }
+                    None => {
+                        *self = Self::None;
+                        true
+                    }
+                }
+            }
+            Self::Claimed { until, task_id: owner } => {
+                if now > *until {
+                    *self = Self::None;
+                    return false;
+                }
+                match task_id {
+                    Some(id) => owner == id,
+                    None => {
+                        *self = Self::None;
+                        true
+                    }
+                }
+            }
+        }
+    }
+}
 
-fn lock() -> std::sync::MutexGuard<'static, Option<Allowance>> {
+static ALLOW: Mutex<OverrideAllowance> = Mutex::new(OverrideAllowance::None);
+
+fn lock() -> std::sync::MutexGuard<'static, OverrideAllowance> {
     ALLOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// 사용자가 "이번만 계속"을 누름: 2분 안에 사용자가 실행하는 작업 하나를 한도 밖으로
 pub fn allow_once() {
-    *lock() = Some(Allowance {
+    *lock() = OverrideAllowance::Armed {
         until: Instant::now() + ALLOW_WINDOW,
-        task_id: None,
-    });
+    };
 }
 
 /// 이 작업이 허용을 쓸 수 있는지 (처음 쓰는 작업이 허용을 차지한다)
 fn take_allowance(task_id: Option<&str>) -> bool {
-    let mut slot = lock();
-    let Some(a) = slot.as_mut() else { return false };
-    if Instant::now() > a.until {
-        *slot = None;
-        return false;
-    }
-    match (&a.task_id, task_id) {
-        (None, Some(id)) => {
-            a.task_id = Some(id.to_string());
-            true
-        }
-        (Some(owner), Some(id)) => owner == id,
-        // 작업 밖의 호출: 한 번 쓰고 끝
-        (_, None) => {
-            *slot = None;
-            true
-        }
-    }
+    lock().consume(Instant::now(), task_id)
 }
 
 /// 이 호출을 해도 되는지. 넘었으면 BUDGET_EXCEEDED
@@ -116,8 +146,8 @@ pub struct BudgetWarning {
     pub meter: BudgetMeter,
 }
 
-/// 이미 알린 칸 (프로필·단위·기간·기간 시작). 앱을 다시 켜면 한 번 더 알린다
-static WARNED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+/// 이미 알린 칸 `(api_profile_id, month_start)`. 앱을 다시 켜면 한 번 더 알린다
+static WARNED: Mutex<Option<std::collections::HashSet<(String, i64)>>> = Mutex::new(None);
 
 /// 새로 80%에 닿은 칸 (알린 것은 기간이 바뀔 때까지 다시 주지 않음). 작업이 끝날 때 프론트가 묻는다 — 요금 없음
 pub async fn take_warnings(db: &sqlx::SqlitePool) -> std::result::Result<Vec<BudgetWarning>, sqlx::Error> {
@@ -128,7 +158,7 @@ pub async fn take_warnings(db: &sqlx::SqlitePool) -> std::result::Result<Vec<Bud
         if m.percent() < WARN_PERCENT as f64 {
             continue;
         }
-        let key = format!("{}:{month_start}", o.limit.api_profile_id);
+        let key = (o.limit.api_profile_id.clone(), month_start);
         let new = WARNED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -246,7 +276,7 @@ mod tests {
     #[tokio::test]
     async fn blocks_auto_always_and_user_until_allowed_once() {
         let db = pool_over_limit().await;
-        *lock() = None;
+        *lock() = OverrideAllowance::None;
         // 음성·그림은 한도가 없다
         assert!(scope(task("t0", RunBy::User), ensure(&db, "p1", UsageKind::Image)).await.is_ok());
         assert!(scope(task("t0", RunBy::User), ensure(&db, "p1", UsageKind::Tts)).await.is_ok());
@@ -272,6 +302,6 @@ mod tests {
         );
         // 한도가 없는 프로필은 그대로 통과
         assert!(ensure(&db, "none", UsageKind::Chat).await.is_ok());
-        *lock() = None;
+        *lock() = OverrideAllowance::None;
     }
 }

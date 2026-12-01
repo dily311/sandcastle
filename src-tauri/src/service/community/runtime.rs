@@ -86,22 +86,52 @@ pub struct PluginLogEntry {
     pub message: String,
 }
 
+/// 플러그인 런타임 명시적 상태 머신 (단일 뮤텍스로 Running/Suspended 공존 불가 보장):
+/// `Stopped` <-> `Running(Active)` -> `Suspended` --(clear_suspension)--> `Stopped`
 #[derive(Default)]
-struct Health {
+enum RuntimeStatus {
+    #[default]
+    Stopped,
+    Running(Active),
+    Suspended,
+}
+
+#[derive(Default)]
+struct PluginSlot {
+    status: RuntimeStatus,
     calls: VecDeque<Instant>,
     errors: VecDeque<Instant>,
-    suspended: bool,
     log: VecDeque<PluginLogEntry>,
 }
 
-static ACTIVE: LazyLock<Mutex<HashMap<String, Active>>> = LazyLock::new(Default::default);
-static HEALTH: LazyLock<Mutex<HashMap<String, Health>>> = LazyLock::new(Default::default);
+impl PluginSlot {
+    fn running(&self) -> Option<&Active> {
+        match &self.status {
+            RuntimeStatus::Running(a) => Some(a),
+            _ => None,
+        }
+    }
 
-fn active() -> std::sync::MutexGuard<'static, HashMap<String, Active>> {
-    ACTIVE.lock().unwrap_or_else(|e| e.into_inner())
+    fn is_suspended(&self) -> bool {
+        matches!(self.status, RuntimeStatus::Suspended)
+    }
+
+    fn push_log(&mut self, level: &str, message: &str) {
+        self.log.push_back(PluginLogEntry {
+            at: chrono::Utc::now().timestamp_millis(),
+            level: level.to_string(),
+            message: message.chars().take(MAX_LOG_CHARS).collect(),
+        });
+        while self.log.len() > LOG_KEEP {
+            self.log.pop_front();
+        }
+    }
 }
-fn health() -> std::sync::MutexGuard<'static, HashMap<String, Health>> {
-    HEALTH.lock().unwrap_or_else(|e| e.into_inner())
+
+static SLOTS: LazyLock<Mutex<HashMap<String, PluginSlot>>> = LazyLock::new(Default::default);
+
+fn slots() -> std::sync::MutexGuard<'static, HashMap<String, PluginSlot>> {
+    SLOTS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// 화면에 주는 도는 플러그인 정보
@@ -152,36 +182,38 @@ pub fn host_url(id: &str) -> String {
 
 /// 켜진 플러그인으로 목록을 다시 채운다 (멈춘 플러그인은 빼고)
 pub fn start(plugins: &[UserPlugin], base: &Path) -> RuntimeStart {
-    let mut map = active();
-    map.clear();
-    let suspended: BTreeSet<String> = health().iter().filter(|(_, h)| h.suspended).map(|(k, _)| k.clone()).collect();
+    let mut map = slots();
+    // 기존 Running 상태만 Stopped로 내린다 (Suspended·로그는 유지)
+    for slot in map.values_mut() {
+        if matches!(slot.status, RuntimeStatus::Running(_)) {
+            slot.status = RuntimeStatus::Stopped;
+        }
+    }
     let mut out = vec![];
     // 설치 순서 (후처리·프롬프트 훅을 이 순서로 부른다)
     let mut plugins: Vec<&UserPlugin> = plugins.iter().collect();
     plugins.sort_by(|a, b| (a.installed_at, &a.id).cmp(&(b.installed_at, &b.id)));
     for p in plugins {
-        let Some(m) = p.manifest.as_ref().filter(|_| p.enabled && !suspended.contains(&p.id)) else {
+        let slot = map.entry(p.id.clone()).or_default();
+        let Some(m) = p.manifest.as_ref().filter(|_| p.enabled && !slot.is_suspended()) else {
             continue;
         };
         let granted: BTreeSet<String> = p.granted.iter().cloned().collect();
         // 허락한 것보다 많은 권한을 요구하면(파일을 손으로 바꾼 경우 등) 돌리지 않는다
         if !m.permissions.iter().all(|x| granted.contains(x)) {
-            log(&p.id, "error", "manifest의 권한이 허락한 것과 달라 시작하지 않음 — 다시 켜서 동의하세요");
+            slot.push_log("error", "manifest의 권한이 허락한 것과 달라 시작하지 않음 — 다시 켜서 동의하세요");
             continue;
         }
-        map.insert(
-            p.id.clone(),
-            Active {
-                seq: out.len(),
-                name: m.name.clone(),
-                version: m.version.clone(),
-                main: m.main.clone(),
-                granted,
-                dir: base.join(super::PLUGINS_DIR).join(&p.id).join(&p.active_dir),
-                panels: m.panels.iter().map(|x| (x.id.clone(), x.page.clone())).collect(),
-                settings: m.settings.clone(),
-            },
-        );
+        slot.status = RuntimeStatus::Running(Active {
+            seq: out.len(),
+            name: m.name.clone(),
+            version: m.version.clone(),
+            main: m.main.clone(),
+            granted,
+            dir: base.join(super::PLUGINS_DIR).join(&p.id).join(&p.active_dir),
+            panels: m.panels.iter().map(|x| (x.id.clone(), x.page.clone())).collect(),
+            settings: m.settings.clone(),
+        });
         out.push(RuntimePlugin {
             id: p.id.clone(),
             name: m.name.clone(),
@@ -210,64 +242,65 @@ pub fn start(plugins: &[UserPlugin], base: &Path) -> RuntimeStart {
 
 /// 모두 내림 (코어 플러그인을 껐을 때)
 pub fn stop_all() {
-    active().clear();
+    for slot in slots().values_mut() {
+        if matches!(slot.status, RuntimeStatus::Running(_)) {
+            slot.status = RuntimeStatus::Stopped;
+        }
+    }
 }
 
 /// 하나 내림 (끄기·지우기·업데이트)
 pub fn stop(id: &str) {
-    active().remove(id);
+    if let Some(slot) = slots().get_mut(id) {
+        if matches!(slot.status, RuntimeStatus::Running(_)) {
+            slot.status = RuntimeStatus::Stopped;
+        }
+    }
 }
 
 pub fn is_running(id: &str) -> bool {
-    active().contains_key(id)
+    slots().get(id).and_then(PluginSlot::running).is_some()
 }
 
 /// 도는 플러그인 id (설치 순서)
 pub fn running_ids() -> Vec<String> {
-    let map = active();
-    let mut v: Vec<(&String, usize)> = map.iter().map(|(k, a)| (k, a.seq)).collect();
+    let map = slots();
+    let mut v: Vec<(&String, usize)> = map.iter().filter_map(|(k, s)| s.running().map(|a| (k, a.seq))).collect();
     v.sort_by_key(|(_, s)| *s);
     v.into_iter().map(|(k, _)| k.clone()).collect()
 }
 
 pub fn settings_decl(id: &str) -> Vec<super::manifest::PluginSettingField> {
-    active().get(id).map(|a| a.settings.clone()).unwrap_or_default()
+    slots().get(id).and_then(PluginSlot::running).map(|a| a.settings.clone()).unwrap_or_default()
 }
 
 pub fn name_of(id: &str) -> Option<String> {
-    active().get(id).map(|a| a.name.clone())
+    slots().get(id).and_then(PluginSlot::running).map(|a| a.name.clone())
 }
 
 pub fn has_permission(id: &str, permission: &str) -> bool {
-    active().get(id).is_some_and(|a| a.granted.contains(permission))
+    slots().get(id).and_then(PluginSlot::running).is_some_and(|a| a.granted.contains(permission))
 }
 
 pub fn log(id: &str, level: &str, message: &str) {
-    let mut h = health();
-    let e = h.entry(id.to_string()).or_default();
-    e.log.push_back(PluginLogEntry {
-        at: chrono::Utc::now().timestamp_millis(),
-        level: level.to_string(),
-        message: message.chars().take(MAX_LOG_CHARS).collect(),
-    });
-    while e.log.len() > LOG_KEEP {
-        e.log.pop_front();
-    }
+    slots().entry(id.to_string()).or_default().push_log(level, message);
 }
 
 pub fn log_of(id: &str) -> Vec<PluginLogEntry> {
-    health().get(id).map(|h| h.log.iter().cloned().collect()).unwrap_or_default()
+    slots().get(id).map(|s| s.log.iter().cloned().collect()).unwrap_or_default()
 }
 
 pub fn is_suspended(id: &str) -> bool {
-    health().get(id).is_some_and(|h| h.suspended)
+    slots().get(id).is_some_and(PluginSlot::is_suspended)
 }
 
 /// 멈춤을 풀어 다시 시작할 수 있게 (사용자가 다시 켤 때)
 pub fn clear_suspension(id: &str) {
-    if let Some(h) = health().get_mut(id) {
-        h.suspended = false;
-        h.errors.clear();
+    if let Some(slot) = slots().get_mut(id) {
+        if slot.is_suspended() {
+            slot.status = RuntimeStatus::Stopped;
+        }
+        slot.errors.clear();
     }
 }
 
@@ -277,30 +310,34 @@ fn prune(q: &mut VecDeque<Instant>, window: Duration, now: Instant) {
     }
 }
 
-/// 오류 하나 기록. 1분에 너무 많으면 멈추고 true
+/// 오류 하나 기록. 1분에 너무 많으면 원자적으로 Suspended로 전이하고 true
 pub fn record_error(id: &str, message: &str) -> bool {
-    log(id, "error", message);
     let now = Instant::now();
-    let mut h = health();
-    let e = h.entry(id.to_string()).or_default();
-    e.errors.push_back(now);
-    prune(&mut e.errors, Duration::from_secs(60), now);
-    if !e.suspended && e.errors.len() >= MAX_ERRORS_PER_MIN {
-        e.suspended = true;
-        drop(h);
-        stop(id);
-        log(id, "error", "오류가 너무 많아 이번 실행 동안 멈춤");
+    let mut map = slots();
+    let slot = map.entry(id.to_string()).or_default();
+    slot.push_log("error", message);
+    slot.errors.push_back(now);
+    prune(&mut slot.errors, Duration::from_secs(60), now);
+    if !slot.is_suspended() && slot.errors.len() >= MAX_ERRORS_PER_MIN {
+        slot.status = RuntimeStatus::Suspended;
+        slot.push_log("error", "오류가 너무 많아 이번 실행 동안 멈춤");
         return true;
     }
     false
 }
 
-/// 호출 전 확인: 도는 중인가, 멈추지 않았나, 알려진 메서드인가, 권한, 초당 호출 수
+/// 호출 전 확인: 도는 중인가, 멈추지 않았나, 알려진 메서드인가, 권한, 초당 호출 수 (단일 락에서 원자 검사)
 pub fn check_call(id: &str, method: &str) -> Result<()> {
     let refuse = |msg: String| AppError::validation(msg, Some(serde_json::json!({ "plugin": id, "method": method })));
-    let granted = match active().get(id) {
-        Some(a) => a.granted.clone(),
-        None => return Err(refuse(format!("플러그인이 실행 중이 아님: {id}"))),
+    let now = Instant::now();
+    let mut map = slots();
+    let Some(slot) = map.get_mut(id) else {
+        return Err(refuse(format!("플러그인이 실행 중이 아님: {id}")));
+    };
+    let granted = match &slot.status {
+        RuntimeStatus::Suspended => return Err(refuse(format!("멈춘 플러그인: {id}"))),
+        RuntimeStatus::Stopped => return Err(refuse(format!("플러그인이 실행 중이 아님: {id}"))),
+        RuntimeStatus::Running(a) => &a.granted,
     };
     let Some(need) = required_permission(method) else {
         return Err(refuse(format!("없는 메서드: {method}")));
@@ -313,22 +350,16 @@ pub fn check_call(id: &str, method: &str) -> Result<()> {
             ));
         }
     }
-    let now = Instant::now();
-    let mut h = health();
-    let e = h.entry(id.to_string()).or_default();
-    if e.suspended {
-        return Err(refuse(format!("멈춘 플러그인: {id}")));
-    }
-    prune(&mut e.calls, Duration::from_secs(1), now);
-    if e.calls.len() >= MAX_CALLS_PER_SEC {
+    prune(&mut slot.calls, Duration::from_secs(1), now);
+    if slot.calls.len() >= MAX_CALLS_PER_SEC {
         return Err(refuse(format!("호출이 너무 잦음 (초당 {MAX_CALLS_PER_SEC}번까지)")));
     }
-    e.calls.push_back(now);
+    slot.calls.push_back(now);
     Ok(())
 }
 
 pub fn app_info(id: &str) -> serde_json::Value {
-    let a = active().get(id).cloned();
+    let a = slots().get(id).and_then(PluginSlot::running).cloned();
     serde_json::json!({
         "appVersion": env!("CARGO_PKG_VERSION"),
         "apiVersion": API_VERSION,
@@ -438,7 +469,7 @@ pub fn handle(req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let Some((id, rel)) = path.split_once('/') else {
         return not_found();
     };
-    let Some(a) = active().get(id).cloned() else {
+    let Some(a) = slots().get(id).and_then(PluginSlot::running).cloned() else {
         return not_found();
     };
     let csp = csp(id);
@@ -506,8 +537,7 @@ fn percent_decode(s: &str) -> String {
 
 #[cfg(test)]
 pub fn reset_for_test() {
-    active().clear();
-    health().clear();
+    slots().clear();
 }
 
 /// 시험용: 자동 AI 호출과 후처리 방식을 바로 정한다

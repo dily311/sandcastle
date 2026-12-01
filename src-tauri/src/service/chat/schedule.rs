@@ -204,9 +204,10 @@ pub fn will(busy: u8, sleep: bool, talkativeness: u8) -> f64 {
     free.powf(1.5) * (0.3 + 0.7 * talkativeness.min(100) as f64 / 100.0)
 }
 
-/// 답장 지연(초): 20초 × 540^(1 − W)
+/// 답장 지연(초): 5초 × 180^(1 − W)
+/// - W=1.0: 5초, 기본 한가함(B=20, T=50, W≈0.47): 약 1분 20초, 보통 바쁨(B=50): 약 4분 30초, 매우 바쁨(W=0): 15분
 pub fn reply_delay_secs(w: f64) -> u64 {
-    (20.0 * 540f64.powf(1.0 - w.clamp(0.0, 1.0))).round() as u64
+    (5.0 * 180f64.powf(1.0 - w.clamp(0.0, 1.0))).round() as u64
 }
 
 /// 자는 중이면 깨는 시각까지 몇 분 (한 주 안에서 자지 않는 첫 분). 깨어 있으면 0
@@ -308,9 +309,9 @@ mod tests {
         assert!((will(0, false, 100) - 1.0).abs() < 1e-9);
         assert!(will(20, false, 80) > will(20, false, 30), "호감이 높으면 의지가 큼");
         assert!(will(20, false, 30) > will(90, false, 100), "바쁨이 주로 정함");
-        assert_eq!(reply_delay_secs(1.0), 20);
-        assert!((7 * 60..10 * 60).contains(&reply_delay_secs(0.5)), "W 0.5 ≈ 8분");
-        assert!((3 * 3600 - 60..3 * 3600 + 60).contains(&reply_delay_secs(0.0)), "W 0 ≈ 3시간");
+        assert_eq!(reply_delay_secs(1.0), 5);
+        assert!((55..85).contains(&reply_delay_secs(0.5)), "W 0.5 ≈ 67초");
+        assert_eq!(reply_delay_secs(0.0), 900, "W 0 = 15분");
     }
 
     #[test]

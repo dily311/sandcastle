@@ -1,8 +1,10 @@
 use sqlx::sqlite::SqlitePoolOptions;
 
 use super::*;
-use crate::service::data::trash::{self, TrashKind};
-
+use crate::service::{
+    data::trash::{self, TrashKind},
+    sns::*,
+};
 async fn pool() -> SqlitePool {
     let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
     sqlx::query("PRAGMA foreign_keys = ON").execute(&pool).await.unwrap();
@@ -91,4 +93,64 @@ async fn delete_goes_to_trash_with_comments_and_restores() {
     trash::restore(&db, dir.path(), &item.id).await.unwrap();
     let back = get_all_sns_posts(&db, "instagram", "persona", "min").await.unwrap();
     assert_eq!((back.len(), back[0].comments.len()), (1, 1));
+}
+
+#[tokio::test]
+async fn worldinfo_filters_attached_books_and_treats_character_category_as_constant() {
+    let db = pool().await;
+    for sql in [
+        // 1) 페르소나·캐릭터·연락처 등록
+        "INSERT INTO personas (id, name, created_at, updated_at) VALUES ('min', 'Min', 1, 1)",
+        "INSERT INTO characters (id, name, description, created_at, updated_at) VALUES ('sera', 'Seraphina', '숲의 수호자', 1, 1)",
+        "INSERT INTO phone_links (owner_kind, owner_id, contact_kind, contact_id, created_at) VALUES ('persona', 'min', 'character', 'sera', 1)",
+        // 2) '약초 시장' 키워드가 포함된 폰 대화 + 메시지 추가
+        "INSERT INTO conversations (id, character_id, persona_id, title, mode, created_at, updated_at) VALUES ('c1', 'sera', 'min', '폰 대화', 'phone', 1, 1)",
+        "INSERT INTO messages (id, conversation_id, seq, role, content, created_at) VALUES ('m1', 'c1', 1, 'user', '내일 약초 시장 같이 갈래?', 1)",
+        // 3) 로어북 및 항목
+        "INSERT INTO worldinfo_books (id, name, description) VALUES ('b1', '세계관', '')",
+        "INSERT INTO worldinfo_books (id, name, description) VALUES ('b2', 'test', '')",
+        "INSERT INTO character_worldinfo (character_id, book_id) VALUES ('sera', 'b1')",
+        r#"INSERT INTO worldinfo_entries (id, book_id, keys, content, constant) VALUES
+         ('e1', 'b1', '[]', 'Eldoria is a quiet forest kingdom.', 1)"#,
+        r#"INSERT INTO worldinfo_entries (id, book_id, keys, content, constant) VALUES
+         ('e2', 'b1', '["약초 시장"]', 'The herb market opens on Sundays.', 0)"#,
+        r#"INSERT INTO worldinfo_entries (id, book_id, keys, content, constant) VALUES
+         ('e3', 'b1', '["용"]', 'Dragons sleep in the north.', 0)"#,
+        r#"INSERT INTO worldinfo_entries (id, book_id, keys, content, constant) VALUES
+         ('e4', 'b2', '[]', 'Not attached to anyone.', 1)"#,
+        // 4) '캐릭터' 분류 항목 (constant=0이고 키워드가 없어도 상시 포함되어야 함)
+        r#"INSERT INTO worldinfo_entries (id, book_id, keys, content, constant, category) VALUES
+         ('e5', 'b1', '["안나오는키워드"]', 'Seraphina hates rain.', 0, '캐릭터')"#,
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&db)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+
+    let accounts = accounts(&db, "persona", "min").await.unwrap();
+    let sources = sources(&db, "persona", "min", &accounts).await.unwrap();
+    let (parts, _) = feed_parts(&db, "Min", 10, &accounts, &sources, &[], &HashMap::new()).await.unwrap();
+    let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
+    let wi = world_info(&db, "persona", "min", &ids, &sources).await.unwrap();
+
+    assert_eq!(wi.len(), 4, "붙은 로어북(b1)의 켜진 항목만 (e1, e2, e3, e5)");
+    assert!(wi.iter().find(|e| e.id == "e5").unwrap().constant, "캐릭터 분류 항목은 constant=true로 승격");
+
+    let prompt = assemble(&db, DEFAULT_PRESET, "Min", parts, wi).await.unwrap();
+    let all: Vec<&str> = prompt.messages.iter().map(|m| m.content.as_str()).collect();
+    let joined = all.join("\n---\n");
+
+    assert!(all[0].contains("10 new posts"), "지시가 맨 앞 블록: {joined}");
+    assert!(
+        joined.contains("Eldoria is a quiet forest kingdom.")
+            && joined.contains("The herb market opens on Sundays.")
+            && joined.contains("Seraphina hates rain."),
+        "{joined}"
+    );
+    assert!(
+        !joined.contains("Dragons sleep") && !joined.contains("Not attached"),
+        "키워드 없는 항목·안 붙은 로어북은 빠짐"
+    );
+    assert!(joined.contains("[Accounts]\n- Seraphina") && joined.contains("Write the feed now."), "{joined}");
 }

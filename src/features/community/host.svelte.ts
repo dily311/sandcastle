@@ -47,14 +47,17 @@ class PluginHost {
 	private allowance = new Map<string, { left: number; until: number }>();
 	/** 확인 창을 거절당한 때 — 곧바로 다시 묻지 못하게 */
 	private deniedAt = new Map<string, number>();
+	/** start/stop 전환 세대 토큰 (빠른 재시작 시 리스너 중복 등록 방지) */
+	private epoch = 0;
 
 	async start() {
 		if (this.running) return;
+		const token = ++this.epoch;
 		this.running = true;
 		window.addEventListener("message", this.onMessage);
 		// 새 AI 응답의 후처리 (6-D-4)
 		const unhook = addReplyHook((m) => postProcess(m, this.plugins, (id, ev, data) => this.emit(id, ev, data)));
-		this.unlisten = await Promise.all([
+		const unlistens = await Promise.all([
 			// 설치 → 켜기처럼 잇달아 오면 한 번만 다시 시작 (도중의 호출이 "실행 중이 아님"으로 실패하지 않게)
 			onEvent("user-plugins-changed", () => {
 				clearTimeout(this.reloadTimer);
@@ -64,18 +67,33 @@ class PluginHost {
 			// 보내기 직전 프롬프트 훅 (6-D-5): 늦거나 실패해도 답은 꼭 보낸다(백엔드가 덜 기다리게)
 			onEvent<PromptHookRequest>("user-plugin-prompt", (req) => void this.answerPrompt(req)),
 		]);
-		this.unlisten.push(unhook);
-		if (!this.running) return this.cleanup(); // 그 사이 꺼짐
+		unlistens.push(unhook);
+		if (!this.running || this.epoch !== token) {
+			for (const u of unlistens) u();
+			return;
+		}
+		this.unlisten = unlistens;
 		await this.reload();
 	}
 
 	async stop() {
 		if (!this.running) return;
+		this.epoch++;
 		this.running = false;
 		this.cleanup();
 		this.plugins = [];
 		this.frames.clear();
 		this.panelFrames.clear();
+		// 대기 중인 RPC 타이머·Promise와 AI 정책 상태를 모두 깨끗이 정리한다
+		for (const w of this.waiting.values()) {
+			clearTimeout(w.timer);
+			w.reject(new Error("plugin host stopped"));
+		}
+		this.waiting.clear();
+		this.busy.clear();
+		this.asking.clear();
+		this.allowance.clear();
+		this.deniedAt.clear();
 		this.syncPanels();
 		await call(commands.stopUserPlugins(), { source: "plugins", silent: true }).catch(() => {});
 	}

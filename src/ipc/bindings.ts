@@ -1757,14 +1757,20 @@ export type ChatTurn = ChatTurn_Serialize | ChatTurn_Deserialize;
 export type ChatTurn_Deserialize = {
 	/**  이번에 저장된 사용자 메시지 (이어쓰기·다시 생성이면 없음) */
 	user?: Message_Deserialize | null,
-	assistant: Message_Deserialize,
+	/**  즉시 생성된 AI 응답. 엔진 지연 답장 예약 시에는 None */
+	assistant?: Message_Deserialize | null,
+	/**  엔진 지연 답장이 예약된 경우 도착 예정 시각 (Unix ms) */
+	delayedUntil?: number | null,
 };
 
 /**  한 번의 대화 차례 결과 */
 export type ChatTurn_Serialize = {
 	/**  이번에 저장된 사용자 메시지 (이어쓰기·다시 생성이면 없음) */
 	user: Message_Serialize | null,
-	assistant: Message_Serialize,
+	/**  즉시 생성된 AI 응답. 엔진 지연 답장 예약 시에는 None */
+	assistant: Message_Serialize | null,
+	/**  엔진 지연 답장이 예약된 경우 도착 예정 시각 (Unix ms) */
+	delayedUntil?: number,
 };
 
 export type ColorSchema = "light" | "dark" | "system";
@@ -5517,6 +5523,8 @@ export type RenderState_Deserialize = {
 	activeNpcId?: string | null,
 	/**  지금 열려 있는 씬에서 고를 수 있는 선택지 id (표시 조건을 통과한 것만). GameRuntime::render_state가 채운다. */
 	availableChoices: string[],
+	/**  AI가 생성한 선택지(<choice>). 비어 있지 않으면 화면에서 정적 씬 선택지를 대체한다. */
+	aiChoices: string[],
 	/**  지금 위치에서 연결된 곳들과 갈 수 있는지 (지도/이동 기능이 꺼진 게임이면 항상 빈 배열) (MoveTo의 조건을 엔진이 미리 평가한 결과). get_game_view의 connections는 전체 지도다. */
 	availableMoves: AvailableMove[],
 	/**  지금 씬 입력(sceneSay)과 씬 종료 버튼을 쓸 수 있는가 (씬이 열려 있고 엔딩이 아니며 AI 이어가기가 켜져 있다). */
@@ -5550,6 +5558,8 @@ export type RenderState_Serialize = {
 	activeNpcId: string | null,
 	/**  지금 열려 있는 씬에서 고를 수 있는 선택지 id (표시 조건을 통과한 것만). GameRuntime::render_state가 채운다. */
 	availableChoices: string[],
+	/**  AI가 생성한 선택지(<choice>). 비어 있지 않으면 화면에서 정적 씬 선택지를 대체한다. */
+	aiChoices: string[],
 	/**  지금 위치에서 연결된 곳들과 갈 수 있는지 (지도/이동 기능이 꺼진 게임이면 항상 빈 배열) (MoveTo의 조건을 엔진이 미리 평가한 결과). get_game_view의 connections는 전체 지도다. */
 	availableMoves: AvailableMove[],
 	/**  지금 씬 입력(sceneSay)과 씬 종료 버튼을 쓸 수 있는가 (씬이 열려 있고 엔딩이 아니며 AI 이어가기가 켜져 있다). */

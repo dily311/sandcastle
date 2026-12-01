@@ -63,6 +63,8 @@ pub enum ChatJob {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         deliver_at: Option<i64>,
     },
+    /// 엔진 지연 답장(ADR-036 추가): 도착 시각에 도달한 폰 대화의 자동 답장 생성
+    DelayedReply,
 }
 
 /// 대화 id → 지금 기다리는 커맨드의 스트리밍 Channel
@@ -126,7 +128,7 @@ impl TaskExecutor for ChatTaskExecutor {
             ChatJob::Regenerate { auto, .. } => auto.clone(),
             _ => None,
         };
-        let channel = if auto.is_some() || matches!(job, ChatJob::Proactive { .. }) {
+        let channel = if auto.is_some() || matches!(job, ChatJob::Proactive { .. } | ChatJob::DelayedReply) {
             None
         } else {
             streams().get(&conversation_id).cloned()
@@ -151,6 +153,7 @@ impl TaskExecutor for ChatTaskExecutor {
             ChatJob::Regenerate { swipe, extra, auto } => TurnKind::Regenerate { swipe, extra, auto },
             ChatJob::Continue => TurnKind::Continue,
             ChatJob::Proactive { deliver_at } => TurnKind::Proactive { deliver_at },
+            ChatJob::DelayedReply => TurnKind::DelayedReply,
             ChatJob::Send { text, attachments, ghost } => {
                 if input_already_saved(db, &conversation_id, &task.id).await? {
                     TurnKind::Reply
@@ -175,36 +178,44 @@ impl TaskExecutor for ChatTaskExecutor {
                 return Err(TaskError::from(e));
             }
         };
+        let assistant = turn.assistant.ok_or_else(|| TaskError::from(AppError::internal("응답 메시지가 없음")))?;
         // linter가 걸었고 자동 재생성이 켜져 있으면 다음 시도를 예약, 아니면 사슬이 끝난 것이니 마무리
-        if let Some(p) = rewrite::pending_of(&turn.assistant) {
-            rewrite::schedule(&self.app, &conversation_id, &turn.assistant, p);
+        if let Some(p) = rewrite::pending_of(&assistant) {
+            rewrite::schedule(&self.app, &conversation_id, &assistant, p);
         } else {
             if let Some(a) = &auto {
-                rewrite::finish_chain(&self.app, db, &conversation_id, &turn.assistant, a.attempt).await;
+                rewrite::finish_chain(&self.app, db, &conversation_id, &assistant, a.attempt).await;
             }
-            // 앱이 가려져 있으면 알림 (재개·자동 재생성 마무리 포함). 선톡은 "메시지가 옴". 알림을 끈 대화(5-J-6)는 없음
-            let name = turn.assistant.name.as_deref().unwrap_or("AI");
+            // 앱이 가려져 있으면 알림 (재개·자동 재생성 마무리·지연 답장 도착 포함).
+            // 읽씹(seenOnly)과 알림을 끈 대화(5-J-6)는 울리지 않는다.
+            let seen_only = assistant
+                .meta
+                .as_ref()
+                .and_then(|m| m.pointer("/info/seenOnly"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let name = assistant.name.as_deref().unwrap_or("AI");
             let muted = crate::db::conversation::get_conversation(db, &conversation_id)
                 .await
                 .ok()
                 .and_then(|c| c.meta)
                 .and_then(|m| m.get("chatMuted").and_then(|v| v.as_bool()))
                 .unwrap_or(false);
-            if muted {
+            if muted || seen_only {
                 // 알림 없음
             } else if proactive_now {
                 crate::service::notify::proactive_arrived(&self.app, name);
             } else if proactive_later {
                 // 보일 시각에 OS 예약 알림 (5-A-6-4, Android)
-                if let Some(at) = turn.assistant.meta.as_ref().and_then(|m| m.pointer("/info/deliverAt")).and_then(|v| v.as_i64()) {
-                    crate::service::notify::schedule_proactive(&self.app, name, &turn.assistant.id, at);
+                if let Some(at) = assistant.meta.as_ref().and_then(|m| m.pointer("/info/deliverAt")).and_then(|v| v.as_i64()) {
+                    crate::service::notify::schedule_proactive(&self.app, name, &assistant.id, at);
                 }
             } else {
                 crate::service::notify::reply_done(&self.app, name);
             }
         }
         let mut ids: Vec<String> = turn.user.into_iter().map(|m| m.id).collect();
-        ids.push(turn.assistant.id);
+        ids.push(assistant.id);
         Ok(TaskOutput::Messages { message_ids: ids })
     }
 }
@@ -245,19 +256,10 @@ async fn active_task(manager: &TaskManager, conversation_id: &str) -> Result<Opt
         .find(|t| t.task_type == TaskType::ChatStream && matches!(t.status, TaskStatus::Pending | TaskStatus::Running)))
 }
 
-/// 작업을 제출하고 끝날 때까지 기다린다. 저장된 메시지를 저장 순서대로 돌려준다.
-pub async fn run(app: &AppHandle, conversation_id: &str, job: ChatJob, channel: Channel<StreamPayload>) -> Result<Vec<Message>, AppError> {
+/// 이 대화에서 사용자 작업이 돌고 있으면 busy 오류, 자동 작업(자동 재생성·선톡·지연 답장)이면 취소 후 완료를 기다린다.
+pub(crate) async fn preempt_auto_or_busy(app: &AppHandle, conversation_id: &str) -> Result<(), AppError> {
     let manager = manager(app)?;
     let busy = || AppError::validation("이미 응답을 만드는 중", None);
-    let _slot = {
-        let mut map = streams();
-        if map.contains_key(conversation_id) {
-            return Err(busy());
-        }
-        map.insert(conversation_id.to_string(), channel);
-        StreamSlot(conversation_id.to_string())
-    };
-    // 지난 실행에서 다시 시도한 작업이 아직 돌고 있을 수 있다. 자동 작업(자동 재생성·선톡)이 돌고 있으면 사용자가 우선 — 먼저 멈추고 이어 간다
     if let Some(t) = active_task(&manager, conversation_id).await? {
         if t.run_by != crate::task::RunBy::Auto {
             return Err(busy());
@@ -273,7 +275,27 @@ pub async fn run(app: &AppHandle, conversation_id: &str, job: ChatJob, channel: 
             return Err(busy());
         }
     }
+    Ok(())
+}
 
+/// 작업을 제출하고 끝날 때까지 기다린다. 저장된 메시지를 저장 순서대로 돌려준다.
+pub async fn run(app: &AppHandle, conversation_id: &str, job: ChatJob, channel: Channel<StreamPayload>) -> Result<Vec<Message>, AppError> {
+    let manager = manager(app)?;
+    let busy = || AppError::validation("이미 응답을 만드는 중", None);
+    let _slot = {
+        let mut map = streams();
+        if map.contains_key(conversation_id) {
+            return Err(busy());
+        }
+        map.insert(conversation_id.to_string(), channel);
+        StreamSlot(conversation_id.to_string())
+    };
+    preempt_auto_or_busy(app, conversation_id).await?;
+
+    // 사용자가 직접 보내기/이어쓰기/다시 생성을 하면 기존 지연 답장 예약은 취소한다
+    if matches!(job, ChatJob::Send { .. } | ChatJob::Continue | ChatJob::Regenerate { .. }) {
+        super::delayed_reply::cancel(&app.state::<AppState>().db, conversation_id).await;
+    }
     // 사용자가 그 대화에 보내면 미리 써 둔 선톡은 맞지 않게 되므로 지운다 (5-A-6-5)
     if matches!(job, ChatJob::Send { .. }) {
         super::proactive::cancel_pending(app, super::proactive::Cancel::Conversation(conversation_id)).await;
@@ -292,6 +314,7 @@ pub async fn run(app: &AppHandle, conversation_id: &str, job: ChatJob, channel: 
         ChatJob::Regenerate { swipe: false, .. } => "다시 생성",
         ChatJob::Peek => "엿보기",
         ChatJob::Proactive { .. } => "선톡",
+        ChatJob::DelayedReply => "답장 도착",
     };
     let payload = serde_json::to_value(&job).map_err(|e| AppError::internal(e.to_string()))?;
     let handle = manager
@@ -320,7 +343,8 @@ pub fn into_turn(mut messages: Vec<Message>) -> Result<ChatTurn, AppError> {
     let assistant = messages.pop().ok_or_else(|| AppError::internal("응답 메시지가 없음"))?;
     Ok(ChatTurn {
         user: messages.pop(),
-        assistant,
+        assistant: Some(assistant),
+        delayed_until: None,
     })
 }
 

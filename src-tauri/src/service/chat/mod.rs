@@ -4,6 +4,7 @@ pub mod chat_images;
 pub mod chat_manager;
 pub mod chat_task;
 pub(crate) mod context_manager;
+pub mod delayed_reply;
 pub mod ghost;
 pub mod illust;
 pub mod link;

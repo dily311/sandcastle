@@ -199,6 +199,7 @@
 			if (path) await restoreFrom(path);
 		} finally {
 			if (scoped) endJobScope();
+			if (busy === "restore") busy = null;
 		}
 	}
 	// 끌어다 놓아도 같은 확인을 거침 (놓은 파일은 통째로 읽혀 옮겨지므로 아주 큰 백업은 버튼으로)

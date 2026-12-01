@@ -60,12 +60,14 @@
 	let bgmBlocked = $state(false);
 	let isBgmMuted = $state(false);
 	let bgmAudio: HTMLAudioElement;
-	let npcResponseChoices = $state<string[]>([]);
+	/** AI가 생성한 선택지(<choice>) — 백엔드 RenderState.aiChoices에서 복원·동기화된다 */
+	const npcResponseChoices = $derived(runtimeStore.aiChoices);
 	let hideSceneChoicesDuringTalk = $state(false);
 	let freeTextInput = $state("");
 
 	const currentLine = $derived(scriptLines[lineIndex] ?? null);
-	const choices = $derived(hideSceneChoicesDuringTalk ? [] : (runtimeStore.currentChoices ?? []));
+	/** AI 생성 선택지가 있거나 응답 생성 중이면 기존 정적 씬 선택지를 대체한다 */
+	const choices = $derived(hideSceneChoicesDuringTalk || npcResponseChoices.length > 0 || isLoading ? [] : (runtimeStore.currentChoices ?? []));
 	const isReadingScript = $derived(scriptLines.length > 0 && !scriptFinished);
 
 	// ---- 코어 플러그인 AI 도구: 지금 줄 번역 · 읽기 · 장면 그리기 ----
@@ -400,13 +402,11 @@
 			lineIndex = 0;
 			scriptFinished = false;
 			await runtimeStore.dispatchCommand(command);
-			npcResponseChoices = [];
 			if (command.type === "talk") {
 				hideSceneChoicesDuringTalk = false;
 				scriptFinished = true;
 			} else if (command.type === "stopTalk") {
 				hideSceneChoicesDuringTalk = false;
-				npcResponseChoices = [];
 				freeTextInput = "";
 				scriptFinished = true;
 			}
@@ -476,7 +476,6 @@
 			isLoading = true;
 			editing = false;
 			if (!opts.fromChoice) freeTextInput = "";
-			npcResponseChoices = [];
 			if (target.kind === "npc") hideSceneChoicesDuringTalk = true;
 			const channel = new Channel<StreamPayload>();
 			channel.onmessage = (p) => (streamingText += p.chunk);
@@ -516,7 +515,6 @@
 		scriptLines = [...prefix, ...foldDirectionLines([...reply.lines, ...itemGainLines(reply.events, gameStore.view?.items)])];
 		lineIndex = Math.min(startAt, Math.max(0, scriptLines.length - 1));
 		scriptFinished = scriptLines.length === 0;
-		npcResponseChoices = reply.events.flatMap((event) => (event.type === "choicePresented" ? event.choices : []));
 		lastReply = reply.messageId ? { messageId: reply.messageId, text: reply.text, lines: reply.lines } : null;
 		stageFrom = reply.messageId ?? null;
 		if (scriptLines.length) {
@@ -611,9 +609,9 @@
 		if (!panel.open) panel.toggle();
 	}
 
-	/** 자동 넘김: 대사 길이에 맞춰 잠시 뒤 다음 줄 (선택지·입력에서 멈춤) */
+	/** 자동 넘김: 대사 길이에 맞춰 잠시 뒤 다음 줄 (선택지·입력·오버레이·편집 중에는 멈춤) */
 	$effect(() => {
-		if (!autoAdvance || !isReadingScript || isLoading || uiHidden) return;
+		if (!autoAdvance || !isReadingScript || isLoading || uiHidden || backlogOpen || drawnScene || editing || showWaitMenu) return;
 		const len = currentLine?.text?.length ?? 0;
 		const t = setTimeout(advanceLine, Math.min(8000, 1600 + len * 45));
 		return () => clearTimeout(t);

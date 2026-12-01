@@ -300,3 +300,35 @@ async fn saved_post(db: &SqlitePool) -> SnsPost {
     .unwrap();
     save_posts(db, items).await.unwrap().remove(0)
 }
+
+#[tokio::test]
+async fn user_registered_image_reaches_react_and_reply_prompts() {
+    let db = pool().await;
+    let accounts = accounts(&db, "persona", "min").await.unwrap();
+    let mut post = saved_post(&db).await;
+    post.caption = String::new();
+    post.image_prompt = String::new();
+    post.image_path = Some("/tmp/user_photo.png".into());
+
+    let react = react_parts(&post, "Min", &accounts);
+    assert_eq!(react.images, vec!["/tmp/user_photo.png"]);
+    assert!(react.message.contains("(Photo attached)"), "{}", react.message);
+
+    let react_prompt = assemble(&db, DEFAULT_PRESET, "Min", react, vec![]).await.unwrap();
+    let user_msg = react_prompt
+        .messages
+        .iter()
+        .find(|m| m.role == crate::models::ai_service::PromptRole::User)
+        .expect("user message");
+    assert_eq!(user_msg.images, vec!["/tmp/user_photo.png"]);
+
+    let reply = reply_parts(&db, &post, "Min").await.unwrap();
+    assert_eq!(reply.images, vec!["/tmp/user_photo.png"]);
+    let reply_prompt = assemble(&db, DEFAULT_PRESET, "Min", reply, vec![]).await.unwrap();
+    let reply_user = reply_prompt
+        .messages
+        .iter()
+        .find(|m| m.role == crate::models::ai_service::PromptRole::User)
+        .expect("reply user message");
+    assert_eq!(reply_user.images, vec!["/tmp/user_photo.png"]);
+}

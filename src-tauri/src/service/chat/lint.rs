@@ -778,6 +778,9 @@ pub async fn revert(db: &sqlx::SqlitePool, message_id: &str) -> crate::error::Re
         if s.get("content").and_then(Value::as_str) == Some(content.as_str()) {
             s["content"] = Value::String(original.clone());
         }
+        if let Some(sm) = s.get_mut("meta").and_then(Value::as_object_mut) {
+            sm.remove("lint");
+        }
     }
     sqlx::query("UPDATE messages SET content = ?, meta = ?, updated_at = ? WHERE id = ?")
         .bind(&original)

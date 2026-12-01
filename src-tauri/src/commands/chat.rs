@@ -51,6 +51,10 @@ pub async fn chat_send(
     ghost: bool,
     on_event: Channel<StreamPayload>,
 ) -> Result<ChatTurn> {
+    // 폰 답장 반응(reply_life)이 켜져 있으면 엔진이 도착 시각까지 기다린 뒤 생성한다 (즉시 토큰 소비 방지)
+    if let Some(deferred) = crate::service::chat::delayed_reply::try_defer(&app, &conversation_id, &text, &attachments, ghost).await? {
+        return Ok(deferred);
+    }
     let saved = chat_task::run(&app, &conversation_id, ChatJob::Send { text, attachments, ghost }, on_event).await?;
     chat_task::into_turn(saved)
 }

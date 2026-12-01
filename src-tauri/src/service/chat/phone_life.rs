@@ -83,10 +83,10 @@ pub fn rule(life: &PhoneLife, char_name: &str, user_name: &str) -> String {
     let will = (life.will() * 100.0).round() as i64;
     format!(
         "[Phone status] Right now {char_name} is: {doing} ({busy}). Talkativeness (how much {char_name} likes to chat): {talk}/100. Willingness to reply now: {will}/100.\n\
-Act consistently with this, like a real person on their phone: when busy or willingness is low, reply briefly, react, or only read; when free and willingness is high, reply naturally.\n\
-Optional tags at the end of your reply (the user never sees them):\n\
-- <seen/> — {char_name} reads the message but does not reply now. Write nothing else when you use it.\n\
-- <react>emoji</react> — one emoji reaction to {user_name}'s last message (alone or with a reply).",
+Act consistently with this, like a real person on their phone: when free and willingness is high, reply naturally; when busy or willingness is low (especially below 30), reply very briefly, react with only an emoji, or read without replying.\n\
+Optional hidden tags (the user never sees raw tags):\n\
+- To read without replying at all (leave on read): output ONLY `<seen/>` with no other text.\n\
+- To add an emoji reaction to {user_name}'s last message: append `<react>emoji</react>` to your reply, or output ONLY `<react>emoji</react>` to react without text.",
         talk = life.talkativeness.clamp(0, 100),
     )
 }
@@ -134,6 +134,13 @@ pub fn pending_proactive(meta: Option<&serde_json::Value>, now: i64) -> bool {
     info.get("proactive").and_then(|v| v.as_bool()).unwrap_or(false) && info.get("deliverAt").and_then(|v| v.as_i64()).is_some_and(|at| at > now)
 }
 
+/// 아직 도착 시각 전인 메시지인가 (미리 쓴 선톡·예전 방식 지연 답장 모두 포함)
+pub fn pending_delivery(meta: Option<&serde_json::Value>, now: i64) -> bool {
+    meta.and_then(|m| m.pointer("/info/deliverAt"))
+        .and_then(|v| v.as_i64())
+        .is_some_and(|at| at > now)
+}
+
 /// 폰 시계 글("YYYY-MM-DD HH:MM")을 분만큼 옮긴다 (미리 쓰는 선톡의 보일 시각). 읽을 수 없으면 None
 pub fn shift_clock(datetime: &str, minutes: i64) -> Option<String> {
     let t = chrono::NaiveDateTime::parse_from_str(datetime.trim(), "%Y-%m-%d %H:%M").ok()?;
@@ -147,30 +154,59 @@ pub struct Choice {
     pub reaction: Option<String>,
 }
 
-fn take_between(text: &str, open: &str, close: &str) -> (String, Option<String>) {
-    let Some(a) = text.find(open) else { return (text.to_string(), None) };
-    let Some(b_rel) = text[a + open.len()..].find(close) else {
+fn find_ascii_ci(haystack: &str, needle_lower: &str) -> Option<usize> {
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.is_empty() || h.len() < n.len() {
+        return None;
+    }
+    for i in 0..=h.len() - n.len() {
+        if h[i..i + n.len()].eq_ignore_ascii_case(n) && haystack.is_char_boundary(i) && haystack.is_char_boundary(i + n.len()) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn take_between_ci(text: &str, open_lower: &str, close_lower: &str) -> (String, Option<String>) {
+    let Some(a) = find_ascii_ci(text, open_lower) else {
         return (text.to_string(), None);
     };
-    let inner = text[a + open.len()..a + open.len() + b_rel].trim().to_string();
+    let after_open = a + open_lower.len();
+    let Some(b_rel) = find_ascii_ci(&text[after_open..], close_lower) else {
+        return (text.to_string(), None);
+    };
+    let inner = text[after_open..after_open + b_rel].trim().to_string();
     let mut rest = String::with_capacity(text.len());
     rest.push_str(&text[..a]);
-    rest.push_str(&text[a + open.len() + b_rel + close.len()..]);
+    rest.push_str(&text[after_open + b_rel + close_lower.len()..]);
     (rest, Some(inner))
 }
 
-/// 응답에서 태그를 떼고 고른 것을 돌려준다. 읽씹은 남은 글이 없을 때만 (글을 썼으면 답한 것)
+fn strip_tag_ci(text: &str, tag_lower: &str) -> (String, bool) {
+    let mut cur = text.to_string();
+    let mut found = false;
+    while let Some(pos) = find_ascii_ci(&cur, tag_lower) {
+        found = true;
+        cur.replace_range(pos..pos + tag_lower.len(), "");
+    }
+    (cur, found)
+}
+
+/// 응답에서 태그를 떼고 고른 것을 돌려준다. 대소문자 무관, `<seen>` 변형도 허용.
+/// 읽씹은 남은 글이 없을 때만 (글을 썼으면 답한 것).
 pub fn take_tags(text: &str) -> (String, Choice) {
     let mut t = text.to_string();
     let mut seen = false;
-    for tag in ["<seen/>", "<seen />", "<seen></seen>"] {
-        if t.contains(tag) {
+    for tag in ["<seen/>", "<seen />", "<seen></seen>", "<seen>"] {
+        let (next, hit) = strip_tag_ci(&t, tag);
+        if hit {
             seen = true;
-            t = t.replace(tag, "");
+            t = next;
         }
     }
     let mut reaction = None;
-    while let (rest, Some(inner)) = take_between(&t, "<react>", "</react>") {
+    while let (rest, Some(inner)) = take_between_ci(&t, "<react>", "</react>") {
         t = rest;
         if reaction.is_none() && !inner.is_empty() && !inner.contains('<') {
             reaction = Some(inner.chars().take(8).collect());
@@ -185,16 +221,39 @@ pub fn take_tags(text: &str) -> (String, Choice) {
 pub fn delays(life: &PhoneLife) -> (u64, u64) {
     // 깨어 있으면 지금 상태(오늘 잠깐 바꾼 것 포함)로, 자는 중이면 일과로 깨는 시각까지
     let deliver = if life.status.sleep {
-        schedule::reply_delay_at(&life.slots, life.week_minute, life.talkativeness.clamp(0, 100) as u8)
+        let by_slots = schedule::reply_delay_at(&life.slots, life.week_minute, life.talkativeness.clamp(0, 100) as u8);
+        let wake = schedule::minutes_until_awake(&life.slots, life.week_minute);
+        if wake == 0 {
+            schedule::reply_delay_secs(0.0)
+        } else {
+            by_slots
+        }
     } else {
         schedule::reply_delay_secs(life.will())
     };
     let read = if life.status.sleep {
-        schedule::minutes_until_awake(&life.slots, life.week_minute) as u64 * 60
+        let wake = schedule::minutes_until_awake(&life.slots, life.week_minute) as u64 * 60;
+        if wake == 0 {
+            deliver / 3
+        } else {
+            wake
+        }
     } else {
         deliver / 3
     };
     (deliver, read.min(deliver))
+}
+
+/// 대화 이어짐(모멘텀)을 반영한 (답장 지연 초, 읽음 지연 초).
+/// 방금(3분 이내) 답장을 주고받던 중이고 깨어 있으며 매우 바쁘지 않다면 폰을 들고 있는 상태로 보고 5~30초 안에 답한다.
+pub fn delays_with_momentum(life: &PhoneLife, last_reply_age_secs: Option<u64>) -> (u64, u64) {
+    let (deliver, read) = delays(life);
+    if !life.status.sleep && life.status.busy < 80 && last_reply_age_secs.is_some_and(|age| age <= 180) {
+        let fast = (deliver / 4).clamp(5, 30);
+        let fast_read = (fast / 3).max(2).min(fast);
+        return (fast, fast_read);
+    }
+    (deliver, read)
 }
 
 #[cfg(test)]
@@ -237,6 +296,12 @@ mod tests {
         let (_, c) = take_tags("<react>❤️</react>");
         assert_eq!((c.seen_only, c.reaction.as_deref()), (false, Some("❤️")));
 
+        let (t, c) = take_tags("<SEEN>");
+        assert_eq!((t.as_str(), c.seen_only), ("", true), "대소문자·단독 <seen>도 읽씹으로 인식");
+
+        let (t, c) = take_tags("<React>👍</React>");
+        assert_eq!((t.as_str(), c.reaction.as_deref()), ("", Some("👍")));
+
         let (t, c) = take_tags("평범한 답");
         assert_eq!((t.as_str(), c), ("평범한 답", Choice::default()));
     }
@@ -266,7 +331,14 @@ mod tests {
         };
         let busy = life(vec![slot("09:00", "18:00", 90, false)], schedule::week_minute(1, 10 * 60), 50);
         let (deliver, read) = delays(&busy);
-        assert!(deliver > 3600 && read == deliver / 3);
+        assert!(deliver >= 600 && deliver <= 900 && read == deliver / 3, "바쁨(90)은 10~15분: {deliver}");
+        let free = life(vec![], schedule::week_minute(1, 10 * 60), 50);
+        let (d_idle, _) = delays_with_momentum(&free, None);
+        let (d_active, r_active) = delays_with_momentum(&free, Some(30));
+        assert!(
+            d_active < d_idle && (5..=30).contains(&d_active) && r_active <= d_active,
+            "방금 답한 대화는 빠르게: {d_active} < {d_idle}"
+        );
         let asleep = life(vec![slot("23:00", "07:00", 0, true)], schedule::week_minute(1, 3 * 60), 50);
         let (deliver, read) = delays(&asleep);
         assert_eq!(read, 4 * 3600, "깨는 시각에 읽음");

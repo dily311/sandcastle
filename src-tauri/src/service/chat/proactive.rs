@@ -7,10 +7,7 @@
 //! - 실행은 작업(`run_by = auto`, 기능 `proactive`, "선톡")으로, 다시 시도 없음, 예산 한도가 막는다.
 use std::{
     collections::HashMap,
-    sync::{
-        atomic::{AtomicBool, AtomicI64, Ordering},
-        LazyLock, Mutex,
-    },
+    sync::{LazyLock, Mutex},
     time::Duration,
 };
 
@@ -56,37 +53,64 @@ const PER_CHARACTER_DAILY: i64 = 3;
 const TOTAL_DAILY: i64 = 10;
 const MAX_CATCH_UP_MINUTES: u32 = 120;
 
-static LOOP: LazyLock<Mutex<Option<CancellationToken>>> = LazyLock::new(Default::default);
-/// 다음 확인 시각 (ms, 0 = 확인하지 않음)
-static NEXT_CHECK: AtomicI64 = AtomicI64::new(0);
-/// 다음 확인 한 번 건너뛰기 (5-A-8 "이번은 건너뛰기")
-static SKIP_NEXT: AtomicBool = AtomicBool::new(false);
+/// 선톡 스케줄러 명시적 상태 머신 (단일 Mutex로 모든 전이 원자성 보장):
+/// - `Stopped`: 꺼짐
+/// - `Running`: 15분 주기 타이머 동작 중 (`skip_next`는 여기서만 의미)
+/// - `CatchingUp`: 포그라운드 복귀 후 밀린 시간 확인 중
+/// - `Backgrounded`: 앱을 떠나 백그라운드 선톡 예약 중/완료 (돌아오면 `Running`으로 복귀)
+#[derive(Debug)]
+enum SchedulerState {
+    Stopped,
+    Running {
+        token: CancellationToken,
+        next_check_at: i64,
+        skip_next: bool,
+    },
+    CatchingUp {
+        token: CancellationToken,
+    },
+    Backgrounded {
+        planning: bool,
+    },
+}
+
+static SCHEDULER: LazyLock<Mutex<SchedulerState>> = LazyLock::new(|| Mutex::new(SchedulerState::Stopped));
+
+fn sched() -> std::sync::MutexGuard<'static, SchedulerState> {
+    SCHEDULER.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// 기능이 켜져 있으면 확인 타이머를 시작한다 (이미 돌면 그대로)
-pub fn start(app: &AppHandle) {
-    if !proactive_on(app) {
-        return;
-    }
-    let mut slot = LOOP.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.is_some() {
-        return;
-    }
-    let token = CancellationToken::new();
-    *slot = Some(token.clone());
-    let app = app.clone();
+fn spawn_loop(app: AppHandle, token: CancellationToken) {
     tauri::async_runtime::spawn(async move {
         let wait = Duration::from_secs(CHECK_MINUTES as u64 * 60);
         loop {
-            NEXT_CHECK.store(now_ms() + wait.as_millis() as i64, Ordering::Relaxed);
+            {
+                let mut g = sched();
+                if let SchedulerState::Running { token: cur, next_check_at, .. } = &mut *g {
+                    if cur.is_cancelled() {
+                        break;
+                    }
+                    *next_check_at = now_ms() + wait.as_millis() as i64;
+                } else {
+                    break;
+                }
+            }
             tokio::select! {
                 _ = token.cancelled() => break,
                 _ = tokio::time::sleep(wait) => {}
             }
-            if SKIP_NEXT.swap(false, Ordering::Relaxed) {
+            let skipped = {
+                let mut g = sched();
+                match &mut *g {
+                    SchedulerState::Running { skip_next, .. } => std::mem::replace(skip_next, false),
+                    _ => break,
+                }
+            };
+            if skipped {
                 continue;
             }
             if let Err(e) = check(&app, CHECK_MINUTES).await {
@@ -96,24 +120,51 @@ pub fn start(app: &AppHandle) {
     });
 }
 
-/// 기능을 끄면 타이머를 멈춘다
-pub fn stop() {
-    if let Some(t) = LOOP.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        t.cancel();
+/// 기능이 켜져 있으면 확인 타이머를 시작한다 (이미 돌면 그대로)
+pub fn start(app: &AppHandle) {
+    if !proactive_on(app) {
+        return;
     }
-    NEXT_CHECK.store(0, Ordering::Relaxed);
-    SKIP_NEXT.store(false, Ordering::Relaxed);
+    let token = {
+        let mut g = sched();
+        if matches!(*g, SchedulerState::Running { .. }) {
+            return;
+        }
+        let token = CancellationToken::new();
+        let next_check_at = now_ms() + CHECK_MINUTES as i64 * 60_000;
+        *g = SchedulerState::Running {
+            token: token.clone(),
+            next_check_at,
+            skip_next: false,
+        };
+        token
+    };
+    spawn_loop(app.clone(), token);
 }
 
-/// 다음 확인 시각과 그 확인을 건너뛰는지 (타이머가 없으면 None)
+/// 기능을 끄면 타이머를 멈추고 모든 상태(건너뛰기·백그라운드 표시 포함)를 초기화한다
+pub fn stop() {
+    let mut g = sched();
+    match std::mem::replace(&mut *g, SchedulerState::Stopped) {
+        SchedulerState::Running { token, .. } | SchedulerState::CatchingUp { token } => token.cancel(),
+        SchedulerState::Stopped | SchedulerState::Backgrounded { .. } => {}
+    }
+}
+
+/// 다음 확인 시각과 그 확인을 건너뛰는지 (타이머가 돌고 있을 때만 Some)
 pub fn next_check() -> Option<(i64, bool)> {
-    let at = NEXT_CHECK.load(Ordering::Relaxed);
-    (at > 0).then(|| (at, SKIP_NEXT.load(Ordering::Relaxed)))
+    match &*sched() {
+        SchedulerState::Running { next_check_at, skip_next, .. } if *next_check_at > 0 => Some((*next_check_at, *skip_next)),
+        _ => None,
+    }
 }
 
-/// 다음 확인 한 번을 건너뛴다 (다시 누르면 취소)
+/// 다음 확인 한 번을 건너뛴다 (다시 누르면 취소). 타이머가 돌고 있을 때만 반영
 pub fn set_skip_next(skip: bool) {
-    SKIP_NEXT.store(skip, Ordering::Relaxed);
+    let mut g = sched();
+    if let SchedulerState::Running { skip_next, .. } = &mut *g {
+        *skip_next = skip;
+    }
 }
 
 /// 한 연락처의 판정 재료
@@ -260,21 +311,38 @@ pub fn catch_up_window(next_at: i64, now: i64) -> u32 {
 
 /// 앱이 앞으로 돌아옴 (5-A-6-1): 확인 예정이 1분 넘게 지났으면(기기가 잠들었거나 앱이 멈춰 있었음) 지난 시간만큼 한 번 바로 확인하고 타이머를 다시 맞춘다
 pub fn catch_up(app: &AppHandle) {
-    let Some((next_at, skip)) = next_check() else { return };
     let now = now_ms();
-    if now - next_at < 60_000 {
-        return;
-    }
-    let window = catch_up_window(next_at, now);
-    stop();
+    let (window, skip, token) = {
+        let mut g = sched();
+        let SchedulerState::Running {
+            token: old,
+            next_check_at,
+            skip_next,
+        } = &*g
+        else {
+            return;
+        };
+        if now - *next_check_at < 60_000 {
+            return;
+        }
+        let window = catch_up_window(*next_check_at, now);
+        let skip = *skip_next;
+        old.cancel();
+        let catch_token = CancellationToken::new();
+        *g = SchedulerState::CatchingUp { token: catch_token.clone() };
+        (window, skip, catch_token)
+    };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if !skip {
+        if !skip && !token.is_cancelled() {
             if let Err(e) = check(&app, window).await {
                 eprintln!("[proactive] 따라잡기 확인 실패: {e}");
             }
         }
-        start(&app);
+        // 따라잡기 도중 stop()/on_leave()로 취소되지 않았을 때만 타이머 재시작
+        if !token.is_cancelled() {
+            start(&app);
+        }
     });
 }
 
@@ -294,28 +362,64 @@ pub fn background_on(app: &AppHandle) -> bool {
     proactive_on(app) && phone_opts(app).is_some_and(|p| p.proactive_background)
 }
 
-/// 앱을 떠나 확인 타이머를 멈춘 상태인가 (돌아오면 따라잡기 대신 타이머만 다시)
-static LEFT: AtomicBool = AtomicBool::new(false);
-
 /// 앱을 떠남 (Android onPause, 5-A-6-4). 백그라운드 스위치가 켜져 있으면 확인 타이머를 멈추고(닫힌 동안 아무것도 돌지 않음)
-/// 앞으로 보낼 선톡 하나를 정해 지금 써 둔다. 보일 시각에 OS 예약 알림이 뜬다
+/// 앞으로 보낼 선톡 하나를 정해 지금 써 둔다. `skip_next`가 켜져 있었다면 이번 떠남 예약은 건너뛴다.
 pub fn on_leave(app: &AppHandle) {
     if !background_on(app) {
         return;
     }
-    stop();
-    LEFT.store(true, Ordering::Relaxed);
+    let should_plan = {
+        let mut g = sched();
+        match std::mem::replace(&mut *g, SchedulerState::Backgrounded { planning: false }) {
+            SchedulerState::Backgrounded { planning: true } => {
+                // 이미 떠남 예약 중이면 중복 실행하지 않는다
+                *g = SchedulerState::Backgrounded { planning: true };
+                false
+            }
+            SchedulerState::Running { token, skip_next, .. } => {
+                token.cancel();
+                let plan = !skip_next;
+                *g = SchedulerState::Backgrounded { planning: plan };
+                plan
+            }
+            SchedulerState::CatchingUp { token } => {
+                token.cancel();
+                *g = SchedulerState::Backgrounded { planning: true };
+                true
+            }
+            SchedulerState::Stopped | SchedulerState::Backgrounded { planning: false } => {
+                *g = SchedulerState::Backgrounded { planning: true };
+                true
+            }
+        }
+    };
+    if !should_plan {
+        return;
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = plan_on_leave(&app).await {
             eprintln!("[proactive] 떠날 때 선톡 정하기 실패: {e}");
+        }
+        let mut g = sched();
+        if let SchedulerState::Backgrounded { planning } = &mut *g {
+            *planning = false;
         }
     });
 }
 
 /// 앱이 앞으로 돌아옴: 떠날 때 멈춘 타이머면 다시 시작(미리 쓴 선톡이 빈 시간을 맡았음), 아니면 따라잡기
 pub fn on_return(app: &AppHandle) {
-    if LEFT.swap(false, Ordering::Relaxed) {
+    let was_backgrounded = {
+        let mut g = sched();
+        if matches!(*g, SchedulerState::Backgrounded { .. }) {
+            *g = SchedulerState::Stopped;
+            true
+        } else {
+            false
+        }
+    };
+    if was_backgrounded {
         start(app);
     } else {
         catch_up(app);
@@ -361,10 +465,6 @@ pub async fn cancel_pending(app: &AppHandle, what: Cancel<'_>) -> usize {
 }
 
 async fn plan_on_leave(app: &AppHandle) -> Result<(), AppError> {
-    let skip = SKIP_NEXT.swap(false, Ordering::Relaxed);
-    if skip {
-        return Ok(());
-    }
     let db = &app.state::<AppState>().db;
     let now = now_ms();
     // 떠날 때마다 많아야 하나: 아직 보이지 않은 선톡이 있으면 새로 쓰지 않는다
@@ -736,9 +836,22 @@ mod tests {
     fn skip_next_and_next_check() {
         stop();
         assert_eq!(next_check(), None, "타이머가 없으면 다음 확인도 없음");
+        // 멈춘 상태에서 set_skip_next를 눌러도 고아 플래그가 생기지 않는다
         set_skip_next(true);
-        assert!(SKIP_NEXT.load(Ordering::Relaxed));
+        assert_eq!(next_check(), None);
+        // 실행 중 상태에서 skip_next 설정 및 stop 시 초기화 확인
+        {
+            let mut g = sched();
+            *g = SchedulerState::Running {
+                token: CancellationToken::new(),
+                next_check_at: 123_456,
+                skip_next: false,
+            };
+        }
+        assert_eq!(next_check(), Some((123_456, false)));
+        set_skip_next(true);
+        assert_eq!(next_check(), Some((123_456, true)));
         stop();
-        assert!(!SKIP_NEXT.load(Ordering::Relaxed));
+        assert_eq!(next_check(), None);
     }
 }

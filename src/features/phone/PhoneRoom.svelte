@@ -15,7 +15,7 @@
 	import { onDestroy } from "svelte";
 	import { transferLine } from "./extras";
 	import { Dialog, IconButton, Input } from "$shared/ui";
-	import { isHiddenReply, lifeOf } from "./life";
+	import { arrivedAt, isHiddenReply, lifeOf } from "./life";
 	import { _ } from "svelte-i18n";
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
@@ -95,34 +95,39 @@
 	const images = $derived(pickVariants(imageVariants, conv.id));
 	let draft = $state("");
 	let scroller: HTMLDivElement | undefined = $state();
-	/** 입력창 옆 + 버튼 아래 메뉴 열림 여부 */
-	let plusOpen = $state(false);
-	/** 몰래 보내기 (5-K-1, ADR-039 ①): 켜 둔 동안 보내는 글은 저장만 하고 응답을 부르지 않음 (요금 없음) */
-	let silent = $state(false);
-	/** 단축키 몰래 보내기 (5-L-3): 이번 한 번만 */
+	/** 입력창 아래 트레이 상태 (상호 배타: 둘이 동시에 열릴 수 없다) */
+	type ComposerTray = "closed" | "plus" | "sticker";
+	let tray = $state<ComposerTray>("closed");
+	const plusOpen = $derived(tray === "plus");
+	const stickerOpen = $derived(tray === "sticker");
+	/** 전송 모드 (상호 배타: 몰래 보내기와 사칭 모드가 동시에 켜질 수 없다) */
+	type SendMode = "normal" | "silent" | "impersonating";
+	let sendMode = $state<SendMode>("normal");
+	const silent = $derived(sendMode === "silent");
+	const impersonating = $derived(sendMode === "impersonating");
+	/** 단축키 몰래 보내기 (5-L-3): 이번 한 번만 (상태를 임시로 뒤집지 않아 경합 없음) */
 	async function sendSilentlyOnce() {
 		if (session.busy || (!draft.trim() && !pendingImages.length)) return;
-		const prev = silent;
-		silent = true;
-		try {
-			await send();
-		} finally {
-			silent = prev;
-		}
+		await send({ silentOnce: true });
 	}
 	const sendSilentlyOnceRef = () => void sendSilentlyOnce();
 	const unregisterSilent = silentSend.register(sendSilentlyOnceRef);
 	onDestroy(unregisterSilent);
 	/** 송금 (5-K-2): 금액·메모를 받아 카드 줄을 보냄 (몰래 보내기면 저장만) */
 	let transferOpen = $state(false);
-	/** 이모티콘 고르기 (5-K-3): + 메뉴 대신 보이는 판, 고르면 바로 보냄 */
-	let stickerOpen = $state(false);
 	// 캡처 (5-K-4, ADR-039 ④): 메시지를 골라 한 장의 PNG로 갤러리(폰 사진첩)에. 이름·프로필 숨기기 선택
 	let capturing = $state(false);
 	let picked = $state<Record<string, boolean>>({});
 	let anon = $state(false);
 	let shooting = $state(false);
 	const pickedCount = $derived(Object.values(picked).filter(Boolean).length);
+	function startCapture() {
+		tray = "closed";
+		qrOpen = false;
+		editingId = null;
+		capturing = true;
+		picked = {};
+	}
 	function pickFrom(e: MouseEvent) {
 		if (!capturing) return;
 		const g = (e.target as Element).closest<HTMLElement>("[id^='msg-']");
@@ -218,7 +223,7 @@
 		}
 	}
 	async function sendSticker(s: Sticker) {
-		stickerOpen = false;
+		tray = "closed";
 		// 뜻이 있으면 줄에 같이 (5-L-1)
 		draft = [draft.trim(), stickerLine(s)].filter(Boolean).join("\n");
 		await send();
@@ -232,8 +237,6 @@
 		transferMemo = "";
 		await send();
 	}
-	/** 사칭 모드: 켜면 내가 보낸 메시지가 상대방(assistant) 메시지로 전송됨 */
-	let impersonating = $state(false);
 	/** 첨부할 이미지 경로 목록 */
 	let pendingImages = $state<string[]>([]);
 	/** 숨긴 메시지 id, 화면 표시 여부 */
@@ -353,21 +356,21 @@
 		const savedPaths = imported.map((i) => i.path).filter(Boolean);
 		if (!savedPaths.length) return;
 		pendingImages = [...pendingImages, ...savedPaths].slice(0, 6);
-		plusOpen = false;
+		tray = "closed";
 	}
 	function removePendingImage(i: number) {
 		pendingImages = pendingImages.filter((_, j) => j !== i);
 	}
-	async function send() {
+	async function send(opts: { silentOnce?: boolean } = {}) {
 		const text = draft.trim();
 		const imgs = [...pendingImages];
 		if ((!text && !imgs.length) || session.busy) return;
 		draft = "";
 		pendingImages = [];
-		plusOpen = false;
+		tray = "closed";
 		// 사칭 모드: 상대방(assistant) 역할로 메시지를 직접 추가
-		if (impersonating) {
-			impersonating = false;
+		if (!opts.silentOnce && impersonating) {
+			sendMode = "normal";
 			const saved = await call(
 				commands.appendMessage({
 					conversationId: conv.id,
@@ -390,7 +393,7 @@
 			return;
 		}
 		// 몰래 보내기: 내 말로 저장만 (다음 응답·선톡 때 기록에 들어감)
-		if (silent) {
+		if (opts.silentOnce || silent) {
 			const o = phone.prefs.owner;
 			const saved = await call(
 				commands.appendMessage({
@@ -539,19 +542,20 @@
 				...attachments,
 				...(plugins.on("imagegen") ? generatedImagesOf(m).map((g) => ({ kind: "photo" as const, text: g.path })) : []),
 			];
-			const pending = live?.targetId === m.id;
+			const pending = (live?.kind === "regenerate" || live?.kind === "continue") && live.targetId === m.id;
+			const msgAt = arrivedAt(m);
 			if (m.role === "assistant" && multi) {
 				const parts = speakers(content);
 				parts.forEach((p, i) => {
 					const lines = [...bubbles(p.text), ...(i === parts.length - 1 ? photos : [])];
-					if (lines.length) push({ key: `${m.id}:${i}`, at: m.createdAt, mine: false, msg: m, lines, speaker: p.speaker, pending });
+					if (lines.length) push({ key: `${m.id}:${i}`, at: msgAt, mine: false, msg: m, lines, speaker: p.speaker, pending });
 				});
-				if (!parts.length && (photos.length || pending)) push({ key: m.id, at: m.createdAt, mine: false, msg: m, lines: photos, pending });
+				if (!parts.length && (photos.length || pending)) push({ key: m.id, at: msgAt, mine: false, msg: m, lines: photos, pending });
 				continue;
 			}
 			const lines = [...bubbles(content), ...photos];
 			if (!lines.length && !pending) continue;
-			push({ key: m.id, at: m.createdAt, mine: m.role === "user", msg: m, lines, pending });
+			push({ key: m.id, at: msgAt, mine: m.role === "user", msg: m, lines, pending });
 		}
 		if (live?.kind === "peek") {
 			const now = Date.now();
@@ -576,14 +580,18 @@
 	const unreadMine = $derived.by(() => {
 		const last = rows.filter((r) => r.kind === "msg" && !r.pending).at(-1);
 		if (!last?.mine) return null;
-		// 숨겨 둔 답(늦게 오는 답·읽씹)이 이미 읽혔으면 "1"이 사라진다
+		// 1) 숨겨 둔 답(늦게 오는 답·읽씹)이 이미 읽혔으면 "1"이 사라진다
 		const lastUser = session.messages.findLastIndex((m) => m.role === "user");
 		const reply = session.messages.slice(lastUser + 1).find((m) => m.role === "assistant");
-		const readAt = reply ? lifeOf(reply).readAt : undefined;
-		if (reply && (readAt == null || readAt <= now)) return null;
+		const replyReadAt = reply ? lifeOf(reply).readAt : undefined;
+		if (reply && (replyReadAt == null || replyReadAt <= now)) return null;
+		// 2) 엔진 지연 답장: 마지막 사용자 메시지의 readAt이 지났으면 읽힘
+		const userMsg = lastUser >= 0 ? session.messages[lastUser] : undefined;
+		const userReadAt = userMsg ? lifeOf(userMsg).readAt : undefined;
+		if (typeof userReadAt === "number" && userReadAt <= now) return null;
 		return last.key;
 	});
-	const lastAi = $derived([...session.messages].reverse().find((m) => m.role === "assistant"));
+	const lastAi = $derived([...session.messages].reverse().find((m) => m.role === "assistant" && !hiddenReply(m)));
 
 	// ---- 메뉴 ----
 	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; footer?: MenuItem[] } | null>(null);
@@ -682,7 +690,7 @@
 				{ label: $_("phoneUi.peekMenu"), icon: Eye, disabled: session.busy, onselect: peek },
 				{ label: $_("phoneUi.regenLastMenu"), icon: RefreshCw, disabled: session.busy || !lastAi || session.last?.id !== lastAi.id, onselect: again },
 				{ label: novelView ? $_("phoneUi.toMessengerView") : $_("phoneUi.toNovelView"), icon: novelView ? MessageCircle : BookOpen, separator: true, onselect: () => (novelView = !novelView) },
-				{ label: $_("phoneUi.captureMenu"), icon: Scissors, disabled: novelView, onselect: () => ((capturing = true), (picked = {})) },
+				{ label: $_("phoneUi.captureMenu"), icon: Scissors, disabled: novelView, onselect: startCapture },
 				// 대화로 이어 가기 (5-M-6-2): 이어진 일반 대화로, 그사이 일을 요약해 건넴
 				{ label: $_("phoneSwitch.toChat"), icon: Footprints, separator: true, onselect: () => void switchSides(conv) },
 				{
@@ -725,7 +733,7 @@
 			<p class="hint">{$_("phoneUi.emptyRoomHint", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } })}{#if phone.isCharacterPhone}<br />{$_("phoneUi.emptyRoomPeekHint")}{/if}</p>
 		{/if}
 		{#if novelView}
-			{#each session.messages as m, idx (m.id)}
+			{#each session.messages.filter((m) => !hiddenReply(m)) as m, idx (m.id)}
 				{@const mine = m.role === "user"}
 				{@const tr = plugins.on("translate") ? translationOf(m) : null}
 				{@const rawText = session.live?.kind === "regenerate" && session.live.targetId === m.id ? session.live.text : tr && !originals[m.id] ? tr.text : (session.display[m.id] ?? m.content)}
@@ -790,14 +798,16 @@
 						<div class="novel-body"><p>{session.live.userText}</p></div>
 					</div>
 				{/if}
-				<div class="novel-block">
-					<div class="who"><b>{ch?.name ?? "AI"}</b><span class="novel-time">{$_("phoneUi.generatingStamp")}</span></div>
-					{#if session.live.text}
-						<div class="novel-body"><RichText blocks={toBlocks(session.live.text, { safeHtml: plugins.on("html") })} {images} /></div>
-					{:else}
-						<TypingIndicator name={ch?.name ?? ""} />
-					{/if}
-				</div>
+				{#if !lifeOn}
+					<div class="novel-block">
+						<div class="who"><b>{ch?.name ?? "AI"}</b><span class="novel-time">{$_("phoneUi.generatingStamp")}</span></div>
+						{#if session.live.text}
+							<div class="novel-body"><RichText blocks={toBlocks(session.live.text, { safeHtml: plugins.on("html") })} {images} /></div>
+						{:else}
+							<TypingIndicator name={ch?.name ?? ""} />
+						{/if}
+					</div>
+				{/if}
 			{/if}
 		{:else}
 		{#each rows as r (r.key)}
@@ -958,13 +968,12 @@
 	{#if silent}
 		<div class="imp-banner silent-banner">
 			<span><EyeOff /> {$_("phoneUi.silentBanner")}</span>
-			<button type="button" onclick={() => (silent = false)}>{$_("phoneUi.silentOff")}</button>
+			<button type="button" onclick={() => (sendMode = "normal")}>{$_("phoneUi.silentOff")}</button>
 		</div>
-	{/if}
-	{#if impersonating}
+	{:else if impersonating}
 		<div class="imp-banner">
 			<span><UserRoundPen /> <b>{ch?.name ?? $_("phoneUi.partnerFallback")}</b> {$_("phoneUi.impersonateBanner")}</span>
-			<button type="button" onclick={() => (impersonating = false)}>{$_("common.cancel")}</button>
+			<button type="button" onclick={() => (sendMode = "normal")}>{$_("common.cancel")}</button>
 		</div>
 	{/if}
 	<form
@@ -975,7 +984,7 @@
 			void send();
 		}}
 	>
-		<button type="button" class="plus-btn" class:on={plusOpen} aria-label={$_("phoneUi.plusMenuAria")} aria-expanded={plusOpen} onclick={() => ((plusOpen = !plusOpen), (stickerOpen = false))}><Plus /></button>
+		<button type="button" class="plus-btn" class:on={plusOpen} aria-label={$_("phoneUi.plusMenuAria")} aria-expanded={plusOpen} onclick={() => (tray = plusOpen ? "closed" : "plus")}><Plus /></button>
 		{#if plugins.on("ghostwrite")}
 			<Ghostwrite bind:this={ghostRef} headless convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
 		{/if}
@@ -1006,45 +1015,45 @@
 				<span class="tray-ic img"><ImagePlus /></span>
 				<span>{$_("finalPolish.phoneSendImage")}</span>
 			</button>
-			<button type="button" class="tray-btn" class:active={impersonating} onclick={() => ((impersonating = !impersonating), (plusOpen = false))}>
+			<button type="button" class="tray-btn" class:active={impersonating} onclick={() => ((sendMode = impersonating ? "normal" : "impersonating"), (tray = "closed"))}>
 				<span class="tray-ic imp"><UserRoundPen /></span>
 				<span>{impersonating ? $_("finalPolish.phoneImpersonateOn") : $_("finalPolish.phoneImpersonate")}</span>
 			</button>
-			<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((plusOpen = false), void nudge())}>
+			<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((tray = "closed"), void nudge())}>
 				<span class="tray-ic nudge"><MessageCirclePlus /></span>
 				<span>{$_("finalPolish.phoneNudge")}</span>
 			</button>
-			<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((plusOpen = false), (stickerOpen = true))}>
+			<button type="button" class="tray-btn" disabled={session.busy} onclick={() => (tray = "sticker")}>
 				<span class="tray-ic sticker-ic"><Smile /></span>
 				<span>{$_("phoneUi.trayStickers")}</span>
 			</button>
-			<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((plusOpen = false), (transferOpen = true))}>
+			<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((tray = "closed"), (transferOpen = true))}>
 				<span class="tray-ic transfer-ic"><Banknote /></span>
 				<span>{$_("phoneUi.trayTransfer")}</span>
 			</button>
-			<button type="button" class="tray-btn" class:active={silent} onclick={() => ((silent = !silent), (impersonating = false), (plusOpen = false))}>
+			<button type="button" class="tray-btn" class:active={silent} onclick={() => ((sendMode = silent ? "normal" : "silent"), (tray = "closed"))}>
 				<span class="tray-ic silent-ic"><EyeOff /></span>
 				<span>{silent ? $_("phoneUi.silentOff") : $_("phoneUi.traySilent")}</span>
 			</button>
 			{#if plugins.on("slash")}
-				<button type="button" class="tray-btn" class:active={qrOpen} onclick={() => ((qrOpen = !qrOpen), (plusOpen = false))}>
+				<button type="button" class="tray-btn" class:active={qrOpen} onclick={() => ((qrOpen = !qrOpen), (tray = "closed"))}>
 					<span class="tray-ic qr-ic"><Zap /></span>
 					<span>{$_("phoneUi.trayQuickReply")}</span>
 				</button>
 			{/if}
 			{#if plugins.on("ghostwrite")}
 				{#if ghost.isRunning(session.convId)}
-					<button type="button" class="tray-btn" onclick={() => ((plusOpen = false), ghost.cancel(session.convId))}>
+					<button type="button" class="tray-btn" onclick={() => ((tray = "closed"), ghost.cancel(session.convId))}>
 						<span class="tray-ic ghost-ic"><Square /></span>
 						<span>{$_("extraTools.ghostStopAria")}</span>
 					</button>
 				{:else}
-					<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((plusOpen = false), ghostRef?.press())}>
+					<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((tray = "closed"), ghostRef?.press())}>
 						<span class="tray-ic ghost-ic"><PenLine /></span>
 						<span>{$_("phoneUi.trayGhostwrite")}</span>
 					</button>
 					{#if ghost.canUndo(session.convId, draft)}
-						<button type="button" class="tray-btn" onclick={() => ((plusOpen = false), ghost.undo(session.convId, (v) => (draft = v)))}>
+						<button type="button" class="tray-btn" onclick={() => ((tray = "closed"), ghost.undo(session.convId, (v) => (draft = v)))}>
 							<span class="tray-ic ghost-ic"><Undo2 /></span>
 							<span>{$_("extraTools.ghostUndoAria")}</span>
 						</button>
@@ -1052,7 +1061,7 @@
 				{/if}
 			{/if}
 			{#if phone.isCharacterPhone}
-				<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((plusOpen = false), void peek())}>
+				<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((tray = "closed"), void peek())}>
 					<span class="tray-ic peek-ic"><Eye /></span>
 					<span>{$_("finalPolish.phonePeek")}</span>
 				</button>

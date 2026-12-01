@@ -190,6 +190,13 @@
 		{:else if p.isLoading}
 			<p class="idle">{$_("gameUi.loadingScene")}</p>
 		{/if}
+		{#if p.sendError && !p.scriptFinished}
+			<p class="send-err" role="alert">
+				<span>{$_("gameUi.sendErrPrefix", { values: { msg: p.sendError } })}</span>
+				{#if p.onRetry}<button class="g-btn" type="button" disabled={p.isLoading} onclick={p.onRetry}><RefreshCw />{$_("gameUi.retryBtn")}</button>{/if}
+				<button class="g-icon" type="button" aria-label={$_("gameUi.dismissErrAria")} onclick={p.onDismissError}>×</button>
+			</p>
+		{/if}
 
 		{#if p.lineCount > 0 || p.canStopTalk || p.canEndScene}
 			<div class="foot">
@@ -426,7 +433,6 @@
 		flex-direction: column;
 		gap: 6px;
 	}
-	.choices + .choices,
 	.send-err {
 		display: flex;
 		align-items: center;

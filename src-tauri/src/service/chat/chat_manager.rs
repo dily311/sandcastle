@@ -457,6 +457,8 @@ pub enum TurnKind {
     },
     /// 이미 저장된 마지막 사용자 메시지에 응답한다 (보내기 작업을 다시 시도할 때: 입력은 첫 시도에 저장됨)
     Reply,
+    /// 엔진 지연 답장(ADR-036 추가): 지연 타이머가 만료된 뒤 이미 저장된 사용자 메시지들에 답한다 (추가 deliverAt 숨김 없음)
+    DelayedReply,
     /// 마지막 AI 메시지에 이어 쓴다 ("이어서 응답 받기", 5-E-26). 빈 보내기(`Send("")`)는 이어 쓰지 않고 새 AI 메시지를 만든다
     Continue,
     /// 캐릭터가 먼저 말을 건다 (선톡, 5-A-7). 사용자 입력 없이 폰 생활감 규칙 대신 선톡 규칙으로 응답 하나.
@@ -1376,7 +1378,7 @@ impl ChatManager {
                 .unwrap_or(false))
         .then(|| super::appointments::ai_rule(&other.name, &me.name, now_ms()));
         let life = super::phone_life::load(
-            reply_life || matches!(kind, TurnKind::Proactive { .. }),
+            reply_life || matches!(kind, TurnKind::Proactive { .. } | TurnKind::DelayedReply),
             db,
             matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone),
             (&me.kind, &me.id),
@@ -1402,7 +1404,7 @@ impl ChatManager {
                     _ => return Err(AppError::validation("다시 만들 AI 메시지가 없음", None).into()),
                 }
             }
-            TurnKind::Send(..) | TurnKind::Reply | TurnKind::Continue | TurnKind::Proactive { .. } => None,
+            TurnKind::Send(..) | TurnKind::Reply | TurnKind::DelayedReply | TurnKind::Continue | TurnKind::Proactive { .. } => None,
         };
         // AI 변수 (5-F-4-4): 다시 만들면 그 메시지가 바꾼 몫을 먼저 되돌린 값이 기준 (프롬프트에도 그 값)
         let var_defs = ai_var_defs(app, db, &conv.character_id).await;
@@ -1501,7 +1503,14 @@ impl ChatManager {
                 (t, false, gt)
             }
             (TurnKind::Regenerate { swipe, .. }, Some(t)) => {
-                if !is_hidden(t.meta.as_ref()) {
+                // 읽씹(seenOnly) 메시지는 ContextManager가 이미 history에서 뺐으므로 pop하면 마지막 사용자 메시지가 지워진다
+                let seen_only = t
+                    .meta
+                    .as_ref()
+                    .and_then(|m| m.pointer("/info/seenOnly"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if !is_hidden(t.meta.as_ref()) && !seen_only {
                     context.history.pop();
                 }
                 let input = match context.history.last() {
@@ -1516,7 +1525,7 @@ impl ChatManager {
                 };
                 (input, true, if *swipe { GenerationType::Swipe } else { GenerationType::Regenerate })
             }
-            (TurnKind::Reply, _) => match context.history.last() {
+            (TurnKind::Reply | TurnKind::DelayedReply, _) => match context.history.last() {
                 Some(h) if h.role == "user" => {
                     let h = context.history.pop().expect("방금 확인한 마지막 기록");
                     context.user_images = h.images;
@@ -1763,6 +1772,7 @@ impl ChatManager {
             (content, false)
         };
         // 선톡은 답이 아니라서 지연·읽음·반응이 없다 (태그는 떼기만)
+        let delayed_reply = matches!(kind, TurnKind::DelayedReply);
         let new_reply = target.is_none() && continue_of.is_none() && !proactive;
         let (content, life_choice) = match &life {
             Some(_) => {
@@ -1771,8 +1781,16 @@ impl ChatManager {
             }
             None => (content, None),
         };
-        // 메시지 linter (3-B, ADR-014): 정규식·태그 정리 뒤, 저장 직전. 플러그인 후처리(화면)보다 먼저라 플러그인은 늘 검사된 글을 받는다
-        let (content, lint_meta) = super::lint::apply_to_response(app, &content, &me.name, is_truncated(finish_reason.as_deref()));
+        // 읽씹(<seen/>) 또는 이모지 단독 반응(글 없음)은 빈 말풍선·빈 미리보기를 남기지 않도록 seenOnly로 표시한다
+        let hide_as_seen_only = life_choice
+            .as_ref()
+            .is_some_and(|c| c.seen_only || (content.is_empty() && c.reaction.is_some()));
+        // 메시지 linter (3-B, ADR-014): 정규식·태그 정리 뒤, 저장 직전. 읽씹/단독 반응의 빈 글에는 걸지 않는다
+        let (content, lint_meta) = if hide_as_seen_only {
+            (content, None)
+        } else {
+            super::lint::apply_to_response(app, &content, &me.name, is_truncated(finish_reason.as_deref()))
+        };
         // 자동 재생성 (3-B-4): linter가 걸었고 켜져 있으면 다음 시도가 필요하다 — 응답이 취소된 것에는 이어가지 않는다
         let (attempts_done, auto_info) = match &kind {
             TurnKind::Regenerate { auto: Some(a), .. } => (a.attempt, Some(json!({ "attempt": a.attempt, "max": a.max, "rules": a.rules }))),
@@ -1815,16 +1833,15 @@ impl ChatManager {
         });
         let images_json = serde_json::to_value(&used_images).unwrap_or(Value::Array(vec![]));
         let mut info = info;
-        if let (Some(l), Some(choice)) = (&life, &life_choice) {
+        if let (Some(_l), Some(_choice)) = (&life, &life_choice) {
             if new_reply && !cancelled {
-                let (deliver, read) = super::phone_life::delays(l);
                 let now = now_ms();
-                if deliver >= 5 {
-                    info["deliverAt"] = json!(now + deliver as i64 * 1000);
-                }
-                info["readAt"] = json!(now + read as i64 * 1000);
+                // 엔진이 이미 도착 시각까지 기다렸다가 생성(DelayedReply)했거나 즉시 생성한 경우 모두 지금 읽음 처리.
+                // (과거처럼 미래 deliverAt으로 응답을 숨기지 않는다 — ADR-036 추가)
+                let _ = delayed_reply;
+                info["readAt"] = json!(now);
             }
-            if choice.seen_only {
+            if hide_as_seen_only {
                 info["seenOnly"] = json!(true);
             }
         }
@@ -1990,7 +2007,87 @@ impl ChatManager {
         );
         // 쌓인 만큼이 되었으면 백그라운드로 요약 (켜져 있을 때만, 보내기를 늦추지 않음)
         crate::service::summary::hooks::after_response(app, &conv, &api_profile_id, &preset_id);
-        Ok(ChatTurn { user: user_msg, assistant })
+        Ok(ChatTurn {
+            user: user_msg,
+            assistant: Some(assistant),
+            delayed_until: None,
+        })
+    }
+
+    /// 대화의 나/상대(폰 주인·연락처)를 구한다 (지연 답장 판단용)
+    pub(crate) async fn phone_sides_for_conv(
+        db: &crate::db::conn::DbPool,
+        conv: &crate::models::conversation::Conversation,
+    ) -> Result<(phone_sides::Side, phone_sides::Side), AppError> {
+        if conv.character_id.is_empty() {
+            return Err(AppError::validation("캐릭터가 지워진 대화", None));
+        }
+        let persona_id = resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await;
+        let character = get_character(db, &conv.character_id).await.map_err(AppError::from)?;
+        let persona = get_persona(db, &persona_id).await.map_err(AppError::from)?;
+        let (me, other, _) = phone_sides::sides(db, conv.meta.as_ref(), &character, &persona).await?;
+        Ok((me, other))
+    }
+
+    /// 지연 답장 예약 시 사용자 메시지만 저장용 정규식을 거쳐 즉시 저장한다 (readAt 메타 포함)
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn save_deferred_user_message(
+        app: &AppHandle,
+        db: &crate::db::conn::DbPool,
+        settings: &SettingsState<AppSetting>,
+        conv: &crate::models::conversation::Conversation,
+        me: &phone_sides::Side,
+        text: &str,
+        attachments: &[String],
+        ghost: bool,
+        read_at: i64,
+    ) -> Result<Message, AppError> {
+        let mut fallback = current_conv_request(settings).map_err(crate::commands::chat::into_app_error)?;
+        phone_defaults(app, &conv.mode, &mut fallback);
+        let character = get_character(db, &conv.character_id).await.map_err(AppError::from)?;
+        let preset_id = conv
+            .prompt_preset_id
+            .clone()
+            .filter(|s| !s.is_empty())
+            .or(character.default_prompt_preset_id.clone().filter(|s| !s.is_empty()))
+            .unwrap_or_else(|| fallback.preset_id.clone());
+        let (_, other) = Self::phone_sides_for_conv(db, conv).await?;
+        let regex = RegexProcessor::load(
+            db,
+            Some(&conv.character_id),
+            Some(&preset_id),
+            RegexMacros {
+                char_name: other.name,
+                user_name: me.name.clone(),
+            },
+        )
+        .await?;
+        let stripped = super::illust::strip(text.trim());
+        let stored = regex.apply(&stripped, RegexPlacement::UserInput, &[RegexTarget::Stored], Some(0));
+        let mut meta = json!({
+            "sender": { "type": "user", "name": me.name, "id": me.id, "kind": me.kind },
+            "info": { "readAt": read_at },
+        });
+        if !attachments.is_empty() {
+            meta["attachments"] = json!(attachments);
+        }
+        if ghost {
+            meta["ghost"] = json!(true);
+        }
+        chat_ui::push_message(
+            db,
+            MessageInput {
+                conversation_id: conv.id.clone(),
+                seq: 0,
+                role: "user".into(),
+                name: Some(me.name.clone()),
+                content: stored,
+                character_id: None,
+                meta: Some(meta),
+            },
+        )
+        .await
+        .map_err(AppError::from)
     }
 
     /// 대필 (5-D, ADR-018): 사용자의 다음 대사를 사용자의 말투로 쓴다. 메시지로 저장하지 않고 글만 돌려준다 (화면이 입력칸에 채움).

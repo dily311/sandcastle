@@ -40,45 +40,54 @@
 	const accountWho = $derived(account?.id && (account.kind === "character" || account.kind === "persona") ? lookup({ kind: account.kind, id: account.id } as Who) : undefined);
 
 	// 쓰기·고치기
-	let composing = $state<{ id: string | null; caption: string; location: string; imagePath: string | null; imagePrompt: string; createdAt: number | null; author: Author; likes: number; liked: boolean } | null>(null);
+	let composing = $state<{ id: string | null; caption: string; location: string; imagePath: string | null; imagePrompt: string; createdAt: number | null; author: Author; likes: number; liked: boolean; saving: boolean } | null>(null);
 	function startNew() {
-		composing = { id: null, caption: "", location: "", imagePath: null, imagePrompt: "", createdAt: null, author: me, likes: 0, liked: false };
+		composing = { id: null, caption: "", location: "", imagePath: null, imagePrompt: "", createdAt: null, author: me, likes: 0, liked: false, saving: false };
 	}
 	function startEdit(p: SnsPost) {
-		composing = { id: p.id, caption: p.caption, location: p.location, imagePath: p.imagePath ?? null, imagePrompt: p.imagePrompt, createdAt: p.createdAt, author: { kind: p.authorKind, id: p.authorId ?? null, name: p.authorName }, likes: p.likes, liked: p.liked };
+		composing = { id: p.id, caption: p.caption, location: p.location, imagePath: p.imagePath ?? null, imagePrompt: p.imagePrompt, createdAt: p.createdAt, author: { kind: p.authorKind, id: p.authorId ?? null, name: p.authorName }, likes: p.likes, liked: p.liked, saving: false };
 	}
 	async function pickPhoto() {
-		if (!composing) return;
+		if (!composing || composing.saving) return;
 		const [path] = (await pickFiles([IMAGE_FILES], false)) ?? [];
 		if (!path) return;
 		const imported = await call(commands.importGalleryImages([path]), { source: "sns" });
-		if (composing && imported[0]?.path) composing.imagePath = imported[0].path;
+		if (composing && imported[0]?.path) {
+			composing.imagePath = imported[0].path;
+			// 사용자가 직접 사진으로 바꿨으면 이전 AI 그림 설명을 비워 실제 사진이 우선되도록 한다
+			composing.imagePrompt = "";
+		}
 	}
 	async function publish() {
 		const c = composing;
-		if (!c || (!c.caption.trim() && !c.imagePath && !c.imagePrompt.trim())) return;
-		const old = c.id ? snsFeed.posts.find((p) => p.id === c.id) : undefined;
-		const saved = await snsFeed.save({
-			id: c.id,
-			app: SNS_APP,
-			ownerKind: owner.kind,
-			ownerId: owner.id,
-			authorKind: c.author.kind,
-			authorId: c.author.id,
-			authorName: c.author.name,
-			handle: old?.handle ?? "",
-			caption: c.caption.trim(),
-			imagePrompt: c.imagePrompt.trim(),
-			imagePath: c.imagePath,
-			location: c.location.trim(),
-			likes: c.likes,
-			liked: c.liked,
-			meta: old?.meta ?? null,
-			createdAt: c.createdAt,
-		});
-		composing = null;
-		// 새 게시물이면 연락처들의 반응 (AI 한 번 — 올리기가 실행 주체)
-		if (!c.id) void snsFeed.react(saved);
+		if (!c || c.saving || (!c.caption.trim() && !c.imagePath && !c.imagePrompt.trim())) return;
+		c.saving = true;
+		try {
+			const old = c.id ? snsFeed.posts.find((p) => p.id === c.id) : undefined;
+			const saved = await snsFeed.save({
+				id: c.id,
+				app: SNS_APP,
+				ownerKind: owner.kind,
+				ownerId: owner.id,
+				authorKind: c.author.kind,
+				authorId: c.author.id,
+				authorName: c.author.name,
+				handle: old?.handle ?? "",
+				caption: c.caption.trim(),
+				imagePrompt: c.imagePrompt.trim(),
+				imagePath: c.imagePath,
+				location: c.location.trim(),
+				likes: c.likes,
+				liked: c.liked,
+				meta: old?.meta ?? null,
+				createdAt: c.createdAt,
+			});
+			composing = null;
+			// 새 게시물이면 연락처들의 반응 (AI 한 번 — 올리기가 실행 주체)
+			if (!c.id) void snsFeed.react(saved);
+		} catch {
+			if (composing === c) c.saving = false;
+		}
 	}
 	async function remove(p: SnsPost) {
 		if (!(await confirmAction({ title: $_("phoneSns.deleteTitle"), message: $_("phoneSns.deleteMsg"), confirmLabel: $_("common.delete"), danger: true }))) return;
@@ -94,7 +103,7 @@
 		<div class="bar">
 			<button class="plain" aria-label={$_("common.cancel")} onclick={() => (composing = null)}><X /></button>
 			<h2>{c.id ? $_("phoneSns.editTitle") : $_("phoneSns.newTitle")}</h2>
-			<Button size="sm" disabled={!c.caption.trim() && !c.imagePath && !c.imagePrompt.trim()} onclick={publish}>{c.id ? $_("common.save") : $_("phoneSns.publish")}</Button>
+			<Button size="sm" disabled={c.saving || (!c.caption.trim() && !c.imagePath && !c.imagePrompt.trim())} onclick={publish}>{c.id ? $_("common.save") : $_("phoneSns.publish")}</Button>
 		</div>
 		<div class="compose">
 			{#if c.imagePath}
@@ -110,7 +119,6 @@
 			<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (account ? (account = null) : onback())}><ChevronLeft /></button>
 			<h2 class="logo">{account ? account.name : $_("phoneSns.appName")}</h2>
 			{#if !account}
-				<button class="plain" aria-label={$_("phoneSns.previewAria")} title={$_("phoneSns.previewAria")} onclick={openContext}><FileSearch /></button>
 				<button class="plain" aria-label={$_("phoneSns.newPost")} onclick={startNew}><Plus /></button>
 				<button class="plain" class:spin={snsFeed.refreshing} aria-label={$_("phoneSns.refresh")} title={$_("phoneSns.refreshCost")} disabled={snsFeed.refreshing} onclick={() => void snsFeed.refresh(drawAll)}><RefreshCw /></button>
 			{/if}

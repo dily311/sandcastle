@@ -265,6 +265,7 @@
 			if (path) await openBundleAt(path);
 		} finally {
 			if (scoped) endJobScope();
+			if (busy === "open") busy = null;
 		}
 	}
 	// 끌어다 놓아도 미리보기부터 (합치기는 그 뒤 버튼). 큰 묶음은 버튼으로

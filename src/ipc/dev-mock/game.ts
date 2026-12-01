@@ -46,6 +46,7 @@ let state = {
 	currentSceneId: "s1" as string | null,
 	activeNpcId: null as string | null,
 	availableChoices: ["c1", "c2"],
+	aiChoices: [] as string[],
 	availableMoves: [] as unknown[],
 	sceneChat: true,
 	flags: {},
