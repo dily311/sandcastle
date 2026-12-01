@@ -2,7 +2,7 @@
 	import { layout } from "$app/layout.svelte";
 	import { _ } from "svelte-i18n";
 	import type { Component } from "svelte";
-	import { Activity, ArrowLeftRight, BookOpen, Gamepad2, Images, AudioLines, Blocks, Database, ImagePlus, Keyboard, KeyRound, Languages, ListChecks, MemoryStick, NotebookText, PenLine, CalendarClock, RefreshCw, Wallet, Zap, MessagesSquare, Music, Palette, Puzzle, Regex, ScrollText, Search, Settings2, SlidersHorizontal, Smartphone } from "@lucide/svelte";
+	import { Activity, ArrowLeftRight, BookOpen, Gamepad2, Images, AudioLines, Blocks, Database, ImagePlus, Keyboard, KeyRound, Languages, ListChecks, MemoryStick, Network, NotebookText, PenLine, CalendarClock, RefreshCw, Wallet, Zap, MessagesSquare, Music, Palette, Puzzle, Regex, ScrollText, Search, Settings2, SlidersHorizontal, Smartphone } from "@lucide/svelte";
 	import { Badge, Input } from "$shared/ui";
 	import { nav, type SettingsTab } from "$app/nav.svelte";
 	import { logs } from "$shared/stores/log.svelte";
@@ -35,6 +35,7 @@
 	import TranslateSection from "./TranslateSection.svelte";
 	import LintSection from "./LintSection.svelte";
 	import MemorySection from "./MemorySection.svelte";
+	import MemoryGraphSection from "./MemoryGraphSection.svelte";
 	import SummarySection from "./SummarySection.svelte";
 	import RewriteSection from "./RewriteSection.svelte";
 	import GhostSection from "./GhostSection.svelte";
@@ -111,6 +112,7 @@
 				{ id: "translate", label: $_("settings.tabs.translate"), icon: Languages, keywords: $_("settings.extra.tabKeywords.translate"), view: TranslateSection, plugin: "translate" },
 				{ id: "lint", label: $_("settings.tabs.lint"), icon: ListChecks, keywords: $_("settings.extra.tabKeywords.lint"), view: LintSection, plugin: "lint" },
 				{ id: "memory", label: $_("settings.tabs.memory"), icon: MemoryStick, keywords: $_("settings.extra.tabKeywords.memory"), view: MemorySection, plugin: "memory" },
+				{ id: "memory_graph", label: $_("settings.tabs.memoryGraph"), icon: Network, keywords: $_("settings.extra.tabKeywords.memoryGraph"), view: MemoryGraphSection, plugin: "memory_graph" },
 				{ id: "ghostwrite", label: $_("settings.tabs.ghostwrite"), icon: PenLine, keywords: $_("settings.extra.tabKeywords.ghostwrite"), view: GhostSection, plugin: "ghostwrite" },
 				{ id: "schedule", label: $_("settings.tabs.schedule"), icon: CalendarClock, keywords: $_("settings.extra.tabKeywords.schedule"), view: ScheduleSection, plugin: "schedule" },
 				{ id: "quickreply", label: $_("settings.tabs.quickreply"), icon: Zap, keywords: $_("settings.extra.tabKeywords.quickreply"), view: QuickReplySection, plugin: "slash" },
