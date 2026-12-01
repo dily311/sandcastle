@@ -1276,3 +1276,73 @@ pub async fn filter_verified_active_nodes(db: &SqlitePool, candidate_ids: &[Stri
     tx.commit().await?;
     Ok(out)
 }
+
+/// 핀(`pinned`)·잠금(`locked`) 플래그 변경 (의미적 상태 변경 → 원자적 CAS `rev += 1`)
+pub async fn set_flags(db: &SqlitePool, node_id: &str, expected_rev: i64, pinned: Option<bool>, locked: Option<bool>) -> Result<MemoryNode> {
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let Some(cur) = fetch_node_tx(&mut tx, node_id).await? else {
+        return Err(rev_conflict_err(node_id, expected_rev, None));
+    };
+    if cur.lifecycle == NodeLifecycle::Tombstoned {
+        return Err(AppError::validation("삭제된 노드의 플래그는 바꿀 수 없음", None));
+    }
+    let next_pinned = pinned.unwrap_or(cur.pinned);
+    let next_locked = locked.unwrap_or(cur.locked);
+    let now = now_ms();
+    let r = sqlx::query("UPDATE memory_nodes SET pinned = ?, locked = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ?")
+        .bind(i64::from(next_pinned))
+        .bind(i64::from(next_locked))
+        .bind(now)
+        .bind(node_id)
+        .bind(expected_rev)
+        .execute(&mut *tx)
+        .await?;
+    if r.rows_affected() == 0 {
+        let actual: Option<i64> = sqlx::query_scalar("SELECT rev FROM memory_nodes WHERE id = ?")
+            .bind(node_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        return Err(rev_conflict_err(node_id, expected_rev, actual));
+    }
+    let updated = fetch_node_tx(&mut tx, node_id)
+        .await?
+        .ok_or_else(|| AppError::internal("플래그를 바꾼 노드를 읽지 못함"))?;
+    tx.commit().await?;
+    Ok(updated)
+}
+
+/// 원본 변경됨(`source_stale`) 표시만 해제 (`rev`를 올리지 않음)
+pub async fn clear_source_stale(db: &SqlitePool, node_id: &str) -> Result<MemoryNode> {
+    let now = now_ms();
+    sqlx::query("UPDATE memory_nodes SET source_stale = 0, updated_at = ? WHERE id = ?")
+        .bind(now)
+        .bind(node_id)
+        .execute(db)
+        .await?;
+    get_node(db, node_id)
+        .await?
+        .ok_or_else(|| AppError::not_found(format!("기억 노드를 찾을 수 없음: {node_id}")))
+}
+
+/// 특정 대화에 속한 노드들의 대기 중(`pending`) 제안 목록 조회
+pub async fn list_pending_proposals_for_conversation(db: &SqlitePool, conversation_id: &str) -> Result<Vec<MemoryProposal>> {
+    let mut tx = db.begin().await?;
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT p.id
+         FROM memory_proposals p
+         JOIN memory_nodes n ON n.id = p.target_node_id
+         WHERE n.conversation_id = ? AND p.status = 'pending'
+         ORDER BY p.created_at DESC",
+    )
+    .bind(conversation_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut out = Vec::with_capacity(ids.len());
+    for pid in ids {
+        if let Some(p) = fetch_proposal_tx(&mut tx, &pid).await? {
+            out.push(p);
+        }
+    }
+    tx.commit().await?;
+    Ok(out)
+}

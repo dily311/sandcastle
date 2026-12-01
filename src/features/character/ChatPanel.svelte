@@ -46,6 +46,7 @@
 	import MemoryIndex from "$features/memory/MemoryIndex.svelte";
 	import SummaryPanel from "$features/memory/SummaryPanel.svelte";
 	import MemorySearch from "$features/memory/MemorySearch.svelte";
+	import MemoryGraphList from "$features/memory/MemoryGraphList.svelte";
 	import QuickReplyList from "$features/slash/QuickReplyList.svelte";
 	import ThemePanel from "./ThemePanel.svelte";
 	import SentPromptDialog from "./SentPromptDialog.svelte";
@@ -765,18 +766,22 @@
 		</div>
 	{:else if panel.tab === "memory"}
 		<div class="panel-body">
+			{#if plugins.on("memory_graph")}
+				<MemoryGraphList {conv} onopen={(cid, mid) => onopen(cid, mid)} />
+			{/if}
 			{#if plugins.on("summary")}
+				{#if plugins.on("memory_graph")}<hr />{/if}
 				<SummaryPanel {conv} memo={memoText} />
 			{/if}
 			{#if plugins.on("memory")}
-				<hr />
+				{#if plugins.on("memory_graph") || plugins.on("summary")}<hr />{/if}
 				<section>
 					<h4>{$_("chatPanel.memorySearchHeading")}</h4>
 					<div class="mem-actions"><MemoryIndex conversationId={conv.id} /></div>
 					<MemorySearch conversationId={conv.id} onopen={(h) => onopen(conv.id, h.firstMessageId)} />
 				</section>
 			{/if}
-			{#if !plugins.on("summary") && !plugins.on("memory")}
+			{#if !plugins.on("summary") && !plugins.on("memory") && !plugins.on("memory_graph")}
 				<p class="faint">{$_("chatPanel.memoryDisabledHint")}</p>
 			{/if}
 		</div>

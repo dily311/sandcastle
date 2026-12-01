@@ -6,7 +6,9 @@
 //! - `rev`는 내용·수명주기·승격·잠금·핀 변경에만 올라가는 의미적 버전이며,
 //!   `reinforce`·회상 통계·캔버스 좌표·`source_stale`은 `rev`를 올리지 않는다.
 
+pub mod extract;
 pub mod repo;
+pub mod sources;
 pub mod state;
 #[cfg(test)]
 mod tests;
@@ -15,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename = "MemoryGraphScope")]
 pub enum MemoryScope {
     #[serde(rename = "chat")]
     Chat,
@@ -262,7 +265,7 @@ impl EdgeKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename = "MemoryProposalKind", rename_all = "snake_case")]
 pub enum ProposalKind {
     Updates,
     Contradicts,

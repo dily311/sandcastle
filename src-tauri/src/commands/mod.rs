@@ -5,6 +5,7 @@ pub mod data;
 pub mod ghost;
 pub mod import;
 pub mod memory;
+pub mod memory_graph;
 pub mod preset;
 pub mod proposals;
 pub mod quick_reply;

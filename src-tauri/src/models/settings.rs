@@ -502,6 +502,9 @@ pub struct PluginSetting {
     /// 메모리 확장: 대화 요약 (3-D, ADR-016) — 기기 전용
     #[serde(default)]
     pub summary: SummarySetting,
+    /// 구조화 기억 그래프 (5-P, ADR-042) — 기기 전용 (기본 꺼짐)
+    #[serde(default)]
+    pub memory_graph: MemoryGraphSetting,
     /// 자동 재생성 (3-B-4, ADR-017) — 기기 전용
     #[serde(default)]
     pub rewrite: RewriteSetting,
@@ -708,6 +711,43 @@ impl Default for MemorySetting {
             recall_tokens: 1500,
             recall_top_k: 4,
             recall_scope: "character".into(),
+        }
+    }
+}
+
+/// 구조화 기억 그래프 설정 (5-P, ADR-042). API·자동 추출 스위치는 기기 전용.
+#[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MemoryGraphSetting {
+    /// 추출에 쓸 API 프로필 (비우면 대화/전역 API)
+    pub api_profile_id: Option<String>,
+    /// 추출에 쓸 모델 오버라이드 (비우면 프로필 기본 모델)
+    pub model: String,
+    /// 로컬 소형 모델 단순 추출 모드 (단순 create 목록 + 임베딩 규칙 reinforce)
+    pub local_simple_mode: bool,
+    /// 자동 추출 및 기본 수동 추출 시 미확정으로 제외할 최근 메시지 수 (기본 4 = 2왕복)
+    pub confirm_tail: u32,
+    /// 백그라운드 자동 추출 스위치 (기본 꺼짐)
+    pub auto_extract: bool,
+    /// 중요 기억 자동 승격 스위치 (기본 꺼짐 — 기본은 사용자 승인 대기 candidate)
+    pub auto_promote: bool,
+    /// 원본 메시지 삭제 시 유일 근거·자동 추출·비잠금·비핀 노드도 함께 tombstone (기본 꺼짐)
+    pub auto_delete_on_source_delete: bool,
+    /// 모델·언어별 임베딩 임계값 프로필
+    pub thresholds: crate::service::memory_graph::EmbeddingThresholds,
+}
+
+impl Default for MemoryGraphSetting {
+    fn default() -> Self {
+        Self {
+            api_profile_id: None,
+            model: String::new(),
+            local_simple_mode: false,
+            confirm_tail: 4,
+            auto_extract: false,
+            auto_promote: false,
+            auto_delete_on_source_delete: false,
+            thresholds: crate::service::memory_graph::EmbeddingThresholds::default(),
         }
     }
 }

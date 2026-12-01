@@ -384,6 +384,21 @@ export const commands = {
 	undoConversationSummary: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryInfo_Serialize | null>("undo_conversation_summary", { conversationId }, options),
 	/**  지금 요약: 사용자가 누른 것(`run_by = user`). 창과 상관없이 최근 몇 개만 원문으로 남기고 요약한다. 요약할 것이 없으면 오류 */
 	summarizeConversationNow: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryInfo_Serialize>("summarize_conversation_now", { conversationId }, options),
+	listMemoryGraphNodes: (conversationId: string, lifecycle: NodeLifecycle | null, promotion: PromotionState | null, frame: MemoryFrame | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize[]>("list_memory_graph_nodes", { conversationId, lifecycle, promotion, frame }, options),
+	listMemoryGraphProposals: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal[]>("list_memory_graph_proposals", { conversationId }, options),
+	getMemoryGraphCursor: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<ExtractCursor_Serialize | null>("get_memory_graph_cursor", { conversationId }, options),
+	createMemoryGraphNode: (input: ManualMemoryNodeInput, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("create_memory_graph_node", { input }, options),
+	editMemoryGraphNode: (request: EditMemoryNodeRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("edit_memory_graph_node", { request }, options),
+	undoMemoryGraphNode: (nodeId: string, expectedRev: number, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("undo_memory_graph_node", { nodeId, expectedRev }, options),
+	setMemoryGraphFlags: (nodeId: string, expectedRev: number, pinned: boolean | null, locked: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("set_memory_graph_flags", { nodeId, expectedRev, pinned, locked }, options),
+	setMemoryGraphPromotion: (nodeId: string, expectedRev: number, promotion: PromotionState, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("set_memory_graph_promotion", { nodeId, expectedRev, promotion }, options),
+	clearMemoryGraphStale: (nodeId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("clear_memory_graph_stale", { nodeId }, options),
+	tombstoneMemoryGraphNode: (nodeId: string, expectedRev: number, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("tombstone_memory_graph_node", { nodeId, expectedRev }, options),
+	restoreMemoryGraphNode: (nodeId: string, expectedRev: number, replaceExisting: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("restore_memory_graph_node", { nodeId, expectedRev, replaceExisting }, options),
+	acceptMemoryGraphProposal: (proposalId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("accept_memory_graph_proposal", { proposalId }, options),
+	rejectMemoryGraphProposal: (proposalId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal>("reject_memory_graph_proposal", { proposalId }, options),
+	/**  수동 기억 추출 (`run_by = user`, TaskManager 작업 1회) */
+	extractMemoryGraphNow: (conversationId: string, includeRecent: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ExtractReport>("extract_memory_graph_now", { conversationId, includeRecent }, options),
 	/**  초안(없을 수 있음)으로 사용자의 다음 대사를 쓴다. 쓰는 동안 글 조각을 `on_event`로 흘려보내고, 끝나면 정리한 글을 돌려준다. */
 	ghostwrite: (conversationId: string, brief: string | null, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<string>("ghostwrite", { conversationId, brief, onEvent }, options),
 	/**  진행 중인 대필 멈추기 (받은 데까지는 화면이 이미 입력칸에 가지고 있다). 멈출 게 있었으면 true */
@@ -1788,6 +1803,9 @@ export type CompactResult = {
 	tasks: number,
 };
 
+/**  LLM이 보정되지 않은 0~1 실수 대신 enum으로 출력하고 코드에서 고정 수치로 매핑한다. */
+export type ConfidenceLevel = "user" | "explicit" | "implied" | "inferred";
+
 export type ConflictChoice = "keep_local" | "use_remote" | "dismiss";
 
 /**  프롬프트 캐싱 진단 정보 (컨텍스트 미터의 캐싱 상태 원·툴팁에서 사용) */
@@ -2286,6 +2304,26 @@ export type DriveStatus_Serialize = {
 	email: string | null,
 };
 
+export type EditMemoryNodeRequest = EditMemoryNodeRequest_Serialize | EditMemoryNodeRequest_Deserialize;
+
+export type EditMemoryNodeRequest_Deserialize = {
+	nodeId: string,
+	expectedRev: number,
+	content: string,
+	keywords?: string[] | null,
+	pinned?: boolean | null,
+	locked?: boolean | null,
+};
+
+export type EditMemoryNodeRequest_Serialize = {
+	nodeId: string,
+	expectedRev: number,
+	content: string,
+	keywords: string[] | null,
+	pinned: boolean | null,
+	locked: boolean | null,
+};
+
 /**  고친 메시지: 화면에 다시 그릴 줄 */
 export type EditedGameMessage = EditedGameMessage_Serialize | EditedGameMessage_Deserialize;
 
@@ -2303,9 +2341,58 @@ export type EditedGameMessage_Serialize = {
 	lines: StageLine_Serialize[],
 };
 
+/**  모델·언어별 임베딩 유사도 임계값 프로필 (고정 상수 남용 방지, Step 2~3에서 사용) */
+export type EmbeddingThresholds = {
+	/**  동적 회상 관련성 절대 하한 */
+	absFloor: number | null,
+	/**  로컬 소형 모델 규칙 reinforce 최소 유사도 */
+	localReinforceMin: number | null,
+	/**  로컬 소형 모델 related 엣지 연결 최소 유사도 */
+	relatedMin: number | null,
+	/**  Tombstone 의미 차단 최소 유사도 (거짓 양성 방지를 위해 보수적으로 높게 유지) */
+	tombstoneBlockMin: number | null,
+};
+
 export type ErrorCategory = "ARCHIVE" | "NOT_FOUND" | "VALIDATION" | "DATABASE" | "AI_PROVIDER" | "IO" | "WINDOW" | "GAME" | "INTERNAL";
 
 export type ErrorCode = "INTERNAL_ERROR" | "RESOURCE_NOT_FOUND" | "INVALID_INPUT" | "DATABASE_ERROR" | "DATABASE_LOCKED" | "AI_PROVIDER_ERROR" | "AI_PROVIDER_RATE_LIMIT" | "AI_PROVIDER_AUTH_FAILED" | "AI_PROVIDER_MODEL_NOT_FOUND" | "AI_PROVIDER_TIMEOUT" | "AI_PROVIDER_CONNECTION_FAILED" | "AI_REQUEST_CANCELLED" | "AI_CONTEXT_OVERFLOW" | "AI_FEATURE_UNSUPPORTED" | "AI_STRUCTURED_OUTPUT_INVALID" | "AI_OUTPUT_TRUNCATED" | "TASK_INVALID_TRANSITION" | "TASK_EXECUTOR_MISSING" | "TASK_CANCELLED" | "TASK_INTERRUPTED" | "BUDGET_EXCEEDED" | "GAME_INVALID_STATE" | "GAME_SCENE_NOT_FOUND" | "GAME_EVENT_FAILED" | "GAME_DATA_INVALID" | "GAME_NOT_OPENED" | "GAME_NO_SESSION" | "GAME_SESSION_CHANGED" | "GAME_ACTION_BLOCKED" | "ARCHIVE_INVALID" | "ARCHIVE_CORRUPTED" | "ARCHIVE_UNSAFE_PATH" | "IO_ERROR" | "WINDOW_ERROR";
+
+export type ExtractCursor = ExtractCursor_Serialize | ExtractCursor_Deserialize;
+
+export type ExtractCursor_Deserialize = {
+	scope: MemoryGraphScope,
+	ownerKey: string,
+	timelineEpoch: number,
+	lastExtractedSeq: number,
+	lastExtractedId?: string | null,
+	lastExtractedAt: number,
+	updatedAt: number,
+};
+
+export type ExtractCursor_Serialize = {
+	scope: MemoryGraphScope,
+	ownerKey: string,
+	timelineEpoch: number,
+	lastExtractedSeq: number,
+	lastExtractedId: string | null,
+	lastExtractedAt: number,
+	updatedAt: number,
+};
+
+export type ExtractReport = {
+	processedMessages: number,
+	created: number,
+	updated: number,
+	proposed: number,
+	reinforced: number,
+	skipped: number,
+	rejectedHallucinatedTargets: number,
+	rejectedInvalidItems: number,
+	blockedByTombstone: number,
+	promotedCandidates: number,
+	cursorSeq: number,
+	status: string,
+};
 
 export type FeatureSetting = {
 	feature: { [key in string]: boolean },
@@ -3670,6 +3757,17 @@ export type MacroMode = "none" |
 /**  정규식 특수문자를 이스케이프해서 넣음 */
 "escaped";
 
+export type ManualMemoryNodeInput = {
+	conversationId: string,
+	frame: MemoryFrame,
+	type: MemoryType,
+	content: string,
+	keywords: string[],
+	importance: number | null,
+	pinned: boolean,
+	locked: boolean,
+};
+
 /**  시메지 행동별 가중치(빈도) */
 export type MascotBehaviorWeights = MascotBehaviorWeights_Serialize | MascotBehaviorWeights_Deserialize;
 
@@ -3864,6 +3962,155 @@ export type MascotPeerChatTurn = {
 	text: string,
 };
 
+export type MemoryFrame = "story" | "real";
+
+export type MemoryGraphScope = "chat" | "phone.msg" | "phone.sns" | "game";
+
+/**  구조화 기억 그래프 설정 (5-P, ADR-042). API·자동 추출 스위치는 기기 전용. */
+export type MemoryGraphSetting = MemoryGraphSetting_Serialize | MemoryGraphSetting_Deserialize;
+
+/**  구조화 기억 그래프 설정 (5-P, ADR-042). API·자동 추출 스위치는 기기 전용. */
+export type MemoryGraphSetting_Deserialize = {
+	/**  추출에 쓸 API 프로필 (비우면 대화/전역 API) */
+	apiProfileId?: string | null,
+	/**  추출에 쓸 모델 오버라이드 (비우면 프로필 기본 모델) */
+	model?: string,
+	/**  로컬 소형 모델 단순 추출 모드 (단순 create 목록 + 임베딩 규칙 reinforce) */
+	localSimpleMode?: boolean,
+	/**  자동 추출 및 기본 수동 추출 시 미확정으로 제외할 최근 메시지 수 (기본 4 = 2왕복) */
+	confirmTail?: number,
+	/**  백그라운드 자동 추출 스위치 (기본 꺼짐) */
+	autoExtract?: boolean,
+	/**  중요 기억 자동 승격 스위치 (기본 꺼짐 — 기본은 사용자 승인 대기 candidate) */
+	autoPromote?: boolean,
+	/**  원본 메시지 삭제 시 유일 근거·자동 추출·비잠금·비핀 노드도 함께 tombstone (기본 꺼짐) */
+	autoDeleteOnSourceDelete?: boolean,
+	/**  모델·언어별 임베딩 임계값 프로필 */
+	thresholds?: EmbeddingThresholds,
+};
+
+/**  구조화 기억 그래프 설정 (5-P, ADR-042). API·자동 추출 스위치는 기기 전용. */
+export type MemoryGraphSetting_Serialize = {
+	/**  추출에 쓸 API 프로필 (비우면 대화/전역 API) */
+	apiProfileId: string | null,
+	/**  추출에 쓸 모델 오버라이드 (비우면 프로필 기본 모델) */
+	model: string,
+	/**  로컬 소형 모델 단순 추출 모드 (단순 create 목록 + 임베딩 규칙 reinforce) */
+	localSimpleMode: boolean,
+	/**  자동 추출 및 기본 수동 추출 시 미확정으로 제외할 최근 메시지 수 (기본 4 = 2왕복) */
+	confirmTail: number,
+	/**  백그라운드 자동 추출 스위치 (기본 꺼짐) */
+	autoExtract: boolean,
+	/**  중요 기억 자동 승격 스위치 (기본 꺼짐 — 기본은 사용자 승인 대기 candidate) */
+	autoPromote: boolean,
+	/**  원본 메시지 삭제 시 유일 근거·자동 추출·비잠금·비핀 노드도 함께 tombstone (기본 꺼짐) */
+	autoDeleteOnSourceDelete: boolean,
+	/**  모델·언어별 임베딩 임계값 프로필 */
+	thresholds: EmbeddingThresholds,
+};
+
+export type MemoryNode = MemoryNode_Serialize | MemoryNode_Deserialize;
+
+export type MemoryNode_Deserialize = {
+	id: string,
+	characterId: string,
+	personaId: string,
+	conversationId?: string | null,
+	gameSessionId?: string | null,
+	originScope: MemoryGraphScope,
+	frame: MemoryFrame,
+	dedupeKey?: string | null,
+	lifecycle: NodeLifecycle,
+	supersededBy?: string | null,
+	promotion: PromotionState,
+	sourceStale: boolean,
+	type: MemoryType,
+	content: string,
+	keywords: string[],
+	sourceRefs: SourceRef[],
+	createdSourceSeq?: number | null,
+	importance: number | null,
+	confidenceLevel: ConfidenceLevel,
+	confidence: number | null,
+	reinforceCount: number,
+	validFromReal?: number | null,
+	validUntilReal?: number | null,
+	validFromStory?: string | null,
+	validUntilStory?: string | null,
+	expiresAtReal?: number | null,
+	decay: number | null,
+	pinned: boolean,
+	locked: boolean,
+	origin: NodeOrigin,
+	rev: number,
+	prevContent?: string | null,
+	createdAt: number,
+	updatedAt: number,
+	lastRecalledAt?: number | null,
+	recallCount: number,
+	canvasX?: number | null,
+	canvasY?: number | null,
+	originNodeId?: string | null,
+};
+
+export type MemoryNode_Serialize = {
+	id: string,
+	characterId: string,
+	personaId: string,
+	conversationId: string | null,
+	gameSessionId: string | null,
+	originScope: MemoryGraphScope,
+	frame: MemoryFrame,
+	dedupeKey: string | null,
+	lifecycle: NodeLifecycle,
+	supersededBy: string | null,
+	promotion: PromotionState,
+	sourceStale: boolean,
+	type: MemoryType,
+	content: string,
+	keywords: string[],
+	sourceRefs: SourceRef[],
+	createdSourceSeq: number | null,
+	importance: number | null,
+	confidenceLevel: ConfidenceLevel,
+	confidence: number | null,
+	reinforceCount: number,
+	validFromReal: number | null,
+	validUntilReal: number | null,
+	validFromStory: string | null,
+	validUntilStory: string | null,
+	expiresAtReal: number | null,
+	decay: number | null,
+	pinned: boolean,
+	locked: boolean,
+	origin: NodeOrigin,
+	rev: number,
+	prevContent: string | null,
+	createdAt: number,
+	updatedAt: number,
+	lastRecalledAt: number | null,
+	recallCount: number,
+	canvasX: number | null,
+	canvasY: number | null,
+	originNodeId: string | null,
+};
+
+export type MemoryProposal = {
+	id: string,
+	targetNodeId: string,
+	targetRev: number,
+	kind: MemoryProposalKind,
+	proposedContent: string,
+	proposedKeywords: string[],
+	confidenceLevel: ConfidenceLevel,
+	sourceRefs: SourceRef[],
+	status: ProposalStatus,
+	createdAt: number,
+	updatedAt: number,
+};
+
+export type MemoryProposalKind = "updates" | "contradicts";
+
 export type MemoryRef = {
 	conversationId: string,
 	conversationTitle: string,
@@ -3943,6 +4190,8 @@ export type MemoryStatus = {
 	vectors: number,
 	fileBytes: number,
 };
+
+export type MemoryType = "fact" | "event" | "relationship" | "preference" | "promise" | "summary";
 
 export type MergeReport = {
 	added: number,
@@ -4208,6 +4457,10 @@ export type NewGameAsset_Serialize = {
 	timeId: string | null,
 	weatherId: string | null,
 };
+
+export type NodeLifecycle = "active" | "superseded" | "tombstoned";
+
+export type NodeOrigin = "auto" | "user";
 
 /**  알림 종류별 켬/끔 (5-C-5). 기본은 모두 켬 (전에 하던 그대로) */
 export type NotifyKinds = NotifyKinds_Serialize | NotifyKinds_Deserialize;
@@ -4868,6 +5121,8 @@ export type PluginSetting_Deserialize = {
 	memory?: MemorySetting_Deserialize,
 	/**  메모리 확장: 대화 요약 (3-D, ADR-016) — 기기 전용 */
 	summary?: SummarySetting_Deserialize,
+	/**  구조화 기억 그래프 (5-P, ADR-042) — 기기 전용 (기본 꺼짐) */
+	memoryGraph?: MemoryGraphSetting_Deserialize,
 	/**  자동 재생성 (3-B-4, ADR-017) — 기기 전용 */
 	rewrite?: RewriteSetting_Deserialize,
 	/**  대필 (5-D, ADR-018) — 기기 전용 */
@@ -4897,6 +5152,8 @@ export type PluginSetting_Serialize = {
 	memory: MemorySetting_Serialize,
 	/**  메모리 확장: 대화 요약 (3-D, ADR-016) — 기기 전용 */
 	summary: SummarySetting_Serialize,
+	/**  구조화 기억 그래프 (5-P, ADR-042) — 기기 전용 (기본 꺼짐) */
+	memoryGraph: MemoryGraphSetting_Serialize,
 	/**  자동 재생성 (3-B-4, ADR-017) — 기기 전용 */
 	rewrite: RewriteSetting_Serialize,
 	/**  대필 (5-D, ADR-018) — 기기 전용 */
@@ -4966,6 +5223,8 @@ export type ProactiveCheck_Serialize = {
 	nextAt: number | null,
 	skip: boolean,
 };
+
+export type PromotionState = "local" | "candidate" | "shared" | "demoted";
 
 export type PromptBlockInput = PromptBlockInput_Serialize | PromptBlockInput_Deserialize;
 
@@ -5235,6 +5494,8 @@ export type ProposalKind = "character" | "persona" |
 "lorebook" | "lorebook_entry" | 
 /**  대화의 메시지 글 */
 "message";
+
+export type ProposalStatus = "pending" | "accepted" | "rejected" | "stale";
 
 export type QuickReply = QuickReply_Serialize | QuickReply_Deserialize;
 
@@ -6026,6 +6287,9 @@ export type SnsSource = {
 	characterId: string,
 	characterName: string,
 };
+
+/**  다형 원본 참조 (`memory_node_sources`의 종류별 필수/미사용 컬럼 제약과 일치) */
+export type SourceRef = { kind: "message"; conversationId: string; id: string; seq: number; contentHash: string } | { kind: "sns_post"; id: string; contentHash: string } | { kind: "sns_comment"; postId: string; id: string; contentHash: string } | { kind: "game_journal"; sessionId: string; seq: number; contentHash: string };
 
 /**  SillyTavern 가져오기·내보내기 실시간 진행률 (`st::progress` 이벤트 페이로드, 1-J-6) */
 export type StProgress = StProgress_Serialize | StProgress_Deserialize;

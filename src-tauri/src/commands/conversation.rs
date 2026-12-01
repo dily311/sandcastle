@@ -10,7 +10,7 @@ use crate::service::data::trash::{TrashItem, TrashKind};
 use crate::state::AppState;
 use crate::sys::settings::SettingsState;
 use serde_json::json;
-use tauri::State;
+use tauri::{Manager, State};
 
 // =======================================
 // 시스템 기본 페르소나
@@ -437,6 +437,7 @@ pub async fn update_message(app: tauri::AppHandle, state: State<'_, AppState>, i
         if before != after {
             swap_changes(&state.db, &old.conversation_id, &before, &after).await?;
         }
+        let _ = crate::service::memory_graph::sources::on_message_edited(&state.db, &old.conversation_id, &id, &content).await;
     }
     memory_changed(&app, &state, &[id]).await;
     Ok(())
@@ -459,9 +460,13 @@ pub async fn update_message_swipe_id(app: tauri::AppHandle, state: State<'_, App
 #[tauri::command]
 #[specta::specta]
 pub async fn update_message_content(app: tauri::AppHandle, state: State<'_, AppState>, id: String, content: String) -> Result<()> {
+    let old = crate::db::chat_ui::get_message(&state.db, &id).await.ok();
     let result = conversation::update_message_content(&state.db, &id, &content).await?;
     if !result {
         return Err(AppError::not_found(format!("메시지를 찾을 수 없습니다: {id}")));
+    }
+    if let Some(old) = old {
+        let _ = crate::service::memory_graph::sources::on_message_edited(&state.db, &old.conversation_id, &id, &content).await;
     }
     memory_changed(&app, &state, &[id]).await;
     Ok(())
@@ -490,7 +495,13 @@ pub async fn delete_message(app: tauri::AppHandle, state: State<'_, AppState>, i
     }
     // AI 변수 (5-F-4-4-2): 지운 메시지가 바꾼 몫을 되돌린다
     if let Some(m) = old {
-        crate::service::chat::vars::revert_messages(&state.db, &m.conversation_id.clone(), &[m]).await?;
+        let conv_id = m.conversation_id.clone();
+        let auto_delete = app
+            .try_state::<crate::sys::settings::SettingsState<crate::models::settings::PluginSetting>>()
+            .and_then(|s| s.0.lock().ok().map(|p| p.memory_graph.auto_delete_on_source_delete))
+            .unwrap_or(false);
+        let _ = crate::service::memory_graph::sources::on_message_deleted(&state.db, &conv_id, &id, auto_delete).await;
+        crate::service::chat::vars::revert_messages(&state.db, &conv_id, &[m]).await?;
     }
     crate::service::memory::maintain::after_message_change(&app, &state.db, convs);
     Ok(())

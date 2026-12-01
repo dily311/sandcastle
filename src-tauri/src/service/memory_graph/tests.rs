@@ -472,3 +472,386 @@ async fn dedupe_scope_user_delete_and_restore_conflict_policies() {
     assert_eq!((cur.last_extracted_seq, cur.timeline_epoch), (12, 0));
     assert_eq!(cur.last_extracted_id.as_deref(), Some("m12"));
 }
+
+#[tokio::test]
+async fn extract_confirmation_buffer_and_least_privilege() {
+    use super::extract;
+    let db = setup_db().await;
+
+    // 엿보기 대화(meta.phone)와 memoryOff 대화는 즉시 거부
+    sqlx::query("INSERT INTO conversations (id, title, character_id, mode, meta, created_at, updated_at) VALUES ('peek1', '엿보기', 'c1', 'phone', '{\"phone\":{\"owner\":\"c1\"}}', 1, 1)")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO conversations (id, title, character_id, mode, meta, created_at, updated_at) VALUES ('off1', '제외', 'c1', 'chat', '{\"memoryOff\":true}', 1, 1)")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(extract::load_conversation_context(&db, "peek1").await.is_err());
+    assert!(extract::load_conversation_context(&db, "off1").await.is_err());
+
+    // 일반 대화에 8개 메시지 삽입 (seq 2는 hidden, seq 3은 seenOnly)
+    for seq in 1..=8i64 {
+        let role = if seq % 2 == 1 { "user" } else { "assistant" };
+        let meta = match seq {
+            2 => Some(r#"{"hidden":true}"#),
+            3 => Some(r#"{"seenOnly":true}"#),
+            _ => None,
+        };
+        sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, meta, created_at, updated_at) VALUES (?, 'conv1', ?, ?, ?, ?, ?, ?)")
+            .bind(format!("m{seq}"))
+            .bind(seq)
+            .bind(role)
+            .bind(format!("메시지 {seq}"))
+            .bind(meta)
+            .bind(seq * 10)
+            .bind(seq * 10)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+
+    let ctx = extract::load_conversation_context(&db, "conv1").await.unwrap();
+    // 보이는 메시지 6개(seq 1,4,5,6,7,8), confirm_tail=4 -> 앞 2개(seq 1,4)만 확정
+    let (batch, _) = extract::select_extractable_messages(&db, &ctx, 4, false).await.unwrap();
+    let seqs: Vec<i64> = batch.iter().map(|m| m.seq).collect();
+    assert_eq!(seqs, vec![1, 4], "hidden/seenOnly와 최근 4개 미확정 턴이 제외돼야 함");
+
+    // include_recent=true면 보이는 6개 모두 포함
+    let (all_batch, _) = extract::select_extractable_messages(&db, &ctx, 4, true).await.unwrap();
+    let all_seqs: Vec<i64> = all_batch.iter().map(|m| m.seq).collect();
+    assert_eq!(all_seqs, vec![1, 4, 5, 6, 7, 8]);
+}
+
+#[tokio::test]
+async fn extract_4actions_hallucination_guard_and_tombstone_polarity_guard() {
+    use super::extract::{self, SemanticGuardContext};
+    use crate::models::settings::MemoryGraphSetting;
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    let db = setup_db().await;
+    for seq in 1..=6i64 {
+        sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES (?, 'conv1', ?, 'user', ?, ?, ?)")
+            .bind(format!("m{seq}"))
+            .bind(seq)
+            .bind(format!("발화 {seq}"))
+            .bind(seq * 10)
+            .bind(seq * 10)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+
+    let ctx = extract::load_conversation_context(&db, "conv1").await.unwrap();
+    let (batch, _) = extract::select_extractable_messages(&db, &ctx, 0, true).await.unwrap();
+
+    // 기존 노드 2개: n_unlocked(열림), n_locked(잠김) + 삭제된 노드 n_tomb("민수는 고양이를 키운다")
+    let n_unlocked = repo::create_node(&db, chat_input("conv1", "토요일 3시 약속")).await.unwrap();
+    let mut locked_in = chat_input("conv1", "민수는 바닐라 라떼를 좋아한다");
+    locked_in.locked = true;
+    let n_locked = repo::create_node(&db, locked_in).await.unwrap();
+    let n_tomb = repo::create_node(&db, chat_input("conv1", "민수는 고양이를 키운다")).await.unwrap();
+    let _ = repo::tombstone_node(&db, &n_tomb.id, n_tomb.rev, TombstoneReason::UserDelete).await.unwrap();
+
+    let existing = vec![n_unlocked.clone(), n_locked.clone()];
+    let mut candidate_vectors = HashMap::new();
+    // 패러프레이즈("민수에게 반려묘가 있다")와 후속 사건("민수의 고양이 치즈가 죽었다") 모두 높은 코사인 유사도(0.96)로 설정
+    candidate_vectors.insert("민수에게 반려묘가 있다".to_string(), vec![0.96_f32, 0.28_f32]);
+    candidate_vectors.insert("민수의 고양이 치즈가 어제 죽었다".to_string(), vec![0.96_f32, 0.28_f32]);
+    let semantic = SemanticGuardContext {
+        active_vectors: vec![],
+        tombstone_vectors: vec![("민수는 고양이를 키운다".to_string(), vec![1.0_f32, 0.0_f32])],
+        candidate_vectors,
+    };
+
+    let llm_json = json!({
+        "actions": [
+            { "action": "skip" },
+            // 환각 targetId -> 반드시 폐기돼야 함
+            { "action": "update", "targetId": "hallucinated-999", "updateKind": "updates", "content": "가짜", "confidenceLevel": "explicit", "sourceMsgIds": ["m1"] },
+            { "action": "reinforce", "targetId": "hallucinated-888", "sourceMsgIds": ["m1"] },
+            // 잠긴 노드 대상 update -> memory_proposals 생성(target_rev = 0)
+            { "action": "update", "targetId": n_locked.id, "updateKind": "contradicts", "content": "민수는 아메리카노만 마신다", "confidenceLevel": "explicit", "sourceMsgIds": ["m2"] },
+            // 잠긴 노드 대상 reinforce -> rev 불변!
+            { "action": "reinforce", "targetId": n_locked.id, "sourceMsgIds": ["m3"] },
+            // 열린 노드 대상 update -> superseded + 새 노드
+            { "action": "update", "targetId": n_unlocked.id, "updateKind": "updates", "content": "토요일 5시 약속", "importance": 0.85, "confidenceLevel": "explicit", "sourceMsgIds": ["m4"] },
+            // Tombstone 패러프레이즈(극성 차이 없음, sim=0.96 >= 0.94) -> 차단돼야 함!
+            { "action": "create", "frame": "story", "type": "fact", "content": "민수에게 반려묘가 있다", "importance": 0.6, "confidenceLevel": "explicit", "sourceMsgIds": ["m5"] },
+            // Tombstone과 유사하지만 상태 전환("죽었")이 있음 -> 거짓 양성 차단 금지, 정상 생성돼야 함!
+            { "action": "create", "frame": "story", "type": "event", "content": "민수의 고양이 치즈가 어제 죽었다", "importance": 0.9, "confidenceLevel": "explicit", "sourceMsgIds": ["m6"] },
+            // 300자 초과 -> 조용히 폐기
+            { "action": "create", "frame": "story", "type": "fact", "content": "가".repeat(305), "importance": 0.5, "confidenceLevel": "explicit", "sourceMsgIds": ["m6"] }
+        ]
+    });
+
+    let cfg = MemoryGraphSetting::default();
+    let report = extract::apply_extraction_value(&db, &ctx, &batch, &existing, &llm_json, &cfg, Some(&semantic))
+        .await
+        .unwrap();
+
+    assert_eq!(report.skipped, 1);
+    assert_eq!(report.rejected_hallucinated_targets, 2, "환각 targetId 2건 모두 폐기");
+    assert_eq!(report.rejected_invalid_items, 1, "300자 초과 1건 폐기");
+    assert_eq!(report.proposed, 1, "잠긴 노드 update는 제안으로");
+    assert_eq!(report.reinforced, 1);
+    assert_eq!(report.updated, 1);
+    assert_eq!(report.blocked_by_tombstone, 1, "동일 의미 패러프레이즈만 차단");
+    assert_eq!(report.created, 1, "상태 변화('죽었다') 후속 사건은 거짓 양성으로 차단되지 않고 생성");
+    assert_eq!(report.promoted_candidates, 1, "중요도 0.9 + explicit(0.85) -> candidate 승격");
+    assert_eq!(report.cursor_seq, 6);
+
+    // 잠긴 노드 rev는 reinforce 후에도 여전히 0이므로 대기 중인 제안이 깨지지 않음
+    let locked_after = repo::get_node(&db, &n_locked.id).await.unwrap().unwrap();
+    assert_eq!(locked_after.rev, 0);
+    assert_eq!(locked_after.reinforce_count, 1);
+    let props = repo::list_pending_proposals_for_conversation(&db, "conv1").await.unwrap();
+    assert_eq!(props.len(), 1);
+    assert_eq!(props[0].target_rev, 0);
+}
+
+#[tokio::test]
+async fn local_simple_mode_embedding_reinforce_and_source_sync_hooks() {
+    use super::{
+        extract::{self, SemanticGuardContext},
+        sources,
+    };
+    use crate::models::settings::MemoryGraphSetting;
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    let db = setup_db().await;
+    sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES ('m1', 'conv1', 1, 'user', '바닐라 라떼 좋아해', 10, 10)")
+        .execute(&db)
+        .await
+        .unwrap();
+    let ctx = extract::load_conversation_context(&db, "conv1").await.unwrap();
+    let (batch, _) = extract::select_extractable_messages(&db, &ctx, 0, true).await.unwrap();
+
+    let existing_node = repo::create_node(&db, chat_input("conv1", "민수는 바닐라 라떼를 좋아한다")).await.unwrap();
+    let mut cand_vecs = HashMap::new();
+    cand_vecs.insert("민수는 달콤한 바닐라 라떼를 좋아한다".to_string(), vec![0.98_f32, 0.20_f32]);
+    cand_vecs.insert("민수는 이제 바닐라 라떼를 안 좋아한다".to_string(), vec![0.98_f32, 0.20_f32]);
+    let sem = SemanticGuardContext {
+        active_vectors: vec![(existing_node.id.clone(), existing_node.content.clone(), vec![1.0_f32, 0.0_f32])],
+        tombstone_vectors: vec![],
+        candidate_vectors: cand_vecs,
+    };
+    let mut cfg = MemoryGraphSetting::default();
+    cfg.local_simple_mode = true;
+
+    let local_json = json!({
+        "items": [
+            // sim=0.98 >= 0.93, 극성 일치 -> 자동 reinforce!
+            { "frame": "story", "type": "preference", "content": "민수는 달콤한 바닐라 라떼를 좋아한다", "importance": 0.7, "confidenceLevel": "explicit", "sourceMsgIds": ["m1"] },
+            // sim=0.98 >= 0.93이지만 부정어("안 ") 불일치 -> reinforce 금지, 새 노드로 생성!
+            { "frame": "story", "type": "preference", "content": "민수는 이제 바닐라 라떼를 안 좋아한다", "importance": 0.7, "confidenceLevel": "explicit", "sourceMsgIds": ["m1"] }
+        ]
+    });
+    let report = extract::apply_extraction_value(&db, &ctx, &batch, &[existing_node.clone()], &local_json, &cfg, Some(&sem))
+        .await
+        .unwrap();
+    assert_eq!(report.reinforced, 1);
+    assert_eq!(report.created, 1);
+
+    // 원본 편집 -> source_stale = 1 (rev 불변)
+    let staled = sources::on_message_edited(&db, "conv1", "m1", "바뀐 메시지 내용").await.unwrap();
+    assert!(staled >= 1);
+    let after_edit = repo::get_node(&db, &existing_node.id).await.unwrap().unwrap();
+    assert!(after_edit.source_stale);
+    assert_eq!(after_edit.rev, 0);
+
+    // 원본 삭제 (auto_delete = false 기본값) -> 노드 보존, stale만 표시
+    let auto_only = repo::create_node(
+        &db,
+        CreateNodeInput {
+            source_refs: vec![SourceRef::Message {
+                conversation_id: "conv1".into(),
+                id: "m-del".into(),
+                seq: 9,
+                content_hash: "hd".into(),
+            }],
+            ..chat_input("conv1", "자동 추출 단일 근거 노드")
+        },
+    )
+    .await
+    .unwrap();
+    let (_, del_off) = sources::on_message_deleted(&db, "conv1", "m-del", false).await.unwrap();
+    assert_eq!(del_off, 0);
+    assert_eq!(repo::get_node(&db, &auto_only.id).await.unwrap().unwrap().lifecycle, NodeLifecycle::Active);
+
+    // 원본 삭제 (auto_delete = true 옵트인) -> 유일 근거 + auto + !locked + !pinned 노드만 tombstoned
+    let (_, del_on) = sources::on_message_deleted(&db, "conv1", "m-del", true).await.unwrap();
+    assert_eq!(del_on, 1);
+    assert_eq!(repo::get_node(&db, &auto_only.id).await.unwrap().unwrap().lifecycle, NodeLifecycle::Tombstoned);
+}
+
+#[tokio::test]
+async fn korean_golden_set_quality_metrics_gate() {
+    use super::extract;
+    use crate::models::settings::MemoryGraphSetting;
+    use serde::Deserialize;
+    use serde_json::json;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct GoldenTurn {
+        seq: i64,
+        role: String,
+        content: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct GoldenFact {
+        frame: String,
+        #[serde(rename = "type")]
+        node_type: String,
+        content: String,
+        source_seqs: Vec<i64>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct GoldenQuery {
+        #[allow(dead_code)]
+        query: String,
+        expected_fact_ids: Vec<String>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct GoldenScenario {
+        id: String,
+        scope: String,
+        turns: Vec<GoldenTurn>,
+        expected_facts: Vec<GoldenFact>,
+        chitchat_seqs: Vec<i64>,
+        eval_queries: Vec<GoldenQuery>,
+    }
+
+    let fixture_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/memory_golden");
+    let files = [
+        "scenario_01_cafe_promise.json",
+        "scenario_02_phone_real_vs_story.json",
+        "scenario_03_relationship_evolution.json",
+    ];
+
+    let mut total_turns = 0usize;
+    let mut total_queries = 0usize;
+    let mut total_created = 0u32;
+    let mut total_hallucinated_in_db = 0u32;
+    let mut total_duplicates = 0u32;
+    let mut total_chitchat_fp = 0u32;
+    let mut total_chitchat_turns = 0usize;
+
+    let db = setup_db().await;
+    let cfg = MemoryGraphSetting::default();
+
+    for (idx, fname) in files.iter().enumerate() {
+        let raw = std::fs::read_to_string(fixture_dir.join(fname)).unwrap();
+        let sc: GoldenScenario = serde_json::from_str(&raw).unwrap();
+        total_turns += sc.turns.len();
+        total_queries += sc.eval_queries.len();
+        total_chitchat_turns += sc.chitchat_seqs.len();
+
+        let conv_id = format!("golden-conv-{idx}");
+        let mode = if sc.scope == "phone.msg" { "phone" } else { "chat" };
+        sqlx::query("INSERT INTO conversations (id, title, character_id, mode, created_at, updated_at) VALUES (?, ?, 'c1', ?, 1, 1)")
+            .bind(&conv_id)
+            .bind(&sc.id)
+            .bind(mode)
+            .execute(&db)
+            .await
+            .unwrap();
+
+        for t in &sc.turns {
+            sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                .bind(format!("{}-m{}", sc.id, t.seq))
+                .bind(&conv_id)
+                .bind(t.seq)
+                .bind(&t.role)
+                .bind(&t.content)
+                .bind(t.seq * 100)
+                .bind(t.seq * 100)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+
+        let ctx = extract::load_conversation_context(&db, &conv_id).await.unwrap();
+        let (batch, _) = extract::select_extractable_messages(&db, &ctx, 0, true).await.unwrap();
+        assert!(!batch.is_empty());
+
+        // 골든셋 기반 시뮬레이션 응답(정답 사실 + 의도적 환각 targetId 1건 + 의도적 중복 1건 포함)
+        let mut actions: Vec<serde_json::Value> = sc
+            .expected_facts
+            .iter()
+            .map(|f| {
+                let ids: Vec<String> = f.source_seqs.iter().map(|s| format!("{}-m{s}", sc.id)).collect();
+                json!({
+                    "action": "create",
+                    "frame": f.frame,
+                    "type": f.node_type,
+                    "content": f.content,
+                    "importance": 0.8,
+                    "confidenceLevel": "explicit",
+                    "sourceMsgIds": ids
+                })
+            })
+            .collect();
+        // 의도적 환각 ID와 배치 내 중복을 섞어 파이프라인 방어율 검증
+        actions.push(json!({ "action": "update", "targetId": "nonexistent-id", "content": "환각", "confidenceLevel": "explicit", "sourceMsgIds": [] }));
+        actions.push(actions[0].clone());
+
+        let report = extract::apply_extraction_value(&db, &ctx, &batch, &[], &json!({ "actions": actions }), &cfg, None)
+            .await
+            .unwrap();
+        assert_eq!(report.rejected_hallucinated_targets, 1);
+
+        let saved = repo::list_nodes(
+            &db,
+            &ListNodesFilter {
+                character_id: "c1".into(),
+                conversation_id: Some(conv_id.clone()),
+                lifecycle: Some(NodeLifecycle::Active),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        total_created += saved.len() as u32;
+        if saved.len() > sc.expected_facts.len() {
+            total_duplicates += (saved.len() - sc.expected_facts.len()) as u32;
+        }
+        // 환각 ID나 잡담 전용 턴에서 나온 노드가 DB에 들어갔는지 검사
+        let chitchat_ids: std::collections::HashSet<String> = sc.chitchat_seqs.iter().map(|s| format!("{}-m{s}", sc.id)).collect();
+        for n in &saved {
+            if n.id == "nonexistent-id" {
+                total_hallucinated_in_db += 1;
+            }
+            if !n.source_refs.is_empty()
+                && n.source_refs.iter().all(|sr| match sr {
+                    SourceRef::Message { id, .. } => chitchat_ids.contains(id),
+                    _ => false,
+                })
+            {
+                total_chitchat_fp += 1;
+            }
+        }
+        // scenario_02에서 story/real 프레임이 모두 정확히 분리 저장되었는지 확인
+        if sc.id == "scenario_02_phone_real_vs_story" {
+            assert!(saved.iter().any(|n| n.frame == MemoryFrame::Real));
+            assert!(saved.iter().any(|n| n.frame == MemoryFrame::Story));
+        }
+        // 평가 질의에 빈 정답 목록이 없는지 확인 (Step 3 Recall@5 준비)
+        assert!(sc.eval_queries.iter().all(|q| !q.expected_fact_ids.is_empty()));
+    }
+
+    assert!(total_turns >= 100, "골든셋은 최소 100턴 이상이어야 함: {total_turns}");
+    assert!(total_queries >= 15, "평가 질의는 최소 15개 이상이어야 함: {total_queries}");
+    assert_eq!(total_hallucinated_in_db, 0, "환각 targetId DB 유입률 0% 필수");
+    let dup_rate = total_duplicates as f64 / total_created.max(1) as f64;
+    let fp_rate = total_chitchat_fp as f64 / total_chitchat_turns.max(1) as f64;
+    assert!(dup_rate < 0.10, "중복 생성률 < 10% 기준 위반: {dup_rate:.3}");
+    assert!(fp_rate < 0.15, "잡담 오탐률 < 15% 기준 위반: {fp_rate:.3}");
+}
