@@ -489,6 +489,15 @@ pub async fn delete_message(app: tauri::AppHandle, state: State<'_, AppState>, i
     // 지우기 전에 어느 대화인지 알아 둔다
     let convs = crate::service::memory::maintain::conversations_of(&state.db, std::slice::from_ref(&id)).await;
     let old = crate::db::chat_ui::get_message(&state.db, &id).await.ok();
+    let max_seq_before: Option<i64> = match &old {
+        Some(m) => sqlx::query_scalar("SELECT MAX(seq) FROM messages WHERE conversation_id = ?")
+            .bind(&m.conversation_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
     let result = conversation::delete_message(&state.db, &id).await?;
     if !result {
         return Err(AppError::not_found(format!("메시지를 찾을 수 없습니다: {id}")));
@@ -501,6 +510,26 @@ pub async fn delete_message(app: tauri::AppHandle, state: State<'_, AppState>, i
             .and_then(|s| s.0.lock().ok().map(|p| p.memory_graph.auto_delete_on_source_delete))
             .unwrap_or(false);
         let _ = crate::service::memory_graph::sources::on_message_deleted(&state.db, &conv_id, &id, auto_delete).await;
+        // 꼬리 메시지 삭제면 seq 재사용 방지를 위해 timeline_epoch += 1 + 이후 리비전 rolled_back = 1 (5-P-4)
+        if max_seq_before == Some(m.seq) {
+            let new_max: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) FROM messages WHERE conversation_id = ?")
+                .bind(&conv_id)
+                .fetch_one(&state.db)
+                .await
+                .unwrap_or(0);
+            let mode: Option<String> = sqlx::query_scalar("SELECT mode FROM conversations WHERE id = ?")
+                .bind(&conv_id)
+                .fetch_optional(&state.db)
+                .await
+                .ok()
+                .flatten();
+            let scope = if mode.as_deref() == Some("phone") {
+                crate::service::memory_graph::MemoryScope::PhoneMsg
+            } else {
+                crate::service::memory_graph::MemoryScope::Chat
+            };
+            let _ = crate::service::memory_graph::sources::on_tail_rollback(&state.db, scope, &conv_id, new_max).await;
+        }
         crate::service::chat::vars::revert_messages(&state.db, &conv_id, &[m]).await?;
     }
     crate::service::memory::maintain::after_message_change(&app, &state.db, convs);

@@ -270,3 +270,24 @@ pub async fn extract_memory_graph_now(
     crate::service::notify::task_done(&app, "기억 그래프", "기억 추출이 끝남");
     Ok(report)
 }
+
+/// 특정 기억 노드의 변경 이력(`memory_node_revisions`) 조회 (5-P-4)
+#[tauri::command]
+#[specta::specta]
+pub async fn list_memory_graph_revisions(state: State<'_, AppState>, node_id: String) -> Result<Vec<crate::service::memory_graph::MemoryNodeRevision>> {
+    repo::list_revisions(&state.db, &node_id).await
+}
+
+/// 특정 과거 리비전으로 되돌리기 (원자적 CAS, 5-P-4)
+#[tauri::command]
+#[specta::specta]
+pub async fn revert_memory_graph_node(state: State<'_, AppState>, node_id: String, expected_rev: i64, target_rev: i64) -> Result<MemoryNode> {
+    repo::revert_to_revision(&state.db, &node_id, expected_rev, target_rev).await
+}
+
+/// 파생 벡터 인덱스(`memory.db.node_vectors`)를 비우고 `app.db`에서 재구축 큐 적재 (5-P-4)
+#[tauri::command]
+#[specta::specta]
+pub async fn rebuild_memory_graph_index(state: State<'_, AppState>, store: State<'_, Arc<MemoryStore>>) -> Result<u64> {
+    crate::service::memory_graph::sync_index::reset_and_enqueue_full_rebuild(&state.db, &store).await
+}

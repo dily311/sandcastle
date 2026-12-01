@@ -260,6 +260,8 @@ pub async fn branch_conversation(state: State<'_, AppState>, id: String, message
     crate::service::summary::copy_for_branch(&state.db, &id, &new_id).await?;
     // AI 변수 (5-F-4-4-2): 분기 지점 뒤 메시지들이 바꾼 몫을 되돌린 값으로
     crate::service::chat::vars::branch_vars(&state.db, &id, &new_id, msg.seq).await?;
+    // 기억 그래프 자립 분기 복제 (5-P-4, ADR-042 결정 3): 분기점 이전 노드·출처·엣지를 local로 복제하고 커서 last_extracted_id 초기화
+    crate::service::memory_graph::branch::clone_for_branch(&state.db, &id, &new_id, msg.seq, true).await?;
     Ok(conversation::get_conversation(&state.db, &new_id).await?)
 }
 

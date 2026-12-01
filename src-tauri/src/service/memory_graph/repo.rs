@@ -16,8 +16,9 @@ use crate::error::{AppError, ErrorCode, Result};
 use super::{
     normalized_content_hash, state,
     static_block::{self, StaticMemoryChangeReason},
-    ConfidenceLevel, EdgeKind, ExtractCursor, MemoryEdge, MemoryFrame, MemoryNode, MemoryProposal, MemoryScope, MemoryTombstone, MemoryType, NodeLifecycle,
-    NodeOrigin, PromotionState, ProposalKind, ProposalStatus, RestoreConflictPolicy, SourceRef, TombstoneReason,
+    ConfidenceLevel, EdgeKind, ExtractCursor, MemoryEdge, MemoryFrame, MemoryNode, MemoryNodeRevision, MemoryProposal, MemoryScope, MemoryTombstone,
+    MemoryType, NodeLifecycle, NodeOrigin, OutboxOp, PromotionState, ProposalKind, ProposalStatus, RestoreConflictPolicy, RevisionActor, RevisionEventKind,
+    SourceRef, TombstoneReason,
 };
 
 fn notify_static_if_relevant(node: &MemoryNode, was_static: bool, reason: StaticMemoryChangeReason) {
@@ -239,6 +240,186 @@ async fn fetch_node_tx(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<Opt
     Ok(Some(row_to_node(&r, sources)?))
 }
 
+pub(crate) async fn fetch_node_tx_pub(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<Option<MemoryNode>> {
+    fetch_node_tx(tx, id).await
+}
+
+/// 리비전 `before_json`/`after_json`용 정식 노드 스냅샷 직렬화 (`baseline_backfill` SQL과 동일한 camelCase 키 구조)
+pub fn node_snapshot_json(n: &MemoryNode) -> String {
+    serde_json::json!({
+        "id": n.id,
+        "characterId": n.character_id,
+        "personaId": n.persona_id,
+        "conversationId": n.conversation_id,
+        "gameSessionId": n.game_session_id,
+        "originScope": n.origin_scope.as_str(),
+        "frame": n.frame.as_str(),
+        "dedupeKey": n.dedupe_key,
+        "lifecycle": n.lifecycle.as_str(),
+        "supersededBy": n.superseded_by,
+        "promotion": n.promotion.as_str(),
+        "nodeType": n.node_type.as_str(),
+        "content": n.content,
+        "keywords": n.keywords,
+        "createdSourceSeq": n.created_source_seq,
+        "importance": n.importance,
+        "confidenceLevel": n.confidence_level.as_str(),
+        "confidence": n.confidence,
+        "validFromReal": n.valid_from_real,
+        "validUntilReal": n.valid_until_real,
+        "validFromStory": n.valid_from_story,
+        "validUntilStory": n.valid_until_story,
+        "expiresAtReal": n.expires_at_real,
+        "decay": n.decay,
+        "pinned": n.pinned,
+        "locked": n.locked,
+        "origin": n.origin.as_str(),
+        "rev": n.rev,
+        "prevContent": n.prev_content,
+    })
+    .to_string()
+}
+
+/// 변경 이력 4컬럼 시간축 계산: 수동 편집/핀/잠금도 노드가 속한 대화/게임 세션의 현재 최신 `seq`와 `timeline_epoch`를 상속한다.
+async fn resolve_time_axis_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    node: &MemoryNode,
+    explicit_seq: Option<i64>,
+) -> Result<(MemoryScope, String, i64, Option<i64>)> {
+    match node.origin_scope {
+        MemoryScope::Chat | MemoryScope::PhoneMsg => {
+            let cid = node.conversation_id.clone().unwrap_or_default();
+            let epoch: i64 = sqlx::query_scalar("SELECT timeline_epoch FROM memory_extract_cursors WHERE scope = ?1 AND owner_key = ?2")
+                .bind(node.origin_scope.as_str())
+                .bind(&cid)
+                .fetch_optional(&mut **tx)
+                .await?
+                .unwrap_or(0);
+            let seq = match explicit_seq {
+                Some(s) => s.max(0),
+                None => {
+                    let max_msg_seq: Option<i64> = sqlx::query_scalar("SELECT MAX(seq) FROM messages WHERE conversation_id = ?")
+                        .bind(&cid)
+                        .fetch_optional(&mut **tx)
+                        .await?
+                        .flatten();
+                    max_msg_seq.or(node.created_source_seq).unwrap_or(0).max(0)
+                }
+            };
+            Ok((node.origin_scope, cid, epoch, Some(seq)))
+        }
+        MemoryScope::Game => {
+            let sid = node.game_session_id.clone().unwrap_or_default();
+            let epoch: i64 = sqlx::query_scalar("SELECT timeline_epoch FROM memory_extract_cursors WHERE scope = 'game' AND owner_key = ?1")
+                .bind(&sid)
+                .fetch_optional(&mut **tx)
+                .await?
+                .unwrap_or(0);
+            let seq = match explicit_seq {
+                Some(s) => s.max(0),
+                None => {
+                    let head_seq: Option<i64> = sqlx::query_scalar("SELECT head_seq FROM game_player_sessions WHERE id = ?")
+                        .bind(&sid)
+                        .fetch_optional(&mut **tx)
+                        .await?;
+                    head_seq.or(node.created_source_seq).unwrap_or(0).max(0)
+                }
+            };
+            Ok((MemoryScope::Game, sid, epoch, Some(seq)))
+        }
+        MemoryScope::PhoneSns => Ok((MemoryScope::PhoneSns, String::new(), 0, None)),
+    }
+}
+
+async fn record_revision_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    before: Option<&MemoryNode>,
+    after: &MemoryNode,
+    event_kind: RevisionEventKind,
+    actor: RevisionActor,
+    explicit_seq: Option<i64>,
+    reason: Option<&str>,
+    now: i64,
+) -> Result<()> {
+    let (scope, container_id, timeline_epoch, source_seq) = resolve_time_axis_tx(tx, after, explicit_seq).await?;
+    let before_json = before.map(node_snapshot_json);
+    let after_json = node_snapshot_json(after);
+    sqlx::query(
+        "INSERT INTO memory_node_revisions (
+           id, node_id, rev, event_kind, actor,
+           source_scope, source_container_id, timeline_epoch, rolled_back, source_seq,
+           before_json, after_json, reason, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&after.id)
+    .bind(after.rev)
+    .bind(event_kind.as_str())
+    .bind(actor.as_str())
+    .bind(scope.as_str())
+    .bind(&container_id)
+    .bind(timeline_epoch)
+    .bind(source_seq)
+    .bind(before_json)
+    .bind(&after_json)
+    .bind(reason)
+    .bind(now)
+    .bind(now)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn enqueue_outbox_tx(tx: &mut Transaction<'_, Sqlite>, node_id: &str, op: OutboxOp, content_hash: Option<&str>, now: i64) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO memory_vector_outbox (node_id, op, content_hash, status, attempts, last_error, created_at, updated_at)
+         VALUES (?, ?, ?, 'pending', 0, NULL, ?, ?)",
+    )
+    .bind(node_id)
+    .bind(op.as_str())
+    .bind(content_hash)
+    .bind(now)
+    .bind(now)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn copy_sources_to_tombstone_tx(tx: &mut Transaction<'_, Sqlite>, tombstone_id: &str, node_id: &str, now: i64) -> Result<()> {
+    let rows = sqlx::query(
+        "SELECT source_kind, container_id, source_id, source_seq, content_hash
+         FROM memory_node_sources
+         WHERE node_id = ?",
+    )
+    .bind(node_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for r in rows {
+        let kind: String = r.try_get("source_kind")?;
+        let container_id: String = r.try_get("container_id")?;
+        let source_id: String = r.try_get("source_id")?;
+        let source_seq: Option<i64> = r.try_get("source_seq")?;
+        let content_hash: String = r.try_get("content_hash")?;
+        sqlx::query(
+            "INSERT INTO memory_tombstone_sources
+             (id, tombstone_id, source_kind, container_id, source_id, source_seq, content_hash, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(tombstone_id)
+        .bind(&kind)
+        .bind(&container_id)
+        .bind(&source_id)
+        .bind(source_seq)
+        .bind(&content_hash)
+        .bind(now)
+        .bind(now)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
 async fn insert_node_tx(tx: &mut Transaction<'_, Sqlite>, input: &CreateNodeInput, now: i64) -> Result<MemoryNode> {
     let id = Uuid::new_v4().to_string();
     let content = input.content.trim();
@@ -298,9 +479,17 @@ async fn insert_node_tx(tx: &mut Transaction<'_, Sqlite>, input: &CreateNodeInpu
     .await?;
 
     insert_sources(tx, &id, &input.source_refs, now).await?;
-    fetch_node_tx(tx, &id)
+    let created = fetch_node_tx(tx, &id)
         .await?
-        .ok_or_else(|| AppError::internal("방금 생성한 기억 노드를 읽지 못함"))
+        .ok_or_else(|| AppError::internal("방금 생성한 기억 노드를 읽지 못함"))?;
+    let actor = match input.origin {
+        NodeOrigin::User => RevisionActor::User,
+        NodeOrigin::Auto => RevisionActor::Auto,
+    };
+    record_revision_tx(tx, None, &created, RevisionEventKind::Created, actor, input.created_source_seq, None, now).await?;
+    let hash = normalized_content_hash(&created.content);
+    enqueue_outbox_tx(tx, &created.id, OutboxOp::Upsert, Some(&hash), now).await?;
+    Ok(created)
 }
 
 /// 대상 노드의 의미적 버전이 바뀌었을 때 대기 중인 제안들을 `stale`로 전환한다
@@ -419,6 +608,9 @@ pub async fn edit_node(db: &SqlitePool, input: EditNodeInput) -> Result<MemoryNo
     let updated = fetch_node_tx(&mut tx, &input.node_id)
         .await?
         .ok_or_else(|| AppError::internal("수정한 기억 노드를 읽지 못함"))?;
+    record_revision_tx(&mut tx, Some(&cur), &updated, RevisionEventKind::Edited, RevisionActor::User, None, None, now).await?;
+    let hash = normalized_content_hash(&updated.content);
+    enqueue_outbox_tx(&mut tx, &updated.id, OutboxOp::Upsert, Some(&hash), now).await?;
     tx.commit().await?;
     let was_static = cur.pinned || cur.promotion == PromotionState::Shared;
     let reason = if cur.pinned != updated.pinned {
@@ -462,6 +654,19 @@ pub async fn undo_edit(db: &SqlitePool, node_id: &str, expected_rev: i64) -> Res
     let updated = fetch_node_tx(&mut tx, node_id)
         .await?
         .ok_or_else(|| AppError::internal("되돌린 기억 노드를 읽지 못함"))?;
+    record_revision_tx(
+        &mut tx,
+        Some(&cur),
+        &updated,
+        RevisionEventKind::Reverted,
+        RevisionActor::User,
+        None,
+        Some("undo_edit"),
+        now,
+    )
+    .await?;
+    let hash = normalized_content_hash(&updated.content);
+    enqueue_outbox_tx(&mut tx, &updated.id, OutboxOp::Upsert, Some(&hash), now).await?;
     tx.commit().await?;
     let was_static = cur.pinned || cur.promotion == PromotionState::Shared;
     notify_static_if_relevant(&updated, was_static, StaticMemoryChangeReason::NodeEdited);
@@ -558,6 +763,19 @@ pub async fn supersede_node(db: &SqlitePool, input: SupersedeInput) -> Result<(M
     let old_after = fetch_node_tx(&mut tx, &old.id)
         .await?
         .ok_or_else(|| AppError::internal("대체된 노드를 읽지 못함"))?;
+    let actor = if input.by_user { RevisionActor::User } else { RevisionActor::Auto };
+    record_revision_tx(
+        &mut tx,
+        Some(&old),
+        &old_after,
+        RevisionEventKind::Superseded,
+        actor,
+        input.new_node.created_source_seq,
+        Some(input.edge_kind.as_str()),
+        now,
+    )
+    .await?;
+    enqueue_outbox_tx(&mut tx, &old_after.id, OutboxOp::Delete, None, now).await?;
     tx.commit().await?;
     let was_static = old.pinned || old.promotion == PromotionState::Shared || created.pinned;
     notify_static_if_relevant(&old_after, was_static, StaticMemoryChangeReason::NodeEdited);
@@ -730,6 +948,18 @@ pub async fn accept_proposal(db: &SqlitePool, proposal_id: &str) -> Result<(Memo
     let target_after = fetch_node_tx(&mut tx, &target.id)
         .await?
         .ok_or_else(|| AppError::internal("대체된 대상 노드를 읽지 못함"))?;
+    record_revision_tx(
+        &mut tx,
+        Some(&target),
+        &target_after,
+        RevisionEventKind::Superseded,
+        RevisionActor::User,
+        None,
+        Some("proposal_accepted"),
+        now,
+    )
+    .await?;
+    enqueue_outbox_tx(&mut tx, &target_after.id, OutboxOp::Delete, None, now).await?;
     tx.commit().await?;
     let was_static = target.pinned || target.promotion == PromotionState::Shared || created.pinned;
     notify_static_if_relevant(&target_after, was_static, StaticMemoryChangeReason::NodeEdited);
@@ -789,6 +1019,13 @@ pub async fn set_promotion(db: &SqlitePool, node_id: &str, expected_rev: i64, ta
     let updated = fetch_node_tx(&mut tx, node_id)
         .await?
         .ok_or_else(|| AppError::internal("승격 변경 노드를 읽지 못함"))?;
+    let ev = match next {
+        PromotionState::Demoted | PromotionState::Local if cur.promotion == PromotionState::Shared => RevisionEventKind::Demoted,
+        PromotionState::Demoted => RevisionEventKind::Demoted,
+        _ => RevisionEventKind::Promoted,
+    };
+    let actor = if by_user { RevisionActor::User } else { RevisionActor::Auto };
+    record_revision_tx(&mut tx, Some(&cur), &updated, ev, actor, None, Some(next.as_str()), now).await?;
     tx.commit().await?;
     if next == PromotionState::Shared && cur.promotion != PromotionState::Shared {
         notify_static_if_relevant(&updated, true, StaticMemoryChangeReason::SharedPromoted);
@@ -848,10 +1085,27 @@ pub async fn tombstone_node(db: &SqlitePool, node_id: &str, expected_rev: i64, r
     .execute(&mut *tx)
     .await?;
 
+    copy_sources_to_tombstone_tx(&mut tx, &tomb_id, node_id, now).await?;
     mark_pending_proposals_stale(&mut tx, node_id, now).await?;
     let node_after = fetch_node_tx(&mut tx, node_id)
         .await?
         .ok_or_else(|| AppError::internal("삭제한 노드를 읽지 못함"))?;
+    let actor = match reason {
+        TombstoneReason::UserDelete => RevisionActor::User,
+        TombstoneReason::SourceDeletedAuto | TombstoneReason::GameRollback => RevisionActor::System,
+    };
+    record_revision_tx(
+        &mut tx,
+        Some(&cur),
+        &node_after,
+        RevisionEventKind::Tombstoned,
+        actor,
+        None,
+        Some(reason.as_str()),
+        now,
+    )
+    .await?;
+    enqueue_outbox_tx(&mut tx, &node_after.id, OutboxOp::MarkTombstone, Some(&hash), now).await?;
     let tomb = MemoryTombstone {
         id: tomb_id,
         node_id: cur.id,
@@ -944,6 +1198,7 @@ pub async fn restore_node(db: &SqlitePool, node_id: &str, expected_rev: i64, con
                         });
                     }
                     RestoreConflictPolicy::ReplaceExisting => {
+                        let existing_before = fetch_node_tx(&mut tx, &existing_id).await?;
                         sqlx::query(
                             "UPDATE memory_nodes
                              SET lifecycle = 'superseded',
@@ -960,6 +1215,20 @@ pub async fn restore_node(db: &SqlitePool, node_id: &str, expected_rev: i64, con
                         .execute(&mut *tx)
                         .await?;
                         insert_edge_tx(&mut tx, node_id, &existing_id, EdgeKind::Updates, 1.0, NodeOrigin::User, now).await?;
+                        if let (Some(eb), Some(ea)) = (existing_before.as_ref(), fetch_node_tx(&mut tx, &existing_id).await?.as_ref()) {
+                            record_revision_tx(
+                                &mut tx,
+                                Some(eb),
+                                ea,
+                                RevisionEventKind::Superseded,
+                                RevisionActor::User,
+                                None,
+                                Some("restore_replace_existing"),
+                                now,
+                            )
+                            .await?;
+                            enqueue_outbox_tx(&mut tx, &ea.id, OutboxOp::Delete, None, now).await?;
+                        }
                     }
                 }
             }
@@ -1004,6 +1273,24 @@ pub async fn restore_node(db: &SqlitePool, node_id: &str, expected_rev: i64, con
     let restored = fetch_node_tx(&mut tx, node_id)
         .await?
         .ok_or_else(|| AppError::internal("복원한 노드를 읽지 못함"))?;
+    record_revision_tx(
+        &mut tx,
+        Some(&cur),
+        &restored,
+        RevisionEventKind::Restored,
+        RevisionActor::User,
+        None,
+        None,
+        now,
+    )
+    .await?;
+    let op = if restored.lifecycle == NodeLifecycle::Active {
+        OutboxOp::MarkNode
+    } else {
+        OutboxOp::Delete
+    };
+    let hash = normalized_content_hash(&restored.content);
+    enqueue_outbox_tx(&mut tx, &restored.id, op, Some(&hash), now).await?;
     tx.commit().await?;
     if restored.lifecycle == NodeLifecycle::Active && (restored.pinned || restored.promotion == PromotionState::Shared) {
         notify_static_if_relevant(&restored, true, StaticMemoryChangeReason::SnapshotChanged);
@@ -1040,6 +1327,19 @@ pub async fn reactivate_superseded(db: &SqlitePool, node_id: &str, expected_rev:
     let updated = fetch_node_tx(&mut tx, node_id)
         .await?
         .ok_or_else(|| AppError::internal("재활성화한 노드를 읽지 못함"))?;
+    record_revision_tx(
+        &mut tx,
+        Some(&cur),
+        &updated,
+        RevisionEventKind::Restored,
+        RevisionActor::User,
+        None,
+        Some("reactivated"),
+        now,
+    )
+    .await?;
+    let hash = normalized_content_hash(&updated.content);
+    enqueue_outbox_tx(&mut tx, &updated.id, OutboxOp::MarkNode, Some(&hash), now).await?;
     tx.commit().await?;
     if updated.pinned || updated.promotion == PromotionState::Shared {
         notify_static_if_relevant(&updated, true, StaticMemoryChangeReason::SnapshotChanged);
@@ -1187,6 +1487,19 @@ pub async fn upsert_dedupe_node(db: &SqlitePool, input: CreateNodeInput) -> Resu
     let updated = fetch_node_tx(&mut tx, &cur.id)
         .await?
         .ok_or_else(|| AppError::internal("갱신한 dedupe 노드를 읽지 못함"))?;
+    record_revision_tx(
+        &mut tx,
+        Some(&cur),
+        &updated,
+        RevisionEventKind::Edited,
+        RevisionActor::Auto,
+        input.created_source_seq,
+        Some("dedupe_upsert"),
+        now,
+    )
+    .await?;
+    let hash = normalized_content_hash(&updated.content);
+    enqueue_outbox_tx(&mut tx, &updated.id, OutboxOp::Upsert, Some(&hash), now).await?;
     tx.commit().await?;
     let was_static = cur.pinned || cur.promotion == PromotionState::Shared;
     notify_static_if_relevant(&updated, was_static, StaticMemoryChangeReason::NodeEdited);
@@ -1354,6 +1667,17 @@ pub async fn set_flags(db: &SqlitePool, node_id: &str, expected_rev: i64, pinned
     let updated = fetch_node_tx(&mut tx, node_id)
         .await?
         .ok_or_else(|| AppError::internal("플래그를 바꾼 노드를 읽지 못함"))?;
+    record_revision_tx(
+        &mut tx,
+        Some(&cur),
+        &updated,
+        RevisionEventKind::Edited,
+        RevisionActor::User,
+        None,
+        Some("flags_changed"),
+        now,
+    )
+    .await?;
     tx.commit().await?;
     if cur.pinned != updated.pinned {
         notify_static_if_relevant(&updated, cur.pinned, StaticMemoryChangeReason::PinnedChanged);
@@ -1395,4 +1719,124 @@ pub async fn list_pending_proposals_for_conversation(db: &SqlitePool, conversati
     }
     tx.commit().await?;
     Ok(out)
+}
+
+/// 특정 노드의 전체 변경 이력(`memory_node_revisions`)을 `rev ASC` 순으로 조회
+pub async fn list_revisions(db: &SqlitePool, node_id: &str) -> Result<Vec<MemoryNodeRevision>> {
+    let rows = sqlx::query("SELECT * FROM memory_node_revisions WHERE node_id = ? ORDER BY rev ASC")
+        .bind(node_id)
+        .fetch_all(db)
+        .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let ev_s: String = r.try_get("event_kind")?;
+        let actor_s: String = r.try_get("actor")?;
+        let scope_s: String = r.try_get("source_scope")?;
+        out.push(MemoryNodeRevision {
+            id: r.try_get("id")?,
+            node_id: r.try_get("node_id")?,
+            rev: r.try_get("rev")?,
+            event_kind: RevisionEventKind::parse(&ev_s).ok_or_else(|| AppError::internal(format!("알 수 없는 event_kind: {ev_s}")))?,
+            actor: RevisionActor::parse(&actor_s).ok_or_else(|| AppError::internal(format!("알 수 없는 actor: {actor_s}")))?,
+            source_scope: MemoryScope::parse(&scope_s).ok_or_else(|| AppError::internal(format!("알 수 없는 source_scope: {scope_s}")))?,
+            source_container_id: r.try_get("source_container_id")?,
+            timeline_epoch: r.try_get("timeline_epoch")?,
+            rolled_back: r.try_get::<i64, _>("rolled_back")? != 0,
+            source_seq: r.try_get("source_seq")?,
+            before_json: r.try_get("before_json")?,
+            after_json: r.try_get("after_json")?,
+            reason: r.try_get("reason")?,
+            created_at: r.try_get("created_at")?,
+            updated_at: r.try_get("updated_at")?,
+        });
+    }
+    Ok(out)
+}
+
+/// 특정 과거 리비전(`target_rev`)의 스냅샷 내용으로 되돌리기 (원자적 CAS로 `rev += 1`, `event_kind = 'reverted'`)
+pub async fn revert_to_revision(db: &SqlitePool, node_id: &str, expected_rev: i64, target_rev: i64) -> Result<MemoryNode> {
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let Some(cur) = fetch_node_tx(&mut tx, node_id).await? else {
+        return Err(rev_conflict_err(node_id, expected_rev, None));
+    };
+    if cur.lifecycle == NodeLifecycle::Tombstoned {
+        return Err(AppError::validation("삭제된 노드는 되돌릴 수 없음 — 먼저 복원하세요", None));
+    }
+    let after_json: Option<String> = sqlx::query_scalar("SELECT after_json FROM memory_node_revisions WHERE node_id = ?1 AND rev = ?2")
+        .bind(node_id)
+        .bind(target_rev)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(after_json) = after_json else {
+        return Err(AppError::not_found(format!("리비전 rev={target_rev}을 찾을 수 없음")));
+    };
+    let v: serde_json::Value = serde_json::from_str(&after_json).map_err(|e| AppError::internal(format!("리비전 스냅샷 파싱 실패: {e}")))?;
+    let content = v
+        .get("content")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::internal("리비전 스냅샷에 content가 없음"))?;
+    let kw_json = if let Some(arr) = v.get("keywords").and_then(serde_json::Value::as_array) {
+        serde_json::to_string(arr).unwrap_or_else(|_| "[]".into())
+    } else if let Some(raw) = v.get("keywordsJson").and_then(serde_json::Value::as_str) {
+        raw.to_string()
+    } else {
+        "[]".into()
+    };
+    let pinned = match v.get("pinned") {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+        _ => cur.pinned,
+    };
+    let locked = match v.get("locked") {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+        _ => cur.locked,
+    };
+
+    let now = now_ms();
+    let r = sqlx::query(
+        "UPDATE memory_nodes
+         SET content = ?, prev_content = ?, keywords_json = ?, pinned = ?, locked = ?, rev = rev + 1, updated_at = ?
+         WHERE id = ? AND rev = ?",
+    )
+    .bind(content)
+    .bind(&cur.content)
+    .bind(&kw_json)
+    .bind(i64::from(pinned))
+    .bind(i64::from(locked))
+    .bind(now)
+    .bind(node_id)
+    .bind(expected_rev)
+    .execute(&mut *tx)
+    .await?;
+    if r.rows_affected() == 0 {
+        let actual: Option<i64> = sqlx::query_scalar("SELECT rev FROM memory_nodes WHERE id = ?")
+            .bind(node_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        return Err(rev_conflict_err(node_id, expected_rev, actual));
+    }
+    mark_pending_proposals_stale(&mut tx, node_id, now).await?;
+    let updated = fetch_node_tx(&mut tx, node_id)
+        .await?
+        .ok_or_else(|| AppError::internal("되돌린 노드를 읽지 못함"))?;
+    record_revision_tx(
+        &mut tx,
+        Some(&cur),
+        &updated,
+        RevisionEventKind::Reverted,
+        RevisionActor::User,
+        None,
+        Some(&format!("revert_to_rev:{target_rev}")),
+        now,
+    )
+    .await?;
+    let hash = normalized_content_hash(&updated.content);
+    enqueue_outbox_tx(&mut tx, &updated.id, OutboxOp::Upsert, Some(&hash), now).await?;
+    tx.commit().await?;
+    let was_static = cur.pinned || cur.promotion == PromotionState::Shared;
+    notify_static_if_relevant(&updated, was_static, StaticMemoryChangeReason::NodeEdited);
+    Ok(updated)
 }

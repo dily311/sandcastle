@@ -371,6 +371,20 @@ pub async fn move_to_trash(db: &SqlitePool, base: &Path, kind: TrashKind, id: &s
                 .await?;
         }
     }
+    // 함께 지워진 기억 노드는 memory.db 파생 벡터도 정리되도록 Outbox에 delete 적재 (5-P-4)
+    for r in snap.rows.iter().filter(|r| r.table == "memory_nodes") {
+        if let Some(node_id) = r.values.get("id").and_then(Value::as_str) {
+            sqlx::query(
+                "INSERT INTO memory_vector_outbox (node_id, op, content_hash, status, attempts, last_error, created_at, updated_at)
+                 VALUES (?, 'delete', NULL, 'pending', 0, NULL, ?, ?)",
+            )
+            .bind(node_id)
+            .bind(deleted_at)
+            .bind(deleted_at)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
     sqlx::query("INSERT INTO trash_items (id, kind, item_id, label, payload, files, size, row_count, deleted_at) VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?)")
         .bind(&trash_id)
         .bind(kind.to_string())
@@ -552,6 +566,35 @@ pub async fn restore(db: &SqlitePool, base: &Path, trash_id: &str) -> Result<Tra
             format!("연결된 항목이 없어 되살릴 수 없음 ({}) — 먼저 그 항목을 되살리세요", missing.join(", ")),
             None,
         ));
+    }
+    // 복원된 기억 노드는 memory.db 파생 벡터가 다시 동기화되도록 Outbox에 적재 (5-P-4)
+    for r in snap.rows.iter().filter(|r| r.table == "memory_nodes") {
+        if let Some(node_id) = r.values.get("id").and_then(Value::as_str) {
+            let lc = r.values.get("lifecycle").and_then(Value::as_str).unwrap_or("active");
+            let op = match lc {
+                "active" => Some("upsert"),
+                "tombstoned" => Some("mark_tombstone"),
+                _ => None,
+            };
+            if let Some(op) = op {
+                let hash = r
+                    .values
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .map(crate::service::memory_graph::normalized_content_hash);
+                sqlx::query(
+                    "INSERT INTO memory_vector_outbox (node_id, op, content_hash, status, attempts, last_error, created_at, updated_at)
+                     VALUES (?, ?, ?, 'pending', 0, NULL, ?, ?)",
+                )
+                .bind(node_id)
+                .bind(op)
+                .bind(hash)
+                .bind(now)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
     }
     sqlx::query("DELETE FROM trash_items WHERE id = ?").bind(trash_id).execute(&mut *tx).await?;
     tx.commit().await?;

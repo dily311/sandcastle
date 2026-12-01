@@ -86,3 +86,47 @@ pub async fn on_message_deleted(db: &SqlitePool, conversation_id: &str, message_
 
     Ok((staled, deleted))
 }
+
+/// 대화 꼬리 메시지 삭제(또는 게임 세션 롤백)로 `seq` 재사용 가능성이 생겼을 때 호출 (5-P-4, ADR-042):
+/// - `memory_extract_cursors.timeline_epoch += 1` (중간 메시지 삭제에서는 호출하지 않는다!)
+/// - `last_extracted_seq`가 `new_max_seq`보다 크면 `new_max_seq`로 내리고 `last_extracted_id = NULL` 초기화.
+/// - `memory_node_revisions`에서 `source_container_id = container_id AND source_seq > new_max_seq`인 이력을 `rolled_back = 1` 표시.
+pub async fn on_tail_rollback(db: &SqlitePool, scope: super::MemoryScope, container_id: &str, new_max_seq: i64) -> Result<u64> {
+    let now = Utc::now().timestamp_millis();
+    let clamped = new_max_seq.max(0);
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+
+    // 커서가 있으면 epoch + 1, 없으면 epoch = 1로 생성
+    sqlx::query(
+        "INSERT INTO memory_extract_cursors (scope, owner_key, timeline_epoch, last_extracted_seq, last_extracted_id, last_extracted_at, updated_at)
+         VALUES (?1, ?2, 1, 0, NULL, ?3, ?3)
+         ON CONFLICT(scope, owner_key) DO UPDATE SET
+           timeline_epoch = memory_extract_cursors.timeline_epoch + 1,
+           last_extracted_seq = CASE WHEN memory_extract_cursors.last_extracted_seq > ?4 THEN ?4 ELSE memory_extract_cursors.last_extracted_seq END,
+           last_extracted_id = CASE WHEN memory_extract_cursors.last_extracted_seq > ?4 THEN NULL ELSE memory_extract_cursors.last_extracted_id END,
+           updated_at = ?3",
+    )
+    .bind(scope.as_str())
+    .bind(container_id)
+    .bind(now)
+    .bind(clamped)
+    .execute(&mut *tx)
+    .await?;
+
+    let r = sqlx::query(
+        "UPDATE memory_node_revisions
+         SET rolled_back = 1, updated_at = ?1
+         WHERE source_container_id = ?2
+           AND source_seq IS NOT NULL
+           AND source_seq > ?3
+           AND rolled_back = 0",
+    )
+    .bind(now)
+    .bind(container_id)
+    .bind(clamped)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(r.rows_affected())
+}

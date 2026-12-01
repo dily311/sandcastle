@@ -1181,3 +1181,475 @@ async fn golden_set_recall_at_5_meets_80_percent_threshold() {
         recall_at_5 * 100.0
     );
 }
+
+#[tokio::test]
+async fn revisions_invariant_backfill_and_revert_history() {
+    use super::{RevisionEventKind, SourceRef};
+
+    let db = setup_db().await;
+    sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES ('m1', 'conv1', 1, 'user', '안녕', 10, 10)")
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let n0 = repo::create_node(&db, chat_input("conv1", "초기 기억")).await.unwrap();
+    assert_eq!(n0.rev, 0);
+
+    let n1 = repo::edit_node(
+        &db,
+        EditNodeInput {
+            node_id: n0.id.clone(),
+            expected_rev: n0.rev,
+            content: "수정된 기억".into(),
+            keywords: None,
+            pinned: None,
+            locked: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(n1.rev, 1);
+
+    let n2 = repo::set_flags(&db, &n1.id, n1.rev, Some(true), None).await.unwrap();
+    assert_eq!(n2.rev, 2);
+
+    let n3 = repo::set_promotion(&db, &n2.id, n2.rev, PromotionState::Shared, true).await.unwrap();
+    assert_eq!(n3.rev, 3);
+
+    // reinforce는 rev를 올리지 않으며 새 revision을 추가하지 않는다!
+    let n3_reinf = repo::reinforce_node(
+        &db,
+        &n3.id,
+        &[SourceRef::Message {
+            conversation_id: "conv1".into(),
+            id: "m1".into(),
+            seq: 1,
+            content_hash: "h2".into(),
+        }],
+    )
+    .await
+    .unwrap();
+    assert_eq!(n3_reinf.rev, 3);
+
+    let revs = repo::list_revisions(&db, &n3.id).await.unwrap();
+    assert_eq!(revs.len(), 4);
+    assert_eq!(revs.last().unwrap().rev, n3_reinf.rev, "memory_nodes.rev == MAX(revision.rev) 불변식");
+    assert_eq!(revs[0].event_kind, RevisionEventKind::Created);
+    assert_eq!(revs[1].event_kind, RevisionEventKind::Edited);
+    assert_eq!(revs[3].event_kind, RevisionEventKind::Promoted);
+
+    // rev 0으로 되돌리기 -> rev = 4, event_kind = reverted
+    let n4 = repo::revert_to_revision(&db, &n3.id, n3_reinf.rev, 0).await.unwrap();
+    assert_eq!(n4.rev, 4);
+    assert_eq!(n4.content, "초기 기억");
+    let revs2 = repo::list_revisions(&db, &n4.id).await.unwrap();
+    assert_eq!(revs2.last().unwrap().rev, 4);
+    assert_eq!(revs2.last().unwrap().event_kind, RevisionEventKind::Reverted);
+
+    // Step 1~3 업그레이드 시나리오: 이력이 비어 있는 기존 노드(rev=3)에 baseline_backfill 1건만 생성되어 불변식 복구
+    let legacy_id = "legacy-node-rev3";
+    sqlx::query(
+        "INSERT INTO memory_nodes (
+           id, character_id, persona_id, conversation_id, game_session_id,
+           origin_scope, frame, dedupe_key, lifecycle, superseded_by, promotion, source_stale,
+           node_type, content, keywords_json, created_source_seq, importance, confidence_level, confidence, reinforce_count,
+           decay, pinned, locked, origin, rev, created_at, updated_at, recall_count
+         ) VALUES (?, 'c1', 'p1', 'conv1', NULL, 'chat', 'story', NULL, 'active', NULL, 'local', 0,
+                   'fact', '레거시 기억', '[]', 1, 0.5, 'explicit', 0.85, 0, 0.03, 0, 0, 'auto', 3, 10, 20, 0)",
+    )
+    .bind(legacy_id)
+    .execute(&db)
+    .await
+    .unwrap();
+    // 146 마이그레이션의 백필 INSERT 실행 시뮬레이션
+    sqlx::query(
+        "INSERT OR IGNORE INTO memory_node_revisions (
+           id, node_id, rev, event_kind, actor,
+           source_scope, source_container_id, timeline_epoch, rolled_back, source_seq,
+           before_json, after_json, reason, created_at, updated_at
+         )
+         SELECT 'backfill-' || n.id || '-' || n.rev, n.id, n.rev, 'baseline_backfill', 'system',
+                n.origin_scope, COALESCE(n.conversation_id, ''), 0, 0, COALESCE(n.created_source_seq, 0),
+                NULL, json_object('id', n.id, 'content', n.content, 'rev', n.rev), 'step4_baseline_backfill', n.updated_at, n.updated_at
+         FROM memory_nodes n WHERE n.id = ?",
+    )
+    .bind(legacy_id)
+    .execute(&db)
+    .await
+    .unwrap();
+    let legacy_revs = repo::list_revisions(&db, legacy_id).await.unwrap();
+    assert_eq!(legacy_revs.len(), 1, "과거 rev 0..2를 소급 복원하지 않고 현재 rev 스냅샷 1건만 백필");
+    assert_eq!(legacy_revs[0].rev, 3);
+    assert_eq!(legacy_revs[0].event_kind, RevisionEventKind::BaselineBackfill);
+}
+
+#[tokio::test]
+async fn tail_rollback_bumps_timeline_epoch_and_marks_rolled_back() {
+    use super::sources;
+
+    let db = setup_db().await;
+    for seq in 1..=5i64 {
+        sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES (?, 'conv1', ?, 'user', ?, ?, ?)")
+            .bind(format!("m{seq}"))
+            .bind(seq)
+            .bind(format!("메시지 {seq}"))
+            .bind(seq * 10)
+            .bind(seq * 10)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let _ = repo::advance_cursor(&db, MemoryScope::Chat, "conv1", 5, Some("m5")).await.unwrap();
+
+    // seq 3 시점 생성 -> seq 5 시점 수정
+    let mut input = chat_input("conv1", "3턴 기억");
+    input.created_source_seq = Some(3);
+    let n0 = repo::create_node(&db, input).await.unwrap();
+    let n1 = repo::edit_node(
+        &db,
+        EditNodeInput {
+            node_id: n0.id.clone(),
+            expected_rev: n0.rev,
+            content: "5턴에서 바뀐 기억".into(),
+            keywords: None,
+            pinned: None,
+            locked: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // 꼬리 메시지(seq=5) 삭제 시뮬레이션 -> new_max_seq = 4
+    let marked = sources::on_tail_rollback(&db, MemoryScope::Chat, "conv1", 4).await.unwrap();
+    assert_eq!(marked, 1, "seq > 4인 리비전 1건이 rolled_back=1로 표시");
+
+    let cur = repo::get_cursor(&db, MemoryScope::Chat, "conv1").await.unwrap().unwrap();
+    assert_eq!(cur.timeline_epoch, 1);
+    assert_eq!(cur.last_extracted_seq, 4);
+    assert!(cur.last_extracted_id.is_none());
+
+    let revs = repo::list_revisions(&db, &n1.id).await.unwrap();
+    assert!(!revs[0].rolled_back && revs[0].source_seq == Some(3));
+    assert!(revs[1].rolled_back && revs[1].source_seq == Some(5));
+
+    // 같은 seq=5가 새 분기 진행으로 재사용되어도 새 리비전은 timeline_epoch=1, rolled_back=0으로 구분됨
+    let n2 = repo::edit_node(
+        &db,
+        EditNodeInput {
+            node_id: n1.id.clone(),
+            expected_rev: n1.rev,
+            content: "새 타임라인 5턴 기억".into(),
+            keywords: None,
+            pinned: None,
+            locked: None,
+        },
+    )
+    .await
+    .unwrap();
+    let revs2 = repo::list_revisions(&db, &n2.id).await.unwrap();
+    assert_eq!(revs2[2].timeline_epoch, 1);
+    assert!(!revs2[2].rolled_back);
+}
+
+#[tokio::test]
+async fn self_contained_branch_clone_demotes_shared_remaps_sources_and_rewrites_after_json() {
+    use super::{branch, RevisionEventKind};
+    use crate::db::chat_ui;
+    use crate::service::chat::link;
+
+    let db = setup_db().await;
+    sqlx::query("UPDATE conversations SET persona_id = 'p1' WHERE id = 'conv1'")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO conversations (id, title, character_id, persona_id, mode, created_at, updated_at) VALUES ('phone1', '폰', 'c1', 'p1', 'phone', 1, 1)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    link::link(&db, "conv1", "phone1").await.unwrap();
+
+    // conv1에 seq 1..=3까지 먼저 생성
+    for seq in 1..=3i64 {
+        sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES (?, 'conv1', ?, 'user', ?, ?, ?)")
+            .bind(format!("pm{seq}"))
+            .bind(seq)
+            .bind(format!("부모 메시지 {seq}"))
+            .bind(seq * 10)
+            .bind(seq * 10)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+
+    // 외부 phone1의 shared 노드
+    let mut ext_in = chat_input("phone1", "폰에서 나눈 공유 약속");
+    ext_in.origin_scope = MemoryScope::PhoneMsg;
+    ext_in.created_source_seq = Some(1);
+    let n_ext = repo::create_node(&db, ext_in).await.unwrap();
+    let n_ext = repo::set_promotion(&db, &n_ext.id, n_ext.rev, PromotionState::Shared, true).await.unwrap();
+
+    // seq 2 시점 노드 n_a 생성 + shared 승격 + seq 3 시점 수동 편집
+    let mut a_in = chat_input("conv1", "초기 카페 약속");
+    a_in.created_source_seq = Some(2);
+    a_in.source_refs = vec![
+        SourceRef::Message {
+            conversation_id: "conv1".into(),
+            id: "pm1".into(),
+            seq: 1,
+            content_hash: "h1".into(),
+        },
+        SourceRef::Message {
+            conversation_id: "conv1".into(),
+            id: "pm2".into(),
+            seq: 2,
+            content_hash: "h2".into(),
+        },
+    ];
+    let n_a = repo::create_node(&db, a_in).await.unwrap();
+    let n_a = repo::set_promotion(&db, &n_a.id, n_a.rev, PromotionState::Shared, true).await.unwrap();
+    let n_a = repo::edit_node(
+        &db,
+        EditNodeInput {
+            node_id: n_a.id.clone(),
+            expected_rev: n_a.rev,
+            content: "3턴에 수동 편집한 카페 약속".into(),
+            keywords: Some(vec!["카페".into()]),
+            pinned: Some(true),
+            locked: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // 외부 shared 노드(n_ext)에 의해 superseded된 노드 시뮬레이션 (superseded_by -> 외부 shared)
+    let mut old_in = chat_input("conv1", "옛 약속");
+    old_in.created_source_seq = Some(2);
+    old_in.source_refs = vec![SourceRef::Message {
+        conversation_id: "conv1".into(),
+        id: "pm2".into(),
+        seq: 2,
+        content_hash: "h2".into(),
+    }];
+    let n_old = repo::create_node(&db, old_in).await.unwrap();
+    sqlx::query("UPDATE memory_nodes SET lifecycle = 'superseded', superseded_by = ?, rev = 1 WHERE id = ?")
+        .bind(&n_ext.id)
+        .bind(&n_old.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let n_old_after = repo::get_node(&db, &n_old.id).await.unwrap().unwrap();
+    sqlx::query(
+        "INSERT INTO memory_node_revisions (
+           id, node_id, rev, event_kind, actor, source_scope, source_container_id,
+           timeline_epoch, rolled_back, source_seq, before_json, after_json, reason, created_at, updated_at
+         ) VALUES ('rev-old-sup', ?, 1, 'superseded', 'auto', 'chat', 'conv1', 0, 0, 3, NULL, ?, 'ext', 30, 30)",
+    )
+    .bind(&n_old.id)
+    .bind(repo::node_snapshot_json(&n_old_after))
+    .execute(&db)
+    .await
+    .unwrap();
+
+    // 내부 엣지
+    let _ = repo::upsert_edge(&db, &n_a.id, &n_old.id, EdgeKind::Related, 0.9, NodeOrigin::User)
+        .await
+        .unwrap();
+
+    // seq 4 시점 메시지 추가 + 분기점(seq 4)에 삭제된 노드
+    sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES ('pm4', 'conv1', 4, 'user', '4턴', 40, 40)")
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut tomb_in = chat_input("conv1", "4턴에 삭제된 기억");
+    tomb_in.created_source_seq = Some(4);
+    let n_tomb = repo::create_node(&db, tomb_in).await.unwrap();
+    let _ = repo::tombstone_node(&db, &n_tomb.id, n_tomb.rev, TombstoneReason::UserDelete).await.unwrap();
+
+    // seq 5~6(분기 이후!) 메시지 + 미래 수정 + 미래 출처 + 미래 노드
+    for seq in 5..=6i64 {
+        sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES (?, 'conv1', ?, 'user', ?, ?, ?)")
+            .bind(format!("pm{seq}"))
+            .bind(seq)
+            .bind(format!("미래 메시지 {seq}"))
+            .bind(seq * 10)
+            .bind(seq * 10)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let _ = repo::reinforce_node(
+        &db,
+        &n_a.id,
+        &[SourceRef::Message {
+            conversation_id: "conv1".into(),
+            id: "pm6".into(),
+            seq: 6,
+            content_hash: "h6".into(),
+        }],
+    )
+    .await
+    .unwrap();
+    let _ = repo::edit_node(
+        &db,
+        EditNodeInput {
+            node_id: n_a.id.clone(),
+            expected_rev: n_a.rev,
+            content: "6턴 분기 이후 수정(자식에 나오면 안됨)".into(),
+            keywords: None,
+            pinned: None,
+            locked: None,
+        },
+    )
+    .await
+    .unwrap();
+    let mut fut_in = chat_input("conv1", "6턴에 생긴 미래 기억");
+    fut_in.created_source_seq = Some(6);
+    let _n_fut = repo::create_node(&db, fut_in).await.unwrap();
+    let _ = repo::advance_cursor(&db, MemoryScope::Chat, "conv1", 6, Some("pm6")).await.unwrap();
+
+    // 실제 대화 분기 (pm4, seq=4 기준)
+    let branch_conv_id = chat_ui::copy_conversation(&db, "conv1", "분기 대화", Some("pm4")).await.unwrap();
+    let report = branch::clone_for_branch(&db, "conv1", &branch_conv_id, 4, true).await.unwrap();
+    assert_eq!(report.cloned_nodes, 3, "n_a + n_old + 외부 shared(n_ext) 3개만 복제 (tombstone·미래 노드 제외)");
+    assert_eq!(report.cloned_shared_external, 1);
+    assert_eq!(report.cloned_edges, 1);
+    assert_eq!(report.cursor_seq, 4);
+
+    let cloned = repo::list_nodes(
+        &db,
+        &ListNodesFilter {
+            character_id: "c1".into(),
+            conversation_id: Some(branch_conv_id.clone()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(cloned.len(), 3);
+    assert!(cloned.iter().all(|n| n.promotion == PromotionState::Local), "모든 복제 노드는 local로 강등");
+
+    // n_a 복제본 검증: 3턴 수동 편집 보존 + 6턴 편집 미반영 + source_seq <= 4 필터링 + 새 메시지 ID 재매핑
+    let cloned_a = cloned.iter().find(|n| n.origin_node_id.as_deref() == Some(&n_a.id)).unwrap();
+    assert_eq!(cloned_a.content, "3턴에 수동 편집한 카페 약속");
+    assert!(cloned_a.pinned);
+    assert_eq!(cloned_a.source_refs.len(), 2, "seq 6 출처는 제외되고 seq 1,2만 남음");
+    for sr in &cloned_a.source_refs {
+        match sr {
+            SourceRef::Message { conversation_id, id, seq, .. } => {
+                assert_eq!(conversation_id, &branch_conv_id);
+                assert!(*seq <= 4);
+                assert_ne!(id, &format!("pm{seq}"), "부모 메시지 ID가 아니라 새 분기 메시지 ID로 재매핑돼야 함");
+            }
+            _ => panic!("unexpected source kind"),
+        }
+    }
+
+    // n_old 복제본의 superseded_by가 외부 shared의 새 복제 ID를 가리키며 after_json도 새 ID로 치환됐는지 검증
+    let cloned_ext = cloned.iter().find(|n| n.origin_node_id.as_deref() == Some(&n_ext.id)).unwrap();
+    let cloned_old = cloned.iter().find(|n| n.origin_node_id.as_deref() == Some(&n_old.id)).unwrap();
+    assert_eq!(cloned_old.lifecycle, NodeLifecycle::Superseded);
+    assert_eq!(cloned_old.superseded_by.as_deref(), Some(cloned_ext.id.as_str()));
+
+    let old_revs = repo::list_revisions(&db, &cloned_old.id).await.unwrap();
+    assert_eq!(old_revs.len(), 1);
+    assert_eq!(old_revs[0].event_kind, RevisionEventKind::ClonedForBranch);
+    let after_val: serde_json::Value = serde_json::from_str(&old_revs[0].after_json).unwrap();
+    assert_eq!(after_val["id"].as_str(), Some(cloned_old.id.as_str()), "after_json.id가 새 노드 ID로 치환");
+    assert_eq!(after_val["conversationId"].as_str(), Some(branch_conv_id.as_str()));
+    assert_eq!(
+        after_val["supersededBy"].as_str(),
+        Some(cloned_ext.id.as_str()),
+        "after_json.supersededBy가 새 ID로 치환"
+    );
+
+    // 분기 커서의 last_extracted_id는 부모 ID가 아닌 NULL로 초기화
+    let branch_cur = repo::get_cursor(&db, MemoryScope::Chat, &branch_conv_id).await.unwrap().unwrap();
+    assert_eq!(branch_cur.last_extracted_seq, 4);
+    assert!(branch_cur.last_extracted_id.is_none(), "last_extracted_id는 NULL 초기화 필수");
+}
+
+#[tokio::test]
+async fn multi_source_tombstone_and_cross_db_outbox_retry_and_full_rebuild() {
+    use super::sync_index;
+    use crate::service::memory::store::{upsert_node_vector, MemoryStore, NodeVectorKind};
+
+    let db = setup_db().await;
+    let mut input = chat_input("conv1", "다중 출처 기억");
+    input.source_refs = vec![
+        SourceRef::Message {
+            conversation_id: "conv1".into(),
+            id: "m1".into(),
+            seq: 1,
+            content_hash: "h1".into(),
+        },
+        SourceRef::Message {
+            conversation_id: "conv1".into(),
+            id: "m2".into(),
+            seq: 2,
+            content_hash: "h2".into(),
+        },
+        SourceRef::Message {
+            conversation_id: "conv1".into(),
+            id: "m3".into(),
+            seq: 3,
+            content_hash: "h3".into(),
+        },
+    ];
+    let n = repo::create_node(&db, input).await.unwrap();
+    let (n_tomb, tomb) = repo::tombstone_node(&db, &n.id, n.rev, TombstoneReason::UserDelete).await.unwrap();
+
+    // 다중 출처 3건 모두 memory_tombstone_sources에 복사되었는지 검증
+    let tomb_src_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memory_tombstone_sources WHERE tombstone_id = ?")
+        .bind(&tomb.id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(tomb_src_count, 3, "노드의 모든 출처(3건)가 tombstone_sources에 보존돼야 함");
+
+    // 임시 memory.db(v2) 생성 후 node_vectors 적재 + Outbox 실패/재시도/반영 검증
+    let tmp = tempfile::tempdir().unwrap();
+    let store = MemoryStore::new(tmp.path().join("memory.db"));
+    let mpool = store.pool().await.unwrap();
+    upsert_node_vector(&mpool, &n.id, "m", "th1", &[1.0_f32, 0.0_f32], NodeVectorKind::Node, 1)
+        .await
+        .unwrap();
+    // ADR-015 chunks가 재구축 시 보존되는지 함께 검증
+    sqlx::query(
+        "INSERT INTO chunks (conversation_id, first_message_id, last_message_id, text_hash, model_key, closed, tokens, created_at)
+         VALUES ('conv1', 'm1', 'm1', 'th1', 'm', 1, 10, 1)",
+    )
+    .execute(&mpool)
+    .await
+    .unwrap();
+
+    // 실패 기록 후 재시도 flush 시 정상 처리되는지 검증
+    let entries = sync_index::list_outbox(&db, 50).await.unwrap();
+    let mark_entry = entries.iter().find(|e| e.op == super::OutboxOp::MarkTombstone).unwrap();
+    sync_index::mark_outbox_failed(&db, mark_entry.id, "simulated_io_err").await.unwrap();
+    let after_fail = sync_index::list_outbox(&db, 50).await.unwrap();
+    let failed_row = after_fail.iter().find(|e| e.id == mark_entry.id).unwrap();
+    assert_eq!(failed_row.status, "failed");
+    assert_eq!(failed_row.attempts, 1);
+
+    let flush = sync_index::flush_metadata_outbox(&db, &store).await.unwrap();
+    assert_eq!(flush.processed, 1);
+    assert_eq!(flush.failed, 0);
+    let kind_after: String = sqlx::query_scalar("SELECT kind FROM node_vectors WHERE node_id = ?")
+        .bind(&n.id)
+        .fetch_one(&mpool)
+        .await
+        .unwrap();
+    assert_eq!(kind_after, "tombstone");
+
+    // 전체 인덱스 재구축: node_vectors 비우고 app.db에서 active/tombstoned 재적재, ADR-015 chunks는 보존!
+    let _active = repo::create_node(&db, chat_input("conv1", "살아있는 기억")).await.unwrap();
+    let queued = sync_index::reset_and_enqueue_full_rebuild(&db, &store).await.unwrap();
+    assert_eq!(queued, 2, "tombstoned 1개 + active 1개 = 2개 재적재");
+    let nv_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM node_vectors").fetch_one(&mpool).await.unwrap();
+    let chunk_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chunks").fetch_one(&mpool).await.unwrap();
+    assert_eq!(nv_count, 0);
+    assert_eq!(chunk_count, 1, "재구축 시 기존 ADR-015 chunks는 손상되지 않아야 함");
+    let _ = n_tomb;
+}

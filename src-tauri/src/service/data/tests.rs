@@ -762,16 +762,32 @@ async fn memory_graph_trash_and_cross_edge_restore() {
     trash::restore(&db, &base, &p_trash.id).await.unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM memory_nodes").await, 3);
 
-    // 2) convA 휴지통 이동 -> convA 노드 2개 + 교차 엣지 + convA 커서가 함께 스냅샷·삭제되고, convB의 n_ext와 SNS 커서는 생존
+    // 2) convA 휴지통 이동 -> convA 노드 2개 + 교차 엣지 + convA 커서가 함께 스냅샷·삭제되고 Outbox delete 적재, convB의 n_ext와 SNS 커서는 생존
+    sqlx::query("DELETE FROM memory_vector_outbox").execute(&db).await.unwrap();
     let c_trash = trash::move_to_trash(&db, &base, TrashKind::Conversation, "convA").await.unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM memory_nodes").await, 1, "외부 shared 노드 n_ext만 남아야 함");
     assert_eq!(count(&db, "SELECT COUNT(*) FROM memory_edges").await, 0);
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM memory_vector_outbox WHERE op = 'delete'").await,
+        2,
+        "휴지통 이동 시 삭제된 노드 2건의 delete Outbox 적재"
+    );
     assert!(repo::get_cursor(&db, MemoryScope::Chat, "convA").await.unwrap().is_none());
     assert!(repo::get_cursor(&db, MemoryScope::PhoneSns, "ch1:per1").await.unwrap().is_some());
 
-    // convA 복원 -> superseded_by 사슬 + 교차 엣지 + 커서 모두 무손실 복귀
+    // convA 복원 -> superseded_by 사슬 + 교차 엣지 + 리비전 + 커서 모두 무손실 복귀 + 활성 노드 upsert Outbox 적재
+    sqlx::query("DELETE FROM memory_vector_outbox").execute(&db).await.unwrap();
     trash::restore(&db, &base, &c_trash.id).await.unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM memory_nodes").await, 3);
+    assert!(
+        count(&db, "SELECT COUNT(*) FROM memory_node_revisions").await >= 4,
+        "리비전 이력도 휴지통 복원 후 보존"
+    );
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM memory_vector_outbox WHERE op = 'upsert'").await,
+        1,
+        "복원된 활성 노드 1건의 upsert Outbox 적재"
+    );
     assert_eq!(
         count(&db, "SELECT COUNT(*) FROM memory_edges").await,
         2,
@@ -909,9 +925,11 @@ async fn memory_graph_backup_round_trip_and_sync_exclusion() {
     assert_eq!(count(&db_b, "SELECT COUNT(*) FROM memory_node_sources").await, 2);
     assert_eq!(count(&db_b, "SELECT COUNT(*) FROM memory_proposals").await, 1);
     assert_eq!(count(&db_b, "SELECT COUNT(*) FROM memory_tombstones").await, 1);
+    assert_eq!(count(&db_b, "SELECT COUNT(*) FROM memory_tombstone_sources").await, 1);
+    assert_eq!(count(&db_b, "SELECT COUNT(*) FROM memory_node_revisions").await, 3);
     assert_eq!(count(&db_b, "SELECT COUNT(*) FROM memory_extract_cursors").await, 1);
 
-    // 3) 실제 동기화 번들 내보내기 -> memory_* 테이블 레코드 0건 검증
+    // 3) 실제 동기화 번들 내보내기 -> 9개 memory_* 테이블 레코드 0건 검증
     let sync_path = base_a.join("exports/mg.scsync");
     let settings = serde_json::Map::new();
     sync_exchange::export(&db_a, &base_a, &settings, "dev-a", false, &sync_path).await.unwrap();
@@ -933,6 +951,9 @@ async fn memory_graph_backup_round_trip_and_sync_exclusion() {
                     "memory_proposals",
                     "memory_tombstones",
                     "memory_extract_cursors",
+                    "memory_node_revisions",
+                    "memory_tombstone_sources",
+                    "memory_vector_outbox",
                 ] {
                     assert!(!text.contains(tbl), "동기화 번들 파일 {name}에 UNSYNCED 테이블 {tbl}가 포함됨");
                 }

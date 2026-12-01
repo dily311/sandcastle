@@ -6,12 +6,14 @@
 //! - `rev`는 내용·수명주기·승격·잠금·핀 변경에만 올라가는 의미적 버전이며,
 //!   `reinforce`·회상 통계·캔버스 좌표·`source_stale`은 `rev`를 올리지 않는다.
 
+pub mod branch;
 pub mod extract;
 pub mod recall;
 pub mod repo;
 pub mod sources;
 pub mod state;
 pub mod static_block;
+pub mod sync_index;
 #[cfg(test)]
 mod tests;
 
@@ -576,4 +578,153 @@ pub fn normalized_content_hash(content: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(normalized.as_bytes());
     hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RevisionEventKind {
+    Created,
+    Edited,
+    Superseded,
+    Tombstoned,
+    Restored,
+    Promoted,
+    Demoted,
+    Reverted,
+    ClonedForBranch,
+    BaselineBackfill,
+}
+
+impl RevisionEventKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Created => "created",
+            Self::Edited => "edited",
+            Self::Superseded => "superseded",
+            Self::Tombstoned => "tombstoned",
+            Self::Restored => "restored",
+            Self::Promoted => "promoted",
+            Self::Demoted => "demoted",
+            Self::Reverted => "reverted",
+            Self::ClonedForBranch => "cloned_for_branch",
+            Self::BaselineBackfill => "baseline_backfill",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "created" => Some(Self::Created),
+            "edited" => Some(Self::Edited),
+            "superseded" => Some(Self::Superseded),
+            "tombstoned" => Some(Self::Tombstoned),
+            "restored" => Some(Self::Restored),
+            "promoted" => Some(Self::Promoted),
+            "demoted" => Some(Self::Demoted),
+            "reverted" => Some(Self::Reverted),
+            "cloned_for_branch" => Some(Self::ClonedForBranch),
+            "baseline_backfill" => Some(Self::BaselineBackfill),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RevisionActor {
+    User,
+    Auto,
+    System,
+}
+
+impl RevisionActor {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Auto => "auto",
+            Self::System => "system",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "user" => Some(Self::User),
+            "auto" => Some(Self::Auto),
+            "system" => Some(Self::System),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryNodeRevision {
+    pub id: String,
+    pub node_id: String,
+    pub rev: i64,
+    pub event_kind: RevisionEventKind,
+    pub actor: RevisionActor,
+    pub source_scope: MemoryScope,
+    pub source_container_id: String,
+    pub timeline_epoch: i64,
+    pub rolled_back: bool,
+    pub source_seq: Option<i64>,
+    pub before_json: Option<String>,
+    pub after_json: String,
+    pub reason: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum OutboxOp {
+    Upsert,
+    MarkTombstone,
+    MarkNode,
+    Delete,
+}
+
+impl OutboxOp {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Upsert => "upsert",
+            Self::MarkTombstone => "mark_tombstone",
+            Self::MarkNode => "mark_node",
+            Self::Delete => "delete",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "upsert" => Some(Self::Upsert),
+            "mark_tombstone" => Some(Self::MarkTombstone),
+            "mark_node" => Some(Self::MarkNode),
+            "delete" => Some(Self::Delete),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OutboxEntry {
+    pub id: i64,
+    pub node_id: String,
+    pub op: OutboxOp,
+    pub content_hash: Option<String>,
+    pub status: String,
+    pub attempts: i64,
+    pub last_error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchCloneReport {
+    pub cloned_nodes: u32,
+    pub cloned_shared_external: u32,
+    pub cloned_edges: u32,
+    pub remapped_sources: u32,
+    pub cursor_seq: i64,
 }

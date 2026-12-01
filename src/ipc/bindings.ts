@@ -399,6 +399,12 @@ export const commands = {
 	rejectMemoryGraphProposal: (proposalId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal>("reject_memory_graph_proposal", { proposalId }, options),
 	/**  수동 기억 추출 (`run_by = user`, TaskManager 작업 1회) */
 	extractMemoryGraphNow: (conversationId: string, includeRecent: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ExtractReport>("extract_memory_graph_now", { conversationId, includeRecent }, options),
+	/**  특정 기억 노드의 변경 이력(`memory_node_revisions`) 조회 (5-P-4) */
+	listMemoryGraphRevisions: (nodeId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNodeRevision_Serialize[]>("list_memory_graph_revisions", { nodeId }, options),
+	/**  특정 과거 리비전으로 되돌리기 (원자적 CAS, 5-P-4) */
+	revertMemoryGraphNode: (nodeId: string, expectedRev: number, targetRev: number, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("revert_memory_graph_node", { nodeId, expectedRev, targetRev }, options),
+	/**  파생 벡터 인덱스(`memory.db.node_vectors`)를 비우고 `app.db`에서 재구축 큐 적재 (5-P-4) */
+	rebuildMemoryGraphIndex: (options?: InvokeOptions) => __TAURI_INVOKE<number>("rebuild_memory_graph_index", undefined, options),
 	/**  초안(없을 수 있음)으로 사용자의 다음 대사를 쓴다. 쓰는 동안 글 조각을 `on_event`로 흘려보내고, 끝나면 정리한 글을 돌려준다. */
 	ghostwrite: (conversationId: string, brief: string | null, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<string>("ghostwrite", { conversationId, brief, onEvent }, options),
 	/**  진행 중인 대필 멈추기 (받은 데까지는 화면이 이미 입력칸에 가지고 있다). 멈출 게 있었으면 true */
@@ -4050,6 +4056,44 @@ export type MemoryGraphSetting_Serialize = {
 
 export type MemoryNode = MemoryNode_Serialize | MemoryNode_Deserialize;
 
+export type MemoryNodeRevision = MemoryNodeRevision_Serialize | MemoryNodeRevision_Deserialize;
+
+export type MemoryNodeRevision_Deserialize = {
+	id: string,
+	nodeId: string,
+	rev: number,
+	eventKind: RevisionEventKind,
+	actor: RevisionActor,
+	sourceScope: MemoryGraphScope,
+	sourceContainerId: string,
+	timelineEpoch: number,
+	rolledBack: boolean,
+	sourceSeq?: number | null,
+	beforeJson?: string | null,
+	afterJson: string,
+	reason?: string | null,
+	createdAt: number,
+	updatedAt: number,
+};
+
+export type MemoryNodeRevision_Serialize = {
+	id: string,
+	nodeId: string,
+	rev: number,
+	eventKind: RevisionEventKind,
+	actor: RevisionActor,
+	sourceScope: MemoryGraphScope,
+	sourceContainerId: string,
+	timelineEpoch: number,
+	rolledBack: boolean,
+	sourceSeq: number | null,
+	beforeJson: string | null,
+	afterJson: string,
+	reason: string | null,
+	createdAt: number,
+	updatedAt: number,
+};
+
 export type MemoryNode_Deserialize = {
 	id: string,
 	characterId: string,
@@ -5883,6 +5927,10 @@ export type RestorePreview = {
 	/**  백업이 이 앱보다 예전 스키마라 시작할 때 마이그레이션이 이어서 실행되는지 */
 	willMigrate: boolean,
 };
+
+export type RevisionActor = "user" | "auto" | "system";
+
+export type RevisionEventKind = "created" | "edited" | "superseded" | "tombstoned" | "restored" | "promoted" | "demoted" | "reverted" | "cloned_for_branch" | "baseline_backfill";
 
 /**  자동 재생성 설정. 켜짐/꺼짐은 코어 플러그인 `rewrite`(기본 꺼짐, 켜는 것이 동의). 꺼져 있으면 linter가 쓸 수 없다 */
 export type RewriteSetting = RewriteSetting_Serialize | RewriteSetting_Deserialize;

@@ -55,6 +55,9 @@ pub const UNSYNCED_TABLES: &[&str] = &[
     "memory_proposals",
     "memory_tombstones",
     "memory_extract_cursors",
+    "memory_node_revisions",
+    "memory_tombstone_sources",
+    "memory_vector_outbox",
     // 고치기 제안 (6-D-3) — 적용한 결과는 원래 테이블에서 동기화된다
     "change_proposals",
 ];
