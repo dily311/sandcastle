@@ -577,7 +577,7 @@ pub(crate) fn count_prompt_usage(p: &PromptMessage) -> (u32, u32, u32) {
     for m in &p.messages {
         let t = m.token.max(0) as u32;
         let is_chat = match m.source.as_ref().map(|s| s.kind.as_str()) {
-            Some("chat" | "user_input" | "recall") => true,
+            Some("chat" | "user_input" | "recall" | "memory_graph") => true,
             Some(_) => false,
             None => m.role != PromptRole::System,
         };
@@ -595,6 +595,8 @@ struct EnrichedContext {
     images: Vec<CharacterImage>,
     auto_image: bool,
     summary_use: Option<crate::service::summary::SummaryUse>,
+    memory_static_hash: Option<String>,
+    memory_static_ids: std::collections::HashSet<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -638,6 +640,24 @@ async fn enrich_context(
         }
     } else {
         None
+    };
+
+    // 기억 그래프 정적 스냅샷 (5-P-3, ADR-042): 켜져 있을 때만 Tier 0 pinned + Tier 1 shared를 고정 순서로 주입
+    let (memory_static_hash, memory_static_ids) = if app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY_GRAPH)) {
+        match crate::service::memory_graph::static_block::get_or_build_static_snapshot(db, &conv.id).await {
+            Ok(snap) => {
+                if let Some(block) = snap.block {
+                    context.system_rules.push(block);
+                }
+                (snap.hash, snap.included_ids)
+            }
+            Err(e) => {
+                eprintln!("[memory_graph] 정적 기억 스냅샷을 만들지 못함: {e}");
+                (None, std::collections::HashSet::new())
+            }
+        }
+    } else {
+        (None, std::collections::HashSet::new())
     };
 
     // 폰 ↔ 대화 연결 (5-H-2, ADR-034): 옵션이 켜진 짝이 있을 때만 상대 대화를 읽는다. 새 AI 호출은 없다
@@ -732,6 +752,8 @@ async fn enrich_context(
         images,
         auto_image,
         summary_use,
+        memory_static_hash,
+        memory_static_ids,
     })
 }
 
@@ -809,7 +831,7 @@ pub(crate) fn compute_prompt_cache_diag(prompt: &PromptMessage, history_truncate
                     }
                     break;
                 }
-                Some("user_input" | "recall" | "qr" | "regen_extra") => break,
+                Some("user_input" | "recall" | "memory_graph" | "qr" | "regen_extra") => break,
                 _ => {
                     let src_name = m.source.as_ref().and_then(|s| s.name.as_deref());
                     if let Some(k) = kind {
@@ -988,6 +1010,7 @@ async fn compute_context(
                 base_url,
                 plugins: vec![],
                 memory_recall: None,
+                memory_graph_recall: None,
                 summary: None,
                 cache: None,
             },
@@ -1069,7 +1092,11 @@ async fn compute_context(
         None => vec![],
     };
     let base_vars = super::vars::current_vars(conv.meta.as_ref());
-    let EnrichedContext { summary_use, .. } = enrich_context(
+    let EnrichedContext {
+        summary_use,
+        memory_static_hash,
+        ..
+    } = enrich_context(
         app,
         db,
         settings,
@@ -1138,6 +1165,7 @@ async fn compute_context(
 
     // 보내기 시점에만 도는 플러그인 훅·자동 회상 및 직전 응답의 실제 캐시 적중 정보 조회
     let community_on = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::COMMUNITY));
+    let memory_graph_on = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY_GRAPH));
     let recall_on = app.is_some_and(|a| {
         crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY)
             && a.try_state::<SettingsState<crate::models::settings::PluginSetting>>()
@@ -1147,10 +1175,13 @@ async fn compute_context(
     });
     let mut plugins = vec![];
     let mut memory_recall = None;
+    let mut memory_graph_recall = None;
     let mut last_cached_tokens = None;
     let mut last_model = None;
     let mut last_response_at = None;
     let mut prefix_changed = false;
+    let mut memory_static_changed = false;
+    let mut memory_cache_break_reason = None;
     let recent = crate::db::conversation::get_messages(db, conversation_id, 10, None).await.unwrap_or_default();
     let mut replies = recent.iter().rev().filter(|m| m.role == "assistant" && !is_hidden(m.meta.as_ref()));
     let last_reply = replies.next();
@@ -1172,6 +1203,19 @@ async fn compute_context(
                 (Some(before), Some(now)) => before != now,
                 _ => false,
             };
+            if memory_graph_on {
+                let prev_static = meta.pointer("/info/staticMemoryHash").and_then(Value::as_str);
+                let has_prev_key = meta.pointer("/info/staticMemoryHash").is_some();
+                if has_prev_key && prev_static != memory_static_hash.as_deref() {
+                    memory_static_changed = true;
+                    memory_cache_break_reason = Some(
+                        crate::service::memory_graph::static_block::last_change_reason(conversation_id)
+                            .map(|r| r.as_str().to_string())
+                            .unwrap_or_else(|| "snapshot_changed".to_string()),
+                    );
+                }
+                memory_graph_recall = meta.pointer("/info/memoryGraphRecall").and_then(|v| serde_json::from_value(v.clone()).ok());
+            }
             last_model = meta
                 .pointer("/info/model")
                 .and_then(Value::as_str)
@@ -1203,6 +1247,7 @@ async fn compute_context(
         base_url,
         plugins,
         memory_recall,
+        memory_graph_recall,
         summary: summary_use,
         cache: Some(crate::commands::chat::ContextCacheDiag {
             stable_prefix_tokens,
@@ -1216,6 +1261,8 @@ async fn compute_context(
             last_response_at,
             prefix_changed,
             had_earlier_hit,
+            memory_static_changed,
+            memory_cache_break_reason,
         }),
     };
     Ok((usage, built))
@@ -1544,6 +1591,8 @@ impl ChatManager {
             images,
             auto_image,
             summary_use,
+            memory_static_hash,
+            memory_static_ids,
         } = enrich_context(
             Some(app),
             db,
@@ -1583,9 +1632,68 @@ impl ChatManager {
         )
         .await?;
 
-        // 지난 대화 떠올리기: 보낼 때마다 질의 임베딩 1회가 자동 실행으로 듦 (사용자가 켠 스위치가 있을 때만). 실패하면 기억 없이 보냄
-        let recall_meta = match recall_plan {
-            Some(plan) => {
+        // 기억 그래프 동적 회상 (5-P-3, ADR-042): 켜져 있을 때 정적 블록 외 후보를 2단계 점수화 + 1-hop 확장 + MMR로 회상.
+        // 정적 기억 앞부분(Prefix Cache)을 깨지 않도록 현재 입력 직전 user 역할 턴으로 주입한다.
+        let mut memory_graph_used = false;
+        let graph_recall_meta = if crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::MEMORY_GRAPH) {
+            let query_input = match already_stored {
+                true => regex.apply(&input, RegexPlacement::UserInput, &[RegexTarget::Prompt], Some(0)),
+                false => {
+                    let stored = regex.apply(&input, RegexPlacement::UserInput, &[RegexTarget::Stored], Some(0));
+                    regex.apply(&stored, RegexPlacement::UserInput, &[RegexTarget::Prompt], Some(0))
+                }
+            };
+            let last_assistant_tail: Option<String> = context
+                .history
+                .iter()
+                .rev()
+                .find(|h| h.role == "assistant" && h.source.is_none())
+                .map(|h| h.content.chars().take(300).collect());
+            let graph_query = match last_assistant_tail.as_deref() {
+                Some(tail) if !tail.trim().is_empty() && !query_input.trim().is_empty() => format!("{query_input}\n{tail}"),
+                Some(tail) if query_input.trim().is_empty() => tail.to_string(),
+                _ => query_input,
+            };
+            let store = app.try_state::<Arc<crate::service::memory::store::MemoryStore>>();
+            let thresholds = crate::service::memory_graph::EmbeddingThresholds::default();
+            match crate::service::memory_graph::recall::recall_for_turn(
+                db,
+                store.as_deref().map(|s| s.as_ref()),
+                None,
+                None,
+                conversation_id,
+                &graph_query,
+                &memory_static_ids,
+                &thresholds,
+                crate::service::memory_graph::recall::DEFAULT_TOP_K,
+                crate::service::memory_graph::recall::DEFAULT_RECALL_BUDGET_TOKENS,
+            )
+            .await
+            {
+                Ok(out) => {
+                    if let Some(block) = out.block {
+                        memory_graph_used = true;
+                        context.history.push(crate::models::ai_service::HistoryItem {
+                            images: vec![],
+                            role: "user".into(),
+                            content: block,
+                            source: Some(crate::models::ai_service::PromptSource::of("memory_graph")),
+                        });
+                    }
+                    serde_json::to_value(&out.meta).ok()
+                }
+                Err(e) => {
+                    eprintln!("[memory_graph] 동적 회상 실패: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        // 지난 대화 떠올리기 (ADR-015): 기억 그래프가 이번 턴에 이미 회상 블록을 넣었으면 중복 주입을 피하기 위해 건너뛴다.
+        let recall_meta = match (memory_graph_used, recall_plan) {
+            (false, Some(plan)) => {
                 // 질의도 AI에게 보내는 글과 같게 저장용·프롬프트용 정규식을 거친다 (3-C-5-1)
                 let query_input = match already_stored {
                     true => regex.apply(&input, RegexPlacement::UserInput, &[RegexTarget::Prompt], Some(0)),
@@ -1630,7 +1738,7 @@ impl ChatManager {
                 }
                 serde_json::to_value(&out.meta).ok()
             }
-            None => None,
+            _ => None,
         };
 
         // 이번 생성에만 붙이는 지시 (코어 "지시와 함께 다시 생성"): 입력 바로 앞에 user 역할로, 회상 블록 뒤. 저장하는 글에는 들어가지 않는다
@@ -1823,9 +1931,11 @@ impl ChatManager {
             "cachedTokens": cached_tokens,
             // 캐시가 이어지는지 다음에 비교할 고정 앞부분 지문
             "prefixHash": prompt.as_ref().map(fixed_prefix_hash),
+            "staticMemoryHash": memory_static_hash,
             "cancelled": cancelled,
             "pluginPrompt": plugin_prompt,
             "memoryRecall": recall_meta,
+            "memoryGraphRecall": graph_recall_meta,
             "summary": summary_use,
             "regenExtra": regen_extra,
             "rewrite": auto_info,

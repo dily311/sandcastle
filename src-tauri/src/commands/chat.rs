@@ -331,6 +331,10 @@ pub struct ContextCacheDiag {
     pub prefix_changed: bool,
     /// 직전보다 앞선 응답 중 캐시를 쓴 것이 있었는지
     pub had_earlier_hit: bool,
+    /// 기억 그래프 정적 기억 스냅샷이 직전 요청과 달라져 캐시가 갱신되는지 (5-P-3)
+    pub memory_static_changed: bool,
+    /// 정적 기억 변경 사유 (pinned_changed | shared_promoted | shared_demoted | node_edited | node_deleted | phone_link_changed | snapshot_changed)
+    pub memory_cache_break_reason: Option<String>,
 }
 
 /// 컨텍스트 사용량 (오른쪽 패널). 대화 화면은 지금 상태로 계산하고, 게임은 마지막 프롬프트 기준
@@ -359,6 +363,8 @@ pub struct ContextUsage {
     pub plugins: Vec<crate::service::community::prompt_hook::PluginPromptUse>,
     /// 마지막 응답에서 지난 대화를 떠올린 기록 (3-C-5). 자동 회상이 꺼져 있으면 None
     pub memory_recall: Option<crate::service::memory::recall::RecallMeta>,
+    /// 마지막 응답에서 기억 그래프 동적 회상으로 주입된 기록 (5-P-3). 기억 그래프가 꺼져 있으면 None
+    pub memory_graph_recall: Option<crate::service::memory_graph::recall::GraphRecallMeta>,
     /// 지금 컨텍스트에 들어가는 대화 요약 (3-D, 시스템 토큰에 포함)
     pub summary: Option<crate::service::summary::SummaryUse>,
     /// 프롬프트 캐싱 진단 정보

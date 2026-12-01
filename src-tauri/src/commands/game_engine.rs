@@ -500,6 +500,8 @@ pub async fn game_context_usage(
             last_response_at: None,
             prefix_changed: false,
             had_earlier_hit: false,
+            memory_static_changed: false,
+            memory_cache_break_reason: None,
         }
     });
     Ok(crate::commands::chat::ContextUsage {
@@ -517,6 +519,7 @@ pub async fn game_context_usage(
         plugins: vec![],
         // 자동 회상은 채팅에서만 (게임 대사에는 쓰지 않음)
         memory_recall: None,
+        memory_graph_recall: None,
         summary: None,
         cache,
     })

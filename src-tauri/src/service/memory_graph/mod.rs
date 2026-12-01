@@ -7,9 +7,11 @@
 //!   `reinforce`·회상 통계·캔버스 좌표·`source_stale`은 `rev`를 올리지 않는다.
 
 pub mod extract;
+pub mod recall;
 pub mod repo;
 pub mod sources;
 pub mod state;
+pub mod static_block;
 #[cfg(test)]
 mod tests;
 

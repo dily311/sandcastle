@@ -14,9 +14,22 @@ use uuid::Uuid;
 use crate::error::{AppError, ErrorCode, Result};
 
 use super::{
-    normalized_content_hash, state, ConfidenceLevel, EdgeKind, ExtractCursor, MemoryEdge, MemoryFrame, MemoryNode, MemoryProposal, MemoryScope,
-    MemoryTombstone, MemoryType, NodeLifecycle, NodeOrigin, PromotionState, ProposalKind, ProposalStatus, RestoreConflictPolicy, SourceRef, TombstoneReason,
+    normalized_content_hash, state,
+    static_block::{self, StaticMemoryChangeReason},
+    ConfidenceLevel, EdgeKind, ExtractCursor, MemoryEdge, MemoryFrame, MemoryNode, MemoryProposal, MemoryScope, MemoryTombstone, MemoryType, NodeLifecycle,
+    NodeOrigin, PromotionState, ProposalKind, ProposalStatus, RestoreConflictPolicy, SourceRef, TombstoneReason,
 };
+
+fn notify_static_if_relevant(node: &MemoryNode, was_static: bool, reason: StaticMemoryChangeReason) {
+    let is_shared =
+        node.promotion == PromotionState::Shared || matches!(reason, StaticMemoryChangeReason::SharedPromoted | StaticMemoryChangeReason::SharedDemoted);
+    let is_pinned = node.pinned || reason == StaticMemoryChangeReason::PinnedChanged;
+    if is_shared {
+        static_block::invalidate_all_with_reason(reason);
+    } else if is_pinned || was_static {
+        static_block::invalidate_conversation(node.conversation_id.as_deref(), reason);
+    }
+}
 
 fn now_ms() -> i64 {
     Utc::now().timestamp_millis()
@@ -305,6 +318,9 @@ pub async fn create_node(db: &SqlitePool, input: CreateNodeInput) -> Result<Memo
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let node = insert_node_tx(&mut tx, &input, now_ms()).await?;
     tx.commit().await?;
+    if node.pinned {
+        notify_static_if_relevant(&node, false, StaticMemoryChangeReason::PinnedChanged);
+    }
     Ok(node)
 }
 
@@ -404,6 +420,13 @@ pub async fn edit_node(db: &SqlitePool, input: EditNodeInput) -> Result<MemoryNo
         .await?
         .ok_or_else(|| AppError::internal("수정한 기억 노드를 읽지 못함"))?;
     tx.commit().await?;
+    let was_static = cur.pinned || cur.promotion == PromotionState::Shared;
+    let reason = if cur.pinned != updated.pinned {
+        StaticMemoryChangeReason::PinnedChanged
+    } else {
+        StaticMemoryChangeReason::NodeEdited
+    };
+    notify_static_if_relevant(&updated, was_static, reason);
     Ok(updated)
 }
 
@@ -440,6 +463,8 @@ pub async fn undo_edit(db: &SqlitePool, node_id: &str, expected_rev: i64) -> Res
         .await?
         .ok_or_else(|| AppError::internal("되돌린 기억 노드를 읽지 못함"))?;
     tx.commit().await?;
+    let was_static = cur.pinned || cur.promotion == PromotionState::Shared;
+    notify_static_if_relevant(&updated, was_static, StaticMemoryChangeReason::NodeEdited);
     Ok(updated)
 }
 
@@ -534,6 +559,8 @@ pub async fn supersede_node(db: &SqlitePool, input: SupersedeInput) -> Result<(M
         .await?
         .ok_or_else(|| AppError::internal("대체된 노드를 읽지 못함"))?;
     tx.commit().await?;
+    let was_static = old.pinned || old.promotion == PromotionState::Shared || created.pinned;
+    notify_static_if_relevant(&old_after, was_static, StaticMemoryChangeReason::NodeEdited);
     Ok((old_after, created, edge))
 }
 
@@ -704,6 +731,8 @@ pub async fn accept_proposal(db: &SqlitePool, proposal_id: &str) -> Result<(Memo
         .await?
         .ok_or_else(|| AppError::internal("대체된 대상 노드를 읽지 못함"))?;
     tx.commit().await?;
+    let was_static = target.pinned || target.promotion == PromotionState::Shared || created.pinned;
+    notify_static_if_relevant(&target_after, was_static, StaticMemoryChangeReason::NodeEdited);
     Ok((prop_after, target_after, created, edge))
 }
 
@@ -761,6 +790,11 @@ pub async fn set_promotion(db: &SqlitePool, node_id: &str, expected_rev: i64, ta
         .await?
         .ok_or_else(|| AppError::internal("승격 변경 노드를 읽지 못함"))?;
     tx.commit().await?;
+    if next == PromotionState::Shared && cur.promotion != PromotionState::Shared {
+        notify_static_if_relevant(&updated, true, StaticMemoryChangeReason::SharedPromoted);
+    } else if cur.promotion == PromotionState::Shared && next != PromotionState::Shared {
+        notify_static_if_relevant(&updated, true, StaticMemoryChangeReason::SharedDemoted);
+    }
     Ok(updated)
 }
 
@@ -838,6 +872,8 @@ pub async fn tombstone_node(db: &SqlitePool, node_id: &str, expected_rev: i64, r
         updated_at: now,
     };
     tx.commit().await?;
+    let was_static = cur.pinned || cur.promotion == PromotionState::Shared;
+    notify_static_if_relevant(&node_after, was_static, StaticMemoryChangeReason::NodeDeleted);
     Ok((node_after, tomb))
 }
 
@@ -969,6 +1005,9 @@ pub async fn restore_node(db: &SqlitePool, node_id: &str, expected_rev: i64, con
         .await?
         .ok_or_else(|| AppError::internal("복원한 노드를 읽지 못함"))?;
     tx.commit().await?;
+    if restored.lifecycle == NodeLifecycle::Active && (restored.pinned || restored.promotion == PromotionState::Shared) {
+        notify_static_if_relevant(&restored, true, StaticMemoryChangeReason::SnapshotChanged);
+    }
     Ok(restored)
 }
 
@@ -1002,6 +1041,9 @@ pub async fn reactivate_superseded(db: &SqlitePool, node_id: &str, expected_rev:
         .await?
         .ok_or_else(|| AppError::internal("재활성화한 노드를 읽지 못함"))?;
     tx.commit().await?;
+    if updated.pinned || updated.promotion == PromotionState::Shared {
+        notify_static_if_relevant(&updated, true, StaticMemoryChangeReason::SnapshotChanged);
+    }
     Ok(updated)
 }
 
@@ -1065,6 +1107,9 @@ pub async fn upsert_dedupe_node(db: &SqlitePool, input: CreateNodeInput) -> Resu
     let Some(eid) = existing_id else {
         let created = insert_node_tx(&mut tx, &input, now).await?;
         tx.commit().await?;
+        if created.pinned {
+            notify_static_if_relevant(&created, false, StaticMemoryChangeReason::PinnedChanged);
+        }
         return Ok(DedupeUpsertOutcome::Created(created));
     };
 
@@ -1143,6 +1188,8 @@ pub async fn upsert_dedupe_node(db: &SqlitePool, input: CreateNodeInput) -> Resu
         .await?
         .ok_or_else(|| AppError::internal("갱신한 dedupe 노드를 읽지 못함"))?;
     tx.commit().await?;
+    let was_static = cur.pinned || cur.promotion == PromotionState::Shared;
+    notify_static_if_relevant(&updated, was_static, StaticMemoryChangeReason::NodeEdited);
     Ok(DedupeUpsertOutcome::Updated(updated))
 }
 
@@ -1308,6 +1355,9 @@ pub async fn set_flags(db: &SqlitePool, node_id: &str, expected_rev: i64, pinned
         .await?
         .ok_or_else(|| AppError::internal("플래그를 바꾼 노드를 읽지 못함"))?;
     tx.commit().await?;
+    if cur.pinned != updated.pinned {
+        notify_static_if_relevant(&updated, cur.pinned, StaticMemoryChangeReason::PinnedChanged);
+    }
     Ok(updated)
 }
 

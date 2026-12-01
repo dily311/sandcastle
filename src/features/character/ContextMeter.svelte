@@ -156,6 +156,22 @@
 		{#if usage.summary}
 			<p class="faint small plugins">{$_("contextMeter.summaryLine", { values: { tokens: n(usage.summary.tokens) } })} <small>{$_("contextMeter.summaryCovered", { values: { count: usage.summary.coveredCount } })}</small></p>
 		{/if}
+		{#if usage.memoryGraphRecall}
+			<!-- 기억 그래프 동적 회상 (5-P-3) -->
+			{#if usage.memoryGraphRecall.status === "used"}
+				<p class="faint small plugins">
+					{$_("contextMeter.memoryGraphRecalledLabel")}
+					{#each usage.memoryGraphRecall.hits as h, i (h.nodeId)}
+						{#if i > 0}·{/if}
+						<span title={h.content}>{h.content.length > 24 ? `${h.content.slice(0, 24)}…` : h.content}</span>
+						{#if h.via === "1hop"}<small>(1-hop)</small>{/if}
+					{/each}
+					<small>({basis === "last" ? $_("contextMeter.inChat") : $_("contextMeter.lastReply")} · {$_("contextMeter.totalTokens", { values: { count: n(usage.memoryGraphRecall.tokens) } })})</small>
+				</p>
+			{:else}
+				<p class="faint small plugins">{$_("contextMeter.memoryGraphSkipped", { values: { reason: RECALL_REASON[usage.memoryGraphRecall.reason ?? ""] ?? usage.memoryGraphRecall.reason ?? "" } })}{#if basis === "current"} <small>({$_("contextMeter.lastReply")})</small>{/if}</p>
+			{/if}
+		{/if}
 		{#if usage.memoryRecall}
 			<!-- 자동 회상 (3-C-5): 지난 대화에서 가져온 글 -->
 			{#if usage.memoryRecall.status === "used"}

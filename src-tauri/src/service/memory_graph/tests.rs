@@ -2,16 +2,20 @@ use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
 
 use super::{
     repo::{self, CreateNodeInput, DedupeUpsertOutcome, EditNodeInput, ListNodesFilter, ProposeUpdateInput, SupersedeInput},
-    state, ConfidenceLevel, EdgeKind, MemoryFrame, MemoryScope, MemoryType, NodeLifecycle, NodeOrigin, PromotionState, ProposalKind, ProposalStatus,
-    RestoreConflictPolicy, SourceRef, TombstoneReason,
+    state, ConfidenceLevel, EdgeKind, EmbeddingThresholds, MemoryFrame, MemoryNode, MemoryScope, MemoryType, NodeLifecycle, NodeOrigin, PromotionState,
+    ProposalKind, ProposalStatus, RestoreConflictPolicy, SourceRef, TombstoneReason,
 };
 
 async fn setup_db() -> SqlitePool {
     let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
     sqlx::query("PRAGMA foreign_keys = ON").execute(&pool).await.unwrap();
     sqlx::migrate!("src/db/migrations").run(&pool).await.unwrap();
-    // 기본 캐릭터·대화·게임 세션 픽스처
+    // 기본 캐릭터·페르소나·대화·게임 세션 픽스처
     sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', '유나', 1, 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO personas (id, name, created_at, updated_at) VALUES ('p1', '민수', 1, 1)")
         .execute(&pool)
         .await
         .unwrap();
@@ -854,4 +858,326 @@ async fn korean_golden_set_quality_metrics_gate() {
     let fp_rate = total_chitchat_fp as f64 / total_chitchat_turns.max(1) as f64;
     assert!(dup_rate < 0.10, "중복 생성률 < 10% 기준 위반: {dup_rate:.3}");
     assert!(fp_rate < 0.15, "잡담 오탐률 < 15% 기준 위반: {fp_rate:.3}");
+}
+
+#[tokio::test]
+async fn static_snapshot_event_driven_cache_and_invalidation_reasons() {
+    use super::{
+        recall,
+        static_block::{self, StaticMemoryChangeReason},
+    };
+    use crate::service::chat::link;
+
+    static_block::clear_cache_for_test();
+    let db = setup_db().await;
+    sqlx::query("UPDATE conversations SET persona_id = 'p1' WHERE id = 'conv1'")
+        .execute(&db)
+        .await
+        .unwrap();
+
+    // 폰 대화 생성 및 phoneLink 연결
+    sqlx::query(
+        "INSERT INTO conversations (id, title, character_id, persona_id, mode, created_at, updated_at) VALUES ('phone1', '폰', 'c1', 'p1', 'phone', 1, 1)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    link::link(&db, "conv1", "phone1").await.unwrap();
+
+    let n_local = repo::create_node(&db, chat_input("conv1", "일회성 잡담 기억")).await.unwrap();
+    let mut pinned_in = chat_input("conv1", "민수는 견과류 알레르기가 있다");
+    pinned_in.pinned = true;
+    let n_pinned = repo::create_node(&db, pinned_in).await.unwrap();
+
+    let n_phone = repo::create_node(&db, chat_input("phone1", "토요일 5시 홍대 달빛 카페 약속")).await.unwrap();
+    let n_phone_shared = repo::set_promotion(&db, &n_phone.id, n_phone.rev, PromotionState::Shared, true).await.unwrap();
+
+    let snap1 = static_block::get_or_build_static_snapshot(&db, "conv1").await.unwrap();
+    let block1 = snap1.block.as_deref().unwrap();
+    assert!(snap1.hash.is_some());
+    assert!(snap1.included_ids.contains(&n_pinned.id));
+    assert!(snap1.included_ids.contains(&n_phone_shared.id), "phoneLink 연결된 shared 기억 포함");
+    assert!(!snap1.included_ids.contains(&n_local.id), "일반 local 기억은 정적 블록 제외");
+    // Tier 0(pinned)이 Tier 1(shared)보다 앞에 배치되어야 함
+    assert!(block1.find("견과류 알레르기").unwrap() < block1.find("홍대 달빛 카페").unwrap());
+
+    // reinforce와 동적 recall_count 증가는 정적 캐시 해시·사유를 절대 깨지 않아야 함!
+    let _ = repo::reinforce_node(&db, &n_pinned.id, &[]).await.unwrap();
+    let _ = recall::recall_for_turn(
+        &db,
+        None,
+        None,
+        None,
+        "conv1",
+        "일회성 잡담 기억",
+        &snap1.included_ids,
+        &EmbeddingThresholds::default(),
+        5,
+        1500,
+    )
+    .await
+    .unwrap();
+    // locked 플래그만 변경해도 정적 블록 내용은 변하지 않으므로 캐시 유지
+    let n_pinned_locked = repo::set_flags(&db, &n_pinned.id, n_pinned.rev, None, Some(true)).await.unwrap();
+    let snap2 = static_block::get_or_build_static_snapshot(&db, "conv1").await.unwrap();
+    assert_eq!(snap1.hash, snap2.hash, "reinforce/recall/lock으로는 정적 스냅샷 해시가 변하지 않아야 함");
+
+    // 명시적 편집 -> NodeEdited 사유 + 해시 변경
+    let n_pinned_edited = repo::edit_node(
+        &db,
+        EditNodeInput {
+            node_id: n_pinned_locked.id.clone(),
+            expected_rev: n_pinned_locked.rev,
+            content: "민수는 땅콩과 호두 알레르기가 있다".into(),
+            keywords: None,
+            pinned: None,
+            locked: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(static_block::last_change_reason("conv1"), Some(StaticMemoryChangeReason::NodeEdited));
+    let snap3 = static_block::get_or_build_static_snapshot(&db, "conv1").await.unwrap();
+    assert_ne!(snap2.hash, snap3.hash);
+
+    // 핀 해제 -> PinnedChanged 사유
+    let _ = repo::set_flags(&db, &n_pinned_edited.id, n_pinned_edited.rev, Some(false), None).await.unwrap();
+    assert_eq!(static_block::last_change_reason("conv1"), Some(StaticMemoryChangeReason::PinnedChanged));
+    let snap4 = static_block::get_or_build_static_snapshot(&db, "conv1").await.unwrap();
+    assert!(!snap4.included_ids.contains(&n_pinned_edited.id));
+
+    // phoneLink 해제 -> PhoneLinkChanged 사유 + 연결 shared 제외
+    link::unlink(&db, "conv1").await.unwrap();
+    assert_eq!(static_block::last_change_reason("conv1"), Some(StaticMemoryChangeReason::PhoneLinkChanged));
+    let snap5 = static_block::get_or_build_static_snapshot(&db, "conv1").await.unwrap();
+    assert!(snap5.block.is_none(), "핀과 연결 shared가 모두 없어지면 정적 블록 없음");
+}
+
+#[tokio::test]
+async fn dynamic_recall_two_stage_gate_small_sample_and_1hop_expansion() {
+    use super::recall;
+    use std::collections::{HashMap, HashSet};
+
+    let db = setup_db().await;
+    sqlx::query("UPDATE conversations SET persona_id = 'p1' WHERE id = 'conv1'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
+    let thresholds = EmbeddingThresholds::default();
+
+    // 1) 무관한 고중요도 노드는 1단계 절대 하한 게이트에서 차단돼야 함
+    let mut high_imp_irrelevant = chat_input("conv1", "겨울 산장 벽난로 장작");
+    high_imp_irrelevant.importance = 1.0;
+    high_imp_irrelevant.origin = NodeOrigin::User;
+    let n_irrel = repo::create_node(&db, high_imp_irrelevant).await.unwrap();
+    let mut vecs = HashMap::new();
+    vecs.insert(n_irrel.id.clone(), vec![0.15_f32, 0.988_f32]);
+    let q_vec = vec![1.0_f32, 0.0_f32]; // dot = 0.15 < abs_floor(0.28)
+    let out_blocked = recall::rank_and_select("커피 뭐 마실래?", &[n_irrel.clone()], &vecs, Some(&q_vec), &[], &thresholds, 5, 1500, now);
+    assert_eq!(out_blocked.meta.status, "skipped");
+    assert_eq!(out_blocked.meta.reason.as_deref(), Some("no_relevant"));
+
+    // 2) 소표본(N < 20) 안정화 + 1-hop user_linked 확장 검증
+    let n_seed = repo::create_node(&db, chat_input("conv1", "토요일 오후 5시 홍대 달빛 카페 약속"))
+        .await
+        .unwrap();
+    let n_neighbor = repo::create_node(&db, chat_input("conv1", "민수는 견과류 알레르기가 있어 디저트 주의"))
+        .await
+        .unwrap();
+    let _ = repo::upsert_edge(&db, &n_seed.id, &n_neighbor.id, EdgeKind::UserLinked, 1.0, NodeOrigin::User)
+        .await
+        .unwrap();
+
+    // 만료된 노드는 회상에서 제외돼야 함
+    let mut expired_in = chat_input("conv1", "만료된 달빛 카페 쿠폰");
+    expired_in.expires_at_real = Some(now - 60_000);
+    let n_expired = repo::create_node(&db, expired_in).await.unwrap();
+
+    let out = recall::recall_for_turn(
+        &db,
+        None,
+        None,
+        None,
+        "conv1",
+        "토요일 홍대 달빛 카페 약속 몇 시야?",
+        &HashSet::new(),
+        &thresholds,
+        5,
+        1500,
+    )
+    .await
+    .unwrap();
+    assert_eq!(out.meta.status, "used");
+    let hit_ids: Vec<&str> = out.meta.hits.iter().map(|h| h.node_id.as_str()).collect();
+    assert!(hit_ids.contains(&n_seed.id.as_str()), "직접 매칭 노드 회상");
+    assert!(hit_ids.contains(&n_neighbor.id.as_str()), "user_linked 1-hop 이웃 노드 동반 회상");
+    assert!(!hit_ids.contains(&n_expired.id.as_str()), "만료된 노드 제외");
+    assert!(out.meta.hits.iter().any(|h| h.node_id == n_neighbor.id && h.via == "1hop"));
+
+    // recall_count는 증가하되 rev는 0 그대로 유지
+    let seed_after = repo::get_node(&db, &n_seed.id).await.unwrap().unwrap();
+    assert_eq!(seed_after.recall_count, 1);
+    assert_eq!(seed_after.rev, 0);
+
+    // 3) 대표본(N >= 20) z-score 정규화 검증
+    let mut many_nodes = vec![n_seed.clone()];
+    let mut many_vecs = HashMap::new();
+    many_vecs.insert(n_seed.id.clone(), vec![0.92_f32, 0.39_f32]);
+    for i in 0..24 {
+        let mut dn = n_irrel.clone();
+        dn.id = format!("distractor-{i}");
+        dn.content = format!("잡담 항목 {i}");
+        many_vecs.insert(dn.id.clone(), vec![0.20_f32, 0.98_f32]);
+        many_nodes.push(dn);
+    }
+    let out_large = recall::rank_and_select("약속 시간", &many_nodes, &many_vecs, Some(&q_vec), &[], &thresholds, 5, 1500, now);
+    assert_eq!(out_large.meta.status, "used");
+    assert_eq!(out_large.meta.hits[0].node_id, n_seed.id);
+}
+
+#[tokio::test]
+async fn golden_set_recall_at_5_meets_80_percent_threshold() {
+    use super::recall;
+    use serde::Deserialize;
+    use std::collections::HashMap;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct GoldenFact {
+        id: String,
+        frame: String,
+        #[serde(rename = "type")]
+        node_type: String,
+        content: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct GoldenQuery {
+        query: String,
+        expected_fact_ids: Vec<String>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct GoldenScenario {
+        id: String,
+        expected_facts: Vec<GoldenFact>,
+        eval_queries: Vec<GoldenQuery>,
+    }
+
+    // 한국어 의미 공간의 경량 결정적 임베딩 시뮬레이터 (실제 임베딩 모델이 제공하는 동의어/주제 축 표현)
+    fn topic_vec(text: &str) -> Vec<f32> {
+        const AXES: &[&[&str]] = &[
+            &["커피", "아메리카노", "바닐라", "라떼", "마시", "시켜"],
+            &["토요일", "약속", "달빛", "카페", "홍대", "오후", "5시", "시간", "몇 시"],
+            &["견과류", "호두", "아몬드", "알레르기", "디저트", "조심", "주의"],
+            &["고양이", "치즈", "태비", "반려동물", "죽었", "잘 지내"],
+            &["드뷔시", "클래식", "피아노", "음악", "밤에", "듣"],
+            &["정보처리기사", "시험", "현실", "화요일", "일정"],
+            &["북부", "숲", "펜던트", "기사단", "문장", "주운", "물건", "은색"],
+            &["왕도", "도서관", "내일", "만나", "조사", "어디서"],
+            &["롤플레이", "묘사", "대사", "호흡", "답변", "스타일"],
+            &["검술", "전공", "마법학부", "소속"],
+            &["오빠", "라일", "실종", "원정", "무슨 일"],
+            &["연인", "사귀", "무슨 사이", "관계"],
+            &["생일", "10월", "바다", "여행"],
+            &["매운", "떡볶이", "음식"],
+            &["부산", "출장", "어묵", "사 오"],
+        ];
+        let mut v = vec![0.0_f32; AXES.len()];
+        for (i, terms) in AXES.iter().enumerate() {
+            for term in *terms {
+                if text.contains(term) {
+                    v[i] += 1.0;
+                }
+            }
+        }
+        let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if norm > 0.0 {
+            for x in &mut v {
+                *x /= norm;
+            }
+        }
+        v
+    }
+
+    let fixture_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/memory_golden");
+    let files = [
+        "scenario_01_cafe_promise.json",
+        "scenario_02_phone_real_vs_story.json",
+        "scenario_03_relationship_evolution.json",
+    ];
+    let db = setup_db().await;
+    sqlx::query("UPDATE conversations SET persona_id = 'p1' WHERE id = 'conv1'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
+    let thresholds = EmbeddingThresholds::default();
+
+    let mut total_expected = 0usize;
+    let mut total_recalled_in_top5 = 0usize;
+    let mut query_count = 0usize;
+
+    for (idx, fname) in files.iter().enumerate() {
+        let raw = std::fs::read_to_string(fixture_dir.join(fname)).unwrap();
+        let sc: GoldenScenario = serde_json::from_str(&raw).unwrap();
+        let conv_id = format!("golden-recall-{idx}");
+        sqlx::query("INSERT INTO conversations (id, title, character_id, mode, created_at, updated_at) VALUES (?, ?, 'c1', 'chat', 1, 1)")
+            .bind(&conv_id)
+            .bind(&sc.id)
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let mut fact_id_to_node_id: HashMap<String, String> = HashMap::new();
+        let mut nodes: Vec<MemoryNode> = Vec::new();
+        let mut vecs: HashMap<String, Vec<f32>> = HashMap::new();
+
+        for f in &sc.expected_facts {
+            let mut input = chat_input(&conv_id, &f.content);
+            input.frame = MemoryFrame::parse(&f.frame).unwrap_or(MemoryFrame::Story);
+            input.node_type = MemoryType::parse(&f.node_type).unwrap_or(MemoryType::Fact);
+            let node = repo::create_node(&db, input).await.unwrap();
+            vecs.insert(node.id.clone(), topic_vec(&node.content));
+            fact_id_to_node_id.insert(f.id.clone(), node.id.clone());
+            nodes.push(node);
+        }
+        // 시나리오마다 무관한 방해 기억 3개 추가
+        for d in 0..3 {
+            let dn = repo::create_node(&db, chat_input(&conv_id, &format!("무관한 일상 메모 번호 {d}")))
+                .await
+                .unwrap();
+            vecs.insert(dn.id.clone(), vec![0.0_f32; 15]);
+            nodes.push(dn);
+        }
+
+        // 시나리오 1: 카페 약속(f2)과 알레르기(f3)를 user_linked로 연결(실제 그래프 활용 시나리오)
+        let mut edges = Vec::new();
+        if let (Some(a), Some(b)) = (fact_id_to_node_id.get("f2"), fact_id_to_node_id.get("f3")) {
+            edges.push((a.clone(), b.clone(), EdgeKind::UserLinked, 1.0));
+        }
+
+        for q in &sc.eval_queries {
+            query_count += 1;
+            let qv = topic_vec(&q.query);
+            let out = recall::rank_and_select(&q.query, &nodes, &vecs, Some(&qv), &edges, &thresholds, 5, 1500, now);
+            let top5: std::collections::HashSet<&str> = out.meta.hits.iter().take(5).map(|h| h.node_id.as_str()).collect();
+            for expected_fid in &q.expected_fact_ids {
+                total_expected += 1;
+                let expected_nid = &fact_id_to_node_id[expected_fid];
+                if top5.contains(expected_nid.as_str()) {
+                    total_recalled_in_top5 += 1;
+                }
+            }
+        }
+    }
+
+    assert!(query_count >= 18);
+    let recall_at_5 = total_recalled_in_top5 as f64 / total_expected.max(1) as f64;
+    assert!(
+        recall_at_5 >= 0.80,
+        "한국어 골든셋 Recall@5 >= 80% 목표 미달: {total_recalled_in_top5}/{total_expected} ({:.1}%)",
+        recall_at_5 * 100.0
+    );
 }

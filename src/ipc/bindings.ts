@@ -1835,6 +1835,10 @@ export type ContextCacheDiag_Deserialize = {
 	prefixChanged: boolean,
 	/**  직전보다 앞선 응답 중 캐시를 쓴 것이 있었는지 */
 	hadEarlierHit: boolean,
+	/**  기억 그래프 정적 기억 스냅샷이 직전 요청과 달라져 캐시가 갱신되는지 (5-P-3) */
+	memoryStaticChanged: boolean,
+	/**  정적 기억 변경 사유 (pinned_changed | shared_promoted | shared_demoted | node_edited | node_deleted | phone_link_changed | snapshot_changed) */
+	memoryCacheBreakReason?: string | null,
 };
 
 /**  프롬프트 캐싱 진단 정보 (컨텍스트 미터의 캐싱 상태 원·툴팁에서 사용) */
@@ -1861,6 +1865,10 @@ export type ContextCacheDiag_Serialize = {
 	prefixChanged: boolean,
 	/**  직전보다 앞선 응답 중 캐시를 쓴 것이 있었는지 */
 	hadEarlierHit: boolean,
+	/**  기억 그래프 정적 기억 스냅샷이 직전 요청과 달라져 캐시가 갱신되는지 (5-P-3) */
+	memoryStaticChanged: boolean,
+	/**  정적 기억 변경 사유 (pinned_changed | shared_promoted | shared_demoted | node_edited | node_deleted | phone_link_changed | snapshot_changed) */
+	memoryCacheBreakReason: string | null,
 };
 
 /**  컨텍스트 사용량 (오른쪽 패널). 대화 화면은 지금 상태로 계산하고, 게임은 마지막 프롬프트 기준 */
@@ -1890,6 +1898,8 @@ export type ContextUsage_Deserialize = {
 	plugins: PluginPromptUse[],
 	/**  마지막 응답에서 지난 대화를 떠올린 기록 (3-C-5). 자동 회상이 꺼져 있으면 None */
 	memoryRecall?: RecallMeta_Deserialize | null,
+	/**  마지막 응답에서 기억 그래프 동적 회상으로 주입된 기록 (5-P-3). 기억 그래프가 꺼져 있으면 None */
+	memoryGraphRecall?: GraphRecallMeta_Deserialize | null,
 	/**  지금 컨텍스트에 들어가는 대화 요약 (3-D, 시스템 토큰에 포함) */
 	summary?: SummaryUse | null,
 	/**  프롬프트 캐싱 진단 정보 */
@@ -1920,6 +1930,8 @@ export type ContextUsage_Serialize = {
 	plugins: PluginPromptUse[],
 	/**  마지막 응답에서 지난 대화를 떠올린 기록 (3-C-5). 자동 회상이 꺼져 있으면 None */
 	memoryRecall: RecallMeta_Serialize | null,
+	/**  마지막 응답에서 기억 그래프 동적 회상으로 주입된 기록 (5-P-3). 기억 그래프가 꺼져 있으면 None */
+	memoryGraphRecall: GraphRecallMeta_Serialize | null,
 	/**  지금 컨텍스트에 들어가는 대화 요약 (3-D, 시스템 토큰에 포함) */
 	summary: SummaryUse | null,
 	/**  프롬프트 캐싱 진단 정보 */
@@ -3516,6 +3528,33 @@ export type GhostSetting_Serialize = {
 	guide: string,
 	/**  펜 버튼을 누르면 초안 작성 없이 바로 AI에게 요청 (한 번 누르면 한 번의 요금) */
 	sendWithoutDraft: boolean,
+};
+
+export type GraphRecallHit = {
+	nodeId: string,
+	content: string,
+	score: number | null,
+	/**  "direct" | "1hop" */
+	via: string,
+	tokens: number,
+};
+
+export type GraphRecallMeta = GraphRecallMeta_Serialize | GraphRecallMeta_Deserialize;
+
+export type GraphRecallMeta_Deserialize = {
+	/**  "used" | "skipped" */
+	status: string,
+	reason?: string | null,
+	hits: GraphRecallHit[],
+	tokens: number,
+};
+
+export type GraphRecallMeta_Serialize = {
+	/**  "used" | "skipped" */
+	status: string,
+	reason: string | null,
+	hits: GraphRecallHit[],
+	tokens: number,
 };
 
 /**  도착한 쪽이 받은 넘어가기 요약 */

@@ -161,7 +161,13 @@ export function evaluateContextCache({ usage, model, apiFormat, baseUrl, t, now 
 	if (!hit) broken.push(t("contextMeter.cacheReasonMissAfterHit"), ...modelBlockers);
 	const lastAt = diag?.lastResponseAt ?? null;
 	if (hit && lastAt != null && now - lastAt > CACHE_TTL_MS) broken.push(t("contextMeter.cacheReasonExpired", { values: { min: CACHE_TTL_MS / 60_000 } }));
-	if (diag?.prefixChanged) broken.push(t("contextMeter.cacheReasonPrefixChanged"));
+	if (diag?.memoryStaticChanged) {
+		const rawReason = diag.memoryCacheBreakReason || "snapshot_changed";
+		const reasonLabel = t(`contextMeter.memoryStaticReason.${rawReason}`);
+		broken.push(t("contextMeter.cacheReasonMemoryStaticChanged", { values: { reason: reasonLabel } }));
+	} else if (diag?.prefixChanged) {
+		broken.push(t("contextMeter.cacheReasonPrefixChanged"));
+	}
 	broken.push(...blockers);
 	if (broken.length) return { state: "broken", title: t("contextMeter.cacheBroken"), kind, reasons: broken };
 

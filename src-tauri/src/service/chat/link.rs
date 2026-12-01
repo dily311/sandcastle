@@ -121,6 +121,9 @@ pub async fn link(db: &SqlitePool, conv_id: &str, other_id: &str) -> Result<()> 
     )
     .await?;
     tx.commit().await?;
+    crate::service::memory_graph::static_block::invalidate_all_with_reason(
+        crate::service::memory_graph::static_block::StaticMemoryChangeReason::PhoneLinkChanged,
+    );
     Ok(())
 }
 
@@ -133,6 +136,9 @@ pub async fn unlink(db: &SqlitePool, conv_id: &str) -> Result<()> {
     let keep = PhoneLink { on: link.on, id: None };
     put(&mut tx, conv_id, keep.on.then_some(&keep)).await?;
     tx.commit().await?;
+    crate::service::memory_graph::static_block::invalidate_all_with_reason(
+        crate::service::memory_graph::static_block::StaticMemoryChangeReason::PhoneLinkChanged,
+    );
     Ok(())
 }
 
@@ -153,6 +159,9 @@ pub async fn set_on(db: &SqlitePool, conv_id: &str, on: bool) -> Result<()> {
     }
     put(&mut tx, conv_id, Some(&link)).await?;
     tx.commit().await?;
+    crate::service::memory_graph::static_block::invalidate_all_with_reason(
+        crate::service::memory_graph::static_block::StaticMemoryChangeReason::PhoneLinkChanged,
+    );
     Ok(())
 }
 

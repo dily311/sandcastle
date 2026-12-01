@@ -29,6 +29,8 @@ function makeUsage(overrides: Partial<ContextUsage> = {}, diagOverrides: Partial
 					lastResponseAt: null,
 					prefixChanged: false,
 					hadEarlierHit: false,
+					memoryStaticChanged: false,
+					memoryCacheBreakReason: null,
 					...diagOverrides,
 				};
 	return {
@@ -44,6 +46,7 @@ function makeUsage(overrides: Partial<ContextUsage> = {}, diagOverrides: Partial
 		baseUrl: "https://api.openai.com/v1",
 		plugins: [],
 		memoryRecall: null,
+		memoryGraphRecall: null,
 		summary: null,
 		cache,
 		...overrides,
@@ -85,6 +88,26 @@ describe("evaluateContextCache — 회색(시작 전) · 초록(쓰는 중) · �
 		const changed = run(makeUsage({}, { lastCachedTokens: 1024, lastModel: "gpt-4o", lastResponseAt: NOW, prefixChanged: true }), "gpt-4o");
 		expect(changed.state).toBe("broken");
 		expect(changed.reasons).toContain("contextMeter.cacheReasonPrefixChanged");
+	});
+
+	it("고정 기억 스냅샷 변경으로 캐시가 깨지면 구체 사유를 표시한다", () => {
+		const changed = run(
+			makeUsage(
+				{},
+				{
+					lastCachedTokens: 1024,
+					lastModel: "gpt-4o",
+					lastResponseAt: NOW,
+					prefixChanged: true,
+					memoryStaticChanged: true,
+					memoryCacheBreakReason: "pinned_changed",
+				},
+			),
+			"gpt-4o",
+		);
+		expect(changed.state).toBe("broken");
+		expect(has(changed.reasons, "contextMeter.cacheReasonMemoryStaticChanged")).toBe(true);
+		expect(changed.reasons).not.toContain("contextMeter.cacheReasonPrefixChanged");
 	});
 
 	it("앞에서 캐시를 쓰다가 직전 응답이 못 쓰면 빨강", () => {
