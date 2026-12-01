@@ -114,6 +114,8 @@
 		gap: 12px;
 		padding-bottom: 14px;
 		border-bottom: 1px solid var(--sns-line);
+		max-width: var(--page-reading);
+		margin: 0 auto;
 	}
 	header {
 		display: flex;
@@ -169,7 +171,6 @@
 	}
 	.photo {
 		width: 100%;
-		max-height: 268px;
 		aspect-ratio: 1;
 		object-fit: cover;
 		display: block;

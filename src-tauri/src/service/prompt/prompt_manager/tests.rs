@@ -537,6 +537,20 @@ fn phone_clock_macros_follow_the_linked_story_clock() {
     );
 }
 
+/// 페르소나 설명에 있는 키워드도 로어북 항목을 켠다 (사용자 보고 버그)
+#[test]
+fn persona_description_triggers_world_info() {
+    let mut c = ctx();
+    c.persona_info = "A traveler from the Silver Harbor.".into();
+    c.world_info = vec![
+        wi("w1", &["silver harbor"], "The Silver Harbor is a busy port.", false, 0),
+        wi("w2", &["desert"], "Not mentioned.", false, 0),
+    ];
+    let p = select_world_info_with(&c, "Hello.", usize::MAX, &Macros::from_context(&c), 2, 0);
+    assert_eq!(p.iter().map(|(_, h)| h.entry_id.as_str()).collect::<Vec<_>>(), ["w1"]);
+    assert_eq!(p[0].1.key.as_deref(), Some("silver harbor"));
+}
+
 /// 5-O-2: 월드인포 메시지 출처에 켜진 항목과 이유 (상시·키워드·재귀, 맞은 키)
 #[test]
 fn world_info_source_records_which_entries_fired_and_why() {

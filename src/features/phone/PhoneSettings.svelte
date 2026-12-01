@@ -104,7 +104,6 @@
 
 <div class="phone-settings">
 	<section>
-		<h4>{$_("phoneExtra.phoneHeading")}</h4>
 		<div class="field">
 			<span>{$_("phoneExtra.phoneOwnerLabel")}</span>
 			<ProfilePicker label={$_("phoneExtra.changeOwnerAria")} options={ownerOptions} value={ownerValue} hint={phone.isCharacterPhone ? $_("phoneExtra.ownerHintChar") : $_("phoneExtra.ownerHintPersona")} onchange={pickOwner} />

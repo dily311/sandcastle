@@ -33,7 +33,7 @@
 				<Button size="sm" variant="secondary" onclick={() => (stickerManager.open = true)}>{$_("phoneUi.stickerManage")}</Button>
 			</div>
 		</Group>
-		<Group>
+		<Group title={$_("phoneExtra.phoneHeading")}>
 			<div class="pad"><PhoneSettings /></div>
 		</Group>
 	{/if}

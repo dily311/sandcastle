@@ -82,8 +82,8 @@
 		groupSortBy: "name",
 		groupSortDesc: true,
 		char: null,
-		showAvatar: true,
-		showForks: true,
+		showAvatar: false,
+		showForks: false,
 	};
 	function readPref(): Pref {
 		try {
@@ -468,7 +468,7 @@
 		<!-- 필터·새 대화 단추: 묶음 없이 보면 "최근 대화" 머리글 옆, 그룹화하면 첫 묶음 머리글 옆 -->
 		{#snippet tools()}
 			<IconButton label={$_("sidebar.searchChats")} size="sm" active={searchOpen || !!convQuery} onclick={() => ((searchOpen = !searchOpen), !searchOpen && (convQuery = ""))}><Search /></IconButton>
-			<IconButton label={$_("sidebar.viewOptions")} size="sm" active={viewOpen || customized} onclick={viewMenu}><ListFilter /></IconButton>
+			<IconButton label={$_("sidebar.viewOptions")} size="sm" onclick={viewMenu}><ListFilter /></IconButton>
 			<IconButton label={$_("sidebar.newChat")} size="sm" onclick={newConversation}><Plus /></IconButton>
 		{/snippet}
 		{#if searchOpen || convQuery}

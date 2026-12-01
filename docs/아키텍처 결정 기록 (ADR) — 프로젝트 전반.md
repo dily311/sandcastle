@@ -1366,3 +1366,38 @@ Complete Submission + Task
 7. **백업 암호화 칸**: `.scbackup` 머리에 `encryption` 칸만 예약(늘 비움, 값이 있으면 거절) — 동기화 묶음(ADR-011 ⑤)과 같은 모양. 실제 암호화는 1.0 뒤.
 
 **고르지 않은 안**: 대화 옮길 때 AI 이름까지 바꾸기·복사로 옮기기(사용자 선택), 삽화를 메시지 아래 칸에(중간 위치를 못 정함), 변수 조건을 로어북 항목·{{if}} 매크로로(사용자 선택), 일과를 표시만(사용자 선택).
+
+## ADR-042 채팅 장기 기억 시스템 — 구조화 기억 그래프 (`memory_graph`, 2026-12-01, roadmap 5-P)
+
+**상태** Proposed (2026-12-01 사용자 합의, 구현 전) — 상세 기획: `plans/채팅 장기 기억시스템 재설계 기획.md`
+
+**배경** 기존 메모리 기능은 원문 청크 벡터 검색(ADR-015 `memory`)과 창 밖 대화 줄거리 요약(ADR-016 `summary`)으로 나뉘어 있다. 장기 롤플레이·폰 대화·SNS·게임 모드를 오갈 때 사실·관계·약속·선호를 모드별로 격리하되 필요한 기억만 승격해 공유하고, 사용자가 목록과 옵시디언 스타일 캔버스에서 직접 편집·핀·잠금·연결·삭제 통제할 수 있는 구조화 기억 그래프가 필요하다.
+
+**결정**
+1. **별도 코어 플러그인 `memory_graph`("기억 그래프", 기본 꺼짐)로 분리**: 기존 `memory`·`summary`와 독립적으로 켜고 끈다(ADR-016과 동일). 코어 플러그인끼리 종속시키지 않으며(ADR-040 추가 5-M-7), 백엔드 공용 모듈(`memory.db.vectors` 캐시, `EmbeddingBackend` 설정)과 UI "메모리" 진입점(하위 탭: 원문 검색 / 대화 요약 / 기억 그래프)만 공유한다. `memory`와 `memory_graph`가 동시에 켜져 있으면 그래프 동적 회상을 우선하고 원문 청크 회상은 폴백 또는 합산 토큰 캡으로 중복을 막는다.
+2. **원본 복제 없음 + 저장소 분리 + 크로스-DB 일관성**: 별도 Raw Event Log를 두지 않고 기존 테이블(`messages`, `sns_posts`, `sns_comments`, `game_journal`)을 다형 `SourceRef`(`source_kind`, `container_id`, `source_id`, `source_seq` + 종류별 SQL `CHECK` 제약)로 참조한다. 1차 코어(`103_memory_graph.sql`)는 `memory_nodes`, `memory_edges`, `memory_node_sources`, `memory_proposals`, `memory_tombstones`, `memory_extract_cursors` 6개 테이블로 얇게 착수해 추출·회상 품질을 먼저 검증하고, 고도화 단계(`5-P-4`, `104_memory_graph_history.sql`)에서 `memory_node_revisions`, `memory_tombstone_sources`, `memory_vector_outbox` 3개 테이블을 확장한다. 파생 벡터 캐시는 `memory.db`(스키마 v2: `vectors(model_key, role, text_hash)` + `node_vectors(node_id, model_key, text_hash, kind)`, `sqlite_master`·`pragma_table_info(vectors)` 인트로스펙션으로 `user_version = 0` 구버전 DB도 무손실 이관)에 분리하며, `app.db` ↔ `memory.db` 비원자성은 ① Read-Side `app.db` `lifecycle` 최종 확인 ② `memory_vector_outbox` 재시도 큐 ③ `memory.db` 전체 재구축으로 보정한다.
+3. **1차는 백업 포함·동기화 제외 (`UNSYNCED_TABLES`)**: 1차 출시에서는 `conversation_summaries`(ADR-016)처럼 `app.db` 전체 백업(`.scbackup`)에만 포함하고 `change_tracking::UNSYNCED_TABLES`에 등록한다. **알려진 한계**: 사용자가 PC에서 직접 큐레이션한 핀·잠금·편집·캔버스 배치는 1차에서 다른 기기와 자동 동기화되지 않는다(수동 `.scbackup` 이전 가능). 모든 테이블에 `updated_at`을 미리 두어 2차에서 `9xx` 트리거 추가만으로 동기화 승격 가능하게 하고, 실제 `.scbackup` 백업/복원 라운드트립 및 동기화 번들 제외 통합 테스트로 정책을 검증한다.
+4. **소유권 경계·삭제 정책·`phoneLink` 한정 공유**:
+   - `character_id` (`REFERENCES characters(id) ON DELETE CASCADE`), `conversation_id` (`REFERENCES conversations(id) ON DELETE CASCADE`, `chat`·`phone.msg` 전용), `game_session_id` (`REFERENCES game_sessions(id) ON DELETE CASCADE`, `game` 전용)로 FK를 분리해 캐릭터·대화·게임 세션 휴지통 이동 시 `trash.rs`의 동적 FK 스냅샷으로 자동 보관·복원되고 영구 삭제 시 고아 노드를 남기지 않는다(`trash.rs`에서 커서 정리 및 벡터 outbox도 연동).
+   - `persona_id` (`NOT NULL DEFAULT ''`, FK 없음): `NULL` 차단으로 `dedupe_key` 유일 인덱스 `(character_id, persona_id, origin_scope, COALESCE(conversation_id, ''), COALESCE(game_session_id, ''), dedupe_key)` 우회를 막으며, 페르소나 삭제(휴지통 이동) 시 메모리는 보존·자동 격리되고 페르소나 복원 시 자동 복귀한다.
+   - `shared` 승격 노드는 **`phoneLink`로 연결된 대화 묶음**(및 그 쌍과 이어진 `phone.sns`) 안에서만 공유한다. 숨김(`meta.hidden`)·엿보기(`meta.phone`)·제외(`memoryOff`)·`seenOnly` 메시지는 추출에서 제외한다.
+5. **명시적 상태 머신 + 시간축 이력(`memory_node_revisions`) + 잠긴 노드 제안(`target_rev` CAS)**:
+   - `NodeLifecycle`: `active | superseded | tombstoned`. 삭제 시 `memory_tombstones`에 `prev_lifecycle`·`prev_superseded_by`·`prev_rev`·`dedupe_key`를 보존(고도화 단계에서 `memory_tombstone_sources`로 다중 출처 전부 복사)해 `superseded`였던 과거 노드를 복원해도 `active`로 잘못 부활하지 않는다. `active` 복원 시 `dedupe_key`가 이미 다른 활성 노드와 충돌하면 `DedupeConflict`를 반환해 명시적 선택(기존 대체 후 복원 / 취소)으로 처리한다.
+   - `PromotionState`: `local | candidate | shared | demoted` (복사본 없이 단일 노드의 상태 전이).
+   - `ProposalStatus`(`memory_proposals`): `locked` 노드 대상 `update`는 생성 시점 `target_rev`와 함께 `pending | accepted | rejected | stale` 제안으로 기록하며, 수락 시 `target.rev == proposal.target_rev`를 CAS 검증한다.
+   - **Revision 불변식 (`rev` = 의미적 버전, 원자적 CAS, Step 4 백필 한계)**: `rev`는 내용·수명주기·승격·잠금·핀 변경에만 증가하는 의미적 버전(생성/분기 복제 `rev = 0`, 첫 변경 `rev = 1`)이며, 모든 CAS 갱신은 단일 SQL `UPDATE memory_nodes SET ..., rev = rev + 1 WHERE id = ? AND rev = ?`로 원자적으로 수행한다. Step 4(`104_memory_graph_history.sql`) 적용 시 기존 `memory_nodes` 전체를 현재 상태 `rev = memory_nodes.rev`, `event_kind = 'baseline_backfill'`로 자동 백필해 `memory_nodes.rev == MAX(memory_node_revisions.rev)`를 유지한다(단, Step 1~3 동안의 과거 `rev 0..N-1` 중간 이력을 소급 복원하지는 않으며 기준선 이후부터 추적). **`reinforce`, 회상 통계, 캔버스 좌표, `source_stale`은 `rev`를 올리지 않아** `target_rev` CAS를 깨지 않는다. `superseded_by`는 `REFERENCES memory_nodes(id) ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED`로 DB 레벨 참조 무결성을 강제하면서 같은 대화·캐릭터 일괄 삭제(`CASCADE`)와 휴지통 복원 트랜잭션을 안전하게 통과시킨다. 대화/게임 노드는 수동 변경(`actor = 'user'`)에도 `"manual"` 스코프를 두지 않고 해당 공간(`chat`/`phone.msg`/`game`)과 최신 `source_seq` + `timeline_epoch`(꼬리 메시지 삭제·세이브 롤백 시에만 `+1` 및 `source_seq > new_max_seq` 리비전에 `rolled_back = 1` 마킹)를 명시 부여한다.
+   - **Tombstone `reason` 제약 및 노드 보존**: `memory_tombstones.reason`은 SQL `CHECK`로 `'user_delete' | 'source_deleted_auto' | 'game_rollback'`만 허용하고, 논리 삭제된 노드는 자동 GC로 물리 삭제하지 않고 보존한다(캐릭터·대화 영구 삭제 시에만 `ON DELETE CASCADE`).
+6. **분기(`branch_conversation`) 시 이력 기반 자립 스냅샷 복제 (`5-P-4`)**: 부모 대화의 모든 노드(**`shared` 포함**)를 `rolled_back = 0 AND source_seq <= branch_seq` 최신 스냅샷(`ORDER BY timeline_epoch DESC, source_seq DESC, rev DESC`)으로 복제하되, `shared`였던 노드와 `phoneLink` 외부 `shared` 노드(옵션 기본 `on`, 상한 200개; 단 `superseded_by` 참조 외부 `shared`는 댕글링 방지를 위해 항상 포함)도 분기 복사본에서는 **`promotion = 'local'`, `origin_node_id` 기록으로 강등 복제**한다. `memory_node_sources`도 `source_seq <= branch_seq` 필터 + 분기 메시지 새 ID 재매핑, 초기 `after_json` 새 ID 치환, 분기 커서 `last_extracted_id = NULL`을 적용한다.
+7. **추출 안정성·모델별 임계값 프로필·품질 골든셋**:
+   - `memory_extract_cursors` + 확정 버퍼(자동 추출 시 최근 미확정 턴 제외). 원본 편집 시 `sourceStale` 표시, 원본 삭제 시 자동 삭제는 사용자 옵션(기본 `off`)이 켜져 있고 유일 근거·`origin=auto`·`!locked && !pinned`일 때만 `tombstoned` 전이.
+   - 추출 액션 4종(`create | update | reinforce | skip`), `targetId` 입력 K개 화이트리스트 검증, `confidenceLevel` enum(`explicit=0.85 | implied=0.60 | inferred=0.40 | user=1.0`), 실제/이야기 시계 분리(`validFromReal`/`validFromStory`). 로컬 소형 모델과 tombstone 의미 차단은 고정 상수 대신 **모델별 임계값 프로필(`EmbeddingThresholds`) + 부정/상태전환 키워드 가드**를 적용하고, tombstone 자동 폐기는 보수적 문턱(기본 `>= 0.94`) + 상태전환 예외로 거짓 양성("고양이를 키운다" 삭제 후 "고양이가 죽었다" 차단)을 막는다.
+   - `phone.sns`는 AI 생성 피드 원문을 제외하고 사용자 개입 이벤트 + 규칙 사전 필터만 통과시키며, `game`은 `dedupeKey`(예: `quest:{id}`) 멱등 upsert(`reason = 'user_delete'` tombstone 존중) + 세이브 롤백 시 `timeline_epoch += 1`·`rewind_seq` 이후 노드 `stale` 처리.
+   - **품질 평가 기준**: 사람 라벨링 기반 한국어 대화 골든셋(3개 시나리오, 총 100~110턴, 기대 사실 + 질의 15~20개 매핑)으로 환각 `targetId` DB 유입 0%, 중복 생성률 `< 10%`, 잡담 오탐률 `< 15%`, 회상 적중률 `Recall@5 >= 80%`, 100턴당 토큰·비용을 측정해 Step 2·3 완료 기준으로 삼는다.
+8. **프롬프트 캐시 보호 및 회상 안전장치**:
+   - 정적 기억 블록(`pinned` + `shared` 스냅샷)은 명시적 상태 변화 이벤트 때만 재계산하고 `(tier, created_at ASC, id ASC)`로 고정 정렬한다. 블록 해시와 변경 사유를 `ContextCacheDiag`·`ContextMeter`에 노출한다.
+   - 동적 회상(입력 직전 user 턴)은 관련성 절대 하한(`absFloor`, 키워드 일치 예외) 통과 후 `salience`로 순서만 조정하며, 후보 `N < 20`에서는 z-score를 쓰지 않고 절대 하한 + 상대 마진 + `top_k`로 안정화한다.
+9. **UI 및 모델 런타임 단계화**:
+   - Step 2에 최소 목록 뷰(편집·제안 수락/거절·원본 점프)를 먼저 넣어 추출 품질을 조기 검증하고, Step 5 캔버스는 **SVG 엣지 + HTML 카드**(월드 좌표, 단일 transform pan/zoom, LOD, 뷰포트 컬링, 추후 PixiJS 하이브리드 확장 가능)로 구현한다.
+   - 1차 임베딩 런타임은 **Ollama / LM Studio + 외부 API**로 닫고, 2차(Step 6)에 온디바이스(EmbeddingGemma: 옵트인 다운로드, 텍스트 전용, `float16` 금지·sanity check, 쿼리/문서 접두사 분리, Android RAM 가드)를 추가한다.
+
+**고르지 않은 안**: 기존 `memory` 플러그인에 합치기(기본 꺼짐 원칙·수동 캔버스 단독 사용과 충돌), Raw Event Log 복제(저장 공간·정합성 이중 관리), `shared` 승격 시 노드 복사(원본·공유본 어긋남), 분기 대화 읽기 참조(전역 `superseded` 충돌), 5단계 요약 롤업(ADR-016 `summary`와 중복), 1차부터 온디바이스 런타임 강제(Windows/Android 크로스 빌드·번들 리스크).

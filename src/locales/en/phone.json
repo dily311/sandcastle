@@ -428,7 +428,6 @@
 		"drawAll": "Draw all on refresh",
 		"drawAllCost": "When on, each refresh costs one image per post.",
 		"typing": "Replying…",
-		"previewAria": "Preset and what will be sent (right panel)",
 		"previewMeta": "About {tokens} tokens · reply {max} tokens · {n} chats included",
 		"presetHeading": "SNS preset",
 		"sendHeading": "What will be sent",

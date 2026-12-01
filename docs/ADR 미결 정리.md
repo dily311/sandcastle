@@ -24,7 +24,6 @@
 | ADR-002 iframe SDK·호스트 브릿지 | Accepted(SDK/브릿지 Deferred) | 위와 같음 | **보류 유지** (6-C) |
 | ADR-018 에셋 서빙과 연출 | Proposed | 같은 ADR의 "갱신 — 에셋·연출 결정 확정"이 Accepted로 확정했고 서빙·데이터·파서·무대 상태는 구현됨 | **Accepted(갱신 참조)**로 상태 정정. 후속: 프론트 재생기(타자기·연출 실행), 에셋 추가/삭제 커맨드, RenderState의 stage를 에셋 참조로 풀기 |
 | ADR-018의 외부 이미지 생성·음성 생성 API | Deferred | 코드 없음 | **보류** — 요청이 있을 때 |
-| ADR-019 StoryPlan | Deferred | 브랜치 `claude/game-assets-storyplan`에 구현이 있다(체크포인트·`refresh_story_plan`·`game_story_plans`·검증). **dev에는 없음** | **보류 → 병합 결정 대기**(아래 "미병합 브랜치") — 4-D |
 | 미결: iframe SDK·호스트 브릿지 | 미결 | — | **보류** (6-C) |
 | 미결: 에셋 파이프라인(새 컬럼 → protocol → 정의·검증·view → StageCue → 태그 파서·프롬프트) | 미결 | 서빙(Range·허용 목록)·정의·검증·view·StageCue·파서·프롬프트는 구현됨(ADR-018 갱신). 추가/삭제 커맨드는 **브랜치에만** | **남음** — 추가/삭제 커맨드(브랜치), 프론트 재생기 → 4-A |
 | 미결: capabilities 강제(지도·시간 끄기) | 미결 | dev에는 선언만, 강제는 **브랜치에만**(`GAME_ACTION_BLOCKED`로 거절, view·프롬프트에서 제외) | **남음** — 4-B-1(브랜치 병합으로 해결 가능) |
@@ -35,9 +34,3 @@
 | 미결: NPC끼리의 관계 변화, 관계 tags 변경 효과 | 미결 | 찾지 못함 | **보류** — 요청이 있을 때(시뮬레이션은 호출 비용이 커서 ADR이 먼저) |
 | 미결: 게임 삭제 시 월드인포 북 정리 | 미결 | 게임 삭제 경로에서 정리하는 코드를 찾지 못함(다른 곳에 있을 수 있어 4-A에서 확인) | **남음(확인 필요)** — 4-A |
 | 미결: 이전 형식(snake_case) 패키지 호환 | 미결 | 필요한 패키지가 없음 | **폐기** — 필요가 생기면 `format_version`으로 구분(ADR-004) |
-
-## 미병합 브랜치 `claude/game-assets-storyplan`
-
-- 내용(커밋 하나, 20개 파일·+2037줄): 에셋 추가/삭제 커맨드(`asset_store.rs`), StoryPlan(`story_plan.rs`, ADR-019), capabilities 강제, 테스트 픽스처. roadmap 4-A·4-B-1·4-D의 큰 부분이다.
-- dev와의 거리: 기준에서 dev가 173커밋 앞서 있고, 병합 시 충돌이 **5개 파일**(`commands/game_engine.rs`, `game/mod.rs`, `game/npc.rs`, `game/runtime/mod.rs`, `game/template.rs`) + `lib.rs`의 명령 등록. 새 마이그레이션은 없다(`game_story_plans` 표는 이미 있음).
-- 추천: 1-F-2-3으로 **병합**(충돌 해결 → 게임 테스트·`cargo test` 통과 → 브랜치 코드 검토). 병합하면 위 표의 "브랜치에만" 항목이 구현됨으로 바뀐다. 검토 없이 합치지 않는다. 결정은 사용자.

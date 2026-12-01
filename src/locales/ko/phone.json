@@ -428,7 +428,6 @@
 		"drawAll": "새로고침 때 모두 그리기",
 		"drawAllCost": "켜면 새로고침마다 게시물 수만큼 이미지 요금이 들어요.",
 		"typing": "답글 다는 중…",
-		"previewAria": "프리셋·보낼 내용 (오른쪽 패널)",
 		"previewMeta": "약 {tokens}토큰 · 응답 몫 {max}토큰 · 넣은 대화 {n}개",
 		"presetHeading": "SNS 프리셋",
 		"sendHeading": "보낼 내용",

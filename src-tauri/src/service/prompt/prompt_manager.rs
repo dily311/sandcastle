@@ -549,6 +549,11 @@ fn select_world_info_with(
         scan.push('\n');
         scan.push_str(&item.content.to_lowercase());
     }
+    // 페르소나 설명도 키워드를 찾는 글에 (사용자 보고 버그: 페르소나에 적은 이름·장소가 로어북을 켜지 않았음)
+    if !ctx.persona_info.trim().is_empty() {
+        scan.push('\n');
+        scan.push_str(&macros.apply(&ctx.persona_info).to_lowercase());
+    }
 
     // 중복 id 제거된 유효 항목 목록
     let mut seen_ids = std::collections::HashSet::new();

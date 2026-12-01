@@ -790,12 +790,6 @@
 				</h4>
 				<ContextMeter {usage} model={activeModel} apiFormat={effectiveApi?.formatType ?? null} baseUrl={effectiveApi?.baseUrl ?? null} price={modelPrice} {draftTokens} onopenhit={(id, messageId) => onopen(id, messageId)} />
 			</section>
-			{#if lastHits.length}
-				<section>
-					<h4>{$_("chatPanel.lastWiHeading")}</h4>
-					<WorldInfoHits entries={lastHits} />
-				</section>
-			{/if}
 			<section>
 				<h4>{$_("chatPanel.presetHeading")} <span class="faint">{conv.promptPresetId ? $_("chatPanel.presetConvPicked") : $_("chatPanel.presetDefaultPicked")}</span></h4>
 				<Select value={lockable ? (shownPreset ?? DEFAULT) : (conv.promptPresetId ?? DEFAULT)} options={presetOptions} aria-label={$_("chatPanel.presetConvAria")} onchange={(e) => void pickPreset(e.currentTarget.value)} />
