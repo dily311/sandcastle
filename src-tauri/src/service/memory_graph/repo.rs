@@ -1571,6 +1571,57 @@ pub async fn delete_edge(db: &SqlitePool, edge_id: &str) -> Result<bool> {
     Ok(r.rows_affected() > 0)
 }
 
+/// 특정 대화에 속한 노드들 사이의 모든 `memory_edges` 조회 (5-P-5 캔버스 렌더링용)
+pub async fn list_edges_for_conversation(db: &SqlitePool, conversation_id: &str) -> Result<Vec<MemoryEdge>> {
+    let rows = sqlx::query(
+        "SELECT e.*
+         FROM memory_edges e
+         JOIN memory_nodes nf ON nf.id = e.from_id
+         JOIN memory_nodes nt ON nt.id = e.to_id
+         WHERE nf.conversation_id = ?1 OR nt.conversation_id = ?1
+         ORDER BY e.created_at ASC, e.id ASC",
+    )
+    .bind(conversation_id)
+    .fetch_all(db)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let k: String = row.try_get("kind")?;
+        let o: String = row.try_get("origin")?;
+        out.push(MemoryEdge {
+            id: row.try_get("id")?,
+            from_id: row.try_get("from_id")?,
+            to_id: row.try_get("to_id")?,
+            kind: EdgeKind::parse(&k).ok_or_else(|| AppError::internal(format!("알 수 없는 edge kind: {k}")))?,
+            weight: row.try_get("weight")?,
+            origin: NodeOrigin::parse(&o).ok_or_else(|| AppError::internal(format!("알 수 없는 origin: {o}")))?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        });
+    }
+    Ok(out)
+}
+
+/// 캔버스 월드 좌표(`canvas_x`, `canvas_y`) 저장 (5-P-5).
+/// 주의: UI 배치 변경이므로 `rev`를 올리지 않으며 리비전·정적 캐시·Outbox도 건드리지 않는다!
+pub async fn update_canvas_position(db: &SqlitePool, node_id: &str, canvas_x: f64, canvas_y: f64) -> Result<()> {
+    if !canvas_x.is_finite() || !canvas_y.is_finite() {
+        return Err(AppError::validation("캔버스 좌표는 유한한 숫자여야 함", None));
+    }
+    let now = now_ms();
+    let r = sqlx::query("UPDATE memory_nodes SET canvas_x = ?, canvas_y = ?, updated_at = ? WHERE id = ?")
+        .bind(canvas_x)
+        .bind(canvas_y)
+        .bind(now)
+        .bind(node_id)
+        .execute(db)
+        .await?;
+    if r.rows_affected() == 0 {
+        return Err(AppError::not_found(format!("기억 노드를 찾을 수 없음: {node_id}")));
+    }
+    Ok(())
+}
+
 pub async fn get_cursor(db: &SqlitePool, scope: MemoryScope, owner_key: &str) -> Result<Option<ExtractCursor>> {
     let row = sqlx::query("SELECT * FROM memory_extract_cursors WHERE scope = ? AND owner_key = ?")
         .bind(scope.as_str())

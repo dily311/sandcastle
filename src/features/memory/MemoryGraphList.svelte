@@ -2,7 +2,8 @@
 	import { _ } from "svelte-i18n";
 	// 기억 그래프 최소 목록 뷰 (5-P-2, ADR-042):
 	// Step 5 캔버스 구현 전에 추출 품질·프롬프트를 눈으로 검증하고 편집·승격·제안 수락·원본 점프를 수행한다.
-	import { ArrowUpRight, Check, Lock, LockOpen, Pencil, Pin, Plus, RotateCcw, Sparkles, Trash2, X } from "@lucide/svelte";
+	import { ArrowUpRight, Check, Lock, LockOpen, Network, Pencil, Pin, Plus, RotateCcw, Sparkles, Trash2, X } from "@lucide/svelte";
+	import MemoryCanvas from "./MemoryCanvas.svelte";
 	import type {
 		ExtractCursor,
 		MemoryFrame,
@@ -34,6 +35,7 @@
 	let loading = $state(false);
 	let extracting = $state(false);
 	let includeRecent = $state(false);
+	let canvasOpen = $state(false);
 
 	// 필터 상태
 	let lifecycleFilter = $state<NodeLifecycle>("active");
@@ -309,6 +311,9 @@
 			<span class="mg-cursor">{$_("extraTools.mgCursor", { values: { seq: cursor.lastExtractedSeq } })}</span>
 		{/if}
 		<span class="grow"></span>
+		<Button size="sm" variant="ghost" onclick={() => (canvasOpen = true)}>
+			<Network size={14} />{$_("extraTools.mgCanvasBtn")}
+		</Button>
 		<Button size="sm" variant="ghost" onclick={() => (adding = !adding)}>
 			<Plus size={14} />{$_("extraTools.mgAddBtn")}
 		</Button>
@@ -496,6 +501,17 @@
 		</ul>
 	{/if}
 </section>
+
+{#if canvasOpen}
+	<MemoryCanvas
+		conversationId={conv.id}
+		{nodes}
+		{proposals}
+		onchanged={load}
+		{onopen}
+		onclose={() => (canvasOpen = false)}
+	/>
+{/if}
 
 <style>
 	.mg-wrap {
