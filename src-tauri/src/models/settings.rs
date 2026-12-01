@@ -735,6 +735,12 @@ pub struct MemoryGraphSetting {
     pub auto_delete_on_source_delete: bool,
     /// 모델·언어별 임베딩 임계값 프로필
     pub thresholds: crate::service::memory_graph::EmbeddingThresholds,
+    /// 임베딩·추출 실행 모드 (로컬만 / 외부 API만 / 로컬 임베딩+외부 추출, 5-P-6)
+    #[serde(default)]
+    pub embedding_mode: crate::adapter::local_embed::EmbeddingMode,
+    /// 2차 온디바이스 로컬 임베딩 설정 (옵트인, 기본 미설치, 5-P-6)
+    #[serde(default)]
+    pub local_embed: crate::adapter::local_embed::LocalEmbedConfig,
 }
 
 impl Default for MemoryGraphSetting {
@@ -748,6 +754,8 @@ impl Default for MemoryGraphSetting {
             auto_promote: false,
             auto_delete_on_source_delete: false,
             thresholds: crate::service::memory_graph::EmbeddingThresholds::default(),
+            embedding_mode: crate::adapter::local_embed::EmbeddingMode::default(),
+            local_embed: crate::adapter::local_embed::LocalEmbedConfig::default(),
         }
     }
 }

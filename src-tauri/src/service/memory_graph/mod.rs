@@ -8,6 +8,8 @@
 
 pub mod branch;
 pub mod extract;
+pub mod extract_game;
+pub mod extract_sns;
 pub mod recall;
 pub mod repo;
 pub mod sources;

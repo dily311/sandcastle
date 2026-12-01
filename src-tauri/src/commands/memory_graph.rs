@@ -325,3 +325,38 @@ pub async fn delete_memory_graph_edge(state: State<'_, AppState>, edge_id: Strin
 pub async fn update_memory_graph_position(state: State<'_, AppState>, node_id: String, canvas_x: f64, canvas_y: f64) -> Result<()> {
     repo::update_canvas_position(&state.db, &node_id, canvas_x, canvas_y).await
 }
+
+/// `phone.sns` 사용자 개입 이벤트 배치 요약 추출 (AI 전용 피드 자기강화 차단, 5-P-6)
+#[tauri::command]
+#[specta::specta]
+pub async fn extract_sns_memory_graph(
+    state: State<'_, AppState>,
+    character_id: String,
+    persona_id: String,
+) -> Result<crate::service::memory_graph::extract_sns::SnsExtractReport> {
+    crate::service::memory_graph::extract_sns::extract_sns_batch(&state.db, &character_id, &persona_id).await
+}
+
+/// `game` 세션 `game_journal` 규칙 기반 멱등 기억 추출 (0원, LLM 미호출, 5-P-6)
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_game_memory_graph(
+    state: State<'_, AppState>,
+    session_id: String,
+    character_id: String,
+    persona_id: String,
+) -> Result<crate::service::memory_graph::extract_game::GameExtractReport> {
+    crate::service::memory_graph::extract_game::sync_game_session_memories(&state.db, &session_id, &character_id, &persona_id).await
+}
+
+/// 온디바이스 로컬 임베딩 준비 상태 점검 (fp16 금지·RAM 가드·약관 동의·모델 파일 존재 확인, 5-P-6)
+#[tauri::command]
+#[specta::specta]
+pub async fn get_local_embedding_status(plugin_settings: State<'_, SettingsState<PluginSetting>>) -> Result<crate::adapter::local_embed::LocalEmbedStatus> {
+    let cfg = plugin_settings
+        .0
+        .lock()
+        .map(|s| s.memory_graph.local_embed.clone())
+        .map_err(|_| AppError::internal("settings lock poisoned"))?;
+    Ok(crate::adapter::local_embed::inspect_local_status(&cfg))
+}

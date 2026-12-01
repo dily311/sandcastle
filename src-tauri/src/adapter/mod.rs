@@ -21,6 +21,7 @@ pub mod nai_adapter;
 
 pub mod capabilities;
 pub mod catalog;
+pub mod local_embed;
 pub mod schema;
 pub mod tools;
 

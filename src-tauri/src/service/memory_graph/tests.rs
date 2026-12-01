@@ -1689,3 +1689,321 @@ async fn canvas_position_update_keeps_rev_and_static_cache_invariant() {
     assert!(repo::delete_edge(&db, &edge.id).await.unwrap());
     assert!(repo::list_edges_for_conversation(&db, "conv1").await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn sns_blocks_ai_self_reinforcement_filters_trivial_and_caps_batch_local() {
+    use super::extract_sns;
+
+    let db = setup_db().await;
+
+    // 1) AI 캐릭터 단독 게시물 (사용자 개입 없음) -> 반드시 차단!
+    sqlx::query(
+        "INSERT INTO sns_posts (id, app, owner_kind, owner_id, author_kind, author_id, author_name, caption, created_at, updated_at)
+         VALUES ('post-ai-1', 'insta', 'character', 'c1', 'character', 'c1', '유나', '오늘 카페 라떼 마셨다 #일상', 100, 100)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    // 2) AI 곁다리 NPC 단독 게시물 -> 반드시 차단!
+    sqlx::query(
+        "INSERT INTO sns_posts (id, app, owner_kind, owner_id, author_kind, author_id, author_name, caption, created_at, updated_at)
+         VALUES ('post-extra-1', 'insta', 'character', 'c1', 'extra', NULL, '행인A', '북부 숲에 이상한 빛이 보였다', 110, 110)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    // 3) AI 게시물에 사용자가 단순 감탄사("ㅋㅋ")만 댓글 -> 규칙 필터로 제거!
+    sqlx::query(
+        "INSERT INTO sns_posts (id, app, owner_kind, owner_id, author_kind, author_id, author_name, caption, created_at, updated_at)
+         VALUES ('post-ai-2', 'insta', 'character', 'c1', 'character', 'c1', '유나', '산책 사진 올림', 120, 120)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sns_comments (id, post_id, author_kind, author_id, author_name, text, created_at, updated_at)
+         VALUES ('cmt-triv', 'post-ai-2', 'persona', 'p1', '민수', 'ㅋㅋ', 125, 125)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    // 4) 사용자 직접 작성 게시물 (실질 내용) -> 추출 대상
+    sqlx::query(
+        "INSERT INTO sns_posts (id, app, owner_kind, owner_id, author_kind, author_id, author_name, caption, location, created_at, updated_at)
+         VALUES ('post-user-1', 'insta', 'persona', 'p1', 'persona', 'p1', '민수', '이번 주말 부산 출장 가서 어묵 사올 예정!', '부산역', 130, 130)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    // 5) AI 게시물에 사용자 실질 댓글 + 캐릭터 답글 타래 -> 추출 대상
+    sqlx::query(
+        "INSERT INTO sns_posts (id, app, owner_kind, owner_id, author_kind, author_id, author_name, caption, created_at, updated_at)
+         VALUES ('post-thread-1', 'insta', 'character', 'c1', 'character', 'c1', '유나', '홍대 달빛 카페 신메뉴 나왔대', 140, 140)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sns_comments (id, post_id, author_kind, author_id, author_name, text, created_at, updated_at)
+         VALUES ('cmt-real-1', 'post-thread-1', 'persona', 'p1', '민수', '토요일 오후 5시에 같이 가자! 견과류 없는 걸로 시키자', 145, 145)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sns_comments (id, post_id, author_kind, author_id, author_name, text, created_at, updated_at)
+         VALUES ('cmt-char-1', 'post-thread-1', 'character', 'c1', '유나', '좋아! 바닐라 라떼랑 케이크 시켜놓을게', 150, 150)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let report = extract_sns::extract_sns_batch(&db, "c1", "p1").await.unwrap();
+    assert_eq!(report.blocked_ai_only_posts, 2, "AI/NPC 단독 게시물 2건 자기강화 차단");
+    assert_eq!(report.filtered_trivial, 1, "단순 감탄사 댓글 1건 규칙 필터 제거");
+    assert_eq!(report.created, 2, "사용자 개입 이벤트 2건 요약 노드 생성 (상한 2)");
+    assert_eq!(report.cursor_ts, 145);
+
+    let saved = repo::list_nodes(
+        &db,
+        &ListNodesFilter {
+            character_id: "c1".into(),
+            persona_id: Some("p1".into()),
+            lifecycle: Some(NodeLifecycle::Active),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(saved.len(), 2);
+    assert!(saved.iter().all(|n| n.origin_scope == MemoryScope::PhoneSns));
+    assert!(
+        saved.iter().all(|n| n.promotion == PromotionState::Local),
+        "SNS 노드는 자동 shared 금지(local 고정)"
+    );
+    assert!(saved.iter().any(|n| n.content.contains("바닐라 라떼")), "캐릭터 답글 맥락 포함");
+
+    // 커서가 전진했으므로 재실행 시 중복 생성 0건
+    let second = extract_sns::extract_sns_batch(&db, "c1", "p1").await.unwrap();
+    assert_eq!(second.created, 0);
+
+    // 사용자가 SNS 노드를 삭제(user_delete)하고 커서를 초기화해도 tombstone 출처로 재추출 차단!
+    let _ = repo::tombstone_node(&db, &saved[0].id, saved[0].rev, TombstoneReason::UserDelete)
+        .await
+        .unwrap();
+    let _ = repo::advance_cursor(&db, MemoryScope::PhoneSns, "c1:p1", 0, None).await.unwrap();
+    let replay = extract_sns::extract_sns_batch(&db, "c1", "p1").await.unwrap();
+    assert_eq!(replay.skipped_tombstoned, 1, "사용자 삭제된 SNS 출처는 재추출 차단");
+}
+
+#[tokio::test]
+async fn game_rule_extract_respects_user_delete_and_handles_rollback_and_fork() {
+    use super::extract_game;
+    use serde_json::json;
+
+    let db = setup_db().await;
+    sqlx::query("UPDATE game_player_sessions SET player_id = 'p1', head_seq = 6 WHERE id = 'gs1'")
+        .execute(&db)
+        .await
+        .unwrap();
+
+    // 게임 일지: 잡음 이벤트(locationChanged) + 핵심 이벤트 4건
+    let events = [
+        (1i64, json!({ "type": "locationChanged", "from": null, "to": "forest" })),
+        (
+            2i64,
+            json!({ "type": "eventTriggered", "eventId": "quest_wolf", "eventType": "quest", "triggerType": "enter", "npcId": "c1" }),
+        ),
+        (
+            3i64,
+            json!({ "type": "relationChanged", "from": "c1", "to": "p1", "axis": "trust", "old": 0, "new": 10 }),
+        ),
+        (
+            4i64,
+            json!({ "type": "variableChanged", "key": "quest_artifact", "old": "none", "new": "found" }),
+        ),
+        (5i64, json!({ "type": "sceneExited", "sceneId": "boss_gate" })),
+    ];
+    for (seq, payload) in &events {
+        sqlx::query("INSERT INTO game_journal (session_id, seq, kind, payload_json, game_time, created_at) VALUES ('gs1', ?, 'event', ?, ?, ?)")
+            .bind(seq)
+            .bind(payload.to_string())
+            .bind(seq * 60)
+            .bind(seq * 1000)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+
+    // 1) 규칙 기반 멱등 추출 (LLM 호출 0원)
+    let r1 = extract_game::sync_game_session_memories(&db, "gs1", "c1", "p1").await.unwrap();
+    assert_eq!(r1.scanned_events, 5);
+    assert_eq!(r1.created, 4, "잡음 이동 이벤트 1건 제외, 핵심 이벤트 4건 생성");
+    assert_eq!(r1.cursor_seq, 5);
+
+    let nodes = repo::list_nodes(
+        &db,
+        &ListNodesFilter {
+            character_id: "c1".into(),
+            game_session_id: Some("gs1".into()),
+            lifecycle: Some(NodeLifecycle::Active),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(nodes.len(), 4);
+
+    // 2) 3턴 시점에 사용자가 quest_wolf 노드를 직접 삭제(user_delete), 5턴 이후 boss_gate 노드를 잠금(locked)
+    sqlx::query("UPDATE game_player_sessions SET head_seq = 3 WHERE id = 'gs1'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let wolf = nodes.iter().find(|n| n.dedupe_key.as_deref() == Some("event:quest_wolf")).unwrap();
+    let _ = repo::tombstone_node(&db, &wolf.id, wolf.rev, TombstoneReason::UserDelete).await.unwrap();
+    sqlx::query("UPDATE game_player_sessions SET head_seq = 6 WHERE id = 'gs1'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let gate = nodes.iter().find(|n| n.dedupe_key.as_deref() == Some("scene:boss_gate")).unwrap();
+    let _ = repo::set_flags(&db, &gate.id, gate.rev, None, Some(true)).await.unwrap();
+
+    // 3) 세이브 롤백(rewind_seq = 3): seq 4(quest_artifact, 자동/비잠금)는 GameRollback tombstone, seq 5(boss_gate, 잠김)는 source_stale = 1
+    let rb = extract_game::on_game_rollback(&db, "gs1", 3).await.unwrap();
+    assert_eq!(rb.tombstoned_nodes, 1, "seq>3 자동 비잠금 노드(quest_artifact)는 game_rollback tombstone");
+    assert_eq!(rb.staled_nodes, 1, "seq>3 잠긴 노드(boss_gate)는 삭제 대신 source_stale 표시");
+    let cur_after_rb = repo::get_cursor(&db, MemoryScope::Game, "gs1").await.unwrap().unwrap();
+    assert_eq!(cur_after_rb.timeline_epoch, 1);
+    assert_eq!(cur_after_rb.last_extracted_seq, 3);
+
+    // 4) 롤백 지점 이후 재진행: GameRollback으로 지워진 quest_artifact는 재생성 허용, UserDelete된 quest_wolf는 계속 차단!
+    let _ = repo::advance_cursor(&db, MemoryScope::Game, "gs1", 0, None).await.unwrap();
+    let replay = extract_game::sync_game_session_memories(&db, "gs1", "c1", "p1").await.unwrap();
+    assert_eq!(replay.skipped_user_delete, 1, "user_delete된 quest_wolf는 재추출 차단");
+    assert_eq!(replay.created, 1, "game_rollback된 quest_artifact는 재진행 시 정상 재생성");
+
+    // 5) 게임 세션 분기(to_seq = 3): gs1 -> gs2로 seq <= 3 활성 노드만 자립 복제 + 커서 last_extracted_id NULL
+    let cloned_cnt = extract_game::clone_game_session_for_fork(&db, "gs1", "gs2", 3).await.unwrap();
+    assert_eq!(cloned_cnt, 1, "seq <= 3 생존 활성 노드(rel:c1>p1:trust) 1건만 복제");
+    let gs2_nodes = repo::list_nodes(
+        &db,
+        &ListNodesFilter {
+            character_id: "c1".into(),
+            game_session_id: Some("gs2".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(gs2_nodes.len(), 1);
+    assert_eq!(gs2_nodes[0].dedupe_key.as_deref(), Some("rel:c1>p1:trust"));
+    match &gs2_nodes[0].source_refs[0] {
+        SourceRef::GameJournal { session_id, seq, .. } => {
+            assert_eq!(session_id, "gs2");
+            assert_eq!(*seq, 3);
+        }
+        other => panic!("unexpected game source ref: {other:?}"),
+    }
+    let gs2_cur = repo::get_cursor(&db, MemoryScope::Game, "gs2").await.unwrap().unwrap();
+    assert_eq!(gs2_cur.last_extracted_seq, 3);
+    assert!(gs2_cur.last_extracted_id.is_none());
+}
+
+#[tokio::test]
+async fn local_embedding_fp16_guard_prefix_separation_sanity_check_ram_guard_and_3modes() {
+    use crate::adapter::{
+        local_embed::{
+            format_with_task_prefix, inspect_local_status, resolve_embedding_mode, run_sanity_check, validate_local_config, EmbeddingBackend, EmbeddingMode,
+            LocalDtype, LocalEmbedConfig, LocalRuntimeEmbeddingBackend,
+        },
+        EmbedTask,
+    };
+    use std::sync::Arc;
+    use tokio_util::sync::CancellationToken;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let fake_model = tmp.path().join("embeddinggemma-300m-bf16.gguf");
+    std::fs::write(&fake_model, b"stub").unwrap();
+
+    // 1) fp16 금지 검증
+    let mut cfg = LocalEmbedConfig {
+        model_id: "google/embeddinggemma-300m".into(),
+        dtype: LocalDtype::Fp16,
+        mrl_dim: Some(64),
+        text_only: true,
+        model_path: Some(fake_model.to_string_lossy().into_owned()),
+        terms_accepted: true,
+        available_ram_mb: 2048,
+    };
+    assert!(validate_local_config(&cfg).is_err(), "fp16은 반드시 거부돼야 함");
+    assert!(!inspect_local_status(&cfg).ready);
+
+    // 2) text_only=false, 약관 미동의, Android 저사양 RAM 부족 모두 차단
+    cfg.dtype = LocalDtype::Bf16;
+    cfg.text_only = false;
+    assert!(validate_local_config(&cfg).is_err(), "멀티모달 로드 금지");
+    cfg.text_only = true;
+    cfg.terms_accepted = false;
+    assert!(validate_local_config(&cfg).is_err(), "약관 미동의 차단");
+    cfg.terms_accepted = true;
+    cfg.available_ram_mb = 512; // Bf16 최소 900MB 미만
+    assert!(validate_local_config(&cfg).is_err(), "Android RAM 가드 차단");
+    cfg.available_ram_mb = 1024;
+    assert!(validate_local_config(&cfg).is_ok());
+    assert!(cfg.model_key().ends_with(":bf16:d64"), "MRL 차원이 model_key에 포함돼야 함");
+
+    // 3) 쿼리/문서 Task Prefix 분리 검증
+    let q_pref = format_with_task_prefix(&cfg.model_id, EmbedTask::Query, "고양이 치즈");
+    let d_pref = format_with_task_prefix(&cfg.model_id, EmbedTask::Document, "고양이 치즈");
+    assert_ne!(q_pref, d_pref, "Query와 Document 접두사는 반드시 달라야 함");
+    assert!(q_pref.starts_with("task: search result | query: "));
+    assert!(d_pref.starts_with("title: none | text: "));
+
+    // 4) Sanity check: NaN / 영벡터 / 유사도 역전 모두 탐지
+    assert!(run_sanity_check(&cfg.model_id, Some(4), |_| Ok(vec![vec![f32::NAN; 4], vec![1.0; 4], vec![1.0; 4]])).is_err());
+    assert!(run_sanity_check(&cfg.model_id, Some(4), |_| Ok(vec![vec![0.0; 4], vec![1.0; 4], vec![1.0; 4]])).is_err());
+    assert!(run_sanity_check(&cfg.model_id, Some(4), |_| Ok(vec![
+        vec![1.0, 0.0, 0.0, 0.0],
+        vec![0.0, 1.0, 0.0, 0.0],
+        vec![1.0, 0.0, 0.0, 0.0]
+    ]))
+    .is_err());
+
+    // 5) 정상 로컬 백엔드 생성 및 EmbeddingBackend 트레이트 호출 (MRL 절단 + L2 정규화)
+    let healthy_infer = Arc::new(|inputs: &[String]| -> crate::error::Result<Vec<Vec<f32>>> {
+        Ok(inputs
+            .iter()
+            .map(|s| {
+                let mut v = vec![0.05_f32; 128];
+                if s.contains("고양이") || s.contains("치즈") {
+                    v[0] = 5.0;
+                } else {
+                    v[1] = 5.0;
+                }
+                v
+            })
+            .collect())
+    });
+    let backend = LocalRuntimeEmbeddingBackend::try_new(cfg.clone(), healthy_infer).unwrap();
+    assert_eq!(backend.model_key(), "local:google/embeddinggemma-300m:bf16:d64");
+    let out = backend
+        .embed(&["고양이 치즈".into()], EmbedTask::Query, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(out.vectors.len(), 1);
+    assert_eq!(out.vectors[0].len(), 64, "MRL 차원(64)으로 절단돼야 함");
+    let norm: f32 = out.vectors[0].iter().map(|x| x * x).sum::<f32>().sqrt();
+    assert!((norm - 1.0).abs() < 1e-3, "L2 정규화 유지");
+
+    // 6) 3모드 전환 검증 (로컬만 / 외부 API만 / 로컬+외부 API)
+    let m1 = resolve_embedding_mode(EmbeddingMode::LocalOnly, false);
+    assert!(m1.use_local_embedding && m1.use_local_simple_extract);
+    let m2 = resolve_embedding_mode(EmbeddingMode::RemoteApiOnly, false);
+    assert!(!m2.use_local_embedding && !m2.use_local_simple_extract);
+    let m3 = resolve_embedding_mode(EmbeddingMode::LocalEmbedRemoteExtract, false);
+    assert!(m3.use_local_embedding && !m3.use_local_simple_extract);
+}

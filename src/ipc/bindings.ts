@@ -413,6 +413,12 @@ export const commands = {
 	deleteMemoryGraphEdge: (edgeId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("delete_memory_graph_edge", { edgeId }, options),
 	/**  캔버스 노드 월드 좌표 저장 (`rev`·정적 캐시 불변, 5-P-5) */
 	updateMemoryGraphPosition: (nodeId: string, canvasX: number | null, canvasY: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_memory_graph_position", { nodeId, canvasX, canvasY }, options),
+	/**  `phone.sns` 사용자 개입 이벤트 배치 요약 추출 (AI 전용 피드 자기강화 차단, 5-P-6) */
+	extractSnsMemoryGraph: (characterId: string, personaId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsExtractReport>("extract_sns_memory_graph", { characterId, personaId }, options),
+	/**  `game` 세션 `game_journal` 규칙 기반 멱등 기억 추출 (0원, LLM 미호출, 5-P-6) */
+	syncGameMemoryGraph: (sessionId: string, characterId: string, personaId: string, options?: InvokeOptions) => __TAURI_INVOKE<GameExtractReport>("sync_game_memory_graph", { sessionId, characterId, personaId }, options),
+	/**  온디바이스 로컬 임베딩 준비 상태 점검 (fp16 금지·RAM 가드·약관 동의·모델 파일 존재 확인, 5-P-6) */
+	getLocalEmbeddingStatus: (options?: InvokeOptions) => __TAURI_INVOKE<LocalEmbedStatus_Serialize>("get_local_embedding_status", undefined, options),
 	/**  초안(없을 수 있음)으로 사용자의 다음 대사를 쓴다. 쓰는 동안 글 조각을 `on_event`로 흘려보내고, 끝나면 정리한 글을 돌려준다. */
 	ghostwrite: (conversationId: string, brief: string | null, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<string>("ghostwrite", { conversationId, brief, onEvent }, options),
 	/**  진행 중인 대필 멈추기 (받은 데까지는 화면이 이미 입력칸에 가지고 있다). 멈출 게 있었으면 true */
@@ -2369,6 +2375,9 @@ export type EditedGameMessage_Serialize = {
 	lines: StageLine_Serialize[],
 };
 
+/**  사용자 선택 3모드 (설계 문서 8장) */
+export type EmbeddingMode = "local_only" | "remote_api_only" | "local_embed_remote_extract";
+
 /**  모델·언어별 임베딩 유사도 임계값 프로필 (고정 상수 남용 방지, Step 2~3에서 사용) */
 export type EmbeddingThresholds = {
 	/**  동적 회상 관련성 절대 하한 */
@@ -2986,6 +2995,16 @@ export type GameEventsInput_Serialize = {
 	configJson: Value,
 	effectJson: Value,
 	cooldownSeconds: number,
+};
+
+export type GameExtractReport = {
+	scannedEvents: number,
+	created: number,
+	updated: number,
+	reinforced: number,
+	proposed: number,
+	skippedUserDelete: number,
+	cursorSeq: number,
 };
 
 export type GameInteractablesInput = GameInteractablesInput_Serialize | GameInteractablesInput_Deserialize;
@@ -3805,6 +3824,65 @@ export type LintSetting_Serialize = {
 	maxChars: number,
 };
 
+/**  온디바이스 로컬 모델 정밀도/양자화 포맷 (`Fp16`은 EmbeddingGemma NaN 방지 정책으로 금지) */
+export type LocalDtype = "fp32" | "bf16" | "q8_0" | "q4_k_m" | 
+/**  금지됨: EmbeddingGemma 계열은 fp16에서 NaN/조용한 품질 저하가 발생 */
+"fp16";
+
+export type LocalEmbedConfig = LocalEmbedConfig_Serialize | LocalEmbedConfig_Deserialize;
+
+export type LocalEmbedConfig_Deserialize = {
+	/**  기본: `google/embeddinggemma-300m` */
+	modelId: string,
+	dtype: LocalDtype,
+	/**  MRL 축소 차원 (예: 256, 512, 768). 설정 시 `model_key`에 포함되어 벡터 캐시 충돌 방지 */
+	mrlDim?: number | null,
+	/**  멀티모달 비활성화(텍스트 인코더 전용) — 반드시 true */
+	textOnly: boolean,
+	/**  옵트인 다운로드된 로컬 모델 파일 경로 (없으면 미설치) */
+	modelPath?: string | null,
+	/**  Gemma Terms of Use 등 모델 약관 동의 여부 (옵트인 다운로드 게이트) */
+	termsAccepted: boolean,
+	/**  기기에서 허용할 최대 RAM 예산(MB, Android 저사양 가드) */
+	availableRamMb: number,
+};
+
+export type LocalEmbedConfig_Serialize = {
+	/**  기본: `google/embeddinggemma-300m` */
+	modelId: string,
+	dtype: LocalDtype,
+	/**  MRL 축소 차원 (예: 256, 512, 768). 설정 시 `model_key`에 포함되어 벡터 캐시 충돌 방지 */
+	mrlDim: number | null,
+	/**  멀티모달 비활성화(텍스트 인코더 전용) — 반드시 true */
+	textOnly: boolean,
+	/**  옵트인 다운로드된 로컬 모델 파일 경로 (없으면 미설치) */
+	modelPath: string | null,
+	/**  Gemma Terms of Use 등 모델 약관 동의 여부 (옵트인 다운로드 게이트) */
+	termsAccepted: boolean,
+	/**  기기에서 허용할 최대 RAM 예산(MB, Android 저사양 가드) */
+	availableRamMb: number,
+};
+
+export type LocalEmbedStatus = LocalEmbedStatus_Serialize | LocalEmbedStatus_Deserialize;
+
+export type LocalEmbedStatus_Deserialize = {
+	ready: boolean,
+	modelKey: string,
+	dtype: LocalDtype,
+	minRamMb: number,
+	reason?: string | null,
+	termsNotice: string,
+};
+
+export type LocalEmbedStatus_Serialize = {
+	ready: boolean,
+	modelKey: string,
+	dtype: LocalDtype,
+	minRamMb: number,
+	reason: string | null,
+	termsNotice: string,
+};
+
 /**  find_regex 안의 매크로 치환 방식 */
 export type MacroMode = "none" | 
 /**  값을 그대로 넣음 (값 안의 정규식 특수문자가 패턴으로 해석됨) */
@@ -4053,6 +4131,10 @@ export type MemoryGraphSetting_Deserialize = {
 	autoDeleteOnSourceDelete?: boolean,
 	/**  모델·언어별 임베딩 임계값 프로필 */
 	thresholds?: EmbeddingThresholds,
+	/**  임베딩·추출 실행 모드 (로컬만 / 외부 API만 / 로컬 임베딩+외부 추출, 5-P-6) */
+	embeddingMode?: EmbeddingMode,
+	/**  2차 온디바이스 로컬 임베딩 설정 (옵트인, 기본 미설치, 5-P-6) */
+	localEmbed?: LocalEmbedConfig_Deserialize,
 };
 
 /**  구조화 기억 그래프 설정 (5-P, ADR-042). API·자동 추출 스위치는 기기 전용. */
@@ -4073,6 +4155,10 @@ export type MemoryGraphSetting_Serialize = {
 	autoDeleteOnSourceDelete: boolean,
 	/**  모델·언어별 임베딩 임계값 프로필 */
 	thresholds: EmbeddingThresholds,
+	/**  임베딩·추출 실행 모드 (로컬만 / 외부 API만 / 로컬 임베딩+외부 추출, 5-P-6) */
+	embeddingMode: EmbeddingMode,
+	/**  2차 온디바이스 로컬 임베딩 설정 (옵트인, 기본 미설치, 5-P-6) */
+	localEmbed: LocalEmbedConfig_Serialize,
 };
 
 export type MemoryNode = MemoryNode_Serialize | MemoryNode_Deserialize;
@@ -6210,6 +6296,15 @@ export type SnsComment_Serialize = {
 	text: string,
 	createdAt: number,
 	updatedAt: number,
+};
+
+export type SnsExtractReport = {
+	scannedPosts: number,
+	blockedAiOnlyPosts: number,
+	filteredTrivial: number,
+	created: number,
+	skippedTombstoned: number,
+	cursorTs: number,
 };
 
 export type SnsPost = SnsPost_Serialize | SnsPost_Deserialize;
