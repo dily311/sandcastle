@@ -48,6 +48,13 @@ pub const UNSYNCED_TABLES: &[&str] = &[
     "user_plugin_storage",
     // 대화 요약 (3-D, ADR-016) — 자동 요약이 쓰는 행이 동기화 충돌을 만들지 않게 기기마다 따로 (사용자가 고친 글은 백업에는 들어감)
     "conversation_summaries",
+    // 구조화 기억 그래프 (5-P, ADR-042) — 1차는 백업(.scbackup)에만 포함하고 동기화는 후속 단계
+    "memory_nodes",
+    "memory_edges",
+    "memory_node_sources",
+    "memory_proposals",
+    "memory_tombstones",
+    "memory_extract_cursors",
     // 고치기 제안 (6-D-3) — 적용한 결과는 원래 테이블에서 동기화된다
     "change_proposals",
 ];

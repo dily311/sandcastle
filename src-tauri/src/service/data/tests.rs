@@ -670,3 +670,274 @@ async fn overlapping_trash_moves_wait_instead_of_failing_busy() {
     }
     assert_eq!(count(&db, "SELECT COUNT(*) FROM characters").await, 0);
 }
+
+/// 기억 그래프(5-P-1, ADR-042):
+/// 1) 대화 휴지통 이동·복원 시 memory_nodes(superseded_by 사슬 포함)·자식 테이블·교차 엣지·memory_extract_cursors가 함께 보관·복원
+/// 2) 페르소나 휴지통 이동·복원 시 memory_nodes는 보존됨
+/// 3) 캐릭터 휴지통 이동·복원 시 전체 기억 그래프와 커서가 함께 보관·복원됨
+#[tokio::test]
+async fn memory_graph_trash_and_cross_edge_restore() {
+    use super::trash::{self, TrashKind};
+    use crate::service::memory_graph::{
+        repo::{self, CreateNodeInput, SupersedeInput},
+        ConfidenceLevel, EdgeKind, MemoryFrame, MemoryScope, MemoryType, NodeOrigin, PromotionState, ProposalKind, SourceRef,
+    };
+
+    let (_d, base, db) = app_dir().await;
+    sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('ch1', '유나', 1, 1)")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO personas (id, name, created_at, updated_at) VALUES ('per1', '민수', 1, 1)")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO conversations (id, title, character_id, mode, created_at, updated_at) VALUES ('convA', '대화 A', 'ch1', 'chat', 1, 1)")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO conversations (id, title, character_id, mode, created_at, updated_at) VALUES ('convB', '폰 대화 B', 'ch1', 'phone', 1, 1)")
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let mk = |conv: &str, scope: MemoryScope, text: &str| CreateNodeInput {
+        character_id: "ch1".into(),
+        persona_id: "per1".into(),
+        conversation_id: Some(conv.into()),
+        game_session_id: None,
+        origin_scope: scope,
+        frame: MemoryFrame::Story,
+        dedupe_key: None,
+        node_type: MemoryType::Fact,
+        content: text.into(),
+        keywords: vec![],
+        source_refs: vec![SourceRef::Message {
+            conversation_id: conv.into(),
+            id: format!("m-{conv}-{text}"),
+            seq: 1,
+            content_hash: "h".into(),
+        }],
+        created_source_seq: Some(1),
+        importance: 0.7,
+        confidence_level: ConfidenceLevel::Explicit,
+        valid_from_real: Some(10),
+        valid_from_story: None,
+        expires_at_real: None,
+        decay: 0.0,
+        pinned: false,
+        locked: false,
+        origin: NodeOrigin::Auto,
+    };
+
+    // convA 안에 superseded_by 사슬(n_old -> n_new) + 커서 생성
+    let n_old = repo::create_node(&db, mk("convA", MemoryScope::Chat, "구 사실")).await.unwrap();
+    let (_old_sup, n_new, _) = repo::supersede_node(
+        &db,
+        SupersedeInput {
+            target_node_id: n_old.id.clone(),
+            expected_rev: n_old.rev,
+            edge_kind: ProposalKind::Updates,
+            new_node: mk("convA", MemoryScope::Chat, "신 사실"),
+            valid_until_real: Some(20),
+            valid_until_story: None,
+            by_user: false,
+        },
+    )
+    .await
+    .unwrap();
+    repo::advance_cursor(&db, MemoryScope::Chat, "convA", 10, Some("m10")).await.unwrap();
+    repo::advance_cursor(&db, MemoryScope::PhoneSns, "ch1:per1", 3, None).await.unwrap();
+
+    // convB의 외부 shared 노드 n_ext와 convA의 n_new 사이에 교차 엣지 연결
+    let n_ext = repo::create_node(&db, mk("convB", MemoryScope::PhoneMsg, "외부 공유 기억")).await.unwrap();
+    let n_ext = repo::set_promotion(&db, &n_ext.id, n_ext.rev, PromotionState::Shared, true).await.unwrap();
+    let cross_edge = repo::upsert_edge(&db, &n_new.id, &n_ext.id, EdgeKind::UserLinked, 1.0, NodeOrigin::User)
+        .await
+        .unwrap();
+
+    // 1) 페르소나 휴지통 이동 -> 기억 노드는 삭제되지 않고 보존, 복원 후 그대로
+    let p_trash = trash::move_to_trash(&db, &base, TrashKind::Persona, "per1").await.unwrap();
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM memory_nodes").await, 3, "페르소나 삭제 시 기억은 보존돼야 함");
+    trash::restore(&db, &base, &p_trash.id).await.unwrap();
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM memory_nodes").await, 3);
+
+    // 2) convA 휴지통 이동 -> convA 노드 2개 + 교차 엣지 + convA 커서가 함께 스냅샷·삭제되고, convB의 n_ext와 SNS 커서는 생존
+    let c_trash = trash::move_to_trash(&db, &base, TrashKind::Conversation, "convA").await.unwrap();
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM memory_nodes").await, 1, "외부 shared 노드 n_ext만 남아야 함");
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM memory_edges").await, 0);
+    assert!(repo::get_cursor(&db, MemoryScope::Chat, "convA").await.unwrap().is_none());
+    assert!(repo::get_cursor(&db, MemoryScope::PhoneSns, "ch1:per1").await.unwrap().is_some());
+
+    // convA 복원 -> superseded_by 사슬 + 교차 엣지 + 커서 모두 무손실 복귀
+    trash::restore(&db, &base, &c_trash.id).await.unwrap();
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM memory_nodes").await, 3);
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM memory_edges").await,
+        2,
+        "updates 엣지 + 교차 user_linked 엣지 모두 복원"
+    );
+    let restored_cross: Option<String> = sqlx::query_scalar("SELECT id FROM memory_edges WHERE id = ?")
+        .bind(&cross_edge.id)
+        .fetch_optional(&db)
+        .await
+        .unwrap();
+    assert_eq!(restored_cross.as_deref(), Some(cross_edge.id.as_str()));
+    assert!(repo::get_cursor(&db, MemoryScope::Chat, "convA").await.unwrap().is_some());
+
+    // 3) 캐릭터 휴지통 이동 -> 전체 기억 + 캐릭터 소속 SNS 커서 스냅샷·삭제 (conversations는 ON DELETE SET NULL이라 convA 커서는 유지) -> 복원 시 모두 복귀
+    let ch_trash = trash::move_to_trash(&db, &base, TrashKind::Character, "ch1").await.unwrap();
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM memory_nodes").await, 0);
+    assert!(repo::get_cursor(&db, MemoryScope::PhoneSns, "ch1:per1").await.unwrap().is_none());
+    assert!(repo::get_cursor(&db, MemoryScope::Chat, "convA").await.unwrap().is_some());
+    trash::restore(&db, &base, &ch_trash.id).await.unwrap();
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM memory_nodes").await, 3);
+    assert!(repo::get_cursor(&db, MemoryScope::PhoneSns, "ch1:per1").await.unwrap().is_some());
+    assert!(repo::get_cursor(&db, MemoryScope::Chat, "convA").await.unwrap().is_some());
+}
+
+/// 기억 그래프(5-P-1, ADR-042) 백업/복원 라운드트립 & 동기화 번들 제외 통합 검증:
+/// 1) 6개 memory_* 테이블 모두 실제 .scbackup에 담겨 다른 앱 폴더로 무손실 복원됨
+/// 2) 파생 캐시 memory.db는 .scbackup zip에 포함되지 않음
+/// 3) 실제 sync_exchange::export 번들에는 memory_* 테이블 레코드가 0건임
+#[tokio::test]
+async fn memory_graph_backup_round_trip_and_sync_exclusion() {
+    use super::sync_exchange;
+    use crate::service::{
+        memory::store::{upsert_node_vector, MemoryStore, NodeVectorKind},
+        memory_graph::{
+            repo::{self, CreateNodeInput, ProposeUpdateInput},
+            ConfidenceLevel, EdgeKind, MemoryFrame, MemoryScope, MemoryType, NodeOrigin, ProposalKind, SourceRef, TombstoneReason,
+        },
+    };
+
+    let (_a, base_a, db_a) = app_dir().await;
+    sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', '유나', 1, 1)")
+        .execute(&db_a)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO conversations (id, title, character_id, mode, created_at, updated_at) VALUES ('conv1', '대화', 'c1', 'chat', 1, 1)")
+        .execute(&db_a)
+        .await
+        .unwrap();
+
+    let mk = |text: &str, locked: bool| CreateNodeInput {
+        character_id: "c1".into(),
+        persona_id: "p1".into(),
+        conversation_id: Some("conv1".into()),
+        game_session_id: None,
+        origin_scope: MemoryScope::Chat,
+        frame: MemoryFrame::Story,
+        dedupe_key: None,
+        node_type: MemoryType::Fact,
+        content: text.into(),
+        keywords: vec!["키워드".into()],
+        source_refs: vec![SourceRef::Message {
+            conversation_id: "conv1".into(),
+            id: format!("msg-{text}"),
+            seq: 1,
+            content_hash: "h".into(),
+        }],
+        created_source_seq: Some(1),
+        importance: 0.7,
+        confidence_level: ConfidenceLevel::Explicit,
+        valid_from_real: Some(100),
+        valid_from_story: None,
+        expires_at_real: None,
+        decay: 0.0,
+        pinned: true,
+        locked,
+        origin: NodeOrigin::User,
+    };
+
+    // 6개 memory_* 테이블 모두에 실제 레코드 채우기
+    let n1 = repo::create_node(&db_a, mk("잠긴 기억", true)).await.unwrap();
+    let n2 = repo::create_node(&db_a, mk("삭제할 기억", false)).await.unwrap();
+    let _edge = repo::upsert_edge(&db_a, &n1.id, &n2.id, EdgeKind::UserLinked, 1.0, NodeOrigin::User)
+        .await
+        .unwrap();
+    let _prop = repo::propose_update(
+        &db_a,
+        ProposeUpdateInput {
+            target_node_id: n1.id.clone(),
+            kind: ProposalKind::Updates,
+            proposed_content: "제안된 기억".into(),
+            proposed_keywords: vec![],
+            confidence_level: ConfidenceLevel::Explicit,
+            source_refs: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let (_n2_del, _tomb) = repo::tombstone_node(&db_a, &n2.id, n2.rev, TombstoneReason::UserDelete).await.unwrap();
+    let _cur = repo::advance_cursor(&db_a, MemoryScope::Chat, "conv1", 5, Some("m5")).await.unwrap();
+
+    // 파생 캐시 memory.db에도 벡터 기록
+    let mem_store = MemoryStore::new(base_a.join("memory.db"));
+    let mem_pool = mem_store.pool().await.unwrap();
+    upsert_node_vector(&mem_pool, &n1.id, "m1", "h1", &[1.0, 0.0], NodeVectorKind::Node, 100)
+        .await
+        .unwrap();
+    mem_pool.close().await;
+    assert!(base_a.join("memory.db").exists());
+
+    // 1) 실제 .scbackup 내보내기 -> memory.db는 zip에 포함되지 않아야 함
+    let backup_path = base_a.join("exports/mg.scbackup");
+    backup::export_backup(&db_a, &base_a, &backup_path).await.unwrap();
+    {
+        let file = std::fs::File::open(&backup_path).unwrap();
+        let mut zip = zip::ZipArchive::new(file).unwrap();
+        let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().to_string()).collect();
+        assert!(
+            !names.iter().any(|n| n.contains("memory.db")),
+            "파생 캐시 memory.db는 백업에 들어가면 안 됨: {names:?}"
+        );
+    }
+
+    // 2) 다른 앱 폴더로 복원 -> 6개 memory_* 테이블 모두 무손실 복원 검증
+    let dir_b = tempfile::tempdir().unwrap();
+    let base_b = dir_b.path().join("appdata");
+    {
+        let db_b = db::conn::init_pool(base_b.clone()).await.unwrap();
+        backup::prepare_restore(&base_b, &backup_path).await.unwrap();
+        db_b.close().await;
+    }
+    assert!(backup::apply_pending_restore(&base_b).unwrap());
+    let db_b = db::conn::init_pool(base_b.clone()).await.unwrap();
+    assert_eq!(count(&db_b, "SELECT COUNT(*) FROM memory_nodes").await, 2);
+    assert_eq!(count(&db_b, "SELECT COUNT(*) FROM memory_edges").await, 1);
+    assert_eq!(count(&db_b, "SELECT COUNT(*) FROM memory_node_sources").await, 2);
+    assert_eq!(count(&db_b, "SELECT COUNT(*) FROM memory_proposals").await, 1);
+    assert_eq!(count(&db_b, "SELECT COUNT(*) FROM memory_tombstones").await, 1);
+    assert_eq!(count(&db_b, "SELECT COUNT(*) FROM memory_extract_cursors").await, 1);
+
+    // 3) 실제 동기화 번들 내보내기 -> memory_* 테이블 레코드 0건 검증
+    let sync_path = base_a.join("exports/mg.scsync");
+    let settings = serde_json::Map::new();
+    sync_exchange::export(&db_a, &base_a, &settings, "dev-a", false, &sync_path).await.unwrap();
+    {
+        let file = std::fs::File::open(&sync_path).unwrap();
+        let mut zip = zip::ZipArchive::new(file).unwrap();
+        let mut all_names = vec![];
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).unwrap();
+            let name = entry.name().to_string();
+            all_names.push(name.clone());
+            if name.ends_with(".json") || name.ends_with(".jsonl") {
+                let mut text = String::new();
+                std::io::Read::read_to_string(&mut entry, &mut text).unwrap();
+                for tbl in [
+                    "memory_nodes",
+                    "memory_edges",
+                    "memory_node_sources",
+                    "memory_proposals",
+                    "memory_tombstones",
+                    "memory_extract_cursors",
+                ] {
+                    assert!(!text.contains(tbl), "동기화 번들 파일 {name}에 UNSYNCED 테이블 {tbl}가 포함됨");
+                }
+            }
+        }
+        assert!(!all_names.is_empty());
+    }
+}

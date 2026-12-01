@@ -126,7 +126,7 @@ pub async fn cached_hashes(pool: Option<&SqlitePool>, model_key: &str, hashes: &
     let mut out = HashSet::new();
     let Some(pool) = pool else { return Ok(out) };
     for h in hashes {
-        let hit: Option<i64> = sqlx::query_scalar("SELECT 1 FROM vectors WHERE model_key = ? AND text_hash = ?")
+        let hit: Option<i64> = sqlx::query_scalar("SELECT 1 FROM vectors WHERE model_key = ? AND role = 'doc' AND text_hash = ?")
             .bind(model_key)
             .bind(h)
             .fetch_optional(pool)
@@ -202,8 +202,13 @@ pub async fn purge(store: &store::MemoryStore, db: &SqlitePool, keep_key: Option
             .await?
             .rows_affected();
     }
-    sqlx::query("DELETE FROM vectors WHERE NOT EXISTS (SELECT 1 FROM chunks c WHERE c.model_key = vectors.model_key AND c.text_hash = vectors.text_hash)")
-        .execute(&pool)
-        .await?;
+    sqlx::query(
+        "DELETE FROM vectors
+         WHERE role = 'doc'
+           AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.model_key = vectors.model_key AND c.text_hash = vectors.text_hash)
+           AND NOT EXISTS (SELECT 1 FROM node_vectors nv WHERE nv.model_key = vectors.model_key AND nv.text_hash = vectors.text_hash)",
+    )
+    .execute(&pool)
+    .await?;
     Ok(removed)
 }

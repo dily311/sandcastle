@@ -179,6 +179,93 @@ async fn snapshot(conn: &mut SqliteConnection, schema: &Schema, kind: TrashKind,
             }
         }
     }
+
+    // 기억 그래프 추출 커서(5-P-1, ADR-042): 다형 owner_key라 FK가 없으므로 함께 스냅샷에 담는다
+    if schema.columns.contains_key("memory_extract_cursors") {
+        let mut cursor_seen: HashSet<(String, String)> = HashSet::new();
+        let mut cursor_rows: Vec<SnapRow> = vec![];
+        let conv_ids: Vec<String> = snap
+            .rows
+            .iter()
+            .filter(|r| r.table == "conversations")
+            .filter_map(|r| r.values.get("id").and_then(Value::as_str).map(ToOwned::to_owned))
+            .collect();
+        for cid in conv_ids {
+            let rows: Vec<String> = sqlx::query_scalar(
+                "SELECT json_object('scope', scope, 'owner_key', owner_key, 'timeline_epoch', timeline_epoch, 'last_extracted_seq', last_extracted_seq, 'last_extracted_id', last_extracted_id, 'last_extracted_at', last_extracted_at, 'updated_at', updated_at)
+                 FROM memory_extract_cursors
+                 WHERE scope IN ('chat', 'phone.msg') AND owner_key = ?",
+            )
+            .bind(&cid)
+            .fetch_all(&mut *conn)
+            .await?;
+            for raw in rows {
+                if let Ok(Value::Object(values)) = serde_json::from_str(&raw) {
+                    let scope = values.get("scope").and_then(Value::as_str).unwrap_or("").to_string();
+                    let owner = values.get("owner_key").and_then(Value::as_str).unwrap_or("").to_string();
+                    if cursor_seen.insert((scope, owner)) {
+                        cursor_rows.push(SnapRow {
+                            table: "memory_extract_cursors".into(),
+                            values,
+                        });
+                    }
+                }
+            }
+        }
+        let session_ids: Vec<String> = snap
+            .rows
+            .iter()
+            .filter(|r| r.table == "game_player_sessions")
+            .filter_map(|r| r.values.get("id").and_then(Value::as_str).map(ToOwned::to_owned))
+            .collect();
+        for sid in session_ids {
+            let rows: Vec<String> = sqlx::query_scalar(
+                "SELECT json_object('scope', scope, 'owner_key', owner_key, 'timeline_epoch', timeline_epoch, 'last_extracted_seq', last_extracted_seq, 'last_extracted_id', last_extracted_id, 'last_extracted_at', last_extracted_at, 'updated_at', updated_at)
+                 FROM memory_extract_cursors
+                 WHERE scope = 'game' AND owner_key = ?",
+            )
+            .bind(&sid)
+            .fetch_all(&mut *conn)
+            .await?;
+            for raw in rows {
+                if let Ok(Value::Object(values)) = serde_json::from_str(&raw) {
+                    let scope = values.get("scope").and_then(Value::as_str).unwrap_or("").to_string();
+                    let owner = values.get("owner_key").and_then(Value::as_str).unwrap_or("").to_string();
+                    if cursor_seen.insert((scope, owner)) {
+                        cursor_rows.push(SnapRow {
+                            table: "memory_extract_cursors".into(),
+                            values,
+                        });
+                    }
+                }
+            }
+        }
+        if kind == TrashKind::Character {
+            let prefix = format!("{id}:%");
+            let rows: Vec<String> = sqlx::query_scalar(
+                "SELECT json_object('scope', scope, 'owner_key', owner_key, 'timeline_epoch', timeline_epoch, 'last_extracted_seq', last_extracted_seq, 'last_extracted_id', last_extracted_id, 'last_extracted_at', last_extracted_at, 'updated_at', updated_at)
+                 FROM memory_extract_cursors
+                 WHERE scope = 'phone.sns' AND (owner_key = ?1 OR owner_key LIKE ?2)",
+            )
+            .bind(id)
+            .bind(&prefix)
+            .fetch_all(&mut *conn)
+            .await?;
+            for raw in rows {
+                if let Ok(Value::Object(values)) = serde_json::from_str(&raw) {
+                    let scope = values.get("scope").and_then(Value::as_str).unwrap_or("").to_string();
+                    let owner = values.get("owner_key").and_then(Value::as_str).unwrap_or("").to_string();
+                    if cursor_seen.insert((scope, owner)) {
+                        cursor_rows.push(SnapRow {
+                            table: "memory_extract_cursors".into(),
+                            values,
+                        });
+                    }
+                }
+            }
+        }
+        snap.rows.extend(cursor_rows);
+    }
     Ok(snap)
 }
 
@@ -274,6 +361,16 @@ pub async fn move_to_trash(db: &SqlitePool, base: &Path, kind: TrashKind, id: &s
         quote(key.first().map(String::as_str).unwrap_or("id"))
     );
     sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).execute(&mut *tx).await?;
+    // FK가 없는 memory_extract_cursors도 스냅샷에 담은 행만 함께 지운다 (되살릴 때 snap.rows에서 복원)
+    for r in snap.rows.iter().filter(|r| r.table == "memory_extract_cursors") {
+        if let (Some(scope), Some(owner_key)) = (r.values.get("scope").and_then(Value::as_str), r.values.get("owner_key").and_then(Value::as_str)) {
+            sqlx::query("DELETE FROM memory_extract_cursors WHERE scope = ? AND owner_key = ?")
+                .bind(scope)
+                .bind(owner_key)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
     sqlx::query("INSERT INTO trash_items (id, kind, item_id, label, payload, files, size, row_count, deleted_at) VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?)")
         .bind(&trash_id)
         .bind(kind.to_string())

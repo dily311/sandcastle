@@ -41,6 +41,8 @@ pub mod id {
     pub const MEMORY: &str = "memory";
     /// 메모리 확장: 대화 요약 (3-D, ADR-016) — 임베딩 메모리와 무관
     pub const SUMMARY: &str = "summary";
+    /// 구조화 기억 그래프 (5-P, ADR-042) — memory·summary와 무종속
+    pub const MEMORY_GRAPH: &str = "memory_graph";
     /// 자동 재생성 (3-B-4, ADR-017): linter가 찾은 문제로 응답을 새 스와이프로 다시 만듦
     pub const REWRITE: &str = "rewrite";
     /// 대필 (5-D, ADR-018): 초안을 AI가 내 말투의 대사로 써 입력칸에 채움
@@ -174,6 +176,13 @@ const CATALOG: &[Def] = &[
         id: id::SUMMARY,
         name: "메모리 확장 · 대화 요약",
         description: "프롬프트 창 밖으로 밀려난 오래된 대화를 줄거리로 요약해 AI에게 전달. 켜면 쌓인 만큼 자동으로 요약하고 요금이 듦",
+        default_enabled: false,
+        desktop_only: false,
+    },
+    Def {
+        id: id::MEMORY_GRAPH,
+        name: "기억 그래프",
+        description: "사실·관계·약속·선호를 구조화 노드로 관리하고 모드 간 승격·공유 (memory·summary와 독립 동작, 기본 꺼짐)",
         default_enabled: false,
         desktop_only: false,
     },

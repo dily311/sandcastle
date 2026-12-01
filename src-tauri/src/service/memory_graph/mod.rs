@@ -1,0 +1,574 @@
+//! 구조화 기억 그래프 코어 서비스 (5-P-1, ADR-042).
+//!
+//! - 별도 코어 플러그인 `memory_graph`(기본 꺼짐, `memory`·`summary`와 무종속).
+//! - 그래프 본체는 `app.db`(`145_memory_graph.sql`, 1차 백업 포함·동기화 제외),
+//!   파생 벡터 캐시는 기존 `memory.db`(v2 `vectors.role`·`node_vectors`)와 공용.
+//! - `rev`는 내용·수명주기·승격·잠금·핀 변경에만 올라가는 의미적 버전이며,
+//!   `reinforce`·회상 통계·캔버스 좌표·`source_stale`은 `rev`를 올리지 않는다.
+
+pub mod repo;
+pub mod state;
+#[cfg(test)]
+mod tests;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+pub enum MemoryScope {
+    #[serde(rename = "chat")]
+    Chat,
+    #[serde(rename = "phone.msg")]
+    PhoneMsg,
+    #[serde(rename = "phone.sns")]
+    PhoneSns,
+    #[serde(rename = "game")]
+    Game,
+}
+
+impl MemoryScope {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::PhoneMsg => "phone.msg",
+            Self::PhoneSns => "phone.sns",
+            Self::Game => "game",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "chat" => Some(Self::Chat),
+            "phone.msg" => Some(Self::PhoneMsg),
+            "phone.sns" => Some(Self::PhoneSns),
+            "game" => Some(Self::Game),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryFrame {
+    Story,
+    Real,
+}
+
+impl MemoryFrame {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Story => "story",
+            Self::Real => "real",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "story" => Some(Self::Story),
+            "real" => Some(Self::Real),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryType {
+    Fact,
+    Event,
+    Relationship,
+    Preference,
+    Promise,
+    Summary,
+}
+
+impl MemoryType {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fact => "fact",
+            Self::Event => "event",
+            Self::Relationship => "relationship",
+            Self::Preference => "preference",
+            Self::Promise => "promise",
+            Self::Summary => "summary",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "fact" => Some(Self::Fact),
+            "event" => Some(Self::Event),
+            "relationship" => Some(Self::Relationship),
+            "preference" => Some(Self::Preference),
+            "promise" => Some(Self::Promise),
+            "summary" => Some(Self::Summary),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeLifecycle {
+    Active,
+    Superseded,
+    Tombstoned,
+}
+
+impl NodeLifecycle {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Superseded => "superseded",
+            Self::Tombstoned => "tombstoned",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "active" => Some(Self::Active),
+            "superseded" => Some(Self::Superseded),
+            "tombstoned" => Some(Self::Tombstoned),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PromotionState {
+    Local,
+    Candidate,
+    Shared,
+    Demoted,
+}
+
+impl PromotionState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Candidate => "candidate",
+            Self::Shared => "shared",
+            Self::Demoted => "demoted",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "local" => Some(Self::Local),
+            "candidate" => Some(Self::Candidate),
+            "shared" => Some(Self::Shared),
+            "demoted" => Some(Self::Demoted),
+            _ => None,
+        }
+    }
+}
+
+/// LLM이 보정되지 않은 0~1 실수 대신 enum으로 출력하고 코드에서 고정 수치로 매핑한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfidenceLevel {
+    User,
+    Explicit,
+    Implied,
+    Inferred,
+}
+
+impl ConfidenceLevel {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Explicit => "explicit",
+            Self::Implied => "implied",
+            Self::Inferred => "inferred",
+        }
+    }
+
+    pub const fn score(self) -> f64 {
+        match self {
+            Self::User => 1.0,
+            Self::Explicit => 0.85,
+            Self::Implied => 0.60,
+            Self::Inferred => 0.40,
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "user" => Some(Self::User),
+            "explicit" => Some(Self::Explicit),
+            "implied" => Some(Self::Implied),
+            "inferred" => Some(Self::Inferred),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeOrigin {
+    Auto,
+    User,
+}
+
+impl NodeOrigin {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::User => "user",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "auto" => Some(Self::Auto),
+            "user" => Some(Self::User),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgeKind {
+    Related,
+    Cause,
+    Contradicts,
+    Updates,
+    UserLinked,
+}
+
+impl EdgeKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Related => "related",
+            Self::Cause => "cause",
+            Self::Contradicts => "contradicts",
+            Self::Updates => "updates",
+            Self::UserLinked => "user_linked",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "related" => Some(Self::Related),
+            "cause" => Some(Self::Cause),
+            "contradicts" => Some(Self::Contradicts),
+            "updates" => Some(Self::Updates),
+            "user_linked" => Some(Self::UserLinked),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ProposalKind {
+    Updates,
+    Contradicts,
+}
+
+impl ProposalKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Updates => "updates",
+            Self::Contradicts => "contradicts",
+        }
+    }
+
+    pub const fn to_edge_kind(self) -> EdgeKind {
+        match self {
+            Self::Updates => EdgeKind::Updates,
+            Self::Contradicts => EdgeKind::Contradicts,
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "updates" => Some(Self::Updates),
+            "contradicts" => Some(Self::Contradicts),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ProposalStatus {
+    Pending,
+    Accepted,
+    Rejected,
+    Stale,
+}
+
+impl ProposalStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Accepted => "accepted",
+            Self::Rejected => "rejected",
+            Self::Stale => "stale",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "pending" => Some(Self::Pending),
+            "accepted" => Some(Self::Accepted),
+            "rejected" => Some(Self::Rejected),
+            "stale" => Some(Self::Stale),
+            _ => None,
+        }
+    }
+}
+
+/// Tombstone 생성 사유 (SQL CHECK enum과 1:1 일치 — 오타로 사용자 삭제가 부활하는 사고를 막는다)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TombstoneReason {
+    UserDelete,
+    SourceDeletedAuto,
+    GameRollback,
+}
+
+impl TombstoneReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UserDelete => "user_delete",
+            Self::SourceDeletedAuto => "source_deleted_auto",
+            Self::GameRollback => "game_rollback",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "user_delete" => Some(Self::UserDelete),
+            "source_deleted_auto" => Some(Self::SourceDeletedAuto),
+            "game_rollback" => Some(Self::GameRollback),
+            _ => None,
+        }
+    }
+}
+
+/// `dedupe_key`가 있는 `active` 노드를 복원할 때 동일 키의 다른 활성 노드가 이미 존재하면 적용할 정책
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreConflictPolicy {
+    /// 충돌 에러(DedupeConflict)를 반환해 사용자가 선택하게 한다
+    RejectWithConflict,
+    /// 기존 활성 노드를 superseded(by = 복원 노드)로 전이하고 복원한다
+    ReplaceExisting,
+}
+
+/// 모델·언어별 임베딩 유사도 임계값 프로필 (고정 상수 남용 방지, Step 2~3에서 사용)
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddingThresholds {
+    /// 동적 회상 관련성 절대 하한
+    pub abs_floor: f32,
+    /// 로컬 소형 모델 규칙 reinforce 최소 유사도
+    pub local_reinforce_min: f32,
+    /// 로컬 소형 모델 related 엣지 연결 최소 유사도
+    pub related_min: f32,
+    /// Tombstone 의미 차단 최소 유사도 (거짓 양성 방지를 위해 보수적으로 높게 유지)
+    pub tombstone_block_min: f32,
+}
+
+impl Default for EmbeddingThresholds {
+    fn default() -> Self {
+        Self {
+            abs_floor: 0.35,
+            local_reinforce_min: 0.93,
+            related_min: 0.80,
+            tombstone_block_min: 0.94,
+        }
+    }
+}
+
+/// 다형 원본 참조 (`memory_node_sources`의 종류별 필수/미사용 컬럼 제약과 일치)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SourceRef {
+    Message {
+        #[serde(rename = "conversationId")]
+        conversation_id: String,
+        id: String,
+        seq: i64,
+        #[serde(rename = "contentHash")]
+        content_hash: String,
+    },
+    SnsPost {
+        id: String,
+        #[serde(rename = "contentHash")]
+        content_hash: String,
+    },
+    SnsComment {
+        #[serde(rename = "postId")]
+        post_id: String,
+        id: String,
+        #[serde(rename = "contentHash")]
+        content_hash: String,
+    },
+    GameJournal {
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        seq: i64,
+        #[serde(rename = "contentHash")]
+        content_hash: String,
+    },
+}
+
+impl SourceRef {
+    pub fn db_parts(&self) -> (&'static str, &str, &str, Option<i64>, &str) {
+        match self {
+            Self::Message {
+                conversation_id,
+                id,
+                seq,
+                content_hash,
+            } => ("message", conversation_id.as_str(), id.as_str(), Some(*seq), content_hash.as_str()),
+            Self::SnsPost { id, content_hash } => ("sns_post", "", id.as_str(), None, content_hash.as_str()),
+            Self::SnsComment { post_id, id, content_hash } => ("sns_comment", post_id.as_str(), id.as_str(), None, content_hash.as_str()),
+            Self::GameJournal { session_id, seq, content_hash } => ("game_journal", session_id.as_str(), "", Some(*seq), content_hash.as_str()),
+        }
+    }
+
+    pub fn from_db_parts(kind: &str, container_id: String, source_id: String, source_seq: Option<i64>, content_hash: String) -> Option<Self> {
+        match kind {
+            "message" => Some(Self::Message {
+                conversation_id: container_id,
+                id: source_id,
+                seq: source_seq?,
+                content_hash,
+            }),
+            "sns_post" => Some(Self::SnsPost { id: source_id, content_hash }),
+            "sns_comment" => Some(Self::SnsComment {
+                post_id: container_id,
+                id: source_id,
+                content_hash,
+            }),
+            "game_journal" => Some(Self::GameJournal {
+                session_id: container_id,
+                seq: source_seq?,
+                content_hash,
+            }),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryNode {
+    pub id: String,
+    pub character_id: String,
+    pub persona_id: String,
+    pub conversation_id: Option<String>,
+    pub game_session_id: Option<String>,
+    pub origin_scope: MemoryScope,
+    pub frame: MemoryFrame,
+    pub dedupe_key: Option<String>,
+    pub lifecycle: NodeLifecycle,
+    pub superseded_by: Option<String>,
+    pub promotion: PromotionState,
+    pub source_stale: bool,
+    #[serde(rename = "type")]
+    pub node_type: MemoryType,
+    pub content: String,
+    pub keywords: Vec<String>,
+    pub source_refs: Vec<SourceRef>,
+    pub created_source_seq: Option<i64>,
+    pub importance: f64,
+    pub confidence_level: ConfidenceLevel,
+    pub confidence: f64,
+    pub reinforce_count: i64,
+    pub valid_from_real: Option<i64>,
+    pub valid_until_real: Option<i64>,
+    pub valid_from_story: Option<String>,
+    pub valid_until_story: Option<String>,
+    pub expires_at_real: Option<i64>,
+    pub decay: f64,
+    pub pinned: bool,
+    pub locked: bool,
+    pub origin: NodeOrigin,
+    pub rev: i64,
+    pub prev_content: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub last_recalled_at: Option<i64>,
+    pub recall_count: i64,
+    pub canvas_x: Option<f64>,
+    pub canvas_y: Option<f64>,
+    pub origin_node_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryEdge {
+    pub id: String,
+    pub from_id: String,
+    pub to_id: String,
+    pub kind: EdgeKind,
+    pub weight: f64,
+    pub origin: NodeOrigin,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryProposal {
+    pub id: String,
+    pub target_node_id: String,
+    pub target_rev: i64,
+    pub kind: ProposalKind,
+    pub proposed_content: String,
+    pub proposed_keywords: Vec<String>,
+    pub confidence_level: ConfidenceLevel,
+    pub source_refs: Vec<SourceRef>,
+    pub status: ProposalStatus,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryTombstone {
+    pub id: String,
+    pub node_id: String,
+    pub character_id: String,
+    pub persona_id: String,
+    pub dedupe_key: Option<String>,
+    pub prev_lifecycle: NodeLifecycle,
+    pub prev_superseded_by: Option<String>,
+    pub prev_valid_until_real: Option<i64>,
+    pub prev_valid_until_story: Option<String>,
+    pub prev_rev: i64,
+    pub content_hash: String,
+    pub content_preview: String,
+    pub reason: TombstoneReason,
+    pub active: bool,
+    pub restored_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractCursor {
+    pub scope: MemoryScope,
+    pub owner_key: String,
+    pub timeline_epoch: i64,
+    pub last_extracted_seq: i64,
+    pub last_extracted_id: Option<String>,
+    pub last_extracted_at: i64,
+    pub updated_at: i64,
+}
+
+/// 정규화(앞뒤·연속 공백 축약 + 소문자) SHA-256 16진수 해시
+pub fn normalized_content_hash(content: &str) -> String {
+    let normalized = content.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let mut hasher = Sha256::new();
+    hasher.update(normalized.as_bytes());
+    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}

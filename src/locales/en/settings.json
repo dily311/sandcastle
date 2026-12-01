@@ -1823,6 +1823,10 @@
 				"name": "Memory Extension · Chat Summary",
 				"desc": "Summarize older messages outside the context window and pass them to AI automatically"
 			},
+			"memory_graph": {
+				"name": "Memory Graph",
+				"desc": "Manage facts, relationships, promises, and preferences as structured nodes with controlled sharing across modes"
+			},
 			"rewrite": {
 				"name": "Auto Rewrite",
 				"desc": "Automatically regenerate a new swipe when the linter catches banned words or repetition (keeps original)"
