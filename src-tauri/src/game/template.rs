@@ -51,11 +51,9 @@ impl Capabilities {
         }
     }
 
-    /// 게임 설정의 capabilities로 기능을 끈다. 값이 false인 키만 반영하고 true는 무시한다
-    /// (템플릿이 꺼둔 기능을 게임 데이터가 다시 켤 수는 없다). 객체가 아니면 그대로 둔다.
+    /// 게임 설정의 capabilities 오버라이드를 반영한다(true/false 모두 허용, 불리언이 아닌 값은 무시).
     pub fn restricted_by(mut self, overrides: Option<&serde_json::Value>) -> Self {
         let Some(o) = overrides.and_then(|v| v.as_object()) else { return self };
-        let off = |key: &str| o.get(key).and_then(|v| v.as_bool()) == Some(false);
         for (key, field) in [
             ("choices", &mut self.choices),
             ("freeText", &mut self.free_text),
@@ -65,8 +63,8 @@ impl Capabilities {
             ("location", &mut self.location),
             ("time", &mut self.time),
         ] {
-            if off(key) {
-                *field = false;
+            if let Some(val) = o.get(key).and_then(|v| v.as_bool()) {
+                *field = val;
             }
         }
         self
@@ -181,18 +179,18 @@ mod tests {
     }
 
     #[test]
-    fn game_settings_can_only_turn_capabilities_off() {
+    fn game_settings_can_override_capabilities() {
         let base = Capabilities::all();
         let c = base
             .clone()
             .restricted_by(Some(&serde_json::json!({ "map": false, "time": false, "inventory": "no" })));
         assert!(!c.map && !c.time && !c.movement());
-        assert!(c.inventory && c.location, "false가 아닌 값은 무시한다");
+        assert!(c.inventory && c.location, "불리언이 아닌 값은 무시한다");
 
         let mut off = Capabilities::all();
         off.time = false;
         let c = off.restricted_by(Some(&serde_json::json!({ "time": true })));
-        assert!(!c.time, "템플릿이 꺼둔 기능은 게임 설정으로 켤 수 없다");
+        assert!(c.time, "제작자가 게임 설정으로 꺼진 기능을 다시 켤 수 있다");
 
         assert!(base.restricted_by(Some(&serde_json::json!("map"))).map, "객체가 아니면 무시");
     }

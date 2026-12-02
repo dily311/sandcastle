@@ -313,7 +313,13 @@
 			"gameRules": "게임 대화 규칙",
 			"gameRulesDesc": "NPC 1:1 대화에 붙음. 한 줄에 규칙 하나. <updateRel>이 든 줄은 씬 입력에서 빠짐",
 			"sceneRules": "씬 입력(서술자) 규칙",
-			"sceneRulesDesc": "씬 입력에 더해지는 규칙. 한 줄에 규칙 하나"
+			"sceneRulesDesc": "씬 입력에 더해지는 규칙. 한 줄에 규칙 하나",
+			"giveItemRule": "아이템 지급 규칙",
+			"giveItemRuleDesc": "AI가 지급 가능한 아이템이 있는 게임에서 붙는 <giveItem> 규칙",
+			"storyPlanRules": "각본가(StoryPlan) 규칙",
+			"storyPlanRulesDesc": "StoryPlan 체크포인트 생성 시 맨 앞에 붙는 시스템 규칙. 한 줄에 규칙 하나",
+			"npcGuideRule": "StoryPlan 참고 규칙",
+			"npcGuideRuleDesc": "StoryPlan 가이드가 있을 때 NPC 대화 규칙에 덧붙는 지시"
 		},
 		"cgSec": {
 			"title": "캐릭터 에셋",
@@ -1164,6 +1170,9 @@
 			"utilSlotPeekSummaryLine": "엿보기 요약 한 줄 (연결 글 안)",
 			"utilSlotGameRules": "게임 규칙",
 			"utilSlotSceneRules": "씬 규칙",
+			"utilSlotGiveItemRule": "게임 아이템 지급 규칙",
+			"utilSlotStoryPlanRules": "게임 각본가(StoryPlan) 규칙",
+			"utilSlotNpcGuideRule": "게임 StoryPlan 참고 규칙",
 			"utilSlotMemoryGraphExtract": "기억 그래프 추출 지시",
 			"utilSlotMemoryGraphStaticHeader": "기억 그래프 고정 블록 헤더",
 			"utilSlotMemoryGraphRecallHeader": "기억 그래프 동적 회상 헤더",

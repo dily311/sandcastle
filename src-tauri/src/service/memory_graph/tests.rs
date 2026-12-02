@@ -1925,7 +1925,7 @@ async fn local_embedding_fp16_guard_prefix_separation_sanity_check_ram_guard_and
     let fake_model = tmp.path().join("embeddinggemma-300m-bf16.gguf");
     std::fs::write(&fake_model, b"stub").unwrap();
 
-    // 1) fp16 금지 검증
+    // 1) EmbeddingGemma 계열은 fp16 금지 및 Gemma 약관 동의 검증
     let mut cfg = LocalEmbedConfig {
         model_id: "google/embeddinggemma-300m".into(),
         dtype: LocalDtype::Fp16,
@@ -1935,16 +1935,28 @@ async fn local_embedding_fp16_guard_prefix_separation_sanity_check_ram_guard_and
         terms_accepted: true,
         available_ram_mb: 2048,
     };
-    assert!(validate_local_config(&cfg).is_err(), "fp16은 반드시 거부돼야 함");
+    assert!(validate_local_config(&cfg).is_err(), "EmbeddingGemma는 fp16 거부");
     assert!(!inspect_local_status(&cfg).ready);
 
-    // 2) text_only=false, 약관 미동의, Android 저사양 RAM 부족 모두 차단
+    // 2) 일반 오픈 로컬 모델(BGE 등)은 fp16·멀티모달·약관 미동의·RAM 제한 해제(0) 허용
+    let open_cfg = LocalEmbedConfig {
+        model_id: "BAAI/bge-m3".into(),
+        dtype: LocalDtype::Fp16,
+        mrl_dim: Some(64),
+        text_only: false,
+        model_path: Some(fake_model.to_string_lossy().into_owned()),
+        terms_accepted: false,
+        available_ram_mb: 0,
+    };
+    assert!(
+        validate_local_config(&open_cfg).is_ok(),
+        "Gemma 외 일반 로컬 모델은 불필요한 fp16/약관/text_only 차단이 없어야 함"
+    );
+
+    // 3) Gemma 약관 미동의 및 Android 저사양 RAM 부족(> 0 지정 시) 차단
     cfg.dtype = LocalDtype::Bf16;
-    cfg.text_only = false;
-    assert!(validate_local_config(&cfg).is_err(), "멀티모달 로드 금지");
-    cfg.text_only = true;
     cfg.terms_accepted = false;
-    assert!(validate_local_config(&cfg).is_err(), "약관 미동의 차단");
+    assert!(validate_local_config(&cfg).is_err(), "Gemma 약관 미동의 차단");
     cfg.terms_accepted = true;
     cfg.available_ram_mb = 512; // Bf16 최소 900MB 미만
     assert!(validate_local_config(&cfg).is_err(), "Android RAM 가드 차단");

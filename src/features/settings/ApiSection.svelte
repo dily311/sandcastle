@@ -10,6 +10,7 @@
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { library, type ApiProfiles } from "$features/character/library.svelte";
+	import { isKeylessLocalProfile } from "./providers";
 	import Section from "./Section.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
@@ -71,7 +72,7 @@
 					desc={vertexProjects[a.id] ? `${a.provider} · ${vertexProjects[a.id]}` : a.provider}
 				>
 					{#if appSetting.value?.selectedApiProfile === a.id}<Badge tone="accent">{$_("common.default")}</Badge>{/if}
-					{#if keys[a.id] === false}
+					{#if keys[a.id] === false && !isKeylessLocalProfile(a.provider, a.formatType, a.baseUrl)}
 						<Badge tone="warning"><KeyRound /> {$_("settings.apiSec.noKey")}</Badge>
 					{:else if !a.verified}
 						<Badge tone="neutral">{$_("settings.apiSec.unverified")}</Badge>

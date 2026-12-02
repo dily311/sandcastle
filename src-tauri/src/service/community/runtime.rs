@@ -56,9 +56,9 @@ pub fn required_permission(method: &str) -> Option<Option<&'static str>> {
 }
 
 /// 초당 호출 상한
-const MAX_CALLS_PER_SEC: usize = 100;
+const MAX_CALLS_PER_SEC: usize = 500;
 /// 이만큼 1분 안에 오류가 나면 멈춤
-const MAX_ERRORS_PER_MIN: usize = 20;
+pub(crate) const MAX_ERRORS_PER_MIN: usize = 60;
 const LOG_KEEP: usize = 200;
 const MAX_LOG_CHARS: usize = 2000;
 

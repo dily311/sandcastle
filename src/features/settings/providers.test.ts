@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { apiLists, embeddingModelInfo, embeddingModelsFor, firstModel, modelIdsOf, modelLabel, modelMeta, reasoningOf } from "./providers";
+import { apiLists, embeddingModelInfo, embeddingModelsFor, firstModel, isKeylessLocalProfile, modelIdsOf, modelLabel, modelMeta, reasoningOf } from "./providers";
 
 // 앱에 내장한 모델 목록(src-tauri/resources/info/*.json)이 화면이 기대하는 모양인지 — 사람이 JSON을 고쳐도 깨지지 않게
 describe("내장 모델 목록", () => {
-	const chat = apiLists.filter((p) => !["elevenlabs", "novelai", "openrouter"].includes(p.provider));
+	const chat = apiLists.filter((p) => !["elevenlabs", "novelai", "openrouter", "ollama", "lmstudio", "local"].includes(p.provider));
 
 	it("채팅 공급자마다 모델이 있고 id가 겹치지 않는다", () => {
 		for (const p of chat) {
@@ -80,5 +80,13 @@ describe("모델 metadata", () => {
 			const r = reasoningOf(m.modelId);
 			if (r?.default) expect(r.levels, m.modelId).toContain(r.default);
 		}
+	});
+
+	it("로컬 OpenAI 호환 연결은 API 키 선택(무키 허용)으로 판별한다", () => {
+		expect(isKeylessLocalProfile("ollama", "openai", "http://localhost:11434/v1")).toBe(true);
+		expect(isKeylessLocalProfile("OpenAI", "openai", "http://127.0.0.1:1234/v1")).toBe(true);
+		expect(isKeylessLocalProfile("OpenAI", "openai", "http://192.168.0.15:8080/v1")).toBe(true);
+		expect(isKeylessLocalProfile("OpenAI", "openai", "https://api.openai.com/v1")).toBe(false);
+		expect(isKeylessLocalProfile("Anthropic", "anthropic", "http://localhost:8080")).toBe(false);
 	});
 });

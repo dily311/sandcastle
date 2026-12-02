@@ -104,11 +104,14 @@ pub fn meta(model: &str) -> Option<&'static ModelMeta> {
     table().get(&key(model))
 }
 
-/// 이 모델에서 보낼 수 있는 추론 강도인가 (목록의 levels에 있어야 함)
+/// 이 모델에서 보낼 수 있는 추론 강도인가.
+/// - 내장 카탈로그에 등록된 모델은 명시된 `reasoning.levels`만 허용(알려진 클라우드 API의 400 방지).
+/// - 카탈로그에 없는 로컬·커스텀·신규 모델은 사용자가 설정한 강도를 임의로 제거하지 않고 통과시킨다.
 pub fn accepts_effort(model: &str, level: &str) -> bool {
-    meta(model)
-        .and_then(|m| m.reasoning.as_ref())
-        .is_some_and(|r| r.levels.iter().any(|l| l == level))
+    match meta(model) {
+        Some(m) => m.reasoning.as_ref().is_some_and(|r| r.levels.iter().any(|l| l == level)),
+        None => !level.trim().is_empty(),
+    }
 }
 
 #[cfg(test)]
@@ -130,7 +133,8 @@ mod tests {
         assert!(accepts_effort("claude-opus-5-5", "high"));
         assert!(accepts_effort("claude-opus-5-5", "max"));
         assert!(!accepts_effort("claude-opus-5-5", "minimal"));
-        assert!(!accepts_effort("my-finetune", "high"), "정보가 없으면 보내지 않음");
+        assert!(accepts_effort("my-finetune", "high"), "카탈로그에 없는 로컬/커스텀 모델은 사용자 설정을 통과");
+        assert!(!accepts_effort("my-finetune", "  "));
         assert!(accepts_effort("gemini-4-argon", "low"));
         assert!(!accepts_effort("gemini-4-argon", "xhigh"), "그 모델의 levels에 없는 값");
         assert!(accepts_effort("deepseek-v4-pro", "max") && !accepts_effort("deepseek-v4-pro", "medium"));

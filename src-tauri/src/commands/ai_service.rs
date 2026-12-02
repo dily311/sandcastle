@@ -114,10 +114,12 @@ pub async fn get_api_profile(state: State<'_, AppState>, id: String) -> Result<A
 #[specta::specta]
 pub async fn create_api_profile(state: State<'_, AppState>, ai: State<'_, Arc<AiService>>, input: ApiProfilesInput, api_key: String) -> Result<ApiProfiles> {
     let api_profile = ai_service::create_api_profile(&state.db, input).await?;
-    if !api_key.is_empty() {
-        // 키가 거절되면 만든 프로필도 지운다 (화면은 실패로 알고 다시 저장하므로 중복이 생기지 않게).
-        // 입력한 주소·모델은 화면에 그대로 남아 있다.
-        if let Err(e) = store_verified_key(&ai, &api_profile.id, api_key).await {
+    if !api_key.trim().is_empty() {
+        // 클라우드 공급자에서 키가 인증 거절(401/403)되면 중복 방지를 위해 프로필을 정리한다.
+        // 로컬 OpenAI 호환 서버(Ollama·LM Studio 등)는 /models 인증 정책이 제각각이므로 프로필을 지우지 않고 키만 저장한다.
+        if crate::service::ai::is_keyless_local_profile(&api_profile) {
+            set_api_key(api_profile.id.clone(), api_key)?;
+        } else if let Err(e) = store_verified_key(&ai, &api_profile.id, api_key).await {
             let _ = ai_service::delete_api_profile(&state.db, &api_profile.id).await;
             return Err(e);
         }
@@ -131,8 +133,13 @@ pub async fn update_api_profile(state: State<'_, AppState>, ai: State<'_, Arc<Ai
     let prev = ai_service::get_api_profile(&state.db, &id).await?;
     let endpoint_changed = prev.base_url.trim() != input.base_url.trim() || prev.format_type != input.format_type;
     ai_service::update_api_profile(&state.db, &id, input).await?;
-    if !api_key.is_empty() {
-        store_verified_key(&ai, &id, api_key).await?;
+    let updated = ai_service::get_api_profile(&state.db, &id).await?;
+    if !api_key.trim().is_empty() {
+        if crate::service::ai::is_keyless_local_profile(&updated) {
+            set_api_key(id.clone(), api_key)?;
+        } else {
+            store_verified_key(&ai, &id, api_key).await?;
+        }
         let _ = ai_service::set_verified(&state.db, &id, false).await;
     } else if endpoint_changed {
         let _ = ai_service::set_verified(&state.db, &id, false).await;

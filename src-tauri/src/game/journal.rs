@@ -142,12 +142,15 @@ pub async fn record(db: &SqlitePool, runtime: &mut GameRuntime, game_id: &str, c
 }
 
 /// 일지 성장 정책 (4-A): 턴마다 쌓이는 상태 스냅샷은 최근 KEEP_RECENT개는 모두, 그보다 오래된 것은 seq 구간(SEQ_BUCKET)마다 마지막 하나만 남긴다.
-/// 스냅샷은 "여기서 갈라지기"에만 쓰이므로 오래된 턴은 듬성듬성 갈라질 수 있으면 된다. 대사·이벤트·명령(기록·재생)은 지우지 않는다.
-/// 구간 기준이라 몇 번을 돌려도 결과가 같다 (순위 기준이면 지울 때마다 순위가 밀려 더 지운다).
-pub const KEEP_RECENT: i64 = 200;
-pub const SEQ_BUCKET: i64 = 100;
+/// 스냅샷은 "여기서 갈라지기"에만 쓰이므로 일반 플레이 분기 이력이 조기에 지워지지 않도록 최근 2,000턴을 보존한다.
+pub const KEEP_RECENT: i64 = 2000;
+pub const SEQ_BUCKET: i64 = 50;
 
 pub async fn thin_snapshots(db: &SqlitePool, session_id: &str) -> Result<(), AppError> {
+    thin_snapshots_with(db, session_id, KEEP_RECENT, SEQ_BUCKET).await
+}
+
+pub async fn thin_snapshots_with(db: &SqlitePool, session_id: &str, keep_recent: i64, seq_bucket: i64) -> Result<(), AppError> {
     sqlx::query(
         "WITH snaps AS (SELECT rowid AS rid, seq FROM game_journal WHERE session_id = ?1 AND kind = ?2),
               cutoff AS (SELECT seq FROM snaps ORDER BY seq DESC LIMIT 1 OFFSET ?3),
@@ -158,8 +161,8 @@ pub async fn thin_snapshots(db: &SqlitePool, session_id: &str) -> Result<(), App
     )
     .bind(session_id)
     .bind(STATE_KIND)
-    .bind(KEEP_RECENT)
-    .bind(SEQ_BUCKET)
+    .bind(keep_recent)
+    .bind(seq_bucket)
     .execute(db)
     .await?;
     Ok(())
@@ -189,7 +192,7 @@ mod tests {
                     .unwrap();
             }
         }
-        thin_snapshots(&pool, "s").await.unwrap();
+        thin_snapshots_with(&pool, "s", 200, 100).await.unwrap();
         let count = |kind: &'static str| {
             let pool = pool.clone();
             async move {
@@ -210,7 +213,7 @@ mod tests {
             .unwrap();
         assert_eq!(last, 500);
         // 다시 돌려도 더 지우지 않는다
-        thin_snapshots(&pool, "s").await.unwrap();
+        thin_snapshots_with(&pool, "s", 200, 100).await.unwrap();
         assert_eq!(count(STATE_KIND).await, 202);
     }
 }

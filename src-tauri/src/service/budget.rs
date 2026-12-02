@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// "이번만 계속"을 누르고 다시 실행하기까지 기다리는 시간
-const ALLOW_WINDOW: Duration = Duration::from_secs(120);
+const ALLOW_WINDOW: Duration = Duration::from_secs(600);
 
 /// "이번만 계속" 1회 허용 상태 머신:
 /// `None` --(allow_once)--> `Armed { until }` --(take by task)--> `Claimed { until, task_id }`

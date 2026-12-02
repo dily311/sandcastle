@@ -24,6 +24,8 @@ export interface Provider {
 	formatType: string;
 	baseUrl: string;
 	modelList: ModelGroup[];
+	/** API 키 없이 연결 가능한 로컬 서버(Ollama, LM Studio 등) */
+	keyOptional?: boolean;
 }
 
 interface CatalogProvider {
@@ -48,6 +50,9 @@ export const apiLists: Provider[] = [
 	{ label: "Google VertexAI", provider: "VertexAI", formatType: "vertexai", baseUrl: "", modelList: groupsOf(textCatalog, "vertexai") },
 	{ label: "OpenRouter", provider: "openrouter", formatType: "openai", baseUrl: "https://openrouter.ai/api/v1", modelList: [] },
 	{ label: "DeepSeek", provider: "deepseek", formatType: "openai", baseUrl: "https://api.deepseek.com/", modelList: groupsOf(textCatalog, "deepseek") },
+	{ label: "Ollama (Local)", provider: "ollama", formatType: "openai", baseUrl: "http://localhost:11434/v1", modelList: [], keyOptional: true },
+	{ label: "LM Studio (Local)", provider: "lmstudio", formatType: "openai", baseUrl: "http://localhost:1234/v1", modelList: [], keyOptional: true },
+	{ label: "Local OpenAI-Compatible", provider: "local", formatType: "openai", baseUrl: "http://localhost:8080/v1", modelList: [], keyOptional: true },
 	// ---- 코어 플러그인 전용 (채팅에는 못 씀): 음성 읽기 · 이미지 생성 ----
 	{
 		get label() { return tr("settings.extra.elevenlabsLabel"); },
@@ -95,6 +100,23 @@ export function modelLabel(p: Provider | undefined, id: string): string {
 	for (const g of p?.modelList ?? []) for (const m of g.model) if (m.modelId === id) return m.label;
 	return id;
 }
+/** API 키 없이 동작하는 로컬/LAN OpenAI 호환 연결인지 판별한다 (백엔드 is_keyless_local_profile과 동일 규칙) */
+export function isKeylessLocalProfile(provider: string | null | undefined, formatType: string | null | undefined, baseUrl: string | null | undefined): boolean {
+	if (formatType !== "openai") return false;
+	const p = (provider ?? "").trim().toLowerCase();
+	if (["ollama", "lmstudio", "lm-studio", "local", "llama.cpp", "vllm"].includes(p)) return true;
+	const trimmed = (baseUrl ?? "").trim();
+	if (!trimmed) return false;
+	const withoutScheme = trimmed.replace(/^https?:\/\//i, "");
+	const authority = withoutScheme.split("/")[0] ?? "";
+	const host = (authority.startsWith("[") ? authority.slice(1).split("]")[0] : authority.split(":")[0]).toLowerCase();
+	if (["localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal"].includes(host) || host.endsWith(".local")) return true;
+	if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) || /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) || /^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(host)) {
+		return true;
+	}
+	return false;
+}
+
 /** 목록에서 첫 모델 id (새 연결의 기본값) */
 export const firstModel = (p: Provider | undefined): string => p?.modelList[0]?.model[0]?.modelId ?? "";
 

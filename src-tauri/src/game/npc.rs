@@ -16,7 +16,7 @@ use crate::db::game::{
     get_game_conversation_conversation_id, get_game_messages, upsert_game_conversation, upsert_game_conversations_participant, upsert_game_journal,
     upsert_game_message, upsert_game_player_sessions,
 };
-use crate::error::{AppError, BlockReason, ErrorCode};
+use crate::error::{AppError, BlockReason};
 use crate::game::guard::current_game_id;
 use crate::models::ai_service::{ChatContext, HistoryItem, StreamPayload};
 use crate::models::conversation::WorldInfoEntry;
@@ -25,51 +25,22 @@ use crate::models::settings::AppSetting;
 use crate::service::ChatManager;
 use crate::state::AppState;
 use crate::sys::settings::SettingsState;
-use std::collections::VecDeque;
 use tauri::{ipc::Channel, AppHandle, State};
 
-const MAX_INPUT_CHARS: usize = 2000; // TODO: 실제 상한 정하기
+const MAX_INPUT_CHARS: usize = 32_000;
 /// DB에서 넘길 최근 메시지 수 상한 (자르기는 PromptManager가 토큰으로)
 const HISTORY_LIMIT: usize = crate::service::prompt::prompt_manager::HISTORY_FETCH_LIMIT as usize;
-const RATE_LIMIT_WINDOW_SECONDS: i64 = 60;
-const RATE_LIMIT_MAX_CALLS: usize = 6; // 분당 최대 호출 수. TODO: 실제 값 정하기
 pub(crate) const DEFAULT_BRANCH_KEY: &str = "_default"; // 씬 밖(자유 대화)일 때.
 
-// 앱이 고정으로 거는 규칙(GAME_SYSTEM_RULES·SCENE_RULES)은 service::app_prompts로 옮겼다 (설정에서 고칠 수 있음).
+// 앱이 고정으로 거는 규칙(GAME_SYSTEM_RULES·SCENE_RULES·GIVE_ITEM_RULE·NPC_GUIDE_RULE)은 service::app_prompts에서 관리한다 (설정에서 고칠 수 있음).
 // 게임 데이터(캐릭터 설명 등)보다 항상 앞에 온다 — 임포트한 게임의 텍스트가 이 규칙을 덮어쓰지 못하게.
 /// 씬 입력(서술자) 대화의 참여자 키. 씬 하나에 대화가 하나 (branch_key = 씬 id).
 pub(crate) const SCENE_PARTICIPANTS_KEY: &str = "_scene";
 
-const MAX_UPDATE_TAGS: usize = 3; // 한 응답에서 읽을 <updateVar> 태그 수
-const MAX_AI_REL_CHANGES: usize = 3; // 한 응답에서 적용할 관계 축 변경 수
-const MAX_AI_CHANGES: usize = 3; // 한 응답에서 적용할 변수 변경 수
-const MAX_AI_ITEMS: usize = 1; // 한 응답에서 줄 수 있는 아이템 수 (4-A-2)
-/// AI의 아이템 지급 규칙 (줄 수 있는 아이템이 있을 때만 붙는다)
-pub const GIVE_ITEM_RULE: &str = "Only when the story actually hands the player an item from the '줄 수 있는 아이템' (items you may give) list below, write <giveItem>item name</giveItem> at the end of your reply. At most one item per reply, only names from that list, and only when it really happens in the story. If nothing is given, do not use the tag. The player never sees this tag.";
-
-/// 분당 호출 수만 막는 간단한 슬라이딩 윈도우. 토큰/비용 기준 예산은 별도 테이블이 필요해서 TODO.
-/// state.ai_rate_limit: Mutex<HashMap<String, VecDeque<i64>>> (game_id -> 타임스탬프들).
-/// StoryPlan(각본가) 호출도 같은 창을 같이 쓴다 (게임별 AI 호출 상한 하나).
-pub(crate) fn check_rate_limit(state: &AppState, game_id: &str) -> Result<(), AppError> {
-    let now = chrono::Utc::now().timestamp();
-    let mut limiter = state
-        .ai_rate_limit
-        .lock()
-        .map_err(|_| AppError::ai_provider(ErrorCode::AiProviderRateLimit, "rate limiter lock poisoned", false))?;
-    let window: &mut VecDeque<i64> = limiter.entry(game_id.to_string()).or_default();
-    while window.front().is_some_and(|t| now - *t > RATE_LIMIT_WINDOW_SECONDS) {
-        window.pop_front();
-    }
-    if window.len() >= RATE_LIMIT_MAX_CALLS {
-        return Err(AppError::ai_provider(
-            ErrorCode::AiProviderRateLimit,
-            "호출이 너무 잦습니다. 잠시 후 다시 시도하세요",
-            true,
-        ));
-    }
-    window.push_back(now);
-    Ok(())
-}
+const MAX_UPDATE_TAGS: usize = 10; // 한 응답에서 읽을 <updateVar> 태그 수
+const MAX_AI_REL_CHANGES: usize = 15; // 한 응답에서 적용할 관계 축 변경 수
+const MAX_AI_CHANGES: usize = 15; // 한 응답에서 적용할 변수 변경 수
+const MAX_AI_ITEMS: usize = 10; // 한 응답에서 줄 수 있는 아이템 수 (4-A-2)
 
 /// dispatch_command의 GameResponse와 같은 취지: 프론트가 "이벤트 배열 받아서 처리"
 /// 하나로 엔진 커맨드/AI 대화 두 경로를 똑같이 다루게 한다.
@@ -230,7 +201,7 @@ async fn snapshot(state: &State<'_, AppState>, character_id: &str) -> Result<Npc
     if let serde_json::Value::Object(m) = &mut extra_data {
         m.insert(
             "relationships".into(),
-            serde_json::Value::Array(relations.into_iter().take(8).map(|(_, v)| v).collect()),
+            serde_json::Value::Array(relations.into_iter().take(32).map(|(_, v)| v).collect()),
         );
     }
 
@@ -244,11 +215,11 @@ async fn snapshot(state: &State<'_, AppState>, character_id: &str) -> Result<Npc
             .map(|(id, _)| id)
             .collect();
         present_ids.sort();
-        present_ids.truncate(4);
+        present_ids.truncate(16);
         let present: Vec<serde_json::Value> = present_ids
             .iter()
             .filter_map(|id| def.character(id))
-            .map(|c| serde_json::json!({ "name": c.name, "description": c.description.clone().unwrap_or_default().chars().take(200).collect::<String>() }))
+            .map(|c| serde_json::json!({ "name": c.name, "description": c.description.clone().unwrap_or_default().chars().take(500).collect::<String>() }))
             .collect();
         let mut emotions = serde_json::Map::new();
         for id in std::iter::once(character_id).chain(present_ids.iter().map(|s| s.as_str())) {
@@ -266,9 +237,9 @@ async fn snapshot(state: &State<'_, AppState>, character_id: &str) -> Result<Npc
                 "stage".into(),
                 serde_json::json!({
                     "emotions": emotions,
-                    "sfx": def.sfx_tags().into_iter().take(40).collect::<Vec<_>>(),
+                    "sfx": def.sfx_tags().into_iter().take(200).collect::<Vec<_>>(),
                     "bgmMoods": crate::game::stage::BGM_MOODS,
-                    "cgs": def.ai_cgs().into_iter().take(20).map(|(k, d)| serde_json::json!({ "key": k, "description": d })).collect::<Vec<_>>(),
+                    "cgs": def.ai_cgs().into_iter().take(100).map(|(k, d)| serde_json::json!({ "key": k, "description": d })).collect::<Vec<_>>(),
                     "effects": crate::game::stage::SCREEN_EFFECTS,
                     "motions": crate::game::stage::MOTIONS,
                 }),
@@ -346,7 +317,6 @@ async fn converse(
         Mode::Scene => snapshot_scene(state).await?,
     };
     let scene_script = snap.scene_script.clone();
-    check_rate_limit(state, &game_id)?;
 
     // 대화 get-or-create: (session, 분기=현재 씬, 참여자 조합) 하나당 대화 하나.
     // 세션이 다르면(=다른 세이브 슬롯/새 게임) 새 대화, 씬이 다르면 그 씬의 대화로 전환된다.
@@ -466,12 +436,12 @@ async fn converse(
             _ => block,
         });
     }
-    // 줄 수 있는 아이템이 있는 게임에서만 지급 규칙을 더한다 (4-A-2)
+    // 줄 수 있는 아이템이 있는 게임에서만 지급 규칙을 더한다 (4-A-2, 설정 > 게임 / 프리셋에서 수정 가능)
     if context.extra_data.get("givableItems").and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty()) {
-        context.system_rules.push(GIVE_ITEM_RULE.to_string());
+        context.system_rules.push(crate::service::app_prompts::give_item_rule(&preset_prompts));
     }
     if let Some(guide) = &story_guide {
-        context.system_rules.push(crate::game::story_plan::NPC_GUIDE_RULE.to_string());
+        context.system_rules.push(crate::service::app_prompts::npc_guide_rule(&preset_prompts));
         context.character_info = Some(match context.character_info.take() {
             Some(c) if !c.trim().is_empty() => format!("{c}\n\n{guide}"),
             _ => guide.clone(),
@@ -846,9 +816,9 @@ async fn snapshot_scene(state: &State<'_, AppState>) -> Result<NpcSnapshot, AppE
         "presentCharacters": present.iter().filter_map(|id| def.character(id)).map(|c| serde_json::json!({ "name": c.name })).collect::<Vec<_>>(),
         "stage": {
             "emotions": emotions,
-            "sfx": def.sfx_tags().into_iter().take(40).collect::<Vec<_>>(),
+            "sfx": def.sfx_tags().into_iter().take(200).collect::<Vec<_>>(),
             "bgmMoods": crate::game::stage::BGM_MOODS,
-            "cgs": def.ai_cgs().into_iter().take(20).map(|(k, d)| serde_json::json!({ "key": k, "description": d })).collect::<Vec<_>>(),
+            "cgs": def.ai_cgs().into_iter().take(100).map(|(k, d)| serde_json::json!({ "key": k, "description": d })).collect::<Vec<_>>(),
             "effects": crate::game::stage::SCREEN_EFFECTS,
             "motions": crate::game::stage::MOTIONS,
         },

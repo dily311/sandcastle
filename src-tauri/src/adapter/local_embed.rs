@@ -148,20 +148,25 @@ pub fn format_with_task_prefix(model_id: &str, task: EmbedTask, text: &str) -> S
     }
 }
 
-/// 온디바이스 로컬 모델 설정 검증 (`fp16` 금지, 텍스트 전용, MRL 차원, Android RAM 가드, 옵트인 약관·파일 존재)
+fn is_embedding_gemma(model_id: &str) -> bool {
+    model_id.trim().to_ascii_lowercase().contains("embeddinggemma")
+}
+
+fn is_gemma_family(model_id: &str) -> bool {
+    model_id.trim().to_ascii_lowercase().contains("gemma")
+}
+
+/// 온디바이스 로컬 모델 설정 검증.
+/// - `fp16` 금지는 실제 NaN 이슈가 있는 EmbeddingGemma 계열에만 한정한다(일반 BGE/E5/Nomic 등은 fp16 허용).
+/// - Gemma 약관 게이트도 Gemma 계열 모델에만 적용한다(오픈 라이선스 로컬 모델 차단 금지).
+/// - `available_ram_mb == 0`이면 RAM 가드를 생략(데스크톱/사용자 재량).
 pub fn validate_local_config(cfg: &LocalEmbedConfig) -> Result<()> {
     if cfg.model_id.trim().is_empty() {
         return Err(AppError::validation("로컬 임베딩 model_id가 비어 있습니다", None));
     }
-    if cfg.dtype == LocalDtype::Fp16 {
+    if cfg.dtype == LocalDtype::Fp16 && is_embedding_gemma(&cfg.model_id) {
         return Err(AppError::validation(
             "float16(fp16)은 EmbeddingGemma 계열에서 NaN 및 품질 저하가 발생하므로 금지됩니다 — bf16, fp32 또는 양자화(q8_0/q4_k_m)를 사용하세요",
-            None,
-        ));
-    }
-    if !cfg.text_only {
-        return Err(AppError::validation(
-            "온디바이스 임베딩은 텍스트 전용(text_only = true) 모드만 지원합니다",
             None,
         ));
     }
@@ -171,7 +176,7 @@ pub fn validate_local_config(cfg: &LocalEmbedConfig) -> Result<()> {
         }
     }
     let min_ram = cfg.dtype.min_required_ram_mb();
-    if cfg.available_ram_mb < min_ram {
+    if cfg.available_ram_mb > 0 && cfg.available_ram_mb < min_ram {
         return Err(AppError::validation(
             format!(
                 "기기 메모리 상한({}MB)이 선택한 포맷({})의 최소 요구치({min_ram}MB)보다 부족합니다 — 외부 API 모드 또는 경량 양자화(q4_k_m)를 사용하세요",
@@ -181,7 +186,7 @@ pub fn validate_local_config(cfg: &LocalEmbedConfig) -> Result<()> {
             None,
         ));
     }
-    if !cfg.terms_accepted {
+    if is_gemma_family(&cfg.model_id) && !cfg.terms_accepted {
         return Err(AppError::validation(GEMMA_TERMS_NOTICE, None));
     }
     match cfg.model_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {

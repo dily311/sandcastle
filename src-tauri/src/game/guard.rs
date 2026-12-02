@@ -5,7 +5,7 @@ use crate::state::AppState;
 use crate::sys::settings::SettingsState;
 use tauri::State;
 
-pub const MAX_SLOT: i64 = 20; // 앱이 임의로 두는 상한. 스키마 자체엔 슬롯 수 제한 없음.
+pub const MAX_SLOT: i64 = 999; // 스키마 자체엔 슬롯 수 제한 없음. 넉넉한 상한만 둔다.
 
 /// 락은 여기서만 잡고 바로 놓는다. std::sync::Mutex 가드를 .await 너머로 들고 가면 안 된다.
 pub fn current_game_id(state: &AppState) -> Result<String, AppError> {

@@ -1023,6 +1023,12 @@ export type AppPrompts_Deserialize = {
 	memoryGraphStaticHeader?: PromptSlot,
 	/**  기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값) */
 	memoryGraphRecallHeader?: PromptSlot,
+	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
+	giveItemRule?: PromptSlot,
+	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
+	storyPlanRules?: PromptSlot,
+	/**  게임 NPC 대화 StoryPlan 참고 규칙 (영어 기본값) */
+	npcGuideRule?: PromptSlot,
 };
 
 /**  앱이 AI에 보내는 고정 지시문. 자리마다 사용자가 여러 개 만들어 두고 하나를 고른다 (고르지 않으면 기본값) */
@@ -1082,6 +1088,12 @@ export type AppPrompts_Serialize = {
 	memoryGraphStaticHeader: PromptSlot,
 	/**  기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값) */
 	memoryGraphRecallHeader: PromptSlot,
+	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
+	giveItemRule: PromptSlot,
+	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
+	storyPlanRules: PromptSlot,
+	/**  게임 NPC 대화 StoryPlan 참고 규칙 (영어 기본값) */
+	npcGuideRule: PromptSlot,
 };
 
 export type AppSetting = AppSetting_Serialize | AppSetting_Deserialize;

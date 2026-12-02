@@ -8,11 +8,11 @@ use crate::{
     models::conversation::{VarDef, VarKind},
 };
 
-/// 캐릭터 하나에 둘 수 있는 정의 수 (프롬프트에 들어갈 수 있어 넉넉하되 끝없이는 아님)
-pub const MAX_DEFS: usize = 50;
-pub const MAX_KEY: usize = 64;
-pub const MAX_DESCRIPTION: usize = 500;
-pub const MAX_VALUE: usize = 4000;
+/// 캐릭터 하나에 둘 수 있는 정의 수
+pub const MAX_DEFS: usize = 500;
+pub const MAX_KEY: usize = 128;
+pub const MAX_DESCRIPTION: usize = 2000;
+pub const MAX_VALUE: usize = 32_000;
 
 /// 저장 전에 확인하고 다듬는다: 이름은 앞뒤 공백을 빼고 겹치지 않게, 범위는 최소 ≤ 최대, 폭은 0보다 크게,
 /// 수가 아닌 종류는 범위·폭을 지운다, AI가 쓸 수 있으면 읽기도 켠다(지금 값을 알아야 바꿀 수 있음 — 게임과 같음)
@@ -79,10 +79,10 @@ pub fn normalize(defs: Vec<VarDef>) -> Result<Vec<VarDef>> {
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// 한 응답에서 받는 변경 수 (게임과 같은 생각: 한 번에 조금씩)
-pub const MAX_CHANGES: usize = 5;
+/// 한 응답에서 받는 변경 수
+pub const MAX_CHANGES: usize = 20;
 /// 한 응답에서 읽는 <updateVar> 태그 수
-const MAX_TAGS: usize = 3;
+const MAX_TAGS: usize = 10;
 
 /// 메시지에 남기는 바뀐 몫 (meta.varChanges, 스와이프마다). from이 None이면 그 전에는 값이 없었다
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

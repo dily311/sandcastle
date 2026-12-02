@@ -175,38 +175,53 @@ impl GameRuntime {
     /// 시작 location은 game_projects.start_location_id, 날씨는 settings_json의 startWeatherId를
     /// 따르고, 없으면 목록의 첫 항목으로 폴백한다 (GameDefinition::start_point 참고).
     pub fn from_new_game(definition: std::sync::Arc<GameDefinition>, session_id: String, player_id: String) -> Result<Self> {
+        let caps = definition.capabilities();
         let start = definition.start_point();
 
         let start_seconds = start.start_minute.unwrap_or(0).clamp(0, 1439) * 60;
         let initial_location = match &start.location_id {
-            Some(id) => definition
-                .location(id)
-                .ok_or_else(|| anyhow::anyhow!("설정된 시작 location(start_location_id={id})을 찾을 수 없습니다"))?,
-            None => definition
-                .locations
-                .first()
-                .ok_or_else(|| anyhow::anyhow!("게임에 location이 하나도 없습니다"))?,
+            Some(id) => match definition.location(id) {
+                Some(loc) => Some(loc),
+                None if !caps.location => None,
+                None => return Err(anyhow::anyhow!("설정된 시작 location(start_location_id={id})을 찾을 수 없습니다")),
+            },
+            None => match definition.locations.first() {
+                Some(loc) => Some(loc),
+                None if !caps.location => None,
+                None => return Err(anyhow::anyhow!("게임에 location이 하나도 없습니다")),
+            },
         };
-        let zone = definition
-            .zone_of_location(&initial_location.id)
-            .ok_or_else(|| anyhow::anyhow!("시작 location이 어떤 zone에도 속해있지 않습니다"))?;
-        let map = definition
-            .map_by_id(&zone.map_id)
-            .ok_or_else(|| anyhow::anyhow!("zone이 가리키는 맵을 찾을 수 없습니다"))?;
+        let (location_id, zone_id, map_id) = if let Some(loc) = initial_location {
+            let zone = definition.zone_of_location(&loc.id);
+            let map = zone.and_then(|z| definition.map_by_id(&z.map_id));
+            if caps.map {
+                let z = zone.ok_or_else(|| anyhow::anyhow!("시작 location이 어떤 zone에도 속해있지 않습니다"))?;
+                let m = map.ok_or_else(|| anyhow::anyhow!("zone이 가리키는 맵을 찾을 수 없습니다"))?;
+                (Some(loc.id.clone()), Some(z.id.clone()), m.id.clone())
+            } else {
+                (Some(loc.id.clone()), zone.map(|z| z.id.clone()), map.map(|m| m.id.clone()).unwrap_or_default())
+            }
+        } else {
+            (None, None, String::new())
+        };
 
-        let initial_weather = match &start.weather_id {
-            Some(id) => definition
-                .weather_types
-                .iter()
-                .find(|w| &w.id == id)
-                .ok_or_else(|| anyhow::anyhow!("설정된 시작 날씨(startWeatherId={id})을 찾을 수 없습니다"))?,
-            None => definition
-                .weather_types
-                .first()
-                .ok_or_else(|| anyhow::anyhow!("게임에 날씨 타입이 하나도 없습니다"))?,
+        let weather_id = match &start.weather_id {
+            Some(id) => match definition.weather_types.iter().find(|w| &w.id == id) {
+                Some(w) => w.id.clone(),
+                None if !caps.time => String::new(),
+                None => return Err(anyhow::anyhow!("설정된 시작 날씨(startWeatherId={id})을 찾을 수 없습니다")),
+            },
+            None => match definition.weather_types.first() {
+                Some(w) => w.id.clone(),
+                None if !caps.time => String::new(),
+                None => return Err(anyhow::anyhow!("게임에 날씨 타입이 하나도 없습니다")),
+            },
         };
-        let time_period_id = crate::game::engine::resolve_time_period(&period_tuples(&definition), start_seconds)
-            .ok_or_else(|| anyhow::anyhow!("게임에 시간대가 하나도 없습니다"))?;
+        let time_period_id = match crate::game::engine::resolve_time_period(&period_tuples(&definition), start_seconds) {
+            Some(id) => id,
+            None if !caps.time => String::new(),
+            None => return Err(anyhow::anyhow!("게임에 시간대가 하나도 없습니다")),
+        };
 
         // game_state_defs의 기본값으로 flags를 채운다 (안 하면 "기본값이 0인 변수"도 키가 없어서
         // FlagGte 같은 조건과 AI에게 보여줄 현재 값이 비어버린다).
@@ -234,11 +249,11 @@ impl GameRuntime {
             parent_session_id: None,
             forked_from_seq: None,
             head_seq: 0,
-            location_id: Some(initial_location.id.clone()),
-            map_id: map.id.clone(),
-            zone_id: Some(zone.id.clone()),
+            location_id,
+            map_id,
+            zone_id,
             game_time: start_seconds,
-            weather_id: initial_weather.id.clone(),
+            weather_id,
             time_period_id,
             // 시작 씬: game_projects.start_scene_key. TODO: 씬 진입을 이벤트(SceneChanged)로 알리지 않는다
             // — 대기열/진입 경로가 정해지면 GameStarted 뒤에 같은 경로로 열도록 바꿀 것.
@@ -1063,14 +1078,14 @@ mod capability_tests {
         assert_eq!(view["capabilities"]["map"], false);
         assert_eq!(view["template"]["capabilities"]["map"], false, "템플릿 정보에도 실제 값이 나간다");
 
-        // location 이벤트는 발동할 수 없다는 진단
+        // location 이벤트는 발동할 수 없다는 경고(게임 시작 자체는 막지 않는다)
         let has_location_event = rt.definition().events.values().any(|e| e.trigger_type == "location");
         let issues = validate::validate(rt.definition());
         assert_eq!(
             has_location_event,
             issues
                 .iter()
-                .any(|i| i.severity == Severity::Error && i.message.contains("location 이벤트는 발동하지 않습니다"))
+                .any(|i| i.severity == Severity::Warning && i.message.contains("location 이벤트는 발동하지 않습니다"))
         );
     }
 
@@ -1202,7 +1217,27 @@ mod capability_tests {
             timed,
             issues
                 .iter()
-                .any(|i| i.severity == Severity::Error && i.message.contains("시간 기능이 꺼진 게임"))
+                .any(|i| i.severity == Severity::Warning && i.message.contains("시간 기능이 꺼진 게임"))
         );
+    }
+
+    #[tokio::test]
+    async fn mapless_and_timeless_game_validates_and_starts_without_dummy_stage() {
+        let mut def = definition_with(serde_json::json!({ "map": false, "location": false, "time": false })).await;
+        def.maps.clear();
+        def.zones.clear();
+        def.locations.clear();
+        def.location_connections.clear();
+        def.interactables.clear();
+        def.spawn_locations.clear();
+        def.weather_types.clear();
+        def.weather_transitions.clear();
+        def.time_periods.clear();
+        def.project.start_location_id = None;
+        def.assets.backgrounds.clear();
+        let errors: Vec<_> = validate::validate(&def).into_iter().filter(|i| i.severity == Severity::Error).collect();
+        assert!(errors.is_empty(), "꺼진 기능의 빈 테이블로 시작을 막아서는 안 됨: {errors:?}");
+        let rt = GameRuntime::from_new_game(std::sync::Arc::new(def), "s-empty".into(), "default".into()).expect("더미 무대 없이 시작");
+        assert!(rt.state.location_id.is_none() && rt.state.map_id.is_empty() && rt.state.weather_id.is_empty());
     }
 }

@@ -112,8 +112,8 @@ pub struct ChatExtras {
     pub response_schema: Option<ResponseSchema>,
 }
 
-const MAX_TOOLS: usize = 64;
-const MAX_TAIL: usize = 100;
+const MAX_TOOLS: usize = 256;
+const MAX_TAIL: usize = 500;
 
 /// 세 공급자의 교집합: 글자나 `_`로 시작, 영문·숫자·`_`·`-` 64자 이하 (Gemini는 숫자·`-`로 시작할 수 없음)
 fn valid_name(n: &str) -> bool {

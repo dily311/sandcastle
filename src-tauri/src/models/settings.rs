@@ -897,6 +897,12 @@ pub struct AppPrompts {
     pub memory_graph_static_header: PromptSlot,
     /// 기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값)
     pub memory_graph_recall_header: PromptSlot,
+    /// 게임 AI 아이템 지급 규칙 (영어 기본값)
+    pub give_item_rule: PromptSlot,
+    /// 게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값)
+    pub story_plan_rules: PromptSlot,
+    /// 게임 NPC 대화 StoryPlan 참고 규칙 (영어 기본값)
+    pub npc_guide_rule: PromptSlot,
 }
 
 /// 사용자가 만든 프롬프트 하나

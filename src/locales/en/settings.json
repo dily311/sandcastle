@@ -313,7 +313,13 @@
 			"gameRules": "Game Dialogue Rules",
 			"gameRulesDesc": "Prepended to 1:1 NPC chats. One rule per line. Lines with <updateRel> are omitted in scene inputs.",
 			"sceneRules": "Scene Input (Narrator) Rules",
-			"sceneRulesDesc": "Additional rules for scene inputs. One rule per line."
+			"sceneRulesDesc": "Additional rules for scene inputs. One rule per line.",
+			"giveItemRule": "Item Grant Rule",
+			"giveItemRuleDesc": "Appended <giveItem> rule when the game has AI-givable items.",
+			"storyPlanRules": "StoryPlan Rules",
+			"storyPlanRulesDesc": "System rules prepended when generating a StoryPlan checkpoint. One rule per line.",
+			"npcGuideRule": "StoryPlan Reference Rule",
+			"npcGuideRuleDesc": "Appended to NPC dialogue rules when a StoryPlan guide is active."
 		},
 		"cgSec": {
 			"title": "Character Assets",
@@ -1164,6 +1170,9 @@
 			"utilSlotPeekSummaryLine": "Peek summary line (in link text)",
 			"utilSlotGameRules": "Game Rules",
 			"utilSlotSceneRules": "Scene Rules",
+			"utilSlotGiveItemRule": "Game Item Grant Rule",
+			"utilSlotStoryPlanRules": "Game StoryPlan Rules",
+			"utilSlotNpcGuideRule": "Game StoryPlan Reference Rule",
 			"utilSlotMemoryGraphExtract": "Memory Graph Extraction",
 			"utilSlotMemoryGraphStaticHeader": "Memory Graph Static Header",
 			"utilSlotMemoryGraphRecallHeader": "Memory Graph Recall Header",
