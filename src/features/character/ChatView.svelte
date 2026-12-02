@@ -878,7 +878,7 @@
 	}
 	.bar {
 		position: absolute;
-		z-index: var(--z-above);
+		z-index: var(--z-float);
 		display: flex;
 		justify-content: space-between;
 		padding: var(--space-2) var(--space-3) 0;

@@ -354,7 +354,7 @@
 	}
 	.bar {
 		position: absolute;
-		z-index: var(--z-above);
+		z-index: var(--z-float);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
