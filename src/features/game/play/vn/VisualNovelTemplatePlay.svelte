@@ -625,7 +625,7 @@
 		if (!text) return;
 		const who = speakerName ? `${speakerName}: ` : "";
 		void navigator.clipboard.writeText(who + text).then(
-			() => toasts.success($_("gameUi.lineCopiedToast")),
+			() => toasts.show({ tone: "success", message: $_("gameUi.lineCopiedToast"), log: false }),
 			() => toasts.error($_("gameUi.copyFailedToast")),
 		);
 	}

@@ -219,7 +219,7 @@
 		try {
 			const blob = await (await fetch(png)).blob();
 			await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-			toasts.success($_("phoneUi.captureCopied"));
+			toasts.show({ tone: "success", message: $_("phoneUi.captureCopied"), log: false });
 			endCapture();
 		} catch (e) {
 			toasts.error($_("phoneUi.captureCopyFailed"), String(e));
@@ -645,7 +645,7 @@
 					icon: Copy,
 					onselect: () =>
 						navigator.clipboard.writeText(m.content).then(
-							() => toasts.success($_("phoneUi.copiedToast")),
+							() => toasts.show({ tone: "success", message: $_("phoneUi.copiedToast"), log: false }),
 							() => toasts.error($_("phoneUi.copyFailedToast")),
 						),
 				},

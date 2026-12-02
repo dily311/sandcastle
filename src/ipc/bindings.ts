@@ -320,6 +320,7 @@ export const commands = {
 	exportQuickReplySet: (id: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("export_quick_reply_set", { id, path }, options),
 	/**  캐릭터 → 채팅 트리, 개수, 저장 공간 */
 	getDataOverview: (options?: InvokeOptions) => __TAURI_INVOKE<DataOverview_Serialize>("get_data_overview", undefined, options),
+	deleteAllData: (options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_all_data", undefined, options),
 	/**  DB 점검: 무결성(PRAGMA integrity_check)과 아무 데도 쓰이지 않는 파일 목록. 지우지 않는다 */
 	checkData: (options?: InvokeOptions) => __TAURI_INVOKE<DataCheck>("check_data", undefined, options),
 	/**  휴지통 목록 (열 때 보존 기간이 지난 것을 먼저 정리) */
@@ -2469,6 +2470,7 @@ export type ExtractReport = {
 	rejectedInvalidItems: number,
 	blockedByTombstone: number,
 	promotedCandidates: number,
+	confirmedMemories: string[],
 	cursorSeq: number,
 	status: string,
 };

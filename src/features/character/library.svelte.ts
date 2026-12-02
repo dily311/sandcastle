@@ -115,9 +115,9 @@ class Library {
 	}
 	/** 전역 기본 페르소나 (사이드바에서 고름, ADR-028) */
 	defaultPersonaId = $state<string | null>(null);
-	/** 대화가 쓰는 페르소나: 대화에 있으면 그것(자물쇠) → 캐릭터 기본 → 전역. 백엔드 resolve_conv_persona와 같은 순서 */
-	convPersonaId(c: Pick<Conversation, "personaId" | "characterId"> | null | undefined): string {
-		return c?.personaId || this.character(c?.characterId)?.defaultPersonaId || this.defaultPersonaId || "default";
+	/** 대화에 고정한 페르소나가 없으면 전역 기본값을 쓴다. */
+	convPersonaId(c: Pick<Conversation, "personaId"> | null | undefined): string {
+		return c?.personaId || this.defaultPersonaId || "default";
 	}
 	/** 사이드바에서 유저 프로필 고르기 = 언제나 전역 (자물쇠를 건 대화는 그대로) */
 	async setDefaultPersona(id: string) {
@@ -161,14 +161,15 @@ class Library {
 		if (conv) this.put(conv);
 	}
 
-	/** 새 대화: 캐릭터 기본 페르소나, 첫 메시지(다른 첫 메시지는 스와이프로). `personaId`를 주면 그 페르소나로 고정 (폰에서 넘어올 때, 5-M-6) */
+	/** New conversations start with the character's persona when one is set; existing conversations stay unchanged. */
 	async createConversation(charId: string, personaId = ""): Promise<Conversation> {
 		const ch = this.character(charId);
 		if (!ch) throw new Error(tr("chatExtra.characterNotFound"));
 		const n = this.convsOf(charId).length + 1;
-		// 페르소나를 복사하지 않는다: 비워 두면 캐릭터 기본 → 전역을 따른다 (ADR-028). 개요 탭 자물쇠로 이 대화에 고정
+		// 새 대화에만 캐릭터 기본 페르소나를 초기 선택으로 저장한다.
+		const initialPersonaId = personaId || ch.defaultPersonaId || "";
 		const conv = await call(
-			commands.createConversation({ title: tr("chatExtra.newChatTitle", { name: ch.name, n }), characterId: charId, personaId, worldInfoIds: [], mode: "chat" }),
+			commands.createConversation({ title: tr("chatExtra.newChatTitle", { name: ch.name, n }), characterId: charId, personaId: initialPersonaId, worldInfoIds: [], mode: "chat" }),
 			src,
 		);
 		const greetings = [ch.firstMessage, ...ch.alternateFirstMessage].filter((g): g is string => !!g?.trim());

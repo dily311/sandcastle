@@ -3,7 +3,7 @@
 	import { beginJobScope, beginStProgress, endJobScope, endStProgress, stepJobScope, stepStProgress } from "$app/syncProgress.svelte";
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { ChevronDown, ChevronRight, RotateCcw, Save, ShieldCheck, Trash2, Upload } from "@lucide/svelte";
+	import { ChevronRight, RotateCcw, Save, ShieldCheck, Trash2, Upload } from "@lucide/svelte";
 	import type { BackupManifest, DataCheck, DataOverview_Serialize as Overview, DataTotals, SillyTavernDataImport } from "$ipc/bindings";
 	import { localizeImportWarning } from "$lib/utils/backendI18n";
 	import { Badge, Button, Spinner, Switch } from "$shared/ui";
@@ -14,7 +14,7 @@
 	import { dropPaths, extOf } from "$app/drop.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
-	import { absolute, relative } from "$shared/time";
+	import { absolute } from "$shared/time";
 	import { library } from "$features/character/library.svelte";
 	import { quickReplies } from "$features/slash/quickReply.svelte";
 	import Section from "./Section.svelte";
@@ -26,7 +26,7 @@
 	let data = $state<Overview | null>(null);
 	let pending = $state<BackupManifest | null>(null);
 	let trashCount = $state(0);
-	let busy = $state<"backup" | "restore" | "st" | "st-out" | null>(null);
+	let busy = $state<"backup" | "restore" | "st" | "st-out" | "delete-all" | null>(null);
 	/** SillyTavern 데이터 가져오기 결과 (5-E-20-4-1) */
 	let stResult = $state<SillyTavernDataImport | null>(null);
 	async function exportSt() {
@@ -88,9 +88,6 @@
 			busy = null;
 		}
 	}
-	let openChar = $state<string | null>(null);
-	let picked = $state<Set<string>>(new Set());
-
 	// ---- 점검 (1-B-3): 보여주기만, 지우지 않음 ----
 	let check = $state<DataCheck | null>(null);
 	let checking = $state(false);
@@ -118,7 +115,6 @@
 		data = o;
 		pending = p;
 		trashCount = tr.length;
-		picked = new Set();
 	}
 
 	function bytes(n: number) {
@@ -246,22 +242,16 @@
 		toasts.success($_("settings.dataSec.restoreCancelled"));
 	}
 
-	// ---- 대화 정리 ----
-	function pick(id: string, on: boolean) {
-		const next = new Set(picked);
-		if (on) next.add(id);
-		else next.delete(id);
-		picked = next;
+	async function deleteAllData() {
+		if (!(await confirmAction({ title: $_("settings.dataSec.deleteAllTitle"), message: $_("settings.dataSec.deleteAllConfirm"), confirmLabel: $_("settings.dataSec.deleteAllBtn"), danger: true }))) return;
+		busy = "delete-all";
+		try {
+			const cleared = await jobs.run($_("settings.dataSec.deleteAllJob"), () => call(commands.deleteAllData(), src), { group: $_("settings.dataSec.deleteAllGroup") });
+			if (cleared !== undefined) await call(commands.restartApp(), src);
+		} finally {
+			busy = null;
+		}
 	}
-	async function removePicked() {
-		const n = picked.size;
-		if (!(await confirmAction({ title: $_("settings.dataSec.deleteConvTitle"), message: $_("settings.dataSec.deleteConvMsg", { values: { count: n } }), confirmLabel: $_("settings.dataSec.deleteCountBtn", { values: { count: n } }), danger: true }))) return;
-		const ids = [...picked];
-		const removed = await jobs.run($_("settings.dataSec.deleteConvJob", { values: { count: n } }), () => call(commands.deleteConversations(ids), src), { group: $_("settings.dataSec.deleteConvGroup") });
-		if (removed !== undefined) toasts.success($_("settings.dataSec.deleteConvDone", { values: { count: removed } }));
-		await Promise.all([load(), library.load()]);
-	}
-	const convTitle = (c: { title: string | null; mode: string | null }) => c.title || (c.mode === "phone" ? $_("settings.dataSec.phoneChat") : $_("settings.dataSec.untitled"));
 </script>
 
 <Section title={$_("settings.dataSec.title")} lead={$_("settings.dataSec.lead")}>
@@ -381,38 +371,14 @@
 			</Row>
 		</Group>
 
-		<Group title={$_("settings.dataSec.cleanupGroup")}>
-			{#snippet aside()}
-				{#if picked.size}<Button size="sm" variant="danger" onclick={removePicked}>{#snippet icon()}<Trash2 />{/snippet}{$_("settings.dataSec.deleteSelectedConvs", { values: { count: picked.size } })}</Button>{/if}
-			{/snippet}
-			<ul class="chars">
-				{#each data.characters as c (c.id)}
-					<li>
-						<button class="char" aria-expanded={openChar === c.id} disabled={!c.conversations.length} onclick={() => (openChar = openChar === c.id ? null : c.id)}>
-							{#if openChar === c.id}<ChevronDown />{:else}<ChevronRight />{/if}
-							<b>{c.name}</b>
-							<span class="meta">{c.imageCount ? $_("settings.dataSec.charSummaryWithImg", { values: { convs: c.conversationCount, msgs: c.messageCount.toLocaleString(), imgs: c.imageCount } }) : $_("settings.dataSec.charSummary", { values: { convs: c.conversationCount, msgs: c.messageCount.toLocaleString() } })}</span>
-							<span class="when">{c.lastActivity ? relative(c.lastActivity) : ""}</span>
-						</button>
-						{#if openChar === c.id}
-							<ul class="convs">
-								{#each c.conversations as v (v.id)}
-									<li>
-										<label>
-											<input type="checkbox" checked={picked.has(v.id)} onchange={(e) => pick(v.id, e.currentTarget.checked)} />
-											<span class="t">{convTitle(v)}</span>
-											{#if v.mode === "phone"}<Badge>{$_("settings.dataSec.phoneBadge")}</Badge>{/if}
-											<span class="meta">{v.hiddenCount ? $_("settings.dataSec.msgCountHidden", { values: { count: v.messageCount, hidden: v.hiddenCount } }) : $_("settings.dataSec.msgCount", { values: { count: v.messageCount } })}</span>
-											<span class="when">{v.lastMessageAt ? relative(v.lastMessageAt) : ""}</span>
-										</label>
-									</li>
-								{/each}
-							</ul>
-						{/if}
-					</li>
-				{/each}
-			</ul>
+		<Group title={$_("settings.dataSec.deleteAllGroup")}>
+			<Row label={$_("settings.dataSec.deleteAllLabel")} desc={$_("settings.dataSec.deleteAllDesc")}>
+				<Button size="sm" variant="danger" loading={busy === "delete-all"} disabled={busy !== null || !!pending} onclick={deleteAllData}>
+					{#snippet icon()}<Trash2 />{/snippet}{$_("settings.dataSec.deleteAllBtn")}
+				</Button>
+			</Row>
 		</Group>
+
 	{/if}
 </Section>
 

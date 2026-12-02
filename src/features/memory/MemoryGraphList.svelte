@@ -154,8 +154,10 @@
 			if (report.status === "no_new_messages") {
 				toasts.info($_("extraTools.mgExtractNone"));
 			} else {
-				toasts.success(
-					$_("extraTools.mgExtractDone", {
+				const confirmed = report.confirmedMemories.map((memory) => `• ${memory}`).join("\n");
+				toasts.show({
+					tone: "success",
+					message: $_("extraTools.mgExtractDone", {
 						values: {
 							created: report.created,
 							updated: report.updated,
@@ -163,7 +165,8 @@
 							reinforced: report.reinforced,
 						},
 					}),
-				);
+					...(confirmed ? { detail: $_("extraTools.mgExtractConfirmed", { values: { memories: confirmed } }) } : {}),
+				});
 			}
 			await reloadAfterChange();
 		} catch {

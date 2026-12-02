@@ -470,6 +470,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         export_quick_reply_set,
         // data manager
         get_data_overview,
+        delete_all_data,
         check_data,
         list_trash,
         // 커뮤니티 플러그인 (6-D)
@@ -877,6 +878,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         export_quick_reply_set,
         // data manager
         get_data_overview,
+        delete_all_data,
         check_data,
         list_trash,
         // 커뮤니티 플러그인 (6-D)

@@ -402,23 +402,11 @@ where
     Ok(())
 }
 
-/// 대화가 쓸 페르소나 (ADR-028, 5-E-29): 대화에 값이 있으면 그것(자물쇠), 없으면 캐릭터 기본, 그것도 없으면
-/// 시스템 기본 페르소나(사이드바에서 고르는 전역). 보내기·다시 생성·대필·엿보기·정규식·이름 찾기가 모두 이것을 쓴다
-pub async fn resolve_conv_persona(db: &sqlx::SqlitePool, conv_persona_id: &str, character_id: &str) -> String {
+/// 대화가 쓸 페르소나: 대화에 고정한 값이 있으면 그것, 없으면 시스템 기본(전역).
+/// 캐릭터 기본은 새 대화를 시작할 때만 대화 옵션에 기록한다.
+pub async fn resolve_conv_persona(db: &sqlx::SqlitePool, conv_persona_id: &str, _character_id: &str) -> String {
     if !conv_persona_id.is_empty() {
         return conv_persona_id.to_string();
-    }
-    if !character_id.is_empty() {
-        let char_default: Option<String> = sqlx::query_scalar("SELECT default_persona_id FROM characters WHERE id = ?")
-            .bind(character_id)
-            .fetch_optional(db)
-            .await
-            .ok()
-            .flatten()
-            .flatten();
-        if let Some(id) = char_default.filter(|s| !s.is_empty()) {
-            return id;
-        }
     }
     get_system_default_persona(db).await.unwrap_or_else(|_| "default".into())
 }

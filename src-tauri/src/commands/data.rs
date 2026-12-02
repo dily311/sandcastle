@@ -11,6 +11,7 @@ use tauri::{AppHandle, Emitter, State};
 use crate::{
     commands::character_image::app_data_dir,
     error::Result,
+    models::settings::SettingsDomain,
     service::data::{
         backup::{self, BackupManifest, BackupSummary, RestorePreview},
         overview::{self, DataOverview},
@@ -60,6 +61,86 @@ pub fn job_progress_emitter(app: AppHandle) -> Arc<dyn Fn(u32, u32) + Send + Syn
 #[specta::specta]
 pub async fn get_data_overview(app: AppHandle, state: State<'_, AppState>) -> Result<DataOverview> {
     overview::data_overview(&state.db, &app_data_dir(&app)?).await
+}
+
+/// Remove user-created app data while preserving app settings and built-in defaults.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_all_data(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    memory: State<'_, std::sync::Arc<crate::service::memory::store::MemoryStore>>,
+    app_settings: State<'_, crate::sys::settings::SettingsState<crate::models::settings::AppSetting>>,
+    theme_settings: State<'_, crate::sys::settings::SettingsState<crate::models::settings::ThemeSetting>>,
+) -> Result<()> {
+    let base = app_data_dir(&app)?;
+    memory.wipe().await?;
+
+    let mut tx = state.db.begin().await?;
+    sqlx::query("PRAGMA defer_foreign_keys = ON").execute(&mut *tx).await?;
+    let mut tables: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations'",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tables.sort();
+
+    sqlx::query("UPDATE api_profiles SET selected_preset_id = NULL WHERE selected_preset_id NOT IN ('default', 'sns')")
+        .execute(&mut *tx)
+        .await?;
+
+    for table in tables {
+        if matches!(table.as_str(), "conv_settings" | "api_profiles" | "memory_settings" | "proactive_settings") {
+            continue;
+        }
+        let sql = match table.as_str() {
+            "personas" => "DELETE FROM personas WHERE id <> 'default'".to_string(),
+            "prompt_presets" => "DELETE FROM prompt_presets WHERE id NOT IN ('default', 'sns')".to_string(),
+            "prompt_blocks" => "DELETE FROM prompt_blocks WHERE preset_id NOT IN ('default', 'sns')".to_string(),
+            _ => format!("DELETE FROM \"{}\"", table.replace('"', "\"\"")),
+        };
+        sqlx::query(&sql).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+
+    let settings = crate::sys::settings::apply_patch(
+        &app,
+        &app_settings.0,
+        serde_json::json!({
+            "selectedPreset": "default",
+            "selectedCharacterId": null,
+            "selectedPersonaId": "default",
+            "lastPlayedGameId": null
+        }),
+    )?;
+    app.emit(crate::models::settings::AppSetting::EVENT_NAME, &settings)
+        .map_err(|e| crate::error::AppError::io(e.to_string()))?;
+
+    let theme = crate::sys::settings::apply_patch(
+        &app,
+        &theme_settings.0,
+        serde_json::json!({
+            "selectTheme": "default",
+            "snippets": [],
+            "backgroundImage": null,
+            "backgrounds": [],
+            "fonts": [],
+            "appFont": null,
+            "textFont": null,
+            "monoFont": null
+        }),
+    )?;
+    app.emit(crate::models::settings::ThemeSetting::EVENT_NAME, &theme)
+        .map_err(|e| crate::error::AppError::io(e.to_string()))?;
+
+    for name in ["characters", "games", "themes", "generated", "backgrounds", "fonts", "trash", "migration-backups", "logs"] {
+        let path = base.join(name);
+        if path.exists() {
+            std::fs::remove_dir_all(path)?;
+        }
+    }
+
+    Ok(())
 }
 
 /// 고른 파일(Android content:// 주소)을 앱 임시 폴더로 복사해 경로로 (1-C-2). 경로면 그대로.

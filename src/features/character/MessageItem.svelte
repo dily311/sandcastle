@@ -195,7 +195,7 @@
 	async function copy() {
 		try {
 			await navigator.clipboard.writeText(msg.content);
-			toasts.success($_("msgItem.copiedToast"));
+			toasts.show({ tone: "success", message: $_("msgItem.copiedToast"), log: false });
 		} catch {
 			toasts.error($_("msgItem.copyFailedToast"));
 		}
@@ -247,7 +247,7 @@
 						icon: Copy,
 						onselect: () =>
 							navigator.clipboard.writeText(markMenuAt!.b.text ?? "").then(
-								() => toasts.success($_("msgItem.copiedToast")),
+								() => toasts.show({ tone: "success", message: $_("msgItem.copiedToast"), log: false }),
 								() => toasts.error($_("msgItem.copyFailedToast")),
 							),
 					},

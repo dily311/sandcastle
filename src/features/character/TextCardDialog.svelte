@@ -142,7 +142,7 @@
 		if (!canvas) return;
 		try {
 			await navigator.clipboard.write([new ClipboardItem({ "image/png": await cardBlob(canvas) })]);
-			toasts.success($_("textCard.copiedToast"));
+			toasts.show({ tone: "success", message: $_("textCard.copiedToast"), log: false });
 		} catch (e) {
 			toasts.error($_("textCard.copyFailedToast"), String(e));
 		}

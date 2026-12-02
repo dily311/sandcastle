@@ -130,7 +130,6 @@
 		void conv.worldInfoIds;
 		void conv.meta;
 		void character?.defaultPromptPresetId;
-		void character?.defaultPersonaId;
 		void character?.description;
 		void character?.exampleDialogue;
 		void character?.systemPromptOverride;
@@ -212,7 +211,7 @@
 	/** 풀렸을 때 쓰는 프리셋: 캐릭터 기본 → 전역 (백엔드와 같은 순서) */
 	const shownPreset = $derived(conv.promptPresetId || charPreset || appSetting.value?.selectedPreset || null);
 	const presetFrom = $derived(charPreset ? $_("chatPanel.fromCharDefault") : $_("chatPanel.fromGlobal"));
-	const personaFrom = $derived(character?.defaultPersonaId ? $_("chatPanel.fromCharDefault") : $_("chatPanel.fromGlobal"));
+	const personaFrom = $derived($_("chatPanel.fromGlobal"));
 	/** API만 단독으로 이 대화에 고정/해제 */
 	function toggleApi() {
 		if (lockedApi) setOption({ apiProfileId: "" });
@@ -256,8 +255,6 @@
 	async function pickPersona(id: string) {
 		if (lockedPersona) return setOption({ personaId: id });
 		await library.setDefaultPersona(id);
-		const own = character?.defaultPersonaId;
-		if (own && own !== id) charStillWins($_("chatPanel.kindPersona"), library.persona(own)?.name);
 	}
 	const personaOptions = $derived<ProfileOption[]>(library.personas.map((p) => ({ id: p.id, name: p.name, display: p.alias, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })));
 

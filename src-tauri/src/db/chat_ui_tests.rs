@@ -455,9 +455,9 @@ async fn conversation_meta_patch_merges_and_removes() {
     assert!(meta.get("authorNote").is_none());
 }
 
-/// 대화 옵션 고르는 순서 (ADR-028, 5-E-29-1): 대화(자물쇠) > 캐릭터 기본 > 시스템 기본(사이드바 전역)
+/// 대화 페르소나는 대화에 고정한 값, 아니면 시스템 기본(사이드바 전역)을 쓴다.
 #[tokio::test]
-async fn conversation_persona_falls_back_to_character_then_global() {
+async fn conversation_persona_uses_conversation_then_global() {
     let pool = pool().await;
     for id in ["p-char", "p-mine", "p-global"] {
         sqlx::query("INSERT INTO personas (id, name, created_at, updated_at) VALUES (?, ?, 0, 0)")
@@ -493,8 +493,8 @@ async fn conversation_persona_falls_back_to_character_then_global() {
         .unwrap();
     assert_eq!(
         conv::resolve_conv_persona(&pool, &c.persona_id, &c.character_id).await,
-        "p-char",
-        "캐릭터 기본이 전역보다 앞"
+        "p-global",
+        "existing conversations use the global default rather than a character default"
     );
     ui::set_options(&pool, &id, &opts("p-mine")).await.unwrap();
     let c = conv::get_conversation(&pool, &id).await.unwrap();

@@ -77,8 +77,15 @@ pub struct ExtractReport {
     pub rejected_invalid_items: u32,
     pub blocked_by_tombstone: u32,
     pub promoted_candidates: u32,
+    pub confirmed_memories: Vec<String>,
     pub cursor_seq: i64,
     pub status: String,
+}
+
+fn record_confirmed_memory(report: &mut ExtractReport, content: &str) {
+    if !report.confirmed_memories.iter().any(|saved| saved == content) {
+        report.confirmed_memories.push(content.to_string());
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -107,7 +114,6 @@ pub async fn load_conversation_context(db: &SqlitePool, conversation_id: &str) -
     let row = sqlx::query(
         "SELECT c.id, c.character_id, c.persona_id, c.mode, c.meta,
                 COALESCE(ch.name, '') AS char_name,
-                COALESCE(ch.default_persona_id, '') AS char_default_persona,
                 COALESCE((SELECT s.default_persona_id FROM conv_settings s WHERE s.id = 1), '') AS global_default_persona
          FROM conversations c
          LEFT JOIN characters ch ON ch.id = c.character_id
@@ -131,11 +137,9 @@ pub async fn load_conversation_context(db: &SqlitePool, conversation_id: &str) -
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| AppError::validation("캐릭터가 없는 대화에서는 기억을 추출할 수 없음", None))?;
     let conv_persona: Option<String> = row.try_get("persona_id")?;
-    let char_default_persona: String = row.try_get("char_default_persona")?;
     let global_default_persona: String = row.try_get("global_default_persona")?;
     let persona_id = conv_persona
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| (!char_default_persona.trim().is_empty()).then_some(char_default_persona))
         .or_else(|| (!global_default_persona.trim().is_empty()).then_some(global_default_persona))
         .unwrap_or_default();
 
@@ -592,6 +596,7 @@ async fn apply_extraction_value_with_nodes(
                     continue;
                 }
                 if let Ok(updated) = repo::reinforce_node(db, tid, &source_refs).await {
+                    record_confirmed_memory(&mut report, &updated.content);
                     current_targets.insert(updated.id.clone(), updated);
                     report.reinforced += 1;
                 } else {
@@ -693,6 +698,7 @@ async fn apply_extraction_value_with_nodes(
                     )
                     .await
                     {
+                        record_confirmed_memory(&mut report, &created.content);
                         created_or_updated_nodes.push(created.clone());
                         current_targets.remove(&target.id);
                         current_targets.insert(created.id.clone(), created);
@@ -742,7 +748,8 @@ async fn apply_extraction_value_with_nodes(
                 if cfg.local_simple_mode {
                     if let Some((best_id, best_sim, mismatch)) = best_active_match(&content, semantic) {
                         if best_sim >= thresholds.local_reinforce_min && !mismatch {
-                            if repo::reinforce_node(db, &best_id, &source_refs).await.is_ok() {
+                            if let Ok(reinforced) = repo::reinforce_node(db, &best_id, &source_refs).await {
+                                record_confirmed_memory(&mut report, &reinforced.content);
                                 report.reinforced += 1;
                                 continue;
                             }
@@ -785,6 +792,7 @@ async fn apply_extraction_value_with_nodes(
                 )
                 .await?;
                 created_or_updated_nodes.push(created.clone());
+                record_confirmed_memory(&mut report, &created.content);
                 report.created += 1;
 
                 if let Some(rel_id) = related_node_id {

@@ -16,7 +16,7 @@
 	import { bookmarks, bookmarksOf } from "./bookmarks";
 	import { IMAGE_FILES, PACK_FILES, ST_FILES, pickFiles, pickSavePath } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
-	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
+	import { confirmWithCheckbox, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { absolute, relative } from "$shared/time";
 	import ChatView from "./ChatView.svelte";
@@ -122,8 +122,17 @@
 	async function removePicked() {
 		const ids = [...picked];
 		if (!ids.length) return;
-		const convs = ids.reduce((n, id) => n + library.convsOf(id).length, 0);
-		if (!(await confirmAction({ title: $_("characterPage.deleteTitle"), message: $_("characterPage.deleteManyMsg", { values: { chars: ids.length, convs } }), confirmLabel: $_("characterPage.deleteCountBtn", { values: { count: ids.length } }), danger: true }))) return;
+		const convIds = library.conversations.filter((v) => ids.includes(v.characterId)).map((v) => v.id);
+		const convs = convIds.length;
+		const { confirmed, checked } = await confirmWithCheckbox({
+			title: $_("characterPage.deleteTitle"),
+			message: $_("characterPage.deleteManyMsg", { values: { chars: ids.length, convs } }),
+			confirmLabel: $_("characterPage.deleteCountBtn", { values: { count: ids.length } }),
+			danger: true,
+			...(convs ? { checkbox: { label: $_("characterPage.deleteRelatedCheckbox", { values: { count: convs } }) } } : {}),
+		});
+		if (!confirmed) return;
+		if (checked && !(await deleteRelatedChats(convIds))) return;
 		selecting = false;
 		// 파일 작업 대기열로 하나씩 (5-E-28). 요약 알림은 대기열이 한 번
 		await Promise.allSettled(ids.map((id) => deleteJob(id, library.character(id)?.name ?? id)));
@@ -469,18 +478,36 @@
 	}
 	async function copyMark(text: string) {
 		await navigator.clipboard.writeText(text).then(
-			() => toasts.success($_("characterPage.markCopiedToast")),
+			() => toasts.show({ tone: "success", message: $_("characterPage.markCopiedToast"), log: false }),
 			() => toasts.error($_("characterPage.copyFailedToast")),
 		);
 	}
 	async function removeCharacter(c: Character, leave = true) {
-		const n = library.convsOf(c.id).length;
-		if (!(await confirmAction({ title: $_("characterPage.deleteTitle"), message: $_("characterPage.deleteOneMsg", { values: { name: c.name, extra: n ? $_("characterPage.deleteOneExtra", { values: { count: n } }) : "", hint: trashHint() } }), confirmLabel: $_("common.delete"), danger: true }))) return;
+		const convIds = library.conversations.filter((v) => v.characterId === c.id).map((v) => v.id);
+		const n = convIds.length;
+		const { confirmed, checked } = await confirmWithCheckbox({
+			title: $_("characterPage.deleteTitle"),
+			message: $_("characterPage.deleteOneMsg", { values: { name: c.name, extra: n ? $_("characterPage.deleteOneExtra", { values: { count: n } }) : "", hint: trashHint() } }),
+			confirmLabel: $_("common.delete"),
+			danger: true,
+			...(n ? { checkbox: { label: $_("characterPage.deleteRelatedCheckbox", { values: { count: n } }) } } : {}),
+		});
+		if (!confirmed) return;
+		if (checked && !(await deleteRelatedChats(convIds))) return;
 		if (leave) nav.replace({ page: "character" });
 		// 하나씩 빠르게 지워도 앞 것이 끝날 때까지 줄을 서서 기다린다 (5-E-28 — 전에는 "데이터베이스가 사용 중"으로 거절됨)
 		const item = await deleteJob(c.id, c.name).catch(() => null);
 		await library.load();
 		if (item && item !== SKIPPED) trashedToast(item, () => library.load());
+	}
+	async function deleteRelatedChats(ids: string[]) {
+		if (!ids.length) return true;
+		const removed = await jobs.run(
+			$_("settings.dataSec.deleteConvJob", { values: { count: ids.length } }),
+			() => call(commands.deleteConversations(ids), { source: "character" }),
+			{ group: $_("settings.dataSec.deleteConvGroup") },
+		);
+		return removed !== undefined;
 	}
 	/** 캐릭터 하나를 휴지통으로 — 파일 작업 대기열에서 */
 	function deleteJob(id: string, name: string) {

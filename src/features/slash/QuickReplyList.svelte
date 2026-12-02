@@ -23,10 +23,11 @@
 		setDraft: (v: string) => void;
 		/** 처음에 검색칸에 커서 */
 		autofocus?: boolean;
+		enabledOnly?: boolean;
 		/** 하나 누른 뒤 (펼친 목록 닫기 등) */
 		onran?: () => void;
 	}
-	let { session, conv, getDraft, setDraft, autofocus = false, onran }: Props = $props();
+	let { session, conv, getDraft, setDraft, autofocus = false, enabledOnly = false, onran }: Props = $props();
 
 	onMount(() => void quickReplies.load());
 	let query = $state("");
@@ -34,7 +35,7 @@
 	$effect(() => {
 		if (autofocus) input?.focus();
 	});
-	const sets = $derived(setsInScope(conv));
+	const sets = $derived(setsInScope(conv).filter((set) => !enabledOnly || set.enabled));
 	const groups = $derived(
 		sets
 			.map((set) => ({ set, on: set.enabled, buttons: buttonsOf([set], query) }))

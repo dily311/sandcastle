@@ -56,7 +56,7 @@
 
 {#if showAll}
 	<div class="all" role="dialog" aria-label={$_("extraTools.qrShowAllAria")} tabindex="-1" onkeydown={(e) => e.key === "Escape" && (showAll = false)}>
-		<QuickReplyList {session} {conv} {getDraft} {setDraft} autofocus onran={() => (showAll = false)} />
+		<QuickReplyList {session} {conv} {getDraft} {setDraft} autofocus enabledOnly onran={() => (showAll = false)} />
 	</div>
 {/if}
 {#if inScope.length}

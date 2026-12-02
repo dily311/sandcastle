@@ -36,7 +36,7 @@
 		try {
 			await navigator.clipboard.writeText(`[${new Date(e.time).toISOString()}] ${e.level.toUpperCase()} ${e.source}: ${e.message}${d ? `
 ${d}` : ""}`);
-			toasts.success($_("settings.more.copiedToast"));
+			toasts.show({ tone: "success", message: $_("settings.more.copiedToast"), log: false });
 		} catch {
 			toasts.error($_("settings.more.copyFailToast"));
 		}
@@ -62,7 +62,7 @@ ${d}` : ""}`);
 			.join("\n");
 		try {
 			await navigator.clipboard.writeText(text);
-			toasts.success($_("settings.more.copiedToast"));
+			toasts.show({ tone: "success", message: $_("settings.more.copiedToast"), log: false });
 		} catch {
 			toasts.error($_("settings.more.copyFailToast"));
 		}

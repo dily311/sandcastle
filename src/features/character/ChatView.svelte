@@ -78,8 +78,6 @@
 			const own: string[] = [];
 			const preset = character?.defaultPromptPresetId;
 			if (preset && !conv.promptPresetId && preset !== appSetting.value?.selectedPreset) own.push($_("chatView.ownPreset", { values: { name: library.presets.find((p) => p.id === preset)?.name ?? "?" } }));
-			const persona = character?.defaultPersonaId;
-			if (persona && !conv.personaId && persona !== library.defaultPersonaId) own.push($_("chatView.ownPersona", { values: { name: library.persona(persona)?.name ?? "?" } }));
 			if (own.length) toasts.info($_("chatView.ownSwitchedToast", { values: { char: character?.name ?? "", items: own.join(" · ") } }));
 		});
 	});

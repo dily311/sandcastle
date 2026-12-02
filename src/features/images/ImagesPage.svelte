@@ -481,7 +481,7 @@
 	}
 	async function copyText(text: string, what: string) {
 		await navigator.clipboard.writeText(text).then(
-			() => toasts.success($_("imagesPage.copiedWhatToast", { values: { what } })),
+			() => toasts.show({ tone: "success", message: $_("imagesPage.copiedWhatToast", { values: { what } }), log: false }),
 			() => toasts.error($_("imagesPage.copyFailedToast")),
 		);
 	}
