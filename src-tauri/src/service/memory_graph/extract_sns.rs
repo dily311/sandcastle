@@ -18,49 +18,13 @@ use sqlx::{Row, SqlitePool};
 use crate::error::Result;
 
 use super::{
-    normalized_content_hash,
+    lang_rules, normalized_content_hash,
     repo::{self, CreateNodeInput},
-    ConfidenceLevel, MemoryFrame, MemoryScope, MemoryType, NodeOrigin, SourceRef,
+    ConfidenceLevel, MemoryFrame, MemoryScope, MemoryType, NodeOrigin, PromotionState, SourceRef,
 };
 
 /// SNS 배치 1회당 최대 생성 요약 노드 수 (활동 로그 폭주 방지)
 pub const MAX_SNS_BATCH_NODES: usize = 2;
-
-/// 규칙 필터 최소 유효 글자 수 (공백·문장부호·이모지 제외)
-const MIN_SUBSTANTIVE_CHARS: usize = 8;
-
-/// 단순 반응/추임새 패턴 (이것만 있으면 기억할 사실이 없으므로 추출 생략)
-const TRIVIAL_REACTIONS: &[&str] = &[
-    "ㅋㅋ",
-    "ㅋㅋㅋ",
-    "ㅎㅎ",
-    "ㅎㅎㅎ",
-    "ㅠㅠ",
-    "ㅜㅜ",
-    "좋아",
-    "좋아요",
-    "최고",
-    "대박",
-    "귀여워",
-    "귀엽다",
-    "예쁘다",
-    "멋지다",
-    "오오",
-    "와아",
-    "응응",
-    "고마워",
-    "감사",
-    "화이팅",
-    "파이팅",
-    "잘자",
-    "굿",
-    "nice",
-    "lol",
-    "haha",
-    "cute",
-    "thanks",
-    "wow",
-];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnsCandidateEvent {
@@ -83,21 +47,9 @@ pub struct SnsExtractReport {
     pub cursor_ts: i64,
 }
 
-/// 단순 감탄사·짧은 추임새 여부 판정 (LLM 호출 전 규칙 필터)
+/// 단순 감탄사·짧은 추임새 여부 판정 (언어별 규칙 테이블 `lang_rules` + 반복 축약 적용)
 pub fn is_trivial_sns_text(text: &str) -> bool {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return true;
-    }
-    let cleaned: String = trimmed.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
-    if cleaned.chars().count() < MIN_SUBSTANTIVE_CHARS {
-        // 8자 미만이면 거의 모두 짧은 감탄사·반응이지만, 단정적 정보(숫자+단어 등)가 없으면 제거
-        let has_digit = cleaned.chars().any(|c| c.is_ascii_digit());
-        if !has_digit || cleaned.chars().count() < 5 {
-            return true;
-        }
-    }
-    TRIVIAL_REACTIONS.iter().any(|r| cleaned == *r)
+    lang_rules::is_trivial_text(text, "en")
 }
 
 /// `character_id`·`persona_id`에 대해 커서(`last_extracted_seq` = 마지막 처리 `created_at` ms) 이후의
@@ -192,7 +144,7 @@ pub async fn select_user_engaged_sns_events(db: &SqlitePool, character_id: &str,
                 } else {
                     format!(" ({})", location.trim())
                 };
-                let summary = format!("SNS에서 {author_name}이(가) 올린 글{loc_suffix}: {}", caption.trim());
+                let summary = format!("[SNS Post] {author_name}{loc_suffix}: {}", caption.trim());
                 events.push(SnsCandidateEvent {
                     post_id: post_id.clone(),
                     comment_id: None,
@@ -228,8 +180,8 @@ pub async fn select_user_engaged_sns_events(db: &SqlitePool, character_id: &str,
                 }
             });
             let summary = match char_reply {
-                Some(reply) => format!("SNS 댓글 대화 — 사용자: {} / 캐릭터 답글: {}", ctext.trim(), reply),
-                None => format!("SNS에서 {author_name}의 글에 남긴 댓글: {}", ctext.trim()),
+                Some(reply) => format!("[SNS Comment] {} / Reply: {}", ctext.trim(), reply),
+                None => format!("[SNS Comment on {author_name}] {}", ctext.trim()),
             };
             events.push(SnsCandidateEvent {
                 post_id: post_id.clone(),
@@ -325,8 +277,8 @@ pub async fn extract_sns_batch(db: &SqlitePool, character_id: &str, persona_id: 
         let content: String = if group.len() == 1 {
             group[0].summary_text.clone()
         } else {
-            let joined = group.iter().map(|g| g.summary_text.as_str()).collect::<Vec<_>>().join(" / ");
-            format!("SNS 활동 요약: {joined}").chars().take(290).collect()
+            let joined = group.iter().map(|g| g.summary_text.as_str()).collect::<Vec<_>>().join(" | ");
+            format!("[SNS Summary] {joined}").chars().take(290).collect()
         };
         let source_refs: Vec<SourceRef> = group.into_iter().map(|g| g.source_ref).collect();
         let input = CreateNodeInput {
@@ -337,6 +289,7 @@ pub async fn extract_sns_batch(db: &SqlitePool, character_id: &str, persona_id: 
             origin_scope: MemoryScope::PhoneSns,
             frame: MemoryFrame::Story,
             dedupe_key: None,
+            promotion: PromotionState::Local,
             node_type: MemoryType::Summary,
             content,
             keywords: vec!["SNS".into()],
@@ -345,7 +298,9 @@ pub async fn extract_sns_batch(db: &SqlitePool, character_id: &str, persona_id: 
             importance: 0.5,
             confidence_level: ConfidenceLevel::Explicit,
             valid_from_real: Some(now),
+            valid_until_real: None,
             valid_from_story: None,
+            valid_until_story: None,
             expires_at_real: None,
             decay: 0.05,
             pinned: false,

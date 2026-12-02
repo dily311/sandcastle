@@ -1164,6 +1164,9 @@
 			"utilSlotPeekSummaryLine": "Peek summary line (in link text)",
 			"utilSlotGameRules": "Game Rules",
 			"utilSlotSceneRules": "Scene Rules",
+			"utilSlotMemoryGraphExtract": "Memory Graph Extraction",
+			"utilSlotMemoryGraphStaticHeader": "Memory Graph Static Header",
+			"utilSlotMemoryGraphRecallHeader": "Memory Graph Recall Header",
 			"utilVarsOnePerLine": "One rule per line",
 			"conflictKeepLocalToast": "Kept local version — other devices will match on next sync",
 			"conflictUseRemoteToast": "Applied incoming version — other devices will match on next sync",
@@ -1788,7 +1791,20 @@
 			"rebuild": "Rebuild Search Index",
 			"rebuildDesc": "Clear derived vectors in memory.db and queue all stored memory nodes for re-indexing.",
 			"rebuildBtn": "Rebuild Index",
-			"rebuildDone": "Queued {count} memories for search index rebuild"
+			"rebuildDone": "Queued {count} memories for search index rebuild",
+			"thresholdsSummary": "Advanced Embedding Thresholds (per-model tuning)",
+			"threshAbsFloor": "Minimum Recall Similarity (absFloor)",
+			"threshAbsFloorDesc": "Candidates below this cosine similarity are skipped unless matched by keywords (default: 0.40).",
+			"threshReinforce": "Simple Mode Auto-Reinforce (localReinforceMin)",
+			"threshReinforceDesc": "Minimum similarity to reinforce an existing node instead of duplicating in local simple mode (default: 0.93).",
+			"threshRelated": "Related Edge Threshold (relatedMin)",
+			"threshRelatedDesc": "Minimum similarity to automatically add a 'related' edge between memories (default: 0.80).",
+			"threshTombstone": "Tombstone Semantic Block (tombstoneBlockMin)",
+			"threshTombstoneDesc": "Similarity threshold to block re-extracting a user-deleted memory unless polarity changed (default: 0.94).",
+			"promptsGroup": "Prompts (English defaults · customizable)",
+			"promptExtractDesc": "System prompt used when extracting structured memories from conversations.",
+			"promptStaticHeaderDesc": "Header prepended to the static pinned & shared memory block.",
+			"promptRecallHeaderDesc": "Header prepended to the dynamic recalled memory block."
 		}
 	},
 	"corePlugins": {

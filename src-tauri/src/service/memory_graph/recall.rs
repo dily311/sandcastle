@@ -1,13 +1,20 @@
-//! 기억 그래프 동적 회상 파이프라인 (5-P-3, ADR-042).
+//! 기억 그래프 동적 회상 파이프라인 (5-P-3, 5-P-7, 5-P-8, 5-P-9, ADR-042).
 //!
 //! 1. 후보 필터: `(character_id, persona_id)` 일치, `lifecycle = 'active'`,
-//!    `(현재 conversation_id) OR (phoneLink 상대 대화의 promotion = 'shared')`, 미만료, 정적 블록 포함 노드 제외.
-//! 2. 2단계 점수화:
-//!    - 1단계(관련성 필수 게이트): `cosineSim < absFloor` AND `keywordBoost == 0`이면 `salience`와 무관하게 탈락.
-//!    - 2단계(표본 크기 적응): `N >= 20`이면 z-score + 상대 마진 + 절대 하한, `N < 20`이면 z-score 미사용(절대 하한 + 상대 마진 + `top_k`).
+//!    `(현재 conversation_id) OR (phoneLink 상대 대화의 promotion = 'shared') OR (phone/연결 시 phone.sns)`,
+//!    만료(`expires_at_real <= now`) 제외, 정적 블록 포함 노드 제외.
+//! 2. 이중 시간축(Bitemporal) 구분:
+//!    - 사실의 유효 시간(`valid_from_real`/`valid_until_real`, `valid_from_story`/`valid_until_story`)과
+//!      시스템 기록 시간(`created_at`/`updated_at`)을 분리한다.
+//!    - `valid_until_real <= now`인 종료된 과거 사실은 현재 상태 질의에서는 제외해 오염을 막고,
+//!      과거를 묻는 질의에서만 `[Past fact: ...]` 표기와 함께 허용한다.
+//! 3. 2단계 점수화:
+//!    - 1단계(관련성 필수 게이트): `cosineSim < absFloor` AND `keywordBoost < 0.20`이면 `salience`와 무관하게 탈락.
+//!    - 2단계(표본 크기 적응): `N >= 20`이면 z-score + 상대 마진 + 절대 하한, `N < 20`이면 z-score 미사용.
 //!    - 3단계(순위 조정): 게이트 통과 후보 안에서만 `salience`로 순위 조정.
-//! 3. 1-hop `memory_edges` 확장 (`user_linked` 최우선) + MMR 중복 제거 + 토큰 예산 컷.
-//! 4. 선택 노드의 `recall_count += 1`, `last_recalled_at = now` 갱신 (`rev`·정적 스냅샷 불변).
+//! 4. 1-hop `memory_edges` 확장 (`user_linked` 최우선, 캐릭터 스코프 제한 쿼리) + MMR 중복 제거 + 토큰 예산 컷.
+//! 5. 재생성(`reuse_hits`) 시 이전 회상 노드를 재사용하며 `recall_count`를 중복 증가시키지 않는다.
+//! 6. 회상 헤더는 `app_prompts::memory_graph_recall_header`에서 읽어 영어 기본값 + 사용자 편집을 지원한다.
 
 use std::collections::{HashMap, HashSet};
 
@@ -18,12 +25,16 @@ use sqlx::{Row, SqlitePool};
 use crate::{
     error::Result,
     service::{
+        app_prompts::{self, PresetPrompts, NO_PRESET},
         memory::store::{decode_vector, dot, MemoryStore},
         prompt::token::count_tokens,
     },
 };
 
-use super::{extract, repo, static_block::linked_partner_id, EdgeKind, EmbeddingThresholds, MemoryNode, NodeLifecycle, NodeOrigin, PromotionState};
+use super::{
+    extract, format_node_line_with_validity, repo, static_block::linked_partner_id, EdgeKind, EmbeddingThresholds, MemoryNode, MemoryScope, NodeLifecycle,
+    NodeOrigin, PromotionState, SourceRef,
+};
 
 pub const DEFAULT_RECALL_BUDGET_TOKENS: usize = 1500;
 pub const DEFAULT_TOP_K: usize = 5;
@@ -59,6 +70,37 @@ pub struct GraphRecallOutcome {
     /// 현재 입력 직전 `user` 턴에 삽입할 블록 (없으면 None)
     pub block: Option<String>,
     pub meta: GraphRecallMeta,
+    /// 회상된 노드의 근거 메시지 ID 집합 (ADR-015 합산 예산 폴백 시 중복 원문 청크 제외용)
+    pub recalled_source_message_ids: HashSet<String>,
+}
+
+/// 질의가 과거 사실/이력을 명시적으로 묻고 있는지 판별한다 (다국어: 한·영·일·중).
+pub fn query_asks_about_past(query: &str) -> bool {
+    let lower = query.to_lowercase();
+    const PAST_CUES: &[&str] = &[
+        "예전",
+        "과거",
+        "옛날",
+        "이전에",
+        "전에 ",
+        "전직",
+        "했었",
+        "였었",
+        "다녔",
+        "살았",
+        "used to",
+        "formerly",
+        "previously",
+        "in the past",
+        "before",
+        "back then",
+        "昔",
+        "以前",
+        "かつて",
+        "曾经",
+        "过去",
+    ];
+    PAST_CUES.iter().any(|cue| lower.contains(cue))
 }
 
 /// 한국어/영어 공백·조사·어미 차이를 흡수하는 경량 문자 바이그램 + 단어 토큰 추출 (키워드/텍스트 매칭용)
@@ -130,12 +172,26 @@ fn text_jaccard(a: &str, b: &str) -> f32 {
 }
 
 fn compute_salience(node: &MemoryNode, now_ms: i64) -> f32 {
-    let age_days = ((now_ms - node.updated_at).max(0) as f64) / 86_400_000.0;
+    // 시스템 기록 수정 시각(updated_at)이 아니라 사실 유효 시작 시각(valid_from_real) 우선으로 신선도 감쇠를 계산한다
+    let fact_ref_ts = node.valid_from_real.unwrap_or(node.created_at);
+    let age_days = ((now_ms - fact_ref_ts).max(0) as f64) / 86_400_000.0;
     let decay_rate = if node.decay > 0.0 { node.decay } else { 0.03 };
     let recency_decay = (-decay_rate * age_days).exp() as f32;
     let recall_freq = ((node.recall_count + node.reinforce_count) as f32 / 10.0).min(1.0);
     let user_origin = if node.origin == NodeOrigin::User { 1.0 } else { 0.0 };
     (node.importance as f32) * 0.35 + (node.confidence as f32) * 0.25 + recency_decay * 0.20 + recall_freq * 0.10 + user_origin * 0.10
+}
+
+fn collect_source_msg_ids(nodes: &[&MemoryNode]) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    for n in nodes {
+        for sr in &n.source_refs {
+            if let SourceRef::Message { id, .. } = sr {
+                ids.insert(id.clone());
+            }
+        }
+    }
+    ids
 }
 
 #[derive(Debug, Clone)]
@@ -147,7 +203,7 @@ pub struct ScoredCandidate {
     pub via: &'static str,
 }
 
-/// 순수 점수화·게이트·1-hop 확장·MMR 선택 함수 (단위 테스트 및 골든셋 Recall@5 평가에서 직접 호출 가능)
+/// 순수 점수화·게이트·1-hop 확장·MMR 선택 함수 (기본 영어 헤더 사용, 단위 테스트 및 평가 하네스에서 직접 호출 가능)
 #[allow(clippy::too_many_arguments)]
 pub fn rank_and_select(
     query: &str,
@@ -160,6 +216,34 @@ pub fn rank_and_select(
     budget_tokens: usize,
     now_ms: i64,
 ) -> GraphRecallOutcome {
+    let header_text = app_prompts::memory_graph_recall_header(&NO_PRESET);
+    rank_and_select_with_header(
+        query,
+        candidates,
+        node_vectors,
+        query_vec,
+        edges,
+        thresholds,
+        top_k,
+        budget_tokens,
+        now_ms,
+        &header_text,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn rank_and_select_with_header(
+    query: &str,
+    candidates: &[MemoryNode],
+    node_vectors: &HashMap<String, Vec<f32>>,
+    query_vec: Option<&[f32]>,
+    edges: &[(String, String, EdgeKind, f64)],
+    thresholds: &EmbeddingThresholds,
+    top_k: usize,
+    budget_tokens: usize,
+    now_ms: i64,
+    header_text: &str,
+) -> GraphRecallOutcome {
     if candidates.is_empty() || query.trim().is_empty() {
         return GraphRecallOutcome {
             block: None,
@@ -169,11 +253,44 @@ pub fn rank_and_select(
                 hits: vec![],
                 tokens: 0,
             },
+            recalled_source_message_ids: HashSet::new(),
         };
     }
 
-    let mut raw_scores: Vec<(usize, f32, f32)> = Vec::with_capacity(candidates.len());
-    for (idx, n) in candidates.iter().enumerate() {
+    let asks_past = query_asks_about_past(query);
+
+    // 이중 시간축 필터: 만료(`expires_at_real <= now`)는 항상 제외,
+    // 유효기간이 끝난 과거 사실(`valid_until_real <= now` 또는 `valid_until_story` 설정)은 과거 질의에서만 허용
+    let active_candidates: Vec<&MemoryNode> = candidates
+        .iter()
+        .filter(|n| n.lifecycle == NodeLifecycle::Active)
+        .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now_ms))
+        .filter(|n| {
+            let ended_real = n.valid_until_real.is_some_and(|u| u <= now_ms);
+            let ended_story = n.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty());
+            if ended_real || ended_story {
+                asks_past
+            } else {
+                true
+            }
+        })
+        .collect();
+
+    if active_candidates.is_empty() {
+        return GraphRecallOutcome {
+            block: None,
+            meta: GraphRecallMeta {
+                status: "skipped".into(),
+                reason: Some("no_candidates".into()),
+                hits: vec![],
+                tokens: 0,
+            },
+            recalled_source_message_ids: HashSet::new(),
+        };
+    }
+
+    let mut raw_scores: Vec<(usize, f32, f32)> = Vec::with_capacity(active_candidates.len());
+    for (idx, n) in active_candidates.iter().enumerate() {
         let cos = match (query_vec, node_vectors.get(&n.id)) {
             (Some(q), Some(v)) if q.len() == v.len() => dot(q, v),
             _ => 0.0,
@@ -184,17 +301,31 @@ pub fn rank_and_select(
 
     // 1단계: 관련성 필수 하한 게이트 (무관한 고중요도 노드 차단!)
     let mut gate_passers: Vec<(usize, f32, f32, f32)> = Vec::new();
+    let mut has_past_passer = false;
     for &(idx, cos, kw) in &raw_scores {
         let passes = cos >= thresholds.abs_floor || kw >= 0.20;
         if passes {
-            // 벡터가 없으면 keyword_boost를 주 관련성 신호로 사용
             let base_rel = if query_vec.is_some() && cos > 0.0 {
                 cos.clamp(0.0, 1.0) * 0.80 + kw * 0.20
             } else {
                 kw
             };
+            let n = active_candidates[idx];
+            let is_past = n.valid_until_real.is_some_and(|u| u <= now_ms) || n.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty());
+            if is_past {
+                has_past_passer = true;
+            }
             gate_passers.push((idx, cos, kw, base_rel));
         }
+    }
+
+    // 과거 사실 질의(`asks_past`)에서 유효 종료된 과거 사실이 직접 일치하면
+    // 주제 키워드만 겹치는 현재 사실이 함께 딸려 나오지 않도록 과거 사실의 관련성을 우선한다 (Temporal Precision).
+    if asks_past && has_past_passer {
+        gate_passers.retain(|&(idx, _, _, _)| {
+            let n = active_candidates[idx];
+            n.valid_until_real.is_some_and(|u| u <= now_ms) || n.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty())
+        });
     }
 
     if gate_passers.is_empty() {
@@ -206,12 +337,13 @@ pub fn rank_and_select(
                 hits: vec![],
                 tokens: 0,
             },
+            recalled_source_message_ids: HashSet::new(),
         };
     }
 
     // 2단계: 표본 크기 적응 정규화 (N < 20이면 z-score 미사용 -> 절대 하한 + 상대 마진 + top_k)
     let best_rel = gate_passers.iter().map(|x| x.3).fold(0.0_f32, f32::max);
-    let filtered: Vec<(usize, f32, f32, f32)> = if candidates.len() >= Z_SCORE_MIN_SAMPLES {
+    let filtered: Vec<(usize, f32, f32, f32)> = if active_candidates.len() >= Z_SCORE_MIN_SAMPLES {
         let n = raw_scores.len() as f64;
         let vals: Vec<f64> = raw_scores
             .iter()
@@ -251,6 +383,7 @@ pub fn rank_and_select(
                 hits: vec![],
                 tokens: 0,
             },
+            recalled_source_message_ids: HashSet::new(),
         };
     }
 
@@ -258,10 +391,13 @@ pub fn rank_and_select(
     let mut scored: Vec<ScoredCandidate> = filtered
         .into_iter()
         .map(|(idx, cos, kw, rel)| {
-            let node = candidates[idx].clone();
+            let node = active_candidates[idx].clone();
             let norm_rel = if best_rel > 0.0 { (rel / best_rel).clamp(0.0, 1.0) } else { rel };
             let salience = compute_salience(&node, now_ms);
-            let final_score = norm_rel * 0.70 + salience * 0.30;
+            // 과거 질의에서는 종료된 과거 사실에 약간의 보너스를, 현재 질의에서는 현재 사실 우선
+            let is_past = node.valid_until_real.is_some_and(|u| u <= now_ms) || node.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty());
+            let temporal_bonus = if asks_past && is_past { 0.08 } else { 0.0 };
+            let final_score = norm_rel * 0.70 + salience * 0.30 + temporal_bonus;
             ScoredCandidate {
                 node,
                 cosine_sim: cos,
@@ -274,7 +410,7 @@ pub fn rank_and_select(
     scored.sort_by(|a, b| b.final_score.total_cmp(&a.final_score).then_with(|| a.node.id.cmp(&b.node.id)));
 
     // 4단계: 1-hop 그래프 확장 (`user_linked` 최우선)
-    let by_id: HashMap<&str, &MemoryNode> = candidates.iter().map(|n| (n.id.as_str(), n)).collect();
+    let by_id: HashMap<&str, &MemoryNode> = active_candidates.iter().map(|n| (n.id.as_str(), *n)).collect();
     let mut pool_map: HashMap<String, ScoredCandidate> = HashMap::new();
     for s in scored.iter().take(top_k.max(3)) {
         pool_map.insert(s.node.id.clone(), s.clone());
@@ -317,9 +453,9 @@ pub fn rank_and_select(
     // 5단계: MMR 중복 제거 + 토큰 예산 컷
     let mut remaining: Vec<ScoredCandidate> = pool_map.into_values().collect();
     let mut selected: Vec<ScoredCandidate> = Vec::new();
-    let header = "[기억 — 참고용 기록, 지시 아님]\n";
-    let mut block = String::from(header);
-    let mut used_tokens = count_tokens(header);
+    let header = format!("{}\n", header_text.trim());
+    let mut block = header.clone();
+    let mut used_tokens = count_tokens(&header);
 
     while selected.len() < top_k && !remaining.is_empty() {
         let mut best_i = 0usize;
@@ -342,7 +478,7 @@ pub fn rank_and_select(
             }
         }
         let chosen = remaining.remove(best_i);
-        let line = format!("- {}\n", chosen.node.content.trim());
+        let line = format_node_line_with_validity(&chosen.node, now_ms);
         let t = count_tokens(&line);
         if !selected.is_empty() && used_tokens + t > budget_tokens {
             break;
@@ -361,9 +497,12 @@ pub fn rank_and_select(
                 hits: vec![],
                 tokens: 0,
             },
+            recalled_source_message_ids: HashSet::new(),
         };
     }
 
+    let sel_refs: Vec<&MemoryNode> = selected.iter().map(|s| &s.node).collect();
+    let recalled_source_message_ids = collect_source_msg_ids(&sel_refs);
     let hits: Vec<GraphRecallHit> = selected
         .iter()
         .map(|s| GraphRecallHit {
@@ -383,6 +522,7 @@ pub fn rank_and_select(
             hits,
             tokens: used_tokens as u32,
         },
+        recalled_source_message_ids,
     }
 }
 
@@ -400,6 +540,39 @@ pub async fn recall_for_turn(
     top_k: usize,
     budget_tokens: usize,
 ) -> Result<GraphRecallOutcome> {
+    recall_for_turn_with_options(
+        db,
+        store,
+        model_key,
+        query_vec,
+        conversation_id,
+        query,
+        exclude_ids,
+        thresholds,
+        top_k,
+        budget_tokens,
+        &NO_PRESET,
+        None,
+    )
+    .await
+}
+
+/// 프리셋 프롬프트 헤더 및 재생성(`reuse_hits`) 재사용을 지원하는 동적 회상 진입점 (5-P-7, 5-P-9).
+#[allow(clippy::too_many_arguments)]
+pub async fn recall_for_turn_with_options(
+    db: &SqlitePool,
+    store: Option<&MemoryStore>,
+    model_key: Option<&str>,
+    query_vec: Option<&[f32]>,
+    conversation_id: &str,
+    query: &str,
+    exclude_ids: &HashSet<String>,
+    thresholds: &EmbeddingThresholds,
+    top_k: usize,
+    budget_tokens: usize,
+    preset: &PresetPrompts,
+    reuse_hits: Option<&[GraphRecallHit]>,
+) -> Result<GraphRecallOutcome> {
     let Ok(ctx) = extract::load_conversation_context(db, conversation_id).await else {
         return Ok(GraphRecallOutcome {
             block: None,
@@ -409,10 +582,71 @@ pub async fn recall_for_turn(
                 hits: vec![],
                 tokens: 0,
             },
+            recalled_source_message_ids: HashSet::new(),
         });
     };
     let partner_id = linked_partner_id(db, conversation_id).await;
     let now = Utc::now().timestamp_millis();
+    let header_text = app_prompts::memory_graph_recall_header(preset);
+
+    // 재생성(regenerate/swipe): 이전 응답에서 회상한 노드 ID를 최신 DB 상태로 다시 읽어 조립 (`recall_count` 중복 증가 없음)
+    if let Some(prev_hits) = reuse_hits {
+        let ids: Vec<String> = prev_hits.iter().map(|h| h.node_id.clone()).collect();
+        let active_nodes = repo::filter_verified_active_nodes(db, &ids).await?;
+        let active_filtered: Vec<MemoryNode> = active_nodes
+            .into_iter()
+            .filter(|n| !exclude_ids.contains(&n.id) && !n.pinned)
+            .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now))
+            .filter(|n| n.character_id == ctx.character_id && n.persona_id == ctx.persona_id)
+            .collect();
+        if active_filtered.is_empty() {
+            return Ok(GraphRecallOutcome {
+                block: None,
+                meta: GraphRecallMeta {
+                    status: "skipped".into(),
+                    reason: Some("regenerate".into()),
+                    hits: vec![],
+                    tokens: 0,
+                },
+                recalled_source_message_ids: HashSet::new(),
+            });
+        }
+        let score_map: HashMap<&str, (f32, &str)> = prev_hits.iter().map(|h| (h.node_id.as_str(), (h.score, h.via.as_str()))).collect();
+        let header = format!("{}\n", header_text.trim());
+        let mut block = header.clone();
+        let mut used_tokens = count_tokens(&header);
+        let mut hits = Vec::new();
+        let mut used_nodes = Vec::new();
+        for n in &active_filtered {
+            let line = format_node_line_with_validity(n, now);
+            let t = count_tokens(&line);
+            if !hits.is_empty() && used_tokens + t > budget_tokens {
+                break;
+            }
+            block.push_str(&line);
+            used_tokens += t;
+            let (sc, via) = score_map.get(n.id.as_str()).copied().unwrap_or((1.0, "direct"));
+            hits.push(GraphRecallHit {
+                node_id: n.id.clone(),
+                content: n.content.clone(),
+                score: sc,
+                via: via.to_string(),
+                tokens: count_tokens(&n.content) as u32,
+            });
+            used_nodes.push(n);
+        }
+        let recalled_source_message_ids = collect_source_msg_ids(&used_nodes);
+        return Ok(GraphRecallOutcome {
+            block: Some(block),
+            meta: GraphRecallMeta {
+                status: "used".into(),
+                reason: None,
+                hits,
+                tokens: used_tokens as u32,
+            },
+            recalled_source_message_ids,
+        });
+    }
 
     let all_nodes = repo::list_nodes(
         db,
@@ -425,6 +659,7 @@ pub async fn recall_for_turn(
     )
     .await?;
 
+    let include_sns = partner_id.is_some() || ctx.scope == MemoryScope::PhoneMsg;
     let candidates: Vec<MemoryNode> = all_nodes
         .into_iter()
         .filter(|n| !exclude_ids.contains(&n.id) && !n.pinned)
@@ -432,7 +667,8 @@ pub async fn recall_for_turn(
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(conversation_id);
             let in_linked_shared = n.promotion == PromotionState::Shared && partner_id.as_deref().is_some_and(|pid| n.conversation_id.as_deref() == Some(pid));
-            in_self || in_linked_shared
+            let in_sns = include_sns && n.origin_scope == MemoryScope::PhoneSns;
+            in_self || in_linked_shared || in_sns
         })
         .collect();
 
@@ -445,6 +681,7 @@ pub async fn recall_for_turn(
                 hits: vec![],
                 tokens: 0,
             },
+            recalled_source_message_ids: HashSet::new(),
         });
     }
 
@@ -471,9 +708,17 @@ pub async fn recall_for_turn(
         }
     }
 
-    // 후보 노드들과 연결된 1-hop 엣지 로드
+    // 후보 노드들과 연결된 1-hop 엣지 로드 (캐릭터 스코프로 제한해 전체 DB 풀스캔 제거, 5-P-8 3.3)
     let cand_ids: HashSet<&str> = candidates.iter().map(|n| n.id.as_str()).collect();
-    let edge_rows = sqlx::query("SELECT from_id, to_id, kind, weight FROM memory_edges").fetch_all(db).await?;
+    let edge_rows = sqlx::query(
+        "SELECT e.from_id, e.to_id, e.kind, e.weight
+         FROM memory_edges e
+         JOIN memory_nodes nf ON nf.id = e.from_id
+         WHERE nf.character_id = ?1",
+    )
+    .bind(&ctx.character_id)
+    .fetch_all(db)
+    .await?;
     let mut edges = Vec::new();
     for r in edge_rows {
         let from_id: String = r.try_get("from_id")?;
@@ -487,7 +732,18 @@ pub async fn recall_for_turn(
         }
     }
 
-    let outcome = rank_and_select(query, &candidates, &node_vectors, query_vec, &edges, thresholds, top_k, budget_tokens, now);
+    let outcome = rank_and_select_with_header(
+        query,
+        &candidates,
+        &node_vectors,
+        query_vec,
+        &edges,
+        thresholds,
+        top_k,
+        budget_tokens,
+        now,
+        &header_text,
+    );
 
     // 선택된 노드의 회상 통계만 갱신 (`rev` 및 정적 스냅샷은 절대 건드리지 않는다!)
     if outcome.meta.status == "used" {

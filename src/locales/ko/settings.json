@@ -1164,6 +1164,9 @@
 			"utilSlotPeekSummaryLine": "엿보기 요약 한 줄 (연결 글 안)",
 			"utilSlotGameRules": "게임 규칙",
 			"utilSlotSceneRules": "씬 규칙",
+			"utilSlotMemoryGraphExtract": "기억 그래프 추출 지시",
+			"utilSlotMemoryGraphStaticHeader": "기억 그래프 고정 블록 헤더",
+			"utilSlotMemoryGraphRecallHeader": "기억 그래프 동적 회상 헤더",
 			"utilVarsOnePerLine": "한 줄에 규칙 하나",
 			"conflictKeepLocalToast": "이 기기 것을 둠 — 다음 동기화 때 다른 기기도 이것으로",
 			"conflictUseRemoteToast": "받은 것으로 바꿈 — 다음 동기화 때 다른 기기도 같아짐",
@@ -1788,7 +1791,20 @@
 			"rebuild": "검색 인덱스 재구축",
 			"rebuildDesc": "파생 벡터(memory.db)를 비우고 저장된 기억 노드에서 다시 인덱싱합니다.",
 			"rebuildBtn": "인덱스 재구축",
-			"rebuildDone": "검색 인덱스 재구축 대기열에 {count}개 기억을 등록했습니다"
+			"rebuildDone": "검색 인덱스 재구축 대기열에 {count}개 기억을 등록했습니다",
+			"thresholdsSummary": "고급 임베딩 임계값 (모델별 미세 조정)",
+			"threshAbsFloor": "최소 회상 유사도 (absFloor)",
+			"threshAbsFloorDesc": "이 값 미만의 코사인 유사도는 키워드 일치가 없으면 회상하지 않습니다 (기본 0.40).",
+			"threshReinforce": "단순 모드 자동 강화 기준 (localReinforceMin)",
+			"threshReinforceDesc": "로컬 단순 모드에서 중복 생성 대신 기존 노드를 강화하는 최소 유사도 (기본 0.93).",
+			"threshRelated": "연관 엣지 연결 기준 (relatedMin)",
+			"threshRelatedDesc": "새 기억과 기존 기억 사이에 연관(related) 엣지를 잇는 최소 유사도 (기본 0.80).",
+			"threshTombstone": "삭제 기억 재추출 차단 기준 (tombstoneBlockMin)",
+			"threshTombstoneDesc": "사용자가 삭제한 기억과 의미가 거의 같을 때 재추출을 차단하는 기준 (기본 0.94).",
+			"promptsGroup": "프롬프트 (영어 기본값 · 사용자 편집 가능)",
+			"promptExtractDesc": "대화에서 구조화 기억을 추출할 때 사용하는 시스템 지시문 (JSON 스키마 준수).",
+			"promptStaticHeaderDesc": "핀·공유 고정 기억 블록의 머리글 (변경 시 다음 턴 정적 스냅샷이 갱신됩니다).",
+			"promptRecallHeaderDesc": "매 턴 동적으로 회상된 기억 블록의 머리글."
 		}
 	},
 	"corePlugins": {

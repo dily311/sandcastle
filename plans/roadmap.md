@@ -13,7 +13,7 @@
 | 2 데이터 관리·동기화 | 끝 (M12~M15)                   | 1-F-3-4 시험                                      |
 | 3 AI 기능 확장       | 끝 (M17~M21)                   | —                                                 |
 | 4 게임 엔진 확장     | 끝 (M29)                       | R2 사용자 확인, 5-E-13 남은 확인                  |
-| 5 사용자 경험·자동화 | 진행 중 (5-A·5-C·5-H~5-L 끝)   | **5-P 기억 그래프(지금)**, 5-N 컨텍스트 패널, 5-B 에이전트, 5-C 나머지 |
+| 5 사용자 경험·자동화 | 진행 중 (5-A·5-C·5-H~5-L·5-P 끝) | 5-N 컨텍스트 패널, 5-B 에이전트, 5-C 나머지       |
 | 6 생태계·확장성      | 6-D만 끝                       | 6-A·6-B·6-C·6-E·6-F                               |
 
 ## 정식 릴리스(1.0) 기준 (2026-11-27 합의) — 상태
@@ -35,17 +35,6 @@
 **1.0 밖 (그 뒤)**: 5-B 에이전트, 6-B·6-C·6-E·6-F, 5-C-2를 뺀 5-C.
 
 ## 할 일
-
-### 5-P 구조화 기억 그래프 (`memory_graph`, ADR-042, 2026-12-01 합의)
-
-> 별도 코어 플러그인 `memory_graph`(기본 꺼짐, `memory`·`summary`와 무종속). 상세 기획: `plans/채팅 장기 기억시스템 재설계 기획.md`. 1차는 백업 포함·동기화 제외(`UNSYNCED_TABLES`, PC↔모바일 수동 큐레이션 미동기화 한계 명시), 임베딩은 Ollama/LM Studio + 외부 API로 먼저 닫는다. 추출·회상 품질을 먼저 검증하기 위해 코어 기반(`5-P-1`~`3`) 뒤 이력·분기·크로스-DB outbox·휴지통 고도화(`5-P-4`) 순서로 진행한다.
-
-- ~~5-P-1 슬림 코어 저장소·상태 머신~~ **(완료 — `4a12050`)** — 코어 플러그인 `memory_graph` 등록, `app.db` 마이그레이션 `145_memory_graph.sql`(코어 6개 테이블), `memory.db` v2(`pragma_table_info` 무손실 이관·`vectors.role`·`node_vectors`), 상태 머신 순수 전이 함수·원자적 CAS CRUD·Read-Side 검증·휴지통/백업/동기화 테스트 통과.
-- ~~5-P-2 추출 파이프라인(`chat`·`phone.msg`)·최소 목록 뷰·한국어 품질 골든셋~~ **(완료 — `48cecf8`)** — 확정 버퍼 커서, 4액션 추출기 + `targetId` 화이트리스트 + 로컬 단순 모드 + 보수적 tombstone 차단 + 원본 편집/삭제 훅 + `MemoryGraphList.svelte` + 한국어 105턴 골든셋 품질 게이트 통과.
-- ~~5-P-3 회상·정적 캐시 스냅샷·`ContextCacheDiag` 통합~~ **(완료 — `592c1ed`)** — 이벤트 기반 정적 스냅샷(`(tier, created_at, id)` + `ContextCacheDiag`/`ContextMeter` 사유 표시) + 2단계 동적 회상(하한 게이트·`N<20` 안정화·1-hop 확장·MMR) + 골든셋 `Recall@5 >= 80%` 통과.
-- ~~5-P-4 변경 이력·자립 분기 복제·다중 출처 Tombstone·크로스-DB Outbox·휴지통 연동~~ **(완료 — `95e162b`)** — `146_memory_graph_history.sql`(`memory_node_revisions` + `baseline_backfill`, `memory_tombstone_sources`, `memory_vector_outbox`), 꼬리 삭제 `timeline_epoch`/`rolled_back`, `branch.rs` 자립 분기 복제, `sync_index.rs` Outbox 재시도·전체 재구축, `trash.rs` Outbox 훅 완료.
-- ~~5-P-5 메모리 캔버스 UI (SVG 엣지 + HTML 카드)~~ **(완료 — `9f36724`)** — `MemoryCanvas.svelte`·`MemoryNodeCard.svelte`·`canvasLayout.ts` 월드 좌표 pan/zoom 캔버스, 줌아웃 LOD 점 전환 + 뷰포트 컬링, 드래그 `user_linked` 연결, `Shared/Candidate/Local/Demoted` 영역 드래그 승격·강등, 잠긴 노드 `memory_proposals` 고스트 카드, 원본 점프, 키보드 접근성 완료.
-- ~~5-P-6 모드 확장(`phone.sns`·`game`) 및 2차 온디바이스 로컬 임베딩~~ **(완료)** — `extract_sns.rs`(AI 자기강화 차단·감탄사 필터·배치 최대 2노드·`local` 고정·tombstone 출처 차단), `extract_game.rs`(0원 규칙 기반 `dedupe_key` 멱등 추출·`user_delete` 차단·세이브 롤백 `timeline_epoch`/`GameRollback`/`source_stale`·`game::session::fork_from` 자립 분기 연동), `adapter/local_embed.rs`(`EmbeddingBackend` 트레이트·`fp16` 금지·텍스트 전용·MRL `model_key`·쿼리/문서 Task Prefix 분리·Android RAM 가드·로더 Sanity Check·3모드 전환) 완료.
 
 ### 5-N AI 호출 컨텍스트를 오른쪽 패널에서 (2026-11-30 사용자 요청)
 

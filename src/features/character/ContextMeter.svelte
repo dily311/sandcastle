@@ -13,6 +13,7 @@
 		price = undefined,
 		draftTokens = 0,
 		onopenhit,
+		onopennode,
 	}: {
 		usage: ContextUsage | null;
 		basis?: "current" | "last";
@@ -25,6 +26,8 @@
 		draftTokens?: number;
 		/** 회상한 대화로 가기 (3-C-5-2). 없으면 이름만 */
 		onopenhit?: (conversationId: string, messageId: string) => void;
+		/** 회상한 기억 그래프 노드로 점프 (5-P-10) */
+		onopennode?: (nodeId: string) => void;
 	} = $props();
 
 	const n = (v: number) => v.toLocaleString();
@@ -47,6 +50,7 @@
 		cancelled: $_("contextMeter.recall.cancelled"),
 		error: $_("contextMeter.recall.error"),
 		regenerate: $_("contextMeter.recall.regenerate"),
+		ineligible: $_("contextMeter.recall.ineligible"),
 	});
 	const pct = (v: number) => (usage && usage.limit ? `${Math.min(100, (v / usage.limit) * 100)}%` : "0%");
 	const total = $derived(usage?.used != null ? usage.used + usage.reserved : 0);
@@ -163,7 +167,13 @@
 					{$_("contextMeter.memoryGraphRecalledLabel")}
 					{#each usage.memoryGraphRecall.hits as h, i (h.nodeId)}
 						{#if i > 0}·{/if}
-						<span title={h.content}>{h.content.length > 24 ? `${h.content.slice(0, 24)}…` : h.content}</span>
+						{#if onopennode}
+							<button type="button" class="hit" title={h.content} onclick={() => onopennode(h.nodeId)}>
+								{h.content.length > 24 ? `${h.content.slice(0, 24)}…` : h.content}
+							</button>
+						{:else}
+							<span title={h.content}>{h.content.length > 24 ? `${h.content.slice(0, 24)}…` : h.content}</span>
+						{/if}
 						{#if h.via === "1hop"}<small>(1-hop)</small>{/if}
 					{/each}
 					<small>({basis === "last" ? $_("contextMeter.inChat") : $_("contextMeter.lastReply")} · {$_("contextMeter.totalTokens", { values: { count: n(usage.memoryGraphRecall.tokens) } })})</small>

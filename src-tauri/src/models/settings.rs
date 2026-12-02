@@ -891,6 +891,12 @@ pub struct AppPrompts {
     pub switch_handoff: PromptSlot,
     /// AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}})
     pub switch_offer: PromptSlot,
+    /// 기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값)
+    pub memory_graph_extract: PromptSlot,
+    /// 기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값)
+    pub memory_graph_static_header: PromptSlot,
+    /// 기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값)
+    pub memory_graph_recall_header: PromptSlot,
 }
 
 /// 사용자가 만든 프롬프트 하나

@@ -30,6 +30,9 @@
 		{ key: "switchOffer", label: $_("settings.more3.utilSlotSwitchOffer"), vars: "{{switch_to}} · <switch/>" },
 		{ key: "gameRules", label: $_("settings.more3.utilSlotGameRules"), vars: $_("settings.more3.utilVarsOnePerLine") },
 		{ key: "sceneRules", label: $_("settings.more3.utilSlotSceneRules"), vars: $_("settings.more3.utilVarsOnePerLine") },
+		{ key: "memoryGraphExtract", label: $_("settings.more3.utilSlotMemoryGraphExtract"), vars: "JSON schema" },
+		{ key: "memoryGraphStaticHeader", label: $_("settings.more3.utilSlotMemoryGraphStaticHeader"), vars: "" },
+		{ key: "memoryGraphRecallHeader", label: $_("settings.more3.utilSlotMemoryGraphRecallHeader"), vars: "" },
 	]);
 
 	let defaults = $state<AppPrompts | null>(null);

@@ -401,6 +401,7 @@ async fn structured_output_native_on_claude_and_gemini() {
                 profile_id: c.profile_id.clone(),
                 prompt: prompt(100),
                 schema: mood(),
+                model: None,
             },
             &cancel,
         )
@@ -428,6 +429,7 @@ async fn structured_output_native_on_claude_and_gemini() {
                 profile_id: g.profile_id.clone(),
                 prompt: prompt(100),
                 schema: mood(),
+                model: None,
             },
             &cancel,
         )
@@ -449,6 +451,7 @@ async fn structured_output_falls_back_to_instruction_plus_validation() {
                 profile_id: e.profile_id.clone(),
                 prompt: prompt(100),
                 schema: mood(),
+                model: None,
             },
             &cancel,
         )
@@ -478,6 +481,7 @@ async fn structured_output_falls_back_to_instruction_plus_validation() {
                 profile_id: e.profile_id.clone(),
                 prompt: prompt(100),
                 schema: mood(),
+                model: None,
             },
             &cancel,
         )
@@ -497,7 +501,8 @@ async fn structured_output_falls_back_to_instruction_plus_validation() {
             StructuredRequest {
                 profile_id: e.profile_id.clone(),
                 prompt: prompt(100),
-                schema: weird
+                schema: weird,
+                model: None,
             },
             &cancel
         )
@@ -511,6 +516,7 @@ async fn structured_output_falls_back_to_instruction_plus_validation() {
                 profile_id: emb.profile_id.clone(),
                 prompt: prompt(100),
                 schema: mood(),
+                model: None,
             },
             &cancel,
         )

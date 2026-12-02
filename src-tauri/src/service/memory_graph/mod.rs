@@ -10,6 +10,8 @@ pub mod branch;
 pub mod extract;
 pub mod extract_game;
 pub mod extract_sns;
+pub mod hooks;
+pub mod lang_rules;
 pub mod recall;
 pub mod repo;
 pub mod sources;
@@ -729,4 +731,60 @@ pub struct BranchCloneReport {
     pub cloned_edges: u32,
     pub remapped_sources: u32,
     pub cursor_seq: i64,
+}
+
+/// Outbox 벡터 색인 배치 처리 결과 (5-P-7)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OutboxIndexReport {
+    pub metadata_processed: u32,
+    pub cache_hits: u32,
+    pub embedded: u32,
+    pub skipped_deleted: u32,
+    pub failed: u32,
+}
+
+/// 노드 임베딩 표준 텍스트 (`content` + 정규화·정렬된 `keywords`).
+/// 키워드 편집 시에도 해시와 벡터가 함께 갱신되도록 본문과 키워드를 결합한다.
+pub fn node_embed_text(content: &str, keywords: &[String]) -> String {
+    let body = content.trim();
+    let mut kws: Vec<&str> = keywords.iter().map(|k| k.trim()).filter(|k| !k.is_empty()).collect();
+    kws.sort_unstable();
+    kws.dedup();
+    if kws.is_empty() {
+        body.to_string()
+    } else {
+        format!("{body}\nKeywords: {}", kws.join(", "))
+    }
+}
+
+/// `node_embed_text`의 SHA-256 정규화 해시 (Outbox 및 `memory.db.vectors` 공용 키)
+pub fn node_embed_hash(content: &str, keywords: &[String]) -> String {
+    normalized_content_hash(&node_embed_text(content, keywords))
+}
+
+/// 사실의 유효 시간(`valid_from`/`valid_until`)이 존재하면 프롬프트 주입 줄에 시간 맥락을 덧붙인다.
+/// 시스템 기록 시간(`created_at`/`updated_at`)과 사실 유효 시간을 혼동하지 않도록 과거/기간 사실을 명시한다.
+pub fn format_node_line_with_validity(node: &MemoryNode, now_ms: i64) -> String {
+    let body = node.content.trim();
+    let ended_real = node.valid_until_real.is_some_and(|u| u <= now_ms);
+    let story_span = match (
+        node.valid_from_story.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        node.valid_until_story.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        (Some(from), Some(until)) => Some(format!("{from} ~ {until}")),
+        (Some(from), None) => Some(format!("from {from}")),
+        (None, Some(until)) => Some(format!("until {until}")),
+        (None, None) => None,
+    };
+
+    match (ended_real, story_span) {
+        (true, Some(span)) => format!("- [Past fact: {span}] {body}\n"),
+        (true, None) => format!("- [Past fact] {body}\n"),
+        (false, Some(span)) if node.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty()) => {
+            format!("- [Past fact: {span}] {body}\n")
+        }
+        (false, Some(span)) => format!("- [{span}] {body}\n"),
+        (false, None) => format!("- {body}\n"),
+    }
 }

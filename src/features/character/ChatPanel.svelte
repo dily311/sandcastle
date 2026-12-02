@@ -152,11 +152,20 @@
 		void regexVersion.n;
 		void plugins.on("chat.images");
 		void plugins.on("summary");
+		void plugins.on("memory_graph");
 		void plugins.on("imageauto");
 		void plugins.on("status");
+		void mgVersion;
 		if (panel.tab === "context") void panel.tab;
 		if (!session.busy) void loadUsage();
 	});
+
+	let mgVersion = $state(0);
+	let focusedMemoryNodeId = $state<string | null>(null);
+	function jumpToMemoryNode(nodeId: string) {
+		focusedMemoryNodeId = nodeId;
+		panel.tab = "memory";
+	}
 
 	// 프리셋: 컨텍스트 탭 아래에 바로 편집기 (PresetInline)
 	const activePresetId = $derived(conv.promptPresetId || usage?.presetId || null);
@@ -767,7 +776,7 @@
 	{:else if panel.tab === "memory"}
 		<div class="panel-body">
 			{#if plugins.on("memory_graph")}
-				<MemoryGraphList {conv} onopen={(cid, mid) => onopen(cid, mid)} />
+				<MemoryGraphList {conv} focusNodeId={focusedMemoryNodeId} onmutated={() => mgVersion++} onopen={(cid, mid) => onopen(cid, mid)} />
 			{/if}
 			{#if plugins.on("summary")}
 				{#if plugins.on("memory_graph")}<hr />{/if}
@@ -793,7 +802,7 @@
 					<!-- 보낼 프롬프트 미리보기 (5-O-1): 입력칸 글까지 넣어 조립, AI 호출 없음 -->
 					<IconButton size="sm" label={$_("chatPanel.previewPromptAria")} onclick={() => void openPreview()}><FileSearch /></IconButton>
 				</h4>
-				<ContextMeter {usage} model={activeModel} apiFormat={effectiveApi?.formatType ?? null} baseUrl={effectiveApi?.baseUrl ?? null} price={modelPrice} {draftTokens} onopenhit={(id, messageId) => onopen(id, messageId)} />
+				<ContextMeter {usage} model={activeModel} apiFormat={effectiveApi?.formatType ?? null} baseUrl={effectiveApi?.baseUrl ?? null} price={modelPrice} {draftTokens} onopenhit={(id, messageId) => onopen(id, messageId)} onopennode={jumpToMemoryNode} />
 			</section>
 			<section>
 				<h4>{$_("chatPanel.presetHeading")} <span class="faint">{conv.promptPresetId ? $_("chatPanel.presetConvPicked") : $_("chatPanel.presetDefaultPicked")}</span></h4>

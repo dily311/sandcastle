@@ -70,7 +70,16 @@ pub async fn save_sns_post(app: AppHandle, state: State<'_, AppState>, input: Sn
         return Err(AppError::validation("글이나 그림이 있어야 합니다", None));
     }
     let id = sns::upsert_sns_posts(&state.db, &input).await?;
-    Ok(sns::get_sns_post(&state.db, &id).await?)
+    let saved = sns::get_sns_post(&state.db, &id).await?;
+    // 0원 규칙 기반 SNS 기억 추출 (사용자 게시물 + memory_graph 활성 시, LLM 호출 없음, 5-P-9)
+    if plugins::is_enabled(&app, plugins::id::MEMORY_GRAPH) && saved.author_kind == "persona" {
+        if let Some(pid) = saved.author_id.as_deref().filter(|s| !s.is_empty()) {
+            if saved.owner_kind == "character" && !saved.owner_id.is_empty() {
+                let _ = crate::service::memory_graph::extract_sns::extract_sns_batch(&state.db, &saved.owner_id, pid).await;
+            }
+        }
+    }
+    Ok(saved)
 }
 
 /// 게시물 지우기 → 휴지통 (댓글도 같이, 되살릴 수 있음)
@@ -100,6 +109,20 @@ pub async fn save_sns_comment(app: AppHandle, state: State<'_, AppState>, input:
     }
     let id = sns::upsert_sns_comments(&state.db, &input).await?;
     let post = sns::get_sns_post(&state.db, &input.post_id).await?;
+    if plugins::is_enabled(&app, plugins::id::MEMORY_GRAPH) && input.author_kind == "persona" {
+        if let Some(pid) = input.author_id.as_deref().filter(|s| !s.is_empty()) {
+            let char_id = if post.owner_kind == "character" && !post.owner_id.is_empty() {
+                Some(post.owner_id.as_str())
+            } else if post.author_kind == "character" {
+                post.author_id.as_deref().filter(|s| !s.is_empty())
+            } else {
+                None
+            };
+            if let Some(cid) = char_id {
+                let _ = crate::service::memory_graph::extract_sns::extract_sns_batch(&state.db, cid, pid).await;
+            }
+        }
+    }
     post.comments
         .into_iter()
         .find(|c| c.id == id)

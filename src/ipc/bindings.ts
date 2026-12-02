@@ -387,7 +387,7 @@ export const commands = {
 	listMemoryGraphNodes: (conversationId: string, lifecycle: NodeLifecycle | null, promotion: PromotionState | null, frame: MemoryFrame | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize[]>("list_memory_graph_nodes", { conversationId, lifecycle, promotion, frame }, options),
 	listMemoryGraphProposals: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal[]>("list_memory_graph_proposals", { conversationId }, options),
 	getMemoryGraphCursor: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<ExtractCursor_Serialize | null>("get_memory_graph_cursor", { conversationId }, options),
-	createMemoryGraphNode: (input: ManualMemoryNodeInput, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("create_memory_graph_node", { input }, options),
+	createMemoryGraphNode: (input: ManualMemoryNodeInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("create_memory_graph_node", { input }, options),
 	editMemoryGraphNode: (request: EditMemoryNodeRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("edit_memory_graph_node", { request }, options),
 	undoMemoryGraphNode: (nodeId: string, expectedRev: number, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("undo_memory_graph_node", { nodeId, expectedRev }, options),
 	setMemoryGraphFlags: (nodeId: string, expectedRev: number, pinned: boolean | null, locked: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("set_memory_graph_flags", { nodeId, expectedRev, pinned, locked }, options),
@@ -395,6 +395,8 @@ export const commands = {
 	clearMemoryGraphStale: (nodeId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("clear_memory_graph_stale", { nodeId }, options),
 	tombstoneMemoryGraphNode: (nodeId: string, expectedRev: number, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("tombstone_memory_graph_node", { nodeId, expectedRev }, options),
 	restoreMemoryGraphNode: (nodeId: string, expectedRev: number, replaceExisting: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("restore_memory_graph_node", { nodeId, expectedRev, replaceExisting }, options),
+	/**  대체됨(`superseded`) 노드를 사용자 요청으로 다시 활성화한다 (`Superseded -> Active`, 5-P-8 3.4) */
+	reactivateMemoryGraphNode: (nodeId: string, expectedRev: number, replaceExisting: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("reactivate_memory_graph_node", { nodeId, expectedRev, replaceExisting }, options),
 	acceptMemoryGraphProposal: (proposalId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("accept_memory_graph_proposal", { proposalId }, options),
 	rejectMemoryGraphProposal: (proposalId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal>("reject_memory_graph_proposal", { proposalId }, options),
 	/**  수동 기억 추출 (`run_by = user`, TaskManager 작업 1회) */
@@ -403,7 +405,10 @@ export const commands = {
 	listMemoryGraphRevisions: (nodeId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNodeRevision_Serialize[]>("list_memory_graph_revisions", { nodeId }, options),
 	/**  특정 과거 리비전으로 되돌리기 (원자적 CAS, 5-P-4) */
 	revertMemoryGraphNode: (nodeId: string, expectedRev: number, targetRev: number, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("revert_memory_graph_node", { nodeId, expectedRev, targetRev }, options),
-	/**  파생 벡터 인덱스(`memory.db.node_vectors`)를 비우고 `app.db`에서 재구축 큐 적재 (5-P-4) */
+	/**
+	 *  파생 벡터 인덱스(`memory.db.node_vectors`)를 비우고 `app.db`에서 재구축 큐 적재 후,
+	 *  임베딩 공급자가 설정되어 있으면 즉시 `TaskManager` 작업 안에서 배치 색인까지 완료한다 (5-P-4, 5-P-7).
+	 */
 	rebuildMemoryGraphIndex: (options?: InvokeOptions) => __TAURI_INVOKE<number>("rebuild_memory_graph_index", undefined, options),
 	/**  특정 대화에 속한 기억 노드들의 엣지 목록 조회 (5-P-5 캔버스) */
 	listMemoryGraphEdges: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryEdge[]>("list_memory_graph_edges", { conversationId }, options),
@@ -1012,6 +1017,12 @@ export type AppPrompts_Deserialize = {
 	switchHandoff?: PromptSlot,
 	/**  AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}}) */
 	switchOffer?: PromptSlot,
+	/**  기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값) */
+	memoryGraphExtract?: PromptSlot,
+	/**  기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값) */
+	memoryGraphStaticHeader?: PromptSlot,
+	/**  기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값) */
+	memoryGraphRecallHeader?: PromptSlot,
 };
 
 /**  앱이 AI에 보내는 고정 지시문. 자리마다 사용자가 여러 개 만들어 두고 하나를 고른다 (고르지 않으면 기본값) */
@@ -1065,6 +1076,12 @@ export type AppPrompts_Serialize = {
 	switchHandoff: PromptSlot,
 	/**  AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}}) */
 	switchOffer: PromptSlot,
+	/**  기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값) */
+	memoryGraphExtract: PromptSlot,
+	/**  기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값) */
+	memoryGraphStaticHeader: PromptSlot,
+	/**  기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값) */
+	memoryGraphRecallHeader: PromptSlot,
 };
 
 export type AppSetting = AppSetting_Serialize | AppSetting_Deserialize;
@@ -2347,6 +2364,11 @@ export type EditMemoryNodeRequest_Deserialize = {
 	keywords?: string[] | null,
 	pinned?: boolean | null,
 	locked?: boolean | null,
+	updateValidity?: boolean,
+	validFromReal?: number | null,
+	validUntilReal?: number | null,
+	validFromStory?: string | null,
+	validUntilStory?: string | null,
 };
 
 export type EditMemoryNodeRequest_Serialize = {
@@ -2356,6 +2378,11 @@ export type EditMemoryNodeRequest_Serialize = {
 	keywords: string[] | null,
 	pinned: boolean | null,
 	locked: boolean | null,
+	updateValidity: boolean,
+	validFromReal: number | null,
+	validUntilReal: number | null,
+	validFromStory: string | null,
+	validUntilStory: string | null,
 };
 
 /**  고친 메시지: 화면에 다시 그릴 줄 */
@@ -3890,7 +3917,9 @@ export type MacroMode = "none" |
 /**  정규식 특수문자를 이스케이프해서 넣음 */
 "escaped";
 
-export type ManualMemoryNodeInput = {
+export type ManualMemoryNodeInput = ManualMemoryNodeInput_Serialize | ManualMemoryNodeInput_Deserialize;
+
+export type ManualMemoryNodeInput_Deserialize = {
 	conversationId: string,
 	frame: MemoryFrame,
 	type: MemoryType,
@@ -3899,6 +3928,25 @@ export type ManualMemoryNodeInput = {
 	importance: number | null,
 	pinned: boolean,
 	locked: boolean,
+	validFromReal?: number | null,
+	validUntilReal?: number | null,
+	validFromStory?: string | null,
+	validUntilStory?: string | null,
+};
+
+export type ManualMemoryNodeInput_Serialize = {
+	conversationId: string,
+	frame: MemoryFrame,
+	type: MemoryType,
+	content: string,
+	keywords: string[],
+	importance: number | null,
+	pinned: boolean,
+	locked: boolean,
+	validFromReal: number | null,
+	validUntilReal: number | null,
+	validFromStory: string | null,
+	validUntilStory: string | null,
 };
 
 /**  시메지 행동별 가중치(빈도) */

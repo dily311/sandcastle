@@ -5,7 +5,7 @@
 //! - `reinforce_node`는 `rev`를 올리지 않으므로 잠긴 노드의 대기 중인 `memory_proposals.target_rev` CAS를 깨지 않는다.
 //! - `filter_verified_active_nodes`는 `memory.db` 후보를 반환하기 직전 `app.db`에서 `lifecycle = 'active'`를 최종 확인한다.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
@@ -14,22 +14,34 @@ use uuid::Uuid;
 use crate::error::{AppError, ErrorCode, Result};
 
 use super::{
-    normalized_content_hash, state,
+    node_embed_hash, normalized_content_hash, state,
     static_block::{self, StaticMemoryChangeReason},
     ConfidenceLevel, EdgeKind, ExtractCursor, MemoryEdge, MemoryFrame, MemoryNode, MemoryNodeRevision, MemoryProposal, MemoryScope, MemoryTombstone,
     MemoryType, NodeLifecycle, NodeOrigin, OutboxOp, PromotionState, ProposalKind, ProposalStatus, RestoreConflictPolicy, RevisionActor, RevisionEventKind,
     SourceRef, TombstoneReason,
 };
 
-fn notify_static_if_relevant(node: &MemoryNode, was_static: bool, reason: StaticMemoryChangeReason) {
+async fn notify_static_if_relevant(db: &SqlitePool, node: &MemoryNode, was_static: bool, reason: StaticMemoryChangeReason) {
     let is_shared =
         node.promotion == PromotionState::Shared || matches!(reason, StaticMemoryChangeReason::SharedPromoted | StaticMemoryChangeReason::SharedDemoted);
     let is_pinned = node.pinned || reason == StaticMemoryChangeReason::PinnedChanged;
     if is_shared {
-        static_block::invalidate_all_with_reason(reason);
+        static_block::invalidate_conversation_and_partner(db, node.conversation_id.as_deref(), reason).await;
     } else if is_pinned || was_static {
         static_block::invalidate_conversation(node.conversation_id.as_deref(), reason);
     }
+}
+
+fn validate_validity_window(valid_from_real: Option<i64>, valid_until_real: Option<i64>) -> Result<()> {
+    if let (Some(from), Some(until)) = (valid_from_real, valid_until_real) {
+        if until < from {
+            return Err(AppError::validation(
+                "사실 유효 종료 시각(valid_until_real)은 시작 시각(valid_from_real)보다 빠를 수 없음",
+                None,
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn now_ms() -> i64 {
@@ -45,6 +57,7 @@ pub struct CreateNodeInput {
     pub origin_scope: MemoryScope,
     pub frame: MemoryFrame,
     pub dedupe_key: Option<String>,
+    pub promotion: PromotionState,
     pub node_type: MemoryType,
     pub content: String,
     pub keywords: Vec<String>,
@@ -53,7 +66,9 @@ pub struct CreateNodeInput {
     pub importance: f64,
     pub confidence_level: ConfidenceLevel,
     pub valid_from_real: Option<i64>,
+    pub valid_until_real: Option<i64>,
     pub valid_from_story: Option<String>,
+    pub valid_until_story: Option<String>,
     pub expires_at_real: Option<i64>,
     pub decay: f64,
     pub pinned: bool,
@@ -72,7 +87,7 @@ pub struct ListNodesFilter {
     pub frame: Option<MemoryFrame>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct EditNodeInput {
     pub node_id: String,
     pub expected_rev: i64,
@@ -80,6 +95,12 @@ pub struct EditNodeInput {
     pub keywords: Option<Vec<String>>,
     pub pinned: Option<bool>,
     pub locked: Option<bool>,
+    /// true일 때만 아래 4개 사실 유효 시간 필드를 갱신한다 (기록 시간 `created_at`/`updated_at`과 분리)
+    pub update_validity: bool,
+    pub valid_from_real: Option<i64>,
+    pub valid_until_real: Option<i64>,
+    pub valid_from_story: Option<String>,
+    pub valid_until_story: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -151,6 +172,40 @@ async fn load_sources(tx: &mut Transaction<'_, Sqlite>, node_id: &str) -> Result
         }
     }
     Ok(out)
+}
+
+/// 여러 노드의 `memory_node_sources`를 1회 배치 쿼리(청크 400개)로 일괄 로드해 N+1 쿼리를 해소한다.
+async fn load_sources_batch(tx: &mut Transaction<'_, Sqlite>, node_ids: &[String]) -> Result<HashMap<String, Vec<SourceRef>>> {
+    let mut map: HashMap<String, Vec<SourceRef>> = HashMap::new();
+    if node_ids.is_empty() {
+        return Ok(map);
+    }
+    for chunk in node_ids.chunks(400) {
+        let placeholders = std::iter::repeat_n("?", chunk.len()).collect::<Vec<_>>().join(", ");
+        let sql = format!(
+            "SELECT node_id, source_kind, container_id, source_id, source_seq, content_hash
+             FROM memory_node_sources
+             WHERE node_id IN ({placeholders})
+             ORDER BY created_at ASC, id ASC"
+        );
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        for id in chunk {
+            q = q.bind(id);
+        }
+        let rows = q.fetch_all(&mut **tx).await?;
+        for r in rows {
+            let nid: String = r.try_get("node_id")?;
+            let kind: String = r.try_get("source_kind")?;
+            let container_id: String = r.try_get("container_id")?;
+            let source_id: String = r.try_get("source_id")?;
+            let source_seq: Option<i64> = r.try_get("source_seq")?;
+            let content_hash: String = r.try_get("content_hash")?;
+            if let Some(sr) = SourceRef::from_db_parts(&kind, container_id, source_id, source_seq, content_hash) {
+                map.entry(nid).or_default().push(sr);
+            }
+        }
+    }
+    Ok(map)
 }
 
 async fn insert_sources(tx: &mut Transaction<'_, Sqlite>, node_id: &str, refs: &[SourceRef], now: i64) -> Result<()> {
@@ -371,6 +426,11 @@ async fn record_revision_tx(
 }
 
 async fn enqueue_outbox_tx(tx: &mut Transaction<'_, Sqlite>, node_id: &str, op: OutboxOp, content_hash: Option<&str>, now: i64) -> Result<()> {
+    // 동일 node_id의 이전 미처리 Outbox 항목을 최신 연산으로 압축해 무한 증식을 방지한다 (5-P-7)
+    sqlx::query("DELETE FROM memory_vector_outbox WHERE node_id = ?")
+        .bind(node_id)
+        .execute(&mut **tx)
+        .await?;
     sqlx::query(
         "INSERT INTO memory_vector_outbox (node_id, op, content_hash, status, attempts, last_error, created_at, updated_at)
          VALUES (?, ?, ?, 'pending', 0, NULL, ?, ?)",
@@ -421,11 +481,16 @@ async fn copy_sources_to_tombstone_tx(tx: &mut Transaction<'_, Sqlite>, tombston
 }
 
 async fn insert_node_tx(tx: &mut Transaction<'_, Sqlite>, input: &CreateNodeInput, now: i64) -> Result<MemoryNode> {
-    let id = Uuid::new_v4().to_string();
+    insert_node_tx_with_id(tx, None, input, now).await
+}
+
+async fn insert_node_tx_with_id(tx: &mut Transaction<'_, Sqlite>, explicit_id: Option<String>, input: &CreateNodeInput, now: i64) -> Result<MemoryNode> {
+    let id = explicit_id.unwrap_or_else(|| Uuid::new_v4().to_string());
     let content = input.content.trim();
     if content.is_empty() {
         return Err(AppError::validation("기억 내용은 비어 있을 수 없음", None));
     }
+    validate_validity_window(input.valid_from_real, input.valid_until_real)?;
     let kw_json = serde_json::to_string(&input.keywords).unwrap_or_else(|_| "[]".into());
     let confidence = input.confidence_level.score();
     let importance = input.importance.clamp(0.0, 1.0);
@@ -443,10 +508,10 @@ async fn insert_node_tx(tx: &mut Transaction<'_, Sqlite>, input: &CreateNodeInpu
          ) VALUES (
            ?, ?, ?, ?, ?,
            ?, ?, ?,
-           'active', NULL, 'local', 0,
+           'active', NULL, ?, 0,
            ?, ?, ?, ?,
            ?, ?, ?, 0,
-           ?, NULL, ?, NULL, ?, ?,
+           ?, ?, ?, ?, ?, ?,
            ?, ?, ?, 0, NULL,
            ?, ?, NULL, 0, NULL, NULL, NULL
          )",
@@ -459,6 +524,7 @@ async fn insert_node_tx(tx: &mut Transaction<'_, Sqlite>, input: &CreateNodeInpu
     .bind(input.origin_scope.as_str())
     .bind(input.frame.as_str())
     .bind(&input.dedupe_key)
+    .bind(input.promotion.as_str())
     .bind(input.node_type.as_str())
     .bind(content)
     .bind(&kw_json)
@@ -467,7 +533,9 @@ async fn insert_node_tx(tx: &mut Transaction<'_, Sqlite>, input: &CreateNodeInpu
     .bind(input.confidence_level.as_str())
     .bind(confidence)
     .bind(input.valid_from_real)
+    .bind(input.valid_until_real)
     .bind(&input.valid_from_story)
+    .bind(&input.valid_until_story)
     .bind(input.expires_at_real)
     .bind(input.decay.max(0.0))
     .bind(i64::from(input.pinned))
@@ -487,7 +555,7 @@ async fn insert_node_tx(tx: &mut Transaction<'_, Sqlite>, input: &CreateNodeInpu
         NodeOrigin::Auto => RevisionActor::Auto,
     };
     record_revision_tx(tx, None, &created, RevisionEventKind::Created, actor, input.created_source_seq, None, now).await?;
-    let hash = normalized_content_hash(&created.content);
+    let hash = node_embed_hash(&created.content, &created.keywords);
     enqueue_outbox_tx(tx, &created.id, OutboxOp::Upsert, Some(&hash), now).await?;
     Ok(created)
 }
@@ -507,8 +575,13 @@ pub async fn create_node(db: &SqlitePool, input: CreateNodeInput) -> Result<Memo
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let node = insert_node_tx(&mut tx, &input, now_ms()).await?;
     tx.commit().await?;
-    if node.pinned {
-        notify_static_if_relevant(&node, false, StaticMemoryChangeReason::PinnedChanged);
+    if node.pinned || node.promotion == PromotionState::Shared {
+        let reason = if node.pinned {
+            StaticMemoryChangeReason::PinnedChanged
+        } else {
+            StaticMemoryChangeReason::SharedPromoted
+        };
+        notify_static_if_relevant(db, &node, false, reason).await;
     }
     Ok(node)
 }
@@ -543,14 +616,55 @@ pub async fn list_nodes(db: &SqlitePool, filter: &ListNodesFilter) -> Result<Vec
     .fetch_all(&mut *tx)
     .await?;
 
+    let ids: Vec<String> = rows.iter().filter_map(|r| r.try_get::<String, _>("id").ok()).collect();
+    let mut sources_map = load_sources_batch(&mut tx, &ids).await?;
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
         let id: String = r.try_get("id")?;
-        let sources = load_sources(&mut tx, &id).await?;
+        let sources = sources_map.remove(&id).unwrap_or_default();
         out.push(row_to_node(&r, sources)?);
     }
     tx.commit().await?;
     Ok(out)
+}
+
+/// 대화에서 사용자가 볼 수 있는 모든 기억 노드 조회 (5-P-9):
+/// - 현재 대화 소속 노드 전체
+/// - `phoneLink` 상대 대화의 `shared` 노드
+/// - `phone` 대화이거나 `phoneLink`로 연결된 경우 동일 캐릭터·페르소나의 `phone.sns` 노드
+pub async fn list_visible_nodes_for_conversation(
+    db: &SqlitePool,
+    conversation_id: &str,
+    lifecycle: Option<NodeLifecycle>,
+    promotion: Option<PromotionState>,
+    frame: Option<MemoryFrame>,
+) -> Result<Vec<MemoryNode>> {
+    let ctx = super::extract::load_conversation_context(db, conversation_id).await?;
+    let partner_id = static_block::linked_partner_id(db, conversation_id).await;
+    let include_sns = partner_id.is_some() || ctx.scope == MemoryScope::PhoneMsg;
+
+    let all = list_nodes(
+        db,
+        &ListNodesFilter {
+            character_id: ctx.character_id,
+            persona_id: Some(ctx.persona_id),
+            lifecycle,
+            promotion,
+            frame,
+            ..Default::default()
+        },
+    )
+    .await?;
+
+    Ok(all
+        .into_iter()
+        .filter(|n| {
+            let in_self = n.conversation_id.as_deref() == Some(conversation_id);
+            let in_partner_shared = n.promotion == PromotionState::Shared && partner_id.as_deref().is_some_and(|pid| n.conversation_id.as_deref() == Some(pid));
+            let in_sns = include_sns && n.origin_scope == MemoryScope::PhoneSns;
+            in_self || in_partner_shared || in_sns
+        })
+        .collect())
 }
 
 /// 사용자 내용 편집: 원자적 CAS(`WHERE id = ? AND rev = ?`), `origin = user`, `confidence = 1.0`, `locked = true`, `prev_content` 저장, `pending` 제안 `stale` 처리
@@ -570,6 +684,22 @@ pub async fn edit_node(db: &SqlitePool, input: EditNodeInput) -> Result<MemoryNo
     let kw_json = serde_json::to_string(input.keywords.as_ref().unwrap_or(&cur.keywords)).unwrap_or_else(|_| "[]".into());
     let pinned = input.pinned.unwrap_or(cur.pinned);
     let locked = input.locked.unwrap_or(true);
+    let (v_from_real, v_until_real, v_from_story, v_until_story) = if input.update_validity {
+        validate_validity_window(input.valid_from_real, input.valid_until_real)?;
+        (
+            input.valid_from_real,
+            input.valid_until_real,
+            input.valid_from_story.clone(),
+            input.valid_until_story.clone(),
+        )
+    } else {
+        (
+            cur.valid_from_real,
+            cur.valid_until_real,
+            cur.valid_from_story.clone(),
+            cur.valid_until_story.clone(),
+        )
+    };
 
     let r = sqlx::query(
         "UPDATE memory_nodes
@@ -579,6 +709,10 @@ pub async fn edit_node(db: &SqlitePool, input: EditNodeInput) -> Result<MemoryNo
              origin = 'user',
              confidence_level = 'user',
              confidence = 1.0,
+             valid_from_real = ?,
+             valid_until_real = ?,
+             valid_from_story = ?,
+             valid_until_story = ?,
              pinned = ?,
              locked = ?,
              rev = rev + 1,
@@ -588,6 +722,10 @@ pub async fn edit_node(db: &SqlitePool, input: EditNodeInput) -> Result<MemoryNo
     .bind(content)
     .bind(&cur.content)
     .bind(&kw_json)
+    .bind(v_from_real)
+    .bind(v_until_real)
+    .bind(&v_from_story)
+    .bind(&v_until_story)
     .bind(i64::from(pinned))
     .bind(i64::from(locked))
     .bind(now)
@@ -609,7 +747,7 @@ pub async fn edit_node(db: &SqlitePool, input: EditNodeInput) -> Result<MemoryNo
         .await?
         .ok_or_else(|| AppError::internal("수정한 기억 노드를 읽지 못함"))?;
     record_revision_tx(&mut tx, Some(&cur), &updated, RevisionEventKind::Edited, RevisionActor::User, None, None, now).await?;
-    let hash = normalized_content_hash(&updated.content);
+    let hash = node_embed_hash(&updated.content, &updated.keywords);
     enqueue_outbox_tx(&mut tx, &updated.id, OutboxOp::Upsert, Some(&hash), now).await?;
     tx.commit().await?;
     let was_static = cur.pinned || cur.promotion == PromotionState::Shared;
@@ -618,7 +756,7 @@ pub async fn edit_node(db: &SqlitePool, input: EditNodeInput) -> Result<MemoryNo
     } else {
         StaticMemoryChangeReason::NodeEdited
     };
-    notify_static_if_relevant(&updated, was_static, reason);
+    notify_static_if_relevant(db, &updated, was_static, reason).await;
     Ok(updated)
 }
 
@@ -665,11 +803,11 @@ pub async fn undo_edit(db: &SqlitePool, node_id: &str, expected_rev: i64) -> Res
         now,
     )
     .await?;
-    let hash = normalized_content_hash(&updated.content);
+    let hash = node_embed_hash(&updated.content, &updated.keywords);
     enqueue_outbox_tx(&mut tx, &updated.id, OutboxOp::Upsert, Some(&hash), now).await?;
     tx.commit().await?;
     let was_static = cur.pinned || cur.promotion == PromotionState::Shared;
-    notify_static_if_relevant(&updated, was_static, StaticMemoryChangeReason::NodeEdited);
+    notify_static_if_relevant(db, &updated, was_static, StaticMemoryChangeReason::NodeEdited).await;
     Ok(updated)
 }
 
@@ -703,9 +841,12 @@ pub async fn reinforce_node(db: &SqlitePool, node_id: &str, new_sources: &[Sourc
     Ok(updated)
 }
 
-/// 비파괴 대체 (`Active -> Superseded`): 새 노드 생성 + 엣지 연결 + 기존 노드 원자적 CAS 전이
+/// 비파괴 대체 (`Active -> Superseded`): 기존 노드 원자적 CAS 전이 후 새 노드 생성 + 엣지 연결.
+/// 동일 `dedupe_key`로 새 버전을 만들 때 부분 UNIQUE(`lifecycle = 'active'`) 충돌이 나지 않도록
+/// `PRAGMA defer_foreign_keys = ON`으로 기존 노드를 먼저 `superseded`로 내린 뒤 새 노드를 삽입한다.
 pub async fn supersede_node(db: &SqlitePool, input: SupersedeInput) -> Result<(MemoryNode, MemoryNode, MemoryEdge)> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query("PRAGMA defer_foreign_keys = ON").execute(&mut *tx).await?;
     let Some(old) = fetch_node_tx(&mut tx, &input.target_node_id).await? else {
         return Err(rev_conflict_err(&input.target_node_id, input.expected_rev, None));
     };
@@ -713,14 +854,13 @@ pub async fn supersede_node(db: &SqlitePool, input: SupersedeInput) -> Result<(M
         state::assert_unlocked_for_auto(old.locked)?;
     }
     let now = now_ms();
-    let created = insert_node_tx(&mut tx, &input.new_node, now).await?;
-    let snap = state::transition_supersede(
-        &old.id,
-        old.lifecycle,
-        &created.id,
-        input.valid_until_real.or(Some(now)),
-        input.valid_until_story,
-    )?;
+    let new_id = Uuid::new_v4().to_string();
+    // 기존 노드의 승격 상태(특히 Shared)를 새 노드가 승계하도록 보장한다 (5-P-8 3.1)
+    let mut new_node_input = input.new_node;
+    if new_node_input.promotion == PromotionState::Local && old.promotion != PromotionState::Local {
+        new_node_input.promotion = old.promotion;
+    }
+    let snap = state::transition_supersede(&old.id, old.lifecycle, &new_id, input.valid_until_real.or(Some(now)), input.valid_until_story)?;
 
     let r = sqlx::query(
         "UPDATE memory_nodes
@@ -749,6 +889,8 @@ pub async fn supersede_node(db: &SqlitePool, input: SupersedeInput) -> Result<(M
         return Err(rev_conflict_err(&old.id, input.expected_rev, actual));
     }
 
+    let created = insert_node_tx_with_id(&mut tx, Some(new_id), &new_node_input, now).await?;
+
     let edge = insert_edge_tx(
         &mut tx,
         &created.id,
@@ -770,15 +912,15 @@ pub async fn supersede_node(db: &SqlitePool, input: SupersedeInput) -> Result<(M
         &old_after,
         RevisionEventKind::Superseded,
         actor,
-        input.new_node.created_source_seq,
+        new_node_input.created_source_seq,
         Some(input.edge_kind.as_str()),
         now,
     )
     .await?;
     enqueue_outbox_tx(&mut tx, &old_after.id, OutboxOp::Delete, None, now).await?;
     tx.commit().await?;
-    let was_static = old.pinned || old.promotion == PromotionState::Shared || created.pinned;
-    notify_static_if_relevant(&old_after, was_static, StaticMemoryChangeReason::NodeEdited);
+    let was_static = old.pinned || old.promotion == PromotionState::Shared || created.pinned || created.promotion == PromotionState::Shared;
+    notify_static_if_relevant(db, &old_after, was_static, StaticMemoryChangeReason::NodeEdited).await;
     Ok((old_after, created, edge))
 }
 
@@ -872,6 +1014,28 @@ pub async fn accept_proposal(db: &SqlitePool, proposal_id: &str) -> Result<(Memo
     let next_status = state::transition_accept_proposal(prop.status, prop.target_rev, target.rev, target.lifecycle)?;
     let now = now_ms();
 
+    // 새 노드의 생성 시점은 과거 target.created_source_seq가 아니라 제안 근거(source_refs)의 최신 seq 또는 현재 대화 MAX(seq) (5-P-8 3.2)
+    let prop_seq = prop
+        .source_refs
+        .iter()
+        .filter_map(|sr| match sr {
+            SourceRef::Message { seq, .. } | SourceRef::GameJournal { seq, .. } => Some(*seq),
+            _ => None,
+        })
+        .max();
+    let effective_seq = match prop_seq {
+        Some(s) => Some(s),
+        None => match target.conversation_id.as_deref() {
+            Some(cid) => {
+                sqlx::query_scalar::<_, Option<i64>>("SELECT MAX(seq) FROM messages WHERE conversation_id = ?")
+                    .bind(cid)
+                    .fetch_one(&mut *tx)
+                    .await?
+            }
+            None => target.created_source_seq,
+        },
+    };
+
     let new_input = CreateNodeInput {
         character_id: target.character_id.clone(),
         persona_id: target.persona_id.clone(),
@@ -880,6 +1044,7 @@ pub async fn accept_proposal(db: &SqlitePool, proposal_id: &str) -> Result<(Memo
         origin_scope: target.origin_scope,
         frame: target.frame,
         dedupe_key: None,
+        promotion: target.promotion,
         node_type: target.node_type,
         content: prop.proposed_content.clone(),
         keywords: if prop.proposed_keywords.is_empty() {
@@ -888,11 +1053,13 @@ pub async fn accept_proposal(db: &SqlitePool, proposal_id: &str) -> Result<(Memo
             prop.proposed_keywords.clone()
         },
         source_refs: prop.source_refs.clone(),
-        created_source_seq: target.created_source_seq,
+        created_source_seq: effective_seq,
         importance: target.importance,
         confidence_level: prop.confidence_level,
         valid_from_real: Some(now),
+        valid_until_real: None,
         valid_from_story: None,
+        valid_until_story: None,
         expires_at_real: target.expires_at_real,
         decay: target.decay,
         pinned: target.pinned,
@@ -954,15 +1121,15 @@ pub async fn accept_proposal(db: &SqlitePool, proposal_id: &str) -> Result<(Memo
         &target_after,
         RevisionEventKind::Superseded,
         RevisionActor::User,
-        None,
+        effective_seq,
         Some("proposal_accepted"),
         now,
     )
     .await?;
     enqueue_outbox_tx(&mut tx, &target_after.id, OutboxOp::Delete, None, now).await?;
     tx.commit().await?;
-    let was_static = target.pinned || target.promotion == PromotionState::Shared || created.pinned;
-    notify_static_if_relevant(&target_after, was_static, StaticMemoryChangeReason::NodeEdited);
+    let was_static = target.pinned || target.promotion == PromotionState::Shared || created.pinned || created.promotion == PromotionState::Shared;
+    notify_static_if_relevant(db, &target_after, was_static, StaticMemoryChangeReason::NodeEdited).await;
     Ok((prop_after, target_after, created, edge))
 }
 
@@ -1028,9 +1195,9 @@ pub async fn set_promotion(db: &SqlitePool, node_id: &str, expected_rev: i64, ta
     record_revision_tx(&mut tx, Some(&cur), &updated, ev, actor, None, Some(next.as_str()), now).await?;
     tx.commit().await?;
     if next == PromotionState::Shared && cur.promotion != PromotionState::Shared {
-        notify_static_if_relevant(&updated, true, StaticMemoryChangeReason::SharedPromoted);
+        notify_static_if_relevant(db, &updated, true, StaticMemoryChangeReason::SharedPromoted).await;
     } else if cur.promotion == PromotionState::Shared && next != PromotionState::Shared {
-        notify_static_if_relevant(&updated, true, StaticMemoryChangeReason::SharedDemoted);
+        notify_static_if_relevant(db, &updated, true, StaticMemoryChangeReason::SharedDemoted).await;
     }
     Ok(updated)
 }
@@ -1127,12 +1294,95 @@ pub async fn tombstone_node(db: &SqlitePool, node_id: &str, expected_rev: i64, r
     };
     tx.commit().await?;
     let was_static = cur.pinned || cur.promotion == PromotionState::Shared;
-    notify_static_if_relevant(&node_after, was_static, StaticMemoryChangeReason::NodeDeleted);
+    notify_static_if_relevant(db, &node_after, was_static, StaticMemoryChangeReason::NodeDeleted).await;
     Ok((node_after, tomb))
+}
+
+/// Active 전환(복원/재활성화) 시 동일 스코프 `dedupe_key` 활성 충돌을 정책에 따라 처리한다 (5-P-8 3.4).
+async fn resolve_active_dedupe_conflict_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    cur: &MemoryNode,
+    node_id: &str,
+    conflict_policy: RestoreConflictPolicy,
+    reason_tag: &str,
+    now: i64,
+) -> Result<()> {
+    let Some(dk) = cur.dedupe_key.as_deref() else { return Ok(()) };
+    let existing: Option<(String, i64)> = sqlx::query_as(
+        "SELECT id, rev FROM memory_nodes
+         WHERE character_id = ?1
+           AND persona_id = ?2
+           AND origin_scope = ?3
+           AND COALESCE(conversation_id, '') = COALESCE(?4, '')
+           AND COALESCE(game_session_id, '') = COALESCE(?5, '')
+           AND dedupe_key = ?6
+           AND lifecycle = 'active'
+           AND id != ?7",
+    )
+    .bind(&cur.character_id)
+    .bind(&cur.persona_id)
+    .bind(cur.origin_scope.as_str())
+    .bind(&cur.conversation_id)
+    .bind(&cur.game_session_id)
+    .bind(dk)
+    .bind(node_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+
+    if let Some((existing_id, _existing_rev)) = existing {
+        match conflict_policy {
+            RestoreConflictPolicy::RejectWithConflict => {
+                return Err(AppError::Validation {
+                    code: ErrorCode::InvalidInput,
+                    message: format!("같은 dedupe_key('{dk}')의 활성 기억이 이미 존재합니다 (DedupeConflict)"),
+                    details: Some(serde_json::json!({
+                        "reason": "dedupe_conflict",
+                        "dedupeKey": dk,
+                        "existingNodeId": existing_id,
+                    })),
+                });
+            }
+            RestoreConflictPolicy::ReplaceExisting => {
+                let existing_before = fetch_node_tx(tx, &existing_id).await?;
+                sqlx::query(
+                    "UPDATE memory_nodes
+                     SET lifecycle = 'superseded',
+                         superseded_by = ?,
+                         valid_until_real = ?,
+                         rev = rev + 1,
+                         updated_at = ?
+                     WHERE id = ? AND lifecycle = 'active'",
+                )
+                .bind(node_id)
+                .bind(now)
+                .bind(now)
+                .bind(&existing_id)
+                .execute(&mut **tx)
+                .await?;
+                insert_edge_tx(tx, node_id, &existing_id, EdgeKind::Updates, 1.0, NodeOrigin::User, now).await?;
+                if let (Some(eb), Some(ea)) = (existing_before.as_ref(), fetch_node_tx(tx, &existing_id).await?.as_ref()) {
+                    record_revision_tx(
+                        tx,
+                        Some(eb),
+                        ea,
+                        RevisionEventKind::Superseded,
+                        RevisionActor::User,
+                        None,
+                        Some(reason_tag),
+                        now,
+                    )
+                    .await?;
+                    enqueue_outbox_tx(tx, &ea.id, OutboxOp::Delete, None, now).await?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 복원 (`Tombstoned -> prev_lifecycle`):
 /// - `Superseded`였던 노드는 `Superseded` + `superseded_by` 그대로 복원(부활 금지).
+///   단 `prev_superseded_by`가 이미 영구 삭제된 경우 외래키 위반을 막기 위해 `Active`로 안전 전환한다.
 /// - `Active` 복원 시 동일 `dedupe_key`의 활성 노드가 이미 존재하면 `conflict_policy`에 따라 거부(`DedupeConflict`) 또는 기존 노드 `superseded` 처리.
 pub async fn restore_node(db: &SqlitePool, node_id: &str, expected_rev: i64, conflict_policy: RestoreConflictPolicy) -> Result<MemoryNode> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
@@ -1152,87 +1402,37 @@ pub async fn restore_node(db: &SqlitePool, node_id: &str, expected_rev: i64, con
     };
     let tomb_id: String = tr.try_get("id")?;
     let prev_lc_s: String = tr.try_get("prev_lifecycle")?;
-    let prev_lc = NodeLifecycle::parse(&prev_lc_s).ok_or_else(|| AppError::internal(format!("알 수 없는 prev_lifecycle: {prev_lc_s}")))?;
-    let prev_sup: Option<String> = tr.try_get("prev_superseded_by")?;
-    let prev_until_real: Option<i64> = tr.try_get("prev_valid_until_real")?;
-    let prev_until_story: Option<String> = tr.try_get("prev_valid_until_story")?;
+    let mut prev_lc = NodeLifecycle::parse(&prev_lc_s).ok_or_else(|| AppError::internal(format!("알 수 없는 prev_lifecycle: {prev_lc_s}")))?;
+    let mut prev_sup: Option<String> = tr.try_get("prev_superseded_by")?;
+    let mut prev_until_real: Option<i64> = tr.try_get("prev_valid_until_real")?;
+    let mut prev_until_story: Option<String> = tr.try_get("prev_valid_until_story")?;
+
+    // prev_superseded_by가 이미 사라진 경우 외래키 제약 위반 대신 Active 복원으로 안전 전환 (5-P-8 3.4)
+    if prev_lc == NodeLifecycle::Superseded {
+        let sup_exists = match prev_sup.as_deref() {
+            Some(sid) => {
+                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memory_nodes WHERE id = ?")
+                    .bind(sid)
+                    .fetch_one(&mut *tx)
+                    .await?
+                    > 0
+            }
+            None => false,
+        };
+        if !sup_exists {
+            prev_lc = NodeLifecycle::Active;
+            prev_sup = None;
+            prev_until_real = None;
+            prev_until_story = None;
+        }
+    }
 
     let snap = state::transition_restore(cur.lifecycle, prev_lc, prev_sup, prev_until_real, prev_until_story)?;
     let now = now_ms();
 
     // Active 복원 시 동일 스코프 dedupe_key 충돌 검사
     if snap.lifecycle == NodeLifecycle::Active {
-        if let Some(dk) = cur.dedupe_key.as_deref() {
-            let existing: Option<(String, i64)> = sqlx::query_as(
-                "SELECT id, rev FROM memory_nodes
-                 WHERE character_id = ?1
-                   AND persona_id = ?2
-                   AND origin_scope = ?3
-                   AND COALESCE(conversation_id, '') = COALESCE(?4, '')
-                   AND COALESCE(game_session_id, '') = COALESCE(?5, '')
-                   AND dedupe_key = ?6
-                   AND lifecycle = 'active'
-                   AND id != ?7",
-            )
-            .bind(&cur.character_id)
-            .bind(&cur.persona_id)
-            .bind(cur.origin_scope.as_str())
-            .bind(&cur.conversation_id)
-            .bind(&cur.game_session_id)
-            .bind(dk)
-            .bind(node_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-
-            if let Some((existing_id, _existing_rev)) = existing {
-                match conflict_policy {
-                    RestoreConflictPolicy::RejectWithConflict => {
-                        return Err(AppError::Validation {
-                            code: ErrorCode::InvalidInput,
-                            message: format!("같은 dedupe_key('{dk}')의 활성 기억이 이미 존재합니다 (DedupeConflict)"),
-                            details: Some(serde_json::json!({
-                                "reason": "dedupe_conflict",
-                                "dedupeKey": dk,
-                                "existingNodeId": existing_id,
-                            })),
-                        });
-                    }
-                    RestoreConflictPolicy::ReplaceExisting => {
-                        let existing_before = fetch_node_tx(&mut tx, &existing_id).await?;
-                        sqlx::query(
-                            "UPDATE memory_nodes
-                             SET lifecycle = 'superseded',
-                                 superseded_by = ?,
-                                 valid_until_real = ?,
-                                 rev = rev + 1,
-                                 updated_at = ?
-                             WHERE id = ? AND lifecycle = 'active'",
-                        )
-                        .bind(node_id)
-                        .bind(now)
-                        .bind(now)
-                        .bind(&existing_id)
-                        .execute(&mut *tx)
-                        .await?;
-                        insert_edge_tx(&mut tx, node_id, &existing_id, EdgeKind::Updates, 1.0, NodeOrigin::User, now).await?;
-                        if let (Some(eb), Some(ea)) = (existing_before.as_ref(), fetch_node_tx(&mut tx, &existing_id).await?.as_ref()) {
-                            record_revision_tx(
-                                &mut tx,
-                                Some(eb),
-                                ea,
-                                RevisionEventKind::Superseded,
-                                RevisionActor::User,
-                                None,
-                                Some("restore_replace_existing"),
-                                now,
-                            )
-                            .await?;
-                            enqueue_outbox_tx(&mut tx, &ea.id, OutboxOp::Delete, None, now).await?;
-                        }
-                    }
-                }
-            }
-        }
+        resolve_active_dedupe_conflict_tx(&mut tx, &cur, node_id, conflict_policy, "restore_replace_existing", now).await?;
     }
 
     let r = sqlx::query(
@@ -1289,23 +1489,34 @@ pub async fn restore_node(db: &SqlitePool, node_id: &str, expected_rev: i64, con
     } else {
         OutboxOp::Delete
     };
-    let hash = normalized_content_hash(&restored.content);
+    let hash = node_embed_hash(&restored.content, &restored.keywords);
     enqueue_outbox_tx(&mut tx, &restored.id, op, Some(&hash), now).await?;
     tx.commit().await?;
     if restored.lifecycle == NodeLifecycle::Active && (restored.pinned || restored.promotion == PromotionState::Shared) {
-        notify_static_if_relevant(&restored, true, StaticMemoryChangeReason::SnapshotChanged);
+        notify_static_if_relevant(db, &restored, true, StaticMemoryChangeReason::SnapshotChanged).await;
     }
     Ok(restored)
 }
 
-/// 명시적 재활성화 (`Superseded -> Active`, 사용자 요청 전용)
+/// 명시적 재활성화 (`Superseded -> Active`, 사용자 요청 전용, 기본 충돌 정책: RejectWithConflict)
 pub async fn reactivate_superseded(db: &SqlitePool, node_id: &str, expected_rev: i64) -> Result<MemoryNode> {
+    reactivate_superseded_with_policy(db, node_id, expected_rev, RestoreConflictPolicy::RejectWithConflict).await
+}
+
+/// 명시적 재활성화 (`Superseded -> Active`, `dedupe_key` 충돌 정책 지원, 5-P-8 3.4)
+pub async fn reactivate_superseded_with_policy(
+    db: &SqlitePool,
+    node_id: &str,
+    expected_rev: i64,
+    conflict_policy: RestoreConflictPolicy,
+) -> Result<MemoryNode> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let Some(cur) = fetch_node_tx(&mut tx, node_id).await? else {
         return Err(rev_conflict_err(node_id, expected_rev, None));
     };
     let snap = state::transition_reactivate_superseded(cur.lifecycle)?;
     let now = now_ms();
+    resolve_active_dedupe_conflict_tx(&mut tx, &cur, node_id, conflict_policy, "reactivate_replace_existing", now).await?;
     let r = sqlx::query(
         "UPDATE memory_nodes
          SET lifecycle = ?, superseded_by = NULL, valid_until_real = NULL, valid_until_story = NULL, rev = rev + 1, updated_at = ?
@@ -1338,11 +1549,11 @@ pub async fn reactivate_superseded(db: &SqlitePool, node_id: &str, expected_rev:
         now,
     )
     .await?;
-    let hash = normalized_content_hash(&updated.content);
-    enqueue_outbox_tx(&mut tx, &updated.id, OutboxOp::MarkNode, Some(&hash), now).await?;
+    let hash = node_embed_hash(&updated.content, &updated.keywords);
+    enqueue_outbox_tx(&mut tx, &updated.id, OutboxOp::Upsert, Some(&hash), now).await?;
     tx.commit().await?;
     if updated.pinned || updated.promotion == PromotionState::Shared {
-        notify_static_if_relevant(&updated, true, StaticMemoryChangeReason::SnapshotChanged);
+        notify_static_if_relevant(db, &updated, true, StaticMemoryChangeReason::SnapshotChanged).await;
     }
     Ok(updated)
 }
@@ -1408,7 +1619,7 @@ pub async fn upsert_dedupe_node(db: &SqlitePool, input: CreateNodeInput) -> Resu
         let created = insert_node_tx(&mut tx, &input, now).await?;
         tx.commit().await?;
         if created.pinned {
-            notify_static_if_relevant(&created, false, StaticMemoryChangeReason::PinnedChanged);
+            notify_static_if_relevant(db, &created, false, StaticMemoryChangeReason::PinnedChanged).await;
         }
         return Ok(DedupeUpsertOutcome::Created(created));
     };
@@ -1498,11 +1709,11 @@ pub async fn upsert_dedupe_node(db: &SqlitePool, input: CreateNodeInput) -> Resu
         now,
     )
     .await?;
-    let hash = normalized_content_hash(&updated.content);
+    let hash = node_embed_hash(&updated.content, &updated.keywords);
     enqueue_outbox_tx(&mut tx, &updated.id, OutboxOp::Upsert, Some(&hash), now).await?;
     tx.commit().await?;
     let was_static = cur.pinned || cur.promotion == PromotionState::Shared;
-    notify_static_if_relevant(&updated, was_static, StaticMemoryChangeReason::NodeEdited);
+    notify_static_if_relevant(db, &updated, was_static, StaticMemoryChangeReason::NodeEdited).await;
     Ok(DedupeUpsertOutcome::Updated(updated))
 }
 
@@ -1571,17 +1782,20 @@ pub async fn delete_edge(db: &SqlitePool, edge_id: &str) -> Result<bool> {
     Ok(r.rows_affected() > 0)
 }
 
-/// 특정 대화에 속한 노드들 사이의 모든 `memory_edges` 조회 (5-P-5 캔버스 렌더링용)
+/// 특정 대화(및 연결된 `phoneLink` 상대 `shared`·`phone.sns`)의 가시 노드들 사이의 `memory_edges` 조회 (5-P-5, 5-P-9 캔버스)
 pub async fn list_edges_for_conversation(db: &SqlitePool, conversation_id: &str) -> Result<Vec<MemoryEdge>> {
+    let partner_id = static_block::linked_partner_id(db, conversation_id).await;
     let rows = sqlx::query(
         "SELECT e.*
          FROM memory_edges e
          JOIN memory_nodes nf ON nf.id = e.from_id
          JOIN memory_nodes nt ON nt.id = e.to_id
          WHERE nf.conversation_id = ?1 OR nt.conversation_id = ?1
+            OR (?2 IS NOT NULL AND ((nf.conversation_id = ?2 AND nf.promotion = 'shared') OR (nt.conversation_id = ?2 AND nt.promotion = 'shared')))
          ORDER BY e.created_at ASC, e.id ASC",
     )
     .bind(conversation_id)
+    .bind(partner_id.as_deref())
     .fetch_all(db)
     .await?;
     let mut out = Vec::with_capacity(rows.len());
@@ -1666,25 +1880,45 @@ pub async fn advance_cursor(db: &SqlitePool, scope: MemoryScope, owner_key: &str
 }
 
 /// Read-Side 최종 진실 검증 (`memory.db` 후보를 반환하기 직전 `app.db`에서 `lifecycle = 'active'`만 통과시킨다).
-/// 입력 순서를 그대로 유지하며, `app.db`에 없거나 `superseded`/`tombstoned`된 유령 ID를 걸러낸다.
+/// 입력 순서를 그대로 유지하며, `app.db`에 없거나 `superseded`/`tombstoned`된 유령 ID를 배치 조회로 걸러낸다(N+1 제거).
 pub async fn filter_verified_active_nodes(db: &SqlitePool, candidate_ids: &[String]) -> Result<Vec<MemoryNode>> {
     if candidate_ids.is_empty() {
         return Ok(vec![]);
     }
-    let mut tx = db.begin().await?;
+    let mut unique_ids: Vec<String> = Vec::with_capacity(candidate_ids.len());
     let mut seen = HashSet::new();
-    let mut out = Vec::new();
     for id in candidate_ids {
-        if !seen.insert(id.as_str()) {
-            continue;
+        if seen.insert(id.as_str()) {
+            unique_ids.push(id.clone());
         }
-        if let Some(node) = fetch_node_tx(&mut tx, id).await? {
-            if node.lifecycle == NodeLifecycle::Active {
-                out.push(node);
-            }
+    }
+
+    let mut tx = db.begin().await?;
+    let mut active_map: HashMap<String, MemoryNode> = HashMap::new();
+    for chunk in unique_ids.chunks(400) {
+        let placeholders = std::iter::repeat_n("?", chunk.len()).collect::<Vec<_>>().join(", ");
+        let sql = format!("SELECT * FROM memory_nodes WHERE lifecycle = 'active' AND id IN ({placeholders})");
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        for id in chunk {
+            q = q.bind(id);
+        }
+        let rows = q.fetch_all(&mut *tx).await?;
+        let found_ids: Vec<String> = rows.iter().filter_map(|r| r.try_get::<String, _>("id").ok()).collect();
+        let mut sources_map = load_sources_batch(&mut tx, &found_ids).await?;
+        for r in rows {
+            let id: String = r.try_get("id")?;
+            let sources = sources_map.remove(&id).unwrap_or_default();
+            active_map.insert(id, row_to_node(&r, sources)?);
         }
     }
     tx.commit().await?;
+
+    let mut out = Vec::with_capacity(active_map.len());
+    for id in unique_ids {
+        if let Some(node) = active_map.remove(&id) {
+            out.push(node);
+        }
+    }
     Ok(out)
 }
 
@@ -1731,7 +1965,7 @@ pub async fn set_flags(db: &SqlitePool, node_id: &str, expected_rev: i64, pinned
     .await?;
     tx.commit().await?;
     if cur.pinned != updated.pinned {
-        notify_static_if_relevant(&updated, cur.pinned, StaticMemoryChangeReason::PinnedChanged);
+        notify_static_if_relevant(db, &updated, cur.pinned, StaticMemoryChangeReason::PinnedChanged).await;
     }
     Ok(updated)
 }
@@ -1884,10 +2118,10 @@ pub async fn revert_to_revision(db: &SqlitePool, node_id: &str, expected_rev: i6
         now,
     )
     .await?;
-    let hash = normalized_content_hash(&updated.content);
+    let hash = node_embed_hash(&updated.content, &updated.keywords);
     enqueue_outbox_tx(&mut tx, &updated.id, OutboxOp::Upsert, Some(&hash), now).await?;
     tx.commit().await?;
     let was_static = cur.pinned || cur.promotion == PromotionState::Shared;
-    notify_static_if_relevant(&updated, was_static, StaticMemoryChangeReason::NodeEdited);
+    notify_static_if_relevant(db, &updated, was_static, StaticMemoryChangeReason::NodeEdited).await;
     Ok(updated)
 }

@@ -13,33 +13,15 @@
 	import { nav } from "$app/nav.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
-	import { apiOptions, current, ensureLoaded, orNull, save } from "./pluginSettingForm.svelte";
+	import { current, ensureLoaded, save } from "./pluginSettingForm.svelte";
 	import { library } from "$features/character/library.svelte";
-	import { embeddingModelInfo, embeddingModelsFor } from "./providers";
-	import Slider from "$/shared/ui/Slider.svelte";
+	import EmbeddingConfigGroup from "./EmbeddingConfigGroup.svelte";
 
 	onMount(() => {
 		ensureLoaded();
 		void refresh();
 	});
 	const cur = $derived(current());
-	// 임베딩 모델 추천: 고른 임베딩 API의 공급자에 맞는 내장 목록 (직접 입력도 됨)
-	const embedProfile = $derived(library.apis.find((a) => a.id === cur?.memory.apiProfileId));
-	const embedChoices = $derived(embeddingModelsFor(embedProfile?.provider));
-	const embedInfo = $derived(embeddingModelInfo(cur?.memory.model ?? ""));
-	const nf = (n: number) => n.toLocaleString();
-	/** 고른 모델에 대해 앱이 아는 것 (기본 차원 · 최대 입력 · 가격) */
-	const embedFacts = $derived(
-		embedInfo
-			? [
-					embedInfo.dimensions ? $_("settings.more.embedDefaultDim", { values: { dim: nf(embedInfo.dimensions) } }) : "",
-					embedInfo.maxInputTokens ? $_("settings.more.embedMaxInput", { values: { tokens: nf(embedInfo.maxInputTokens) } }) : "",
-					embedInfo.price != null ? $_("settings.more.embedPrice", { values: { price: embedInfo.price } }) : "",
-				]
-					.filter(Boolean)
-					.join(" · ")
-			: "",
-	);
 	/** 상한 슬라이더를 끄는 동안의 값 (놓으면 저장) */
 	let capDraft = $state<number | null>(null);
 	let status = $state<MemoryStatus | null>(null);
@@ -76,25 +58,7 @@
 <Section title={$_("settings.memorySec.title")} lead={$_("settings.memorySec.lead")}>
 	{#if cur}
 		<Group title={$_("settings.memorySec.embedGroup")}>
-			<Row label={$_("settings.memorySec.embedApi")} desc={$_("settings.memorySec.embedApiDesc")}>
-				<Select value={cur.memory.apiProfileId ?? ""} options={apiOptions($_("settings.chatSec.notSelected"))} onchange={(e) => save("memory", { apiProfileId: orNull(e.currentTarget.value) })} />
-			</Row>
-			<Row label={$_("settings.memorySec.modelName")} desc={embedFacts || $_("settings.memorySec.modelPlaceholder")}>
-				<Input value={cur.memory.model} list="embed-models" placeholder={$_("settings.memorySec.modelPlaceholder")} onchange={(e) => save("memory", { model: e.currentTarget.value.trim() })} />
-				<datalist id="embed-models">
-					{#each embedChoices as m (m.modelId)}<option value={m.modelId} label={m.label}></option>{/each}
-				</datalist>
-			</Row>
-			<Row
-				label={$_("settings.memorySec.dimensions")}
-				desc={embedInfo
-					? embedInfo.adjustable
-						? `(${embedInfo.supportedDimensions ? embedInfo.supportedDimensions.map(nf).join(" · ") : ""})`
-						: ""
-					: ""}
-			>
-				<Input type="number" min="1" placeholder={embedInfo?.dimensions ? String(embedInfo.dimensions) : ""} value={cur.memory.dimensions ? String(cur.memory.dimensions) : ""} onchange={(e) => save("memory", { dimensions: e.currentTarget.value ? int(e.currentTarget.value, 1, 768) : null })} />
-			</Row>
+			<EmbeddingConfigGroup idPrefix="mem" />
 			<Row label={$_("settings.memorySec.tokenCap")} desc={$_("settings.memorySec.tokenCapDesc")}>
 				<div class="cap">
 					<input
@@ -112,12 +76,6 @@
 						}}
 					/>
 					<b>{(capDraft ?? cur.memory.tokenCap).toLocaleString()}</b>
-				</div>
-			</Row>
-			<Row label={$_("settings.memorySec.prefix")} desc={$_("settings.memorySec.prefixDesc")}>
-				<div class="pair">
-					<Input value={cur.memory.docPrefix} placeholder="passage: " onchange={(e) => save("memory", { docPrefix: e.currentTarget.value })} />
-					<Input value={cur.memory.queryPrefix} placeholder="query: " onchange={(e) => save("memory", { queryPrefix: e.currentTarget.value })} />
 				</div>
 			</Row>
 		</Group>

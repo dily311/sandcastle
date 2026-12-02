@@ -1125,6 +1125,7 @@ pub async fn regenerate_reply(
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        let _ = crate::service::memory_graph::extract_game::on_game_rollback(&state.db, &session_id, i64::from(user.seq.saturating_sub(1))).await;
     }
 
     let mode = if participants_key == SCENE_PARTICIPANTS_KEY {

@@ -1,10 +1,12 @@
-//! 채팅(`chat`)·폰(`phone.msg`) 구조화 기억 추출 파이프라인 (5-P-2, ADR-042).
+//! 채팅(`chat`)·폰(`phone.msg`) 구조화 기억 추출 파이프라인 (5-P-2, 5-P-7, 5-P-8, 5-P-9, ADR-042).
 //!
 //! - Least Privilege: 숨김(`meta.hidden`), 엿보기(`conversations.meta.phone`), 제외(`meta.memoryOff`), `seenOnly` 메시지는 제외.
 //! - 확정 버퍼(Confirmation Buffer): 기본 추출은 최근 `confirm_tail`(기본 4)개 미확정 턴을 제외한다(`include_recent = true` 수동 선택 시만 포함).
-//! - 단일 호출 4액션(`create | update | reinforce | skip`) + `targetId` 입력 K개 화이트리스트 검증 + `confidenceLevel` enum 매핑.
-//! - 로컬 소형 모델 모드(`local_simple_mode`): 단순 `create` 추출 후 임베딩 유사도 `>= local_reinforce_min` + 극성/상태전환 가드로 규칙 `reinforce`.
-//! - Tombstone 차단: 정규화 해시 일치 + 보수적 의미 유사도(`>= tombstone_block_min`, 기본 0.94) + 극성/상태전환 예외로 거짓 양성 방지.
+//! - 영어 사용자 편집 가능 프롬프트(`app_prompts::memory_graph_extract`) + 추출 모델 오버라이드(`cfg.model`) 반영.
+//! - 배치 관련성 Top-K 후보 선정(관련성 상위 10 + 최근 갱신 5)으로 16번째 이후 기억도 `update`/`reinforce` 가능.
+//! - 이중 시간축(`validFromReal`/`validUntilReal`/`validFromStory`/`validUntilStory`)과 기록 시간(`createdAt`/`updatedAt`) 분리.
+//! - 추출 중 계산한 후보 벡터는 즉시 `memory.db.node_vectors`에 저장하고 잔여 Outbox를 드레인해 이중 임베딩을 없앤다.
+//! - Tombstone 차단: 정규화 해시 일치 + 보수적 의미 유사도(`>= tombstone_block_min`, 기본 0.94) + 전체 원문 기반 언어별 극성/상태전환 예외.
 //! - 실패·예산 초과·스키마 불일치 시 자동 재시도하지 않는다.
 
 use std::collections::{HashMap, HashSet};
@@ -24,6 +26,7 @@ use crate::{
     },
     service::{
         ai::{AiService, EmbedInput, StructuredRequest},
+        app_prompts::{self, PresetPrompts, NO_PRESET},
         memory::{
             self,
             store::{decode_vector, dot, normalize, MemoryStore},
@@ -32,70 +35,23 @@ use crate::{
 };
 
 use super::{
-    normalized_content_hash,
+    lang_rules, node_embed_hash, node_embed_text, normalized_content_hash, recall,
     repo::{self, CreateNodeInput, ListNodesFilter, ProposeUpdateInput, SupersedeInput},
-    ConfidenceLevel, EdgeKind, EmbeddingThresholds, MemoryFrame, MemoryNode, MemoryScope, MemoryType, NodeLifecycle, NodeOrigin, PromotionState, ProposalKind,
-    SourceRef,
+    static_block::linked_partner_id,
+    sync_index, ConfidenceLevel, EdgeKind, EmbeddingThresholds, MemoryFrame, MemoryNode, MemoryScope, MemoryType, NodeLifecycle, NodeOrigin, PromotionState,
+    ProposalKind, SourceRef,
 };
 
 pub const FEATURE: &str = "memory_graph";
 pub const MAX_CONTENT_CHARS: usize = 300;
 pub const MAX_BATCH_MSGS: usize = 30;
 pub const CANDIDATE_NODE_LIMIT: usize = 15;
+pub const CANDIDATE_RELEVANT_SLOTS: usize = 10;
 pub const TOMBSTONE_HINT_LIMIT: usize = 5;
 
-/// 극성(부정) 및 상태 전환 단서어 — "고양이를 키운다" vs "고양이가 죽었다" 같은 서사 변화를
-/// 중복 reinforce나 tombstone으로 잘못 삼키지 않도록 방어한다.
-const POLARITY_TRANSITION_CUES: &[&str] = &[
-    "안 ",
-    "안먹",
-    "안좋",
-    "안하",
-    "못 ",
-    "못하",
-    "아니",
-    "없다",
-    "없어",
-    "없음",
-    "죽었",
-    "죽음",
-    "사망",
-    "헤어졌",
-    "헤어짐",
-    "이별",
-    "취소",
-    "그만",
-    "바뀌",
-    "변했",
-    "떠났",
-    "싫어",
-    "끊었",
-    "끝났",
-    "포기",
-    "거절",
-    "파기",
-    "잊었",
-    "다시는",
-    "not ",
-    "never",
-    "no longer",
-    "died",
-    "dead",
-    "broke up",
-    "quit",
-    "stopped",
-    "cancelled",
-    "canceled",
-    "hate",
-];
-
-/// 두 문장 사이에 부정·상태전환 단서어의 비대칭(한쪽에만 존재하거나 서로 다른 전환어 등장)이 있는지 검사한다.
+/// 두 문장 사이에 부정·상태전환 단서어의 비대칭이 있는지 언어별 규칙(`lang_rules`)으로 검사한다.
 pub fn has_polarity_or_transition_mismatch(a: &str, b: &str) -> bool {
-    let al = a.to_lowercase();
-    let bl = b.to_lowercase();
-    let cues_a: HashSet<&str> = POLARITY_TRANSITION_CUES.iter().copied().filter(|c| al.contains(c)).collect();
-    let cues_b: HashSet<&str> = POLARITY_TRANSITION_CUES.iter().copied().filter(|c| bl.contains(c)).collect();
-    cues_a != cues_b
+    lang_rules::has_polarity_or_transition_mismatch(a, b)
 }
 
 #[derive(Debug, Clone)]
@@ -184,13 +140,13 @@ pub async fn load_conversation_context(db: &SqlitePool, conversation_id: &str) -
         .unwrap_or_default();
 
     let persona_name: String = if persona_id.is_empty() {
-        "사용자".into()
+        "User".into()
     } else {
         sqlx::query_scalar::<_, String>("SELECT name FROM personas WHERE id = ?")
             .bind(&persona_id)
             .fetch_optional(db)
             .await?
-            .unwrap_or_else(|| "사용자".into())
+            .unwrap_or_else(|| "User".into())
     };
 
     let mode: Option<String> = row.try_get("mode")?;
@@ -263,9 +219,11 @@ pub async fn select_extractable_messages(
     } else {
         let tail = confirm_tail as usize;
         let mut cutoff = visible.len().saturating_sub(tail);
-        // 직전 AI 응답 뒤 사용자 응답이 아직 없는 꼬리 턴은 스와이프/재생성 가능성이 높으므로 제외
-        while cutoff > 0 && visible[cutoff - 1].role == "assistant" && cutoff == visible.len() {
-            cutoff -= 1;
+        // confirm_tail == 0이어도 직전 AI 응답 뒤 사용자 확인 응답이 없으면 스와이프/재생성 가능 구간으로 제외 (5-P-8 4.2)
+        if tail == 0 {
+            while cutoff > 0 && visible[cutoff - 1].role == "assistant" {
+                cutoff -= 1;
+            }
         }
         cutoff
     };
@@ -280,12 +238,53 @@ pub async fn select_extractable_messages(
     Ok((batch, last_seq))
 }
 
-/// 구조화 JSON 스키마 (외부 고성능 API 4액션 vs 로컬 소형 모델 단순 `create` 전용)
+/// 이번 추출 배치와 가장 관련성이 높은 기존 기억 Top-K를 선정한다 (5-P-8 4.1):
+/// - 관련성(키워드/어휘 점수) 상위 10개 + 가장 최근 생성/수정된 5개를 중복 없이 합쳐 최대 `CANDIDATE_NODE_LIMIT`(15개) 반환.
+pub fn select_relevant_existing_nodes(all_nodes: &[MemoryNode], batch: &[ExtractMessage], limit: usize) -> Vec<MemoryNode> {
+    if all_nodes.len() <= limit {
+        return all_nodes.to_vec();
+    }
+    let batch_query: String = batch.iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n");
+
+    let mut by_rel: Vec<(usize, f32, i64)> = all_nodes
+        .iter()
+        .enumerate()
+        .map(|(idx, n)| (idx, recall::keyword_match_score(&batch_query, n), n.updated_at.max(n.created_at)))
+        .collect();
+    by_rel.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
+
+    let mut by_recent: Vec<(usize, i64)> = all_nodes.iter().enumerate().map(|(idx, n)| (idx, n.updated_at.max(n.created_at))).collect();
+    by_recent.sort_by(|a, b| b.1.cmp(&a.1));
+
+    let mut chosen_indices: Vec<usize> = Vec::with_capacity(limit);
+    let mut seen: HashSet<usize> = HashSet::new();
+
+    let rel_slots = CANDIDATE_RELEVANT_SLOTS.min(limit);
+    for (idx, score, _) in by_rel {
+        if chosen_indices.len() >= rel_slots {
+            break;
+        }
+        if score > 0.0 && seen.insert(idx) {
+            chosen_indices.push(idx);
+        }
+    }
+    for (idx, _) in by_recent {
+        if chosen_indices.len() >= limit {
+            break;
+        }
+        if seen.insert(idx) {
+            chosen_indices.push(idx);
+        }
+    }
+    chosen_indices.into_iter().map(|i| all_nodes[i].clone()).collect()
+}
+
+/// 구조화 JSON 스키마 (영어 설명 + 이중 시간축 `validFromReal`/`validUntilReal`/`validFromStory`/`validUntilStory` 지원)
 pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
     if local_simple_mode {
         ResponseSchema {
             name: "memory_graph_extract_simple".into(),
-            description: Some("대화에서 장기 기억으로 남길 핵심 사실·약속·선호·관계 목록 추출 (로컬 단순 모드)".into()),
+            description: Some("Extract durable long-term memory facts, promises, preferences, and relationships (simple mode)".into()),
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -300,7 +299,11 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
                                 "keywords": { "type": "array", "items": { "type": "string" } },
                                 "importance": { "type": "number", "minimum": 0, "maximum": 1 },
                                 "confidenceLevel": { "type": "string", "enum": ["explicit", "implied", "inferred"] },
+                                "validFromReal": { "type": ["integer", "null"] },
+                                "validUntilReal": { "type": ["integer", "null"] },
                                 "validFromStory": { "type": ["string", "null"] },
+                                "validUntilStory": { "type": ["string", "null"] },
+                                "expiresAtReal": { "type": ["integer", "null"] },
                                 "sourceMsgIds": { "type": "array", "items": { "type": "string" } }
                             },
                             "required": ["frame", "type", "content", "importance", "confidenceLevel", "sourceMsgIds"],
@@ -315,7 +318,7 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
     } else {
         ResponseSchema {
             name: "memory_graph_extract".into(),
-            description: Some("대화에서 장기 기억을 추출하고 기존 기억과의 갱신·강화·스킵을 판정한다".into()),
+            description: Some("Extract durable long-term memories and decide create/update/reinforce/skip against existing memories".into()),
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -334,7 +337,9 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
                                 "importance": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
                                 "confidenceLevel": { "type": ["string", "null"], "enum": ["explicit", "implied", "inferred", null] },
                                 "validFromReal": { "type": ["integer", "null"] },
+                                "validUntilReal": { "type": ["integer", "null"] },
                                 "validFromStory": { "type": ["string", "null"] },
+                                "validUntilStory": { "type": ["string", "null"] },
                                 "expiresAtReal": { "type": ["integer", "null"] },
                                 "sourceMsgIds": { "type": "array", "items": { "type": "string" } }
                             },
@@ -350,7 +355,7 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
     }
 }
 
-/// 추출 프롬프트 조립 (실제 시각 `realNow` + 이야기 내 시각 `storyNow` + 기존 후보 K개 + tombstone 네거티브 힌트)
+/// 추출 프롬프트 조립 (기본 프리셋, 하위 호환 래퍼)
 pub fn build_extraction_prompt(
     ctx: &ConversationContext,
     messages: &[ExtractMessage],
@@ -360,51 +365,70 @@ pub fn build_extraction_prompt(
     story_now: Option<&str>,
     local_simple_mode: bool,
 ) -> PromptMessage {
-    let mut sys = String::from(
-        "당신은 장기 롤플레이·채팅 기억 추출기입니다.\n\
-         규칙:\n\
-         1. 일회성 잡담·추임새('응', 'ㅋㅋ', 단순 인사)는 추출하지 마세요.\n\
-         2. frame 구분: 극중 설정·사건은 'story', 사용자의 현실 생활·실제 취향·메타 약속은 'real'로 분류하세요.\n\
-         3. confidenceLevel은 'explicit'(명시 발화), 'implied'(강한 암시), 'inferred'(추론) 중 하나만 고르세요.\n\
-         4. content는 간결한 한국어 1~2문장(300자 이내)으로 정제하세요.\n\
-         5. sourceMsgIds에는 근거가 된 메시지의 [id]를 정확히 적으세요.\n",
-    );
-    if !local_simple_mode {
-        sys.push_str(
-            "6. 기존 기억 목록에 이미 같은 사실이 있으면 create 대신 action='reinforce' + 해당 targetId를 반환하세요.\n\
-             7. 기존 사실이 바뀌거나 모순되면 action='update' + 해당 targetId + updateKind('updates'|'contradicts')를 반환하세요.\n\
-             8. targetId는 반드시 아래 [기존 기억]에 적힌 id 중에서만 고르세요. 목록에 없는 id를 절대 만들지 마세요.\n",
-        );
+    build_extraction_prompt_with_preset(
+        ctx,
+        messages,
+        existing_nodes,
+        tombstone_hints,
+        real_now_iso,
+        story_now,
+        local_simple_mode,
+        &NO_PRESET,
+    )
+}
+
+/// 영어 사용자 편집 가능 시스템 프롬프트(`app_prompts::memory_graph_extract`)로 추출 프롬프트를 조립한다
+#[allow(clippy::too_many_arguments)]
+pub fn build_extraction_prompt_with_preset(
+    ctx: &ConversationContext,
+    messages: &[ExtractMessage],
+    existing_nodes: &[MemoryNode],
+    tombstone_hints: &[String],
+    real_now_iso: &str,
+    story_now: Option<&str>,
+    local_simple_mode: bool,
+    preset: &PresetPrompts,
+) -> PromptMessage {
+    let mut sys = app_prompts::memory_graph_extract(preset);
+    if local_simple_mode {
+        sys.push_str("\nOutput JSON strictly matching the simple mode schema with an \"items\" array only.");
     }
 
     let mut user = format!(
-        "[시계 기준]\n- 실제 현재 시각(realNow): {real_now_iso}\n- 이야기 내 시각(storyNow): {}\n- 캐릭터: {} / 사용자 페르소나: {}\n",
-        story_now.unwrap_or("미지정"),
+        "[Clock]\n- Real time (realNow): {real_now_iso}\n- Story time (storyNow): {}\n- Character: {} / User persona: {}\n",
+        story_now.unwrap_or("unspecified"),
         ctx.character_name,
         ctx.persona_name
     );
 
     if !existing_nodes.is_empty() && !local_simple_mode {
-        user.push_str("\n[기존 기억 (targetId 후보)]\n");
+        user.push_str("\n[Existing Memories (valid targetId candidates)]\n");
         for n in existing_nodes.iter().take(CANDIDATE_NODE_LIMIT) {
+            let valid_tag = match (n.valid_from_story.as_deref(), n.valid_until_story.as_deref()) {
+                (Some(f), Some(u)) => format!(" | validStory={f}..{u}"),
+                (Some(f), None) => format!(" | validFromStory={f}"),
+                (None, Some(u)) => format!(" | validUntilStory={u}"),
+                (None, None) => String::new(),
+            };
             user.push_str(&format!(
-                "- id={} | frame={} | type={} | content={}\n",
+                "- id={} | frame={} | type={}{} | content={}\n",
                 n.id,
                 n.frame.as_str(),
                 n.node_type.as_str(),
+                valid_tag,
                 n.content
             ));
         }
     }
 
     if !tombstone_hints.is_empty() {
-        user.push_str("\n[사용자가 삭제한 기억 — 동일 사실은 다시 추출하지 말 것(단, 새로운 상태 변화·후속 사건은 예외)]\n");
+        user.push_str("\n[User-Deleted Memories — do not re-extract the same fact unless a genuine new state change occurred]\n");
         for h in tombstone_hints.iter().take(TOMBSTONE_HINT_LIMIT) {
             user.push_str(&format!("- {h}\n"));
         }
     }
 
-    user.push_str("\n[대화 기록]\n");
+    user.push_str("\n[Conversation]\n");
     for m in messages {
         let speaker = if !m.name.is_empty() {
             m.name.as_str()
@@ -442,15 +466,28 @@ pub fn build_extraction_prompt(
     }
 }
 
-/// 선택적 임베딩 매칭 컨텍스트 (로컬 단순 모드 규칙 reinforce & 보수적 tombstone 의미 차단용)
+/// 설정에서 지정한 추출 모델 오버라이드 파싱 (비어 있으면 None -> 프로필 기본 모델 사용)
+pub fn resolve_extract_model_override(cfg: &MemoryGraphSetting) -> Option<String> {
+    let trimmed = cfg.model.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// 선택적 임베딩 매칭 컨텍스트 (로컬 단순 모드 규칙 reinforce · 보수적 tombstone 의미 차단 · 생성 노드 벡터 즉시 저장용)
 #[derive(Debug, Default)]
 pub struct SemanticGuardContext {
+    pub model_key: Option<String>,
     /// (node_id, content, normalized_vector)
     pub active_vectors: Vec<(String, String, Vec<f32>)>,
-    /// (content_preview, normalized_vector)
+    /// (full_content, normalized_vector)
     pub tombstone_vectors: Vec<(String, Vec<f32>)>,
     /// candidate_content -> normalized_vector
     pub candidate_vectors: HashMap<String, Vec<f32>>,
+    /// node_embed_hash(content, keywords) -> normalized_vector (즉시 저장용)
+    pub embed_hash_vectors: HashMap<String, Vec<f32>>,
 }
 
 /// 구조화 JSON 응답을 엄격 검증한 뒤 DB에 반영한다 (가짜 공급자·골든셋 평가에서도 직접 호출 가능).
@@ -464,12 +501,27 @@ pub async fn apply_extraction_value(
     cfg: &MemoryGraphSetting,
     semantic: Option<&SemanticGuardContext>,
 ) -> Result<ExtractReport> {
+    let (report, _persisted) = apply_extraction_value_with_nodes(db, ctx, batch, existing_nodes, value, cfg, semantic).await?;
+    Ok(report)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn apply_extraction_value_with_nodes(
+    db: &SqlitePool,
+    ctx: &ConversationContext,
+    batch: &[ExtractMessage],
+    existing_nodes: &[MemoryNode],
+    value: &Value,
+    cfg: &MemoryGraphSetting,
+    semantic: Option<&SemanticGuardContext>,
+) -> Result<(ExtractReport, Vec<MemoryNode>)> {
     let mut report = ExtractReport {
         processed_messages: batch.len() as u32,
         cursor_seq: batch.last().map_or(0, |m| m.seq),
         status: "ok".into(),
         ..Default::default()
     };
+    let mut created_or_updated_nodes: Vec<MemoryNode> = Vec::new();
 
     let msg_map: HashMap<&str, &ExtractMessage> = batch.iter().map(|m| (m.id.as_str(), m)).collect();
     let allowed_targets: HashMap<&str, &MemoryNode> = existing_nodes.iter().take(CANDIDATE_NODE_LIMIT).map(|n| (n.id.as_str(), n)).collect();
@@ -567,7 +619,9 @@ pub async fn apply_extraction_value(
                     .unwrap_or(ProposalKind::Updates);
                 let keywords = parse_keywords(item);
 
-                if target.locked {
+                // 잠긴 노드이거나 phoneLink 상대 대화 소속 shared 노드면 직접 덮어쓰지 않고 제안으로 기록 (5-P-8 4.1)
+                let is_partner_node = target.conversation_id.as_deref() != Some(ctx.conversation_id.as_str());
+                if target.locked || is_partner_node {
                     if repo::propose_update(
                         db,
                         ProposeUpdateInput {
@@ -590,6 +644,7 @@ pub async fn apply_extraction_value(
                     let frame = item.get("frame").and_then(Value::as_str).and_then(MemoryFrame::parse).unwrap_or(target.frame);
                     let node_type = item.get("type").and_then(Value::as_str).and_then(MemoryType::parse).unwrap_or(target.node_type);
                     let importance = item.get("importance").and_then(Value::as_f64).unwrap_or(target.importance).clamp(0.0, 1.0);
+                    let (v_from_real, v_until_real) = parse_valid_real_window(item);
                     let new_node = CreateNodeInput {
                         character_id: ctx.character_id.clone(),
                         persona_id: ctx.persona_id.clone(),
@@ -598,6 +653,7 @@ pub async fn apply_extraction_value(
                         origin_scope: ctx.scope,
                         frame,
                         dedupe_key: None,
+                        promotion: target.promotion,
                         node_type,
                         content,
                         keywords: if keywords.is_empty() { target.keywords.clone() } else { keywords },
@@ -605,11 +661,10 @@ pub async fn apply_extraction_value(
                         created_source_seq: created_seq,
                         importance,
                         confidence_level: conf,
-                        valid_from_real: item
-                            .get("validFromReal")
-                            .and_then(Value::as_i64)
-                            .or_else(|| Some(Utc::now().timestamp_millis())),
-                        valid_from_story: item.get("validFromStory").and_then(Value::as_str).map(ToOwned::to_owned),
+                        valid_from_real: v_from_real,
+                        valid_until_real: v_until_real,
+                        valid_from_story: parse_opt_str(item, "validFromStory"),
+                        valid_until_story: parse_opt_str(item, "validUntilStory"),
                         expires_at_real: item.get("expiresAtReal").and_then(Value::as_i64),
                         decay: target.decay,
                         pinned: target.pinned,
@@ -630,6 +685,7 @@ pub async fn apply_extraction_value(
                     )
                     .await
                     {
+                        created_or_updated_nodes.push(created.clone());
                         current_targets.remove(&target.id);
                         current_targets.insert(created.id.clone(), created);
                         report.updated += 1;
@@ -665,7 +721,7 @@ pub async fn apply_extraction_value(
                     continue;
                 }
 
-                // 1) Tombstone 해시 차단 + 2) 보수적 의미 차단(상태전환/극성 불일치 예외)
+                // 1) Tombstone 해시 차단 + 2) 보수적 의미 차단(전체 원문 기반 상태전환/극성 불일치 예외)
                 if tomb_hashes.contains(&hash) || is_blocked_by_tombstone_semantic(&content, semantic, &thresholds) {
                     report.blocked_by_tombstone += 1;
                     continue;
@@ -686,6 +742,7 @@ pub async fn apply_extraction_value(
                     }
                 }
 
+                let (v_from_real, v_until_real) = parse_valid_real_window(item);
                 let created = repo::create_node(
                     db,
                     CreateNodeInput {
@@ -696,6 +753,7 @@ pub async fn apply_extraction_value(
                         origin_scope: ctx.scope,
                         frame,
                         dedupe_key: None,
+                        promotion: PromotionState::Local,
                         node_type,
                         content,
                         keywords,
@@ -703,11 +761,10 @@ pub async fn apply_extraction_value(
                         created_source_seq: created_seq,
                         importance,
                         confidence_level: conf,
-                        valid_from_real: item
-                            .get("validFromReal")
-                            .and_then(Value::as_i64)
-                            .or_else(|| Some(Utc::now().timestamp_millis())),
-                        valid_from_story: item.get("validFromStory").and_then(Value::as_str).map(ToOwned::to_owned),
+                        valid_from_real: v_from_real,
+                        valid_until_real: v_until_real,
+                        valid_from_story: parse_opt_str(item, "validFromStory"),
+                        valid_until_story: parse_opt_str(item, "validUntilStory"),
                         expires_at_real: item.get("expiresAtReal").and_then(Value::as_i64),
                         decay: 0.0,
                         pinned: false,
@@ -716,6 +773,7 @@ pub async fn apply_extraction_value(
                     },
                 )
                 .await?;
+                created_or_updated_nodes.push(created.clone());
                 report.created += 1;
 
                 if let Some(rel_id) = related_node_id {
@@ -747,7 +805,28 @@ pub async fn apply_extraction_value(
         report.cursor_seq = last.seq;
     }
 
-    Ok(report)
+    Ok((report, created_or_updated_nodes))
+}
+
+fn parse_opt_str(item: &Value, key: &str) -> Option<String> {
+    item.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+fn parse_valid_real_window(item: &Value) -> (Option<i64>, Option<i64>) {
+    let from = item
+        .get("validFromReal")
+        .and_then(Value::as_i64)
+        .or_else(|| Some(Utc::now().timestamp_millis()));
+    let until = item.get("validUntilReal").and_then(Value::as_i64);
+    // LLM이 잘못된 역전 시각(until < from)을 출력하면 from을 until에 맞춰 안전 보정
+    match (from, until) {
+        (Some(f), Some(u)) if u < f => (Some(u), Some(u)),
+        pair => pair,
+    }
 }
 
 fn valid_content(item: &Value) -> Option<String> {
@@ -818,8 +897,8 @@ fn is_blocked_by_tombstone_semantic(candidate: &str, semantic: Option<&SemanticG
     let Some(cvec) = sem.candidate_vectors.get(candidate) else {
         return false;
     };
-    for (preview, tvec) in &sem.tombstone_vectors {
-        if cvec.len() == tvec.len() && dot(cvec, tvec) >= thresholds.tombstone_block_min && !has_polarity_or_transition_mismatch(candidate, preview) {
+    for (full_content, tvec) in &sem.tombstone_vectors {
+        if cvec.len() == tvec.len() && dot(cvec, tvec) >= thresholds.tombstone_block_min && !has_polarity_or_transition_mismatch(candidate, full_content) {
             return true;
         }
     }
@@ -842,7 +921,10 @@ fn best_active_match(candidate: &str, semantic: Option<&SemanticGuardContext>) -
     best
 }
 
-/// 선택적 임베딩 컨텍스트 구성 (임베딩 설정이 있을 때만 후보 텍스트를 임베딩해 로컬 규칙 reinforce·tombstone 차단에 사용)
+/// 선택적 임베딩 컨텍스트 구성:
+/// - 후보 `create`/`update` 텍스트(`node_embed_text(content, keywords)`)를 한 번만 임베딩해
+///   (1) 로컬 단순 모드 규칙 reinforce, (2) 전체 원문 기반 tombstone 의미 차단, (3) 생성/갱신 노드 벡터 즉시 저장에 모두 재사용한다.
+#[allow(clippy::too_many_arguments)]
 async fn maybe_build_semantic_context(
     db: &SqlitePool,
     store: &MemoryStore,
@@ -857,33 +939,41 @@ async fn maybe_build_semantic_context(
     let profile_id = memory::check_config(mem_cfg).ok()?;
     let profile = ai.load_profile(&profile_id).await.ok()?;
     let model_key = memory::model_key(&profile, mem_cfg);
-    let pool = store.pool_if_exists().await.ok()??;
+    let pool = store.pool().await.ok()?;
 
-    // 후보 create 텍스트 수집
     let arr = if local_simple_mode {
         value.get("items").and_then(Value::as_array)
     } else {
         value.get("actions").and_then(Value::as_array)
     }?;
-    let mut candidate_texts: Vec<String> = Vec::new();
-    let mut seen = HashSet::new();
+
+    // (content, embed_text, embed_hash) 수집 — create 및 update 모두 포함해 이중 임베딩 제거 (5-P-7)
+    let mut candidates: Vec<(String, String, String)> = Vec::new();
+    let mut seen_hashes: HashSet<String> = HashSet::new();
     for item in arr {
-        let is_create = local_simple_mode || item.get("action").and_then(Value::as_str) == Some("create");
-        if is_create {
+        let action = if local_simple_mode {
+            "create"
+        } else {
+            item.get("action").and_then(Value::as_str).unwrap_or("")
+        };
+        if matches!(action, "create" | "update") {
             if let Some(c) = valid_content(item) {
-                if seen.insert(c.clone()) {
-                    candidate_texts.push(c);
+                let kws = parse_keywords(item);
+                let embed_text = node_embed_text(&c, &kws);
+                let embed_hash = node_embed_hash(&c, &kws);
+                if seen_hashes.insert(embed_hash.clone()) {
+                    candidates.push((c, embed_text, embed_hash));
                 }
             }
         }
     }
-    if candidate_texts.is_empty() {
+    if candidates.is_empty() {
         return None;
     }
 
-    let inputs: Vec<String> = candidate_texts
+    let inputs: Vec<String> = candidates
         .iter()
-        .map(|t| {
+        .map(|(_, t, _)| {
             if mem_cfg.doc_prefix.is_empty() {
                 t.clone()
             } else {
@@ -906,9 +996,11 @@ async fn maybe_build_semantic_context(
         .ok()?;
 
     let mut candidate_vectors = HashMap::new();
-    for (text, mut v) in candidate_texts.into_iter().zip(embedded.vectors) {
+    let mut embed_hash_vectors = HashMap::new();
+    for ((content, _, embed_hash), mut v) in candidates.into_iter().zip(embedded.vectors) {
         if normalize(&mut v) {
-            candidate_vectors.insert(text, v);
+            candidate_vectors.insert(content, v.clone());
+            embed_hash_vectors.insert(embed_hash, v);
         }
     }
 
@@ -931,10 +1023,12 @@ async fn maybe_build_semantic_context(
         }
     }
 
-    // 활성 tombstone 벡터 로드
+    // 활성 tombstone 벡터 로드 — 120자 preview 대신 원본 memory_nodes.content 전체 문장으로 극성 비교 (5-P-8 4.2)
     let tomb_rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT node_id, content_preview FROM memory_tombstones
-         WHERE character_id = ?1 AND persona_id = ?2 AND active = 1",
+        "SELECT t.node_id, COALESCE(n.content, t.content_preview)
+         FROM memory_tombstones t
+         LEFT JOIN memory_nodes n ON n.id = t.node_id
+         WHERE t.character_id = ?1 AND t.persona_id = ?2 AND t.active = 1",
     )
     .bind(&ctx.character_id)
     .bind(&ctx.persona_id)
@@ -943,7 +1037,7 @@ async fn maybe_build_semantic_context(
     .unwrap_or_default();
 
     let mut tombstone_vectors = Vec::new();
-    for (nid, preview) in tomb_rows {
+    for (nid, full_content) in tomb_rows {
         let blob: Option<Vec<u8>> = sqlx::query_scalar(
             "SELECT v.vector FROM node_vectors nv
              JOIN vectors v ON v.model_key = nv.model_key AND v.role = 'doc' AND v.text_hash = nv.text_hash
@@ -956,14 +1050,16 @@ async fn maybe_build_semantic_context(
         .ok()
         .flatten();
         if let Some(vec) = blob.and_then(|b| decode_vector(&b)) {
-            tombstone_vectors.push((preview, vec));
+            tombstone_vectors.push((full_content, vec));
         }
     }
 
     Some(SemanticGuardContext {
+        model_key: Some(model_key),
         active_vectors,
         tombstone_vectors,
         candidate_vectors,
+        embed_hash_vectors,
     })
 }
 
@@ -979,6 +1075,7 @@ pub async fn run_extract(
     conversation_id: &str,
     include_recent: bool,
     story_now: Option<&str>,
+    preset: &PresetPrompts,
     cancel: &CancellationToken,
 ) -> Result<ExtractReport> {
     let ctx = load_conversation_context(db, conversation_id).await?;
@@ -991,22 +1088,34 @@ pub async fn run_extract(
         });
     }
 
-    let existing_nodes = repo::list_nodes(
+    // 현재 대화 + phoneLink 상대 shared 노드를 모두 모은 뒤 이번 배치와 관련성이 높은 Top-K(15개)를 선정 (5-P-8 4.1)
+    let partner_id = linked_partner_id(db, &ctx.conversation_id).await;
+    let all_active = repo::list_nodes(
         db,
         &ListNodesFilter {
             character_id: ctx.character_id.clone(),
             persona_id: Some(ctx.persona_id.clone()),
-            conversation_id: Some(ctx.conversation_id.clone()),
             lifecycle: Some(NodeLifecycle::Active),
             ..Default::default()
         },
     )
     .await?;
+    let scoped_active: Vec<MemoryNode> = all_active
+        .into_iter()
+        .filter(|n| {
+            let in_self = n.conversation_id.as_deref() == Some(ctx.conversation_id.as_str());
+            let in_partner_shared = n.promotion == PromotionState::Shared && partner_id.as_deref().is_some_and(|pid| n.conversation_id.as_deref() == Some(pid));
+            in_self || in_partner_shared
+        })
+        .collect();
+    let existing_nodes = select_relevant_existing_nodes(&scoped_active, &batch, CANDIDATE_NODE_LIMIT);
 
     let tombstone_hints: Vec<String> = sqlx::query_scalar(
-        "SELECT content_preview FROM memory_tombstones
-         WHERE character_id = ?1 AND persona_id = ?2 AND active = 1
-         ORDER BY created_at DESC LIMIT ?",
+        "SELECT COALESCE(n.content, t.content_preview)
+         FROM memory_tombstones t
+         LEFT JOIN memory_nodes n ON n.id = t.node_id
+         WHERE t.character_id = ?1 AND t.persona_id = ?2 AND t.active = 1
+         ORDER BY t.created_at DESC LIMIT ?",
     )
     .bind(&ctx.character_id)
     .bind(&ctx.persona_id)
@@ -1015,8 +1124,18 @@ pub async fn run_extract(
     .await?;
 
     let real_now_iso = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
-    let prompt = build_extraction_prompt(&ctx, &batch, &existing_nodes, &tombstone_hints, &real_now_iso, story_now, cfg.local_simple_mode);
+    let prompt = build_extraction_prompt_with_preset(
+        &ctx,
+        &batch,
+        &existing_nodes,
+        &tombstone_hints,
+        &real_now_iso,
+        story_now,
+        cfg.local_simple_mode,
+        preset,
+    );
     let schema = extraction_schema(cfg.local_simple_mode);
+    let model = resolve_extract_model_override(cfg);
 
     let structured = ai
         .generate_structured(
@@ -1024,6 +1143,7 @@ pub async fn run_extract(
                 profile_id: profile_id.to_string(),
                 prompt,
                 schema,
+                model,
             },
             cancel,
         )
@@ -1031,5 +1151,24 @@ pub async fn run_extract(
 
     let semantic = maybe_build_semantic_context(db, store, ai, mem_cfg, &ctx, &existing_nodes, &structured.value, cfg.local_simple_mode, cancel).await;
 
-    apply_extraction_value(db, &ctx, &batch, &existing_nodes, &structured.value, cfg, semantic.as_ref()).await
+    let (report, persisted_nodes) = apply_extraction_value_with_nodes(db, &ctx, &batch, &existing_nodes, &structured.value, cfg, semantic.as_ref()).await?;
+
+    // 이미 계산한 후보 임베딩 벡터를 즉시 memory.db.node_vectors에 저장해 이중 호출 방지 (5-P-7 2.2)
+    if let Some(sem) = semantic.as_ref() {
+        if let Some(mk) = sem.model_key.as_deref() {
+            for node in &persisted_nodes {
+                let eh = node_embed_hash(&node.content, &node.keywords);
+                if let Some(vec) = sem.embed_hash_vectors.get(&eh) {
+                    let _ = sync_index::save_precomputed_node_vector(db, store, &node.id, mk, &eh, vec, false).await;
+                }
+            }
+        }
+    }
+
+    // 잔여 Outbox(메타데이터 삭제/tombstone + 수동 추가·편집된 미색인 노드) 드레인
+    if !cancel.is_cancelled() {
+        let _ = sync_index::index_pending_outbox(db, store, ai, mem_cfg, cancel).await;
+    }
+
+    Ok(report)
 }

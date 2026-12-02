@@ -1,5 +1,7 @@
 import type { MemoryEdge, MemoryNode, PromotionState } from "$ipc/bindings";
 
+export type CanvasViewMode = "graph" | "board";
+
 export interface CanvasCamera {
 	panX: number;
 	panY: number;
@@ -69,12 +71,28 @@ export function zoomAtPoint(cam: CanvasCamera, factor: number, screenX: number, 
 	};
 }
 
-/** 드롭된 카드 중심 X 좌표로 승격/강등 영역 판정 */
+/** 드롭된 카드 중심 X 좌표로 승격/강등 영역 판정 (보드 모드 전용) */
 export function promotionZoneAtX(centerWorldX: number): PromotionState {
 	if (centerWorldX < -340) return "shared";
 	if (centerWorldX < 0) return "candidate";
 	if (centerWorldX < 360) return "local";
 	return "demoted";
+}
+
+/** 백엔드 상태 머신과 동일한 승격 전이 허용 여부 (shared/demoted -> candidate 금지) */
+export function isPromotionTransitionAllowed(from: PromotionState, to: PromotionState): boolean {
+	if (from === to) return true;
+	if (to === "candidate") return from === "local";
+	return true;
+}
+
+/** 두 손가락 핀치 줌 카메라 계산 (Android/터치 지원) */
+export function pinchCamera(cam: CanvasCamera, prevDist: number, nextDist: number, midX: number, midY: number): CanvasCamera {
+	if (!Number.isFinite(prevDist) || !Number.isFinite(nextDist) || prevDist < 8 || nextDist < 8) {
+		return cam;
+	}
+	const factor = Math.max(0.5, Math.min(2.0, nextDist / prevDist));
+	return zoomAtPoint(cam, factor, midX, midY);
 }
 
 /** 저장된 월드 좌표가 있으면 그대로 쓰고, 없으면 승격 영역 열 안에 결정적 자동 배치 */

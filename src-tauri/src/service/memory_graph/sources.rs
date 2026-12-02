@@ -116,12 +116,14 @@ pub async fn on_tail_rollback(db: &SqlitePool, scope: super::MemoryScope, contai
     let r = sqlx::query(
         "UPDATE memory_node_revisions
          SET rolled_back = 1, updated_at = ?1
-         WHERE source_container_id = ?2
+         WHERE source_scope = ?2
+           AND source_container_id = ?3
            AND source_seq IS NOT NULL
-           AND source_seq > ?3
+           AND source_seq > ?4
            AND rolled_back = 0",
     )
     .bind(now)
+    .bind(scope.as_str())
     .bind(container_id)
     .bind(clamped)
     .execute(&mut *tx)

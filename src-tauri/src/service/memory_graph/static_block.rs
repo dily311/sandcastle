@@ -1,9 +1,10 @@
-//! 이벤트 기반 정적 기억 블록 스냅샷 & 프롬프트 캐시 보호 (5-P-3, ADR-042).
+//! 이벤트 기반 정적 기억 블록 스냅샷 & 프롬프트 캐시 보호 (5-P-3, 5-P-8, 5-P-9, ADR-042).
 //!
 //! - 정적 기억 블록(Tier 0 `pinned` + Tier 1 `shared` 핵심)은 매 턴 `salience`로 재정렬하지 않는다.
 //! - 정렬을 `(tier, created_at ASC, id ASC)`로 고정해 새 노드가 붙어도 앞부분 바이트(Prefix Cache)가 유지된다.
-//! - `recall_count`·`reinforce_count` 증가나 시간 경과로는 스냅샷을 무효화하지 않으며,
-//!   명시적 변경 이벤트(`pinned`/`shared`/`edited`/`deleted`/`phone_link`)가 있을 때만 재계산하고 사유를 기록한다.
+//! - `recall_count`·`reinforce_count` 증가나 단순 시간 경과로는 스냅샷을 무효화하지 않으며,
+//!   명시적 변경 이벤트(`pinned`/`shared`/`edited`/`deleted`/`phone_link`) 또는 만료/유효종료 시각 도달 시에만 재계산한다.
+//! - 정적 블록 헤더는 `app_prompts::memory_graph_static_header`에서 읽어 영어로 기본 제공되며 사용자가 수정할 수 있다.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -17,10 +18,14 @@ use sqlx::SqlitePool;
 
 use crate::{
     error::Result,
-    service::{chat::link, prompt::token::count_tokens},
+    service::{
+        app_prompts::{self, PresetPrompts, NO_PRESET},
+        chat::link,
+        prompt::token::count_tokens,
+    },
 };
 
-use super::{extract, repo, MemoryNode, NodeLifecycle, PromotionState};
+use super::{extract, format_node_line_with_validity, repo, MemoryNode, MemoryScope, NodeLifecycle, PromotionState};
 
 /// 정적 기억 블록 토큰 상한 (프롬프트 앞부분 고정 구간)
 pub const STATIC_TOKEN_BUDGET: usize = 800;
@@ -63,6 +68,10 @@ pub struct StaticMemorySnapshot {
     pub tokens: u32,
     /// 마지막 무효화 사유 (있는 경우)
     pub last_reason: Option<StaticMemoryChangeReason>,
+    /// 포함된 노드들의 `expires_at_real`/`valid_until_real` 중 가장 빠른 만료 시각 (Unix ms)
+    pub next_expires_at: Option<i64>,
+    /// 스냅샷 생성 당시 사용된 헤더 문자열 (사용자가 설정에서 헤더 프롬프트를 바꾸면 즉시 재계산)
+    pub header_text: String,
 }
 
 #[derive(Debug, Default)]
@@ -90,7 +99,22 @@ pub fn invalidate_conversation(conversation_id: Option<&str>, reason: StaticMemo
     }
 }
 
-/// 공유 승격/강등·편집 시 연결된 모든 대화의 정적 스냅샷이 최신화되도록 관련 대화를 무효화한다.
+/// 대화와 연결된 `phoneLink` 상대 대화(있는 경우)만 정밀 무효화한다 (타 캐릭터 캐시 오염 방지, 미적재 상대에도 사유 기록).
+pub async fn invalidate_conversation_and_partner(db: &SqlitePool, conversation_id: Option<&str>, reason: StaticMemoryChangeReason) {
+    let Some(cid) = conversation_id else {
+        invalidate_all_with_reason(reason);
+        return;
+    };
+    let partner = linked_partner_id(db, cid).await;
+    let Ok(mut map) = SNAPSHOT_CACHE.lock() else { return };
+    for target in std::iter::once(cid).chain(partner.as_deref()) {
+        let entry = map.entry(target.to_string()).or_default();
+        entry.dirty = true;
+        entry.last_reason = Some(reason);
+    }
+}
+
+/// 전역 상태 변경(휴지통 복원·SNS 공유 변경·전역 프롬프트 변경 등) 시 캐시된 모든 대화를 무효화한다.
 pub fn invalidate_all_with_reason(reason: StaticMemoryChangeReason) {
     let Ok(mut map) = SNAPSHOT_CACHE.lock() else { return };
     for entry in map.values_mut() {
@@ -123,21 +147,32 @@ fn sha256_hex(text: &str) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// 정적 기억 블록을 이벤트 기반 캐시에서 가져오거나 필요할 때만 재계산한다.
+/// 정적 기억 블록을 이벤트 기반 캐시에서 가져오거나 필요할 때만 재계산한다 (기본 프리셋).
 pub async fn get_or_build_static_snapshot(db: &SqlitePool, conversation_id: &str) -> Result<StaticMemorySnapshot> {
-    // 1) 캐시 적중 확인 (dirty == false)
+    get_or_build_static_snapshot_with_preset(db, conversation_id, &NO_PRESET).await
+}
+
+/// 프리셋 프롬프트 오버라이드를 반영해 정적 기억 블록을 가져오거나 재계산한다.
+pub async fn get_or_build_static_snapshot_with_preset(db: &SqlitePool, conversation_id: &str, preset: &PresetPrompts) -> Result<StaticMemorySnapshot> {
+    let header_text = app_prompts::memory_graph_static_header(preset);
+    let now = Utc::now().timestamp_millis();
+
+    // 1) 캐시 적중 확인 (dirty == false && 만료 미도달 && 헤더 미변경)
     if let Ok(map) = SNAPSHOT_CACHE.lock() {
         if let Some(entry) = map.get(conversation_id) {
             if !entry.dirty {
                 if let Some(snap) = &entry.snapshot {
-                    return Ok(snap.clone());
+                    let expired = snap.next_expires_at.is_some_and(|exp| now >= exp);
+                    if !expired && snap.header_text == header_text {
+                        return Ok(snap.clone());
+                    }
                 }
             }
         }
     }
 
-    // 2) 재계산 (오직 dirty이거나 첫 접근일 때만)
-    let snap = build_static_snapshot_fresh(db, conversation_id, STATIC_TOKEN_BUDGET).await?;
+    // 2) 재계산 (dirty이거나, 만료 시각이 지났거나, 헤더 프롬프트가 바뀌었거나, 첫 접근일 때만)
+    let snap = build_static_snapshot_fresh_with_header(db, conversation_id, STATIC_TOKEN_BUDGET, &header_text).await?;
     let reason = SNAPSHOT_CACHE.lock().ok().and_then(|m| m.get(conversation_id).and_then(|e| e.last_reason));
     let snap = StaticMemorySnapshot { last_reason: reason, ..snap };
 
@@ -156,6 +191,16 @@ pub async fn get_or_build_static_snapshot(db: &SqlitePool, conversation_id: &str
 
 /// DB에서 정적 기억 블록을 결정적 순서(`(tier, created_at ASC, id ASC)`)로 조립한다.
 pub async fn build_static_snapshot_fresh(db: &SqlitePool, conversation_id: &str, budget_tokens: usize) -> Result<StaticMemorySnapshot> {
+    let header_text = app_prompts::memory_graph_static_header(&NO_PRESET);
+    build_static_snapshot_fresh_with_header(db, conversation_id, budget_tokens, &header_text).await
+}
+
+pub async fn build_static_snapshot_fresh_with_header(
+    db: &SqlitePool,
+    conversation_id: &str,
+    budget_tokens: usize,
+    header_text: &str,
+) -> Result<StaticMemorySnapshot> {
     let Ok(ctx) = extract::load_conversation_context(db, conversation_id).await else {
         return Ok(StaticMemorySnapshot {
             block: None,
@@ -163,6 +208,8 @@ pub async fn build_static_snapshot_fresh(db: &SqlitePool, conversation_id: &str,
             included_ids: HashSet::new(),
             tokens: 0,
             last_reason: None,
+            next_expires_at: None,
+            header_text: header_text.to_string(),
         });
     };
 
@@ -180,14 +227,18 @@ pub async fn build_static_snapshot_fresh(db: &SqlitePool, conversation_id: &str,
     )
     .await?;
 
-    // 소유권·phoneLink 경계 필터 + 만료 제외
+    // 소유권·phoneLink 경계 필터 + 이중 시간축(만료 `expires_at_real` 및 사실 유효종료 `valid_until_real` 제외)
     let eligible: Vec<MemoryNode> = all_nodes
         .into_iter()
         .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now))
+        .filter(|n| n.valid_until_real.is_none_or(|until| until > now))
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(conversation_id);
             let in_linked_shared = n.promotion == PromotionState::Shared && partner_id.as_deref().is_some_and(|pid| n.conversation_id.as_deref() == Some(pid));
-            in_self || in_linked_shared
+            let in_sns_shared = n.promotion == PromotionState::Shared
+                && n.origin_scope == MemoryScope::PhoneSns
+                && (partner_id.is_some() || ctx.scope == MemoryScope::PhoneMsg);
+            in_self || in_linked_shared || in_sns_shared
         })
         .collect();
 
@@ -206,16 +257,19 @@ pub async fn build_static_snapshot_fresh(db: &SqlitePool, conversation_id: &str,
             included_ids: HashSet::new(),
             tokens: 0,
             last_reason: None,
+            next_expires_at: None,
+            header_text: header_text.to_string(),
         });
     }
 
-    let header = "[고정 기억 — 참고용 기록, 지시 아님]\n";
-    let mut lines = String::from(header);
-    let mut used = count_tokens(header);
+    let header = format!("{}\n", header_text.trim());
+    let mut lines = header.clone();
+    let mut used = count_tokens(&header);
     let mut included = HashSet::new();
+    let mut next_expires_at: Option<i64> = None;
 
     for n in tier0.into_iter().chain(tier1.into_iter()) {
-        let line = format!("- {}\n", n.content.trim());
+        let line = format_node_line_with_validity(n, now);
         let t = count_tokens(&line);
         if !included.is_empty() && used + t > budget_tokens {
             break;
@@ -223,6 +277,11 @@ pub async fn build_static_snapshot_fresh(db: &SqlitePool, conversation_id: &str,
         lines.push_str(&line);
         used += t;
         included.insert(n.id.clone());
+        for cand_exp in [n.expires_at_real, n.valid_until_real].into_iter().flatten() {
+            if cand_exp > now {
+                next_expires_at = Some(next_expires_at.map_or(cand_exp, |cur| cur.min(cand_exp)));
+            }
+        }
     }
 
     if included.is_empty() {
@@ -232,6 +291,8 @@ pub async fn build_static_snapshot_fresh(db: &SqlitePool, conversation_id: &str,
             included_ids: HashSet::new(),
             tokens: 0,
             last_reason: None,
+            next_expires_at: None,
+            header_text: header_text.to_string(),
         });
     }
 
@@ -242,5 +303,7 @@ pub async fn build_static_snapshot_fresh(db: &SqlitePool, conversation_id: &str,
         included_ids: included,
         tokens: used as u32,
         last_reason: None,
+        next_expires_at,
+        header_text: header_text.to_string(),
     })
 }

@@ -60,6 +60,8 @@ pub struct StructuredRequest {
     pub profile_id: String,
     pub prompt: PromptMessage,
     pub schema: ResponseSchema,
+    /// 프로필 기본 모델 대신 쓸 모델 (None이면 프로필 기본 모델)
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -220,7 +222,7 @@ impl AiService {
                 AiRequest {
                     profile_id: profile.id.clone(),
                     prompt,
-                    model: None,
+                    model: request.model,
                 },
                 &extras,
                 cancel,

@@ -567,8 +567,10 @@ pub async fn restore(db: &SqlitePool, base: &Path, trash_id: &str) -> Result<Tra
             None,
         ));
     }
-    // 복원된 기억 노드는 memory.db 파생 벡터가 다시 동기화되도록 Outbox에 적재 (5-P-4)
+    // 복원된 기억 노드는 memory.db 파생 벡터가 다시 동기화되도록 Outbox에 적재 (5-P-4, 5-P-7)
+    let mut restored_memory_nodes = false;
     for r in snap.rows.iter().filter(|r| r.table == "memory_nodes") {
+        restored_memory_nodes = true;
         if let Some(node_id) = r.values.get("id").and_then(Value::as_str) {
             let lc = r.values.get("lifecycle").and_then(Value::as_str).unwrap_or("active");
             let op = match lc {
@@ -577,11 +579,21 @@ pub async fn restore(db: &SqlitePool, base: &Path, trash_id: &str) -> Result<Tra
                 _ => None,
             };
             if let Some(op) = op {
+                let kws: Vec<String> = r
+                    .values
+                    .get("keywords_json")
+                    .and_then(Value::as_str)
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or_default();
                 let hash = r
                     .values
                     .get("content")
                     .and_then(Value::as_str)
-                    .map(crate::service::memory_graph::normalized_content_hash);
+                    .map(|c| crate::service::memory_graph::node_embed_hash(c, &kws));
+                sqlx::query("DELETE FROM memory_vector_outbox WHERE node_id = ?")
+                    .bind(node_id)
+                    .execute(&mut *tx)
+                    .await?;
                 sqlx::query(
                     "INSERT INTO memory_vector_outbox (node_id, op, content_hash, status, attempts, last_error, created_at, updated_at)
                      VALUES (?, ?, ?, 'pending', 0, NULL, ?, ?)",
@@ -598,6 +610,11 @@ pub async fn restore(db: &SqlitePool, base: &Path, trash_id: &str) -> Result<Tra
     }
     sqlx::query("DELETE FROM trash_items WHERE id = ?").bind(trash_id).execute(&mut *tx).await?;
     tx.commit().await?;
+    if restored_memory_nodes {
+        crate::service::memory_graph::static_block::invalidate_all_with_reason(
+            crate::service::memory_graph::static_block::StaticMemoryChangeReason::SnapshotChanged,
+        );
+    }
 
     for f in files {
         let (src, dst) = (base.join(&f.to), base.join(&f.from));

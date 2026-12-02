@@ -8,7 +8,9 @@ import {
 	edgeBezierPath,
 	fitCameraToNodes,
 	isDotLod,
+	isPromotionTransitionAllowed,
 	LOD_DOT_ZOOM,
+	pinchCamera,
 	promotionZoneAtX,
 	resolveNodePositions,
 	screenToWorld,
@@ -133,5 +135,19 @@ describe("Memory Canvas 레이아웃·좌표·뷰포트 컬링·LOD (5-P-5)", ()
 		const fit = fitCameraToNodes(pos, 1200, 800);
 		expect(fit.zoom).toBeGreaterThan(0.2);
 		expect(fit.zoom).toBeLessThanOrEqual(1.0);
+	});
+
+	it("금지 승격 전이(shared/demoted -> candidate)를 차단하고 두 손가락 핀치 줌을 계산한다 (5-P-10)", () => {
+		expect(isPromotionTransitionAllowed("local", "candidate")).toBe(true);
+		expect(isPromotionTransitionAllowed("shared", "candidate")).toBe(false);
+		expect(isPromotionTransitionAllowed("demoted", "candidate")).toBe(false);
+		expect(isPromotionTransitionAllowed("shared", "local")).toBe(true);
+		expect(isPromotionTransitionAllowed("demoted", "shared")).toBe(true);
+
+		const base = { panX: 100, panY: 100, zoom: 1.0 };
+		const zoomedIn = pinchCamera(base, 100, 150, 300, 200);
+		expect(zoomedIn.zoom).toBeCloseTo(1.5, 4);
+		const ignored = pinchCamera(base, 4, 150, 300, 200);
+		expect(ignored).toEqual(base);
 	});
 });

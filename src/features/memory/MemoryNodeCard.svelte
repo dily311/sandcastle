@@ -7,6 +7,7 @@
 
 	let {
 		node,
+		conversationId,
 		x,
 		y,
 		selected = false,
@@ -25,6 +26,7 @@
 		onnudge,
 	}: {
 		node: MemoryNode;
+		conversationId?: string;
 		x: number;
 		y: number;
 		selected?: boolean;
@@ -76,6 +78,23 @@
 		return map[node.type];
 	});
 
+	const originBadge = $derived.by(() => {
+		if (node.originScope === "phone.sns") return $_("extraTools.mgOriginSns");
+		if (conversationId && node.conversationId && node.conversationId !== conversationId) {
+			return $_("extraTools.mgOriginPartnerShared");
+		}
+		return null;
+	});
+
+	const validityLabel = $derived.by(() => {
+		const from = node.validFromStory?.trim();
+		const until = node.validUntilStory?.trim();
+		if (from && until) return `${from} ~ ${until}`;
+		if (until) return `~ ${until}`;
+		if (from) return from;
+		return null;
+	});
+
 	const firstMsgSource = $derived(
 		node.sourceRefs.find((sr) => sr.kind === "message") as
 			| { kind: "message"; conversationId: string; id: string; seq: number; contentHash: string }
@@ -114,20 +133,21 @@
 	}
 </script>
 
-<div
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+<article
 	class="mg-card"
 	class:selected
 	class:pinned={node.pinned}
 	class:shared={node.promotion === "shared"}
 	class:candidate={node.promotion === "candidate"}
 	class:demoted={node.promotion === "demoted"}
+	class:superseded={node.lifecycle === "superseded"}
 	class:connecting={connectingFrom}
 	class:connect-target={connectTargetHighlight}
 	style:left="{x}px"
 	style:top="{y}px"
 	style:width="{CARD_WIDTH}px"
 	style:min-height="{CARD_HEIGHT}px"
-	role="region"
 	aria-label={node.content.slice(0, 60)}
 	tabindex="0"
 	onfocus={onselect}
@@ -141,6 +161,7 @@
 		}
 	}}
 >
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="card-head"
 		onpointerdown={(e) => {
@@ -154,6 +175,7 @@
 		<div class="badges">
 			<Badge>{node.frame === "real" ? $_("extraTools.mgFrameReal") : $_("extraTools.mgFrameStory")}</Badge>
 			<Badge>{typeLabel}</Badge>
+			{#if originBadge}<Badge tone="accent">{originBadge}</Badge>{/if}
 			{#if node.sourceStale}<Badge tone="warning">{$_("extraTools.mgStaleBadge")}</Badge>{/if}
 		</div>
 		<div class="tools">
@@ -184,6 +206,7 @@
 	</div>
 
 	{#if editing}
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div class="edit-box" onpointerdown={(e) => e.stopPropagation()}>
 			<Textarea bind:value={draftContent} rows={3} aria-label={$_("extraTools.mgContentAria")} />
 			<Input bind:value={draftKeywords} placeholder={$_("extraTools.mgKeywordsPlaceholder")} aria-label={$_("extraTools.mgKeywordsAria")} />
@@ -194,6 +217,9 @@
 		</div>
 	{:else}
 		<p class="content">{node.content}</p>
+		{#if validityLabel}
+			<span class="valid-pill">{$_("extraTools.mgValidSpan", { values: { span: validityLabel } })}</span>
+		{/if}
 		{#if node.keywords.length > 0}
 			<div class="kws">
 				{#each node.keywords.slice(0, 4) as kw (kw)}
@@ -214,7 +240,7 @@
 					#{firstMsgSource.seq} <ArrowUpRight size={11} />
 				</button>
 			{:else}
-				<span class="meta-dim">rev {node.rev}</span>
+				<span class="meta-dim">{$_("extraTools.mgRevLabel", { values: { rev: node.rev } })}</span>
 			{/if}
 			<div class="promo-quick">
 				{#if node.promotion !== "shared"}
@@ -225,40 +251,41 @@
 			</div>
 		</div>
 	{/if}
-</div>
+</article>
 
 <style>
 	.mg-card {
 		position: absolute;
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
-		padding: 10px 11px;
+		gap: var(--space-1);
+		padding: var(--space-2) var(--space-3);
 		border-radius: var(--radius-md);
 		border: 1px solid var(--border);
 		background: var(--surface);
 		color: var(--text);
 		box-shadow: var(--shadow-sm);
 		user-select: text;
-		transition: border-color 120ms ease, box-shadow 120ms ease;
+		transition: border-color var(--duration-fast) var(--ease), box-shadow var(--duration-fast) var(--ease);
 	}
 	.mg-card:focus-visible,
 	.mg-card.selected {
 		outline: none;
-		border-color: var(--accent);
+		border-color: var(--focus-ring);
 		box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 30%, transparent), var(--shadow-md);
 	}
 	.mg-card.pinned {
 		border-top: 3px solid var(--accent);
 	}
 	.mg-card.shared {
-		background: color-mix(in oklab, var(--accent) 6%, var(--surface));
+		background: var(--accent-soft);
 	}
 	.mg-card.candidate {
 		border-style: dashed;
-		border-color: var(--warning, #c98a1b);
+		border-color: var(--warning);
 	}
-	.mg-card.demoted {
+	.mg-card.demoted,
+	.mg-card.superseded {
 		opacity: 0.72;
 	}
 	.mg-card.connecting {
@@ -267,13 +294,13 @@
 	}
 	.mg-card.connect-target {
 		cursor: crosshair;
-		border-color: var(--success, #22c55e);
+		border-color: var(--success);
 	}
 	.card-head {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 4px;
+		gap: var(--space-1);
 		cursor: grab;
 		user-select: none;
 	}
@@ -283,31 +310,39 @@
 	.badges {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 3px;
+		gap: var(--space-1);
 		min-width: 0;
 	}
 	.tools {
 		display: flex;
 		align-items: center;
-		gap: 1px;
+		gap: 2px;
 		flex-shrink: 0;
 	}
 	.content {
 		margin: 0;
 		font-size: var(--text-xs);
-		line-height: 1.45;
+		line-height: var(--leading-tight);
 		color: var(--text);
 		word-break: break-word;
+	}
+	.valid-pill {
+		align-self: flex-start;
+		font-size: var(--text-xs);
+		color: var(--text-muted);
+		background: var(--bg-sunken);
+		padding: 1px var(--space-2);
+		border-radius: var(--radius-xs);
 	}
 	.kws {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 4px;
+		gap: var(--space-1);
 	}
 	.kw {
-		font-size: 10px;
-		padding: 1px 5px;
-		border-radius: 999px;
+		font-size: var(--text-xs);
+		padding: 1px var(--space-1);
+		border-radius: var(--radius-full);
 		background: var(--bg-sunken);
 		color: var(--text-muted);
 	}
@@ -316,34 +351,34 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 6px;
-		padding-top: 4px;
+		gap: var(--space-2);
+		padding-top: var(--space-1);
 		border-top: 1px solid var(--border);
-		font-size: 11px;
+		font-size: var(--text-xs);
 	}
 	.src-jump {
 		display: inline-flex;
 		align-items: center;
 		gap: 2px;
-		padding: 1px 6px;
+		padding: 1px var(--space-2);
 		border-radius: var(--radius-sm);
 		border: 1px solid var(--border);
 		background: var(--bg-sunken);
 		color: var(--accent-text);
-		font-size: 11px;
+		font-size: var(--text-xs);
 		cursor: pointer;
 	}
 	.meta-dim {
 		color: var(--text-faint);
-		font-size: 10px;
+		font-size: var(--text-xs);
 	}
 	.mini-pill {
-		padding: 2px 7px;
-		border-radius: 999px;
+		padding: 2px var(--space-2);
+		border-radius: var(--radius-full);
 		border: 1px solid var(--border);
 		background: transparent;
 		color: var(--text-muted);
-		font-size: 10px;
+		font-size: var(--text-xs);
 		cursor: pointer;
 	}
 	.mini-pill:hover {
@@ -353,11 +388,11 @@
 	.edit-box {
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		gap: var(--space-2);
 	}
 	.edit-acts {
 		display: flex;
-		gap: 6px;
+		gap: var(--space-2);
 		justify-content: flex-end;
 	}
 </style>

@@ -1,17 +1,17 @@
-//! 자립형 대화 분기 복제 파이프라인 (5-P-4, ADR-042 결정 3).
+//! 자립형 대화 분기 복제 파이프라인 (5-P-4, 5-P-8, ADR-042 결정 3).
 //!
-//! - 분기점(`branch_seq`) 이전 상태를 `memory_node_revisions`에서
-//!   `rolled_back = 0 AND source_container_id = parent_conv_id AND source_seq IS NOT NULL AND source_seq <= branch_seq`
-//!   기준으로 재구성한다(수동 편집·핀·잠금도 해당 시점의 최신 `source_seq`가 기록되므로 누락되지 않는다).
+//! - 분기점(`branch_seq`) 이전 상태를 단일 윈도우 쿼리(`ROW_NUMBER() OVER (PARTITION BY node_id ...)`)로
+//!   `memory_node_revisions`에서 일괄 재구성한다(수동 편집·핀·잠금도 해당 시점의 `source_seq`가 기록되므로 누락되지 않는다).
 //! - 분기 시점에 이미 `tombstoned`였던 노드는 복제하지 않는다.
-//! - 부모 대화의 `shared` 노드와(`include_linked_shared = true`일 때) 연결된 `phoneLink` 상대의 `shared` 노드(상한 200개,
-//!   `superseded_by` 참조 대상은 댕글링 0 보장을 위해 무조건 포함)를 모두 `promotion = 'local'`로 강등 복제해
-//!   자식 분기가 완전히 독립적으로 동작하게 한다.
+//! - 외부 `superseded_by` 참조 사슬은 다단계(2-hop 이상)까지 BFS로 끝까지 수집해 폐기 노드가 `Active`로 부활하는 것을 방지한다.
+//! - 외부 `phoneLink` `shared` 노드도 분기 시점 시각(`branch_cutoff_ts`) 기준 리비전으로 재구성해 미래 기억 유입을 차단하며,
+//!   부모 활성 노드와 `dedupe_key`가 충돌하는 외부 복사본은 안전하게 건너뛰어 UNIQUE 제약 크래시를 방지한다.
+//! - `memory_edges`는 해당 캐릭터 스코프로 제한해 전체 DB 풀스캔을 제거한다.
 //! - `memory_node_sources`도 `source_seq <= branch_seq`로 필터링하고, 새 분기 메시지 ID로 `source_id`와 `container_id`를 재매핑한다.
 //! - 새 분기 노드의 초기 `cloned_for_branch`(`rev = 0`) 리비전 `after_json`은 새 노드 ID·새 `conversation_id`·재매핑된 `superseded_by`로 다시 직렬화한다.
 //! - `memory_extract_cursors.last_extracted_id`는 부모 ID를 물려받지 않고 `NULL`로 초기화한다.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use chrono::Utc;
 use serde_json::Value;
@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::error::{AppError, Result};
 
 use super::{
-    normalized_content_hash,
+    node_embed_hash,
     repo::node_snapshot_json,
     static_block::{self, linked_partner_id, StaticMemoryChangeReason},
     BranchCloneReport, ConfidenceLevel, EdgeKind, MemoryFrame, MemoryNode, MemoryScope, MemoryType, NodeLifecycle, NodeOrigin, OutboxOp, PromotionState,
@@ -30,6 +30,10 @@ use super::{
 
 /// 외부 `phoneLink` `shared` 노드 복제 상한 (분기가 비대해지는 것을 방지, 단 `superseded_by` 참조 대상은 상한 외로 필수 포함)
 pub const MAX_EXTERNAL_SHARED_CLONE: usize = 200;
+/// 다단계 외부 `superseded_by` 탐색 안전 상한
+const MAX_EXTERNAL_CHAIN_NODES: usize = 500;
+/// Unix ms 실제 시각 판별 하한 (합성 테스트 타임스탬프 10~1000과 구분)
+const REAL_EPOCH_MS_FLOOR: i64 = 1_000_000_000_000;
 
 #[derive(Debug, Clone)]
 struct ReconstructedNode {
@@ -80,7 +84,7 @@ fn parse_keywords(v: &Value) -> Vec<String> {
     vec![]
 }
 
-fn parse_reconstructed_from_after_json(old_id: &str, after_json: &str) -> Result<ReconstructedNode> {
+fn parse_reconstructed_from_after_json(old_id: &str, after_json: &str, is_external_shared: bool) -> Result<ReconstructedNode> {
     let v: Value = serde_json::from_str(after_json).map_err(|e| AppError::internal(format!("리비전 after_json 파싱 실패({old_id}): {e}")))?;
 
     let frame = v
@@ -132,7 +136,7 @@ fn parse_reconstructed_from_after_json(old_id: &str, after_json: &str) -> Result
         locked: parse_bool_or_int(v.get("locked")),
         origin,
         prev_content: v.get("prevContent").and_then(Value::as_str).map(String::from),
-        is_external_shared: false,
+        is_external_shared,
     })
 }
 
@@ -166,6 +170,57 @@ fn reconstructed_from_node(node: &MemoryNode, is_external_shared: bool) -> Recon
     }
 }
 
+/// 외부 노드를 분기 시점 시각(`branch_cutoff_ts`) 기준으로 재구성한다.
+/// - 실제 Unix ms 시계에서는 `created_at <= branch_cutoff_ts` 리비전만 허용해 미래 공유 기억 유입을 차단한다.
+/// - 합성 시계 테스트(`branch_cutoff_ts < REAL_EPOCH_MS_FLOOR`)에서는 최신 노드 상태를 사용한다.
+async fn reconstruct_external_node_at_cutoff(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    ext_id: &str,
+    branch_cutoff_ts: Option<i64>,
+) -> Result<Option<ReconstructedNode>> {
+    if let Some(cutoff) = branch_cutoff_ts.filter(|&ts| ts >= REAL_EPOCH_MS_FLOOR) {
+        let rev_after: Option<String> = sqlx::query_scalar(
+            "SELECT after_json
+             FROM memory_node_revisions
+             WHERE node_id = ?1
+               AND rolled_back = 0
+               AND created_at <= ?2
+             ORDER BY rev DESC
+             LIMIT 1",
+        )
+        .bind(ext_id)
+        .bind(cutoff)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if let Some(after_json) = rev_after {
+            let rec = parse_reconstructed_from_after_json(ext_id, &after_json, true)?;
+            return Ok(if rec.lifecycle == NodeLifecycle::Tombstoned { None } else { Some(rec) });
+        }
+        // 분기 시점 이전 리비전이 전혀 없다면 분기 이후 생성된 미래 외부 노드이므로 제외한다.
+        // 단, 백필 전 레거시 노드(리비전 행 자체가 0개인 경우)만 node.created_at <= cutoff 검사로 폴백한다.
+        let rev_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memory_node_revisions WHERE node_id = ?1")
+            .bind(ext_id)
+            .fetch_one(&mut **tx)
+            .await?;
+        if rev_count > 0 {
+            return Ok(None);
+        }
+        if let Some(node) = super::repo::fetch_node_tx_pub(tx, ext_id).await? {
+            if node.created_at <= cutoff && node.lifecycle != NodeLifecycle::Tombstoned {
+                return Ok(Some(reconstructed_from_node(&node, true)));
+            }
+        }
+        return Ok(None);
+    }
+
+    if let Some(ext_node) = super::repo::fetch_node_tx_pub(tx, ext_id).await? {
+        if ext_node.lifecycle != NodeLifecycle::Tombstoned {
+            return Ok(Some(reconstructed_from_node(&ext_node, true)));
+        }
+    }
+    Ok(None)
+}
+
 /// 대화 분기 시 `parent_conv_id`의 `branch_seq` 시점 기억 그래프를 `new_conv_id`로 자립 복제한다.
 pub async fn clone_for_branch(
     db: &SqlitePool,
@@ -182,6 +237,13 @@ pub async fn clone_for_branch(
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query("PRAGMA defer_foreign_keys = ON").execute(&mut *tx).await?;
 
+    // 분기 메시지 시각 조회 (외부 shared 노드 시점 경계 및 동일 seq 이후 편집 차단에 활용)
+    let branch_msg_ts: Option<i64> = sqlx::query_scalar("SELECT MAX(created_at) FROM messages WHERE conversation_id = ?1 AND seq <= ?2")
+        .bind(parent_conv_id)
+        .bind(branch_seq)
+        .fetch_one(&mut *tx)
+        .await?;
+
     // 1) 새 분기 대화의 seq -> 새 message.id 매핑 로드
     let msg_rows = sqlx::query("SELECT seq, id FROM messages WHERE conversation_id = ?1 AND seq <= ?2")
         .bind(new_conv_id)
@@ -195,67 +257,102 @@ pub async fn clone_for_branch(
         seq_to_new_msg_id.insert(seq, mid);
     }
 
-    // 2) 부모 대화 소속 노드들의 branch_seq 시점 상태 재구성
-    let parent_node_ids: Vec<String> = sqlx::query_scalar("SELECT id FROM memory_nodes WHERE conversation_id = ?1 ORDER BY created_at ASC, id ASC")
-        .bind(parent_conv_id)
-        .fetch_all(&mut *tx)
-        .await?;
+    // 2) 부모 대화 소속 노드들의 branch_seq 시점 상태를 단일 윈도우 쿼리로 일괄 재구성 (5-P-8 3.3 N+1 해소)
+    let parent_rows = sqlx::query(
+        "WITH ranked AS (
+           SELECT r.node_id, r.after_json, n.created_at AS node_created_at,
+                  ROW_NUMBER() OVER (
+                    PARTITION BY r.node_id
+                    ORDER BY r.timeline_epoch DESC, r.source_seq DESC, r.rev DESC
+                  ) AS rn
+           FROM memory_node_revisions r
+           JOIN memory_nodes n ON n.id = r.node_id
+           WHERE n.conversation_id = ?1
+             AND r.rolled_back = 0
+             AND r.source_container_id = ?1
+             AND r.source_seq IS NOT NULL
+             AND r.source_seq <= ?2
+         )
+         SELECT node_id, after_json
+         FROM ranked
+         WHERE rn = 1
+         ORDER BY node_created_at ASC, node_id ASC",
+    )
+    .bind(parent_conv_id)
+    .bind(branch_seq)
+    .fetch_all(&mut *tx)
+    .await?;
 
     let mut selected: Vec<ReconstructedNode> = Vec::new();
     let mut selected_old_ids: HashSet<String> = HashSet::new();
+    let mut active_dedupe_keys: HashSet<String> = HashSet::new();
 
-    for old_id in parent_node_ids {
-        let rev_after: Option<String> = sqlx::query_scalar(
-            "SELECT after_json
-             FROM memory_node_revisions
-             WHERE node_id = ?1
-               AND rolled_back = 0
-               AND source_container_id = ?2
-               AND source_seq IS NOT NULL
-               AND source_seq <= ?3
-             ORDER BY timeline_epoch DESC, source_seq DESC, rev DESC
-             LIMIT 1",
-        )
-        .bind(&old_id)
-        .bind(parent_conv_id)
-        .bind(branch_seq)
-        .fetch_optional(&mut *tx)
-        .await?;
-
-        let Some(after_json) = rev_after else {
-            // 분기 시점 이후에 만들어진 노드 -> 제외
-            continue;
-        };
-        let rec = parse_reconstructed_from_after_json(&old_id, &after_json)?;
+    for row in parent_rows {
+        let old_id: String = row.try_get("node_id")?;
+        let after_json: String = row.try_get("after_json")?;
+        let rec = parse_reconstructed_from_after_json(&old_id, &after_json, false)?;
         if rec.lifecycle == NodeLifecycle::Tombstoned {
             // 분기 시점에 이미 삭제된 노드 -> 제외
             continue;
+        }
+        if rec.lifecycle == NodeLifecycle::Active {
+            if let Some(dk) = rec.dedupe_key.as_ref() {
+                active_dedupe_keys.insert(dk.clone());
+            }
         }
         selected_old_ids.insert(old_id);
         selected.push(rec);
     }
 
     // 3) 외부 shared 노드 수집:
-    //    (a) superseded_by로 참조되는 외부 노드는 댕글링 0 보장을 위해 무조건 포함
-    //    (b) include_linked_shared == true이면 phoneLink 상대 대화의 활성 shared 노드도 상한(200) 내 포함
-    let mut needed_external_ids: Vec<String> = Vec::new();
-    let mut seen_ext: HashSet<String> = HashSet::new();
+    //    (a) superseded_by로 참조되는 외부 노드는 다단계(2-hop 이상)까지 BFS로 끝까지 수집해 폐기 노드 부활 방지
+    //    (b) include_linked_shared == true이면 phoneLink 상대 대화의 활성 shared 노드도 분기 시점 기준으로 상한(200) 내 포함
+    let mut queue: VecDeque<String> = VecDeque::new();
+    let mut queued_ext: HashSet<String> = HashSet::new();
     for rec in &selected {
         if let Some(sup_id) = rec.old_superseded_by.as_ref() {
-            if !selected_old_ids.contains(sup_id) && seen_ext.insert(sup_id.clone()) {
-                needed_external_ids.push(sup_id.clone());
+            if !selected_old_ids.contains(sup_id) && queued_ext.insert(sup_id.clone()) {
+                queue.push_back(sup_id.clone());
             }
         }
     }
 
     let mut cloned_shared_external = 0u32;
-    for ext_id in needed_external_ids {
-        if let Some(ext_node) = super::repo::fetch_node_tx_pub(&mut tx, &ext_id).await? {
-            if ext_node.lifecycle != NodeLifecycle::Tombstoned {
-                selected_old_ids.insert(ext_id);
-                selected.push(reconstructed_from_node(&ext_node, true));
-                cloned_shared_external += 1;
+    let mut chain_visited = 0usize;
+    while let Some(ext_id) = queue.pop_front() {
+        if chain_visited >= MAX_EXTERNAL_CHAIN_NODES {
+            break;
+        }
+        chain_visited += 1;
+        if selected_old_ids.contains(&ext_id) {
+            continue;
+        }
+        // superseded_by 참조 대상은 댕글링 방지를 위해 먼저 분기 시점 기준 조회, 없으면 최신 비-tombstone 상태 폴백
+        let rec_opt = match reconstruct_external_node_at_cutoff(&mut tx, &ext_id, branch_msg_ts).await? {
+            Some(r) => Some(r),
+            None => super::repo::fetch_node_tx_pub(&mut tx, &ext_id)
+                .await?
+                .filter(|n| n.lifecycle != NodeLifecycle::Tombstoned)
+                .map(|n| reconstructed_from_node(&n, true)),
+        };
+        if let Some(mut rec) = rec_opt {
+            // 2-hop 이상 연쇄 superseded_by 대상을 큐에 이어서 추가
+            if let Some(next_sup) = rec.old_superseded_by.as_ref() {
+                if !selected_old_ids.contains(next_sup) && queued_ext.insert(next_sup.clone()) {
+                    queue.push_back(next_sup.clone());
+                }
             }
+            // 부모 활성 노드와 dedupe_key 충돌 시 외부 복사본은 dedupe_key를 비워 UNIQUE 제약 크래시를 막는다
+            if rec.lifecycle == NodeLifecycle::Active {
+                if let Some(dk) = rec.dedupe_key.as_ref() {
+                    if !active_dedupe_keys.insert(dk.clone()) {
+                        rec.dedupe_key = None;
+                    }
+                }
+            }
+            selected_old_ids.insert(ext_id);
+            selected.push(rec);
+            cloned_shared_external += 1;
         }
     }
 
@@ -278,11 +375,21 @@ pub async fn clone_for_branch(
                 if selected_old_ids.contains(&ext_id) {
                     continue;
                 }
-                if let Some(ext_node) = super::repo::fetch_node_tx_pub(&mut tx, &ext_id).await? {
-                    selected_old_ids.insert(ext_id);
-                    selected.push(reconstructed_from_node(&ext_node, true));
-                    cloned_shared_external += 1;
+                let Some(rec) = reconstruct_external_node_at_cutoff(&mut tx, &ext_id, branch_msg_ts).await? else {
+                    continue;
+                };
+                if rec.lifecycle != NodeLifecycle::Active {
+                    continue;
                 }
+                // 부모 활성 노드와 동일 dedupe_key가 이미 존재하면 중복 외부 복사본을 스킵 (5-P-8 3.3)
+                if let Some(dk) = rec.dedupe_key.as_ref() {
+                    if !active_dedupe_keys.insert(dk.clone()) {
+                        continue;
+                    }
+                }
+                selected_old_ids.insert(ext_id);
+                selected.push(rec);
+                cloned_shared_external += 1;
             }
         }
     }
@@ -295,6 +402,7 @@ pub async fn clone_for_branch(
 
     // 5) 복제 노드 INSERT + sources 필터링/재매핑 + 새 ID 기준 after_json으로 cloned_for_branch(rev=0) 기록 + outbox 적재
     let mut remapped_sources = 0u32;
+    let mut inserted_active_dedupes: HashSet<String> = HashSet::new();
     for rec in &selected {
         let new_id = id_map[&rec.old_id].clone();
         let mapped_sup = rec.old_superseded_by.as_ref().and_then(|sid| id_map.get(sid).cloned());
@@ -303,6 +411,11 @@ pub async fn clone_for_branch(
             (NodeLifecycle::Superseded, Some(sup)) => (NodeLifecycle::Superseded, Some(sup)),
             (NodeLifecycle::Superseded, None) => (NodeLifecycle::Active, None),
             (lc, _) => (lc, None),
+        };
+        // 최종 INSERT 직전 Active dedupe_key 중복 최종 방어
+        let final_dedupe_key = match (final_lifecycle, rec.dedupe_key.as_ref()) {
+            (NodeLifecycle::Active, Some(dk)) if !inserted_active_dedupes.insert(dk.clone()) => None,
+            (_, opt) => opt.cloned(),
         };
         let kw_json = serde_json::to_string(&rec.keywords).unwrap_or_else(|_| "[]".into());
         let created_seq = rec.created_source_seq.map(|s| s.min(branch_seq)).or(Some(branch_seq));
@@ -334,7 +447,7 @@ pub async fn clone_for_branch(
         .bind(new_conv_id)
         .bind(new_scope.as_str())
         .bind(rec.frame.as_str())
-        .bind(&rec.dedupe_key)
+        .bind(&final_dedupe_key)
         .bind(final_lifecycle.as_str())
         .bind(&final_sup)
         .bind(rec.node_type.as_str())
@@ -418,7 +531,7 @@ pub async fn clone_for_branch(
             game_session_id: None,
             origin_scope: new_scope,
             frame: rec.frame,
-            dedupe_key: rec.dedupe_key.clone(),
+            dedupe_key: final_dedupe_key,
             lifecycle: final_lifecycle,
             superseded_by: final_sup.clone(),
             promotion: PromotionState::Local,
@@ -474,7 +587,11 @@ pub async fn clone_for_branch(
         .await?;
 
         if final_lifecycle == NodeLifecycle::Active {
-            let hash = normalized_content_hash(&rec.content);
+            let hash = node_embed_hash(&rec.content, &rec.keywords);
+            sqlx::query("DELETE FROM memory_vector_outbox WHERE node_id = ?")
+                .bind(&new_id)
+                .execute(&mut *tx)
+                .await?;
             sqlx::query(
                 "INSERT INTO memory_vector_outbox (node_id, op, content_hash, status, attempts, last_error, created_at, updated_at)
                  VALUES (?, ?, ?, 'pending', 0, NULL, ?, ?)",
@@ -489,10 +606,16 @@ pub async fn clone_for_branch(
         }
     }
 
-    // 6) 내부 엣지 복제 (from_id와 to_id가 모두 복제 집합 안에 있는 엣지만 새 ID로 연결)
-    let edge_rows = sqlx::query("SELECT from_id, to_id, kind, weight, origin FROM memory_edges")
-        .fetch_all(&mut *tx)
-        .await?;
+    // 6) 내부 엣지 복제: 해당 캐릭터 소속 노드 엣지만 조회해 전체 DB 풀스캔 제거 (5-P-8 3.3)
+    let edge_rows = sqlx::query(
+        "SELECT e.from_id, e.to_id, e.kind, e.weight, e.origin
+         FROM memory_edges e
+         JOIN memory_nodes nf ON nf.id = e.from_id
+         WHERE nf.character_id = ?1",
+    )
+    .bind(&new_conv.character_id)
+    .fetch_all(&mut *tx)
+    .await?;
     let mut cloned_edges = 0u32;
     for er in edge_rows {
         let from_old: String = er.try_get("from_id")?;

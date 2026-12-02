@@ -1,11 +1,11 @@
 <script lang="ts">
+	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	// 메모리 캔버스 UI (5-P-5, ADR-042):
-	// - SVG 엣지 + HTML 카드(텍스트 선택·인라인 편집·키보드 접근성·tokens.css 일관성)
-	// - 월드 좌표(canvasX, canvasY) + 단일 컨테이너 transform(pan/zoom)
-	// - 줌아웃 LOD(zoom < 0.45 -> 경량 점) + 뷰포트 컬링
-	// - 두 노드 연결(user_linked), 승격 영역 드래그(Shared/Candidate/Local/Demoted), 잠긴 노드 고스트 제안 카드
-	import { Check, Maximize2, RefreshCw, X, ZoomIn, ZoomOut } from "@lucide/svelte";
+	// 메모리 캔버스 UI (5-P-5, 5-P-10, ADR-042):
+	// - 독립 데이터 로드(목록 필터가 tombstoned여도 활성+대체 전체와 상대 shared 노드를 표시)
+	// - 그래프 모드(기본: 자유 배치 + 드래그 시 상단 명시적 승격 독) / 보드 모드(칸반 레인, 금지 전이 사전 차단)
+	// - 멀티터치 핀치 줌(PointerEvent 포인터 맵) + 모달 포커스 트랩/복원(Q6) + 100% tokens.css 변수
+	import { Check, Columns3, Maximize2, Network, RefreshCw, X, ZoomIn, ZoomOut } from "@lucide/svelte";
 	import type { MemoryEdge, MemoryNode, MemoryProposal, PromotionState } from "$ipc/bindings";
 	import { Badge, Button, IconButton } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
@@ -21,25 +21,26 @@
 		edgeBezierPath,
 		fitCameraToNodes,
 		isDotLod,
+		isPromotionTransitionAllowed,
+		pinchCamera,
 		PROMOTION_BANDS,
 		promotionZoneAtX,
 		resolveNodePositions,
 		screenToWorld,
 		zoomAtPoint,
 		type CanvasCamera,
+		type CanvasViewMode,
 		type WorldPoint,
 	} from "./canvasLayout";
 
 	let {
 		conversationId,
-		nodes,
 		proposals,
 		onchanged,
 		onopen,
 		onclose,
 	}: {
 		conversationId: string;
-		nodes: MemoryNode[];
 		proposals: MemoryProposal[];
 		onchanged: () => Promise<void>;
 		onopen: (conversationId: string, messageId: string) => void;
@@ -48,15 +49,20 @@
 
 	const src = { source: "memory_graph" };
 
+	let dialogEl = $state<HTMLDivElement | null>(null);
+	let closeBtnEl = $state<HTMLDivElement | null>(null);
 	let stageEl = $state<HTMLDivElement | null>(null);
 	let viewportW = $state(1000);
 	let viewportH = $state(680);
 	let cam = $state<CanvasCamera>({ panX: 520, panY: 72, zoom: 0.9 });
+	let viewMode = $state<CanvasViewMode>("graph");
+	let canvasNodes = $state<MemoryNode[]>([]);
 	let edges = $state<MemoryEdge[]>([]);
 	let selectedId = $state<string | null>(null);
 	let connectingFromId = $state<string | null>(null);
 	let pointerWorld = $state<WorldPoint | null>(null);
 	let rebuilding = $state(false);
+	let dockHover = $state<PromotionState | null>(null);
 
 	// 드래그 중 임시 위치 오버라이드 (낙관적 부드러운 이동)
 	let dragOverrides = $state<Record<string, WorldPoint>>({});
@@ -66,7 +72,12 @@
 	let panStartScreen = $state<WorldPoint>({ x: 0, y: 0 });
 	let panStartCam = $state<WorldPoint>({ x: 0, y: 0 });
 
-	const activeNodes = $derived(nodes.filter((n) => n.lifecycle !== "tombstoned"));
+	// Android 멀티터치 핀치 줌용 활성 포인터 맵
+	const activePointers = new Map<number, WorldPoint>();
+	let lastPinchDist = 0;
+
+	const activeNodes = $derived(canvasNodes.filter((n) => n.lifecycle !== "tombstoned"));
+	const draggingNode = $derived(draggingNodeId ? activeNodes.find((n) => n.id === draggingNodeId) ?? null : null);
 
 	const positions = $derived.by(() => {
 		const base = resolveNodePositions(activeNodes);
@@ -74,6 +85,16 @@
 			base.set(id, pt);
 		}
 		return base;
+	});
+
+	const bandBounds = $derived.by(() => {
+		let minY = -400;
+		let maxY = 1200;
+		for (const p of positions.values()) {
+			if (p.y - 320 < minY) minY = p.y - 320;
+			if (p.y + CARD_HEIGHT + 480 > maxY) maxY = p.y + CARD_HEIGHT + 480;
+		}
+		return { top: minY, height: Math.max(1600, maxY - minY) };
 	});
 
 	const dotMode = $derived(isDotLod(cam.zoom));
@@ -94,8 +115,17 @@
 		return out;
 	});
 
-	async function loadEdges() {
-		edges = await call(commands.listMemoryGraphEdges(conversationId), { ...src, silent: true }).catch(() => [] as MemoryEdge[]);
+	async function loadAll() {
+		const [list, edgeList] = await Promise.all([
+			call(commands.listMemoryGraphNodes(conversationId, null, null, null), { ...src, silent: true }).catch(() => [] as MemoryNode[]),
+			call(commands.listMemoryGraphEdges(conversationId), { ...src, silent: true }).catch(() => [] as MemoryEdge[]),
+		]);
+		canvasNodes = list;
+		edges = edgeList;
+	}
+
+	async function refreshBoth() {
+		await Promise.all([loadAll(), onchanged()]);
 	}
 
 	function measureViewport() {
@@ -105,9 +135,19 @@
 		viewportH = Math.max(240, r.height);
 	}
 
+	// 모달 포커스 진입 및 종료 시 복원 (Q6)
+	onMount(() => {
+		const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const firstFocusable = dialogEl?.querySelector<HTMLElement>("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
+		firstFocusable?.focus();
+		return () => {
+			prevFocus?.focus();
+		};
+	});
+
 	$effect(() => {
 		void conversationId;
-		void loadEdges();
+		void loadAll();
 	});
 
 	$effect(() => {
@@ -132,7 +172,15 @@
 	}
 
 	function startPan(e: PointerEvent) {
-		if (e.button !== 0) return;
+		if (e.button !== 0 && e.pointerType === "mouse") return;
+		activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+		if (activePointers.size === 2) {
+			panning = false;
+			draggingNodeId = null;
+			const pts = [...activePointers.values()];
+			lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+			return;
+		}
 		panning = true;
 		panStartScreen = { x: e.clientX, y: e.clientY };
 		panStartCam = { x: cam.panX, y: cam.panY };
@@ -141,15 +189,40 @@
 
 	function startCardDrag(node: MemoryNode, e: PointerEvent) {
 		if (!stageEl) return;
+		activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 		const r = stageEl.getBoundingClientRect();
 		const w = screenToWorld(e.clientX - r.left, e.clientY - r.top, cam);
 		const pos = positions.get(node.id) ?? { x: 0, y: 0 };
 		draggingNodeId = node.id;
 		dragOffsetWorld = { x: w.x - pos.x, y: w.y - pos.y };
+		dockHover = null;
+	}
+
+	function detectDockZone(clientX: number, clientY: number): PromotionState | null {
+		if (viewMode !== "graph" || !draggingNodeId) return null;
+		const el = document.elementFromPoint(clientX, clientY);
+		const zone = el?.closest<HTMLElement>("[data-dock-zone]")?.dataset.dockZone as PromotionState | undefined;
+		return zone ?? null;
 	}
 
 	function onPointerMove(e: PointerEvent) {
 		if (!stageEl) return;
+		if (activePointers.has(e.pointerId)) {
+			activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+		}
+		// 두 손가락 핀치 줌
+		if (activePointers.size === 2) {
+			const pts = [...activePointers.values()];
+			const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+			const r = stageEl.getBoundingClientRect();
+			const midX = (pts[0].x + pts[1].x) / 2 - r.left;
+			const midY = (pts[0].y + pts[1].y) / 2 - r.top;
+			if (lastPinchDist > 0) {
+				cam = pinchCamera(cam, lastPinchDist, dist, midX, midY);
+			}
+			lastPinchDist = dist;
+			return;
+		}
 		const r = stageEl.getBoundingClientRect();
 		const sx = e.clientX - r.left;
 		const sy = e.clientY - r.top;
@@ -162,6 +235,7 @@
 				...dragOverrides,
 				[draggingNodeId]: { x: w.x - dragOffsetWorld.x, y: w.y - dragOffsetWorld.y },
 			};
+			dockHover = detectDockZone(e.clientX, e.clientY);
 			return;
 		}
 		if (panning) {
@@ -173,23 +247,41 @@
 		}
 	}
 
-	async function onPointerUp() {
+	async function onPointerUp(e: PointerEvent) {
+		activePointers.delete(e.pointerId);
+		if (activePointers.size < 2) lastPinchDist = 0;
 		panning = false;
 		if (!draggingNodeId) return;
 		const id = draggingNodeId;
 		draggingNodeId = null;
+		const dropDock = dockHover ?? detectDockZone(e.clientX, e.clientY);
+		dockHover = null;
 		const finalPos = dragOverrides[id];
 		if (!finalPos) return;
 		const node = activeNodes.find((n) => n.id === id);
 		try {
-			await call(commands.updateMemoryGraphPosition(id, finalPos.x, finalPos.y), { ...src, silent: true });
-			if (node) {
-				const targetZone = promotionZoneAtX(finalPos.x + CARD_WIDTH / 2);
-				if (targetZone !== node.promotion) {
-					await call(commands.setMemoryGraphPromotion(node.id, node.rev, targetZone), src);
+			if (viewMode === "graph") {
+				// 그래프 모드: 자유 배치(위치만 저장) + 상단 독 위에 명시적으로 놓았을 때만 승격/강등 (5-P-10 5.1)
+				if (dropDock && node && dropDock !== node.promotion && isPromotionTransitionAllowed(node.promotion, dropDock)) {
+					await call(commands.setMemoryGraphPromotion(node.id, node.rev, dropDock), src);
+				} else {
+					await call(commands.updateMemoryGraphPosition(id, finalPos.x, finalPos.y), { ...src, silent: true });
+				}
+			} else {
+				// 보드(레인) 모드: X좌표 열로 승격/강등하되 금지 전이(shared/demoted -> candidate)는 사전 차단
+				await call(commands.updateMemoryGraphPosition(id, finalPos.x, finalPos.y), { ...src, silent: true });
+				if (node) {
+					const targetZone = promotionZoneAtX(finalPos.x + CARD_WIDTH / 2);
+					if (targetZone !== node.promotion) {
+						if (isPromotionTransitionAllowed(node.promotion, targetZone)) {
+							await call(commands.setMemoryGraphPromotion(node.id, node.rev, targetZone), src);
+						} else {
+							toasts.info($_("extraTools.mgCanvasForbiddenTransition"));
+						}
+					}
 				}
 			}
-			await onchanged();
+			await refreshBoth();
 		} finally {
 			const next = { ...dragOverrides };
 			delete next[id];
@@ -203,7 +295,7 @@
 		const ny = pos.y + dy;
 		dragOverrides = { ...dragOverrides, [node.id]: { x: nx, y: ny } };
 		await call(commands.updateMemoryGraphPosition(node.id, nx, ny), { ...src, silent: true });
-		await onchanged();
+		await refreshBoth();
 		const next = { ...dragOverrides };
 		delete next[node.id];
 		dragOverrides = next;
@@ -216,12 +308,12 @@
 		if (!fromId || fromId === targetId) return;
 		await call(commands.upsertMemoryGraphEdge(fromId, targetId, "user_linked", 1.0), src);
 		toasts.success($_("extraTools.mgCanvasEdgeCreated"));
-		await loadEdges();
+		await loadAll();
 	}
 
 	async function removeEdge(edgeId: string) {
 		await call(commands.deleteMemoryGraphEdge(edgeId), src);
-		await loadEdges();
+		await loadAll();
 	}
 
 	async function saveEdit(node: MemoryNode, content: string, keywords: string[]) {
@@ -233,42 +325,53 @@
 				keywords,
 				pinned: null,
 				locked: null,
+				updateValidity: false,
+				validFromReal: null,
+				validUntilReal: null,
+				validFromStory: null,
+				validUntilStory: null,
 			}),
 			src,
 		);
-		await onchanged();
+		await refreshBoth();
 	}
 
 	async function togglePin(node: MemoryNode) {
 		await call(commands.setMemoryGraphFlags(node.id, node.rev, !node.pinned, null), src);
-		await onchanged();
+		await refreshBoth();
 	}
 
 	async function toggleLock(node: MemoryNode) {
 		await call(commands.setMemoryGraphFlags(node.id, node.rev, null, !node.locked), src);
-		await onchanged();
+		await refreshBoth();
 	}
 
 	async function setPromotion(node: MemoryNode, target: PromotionState) {
 		await call(commands.setMemoryGraphPromotion(node.id, node.rev, target), src);
-		await onchanged();
+		// 보드 모드에서 버튼으로 승격 상태를 바꿨을 때 해당 열의 X좌표도 함께 맞춰 다음 미세 드래그 시 되돌림 방지 (5-P-10 5.1)
+		if (viewMode === "board") {
+			const band = PROMOTION_BANDS.find((b) => b.state === target);
+			const curPos = positions.get(node.id);
+			if (band && curPos) {
+				await call(commands.updateMemoryGraphPosition(node.id, band.columnX, curPos.y), { ...src, silent: true }).catch(() => {});
+			}
+		}
+		await refreshBoth();
 	}
 
 	async function deleteNode(node: MemoryNode) {
 		await call(commands.tombstoneMemoryGraphNode(node.id, node.rev), src);
-		await onchanged();
-		await loadEdges();
+		await refreshBoth();
 	}
 
 	async function acceptProposal(id: string) {
 		await call(commands.acceptMemoryGraphProposal(id), src);
-		await onchanged();
-		await loadEdges();
+		await refreshBoth();
 	}
 
 	async function rejectProposal(id: string) {
 		await call(commands.rejectMemoryGraphProposal(id), src);
-		await onchanged();
+		await refreshBoth();
 	}
 
 	async function rebuildIndex() {
@@ -292,16 +395,11 @@
 		return map[state];
 	}
 
-	function portal(node: HTMLElement) {
-		document.body.appendChild(node);
-		return { destroy: () => node.remove() };
+	function proposalKindLabel(kind: MemoryProposal["kind"]): string {
+		return kind === "contradicts" ? $_("extraTools.mgProposalKindContradicts") : $_("extraTools.mgProposalKindUpdates");
 	}
-</script>
 
-<svelte:window
-	onpointermove={onPointerMove}
-	onpointerup={onPointerUp}
-	onkeydown={(e) => {
+	function onKeydown(e: KeyboardEvent) {
 		if (e.key === "Escape") {
 			if (connectingFromId) {
 				connectingFromId = null;
@@ -309,17 +407,53 @@
 			} else {
 				onclose();
 			}
+			return;
 		}
-	}}
-/>
+		// 모달 포커스 트랩 (Q6)
+		if (e.key === "Tab" && dialogEl) {
+			const focusables = [...dialogEl.querySelectorAll<HTMLElement>("button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])")];
+			if (focusables.length === 0) return;
+			const first = focusables[0];
+			const last = focusables[focusables.length - 1];
+			if (e.shiftKey && document.activeElement === first) {
+				e.preventDefault();
+				last.focus();
+			} else if (!e.shiftKey && document.activeElement === last) {
+				e.preventDefault();
+				first.focus();
+			}
+		}
+	}
 
-<div use:portal class="canvas-backdrop" role="dialog" aria-modal="true" aria-label={$_("extraTools.mgCanvasTitle")}>
+	function portal(node: HTMLElement) {
+		document.body.appendChild(node);
+		return { destroy: () => node.remove() };
+	}
+</script>
+
+<svelte:window onpointermove={onPointerMove} onpointerup={onPointerUp} onpointercancel={onPointerUp} onkeydown={onKeydown} />
+
+<div use:portal bind:this={dialogEl} class="canvas-backdrop" role="dialog" aria-modal="true" aria-label={$_("extraTools.mgCanvasTitle")}>
 	<header class="canvas-bar">
 		<div class="bar-left">
 			<h3>{$_("extraTools.mgCanvasTitle")}</h3>
-			<span class="hint">{connectingFromId ? $_("extraTools.mgCanvasConnectingHint") : $_("extraTools.mgCanvasZoneHint")}</span>
+			<div class="mode-toggle" role="group" aria-label={$_("extraTools.mgCanvasModeAria")}>
+				<Button size="sm" variant={viewMode === "graph" ? "primary" : "ghost"} onclick={() => (viewMode = "graph")}>
+					<Network size={13} />{$_("extraTools.mgCanvasModeGraph")}
+				</Button>
+				<Button size="sm" variant={viewMode === "board" ? "primary" : "ghost"} onclick={() => (viewMode = "board")}>
+					<Columns3 size={13} />{$_("extraTools.mgCanvasModeBoard")}
+				</Button>
+			</div>
+			<span class="hint">
+				{connectingFromId
+					? $_("extraTools.mgCanvasConnectingHint")
+					: viewMode === "graph"
+						? $_("extraTools.mgCanvasGraphHint")
+						: $_("extraTools.mgCanvasZoneHint")}
+			</span>
 		</div>
-		<div class="bar-right">
+		<div class="bar-right" bind:this={closeBtnEl}>
 			{#if dotMode}<Badge tone="warning">{$_("extraTools.mgCanvasLodDot")}</Badge>{/if}
 			<span class="zoom-readout">{Math.round(cam.zoom * 100)}%</span>
 			<IconButton
@@ -356,21 +490,38 @@
 		onwheel={onWheel}
 		onpointerdown={startPan}
 	>
-		<div
-			class="world"
-			style:transform="translate({cam.panX}px, {cam.panY}px) scale({cam.zoom})"
-		>
-			<!-- 승격/강등 드롭 영역 배경 밴드 -->
-			{#each PROMOTION_BANDS as band (band.state)}
-				<div
-					class="promo-band"
-					data-zone={band.state}
-					style:left="{band.xMin}px"
-					style:width="{band.xMax - band.xMin}px"
-				>
-					<span class="band-title">{bandLabel(band.state)}</span>
-				</div>
-			{/each}
+		<!-- 그래프 모드 드래그 중 상단 명시적 승격/강등 드롭 독 (5-P-10 5.1) -->
+		{#if viewMode === "graph" && draggingNode}
+			<div class="promo-dock" role="region" aria-label={$_("extraTools.mgCanvasDockAria")}>
+				{#each (["shared", "local", "demoted"] as PromotionState[]) as zone (zone)}
+					<div
+						class="dock-slot"
+						class:active={dockHover === zone}
+						class:current={draggingNode.promotion === zone}
+						data-dock-zone={zone}
+					>
+						{bandLabel(zone)}
+					</div>
+				{/each}
+			</div>
+		{/if}
+
+		<div class="world" style:transform="translate({cam.panX}px, {cam.panY}px) scale({cam.zoom})">
+			<!-- 보드 모드일 때만 승격/강등 레인 밴드 표시 -->
+			{#if viewMode === "board"}
+				{#each PROMOTION_BANDS as band (band.state)}
+					<div
+						class="promo-band"
+						data-zone={band.state}
+						style:left="{band.xMin}px"
+						style:top="{bandBounds.top}px"
+						style:width="{band.xMax - band.xMin}px"
+						style:height="{bandBounds.height}px"
+					>
+						<span class="band-title" style:margin-top="{Math.max(16, -bandBounds.top + 16)}px">{bandLabel(band.state)}</span>
+					</div>
+				{/each}
+			{/if}
 
 			<!-- SVG 엣지 레이어 -->
 			<svg class="edge-layer" width="1" height="1" overflow="visible" aria-hidden="true">
@@ -380,28 +531,18 @@
 					{#if p1 && p2}
 						{@const c1 = cardCenter(p1)}
 						{@const c2 = cardCenter(p2)}
-						<path
-							class="edge-path"
-							data-kind={edge.kind}
-							d={edgeBezierPath(c1, c2)}
-						/>
+						<path class="edge-path" data-kind={edge.kind} d={edgeBezierPath(c1, c2)} />
 					{/if}
 				{/each}
 
 				{#each ghostCards as g (g.proposal.id)}
-					<path
-						class="edge-path ghost-edge"
-						d={edgeBezierPath(cardCenter(g.targetPos), cardCenter(g.pos))}
-					/>
+					<path class="edge-path ghost-edge" d={edgeBezierPath(cardCenter(g.targetPos), cardCenter(g.pos))} />
 				{/each}
 
 				{#if connectingFromId && pointerWorld}
 					{@const startPos = positions.get(connectingFromId)}
 					{#if startPos}
-						<path
-							class="edge-path preview-edge"
-							d={edgeBezierPath(cardCenter(startPos), pointerWorld)}
-						/>
+						<path class="edge-path preview-edge" d={edgeBezierPath(cardCenter(startPos), pointerWorld)} />
 					{/if}
 				{/if}
 			</svg>
@@ -418,7 +559,7 @@
 							type="button"
 							class="edge-del"
 							aria-label={$_("extraTools.mgCanvasDeleteEdgeAria")}
-							title={`${edge.kind}`}
+							title={edge.kind}
 							style:left="{(c1.x + c2.x) / 2 - 10}px"
 							style:top="{(c1.y + c2.y) / 2 - 10}px"
 							onpointerdown={(e) => e.stopPropagation()}
@@ -462,6 +603,7 @@
 					{#if pos}
 						<MemoryNodeCard
 							{node}
+							{conversationId}
 							x={pos.x}
 							y={pos.y}
 							selected={selectedId === node.id}
@@ -489,6 +631,7 @@
 
 				<!-- 잠긴 노드 대상 변경 제안 고스트 카드 -->
 				{#each ghostCards as g (g.proposal.id)}
+					<!-- svelte-ignore a11y_no_static_element_interactions -->
 					<div
 						class="ghost-card"
 						style:left="{g.pos.x}px"
@@ -498,7 +641,7 @@
 					>
 						<div class="ghost-head">
 							<Badge tone="warning">{$_("extraTools.mgCanvasGhostTitle")}</Badge>
-							<span class="ghost-kind">{g.proposal.kind}</span>
+							<span class="ghost-kind">{proposalKindLabel(g.proposal.kind)}</span>
 						</div>
 						<p class="ghost-text">{g.proposal.proposedContent}</p>
 						<div class="ghost-acts">
@@ -520,7 +663,7 @@
 	.canvas-backdrop {
 		position: fixed;
 		inset: 0;
-		z-index: 1100;
+		z-index: var(--z-viewer);
 		display: flex;
 		flex-direction: column;
 		background: var(--bg);
@@ -531,14 +674,15 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-3);
-		padding: 10px 16px;
+		padding: var(--space-2) var(--space-4);
 		border-bottom: 1px solid var(--border);
 		background: var(--surface);
 		flex-shrink: 0;
+		flex-wrap: wrap;
 	}
 	.bar-left {
 		display: flex;
-		align-items: baseline;
+		align-items: center;
 		gap: var(--space-3);
 		min-width: 0;
 	}
@@ -546,6 +690,14 @@
 		margin: 0;
 		font-size: var(--text-md);
 		white-space: nowrap;
+	}
+	.mode-toggle {
+		display: inline-flex;
+		gap: var(--space-1);
+		padding: 2px;
+		border-radius: var(--radius-sm);
+		background: var(--bg-sunken);
+		border: 1px solid var(--border);
 	}
 	.hint {
 		font-size: var(--text-xs);
@@ -557,7 +709,7 @@
 	.bar-right {
 		display: flex;
 		align-items: center;
-		gap: 6px;
+		gap: var(--space-1);
 		flex-shrink: 0;
 	}
 	.zoom-readout {
@@ -580,6 +732,40 @@
 	.stage:active {
 		cursor: grabbing;
 	}
+	.promo-dock {
+		position: absolute;
+		top: var(--space-3);
+		left: 50%;
+		transform: translateX(-50%);
+		z-index: var(--z-float);
+		display: flex;
+		gap: var(--space-2);
+		padding: var(--space-2);
+		border-radius: var(--radius-lg);
+		border: 1px solid var(--border-strong);
+		background: color-mix(in oklab, var(--surface) 88%, transparent);
+		backdrop-filter: blur(8px);
+		box-shadow: var(--shadow-md);
+	}
+	.dock-slot {
+		padding: var(--space-2) var(--space-4);
+		border-radius: var(--radius-md);
+		border: 1.5px dashed var(--border-strong);
+		font-size: var(--text-xs);
+		font-weight: 600;
+		color: var(--text-muted);
+		transition: background var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease);
+	}
+	.dock-slot.current {
+		border-style: solid;
+		opacity: 0.65;
+	}
+	.dock-slot.active {
+		border-style: solid;
+		border-color: var(--accent);
+		background: var(--accent-soft);
+		color: var(--accent-text);
+	}
 	.world {
 		position: absolute;
 		left: 0;
@@ -589,8 +775,6 @@
 	}
 	.promo-band {
 		position: absolute;
-		top: -1200px;
-		height: 3600px;
 		border-right: 1px dashed color-mix(in oklab, var(--border-strong) 55%, transparent);
 		pointer-events: none;
 	}
@@ -598,15 +782,15 @@
 		background: color-mix(in oklab, var(--accent) 4%, transparent);
 	}
 	.promo-band[data-zone="candidate"] {
-		background: color-mix(in oklab, var(--warning, #c98a1b) 4%, transparent);
+		background: color-mix(in oklab, var(--warning) 5%, transparent);
 	}
 	.band-title {
 		position: sticky;
-		top: 16px;
+		top: var(--space-4);
 		display: inline-block;
-		margin: 1216px 0 0 18px;
-		padding: 3px 10px;
-		border-radius: 999px;
+		margin-left: var(--space-4);
+		padding: var(--space-1) var(--space-3);
+		border-radius: var(--radius-full);
 		background: var(--surface);
 		border: 1px solid var(--border);
 		font-size: var(--text-xs);
@@ -633,11 +817,11 @@
 		stroke-dasharray: 6 4;
 	}
 	.edge-path[data-kind="contradicts"] {
-		stroke: var(--danger, #d9534f);
+		stroke: var(--danger);
 		stroke-dasharray: 5 4;
 	}
 	.edge-path.ghost-edge {
-		stroke: var(--warning, #c98a1b);
+		stroke: var(--warning);
 		stroke-dasharray: 4 4;
 	}
 	.edge-path.preview-edge {
@@ -647,13 +831,13 @@
 	}
 	.edge-del {
 		position: absolute;
-		width: 20px;
-		height: 20px;
-		border-radius: 999px;
+		width: var(--space-5);
+		height: var(--space-5);
+		border-radius: var(--radius-full);
 		border: 1px solid var(--border);
 		background: var(--surface);
 		color: var(--text-muted);
-		font-size: 12px;
+		font-size: var(--text-xs);
 		line-height: 1;
 		display: inline-flex;
 		align-items: center;
@@ -663,14 +847,14 @@
 	}
 	.edge-del:hover {
 		opacity: 1;
-		color: var(--danger, #d9534f);
-		border-color: var(--danger, #d9534f);
+		color: var(--danger);
+		border-color: var(--danger);
 	}
 	.lod-dot {
 		position: absolute;
-		width: 28px;
-		height: 28px;
-		border-radius: 999px;
+		width: var(--control-sm);
+		height: var(--control-sm);
+		border-radius: var(--radius-full);
 		border: 2px solid var(--surface);
 		background: var(--text-muted);
 		cursor: pointer;
@@ -680,7 +864,7 @@
 		background: var(--accent);
 	}
 	.lod-dot[data-promo="candidate"] {
-		background: var(--warning, #c98a1b);
+		background: var(--warning);
 	}
 	.lod-dot.pinned {
 		box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 45%, transparent);
@@ -689,11 +873,11 @@
 		position: absolute;
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
-		padding: 10px 12px;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-3);
 		border-radius: var(--radius-md);
-		border: 1.5px dashed var(--warning, #c98a1b);
-		background: color-mix(in oklab, var(--surface) 82%, transparent);
+		border: 1.5px dashed var(--warning);
+		background: color-mix(in oklab, var(--surface) 84%, transparent);
 		backdrop-filter: blur(4px);
 		box-shadow: var(--shadow-sm);
 	}
@@ -701,21 +885,21 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 6px;
+		gap: var(--space-2);
 	}
 	.ghost-kind {
-		font-size: 10px;
+		font-size: var(--text-xs);
 		color: var(--text-muted);
 	}
 	.ghost-text {
 		margin: 0;
 		font-size: var(--text-xs);
-		line-height: 1.45;
+		line-height: var(--leading-tight);
 		color: var(--text);
 	}
 	.ghost-acts {
 		display: flex;
 		justify-content: flex-end;
-		gap: 6px;
+		gap: var(--space-2);
 	}
 </style>

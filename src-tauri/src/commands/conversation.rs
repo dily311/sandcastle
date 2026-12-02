@@ -446,12 +446,23 @@ pub async fn update_message(app: tauri::AppHandle, state: State<'_, AppState>, i
 #[tauri::command]
 #[specta::specta]
 pub async fn update_message_swipe_id(app: tauri::AppHandle, state: State<'_, AppState>, id: String, swipe_id: i64) -> Result<()> {
+    let msg_opt = crate::db::chat_ui::get_message(&state.db, &id).await.ok();
     let mut meta = conversation::get_message_meta(&state.db, &id).await?.unwrap_or_default();
+    let active_content: Option<String> = meta
+        .get("swipes")
+        .and_then(|s| s.as_array())
+        .and_then(|arr| usize::try_from(swipe_id).ok().and_then(|idx| arr.get(idx)))
+        .and_then(|entry| entry.as_str().or_else(|| entry.get("content").and_then(serde_json::Value::as_str)))
+        .map(ToOwned::to_owned);
     if let Some(obj) = meta.as_object_mut() {
         obj.insert("swipeId".to_string(), serde_json::json!(swipe_id));
     }
     // 업데이트
     conversation::update_message_meta(&state.db, &id, meta).await?;
+    if let Some(msg) = msg_opt {
+        let text = active_content.as_deref().unwrap_or(&msg.content);
+        let _ = crate::service::memory_graph::sources::on_message_edited(&state.db, &msg.conversation_id, &id, text).await;
+    }
     memory_changed(&app, &state, &[id]).await;
 
     Ok(())

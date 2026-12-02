@@ -642,9 +642,9 @@ async fn enrich_context(
         None
     };
 
-    // 기억 그래프 정적 스냅샷 (5-P-3, ADR-042): 켜져 있을 때만 Tier 0 pinned + Tier 1 shared를 고정 순서로 주입
+    // 기억 그래프 정적 스냅샷 (5-P-3, 5-P-9, ADR-042): 켜져 있을 때만 Tier 0 pinned + Tier 1 shared를 고정 순서로 주입
     let (memory_static_hash, memory_static_ids) = if app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY_GRAPH)) {
-        match crate::service::memory_graph::static_block::get_or_build_static_snapshot(db, &conv.id).await {
+        match crate::service::memory_graph::static_block::get_or_build_static_snapshot_with_preset(db, &conv.id, preset_prompts).await {
             Ok(snap) => {
                 if let Some(block) = snap.block {
                     context.system_rules.push(block);
@@ -1632,9 +1632,12 @@ impl ChatManager {
         )
         .await?;
 
-        // 기억 그래프 동적 회상 (5-P-3, ADR-042): 켜져 있을 때 정적 블록 외 후보를 2단계 점수화 + 1-hop 확장 + MMR로 회상.
-        // 정적 기억 앞부분(Prefix Cache)을 깨지 않도록 현재 입력 직전 user 역할 턴으로 주입한다.
-        let mut memory_graph_used = false;
+        // 기억 그래프 동적 회상 (5-P-3, 5-P-7, 5-P-9, ADR-042):
+        // - 공용 build_query(직전 AI 답의 끝부분) + 공용 질의 임베딩 캐시(embed_query_for_turn) + 사용자 임계값(mg_cfg.thresholds)을 연결한다.
+        // - 재생성(Regenerate) 시 이전 회상 hits를 재사용해 중복 임베딩·recall_count 중복 증가를 막는다.
+        // - 정적 기억 앞부분(Prefix Cache)을 깨지 않도록 현재 입력 직전 user 역할 턴으로 주입한다.
+        let mut graph_used_tokens = 0usize;
+        let mut graph_recalled_msg_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
         let graph_recall_meta = if crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::MEMORY_GRAPH) {
             let query_input = match already_stored {
                 true => regex.apply(&input, RegexPlacement::UserInput, &[RegexTarget::Prompt], Some(0)),
@@ -1643,102 +1646,169 @@ impl ChatManager {
                     regex.apply(&stored, RegexPlacement::UserInput, &[RegexTarget::Prompt], Some(0))
                 }
             };
-            let last_assistant_tail: Option<String> = context
+            let last_assistant_raw: Option<String> = context
                 .history
                 .iter()
                 .rev()
                 .find(|h| h.role == "assistant" && h.source.is_none())
-                .map(|h| h.content.chars().take(300).collect());
-            let graph_query = match last_assistant_tail.as_deref() {
-                Some(tail) if !tail.trim().is_empty() && !query_input.trim().is_empty() => format!("{query_input}\n{tail}"),
-                Some(tail) if query_input.trim().is_empty() => tail.to_string(),
-                _ => query_input,
+                .map(|h| h.content.clone());
+
+            // 재생성/스와이프 시 이전 응답의 memoryGraphRecall.hits 재사용
+            let reuse_graph_hits: Option<Vec<crate::service::memory_graph::recall::GraphRecallHit>> = match (&kind, &target) {
+                (TurnKind::Regenerate { .. }, Some(t)) => t
+                    .meta
+                    .as_ref()
+                    .and_then(|m| m.pointer("/info/memoryGraphRecall/hits"))
+                    .and_then(|v| serde_json::from_value(v.clone()).ok()),
+                _ => None,
             };
-            let store = app.try_state::<Arc<crate::service::memory::store::MemoryStore>>();
-            let thresholds = crate::service::memory_graph::EmbeddingThresholds::default();
-            match crate::service::memory_graph::recall::recall_for_turn(
-                db,
-                store.as_deref().map(|s| s.as_ref()),
-                None,
-                None,
-                conversation_id,
-                &graph_query,
-                &memory_static_ids,
-                &thresholds,
-                crate::service::memory_graph::recall::DEFAULT_TOP_K,
-                crate::service::memory_graph::recall::DEFAULT_RECALL_BUDGET_TOKENS,
-            )
-            .await
-            {
-                Ok(out) => {
-                    if let Some(block) = out.block {
-                        memory_graph_used = true;
-                        context.history.push(crate::models::ai_service::HistoryItem {
-                            images: vec![],
-                            role: "user".into(),
-                            content: block,
-                            source: Some(crate::models::ai_service::PromptSource::of("memory_graph")),
-                        });
+
+            let (mg_cfg, mem_cfg) = app
+                .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+                .and_then(|s| s.0.lock().ok().map(|p| (p.memory_graph.clone(), p.memory.clone())))
+                .unwrap_or_default();
+
+            let built_query = crate::service::memory::recall::build_query(&query_input, last_assistant_raw.as_deref());
+            if reuse_graph_hits.is_none() && built_query.is_none() {
+                serde_json::to_value(&crate::service::memory_graph::recall::GraphRecallMeta {
+                    status: "skipped".into(),
+                    reason: Some("short".into()),
+                    hits: vec![],
+                    tokens: 0,
+                })
+                .ok()
+            } else {
+                let graph_query = built_query.unwrap_or(query_input);
+                let store = app.try_state::<Arc<crate::service::memory::store::MemoryStore>>();
+
+                // 임베딩 공급자가 설정되어 있고 memory.db에 해당 모델의 node_vectors가 있으면 질의 임베딩 계산 (캐시 공용)
+                let (mut resolved_model_key, mut resolved_query_vec): (Option<String>, Option<Vec<f32>>) = (None, None);
+                if reuse_graph_hits.is_none() {
+                    if let (Some(st), Ok(prof_id)) = (store.as_deref(), crate::service::memory::check_config(&mem_cfg)) {
+                        let ai = app.state::<Arc<AiService>>();
+                        let tasks = app.state::<Arc<crate::task::TaskManager>>();
+                        if let Ok(profile) = ai.load_profile(&prof_id).await {
+                            let mk = crate::service::memory::model_key(&profile, &mem_cfg);
+                            let has_vectors = match st.pool_if_exists().await {
+                                Ok(Some(pool)) => {
+                                    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM node_vectors WHERE model_key = ? AND kind = 'node' LIMIT 1")
+                                        .bind(&mk)
+                                        .fetch_one(&pool)
+                                        .await
+                                        .unwrap_or(0)
+                                        > 0
+                                }
+                                _ => false,
+                            };
+                            if has_vectors {
+                                if let Ok(vec) =
+                                    crate::service::memory::recall::embed_query_for_turn(&ai, &tasks, &mem_cfg, &prof_id, &mk, &graph_query, cancel).await
+                                {
+                                    resolved_model_key = Some(mk);
+                                    resolved_query_vec = Some(vec);
+                                }
+                            }
+                        }
                     }
-                    serde_json::to_value(&out.meta).ok()
                 }
-                Err(e) => {
-                    eprintln!("[memory_graph] 동적 회상 실패: {e}");
-                    None
+
+                match crate::service::memory_graph::recall::recall_for_turn_with_options(
+                    db,
+                    store.as_deref().map(|s| s.as_ref()),
+                    resolved_model_key.as_deref(),
+                    resolved_query_vec.as_deref(),
+                    conversation_id,
+                    &graph_query,
+                    &memory_static_ids,
+                    &mg_cfg.thresholds,
+                    crate::service::memory_graph::recall::DEFAULT_TOP_K,
+                    crate::service::memory_graph::recall::DEFAULT_RECALL_BUDGET_TOKENS,
+                    &preset_prompts,
+                    reuse_graph_hits.as_deref(),
+                )
+                .await
+                {
+                    Ok(out) => {
+                        if let Some(block) = out.block {
+                            graph_used_tokens = out.meta.tokens as usize;
+                            graph_recalled_msg_ids = out.recalled_source_message_ids;
+                            context.history.push(crate::models::ai_service::HistoryItem {
+                                images: vec![],
+                                role: "user".into(),
+                                content: block,
+                                source: Some(crate::models::ai_service::PromptSource::of("memory_graph")),
+                            });
+                        }
+                        serde_json::to_value(&out.meta).ok()
+                    }
+                    Err(e) => {
+                        eprintln!("[memory_graph] 동적 회상 실패: {e}");
+                        None
+                    }
                 }
             }
         } else {
             None
         };
 
-        // 지난 대화 떠올리기 (ADR-015): 기억 그래프가 이번 턴에 이미 회상 블록을 넣었으면 중복 주입을 피하기 위해 건너뛴다.
-        let recall_meta = match (memory_graph_used, recall_plan) {
-            (false, Some(plan)) => {
-                // 질의도 AI에게 보내는 글과 같게 저장용·프롬프트용 정규식을 거친다 (3-C-5-1)
-                let query_input = match already_stored {
-                    true => regex.apply(&input, RegexPlacement::UserInput, &[RegexTarget::Prompt], Some(0)),
-                    false => {
-                        let stored = regex.apply(&input, RegexPlacement::UserInput, &[RegexTarget::Stored], Some(0));
-                        regex.apply(&stored, RegexPlacement::UserInput, &[RegexTarget::Prompt], Some(0))
+        // 지난 대화 떠올리기 (ADR-015): 기억 그래프와 합산 예산 폴백 (5-P-7 2.1) —
+        // 그래프가 일부 토큰만 썼으면 남은 예산(>= 150) 안에서 원문 청크 폴백을 허용하되, 이미 회상된 노드의 근거 메시지는 제외한다.
+        let recall_meta = match recall_plan {
+            Some(plan) => {
+                let remaining_budget = (plan.cfg.recall_tokens as usize).saturating_sub(graph_used_tokens);
+                if graph_used_tokens > 0 && remaining_budget < 150 {
+                    None
+                } else {
+                    let query_input = match already_stored {
+                        true => regex.apply(&input, RegexPlacement::UserInput, &[RegexTarget::Prompt], Some(0)),
+                        false => {
+                            let stored = regex.apply(&input, RegexPlacement::UserInput, &[RegexTarget::Stored], Some(0));
+                            regex.apply(&stored, RegexPlacement::UserInput, &[RegexTarget::Prompt], Some(0))
+                        }
+                    };
+                    let query_tail = plan
+                        .last_assistant
+                        .as_deref()
+                        .map(|t| regex.apply(t, RegexPlacement::AiOutput, &[RegexTarget::Prompt], Some(1)));
+                    let (tasks, ai, store) = (
+                        app.state::<Arc<crate::task::TaskManager>>(),
+                        app.state::<Arc<AiService>>(),
+                        app.state::<Arc<crate::service::memory::store::MemoryStore>>(),
+                    );
+                    let mut cfg_eff = plan.cfg.clone();
+                    if graph_used_tokens > 0 {
+                        cfg_eff.recall_tokens = remaining_budget.max(100) as u32;
                     }
-                };
-                let query_tail = plan
-                    .last_assistant
-                    .as_deref()
-                    .map(|t| regex.apply(t, RegexPlacement::AiOutput, &[RegexTarget::Prompt], Some(1)));
-                let (tasks, ai, store) = (
-                    app.state::<Arc<crate::task::TaskManager>>(),
-                    app.state::<Arc<AiService>>(),
-                    app.state::<Arc<crate::service::memory::store::MemoryStore>>(),
-                );
-                let out = crate::service::memory::recall::recall(crate::service::memory::recall::RecallParams {
-                    db,
-                    store: &store,
-                    ai: &ai,
-                    tasks: &tasks,
-                    cfg: &plan.cfg,
-                    profile: &plan.profile,
-                    conversation_id,
-                    character_id: &conv.character_id,
-                    input: &query_input,
-                    last_assistant: query_tail.as_deref(),
-                    window_ids: &plan.window,
-                    reuse: plan.reuse.as_deref(),
-                    chat_cancel: cancel,
-                })
-                .await;
-                if let Some(block) = out.block {
-                    // user 역할로 현재 입력 바로 앞에 (system으로 넣으면 공급자에 따라 지시 권한이 생기거나 캐시 앞부분이 깨짐)
-                    context.history.push(crate::models::ai_service::HistoryItem {
-                        images: vec![],
-                        role: "user".into(),
-                        content: block,
-                        source: Some(crate::models::ai_service::PromptSource::of("recall")),
-                    });
+                    let mut exclude_window = plan.window.clone();
+                    exclude_window.extend(graph_recalled_msg_ids.iter().cloned());
+                    let out = crate::service::memory::recall::recall(crate::service::memory::recall::RecallParams {
+                        db,
+                        store: &store,
+                        ai: &ai,
+                        tasks: &tasks,
+                        cfg: &cfg_eff,
+                        profile: &plan.profile,
+                        conversation_id,
+                        character_id: &conv.character_id,
+                        input: &query_input,
+                        last_assistant: query_tail.as_deref(),
+                        window_ids: &exclude_window,
+                        reuse: plan.reuse.as_deref(),
+                        chat_cancel: cancel,
+                    })
+                    .await;
+                    if let Some(block) = out.block {
+                        context.history.push(crate::models::ai_service::HistoryItem {
+                            images: vec![],
+                            role: "user".into(),
+                            content: block,
+                            source: Some(crate::models::ai_service::PromptSource::of("recall")),
+                        });
+                    }
+                    serde_json::to_value(&out.meta).ok()
                 }
-                serde_json::to_value(&out.meta).ok()
             }
-            _ => None,
+            None => None,
         };
 
         // 이번 생성에만 붙이는 지시 (코어 "지시와 함께 다시 생성"): 입력 바로 앞에 user 역할로, 회상 블록 뒤. 저장하는 글에는 들어가지 않는다
@@ -2115,8 +2185,9 @@ impl ChatManager {
                 images: used_images,
             },
         );
-        // 쌓인 만큼이 되었으면 백그라운드로 요약 (켜져 있을 때만, 보내기를 늦추지 않음)
+        // 쌓인 만큼이 되었으면 백그라운드로 요약·기억 추출 (켜져 있을 때만, 보내기를 늦추지 않음)
         crate::service::summary::hooks::after_response(app, &conv, &api_profile_id, &preset_id);
+        crate::service::memory_graph::hooks::after_response(app, &conv, &api_profile_id, &preset_id);
         Ok(ChatTurn {
             user: user_msg,
             assistant: Some(assistant),
