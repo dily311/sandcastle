@@ -5,6 +5,7 @@ use super::*;
 
 fn cfg(max: u32, banned: bool, stuck: bool) -> RewriteSetting {
     RewriteSetting {
+        enabled: true,
         max_attempts: max,
         banned,
         banned_words: vec![],

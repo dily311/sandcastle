@@ -11,7 +11,7 @@ export type Route =
 	| { page: "images" }
 	| { page: "settings"; tab?: SettingsTab; /** 테마 편집: 파일 이름, 또는 "new" / "builtin:id"(복제해서 새로). API 편집: 연결 id 또는 "new" */ edit?: string };
 
-export type SettingsTab = "general" | "plugins" | "chat" | "phone" | "theme" | "shortcut" | "widget" | "api" | "preset" | "regex" | "lorebook" | "data" | "log" | "activity" | "budget" | "game" | "cg" | "translate" | "tts" | "imagegen" | "sync" | "community" | "lint" | "memory" | "summary" | "memory_graph" | "rewrite" | "ghostwrite" | "quickreply" | "schedule" | `community:${string}`;
+export type SettingsTab = "general" | "plugins" | "chat" | "phone" | "theme" | "shortcut" | "widget" | "api" | "preset" | "regex" | "lorebook" | "data" | "log" | "activity" | "budget" | "game" | "cg" | "translate" | "tts" | "imagegen" | "sync" | "community" | "lint" | "memory" | "ghostwrite" | "quickreply" | "schedule" | `community:${string}`;
 export type Page = Route["page"];
 
 const MAX = 100;

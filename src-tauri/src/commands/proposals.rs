@@ -21,12 +21,6 @@ pub async fn list_change_proposals(state: State<'_, AppState>, status: Option<St
     proposals::list(&state.db, status.as_deref()).await
 }
 
-/// 기다리는 제안 수
-#[tauri::command]
-#[specta::specta]
-pub async fn count_pending_proposals(state: State<'_, AppState>) -> Result<i64> {
-    proposals::pending_count(&state.db).await
-}
 
 /// 적용 (그 사이 원본이 바뀌었으면 거절)
 #[tauri::command]

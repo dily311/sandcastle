@@ -2,7 +2,7 @@
 	import { layout } from "$app/layout.svelte";
 	import { _ } from "svelte-i18n";
 	import type { Component } from "svelte";
-	import { Activity, ArrowLeftRight, BookOpen, Gamepad2, Images, AudioLines, Blocks, Database, ImagePlus, Keyboard, KeyRound, Languages, ListChecks, MemoryStick, Network, NotebookText, PenLine, CalendarClock, RefreshCw, Wallet, Zap, MessagesSquare, Music, Palette, Puzzle, Regex, ScrollText, Search, Settings2, SlidersHorizontal, Smartphone } from "@lucide/svelte";
+	import { Activity, ArrowLeftRight, BookOpen, Gamepad2, Images, AudioLines, Blocks, Database, ImagePlus, Keyboard, KeyRound, Languages, ListChecks, MemoryStick, PenLine, CalendarClock, Wallet, Zap, MessagesSquare, Music, Palette, Puzzle, Regex, ScrollText, Search, Settings2, SlidersHorizontal, Smartphone } from "@lucide/svelte";
 	import { Badge, Input } from "$shared/ui";
 	import { nav, type SettingsTab } from "$app/nav.svelte";
 	import { logs } from "$shared/stores/log.svelte";
@@ -35,9 +35,6 @@
 	import TranslateSection from "./TranslateSection.svelte";
 	import LintSection from "./LintSection.svelte";
 	import MemorySection from "./MemorySection.svelte";
-	import MemoryGraphSection from "./MemoryGraphSection.svelte";
-	import SummarySection from "./SummarySection.svelte";
-	import RewriteSection from "./RewriteSection.svelte";
 	import GhostSection from "./GhostSection.svelte";
 	import ScheduleSection from "./ScheduleSection.svelte";
 	import QuickReplySection from "./QuickReplySection.svelte";
@@ -110,14 +107,11 @@
 				{ id: "cg", label: $_("settings.tabs.cg"), icon: Images, keywords: $_("settings.extra.tabKeywords.cg"), view: CgSection, plugin: "chat.images" },
 				{ id: "phone", label: $_("settings.tabs.phone"), icon: Smartphone, keywords: $_("settings.extra.tabKeywords.phone"), view: PhoneSection, plugin: "phone" },
 				{ id: "translate", label: $_("settings.tabs.translate"), icon: Languages, keywords: $_("settings.extra.tabKeywords.translate"), view: TranslateSection, plugin: "translate" },
-				{ id: "lint", label: $_("settings.tabs.lint"), icon: ListChecks, keywords: $_("settings.extra.tabKeywords.lint"), view: LintSection, plugin: "lint" },
-				{ id: "memory", label: $_("settings.tabs.memory"), icon: MemoryStick, keywords: $_("settings.extra.tabKeywords.memory"), view: MemorySection, plugin: "memory" },
-				{ id: "memory_graph", label: $_("settings.tabs.memoryGraph"), icon: Network, keywords: $_("settings.extra.tabKeywords.memoryGraph"), view: MemoryGraphSection, plugin: "memory_graph" },
+				{ id: "lint", label: $_("settings.tabs.lint"), icon: ListChecks, keywords: `${$_("settings.extra.tabKeywords.lint")} ${$_("settings.extra.tabKeywords.rewrite")}`, view: LintSection, plugin: "lint" },
+				{ id: "memory", label: $_("settings.tabs.memoryAll"), icon: MemoryStick, keywords: `${$_("settings.extra.tabKeywords.memory")} ${$_("settings.extra.tabKeywords.memoryGraph")} ${$_("settings.extra.tabKeywords.summary")}`, view: MemorySection, props: { initialSub: edit }, plugin: ["memory", "memory_graph", "summary"] },
 				{ id: "ghostwrite", label: $_("settings.tabs.ghostwrite"), icon: PenLine, keywords: $_("settings.extra.tabKeywords.ghostwrite"), view: GhostSection, plugin: "ghostwrite" },
 				{ id: "schedule", label: $_("settings.tabs.schedule"), icon: CalendarClock, keywords: $_("settings.extra.tabKeywords.schedule"), view: ScheduleSection, plugin: "schedule" },
 				{ id: "quickreply", label: $_("settings.tabs.quickreply"), icon: Zap, keywords: $_("settings.extra.tabKeywords.quickreply"), view: QuickReplySection, plugin: "slash" },
-				{ id: "rewrite", label: $_("settings.tabs.rewrite"), icon: RefreshCw, keywords: $_("settings.extra.tabKeywords.rewrite"), view: RewriteSection, plugin: "rewrite" },
-				{ id: "summary", label: $_("settings.tabs.summary"), icon: NotebookText, keywords: $_("settings.extra.tabKeywords.summary"), view: SummarySection, plugin: "summary" },
 				{ id: "tts", label: $_("settings.tabs.tts"), icon: AudioLines, keywords: $_("settings.extra.tabKeywords.tts"), view: TtsSection, plugin: "tts" },
 				{ id: "imagegen", label: $_("settings.tabs.imagegen"), icon: ImagePlus, keywords: $_("settings.extra.tabKeywords.imagegen"), view: ImageGenSection, plugin: "imagegen" },
 				{ id: "widget", label: $_("settings.tabs.widget"), icon: Music, keywords: $_("settings.extra.tabKeywords.widget"), view: WidgetSection, plugin: "widget" },

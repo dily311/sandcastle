@@ -19,12 +19,30 @@
 
 	const GROUPS = $derived<{ title: string; ids: PluginId[] }[]>([
 		{ title: $_("corePlugins.groups.screen"), ids: ["phone", "schedule", "game", "widget"] },
-		{ title: $_("corePlugins.groups.chat"), ids: ["chat.images", "html", "regex", "lint", "rewrite", "status"] },
+		{ title: $_("corePlugins.groups.chat"), ids: ["chat.images", "html", "regex", "lint", "status"] },
 		{ title: $_("corePlugins.groups.ai"), ids: ["translate", "tts", "imagegen", "memory", "summary", "memory_graph", "ghostwrite", "slash"] },
 		{ title: $_("corePlugins.groups.data"), ids: ["sync"] },
 	]);
 	/** 세부 설정 탭이 있는 플러그인 */
-	const TAB: Partial<Record<PluginId, SettingsTab>> = { phone: "phone", game: "game", "chat.images": "cg", widget: "widget", regex: "regex", translate: "translate", tts: "tts", imagegen: "imagegen", sync: "sync", community: "community", lint: "lint", memory: "memory", summary: "summary", memory_graph: "memory_graph", rewrite: "rewrite", ghostwrite: "ghostwrite", slash: "quickreply", schedule: "schedule" };
+	const TAB: Partial<Record<PluginId, { tab: SettingsTab; edit?: string }>> = {
+		phone: { tab: "phone" },
+		game: { tab: "game" },
+		"chat.images": { tab: "cg" },
+		widget: { tab: "widget" },
+		regex: { tab: "regex" },
+		translate: { tab: "translate" },
+		tts: { tab: "tts" },
+		imagegen: { tab: "imagegen" },
+		sync: { tab: "sync" },
+		community: { tab: "community" },
+		lint: { tab: "lint" },
+		memory: { tab: "memory", edit: "search" },
+		summary: { tab: "memory", edit: "summary" },
+		memory_graph: { tab: "memory", edit: "graph" },
+		ghostwrite: { tab: "ghostwrite" },
+		slash: { tab: "quickreply" },
+		schedule: { tab: "schedule" },
+	};
 	const byId = (id: string) => plugins.list.find((p) => p.id === id);
 	/** 별도 화면에서 켜고 끄는 코어 플러그인 (community=설정 앱 그룹) */
 	const SEPARATE_UI_IDS = new Set<string>(["community"]);
@@ -44,7 +62,7 @@
 					{@const loc = localizeCorePlugin(p)}
 					<Row label={loc.name} desc={loc.description} nowrap>
 						{#if p.desktopOnly && layout.mobile}<Badge>{$_("corePlugins.desktopOnly")}</Badge>{/if}
-						{#if tab && p.enabled}<IconButton label="{loc.name} {$_('nav.settings')}" size="sm" onclick={() => nav.go({ page: "settings", tab })}><Settings2 /></IconButton>{/if}
+						{#if tab && p.enabled}<IconButton label="{loc.name} {$_('nav.settings')}" size="sm" onclick={() => nav.go({ page: "settings", tab: tab.tab, edit: tab.edit })}><Settings2 /></IconButton>{/if}
 						<Switch checked={p.enabled} label={loc.name} hideLabel disabled={p.desktopOnly && layout.mobile} onchange={(v) => plugins.set(id, v)} />
 					</Row>
 				{/if}
@@ -59,7 +77,7 @@
 				{@const loc = localizeCorePlugin(p)}
 				<Row label={loc.name} desc={loc.description} nowrap>
 					{#if p.desktopOnly && layout.mobile}<Badge>{$_("corePlugins.desktopOnly")}</Badge>{/if}
-					{#if tab && p.enabled}<IconButton label="{loc.name} {$_('nav.settings')}" size="sm" onclick={() => nav.go({ page: "settings", tab })}><Settings2 /></IconButton>{/if}
+					{#if tab && p.enabled}<IconButton label="{loc.name} {$_('nav.settings')}" size="sm" onclick={() => nav.go({ page: "settings", tab: tab.tab, edit: tab.edit })}><Settings2 /></IconButton>{/if}
 					<Switch checked={p.enabled} label={loc.name} hideLabel disabled={p.desktopOnly && layout.mobile} onchange={(v) => plugins.set(id, v)} />
 				</Row>
 			{/each}

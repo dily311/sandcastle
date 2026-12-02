@@ -1,11 +1,9 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
-	// 폰 화면의 오른쪽 패널
-	// - 대화방이면 대화 화면과 같은 공통 탭(대화 설정 · 컨텍스트·프리셋 · 분기)을 ChatPanel로 그대로
-	// - 대화방 밖(5-M-8): 개요 = 폰 주인·새 채팅방 기본값, 컨텍스트 = 폰 기본 프리셋의 블록 — 폰에 들어오면 늘 보임
-	// - '정보' 탭: 상대 카드와 폰 설정
-	import { ExternalLink } from "@lucide/svelte";
-	import { Avatar, Button, ProfilePicker, type ProfileOption } from "$shared/ui";
+	// 폰 화면의 오른쪽 패널 (Q4-A: 중복되던 '정보' 탭 제거 — 상세 설정은 앱 설정 > 폰으로 일원화)
+	// - 대화방이면 대화 화면과 같은 공통 탭(대화 설정 · 컨텍스트·프리셋 · 분기 등)을 ChatPanel로 그대로
+	// - 대화방 밖(5-M-8): 개요 = 폰 주인·새 채팅방 기본값, 컨텍스트 = 폰 기본 프리셋의 블록
+	import { ProfilePicker, type ProfileOption } from "$shared/ui";
 	import PresetInline from "$features/settings/PresetInline.svelte";
 	import { current } from "$features/settings/pluginSettingForm.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
@@ -15,11 +13,8 @@
 	import ChatPanel from "$features/character/ChatPanel.svelte";
 	import type { ChatBookmark } from "$features/character/bookmarks";
 	import { metaOf, type ChatSession } from "$features/character/session.svelte";
-	import { fileSrc } from "$shared/ipc/file";
-	import { nav } from "$app/nav.svelte";
 	import { library, type Conversation } from "$features/character/library.svelte";
 	import { lookup, phone, type Who } from "./phone.svelte";
-	import PhoneSettings from "./PhoneSettings.svelte";
 	import ScheduleCard from "./ScheduleCard.svelte";
 
 	let {
@@ -53,15 +48,6 @@
 
 	// 방은 열 때의 사본일 수 있으니 목록의 최신 대화를 씀 (meta 저장이 바로 보이게)
 	const conv = $derived(room ? (library.conversation(room.id) ?? room) : null);
-	const contact = $derived(conv ? lookup(phone.contactOf(conv)) : null);
-	const status = $derived(
-		contact ? (phone.contacts.find((c) => c.contactKind === contact.kind && c.contactId === contact.id)?.status ?? "") : "",
-	);
-
-	function openPage(w: Who) {
-		void nav.go(w.kind === "persona" ? { page: "persona", personaId: w.id } : { page: "character", charId: w.id });
-	}
-	const kindLabel = (k: string) => (k === "persona" ? $_("phoneExtra.kindPersona") : $_("phoneExtra.kindChar"));
 
 	// 폰에서의 "나" = 폰 주인. 페르소나(내 폰)와 캐릭터(그 캐릭터의 폰)를 한 목록에서 고른다
 	const ownerOptions = $derived<ProfileOption[]>([
@@ -115,7 +101,7 @@
 			<PresetInline presetId={defaultPreset} />
 		</section>
 	</div>
-{:else if shared.has(panel.tab)}
+{:else}
 	<!-- 대화방 밖 (5-M-8): 폰 개요 — 폰 주인과 새 채팅방 기본값 -->
 	<div class="panel-body">
 		<section>
@@ -127,26 +113,6 @@
 			<PhoneDefaults onpreset={() => (panel.tab = "context")} />
 		</section>
 	</div>
-{:else}
-<div class="panel-body">
-		{#if conv && contact}
-			<section>
-				<h4>{$_("phoneExtra.partnerHeading")}</h4>
-				<div class="card">
-					<Avatar name={contact.name} src={fileSrc(contact.avatar)} fit={contact.avatarFit} color={contact.color} size={56} />
-					<div class="who">
-						<b>{contact.name}</b>
-						<small>{kindLabel(contact.kind)}{status ? ` · ${status}` : ""}</small>
-					</div>
-					<Button size="sm" variant="ghost" onclick={() => openPage(contact)}>{#snippet icon()}<ExternalLink />{/snippet}{$_("phoneExtra.openBtn")}</Button>
-				</div>
-			</section>
-
-		{/if}
-
-		<!-- 설정 > 폰과 같은 설정 -->
-		<PhoneSettings />
-</div>
 {/if}
 
 <style>
@@ -157,30 +123,6 @@
 	.preset-edit :global(.row:not(.stacked)) {
 		flex-wrap: wrap;
 		gap: var(--space-2);
-	}
-	.card {
-		display: flex;
-		align-items: center;
-		gap: var(--space-3);
-		padding: var(--space-3);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
-		background: var(--surface);
-	}
-	.who {
-		display: flex;
-		flex-direction: column;
-		flex: 1;
-		min-width: 0;
-		line-height: 1.35;
-		font-size: var(--text-sm);
-	}
-	.who small {
-		color: var(--text-muted);
-		font-size: var(--text-xs);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.hint {
 		margin: 0;

@@ -1,5 +1,5 @@
 <script lang="ts">
-	// 설정 > 폰: 폰 화면 오른쪽 패널의 정보 탭과 같은 설정 (PhoneSettings)
+	// 설정 > 폰: 프롬프트·연동을 포함한 폰 상세 설정 (PhoneSettings)
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { phone } from "$features/phone/phone.svelte";

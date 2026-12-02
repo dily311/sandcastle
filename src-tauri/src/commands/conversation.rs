@@ -72,12 +72,6 @@ pub async fn create_conversation(state: State<'_, AppState>, mut input: Conversa
     Ok(conversation)
 }
 
-#[tauri::command]
-#[specta::specta]
-pub async fn touch_conversation(state: State<'_, AppState>, id: String) -> Result<i64> {
-    let result = conversation::touch_conversation(&state.db, &id).await?;
-    Ok(result)
-}
 
 #[tauri::command]
 #[specta::specta]
@@ -96,12 +90,6 @@ pub async fn get_all_characters(state: State<'_, AppState>) -> Result<Vec<Charac
     Ok(conversation::get_all_characters(&state.db).await?)
 }
 
-#[tauri::command]
-#[specta::specta]
-pub async fn get_list_characters(state: State<'_, AppState>) -> Result<Vec<CharacterOption>> {
-    let rows = conversation::get_list_characters(&state.db).await?;
-    Ok(rows)
-}
 
 #[tauri::command]
 #[specta::specta]
@@ -538,56 +526,8 @@ pub async fn update_message(app: tauri::AppHandle, state: State<'_, AppState>, i
     Ok(())
 }
 
-#[tauri::command]
-#[specta::specta]
-pub async fn update_message_swipe_id(app: tauri::AppHandle, state: State<'_, AppState>, id: String, swipe_id: i64) -> Result<()> {
-    let msg_opt = crate::db::chat_ui::get_message(&state.db, &id).await.ok();
-    let mut meta = conversation::get_message_meta(&state.db, &id).await?.unwrap_or_default();
-    let active_content: Option<String> = meta
-        .get("swipes")
-        .and_then(|s| s.as_array())
-        .and_then(|arr| usize::try_from(swipe_id).ok().and_then(|idx| arr.get(idx)))
-        .and_then(|entry| entry.as_str().or_else(|| entry.get("content").and_then(serde_json::Value::as_str)))
-        .map(ToOwned::to_owned);
-    if let Some(obj) = meta.as_object_mut() {
-        obj.insert("swipeId".to_string(), serde_json::json!(swipe_id));
-    }
-    // 업데이트
-    conversation::update_message_meta(&state.db, &id, meta).await?;
-    if let Some(msg) = msg_opt {
-        let text = active_content.as_deref().unwrap_or(&msg.content);
-        let _ = crate::service::memory_graph::sources::on_message_edited(&state.db, &msg.conversation_id, &id, text).await;
-    }
-    memory_changed(&app, &state, &[id]).await;
 
-    Ok(())
-}
 
-#[tauri::command]
-#[specta::specta]
-pub async fn update_message_content(app: tauri::AppHandle, state: State<'_, AppState>, id: String, content: String) -> Result<()> {
-    let old = crate::db::chat_ui::get_message(&state.db, &id).await.ok();
-    let result = conversation::update_message_content(&state.db, &id, &content).await?;
-    if !result {
-        return Err(AppError::not_found(format!("메시지를 찾을 수 없습니다: {id}")));
-    }
-    if let Some(old) = old {
-        let _ = crate::service::memory_graph::sources::on_message_edited(&state.db, &old.conversation_id, &id, &content).await;
-    }
-    memory_changed(&app, &state, &[id]).await;
-    Ok(())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn update_message_meta(app: tauri::AppHandle, state: State<'_, AppState>, id: String, meta: serde_json::Value) -> Result<()> {
-    let result = conversation::update_message_meta(&state.db, &id, meta).await?;
-    if !result {
-        return Err(AppError::not_found(format!("메시지를 찾을 수 없습니다: {id}")));
-    }
-    memory_changed(&app, &state, &[id]).await;
-    Ok(())
-}
 
 #[tauri::command]
 #[specta::specta]

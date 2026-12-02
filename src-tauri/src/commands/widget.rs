@@ -26,33 +26,11 @@ use crate::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::AutoLaunchManager;
 use tauri_plugin_store::StoreExt;
 
-// =======================================
-// 위젯 윈도우 열기
-// =======================================
-#[tauri::command]
-#[specta::specta]
-pub async fn open_widget(app: AppHandle, state: State<'_, MouseTrackerState>) -> Result<(), AppError> {
-    // 하위 기능이 모두 꺼져 있으면 빈 창을 띄우지 않는다
-    let wanted = app
-        .try_state::<crate::sys::settings::SettingsState<crate::models::settings::FeatureSetting>>()
-        .and_then(|s| s.0.lock().ok().map(|f| f.widget_window_wanted()))
-        .unwrap_or(true);
-    if wanted {
-        WidgetManager::open_widget(&app, &state)?;
-    }
-    Ok(())
-}
 
-#[tauri::command]
-#[specta::specta]
-pub async fn close_widget(app: AppHandle, state: State<'_, MouseTrackerState>) -> Result<(), AppError> {
-    WidgetManager::close_widget(&app, &state)?;
-    Ok(())
-}
 
 #[tauri::command]
 #[specta::specta]
@@ -61,13 +39,6 @@ pub async fn toggle_widget(app: AppHandle, state: State<'_, MouseTrackerState>) 
     Ok(())
 }
 
-// ignore 값을 받아서 해당 앱 윈도우를 무시하게 하거나 클릭될 수 있게 하는 함수
-#[tauri::command]
-#[specta::specta]
-pub async fn toggle_ignore_cursor(window: tauri::Window, ignore: bool) -> Result<(), AppError> {
-    window.set_ignore_cursor_events(ignore)?;
-    Ok(())
-}
 
 // =======================================
 // 자동시작 설정
@@ -109,23 +80,7 @@ pub fn update_interactive_regions(upserts: Vec<InteractiveRegion>, removed: Vec<
     Ok(())
 }
 
-#[tauri::command]
-#[specta::specta]
-pub fn remove_interactive_regions(ids: Vec<String>, state: State<WidgetInteractionState>) -> Result<(), AppError> {
-    let mut regions = state.regions.lock().unwrap();
 
-    for id in ids {
-        regions.remove(&id);
-    }
-    Ok(())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn set_widget_click_through(window: WebviewWindow, enabled: bool) -> Result<(), AppError> {
-    window.set_ignore_cursor_events(enabled)?;
-    Ok(())
-}
 
 // =======================================
 // 음악 플레이어
@@ -251,15 +206,6 @@ pub async fn set_album_art(app: AppHandle, file_path: String, img_path: String) 
     music::set_album_art(file_path, img_path, &cache_dir).await
 }
 
-#[tauri::command]
-#[specta::specta]
-pub async fn filter_existing_paths(paths: Vec<String>) -> Result<Vec<String>, AppError> {
-    let existing = paths
-        .into_iter()
-        .filter(|p| Path::new(p).is_file()) // exists() 대신 is_file()로 폴더는 제외
-        .collect();
-    Ok(existing)
-}
 
 // =======================================
 // 시메지 (마스코트)

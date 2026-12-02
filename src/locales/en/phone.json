@@ -168,6 +168,9 @@
 		"panelPhoneHeading": "Phone"
 	},
 	"phoneExtra": {
+		"advancedSettingsHeading": "Advanced Settings & Prompts",
+		"advancedSettingsHint": "Reply behavior, proactive texts, chat linking, SNS, and prompt templates are managed in App Settings > Phone.",
+		"openAppSettingsBtn": "Open App Settings > Phone",
 		"kindPersona": "Persona",
 		"kindChar": "Character",
 		"ownerPersonaGroup": "My Persona's Phone",

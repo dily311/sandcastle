@@ -41,8 +41,6 @@ pub mod id {
     pub const SUMMARY: &str = "summary";
     /// 구조화 기억 그래프 (5-P, ADR-042) — memory·summary와 무종속
     pub const MEMORY_GRAPH: &str = "memory_graph";
-    /// 자동 재생성 (3-B-4, ADR-017): linter가 찾은 문제로 응답을 새 스와이프로 다시 만듦
-    pub const REWRITE: &str = "rewrite";
     /// 대필 (5-D, ADR-018): 초안을 AI가 내 말투의 대사로 써 입력칸에 채움
     pub const GHOSTWRITE: &str = "ghostwrite";
     /// 슬래시 커맨드·빠른 답장 (5-E-20-5, ADR-025)
@@ -150,7 +148,7 @@ const CATALOG: &[Def] = &[
     Def {
         id: id::LINT,
         name: "메시지 linter",
-        description: "AI 응답이 저장될 때 닫히지 않은 태그·따옴표, 반복, 내 대사 대신 쓰기, 금지어, 길이를 검사 (요금 없음, 고치면 원문 보존)",
+        description: "AI 응답의 닫히지 않은 태그·따옴표, 반복, 대사 대신 쓰기, 금지어, 길이 검사 및 자동 재생성(유료 옵션)",
         default_enabled: false,
         desktop_only: false,
     },
@@ -172,13 +170,6 @@ const CATALOG: &[Def] = &[
         id: id::MEMORY_GRAPH,
         name: "기억 그래프",
         description: "사실·관계·약속·선호를 구조화 노드로 관리하고 모드 간 승격·공유 (memory·summary와 독립 동작, 기본 꺼짐)",
-        default_enabled: false,
-        desktop_only: false,
-    },
-    Def {
-        id: id::REWRITE,
-        name: "자동 재생성",
-        description: "linter가 금지어·단어 반복 오류를 찾으면 응답을 새 스와이프로 다시 만듦 (원본은 남음). 켜면 걸릴 때마다 응답 하나의 요금이 더 듦",
         default_enabled: false,
         desktop_only: false,
     },

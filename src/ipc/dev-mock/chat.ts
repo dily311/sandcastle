@@ -173,7 +173,7 @@ let pluginSetting = {
 			modelPath: null as string | null,
 		},
 	},
-	rewrite: { maxAttempts: 1, banned: true, stuck: true },
+	rewrite: { enabled: false, maxAttempts: 1, banned: true, bannedWords: [] as string[], stuck: true },
 	ghost: { apiProfileId: null as string | null, length: "medium", guide: "", sendWithoutDraft: false },
 	lint: { unclosed: "report", repeat: "report", stuck: "report", impersonate: "report", banned: "off", bannedWords: [] as string[], length: "off", minChars: 0, maxChars: 0 },
 	status: { aiVars: false },

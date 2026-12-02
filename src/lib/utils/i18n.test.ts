@@ -26,9 +26,9 @@ const LOCALE_MODULES = import.meta.glob("/src/locales/*/*.json", { eager: true, 
 	Record<string, unknown>
 >;
 
-// 소스 파일 원문 (테스트·시안·가짜 백엔드 제외)
+// 소스 파일 원문 (테스트·가짜 백엔드 제외)
 const SOURCES = import.meta.glob(
-	["/src/**/*.svelte", "/src/**/*.ts", "!/src/**/*.test.ts", "!/src/ipc/dev-mock/**", "!/src/design-preview/**"],
+	["/src/**/*.svelte", "/src/**/*.ts", "!/src/**/*.test.ts", "!/src/ipc/dev-mock/**"],
 	{ query: "?raw", import: "default", eager: true },
 ) as Record<string, string>;
 

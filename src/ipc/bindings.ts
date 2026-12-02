@@ -42,13 +42,11 @@ export const commands = {
 	getConvSettings: (options?: InvokeOptions) => __TAURI_INVOKE<ConvSettings_Serialize>("get_conv_settings", undefined, options),
 	setSystemDefaultPersona: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_system_default_persona", { id }, options),
 	getThemeList: (options?: InvokeOptions) => __TAURI_INVOKE<CssThemeMeta_Serialize[]>("get_theme_list", undefined, options),
-	loadThemeContent: (filename: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("load_theme_content", { filename }, options),
 	loadTheme: (filename: string, options?: InvokeOptions) => __TAURI_INVOKE<CssTheme_Serialize>("load_theme", { filename }, options),
 	saveTheme: (filename: string, content: CssTheme_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_theme", { filename, content }, options),
 	deleteTheme: (filename: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_theme", { filename }, options),
 	getModels: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("get_models", { profileId }, options),
 	/**  연결(형식·주소·모델)로 되는 것: 임베딩·도구 호출·구조화 출력. 요청을 보내지 않는 순수 계산이라 저장 전에도 부를 수 있다 (3-A-4) */
-	getAiCapabilities: (formatType: string, baseUrl: string, model: string, options?: InvokeOptions) => __TAURI_INVOKE<AiCapabilities>("get_ai_capabilities", { formatType, baseUrl, model }, options),
 	/**
 	 *  연결 확인: 짧은 메시지("Hi") 하나를 보내고 받은 답을 돌려준다 (저장하지 않음).
 	 *  `model`을 주면 그 모델로 일시 테스트하고, 없으면 프로필 기본 모델 → 모델 목록 조회 순으로 확인한다.
@@ -151,7 +149,6 @@ export const commands = {
 	/**  받은 넘어가기 요약 고치기 (빈 글이면 지움). 고친 대화를 돌려준다 */
 	setPhoneHandoff: (conversationId: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_handoff", { conversationId, text }, options),
 	/**  지금 이어진 상대 대화 (옵션이 꺼졌거나 상대가 지워졌으면 null) */
-	getPhoneLinkPartner: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize | null>("get_phone_link_partner", { conversationId }, options),
 	/**  이 AI 메시지를 만들 때 실제로 보낸 프롬프트 (없으면 null: 가져온 메시지, 취소된 응답 등) */
 	getMessagePrompt: (messageId: string, options?: InvokeOptions) => __TAURI_INVOKE<PromptMessage_Serialize | null>("get_message_prompt", { messageId }, options),
 	listConversationFolders: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ConversationFolder[]>("list_conversation_folders", { characterId }, options),
@@ -266,7 +263,6 @@ export const commands = {
 	 *  대화 문맥으로 텍스트에 정규식 적용.
 	 *  프론트는 주로 화면 표시용(target = display)으로 쓴다. 저장/프롬프트용 치환은 백엔드가 알아서 한다.
 	 */
-	applyRegex: (conversationId: string, text: string, placement: RegexPlacement, target: RegexTarget, depth: number | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("apply_regex", { conversationId, text, placement, target, depth }, options),
 	listCharacterImages: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<CharacterImage_Serialize[]>("list_character_images", { characterId }, options),
 	/**
 	 *  사용자가 파일 대화상자로 고른 이미지들을 캐릭터에 추가.
@@ -419,11 +415,8 @@ export const commands = {
 	/**  캔버스 노드 월드 좌표 저장 (`rev`·정적 캐시 불변, 5-P-5) */
 	updateMemoryGraphPosition: (nodeId: string, canvasX: number | null, canvasY: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_memory_graph_position", { nodeId, canvasX, canvasY }, options),
 	/**  `phone.sns` 사용자 개입 이벤트 배치 요약 추출 (AI 전용 피드 자기강화 차단, 5-P-6) */
-	extractSnsMemoryGraph: (characterId: string, personaId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsExtractReport>("extract_sns_memory_graph", { characterId, personaId }, options),
 	/**  `game` 세션 `game_journal` 규칙 기반 멱등 기억 추출 (0원, LLM 미호출, 5-P-6) */
-	syncGameMemoryGraph: (sessionId: string, characterId: string, personaId: string, options?: InvokeOptions) => __TAURI_INVOKE<GameExtractReport>("sync_game_memory_graph", { sessionId, characterId, personaId }, options),
 	/**  온디바이스 로컬 임베딩 준비 상태 점검 (fp16 금지·RAM 가드·약관 동의·모델 파일 존재 확인, 5-P-6) */
-	getLocalEmbeddingStatus: (options?: InvokeOptions) => __TAURI_INVOKE<LocalEmbedStatus_Serialize>("get_local_embedding_status", undefined, options),
 	/**  초안(없을 수 있음)으로 사용자의 다음 대사를 쓴다. 쓰는 동안 글 조각을 `on_event`로 흘려보내고, 끝나면 정리한 글을 돌려준다. */
 	ghostwrite: (conversationId: string, brief: string | null, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<string>("ghostwrite", { conversationId, brief, onEvent }, options),
 	/**  진행 중인 대필 멈추기 (받은 데까지는 화면이 이미 입력칸에 가지고 있다). 멈출 게 있었으면 true */
@@ -451,7 +444,6 @@ export const commands = {
 	/**  제안 목록 (새것부터). status: pending / applied / rejected / reverted, 비우면 전부 */
 	listChangeProposals: (status: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ChangeProposal_Serialize[]>("list_change_proposals", { status }, options),
 	/**  기다리는 제안 수 */
-	countPendingProposals: (options?: InvokeOptions) => __TAURI_INVOKE<number>("count_pending_proposals", undefined, options),
 	/**  적용 (그 사이 원본이 바뀌었으면 거절) */
 	applyChangeProposal: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<ChangeProposal_Serialize>("apply_change_proposal", { id }, options),
 	rejectChangeProposal: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<ChangeProposal_Serialize>("reject_change_proposal", { id }, options),
@@ -535,15 +527,12 @@ export const commands = {
 	/**  프리셋과 블록을 한 번에 저장. `blocks` 순서가 실행 순서가 되고, 목록에 없는 기존 블록은 지워진다. */
 	savePromptPreset: (preset: PromptPresetsInput_Deserialize, blocks: PromptBlocksInput_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<PromptPresetDetail_Serialize>("save_prompt_preset", { preset, blocks }, options),
 	deletePromptPreset: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<TrashItem>("delete_prompt_preset", { id }, options),
-	getApiProfile: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<ApiProfiles_Serialize>("get_api_profile", { id }, options),
 	getAllApiProfile: (options?: InvokeOptions) => __TAURI_INVOKE<ApiProfiles_Serialize[]>("get_all_api_profile", undefined, options),
 	createApiProfile: (input: ApiProfilesInput, apiKey: string, options?: InvokeOptions) => __TAURI_INVOKE<ApiProfiles_Serialize>("create_api_profile", { input, apiKey }, options),
 	updateApiProfile: (id: string, input: ApiProfilesInput, apiKey: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_api_profile", { id, input, apiKey }, options),
 	/**  직접 입력한 모델 이름을 이 프로필의 "내가 추가한 모델"로 남긴다. 바뀐 목록을 돌려준다 */
 	addApiProfileModel: (id: string, model: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("add_api_profile_model", { id, model }, options),
-	removeApiProfileModel: (id: string, model: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("remove_api_profile_model", { id, model }, options),
 	deleteApiProfile: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_api_profile", { id }, options),
-	setApiKey: (profileId: string, apiKey: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_api_key", { profileId, apiKey }, options),
 	deleteApiKey: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_api_key", { profileId }, options),
 	hasApiKey: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("has_api_key", { profileId }, options),
 	/**  Vertex AI 키의 공개 메타정보(프로젝트 ID·지역·서비스 계정 이메일)만 돌려준다 (비밀키는 절대 노출하지 않음) */
@@ -588,7 +577,6 @@ export const commands = {
 	copyGameToCharacter: (gameId: string, sessionId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<GameCopy_Serialize>("copy_game_to_character", { gameId, sessionId }, options),
 	toggleFavoriteCharacter: (id: string, isFavorite: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("toggle_favorite_character", { id, isFavorite }, options),
 	deleteCharacter: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<TrashItem>("delete_character", { id }, options),
-	getListCharacters: (options?: InvokeOptions) => __TAURI_INVOKE<CharacterOption[]>("get_list_characters", undefined, options),
 	getAllPersonas: (options?: InvokeOptions) => __TAURI_INVOKE<Persona_Serialize[]>("get_all_personas", undefined, options),
 	createPersona: (input: PersonaInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Persona_Serialize>("create_persona", { input }, options),
 	updatePersona: (id: string, input: PersonaInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_persona", { id, input }, options),
@@ -627,14 +615,10 @@ export const commands = {
 	getAllConversations: (options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize[]>("get_all_conversations", undefined, options),
 	getConversation: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("get_conversation", { id }, options),
 	createConversation: (input: ConversationInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("create_conversation", { input }, options),
-	touchConversation: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("touch_conversation", { id }, options),
 	deleteConversation: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<TrashItem>("delete_conversation", { id }, options),
 	getMessages: (conversationId: string, limit: number, before: number | null, options?: InvokeOptions) => __TAURI_INVOKE<Message_Serialize[]>("get_messages", { conversationId, limit, before }, options),
 	appendMessage: (input: MessageInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Message_Serialize>("append_message", { input }, options),
 	updateMessage: (id: string, content: string, meta: Value | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_message", { id, content, meta }, options),
-	updateMessageContent: (id: string, content: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_message_content", { id, content }, options),
-	updateMessageMeta: (id: string, meta: Value, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_message_meta", { id, meta }, options),
-	updateMessageSwipeId: (id: string, swipeId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_message_swipe_id", { id, swipeId }, options),
 	deleteMessage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_message", { id }, options),
 	createGame: (title: string, templateId: string, options?: InvokeOptions) => __TAURI_INVOKE<GameProject_Serialize>("create_game", { title, templateId }, options),
 	/**
@@ -704,7 +688,6 @@ export const commands = {
 	 *  이미 메모리에 있는 정의에서 만들어서 DB를 안 읽는다. 어떤 필드를 주고/안 주는지는 runtime/view.rs 참고.
 	 *  현재 값(위치, 시간, 변수 값 등)은 RenderState에 있다.
 	 */
-	getGameView: (options?: InvokeOptions) => __TAURI_INVOKE<Value>("get_game_view", undefined, options),
 	/**  게임 정의의 일관성 검사 결과 (Error/Warning). 임포트 직후나 편집기에서 보여주기 위한 것. */
 	validateGame: (options?: InvokeOptions) => __TAURI_INVOKE<Issue[]>("validate_game", undefined, options),
 	/**  세션(책)을 그대로 이어서 플레이한다. 위치/시간/날씨/씬은 세션 테이블에서 복원된다. */
@@ -728,7 +711,6 @@ export const commands = {
 	 */
 	loadSave: (sessionId: string, slot: number, optionHistoryLimit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<ContinueGameResponse_Serialize>("load_save", { sessionId, slot, optionHistoryLimit }, options),
 	/**  일지 읽기 전용 재생용: 세션의 [from_seq, to_seq] 구간. AI를 다시 호출하지 않는다. */
-	readJournal: (sessionId: string, fromSeq: number | null, toSeq: number, options?: InvokeOptions) => __TAURI_INVOKE<GameJournal[]>("read_journal", { sessionId, fromSeq, toSeq }, options),
 	/**
 	 *  화면이 HTML 코드 블록을 보여주기 전에 부른다. iframe의 src로 쓸 주소를 돌려준다.
 	 *  theme: 지금 테마의 CSS 변수 (화면이 만든 `:root{…}` 등). 문서 맨 앞에 들어간다.
@@ -811,13 +793,10 @@ export const commands = {
 	 */
 	forkAt: (sessionId: string, seq: number, optionHistoryLimit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<ContinueGameResponse_Serialize>("fork_at", { sessionId, seq, optionHistoryLimit }, options),
 	/**  세션의 대화 목록 (다시 보기에서 메시지를 읽을 대화를 고르기 위함). */
-	readConversations: (sessionId: string, options?: InvokeOptions) => __TAURI_INVOKE<GameConversations_Serialize[]>("read_conversations", { sessionId }, options),
 	/**  대화의 [from_seq, to_seq] 구간 메시지. meta에는 그때 나온 선택지와 적용된 변수 변경이 들어 있다. */
-	readMessages: (conversationId: string, fromSeq: number | null, toSeq: number, options?: InvokeOptions) => __TAURI_INVOKE<GameMessages_Serialize[]>("read_messages", { conversationId, fromSeq, toSeq }, options),
 	/**  책갈피 저장. 지금 일지 위치(head_seq)와 상태 스냅샷을 현재 세션의 slot에 남긴다. */
 	saveWrite: (slot: number, data: Value, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_write", { slot, data }, options),
 	/**  현재 세션의 slot 책갈피에서 게임이 저장해둔 custom 데이터만 돌려준다 (engine 상태는 노출 안 함). */
-	saveRead: (slot: number, options?: InvokeOptions) => __TAURI_INVOKE<Value | null>("save_read", { slot }, options),
 	/**  이 게임의 모든 책갈피(여러 세션에 걸쳐). 책갈피 화면용. */
 	saveList: (options?: InvokeOptions) => __TAURI_INVOKE<GameSave_Serialize[]>("save_list", undefined, options),
 	/**
@@ -831,15 +810,10 @@ export const commands = {
 	 *  씬이 열려 있지 않거나 엔딩 씬이거나 aiContinue가 꺼진 씬이면 에러다 (RenderState.sceneChat으로 미리 알 수 있다).
 	 */
 	sceneSay: (input: string, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<NpcReply_Serialize>("scene_say", { input, onEvent }, options),
-	openWidget: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_widget", undefined, options),
-	closeWidget: (options?: InvokeOptions) => __TAURI_INVOKE<null>("close_widget", undefined, options),
 	toggleWidget: (options?: InvokeOptions) => __TAURI_INVOKE<null>("toggle_widget", undefined, options),
-	toggleIgnoreCursor: (ignore: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("toggle_ignore_cursor", { ignore }, options),
 	isAutostartEnabled: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_autostart_enabled", undefined, options),
 	setAutostart: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_autostart", { enabled }, options),
 	updateInteractiveRegions: (upserts: InteractiveRegion[], removed: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("update_interactive_regions", { upserts, removed }, options),
-	removeInteractiveRegions: (ids: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_interactive_regions", { ids }, options),
-	setWidgetClickThrough: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_widget_click_through", { enabled }, options),
 	getSelectFolderMusicData: (folderPath: string, options?: InvokeOptions) => __TAURI_INVOKE<LibraryRoot>("get_select_folder_music_data", { folderPath }, options),
 	getWidgetMusicSettings: (options?: InvokeOptions) => __TAURI_INVOKE<WidgetMusicSetting_Serialize>("get_widget_music_settings", undefined, options),
 	saveWidgetMusicSettings: (patch: Value, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_widget_music_settings", { patch }, options),
@@ -854,7 +828,6 @@ export const commands = {
 	updatePlaylistMusicOrder: (playlistId: string, input: PlaylistItem_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("update_playlist_music_order", { playlistId, input }, options),
 	updateMusicAlbumArtPos: (path: string, pos: Value, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_music_album_art_pos", { path, pos }, options),
 	setAlbumArt: (filePath: string, imgPath: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("set_album_art", { filePath, imgPath }, options),
-	filterExistingPaths: (paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<string[]>("filter_existing_paths", { paths }, options),
 	getWidgetMascotSettings: (options?: InvokeOptions) => __TAURI_INVOKE<WidgetMascotSetting_Serialize>("get_widget_mascot_settings", undefined, options),
 	saveWidgetMascotSettings: (setting: WidgetMascotSetting_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WidgetMascotSetting_Serialize>("save_widget_mascot_settings", { setting }, options),
 	uploadWidgetMascotImage: (mascotId: string, slot: string, sourcePath: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("upload_widget_mascot_image", { mascotId, slot, sourcePath }, options),
@@ -6158,11 +6131,13 @@ export type RevisionActor = "user" | "auto" | "system";
 
 export type RevisionEventKind = "created" | "edited" | "superseded" | "tombstoned" | "restored" | "promoted" | "demoted" | "reverted" | "cloned_for_branch" | "baseline_backfill";
 
-/**  자동 재생성 설정. 켜짐/꺼짐은 코어 플러그인 `rewrite`(기본 꺼짐, 켜는 것이 동의). 꺼져 있으면 linter가 쓸 수 없다 */
+/**  자동 재생성 설정 (기기 전용). 코어 플러그인 `lint` 안의 유료 자동 옵션(기본 꺼짐, 켜는 것이 동의). */
 export type RewriteSetting = RewriteSetting_Serialize | RewriteSetting_Deserialize;
 
-/**  자동 재생성 설정. 켜짐/꺼짐은 코어 플러그인 `rewrite`(기본 꺼짐, 켜는 것이 동의). 꺼져 있으면 linter가 쓸 수 없다 */
+/**  자동 재생성 설정 (기기 전용). 코어 플러그인 `lint` 안의 유료 자동 옵션(기본 꺼짐, 켜는 것이 동의). */
 export type RewriteSetting_Deserialize = {
+	/**  자동 재생성 활성화 여부 (기본 꺼짐 — 켜면 걸릴 때마다 응답 하나의 요금이 더 듦, 기기 전용) */
+	enabled?: boolean,
 	/**  한 응답에 자동으로 더 만드는 최대 횟수 (기본 1, 안전상 3까지) — 한 번마다 응답 하나의 요금 */
 	maxAttempts?: number,
 	/**  아래 금지어가 응답에 나오면 다시 쓰기. 메시지 linter의 금지어 목록과는 따로다(linter는 표시·지우기, 여기는 다시 만들기) */
@@ -6173,8 +6148,10 @@ export type RewriteSetting_Deserialize = {
 	stuck?: boolean,
 };
 
-/**  자동 재생성 설정. 켜짐/꺼짐은 코어 플러그인 `rewrite`(기본 꺼짐, 켜는 것이 동의). 꺼져 있으면 linter가 쓸 수 없다 */
+/**  자동 재생성 설정 (기기 전용). 코어 플러그인 `lint` 안의 유료 자동 옵션(기본 꺼짐, 켜는 것이 동의). */
 export type RewriteSetting_Serialize = {
+	/**  자동 재생성 활성화 여부 (기본 꺼짐 — 켜면 걸릴 때마다 응답 하나의 요금이 더 듦, 기기 전용) */
+	enabled: boolean,
 	/**  한 응답에 자동으로 더 만드는 최대 횟수 (기본 1, 안전상 3까지) — 한 번마다 응답 하나의 요금 */
 	maxAttempts: number,
 	/**  아래 금지어가 응답에 나오면 다시 쓰기. 메시지 linter의 금지어 목록과는 따로다(linter는 표시·지우기, 여기는 다시 만들기) */

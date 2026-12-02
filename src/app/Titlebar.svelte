@@ -47,10 +47,7 @@
 		sync: $_("settings.tabs.sync"),
 		community: $_("settings.tabs.community"),
 		lint: $_("settings.tabs.lint"),
-		memory: $_("settings.tabs.memory"),
-		memory_graph: $_("settings.tabs.memoryGraph"),
-		summary: $_("settings.tabs.summary"),
-		rewrite: $_("settings.tabs.rewrite"),
+		memory: $_("settings.tabs.memoryAll"),
 		ghostwrite: $_("settings.tabs.ghostwrite"),
 		schedule: $_("settings.tabs.schedule"),
 		quickreply: $_("settings.tabs.quickreply"),
@@ -192,6 +189,7 @@
 				if (r.tab === "widget" && r.edit === "music") return [{ label: $_("nav.settings"), to: { page: "settings" } }, tab, { label: $_("settings.widgetSec.musicGroup") }];
 				if (r.tab === "widget" && r.edit === "shimeji") return [{ label: $_("nav.settings"), to: { page: "settings" } }, tab, { label: $_("settings.widgetSec.tabShimeji") }];
 				if (r.tab === "widget" && r.edit?.startsWith("shimeji:")) return [{ label: $_("nav.settings"), to: { page: "settings" } }, tab, { label: $_("settings.widgetSec.tabShimeji"), to: { page: "settings", tab: "widget", edit: "shimeji" } }, { label: $_("common.edit") }];
+				if (r.tab === "memory" && r.edit) return [{ label: $_("nav.settings"), to: { page: "settings" } }, tab];
 				if (r.tab === "community" && r.edit) return [{ label: $_("nav.settings"), to: { page: "settings" } }, tab, { label: admin.get(r.edit)?.manifest?.name ?? r.edit }];
 				return r.edit ? [{ label: $_("nav.settings"), to: { page: "settings" } }, tab, { label: $_("common.edit") }] : [{ label: $_("nav.settings"), to: { page: "settings" } }, tab];
 			}

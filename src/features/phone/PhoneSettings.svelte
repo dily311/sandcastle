@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
-	// 폰 설정 (설정 > 폰, 폰 화면 오른쪽 패널 정보 탭이 같은 것을 씀)
-	// 폰 주인 · 화면 표시 · 배경화면 · 새 채팅방의 기본 API·프리셋 · 폰 모드 프롬프트
+	// 폰 내부에서는 화면·주인·배경·시각만 설정하고, 상세 옵션과 프롬프트는 설정 > 폰에서 관리한다.
 	import { onMount } from "svelte";
 	import { Button, Input, ProfilePicker, Segmented, Select, Switch, Textarea, type ProfileOption } from "$shared/ui";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
@@ -18,9 +17,10 @@
 	import { platform } from "@tauri-apps/plugin-os";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { call, commands } from "$shared/ipc/client";
+	import { nav } from "$app/nav.svelte";
 	import type { PendingProactive } from "$ipc/bindings";
 
-	let { hideOwner = false }: { hideOwner?: boolean } = $props();
+	let { compact = false }: { compact?: boolean } = $props();
 
 	// 앱을 닫아도 선톡 받기 (기본 꺼짐). Android(5-A-6-6): 떠날 때 미리 써 두고 보일 시각에 예약 알림.
 	// 데스크톱(5-A-9): 창을 닫으면 트레이에 남아 15분 확인이 계속 돌고 OS 알림으로 받음
@@ -106,12 +106,10 @@
 
 <div class="phone-settings">
 	<section>
-		{#if !hideOwner}
-			<div class="field">
-				<span>{$_("phoneExtra.phoneOwnerLabel")}</span>
-				<ProfilePicker label={$_("phoneExtra.changeOwnerAria")} options={ownerOptions} value={ownerValue} hint={phone.isCharacterPhone ? $_("phoneExtra.ownerHintChar") : $_("phoneExtra.ownerHintPersona")} onchange={pickOwner} />
-			</div>
-		{/if}
+		<div class="field">
+			<span>{$_("phoneExtra.phoneOwnerLabel")}</span>
+			<ProfilePicker label={$_("phoneExtra.changeOwnerAria")} options={ownerOptions} value={ownerValue} hint={phone.isCharacterPhone ? $_("phoneExtra.ownerHintChar") : $_("phoneExtra.ownerHintPersona")} onchange={pickOwner} />
+		</div>
 		<div class="field">
 			<span>{$_("phoneExtra.displayLabel")}</span>
 			<Segmented
@@ -157,6 +155,7 @@
 			</p>
 		</section>
 
+		{#if !compact}
 		<!-- 답장 반응·선톡 (ADR-038 ②): 폰 옵션, 스케줄 기능 없이도 돈다 -->
 		<section>
 			<h4>{$_("phoneSchedule.bgHeading")}</h4>
@@ -219,9 +218,19 @@
 			<h4>{$_("phoneExtra.newRoomDefaultsHeading")}</h4>
 			<PhoneDefaults />
 		</section>
+		{/if}
 	{/if}
 
-	{#if s}
+	{#if compact}
+		<section>
+			<h4>{$_("phoneExtra.advancedSettingsHeading")}</h4>
+			<p class="hint">{$_("phoneExtra.advancedSettingsHint")}</p>
+			<div>
+				<Button size="sm" variant="secondary" onclick={() => nav.go({ page: "settings", tab: "phone" })}>{$_("phoneExtra.openAppSettingsBtn")}</Button>
+			</div>
+		</section>
+	{:else}
+		{#if s}
 		<section>
 			<h4>{$_("phoneExtra.modePromptHeading")}</h4>
 			<p class="hint">{$_("phoneExtra.modePromptHint")}</p>
@@ -257,6 +266,7 @@
 			<PromptSlotEditor key="snsReply" desc={$_("phoneExtra.snsReplyDesc")} vars={"{{author}} · {{owner}}"} />
 			<PromptSlotEditor key="snsReact" desc={$_("phoneExtra.snsReactDesc")} vars={"{{owner}}"} />
 		</section>
+	{/if}
 </div>
 
 <style>

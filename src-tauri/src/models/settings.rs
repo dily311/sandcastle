@@ -643,10 +643,13 @@ impl Default for GhostSetting {
     }
 }
 
-/// 자동 재생성 설정. 켜짐/꺼짐은 코어 플러그인 `rewrite`(기본 꺼짐, 켜는 것이 동의). 꺼져 있으면 linter가 쓸 수 없다
+/// 자동 재생성 설정 (기기 전용). 코어 플러그인 `lint` 안의 유료 자동 옵션(기본 꺼짐, 켜는 것이 동의).
 #[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RewriteSetting {
+    /// 자동 재생성 활성화 여부 (기본 꺼짐 — 켜면 걸릴 때마다 응답 하나의 요금이 더 듦, 기기 전용)
+    #[serde(default)]
+    pub enabled: bool,
     /// 한 응답에 자동으로 더 만드는 최대 횟수 (기본 1, 안전상 3까지) — 한 번마다 응답 하나의 요금
     pub max_attempts: u32,
     /// 아래 금지어가 응답에 나오면 다시 쓰기. 메시지 linter의 금지어 목록과는 따로다(linter는 표시·지우기, 여기는 다시 만들기)
@@ -660,6 +663,7 @@ pub struct RewriteSetting {
 impl Default for RewriteSetting {
     fn default() -> Self {
         Self {
+            enabled: false,
             max_attempts: 1,
             banned: true,
             banned_words: vec![],

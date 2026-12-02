@@ -31,7 +31,7 @@
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import SidePanel from "$app/SidePanel.svelte";
 	import { panel } from "$app/panel.svelte";
-	import { Bookmark, CalendarClock, Database, GitBranch, Gauge, Images, Info, ListTree, SlidersHorizontal, SpellCheck, Zap } from "@lucide/svelte";
+	import { Bookmark, CalendarClock, Database, GitBranch, Gauge, Images, ListTree, SlidersHorizontal, SpellCheck, Zap } from "@lucide/svelte";
 	import { ChatSession } from "$features/character/session.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openChatWindow, openMessengerWindow } from "$app/windows/open";
@@ -138,7 +138,6 @@
 					]
 				: []),
 			...(scheduleTab ? [{ id: "schedule", label: $_("phoneUi.panelSchedule"), icon: CalendarClock }] : []),
-			{ id: "info", label: $_("phoneUi.panelInfo"), icon: Info },
 		]),
 	);
 	// 방의 세션은 room.id가 바뀔 때만 $effect에서 만든다 ($derived 안에서 $state 클래스 생성 시 state_unsafe_mutation 발생 방지)
@@ -322,19 +321,14 @@
 			<div class="home">
 				<div class="clock"><b>{clock}</b><span>{dateLabel}</span>{#if phone.isCharacterPhone}<em class="whose">{$_("phoneUi.ownerPhoneLabel", { values: { name: owner.name } })}</em>{/if}</div>
 				<div class="apps">
-					<button class="app" onclick={() => go("messages")}>
-						<span class="ic msg"><MessageCircle />{#if phone.unread}<i>{phone.unread}</i>{/if}</span>{$_("phoneUi.appMessages")}
-					</button>
-					<button class="app" onclick={() => go("contacts")}><span class="ic contact"><Contact /></span>{$_("phoneUi.appContacts")}</button>
 					<button class="app" onclick={() => go("photos")}><span class="ic photos"><ImageIcon /></span>{$_("phoneUi.appPhotos")}</button>
 					{#if plugins.on("imagegen")}<button class="app" onclick={() => go("camera")}><span class="ic camera"><Camera /></span>{$_("phoneUi.appCamera")}</button>{/if}
 					<button class="app" onclick={() => go("sns")}><span class="ic sns"><Aperture /></span>{$_("phoneSns.appName")}</button>
-					<button class="app" onclick={() => go("settings")}><span class="ic set"><Settings /></span>{$_("phoneUi.appSettings")}</button>
 				</div>
 				<div class="dock">
-					<button class="app" aria-label={$_("phoneUi.appMessages")} onclick={() => go("messages")}><span class="ic msg"><MessageCircle /></span></button>
-					<button class="app" aria-label={$_("phoneUi.appContacts")} onclick={() => go("contacts")}><span class="ic contact"><Contact /></span></button>
-					<button class="app" aria-label={$_("phoneUi.appSettings")} onclick={() => go("settings")}><span class="ic set"><Settings /></span></button>
+					<button class="app" aria-label={$_("phoneUi.appMessages")} onclick={() => go("messages")}><span class="ic msg"><MessageCircle />{#if phone.unread}<i>{phone.unread}</i>{/if}</span>{$_("phoneUi.appMessages")}</button>
+					<button class="app" aria-label={$_("phoneUi.appContacts")} onclick={() => go("contacts")}><span class="ic contact"><Contact /></span>{$_("phoneUi.appContacts")}</button>
+					<button class="app" aria-label={$_("phoneUi.appSettings")} onclick={() => go("settings")}><span class="ic set"><Settings /></span>{$_("phoneUi.appSettings")}</button>
 				</div>
 			</div>
 		{:else if screen === "photos"}
@@ -541,7 +535,7 @@
 					<ChevronRight />
 				</button>
 				<div class="settings-body">
-					<PhoneSettings hideOwner />
+					<PhoneSettings compact />
 				</div>
 			</div>
 		{/if}

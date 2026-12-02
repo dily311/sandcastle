@@ -9,14 +9,13 @@
 //! std Mutex가 아닌 이유: "락 잡고 → dispatch → 저장(async)"을 한 번에 원자적으로 하려면
 //! 가드를 .await 너머로 들고 갈 수 있어야 한다.
 use crate::db::game::{
-    get_all_game_conversations, get_all_game_player_sessions, get_all_game_save, get_game_journal_lookup, get_game_messages_lookup, get_game_player_sessions,
-    get_game_save, upsert_game_save,
+    get_all_game_conversations, get_all_game_player_sessions, get_all_game_save, get_game_player_sessions, get_game_save, upsert_game_save,
 };
 use crate::error::AppError;
 use crate::game::guard::{check_slot, current_game_id};
 use crate::game::runtime::{GameCommand, GameRepository, GameResponse, GameRuntime, SqlxGameRepository};
 use crate::game::transcript::{self, ContinueGameResponse, TranscriptPage};
-use crate::models::game::{GameConversations, GameJournal, GameMessages, GamePlayerSessions, GameSave, GameSaveInput};
+use crate::models::game::{GamePlayerSessions, GameSave, GameSaveInput};
 use crate::models::settings::AppSetting;
 use crate::state::AppState;
 use crate::sys::settings::SettingsState;
@@ -59,15 +58,6 @@ pub async fn start_new_game(state: State<'_, AppState>, settings: State<'_, Sett
     Ok(response)
 }
 
-/// 화면에 그릴 정적 데이터(맵/위치/캐릭터/씬/변수 정의 등)를 돌려준다. 플레이 중에만 부를 수 있고,
-/// 이미 메모리에 있는 정의에서 만들어서 DB를 안 읽는다. 어떤 필드를 주고/안 주는지는 runtime/view.rs 참고.
-/// 현재 값(위치, 시간, 변수 값 등)은 RenderState에 있다.
-#[tauri::command]
-#[specta::specta]
-pub fn get_game_view(state: State<'_, AppState>) -> Result<serde_json::Value, AppError> {
-    // 플레이를 시작하기 전에도 부를 수 있다 (open_game의 응답에도 같은 값이 들어 있다).
-    Ok(crate::game::guard::current_definition(&state)?.view())
-}
 
 /// 게임 정의의 일관성 검사 결과 (Error/Warning). 임포트 직후나 편집기에서 보여주기 위한 것.
 #[tauri::command]
@@ -227,44 +217,8 @@ pub async fn load_save(state: State<'_, AppState>, session_id: String, slot: i64
     open_session(&state, &game_id, &target, history_limit(option_history_limit)).await
 }
 
-/// 일지 읽기 전용 재생용: 세션의 [from_seq, to_seq] 구간. AI를 다시 호출하지 않는다.
-#[tauri::command]
-#[specta::specta]
-pub async fn read_journal(state: State<'_, AppState>, session_id: String, from_seq: Option<u32>, to_seq: u32) -> Result<Vec<GameJournal>, AppError> {
-    const MAX_RANGE: u32 = 1000; // 한 번에 읽는 양 상한 (큰 세션을 통째로 끌어오지 않게)
-    let game_id = current_game_id(&state)?;
-    owned_session(&state, &game_id, &session_id).await?;
-    if to_seq.saturating_sub(from_seq.unwrap_or(0)) > MAX_RANGE {
-        return Err(AppError::validation(format!("한 번에 {MAX_RANGE}개까지만 읽을 수 있습니다"), None));
-    }
-    Ok(get_game_journal_lookup(&state.db, &session_id, from_seq, to_seq).await?)
-}
 
-/// 세션의 대화 목록 (다시 보기에서 메시지를 읽을 대화를 고르기 위함).
-#[tauri::command]
-#[specta::specta]
-pub async fn read_conversations(state: State<'_, AppState>, session_id: String) -> Result<Vec<GameConversations>, AppError> {
-    let game_id = current_game_id(&state)?;
-    owned_session(&state, &game_id, &session_id).await?;
-    let all = get_all_game_conversations(&state.db, &game_id).await?;
-    Ok(all.into_iter().filter(|c| c.session_id == session_id).collect())
-}
 
-/// 대화의 [from_seq, to_seq] 구간 메시지. meta에는 그때 나온 선택지와 적용된 변수 변경이 들어 있다.
-#[tauri::command]
-#[specta::specta]
-pub async fn read_messages(state: State<'_, AppState>, conversation_id: String, from_seq: Option<u32>, to_seq: u32) -> Result<Vec<GameMessages>, AppError> {
-    const MAX_RANGE: u32 = 1000;
-    let game_id = current_game_id(&state)?;
-    let all = get_all_game_conversations(&state.db, &game_id).await?;
-    if !all.iter().any(|c| c.id == conversation_id) {
-        return Err(AppError::not_found("이 게임의 대화가 아닙니다"));
-    }
-    if to_seq.saturating_sub(from_seq.unwrap_or(0)) > MAX_RANGE {
-        return Err(AppError::validation(format!("한 번에 {MAX_RANGE}개까지만 읽을 수 있습니다"), None));
-    }
-    Ok(get_game_messages_lookup(&state.db, &conversation_id, from_seq, to_seq).await?)
-}
 
 /// 게임 엔진에 커맨드 하나를 보낸다. iframe SDK의 game.move() 등이 여기로 온다.
 #[tauri::command]
@@ -319,22 +273,6 @@ pub async fn save_write(state: State<'_, AppState>, slot: i64, data: serde_json:
     Ok(())
 }
 
-/// 현재 세션의 slot 책갈피에서 게임이 저장해둔 custom 데이터만 돌려준다 (engine 상태는 노출 안 함).
-#[tauri::command]
-#[specta::specta]
-pub async fn save_read(state: State<'_, AppState>, slot: i64) -> Result<Option<serde_json::Value>, AppError> {
-    check_slot(slot)?;
-    let session_id = {
-        let guard = state.active_runtime.lock().await;
-        guard.as_ref().ok_or_else(AppError::game_no_session)?.state().session_id.clone()
-    };
-    let save: GameSave = match get_game_save(&state.db, &session_id, slot).await {
-        Ok(s) => s,
-        Err(sqlx::Error::RowNotFound) => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    Ok(save.state_snapshot.get("custom").cloned())
-}
 
 /// 이 게임의 모든 책갈피(여러 세션에 걸쳐). 책갈피 화면용.
 #[tauri::command]

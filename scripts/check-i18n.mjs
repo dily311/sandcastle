@@ -2,7 +2,7 @@
 // 프런트엔드 i18n 통합 검사 (plans/roadmap.md 5-C-2-2, ADR-032 ⑥, 감사 Q-02):
 // 1. 하드코딩 한글 회귀 검사 (톱니바퀴 방식):
 //    - 주석(//, /* */, <!-- -->), 테스트(*.test.ts), 가짜 백엔드(dev-mock), 자동 생성 바인딩(bindings.ts),
-//      시안(design-preview, mockup.ts), 콘솔/내부 로그(console.*, logs.*), 명시적 예외(i18n-ignore)는 제외한다.
+//      콘솔/내부 로그(console.*, logs.*), 명시적 예외(i18n-ignore)는 제외한다.
 //    - 파일별 한글 포함 줄 수가 scripts/i18n-baseline.json 기준보다 늘어나면(새 파일은 0 기준) 실패(exit 1)한다.
 // 2. 번역 사전 무결성 검사 (src/locales/<lang>/*.json):
 //    - 지원 언어 간 전체 키 집합 완전 일치 및 영역 파일 간 중복 키 금지
@@ -38,7 +38,6 @@ function isCheckedFile(rel) {
 	if (rel.endsWith(".test.ts")) return false;
 	if (rel.startsWith("src/ipc/dev-mock/")) return false;
 	if (rel === "src/ipc/bindings.ts") return false;
-	if (rel.startsWith("src/design-preview/")) return false;
 	if (rel.startsWith("src/locales/")) return false;
 	return true;
 }

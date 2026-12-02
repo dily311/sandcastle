@@ -30,6 +30,7 @@
 			"phone": "Phone",
 			"translate": "Translate",
 			"lint": "Message Linter",
+			"memoryAll": "Memory",
 			"memory": "Memory Search",
 			"memoryGraph": "Memory Graph",
 			"ghostwrite": "Ghostwrite",
@@ -380,6 +381,10 @@
 			"minMaxDesc": "0 means no limit."
 		},
 		"memorySec": {
+			"unifiedTitle": "Memory",
+			"unifiedLead": "Manage enabled memory core plugins (Memory Graph, Chat Summary, Memory Search) and the shared embedding provider in one place.",
+			"sharedEmbedGroup": "Shared Embedding Provider (Memory Graph & Memory Search)",
+			"subTabAria": "Memory sub-settings",
 			"title": "Memory Search",
 			"lead": "Search past conversations semantically. Runs only when you click index/search and may incur embedding API costs.",
 			"embedGroup": "Embedding Connection",
@@ -409,8 +414,10 @@
 			"promptDesc": "Instructions sent when summarizing older conversation history."
 		},
 		"rewriteSec": {
-			"title": "Auto Rewrite",
+			"title": "Auto Rewrite (Paid Option)",
 			"lead": "Generates a new swipe when banned words or repetition glitches are detected (incurs extra API cost per retry).",
+			"enable": "Enable auto-rewrite",
+			"enableDesc": "Automatically regenerate a new swipe when banned words or repetition loops are detected (keeps original, device-only, incurs API cost).",
 			"maxAttempts": "Max Attempts",
 			"banned": "Banned Words",
 			"bannedDesc": "Regenerate if any word below appears (separate from Message Linter's list).",
@@ -1878,7 +1885,7 @@
 			},
 			"lint": {
 				"name": "Message Linter",
-				"desc": "Check AI replies before saving for unclosed tags/quotes, repetition, impersonation, banned words, and length"
+				"desc": "Check AI replies for unclosed tags/quotes, repetition, impersonation, banned words, length, and optional auto-rewrite"
 			},
 			"memory": {
 				"name": "Memory Search",
@@ -1891,10 +1898,6 @@
 			"memory_graph": {
 				"name": "Memory Graph",
 				"desc": "Manage facts, relationships, promises, and preferences as structured nodes with controlled sharing across modes"
-			},
-			"rewrite": {
-				"name": "Auto Rewrite",
-				"desc": "Automatically regenerate a new swipe when the linter catches banned words or repetition (keeps original)"
 			},
 			"ghostwrite": {
 				"name": "Ghostwrite",

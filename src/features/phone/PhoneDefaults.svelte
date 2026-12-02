@@ -1,5 +1,5 @@
 <script lang="ts">
-	// 새 폰 채팅방의 기본 API·모델·프리셋 (대화에 따로 고르지 않았을 때). 설정 > 폰과 폰 화면 오른쪽 패널(대화방 밖의 개요)이 같이 씀
+	// 새 폰 채팅방의 기본 API·모델·프리셋 (대화에 따로 고르지 않았을 때). 상세 관리는 설정 > 폰에서 한다.
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { Pencil } from "@lucide/svelte";

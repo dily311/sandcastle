@@ -131,12 +131,23 @@ pub fn decide(cfg: &RewriteSetting, lint: Option<&Value>, attempts_done: u32) ->
     })
 }
 
-/// 켜져 있고 이 대화에서 쓸 수 있을 때만 설정을 돌려준다 (폰 대화는 제외)
+/// 켜져 있고 이 대화에서 쓸 수 있을 때만 설정을 돌려준다 (폰 대화는 제외).
+/// 코어 플러그인 `lint`가 켜져 있고 기기 전용 `PluginSetting.rewrite.enabled`가 true일 때만 활성.
 pub fn enabled_for(app: &AppHandle, conv: &Conversation) -> Option<RewriteSetting> {
-    if !plugins::is_enabled(app, plugins::id::REWRITE) || conv.mode == "phone" {
+    if !plugins::is_enabled(app, plugins::id::LINT) || conv.mode == "phone" {
         return None;
     }
-    app.try_state::<SettingsState<PluginSetting>>()?.0.lock().ok().map(|s| s.rewrite.clone())
+    let cfg = app.try_state::<SettingsState<PluginSetting>>()?.0.lock().ok().map(|s| s.rewrite.clone())?;
+    cfg.enabled.then_some(cfg)
+}
+
+fn is_active(app: &AppHandle) -> bool {
+    if !plugins::is_enabled(app, plugins::id::LINT) {
+        return false;
+    }
+    app.try_state::<SettingsState<PluginSetting>>()
+        .and_then(|s| s.0.lock().ok().map(|p| p.rewrite.enabled))
+        .unwrap_or(false)
 }
 
 pub fn pending_of(m: &Message) -> Option<Pending> {
@@ -174,7 +185,7 @@ pub fn schedule(app: &AppHandle, conversation_id: &str, assistant: &Message, p: 
             }
         }
         let busy = active_task_of(&app, &conv).await.ok().flatten().is_some();
-        if busy || !plugins::is_enabled(&app, plugins::id::REWRITE) {
+        if busy || !is_active(&app) {
             emit_active(&app, &conv, false); // 사용자가 다른 일을 시작했음 — 자동은 물러난다
             return;
         }

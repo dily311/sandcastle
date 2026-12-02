@@ -168,6 +168,9 @@
 		"panelPhoneHeading": "폰"
 	},
 	"phoneExtra": {
+		"advancedSettingsHeading": "상세 설정 · 프롬프트",
+		"advancedSettingsHint": "답장 반응·선톡, 대화 연결, SNS 및 프롬프트 설정은 앱 설정 > 폰에서 통합 관리합니다.",
+		"openAppSettingsBtn": "앱 설정 > 폰 열기",
 		"kindPersona": "페르소나",
 		"kindChar": "캐릭터",
 		"ownerPersonaGroup": "내 페르소나의 폰",

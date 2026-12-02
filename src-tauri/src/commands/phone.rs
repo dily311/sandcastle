@@ -284,13 +284,6 @@ pub async fn set_phone_handoff(state: State<'_, AppState>, conversation_id: Stri
     Ok(conversation::get_conversation(&state.db, &conversation_id).await?)
 }
 
-/// 지금 이어진 상대 대화 (옵션이 꺼졌거나 상대가 지워졌으면 null)
-#[tauri::command]
-#[specta::specta]
-pub async fn get_phone_link_partner(state: State<'_, AppState>, conversation_id: String) -> Result<Option<Conversation>> {
-    let c = conversation::get_conversation(&state.db, &conversation_id).await?;
-    link::partner(&state.db, &c).await
-}
 
 /// 선톡 다음 확인 (5-A-8). 타이머가 없으면(기능 꺼짐) `next_at`이 None
 #[derive(serde::Serialize, specta::Type)]
