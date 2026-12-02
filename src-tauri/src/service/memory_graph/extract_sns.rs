@@ -20,7 +20,7 @@ use crate::error::Result;
 use super::{
     lang_rules, normalized_content_hash,
     repo::{self, CreateNodeInput},
-    ConfidenceLevel, MemoryFrame, MemoryScope, MemoryType, NodeOrigin, PromotionState, SourceRef,
+    ConfidenceLevel, MemoryFrame, MemoryScope, MemorySubjectType, MemoryType, NodeOrigin, PromotionState, SourceRef,
 };
 
 /// SNS 배치 1회당 최대 생성 요약 노드 수 (활동 로그 폭주 방지)
@@ -291,6 +291,7 @@ pub async fn extract_sns_batch(db: &SqlitePool, character_id: &str, persona_id: 
             dedupe_key: None,
             promotion: PromotionState::Local,
             node_type: MemoryType::Summary,
+            subject_type: MemorySubjectType::Unknown,
             content,
             keywords: vec!["SNS".into()],
             source_refs,

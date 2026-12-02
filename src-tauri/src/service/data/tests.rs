@@ -680,7 +680,7 @@ async fn memory_graph_trash_and_cross_edge_restore() {
     use super::trash::{self, TrashKind};
     use crate::service::memory_graph::{
         repo::{self, CreateNodeInput, SupersedeInput},
-        ConfidenceLevel, EdgeKind, MemoryFrame, MemoryScope, MemoryType, NodeOrigin, PromotionState, ProposalKind, SourceRef,
+        ConfidenceLevel, EdgeKind, MemoryFrame, MemoryScope, MemorySubjectType, MemoryType, NodeOrigin, PromotionState, ProposalKind, SourceRef,
     };
 
     let (_d, base, db) = app_dir().await;
@@ -711,6 +711,7 @@ async fn memory_graph_trash_and_cross_edge_restore() {
         dedupe_key: None,
         promotion: crate::service::memory_graph::PromotionState::Local,
         node_type: MemoryType::Fact,
+        subject_type: MemorySubjectType::Unknown,
         content: text.into(),
         keywords: vec![],
         source_refs: vec![SourceRef::Message {
@@ -826,7 +827,7 @@ async fn memory_graph_backup_round_trip_and_sync_exclusion() {
         memory::store::{upsert_node_vector, MemoryStore, NodeVectorKind},
         memory_graph::{
             repo::{self, CreateNodeInput, ProposeUpdateInput},
-            ConfidenceLevel, EdgeKind, MemoryFrame, MemoryScope, MemoryType, NodeOrigin, ProposalKind, SourceRef, TombstoneReason,
+            ConfidenceLevel, EdgeKind, MemoryFrame, MemoryScope, MemorySubjectType, MemoryType, NodeOrigin, ProposalKind, SourceRef, TombstoneReason,
         },
     };
 
@@ -850,6 +851,7 @@ async fn memory_graph_backup_round_trip_and_sync_exclusion() {
         dedupe_key: None,
         promotion: crate::service::memory_graph::PromotionState::Local,
         node_type: MemoryType::Fact,
+        subject_type: MemorySubjectType::Unknown,
         content: text.into(),
         keywords: vec!["키워드".into()],
         source_refs: vec![SourceRef::Message {
@@ -884,6 +886,7 @@ async fn memory_graph_backup_round_trip_and_sync_exclusion() {
             target_node_id: n1.id.clone(),
             kind: ProposalKind::Updates,
             proposed_content: "제안된 기억".into(),
+            proposed_subject_type: None,
             proposed_keywords: vec![],
             confidence_level: ConfidenceLevel::Explicit,
             source_refs: vec![],

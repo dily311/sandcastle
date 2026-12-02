@@ -16,9 +16,9 @@ use crate::error::{AppError, ErrorCode, Result};
 use super::{
     node_embed_hash, normalized_content_hash, state,
     static_block::{self, StaticMemoryChangeReason},
-    ConfidenceLevel, EdgeKind, ExtractCursor, MemoryEdge, MemoryFrame, MemoryNode, MemoryNodeRevision, MemoryProposal, MemoryScope, MemoryTombstone,
-    MemoryType, NodeLifecycle, NodeOrigin, OutboxOp, PromotionState, ProposalKind, ProposalStatus, RestoreConflictPolicy, RevisionActor, RevisionEventKind,
-    SourceRef, TombstoneReason,
+    ConfidenceLevel, EdgeKind, ExtractCursor, MemoryEdge, MemoryFrame, MemoryNode, MemoryNodeRevision, MemoryProposal, MemoryScope, MemorySubjectType,
+    MemoryTombstone, MemoryType, NodeLifecycle, NodeOrigin, OutboxOp, PromotionState, ProposalKind, ProposalStatus, RestoreConflictPolicy, RevisionActor,
+    RevisionEventKind, SourceRef, TombstoneReason,
 };
 
 async fn notify_static_if_relevant(db: &SqlitePool, node: &MemoryNode, was_static: bool, reason: StaticMemoryChangeReason) {
@@ -59,6 +59,7 @@ pub struct CreateNodeInput {
     pub dedupe_key: Option<String>,
     pub promotion: PromotionState,
     pub node_type: MemoryType,
+    pub subject_type: MemorySubjectType,
     pub content: String,
     pub keywords: Vec<String>,
     pub source_refs: Vec<SourceRef>,
@@ -85,6 +86,7 @@ pub struct ListNodesFilter {
     pub lifecycle: Option<NodeLifecycle>,
     pub promotion: Option<PromotionState>,
     pub frame: Option<MemoryFrame>,
+    pub subject_type: Option<MemorySubjectType>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -92,6 +94,8 @@ pub struct EditNodeInput {
     pub node_id: String,
     pub expected_rev: i64,
     pub content: String,
+    pub node_type: Option<MemoryType>,
+    pub subject_type: Option<MemorySubjectType>,
     pub keywords: Option<Vec<String>>,
     pub pinned: Option<bool>,
     pub locked: Option<bool>,
@@ -120,6 +124,7 @@ pub struct ProposeUpdateInput {
     pub target_node_id: String,
     pub kind: ProposalKind,
     pub proposed_content: String,
+    pub proposed_subject_type: Option<MemorySubjectType>,
     pub proposed_keywords: Vec<String>,
     pub confidence_level: ConfidenceLevel,
     pub source_refs: Vec<SourceRef>,
@@ -237,6 +242,7 @@ fn row_to_node(r: &sqlx::sqlite::SqliteRow, source_refs: Vec<SourceRef>) -> Resu
     let lifecycle_s: String = r.try_get("lifecycle")?;
     let promo_s: String = r.try_get("promotion")?;
     let type_s: String = r.try_get("node_type")?;
+    let subject_s: String = r.try_get("subject_type")?;
     let conf_s: String = r.try_get("confidence_level")?;
     let origin_s: String = r.try_get("origin")?;
     let kw_raw: String = r.try_get("keywords_json")?;
@@ -256,6 +262,7 @@ fn row_to_node(r: &sqlx::sqlite::SqliteRow, source_refs: Vec<SourceRef>) -> Resu
         promotion: PromotionState::parse(&promo_s).ok_or_else(|| AppError::internal(format!("알 수 없는 promotion: {promo_s}")))?,
         source_stale: r.try_get::<i64, _>("source_stale")? != 0,
         node_type: MemoryType::parse(&type_s).ok_or_else(|| AppError::internal(format!("알 수 없는 node_type: {type_s}")))?,
+        subject_type: MemorySubjectType::parse(&subject_s).ok_or_else(|| AppError::internal(format!("알 수 없는 subject_type: {subject_s}")))?,
         content: r.try_get("content")?,
         keywords,
         source_refs,
@@ -314,6 +321,7 @@ pub fn node_snapshot_json(n: &MemoryNode) -> String {
         "supersededBy": n.superseded_by,
         "promotion": n.promotion.as_str(),
         "nodeType": n.node_type.as_str(),
+        "subjectType": n.subject_type.as_str(),
         "content": n.content,
         "keywords": n.keywords,
         "createdSourceSeq": n.created_source_seq,
@@ -500,7 +508,7 @@ async fn insert_node_tx_with_id(tx: &mut Transaction<'_, Sqlite>, explicit_id: O
            id, character_id, persona_id, conversation_id, game_session_id,
            origin_scope, frame, dedupe_key,
            lifecycle, superseded_by, promotion, source_stale,
-           node_type, content, keywords_json, created_source_seq,
+           node_type, subject_type, content, keywords_json, created_source_seq,
            importance, confidence_level, confidence, reinforce_count,
            valid_from_real, valid_until_real, valid_from_story, valid_until_story, expires_at_real, decay,
            pinned, locked, origin, rev, prev_content,
@@ -509,7 +517,7 @@ async fn insert_node_tx_with_id(tx: &mut Transaction<'_, Sqlite>, explicit_id: O
            ?, ?, ?, ?, ?,
            ?, ?, ?,
            'active', NULL, ?, 0,
-           ?, ?, ?, ?,
+           ?, ?, ?, ?, ?,
            ?, ?, ?, 0,
            ?, ?, ?, ?, ?, ?,
            ?, ?, ?, 0, NULL,
@@ -526,6 +534,7 @@ async fn insert_node_tx_with_id(tx: &mut Transaction<'_, Sqlite>, explicit_id: O
     .bind(&input.dedupe_key)
     .bind(input.promotion.as_str())
     .bind(input.node_type.as_str())
+    .bind(input.subject_type.as_str())
     .bind(content)
     .bind(&kw_json)
     .bind(input.created_source_seq)
@@ -604,6 +613,7 @@ pub async fn list_nodes(db: &SqlitePool, filter: &ListNodesFilter) -> Result<Vec
            AND (?5 IS NULL OR lifecycle = ?5)
            AND (?6 IS NULL OR promotion = ?6)
            AND (?7 IS NULL OR frame = ?7)
+           AND (?8 IS NULL OR subject_type = ?8)
          ORDER BY created_at ASC, id ASC",
     )
     .bind(&filter.character_id)
@@ -613,6 +623,7 @@ pub async fn list_nodes(db: &SqlitePool, filter: &ListNodesFilter) -> Result<Vec
     .bind(filter.lifecycle.map(NodeLifecycle::as_str))
     .bind(filter.promotion.map(PromotionState::as_str))
     .bind(filter.frame.map(MemoryFrame::as_str))
+    .bind(filter.subject_type.map(MemorySubjectType::as_str))
     .fetch_all(&mut *tx)
     .await?;
 
@@ -638,6 +649,7 @@ pub async fn list_visible_nodes_for_conversation(
     lifecycle: Option<NodeLifecycle>,
     promotion: Option<PromotionState>,
     frame: Option<MemoryFrame>,
+    subject_type: Option<MemorySubjectType>,
 ) -> Result<Vec<MemoryNode>> {
     let ctx = super::extract::load_conversation_context(db, conversation_id).await?;
     let partner_id = static_block::linked_partner_id(db, conversation_id).await;
@@ -651,6 +663,7 @@ pub async fn list_visible_nodes_for_conversation(
             lifecycle,
             promotion,
             frame,
+            subject_type,
             ..Default::default()
         },
     )
@@ -681,9 +694,17 @@ pub async fn edit_node(db: &SqlitePool, input: EditNodeInput) -> Result<MemoryNo
         return Err(AppError::validation("삭제된 노드는 편집할 수 없음 — 먼저 복원하세요", None));
     }
     let now = now_ms();
-    let kw_json = serde_json::to_string(input.keywords.as_ref().unwrap_or(&cur.keywords)).unwrap_or_else(|_| "[]".into());
+    let next_node_type = input.node_type.unwrap_or(cur.node_type);
+    let next_subject_type = input.subject_type.unwrap_or(cur.subject_type);
+    let next_keywords = input.keywords.as_ref().unwrap_or(&cur.keywords);
+    let kw_json = serde_json::to_string(next_keywords).unwrap_or_else(|_| "[]".into());
     let pinned = input.pinned.unwrap_or(cur.pinned);
     let locked = input.locked.unwrap_or(true);
+    let next_prev_content = if content != cur.content {
+        Some(cur.content.clone())
+    } else {
+        cur.prev_content.clone()
+    };
     let (v_from_real, v_until_real, v_from_story, v_until_story) = if input.update_validity {
         validate_validity_window(input.valid_from_real, input.valid_until_real)?;
         (
@@ -703,7 +724,9 @@ pub async fn edit_node(db: &SqlitePool, input: EditNodeInput) -> Result<MemoryNo
 
     let r = sqlx::query(
         "UPDATE memory_nodes
-         SET content = ?,
+         SET node_type = ?,
+             subject_type = ?,
+             content = ?,
              prev_content = ?,
              keywords_json = ?,
              origin = 'user',
@@ -719,8 +742,10 @@ pub async fn edit_node(db: &SqlitePool, input: EditNodeInput) -> Result<MemoryNo
              updated_at = ?
          WHERE id = ? AND rev = ?",
     )
+    .bind(next_node_type.as_str())
+    .bind(next_subject_type.as_str())
     .bind(content)
-    .bind(&cur.content)
+    .bind(&next_prev_content)
     .bind(&kw_json)
     .bind(v_from_real)
     .bind(v_until_real)
@@ -746,13 +771,32 @@ pub async fn edit_node(db: &SqlitePool, input: EditNodeInput) -> Result<MemoryNo
     let updated = fetch_node_tx(&mut tx, &input.node_id)
         .await?
         .ok_or_else(|| AppError::internal("수정한 기억 노드를 읽지 못함"))?;
-    record_revision_tx(&mut tx, Some(&cur), &updated, RevisionEventKind::Edited, RevisionActor::User, None, None, now).await?;
-    let hash = node_embed_hash(&updated.content, &updated.keywords);
-    enqueue_outbox_tx(&mut tx, &updated.id, OutboxOp::Upsert, Some(&hash), now).await?;
+    let only_reclassified =
+        cur.content == updated.content && cur.keywords == updated.keywords && cur.pinned == updated.pinned && cur.subject_type != updated.subject_type;
+    let rev_reason = if only_reclassified { Some("reclassified") } else { None };
+    record_revision_tx(
+        &mut tx,
+        Some(&cur),
+        &updated,
+        RevisionEventKind::Edited,
+        RevisionActor::User,
+        None,
+        rev_reason,
+        now,
+    )
+    .await?;
+    // subjectType은 임베딩 본문에 삽입하지 않으므로, 임베딩 해시(content+keywords)가 바뀐 경우에만 벡터 재생성을 적재한다.
+    let prev_hash = node_embed_hash(&cur.content, &cur.keywords);
+    let next_hash = node_embed_hash(&updated.content, &updated.keywords);
+    if prev_hash != next_hash {
+        enqueue_outbox_tx(&mut tx, &updated.id, OutboxOp::Upsert, Some(&next_hash), now).await?;
+    }
     tx.commit().await?;
     let was_static = cur.pinned || cur.promotion == PromotionState::Shared;
     let reason = if cur.pinned != updated.pinned {
         StaticMemoryChangeReason::PinnedChanged
+    } else if only_reclassified {
+        StaticMemoryChangeReason::NodeReclassified
     } else {
         StaticMemoryChangeReason::NodeEdited
     };
@@ -946,14 +990,15 @@ pub async fn propose_update(db: &SqlitePool, input: ProposeUpdateInput) -> Resul
     let src_json = serde_json::to_string(&input.source_refs).unwrap_or_else(|_| "[]".into());
     sqlx::query(
         "INSERT INTO memory_proposals
-         (id, target_node_id, target_rev, kind, proposed_content, proposed_keywords_json, confidence_level, source_refs_json, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+         (id, target_node_id, target_rev, kind, proposed_content, proposed_subject_type, proposed_keywords_json, confidence_level, source_refs_json, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
     )
     .bind(&id)
     .bind(&target.id)
     .bind(target.rev)
     .bind(input.kind.as_str())
     .bind(content)
+    .bind(input.proposed_subject_type.map(MemorySubjectType::as_str))
     .bind(&kw_json)
     .bind(input.confidence_level.as_str())
     .bind(&src_json)
@@ -980,12 +1025,18 @@ async fn fetch_proposal_tx(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result
     let status_s: String = r.try_get("status")?;
     let kw_raw: String = r.try_get("proposed_keywords_json")?;
     let src_raw: String = r.try_get("source_refs_json")?;
+    let subj_raw: Option<String> = r.try_get("proposed_subject_type")?;
+    let proposed_subject_type = match subj_raw {
+        Some(s) => Some(MemorySubjectType::parse(&s).ok_or_else(|| AppError::internal(format!("알 수 없는 proposed_subject_type: {s}")))?),
+        None => None,
+    };
     Ok(Some(MemoryProposal {
         id: r.try_get("id")?,
         target_node_id: r.try_get("target_node_id")?,
         target_rev: r.try_get("target_rev")?,
         kind: ProposalKind::parse(&kind_s).ok_or_else(|| AppError::internal(format!("알 수 없는 proposal kind: {kind_s}")))?,
         proposed_content: r.try_get("proposed_content")?,
+        proposed_subject_type,
         proposed_keywords: serde_json::from_str(&kw_raw).unwrap_or_default(),
         confidence_level: ConfidenceLevel::parse(&conf_s).ok_or_else(|| AppError::internal(format!("알 수 없는 confidence: {conf_s}")))?,
         source_refs: serde_json::from_str(&src_raw).unwrap_or_default(),
@@ -1046,6 +1097,7 @@ pub async fn accept_proposal(db: &SqlitePool, proposal_id: &str) -> Result<(Memo
         dedupe_key: None,
         promotion: target.promotion,
         node_type: target.node_type,
+        subject_type: prop.proposed_subject_type.unwrap_or(target.subject_type),
         content: prop.proposed_content.clone(),
         keywords: if prop.proposed_keywords.is_empty() {
             target.keywords.clone()
@@ -1653,15 +1705,17 @@ pub async fn upsert_dedupe_node(db: &SqlitePool, input: CreateNodeInput) -> Resu
         };
         let kw_json = serde_json::to_string(&input.keywords).unwrap_or_else(|_| "[]".into());
         let src_json = serde_json::to_string(&input.source_refs).unwrap_or_else(|_| "[]".into());
+        let prop_subject = (input.subject_type != cur.subject_type).then_some(input.subject_type);
         sqlx::query(
             "INSERT INTO memory_proposals
-             (id, target_node_id, target_rev, kind, proposed_content, proposed_keywords_json, confidence_level, source_refs_json, status, created_at, updated_at)
-             VALUES (?, ?, ?, 'updates', ?, ?, ?, ?, 'pending', ?, ?)",
+             (id, target_node_id, target_rev, kind, proposed_content, proposed_subject_type, proposed_keywords_json, confidence_level, source_refs_json, status, created_at, updated_at)
+             VALUES (?, ?, ?, 'updates', ?, ?, ?, ?, ?, 'pending', ?, ?)",
         )
         .bind(&pid)
         .bind(&cur.id)
         .bind(cur.rev)
         .bind(input.content.trim())
+        .bind(prop_subject.map(MemorySubjectType::as_str))
         .bind(&kw_json)
         .bind(conf.as_str())
         .bind(&src_json)
@@ -1679,9 +1733,10 @@ pub async fn upsert_dedupe_node(db: &SqlitePool, input: CreateNodeInput) -> Resu
     let kw_json = serde_json::to_string(&input.keywords).unwrap_or_else(|_| "[]".into());
     sqlx::query(
         "UPDATE memory_nodes
-         SET content = ?, prev_content = ?, keywords_json = ?, importance = ?, confidence_level = ?, confidence = ?, rev = rev + 1, updated_at = ?
+         SET subject_type = ?, content = ?, prev_content = ?, keywords_json = ?, importance = ?, confidence_level = ?, confidence = ?, rev = rev + 1, updated_at = ?
          WHERE id = ? AND rev = ?",
     )
+    .bind(input.subject_type.as_str())
     .bind(input.content.trim())
     .bind(&cur.content)
     .bind(&kw_json)
@@ -2069,6 +2124,18 @@ pub async fn revert_to_revision(db: &SqlitePool, node_id: &str, expected_rev: i6
     } else {
         "[]".into()
     };
+    let node_type = v
+        .get("nodeType")
+        .or_else(|| v.get("node_type"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(MemoryType::parse)
+        .unwrap_or(cur.node_type);
+    let subject_type = v
+        .get("subjectType")
+        .or_else(|| v.get("subject_type"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(MemorySubjectType::parse)
+        .unwrap_or(cur.subject_type);
     let pinned = match v.get("pinned") {
         Some(serde_json::Value::Bool(b)) => *b,
         Some(serde_json::Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
@@ -2083,9 +2150,11 @@ pub async fn revert_to_revision(db: &SqlitePool, node_id: &str, expected_rev: i6
     let now = now_ms();
     let r = sqlx::query(
         "UPDATE memory_nodes
-         SET content = ?, prev_content = ?, keywords_json = ?, pinned = ?, locked = ?, rev = rev + 1, updated_at = ?
+         SET node_type = ?, subject_type = ?, content = ?, prev_content = ?, keywords_json = ?, pinned = ?, locked = ?, rev = rev + 1, updated_at = ?
          WHERE id = ? AND rev = ?",
     )
+    .bind(node_type.as_str())
+    .bind(subject_type.as_str())
     .bind(content)
     .bind(&cur.content)
     .bind(&kw_json)
@@ -2118,10 +2187,20 @@ pub async fn revert_to_revision(db: &SqlitePool, node_id: &str, expected_rev: i6
         now,
     )
     .await?;
-    let hash = node_embed_hash(&updated.content, &updated.keywords);
-    enqueue_outbox_tx(&mut tx, &updated.id, OutboxOp::Upsert, Some(&hash), now).await?;
+    let prev_hash = node_embed_hash(&cur.content, &cur.keywords);
+    let next_hash = node_embed_hash(&updated.content, &updated.keywords);
+    if prev_hash != next_hash {
+        enqueue_outbox_tx(&mut tx, &updated.id, OutboxOp::Upsert, Some(&next_hash), now).await?;
+    }
     tx.commit().await?;
     let was_static = cur.pinned || cur.promotion == PromotionState::Shared;
-    notify_static_if_relevant(db, &updated, was_static, StaticMemoryChangeReason::NodeEdited).await;
+    let reason = if cur.pinned != updated.pinned {
+        StaticMemoryChangeReason::PinnedChanged
+    } else if prev_hash == next_hash && cur.subject_type != updated.subject_type {
+        StaticMemoryChangeReason::NodeReclassified
+    } else {
+        StaticMemoryChangeReason::NodeEdited
+    };
+    notify_static_if_relevant(db, &updated, was_static, reason).await;
     Ok(updated)
 }

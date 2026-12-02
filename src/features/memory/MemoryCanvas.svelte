@@ -6,7 +6,7 @@
 	// - 그래프 모드(기본: 자유 배치 + 드래그 시 상단 명시적 승격 독) / 보드 모드(칸반 레인, 금지 전이 사전 차단)
 	// - 멀티터치 핀치 줌(PointerEvent 포인터 맵) + 모달 포커스 트랩/복원(Q6) + 100% tokens.css 변수
 	import { Check, Columns3, Maximize2, Network, RefreshCw, X, ZoomIn, ZoomOut } from "@lucide/svelte";
-	import type { MemoryEdge, MemoryNode, MemoryProposal, PromotionState } from "$ipc/bindings";
+	import type { MemoryEdge, MemoryNode, MemoryProposal, MemorySubjectType, PromotionState } from "$ipc/bindings";
 	import { Badge, Button, IconButton } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { toasts } from "$shared/stores/toast.svelte";
@@ -117,7 +117,7 @@
 
 	async function loadAll() {
 		const [list, edgeList] = await Promise.all([
-			call(commands.listMemoryGraphNodes(conversationId, null, null, null), { ...src, silent: true }).catch(() => [] as MemoryNode[]),
+			call(commands.listMemoryGraphNodes(conversationId, null, null, null, null), { ...src, silent: true }).catch(() => [] as MemoryNode[]),
 			call(commands.listMemoryGraphEdges(conversationId), { ...src, silent: true }).catch(() => [] as MemoryEdge[]),
 		]);
 		canvasNodes = list;
@@ -316,12 +316,14 @@
 		await loadAll();
 	}
 
-	async function saveEdit(node: MemoryNode, content: string, keywords: string[]) {
+	async function saveEdit(node: MemoryNode, content: string, keywords: string[], subjectType: MemorySubjectType) {
 		await call(
 			commands.editMemoryGraphNode({
 				nodeId: node.id,
 				expectedRev: node.rev,
 				content,
+				type: null,
+				subjectType,
 				keywords,
 				pinned: null,
 				locked: null,
@@ -397,6 +399,19 @@
 
 	function proposalKindLabel(kind: MemoryProposal["kind"]): string {
 		return kind === "contradicts" ? $_("extraTools.mgProposalKindContradicts") : $_("extraTools.mgProposalKindUpdates");
+	}
+
+	function subjectLabel(st: MemorySubjectType): string {
+		const map: Record<MemorySubjectType, string> = {
+			person: $_("extraTools.mgSubjectPerson"),
+			event: $_("extraTools.mgSubjectEvent"),
+			item: $_("extraTools.mgSubjectItem"),
+			place: $_("extraTools.mgSubjectPlace"),
+			group: $_("extraTools.mgSubjectGroup"),
+			concept: $_("extraTools.mgSubjectConcept"),
+			unknown: $_("extraTools.mgSubjectUnknown"),
+		};
+		return map[st];
 	}
 
 	function onKeydown(e: KeyboardEvent) {
@@ -615,7 +630,7 @@
 								connectingFromId = node.id;
 							}}
 							oncompleteconnect={() => completeConnect(node.id)}
-							onsaveedit={(content, keywords) => saveEdit(node, content, keywords)}
+							onsaveedit={(content, keywords, subjectType) => saveEdit(node, content, keywords, subjectType)}
 							ontogglepin={() => togglePin(node)}
 							ontogglelock={() => toggleLock(node)}
 							onpromote={(t) => setPromotion(node, t)}
@@ -642,6 +657,9 @@
 						<div class="ghost-head">
 							<Badge tone="warning">{$_("extraTools.mgCanvasGhostTitle")}</Badge>
 							<span class="ghost-kind">{proposalKindLabel(g.proposal.kind)}</span>
+							{#if g.proposal.proposedSubjectType}
+								<Badge>{subjectLabel(g.proposal.proposedSubjectType)}</Badge>
+							{/if}
 						</div>
 						<p class="ghost-text">{g.proposal.proposedContent}</p>
 						<div class="ghost-acts">

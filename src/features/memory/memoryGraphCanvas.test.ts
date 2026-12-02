@@ -33,6 +33,7 @@ function makeNode(id: string, promotion: PromotionState, canvasX: number | null 
 		promotion,
 		sourceStale: false,
 		type: "fact",
+		subjectType: "unknown",
 		content: `기억 ${id}`,
 		keywords: [],
 		sourceRefs: [],

@@ -40,11 +40,11 @@
     { "seq": 35, "role": "user", "content": "알겠어!" }
   ],
   "expectedFacts": [
-    { "id": "s3_f1", "frame": "story", "type": "relationship", "content": "민수와 유나는 정식으로 사귀는 연인 관계가 되었다.", "sourceSeqs": [3, 21] },
-    { "id": "s3_f2", "frame": "story", "type": "event", "content": "민수의 고양이 치즈가 어제 죽었다.", "sourceSeqs": [7] },
-    { "id": "s3_f3", "frame": "story", "type": "promise", "content": "민수의 생일은 10월 14일이며 유나와 함께 바다 여행을 가기로 했다.", "sourceSeqs": [13, 31] },
-    { "id": "s3_f4", "frame": "story", "type": "preference", "content": "민수는 매운 음식을 잘 못 먹지만 유나가 덜 맵게 만든 떡볶이는 좋아한다.", "sourceSeqs": [17] },
-    { "id": "s3_f5", "frame": "story", "type": "promise", "content": "민수는 다음 달 부산 3일 출장을 다녀오며 유나에게 어묵을 사 오기로 약속했다.", "sourceSeqs": [23, 25] }
+    { "id": "s3_f1", "frame": "story", "type": "relationship", "subjectType": "person", "content": "민수와 유나는 정식으로 사귀는 연인 관계가 되었다.", "sourceSeqs": [3, 21] },
+    { "id": "s3_f2", "frame": "story", "type": "event", "subjectType": "event", "content": "민수의 고양이 치즈가 어제 죽었다.", "sourceSeqs": [7] },
+    { "id": "s3_f3", "frame": "story", "type": "promise", "subjectType": "event", "content": "민수의 생일은 10월 14일이며 유나와 함께 바다 여행을 가기로 했다.", "sourceSeqs": [13, 31] },
+    { "id": "s3_f4", "frame": "story", "type": "preference", "subjectType": "person", "content": "민수는 매운 음식을 잘 못 먹지만 유나가 덜 맵게 만든 떡볶이는 좋아한다.", "sourceSeqs": [17] },
+    { "id": "s3_f5", "frame": "story", "type": "promise", "subjectType": "event", "content": "민수는 다음 달 부산 3일 출장을 다녀오며 유나에게 어묵을 사 오기로 약속했다.", "sourceSeqs": [23, 25] }
   ],
   "chitchatSeqs": [1, 2, 5, 6, 11, 12, 15, 16, 19, 20, 27, 28, 29, 30, 33, 34, 35],
   "evalQueries": [

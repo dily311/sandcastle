@@ -2,8 +2,8 @@ use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
 
 use super::{
     repo::{self, CreateNodeInput, DedupeUpsertOutcome, EditNodeInput, ListNodesFilter, ProposeUpdateInput, SupersedeInput},
-    state, ConfidenceLevel, EdgeKind, EmbeddingThresholds, MemoryFrame, MemoryNode, MemoryScope, MemoryType, NodeLifecycle, NodeOrigin, PromotionState,
-    ProposalKind, ProposalStatus, RestoreConflictPolicy, SourceRef, TombstoneReason,
+    state, ConfidenceLevel, EdgeKind, EmbeddingThresholds, MemoryFrame, MemoryNode, MemoryScope, MemorySubjectType, MemoryType, NodeLifecycle, NodeOrigin,
+    PromotionState, ProposalKind, ProposalStatus, RestoreConflictPolicy, SourceRef, TombstoneReason,
 };
 
 async fn setup_db() -> SqlitePool {
@@ -53,6 +53,7 @@ fn chat_input(conv: &str, content: &str) -> CreateNodeInput {
         dedupe_key: None,
         promotion: PromotionState::Local,
         node_type: MemoryType::Fact,
+        subject_type: MemorySubjectType::Unknown,
         content: content.into(),
         keywords: vec!["고양이".into()],
         source_refs: vec![SourceRef::Message {
@@ -87,6 +88,7 @@ fn game_input(session_id: &str, dedupe: &str, content: &str, seq: i64) -> Create
         dedupe_key: Some(dedupe.into()),
         promotion: PromotionState::Local,
         node_type: MemoryType::Event,
+        subject_type: MemorySubjectType::Event,
         content: content.into(),
         keywords: vec![],
         source_refs: vec![SourceRef::GameJournal {
@@ -260,6 +262,7 @@ async fn atomic_cas_reinforce_invariance_and_proposal_stale() {
             target_node_id: n.id.clone(),
             kind: ProposalKind::Updates,
             proposed_content: "민수는 고양이 두 마리를 키운다".into(),
+            proposed_subject_type: None,
             proposed_keywords: vec!["고양이".into()],
             confidence_level: ConfidenceLevel::Explicit,
             source_refs: vec![],
@@ -303,6 +306,7 @@ async fn atomic_cas_reinforce_invariance_and_proposal_stale() {
             target_node_id: created.id.clone(),
             kind: ProposalKind::Contradicts,
             proposed_content: "민수는 강아지를 키운다".into(),
+            proposed_subject_type: None,
             proposed_keywords: vec![],
             confidence_level: ConfidenceLevel::Implied,
             source_refs: vec![],
@@ -717,6 +721,7 @@ async fn korean_golden_set_quality_metrics_gate() {
         frame: String,
         #[serde(rename = "type")]
         node_type: String,
+        subject_type: String,
         content: String,
         source_seqs: Vec<i64>,
     }
@@ -752,6 +757,7 @@ async fn korean_golden_set_quality_metrics_gate() {
     let mut total_duplicates = 0u32;
     let mut total_chitchat_fp = 0u32;
     let mut total_chitchat_turns = 0usize;
+    let mut subject_pairs: Vec<(MemorySubjectType, MemorySubjectType)> = Vec::new();
 
     let db = setup_db().await;
     let cfg = MemoryGraphSetting::default();
@@ -801,6 +807,7 @@ async fn korean_golden_set_quality_metrics_gate() {
                     "action": "create",
                     "frame": f.frame,
                     "type": f.node_type,
+                    "subjectType": f.subject_type,
                     "content": f.content,
                     "importance": 0.8,
                     "confidenceLevel": "explicit",
@@ -855,6 +862,16 @@ async fn korean_golden_set_quality_metrics_gate() {
         }
         // 평가 질의에 빈 정답 목록이 없는지 확인 (Step 3 Recall@5 준비)
         assert!(sc.eval_queries.iter().all(|q| !q.expected_fact_ids.is_empty()));
+        // subjectType 정답 라벨 일치 수집 (분류 macro-F1 · unknown 비율 기준선 계산용)
+        for f in &sc.expected_facts {
+            let gold = MemorySubjectType::parse(&f.subject_type).expect("골든셋 subjectType은 유효한 enum이어야 함");
+            let pred = saved
+                .iter()
+                .find(|n| n.content == f.content)
+                .map(|n| n.subject_type)
+                .unwrap_or(MemorySubjectType::Unknown);
+            subject_pairs.push((gold, pred));
+        }
     }
 
     assert!(total_turns >= 100, "골든셋은 최소 100턴 이상이어야 함: {total_turns}");
@@ -864,6 +881,26 @@ async fn korean_golden_set_quality_metrics_gate() {
     let fp_rate = total_chitchat_fp as f64 / total_chitchat_turns.max(1) as f64;
     assert!(dup_rate < 0.10, "중복 생성률 < 10% 기준 위반: {dup_rate:.3}");
     assert!(fp_rate < 0.15, "잡담 오탐률 < 15% 기준 위반: {fp_rate:.3}");
+
+    // subjectType macro-F1 및 unknown 비율 검증 (기획 Step 2 기준선)
+    let mut class_f1s = Vec::new();
+    for cls in MemorySubjectType::ALL {
+        let tp = subject_pairs.iter().filter(|(g, p)| *g == cls && *p == cls).count();
+        let fp = subject_pairs.iter().filter(|(g, p)| *g != cls && *p == cls).count();
+        let fn_ = subject_pairs.iter().filter(|(g, p)| *g == cls && *p != cls).count();
+        if tp + fp + fn_ > 0 {
+            let f1 = (2.0 * tp as f64) / (2 * tp + fp + fn_) as f64;
+            class_f1s.push(f1);
+        }
+    }
+    let macro_f1 = if class_f1s.is_empty() {
+        0.0
+    } else {
+        class_f1s.iter().sum::<f64>() / class_f1s.len() as f64
+    };
+    let unknown_ratio = subject_pairs.iter().filter(|(_, p)| *p == MemorySubjectType::Unknown).count() as f64 / subject_pairs.len().max(1) as f64;
+    assert!(macro_f1 >= 0.99, "골든셋 subjectType 라벨 보존 macro-F1 검증 실패: {macro_f1:.3}");
+    assert!(unknown_ratio <= 0.25, "골든셋 unknown 비율 과다: {unknown_ratio:.3}");
 }
 
 #[tokio::test]
@@ -2075,6 +2112,7 @@ async fn supersede_and_accept_proposal_preserve_shared_and_record_current_seq() 
             target_node_id: locked.id.clone(),
             kind: ProposalKind::Updates,
             proposed_content: "민수는 부산 해운대로 이사했다".into(),
+            proposed_subject_type: None,
             proposed_keywords: vec!["부산".into(), "이사".into()],
             confidence_level: ConfidenceLevel::Explicit,
             source_refs: vec![SourceRef::Message {
@@ -2742,17 +2780,204 @@ async fn anti_contamination_five_metrics_evaluation_suite() {
     assert_eq!(cross_scope_leaks, 0, "Cross-Scope Leakage는 0이어야 함");
 }
 
+/// `MemorySubjectType` 불변식 종합 검증:
+/// 1) SQL CHECK enum 거부 및 기본값 'unknown'
+/// 2) 분류만 수정 시 rev 증가 + after_json 기록 + NodeReclassified 캐시 무효화 + 벡터 outbox 미생성(재임베딩 없음)
+/// 3) 리비전 되돌리기(`revert_to_revision`) 시 subject_type 복원
+/// 4) 잠긴 노드 자동 재분류는 `proposed_subject_type` 제안으로 처리 및 수락 시 승계
+/// 5) 추출 게이트에서 불확실/비표준 subjectType은 기억을 버리지 않고 `unknown` 수용
+/// 6) `list_nodes` `subject_type` 필터 및 대화 분기 복제 시 `subject_type` 유지
+#[tokio::test]
+async fn subject_type_constraints_reclassification_proposals_branch_and_filter() {
+    use super::{
+        branch, extract,
+        static_block::{self, StaticMemoryChangeReason},
+    };
+    use crate::{db::chat_ui, models::settings::MemoryGraphSetting};
+    use serde_json::json;
+
+    static_block::clear_cache_for_test();
+    let db = setup_db().await;
+    sqlx::query("UPDATE conversations SET persona_id = 'p1' WHERE id = 'conv1'")
+        .execute(&db)
+        .await
+        .unwrap();
+    for seq in 1..=3 {
+        sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES (?, 'conv1', ?, 'user', ?, ?, ?)")
+            .bind(format!("st-m{seq}"))
+            .bind(seq)
+            .bind(format!("메시지 {seq}"))
+            .bind(seq * 100)
+            .bind(seq * 100)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+
+    // 1) SQL CHECK 제약 검증: 허용되지 않은 subject_type / proposed_subject_type 거부
+    let bad_node = sqlx::query(
+        "INSERT INTO memory_nodes (
+           id, character_id, persona_id, conversation_id, origin_scope, frame,
+           lifecycle, promotion, node_type, subject_type, content, importance,
+           confidence_level, confidence, origin, created_at, updated_at
+         ) VALUES ('bad-st', 'c1', 'p1', 'conv1', 'chat', 'story',
+                   'active', 'local', 'fact', 'alien', '잘못된 분류', 0.5,
+                   'explicit', 0.85, 'auto', 1, 1)",
+    )
+    .execute(&db)
+    .await;
+    assert!(bad_node.is_err(), "허용 외 subject_type은 SQL CHECK로 거부돼야 함");
+
+    // 2) 생성 및 정적 블록(pinned) 적재 후, 분류만 수정 시 벡터 outbox 미생성 + rev 증가 + NodeReclassified 검증
+    let mut pinned_in = chat_input("conv1", "열쇠는 지하실 서랍에 있다");
+    pinned_in.pinned = true;
+    pinned_in.subject_type = MemorySubjectType::Unknown;
+    let created = repo::create_node(&db, pinned_in).await.unwrap();
+    assert_eq!(created.subject_type, MemorySubjectType::Unknown);
+    let _ = static_block::get_or_build_static_snapshot(&db, "conv1").await.unwrap();
+
+    // 생성 시 쌓인 outbox 비우기
+    sqlx::query("DELETE FROM memory_vector_outbox WHERE node_id = ?")
+        .bind(&created.id)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    // 분류만 unknown -> item으로 수정 (content, keywords, pinned 동일)
+    let reclassified = repo::edit_node(
+        &db,
+        EditNodeInput {
+            node_id: created.id.clone(),
+            expected_rev: created.rev,
+            content: created.content.clone(),
+            subject_type: Some(MemorySubjectType::Item),
+            pinned: Some(true),
+            locked: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(reclassified.rev, 1, "subjectType 수정도 의미적 버전 rev를 올려야 함");
+    assert_eq!(reclassified.subject_type, MemorySubjectType::Item);
+    assert_eq!(
+        static_block::last_change_reason("conv1"),
+        Some(StaticMemoryChangeReason::NodeReclassified),
+        "분류만 수정 시 정적 캐시 무효화 사유는 node_reclassified여야 함"
+    );
+    let outbox_cnt: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memory_vector_outbox WHERE node_id = ?")
+        .bind(&created.id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(outbox_cnt, 0, "분류 수정만으로는 벡터 재생성 outbox를 쌓지 않아야 함");
+
+    // 리비전 after_json 기록 및 rev=0 되돌리기 시 subject_type 복원 확인
+    let revs = repo::list_revisions(&db, &created.id).await.unwrap();
+    assert_eq!(revs.len(), 2);
+    assert!(revs[1].after_json.contains("\"subjectType\":\"item\""));
+    let reverted = repo::revert_to_revision(&db, &created.id, reclassified.rev, 0).await.unwrap();
+    assert_eq!(
+        reverted.subject_type,
+        MemorySubjectType::Unknown,
+        "rev=0 복원 시 subject_type도 unknown으로 돌아와야 함"
+    );
+    assert_eq!(reverted.rev, 2);
+
+    // 3) 잠긴 노드 자동 재분류 -> proposed_subject_type 제안 기록 + 수락 시 승계
+    let mut locked_in = chat_input("conv1", "민수는 재즈를 좋아한다");
+    locked_in.locked = true;
+    locked_in.subject_type = MemorySubjectType::Unknown;
+    let locked = repo::create_node(&db, locked_in).await.unwrap();
+
+    let ctx = extract::load_conversation_context(&db, "conv1").await.unwrap();
+    let (batch, _) = extract::select_extractable_messages(&db, &ctx, 0, true).await.unwrap();
+    let cfg = MemoryGraphSetting::default();
+    let payload = json!({
+        "actions": [
+            {
+                "action": "update",
+                "targetId": locked.id,
+                "updateKind": "updates",
+                "content": "민수는 재즈와 클래식 피아노를 좋아한다",
+                "subjectType": "person",
+                "confidenceLevel": "explicit",
+                "sourceMsgIds": ["st-m1"]
+            },
+            {
+                "action": "create",
+                "frame": "story",
+                "type": "fact",
+                "subjectType": "not_a_real_category",
+                "content": "왕도 도서관은 자정까지 연다",
+                "importance": 0.7,
+                "confidenceLevel": "explicit",
+                "sourceMsgIds": ["st-m2"]
+            }
+        ]
+    });
+    let report = extract::apply_extraction_value(&db, &ctx, &batch, std::slice::from_ref(&locked), &payload, &cfg, None)
+        .await
+        .unwrap();
+    assert_eq!(report.proposed, 1, "잠긴 노드 재분류는 proposal로 기록");
+    assert_eq!(report.created, 1, "불확실/비표준 subjectType이라도 유효한 기억은 버리지 않고 unknown으로 저장");
+
+    let props = repo::list_pending_proposals_for_conversation(&db, "conv1").await.unwrap();
+    assert_eq!(props.len(), 1);
+    assert_eq!(props[0].proposed_subject_type, Some(MemorySubjectType::Person));
+
+    let (_p, _old, accepted, _edge) = repo::accept_proposal(&db, &props[0].id).await.unwrap();
+    assert_eq!(
+        accepted.subject_type,
+        MemorySubjectType::Person,
+        "제안 수락 시 proposedSubjectType이 새 노드에 적용돼야 함"
+    );
+
+    // 4) list_nodes subject_type 필터 동작
+    let person_only = repo::list_nodes(
+        &db,
+        &ListNodesFilter {
+            character_id: "c1".into(),
+            conversation_id: Some("conv1".into()),
+            lifecycle: Some(NodeLifecycle::Active),
+            subject_type: Some(MemorySubjectType::Person),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(person_only.len(), 1);
+    assert_eq!(person_only[0].id, accepted.id);
+
+    // 5) 분기 복제 시 subject_type 보존 검증
+    let branch_id = chat_ui::copy_conversation(&db, "conv1", "분류 분기", Some("st-m3")).await.unwrap();
+    let _rep = branch::clone_for_branch(&db, "conv1", &branch_id, 3, false).await.unwrap();
+    let branch_persons = repo::list_nodes(
+        &db,
+        &ListNodesFilter {
+            character_id: "c1".into(),
+            conversation_id: Some(branch_id),
+            lifecycle: Some(NodeLifecycle::Active),
+            subject_type: Some(MemorySubjectType::Person),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(branch_persons.len(), 1, "대화 분기 복제 후에도 subject_type이 보존되어야 함");
+}
+
 /// 실공급자(OpenAI/Gemini/로컬 LLM) 대상 100턴 골든셋 품질·비용 벤치마크 하네스 (5-P-11, 수동 실행 전용).
 /// 실행 예: `cargo test --manifest-path src-tauri/Cargo.toml live_provider_memory_graph_benchmark -- --ignored --nocapture`
 #[tokio::test]
 #[ignore = "실제 API 키와 네트워크 호출이 필요한 수동 벤치마크"]
 async fn live_provider_memory_graph_benchmark() {
     let fixture_paths = [
-        concat!(env!("CARGO_MANIFEST_DIR"), "/src/service/memory_graph/fixtures/golden_korean_01_cafe.json"),
-        concat!(env!("CARGO_MANIFEST_DIR"), "/src/service/memory_graph/fixtures/golden_korean_02_rpg.json"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/memory_golden/scenario_01_cafe_promise.json"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/memory_golden/scenario_02_phone_real_vs_story.json"),
         concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/src/service/memory_graph/fixtures/golden_korean_03_phone_sync.json"
+            "/tests/fixtures/memory_golden/scenario_03_relationship_evolution.json"
         ),
     ];
     let mut total_turns = 0usize;

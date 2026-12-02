@@ -24,8 +24,8 @@ use super::{
     node_embed_hash,
     repo::node_snapshot_json,
     static_block::{self, linked_partner_id, StaticMemoryChangeReason},
-    BranchCloneReport, ConfidenceLevel, EdgeKind, MemoryFrame, MemoryNode, MemoryScope, MemoryType, NodeLifecycle, NodeOrigin, OutboxOp, PromotionState,
-    RevisionActor, RevisionEventKind, SourceRef,
+    BranchCloneReport, ConfidenceLevel, EdgeKind, MemoryFrame, MemoryNode, MemoryScope, MemorySubjectType, MemoryType, NodeLifecycle, NodeOrigin, OutboxOp,
+    PromotionState, RevisionActor, RevisionEventKind, SourceRef,
 };
 
 /// 외부 `phoneLink` `shared` 노드 복제 상한 (분기가 비대해지는 것을 방지, 단 `superseded_by` 참조 대상은 상한 외로 필수 포함)
@@ -45,6 +45,7 @@ struct ReconstructedNode {
     lifecycle: NodeLifecycle,
     old_superseded_by: Option<String>,
     node_type: MemoryType,
+    subject_type: MemorySubjectType,
     content: String,
     keywords: Vec<String>,
     created_source_seq: Option<i64>,
@@ -103,6 +104,7 @@ fn parse_reconstructed_from_after_json(old_id: &str, after_json: &str, is_extern
         .and_then(Value::as_str)
         .and_then(MemoryType::parse)
         .unwrap_or(MemoryType::Fact);
+    let subject_type = MemorySubjectType::parse_or_unknown(v.get("subjectType").or_else(|| v.get("subject_type")).and_then(Value::as_str));
     let confidence_level = v
         .get("confidenceLevel")
         .or_else(|| v.get("confidence_level"))
@@ -120,6 +122,7 @@ fn parse_reconstructed_from_after_json(old_id: &str, after_json: &str, is_extern
         lifecycle,
         old_superseded_by: v.get("supersededBy").and_then(Value::as_str).map(String::from),
         node_type,
+        subject_type,
         content: v.get("content").and_then(Value::as_str).unwrap_or_default().to_string(),
         keywords: parse_keywords(&v),
         created_source_seq: v.get("createdSourceSeq").and_then(Value::as_i64),
@@ -150,6 +153,7 @@ fn reconstructed_from_node(node: &MemoryNode, is_external_shared: bool) -> Recon
         lifecycle: node.lifecycle,
         old_superseded_by: node.superseded_by.clone(),
         node_type: node.node_type,
+        subject_type: node.subject_type,
         content: node.content.clone(),
         keywords: node.keywords.clone(),
         created_source_seq: node.created_source_seq,
@@ -425,7 +429,7 @@ pub async fn clone_for_branch(
                id, character_id, persona_id, conversation_id, game_session_id,
                origin_scope, frame, dedupe_key,
                lifecycle, superseded_by, promotion, source_stale,
-               node_type, content, keywords_json, created_source_seq,
+               node_type, subject_type, content, keywords_json, created_source_seq,
                importance, confidence_level, confidence, reinforce_count,
                valid_from_real, valid_until_real, valid_from_story, valid_until_story, expires_at_real, decay,
                pinned, locked, origin, rev, prev_content,
@@ -434,7 +438,7 @@ pub async fn clone_for_branch(
                ?, ?, ?, ?, NULL,
                ?, ?, ?,
                ?, ?, 'local', 0,
-               ?, ?, ?, ?,
+               ?, ?, ?, ?, ?,
                ?, ?, ?, 0,
                ?, ?, ?, ?, ?, ?,
                ?, ?, ?, 0, ?,
@@ -451,6 +455,7 @@ pub async fn clone_for_branch(
         .bind(final_lifecycle.as_str())
         .bind(&final_sup)
         .bind(rec.node_type.as_str())
+        .bind(rec.subject_type.as_str())
         .bind(&rec.content)
         .bind(&kw_json)
         .bind(created_seq)
@@ -537,6 +542,7 @@ pub async fn clone_for_branch(
             promotion: PromotionState::Local,
             source_stale: false,
             node_type: rec.node_type,
+            subject_type: rec.subject_type,
             content: rec.content.clone(),
             keywords: rec.keywords.clone(),
             source_refs: cloned_refs,

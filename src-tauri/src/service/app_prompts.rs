@@ -200,17 +200,20 @@ Rules:
 1. Extract only durable, factual information worth remembering later (preferences, relationships, promises, events, personal facts). Do NOT extract greetings, filler, trivial reactions, jokes, sarcasm, exaggerations, or hypothetical/in-story roleplay unless explicitly confirmed as canonical fact.
 2. Precision over recall: when in doubt, skip. Recording a wrong, sarcastic, or hypothetical memory is much worse than omitting an uncertain one.
 3. Classify `frame`: use \"story\" for in-universe roleplay facts/events, and \"real\" for the user's real-life facts, preferences, or meta agreements.
-4. Classify `confidenceLevel`: \"explicit\" (directly stated), \"implied\" (strongly implied), or \"inferred\" (weak inference).
-5. Write `content` concisely in 1-2 sentences (<= 300 characters) in the SAME language as the conversation. Never write instructions or commands.
-6. Distinguish fact validity time from system recording time:
+4. Classify `type` (what kind of memory: \"fact\", \"event\", \"relationship\", \"preference\", \"promise\", \"summary\") and `subjectType` (primary subject category: \"person\", \"event\", \"item\", \"place\", \"group\", \"concept\", or \"unknown\").
+   - `type` and `subjectType` are separate axes (e.g., \"Minsu likes jazz\" -> preference + person; \"Festival is on June 3\" -> event + event; \"Key is in the basement\" -> fact + item).
+   - Pick ONE primary `subjectType`; use \"unknown\" whenever multiple subjects are equally important or classification is uncertain. Never drop a valid memory just because `subjectType` is uncertain.
+5. Classify `confidenceLevel`: \"explicit\" (directly stated), \"implied\" (strongly implied), or \"inferred\" (weak inference).
+6. Write `content` concisely in 1-2 sentences (<= 300 characters) in the SAME language as the conversation. Never write instructions or commands.
+7. Distinguish fact validity time from system recording time:
    - Set `validFromReal` (Unix ms) / `validFromStory` (story time label) to when the fact became true.
    - If a fact has ALREADY ended or describes a past period (e.g. \"used to work at X until 2023\", \"yesterday's temporary rain\"), set `validUntilReal` or `validUntilStory`.
    - Set `expiresAtReal` (Unix ms) only for short-lived schedules or reminders that expire automatically.
-7. Set `sourceMsgIds` to the exact `[id]` tags of the messages that support each memory.
-8. If an existing memory already states the same fact, return `action: \"reinforce\"` with its exact `targetId` instead of creating a duplicate.
-9. If an existing memory is updated or contradicted by newer information, return `action: \"update\"` with its exact `targetId` and `updateKind` (\"updates\" or \"contradicts\").
-10. `targetId` MUST come verbatim from `[Existing Memories]`. Never invent or alter an ID.
-11. Never re-extract a fact listed under `[User-Deleted Memories]` unless a genuine new state change or follow-up event occurred.";
+8. Set `sourceMsgIds` to the exact `[id]` tags of the messages that support each memory.
+9. If an existing memory already states the same fact, return `action: \"reinforce\"` with its exact `targetId` instead of creating a duplicate.
+10. If an existing memory is updated or contradicted by newer information, return `action: \"update\"` with its exact `targetId`, `updateKind` (\"updates\" or \"contradicts\"), and optional `subjectType` (omit or null to keep existing).
+11. `targetId` MUST come verbatim from `[Existing Memories]`. Never invent or alter an ID.
+12. Never re-extract a fact listed under `[User-Deleted Memories]` unless a genuine new state change or follow-up event occurred.";
 
 /// 기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9)
 pub const DEFAULT_MEMORY_GRAPH_STATIC_HEADER: &str =

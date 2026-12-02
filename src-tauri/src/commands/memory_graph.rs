@@ -19,8 +19,8 @@ use crate::{
         memory_graph::{
             extract::{self, ExtractReport},
             repo::{self, CreateNodeInput, EditNodeInput},
-            sync_index, ConfidenceLevel, ExtractCursor, MemoryFrame, MemoryNode, MemoryProposal, MemoryType, NodeLifecycle, NodeOrigin, PromotionState,
-            RestoreConflictPolicy, TombstoneReason,
+            sync_index, ConfidenceLevel, ExtractCursor, MemoryFrame, MemoryNode, MemoryProposal, MemorySubjectType, MemoryType, NodeLifecycle, NodeOrigin,
+            PromotionState, RestoreConflictPolicy, TombstoneReason,
         },
     },
     state::AppState,
@@ -35,6 +35,8 @@ pub struct ManualMemoryNodeInput {
     pub frame: MemoryFrame,
     #[serde(rename = "type")]
     pub node_type: MemoryType,
+    #[serde(default)]
+    pub subject_type: Option<MemorySubjectType>,
     pub content: String,
     pub keywords: Vec<String>,
     pub importance: f64,
@@ -56,6 +58,10 @@ pub struct EditMemoryNodeRequest {
     pub node_id: String,
     pub expected_rev: i64,
     pub content: String,
+    #[serde(default, rename = "type")]
+    pub node_type: Option<MemoryType>,
+    #[serde(default)]
+    pub subject_type: Option<MemorySubjectType>,
     pub keywords: Option<Vec<String>>,
     pub pinned: Option<bool>,
     pub locked: Option<bool>,
@@ -79,9 +85,10 @@ pub async fn list_memory_graph_nodes(
     lifecycle: Option<NodeLifecycle>,
     promotion: Option<PromotionState>,
     frame: Option<MemoryFrame>,
+    subject_type: Option<MemorySubjectType>,
 ) -> Result<Vec<MemoryNode>> {
     // 현재 대화 로컬 + phoneLink 상대 shared + (폰/연결 활성 시) phone.sns 노드까지 함께 노출 (5-P-9 3.5)
-    repo::list_visible_nodes_for_conversation(&state.db, &conversation_id, lifecycle, promotion, frame).await
+    repo::list_visible_nodes_for_conversation(&state.db, &conversation_id, lifecycle, promotion, frame, subject_type).await
 }
 
 #[tauri::command]
@@ -117,6 +124,7 @@ pub async fn create_memory_graph_node(state: State<'_, AppState>, input: ManualM
             dedupe_key: None,
             promotion: PromotionState::Local,
             node_type: input.node_type,
+            subject_type: input.subject_type.unwrap_or(MemorySubjectType::Unknown),
             content: input.content,
             keywords: input.keywords,
             source_refs: vec![],
@@ -146,6 +154,8 @@ pub async fn edit_memory_graph_node(state: State<'_, AppState>, store: State<'_,
             node_id: request.node_id,
             expected_rev: request.expected_rev,
             content: request.content,
+            node_type: request.node_type,
+            subject_type: request.subject_type,
             keywords: request.keywords,
             pinned: request.pinned,
             locked: request.locked,

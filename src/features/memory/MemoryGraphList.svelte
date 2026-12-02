@@ -13,6 +13,7 @@
 		MemoryNode,
 		MemoryNodeRevision,
 		MemoryProposal,
+		MemorySubjectType,
 		MemoryType,
 		NodeLifecycle,
 		PromotionState,
@@ -50,6 +51,7 @@
 	// 필터 상태
 	let lifecycleFilter = $state<NodeLifecycle>("active");
 	let frameFilter = $state<"" | MemoryFrame>("");
+	let subjectFilter = $state<"" | MemorySubjectType>("");
 	let promoFilter = $state<"" | PromotionState>("");
 	let staleOnly = $state(false);
 
@@ -57,6 +59,7 @@
 	let adding = $state(false);
 	let newFrame = $state<MemoryFrame>("story");
 	let newType = $state<MemoryType>("fact");
+	let newSubjectType = $state<MemorySubjectType>("unknown");
 	let newContent = $state("");
 	let newKeywords = $state("");
 	let newValidFromStory = $state("");
@@ -65,6 +68,7 @@
 	// 인라인 편집 상태
 	let editingId = $state<string | null>(null);
 	let editContent = $state("");
+	let editSubjectType = $state<MemorySubjectType>("unknown");
 	let editKeywords = $state("");
 	let editValidFromStory = $state("");
 	let editValidUntilStory = $state("");
@@ -91,7 +95,7 @@
 		try {
 			const [list, propsList, cur] = await Promise.all([
 				call(
-					commands.listMemoryGraphNodes(conv.id, lifecycleFilter, promoFilter || null, frameFilter || null),
+					commands.listMemoryGraphNodes(conv.id, lifecycleFilter, promoFilter || null, frameFilter || null, subjectFilter || null),
 					{ ...src, silent: true },
 				).catch(() => [] as MemoryNode[]),
 				call(commands.listMemoryGraphProposals(conv.id), { ...src, silent: true }).catch(() => [] as MemoryProposal[]),
@@ -114,6 +118,7 @@
 		void conv.id;
 		void lifecycleFilter;
 		void frameFilter;
+		void subjectFilter;
 		void promoFilter;
 		void load();
 	});
@@ -124,6 +129,7 @@
 		if (!target) return;
 		if (lifecycleFilter !== "active") lifecycleFilter = "active";
 		if (frameFilter !== "") frameFilter = "";
+		if (subjectFilter !== "") subjectFilter = "";
 		if (promoFilter !== "") promoFilter = "";
 		if (staleOnly) staleOnly = false;
 		highlightedId = target;
@@ -182,6 +188,7 @@
 				conversationId: conv.id,
 				frame: newFrame,
 				type: newType,
+				subjectType: newSubjectType,
 				content: text,
 				keywords: parseKeywords(newKeywords),
 				importance: 0.7,
@@ -195,6 +202,7 @@
 			src,
 		);
 		newContent = "";
+		newSubjectType = "unknown";
 		newKeywords = "";
 		newValidFromStory = "";
 		newValidUntilStory = "";
@@ -205,6 +213,7 @@
 	function beginEdit(n: MemoryNode) {
 		editingId = n.id;
 		editContent = n.content;
+		editSubjectType = n.subjectType;
 		editKeywords = n.keywords.join(", ");
 		editValidFromStory = n.validFromStory ?? "";
 		editValidUntilStory = n.validUntilStory ?? "";
@@ -218,6 +227,8 @@
 				nodeId: n.id,
 				expectedRev: n.rev,
 				content: text,
+				type: null,
+				subjectType: editSubjectType,
 				keywords: parseKeywords(editKeywords),
 				pinned: null,
 				locked: null,
@@ -435,6 +446,29 @@
 		{ value: "promise", label: $_("extraTools.mgTypePromise") },
 		{ value: "summary", label: $_("extraTools.mgTypeSummary") },
 	]);
+	const subjectOptions = $derived([
+		{ value: "person", label: $_("extraTools.mgSubjectPerson") },
+		{ value: "event", label: $_("extraTools.mgSubjectEvent") },
+		{ value: "item", label: $_("extraTools.mgSubjectItem") },
+		{ value: "place", label: $_("extraTools.mgSubjectPlace") },
+		{ value: "group", label: $_("extraTools.mgSubjectGroup") },
+		{ value: "concept", label: $_("extraTools.mgSubjectConcept") },
+		{ value: "unknown", label: $_("extraTools.mgSubjectUnknown") },
+	]);
+	const subjectFilterOptions = $derived([{ value: "", label: $_("extraTools.mgAll") }, ...subjectOptions]);
+
+	const subjectLabel = (s: MemorySubjectType) => {
+		const map: Record<MemorySubjectType, string> = {
+			person: $_("extraTools.mgSubjectPerson"),
+			event: $_("extraTools.mgSubjectEvent"),
+			item: $_("extraTools.mgSubjectItem"),
+			place: $_("extraTools.mgSubjectPlace"),
+			group: $_("extraTools.mgSubjectGroup"),
+			concept: $_("extraTools.mgSubjectConcept"),
+			unknown: $_("extraTools.mgSubjectUnknown"),
+		};
+		return map[s];
+	};
 </script>
 
 <section class="mg-wrap">
@@ -474,6 +508,12 @@
 					options={newTypeOptions}
 					aria-label={$_("extraTools.mgFilterTypeAria")}
 					onchange={(e) => (newType = e.currentTarget.value as MemoryType)}
+				/>
+				<Select
+					value={newSubjectType}
+					options={subjectOptions}
+					aria-label={$_("extraTools.mgFilterSubjectAria")}
+					onchange={(e) => (newSubjectType = e.currentTarget.value as MemorySubjectType)}
 				/>
 			</div>
 			<Textarea
@@ -520,6 +560,12 @@
 			onchange={(e) => (frameFilter = e.currentTarget.value as "" | MemoryFrame)}
 		/>
 		<Select
+			value={subjectFilter}
+			options={subjectFilterOptions}
+			aria-label={$_("extraTools.mgFilterSubjectAria")}
+			onchange={(e) => (subjectFilter = e.currentTarget.value as "" | MemorySubjectType)}
+		/>
+		<Select
 			value={promoFilter}
 			options={promoOptions}
 			aria-label={$_("extraTools.mgFilterPromoAria")}
@@ -543,6 +589,7 @@
 					<div class="mg-badges">
 						<Badge>{n.frame === "real" ? $_("extraTools.mgFrameReal") : $_("extraTools.mgFrameStory")}</Badge>
 						<Badge>{typeLabel(n.type)}</Badge>
+						<Badge>{subjectLabel(n.subjectType)}</Badge>
 						<Badge>{confLabel(n.confidenceLevel)}</Badge>
 						<Badge tone={n.promotion === "shared" ? "accent" : n.promotion === "candidate" ? "warning" : "neutral"}>
 							{promoLabel(n.promotion)}
@@ -563,6 +610,12 @@
 
 					{#if editingId === n.id}
 						<div class="mg-edit">
+							<Select
+								value={editSubjectType}
+								options={subjectOptions}
+								aria-label={$_("extraTools.mgFilterSubjectAria")}
+								onchange={(e) => (editSubjectType = e.currentTarget.value as MemorySubjectType)}
+							/>
 							<Textarea bind:value={editContent} rows={2} aria-label={$_("extraTools.mgEditAria")} />
 							<Input
 								bind:value={editKeywords}
@@ -685,6 +738,9 @@
 							{#each nodeProps as p (p.id)}
 								<div class="mg-prop">
 									<div class="mg-prop-head">{$_("extraTools.mgProposalLabel", { values: { kind: proposalKindLabel(p.kind) } })}</div>
+									{#if p.proposedSubjectType}
+										<div class="mg-prop-head">{$_("extraTools.mgProposalSubject", { values: { subject: subjectLabel(p.proposedSubjectType) } })}</div>
+									{/if}
 									<p class="mg-prop-text">{p.proposedContent}</p>
 									<div class="mg-actions">
 										<Button size="sm" variant="ghost" onclick={() => rejectProposal(p.id)}>

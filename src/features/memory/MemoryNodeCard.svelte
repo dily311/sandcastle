@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import { ArrowUpRight, Check, Link2, Lock, LockOpen, Pencil, Pin, Trash2, X } from "@lucide/svelte";
-	import type { MemoryNode, MemoryType, PromotionState } from "$ipc/bindings";
-	import { Badge, Button, IconButton, Input, Textarea } from "$shared/ui";
+	import type { MemoryNode, MemorySubjectType, MemoryType, PromotionState } from "$ipc/bindings";
+	import { Badge, Button, IconButton, Input, Select, Textarea } from "$shared/ui";
 	import { CARD_HEIGHT, CARD_WIDTH } from "./canvasLayout";
 
 	let {
@@ -36,7 +36,7 @@
 		ondragstart: (e: PointerEvent) => void;
 		onstartconnect: () => void;
 		oncompleteconnect: () => void;
-		onsaveedit: (content: string, keywords: string[]) => Promise<void>;
+		onsaveedit: (content: string, keywords: string[], subjectType: MemorySubjectType) => Promise<void>;
 		ontogglepin: () => void;
 		ontogglelock: () => void;
 		onpromote: (target: PromotionState) => void;
@@ -48,10 +48,12 @@
 	let editing = $state(false);
 	let draftContent = $state("");
 	let draftKeywords = $state("");
+	let draftSubjectType = $state<MemorySubjectType>("unknown");
 
 	function beginEdit() {
 		draftContent = node.content;
 		draftKeywords = node.keywords.join(", ");
+		draftSubjectType = node.subjectType;
 		editing = true;
 	}
 
@@ -62,7 +64,7 @@
 			.split(",")
 			.map((s) => s.trim())
 			.filter(Boolean);
-		await onsaveedit(text, kws);
+		await onsaveedit(text, kws, draftSubjectType);
 		editing = false;
 	}
 
@@ -77,6 +79,29 @@
 		};
 		return map[node.type];
 	});
+
+	const subjectLabel = $derived.by(() => {
+		const map: Record<MemorySubjectType, string> = {
+			person: $_("extraTools.mgSubjectPerson"),
+			event: $_("extraTools.mgSubjectEvent"),
+			item: $_("extraTools.mgSubjectItem"),
+			place: $_("extraTools.mgSubjectPlace"),
+			group: $_("extraTools.mgSubjectGroup"),
+			concept: $_("extraTools.mgSubjectConcept"),
+			unknown: $_("extraTools.mgSubjectUnknown"),
+		};
+		return map[node.subjectType];
+	});
+
+	const subjectOptions = $derived([
+		{ value: "person", label: $_("extraTools.mgSubjectPerson") },
+		{ value: "event", label: $_("extraTools.mgSubjectEvent") },
+		{ value: "item", label: $_("extraTools.mgSubjectItem") },
+		{ value: "place", label: $_("extraTools.mgSubjectPlace") },
+		{ value: "group", label: $_("extraTools.mgSubjectGroup") },
+		{ value: "concept", label: $_("extraTools.mgSubjectConcept") },
+		{ value: "unknown", label: $_("extraTools.mgSubjectUnknown") },
+	]);
 
 	const originBadge = $derived.by(() => {
 		if (node.originScope === "phone.sns") return $_("extraTools.mgOriginSns");
@@ -175,6 +200,7 @@
 		<div class="badges">
 			<Badge>{node.frame === "real" ? $_("extraTools.mgFrameReal") : $_("extraTools.mgFrameStory")}</Badge>
 			<Badge>{typeLabel}</Badge>
+			<Badge>{subjectLabel}</Badge>
 			{#if originBadge}<Badge tone="accent">{originBadge}</Badge>{/if}
 			{#if node.sourceStale}<Badge tone="warning">{$_("extraTools.mgStaleBadge")}</Badge>{/if}
 		</div>
@@ -208,6 +234,12 @@
 	{#if editing}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div class="edit-box" onpointerdown={(e) => e.stopPropagation()}>
+			<Select
+				value={draftSubjectType}
+				options={subjectOptions}
+				aria-label={$_("extraTools.mgFilterSubjectAria")}
+				onchange={(e) => (draftSubjectType = e.currentTarget.value as MemorySubjectType)}
+			/>
 			<Textarea bind:value={draftContent} rows={3} aria-label={$_("extraTools.mgContentAria")} />
 			<Input bind:value={draftKeywords} placeholder={$_("extraTools.mgKeywordsPlaceholder")} aria-label={$_("extraTools.mgKeywordsAria")} />
 			<div class="edit-acts">

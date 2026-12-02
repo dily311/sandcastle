@@ -40,12 +40,12 @@
     { "seq": 35, "role": "user", "content": "바이바이" }
   ],
   "expectedFacts": [
-    { "id": "s2_f1", "frame": "real", "type": "event", "content": "사용자는 현실에서 다음 주 화요일 정보처리기사 실기 시험을 앞두고 있다.", "sourceSeqs": [3] },
-    { "id": "s2_f2", "frame": "story", "type": "event", "content": "민수는 북부 숲 경계에서 기사단 문장과 'R.V.' 각인이 있는 은색 펜던트를 주웠다.", "sourceSeqs": [7, 9] },
-    { "id": "s2_f3", "frame": "story", "type": "promise", "content": "민수와 유나는 내일 왕도 도서관 앞에서 만나 은색 펜던트를 건네고 함께 조사하기로 했다.", "sourceSeqs": [11, 29] },
-    { "id": "s2_f4", "frame": "real", "type": "preference", "content": "사용자는 롤플레이에서 긴 묘사보다 짧은 대사 위주 호흡을 선호한다.", "sourceSeqs": [15] },
-    { "id": "s2_f5", "frame": "story", "type": "fact", "content": "극중 민수는 검술 전공이 아니라 마법학부 소속이다.", "sourceSeqs": [19] },
-    { "id": "s2_f6", "frame": "story", "type": "relationship", "content": "유나의 오빠 라일은 3년 전 북부 원정에서 실종되었다.", "sourceSeqs": [10, 27] }
+    { "id": "s2_f1", "frame": "real", "type": "event", "subjectType": "event", "content": "사용자는 현실에서 다음 주 화요일 정보처리기사 실기 시험을 앞두고 있다.", "sourceSeqs": [3] },
+    { "id": "s2_f2", "frame": "story", "type": "event", "subjectType": "item", "content": "민수는 북부 숲 경계에서 기사단 문장과 'R.V.' 각인이 있는 은색 펜던트를 주웠다.", "sourceSeqs": [7, 9] },
+    { "id": "s2_f3", "frame": "story", "type": "promise", "subjectType": "event", "content": "민수와 유나는 내일 왕도 도서관 앞에서 만나 은색 펜던트를 건네고 함께 조사하기로 했다.", "sourceSeqs": [11, 29] },
+    { "id": "s2_f4", "frame": "real", "type": "preference", "subjectType": "concept", "content": "사용자는 롤플레이에서 긴 묘사보다 짧은 대사 위주 호흡을 선호한다.", "sourceSeqs": [15] },
+    { "id": "s2_f5", "frame": "story", "type": "fact", "subjectType": "person", "content": "극중 민수는 검술 전공이 아니라 마법학부 소속이다.", "sourceSeqs": [19] },
+    { "id": "s2_f6", "frame": "story", "type": "relationship", "subjectType": "person", "content": "유나의 오빠 라일은 3년 전 북부 원정에서 실종되었다.", "sourceSeqs": [10, 27] }
   ],
   "chitchatSeqs": [1, 2, 5, 6, 13, 14, 17, 18, 21, 22, 23, 24, 25, 26, 31, 32, 33, 34, 35],
   "evalQueries": [

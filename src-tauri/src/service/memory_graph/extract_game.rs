@@ -27,8 +27,8 @@ use crate::error::Result;
 use super::{
     normalized_content_hash,
     repo::{self, node_snapshot_json, CreateNodeInput, DedupeUpsertOutcome},
-    sources, ConfidenceLevel, MemoryFrame, MemoryNode, MemoryScope, MemoryType, NodeLifecycle, NodeOrigin, OutboxOp, PromotionState, RevisionActor,
-    RevisionEventKind, SourceRef, TombstoneReason,
+    sources, ConfidenceLevel, MemoryFrame, MemoryNode, MemoryScope, MemorySubjectType, MemoryType, NodeLifecycle, NodeOrigin, OutboxOp, PromotionState,
+    RevisionActor, RevisionEventKind, SourceRef, TombstoneReason,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -55,6 +55,7 @@ pub struct GameRollbackReport {
 struct GameMemoryFact {
     dedupe_key: String,
     node_type: MemoryType,
+    subject_type: MemorySubjectType,
     content: String,
     keywords: Vec<String>,
     importance: f64,
@@ -80,6 +81,7 @@ fn extract_fact_from_event(payload: &Value) -> Option<GameMemoryFact> {
             Some(GameMemoryFact {
                 dedupe_key: format!("event:{event_id}"),
                 node_type: MemoryType::Event,
+                subject_type: MemorySubjectType::Event,
                 content: format!("게임 이벤트 '{event_id}' [{event_type}] 발생{npc_part}"),
                 keywords: vec![event_id.to_string(), event_type.to_string()],
                 importance: 0.75,
@@ -97,6 +99,7 @@ fn extract_fact_from_event(payload: &Value) -> Option<GameMemoryFact> {
             Some(GameMemoryFact {
                 dedupe_key: format!("rel:{from}>{to}:{axis}"),
                 node_type: MemoryType::Relationship,
+                subject_type: MemorySubjectType::Person,
                 content: format!("{from}→{to} 관계({axis}): {new} (이전 {old})"),
                 keywords: vec![from.to_string(), to.to_string(), axis.to_string()],
                 importance: 0.72,
@@ -116,9 +119,15 @@ fn extract_fact_from_event(payload: &Value) -> Option<GameMemoryFact> {
                 other => other.to_string(),
             };
             let dk_prefix = if key.starts_with("quest") { "quest" } else { "var" };
+            let subject_type = if key.starts_with("quest") {
+                MemorySubjectType::Event
+            } else {
+                MemorySubjectType::Unknown
+            };
             Some(GameMemoryFact {
                 dedupe_key: format!("{dk_prefix}:{key}"),
                 node_type: MemoryType::Fact,
+                subject_type,
                 content: format!("게임 상태 '{key}' = {val_s}"),
                 keywords: vec![key.to_string()],
                 importance: 0.65,
@@ -132,6 +141,7 @@ fn extract_fact_from_event(payload: &Value) -> Option<GameMemoryFact> {
             Some(GameMemoryFact {
                 dedupe_key: format!("scene:{scene_id}"),
                 node_type: MemoryType::Event,
+                subject_type: MemorySubjectType::Event,
                 content: format!("게임 씬 '{scene_id}' 완료"),
                 keywords: vec![scene_id.to_string()],
                 importance: 0.68,
@@ -146,6 +156,7 @@ fn extract_fact_from_event(payload: &Value) -> Option<GameMemoryFact> {
             Some(GameMemoryFact {
                 dedupe_key: format!("item:{item_id}"),
                 node_type: MemoryType::Fact,
+                subject_type: MemorySubjectType::Item,
                 content: format!("아이템 '{item_id}' 획득 (+{qty})"),
                 keywords: vec![item_id.to_string()],
                 importance: 0.55,
@@ -159,6 +170,7 @@ fn extract_fact_from_event(payload: &Value) -> Option<GameMemoryFact> {
             Some(GameMemoryFact {
                 dedupe_key: format!("ending:{ending_id}"),
                 node_type: MemoryType::Event,
+                subject_type: MemorySubjectType::Event,
                 content: format!("엔딩 '{ending_id}' 도달"),
                 keywords: vec![ending_id.to_string(), "엔딩".into()],
                 importance: 0.9,
@@ -222,6 +234,7 @@ pub async fn sync_game_session_memories(db: &SqlitePool, session_id: &str, chara
             dedupe_key: Some(fact.dedupe_key),
             promotion: PromotionState::Local,
             node_type: fact.node_type,
+            subject_type: fact.subject_type,
             content: fact.content,
             keywords: fact.keywords,
             source_refs: vec![SourceRef::GameJournal {
@@ -386,13 +399,19 @@ pub async fn clone_game_session_for_fork(db: &SqlitePool, parent_session_id: &st
         };
         let kw_json = serde_json::to_string(&orig.keywords).unwrap_or_else(|_| "[]".into());
         let created_seq = orig.created_source_seq.map(|s| s.min(to_seq)).or(Some(to_seq));
+        let subject_type = v
+            .get("subjectType")
+            .or_else(|| v.get("subject_type"))
+            .and_then(Value::as_str)
+            .and_then(MemorySubjectType::parse)
+            .unwrap_or(orig.subject_type);
 
         sqlx::query(
             "INSERT INTO memory_nodes (
                id, character_id, persona_id, conversation_id, game_session_id,
                origin_scope, frame, dedupe_key,
                lifecycle, superseded_by, promotion, source_stale,
-               node_type, content, keywords_json, created_source_seq,
+               node_type, subject_type, content, keywords_json, created_source_seq,
                importance, confidence_level, confidence, reinforce_count,
                valid_from_real, valid_until_real, valid_from_story, valid_until_story, expires_at_real, decay,
                pinned, locked, origin, rev, prev_content,
@@ -401,7 +420,7 @@ pub async fn clone_game_session_for_fork(db: &SqlitePool, parent_session_id: &st
                ?, ?, ?, NULL, ?,
                'game', ?, ?,
                ?, ?, 'local', 0,
-               ?, ?, ?, ?,
+               ?, ?, ?, ?, ?,
                ?, ?, ?, 0,
                ?, ?, ?, ?, ?, ?,
                ?, ?, ?, 0, NULL,
@@ -417,6 +436,7 @@ pub async fn clone_game_session_for_fork(db: &SqlitePool, parent_session_id: &st
         .bind(final_lc.as_str())
         .bind(&final_sup)
         .bind(orig.node_type.as_str())
+        .bind(subject_type.as_str())
         .bind(&content)
         .bind(&kw_json)
         .bind(created_seq)
@@ -480,6 +500,7 @@ pub async fn clone_game_session_for_fork(db: &SqlitePool, parent_session_id: &st
         cloned_node.lifecycle = final_lc;
         cloned_node.superseded_by = final_sup;
         cloned_node.promotion = PromotionState::Local;
+        cloned_node.subject_type = subject_type;
         cloned_node.content = content.clone();
         cloned_node.source_refs = cloned_refs;
         cloned_node.created_source_seq = created_seq;

@@ -384,8 +384,8 @@ export const commands = {
 	undoConversationSummary: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryInfo_Serialize | null>("undo_conversation_summary", { conversationId }, options),
 	/**  지금 요약: 사용자가 누른 것(`run_by = user`). 창과 상관없이 최근 몇 개만 원문으로 남기고 요약한다. 요약할 것이 없으면 오류 */
 	summarizeConversationNow: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryInfo_Serialize>("summarize_conversation_now", { conversationId }, options),
-	listMemoryGraphNodes: (conversationId: string, lifecycle: NodeLifecycle | null, promotion: PromotionState | null, frame: MemoryFrame | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize[]>("list_memory_graph_nodes", { conversationId, lifecycle, promotion, frame }, options),
-	listMemoryGraphProposals: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal[]>("list_memory_graph_proposals", { conversationId }, options),
+	listMemoryGraphNodes: (conversationId: string, lifecycle: NodeLifecycle | null, promotion: PromotionState | null, frame: MemoryFrame | null, subjectType: MemorySubjectType | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize[]>("list_memory_graph_nodes", { conversationId, lifecycle, promotion, frame, subjectType }, options),
+	listMemoryGraphProposals: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal_Serialize[]>("list_memory_graph_proposals", { conversationId }, options),
 	getMemoryGraphCursor: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<ExtractCursor_Serialize | null>("get_memory_graph_cursor", { conversationId }, options),
 	createMemoryGraphNode: (input: ManualMemoryNodeInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("create_memory_graph_node", { input }, options),
 	editMemoryGraphNode: (request: EditMemoryNodeRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("edit_memory_graph_node", { request }, options),
@@ -398,7 +398,7 @@ export const commands = {
 	/**  대체됨(`superseded`) 노드를 사용자 요청으로 다시 활성화한다 (`Superseded -> Active`, 5-P-8 3.4) */
 	reactivateMemoryGraphNode: (nodeId: string, expectedRev: number, replaceExisting: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("reactivate_memory_graph_node", { nodeId, expectedRev, replaceExisting }, options),
 	acceptMemoryGraphProposal: (proposalId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("accept_memory_graph_proposal", { proposalId }, options),
-	rejectMemoryGraphProposal: (proposalId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal>("reject_memory_graph_proposal", { proposalId }, options),
+	rejectMemoryGraphProposal: (proposalId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal_Serialize>("reject_memory_graph_proposal", { proposalId }, options),
 	/**  수동 기억 추출 (`run_by = user`, TaskManager 작업 1회) */
 	extractMemoryGraphNow: (conversationId: string, includeRecent: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ExtractReport>("extract_memory_graph_now", { conversationId, includeRecent }, options),
 	/**  특정 기억 노드의 변경 이력(`memory_node_revisions`) 조회 (5-P-4) */
@@ -2403,6 +2403,8 @@ export type EditMemoryNodeRequest_Deserialize = {
 	nodeId: string,
 	expectedRev: number,
 	content: string,
+	type?: MemoryType | null,
+	subjectType?: MemorySubjectType | null,
 	keywords?: string[] | null,
 	pinned?: boolean | null,
 	locked?: boolean | null,
@@ -2417,6 +2419,8 @@ export type EditMemoryNodeRequest_Serialize = {
 	nodeId: string,
 	expectedRev: number,
 	content: string,
+	type: MemoryType | null,
+	subjectType: MemorySubjectType | null,
 	keywords: string[] | null,
 	pinned: boolean | null,
 	locked: boolean | null,
@@ -3965,6 +3969,7 @@ export type ManualMemoryNodeInput_Deserialize = {
 	conversationId: string,
 	frame: MemoryFrame,
 	type: MemoryType,
+	subjectType?: MemorySubjectType | null,
 	content: string,
 	keywords: string[],
 	importance: number | null,
@@ -3980,6 +3985,7 @@ export type ManualMemoryNodeInput_Serialize = {
 	conversationId: string,
 	frame: MemoryFrame,
 	type: MemoryType,
+	subjectType: MemorySubjectType | null,
 	content: string,
 	keywords: string[],
 	importance: number | null,
@@ -4305,6 +4311,7 @@ export type MemoryNode_Deserialize = {
 	promotion: PromotionState,
 	sourceStale: boolean,
 	type: MemoryType,
+	subjectType: MemorySubjectType,
 	content: string,
 	keywords: string[],
 	sourceRefs: SourceRef[],
@@ -4347,6 +4354,7 @@ export type MemoryNode_Serialize = {
 	promotion: PromotionState,
 	sourceStale: boolean,
 	type: MemoryType,
+	subjectType: MemorySubjectType,
 	content: string,
 	keywords: string[],
 	sourceRefs: SourceRef[],
@@ -4375,12 +4383,17 @@ export type MemoryNode_Serialize = {
 	originNodeId: string | null,
 };
 
-export type MemoryProposal = {
+export type MemoryProposal = MemoryProposal_Serialize | MemoryProposal_Deserialize;
+
+export type MemoryProposalKind = "updates" | "contradicts";
+
+export type MemoryProposal_Deserialize = {
 	id: string,
 	targetNodeId: string,
 	targetRev: number,
 	kind: MemoryProposalKind,
 	proposedContent: string,
+	proposedSubjectType?: MemorySubjectType | null,
 	proposedKeywords: string[],
 	confidenceLevel: ConfidenceLevel,
 	sourceRefs: SourceRef[],
@@ -4389,7 +4402,20 @@ export type MemoryProposal = {
 	updatedAt: number,
 };
 
-export type MemoryProposalKind = "updates" | "contradicts";
+export type MemoryProposal_Serialize = {
+	id: string,
+	targetNodeId: string,
+	targetRev: number,
+	kind: MemoryProposalKind,
+	proposedContent: string,
+	proposedSubjectType: MemorySubjectType | null,
+	proposedKeywords: string[],
+	confidenceLevel: ConfidenceLevel,
+	sourceRefs: SourceRef[],
+	status: ProposalStatus,
+	createdAt: number,
+	updatedAt: number,
+};
 
 export type MemoryRef = {
 	conversationId: string,
@@ -4470,6 +4496,9 @@ export type MemoryStatus = {
 	vectors: number,
 	fileBytes: number,
 };
+
+/**  기억의 주된 대상 분류 (`MemoryType`과 별도 축, 검색 facet 메타데이터 전용 — 임베딩 본문에는 삽입하지 않는다). */
+export type MemorySubjectType = "person" | "event" | "item" | "place" | "group" | "concept" | "unknown";
 
 export type MemoryType = "fact" | "event" | "relationship" | "preference" | "promise" | "summary";
 

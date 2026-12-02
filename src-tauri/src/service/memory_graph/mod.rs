@@ -3,7 +3,7 @@
 //! - 별도 코어 플러그인 `memory_graph`(기본 꺼짐, `memory`·`summary`와 무종속).
 //! - 그래프 본체는 `app.db`(`145_memory_graph.sql`, 1차 백업 포함·동기화 제외),
 //!   파생 벡터 캐시는 기존 `memory.db`(v2 `vectors.role`·`node_vectors`)와 공용.
-//! - `rev`는 내용·수명주기·승격·잠금·핀 변경에만 올라가는 의미적 버전이며,
+//! - `rev`는 내용·`MemoryType`·`MemorySubjectType`·수명주기·승격·잠금·핀 변경에만 올라가는 의미적 버전이며,
 //!   `reinforce`·회상 통계·캔버스 좌표·`source_stale`은 `rev`를 올리지 않는다.
 
 pub mod branch;
@@ -115,6 +115,54 @@ impl MemoryType {
             "summary" => Some(Self::Summary),
             _ => None,
         }
+    }
+}
+
+/// 기억의 주된 대상 분류 (`MemoryType`과 별도 축, 검색 facet 메타데이터 전용 — 임베딩 본문에는 삽입하지 않는다).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MemorySubjectType {
+    Person,
+    Event,
+    Item,
+    Place,
+    Group,
+    Concept,
+    #[default]
+    Unknown,
+}
+
+impl MemorySubjectType {
+    pub const ALL: [Self; 7] = [Self::Person, Self::Event, Self::Item, Self::Place, Self::Group, Self::Concept, Self::Unknown];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::Event => "event",
+            Self::Item => "item",
+            Self::Place => "place",
+            Self::Group => "group",
+            Self::Concept => "concept",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "person" => Some(Self::Person),
+            "event" => Some(Self::Event),
+            "item" => Some(Self::Item),
+            "place" => Some(Self::Place),
+            "group" => Some(Self::Group),
+            "concept" => Some(Self::Concept),
+            "unknown" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+
+    /// 모델 출력·외부 입력을 정규화한다. 불확실하거나 허용되지 않은 값은 기억 자체를 버리지 않고 `Unknown`으로 수용한다.
+    pub fn parse_or_unknown(s: Option<&str>) -> Self {
+        s.and_then(|v| Self::parse(v.trim())).unwrap_or(Self::Unknown)
     }
 }
 
@@ -485,6 +533,7 @@ pub struct MemoryNode {
     pub source_stale: bool,
     #[serde(rename = "type")]
     pub node_type: MemoryType,
+    pub subject_type: MemorySubjectType,
     pub content: String,
     pub keywords: Vec<String>,
     pub source_refs: Vec<SourceRef>,
@@ -534,6 +583,7 @@ pub struct MemoryProposal {
     pub target_rev: i64,
     pub kind: ProposalKind,
     pub proposed_content: String,
+    pub proposed_subject_type: Option<MemorySubjectType>,
     pub proposed_keywords: Vec<String>,
     pub confidence_level: ConfidenceLevel,
     pub source_refs: Vec<SourceRef>,

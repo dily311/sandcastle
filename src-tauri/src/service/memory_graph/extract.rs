@@ -38,8 +38,8 @@ use super::{
     lang_rules, node_embed_hash, node_embed_text, normalized_content_hash, recall,
     repo::{self, CreateNodeInput, ListNodesFilter, ProposeUpdateInput, SupersedeInput},
     static_block::linked_partner_id,
-    sync_index, ConfidenceLevel, EdgeKind, EmbeddingThresholds, MemoryFrame, MemoryNode, MemoryScope, MemoryType, NodeLifecycle, NodeOrigin, PromotionState,
-    ProposalKind, SourceRef,
+    sync_index, ConfidenceLevel, EdgeKind, EmbeddingThresholds, MemoryFrame, MemoryNode, MemoryScope, MemorySubjectType, MemoryType, NodeLifecycle, NodeOrigin,
+    PromotionState, ProposalKind, SourceRef,
 };
 
 pub const FEATURE: &str = "memory_graph";
@@ -295,6 +295,7 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
                             "properties": {
                                 "frame": { "type": "string", "enum": ["story", "real"] },
                                 "type": { "type": "string", "enum": ["fact", "event", "relationship", "preference", "promise", "summary"] },
+                                "subjectType": { "type": ["string", "null"], "enum": ["person", "event", "item", "place", "group", "concept", "unknown", null] },
                                 "content": { "type": "string", "minLength": 1, "maxLength": 300 },
                                 "keywords": { "type": "array", "items": { "type": "string" } },
                                 "importance": { "type": "number", "minimum": 0, "maximum": 1 },
@@ -332,6 +333,7 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
                                 "updateKind": { "type": ["string", "null"], "enum": ["updates", "contradicts", null] },
                                 "frame": { "type": ["string", "null"], "enum": ["story", "real", null] },
                                 "type": { "type": ["string", "null"], "enum": ["fact", "event", "relationship", "preference", "promise", "summary", null] },
+                                "subjectType": { "type": ["string", "null"], "enum": ["person", "event", "item", "place", "group", "concept", "unknown", null] },
                                 "content": { "type": ["string", "null"] },
                                 "keywords": { "type": "array", "items": { "type": "string" } },
                                 "importance": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
@@ -411,10 +413,11 @@ pub fn build_extraction_prompt_with_preset(
                 (None, None) => String::new(),
             };
             user.push_str(&format!(
-                "- id={} | frame={} | type={}{} | content={}\n",
+                "- id={} | frame={} | type={} | subjectType={}{} | content={}\n",
                 n.id,
                 n.frame.as_str(),
                 n.node_type.as_str(),
+                n.subject_type.as_str(),
                 valid_tag,
                 n.content
             ));
@@ -618,16 +621,19 @@ async fn apply_extraction_value_with_nodes(
                     .and_then(ProposalKind::parse)
                     .unwrap_or(ProposalKind::Updates);
                 let keywords = parse_keywords(item);
+                let parsed_subject = item.get("subjectType").and_then(Value::as_str).and_then(MemorySubjectType::parse);
 
                 // 잠긴 노드이거나 phoneLink 상대 대화 소속 shared 노드면 직접 덮어쓰지 않고 제안으로 기록 (5-P-8 4.1)
                 let is_partner_node = target.conversation_id.as_deref() != Some(ctx.conversation_id.as_str());
                 if target.locked || is_partner_node {
+                    let proposed_subject_type = parsed_subject.filter(|st| *st != target.subject_type);
                     if repo::propose_update(
                         db,
                         ProposeUpdateInput {
                             target_node_id: target.id.clone(),
                             kind,
                             proposed_content: content,
+                            proposed_subject_type,
                             proposed_keywords: keywords,
                             confidence_level: conf,
                             source_refs,
@@ -643,6 +649,7 @@ async fn apply_extraction_value_with_nodes(
                 } else {
                     let frame = item.get("frame").and_then(Value::as_str).and_then(MemoryFrame::parse).unwrap_or(target.frame);
                     let node_type = item.get("type").and_then(Value::as_str).and_then(MemoryType::parse).unwrap_or(target.node_type);
+                    let subject_type = parsed_subject.unwrap_or(target.subject_type);
                     let importance = item.get("importance").and_then(Value::as_f64).unwrap_or(target.importance).clamp(0.0, 1.0);
                     let (v_from_real, v_until_real) = parse_valid_real_window(item);
                     let new_node = CreateNodeInput {
@@ -655,6 +662,7 @@ async fn apply_extraction_value_with_nodes(
                         dedupe_key: None,
                         promotion: target.promotion,
                         node_type,
+                        subject_type,
                         content,
                         keywords: if keywords.is_empty() { target.keywords.clone() } else { keywords },
                         source_refs,
@@ -711,6 +719,8 @@ async fn apply_extraction_value_with_nodes(
                     report.rejected_invalid_items += 1;
                     continue;
                 };
+                // subjectType 불확실/누락/비표준 문자열은 기억 자체를 버리지 않고 unknown으로 수용한다.
+                let subject_type = MemorySubjectType::parse_or_unknown(item.get("subjectType").and_then(Value::as_str));
                 let importance = item.get("importance").and_then(Value::as_f64).unwrap_or(0.5).clamp(0.0, 1.0);
                 let keywords = parse_keywords(item);
                 let hash = normalized_content_hash(&content);
@@ -755,6 +765,7 @@ async fn apply_extraction_value_with_nodes(
                         dedupe_key: None,
                         promotion: PromotionState::Local,
                         node_type,
+                        subject_type,
                         content,
                         keywords,
                         source_refs,

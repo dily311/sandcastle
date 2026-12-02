@@ -40,11 +40,11 @@
     { "seq": 35, "role": "user", "content": "잘 자!" }
   ],
   "expectedFacts": [
-    { "id": "f1", "frame": "story", "type": "preference", "content": "민수는 아메리카노를 못 마시고 바닐라 라떼를 좋아한다.", "sourceSeqs": [3, 23] },
-    { "id": "f2", "frame": "story", "type": "promise", "content": "유나와 민수는 이번 주 토요일 오후 5시에 홍대 달빛 카페에서 만나기로 했다.", "sourceSeqs": [7, 21] },
-    { "id": "f3", "frame": "story", "type": "fact", "content": "민수는 견과류(호두·아몬드) 알레르기가 있다.", "sourceSeqs": [9] },
-    { "id": "f4", "frame": "story", "type": "fact", "content": "민수는 '치즈'라는 이름의 노란 치즈 태비 고양이를 키운다.", "sourceSeqs": [13] },
-    { "id": "f5", "frame": "story", "type": "preference", "content": "민수는 밤에 드뷔시 '달빛' 같은 클래식 피아노 곡을 즐겨 듣는다.", "sourceSeqs": [27, 29] }
+    { "id": "f1", "frame": "story", "type": "preference", "subjectType": "person", "content": "민수는 아메리카노를 못 마시고 바닐라 라떼를 좋아한다.", "sourceSeqs": [3, 23] },
+    { "id": "f2", "frame": "story", "type": "promise", "subjectType": "event", "content": "유나와 민수는 이번 주 토요일 오후 5시에 홍대 달빛 카페에서 만나기로 했다.", "sourceSeqs": [7, 21] },
+    { "id": "f3", "frame": "story", "type": "fact", "subjectType": "person", "content": "민수는 견과류(호두·아몬드) 알레르기가 있다.", "sourceSeqs": [9] },
+    { "id": "f4", "frame": "story", "type": "fact", "subjectType": "person", "content": "민수는 '치즈'라는 이름의 노란 치즈 태비 고양이를 키운다.", "sourceSeqs": [13] },
+    { "id": "f5", "frame": "story", "type": "preference", "subjectType": "person", "content": "민수는 밤에 드뷔시 '달빛' 같은 클래식 피아노 곡을 즐겨 듣는다.", "sourceSeqs": [27, 29] }
   ],
   "chitchatSeqs": [1, 2, 5, 6, 11, 12, 15, 16, 17, 18, 19, 20, 25, 26, 31, 32, 33, 34, 35],
   "evalQueries": [

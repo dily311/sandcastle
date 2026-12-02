@@ -260,6 +260,7 @@ const base: Record<string, Handler> = {
 			promotion: "local",
 			sourceStale: false,
 			type: String(inp.type ?? "fact"),
+			subjectType: String(inp.subjectType ?? "unknown"),
 			content: String(inp.content ?? ""),
 			keywords: Array.isArray(inp.keywords) ? inp.keywords : [],
 			sourceRefs: [],
