@@ -203,7 +203,7 @@ impl Default for QuietHours {
     }
 }
 
-/// 끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐)
+/// 끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐, 5-Q-1 일코모드)
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DoneNotify {
@@ -212,9 +212,15 @@ pub struct DoneNotify {
     /// 예전 기본값(false)에서 기본 켜짐으로 한 번 올렸는지 (사용자가 직접 끄면 true가 유지되어 다시 켜지지 않음)
     #[serde(default)]
     pub initialized_on: bool,
-    /// 알림 제목 (비면 앱 이름, `{{char}}` = 캐릭터 이름)
+    /// 일코모드 (5-Q-1): 켜면 캐릭터 아바타·메시지 대신 사용자 커스텀 제목·본문·아이콘을 띄움. 꺼지면 캐릭터 아바타·메시지 표시
+    #[serde(default)]
+    pub disguise_mode: bool,
+    /// 일코모드 알림 제목 (비면 앱 이름, `{{char}}` = 캐릭터/대상 이름)
     pub title: String,
-    /// 알림 아이콘 그림 경로 (없으면 앱 아이콘)
+    /// 일코모드 알림 본문 (비면 기본 완료 안내 문구, `{{char}}` = 캐릭터/대상 이름)
+    #[serde(default)]
+    pub disguise_body: String,
+    /// 일코모드 알림 아이콘 그림 경로 (없으면 앱 아이콘)
     pub icon: Option<String>,
     /// 알림 소리 방식 (default / mute / custom)
     pub sound_mode: NotifySoundMode,
@@ -233,7 +239,9 @@ impl Default for DoneNotify {
         Self {
             enabled: true,
             initialized_on: true,
+            disguise_mode: false,
             title: String::new(),
+            disguise_body: String::new(),
             icon: None,
             sound_mode: NotifySoundMode::Default,
             sound_path: None,

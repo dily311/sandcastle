@@ -184,6 +184,8 @@ pub struct CharacterRow {
     pub cover_y: Option<f64>,
     #[sqlx(default)]
     pub avatar_fit: Option<String>,
+    #[sqlx(default)]
+    pub profile_images: Option<String>,
     pub description: String,
     pub alternate_descriptions: Option<String>,
     pub first_message: Option<String>,
@@ -217,6 +219,9 @@ pub struct Character {
     pub cover_y: f64,
     /// 프로필 그림 확대·위치 (없으면 가운데·확대 없음)
     pub avatar_fit: Option<AvatarFit>,
+    /// 캐릭터 페이지 다중 프로필 이미지 경로 목록 (5-Q-2)
+    #[serde(default)]
+    pub profile_images: Vec<String>,
     pub description: String,
     pub alternate_descriptions: Vec<String>,
     pub first_message: Option<String>,
@@ -246,6 +251,7 @@ impl From<CharacterRow> for Character {
             cover: r.cover,
             cover_y: r.cover_y.unwrap_or(50.0),
             avatar_fit: AvatarFit::parse(r.avatar_fit.as_deref()),
+            profile_images: r.profile_images.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             description: r.description,
             alternate_descriptions: r.alternate_descriptions.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             first_message: r.first_message,

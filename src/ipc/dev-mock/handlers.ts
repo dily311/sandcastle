@@ -30,7 +30,7 @@ const db = {
 		trashRetentionDays: 30,
 		checkUpdatesOnStart: false,
 		cgGroupVariants: false,
-		doneNotify: { enabled: true, initializedOn: true, title: "", icon: null, soundMode: "default", soundPath: null, soundVolume: 0.8, kinds: { reply: true, task: true, failure: true, sync: true }, quiet: { enabled: false, start: "23:00", end: "07:00" } },
+		doneNotify: { enabled: true, initializedOn: true, disguiseMode: false, title: "", disguiseBody: "", icon: null, soundMode: "default", soundPath: null, soundVolume: 0.8, kinds: { reply: true, task: true, failure: true, sync: true }, quiet: { enabled: false, start: "23:00", end: "07:00" } },
 		aiCallLog: false,
 		typing: { style: "blink", text: "", image: null },
 		worldInfo: { scanDepth: 2, maxRecursionDepth: 0 },

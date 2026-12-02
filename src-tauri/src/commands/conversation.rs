@@ -177,6 +177,91 @@ pub async fn set_character_cover_position(state: State<'_, AppState>, id: String
     Ok(())
 }
 
+fn character_photos_dir(app: &tauri::AppHandle, id: &str) -> Result<std::path::PathBuf> {
+    if id.is_empty() || id.contains(['/', '\\', '.']) {
+        return Err(AppError::validation("잘못된 캐릭터 id입니다", None));
+    }
+    Ok(crate::commands::character_image::app_data_dir(app)?.join("characters").join(id).join("photos"))
+}
+
+/// 캐릭터 페이지 다중 프로필 이미지 추가 (5-Q-2). 고른 이미지를 `characters/<id>/photos/`에 복사해 붙인다.
+/// 대표 아바타가 비어 있으면 첫 번째 추가 이미지를 대표 아바타로도 설정한다.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_character_profile_images(app: tauri::AppHandle, state: State<'_, AppState>, id: String, paths: Vec<String>) -> Result<Character> {
+    let ch = conversation::get_character(&state.db, &id)
+        .await
+        .map_err(|_| AppError::not_found(format!("캐릭터를 찾을 수 없습니다: {id}")))?;
+    if paths.is_empty() {
+        return Ok(ch);
+    }
+    let dir = character_photos_dir(&app, &id)?;
+    let mut list = ch.profile_images.clone();
+    let mut added = Vec::with_capacity(paths.len());
+    for src in &paths {
+        let copied = copy_avatar(&dir, src, "photo")?;
+        if !list.contains(&copied) {
+            list.push(copied.clone());
+        }
+        added.push(copied);
+    }
+    conversation::set_character_profile_images(&state.db, &id, &list).await?;
+    if ch.avatar.is_none() {
+        if let Some(first) = added.first() {
+            conversation::set_character_avatar(&state.db, &id, Some(first)).await?;
+        }
+    }
+    Ok(conversation::get_character(&state.db, &id).await?)
+}
+
+/// 캐릭터 페이지 다중 프로필 이미지 중 한 장 제거 (5-Q-2).
+/// 제거한 이미지가 현재 대표 아바타였으면 남은 첫 번째 이미지(없으면 None)로 대표 아바타를 옮긴다.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_character_profile_image(app: tauri::AppHandle, state: State<'_, AppState>, id: String, path: String) -> Result<Character> {
+    let ch = conversation::get_character(&state.db, &id)
+        .await
+        .map_err(|_| AppError::not_found(format!("캐릭터를 찾을 수 없습니다: {id}")))?;
+    let mut list = ch.profile_images.clone();
+    list.retain(|p| p != &path);
+    if list.len() != ch.profile_images.len() {
+        conversation::set_character_profile_images(&state.db, &id, &list).await?;
+    }
+    if ch.avatar.as_deref() == Some(path.as_str()) {
+        let next = list.first().map(String::as_str);
+        conversation::set_character_avatar(&state.db, &id, next).await?;
+    }
+    let base = crate::commands::character_image::app_data_dir(&app)?;
+    let avatars_dir = base.join("characters").join("avatars");
+    let photos_dir = character_photos_dir(&app, &id)?;
+    remove_unused_char_media(&state, &[&avatars_dir, &photos_dir], Some(&path)).await;
+    Ok(conversation::get_character(&state.db, &id).await?)
+}
+
+/// 캐릭터 페이지에 등록된 이미지 중 하나를 대표 아바타로 지정 (5-Q-2).
+/// 기존 대표 아바타가 다중 이미지 목록에 없었으면 잃어버리지 않도록 목록 앞에 보관한다.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_character_avatar_from_profile_image(state: State<'_, AppState>, id: String, path: String) -> Result<Character> {
+    let ch = conversation::get_character(&state.db, &id)
+        .await
+        .map_err(|_| AppError::not_found(format!("캐릭터를 찾을 수 없습니다: {id}")))?;
+    let known = ch.avatar.as_deref() == Some(path.as_str()) || ch.profile_images.iter().any(|p| p == &path);
+    if !known {
+        return Err(AppError::validation("캐릭터에 등록된 이미지가 아닙니다", None));
+    }
+    if let Some(old) = ch.avatar.as_deref().filter(|o| *o != path.as_str()) {
+        if !ch.profile_images.iter().any(|p| p == old) {
+            let mut list = Vec::with_capacity(ch.profile_images.len() + 1);
+            list.push(old.to_string());
+            list.extend(ch.profile_images.iter().cloned());
+            conversation::set_character_profile_images(&state.db, &id, &list).await?;
+        }
+    }
+    conversation::set_character_avatar(&state.db, &id, Some(&path)).await?;
+    Ok(conversation::get_character(&state.db, &id).await?)
+}
+
 /// 캐릭터의 대화 변수 정의 (5-F-4-3, 코어 플러그인 status)
 #[tauri::command]
 #[specta::specta]
@@ -256,17 +341,27 @@ pub(crate) fn copy_avatar(dir: &std::path::Path, src: &str, prefix: &str) -> Res
     Ok(dest.to_string_lossy().to_string())
 }
 
-/// 앱 아바타 폴더 안의 파일이고, 다른 캐릭터·페르소나가 쓰지 않으면 지운다
+/// 앱 아바타 폴더 안의 파일이고, 다른 캐릭터·페르소나·다중 프로필 이미지가 쓰지 않으면 지운다
 async fn remove_unused_avatar(state: &AppState, dir: &std::path::Path, avatar: Option<&str>) {
-    let Some(a) = avatar else { return };
-    if !std::path::Path::new(a).starts_with(dir) {
+    remove_unused_char_media(state, &[dir], avatar).await;
+}
+
+/// 허용된 앱 폴더 안의 파일이고, DB 어디에서도 참조하지 않으면 삭제한다
+async fn remove_unused_char_media(state: &AppState, dirs: &[&std::path::Path], path: Option<&str>) {
+    let Some(a) = path else { return };
+    let target = std::path::Path::new(a);
+    if !dirs.iter().any(|d| target.starts_with(d)) {
         return;
     }
-    let used: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM characters WHERE avatar = ?1) + (SELECT COUNT(*) FROM personas WHERE avatar = ?1)")
-        .bind(a)
-        .fetch_one(&state.db)
-        .await
-        .unwrap_or(1);
+    let used: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM characters WHERE avatar = ?1)
+              + (SELECT COUNT(*) FROM personas WHERE avatar = ?1)
+              + (SELECT COUNT(*) FROM characters c, json_each(c.profile_images) je WHERE json_valid(c.profile_images) AND je.value = ?1)",
+    )
+    .bind(a)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(1);
     if used == 0 {
         let _ = std::fs::remove_file(a);
     }

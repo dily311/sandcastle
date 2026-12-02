@@ -35,11 +35,13 @@
 	const presetOptions = $derived(library.presets.map((p) => ({ value: p.id, label: p.name })));
 	const personaOptions = $derived<ProfileOption[]>(library.personas.map((p) => ({ id: p.id, name: p.name, display: p.alias, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })));
 
-	// 끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐): 제목 글, 아이콘, 소리
+	// 끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐, 5-Q-1 일코모드): 일코모드 켜짐일 때만 제목·본문·아이콘 커스텀
 	const notify = $derived<NotifySetting>({
 		enabled: s?.doneNotify?.enabled ?? true,
 		initializedOn: s?.doneNotify?.initializedOn ?? true,
+		disguiseMode: s?.doneNotify?.disguiseMode ?? false,
 		title: s?.doneNotify?.title ?? "",
+		disguiseBody: s?.doneNotify?.disguiseBody ?? "",
 		icon: s?.doneNotify?.icon ?? null,
 		soundMode: s?.doneNotify?.soundMode ?? "default",
 		soundPath: s?.doneNotify?.soundPath ?? null,
@@ -200,17 +202,25 @@
 				<Switch checked={notify.enabled} label={$_("settings.chatSec.notifyEnabled")} hideLabel onchange={(v) => void toggleNotify(v)} />
 			</Row>
 			{#if notify.enabled}
-				<Row label={$_("settings.chatSec.notifyTitle")}>
-					<Input value={notify.title} placeholder="Sandcastle · {"{{char}}"}" maxlength={80} aria-label={$_("settings.chatSec.notifyTitle")} onchange={(e) => setNotify({ title: e.currentTarget.value })} />
+				<Row label={$_("settings.chatSec.notifyDisguise")} desc={$_("settings.chatSec.notifyDisguiseDesc")} nowrap>
+					<Switch checked={notify.disguiseMode} label={$_("settings.chatSec.notifyDisguise")} hideLabel onchange={(v) => setNotify({ disguiseMode: v })} />
 				</Row>
-				{#if !layout.mobile}
-					<Row label={$_("settings.chatSec.notifyIcon")}>
-						<div class="icon-row">
-							{#if notify.icon}<img src={fileSrc(notify.icon)} alt={$_("settings.chatSec.notifyIcon")} />{/if}
-							<Button size="sm" onclick={pickIcon}>{$_("settings.chatSec.pickImage")}</Button>
-							{#if notify.icon}<Button size="sm" variant="ghost" onclick={() => setNotify({ icon: null })}>{$_("settings.chatSec.resetDefault")}</Button>{/if}
-						</div>
+				{#if notify.disguiseMode}
+					<Row label={$_("settings.chatSec.notifyTitle")}>
+						<Input value={notify.title} placeholder={$_("settings.chatSec.notifyTitlePlaceholder")} maxlength={80} aria-label={$_("settings.chatSec.notifyTitle")} onchange={(e) => setNotify({ title: e.currentTarget.value })} />
 					</Row>
+					<Row label={$_("settings.chatSec.notifyBody")}>
+						<Input value={notify.disguiseBody} placeholder={$_("settings.chatSec.notifyBodyPlaceholder")} maxlength={160} aria-label={$_("settings.chatSec.notifyBody")} onchange={(e) => setNotify({ disguiseBody: e.currentTarget.value })} />
+					</Row>
+					{#if !layout.mobile}
+						<Row label={$_("settings.chatSec.notifyIcon")}>
+							<div class="icon-row">
+								{#if notify.icon}<img src={fileSrc(notify.icon)} alt={$_("settings.chatSec.notifyIcon")} />{/if}
+								<Button size="sm" onclick={pickIcon}>{$_("settings.chatSec.pickImage")}</Button>
+								{#if notify.icon}<Button size="sm" variant="ghost" onclick={() => setNotify({ icon: null })}>{$_("settings.chatSec.resetDefault")}</Button>{/if}
+							</div>
+						</Row>
+					{/if}
 				{/if}
 				<Row label={$_("settings.chatSec.notifySound")}>
 					<Select

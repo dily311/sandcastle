@@ -465,19 +465,27 @@ pub async fn list_all_images(
         }
     }
     let exists = |p: &str| std::path::Path::new(p).exists();
-    let chars: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as("SELECT id, name, avatar, cover FROM characters")
+    type CharMediaRow = (String, String, Option<String>, Option<String>, Option<String>);
+    let chars: Vec<CharMediaRow> = sqlx::query_as("SELECT id, name, avatar, cover, profile_images FROM characters")
         .fetch_all(&state.db)
         .await
         .map_err(AppError::from)?;
-    for (_, name, avatar, cover) in &chars {
+    for (_, name, avatar, cover, profile_images_raw) in &chars {
         if let Some(a) = avatar.as_deref().filter(|a| exists(a)) {
             out.push(G::external(a.into(), "avatar", format!("{name} 아바타"), vec![]));
+        }
+        if let Some(photos) = profile_images_raw.as_deref().and_then(|s| serde_json::from_str::<Vec<String>>(s).ok()) {
+            for (idx, p) in photos.into_iter().enumerate() {
+                if avatar.as_deref() != Some(p.as_str()) && exists(&p) {
+                    out.push(G::external(p, "avatar", format!("{name} 사진 {}", idx + 1), vec![]));
+                }
+            }
         }
         if let Some(c) = cover.as_deref().filter(|c| exists(c)) {
             out.push(G::external(c.into(), "cover", format!("{name} 커버"), vec![]));
         }
     }
-    let names: std::collections::HashMap<&str, &str> = chars.iter().map(|(id, n, _, _)| (id.as_str(), n.as_str())).collect();
+    let names: std::collections::HashMap<&str, &str> = chars.iter().map(|(id, n, _, _, _)| (id.as_str(), n.as_str())).collect();
     let assets: Vec<(String, String, String, String)> = sqlx::query_as("SELECT character_id, key, file_path, folder FROM character_images")
         .fetch_all(&state.db)
         .await

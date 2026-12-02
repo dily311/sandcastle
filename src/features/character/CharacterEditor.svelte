@@ -14,6 +14,7 @@
 	import { dropPaths } from "$app/drop.svelte";
 	import BookPicker from "$features/lorebook/BookPicker.svelte";
 	import { library, type Character, type VarDef } from "./library.svelte";
+	import CharacterPhotos from "./CharacterPhotos.svelte";
 	import VarDefsEditor from "./VarDefsEditor.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 
@@ -219,6 +220,7 @@
 							{/if}
 						</div>
 					</div>
+					<CharacterPhotos {character} compact />
 					<div class="two">
 						<Field label={$_("charEditor.catField")} hint={$_("charEditor.catHint")}><Input bind:value={category} placeholder={$_("charEditor.catPlaceholder")} /></Field>
 						<Field label={$_("charEditor.tagsField")} hint={$_("charEditor.tagsHint")}><TagInput bind:this={tagInput} bind:value={tags} /></Field>

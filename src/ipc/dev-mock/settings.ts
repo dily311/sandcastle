@@ -195,6 +195,31 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 			: null;
 		return c;
 	},
+	add_character_profile_images: ({ id, paths }) => {
+		const c = characters.find((x) => x.id === id)!;
+		const added = (paths as string[]).map(
+			(_, i) =>
+				"data:image/svg+xml," +
+				encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#${((i * 37 + 100) % 255).toString(16).padStart(2, "0")}7a9c"/></svg>`),
+		);
+		c.profileImages = [...(c.profileImages ?? []), ...added];
+		if (!c.avatar && added.length) c.avatar = added[0];
+		return c;
+	},
+	remove_character_profile_image: ({ id, path }) => {
+		const c = characters.find((x) => x.id === id)!;
+		c.profileImages = (c.profileImages ?? []).filter((p) => p !== path);
+		if (c.avatar === path) c.avatar = c.profileImages[0] ?? null;
+		return c;
+	},
+	set_character_avatar_from_profile_image: ({ id, path }) => {
+		const c = characters.find((x) => x.id === id)!;
+		if (c.avatar && c.avatar !== path && !(c.profileImages ?? []).includes(c.avatar)) {
+			c.profileImages = [c.avatar, ...(c.profileImages ?? [])];
+		}
+		c.avatar = path;
+		return c;
+	},
 
 	set_avatar_fit: ({ owner, id, fit }) => {
 		const list: { id: string; avatarFit: unknown }[] = owner === "persona" ? personas : characters;

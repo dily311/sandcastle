@@ -111,7 +111,16 @@
 		"importFiles": "Import from file (PNG, JSON, ZIP)",
 		"emptyTitle": "No Characters",
 		"emptyDesc": "Import SillyTavern cards (PNG/JSON), character packs (ZIP), or create a new one.",
-		"convCountBadge": "{count} chats"
+		"convCountBadge": "{count} chats",
+		"photosTitle": "Character Images",
+		"addPhotos": "Add Images",
+		"addPhotosShort": "Add",
+		"mainAvatarBadge": "Main",
+		"setMainAvatar": "Set as main avatar",
+		"viewPhotoAria": "View character image {index}",
+		"removePhotoAria": "Delete character image",
+		"removePhotoTitle": "Delete Image",
+		"removePhotoMsg": "Delete this character image?"
 	},
 	"chatView": {
 		"ownPreset": "Preset ''{name}''",
@@ -636,6 +645,7 @@
 		"deletedImgToast": "Image deleted",
 		"kindAria": "Gallery type",
 		"tabAssets": "Assets {count}",
+		"tabPhotos": "Character Images {count}",
 		"tabGenerated": "Generated {count}",
 		"searchAssetPlaceholder": "Search key or pack",
 		"addAssetBtn": "Add Assets",

@@ -144,7 +144,8 @@ impl TaskExecutor for ChatTaskExecutor {
                     .await
                     .map_err(task_err)?;
                 if let Some(m) = saved.iter().rev().find(|m| m.role == "assistant") {
-                    crate::service::notify::reply_done(&self.app, m.name.as_deref().unwrap_or("AI"));
+                    let avatar = char_avatar_for_conv(db, &conversation_id).await;
+                    crate::service::notify::reply_done(&self.app, m.name.as_deref().unwrap_or("AI"), avatar.as_deref(), Some(&m.content));
                 }
                 return Ok(TaskOutput::Messages {
                     message_ids: saved.into_iter().map(|m| m.id).collect(),
@@ -195,29 +196,40 @@ impl TaskExecutor for ChatTaskExecutor {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             let name = assistant.name.as_deref().unwrap_or("AI");
-            let muted = crate::db::conversation::get_conversation(db, &conversation_id)
-                .await
-                .ok()
-                .and_then(|c| c.meta)
+            let conv = crate::db::conversation::get_conversation(db, &conversation_id).await.ok();
+            let muted = conv
+                .as_ref()
+                .and_then(|c| c.meta.as_ref())
                 .and_then(|m| m.get("chatMuted").and_then(|v| v.as_bool()))
                 .unwrap_or(false);
             if muted || seen_only {
                 // 알림 없음
-            } else if proactive_now {
-                crate::service::notify::proactive_arrived(&self.app, name);
-            } else if proactive_later {
-                // 보일 시각에 OS 예약 알림 (5-A-6-4, Android)
-                if let Some(at) = assistant.meta.as_ref().and_then(|m| m.pointer("/info/deliverAt")).and_then(|v| v.as_i64()) {
-                    crate::service::notify::schedule_proactive(&self.app, name, &assistant.id, at);
-                }
             } else {
-                crate::service::notify::reply_done(&self.app, name);
+                let avatar = match conv.as_ref() {
+                    Some(c) => crate::db::conversation::get_character(db, &c.character_id).await.ok().and_then(|ch| ch.avatar),
+                    None => None,
+                };
+                if proactive_now {
+                    crate::service::notify::proactive_arrived(&self.app, name, avatar.as_deref(), Some(&assistant.content));
+                } else if proactive_later {
+                    // 보일 시각에 OS 예약 알림 (5-A-6-4, Android)
+                    if let Some(at) = assistant.meta.as_ref().and_then(|m| m.pointer("/info/deliverAt")).and_then(|v| v.as_i64()) {
+                        crate::service::notify::schedule_proactive(&self.app, name, avatar.as_deref(), Some(&assistant.content), &assistant.id, at);
+                    }
+                } else {
+                    crate::service::notify::reply_done(&self.app, name, avatar.as_deref(), Some(&assistant.content));
+                }
             }
         }
         let mut ids: Vec<String> = turn.user.into_iter().map(|m| m.id).collect();
         ids.push(assistant.id);
         Ok(TaskOutput::Messages { message_ids: ids })
     }
+}
+
+async fn char_avatar_for_conv(db: &crate::db::conn::DbPool, conversation_id: &str) -> Option<String> {
+    let conv = crate::db::conversation::get_conversation(db, conversation_id).await.ok()?;
+    crate::db::conversation::get_character(db, &conv.character_id).await.ok()?.avatar
 }
 
 fn manager(app: &AppHandle) -> Result<Arc<TaskManager>, AppError> {

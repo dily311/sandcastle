@@ -14,10 +14,20 @@
 	import { nav } from "$app/nav.svelte";
 	import { browseFolder, joinFolderPath, matchesAssetVersion, splitFolderPath } from "$shared/utils/assetFolders";
 	import { library, type CharacterImage } from "./library.svelte";
+	import CharacterPhotos from "./CharacterPhotos.svelte";
 
 	let { charId }: { charId: string } = $props();
 
-	let sub = $state<"assets" | "generated">("assets");
+	let sub = $state<"assets" | "photos" | "generated">("assets");
+	let photosView: ReturnType<typeof CharacterPhotos> | undefined = $state();
+	const character = $derived(library.character(charId));
+	const photoCount = $derived.by(() => {
+		if (!character) return 0;
+		const set = new Set<string>();
+		if (character.avatar) set.add(character.avatar);
+		for (const p of character.profileImages ?? []) if (p) set.add(p);
+		return set.size;
+	});
 	let query = $state("");
 	let selectedFilters = $state<string[]>([]);
 	let assetSort = $state("order");
@@ -224,6 +234,7 @@
 			bind:value={sub}
 			options={[
 				{ value: "assets", label: $_("charGallery.tabAssets", { values: { count: assets.length } }) },
+				{ value: "photos", label: $_("charGallery.tabPhotos", { values: { count: photoCount } }) },
 				{ value: "generated", label: $_("charGallery.tabGenerated", { values: { count: charGenImages.length } }) },
 			]}
 		/>
@@ -237,6 +248,8 @@
 					<Button size="sm" variant="secondary" onclick={uploadZip}>{#snippet icon()}<FolderArchive />{/snippet}ZIP</Button>
 					<Button size="sm" variant="primary" onclick={uploadAssets}>{#snippet icon()}<ImagePlus />{/snippet}{$_("charGallery.addAssetBtn")}</Button>
 				</ListToolbar>
+			{:else if sub === "photos"}
+				<Button size="sm" variant="primary" onclick={() => photosView?.addPhotos()}>{#snippet icon()}<ImagePlus />{/snippet}{$_("characterPage.addPhotos")}</Button>
 			{:else}
 				<ListToolbar bind:query bind:sort={genSort} placeholder={$_("charGallery.searchGenPlaceholder")} sorts={GEN_SORTS} />
 			{/if}
@@ -331,6 +344,10 @@
 			</div>
 		{:else if !(useFolderTree && browsedAssets.subfolders.length)}
 			<EmptyState title={assets.length ? (useFolderTree ? $_("charGallery.folderEmptyHint") : $_("charGallery.noResults")) : $_("charGallery.noAssetsTitle")} description={$_("charGallery.noAssetsDesc")} />
+		{/if}
+	{:else if sub === "photos"}
+		{#if character}
+			<CharacterPhotos bind:this={photosView} {character} hideHeader />
 		{/if}
 	{:else if genLoading && !genImages.length}
 		<div class="center"><Spinner /></div>

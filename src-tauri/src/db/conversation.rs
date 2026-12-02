@@ -372,6 +372,21 @@ where
     Ok(())
 }
 
+/// 캐릭터 페이지 다중 프로필 이미지 목록 저장 (5-Q-2)
+pub async fn set_character_profile_images<'e, E>(executor: E, id: &str, images: &[String]) -> Result<(), Error>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    let json = serde_json::to_string(images).unwrap_or_else(|_| "[]".into());
+    sqlx::query("UPDATE characters SET profile_images = ?, updated_at = ? WHERE id = ?")
+        .bind(json)
+        .bind(chrono::Utc::now().timestamp_millis())
+        .bind(id)
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
 /// 프로필 그림 확대·위치 (5-E-17-3). table은 "characters" 또는 "personas"만
 pub async fn set_avatar_fit<'e, E>(executor: E, table: &str, id: &str, fit: Option<crate::models::conversation::AvatarFit>) -> Result<(), Error>
 where
@@ -526,6 +541,7 @@ where
                 c.cover,
                 c.cover_y,
                 c.avatar_fit,
+                c.profile_images,
                 c.description,
                 c.alternate_descriptions,
                 c.first_message,
@@ -572,6 +588,7 @@ where
                 c.cover,
                 c.cover_y,
                 c.avatar_fit,
+                c.profile_images,
                 c.description,
                 c.alternate_descriptions,
                 c.first_message,
@@ -658,6 +675,7 @@ where
         cover: None,
         cover_y: 50.0,
         avatar_fit: None,
+        profile_images: vec![],
         description: input.description,
         alternate_descriptions: input.alternate_descriptions,
         first_message: input.first_message,
@@ -1245,5 +1263,49 @@ mod avatar_fit_tests {
         assert!(set_avatar_fit(&pool, "games", "x", None).await.is_err());
         // 읽지 못하는 글은 없는 것으로
         assert_eq!(AvatarFit::parse(Some("not json")), None);
+    }
+
+    #[tokio::test]
+    async fn profile_images_saved_not_flagged_orphan_and_roundtrips_in_pack() {
+        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("src/db/migrations").run(&pool).await.unwrap();
+
+        let tmp = tempfile::tempdir().unwrap();
+        let photos_dir = tmp.path().join("characters").join("c1").join("photos");
+        std::fs::create_dir_all(&photos_dir).unwrap();
+        let p1 = photos_dir.join("photo-1.png");
+        let p2 = photos_dir.join("photo-2.webp");
+        std::fs::write(&p1, b"png-1").unwrap();
+        std::fs::write(&p2, b"webp-2").unwrap();
+        let s1 = p1.to_string_lossy().to_string();
+        let s2 = p2.to_string_lossy().to_string();
+
+        sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', 'Aria', 0, 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(get_character(&pool, "c1").await.unwrap().profile_images.is_empty());
+
+        set_character_profile_images(&pool, "c1", &[s1.clone(), s2.clone()]).await.unwrap();
+        let loaded = get_character(&pool, "c1").await.unwrap();
+        assert_eq!(loaded.profile_images, vec![s1.clone(), s2.clone()]);
+
+        // check_data에서 고아 파일로 오인되지 않아야 한다
+        let check = crate::service::data::check::check_data(&pool, tmp.path()).await.unwrap();
+        assert!(check.ok);
+        assert_eq!(check.checked_files, 2);
+        assert_eq!(check.orphan_count, 0);
+
+        // 캐릭터 팩(.scpack) 내보내기 → 가져오기 왕복 시 다중 프로필 이미지도 보존
+        let pack_path = tmp.path().join("aria.scpack");
+        crate::service::data::pack::export_pack(&pool, tmp.path(), &["c1".into()], None, &pack_path)
+            .await
+            .unwrap();
+        let imported = crate::service::data::pack::import_pack(&pool, tmp.path(), &pack_path).await.unwrap();
+        assert_eq!(imported.characters.len(), 1);
+        let new_char = get_character(&pool, &imported.characters[0].new_id).await.unwrap();
+        assert_eq!(new_char.profile_images.len(), 2);
+        assert!(std::path::Path::new(&new_char.profile_images[0]).is_file());
+        assert!(std::path::Path::new(&new_char.profile_images[1]).is_file());
     }
 }

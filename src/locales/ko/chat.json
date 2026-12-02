@@ -111,7 +111,16 @@
 		"importFiles": "파일에서 가져오기 (PNG·JSON·ZIP)",
 		"emptyTitle": "캐릭터 없음",
 		"emptyDesc": "SillyTavern 카드(PNG·JSON)나 캐릭터 묶음(zip)을 가져오거나 새로 만들기",
-		"convCountBadge": "대화 {count}"
+		"convCountBadge": "대화 {count}",
+		"photosTitle": "캐릭터 이미지",
+		"addPhotos": "이미지 추가",
+		"addPhotosShort": "추가",
+		"mainAvatarBadge": "대표",
+		"setMainAvatar": "대표 프로필로 지정",
+		"viewPhotoAria": "캐릭터 이미지 {index} 크게 보기",
+		"removePhotoAria": "캐릭터 이미지 삭제",
+		"removePhotoTitle": "이미지 삭제",
+		"removePhotoMsg": "이 캐릭터 이미지를 삭제할까요?"
 	},
 	"chatView": {
 		"ownPreset": "프리셋 ''{name}''",
@@ -636,6 +645,7 @@
 		"deletedImgToast": "이미지를 지움",
 		"kindAria": "갤러리 종류",
 		"tabAssets": "에셋 관리 {count}",
+		"tabPhotos": "캐릭터 이미지 {count}",
 		"tabGenerated": "생성된 이미지 {count}",
 		"searchAssetPlaceholder": "키·폴더 검색",
 		"addAssetBtn": "에셋 추가",

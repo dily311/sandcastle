@@ -61,6 +61,9 @@ struct PackCharacter {
     /// Character JSON 그대로 (id 포함)
     character: Value,
     avatar_file: Option<String>,
+    /// 캐릭터 페이지 다중 프로필 이미지 (5-Q-2, 예전 팩에는 없음)
+    #[serde(default)]
+    profile_image_files: Vec<String>,
     images: Vec<PackImage>,
     regex: Vec<RegexScript>,
     #[serde(default)]
@@ -186,6 +189,19 @@ pub async fn export_pack(
             files.push((name.clone(), p));
             name
         });
+        let profile_image_files: Vec<String> = character
+            .profile_images
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, raw)| {
+                let p = PathBuf::from(raw);
+                p.is_file().then(|| {
+                    let name = format!("files/photos/{cid}/{idx}.{}", ext_of(&p));
+                    files.push((name.clone(), p));
+                    name
+                })
+            })
+            .collect();
         let images = db::character_image::get_character_images(db, cid, false)
             .await?
             .into_iter()
@@ -226,6 +242,7 @@ pub async fn export_pack(
         characters.push(PackCharacter {
             character: character_json,
             avatar_file,
+            profile_image_files,
             images,
             regex,
             quick_replies,
@@ -483,8 +500,21 @@ async fn import_pack_inner(
             }
         }
 
-        if !pc.images.is_empty() {
+        if !pc.images.is_empty() || !pc.profile_image_files.is_empty() {
             created_dirs.push(new_id.clone());
+        }
+        if !pc.profile_image_files.is_empty() {
+            let photos_dir = app_data_dir.join("characters").join(&new_id).join("photos");
+            std::fs::create_dir_all(&photos_dir)?;
+            let mut imported_photos = Vec::with_capacity(pc.profile_image_files.len());
+            for name in &pc.profile_image_files {
+                let src = extract(name, &mut archive)?;
+                let dest = photos_dir.join(format!("photo-{}.{}", Uuid::new_v4(), ext_of(&src)));
+                std::fs::copy(&src, &dest)?;
+                created_files.push(dest.clone());
+                imported_photos.push(dest.to_string_lossy().to_string());
+            }
+            db::conversation::set_character_profile_images(&mut *tx, &new_id, &imported_photos).await?;
         }
         for img in pc.images {
             let src = extract(&img.file, &mut archive)?;

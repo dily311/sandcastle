@@ -558,6 +558,21 @@ export const commands = {
 	setCharacterCover: (id: string, path: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("set_character_cover", { id, path }, options),
 	/**  커버에서 보일 세로 위치 (0 위 ~ 100 아래) */
 	setCharacterCoverPosition: (id: string, y: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_character_cover_position", { id, y }, options),
+	/**
+	 *  캐릭터 페이지 다중 프로필 이미지 추가 (5-Q-2). 고른 이미지를 `characters/<id>/photos/`에 복사해 붙인다.
+	 *  대표 아바타가 비어 있으면 첫 번째 추가 이미지를 대표 아바타로도 설정한다.
+	 */
+	addCharacterProfileImages: (id: string, paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("add_character_profile_images", { id, paths }, options),
+	/**
+	 *  캐릭터 페이지 다중 프로필 이미지 중 한 장 제거 (5-Q-2).
+	 *  제거한 이미지가 현재 대표 아바타였으면 남은 첫 번째 이미지(없으면 None)로 대표 아바타를 옮긴다.
+	 */
+	removeCharacterProfileImage: (id: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("remove_character_profile_image", { id, path }, options),
+	/**
+	 *  캐릭터 페이지에 등록된 이미지 중 하나를 대표 아바타로 지정 (5-Q-2).
+	 *  기존 대표 아바타가 다중 이미지 목록에 없었으면 잃어버리지 않도록 목록 앞에 보관한다.
+	 */
+	setCharacterAvatarFromProfileImage: (id: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("set_character_avatar_from_profile_image", { id, path }, options),
 	/**  프로필 그림 확대·위치 (5-E-17-3). owner: "character" | "persona", fit이 없으면 가운데·확대 없음으로 */
 	setAvatarFit: (owner: string, id: string, fit: AvatarFit | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_avatar_fit", { owner, id, fit }, options),
 	copyCharacterToPersona: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<Persona_Serialize>("copy_character_to_persona", { characterId }, options),
@@ -722,7 +737,10 @@ export const commands = {
 	registerHtmlView: (html: string, theme: string | null, scripts: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("register_html_view", { html, theme, scripts }, options),
 	/**  알림을 켤 때 (Android는 사용자에게 권한을 묻는다). 허락됐으면 true */
 	requestNotifyPermission: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("request_notify_permission", undefined, options),
-	/**  설정 화면에서 즉시 테스트 알림을 보낸다 (포커스 여부와 무관하게 표시 + 설정된 소리 재생) */
+	/**
+	 *  설정 화면에서 즉시 테스트 알림을 보낸다 (포커스 여부와 무관하게 표시 + 설정된 소리 재생).
+	 *  일코모드 OFF면 실제 캐릭터 아바타(없으면 샘플) + 샘플 메시지를, ON이면 커스텀 제목·본문·아이콘을 미리 본다.
+	 */
 	testNotify: (options?: InvokeOptions) => __TAURI_INVOKE<null>("test_notify", undefined, options),
 	/**  코어 플러그인 목록과 켜짐 상태. 켜고 끄기는 update_feature_setting(id, enabled). */
 	listCorePlugins: (options?: InvokeOptions) => __TAURI_INVOKE<CorePlugin[]>("list_core_plugins", undefined, options),
@@ -1735,6 +1753,8 @@ export type Character_Deserialize = {
 	coverY?: number | null,
 	/**  프로필 그림 확대·위치 (없으면 가운데·확대 없음) */
 	avatarFit?: AvatarFit | null,
+	/**  캐릭터 페이지 다중 프로필 이미지 경로 목록 (5-Q-2) */
+	profileImages?: string[],
 	description: string,
 	alternateDescriptions: string[],
 	firstMessage?: string | null,
@@ -1765,6 +1785,8 @@ export type Character_Serialize = {
 	coverY: number | null,
 	/**  프로필 그림 확대·위치 (없으면 가운데·확대 없음) */
 	avatarFit: AvatarFit | null,
+	/**  캐릭터 페이지 다중 프로필 이미지 경로 목록 (5-Q-2) */
+	profileImages: string[],
 	description: string,
 	alternateDescriptions: string[],
 	firstMessage: string | null,
@@ -2304,17 +2326,21 @@ export type DisplayItem = {
 	content: string,
 };
 
-/**  끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐) */
+/**  끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐, 5-Q-1 일코모드) */
 export type DoneNotify = DoneNotify_Serialize | DoneNotify_Deserialize;
 
-/**  끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐) */
+/**  끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐, 5-Q-1 일코모드) */
 export type DoneNotify_Deserialize = {
 	enabled?: boolean,
 	/**  예전 기본값(false)에서 기본 켜짐으로 한 번 올렸는지 (사용자가 직접 끄면 true가 유지되어 다시 켜지지 않음) */
 	initializedOn?: boolean,
-	/**  알림 제목 (비면 앱 이름, `{{char}}` = 캐릭터 이름) */
+	/**  일코모드 (5-Q-1): 켜면 캐릭터 아바타·메시지 대신 사용자 커스텀 제목·본문·아이콘을 띄움. 꺼지면 캐릭터 아바타·메시지 표시 */
+	disguiseMode?: boolean,
+	/**  일코모드 알림 제목 (비면 앱 이름, `{{char}}` = 캐릭터/대상 이름) */
 	title?: string,
-	/**  알림 아이콘 그림 경로 (없으면 앱 아이콘) */
+	/**  일코모드 알림 본문 (비면 기본 완료 안내 문구, `{{char}}` = 캐릭터/대상 이름) */
+	disguiseBody?: string,
+	/**  일코모드 알림 아이콘 그림 경로 (없으면 앱 아이콘) */
 	icon?: string | null,
 	/**  알림 소리 방식 (default / mute / custom) */
 	soundMode?: NotifySoundMode,
@@ -2328,14 +2354,18 @@ export type DoneNotify_Deserialize = {
 	quiet?: QuietHours_Deserialize,
 };
 
-/**  끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐) */
+/**  끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐, 5-Q-1 일코모드) */
 export type DoneNotify_Serialize = {
 	enabled: boolean,
 	/**  예전 기본값(false)에서 기본 켜짐으로 한 번 올렸는지 (사용자가 직접 끄면 true가 유지되어 다시 켜지지 않음) */
 	initializedOn: boolean,
-	/**  알림 제목 (비면 앱 이름, `{{char}}` = 캐릭터 이름) */
+	/**  일코모드 (5-Q-1): 켜면 캐릭터 아바타·메시지 대신 사용자 커스텀 제목·본문·아이콘을 띄움. 꺼지면 캐릭터 아바타·메시지 표시 */
+	disguiseMode: boolean,
+	/**  일코모드 알림 제목 (비면 앱 이름, `{{char}}` = 캐릭터/대상 이름) */
 	title: string,
-	/**  알림 아이콘 그림 경로 (없으면 앱 아이콘) */
+	/**  일코모드 알림 본문 (비면 기본 완료 안내 문구, `{{char}}` = 캐릭터/대상 이름) */
+	disguiseBody: string,
+	/**  일코모드 알림 아이콘 그림 경로 (없으면 앱 아이콘) */
 	icon: string | null,
 	/**  알림 소리 방식 (default / mute / custom) */
 	soundMode: NotifySoundMode,

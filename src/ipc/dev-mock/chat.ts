@@ -24,6 +24,7 @@ const character = (id: string, name: string, description: string, extra: Partial
 	cover: null,
 	coverY: 50,
 	avatarFit: null,
+	profileImages: [],
 	description,
 	alternateDescriptions: [],
 	firstMessage: null,
