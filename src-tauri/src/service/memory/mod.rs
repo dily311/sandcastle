@@ -121,19 +121,24 @@ pub async fn load_messages(db: &SqlitePool, conversation_id: &str) -> Result<Vec
         .collect())
 }
 
-/// 이 모델로 이미 벡터가 있는 글 해시들
+/// 이 모델로 이미 벡터가 있는 글 해시들 (배치 IN 조회로 N+1 방지)
 pub async fn cached_hashes(pool: Option<&SqlitePool>, model_key: &str, hashes: &[String]) -> Result<HashSet<String>> {
     let mut out = HashSet::new();
     let Some(pool) = pool else { return Ok(out) };
-    for h in hashes {
-        let hit: Option<i64> = sqlx::query_scalar("SELECT 1 FROM vectors WHERE model_key = ? AND role = 'doc' AND text_hash = ?")
-            .bind(model_key)
-            .bind(h)
-            .fetch_optional(pool)
-            .await?;
-        if hit.is_some() {
-            out.insert(h.clone());
+    if hashes.is_empty() {
+        return Ok(out);
+    }
+    for chunk in hashes.chunks(200) {
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new("SELECT text_hash FROM vectors WHERE model_key = ");
+        qb.push_bind(model_key);
+        qb.push(" AND role = 'doc' AND text_hash IN (");
+        let mut sep = qb.separated(", ");
+        for h in chunk {
+            sep.push_bind(h);
         }
+        sep.push_unseparated(")");
+        let rows: Vec<String> = qb.build_query_scalar().fetch_all(pool).await?;
+        out.extend(rows);
     }
     Ok(out)
 }

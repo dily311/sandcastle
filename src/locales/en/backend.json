@@ -688,7 +688,10 @@
 			"sync": "Sync",
 			"game.storyplan": "Story Planner",
 			"image_auto": "Auto Image",
-			"proactive": "Proactive text"
+			"proactive": "Proactive text",
+			"memory_graph": "Memory Graph",
+			"schedule": "Schedule",
+			"sns": "Phone SNS"
 		},
 		"status": {
 			"pending": "Pending",

@@ -238,8 +238,8 @@
 			<Input bind:value={entryQuery} placeholder={$_("lorebook.entrySearchPlaceholder")} aria-label={$_("lorebook.entrySearchAria")} type="search">
 				{#snippet leading()}<Search />{/snippet}
 			</Input>
-			<span class="filter" class:on={filter !== "all"}>
-				<IconButton label={$_("lorebook.filterAria", { values: { label: FILTERS.find((f) => f.id === filter)?.label ?? "" } })} active={filter !== "all"} aria-haspopup="menu" onclick={openFilter}><Funnel /></IconButton>
+			<span class="filter" class:on={filter !== "all" || categoryFilter !== null}>
+				<IconButton label={$_("lorebook.filterAria", { values: { label: FILTERS.find((f) => f.id === filter)?.label ?? "" } })} active={filter !== "all" || categoryFilter !== null} aria-haspopup="menu" onclick={openFilter}><Funnel /></IconButton>
 				{#if filter !== "all"}<button class="filter-chip" title={$_("lorebook.clearFilterTitle")} onclick={() => (filter = "all")}>{FILTERS.find((f) => f.id === filter)?.label} ×</button>{/if}
 				{#if categoryFilter !== null}<button class="filter-chip" title={$_("lorebook.clearCatFilterTitle")} onclick={() => (categoryFilter = null)}>{categoryFilter} ×</button>{/if}
 			</span>

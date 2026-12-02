@@ -26,8 +26,8 @@
 	/** 세부 설정 탭이 있는 플러그인 */
 	const TAB: Partial<Record<PluginId, SettingsTab>> = { phone: "phone", game: "game", "chat.images": "cg", widget: "widget", regex: "regex", translate: "translate", tts: "tts", imagegen: "imagegen", sync: "sync", community: "community", lint: "lint", memory: "memory", summary: "summary", memory_graph: "memory_graph", rewrite: "rewrite", ghostwrite: "ghostwrite", slash: "quickreply", schedule: "schedule" };
 	const byId = (id: string) => plugins.list.find((p) => p.id === id);
-	/** 별도 화면에서 켜고 끄는 코어 플러그인 (imageauto=이미지 생성 탭, community=설정 앱 그룹) */
-	const SEPARATE_UI_IDS = new Set<string>(["imageauto", "community"]);
+	/** 별도 화면에서 켜고 끄는 코어 플러그인 (community=설정 앱 그룹) */
+	const SEPARATE_UI_IDS = new Set<string>(["community"]);
 	const ungrouped = $derived.by(() => {
 		const placed = new Set<string>(GROUPS.flatMap((g) => g.ids));
 		return plugins.list.filter((p) => !placed.has(p.id) && !SEPARATE_UI_IDS.has(p.id));

@@ -39,7 +39,6 @@ function isCheckedFile(rel) {
 	if (rel.startsWith("src/ipc/dev-mock/")) return false;
 	if (rel === "src/ipc/bindings.ts") return false;
 	if (rel.startsWith("src/design-preview/")) return false;
-	if (rel === "src/data/mockup.ts") return false;
 	if (rel.startsWith("src/locales/")) return false;
 	return true;
 }

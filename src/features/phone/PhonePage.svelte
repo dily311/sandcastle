@@ -54,15 +54,17 @@
 	/** 친구 목록에서 캐릭터 클릭 시 열리는 상세 페이지(카카오톡 스타일 프로필) */
 	let viewingProfile = $state<{ target: ProfileTarget; chatWho: Who } | null>(null);
 
+	let prevApp: typeof app = undefined;
 	$effect(() => {
-		void app;
+		const curApp = app;
 		void convId;
 		search = "";
 		picker = null;
 		viewingProfile = null;
-		if (app === "messages" && !convId) {
+		if (curApp === "messages" && prevApp !== "messages" && !convId) {
 			messengerTab = "friends";
 		}
+		prevApp = curApp;
 	});
 	$effect(() => {
 		if (ready && (screen === "messages" || screen === "home")) {
@@ -127,7 +129,7 @@
 				? [
 						{ id: "toc", label: $_("chatView.tabToc"), icon: ListTree },
 						{ id: "bookmarks", label: $_("chatView.tabBookmarks"), icon: Bookmark },
-						...(plugins.on("summary") || plugins.on("memory") ? [{ id: "memory", label: $_("chatView.tabMemory"), icon: Database }] : []),
+						...(plugins.on("summary") || plugins.on("memory") || plugins.on("memory_graph") ? [{ id: "memory", label: $_("chatView.tabMemory"), icon: Database }] : []),
 						...(plugins.on("lint") ? [{ id: "lint", label: $_("chatView.tabLint"), icon: SpellCheck }] : []),
 						{ id: "branches", label: $_("chatView.tabBranches"), icon: GitBranch },
 						{ id: "assets", label: $_("chatView.tabAssets"), icon: Images },
@@ -539,7 +541,7 @@
 					<ChevronRight />
 				</button>
 				<div class="settings-body">
-					<PhoneSettings />
+					<PhoneSettings hideOwner />
 				</div>
 			</div>
 		{/if}
@@ -582,7 +584,7 @@
 		padding: 0;
 	}
 	.settings-body {
-		padding: 16px;
+		padding: 16px 16px 40px;
 	}
 	.device {
 		position: relative;
@@ -648,7 +650,7 @@
 		display: flex;
 		flex-direction: column;
 		padding: 64px 22px 30px;
-		background: linear-gradient(180deg, rgb(0 0 0 / 0.28) 0%, transparent 38%), var(--wall);
+		background: linear-gradient(180deg, rgb(0 0 0 / 0.36) 0%, rgb(0 0 0 / 0.16) 55%, rgb(0 0 0 / 0.28) 100%), var(--wall);
 		color: white;
 	}
 	.clock {
@@ -688,6 +690,8 @@
 		background: none;
 		color: inherit;
 		font-size: 11.5px;
+		font-weight: 500;
+		text-shadow: 0 1px 4px rgb(0 0 0 / 0.72), 0 0 2px rgb(0 0 0 / 0.55);
 		cursor: pointer;
 	}
 	.ic {
@@ -910,7 +914,8 @@
 		flex: 1;
 		overflow: auto;
 		background: var(--bg);
-		padding-bottom: 30px;
+		margin-bottom: 22px;
+		padding-bottom: 16px;
 	}
 	.settings .section {
 		padding-left: 30px;

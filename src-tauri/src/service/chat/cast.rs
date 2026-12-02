@@ -148,13 +148,13 @@ async fn book_of(db: &DbPool, entry_id: &str) -> Result<String> {
 pub async fn add_entry_images(db: &DbPool, base: &Path, entry_id: &str, paths: &[PathBuf]) -> Result<Vec<WorldinfoEntryImage>> {
     let book_id = book_of(db, entry_id).await?;
     let dir = entry_dir(&book_id, entry_id).ok_or_else(|| AppError::validation("잘못된 항목 id", None))?;
+    let mut existing_rows = wi_img::get_all_worldinfo_entry_images(db, &[entry_id.to_string()]).await?;
+    let mut next_order = wi_img::next_worldinfo_entry_image_order(db, entry_id).await?;
     let mut out = vec![];
     for source in paths {
         let emotion = normalize_emotion(&key_from_path(source)).unwrap_or_default();
-        let existing = wi_img::get_all_worldinfo_entry_images(db, &[entry_id.to_string()])
-            .await?
-            .into_iter()
-            .find(|r| r.emotion.eq_ignore_ascii_case(&emotion));
+        let existing_idx = existing_rows.iter().position(|r| r.emotion.eq_ignore_ascii_case(&emotion));
+        let existing = existing_idx.map(|i| existing_rows[i].clone());
         let id = existing.as_ref().map(|r| r.id.clone()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let (file_path, thumb_path) = {
             let (base, dir, id, source) = (base.to_path_buf(), dir.clone(), id.clone(), source.clone());
@@ -163,6 +163,14 @@ pub async fn add_entry_images(db: &DbPool, base: &Path, entry_id: &str, paths: &
                 .map_err(|e| AppError::internal(e.to_string()))??
         };
         let now = chrono::Utc::now().timestamp_millis();
+        let sort_order = match &existing {
+            Some(r) => r.sort_order,
+            None => {
+                let o = next_order;
+                next_order += 1;
+                o
+            }
+        };
         let row = WorldinfoEntryImageRow {
             id,
             entry_id: entry_id.to_string(),
@@ -170,13 +178,15 @@ pub async fn add_entry_images(db: &DbPool, base: &Path, entry_id: &str, paths: &
             emotion: existing.as_ref().map(|r| r.emotion.clone()).unwrap_or(emotion),
             file_path,
             thumb_path: Some(thumb_path),
-            sort_order: match &existing {
-                Some(r) => r.sort_order,
-                None => wi_img::next_worldinfo_entry_image_order(db, entry_id).await?,
-            },
+            sort_order,
             created_at: existing.as_ref().map(|r| r.created_at).unwrap_or(now),
             updated_at: now,
         };
+        if let Some(i) = existing_idx {
+            existing_rows[i] = row.clone();
+        } else {
+            existing_rows.push(row.clone());
+        }
         wi_img::upsert_worldinfo_entry_image(db, &row).await?;
         out.push(WorldinfoEntryImage::from_row(row, base));
     }

@@ -3,7 +3,6 @@
 	import { confirmStore } from "$shared/stores/confirm.svelte";
 	import Button from "./Button.svelte";
 	import Dialog from "./Dialog.svelte";
-	import Input from "./Input.svelte";
 	import Textarea from "./Textarea.svelte";
 
 	let value = $state("");

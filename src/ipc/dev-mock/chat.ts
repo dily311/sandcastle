@@ -143,14 +143,43 @@ let pluginSetting = {
 		steps: 28,
 		scale: 5,
 		sampler: "k_euler_ancestral",
+		quality: "standard",
+		autoGenerate: false,
 	},
 	quickReply: { sets: [] as unknown[] },
 	phone: { apiProfileId: null as string | null, presetId: null as string | null },
 	memory: { apiProfileId: null as string | null, model: "", dimensions: null as number | null, tokenCap: 200000, docPrefix: "", queryPrefix: "", autoRecall: false, recallTokens: 1500, recallTopK: 4, recallScope: "character" },
 	summary: { apiProfileId: null as string | null },
+	memoryGraph: {
+		apiProfileId: null as string | null,
+		model: "",
+		confirmTail: 4,
+		localSimpleMode: false,
+		autoExtract: false,
+		autoPromote: false,
+		autoDeleteOnSourceDelete: false,
+		thresholds: {
+			absFloor: null as number | null,
+			localReinforceMin: null as number | null,
+			relatedMin: null as number | null,
+			tombstoneBlockMin: null as number | null,
+		},
+		embeddingMode: "remoteApi",
+		localEmbed: {
+			enabled: false,
+			modelId: "embeddinggemma-300m-q4",
+			dimensions: 256,
+			acceptedTerms: false,
+			modelPath: null as string | null,
+		},
+	},
 	rewrite: { maxAttempts: 1, banned: true, stuck: true },
 	ghost: { apiProfileId: null as string | null, length: "medium", guide: "", sendWithoutDraft: false },
 	lint: { unclosed: "report", repeat: "report", stuck: "report", impersonate: "report", banned: "off", bannedWords: [] as string[], length: "off", minChars: 0, maxChars: 0 },
+	status: { aiVars: false },
+	schedule: { aiEdit: false, aiAppointments: false },
+	sns: { feedCount: 10, drawAll: false, presetId: null as string | null },
+	prompts: {},
 	sync: { folder: null as string | null, auto: false, intervalMinutes: 30, target: "folder", driveEmail: null as string | null, wifiOnly: true },
 };
 // 공용 번역 캐시 (언어 + 원문 → 번역문)
@@ -576,7 +605,7 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 	},
 	export_conversation: ({ id }) => msgsOf(id as string).length,
 	// 첨부는 미리보기가 되도록 data: 주소를 그대로 경로로 씀
-	store_dropped_file: ({ name, dataBase64, keep }) => (keep ? (dataBase64 as string) : `C:/mock/drop/${name as string}`),
+	store_dropped_file: ({ dataBase64 }) => (dataBase64 as string),
 	display_messages: ({ conversationId, items }) => {
 		const c = conv(conversationId as string);
 		const ch = characters.find((x) => x.id === c.characterId)?.name ?? "";

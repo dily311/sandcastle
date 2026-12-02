@@ -877,30 +877,28 @@
 		position: relative;
 	}
 	.bar {
-		position: absolute;
-		z-index: var(--z-float);
+		flex: none;
 		display: flex;
+		align-items: center;
 		justify-content: space-between;
-		padding: var(--space-2) var(--space-3) 0;
-		width: 100%;
-		pointer-events: none;
+		gap: var(--space-2);
+		padding: var(--space-1) var(--space-3);
+		border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
+		background: color-mix(in oklab, var(--surface) 92%, transparent);
 	}
-	/* 대화 목록 버튼은 마우스를 올리거나 키보드로 갔을 때만 보임 */
 	.bar :global(.icon-btn) {
-		pointer-events: auto;
-		opacity: 0;
+		opacity: 0.72;
 		transition: opacity var(--duration-fast) var(--ease);
-		background: color-mix(in oklab, var(--surface) 88%, transparent);
-		backdrop-filter: blur(6px);
 	}
 	.bar:hover :global(.icon-btn),
-	.bar :global(.icon-btn:focus-visible),
+	.bar:focus-within :global(.icon-btn),
 	.bar.listing :global(.icon-btn) {
 		opacity: 1;
 	}
-	.bar {
-		align-items: center;
-		gap: var(--space-2);
+	@media (hover: none) {
+		.bar :global(.icon-btn) {
+			opacity: 1;
+		}
 	}
 	.bar .left {
 		display: flex;
@@ -995,7 +993,7 @@
 	.text {
 		max-width: var(--page-reading);
 		margin: 0 auto;
-		padding: var(--space-10) var(--space-6) var(--space-10);
+		padding: var(--space-6) var(--space-6) var(--space-10);
 		font-size: 15.5px;
 		line-height: 1.85;
 		display: flex;

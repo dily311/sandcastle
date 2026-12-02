@@ -167,10 +167,8 @@ pub async fn get_cached_translations(
     let to = to
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| read(&plugin).map(|p| p.translate.effective_target_lang(&app_lang)).unwrap_or_default());
-    let mut out = Vec::with_capacity(texts.len());
-    for t in texts.iter().take(500) {
-        out.push(translation::get_translation(&state.db, t, &to).await?);
-    }
+    let limit = texts.len().min(500);
+    let mut out = translation::get_translations_batch(&state.db, &texts[..limit], &to).await?;
     out.resize(texts.len(), None);
     Ok(out)
 }
@@ -297,8 +295,15 @@ pub async fn generate_auto_image(
     settings: State<'_, SettingsState<AppSetting>>,
     message_id: String,
 ) -> Result<Message> {
-    require(&app, id::IMAGE_AUTO)?;
+    require(&app, id::IMAGE_GEN)?;
     let p = read(&plugin)?.image_gen;
+    if !p.auto_generate {
+        return Err(AppError::Validation {
+            code: crate::error::ErrorCode::InvalidInput,
+            message: "'이미지 자동 생성' 옵션이 꺼져 있습니다 (설정 > 이미지 생성)".into(),
+            details: Some(json!({ "plugin": id::IMAGE_GEN, "option": "autoGenerate" })),
+        });
+    }
     let msg = chat_ui::get_message(&state.db, &message_id).await?;
     let prompt = msg
         .meta
@@ -310,7 +315,7 @@ pub async fn generate_auto_image(
     let conv = conversation::get_conversation(&state.db, &msg.conversation_id).await?;
     let chat_profile = fallback_profile(&read(&settings)?, conv.api_profile_id.as_deref());
     let out_dir = generated_dir(&app)?;
-    let job = CreateTaskRequest::inline(TaskType::ImageGen, TaskOwner::Image, id::IMAGE_AUTO, "자동 그림", true);
+    let job = CreateTaskRequest::inline(TaskType::ImageGen, TaskOwner::Image, "image_auto", "자동 그림", true);
     let image = tasks
         .run_inline(job, |_| {
             tools::generate_image(&ai, &p, &chat_profile, &prompt, &out_dir, "message", Some((&message_id, &msg.conversation_id)))
@@ -431,24 +436,12 @@ pub async fn list_all_images(
     use tools::GeneratedImage as G;
     let gen_dir = generated_dir(&app)?;
     let data_dir = app_data_dir(&app)?;
-    let mut backgrounds = read(&theme)?.backgrounds;
+    let backgrounds = read(&theme)?.backgrounds;
     let mut out = tools::list_images(&gen_dir);
-    // 갤러리 그림 중 배경 목록에 든 것은 배경 태그를 보인다.
-    // 거꾸로 배경 태그(그림 옆 .json)가 있는데 목록에서 빠졌으면 다시 넣는다 — 예전 동기화가 다른 기기의 목록으로 덮어써서 빠진 것
-    let mut missing = vec![];
     for img in &mut out {
-        let listed = backgrounds.iter().any(|b| same_path(b, &img.path));
-        let tagged = img.tags.iter().any(|t| t == "background");
-        if listed && !tagged {
+        if backgrounds.iter().any(|b| same_path(b, &img.path)) && !img.tags.iter().any(|t| t == "background") {
             img.tags.push("background".into());
-        } else if tagged && !listed {
-            missing.push(img.path.clone());
         }
-    }
-    if !missing.is_empty() {
-        backgrounds.extend(missing);
-        let settings = crate::sys::settings::apply_patch(&app, &theme.0, json!({ "backgrounds": backgrounds }))?;
-        let _ = app.emit(<crate::models::settings::ThemeSetting as SettingsDomain>::EVENT_NAME, &settings);
     }
     let file_name = |p: &str| {
         std::path::Path::new(p)
@@ -524,26 +517,8 @@ pub fn set_image_description(app: AppHandle, path: String, description: String) 
 
 #[tauri::command]
 #[specta::specta]
-pub fn set_image_tags(
-    app: AppHandle,
-    theme: State<'_, SettingsState<crate::models::settings::ThemeSetting>>,
-    path: String,
-    tags: Vec<String>,
-) -> Result<tools::GeneratedImage> {
-    let info = tools::set_image_tags(&generated_dir(&app)?, &path, tags)?;
-    let wants_bg = info.tags.iter().any(|t| t == "background");
-    let mut list = read(&theme)?.backgrounds;
-    let has = list.iter().any(|b| same_path(b, &path));
-    if wants_bg != has {
-        if wants_bg {
-            list.push(path.clone());
-        } else {
-            list.retain(|b| !same_path(b, &path));
-        }
-        let settings = crate::sys::settings::apply_patch(&app, &theme.0, json!({ "backgrounds": list }))?;
-        let _ = app.emit(<crate::models::settings::ThemeSetting as SettingsDomain>::EVENT_NAME, &settings);
-    }
-    Ok(info)
+pub fn set_image_tags(app: AppHandle, path: String, tags: Vec<String>) -> Result<tools::GeneratedImage> {
+    tools::set_image_tags(&generated_dir(&app)?, &path, tags)
 }
 
 /// 갤러리 그림의 보일 이름 바꾸기

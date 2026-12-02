@@ -82,8 +82,8 @@
 		groupSortBy: "name",
 		groupSortDesc: true,
 		char: null,
-		showAvatar: false,
-		showForks: false,
+		showAvatar: true,
+		showForks: true,
 	};
 	function readPref(): Pref {
 		try {

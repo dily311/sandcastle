@@ -688,7 +688,10 @@
 			"sync": "동기화",
 			"game.storyplan": "각본가",
 			"image_auto": "자동 그림",
-			"proactive": "선톡"
+			"proactive": "선톡",
+			"memory_graph": "기억 그래프",
+			"schedule": "스케줄",
+			"sns": "폰 SNS"
 		},
 		"status": {
 			"pending": "대기",

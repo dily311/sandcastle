@@ -40,9 +40,10 @@
 
 	function saveThreshold(key: keyof EmbeddingThresholds, raw: string) {
 		if (!mg) return;
+		const curThresholds: EmbeddingThresholds = mg.thresholds ?? { absFloor: null, localReinforceMin: null, relatedMin: null, tombstoneBlockMin: null };
 		const next: EmbeddingThresholds = {
-			...mg.thresholds,
-			[key]: parseThreshold(raw, mg.thresholds[key]),
+			...curThresholds,
+			[key]: parseThreshold(raw, curThresholds[key]),
 		};
 		void save("memoryGraph", { thresholds: next });
 	}
@@ -121,7 +122,7 @@
 							max="1"
 							step="0.01"
 							placeholder="0.55"
-							value={mg.thresholds.absFloor != null ? String(mg.thresholds.absFloor) : ""}
+							value={mg.thresholds?.absFloor != null ? String(mg.thresholds.absFloor) : ""}
 							aria-label={$_("settings.memoryGraphSec.threshAbsFloor")}
 							onchange={(e) => saveThreshold("absFloor", e.currentTarget.value)}
 						/>
@@ -133,7 +134,7 @@
 							max="1"
 							step="0.01"
 							placeholder="0.93"
-							value={mg.thresholds.localReinforceMin != null ? String(mg.thresholds.localReinforceMin) : ""}
+							value={mg.thresholds?.localReinforceMin != null ? String(mg.thresholds.localReinforceMin) : ""}
 							aria-label={$_("settings.memoryGraphSec.threshReinforce")}
 							onchange={(e) => saveThreshold("localReinforceMin", e.currentTarget.value)}
 						/>
@@ -145,7 +146,7 @@
 							max="1"
 							step="0.01"
 							placeholder="0.80"
-							value={mg.thresholds.relatedMin != null ? String(mg.thresholds.relatedMin) : ""}
+							value={mg.thresholds?.relatedMin != null ? String(mg.thresholds.relatedMin) : ""}
 							aria-label={$_("settings.memoryGraphSec.threshRelated")}
 							onchange={(e) => saveThreshold("relatedMin", e.currentTarget.value)}
 						/>
@@ -157,7 +158,7 @@
 							max="1"
 							step="0.01"
 							placeholder="0.92"
-							value={mg.thresholds.tombstoneBlockMin != null ? String(mg.thresholds.tombstoneBlockMin) : ""}
+							value={mg.thresholds?.tombstoneBlockMin != null ? String(mg.thresholds.tombstoneBlockMin) : ""}
 							aria-label={$_("settings.memoryGraphSec.threshTombstone")}
 							onchange={(e) => saveThreshold("tombstoneBlockMin", e.currentTarget.value)}
 						/>

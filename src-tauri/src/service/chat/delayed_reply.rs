@@ -233,7 +233,7 @@ pub async fn try_defer(app: &AppHandle, conversation_id: &str, text: &str, attac
     if !matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {
         return Ok(None);
     }
-    if conv.meta.as_ref().and_then(|m| m.get("readMode")).and_then(Value::as_bool).unwrap_or(false) {
+    if conv.read_mode {
         return Ok(None);
     }
 

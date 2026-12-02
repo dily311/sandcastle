@@ -134,7 +134,7 @@
 	});
 	async function makeDefault() {
 		if (!current) return;
-		await call(commands.setSystemDefaultPersona(current.id), src);
+		await library.setDefaultPersona(current.id);
 		defaultId = current.id;
 		toasts.success($_("persona.setDefaultToast", { values: { name: current.name } }));
 	}
@@ -177,7 +177,7 @@
 		rowMenu = {
 			at: { x: e.clientX, y: e.clientY },
 			items: [
-				...(!isDef ? [{ label: $_("persona.setDefaultMenu"), icon: Star, onselect: async () => { await call(commands.setSystemDefaultPersona(p.id), src); defaultId = p.id; toasts.success($_("persona.setDefaultToast", { values: { name: p.name } })); } }] : []),
+				...(!isDef ? [{ label: $_("persona.setDefaultMenu"), icon: Star, onselect: async () => { await library.setDefaultPersona(p.id); defaultId = p.id; toasts.success($_("persona.setDefaultToast", { values: { name: p.name } })); } }] : []),
 				{
 					label: $_("persona.duplicateMenu"),
 					icon: Copy,

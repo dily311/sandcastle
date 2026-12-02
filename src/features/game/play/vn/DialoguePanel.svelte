@@ -262,7 +262,12 @@
 		display: flex;
 		align-items: center;
 		gap: 2px;
-		padding: 0 6px;
+		padding: 3px 8px;
+		border-radius: 10px;
+		background: color-mix(in oklab, var(--game-panel-bg, rgb(15 23 42 / 0.86)) 90%, transparent);
+		border: 1px solid var(--game-border, rgb(255 255 255 / 0.16));
+		backdrop-filter: blur(8px);
+		box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
 	}
 	.gap {
 		flex: 1;

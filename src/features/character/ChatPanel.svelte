@@ -45,10 +45,9 @@
 	import QuickReplyList from "$features/slash/QuickReplyList.svelte";
 	import ThemePanel from "./ThemePanel.svelte";
 	import SentPromptDialog from "./SentPromptDialog.svelte";
-	import WorldInfoHits from "./WorldInfoHits.svelte";
 	import ScheduleCard from "$features/phone/ScheduleCard.svelte";
 	import AppointmentsCard from "./AppointmentsCard.svelte";
-	import type { WorldInfoHit } from "$ipc/bindings";
+	import { pluginSetting } from "$shared/stores/aiTools.svelte";
 
 	interface Props {
 		conv: Conversation;
@@ -106,7 +105,7 @@
 	);
 	/** 모델 고르기: 모델이 잠긴 대화는 이 대화에, 풀린 대화는 전역 모델. 폰 대화는 이 대화에 저장 */
 	function pickModel(model: string | null) {
-		if (lockable && !lockedModel) return void appSetting.update({ selectedModel: model });
+		if (!lockedModel) return void appSetting.update({ selectedModel: model });
 		setOption({ model });
 	}
 
@@ -148,10 +147,10 @@
 		void plugins.on("chat.images");
 		void plugins.on("summary");
 		void plugins.on("memory_graph");
-		void plugins.on("imageauto");
+		void plugins.on("imagegen");
+		void pluginSetting.value?.imageGen?.autoGenerate;
 		void plugins.on("status");
 		void mgVersion;
-		if (panel.tab === "context") void panel.tab;
 		if (!session.busy) void loadUsage();
 	});
 
@@ -184,23 +183,6 @@
 				if (seq === priceSeq) modelPrice = null;
 			});
 	});
-	// 입력칸에 작성 중인 글의 추정 토큰 (ASCII ~4자/토큰, 한글·CJK ~1.5자/토큰)
-	// 마지막 응답에 켜진 로어북 (5-O-2): 컨텍스트 탭을 볼 때 그 응답의 보낸 프롬프트에서
-	const lastAiId = $derived([...session.messages].reverse().find((m) => m.role === "assistant")?.id ?? null);
-	let lastHits = $state<WorldInfoHit[]>([]);
-	$effect(() => {
-		const id = lastAiId;
-		if (panel.tab !== "context" || !id) return void (lastHits = []);
-		const m = session.messages.find((x) => x.id === id);
-		if (!m) return;
-		void session
-			.sentPrompt(m)
-			.then((p) => {
-				if (lastAiId === id) lastHits = (p?.messages ?? []).flatMap((x) => x.source?.entries ?? []);
-			})
-			.catch(() => (lastHits = []));
-	});
-
 	// 보낼 프롬프트 미리보기 (5-O-1)
 	let previewPrompt = $state<{ msg: null; data: Awaited<ReturnType<ChatSession["sentPrompt"]>> } | null>(null);
 	async function openPreview() {
@@ -222,7 +204,6 @@
 
 	// ---- 자물쇠 (5-E-29, ADR-028): 이 대화 > 캐릭터 기본 > 전역. 잠김 = 이 대화에 값이 있음 ----
 	// 폰 대화도 일반 대화와 동일하게 자물쇠로 고정/해제 가능
-	const lockable = true;
 	const lockedApi = $derived(!!conv.apiProfileId);
 	const lockedModel = $derived(!!conv.model);
 	const lockedPreset = $derived(!!conv.promptPresetId);
@@ -260,20 +241,20 @@
 		toasts.info($_("chatPanel.charStillWins", { values: { kind, name: name ?? "?" } }));
 	}
 	function pickApi(id: string) {
-		if (lockable && !lockedApi) return void appSetting.update({ selectedApiProfile: id || null });
+		if (!lockedApi) return void appSetting.update({ selectedApiProfile: id || null });
 		setOption({ apiProfileId: id });
 	}
 	function pickEffort(v: string) {
-		if (lockable && !lockedModel) return void appSetting.update({ reasoningEffort: v === "auto" ? null : v });
+		if (!lockedModel) return void appSetting.update({ reasoningEffort: v === "auto" ? null : v });
 		void library.patchMeta(conv.id, { reasoningEffort: v });
 	}
 	async function pickPreset(id: string) {
-		if (!lockable || lockedPreset) return setOption({ promptPresetId: id });
+		if (lockedPreset) return setOption({ promptPresetId: id });
 		await appSetting.update({ selectedPreset: id || "default" });
 		if (charPreset && charPreset !== id) charStillWins($_("chatPanel.kindPreset"), library.presets.find((p) => p.id === charPreset)?.name);
 	}
 	async function pickPersona(id: string) {
-		if (!lockable || lockedPersona) return setOption({ personaId: id });
+		if (lockedPersona) return setOption({ personaId: id });
 		await library.setDefaultPersona(id);
 		const own = character?.defaultPersonaId;
 		if (own && own !== id) charStillWins($_("chatPanel.kindPersona"), library.persona(own)?.name);
@@ -515,7 +496,7 @@
 			</section>
 			<section>
 				<h4>{$_("chatPanel.presetHeading")} <span class="faint">{conv.promptPresetId ? $_("chatPanel.presetConvPicked") : $_("chatPanel.presetDefaultPicked")}</span></h4>
-				<Select value={lockable ? (shownPreset ?? DEFAULT) : (conv.promptPresetId ?? DEFAULT)} options={presetOptions} aria-label={$_("chatPanel.presetConvAria")} onchange={(e) => void pickPreset(e.currentTarget.value)} />
+				<Select value={shownPreset ?? DEFAULT} options={presetOptions} aria-label={$_("chatPanel.presetConvAria")} onchange={(e) => void pickPreset(e.currentTarget.value)} />
 			</section>
 			<PresetInline presetId={activePresetId} onsaved={loadUsage} model={conv.model || effectiveApi?.model || null} />
 		</div>
@@ -523,42 +504,27 @@
 		<div class="panel-body">
 			<section>
 				<h4>{$_("chatPanel.thisConvHeading")}</h4>
-				{#if lockable}
-					<div class="row">
-						<span>API</span>
-						<div class="with-btn">
-							<Select value={effectiveApi?.id ?? DEFAULT} options={effectiveApi ? apiOptions.slice(1) : apiOptions} aria-label={$_("chatPanel.apiConvAria")} onchange={(e) => pickApi(e.currentTarget.value)} />
-							<IconButton label={$_("chatPanel.openApiSettingsAria")} size="sm" onclick={() => nav.go({ page: "settings", tab: "api" })}><Plus /></IconButton>
-							<OptionLock locked={lockedApi} from={$_("chatPanel.fromGlobal")} disabled={!lockedApi && !effectiveApi} onclick={toggleApi} />
-						</div>
+				<div class="row">
+					<span>API</span>
+					<div class="with-btn">
+						<Select value={effectiveApi?.id ?? DEFAULT} options={effectiveApi ? apiOptions.slice(1) : apiOptions} aria-label={$_("chatPanel.apiConvAria")} onchange={(e) => pickApi(e.currentTarget.value)} />
+						<IconButton label={$_("chatPanel.openApiSettingsAria")} size="sm" onclick={() => nav.go({ page: "settings", tab: "api" })}><Plus /></IconButton>
+						<OptionLock locked={lockedApi} from={$_("chatPanel.fromGlobal")} disabled={!lockedApi && !effectiveApi} onclick={toggleApi} />
 					</div>
-				{:else}
-					<div class="row">
-						<span>API</span>
-						<div class="with-btn">
-							<Select value={conv.apiProfileId ?? DEFAULT} options={apiOptions} onchange={(e) => setOption({ apiProfileId: e.currentTarget.value })} />
-							<IconButton label={$_("chatPanel.openApiSettingsAria")} size="sm" onclick={() => nav.go({ page: "settings", tab: "api" })}><Plus /></IconButton>
-						</div>
-					</div>
-				{/if}
+				</div>
 				<div class="row">
 					<span>{$_("chatPanel.modelLabel")}</span>
 					<div class="with-btn">
-						<ModelPicker profile={effectiveApi} value={lockable ? shownModel : conv.model} onchange={pickModel} {effort} oneffort={pickEffort} label={$_("chatPanel.modelConvAria")} />
-						{#if lockable}<OptionLock locked={lockedModel} from={$_("chatPanel.fromGlobal")} disabled={!lockedModel && !shownModel} onclick={toggleModel} />{/if}
+						<ModelPicker profile={effectiveApi} value={shownModel} onchange={pickModel} {effort} oneffort={pickEffort} label={$_("chatPanel.modelConvAria")} />
+						<OptionLock locked={lockedModel} from={$_("chatPanel.fromGlobal")} disabled={!lockedModel && !shownModel} onclick={toggleModel} />
 					</div>
 				</div>
 				<div class="row">
 					<span>{$_("chatPanel.presetHeading")}</span>
 					<div class="with-btn">
-						{#if lockable}
-							<Select value={shownPreset ?? DEFAULT} options={shownPreset ? presetOptions.slice(1) : presetOptions} aria-label={$_("chatPanel.presetHeading")} onchange={(e) => void pickPreset(e.currentTarget.value)} />
-							<IconButton label={`${$_("chatPanel.quickEditPresetAria")}${usage?.presetName ? ` (${usage.presetName})` : ""}`} size="sm" onclick={() => (panel.tab = "context")}><Pencil /></IconButton>
-							<OptionLock locked={lockedPreset} from={presetFrom} disabled={!lockedPreset && !shownPreset} onclick={togglePreset} />
-						{:else}
-							<Select value={conv.promptPresetId ?? DEFAULT} options={presetOptions} aria-label={$_("chatPanel.presetHeading")} onchange={(e) => setOption({ promptPresetId: e.currentTarget.value })} />
-							<IconButton label={`${$_("chatPanel.quickEditPresetAria")}${usage?.presetName ? ` (${usage.presetName})` : ""}`} size="sm" onclick={() => (panel.tab = "context")}><Pencil /></IconButton>
-						{/if}
+						<Select value={shownPreset ?? DEFAULT} options={shownPreset ? presetOptions.slice(1) : presetOptions} aria-label={$_("chatPanel.presetHeading")} onchange={(e) => void pickPreset(e.currentTarget.value)} />
+						<IconButton label={`${$_("chatPanel.quickEditPresetAria")}${usage?.presetName ? ` (${usage.presetName})` : ""}`} size="sm" onclick={() => (panel.tab = "context")}><Pencil /></IconButton>
+						<OptionLock locked={lockedPreset} from={presetFrom} disabled={!lockedPreset && !shownPreset} onclick={togglePreset} />
 					</div>
 				</div>
 				<div class="row">
@@ -570,11 +536,11 @@
 						<div class="with-btn">
 							<ProfilePicker label={$_("chatPanel.changePersonaAria")} options={personaOptions} value={persona?.id} onchange={(id) => void pickPersona(id)} onmanage={() => nav.go({ page: "persona" })} manageLabel={$_("chatPanel.managePersonaLabel")} />
 							<IconButton label={$_("chatPanel.managePersonaLabel")} size="sm" onclick={() => nav.go({ page: "persona" })}><UserCog /></IconButton>
-							{#if lockable}<OptionLock locked={lockedPersona} from={personaFrom} onclick={togglePersona} />{/if}
+							<OptionLock locked={lockedPersona} from={personaFrom} onclick={togglePersona} />
 						</div>
 					{/if}
 				</div>
-				{#if plugins.on("phone")}<PhoneLinkRow {conv} />{/if}
+				{#if plugins.on("phone") && conv.mode !== "phone"}<PhoneLinkRow {conv} />{/if}
 			</section>
 			<hr />
 			<section>

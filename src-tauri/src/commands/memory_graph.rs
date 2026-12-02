@@ -367,12 +367,14 @@ pub async fn revert_memory_graph_node(
 #[tauri::command]
 #[specta::specta]
 pub async fn rebuild_memory_graph_index(
+    app: AppHandle,
     state: State<'_, AppState>,
     store: State<'_, Arc<MemoryStore>>,
     ai: State<'_, Arc<AiService>>,
     tasks: State<'_, Arc<TaskManager>>,
     plugin_settings: State<'_, SettingsState<PluginSetting>>,
 ) -> Result<u64> {
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::MEMORY_GRAPH)?;
     let queued = sync_index::reset_and_enqueue_full_rebuild(&state.db, &store).await?;
     let mem_cfg = plugin_settings
         .0
@@ -434,10 +436,12 @@ pub async fn update_memory_graph_position(state: State<'_, AppState>, node_id: S
 #[tauri::command]
 #[specta::specta]
 pub async fn extract_sns_memory_graph(
+    app: AppHandle,
     state: State<'_, AppState>,
     character_id: String,
     persona_id: String,
 ) -> Result<crate::service::memory_graph::extract_sns::SnsExtractReport> {
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::MEMORY_GRAPH)?;
     crate::service::memory_graph::extract_sns::extract_sns_batch(&state.db, &character_id, &persona_id).await
 }
 
@@ -445,11 +449,13 @@ pub async fn extract_sns_memory_graph(
 #[tauri::command]
 #[specta::specta]
 pub async fn sync_game_memory_graph(
+    app: AppHandle,
     state: State<'_, AppState>,
     session_id: String,
     character_id: String,
     persona_id: String,
 ) -> Result<crate::service::memory_graph::extract_game::GameExtractReport> {
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::MEMORY_GRAPH)?;
     crate::service::memory_graph::extract_game::sync_game_session_memories(&state.db, &session_id, &character_id, &persona_id).await
 }
 

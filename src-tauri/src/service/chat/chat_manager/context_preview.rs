@@ -161,8 +161,8 @@ pub(super) async fn enrich_context(
     }
 
     // 유틸 지시문은 프리셋 블록의 매크로 자리에만 들어간다 (ADR-030 추가: {{auto_image}}·{{multi_char}}·{{vars}})
-    // 이미지 자동 생성: 글쓰기 AI에게 응답 끝 <image> 그림 프롬프트를 쓰게 한다 (기본 꺼짐)
-    let auto_image = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::IMAGE_AUTO));
+    // 이미지 자동 생성: 글쓰기 AI에게 응답 끝 <image> 그림 프롬프트를 쓰게 한다 (imagegen 플러그인 + 기기 전용 autoGenerate 옵션)
+    let auto_image = app.is_some_and(crate::sys::plugins::is_auto_image_enabled);
     if auto_image {
         context
             .util_prompts

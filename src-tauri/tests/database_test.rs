@@ -52,9 +52,12 @@ mod character_test {
 
         let exists = conversation::char_exists(&pool, &char.id).await?;
         assert!(exists);
+        assert!(!conversation::char_exists(&pool, "missing-char-id").await?);
+        assert!(!conversation::persona_exists(&pool, "missing-persona-id").await?);
 
         let delete = conversation::delete_character(&pool, &char.id).await?;
         assert!(delete);
+        assert!(!conversation::char_exists(&pool, &char.id).await?);
         Ok(())
     }
 }

@@ -1117,8 +1117,6 @@ export type AppPrompts_Serialize = {
 export type AppSetting = AppSetting_Serialize | AppSetting_Deserialize;
 
 export type AppSetting_Deserialize = {
-	/**  예전 "자동 업데이트" 스위치. 아무 동작에도 연결된 적이 없어 쓰지 않는다 (check_updates_on_start로 대신, 1-E-2). 저장된 값 호환용으로만 남김 */
-	autoUpdate: boolean,
 	language: string,
 	selectedPreset: string,
 	sendOnEnter: boolean,
@@ -1161,8 +1159,6 @@ export type AppSetting_Deserialize = {
 };
 
 export type AppSetting_Serialize = {
-	/**  예전 "자동 업데이트" 스위치. 아무 동작에도 연결된 적이 없어 쓰지 않는다 (check_updates_on_start로 대신, 1-E-2). 저장된 값 호환용으로만 남김 */
-	autoUpdate: boolean,
 	language: string,
 	selectedPreset: string,
 	sendOnEnter: boolean,
@@ -3724,6 +3720,8 @@ export type ImageGenSetting_Deserialize = {
 	sampler?: string,
 	/**  NovelAI 품질 태그: "standard" / "light" / "none" (프롬프트 끝에 붙임) */
 	quality?: string,
+	/**  글쓰기 AI가 응답 끝 `<image>` 프롬프트를 쓰고 응답 뒤 자동으로 그림 (응답마다 이미지 요금, 기기 전용, 기본 꺼짐) */
+	autoGenerate?: boolean,
 };
 
 export type ImageGenSetting_Serialize = {
@@ -3747,6 +3745,8 @@ export type ImageGenSetting_Serialize = {
 	sampler: string,
 	/**  NovelAI 품질 태그: "standard" / "light" / "none" (프롬프트 끝에 붙임) */
 	quality: string,
+	/**  글쓰기 AI가 응답 끝 `<image>` 프롬프트를 쓰고 응답 뒤 자동으로 그림 (응답마다 이미지 요금, 기기 전용, 기본 꺼짐) */
+	autoGenerate: boolean,
 };
 
 export type ImportedCharacterRef = {
@@ -5442,7 +5442,7 @@ export type PluginSetting_Deserialize = {
 	status?: StatusSetting_Deserialize,
 	/**  스케줄 (ADR-038 ①). 켜짐/꺼짐은 코어 플러그인 `schedule`, 일과 만들기 프롬프트는 앱 프롬프트 `schedule` */
 	schedule?: ScheduleSetting_Deserialize,
-	/**  폰 SNS (5-M-2, ADR-040). 켜짐/꺼짐은 코어 플러그인 `sns` */
+	/**  폰 SNS (5-M-2, ADR-040). 켜짐/꺼짐은 코어 플러그인 `phone` (5-M-7) */
 	sns?: SnsSetting_Deserialize,
 };
 
@@ -5473,7 +5473,7 @@ export type PluginSetting_Serialize = {
 	status: StatusSetting_Serialize,
 	/**  스케줄 (ADR-038 ①). 켜짐/꺼짐은 코어 플러그인 `schedule`, 일과 만들기 프롬프트는 앱 프롬프트 `schedule` */
 	schedule: ScheduleSetting_Serialize,
-	/**  폰 SNS (5-M-2, ADR-040). 켜짐/꺼짐은 코어 플러그인 `sns` */
+	/**  폰 SNS (5-M-2, ADR-040). 켜짐/꺼짐은 코어 플러그인 `phone` (5-M-7) */
 	sns: SnsSetting_Serialize,
 };
 

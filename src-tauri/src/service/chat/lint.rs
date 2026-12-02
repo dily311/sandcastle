@@ -645,6 +645,13 @@ pub fn rewrite_banned_finding(text: &str, words: &[String]) -> Option<Finding> {
     })
 }
 
+/// 자동 재생성의 단어 반복 오류 검사 (메시지 linter가 꺼져 있거나 stuck이 report가 아닐 때도 독립 작동)
+pub fn rewrite_stuck_finding(text: &str, hit_limit: bool) -> Option<Finding> {
+    let mut found = vec![];
+    let _ = check_stuck(text, LintMode::Report, hit_limit, &mut found);
+    found.pop()
+}
+
 /// meta.lint에 결과 하나를 더한다 (없으면 새로 만든다). 자동 재생성이 자기 검사 결과를 같은 자리에 남겨 화면·다시 쓰기 판정이 한 곳을 보게 한다
 pub fn with_finding(meta: Option<serde_json::Value>, content: &str, finding: Finding) -> serde_json::Value {
     let mut meta = meta.unwrap_or_else(|| {

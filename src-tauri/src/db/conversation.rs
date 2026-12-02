@@ -123,11 +123,11 @@ pub async fn persona_exists<'e, E>(executor: E, persona_id: &str) -> Result<bool
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let char_exists = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM personas WHERE id = ?")
+    let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM personas WHERE id = ?")
         .bind(persona_id)
-        .fetch_optional(executor)
+        .fetch_one(executor)
         .await?;
-    Ok(!char_exists.is_none())
+    Ok(count > 0)
 }
 
 pub async fn get_all_personas<'e, E>(executor: E) -> Result<Vec<Persona>, Error>
@@ -509,11 +509,11 @@ pub async fn char_exists<'e, E>(executor: E, character_id: &str) -> Result<bool,
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let char_exists = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM characters WHERE id = ?")
+    let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM characters WHERE id = ?")
         .bind(character_id)
-        .fetch_optional(executor)
+        .fetch_one(executor)
         .await?;
-    Ok(!char_exists.is_none())
+    Ok(count > 0)
 }
 
 pub async fn get_character_conversation_count<'e, E>(executor: E, character_id: &str) -> Result<i64, Error>

@@ -55,30 +55,24 @@ pub fn run() {
     let mut builder = tauri::Builder::default()
         // 플러그인 등록
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_background_service::init_with_service(service::AppBackgroundService::new))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_dialog::init())
         // Android content:// 파일 열기·저장 (service/picked_file.rs)
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_store::Builder::new().build())
-        .plugin(tauri_plugin_clipboard_manager::init());
+        .plugin(tauri_plugin_store::Builder::new().build());
 
     // 데스크탑에서만 실행될 기능 등록
     #[cfg(desktop)]
     {
         use crate::widget::MouseTrackerState;
         use tauri_plugin_autostart::MacosLauncher;
-        use widget::{MusicWatcherState, WidgetInteractionState};
+        use widget::WidgetInteractionState;
 
         builder = builder
             .plugin(tauri_plugin_window_state::Builder::default().build())
-            .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--widget"])));
-        builder = builder
-            .manage(WidgetInteractionState::new())
-            .manage(MouseTrackerState::new())
-            .manage(MusicWatcherState::new());
+        builder = builder.manage(WidgetInteractionState::new()).manage(MouseTrackerState::new());
         builder = builder.invoke_handler(specta.invoke_handler());
     }
     // 모바일에서 실행될 기능 등록

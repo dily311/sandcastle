@@ -48,6 +48,7 @@
 		community: $_("settings.tabs.community"),
 		lint: $_("settings.tabs.lint"),
 		memory: $_("settings.tabs.memory"),
+		memory_graph: $_("settings.tabs.memoryGraph"),
 		summary: $_("settings.tabs.summary"),
 		rewrite: $_("settings.tabs.rewrite"),
 		ghostwrite: $_("settings.tabs.ghostwrite"),
@@ -203,6 +204,7 @@
 					contacts: $_("settings.chrome.phoneContacts"),
 					photos: $_("settings.chrome.phonePhotos"),
 					camera: $_("settings.chrome.phoneCamera"),
+					sns: $_("settings.chrome.phoneSns"),
 					settings: $_("nav.settings"),
 				};
 				if (r.convId) {
@@ -229,7 +231,7 @@
 				const g = games.game(r.gameId);
 				if (!g) return [{ label: $_("nav.game") }];
 				const top: Crumb[] = [{ label: $_("nav.game"), to: { page: "game" } }, { label: g.title, to: { page: "game", gameId: g.id } }];
-				return r.sessionId ? [...top, { label: "Play" }] : r.edit ? [...top, { label: $_("common.edit") }] : top;
+				return r.sessionId ? [...top, { label: $_("settings.chrome.gamePlay") }] : r.edit ? [...top, { label: $_("common.edit") }] : top;
 			}
 		}
 	});
@@ -457,15 +459,14 @@
 	/* 탭이 많으면 줄어들고 옆으로 넘김 (창 버튼은 밀려나지 않게) */
 	.ptabs {
 		display: flex;
+		align-items: center;
 		gap: 1px;
 		flex: 1;
 		min-width: 0;
 		margin-right: auto;
 		overflow-x: auto;
 		scrollbar-width: none;
-		mask-image: linear-gradient(to right, transparent 0, #000 6px, #000 calc(100% - 10px), transparent 100%);
-		-webkit-mask-image: linear-gradient(to right, transparent 0, #000 6px, #000 calc(100% - 10px), transparent 100%);
-		padding: 0 4px;
+		padding: 0 6px 0 2px;
 	}
 	.ptabs::-webkit-scrollbar {
 		display: none;
@@ -474,8 +475,8 @@
 		flex: none;
 		display: grid;
 		place-items: center;
-		width: 26px;
-		height: 26px;
+		width: 24px;
+		height: 24px;
 		border: none;
 		border-radius: var(--radius-xs);
 		background: transparent;
@@ -486,8 +487,8 @@
 			color var(--duration-fast) var(--ease);
 	}
 	.ptab :global(svg) {
-		width: 15px;
-		height: 15px;
+		width: 14px;
+		height: 14px;
 	}
 	.ptab:hover {
 		background: var(--surface-hover);
@@ -505,6 +506,8 @@
 		flex: none;
 		align-self: stretch;
 		margin-left: var(--space-1);
+		padding-left: var(--space-1);
+		border-left: 1px solid color-mix(in oklab, var(--border) 65%, transparent);
 	}
 	.win button {
 		display: grid;

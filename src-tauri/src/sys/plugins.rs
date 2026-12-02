@@ -29,8 +29,6 @@ pub mod id {
     pub const TRANSLATE: &str = "translate";
     pub const TTS: &str = "tts";
     pub const IMAGE_GEN: &str = "imagegen";
-    /// 글을 쓰는 AI가 응답과 함께 그림 프롬프트를 쓰고, 응답 뒤 자동으로 그린다
-    pub const IMAGE_AUTO: &str = "imageauto";
     /// 기기 사이 동기화 (2단계, ADR-011)
     pub const SYNC: &str = "sync";
     /// 사용자가 설치한 플러그인 (6-D, ADR-012)
@@ -137,16 +135,7 @@ const CATALOG: &[Def] = &[
     Def {
         id: id::IMAGE_GEN,
         name: "이미지 생성",
-        description: "직접 그림 만들기: 이미지 페이지의 새로 만들기, 메시지의 '이 장면 그리기' (NovelAI·OpenAI 호환)",
-        default_enabled: false,
-        desktop_only: false,
-    },
-    // 응답마다 이미지 요금이 나가므로 기본 꺼짐
-    Def {
-        id: id::IMAGE_AUTO,
-        name: "이미지 자동 생성",
-        description:
-            "글을 쓰는 AI가 응답 끝에 그림 프롬프트도 쓰고, 응답이 오면 그 프롬프트로 바로 그림 (응답마다 이미지 요금, 설정 > 이미지 생성의 API·프리셋 사용)",
+        description: "직접 그림 만들기 및 응답 뒤 자동 생성 (NovelAI·OpenAI 호환)",
         default_enabled: false,
         desktop_only: false,
     },
@@ -258,6 +247,17 @@ pub fn is_enabled(app: &AppHandle, plugin_id: &str) -> bool {
         .unwrap_or_else(|| default_of(plugin_id))
 }
 
+/// 이미지 자동 생성이 활성화되어 있는가: 코어 플러그인 `imagegen`이 켜져 있고
+/// 기기 전용 옵션 `PluginSetting.image_gen.auto_generate`가 켜져 있을 때만 true.
+pub fn is_auto_image_enabled(app: &AppHandle) -> bool {
+    if !is_enabled(app, id::IMAGE_GEN) {
+        return false;
+    }
+    app.try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+        .and_then(|s| s.0.lock().ok().map(|p| p.image_gen.auto_generate))
+        .unwrap_or(false)
+}
+
 /// 꺼져 있으면 오류 (번역·음성·이미지 생성처럼 호출 자체를 막을 때)
 pub fn require(app: &AppHandle, plugin_id: &str) -> Result<()> {
     if is_enabled(app, plugin_id) {
@@ -319,5 +319,29 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), CATALOG.len());
+    }
+
+    #[test]
+    fn catalog_ids_match_locale_settings_entries() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        for lang in ["ko", "en"] {
+            let raw = std::fs::read_to_string(root.join(format!("src/locales/{lang}/settings.json"))).unwrap();
+            let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            let items = json["corePlugins"]["items"].as_object().expect("corePlugins.items missing");
+            for d in CATALOG {
+                let locale_key = d.id.replace('.', "_");
+                assert!(
+                    items.contains_key(&locale_key),
+                    "core plugin '{}' (key '{locale_key}') missing from src/locales/{lang}/settings.json corePlugins.items",
+                    d.id
+                );
+            }
+            for key in items.keys() {
+                assert!(
+                    CATALOG.iter().any(|d| d.id.replace('.', "_") == *key),
+                    "orphan locale entry corePlugins.items.{key} in {lang}/settings.json not in CATALOG"
+                );
+            }
+        }
     }
 }

@@ -158,7 +158,7 @@ export async function afterReply(m: Message, onupdate?: (m: Message) => void): P
 	}
 	// 그림은 오래 걸리므로 기다리지 않고, 다 되면 onupdate로 알린다
 	const autoPrompt = (out.meta as { autoImagePrompt?: string } | null)?.autoImagePrompt;
-	if (plugins.on("imageauto") && autoPrompt && onupdate) {
+	if (s && plugins.on("imagegen") && s.imageGen?.autoGenerate && autoPrompt && onupdate) {
 		void autoImage(out).then(onupdate, () => {});
 	}
 	if (s && plugins.on("tts") && s.tts?.autoRead) {

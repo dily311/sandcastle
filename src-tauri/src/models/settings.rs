@@ -5,8 +5,6 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 #[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSetting {
-    /// 예전 "자동 업데이트" 스위치. 아무 동작에도 연결된 적이 없어 쓰지 않는다 (check_updates_on_start로 대신, 1-E-2). 저장된 값 호환용으로만 남김
-    pub auto_update: bool,
     pub language: String,
     pub selected_preset: String,
     pub send_on_enter: bool,
@@ -255,7 +253,6 @@ impl Default for DoneNotify {
 impl Default for AppSetting {
     fn default() -> Self {
         Self {
-            auto_update: true,
             language: String::new(),
             selected_preset: "default".into(),
             send_on_enter: false,
@@ -528,7 +525,7 @@ pub struct PluginSetting {
     /// 스케줄 (ADR-038 ①). 켜짐/꺼짐은 코어 플러그인 `schedule`, 일과 만들기 프롬프트는 앱 프롬프트 `schedule`
     #[serde(default)]
     pub schedule: ScheduleSetting,
-    /// 폰 SNS (5-M-2, ADR-040). 켜짐/꺼짐은 코어 플러그인 `sns`
+    /// 폰 SNS (5-M-2, ADR-040). 켜짐/꺼짐은 코어 플러그인 `phone` (5-M-7)
     #[serde(default)]
     pub sns: SnsSetting,
 }
@@ -1116,6 +1113,9 @@ pub struct ImageGenSetting {
     /// NovelAI 품질 태그: "standard" / "light" / "none" (프롬프트 끝에 붙임)
     #[serde(default = "default_quality")]
     pub quality: String,
+    /// 글쓰기 AI가 응답 끝 `<image>` 프롬프트를 쓰고 응답 뒤 자동으로 그림 (응답마다 이미지 요금, 기기 전용, 기본 꺼짐)
+    #[serde(default)]
+    pub auto_generate: bool,
 }
 
 fn default_quality() -> String {
@@ -1138,6 +1138,7 @@ impl Default for ImageGenSetting {
             scale: 5.0,
             sampler: "k_euler_ancestral".into(),
             quality: default_quality(),
+            auto_generate: false,
         }
     }
 }

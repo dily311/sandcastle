@@ -14,7 +14,6 @@ type Handler = (args: Args) => unknown | Promise<unknown>;
 
 const db = {
 	appSetting: {
-		autoUpdate: true,
 		language: "ko",
 		selectedPreset: "default",
 		sendOnEnter: true,
@@ -124,8 +123,7 @@ const base: Record<string, Handler> = {
 				["widget", "위젯", "바탕화면 위젯", false, true],
 				["translate", "번역", "AI 답변·내 입력 번역", false, false],
 				["tts", "음성 읽기", "AI 답변을 음성으로", false, false],
-				["imagegen", "이미지 생성", "직접 그림 만들기", false, false],
-				["imageauto", "이미지 자동 생성", "글쓰기 AI가 그림 프롬프트도 쓰고 응답 뒤 자동으로 그림", false, false],
+				["imagegen", "이미지 생성", "직접 그림 만들기 및 응답 뒤 자동 생성", false, false],
 				["status", "상태창·변수", "대화의 변수를 보고 고치고, 메시지마다 뜨는 상태창을 한 곳에 모아 보여줌", false, false],
 				["schedule", "스케줄", "캐릭터마다 한 주 일과(지금 하는 일·바쁨). AI로 만들고, 켜 두면 선톡·답장 빠르기가 바쁨을 따름", false, false],
 				["sync", "동기화", "다른 기기와 파일로 주고받아 합치기. API 키는 넘어가지 않음", false, false],
@@ -135,6 +133,7 @@ const base: Record<string, Handler> = {
 				["rewrite", "자동 재생성", "linter가 금지어·단어 반복 오류를 찾으면 응답을 새 스와이프로 다시 만듦", false, false],
 				["summary", "메모리 확장 · 대화 요약", "프롬프트 창 밖으로 밀려난 오래된 대화를 줄거리로 요약해 AI에게 전달", false, false],
 				["memory", "메모리 검색", "지난 대화를 뜻으로 찾기. 색인하면 대화 글이 임베딩 공급자에게 전송됨", false, false],
+				["memory_graph", "기억 그래프", "사실·관계·약속·선호를 구조화 노드로 관리하고 모드 간 승격·공유", false, false],
 				["community", "커뮤니티 플러그인", "직접 만들거나 받은 플러그인을 파일로 설치. 격리된 곳에서 허락한 권한만으로 동작", false, false],
 			] as const
 		).map(([id, name, description, def, desktopOnly]) => ({ id, name, description, defaultEnabled: def, desktopOnly, enabled: db.feature.feature[id] ?? def })),

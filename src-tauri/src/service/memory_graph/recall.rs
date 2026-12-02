@@ -126,6 +126,10 @@ pub fn lexical_tokens(text: &str) -> HashSet<String> {
 pub fn keyword_match_score(query: &str, node: &MemoryNode) -> f32 {
     let q_lower = query.to_lowercase();
     let q_tokens = lexical_tokens(query);
+    keyword_match_score_with(&q_lower, &q_tokens, node)
+}
+
+fn keyword_match_score_with(q_lower: &str, q_tokens: &HashSet<String>, node: &MemoryNode) -> f32 {
     if q_tokens.is_empty() {
         return 0.0;
     }
@@ -289,13 +293,15 @@ pub fn rank_and_select_with_header(
         };
     }
 
+    let q_lower = query.to_lowercase();
+    let q_tokens = lexical_tokens(query);
     let mut raw_scores: Vec<(usize, f32, f32)> = Vec::with_capacity(active_candidates.len());
     for (idx, n) in active_candidates.iter().enumerate() {
         let cos = match (query_vec, node_vectors.get(&n.id)) {
             (Some(q), Some(v)) if q.len() == v.len() => dot(q, v),
             _ => 0.0,
         };
-        let kw = keyword_match_score(query, n);
+        let kw = keyword_match_score_with(&q_lower, &q_tokens, n);
         raw_scores.push((idx, cos, kw));
     }
 
@@ -685,24 +691,29 @@ pub async fn recall_for_turn_with_options(
         });
     }
 
-    // 선택적 벡터 로드 (memory.db가 있고 model_key가 주어졌을 때만)
+    // 선택적 벡터 배치 로드 (memory.db가 있고 model_key가 주어졌을 때만 — N+1 쿼리 방지)
     let mut node_vectors: HashMap<String, Vec<f32>> = HashMap::new();
     if let (Some(st), Some(mk)) = (store, model_key) {
         if let Ok(Some(pool)) = st.pool_if_exists().await {
-            for n in &candidates {
-                let blob: Option<Vec<u8>> = sqlx::query_scalar(
-                    "SELECT v.vector FROM node_vectors nv
-                     JOIN vectors v ON v.model_key = nv.model_key AND v.role = 'doc' AND v.text_hash = nv.text_hash
-                     WHERE nv.node_id = ?1 AND nv.model_key = ?2 AND nv.kind = 'node'",
-                )
-                .bind(&n.id)
-                .bind(mk)
-                .fetch_optional(&pool)
-                .await
-                .ok()
-                .flatten();
-                if let Some(v) = blob.and_then(|b| decode_vector(&b)) {
-                    node_vectors.insert(n.id.clone(), v);
+            for chunk in candidates.chunks(200) {
+                let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                    "SELECT nv.node_id, v.vector FROM node_vectors nv \
+                     JOIN vectors v ON v.model_key = nv.model_key AND v.role = 'doc' AND v.text_hash = nv.text_hash \
+                     WHERE nv.model_key = ",
+                );
+                qb.push_bind(mk);
+                qb.push(" AND nv.kind = 'node' AND nv.node_id IN (");
+                let mut sep = qb.separated(", ");
+                for n in chunk {
+                    sep.push_bind(&n.id);
+                }
+                sep.push_unseparated(")");
+                if let Ok(rows) = qb.build_query_as::<(String, Vec<u8>)>().fetch_all(&pool).await {
+                    for (nid, blob) in rows {
+                        if let Some(v) = decode_vector(&blob) {
+                            node_vectors.insert(nid, v);
+                        }
+                    }
                 }
             }
         }

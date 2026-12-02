@@ -20,6 +20,8 @@
 	import { call, commands } from "$shared/ipc/client";
 	import type { PendingProactive } from "$ipc/bindings";
 
+	let { hideOwner = false }: { hideOwner?: boolean } = $props();
+
 	// 앱을 닫아도 선톡 받기 (기본 꺼짐). Android(5-A-6-6): 떠날 때 미리 써 두고 보일 시각에 예약 알림.
 	// 데스크톱(5-A-9): 창을 닫으면 트레이에 남아 15분 확인이 계속 돌고 OS 알림으로 받음
 	const android = (() => {
@@ -104,10 +106,12 @@
 
 <div class="phone-settings">
 	<section>
-		<div class="field">
-			<span>{$_("phoneExtra.phoneOwnerLabel")}</span>
-			<ProfilePicker label={$_("phoneExtra.changeOwnerAria")} options={ownerOptions} value={ownerValue} hint={phone.isCharacterPhone ? $_("phoneExtra.ownerHintChar") : $_("phoneExtra.ownerHintPersona")} onchange={pickOwner} />
-		</div>
+		{#if !hideOwner}
+			<div class="field">
+				<span>{$_("phoneExtra.phoneOwnerLabel")}</span>
+				<ProfilePicker label={$_("phoneExtra.changeOwnerAria")} options={ownerOptions} value={ownerValue} hint={phone.isCharacterPhone ? $_("phoneExtra.ownerHintChar") : $_("phoneExtra.ownerHintPersona")} onchange={pickOwner} />
+			</div>
+		{/if}
 		<div class="field">
 			<span>{$_("phoneExtra.displayLabel")}</span>
 			<Segmented
@@ -241,7 +245,7 @@
 				<span>{$_("phoneSns.feedCount")}</span>
 				<Input type="number" min="5" max="15" value={String(plug?.sns?.feedCount ?? 10)} aria-label={$_("phoneSns.feedCount")} onchange={(e) => save("sns", { feedCount: clampInt(e.currentTarget.value, 5, 15, 10) })} />
 			</label>
-			{#if plugins.on("imageauto") && plugins.on("imagegen")}
+			{#if plugins.on("imagegen") && !!plug?.imageGen?.autoGenerate}
 				<!-- 새로고침 때 모두 그리기 (5-M-2-4): 기본 꺼짐, 새로고침마다 게시물 수만큼 이미지 요금 -->
 				<div class="row-toggle">
 					<span>{$_("phoneSns.drawAll")}</span>

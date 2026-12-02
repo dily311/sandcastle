@@ -95,8 +95,7 @@ pub fn store_image_in(app_data_dir: &Path, rel_dir: &Path, image_id: &str, sourc
     }
 
     let abs_dir = app_data_dir.join(rel_dir);
-    crate::sys::image::save_image_to_origin(abs_dir.clone(), image_id, &bytes)?;
-    crate::sys::image::save_image_to_thumbnail(abs_dir.join("thumb"), image_id, &bytes, THUMBNAIL_SIZE)?;
+    crate::sys::image::save_origin_and_thumbnail(abs_dir.clone(), abs_dir.join("thumb"), image_id, &bytes, THUMBNAIL_SIZE)?;
 
     let rel = |p: PathBuf| p.to_string_lossy().replace('\\', "/");
     Ok((

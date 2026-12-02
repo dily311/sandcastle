@@ -356,6 +356,7 @@ pub async fn npc_say(
     input: String,
     on_event: Channel<crate::models::ai_service::StreamPayload>,
 ) -> Result<crate::game::npc::NpcReply, AppError> {
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::GAME)?;
     // on_event: 기다리는 동안 보여줄 미리보기(태그를 걸러낸 글). 최종 대사·연출은 반환값
     let notify_app = app.clone();
     let out = crate::game::npc::say(app, &state, &settings, character_id, input, Some(on_event)).await?;
@@ -375,6 +376,7 @@ pub async fn scene_say(
     input: String,
     on_event: Channel<crate::models::ai_service::StreamPayload>,
 ) -> Result<crate::game::npc::NpcReply, AppError> {
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::GAME)?;
     let notify_app = app.clone();
     let out = crate::game::npc::scene_say(app, &state, &settings, input, Some(on_event)).await?;
     crate::service::notify::notify_kind(&notify_app, crate::service::notify::NotifyKind::Reply, "장면 진행", "장면 응답이 도착함");

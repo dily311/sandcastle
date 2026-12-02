@@ -248,12 +248,6 @@
 		gap: var(--space-4);
 		padding: var(--space-6);
 	}
-	.boot-brand {
-		font-size: 22px;
-		font-weight: 700;
-		letter-spacing: -0.02em;
-		color: var(--text);
-	}
 	.boot-msg {
 		margin: 0;
 		font-size: var(--text-sm);

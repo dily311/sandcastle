@@ -119,7 +119,7 @@
 				{ id: "rewrite", label: $_("settings.tabs.rewrite"), icon: RefreshCw, keywords: $_("settings.extra.tabKeywords.rewrite"), view: RewriteSection, plugin: "rewrite" },
 				{ id: "summary", label: $_("settings.tabs.summary"), icon: NotebookText, keywords: $_("settings.extra.tabKeywords.summary"), view: SummarySection, plugin: "summary" },
 				{ id: "tts", label: $_("settings.tabs.tts"), icon: AudioLines, keywords: $_("settings.extra.tabKeywords.tts"), view: TtsSection, plugin: "tts" },
-				{ id: "imagegen", label: $_("settings.tabs.imagegen"), icon: ImagePlus, keywords: $_("settings.extra.tabKeywords.imagegen"), view: ImageGenSection, plugin: ["imagegen", "imageauto"] },
+				{ id: "imagegen", label: $_("settings.tabs.imagegen"), icon: ImagePlus, keywords: $_("settings.extra.tabKeywords.imagegen"), view: ImageGenSection, plugin: "imagegen" },
 				{ id: "widget", label: $_("settings.tabs.widget"), icon: Music, keywords: $_("settings.extra.tabKeywords.widget"), view: WidgetSection, plugin: "widget" },
 			],
 		},

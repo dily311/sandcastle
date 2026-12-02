@@ -734,14 +734,13 @@ impl ChatManager {
                         if let Ok(profile) = ai.load_profile(&prof_id).await {
                             let mk = crate::service::memory::model_key(&profile, &mem_cfg);
                             let has_vectors = match st.pool_if_exists().await {
-                                Ok(Some(pool)) => {
-                                    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM node_vectors WHERE model_key = ? AND kind = 'node' LIMIT 1")
-                                        .bind(&mk)
-                                        .fetch_one(&pool)
-                                        .await
-                                        .unwrap_or(0)
-                                        > 0
-                                }
+                                Ok(Some(pool)) => sqlx::query_scalar::<_, i64>("SELECT 1 FROM node_vectors WHERE model_key = ? AND kind = 'node' LIMIT 1")
+                                    .bind(&mk)
+                                    .fetch_optional(&pool)
+                                    .await
+                                    .ok()
+                                    .flatten()
+                                    .is_some(),
                                 _ => false,
                             };
                             if has_vectors {
@@ -1024,12 +1023,29 @@ impl ChatManager {
         } else {
             super::rewrite::enabled_for(app, &conv)
         };
-        // 자동 재생성의 금지어는 linter와 따로: 자기 목록으로 검사해 결과를 meta.lint에 남긴다 (linter의 금지어는 다시 쓰기를 일으키지 않음)
+        // 자동 재생성의 금지어·반복 오류는 linter와 무관하게 독립 검사해 meta.lint에 남긴다
         let lint_meta = match &rewrite_cfg {
             Some(cfg) if cfg.banned => match super::lint::rewrite_banned_finding(&content, &cfg.banned_words) {
                 Some(f) => Some(super::lint::with_finding(lint_meta, &content, f)),
                 None => lint_meta,
             },
+            _ => lint_meta,
+        };
+        let lint_meta = match &rewrite_cfg {
+            Some(cfg) if cfg.stuck => {
+                let already_has_stuck = lint_meta.as_ref().and_then(|m| m.get("findings")).and_then(Value::as_array).is_some_and(|arr| {
+                    arr.iter()
+                        .any(|f| f.get("rule").and_then(Value::as_str) == Some("stuck") && !f.get("fixed").and_then(Value::as_bool).unwrap_or(false))
+                });
+                if already_has_stuck {
+                    lint_meta
+                } else {
+                    match super::lint::rewrite_stuck_finding(&content, is_truncated(finish_reason.as_deref())) {
+                        Some(f) => Some(super::lint::with_finding(lint_meta, &content, f)),
+                        None => lint_meta,
+                    }
+                }
+            }
             _ => lint_meta,
         };
         let rewrite_pending = rewrite_cfg.and_then(|cfg| super::rewrite::decide(&cfg, lint_meta.as_ref(), attempts_done));

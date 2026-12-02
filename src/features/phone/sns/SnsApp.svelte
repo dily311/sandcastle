@@ -25,8 +25,8 @@
 		void snsFeed.load(owner);
 		if (!pluginSetting.value) void pluginSetting.load();
 	});
-	// 새로고침 때 모두 그리기 (5-M-2-4): 옵션 + 그림 생성·이미지 자동 생성이 켜졌을 때만
-	const drawAll = $derived(!!pluginSetting.value?.sns?.drawAll && plugins.on("imageauto") && plugins.on("imagegen"));
+	// 새로고침 때 모두 그리기 (5-M-2-4): 옵션 + 그림 생성·자동 생성 옵션이 켜졌을 때만
+	const drawAll = $derived(!!pluginSetting.value?.sns?.drawAll && plugins.on("imagegen") && !!pluginSetting.value?.imageGen?.autoGenerate);
 
 	// 보낼 내용·프리셋은 오른쪽 패널 컨텍스트 탭 (5-M-12)
 	function openContext() {

@@ -353,7 +353,11 @@
 	let statsFor = "";
 	$effect(() => {
 		const id = charId;
-		if (tab !== "stats" || !id || statsFor === id) return;
+		if (tab !== "stats") {
+			statsFor = "";
+			return;
+		}
+		if (!id || statsFor === id) return;
 		statsFor = id;
 		stats = null;
 		void call(commands.getCharacterStats(id, -new Date().getTimezoneOffset()), { source: "character" })
@@ -593,7 +597,7 @@
 				<ul class="recent marks">
 					{#each markPager.take(filteredMarks) as b (b.conv.id + b.id)}
 						<li class="recent-row">
-							<button class="row-main" onclick={() => open(character.id, b.conv.id)}>
+							<button class="row-main" onclick={() => nav.go({ page: "character", charId: character.id, convId: b.conv.id, msgId: b.messageId })}>
 								<span><b class="mark-text">{b.text}</b><small>{b.conv.title} · {relative(b.createdAt)}</small></span>
 								<ChevronRight />
 							</button>

@@ -28,20 +28,15 @@
   "dependencies": {
     "@lucide/svelte": "^1.28.0",
     "@tauri-apps/api": "^2.12.1",
-    "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
     "@tauri-apps/plugin-dialog": "^2.8.1",
-    "@tauri-apps/plugin-global-shortcut": "^2.4.0",
     "@tauri-apps/plugin-opener": "^2.7.0",
     "@tauri-apps/plugin-os": "^2.4.0",
-    "@tauri-apps/plugin-store": "^2.5.0",
-    "@tauri-apps/plugin-window-state": "^2.5.0",
     "clsx": "^2.1.1",
     "html-to-image": "^1.11.13",
     "marked": "15.0.12",
     "pixi.js": "^8.20.1",
     "simple-icons": "^15.22.0",
-    "svelte-i18n": "^4.0.1",
-    "tauri-plugin-background-service": "^1.0.1"
+    "svelte-i18n": "^4.0.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.2.0",

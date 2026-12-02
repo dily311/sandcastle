@@ -1,12 +1,22 @@
+<script lang="ts" module>
+	import type { AppPrompts_Serialize as AppPrompts } from "$ipc/bindings";
+	import { call, commands } from "$shared/ipc/client";
+
+	let sharedDefaults: Promise<AppPrompts | null> | null = null;
+	function loadDefaultAppPrompts(): Promise<AppPrompts | null> {
+		sharedDefaults ??= call(commands.defaultAppPrompts(), { source: "prompts", silent: true }).catch(() => null) as Promise<AppPrompts | null>;
+		return sharedDefaults;
+	}
+</script>
+
 <script lang="ts">
 	// 앱 프롬프트 자리 하나 (번역·그림 프롬프트·CG·게임 규칙 등). 기본값 + 사용자가 만든 프롬프트들 중 하나를 고른다.
 	// 기본값은 고칠 수 없고, "새로 추가"로 지금 글을 복제해 고친다. 빈 프롬프트는 기본값으로 돌아간다
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { Copy, Pencil, Plus, Trash2 } from "@lucide/svelte";
-	import type { AppPrompts_Serialize as AppPrompts, PromptSlot, PromptVariant } from "$ipc/bindings";
+	import type { PromptSlot, PromptVariant } from "$ipc/bindings";
 	import { Button, Select, Textarea } from "$shared/ui";
-	import { call, commands } from "$shared/ipc/client";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { current, ensureLoaded, save } from "./pluginSettingForm.svelte";
@@ -21,11 +31,9 @@
 	let { key, desc, vars }: Props = $props();
 
 	let defaults = $state<AppPrompts | null>(null);
-	let loadingDefaults: Promise<AppPrompts | null> | null = null;
 	onMount(async () => {
 		ensureLoaded();
-		loadingDefaults ??= call(commands.defaultAppPrompts(), { source: "prompts", silent: true }).catch(() => null) as Promise<AppPrompts | null>;
-		defaults = await loadingDefaults;
+		defaults = await loadDefaultAppPrompts();
 	});
 
 	const slot = $derived<PromptSlot>(((current()?.prompts as AppPrompts | undefined)?.[key] as PromptSlot | undefined) ?? { selected: "", items: [] });

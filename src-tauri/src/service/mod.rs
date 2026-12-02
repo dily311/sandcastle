@@ -1,6 +1,3 @@
-mod background_service;
-pub use background_service::AppBackgroundService;
-
 pub mod secret_store;
 
 pub mod ai;
