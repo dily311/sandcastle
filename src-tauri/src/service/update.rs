@@ -36,16 +36,58 @@ struct Release {
     prerelease: bool,
 }
 
-/// "v1.2.3", "1.2.3-beta" → (1, 2, 3, 시험판인가)
+/// 엄격한 SemVer 파서 (감사 Q-01):
+/// - 정확히 3개 숫자 조각(`major.minor.patch`)만 허용한다 (`1.x.9`, `0.2`, `1.2.3.4`는 거부).
+/// - 선택적 `-prerelease` / `+build`는 비어 있지 않고 `[A-Za-z0-9.-]`로만 구성된 식별자여야 한다.
+/// - `"v1.2.3"`, `"1.2.3-beta.1+build.4"` → `Some((1, 2, 3, prerelease_여부))`
 pub fn parse_version(s: &str) -> Option<(u64, u64, u64, bool)> {
-    let s = s.trim().trim_start_matches(['v', 'V']);
-    let (core, pre) = match s.split_once('-') {
-        Some((c, _)) => (c, true),
-        None => (s, false),
+    let s = s.trim();
+    let s = s.strip_prefix('v').or_else(|| s.strip_prefix('V')).unwrap_or(s);
+    if s.is_empty() {
+        return None;
+    }
+    let (without_build, build) = match s.split_once('+') {
+        Some((head, b)) => (head, Some(b)),
+        None => (s, None),
     };
-    let mut it = core.split('.').map(|p| p.parse::<u64>().ok());
-    let v = (it.next()??, it.next().flatten().unwrap_or(0), it.next().flatten().unwrap_or(0));
-    Some((v.0, v.1, v.2, pre))
+    if let Some(b) = build {
+        if !is_valid_semver_meta(b) {
+            return None;
+        }
+    }
+    let (core, pre) = match without_build.split_once('-') {
+        Some((c, p)) => {
+            if !is_valid_semver_meta(p) {
+                return None;
+            }
+            (c, true)
+        }
+        None => (without_build, false),
+    };
+    let mut parts = core.split('.');
+    let major = parse_strict_num(parts.next()?)?;
+    let minor = parse_strict_num(parts.next()?)?;
+    let patch = parse_strict_num(parts.next()?)?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch, pre))
+}
+
+fn parse_strict_num(part: &str) -> Option<u64> {
+    if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if part.len() > 1 && part.starts_with('0') {
+        return None;
+    }
+    part.parse::<u64>().ok()
+}
+
+fn is_valid_semver_meta(s: &str) -> bool {
+    !s.is_empty()
+        && s.split('.')
+            .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
 }
 
 /// latest가 current보다 새 버전인가 (같은 번호면 정식판이 시험판보다 새것)
@@ -57,17 +99,22 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 }
 
 fn info_from(release: Option<Release>, current: &str) -> UpdateInfo {
-    let Some(r) = release.filter(|r| !r.draft && !r.prerelease) else {
-        return UpdateInfo {
-            current: current.into(),
-            latest: None,
-            newer: false,
-            url: None,
-            notes: None,
-            published_at: None,
-        };
+    let empty = || UpdateInfo {
+        current: current.into(),
+        latest: None,
+        newer: false,
+        url: None,
+        notes: None,
+        published_at: None,
     };
-    let latest = r.tag_name.trim_start_matches(['v', 'V']).to_string();
+    let Some(r) = release.filter(|r| !r.draft && !r.prerelease) else {
+        return empty();
+    };
+    let trimmed = r.tag_name.trim();
+    if parse_version(trimmed).is_none() {
+        return empty();
+    }
+    let latest = trimmed.strip_prefix('v').or_else(|| trimmed.strip_prefix('V')).unwrap_or(trimmed).to_string();
     UpdateInfo {
         current: current.into(),
         newer: is_newer(&latest, current),
@@ -111,15 +158,20 @@ mod tests {
     #[test]
     fn compares_versions() {
         assert_eq!(parse_version("v1.2.3"), Some((1, 2, 3, false)));
-        assert_eq!(parse_version("0.2"), Some((0, 2, 0, false)));
         assert_eq!(parse_version("1.0.0-beta.1"), Some((1, 0, 0, true)));
-        assert_eq!(parse_version("abc"), None);
+        assert_eq!(parse_version("1.2.3+build.42"), Some((1, 2, 3, false)));
+        assert_eq!(parse_version("1.2.3-rc.1+20261202"), Some((1, 2, 3, true)));
+        // 잘못된 SemVer 태그는 모두 None으로 거부 (감사 Q-01)
+        for bad in ["abc", "0.2", "1.x.9", "1.2.3.4", "1.2.3-", "1.2.3+", "v01.2.3", "vv1.2.3", "1.2.3-bad..id"] {
+            assert_eq!(parse_version(bad), None, "invalid semver should be rejected: {bad}");
+        }
         assert!(is_newer("v0.2.0", "0.1.0"));
         assert!(is_newer("0.1.1", "0.1.0"));
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("0.0.9", "0.1.0"));
         assert!(is_newer("1.0.0", "1.0.0-beta"));
         assert!(!is_newer("garbage", "0.1.0"));
+        assert!(!is_newer("1.x.9", "0.1.0"));
     }
 
     #[test]
@@ -137,6 +189,8 @@ mod tests {
         assert_eq!(i.latest.as_deref(), Some("0.2.0"));
         assert!(i.url.is_some());
         assert!(!info_from(Some(r("v0.2.0", true)), "0.1.0").newer, "초안은 무시");
+        let malformed = info_from(Some(r("v1.x.9", false)), "0.1.0");
+        assert!(!malformed.newer && malformed.latest.is_none(), "잘못된 SemVer 태그는 무시");
         let none = info_from(None, "0.1.0");
         assert!(!none.newer && none.latest.is_none());
     }

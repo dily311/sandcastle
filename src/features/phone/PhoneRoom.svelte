@@ -7,14 +7,17 @@
 	import { openChatWindow } from "$app/windows/open";
 	import { switchSides, takeFirstReply } from "./switch.svelte";
 	import SwitchOffer from "./SwitchOffer.svelte";
-	import { Download, Footprints, Images, Banknote, Scissors, Smile, Bell, BellOff, PenLine, Pin, Star, Undo2, Zap } from "@lucide/svelte";
+	import { Footprints, Scissors, Bell, BellOff, Pin, Star } from "@lucide/svelte";
 	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
+	import PhonePlusTray from "./PhonePlusTray.svelte";
+	import PhoneTransferDialog from "./PhoneTransferDialog.svelte";
+	import PhoneCaptureBar from "./PhoneCaptureBar.svelte";
 	import StickerPicker from "./StickerPicker.svelte";
 	import { stickerLine, type Sticker } from "./stickers.svelte";
 	import { silentSend } from "$app/silentSend.svelte";
 	import { onDestroy } from "svelte";
 	import { transferLine } from "./extras";
-	import { Dialog, IconButton, Input } from "$shared/ui";
+	import { IconButton } from "$shared/ui";
 	import { arrivedAt, isHiddenReply, lifeOf } from "./life";
 	import { _ } from "svelte-i18n";
 	import { getAppLocale } from "$lib/utils/i18n";
@@ -228,13 +231,9 @@
 		draft = [draft.trim(), stickerLine(s)].filter(Boolean).join("\n");
 		await send();
 	}
-	let transferAmount = $state(10000);
-	let transferMemo = $state("");
-	async function sendTransfer() {
-		if (!(transferAmount > 0)) return;
-		transferOpen = false;
-		draft = [draft.trim(), transferLine(transferAmount, transferMemo)].filter(Boolean).join("\n");
-		transferMemo = "";
+	async function sendTransfer(amount: number, memo: string) {
+		if (!(amount > 0)) return;
+		draft = [draft.trim(), transferLine(amount, memo)].filter(Boolean).join("\n");
 		await send();
 	}
 	/** 첨부할 이미지 경로 목록 */
@@ -997,90 +996,44 @@
 		{/if}
 	</form>
 	{#if capturing}
-		<div class="capture-bar sc-phone-capture-bar">
-			<span>{$_("phoneUi.capturePicked", { values: { n: pickedCount } })}</span>
-			<label class="anon"><input type="checkbox" bind:checked={anon} />{$_("phoneUi.captureAnon")}</label>
-			<Button size="sm" variant="ghost" onclick={endCapture}>{$_("common.cancel")}</Button>
-			<IconButton size="sm" label={$_("phoneUi.captureToGallery")} disabled={!pickedCount || shooting} onclick={captureToGallery}><Images /></IconButton>
-			<IconButton size="sm" label={$_("phoneUi.captureDownload")} disabled={!pickedCount || shooting} onclick={captureDownload}><Download /></IconButton>
-			<IconButton size="sm" label={$_("phoneUi.captureCopy")} disabled={!pickedCount || shooting} onclick={captureCopy}><Copy /></IconButton>
-		</div>
+		<PhoneCaptureBar
+			{pickedCount}
+			{shooting}
+			bind:anon
+			oncancel={endCapture}
+			ontogallery={captureToGallery}
+			ondownload={captureDownload}
+			oncopy={captureCopy}
+		/>
 	{/if}
 	{#if stickerOpen}
 		<StickerPicker onpick={(k) => void sendSticker(k)} />
 	{/if}
 	{#if plusOpen}
-		<div class="plus-tray" role="menu" aria-label={$_("finalPolish.phoneTrayAria")}>
-			<button type="button" class="tray-btn" onclick={pickImages}>
-				<span class="tray-ic img"><ImagePlus /></span>
-				<span>{$_("finalPolish.phoneSendImage")}</span>
-			</button>
-			<button type="button" class="tray-btn" class:active={impersonating} onclick={() => ((sendMode = impersonating ? "normal" : "impersonating"), (tray = "closed"))}>
-				<span class="tray-ic imp"><UserRoundPen /></span>
-				<span>{impersonating ? $_("finalPolish.phoneImpersonateOn") : $_("finalPolish.phoneImpersonate")}</span>
-			</button>
-			<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((tray = "closed"), void nudge())}>
-				<span class="tray-ic nudge"><MessageCirclePlus /></span>
-				<span>{$_("finalPolish.phoneNudge")}</span>
-			</button>
-			<button type="button" class="tray-btn" disabled={session.busy} onclick={() => (tray = "sticker")}>
-				<span class="tray-ic sticker-ic"><Smile /></span>
-				<span>{$_("phoneUi.trayStickers")}</span>
-			</button>
-			<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((tray = "closed"), (transferOpen = true))}>
-				<span class="tray-ic transfer-ic"><Banknote /></span>
-				<span>{$_("phoneUi.trayTransfer")}</span>
-			</button>
-			<button type="button" class="tray-btn" class:active={silent} onclick={() => ((sendMode = silent ? "normal" : "silent"), (tray = "closed"))}>
-				<span class="tray-ic silent-ic"><EyeOff /></span>
-				<span>{silent ? $_("phoneUi.silentOff") : $_("phoneUi.traySilent")}</span>
-			</button>
-			{#if plugins.on("slash")}
-				<button type="button" class="tray-btn" class:active={qrOpen} onclick={() => ((qrOpen = !qrOpen), (tray = "closed"))}>
-					<span class="tray-ic qr-ic"><Zap /></span>
-					<span>{$_("phoneUi.trayQuickReply")}</span>
-				</button>
-			{/if}
-			{#if plugins.on("ghostwrite")}
-				{#if ghost.isRunning(session.convId)}
-					<button type="button" class="tray-btn" onclick={() => ((tray = "closed"), ghost.cancel(session.convId))}>
-						<span class="tray-ic ghost-ic"><Square /></span>
-						<span>{$_("extraTools.ghostStopAria")}</span>
-					</button>
-				{:else}
-					<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((tray = "closed"), ghostRef?.press())}>
-						<span class="tray-ic ghost-ic"><PenLine /></span>
-						<span>{$_("phoneUi.trayGhostwrite")}</span>
-					</button>
-					{#if ghost.canUndo(session.convId, draft)}
-						<button type="button" class="tray-btn" onclick={() => ((tray = "closed"), ghost.undo(session.convId, (v) => (draft = v)))}>
-							<span class="tray-ic ghost-ic"><Undo2 /></span>
-							<span>{$_("extraTools.ghostUndoAria")}</span>
-						</button>
-					{/if}
-				{/if}
-			{/if}
-			{#if phone.isCharacterPhone}
-				<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((tray = "closed"), void peek())}>
-					<span class="tray-ic peek-ic"><Eye /></span>
-					<span>{$_("finalPolish.phonePeek")}</span>
-				</button>
-			{/if}
-		</div>
+		<PhonePlusTray
+			convId={session.convId}
+			busy={session.busy}
+			{impersonating}
+			{silent}
+			{qrOpen}
+			{draft}
+			onpickimages={pickImages}
+			ontoggleimpersonate={() => (sendMode = impersonating ? "normal" : "impersonating")}
+			onnudge={() => void nudge()}
+			onopensticker={() => (tray = "sticker")}
+			onopentransfer={() => (transferOpen = true)}
+			ontogglesilent={() => (sendMode = silent ? "normal" : "silent")}
+			ontoggleqr={() => (qrOpen = !qrOpen)}
+			onghostpress={() => ghostRef?.press()}
+			onghostundo={() => ghost.undo(session.convId, (v) => (draft = v))}
+			onpeek={() => void peek()}
+			onclose={() => (tray = "closed")}
+		/>
 	{/if}
 </div>
 {/if}
 
-<Dialog bind:open={transferOpen} title={$_("phoneUi.trayTransfer")}>
-	<div class="transfer-form">
-		<label>{$_("phoneUi.transferAmount")}<Input type="number" min="1" step="1000" bind:value={transferAmount} /></label>
-		<label>{$_("phoneUi.transferMemo")}<Input bind:value={transferMemo} maxlength={40} placeholder={$_("phoneUi.transferMemoPlaceholder")} /></label>
-	</div>
-	{#snippet footer()}
-		<Button variant="ghost" onclick={() => (transferOpen = false)}>{$_("common.cancel")}</Button>
-		<Button variant="primary" disabled={!(transferAmount > 0)} onclick={sendTransfer}>{$_("phoneUi.transferSend")}</Button>
-	{/snippet}
-</Dialog>
+<PhoneTransferDialog bind:open={transferOpen} onsend={(amount, memo) => void sendTransfer(amount, memo)} />
 
 {#if menu}
 	<ContextMenu at={menu.at} items={menu.items} footer={menu.footer} label={$_("finalPolish.phoneMsgMenuAria")} onclose={() => (menu = null)} />
@@ -1414,58 +1367,6 @@
 		width: 18px;
 		height: 18px;
 	}
-	.plus-tray {
-		display: grid;
-		grid-template-columns: repeat(4, 1fr);
-		gap: 12px 8px;
-		padding: 14px 16px 26px;
-		background: var(--surface-2);
-		border-top: 1px solid var(--border);
-	}
-	.tray-btn {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 6px;
-		border: none;
-		background: none;
-		color: var(--text-muted);
-		font: inherit;
-		font-size: 11.5px;
-		cursor: pointer;
-	}
-	.tray-btn:disabled {
-		opacity: 0.45;
-		cursor: default;
-	}
-	.tray-btn.active .tray-ic {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
-	}
-	.tray-ic {
-		display: grid;
-		place-items: center;
-		width: 46px;
-		height: 46px;
-		border-radius: 16px;
-		color: #fff;
-	}
-	.tray-ic :global(svg) {
-		width: 22px;
-		height: 22px;
-	}
-	.tray-ic.img {
-		background: #34c759;
-	}
-	.tray-ic.imp {
-		background: #ff9500;
-	}
-	.tray-ic.nudge {
-		background: var(--accent);
-	}
-	.tray-ic.peek-ic {
-		background: #5856d6;
-	}
 	/* 캡처 (5-K-4): 고르는 동안 고른 것 표시, 찍을 때는 고른 것만 */
 	.capture-mode [id^="msg-"] {
 		cursor: pointer;
@@ -1490,55 +1391,9 @@
 	.input[hidden] {
 		display: none;
 	}
-	.capture-bar {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		padding: var(--space-2) var(--space-3);
-		border-top: 1px solid var(--border);
-		font-size: var(--text-sm);
-	}
-	.capture-bar > span {
-		flex: 1;
-	}
-	.capture-bar .anon {
-		display: flex;
-		align-items: center;
-		gap: 4px;
-		font-size: var(--text-xs);
-		color: var(--text-muted);
-	}
-	.tray-ic.sticker-ic {
-		background: #ff6b81;
-	}
-	.tray-ic.transfer-ic {
-		background: #ffcd4a;
-		color: #2b2100;
-	}
-	.transfer-form {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-3);
-	}
-	.transfer-form label {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		font-size: var(--text-sm);
-		color: var(--text-muted);
-	}
-	.tray-ic.silent-ic {
-		background: #8e8e93;
-	}
 	.silent-banner {
 		background: var(--surface-2);
 		color: var(--text-muted);
-	}
-	.tray-ic.qr-ic {
-		background: #ffcc00;
-	}
-	.tray-ic.ghost-ic {
-		background: #af52de;
 	}
 	.av-btn {
 		padding: 0;

@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
-	import UtilMacroNote from "./UtilMacroNote.svelte";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
-	import { FileSearch, PictureInPicture2, ArrowUpDown, ChevronRight, GripVertical, Bookmark, Check, ChevronDown, Eye, EyeOff, FileArchive, Folder, IdCard, ImagePlus, Pencil, Plus, Search, Trash2, UserCog, X, ChevronsDownUp, ChevronsUpDown } from "@lucide/svelte";
-	import { Avatar, Badge, Button, ChipPicker, ContextMenu, IconButton, Input, ProfilePicker, Select, Spinner, Switch, type MenuItem, type ProfileOption } from "$shared/ui";
+	import { FileSearch, PictureInPicture2, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Trash2, UserCog, X } from "@lucide/svelte";
+	import { Button, ChipPicker, IconButton, ProfilePicker, Select, Switch, type ProfileOption } from "$shared/ui";
 	import { bookmarks, bookmarksOf, onCurrentSwipe, type ChatBookmark } from "./bookmarks";
-	import { assetImport } from "./assetImport.svelte";
 	import { importPresetPaths } from "$features/settings/presetImport";
+	import ChatAssetsTab from "./ChatAssetsTab.svelte";
+	import ChatTocTab from "./ChatTocTab.svelte";
 	import NotesPanel from "./NotesPanel.svelte";
 	import PhoneLinkRow from "./PhoneLinkRow.svelte";
 	import BranchTree from "./BranchTree.svelte";
@@ -30,17 +30,12 @@
 	import { nav } from "$app/nav.svelte";
 	import type { RegexScript_Serialize as RegexScript, Value } from "$ipc/bindings";
 	import { call, commands } from "$shared/ipc/client";
-	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
-	import { drops, extOf, isImage, storeFile } from "$app/drop.svelte";
+	import { drops, extOf, storeFile } from "$app/drop.svelte";
 	import { Sortable, moveItem } from "$shared/dnd/sortable.svelte";
-	import { imageSrc } from "$shared/ipc/file";
-	import { imageViewer } from "$shared/stores/imageViewer.svelte";
-	import { browseFolder, joinFolderPath, matchesAssetVersion, splitFolderPath } from "$shared/utils/assetFolders";
-	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
+	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { convActions } from "./actions";
 	import { plugins } from "$shared/stores/plugins.svelte";
-	import { preview } from "./format";
-	import { library, type CharacterImage, type Conversation } from "./library.svelte";
+	import { library, type Conversation } from "./library.svelte";
 	import { metaOf, type ChatSession } from "./session.svelte";
 	import { lintOf } from "./lint";
 	import MemoryIndex from "$features/memory/MemoryIndex.svelte";
@@ -357,130 +352,8 @@
 		scripts = scripts.filter((x) => x.id !== s.id);
 	}
 
-	// ---- 에셋 ----
-	const assets = $derived(library.images[conv.characterId] ?? []);
-	// 에셋 폴더/버전: 미선택 시 기본(루트 폴더 ""만 AI 컨텍스트에 전송), 선택 시 해당 폴더만 전송
-	const folders = $derived([...new Set(assets.map((a) => a.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko", { numeric: true })));
-	const version = $derived(library.assetVersion[conv.characterId] ?? null);
-	const inUse = (a: CharacterImage) => matchesAssetVersion(a.folder, version);
-	let assetPath = $state<string[]>([]);
-	$effect(() => {
-		void conv.characterId;
-		assetPath = [];
-	});
-	const currentFolderKey = $derived(joinFolderPath(assetPath));
-	const currentFolderActive = $derived(matchesAssetVersion(currentFolderKey, version));
-	async function moveAsset(a: CharacterImage) {
-		const f = await promptText({ title: $_("chatPanel.folderPromptTitle"), message: $_("chatPanel.folderPromptMsg"), input: { value: a.folder, placeholder: $_("chatPanel.folderPlaceholder") }, confirmLabel: $_("chatPanel.moveConfirm") });
-		if (f === null || f === undefined || f.trim() === a.folder) return;
-		await library.updateImage(a, { folder: f.trim() });
-	}
-	let menu = $state<{ x: number; y: number; align?: "start" | "end" } | null>(null);
-	let menuItems: MenuItem[] = $state([]);
-	async function renameAsset(a: CharacterImage) {
-		const key = await promptText({ title: $_("chatPanel.renameKeyTitle"), message: $_("chatPanel.renameKeyMsg"), input: { value: a.key }, confirmLabel: $_("chatPanel.renameConfirm") });
-		if (!key || key === a.key) return;
-		await library.updateImage(a, { key });
-		const now = assets.find((x) => x.id === a.id);
-		if (now && imageViewer.current?.src === imageSrc(a)) imageViewer.patch({ name: now.key, info: assetInfo(now) });
-	}
-	async function deleteAsset(a: CharacterImage) {
-		if (!(await confirmAction({ title: $_("chatPanel.deleteAssetTitle"), message: $_("chatPanel.deleteAssetMsg", { values: { key: a.key } }), confirmLabel: $_("common.delete"), danger: true }))) return;
-		await library.removeImage(a);
-		imageViewer.close();
-	}
-	const assetInfo = (a: CharacterImage) => [
-		{ label: $_("chatPanel.infoKey"), value: `<cg>${a.key}</cg>` },
-		{ label: $_("chatPanel.infoToAi"), value: a.enabled ? $_("chatPanel.infoSend") : $_("chatPanel.infoNoSend") },
-		{ label: $_("chatPanel.infoVersion"), value: a.folder || $_("chatPanel.infoCommon") },
-	];
-	/** 에셋 크게 보기: 앱 공통 그림 뷰어에 이름 바꾸기·삭제를 이어 줌 */
-	function openAsset(a: CharacterImage) {
-		const src = imageSrc(a);
-		if (src) imageViewer.open({ src, name: a.key, rename: () => renameAsset(a), remove: () => deleteAsset(a), info: assetInfo(a) });
-	}
-	function assetMenu(e: MouseEvent, a: CharacterImage) {
-		e.preventDefault();
-		menuItems = [
-			{ label: a.enabled ? $_("chatPanel.hideFromAi") : $_("chatPanel.sendToAi"), icon: a.enabled ? EyeOff : Eye, onselect: () => library.updateImage(a, { enabled: !a.enabled }) },
-			{ label: $_("chatPanel.renameKeyTitle"), icon: Pencil, onselect: () => renameAsset(a) },
-			{ label: a.folder ? $_("chatPanel.moveVersion", { values: { folder: a.folder } }) : $_("chatPanel.setVersion"), icon: Folder, onselect: () => moveAsset(a) },
-			{ label: $_("common.delete"), icon: Trash2, danger: true, separator: true, onselect: () => deleteAsset(a) },
-		];
-		menu = { x: e.clientX, y: e.clientY };
-	}
-	/** 에셋을 넣는 작업은 앱에 두어 이 화면을 나가도 이어진다 (패널엔 로딩으로, 나가면 토스트로 보임). 변환은 한 장씩이라 ZIP이 크면 오래 걸림 */
-	const withBusy = assetImport.run.bind(assetImport);
-	const zipDone = (n: number) => toasts.success(n ? $_("chatPanel.zipDone", { values: { count: n } }) : $_("chatPanel.zipEmpty"));
-	async function addImages() {
-		const paths = await pickFiles([IMAGE_FILES]);
-		if (paths.length) await withBusy($_("chatPanel.addingImages", { values: { count: paths.length } }), () => library.addImages(conv.characterId, paths));
-	}
-	async function addZip() {
-		const [zip] = await pickFiles([{ name: "ZIP", extensions: ["zip"] }], false);
-		if (zip) await withBusy($_("chatPanel.convertingZip"), async () => zipDone(await library.addImagesZip(conv.characterId, zip)));
-	}
-	// 정렬 · 여러 개 고르기 · 크게 보기
-	let assetSort = $state<"order" | "name" | "new">("order");
-	const sortedAssets = $derived(
-		assetSort === "name" ? [...assets].sort((a, b) => a.key.localeCompare(b.key, "ko")) : assetSort === "new" ? [...assets].sort((a, b) => b.createdAt - a.createdAt) : assets,
-	);
-	const browsedAssets = $derived(browseFolder(sortedAssets, (a) => splitFolderPath(a.folder), assetPath));
-	let assetPicking = $state(false);
-	let assetPicked = $state<Set<string>>(new Set());
-	function pickAsset(a: CharacterImage) {
-		const next = new Set(assetPicked);
-		if (next.has(a.id)) next.delete(a.id);
-		else next.add(a.id);
-		assetPicked = next;
-	}
-	async function removePickedAssets() {
-		const list = assets.filter((a) => assetPicked.has(a.id));
-		if (!list.length) return;
-		if (!(await confirmAction({ title: $_("chatPanel.deleteAssetTitle"), message: $_("chatPanel.deleteAssetsMsg", { values: { count: list.length } }), confirmLabel: $_("chatPanel.deleteCountBtn", { values: { count: list.length } }), danger: true }))) return;
-		for (const a of list) await library.removeImage(a);
-		assetPicked = new Set();
-		assetPicking = false;
-	}
-	function assetSortMenu(e: MouseEvent) {
-		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		const opts = [
-			{ v: "order", l: $_("chatPanel.sortOrder") },
-			{ v: "new", l: $_("chatPanel.sortNew") },
-			{ v: "name", l: $_("chatPanel.sortName") },
-		] as const;
-		menuItems = opts.map((o) => ({ label: o.l, icon: assetSort === o.v ? Check : undefined, onselect: () => (assetSort = o.v) }));
-		menu = { x: r.right, y: r.bottom + 4, align: "end" };
-	}
 	/** 오른쪽 패널 영역 (파일 끌어다 놓기를 이 안에서만 받음) */
 	const panelZone = () => document.querySelector(".side-panel, .sheet");
-	// 에셋 탭: 패널에 끌어다 놓은 그림은 캐릭터 에셋으로
-	$effect(() => {
-		if (panel.tab !== "assets" || !plugins.on("chat.images")) return;
-		const charId = conv.characterId;
-		return drops.register({
-			priority: 2,
-			zone: panelZone,
-			label: $_("chatPanel.dropAssetLabel"),
-			hint: $_("chatPanel.dropAssetHint"),
-			accept: (f) => isImage(f) || extOf(f) === "zip",
-			ondrop: (files) =>
-				withBusy($_("chatPanel.movingFiles"), async (set) => {
-					const paths = await Promise.all(files.filter(isImage).map((f) => storeFile(f)));
-					if (paths.length) {
-						set($_("chatPanel.addingImages", { values: { count: paths.length } }));
-						await library.addImages(charId, paths);
-					}
-					// ZIP은 에셋 추가 메뉴의 "ZIP"과 같은 처리
-					for (const z of files.filter((f) => extOf(f) === "zip")) {
-						set($_("chatPanel.movingZip", { values: { name: z.name } }));
-						const path = await storeFile(z);
-						set($_("chatPanel.convertingZip"));
-						zipDone(await library.addImagesZip(charId, path));
-					}
-				}),
-		});
-	});
 
 	// 프리셋 탭: 패널에 끌어다 놓은 프리셋 JSON을 가져와 이 대화에 적용
 	$effect(() => {
@@ -516,77 +389,6 @@
 		const m = msgById.get(b.messageId);
 		return !m || onCurrentSwipe(b, metaOf(m).swipeId ?? 0);
 	};
-	const marksOfMsg = $derived.by(() => {
-		const map = new Map<string, ChatBookmark[]>();
-		for (const b of marks) map.set(b.messageId, [...(map.get(b.messageId) ?? []), b]);
-		return map;
-	});
-
-	// ---- 목차 ----
-	let tocQuery = $state("");
-	const toc = $derived.by(() => {
-		// under: 이 메시지가 속한 챕터(그 챕터를 시작한 메시지 id)
-		const out: { kind: "chapter" | "msg"; id: string; n: number; label: string; under?: string; marks?: ChatBookmark[] }[] = [];
-		let cur: string | undefined;
-		session.messages.forEach((m, i) => {
-			const meta = metaOf(m);
-			if (meta.chapter) {
-				cur = m.id;
-				out.push({ kind: "chapter", id: m.id, n: chapters[m.id], label: $_("chatPanel.chapterLabel", { values: { num: chapters[m.id], title: meta.chapter } }) });
-			}
-			out.push({ kind: "msg", id: m.id, n: i + 1, label: meta.hidden ? $_("chatPanel.hiddenMsg") : preview(m.content) || $_("chatPanel.emptyMsg"), under: cur, marks: marksOfMsg.get(m.id) });
-		});
-		return out;
-	});
-	// 접은 챕터 (검색 중에는 모두 펼쳐 보임)
-	let folded = $state<Set<string>>(new Set());
-	function toggleChapter(id: string) {
-		const next = new Set(folded);
-		if (next.has(id)) next.delete(id);
-		else next.add(id);
-		folded = next;
-	}
-	const hasChapters = $derived(toc.some((t) => t.kind === "chapter"));
-	/** 지금 읽는 메시지가 속한 챕터 (5-E-6-1) */
-	const readingChapter = $derived(reading ? toc.find((t) => t.kind === "msg" && t.id === reading)?.under : undefined);
-	let tocList: HTMLOListElement | undefined = $state();
-	// 읽는 자리가 바뀌면 목차에서도 보이게 (목록 안에서만 움직임)
-	$effect(() => {
-		void reading;
-		const el = tocList?.querySelector<HTMLElement>(".current");
-		el?.scrollIntoView({ block: "nearest" });
-	});
-	const tocShown = $derived.by(() => {
-		const q = tocQuery.trim().toLowerCase();
-		if (!q) return toc.filter((t) => !(t.kind === "msg" && t.under && folded.has(t.under)));
-		const num = Number(q.replace("#", ""));
-		return toc.filter((t) => t.label.toLowerCase().includes(q) || (t.kind === "msg" && (t.n === num || !!t.marks?.some((b) => b.text.toLowerCase().includes(q)))));
-	});
-
-	// 목차 항목 오른쪽 클릭(폰: 꾹 누르기): 챕터 등록·이름 바꾸기·해제
-	let tocMenuAt = $state<{ x: number; y: number } | null>(null);
-	let tocMenuItems: MenuItem[] = $state([]);
-	function tocContext(e: MouseEvent, id: string) {
-		e.preventDefault();
-		const m = session.messages.find((x) => x.id === id);
-		if (!m) return;
-		const cur = metaOf(m).chapter;
-		const rename = async () => {
-			const t = await promptText({ title: cur ? $_("chatPanel.chapterRenameTitle") : $_("chatPanel.chapterAddTitle"), message: cur ? $_("chatPanel.chapterRenameMsg") : $_("chatPanel.chapterAddMsg", { values: { num: msgNo.get(id) ?? 0 } }), input: { value: cur ?? "", placeholder: $_("chatPanel.chapterPlaceholder") }, confirmLabel: cur ? $_("chatPanel.renameConfirm") : $_("chatPanel.createBtn") });
-			if (t !== null && t !== undefined) await session.setChapter(m, t.trim() || null);
-		};
-		tocMenuItems = cur
-			? [
-					{ label: $_("chatPanel.chapterRenameTitle"), icon: Pencil, onselect: rename },
-					{ label: $_("chatPanel.removeChapterMenu"), icon: X, danger: true, separator: true, onselect: () => session.setChapter(m, null) },
-				]
-			: [
-					// 제목은 메시지 앞부분으로 바로 등록 (나중에 이름 바꾸기)
-					{ label: $_("chatPanel.startChapterHere"), icon: Bookmark, onselect: () => session.setChapter(m, preview(m.content).slice(0, 20).trim() || `#${msgNo.get(id)}`) },
-					{ label: $_("chatPanel.startChapterNamed"), icon: Pencil, onselect: rename },
-				];
-		tocMenuAt = { x: e.clientX, y: e.clientY };
-	}
 </script>
 
 
@@ -642,66 +444,7 @@
 			<VariablesPanel {conv} />
 		</div>
 	{:else if panel.tab === "assets"}
-		<div class="panel-body">
-			{#if plugins.on("chat.images")}
-				<UtilMacroNote presetId={shownPreset} macro="img_inprompt" />
-			{:else}
-				<p class="faint">{$_("chatPanel.assetsDisabledHint")}</p>
-			{/if}
-			{#if assetImport.busy}<p class="abusy" role="status"><Spinner />{assetImport.busy}</p>{/if}
-			{#if folders.length}
-				<label class="row">
-					<span>{$_("chatPanel.assetVersionLabel")}</span>
-					<Select
-						value={version ?? ""}
-						options={[{ value: "", label: $_("chatPanel.defaultFolderOption") }, ...folders.map((f) => ({ value: f, label: f }))]}
-						aria-label={$_("chatPanel.assetVersionAria")}
-						onchange={(e) => {
-							const next = e.currentTarget.value || null;
-							void library.setAssetVersion(conv.characterId, next);
-							assetPath = splitFolderPath(next);
-						}}
-					/>
-					</label>
-			{/if}
-			<div class="atools">
-				<span class="faint">{$_("chatPanel.assetsCountHint", { values: { count: browsedAssets.directItems.length } })}</span>
-				<IconButton label={$_("chatPanel.sortAria")} size="sm" onclick={assetSortMenu}><ArrowUpDown /></IconButton>
-				<IconButton label={$_("chatPanel.multiDeleteAria")} size="sm" active={assetPicking} disabled={!browsedAssets.directItems.length} onclick={() => ((assetPicking = !assetPicking), (assetPicked = new Set()))}><Trash2 /></IconButton>
-				<IconButton label={$_("chatPanel.importImagesAria")} size="sm" onclick={addImages}><ImagePlus /></IconButton>
-				<IconButton label={$_("chatPanel.importZipAria")} size="sm" onclick={addZip}><FileArchive /></IconButton>
-			</div>
-			{#if assetPicking}
-				<div class="apick">
-					<button class="link" onclick={() => (assetPicked = new Set(browsedAssets.directItems.map((a) => a.id)))}>{$_("chatPanel.selectAll")}</button>
-					{#if assetPicked.size}
-						<button class="link" onclick={() => (assetPicked = new Set())}>{$_("settings.dataSec.deselectAll")}</button>
-					{/if}
-					<span class="sp"></span>
-					<Button size="sm" variant="danger" disabled={!assetPicked.size} onclick={removePickedAssets}>{#snippet icon()}<Trash2 />{/snippet}{$_("chatPanel.deleteCountBtn", { values: { count: assetPicked.size } })}</Button>
-				</div>
-			{/if}
-			{#if assets.length}
-				{#if browsedAssets.directItems.length}
-					<div class="agrid">
-						{#each browsedAssets.directItems as a (a.id)}
-							<button class="tile" class:off={!a.enabled || !inUse(a)} class:picked={assetPicked.has(a.id)} title={a.enabled ? a.key : $_("chatPanel.assetHiddenTitle", { values: { key: a.key } })} onclick={() => (assetPicking ? pickAsset(a) : openAsset(a))} oncontextmenu={(e) => assetMenu(e, a)}>
-								<span class="thumb">
-									<img src={imageSrc(a, true)} alt="" loading="lazy" />
-									{#if !a.enabled}<EyeOff />{/if}
-								</span>
-								<span class="key">{a.key}</span>
-							</button>
-						{/each}
-					</div>
-				{:else if !browsedAssets.subfolders.length}
-					<p class="none">{$_("chatPanel.folderEmptyHint")}</p>
-				{/if}
-			{:else}
-				<p class="none">{$_("chatPanel.noAssetsHint")}</p>
-			{/if}
-			<ContextMenu at={menu} items={menuItems} label={$_("chatPanel.assetMenuAria")} onclose={() => (menu = null)} />
-		</div>
+		<ChatAssetsTab characterId={conv.characterId} {shownPreset} />
 	{:else if panel.tab === "branches"}
 		<BranchTree {conv} {onopen} />
 	{:else if panel.tab === "bookmarks"}
@@ -720,41 +463,7 @@
 				{/each}
 			</ol>
 	{:else if panel.tab === "toc"}
-		<div class="toc-search">
-			<Input bind:value={tocQuery} placeholder={$_("chatPanel.tocSearchPlaceholder")} aria-label={$_("chatPanel.tocSearchAria")}>
-				{#snippet leading()}<Search />{/snippet}
-			</Input>
-			{#if hasChapters}
-				{#if folded.size}
-					<IconButton label={$_("chatPanel.expandAllAria")} size="sm" onclick={() => (folded = new Set())}><ChevronsUpDown /></IconButton>
-				{:else}
-					<IconButton label={$_("chatPanel.collapseAllAria")} size="sm" onclick={() => (folded = new Set(toc.filter((t) => t.kind === "chapter").map((t) => t.id)))}><ChevronsDownUp /></IconButton>
-				{/if}
-			{/if}
-		</div>
-		<ol class="toc" bind:this={tocList}>
-			{#each tocShown as t (t.kind + t.id)}
-				{@const cur = t.kind === "msg" ? t.id === reading : t.id === readingChapter}
-				<li class={t.kind} class:current={cur} aria-current={cur ? "location" : undefined}>
-					{#if t.kind === "chapter"}
-						<button class="fold" aria-label={folded.has(t.id) ? $_("chatPanel.expandChapterAria") : $_("chatPanel.collapseChapterAria")} aria-expanded={!folded.has(t.id)} onclick={() => toggleChapter(t.id)}><ChevronDown class={folded.has(t.id) ? "rot" : ""} /></button>
-						<button class="chapter" onclick={() => onjump(t.id)} oncontextmenu={(e) => tocContext(e, t.id)}>{t.label}</button>
-					{:else}
-						<button onclick={() => onjump(t.id)} oncontextmenu={(e) => tocContext(e, t.id)}><span class="no">#{t.n}</span>{t.label}</button>
-					{/if}
-					{#if t.marks?.length}
-						<ul class="tbm">
-							{#each t.marks as b (b.id)}
-								<li class:dim={!onShownSwipe(b)}><button onclick={() => onjump(t.id, b)} title={$_("chatPanel.jumpToTextTitle")}><Bookmark />{b.text}</button></li>
-							{/each}
-						</ul>
-					{/if}
-				</li>
-			{:else}
-				<li class="none">{tocQuery ? $_("chatPanel.tocNoMatch") : $_("chatPanel.tocEmpty")}</li>
-			{/each}
-		</ol>
-		<ContextMenu at={tocMenuAt} items={tocMenuItems} label={$_("chatPanel.tocMenuAria")} onclose={() => (tocMenuAt = null)} />
+		<ChatTocTab {conv} {session} {chapters} {reading} {onjump} />
 	{:else if panel.tab === "lint"}
 		<div class="panel-body">
 			{#if plugins.on("lint")}
@@ -1017,32 +726,6 @@
 		gap: var(--space-2);
 		font-size: var(--text-sm);
 	}
-	.persona {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		font-size: var(--text-sm);
-	}
-	.atools {
-		display: flex;
-		align-items: center;
-		gap: 2px;
-		margin-bottom: calc(var(--space-2) * -1);
-	}
-	.abusy {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		margin: 0;
-		padding: var(--space-2) var(--space-3);
-		border-radius: var(--radius-md);
-		background: var(--accent-soft);
-		font-size: var(--text-sm);
-	}
-	.atools span {
-		margin-right: auto;
-		font-size: var(--text-xs);
-	}
 	.rx-group {
 		border: 1px solid var(--border);
 		border-radius: var(--radius-md);
@@ -1136,193 +819,9 @@
 		width: 14px;
 		height: 14px;
 	}
-	.apick {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
-	.apick .sp {
-		flex: 1;
-	}
-	.apick .link {
-		padding: 0;
-		border: none;
-		background: none;
-		color: var(--accent-text);
-		font: inherit;
-		font-size: var(--text-xs);
-		cursor: pointer;
-	}
-	.tile.picked {
-		outline: 2px solid var(--accent);
-		outline-offset: -2px;
-	}
-	.agrid {
-		display: grid;
-		grid-template-columns: repeat(3, 1fr);
-		gap: var(--space-2);
-	}
-	.tile {
-		display: flex;
-		flex-direction: column;
-		padding: 0;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
-		background: var(--surface);
-		overflow: hidden;
-		cursor: zoom-in;
-	}
-	.tile:hover {
-		border-color: var(--border-strong);
-	}
-	.thumb {
-		position: relative;
-		display: grid;
-		place-items: center;
-		aspect-ratio: 1;
-		background: linear-gradient(135deg, var(--accent-soft-hover), var(--bg-sunken));
-		color: var(--text-muted);
-	}
-	.thumb img {
-		position: absolute;
-		inset: 0;
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-	}
-	.thumb :global(svg) {
-		position: relative;
-	}
-	.tile.off .thumb img {
-		opacity: 0.4;
-		filter: grayscale(1);
-	}
-	.key {
-		padding: 3px 6px;
-		font-size: 11px;
-		font-family: var(--font-mono);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		text-align: left;
-	}
-	.tile.off .key {
-		color: var(--text-faint);
-	}
-	.toc-search {
-		padding: var(--space-3) var(--space-3) var(--space-2);
-	}
-	.toc {
-		list-style: none;
-		margin: 0;
-		padding: 0 var(--space-2) var(--space-4);
-		overflow: auto;
-	}
-
-	.toc li {
-		overflow: hidden;
-	}
-	/* 메시지 아래에 붙는 북마크 */
-	.tbm {
-		list-style: none;
-		margin: 0 0 var(--space-1);
-		padding: 0 0 0 calc(var(--space-2) + 30px + var(--space-2));
-	}
-	.toc .tbm button {
-		display: block;
-		padding: 2px var(--space-2);
-		border-left: 2px solid var(--warning);
-		border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
-		font-size: var(--text-xs);
-		white-space: normal;
-		display: -webkit-box;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
-		-webkit-box-orient: vertical;
-	}
-	.tbm :global(svg) {
-		display: inline;
-		width: 11px;
-		height: 11px;
-		margin-right: 4px;
-		vertical-align: -1px;
-		color: var(--warning);
-	}
 	/* 지금 보는 스와이프의 북마크가 아님 */
 	.dim {
 		opacity: 0.45;
-	}
-	
-	.toc button {
-		display: flex;
-		gap: var(--space-2);
-		width: 100%;
-		padding: 6px var(--space-2);
-		border: none;
-		border-radius: var(--radius-xs);
-		background: transparent;
-		text-align: left;
-		font-size: var(--text-sm);
-		color: var(--text-muted);
-		cursor: pointer;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.toc button:hover {
-		background: var(--surface-hover);
-		color: var(--text);
-	}
-	/* 읽기 화면에서 지금 읽는 메시지·챕터 (5-E-6-1) */
-	.toc li.current > .chapter,
-	.toc li.current > :global(.chapter) {
-		color: var(--accent-text);
-	}
-	.toc li.current > button:not(.fold, .chapter),
-	.toc li.current > :global(button:not(.fold, .chapter)) {
-		color: var(--accent-text);
-		background: var(--accent-soft);
-	}
-	.toc .chapter {
-		display: flex;
-		align-items: center;
-	}
-	.toc .chapter .fold {
-		flex: 0 0 auto;
-		width: 24px;
-		height: 24px;
-		padding: 0;
-		display: grid;
-		place-items: center;
-	}
-	.toc .fold :global(svg) {
-		width: 14px;
-		height: 14px;
-		transition: transform var(--duration-fast) var(--ease);
-	}
-	.toc .fold :global(.rot) {
-		transform: rotate(-90deg);
-	}
-	.fold-all {
-		margin-top: 6px;
-		padding: 2px 6px;
-		border: none;
-		background: none;
-		color: var(--text-muted);
-		font: inherit;
-		font-size: var(--text-xs);
-		cursor: pointer;
-	}
-	.toc .chapter button {
-		font-weight: 700;
-		color: var(--text);
-		margin-top: var(--space-2);
-	}
-	.toc .no {
-		width: 30px;
-		flex: none;
-		color: var(--text-faint);
-		font-variant-numeric: tabular-nums;
 	}
 	.none {
 		padding: var(--space-4);
@@ -1379,122 +878,6 @@
 	.none.small {
 		padding: 0;
 		text-align: left;
-	}
-	.afolder-bar {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		flex-wrap: wrap;
-	}
-	.acrumb {
-		display: flex;
-		align-items: center;
-		gap: 2px;
-		flex-wrap: wrap;
-		min-width: 0;
-	}
-	.acrumb :global(.csep) {
-		width: 12px;
-		height: 12px;
-		color: var(--text-faint);
-	}
-	.crumb {
-		border: none;
-		background: transparent;
-		color: var(--text-muted);
-		font: inherit;
-		font-size: var(--text-xs);
-		padding: 2px 5px;
-		border-radius: var(--radius-sm);
-		cursor: pointer;
-	}
-	.crumb:hover {
-		background: var(--surface-2);
-		color: var(--text);
-	}
-	.crumb.cur {
-		color: var(--text);
-		font-weight: 600;
-	}
-	.use-folder {
-		border: 1px solid var(--border);
-		background: var(--surface);
-		color: var(--text-muted);
-		font: inherit;
-		font-size: var(--text-xs);
-		padding: 2px 8px;
-		border-radius: var(--radius-full, 999px);
-		cursor: pointer;
-	}
-	.use-folder:hover {
-		border-color: var(--accent);
-		color: var(--accent-text);
-	}
-	.afolders {
-		display: grid;
-		grid-template-columns: repeat(2, 1fr);
-		gap: var(--space-2);
-	}
-	.fcard {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		padding: var(--space-1);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
-		background: var(--surface);
-		color: inherit;
-		font: inherit;
-		text-align: left;
-		cursor: pointer;
-		min-width: 0;
-	}
-	.fcard:hover,
-	.fcard.active {
-		border-color: var(--accent);
-	}
-	.fthumb {
-		width: 34px;
-		height: 34px;
-		border-radius: var(--radius-sm);
-		background: var(--bg-sunken);
-		display: grid;
-		place-items: center;
-		overflow: hidden;
-		flex: none;
-		color: var(--text-faint);
-	}
-	.fthumb img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		display: block;
-	}
-	.fmeta {
-		display: flex;
-		flex-direction: column;
-		min-width: 0;
-	}
-	.fname {
-		display: flex;
-		align-items: center;
-		gap: 4px;
-		font-size: var(--text-xs);
-		font-weight: 600;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.fname :global(svg) {
-		width: 12px;
-		height: 12px;
-		flex: none;
-		color: var(--accent);
-	}
-	.fsub {
-		font-size: 11px;
-		color: var(--text-faint);
 	}
 	.h-row {
 		display: flex;
