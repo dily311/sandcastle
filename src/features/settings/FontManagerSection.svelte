@@ -5,7 +5,7 @@
 	import { pickFiles } from "$shared/ipc/dialog";
 	import { drops, isFont, storeFile } from "$app/drop.svelte";
 	import { declarePreviewFonts, fontFamilyOf } from "$shared/ui/userFont";
-	import { Button, Select } from "$shared/ui";
+	import { Button, IconButton, Select } from "$shared/ui";
 	import { theme } from "$app/theme.svelte";
 	import { nav } from "$app/nav.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
@@ -101,7 +101,7 @@
 								<Button size="sm" variant={isUi ? "primary" : "secondary"} onclick={() => theme.update({ appFont: isUi ? null : f.path })}>UI</Button>
 								<Button size="sm" variant={isText ? "primary" : "secondary"} onclick={() => theme.update({ textFont: isText ? null : f.path })}>{$_("settings.more2.pvTextLabel")}</Button>
 								<Button size="sm" variant={isMono ? "primary" : "secondary"} onclick={() => theme.update({ monoFont: isMono ? null : f.path })}>{$_("settings.more2.pvMonoLabel")}</Button>
-								<Button size="sm" variant="ghost" aria-label={$_("settings.more.deleteNamed", { values: { name: f.name } })} onclick={() => removeFont(f.path, f.name)}>{#snippet icon()}<Trash2 />{/snippet}</Button>
+								<IconButton size="sm" variant="danger" label={$_("settings.more.deleteNamed", { values: { name: f.name } })} onclick={() => removeFont(f.path, f.name)}><Trash2 /></IconButton>
 							</div>
 						</li>
 					{/each}

@@ -59,11 +59,29 @@ pub fn default_app_prompts() -> crate::models::settings::AppPrompts {
 
 #[tauri::command]
 #[specta::specta]
-pub fn update_plugin_setting(app: AppHandle, state: State<'_, SettingsState<PluginSetting>>, setting: PluginSetting) -> Result<PluginSetting> {
-    {
+pub async fn update_plugin_setting(app: AppHandle, state: State<'_, SettingsState<PluginSetting>>, setting: PluginSetting) -> Result<PluginSetting> {
+    let before = {
         let mut cur = state.0.lock().map_err(|_| AppError::internal("settings lock poisoned"))?;
+        let before = cur.phone.clone();
         *cur = setting.clone();
         save(&app, &*cur)?;
+        before
+    };
+    // 선톡 옵션 (ADR-038 ②): 켜면 타이머, 끄면 멈추고 미리 써 둔 선톡·예약 알림도 지움. 트레이는 백그라운드 옵션을 따름
+    let (was, now) = (&before, &setting.phone);
+    if was.proactive != now.proactive {
+        if now.proactive {
+            crate::service::chat::proactive::start(&app);
+        } else {
+            crate::service::chat::proactive::stop();
+        }
+    }
+    if (was.proactive && !now.proactive) || (was.proactive_background && !now.proactive_background) {
+        crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::All).await;
+    }
+    #[cfg(desktop)]
+    if was.proactive != now.proactive || was.proactive_background != now.proactive_background {
+        crate::sys::tray::sync(&app);
     }
     crate::service::app_prompts::set(&setting.prompts);
     crate::service::prompt::prompt_manager::set_phone_clock(
@@ -149,10 +167,8 @@ pub async fn get_cached_translations(
     let to = to
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| read(&plugin).map(|p| p.translate.effective_target_lang(&app_lang)).unwrap_or_default());
-    let mut out = Vec::with_capacity(texts.len());
-    for t in texts.iter().take(500) {
-        out.push(translation::get_translation(&state.db, t, &to).await?);
-    }
+    let limit = texts.len().min(500);
+    let mut out = translation::get_translations_batch(&state.db, &texts[..limit], &to).await?;
     out.resize(texts.len(), None);
     Ok(out)
 }
@@ -279,8 +295,15 @@ pub async fn generate_auto_image(
     settings: State<'_, SettingsState<AppSetting>>,
     message_id: String,
 ) -> Result<Message> {
-    require(&app, id::IMAGE_AUTO)?;
+    require(&app, id::IMAGE_GEN)?;
     let p = read(&plugin)?.image_gen;
+    if !p.auto_generate {
+        return Err(AppError::Validation {
+            code: crate::error::ErrorCode::InvalidInput,
+            message: "'이미지 자동 생성' 옵션이 꺼져 있습니다 (설정 > 이미지 생성)".into(),
+            details: Some(json!({ "plugin": id::IMAGE_GEN, "option": "autoGenerate" })),
+        });
+    }
     let msg = chat_ui::get_message(&state.db, &message_id).await?;
     let prompt = msg
         .meta
@@ -292,7 +315,7 @@ pub async fn generate_auto_image(
     let conv = conversation::get_conversation(&state.db, &msg.conversation_id).await?;
     let chat_profile = fallback_profile(&read(&settings)?, conv.api_profile_id.as_deref());
     let out_dir = generated_dir(&app)?;
-    let job = CreateTaskRequest::inline(TaskType::ImageGen, TaskOwner::Image, id::IMAGE_AUTO, "자동 그림", true);
+    let job = CreateTaskRequest::inline(TaskType::ImageGen, TaskOwner::Image, "image_auto", "자동 그림", true);
     let image = tasks
         .run_inline(job, |_| {
             tools::generate_image(&ai, &p, &chat_profile, &prompt, &out_dir, "message", Some((&message_id, &msg.conversation_id)))
@@ -325,8 +348,26 @@ pub fn list_generated_images(app: AppHandle) -> Result<Vec<tools::GeneratedImage
 /// 갤러리에 그림 올리기 (복사, AI 생성 정보는 파일에서 읽어 정리). 이미지 생성 플러그인이 꺼져 있어도 된다 (AI 호출 없음)
 #[tauri::command]
 #[specta::specta]
-pub fn import_gallery_images(app: AppHandle, paths: Vec<String>) -> Result<Vec<tools::GeneratedImage>> {
-    tools::import_images(&generated_dir(&app)?, &paths)
+pub async fn import_gallery_images(app: AppHandle, paths: Vec<String>) -> Result<Vec<tools::GeneratedImage>> {
+    let dir = generated_dir(&app)?;
+    let emit = crate::commands::data::job_progress_emitter(app.clone());
+    tokio::task::spawn_blocking(move || -> Result<Vec<tools::GeneratedImage>> {
+        let total = paths.len() as u32;
+        if total > 1 {
+            emit(0, total);
+        }
+        let mut out = Vec::with_capacity(paths.len());
+        for (i, p) in paths.into_iter().enumerate() {
+            let mut one = tools::import_images(&dir, &[p])?;
+            out.append(&mut one);
+            if total > 1 {
+                emit((i + 1) as u32, total);
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))?
 }
 
 /// 경로 하나를 캐릭터 CG 에셋 또는 갤러리 이미지에서 지운다 (지웠으면 true)
@@ -395,24 +436,12 @@ pub async fn list_all_images(
     use tools::GeneratedImage as G;
     let gen_dir = generated_dir(&app)?;
     let data_dir = app_data_dir(&app)?;
-    let mut backgrounds = read(&theme)?.backgrounds;
+    let backgrounds = read(&theme)?.backgrounds;
     let mut out = tools::list_images(&gen_dir);
-    // 갤러리 그림 중 배경 목록에 든 것은 배경 태그를 보인다.
-    // 거꾸로 배경 태그(그림 옆 .json)가 있는데 목록에서 빠졌으면 다시 넣는다 — 예전 동기화가 다른 기기의 목록으로 덮어써서 빠진 것
-    let mut missing = vec![];
     for img in &mut out {
-        let listed = backgrounds.iter().any(|b| same_path(b, &img.path));
-        let tagged = img.tags.iter().any(|t| t == "background");
-        if listed && !tagged {
+        if backgrounds.iter().any(|b| same_path(b, &img.path)) && !img.tags.iter().any(|t| t == "background") {
             img.tags.push("background".into());
-        } else if tagged && !listed {
-            missing.push(img.path.clone());
         }
-    }
-    if !missing.is_empty() {
-        backgrounds.extend(missing);
-        let settings = crate::sys::settings::apply_patch(&app, &theme.0, json!({ "backgrounds": backgrounds }))?;
-        let _ = app.emit(<crate::models::settings::ThemeSetting as SettingsDomain>::EVENT_NAME, &settings);
     }
     let file_name = |p: &str| {
         std::path::Path::new(p)
@@ -429,27 +458,38 @@ pub async fn list_all_images(
         }
     }
     let exists = |p: &str| std::path::Path::new(p).exists();
-    let chars: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as("SELECT id, name, avatar, cover FROM characters")
+    type CharMediaRow = (String, String, Option<String>, Option<String>, Option<String>);
+    let chars: Vec<CharMediaRow> = sqlx::query_as("SELECT id, name, avatar, cover, profile_images FROM characters")
         .fetch_all(&state.db)
         .await
         .map_err(AppError::from)?;
-    for (_, name, avatar, cover) in &chars {
+    for (_, name, avatar, cover, profile_images_raw) in &chars {
         if let Some(a) = avatar.as_deref().filter(|a| exists(a)) {
             out.push(G::external(a.into(), "avatar", format!("{name} 아바타"), vec![]));
+        }
+        if let Some(photos) = profile_images_raw.as_deref().and_then(|s| serde_json::from_str::<Vec<String>>(s).ok()) {
+            for (idx, p) in photos.into_iter().enumerate() {
+                if avatar.as_deref() != Some(p.as_str()) && exists(&p) {
+                    out.push(G::external(p, "avatar", format!("{name} 사진 {}", idx + 1), vec![]));
+                }
+            }
         }
         if let Some(c) = cover.as_deref().filter(|c| exists(c)) {
             out.push(G::external(c.into(), "cover", format!("{name} 커버"), vec![]));
         }
     }
-    let names: std::collections::HashMap<&str, &str> = chars.iter().map(|(id, n, _, _)| (id.as_str(), n.as_str())).collect();
-    let assets: Vec<(String, String, String)> = sqlx::query_as("SELECT character_id, key, file_path FROM character_images")
+    let names: std::collections::HashMap<&str, &str> = chars.iter().map(|(id, n, _, _, _)| (id.as_str(), n.as_str())).collect();
+    let assets: Vec<(String, String, String, String)> = sqlx::query_as("SELECT character_id, key, file_path, folder FROM character_images")
         .fetch_all(&state.db)
         .await
         .map_err(AppError::from)?;
-    for (cid, key, rel) in assets {
+    for (cid, key, rel, folder) in assets {
         let abs = data_dir.join(&rel).to_string_lossy().into_owned();
         if exists(&abs) {
-            let mut g = G::external(abs, "asset", format!("{} · {key}", names.get(cid.as_str()).unwrap_or(&"?")), vec![]);
+            let char_name = *names.get(cid.as_str()).unwrap_or(&"?");
+            let mut g = G::external(abs, "asset", format!("{char_name} · {key}"), vec![]);
+            let f = folder.trim();
+            g.folder = Some(if f.is_empty() { char_name.to_string() } else { format!("{char_name}/{f}") });
             g.readonly = false; // CG 에셋은 갤러리에서도 지울 수 있다 (태그는 달지 않음)
             out.push(g);
         }
@@ -468,28 +508,17 @@ pub async fn list_all_images(
 }
 
 /// 갤러리 그림의 태그 바꾸기 ("preset" / "upload" / "background" 등). 배경 태그는 테마 배경 목록에도 넣고 뺀다
+/// 갤러리 그림의 설명 (5-L-1, 이모티콘 뜻). 비우면 지움
 #[tauri::command]
 #[specta::specta]
-pub fn set_image_tags(
-    app: AppHandle,
-    theme: State<'_, SettingsState<crate::models::settings::ThemeSetting>>,
-    path: String,
-    tags: Vec<String>,
-) -> Result<tools::GeneratedImage> {
-    let info = tools::set_image_tags(&generated_dir(&app)?, &path, tags)?;
-    let wants_bg = info.tags.iter().any(|t| t == "background");
-    let mut list = read(&theme)?.backgrounds;
-    let has = list.iter().any(|b| same_path(b, &path));
-    if wants_bg != has {
-        if wants_bg {
-            list.push(path.clone());
-        } else {
-            list.retain(|b| !same_path(b, &path));
-        }
-        let settings = crate::sys::settings::apply_patch(&app, &theme.0, json!({ "backgrounds": list }))?;
-        let _ = app.emit(<crate::models::settings::ThemeSetting as SettingsDomain>::EVENT_NAME, &settings);
-    }
-    Ok(info)
+pub fn set_image_description(app: AppHandle, path: String, description: String) -> Result<tools::GeneratedImage> {
+    tools::set_image_description(&generated_dir(&app)?, &path, &description)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_image_tags(app: AppHandle, path: String, tags: Vec<String>) -> Result<tools::GeneratedImage> {
+    tools::set_image_tags(&generated_dir(&app)?, &path, tags)
 }
 
 /// 갤러리 그림의 보일 이름 바꾸기
@@ -515,10 +544,18 @@ pub async fn delete_gallery_images(
         .fetch_all(&state.db)
         .await
         .map_err(AppError::from)?;
+    let total = paths.len().min(500) as u32;
+    let emit = crate::commands::data::job_progress_emitter(app.clone());
+    if total > 1 {
+        emit(0, total);
+    }
     let mut n = 0;
-    for p in paths.iter().take(500) {
+    for (i, p) in paths.iter().take(500).enumerate() {
         if delete_image_or_asset(&state.db, &dir, &data_dir, &assets, p).await? {
             n += 1;
+        }
+        if total > 1 {
+            emit((i + 1) as u32, total);
         }
     }
     forget_backgrounds(&app, &theme, &paths)?;

@@ -26,6 +26,8 @@ jobs:
         run: node scripts/version.mjs
       - name: 하드코딩 한글 검사 (5-C-2-2)
         run: pnpm i18n:check
+      - name: 이름 없는 아이콘 버튼 검사 (5-C-3-1)
+        run: pnpm a11y:check
       - name: 타입 검사
         run: pnpm check
       - name: 테스트

@@ -5,7 +5,7 @@
 	import { drops, extOf, storeFile } from "$app/drop.svelte";
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { ChevronLeft, Copy, Download, Pencil, Plus, Trash, Upload } from "@lucide/svelte";
+	import { ChevronLeft, Copy, Download, Pencil, Plus, Trash2, Upload } from "@lucide/svelte";
 	import type { PromptBlocksInput_Deserialize as BlockInput, PromptPresetDetail_Serialize as Detail } from "$ipc/bindings";
 	import { Badge, Button, EmptyState, IconButton } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
@@ -155,10 +155,10 @@
 						{:else}
 							<Button size="sm" variant="ghost" onclick={() => appSetting.update({ selectedPreset: p.id })}>{$_("settings.presetSec.setDefault")}</Button>
 						{/if}
-						<IconButton label={$_("common.edit")} size="sm" variant="ghost" onclick={() => edit(p)}><Pencil /></IconButton>
-						<IconButton label={$_("common.duplicate")} size="sm" variant="ghost" onclick={() => duplicate(p)}><Copy /></IconButton>
-						<IconButton label={$_("common.export")} size="sm" variant="ghost" onclick={() => exportSt(p)}><Upload /></IconButton>
-						<IconButton label={$_("common.delete")} size="sm" variant="ghost" onclick={() => remove(p)}><Trash /></IconButton>
+						<IconButton label={$_("common.edit")} size="sm" onclick={() => edit(p)}><Pencil /></IconButton>
+						<IconButton label={$_("common.duplicate")} size="sm" onclick={() => duplicate(p)}><Copy /></IconButton>
+						<IconButton label={$_("common.export")} size="sm" onclick={() => exportSt(p)}><Upload /></IconButton>
+						<IconButton label={$_("common.delete")} size="sm" variant="danger" onclick={() => remove(p)}><Trash2 /></IconButton>
 					</Row>
 				{/each}
 			</Group>

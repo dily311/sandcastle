@@ -5,26 +5,23 @@ import { call, commands } from "$shared/ipc/client";
 
 const src = { source: "ghost" };
 
+/** 대화별 대필 상태 머신 (없는 키 = idle) */
+export type GhostConvState =
+	| { phase: "streaming"; before: string }
+	| { phase: "ready"; before: string; result: string };
+
 class GhostStore {
-	/** 대필 중인 대화 */
-	running = $state<Record<string, boolean>>({});
-	/** 요청 전 입력 (원래대로) */
-	before = $state<Record<string, string | null>>({});
-	/** 마지막으로 채운 글 — 입력이 이것과 같을 때만 "원래대로"를 보인다 */
-	result = $state<Record<string, string>>({});
-	/** 대필을 거친 글이 입력칸에 있음 (보낼 때 meta.ghost) */
-	used = $state<Record<string, boolean>>({});
+	private states = $state<Record<string, GhostConvState>>({});
 
 	isRunning(convId: string) {
-		return !!this.running[convId];
+		return this.states[convId]?.phase === "streaming";
 	}
 
 	/** 초안(없을 수 있음)으로 AI에게 요청. 쓰는 대로 입력칸에 채우고, 실패하면 원래 입력으로 되돌린다. 마지막 글을 돌려준다(실패·멈춤은 null) */
 	async run(convId: string, brief: string | null, getDraft: () => string, setDraft: (v: string) => void): Promise<string | null> {
-		if (this.running[convId]) return null;
+		if (this.states[convId]?.phase === "streaming") return null;
 		const before = getDraft();
-		this.before[convId] = before;
-		this.running[convId] = true;
+		this.states[convId] = { phase: "streaming", before };
 		let acc = "";
 		const ch = new Channel<StreamPayload>();
 		ch.onmessage = (p) => {
@@ -34,21 +31,17 @@ class GhostStore {
 		try {
 			const text = await call(commands.ghostwrite(convId, brief, ch), src);
 			setDraft(text);
-			this.result[convId] = text;
-			this.used[convId] = true;
+			this.states[convId] = { phase: "ready", before, result: text };
 			return text;
 		} catch {
 			// 실패(토스트는 call이 띄움)·멈춤: 받은 글이 있으면 두고, 없으면 원래 입력으로
 			if (acc.trim()) {
-				this.result[convId] = acc;
-				this.used[convId] = true;
+				this.states[convId] = { phase: "ready", before, result: acc };
 			} else {
 				setDraft(before);
-				this.before[convId] = null;
+				delete this.states[convId];
 			}
 			return null;
-		} finally {
-			this.running[convId] = false;
 		}
 	}
 
@@ -58,27 +51,26 @@ class GhostStore {
 
 	/** 원래 입력으로 */
 	undo(convId: string, setDraft: (v: string) => void) {
-		setDraft(this.before[convId] ?? "");
-		this.before[convId] = null;
-		this.used[convId] = false;
+		const s = this.states[convId];
+		setDraft(s ? s.before : "");
+		delete this.states[convId];
 	}
 
 	canUndo(convId: string, draft: string) {
-		return !this.running[convId] && this.before[convId] != null && draft === this.result[convId];
+		const s = this.states[convId];
+		return s?.phase === "ready" && draft === s.result;
 	}
 
 	/** 보낼 때: 대필을 거친 글이었나 (한 번 읽으면 지움) */
 	takeUsed(convId: string) {
-		const u = !!this.used[convId];
-		this.used[convId] = false;
-		this.before[convId] = null;
+		const u = this.states[convId]?.phase === "ready";
+		delete this.states[convId];
 		return u;
 	}
 
 	/** 입력을 비웠으면 대필 표시를 거둔다 */
 	cleared(convId: string) {
-		this.used[convId] = false;
-		this.before[convId] = null;
+		if (this.states[convId]?.phase === "ready") delete this.states[convId];
 	}
 }
 

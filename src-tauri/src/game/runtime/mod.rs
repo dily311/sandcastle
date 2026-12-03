@@ -74,7 +74,7 @@ fn period_tuples(definition: &GameDefinition) -> Vec<(String, u32, u32)> {
 
 /// null이거나 빈 객체면 "없음"으로 본다 (DB의 NULL이 Value::Null로 온다).
 fn json_is_empty(v: &serde_json::Value) -> bool {
-    v.is_null() || v.as_object().map_or(false, |o| o.is_empty())
+    v.is_null() || v.as_object().is_some_and(|o| o.is_empty())
 }
 
 /// 정의에서 사라진 위치/씬/날씨를 가리키는 상태를 되돌린다.
@@ -102,20 +102,23 @@ fn repair_state(def: &GameDefinition, state: &mut GameState) {
     // 사라진 캐릭터/위치를 가리키는 NPC 상태는 정리한다 (위치만 사라졌으면 "어디에도 없음"으로).
     state.npc_states.retain(|id, _| def.character(id).is_some());
     for n in state.npc_states.values_mut() {
-        if n.location_id.as_deref().map_or(false, |l| def.location(l).is_none()) {
+        if n.location_id.as_deref().is_some_and(|l| def.location(l).is_none()) {
             n.location_id = None;
             n.status = "absent".into();
         }
     }
     // 정의에서 지워진 아이템은 인벤토리에서 뺀다.
     if let Some(inv) = state.inventory_json.as_object_mut() {
-        inv.retain(|id, v| def.items.contains_key(id) && v.as_i64().map_or(false, |n| n > 0));
+        inv.retain(|id, v| def.items.contains_key(id) && v.as_i64().is_some_and(|n| n > 0));
     }
-    if state.current_scene_id.as_deref().map_or(false, |id| def.scene(id).is_none()) {
+    if state.current_scene_id.as_deref().is_some_and(|id| def.scene(id).is_none()) {
         state.current_scene_id = None;
     }
+    if state.current_scene_id.is_none() {
+        state.ai_choices.clear();
+    }
     if let Some(arr) = state.pending_scenes_json.as_array() {
-        let kept: Vec<&serde_json::Value> = arr.iter().filter(|v| v.as_str().map_or(false, |id| def.scene(id).is_some())).collect();
+        let kept: Vec<&serde_json::Value> = arr.iter().filter(|v| v.as_str().is_some_and(|id| def.scene(id).is_some())).collect();
         state.pending_scenes_json = serde_json::json!(kept);
     }
 }
@@ -172,38 +175,53 @@ impl GameRuntime {
     /// 시작 location은 game_projects.start_location_id, 날씨는 settings_json의 startWeatherId를
     /// 따르고, 없으면 목록의 첫 항목으로 폴백한다 (GameDefinition::start_point 참고).
     pub fn from_new_game(definition: std::sync::Arc<GameDefinition>, session_id: String, player_id: String) -> Result<Self> {
+        let caps = definition.capabilities();
         let start = definition.start_point();
 
         let start_seconds = start.start_minute.unwrap_or(0).clamp(0, 1439) * 60;
         let initial_location = match &start.location_id {
-            Some(id) => definition
-                .location(id)
-                .ok_or_else(|| anyhow::anyhow!("설정된 시작 location(start_location_id={id})을 찾을 수 없습니다"))?,
-            None => definition
-                .locations
-                .first()
-                .ok_or_else(|| anyhow::anyhow!("게임에 location이 하나도 없습니다"))?,
+            Some(id) => match definition.location(id) {
+                Some(loc) => Some(loc),
+                None if !caps.location => None,
+                None => return Err(anyhow::anyhow!("설정된 시작 location(start_location_id={id})을 찾을 수 없습니다")),
+            },
+            None => match definition.locations.first() {
+                Some(loc) => Some(loc),
+                None if !caps.location => None,
+                None => return Err(anyhow::anyhow!("게임에 location이 하나도 없습니다")),
+            },
         };
-        let zone = definition
-            .zone_of_location(&initial_location.id)
-            .ok_or_else(|| anyhow::anyhow!("시작 location이 어떤 zone에도 속해있지 않습니다"))?;
-        let map = definition
-            .map_by_id(&zone.map_id)
-            .ok_or_else(|| anyhow::anyhow!("zone이 가리키는 맵을 찾을 수 없습니다"))?;
+        let (location_id, zone_id, map_id) = if let Some(loc) = initial_location {
+            let zone = definition.zone_of_location(&loc.id);
+            let map = zone.and_then(|z| definition.map_by_id(&z.map_id));
+            if caps.map {
+                let z = zone.ok_or_else(|| anyhow::anyhow!("시작 location이 어떤 zone에도 속해있지 않습니다"))?;
+                let m = map.ok_or_else(|| anyhow::anyhow!("zone이 가리키는 맵을 찾을 수 없습니다"))?;
+                (Some(loc.id.clone()), Some(z.id.clone()), m.id.clone())
+            } else {
+                (Some(loc.id.clone()), zone.map(|z| z.id.clone()), map.map(|m| m.id.clone()).unwrap_or_default())
+            }
+        } else {
+            (None, None, String::new())
+        };
 
-        let initial_weather = match &start.weather_id {
-            Some(id) => definition
-                .weather_types
-                .iter()
-                .find(|w| &w.id == id)
-                .ok_or_else(|| anyhow::anyhow!("설정된 시작 날씨(startWeatherId={id})을 찾을 수 없습니다"))?,
-            None => definition
-                .weather_types
-                .first()
-                .ok_or_else(|| anyhow::anyhow!("게임에 날씨 타입이 하나도 없습니다"))?,
+        let weather_id = match &start.weather_id {
+            Some(id) => match definition.weather_types.iter().find(|w| &w.id == id) {
+                Some(w) => w.id.clone(),
+                None if !caps.time => String::new(),
+                None => return Err(anyhow::anyhow!("설정된 시작 날씨(startWeatherId={id})을 찾을 수 없습니다")),
+            },
+            None => match definition.weather_types.first() {
+                Some(w) => w.id.clone(),
+                None if !caps.time => String::new(),
+                None => return Err(anyhow::anyhow!("게임에 날씨 타입이 하나도 없습니다")),
+            },
         };
-        let time_period_id = crate::game::engine::resolve_time_period(&period_tuples(&definition), start_seconds)
-            .ok_or_else(|| anyhow::anyhow!("게임에 시간대가 하나도 없습니다"))?;
+        let time_period_id = match crate::game::engine::resolve_time_period(&period_tuples(&definition), start_seconds) {
+            Some(id) => id,
+            None if !caps.time => String::new(),
+            None => return Err(anyhow::anyhow!("게임에 시간대가 하나도 없습니다")),
+        };
 
         // game_state_defs의 기본값으로 flags를 채운다 (안 하면 "기본값이 0인 변수"도 키가 없어서
         // FlagGte 같은 조건과 AI에게 보여줄 현재 값이 비어버린다).
@@ -231,11 +249,11 @@ impl GameRuntime {
             parent_session_id: None,
             forked_from_seq: None,
             head_seq: 0,
-            location_id: Some(initial_location.id.clone()),
-            map_id: map.id.clone(),
-            zone_id: Some(zone.id.clone()),
+            location_id,
+            map_id,
+            zone_id,
             game_time: start_seconds,
-            weather_id: initial_weather.id.clone(),
+            weather_id,
             time_period_id,
             // 시작 씬: game_projects.start_scene_key. TODO: 씬 진입을 이벤트(SceneChanged)로 알리지 않는다
             // — 대기열/진입 경로가 정해지면 GameStarted 뒤에 같은 경로로 열도록 바꿀 것.
@@ -246,6 +264,7 @@ impl GameRuntime {
                 .and_then(|k| definition.scenes.iter().find(|s| &s.scene_key == k))
                 .map(|s| s.id.clone()),
             pending_scenes_json: serde_json::json!([]),
+            ai_choices: Vec::new(),
             active_npc_id: None,
             flags: initial_flags,
             inventory_json: serde_json::json!({}),
@@ -275,6 +294,7 @@ impl GameRuntime {
         // 에디터에서 정의가 바뀌었을 수 있다 (id 보존 저장이라도 행을 지웠으면 FK가 NULL로 만든다).
         // 사라진 위치/씬/날씨를 가리키는 세션은 여기서 안전한 값으로 되돌린다.
         repair_state(&definition, &mut state);
+        state.ai_choices = repository.load_ai_choices(session_id, state.current_scene_id.as_deref()).await?;
         // 지금 이미 참인 auto 이벤트는 "참인 상태"로 표시만 해둔다 (이어하기 직후 재발동 방지).
         systems::prime_auto_state(&definition, &mut state);
 
@@ -297,11 +317,35 @@ impl GameRuntime {
         self.state.turn_fired = false; // random 억제 플래그는 dispatch마다 새로 시작
         self.handle_command(command)?;
         let events = self.process_events();
+        // 장면·대화·위치 전환이나 선택지 실행이 일어나면 이전 AI 선택지는 더 이상 유효하지 않다
+        if events.iter().any(|e| {
+            matches!(
+                e,
+                GameEvent::SceneChanged { .. }
+                    | GameEvent::SceneExited { .. }
+                    | GameEvent::ChoiceMade { .. }
+                    | GameEvent::DialogueStarted { .. }
+                    | GameEvent::DialogueEnded { .. }
+                    | GameEvent::LocationChanged { .. }
+                    | GameEvent::GameEnded { .. }
+            )
+        }) {
+            self.state.ai_choices.clear();
+        }
         self.note_story_plan_turn(&events);
         Ok(GameResponse {
             events,
             state: self.render_state(),
         })
+    }
+
+    /// AI 응답에서 나온 선택지(<choice>)를 상태에 반영한다. 씬/대화가 모두 닫혔으면 비운다.
+    pub fn set_ai_choices(&mut self, choices: Vec<String>) {
+        if self.state.current_scene_id.is_some() || self.state.active_npc_id.is_some() {
+            self.state.ai_choices = choices;
+        } else {
+            self.state.ai_choices.clear();
+        }
     }
 
     fn emit(&mut self, event: GameEvent) {
@@ -366,7 +410,7 @@ impl GameRuntime {
                     .ok_or_else(|| AppError::validation(format!("존재하지 않는 캐릭터입니다: {game_character_id}"), None))?;
                 // 위치를 추적하는 NPC(스폰 규칙이 있는 캐릭터)는 같은 위치에 있을 때만 말을 걸 수 있다.
                 // 스폰 규칙이 없는 캐릭터는 항상 가능하다 (스폰을 안 쓰는 기존 게임이 안 깨지게).
-                let tracked = self.definition.spawn_locations.get(&game_character_id).map_or(false, |v| !v.is_empty());
+                let tracked = self.definition.spawn_locations.get(&game_character_id).is_some_and(|v| !v.is_empty());
                 if tracked {
                     let here = self.state.npc_states.get(&game_character_id).and_then(|n| n.location_id.as_deref());
                     if here.is_none() || here != self.state.location_id.as_deref() {
@@ -685,7 +729,7 @@ impl GameRuntime {
                     .state
                     .pending_scenes_json
                     .as_array()
-                    .map_or(false, |a| a.iter().any(|v| v.as_str() == Some(scene.id.as_str())));
+                    .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(scene.id.as_str())));
                 if self.state.current_scene_id.as_deref() == Some(scene.id.as_str()) || queued {
                     return Err(ActionBlocked::new("alreadyQueued", "이미 열려 있거나 대기 중인 씬입니다"));
                 }
@@ -739,7 +783,7 @@ impl GameRuntime {
             .current_scene_id
             .as_deref()
             .and_then(|id| self.definition.scene(id))
-            .map_or(false, |s| s.is_ending != Some(true) && definition::scene_flag(s, "aiContinue", true))
+            .is_some_and(|s| s.is_ending != Some(true) && definition::scene_flag(s, "aiContinue", true))
     }
 
     /// 지금 씬의 minTurns (AI가 씬을 끝낼 수 있게 되는 플레이어 입력 횟수).
@@ -885,10 +929,38 @@ impl GameRuntime {
         }
     }
 
+    /// AI가 준다고 한 아이템 (4-A-2): 이름 또는 id로 찾고, 소지품 기능이 켜져 있고 제작자가 허용(aiGivable)한 것만, 최대 max개.
+    /// 최대 수량·하나만 소지는 인벤토리 시스템이 지킨다.
+    pub fn plan_ai_items(&self, tags: &[String], max: usize) -> Vec<String> {
+        if !self.definition.capabilities().inventory {
+            return vec![];
+        }
+        let mut out: Vec<String> = Vec::new();
+        for tag in tags {
+            if out.len() >= max {
+                break;
+            }
+            let want = tag.trim();
+            let found = self
+                .definition
+                .items
+                .values()
+                .find(|i| i.id == want || i.name.trim().eq_ignore_ascii_case(want))
+                .filter(|i| crate::game::state_prompt::ai_givable(i));
+            if let Some(item) = found {
+                if !out.contains(&item.id) {
+                    out.push(item.id.clone());
+                }
+            }
+        }
+        out
+    }
+
     pub fn apply_ai_changes(
         &mut self,
         changes: Vec<(String, serde_json::Value, serde_json::Value)>,
         relations: Vec<(String, String, String, i64, i64)>,
+        items: Vec<String>,
     ) -> Vec<GameEvent> {
         self.state.turn_fired = false;
         self.queue
@@ -900,6 +972,8 @@ impl GameRuntime {
                 axis,
                 delta: new - old,
             }));
+        self.queue
+            .extend(items.into_iter().map(|item_id| GameEvent::ItemChangeRequested { item_id, delta: 1 }));
         self.process_events()
     }
 
@@ -952,7 +1026,7 @@ mod capability_tests {
         rt.definition
             .location_connections
             .iter()
-            .find(|c| c.from_id == here && c.condition.as_deref().map_or(true, |s| s.trim().is_empty()))
+            .find(|c| c.from_id == here && c.condition.as_deref().is_none_or(|s| s.trim().is_empty()))
             .map(|c| (c.to_id.clone(), c.travel_seconds))
     }
 
@@ -1004,15 +1078,64 @@ mod capability_tests {
         assert_eq!(view["capabilities"]["map"], false);
         assert_eq!(view["template"]["capabilities"]["map"], false, "템플릿 정보에도 실제 값이 나간다");
 
-        // location 이벤트는 발동할 수 없다는 진단
+        // location 이벤트는 발동할 수 없다는 경고(게임 시작 자체는 막지 않는다)
         let has_location_event = rt.definition().events.values().any(|e| e.trigger_type == "location");
         let issues = validate::validate(rt.definition());
         assert_eq!(
             has_location_event,
             issues
                 .iter()
-                .any(|i| i.severity == Severity::Error && i.message.contains("location 이벤트는 발동하지 않습니다"))
+                .any(|i| i.severity == Severity::Warning && i.message.contains("location 이벤트는 발동하지 않습니다"))
         );
+    }
+
+    /// 4-C-1: 대화 전용 템플릿 — 지도·위치·시간이 꺼진 채 새 게임을 시작하고 선택지로 진행한다 (보이지 않는 무대는 있음)
+    #[tokio::test]
+    async fn dialogue_template_starts_and_plays_without_map_or_time() {
+        let root = tempfile::tempdir().unwrap();
+        let pool = test_support::pool().await;
+        let bytes = crate::game::template::package_bytes("dialogue").expect("대화 전용 템플릿");
+        let game_id = crate::game::package::import_bytes(&pool, root.path(), bytes, None).await.expect("import");
+        let def = test_support::definition(&pool, &game_id).await;
+        assert_eq!(def.project.template_id, "dialogue");
+        let caps = def.capabilities();
+        assert!(!caps.map && !caps.location && !caps.time && caps.choices && caps.free_text);
+        let errors: Vec<_> = validate::validate(&def).into_iter().filter(|i| i.severity == Severity::Error).collect();
+        assert!(errors.is_empty(), "진단 오류 없음: {:?}", errors.iter().map(|i| &i.message).collect::<Vec<_>>());
+
+        let mut rt = GameRuntime::from_new_game(std::sync::Arc::new(def), "s".into(), "default".into()).expect("시작");
+        let render = rt.render_state();
+        assert!(
+            render.location_id.is_none() && render.map_id.is_none() && render.available_moves.is_empty(),
+            "무대는 보이지 않음"
+        );
+        let view = rt.definition().view();
+        assert_eq!(view["capabilities"]["time"], false);
+        assert_eq!(view["locations"].as_array().unwrap().len(), 0);
+
+        // 시작 씬의 선택지로 진행
+        let scene = rt.state.current_scene_id.clone().expect("시작 씬");
+        let choice = rt
+            .definition()
+            .scenes
+            .iter()
+            .find(|s| s.id == scene)
+            .and_then(|s| s.choices.as_ref().and_then(|c| c.first()))
+            .map(|c| c.id.clone())
+            .expect("선택지");
+        rt.dispatch(GameCommand::Choose { choice_id: choice }).expect("선택지 진행");
+        assert!(rt.dispatch(GameCommand::AdvanceTime { minutes: 10 }).is_err(), "시간은 꺼짐");
+
+        // 화면 바꾸기 (4-B-3): 세션 옵션의 화면만 바뀌고, 다시 열면 진행 상태가 그대로다
+        let repo = repository::SqlxGameRepository::new(&pool);
+        rt.save(&repo, &game_id).await.expect("저장");
+        let before = serde_json::to_value(&rt.state).unwrap();
+        for screen in [Some("visual-novel"), Some("chat"), None] {
+            crate::db::game::set_game_session_screen(&pool, "s", screen).await.unwrap();
+            let def = std::sync::Arc::new(test_support::definition(&pool, &game_id).await);
+            let reopened = GameRuntime::load(&repo, def, "s").await.expect("다시 열기");
+            assert_eq!(serde_json::to_value(&reopened.state).unwrap(), before, "{screen:?} 화면으로 열어도 진행이 같음");
+        }
     }
 
     #[tokio::test]
@@ -1030,6 +1153,34 @@ mod capability_tests {
         let view = rt.definition().view();
         assert_eq!(view["locations"].as_array().unwrap().len(), 0);
         assert_eq!(view["interactables"].as_array().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn ai_gives_only_items_the_author_allowed() {
+        let mut def = definition_with(serde_json::json!({})).await;
+        let mut ids: Vec<String> = def.items.keys().cloned().collect();
+        ids.sort();
+        let (allowed, other) = (ids[0].clone(), ids[1].clone());
+        let allowed_name = def.items[&allowed].name.clone();
+        def.items.get_mut(&allowed).unwrap().settings_json = serde_json::json!({ "aiGivable": true });
+        let mut rt = runtime(def);
+
+        // 이름으로도 찾고, 허용 안 된 아이템·없는 이름은 버리고, 한 응답에 하나
+        let tags = vec![other.clone(), format!(" {allowed_name} "), allowed.clone(), "없는 아이템".into()];
+        assert_eq!(rt.plan_ai_items(&tags, 1), vec![allowed.clone()]);
+        assert!(rt.plan_ai_items(std::slice::from_ref(&other), 1).is_empty(), "제작자가 허용하지 않은 아이템");
+
+        let events = rt.apply_ai_changes(vec![], vec![], vec![allowed.clone()]);
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, GameEvent::ItemAdded { item_id, quantity: 1 } if *item_id == allowed)));
+        assert_eq!(rt.state.inventory_json.get(&allowed).and_then(|v| v.as_i64()), Some(1));
+
+        // 소지품 기능이 꺼진 게임은 줄 수 없음
+        let mut off = definition_with(serde_json::json!({ "inventory": false })).await;
+        let off_id = off.items.keys().next().cloned().unwrap(); // 새로 불러온 게임이라 id가 다르다
+        off.items.get_mut(&off_id).unwrap().settings_json = serde_json::json!({ "aiGivable": true });
+        assert!(runtime(off).plan_ai_items(&[off_id], 1).is_empty());
     }
 
     #[tokio::test]
@@ -1066,7 +1217,27 @@ mod capability_tests {
             timed,
             issues
                 .iter()
-                .any(|i| i.severity == Severity::Error && i.message.contains("시간 기능이 꺼진 게임"))
+                .any(|i| i.severity == Severity::Warning && i.message.contains("시간 기능이 꺼진 게임"))
         );
+    }
+
+    #[tokio::test]
+    async fn mapless_and_timeless_game_validates_and_starts_without_dummy_stage() {
+        let mut def = definition_with(serde_json::json!({ "map": false, "location": false, "time": false })).await;
+        def.maps.clear();
+        def.zones.clear();
+        def.locations.clear();
+        def.location_connections.clear();
+        def.interactables.clear();
+        def.spawn_locations.clear();
+        def.weather_types.clear();
+        def.weather_transitions.clear();
+        def.time_periods.clear();
+        def.project.start_location_id = None;
+        def.assets.backgrounds.clear();
+        let errors: Vec<_> = validate::validate(&def).into_iter().filter(|i| i.severity == Severity::Error).collect();
+        assert!(errors.is_empty(), "꺼진 기능의 빈 테이블로 시작을 막아서는 안 됨: {errors:?}");
+        let rt = GameRuntime::from_new_game(std::sync::Arc::new(def), "s-empty".into(), "default".into()).expect("더미 무대 없이 시작");
+        assert!(rt.state.location_id.is_none() && rt.state.map_id.is_empty() && rt.state.weather_id.is_empty());
     }
 }

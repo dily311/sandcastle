@@ -3,7 +3,7 @@ import { get } from "svelte/store";
 import { _ } from "svelte-i18n";
 import { call, commands } from "$shared/ipc/client";
 import type { ContinueGameResponse, GameCommand } from "../types";
-import { getConnectionRequirement } from "../play/vn/playUtils";
+import { getConnectionRequirement } from "../play/playUtils";
 import { gameStore } from "./gameStore.svelte";
 import { reportGameError } from "../errors";
 
@@ -137,6 +137,9 @@ class RuntimeStore {
 	}
 	get currentChoices() {
 		return this.currentScene?.choices.filter((c) => this.availableChoices?.includes(c.id)) ?? [];
+	}
+	get aiChoices(): string[] {
+		return this.#store?.state.aiChoices ?? [];
 	}
 
 	get inventoryEntries() {

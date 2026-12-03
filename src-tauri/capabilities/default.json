@@ -3,7 +3,9 @@
   "identifier": "default",
   "description": "Capability for the main window",
   "windows": [
-    "main"
+    "main",
+    "messenger",
+    "chat-*"
   ],
   "permissions": [
     "core:default",
@@ -12,9 +14,6 @@
     "store:default",
     "dialog:default",
     "fs:default",
-    "clipboard-manager:default",
-    "clipboard-manager:allow-write-text",
-    "background-service:default",
     "notification:default"
   ]
 }

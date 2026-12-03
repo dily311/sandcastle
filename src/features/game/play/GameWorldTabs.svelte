@@ -53,7 +53,7 @@
 			<h4>{$_("gamePlayExtra.actionsHeading")} <span class="faint">{runtimeStore.currentLocation?.name ?? ""}</span></h4>
 			{#if !playBridge.dispatch}<p class="note">{$_("gamePlayExtra.needPlayScreen")}</p>{/if}
 		</section>
-		{#if runtimeStore.currentChoices.length}
+		{#if runtimeStore.currentChoices.length && !runtimeStore.aiChoices.length}
 			<section>
 				<h4>{$_("gamePlayExtra.choicesHeading")}</h4>
 				<div class="list">

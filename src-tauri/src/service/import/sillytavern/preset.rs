@@ -9,10 +9,15 @@ use serde_json::{json, Map, Value};
 
 use crate::models::{
     ai_service::{PromptBlocksInput, PromptPresetsInput},
+    quick_reply::{QuickReplySet, QuickReplySetInput},
     regex::{RegexScope, RegexScriptInput},
 };
 
-use super::{as_str, regex::map_regex_scripts};
+use super::{
+    as_str,
+    quick_reply::{map_qr_sets, preset_quick_replies, qr_set_to_st},
+    regex::map_regex_scripts,
+};
 
 /// ST가 실제 내용 없이 "여기에 넣어라"로 쓰는 마커 중 우리가 채우지 못하는 것
 const UNSUPPORTED_MARKERS: [&str; 2] = ["charPersonality", "scenario"];
@@ -22,6 +27,7 @@ pub struct ImportedPreset {
     pub preset: PromptPresetsInput,
     pub blocks: Vec<PromptBlocksInput>,
     pub regex: Vec<RegexScriptInput>,
+    pub quick_replies: Vec<QuickReplySetInput>,
     pub warnings: Vec<String>,
 }
 
@@ -167,6 +173,13 @@ pub fn map_preset(json: &Value, preset_id: &str, name: &str) -> ImportedPreset {
     }
 
     let regex = map_regex_scripts(&preset_regex(json), RegexScope::Preset, Some(preset_id.to_string()), &mut warnings);
+    let quick_replies = map_qr_sets(
+        &preset_quick_replies(json),
+        &format!("{name} QR"),
+        "preset",
+        Some(preset_id.to_string()),
+        &mut warnings,
+    );
 
     ImportedPreset {
         preset: PromptPresetsInput {
@@ -181,6 +194,7 @@ pub fn map_preset(json: &Value, preset_id: &str, name: &str) -> ImportedPreset {
         },
         blocks,
         regex,
+        quick_replies,
         warnings,
     }
 }
@@ -221,6 +235,15 @@ pub fn preset_to_st(
     preset: &crate::models::ai_service::PromptPresets,
     blocks: &[crate::models::ai_service::PromptBlocks],
     regex: &[crate::models::regex::RegexScript],
+) -> Value {
+    preset_to_st_with_qr(preset, blocks, regex, &[])
+}
+
+pub fn preset_to_st_with_qr(
+    preset: &crate::models::ai_service::PromptPresets,
+    blocks: &[crate::models::ai_service::PromptBlocks],
+    regex: &[crate::models::regex::RegexScript],
+    quick_replies: &[QuickReplySet],
 ) -> Value {
     let mut out = preset.compatibility_json.clone().filter(Value::is_object).unwrap_or_else(|| json!({}));
     let mut sorted: Vec<&crate::models::ai_service::PromptBlocks> = blocks.iter().collect();
@@ -277,6 +300,7 @@ pub fn preset_to_st(
         }
     }
     let scripts: Vec<Value> = regex.iter().map(super::regex::regex_to_st).collect();
+    let qrs: Vec<Value> = quick_replies.iter().map(qr_set_to_st).collect();
     let ext = obj.entry("extensions").or_insert_with(|| json!({}));
     if let Some(ext) = ext.as_object_mut() {
         if scripts.is_empty() {
@@ -284,11 +308,16 @@ pub fn preset_to_st(
         } else {
             ext.insert("regex_scripts".into(), Value::Array(scripts));
         }
+        if qrs.is_empty() {
+            ext.remove("quick_replies");
+        } else {
+            ext.insert("quick_replies".into(), Value::Array(qrs));
+        }
     }
     out
 }
 
-/// 프리셋 하나를 ST JSON으로 (DB에서 읽어서)
+/// 프리셋 하나를 ST JSON으로 (DB에서 읽어서, 프리셋 전용 정규식·빠른 답장 포함)
 pub async fn preset_st_json(db: &crate::db::conn::DbPool, preset_id: &str) -> crate::error::Result<(String, Value)> {
     let preset = crate::db::ai_service::get_prompt_preset(db, preset_id).await?;
     let blocks = crate::db::ai_service::get_prompt_blocks_by_preset(db, preset_id).await?;
@@ -297,7 +326,12 @@ pub async fn preset_st_json(db: &crate::db::conn::DbPool, preset_id: &str) -> cr
         .into_iter()
         .filter(|r| r.scope == RegexScope::Preset && r.scope_id.as_deref() == Some(preset_id))
         .collect();
-    Ok((preset.name.clone(), preset_to_st(&preset, &blocks, &regex)))
+    let qrs: Vec<QuickReplySet> = crate::db::quick_reply::get_all_quick_reply_sets(db)
+        .await?
+        .into_iter()
+        .filter(|s| s.scope == "preset" && s.scope_id.as_deref() == Some(preset_id))
+        .collect();
+    Ok((preset.name.clone(), preset_to_st_with_qr(&preset, &blocks, &regex, &qrs)))
 }
 
 /// ST 프리셋에는 연결 설정이 같이 들어 있다. 비밀번호·인증 헤더는 원본 보존용으로도 저장하지 않는다

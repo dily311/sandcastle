@@ -74,6 +74,11 @@ pub fn relative_dir(character_id: &str) -> PathBuf {
 /// 사용자가 고른 파일을 읽어 webp 원본 + 썸네일로 저장. (원본 상대 경로, 썸네일 상대 경로) 반환.
 /// 이미지 디코딩/인코딩이 무거우므로 blocking 스레드에서 부를 것.
 pub fn store_image_file(app_data_dir: &Path, character_id: &str, image_id: &str, source: &Path) -> Result<(String, String)> {
+    store_image_in(app_data_dir, &relative_dir(character_id), image_id, source)
+}
+
+/// `rel_dir`(앱 데이터 폴더 기준)에 webp 원본 + `thumb/` 썸네일로 저장. (원본 상대 경로, 썸네일 상대 경로)
+pub fn store_image_in(app_data_dir: &Path, rel_dir: &Path, image_id: &str, source: &Path) -> Result<(String, String)> {
     let meta = std::fs::metadata(source).map_err(|e| AppError::io(format!("파일을 열 수 없습니다 ({}): {e}", source.display())))?;
     if !meta.is_file() {
         return Err(AppError::validation("파일이 아닙니다", None));
@@ -89,10 +94,8 @@ pub fn store_image_file(app_data_dir: &Path, character_id: &str, image_id: &str,
         return Err(AppError::validation(format!("이미지 파일이 아닙니다: {}", source.display()), None));
     }
 
-    let rel_dir = relative_dir(character_id);
-    let abs_dir = app_data_dir.join(&rel_dir);
-    crate::sys::image::save_image_to_origin(abs_dir.clone(), image_id, &bytes)?;
-    crate::sys::image::save_image_to_thumbnail(abs_dir.join("thumb"), image_id, &bytes, THUMBNAIL_SIZE)?;
+    let abs_dir = app_data_dir.join(rel_dir);
+    crate::sys::image::save_origin_and_thumbnail(abs_dir.clone(), abs_dir.join("thumb"), image_id, &bytes, THUMBNAIL_SIZE)?;
 
     let rel = |p: PathBuf| p.to_string_lossy().replace('\\', "/");
     Ok((
@@ -104,14 +107,34 @@ pub fn store_image_file(app_data_dir: &Path, character_id: &str, image_id: &str,
 /// 여러 이미지를 캐릭터에 추가. 하나가 실패하면 거기서 멈추고, 앞서 추가된 것은 남긴다.
 /// 이미지 변환은 blocking 스레드에서 한다.
 pub async fn add_images(db: &DbPool, app_data_dir: &Path, character_id: &str, paths: &[PathBuf]) -> Result<Vec<CharacterImage>> {
+    add_images_with_progress(db, app_data_dir, character_id, paths, &|_, _| {}).await
+}
+
+pub async fn add_images_with_progress(
+    db: &DbPool,
+    app_data_dir: &Path,
+    character_id: &str,
+    paths: &[PathBuf],
+    progress: &(dyn Fn(u32, u32) + Send + Sync),
+) -> Result<Vec<CharacterImage>> {
     let with_folder: Vec<(PathBuf, String)> = paths.iter().map(|p| (p.clone(), String::new())).collect();
-    add_images_in(db, app_data_dir, character_id, &with_folder).await
+    add_images_in_with_progress(db, app_data_dir, character_id, &with_folder, progress).await
 }
 
 /// 판 폴더와 함께 넣기 (ZIP의 하위 폴더 `v1/smile.png` → 판 `v1`, 5-E-21)
 pub async fn add_images_in(db: &DbPool, app_data_dir: &Path, character_id: &str, paths: &[(PathBuf, String)]) -> Result<Vec<CharacterImage>> {
+    add_images_in_with_progress(db, app_data_dir, character_id, paths, &|_, _| {}).await
+}
+
+pub async fn add_images_in_with_progress(
+    db: &DbPool,
+    app_data_dir: &Path,
+    character_id: &str,
+    paths: &[(PathBuf, String)],
+    progress: &(dyn Fn(u32, u32) + Send + Sync),
+) -> Result<Vec<CharacterImage>> {
     let items: Vec<(PathBuf, String, Option<String>)> = paths.iter().map(|(p, f)| (p.clone(), f.clone(), None)).collect();
-    add_images_keyed(db, app_data_dir, character_id, &items).await
+    add_images_keyed_with_progress(db, app_data_dir, character_id, &items, progress).await
 }
 
 /// 키를 직접 정해 넣기 (None이면 파일 이름). 게임 → 캐릭터 복사에서 NPC 스탠딩을 `이름_감정` 키로 (5-F-3)
@@ -121,11 +144,25 @@ pub async fn add_images_keyed(
     character_id: &str,
     items: &[(PathBuf, String, Option<String>)],
 ) -> Result<Vec<CharacterImage>> {
+    add_images_keyed_with_progress(db, app_data_dir, character_id, items, &|_, _| {}).await
+}
+
+pub async fn add_images_keyed_with_progress(
+    db: &DbPool,
+    app_data_dir: &Path,
+    character_id: &str,
+    items: &[(PathBuf, String, Option<String>)],
+    progress: &(dyn Fn(u32, u32) + Send + Sync),
+) -> Result<Vec<CharacterImage>> {
     if !db::conversation::char_exists(db, character_id).await? {
         return Err(AppError::not_found("존재하지 않는 캐릭터입니다"));
     }
+    let total = items.len() as u32;
+    if total > 1 {
+        progress(0, total);
+    }
     let mut added = vec![];
-    for (source, folder, given) in items {
+    for (idx, (source, folder, given)) in items.iter().enumerate() {
         // 같은 키(파일 이름)가 이미 있으면 그 이미지를 새 파일로 덮어쓴다 (id·키·순서 유지)
         let key = normalize_key(&given.clone().unwrap_or_else(|| key_from_path(source))).unwrap_or_else(|_| "image".to_string());
         let existing: Option<(String, i64, bool, i64)> =
@@ -165,6 +202,9 @@ pub async fn add_images_keyed(
                 folder: folder.clone(),
             };
             added.push(CharacterImage::from_row(row, app_data_dir));
+            if total > 1 {
+                progress((idx + 1) as u32, total);
+            }
             continue;
         }
         let row = CharacterImageRow {
@@ -184,6 +224,9 @@ pub async fn add_images_keyed(
             return Err(e.into());
         }
         added.push(CharacterImage::from_row(row, app_data_dir));
+        if total > 1 {
+            progress((idx + 1) as u32, total);
+        }
     }
     Ok(added)
 }
@@ -410,7 +453,7 @@ mod tests {
         assert!(extract_zip_images(&zip, &out).is_err());
         assert!(!out.exists(), "거절하면 아무것도 풀지 않음");
         // 딱 한도면 통과 (내용은 그림이 아니어도 파일은 풀림)
-        let ok = zip_with(&dir, &names[..MAX_ZIP_IMAGES].to_vec());
+        let ok = zip_with(&dir, &names[..MAX_ZIP_IMAGES]);
         assert_eq!(extract_zip_images(&ok, &out).unwrap().len(), MAX_ZIP_IMAGES);
         std::fs::remove_dir_all(dir).ok();
     }

@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import { AudioLines, ChevronLeft, ChevronRight, ChevronsRight, Clock, Copy, DoorOpen, EyeOff, ImagePlus, Languages, LogOut, MapPin, Maximize2, MessageCircle, Minimize2, Pencil, Play, RefreshCw, ScrollText, Search, Send, Square, Volume2, VolumeX } from "@lucide/svelte";
-	import type { PlayAction } from "./playUtils";
+	import type { PlayAction } from "../playUtils";
 	import { HtmlView } from "$shared/ui";
 	import { wholeHtmlBlock } from "$shared/html/blocks";
 	import type { Choice, StageLine } from "$features/game/types";
-	import { isNarration } from "./playUtils";
+	import { isNarration } from "../playUtils";
 
 	// 화면 아래 대사창: 대사 읽기 → 다 읽으면 선택지 / 대화 입력
 	type Props = {
@@ -190,6 +190,13 @@
 		{:else if p.isLoading}
 			<p class="idle">{$_("gameUi.loadingScene")}</p>
 		{/if}
+		{#if p.sendError && !p.scriptFinished}
+			<p class="send-err" role="alert">
+				<span>{$_("gameUi.sendErrPrefix", { values: { msg: p.sendError } })}</span>
+				{#if p.onRetry}<button class="g-btn" type="button" disabled={p.isLoading} onclick={p.onRetry}><RefreshCw />{$_("gameUi.retryBtn")}</button>{/if}
+				<button class="g-icon" type="button" aria-label={$_("gameUi.dismissErrAria")} onclick={p.onDismissError}>×</button>
+			</p>
+		{/if}
 
 		{#if p.lineCount > 0 || p.canStopTalk || p.canEndScene}
 			<div class="foot">
@@ -255,7 +262,12 @@
 		display: flex;
 		align-items: center;
 		gap: 2px;
-		padding: 0 6px;
+		padding: 3px 8px;
+		border-radius: 10px;
+		background: color-mix(in oklab, var(--game-panel-bg, rgb(15 23 42 / 0.86)) 90%, transparent);
+		border: 1px solid var(--game-border, rgb(255 255 255 / 0.16));
+		backdrop-filter: blur(8px);
+		box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
 	}
 	.gap {
 		flex: 1;
@@ -426,7 +438,6 @@
 		flex-direction: column;
 		gap: 6px;
 	}
-	.choices + .choices,
 	.send-err {
 		display: flex;
 		align-items: center;

@@ -173,7 +173,7 @@ impl StageResolver for DefResolver<'_> {
 
     fn is_player_name(&self, name: &str) -> bool {
         let n = name.trim().to_lowercase();
-        matches!(n.as_str(), "나" | "player" | "플레이어") || self.player_name.as_deref().map_or(false, |p| p.trim().to_lowercase() == n)
+        matches!(n.as_str(), "나" | "player" | "플레이어") || self.player_name.as_deref().is_some_and(|p| p.trim().to_lowercase() == n)
     }
 
     fn bgm(&mut self, mood: &str) -> Option<AssetRef> {

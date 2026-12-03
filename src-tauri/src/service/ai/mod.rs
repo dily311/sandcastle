@@ -20,4 +20,6 @@ pub mod structured;
 #[cfg(test)]
 mod ai_service_tests;
 
-pub use ai_service::{AiExtResponse, AiRequest, AiResponse, AiService, EmbedInput, EmbedOutput, StructuredRequest, StructuredResponse};
+pub use ai_service::{
+    is_keyless_local_profile, AiExtResponse, AiRequest, AiResponse, AiService, EmbedInput, EmbedOutput, StructuredRequest, StructuredResponse,
+};

@@ -28,10 +28,9 @@ vi.mock("$features/character/library.svelte", () => ({
 		refresh: vi.fn(),
 	},
 }));
-const saveSet = vi.fn(async (_i: unknown) => {});
+const toggleSet = vi.fn(async (_id: string, _on: boolean) => {});
 vi.mock("./quickReply.svelte", () => ({
-	quickReplies: { loaded: true, load: vi.fn(), save: (i: unknown) => saveSet(i), sets: [{ id: "s1", name: "지.시", enabled: true, items: [{ label: "인사", message: "/echo 안녕" }] }] },
-	toInput: (s: unknown) => s,
+	quickReplies: { loaded: true, load: vi.fn(), toggle: (id: string, on: boolean) => toggleSet(id, on), sets: [{ id: "s1", name: "지.시", enabled: true, items: [{ label: "인사", message: "/echo 안녕" }] }] },
 }));
 vi.mock("$shared/stores/plugins.svelte", () => ({ plugins: { on: () => false } }));
 
@@ -116,9 +115,10 @@ describe("슬래시 커맨드 앱 연결", () => {
 		expect((await runScript("/preset 기본 배치", env)).pipe).toBe("기본 배치");
 		await expect(runScript("/persona 없는사람", env)).rejects.toThrow("찾지 못함");
 		await runScript("/qr-set-off 지.시", env);
-		expect(saveSet).toHaveBeenLastCalledWith(expect.objectContaining({ id: "s1", enabled: false }));
-		await runScript("/qr-chat-set-off 지.시", env);
-		expect(patchMeta).toHaveBeenLastCalledWith("c", { quickReplyOff: ["s1"] });
+		expect(toggleSet).toHaveBeenLastCalledWith("s1", false);
+		// 대화별 끄기는 없음 — 세트 자체를 켬
+		await runScript("/qr-chat-set-on 지.시", env);
+		expect(toggleSet).toHaveBeenLastCalledWith("s1", true);
 		await expect(runScript("/impersonate", env)).rejects.toThrow("대필 플러그인");
 	});
 });

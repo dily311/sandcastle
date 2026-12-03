@@ -207,7 +207,7 @@ pub async fn run(
                         None,
                     ));
                 }
-                sqlx::query("INSERT OR REPLACE INTO vectors (model_key, text_hash, dim, vector) VALUES (?, ?, ?, ?)")
+                sqlx::query("INSERT OR REPLACE INTO vectors (model_key, role, text_hash, dim, vector) VALUES (?, 'doc', ?, ?, ?)")
                     .bind(&key)
                     .bind(&p.text_hash)
                     .bind(v.len() as i64)

@@ -52,9 +52,12 @@ mod character_test {
 
         let exists = conversation::char_exists(&pool, &char.id).await?;
         assert!(exists);
+        assert!(!conversation::char_exists(&pool, "missing-char-id").await?);
+        assert!(!conversation::persona_exists(&pool, "missing-persona-id").await?);
 
         let delete = conversation::delete_character(&pool, &char.id).await?;
         assert!(delete);
+        assert!(!conversation::char_exists(&pool, &char.id).await?);
         Ok(())
     }
 }
@@ -127,7 +130,7 @@ mod game_asset_test {
             settings_json: serde_json::Value::default(),
         };
 
-        crate::sandcastle_lib::db::game::upsert_game_character(&pool, "game_1".into(), game_character_input).await?;
+        crate::sandcastle_lib::db::game::upsert_game_character(&pool, "game_1", game_character_input).await?;
         Ok(())
     }
 
@@ -166,8 +169,7 @@ mod game_asset_test {
                 serde_json::from_str::<serde_json::Value>(r#"{"volume": 1.0, "loop": true}"#)
                     .ok()
                     .unwrap_or_default(),
-            )
-            .into(),
+            ),
         };
 
         // Upsert 테스트
@@ -284,7 +286,7 @@ mod game_asset_test {
             settings_json: serde_json::Value::default(),
         };
 
-        crate::sandcastle_lib::db::game::upsert_game_character(&pool, "game_1".into(), game_character_input).await?;
+        crate::sandcastle_lib::db::game::upsert_game_character(&pool, "game_1", game_character_input).await?;
         let base_input = GameAssetsInput {
             id: Some("asset_1".into()),
             game_id: "game_1".into(),
@@ -352,7 +354,7 @@ mod game_asset_test {
             settings_json: serde_json::Value::default(),
         };
 
-        crate::sandcastle_lib::db::game::upsert_game_character(&pool, "game_1".into(), game_character_input).await?;
+        crate::sandcastle_lib::db::game::upsert_game_character(&pool, "game_1", game_character_input).await?;
 
         let base_input = GameAssetsInput {
             id: Some("cg_asset_1".into()),

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { cn } from "$/lib/utils/cn";
 	import type { Snippet } from "svelte";
 	import type { HTMLInputAttributes } from "svelte/elements";
 
@@ -12,7 +13,7 @@
 	let { value = $bindable(), invalid = false, leading, trailing, class: className = "", ...rest }: Props = $props();
 </script>
 
-<div class="input {className}" class:invalid class:has-leading={!!leading}>
+<div class={cn("input", className)} class:invalid class:has-leading={!!leading}>
 	{#if leading}<span class="adorn">{@render leading()}</span>{/if}
 	<input bind:value aria-invalid={invalid || undefined} {...rest} />
 	{#if trailing}<span class="adorn">{@render trailing()}</span>{/if}
@@ -23,6 +24,8 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
+		min-width: 0;
+		max-width: 100%;
 		height: var(--control-md);
 		padding: 0 var(--space-3);
 		background: var(--surface);

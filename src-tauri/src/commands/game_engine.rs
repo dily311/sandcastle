@@ -8,15 +8,12 @@
 //! ⚠ AppState에 active_runtime: tokio::sync::Mutex<Option<GameRuntime>>가 필요하다.
 //! std Mutex가 아닌 이유: "락 잡고 → dispatch → 저장(async)"을 한 번에 원자적으로 하려면
 //! 가드를 .await 너머로 들고 갈 수 있어야 한다.
-use crate::db::game::{
-    get_all_game_conversations, get_all_game_player_sessions, get_all_game_save, get_game_journal_lookup, get_game_messages_lookup, get_game_player_sessions,
-    get_game_save, upsert_game_save,
-};
+use crate::db::game::{get_all_game_conversations, get_all_game_player_sessions, get_all_game_save, get_game_player_sessions, get_game_save, upsert_game_save};
 use crate::error::AppError;
 use crate::game::guard::{check_slot, current_game_id};
 use crate::game::runtime::{GameCommand, GameRepository, GameResponse, GameRuntime, SqlxGameRepository};
 use crate::game::transcript::{self, ContinueGameResponse, TranscriptPage};
-use crate::models::game::{GameConversations, GameJournal, GameMessages, GamePlayerSessions, GameSave, GameSaveInput};
+use crate::models::game::{GamePlayerSessions, GameSave, GameSaveInput};
 use crate::models::settings::AppSetting;
 use crate::state::AppState;
 use crate::sys::settings::SettingsState;
@@ -57,16 +54,6 @@ pub async fn start_new_game(state: State<'_, AppState>, settings: State<'_, Sett
     };
     *state.active_runtime.lock().await = Some(runtime);
     Ok(response)
-}
-
-/// 화면에 그릴 정적 데이터(맵/위치/캐릭터/씬/변수 정의 등)를 돌려준다. 플레이 중에만 부를 수 있고,
-/// 이미 메모리에 있는 정의에서 만들어서 DB를 안 읽는다. 어떤 필드를 주고/안 주는지는 runtime/view.rs 참고.
-/// 현재 값(위치, 시간, 변수 값 등)은 RenderState에 있다.
-#[tauri::command]
-#[specta::specta]
-pub fn get_game_view(state: State<'_, AppState>) -> Result<serde_json::Value, AppError> {
-    // 플레이를 시작하기 전에도 부를 수 있다 (open_game의 응답에도 같은 값이 들어 있다).
-    Ok(crate::game::guard::current_definition(&state)?.view())
 }
 
 /// 게임 정의의 일관성 검사 결과 (Error/Warning). 임포트 직후나 편집기에서 보여주기 위한 것.
@@ -227,45 +214,6 @@ pub async fn load_save(state: State<'_, AppState>, session_id: String, slot: i64
     open_session(&state, &game_id, &target, history_limit(option_history_limit)).await
 }
 
-/// 일지 읽기 전용 재생용: 세션의 [from_seq, to_seq] 구간. AI를 다시 호출하지 않는다.
-#[tauri::command]
-#[specta::specta]
-pub async fn read_journal(state: State<'_, AppState>, session_id: String, from_seq: Option<u32>, to_seq: u32) -> Result<Vec<GameJournal>, AppError> {
-    const MAX_RANGE: u32 = 1000; // 한 번에 읽는 양 상한 (큰 세션을 통째로 끌어오지 않게)
-    let game_id = current_game_id(&state)?;
-    owned_session(&state, &game_id, &session_id).await?;
-    if to_seq.saturating_sub(from_seq.unwrap_or(0)) > MAX_RANGE {
-        return Err(AppError::validation(format!("한 번에 {MAX_RANGE}개까지만 읽을 수 있습니다"), None));
-    }
-    Ok(get_game_journal_lookup(&state.db, &session_id, from_seq, to_seq).await?)
-}
-
-/// 세션의 대화 목록 (다시 보기에서 메시지를 읽을 대화를 고르기 위함).
-#[tauri::command]
-#[specta::specta]
-pub async fn read_conversations(state: State<'_, AppState>, session_id: String) -> Result<Vec<GameConversations>, AppError> {
-    let game_id = current_game_id(&state)?;
-    owned_session(&state, &game_id, &session_id).await?;
-    let all = get_all_game_conversations(&state.db, &game_id).await?;
-    Ok(all.into_iter().filter(|c| c.session_id == session_id).collect())
-}
-
-/// 대화의 [from_seq, to_seq] 구간 메시지. meta에는 그때 나온 선택지와 적용된 변수 변경이 들어 있다.
-#[tauri::command]
-#[specta::specta]
-pub async fn read_messages(state: State<'_, AppState>, conversation_id: String, from_seq: Option<u32>, to_seq: u32) -> Result<Vec<GameMessages>, AppError> {
-    const MAX_RANGE: u32 = 1000;
-    let game_id = current_game_id(&state)?;
-    let all = get_all_game_conversations(&state.db, &game_id).await?;
-    if !all.iter().any(|c| c.id == conversation_id) {
-        return Err(AppError::not_found("이 게임의 대화가 아닙니다"));
-    }
-    if to_seq.saturating_sub(from_seq.unwrap_or(0)) > MAX_RANGE {
-        return Err(AppError::validation(format!("한 번에 {MAX_RANGE}개까지만 읽을 수 있습니다"), None));
-    }
-    Ok(get_game_messages_lookup(&state.db, &conversation_id, from_seq, to_seq).await?)
-}
-
 /// 게임 엔진에 커맨드 하나를 보낸다. iframe SDK의 game.move() 등이 여기로 온다.
 #[tauri::command]
 #[specta::specta]
@@ -319,23 +267,6 @@ pub async fn save_write(state: State<'_, AppState>, slot: i64, data: serde_json:
     Ok(())
 }
 
-/// 현재 세션의 slot 책갈피에서 게임이 저장해둔 custom 데이터만 돌려준다 (engine 상태는 노출 안 함).
-#[tauri::command]
-#[specta::specta]
-pub async fn save_read(state: State<'_, AppState>, slot: i64) -> Result<Option<serde_json::Value>, AppError> {
-    check_slot(slot)?;
-    let session_id = {
-        let guard = state.active_runtime.lock().await;
-        guard.as_ref().ok_or_else(AppError::game_no_session)?.state().session_id.clone()
-    };
-    let save: GameSave = match get_game_save(&state.db, &session_id, slot).await {
-        Ok(s) => s,
-        Err(sqlx::Error::RowNotFound) => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    Ok(save.state_snapshot.get("custom").cloned())
-}
-
 /// 이 게임의 모든 책갈피(여러 세션에 걸쳐). 책갈피 화면용.
 #[tauri::command]
 #[specta::specta]
@@ -356,10 +287,11 @@ pub async fn npc_say(
     input: String,
     on_event: Channel<crate::models::ai_service::StreamPayload>,
 ) -> Result<crate::game::npc::NpcReply, AppError> {
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::GAME)?;
     // on_event: 기다리는 동안 보여줄 미리보기(태그를 걸러낸 글). 최종 대사·연출은 반환값
     let notify_app = app.clone();
     let out = crate::game::npc::say(app, &state, &settings, character_id, input, Some(on_event)).await?;
-    crate::service::notify::task_done(&notify_app, "게임 대화", "캐릭터 응답이 도착함");
+    crate::service::notify::notify_kind(&notify_app, crate::service::notify::NotifyKind::Reply, "게임 대화", "캐릭터 응답이 도착함");
     Ok(out)
 }
 
@@ -375,9 +307,10 @@ pub async fn scene_say(
     input: String,
     on_event: Channel<crate::models::ai_service::StreamPayload>,
 ) -> Result<crate::game::npc::NpcReply, AppError> {
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::GAME)?;
     let notify_app = app.clone();
     let out = crate::game::npc::scene_say(app, &state, &settings, input, Some(on_event)).await?;
-    crate::service::notify::task_done(&notify_app, "장면 진행", "장면 응답이 도착함");
+    crate::service::notify::notify_kind(&notify_app, crate::service::notify::NotifyKind::Reply, "장면 진행", "장면 응답이 도착함");
     Ok(out)
 }
 
@@ -392,6 +325,8 @@ pub struct GameSessionOptions {
     pub prompt_preset_id: Option<String>,
     /// 이 플레이의 모델 (None = API의 기본 모델, ADR-020)
     pub model: Option<String>,
+    /// 이 플레이의 화면 id (None = 템플릿의 기본 화면, 4-B-3)
+    pub screen: Option<String>,
     pub player_id: String,
 }
 
@@ -402,12 +337,23 @@ pub async fn get_game_session_options(state: State<'_, AppState>, session_id: St
     let session = get_game_player_sessions(&state.db, &session_id).await?;
     let (api_profile_id, prompt_preset_id) = crate::db::game::get_game_session_options(&state.db, &session_id).await?;
     let model = crate::db::game::get_game_session_model(&state.db, &session_id).await?;
+    let screen = crate::db::game::get_game_session_screen(&state.db, &session_id).await?;
     Ok(GameSessionOptions {
         api_profile_id,
         prompt_preset_id,
         model,
+        screen,
         player_id: session.player_id,
     })
+}
+
+/// 이 플레이를 그릴 화면 고르기 (4-B-3). 화면만 바뀌고 게임 데이터·진행 상태는 그대로. 빈 값 = 템플릿의 기본 화면
+#[tauri::command]
+#[specta::specta]
+pub async fn set_game_session_screen(state: State<'_, AppState>, session_id: String, screen: Option<String>) -> Result<(), AppError> {
+    get_game_player_sessions(&state.db, &session_id).await?;
+    crate::db::game::set_game_session_screen(&state.db, &session_id, screen.as_deref()).await?;
+    Ok(())
 }
 
 /// 세션의 AI 설정·플레이어 페르소나 바꾸기. 비운 값은 앱 기본값.
@@ -449,19 +395,48 @@ pub async fn game_context_usage(
     session_id: String,
 ) -> Result<crate::commands::chat::ContextUsage, AppError> {
     use crate::service::{
-        chat::chat_manager::{count_prompt_usage, current_conv_request, LAST_GAME_PROMPT},
+        chat::chat_manager::{compute_prompt_cache_diag, count_prompt_usage, current_conv_request, post_chat_sources, LAST_GAME_PROMPT},
         prompt::prompt_manager::{chat_options_from, context_limit_from, PromptManager, DEFAULT_CONTEXT_LIMIT as CONTEXT_LIMIT},
     };
-    let (_, preset) = crate::db::game::get_game_session_options(&state.db, &session_id).await?;
-    let fallback = current_conv_request(&settings).map(|r| r.preset_id).unwrap_or_default();
+    let (api_id, preset) = crate::db::game::get_game_session_options(&state.db, &session_id).await?;
+    let fallback_req = current_conv_request(&settings).ok();
+    let fallback = fallback_req.as_ref().map(|r| r.preset_id.clone()).unwrap_or_default();
+    let active_api_id = api_id
+        .filter(|s| !s.is_empty())
+        .or_else(|| fallback_req.as_ref().map(|r| r.api_profile_id.clone()).filter(|s| !s.is_empty()));
+    let active_api = match active_api_id.as_deref() {
+        Some(id) => crate::db::ai_service::get_api_profile(&state.db, id).await.ok(),
+        None => None,
+    };
     let preset_id = preset.filter(|s| !s.is_empty()).or(Some(fallback).filter(|s| !s.is_empty()));
     let loaded = PromptManager::load_preset(&state.db, preset_id.as_deref())
         .await
         .map_err(|e| AppError::internal(e.to_string()))?;
     let limit = loaded.as_ref().and_then(|p| context_limit_from(&p.preset)).unwrap_or(CONTEXT_LIMIT);
     let reserved = loaded.as_ref().and_then(|p| chat_options_from(&p.preset).max_tokens).unwrap_or(0);
-    let prompt = LAST_GAME_PROMPT.lock().ok().and_then(|m| m.get(&session_id).cloned());
-    let (system, history, history_count) = prompt.as_ref().map_or((0, 0, 0), count_prompt_usage);
+    let last_entry = LAST_GAME_PROMPT.lock().ok().and_then(|m| m.get(&session_id).cloned());
+    let prompt = last_entry.as_ref().map(|e| &e.prompt);
+    let (system, history, history_count) = prompt.map_or((0, 0, 0), count_prompt_usage);
+    let post_chat = post_chat_sources(loaded.as_ref());
+    let cache = last_entry.as_ref().map(|e| {
+        let (stable_prefix_tokens, mid_chat_injection) = compute_prompt_cache_diag(&e.prompt, false, &post_chat);
+        crate::commands::chat::ContextCacheDiag {
+            stable_prefix_tokens,
+            history_truncated: false,
+            mid_chat_injection,
+            has_volatile_time_macro: false,
+            has_dynamic_wi_before_chat: false,
+            has_vars_in_system: false,
+            last_cached_tokens: e.cached_tokens,
+            last_model: Some(e.model.clone()).filter(|m| !m.is_empty()),
+            // 게임은 마지막으로 보낸 프롬프트만 알아서 시간·앞부분 비교는 하지 않는다
+            last_response_at: None,
+            prefix_changed: false,
+            had_earlier_hit: false,
+            memory_static_changed: false,
+            memory_cache_break_reason: None,
+        }
+    });
     Ok(crate::commands::chat::ContextUsage {
         used: prompt.map(|_| system + history),
         system,
@@ -471,11 +446,15 @@ pub async fn game_context_usage(
         reserved,
         preset_name: loaded.as_ref().map(|p| p.preset.name.clone()),
         preset_id,
+        api_format: active_api.as_ref().map(|p| p.format_type.clone()),
+        base_url: active_api.as_ref().map(|p| p.base_url.clone()),
         // 게임 대사에는 플러그인 프롬프트 훅을 쓰지 않는다
         plugins: vec![],
         // 자동 회상은 채팅에서만 (게임 대사에는 쓰지 않음)
         memory_recall: None,
+        memory_graph_recall: None,
         summary: None,
+        cache,
     })
 }
 
@@ -497,7 +476,7 @@ pub async fn regenerate_game_reply(
 ) -> Result<crate::game::npc::NpcReply, AppError> {
     let notify_app = app.clone();
     let out = crate::game::npc::regenerate_reply(app, &state, &settings, message_id).await?;
-    crate::service::notify::task_done(&notify_app, "게임 응답", "다시 생성된 응답이 도착함");
+    crate::service::notify::notify_kind(&notify_app, crate::service::notify::NotifyKind::Reply, "게임 응답", "다시 생성된 응답이 도착함");
     Ok(out)
 }
 
@@ -516,13 +495,14 @@ pub async fn refresh_story_plan(
 ) -> Result<Option<crate::game::story_plan::StoryPlanRecord>, AppError> {
     use tauri::Manager;
     let game_id = current_game_id(&state)?;
-    let profile_id = settings
-        .0
-        .lock()
-        .map_err(|_| AppError::internal("settings lock poisoned"))?
-        .selected_api_profile
-        .clone()
-        .unwrap_or_default();
+    // 각본가는 앱의 API·모델로 부른다 (모델이 비면 기본 모델이 빈 프로필에서 404)
+    let (profile_id, model) = {
+        let s = settings.0.lock().map_err(|_| AppError::internal("settings lock poisoned"))?;
+        (
+            s.selected_api_profile.clone().unwrap_or_default(),
+            s.selected_model.clone().filter(|m| !m.trim().is_empty()),
+        )
+    };
     let ai = app
         .try_state::<std::sync::Arc<crate::service::ai::AiService>>()
         .ok_or_else(|| AppError::internal("AiService가 초기화되지 않았습니다"))?
@@ -538,7 +518,7 @@ pub async fn refresh_story_plan(
     )
     .owner_ref(&game_id);
     let tasks = tasks.inner().clone();
-    let out = crate::game::story_plan::refresh(state.inner(), &game_id, profile_id, force.unwrap_or(false), |request| async move {
+    let out = crate::game::story_plan::refresh(state.inner(), &game_id, profile_id, model, force.unwrap_or(false), |request| async move {
         tasks.run_inline(job, |_| async move { Ok(ai.generate_once(request).await?.content) }).await
     })
     .await?;

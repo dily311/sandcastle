@@ -13,11 +13,18 @@ use crate::{
     error::{AppError, Result},
     models::{
         conversation::{CharacterInput, WorldInfoBookInput, WorldInfoEntryInput},
+        quick_reply::QuickReplySetInput,
         regex::{RegexScope, RegexScriptInput},
     },
 };
 
-use super::{as_str, regex::map_regex_scripts, str_list, worldinfo::map_entries};
+use super::{
+    as_str,
+    quick_reply::{card_quick_replies, map_qr_sets},
+    regex::map_regex_scripts,
+    str_list,
+    worldinfo::map_entries,
+};
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
@@ -105,6 +112,8 @@ pub struct ImportedCharacter {
     pub book: Option<(WorldInfoBookInput, Vec<WorldInfoEntryInput>)>,
     /// scope_id(캐릭터 id)는 저장할 때 채운다.
     pub regex: Vec<RegexScriptInput>,
+    /// 캐릭터에 묶인 빠른 답장 세트 (`scope_id`는 저장할 때 채운다).
+    pub quick_replies: Vec<QuickReplySetInput>,
     pub warnings: Vec<String>,
 }
 
@@ -160,6 +169,13 @@ pub fn map_card(card: &Value) -> Result<ImportedCharacter> {
     };
 
     let regex = map_regex_scripts(&data["extensions"]["regex_scripts"], RegexScope::Character, None, &mut warnings);
+    let quick_replies = map_qr_sets(&card_quick_replies(data), &format!("{name} QR"), "character", None, &mut warnings);
+    let fav_val = |v: &Value| match v {
+        Value::Bool(b) => *b,
+        Value::String(s) => s.eq_ignore_ascii_case("true"),
+        _ => false,
+    };
+    let favorite = fav_val(&data["fav"]) || fav_val(&card["fav"]) || fav_val(&data["extensions"]["fav"]);
 
     Ok(ImportedCharacter {
         character: CharacterInput {
@@ -178,10 +194,11 @@ pub fn map_card(card: &Value) -> Result<ImportedCharacter> {
             category: None,
             default_persona_id: None,
             default_prompt_preset_id: None,
-            favorite: false,
+            favorite,
         },
         book,
         regex,
+        quick_replies,
         warnings,
     })
 }

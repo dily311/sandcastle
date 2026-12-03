@@ -114,6 +114,7 @@ pub enum SillyTavernKind {
     Character,
     Preset,
     Regex,
+    QuickReply,
     WorldInfo,
     Chat,
 }
@@ -153,6 +154,7 @@ pub enum SillyTavernImport {
         character: Character,
         world_info_book_id: Option<String>,
         regex_count: usize,
+        quick_reply_count: usize,
         warnings: Vec<String>,
     },
     #[serde(rename_all = "camelCase")]
@@ -161,10 +163,16 @@ pub enum SillyTavernImport {
         name: String,
         block_count: usize,
         regex_count: usize,
+        quick_reply_count: usize,
         warnings: Vec<String>,
     },
     #[serde(rename_all = "camelCase")]
     Regex { scripts: Vec<RegexScript>, warnings: Vec<String> },
+    #[serde(rename_all = "camelCase")]
+    QuickReply {
+        sets: Vec<crate::models::quick_reply::QuickReplySet>,
+        warnings: Vec<String>,
+    },
     #[serde(rename_all = "camelCase")]
     WorldInfo {
         book: WorldInfoBook,
@@ -197,13 +205,20 @@ pub fn detect(bytes: &[u8]) -> Result<(SillyTavernKind, Value)> {
         SillyTavernKind::Character
     } else if has("prompts") || has("prompt_order") {
         SillyTavernKind::Preset
-    } else if has("findRegex") || json.as_array().is_some_and(|a| a.iter().any(|v| v.get("findRegex").is_some())) {
+    } else if has("findRegex") || json.as_array().is_some_and(|a| !a.is_empty() && a.iter().any(|v| v.get("findRegex").is_some())) {
         SillyTavernKind::Regex
+    } else if json.get("qrList").is_some_and(Value::is_array)
+        || quick_reply::is_single_qr(&json)
+        || json
+            .as_array()
+            .is_some_and(|a| !a.is_empty() && a.iter().all(|v| v.get("qrList").is_some_and(Value::is_array) || quick_reply::is_single_qr(v)))
+    {
+        SillyTavernKind::QuickReply
     } else if has("entries") {
         SillyTavernKind::WorldInfo
     } else {
         return Err(AppError::validation(
-            "SillyTavern 캐릭터 카드·프리셋·정규식·월드인포 중 어느 것도 아닙니다",
+            "SillyTavern 캐릭터 카드·프리셋·정규식·빠른 답장·월드인포 중 어느 것도 아닙니다",
             None,
         ));
     };
@@ -244,6 +259,7 @@ pub async fn import_file_with(db: &DbPool, app_data_dir: &Path, path: &Path, opt
         }
         SillyTavernKind::Preset => import_preset(db, &json, &file_name).await,
         SillyTavernKind::Regex => import_regex(db, &json, options.preset_id).await,
+        SillyTavernKind::QuickReply => import_quick_reply(db, &json, &file_name, options.character_id, options.preset_id).await,
         SillyTavernKind::WorldInfo => import_worldinfo(db, &json, &file_name, options.progress.as_deref()).await,
         SillyTavernKind::Chat => import_chat(db, &bytes, &file_name, options.character_id, options.progress.as_deref()).await,
     }
@@ -445,13 +461,20 @@ async fn import_character(
             r.scope_id = Some(character.id.clone());
         }
         let saved = save_regex(&mut tx, regex, &mut imported.warnings).await?;
+        let mut qr_count = 0usize;
+        for mut q in imported.quick_replies {
+            q.scope = "character".into();
+            q.scope_id = Some(character.id.clone());
+            db::quick_reply::upsert_quick_reply_set(&mut *tx, &q).await?;
+            qr_count += 1;
+        }
         tx.commit().await?;
-        Ok((character, book_id, saved.len()))
+        Ok((character, book_id, saved.len(), qr_count))
     }
     .await;
 
     match result {
-        Ok((mut character, world_info_book_id, regex_count)) => {
+        Ok((mut character, world_info_book_id, regex_count, quick_reply_count)) => {
             if let Some(id) = &world_info_book_id {
                 character.world_info_ids = vec![id.clone()];
             }
@@ -459,6 +482,7 @@ async fn import_character(
                 character,
                 world_info_book_id,
                 regex_count,
+                quick_reply_count,
                 warnings: imported.warnings,
             })
         }
@@ -482,6 +506,13 @@ async fn import_preset(db: &DbPool, json: &Value, name: &str) -> Result<SillyTav
         db::ai_service::upsert_prompt_block(&mut *tx, &preset_id, b).await?;
     }
     let saved = save_regex(&mut tx, imported.regex, &mut imported.warnings).await?;
+    let mut quick_reply_count = 0usize;
+    for mut q in imported.quick_replies {
+        q.scope = "preset".into();
+        q.scope_id = Some(preset_id.clone());
+        db::quick_reply::upsert_quick_reply_set(&mut *tx, &q).await?;
+        quick_reply_count += 1;
+    }
     tx.commit().await?;
 
     Ok(SillyTavernImport::Preset {
@@ -489,8 +520,40 @@ async fn import_preset(db: &DbPool, json: &Value, name: &str) -> Result<SillyTav
         name: name.to_string(),
         block_count,
         regex_count: saved.len(),
+        quick_reply_count,
         warnings: imported.warnings,
     })
+}
+
+async fn import_quick_reply(db: &DbPool, json: &Value, name: &str, character_id: Option<String>, preset_id: Option<String>) -> Result<SillyTavernImport> {
+    let mut warnings = vec![];
+    let (scope, scope_id) = if let Some(pid) = preset_id.filter(|s| !s.is_empty()) {
+        ("preset", Some(pid))
+    } else if let Some(cid) = character_id.filter(|s| !s.is_empty()) {
+        ("character", Some(cid))
+    } else {
+        ("global", None)
+    };
+    let inputs = quick_reply::map_qr_sets(json, name, scope, scope_id, &mut warnings);
+    if inputs.is_empty() {
+        return Err(AppError::Validation {
+            code: crate::error::ErrorCode::InvalidInput,
+            message: "가져올 수 있는 빠른 답장이 없습니다".into(),
+            details: Some(serde_json::json!({ "warnings": warnings })),
+        });
+    }
+    let mut tx = db.begin().await?;
+    let mut ids = vec![];
+    for input in inputs {
+        ids.push(db::quick_reply::upsert_quick_reply_set(&mut *tx, &input).await?);
+    }
+    tx.commit().await?;
+
+    let mut sets = vec![];
+    for id in ids {
+        sets.push(db::quick_reply::get_quick_reply_set(db, &id).await?);
+    }
+    Ok(SillyTavernImport::QuickReply { sets, warnings })
 }
 
 async fn import_regex(db: &DbPool, json: &Value, preset_id: Option<String>) -> Result<SillyTavernImport> {

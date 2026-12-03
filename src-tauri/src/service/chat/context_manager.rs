@@ -26,14 +26,27 @@ impl ContextManager {
             .cloned()
             .unwrap_or_else(|| serde_json::json!({}));
 
+        let now_ms = chrono::Utc::now().timestamp_millis();
         // 숨긴 메시지(meta.hidden, SillyTavern의 is_system)는 화면에만 남고 AI에게는 보내지 않는다
         let history = messages
             .into_iter()
             .filter(|m| !is_hidden(m.meta.as_ref()))
+            // 미리 쓴 선톡·미도착 지연 답장: 보일 시각 전에는 AI 기록에도 없다
+            .filter(|m| !crate::service::chat::phone_life::pending_delivery(m.meta.as_ref(), now_ms))
+            // 읽씹(5-A-5): 글 없는 응답은 AI에게 보내지 않는다
+            .filter(|m| {
+                !m.meta
+                    .as_ref()
+                    .and_then(|v| v.pointer("/info/seenOnly"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+            })
             .map(|m| HistoryItem {
                 images: attachments_of(m.meta.as_ref()),
+                // 송금 카드는 지금 상태를 붙여서 (5-K-2)
+                // 사용자 삽화는 AI에 보내지 않는다 (5-O-4)
+                content: crate::service::chat::phone_extras::with_transfer_status(&crate::service::chat::illust::strip(&m.content), m.meta.as_ref()),
                 role: m.role,
-                content: m.content,
                 source: None,
             })
             .collect();
@@ -44,6 +57,8 @@ impl ContextManager {
             image_prompt: None,
             image_keys: None,
             util_prompts: Default::default(),
+            phone_link: None,
+            phone_clock: None,
             system_rules: vec![],
             char_name: Some(character.name.clone()),
             user_name: Some(persona.name.clone()),

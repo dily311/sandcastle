@@ -2,7 +2,7 @@
 	import { layout } from "$app/layout.svelte";
 	import { _ } from "svelte-i18n";
 	import type { Component } from "svelte";
-	import { Activity, ArrowLeftRight, BookOpen, Gamepad2, Images, AudioLines, Blocks, Database, ImagePlus, Keyboard, KeyRound, Languages, ListChecks, MemoryStick, NotebookText, PenLine, RefreshCw, Wallet, Zap, MessagesSquare, Music, Palette, Puzzle, Regex, ScrollText, Search, Settings2, SlidersHorizontal, Smartphone } from "@lucide/svelte";
+	import { Activity, ArrowLeftRight, BookOpen, Gamepad2, Images, AudioLines, Blocks, Database, ImagePlus, Keyboard, KeyRound, Languages, ListChecks, MemoryStick, PenLine, CalendarClock, Wallet, Zap, MessagesSquare, Music, Palette, Puzzle, Regex, ScrollText, Search, Settings2, SlidersHorizontal, Smartphone } from "@lucide/svelte";
 	import { Badge, Input } from "$shared/ui";
 	import { nav, type SettingsTab } from "$app/nav.svelte";
 	import { logs } from "$shared/stores/log.svelte";
@@ -26,6 +26,8 @@
 	import CgSection from "./CgSection.svelte";
 	import ThemeEditor from "./ThemeEditor.svelte";
 	import FontManagerSection from "./FontManagerSection.svelte";
+	import TrashPage from "./TrashPage.svelte";
+	import OrphanChatsPage from "./OrphanChatsPage.svelte";
 	import ApiEditor from "./ApiEditor.svelte";
 	import ChatSection from "./ChatSection.svelte";
 	import PhoneSection from "./PhoneSection.svelte";
@@ -33,12 +35,14 @@
 	import TranslateSection from "./TranslateSection.svelte";
 	import LintSection from "./LintSection.svelte";
 	import MemorySection from "./MemorySection.svelte";
-	import SummarySection from "./SummarySection.svelte";
-	import RewriteSection from "./RewriteSection.svelte";
 	import GhostSection from "./GhostSection.svelte";
+	import ScheduleSection from "./ScheduleSection.svelte";
 	import QuickReplySection from "./QuickReplySection.svelte";
 	import TtsSection from "./TtsSection.svelte";
 	import ImageGenSection from "./ImageGenSection.svelte";
+	import ImageGenPresetsPage from "./ImageGenPresetsPage.svelte";
+	import WidgetMusicPage from "./WidgetMusicPage.svelte";
+	import WidgetMascotSettings from "./WidgetMascotSettings.svelte";
 	import { plugins, type PluginId } from "$shared/stores/plugins.svelte";
 
 	let { tab: routeTab, edit }: { tab?: SettingsTab; edit?: string } = $props();
@@ -103,14 +107,13 @@
 				{ id: "cg", label: $_("settings.tabs.cg"), icon: Images, keywords: $_("settings.extra.tabKeywords.cg"), view: CgSection, plugin: "chat.images" },
 				{ id: "phone", label: $_("settings.tabs.phone"), icon: Smartphone, keywords: $_("settings.extra.tabKeywords.phone"), view: PhoneSection, plugin: "phone" },
 				{ id: "translate", label: $_("settings.tabs.translate"), icon: Languages, keywords: $_("settings.extra.tabKeywords.translate"), view: TranslateSection, plugin: "translate" },
-				{ id: "lint", label: $_("settings.tabs.lint"), icon: ListChecks, keywords: $_("settings.extra.tabKeywords.lint"), view: LintSection, plugin: "lint" },
-				{ id: "memory", label: $_("settings.tabs.memory"), icon: MemoryStick, keywords: $_("settings.extra.tabKeywords.memory"), view: MemorySection, plugin: "memory" },
+				{ id: "lint", label: $_("settings.tabs.lint"), icon: ListChecks, keywords: `${$_("settings.extra.tabKeywords.lint")} ${$_("settings.extra.tabKeywords.rewrite")}`, view: LintSection, plugin: "lint" },
+				{ id: "memory", label: $_("settings.tabs.memoryAll"), icon: MemoryStick, keywords: `${$_("settings.extra.tabKeywords.memory")} ${$_("settings.extra.tabKeywords.memoryGraph")} ${$_("settings.extra.tabKeywords.summary")}`, view: MemorySection, props: { initialSub: edit }, plugin: ["memory", "memory_graph", "summary"] },
 				{ id: "ghostwrite", label: $_("settings.tabs.ghostwrite"), icon: PenLine, keywords: $_("settings.extra.tabKeywords.ghostwrite"), view: GhostSection, plugin: "ghostwrite" },
+				{ id: "schedule", label: $_("settings.tabs.schedule"), icon: CalendarClock, keywords: $_("settings.extra.tabKeywords.schedule"), view: ScheduleSection, plugin: "schedule" },
 				{ id: "quickreply", label: $_("settings.tabs.quickreply"), icon: Zap, keywords: $_("settings.extra.tabKeywords.quickreply"), view: QuickReplySection, plugin: "slash" },
-				{ id: "rewrite", label: $_("settings.tabs.rewrite"), icon: RefreshCw, keywords: $_("settings.extra.tabKeywords.rewrite"), view: RewriteSection, plugin: "rewrite" },
-				{ id: "summary", label: $_("settings.tabs.summary"), icon: NotebookText, keywords: $_("settings.extra.tabKeywords.summary"), view: SummarySection, plugin: "summary" },
 				{ id: "tts", label: $_("settings.tabs.tts"), icon: AudioLines, keywords: $_("settings.extra.tabKeywords.tts"), view: TtsSection, plugin: "tts" },
-				{ id: "imagegen", label: $_("settings.tabs.imagegen"), icon: ImagePlus, keywords: $_("settings.extra.tabKeywords.imagegen"), view: ImageGenSection, plugin: ["imagegen", "imageauto"] },
+				{ id: "imagegen", label: $_("settings.tabs.imagegen"), icon: ImagePlus, keywords: $_("settings.extra.tabKeywords.imagegen"), view: ImageGenSection, plugin: "imagegen" },
 				{ id: "widget", label: $_("settings.tabs.widget"), icon: Music, keywords: $_("settings.extra.tabKeywords.widget"), view: WidgetSection, plugin: "widget" },
 			],
 		},
@@ -149,6 +152,9 @@
 		q ? groups.map((g) => ({ ...g, items: g.items.filter((i) => `${i.label} ${i.keywords}`.toLowerCase().includes(q)) })).filter((g) => g.items.length) : groups,
 	);
 	const current = $derived(all.find((i) => i.id === tab) ?? all[0]);
+	const currentId = $derived(current.id);
+	const CurrentView = $derived(current.view);
+	const currentProps = $derived(current.props);
 
 	// 탭 전환도 페이지 이동 기록에 남김 (뒤로·앞으로 가기로 설정 탭 간 이동 가능)
 	function select(id: SettingsTab) {
@@ -156,10 +162,13 @@
 	}
 
 	let body: HTMLDivElement | undefined = $state();
+	let lastNavKey = "";
 	$effect(() => {
-		void current.id;
-		void edit;
-		body?.scrollTo({ top: 0 });
+		const navKey = `${currentId}:${edit ?? ""}`;
+		if (navKey !== lastNavKey) {
+			lastNavKey = navKey;
+			body?.scrollTo({ top: 0 });
+		}
 	});
 </script>
 
@@ -189,15 +198,29 @@
 
 	<div class="body" bind:this={body}>
 		<div class="inner">
-			{#if current.id === "theme" && edit === "fonts"}
+			{#if currentId === "theme" && edit === "fonts"}
 				<FontManagerSection />
-			{:else if current.id === "theme" && edit}
+			{:else if currentId === "theme" && edit}
 				{#key edit}<ThemeEditor editKey={edit} />{/key}
-			{:else if current.id === "api" && edit}
+			{:else if currentId === "api" && edit}
 				{#key edit}<ApiEditor editId={edit} />{/key}
+			{:else if currentId === "data" && edit === "trash"}
+				<TrashPage />
+			{:else if currentId === "data" && edit === "orphans"}
+				<OrphanChatsPage />
+			{:else if currentId === "imagegen" && edit === "presets"}
+				<ImageGenPresetsPage />
+			{:else if currentId === "widget" && edit === "music"}
+				<WidgetMusicPage />
+			{:else if currentId === "widget" && edit === "shimeji"}
+				<WidgetMascotSettings />
+			{:else if currentId === "widget" && edit?.startsWith("shimeji:")}
+				{#key edit}<WidgetMascotSettings editId={edit.slice(8)} />{/key}
+			{:else if currentId === "community" && edit}
+				{#key edit}<CommunityPluginSettings pluginId={edit} />{/key}
 			{:else}
-				{#key current.id}
-					<current.view {...current.props ?? {}} />
+				{#key currentId}
+					<CurrentView {...currentProps ?? {}} />
 				{/key}
 			{/if}
 		</div>

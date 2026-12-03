@@ -29,8 +29,6 @@ pub mod id {
     pub const TRANSLATE: &str = "translate";
     pub const TTS: &str = "tts";
     pub const IMAGE_GEN: &str = "imagegen";
-    /// 글을 쓰는 AI가 응답과 함께 그림 프롬프트를 쓰고, 응답 뒤 자동으로 그린다
-    pub const IMAGE_AUTO: &str = "imageauto";
     /// 기기 사이 동기화 (2단계, ADR-011)
     pub const SYNC: &str = "sync";
     /// 사용자가 설치한 플러그인 (6-D, ADR-012)
@@ -41,14 +39,16 @@ pub mod id {
     pub const MEMORY: &str = "memory";
     /// 메모리 확장: 대화 요약 (3-D, ADR-016) — 임베딩 메모리와 무관
     pub const SUMMARY: &str = "summary";
-    /// 자동 재생성 (3-B-4, ADR-017): linter가 찾은 문제로 응답을 새 스와이프로 다시 만듦
-    pub const REWRITE: &str = "rewrite";
+    /// 구조화 기억 그래프 (5-P, ADR-042) — memory·summary와 무종속
+    pub const MEMORY_GRAPH: &str = "memory_graph";
     /// 대필 (5-D, ADR-018): 초안을 AI가 내 말투의 대사로 써 입력칸에 채움
     pub const GHOSTWRITE: &str = "ghostwrite";
     /// 슬래시 커맨드·빠른 답장 (5-E-20-5, ADR-025)
     pub const SLASH: &str = "slash";
     /// 상태창·변수 (5-F-4, ADR-029): 대화·전역 변수 보기·고치기, 상태창 고정 자리
     pub const STATUS: &str = "status";
+    /// 캐릭터 일과 (스케줄, ADR-038 ①). 선톡·답장 반응은 폰 옵션이고 이 기능에 기대지 않는다
+    pub const SCHEDULE: &str = "schedule";
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -133,16 +133,7 @@ const CATALOG: &[Def] = &[
     Def {
         id: id::IMAGE_GEN,
         name: "이미지 생성",
-        description: "직접 그림 만들기: 이미지 페이지의 새로 만들기, 메시지의 '이 장면 그리기' (NovelAI·OpenAI 호환)",
-        default_enabled: false,
-        desktop_only: false,
-    },
-    // 응답마다 이미지 요금이 나가므로 기본 꺼짐
-    Def {
-        id: id::IMAGE_AUTO,
-        name: "이미지 자동 생성",
-        description:
-            "글을 쓰는 AI가 응답 끝에 그림 프롬프트도 쓰고, 응답이 오면 그 프롬프트로 바로 그림 (응답마다 이미지 요금, 설정 > 이미지 생성의 API·프리셋 사용)",
+        description: "직접 그림 만들기 및 응답 뒤 자동 생성 (NovelAI·OpenAI 호환)",
         default_enabled: false,
         desktop_only: false,
     },
@@ -157,7 +148,7 @@ const CATALOG: &[Def] = &[
     Def {
         id: id::LINT,
         name: "메시지 linter",
-        description: "AI 응답이 저장될 때 닫히지 않은 태그·따옴표, 반복, 내 대사 대신 쓰기, 금지어, 길이를 검사 (요금 없음, 고치면 원문 보존)",
+        description: "AI 응답의 닫히지 않은 태그·따옴표, 반복, 대사 대신 쓰기, 금지어, 길이 검사 및 자동 재생성(유료 옵션)",
         default_enabled: false,
         desktop_only: false,
     },
@@ -176,9 +167,9 @@ const CATALOG: &[Def] = &[
         desktop_only: false,
     },
     Def {
-        id: id::REWRITE,
-        name: "자동 재생성",
-        description: "linter가 금지어·단어 반복 오류를 찾으면 응답을 새 스와이프로 다시 만듦 (원본은 남음). 켜면 걸릴 때마다 응답 하나의 요금이 더 듦",
+        id: id::MEMORY_GRAPH,
+        name: "기억 그래프",
+        description: "사실·관계·약속·선호를 구조화 노드로 관리하고 모드 간 승격·공유 (memory·summary와 독립 동작, 기본 꺼짐)",
         default_enabled: false,
         desktop_only: false,
     },
@@ -193,6 +184,14 @@ const CATALOG: &[Def] = &[
         id: id::SLASH,
         name: "슬래시 커맨드·빠른 답장",
         description: "입력칸에서 /로 시작하는 커맨드와 스크립트 실행 (SillyTavern 방식). /gen 같은 AI 커맨드는 실행할 때마다 응답 하나의 요금이 듦",
+        default_enabled: false,
+        desktop_only: false,
+    },
+    // 캐릭터 일과 (ADR-038 ①). AI 일과 만들기는 누를 때만 요금
+    Def {
+        id: id::SCHEDULE,
+        name: "스케줄",
+        description: "캐릭터마다 한 주 일과(지금 하는 일·바쁨). AI로 만들고, 켜 두면 선톡·답장 빠르기가 바쁨을 따름",
         default_enabled: false,
         desktop_only: false,
     },
@@ -214,7 +213,7 @@ const CATALOG: &[Def] = &[
 ];
 
 fn default_of(plugin_id: &str) -> bool {
-    CATALOG.iter().find(|d| d.id == plugin_id).map_or(true, |d| d.default_enabled)
+    CATALOG.iter().find(|d| d.id == plugin_id).is_none_or(|d| d.default_enabled)
 }
 
 /// 저장값(없으면 기본값)으로 켜져 있는가
@@ -237,6 +236,17 @@ pub fn is_enabled(app: &AppHandle, plugin_id: &str) -> bool {
     app.try_state::<SettingsState<FeatureSetting>>()
         .and_then(|s| s.0.lock().ok().map(|f| enabled_in(&f, plugin_id)))
         .unwrap_or_else(|| default_of(plugin_id))
+}
+
+/// 이미지 자동 생성이 활성화되어 있는가: 코어 플러그인 `imagegen`이 켜져 있고
+/// 기기 전용 옵션 `PluginSetting.image_gen.auto_generate`가 켜져 있을 때만 true.
+pub fn is_auto_image_enabled(app: &AppHandle) -> bool {
+    if !is_enabled(app, id::IMAGE_GEN) {
+        return false;
+    }
+    app.try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+        .and_then(|s| s.0.lock().ok().map(|p| p.image_gen.auto_generate))
+        .unwrap_or(false)
 }
 
 /// 꺼져 있으면 오류 (번역·음성·이미지 생성처럼 호출 자체를 막을 때)
@@ -300,5 +310,29 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), CATALOG.len());
+    }
+
+    #[test]
+    fn catalog_ids_match_locale_settings_entries() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        for lang in ["ko", "en"] {
+            let raw = std::fs::read_to_string(root.join(format!("src/locales/{lang}/settings.json"))).unwrap();
+            let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            let items = json["corePlugins"]["items"].as_object().expect("corePlugins.items missing");
+            for d in CATALOG {
+                let locale_key = d.id.replace('.', "_");
+                assert!(
+                    items.contains_key(&locale_key),
+                    "core plugin '{}' (key '{locale_key}') missing from src/locales/{lang}/settings.json corePlugins.items",
+                    d.id
+                );
+            }
+            for key in items.keys() {
+                assert!(
+                    CATALOG.iter().any(|d| d.id.replace('.', "_") == *key),
+                    "orphan locale entry corePlugins.items.{key} in {lang}/settings.json not in CATALOG"
+                );
+            }
+        }
     }
 }

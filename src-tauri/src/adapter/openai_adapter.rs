@@ -183,6 +183,7 @@ impl OpenAIClient {
             content: msg["content"].as_str().unwrap_or_default().to_string(),
             finish_reason: reason.map(str::to_string),
             usage: super::usage_from(&json["usage"], "prompt_tokens", "completion_tokens"),
+            cached_tokens: openai_cached_tokens(&json["usage"]),
             stop: stop_kind(reason, !tool_calls.is_empty()),
             tool_calls,
             state: None,
@@ -190,10 +191,26 @@ impl OpenAIClient {
     }
 }
 
+fn openai_cached_tokens(usage: &Value) -> Option<u64> {
+    usage["prompt_tokens_details"]["cached_tokens"]
+        .as_u64()
+        .or_else(|| usage["prompt_cache_hit_tokens"].as_u64())
+        .or_else(|| usage["cached_tokens"].as_u64())
+}
+
+fn with_auth(req: reqwest::RequestBuilder, credential: &str) -> reqwest::RequestBuilder {
+    let trimmed = credential.trim();
+    if trimmed.is_empty() {
+        req
+    } else {
+        req.bearer_auth(trimmed)
+    }
+}
+
 #[async_trait]
 impl AiProvider for OpenAIClient {
     async fn list_models(&self, call: &ProviderCall<'_>) -> Result<Vec<String>> {
-        let resp = call.http.get(call.url("models")).bearer_auth(call.credential).send().await.map_err(net_err)?;
+        let resp = with_auth(call.http.get(call.url("models")), call.credential).send().await.map_err(net_err)?;
         let json: Value = ensure_success(resp).await?.json().await.map_err(|e| parse_err("모델 목록", e))?;
         Ok(json["data"]
             .as_array()
@@ -203,10 +220,7 @@ impl AiProvider for OpenAIClient {
 
     async fn generate_with(&self, call: &ProviderCall<'_>, prompt: &PromptMessage, extras: &ChatExtras, on_delta: &mut OnDelta<'_>) -> Result<Generation> {
         let official = is_official_openai(&call.profile.base_url);
-        let resp = call
-            .http
-            .post(call.url("chat/completions"))
-            .bearer_auth(call.credential)
+        let resp = with_auth(call.http.post(call.url("chat/completions")), call.credential)
             .json(&Self::body_with(&call.profile.model, prompt, extras, official))
             .send()
             .await
@@ -251,6 +265,9 @@ impl AiProvider for OpenAIClient {
             if let Some(u) = super::usage_from(&json["usage"], "prompt_tokens", "completion_tokens") {
                 out.usage = Some(u);
             }
+            if let Some(c) = openai_cached_tokens(&json["usage"]) {
+                out.cached_tokens = Some(c);
+            }
             Ok(true)
         })
         .await?;
@@ -269,10 +286,7 @@ impl AiProvider for OpenAIClient {
             if let Some(d) = req.dimensions {
                 body["dimensions"] = json!(d);
             }
-            let resp = call
-                .http
-                .post(call.url("embeddings"))
-                .bearer_auth(call.credential)
+            let resp = with_auth(call.http.post(call.url("embeddings")), call.credential)
                 .json(&body)
                 .send()
                 .await

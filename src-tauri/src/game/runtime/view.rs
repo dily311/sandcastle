@@ -103,7 +103,7 @@ impl GameDefinition {
             "items": items.iter().map(|i| json!({
                 "id": i.id, "name": i.name, "description": i.description, "icon": i.icon, "kind": i.kind,
                 "maxStack": i.max_stack, "isUnique": i.is_unique, "isKey": i.is_key, "consumable": i.consumable,
-                "usable": !(i.use_effect.is_null() || i.use_effect.as_object().map_or(false, |o| o.is_empty())),
+                "usable": !(i.use_effect.is_null() || i.use_effect.as_object().is_some_and(|o| o.is_empty())),
                 "settings": i.settings_json,
             })).collect::<Vec<_>>(),
             // 관계의 고정 축 이름. 현재 관계는 RenderState.relationships ("보낸쪽>받는쪽" 키).

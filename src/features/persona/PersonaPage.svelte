@@ -6,7 +6,7 @@
 	import { onMount } from "svelte";
 	import { Copy, Plus, Search, Star, Trash2, UserCircle, Users } from "@lucide/svelte";
 	import type { AvatarFit, PersonaInput_Deserialize as PersonaInput, WorldInfoBook_Serialize as Book } from "$ipc/bindings";
-	import { Avatar, Button, ContextMenu, EmptyState, IconButton, Input, Spinner, type MenuItem } from "$shared/ui";
+	import { Avatar, Button, ContextMenu, EmptyState, IconButton, Input, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { fileSrc } from "$shared/ipc/file";
 	import { pickFiles, IMAGE_FILES } from "$shared/ipc/dialog";
@@ -134,7 +134,7 @@
 	});
 	async function makeDefault() {
 		if (!current) return;
-		await call(commands.setSystemDefaultPersona(current.id), src);
+		await library.setDefaultPersona(current.id);
 		defaultId = current.id;
 		toasts.success($_("persona.setDefaultToast", { values: { name: current.name } }));
 	}
@@ -177,7 +177,7 @@
 		rowMenu = {
 			at: { x: e.clientX, y: e.clientY },
 			items: [
-				...(!isDef ? [{ label: $_("persona.setDefaultMenu"), icon: Star, onselect: async () => { await call(commands.setSystemDefaultPersona(p.id), src); defaultId = p.id; toasts.success($_("persona.setDefaultToast", { values: { name: p.name } })); } }] : []),
+				...(!isDef ? [{ label: $_("persona.setDefaultMenu"), icon: Star, onselect: async () => { await library.setDefaultPersona(p.id); defaultId = p.id; toasts.success($_("persona.setDefaultToast", { values: { name: p.name } })); } }] : []),
 				{
 					label: $_("persona.duplicateMenu"),
 					icon: Copy,
@@ -215,6 +215,12 @@
 			],
 		};
 	}
+	// 나눠 그리기 (1-K-4, Q7): 처음 몇 개만 그리고 끝에서 더. 거르기·찾기가 바뀌면 처음부터
+	const personaPager = new Pager();
+	$effect(() => {
+		void q;
+		personaPager.reset();
+	});
 </script>
 
 {#if !library.loaded || !ready}
@@ -230,13 +236,13 @@
 			</div>
 			<p class="side-count">{$_("persona.count", { values: { count: library.personas.length } })}</p>
 			<ul>
-				{#each list as p (p.id)}
+				{#each personaPager.take(list) as p (p.id)}
 					<li>
 						<button class:on={current?.id === p.id} aria-current={current?.id === p.id ? "page" : undefined} onclick={() => select(p.id)} oncontextmenu={(e) => openRowMenu(e, p)}>
 							<Avatar name={p.name} src={fileSrc(p.avatar)} fit={p.avatarFit} color={p.color || null} size={36} />
 							<span class="t">
-								<b>{p.alias?.trim() || p.name}{#if p.id === defaultId}<Star class="star" aria-label={$_("persona.defaultAria")} />{/if}</b>
-								<span class="faint">{p.alias?.trim() ? `${p.name} · ` : ""}{(p.description ?? "").split("\n")[0] || $_("persona.noDesc")}</span>
+								<b>{p.name}{#if p.id === defaultId}<Star class="star" aria-label={$_("persona.defaultAria")} />{/if}</b>
+								<span class="faint">{p.alias}</span>
 							</span>
 						</button>
 					</li>
@@ -244,6 +250,7 @@
 					<li class="none faint">{q ? $_("persona.noResults") : $_("persona.emptyList")}</li>
 				{/each}
 			</ul>
+			<ShowMore pager={personaPager} total={list.length} />
 		</aside>
 
 		<main class="main">

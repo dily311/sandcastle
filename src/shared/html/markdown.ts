@@ -35,8 +35,8 @@ export interface MarkdownOpts {
 	allowHtml?: boolean;
 	/** `이름: 대사` 줄을 말한 사람으로 */
 	speakers?: boolean;
-	/** 말한 사람 이름 → 그림 주소 (없으면 이름 첫 글자) */
-	avatars?: Record<string, string | null>;
+	/** 말한 사람 이름·감정(`이름|감정:`, 5-F-2-4) → 그림 주소 (없으면 이름 첫 글자) */
+	avatarOf?: (name: string, emotion: string | null) => { src: string; full: string } | null;
 }
 
 /** 말한 사람 줄이 각자 문단이 되게: 그런 줄 앞에 빈 줄 (코드 블록 안은 그대로) */
@@ -115,20 +115,39 @@ function decorate(html: string, opts: MarkdownOpts): string {
 			if (!m) continue;
 			const rest = (first.textContent ?? "").slice(m[0].length);
 			if (!rest.trim() && !first.nextSibling) continue;
-			const name = m[1].trim();
+			// `이름|감정` (5-F-2-4): 이름만 보이고 감정은 그림 고르기에
+			const bar = m[1].indexOf("|");
+			const name = (bar < 0 ? m[1] : m[1].slice(0, bar)).trim();
+			const emotion = bar < 0 ? null : m[1].slice(bar + 1).trim() || null;
 			first.textContent = rest;
+			// 두 칸 (5-F-2-6): 왼쪽 그림, 오른쪽 "이름 대사"를 한 줄로 — 대사가 길어도 그림 아래로 내려가지 않고 오른쪽 칸에서 줄바꿈
 			const who = doc.createElement("span");
 			who.className = "who sc-speaker";
-			const src = opts.avatars?.[name];
-			const av = doc.createElement(src ? "img" : "span");
+			if (emotion) who.dataset.emotion = emotion;
+			const look = opts.avatarOf?.(name, emotion);
+			const av = doc.createElement(look ? "img" : "span");
 			av.className = "av";
-			if (src) av.setAttribute("src", src);
-			else av.textContent = [...name][0] ?? "?";
-			const b = doc.createElement("b");
-			b.textContent = name;
-			who.append(av, b);
-			p.prepend(who);
+			if (look) {
+				// 그림이 있으면 이름은 그림이 대신함 (5-F-2-8) — 읽는 프로그램·크게 보기에는 이름을 남김
+				av.setAttribute("src", look.src);
+				av.setAttribute("alt", name);
+				av.setAttribute("title", name);
+				av.dataset.name = name;
+				av.dataset.full = look.full;
+			} else av.textContent = [...name][0] ?? "?";
+			who.append(av);
+			const line = doc.createElement("span");
+			line.className = "line";
+			if (!look) {
+				const b = doc.createElement("b");
+				b.className = "who name";
+				b.textContent = name;
+				line.append(b, " ");
+			}
+			line.append(...Array.from(p.childNodes));
+			p.replaceChildren(who, line);
 			p.classList.add("say");
+			if (look) p.classList.add("pic");
 		}
 	}
 	return doc.body.innerHTML;

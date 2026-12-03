@@ -1,11 +1,15 @@
 <script lang="ts">
+	import BottomNav from "./BottomNav.svelte";
+	import { edgeOf, swipeOf } from "./gesture";
+	import { announcer } from "$shared/stores/announce.svelte";
+	import { shortcuts } from "./shortcuts.svelte";
+	import CommandPalette from "./CommandPalette.svelte";
 	import { checkOnStart } from "./updateCheck";
 	import { watchAutoSync } from "./autoSync.svelte";
 	import { onMount } from "svelte";
 	import { ConfirmHost, ImageViewerHost, installImageZoom, Spinner, Toasts } from "$shared/ui";
 	import { library } from "$features/character/library.svelte";
 	import CharacterPage from "$features/character/CharacterPage.svelte";
-	import JobProgress from "./JobProgress.svelte";
 	import { captureGlobalErrors, logs } from "$shared/stores/log.svelte";
 	import { lastRoute, nav, saveLastRoute } from "./nav.svelte";
 	import { theme } from "./theme.svelte";
@@ -19,7 +23,7 @@
 	import PhonePage from "$features/phone/PhonePage.svelte";
 	import GamePage from "$features/game/GamePage.svelte";
 	import LorebookPage from "$features/lorebook/LorebookPage.svelte";
-	import { fade, fly } from "svelte/transition";
+	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
 	import { panel } from "./panel.svelte";
 	import { recoverInterruptedChats } from "$features/character/recovery";
 	import { plugins } from "$shared/stores/plugins.svelte";
@@ -45,16 +49,31 @@
 	});
 
 	// 모바일: 화면 왼쪽 끝에서 오른쪽으로 쓸면 서랍 열기
-	let swipe: { x: number; y: number } | null = null;
+	/** 손가락으로 쓰는 좁은 화면 (휴대폰) — 마우스로 쓰는 좁은 데스크톱 창은 사이드바 서랍 그대로 */
+	const touchPhone = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
+	/** 목록 단계의 화면인가 — 대화방·게임 플레이·편집 화면은 아님 (하단 탐색을 보일지) */
+	const listLevel = $derived.by(() => {
+		const r = nav.current as { page: string; convId?: string; sessionId?: string; edit?: unknown };
+		return !r.convId && !r.sessionId && !r.edit;
+	});
+	const showBottomNav = $derived((layout.mobile || (touchPhone && layout.narrow)) && listLevel);
+
+	// 가장자리에서 안쪽으로 쓸기 (5-C-4-1): 왼쪽 → 서랍(사이드바), 오른쪽 → 오른쪽 패널. 좁은 화면에서만
+	let swipe: { x: number; y: number; edge: "left" | "right" } | null = null;
 	function touchStart(e: TouchEvent) {
 		const t = e.touches[0];
-		swipe = layout.narrow && !layout.drawer && t.clientX < 24 ? { x: t.clientX, y: t.clientY } : null;
+		const edge = layout.narrow && !layout.drawer && !panel.open ? edgeOf(t.clientX, window.innerWidth) : null;
+		swipe = edge ? { x: t.clientX, y: t.clientY, edge } : null;
 	}
 	function touchMove(e: TouchEvent) {
 		if (!swipe) return;
 		const t = e.touches[0];
-		if (t.clientX - swipe.x > 60 && Math.abs(t.clientY - swipe.y) < 40) {
+		const dir = swipeOf(swipe, { x: t.clientX, y: t.clientY });
+		if (swipe.edge === "left" && dir === "right") {
 			layout.drawer = true;
+			swipe = null;
+		} else if (swipe.edge === "right" && dir === "left" && panel.tabs.length) {
+			panel.toggle();
 			swipe = null;
 		}
 	}
@@ -105,14 +124,8 @@
 	ontouchmove={touchMove}
 	onkeydown={(e) => {
 		if (e.key === "Escape" && layout.drawer) return layout.closeDrawer();
-		if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
-			e.preventDefault();
-			layout.toggleSidebar();
-			return;
-		}
-		if (!e.altKey) return;
-		if (e.key === "ArrowLeft") nav.back();
-		if (e.key === "ArrowRight") nav.forward();
+		// 단축키는 동작 목록 하나로 (5-C-1): 설정 > 단축키에서 바꿀 수 있고 명령 팔레트도 같은 목록
+		shortcuts.handle(e);
 	}}
 	onmouseup={(e) => {
 		if (e.button === 3) nav.back();
@@ -122,6 +135,9 @@
 
 <div class="app sc-app" data-page={nav.current.page} class:desktop={!layout.mobile} class:mobile={layout.mobile}>
 	<Titlebar />
+	<CommandPalette />
+	<!-- 화면 읽기 알림 (5-C-3-5): 응답이 끝나면 한 번 -->
+	<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcer.text}</div>
 	{#if !ready}
 		<div class="boot-screen" role="status" aria-live="polite" out:fade={{ duration: 180 }}>
 			<div class="boot-card">
@@ -145,7 +161,7 @@
 				{#if r.page === "home"}
 					<HomePage />
 				{:else if r.page === "character"}
-					<CharacterPage charId={r.charId} convId={r.convId} edit={r.edit} />
+					<CharacterPage charId={r.charId} convId={r.convId} edit={r.edit} msgId={r.msgId} />
 				{:else if r.page === "game"}
 					{#if plugins.on("game")}<GamePage gameId={r.gameId} sessionId={r.sessionId} edit={r.edit} />{:else}<PluginOff id="game" name={$_("settings.tabs.game")} />{/if}
 				{:else if r.page === "phone"}
@@ -161,12 +177,13 @@
 				{/if}
 			</main>
 		</div>
+		<!-- 휴대폰 하단 탐색 (5-C-4-2): 목록 화면에서만 (대화·게임 플레이·편집 안에서는 숨김) -->
+		{#if showBottomNav}<BottomNav />{/if}
 	{/if}
 </div>
 <DropLayer />
 <ExportPicker />
 <Toasts />
-<JobProgress />
 <ConfirmHost />
 <ImageViewerHost />
 <PluginHost enabled={plugins.on("community")} />
@@ -230,12 +247,6 @@
 		align-items: center;
 		gap: var(--space-4);
 		padding: var(--space-6);
-	}
-	.boot-brand {
-		font-size: 22px;
-		font-weight: 700;
-		letter-spacing: -0.02em;
-		color: var(--text);
 	}
 	.boot-msg {
 		margin: 0;

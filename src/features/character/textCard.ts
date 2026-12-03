@@ -2,6 +2,7 @@
 // 디자인(각주·말풍선·편지·자막·미니멀) × 색 묶음 × 사용자가 고친 색 × 배경(그라데이션·이미지)
 import { get } from "svelte/store";
 import { _ } from "svelte-i18n";
+import { Lexer, type Token, type Tokens } from "marked";
 import { drawCover, fillGradient, gradientOf } from "$shared/ui/backgrounds";
 import { fontFamilyOf } from "$shared/ui/userFont";
 import { fileSrc } from "$shared/ipc/file";
@@ -77,10 +78,16 @@ export interface CardInput {
 	bold: number;
 	/** 글 정렬 (없으면 디자인 기본) */
 	align: CardAlign;
+	/** 줄 간격 배수 */
+	lineSpacing?: number;
+	/** 문단 뒤 여백 배수 (글자 크기 기준) */
+	paragraphSpacing?: number;
 	/** 글자 크기(px), 0이면 자동 */
 	size: number;
 	/** 배경: null / "preset:<id>" / 이미지 경로 */
 	background: string | null;
+	/** 이미지·그라데이션 배경 위에 어두운 가림막 */
+	backgroundOverlay?: boolean;
 }
 
 const W = 1080;
@@ -151,6 +158,253 @@ export function wrapLines(ctx: Pick<CanvasRenderingContext2D, "measureText">, te
 	}
 	while (out.length && !out[out.length - 1]) out.pop();
 	return out;
+}
+
+type RichStyle = { bold?: boolean; italic?: boolean; code?: boolean; strike?: boolean; link?: boolean };
+type RichRun = { text: string; style: RichStyle };
+type RichLine = { runs: RichRun[]; paragraphAfter?: boolean; placeholder?: boolean };
+const sameStyle = (a: RichStyle, b: RichStyle) => a.bold === b.bold && a.italic === b.italic && a.code === b.code && a.strike === b.strike && a.link === b.link;
+
+function addRichText(lines: RichLine[], text: string, style: RichStyle = {}) {
+	const parts = text.replace(/\r/g, "").split("\n");
+	for (let i = 0; i < parts.length; i++) {
+		const part = parts[i];
+		if (part) {
+			const line = lines[lines.length - 1] ?? (lines[lines.length - 1] = { runs: [] });
+			line.placeholder = false;
+			const prev = line.runs[line.runs.length - 1];
+			if (prev && sameStyle(prev.style, style)) prev.text += part;
+			else line.runs.push({ text: part, style: { ...style } });
+		}
+		if (i < parts.length - 1) lines.push({ runs: [] });
+	}
+}
+
+function addInlineTokens(lines: RichLine[], tokens: Token[], style: RichStyle = {}) {
+	for (const token of tokens) {
+		const nested = "tokens" in token && Array.isArray(token.tokens) ? token.tokens : null;
+		switch (token.type) {
+			case "strong":
+				addInlineTokens(lines, token.tokens ?? [], { ...style, bold: true });
+				break;
+			case "em":
+				addInlineTokens(lines, token.tokens ?? [], { ...style, italic: true });
+				break;
+			case "del":
+				addInlineTokens(lines, token.tokens ?? [], { ...style, strike: true });
+				break;
+			case "codespan":
+				addRichText(lines, token.text, { ...style, code: true });
+				break;
+			case "link":
+				addInlineTokens(lines, token.tokens ?? [], { ...style, link: true });
+				break;
+			case "image":
+				addInlineTokens(lines, token.tokens ?? [], style);
+				break;
+			case "br":
+				// 선택 텍스트는 원래 문단 블록 경계도 한 개의 줄바꿈으로 전달한다.
+				// 카드에서는 이 경계에 문단 간격을 적용해 줄 간격과 구분한다.
+				if (lines.at(-1)?.runs.length) lines[lines.length - 1].paragraphAfter = true;
+				lines.push({ runs: [] });
+				break;
+			case "text":
+				if (nested) addInlineTokens(lines, nested, style);
+				else addRichText(lines, token.text, style);
+				break;
+			case "escape":
+				addRichText(lines, token.text, style);
+				break;
+			case "html":
+				addRichText(lines, token.text.replace(/<[^>]*>/g, ""), style);
+				break;
+			default: {
+				const value = "text" in token && typeof token.text === "string" ? token.text : "";
+				if (nested) addInlineTokens(lines, nested, style);
+				else if (value) addRichText(lines, value, style);
+			}
+		}
+	}
+}
+
+function addBlockTokens(lines: RichLine[], tokens: Token[], quote = false) {
+	const startBlock = () => {
+		if (lines.at(-1)?.runs.length) lines.push({ runs: [], placeholder: true });
+	};
+	const endParagraph = () => {
+		for (let i = lines.length - 1; i >= 0; i--) {
+			if (lines[i].runs.length) {
+				lines[i].paragraphAfter = true;
+				return;
+			}
+		}
+	};
+	for (const token of tokens) {
+		switch (token.type) {
+			case "space":
+				endParagraph();
+				break;
+			case "paragraph":
+			case "heading":
+				startBlock();
+				if (quote) addRichText(lines, "▏ ", { italic: true });
+				addInlineTokens(lines, token.tokens ?? [], token.type === "heading" ? { bold: true } : quote ? { italic: true } : {});
+				endParagraph();
+				break;
+			case "code":
+				startBlock();
+				addRichText(lines, token.text, { code: true });
+				endParagraph();
+				break;
+			case "list":
+				startBlock();
+				for (let i = 0; i < token.items.length; i++) {
+					startBlock();
+					const item = token.items[i];
+					addRichText(lines, token.ordered ? `${Number(token.start || 1) + i}. ` : "• ");
+					addInlineTokens(lines, Lexer.lexInline(item.text, { gfm: true, breaks: true }));
+					if (i < token.items.length - 1 && lines.at(-1)?.runs.length) lines.push({ runs: [], placeholder: true });
+				}
+				endParagraph();
+				break;
+			case "blockquote":
+				startBlock();
+				addBlockTokens(lines, token.tokens ?? [], true);
+				endParagraph();
+				break;
+			case "table": {
+				startBlock();
+				const table = token as Tokens.Table;
+				const rows = [table.header, ...table.rows];
+				for (let r = 0; r < rows.length; r++) {
+					startBlock();
+					const row = rows[r];
+					row.forEach((cell: Tokens.TableCell, i: number) => {
+						if (i) addRichText(lines, "  |  ");
+						addInlineTokens(lines, cell.tokens ?? [], cell.header ? { bold: true } : {});
+					});
+				}
+				endParagraph();
+				break;
+			}
+			case "hr":
+				startBlock();
+				addRichText(lines, "────────");
+				endParagraph();
+				break;
+			case "html":
+				startBlock();
+				addRichText(lines, token.text.replace(/<[^>]*>/g, ""));
+				endParagraph();
+				break;
+			default:
+				startBlock();
+				if ("tokens" in token && Array.isArray(token.tokens)) addInlineTokens(lines, token.tokens);
+				else if ("text" in token && typeof token.text === "string") addRichText(lines, token.text);
+				endParagraph();
+		}
+	}
+}
+
+function markdownLines(text: string): RichLine[] {
+	if (!text.trim()) return [];
+	const lines: RichLine[] = [{ runs: [] }];
+	try {
+		addBlockTokens(lines, Lexer.lex(text, { gfm: true, breaks: true }));
+	} catch {
+		addRichText(lines, text);
+	}
+	while (lines.length && (!lines[lines.length - 1].runs.length || lines[lines.length - 1].placeholder)) lines.pop();
+	const last = lines.at(-1);
+	if (last) last.paragraphAfter = false;
+	return lines;
+}
+
+const codeFamily = '"D2Coding", "Consolas", ui-monospace, monospace';
+function runFont(style: RichStyle, size: number, bold: number, family: string) {
+	const weight = style.bold ? Math.min(900, Math.max(700, bold + 200)) : bold;
+	return `${style.italic ? "italic " : ""}${weight} ${size}px ${style.code ? codeFamily : family}`;
+}
+function richWidth(ctx: CanvasRenderingContext2D, line: RichLine, size: number, bold: number, family: string) {
+	return line.runs.reduce((sum, run) => {
+		ctx.font = runFont(run.style, size, bold, family);
+		return sum + ctx.measureText(run.text).width;
+	}, 0);
+}
+
+function wrapMarkdown(ctx: CanvasRenderingContext2D, source: RichLine[], maxWidth: number, size: number, bold: number, family: string): RichLine[] {
+	const out: RichLine[] = [];
+	for (const sourceLine of source) {
+		if (sourceLine.placeholder) continue;
+		let line: RichLine = { runs: [] };
+		const append = (text: string, style: RichStyle) => {
+			if (!text) return;
+			const prev = line.runs.at(-1);
+			if (prev && sameStyle(prev.style, style)) prev.text += text;
+			else line.runs.push({ text, style: { ...style } });
+		};
+		const pushLine = () => {
+			out.push(line);
+			line = { runs: [] };
+		};
+		for (const run of sourceLine.runs) {
+			for (const part of run.text.split(/(\s+)/u).filter(Boolean)) {
+				const whitespace = /^\s+$/u.test(part);
+				if (whitespace && !line.runs.length) continue;
+				append(part, run.style);
+				if (richWidth(ctx, line, size, bold, family) <= maxWidth) continue;
+				const candidate = line.runs.map((r) => r.text).join("");
+				const oldText = candidate.slice(0, candidate.length - part.length);
+				const last = line.runs.at(-1);
+				if (last && last.text === part) line.runs.pop();
+				else if (last) last.text = last.text.slice(0, -part.length);
+				if (oldText.trim()) pushLine();
+				if (whitespace) continue;
+				const chars = Array.from(part);
+				for (const ch of chars) {
+					append(ch, run.style);
+					if (richWidth(ctx, line, size, bold, family) > maxWidth && line.runs.length > 1 || (richWidth(ctx, line, size, bold, family) > maxWidth && line.runs[0]?.text.length > 1)) {
+						const lastRun = line.runs.at(-1)!;
+						lastRun.text = lastRun.text.slice(0, -1);
+						if (!lastRun.text) line.runs.pop();
+						pushLine();
+						append(ch, run.style);
+					}
+				}
+			}
+		}
+		line.paragraphAfter = sourceLine.paragraphAfter;
+		out.push(line);
+	}
+	return out;
+}
+
+function drawRichLine(ctx: CanvasRenderingContext2D, line: RichLine, x: number, baseline: number, size: number, bold: number, family: string, align: CanvasTextAlign, color: string, accent: string) {
+	const total = richWidth(ctx, line, size, bold, family);
+	let cx = align === "center" ? x - total / 2 : align === "right" || align === "end" ? x - total : x;
+	const oldAlign = ctx.textAlign;
+	ctx.textAlign = "left";
+	for (const run of line.runs) {
+		ctx.font = runFont(run.style, size, bold, family);
+		const width = ctx.measureText(run.text).width;
+		if (run.style.code) {
+			ctx.fillStyle = withAlpha(accent, 0.16);
+			ctx.fillRect(cx - 3, baseline - size * 0.82, width + 6, size * 1.08);
+		}
+		ctx.fillStyle = run.style.link ? accent : color;
+		ctx.fillText(run.text, cx, baseline);
+		if (run.style.link || run.style.strike) {
+			ctx.strokeStyle = run.style.link ? accent : color;
+			ctx.lineWidth = Math.max(1, size / 24);
+			ctx.beginPath();
+			const y = baseline + (run.style.strike ? -size * 0.32 : size * 0.12);
+			ctx.moveTo(cx, y);
+			ctx.lineTo(cx + width, y);
+			ctx.stroke();
+		}
+		cx += width;
+	}
+	ctx.textAlign = oldAlign;
 }
 
 const imageCache = new Map<string, Promise<HTMLImageElement | null>>();
@@ -234,21 +488,24 @@ export async function renderCard(input: CardInput): Promise<HTMLCanvasElement> {
 
 	let size = input.size > 0 ? input.size : auto;
 	let lh = 0;
-	let lines: string[] = [];
+	let paragraphGap = 0;
+	let bodyH = 0;
+	const parsedLines = markdownLines(text);
+	let lines: RichLine[] = [];
 	let speakerH = 0;
 	let panelH = 0;
 	for (;;) {
-		lh = Math.round(size * (design === "letter" ? 1.9 : 1.6));
+		lh = Math.round(size * (input.lineSpacing ?? (design === "letter" ? 1.9 : 1.6)));
+		paragraphGap = Math.round(size * (input.paragraphSpacing ?? 1.6));
 		measure.font = `${bold} ${size}px ${family}`;
-		lines = wrapLines(measure, text, textW);
+		lines = wrapMarkdown(measure, parsedLines, textW, size, bold, family);
 		speakerH = input.speaker ? Math.round(size * 1.5) : 0;
-		panelH = pad * 2 + lines.length * lh + speakerH + captionH + (design === "footnote" ? 30 : 0);
+		bodyH = lines.reduce((height, line) => height + lh + (line.paragraphAfter ? paragraphGap : 0), 0);
+		panelH = pad * 2 + bodyH + speakerH + captionH + (design === "footnote" ? 30 : 0);
 		const need = panelH + inset * 2 + tailH + (design === "bubble" && input.speaker ? speakerH : 0);
 		if (need <= H || size <= 18) break;
 		size -= 2;
 	}
-	const bodyH = lines.length * lh;
-
 	const canvas = document.createElement("canvas");
 	canvas.width = W;
 	canvas.height = H;
@@ -259,6 +516,10 @@ export async function renderCard(input: CardInput): Promise<HTMLCanvasElement> {
 	else if (bgImage) drawCover(ctx, bgImage, W, H);
 	else {
 		ctx.fillStyle = c.bg;
+		ctx.fillRect(0, 0, W, H);
+	}
+	if (input.backgroundOverlay && hasBg) {
+		ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
 		ctx.fillRect(0, 0, W, H);
 	}
 
@@ -286,10 +547,10 @@ export async function renderCard(input: CardInput): Promise<HTMLCanvasElement> {
 			y += speakerH;
 		}
 		ctx.fillStyle = fg;
-		ctx.font = `${bold} ${size}px ${family}`;
 		for (const line of lines) {
 			y += lh;
-			ctx.fillText(line, nx, y - (lh - size) / 2);
+			drawRichLine(ctx, line, nx, y - (lh - size) / 2, size, bold, family, align, fg, input.colors?.accent || c.accent);
+			if (line.paragraphAfter) y += paragraphGap;
 		}
 		if (input.caption) {
 			ctx.font = `400 28px ${family}`;
@@ -317,13 +578,12 @@ export async function renderCard(input: CardInput): Promise<HTMLCanvasElement> {
 			ctx.fillText(input.speaker, sx, y + size * 0.6);
 			y += speakerH;
 		}
-		ctx.font = `${bold} ${size}px ${family}`;
 		ctx.shadowColor = "rgba(0,0,0,0.8)";
 		ctx.shadowBlur = 8;
-		ctx.fillStyle = input.colors?.text || "#ffffff";
 		for (const line of lines) {
 			y += lh;
-			ctx.fillText(line, sx, y - (lh - size) / 2);
+			drawRichLine(ctx, line, sx, y - (lh - size) / 2, size, bold, family, align, input.colors?.text || "#ffffff", input.colors?.accent || c.accent);
+			if (line.paragraphAfter) y += paragraphGap;
 		}
 		ctx.shadowBlur = 0;
 		if (input.caption) {
@@ -400,10 +660,10 @@ export async function renderCard(input: CardInput): Promise<HTMLCanvasElement> {
 		y += speakerH;
 	}
 	ctx.fillStyle = c.text;
-	ctx.font = `${bold} ${size}px ${family}`;
 	for (const line of lines) {
 		y += lh;
-		ctx.fillText(line, tx, y - (lh - size) / 2);
+		drawRichLine(ctx, line, tx, y - (lh - size) / 2, size, bold, family, align, c.text, input.colors?.accent || c.accent);
+		if (line.paragraphAfter) y += paragraphGap;
 	}
 	// 편지·미니멀: 이름은 글 아래 서명처럼
 	if (input.speaker && (design === "letter" || design === "minimal")) {

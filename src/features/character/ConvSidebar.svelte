@@ -2,11 +2,11 @@
 	import { _ } from "svelte-i18n";
 	import { chatImport } from "./chatImport.svelte";
 	import { ArrowDownUp, ChevronDown, Folder, FolderOpen, FolderPlus, PanelLeft, Pencil, Plus, Search, Trash2, Upload } from "@lucide/svelte";
-	import { ContextMenu, IconButton, Input, type MenuItem } from "$shared/ui";
+	import { ContextMenu, IconButton, Input, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { CHAT_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import ConvCard from "./ConvCard.svelte";
-	import { CONV_SORT_KEYS, CONV_SORT_LABEL, compareConversations, isConvSortBy, type ConvSortBy } from "./convSort";
+	import { CONV_SORT_KEYS, CONV_SORT_LABEL, sortConversations, isConvSortBy, type ConvSortBy } from "./convSort";
 	import { call, commands } from "$shared/ipc/client";
 	import { library, type Conversation } from "./library.svelte";
 
@@ -71,9 +71,12 @@
 	const convs = $derived.by(() => {
 		const q = query.trim().toLowerCase();
 		const match = (c: Conversation) => (mesQuery !== null ? !mesQuery || !!mesHits?.has(c.id) : !q || c.title.toLowerCase().includes(q));
-		return library.conversations
-			.filter((c) => c.characterId === charId && c.mode !== "phone" && match(c))
-			.sort((a, b) => Number(b.pinned) - Number(a.pinned) || compareConversations(a, b, sortBy, desc));
+		return sortConversations(
+			library.convsOf(charId).filter((c) => match(c)),
+			sortBy,
+			desc,
+			true,
+		);
 	});
 	let sortMenu = $state<{ x: number; y: number } | null>(null);
 	function openSortMenu(e: MouseEvent) {
@@ -135,6 +138,16 @@
 	async function importChat() {
 		await chatImport.run(await pickFiles([CHAT_FILES], true), charId, onopen);
 	}
+	// 나눠 그리기 (1-K-4, Q7): 처음 몇 개만 그리고 끝에서 더. 거르기·찾기가 바뀌면 처음부터
+	/** 폴더 밖 대화 */
+	const loose = $derived(convs.filter((c) => !c.folderId || !folders.some((f) => f.id === c.folderId)));
+	// 좁은 목록이라 한 번에 30개 (카드 하나 그리는 데 1ms 남짓 — 60개면 대화 열기가 100ms를 넘음)
+	const convPager = new Pager(30);
+	$effect(() => {
+		void charId;
+		void query;
+		convPager.reset();
+	});
 </script>
 
 {#snippet folderInput()}
@@ -209,9 +222,10 @@
 			{/if}
 		{/each}
 		<div class="loose" class:drop={dropTarget === "loose"} {...dnd(null, "loose")}>
-			{#each convs.filter((c) => !c.folderId || !folders.some((f) => f.id === c.folderId)) as c (c.id)}
+			{#each convPager.take(loose) as c (c.id)}
 				<ConvCard conv={c} compact selected={c.id === convId} onopen={() => onopen(c.id)} />
 			{/each}
+			<ShowMore pager={convPager} total={loose.length} />
 		</div>
 		{#if !convs.length}<p class="none">{query ? $_("settings.panels.noSearchResults") : $_("settings.panels.noConvs")}</p>{/if}
 	</div>

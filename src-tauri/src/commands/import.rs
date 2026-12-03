@@ -63,14 +63,16 @@ pub fn detect_sillytavern(path: String) -> Result<SillyTavernKind> {
 }
 
 /// SillyTavern 전체 데이터 가져오기 (사용자 폴더 `data/default-user`를 압축한 zip).
-/// 캐릭터·채팅·로어북·프리셋·정규식·페르소나를 새로 만들기만 한다 (지금 데이터는 그대로).
+/// 캐릭터·이미지 에셋·채팅·로어북·프리셋·정규식·페르소나·배경·빠른 답장을 새로 만들기만 한다 (지금 데이터는 그대로).
 #[tauri::command]
 #[specta::specta]
 pub async fn import_sillytavern_data(
     app: AppHandle,
     state: State<'_, AppState>,
+    theme: State<'_, crate::sys::settings::SettingsState<crate::models::settings::ThemeSetting>>,
     path: String,
 ) -> Result<crate::service::import::sillytavern::data::SillyTavernDataImport> {
+    use crate::models::settings::SettingsDomain;
     let base = app_data_dir(&app)?;
     let emit_app = app.clone();
     let progress = Arc::new(move |p: StProgress| {
@@ -78,29 +80,71 @@ pub async fn import_sillytavern_data(
     });
     let res = crate::service::import::sillytavern::data::import_data_zip_with_progress(&state.db, &base, &PathBuf::from(path), progress).await;
     let _ = app.emit(ST_PROGRESS_EVENT, StProgress::done("import"));
+    if let Ok(ref imported) = res {
+        if !imported.imported_backgrounds.is_empty() {
+            if let Ok(mut list) = theme.0.lock().map(|g| g.backgrounds.clone()) {
+                for bg in &imported.imported_backgrounds {
+                    if !list.contains(bg) {
+                        list.push(bg.clone());
+                    }
+                }
+                if let Ok(settings) = crate::sys::settings::apply_patch(&app, &theme.0, serde_json::json!({ "backgrounds": list })) {
+                    let _ = app.emit(crate::models::settings::ThemeSetting::EVENT_NAME, &settings);
+                }
+            }
+        }
+    }
     match &res {
-        Ok(_) => crate::service::notify::system_notify(&app, "SillyTavern", "SillyTavern 데이터 가져오기가 완료됨", false),
-        Err(e) => crate::service::notify::system_notify(&app, "SillyTavern", &format!("SillyTavern 가져오기 실패: {e}"), false),
+        Ok(_) => crate::service::notify::system_notify(
+            &app,
+            crate::service::notify::NotifyKind::Task,
+            "SillyTavern",
+            "SillyTavern 데이터 가져오기가 완료됨",
+            false,
+        ),
+        Err(e) => crate::service::notify::system_notify(
+            &app,
+            crate::service::notify::NotifyKind::Failure,
+            "SillyTavern",
+            &format!("SillyTavern 가져오기 실패: {e}"),
+            false,
+        ),
     }
     res
 }
 
-/// 샌드캐슬 데이터를 SillyTavern 사용자 폴더 모양 zip으로 (캐릭터 카드·채팅·로어북·페르소나·전역 정규식)
+/// 샌드캐슬 데이터를 SillyTavern 사용자 폴더 모양 zip으로 (캐릭터 카드·이미지 에셋·채팅·로어북·페르소나·전역 정규식·배경·빠른 답장)
 #[tauri::command]
 #[specta::specta]
 pub async fn export_sillytavern_data(
     app: AppHandle,
     state: State<'_, AppState>,
+    theme: State<'_, crate::sys::settings::SettingsState<crate::models::settings::ThemeSetting>>,
     path: String,
 ) -> Result<crate::service::import::sillytavern::data_export::SillyTavernDataExport> {
+    let base = app_data_dir(&app)?;
+    let backgrounds = theme.0.lock().map(|g| g.backgrounds.clone()).unwrap_or_default();
     let progress = |p: StProgress| {
         let _ = app.emit(ST_PROGRESS_EVENT, p);
     };
-    let res = crate::service::import::sillytavern::data_export::export_data_zip_with_progress(&state.db, &PathBuf::from(path), &progress).await;
+    let res =
+        crate::service::import::sillytavern::data_export::export_data_zip_with_progress(&state.db, &base, &backgrounds, &PathBuf::from(path), &progress).await;
     let _ = app.emit(ST_PROGRESS_EVENT, StProgress::done("export"));
     match &res {
-        Ok(_) => crate::service::notify::system_notify(&app, "SillyTavern", "SillyTavern 데이터 내보내기가 완료됨", false),
-        Err(e) => crate::service::notify::system_notify(&app, "SillyTavern", &format!("SillyTavern 내보내기 실패: {e}"), false),
+        Ok(_) => crate::service::notify::system_notify(
+            &app,
+            crate::service::notify::NotifyKind::Task,
+            "SillyTavern",
+            "SillyTavern 데이터 내보내기가 완료됨",
+            false,
+        ),
+        Err(e) => crate::service::notify::system_notify(
+            &app,
+            crate::service::notify::NotifyKind::Failure,
+            "SillyTavern",
+            &format!("SillyTavern 내보내기 실패: {e}"),
+            false,
+        ),
     }
     res
 }

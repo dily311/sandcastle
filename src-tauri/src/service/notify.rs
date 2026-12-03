@@ -1,6 +1,6 @@
-//! 작업이 끝났는데 앱이 가려져 있으면 운영체제 알림 (roadmap 5-E-17·18, 기본 꺼짐).
-//! 사용자는 알림 제목 글(`{{char}}` = 캐릭터/작업 이름), 아이콘 그림, 알림 소리(기본·무음·커스텀 파일)를 바꾼다.
-//! 본문에는 대화 내용을 싣지 않는다(잠금 화면 보호).
+//! 작업이 끝났는데 앱이 가려져 있으면 운영체제 알림 (roadmap 5-E-17·18, 5-Q-1).
+//! - 일코모드 OFF(기본): 캐릭터 응답·선톡 알림에 캐릭터 아바타와 메시지 미리보기를 띄운다.
+//! - 일코모드 ON: 캐릭터 사진과 대화 내용을 숨기고 사용자가 정한 제목·본문·아이콘으로 띄운다.
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -10,6 +10,7 @@ use crate::sys::settings::SettingsState;
 pub const DEFAULT_TITLE: &str = "샌드캐슬";
 pub const DEFAULT_TITLE_EN: &str = "Sandcastle";
 pub const PLAY_SOUND_EVENT: &str = "notify:play-sound";
+const PREVIEW_MAX_CHARS: usize = 120;
 
 /// 프런트에 커스텀 알림음 재생을 요청하는 이벤트 페이로드
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -19,9 +20,26 @@ pub struct NotifySoundPayload {
     pub volume: f32,
 }
 
+/// OS 토스트로 넘길 최종 제목·본문·아이콘 (일코모드 ON/OFF 판별 결과)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedNotification {
+    pub title: String,
+    pub body: String,
+    pub icon: Option<String>,
+    pub circle_icon: bool,
+}
+
 fn is_english_lang(lang: &str) -> bool {
     let l = lang.trim().to_ascii_lowercase();
     !l.is_empty() && !l.starts_with("ko")
+}
+
+fn default_app_title(lang: &str) -> &'static str {
+    if is_english_lang(lang) {
+        DEFAULT_TITLE_EN
+    } else {
+        DEFAULT_TITLE
+    }
 }
 
 /// 알림 제목: 비면 앱 이름(현재 언어 기준), `{{char}}`는 대상 이름
@@ -31,9 +49,141 @@ pub fn title_of(cfg: &DoneNotify, target_name: &str) -> String {
 
 pub fn title_of_lang(cfg: &DoneNotify, target_name: &str, lang: &str) -> String {
     let t = cfg.title.trim();
-    let fallback = if is_english_lang(lang) { DEFAULT_TITLE_EN } else { DEFAULT_TITLE };
-    let t = if t.is_empty() { fallback } else { t };
+    let t = if t.is_empty() { default_app_title(lang) } else { t };
     t.replace("{{char}}", target_name).chars().take(80).collect()
+}
+
+/// `<tag>...</tag>` 블록을 대소문자 구분 없이 제거 (알림 미리보기용)
+fn strip_block_tag(input: &str, tag: &str) -> String {
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let Some(start) = lower.find(&open) else {
+            out.push_str(rest);
+            break;
+        };
+        // `<tag` 뒤가 `>` 또는 공백/`/`인지 확인해 다른 태그와 오매칭 방지
+        let after_open = start + open.len();
+        let valid_boundary = rest[after_open..].chars().next().is_some_and(|c| c == '>' || c.is_whitespace() || c == '/');
+        if !valid_boundary {
+            out.push_str(&rest[..after_open]);
+            rest = &rest[after_open..];
+            continue;
+        }
+        out.push_str(&rest[..start]);
+        if let Some(end_rel) = lower[after_open..].find(&close) {
+            rest = &rest[after_open + end_rel + close.len()..];
+        } else if let Some(gt_rel) = rest[after_open..].find('>') {
+            rest = &rest[after_open + gt_rel + 1..];
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// 응답 메시지를 알림 본문 미리보기로 다듬는다 (내부 태그·HTML·마크다운 기호 제거 + 길이 제한)
+pub fn preview_message(raw: &str) -> String {
+    let mut s = raw.to_string();
+    for tag in ["thought", "thinking", "updatevar", "status", "cg", "image", "illust", "style", "script"] {
+        s = strip_block_tag(&s, tag);
+    }
+    // 남은 HTML/커스텀 태그(`<...>`) 제거
+    let mut no_tags = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for ch in s.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' if in_tag => {
+                in_tag = false;
+                no_tags.push(' ');
+            }
+            _ if !in_tag => no_tags.push(ch),
+            _ => {}
+        }
+    }
+    // 마크다운 장식 정리 + 공백 압축
+    let cleaned = no_tags.replace("**", "").replace("__", "").replace("~~", "").replace('`', "");
+    let mut collapsed = String::new();
+    for line in cleaned.lines() {
+        let trimmed = line.trim().trim_start_matches(['#', '>']).trim();
+        for word in trimmed.split_whitespace() {
+            if !collapsed.is_empty() {
+                collapsed.push(' ');
+            }
+            collapsed.push_str(word);
+        }
+    }
+    let mut chars = collapsed.chars();
+    let head: String = chars.by_ref().take(PREVIEW_MAX_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{}…", head.trim_end())
+    } else {
+        head
+    }
+}
+
+fn existing_file_path(path: Option<&str>) -> Option<String> {
+    path.map(str::trim)
+        .filter(|p| !p.is_empty() && std::path::Path::new(p).exists())
+        .map(str::to_string)
+}
+
+/// 일코모드 설정에 따라 최종 알림 제목·본문·아이콘을 결정한다 (5-Q-1)
+pub fn resolve_notification(
+    cfg: &DoneNotify,
+    lang: &str,
+    target_loc: &str,
+    fallback_body_loc: &str,
+    char_context: bool,
+    char_avatar: Option<&str>,
+    message_text: Option<&str>,
+) -> ResolvedNotification {
+    if cfg.disguise_mode {
+        let title = title_of_lang(cfg, target_loc, lang);
+        let custom_body = cfg.disguise_body.trim();
+        let body = if custom_body.is_empty() {
+            fallback_body_loc.to_string()
+        } else {
+            custom_body.replace("{{char}}", target_loc).chars().take(160).collect()
+        };
+        return ResolvedNotification {
+            title,
+            body,
+            icon: existing_file_path(cfg.icon.as_deref()),
+            circle_icon: false,
+        };
+    }
+
+    let trimmed_target = target_loc.trim();
+    let title = if trimmed_target.is_empty() {
+        default_app_title(lang).to_string()
+    } else {
+        trimmed_target.chars().take(80).collect()
+    };
+
+    if char_context {
+        let body = message_text
+            .map(preview_message)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| fallback_body_loc.to_string());
+        ResolvedNotification {
+            title,
+            body,
+            icon: existing_file_path(char_avatar),
+            circle_icon: true,
+        }
+    } else {
+        ResolvedNotification {
+            title,
+            body: fallback_body_loc.to_string(),
+            icon: None,
+            circle_icon: false,
+        }
+    }
 }
 
 /// 백엔드가 고정 문구로 넣은 알림 대상·본문을 현재 설정 언어(`AppSetting.language`)에 맞게 변환한다.
@@ -77,6 +227,8 @@ pub fn localize_pair(target_name: &str, body: &str, lang: &str) -> (String, Stri
         other => {
             if let Some(who) = other.strip_suffix("의 응답이 도착함") {
                 format!("Reply from {who} arrived")
+            } else if let Some(who) = other.strip_suffix("에게서 메시지가 옴") {
+                format!("New message from {who}")
             } else if let Some(n) = other.strip_prefix("드라이브 동기화 파일 ").and_then(|s| s.strip_suffix("개를 삭제했습니다")) {
                 format!("Deleted {n} sync files from Google Drive")
             } else if let Some(reason) = other.strip_prefix("드라이브 데이터 삭제 실패: ") {
@@ -95,15 +247,62 @@ pub fn localize_pair(target_name: &str, body: &str, lang: &str) -> (String, Stri
     (loc_target.to_string(), loc_body)
 }
 
-/// 앱 창이 앞에 있고 포커스가 잡혀 있으면 알리지 않는다 (보고 있으니까)
-fn app_in_front(app: &AppHandle) -> bool {
-    let Some(w) = app.get_webview_window("main") else {
-        return false;
-    };
-    if w.is_minimized().unwrap_or(false) || !w.is_visible().unwrap_or(true) {
+/// 알림 종류 (5-C-5): 설정의 종류별 켬/끔과 짝
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotifyKind {
+    Reply,
+    Task,
+    Failure,
+    Sync,
+}
+
+/// "HH:MM" → 하루 중 분
+fn minutes_of(hhmm: &str) -> Option<u32> {
+    let (h, m) = hhmm.trim().split_once(':')?;
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// 지금(하루 중 분)이 조용한 시간 안인가. 시작 > 끝이면 밤을 넘긴다 (23:00~07:00)
+pub fn in_quiet(quiet: &crate::models::settings::QuietHours, now_min: u32) -> bool {
+    if !quiet.enabled {
         return false;
     }
-    w.is_focused().unwrap_or(false)
+    let (Some(start), Some(end)) = (minutes_of(&quiet.start), minutes_of(&quiet.end)) else {
+        return false;
+    };
+    match start.cmp(&end) {
+        std::cmp::Ordering::Less => now_min >= start && now_min < end,
+        std::cmp::Ordering::Greater => now_min >= start || now_min < end,
+        std::cmp::Ordering::Equal => false,
+    }
+}
+
+/// 이 종류의 알림을 띄워도 되는가 (5-C-5). `waiting`은 사용자가 결과를 기다리는 일(조용한 시간도 무시)
+pub fn allowed(cfg: &DoneNotify, kind: NotifyKind, now_min: u32, waiting: bool) -> bool {
+    let on = match kind {
+        NotifyKind::Reply => cfg.kinds.reply,
+        NotifyKind::Task => cfg.kinds.task,
+        NotifyKind::Failure => cfg.kinds.failure,
+        NotifyKind::Sync => cfg.kinds.sync,
+    };
+    on && (waiting || !in_quiet(&cfg.quiet, now_min))
+}
+
+fn now_minutes() -> u32 {
+    use chrono::Timelike;
+    let t = chrono::Local::now();
+    t.hour() * 60 + t.minute()
+}
+
+/// 앱 창(메인·메신저·대화방 창, 5-I-4)이 앞에 있고 포커스가 잡혀 있으면 알리지 않는다 (보고 있으니까). 위젯은 셈하지 않음
+fn app_in_front(app: &AppHandle) -> bool {
+    app.webview_windows().iter().any(|(label, w)| {
+        (label == "main" || label == "messenger" || label.starts_with("chat-"))
+            && !w.is_minimized().unwrap_or(false)
+            && w.is_visible().unwrap_or(true)
+            && w.is_focused().unwrap_or(false)
+    })
 }
 
 fn read_cfg_and_lang(app: &AppHandle) -> (Option<DoneNotify>, String) {
@@ -117,12 +316,103 @@ fn read_cfg_and_lang(app: &AppHandle) -> (Option<DoneNotify>, String) {
 }
 
 /// 응답이 도착함 (켜져 있고 앱이 가려져 있을 때만). 실패해도 대화에는 영향 없음
-pub fn reply_done(app: &AppHandle, char_name: &str) {
-    task_done(app, char_name, &format!("{char_name}의 응답이 도착함"));
+pub fn reply_done(app: &AppHandle, char_name: &str, avatar_path: Option<&str>, message_text: Option<&str>) {
+    notify_reply(app, char_name, &format!("{char_name}의 응답이 도착함"), avatar_path, message_text);
+}
+
+/// 캐릭터가 먼저 보낸 메시지(선톡, 5-A-8). 응답 알림과 같은 종류·조용한 시간을 따른다
+pub fn proactive_arrived(app: &AppHandle, char_name: &str, avatar_path: Option<&str>, message_text: Option<&str>) {
+    notify_reply(app, char_name, &format!("{char_name}에게서 메시지가 옴"), avatar_path, message_text);
+}
+
+fn notify_reply(app: &AppHandle, char_name: &str, fallback_body: &str, avatar_path: Option<&str>, message_text: Option<&str>) {
+    let (cfg_opt, lang) = read_cfg_and_lang(app);
+    let (target_loc, body_loc) = localize_pair(char_name, fallback_body, &lang);
+    // 위젯 시메지에도 알림 이벤트를 전달한다 (OS 알림 설정과 무관하게 시메지가 반응할 수 있도록)
+    let _ = app.emit(
+        "widget_mascot::notify",
+        crate::models::widget::WidgetMascotNotifyPayload {
+            target_name: target_loc.clone(),
+            body: body_loc.clone(),
+        },
+    );
+    let Some(cfg) = cfg_opt.filter(|c| c.enabled) else {
+        return;
+    };
+    if app_in_front(app) || !allowed(&cfg, NotifyKind::Reply, now_minutes(), false) {
+        return;
+    }
+    let resolved = resolve_notification(&cfg, &lang, &target_loc, &body_loc, true, avatar_path, message_text);
+    if let Err(e) = dispatch_resolved(app, &cfg, &resolved) {
+        eprintln!("[notify] 알림을 띄우지 못함: {e}");
+    }
+}
+
+/// 알림 번호: 메시지 id에서 늘 같은 수 (예약을 지울 때 다시 구함)
+pub fn proactive_notification_id(message_id: &str) -> i32 {
+    // FNV-1a 32비트, 양수
+    let mut h: u32 = 0x811c_9dc5;
+    for b in message_id.bytes() {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    (h & 0x7fff_ffff) as i32
+}
+
+/// 미리 쓴 선톡의 예약 알림 (5-A-6-4, Android). 앱이 닫혀 있어도 그 시각에 OS가 띄운다(유휴 중 허용, 정확한 알람 권한은 쓰지 않아 늦을 수 있음).
+/// 일코모드 OFF면 캐릭터 이름·메시지 미리보기, ON이면 사용자 커스텀 제목·본문으로 예약한다.
+pub fn schedule_proactive(app: &AppHandle, char_name: &str, avatar_path: Option<&str>, message_text: Option<&str>, message_id: &str, at_ms: i64) {
+    let (cfg_opt, lang) = read_cfg_and_lang(app);
+    let Some(cfg) = cfg_opt.filter(|c| c.enabled && c.kinds.reply) else { return };
+    let (target, fallback_body) = localize_pair(char_name, &format!("{char_name}에게서 메시지가 옴"), &lang);
+    let resolved = resolve_notification(&cfg, &lang, &target, &fallback_body, true, avatar_path, message_text);
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_notification::{NotificationExt, Schedule};
+        let Ok(date) = time::OffsetDateTime::from_unix_timestamp(at_ms / 1000) else {
+            return;
+        };
+        let mut b = app
+            .notification()
+            .builder()
+            .id(proactive_notification_id(message_id))
+            .title(resolved.title)
+            .body(resolved.body)
+            .schedule(Schedule::At {
+                date,
+                repeating: false,
+                allow_while_idle: true,
+            });
+        if let Some(icon) = resolved.icon {
+            b = b.icon(icon);
+        }
+        let r = b.show();
+        if let Err(e) = r {
+            eprintln!("[notify] 선톡 알림을 예약하지 못함: {e}");
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = (resolved, message_id, at_ms);
+}
+
+/// 예약한 선톡 알림 지우기 (5-A-6-5)
+pub fn cancel_proactive(app: &AppHandle, message_id: &str) {
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        let _ = app.notification().cancel(vec![proactive_notification_id(message_id)]);
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = (app, message_id);
 }
 
 /// 일반 작업이 끝남 (켜져 있고 앱이 가려져 있을 때만). 실패해도 작업 결과에는 영향 없음
 pub fn task_done(app: &AppHandle, target_name: &str, body: &str) {
+    notify_kind(app, NotifyKind::Task, target_name, body);
+}
+
+/// 종류를 정해 알림 (5-C-5: 종류별 켬/끔·조용한 시간)
+pub fn notify_kind(app: &AppHandle, kind: NotifyKind, target_name: &str, body: &str) {
     let (cfg_opt, lang) = read_cfg_and_lang(app);
     let (target_loc, body_loc) = localize_pair(target_name, body, &lang);
     // 위젯 시메지에도 알림 이벤트를 전달한다 (OS 알림 설정과 무관하게 시메지가 반응할 수 있도록)
@@ -136,10 +426,11 @@ pub fn task_done(app: &AppHandle, target_name: &str, body: &str) {
     let Some(cfg) = cfg_opt.filter(|c| c.enabled) else {
         return;
     };
-    if app_in_front(app) {
+    if app_in_front(app) || !allowed(&cfg, kind, now_minutes(), false) {
         return;
     }
-    if let Err(e) = dispatch(app, &cfg, &lang, &target_loc, &body_loc) {
+    let resolved = resolve_notification(&cfg, &lang, &target_loc, &body_loc, false, None, None);
+    if let Err(e) = dispatch_resolved(app, &cfg, &resolved) {
         eprintln!("[notify] 알림을 띄우지 못함: {e}");
     }
 }
@@ -156,7 +447,7 @@ pub fn init_on_startup(app: &AppHandle) {
 
 /// 동기화·드라이브 데이터 삭제 등 백그라운드 시스템 작업 알림.
 /// `even_in_front`가 true면 앱이 앞에 있어도 OS 알림을 함께 띄운다 (드라이브 데이터 삭제 결과 등).
-pub fn system_notify(app: &AppHandle, target_name: &str, body: &str, even_in_front: bool) {
+pub fn system_notify(app: &AppHandle, kind: NotifyKind, target_name: &str, body: &str, even_in_front: bool) {
     let (cfg_opt, lang) = read_cfg_and_lang(app);
     let (target_loc, body_loc) = localize_pair(target_name, body, &lang);
     let _ = app.emit(
@@ -170,21 +461,18 @@ pub fn system_notify(app: &AppHandle, target_name: &str, body: &str, even_in_fro
         return;
     }
     let cfg = cfg_opt.unwrap_or_default();
-    if let Err(e) = dispatch(app, &cfg, &lang, &target_loc, &body_loc) {
+    // 기다리는 결과(even_in_front)는 조용한 시간에도 알린다 — 종류를 끈 것은 지킨다
+    if !allowed(&cfg, kind, now_minutes(), even_in_front) {
+        return;
+    }
+    let resolved = resolve_notification(&cfg, &lang, &target_loc, &body_loc, false, None, None);
+    if let Err(e) = dispatch_resolved(app, &cfg, &resolved) {
         eprintln!("[notify] 시스템 알림을 띄우지 못함: {e}");
     }
 }
 
 /// 실제 알림 표시 + 커스텀 사운드 재생
-fn dispatch(app: &AppHandle, cfg: &DoneNotify, lang: &str, target_name: &str, body: &str) -> Result<(), String> {
-    let title = title_of_lang(cfg, target_name, lang);
-    let icon = cfg
-        .icon
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty() && std::path::Path::new(p).exists())
-        .map(str::to_string);
-
+fn dispatch_resolved(app: &AppHandle, cfg: &DoneNotify, resolved: &ResolvedNotification) -> Result<(), String> {
     // 커스텀 사운드 파일이 실제로 존재하면 OS 토스트는 무음으로 띄우고 앱에서 오디오 재생
     let custom_sound = match cfg.sound_mode {
         NotifySoundMode::Custom => cfg
@@ -202,7 +490,7 @@ fn dispatch(app: &AppHandle, cfg: &DoneNotify, lang: &str, target_name: &str, bo
         NotifySoundMode::Default => false,
     };
 
-    show_os_notification(app, &title, body, icon.as_deref(), os_silent)?;
+    show_os_notification(app, &resolved.title, &resolved.body, resolved.icon.as_deref(), resolved.circle_icon, os_silent)?;
 
     if let Some(path) = custom_sound {
         let volume = cfg.sound_volume.clamp(0.0, 1.0);
@@ -212,7 +500,7 @@ fn dispatch(app: &AppHandle, cfg: &DoneNotify, lang: &str, target_name: &str, bo
 }
 
 #[cfg(target_os = "windows")]
-fn show_os_notification(app: &AppHandle, title: &str, body: &str, icon: Option<&str>, silent: bool) -> Result<(), String> {
+fn show_os_notification(app: &AppHandle, title: &str, body: &str, icon: Option<&str>, circle_icon: bool, silent: bool) -> Result<(), String> {
     use std::path::Path;
     use tauri_winrt_notification::{Duration, IconCrop, Sound, Toast};
 
@@ -235,7 +523,8 @@ fn show_os_notification(app: &AppHandle, title: &str, body: &str, icon: Option<&
             .duration(Duration::Short)
             .sound(if silent { None } else { Some(Sound::Default) });
         if let Some(ref icon_path) = icon {
-            toast = toast.icon(Path::new(icon_path), IconCrop::Square, "");
+            let crop = if circle_icon { IconCrop::Circular } else { IconCrop::Square };
+            toast = toast.icon(Path::new(icon_path), crop, "");
         }
         let click_handle = app_for_click.clone();
         toast = toast.on_activated(move |_| {
@@ -303,7 +592,7 @@ fn ensure_windows_aumid(aumid: &str, display_name: &str) -> bool {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn show_os_notification(app: &AppHandle, title: &str, body: &str, icon: Option<&str>, silent: bool) -> Result<(), String> {
+fn show_os_notification(app: &AppHandle, title: &str, body: &str, icon: Option<&str>, _circle_icon: bool, silent: bool) -> Result<(), String> {
     use tauri_plugin_notification::NotificationExt;
     let mut b = app.notification().builder().title(title.to_string()).body(body.to_string());
     if let Some(icon) = icon {
@@ -328,18 +617,32 @@ pub fn request_notify_permission(app: AppHandle) -> crate::error::Result<bool> {
     Ok(matches!(state, PermissionState::Granted))
 }
 
-/// 설정 화면에서 즉시 테스트 알림을 보낸다 (포커스 여부와 무관하게 표시 + 설정된 소리 재생)
+/// 설정 화면에서 즉시 테스트 알림을 보낸다 (포커스 여부와 무관하게 표시 + 설정된 소리 재생).
+/// 일코모드 OFF면 실제 캐릭터 아바타(없으면 샘플) + 샘플 메시지를, ON이면 커스텀 제목·본문·아이콘을 미리 본다.
 #[tauri::command]
 #[specta::specta]
-pub fn test_notify(app: AppHandle) -> crate::error::Result<()> {
+pub async fn test_notify(app: AppHandle) -> crate::error::Result<()> {
     let (cfg_opt, lang) = read_cfg_and_lang(&app);
     let cfg = cfg_opt.unwrap_or_default();
-    let (who, body) = if is_english_lang(&lang) {
-        ("Elian", "This is a test notification.")
+    let (default_who, sample_msg, fallback_body) = if is_english_lang(&lang) {
+        ("Elian", "Hey! How was your day?", "This is a test notification.")
     } else {
-        ("엘리안", "테스트 알림입니다")
+        ("엘리안", "안녕! 오늘 하루는 어땠어?", "테스트 알림입니다")
     };
-    dispatch(&app, &cfg, &lang, who, body).map_err(crate::error::AppError::internal)
+    let (who, avatar) = if let Some(state) = app.try_state::<crate::state::AppState>() {
+        sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT name, avatar FROM characters WHERE avatar IS NOT NULL AND TRIM(avatar) != '' ORDER BY updated_at DESC LIMIT 1",
+        )
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| (default_who.to_string(), None))
+    } else {
+        (default_who.to_string(), None)
+    };
+    let resolved = resolve_notification(&cfg, &lang, &who, fallback_body, true, avatar.as_deref(), Some(sample_msg));
+    dispatch_resolved(&app, &cfg, &resolved).map_err(crate::error::AppError::internal)
 }
 
 #[cfg(test)]
@@ -360,6 +663,16 @@ mod tests {
         assert_eq!(
             localize_pair("아리아", "아리아의 응답이 도착함", "en"),
             ("아리아".into(), "Reply from 아리아 arrived".into())
+        );
+        let id = proactive_notification_id("m-123");
+        assert!(
+            id >= 0 && id == proactive_notification_id("m-123") && id != proactive_notification_id("m-124"),
+            "같은 메시지는 같은 번호"
+        );
+        assert_eq!(
+            localize_pair("아리아", "아리아에게서 메시지가 옴", "en"),
+            ("아리아".into(), "New message from 아리아".into()),
+            "선톡 알림 (5-A-8)"
         );
         assert_eq!(
             localize_pair("게임 대화", "캐릭터 응답이 도착함", "en"),
@@ -388,5 +701,131 @@ mod tests {
         assert_eq!(c.sound_mode, NotifySoundMode::Default);
         assert!(c.sound_path.is_none());
         assert!((c.sound_volume - 0.8).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn quiet_hours_and_kinds() {
+        use crate::models::settings::QuietHours;
+        let night = QuietHours {
+            enabled: true,
+            start: "23:00".into(),
+            end: "07:00".into(),
+        };
+        assert!(in_quiet(&night, 23 * 60 + 30), "밤을 넘기는 구간: 23:30");
+        assert!(in_quiet(&night, 3 * 60));
+        assert!(!in_quiet(&night, 7 * 60), "끝 시각은 포함하지 않음");
+        assert!(!in_quiet(&night, 12 * 60));
+        let day = QuietHours {
+            enabled: true,
+            start: "13:00".into(),
+            end: "14:00".into(),
+        };
+        assert!(in_quiet(&day, 13 * 60 + 10) && !in_quiet(&day, 14 * 60 + 1));
+        assert!(
+            !in_quiet(
+                &QuietHours {
+                    enabled: false,
+                    ..night.clone()
+                },
+                0
+            ),
+            "꺼져 있으면 아님"
+        );
+        assert!(
+            !in_quiet(
+                &QuietHours {
+                    enabled: true,
+                    start: "아무".into(),
+                    end: "07:00".into()
+                },
+                0
+            ),
+            "읽을 수 없으면 아님"
+        );
+
+        let mut cfg = DoneNotify::default();
+        assert!(allowed(&cfg, NotifyKind::Reply, 0, false), "기본은 모두 켬");
+        cfg.kinds.sync = false;
+        assert!(!allowed(&cfg, NotifyKind::Sync, 12 * 60, true), "끈 종류는 기다리는 결과라도 안 띄움");
+        cfg.quiet = night;
+        assert!(!allowed(&cfg, NotifyKind::Reply, 0, false), "조용한 시간");
+        assert!(allowed(&cfg, NotifyKind::Failure, 0, true), "기다리는 결과는 조용한 시간에도");
+        assert!(allowed(&cfg, NotifyKind::Task, 12 * 60, false));
+    }
+
+    #[test]
+    fn preview_strips_tags_and_markdown_and_truncates() {
+        let raw = "<thought>내부 생각</thought><cg>smile</cg>\n**안녕!** `오늘` <updateVar>hp=10</updateVar>날씨 좋네\n> 같이 산책할래?";
+        assert_eq!(preview_message(raw), "안녕! 오늘 날씨 좋네 같이 산책할래?");
+
+        let long = "가".repeat(150);
+        let p = preview_message(&long);
+        assert!(p.ends_with('…'));
+        assert_eq!(p.chars().count(), PREVIEW_MAX_CHARS + 1);
+    }
+
+    #[test]
+    fn disguise_mode_switches_between_character_preview_and_custom_disguise() {
+        let tmp = tempfile::tempdir().unwrap();
+        let char_img = tmp.path().join("char.png");
+        let custom_img = tmp.path().join("custom.png");
+        std::fs::write(&char_img, b"png").unwrap();
+        std::fs::write(&custom_img, b"png").unwrap();
+
+        let mut cfg = DoneNotify::default();
+        assert!(!cfg.disguise_mode, "기본은 일코모드 꺼짐");
+        cfg.title = "새 업무 메일".into();
+        cfg.disguise_body = "확인할 문서가 있습니다".into();
+        cfg.icon = Some(custom_img.to_string_lossy().into_owned());
+
+        // 일코모드 OFF: 커스텀 제목/본문/아이콘을 무시하고 캐릭터 이름·아바타·메시지 미리보기 표시
+        let off = resolve_notification(
+            &cfg,
+            "ko",
+            "아리아",
+            "아리아의 응답이 도착함",
+            true,
+            Some(&char_img.to_string_lossy()),
+            Some("<cg>happy</cg> **보고 싶었어!**"),
+        );
+        assert_eq!(off.title, "아리아");
+        assert_eq!(off.body, "보고 싶었어!");
+        assert_eq!(off.icon.as_deref(), Some(char_img.to_string_lossy().as_ref()));
+        assert!(off.circle_icon);
+
+        // 일코모드 OFF지만 메시지 정제 결과가 비어 있으면 기본 안내 문구로 폴백
+        let off_empty = resolve_notification(&cfg, "ko", "아리아", "아리아의 응답이 도착함", true, None, Some("<cg>smile</cg>"));
+        assert_eq!(off_empty.body, "아리아의 응답이 도착함");
+        assert!(off_empty.icon.is_none());
+
+        // 일코모드 ON: 캐릭터 사진·메시지를 숨기고 사용자 커스텀 제목·본문·아이콘 표시
+        cfg.disguise_mode = true;
+        let on = resolve_notification(
+            &cfg,
+            "ko",
+            "아리아",
+            "아리아의 응답이 도착함",
+            true,
+            Some(&char_img.to_string_lossy()),
+            Some("비밀 메시지 내용"),
+        );
+        assert_eq!(on.title, "새 업무 메일");
+        assert_eq!(on.body, "확인할 문서가 있습니다");
+        assert_eq!(on.icon.as_deref(), Some(custom_img.to_string_lossy().as_ref()));
+        assert!(!on.circle_icon);
+
+        // 일코모드 ON에서 커스텀 본문이 비어 있으면 일반 완료 안내 문구 사용(메시지 유출 금지)
+        cfg.disguise_body.clear();
+        let on_default_body = resolve_notification(
+            &cfg,
+            "ko",
+            "아리아",
+            "아리아의 응답이 도착함",
+            true,
+            Some(&char_img.to_string_lossy()),
+            Some("비밀 메시지 내용"),
+        );
+        assert_eq!(on_default_body.body, "아리아의 응답이 도착함");
+        assert!(!on_default_body.body.contains("비밀"));
     }
 }

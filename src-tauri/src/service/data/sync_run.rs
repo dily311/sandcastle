@@ -392,9 +392,9 @@ mod tests {
     }
 
     async fn sync(d: &Dev, t: &FolderTarget) -> SyncRunReport {
-        tokio::time::sleep(std::time::Duration::from_millis(4)).await;
+        crate::service::data::test_clock::tick(&d.db).await;
         let r = run(&d.db, &d.base, &mut Map::new(), &d.id, t, &|_| {}).await.unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(4)).await;
+        crate::service::data::test_clock::tick(&d.db).await;
         r
     }
 
@@ -606,7 +606,7 @@ mod tests {
 
         // D가 돌아오면 전체를 다시 합치고 표시된다. 지운 기록이 없으므로 D에 남은 항목이 되살아날 수 있다 (알려진 한계)
         let r = sync(&d, &folder).await;
-        assert!(r.merged.len() >= 1);
+        assert!(!r.merged.is_empty());
         let r = sync(&a, &folder).await;
         let back: Vec<_> = r.merged.iter().filter(|m| m.device_id == d.id).collect();
         assert_eq!(back.len(), 1);
@@ -664,8 +664,8 @@ mod tests {
         std::fs::write(&blob, b"half-written").unwrap();
 
         // 내용이 해시와 다른 파일: 멈추고, 행은 하나도 합치지 않음 (파일보다 DB를 먼저 바꾸지 않으므로)
-        tokio::time::sleep(std::time::Duration::from_millis(4)).await;
-        let err = run(&b.db, &b.base, &mut Map::new(), &b.id, &folder, &|_| {}).await.err().expect("멈춰야 함");
+        crate::service::data::test_clock::tick(&a.db).await;
+        let err = run(&b.db, &b.base, &mut Map::new(), &b.id, &folder, &|_| {}).await.expect_err("멈춰야 함");
         assert!(err.to_string().contains("해시와 다름"), "{err}");
         assert!(names(&b).await.is_empty(), "DB는 그대로");
         assert!(!b.base.join("characters/avatars/x.png").exists() || std::fs::read(b.base.join("characters/avatars/x.png")).unwrap() != b"half-written");
@@ -725,14 +725,14 @@ mod tests {
                 .unwrap();
         }
         sync(&a, &folder).await;
-        tokio::time::sleep(std::time::Duration::from_millis(4)).await;
+        crate::service::data::test_clock::tick(&a.db).await;
 
         // 1) 받다가 끊김: 오류로 멈추고 아무것도 합치지 않음 (이 묶음을 본 것으로 적지 않음)
         let flaky = Flaky {
             inner: &folder,
             drop_once: true.into(),
         };
-        let err = run(&b.db, &b.base, &mut Map::new(), &b.id, &flaky, &|_| {}).await.err().expect("멈춰야 함");
+        let err = run(&b.db, &b.base, &mut Map::new(), &b.id, &flaky, &|_| {}).await.expect_err("멈춰야 함");
         assert!(err.to_string().contains("이어서"), "{err}");
         assert!(names(&b).await.is_empty());
         let seen: Option<i64> = sqlx::query_scalar("SELECT last_bundle_created_at FROM sync_peers")
@@ -761,7 +761,7 @@ mod tests {
         crate::service::device::set_name(&a.base, "  내 PC  ").unwrap();
         add_char(&a, "c1", "Aria").await;
         sync(&a, &folder).await;
-        tokio::time::sleep(std::time::Duration::from_millis(4)).await;
+        crate::service::data::test_clock::tick(&a.db).await;
         sync(&b, &folder).await;
         let name: Option<String> = sqlx::query_scalar("SELECT name FROM sync_peers").fetch_one(&b.db).await.unwrap();
         assert_eq!(name.as_deref(), Some("내 PC"));

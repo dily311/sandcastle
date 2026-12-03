@@ -105,6 +105,10 @@ pub struct OpenGameResponse {
 pub async fn open_game(app: AppHandle, state: State<'_, AppState>, game_id: String) -> Result<OpenGameResponse, AppError> {
     let path = GameManager::load_package(&state.db, &games_root(&app)?, &game_id).await?;
     let project = crate::db::game::get_game_project(&state.db, &game_id).await?; // 없으면 NotFound
+                                                                                 // 템플릿 API가 맞지 않으면 여는 대신 이유를 보여 준다 (4-B-4). 모르는 템플릿은 기본 규칙으로 연다
+    if let Some(t) = crate::game::template::find(&project.template_id) {
+        crate::game::package::check_api_version(&project.api_version, &t.api_version)?;
+    }
 
     let repo = SqlxGameRepository::new(&state.db);
     let definition = std::sync::Arc::new(repo.load_definition(&game_id).await.map_err(|e| AppError::database(e.to_string()))?);
@@ -114,7 +118,7 @@ pub async fn open_game(app: AppHandle, state: State<'_, AppState>, game_id: Stri
 
     {
         let mut runtime = state.active_runtime.lock().await;
-        if runtime.as_ref().map_or(false, |r| r.definition().game_id != game_id) {
+        if runtime.as_ref().is_some_and(|r| r.definition().game_id != game_id) {
             *runtime = None;
         }
     }

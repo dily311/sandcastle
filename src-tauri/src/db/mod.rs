@@ -1,6 +1,7 @@
 pub mod ai_service;
 #[cfg(test)]
 mod ai_service_tests;
+pub mod appointment;
 pub mod budget;
 pub mod change_tracking;
 pub mod character_image;
@@ -16,6 +17,8 @@ pub mod phone;
 pub mod quick_reply;
 pub mod regex;
 pub mod schema;
+pub mod sns;
 pub mod translation;
 pub mod usage;
 pub mod widget;
+pub mod worldinfo_image;

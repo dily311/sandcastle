@@ -37,7 +37,7 @@ use crate::{
 };
 
 use super::{
-    archive::{extract_file, extract_prefix, open_archive, read_json, write_dir, write_file, write_json, zip_err},
+    archive::{extract_file, open_archive, read_json, safe_relative, walk_files, write_file, write_json, zip_err},
     overview::{totals, DataTotals},
 };
 
@@ -46,7 +46,20 @@ pub const BACKUP_FORMAT: &str = "sandcastle-backup";
 pub const BACKUP_VERSION: u32 = 4;
 /// 백업에 들어가는 폴더 (album_arts 같은 캐시, exports, tmp는 제외). trash는 DB의 휴지통 항목과 짝이라 같이 담는다 (2-A-3).
 /// plugins는 사용자가 설치한 플러그인 코드 (켜짐·허락은 DB의 user_plugins — 같이 복원된다)
-pub const BACKUP_DIRS: [&str; 8] = ["characters", "games", "themes", "generated", "backgrounds", "fonts", "trash", "plugins"];
+pub const BACKUP_DIRS: [&str; 12] = [
+    "characters",
+    "games",
+    "themes",
+    "generated",
+    "backgrounds",
+    "fonts",
+    "avatar_frames",
+    "attachments",
+    "notify",
+    "widget",
+    "trash",
+    "plugins",
+];
 /// v1 백업에 들어 있던 폴더 (manifest.dirs가 없을 때)
 const V1_DIRS: [&str; 3] = ["characters", "games", "themes"];
 const DB_FILE: &str = "app.db";
@@ -79,6 +92,9 @@ pub struct BackupManifest {
     /// 백업에 든 폴더. 복원은 이 폴더만 바꾸고 나머지는 그대로 둔다 (v1 백업은 비어 있음 → V1_DIRS)
     #[serde(default)]
     pub dirs: Vec<String>,
+    /// 암호화 방식 (5-O-7, ADR-041 ⑦): 자리만 둔다 — 지금은 늘 비우고, 값이 있는 백업은 열지 않는다 (동기화 묶음과 같은 모양, ADR-011 ⑤)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<String>,
 }
 
 impl BackupManifest {
@@ -126,6 +142,15 @@ async fn read_migrations(db: &DbPool) -> Result<Vec<MigrationInfo>> {
 // =======================================
 
 pub async fn export_backup(db: &DbPool, app_data_dir: &Path, out: &Path) -> Result<BackupSummary> {
+    export_backup_with_progress(db, app_data_dir, out, std::sync::Arc::new(|_, _| {})).await
+}
+
+pub async fn export_backup_with_progress(
+    db: &DbPool,
+    app_data_dir: &Path,
+    out: &Path,
+    progress: std::sync::Arc<dyn Fn(u32, u32) + Send + Sync>,
+) -> Result<BackupSummary> {
     let tmp_dir = app_data_dir.join("tmp");
     std::fs::create_dir_all(&tmp_dir)?;
     let snapshot = tmp_dir.join(format!("{}.db", Uuid::new_v4()));
@@ -143,6 +168,7 @@ pub async fn export_backup(db: &DbPool, app_data_dir: &Path, out: &Path) -> Resu
             app_data_dir: app_data_dir.to_string_lossy().to_string(),
             totals: totals(db).await?,
             dirs: BACKUP_DIRS.iter().map(|d| d.to_string()).collect(),
+            encryption: None,
         };
 
         let (base, out_path, snap, m) = (app_data_dir.to_path_buf(), out.to_path_buf(), snapshot.clone(), manifest.clone());
@@ -150,19 +176,48 @@ pub async fn export_backup(db: &DbPool, app_data_dir: &Path, out: &Path) -> Resu
             if let Some(parent) = out_path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
+            let settings = base.join(SETTINGS_FILE);
+            let has_settings = settings.is_file();
+            let mut entries: Vec<(String, PathBuf)> = vec![];
+            for dir in BACKUP_DIRS {
+                let d = base.join(dir);
+                if !d.is_dir() {
+                    continue;
+                }
+                for p in walk_files(&d)? {
+                    let rel = p
+                        .strip_prefix(&d)
+                        .map_err(|e| AppError::internal(e.to_string()))?
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    entries.push((format!("files/{dir}/{rel}"), p));
+                }
+            }
+            let total = (1 + usize::from(has_settings) + entries.len() + 1) as u32;
+            let mut done = 0u32;
+            progress(0, total);
+
             let mut zip = zip::ZipWriter::new(std::fs::File::create(&out_path)?);
             write_json(&mut zip, "manifest.json", &m)?;
             write_file(&mut zip, DB_FILE, &snap)?;
-            let mut count = 1;
-            let settings = base.join(SETTINGS_FILE);
-            if settings.is_file() {
+            let mut count = 1u64;
+            done += 1;
+            progress(done, total);
+
+            if has_settings {
                 write_file(&mut zip, SETTINGS_FILE, &settings)?;
                 count += 1;
+                done += 1;
+                progress(done, total);
             }
-            for dir in BACKUP_DIRS {
-                count += write_dir(&mut zip, &base.join(dir), &format!("files/{dir}"))?.0;
+            for (name, p) in entries {
+                write_file(&mut zip, &name, &p)?;
+                count += 1;
+                done += 1;
+                progress(done, total);
             }
             zip.finish().map_err(zip_err)?;
+            progress(total, total);
             Ok(count)
         })
         .await
@@ -202,16 +257,47 @@ pub fn pending_restore(app_data_dir: &Path) -> Option<BackupManifest> {
     serde_json::from_slice(&raw).ok()
 }
 
+/// 열 수 있는 백업인가 (형식·버전·암호화)
+fn check_manifest(m: &BackupManifest) -> Result<()> {
+    if m.format != BACKUP_FORMAT {
+        return Err(AppError::archive(ErrorCode::ArchiveInvalid, "Sandcastle 백업 파일이 아닙니다"));
+    }
+    if m.version > BACKUP_VERSION {
+        return Err(AppError::archive(
+            ErrorCode::ArchiveInvalid,
+            "더 새 버전의 앱에서 만든 백업입니다. 앱을 업데이트해 주세요",
+        ));
+    }
+    if let Some(e) = &m.encryption {
+        return Err(AppError::archive(
+            ErrorCode::ArchiveInvalid,
+            format!("암호화된 백업({e})은 아직 열 수 없습니다"),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn prepare_restore(app_data_dir: &Path, backup: &Path) -> Result<RestorePreview> {
+    prepare_restore_with_progress(app_data_dir, backup, std::sync::Arc::new(|_, _| {})).await
+}
+
+pub async fn prepare_restore_with_progress(
+    app_data_dir: &Path,
+    backup: &Path,
+    progress: std::sync::Arc<dyn Fn(u32, u32) + Send + Sync>,
+) -> Result<RestorePreview> {
     let stage = staging(app_data_dir);
-    let result = prepare_inner(&stage, backup).await;
+    let result = prepare_inner(&stage, backup, progress).await;
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&stage);
+    } else {
+        // 재시작 시 복원과 동기화 되돌리기가 겹쳐 DB를 덮어쓰지 않도록 상호 배타를 보장한다
+        super::sync_conflicts::cancel_rollback(app_data_dir);
     }
     result
 }
 
-async fn prepare_inner(stage: &Path, backup: &Path) -> Result<RestorePreview> {
+async fn prepare_inner(stage: &Path, backup: &Path, progress: std::sync::Arc<dyn Fn(u32, u32) + Send + Sync>) -> Result<RestorePreview> {
     let _ = std::fs::remove_dir_all(stage);
     std::fs::create_dir_all(stage)?;
 
@@ -220,24 +306,42 @@ async fn prepare_inner(stage: &Path, backup: &Path) -> Result<RestorePreview> {
     let manifest: BackupManifest = tokio::task::spawn_blocking(move || -> Result<BackupManifest> {
         let mut a = open_archive(&bk)?;
         let manifest: BackupManifest = read_json(&mut a, "manifest.json")?;
-        if manifest.format != BACKUP_FORMAT {
-            return Err(AppError::archive(ErrorCode::ArchiveInvalid, "Sandcastle 백업 파일이 아닙니다"));
+        check_manifest(&manifest)?;
+        let dirs = manifest.included_dirs();
+        for dir in &dirs {
+            // 빈 폴더도 만들어 둔다: 백업에 비어 있던 폴더는 복원 뒤에도 비어 있어야 함
+            std::fs::create_dir_all(st.join(dir))?;
         }
-        if manifest.version > BACKUP_VERSION {
-            return Err(AppError::archive(
-                ErrorCode::ArchiveInvalid,
-                "더 새 버전의 앱에서 만든 백업입니다. 앱을 업데이트해 주세요",
-            ));
-        }
+        let total = (a.len() + 1) as u32;
+        progress(0, total);
         extract_file(&mut a, DB_FILE, &st.join(DB_FILE))?;
         if a.by_name(SETTINGS_FILE).is_ok() {
             extract_file(&mut a, SETTINGS_FILE, &st.join(SETTINGS_FILE))?;
         }
-        for dir in manifest.included_dirs() {
-            // 빈 폴더도 만들어 둔다: 백업에 비어 있던 폴더는 복원 뒤에도 비어 있어야 함
-            std::fs::create_dir_all(st.join(dir))?;
-            extract_prefix(&mut a, &format!("files/{dir}"), &st.join(dir))?;
+        let prefixes: Vec<(String, PathBuf)> = dirs.iter().map(|d| (format!("files/{d}/"), st.join(d))).collect();
+        for i in 0..a.len() {
+            let mut entry = a.by_index(i).map_err(zip_err)?;
+            let name = entry.name().replace('\\', "/");
+            if !entry.is_dir() {
+                if let Some((_, dest_root)) = prefixes.iter().find(|(pre, _)| name.starts_with(pre.as_str())) {
+                    let pre = prefixes.iter().find(|(pre, _)| name.starts_with(pre.as_str())).unwrap().0.as_str();
+                    let rel = &name[pre.len()..];
+                    if !rel.is_empty() {
+                        if entry.enclosed_name().is_none() {
+                            return Err(AppError::archive(ErrorCode::ArchiveUnsafePath, format!("잘못된 경로: {name}")));
+                        }
+                        let target = dest_root.join(safe_relative(rel)?);
+                        if let Some(parent) = target.parent() {
+                            std::fs::create_dir_all(parent)?;
+                        }
+                        let mut out = std::fs::File::create(&target)?;
+                        std::io::copy(&mut entry, &mut out)?;
+                    }
+                }
+            }
+            progress((i + 1) as u32, total);
         }
+        progress(total, total);
         Ok(manifest)
     })
     .await
@@ -418,4 +522,28 @@ async fn replace_paths_in_db(db: &DbPool, pairs: &[(String, String)]) -> Result<
     }
     tx.commit().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::*;
+
+    fn manifest() -> serde_json::Value {
+        serde_json::json!({
+            "format": BACKUP_FORMAT, "version": BACKUP_VERSION, "appVersion": "1", "createdAt": 0, "schemaVersion": 1,
+            "migrations": [], "appDataDir": "", "totals": serde_json::to_value(DataTotals::default()).unwrap()
+        })
+    }
+
+    /// 5-O-7: 암호화 칸 — 없으면(예전 백업 포함) 열고, 값이 있으면 거절. 만드는 백업에는 칸을 쓰지 않음
+    #[test]
+    fn encryption_field_is_reserved() {
+        let plain: BackupManifest = serde_json::from_value(manifest()).unwrap();
+        assert!(plain.encryption.is_none() && check_manifest(&plain).is_ok());
+        assert!(!serde_json::to_string(&plain).unwrap().contains("encryption"));
+        let mut v = manifest();
+        v["encryption"] = "aes-256-gcm".into();
+        let enc: BackupManifest = serde_json::from_value(v).unwrap();
+        assert!(check_manifest(&enc).unwrap_err().to_string().contains("암호화"));
+    }
 }

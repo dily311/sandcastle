@@ -1,0 +1,9 @@
+-- 폰 SNS(125)의 변경 추적·지운 기록 트리거 (920·921과 같은 모양)
+CREATE TRIGGER sns_posts_touch_insert AFTER INSERT ON sns_posts FOR EACH ROW WHEN NEW.updated_at IS NULL OR NEW.updated_at = 0 BEGIN UPDATE sns_posts SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER sns_posts_touch_update AFTER UPDATE ON sns_posts FOR EACH ROW WHEN NEW.updated_at IS OLD.updated_at BEGIN UPDATE sns_posts SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER sns_posts_tombstone AFTER DELETE ON sns_posts FOR EACH ROW BEGIN INSERT OR REPLACE INTO sync_tombstones (tbl, key, deleted_at) VALUES ('sns_posts', json_array(OLD.id), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)); END;
+CREATE TRIGGER sns_posts_untombstone AFTER INSERT ON sns_posts FOR EACH ROW BEGIN DELETE FROM sync_tombstones WHERE tbl = 'sns_posts' AND key = json_array(NEW.id); END;
+CREATE TRIGGER sns_comments_touch_insert AFTER INSERT ON sns_comments FOR EACH ROW WHEN NEW.updated_at IS NULL OR NEW.updated_at = 0 BEGIN UPDATE sns_comments SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER sns_comments_touch_update AFTER UPDATE ON sns_comments FOR EACH ROW WHEN NEW.updated_at IS OLD.updated_at BEGIN UPDATE sns_comments SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE rowid = NEW.rowid; END;
+CREATE TRIGGER sns_comments_tombstone AFTER DELETE ON sns_comments FOR EACH ROW BEGIN INSERT OR REPLACE INTO sync_tombstones (tbl, key, deleted_at) VALUES ('sns_comments', json_array(OLD.id), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)); END;
+CREATE TRIGGER sns_comments_untombstone AFTER INSERT ON sns_comments FOR EACH ROW BEGIN DELETE FROM sync_tombstones WHERE tbl = 'sns_comments' AND key = json_array(NEW.id); END;

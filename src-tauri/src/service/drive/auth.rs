@@ -110,9 +110,11 @@ struct TokenResponse {
 
 /// access token 캐시 (메모리에만)
 static ACCESS: Mutex<Option<(String, i64)>> = Mutex::new(None);
+/// 병렬 전송(PARALLEL=4) 중 동시 401이 중복 토큰 갱신·오류 로그아웃을 일으키지 않게 직렬화한다
+static REFRESH_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> = std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
 
 fn now() -> i64 {
-    chrono::Utc::now().timestamp()
+    chrono::Utc::now().timestamp_millis() / 1000
 }
 
 fn cache(token: &TokenResponse) {
@@ -124,6 +126,15 @@ fn cache(token: &TokenResponse) {
 pub fn forget_access_token() {
     if let Ok(mut a) = ACCESS.lock() {
         *a = None;
+    }
+}
+
+/// 실패한 토큰이 여전히 현재 캐시된 토큰일 때만 비운다 (다른 병렬 작업이 이미 새 토큰으로 갱신했다면 보존)
+pub fn forget_access_token_if(failed: &str) {
+    if let Ok(mut a) = ACCESS.lock() {
+        if a.as_ref().is_some_and(|(t, _)| t == failed) {
+            *a = None;
+        }
     }
 }
 
@@ -229,8 +240,15 @@ async fn wait_for_code(listener: &tokio::net::TcpListener, state: &str) -> Resul
     }
 }
 
-/// 쓸 수 있는 access token (만료되면 refresh token으로 새로)
+/// 쓸 수 있는 access token (만료되면 single-flight 락 안에서 refresh token으로 한 번만 새로 받는다)
 pub async fn access_token(http: &reqwest::Client, client: &Client, ep: &Endpoints) -> Result<String> {
+    if let Some((t, exp)) = ACCESS.lock().ok().and_then(|a| a.clone()) {
+        if exp > now() {
+            return Ok(t);
+        }
+    }
+    let _guard = REFRESH_LOCK.lock().await;
+    // 락을 기다리는 동안 다른 작업이 이미 갱신했을 수 있으므로 다시 확인한다
     if let Some((t, exp)) = ACCESS.lock().ok().and_then(|a| a.clone()) {
         if exp > now() {
             return Ok(t);

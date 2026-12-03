@@ -193,12 +193,6 @@ pub fn get_theme_list(theme_mgr: State<'_, ThemeManager>) -> Result<Vec<CssTheme
 
 #[tauri::command]
 #[specta::specta]
-pub fn load_theme_content(theme_mgr: State<'_, ThemeManager>, filename: String) -> Result<String> {
-    theme_mgr.load_content(&filename).map_err(|e| AppError::io(e.to_string()))
-}
-
-#[tauri::command]
-#[specta::specta]
 pub fn load_theme(theme_mgr: State<'_, ThemeManager>, filename: String) -> Result<CssTheme> {
     theme_mgr.load(&filename).map_err(|e| AppError::io(e.to_string()))
 }
@@ -240,6 +234,28 @@ pub async fn update_feature_setting(app: AppHandle, state: State<'_, SettingsSta
 
     if id == crate::sys::plugins::id::REGEX {
         crate::service::chat::regex_processor::set_enabled(enabled);
+    }
+    // 선톡 확인 타이머는 폰 기능·선톡 옵션이 켜져 있는 동안만 (5-A-7, ADR-038)
+    if id == crate::sys::plugins::id::PHONE {
+        if enabled {
+            crate::service::chat::proactive::start(&app);
+        } else {
+            crate::service::chat::proactive::stop();
+        }
+    }
+    // 폰 기능을 끄면 메신저·대화방 창도 닫는다 (5-I-4)
+    #[cfg(desktop)]
+    if id == crate::sys::plugins::id::PHONE && !enabled {
+        crate::sys::windows::close_all(&app);
+    }
+    // 데스크톱 트레이 (5-A-9): 기능·백그라운드 스위치에 맞춰 두거나 치운다
+    #[cfg(desktop)]
+    if id == crate::sys::plugins::id::PHONE {
+        crate::sys::tray::sync(&app);
+    }
+    // 기능이나 백그라운드 스위치를 끄면 미리 써 둔 선톡과 예약 알림도 (5-A-6-5)
+    if !enabled && id == crate::sys::plugins::id::PHONE {
+        crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::All).await;
     }
     // 모든 창에 먼저 알린다 (메인 창은 코어 플러그인, 위젯 창은 하위 기능). 닫을 창에 닫은 뒤 보내면
     // "잘못된 창 핸들" 오류가 나므로 알림 → 창 열고 닫기 순서

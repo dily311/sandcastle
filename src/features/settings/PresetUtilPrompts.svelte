@@ -16,14 +16,26 @@
 	const SLOTS = $derived<{ key: keyof AppPrompts; label: string; vars: string }[]>([
 		{ key: "chatImages", label: $_("settings.more3.utilSlotChatImages"), vars: "{{img_keys}} · {{img_inprompt}}" },
 		{ key: "autoImage", label: $_("settings.more3.utilSlotAutoImage"), vars: "{{auto_image}}" },
-		{ key: "multiChar", label: $_("settings.more3.utilSlotMultiChar"), vars: "{{names}} · {{multi_char}}" },
+		{ key: "multiChar", label: $_("settings.more3.utilSlotMultiChar"), vars: "{{names}} · {{char_emotions}} · {{multi_char}}" },
 		{ key: "vars", label: $_("settings.more3.utilSlotVars"), vars: "{{var_list}} · {{vars}}" },
 		{ key: "summary", label: $_("settings.more3.utilSlotSummary"), vars: "{max}" },
 		{ key: "ghost", label: $_("settings.more3.utilSlotGhost"), vars: "{{user}} · {{char}} · {{length}}" },
 		{ key: "phoneProfile", label: $_("settings.more3.utilSlotPhoneProfile"), vars: "{{char}}" },
-		{ key: "phoneSns", label: $_("settings.more3.utilSlotPhoneSns"), vars: "{{char}}" },
+		{ key: "phoneLinkPhone", label: $_("settings.more3.utilSlotPhoneLinkPhone"), vars: "{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}" },
+		{ key: "phoneLinkChat", label: $_("settings.more3.utilSlotPhoneLinkChat"), vars: "{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}" },
+		{ key: "peekSummary", label: $_("settings.more3.utilSlotPeekSummary"), vars: "<summary>" },
+		{ key: "peekSummaryLine", label: $_("settings.more3.utilSlotPeekSummaryLine"), vars: "{{peek_summary}}" },
+		{ key: "switchSummary", label: $_("settings.more3.utilSlotSwitchSummary"), vars: "{{switch_to}} · {{switch_first}}" },
+		{ key: "switchHandoff", label: $_("settings.more3.utilSlotSwitchHandoff"), vars: "{{handoff_where}} · {{handoff}}" },
+		{ key: "switchOffer", label: $_("settings.more3.utilSlotSwitchOffer"), vars: "{{switch_to}} · <switch/>" },
 		{ key: "gameRules", label: $_("settings.more3.utilSlotGameRules"), vars: $_("settings.more3.utilVarsOnePerLine") },
 		{ key: "sceneRules", label: $_("settings.more3.utilSlotSceneRules"), vars: $_("settings.more3.utilVarsOnePerLine") },
+		{ key: "giveItemRule", label: $_("settings.more3.utilSlotGiveItemRule"), vars: "<giveItem>" },
+		{ key: "storyPlanRules", label: $_("settings.more3.utilSlotStoryPlanRules"), vars: $_("settings.more3.utilVarsOnePerLine") },
+		{ key: "npcGuideRule", label: $_("settings.more3.utilSlotNpcGuideRule"), vars: "[Story guide]" },
+		{ key: "memoryGraphExtract", label: $_("settings.more3.utilSlotMemoryGraphExtract"), vars: "JSON schema" },
+		{ key: "memoryGraphStaticHeader", label: $_("settings.more3.utilSlotMemoryGraphStaticHeader"), vars: "" },
+		{ key: "memoryGraphRecallHeader", label: $_("settings.more3.utilSlotMemoryGraphRecallHeader"), vars: "" },
 	]);
 
 	let defaults = $state<AppPrompts | null>(null);

@@ -207,6 +207,35 @@ async fn source_conversations(db: &SqlitePool, p: &RecallParams<'_>) -> Result<V
         .collect())
 }
 
+/// 질의 임베딩 공용 헬퍼 (`memory` ADR-015와 `memory_graph` ADR-042가 동일 캐시·타임아웃·TaskManager 경로를 공유한다).
+pub async fn embed_query_for_turn(
+    ai: &AiService,
+    tasks: &TaskManager,
+    cfg: &MemorySetting,
+    profile_id: &str,
+    model_key: &str,
+    query: &str,
+    chat_cancel: &CancellationToken,
+) -> Result<Vec<f32>> {
+    if let Some(v) = search::cached_query(model_key, query) {
+        return Ok(v);
+    }
+    let job = CreateTaskRequest::inline(TaskType::Embedding, TaskOwner::System, FEATURE, "메모리 회상", true);
+    let (cfg, chat_cancel, key2, query2) = (cfg.clone(), chat_cancel.clone(), model_key.to_string(), query.to_string());
+    let prof = profile_id.to_string();
+    tasks
+        .run_inline(job, |cancel| async move {
+            tokio::select! {
+                biased;
+                _ = chat_cancel.cancelled() => Err(AppError::ai_provider(ErrorCode::AiRequestCancelled, "채팅이 취소되어 회상을 멈춤", false)),
+                _ = cancel.cancelled() => Err(AppError::ai_provider(ErrorCode::AiRequestCancelled, "회상이 취소됨", false)),
+                _ = tokio::time::sleep(TIMEOUT) => Err(AppError::ai_provider(ErrorCode::AiProviderTimeout, "질의 임베딩이 오래 걸려 기억 없이 보냄", false)),
+                v = search::query_vector(ai, &cfg, &prof, &key2, &query2, &cancel) => v,
+            }
+        })
+        .await
+}
+
 pub async fn recall(p: RecallParams<'_>) -> RecallOutcome {
     match recall_inner(&p).await {
         Ok(o) => o,
@@ -268,31 +297,9 @@ async fn recall_inner(p: &RecallParams<'_>) -> Result<RecallOutcome> {
             return skip("no_candidates");
         }
         // 같은 질의의 캐시가 있으면 공급자를 부르지 않으므로 작업도 만들지 않는다
-        let vector = match search::cached_query(&key, &query) {
-            Some(v) => v,
-            None => {
-                let job = CreateTaskRequest::inline(TaskType::Embedding, TaskOwner::System, FEATURE, "메모리 회상", true);
-                let (cfg, chat_cancel, key2) = (p.cfg.clone(), p.chat_cancel.clone(), key.clone());
-                let ai = p.ai;
-                let prof = prof_id.clone();
-                // 시간 제한과 채팅 취소는 작업 안(클로저)에서 건다 — 밖에서 future를 버리면 작업이 Running으로 남는다
-                let res = p
-                    .tasks
-                    .run_inline(job, |cancel| async move {
-                        tokio::select! {
-                            biased;
-                            _ = chat_cancel.cancelled() => Err(AppError::ai_provider(ErrorCode::AiRequestCancelled, "채팅이 취소되어 회상을 멈춤", false)),
-                            _ = cancel.cancelled() => Err(AppError::ai_provider(ErrorCode::AiRequestCancelled, "회상이 취소됨", false)),
-                            _ = tokio::time::sleep(TIMEOUT) => Err(AppError::ai_provider(ErrorCode::AiProviderTimeout, "질의 임베딩이 오래 걸려 기억 없이 보냄", false)),
-                            v = search::query_vector(ai, &cfg, &prof, &key2, &query, &cancel) => v,
-                        }
-                    })
-                    .await;
-                match res {
-                    Ok(v) => v,
-                    Err(e) => return skip(reason_of(&e)),
-                }
-            }
+        let vector = match embed_query_for_turn(p.ai, p.tasks, p.cfg, &prof_id, &key, &query, p.chat_cancel).await {
+            Ok(v) => v,
+            Err(e) => return skip(reason_of(&e)),
         };
         let scan = search::scan(
             &pool,

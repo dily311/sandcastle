@@ -76,5 +76,10 @@ async fn fork_from(
     crate::db::game::forked_game_session_options(&mut *tx, parent_session_id, &new_session_id).await?;
     tx.commit().await?;
 
+    // 게임 세션 분기 시 to_seq 시점의 게임 기억 그래프도 새 세션으로 자립 복제 (5-P-6)
+    if let Err(e) = crate::service::memory_graph::extract_game::clone_game_session_for_fork(pool, parent_session_id, &new_session_id, i64::from(to_seq)).await {
+        eprintln!("[memory_graph] 게임 세션 분기 기억 복제 실패: {e}");
+    }
+
     Ok(new_session_id)
 }

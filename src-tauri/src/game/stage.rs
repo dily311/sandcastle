@@ -167,7 +167,7 @@ impl Allowed {
     }
 
     fn speaker_ok(&self, id: &str) -> bool {
-        self.speakers.as_ref().map_or(true, |s| s.contains(id))
+        self.speakers.as_ref().is_none_or(|s| s.contains(id))
     }
 }
 
@@ -276,8 +276,8 @@ fn resolve_cue(rc: &RawCue, r: &mut dyn StageResolver, allow: &Allowed, b: &mut 
                     asset: None,
                 }
             } else {
-                let mood = v.to_ascii_lowercase();
-                if !BGM_MOODS.contains(&mood.as_str()) {
+                let mood = v.trim().to_ascii_lowercase();
+                if mood.is_empty() {
                     return None;
                 }
                 let asset = r.bgm(&mood)?;

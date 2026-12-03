@@ -1,8 +1,9 @@
 // 빠른 답장 (5-E-20-5-3·4, ADR-025): 세트는 DB(quick_reply_sets), 정규식처럼 전역·프리셋·캐릭터 전용.
-// 대화에 보이는 세트 = 켜 둔 세트 중 전역 + 이 대화 캐릭터 전용 + 이 대화 프리셋 전용, 대화에서 끈 것(meta.quickReplyOff)은 뺌.
+// 대화에 보이는 세트 = 켜 둔 세트 중 전역 + 이 대화 캐릭터 전용 + 이 대화 프리셋 전용. 끄기는 세트 자체(enabled)로만 한다.
 // 누르면: `/`로 시작하면 스크립트, 아니면 세트의 autoSend에 따라 보내기(AI 답장 요금) 또는 입력칸에 넣기.
 import type { QuickReplySetInput, QuickReplySet_Serialize as QuickReplySet, QuickReply_Serialize as QuickReply } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
+import { saveTo, JSON_FILES } from "$shared/ipc/dialog";
 import { library, type Conversation } from "$features/character/library.svelte";
 import type { ChatSession } from "$features/character/session.svelte";
 import { isSlash, runSlash } from "./commands";
@@ -10,6 +11,8 @@ import { presetOf } from "$features/character/presetMacros.svelte";
 
 export type { QuickReply, QuickReplySet };
 export type Scope = "global" | "character" | "preset";
+export const QR_SCOPES: Scope[] = ["global", "preset", "character"];
+const SCOPE_RANK: Record<string, number> = { global: 0, preset: 1, character: 2 };
 const src = { source: "slash" };
 
 class QuickReplyStore {
@@ -53,6 +56,14 @@ class QuickReplyStore {
 		else this.sets.push(saved);
 		return saved;
 	}
+	async toggle(id: string, enabled: boolean) {
+		const i = this.sets.findIndex((s) => s.id === id);
+		const target = this.sets[i];
+		if (target && target.enabled !== enabled) {
+			await call(commands.toggleQuickReplySet(id, enabled));
+			this.sets[i] = {...target, enabled}
+		}
+	}
 	async remove(id: string) {
 		await call(commands.deleteQuickReplySet(id), src);
 		this.sets = this.sets.filter((s) => s.id !== id);
@@ -60,29 +71,38 @@ class QuickReplyStore {
 }
 export const quickReplies = new QuickReplyStore();
 
-/** 범위로 이 대화에 해당하는 세트 (켜짐·대화에서 끈 것과 상관없이) */
+/** 범위로 이 대화에 해당하는 세트 (켜짐·대화에서 끈 것과 상관없이, 전역 → 프리셋 → 캐릭터 순) */
 export function setsInScope(conv: Conversation | undefined, sets: QuickReplySet[] = quickReplies.sets): QuickReplySet[] {
-	if (!conv) return sets.filter((s) => s.scope === "global");
-	const preset = presetOf(conv);
-	return sets.filter((s) => s.scope === "global" || (s.scope === "character" && s.scopeId === conv.characterId) || (s.scope === "preset" && !!preset && s.scopeId === preset));
+	const filtered = !conv
+		? sets.filter((s) => s.scope === "global")
+		: (() => {
+				const preset = presetOf(conv);
+				return sets.filter(
+					(s) =>
+						s.scope === "global" ||
+						(s.scope === "preset" && !!preset && s.scopeId === preset) ||
+						(s.scope === "character" && s.scopeId === conv.characterId),
+				);
+			})();
+	return [...filtered].sort((a, b) => (SCOPE_RANK[a.scope] ?? 9) - (SCOPE_RANK[b.scope] ?? 9) || a.sortOrder - b.sortOrder);
 }
 
-/** 이 대화에서 끈 세트 id */
-export function offIds(conv: Conversation | undefined): string[] {
-	const ids = (conv?.meta as { quickReplyOff?: unknown } | null)?.quickReplyOff;
-	return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string") : [];
+/** 빠른 답장 세트 하나를 SillyTavern 호환 `.json`으로 내보내기 */
+export async function exportQuickReplySetFile(set: QuickReplySet): Promise<boolean> {
+	const safe = (set.name || "quick-reply").trim().replace(/[\\/:*?"<>|]/g, "_") || "quick-reply";
+	const ok = await saveTo(`${safe}.json`, [JSON_FILES], (path) => call(commands.exportQuickReplySet(set.id, path), src).then(() => true));
+	return !!ok;
 }
 
 /** 이 대화의 버튼에 쓰일 세트 */
 export function setsFor(conv: Conversation | undefined, sets: QuickReplySet[] = quickReplies.sets): QuickReplySet[] {
-	const off = offIds(conv);
-	return setsInScope(conv, sets).filter((s) => s.enabled && !off.includes(s.id));
+	return setsInScope(conv, sets).filter((s) => s.enabled);
 }
 
 /** 대화에서 세트 끄고 켜기 */
-export async function toggleForConv(conv: Conversation, setId: string) {
-	const off = offIds(conv);
-	await library.patchMeta(conv.id, { quickReplyOff: off.includes(setId) ? off.filter((x) => x !== setId) : [...off, setId] });
+export async function toggleForConv(id: string, enabled: boolean) {
+	await quickReplies.toggle(id, enabled);
+	
 }
 
 /** 버튼 하나와 그 세트 (검색·모두 보기용) */

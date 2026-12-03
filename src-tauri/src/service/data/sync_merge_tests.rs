@@ -27,12 +27,13 @@ async fn dev(id: &str) -> Dev {
     }
 }
 
-async fn tick() {
-    tokio::time::sleep(std::time::Duration::from_millis(4)).await;
+/// 시각을 비교하므로 두 시계가 넘어갈 때까지 (1-K-2, test_clock)
+async fn tick(db: &sqlx::SqlitePool) {
+    super::test_clock::tick(db).await;
 }
 
 async fn read(from: &Dev, to: &Dev) -> BundleData {
-    tick().await;
+    tick(&from.db).await;
     let out = from.base.parent().unwrap().join(format!("to-{}.scsync", to.id));
     sync_bundle::write_bundle(&from.db, &from.base, &Map::new(), &from.id, &BundleOptions::default(), &out)
         .await
@@ -46,13 +47,13 @@ async fn read(from: &Dev, to: &Dev) -> BundleData {
 async fn send(from: &Dev, to: &Dev) -> MergeReport {
     let data = read(from, to).await;
     let r = merge(&to.db, &data, &to.id, &mut Map::new(), false).await.unwrap();
-    tick().await;
+    tick(&to.db).await;
     r
 }
 
 async fn exec(d: &Dev, sql: &str) {
     sqlx::query(sqlx::AssertSqlSafe(sql.to_string())).execute(&d.db).await.unwrap();
-    tick().await;
+    tick(&d.db).await;
 }
 
 /// 비교할 상태: 캐릭터·대화·메시지 (시각 빼고)
@@ -329,7 +330,7 @@ async fn choosing_on_one_device_settles_the_other() {
     // B에서 "이 기기 것 두기"
     let id = sync_conflicts::list(&b.db).await.unwrap()[0].id.clone();
     sync_conflicts::resolve(&b.db, &id, ConflictChoice::KeepLocal).await.unwrap();
-    tick().await;
+    tick(&b.db).await;
     let r = send(&b, &a).await;
     assert_eq!((r.updated, r.conflicts), (1, 0), "{r:?}");
     assert_eq!(state(&a).await["char:c1"], "B가 고침");

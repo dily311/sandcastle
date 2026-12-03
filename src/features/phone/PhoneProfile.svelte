@@ -23,6 +23,7 @@
 	import type { AvatarFit } from "$ipc/bindings";
 	import { phone, type PhoneProfileData, type Who } from "./phone.svelte";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
+	import ScheduleDot from "./ScheduleDot.svelte";
 	import { gradientCss, gradientOf } from "$shared/ui/backgrounds";
 	import { theme } from "$app/theme.svelte";
 
@@ -59,13 +60,7 @@
 	const stored = $derived(phone.getProfile(target.key));
 	const profile = $derived<PhoneProfileData>(
 		stored ?? {
-			handle: target.name.toLowerCase().replace(/\s+/g, "_") || "user",
 			status: contactStatus,
-			bio: "",
-			link: "",
-			followers: "0",
-			following: "0",
-			posts: [],
 			coverImage: null,
 			note: "",
 			bgmTitle: "",
@@ -77,6 +72,8 @@
 
 	let generating = $state(false);
 	let editing = $state(false);
+	/** 수다스러움 (5-M-4): 캐릭터 프로필 편집 안에서 (캐릭터마다, ADR-038) */
+	let editTalk = $state<number | null>(null);
 	let muted = $state(true);
 	let playing = $state(false);
 
@@ -110,10 +107,13 @@
 		editBgmTitle = profile.bgmTitle ?? "";
 		editBgmArtist = profile.bgmArtist ?? "";
 		editCover = profile.coverImage ?? null;
+		editTalk = null;
+		if (target.who?.kind === "character") void phone.talkativeness(target.who.id).then((v) => (editTalk = v));
 		editing = true;
 	}
 
 	function saveEdit() {
+		if (target.who?.kind === "character" && editTalk != null) void phone.setTalkativeness(target.who.id, editTalk);
 		persist({
 			...profile,
 			status: editStatus.trim(),
@@ -315,6 +315,10 @@
 		<button type="button" class="kk-status" title={$_("phoneProfileUi.editStatusTitle")} onclick={openEdit}>
 			{displayStatus || $_("phoneProfileUi.emptyStatusPrompt")}
 		</button>
+		<!-- 지금 상태 (색 원) — 일과·먼저 연락은 오른쪽 패널 "일과" 탭으로 (5-M-3) -->
+		{#if target.who?.kind === "character"}
+			<div class="kk-now"><ScheduleDot characterId={target.who.id} /></div>
+		{/if}
 	</section>
 
 	<!-- 하단 3버튼 바 -->
@@ -361,6 +365,12 @@
 						<Input bind:value={editBgmArtist} placeholder={$_("phoneProfileUi.bgmArtistPlaceholder")} />
 					</label>
 				</div>
+				{#if target.who?.kind === "character" && editTalk != null}
+					<label class="kk-field kk-talk">
+						<span>{$_("phoneSchedule.talkativeness")} <b>{editTalk}</b></span>
+						<input type="range" min="0" max="100" bind:value={editTalk} aria-label={$_("phoneSchedule.talkativeness")} />
+					</label>
+				{/if}
 				<div class="kk-cover-row">
 					<span>{$_("phoneProfileUi.bgImageLabel")}</span>
 					<div class="kk-cover-btns">
@@ -718,6 +728,9 @@
 		flex-direction: column;
 		gap: 4px;
 	}
+	.kk-talk input {
+		accent-color: var(--accent);
+	}
 	.kk-field span,
 	.kk-cover-row > span {
 		font-size: 11.5px;
@@ -746,5 +759,10 @@
 		gap: 8px;
 		padding: 10px 16px 18px;
 		border-top: 1px solid var(--border);
+	}
+	.kk-now {
+		display: flex;
+		justify-content: center;
+		margin-top: var(--space-2);
 	}
 </style>

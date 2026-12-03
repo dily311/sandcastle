@@ -3,6 +3,8 @@
 // - 캐릭터 폰: 내가 주인 캐릭터, AI가 연락처(다른 캐릭터나 페르소나). 엿보기로 AI가 두 사람 몫을 다 쓸 수도 있음
 //   대화 meta.phone = { owner: {kind, id}, contact: {kind, id} }
 import { get } from "svelte/store";
+import { parseTransfer } from "./extras";
+import { arrivedAt, isHiddenReply } from "./life";
 import { _ } from "svelte-i18n";
 import { lastAt } from "$features/character/library.svelte";
 import { gradientCss, gradientOf } from "$shared/ui/backgrounds";
@@ -37,32 +39,8 @@ export function wallpaperCss(value: string | null | undefined): string {
 	return url ? `center / cover no-repeat url("${url.replace(/"/g, "%22")}")` : WALLPAPERS.sea;
 }
 
-export interface PhonePostComment {
-	id: string;
-	author: string;
-	text: string;
-}
-
-export interface PhonePost {
-	id: string;
-	caption: string;
-	image?: string | null;
-	location?: string;
-	date: string;
-	likes: number;
-	liked?: boolean;
-	comments: PhonePostComment[];
-	mood?: string;
-}
-
 export interface PhoneProfileData {
-	handle: string;
 	status: string;
-	bio: string;
-	link: string;
-	followers: string;
-	following: string;
-	posts: PhonePost[];
 	/** 카카오톡 스타일 프로필 배경 이미지 경로 (없으면 기본 그라데이션) */
 	coverImage?: string | null;
 	/** 카카오톡 스타일 프로필 상단 플로팅 메모 문구 */
@@ -124,7 +102,9 @@ export interface Preview {
 
 /** 폰 메시지 한 줄 → 말풍선 여러 개 (줄바꿈마다 하나, <cg>키</cg>는 사진) */
 /** 말풍선 한 줄: 글 / 캐릭터 에셋(<cg>, text는 키) / HTML 코드 블록 / 그린 사진(text는 파일 경로) */
-export type BubbleLine = { kind: "text" | "image" | "html" | "photo"; text: string };
+/** transfer: 송금 카드(5-K-2, text = JSON {amount, memo}) */
+/** sticker: 이모티콘(5-K-3, text = "팩/이름") */
+export type BubbleLine = { kind: "text" | "image" | "html" | "photo" | "transfer" | "sticker"; text: string };
 
 export function bubbles(content: string): BubbleLine[] {
 	// ```html``` 블록은 말풍선으로 쪼개지 않고 통째로 하나 (HtmlView로 그림)
@@ -137,6 +117,14 @@ function textBubbles(content: string): BubbleLine[] {
 		.map((l) => l.trim())
 		.filter(Boolean)
 		.map((l) => {
+			const t = parseTransfer(l);
+			if (t) return { kind: "transfer" as const, text: JSON.stringify(t) };
+			// title="뜻"이 붙을 수 있음 (5-L-1)
+			const st = /^<sticker(?:\s+title="[^"]*")?>\s*([^<]+?)\s*<\/sticker>$/i.exec(l);
+			if (st) return { kind: "sticker" as const, text: st[1] };
+			// 사용자 삽화 (5-O-4): 한 줄짜리는 사진 말풍선으로
+			const il = /^<illust>\s*([^<]+?)\s*<\/illust>$/i.exec(l);
+			if (il) return { kind: "photo" as const, text: il[1] };
 			const m = /^<cg>\s*([^<]+?)\s*<\/cg>$/i.exec(l);
 			return m ? { kind: "image" as const, text: m[1] } : { kind: "text" as const, text: l.replace(/<\/?cg>/gi, "") };
 		});
@@ -161,6 +149,11 @@ export function parsePeek(text: string, me: string, other: string): { mine: bool
 	return out;
 }
 
+/** 즐겨찾기한 채팅방인가 (대화 meta.chatFavorite) */
+export const favorite = (c: Conversation) => ((c.meta as { chatFavorite?: boolean } | null)?.chatFavorite ? 1 : 0);
+/** 알림을 끈 채팅방인가 (대화 meta.chatMuted) */
+export const muted = (c: Conversation) => !!(c.meta as { chatMuted?: boolean } | null)?.chatMuted;
+
 class PhoneState {
 	prefs = $state<Prefs>(loadPrefs());
 	contacts = $state<PhoneContact[]>([]);
@@ -175,8 +168,28 @@ class PhoneState {
 		}
 	}
 
+	private syncing = false;
+	/** 다른 창(메신저·대화방 창, 5-I-4)이 고친 폰 설정(주인·읽음 등)을 따라간다. 주인이 바뀌면 목록도 새로 */
+	private followOtherWindows() {
+		if (this.syncing || typeof window === "undefined") return;
+		this.syncing = true;
+		window.addEventListener("storage", (e) => {
+			if (e.key !== KEY) return;
+			const before = ownerKey(this.prefs.owner);
+			this.prefs = loadPrefs();
+			if (ownerKey(this.prefs.owner) !== before) void Promise.all([this.loadContacts(), this.loadPreviews()]);
+			else for (const id of Object.keys(this.previews)) if ((this.prefs.lastRead[id] ?? 0) > 0) void this.refreshUnread(id);
+		});
+	}
+	/** 읽음 시각이 바뀐 대화의 안 읽은 수만 다시 (메시지는 그대로) */
+	private refreshUnread(convId: string) {
+		const p = this.previews[convId];
+		if (p && p.at <= (this.prefs.lastRead[convId] ?? 0)) p.unread = 0;
+	}
+
 	/** 폰 주인: 저장한 값 → 시스템 기본 페르소나 → 첫 페르소나 */
 	async init() {
+		this.followOtherWindows();
 		if (!library.loaded) await library.load();
 		if (!lookup(this.prefs.owner)) {
 			const conv = await call(commands.getConvSettings(), { ...src, silent: true }).catch(() => null);
@@ -232,7 +245,8 @@ class PhoneState {
 						: !m && (c.personaId === o.id || (!c.personaId && library.convPersonaId(c) === o.id));
 				return mine && !!lookup(this.contactOf(c));
 			})
-			.sort((a, b) => (this.previews[b.id]?.at ?? lastAt(b)) - (this.previews[a.id]?.at ?? lastAt(a)));
+			// 즐겨찾기(5-J-6) 먼저, 그다음 최근 순
+			.sort((a, b) => favorite(b) - favorite(a) || (this.previews[b.id]?.at ?? lastAt(b)) - (this.previews[a.id]?.at ?? lastAt(a)));
 	}
 	get unread() {
 		return this.chats.reduce((n, c) => n + (this.previews[c.id]?.unread ?? 0), 0);
@@ -262,6 +276,23 @@ class PhoneState {
 		await call(commands.removePhoneContact(o.kind, o.id, w.kind, w.id), src);
 		this.contacts = this.contacts.filter((c) => !(c.contactKind === w.kind && c.contactId === w.id));
 	}
+	/** 호감도 0~100 (5-A-4) */
+	/** 캐릭터의 수다스러움 (ADR-038 ③, 0~100) */
+	async talkativeness(characterId: string) {
+		return call(commands.getCharacterTalkativeness(characterId), { ...src, silent: true }).catch(() => 50);
+	}
+	async setTalkativeness(characterId: string, value: number) {
+		await call(commands.setCharacterTalkativeness(characterId, Math.max(0, Math.min(100, Math.round(value)))), src);
+	}
+	/** 이 연락처가 먼저 말을 걸 수 있는가 (5-A-8, 기본 꺼짐) */
+	async setProactive(w: Who, on: boolean) {
+		const o = this.prefs.owner;
+		if (!o) return;
+		await call(commands.setPhoneContactProactive(o.kind, o.id, w.kind, w.id, on), src);
+		const c = this.contacts.find((x) => x.contactKind === w.kind && x.contactId === w.id);
+		if (c) c.proactive = on;
+	}
+
 	async setStatus(w: Who, status: string) {
 		const o = this.prefs.owner;
 		if (!o) return;
@@ -323,7 +354,10 @@ class PhoneState {
 		);
 		for (const [id, msgs] of entries) this.setPreview(id, msgs);
 	}
-	setPreview(convId: string, msgs: Message[]) {
+	setPreview(convId: string, all: Message[]) {
+		// 늦게 오는 답·읽씹은 보일 때까지 목록에도 없다 (5-A-5)
+		const now = Date.now();
+		const msgs = all.filter((m) => !isHiddenReply(m, now));
 		const last = msgs.at(-1);
 		if (!last) {
 			delete this.previews[convId];
@@ -332,10 +366,10 @@ class PhoneState {
 		const read = this.prefs.lastRead[convId] ?? 0;
 		const lastLine = bubbles(last.content).at(-1);
 		this.previews[convId] = {
-			text: lastLine ? (lastLine.kind === "image" ? get(_)("phoneStore.photoPreview") : lastLine.text) : "",
-			at: last.createdAt,
+			text: lastLine ? (lastLine.kind === "image" ? get(_)("phoneStore.photoPreview") : lastLine.kind === "transfer" ? get(_)("phoneUi.transferPreview") : lastLine.kind === "sticker" ? get(_)("phoneUi.stickerPreview") : lastLine.text) : "",
+			at: arrivedAt(last),
 			role: last.role,
-			unread: msgs.filter((m) => m.role === "assistant" && m.createdAt > read).reduce((n, m) => n + Math.max(1, bubbles(m.content).length), 0),
+			unread: msgs.filter((m) => m.role === "assistant" && arrivedAt(m) > read).reduce((n, m) => n + Math.max(1, bubbles(m.content).length), 0),
 		};
 	}
 	markRead(convId: string) {

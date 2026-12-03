@@ -263,8 +263,38 @@ async fn tool_calls_come_back_with_floor_on_output_limit() {
         (r.stop, r.tool_calls.len(), r.tool_calls[0].name.as_str()),
         (StopKind::ToolUse, 1, "get_weather")
     );
-    assert_eq!(e.srv.last().json()["max_tokens"], 2048, "인자 JSON이 잘리지 않게 출력 한도의 하한을 둔다");
+    assert_eq!(e.srv.last().json()["max_tokens"], 200, "사용자가 명시한 max_tokens는 임의로 덮어쓰지 않는다");
     assert_eq!(usage_rows(&e.db).await, vec![("chat".into(), "gpt-4o".into(), 20, 7, false, true)]);
+    // max_tokens가 비어 있으면 기본 2048을 채운다
+    let e_default = env(
+        "openai",
+        "gpt-4o",
+        "/v1",
+        vec![Reply::ok(json!({
+            "choices": [{ "finish_reason": "tool_calls", "message": { "content": null, "tool_calls": [{ "id": "c2", "type": "function", "function": { "name": "get_weather", "arguments": "{\"city\":\"부산\"}" } }] } }]
+        }))],
+    )
+    .await;
+    let mut p_none = prompt(200);
+    p_none.chat_options.max_tokens = None;
+    e_default
+        .ai
+        .generate_ext(
+            AiRequest {
+                profile_id: e_default.profile_id.clone(),
+                prompt: p_none,
+                model: None,
+            },
+            ChatExtras {
+                tools: vec![weather()],
+                ..Default::default()
+            },
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+    assert_eq!(e_default.srv.last().json()["max_tokens"], 2048, "max_tokens 미지정 시 기본값 2048");
     // 도구가 없는 평범한 호출은 한도를 건드리지 않는다
     let e2 = env(
         "openai",
@@ -401,6 +431,7 @@ async fn structured_output_native_on_claude_and_gemini() {
                 profile_id: c.profile_id.clone(),
                 prompt: prompt(100),
                 schema: mood(),
+                model: None,
             },
             &cancel,
         )
@@ -428,6 +459,7 @@ async fn structured_output_native_on_claude_and_gemini() {
                 profile_id: g.profile_id.clone(),
                 prompt: prompt(100),
                 schema: mood(),
+                model: None,
             },
             &cancel,
         )
@@ -449,6 +481,7 @@ async fn structured_output_falls_back_to_instruction_plus_validation() {
                 profile_id: e.profile_id.clone(),
                 prompt: prompt(100),
                 schema: mood(),
+                model: None,
             },
             &cancel,
         )
@@ -459,7 +492,7 @@ async fn structured_output_falls_back_to_instruction_plus_validation() {
     assert!(sent.get("response_format").is_none());
     let last = sent["messages"].as_array().unwrap().last().unwrap().clone();
     assert!(last["role"] == "system" && last["content"].as_str().unwrap().contains("JSON Schema"));
-    assert_eq!(sent["max_tokens"], 2048);
+    assert_eq!(sent["max_tokens"], 100);
 
     // 스키마에 안 맞으면 오류 — 그리고 다시 부르지 않는다 (요청 1번)
     let bad = Reply::ok(
@@ -478,6 +511,7 @@ async fn structured_output_falls_back_to_instruction_plus_validation() {
                 profile_id: e.profile_id.clone(),
                 prompt: prompt(100),
                 schema: mood(),
+                model: None,
             },
             &cancel,
         )
@@ -497,7 +531,8 @@ async fn structured_output_falls_back_to_instruction_plus_validation() {
             StructuredRequest {
                 profile_id: e.profile_id.clone(),
                 prompt: prompt(100),
-                schema: weird
+                schema: weird,
+                model: None,
             },
             &cancel
         )
@@ -511,6 +546,7 @@ async fn structured_output_falls_back_to_instruction_plus_validation() {
                 profile_id: emb.profile_id.clone(),
                 prompt: prompt(100),
                 schema: mood(),
+                model: None,
             },
             &cancel,
         )
@@ -537,4 +573,52 @@ fn capabilities_of_a_profile_are_available_without_a_request() {
     };
     let c = AiService::capabilities_of(&p);
     assert!(!c.embeddings.is_supported() && c.tools.is_supported() && c.structured.is_supported());
+}
+
+#[tokio::test]
+async fn keyless_local_openai_endpoint_works_without_api_key_or_bearer_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::db::conn::init_pool(dir.path().join("local")).await.unwrap();
+    let srv = serve(vec![
+        Reply::ok(json!({ "data": [{ "id": "qwen3-8b" }] })),
+        Reply::ok(json!({ "choices": [{ "message": { "content": "로컬 응답" }, "finish_reason": "stop" }] })),
+    ])
+    .await;
+    // API 키를 SecretStore에 저장하지 않는다 (Ollama / LM Studio / llama.cpp 시나리오)
+    let p = db::ai_service::create_api_profile(
+        &db,
+        ApiProfilesInput {
+            name: "Ollama".into(),
+            provider: "ollama".into(),
+            format_type: "openai".into(),
+            base_url: format!("{}/v1", srv.base),
+            model: "qwen3-8b".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let ai = AiService::new(db, reqwest::Client::new());
+    let models = ai.list_models(&p.id).await.unwrap();
+    assert_eq!(models, vec!["qwen3-8b"]);
+    assert!(
+        !srv.last().headers.contains_key("authorization"),
+        "빈 키일 때는 Authorization 헤더를 붙이지 않는다"
+    );
+
+    let mut req_prompt = prompt(256);
+    req_prompt.chat_options.reasoning_effort = Some("high".into());
+    let resp = ai
+        .generate_once(AiRequest {
+            profile_id: p.id,
+            prompt: req_prompt,
+            model: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(resp.content, "로컬 응답");
+    assert_eq!(
+        srv.last().json()["reasoning_effort"],
+        "high",
+        "카탈로그에 없는 로컬 모델도 reasoning_effort를 통과시킨다"
+    );
 }

@@ -47,11 +47,11 @@
 </script>
 
 {#if storyPlan.enabled}
-	<section class="plan">
-		<h4>
+	<details class="plan">
+		<summary>
 			{$_("finalPolish.planHeading")}
 			{#if storyPlan.due}<Badge tone="accent">{$_("finalPolish.planDueBadge")}</Badge>{/if}
-		</h4>
+		</summary>
 		{#if plan}
 			<p class="premise">{plan.premise}</p>
 			{#if plan.beats.length}
@@ -83,7 +83,7 @@
 			<Button size="sm" loading={storyPlan.busy} disabled={busy} onclick={() => storyPlan.refresh(false)}>{#snippet icon()}<Sparkles />{/snippet}{$_("finalPolish.planRefreshBtn")}</Button>
 		</div>
 		<Switch bind:checked={storyPlan.autoRefresh} label={$_("finalPolish.planAutoRefresh")} description={$_("finalPolish.planAutoRefreshDesc")} />
-	</section>
+	</details>
 {/if}
 
 <style>
@@ -91,6 +91,11 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
+	}
+	summary {
+		cursor: pointer;
+		font-size: var(--text-sm);
+		font-weight: 600;
 	}
 	h5 {
 		margin: var(--space-1) 0 0;

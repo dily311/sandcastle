@@ -9,8 +9,8 @@
 //! 거절: `$ref`·`$defs`·`allOf`·`oneOf`·`not`·`pattern`·`patternProperties`·배열 `items`(튜플) 등 그 밖의 모든 것
 use serde_json::{json, Map, Value};
 
-const MAX_DEPTH: usize = 8;
-const MAX_BYTES: usize = 32 * 1024;
+const MAX_DEPTH: usize = 16;
+const MAX_BYTES: usize = 128 * 1024;
 const MAX_PROBLEMS: usize = 20;
 
 const TYPES: [&str; 7] = ["string", "number", "integer", "boolean", "object", "array", "null"];
@@ -432,7 +432,7 @@ mod tests {
         assert!(check_schema(&json!({ "type": "array", "items": { "type": "string" } }), false).is_empty());
         // 너무 깊은 스키마
         let mut deep = json!({ "type": "string" });
-        for _ in 0..12 {
+        for _ in 0..=MAX_DEPTH {
             deep = json!({ "type": "object", "properties": { "a": deep } });
         }
         assert!(check_schema(&deep, true).iter().any(|p| p.contains("너무 깊음")));

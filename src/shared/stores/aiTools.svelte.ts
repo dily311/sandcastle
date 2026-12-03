@@ -78,34 +78,52 @@ export async function cachedTranslations(texts: string[]): Promise<Record<string
 	return out;
 }
 
-// ---- 음성: 한 번에 하나만 재생 ----
-let playing: HTMLAudioElement | null = null;
-export const speech = $state<{ messageId: string | null; loading: boolean }>({ messageId: null, loading: false });
+// ---- 음성: 한 번에 하나만 재생 (명시적 상태 머신 + 세대 토큰으로 A→B 전환 경합 방지) ----
+type SpeechMachine =
+	| { status: "idle" }
+	| { status: "loading"; messageId: string; token: number }
+	| { status: "playing"; messageId: string; token: number; audio: HTMLAudioElement };
+
+let speechToken = 0;
+let speechState = $state<SpeechMachine>({ status: "idle" });
+
+/** 화면 호환 읽기 전용 뷰 (messageId / loading) */
+export const speech = {
+	get messageId(): string | null {
+		return speechState.status === "idle" ? null : speechState.messageId;
+	},
+	get loading(): boolean {
+		return speechState.status === "loading";
+	},
+};
 
 export function stopSpeaking() {
-	playing?.pause();
-	playing = null;
-	speech.messageId = null;
+	speechToken++;
+	if (speechState.status === "playing") {
+		speechState.audio.onended = null;
+		speechState.audio.onerror = null;
+		speechState.audio.pause();
+	}
+	speechState = { status: "idle" };
 }
 
 /** auto: 자동 읽기 설정으로 부른 것 */
 /** cachedOnly: 이미 만든 음성만 (읽기 화면 — 새로 만들지 않음) */
 export async function speak(m: { id: string; content: string }, text = m.content, auto = false, cachedOnly = false) {
-	if (speech.messageId === m.id) return stopSpeaking();
+	if (speechState.status !== "idle" && speechState.messageId === m.id) return stopSpeaking();
 	stopSpeaking();
-	speech.messageId = m.id;
-	speech.loading = true;
+	const token = ++speechToken;
+	speechState = { status: "loading", messageId: m.id, token };
 	try {
 		const path = await call(commands.speakText(text, auto, cachedOnly), src);
-		if (speech.messageId !== m.id) return; // 기다리는 동안 다른 걸 눌렀음
+		if (speechToken !== token) return; // 기다리는 동안 다른 걸 눌렀거나 멈췄음
 		const audio = new Audio(fileSrc(path) ?? "");
-		playing = audio;
-		audio.onended = () => speech.messageId === m.id && stopSpeaking();
+		audio.onended = () => speechToken === token && stopSpeaking();
+		audio.onerror = () => speechToken === token && stopSpeaking();
+		speechState = { status: "playing", messageId: m.id, token, audio };
 		await audio.play();
 	} catch {
-		if (speech.messageId === m.id) stopSpeaking();
-	} finally {
-		speech.loading = false;
+		if (speechToken === token) stopSpeaking();
 	}
 }
 
@@ -140,7 +158,7 @@ export async function afterReply(m: Message, onupdate?: (m: Message) => void): P
 	}
 	// 그림은 오래 걸리므로 기다리지 않고, 다 되면 onupdate로 알린다
 	const autoPrompt = (out.meta as { autoImagePrompt?: string } | null)?.autoImagePrompt;
-	if (plugins.on("imageauto") && autoPrompt && onupdate) {
+	if (s && plugins.on("imagegen") && s.imageGen?.autoGenerate && autoPrompt && onupdate) {
 		void autoImage(out).then(onupdate, () => {});
 	}
 	if (s && plugins.on("tts") && s.tts?.autoRead) {

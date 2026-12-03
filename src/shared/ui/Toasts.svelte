@@ -128,12 +128,16 @@
 	.prog {
 		width: 100%;
 		height: 5px;
-		accent-color: var(--accent);
+		accent-color: var(--text);
 	}
 	small {
 		color: var(--text-faint);
 		font-family: var(--font-mono);
 		font-size: var(--text-xs);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		max-height: 40vh;
+		overflow: auto;
 	}
 	.act {
 		border: none;

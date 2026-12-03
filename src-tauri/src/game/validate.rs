@@ -143,19 +143,20 @@ fn raw_validate(def: &GameDefinition) -> Vec<Raw> {
     let mut interactables: Vec<_> = def.interactables.values().flatten().collect();
     interactables.sort_by(|a, b| a.name.cmp(&b.name));
 
-    // ---- 시작에 꼭 필요한 것
-    if def.maps.is_empty() {
+    // ---- 시작에 꼭 필요한 것 (해당 기능이 켜져 있을 때만 요구한다)
+    let caps = def.capabilities();
+    if caps.map && def.maps.is_empty() {
         err_all(&mut out, "맵이 하나도 없습니다");
     }
-    if def.locations.is_empty() {
+    if caps.location && def.locations.is_empty() {
         err_all(&mut out, "위치(location)가 하나도 없습니다");
     }
-    if def.weather_types.is_empty() {
+    if caps.time && def.weather_types.is_empty() {
         err_all(&mut out, "날씨 타입이 하나도 없습니다");
     }
-    if def.time_periods.is_empty() {
+    if caps.time && def.time_periods.is_empty() {
         err_all(&mut out, "시간대가 하나도 없습니다");
-    } else {
+    } else if !def.time_periods.is_empty() {
         let uncovered = (0u32..1440)
             .filter(|m| {
                 !def.time_periods.iter().any(|p| {
@@ -296,7 +297,7 @@ fn raw_validate(def: &GameDefinition) -> Vec<Raw> {
     let mut newly_fired_items = Vec::new();
     for i in &items {
         check_effect(&mut out, &format!("아이템 '{}' (사용 효과)", i.name), &i.use_effect);
-        if !(i.use_condition.is_null() || i.use_condition.as_object().map_or(false, |o| o.is_empty()))
+        if !(i.use_condition.is_null() || i.use_condition.as_object().is_some_and(|o| o.is_empty()))
             && serde_json::from_value::<Condition>(i.use_condition.clone()).is_err()
         {
             warn(
@@ -378,7 +379,7 @@ fn raw_validate(def: &GameDefinition) -> Vec<Raw> {
             err(&mut out, "NPC 스폰 규칙이 존재하지 않는 위치를 가리킵니다", target.clone());
         }
         let c = &s.condition_json;
-        if !(c.is_null() || c.as_object().map_or(false, |o| o.is_empty())) && serde_json::from_value::<Condition>(c.clone()).is_err() {
+        if !(c.is_null() || c.as_object().is_some_and(|o| o.is_empty())) && serde_json::from_value::<Condition>(c.clone()).is_err() {
             warn(&mut out, "NPC 스폰 규칙의 조건을 읽을 수 없어 그 위치에는 절대 나오지 않습니다", target);
         }
     }
@@ -444,7 +445,7 @@ fn raw_validate(def: &GameDefinition) -> Vec<Raw> {
             }
             _ => {}
         }
-        if e.requires_npc && def.event_npc_pool.get(&e.id).map_or(true, |p| p.is_empty()) {
+        if e.requires_npc && def.event_npc_pool.get(&e.id).is_none_or(|p| p.is_empty()) {
             warn(&mut out, "NPC가 필요한 이벤트인데 후보 풀이 비어 있습니다", target);
         }
     }
@@ -556,7 +557,7 @@ fn validate_capabilities(def: &GameDefinition, out: &mut Vec<Raw>) {
     if !caps.time {
         for e in &events {
             if matches!(e.trigger_type.as_str(), "scheduled" | "random") {
-                err(
+                warn(
                     out,
                     "시간 기능이 꺼진 게임이라 시간이 흐를 때 발동하는 이벤트(scheduled/random)는 발동하지 않습니다",
                     format!("이벤트 '{}' ({})", e.name, e.trigger_type),
@@ -570,7 +571,7 @@ fn validate_capabilities(def: &GameDefinition, out: &mut Vec<Raw>) {
     if !caps.movement() {
         for e in &events {
             if e.trigger_type == "location" {
-                err(
+                warn(
                     out,
                     "지도/이동 기능이 꺼진 게임이라 location 이벤트는 발동하지 않습니다",
                     format!("이벤트 '{}'", e.name),
@@ -596,7 +597,7 @@ fn validate_capabilities(def: &GameDefinition, out: &mut Vec<Raw>) {
     if !caps.location {
         for e in &events {
             if e.trigger_type == "interaction" {
-                err(
+                warn(
                     out,
                     "위치 기능이 꺼진 게임이라 오브젝트 상호작용(interaction) 이벤트는 발동하지 않습니다",
                     format!("이벤트 '{}'", e.name),
@@ -668,13 +669,15 @@ fn validate_assets(def: &GameDefinition, out: &mut Vec<Raw>) {
                 Some(t) if bad_chars(t) => err(out, "효과음 tag에 < > \" , 줄바꿈은 쓸 수 없습니다", label),
                 _ => {}
             },
-            "bgm" => match a.tag.as_deref() {
-                Some(t) if BGM_MOODS.contains(&t) => {}
-                other => err(
+            "bgm" => match a.tag.as_deref().map(str::trim) {
+                None | Some("") => err(out, "배경음에 tag(분위기)가 없습니다", label),
+                Some(t) if bad_chars(t) => err(out, "배경음 tag에 < > \" , 줄바꿈은 쓸 수 없습니다", label),
+                Some(t) if !BGM_MOODS.contains(&t) => warn(
                     out,
-                    &format!("배경음 tag(분위기)가 올바르지 않습니다 (가능: {})", BGM_MOODS.join(", ")),
-                    format!("{label} (지금 {})", other.unwrap_or("없음")),
+                    &format!("기본 목록({}) 외의 사용자 지정 배경음 tag를 사용 중입니다", BGM_MOODS.join(", ")),
+                    format!("{label} ({t})"),
                 ),
+                Some(_) => {}
             },
             _ => {}
         }

@@ -124,17 +124,32 @@ pub async fn preview(db: &SqlitePool, base: &Path, settings: &Map<String, Value>
 
 /// 적용. `settings`의 같이 쓰는 칸이 바뀐다 — 호출하는 쪽이 저장하고 화면에 알린다
 pub async fn apply(db: &SqlitePool, base: &Path, settings: &mut Map<String, Value>, device_id: &str, path: &Path) -> Result<SyncApplied> {
+    apply_with_progress(db, base, settings, device_id, path, &|_, _| {}).await
+}
+
+pub async fn apply_with_progress(
+    db: &SqlitePool,
+    base: &Path,
+    settings: &mut Map<String, Value>,
+    device_id: &str,
+    path: &Path,
+    progress: &(dyn Fn(u32, u32) + Send + Sync),
+) -> Result<SyncApplied> {
     let (mut b, data) = open(db, base, path).await?;
     let backup = backup_before(db, base, settings).await?;
 
     let (files, to_add) = plan_files(base, &b.files()?)?;
-    for f in &to_add {
+    let total = (to_add.len() + 1) as u32;
+    progress(0, total);
+    for (i, f) in to_add.iter().enumerate() {
         let dest = base.join(&f.path);
         let tmp = dest.with_extension("sync-partial");
         b.extract_blob(&f.hash, &tmp)?;
         std::fs::rename(&tmp, &dest)?;
+        progress((i + 1) as u32, total);
     }
     let report = sync_merge::merge(db, &data, device_id, settings, false).await?;
+    progress(total, total);
     Ok(SyncApplied {
         report,
         files,

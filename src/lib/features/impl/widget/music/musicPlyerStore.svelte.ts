@@ -451,11 +451,12 @@ class AudioStateStore {
 	};
 
 	play = () => {
+		this.#paused = false;
 		this.#audioElement.play().catch((e) => {
+			this.#paused = true;
 			console.warn("[MusicPlayer] Audio playback failed", e);
 			//TODO: 파일 존재여부 확인 로직 필요
 		});
-		this.#paused = false;
 	};
 
 	pause = () => {
@@ -491,11 +492,8 @@ class AudioStateStore {
 	};
 
 	toggleLoop = () => {
-		let change = this.#audioState.loopMode + 1;
-		if (this.#audioState.loopMode > 2) {
-			change = 0;
-		}
-		this.update({ loopMode: change });
+		const next = ((this.#audioState.loopMode + 1) % 4) as LoopMode;
+		this.update({ loopMode: next });
 	};
 
 	toggleShuffle = () => {

@@ -1,9 +1,9 @@
 <script lang="ts">
-	// 메시지 linter 규칙 (3-B, ADR-014). 요금 없이 앱 안에서 도는 검사. 응답이 저장될 때 한 번, 플러그인 후처리보다 먼저
+	// 메시지 linter 규칙 (3-B, ADR-014) + 자동 재생성 (Q2-A 통합, 기기 전용 유료 옵션)
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import type { LintMode } from "$ipc/bindings";
-	import { Input, Select, TagInput } from "$shared/ui";
+	import { Input, Select, Switch, TagInput } from "$shared/ui";
 	import Section from "./Section.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
@@ -19,7 +19,9 @@
 	]);
 	const REPORT_ONLY = $derived(MODES.filter((m) => m.value !== "fix"));
 	const num = (v: string) => Math.max(0, Math.min(100000, Math.floor(Number(v)) || 0));
-	// 금지어 목록은 태그로 (월드인포 키워드처럼). 태그가 바뀌면 저장한다
+	const clampAttempts = (v: string) => Math.max(1, Math.min(3, Math.floor(Number(v)) || 1));
+
+	// linter 금지어 목록
 	let bannedWords = $state<string[]>([]);
 	$effect(() => {
 		bannedWords = [...(cur?.lint.bannedWords ?? [])];
@@ -27,6 +29,16 @@
 	$effect(() => {
 		const next = [...new Set(bannedWords.map((w) => w.trim()).filter(Boolean))].slice(0, 100);
 		if (cur && JSON.stringify(next) !== JSON.stringify(cur.lint.bannedWords)) void save("lint", { bannedWords: next });
+	});
+
+	// 자동 재생성 금지어 목록 (기기 전용)
+	let rewriteBannedWords = $state<string[]>([]);
+	$effect(() => {
+		rewriteBannedWords = [...(cur?.rewrite.bannedWords ?? [])];
+	});
+	$effect(() => {
+		const next = [...new Set(rewriteBannedWords.map((w) => w.trim()).filter(Boolean))].slice(0, 100);
+		if (cur && JSON.stringify(next) !== JSON.stringify(cur.rewrite.bannedWords)) void save("rewrite", { bannedWords: next });
 	});
 </script>
 
@@ -62,6 +74,28 @@
 						<Input type="number" min="0" value={String(cur.lint.minChars)} onchange={(e) => save("lint", { minChars: num(e.currentTarget.value) })} />
 						<Input type="number" min="0" value={String(cur.lint.maxChars)} onchange={(e) => save("lint", { maxChars: num(e.currentTarget.value) })} />
 					</div>
+				</Row>
+			{/if}
+		</Group>
+
+		<Group title={$_("settings.rewriteSec.title")}>
+			<Row label={$_("settings.rewriteSec.enable")} desc={$_("settings.rewriteSec.enableDesc")} nowrap>
+				<Switch checked={!!cur.rewrite.enabled} label={$_("settings.rewriteSec.enable")} hideLabel onchange={(v) => save("rewrite", { enabled: v })} />
+			</Row>
+			{#if cur.rewrite.enabled}
+				<Row label={$_("settings.rewriteSec.maxAttempts")}>
+					<Input type="number" min="1" max="3" value={String(cur.rewrite.maxAttempts)} onchange={(e) => save("rewrite", { maxAttempts: clampAttempts(e.currentTarget.value) })} />
+				</Row>
+				<Row label={$_("settings.rewriteSec.banned")} desc={$_("settings.rewriteSec.bannedDesc")}>
+					<Switch checked={cur.rewrite.banned} label={$_("settings.rewriteSec.banned")} hideLabel onchange={(v) => save("rewrite", { banned: v })} />
+				</Row>
+				{#if cur.rewrite.banned}
+					<Row label={$_("settings.rewriteSec.bannedList")} desc={$_("settings.rewriteSec.bannedListDesc")} stacked>
+						<TagInput bind:value={rewriteBannedWords} placeholder={$_("settings.rewriteSec.bannedPlaceholder")} label={$_("settings.rewriteSec.bannedList")} />
+					</Row>
+				{/if}
+				<Row label={$_("settings.rewriteSec.stuck")}>
+					<Switch checked={cur.rewrite.stuck} label={$_("settings.rewriteSec.stuck")} hideLabel onchange={(v) => save("rewrite", { stuck: v })} />
 				</Row>
 			{/if}
 		</Group>

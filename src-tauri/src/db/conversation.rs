@@ -95,7 +95,7 @@ where
     let now = chrono::Utc::now().timestamp_millis();
     let result = sqlx::query("UPDATE conversations SET updated_at = ? WHERE id = ?")
         .bind(now)
-        .bind(&id)
+        .bind(id)
         .execute(executor)
         .await?;
     if result.rows_affected() == 0 {
@@ -123,11 +123,11 @@ pub async fn persona_exists<'e, E>(executor: E, persona_id: &str) -> Result<bool
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let char_exists = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM personas WHERE id = ?")
+    let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM personas WHERE id = ?")
         .bind(persona_id)
-        .fetch_optional(executor)
+        .fetch_one(executor)
         .await?;
-    Ok(!char_exists.is_none())
+    Ok(count > 0)
 }
 
 pub async fn get_all_personas<'e, E>(executor: E) -> Result<Vec<Persona>, Error>
@@ -231,14 +231,14 @@ where
     .bind(&input.description)
     .bind(&tags_json)
     .bind(&input.color)
-    .bind(&input.is_system_default)
+    .bind(input.is_system_default)
     .bind(now)
     .bind(now)
     .execute(executor)
     .await?;
 
     Ok(Persona {
-        id: id,
+        id,
         name: input.name,
         alias,
         avatar: input.avatar,
@@ -274,7 +274,7 @@ where
     .bind(&tags_json)
     .bind(&input.color)
     .bind(now)
-    .bind(&id)
+    .bind(id)
     .execute(executor)
     .await?;
     Ok(())
@@ -372,6 +372,21 @@ where
     Ok(())
 }
 
+/// 캐릭터 페이지 다중 프로필 이미지 목록 저장 (5-Q-2)
+pub async fn set_character_profile_images<'e, E>(executor: E, id: &str, images: &[String]) -> Result<(), Error>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    let json = serde_json::to_string(images).unwrap_or_else(|_| "[]".into());
+    sqlx::query("UPDATE characters SET profile_images = ?, updated_at = ? WHERE id = ?")
+        .bind(json)
+        .bind(chrono::Utc::now().timestamp_millis())
+        .bind(id)
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
 /// 프로필 그림 확대·위치 (5-E-17-3). table은 "characters" 또는 "personas"만
 pub async fn set_avatar_fit<'e, E>(executor: E, table: &str, id: &str, fit: Option<crate::models::conversation::AvatarFit>) -> Result<(), Error>
 where
@@ -387,23 +402,11 @@ where
     Ok(())
 }
 
-/// 대화가 쓸 페르소나 (ADR-028, 5-E-29): 대화에 값이 있으면 그것(자물쇠), 없으면 캐릭터 기본, 그것도 없으면
-/// 시스템 기본 페르소나(사이드바에서 고르는 전역). 보내기·다시 생성·대필·엿보기·정규식·이름 찾기가 모두 이것을 쓴다
-pub async fn resolve_conv_persona(db: &sqlx::SqlitePool, conv_persona_id: &str, character_id: &str) -> String {
+/// 대화가 쓸 페르소나: 대화에 고정한 값이 있으면 그것, 없으면 시스템 기본(전역).
+/// 캐릭터 기본은 새 대화를 시작할 때만 대화 옵션에 기록한다.
+pub async fn resolve_conv_persona(db: &sqlx::SqlitePool, conv_persona_id: &str, _character_id: &str) -> String {
     if !conv_persona_id.is_empty() {
         return conv_persona_id.to_string();
-    }
-    if !character_id.is_empty() {
-        let char_default: Option<String> = sqlx::query_scalar("SELECT default_persona_id FROM characters WHERE id = ?")
-            .bind(character_id)
-            .fetch_optional(db)
-            .await
-            .ok()
-            .flatten()
-            .flatten();
-        if let Some(id) = char_default.filter(|s| !s.is_empty()) {
-            return id;
-        }
     }
     get_system_default_persona(db).await.unwrap_or_else(|_| "default".into())
 }
@@ -494,11 +497,11 @@ pub async fn char_exists<'e, E>(executor: E, character_id: &str) -> Result<bool,
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let char_exists = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM characters WHERE id = ?")
+    let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM characters WHERE id = ?")
         .bind(character_id)
-        .fetch_optional(executor)
+        .fetch_one(executor)
         .await?;
-    Ok(!char_exists.is_none())
+    Ok(count > 0)
 }
 
 pub async fn get_character_conversation_count<'e, E>(executor: E, character_id: &str) -> Result<i64, Error>
@@ -506,7 +509,7 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     let row = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM conversations WHERE character_id = ?")
-        .bind(&character_id)
+        .bind(character_id)
         .fetch_one(executor)
         .await?;
 
@@ -526,6 +529,7 @@ where
                 c.cover,
                 c.cover_y,
                 c.avatar_fit,
+                c.profile_images,
                 c.description,
                 c.alternate_descriptions,
                 c.first_message,
@@ -572,6 +576,7 @@ where
                 c.cover,
                 c.cover_y,
                 c.avatar_fit,
+                c.profile_images,
                 c.description,
                 c.alternate_descriptions,
                 c.first_message,
@@ -658,6 +663,7 @@ where
         cover: None,
         cover_y: 50.0,
         avatar_fit: None,
+        profile_images: vec![],
         description: input.description,
         alternate_descriptions: input.alternate_descriptions,
         first_message: input.first_message,
@@ -722,9 +728,9 @@ where
     .bind(&input.color)
     .bind(&input.default_persona_id)
     .bind(&input.default_prompt_preset_id)
-    .bind(&input.favorite)
+    .bind(input.favorite)
     .bind(now)
-    .bind(&id)
+    .bind(id)
     .execute(executor)
     .await?;
 
@@ -739,7 +745,7 @@ where
         UPDATE characters SET favorite=? WHERE id=?",
     )
     .bind(is_favorite)
-    .bind(&id)
+    .bind(id)
     .execute(executor)
     .await?;
 
@@ -805,7 +811,7 @@ pub async fn delete_worldinfo_book<'e, E>(executor: E, id: &str) -> Result<bool,
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM worldinfo_books WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM worldinfo_books WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -823,7 +829,7 @@ where
 {
     let rows = sqlx::query_as::<_, WorldInfoEntryRow>(
         r#"
-        SELECT id, book_id, keys, secondary_keys, content, enabled, priority, constant, comment, category
+        SELECT id, book_id, keys, secondary_keys, content, enabled, priority, constant, comment, category, cast_name
         FROM worldinfo_entries
         WHERE enabled = 1
         AND book_id IN (
@@ -853,7 +859,7 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     let rows = sqlx::query_as::<_, WorldInfoEntryRow>("SELECT * FROM worldinfo_entries WHERE book_id = ? ORDER BY priority DESC")
-        .bind(&book_id)
+        .bind(book_id)
         .fetch_all(executor)
         .await?;
     Ok(rows.into_iter().map(Into::into).collect())
@@ -868,14 +874,14 @@ where
     let skeys_json = serde_json::to_string(&input.secondary_keys).unwrap_or_default();
 
     sqlx::query(
-        "INSERT INTO worldinfo_entries (id, book_id, keys, secondary_keys, content, enabled, priority, constant, comment, category)
-         VALUES (?,?,?,?,?,?,?,?,?,?)
+        "INSERT INTO worldinfo_entries (id, book_id, keys, secondary_keys, content, enabled, priority, constant, comment, category, cast_name)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET
            keys=excluded.keys, 
            secondary_keys=excluded.secondary_keys, 
            content=excluded.content,
            enabled=excluded.enabled, priority=excluded.priority, 
-           constant=excluded.constant, comment=excluded.comment, category=excluded.category",
+           constant=excluded.constant, comment=excluded.comment, category=excluded.category, cast_name=excluded.cast_name",
     )
     .bind(&id)
     .bind(&input.book_id)
@@ -887,12 +893,14 @@ where
     .bind(input.constant as i64)
     .bind(&input.comment)
     .bind(input.category.trim())
+    .bind(input.cast_name.trim())
     .execute(executor)
     .await?;
 
     Ok(WorldInfoEntry {
         comment: input.comment,
         category: input.category.trim().to_string(),
+        cast_name: input.cast_name.trim().to_string(),
         id,
         book_id: input.book_id,
         keys: input.keys,
@@ -947,7 +955,7 @@ pub async fn delete_worldinfo_entry<'e, E>(executor: E, id: &str) -> Result<bool
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM worldinfo_entries WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM worldinfo_entries WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -1027,12 +1035,12 @@ where
     let rows = match before {
         Some(b) => {
             sqlx::query_as::<_, MessageRow>("SELECT * FROM messages WHERE conversation_id = ? AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?")
-                .bind(&conversation_id)
+                .bind(conversation_id)
                 .bind(b)
                 .bind(limit)
         }
         None => sqlx::query_as::<_, MessageRow>("SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?")
-            .bind(&conversation_id)
+            .bind(conversation_id)
             .bind(limit),
     }
     .fetch_all(executor)
@@ -1067,7 +1075,7 @@ where
     )
     .bind(&id)
     .bind(&input.conversation_id)
-    .bind(&input.seq)
+    .bind(input.seq)
     .bind(&input.role)
     .bind(&input.name)
     .bind(&input.content)
@@ -1243,5 +1251,49 @@ mod avatar_fit_tests {
         assert!(set_avatar_fit(&pool, "games", "x", None).await.is_err());
         // 읽지 못하는 글은 없는 것으로
         assert_eq!(AvatarFit::parse(Some("not json")), None);
+    }
+
+    #[tokio::test]
+    async fn profile_images_saved_not_flagged_orphan_and_roundtrips_in_pack() {
+        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("src/db/migrations").run(&pool).await.unwrap();
+
+        let tmp = tempfile::tempdir().unwrap();
+        let photos_dir = tmp.path().join("characters").join("c1").join("photos");
+        std::fs::create_dir_all(&photos_dir).unwrap();
+        let p1 = photos_dir.join("photo-1.png");
+        let p2 = photos_dir.join("photo-2.webp");
+        std::fs::write(&p1, b"png-1").unwrap();
+        std::fs::write(&p2, b"webp-2").unwrap();
+        let s1 = p1.to_string_lossy().to_string();
+        let s2 = p2.to_string_lossy().to_string();
+
+        sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', 'Aria', 0, 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(get_character(&pool, "c1").await.unwrap().profile_images.is_empty());
+
+        set_character_profile_images(&pool, "c1", &[s1.clone(), s2.clone()]).await.unwrap();
+        let loaded = get_character(&pool, "c1").await.unwrap();
+        assert_eq!(loaded.profile_images, vec![s1.clone(), s2.clone()]);
+
+        // check_data에서 고아 파일로 오인되지 않아야 한다
+        let check = crate::service::data::check::check_data(&pool, tmp.path()).await.unwrap();
+        assert!(check.ok);
+        assert_eq!(check.checked_files, 2);
+        assert_eq!(check.orphan_count, 0);
+
+        // 캐릭터 팩(.scpack) 내보내기 → 가져오기 왕복 시 다중 프로필 이미지도 보존
+        let pack_path = tmp.path().join("aria.scpack");
+        crate::service::data::pack::export_pack(&pool, tmp.path(), &["c1".into()], None, &pack_path)
+            .await
+            .unwrap();
+        let imported = crate::service::data::pack::import_pack(&pool, tmp.path(), &pack_path).await.unwrap();
+        assert_eq!(imported.characters.len(), 1);
+        let new_char = get_character(&pool, &imported.characters[0].new_id).await.unwrap();
+        assert_eq!(new_char.profile_images.len(), 2);
+        assert!(std::path::Path::new(&new_char.profile_images[0]).is_file());
+        assert!(std::path::Path::new(&new_char.profile_images[1]).is_file());
     }
 }

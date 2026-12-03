@@ -247,8 +247,12 @@ export class Character {
 		if (this.moodTimerMs > 0) {
 			this.moodTimerMs = Math.max(0, this.moodTimerMs - deltaMS);
 			if (this.moodTimerMs === 0 && !this.dragging && !this.peerChatting && !this.userChatting) {
-				this.currentAction = "idle";
-				this.animations.play("idle");
+				if (this.behaviorMode === "manual") {
+					this.animations.play(this.currentAction);
+				} else {
+					this.currentAction = "idle";
+					this.animations.play("idle");
+				}
 			}
 		}
 

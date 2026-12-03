@@ -3,7 +3,7 @@
 	import { _ } from "svelte-i18n";
 	import { RefreshCw } from "@lucide/svelte";
 	import type { Voice } from "$ipc/bindings";
-	import { Button, Input, Select, Slider, Switch } from "$shared/ui";
+	import { Button, IconButton, Input, Select, Slider, Switch } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { library } from "$features/character/library.svelte";
 	import { speak } from "$shared/stores/aiTools.svelte";
@@ -58,7 +58,7 @@
 			<Row label={$_("settings.ttsSec.voice")}>
 				<div class="voice">
 					<Select value={cur.tts.voice} options={voiceOptions} disabled={!profileId} onchange={(e) => save("tts", { voice: e.currentTarget.value })} />
-					<Button size="sm" variant="ghost" loading={loadingVoices} disabled={!profileId} onclick={loadVoices}>{#snippet icon()}<RefreshCw />{/snippet}</Button>
+					<IconButton size="sm" label={$_("settings.ttsSec.voice")} disabled={!profileId || loadingVoices} onclick={loadVoices}><RefreshCw /></IconButton>
 				</div>
 			</Row>
 			<div class="slider">
@@ -91,8 +91,21 @@
 		display: flex;
 		gap: var(--space-2);
 		align-items: center;
+		min-width: 0;
+		max-width: 100%;
+	}
+	.voice :global(.select) {
+		min-width: 130px;
+		flex: 1 1 auto;
+	}
+	.voice :global(.btn) {
+		flex: none;
 	}
 	.slider {
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-4) 0;
+		border-top: 1px solid var(--border);
+	}
+	.slider + :global(.row) {
+		border-top: 1px solid var(--border);
 	}
 </style>

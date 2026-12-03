@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { ChevronDown, ChevronLeft, ChevronRight, Copy, CornerUpLeft, Download, Folder, FolderMinus, GitBranch, Menu, Minus, PanelLeft, PanelRight, Pencil, Pin, PinOff, Square, Trash2, UserRound, X } from "@lucide/svelte";
+	import { ChevronDown, ChevronLeft, ChevronRight, Copy, CornerUpLeft, Download, Folder, FolderMinus, GitBranch, Menu, Minus, PanelLeft, PanelRight, Pencil, Pin, PinOff, Plus, Square, Trash2, UserRound, Users, X } from "@lucide/svelte";
 	import { _ } from "svelte-i18n";
 	import { getCurrentWindow } from "@tauri-apps/api/window";
 	import { ContextMenu, IconButton, type MenuItem } from "$shared/ui";
 	import PluginCommands from "$features/community/PluginCommands.svelte";
+	import { admin } from "$features/community/admin.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { convActions } from "$features/character/actions";
@@ -46,10 +47,9 @@
 		sync: $_("settings.tabs.sync"),
 		community: $_("settings.tabs.community"),
 		lint: $_("settings.tabs.lint"),
-		memory: $_("settings.tabs.memory"),
-		summary: $_("settings.tabs.summary"),
-		rewrite: $_("settings.tabs.rewrite"),
+		memory: $_("settings.tabs.memoryAll"),
 		ghostwrite: $_("settings.tabs.ghostwrite"),
+		schedule: $_("settings.tabs.schedule"),
 		quickreply: $_("settings.tabs.quickreply"),
 	});
 	// 대화 화면이면 그 대화 (제목 고치기·동작 메뉴)
@@ -75,11 +75,47 @@
 	const menuItems = $derived.by((): MenuItem[] => {
 		const c = conv;
 		if (!c) return [];
+		const ch = c.characterId ? library.character(c.characterId) : undefined;
 		const parent = (c.meta as { branch?: { parentId: string } } | null)?.branch?.parentId;
 		const folders = library.foldersOf(c.characterId ?? "");
+		const navChildren: MenuItem[] = [
+			{ label: $_("nav.character"), icon: Users, onselect: () => nav.go({ page: "character" }) },
+			...(c.characterId
+				? [
+						{
+							label: ch?.name ?? $_("settings.chrome.goToCharPage"),
+							icon: UserRound,
+							onselect: () => nav.go({ page: "character", charId: c.characterId ?? undefined }),
+						},
+					]
+				: []),
+			...(parent && library.conversation(parent)
+				? [
+						{
+							label: $_("settings.chrome.goToParentConv"),
+							icon: CornerUpLeft,
+							separator: true,
+							onselect: () => nav.go({ page: "character", charId: c.characterId ?? undefined, convId: parent }),
+						},
+					]
+				: []),
+		];
 		return [
-			...(c.characterId ? [{ label: $_("settings.chrome.goToCharPage"), icon: UserRound, onselect: () => nav.go({ page: "character", charId: c.characterId ?? undefined }) }] : []),
-			{ label: $_("settings.chrome.rename"), icon: Pencil, separator: !!c.characterId, onselect: startRename },
+			{ label: $_("settings.chrome.navigateMenu"), icon: CornerUpLeft, children: navChildren },
+			...(c.characterId
+				? [
+						{
+							label: $_("settings.chrome.newConv"),
+							icon: Plus,
+							separator: true,
+							onselect: async () => {
+								const created = await library.createConversation(c.characterId!);
+								void nav.go({ page: "character", charId: c.characterId!, convId: created.id });
+							},
+						},
+					]
+				: []),
+			{ label: $_("settings.chrome.rename"), icon: Pencil, separator: true, onselect: startRename },
 			{ label: c.pinned ? $_("settings.chrome.unpin") : $_("settings.chrome.pin"), icon: c.pinned ? PinOff : Pin, onselect: () => library.togglePin(c.id) },
 			{
 				label: $_("settings.chrome.duplicateFork"),
@@ -102,9 +138,6 @@
 					toasts.success($_("settings.chrome.branchedToast"));
 				},
 			},
-			...(parent && library.conversation(parent)
-				? [{ label: $_("settings.chrome.goToParentConv"), icon: CornerUpLeft, onselect: () => nav.go({ page: "character", charId: c.characterId ?? undefined, convId: parent }) }]
-				: []),
 			...folders.map((f, i) => ({
 				label: $_("settings.chrome.moveToFolder", { values: { name: f.name } }),
 				icon: Folder,
@@ -122,13 +155,9 @@
 		menu = { x: r.left, y: r.bottom + 4 };
 	}
 
-	/** 좁은 화면은 마지막 이름만 보이므로, 그 옆 ▾ 메뉴에서 상위 경로 전부로 바로 이동 (캐릭터 › 이름 › 대화) */
+	/** 좁은 화면(대화 외 화면)은 마지막 이름만 보이므로, 그 옆 ▾ 메뉴에서 상위 경로로 이동 */
 	const crumbMenu = $derived.by((): MenuItem[] => (layout.narrow ? title.slice(0, -1).flatMap((t) => (t.to ? [{ label: t.label, icon: ChevronLeft, onselect: () => nav.go(t.to!) }] : [])) : []));
-	const fullMenu = $derived.by((): MenuItem[] => {
-		const [first, ...rest] = menuItems;
-		// 이동 항목과 대화 동작 사이에 구분선
-		return crumbMenu.length && first ? [...crumbMenu, { ...first, separator: true }, ...rest] : [...crumbMenu, ...menuItems];
-	});
+	const fullMenu = $derived.by((): MenuItem[] => (conv ? menuItems : crumbMenu));
 
 	// 지금 화면 이름 (Claude Code 헤더처럼 가운데 왼쪽에 보임)
 	// 누르면 그 자리로 가는 경로 (마지막은 지금 화면)
@@ -153,7 +182,15 @@
 				const tabId = r.tab ?? "general";
 				const tabLabel = SETTINGS[tabId] ?? (tabId.startsWith("community:") ? tabId.slice(10) : tabId);
 				const tab: Crumb = { label: tabLabel, to: { page: "settings", tab: tabId } };
-				if (r.tab === "theme" && r.edit === "fonts") return [{ label: $_("nav.settings"), to: { page: "settings" } }, tab, { label: "Fonts" }];
+				if (r.tab === "theme" && r.edit === "fonts") return [{ label: $_("nav.settings"), to: { page: "settings" } }, tab, { label: $_("settings.more2.fontMgrTitle") }];
+				if (r.tab === "data" && r.edit === "trash") return [{ label: $_("nav.settings"), to: { page: "settings" } }, tab, { label: $_("settings.trash.title") }];
+				if (r.tab === "data" && r.edit === "orphans") return [{ label: $_("nav.settings"), to: { page: "settings" } }, tab, { label: $_("settings.dataSec.orphanManageLabel") }];
+				if (r.tab === "imagegen" && r.edit === "presets") return [{ label: $_("nav.settings"), to: { page: "settings" } }, tab, { label: $_("settings.imageGenSec.presetGroup") }];
+				if (r.tab === "widget" && r.edit === "music") return [{ label: $_("nav.settings"), to: { page: "settings" } }, tab, { label: $_("settings.widgetSec.musicGroup") }];
+				if (r.tab === "widget" && r.edit === "shimeji") return [{ label: $_("nav.settings"), to: { page: "settings" } }, tab, { label: $_("settings.widgetSec.tabShimeji") }];
+				if (r.tab === "widget" && r.edit?.startsWith("shimeji:")) return [{ label: $_("nav.settings"), to: { page: "settings" } }, tab, { label: $_("settings.widgetSec.tabShimeji"), to: { page: "settings", tab: "widget", edit: "shimeji" } }, { label: $_("common.edit") }];
+				if (r.tab === "memory" && r.edit) return [{ label: $_("nav.settings"), to: { page: "settings" } }, tab];
+				if (r.tab === "community" && r.edit) return [{ label: $_("nav.settings"), to: { page: "settings" } }, tab, { label: admin.get(r.edit)?.manifest?.name ?? r.edit }];
 				return r.edit ? [{ label: $_("nav.settings"), to: { page: "settings" } }, tab, { label: $_("common.edit") }] : [{ label: $_("nav.settings"), to: { page: "settings" } }, tab];
 			}
 			case "home":
@@ -165,6 +202,7 @@
 					contacts: $_("settings.chrome.phoneContacts"),
 					photos: $_("settings.chrome.phonePhotos"),
 					camera: $_("settings.chrome.phoneCamera"),
+					sns: $_("settings.chrome.phoneSns"),
 					settings: $_("nav.settings"),
 				};
 				if (r.convId) {
@@ -191,7 +229,7 @@
 				const g = games.game(r.gameId);
 				if (!g) return [{ label: $_("nav.game") }];
 				const top: Crumb[] = [{ label: $_("nav.game"), to: { page: "game" } }, { label: g.title, to: { page: "game", gameId: g.id } }];
-				return r.sessionId ? [...top, { label: "Play" }] : r.edit ? [...top, { label: $_("common.edit") }] : top;
+				return r.sessionId ? [...top, { label: $_("settings.chrome.gamePlay") }] : r.edit ? [...top, { label: $_("common.edit") }] : top;
 			}
 		}
 	});
@@ -419,15 +457,14 @@
 	/* 탭이 많으면 줄어들고 옆으로 넘김 (창 버튼은 밀려나지 않게) */
 	.ptabs {
 		display: flex;
+		align-items: center;
 		gap: 1px;
 		flex: 1;
 		min-width: 0;
 		margin-right: auto;
 		overflow-x: auto;
 		scrollbar-width: none;
-		mask-image: linear-gradient(to right, transparent 0, #000 6px, #000 calc(100% - 10px), transparent 100%);
-		-webkit-mask-image: linear-gradient(to right, transparent 0, #000 6px, #000 calc(100% - 10px), transparent 100%);
-		padding: 0 4px;
+		padding: 0 6px 0 2px;
 	}
 	.ptabs::-webkit-scrollbar {
 		display: none;
@@ -436,8 +473,8 @@
 		flex: none;
 		display: grid;
 		place-items: center;
-		width: 26px;
-		height: 26px;
+		width: 24px;
+		height: 24px;
 		border: none;
 		border-radius: var(--radius-xs);
 		background: transparent;
@@ -448,8 +485,8 @@
 			color var(--duration-fast) var(--ease);
 	}
 	.ptab :global(svg) {
-		width: 15px;
-		height: 15px;
+		width: 14px;
+		height: 14px;
 	}
 	.ptab:hover {
 		background: var(--surface-hover);
@@ -467,6 +504,8 @@
 		flex: none;
 		align-self: stretch;
 		margin-left: var(--space-1);
+		padding-left: var(--space-1);
+		border-left: 1px solid color-mix(in oklab, var(--border) 65%, transparent);
 	}
 	.win button {
 		display: grid;

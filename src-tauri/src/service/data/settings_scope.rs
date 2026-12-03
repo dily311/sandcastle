@@ -23,8 +23,7 @@ pub enum Scope {
 /// (settings.json의 키/칸 경로, 범위). 객체는 통째로 적거나, 안의 칸을 하나씩 적는다
 pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     // ---- app-setting ----
-    ("app-setting/autoUpdate", Scope::Device), // 쓰지 않는 예전 칸
-    ("app-setting/language", Scope::Device),   // 화면 언어는 기기마다 고름 (ADR-032)
+    ("app-setting/language", Scope::Device), // 화면 언어는 기기마다 고름 (ADR-032)
     ("app-setting/selectedPreset", Scope::Shared),
     ("app-setting/sendOnEnter", Scope::Device), // 키보드가 있는 PC와 폰이 다름
     ("app-setting/selectedApiProfile", Scope::Device),
@@ -37,6 +36,7 @@ pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     ("app-setting/home", Scope::Shared),
     ("app-setting/checkUpdatesOnStart", Scope::Device),
     ("app-setting/usageRetentionDays", Scope::Device),
+    ("app-setting/trashEnabled", Scope::Device),
     ("app-setting/trashRetentionDays", Scope::Device),
     ("app-setting/cgGroupVariants", Scope::Shared),
     ("app-setting/doneNotify", Scope::Device), // 알림은 기기마다 (아이콘 경로도 그 기기 것)
@@ -59,7 +59,7 @@ pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     ("theme-setting/appFont", Scope::SharedPath),
     ("theme-setting/textFont", Scope::SharedPath),
     ("theme-setting/monoFont", Scope::SharedPath),
-    ("theme-setting/chat", Scope::Shared),
+    ("theme-setting/chat", Scope::SharedPath),
     // ---- feature-setting: 기능 켜기는 기기마다 ----
     ("feature-setting", Scope::Device),
     // ---- plugin-setting ----
@@ -86,21 +86,33 @@ pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     ("plugin-setting/imageGen/scale", Scope::Shared),
     ("plugin-setting/imageGen/sampler", Scope::Shared),
     ("plugin-setting/imageGen/quality", Scope::Shared),
+    ("plugin-setting/imageGen/autoGenerate", Scope::Device), // 응답마다 이미지 요금이 나가므로 기기 전용
     ("plugin-setting/phone/apiProfileId", Scope::Device),
     ("plugin-setting/phone/model", Scope::Device),
     ("plugin-setting/phone/presetId", Scope::Shared),
     ("plugin-setting/phone/customDatetimeEnabled", Scope::Shared), // 폰 날짜·시간은 이야기 설정
     ("plugin-setting/phone/customDate", Scope::Shared),
     ("plugin-setting/phone/customTime", Scope::Shared),
+    ("plugin-setting/phone/linkRecent", Scope::Shared), // 폰 ↔ 대화 연결 (5-H-2)
+    ("plugin-setting/phone/linkBudgetPercent", Scope::Shared),
+    ("plugin-setting/phone/replyLife", Scope::Shared), // 답장 반응 (ADR-038)
+    ("plugin-setting/phone/proactive", Scope::Device), // 선톡은 이 기기에서 돌고 요금이 나감
+    ("plugin-setting/phone/proactiveBackground", Scope::Device),
+    ("plugin-setting/phone/switchOffer", Scope::Shared), // AI가 넘어가기 제안 (5-M-6-3) — 이야기 설정
     ("plugin-setting/prompts", Scope::Shared),
     ("plugin-setting/ghost", Scope::Device),      // 대필 API·옵션은 기기마다
     ("plugin-setting/quickReply", Scope::Shared), // 빠른 답장 세트는 내가 쓴 글이라 같이 씀
     ("plugin-setting/rewrite", Scope::Device),
-    ("plugin-setting/status", Scope::Device), // AI 변수 바꾸기는 토큰이 드는 스위치라 기기마다 켠다    // 요금이 나가는 자동 동작은 기기마다 켠다
-    ("plugin-setting/summary", Scope::Device), // 요약 API는 기기마다
-    ("plugin-setting/memory", Scope::Device), // 임베딩 API·모델은 기기마다 (벡터 파일도 기기 전용)
-    ("plugin-setting/lint", Scope::Shared),   // 규칙은 취향. 켜기(feature-setting)는 기기마다
-    ("plugin-setting/sync", Scope::Device),   // 폴더 경로·자동 동기화는 기기마다
+    ("plugin-setting/schedule", Scope::Shared),      // 스케줄 옵션 (ADR-038)
+    ("plugin-setting/sns/feedCount", Scope::Shared), // 폰 SNS 옵션 (ADR-040)
+    ("plugin-setting/sns/presetId", Scope::Shared),
+    ("plugin-setting/sns/drawAll", Scope::Device), // 새로고침마다 유료 이미지 생성이므로 기기 전용
+    ("plugin-setting/status", Scope::Device),      // AI 변수 바꾸기는 토큰이 드는 스위치라 기기마다 켠다    // 요금이 나가는 자동 동작은 기기마다 켠다
+    ("plugin-setting/summary", Scope::Device),     // 요약 API는 기기마다
+    ("plugin-setting/memory", Scope::Device),      // 임베딩 API·모델은 기기마다 (벡터 파일도 기기 전용)
+    ("plugin-setting/memoryGraph", Scope::Device), // 기억 그래프 추출 API·자동 스위치는 기기마다 (ADR-042)
+    ("plugin-setting/lint", Scope::Shared),        // 규칙은 취향. 켜기(feature-setting)는 기기마다
+    ("plugin-setting/sync", Scope::Device),        // 폴더 경로·자동 동기화는 기기마다
 ];
 
 /// settings.json에 있는 설정 묶음 키 (sys::settings의 STORE_KEY)
@@ -151,7 +163,7 @@ pub fn merge_shared(local: &mut Map<String, Value>, incoming: &Map<String, Value
 /// 받은 값으로 덮어쓰지 않고 합치는 목록 칸. 배경 목록은 기기마다 따로 늘어나므로 덮어쓰면
 /// 다른 기기의 (아직 이쪽 것을 받지 못한) 목록이 이 기기에서 방금 넣은 배경을 지운다.
 /// 대신 다른 기기에서 뺀 배경은 이쪽에서 빠지지 않는다 (지우는 것보다 남기는 쪽이 안전)
-const UNION_LISTS: &[&str] = &["theme-setting/backgrounds"];
+const UNION_LISTS: &[&str] = &["theme-setting/backgrounds", "theme-setting/fonts"];
 
 /// 경로 비교용: Windows의 `\`와 동기화로 받은 `/`를 같은 경로로 본다
 pub fn same_path(a: &str, b: &str) -> bool {

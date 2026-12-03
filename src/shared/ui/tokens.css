@@ -55,7 +55,8 @@
 	--accent-soft: color-mix(in oklab, var(--accent) 12%, var(--surface));
 	--accent-soft-hover: color-mix(in oklab, var(--accent) 20%, var(--surface));
 	--accent-text: color-mix(in oklab, var(--accent) 78%, var(--text));
-	--focus-ring: color-mix(in oklab, var(--accent) 45%, transparent);
+	/* 초점 테두리는 섞지 않은 강조색 — 옅게 섞으면 밝은 테마·사용자 테마에서 잘 안 보인다 (5-C-3-2, Q6 ②) */
+	--focus-ring: var(--accent);
 
 	/* ---- 상태색 ---- */
 	--danger: #c8463c;
@@ -146,10 +147,16 @@
 	/* ---- 레이아웃 ---- */
 	--rail-width: 232px;
 	--panel-width: 300px;
+	/* 메신저 창의 왼쪽 세로 탭 (5-I-2) */
+	--messenger-rail: 64px;
+	/* 폰 대화 캡처 그림의 폭 (모바일 폭, 5-M-5) */
+	--capture-width: 380px;
 	--titlebar-height: 36px;
 	--control-sm: 28px;
 	--control-md: 34px;
 	--control-lg: 42px;
+	/* 작은 그림 칸(등장인물 감정 그림 등)의 최소 폭 */
+	--thumb-sm: 112px;
 	/* 손가락으로 누르는 곳의 최소 크기 (보이는 크기는 그대로, 누르는 범위만 넓힘) */
 	--touch-target: 36px;
 

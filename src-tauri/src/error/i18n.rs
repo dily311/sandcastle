@@ -146,6 +146,8 @@ const EXACT_RULES: &[(&str, &str)] = &[
     ("프로필 생성 지시가 비어 있습니다", "errors.detail.phoneEmptyGenPrompt"),
     ("연락처 캐릭터가 지워짐", "errors.detail.phoneContactCharDeleted"),
     ("연락처 페르소나가 지워짐", "errors.detail.phoneContactPersonaDeleted"),
+    ("폰과 연결은 일반 대화와 폰 대화 사이에만 할 수 있음", "errors.detail.phoneLinkKinds"),
+    ("이 캐릭터가 등장하지 않는 폰 대화", "errors.detail.phoneLinkOtherCharacter"),
     ("이름이 비었음", "errors.detail.nameEmptyShort"),
     ("이름이 비어 있습니다", "errors.detail.nameEmpty"),
     ("이름을 입력하세요", "errors.detail.enterName"),
@@ -174,6 +176,10 @@ const EXACT_RULES: &[(&str, &str)] = &[
     ("로어북 이름은 비어있을 수 없습니다", "errors.detail.lorebookNameEmpty"),
     ("이미지 키가 비어 있습니다", "errors.detail.charImgEmptyKey"),
     ("이미지 키에는 < > / \\ , 를 쓸 수 없습니다", "errors.detail.charImgInvalidKeyChars"),
+    ("감정 이름에는 | : < > / \\ , 를 쓸 수 없습니다", "errors.detail.castEmotionBadChars"),
+    ("감정 이름은 40자 이하로 정해 주세요", "errors.detail.castEmotionTooLong"),
+    ("로어북 항목을 찾을 수 없습니다", "errors.detail.castEntryNotFound"),
+    ("잘못된 항목 id", "errors.detail.castBadEntryId"),
     ("프리셋 이름이 비어 있습니다", "errors.detail.presetNameEmpty"),
     (
         "preset_type은 chat_completion 또는 text_completion이어야 합니다",
@@ -276,7 +282,7 @@ const EXACT_RULES: &[(&str, &str)] = &[
     ),
     ("부모와 같은 메시지가 없음", "errors.detail.stBranchNoCommonMsg"),
     (
-        "SillyTavern 캐릭터 카드·프리셋·정규식·월드인포 중 어느 것도 아닙니다",
+        "SillyTavern 캐릭터 카드·프리셋·정규식·빠른 답장·월드인포 중 어느 것도 아닙니다",
         "errors.detail.stUnrecognizedJson",
     ),
     ("채팅에 메시지가 없습니다", "errors.detail.stChatEmpty"),
@@ -285,6 +291,7 @@ const EXACT_RULES: &[(&str, &str)] = &[
         "errors.detail.stChatUnknownOwner",
     ),
     ("가져올 수 있는 정규식이 없습니다", "errors.detail.stNoRegexToImport"),
+    ("가져올 수 있는 빠른 답장이 없습니다", "errors.detail.stNoQrToImport"),
     ("SillyTavern 빠른 답장 세트가 아닙니다 (qrList가 없음)", "errors.detail.stNotQrSet"),
     ("이 게임의 세션이 아닙니다", "errors.detail.gameWrongSession"),
     ("이 게임의 대화가 아닙니다", "errors.detail.gameWrongConversation"),
@@ -499,6 +506,16 @@ const TEMPLATE_RULES: &[TemplateRule] = &[
         key: "errors.detail.syncNewerFormat",
         segs: &["더 새 앱에서 만든 묶음 (형식 v", ") — 이 기기의 앱을 업데이트하세요"],
         args: &["ver"],
+    },
+    TemplateRule {
+        key: "errors.detail.gamePackageFormatUnsupported",
+        segs: &["이 게임 패키지의 형식(버전 ", ")은 이 앱이 읽을 수 없습니다 (읽을 수 있는 형식: ", ")"],
+        args: &["ver", "supported"],
+    },
+    TemplateRule {
+        key: "errors.detail.gameTemplateApiMismatch",
+        segs: &["이 게임은 템플릿 API ", "로 만들어져 지금 템플릿(API ", ")으로 열 수 없습니다"],
+        args: &["game", "template"],
     },
     TemplateRule {
         key: "errors.detail.gameNeedsNewerEngine",
@@ -909,6 +926,11 @@ const TEMPLATE_RULES: &[TemplateRule] = &[
         key: "errors.detail.charImgDuplicateKey",
         segs: &["이 판에 이미 같은 키가 있습니다: ", ""],
         args: &["key"],
+    },
+    TemplateRule {
+        key: "errors.detail.castEmotionDuplicate",
+        segs: &["이 인물에 이미 같은 감정이 있습니다: ", ""],
+        args: &["emotion"],
     },
     TemplateRule {
         key: "errors.detail.fontTooLargeMb",

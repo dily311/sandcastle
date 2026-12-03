@@ -137,5 +137,83 @@ pub async fn record(db: &SqlitePool, runtime: &mut GameRuntime, game_id: &str, c
         .await?;
     }
     tx.commit().await?;
+    thin_snapshots(db, &session_id).await?;
     Ok(())
+}
+
+/// 일지 성장 정책 (4-A): 턴마다 쌓이는 상태 스냅샷은 최근 KEEP_RECENT개는 모두, 그보다 오래된 것은 seq 구간(SEQ_BUCKET)마다 마지막 하나만 남긴다.
+/// 스냅샷은 "여기서 갈라지기"에만 쓰이므로 일반 플레이 분기 이력이 조기에 지워지지 않도록 최근 2,000턴을 보존한다.
+pub const KEEP_RECENT: i64 = 2000;
+pub const SEQ_BUCKET: i64 = 50;
+
+pub async fn thin_snapshots(db: &SqlitePool, session_id: &str) -> Result<(), AppError> {
+    thin_snapshots_with(db, session_id, KEEP_RECENT, SEQ_BUCKET).await
+}
+
+pub async fn thin_snapshots_with(db: &SqlitePool, session_id: &str, keep_recent: i64, seq_bucket: i64) -> Result<(), AppError> {
+    sqlx::query(
+        "WITH snaps AS (SELECT rowid AS rid, seq FROM game_journal WHERE session_id = ?1 AND kind = ?2),
+              cutoff AS (SELECT seq FROM snaps ORDER BY seq DESC LIMIT 1 OFFSET ?3),
+              old AS (SELECT rid, seq FROM snaps WHERE seq <= (SELECT seq FROM cutoff))
+         DELETE FROM game_journal WHERE rowid IN (
+           SELECT rid FROM old o WHERE seq < (SELECT MAX(seq) FROM old o2 WHERE o2.seq / ?4 = o.seq / ?4)
+         )",
+    )
+    .bind(session_id)
+    .bind(STATE_KIND)
+    .bind(keep_recent)
+    .bind(seq_bucket)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn keeps_recent_snapshots_and_thins_old_ones() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("src/db/migrations").run(&pool).await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = OFF").execute(&pool).await.unwrap();
+        // 250턴: 턴마다 명령 하나 + 스냅샷 하나
+        for turn in 1..=250u32 {
+            for (seq, kind) in [(turn * 2 - 1, "command"), (turn * 2, STATE_KIND)] {
+                sqlx::query("INSERT INTO game_journal (session_id, seq, kind, payload_json, game_time, created_at) VALUES ('s', ?, ?, '{}', 0, 0)")
+                    .bind(seq)
+                    .bind(kind)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        }
+        thin_snapshots_with(&pool, "s", 200, 100).await.unwrap();
+        let count = |kind: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM game_journal WHERE session_id = 's' AND kind = ?")
+                    .bind(kind)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        // 스냅샷 seq는 2,4,…,500. 최근 200개 = seq 102..500, 그보다 오래된 2..100은 구간(0..99, 100)마다 마지막 하나 → 98, 100
+        assert_eq!(count(STATE_KIND).await, 200 + 2, "최근 200개 + 오래된 것은 구간마다 하나");
+        assert_eq!(count("command").await, 250, "스냅샷이 아닌 기록은 그대로");
+        // 최근 스냅샷(마지막 턴)은 남아 있다
+        let last: i64 = sqlx::query_scalar("SELECT MAX(seq) FROM game_journal WHERE kind = 'state'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(last, 500);
+        // 다시 돌려도 더 지우지 않는다
+        thin_snapshots_with(&pool, "s", 200, 100).await.unwrap();
+        assert_eq!(count(STATE_KIND).await, 202);
+    }
 }

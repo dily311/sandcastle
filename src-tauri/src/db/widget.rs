@@ -13,7 +13,7 @@ where
         WHERE path LIKE ?
     ",
     )
-    .bind(&format!("{}%", folder_path))
+    .bind(format!("{}%", folder_path))
     .fetch_all(executor)
     .await?;
     Ok(rows)
@@ -81,7 +81,7 @@ where
         WHERE mm.path LIKE ?
     ",
     )
-    .bind(&format!("{}%", folder_path))
+    .bind(format!("{}%", folder_path))
     .fetch_all(executor)
     .await?;
 
@@ -160,7 +160,7 @@ where
     .bind(&input.comment)
     .bind(&input.album_art)
     .bind(&input.lyrics)
-    .bind(&input.duration)
+    .bind(input.duration)
     .bind(now)
     .execute(executor)
     .await?;
@@ -242,7 +242,7 @@ where
     .bind(&input.title)
     .bind(&input.description)
     .bind(&input.cover_image)
-    .bind(&input.sort_order)
+    .bind(input.sort_order)
     .bind(now)
     .bind(now)
     .execute(executor)
@@ -279,7 +279,7 @@ where
     .bind(&input.title)
     .bind(&input.description)
     .bind(&input.cover_image)
-    .bind(&input.sort_order)
+    .bind(input.sort_order)
     .bind(now)
     .bind(id)
     .execute(executor)
@@ -292,7 +292,7 @@ pub async fn delete_playlist<'e, E>(executor: E, id: &str) -> Result<bool, Error
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let result = sqlx::query("DELETE FROM playlist WHERE id = ?").bind(&id).execute(executor).await?;
+    let result = sqlx::query("DELETE FROM playlist WHERE id = ?").bind(id).execute(executor).await?;
     Ok(result.rows_affected() != 0)
 }
 

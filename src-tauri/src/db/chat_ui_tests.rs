@@ -241,6 +241,57 @@ async fn phone_contacts_are_per_persona() {
     assert!(phone::list_contacts(&pool, Who { kind: "persona", id: "p2" }).await.unwrap().is_empty());
 
     assert!(phone::set_status(&pool, me, c1, "훈련 중").await.unwrap());
+    // 선톡 스위치 (5-A): 기본 꺼짐
+    let contact = phone::list_contacts(&pool, me)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.contact_id == c1.id)
+        .unwrap();
+    assert!(!contact.proactive);
+    // 수다스러움 (ADR-038 ③): 캐릭터마다, 기본 50, 0~100으로 자름
+    assert_eq!(phone::get_character_talkativeness(&pool, c1.id).await.unwrap(), 50);
+    assert!(phone::set_character_talkativeness(&pool, c1.id, 250).await.unwrap());
+    assert_eq!(phone::get_character_talkativeness(&pool, c1.id).await.unwrap(), 100);
+    assert!(!phone::set_character_talkativeness(&pool, "없음", 10).await.unwrap());
+    phone::set_character_talkativeness(&pool, c1.id, 50).await.unwrap();
+    assert!(phone::set_proactive(&pool, me, c1, true).await.unwrap());
+    // 스케줄: 저장·읽기, 빈 목록이면 지움
+    use crate::service::chat::schedule::ScheduleSlot;
+    let slots = vec![ScheduleSlot {
+        days: vec![1, 2],
+        start: "09:00".into(),
+        end: "18:00".into(),
+        activity: "수업".into(),
+        busy: 85,
+        sleep: false,
+    }];
+    phone::upsert_phone_schedules(&pool, c1.id, &slots).await.unwrap();
+    assert_eq!(phone::get_phone_schedules(&pool, c1.id).await.unwrap(), slots);
+    // AI 일과 고치기 (5-J-5): 오늘 잠깐 바꾸기, 주간 일과는 이전 것을 남기고 한 단계 되돌리기
+    use crate::service::chat::schedule::ScheduleOverride;
+    let over = ScheduleOverride {
+        activity: "저녁 약속".into(),
+        busy: 40,
+        sleep: false,
+        from: 100,
+        until: 200,
+        set_at: 5,
+    };
+    assert!(phone::set_phone_schedule_override(&pool, c1.id, Some(&over)).await.unwrap());
+    assert_eq!(phone::get_phone_schedule_override(&pool, c1.id).await.unwrap(), Some(over));
+    assert!(!phone::has_phone_schedule_prev(&pool, c1.id).await.unwrap());
+    let mut new_week = slots.clone();
+    new_week[0].activity = "회사".into();
+    assert!(phone::replace_phone_schedules_keep_prev(&pool, c1.id, &new_week).await.unwrap());
+    assert_eq!(phone::get_phone_schedules(&pool, c1.id).await.unwrap(), new_week);
+    assert!(phone::has_phone_schedule_prev(&pool, c1.id).await.unwrap());
+    assert!(phone::restore_phone_schedules_prev(&pool, c1.id).await.unwrap());
+    assert_eq!(phone::get_phone_schedules(&pool, c1.id).await.unwrap(), slots);
+    assert!(!phone::restore_phone_schedules_prev(&pool, c1.id).await.unwrap(), "한 단계만");
+    assert!(!phone::set_phone_schedule_override(&pool, "없음", None).await.unwrap(), "일과가 없으면 못 바꿈");
+    phone::upsert_phone_schedules(&pool, c1.id, &[]).await.unwrap();
+    assert!(phone::get_phone_schedules(&pool, c1.id).await.unwrap().is_empty());
     assert_eq!(phone::list_contacts(&pool, me).await.unwrap()[0].status, "훈련 중");
 
     // 캐릭터 폰: 주인 = 캐릭터, 연락처 = 페르소나
@@ -253,6 +304,91 @@ async fn phone_contacts_are_per_persona() {
     assert!(phone::list_contacts(&pool, me).await.unwrap().is_empty());
     assert!(phone::list_contacts(&pool, char_owner).await.unwrap().is_empty());
     assert!(!phone::remove_contact(&pool, me, c1).await.unwrap());
+}
+
+#[tokio::test]
+async fn proactive_candidates_counts_and_conversations() {
+    use crate::db::phone::{self, Who};
+    use crate::service::chat::schedule::ScheduleSlot;
+    let pool = pool().await;
+    let me = Who {
+        kind: "persona",
+        id: "default",
+    };
+    let c1 = Who { kind: "character", id: "c1" };
+    phone::add_contact(&pool, me, c1).await.unwrap();
+    // 선톡을 켜면 일과가 없어도 후보 (ADR-038: 스케줄 없으면 늘 한가함)
+    phone::set_proactive(&pool, me, c1, true).await.unwrap();
+    assert_eq!(phone::get_all_proactive_links(&pool).await.unwrap().len(), 1);
+    let slot = ScheduleSlot {
+        days: vec![0, 1, 2, 3, 4, 5, 6],
+        start: "09:00".into(),
+        end: "10:00".into(),
+        activity: "산책".into(),
+        busy: 10,
+        sleep: false,
+    };
+    phone::upsert_phone_schedules(&pool, c1.id, &[slot]).await.unwrap();
+    let links = phone::get_all_proactive_links(&pool).await.unwrap();
+    assert_eq!((links.len(), links[0].talkativeness, links[0].last_proactive_at), (1, 50, None));
+    phone::set_last_proactive_at(&pool, me, c1, 1234).await.unwrap();
+    assert_eq!(phone::get_all_proactive_links(&pool).await.unwrap()[0].last_proactive_at, Some(1234));
+
+    // 폰 대화만 (일반 대화·캐릭터 폰 제외), 마지막이 답 없는 선톡인지
+    new_conv(&pool).await;
+    let phone_conv = conv::create_conversation(
+        &pool,
+        ConversationInput {
+            title: "폰".into(),
+            character_id: "c1".into(),
+            persona_id: "default".into(),
+            world_info_ids: vec![],
+            mode: "phone".into(),
+            meta: None,
+            images_enabled: None,
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    let mut pro = msg(&phone_conv, "assistant", "뭐 해?");
+    pro.meta = Some(serde_json::json!({ "info": { "proactive": true } }));
+    ui::push_message(&pool, pro).await.unwrap();
+    let convs = phone::get_phone_conversations_of(&pool, "c1").await.unwrap();
+    assert_eq!(convs, vec![(phone_conv.clone(), Some("default".to_string()), true)]);
+    assert_eq!(
+        phone::get_proactive_counts_since(&pool, 0, i64::MAX).await.unwrap(),
+        vec![("c1".to_string(), 1)]
+    );
+    assert!(
+        phone::get_proactive_counts_since(&pool, i64::MAX - 1, i64::MAX).await.unwrap().is_empty(),
+        "오늘 것만"
+    );
+    // 미리 쓴 선톡(5-A-6-3)은 보일 시각의 날에 센다: 내일 보일 것은 오늘 수에 없음
+    let day = 86_400_000_i64;
+    let today = chrono::Utc::now().timestamp_millis() / day * day;
+    let mut later = msg(&phone_conv, "assistant", "내일 봐");
+    later.meta = Some(serde_json::json!({ "info": { "proactive": true, "deliverAt": today + day + 1000 } }));
+    ui::push_message(&pool, later).await.unwrap();
+    assert_eq!(
+        phone::get_proactive_counts_since(&pool, today, today + day).await.unwrap(),
+        vec![("c1".to_string(), 1)]
+    );
+    assert_eq!(
+        phone::get_proactive_counts_since(&pool, today + day, today + 2 * day).await.unwrap(),
+        vec![("c1".to_string(), 1)]
+    );
+    // 아직 보이지 않은 미리 쓴 선톡 목록 (5-A-6-4·5): 보일 시각이 지나면 빠짐
+    let pending = phone::get_all_pending_proactive(&pool, today).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(
+        (pending[0].1.as_str(), pending[0].2.as_deref(), pending[0].3),
+        (phone_conv.as_str(), Some("c1"), today + day + 1000)
+    );
+    assert!(phone::get_all_pending_proactive(&pool, today + day + 1000).await.unwrap().is_empty());
+    // 답하면 더는 "답 없는 선톡"이 아님
+    ui::push_message(&pool, msg(&phone_conv, "user", "산책 중")).await.unwrap();
+    assert!(!phone::get_phone_conversations_of(&pool, "c1").await.unwrap()[0].2);
 }
 
 #[tokio::test]
@@ -319,9 +455,9 @@ async fn conversation_meta_patch_merges_and_removes() {
     assert!(meta.get("authorNote").is_none());
 }
 
-/// 대화 옵션 고르는 순서 (ADR-028, 5-E-29-1): 대화(자물쇠) > 캐릭터 기본 > 시스템 기본(사이드바 전역)
+/// 대화 페르소나는 대화에 고정한 값, 아니면 시스템 기본(사이드바 전역)을 쓴다.
 #[tokio::test]
-async fn conversation_persona_falls_back_to_character_then_global() {
+async fn conversation_persona_uses_conversation_then_global() {
     let pool = pool().await;
     for id in ["p-char", "p-mine", "p-global"] {
         sqlx::query("INSERT INTO personas (id, name, created_at, updated_at) VALUES (?, ?, 0, 0)")
@@ -357,8 +493,8 @@ async fn conversation_persona_falls_back_to_character_then_global() {
         .unwrap();
     assert_eq!(
         conv::resolve_conv_persona(&pool, &c.persona_id, &c.character_id).await,
-        "p-char",
-        "캐릭터 기본이 전역보다 앞"
+        "p-global",
+        "existing conversations use the global default rather than a character default"
     );
     ui::set_options(&pool, &id, &opts("p-mine")).await.unwrap();
     let c = conv::get_conversation(&pool, &id).await.unwrap();
@@ -438,6 +574,7 @@ async fn character_var_defs_round_trip() {
         max_step: Some(1.0),
         ai_read: true,
         ai_write: false,
+        triggers: vec![],
     }];
     assert!(conv::upsert_character_var_defs(&pool, "c1", &defs).await.unwrap());
     assert_eq!(conv::get_character_var_defs(&pool, "c1").await.unwrap(), defs);
@@ -507,4 +644,28 @@ async fn read_mode_conversation_refuses_generation() {
     // 읽기 화면의 "여기서 분기해 채팅하기": 새 대화는 채팅 모드로 (read_mode를 옮기지 않음)
     let b = ui::copy_conversation(&pool, &id, "분기", None).await.unwrap();
     assert!(!conv::get_conversation(&pool, &b).await.unwrap().read_mode);
+}
+
+#[tokio::test]
+async fn transfer_cards_are_accepted_or_returned_once() {
+    use crate::service::chat::phone_extras::{apply_action, set_transfer_status, TransferAction};
+    let pool = pool().await;
+    let conv = new_conv(&pool).await;
+    let card = ui::push_message(&pool, msg(&conv, "user", "밥값\n<transfer amount=\"30000\" memo=\"점심\"/>"))
+        .await
+        .unwrap();
+    let plain = ui::push_message(&pool, msg(&conv, "user", "그냥 말")).await.unwrap();
+    // 카드가 아닌 메시지는 바뀌지 않음
+    assert!(!set_transfer_status(&pool, &plain.id, "accepted").await.unwrap());
+    assert!(set_transfer_status(&pool, &card.id, "nope").await.is_err());
+    // AI가 받기 → 내 마지막 대기 송금
+    assert!(apply_action(&pool, &conv, TransferAction::Accept).await.unwrap());
+    let m = ui::get_message(&pool, &card.id).await.unwrap();
+    assert_eq!(
+        m.meta.as_ref().and_then(|v| v.pointer("/transfer/status")).and_then(|v| v.as_str()),
+        Some("accepted")
+    );
+    // 한 번만
+    assert!(!set_transfer_status(&pool, &card.id, "returned").await.unwrap());
+    assert!(!apply_action(&pool, &conv, TransferAction::Return).await.unwrap(), "대기 송금이 없음");
 }

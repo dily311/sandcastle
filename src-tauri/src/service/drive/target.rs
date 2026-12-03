@@ -81,7 +81,7 @@ impl DriveTarget {
                 .map_err(|e| err(format!("구글 드라이브에 연결하지 못함: {e}")))?;
             if res.status() == reqwest::StatusCode::UNAUTHORIZED {
                 if attempt == 0 {
-                    auth::forget_access_token();
+                    auth::forget_access_token_if(&token);
                     continue;
                 }
                 auth::clear_saved_auth();

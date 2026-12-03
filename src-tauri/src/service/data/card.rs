@@ -16,6 +16,13 @@ use crate::{
 
 /// 카드 JSON (V2)
 pub fn card_json(c: &Character, book_name: Option<&str>, entries: &[WorldInfoEntry]) -> Value {
+    let mut extensions = serde_json::Map::new();
+    if let Some(world) = book_name.filter(|s| !s.trim().is_empty()) {
+        extensions.insert("world".into(), json!(world));
+    }
+    if c.favorite {
+        extensions.insert("fav".into(), json!(true));
+    }
     let mut data = json!({
         "name": c.name,
         "description": c.description,
@@ -30,7 +37,8 @@ pub fn card_json(c: &Character, book_name: Option<&str>, entries: &[WorldInfoEnt
         "tags": c.tags,
         "creator": "",
         "character_version": "",
-        "extensions": {},
+        "fav": c.favorite,
+        "extensions": Value::Object(extensions),
     });
     if !entries.is_empty() {
         data["character_book"] = json!({
@@ -84,6 +92,18 @@ pub async fn card_bytes(db: &DbPool, character_id: &str, format: &str) -> Result
     if !scripts.is_empty() {
         if let Some(ext) = card.pointer_mut("/data/extensions").and_then(Value::as_object_mut) {
             ext.insert("regex_scripts".into(), Value::Array(scripts));
+        }
+    }
+    // 이 캐릭터 전용 빠른 답장 세트 → data.extensions.quick_replies
+    let qr_sets: Vec<Value> = crate::db::quick_reply::get_all_quick_reply_sets(db)
+        .await?
+        .iter()
+        .filter(|s| s.scope == "character" && s.scope_id.as_deref() == Some(character_id))
+        .map(crate::service::import::sillytavern::quick_reply::qr_set_to_st)
+        .collect();
+    if !qr_sets.is_empty() {
+        if let Some(ext) = card.pointer_mut("/data/extensions").and_then(Value::as_object_mut) {
+            ext.insert("quick_replies".into(), Value::Array(qr_sets));
         }
     }
     let bytes = match format {

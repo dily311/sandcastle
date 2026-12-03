@@ -5,7 +5,7 @@ use crate::{
     db,
     error::{AppError, Result},
     models::{
-        regex::{RegexPlacement, RegexScope, RegexScript, RegexScriptInput, RegexTarget},
+        regex::{RegexScope, RegexScript, RegexScriptInput},
         settings::AppSetting,
     },
     service::chat::regex_processor::{preview_script, validate_script, RegexMacros, RegexProcessor},
@@ -47,24 +47,6 @@ pub fn preview_regex_script(input: RegexScriptInput, text: String, char_name: Op
         user_name: user_name.unwrap_or_default(),
     };
     preview_script(&script, &text, &macros)
-}
-
-/// 대화 문맥으로 텍스트에 정규식 적용.
-/// 프론트는 주로 화면 표시용(target = display)으로 쓴다. 저장/프롬프트용 치환은 백엔드가 알아서 한다.
-#[tauri::command]
-#[specta::specta]
-pub async fn apply_regex(
-    state: State<'_, AppState>,
-    settings: State<'_, SettingsState<AppSetting>>,
-    conversation_id: String,
-    text: String,
-    placement: RegexPlacement,
-    target: RegexTarget,
-    depth: Option<usize>,
-) -> Result<String> {
-    let preset_id = selected_preset(&settings);
-    let processor = RegexProcessor::for_conversation(&state.db, &conversation_id, preset_id.as_deref()).await?;
-    Ok(processor.apply(&text, placement, &[target], depth))
 }
 
 pub(crate) fn selected_preset(settings: &SettingsState<AppSetting>) -> Option<String> {

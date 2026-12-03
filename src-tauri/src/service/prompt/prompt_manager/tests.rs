@@ -9,6 +9,8 @@ fn ctx() -> ChatContext {
         image_prompt: None,
         image_keys: None,
         util_prompts: Default::default(),
+        phone_link: None,
+        phone_clock: None,
         system_rules: vec!["Stay in character as {{char}}.".into()],
         char_name: Some("Aria".into()),
         user_name: Some("Min".into()),
@@ -46,6 +48,7 @@ fn wi(id: &str, keys: &[&str], content: &str, constant: bool, priority: i64) -> 
     WorldInfoEntry {
         comment: String::new(),
         category: String::new(),
+        cast_name: String::new(),
         id: id.into(),
         book_id: "b".into(),
         keys: keys.iter().map(|s| s.to_string()).collect(),
@@ -470,4 +473,115 @@ fn image_rules_go_where_the_preset_puts_img_inprompt() {
     );
     // 다른 유틸 매크로도 그 자리에서 풀리고, 이번 대화에 없는 것(auto_image)은 빈 글
     assert!(s.iter().any(|x| x.starts_with("[변수] Aria hp 3|")), "{s:?}");
+}
+
+/// 5-H-2 (ADR-034 ⓔ): 연결 글은 {{phone_link}} 자리에만, 블록 바로 뒤에 따로 된 메시지로 (출처 phone_link)
+#[test]
+fn phone_link_goes_only_where_the_preset_puts_the_macro() {
+    let mut c = ctx();
+    c.util_prompts.insert("vars".into(), "[변수]".into());
+    c.phone_link = Some(crate::models::ai_service::PhoneLinkPrompt {
+        text: "[Linked phone chat]\nAria: 내일 7시 역 앞".into(),
+        from: "phone".into(),
+    });
+    let plain = preset(
+        vec![block("main", "system", "You are {{char}}.", 0), block("chatHistory", "user", "", 1)],
+        json!({}),
+    );
+    let p = PromptManager.build(request(c.clone(), "hi"), Some(&plain)).unwrap();
+    assert!(p.messages.iter().all(|m| !m.content.contains("역 앞")));
+
+    let placed = preset(
+        vec![
+            block("main", "system", "You are {{char}}.", 0),
+            block("utils", "system", "{{vars}}\n{{Phone_Link}}", 1),
+            block("chatHistory", "user", "", 2),
+        ],
+        json!({}),
+    );
+    let p = PromptManager.build(request(c.clone(), "hi"), Some(&placed)).unwrap();
+    let i = p.messages.iter().position(|m| m.content.trim() == "[변수]").expect("utils block");
+    let link = &p.messages[i + 1];
+    assert_eq!(link.content, "[Linked phone chat]\nAria: 내일 7시 역 앞");
+    assert_eq!(link.source, Some(PromptSource::named("phone_link", "phone")));
+    assert_eq!(p.messages.iter().filter(|m| m.content.contains("역 앞")).count(), 1);
+
+    // 연결이 없으면 자리만 비고 메시지는 생기지 않음
+    c.phone_link = None;
+    let p = PromptManager.build(request(c.clone(), "hi"), Some(&placed)).unwrap();
+    assert!(p.messages.iter().all(|m| m.source.as_ref().is_none_or(|s| s.kind != "phone_link")));
+
+    // 프리셋이 없을 때의 기본 배치에도 자리가 있다 (기본 프리셋 utils 블록과 같게)
+    c.phone_link = Some(crate::models::ai_service::PhoneLinkPrompt {
+        text: "[Linked main story]".into(),
+        from: "chat".into(),
+    });
+    let p = PromptManager.build(request(c, "hi"), None).unwrap();
+    assert!(p
+        .messages
+        .iter()
+        .any(|m| m.content == "[Linked main story]" && m.source == Some(PromptSource::named("phone_link", "chat"))));
+}
+
+/// 5-H-4: 연결된 짝의 이야기 시각이 있으면 {{phone_*}} 매크로가 그 시각
+#[test]
+fn phone_clock_macros_follow_the_linked_story_clock() {
+    let mut c = ctx();
+    c.system_rules = vec!["{{phone_date}}|{{phone_time}}|{{phone_datetime}}".into()];
+    c.phone_clock = Some("2026-03-02 19:30".into());
+    let p = PromptManager.build(request(c, "hi"), None).unwrap();
+    assert!(
+        p.messages.iter().any(|m| m.content.contains("2026-03-02|19:30|2026-03-02 19:30")),
+        "{:?}",
+        shape(&p)
+    );
+}
+
+/// 페르소나 설명에 있는 키워드도 로어북 항목을 켠다 (사용자 보고 버그)
+#[test]
+fn persona_description_triggers_world_info() {
+    let mut c = ctx();
+    c.persona_info = "A traveler from the Silver Harbor.".into();
+    c.world_info = vec![
+        wi("w1", &["silver harbor"], "The Silver Harbor is a busy port.", false, 0),
+        wi("w2", &["desert"], "Not mentioned.", false, 0),
+    ];
+    let p = select_world_info_with(&c, "Hello.", usize::MAX, &Macros::from_context(&c), 2, 0);
+    assert_eq!(p.iter().map(|(_, h)| h.entry_id.as_str()).collect::<Vec<_>>(), ["w1"]);
+    assert_eq!(p[0].1.key.as_deref(), Some("silver harbor"));
+}
+
+/// 5-O-2: 월드인포 메시지 출처에 켜진 항목과 이유 (상시·키워드·재귀, 맞은 키)
+#[test]
+fn world_info_source_records_which_entries_fired_and_why() {
+    let mut c = ctx();
+    let mut titled = wi("w1", &["castle"], "The castle has a [[dragon gate]].", false, 0);
+    titled.comment = "Castle".into();
+    c.world_info = vec![
+        wi("w0", &[], "The kingdom is at peace.", true, 0),
+        titled,
+        wi("w2", &["dragon gate"], "The gate opens at dawn.", false, 0),
+        wi("w3", &["sea"], "Not mentioned.", false, 0),
+    ];
+    let p = select_world_info_with(&c, "We reach the CASTLE.", usize::MAX, &Macros::from_context(&c), 2, 1);
+    let hits: Vec<(String, String, String, Option<String>)> = p
+        .iter()
+        .map(|(_, h)| (h.entry_id.clone(), h.title.clone(), h.reason.clone(), h.key.clone()))
+        .collect();
+    assert_eq!(
+        hits,
+        [
+            ("w0".into(), String::new(), "constant".into(), None),
+            ("w1".into(), "Castle".into(), "keyword".into(), Some("castle".into())),
+            ("w2".into(), "dragon gate".into(), "recursive".into(), Some("dragon gate".into())),
+        ]
+    );
+
+    let prompt = PromptManager.build(request(c, "We reach the castle."), None).unwrap();
+    let src = prompt
+        .messages
+        .iter()
+        .find_map(|m| m.source.as_ref().filter(|s| s.kind == "world_info"))
+        .unwrap();
+    assert_eq!(src.entries.len(), 2, "재귀 깊이 기본 0이면 상시·키워드 둘: {:?}", src.entries);
 }

@@ -1,7 +1,9 @@
 <script lang="ts">
+	import { edgeOf, swipeOf } from "$app/gesture";
 	import { _ } from "svelte-i18n";
 	import { nav } from "$app/nav.svelte";
 	import { library } from "./library.svelte";
+	import { castStore } from "./castStore.svelte";
 	import { Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, Languages, Pencil, RefreshCw, Square, Trash2, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
@@ -18,9 +20,12 @@
 	import TypingIndicator from "./TypingIndicator.svelte";
 	import { metaOf, type ChatSession, type Message } from "./session.svelte";
 	import { fileSrc } from "$shared/ipc/file";
+	import { call, commands } from "$shared/ipc/client";
+	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { layout } from "$app/layout.svelte";
 	import PluginProcessNote from "$features/community/PluginProcessNote.svelte";
 	import LintNote from "./LintNote.svelte";
+	import SwitchOffer from "$features/phone/SwitchOffer.svelte";
 	import { lintOf } from "./lint";
 	import { pluginProcessOf } from "$features/community/postprocess";
 
@@ -108,19 +113,34 @@
 	// 멀티 프로필 그림: 테마 설정에서 켰으면 `캐릭터이름: 대사`의 이름 부분을 아바타로 교체해 표시
 	const conv = $derived(library.conversation(session.convId));
 	const multi = $derived(theme.chat.showMultiCharAvatars);
-	const speakerAvatars = $derived.by(() => {
-		if (!multi) return {};
-		const map: Record<string, string | null> = {};
-		for (const c of library.characters) map[c.name] = fileSrc(c.avatar) ?? null;
-		const ch = conv ? library.character(conv.characterId) : undefined;
-		if (ch) map[ch.name] = fileSrc(ch.avatar) ?? null;
-		return map;
+	// `이름|감정: 대사`면 감정 그림 (5-F-2-4): 앱 캐릭터의 에셋 → 로어북 등장인물 그림 → 이름 첫 글자
+	$effect(() => {
+		if (!multi || !conv) return;
+		castStore.ensure(conv.id, conv.characterId);
 	});
+	const speakerAvatar = $derived(multi && conv ? castStore.avatarOf(conv.id, conv.characterId) : undefined);
 	/** AI가 바꾼 변수 (5-F-4-4) — 상태창·변수 플러그인이 켜졌을 때만 보인다 */
 	const varChanges = $derived(plugins.on("status") ? (((msg.meta as { varChanges?: { key: string; from: string | null; to: string }[] } | null)?.varChanges) ?? []) : []);
-	const blocks = $derived(toBlocks(text, { safeHtml: plugins.on("html"), speakers: multi, avatars: speakerAvatars }));
+	const blocks = $derived(toBlocks(text, { safeHtml: plugins.on("html"), speakers: multi, avatarOf: speakerAvatar }));
 	const swipes = $derived(meta.swipes?.length ?? 0);
 	const swipeId = $derived(meta.swipeId ?? 0);
+	// 마지막 AI 메시지를 옆으로 쓸면 다른 응답 (5-C-4-1): 왼쪽 = 다음, 오른쪽 = 이전.
+	// 끝에서 쓸어도 새 응답은 만들지 않는다 — 요금이 드는 호출이라 잘못 쓸어서 생기지 않게 "새 응답" 단추로만 (Explicit Execution)
+	let touchFrom: { x: number; y: number } | null = null;
+	function swipeStart(e: TouchEvent) {
+		const t = e.touches[0];
+		const canSwipe = isAi && isLast && !editing && !live && !readonly && !session.busy && swipes > 1;
+		touchFrom = canSwipe && !edgeOf(t.clientX, window.innerWidth) ? { x: t.clientX, y: t.clientY } : null;
+	}
+	function swipeMove(e: TouchEvent) {
+		if (!touchFrom) return;
+		const t = e.touches[0];
+		const dir = swipeOf(touchFrom, { x: t.clientX, y: t.clientY });
+		if (!dir) return;
+		touchFrom = null;
+		if (dir === "left" && swipeId < swipes - 1) void session.swipe(msg, 1);
+		else if (dir === "right" && swipeId > 0) void session.swipe(msg, -1);
+	}
 	const model = $derived(meta.info?.model || undefined);
 	/** 응답 길이 한도에서 끊긴 답 (5-E-20-6-6) */
 	const truncated = $derived(["length", "max_tokens", "MAX_TOKENS"].includes(String((meta.info as { finishReason?: string } | undefined)?.finishReason ?? "")));
@@ -135,6 +155,17 @@
 	const preview = $derived(text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120));
 
 	let editing = $state(false);
+	/** 고치는 중 커서 자리에 사용자 삽화 넣기 (5-O-4): 그림을 갤러리로 가져와 그 경로로 */
+	async function insertIllust() {
+		const [path] = (await pickFiles([IMAGE_FILES], false)) ?? [];
+		if (!path) return;
+		const [img] = await call(commands.importGalleryImages([path]), { source: "chat" });
+		if (!img?.path) return;
+		const ta = el?.querySelector<HTMLTextAreaElement>(".edit textarea");
+		const at = ta ? ta.selectionStart : draft.length;
+		const tag = `\n<illust>${img.path}</illust>\n`;
+		draft = draft.slice(0, at) + tag + draft.slice(at);
+	}
 	// 터치 화면: 메시지를 누르면 도구 줄을 보이고, 다른 곳을 누르면 숨김
 	let tapped = $state(false);
 	let el: HTMLDivElement | undefined = $state();
@@ -164,7 +195,7 @@
 	async function copy() {
 		try {
 			await navigator.clipboard.writeText(msg.content);
-			toasts.success($_("msgItem.copiedToast"));
+			toasts.show({ tone: "success", message: $_("msgItem.copiedToast"), log: false });
 		} catch {
 			toasts.error($_("msgItem.copyFailedToast"));
 		}
@@ -216,7 +247,7 @@
 						icon: Copy,
 						onselect: () =>
 							navigator.clipboard.writeText(markMenuAt!.b.text ?? "").then(
-								() => toasts.success($_("msgItem.copiedToast")),
+								() => toasts.show({ tone: "success", message: $_("msgItem.copiedToast"), log: false }),
 								() => toasts.error($_("msgItem.copyFailedToast")),
 							),
 					},
@@ -275,7 +306,7 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div bind:this={el} class="block sc-msg" class:ai={isAi} class:user={!isAi} class:sc-msg-ai={isAi} class:sc-msg-user={!isAi} class:sc-msg-hidden={meta.hidden} class:hidden={meta.hidden} class:selecting class:picked={selected} id="msg-{msg.id}" data-no={no} class:tapped onclick={tap} oncontextmenu={openMenu}>
+<div bind:this={el} class="block sc-msg" class:ai={isAi} class:user={!isAi} class:sc-msg-ai={isAi} class:sc-msg-user={!isAi} class:sc-msg-hidden={meta.hidden} class:hidden={meta.hidden} class:selecting class:picked={selected} id="msg-{msg.id}" data-no={no} class:tapped onclick={tap} oncontextmenu={openMenu} ontouchstart={swipeStart} ontouchmove={swipeMove}>
 	<div class="who sc-msg-head">
 		{#if selecting}<input class="pick" type="checkbox" checked={selected} aria-label={$_("msgItem.selectMsgAria", { values: { no } })} onclick={(e) => e.stopPropagation()} onchange={(e) => onselect?.(msg, e.currentTarget.checked)} />{/if}
 		{#if avatar !== undefined && avatarShape !== "none"}<Avatar name={msg.name ?? (isAi ? "AI" : $_("msgItem.meFallback"))} src={avatar} fit={avatarFit} shape={avatarShape} frameSrc={avatarFrameSrc} size={avatarShape === "rect" || avatarShape === "custom" ? 30 : 24} />{/if}
@@ -357,6 +388,9 @@
 		<div class="edit">
 			<Textarea bind:value={draft} autosize maxRows={20} aria-label={$_("msgItem.editAria")} />
 			<div class="edit-btns">
+				<!-- 사용자 삽화 (5-O-4): 커서 자리에 <illust>, AI에는 보내지 않음 -->
+				<Button size="sm" variant="ghost" onclick={insertIllust}>{#snippet icon()}<ImagePlus />{/snippet}{$_("msgItem.insertIllust")}</Button>
+				<span class="grow"></span>
 				<Button size="sm" variant="ghost" onclick={() => (editing = false)}>{$_("common.cancel")}</Button>
 				<Button size="sm" variant="primary" onclick={saveEdit}>{$_("common.save")}</Button>
 			</div>
@@ -375,6 +409,10 @@
 			<RichText {blocks} {images} collapsePins={plugins.on("status") && msg.role === "assistant" ? (pinnedKeys ?? true) : false} />
 		{:else if live}
 			<div class="typing"><TypingIndicator name={msg.name ?? ""} /></div>
+		{/if}
+		{#if isAi && !live && !readonly && plugins.on("phone") && (meta.info as { switchOffer?: string } | undefined)?.switchOffer}
+			<!-- AI가 제안한 넘어가기 (5-M-6-3) -->
+			<SwitchOffer convId={msg.conversationId} />
 		{/if}
 		{#if varChanges.length && !live}
 			<!-- AI가 바꾼 변수 (5-F-4-4): 이 응답(스와이프)이 바꾼 몫. 다시 만들면 되돌린다 -->
@@ -626,20 +664,43 @@
 		text-decoration: underline;
 	}
 
-	/* 배경 이미지가 활성화된 대화 화면: AI 메시지는 배경 위에 깔끔히 띄우고, 유저 메시지는 유리 카드 스타일 */
+	/* 배경 이미지가 활성화된 대화 화면: article.text가 아닌 개별 메시지 버블에 가림막을 적용 */
+	:global(:root[data-bg-image]) .block {
+		background: color-mix(
+			in srgb,
+			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) calc(var(--chat-bg-scrim-alpha, 0.35) * 100%),
+			transparent
+		);
+		border-radius: var(--radius-lg);
+		padding: var(--space-3) var(--space-4);
+		backdrop-filter: blur(10px);
+		-webkit-backdrop-filter: blur(10px);
+	}
 	:global(:root[data-bg-image]) .block:hover {
-		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 34%, transparent);
+		background: color-mix(
+			in srgb,
+			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) min(95%, calc(var(--chat-bg-scrim-alpha, 0.35) * 100% + 10%)),
+			transparent
+		);
 	}
 	:global(:root[data-bg-image]) .user {
 		border: 1px solid color-mix(in oklab, var(--text) 16%, transparent);
 		border-radius: var(--radius-lg);
-		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 54%, transparent);
+		background: color-mix(
+			in srgb,
+			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) min(95%, calc(var(--chat-bg-scrim-alpha, 0.35) * 100% + 15%)),
+			transparent
+		);
 		backdrop-filter: blur(12px);
 		-webkit-backdrop-filter: blur(12px);
 		padding: var(--space-3) var(--space-4);
 	}
 	:global(:root[data-bg-image]) .user:hover {
-		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 64%, transparent);
+		background: color-mix(
+			in srgb,
+			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) min(98%, calc(var(--chat-bg-scrim-alpha, 0.35) * 100% + 22%)),
+			transparent
+		);
 		border-color: color-mix(in oklab, var(--text) 24%, transparent);
 	}
 	:global(:root[data-theme="dark"][data-bg-image]) .ai {
@@ -660,5 +721,8 @@
 		border-color: color-mix(in oklab, var(--text) 16%, transparent);
 		backdrop-filter: blur(10px);
 		-webkit-backdrop-filter: blur(10px);
+	}
+	.grow {
+		flex: 1;
 	}
 </style>

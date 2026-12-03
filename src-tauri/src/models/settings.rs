@@ -5,8 +5,6 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 #[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSetting {
-    /// 예전 "자동 업데이트" 스위치. 아무 동작에도 연결된 적이 없어 쓰지 않는다 (check_updates_on_start로 대신, 1-E-2). 저장된 값 호환용으로만 남김
-    pub auto_update: bool,
     pub language: String,
     pub selected_preset: String,
     pub send_on_enter: bool,
@@ -35,6 +33,9 @@ pub struct AppSetting {
     /// 작업·사용량 상세 기록 보존 기간(일). None = 계속 보관(기본). 지난 상세는 일별 합계로 남긴다 (1-A-4)
     #[serde(default)]
     pub usage_retention_days: Option<u32>,
+    /// 휴지통 사용 여부 (기본 켜짐. 끄면 삭제 시 바로 영구 삭제)
+    #[serde(default = "default_true")]
+    pub trash_enabled: bool,
     /// 휴지통 보존 기간(일). None = 계속 보관. 지난 것은 휴지통을 열거나 새로 지울 때 정리 (2-A-3)
     #[serde(default = "default_trash_retention_days")]
     pub trash_retention_days: Option<u32>,
@@ -156,7 +157,51 @@ fn default_true() -> bool {
     true
 }
 
-/// 끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐)
+/// 알림 종류별 켬/끔 (5-C-5). 기본은 모두 켬 (전에 하던 그대로)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NotifyKinds {
+    /// AI 응답 도착 (대화·게임)
+    pub reply: bool,
+    /// 작업 완료 (그림·요약·메모리 색인·대필·각본가·가져오기/내보내기 등)
+    pub task: bool,
+    /// 실패 (동기화·가져오기 실패 등)
+    pub failure: bool,
+    /// 동기화 완료
+    pub sync: bool,
+}
+
+impl Default for NotifyKinds {
+    fn default() -> Self {
+        Self {
+            reply: true,
+            task: true,
+            failure: true,
+            sync: true,
+        }
+    }
+}
+
+/// 조용한 시간 (5-C-5): 이 사이에는 알림을 띄우지 않는다. "HH:MM", 밤을 넘기면 (23:00~07:00) 다음 날까지
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QuietHours {
+    pub enabled: bool,
+    pub start: String,
+    pub end: String,
+}
+
+impl Default for QuietHours {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            start: "23:00".into(),
+            end: "07:00".into(),
+        }
+    }
+}
+
+/// 끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐, 5-Q-1 일코모드)
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DoneNotify {
@@ -165,9 +210,15 @@ pub struct DoneNotify {
     /// 예전 기본값(false)에서 기본 켜짐으로 한 번 올렸는지 (사용자가 직접 끄면 true가 유지되어 다시 켜지지 않음)
     #[serde(default)]
     pub initialized_on: bool,
-    /// 알림 제목 (비면 앱 이름, `{{char}}` = 캐릭터 이름)
+    /// 일코모드 (5-Q-1): 켜면 캐릭터 아바타·메시지 대신 사용자 커스텀 제목·본문·아이콘을 띄움. 꺼지면 캐릭터 아바타·메시지 표시
+    #[serde(default)]
+    pub disguise_mode: bool,
+    /// 일코모드 알림 제목 (비면 앱 이름, `{{char}}` = 캐릭터/대상 이름)
     pub title: String,
-    /// 알림 아이콘 그림 경로 (없으면 앱 아이콘)
+    /// 일코모드 알림 본문 (비면 기본 완료 안내 문구, `{{char}}` = 캐릭터/대상 이름)
+    #[serde(default)]
+    pub disguise_body: String,
+    /// 일코모드 알림 아이콘 그림 경로 (없으면 앱 아이콘)
     pub icon: Option<String>,
     /// 알림 소리 방식 (default / mute / custom)
     pub sound_mode: NotifySoundMode,
@@ -175,6 +226,10 @@ pub struct DoneNotify {
     pub sound_path: Option<String>,
     /// 커스텀 알림음 볼륨 (0.0 ~ 1.0, 기본 0.8)
     pub sound_volume: f32,
+    /// 종류별 켬/끔 (5-C-5)
+    pub kinds: NotifyKinds,
+    /// 조용한 시간 (5-C-5)
+    pub quiet: QuietHours,
 }
 
 impl Default for DoneNotify {
@@ -182,11 +237,15 @@ impl Default for DoneNotify {
         Self {
             enabled: true,
             initialized_on: true,
+            disguise_mode: false,
             title: String::new(),
+            disguise_body: String::new(),
             icon: None,
             sound_mode: NotifySoundMode::Default,
             sound_path: None,
             sound_volume: 0.8,
+            kinds: NotifyKinds::default(),
+            quiet: QuietHours::default(),
         }
     }
 }
@@ -194,7 +253,6 @@ impl Default for DoneNotify {
 impl Default for AppSetting {
     fn default() -> Self {
         Self {
-            auto_update: true,
             language: String::new(),
             selected_preset: "default".into(),
             send_on_enter: false,
@@ -207,6 +265,7 @@ impl Default for AppSetting {
             phone_mode_prompt: default_phone_mode_prompt(),
             home: HomeSetting::default(),
             usage_retention_days: None,
+            trash_enabled: true,
             trash_retention_days: default_trash_retention_days(),
             check_updates_on_start: false,
             cg_group_variants: false,
@@ -406,7 +465,7 @@ pub struct CssTheme {
     pub chat: Option<ThemeChatSetting>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
+#[derive(Debug, Serialize, Deserialize, Clone, specta::Type, Default)]
 pub struct FeatureSetting {
     pub feature: HashMap<String, bool>,
 }
@@ -420,12 +479,6 @@ impl FeatureSetting {
         }
         let mut subs = self.feature.iter().filter(|(k, _)| k.starts_with("widget.")).peekable();
         subs.peek().is_none() || subs.any(|(_, on)| *on)
-    }
-}
-
-impl Default for FeatureSetting {
-    fn default() -> Self {
-        Self { feature: HashMap::new() }
     }
 }
 
@@ -454,6 +507,9 @@ pub struct PluginSetting {
     /// 메모리 확장: 대화 요약 (3-D, ADR-016) — 기기 전용
     #[serde(default)]
     pub summary: SummarySetting,
+    /// 구조화 기억 그래프 (5-P, ADR-042) — 기기 전용 (기본 꺼짐)
+    #[serde(default)]
+    pub memory_graph: MemoryGraphSetting,
     /// 자동 재생성 (3-B-4, ADR-017) — 기기 전용
     #[serde(default)]
     pub rewrite: RewriteSetting,
@@ -466,6 +522,44 @@ pub struct PluginSetting {
     /// 상태창·변수 (5-F-4, ADR-029) — 기기 전용
     #[serde(default)]
     pub status: StatusSetting,
+    /// 스케줄 (ADR-038 ①). 켜짐/꺼짐은 코어 플러그인 `schedule`, 일과 만들기 프롬프트는 앱 프롬프트 `schedule`
+    #[serde(default)]
+    pub schedule: ScheduleSetting,
+    /// 폰 SNS (5-M-2, ADR-040). 켜짐/꺼짐은 코어 플러그인 `phone` (5-M-7)
+    #[serde(default)]
+    pub sns: SnsSetting,
+}
+
+/// 폰 SNS 옵션
+#[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SnsSetting {
+    /// 새로고침 한 번의 게시물 수 (5~15)
+    pub feed_count: u32,
+    /// 새로고침 때 모든 게시물 그림을 그림 (5-M-2-4). 기본 꺼짐 — 이미지 자동 생성이 켜졌을 때만 쓰임, 게시물마다 이미지 요금
+    pub draw_all: bool,
+    /// 새로고침·답글·반응을 조립할 프리셋 (5-M-11). 비우면 기본 SNS 프리셋 `sns`
+    pub preset_id: Option<String>,
+}
+
+impl Default for SnsSetting {
+    fn default() -> Self {
+        Self {
+            feed_count: 10,
+            draw_all: false,
+            preset_id: None,
+        }
+    }
+}
+
+/// 스케줄 플러그인 옵션
+#[derive(Debug, Serialize, Deserialize, Clone, Default, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ScheduleSetting {
+    /// 대화 중 AI가 일과를 고침 (ADR-038 ⑤): 오늘 잠깐 바꾸기, 생활이 바뀌면 주간 일과. 기본 꺼짐
+    pub ai_edit: bool,
+    /// 대화 중 AI가 약속을 기록 (5-O-6-3, ADR-041 ⑥): 약속을 정하면 응답 끝 태그. 기본 꺼짐 (응답마다 지시 토큰)
+    pub ai_appointments: bool,
 }
 
 /// 상태창·변수 플러그인 설정
@@ -549,10 +643,13 @@ impl Default for GhostSetting {
     }
 }
 
-/// 자동 재생성 설정. 켜짐/꺼짐은 코어 플러그인 `rewrite`(기본 꺼짐, 켜는 것이 동의). 꺼져 있으면 linter가 쓸 수 없다
+/// 자동 재생성 설정 (기기 전용). 코어 플러그인 `lint` 안의 유료 자동 옵션(기본 꺼짐, 켜는 것이 동의).
 #[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RewriteSetting {
+    /// 자동 재생성 활성화 여부 (기본 꺼짐 — 켜면 걸릴 때마다 응답 하나의 요금이 더 듦, 기기 전용)
+    #[serde(default)]
+    pub enabled: bool,
     /// 한 응답에 자동으로 더 만드는 최대 횟수 (기본 1, 안전상 3까지) — 한 번마다 응답 하나의 요금
     pub max_attempts: u32,
     /// 아래 금지어가 응답에 나오면 다시 쓰기. 메시지 linter의 금지어 목록과는 따로다(linter는 표시·지우기, 여기는 다시 만들기)
@@ -566,6 +663,7 @@ pub struct RewriteSetting {
 impl Default for RewriteSetting {
     fn default() -> Self {
         Self {
+            enabled: false,
             max_attempts: 1,
             banned: true,
             banned_words: vec![],
@@ -622,6 +720,51 @@ impl Default for MemorySetting {
             recall_tokens: 1500,
             recall_top_k: 4,
             recall_scope: "character".into(),
+        }
+    }
+}
+
+/// 구조화 기억 그래프 설정 (5-P, ADR-042). API·자동 추출 스위치는 기기 전용.
+#[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MemoryGraphSetting {
+    /// 추출에 쓸 API 프로필 (비우면 대화/전역 API)
+    pub api_profile_id: Option<String>,
+    /// 추출에 쓸 모델 오버라이드 (비우면 프로필 기본 모델)
+    pub model: String,
+    /// 로컬 소형 모델 단순 추출 모드 (단순 create 목록 + 임베딩 규칙 reinforce)
+    pub local_simple_mode: bool,
+    /// 자동 추출 및 기본 수동 추출 시 미확정으로 제외할 최근 메시지 수 (기본 4 = 2왕복)
+    pub confirm_tail: u32,
+    /// 백그라운드 자동 추출 스위치 (기본 꺼짐)
+    pub auto_extract: bool,
+    /// 중요 기억 자동 승격 스위치 (기본 꺼짐 — 기본은 사용자 승인 대기 candidate)
+    pub auto_promote: bool,
+    /// 원본 메시지 삭제 시 유일 근거·자동 추출·비잠금·비핀 노드도 함께 tombstone (기본 꺼짐)
+    pub auto_delete_on_source_delete: bool,
+    /// 모델·언어별 임베딩 임계값 프로필
+    pub thresholds: crate::service::memory_graph::EmbeddingThresholds,
+    /// 임베딩·추출 실행 모드 (로컬만 / 외부 API만 / 로컬 임베딩+외부 추출, 5-P-6)
+    #[serde(default)]
+    pub embedding_mode: crate::adapter::local_embed::EmbeddingMode,
+    /// 2차 온디바이스 로컬 임베딩 설정 (옵트인, 기본 미설치, 5-P-6)
+    #[serde(default)]
+    pub local_embed: crate::adapter::local_embed::LocalEmbedConfig,
+}
+
+impl Default for MemoryGraphSetting {
+    fn default() -> Self {
+        Self {
+            api_profile_id: None,
+            model: String::new(),
+            local_simple_mode: false,
+            confirm_tail: 4,
+            auto_extract: false,
+            auto_promote: false,
+            auto_delete_on_source_delete: false,
+            thresholds: crate::service::memory_graph::EmbeddingThresholds::default(),
+            embedding_mode: crate::adapter::local_embed::EmbeddingMode::default(),
+            local_embed: crate::adapter::local_embed::LocalEmbedConfig::default(),
         }
     }
 }
@@ -734,8 +877,41 @@ pub struct AppPrompts {
     pub ghost: PromptSlot,
     /// 폰 메신저 프로필 AI 꾸미기 지시문 ({{char}} = 캐릭터 이름)
     pub phone_profile: PromptSlot,
-    /// 폰 SNS 페이지 AI 생성 지시문 ({{char}} = 캐릭터 이름)
-    pub phone_sns: PromptSlot,
+    /// 폰 SNS 피드 새로고침 지시 (5-M-2-2, {{owner}}·{{count}})
+    pub sns_instagram: PromptSlot,
+    /// 폰 SNS 답글 지시 (5-M-2-5, {{author}}·{{owner}})
+    pub sns_reply: PromptSlot,
+    /// 폰 SNS 반응 지시 (5-M-2-5, {{owner}})
+    pub sns_react: PromptSlot,
+    /// AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명)
+    pub schedule: PromptSlot,
+    /// 폰 ↔ 대화 연결 (5-H-8): 일반 대화가 받는 연결된 폰 대화의 글 틀. 프리셋 블록의 {{phone_link}} 자리에
+    /// ({{link_me}}·{{link_them}} = 폰 쪽 두 사람, {{link_summary}}·{{link_messages}}·{{link_last}}·{{link_clock}})
+    pub phone_link_phone: PromptSlot,
+    /// 폰 ↔ 대화 연결 (5-H-8): 폰 대화가 받는 연결된 일반 대화의 글 틀 (같은 자리표시, {{link_clock}}은 비어 있음)
+    pub phone_link_chat: PromptSlot,
+    /// 엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만
+    pub peek_summary: PromptSlot,
+    /// 연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약)
+    pub peek_summary_line: PromptSlot,
+    /// 넘어가기 요약 지시 (5-M-6-1, {{switch_to}}·{{switch_first}})
+    pub switch_summary: PromptSlot,
+    /// 도착한 쪽 연결 글 맨 앞의 넘어가기 요약 한 줄 ({{handoff_where}}·{{handoff}})
+    pub switch_handoff: PromptSlot,
+    /// AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}})
+    pub switch_offer: PromptSlot,
+    /// 기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값)
+    pub memory_graph_extract: PromptSlot,
+    /// 기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값)
+    pub memory_graph_static_header: PromptSlot,
+    /// 기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값)
+    pub memory_graph_recall_header: PromptSlot,
+    /// 게임 AI 아이템 지급 규칙 (영어 기본값)
+    pub give_item_rule: PromptSlot,
+    /// 게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값)
+    pub story_plan_rules: PromptSlot,
+    /// 게임 NPC 대화 StoryPlan 참고 규칙 (영어 기본값)
+    pub npc_guide_rule: PromptSlot,
 }
 
 /// 사용자가 만든 프롬프트 하나
@@ -799,7 +975,7 @@ impl<'de> Deserialize<'de> for PromptSlot {
 }
 
 /// 폰 대화의 기본 API·프리셋 (대화에 따로 고르지 않았을 때. 비우면 앱 기본값)
-#[derive(Debug, Serialize, Deserialize, Clone, Default, specta::Type)]
+#[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PhoneSetting {
     pub api_profile_id: Option<String>,
@@ -812,6 +988,37 @@ pub struct PhoneSetting {
     pub custom_date: String,
     /// 직접 설정한 폰 시간 (HH:MM)
     pub custom_time: String,
+    /// 폰 ↔ 대화 연결: 상대 쪽 최근 메시지 몇 개를 건넬지 (ADR-034 ⓓ, 0이면 건네지 않음)
+    pub link_recent: u32,
+    /// 폰 ↔ 대화 연결: 그 메시지들이 쓸 수 있는 프리셋 컨텍스트의 몫(%) — 넘치면 오래된 것부터 뺌
+    pub link_budget_percent: u32,
+    /// 답장 반응 (ADR-038 ②): 늦게 오는 답·읽음 "1"·읽씹·이모지 반응. 기본 꺼짐
+    pub reply_life: bool,
+    /// 선톡 (ADR-038 ②): 연락처마다 "먼저 연락"을 켠 캐릭터가 먼저 말을 검. 기본 꺼짐 (보낼 때마다 요금)
+    pub proactive: bool,
+    /// 앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐
+    pub proactive_background: bool,
+    /// AI가 넘어가기 제안 (5-M-6-3): 장면이 폰/만남으로 넘어갈 때 응답 끝 태그 → 말풍선 아래 단추. 기본 꺼짐 (응답마다 지시 토큰)
+    pub switch_offer: bool,
+}
+
+impl Default for PhoneSetting {
+    fn default() -> Self {
+        Self {
+            api_profile_id: None,
+            model: String::new(),
+            preset_id: None,
+            custom_datetime_enabled: false,
+            custom_date: String::new(),
+            custom_time: String::new(),
+            link_recent: 10,
+            link_budget_percent: 10,
+            reply_life: false,
+            proactive: false,
+            proactive_background: false,
+            switch_offer: false,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
@@ -910,6 +1117,9 @@ pub struct ImageGenSetting {
     /// NovelAI 품질 태그: "standard" / "light" / "none" (프롬프트 끝에 붙임)
     #[serde(default = "default_quality")]
     pub quality: String,
+    /// 글쓰기 AI가 응답 끝 `<image>` 프롬프트를 쓰고 응답 뒤 자동으로 그림 (응답마다 이미지 요금, 기기 전용, 기본 꺼짐)
+    #[serde(default)]
+    pub auto_generate: bool,
 }
 
 fn default_quality() -> String {
@@ -932,6 +1142,7 @@ impl Default for ImageGenSetting {
             scale: 5.0,
             sampler: "k_euler_ancestral".into(),
             quality: default_quality(),
+            auto_generate: false,
         }
     }
 }

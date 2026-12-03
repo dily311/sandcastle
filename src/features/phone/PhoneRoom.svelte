@@ -1,16 +1,36 @@
 <script lang="ts">
+	import ScheduleDot from "./ScheduleDot.svelte";
+	import { phoneSchedule } from "./schedule.svelte";
+	import { remoteTyping } from "./typing.svelte";
+	import { ensurePhoneOptions, phoneOptions } from "./phoneOptions.svelte";
+	import { layout } from "$app/layout.svelte";
+	import { openChatWindow } from "$app/windows/open";
+	import { switchSides, takeFirstReply } from "./switch.svelte";
+	import SwitchOffer from "./SwitchOffer.svelte";
+	import { Footprints, Scissors, Bell, BellOff, Pin, Star } from "@lucide/svelte";
+	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
+	import PhonePlusTray from "./PhonePlusTray.svelte";
+	import PhoneTransferDialog from "./PhoneTransferDialog.svelte";
+	import PhoneCaptureBar from "./PhoneCaptureBar.svelte";
+	import StickerPicker from "./StickerPicker.svelte";
+	import { stickerLine, type Sticker } from "./stickers.svelte";
+	import { silentSend } from "$app/silentSend.svelte";
+	import { onDestroy } from "svelte";
+	import { transferLine } from "./extras";
+	import { IconButton } from "$shared/ui";
+	import { arrivedAt, isHiddenReply, lifeOf } from "./life";
 	import { _ } from "svelte-i18n";
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { onMount, tick } from "svelte";
-	import { BookOpen, ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, FileSearch, ImagePlus, Languages, Menu, MessageCircle, MessageCirclePlus, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserRoundPen, Volume2, X } from "@lucide/svelte";
+	import { BookOpen, ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, EyeOff, FileSearch, ImagePlus, Languages, Menu, MessageCircle, MessageCirclePlus, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserRoundPen, Volume2, X } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import Ghostwrite from "$features/ghost/Ghostwrite.svelte";
 	import { ghost } from "$features/ghost/ghost.svelte";
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Avatar, Button, ContextMenu, HtmlView, Textarea, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
-	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
+	import { IMAGE_FILES, pickFiles, saveTo } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
@@ -18,8 +38,9 @@
 	import { theme } from "$app/theme.svelte";
 	import { nav } from "$app/nav.svelte";
 	import { library, type Conversation } from "$features/character/library.svelte";
-	import { ChatSession, type Message } from "$features/character/session.svelte";
+	import { ChatSession, metaOf, type Message } from "$features/character/session.svelte";
 	import { toBlocks } from "$features/character/format";
+	import { cgVariants, lookupCg, pickVariants } from "$features/character/cgVariants";
 	import RichText from "$features/character/RichText.svelte";
 	import SelectionMenu, { type CardInput } from "$features/character/SelectionMenu.svelte";
 	import TextCardDialog from "$features/character/TextCardDialog.svelte";
@@ -37,7 +58,13 @@
 	import { isStatusPin } from "$features/status/pin";
 	import { panel } from "$app/panel.svelte";
 
-	let { conv, onback, session: given }: { conv: Conversation; onback: () => void; session?: ChatSession } = $props();
+	// windowed: 대화방 창(5-I-3) — 뒤로 단추 대신 창 단추
+	let {
+		conv,
+		onback,
+		session: given,
+		windowed = false,
+	}: { conv: Conversation; onback: () => void; session?: ChatSession; windowed?: boolean } = $props();
 
 	// 폰 화면이 만든 세션을 같이 씀 (오른쪽 패널의 목차·컨텍스트도 같은 메시지를 봄)
 	// svelte-ignore state_referenced_locally
@@ -47,10 +74,11 @@
 	const me = $derived(phone.owner);
 	// 멀티 프로필 그림: 테마 설정에서 켰으면 답장의 `이름: 대사` 줄을 사람별 말풍선으로
 	const multi = $derived(theme.chat.showMultiCharAvatars);
-	/** 말한 사람의 그림: 대화 상대 → 같은 이름의 캐릭터 카드 → 이름 첫 글자 */
+	/** 말한 사람의 그림: 대화 상대 → 같은 이름의 캐릭터 카드 → 이름 첫 글자.
+	 *  폰은 정해진 프로필 그림을 쓴다 — `이름|감정` 말머리의 감정 그림은 쓰지 않음 (5-F-2-8) */
 	function speakerLook(name: string | undefined) {
 		if (!name || name === ch?.name) return { name: ch?.name ?? "?", avatar: ch?.avatar ?? null, avatarFit: ch?.avatarFit ?? null, color: ch?.color };
-		const c = library.characters.find((x) => x.name === name);
+		const c = library.characterByName(name);
 		return { name, avatar: c?.avatar ?? null, avatarFit: c?.avatarFit ?? null, color: undefined };
 	}
 	/** 답장 한 개 → 말한 사람별 묶음 (단체 대화가 아니면 대화 상대 하나) */
@@ -58,15 +86,160 @@
 		return multi ? splitSpeakers(text, ch?.name ?? "") : [{ text }];
 	}
 	const imgChar = $derived(ch?.kind === "character" ? ch.id : null);
-	const images = $derived(Object.fromEntries((library.images[imgChar ?? ""] ?? []).map((i) => [i.key, imageSrc(i) ?? ""])));
+	const imageVariants = $derived(
+		imgChar
+			? cgVariants(
+					(library.images[imgChar] ?? []).map((i) => ({ key: i.key, src: imageSrc(i) ?? null, folder: i.folder })),
+					!!appSetting.value?.cgGroupVariants,
+					library.assetVersion[imgChar] ?? null,
+				)
+			: {},
+	);
+	const images = $derived(pickVariants(imageVariants, conv.id));
 	let draft = $state("");
 	let scroller: HTMLDivElement | undefined = $state();
-	/** 입력창 옆 + 버튼 아래 메뉴 열림 여부 */
-	let plusOpen = $state(false);
-	/** 사칭 모드: 켜면 내가 보낸 메시지가 상대방(assistant) 메시지로 전송됨 */
-	let impersonating = $state(false);
+	/** 입력창 아래 트레이 상태 (상호 배타: 둘이 동시에 열릴 수 없다) */
+	type ComposerTray = "closed" | "plus" | "sticker";
+	let tray = $state<ComposerTray>("closed");
+	const plusOpen = $derived(tray === "plus");
+	const stickerOpen = $derived(tray === "sticker");
+	/** 전송 모드 (상호 배타: 몰래 보내기와 사칭 모드가 동시에 켜질 수 없다) */
+	type SendMode = "normal" | "silent" | "impersonating";
+	let sendMode = $state<SendMode>("normal");
+	const silent = $derived(sendMode === "silent");
+	const impersonating = $derived(sendMode === "impersonating");
+	/** 단축키 몰래 보내기 (5-L-3): 이번 한 번만 (상태를 임시로 뒤집지 않아 경합 없음) */
+	async function sendSilentlyOnce() {
+		if (session.busy || (!draft.trim() && !pendingImages.length)) return;
+		await send({ silentOnce: true });
+	}
+	const sendSilentlyOnceRef = () => void sendSilentlyOnce();
+	const unregisterSilent = silentSend.register(sendSilentlyOnceRef);
+	onDestroy(unregisterSilent);
+	/** 송금 (5-K-2): 금액·메모를 받아 카드 줄을 보냄 (몰래 보내기면 저장만) */
+	let transferOpen = $state(false);
+	// 캡처 (5-K-4, ADR-039 ④): 메시지를 골라 한 장의 PNG로 갤러리(폰 사진첩)에. 이름·프로필 숨기기 선택
+	let capturing = $state(false);
+	let picked = $state<Record<string, boolean>>({});
+	let anon = $state(false);
+	let shooting = $state(false);
+	const pickedCount = $derived(Object.values(picked).filter(Boolean).length);
+	function startCapture() {
+		tray = "closed";
+		qrOpen = false;
+		editingId = null;
+		capturing = true;
+		picked = {};
+	}
+	function pickFrom(e: MouseEvent) {
+		if (!capturing) return;
+		const g = (e.target as Element).closest<HTMLElement>("[id^='msg-']");
+		if (!g) return;
+		e.preventDefault();
+		e.stopPropagation();
+		const id = g.id.slice(4);
+		picked = { ...picked, [id]: !picked[id] };
+	}
+	function endCapture() {
+		capturing = false;
+		picked = {};
+		anon = false;
+	}
+	/** 고른 메시지를 PNG(data URL)로 (5-K-4·5-M-5): 모바일 폭(`--capture-width`), 고른 메시지가 걸친 날짜 줄도 함께 */
+	async function shoot(): Promise<string | null> {
+		if (!scroller || !pickedCount) return null;
+		shooting = true;
+		await tick();
+		// 날짜 줄: 고른 메시지 앞의 가장 가까운 것만 남김
+		const kept: Element[] = [];
+		let lastDate: Element | null = null;
+		for (const el of scroller.querySelectorAll(".date, [id^='msg-']")) {
+			if (el.classList.contains("date")) lastDate = el;
+			else if (el.classList.contains("picked") && lastDate && !kept.includes(lastDate)) {
+				lastDate.classList.add("keep-date");
+				kept.push(lastDate);
+			}
+		}
+		const old = scroller.getAttribute("style") ?? "";
+		try {
+			const { toPng } = await import("html-to-image");
+			// 배경: 대화방에서 처음 보이는 배경색 (스크롤 영역은 투명)
+			let bg = "";
+			for (let el: HTMLElement | null = scroller; el && !bg; el = el.parentElement) {
+				const c = getComputedStyle(el).backgroundColor;
+				if (c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c)) bg = c;
+			}
+			// 폭은 모바일 폭, 높이는 고른 메시지만 남긴 내용 높이
+			scroller.style.flex = "none";
+			scroller.style.width = "var(--capture-width)";
+			scroller.style.height = "auto";
+			scroller.style.overflow = "visible";
+			await tick();
+			return await toPng(scroller, {
+				pixelRatio: 2,
+				// 웹 글꼴을 그림에 넣으면 큰 한글 글꼴 때문에 수십 초 걸림 → 시스템 글꼴로
+				skipFonts: true,
+				width: scroller.offsetWidth,
+				height: scroller.scrollHeight,
+				backgroundColor: bg || "#ffffff",
+			});
+		} finally {
+			scroller.setAttribute("style", old);
+			for (const d of kept) d.classList.remove("keep-date");
+			shooting = false;
+		}
+	}
+	const captureName = () => `capture_${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "")}.png`;
+	/** 폰 사진첩(갤러리)에 */
+	async function captureToGallery() {
+		const png = await shoot();
+		if (!png) return;
+		const o = phone.prefs.owner;
+		await call(commands.savePhoneCapture(conv.id, png, o ? `${o.kind}:${o.id}` : null), { source: "phone" });
+		toasts.success($_("phoneUi.captureSaved"));
+		endCapture();
+	}
+	/** 그림 파일로 내려받기 (저장 위치 고르기) */
+	async function captureDownload() {
+		const png = await shoot();
+		if (!png) return;
+		const b64 = png.split(",")[1] ?? "";
+		const done = await saveTo(captureName(), [IMAGE_FILES], async (path) => {
+			await call(commands.savePngFile(path, b64), { source: "phone" });
+			return true;
+		});
+		if (!done) return;
+		toasts.success($_("phoneUi.captureDownloaded"));
+		endCapture();
+	}
+	/** 클립보드에 복사 */
+	async function captureCopy() {
+		const png = await shoot();
+		if (!png) return;
+		try {
+			const blob = await (await fetch(png)).blob();
+			await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+			toasts.show({ tone: "success", message: $_("phoneUi.captureCopied"), log: false });
+			endCapture();
+		} catch (e) {
+			toasts.error($_("phoneUi.captureCopyFailed"), String(e));
+		}
+	}
+	async function sendSticker(s: Sticker) {
+		tray = "closed";
+		// 뜻이 있으면 줄에 같이 (5-L-1)
+		draft = [draft.trim(), stickerLine(s)].filter(Boolean).join("\n");
+		await send();
+	}
+	async function sendTransfer(amount: number, memo: string) {
+		if (!(amount > 0)) return;
+		draft = [draft.trim(), transferLine(amount, memo)].filter(Boolean).join("\n");
+		await send();
+	}
 	/** 첨부할 이미지 경로 목록 */
 	let pendingImages = $state<string[]>([]);
+	/** 숨긴 메시지 id, 화면 표시 여부 */
+	let hidden = $state<Record<string, boolean>>({});
 	/** 접은 메시지 id */
 	let folded = $state<Record<string, boolean>>({});
 	/** 인라인 편집 중인 메시지 id와 초안 */
@@ -130,12 +303,27 @@
 		card = { text: mark.text, speaker: m?.name ?? (m?.role === "assistant" ? ch?.name : me?.name), time: m?.createdAt };
 	}
 
+	// 대화방 창 (5-I-3): 맨 위 고정. 다른 창에서 받는 중이면 "입력 중…" (데스크톱에서만 듣는다)
+	let pinned = $state(false);
+	async function togglePin() {
+		pinned = !pinned;
+		if (__IS_TAURI__) {
+			const { getCurrentWindow } = await import("@tauri-apps/api/window");
+			await getCurrentWindow().setAlwaysOnTop(pinned);
+		}
+	}
+	const otherWindowTyping = $derived(layout.desktop && !session.live && !session.busy && remoteTyping.busy(conv.id));
+
 	onMount(async () => {
+		if (layout.desktop) remoteTyping.listen();
+		ensurePhoneOptions();
 		void appSetting.load();
 		if (imgChar && !library.images[imgChar]) void library.loadImages(imgChar);
 		await session.load();
 		phone.markRead(conv.id);
 		await scrollDown();
+		// AI 제안으로 넘어왔으면 상대가 먼저 한 번 (5-M-6-4)
+		if (takeFirstReply(conv.id)) void nudge();
 	});
 
 	async function scrollDown() {
@@ -167,21 +355,21 @@
 		const savedPaths = imported.map((i) => i.path).filter(Boolean);
 		if (!savedPaths.length) return;
 		pendingImages = [...pendingImages, ...savedPaths].slice(0, 6);
-		plusOpen = false;
+		tray = "closed";
 	}
 	function removePendingImage(i: number) {
 		pendingImages = pendingImages.filter((_, j) => j !== i);
 	}
-	async function send() {
+	async function send(opts: { silentOnce?: boolean } = {}) {
 		const text = draft.trim();
 		const imgs = [...pendingImages];
 		if ((!text && !imgs.length) || session.busy) return;
 		draft = "";
 		pendingImages = [];
-		plusOpen = false;
+		tray = "closed";
 		// 사칭 모드: 상대방(assistant) 역할로 메시지를 직접 추가
-		if (impersonating) {
-			impersonating = false;
+		if (!opts.silentOnce && impersonating) {
+			sendMode = "normal";
 			const saved = await call(
 				commands.appendMessage({
 					conversationId: conv.id,
@@ -193,6 +381,30 @@
 					meta: {
 						sender: { type: "assistant", name: ch?.name ?? conv.title, id: ch?.id ?? null },
 						impersonated: true,
+						...(imgs.length ? { attachments: imgs } : {}),
+					},
+				}),
+				{ source: "phone" },
+			);
+			session.messages = [...session.messages, saved];
+			await library.refresh(conv.id);
+			await done();
+			return;
+		}
+		// 몰래 보내기: 내 말로 저장만 (다음 응답·선톡 때 기록에 들어감)
+		if (opts.silentOnce || silent) {
+			const o = phone.prefs.owner;
+			const saved = await call(
+				commands.appendMessage({
+					conversationId: conv.id,
+					seq: (session.last?.seq ?? 0) + 1,
+					role: "user",
+					name: me?.name ?? null,
+					content: text,
+					characterId: null,
+					meta: {
+						sender: { type: "user", name: me?.name ?? null, id: o?.id ?? null, kind: o?.kind ?? null },
+						silent: true,
 						...(imgs.length ? { attachments: imgs } : {}),
 					},
 				}),
@@ -267,6 +479,39 @@
 	const day = (t: number) => new Date(t).toLocaleDateString(dateLoc, { year: "numeric", month: "long", day: "numeric", weekday: "long" });
 	const hm = (t: number) => new Date(t).toLocaleTimeString(dateLoc, { hour: "numeric", minute: "2-digit" });
 
+	// ---- 폰 생활감 (5-A-5, ADR-036): 늦게 오는 답·읽음·읽씹·반응 ----
+	/** 지금 시각 — 다음에 보일·읽힐 시각에만 다시 잰다 (늘 돌지 않음) */
+	let now = $state(Date.now());
+	const nextAt = $derived.by(() => {
+		let next = Infinity;
+		for (const m of session.messages) {
+			const i = lifeOf(m);
+			const r = (m.meta as { reactionAt?: number } | null)?.reactionAt;
+			for (const t of [i.deliverAt, i.readAt, r]) if (typeof t === "number" && t > now && t < next) next = t;
+		}
+		return Number.isFinite(next) ? next : null;
+	});
+	$effect(() => {
+		const t = nextAt;
+		if (t == null) return;
+		const id = setTimeout(() => {
+			now = Date.now();
+			// 방에 있는 동안 도착한 답은 읽은 것
+			phone.markRead(conv.id);
+			phone.setPreview(conv.id, session.messages);
+			void scrollDown();
+		}, Math.max(500, t - Date.now() + 50));
+		return () => clearTimeout(id);
+	});
+	/** 답장 반응(폰 옵션)이 켜져 있어 답이 늦게 올 수 있는가 — 그동안 받는 글을 미리 보여주지 않는다 (ADR-038) */
+	const lifeOn = $derived(phoneOptions.replyLife && !!ch?.id);
+	const hiddenReply = (m: Message) => isHiddenReply(m, now);
+	/** 내 말에 붙은 반응 (읽은 뒤에 보임) */
+	const reactionOf = (m: Message | undefined) => {
+		const meta = m?.meta as { reaction?: string; reactionAt?: number } | null | undefined;
+		return meta?.reaction && (meta.reactionAt ?? 0) <= now ? meta.reaction : null;
+	};
+
 	const rows = $derived.by(() => {
 		const out: Row[] = [];
 		let lastDay = "";
@@ -285,6 +530,7 @@
 			lastSpeaker = r.speaker;
 		};
 		for (const m of session.messages) {
+			if (hiddenReply(m)) continue;
 			const tr = plugins.on("translate") ? translationOf(m) : null;
 			const content = live?.kind === "regenerate" && live.targetId === m.id ? live.text : tr && !originals[m.id] ? tr.text : (session.display[m.id] ?? m.content);
 			// 이미지 생성 플러그인으로 그린 사진 + 사용자가 첨부한 사진은 말풍선 뒤에 사진으로
@@ -295,19 +541,20 @@
 				...attachments,
 				...(plugins.on("imagegen") ? generatedImagesOf(m).map((g) => ({ kind: "photo" as const, text: g.path })) : []),
 			];
-			const pending = live?.targetId === m.id;
+			const pending = (live?.kind === "regenerate" || live?.kind === "continue") && live.targetId === m.id;
+			const msgAt = arrivedAt(m);
 			if (m.role === "assistant" && multi) {
 				const parts = speakers(content);
 				parts.forEach((p, i) => {
 					const lines = [...bubbles(p.text), ...(i === parts.length - 1 ? photos : [])];
-					if (lines.length) push({ key: `${m.id}:${i}`, at: m.createdAt, mine: false, msg: m, lines, speaker: p.speaker, pending });
+					if (lines.length) push({ key: `${m.id}:${i}`, at: msgAt, mine: false, msg: m, lines, speaker: p.speaker, pending });
 				});
-				if (!parts.length && (photos.length || pending)) push({ key: m.id, at: m.createdAt, mine: false, msg: m, lines: photos, pending });
+				if (!parts.length && (photos.length || pending)) push({ key: m.id, at: msgAt, mine: false, msg: m, lines: photos, pending });
 				continue;
 			}
 			const lines = [...bubbles(content), ...photos];
 			if (!lines.length && !pending) continue;
-			push({ key: m.id, at: m.createdAt, mine: m.role === "user", msg: m, lines, pending });
+			push({ key: m.id, at: msgAt, mine: m.role === "user", msg: m, lines, pending });
 		}
 		if (live?.kind === "peek") {
 			const now = Date.now();
@@ -318,21 +565,47 @@
 		if (live?.kind === "send") {
 			const now = Date.now();
 			if (live.userText) push({ key: "live-user", at: now, mine: true, lines: bubbles(live.userText) });
+			// 일과가 있는 상대는 답이 늦게 오므로 받는 중인 글을 미리 보여주지 않는다
+			if (lifeOn) return out;
 			const parts = speakers(live.text).filter((p) => p.text);
 			if (!parts.length) push({ key: "live-ai", at: now, mine: false, lines: [], pending: true });
 			parts.forEach((p, i) => push({ key: `live-ai-${i}`, at: now, mine: false, lines: bubbles(p.text), speaker: p.speaker, pending: true }));
 		}
+		// 다른 창이 이 대화의 응답을 받는 중 (5-I-3). 일과가 있는 상대는 답이 늦게 오므로 보이지 않음
+		if (otherWindowTyping && !lifeOn) push({ key: "remote-typing", at: Date.now(), mine: false, lines: [], pending: true });
 		return out;
 	});
 	/** 상대가 아직 답하지 않은 내 마지막 메시지 → "1" */
 	const unreadMine = $derived.by(() => {
 		const last = rows.filter((r) => r.kind === "msg" && !r.pending).at(-1);
-		return last?.mine ? last.key : null;
+		if (!last?.mine) return null;
+		// 1) 숨겨 둔 답(늦게 오는 답·읽씹)이 이미 읽혔으면 "1"이 사라진다
+		const lastUser = session.messages.findLastIndex((m) => m.role === "user");
+		const reply = session.messages.slice(lastUser + 1).find((m) => m.role === "assistant");
+		const replyReadAt = reply ? lifeOf(reply).readAt : undefined;
+		if (reply && (replyReadAt == null || replyReadAt <= now)) return null;
+		// 2) 엔진 지연 답장: 마지막 사용자 메시지의 readAt이 지났으면 읽힘
+		const userMsg = lastUser >= 0 ? session.messages[lastUser] : undefined;
+		const userReadAt = userMsg ? lifeOf(userMsg).readAt : undefined;
+		if (typeof userReadAt === "number" && userReadAt <= now) return null;
+		return last.key;
 	});
-	const lastAi = $derived([...session.messages].reverse().find((m) => m.role === "assistant"));
+	const lastAi = $derived([...session.messages].reverse().find((m) => m.role === "assistant" && !hiddenReply(m)));
 
 	// ---- 메뉴 ----
-	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[] } | null>(null);
+	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; footer?: MenuItem[] } | null>(null);
+	// 대화방 ≡ 메뉴 아래 줄 (5-J-6): 알림 끄기·즐겨찾기(대화 meta)·맨 위 고정(대화방 창)
+	const roomMeta = $derived((library.conversation(conv.id)?.meta ?? {}) as { chatMuted?: boolean; chatFavorite?: boolean });
+	function roomFooter(): MenuItem[] {
+		return [
+			{ id: "mute", label: roomMeta.chatMuted ? $_("phoneUi.unmuteChat") : $_("phoneUi.muteChat"), icon: roomMeta.chatMuted ? BellOff : Bell, checked: !!roomMeta.chatMuted, onselect: () => void library.patchMeta(conv.id, { chatMuted: roomMeta.chatMuted ? null : true }) },
+			{ id: "fav", label: roomMeta.chatFavorite ? $_("phoneUi.unfavoriteChat") : $_("phoneUi.favoriteChat"), icon: Star, checked: !!roomMeta.chatFavorite, onselect: () => void library.patchMeta(conv.id, { chatFavorite: roomMeta.chatFavorite ? null : true }) },
+			{ id: "pin", label: pinned ? $_("phoneUi.unpinWindow") : $_("phoneUi.pinWindow"), icon: Pin, checked: pinned, visible: windowed, onselect: () => void togglePin() },
+		];
+	}
+	// + 메뉴로 옮긴 빠른 답장·대필 (5-J-6): 빠른 답장 줄은 + 메뉴에서 켤 때만 보임
+	let qrOpen = $state(false);
+	let ghostRef = $state<{ press: () => void } | null>(null);
 	/** 번역이 있는 메시지 중 원문을 보기로 한 것 */
 	let originals = $state<Record<string, boolean>>({});
 
@@ -362,6 +635,7 @@
 		if (window.getSelection()?.toString().trim()) return;
 		e.preventDefault();
 		const m = r.msg;
+		const meta = metaOf(m);
 		const isFolded = !!folded[m.id];
 		menu = {
 			at: { x: e.clientX, y: e.clientY },
@@ -371,11 +645,12 @@
 					icon: Copy,
 					onselect: () =>
 						navigator.clipboard.writeText(m.content).then(
-							() => toasts.success($_("phoneUi.copiedToast")),
+							() => toasts.show({ tone: "success", message: $_("phoneUi.copiedToast"), log: false }),
 							() => toasts.error($_("phoneUi.copyFailedToast")),
 						),
 				},
 				{ label: $_("phoneUi.editMenu"), icon: Pencil, onselect: () => startEdit(m) },
+				{ label: meta.hidden ? $_("msgItem.showToAi") : $_("msgItem.hideFromAi"), icon: meta.hidden ? Eye : EyeOff, onselect: () => session.setHidden(m, !meta.hidden) },
 				{ label: isFolded ? $_("phoneUi.expand") : $_("phoneUi.collapse"), icon: isFolded ? ChevronsUpDown : ChevronsDownUp, onselect: () => (folded[m.id] = !isFolded) },
 				{ label: $_("phoneUi.viewPromptMenu"), icon: FileSearch, separator: true, onselect: () => void showPrompt(m) },
 				...(m.id === session.last?.id && m.role === "assistant" ? [{ label: $_("phoneUi.regenReplyMenu"), icon: RefreshCw, onselect: again }] : []),
@@ -414,6 +689,9 @@
 				{ label: $_("phoneUi.peekMenu"), icon: Eye, disabled: session.busy, onselect: peek },
 				{ label: $_("phoneUi.regenLastMenu"), icon: RefreshCw, disabled: session.busy || !lastAi || session.last?.id !== lastAi.id, onselect: again },
 				{ label: novelView ? $_("phoneUi.toMessengerView") : $_("phoneUi.toNovelView"), icon: novelView ? MessageCircle : BookOpen, separator: true, onselect: () => (novelView = !novelView) },
+				{ label: $_("phoneUi.captureMenu"), icon: Scissors, disabled: novelView, onselect: startCapture },
+				// 대화로 이어 가기 (5-M-6-2): 이어진 일반 대화로, 그사이 일을 요약해 건넴
+				{ label: $_("phoneSwitch.toChat"), icon: Footprints, separator: true, onselect: () => void switchSides(conv) },
 				{
 					label: $_("phoneUi.moveToChatTab"),
 					icon: ExternalLink,
@@ -424,6 +702,7 @@
 					},
 				},
 			],
+			footer: roomFooter(),
 		};
 	}
 </script>
@@ -433,19 +712,27 @@
 {:else}
 <div class="room sc-phone-room">
 	<div class="room-bar sc-phone-room-bar">
-		<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>
-		<strong>{ch?.name ?? conv.title}</strong>
-		<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
+		<div class="room-title-wrap">
+			{#if !windowed}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
+			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong><ScheduleDot characterId={ch?.id} /></span>
+		</div>
+		<span class="bar-btns">
+			{#if !windowed && layout.desktop}
+				<button class="plain" aria-label={$_("phoneUi.openChatWindow")} title={$_("phoneUi.openChatWindow")} onclick={() => void openChatWindow(conv.id, ch?.name ?? conv.title)}><ExternalLink /></button>
+			{/if}
+			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
+		</span>
 	</div>
 
-	<div class="msgs sc-phone-msgs" class:novel={novelView} bind:this={scroller}>
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+	<div class="msgs sc-phone-msgs" class:novel={novelView} class:capture-mode={capturing} class:shooting class:anon={shooting && anon} bind:this={scroller} onclickcapture={pickFrom}>
 		{#if session.loading}
 			<p class="hint">{$_("phoneUi.loading")}</p>
 		{:else if !rows.length}
 			<p class="hint">{$_("phoneUi.emptyRoomHint", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } })}{#if phone.isCharacterPhone}<br />{$_("phoneUi.emptyRoomPeekHint")}{/if}</p>
 		{/if}
 		{#if novelView}
-			{#each session.messages as m, idx (m.id)}
+			{#each session.messages.filter((m) => !hiddenReply(m)) as m, idx (m.id)}
 				{@const mine = m.role === "user"}
 				{@const tr = plugins.on("translate") ? translationOf(m) : null}
 				{@const rawText = session.live?.kind === "regenerate" && session.live.targetId === m.id ? session.live.text : tr && !originals[m.id] ? tr.text : (session.display[m.id] ?? m.content)}
@@ -510,21 +797,23 @@
 						<div class="novel-body"><p>{session.live.userText}</p></div>
 					</div>
 				{/if}
-				<div class="novel-block">
-					<div class="who"><b>{ch?.name ?? "AI"}</b><span class="novel-time">{$_("phoneUi.generatingStamp")}</span></div>
-					{#if session.live.text}
-						<div class="novel-body"><RichText blocks={toBlocks(session.live.text, { safeHtml: plugins.on("html") })} {images} /></div>
-					{:else}
-						<TypingIndicator name={ch?.name ?? ""} />
-					{/if}
-				</div>
+				{#if !lifeOn}
+					<div class="novel-block">
+						<div class="who"><b>{ch?.name ?? "AI"}</b><span class="novel-time">{$_("phoneUi.generatingStamp")}</span></div>
+						{#if session.live.text}
+							<div class="novel-body"><RichText blocks={toBlocks(session.live.text, { safeHtml: plugins.on("html") })} {images} /></div>
+						{:else}
+							<TypingIndicator name={ch?.name ?? ""} />
+						{/if}
+					</div>
+				{/if}
 			{/if}
 		{:else}
 		{#each rows as r (r.key)}
 			{#if r.kind === "date"}
 				<div class="date">{r.date}</div>
 			{:else if r.mine}
-				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="me sc-bubble-group sc-bubble-me" class:cont={r.cont} role="group" oncontextmenu={(e) => bubbleMenu(e, r)}>
+				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="me sc-bubble-group sc-bubble-me" class:cont={r.cont} class:picked={!!(r.msg && picked[r.msg.id])} role="group" oncontextmenu={(e) => bubbleMenu(e, r)}>
 					{#if r.msg && editingId === r.msg.id}
 						<div class="inline-edit bubble-edit">
 							<Textarea
@@ -555,15 +844,24 @@
 								{/if}
 								{#if l.kind === "photo"}
 									<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.attachedPhotoAlt")} loading="lazy" />
+								{:else if l.kind === "transfer" || l.kind === "sticker"}
+									<PhoneSpecialBubble line={l} msg={r.msg} mine />
 								{:else}
 									<div class="b sc-bubble">{l.text}</div>
 								{/if}
 							</div>
 						{/each}
+						<!-- 말풍선 아래 칩 (5-M-1, 디스코드처럼): 상대의 이모지 반응, 몰래 보낸 표시 -->
+						{#if reactionOf(r.msg) || (r.msg?.meta as { silent?: boolean } | null | undefined)?.silent}
+							<div class="chips">
+								{#if reactionOf(r.msg)}<span class="chip react sc-phone-reaction" aria-label={$_("phoneSchedule.reactionAria", { values: { emoji: reactionOf(r.msg) } })}><span class="emo">{reactionOf(r.msg)}</span><span class="n">1</span></span>{/if}
+								{#if (r.msg?.meta as { silent?: boolean } | null | undefined)?.silent}<span class="chip silent sc-phone-silent-chip" title={$_("phoneUi.silentMark")}><EyeOff aria-hidden="true" />{$_("phoneUi.silentChip")}</span>{/if}
+							</div>
+						{/if}
 					{/if}
 				</div>
 			{:else}
-				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="them sc-bubble-group sc-bubble-them" class:cont={r.cont} role="group" oncontextmenu={(e) => bubbleMenu(e, r)}>
+				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="them sc-bubble-group sc-bubble-them" class:cont={r.cont} class:picked={!!(r.msg && picked[r.msg.id])} role="group" oncontextmenu={(e) => bubbleMenu(e, r)}>
 					{#if !r.cont}{@const who = speakerLook(r.speaker)}<button type="button" class="av-btn" title={$_("phoneUi.viewProfileTitle", { values: { name: who.name } })} onclick={() => openProfilePage(r.speaker)}><Avatar name={who.name} src={fileSrc(who.avatar)} fit={who.avatarFit} color={who.color} size={36} /></button>{:else}<span class="pad"></span>{/if}
 					<div class="stack">
 						{#if !r.cont}<span class="name sc-bubble-name">{speakerLook(r.speaker).name}</span>{/if}
@@ -584,6 +882,33 @@
 									<Button size="sm" variant="primary" onclick={() => r.msg && saveEdit(r.msg)}>{$_("common.save")}</Button>
 								</div>
 							</div>
+						{:else if r.msg && metaOf(r.msg).hidden}
+							<div class="line">
+								<button type="button" class="b folded-b" onclick={() => r.msg && (hidden[r.msg.id] = !hidden[r.msg.id])}>{$_("phoneUi.hiddenMsg")}</button>
+								{#if !r.pending}<span class="t">{r.time}</span>{/if}
+							</div>
+							
+							{#if !!hidden[r.msg.id]}
+								{#each r.lines ?? [] as l, i (i)}
+									<div class="line">
+										{#if l.kind === "image" && lookupCg(images, l.text)}
+											<img class="photo" src={lookupCg(images, l.text)} alt={l.text} loading="lazy" />
+										{:else if l.kind === "photo"}
+											<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.drawnPhotoAlt")} loading="lazy" />
+										{:else if l.kind === "html" && plugins.on("status") && isStatusPin({ kind: "html", code: l.text })}
+											<!-- 상태창은 접고 상태 탭에 가장 최근 것 하나만 (5-F-4-2) -->
+											<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
+										{:else if l.kind === "html"}
+											<div class="html-card"><HtmlView code={l.text} /></div>
+										{:else if l.kind === "transfer" || l.kind === "sticker"}
+											<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load()} />
+										{:else}
+											<div class="b sc-bubble">{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}</div>
+										{/if}
+										{#if i === (r.lines?.length ?? 0) - 1 && !r.pending}<span class="t">{r.time}</span>{/if}
+									</div>
+								{/each}
+							{/if}
 						{:else if r.msg && folded[r.msg.id]}
 							<div class="line">
 								<button type="button" class="b folded-b" onclick={() => r.msg && (folded[r.msg.id] = false)}>{$_("phoneUi.foldedMsg")}</button>
@@ -592,8 +917,8 @@
 						{:else}
 							{#each r.lines ?? [] as l, i (i)}
 								<div class="line">
-									{#if l.kind === "image" && images[l.text]}
-										<img class="photo" src={images[l.text]} alt={l.text} loading="lazy" />
+									{#if l.kind === "image" && lookupCg(images, l.text)}
+										<img class="photo" src={lookupCg(images, l.text)} alt={l.text} loading="lazy" />
 									{:else if l.kind === "photo"}
 										<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.drawnPhotoAlt")} loading="lazy" />
 									{:else if l.kind === "html" && plugins.on("status") && isStatusPin({ kind: "html", code: l.text })}
@@ -601,6 +926,8 @@
 										<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
 									{:else if l.kind === "html"}
 										<div class="html-card"><HtmlView code={l.text} /></div>
+									{:else if l.kind === "transfer" || l.kind === "sticker"}
+										<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load()} />
 									{:else}
 										<div class="b sc-bubble">{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}</div>
 									{/if}
@@ -610,6 +937,10 @@
 							{#if r.pending && !(r.lines?.length)}
 								<div class="line"><div class="b typing"><TypingIndicator name={ch?.name ?? ""} /></div></div>
 							{/if}
+							{#if r.msg && !r.pending && !capturing && (metaOf(r.msg).info as { switchOffer?: string } | undefined)?.switchOffer}
+								<!-- AI가 제안한 넘어가기 (5-M-6-3) -->
+								<SwitchOffer convId={conv.id} />
+							{/if}
 						{/if}
 					</div>
 				</div>
@@ -618,7 +949,7 @@
 		{/if}
 	</div>
 
-	{#if plugins.on("slash")}
+	{#if plugins.on("slash") && qrOpen}
 		<div class="qr sc-phone-quick-reply">
 			<QuickReplyBar {session} conv={library.conversation(conv.id) ?? conv} getDraft={() => draft} setDraft={(v) => (draft = v)} />
 		</div>
@@ -633,24 +964,30 @@
 			{/each}
 		</div>
 	{/if}
-	{#if impersonating}
+	{#if silent}
+		<div class="imp-banner silent-banner">
+			<span><EyeOff /> {$_("phoneUi.silentBanner")}</span>
+			<button type="button" onclick={() => (sendMode = "normal")}>{$_("phoneUi.silentOff")}</button>
+		</div>
+	{:else if impersonating}
 		<div class="imp-banner">
 			<span><UserRoundPen /> <b>{ch?.name ?? $_("phoneUi.partnerFallback")}</b> {$_("phoneUi.impersonateBanner")}</span>
-			<button type="button" onclick={() => (impersonating = false)}>{$_("common.cancel")}</button>
+			<button type="button" onclick={() => (sendMode = "normal")}>{$_("common.cancel")}</button>
 		</div>
 	{/if}
 	<form
+		hidden={capturing}
 		class="input sc-phone-input"
 		onsubmit={(e) => {
 			e.preventDefault();
 			void send();
 		}}
 	>
-		<button type="button" class="plus-btn" class:on={plusOpen} aria-label={$_("phoneUi.plusMenuAria")} aria-expanded={plusOpen} onclick={() => (plusOpen = !plusOpen)}><Plus /></button>
+		<button type="button" class="plus-btn" class:on={plusOpen} aria-label={$_("phoneUi.plusMenuAria")} aria-expanded={plusOpen} onclick={() => (tray = plusOpen ? "closed" : "plus")}><Plus /></button>
 		{#if plugins.on("ghostwrite")}
-			<Ghostwrite convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
+			<Ghostwrite bind:this={ghostRef} headless convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
 		{/if}
-		<textarea bind:value={draft} rows="1" readonly={ghost.isRunning(session.convId)} placeholder={impersonating ? $_("phoneUi.impersonatePlaceholder", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } }) : phone.isCharacterPhone ? $_("phoneUi.sendAsPlaceholder", { values: { name: me?.name ?? $_("phoneUi.meFallback") } }) : $_("phoneUi.inputPlaceholder")} aria-label={$_("phoneUi.inputAria")} {onkeydown}></textarea>
+		<textarea bind:value={draft} rows="1" readonly={ghost.isRunning(session.convId)} placeholder={impersonating ? $_("phoneUi.impersonatePlaceholder", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } }) : phone.isCharacterPhone ? $_("phoneUi.sendAsPlaceholder", { values: { name: me?.name ?? $_("phoneUi.meFallback") } }) : $_("phoneUi.inputPlaceholder")} aria-label={$_("phoneUi.inputAria")} {onkeydown} onfocus={() => silentSend.register(sendSilentlyOnceRef)}></textarea>
 		{#if session.busy || scriptRunning}
 			<!-- 스크립트가 돌면 스크립트째 멈춤 (5-E-20-6-8), 아니면 응답만 -->
 			<button type="button" class="send on" aria-label={scriptRunning ? $_("phoneUi.stopScriptAria") : $_("phoneUi.stopAria")} onclick={() => (scriptRunning ? slashRuns.stop(session.convId, session) : session.cancel())}><Square /></button>
@@ -658,33 +995,48 @@
 			<button class="send" class:on={!!draft.trim() || pendingImages.length > 0} aria-label={$_("phoneUi.sendAria")} disabled={!draft.trim() && !pendingImages.length}><Send /></button>
 		{/if}
 	</form>
+	{#if capturing}
+		<PhoneCaptureBar
+			{pickedCount}
+			{shooting}
+			bind:anon
+			oncancel={endCapture}
+			ontogallery={captureToGallery}
+			ondownload={captureDownload}
+			oncopy={captureCopy}
+		/>
+	{/if}
+	{#if stickerOpen}
+		<StickerPicker onpick={(k) => void sendSticker(k)} />
+	{/if}
 	{#if plusOpen}
-		<div class="plus-tray" role="menu" aria-label={$_("finalPolish.phoneTrayAria")}>
-			<button type="button" class="tray-btn" onclick={pickImages}>
-				<span class="tray-ic img"><ImagePlus /></span>
-				<span>{$_("finalPolish.phoneSendImage")}</span>
-			</button>
-			<button type="button" class="tray-btn" class:active={impersonating} onclick={() => ((impersonating = !impersonating), (plusOpen = false))}>
-				<span class="tray-ic imp"><UserRoundPen /></span>
-				<span>{impersonating ? $_("finalPolish.phoneImpersonateOn") : $_("finalPolish.phoneImpersonate")}</span>
-			</button>
-			<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((plusOpen = false), void nudge())}>
-				<span class="tray-ic nudge"><MessageCirclePlus /></span>
-				<span>{$_("finalPolish.phoneNudge")}</span>
-			</button>
-			{#if phone.isCharacterPhone}
-				<button type="button" class="tray-btn" disabled={session.busy} onclick={() => ((plusOpen = false), void peek())}>
-					<span class="tray-ic peek-ic"><Eye /></span>
-					<span>{$_("finalPolish.phonePeek")}</span>
-				</button>
-			{/if}
-		</div>
+		<PhonePlusTray
+			convId={session.convId}
+			busy={session.busy}
+			{impersonating}
+			{silent}
+			{qrOpen}
+			{draft}
+			onpickimages={pickImages}
+			ontoggleimpersonate={() => (sendMode = impersonating ? "normal" : "impersonating")}
+			onnudge={() => void nudge()}
+			onopensticker={() => (tray = "sticker")}
+			onopentransfer={() => (transferOpen = true)}
+			ontogglesilent={() => (sendMode = silent ? "normal" : "silent")}
+			ontoggleqr={() => (qrOpen = !qrOpen)}
+			onghostpress={() => ghostRef?.press()}
+			onghostundo={() => ghost.undo(session.convId, (v) => (draft = v))}
+			onpeek={() => void peek()}
+			onclose={() => (tray = "closed")}
+		/>
 	{/if}
 </div>
 {/if}
 
+<PhoneTransferDialog bind:open={transferOpen} onsend={(amount, memo) => void sendTransfer(amount, memo)} />
+
 {#if menu}
-	<ContextMenu at={menu.at} items={menu.items} label={$_("finalPolish.phoneMsgMenuAria")} onclose={() => (menu = null)} />
+	<ContextMenu at={menu.at} items={menu.items} footer={menu.footer} label={$_("finalPolish.phoneMsgMenuAria")} onclose={() => (menu = null)} />
 {/if}
 
 <SelectionMenu {scroller} conv={library.conversation(conv.id) ?? conv} {session} characterName={ch?.name} disabled={!!editingId} oncard={(c) => (card = c)} />
@@ -708,9 +1060,15 @@
 	.room-bar {
 		display: flex;
 		align-items: center;
+		justify-content: space-between;
 		gap: 10px;
 		padding: 6px 14px 10px;
 		border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+	}
+	.room-title-wrap {
+		display: flex;
+		align-items: center;
+		gap: 10px;
 	}
 	.room-bar strong {
 		flex: 1;
@@ -1009,57 +1367,33 @@
 		width: 18px;
 		height: 18px;
 	}
-	.plus-tray {
-		display: grid;
-		grid-template-columns: repeat(4, 1fr);
-		gap: 12px 8px;
-		padding: 14px 16px 26px;
-		background: var(--surface-2);
-		border-top: 1px solid var(--border);
-	}
-	.tray-btn {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 6px;
-		border: none;
-		background: none;
-		color: var(--text-muted);
-		font: inherit;
-		font-size: 11.5px;
+	/* 캡처 (5-K-4): 고르는 동안 고른 것 표시, 찍을 때는 고른 것만 */
+	.capture-mode [id^="msg-"] {
 		cursor: pointer;
+		border-radius: var(--radius-md);
 	}
-	.tray-btn:disabled {
-		opacity: 0.45;
-		cursor: default;
-	}
-	.tray-btn.active .tray-ic {
+	.capture-mode [id^="msg-"].picked {
+		background: var(--accent-soft);
 		outline: 2px solid var(--accent);
-		outline-offset: 2px;
 	}
-	.tray-ic {
-		display: grid;
-		place-items: center;
-		width: 46px;
-		height: 46px;
-		border-radius: 16px;
-		color: #fff;
+	.shooting [id^="msg-"]:not(.picked),
+	.shooting .date:not(.keep-date) {
+		display: none;
 	}
-	.tray-ic :global(svg) {
-		width: 22px;
-		height: 22px;
+	.shooting [id^="msg-"].picked {
+		background: transparent;
+		outline: none;
 	}
-	.tray-ic.img {
-		background: #34c759;
+	.anon .av-btn,
+	.anon .name {
+		visibility: hidden;
 	}
-	.tray-ic.imp {
-		background: #ff9500;
+	.input[hidden] {
+		display: none;
 	}
-	.tray-ic.nudge {
-		background: var(--accent);
-	}
-	.tray-ic.peek-ic {
-		background: #5856d6;
+	.silent-banner {
+		background: var(--surface-2);
+		color: var(--text-muted);
 	}
 	.av-btn {
 		padding: 0;
@@ -1130,5 +1464,48 @@
 		flex-wrap: wrap;
 		gap: var(--space-2);
 		margin: var(--space-1) 0;
+	}
+	.room-title {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		min-width: 0;
+	}
+	/* 말풍선 아래 칩 (5-M-1) */
+	.chips {
+		display: flex;
+		gap: 4px;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+	.chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		height: 22px;
+		padding: 0 8px;
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		background: var(--surface-2);
+		color: var(--text-muted);
+		font-size: var(--text-xs);
+		line-height: 1;
+	}
+	.chip.react {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+		color: var(--text);
+	}
+	.chip .emo {
+		font-size: 0.95rem;
+	}
+	.chip :global(svg) {
+		width: 12px;
+		height: 12px;
+	}
+	.bar-btns {
+		display: flex;
+		align-items: center;
+		gap: 2px;
 	}
 </style>

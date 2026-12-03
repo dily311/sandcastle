@@ -1,7 +1,7 @@
-// 백그라운드 파일 작업(구글 드라이브·폴더 동기화, 드라이브 데이터 삭제, SillyTavern 가져오기·내보내기) 진행률 표시기 (1-J-2, 1-J-6).
+// 백그라운드 파일 작업(구글 드라이브·폴더 동기화, 드라이브 데이터 삭제, SillyTavern, 백업·복원·에셋 등 jobs 대기열) 진행률 표시기 (1-J-2, 1-J-6, 1-J-8).
 // - 하단 중앙 고정 작업 팝업(JobProgress) 대신 우측 하단 토스트 하나로 진행률을 갱신하고, 사용자가 토스트를 누르면 즉시 닫힌다.
 // - 모바일(Android)에서는 백그라운드 포그라운드 서비스 알림(GenerationService)에도 진행률 막대와 퍼센트를 실시간으로 동기화한다.
-import type { StProgress, SyncProgress } from "$ipc/bindings";
+import type { JobProgressEvent, StProgress, SyncProgress } from "$ipc/bindings";
 import { tr } from "$lib/utils/i18n";
 import { onEvent } from "$shared/ipc/events";
 import { pluginSetting } from "$shared/stores/aiTools.svelte";
@@ -11,7 +11,8 @@ import { hasNativeDrive } from "./androidDrive";
 type Native = { postMessage(msg: string): void };
 const native = () => (window as unknown as { SandcastleNative?: Native }).SandcastleNative;
 
-type ChannelKey = "sync" | "st";
+type ChannelKey = "sync" | "st" | "job";
+const ALL_CHANNELS: ChannelKey[] = ["sync", "st", "job"];
 
 interface FormattedProgress {
 	title: string;
@@ -27,7 +28,7 @@ interface ChannelState {
 	manualCounter: boolean;
 	delayToastMs: number;
 	delayTimer: ReturnType<typeof setTimeout> | null;
-	pendingToast: { message: string; detail: string; progress: ToastProgress } | null;
+	pendingFormatted: FormattedProgress | null;
 	lastNativePayload: string | null;
 	lastNativeSentAt: number;
 	nativeTimer: ReturnType<typeof setTimeout> | null;
@@ -42,7 +43,7 @@ function makeChannel(): ChannelState {
 		manualCounter: false,
 		delayToastMs: 0,
 		delayTimer: null,
-		pendingToast: null,
+		pendingFormatted: null,
 		lastNativePayload: null,
 		lastNativeSentAt: 0,
 		nativeTimer: null,
@@ -52,24 +53,63 @@ function makeChannel(): ChannelState {
 const channels: Record<ChannelKey, ChannelState> = {
 	sync: makeChannel(),
 	st: makeChannel(),
+	job: makeChannel(),
 };
 
 let watching = false;
 let currentStepText = $state("");
+export interface ActiveBgTask {
+	key: ChannelKey;
+	title: string;
+	text: string;
+	current?: number;
+	total?: number;
+	indeterminate?: boolean;
+}
+let activeBgTasks = $state<ActiveBgTask[]>([]);
+let jobMeta: { title: string; label: string; queueDone: number; queueTotal: number } | null = null;
+
+function setActiveBgTask(key: ChannelKey, formatted: FormattedProgress) {
+	const entry: ActiveBgTask = {
+		key,
+		title: formatted.title,
+		text: formatted.text,
+		current: formatted.toastProgress.current,
+		total: formatted.toastProgress.total,
+		indeterminate: formatted.toastProgress.indeterminate,
+	};
+	const idx = activeBgTasks.findIndex((t) => t.key === key);
+	if (idx >= 0) activeBgTasks = activeBgTasks.map((t, i) => (i === idx ? entry : t));
+	else activeBgTasks = [...activeBgTasks, entry];
+}
+
+function clearActiveBgTask(key: ChannelKey) {
+	if (activeBgTasks.some((t) => t.key === key)) {
+		activeBgTasks = activeBgTasks.filter((t) => t.key !== key);
+	}
+}
 
 export const syncProgressState = {
 	get step() {
 		return currentStepText;
 	},
+	get active(): ActiveBgTask[] {
+		return activeBgTasks;
+	},
 };
 
-function openChannelToast(ch: ChannelState, spec: { message: string; detail: string; progress: ToastProgress }) {
+function openChannelToast(ch: ChannelState, formatted: FormattedProgress) {
+	const message = formatted.text ? `${formatted.title} · ${formatted.text}` : formatted.title;
+	const detail = tr("settings.syncSec.tapToHideToast");
+	if (ch.toastId !== null && toasts.update(ch.toastId, { message, detail, progress: formatted.toastProgress })) {
+		return;
+	}
 	ch.toastId = toasts.show(
 		{
 			tone: "info",
-			message: spec.message,
-			detail: spec.detail,
-			progress: spec.progress,
+			message,
+			detail,
+			progress: formatted.toastProgress,
 			dismissOnClick: true,
 			onDismiss: () => {
 				ch.dismissedByUser = true;
@@ -117,42 +157,44 @@ function postNativeForChannel(ch: ChannelState, formatted: FormattedProgress) {
 	}
 }
 
-function updateChannel(key: ChannelKey, formatted: FormattedProgress, delayToastMs = 0) {
+function updateChannel(key: ChannelKey, formatted: FormattedProgress, delayMs = 0) {
 	const ch = channels[key];
 	ch.active = true;
+	setActiveBgTask(key, formatted);
+
+	// 짧은 단건 작업(delayMs > 0)은 지연 시간 안에 끝나면 토스트·Android 포그라운드 알림 모두 깜빡이지 않게 대기한다
+	if (delayMs > 0 && ch.toastId === null && ch.lastNativePayload === null) {
+		ch.pendingFormatted = formatted;
+		if (!ch.delayTimer) {
+			ch.delayTimer = setTimeout(() => {
+				ch.delayTimer = null;
+				if (!ch.active || !ch.pendingFormatted) return;
+				const f = ch.pendingFormatted;
+				ch.pendingFormatted = null;
+				postNativeForChannel(ch, f);
+				if (!ch.dismissedByUser) openChannelToast(ch, f);
+			}, delayMs);
+		}
+		return;
+	}
+
+	if (ch.delayTimer) {
+		clearTimeout(ch.delayTimer);
+		ch.delayTimer = null;
+		ch.pendingFormatted = null;
+	}
 	postNativeForChannel(ch, formatted);
 
 	// 사용자가 이번 실행의 토스트를 눌러 닫았다면 백그라운드 알림만 유지하고 토스트는 다시 띄우지 않는다
 	if (ch.dismissedByUser) return;
-
-	const message = `${formatted.title} · ${formatted.text}`;
-	const detail = tr("settings.syncSec.tapToHideToast");
-	if (ch.toastId !== null && toasts.update(ch.toastId, { message, detail, progress: formatted.toastProgress })) {
-		return;
-	}
-	if (delayToastMs > 0) {
-		ch.pendingToast = { message, detail, progress: formatted.toastProgress };
-		if (!ch.delayTimer) {
-			ch.delayTimer = setTimeout(() => {
-				ch.delayTimer = null;
-				if (!ch.active || ch.dismissedByUser || !ch.pendingToast) return;
-				openChannelToast(ch, ch.pendingToast);
-				ch.pendingToast = null;
-			}, delayToastMs);
-		}
-		return;
-	}
-	if (ch.delayTimer) {
-		clearTimeout(ch.delayTimer);
-		ch.delayTimer = null;
-		ch.pendingToast = null;
-	}
-	openChannelToast(ch, { message, detail, progress: formatted.toastProgress });
+	openChannelToast(ch, formatted);
 }
 
 function finishChannel(key: ChannelKey) {
 	const ch = channels[key];
+	const hadNative = ch.lastNativePayload !== null;
 	if (key === "sync") currentStepText = "";
+	if (key === "job") jobMeta = null;
 	if (ch.delayTimer) {
 		clearTimeout(ch.delayTimer);
 		ch.delayTimer = null;
@@ -161,10 +203,11 @@ function finishChannel(key: ChannelKey) {
 		clearTimeout(ch.nativeTimer);
 		ch.nativeTimer = null;
 	}
-	ch.pendingToast = null;
+	ch.pendingFormatted = null;
 	ch.lastNativePayload = null;
 	ch.lastNativeSentAt = 0;
 	ch.active = false;
+	clearActiveBgTask(key);
 	ch.holds = 0;
 	ch.manualCounter = false;
 	ch.delayToastMs = 0;
@@ -174,11 +217,10 @@ function finishChannel(key: ChannelKey) {
 	}
 	ch.dismissedByUser = false;
 
-	const otherKey: ChannelKey = key === "sync" ? "st" : "sync";
-	const other = channels[otherKey];
-	if (other.active && other.lastNativePayload) {
-		native()?.postMessage(`sync:progress:${other.lastNativePayload}`);
-	} else {
+	const remaining = ALL_CHANNELS.find((k) => k !== key && channels[k].active && channels[k].lastNativePayload);
+	if (remaining) {
+		native()?.postMessage(`sync:progress:${channels[remaining].lastNativePayload}`);
+	} else if (hadNative || key !== "job") {
 		native()?.postMessage("sync:stop");
 	}
 }
@@ -227,6 +269,9 @@ export function formatStProgress(p: StProgress): FormattedProgress {
 	else if (p.phase === "presets" && hasCounts) text = tr("settings.dataSec.stStepPresets", { current: cur, total: tot, pct });
 	else if (p.phase === "regex" && hasCounts) text = tr("settings.dataSec.stStepRegex", { current: cur, total: tot, pct });
 	else if (p.phase === "personas" && hasCounts) text = tr("settings.dataSec.stStepPersonas", { current: cur, total: tot, pct });
+	else if (p.phase === "images" && hasCounts) text = tr("settings.dataSec.stStepImages", { current: cur, total: tot, pct });
+	else if (p.phase === "backgrounds" && hasCounts) text = tr("settings.dataSec.stStepBackgrounds", { current: cur, total: tot, pct });
+	else if (p.phase === "quickReplies" && hasCounts) text = tr("settings.dataSec.stStepQuickReplies", { current: cur, total: tot, pct });
 	else if (p.phase === "files" && hasCounts) text = tr("settings.dataSec.stStepFiles", { current: cur, total: tot, pct });
 	else if (p.phase === "finishing") {
 		text = hasCounts ? tr("settings.dataSec.stStepFinishingCount", { current: cur, total: tot, pct }) : tr("settings.dataSec.stStepFinishing");
@@ -294,6 +339,60 @@ export async function runWithStProgress<T>(
 	}
 }
 
+export interface JobProgressUpdate {
+	title: string;
+	label: string;
+	queueDone: number;
+	queueTotal: number;
+	delayToastMs?: number;
+}
+
+/** 파일 작업 대기열(`jobs`) 진행 상태를 클릭 해제 토스트와 Android 포그라운드 알림에 반영한다 */
+export function updateJobProgress(u: JobProgressUpdate) {
+	jobMeta = { title: u.title, label: u.label, queueDone: u.queueDone, queueTotal: u.queueTotal };
+	const hasQueue = u.queueTotal > 1;
+	const pct = hasQueue ? Math.min(100, Math.round((u.queueDone * 100) / u.queueTotal)) : 0;
+	const baseText = u.label && u.label !== u.title ? u.label : "";
+	const text = hasQueue
+		? `${baseText ? `${baseText} ` : ""}(${Math.min(u.queueDone + 1, u.queueTotal)}/${u.queueTotal} · ${pct}%)`
+		: baseText || tr("settings.dataSec.stStepPreparing");
+	const toastProgress: ToastProgress = hasQueue ? { current: u.queueDone, total: u.queueTotal } : { indeterminate: true };
+	updateChannel("job", { title: u.title, text, toastProgress }, hasQueue ? 0 : (u.delayToastMs ?? 500));
+}
+
+/** 백업·복원·동기화 파일 등 Android content:// 복사 구간을 포함해 job 진행 채널을 먼저 연다 */
+export function beginJobScope(title: string, label = "") {
+	channels.job.holds += 1;
+	jobMeta = { title, label, queueDone: 0, queueTotal: 1 };
+	updateChannel(
+		"job",
+		{
+			title,
+			text: label || tr("settings.dataSec.stStepPreparing"),
+			toastProgress: { indeterminate: true },
+		},
+		0,
+	);
+}
+
+export function stepJobScope(title: string, text: string) {
+	if (!jobMeta) jobMeta = { title, label: text, queueDone: 0, queueTotal: 1 };
+	updateChannel("job", { title, text, toastProgress: { indeterminate: true } }, 0);
+}
+
+export function endJobScope() {
+	if (channels.job.holds > 1) {
+		channels.job.holds -= 1;
+		return;
+	}
+	finishChannel("job");
+}
+
+export function finishJobProgress() {
+	if (channels.job.holds > 0) return;
+	finishChannel("job");
+}
+
 export function handleSyncProgressEvent(p: SyncProgress) {
 	if (p.phase === "done") {
 		finishChannel("sync");
@@ -317,10 +416,27 @@ export function handleStProgressEvent(p: StProgress) {
 	updateChannel("st", formatStProgress(p), delay);
 }
 
+export function handleJobProgressEvent(p: JobProgressEvent) {
+	if (!channels.job.active || !jobMeta) return;
+	// 대기열에 작업이 여러 개 쌓여 있을 때는 바깥 대기열 개수를 유지한다
+	if (jobMeta.queueTotal > 1) return;
+	const cur = p.current ?? undefined;
+	const tot = p.total ?? undefined;
+	if (typeof cur !== "number" || typeof tot !== "number" || tot <= 0) return;
+	const pct = Math.min(100, Math.round((cur * 100) / tot));
+	const baseText = jobMeta.label && jobMeta.label !== jobMeta.title ? `${jobMeta.label} ` : "";
+	const text = `${baseText}(${cur}/${tot} · ${pct}%)`;
+	updateChannel("job", { title: jobMeta.title, text, toastProgress: { current: cur, total: tot } }, 0);
+}
+
 /** 테스트 전용 초기화 */
 export function resetBgProgressForTest() {
+	channels.sync.holds = 0;
+	channels.st.holds = 0;
+	channels.job.holds = 0;
 	finishChannel("sync");
 	finishChannel("st");
+	finishChannel("job");
 }
 
 export function watchSyncProgress() {
@@ -328,4 +444,5 @@ export function watchSyncProgress() {
 	watching = true;
 	void onEvent<SyncProgress>("sync::progress", handleSyncProgressEvent);
 	void onEvent<StProgress>("st::progress", handleStProgressEvent);
+	void onEvent<JobProgressEvent>("job::progress", handleJobProgressEvent);
 }

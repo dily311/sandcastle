@@ -6,6 +6,7 @@
 // 화면 상태(목록 펼침 등)는 JobProgress.svelte가 따로 가진다.
 import { get } from "svelte/store";
 import { _ } from "svelte-i18n";
+import { finishJobProgress, updateJobProgress } from "$app/syncProgress.svelte";
 import { toasts } from "./toast.svelte";
 
 export interface JobContext {
@@ -85,6 +86,15 @@ class Jobs {
 			};
 			this.#queue.push(job);
 			this.#sync();
+			if (this.#running && this.current && this.total > 1) {
+				updateJobProgress({
+					title: this.current.group,
+					label: this.current.label,
+					queueDone: this.done,
+					queueTotal: this.total,
+					delayToastMs: 0,
+				});
+			}
 			void this.#pump();
 		});
 	}
@@ -139,6 +149,13 @@ class Jobs {
 				this.stopping = false;
 				this.slow = false;
 				const timer = setTimeout(() => (this.slow = true), SHOW_AFTER_MS);
+				updateJobProgress({
+					title: job.group,
+					label: job.label,
+					queueDone: this.done,
+					queueTotal: this.total,
+					delayToastMs: this.total > 1 ? 0 : SHOW_AFTER_MS,
+				});
 				try {
 					job.resolve(await job.run({ stopped: () => this.stopping }));
 					this.#count(job.group, "ok");
@@ -154,6 +171,7 @@ class Jobs {
 		} finally {
 			this.current = null;
 			this.#running = false;
+			finishJobProgress();
 			this.#summary();
 		}
 	}

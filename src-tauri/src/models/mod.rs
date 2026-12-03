@@ -1,3 +1,4 @@
+pub mod appointment;
 pub mod settings;
 
 // DB
@@ -9,5 +10,7 @@ pub mod character_image;
 pub mod prompt;
 pub mod quick_reply;
 pub mod regex;
+pub mod sns;
+pub mod worldinfo_image;
 
 pub mod widget;

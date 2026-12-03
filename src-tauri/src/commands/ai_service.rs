@@ -19,7 +19,7 @@ const KEY_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 async fn store_verified_key(ai: &AiService, profile_id: &str, api_key: String) -> Result<()> {
     let name = api_key_name(profile_id);
     let previous = SecretStore::get(&name).ok();
-    set_api_key(profile_id.to_string(), api_key)?;
+    store_api_key(profile_id.to_string(), api_key)?;
 
     let rejected = match tokio::time::timeout(KEY_CHECK_TIMEOUT, ai.list_models(profile_id)).await {
         Ok(Err(e)) if e.to_response().code == ErrorCode::AiProviderAuthFailed => Some(e),
@@ -40,9 +40,7 @@ async fn store_verified_key(ai: &AiService, profile_id: &str, api_key: String) -
 // API Key
 // =======================================
 
-#[tauri::command]
-#[specta::specta]
-pub fn set_api_key(profile_id: String, api_key: String) -> Result<()> {
+fn store_api_key(profile_id: String, api_key: String) -> Result<()> {
     SecretStore::set(&api_key_name(&profile_id), &api_key).map_err(|e| AppError::io(e.to_string()))
 }
 
@@ -105,19 +103,14 @@ pub async fn get_all_api_profile(state: State<'_, AppState>) -> Result<Vec<ApiPr
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_api_profile(state: State<'_, AppState>, id: String) -> Result<ApiProfiles> {
-    let result = ai_service::get_api_profile(&state.db, &id).await?;
-    Ok(result)
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn create_api_profile(state: State<'_, AppState>, ai: State<'_, Arc<AiService>>, input: ApiProfilesInput, api_key: String) -> Result<ApiProfiles> {
     let api_profile = ai_service::create_api_profile(&state.db, input).await?;
-    if !api_key.is_empty() {
-        // 키가 거절되면 만든 프로필도 지운다 (화면은 실패로 알고 다시 저장하므로 중복이 생기지 않게).
-        // 입력한 주소·모델은 화면에 그대로 남아 있다.
-        if let Err(e) = store_verified_key(&ai, &api_profile.id, api_key).await {
+    if !api_key.trim().is_empty() {
+        // 클라우드 공급자에서 키가 인증 거절(401/403)되면 중복 방지를 위해 프로필을 정리한다.
+        // 로컬 OpenAI 호환 서버(Ollama·LM Studio 등)는 /models 인증 정책이 제각각이므로 프로필을 지우지 않고 키만 저장한다.
+        if crate::service::ai::is_keyless_local_profile(&api_profile) {
+            store_api_key(api_profile.id.clone(), api_key)?;
+        } else if let Err(e) = store_verified_key(&ai, &api_profile.id, api_key).await {
             let _ = ai_service::delete_api_profile(&state.db, &api_profile.id).await;
             return Err(e);
         }
@@ -131,8 +124,13 @@ pub async fn update_api_profile(state: State<'_, AppState>, ai: State<'_, Arc<Ai
     let prev = ai_service::get_api_profile(&state.db, &id).await?;
     let endpoint_changed = prev.base_url.trim() != input.base_url.trim() || prev.format_type != input.format_type;
     ai_service::update_api_profile(&state.db, &id, input).await?;
-    if !api_key.is_empty() {
-        store_verified_key(&ai, &id, api_key).await?;
+    let updated = ai_service::get_api_profile(&state.db, &id).await?;
+    if !api_key.trim().is_empty() {
+        if crate::service::ai::is_keyless_local_profile(&updated) {
+            store_api_key(id.clone(), api_key)?;
+        } else {
+            store_verified_key(&ai, &id, api_key).await?;
+        }
         let _ = ai_service::set_verified(&state.db, &id, false).await;
     } else if endpoint_changed {
         let _ = ai_service::set_verified(&state.db, &id, false).await;
@@ -149,26 +147,10 @@ pub async fn add_api_profile_model(state: State<'_, AppState>, id: String, model
 
 #[tauri::command]
 #[specta::specta]
-pub async fn remove_api_profile_model(state: State<'_, AppState>, id: String, model: String) -> Result<Vec<String>> {
-    Ok(ai_service::remove_custom_model(&state.db, &id, &model).await?)
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn delete_api_profile(state: State<'_, AppState>, id: String) -> Result<()> {
     delete_api_key(id.clone())?;
     ai_service::delete_api_profile(&state.db, &id).await?;
     Ok(())
-}
-
-// =======================================
-// AI 연결
-// =======================================
-/// 연결(형식·주소·모델)로 되는 것: 임베딩·도구 호출·구조화 출력. 요청을 보내지 않는 순수 계산이라 저장 전에도 부를 수 있다 (3-A-4)
-#[tauri::command]
-#[specta::specta]
-pub fn get_ai_capabilities(format_type: String, base_url: String, model: String) -> crate::adapter::capabilities::AiCapabilities {
-    crate::adapter::capabilities::capabilities(&format_type, &base_url, &model)
 }
 
 #[tauri::command]

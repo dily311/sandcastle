@@ -135,14 +135,15 @@ pub async fn open_count(db: &SqlitePool) -> Result<i64> {
 
 /// 고르기. edit만 이 기기 것 두기 / 받은 것으로 바꾸기가 되고, 나머지는 버리기(확인함)만
 pub async fn resolve(db: &SqlitePool, id: &str, choice: ConflictChoice) -> Result<()> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut tx = db.begin().await?;
+    // 트랜잭션 안에서 열린 충돌을 읽고 원자적으로 닫아 동시 클릭(TOCTOU)을 방지한다
     let row: Option<(String, String, String, Option<String>)> =
         sqlx::query_as("SELECT kind, tbl, key, remote_row FROM sync_conflicts WHERE id = ? AND resolved_at IS NULL")
             .bind(id)
-            .fetch_optional(db)
+            .fetch_optional(&mut *tx)
             .await?;
     let (kind, tbl, key, remote) = row.ok_or_else(|| AppError::not_found("이미 고른 충돌이거나 없는 충돌"))?;
-    let now = chrono::Utc::now().timestamp_millis();
-    let mut tx = db.begin().await?;
     if choice != ConflictChoice::Dismiss {
         if kind != "edit" {
             return Err(AppError::validation("이 항목은 버리기(확인함)만 할 수 있음", None));
@@ -199,14 +200,19 @@ pub async fn resolve(db: &SqlitePool, id: &str, choice: ConflictChoice) -> Resul
         }
     }
     // 같은 행의 다른 열린 edit 충돌도 같이 닫는다 (같은 기기에서 여러 번 받은 경우)
-    sqlx::query("UPDATE sync_conflicts SET resolved_at = ? WHERE (id = ? OR (tbl = ? AND key = ? AND kind = 'edit' AND ? = 'edit')) AND resolved_at IS NULL")
-        .bind(now)
-        .bind(id)
-        .bind(&tbl)
-        .bind(&key)
-        .bind(&kind)
-        .execute(&mut *tx)
-        .await?;
+    let res = sqlx::query(
+        "UPDATE sync_conflicts SET resolved_at = ? WHERE (id = ? OR (tbl = ? AND key = ? AND kind = 'edit' AND ? = 'edit')) AND resolved_at IS NULL",
+    )
+    .bind(now)
+    .bind(id)
+    .bind(&tbl)
+    .bind(&key)
+    .bind(&kind)
+    .execute(&mut *tx)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::not_found("이미 고른 충돌이거나 없는 충돌"));
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -258,11 +264,12 @@ pub fn list_backups(base: &Path) -> Vec<SyncBackup> {
     out
 }
 
-/// 되돌리기 준비: 다음 시작 때 적용한다
+/// 되돌리기 준비: 다음 시작 때 적용한다. 대기 중인 백업 복원이 있으면 상호 배타로 취소한다.
 pub fn request_rollback(base: &Path, name: &str) -> Result<()> {
     if !list_backups(base).iter().any(|b| b.name == name) {
         return Err(AppError::not_found(format!("없는 사본: {name}")));
     }
+    super::backup::cancel_restore(base);
     std::fs::write(base.join(ROLLBACK_FILE), serde_json::to_vec(&serde_json::json!({ "db": name }))?)?;
     Ok(())
 }

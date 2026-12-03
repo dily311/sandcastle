@@ -37,6 +37,8 @@ pub enum TrashKind {
     GameSession,
     /// 커뮤니티 플러그인 (6-D-1) — 폴더 plugins/<id>와 기기 상태
     UserPlugin,
+    /// 폰 SNS 게시물 (5-M-2-1) — 댓글도 같이
+    SnsPost,
 }
 
 impl TrashKind {
@@ -50,6 +52,7 @@ impl TrashKind {
             Self::Game => "game_projects",
             Self::GameSession => "game_player_sessions",
             Self::UserPlugin => "user_plugins",
+            Self::SnsPost => "sns_posts",
         }
     }
     /// phone_links는 FK가 아니라 트리거로 지워진다(캐릭터·페르소나)
@@ -176,6 +179,93 @@ async fn snapshot(conn: &mut SqliteConnection, schema: &Schema, kind: TrashKind,
             }
         }
     }
+
+    // 기억 그래프 추출 커서(5-P-1, ADR-042): 다형 owner_key라 FK가 없으므로 함께 스냅샷에 담는다
+    if schema.columns.contains_key("memory_extract_cursors") {
+        let mut cursor_seen: HashSet<(String, String)> = HashSet::new();
+        let mut cursor_rows: Vec<SnapRow> = vec![];
+        let conv_ids: Vec<String> = snap
+            .rows
+            .iter()
+            .filter(|r| r.table == "conversations")
+            .filter_map(|r| r.values.get("id").and_then(Value::as_str).map(ToOwned::to_owned))
+            .collect();
+        for cid in conv_ids {
+            let rows: Vec<String> = sqlx::query_scalar(
+                "SELECT json_object('scope', scope, 'owner_key', owner_key, 'timeline_epoch', timeline_epoch, 'last_extracted_seq', last_extracted_seq, 'last_extracted_id', last_extracted_id, 'last_extracted_at', last_extracted_at, 'updated_at', updated_at)
+                 FROM memory_extract_cursors
+                 WHERE scope IN ('chat', 'phone.msg') AND owner_key = ?",
+            )
+            .bind(&cid)
+            .fetch_all(&mut *conn)
+            .await?;
+            for raw in rows {
+                if let Ok(Value::Object(values)) = serde_json::from_str(&raw) {
+                    let scope = values.get("scope").and_then(Value::as_str).unwrap_or("").to_string();
+                    let owner = values.get("owner_key").and_then(Value::as_str).unwrap_or("").to_string();
+                    if cursor_seen.insert((scope, owner)) {
+                        cursor_rows.push(SnapRow {
+                            table: "memory_extract_cursors".into(),
+                            values,
+                        });
+                    }
+                }
+            }
+        }
+        let session_ids: Vec<String> = snap
+            .rows
+            .iter()
+            .filter(|r| r.table == "game_player_sessions")
+            .filter_map(|r| r.values.get("id").and_then(Value::as_str).map(ToOwned::to_owned))
+            .collect();
+        for sid in session_ids {
+            let rows: Vec<String> = sqlx::query_scalar(
+                "SELECT json_object('scope', scope, 'owner_key', owner_key, 'timeline_epoch', timeline_epoch, 'last_extracted_seq', last_extracted_seq, 'last_extracted_id', last_extracted_id, 'last_extracted_at', last_extracted_at, 'updated_at', updated_at)
+                 FROM memory_extract_cursors
+                 WHERE scope = 'game' AND owner_key = ?",
+            )
+            .bind(&sid)
+            .fetch_all(&mut *conn)
+            .await?;
+            for raw in rows {
+                if let Ok(Value::Object(values)) = serde_json::from_str(&raw) {
+                    let scope = values.get("scope").and_then(Value::as_str).unwrap_or("").to_string();
+                    let owner = values.get("owner_key").and_then(Value::as_str).unwrap_or("").to_string();
+                    if cursor_seen.insert((scope, owner)) {
+                        cursor_rows.push(SnapRow {
+                            table: "memory_extract_cursors".into(),
+                            values,
+                        });
+                    }
+                }
+            }
+        }
+        if kind == TrashKind::Character {
+            let prefix = format!("{id}:%");
+            let rows: Vec<String> = sqlx::query_scalar(
+                "SELECT json_object('scope', scope, 'owner_key', owner_key, 'timeline_epoch', timeline_epoch, 'last_extracted_seq', last_extracted_seq, 'last_extracted_id', last_extracted_id, 'last_extracted_at', last_extracted_at, 'updated_at', updated_at)
+                 FROM memory_extract_cursors
+                 WHERE scope = 'phone.sns' AND (owner_key = ?1 OR owner_key LIKE ?2)",
+            )
+            .bind(id)
+            .bind(&prefix)
+            .fetch_all(&mut *conn)
+            .await?;
+            for raw in rows {
+                if let Ok(Value::Object(values)) = serde_json::from_str(&raw) {
+                    let scope = values.get("scope").and_then(Value::as_str).unwrap_or("").to_string();
+                    let owner = values.get("owner_key").and_then(Value::as_str).unwrap_or("").to_string();
+                    if cursor_seen.insert((scope, owner)) {
+                        cursor_rows.push(SnapRow {
+                            table: "memory_extract_cursors".into(),
+                            values,
+                        });
+                    }
+                }
+            }
+        }
+        snap.rows.extend(cursor_rows);
+    }
     Ok(snap)
 }
 
@@ -185,6 +275,15 @@ fn label_of(kind: TrashKind, row: &Map<String, Value>, game_title: Option<String
         TrashKind::Conversation => s("title"),
         TrashKind::Game => s("title"),
         TrashKind::GameSession => format!("{} 플레이 기록", game_title.unwrap_or_default()).trim().to_string(),
+        TrashKind::SnsPost => {
+            let c = s("caption");
+            let first: String = c.lines().next().unwrap_or("").chars().take(30).collect();
+            if first.is_empty() {
+                s("author_name")
+            } else {
+                first
+            }
+        }
         _ => s("name"),
     };
     if l.is_empty() {
@@ -202,6 +301,8 @@ fn owned_files(base: &Path, kind: TrashKind, id: &str, row: &Map<String, Value>)
     match kind {
         TrashKind::Character => vec![PathBuf::from("characters").join(id)],
         TrashKind::Game => vec![PathBuf::from("games").join(id)],
+        // 로어북: 등장인물 그림 폴더 (5-F-2-2)
+        TrashKind::WorldinfoBook => crate::service::chat::cast::book_dir(id).into_iter().collect(),
         TrashKind::UserPlugin => vec![PathBuf::from(crate::service::community::PLUGINS_DIR).join(id)],
         TrashKind::Persona => {
             // 앱이 복사해 둔 아바타만 (사용자가 가진 원본 경로는 건드리지 않음)
@@ -260,6 +361,30 @@ pub async fn move_to_trash(db: &SqlitePool, base: &Path, kind: TrashKind, id: &s
         quote(key.first().map(String::as_str).unwrap_or("id"))
     );
     sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).execute(&mut *tx).await?;
+    // FK가 없는 memory_extract_cursors도 스냅샷에 담은 행만 함께 지운다 (되살릴 때 snap.rows에서 복원)
+    for r in snap.rows.iter().filter(|r| r.table == "memory_extract_cursors") {
+        if let (Some(scope), Some(owner_key)) = (r.values.get("scope").and_then(Value::as_str), r.values.get("owner_key").and_then(Value::as_str)) {
+            sqlx::query("DELETE FROM memory_extract_cursors WHERE scope = ? AND owner_key = ?")
+                .bind(scope)
+                .bind(owner_key)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    // 함께 지워진 기억 노드는 memory.db 파생 벡터도 정리되도록 Outbox에 delete 적재 (5-P-4)
+    for r in snap.rows.iter().filter(|r| r.table == "memory_nodes") {
+        if let Some(node_id) = r.values.get("id").and_then(Value::as_str) {
+            sqlx::query(
+                "INSERT INTO memory_vector_outbox (node_id, op, content_hash, status, attempts, last_error, created_at, updated_at)
+                 VALUES (?, 'delete', NULL, 'pending', 0, NULL, ?, ?)",
+            )
+            .bind(node_id)
+            .bind(deleted_at)
+            .bind(deleted_at)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
     sqlx::query("INSERT INTO trash_items (id, kind, item_id, label, payload, files, size, row_count, deleted_at) VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?)")
         .bind(&trash_id)
         .bind(kind.to_string())
@@ -442,8 +567,54 @@ pub async fn restore(db: &SqlitePool, base: &Path, trash_id: &str) -> Result<Tra
             None,
         ));
     }
+    // 복원된 기억 노드는 memory.db 파생 벡터가 다시 동기화되도록 Outbox에 적재 (5-P-4, 5-P-7)
+    let mut restored_memory_nodes = false;
+    for r in snap.rows.iter().filter(|r| r.table == "memory_nodes") {
+        restored_memory_nodes = true;
+        if let Some(node_id) = r.values.get("id").and_then(Value::as_str) {
+            let lc = r.values.get("lifecycle").and_then(Value::as_str).unwrap_or("active");
+            let op = match lc {
+                "active" => Some("upsert"),
+                "tombstoned" => Some("mark_tombstone"),
+                _ => None,
+            };
+            if let Some(op) = op {
+                let kws: Vec<String> = r
+                    .values
+                    .get("keywords_json")
+                    .and_then(Value::as_str)
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or_default();
+                let hash = r
+                    .values
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .map(|c| crate::service::memory_graph::node_embed_hash(c, &kws));
+                sqlx::query("DELETE FROM memory_vector_outbox WHERE node_id = ?")
+                    .bind(node_id)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query(
+                    "INSERT INTO memory_vector_outbox (node_id, op, content_hash, status, attempts, last_error, created_at, updated_at)
+                     VALUES (?, ?, ?, 'pending', 0, NULL, ?, ?)",
+                )
+                .bind(node_id)
+                .bind(op)
+                .bind(hash)
+                .bind(now)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+    }
     sqlx::query("DELETE FROM trash_items WHERE id = ?").bind(trash_id).execute(&mut *tx).await?;
     tx.commit().await?;
+    if restored_memory_nodes {
+        crate::service::memory_graph::static_block::invalidate_all_with_reason(
+            crate::service::memory_graph::static_block::StaticMemoryChangeReason::SnapshotChanged,
+        );
+    }
 
     for f in files {
         let (src, dst) = (base.join(&f.to), base.join(&f.from));
@@ -482,22 +653,33 @@ pub async fn purge(db: &SqlitePool, base: &Path, trash_id: &str) -> Result<bool>
 
 /// 휴지통 비우기. 지운 개수
 pub async fn purge_all(db: &SqlitePool, base: &Path) -> Result<u32> {
-    purge_where(db, base, i64::MAX).await
+    purge_all_with_progress(db, base, &|_, _| {}).await
+}
+
+pub async fn purge_all_with_progress(db: &SqlitePool, base: &Path, progress: &(dyn Fn(u32, u32) + Send + Sync)) -> Result<u32> {
+    purge_where(db, base, i64::MAX, progress).await
 }
 
 /// 보존 기간이 지난 것 정리. None = 계속 보관
 pub async fn purge_expired(db: &SqlitePool, base: &Path, retention_days: Option<u32>) -> Result<u32> {
     let Some(days) = retention_days else { return Ok(0) };
-    purge_where(db, base, now_ms() - i64::from(days) * 86_400_000).await
+    purge_where(db, base, now_ms() - i64::from(days) * 86_400_000, &|_, _| {}).await
 }
 
-async fn purge_where(db: &SqlitePool, base: &Path, before: i64) -> Result<u32> {
+async fn purge_where(db: &SqlitePool, base: &Path, before: i64, progress: &(dyn Fn(u32, u32) + Send + Sync)) -> Result<u32> {
     let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM trash_items WHERE deleted_at < ?")
         .bind(before)
         .fetch_all(db)
         .await?;
-    for id in &ids {
+    let total = ids.len() as u32;
+    if total > 1 {
+        progress(0, total);
+    }
+    for (i, id) in ids.iter().enumerate() {
         purge(db, base, id).await?;
+        if total > 1 {
+            progress((i + 1) as u32, total);
+        }
     }
     Ok(ids.len() as u32)
 }

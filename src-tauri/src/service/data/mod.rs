@@ -20,6 +20,7 @@ pub mod check;
 pub mod fonts;
 pub mod overview;
 pub mod pack;
+pub mod reassign;
 pub mod settings_scope;
 pub mod sync_bundle;
 pub mod sync_conflicts;
@@ -33,5 +34,7 @@ pub mod sync_run;
 pub mod sync_target;
 pub mod trash;
 
+#[cfg(test)]
+mod test_clock;
 #[cfg(test)]
 mod tests;

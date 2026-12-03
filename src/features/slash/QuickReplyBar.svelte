@@ -8,7 +8,7 @@
 	import type { Conversation } from "$features/character/library.svelte";
 	import type { ChatSession } from "$features/character/session.svelte";
 	import { nav } from "$app/nav.svelte";
-	import { buttonsOf, offIds, quickReplies, runQuickReply, setsFor, setsInScope, toggleForConv, type QuickButton } from "./quickReply.svelte";
+	import { buttonsOf, quickReplies, runQuickReply, setsFor, setsInScope, type QuickButton } from "./quickReply.svelte";
 	import QuickReplyList from "./QuickReplyList.svelte";
 	import { slashRuns } from "./running.svelte";
 	import { Square } from "@lucide/svelte";
@@ -41,11 +41,9 @@
 		menu = { x: r.right, y: r.top - 4 };
 	}
 	const menuItems = $derived<MenuItem[]>([
-		...inScope.map((s) => ({ id: s.id, label: s.name || $_("extraTools.qrUnnamedSet"), checked: !offIds(conv).includes(s.id), onselect: () => conv && void toggleForConv(conv, s.id) })),
 		{
 			label: $_("extraTools.qrHideBar"),
 			checked: quickReplies.barHidden,
-			separator: inScope.length > 0,
 			onselect: () => {
 				const next = !quickReplies.barHidden;
 				quickReplies.setBarHidden(next);
@@ -56,9 +54,9 @@
 	]);
 </script>
 
-{#if showAll && !quickReplies.barHidden}
+{#if showAll}
 	<div class="all" role="dialog" aria-label={$_("extraTools.qrShowAllAria")} tabindex="-1" onkeydown={(e) => e.key === "Escape" && (showAll = false)}>
-		<QuickReplyList {session} {conv} {getDraft} {setDraft} autofocus onran={() => (showAll = false)} />
+		<QuickReplyList {session} {conv} {getDraft} {setDraft} autofocus enabledOnly onran={() => (showAll = false)} />
 	</div>
 {/if}
 {#if inScope.length}
@@ -76,7 +74,7 @@
 				{/if}
 			{/if}
 		</div>
-		<button type="button" class="pick" class:muted={quickReplies.barHidden} aria-label={$_("extraTools.qrSetMenuAria")} title={quickReplies.barHidden ? $_("extraTools.qrSetMenuHidden") : $_("extraTools.qrSetMenuAria")} onclick={openMenu}><Zap /></button>
+		<button type="button" class="pick" class:muted={quickReplies.barHidden} aria-label={$_("extraTools.qrSetMenuAria")} title={quickReplies.barHidden ? $_("extraTools.qrSetMenuHidden") : $_("extraTools.qrSetMenuAria")} onclick={() => (showAll = !showAll)} oncontextmenu={openMenu}><Zap /></button>
 	</div>
 {/if}
 {#if menu}

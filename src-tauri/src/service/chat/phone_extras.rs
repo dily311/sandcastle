@@ -1,0 +1,198 @@
+//! 폰 메신저 부가 기능 (5-K, ADR-039): 송금 카드·이모티콘.
+//!
+//! - 송금: 글 줄 `<transfer amount="30000" memo="…"/>` = 카드. 상태는 메시지 meta `transfer.status`(없으면 대기).
+//!   AI에게 보내는 기록에는 상태를 태그에 붙여 준다(`status="accepted"`). AI는 `<transfer-accept/>`·`<transfer-return/>`로
+//!   내 마지막 대기 송금을 받거나 돌려준다(태그는 저장 글에서 뗌).
+//! - 이모티콘: 글 줄 `<sticker>팩/이름</sticker>` (5-K-3)
+
+/// 폰 대화 규칙 (송금, 이모티콘이 있으면 그 이름들)
+pub fn rule(char_name: &str, user_name: &str, stickers: &[String]) -> String {
+    let mut s = format!(
+        "[Messenger features] Money transfers appear on their own line as <transfer amount=\"N\" memo=\"…\"/> (amount in KRW), with status=\"accepted\" or \"returned\" once handled. \
+{char_name} may send money the same way. To accept {user_name}'s latest pending transfer write <transfer-accept/>, to send it back write <transfer-return/>."
+    );
+    if !stickers.is_empty() {
+        s.push_str(&format!(
+            "\nEmoticons appear on their own line as <sticker>name</sticker> (a title attribute, if any, says what it means). {char_name} may send one of these (exact name, without the meaning) when it fits: {}.",
+            stickers.join(", ")
+        ));
+    }
+    s
+}
+
+/// AI가 송금을 받거나 돌려줌
+#[derive(Debug, Default, PartialEq, Clone, Copy)]
+pub enum TransferAction {
+    #[default]
+    None,
+    Accept,
+    Return,
+}
+
+/// 응답에서 받기·돌려주기 태그를 뗀다 (둘 다 있으면 먼저 나온 것)
+pub fn take_tags(text: &str) -> (String, TransferAction) {
+    let mut t = text.to_string();
+    let mut action = TransferAction::None;
+    let first = |t: &str, tags: &[&str]| tags.iter().filter_map(|g| t.find(g)).min();
+    let acc = first(&t, &["<transfer-accept/>", "<transfer-accept />"]);
+    let ret = first(&t, &["<transfer-return/>", "<transfer-return />"]);
+    match (acc, ret) {
+        (Some(a), Some(r)) => action = if a < r { TransferAction::Accept } else { TransferAction::Return },
+        (Some(_), None) => action = TransferAction::Accept,
+        (None, Some(_)) => action = TransferAction::Return,
+        _ => {}
+    }
+    for tag in ["<transfer-accept/>", "<transfer-accept />", "<transfer-return/>", "<transfer-return />"] {
+        t = t.replace(tag, "");
+    }
+    (t.trim().to_string(), action)
+}
+
+/// 글에 송금 카드가 있는가
+pub fn has_transfer(content: &str) -> bool {
+    content
+        .lines()
+        .any(|l| l.trim_start().starts_with("<transfer ") && l.trim_end().ends_with("/>"))
+}
+
+/// AI에게 보내는 기록: 송금 태그에 지금 상태를 붙인다 (대기면 그대로)
+pub fn with_transfer_status(content: &str, meta: Option<&serde_json::Value>) -> String {
+    let status = meta.and_then(|m| m.pointer("/transfer/status")).and_then(|v| v.as_str()).unwrap_or("pending");
+    if status == "pending" || !has_transfer(content) {
+        return content.to_string();
+    }
+    content
+        .lines()
+        .map(|l| {
+            let t = l.trim();
+            if t.starts_with("<transfer ") && t.ends_with("/>") && !t.contains("status=") {
+                format!("{} status=\"{status}\"/>", t.trim_end_matches("/>").trim_end())
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 이모티콘 태그 앞붙이 (갤러리 그림 태그 `sticker:<팩>`)
+pub const STICKER_TAG: &str = "sticker:";
+
+/// 이모티콘 하나의 이름 "팩/이름" (이름은 원래 파일 이름 또는 파일 이름에서 확장자를 뺀 것)
+pub fn sticker_key(pack: &str, name: Option<&str>, path: &str) -> String {
+    let base = name
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| path.rsplit(['/', '\\']).next().unwrap_or(path));
+    let stem = base.rsplit_once('.').map(|(s, _)| s).unwrap_or(base);
+    format!("{}/{}", pack.trim(), stem.trim())
+}
+
+/// 이모티콘 목록 한 줄: "팩/이름" 또는 설명이 있으면 "팩/이름 — 설명" (5-L-1)
+pub fn sticker_entry(key: &str, description: Option<&str>) -> String {
+    match description.map(str::trim).filter(|d| !d.is_empty()) {
+        Some(d) => format!("{key} — {d}"),
+        None => key.to_string(),
+    }
+}
+
+/// AI가 보낼 수 있는 이모티콘 ("팩/이름 — 설명", 40개까지): 갤러리에서 `sticker:<팩>` 태그가 붙은 그림
+pub fn sticker_names(app: &tauri::AppHandle) -> Vec<String> {
+    use tauri::Manager;
+    let Ok(dir) = app.path().app_data_dir() else { return vec![] };
+    let mut out: Vec<String> = crate::service::plugins::list_images(&dir.join("generated"))
+        .iter()
+        .flat_map(|g| {
+            g.tags
+                .iter()
+                .filter_map(|t| t.strip_prefix(STICKER_TAG))
+                .map(|pack| sticker_entry(&sticker_key(pack, g.name.as_deref(), &g.path), g.description.as_deref()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out.truncate(40);
+    out
+}
+
+/// 송금 상태 바꾸기: 대기인 송금 카드만 (받기·돌려주기는 한 번)
+pub async fn set_transfer_status(db: &crate::db::conn::DbPool, message_id: &str, status: &str) -> Result<bool, crate::error::AppError> {
+    if !matches!(status, "accepted" | "returned") {
+        return Err(crate::error::AppError::validation("송금 상태는 accepted·returned만", None));
+    }
+    let m = crate::db::chat_ui::get_message(db, message_id).await?;
+    let cur = m
+        .meta
+        .as_ref()
+        .and_then(|v| v.pointer("/transfer/status"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("pending");
+    if !has_transfer(&m.content) || cur != "pending" {
+        return Ok(false);
+    }
+    let mut meta = m.meta.clone().filter(|v| v.is_object()).unwrap_or_else(|| serde_json::json!({}));
+    meta["transfer"] = serde_json::json!({ "status": status, "at": chrono::Utc::now().timestamp_millis() });
+    crate::db::conversation::update_message(db, &m.id, &m.content, &Some(meta)).await?;
+    Ok(true)
+}
+
+/// AI의 받기·돌려주기를 내 마지막 대기 송금에 적용
+pub async fn apply_action(db: &crate::db::conn::DbPool, conversation_id: &str, action: TransferAction) -> Result<bool, crate::error::AppError> {
+    let status = match action {
+        TransferAction::None => return Ok(false),
+        TransferAction::Accept => "accepted",
+        TransferAction::Return => "returned",
+    };
+    let msgs = crate::db::conversation::get_messages(db, conversation_id, 50, None).await?;
+    let pending = msgs.iter().rev().find(|m| {
+        m.role == "user"
+            && has_transfer(&m.content)
+            && m.meta
+                .as_ref()
+                .and_then(|v| v.pointer("/transfer/status"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("pending")
+                == "pending"
+    });
+    match pending {
+        Some(m) => set_transfer_status(db, &m.id, status).await,
+        None => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn takes_accept_or_return() {
+        assert_eq!(take_tags("고마워! <transfer-accept/>"), ("고마워!".into(), TransferAction::Accept));
+        assert_eq!(take_tags("이건 못 받아 <transfer-return />"), ("이건 못 받아".into(), TransferAction::Return));
+        assert_eq!(
+            take_tags("<transfer-return/> 아니 <transfer-accept/>").1,
+            TransferAction::Return,
+            "먼저 나온 것"
+        );
+        assert_eq!(take_tags("그냥 답").1, TransferAction::None);
+    }
+
+    #[test]
+    fn marks_status_for_the_ai() {
+        let c = "밥값!\n<transfer amount=\"30000\" memo=\"점심\"/>";
+        assert!(has_transfer(c));
+        let meta = serde_json::json!({ "transfer": { "status": "accepted" } });
+        assert_eq!(
+            with_transfer_status(c, Some(&meta)),
+            "밥값!\n<transfer amount=\"30000\" memo=\"점심\" status=\"accepted\"/>"
+        );
+        assert_eq!(with_transfer_status(c, None), c, "대기는 그대로");
+        assert!(!has_transfer("송금 얘기만"));
+        assert!(rule("세라", "민", &["팩/하트".into()]).contains("팩/하트"));
+        assert!(!rule("세라", "민", &[]).contains("Emoticons"));
+        assert_eq!(sticker_key("곰", Some("안녕.png"), "x"), "곰/안녕");
+        assert_eq!(sticker_key("곰", None, "C:\\gen\\웃음.webp"), "곰/웃음");
+        assert_eq!(sticker_key(" 곰 ", Some(""), "a/b/화남.gif"), "곰/화남");
+        assert_eq!(sticker_entry("곰/안녕", Some(" 손 흔들며 인사 ")), "곰/안녕 — 손 흔들며 인사");
+        assert_eq!(sticker_entry("곰/안녕", Some("")), "곰/안녕");
+    }
+}

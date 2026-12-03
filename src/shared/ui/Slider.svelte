@@ -99,7 +99,7 @@
 		color: var(--text-faint);
 	}
 	.exact {
-		width: 84px;
+		width: 118px;
 		height: 26px;
 		padding: 0 6px;
 		border: 1px solid var(--border-strong);

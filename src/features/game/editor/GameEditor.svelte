@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from "svelte";
+	import { effectiveCaps, tabShown, type Caps } from "./editorCaps";
 	import { _ } from "svelte-i18n";
 	import {
 		AlertTriangle,
@@ -14,6 +15,7 @@
 		Users,
 		Variable,
 		X,
+			Package,
 	} from "@lucide/svelte";
 	import type { PackageData } from "$features/game/types";
 	import type { Issue } from "$ipc/bindings";
@@ -28,6 +30,7 @@
 	import "./editor.css";
 	import SceneEditorSection from "./SceneEditorSection.svelte";
 	import StateDefEditorSection from "./StateDefEditorSection.svelte";
+	import ItemEditorSection from "./ItemEditorSection.svelte";
 	import MapEditorSection from "./MapEditorSection.svelte";
 	import CharacterEditorSection from "./CharacterEditorSection.svelte";
 	import WeatherEditorSection from "./WeatherEditorSection.svelte";
@@ -38,7 +41,7 @@
 	let { gameId }: { gameId: string } = $props();
 	const src = { source: "game" };
 
-	type Tab = "project" | "scenes" | "stateDefs" | "characters" | "maps" | "weather" | "time" | "event" | "assets";
+	type Tab = "project" | "scenes" | "stateDefs" | "items" | "characters" | "maps" | "weather" | "time" | "event" | "assets";
 	let tab = $state<Tab>("project");
 	let data = $state<PackageData | null>(null);
 
@@ -68,6 +71,16 @@
 		["time", $_("gameEditor.capTime")],
 	] as const);
 	const capOn = (key: string) => (settingObj().capabilities ?? {})[key] !== false;
+	// 템플릿이 허용한 기능 (4-B-1): 템플릿이 끈 기능은 게임에서 켤 수 없고, 꺼진 기능의 탭은 숨김
+	let templateCaps = $state<Partial<Caps> | null>(null);
+	$effect(() => {
+		const tid = data?.project.templateId;
+		if (!tid) return;
+		void call(commands.listTemplates(), { ...src, silent: true })
+			.then((list) => (templateCaps = (list.find((t) => t.id === tid)?.capabilities as Partial<Caps> | undefined) ?? null))
+			.catch(() => {});
+	});
+	const caps = $derived(effectiveCaps(templateCaps, data ? settingObj().capabilities : null));
 	function setCap(key: string, on: boolean) {
 		if (!data) return;
 		const o = settingObj();
@@ -172,12 +185,18 @@
 					{ id: "maps", label: $_("gameEditor.tabMaps"), icon: MapIcon, count: data.locations.length, hint: $_("gameEditor.tabMapsHint") },
 					{ id: "event", label: $_("gameEditor.tabEvent"), icon: Sparkles, count: data.events.length, hint: $_("gameEditor.tabEventHint") },
 					{ id: "stateDefs", label: $_("gameEditor.tabStateDefs"), icon: Variable, count: data.stateDefs.length, hint: $_("gameEditor.tabStateDefsHint") },
+					{ id: "items", label: $_("gameEditor.tabItems"), icon: Package, count: data.items.length, hint: $_("gameEditor.tabItemsHint") },
 					{ id: "time", label: $_("gameEditor.tabTime"), icon: Clock3, count: data.timePeriods.length, hint: $_("gameEditor.tabTimeHint") },
 					{ id: "weather", label: $_("gameEditor.tabWeather"), icon: CloudSun, count: data.weatherTypes.length, hint: $_("gameEditor.tabWeatherHint") },
 					{ id: "assets", label: $_("gameEditor.tabAssets"), icon: Image, count: assetCount, hint: $_("gameEditor.tabAssetsHint") },
 				]
 			: [],
 	);
+	const shownTabs = $derived(tabs.filter((t) => tabShown(t.id, caps)));
+	// 보던 탭의 기능을 끄면 프로젝트 탭으로
+	$effect(() => {
+		if (data && !tabShown(tab, caps)) tab = "project";
+	});
 	const errors = $derived(issues.filter((i) => i.severity === "error"));
 </script>
 
@@ -205,7 +224,7 @@
 
 		<div class="layout">
 			<nav class="side" aria-label={$_("gameEditor.editItemsAria")}>
-				{#each tabs as t (t.id)}
+				{#each shownTabs as t (t.id)}
 					<button class:on={tab === t.id} aria-current={tab === t.id ? "page" : undefined} onclick={() => (tab = t.id)}>
 						<t.icon /><span>{t.label}</span>{#if t.count !== undefined}<small>{t.count}</small>{/if}
 					</button>
@@ -243,7 +262,7 @@
 						<h2>{$_("gameEditor.capsHeading")}</h2>
 						<div class="card">
 							{#each CAPS as [key, label] (key)}
-								{#key data.project.settingsJson}<Switch checked={capOn(key)} label={label} onchange={(v) => setCap(key, v)} />{/key}
+								{#key data.project.settingsJson}<Switch checked={capOn(key) && templateCaps?.[key] !== false} disabled={templateCaps?.[key] === false} label={label} onchange={(v) => setCap(key, v)} />{/key}
 							{/each}
 						</div>
 						<h2>{$_("gameEditor.customCssHeading")}</h2>
@@ -257,6 +276,8 @@
 					<SceneEditorSection bind:scenes={data.scenes} gameId={data.project.id} />
 				{:else if tab === "stateDefs"}
 					<StateDefEditorSection bind:stateDefs={data.stateDefs} gameId={data.project.id} />
+				{:else if tab === "items"}
+					<ItemEditorSection bind:items={data.items} gameId={data.project.id} />
 				{:else if tab === "characters"}
 					<CharacterEditorSection
 						bind:characters={data.characters}

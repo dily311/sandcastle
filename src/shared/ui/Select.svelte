@@ -47,15 +47,19 @@
 		position: relative;
 		display: flex;
 		align-items: center;
+		min-width: 0;
+		max-width: 100%;
 	}
 	select {
 		appearance: none;
 		width: 100%;
+		min-width: 0;
 		height: var(--control-md);
 		padding: 0 calc(var(--space-3) + 20px) 0 var(--space-3);
 		background: var(--surface);
 		border: 1px solid var(--border-strong);
 		border-radius: var(--radius-sm);
+		text-overflow: ellipsis;
 		cursor: pointer;
 		outline: none;
 	}

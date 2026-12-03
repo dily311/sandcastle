@@ -277,10 +277,20 @@
 	</Row>
 </Group>
 
-<Group title={$_("settings.presetEditor.utilPromptsGroup")}>
-	<p class="hint">{$_("settings.presetEditor.utilPromptsHint")}</p>
-	<PresetUtilPrompts bind:value={appPrompts} />
-</Group>
+{#if quick}
+	<details class="quick-util-details">
+		<summary>{$_("settings.presetEditor.utilPromptsGroup")}</summary>
+		<div class="quick-util-body">
+			<p class="hint">{$_("settings.presetEditor.utilPromptsHint")}</p>
+			<PresetUtilPrompts bind:value={appPrompts} />
+		</div>
+	</details>
+{:else}
+	<Group title={$_("settings.presetEditor.utilPromptsGroup")}>
+		<p class="hint">{$_("settings.presetEditor.utilPromptsHint")}</p>
+		<PresetUtilPrompts bind:value={appPrompts} />
+	</Group>
+{/if}
 
 <Group title={$_("settings.presetEditor.blocksGroup")}>
 	{#snippet aside()}<Button size="sm" onclick={add}>{#snippet icon()}<Plus />{/snippet}{$_("settings.presetEditor.addBlock")}</Button>{/snippet}
@@ -377,6 +387,20 @@
 		padding-top: var(--space-3);
 		font-size: var(--text-sm);
 		color: var(--text-muted);
+	}
+	.quick-util-details {
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--bg-sunken);
+	}
+	.quick-util-details > summary {
+		padding: var(--space-3) var(--space-4);
+		cursor: pointer;
+		font-size: var(--text-sm);
+		font-weight: 600;
+	}
+	.quick-util-body {
+		padding: 0 var(--space-4) var(--space-3);
 	}
 	.blocks {
 		list-style: none;

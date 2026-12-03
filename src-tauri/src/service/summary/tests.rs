@@ -86,13 +86,14 @@ fn ctx<'a>(e: &'a Env, conv: &'a str, limit: usize) -> RunCtx<'a> {
         limit_tokens: limit,
         guards: &e.guards,
         prompts: &crate::service::app_prompts::NO_PRESET,
+        regex: None,
     }
 }
 
 fn mm(i: usize, len: usize) -> MemMsg {
     MemMsg {
         id: format!("m{i}"),
-        role: if i % 2 == 0 { "user".into() } else { "assistant".into() },
+        role: if i.is_multiple_of(2) { "user".into() } else { "assistant".into() },
         name: None,
         content: "가".repeat(len),
         hidden: false,
@@ -335,4 +336,56 @@ async fn branch_gets_the_summary_by_position_only_if_it_fits() {
     let (block, used) = block_for(&e.db, "c").await.unwrap();
     assert!(block.contains("- 줄거리") && used.covered_count == 10 && used.rev == 1 && used.tokens > 0);
     assert!(block_for(&e.db, "s").await.is_none());
+}
+
+/// 3-D-1: 요약 입력도 프롬프트용 정규식을 거친다 (저장된 글은 그대로)
+#[tokio::test]
+async fn summary_input_passes_the_prompt_regex() {
+    use crate::{
+        models::regex::{MacroMode, RegexPlacement, RegexScope, RegexScript, RegexTarget},
+        service::chat::regex_processor::{RegexMacros, RegexProcessor},
+    };
+    let e = env(vec![ok("- 줄거리")]).await;
+    add_msgs(&e.db, "c", 0, 40).await;
+    let script = RegexScript {
+        id: "hide".into(),
+        name: "hide".into(),
+        find_regex: "사건 0 ".into(),
+        replace_string: "[가림] ".into(),
+        trim_strings: vec![],
+        placement: vec![RegexPlacement::UserInput, RegexPlacement::AiOutput],
+        target: RegexTarget::Prompt,
+        scope: RegexScope::Global,
+        scope_id: None,
+        substitute_macros: MacroMode::None,
+        run_on_edit: true,
+        min_depth: None,
+        max_depth: None,
+        enabled: true,
+        sort_order: 0,
+        source_format: "native".into(),
+        extra_json: None,
+        created_at: 0,
+        updated_at: 0,
+    };
+    let rx = RegexProcessor::new(
+        vec![script],
+        RegexMacros {
+            char_name: "A".into(),
+            user_name: "U".into(),
+        },
+    );
+    let mut c = ctx(&e, "c", 4000);
+    c.regex = Some(&rx);
+    assert!(matches!(run_once(&c, false).await.unwrap(), RunOutcome::Updated(_)));
+    let user = e.srv.last().json()["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(user.contains("[가림] ") && !user.contains("사건 0 "), "정규식이 걸린 글로 요약");
+    let stored: String = sqlx::query_scalar("SELECT content FROM messages WHERE id = 'c-m0'")
+        .fetch_one(&e.db)
+        .await
+        .unwrap();
+    assert!(stored.starts_with("사건 0 "), "저장된 글은 그대로");
 }

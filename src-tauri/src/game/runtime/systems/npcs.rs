@@ -32,7 +32,7 @@ fn reroll_all(def: &GameDefinition, state: &mut GameState, rng: &mut StdRng) -> 
             .filter(|row| {
                 // 조건이 적혀 있는데 못 읽으면 후보에서 뺀다 (fail-closed). null/빈 객체는 조건 없음.
                 let c = &row.condition_json;
-                if c.is_null() || c.as_object().map_or(false, |o| o.is_empty()) {
+                if c.is_null() || c.as_object().is_some_and(|o| o.is_empty()) {
                     return true;
                 }
                 serde_json::from_value::<Condition>(c.clone()).unwrap_or(Condition::Never).eval(&es)

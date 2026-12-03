@@ -1,15 +1,19 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	// 빠른 답장 검색 목록 (5-E-20-5-5): 버튼 줄의 "모두 보기"와 오른쪽 패널 "빠른 답장" 탭이 같이 쓴다.
-	// 정규식 리스트와 통일된 디자인: <details> 그룹 접기, 실행(Play) 버튼 분리, 편집·삭제·순서 이동 지원
+	// 전역 / 프리셋 전용 / 캐릭터 전용 범위별로 구분하여 보여 주고, 세트 가져오기·내보내기·버튼 추가·편집·삭제·순서 이동 지원
 	import { onMount } from "svelte";
-	import { ArrowDown, ArrowUp, ChevronRight, GripVertical, Pencil, Play, Search, Trash2 } from "@lucide/svelte";
+	import { ChevronRight, Download, GripVertical, Pencil, Play, Plus, Search, Trash2, Upload } from "@lucide/svelte";
 	import { Button, Dialog, Field, IconButton, Input, Switch, Textarea } from "$shared/ui";
 	import { Sortable, moveItem } from "$shared/dnd/sortable.svelte";
+	import { localizeImportWarning } from "$lib/utils/backendI18n";
+	import { call, commands } from "$shared/ipc/client";
+	import { pickFiles, JSON_FILES } from "$shared/ipc/dialog";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
+	import { toasts } from "$shared/stores/toast.svelte";
 	import type { Conversation } from "$features/character/library.svelte";
 	import type { ChatSession } from "$features/character/session.svelte";
-	import { buttonsOf, offIds, quickReplies, runQuickReply, setsInScope, toggleForConv, toInput, type QuickButton, type QuickReply, type QuickReplySet } from "./quickReply.svelte";
+	import { buttonsOf, exportQuickReplySetFile, newId, QR_SCOPES, quickReplies, runQuickReply, setsInScope, toggleForConv, toInput, type QuickButton, type QuickReply, type QuickReplySet, type Scope } from "./quickReply.svelte";
 	import { slashRuns } from "./running.svelte";
 
 	interface Props {
@@ -19,10 +23,11 @@
 		setDraft: (v: string) => void;
 		/** 처음에 검색칸에 커서 */
 		autofocus?: boolean;
+		enabledOnly?: boolean;
 		/** 하나 누른 뒤 (펼친 목록 닫기 등) */
 		onran?: () => void;
 	}
-	let { session, conv, getDraft, setDraft, autofocus = false, onran }: Props = $props();
+	let { session, conv, getDraft, setDraft, autofocus = false, enabledOnly = false, onran }: Props = $props();
 
 	onMount(() => void quickReplies.load());
 	let query = $state("");
@@ -30,12 +35,20 @@
 	$effect(() => {
 		if (autofocus) input?.focus();
 	});
-	const sets = $derived(setsInScope(conv).filter((s) => s.enabled));
-	const off = $derived(offIds(conv));
+	const sets = $derived(setsInScope(conv).filter((set) => !enabledOnly || set.enabled));
 	const groups = $derived(
 		sets
-			.map((set) => ({ set, on: !off.includes(set.id), buttons: buttonsOf([set], query) }))
+			.map((set) => ({ set, on: set.enabled, buttons: buttonsOf([set], query) }))
 			.filter((g) => !query.trim() || g.buttons.length),
+	);
+	const scopeLabel = (scope: string) =>
+		scope === "global" ? $_("extraTools.qrScopeGlobal") : scope === "preset" ? $_("extraTools.qrScopePreset") : $_("extraTools.qrScopeChar");
+	const scopeSections = $derived(
+		QR_SCOPES.map((scope) => ({
+			scope,
+			title: scopeLabel(scope),
+			groups: groups.filter((g) => g.set.scope === scope),
+		})).filter((sec) => sec.groups.length > 0),
 	);
 	const found = $derived(groups.reduce((n, g) => n + (g.on ? g.buttons.length : 0), 0));
 	let running = $state(false);
@@ -52,6 +65,44 @@
 		}
 	}
 
+	// ---- 세트 추가 / 가져오기 / 내보내기 ----
+	function targetScope(): { scope: Scope; scopeId: string | null } {
+		if (conv?.characterId) return { scope: "character", scopeId: conv.characterId };
+		return { scope: "global", scopeId: null };
+	}
+	async function addSet() {
+		const { scope, scopeId } = targetScope();
+		const q: QuickReply = { id: newId(), label: "", message: "", hidden: false };
+		const saved = await quickReplies.save({
+			id: null,
+			name: $_("settings.quickReplySec.newSetName"),
+			scope,
+			scopeId,
+			enabled: true,
+			autoSend: false,
+			items: [q],
+			sortOrder: quickReplies.sets.length,
+		});
+		startEdit(saved, saved.items[0] ?? q);
+	}
+	async function importSets() {
+		const paths = await pickFiles([JSON_FILES], true);
+		if (!paths.length) return;
+		const { scope, scopeId } = targetScope();
+		const [inputs, warnings] = await call(commands.readQuickReplyFiles(paths), { source: "slash" });
+		for (const item of inputs) {
+			await quickReplies.save({ ...item, scope, scopeId, sortOrder: quickReplies.sets.length });
+		}
+		const buttons = inputs.reduce((n, s) => n + s.items.length, 0);
+		if (inputs.length) toasts.success($_("settings.quickReplySec.importedToast", { values: { sets: inputs.length, buttons } }));
+		if (warnings.length) toasts.info(warnings.map(localizeImportWarning).join(" · "));
+	}
+	async function exportSet(set: QuickReplySet) {
+		if (await exportQuickReplySetFile(set)) {
+			toasts.success($_("extraTools.qrExportedToast", { values: { name: set.name || $_("extraTools.qrUnnamedSet") } }));
+		}
+	}
+
 	// ---- 순서 이동 (드래그 + 위/아래 버튼) ----
 	async function reorderSet(set: QuickReplySet, fromId: string, toId: string) {
 		const snap = structuredClone($state.snapshot(set)) as QuickReplySet;
@@ -61,16 +112,9 @@
 		snap.items = moveItem(snap.items, from, to);
 		await quickReplies.save(toInput(snap));
 	}
-	async function stepItem(set: QuickReplySet, itemId: string, dir: -1 | 1) {
-		const snap = structuredClone($state.snapshot(set)) as QuickReplySet;
-		const idx = snap.items.findIndex((x) => x.id === itemId);
-		const next = idx + dir;
-		if (idx < 0 || next < 0 || next >= snap.items.length) return;
-		snap.items = moveItem(snap.items, idx, next);
-		await quickReplies.save(toInput(snap));
-	}
 	const sorters = new Map<string, Sortable>();
-	function sorterFor(set: QuickReplySet, buttons: QuickButton[]) {
+	// 템플릿에서 부르므로 상태를 바꾸지 않는다 (state_unsafe_mutation). 켜기·끄기는 아래 $effect에서
+	function sorterFor(set: QuickReplySet) {
 		let s = sorters.get(set.id);
 		if (!s) {
 			s = new Sortable((from, to) => {
@@ -83,15 +127,21 @@
 			});
 			sorters.set(set.id, s);
 		}
-		s.enabled = canReorder && buttons.length > 1;
 		return s;
 	}
+	$effect(() => {
+		for (const g of groups) sorterFor(g.set).enabled = canReorder && g.buttons.length > 1;
+	});
 
-	// ---- 편집 다이얼로그 ----
+	// ---- 편집 / 버튼 추가 다이얼로그 ----
 	let editOpen = $state(false);
-	let editing = $state<{ setId: string; itemId: string; label: string; message: string; hidden: boolean } | null>(null);
+	let editing = $state<{ setId: string; itemId: string; isNew?: boolean; label: string; message: string; hidden: boolean } | null>(null);
 	function startEdit(set: QuickReplySet, q: QuickReply) {
 		editing = { setId: set.id, itemId: q.id, label: q.label, message: q.message, hidden: q.hidden };
+		editOpen = true;
+	}
+	function startAddItem(set: QuickReplySet) {
+		editing = { setId: set.id, itemId: newId(), isNew: true, label: "", message: "", hidden: false };
 		editOpen = true;
 	}
 	async function saveEdit() {
@@ -99,11 +149,19 @@
 		const set = quickReplies.sets.find((x) => x.id === editing!.setId);
 		if (!set) return;
 		const snap = structuredClone($state.snapshot(set)) as QuickReplySet;
-		const target = snap.items.find((x) => x.id === editing!.itemId);
-		if (!target) return;
-		target.label = editing.label;
-		target.message = editing.message;
-		target.hidden = editing.hidden;
+		if (editing.isNew) {
+			if (!editing.label.trim() && !editing.message.trim()) {
+				editOpen = false;
+				return;
+			}
+			snap.items.push({ id: editing.itemId, label: editing.label, message: editing.message, hidden: editing.hidden });
+		} else {
+			const target = snap.items.find((x) => x.id === editing!.itemId);
+			if (!target) return;
+			target.label = editing.label;
+			target.message = editing.message;
+			target.hidden = editing.hidden;
+		}
 		await quickReplies.save(toInput(snap));
 		editOpen = false;
 	}
@@ -119,54 +177,67 @@
 </script>
 
 <div class="qr-list">
-	<label class="search">
-		<Search />
-		<input bind:this={input} bind:value={query} type="search" placeholder={$_("extraTools.qrSearchPlaceholder")} aria-label={$_("extraTools.qrSearchPlaceholder")} />
-		{#if query.trim()}<small>{$_("extraTools.qrFoundCount", { values: { count: found } })}</small>{/if}
-	</label>
+	<div class="qr-top">
+		<label class="search">
+			<Search />
+			<input bind:this={input} bind:value={query} type="search" placeholder={$_("extraTools.qrSearchPlaceholder")} aria-label={$_("extraTools.qrSearchPlaceholder")} />
+			{#if query.trim()}<small>{$_("extraTools.qrFoundCount", { values: { count: found } })}</small>{/if}
+		</label>
+		<div class="top-acts">
+			<Button size="sm" variant="ghost" onclick={importSets}>{#snippet icon()}<Download />{/snippet}{$_("extraTools.qrImportBtn")}</Button>
+			<Button size="sm" variant="ghost" onclick={addSet}>{#snippet icon()}<Plus />{/snippet}{$_("extraTools.qrAddSetBtn")}</Button>
+		</div>
+	</div>
 	{#if !sets.length}
 		<p class="none">{$_("extraTools.qrNoSets")}</p>
 	{:else if !groups.length}
 		<p class="none">{$_("extraTools.qrNoMatches")}</p>
 	{/if}
-	{#each groups as g (g.set.id)}
-		{@const sort = sorterFor(g.set, g.buttons)}
-		<details class="qr-group" class:off={!g.on} open>
-			<summary class="qr-head">
-				<ChevronRight class="caret" />
-				<b>{g.set.name || $_("extraTools.qrUnnamedSet")}</b>
-				<small>{g.set.scope === "global" ? $_("extraTools.qrScopeGlobal") : g.set.scope === "character" ? $_("extraTools.qrScopeChar") : $_("extraTools.qrScopePreset")} · {g.buttons.length}</small>
-				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-				<span class="head-sw" onclick={(e) => e.stopPropagation()}>
-					<Switch checked={g.on} label={$_("extraTools.qrToggleSetAria", { values: { name: g.set.name } })} hideLabel onchange={() => conv && void toggleForConv(conv, g.set.id)} />
-				</span>
-			</summary>
-			{#if g.on}
-				<ul class="qr-items">
-					{#each g.buttons as b, i (b.q.id)}
-						{@const busy = running || session.busy || (!!conv && slashRuns.isRunning(conv.id))}
-						<li {...sort.item(i)} class:dragging={sort.from === i} class:over={sort.over === i && sort.from !== i}>
+	{#each scopeSections as sec (sec.scope)}
+		<div class="scope-sec">
+			<span class="scope-title">{sec.title}</span>
+			{#each sec.groups as g (g.set.id)}
+				{@const sort = sorterFor(g.set)}
+				<details class="qr-group" class:off={!g.on} open>
+					<summary class="qr-head">
+						<ChevronRight class="caret" />
+						<b>{g.set.name || $_("extraTools.qrUnnamedSet")}</b>
+						<small>{g.buttons.length}</small>
+						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+						<span class="head-sw" onclick={(e) => e.stopPropagation()}>
+							<IconButton size="sm" label={$_("extraTools.qrExportSetAria", { values: { name: g.set.name || $_("extraTools.qrUnnamedSet") } })} onclick={() => exportSet(g.set)}><Upload /></IconButton>
+							<Switch checked={g.on} label={$_("extraTools.qrToggleSetAria", { values: { name: g.set.name } })} hideLabel onchange={(checked) => conv && void toggleForConv(g.set.id, checked)} />
+						</span>
+					</summary>
+					{#if g.on}
+						<ul class="qr-items">
+							{#each g.buttons as b, i (b.q.id)}
+								{@const busy = running || session.busy || (!!conv && slashRuns.isRunning(conv.id))}
+								<li {...sort.item(i)} class:dragging={sort.from === i} class:over={sort.over === i && sort.from !== i}>
+									{#if canReorder}
+										<span class="grip" aria-hidden="true" title={$_("extraTools.qrDragHint")} {...sort.handle(i)}><GripVertical /></span>
+									{/if}
+									<div class="info" title={b.q.message}>
+										<span class="label">{b.q.label.trim() || b.q.message.slice(0, 16)}</span>
+										<span class="msg">{b.q.message}</span>
+									</div>
+									<div class="acts">
+										<IconButton size="sm" label={$_("extraTools.qrEditItemAria", { values: { name: b.q.label || $_("extraTools.qrToolbarAria") } })} onclick={() => startEdit(g.set, b.q)}><Pencil /></IconButton>
+										<IconButton size="sm" variant="danger" label={$_("extraTools.qrDeleteItemAria", { values: { name: b.q.label || $_("extraTools.qrToolbarAria") } })} onclick={() => removeItem(g.set, b.q)}><Trash2 /></IconButton>
+										<IconButton size="sm" variant="soft" label={$_("extraTools.qrRunItemAria", { values: { name: b.q.label || $_("extraTools.qrToolbarAria") } })} disabled={busy} onclick={() => press(b)}><Play /></IconButton>
+									</div>
+								</li>
+							{/each}
 							{#if canReorder}
-								<span class="grip" aria-hidden="true" title={$_("extraTools.qrDragHint")} {...sort.handle(i)}><GripVertical /></span>
+								<li class="add-row">
+									<Button size="sm" variant="ghost" onclick={() => startAddItem(g.set)}>{#snippet icon()}<Plus />{/snippet}{$_("extraTools.qrAddButtonBtn")}</Button>
+								</li>
 							{/if}
-							<div class="info" title={b.q.message}>
-								<span class="label">{b.q.label.trim() || b.q.message.slice(0, 16)}</span>
-								<span class="msg">{b.q.message}</span>
-							</div>
-							<div class="acts">
-								{#if canReorder && g.buttons.length > 1}
-									<IconButton size="sm" label={$_("extraTools.qrMoveUpAria")} disabled={i === 0} onclick={() => stepItem(g.set, b.q.id, -1)}><ArrowUp /></IconButton>
-									<IconButton size="sm" label={$_("extraTools.qrMoveDownAria")} disabled={i === g.buttons.length - 1} onclick={() => stepItem(g.set, b.q.id, 1)}><ArrowDown /></IconButton>
-								{/if}
-								<IconButton size="sm" label={$_("extraTools.qrEditItemAria", { values: { name: b.q.label || $_("extraTools.qrToolbarAria") } })} onclick={() => startEdit(g.set, b.q)}><Pencil /></IconButton>
-								<IconButton size="sm" variant="danger" label={$_("extraTools.qrDeleteItemAria", { values: { name: b.q.label || $_("extraTools.qrToolbarAria") } })} onclick={() => removeItem(g.set, b.q)}><Trash2 /></IconButton>
-								<IconButton size="sm" variant="soft" label={$_("extraTools.qrRunItemAria", { values: { name: b.q.label || $_("extraTools.qrToolbarAria") } })} disabled={busy} onclick={() => press(b)}><Play /></IconButton>
-							</div>
-						</li>
-					{/each}
-				</ul>
-			{/if}
-		</details>
+						</ul>
+					{/if}
+				</details>
+			{/each}
+		</div>
 	{/each}
 </div>
 
@@ -191,6 +262,28 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
+	}
+	.qr-top {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+	.top-acts {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: var(--space-1);
+	}
+	.scope-sec {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+	.scope-title {
+		font-size: var(--text-xs);
+		font-weight: 600;
+		color: var(--text-muted);
+		padding: 0 2px;
 	}
 	.search {
 		display: flex;
@@ -277,6 +370,16 @@
 	.head-sw {
 		flex: none;
 		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+	.head-sw :global(.icon-btn) {
+		width: 24px;
+		height: 24px;
+	}
+	.head-sw :global(.icon-btn svg) {
+		width: 13px;
+		height: 13px;
 	}
 	.qr-group.off .qr-head b {
 		color: var(--text-faint);
@@ -298,8 +401,11 @@
 		border-radius: var(--radius-sm);
 		transition: background var(--duration-fast) var(--ease);
 	}
-	.qr-items li:hover {
+	.qr-items li:not(.add-row):hover {
 		background: var(--surface-hover);
+	}
+	.qr-items li.add-row {
+		padding: 2px;
 	}
 	.qr-items li.dragging {
 		opacity: 0.4;

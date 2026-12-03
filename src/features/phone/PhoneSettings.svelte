@@ -1,20 +1,53 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
-	// 폰 설정 (설정 > 폰, 폰 화면 오른쪽 패널 정보 탭이 같은 것을 씀)
-	// 폰 주인 · 화면 표시 · 배경화면 · 새 채팅방의 기본 API·프리셋 · 폰 모드 프롬프트
+	// 폰 내부에서는 화면·주인·배경·시각만 설정하고, 상세 옵션과 프롬프트는 설정 > 폰에서 관리한다.
 	import { onMount } from "svelte";
 	import { Button, Input, ProfilePicker, Segmented, Select, Switch, Textarea, type ProfileOption } from "$shared/ui";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
 	import { library } from "$features/character/library.svelte";
-	import ModelPicker from "$features/settings/ModelPicker.svelte";
 	import PromptSlotEditor from "$features/settings/PromptSlotEditor.svelte";
-	import { chatApiOptions, current, ensureLoaded, orNull, save } from "$features/settings/pluginSettingForm.svelte";
+	import { current, ensureLoaded, save } from "$features/settings/pluginSettingForm.svelte";
+	import PhoneDefaults from "./PhoneDefaults.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { theme } from "$app/theme.svelte";
 	import { pickFiles } from "$shared/ipc/dialog";
 	import { dropPaths, isImageAvif } from "$app/drop.svelte";
 	import { phone, type Who } from "./phone.svelte";
+	import { platform } from "@tauri-apps/plugin-os";
+	import { plugins } from "$shared/stores/plugins.svelte";
+	import { call, commands } from "$shared/ipc/client";
+	import { nav } from "$app/nav.svelte";
+	import type { PendingProactive } from "$ipc/bindings";
+
+	let { compact = false }: { compact?: boolean } = $props();
+
+	// 앱을 닫아도 선톡 받기 (기본 꺼짐). Android(5-A-6-6): 떠날 때 미리 써 두고 보일 시각에 예약 알림.
+	// 데스크톱(5-A-9): 창을 닫으면 트레이에 남아 15분 확인이 계속 돌고 OS 알림으로 받음
+	const android = (() => {
+		try {
+			return platform() === "android";
+		} catch {
+			return false;
+		}
+	})();
+	let pending = $state<PendingProactive[]>([]);
+	let notifyDenied = $state(false);
+	$effect(() => {
+		if (!android || !plug?.phone.proactive) return;
+		void call(commands.getPendingProactive(), { source: "phone", silent: true }).then((p) => (pending = p));
+	});
+	async function setBackground(on: boolean) {
+		save("phone", { proactiveBackground: on });
+		if (on) notifyDenied = !(await call(commands.requestNotifyPermission(), { source: "phone", silent: true }).catch(() => false));
+		else pending = [];
+	}
+	async function cancelPending() {
+		await call(commands.cancelPendingProactive(), { source: "phone" });
+		pending = [];
+	}
+	const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+	const charName = (id: string | null | undefined) => library.characters.find((c) => c.id === id)?.name ?? "";
 
 	let phonePrompt = $state("");
 	onMount(async () => {
@@ -24,7 +57,6 @@
 	});
 	const s = $derived(appSetting.value);
 	const plug = $derived(current());
-	const presetOptions = $derived([{ value: "", label: $_("phoneExtra.appDefaultPreset") }, ...library.presets.map((p) => ({ value: p.id, label: p.name }))]);
 	async function savePrompt() {
 		await appSetting.update({ phoneModePrompt: phonePrompt });
 		toasts.success($_("phoneExtra.savedToast"));
@@ -32,8 +64,8 @@
 
 	// 폰 주인: 페르소나(내 폰)와 캐릭터(그 캐릭터의 폰)를 한 목록에서
 	const ownerOptions = $derived<ProfileOption[]>([
-		...library.personas.map((p) => ({ id: `persona:${p.id}`, name: p.name, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description, group: $_("phoneExtra.ownerPersonaGroup") })),
-		...library.characters.map((c) => ({ id: `character:${c.id}`, name: c.name, avatar: c.avatar, avatarFit: c.avatarFit, color: c.color, description: c.description, group: $_("phoneExtra.ownerCharGroup") })),
+		...library.personas.map((p) => ({ id: `persona:${p.id}`, name: p.name, display: p.alias, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description, group: $_("phoneExtra.ownerPersonaGroup") })),
+		...library.characters.map((c) => ({ id: `character:${c.id}`, name: c.name, display: null, avatar: c.avatar, avatarFit: c.avatarFit, color: c.color, description: c.description, group: $_("phoneExtra.ownerCharGroup") })),
 	]);
 	const ownerValue = $derived(phone.prefs.owner ? `${phone.prefs.owner.kind}:${phone.prefs.owner.id}` : null);
 	function pickOwner(id: string) {
@@ -62,6 +94,10 @@
 		const time = plug?.phone.customTime || nowTimeStr();
 		void save("phone", { customDatetimeEnabled: v, customDate: date, customTime: time });
 	}
+	const clampInt = (v: string, min: number, max: number, fallback: number) => {
+		const n = Math.round(Number(v));
+		return Number.isFinite(n) && v.trim() !== "" ? Math.min(max, Math.max(min, n)) : fallback;
+	};
 	function resetClockToNow() {
 		void save("phone", { customDate: nowDateStr(), customTime: nowTimeStr() });
 	}
@@ -70,7 +106,6 @@
 
 <div class="phone-settings">
 	<section>
-		<h4>{$_("phoneExtra.phoneHeading")}</h4>
 		<div class="field">
 			<span>{$_("phoneExtra.phoneOwnerLabel")}</span>
 			<ProfilePicker label={$_("phoneExtra.changeOwnerAria")} options={ownerOptions} value={ownerValue} hint={phone.isCharacterPhone ? $_("phoneExtra.ownerHintChar") : $_("phoneExtra.ownerHintPersona")} onchange={pickOwner} />
@@ -120,46 +155,126 @@
 			</p>
 		</section>
 
+		{#if !compact}
+		<!-- 답장 반응·선톡 (ADR-038 ②): 폰 옵션, 스케줄 기능 없이도 돈다 -->
+		<section>
+			<h4>{$_("phoneSchedule.bgHeading")}</h4>
+			<div class="row-toggle">
+				<span>{$_("phoneSchedule.replyLife")}</span>
+				<Switch checked={!!plug.phone.replyLife} label={$_("phoneSchedule.replyLife")} hideLabel onchange={(v) => save("phone", { replyLife: v })} />
+			</div>
+			<div class="row-toggle">
+				<span>{$_("phoneSchedule.proactiveOption")}</span>
+				<Switch checked={!!plug.phone.proactive} label={$_("phoneSchedule.proactiveOption")} hideLabel onchange={(v) => save("phone", { proactive: v })} />
+			</div>
+			<p class="hint">{$_("phoneSchedule.proactiveCost")}</p>
+			{#if plug.phone.proactive}
+				<div class="row-toggle">
+					<span>{android ? $_("phoneSchedule.bgLabel") : $_("phoneSchedule.bgLabelDesktop")}</span>
+					<Switch checked={!!plug.phone.proactiveBackground} label={android ? $_("phoneSchedule.bgLabel") : $_("phoneSchedule.bgLabelDesktop")} hideLabel onchange={(v) => void setBackground(v)} />
+				</div>
+				{#if plug.phone.proactiveBackground}<p class="hint">{android ? $_("phoneSchedule.bgCost") : $_("phoneSchedule.bgCostDesktop")}</p>{/if}
+				{#if plug.phone.proactiveBackground && notifyDenied}<p class="hint warn">{$_("phoneSchedule.bgNoNotify")}</p>{/if}
+				{#each pending as p (p.messageId)}
+					<div class="row-toggle">
+						<span>{$_("phoneSchedule.bgPending", { values: { time: clock(p.deliverAt), name: charName(p.characterId) } })}</span>
+						<Button size="sm" variant="ghost" onclick={cancelPending}>{$_("common.cancel")}</Button>
+					</div>
+				{/each}
+			{/if}
+		</section>
+
+		<!-- 폰 ↔ 대화 연결 (5-H-6, ADR-034 ⓓ): 이어진 상대 쪽 글을 얼마나 건넬지 -->
+		<section>
+			<h4>{$_("phoneExtra.linkHeading")}</h4>
+			<div class="dt-grid">
+				<label class="field">
+					<span>{$_("phoneExtra.linkRecentLabel")}</span>
+					<Input type="number" min="0" max="50" value={String(plug.phone.linkRecent ?? 10)} aria-label={$_("phoneExtra.linkRecentLabel")} onchange={(e) => save("phone", { linkRecent: clampInt(e.currentTarget.value, 0, 50, 10) })} />
+				</label>
+				<label class="field">
+					<span>{$_("phoneExtra.linkBudgetLabel")}</span>
+					<Input type="number" min="1" max="50" value={String(plug.phone.linkBudgetPercent ?? 10)} aria-label={$_("phoneExtra.linkBudgetLabel")} onchange={(e) => save("phone", { linkBudgetPercent: clampInt(e.currentTarget.value, 1, 50, 10) })} />
+				</label>
+			</div>
+			<!-- AI가 넘어가기 제안 (5-M-6-3): 켜면 응답마다 지시 글이 들어감 -->
+			<div class="row-toggle">
+				<span>{$_("phoneSwitch.offerOption")}</span>
+				<Switch checked={!!plug.phone.switchOffer} label={$_("phoneSwitch.offerOption")} hideLabel onchange={(v) => save("phone", { switchOffer: v })} />
+			</div>
+			<p class="hint">{$_("phoneSwitch.offerCost")}</p>
+		</section>
+
 		<section>
 			<h4>{$_("phoneExtra.newRoomDefaultsHeading")}</h4>
-			<label class="field"
-				><span>API <small>{$_("phoneExtra.apiRoomPriority")}</small></span>
-				<Select value={plug.phone.apiProfileId ?? ""} options={chatApiOptions($_("phoneExtra.appDefaultApi"))} onchange={(e) => save("phone", { apiProfileId: orNull(e.currentTarget.value) })} />
-			</label>
-			{#if plug.phone.apiProfileId}
-				<label class="field"
-					><span>{$_("phoneExtra.modelLabel")} <small>{$_("phoneExtra.modelDefaultHint")}</small></span>
-					<ModelPicker profile={library.apis.find((a) => a.id === plug?.phone.apiProfileId)} value={plug.phone.model || null} onchange={(m) => save("phone", { model: m ?? "" })} label={$_("phoneExtra.modelAria")} />
-				</label>
-			{/if}
-			<label class="field"
-				><span>{$_("phoneExtra.presetLabel")} <small>{$_("phoneExtra.presetHint")}</small></span>
-				<Select value={plug.phone.presetId ?? ""} options={presetOptions} onchange={(e) => save("phone", { presetId: orNull(e.currentTarget.value) })} />
-			</label>
+			<PhoneDefaults />
 		</section>
+		{/if}
 	{/if}
 
-	{#if s}
+	{#if compact}
 		<section>
-			<h4>{$_("phoneExtra.modePromptHeading")}</h4>
-			<p class="hint">{$_("phoneExtra.modePromptHint")}</p>
-			<Textarea bind:value={phonePrompt} autosize maxRows={14} rows={5} mono aria-label={$_("phoneExtra.modePromptHeading")} />
-			<div class="end">
-				<Button size="sm" variant="ghost" disabled={phonePrompt === s.phoneModePrompt} onclick={() => (phonePrompt = s.phoneModePrompt)}>{$_("phoneExtra.revertBtn")}</Button>
-				<Button size="sm" variant="primary" disabled={phonePrompt === s.phoneModePrompt} onclick={savePrompt}>{$_("common.save")}</Button>
+			<h4>{$_("phoneExtra.advancedSettingsHeading")}</h4>
+			<p class="hint">{$_("phoneExtra.advancedSettingsHint")}</p>
+			<div>
+				<Button size="sm" variant="secondary" onclick={() => nav.go({ page: "settings", tab: "phone" })}>{$_("phoneExtra.openAppSettingsBtn")}</Button>
 			</div>
 		</section>
+	{:else}
+		<!-- 폰 SNS (5-M-2, ADR-040 — 폰 기능의 앱): 새로고침 한 번의 게시물 수와 지시 -->
+		<section>
+			<h4>{$_("phoneExtra.snsSettingsHeading")}</h4>
+			<label class="field">
+				<span>{$_("phoneSns.feedCount")}</span>
+				<Input type="number" min="5" max="15" value={String(plug?.sns?.feedCount ?? 10)} aria-label={$_("phoneSns.feedCount")} onchange={(e) => save("sns", { feedCount: clampInt(e.currentTarget.value, 5, 15, 10) })} />
+			</label>
+			{#if plugins.on("imagegen") && !!plug?.imageGen?.autoGenerate}
+				<!-- 새로고침 때 모두 그리기 (5-M-2-4): 기본 꺼짐, 새로고침마다 게시물 수만큼 이미지 요금 -->
+				<div class="row-toggle">
+					<span>{$_("phoneSns.drawAll")}</span>
+					<Switch checked={!!plug?.sns?.drawAll} label={$_("phoneSns.drawAll")} hideLabel onchange={(v) => save("sns", { drawAll: v })} />
+				</div>
+				<p class="hint">{$_("phoneSns.drawAllCost")}</p>
+			{/if}
+		</section>
+
+		<section class="prompts">
+			<h4>{$_("phoneExtra.promptsHeading")}</h4>
+			{#if s}
+				<div class="prompt-group">
+					<h5>{$_("phoneExtra.modePromptHeading")}</h5>
+					<p class="hint">{$_("phoneExtra.modePromptHint")}</p>
+					<Textarea bind:value={phonePrompt} autosize maxRows={14} rows={5} mono aria-label={$_("phoneExtra.modePromptHeading")} />
+					<div class="end">
+						<Button size="sm" variant="ghost" disabled={phonePrompt === s.phoneModePrompt} onclick={() => (phonePrompt = s.phoneModePrompt)}>{$_("phoneExtra.revertBtn")}</Button>
+						<Button size="sm" variant="primary" disabled={phonePrompt === s.phoneModePrompt} onclick={savePrompt}>{$_("common.save")}</Button>
+					</div>
+				</div>
+			{/if}
+			<div class="prompt-group">
+				<h5>{$_("phoneExtra.profilePromptHeading")}</h5>
+				<PromptSlotEditor key="phoneProfile" desc={$_("phoneExtra.profilePromptDesc")} vars={$_("phoneExtra.charNameVar")} />
+			</div>
+			{#if plug}
+				<div class="prompt-group">
+					<h5>{$_("phoneExtra.linkPromptsHeading")}</h5>
+					<PromptSlotEditor key="phoneLinkPhone" desc={$_("phoneExtra.linkPhonePromptDesc")} vars={"{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}"} />
+					<PromptSlotEditor key="phoneLinkChat" desc={$_("phoneExtra.linkChatPromptDesc")} vars={"{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}"} />
+					<PromptSlotEditor key="peekSummary" desc={$_("phoneExtra.peekSummaryPromptDesc")} vars={"<summary>"} />
+					<PromptSlotEditor key="peekSummaryLine" desc={$_("phoneExtra.peekSummaryLineDesc")} vars={"{{peek_summary}}"} />
+					<PromptSlotEditor key="switchOffer" desc={$_("phoneSwitch.offerPromptDesc")} vars={"{{switch_to}} · <switch/>"} />
+					<PromptSlotEditor key="switchSummary" desc={$_("phoneExtra.switchSummaryDesc")} vars={"{{switch_to}} · {{switch_first}}"} />
+					<PromptSlotEditor key="switchHandoff" desc={$_("phoneExtra.switchHandoffDesc")} vars={"{{handoff_where}} · {{handoff}}"} />
+				</div>
+				<div class="prompt-group">
+					<h5>{$_("phoneExtra.snsPromptHeading")}</h5>
+					<PromptSlotEditor key="snsInstagram" desc={$_("phoneExtra.snsPromptDesc")} vars={"{{owner}} · {{count}}"} />
+					<PromptSlotEditor key="snsReply" desc={$_("phoneExtra.snsReplyDesc")} vars={"{{author}} · {{owner}}"} />
+					<PromptSlotEditor key="snsReact" desc={$_("phoneExtra.snsReactDesc")} vars={"{{owner}}"} />
+				</div>
+			{/if}
+		</section>
 	{/if}
-
-	<section>
-		<h4>{$_("phoneExtra.profilePromptHeading")}</h4>
-		<PromptSlotEditor key="phoneProfile" desc={$_("phoneExtra.profilePromptDesc")} vars={$_("phoneExtra.charNameVar")} />
-	</section>
-
-	<section>
-		<h4>{$_("phoneExtra.snsPromptHeading")}</h4>
-		<PromptSlotEditor key="phoneSns" desc={$_("phoneExtra.snsPromptDesc")} vars={$_("phoneExtra.charNameVar")} />
-	</section>
 </div>
 
 <style>
@@ -177,6 +292,16 @@
 		margin: 0;
 		font-size: var(--text-sm);
 	}
+	h5 {
+		margin: 0;
+		font-size: var(--text-sm);
+	}
+	.prompt-group {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		padding-top: var(--space-2);
+	}
 	.field {
 		display: flex;
 		flex-direction: column;
@@ -192,6 +317,9 @@
 	}
 	.hint {
 		margin: 0;
+	}
+	.hint.warn {
+		color: var(--warning);
 	}
 	.end {
 		display: flex;

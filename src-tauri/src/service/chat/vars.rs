@@ -8,11 +8,11 @@ use crate::{
     models::conversation::{VarDef, VarKind},
 };
 
-/// 캐릭터 하나에 둘 수 있는 정의 수 (프롬프트에 들어갈 수 있어 넉넉하되 끝없이는 아님)
-pub const MAX_DEFS: usize = 50;
-pub const MAX_KEY: usize = 64;
-pub const MAX_DESCRIPTION: usize = 500;
-pub const MAX_VALUE: usize = 4000;
+/// 캐릭터 하나에 둘 수 있는 정의 수
+pub const MAX_DEFS: usize = 500;
+pub const MAX_KEY: usize = 128;
+pub const MAX_DESCRIPTION: usize = 2000;
+pub const MAX_VALUE: usize = 32_000;
 
 /// 저장 전에 확인하고 다듬는다: 이름은 앞뒤 공백을 빼고 겹치지 않게, 범위는 최소 ≤ 최대, 폭은 0보다 크게,
 /// 수가 아닌 종류는 범위·폭을 지운다, AI가 쓸 수 있으면 읽기도 켠다(지금 값을 알아야 바꿀 수 있음 — 게임과 같음)
@@ -79,10 +79,10 @@ pub fn normalize(defs: Vec<VarDef>) -> Result<Vec<VarDef>> {
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// 한 응답에서 받는 변경 수 (게임과 같은 생각: 한 번에 조금씩)
-pub const MAX_CHANGES: usize = 5;
+/// 한 응답에서 받는 변경 수
+pub const MAX_CHANGES: usize = 20;
 /// 한 응답에서 읽는 <updateVar> 태그 수
-const MAX_TAGS: usize = 3;
+const MAX_TAGS: usize = 10;
 
 /// 메시지에 남기는 바뀐 몫 (meta.varChanges, 스와이프마다). from이 None이면 그 전에는 값이 없었다
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -127,6 +127,18 @@ fn typed(d: &VarDef, raw: Option<&str>) -> Value {
         },
         VarKind::String => Value::String(raw.to_string()),
     }
+}
+
+/// 이야기 시각 예약 변수 (ADR-034 ⓑ): 캐릭터 변수 정의에 이 이름이 있으면 폰 ↔ 대화 연결의 두 쪽 시각
+pub const CLOCK_KEY: &str = "datetime";
+
+/// 이야기 시각 "YYYY-MM-DD HH:MM" — `datetime` 정의가 있고 값이 그 꼴일 때만
+pub fn story_clock(defs: &[VarDef], vars: &Map<String, Value>) -> Option<String> {
+    let d = defs.iter().find(|d| d.key == CLOCK_KEY)?;
+    let v = value_of(vars, d)?;
+    chrono::NaiveDateTime::parse_from_str(v.trim(), "%Y-%m-%d %H:%M")
+        .ok()
+        .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
 }
 
 /// AI에게 보이는 변수(읽기 허용)가 있나
@@ -312,6 +324,66 @@ pub async fn branch_vars(db: &sqlx::SqlitePool, source_id: &str, new_id: &str, a
     .await
 }
 
+/// 트리거 조건 (5-O-5): 둘 다 수면 수로, 아니면 글로(= · != 만)
+fn trigger_holds(op: &str, cur: &str, value: &str) -> bool {
+    let (c, v) = (cur.trim(), value.trim());
+    match (c.parse::<f64>(), v.parse::<f64>()) {
+        (Ok(a), Ok(b)) => match op {
+            "<" => a < b,
+            ">" => a > b,
+            "<=" => a <= b,
+            ">=" => a >= b,
+            "!=" => a != b,
+            _ => a == b,
+        },
+        _ => match op {
+            "!=" => !c.eq_ignore_ascii_case(v),
+            "=" => c.eq_ignore_ascii_case(v),
+            _ => false,
+        },
+    }
+}
+
+/// 지금 조건이 맞는 트리거 (변수 키, 트리거). 값은 대화 값, 없으면 정의의 처음 값. 값이 아예 없으면 평가하지 않는다
+pub fn triggered<'a>(defs: &'a [VarDef], vars: &Map<String, Value>) -> Vec<(&'a str, &'a crate::models::conversation::VarTrigger)> {
+    let mut out = vec![];
+    for d in defs {
+        let cur = vars.get(&d.key).map(as_text).or_else(|| d.default_value.clone());
+        let Some(cur) = cur else { continue };
+        for t in &d.triggers {
+            if !t.text.trim().is_empty() && trigger_holds(&t.op, &cur, &t.value) {
+                out.push((d.key.as_str(), t));
+            }
+        }
+    }
+    out
+}
+
+/// 맞은 트리거의 글을 넣는다 (`/inject`와 같은 자리: 앞·뒤는 앱 규칙, chat은 기록 뒤에서 depth번째 앞에 출처 `var_trigger`)
+pub fn apply_triggers(ctx: &mut crate::models::ai_service::ChatContext, defs: &[VarDef], vars: &Map<String, Value>) {
+    let char_name = ctx.char_name.clone().unwrap_or_default();
+    let user_name = ctx.user_name.clone().unwrap_or_default();
+    for (key, t) in triggered(defs, vars) {
+        let text = t.text.trim().replace("{{char}}", &char_name).replace("{{user}}", &user_name);
+        match t.position.as_str() {
+            "before" => ctx.system_rules.insert(0, text),
+            "chat" => {
+                let at = ctx.history.len().saturating_sub(t.depth as usize);
+                ctx.history.insert(
+                    at,
+                    crate::models::ai_service::HistoryItem {
+                        images: vec![],
+                        role: "system".into(),
+                        content: text,
+                        source: Some(crate::models::ai_service::PromptSource::named("var_trigger", key)),
+                    },
+                );
+            }
+            _ => ctx.system_rules.push(text),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,6 +399,7 @@ mod tests {
             max_step: None,
             ai_read: false,
             ai_write: false,
+            triggers: vec![],
         }
     }
 
@@ -498,6 +571,50 @@ mod tests {
         assert!(
             prompt_rule(&[def("x")], &vars, &Default::default()).is_none(),
             "보이는 변수가 없으면 규칙도 없음"
+        );
+    }
+
+    /// 5-O-5: 변수 트리거 조건·주입
+    #[test]
+    fn triggers_fire_while_condition_holds() {
+        use crate::models::conversation::VarTrigger;
+        let t = |op: &str, value: &str, text: &str, position: &str, depth: u32| VarTrigger {
+            op: op.into(),
+            value: value.into(),
+            text: text.into(),
+            position: position.into(),
+            depth,
+        };
+        let mut hp = hp_def();
+        hp.default_value = Some("100".into());
+        hp.triggers = vec![t("<", "20", "{{char}} is badly hurt.", "chat", 0), t(">=", "100", "Full health.", "after", 0)];
+        let mut mood = def("mood");
+        mood.triggers = vec![t("=", "angry", "{{char}} is angry at {{user}}.", "before", 0), t(">", "x", "never", "after", 0)];
+        let defs = vec![hp, mood];
+
+        // 값이 없으면 처음 값(100): Full health만
+        let keys: Vec<&str> = triggered(&defs, &Map::new()).iter().map(|(_, t)| t.text.as_str()).collect();
+        assert_eq!(keys, ["Full health."]);
+
+        let vars: Map<String, Value> = serde_json::from_value(serde_json::json!({ "hp": 12, "mood": "Angry" })).unwrap();
+        let mut ctx = crate::models::ai_service::ChatContext {
+            char_name: Some("Aria".into()),
+            user_name: Some("Min".into()),
+            system_rules: vec!["rule".into()],
+            ..Default::default()
+        };
+        ctx.history.push(crate::models::ai_service::HistoryItem {
+            images: vec![],
+            role: "user".into(),
+            content: "hi".into(),
+            source: None,
+        });
+        apply_triggers(&mut ctx, &defs, &vars);
+        assert_eq!(ctx.system_rules, ["Aria is angry at Min.", "rule"]);
+        let last = ctx.history.last().unwrap();
+        assert_eq!(
+            (last.content.as_str(), last.source.as_ref().unwrap().name.as_deref()),
+            ("Aria is badly hurt.", Some("hp"))
         );
     }
 }

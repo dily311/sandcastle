@@ -19,10 +19,10 @@ use crate::error::{AppError, Result};
 
 pub const PERMISSION: &str = "ai";
 /// system + prompt 합쳐서
-pub const MAX_INPUT_CHARS: usize = 20_000;
+pub const MAX_INPUT_CHARS: usize = 100_000;
 pub const DEFAULT_MAX_TOKENS: u32 = 500;
-pub const MAX_OUTPUT_TOKENS: u32 = 2_000;
-pub const MAX_PER_MINUTE: usize = 10;
+pub const MAX_OUTPUT_TOKENS: u32 = 16_384;
+pub const MAX_PER_MINUTE: usize = 60;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AiCall {

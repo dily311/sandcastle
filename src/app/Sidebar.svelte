@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { displayKeys, shortcuts } from "./shortcuts.svelte";
 	import { lastAt } from "$features/character/library.svelte";
 	import { _ } from "svelte-i18n";
 	import { BookOpen, Check, ChevronsUpDown, Copy, Download, ArrowUpDown, ChevronDown, Ellipsis, Gamepad2, GitBranch, House, Pencil, Pin, PinOff, Plus, Search, Settings, Smartphone, Trash2, UserCog, Users, Images, ListFilter, X } from "@lucide/svelte";
@@ -9,7 +10,7 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { relative } from "$shared/time";
 	import { library, type Conversation } from "$features/character/library.svelte";
-	import { CONV_SORT_KEYS, CONV_SORT_LABEL, compareConversations, isConvSortBy, type ConvSortBy } from "$features/character/convSort";
+	import { CONV_SORT_KEYS, CONV_SORT_LABEL, sortConversations, isConvSortBy, type ConvSortBy } from "$features/character/convSort";
 	import { convActions } from "$features/character/actions";
 	import { branchOf } from "$features/character/branches";
 	import { nav, type Page } from "./nav.svelte";
@@ -27,6 +28,11 @@
 		{ page: "images", label: $_("nav.images"), icon: Images },
 	]);
 	const items = $derived(allItems.filter((i) => !i.plugin || plugins.on(i.plugin)));
+	/** 메뉴에도 단축키를 (5-C-1-2, 같은 동작 목록) */
+	function keyHint(actionId: string, label: string): string {
+		const k = shortcuts.keysOf(actionId)[0];
+		return k ? `${label} (${displayKeys(k).join("+")})` : label;
+	}
 
 	$effect(() => {
 		if (!library.loaded) void library.load();
@@ -164,8 +170,8 @@
 			return true;
 		}),
 	);
-	const cmp = (a: Conversation, b: Conversation) => compareConversations(a, b, sortBy, desc);
-	const pinned = $derived(base.filter((c) => c.pinned).sort(cmp));
+	const sorted = (list: Conversation[]) => sortConversations(list, sortBy, desc);
+	const pinned = $derived(sorted(base.filter((c) => c.pinned)));
 	const unpinned = $derived(base.filter((c) => !c.pinned));
 	/** 이 대화에서 갈라져 나온 대화 수 (고정된 것 포함) */
 	const forkCount = $derived.by(() => {
@@ -189,9 +195,9 @@
 		return m;
 	});
 	const roots = $derived.by(() => {
-		if (subGroup !== "forked") return [...unpinned].sort(cmp);
+		if (subGroup !== "forked") return sorted(unpinned);
 		const inTree = new Set([...kids.values()].flat().map((c) => c.id));
-		return unpinned.filter((c) => !inTree.has(c.id)).sort(cmp);
+		return sorted(unpinned.filter((c) => !inTree.has(c.id)));
 	});
 	const rootsShown = $derived(roots.slice(0, shown));
 	/** 그룹화: 묶음마다 따로 몇 개를 보이는지 (없으면 shown) */
@@ -331,10 +337,13 @@
 	}
 
 	// ---- 대화 동작 메뉴 (… 버튼 / 오른쪽 클릭) ----
-	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[] } | null>(null);
+	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; convId?: string } | null>(null);
+	/** 메뉴가 열려 있는 대화 (… 단추의 aria-expanded) */
+	const menuFor = $derived(menu?.convId ?? null);
 	function convMenu(c: Conversation, at: { x: number; y: number; align?: "start" | "end" }) {
 		menu = {
 			at,
+			convId: c.id,
 			items: [
 				{
 					label: $_("settings.chrome.rename"),
@@ -429,7 +438,7 @@
 		{#if showForks && (forks || branchOf(c))}
 			<span class="fork" title={forks ? $_("settings.chrome.forksCountTitle", { values: { count: forks } }) : $_("settings.chrome.forkedFromTitle")}><GitBranch />{#if forks}{forks}{/if}</span>
 		{/if}
-		<button class="more" aria-label={$_("settings.chrome.convMenuAria", { values: { title: c.title } })} title={$_("settings.chrome.menuTitle")} onclick={(e) => openMenu(e, c)}><Ellipsis /></button>
+		<button class="more" aria-label={$_("settings.chrome.convMenuAria", { values: { title: c.title } })} title={$_("settings.chrome.menuTitle")} aria-haspopup="menu" aria-expanded={menuFor === c.id} onclick={(e) => openMenu(e, c)}><Ellipsis /></button>
 	</li>
 	{#if sub.length && !folded.has(c.id)}
 		{#each sub as k (k.id)}{@render row(k, depth + 1)}{/each}
@@ -439,7 +448,7 @@
 <aside class="sidebar sc-sidebar" aria-label={$_("settings.chrome.appMenuAria")} style:--sidebar-width="{layout.sidebarWidth}px">
 	<nav aria-label={$_("settings.chrome.navAria")}>
 		{#each items as it (it.page)}
-			<button class="item" class:on={cur.page === it.page} aria-current={cur.page === it.page ? "page" : undefined} onclick={() => nav.go({ page: it.page } as never)}>
+			<button class="item" class:on={cur.page === it.page} aria-current={cur.page === it.page ? "page" : undefined} title={keyHint(`nav.${it.page}`, it.label)} aria-keyshortcuts={shortcuts.keysOf(`nav.${it.page}`)[0]?.replace("Mod", "Control")} onclick={() => nav.go({ page: it.page } as never)}>
 				<it.icon />{it.label}
 			</button>
 		{/each}
@@ -459,7 +468,7 @@
 		<!-- 필터·새 대화 단추: 묶음 없이 보면 "최근 대화" 머리글 옆, 그룹화하면 첫 묶음 머리글 옆 -->
 		{#snippet tools()}
 			<IconButton label={$_("sidebar.searchChats")} size="sm" active={searchOpen || !!convQuery} onclick={() => ((searchOpen = !searchOpen), !searchOpen && (convQuery = ""))}><Search /></IconButton>
-			<IconButton label={$_("sidebar.viewOptions")} size="sm" active={viewOpen || customized} onclick={viewMenu}><ListFilter /></IconButton>
+			<IconButton label={$_("sidebar.viewOptions")} size="sm" onclick={viewMenu}><ListFilter /></IconButton>
 			<IconButton label={$_("sidebar.newChat")} size="sm" onclick={newConversation}><Plus /></IconButton>
 		{/snippet}
 		{#if searchOpen || convQuery}
@@ -928,7 +937,10 @@
 		position: absolute;
 		top: 3px;
 		right: 4px;
-		display: none;
+		/* 숨길 때도 display는 두고 투명하게: 숨긴 요소는 포커스를 받지 못해 메뉴를 닫을 때 돌아올 수 없다 (5-C-3-4) */
+		display: grid;
+		opacity: 0;
+		pointer-events: none;
 		place-items: center;
 		width: 24px;
 		height: 24px;
@@ -948,8 +960,10 @@
 		color: var(--text);
 	}
 	.row:hover .more,
-	.row:focus-within .more {
-		display: grid;
+	.row:focus-within .more,
+	.more[aria-expanded="true"] {
+		opacity: 1;
+		pointer-events: auto;
 	}
 	.row:hover .fork,
 	.row:focus-within .fork {

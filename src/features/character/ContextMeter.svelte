@@ -1,22 +1,33 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
-	// 컨텍스트 사용량 막대: 시스템(규칙·캐릭터·월드인포·노트) / 대화 기록 / 응답 몫 / 남은 칸 + 예상 비용
+	// 컨텍스트 사용량 막대: 시스템(규칙·캐릭터·월드인포·노트) / 대화 기록 / 응답 몫 / 남은 칸 + 예상 비용·캐싱 상태
 	import type { ContextUsage, ModelPriceInfo } from "$ipc/bindings";
+	import { evaluateContextCache } from "./contextCache";
 
 	let {
 		usage,
 		basis = "current",
 		model = null,
+		apiFormat = null,
+		baseUrl = null,
 		price = undefined,
 		draftTokens = 0,
+		onopenhit,
+		onopennode,
 	}: {
 		usage: ContextUsage | null;
 		basis?: "current" | "last";
 		model?: string | null;
+		apiFormat?: string | null;
+		baseUrl?: string | null;
 		/** undefined = 조회 전/생략, null = 단가 없음 */
 		price?: ModelPriceInfo | null;
 		/** 입력칸에 작성 중인 글의 추정 토큰 */
 		draftTokens?: number;
+		/** 회상한 대화로 가기 (3-C-5-2). 없으면 이름만 */
+		onopenhit?: (conversationId: string, messageId: string) => void;
+		/** 회상한 기억 그래프 노드로 점프 (5-P-10) */
+		onopennode?: (nodeId: string) => void;
 	} = $props();
 
 	const n = (v: number) => v.toLocaleString();
@@ -39,6 +50,7 @@
 		cancelled: $_("contextMeter.recall.cancelled"),
 		error: $_("contextMeter.recall.error"),
 		regenerate: $_("contextMeter.recall.regenerate"),
+		ineligible: $_("contextMeter.recall.ineligible"),
 	});
 	const pct = (v: number) => (usage && usage.limit ? `${Math.min(100, (v / usage.limit) * 100)}%` : "0%");
 	const total = $derived(usage?.used != null ? usage.used + usage.reserved : 0);
@@ -52,7 +64,74 @@
 	const inputCost = $derived(price ? (inputTokens * inputRate) / 1_000_000 : 0);
 	const maxOutputCost = $derived(price ? (outputTokens * outputRate) / 1_000_000 : 0);
 	const maxTotalCost = $derived(inputCost + maxOutputCost);
+
+	// 캐시 수명이 지나면 초록 → 빨강으로 바뀌게 시계를 돌린다 (캐시를 쓴 응답이 있을 때만)
+	let now = $state(Date.now());
+	$effect(() => {
+		if (!usage?.cache?.lastResponseAt || !usage.cache.lastCachedTokens) return;
+		now = Date.now();
+		const id = setInterval(() => (now = Date.now()), 30_000);
+		return () => clearInterval(id);
+	});
+	const cacheInfo = $derived(
+		evaluateContextCache({
+			usage,
+			model,
+			apiFormat,
+			baseUrl,
+			t: $_,
+			now,
+		}),
+	);
+
+	let btnEl = $state<HTMLButtonElement | null>(null);
+	let hovering = $state(false);
+	let focused = $state(false);
+	let pinned = $state(false);
+	const tipOpen = $derived(hovering || focused || pinned);
+	let tipStyle = $state({ left: 8, width: 260, top: null as number | null, bottom: null as number | null });
+
+	function portal(node: HTMLElement) {
+		document.body.appendChild(node);
+		return { destroy: () => node.remove() };
+	}
+
+	function placeTip() {
+		if (!btnEl || typeof window === "undefined") return;
+		const r = btnEl.getBoundingClientRect();
+		const margin = 8;
+		const width = Math.min(280, Math.max(180, window.innerWidth - margin * 2));
+		const center = r.left + r.width / 2 - width / 2;
+		const left = Math.max(margin, Math.min(center, window.innerWidth - width - margin));
+		if (r.top >= 150) {
+			tipStyle = { left, width, top: null, bottom: window.innerHeight - r.top + 8 };
+		} else {
+			tipStyle = { left, width, top: r.bottom + 8, bottom: null };
+		}
+	}
+
+	$effect(() => {
+		if (!tipOpen) return;
+		void cacheInfo;
+		placeTip();
+	});
+
+	const tipId = $props.id();
 </script>
+
+<svelte:window
+	onresize={() => tipOpen && placeTip()}
+	onscrollcapture={() => tipOpen && placeTip()}
+	onpointerdown={(e) => {
+		if (pinned && btnEl && !btnEl.contains(e.target as Node)) pinned = false;
+	}}
+	onkeydown={(e) => {
+		if (e.key === "Escape" && (pinned || focused)) {
+			pinned = false;
+			focused = false;
+		}
+	}}
+/>
 
 <div class="meter" aria-label={$_("contextMeter.aria")}>
 	{#if !usage}
@@ -81,10 +160,42 @@
 		{#if usage.summary}
 			<p class="faint small plugins">{$_("contextMeter.summaryLine", { values: { tokens: n(usage.summary.tokens) } })} <small>{$_("contextMeter.summaryCovered", { values: { count: usage.summary.coveredCount } })}</small></p>
 		{/if}
+		{#if usage.memoryGraphRecall}
+			<!-- 기억 그래프 동적 회상 (5-P-3) -->
+			{#if usage.memoryGraphRecall.status === "used"}
+				<p class="faint small plugins">
+					{$_("contextMeter.memoryGraphRecalledLabel")}
+					{#each usage.memoryGraphRecall.hits as h, i (h.nodeId)}
+						{#if i > 0}·{/if}
+						{#if onopennode}
+							<button type="button" class="hit" title={h.content} onclick={() => onopennode(h.nodeId)}>
+								{h.content.length > 24 ? `${h.content.slice(0, 24)}…` : h.content}
+							</button>
+						{:else}
+							<span title={h.content}>{h.content.length > 24 ? `${h.content.slice(0, 24)}…` : h.content}</span>
+						{/if}
+						{#if h.via === "1hop"}<small>(1-hop)</small>{/if}
+					{/each}
+					<small>({basis === "last" ? $_("contextMeter.inChat") : $_("contextMeter.lastReply")} · {$_("contextMeter.totalTokens", { values: { count: n(usage.memoryGraphRecall.tokens) } })})</small>
+				</p>
+			{:else}
+				<p class="faint small plugins">{$_("contextMeter.memoryGraphSkipped", { values: { reason: RECALL_REASON[usage.memoryGraphRecall.reason ?? ""] ?? usage.memoryGraphRecall.reason ?? "" } })}{#if basis === "current"} <small>({$_("contextMeter.lastReply")})</small>{/if}</p>
+			{/if}
+		{/if}
 		{#if usage.memoryRecall}
 			<!-- 자동 회상 (3-C-5): 지난 대화에서 가져온 글 -->
 			{#if usage.memoryRecall.status === "used"}
-				<p class="faint small plugins">{$_("contextMeter.memoryRecalled", { values: { items: usage.memoryRecall.hits.map((h) => `${h.conversationTitle || $_("contextMeter.untitled")} ${n(h.tokens)}`).join(" · ") } })} <small>({basis === "last" ? $_("contextMeter.inChat") : $_("contextMeter.lastReply")} · {$_("contextMeter.totalTokens", { values: { count: n(usage.memoryRecall.tokens) } })})</small></p>
+				<p class="faint small plugins">
+					{$_("contextMeter.memoryRecalledLabel")}
+					{#each usage.memoryRecall.hits as h, i (h.conversationId + h.firstMessageId)}
+						{#if i > 0}·{/if}
+						{#if onopenhit}
+							<button type="button" class="hit" title={$_("contextMeter.openRecalledAria")} onclick={() => onopenhit(h.conversationId, h.firstMessageId)}>{h.conversationTitle || $_("contextMeter.untitled")}</button>
+						{:else}{h.conversationTitle || $_("contextMeter.untitled")}{/if}
+						{n(h.tokens)}
+					{/each}
+					<small>({basis === "last" ? $_("contextMeter.inChat") : $_("contextMeter.lastReply")} · {$_("contextMeter.totalTokens", { values: { count: n(usage.memoryRecall.tokens) } })})</small>
+				</p>
 			{:else}
 				<p class="faint small plugins">{$_("contextMeter.memorySkipped", { values: { reason: RECALL_REASON[usage.memoryRecall.reason ?? ""] ?? usage.memoryRecall.reason ?? "" } })}{#if basis === "current"} <small>({$_("contextMeter.lastReply")})</small>{/if}</p>
 			{/if}
@@ -96,31 +207,91 @@
 		{/if}
 	{/if}
 	<p class="faint small">{basis === "last" ? $_("contextMeter.basisLast") : $_("contextMeter.basisCurrent")}{usage?.presetName ? $_("contextMeter.presetSuffix", { values: { name: usage.presetName } }) : ""}</p>
-	{#if basis === "current" && usage?.used != null && model}
+	{#if usage}
 		<div class="cost" aria-label={$_("contextMeter.costAria")}>
-			{#if price}
-				<div class="cost-head">
-					<span>{$_("contextMeter.costAria")} <small>{$_("contextMeter.costPerRun")}</small></span>
+			<div class="cost-head">
+				<span class="cost-title">
+					<span>{$_("contextMeter.costAria")}{#if usage.used != null && model && price} <small>{$_("contextMeter.costPerRun")}</small>{/if}</span>
+					<button
+						type="button"
+						class="cache-btn"
+						data-state={cacheInfo.state}
+						aria-label={`${$_("contextMeter.cacheAria")}: ${cacheInfo.title}`}
+						aria-describedby={tipOpen ? tipId : undefined}
+						aria-expanded={tipOpen}
+						bind:this={btnEl}
+						onmouseenter={() => {
+							hovering = true;
+							placeTip();
+						}}
+						onmouseleave={() => (hovering = false)}
+						onfocus={() => {
+							focused = true;
+							placeTip();
+						}}
+						onblur={() => (focused = false)}
+						onclick={() => {
+							pinned = !pinned;
+							if (pinned) placeTip();
+						}}
+					>
+						<span class="cache-dot" aria-hidden="true"></span>
+					</button>
+				</span>
+				{#if usage.used == null}
+					<span class="faint small">—</span>
+				{:else if !model}
+					<span class="faint small">{$_("contextMeter.noModel")}</span>
+				{:else if price}
 					<b>
 						{fmtUsd(inputCost)}{#if outputTokens > 0 && outputRate > 0} ~ {fmtUsd(maxTotalCost)}{/if}
 					</b>
-				</div>
-				<p class="faint small">
-					{$_("contextMeter.costInput", { values: { tokens: n(inputTokens), cost: fmtUsd(inputCost) } })}{#if outputTokens > 0 && outputRate > 0}{$_("contextMeter.costOutput", { values: { tokens: n(outputTokens), cost: fmtUsd(maxOutputCost) } })}{/if}
-				</p>
-				<p class="faint small">
-					{model} · ${inputRate}/${outputRate} / 1M{price.builtin ? $_("contextMeter.priceBuiltin") : $_("contextMeter.priceCustom")}
-				</p>
-			{:else if price === null}
-				<div class="cost-head">
-					<span>{$_("contextMeter.costAria")}</span>
+				{:else if price === null}
 					<span class="faint small">{$_("contextMeter.noPrice")}</span>
-				</div>
-				<p class="faint small">{$_("contextMeter.noPriceDesc", { values: { model } })}</p>
+				{:else}
+					<span class="faint small">…</span>
+				{/if}
+			</div>
+			{#if usage.used != null && model}
+				{#if price}
+					<p class="faint small">
+						{$_("contextMeter.costInput", { values: { tokens: n(inputTokens), cost: fmtUsd(inputCost) } })}{#if outputTokens > 0 && outputRate > 0}{$_("contextMeter.costOutput", { values: { tokens: n(outputTokens), cost: fmtUsd(maxOutputCost) } })}{/if}
+					</p>
+					<p class="faint small">
+						{model} · ${inputRate}/${outputRate} / 1M{price.builtin ? $_("contextMeter.priceBuiltin") : $_("contextMeter.priceCustom")}
+					</p>
+				{:else if price === null}
+					<p class="faint small">{$_("contextMeter.noPriceDesc", { values: { model } })}</p>
+				{/if}
 			{/if}
 		</div>
 	{/if}
 </div>
+
+{#if tipOpen}
+	<div
+		use:portal
+		id={tipId}
+		role="tooltip"
+		class="cache-tip"
+		data-state={cacheInfo.state}
+		style:left="{tipStyle.left}px"
+		style:width="{tipStyle.width}px"
+		style:top={tipStyle.top != null ? `${tipStyle.top}px` : undefined}
+		style:bottom={tipStyle.bottom != null ? `${tipStyle.bottom}px` : undefined}
+	>
+		<div class="cache-tip-head">
+			<span class="cache-dot" data-state={cacheInfo.state} aria-hidden="true"></span>
+			<b>{cacheInfo.title}</b>
+			{#if cacheInfo.kind}<span class="cache-kind">{cacheInfo.kind}</span>{/if}
+		</div>
+		<ul class="cache-tip-list">
+			{#each cacheInfo.reasons as reason, i (i)}
+				<li>{reason}</li>
+			{/each}
+		</ul>
+	</div>
+{/if}
 
 <style>
 	.meter {
@@ -216,15 +387,107 @@
 	}
 	.cost-head {
 		display: flex;
-		align-items: baseline;
+		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-2);
 		font-size: var(--text-xs);
 		color: var(--text-muted);
 	}
+	.cost-title {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+	}
 	.cost-head b {
 		font-size: var(--text-sm);
 		color: var(--text);
 		font-variant-numeric: tabular-nums;
+	}
+	.cache-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 18px;
+		height: 18px;
+		padding: 0;
+		border: none;
+		border-radius: 999px;
+		background: transparent;
+		cursor: help;
+		flex-shrink: 0;
+	}
+	.cache-btn:hover,
+	.cache-btn:focus-visible {
+		background: var(--surface-hover);
+		outline: none;
+	}
+	.cache-btn:focus-visible {
+		box-shadow: 0 0 0 2px var(--accent);
+	}
+	.cache-dot {
+		width: 9px;
+		height: 9px;
+		border-radius: 999px;
+		background: var(--text-faint, #8b8f99);
+		box-shadow: 0 0 0 2px color-mix(in oklab, var(--text-faint, #8b8f99) 24%, transparent);
+		transition: background 150ms ease, box-shadow 150ms ease;
+	}
+	.cache-btn[data-state="active"] .cache-dot,
+	.cache-dot[data-state="active"] {
+		background: var(--success, #22c55e);
+		box-shadow: 0 0 0 2px color-mix(in oklab, var(--success, #22c55e) 28%, transparent);
+	}
+	.cache-btn[data-state="broken"] .cache-dot,
+	.cache-dot[data-state="broken"] {
+		background: var(--danger, #ef4444);
+		box-shadow: 0 0 0 2px color-mix(in oklab, var(--danger, #ef4444) 28%, transparent);
+	}
+	.cache-tip {
+		position: fixed;
+		z-index: 1200;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		color: var(--text);
+		box-shadow: var(--shadow-lg);
+		font-size: var(--text-xs);
+		line-height: 1.45;
+		pointer-events: none;
+	}
+	.cache-tip-head {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.cache-tip-head b {
+		font-size: var(--text-xs);
+		font-weight: 600;
+	}
+	.cache-kind {
+		margin-left: auto;
+		font-size: var(--text-xs);
+		color: var(--text-faint);
+	}
+	.cache-tip-list {
+		margin: 0;
+		padding-left: 14px;
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+		color: var(--text-muted);
+	}
+	.hit {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--accent-text);
+		font: inherit;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 </style>

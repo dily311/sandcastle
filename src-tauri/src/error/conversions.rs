@@ -47,9 +47,3 @@ impl From<tauri::Error> for AppError {
         Self::Window { message: e.to_string() }
     }
 }
-
-impl From<notify::Error> for AppError {
-    fn from(e: notify::Error) -> Self {
-        Self::Window { message: e.to_string() }
-    }
-}

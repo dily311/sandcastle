@@ -49,9 +49,6 @@
 			[...worldInfoIds].sort().join() !== [...p0.worldInfoIds].sort().join();
 	});
 
-	function toggleBook(id: string) {
-		worldInfoIds = worldInfoIds.includes(id) ? worldInfoIds.filter((b) => b !== id) : [...worldInfoIds, id];
-	}
 	function reset() {
 		name = p0.name;
 		alias = p0.alias ?? "";
@@ -97,10 +94,8 @@
 			<span class="cam"><Camera /></span>
 		</button>
 		<div class="ident">
-			<h1>{alias.trim() || name || $_("persona.unnamed")}</h1>
-			<p class="faint">
-				{$_("persona.roleLabel")}{#if alias.trim() && name} · {name}{/if}{#if tags.length} · {tags.slice(0, 4).join(" · ")}{/if}
-			</p>
+			<h1>{name || $_("persona.unnamed")}</h1>
+			<p class="faint">{alias || ""}</p>
 		</div>
 		<div class="cta">
 			{#if isDefault}
@@ -136,11 +131,7 @@
 			<ColorPicker bind:value={color} />
 		</Field>
 		<Field label={$_("persona.wiField")} hint={$_("persona.wiHint")}>
-			{#if books.length}
-				<BookPicker label={$_("persona.wiPickerAria")} value={worldInfoIds ?? []} onchange={(ids) => (worldInfoIds = ids)} />
-			{:else}
-				<p class="faint small">{$_("persona.noWiBooks")}</p>
-			{/if}
+			<BookPicker label={$_("persona.wiPickerAria")} value={worldInfoIds ?? []} onchange={(ids) => (worldInfoIds = ids)} />
 		</Field>
 	</div>
 

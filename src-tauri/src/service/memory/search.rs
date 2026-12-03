@@ -142,7 +142,7 @@ pub async fn scan(pool: &SqlitePool, key: &str, allowed: &HashSet<String>, exclu
     loop {
         let rows: Vec<ChunkRow> = sqlx::query_as(
             "SELECT c.id, c.conversation_id, c.first_message_id, c.last_message_id, c.text_hash, v.dim, v.vector
-             FROM chunks c JOIN vectors v ON v.model_key = c.model_key AND v.text_hash = c.text_hash
+             FROM chunks c JOIN vectors v ON v.model_key = c.model_key AND v.role = 'doc' AND v.text_hash = c.text_hash
              WHERE c.model_key = ? AND c.id > ? ORDER BY c.id LIMIT ?",
         )
         .bind(key)

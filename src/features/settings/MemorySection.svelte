@@ -1,53 +1,75 @@
 <script lang="ts">
-	// 메모리 검색 (3-C, ADR-015): 임베딩 설정, 색인, 정리, 뜻으로 찾기
+	// 통합 메모리 설정 (Q1-A): 기억 그래프(5-P) · 대화 요약(3-D) · 메모리 검색(3-C)을 한 탭으로 모아
+	// 공용 임베딩 공급자를 한 곳에서만 설정하고, 켜진 메모리 플러그인만 하위 탭/구역으로 표시한다.
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import type { MemoryStatus, SearchHit } from "$ipc/bindings";
-	import { Button, Input, Select, Switch } from "$shared/ui";
+	import type { EmbeddingThresholds, MemoryStatus, SearchHit } from "$ipc/bindings";
+	import { Button, Input, Segmented, Select, Switch } from "$shared/ui";
 	import Section from "./Section.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 	import MemoryIndex from "$features/memory/MemoryIndex.svelte";
 	import MemorySearch from "$features/memory/MemorySearch.svelte";
+	import ModelPicker from "$features/settings/ModelPicker.svelte";
+	import PromptSlotEditor from "./PromptSlotEditor.svelte";
+	import EmbeddingConfigGroup from "./EmbeddingConfigGroup.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { nav } from "$app/nav.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
-	import { apiOptions, current, ensureLoaded, orNull, save } from "./pluginSettingForm.svelte";
+	import { apiOptions, chatApiOptions, current, ensureLoaded, orNull, save } from "./pluginSettingForm.svelte";
 	import { library } from "$features/character/library.svelte";
-	import { embeddingModelInfo, embeddingModelsFor } from "./providers";
-	import Slider from "$/shared/ui/Slider.svelte";
+	import { appSetting } from "$shared/stores/appSetting.svelte";
+	import { plugins } from "$shared/stores/plugins.svelte";
+
+	type SubTab = "graph" | "summary" | "search";
+	let { initialSub }: { initialSub?: string } = $props();
+
+	const hasGraph = $derived(plugins.on("memory_graph"));
+	const hasSummary = $derived(plugins.on("summary"));
+	const hasSearch = $derived(plugins.on("memory"));
+	const usesEmbedding = $derived(hasGraph || hasSearch);
+
+	const subOptions = $derived<{ value: SubTab; label: string }[]>([
+		...(hasGraph ? [{ value: "graph" as const, label: $_("settings.tabs.memoryGraph") }] : []),
+		...(hasSummary ? [{ value: "summary" as const, label: $_("settings.tabs.summary") }] : []),
+		...(hasSearch ? [{ value: "search" as const, label: $_("settings.tabs.memory") }] : []),
+	]);
+
+	let selectedSub = $state<SubTab | null>(null);
+	$effect(() => {
+		if (initialSub === "graph" || initialSub === "summary" || initialSub === "search") {
+			selectedSub = initialSub;
+		}
+	});
+	const activeSub = $derived<SubTab | null>(
+		selectedSub && subOptions.some((o) => o.value === selectedSub) ? selectedSub : (subOptions[0]?.value ?? null),
+	);
 
 	onMount(() => {
 		ensureLoaded();
-		void refresh();
+		if (!appSetting.value) void appSetting.load();
+		if (hasSearch) void refresh();
 	});
+
 	const cur = $derived(current());
-	// 임베딩 모델 추천: 고른 임베딩 API의 공급자에 맞는 내장 목록 (직접 입력도 됨)
-	const embedProfile = $derived(library.apis.find((a) => a.id === cur?.memory.apiProfileId));
-	const embedChoices = $derived(embeddingModelsFor(embedProfile?.provider));
-	const embedInfo = $derived(embeddingModelInfo(cur?.memory.model ?? ""));
-	const nf = (n: number) => n.toLocaleString();
-	/** 고른 모델에 대해 앱이 아는 것 (기본 차원 · 최대 입력 · 가격) */
-	const embedFacts = $derived(
-		embedInfo
-			? [
-					embedInfo.dimensions ? $_("settings.more.embedDefaultDim", { values: { dim: nf(embedInfo.dimensions) } }) : "",
-					embedInfo.maxInputTokens ? $_("settings.more.embedMaxInput", { values: { tokens: nf(embedInfo.maxInputTokens) } }) : "",
-					embedInfo.price != null ? $_("settings.more.embedPrice", { values: { price: embedInfo.price } }) : "",
-				]
-					.filter(Boolean)
-					.join(" · ")
-			: "",
-	);
-	/** 상한 슬라이더를 끄는 동안의 값 (놓으면 저장) */
+	const mg = $derived(cur?.memoryGraph ?? null);
+	const effectiveMgProfile = $derived(library.apis.find((a) => a.id === (mg?.apiProfileId || appSetting.value?.selectedApiProfile)));
+
+	// ---- 메모리 검색 상태 ----
 	let capDraft = $state<number | null>(null);
 	let status = $state<MemoryStatus | null>(null);
 	const src = { source: "memory" };
+	const mgSrc = { source: "memory_graph" };
+	let rebuilding = $state(false);
 
 	async function refresh() {
 		status = await call(commands.getMemoryStatus(), { ...src, silent: true }).catch(() => null);
 	}
+	$effect(() => {
+		if (activeSub === "search" && !status) void refresh();
+	});
+
 	const SCOPES = $derived([
 		{ value: "conversation", label: $_("settings.more.memScopeConv") },
 		{ value: "character", label: $_("settings.more.memScopeChar") },
@@ -68,98 +90,241 @@
 		await refresh();
 	}
 	function open(h: SearchHit) {
-		void nav.go({ page: "character", convId: h.conversationId });
+		const charId = library.conversation(h.conversationId)?.characterId;
+		void nav.go({ page: "character", charId, convId: h.conversationId, msgId: h.firstMessageId });
+	}
+
+	// ---- 기억 그래프 상태 ----
+	function parseThreshold(raw: string, fallback: number | null): number | null {
+		if (!raw.trim()) return null;
+		const n = Number(raw);
+		if (!Number.isFinite(n)) return fallback;
+		return Math.max(0, Math.min(1, Number(n.toFixed(3))));
+	}
+	function saveThreshold(key: keyof EmbeddingThresholds, raw: string) {
+		if (!mg) return;
+		const curThresholds: EmbeddingThresholds = mg.thresholds ?? { absFloor: null, localReinforceMin: null, relatedMin: null, tombstoneBlockMin: null };
+		const next: EmbeddingThresholds = {
+			...curThresholds,
+			[key]: parseThreshold(raw, curThresholds[key]),
+		};
+		void save("memoryGraph", { thresholds: next });
+	}
+	async function rebuildIndex() {
+		if (rebuilding) return;
+		rebuilding = true;
+		try {
+			const count = await call(commands.rebuildMemoryGraphIndex(), mgSrc);
+			toasts.success($_("settings.memoryGraphSec.rebuildDone", { values: { count } }));
+		} finally {
+			rebuilding = false;
+		}
 	}
 </script>
 
-<Section title={$_("settings.memorySec.title")} lead={$_("settings.memorySec.lead")}>
+<Section title={$_("settings.memorySec.unifiedTitle")} lead={$_("settings.memorySec.unifiedLead")}>
 	{#if cur}
-		<Group title={$_("settings.memorySec.embedGroup")}>
-			<Row label={$_("settings.memorySec.embedApi")} desc={$_("settings.memorySec.embedApiDesc")}>
-				<Select value={cur.memory.apiProfileId ?? ""} options={apiOptions($_("settings.chatSec.notSelected"))} onchange={(e) => save("memory", { apiProfileId: orNull(e.currentTarget.value) })} />
-			</Row>
-			<Row label={$_("settings.memorySec.modelName")} desc={embedFacts || $_("settings.memorySec.modelPlaceholder")}>
-				<Input value={cur.memory.model} list="embed-models" placeholder={$_("settings.memorySec.modelPlaceholder")} onchange={(e) => save("memory", { model: e.currentTarget.value.trim() })} />
-				<datalist id="embed-models">
-					{#each embedChoices as m (m.modelId)}<option value={m.modelId} label={m.label}></option>{/each}
-				</datalist>
-			</Row>
-			<Row
-				label={$_("settings.memorySec.dimensions")}
-				desc={embedInfo
-					? embedInfo.adjustable
-						? `(${embedInfo.supportedDimensions ? embedInfo.supportedDimensions.map(nf).join(" · ") : ""})`
-						: ""
-					: ""}
-			>
-				<Input type="number" min="1" placeholder={embedInfo?.dimensions ? String(embedInfo.dimensions) : ""} value={cur.memory.dimensions ? String(cur.memory.dimensions) : ""} onchange={(e) => save("memory", { dimensions: e.currentTarget.value ? int(e.currentTarget.value, 1, 768) : null })} />
-			</Row>
-			<Row label={$_("settings.memorySec.tokenCap")} desc={$_("settings.memorySec.tokenCapDesc")}>
-				<div class="cap">
-					<input
-						type="range"
-						min="1000"
-						max="200000"
-						step="1000"
-						aria-label={$_("settings.memorySec.tokenCap")}
-						value={capDraft ?? cur.memory.tokenCap}
-						style:--pct="{(((capDraft ?? cur.memory.tokenCap) - 1000) / 199000) * 100}%"
-						oninput={(e) => (capDraft = Number(e.currentTarget.value))}
-						onchange={(e) => {
-							void save("memory", { tokenCap: int(e.currentTarget.value, 1000, 200000) });
-							capDraft = null;
-						}}
+		{#if usesEmbedding}
+			<Group title={$_("settings.memorySec.sharedEmbedGroup")}>
+				<EmbeddingConfigGroup idPrefix="mem" />
+			</Group>
+		{/if}
+
+		{#if subOptions.length > 1 && activeSub}
+			<div class="subbar">
+				<Segmented label={$_("settings.memorySec.subTabAria")} value={activeSub} options={subOptions} onchange={(v) => (selectedSub = v)} />
+			</div>
+		{/if}
+
+		{#if activeSub === "graph" && mg}
+			<Group title={$_("settings.memoryGraphSec.extractGroup")}>
+				<Row label={$_("settings.memoryGraphSec.api")} desc={$_("settings.memoryGraphSec.apiDesc")}>
+					<Select
+						value={mg.apiProfileId ?? ""}
+						options={chatApiOptions($_("settings.summarySec.chatApi"))}
+						onchange={(e) => save("memoryGraph", { apiProfileId: orNull(e.currentTarget.value) })}
 					/>
-					<b>{(capDraft ?? cur.memory.tokenCap).toLocaleString()}</b>
-				</div>
-			</Row>
-			<Row label={$_("settings.memorySec.prefix")} desc={$_("settings.memorySec.prefixDesc")}>
-				<div class="pair">
-					<Input value={cur.memory.docPrefix} placeholder="passage: " onchange={(e) => save("memory", { docPrefix: e.currentTarget.value })} />
-					<Input value={cur.memory.queryPrefix} placeholder="query: " onchange={(e) => save("memory", { queryPrefix: e.currentTarget.value })} />
-				</div>
-			</Row>
-		</Group>
-		<Group title={$_("settings.memorySec.indexGroup")}>
-			<Row label={$_("settings.memorySec.indexAll")} desc={$_("settings.memorySec.indexAllDesc")}>
-				<MemoryIndex onDone={refresh} />
-			</Row>
-			{#if status}
-				<Row label={$_("settings.memorySec.status")} desc={$_("settings.memorySec.statusDesc")}>
-					<span class="stat">{$_("settings.more.memStat", { values: { current: status.chunksCurrent, other: status.chunksOther, mb: mb(status.fileBytes) } })}</span>
 				</Row>
-			{/if}
-			<Row label={$_("settings.more.memCleanup")} desc={$_("settings.more.memCleanupDesc")}>
-				<div class="pair">
-					<Button size="sm" onclick={() => purge("other")}>{$_("settings.more.memPurgeOtherBtn")}</Button>
-					<Button size="sm" onclick={() => purge("orphans")}>{$_("settings.more.memPurgeOrphansBtn")}</Button>
-					<Button size="sm" variant="danger" onclick={() => purge("all")}>{$_("settings.more.memPurgeAllBtn")}</Button>
-				</div>
-			</Row>
-		</Group>
-		<Group title={$_("settings.more.memAutoRecallGroup")}>
-			<Row label={$_("settings.more.memAutoRecall")} desc={$_("settings.more.memAutoRecallDesc")} nowrap>
-				<Switch checked={cur.memory.autoRecall} label={$_("settings.more.memAutoRecall")} hideLabel onchange={(v) => save("memory", { autoRecall: v })} />
-			</Row>
-			{#if cur.memory.autoRecall}
-				<Row label={$_("settings.more.memRecallScope")} desc={$_("settings.more.memRecallScopeDesc")}>
-					<Select value={cur.memory.recallScope} options={SCOPES} onchange={(e) => save("memory", { recallScope: e.currentTarget.value })} />
+				{#if effectiveMgProfile}
+					<Row label={$_("settings.memoryGraphSec.model")} desc={$_("settings.summarySec.modelDesc")}>
+						<ModelPicker
+							profile={effectiveMgProfile}
+							value={mg.model || null}
+							onchange={(m) => save("memoryGraph", { model: m ?? "" })}
+							label={$_("settings.memoryGraphSec.model")}
+						/>
+					</Row>
+				{/if}
+				<Row label={$_("settings.memoryGraphSec.confirmTail")} desc={$_("settings.memoryGraphSec.confirmTailDesc")}>
+					<Input
+						type="number"
+						min="0"
+						max="20"
+						value={String(mg.confirmTail)}
+						aria-label={$_("settings.memoryGraphSec.confirmTail")}
+						onchange={(e) => save("memoryGraph", { confirmTail: Math.max(0, Math.min(20, Math.floor(Number(e.currentTarget.value)) || 0)) })}
+					/>
 				</Row>
-				<Row label={$_("settings.more.memRecallTokens")} desc={$_("settings.more.memRecallTokensDesc")}>
-					<Input type="number" min="100" value={String(cur.memory.recallTokens)} onchange={(e) => save("memory", { recallTokens: int(e.currentTarget.value, 100, 1500) })} />
+				<Row label={$_("settings.memoryGraphSec.localSimple")} desc={$_("settings.memoryGraphSec.localSimpleDesc")} nowrap>
+					<Switch checked={mg.localSimpleMode} label={$_("settings.memoryGraphSec.localSimple")} hideLabel onchange={(v) => save("memoryGraph", { localSimpleMode: v })} />
 				</Row>
-				<Row label={$_("settings.more.memRecallTopK")} desc={$_("settings.more.memRecallTopKDesc")}>
-					<Input type="number" min="1" max="10" value={String(cur.memory.recallTopK)} onchange={(e) => save("memory", { recallTopK: Math.min(10, int(e.currentTarget.value, 1, 4)) })} />
+			</Group>
+
+			<Group title={$_("settings.memoryGraphSec.automationGroup")}>
+				<Row label={$_("settings.memoryGraphSec.autoExtract")} desc={$_("settings.memoryGraphSec.autoExtractDesc")} nowrap>
+					<Switch checked={mg.autoExtract} label={$_("settings.memoryGraphSec.autoExtract")} hideLabel onchange={(v) => save("memoryGraph", { autoExtract: v })} />
 				</Row>
-			{/if}
-		</Group>
-		<Group title={$_("settings.more.memSearchGroup")}>
-			<MemorySearch onopen={open} />
-		</Group>
+				<Row label={$_("settings.memoryGraphSec.autoPromote")} desc={$_("settings.memoryGraphSec.autoPromoteDesc")} nowrap>
+					<Switch checked={mg.autoPromote} label={$_("settings.memoryGraphSec.autoPromote")} hideLabel onchange={(v) => save("memoryGraph", { autoPromote: v })} />
+				</Row>
+				<Row label={$_("settings.memoryGraphSec.autoDeleteSource")} desc={$_("settings.memoryGraphSec.autoDeleteSourceDesc")} nowrap>
+					<Switch checked={mg.autoDeleteOnSourceDelete} label={$_("settings.memoryGraphSec.autoDeleteSource")} hideLabel onchange={(v) => save("memoryGraph", { autoDeleteOnSourceDelete: v })} />
+				</Row>
+			</Group>
+
+			<Group title={$_("settings.memoryGraphSec.embedGroup")}>
+				<Row label={$_("settings.memoryGraphSec.rebuild")} desc={$_("settings.memoryGraphSec.rebuildDesc")} nowrap>
+					<Button size="sm" loading={rebuilding} onclick={rebuildIndex}>{$_("settings.memoryGraphSec.rebuildBtn")}</Button>
+				</Row>
+				<details class="adv">
+					<summary>{$_("settings.memoryGraphSec.thresholdsSummary")}</summary>
+					<div class="adv-body">
+						<Row label={$_("settings.memoryGraphSec.threshAbsFloor")} desc={$_("settings.memoryGraphSec.threshAbsFloorDesc")}>
+							<Input
+								type="number"
+								min="0"
+								max="1"
+								step="0.01"
+								placeholder="0.55"
+								value={mg.thresholds?.absFloor != null ? String(mg.thresholds.absFloor) : ""}
+								aria-label={$_("settings.memoryGraphSec.threshAbsFloor")}
+								onchange={(e) => saveThreshold("absFloor", e.currentTarget.value)}
+							/>
+						</Row>
+						<Row label={$_("settings.memoryGraphSec.threshReinforce")} desc={$_("settings.memoryGraphSec.threshReinforceDesc")}>
+							<Input
+								type="number"
+								min="0"
+								max="1"
+								step="0.01"
+								placeholder="0.93"
+								value={mg.thresholds?.localReinforceMin != null ? String(mg.thresholds.localReinforceMin) : ""}
+								aria-label={$_("settings.memoryGraphSec.threshReinforce")}
+								onchange={(e) => saveThreshold("localReinforceMin", e.currentTarget.value)}
+							/>
+						</Row>
+						<Row label={$_("settings.memoryGraphSec.threshRelated")} desc={$_("settings.memoryGraphSec.threshRelatedDesc")}>
+							<Input
+								type="number"
+								min="0"
+								max="1"
+								step="0.01"
+								placeholder="0.80"
+								value={mg.thresholds?.relatedMin != null ? String(mg.thresholds.relatedMin) : ""}
+								aria-label={$_("settings.memoryGraphSec.threshRelated")}
+								onchange={(e) => saveThreshold("relatedMin", e.currentTarget.value)}
+							/>
+						</Row>
+						<Row label={$_("settings.memoryGraphSec.threshTombstone")} desc={$_("settings.memoryGraphSec.threshTombstoneDesc")}>
+							<Input
+								type="number"
+								min="0"
+								max="1"
+								step="0.01"
+								placeholder="0.92"
+								value={mg.thresholds?.tombstoneBlockMin != null ? String(mg.thresholds.tombstoneBlockMin) : ""}
+								aria-label={$_("settings.memoryGraphSec.threshTombstone")}
+								onchange={(e) => saveThreshold("tombstoneBlockMin", e.currentTarget.value)}
+							/>
+						</Row>
+					</div>
+				</details>
+			</Group>
+
+			<Group title={$_("settings.memoryGraphSec.promptsGroup")}>
+				<PromptSlotEditor key="memoryGraphExtract" desc={$_("settings.memoryGraphSec.promptExtractDesc")} />
+				<PromptSlotEditor key="memoryGraphStaticHeader" desc={$_("settings.memoryGraphSec.promptStaticHeaderDesc")} />
+				<PromptSlotEditor key="memoryGraphRecallHeader" desc={$_("settings.memoryGraphSec.promptRecallHeaderDesc")} />
+			</Group>
+		{:else if activeSub === "summary"}
+			<Group title={$_("settings.summarySec.title")}>
+				<Row label={$_("settings.summarySec.api")}>
+					<Select value={cur.summary.apiProfileId ?? ""} options={apiOptions($_("settings.summarySec.chatApi"))} onchange={(e) => save("summary", { apiProfileId: orNull(e.currentTarget.value) })} />
+				</Row>
+				{#if cur.summary.apiProfileId}
+					<Row label={$_("settings.summarySec.model")} desc={$_("settings.summarySec.modelDesc")}>
+						<ModelPicker profile={library.apis.find((a) => a.id === cur.summary.apiProfileId)} value={cur.summary.model || null} onchange={(m) => save("summary", { model: m ?? "" })} label={$_("settings.summarySec.model")} />
+					</Row>
+				{/if}
+			</Group>
+			<Group title={$_("settings.summarySec.promptGroup")}>
+				<PromptSlotEditor key="summary" desc={$_("settings.summarySec.promptDesc")} vars={"{max}"} />
+			</Group>
+		{:else if activeSub === "search"}
+			<Group title={$_("settings.memorySec.indexGroup")}>
+				<Row label={$_("settings.memorySec.tokenCap")} desc={$_("settings.memorySec.tokenCapDesc")}>
+					<div class="cap">
+						<input
+							type="range"
+							min="1000"
+							max="200000"
+							step="1000"
+							aria-label={$_("settings.memorySec.tokenCap")}
+							value={capDraft ?? cur.memory.tokenCap}
+							style:--pct="{(((capDraft ?? cur.memory.tokenCap) - 1000) / 199000) * 100}%"
+							oninput={(e) => (capDraft = Number(e.currentTarget.value))}
+							onchange={(e) => {
+								void save("memory", { tokenCap: int(e.currentTarget.value, 1000, 200000) });
+								capDraft = null;
+							}}
+						/>
+						<b>{(capDraft ?? cur.memory.tokenCap).toLocaleString()}</b>
+					</div>
+				</Row>
+				<Row label={$_("settings.memorySec.indexAll")} desc={$_("settings.memorySec.indexAllDesc")}>
+					<MemoryIndex onDone={refresh} />
+				</Row>
+				{#if status}
+					<Row label={$_("settings.memorySec.status")} desc={$_("settings.memorySec.statusDesc")}>
+						<span class="stat">{$_("settings.more.memStat", { values: { current: status.chunksCurrent, other: status.chunksOther, mb: mb(status.fileBytes) } })}</span>
+					</Row>
+				{/if}
+				<Row label={$_("settings.more.memCleanup")} desc={$_("settings.more.memCleanupDesc")}>
+					<div class="pair">
+						<Button size="sm" onclick={() => purge("other")}>{$_("settings.more.memPurgeOtherBtn")}</Button>
+						<Button size="sm" onclick={() => purge("orphans")}>{$_("settings.more.memPurgeOrphansBtn")}</Button>
+						<Button size="sm" variant="danger" onclick={() => purge("all")}>{$_("settings.more.memPurgeAllBtn")}</Button>
+					</div>
+				</Row>
+			</Group>
+			<Group title={$_("settings.more.memAutoRecallGroup")}>
+				<Row label={$_("settings.more.memAutoRecall")} desc={$_("settings.more.memAutoRecallDesc")} nowrap>
+					<Switch checked={cur.memory.autoRecall} label={$_("settings.more.memAutoRecall")} hideLabel onchange={(v) => save("memory", { autoRecall: v })} />
+				</Row>
+				{#if cur.memory.autoRecall}
+					<Row label={$_("settings.more.memRecallScope")} desc={$_("settings.more.memRecallScopeDesc")}>
+						<Select value={cur.memory.recallScope} options={SCOPES} onchange={(e) => save("memory", { recallScope: e.currentTarget.value })} />
+					</Row>
+					<Row label={$_("settings.more.memRecallTokens")} desc={$_("settings.more.memRecallTokensDesc")}>
+						<Input type="number" min="100" value={String(cur.memory.recallTokens)} onchange={(e) => save("memory", { recallTokens: int(e.currentTarget.value, 100, 1500) })} />
+					</Row>
+					<Row label={$_("settings.more.memRecallTopK")} desc={$_("settings.more.memRecallTopKDesc")}>
+						<Input type="number" min="1" max="10" value={String(cur.memory.recallTopK)} onchange={(e) => save("memory", { recallTopK: Math.min(10, int(e.currentTarget.value, 1, 4)) })} />
+					</Row>
+				{/if}
+			</Group>
+			<Group title={$_("settings.more.memSearchGroup")}>
+				<MemorySearch onopen={open} />
+			</Group>
+		{/if}
 	{/if}
 </Section>
 
 <style>
+	.subbar {
+		display: flex;
+		margin-bottom: var(--space-3);
+	}
 	.pair {
 		display: flex;
 		gap: var(--space-2);
@@ -187,5 +352,20 @@
 		text-align: right;
 		font-variant-numeric: tabular-nums;
 		font-weight: 600;
+	}
+	.adv {
+		margin-top: var(--space-2);
+		border-top: 1px solid var(--border);
+		padding-top: var(--space-2);
+	}
+	.adv summary {
+		cursor: pointer;
+		font-size: var(--text-sm);
+		color: var(--text-muted);
+		user-select: none;
+		padding: var(--space-1) 0;
+	}
+	.adv-body {
+		padding-top: var(--space-2);
 	}
 </style>

@@ -51,11 +51,9 @@ impl Capabilities {
         }
     }
 
-    /// 게임 설정의 capabilities로 기능을 끈다. 값이 false인 키만 반영하고 true는 무시한다
-    /// (템플릿이 꺼둔 기능을 게임 데이터가 다시 켤 수는 없다). 객체가 아니면 그대로 둔다.
+    /// 게임 설정의 capabilities 오버라이드를 반영한다(true/false 모두 허용, 불리언이 아닌 값은 무시).
     pub fn restricted_by(mut self, overrides: Option<&serde_json::Value>) -> Self {
         let Some(o) = overrides.and_then(|v| v.as_object()) else { return self };
-        let off = |key: &str| o.get(key).and_then(|v| v.as_bool()) == Some(false);
         for (key, field) in [
             ("choices", &mut self.choices),
             ("freeText", &mut self.free_text),
@@ -65,8 +63,8 @@ impl Capabilities {
             ("location", &mut self.location),
             ("time", &mut self.time),
         ] {
-            if off(key) {
-                *field = false;
+            if let Some(val) = o.get(key).and_then(|v| v.as_bool()) {
+                *field = val;
             }
         }
         self
@@ -93,10 +91,17 @@ struct Bundled {
     package: &'static [u8],
 }
 
-const BUNDLED: &[Bundled] = &[Bundled {
-    template_json: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/templates/dating-sim/template.json")),
-    package: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/templates/dating-sim/package.tgame")),
-}];
+const BUNDLED: &[Bundled] = &[
+    Bundled {
+        template_json: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/templates/dating-sim/template.json")),
+        package: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/templates/dating-sim/package.tgame")),
+    },
+    // 대화 전용 (4-C-1): 지도·위치·시간을 끈 템플릿. 엔진이 시작 위치를 요구해서 보이지 않는 무대 하나(위치·구역·지도·날씨)는 있다
+    Bundled {
+        template_json: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/templates/dialogue/template.json")),
+        package: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/templates/dialogue/package.tgame")),
+    },
+];
 
 fn parse(b: &Bundled) -> Option<Template> {
     serde_json::from_str(b.template_json).ok()
@@ -112,7 +117,7 @@ pub fn find(id: &str) -> Option<Template> {
 
 /// 이 템플릿으로 게임을 만들 때 가져오는 템플릿 패키지(.tgame) 바이트.
 pub fn package_bytes(id: &str) -> Option<&'static [u8]> {
-    BUNDLED.iter().find(|b| parse(b).map_or(false, |t| t.id == id)).map(|b| b.package)
+    BUNDLED.iter().find(|b| parse(b).is_some_and(|t| t.id == id)).map(|b| b.package)
 }
 
 #[cfg(test)]
@@ -140,22 +145,52 @@ mod tests {
             zip.by_name("data/definition.json").expect("definition.json").read_to_string(&mut text).unwrap();
             let data: crate::game::package::PackageData = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", t.id));
             assert_eq!(data.project.template_id, t.id, "패키지의 template_id가 템플릿 id와 달라야 하지 않는다");
+            // 4-B-4·4-C-3: 이 앱이 읽는 형식이고, 게임의 템플릿 API가 템플릿과 맞아야 한다
+            let mut manifest = String::new();
+            zip.by_name("manifest.json").expect("manifest.json").read_to_string(&mut manifest).unwrap();
+            let manifest: crate::game::package::Manifest = serde_json::from_str(&manifest).unwrap();
+            crate::game::package::check_format_version(&manifest.format_version).unwrap_or_else(|e| panic!("{}: {e}", t.id));
+            crate::game::package::check_api_version(&data.project.api_version, &t.api_version).unwrap_or_else(|e| panic!("{}: {e}", t.id));
+        }
+    }
+
+    /// 4-C-3: 번들 템플릿마다 — 가져오고, 진단 오류 없이, 새 게임을 시작할 수 있다 (새 템플릿을 더하면 자동으로 시험된다)
+    #[tokio::test]
+    async fn every_bundled_template_imports_and_starts() {
+        use crate::game::validate::{self, Severity};
+        for t in all() {
+            let root = tempfile::tempdir().unwrap();
+            let pool = crate::game::test_support::pool().await;
+            let bytes = package_bytes(&t.id).unwrap();
+            let game_id = crate::game::package::import_bytes(&pool, root.path(), bytes, None)
+                .await
+                .unwrap_or_else(|e| panic!("{}: 가져오기 실패 {e}", t.id));
+            let def = crate::game::test_support::definition(&pool, &game_id).await;
+            let errors: Vec<_> = validate::validate(&def).into_iter().filter(|i| i.severity == Severity::Error).collect();
+            assert!(
+                errors.is_empty(),
+                "{}: 진단 오류 {:?}",
+                t.id,
+                errors.iter().map(|i| &i.message).collect::<Vec<_>>()
+            );
+            crate::game::runtime::GameRuntime::from_new_game(std::sync::Arc::new(def), "s".into(), "default".into())
+                .unwrap_or_else(|e| panic!("{}: 새 게임 시작 실패 {e:?}", t.id));
         }
     }
 
     #[test]
-    fn game_settings_can_only_turn_capabilities_off() {
+    fn game_settings_can_override_capabilities() {
         let base = Capabilities::all();
         let c = base
             .clone()
             .restricted_by(Some(&serde_json::json!({ "map": false, "time": false, "inventory": "no" })));
         assert!(!c.map && !c.time && !c.movement());
-        assert!(c.inventory && c.location, "false가 아닌 값은 무시한다");
+        assert!(c.inventory && c.location, "불리언이 아닌 값은 무시한다");
 
         let mut off = Capabilities::all();
         off.time = false;
         let c = off.restricted_by(Some(&serde_json::json!({ "time": true })));
-        assert!(!c.time, "템플릿이 꺼둔 기능은 게임 설정으로 켤 수 없다");
+        assert!(c.time, "제작자가 게임 설정으로 꺼진 기능을 다시 켤 수 있다");
 
         assert!(base.restricted_by(Some(&serde_json::json!("map"))).map, "객체가 아니면 무시");
     }

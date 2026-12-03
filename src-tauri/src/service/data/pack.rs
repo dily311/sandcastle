@@ -24,6 +24,7 @@ use crate::{
     models::{
         character_image::CharacterImageRow,
         conversation::{CharacterInput, ConversationInput, MessageInput, WorldInfoBookInput, WorldInfoEntryInput},
+        quick_reply::{QuickReplySet, QuickReplySetInput},
         regex::{RegexScope, RegexScript, RegexScriptInput},
     },
     service::chat::chat_images::{remove_character_dir, store_image_file},
@@ -60,8 +61,13 @@ struct PackCharacter {
     /// Character JSON 그대로 (id 포함)
     character: Value,
     avatar_file: Option<String>,
+    /// 캐릭터 페이지 다중 프로필 이미지 (5-Q-2, 예전 팩에는 없음)
+    #[serde(default)]
+    profile_image_files: Vec<String>,
     images: Vec<PackImage>,
     regex: Vec<RegexScript>,
+    #[serde(default)]
+    quick_replies: Vec<QuickReplySet>,
 }
 
 #[derive(Serialize, Deserialize, specta::Type)]
@@ -99,6 +105,9 @@ struct PackEntry {
     comment: String,
     #[serde(default)]
     category: String,
+    /// 다인봇 대사 이름 (5-F-2-6, 예전 팩에는 없음)
+    #[serde(default)]
+    cast_name: String,
 }
 
 #[derive(Serialize, Deserialize, specta::Type)]
@@ -164,6 +173,7 @@ pub async fn export_pack(
     let mut files: Vec<(String, PathBuf)> = vec![];
     let mut characters = vec![];
     let mut book_ids: Vec<String> = vec![];
+    let all_qr_sets = db::quick_reply::get_all_quick_reply_sets(db).await.unwrap_or_default();
 
     for cid in character_ids {
         let character = db::conversation::get_character(db, cid)
@@ -179,6 +189,19 @@ pub async fn export_pack(
             files.push((name.clone(), p));
             name
         });
+        let profile_image_files: Vec<String> = character
+            .profile_images
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, raw)| {
+                let p = PathBuf::from(raw);
+                p.is_file().then(|| {
+                    let name = format!("files/photos/{cid}/{idx}.{}", ext_of(&p));
+                    files.push((name.clone(), p));
+                    name
+                })
+            })
+            .collect();
         let images = db::character_image::get_character_images(db, cid, false)
             .await?
             .into_iter()
@@ -202,6 +225,11 @@ pub async fn export_pack(
             .into_iter()
             .filter(|s| s.scope == RegexScope::Character)
             .collect();
+        let quick_replies = all_qr_sets
+            .iter()
+            .filter(|s| s.scope == "character" && s.scope_id.as_deref() == Some(cid.as_str()))
+            .cloned()
+            .collect();
         // 변수 정의 (5-F-4-3)는 캐릭터 칸이 아니라 따로 읽어 캐릭터 JSON에 싣는다 (예전 팩에는 없음)
         let mut character_json = serde_json::to_value(&character)?;
         let var_defs = db::conversation::get_character_var_defs(db, cid).await.unwrap_or_default();
@@ -214,8 +242,10 @@ pub async fn export_pack(
         characters.push(PackCharacter {
             character: character_json,
             avatar_file,
+            profile_image_files,
             images,
             regex,
+            quick_replies,
         });
     }
 
@@ -230,6 +260,7 @@ pub async fn export_pack(
             .map(|e| PackEntry {
                 comment: e.comment,
                 category: e.category,
+                cast_name: e.cast_name,
                 keys: e.keys,
                 secondary_keys: e.secondary_keys,
                 content: e.content,
@@ -395,6 +426,7 @@ async fn import_pack_inner(
                 WorldInfoEntryInput {
                     comment: e.comment,
                     category: e.category,
+                    cast_name: e.cast_name,
                     id: None,
                     book_id: book.id.clone(),
                     keys: e.keys,
@@ -468,8 +500,21 @@ async fn import_pack_inner(
             }
         }
 
-        if !pc.images.is_empty() {
+        if !pc.images.is_empty() || !pc.profile_image_files.is_empty() {
             created_dirs.push(new_id.clone());
+        }
+        if !pc.profile_image_files.is_empty() {
+            let photos_dir = app_data_dir.join("characters").join(&new_id).join("photos");
+            std::fs::create_dir_all(&photos_dir)?;
+            let mut imported_photos = Vec::with_capacity(pc.profile_image_files.len());
+            for name in &pc.profile_image_files {
+                let src = extract(name, &mut archive)?;
+                let dest = photos_dir.join(format!("photo-{}.{}", Uuid::new_v4(), ext_of(&src)));
+                std::fs::copy(&src, &dest)?;
+                created_files.push(dest.clone());
+                imported_photos.push(dest.to_string_lossy().to_string());
+            }
+            db::conversation::set_character_profile_images(&mut *tx, &new_id, &imported_photos).await?;
         }
         for img in pc.images {
             let src = extract(&img.file, &mut archive)?;
@@ -520,6 +565,19 @@ async fn import_pack_inner(
                 extra_json: s.extra_json,
             };
             db::regex::upsert_regex_script(&mut *tx, &input).await?;
+        }
+        for q in pc.quick_replies {
+            let input = QuickReplySetInput {
+                id: None,
+                name: q.name,
+                scope: "character".into(),
+                scope_id: Some(new_id.clone()),
+                enabled: q.enabled,
+                auto_send: q.auto_send,
+                items: q.items,
+                sort_order: q.sort_order,
+            };
+            db::quick_reply::upsert_quick_reply_set(&mut *tx, &input).await?;
         }
 
         char_map.insert(old_id.clone(), new_id.clone());

@@ -208,3 +208,34 @@ async fn fork_at_any_turn(pool: SqlitePool) {
     // 원래 세션은 그대로
     assert_eq!(get_game_player_sessions(&pool, &session_id).await.unwrap().head_seq, head);
 }
+
+#[sqlx::test(migrations = "src/db/migrations")]
+async fn ai_choices_persist_across_reload_and_clear_on_scene_exit(pool: SqlitePool) {
+    let games_root = tempfile::tempdir().unwrap();
+    let game_id = GameManager::create_game(&pool, games_root.path(), "AI 선택지 복원".into(), "dating-sim".into())
+        .await
+        .unwrap();
+    let definition = Arc::new(SqlxGameRepository::new(&pool).load_definition(&game_id).await.unwrap());
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let mut runtime = GameRuntime::from_new_game(definition.clone(), session_id.clone(), any_persona(&pool).await).unwrap();
+    let events = runtime.start();
+    journal::record(&pool, &mut runtime, &game_id, None, &events).await.unwrap();
+
+    // 시작 씬이 열려 있을 때 AI 선택지를 기록하고 체크포인트 저장
+    assert!(runtime.state().current_scene_id.is_some());
+    runtime.set_ai_choices(vec!["같이 간다".into(), "잠시 멈춘다".into()]);
+    assert_eq!(runtime.render_state().ai_choices, vec!["같이 간다", "잠시 멈춘다"]);
+    journal::checkpoint(&pool, &mut runtime, &game_id).await.unwrap();
+
+    // 나갔다가 다시 들어와도(GameRuntime::load) AI 선택지가 그대로 복원된다
+    let mut reloaded = GameRuntime::load(&SqlxGameRepository::new(&pool), definition.clone(), &session_id)
+        .await
+        .unwrap();
+    assert_eq!(reloaded.render_state().ai_choices, vec!["같이 간다", "잠시 멈춘다"]);
+
+    // 씬을 종료하면 AI 선택지가 비워지고 재진입 시에도 비어 있다
+    play(&pool, &mut reloaded, &game_id, GameCommand::EndScene).await;
+    assert!(reloaded.render_state().ai_choices.is_empty());
+    let after_end = GameRuntime::load(&SqlxGameRepository::new(&pool), definition, &session_id).await.unwrap();
+    assert!(after_end.render_state().ai_choices.is_empty());
+}

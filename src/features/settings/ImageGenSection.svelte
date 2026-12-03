@@ -1,68 +1,28 @@
 <script lang="ts">
 	import UtilMacroNote from "$features/character/UtilMacroNote.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
-	import { jobs } from "$shared/stores/jobs.svelte";
 	import ModelPicker from "$features/settings/ModelPicker.svelte";
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Images } from "@lucide/svelte";
-	import { Button, Input, Select, Switch, Textarea } from "$shared/ui";
+	import { ChevronRight } from "@lucide/svelte";
+	import { Button, Input, Select, Switch } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
 	import { library } from "$features/character/library.svelte";
 	import Section from "./Section.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 	import PromptSlotEditor from "./PromptSlotEditor.svelte";
-	import { plugins } from "$shared/stores/plugins.svelte";
-	import type { GeneratedImage_Serialize as GeneratedImage } from "$ipc/bindings";
 	import { call, commands } from "$shared/ipc/client";
-	import { fileSrc } from "$shared/ipc/file";
-	import { toasts } from "$shared/stores/toast.svelte";
-	import { presetFromMeta, presetSummary } from "$features/images/presetFromImage";
-	import { pickFiles } from "$shared/ipc/dialog";
-	import { dropPaths, extOf, isImage } from "$app/drop.svelte";
-	import { Upload } from "@lucide/svelte";
 	import { apiOptions, chatApiOptions, current, ensureLoaded, orNull, save } from "./pluginSettingForm.svelte";
 
-	// 프리셋 태그를 단 그림 (화면이 열릴 때 한 번 읽음)
-	let presetImages = $state<GeneratedImage[]>([]);
+	let presetCount = $state(0);
 	onMount(() => {
 		ensureLoaded();
 		void call(commands.listAllImages(), { source: "imagegen", silent: true })
-			.then((list) => (presetImages = list.filter((i) => i.tags.includes("preset"))))
+			.then((list) => (presetCount = list.filter((i) => i.tags.includes("preset")).length))
 			.catch(() => {});
 	});
-	/** AI 그림을 올려 #프리셋 태그로 갤러리에 넣고, 생성 정보가 있으면 바로 설정에 */
-	async function uploadPreset() {
-		await addPresetImages(await pickFiles([{ name: $_("settings.more.picFilter"), extensions: ["png", "jpg", "jpeg", "webp"] }], true));
-	}
-	$effect(() =>
-		dropPaths({ label: $_("settings.more2.dropPresetImgLabel"), hint: $_("settings.more2.dropPresetImgHint"), accept: (f) => isImage(f) && extOf(f) !== "gif", onpaths: addPresetImages }),
-	);
-	async function addPresetImages(paths: string[]) {
-		if (!paths.length) return;
-		const tagged = await jobs.run(
-			$_("settings.more2.uploadImgJob", { values: { count: paths.length } }),
-			async () => {
-				const added = await call(commands.importGalleryImages(paths), { source: "imagegen" });
-				const out: GeneratedImage[] = [];
-				for (const a of added) out.push(await call(commands.setImageTags(a.path, [...a.tags, "preset"]), { source: "imagegen" }));
-				return out;
-			},
-			{ group: $_("settings.more2.uploadImgGroup") },
-		);
-		if (!tagged) return;
-		presetImages = [...tagged, ...presetImages];
-		const withInfo = tagged.find((t) => Object.keys(presetFromMeta(t.meta)).length);
-		if (withInfo) applyPreset(withInfo);
-		else toasts.info($_("settings.more2.noGenMetaToast"));
-	}
-	function applyPreset(img: GeneratedImage) {
-		const p = presetFromMeta(img.meta);
-		if (!Object.keys(p).length) return;
-		save("imageGen", p);
-		toasts.success($_("settings.more2.appliedGenMetaToast", { values: { name: img.name || $_("settings.more.picFilter") } }));
-	}
+
 	const cur = $derived(current());
 	const profile = $derived(library.apis.find((a) => a.id === cur?.imageGen.apiProfileId));
 	const nai = $derived(profile?.formatType === "novelai");
@@ -107,41 +67,28 @@
 		</Group>
 
 		<Group title={$_("settings.imageGenSec.presetGroup")}>
-			<Row label={$_("settings.imageGenSec.presetRow")} desc={$_("settings.imageGenSec.presetRowDesc")}>
-				<div class="pair">
-					<Button size="sm" onclick={uploadPreset}>{#snippet icon()}<Upload />{/snippet}{$_("settings.imageGenSec.uploadImage")}</Button>
-					<Button size="sm" variant="ghost" onclick={() => nav.go({ page: "images" })}>{#snippet icon()}<Images />{/snippet}{$_("common.create")}</Button>
-				</div>
+			<Row label={$_("settings.imageGenSec.presetRow")} desc={$_("settings.imageGenSec.presetManageDesc", { values: { count: presetCount } })}>
+				<Button size="sm" variant="secondary" onclick={() => nav.go({ page: "settings", tab: "imagegen", edit: "presets" })}>
+					{$_("settings.dataSec.manageBtn")}
+					{#snippet icon()}<ChevronRight />{/snippet}
+				</Button>
 			</Row>
 			{#if nai}
 				<Row label={$_("settings.imageGenSec.quality")} desc={$_("settings.imageGenSec.qualityDesc")}>
 					<Select value={cur.imageGen.quality ?? "standard"} options={[{ value: "standard", label: $_("common.default") }, { value: "light", label: $_("settings.imageGenSec.qualityLight") }, { value: "none", label: $_("common.none") }]} onchange={(e) => save("imageGen", { quality: e.currentTarget.value })} />
 				</Row>
 			{/if}
-			<div class="presets">
-				{#if presetImages.length}
-					<div class="pgrid">
-						{#each presetImages as img (img.path)}
-							{@const p = presetFromMeta(img.meta)}
-							<button class="pcard" title={img.prompt} disabled={!Object.keys(p).length} onclick={() => applyPreset(img)}>
-								<img src={fileSrc(img.path)} alt={img.name ?? img.prompt} loading="lazy" />
-								<span class="pname">{img.name || img.prompt || $_("settings.more.picFilter")}</span>
-								<span class="psum">{presetSummary(p) || $_("settings.more2.noGenMeta")}</span>
-							</button>
-						{/each}
-					</div>
-				{:else}
-					<p class="pdesc">{$_("settings.more2.noPresetsHint")}</p>
-				{/if}
-			</div>
 		</Group>
 
-		{#if plugins.on("imageauto")}
-			<Group title={$_("settings.more2.autoImageGroup")}>
+		<Group title={$_("settings.more2.autoImageGroup")}>
+			<Row label={$_("settings.imageGenSec.autoGenerate")} desc={$_("settings.imageGenSec.autoGenerateDesc")} nowrap>
+				<Switch checked={!!cur.imageGen.autoGenerate} label={$_("settings.imageGenSec.autoGenerate")} hideLabel onchange={(v) => save("imageGen", { autoGenerate: v })} />
+			</Row>
+			{#if cur.imageGen.autoGenerate}
 				<UtilMacroNote presetId={appSetting.value?.selectedPreset ?? null} macro="auto_image" />
 				<PromptSlotEditor key="autoImage" desc={$_("settings.more2.autoImageDesc")} vars={$_("settings.more2.autoImageVars")} />
-			</Group>
-		{/if}
+			{/if}
+		</Group>
 		<Group title={$_("settings.more2.imagePromptGroup")}>
 			<PromptSlotEditor key={nai ? "imagePromptNai" : "imagePrompt"} desc={nai ? $_("settings.more2.imagePromptNaiDesc") : $_("settings.more2.imagePromptDesc")} />
 		</Group>
@@ -149,64 +96,10 @@
 </Section>
 
 <style>
-	.presets {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		padding: var(--space-4) 0;
-	}
-	.pdesc {
-		margin: 0;
-		color: var(--text-muted);
-		font-size: var(--text-sm);
-	}
-	.pgrid {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-		gap: var(--space-2);
-	}
-	.pcard {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		padding: 0 0 var(--space-2);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
-		background: var(--surface);
-		color: var(--text);
-		font: inherit;
-		text-align: left;
-		overflow: hidden;
-		cursor: pointer;
-	}
-	.pcard:hover:not(:disabled) {
-		border-color: var(--accent);
-	}
-	.pcard:disabled {
-		opacity: 0.5;
-		cursor: default;
-	}
-	.pcard img {
-		width: 100%;
-		aspect-ratio: 1 / 1;
-		object-fit: cover;
-	}
-	.pname,
-	.psum {
-		padding: 0 var(--space-2);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-xs);
-	}
-	.psum {
-		color: var(--text-muted);
-	}
 	.pair {
 		display: flex;
 		gap: var(--space-2);
 		align-items: center;
-		/* 좁은 화면: 입력칸이 줄어들고 버튼은 칸 밖으로 나가지 않음 */
 		max-width: 100%;
 	}
 	.pair > :global(input),

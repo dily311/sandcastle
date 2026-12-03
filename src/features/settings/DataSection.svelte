@@ -1,29 +1,32 @@
 <script lang="ts">
 	import { jobs } from "$shared/stores/jobs.svelte";
-	import { beginStProgress, endStProgress, stepStProgress } from "$app/syncProgress.svelte";
+	import { beginJobScope, beginStProgress, endJobScope, endStProgress, stepJobScope, stepStProgress } from "$app/syncProgress.svelte";
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { ChevronDown, ChevronRight, Link2, RotateCcw, Save, ShieldCheck, Trash2, Upload } from "@lucide/svelte";
+	import { ChevronRight, RotateCcw, Save, ShieldCheck, Trash2, Upload } from "@lucide/svelte";
 	import type { BackupManifest, DataCheck, DataOverview_Serialize as Overview, DataTotals, SillyTavernDataImport } from "$ipc/bindings";
 	import { localizeImportWarning } from "$lib/utils/backendI18n";
-	import { Badge, Button, Select, Spinner } from "$shared/ui";
+	import { Badge, Button, Spinner, Switch } from "$shared/ui";
+	import { appSetting } from "$shared/stores/appSetting.svelte";
+	import { nav } from "$app/nav.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { pickFiles, saveTo, BACKUP_FILES, ST_DATA_FILES } from "$shared/ipc/dialog";
 	import { dropPaths, extOf } from "$app/drop.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
-	import { absolute, relative } from "$shared/time";
+	import { absolute } from "$shared/time";
 	import { library } from "$features/character/library.svelte";
+	import { quickReplies } from "$features/slash/quickReply.svelte";
 	import Section from "./Section.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 	import PluginVersionsGroup from "./PluginVersionsGroup.svelte";
-	import TrashGroup from "./TrashGroup.svelte";
 
 	const src = { source: "data" };
 	let data = $state<Overview | null>(null);
 	let pending = $state<BackupManifest | null>(null);
-	let busy = $state<"backup" | "restore" | "st" | "st-out" | null>(null);
+	let trashCount = $state(0);
+	let busy = $state<"backup" | "restore" | "st" | "st-out" | "delete-all" | null>(null);
 	/** SillyTavern 데이터 가져오기 결과 (5-E-20-4-1) */
 	let stResult = $state<SillyTavernDataImport | null>(null);
 	async function exportSt() {
@@ -51,7 +54,7 @@
 				endStProgress();
 				started = false;
 			}
-			if (r) toasts.success($_("settings.dataSec.stExported", { values: { characters: r.characters, chats: r.chats, books: r.books, presets: r.presets, personas: r.personas, regex: r.regex } }));
+			if (r) toasts.success($_("settings.dataSec.stExported", { values: { characters: r.characters, characterImages: r.characterImages, chats: r.chats, books: r.books, presets: r.presets, personas: r.personas, regex: r.regex, backgrounds: r.backgrounds, quickReplies: r.quickReplies } }));
 			if (r?.warnings.length) toasts.error($_("settings.dataSec.stExportWarnings", { values: { count: r.warnings.length } }), r.warnings.map(localizeImportWarning).join("\n"));
 		} finally {
 			if (started) endStProgress();
@@ -78,19 +81,13 @@
 			endStProgress();
 			started = false;
 			stResult = r;
-			toasts.success($_("settings.dataSec.stImported", { values: { characters: r.characters, chats: r.chats, books: r.books, presets: r.presets, regex: r.regex, personas: r.personas } }));
-			await Promise.all([load(), library.load()]);
+			toasts.success($_("settings.dataSec.stImported", { values: { characters: r.characters, characterImages: r.characterImages, chats: r.chats, books: r.books, presets: r.presets, regex: r.regex, personas: r.personas, backgrounds: r.backgrounds, quickReplies: r.quickReplies } }));
+			await Promise.all([load(), library.load(), quickReplies.load(true)]);
 		} finally {
 			if (started) endStProgress();
 			busy = null;
 		}
 	}
-	let openChar = $state<string | null>(null);
-	let picked = $state<Set<string>>(new Set());
-	let orphanPicked = $state<Set<string>>(new Set());
-	let orphanTargetChar = $state("");
-	let trashKey = $state(0);
-
 	// ---- 점검 (1-B-3): 보여주기만, 지우지 않음 ----
 	let check = $state<DataCheck | null>(null);
 	let checking = $state(false);
@@ -109,15 +106,15 @@
 
 	onMount(load);
 	async function load() {
-		const [o, p] = await Promise.all([
+		const [o, p, tr] = await Promise.all([
 			call(commands.getDataOverview(), src).catch(() => null),
 			call(commands.getPendingRestore(), { ...src, silent: true }).catch(() => null),
+			call(commands.listTrash(), { ...src, silent: true }).catch(() => []),
+			appSetting.load(),
 		]);
 		data = o;
 		pending = p;
-		picked = new Set();
-		orphanPicked = new Set();
-		if (!orphanTargetChar && o?.characters.length) orphanTargetChar = o.characters[0].id;
+		trashCount = tr.length;
 	}
 
 	function bytes(n: number) {
@@ -157,19 +154,49 @@
 	async function backup() {
 		const d = new Date();
 		const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+		let scoped = false;
 		try {
-			const r = await saveTo(`sandcastle-${stamp}.scbackup`, [BACKUP_FILES], (path) => {
-				busy = "backup";
-				return jobs.run($_("settings.dataSec.backupBtn"), () => call(commands.exportBackup(path), src), { group: $_("settings.dataSec.backupGroup") });
-			});
+			const r = await saveTo(
+				`sandcastle-${stamp}.scbackup`,
+				[BACKUP_FILES],
+				(path) => {
+					busy = "backup";
+					return jobs.run($_("settings.dataSec.backupBtn"), () => call(commands.exportBackup(path), src), { group: $_("settings.dataSec.backupGroup") });
+				},
+				{
+					onSaveStart: () => {
+						scoped = true;
+						busy = "backup";
+						beginJobScope($_("settings.dataSec.backupGroup"), $_("settings.dataSec.backupBtn"));
+					},
+					onDeliverStart: () => stepJobScope($_("settings.dataSec.backupGroup"), $_("settings.dataSec.stStepFinishing")),
+				},
+			);
+			if (scoped) {
+				endJobScope();
+				scoped = false;
+			}
 			if (r) toasts.success($_("settings.dataSec.backupDone", { values: { size: bytes(r.bytes), count: r.fileCount } }));
 		} finally {
+			if (scoped) endJobScope();
 			busy = null;
 		}
 	}
 	async function restore() {
-		const [path] = await pickFiles([BACKUP_FILES], false);
-		if (path) await restoreFrom(path);
+		let scoped = false;
+		try {
+			const [path] = await pickFiles([BACKUP_FILES], false, {
+				onStageStart: () => {
+					scoped = true;
+					busy = "restore";
+					beginJobScope($_("settings.dataSec.prepareRestoreGroup"));
+				},
+			});
+			if (path) await restoreFrom(path);
+		} finally {
+			if (scoped) endJobScope();
+			if (busy === "restore") busy = null;
+		}
 	}
 	// 끌어다 놓아도 같은 확인을 거침 (놓은 파일은 통째로 읽혀 옮겨지므로 아주 큰 백업은 버튼으로)
 	$effect(() =>
@@ -215,53 +242,15 @@
 		toasts.success($_("settings.dataSec.restoreCancelled"));
 	}
 
-	// ---- 대화 정리 ----
-	function pick(id: string, on: boolean) {
-		const next = new Set(picked);
-		if (on) next.add(id);
-		else next.delete(id);
-		picked = next;
-	}
-	async function removePicked() {
-		const n = picked.size;
-		if (!(await confirmAction({ title: $_("settings.dataSec.deleteConvTitle"), message: $_("settings.dataSec.deleteConvMsg", { values: { count: n } }), confirmLabel: $_("settings.dataSec.deleteCountBtn", { values: { count: n } }), danger: true }))) return;
-		const ids = [...picked];
-		const removed = await jobs.run($_("settings.dataSec.deleteConvJob", { values: { count: n } }), () => call(commands.deleteConversations(ids), src), { group: $_("settings.dataSec.deleteConvGroup") });
-		if (removed !== undefined) toasts.success($_("settings.dataSec.deleteConvDone", { values: { count: removed } }));
-		trashKey++; // 휴지통 목록 다시 읽기
-		await Promise.all([load(), library.load()]);
-	}
-	const convTitle = (c: { title: string | null; mode: string | null }) => c.title || (c.mode === "phone" ? $_("settings.dataSec.phoneChat") : $_("settings.dataSec.untitled"));
-
-	// ---- 고아 채팅 관리 ----
-	const charOptions = $derived(
-		(data?.characters ?? []).map((c) => ({ value: c.id, label: c.name })),
-	);
-	function pickOrphan(id: string, on: boolean) {
-		const next = new Set(orphanPicked);
-		if (on) next.add(id);
-		else next.delete(id);
-		orphanPicked = next;
-	}
-	function toggleAllOrphans() {
-		if (!data) return;
-		if (orphanPicked.size === data.orphanConversations.length) orphanPicked = new Set();
-		else orphanPicked = new Set(data.orphanConversations.map((c) => c.id));
-	}
-	async function reassignOrphans(ids: string[]) {
-		if (!ids.length || !orphanTargetChar) return;
-		const charName = data?.characters.find((c) => c.id === orphanTargetChar)?.name ?? $_("settings.dataSec.counts.characters");
-		const n = await call(commands.reassignConversationsCharacter(ids, orphanTargetChar), src);
-		toasts.success($_("settings.dataSec.orphanReassigned", { values: { count: n, name: charName } }));
-		await Promise.all([load(), library.load()]);
-	}
-	async function removeOrphans(ids: string[]) {
-		if (!ids.length) return;
-		if (!(await confirmAction({ title: $_("settings.dataSec.orphanDeleteTitle"), message: $_("settings.dataSec.orphanDeleteMsg", { values: { count: ids.length } }), confirmLabel: $_("settings.dataSec.deleteCountBtn", { values: { count: ids.length } }), danger: true }))) return;
-		const removed = await jobs.run($_("settings.dataSec.orphanDeleteJob", { values: { count: ids.length } }), () => call(commands.deleteConversations(ids), src), { group: $_("settings.dataSec.deleteConvGroup") });
-		if (removed !== undefined) toasts.success($_("settings.dataSec.orphanDeleteDone", { values: { count: removed } }));
-		trashKey++;
-		await Promise.all([load(), library.load()]);
+	async function deleteAllData() {
+		if (!(await confirmAction({ title: $_("settings.dataSec.deleteAllTitle"), message: $_("settings.dataSec.deleteAllConfirm"), confirmLabel: $_("settings.dataSec.deleteAllBtn"), danger: true }))) return;
+		busy = "delete-all";
+		try {
+			const cleared = await jobs.run($_("settings.dataSec.deleteAllJob"), () => call(commands.deleteAllData(), src), { group: $_("settings.dataSec.deleteAllGroup") });
+			if (cleared !== undefined) await call(commands.restartApp(), src);
+		} finally {
+			busy = null;
+		}
 	}
 </script>
 
@@ -361,83 +350,35 @@
 
 		<PluginVersionsGroup />
 
-		{#key trashKey}<TrashGroup onrestored={() => Promise.all([load(), library.load()])} />{/key}
-
-		<Group title={$_("settings.dataSec.orphanGroup", { values: { count: data.orphanConversations.length } })}>
-			{#snippet aside()}
-				{#if data?.orphanConversations.length}
-					<div class="orphan-bar">
-						<Button size="sm" variant="ghost" onclick={toggleAllOrphans}>
-							{orphanPicked.size === (data?.orphanConversations.length ?? 0) ? $_("settings.dataSec.deselectAll") : $_("settings.dataSec.selectAll")}
-						</Button>
-						{#if orphanPicked.size && charOptions.length}
-							<Select bind:value={orphanTargetChar} options={charOptions} aria-label={$_("settings.dataSec.targetChar")} />
-							<Button size="sm" variant="secondary" onclick={() => reassignOrphans([...orphanPicked])}>{#snippet icon()}<Link2 />{/snippet}{$_("settings.dataSec.linkCount", { values: { count: orphanPicked.size } })}</Button>
-						{/if}
-						{#if orphanPicked.size}
-							<Button size="sm" variant="danger" onclick={() => removeOrphans([...orphanPicked])}>{#snippet icon()}<Trash2 />{/snippet}{$_("settings.dataSec.deleteCount", { values: { count: orphanPicked.size } })}</Button>
-						{/if}
-					</div>
-				{/if}
-			{/snippet}
-			{#if data.orphanConversations.length}
-				<p class="orphan-desc">{$_("settings.dataSec.orphanDesc")}</p>
-				<ul class="convs orphan-list">
-					{#each data.orphanConversations as v (v.id)}
-						<li class="orphan-row">
-							<label>
-								<input type="checkbox" checked={orphanPicked.has(v.id)} onchange={(e) => pickOrphan(v.id, e.currentTarget.checked)} />
-								<span class="t">{convTitle(v)}</span>
-								{#if v.mode === "phone"}<Badge>{$_("settings.dataSec.phoneBadge")}</Badge>{/if}
-								<span class="meta">{$_("settings.dataSec.msgCount", { values: { count: v.messageCount } })}</span>
-								<span class="when">{v.lastMessageAt ? relative(v.lastMessageAt) : ""}</span>
-							</label>
-							<div class="orphan-acts">
-								{#if charOptions.length}
-									<Button size="sm" variant="ghost" title={$_("settings.dataSec.linkToCharTitle")} onclick={() => reassignOrphans([v.id])}>{#snippet icon()}<Link2 />{/snippet}{$_("settings.dataSec.linkBtn")}</Button>
-								{/if}
-								<Button size="sm" variant="ghost" aria-label={$_("common.delete")} onclick={() => removeOrphans([v.id])}>{#snippet icon()}<Trash2 />{/snippet}</Button>
-							</div>
-						</li>
-					{/each}
-				</ul>
-			{:else}
-				<p class="orphan-empty">{$_("settings.dataSec.orphanEmpty")}</p>
-			{/if}
+		<Group title={$_("settings.trash.title")}>
+			<Row label={$_("settings.dataSec.trashEnabledLabel")} desc={$_("settings.dataSec.trashEnabledDesc")} nowrap>
+				<Switch checked={appSetting.value?.trashEnabled ?? true} label={$_("settings.dataSec.trashEnabledLabel")} hideLabel onchange={(v) => appSetting.update({ trashEnabled: v })} />
+			</Row>
+			<Row label={$_("settings.dataSec.trashManageLabel")} desc={$_("settings.dataSec.trashManageDesc")}>
+				<Button size="sm" variant="secondary" onclick={() => nav.go({ page: "settings", tab: "data", edit: "trash" })}>
+					{$_("settings.dataSec.manageBtn")} ({trashCount})
+					{#snippet icon()}<ChevronRight />{/snippet}
+				</Button>
+			</Row>
 		</Group>
 
-		<Group title={$_("settings.dataSec.cleanupGroup")}>
-			{#snippet aside()}
-				{#if picked.size}<Button size="sm" variant="danger" onclick={removePicked}>{#snippet icon()}<Trash2 />{/snippet}{$_("settings.dataSec.deleteSelectedConvs", { values: { count: picked.size } })}</Button>{/if}
-			{/snippet}
-			<ul class="chars">
-				{#each data.characters as c (c.id)}
-					<li>
-						<button class="char" aria-expanded={openChar === c.id} disabled={!c.conversations.length} onclick={() => (openChar = openChar === c.id ? null : c.id)}>
-							{#if openChar === c.id}<ChevronDown />{:else}<ChevronRight />{/if}
-							<b>{c.name}</b>
-							<span class="meta">{c.imageCount ? $_("settings.dataSec.charSummaryWithImg", { values: { convs: c.conversationCount, msgs: c.messageCount.toLocaleString(), imgs: c.imageCount } }) : $_("settings.dataSec.charSummary", { values: { convs: c.conversationCount, msgs: c.messageCount.toLocaleString() } })}</span>
-							<span class="when">{c.lastActivity ? relative(c.lastActivity) : ""}</span>
-						</button>
-						{#if openChar === c.id}
-							<ul class="convs">
-								{#each c.conversations as v (v.id)}
-									<li>
-										<label>
-											<input type="checkbox" checked={picked.has(v.id)} onchange={(e) => pick(v.id, e.currentTarget.checked)} />
-											<span class="t">{convTitle(v)}</span>
-											{#if v.mode === "phone"}<Badge>{$_("settings.dataSec.phoneBadge")}</Badge>{/if}
-											<span class="meta">{v.hiddenCount ? $_("settings.dataSec.msgCountHidden", { values: { count: v.messageCount, hidden: v.hiddenCount } }) : $_("settings.dataSec.msgCount", { values: { count: v.messageCount } })}</span>
-											<span class="when">{v.lastMessageAt ? relative(v.lastMessageAt) : ""}</span>
-										</label>
-									</li>
-								{/each}
-							</ul>
-						{/if}
-					</li>
-				{/each}
-			</ul>
+		<Group title={$_("settings.dataSec.orphanGroup")}>
+			<Row label={$_("settings.dataSec.orphanManageLabel")} desc={$_("settings.dataSec.orphanDesc")}>
+				<Button size="sm" variant="secondary" onclick={() => nav.go({ page: "settings", tab: "data", edit: "orphans" })}>
+					{$_("settings.dataSec.manageBtn")} ({data.orphanConversations.length})
+					{#snippet icon()}<ChevronRight />{/snippet}
+				</Button>
+			</Row>
 		</Group>
+
+		<Group title={$_("settings.dataSec.deleteAllGroup")}>
+			<Row label={$_("settings.dataSec.deleteAllLabel")} desc={$_("settings.dataSec.deleteAllDesc")}>
+				<Button size="sm" variant="danger" loading={busy === "delete-all"} disabled={busy !== null || !!pending} onclick={deleteAllData}>
+					{#snippet icon()}<Trash2 />{/snippet}{$_("settings.dataSec.deleteAllBtn")}
+				</Button>
+			</Row>
+		</Group>
+
 	{/if}
 </Section>
 
@@ -654,42 +595,5 @@
 	}
 	input[type="checkbox"] {
 		accent-color: var(--accent);
-	}
-	.orphan-bar {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		flex-wrap: wrap;
-	}
-	.orphan-desc {
-		margin: var(--space-3) 0 var(--space-1);
-		color: var(--text-muted);
-		font-size: var(--text-sm);
-	}
-	.orphan-empty {
-		padding: var(--space-4) 0;
-		color: var(--text-faint);
-		font-size: var(--text-sm);
-	}
-	.orphan-list {
-		padding: var(--space-2) 0;
-	}
-	.orphan-row {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
-	.orphan-row + .orphan-row {
-		border-top: 1px solid var(--border);
-	}
-	.orphan-row label {
-		flex: 1;
-		min-width: 0;
-	}
-	.orphan-acts {
-		display: flex;
-		align-items: center;
-		gap: 2px;
-		flex: none;
 	}
 </style>

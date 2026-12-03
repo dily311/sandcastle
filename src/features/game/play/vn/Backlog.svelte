@@ -7,7 +7,7 @@
 	import { call, commands } from "$shared/ipc/client";
 	import { gameStore } from "../../runtime/gameStore.svelte";
 	import { runtimeStore } from "../../runtime/runtimeStore.svelte";
-	import { formatGameTime, isNarration } from "./playUtils";
+	import { formatGameTime, isNarration } from "../playUtils";
 	import { cachedTranslations } from "$shared/stores/aiTools.svelte";
 
 	let { onclose }: { onclose: () => void } = $props();

@@ -261,6 +261,8 @@
 			"phoneEmptyGenPrompt": "Profile generation instruction is empty",
 			"phoneContactCharDeleted": "Contact's character was deleted",
 			"phoneContactPersonaDeleted": "Contact's persona was deleted",
+			"phoneLinkKinds": "Only a chat and a phone chat can be linked",
+			"phoneLinkOtherCharacter": "This character is not in that phone chat",
 			"unknownKindArg": "Unknown kind: {kind}",
 			"whatNotFound": "{what} not found",
 			"nameEmptyShort": "Name is empty",
@@ -301,6 +303,11 @@
 			"charImgDuplicateKey": "This version already has an image with key: {key}",
 			"charImgEmptyKey": "Image key cannot be empty",
 			"charImgInvalidKeyChars": "Image key cannot contain < > / \\ or ,",
+			"castEmotionBadChars": "Emotion name cannot contain | : < > / \\ or ,",
+			"castEmotionTooLong": "Emotion name can be up to 40 characters",
+			"castEntryNotFound": "Lorebook entry not found",
+			"castBadEntryId": "Invalid entry id",
+			"castEmotionDuplicate": "This character already has that emotion: {emotion}",
 			"charImgKeyTooLong": "Image key must be {max} characters or fewer",
 			"zipTooManyImages": "ZIP contains {total} images (limit: {max} at once). Please split them up",
 			"presetNotFound": "Preset not found: {id}",
@@ -473,10 +480,11 @@
 			"stBranchNoCommonMsg": "Branch chat shares no common messages with parent",
 			"stZipWriteErr": "Failed to write to ZIP archive: {err}",
 			"stZipFinishErr": "Failed to finalize ZIP archive: {err}",
-			"stUnrecognizedJson": "File is not a SillyTavern character card, preset, regex script, or World Info",
+			"stUnrecognizedJson": "File is not a SillyTavern character card, preset, regex script, Quick Reply, or World Info",
 			"stChatEmpty": "Chat file contains no messages",
 			"stChatUnknownOwner": "Could not match chat to a character. Import the character first or choose one manually",
 			"stNoRegexToImport": "No importable regex scripts found",
+			"stNoQrToImport": "No importable Quick Replies found",
 			"stNotQrSet": "Not a SillyTavern Quick Reply set (missing qrList)",
 			"updateCheckErr": "Failed to check for updates: {err}",
 			"updateCheckHttpErr": "Failed to check for updates (HTTP {status})",
@@ -536,6 +544,8 @@
 			"gameSceneChatDisabled": "Scene input is unavailable here (ending scene or AI continuation disabled)",
 			"gameNoOpenScene": "No scene is currently open",
 			"gameInvalidEngineVer": "Invalid engine version in package: {ver}",
+			"gamePackageFormatUnsupported": "This app can't read this game package format (version {ver}; readable: {supported})",
+			"gameTemplateApiMismatch": "This game was made for template API {game} and can't be opened with the current template (API {template})",
 			"gameNeedsNewerEngine": "This game requires app version {min} or newer (current: {cur}). Please update Sandcastle",
 			"gamePkgTooLarge": "Game package is too large",
 			"gamePkgUnsafePath": "Game package contains an unsafe path",
@@ -677,7 +687,11 @@
 			"widget": "Widget",
 			"sync": "Sync",
 			"game.storyplan": "Story Planner",
-			"image_auto": "Auto Image"
+			"image_auto": "Auto Image",
+			"proactive": "Proactive text",
+			"memory_graph": "Memory Graph",
+			"schedule": "Schedule",
+			"sns": "Phone SNS"
 		},
 		"status": {
 			"pending": "Pending",
@@ -725,7 +739,8 @@
 			"syncMerge": "Merge sync bundle",
 			"syncDrive": "Google Drive sync",
 			"syncFolder": "Folder sync",
-			"driveWipe": "Delete Drive data"
+			"driveWipe": "Delete Drive data",
+			"proactive": "Proactive text"
 		}
 	},
 	"quota": {

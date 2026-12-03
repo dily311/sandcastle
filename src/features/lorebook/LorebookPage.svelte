@@ -4,7 +4,7 @@
 	import { onMount } from "svelte";
 	// 로어북 화면: 책 목록 → 책 하나(이름·설명, 쓰는 곳, 항목 편집)
 	import { BookOpen, Check, ChevronRight, Download, Ellipsis, Funnel, Pencil, Plus, Search, Trash2, Upload } from "@lucide/svelte";
-	import { Avatar, Badge, Button, ContextMenu, EmptyState, ExportSplit, IconButton, Input, ListToolbar, SelectBar, SplitButton, Spinner, type MenuItem } from "$shared/ui";
+	import { Avatar, Badge, Button, ContextMenu, EmptyState, ExportSplit, IconButton, Input, ListToolbar, SelectBar, SplitButton, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
 	import { drops, extOf, storeFile } from "$app/drop.svelte";
 	import { JSON_FILES, pickFiles } from "$shared/ipc/dialog";
@@ -195,6 +195,22 @@
 		entryQuery = "";
 		openId = lorebook.addDraft(bookId).id;
 	}
+	// 나눠 그리기 (1-K-4, Q7): 처음 몇 개만 그리고 끝에서 더. 거르기·찾기가 바뀌면 처음부터
+	const entryPager = new Pager();
+	$effect(() => {
+		void bookId;
+		void filter;
+		void categoryFilter;
+		void entryQuery;
+		entryPager.reset();
+	});
+	const bookPager = new Pager();
+	$effect(() => {
+		void query;
+		void bookFilter;
+		void bookSort;
+		bookPager.reset();
+	});
 </script>
 
 {#if !lorebook.loaded}
@@ -222,8 +238,8 @@
 			<Input bind:value={entryQuery} placeholder={$_("lorebook.entrySearchPlaceholder")} aria-label={$_("lorebook.entrySearchAria")} type="search">
 				{#snippet leading()}<Search />{/snippet}
 			</Input>
-			<span class="filter" class:on={filter !== "all"}>
-				<IconButton label={$_("lorebook.filterAria", { values: { label: FILTERS.find((f) => f.id === filter)?.label ?? "" } })} active={filter !== "all"} aria-haspopup="menu" onclick={openFilter}><Funnel /></IconButton>
+			<span class="filter" class:on={filter !== "all" || categoryFilter !== null}>
+				<IconButton label={$_("lorebook.filterAria", { values: { label: FILTERS.find((f) => f.id === filter)?.label ?? "" } })} active={filter !== "all" || categoryFilter !== null} aria-haspopup="menu" onclick={openFilter}><Funnel /></IconButton>
 				{#if filter !== "all"}<button class="filter-chip" title={$_("lorebook.clearFilterTitle")} onclick={() => (filter = "all")}>{FILTERS.find((f) => f.id === filter)?.label} ×</button>{/if}
 				{#if categoryFilter !== null}<button class="filter-chip" title={$_("lorebook.clearCatFilterTitle")} onclick={() => (categoryFilter = null)}>{categoryFilter} ×</button>{/if}
 			</span>
@@ -238,7 +254,7 @@
 			<div class="center"><Spinner /></div>
 		{:else if shownEntries.length}
 			<ul class="entries">
-				{#each shownEntries as e, i (e.id)}
+				{#each entryPager.take(shownEntries) as e, i (e.id)}
 					<EntryItem
 						drag={sort.item(i)}
 						grip={sort.handle(i)}
@@ -251,6 +267,7 @@
 					/>
 				{/each}
 			</ul>
+			<ShowMore pager={entryPager} total={shownEntries.length} />
 		{:else}
 			<EmptyState title={entries.length ? $_("lorebook.noMatchEntryTitle") : $_("lorebook.noEntryTitle")} description={entries.length ? $_("lorebook.noMatchEntryDesc") : $_("lorebook.noEntryDesc")} />
 		{/if}
@@ -266,10 +283,10 @@
 				<SplitButton label={$_("common.create")} onclick={create} menuLabel={$_("common.import")} items={[{ label: $_("lorebook.importJson"), icon: Upload, onselect: importFiles }]} />
 			</ListToolbar>
 		</header>
-		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(shown.map((b) => b.id)))} ondelete={removePicked} />{/if}
+		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(shown.map((b) => b.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} />{/if}
 		{#if lorebook.books.length}
 			<ul class="book-list">
-				{#each shown as b (b.id)}
+				{#each bookPager.take(shown) as b (b.id)}
 					{@const u = lorebook.usage(b.id)}
 					{@const n = lorebook.counts[b.id]}
 					{@const users = [...u.characters, ...u.personas]}
@@ -299,7 +316,15 @@
 								<span class="book-icon" aria-hidden="true"><BookOpen /></span>
 							{/if}
 							<div class="book-main">
-								<b class="book-title">{b.name}</b>
+								<div class="book-title-row">
+									<b class="book-title">{b.name}</b>
+									{#if !selecting}
+										<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+										<span class="book-more" onclick={(e) => e.stopPropagation()}>
+											<IconButton label={$_("lorebook.itemMenuAria", { values: { name: b.name } })} size="sm" variant="ghost" onclick={(e) => bookMenu(e, b)}><Ellipsis /></IconButton>
+										</span>
+									{/if}
+								</div>
 								{#if b.description}<p class="book-desc">{b.description}</p>{/if}
 								{#if users.length}
 									<div class="book-badges">
@@ -312,11 +337,7 @@
 							</div>
 							<span class="book-meta">{$_("lorebook.bookMeta", { values: { entries: n?.entries ?? 0 } })}{n && n.enabled !== n.entries ? $_("lorebook.bookMetaEnabled", { values: { enabled: n.enabled } }) : ""} · {relative(b.updatedAt)}</span>
 							{#if !selecting}
-								<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-								<span class="book-actions" onclick={(e) => e.stopPropagation()}>
-									<IconButton label={$_("lorebook.itemMenuAria", { values: { name: b.name } })} size="sm" variant="ghost" onclick={(e) => bookMenu(e, b)}><Ellipsis /></IconButton>
-									<span class="book-chev" aria-hidden="true"><ChevronRight /></span>
-								</span>
+								<span class="book-chev" aria-hidden="true"><ChevronRight /></span>
 							{/if}
 						</div>
 					</li>
@@ -324,6 +345,7 @@
 					<li class="faint empty-row">{$_("lorebook.noMatchBook")}</li>
 				{/each}
 			</ul>
+			<ShowMore pager={bookPager} total={shown.length} />
 		{:else}
 			<EmptyState title={$_("lorebook.emptyTitle")} description={$_("lorebook.emptyDesc")}>
 				{#snippet icon()}<BookOpen />{/snippet}
@@ -514,17 +536,22 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	.book-title-row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		min-width: 0;
+	}
+	.book-more {
+		display: inline-flex;
+		align-items: center;
+		flex: none;
+	}
 	.book-badges {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 4px;
 		margin-top: 2px;
-	}
-	.book-actions {
-		display: flex;
-		align-items: center;
-		gap: var(--space-1);
-		flex: none;
 	}
 	.book-chev {
 		display: grid;

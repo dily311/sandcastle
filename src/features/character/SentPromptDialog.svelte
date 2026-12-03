@@ -1,15 +1,18 @@
 <script lang="ts">
-	// 보낸 메시지 컨텍스트 확인 창 (ChatView와 PhoneRoom이 동일하게 사용)
+	// 보낸 메시지 컨텍스트 확인 창 (ChatView와 PhoneRoom이 동일하게 사용).
+	// `preview`면 아직 보내지 않은 다음 응답의 프롬프트 (5-O-1, 컨텍스트 탭) — 메시지 없음
 	import { _ } from "svelte-i18n";
 	import { Dialog } from "$shared/ui";
+	import WorldInfoHits from "./WorldInfoHits.svelte";
 	import type { ChatSession, Message } from "./session.svelte";
 
 	interface Props {
-		prompt: { msg: Message; data: Awaited<ReturnType<ChatSession["sentPrompt"]>> | null } | null;
+		prompt: { msg: Message | null; data: Awaited<ReturnType<ChatSession["sentPrompt"]>> | null } | null;
 		messageIndex?: number;
+		preview?: boolean;
 		onclose: () => void;
 	}
-	let { prompt, messageIndex = 0, onclose }: Props = $props();
+	let { prompt, messageIndex = 0, preview = false, onclose }: Props = $props();
 
 	const roleName = $derived<Record<string, string>>({ system: $_("chatExtra.roles.system"), user: $_("chatExtra.roles.user"), assistant: $_("chatExtra.roles.assistant") });
 	const sourceName = $derived<Record<string, string>>({
@@ -29,13 +32,17 @@
 		inject: $_("chatExtra.sources.inject"),
 		plugin: $_("chatExtra.sources.plugin"),
 		regen_extra: $_("chatExtra.sources.regen_extra"),
+		var_trigger: $_("chatExtra.sources.var_trigger"),
 	});
+	// 폰 ↔ 대화 연결 글(5-H-2)은 어느 쪽에서 왔는지가 이름이다 (name = "phone" | "chat")
+	const srcLabel = (s: { kind: string; name?: string | null }) =>
+		s.kind === "phone_link" ? $_(s.name === "phone" ? "chatExtra.sources.phone_link_phone" : "chatExtra.sources.phone_link_chat") : (sourceName[s.kind] ?? s.kind);
 </script>
 
 <Dialog
 	open={!!prompt}
-	title={$_("chatExtra.sentPrompt.title")}
-	description={prompt ? $_("chatExtra.sentPrompt.desc", { values: { index: messageIndex + 1 } }) : ""}
+	title={preview ? $_("chatExtra.sentPrompt.previewTitle") : $_("chatExtra.sentPrompt.title")}
+	description={preview ? $_("chatExtra.sentPrompt.previewDesc") : prompt ? $_("chatExtra.sentPrompt.desc", { values: { index: messageIndex + 1 } }) : ""}
 	size="lg"
 	{onclose}
 >
@@ -47,8 +54,9 @@
 				<li>
 					<details class="prole">
 						<summary>
-							<b>{roleName[pm.role] ?? pm.role}</b>{#if pm.source}<span class="psrc" data-kind={pm.source.kind}>{sourceName[pm.source.kind] ?? pm.source.kind}</span>{#if pm.source.name}<span class="pname">{pm.source.name}</span>{/if}{/if}<span class="ptok">{$_("chatExtra.sentPrompt.tokens", { values: { count: pm.token } })}</span>
+							<b>{roleName[pm.role] ?? pm.role}</b>{#if pm.source}<span class="psrc" data-kind={pm.source.kind}>{srcLabel(pm.source)}</span>{#if pm.source.name && pm.source.kind !== "phone_link"}<span class="pname">{pm.source.name}</span>{/if}{/if}<span class="ptok">{$_("chatExtra.sentPrompt.tokens", { values: { count: pm.token } })}</span>
 						</summary>
+						{#if pm.source?.entries?.length}<div class="phits"><WorldInfoHits entries={pm.source.entries} /></div>{/if}
 						<pre>{pm.content}</pre>
 					</details>
 				</li>
@@ -79,6 +87,9 @@
 	}
 	.prole summary {
 		cursor: pointer;
+	}
+	.phits {
+		margin: var(--space-2) 0;
 	}
 	.prole summary > b {
 		margin-right: var(--space-2);

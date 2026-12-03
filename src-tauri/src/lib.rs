@@ -36,7 +36,7 @@ use crate::{
 };
 use commands::{
     ai_service::*, character_image::*, chat::*, community::*, conversation::*, convert::*, data::*, game_engine::*, game_manager::*, ghost::*, import::*,
-    memory::*, phone::*, preset::*, proposals::*, quick_reply::*, regex::*, settings::*, slash::*, summary::*, sync::*, task::*,
+    memory::*, memory_graph::*, phone::*, preset::*, proposals::*, quick_reply::*, regex::*, settings::*, slash::*, summary::*, sync::*, task::*,
 };
 use task::{TaskEventEmitter, TaskManager};
 
@@ -55,30 +55,24 @@ pub fn run() {
     let mut builder = tauri::Builder::default()
         // 플러그인 등록
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_background_service::init_with_service(|| service::AppBackgroundService::new()))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_dialog::init())
         // Android content:// 파일 열기·저장 (service/picked_file.rs)
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_store::Builder::new().build())
-        .plugin(tauri_plugin_clipboard_manager::init());
+        .plugin(tauri_plugin_store::Builder::new().build());
 
     // 데스크탑에서만 실행될 기능 등록
     #[cfg(desktop)]
     {
         use crate::widget::MouseTrackerState;
         use tauri_plugin_autostart::MacosLauncher;
-        use widget::{MusicWatcherState, WidgetInteractionState};
+        use widget::WidgetInteractionState;
 
         builder = builder
             .plugin(tauri_plugin_window_state::Builder::default().build())
-            .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--widget"])));
-        builder = builder
-            .manage(WidgetInteractionState::new())
-            .manage(MouseTrackerState::new())
-            .manage(MusicWatcherState::new());
+        builder = builder.manage(WidgetInteractionState::new()).manage(MouseTrackerState::new());
         builder = builder.invoke_handler(specta.invoke_handler());
     }
     // 모바일에서 실행될 기능 등록
@@ -181,6 +175,13 @@ pub fn run() {
             plugin_setting.phone.custom_time.clone(),
         );
         app.manage(SettingsState(Mutex::new(plugin_setting)));
+        // 선톡 확인 타이머 (5-A-7): "스케줄·선톡"이 켜져 있을 때만
+        service::chat::proactive::start(&settings_handle);
+        // 지연 답장 복구 (ADR-036 추가): 꺼져 있던 동안 예약된 답장 타이머·기한 지난 답장 처리
+        service::chat::delayed_reply::restore_all(&settings_handle);
+        // 창을 닫아도 선톡 받기 (데스크톱 5-A-9): 켜져 있으면 트레이
+        #[cfg(desktop)]
+        sys::tray::sync(&settings_handle);
 
         // 4. 테마 매니저 초기화
         let app_dir = app.path().app_data_dir().expect("App data dir not found");
@@ -239,7 +240,53 @@ pub fn run() {
     });
 
     // 실행
-    builder.run(tauri::generate_context!()).expect("error while running tauri application")
+    builder
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| match event {
+            // 앱이 앞으로 돌아옴: 멈춰 있던 동안의 선톡 확인을 한 번 따라잡거나, 떠날 때 멈춘 타이머를 다시 (5-A-6-1·4)
+            #[cfg(mobile)]
+            tauri::RunEvent::WindowEvent {
+                event: tauri::WindowEvent::Resumed,
+                ..
+            } => {
+                service::chat::proactive::on_return(app);
+                service::chat::delayed_reply::restore_all(app);
+            }
+            // Android onPause: 백그라운드 선톡이 켜져 있으면 미리 써 두고 타이머를 멈춘다 (5-A-6-4)
+            #[cfg(mobile)]
+            tauri::RunEvent::WindowEvent {
+                event: tauri::WindowEvent::Suspended,
+                ..
+            } => service::chat::proactive::on_leave(app),
+            tauri::RunEvent::WindowEvent {
+                event: tauri::WindowEvent::Focused(true),
+                ..
+            } => {
+                service::chat::proactive::on_return(app);
+                service::chat::delayed_reply::restore_all(app);
+            }
+            // 데스크톱: "창을 닫아도 선톡 받기"가 켜져 있으면 메인 창을 닫을 때 끝내지 않고 트레이로 숨긴다 (5-A-9)
+            #[cfg(desktop)]
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } if label == "main" && sys::tray::keep_running_on_close(app) => {
+                api.prevent_close();
+                if let Some(w) = tauri::Manager::get_webview_window(app, "main") {
+                    let _ = w.hide();
+                }
+            }
+            // 메인 창이 정말 닫히면 메신저·대화방 창도 닫아 앱이 예전처럼 끝난다 (5-I-4)
+            #[cfg(desktop)]
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { .. },
+                ..
+            } if label == "main" => sys::windows::close_all(app),
+            _ => {}
+        })
 }
 
 /// 커맨드 이벤트 페이로드처럼 커맨드 시그니처에 안 나오지만 프론트가 알아야 하는 타입
@@ -250,9 +297,10 @@ fn with_event_types(b: tauri_specta::Builder<tauri::Wry>) -> tauri_specta::Build
         .typ::<models::settings::FeatureSetting>()
         // 게임 오류의 details.reason (GAME_ACTION_BLOCKED)
         .typ::<error::BlockReason>()
-        // 동기화·SillyTavern 진행률 (sync::progress, st::progress)
+        // 동기화·SillyTavern·파일 작업 진행률 (sync::progress, st::progress, job::progress)
         .typ::<commands::sync::SyncProgress>()
         .typ::<commands::import::StProgress>()
+        .typ::<commands::data::JobProgressEvent>()
         // 커뮤니티 플러그인 프롬프트 요청 (user-plugin-prompt, 6-D-5)
         .typ::<service::community::prompt_hook::PromptHookRequest>()
         // 커스텀 알림음 재생 이벤트 (notify:play-sound)
@@ -285,13 +333,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         set_system_default_persona,
         // theme
         get_theme_list,
-        load_theme_content,
         load_theme,
         save_theme,
         delete_theme,
         // ai
         get_models,
-        get_ai_capabilities,
         test_message,
         chat_send,
         chat_regenerate,
@@ -301,8 +347,45 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         add_phone_contact,
         remove_phone_contact,
         set_phone_contact_status,
+        get_character_talkativeness,
+        set_character_talkativeness,
+        set_phone_contact_proactive,
+        get_phone_schedule,
+        phone_schedule_statuses,
+        get_proactive_check,
+        set_proactive_skip,
+        get_pending_proactive,
+        cancel_pending_proactive,
+        open_messenger_window,
+        open_chat_window,
+        generate_phone_schedule,
+        phone_schedule_has_prev,
+        restore_phone_schedule,
+        set_phone_transfer_status,
+        save_phone_capture,
+        set_phone_schedule,
         phone_peek,
         phone_generate_profile,
+        link_phone_conversation,
+        unlink_phone_conversation,
+        set_phone_link_on,
+        list_phone_link_candidates,
+        list_appointments,
+        save_appointment,
+        delete_appointment,
+        commands::sns::list_sns_posts,
+        commands::sns::save_sns_post,
+        commands::sns::delete_sns_post,
+        commands::sns::set_sns_post_liked,
+        commands::sns::save_sns_comment,
+        commands::sns::delete_sns_comment,
+        commands::sns::list_sns_sources,
+        commands::sns::sns_refresh,
+        commands::sns::sns_preview,
+        commands::sns::sns_reply,
+        commands::sns::sns_react,
+        phone_switch_summary,
+        set_phone_handoff,
         get_message_prompt,
         list_conversation_folders,
         create_conversation_folder,
@@ -323,9 +406,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         delete_messages,
         store_dropped_file,
         context_usage,
+        preview_prompt,
         display_messages,
         get_game_session_options,
         set_game_session_options,
+        set_game_session_screen,
         game_context_usage,
         edit_game_message,
         regenerate_game_reply,
@@ -358,7 +443,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         upsert_regex_script,
         delete_regex_script,
         preview_regex_script,
-        apply_regex,
         // character images (chat/phone)
         list_character_images,
         add_character_images,
@@ -381,9 +465,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         read_quick_reply_files,
         list_quick_reply_sets,
         upsert_quick_reply_set,
+        toggle_quick_reply_set,
         delete_quick_reply_set,
+        export_quick_reply_set,
         // data manager
         get_data_overview,
+        delete_all_data,
         check_data,
         list_trash,
         // 커뮤니티 플러그인 (6-D)
@@ -413,6 +500,28 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         clear_conversation_summary,
         undo_conversation_summary,
         summarize_conversation_now,
+        list_memory_graph_nodes,
+        list_memory_graph_proposals,
+        get_memory_graph_cursor,
+        create_memory_graph_node,
+        edit_memory_graph_node,
+        undo_memory_graph_node,
+        set_memory_graph_flags,
+        set_memory_graph_promotion,
+        clear_memory_graph_stale,
+        tombstone_memory_graph_node,
+        restore_memory_graph_node,
+        reactivate_memory_graph_node,
+        accept_memory_graph_proposal,
+        reject_memory_graph_proposal,
+        extract_memory_graph_now,
+        list_memory_graph_revisions,
+        revert_memory_graph_node,
+        rebuild_memory_graph_index,
+        list_memory_graph_edges,
+        upsert_memory_graph_edge,
+        delete_memory_graph_edge,
+        update_memory_graph_position,
         ghostwrite,
         ghostwrite_cancel,
         slash_generate,
@@ -424,7 +533,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         set_user_plugin_setting,
         // 고치기 제안 (6-D-3)
         list_change_proposals,
-        count_pending_proposals,
         apply_change_proposal,
         reject_change_proposal,
         revert_change_proposal,
@@ -469,14 +577,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         save_prompt_preset,
         delete_prompt_preset,
         // api_profile
-        get_api_profile,
         get_all_api_profile,
         create_api_profile,
         update_api_profile,
         add_api_profile_model,
-        remove_api_profile_model,
         delete_api_profile,
-        set_api_key,
         delete_api_key,
         has_api_key,
         get_vertex_key_info,
@@ -487,6 +592,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         set_character_avatar,
         set_character_cover,
         set_character_cover_position,
+        add_character_profile_images,
+        remove_character_profile_image,
+        set_character_avatar_from_profile_image,
         set_avatar_fit,
         copy_character_to_persona,
         copy_persona_to_character,
@@ -495,7 +603,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         copy_game_to_character,
         toggle_favorite_character,
         delete_character,
-        get_list_characters,
         get_all_personas,
         create_persona,
         update_persona,
@@ -508,6 +615,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         get_worldinfo_entries,
         upsert_worldinfo_entry,
         delete_worldinfo_entry,
+        list_worldinfo_entry_images,
+        list_conversation_cast,
+        add_worldinfo_entry_images,
+        update_worldinfo_entry_image,
+        delete_worldinfo_entry_image,
         update_worldinfo_book,
         worldinfo_entry_counts,
         set_conversation_worldinfo,
@@ -516,14 +628,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         get_all_conversations,
         get_conversation,
         create_conversation,
-        touch_conversation,
         delete_conversation,
         get_messages,
         append_message,
         update_message,
-        update_message_content,
-        update_message_meta,
-        update_message_swipe_id,
         delete_message,
         // game_manager
         create_game,
@@ -544,7 +652,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         stage_story_suggestion,
         // game_engine
         start_new_game,
-        get_game_view,
         validate_game,
         continue_game,
         list_sessions,
@@ -552,7 +659,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         delete_sessions,
         dispatch_command,
         load_save,
-        read_journal,
         sys::html_view::register_html_view,
         service::notify::request_notify_permission,
         service::notify::test_notify,
@@ -571,6 +677,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::plugins::import_gallery_images,
         commands::plugins::list_all_images,
         commands::plugins::set_image_tags,
+        commands::plugins::set_image_description,
         commands::plugins::delete_gallery_images,
         commands::plugins::rename_gallery_image,
         save_png_file,
@@ -579,23 +686,15 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         read_current_transcript,
         list_turn_points,
         fork_at,
-        read_conversations,
-        read_messages,
         save_write,
-        save_read,
         save_list,
         npc_say,
         scene_say,
         // widget
-        open_widget,
-        close_widget,
         toggle_widget,
-        toggle_ignore_cursor,
         is_autostart_enabled,
         set_autostart,
         update_interactive_regions,
-        remove_interactive_regions,
-        set_widget_click_through,
         // widget::music
         get_select_folder_music_data,
         get_widget_music_settings,
@@ -611,7 +710,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         update_playlist_music_order,
         update_music_album_art_pos,
         set_album_art,
-        filter_existing_paths,
         // widget::mascot
         get_widget_mascot_settings,
         save_widget_mascot_settings,
@@ -643,13 +741,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         set_system_default_persona,
         // theme
         get_theme_list,
-        load_theme_content,
         load_theme,
         save_theme,
         delete_theme,
         // ai
         get_models,
-        get_ai_capabilities,
         test_message,
         chat_send,
         chat_regenerate,
@@ -659,8 +755,45 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         add_phone_contact,
         remove_phone_contact,
         set_phone_contact_status,
+        get_character_talkativeness,
+        set_character_talkativeness,
+        set_phone_contact_proactive,
+        get_phone_schedule,
+        phone_schedule_statuses,
+        get_proactive_check,
+        set_proactive_skip,
+        get_pending_proactive,
+        cancel_pending_proactive,
+        open_messenger_window,
+        open_chat_window,
+        generate_phone_schedule,
+        phone_schedule_has_prev,
+        restore_phone_schedule,
+        set_phone_transfer_status,
+        save_phone_capture,
+        set_phone_schedule,
         phone_peek,
         phone_generate_profile,
+        link_phone_conversation,
+        unlink_phone_conversation,
+        set_phone_link_on,
+        list_phone_link_candidates,
+        list_appointments,
+        save_appointment,
+        delete_appointment,
+        commands::sns::list_sns_posts,
+        commands::sns::save_sns_post,
+        commands::sns::delete_sns_post,
+        commands::sns::set_sns_post_liked,
+        commands::sns::save_sns_comment,
+        commands::sns::delete_sns_comment,
+        commands::sns::list_sns_sources,
+        commands::sns::sns_refresh,
+        commands::sns::sns_preview,
+        commands::sns::sns_reply,
+        commands::sns::sns_react,
+        phone_switch_summary,
+        set_phone_handoff,
         get_message_prompt,
         list_conversation_folders,
         create_conversation_folder,
@@ -681,9 +814,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         delete_messages,
         store_dropped_file,
         context_usage,
+        preview_prompt,
         display_messages,
         get_game_session_options,
         set_game_session_options,
+        set_game_session_screen,
         game_context_usage,
         edit_game_message,
         regenerate_game_reply,
@@ -716,7 +851,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         upsert_regex_script,
         delete_regex_script,
         preview_regex_script,
-        apply_regex,
         // character images (chat/phone)
         list_character_images,
         add_character_images,
@@ -739,9 +873,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         read_quick_reply_files,
         list_quick_reply_sets,
         upsert_quick_reply_set,
+        toggle_quick_reply_set,
         delete_quick_reply_set,
+        export_quick_reply_set,
         // data manager
         get_data_overview,
+        delete_all_data,
         check_data,
         list_trash,
         // 커뮤니티 플러그인 (6-D)
@@ -771,6 +908,28 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         clear_conversation_summary,
         undo_conversation_summary,
         summarize_conversation_now,
+        list_memory_graph_nodes,
+        list_memory_graph_proposals,
+        get_memory_graph_cursor,
+        create_memory_graph_node,
+        edit_memory_graph_node,
+        undo_memory_graph_node,
+        set_memory_graph_flags,
+        set_memory_graph_promotion,
+        clear_memory_graph_stale,
+        tombstone_memory_graph_node,
+        restore_memory_graph_node,
+        reactivate_memory_graph_node,
+        accept_memory_graph_proposal,
+        reject_memory_graph_proposal,
+        extract_memory_graph_now,
+        list_memory_graph_revisions,
+        revert_memory_graph_node,
+        rebuild_memory_graph_index,
+        list_memory_graph_edges,
+        upsert_memory_graph_edge,
+        delete_memory_graph_edge,
+        update_memory_graph_position,
         ghostwrite,
         ghostwrite_cancel,
         slash_generate,
@@ -782,7 +941,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         set_user_plugin_setting,
         // 고치기 제안 (6-D-3)
         list_change_proposals,
-        count_pending_proposals,
         apply_change_proposal,
         reject_change_proposal,
         revert_change_proposal,
@@ -827,14 +985,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         save_prompt_preset,
         delete_prompt_preset,
         // api_profile
-        get_api_profile,
         get_all_api_profile,
         create_api_profile,
         update_api_profile,
         add_api_profile_model,
-        remove_api_profile_model,
         delete_api_profile,
-        set_api_key,
         delete_api_key,
         has_api_key,
         get_vertex_key_info,
@@ -845,6 +1000,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         set_character_avatar,
         set_character_cover,
         set_character_cover_position,
+        add_character_profile_images,
+        remove_character_profile_image,
+        set_character_avatar_from_profile_image,
         set_avatar_fit,
         copy_character_to_persona,
         copy_persona_to_character,
@@ -853,7 +1011,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         copy_game_to_character,
         toggle_favorite_character,
         delete_character,
-        get_list_characters,
         get_all_personas,
         create_persona,
         update_persona,
@@ -866,6 +1023,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         get_worldinfo_entries,
         upsert_worldinfo_entry,
         delete_worldinfo_entry,
+        list_worldinfo_entry_images,
+        list_conversation_cast,
+        add_worldinfo_entry_images,
+        update_worldinfo_entry_image,
+        delete_worldinfo_entry_image,
         update_worldinfo_book,
         worldinfo_entry_counts,
         set_conversation_worldinfo,
@@ -874,14 +1036,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         get_all_conversations,
         get_conversation,
         create_conversation,
-        touch_conversation,
         delete_conversation,
         get_messages,
         append_message,
         update_message,
-        update_message_content,
-        update_message_meta,
-        update_message_swipe_id,
         delete_message,
         // game_manager
         create_game,
@@ -902,7 +1060,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         stage_story_suggestion,
         // game_engine
         start_new_game,
-        get_game_view,
         validate_game,
         continue_game,
         list_sessions,
@@ -910,7 +1067,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         delete_sessions,
         dispatch_command,
         load_save,
-        read_journal,
         sys::html_view::register_html_view,
         service::notify::request_notify_permission,
         service::notify::test_notify,
@@ -929,6 +1085,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::plugins::import_gallery_images,
         commands::plugins::list_all_images,
         commands::plugins::set_image_tags,
+        commands::plugins::set_image_description,
         commands::plugins::delete_gallery_images,
         commands::plugins::rename_gallery_image,
         save_png_file,
@@ -937,10 +1094,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         read_current_transcript,
         list_turn_points,
         fork_at,
-        read_conversations,
-        read_messages,
         save_write,
-        save_read,
         save_list,
         npc_say,
         scene_say,

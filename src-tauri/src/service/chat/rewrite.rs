@@ -131,12 +131,23 @@ pub fn decide(cfg: &RewriteSetting, lint: Option<&Value>, attempts_done: u32) ->
     })
 }
 
-/// 켜져 있고 이 대화에서 쓸 수 있을 때만 설정을 돌려준다 (폰 대화는 제외)
+/// 켜져 있고 이 대화에서 쓸 수 있을 때만 설정을 돌려준다 (폰 대화는 제외).
+/// 코어 플러그인 `lint`가 켜져 있고 기기 전용 `PluginSetting.rewrite.enabled`가 true일 때만 활성.
 pub fn enabled_for(app: &AppHandle, conv: &Conversation) -> Option<RewriteSetting> {
-    if !plugins::is_enabled(app, plugins::id::REWRITE) || conv.mode == "phone" {
+    if !plugins::is_enabled(app, plugins::id::LINT) || conv.mode == "phone" {
         return None;
     }
-    app.try_state::<SettingsState<PluginSetting>>()?.0.lock().ok().map(|s| s.rewrite.clone())
+    let cfg = app.try_state::<SettingsState<PluginSetting>>()?.0.lock().ok().map(|s| s.rewrite.clone())?;
+    cfg.enabled.then_some(cfg)
+}
+
+fn is_active(app: &AppHandle) -> bool {
+    if !plugins::is_enabled(app, plugins::id::LINT) {
+        return false;
+    }
+    app.try_state::<SettingsState<PluginSetting>>()
+        .and_then(|s| s.0.lock().ok().map(|p| p.rewrite.enabled))
+        .unwrap_or(false)
 }
 
 pub fn pending_of(m: &Message) -> Option<Pending> {
@@ -174,7 +185,7 @@ pub fn schedule(app: &AppHandle, conversation_id: &str, assistant: &Message, p: 
             }
         }
         let busy = active_task_of(&app, &conv).await.ok().flatten().is_some();
-        if busy || !plugins::is_enabled(&app, plugins::id::REWRITE) {
+        if busy || !is_active(&app) {
             emit_active(&app, &conv, false); // 사용자가 다른 일을 시작했음 — 자동은 물러난다
             return;
         }
@@ -184,7 +195,7 @@ pub fn schedule(app: &AppHandle, conversation_id: &str, assistant: &Message, p: 
             extra: Some(p.instruction),
             auto: Some(ctx),
         };
-        if let Err(e) = submit_auto(&app, &conv, job, &label).await {
+        if let Err(e) = submit_auto(&app, &conv, job, FEATURE, &label).await {
             eprintln!("[rewrite] 자동 재생성을 시작하지 못함: {e}");
             emit_active(&app, &conv, false);
         }
@@ -246,10 +257,11 @@ pub async fn finish_exhausted(db: &SqlitePool, message_id: &str, cfg: &RewriteSe
         best = counts.iter().rposition(|c| *c == min).unwrap_or(current);
     }
     if best != current {
+        let prev_vars = super::vars::changes_of(Some(&meta));
         let s = swipes[best].clone();
         let content = s.get("content").and_then(Value::as_str).unwrap_or_default().to_string();
         meta["swipeId"] = json!(best);
-        for key in ["info", "images", "lint"] {
+        for key in ["info", "images", "lint", "varChanges"] {
             match s.pointer(&format!("/meta/{key}")) {
                 Some(v) => meta[key] = v.clone(),
                 None => {
@@ -259,6 +271,7 @@ pub async fn finish_exhausted(db: &SqlitePool, message_id: &str, cfg: &RewriteSe
                 }
             }
         }
+        let next_vars = super::vars::changes_of(Some(&meta));
         note(&mut meta, "exhausted", json!({ "attempts": attempts }));
         sqlx::query("UPDATE messages SET content = ?, meta = ?, updated_at = ? WHERE id = ?")
             .bind(&content)
@@ -267,6 +280,15 @@ pub async fn finish_exhausted(db: &SqlitePool, message_id: &str, cfg: &RewriteSe
             .bind(message_id)
             .execute(db)
             .await?;
+        if !prev_vars.is_empty() || !next_vars.is_empty() {
+            if let Ok(Some(conv_id)) = sqlx::query_scalar::<_, String>("SELECT conversation_id FROM messages WHERE id = ?")
+                .bind(message_id)
+                .fetch_optional(db)
+                .await
+            {
+                let _ = super::vars::swap_changes(db, &conv_id, &prev_vars, &next_vars).await;
+            }
+        }
     } else {
         note(&mut meta, "exhausted", json!({ "attempts": attempts }));
         write_meta(db, message_id, &meta).await?;

@@ -119,7 +119,7 @@ async fn runtime_serves_and_checks_calls() {
     assert!(call(&db, "rt-plain", "log", &json!({ "message": "x" })).await.is_err());
 
     // 오류가 많으면 멈춤 → 다시 시작해도 빠짐 → 다시 켜면 풀림
-    for i in 0..30 {
+    for i in 0..=runtime::MAX_ERRORS_PER_MIN {
         let _ = call(&db, "rt-store", "report", &json!({ "message": format!("boom {i}") })).await;
     }
     assert!(runtime::is_suspended("rt-store"));

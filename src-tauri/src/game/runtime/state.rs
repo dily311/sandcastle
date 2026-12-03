@@ -13,6 +13,14 @@ pub struct NpcState {
     pub status: String,
 }
 
+impl NpcState {
+    /// 위치 유무와 status 불변식(`Some(_) => "active"`, `None => "absent"`)을 보장한다.
+    pub fn at(location_id: Option<String>) -> Self {
+        let status = if location_id.is_some() { "active" } else { "absent" }.into();
+        Self { location_id, status }
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct GameState {
     pub session_id: String,
@@ -36,6 +44,10 @@ pub struct GameState {
     pub current_scene_id: Option<String>,
     /// 대기 중인 씬 id 배열(JSON). 한 번에 하나만 열고 나머지는 여기서 기다린다.
     pub pending_scenes_json: serde_json::Value,
+    /// 지금 씬·대화에서 AI가 제안한 선택지(<choice>). 비어 있지 않으면 정적 씬 선택지를 대체한다.
+    /// 일지(state 스냅샷)와 책갈피(game_saves)에 함께 남아 이어하기·분기 때도 복원된다.
+    #[serde(default)]
+    pub ai_choices: Vec<String>,
     /// 지금 AI 대화창이 열려 있는 NPC(game_character_id). 세션에는 저장하지 않는다 —
     /// 앱을 다시 열면 대화창은 항상 닫힌 상태로 시작한다 (Talk로 다시 열어야 함).
     #[serde(skip)]
@@ -125,7 +137,8 @@ impl GameState {
             } else {
                 serde_json::json!([])
             },
-            active_npc_id: None, // 항상 닫힌 상태로 시작 (위 주석 참고)
+            ai_choices: Vec::new(), // GameRuntime::load가 최신 state 스냅샷/메시지에서 복원한다
+            active_npc_id: None,    // 항상 닫힌 상태로 시작 (위 주석 참고)
             flags: session.flags_json,
             inventory_json: as_object(session.inventory_json),
             relationships_json: as_object(session.relationships_json),
@@ -181,6 +194,8 @@ pub struct RenderState {
     pub active_npc_id: Option<String>,
     /// 지금 열려 있는 씬에서 고를 수 있는 선택지 id (표시 조건을 통과한 것만). GameRuntime::render_state가 채운다.
     pub available_choices: Vec<String>,
+    /// AI가 생성한 선택지(<choice>). 비어 있지 않으면 화면에서 정적 씬 선택지를 대체한다.
+    pub ai_choices: Vec<String>,
     /// 지금 위치에서 연결된 곳들과 갈 수 있는지 (지도/이동 기능이 꺼진 게임이면 항상 빈 배열) (MoveTo의 조건을 엔진이 미리 평가한 결과). get_game_view의 connections는 전체 지도다.
     pub available_moves: Vec<AvailableMove>,
     /// 지금 씬 입력(sceneSay)과 씬 종료 버튼을 쓸 수 있는가 (씬이 열려 있고 엔딩이 아니며 AI 이어가기가 켜져 있다).
@@ -210,6 +225,7 @@ impl From<&GameState> for RenderState {
             current_scene_id: s.current_scene_id.clone(),
             active_npc_id: s.active_npc_id.clone(),
             available_choices: Vec::new(),
+            ai_choices: s.ai_choices.clone(),
             available_moves: Vec::new(),
             scene_chat: false,
             flags: s.flags.clone(),

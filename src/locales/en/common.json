@@ -4,6 +4,8 @@
 		"error": "Error Page"
 	},
 	"common": {
+		"showMore": "Show more",
+		"remainingCount": "({count} more)",
 		"save": "Save",
 		"cancel": "Cancel",
 		"confirm": "Confirm",
@@ -43,6 +45,8 @@
 		"unitPerson": " characters"
 	},
 	"nav": {
+		"bottomAria": "Main screens",
+		"more": "More",
 		"home": "Home",
 		"character": "Characters",
 		"phone": "Phone",
@@ -311,7 +315,19 @@
 		"imgMetaSampler": "Sampler",
 		"imgMetaSeed": "Seed",
 		"imgMetaNoise": "Noise Schedule",
-		"imgMetaSmea": "SMEA"
+		"imgMetaSmea": "SMEA",
+		"trigAfter": "End of app rules",
+		"trigBefore": "Start of app rules",
+		"trigChat": "In chat (n from the end)",
+		"trigOpAria": "{name} condition",
+		"trigValuePlaceholder": "Value",
+		"trigValueAria": "{name} value to compare",
+		"trigPosAria": "Where to insert",
+		"trigDepthTitle": "How many messages from the end",
+		"trigDeleteAria": "Delete trigger",
+		"trigTextPlaceholder": "Text to insert while the condition holds ({{char}}, {{user}})",
+		"trigTextAria": "{name} trigger text",
+		"trigAdd": "Add trigger"
 	},
 	"androidDrive": {
 		"unavailable": "Not available on this device",
@@ -464,5 +480,31 @@
 			"forest": "Forest",
 			"contrast": "High Contrast"
 		}
+	},
+	"shortcuts": {
+		"palette": "Command palette",
+		"paletteSearch": "Find a command",
+		"paletteEmpty": "Nothing matches",
+		"persona": "Personas",
+		"openShortcuts": "Open shortcut settings",
+		"back": "Back",
+		"forward": "Forward",
+		"toggleSidebar": "Toggle sidebar",
+		"togglePanel": "Toggle right panel",
+		"silentSend": "Send quietly (save without a reply)"
+	},
+	"onboarding": {
+		"title": "Getting started",
+		"hide": "Close the getting started guide",
+		"done": "Done",
+		"apiTitle": "Connect an AI (API key)",
+		"apiAction": "Connect",
+		"charTitle": "Create or import a character",
+		"charAction": "Go to characters",
+		"chatTitle": "Start your first chat",
+		"chatAction": "Start chatting"
+	},
+	"a11y": {
+		"replyArrived": "{name} replied"
 	}
 }

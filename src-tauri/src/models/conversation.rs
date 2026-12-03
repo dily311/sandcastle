@@ -43,6 +43,27 @@ pub struct VarDef {
     pub ai_read: bool,
     #[serde(default)]
     pub ai_write: bool,
+    /// 변수 트리거 (5-O-5, ADR-041 ⑤): 조건이 맞는 동안 매 응답에 넣을 글
+    #[serde(default)]
+    pub triggers: Vec<VarTrigger>,
+}
+
+/// 변수 트리거 하나: 지금 값 `op` `value`가 맞으면 `text`를 `position`(before·after·chat) 자리에 (chat이면 기록 뒤에서 `depth`번째 앞)
+#[derive(Serialize, Deserialize, specta::Type, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VarTrigger {
+    /// "<" ">" "=" "<=" ">=" "!=" (글·참거짓은 = · != 만)
+    pub op: String,
+    pub value: String,
+    pub text: String,
+    #[serde(default = "trigger_after")]
+    pub position: String,
+    #[serde(default)]
+    pub depth: u32,
+}
+
+fn trigger_after() -> String {
+    "after".into()
 }
 
 // ---------- 프로필 그림 맞추기 (5-E-17-3) ----------
@@ -163,6 +184,8 @@ pub struct CharacterRow {
     pub cover_y: Option<f64>,
     #[sqlx(default)]
     pub avatar_fit: Option<String>,
+    #[sqlx(default)]
+    pub profile_images: Option<String>,
     pub description: String,
     pub alternate_descriptions: Option<String>,
     pub first_message: Option<String>,
@@ -196,6 +219,9 @@ pub struct Character {
     pub cover_y: f64,
     /// 프로필 그림 확대·위치 (없으면 가운데·확대 없음)
     pub avatar_fit: Option<AvatarFit>,
+    /// 캐릭터 페이지 다중 프로필 이미지 경로 목록 (5-Q-2)
+    #[serde(default)]
+    pub profile_images: Vec<String>,
     pub description: String,
     pub alternate_descriptions: Vec<String>,
     pub first_message: Option<String>,
@@ -225,6 +251,7 @@ impl From<CharacterRow> for Character {
             cover: r.cover,
             cover_y: r.cover_y.unwrap_or(50.0),
             avatar_fit: AvatarFit::parse(r.avatar_fit.as_deref()),
+            profile_images: r.profile_images.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             description: r.description,
             alternate_descriptions: r.alternate_descriptions.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             first_message: r.first_message,
@@ -321,6 +348,9 @@ pub struct WorldInfoEntryRow {
     /// 분류 (5-F-1)
     #[sqlx(default)]
     pub category: String,
+    /// 다인봇 대사 이름 (5-F-2-6)
+    #[sqlx(default)]
+    pub cast_name: String,
 }
 
 #[derive(Serialize, Clone, specta::Type)]
@@ -338,6 +368,8 @@ pub struct WorldInfoEntry {
     pub comment: String,
     /// 분류: 캐릭터·장소·아이템·이벤트·세계 또는 사용자가 만든 것. 빈 글 = 분류 없음 (5-F-1)
     pub category: String,
+    /// 다인봇 대사 이름: AI에게 알리고 말머리에 쓰는 이름. 비우면 제목 → 첫 키워드 (5-F-2-6)
+    pub cast_name: String,
 }
 
 impl From<WorldInfoEntryRow> for WorldInfoEntry {
@@ -353,6 +385,7 @@ impl From<WorldInfoEntryRow> for WorldInfoEntry {
             constant: r.constant != 0,
             comment: r.comment.unwrap_or_default(),
             category: r.category,
+            cast_name: r.cast_name,
         }
     }
 }
@@ -374,6 +407,9 @@ pub struct WorldInfoEntryInput {
     /// 분류 (없으면 빈 값, 5-F-1)
     #[serde(default)]
     pub category: String,
+    /// 다인봇 대사 이름 (없으면 빈 값, 5-F-2-6)
+    #[serde(default)]
+    pub cast_name: String,
 }
 
 impl From<WorldInfoEntry> for WorldInfoEntryInput {
@@ -389,6 +425,7 @@ impl From<WorldInfoEntry> for WorldInfoEntryInput {
             constant: v.constant,
             comment: v.comment,
             category: v.category,
+            cast_name: v.cast_name,
         }
     }
 }
@@ -622,7 +659,11 @@ pub struct ConversationOptions {
 pub struct ChatTurn {
     /// 이번에 저장된 사용자 메시지 (이어쓰기·다시 생성이면 없음)
     pub user: Option<Message>,
-    pub assistant: Message,
+    /// 즉시 생성된 AI 응답. 엔진 지연 답장 예약 시에는 None
+    pub assistant: Option<Message>,
+    /// 엔진 지연 답장이 예약된 경우 도착 예정 시각 (Unix ms)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delayed_until: Option<i64>,
 }
 
 /// 폰 연락처. 주인(폰 주인)과 연락처가 각각 페르소나 또는 캐릭터
@@ -638,6 +679,10 @@ pub struct PhoneContact {
     pub status: String,
     pub sort_order: i64,
     pub created_at: i64,
+    /// 이 연락처가 먼저 말을 걸 수 있는가 (기본 꺼짐)
+    pub proactive: bool,
+    /// 마지막 선톡 시각 (ms)
+    pub last_proactive_at: Option<i64>,
 }
 
 fn half() -> f64 {

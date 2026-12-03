@@ -10,16 +10,20 @@
 		/** "개" / "장" */
 		unit?: string;
 		onall: () => void;
+		onclear?: () => void;
 		ondelete: () => void;
 		/** 삭제 옆 다른 동작 (예: 태그 달기) */
 		children?: Snippet;
 	}
-	let { count, unit, onall, ondelete, children }: Props = $props();
+	let { count, unit, onall, onclear, ondelete, children }: Props = $props();
 	const effectiveUnit = $derived(unit ?? $_("common.unitItem"));
 </script>
 
 <div class="selbar" role="toolbar" aria-label={$_("sharedControls.selectToolbarAria")}>
 	<Button size="sm" variant="ghost" onclick={onall}>{$_("common.selectAll")}</Button>
+	{#if onclear && count > 0}
+		<Button size="sm" variant="ghost" onclick={onclear}>{$_("settings.dataSec.deselectAll")}</Button>
+	{/if}
 	<span class="picked-count">{$_("common.selectedCount", { values: { count, unit: effectiveUnit } })}</span>
 	<span class="sp"></span>
 	{#if children}{@render children()}{/if}

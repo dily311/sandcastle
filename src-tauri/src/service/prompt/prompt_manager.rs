@@ -27,6 +27,7 @@ use crate::{
     models::{
         ai_service::{
             ChatContext, ChatOptions, GenerationType, PromptBlocks, PromptMessage, PromptMessageItem, PromptPresets, PromptRequest, PromptRole, PromptSource,
+            WorldInfoHit,
         },
         conversation::WorldInfoEntry,
     },
@@ -64,7 +65,20 @@ pub fn set_phone_clock(enabled: bool, date: String, time: String) {
     }
 }
 
-fn current_phone_clock() -> (String, String, String) {
+/// 폰 시각이 사용자 지정 값으로 고정되어 있는지 (꺼져 있으면 시스템 현재 시각을 써서 매 분 바뀐다)
+pub fn is_phone_clock_fixed() -> bool {
+    PHONE_CLOCK
+        .get()
+        .and_then(|l| l.read().ok())
+        .is_some_and(|g| g.enabled && !g.time.trim().is_empty())
+}
+
+/// 지금 앱 전체 폰 시각 "YYYY-MM-DD HH:MM"
+pub fn current_phone_datetime() -> String {
+    current_phone_clock().2
+}
+
+pub(crate) fn current_phone_clock() -> (String, String, String) {
     let now = chrono::Local::now();
     let sys_date = now.format("%Y-%m-%d").to_string();
     let sys_time = now.format("%H:%M").to_string();
@@ -195,7 +209,12 @@ impl PromptManager {
         } else {
             (remaining as f64 * ratio) as usize
         };
-        let world_info = select_world_info(ctx, &user_message, wi_budget, &macros);
+        let (world_info, wi_hits): (Vec<String>, Vec<WorldInfoHit>) = select_world_info(ctx, &user_message, wi_budget, &macros).into_iter().unzip();
+        // 월드인포 메시지의 출처에 켜진 항목을 싣는다 (5-O-2: 보낸 프롬프트·미리보기에서 보임)
+        let wi_source = PromptSource {
+            entries: wi_hits,
+            ..PromptSource::of("world_info")
+        };
         let wi_label = layout.iter().find_map(|s| match s {
             Slot::Section {
                 section: Section::WorldInfo,
@@ -251,7 +270,7 @@ impl PromptManager {
         });
         if !has_wi_slot {
             if let Some(wi) = &world_info_text {
-                out.push((PromptRole::System, wi.clone(), vec![], Some(PromptSource::of("world_info"))));
+                out.push((PromptRole::System, wi.clone(), vec![], Some(wi_source.clone())));
             }
         }
 
@@ -259,9 +278,9 @@ impl PromptManager {
         let mut history_placed = false;
         for slot in layout {
             match slot {
-                Slot::Text { role, content, name } => {
+                Slot::Text { role, content, source } => {
                     if !content.trim().is_empty() {
-                        out.push((role, content, vec![], Some(PromptSource::named("preset", name))));
+                        out.push((role, content, vec![], Some(source)));
                     }
                 }
                 Slot::Section {
@@ -271,7 +290,7 @@ impl PromptManager {
                 } => {
                     if !wi_placed {
                         if let Some(wi) = &world_info_text {
-                            out.push((role, wi.clone(), vec![], Some(PromptSource::of("world_info"))));
+                            out.push((role, wi.clone(), vec![], Some(wi_source.clone())));
                         }
                         wi_placed = true;
                     }
@@ -351,7 +370,7 @@ enum Slot {
     Text {
         role: PromptRole,
         content: String,
-        name: String,
+        source: PromptSource,
     },
     Section {
         section: Section,
@@ -394,23 +413,43 @@ fn default_layout(macros: &Macros) -> Vec<Slot> {
         role: PromptRole::System,
         label: Some(macros.apply(label)),
     };
-    vec![
+    let mut out = vec![
         section(Section::WorldInfo, "[World Info]"),
         section(Section::CharDescription, "[Character: {{char}}]"),
         section(Section::PersonaDescription, "[User: {{user}}]"),
         section(Section::DialogueExamples, "[Example Dialogue]"),
-        // 유틸 지시문 자리 (기본 프리셋의 'utils' 블록과 같게, ADR-030 추가). 꺼진 기능은 빈 글이라 빠짐
-        Slot::Text {
-            role: PromptRole::System,
-            content: macros.apply(DEFAULT_UTILS_BLOCK),
-            name: "유틸 지시문".into(),
-        },
-        Slot::Section {
-            section: Section::ChatHistory,
-            role: PromptRole::User,
-            label: None,
-        },
-    ]
+    ];
+    // 유틸 지시문 자리 (기본 프리셋의 'utils' 블록과 같게, ADR-030 추가). 꺼진 기능은 빈 글이라 빠짐
+    out.extend(text_slots(PromptRole::System, DEFAULT_UTILS_BLOCK, "유틸 지시문", macros));
+    out.push(Slot::Section {
+        section: Section::ChatHistory,
+        role: PromptRole::User,
+        label: None,
+    });
+    out
+}
+
+/// 글 블록 하나. `{{phone_link}}` 자리가 있으면 그 글은 블록 바로 뒤에 따로 된 메시지로 둔다
+/// (출처를 "폰"/"대화"로 보이고, 블록의 나머지와 섞이지 않게 — 5-H-2)
+fn text_slots(role: PromptRole, raw: &str, name: &str, macros: &Macros) -> Vec<Slot> {
+    let preset = || PromptSource::named("preset", name);
+    let Some(at) = raw.to_ascii_lowercase().find(PHONE_LINK_MACRO) else {
+        return vec![Slot::Text {
+            role,
+            content: macros.apply(raw),
+            source: preset(),
+        }];
+    };
+    let rest = format!("{}{}", &raw[..at], &raw[at + PHONE_LINK_MACRO.len()..]);
+    let mut out = text_slots(role, &rest, name, macros);
+    if let Some(link) = &macros.phone_link {
+        out.push(Slot::Text {
+            role,
+            content: link.text.clone(),
+            source: PromptSource::named("phone_link", link.from.clone()),
+        });
+    }
+    out
 }
 
 fn layout_from_preset(preset: &LoadedPreset, generation_type: GenerationType, macros: &Macros, main_override: Option<&str>) -> (Vec<Slot>, Vec<InChat>) {
@@ -446,11 +485,7 @@ fn layout_from_preset(preset: &LoadedPreset, generation_type: GenerationType, ma
                     Some(o) if b.identifier.eq_ignore_ascii_case("main") => o,
                     _ => b.content.as_str(),
                 };
-                layout.push(Slot::Text {
-                    role,
-                    content: macros.apply(content),
-                    name: block_name,
-                })
+                layout.extend(text_slots(role, content, &block_name, macros))
             }
         }
     }
@@ -491,13 +526,21 @@ fn interleave_in_chat(chat: Vec<Line>, in_chat: &[InChat]) -> Vec<Line> {
 // 월드인포
 // =======================================
 
-fn select_world_info(ctx: &ChatContext, user_message: &str, budget: usize, macros: &Macros) -> Vec<String> {
+fn select_world_info(ctx: &ChatContext, user_message: &str, budget: usize, macros: &Macros) -> Vec<(String, WorldInfoHit)> {
     let scan_depth = WI_SCAN_DEPTH.load(std::sync::atomic::Ordering::Relaxed);
     let max_depth = WI_MAX_DEPTH.load(std::sync::atomic::Ordering::Relaxed);
     select_world_info_with(ctx, user_message, budget, macros, scan_depth, max_depth)
 }
 
-fn select_world_info_with(ctx: &ChatContext, user_message: &str, budget: usize, macros: &Macros, scan_depth: usize, max_depth: usize) -> Vec<String> {
+/// 켤 항목의 (글, 켜진 이유). 예산을 넘는 항목은 건너뛴다
+fn select_world_info_with(
+    ctx: &ChatContext,
+    user_message: &str,
+    budget: usize,
+    macros: &Macros,
+    scan_depth: usize,
+    max_depth: usize,
+) -> Vec<(String, WorldInfoHit)> {
     if budget == 0 || ctx.world_info.is_empty() {
         return vec![];
     }
@@ -505,6 +548,11 @@ fn select_world_info_with(ctx: &ChatContext, user_message: &str, budget: usize, 
     for item in ctx.history.iter().rev().take(scan_depth) {
         scan.push('\n');
         scan.push_str(&item.content.to_lowercase());
+    }
+    // 페르소나 설명도 키워드를 찾는 글에 (사용자 보고 버그: 페르소나에 적은 이름·장소가 로어북을 켜지 않았음)
+    if !ctx.persona_info.trim().is_empty() {
+        scan.push('\n');
+        scan.push_str(&macros.apply(&ctx.persona_info).to_lowercase());
     }
 
     // 중복 id 제거된 유효 항목 목록
@@ -518,17 +566,19 @@ fn select_world_info_with(ctx: &ChatContext, user_message: &str, budget: usize, 
         .collect();
 
     let mut active_indices = std::collections::HashSet::new();
-    let mut active: Vec<(usize, &WorldInfoEntry)> = Vec::new();
+    // (원래 순서, 항목, 이유, 맞은 키)
+    let mut active: Vec<(usize, &WorldInfoEntry, &'static str, Option<String>)> = Vec::new();
     let mut newly_added: Vec<&WorldInfoEntry> = Vec::new();
 
     // 1차 스캔: 상시 항목 + 대화/사용자 메시지 키워드 매칭
     for &(idx, e) in &candidates {
-        if e.constant || world_info_matches(e, &scan) {
+        if e.constant {
             active_indices.insert(idx);
-            active.push((idx, e));
-            if !e.constant {
-                newly_added.push(e);
-            }
+            active.push((idx, e, "constant", None));
+        } else if let Some(key) = world_info_match(e, &scan) {
+            active_indices.insert(idx);
+            active.push((idx, e, "keyword", Some(key)));
+            newly_added.push(e);
         }
     }
 
@@ -547,34 +597,55 @@ fn select_world_info_with(ctx: &ChatContext, user_message: &str, budget: usize, 
             if active_indices.contains(&idx) {
                 continue;
             }
-            if world_info_matches(e, &rec_scan) {
+            if let Some(key) = world_info_match(e, &rec_scan) {
                 active_indices.insert(idx);
-                active.push((idx, e));
+                active.push((idx, e, "recursive", Some(key)));
                 newly_added.push(e);
             }
         }
     }
 
     // 상시 항목 먼저, 그다음 우선순위 높은 순, 같으면 원래 순서
-    active.sort_by(|(ia, a), (ib, b)| b.constant.cmp(&a.constant).then(b.priority.cmp(&a.priority)).then(ia.cmp(ib)));
+    active.sort_by(|(ia, a, ..), (ib, b, ..)| b.constant.cmp(&a.constant).then(b.priority.cmp(&a.priority)).then(ia.cmp(ib)));
 
     let mut used = crate::service::prompt::token::MESSAGE_OVERHEAD;
     let mut out = vec![];
-    for (_, e) in active {
+    for (_, e, reason, key) in active {
         let content = macros.apply(e.content.trim());
         let t = count_tokens(&content) + 1;
         if used.saturating_add(t) > budget {
             continue; // 큰 항목 하나 때문에 작은 항목까지 빠지지 않도록 건너뛰기만 함
         }
         used += t;
-        out.push(content);
+        let title = Some(e.comment.trim())
+            .filter(|t| !t.is_empty())
+            .or_else(|| e.keys.first().map(|k| k.trim()))
+            .unwrap_or("")
+            .to_string();
+        out.push((
+            content,
+            WorldInfoHit {
+                entry_id: e.id.clone(),
+                book_id: e.book_id.clone(),
+                title,
+                reason: reason.to_string(),
+                key,
+            },
+        ));
     }
     out
 }
 
-fn world_info_matches(entry: &WorldInfoEntry, scan: &str) -> bool {
-    let hit = |keys: &[String]| keys.iter().map(|k| k.trim().to_lowercase()).any(|k| !k.is_empty() && scan.contains(&k));
-    hit(&entry.keys) && (entry.secondary_keys.is_empty() || hit(&entry.secondary_keys))
+/// 맞은 첫 키워드 (보조 키가 있으면 그것도 맞아야 함). 안 맞으면 None
+fn world_info_match(entry: &WorldInfoEntry, scan: &str) -> Option<String> {
+    let first = |keys: &[String]| {
+        keys.iter()
+            .map(|k| k.trim())
+            .find(|k| !k.is_empty() && scan.contains(&k.to_lowercase()))
+            .map(str::to_string)
+    };
+    let key = first(&entry.keys)?;
+    (entry.secondary_keys.is_empty() || first(&entry.secondary_keys).is_some()).then_some(key)
 }
 
 // =======================================
@@ -666,21 +737,31 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
 }
 
 /// 대화 유틸 지시문 매크로 (ChatContext.util_prompts의 키). `{{img_inprompt}}`와 함께 프리셋이 자리를 정한다 (ADR-030 추가)
-pub const UTIL_MACROS: &[&str] = &["auto_image", "multi_char", "vars"];
-/// 프리셋이 없을 때의 유틸 자리 (migration 011의 기본 프리셋 'utils' 블록과 같은 글)
-const DEFAULT_UTILS_BLOCK: &str = "{{img_inprompt}}\n{{multi_char}}\n{{auto_image}}\n{{vars}}";
+/// `sns_rules`·`sns_accounts`: 폰 SNS 프리셋 (5-M-11) — 대화에서는 비어 있음
+pub const UTIL_MACROS: &[&str] = &["auto_image", "multi_char", "vars", "sns_rules", "sns_accounts"];
+/// 프리셋이 없을 때의 유틸 자리 (migration 011·013의 기본 프리셋 'utils' 블록과 같은 글)
+const DEFAULT_UTILS_BLOCK: &str = "{{img_inprompt}}\n{{multi_char}}\n{{auto_image}}\n{{vars}}\n{{phone_link}}";
+/// 폰 ↔ 대화 연결 자리 (5-H-2, ADR-034 ⓔ). 소문자로 찾는다
+const PHONE_LINK_MACRO: &str = "{{phone_link}}";
 
 /// `{{char}}`, `{{user}}`, `{{getvar::x}}` 등 치환. 모르는 매크로는 그대로 둔다.
 struct Macros {
     values: Vec<(&'static str, String)>,
     /// 변수 매크로용 (ChatContext.extra_data)
     extra: serde_json::Value,
+    /// {{phone_link}} (글 블록에서는 따로 된 메시지로 — text_slots)
+    phone_link: Option<crate::models::ai_service::PhoneLinkPrompt>,
 }
 
 impl Macros {
     fn from_context(ctx: &ChatContext) -> Self {
-        let (phone_date, phone_time, phone_datetime) = current_phone_clock();
+        // 연결된 짝의 이야기 시각이 있으면 그것, 없으면 앱 전체 폰 시각 (5-H-4)
+        let (phone_date, phone_time, phone_datetime) = match ctx.phone_clock.as_deref().and_then(|c| c.split_once(' ')) {
+            Some((d, t)) => (d.to_string(), t.to_string(), format!("{d} {t}")),
+            None => current_phone_clock(),
+        };
         let base = Self {
+            phone_link: None,
             extra: ctx.extra_data.clone(),
             values: vec![
                 ("char", ctx.char_name.clone().unwrap_or_else(|| "Assistant".into())),
@@ -715,7 +796,13 @@ impl Macros {
         values.push(("mesexamples", examples));
         values.push(("img_keys", img_keys));
         values.push(("img_inprompt", img_inprompt));
-        Self { values, extra }
+        // 대화 중간(in_chat) 블록에서는 글 그대로 바꾼다
+        values.push(("phone_link", ctx.phone_link.as_ref().map(|l| l.text.clone()).unwrap_or_default()));
+        Self {
+            values,
+            extra,
+            phone_link: ctx.phone_link.clone(),
+        }
     }
 
     fn apply(&self, text: &str) -> String {

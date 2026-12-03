@@ -135,7 +135,26 @@ pub async fn purge_memory(
     kind: String,
 ) -> Result<u64> {
     match kind.as_str() {
-        "all" => store.wipe().await.map(|_| 0),
+        "all" => {
+            if let Some(pool) = store.pool_if_exists().await? {
+                let has_graph_nodes: bool = sqlx::query_scalar::<_, i64>("SELECT 1 FROM node_vectors LIMIT 1")
+                    .fetch_optional(&pool)
+                    .await?
+                    .is_some();
+                if has_graph_nodes {
+                    let removed = sqlx::query("DELETE FROM chunks").execute(&pool).await?.rows_affected();
+                    sqlx::query(
+                        "DELETE FROM vectors
+                         WHERE role = 'doc'
+                           AND NOT EXISTS (SELECT 1 FROM node_vectors nv WHERE nv.model_key = vectors.model_key AND nv.text_hash = vectors.text_hash)",
+                    )
+                    .execute(&pool)
+                    .await?;
+                    return Ok(removed);
+                }
+            }
+            store.wipe().await.map(|_| 0)
+        }
         "other" | "orphans" => {
             let cfg = cfg_of(&plugin)?;
             let key = match profile_of(&ai, &cfg).await {

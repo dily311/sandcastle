@@ -188,6 +188,7 @@ pub(crate) fn game_entries(
         constant: false,
         comment: name.trim().to_string(),
         category: category.to_string(),
+        cast_name: String::new(),
     };
     let mut out = vec![];
     for c in characters.iter().filter(|c| !c.name.trim().is_empty()) {
@@ -413,6 +414,7 @@ fn game_vars(
                 max_step: rule.max_step,
                 ai_read: rule.readable,
                 ai_write: rule.writable,
+                triggers: vec![],
             }
         })
         .collect();
@@ -460,6 +462,7 @@ fn game_vars(
                         max_step: Some(crate::game::engine::RELATION_AI_MAX_STEP as f64),
                         ai_read: true,
                         ai_write: to == "player",
+                        triggers: vec![],
                     });
                 }
             }

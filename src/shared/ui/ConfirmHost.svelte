@@ -3,18 +3,22 @@
 	import { confirmStore } from "$shared/stores/confirm.svelte";
 	import Button from "./Button.svelte";
 	import Dialog from "./Dialog.svelte";
-	import Input from "./Input.svelte";
+	import Textarea from "./Textarea.svelte";
 
 	let value = $state("");
 	let picked = $state<string[]>([]);
+	let checkOption = $state(false);
 	const req = $derived(confirmStore.current);
 	$effect(() => {
 		value = req?.input?.value ?? "";
 		picked = [];
+		checkOption = req?.checkbox?.checked ?? false;
 	});
 	function ok() {
 		if (!req) return;
-		if (req.choices && req.multiple) {
+		if (req.checkbox) {
+			confirmStore.close({ confirmed: true, checked: checkOption });
+		} else if (req.choices && req.multiple) {
 			confirmStore.close(JSON.stringify(picked));
 		} else if (req.input) {
 			if (value.trim()) confirmStore.close(value.trim());
@@ -37,6 +41,9 @@
 				{/each}
 			</div>
 		{/if}
+		{#if req.checkbox}
+			<label class="pick"><input type="checkbox" bind:checked={checkOption} />{req.checkbox.label}</label>
+		{/if}
 		{#if req.input}
 			<form
 				onsubmit={(e) => {
@@ -44,8 +51,7 @@
 					ok();
 				}}
 			>
-				<!-- svelte-ignore a11y_autofocus -->
-				<Input bind:value placeholder={req.input.placeholder} aria-label={req.title} autofocus />
+				<Textarea bind:value rows={4} autosize maxRows={16} placeholder={req.input.placeholder} autofocus />
 			</form>
 		{/if}
 		{#snippet footer()}

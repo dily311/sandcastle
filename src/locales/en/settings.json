@@ -30,14 +30,17 @@
 			"phone": "Phone",
 			"translate": "Translate",
 			"lint": "Message Linter",
+			"memoryAll": "Memory",
 			"memory": "Memory Search",
+			"memoryGraph": "Memory Graph",
 			"ghostwrite": "Ghostwrite",
 			"quickreply": "Quick Reply",
 			"rewrite": "Auto Rewrite",
 			"summary": "Chat Summary",
 			"tts": "Text-to-Speech",
 			"imagegen": "Image Generation",
-			"widget": "Widget"
+			"widget": "Widget",
+			"schedule": "Schedule"
 		},
 		"tabKeywords": {
 			"communityPlugin": "커뮤니티 플러그인 설정 community plugin settings",
@@ -53,6 +56,7 @@
 			"translate": "번역 언어 자동 번역 입력 translate language",
 			"lint": "linter 검사 후처리 check message",
 			"memory": "메모리 임베딩 검색 memory embedding search recall",
+			"memoryGraph": "memory graph canvas node",
 			"ghostwrite": "대필 초안 ghostwrite draft",
 			"quickreply": "빠른 답장 qr 슬래시 quick reply slash",
 			"rewrite": "재생성 다시 쓰기 rewrite regenerate",
@@ -64,11 +68,12 @@
 			"preset": "프롬프트 블록 온도 토큰 컨텍스트 preset prompt block temperature token context",
 			"lorebook": "로어북 월드인포 스캔 깊이 최대 깊이 lorebook worldinfo scan depth",
 			"regex": "찾아 바꾸기 치환 정규식 regex find replace",
-			"activity": "작업 실행 기록 activity history tasks",
+			"activity": "작업 실행 기록 동기화 파일 업로드 백그라운드 activity history tasks sync upload background",
 			"budget": "예산 한도 사용량 토큰 비용 단가 budget limit usage token cost price",
 			"data": "백업 복원 저장 공간 휴지통 고아 채팅 data backup restore storage trash orphan",
 			"sync": "기기 동기화 구글 드라이브 sync device google drive",
-			"log": "오류 경고 기록 로그 log error warning crash"
+			"log": "오류 경고 기록 로그 log error warning crash",
+			"schedule": "schedule routine busy"
 		},
 		"general": {
 			"title": "General",
@@ -128,8 +133,21 @@
 			"remove": "Remove",
 			"notifyGroup": "Notifications",
 			"notifyEnabled": "Notify when finished",
-			"notifyEnabledDesc": "Only when the app is in the background. Shows completion only without chat text.",
+			"notifyKindReply": "Reply arrived",
+			"notifyKindTask": "Task finished",
+			"notifyKindFailure": "Failures",
+			"notifyKindSync": "Sync finished",
+			"quietHours": "Quiet hours",
+			"quietHoursDesc": "No notifications during these hours (except results you are waiting for)",
+			"quietFrom": "Hours",
+			"quietTo": "End time",
+			"notifyEnabledDesc": "Only when the app is in the background. Shows character avatar and message preview by default.",
+			"notifyDisguise": "Disguise mode",
+			"notifyDisguiseDesc": "Hide character avatar and message preview behind a custom title, body, and icon.",
 			"notifyTitle": "Notification Title",
+			"notifyTitlePlaceholder": "e.g. New notification (defaults to app name)",
+			"notifyBody": "Notification Body",
+			"notifyBodyPlaceholder": "e.g. You have a new message (defaults to status text)",
 			"notifyIcon": "Notification Icon",
 			"pickImage": "Choose Image",
 			"resetDefault": "Reset to Default",
@@ -206,10 +224,19 @@
 			"snippetHint": "Saved and applied when you leave the input field."
 		},
 		"shortcutSec": {
+			"appGroup": "App",
+			"viewGroup": "View",
+			"change": "Change",
+			"pressKeys": "Press the new keys (Esc to cancel)",
+			"noKey": "No key",
+			"clear": "Remove key for {name}",
+			"resetOne": "Reset {name}",
+			"resetAll": "Reset all to default",
+			"conflict": "Already used by {name}",
+			"needModifier": "Use it with Ctrl or Alt",
 			"title": "Shortcuts",
-			"lead": "Currently available keyboard shortcuts. Custom rebinding is coming soon.",
+			"lead": "Change the keys for each action. Changes are saved on this device only",
 			"navGroup": "Navigation",
-			"backForward": "Back / Forward",
 			"backForwardMouse": "Back / Forward (Mouse)",
 			"chatGroup": "Chat",
 			"send": "Send Message",
@@ -255,7 +282,7 @@
 		},
 		"activitySec": {
 			"title": "Recent Activity",
-			"lead": "AI, speech, and image API tasks and usage. Token counts are reported by the provider or estimated.",
+			"lead": "Monitor or stop running AI, sync, and file tasks, and browse recent task history. Token counts are reported by the provider or estimated.",
 			"running": "Running",
 			"stop": "Stop",
 			"noRunning": "No active tasks",
@@ -292,7 +319,13 @@
 			"gameRules": "Game Dialogue Rules",
 			"gameRulesDesc": "Prepended to 1:1 NPC chats. One rule per line. Lines with <updateRel> are omitted in scene inputs.",
 			"sceneRules": "Scene Input (Narrator) Rules",
-			"sceneRulesDesc": "Additional rules for scene inputs. One rule per line."
+			"sceneRulesDesc": "Additional rules for scene inputs. One rule per line.",
+			"giveItemRule": "Item Grant Rule",
+			"giveItemRuleDesc": "Appended <giveItem> rule when the game has AI-givable items.",
+			"storyPlanRules": "StoryPlan Rules",
+			"storyPlanRulesDesc": "System rules prepended when generating a StoryPlan checkpoint. One rule per line.",
+			"npcGuideRule": "StoryPlan Reference Rule",
+			"npcGuideRuleDesc": "Appended to NPC dialogue rules when a StoryPlan guide is active."
 		},
 		"cgSec": {
 			"title": "Character Assets",
@@ -348,6 +381,10 @@
 			"minMaxDesc": "0 means no limit."
 		},
 		"memorySec": {
+			"unifiedTitle": "Memory",
+			"unifiedLead": "Manage enabled memory core plugins (Memory Graph, Chat Summary, Memory Search) and the shared embedding provider in one place.",
+			"sharedEmbedGroup": "Shared Embedding Provider (Memory Graph & Memory Search)",
+			"subTabAria": "Memory sub-settings",
 			"title": "Memory Search",
 			"lead": "Search past conversations semantically. Runs only when you click index/search and may incur embedding API costs.",
 			"embedGroup": "Embedding Connection",
@@ -377,8 +414,10 @@
 			"promptDesc": "Instructions sent when summarizing older conversation history."
 		},
 		"rewriteSec": {
-			"title": "Auto Rewrite",
+			"title": "Auto Rewrite (Paid Option)",
 			"lead": "Generates a new swipe when banned words or repetition glitches are detected (incurs extra API cost per retry).",
+			"enable": "Enable auto-rewrite",
+			"enableDesc": "Automatically regenerate a new swipe when banned words or repetition loops are detected (keeps original, device-only, incurs API cost).",
 			"maxAttempts": "Max Attempts",
 			"banned": "Banned Words",
 			"bannedDesc": "Regenerate if any word below appears (separate from Message Linter's list).",
@@ -431,13 +470,31 @@
 			"promptModel": "Prompt Writer Model",
 			"aiPrompt": "Use AI to write prompts",
 			"aiPromptDesc": "When off, sends the raw message text directly as the prompt.",
+			"autoGenerate": "Auto-generate image after reply",
+			"autoGenerateDesc": "Writing AI appends an <image> prompt and generates automatically after each reply (incurs image cost per reply, device-only).",
 			"presetGroup": "Generation Presets",
 			"presetRow": "Negative, Steps, Sampler, etc.",
 			"presetRowDesc": "Upload an AI image to extract its generation settings as a preset (#preset tag).",
 			"uploadImage": "Upload Image",
 			"quality": "Quality Tags",
 			"qualityDesc": "NovelAI quality tags appended to the end of prompts.",
-			"qualityLight": "Light"
+			"qualityLight": "Light",
+			"presetManageDesc": "{count} saved presets · Organize AI generation metadata with aliases and apply them",
+			"presetPageTitle": "Generation Presets",
+			"presetPageLead": "Upload AI images to save their generation parameters as presets with aliases. Click a card to apply it to your Image Generation settings.",
+			"aliasLabel": "Alias",
+			"noAlias": "No alias",
+			"editAliasMenu": "Edit Alias",
+			"editAliasTitle": "Set Preset Alias",
+			"editAliasMsg": "Enter an alias to easily identify this preset",
+			"aliasPlaceholder": "e.g. Watercolor Semi-realism, Cel Shade",
+			"aliasSavedToast": "Saved alias",
+			"applyPresetMenu": "Apply Preset",
+			"removeFromPresetsMenu": "Remove from Presets",
+			"removedFromPresetsToast": "Removed from presets (kept in gallery)",
+			"deletePresetImgTitle": "Delete Preset Image",
+			"deletePresetImgMsg": "Delete ''{name}'' from the gallery?",
+			"presetMenuAria": "Preset menu for {name}"
 		},
 		"widgetSec": {
 			"title": "Widgets",
@@ -448,6 +505,8 @@
 			"autostartDesc": "Start only the desktop widget automatically when you sign in.",
 			"featuresGroup": "Widget Features",
 			"musicGroup": "Music Player",
+			"musicLead": "Configure the music folder and player appearance for the desktop widget.",
+			"enableFeature": "Enable Feature",
 			"miniPlayer": "Mini Player",
 			"musicFolder": "Music Folder",
 			"position": "Position",
@@ -460,6 +519,15 @@
 			"scopeChar": "Character-only",
 			"scopePreset": "Preset-only",
 			"groupGlobal": "Global",
+			"filterAll": "All {count}",
+			"exportedToast": "Exported ''{name}'' set",
+			"exportSetAria": "Export {name}",
+			"ownerSetCount": "{total} sets · {on} enabled",
+			"emptyScopeGlobal": "No global Quick Reply sets",
+			"emptyScopePreset": "No preset-only Quick Reply sets",
+			"emptyScopeChar": "No character-only Quick Reply sets",
+			"dropQrLabel": "Import Quick Reply",
+			"dropQrHint": "SillyTavern Quick Reply set (.json) or button (.qr.json)",
 			"deletedChar": "Deleted character",
 			"deletedPreset": "Deleted preset",
 			"noChar": "No characters available",
@@ -679,7 +747,14 @@
 			"updateZip": "Update from zip",
 			"updateFolder": "Update from folder",
 			"disabledSettingsLead": "Disabled — enable this plugin to load its settings (under Settings > Community Plugins)",
-			"notInstalledLead": "Plugin is not installed"
+			"notInstalledLead": "Plugin is not installed",
+			"enableDesc": "Run custom or third-party community plugins in an isolated sandbox.",
+			"searchPlaceholder": "Search plugins…",
+			"reloadAria": "Reload plugin list",
+			"noSearchMatch": "No plugins match your search.",
+			"backToList": "Back to List",
+			"manageGroup": "Manage",
+			"authorLabel": "By {author}"
 		},
 		"activityDetail": {
 			"logEnabled": "Now saving AI request/response logs on this device",
@@ -1103,9 +1178,18 @@
 			"utilSlotSummary": "Chat Summary",
 			"utilSlotGhost": "Ghostwrite",
 			"utilSlotPhoneProfile": "Phone Profile",
-			"utilSlotPhoneSns": "Phone SNS Page",
+			"utilSlotPhoneLinkPhone": "Phone link (phone chat seen by the main chat)",
+			"utilSlotPhoneLinkChat": "Phone link (main chat seen by the phone chat)",
+			"utilSlotPeekSummary": "Peek summary instruction",
+			"utilSlotPeekSummaryLine": "Peek summary line (in link text)",
 			"utilSlotGameRules": "Game Rules",
 			"utilSlotSceneRules": "Scene Rules",
+			"utilSlotGiveItemRule": "Game Item Grant Rule",
+			"utilSlotStoryPlanRules": "Game StoryPlan Rules",
+			"utilSlotNpcGuideRule": "Game StoryPlan Reference Rule",
+			"utilSlotMemoryGraphExtract": "Memory Graph Extraction",
+			"utilSlotMemoryGraphStaticHeader": "Memory Graph Static Header",
+			"utilSlotMemoryGraphRecallHeader": "Memory Graph Recall Header",
 			"utilVarsOnePerLine": "One rule per line",
 			"conflictKeepLocalToast": "Kept local version — other devices will match on next sync",
 			"conflictUseRemoteToast": "Applied incoming version — other devices will match on next sync",
@@ -1132,7 +1216,10 @@
 			"conflictAckBtn": "Acknowledge",
 			"conflictViewRemote": "View incoming data",
 			"previewCharName": "Character",
-			"previewUserName": "User"
+			"previewUserName": "User",
+			"utilSlotSwitchSummary": "Switch summary instruction",
+			"utilSlotSwitchHandoff": "Switch summary line (top of link text)",
+			"utilSlotSwitchOffer": "Switch suggestion instruction"
 		},
 		"presetEditor": {
 			"markerCharDesc": "Character Description",
@@ -1243,6 +1330,8 @@
 			"phoneContacts": "Contacts",
 			"phonePhotos": "Photos",
 			"phoneCamera": "Camera",
+			"phoneSns": "Instagram",
+			"gamePlay": "Play",
 			"phoneChatFallback": "Chat",
 			"pendingJobsTitle": "Tasks Still Running",
 			"pendingJobsMsg": "{count} file tasks haven't finished yet. Closing now will cancel active and queued tasks.",
@@ -1279,9 +1368,21 @@
 			"sortUpdated": "Last Updated",
 			"sortCreated": "Created Date",
 			"sortName": "Name",
-			"sortMessages": "Messages"
+			"sortMessages": "Messages",
+			"navigateMenu": "Go to Page",
+			"newConv": "New Chat"
 		},
 		"mascot": {
+			"manageLead": "Add or remove desktop Shimeji cards, and click a card to edit its detailed settings.",
+			"detailLead": "Edit linked profiles, state sprites, behavior weights, and lines for this Shimeji.",
+			"activeBadge": "Shown",
+			"hiddenBadge": "Hidden",
+			"aiBadge": "AI Lines",
+			"showMenu": "Show on Screen",
+			"hideMenu": "Hide from Screen",
+			"deleteTitle": "Delete Shimeji",
+			"deleteMsg": "Delete ''{name}'' and all of its uploaded sprite images? This cannot be undone.",
+			"cardMenuAria": "{name} Shimeji menu",
 			"unlinked": "Not linked (custom)",
 			"appDefaultPersona": "App default persona",
 			"appDefaultPreset": "App default preset",
@@ -1426,7 +1527,7 @@
 		},
 		"dataSec": {
 			"title": "Data",
-			"lead": "Storage usage, backup & restore, trash, and conversation cleanup.",
+			"lead": "Storage usage, backup & restore, import/export, and data management.",
 			"inUse": "in use",
 			"backupGroup": "Backup",
 			"createBackup": "Create Backup",
@@ -1438,12 +1539,18 @@
 			"importSt": "Import SillyTavern Data",
 			"importStDesc": "Import a zipped data/default-user folder (up to 10GB).",
 			"exportSt": "Export in SillyTavern Format",
-			"exportStDesc": "Exports character cards, chats, lorebooks, presets, personas, and regex (excludes Game & Phone).",
+			"exportStDesc": "Exports character cards, image assets, chats, lorebooks, presets, personas, regex, backgrounds, and quick replies (excludes Game & Phone).",
 			"checkGroup": "Integrity Check",
 			"dbCheck": "Check Database",
 			"dbCheckDesc": "Checks DB integrity and scans for unused files in character folders without deleting anything.",
 			"checkBtn": "Check",
-			"orphanGroup": "Orphaned Chats ({count})",
+			"orphanGroup": "Orphaned Chats",
+			"trashEnabledLabel": "Enable Trash",
+			"trashEnabledDesc": "When off, deleting characters or chats permanently removes them immediately instead of moving to Trash.",
+			"trashManageLabel": "Manage Trash",
+			"trashManageDesc": "Restore or permanently delete trashed items and configure retention.",
+			"orphanManageLabel": "Manage Orphaned Chats",
+			"manageBtn": "Manage",
 			"counts": {
 				"characters": "Characters",
 				"conversations": "Chats",
@@ -1463,10 +1570,10 @@
 			},
 			"stExportJob": "SillyTavern Data",
 			"stExportGroup": "Export",
-			"stExported": "Exported · {characters} characters, {chats} chats, {books} lorebooks, {presets} presets, {personas} personas, {regex} regex",
+			"stExported": "Exported · {characters} characters, {characterImages} assets, {chats} chats, {books} lorebooks, {presets} presets, {personas} personas, {regex} regex, {backgrounds} backgrounds, {quickReplies} quick replies",
 			"stExportWarnings": "{count} items skipped",
 			"stImportGroup": "SillyTavern Import",
-			"stImported": "Imported · {characters} characters, {chats} chats, {books} lorebooks, {presets} presets, {regex} regex, {personas} personas",
+			"stImported": "Imported · {characters} characters, {characterImages} assets, {chats} chats, {books} lorebooks, {presets} presets, {regex} regex, {personas} personas, {backgrounds} backgrounds, {quickReplies} quick replies",
 			"stImportProgressTitle": "SillyTavern Import",
 			"stExportProgressTitle": "SillyTavern Export",
 			"stStepPreparing": "Preparing files",
@@ -1477,6 +1584,9 @@
 			"stStepPresets": "Processing presets ({current}/{total} · {pct}%)",
 			"stStepRegex": "Processing regex ({current}/{total} · {pct}%)",
 			"stStepPersonas": "Processing personas ({current}/{total} · {pct}%)",
+			"stStepImages": "Processing character assets ({current}/{total} · {pct}%)",
+			"stStepBackgrounds": "Processing backgrounds ({current}/{total} · {pct}%)",
+			"stStepQuickReplies": "Processing quick replies ({current}/{total} · {pct}%)",
 			"stStepFiles": "Processing files ({current}/{total} · {pct}%)",
 			"stStepFinishing": "Finalizing archive",
 			"stStepFinishingCount": "Finalizing archive ({current}/{total} · {pct}%)",
@@ -1489,12 +1599,9 @@
 			"restoreWillMigrate": " (older version backup will be migrated on startup)",
 			"restoreConfirmBtn": "Restart & Restore",
 			"restoreCancelled": "Restore cancelled",
-			"deleteConvTitle": "Delete Chats",
-			"deleteConvMsg": "Move {count} selected chats and their messages to Trash. You can restore them from Trash below.",
 			"deleteCountBtn": "Delete {count}",
 			"deleteConvJob": "{count} chats",
 			"deleteConvGroup": "Delete Chats",
-			"deleteConvDone": "Moved {count} chats to Trash",
 			"phoneChat": "Phone Chat",
 			"untitled": "Untitled",
 			"phoneBadge": "Phone",
@@ -1523,10 +1630,13 @@
 			"orphanDeleteMsg": "Move {count} orphaned chats to Trash. You can restore them from Trash below.",
 			"orphanDeleteJob": "{count} orphaned chats",
 			"orphanDeleteDone": "Moved {count} orphaned chats to Trash",
-			"cleanupGroup": "Conversation Cleanup",
-			"deleteSelectedConvs": "Delete {count} selected",
-			"charSummary": "{convs} chats · {msgs} msgs",
-			"charSummaryWithImg": "{convs} chats · {msgs} msgs · {imgs} images"
+			"deleteAllGroup": "Delete All Data",
+			"deleteAllLabel": "Delete all app data",
+			"deleteAllDesc": "Deletes characters, chats, games, memories, and related files. API connections and other settings remain; custom themes, backgrounds, fonts, and CSS snippets reset.",
+			"deleteAllTitle": "Delete All Data",
+			"deleteAllConfirm": "Permanently delete all characters, chats, games, memories, and imported files? This cannot be undone. API connections and other settings remain; custom themes, backgrounds, fonts, and CSS snippets reset, and the app will restart.",
+			"deleteAllBtn": "Delete All Data",
+			"deleteAllJob": "Delete app data"
 		},
 		"trash": {
 			"title": "Trash",
@@ -1569,7 +1679,8 @@
 				"prompt_preset": "Preset",
 				"game": "Game",
 				"game_session": "Play Session",
-				"user_plugin": "Plugin"
+				"user_plugin": "Plugin",
+				"sns_post": "SNS post"
 			}
 		},
 		"pluginVersions": {
@@ -1645,6 +1756,7 @@
 				"translate": "translate language auto input",
 				"lint": "linter check postprocess",
 				"memory": "memory embedding search",
+				"memoryGraph": "memory graph canvas node",
 				"ghostwrite": "ghostwrite draft impersonate",
 				"quickreply": "quick reply qr slash",
 				"rewrite": "rewrite regenerate retry",
@@ -1660,8 +1772,64 @@
 				"budget": "budget limit usage token cost",
 				"data": "backup restore storage trash orphan chat data",
 				"sync": "device sync drive folder",
-				"log": "error warning log"
+				"log": "error warning log",
+				"schedule": "schedule routine busy"
 			}
+		},
+		"scheduleSec": {
+			"title": "Schedule",
+			"lead": "A weekly routine per character (what they are doing, how busy). When on, proactive texts and reply speed follow how busy they are.",
+			"aiEdit": "AI edits the schedule during chats",
+			"aiEditDesc": "Following the conversation, the AI briefly changes what the character is doing today, and edits the weekly schedule when the character's life changes. The previous schedule is kept.",
+			"promptGroup": "Schedule generation prompt",
+			"promptDesc": "Used by Edit schedule > Make with AI in a friend's profile. Only the character's name and description are sent.",
+			"aiAppointments": "AI records appointments during chat",
+			"aiAppointmentsDesc": "When plans are agreed, they're added to Appointments in the Schedule tab. Every reply uses a few more tokens while this is on."
+		},
+		"memoryGraphSec": {
+			"title": "Memory Graph",
+			"lead": "Manage facts, relationships, promises, and preferences as structured nodes and recall them consistently across chats, phone, and games.",
+			"extractGroup": "Extraction Model & Scope",
+			"api": "Extraction API",
+			"apiDesc": "Leave empty to use the active chat or app default API.",
+			"model": "Extraction Model",
+			"confirmTail": "Unconfirmed Tail Turns to Skip",
+			"confirmTailDesc": "Skip the latest N messages likely to be swiped or edited during default extraction (default: 4).",
+			"localSimple": "Local Small-Model Simple Mode",
+			"localSimpleDesc": "Ask small LLMs only for simple creations and let embedding similarity handle automatic reinforcement.",
+			"automationGroup": "Automation & Safety",
+			"autoExtract": "Auto Extract",
+			"autoExtractDesc": "Extract memories in the background as confirmed turns accumulate (off by default).",
+			"autoPromote": "Auto Promote Important Memories",
+			"autoPromoteDesc": "Promote high-importance memories directly to Shared without candidate approval (off by default).",
+			"autoDeleteSource": "Auto-delete Memory When Sole Source Is Deleted",
+			"autoDeleteSourceDesc": "Move unlocked auto-extracted memories to trash when their sole source message is deleted (off by default).",
+			"embedGroup": "Embeddings & Search Index",
+			"embedMode": "Embedding & Extraction Mode",
+			"embedModeDesc": "Choose between remote APIs, local embeddings, or fully local execution.",
+			"modeRemote": "Remote API Only (recommended for low-RAM devices)",
+			"modeHybrid": "Local Embedding + Remote Extraction API (Recommended)",
+			"modeLocal": "Local Only (offline, zero API cost)",
+			"localStatus": "On-device Local Embedding Status",
+			"localReady": "Ready",
+			"localNotReady": "Not installed / setup required",
+			"rebuild": "Rebuild Search Index",
+			"rebuildDesc": "Clear derived vectors in memory.db and queue all stored memory nodes for re-indexing.",
+			"rebuildBtn": "Rebuild Index",
+			"rebuildDone": "Queued {count} memories for search index rebuild",
+			"thresholdsSummary": "Advanced Embedding Thresholds (per-model tuning)",
+			"threshAbsFloor": "Minimum Recall Similarity (absFloor)",
+			"threshAbsFloorDesc": "Candidates below this cosine similarity are skipped unless matched by keywords (default: 0.40).",
+			"threshReinforce": "Simple Mode Auto-Reinforce (localReinforceMin)",
+			"threshReinforceDesc": "Minimum similarity to reinforce an existing node instead of duplicating in local simple mode (default: 0.93).",
+			"threshRelated": "Related Edge Threshold (relatedMin)",
+			"threshRelatedDesc": "Minimum similarity to automatically add a 'related' edge between memories (default: 0.80).",
+			"threshTombstone": "Tombstone Semantic Block (tombstoneBlockMin)",
+			"threshTombstoneDesc": "Similarity threshold to block re-extracting a user-deleted memory unless polarity changed (default: 0.94).",
+			"promptsGroup": "Prompts (English defaults · customizable)",
+			"promptExtractDesc": "System prompt used when extracting structured memories from conversations.",
+			"promptStaticHeaderDesc": "Header prepended to the static pinned & shared memory block.",
+			"promptRecallHeaderDesc": "Header prepended to the dynamic recalled memory block."
 		}
 	},
 	"corePlugins": {
@@ -1709,11 +1877,7 @@
 			},
 			"imagegen": {
 				"name": "Image Generation",
-				"desc": "Generate images directly from the Images page or 'Draw this scene' on messages (NovelAI / OpenAI-compatible)"
-			},
-			"imageauto": {
-				"name": "Auto Image Generation",
-				"desc": "Have the writing AI append an image prompt and generate automatically after each reply (incurs image cost per reply)"
+				"desc": "Generate images directly or automatically after replies (NovelAI / OpenAI-compatible)"
 			},
 			"sync": {
 				"name": "Sync",
@@ -1721,7 +1885,7 @@
 			},
 			"lint": {
 				"name": "Message Linter",
-				"desc": "Check AI replies before saving for unclosed tags/quotes, repetition, impersonation, banned words, and length"
+				"desc": "Check AI replies for unclosed tags/quotes, repetition, impersonation, banned words, length, and optional auto-rewrite"
 			},
 			"memory": {
 				"name": "Memory Search",
@@ -1731,9 +1895,9 @@
 				"name": "Memory Extension · Chat Summary",
 				"desc": "Summarize older messages outside the context window and pass them to AI automatically"
 			},
-			"rewrite": {
-				"name": "Auto Rewrite",
-				"desc": "Automatically regenerate a new swipe when the linter catches banned words or repetition (keeps original)"
+			"memory_graph": {
+				"name": "Memory Graph",
+				"desc": "Manage facts, relationships, promises, and preferences as structured nodes with controlled sharing across modes"
 			},
 			"ghostwrite": {
 				"name": "Ghostwrite",
@@ -1750,6 +1914,10 @@
 			"community": {
 				"name": "Community Plugins",
 				"desc": "Install custom or third-party plugins from files with isolated permissions"
+			},
+			"schedule": {
+				"name": "Schedule",
+				"desc": "A weekly routine per character (what they are doing, how busy). Made by AI; when on, proactive texts and reply speed follow how busy they are. Each AI generation costs one reply"
 			}
 		}
 	}

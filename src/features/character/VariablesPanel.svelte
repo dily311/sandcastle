@@ -36,7 +36,7 @@
 	function openDefs(key?: string) {
 		draftDefs = defs.map((d) => ({ ...d }));
 		if (key && !draftDefs.some((d) => d.key === key)) {
-			draftDefs.push({ key, description: "", kind: "string", defaultValue: null, min: null, max: null, maxStep: null, aiRead: true, aiWrite: false });
+			draftDefs.push({ key, description: "", kind: "string", defaultValue: null, min: null, max: null, maxStep: null, aiRead: true, aiWrite: false, triggers: [] });
 		}
 		defsOpen = true;
 	}
@@ -113,7 +113,7 @@
 	async function copyMacro(macro: string, name: string) {
 		const text = `{{${macro}::${name}}}`;
 		await navigator.clipboard.writeText(text).then(
-			() => toasts.info($_("varsPanel.copiedMacro", { values: { macro: text } })),
+			() => toasts.show({ tone: "info", message: $_("varsPanel.copiedMacro", { values: { macro: text } }), log: false }),
 			() => {},
 		);
 	}

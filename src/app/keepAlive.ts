@@ -10,25 +10,44 @@ const native = () => (window as unknown as { SandcastleNative?: Native }).Sandca
 
 const START = new Set(["queued", "started"]);
 const END = new Set(["completed", "failed", "cancelled", "interrupted"]);
-let running = false;
-let stopTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Android 포그라운드 KeepAlive 상태 머신 (비동기 listActiveTasks 확인 도중 start()와의 경합을 토큰으로 차단) */
+type KeepAliveState =
+	| { status: "idle" }
+	| { status: "active" }
+	| { status: "stopping"; timer: ReturnType<typeof setTimeout>; token: number }
+	| { status: "verifying"; token: number };
+
+let state: KeepAliveState = { status: "idle" };
+let tokenSeq = 0;
 
 function start() {
-	clearTimeout(stopTimer);
-	if (running) return;
-	running = true;
-	native()?.postMessage(`keepalive:start:${tr("appMisc.keepAliveGenerating")}`);
+	tokenSeq++;
+	if (state.status === "stopping") clearTimeout(state.timer);
+	const wasIdle = state.status === "idle";
+	state = { status: "active" };
+	if (wasIdle) native()?.postMessage(`keepalive:start:${tr("appMisc.keepAliveGenerating")}`);
 }
 
 /** 작업이 끝나면 잠깐 기다렸다가(이어지는 작업이 있을 수 있음) 남은 작업이 없을 때만 끈다 */
 function scheduleStop() {
-	clearTimeout(stopTimer);
-	stopTimer = setTimeout(async () => {
+	if (state.status === "idle") return;
+	if (state.status === "stopping") clearTimeout(state.timer);
+	const token = ++tokenSeq;
+	const timer = setTimeout(async () => {
+		if (state.status !== "stopping" || state.token !== token) return;
+		state = { status: "verifying", token };
 		const active = await call(commands.listActiveTasks(), { source: "keep-alive", silent: true }).catch(() => []);
-		if (active.length || !running) return;
-		running = false;
+		// 확인 도중 새 작업이 시작돼 토큰이 바뀌었으면 끄지 않는다
+		if (state.status !== "verifying" || state.token !== token) return;
+		if (active.some((t) => t.taskType !== "background_sync")) {
+			state = { status: "active" };
+			return;
+		}
+		state = { status: "idle" };
 		native()?.postMessage("keepalive:stop");
 	}, 2000);
+	state = { status: "stopping", timer, token };
 }
 
 export function watchKeepAlive() {

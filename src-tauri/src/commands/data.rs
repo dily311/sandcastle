@@ -1,11 +1,17 @@
 //! 데이터 관리 커맨드: 조회 / 캐릭터 팩 / 전체 백업·복원
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
-use tauri::{AppHandle, State};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::{
     commands::character_image::app_data_dir,
     error::Result,
+    models::settings::SettingsDomain,
     service::data::{
         backup::{self, BackupManifest, BackupSummary, RestorePreview},
         overview::{self, DataOverview},
@@ -15,11 +21,135 @@ use crate::{
     state::AppState,
 };
 
+pub const JOB_PROGRESS_EVENT: &str = "job::progress";
+
+/// 파일 작업 대기열(`jobs.run` / `jobs.add`) 내부 세부 진행률 (`job::progress` 이벤트 페이로드)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct JobProgressEvent {
+    pub current: Option<u32>,
+    pub total: Option<u32>,
+}
+
+/// 수천 개 항목 반복 시 IPC·Android 알림 과부하를 막는 스로틀 (0·1·완료·단계 변경은 즉시 전달)
+pub fn job_progress_emitter(app: AppHandle) -> Arc<dyn Fn(u32, u32) + Send + Sync> {
+    let last = Mutex::new(None::<Instant>);
+    Arc::new(move |current: u32, total: u32| {
+        if total == 0 {
+            return;
+        }
+        let now = Instant::now();
+        let force = current <= 1 || current >= total;
+        if let Ok(mut guard) = last.lock() {
+            if !force && guard.is_some_and(|t| now.duration_since(t) < Duration::from_millis(80)) {
+                return;
+            }
+            *guard = Some(now);
+        }
+        let _ = app.emit(
+            JOB_PROGRESS_EVENT,
+            JobProgressEvent {
+                current: Some(current),
+                total: Some(total),
+            },
+        );
+    })
+}
+
 /// 캐릭터 → 채팅 트리, 개수, 저장 공간
 #[tauri::command]
 #[specta::specta]
 pub async fn get_data_overview(app: AppHandle, state: State<'_, AppState>) -> Result<DataOverview> {
     overview::data_overview(&state.db, &app_data_dir(&app)?).await
+}
+
+/// Remove user-created app data while preserving app settings and built-in defaults.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_all_data(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    memory: State<'_, std::sync::Arc<crate::service::memory::store::MemoryStore>>,
+    app_settings: State<'_, crate::sys::settings::SettingsState<crate::models::settings::AppSetting>>,
+    theme_settings: State<'_, crate::sys::settings::SettingsState<crate::models::settings::ThemeSetting>>,
+) -> Result<()> {
+    let base = app_data_dir(&app)?;
+    memory.wipe().await?;
+
+    let mut tx = state.db.begin().await?;
+    sqlx::query("PRAGMA defer_foreign_keys = ON").execute(&mut *tx).await?;
+    let mut tables: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations'")
+            .fetch_all(&mut *tx)
+            .await?;
+    tables.sort();
+
+    sqlx::query("UPDATE api_profiles SET selected_preset_id = NULL WHERE selected_preset_id NOT IN ('default', 'sns')")
+        .execute(&mut *tx)
+        .await?;
+
+    for table in tables {
+        if matches!(table.as_str(), "conv_settings" | "api_profiles" | "memory_settings" | "proactive_settings") {
+            continue;
+        }
+        let sql = match table.as_str() {
+            "personas" => "DELETE FROM personas WHERE id <> 'default'".to_string(),
+            "prompt_presets" => "DELETE FROM prompt_presets WHERE id NOT IN ('default', 'sns')".to_string(),
+            "prompt_blocks" => "DELETE FROM prompt_blocks WHERE preset_id NOT IN ('default', 'sns')".to_string(),
+            _ => format!("DELETE FROM \"{}\"", table.replace('"', "\"\"")),
+        };
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+
+    let settings = crate::sys::settings::apply_patch(
+        &app,
+        &app_settings.0,
+        serde_json::json!({
+            "selectedPreset": "default",
+            "selectedCharacterId": null,
+            "selectedPersonaId": "default",
+            "lastPlayedGameId": null
+        }),
+    )?;
+    app.emit(crate::models::settings::AppSetting::EVENT_NAME, &settings)
+        .map_err(|e| crate::error::AppError::io(e.to_string()))?;
+
+    let theme = crate::sys::settings::apply_patch(
+        &app,
+        &theme_settings.0,
+        serde_json::json!({
+            "selectTheme": "default",
+            "snippets": [],
+            "backgroundImage": null,
+            "backgrounds": [],
+            "fonts": [],
+            "appFont": null,
+            "textFont": null,
+            "monoFont": null
+        }),
+    )?;
+    app.emit(crate::models::settings::ThemeSetting::EVENT_NAME, &theme)
+        .map_err(|e| crate::error::AppError::io(e.to_string()))?;
+
+    for name in [
+        "characters",
+        "games",
+        "themes",
+        "generated",
+        "backgrounds",
+        "fonts",
+        "trash",
+        "migration-backups",
+        "logs",
+    ] {
+        let path = base.join(name);
+        if path.exists() {
+            std::fs::remove_dir_all(path)?;
+        }
+    }
+
+    Ok(())
 }
 
 /// 고른 파일(Android content:// 주소)을 앱 임시 폴더로 복사해 경로로 (1-C-2). 경로면 그대로.
@@ -81,36 +211,31 @@ pub async fn check_data(app: AppHandle, state: State<'_, AppState>) -> Result<cr
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_conversations(app: AppHandle, state: State<'_, AppState>, ids: Vec<String>) -> Result<u64> {
+    let total = ids.len() as u32;
+    let emit = job_progress_emitter(app.clone());
+    if total > 1 {
+        emit(0, total);
+    }
     let mut n = 0;
-    for id in &ids {
+    for (i, id) in ids.iter().enumerate() {
+        crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::Conversation(id)).await;
         match move_to_trash(&app, &state, TrashKind::Conversation, id).await {
             Ok(_) => n += 1,
             Err(crate::error::AppError::NotFound { .. }) => {}
             Err(e) => return Err(e),
         }
+        if total > 1 {
+            emit((i + 1) as u32, total);
+        }
     }
     Ok(n)
 }
 
-/// 고아 채팅(캐릭터가 지워진 대화)을 다른 캐릭터에 다시 연결한다. 연결한 개수를 돌려준다.
+/// 대화를 다른 캐릭터로 옮긴다 (고아 채팅 다시 잇기, 대화 메뉴 "다른 캐릭터로 옮기기" — 5-O-3). 옮긴 개수를 돌려준다.
 #[tauri::command]
 #[specta::specta]
 pub async fn reassign_conversations_character(state: State<'_, AppState>, ids: Vec<String>, character_id: String) -> Result<u64> {
-    if !crate::db::conversation::char_exists(&state.db, &character_id).await? {
-        return Err(crate::error::AppError::validation("존재하지 않는 캐릭터입니다", None));
-    }
-    let now = chrono::Utc::now().timestamp_millis();
-    let mut n = 0u64;
-    for id in &ids {
-        let res = sqlx::query("UPDATE conversations SET character_id = ?, folder_id = NULL, updated_at = ? WHERE id = ?")
-            .bind(&character_id)
-            .bind(now)
-            .bind(id)
-            .execute(&state.db)
-            .await?;
-        n += res.rows_affected();
-    }
-    Ok(n)
+    crate::service::data::reassign::move_to_character(&state.db, &ids, &character_id).await
 }
 
 // ---------------------------------------------------------------------------
@@ -126,13 +251,29 @@ fn trash_retention(app: &AppHandle) -> Option<u32> {
         .and_then(|s| s.trash_retention_days)
 }
 
-/// 지우기 커맨드들이 부른다: 휴지통으로 옮기고, 보존 기간이 지난 것을 정리한다
+fn trash_enabled(app: &AppHandle) -> bool {
+    use tauri::Manager;
+    app.state::<crate::sys::settings::SettingsState<crate::models::settings::AppSetting>>()
+        .0
+        .lock()
+        .ok()
+        .map(|s| s.trash_enabled)
+        .unwrap_or(true)
+}
+
+/// 지우기 커맨드들이 부른다: 휴지통이 켜져 있으면 휴지통으로 옮기고, 꺼져 있으면 바로 영구 삭제한다
 pub async fn move_to_trash(app: &AppHandle, state: &AppState, kind: TrashKind, id: &str) -> Result<TrashItem> {
     let base = app_data_dir(app)?;
     let item = trash::move_to_trash(&state.db, &base, kind, id).await?;
     // 지운 대화의 메모리 색인 행도 지운다 (벡터 캐시는 남겨 되살리면 다시 임베딩하지 않게)
     if kind == TrashKind::Conversation {
         crate::service::memory::maintain::after_conversation_deleted(app, id);
+    }
+    if !trash_enabled(app) {
+        if trash::purge(&state.db, &base, &item.id).await.unwrap_or(false) {
+            crate::service::memory::maintain::after_permanent_delete(app, &state.db);
+        }
+        return Ok(item);
     }
     match trash::purge_expired(&state.db, &base, trash_retention(app)).await {
         Ok(n) if n > 0 => crate::service::memory::maintain::after_permanent_delete(app, &state.db),
@@ -175,7 +316,8 @@ pub async fn purge_trash_item(app: AppHandle, state: State<'_, AppState>, id: St
 #[tauri::command]
 #[specta::specta]
 pub async fn empty_trash(app: AppHandle, state: State<'_, AppState>) -> Result<u32> {
-    let n = trash::purge_all(&state.db, &app_data_dir(&app)?).await?;
+    let emit = job_progress_emitter(app.clone());
+    let n = trash::purge_all_with_progress(&state.db, &app_data_dir(&app)?, emit.as_ref()).await?;
     if n > 0 {
         crate::service::memory::maintain::after_permanent_delete(&app, &state.db);
     }
@@ -214,14 +356,16 @@ pub async fn import_character_pack(app: AppHandle, state: State<'_, AppState>, p
 #[tauri::command]
 #[specta::specta]
 pub async fn export_backup(app: AppHandle, state: State<'_, AppState>, path: String) -> Result<BackupSummary> {
-    backup::export_backup(&state.db, &app_data_dir(&app)?, &PathBuf::from(path)).await
+    let emit = job_progress_emitter(app.clone());
+    backup::export_backup_with_progress(&state.db, &app_data_dir(&app)?, &PathBuf::from(path), emit).await
 }
 
 /// 복원 준비: 백업을 검사해서 스테이징에 풀어 둔다. 실제 교체는 `restart_app` 후 시작할 때.
 #[tauri::command]
 #[specta::specta]
 pub async fn prepare_restore(app: AppHandle, path: String) -> Result<RestorePreview> {
-    backup::prepare_restore(&app_data_dir(&app)?, &PathBuf::from(path)).await
+    let emit = job_progress_emitter(app.clone());
+    backup::prepare_restore_with_progress(&app_data_dir(&app)?, &PathBuf::from(path), emit).await
 }
 
 /// 준비해 둔 복원 취소

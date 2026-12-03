@@ -1,0 +1,768 @@
+//! 컨텍스트 보강·프롬프트 캐시 진단·컨텍스트 사용량/미리보기·회상 계획 (감사 A-01 분리).
+use super::*;
+
+/// 조립된 프롬프트를 시스템(규칙·캐릭터·프리셋·월드인포·노트 등)과 실제 대화 기록으로 나눠 센다.
+pub(crate) fn count_prompt_usage(p: &PromptMessage) -> (u32, u32, u32) {
+    use crate::models::ai_service::PromptRole;
+    let (mut system, mut history, mut history_count) = (0u32, 0u32, 0u32);
+    for m in &p.messages {
+        let t = m.token.max(0) as u32;
+        let is_chat = match m.source.as_ref().map(|s| s.kind.as_str()) {
+            Some("chat" | "user_input" | "recall" | "memory_graph") => true,
+            Some(_) => false,
+            None => m.role != PromptRole::System,
+        };
+        if is_chat {
+            history += t;
+            history_count += 1;
+        } else {
+            system += t;
+        }
+    }
+    (system, history, history_count)
+}
+
+pub(super) struct EnrichedContext {
+    pub(super) images: Vec<CharacterImage>,
+    pub(super) auto_image: bool,
+    pub(super) summary_use: Option<crate::service::summary::SummaryUse>,
+    pub(super) memory_static_hash: Option<String>,
+    pub(super) memory_static_ids: std::collections::HashSet<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn enrich_context(
+    app: Option<&AppHandle>,
+    db: &crate::db::conn::DbPool,
+    settings: &SettingsState<AppSetting>,
+    conv: &crate::models::conversation::Conversation,
+    fallback: &ChatRequest,
+    other: &Side,
+    preset_id: Option<&str>,
+    preset_prompts: &crate::service::app_prompts::PresetPrompts,
+    var_defs: &[crate::models::conversation::VarDef],
+    base_vars: &Map<String, Value>,
+    context: &mut ChatContext,
+) -> Result<EnrichedContext> {
+    // 대화별 메모·작가 노트 (오른쪽 패널)
+    crate::service::chat::notes::apply(context, conv.meta.as_ref());
+    // 약속 (5-O-6-2, ADR-041 ⑥): 스케줄 기능이 켜졌을 때 대화 캐릭터 × 페르소나의 다가오는 약속
+    if app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::SCHEDULE)) {
+        let persona_id = resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await;
+        let (char_name, user_name) = (context.char_name.clone().unwrap_or_default(), context.user_name.clone().unwrap_or_default());
+        if let Some(rule) = super::super::appointments::rule_for(db, &conv.character_id, &persona_id, &char_name, &user_name).await {
+            context.system_rules.push(rule);
+        }
+    }
+    // 변수 트리거 (5-O-5, ADR-041 ⑤): 상태창·변수 플러그인이 켜졌을 때만
+    if app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::STATUS)) {
+        super::super::vars::apply_triggers(context, var_defs, base_vars);
+    }
+
+    // 대화 요약 (3-D, ADR-016): 켜져 있으면 시스템 규칙 끝에 (history에 넣으면 토큰 한도에서 가장 먼저 잘림)
+    let summary_on = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::SUMMARY));
+    let summary_use = if summary_on {
+        match crate::service::summary::block_for(db, &conv.id).await {
+            Some((block, used)) => {
+                context.system_rules.push(block);
+                Some(used)
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+
+    // 기억 그래프 정적 스냅샷 (5-P-3, 5-P-9, ADR-042): 켜져 있을 때만 Tier 0 pinned + Tier 1 shared를 고정 순서로 주입
+    let (memory_static_hash, memory_static_ids) = if app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY_GRAPH)) {
+        match crate::service::memory_graph::static_block::get_or_build_static_snapshot_with_preset(db, &conv.id, preset_prompts).await {
+            Ok(snap) => {
+                if let Some(block) = snap.block {
+                    context.system_rules.push(block);
+                }
+                (snap.hash, snap.included_ids)
+            }
+            Err(e) => {
+                eprintln!("[memory_graph] 정적 기억 스냅샷을 만들지 못함: {e}");
+                (None, std::collections::HashSet::new())
+            }
+        }
+    } else {
+        (None, std::collections::HashSet::new())
+    };
+
+    // 폰 ↔ 대화 연결 (5-H-2, ADR-034): 옵션이 켜진 짝이 있을 때만 상대 대화를 읽는다. 새 AI 호출은 없다
+    if let Some(a) = app.filter(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::PHONE)) {
+        if super::super::link::link_of(conv.meta.as_ref()).on {
+            let (recent, percent, ai_vars_setting) = a
+                .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+                .and_then(|s| s.0.lock().ok().map(|p| (p.phone.link_recent, p.phone.link_budget_percent, p.status.ai_vars)))
+                .unwrap_or((10, 10, false));
+            let ai_vars = ai_vars_setting && crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::STATUS);
+            let limit = match preset_id {
+                Some(id) => PromptManager::load_preset(db, Some(id))
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|p| crate::service::prompt::prompt_manager::context_limit_from(&p.preset)),
+                None => None,
+            }
+            .unwrap_or(DEFAULT_CONTEXT_LIMIT);
+            let budget = limit as usize * percent.min(100) as usize / 100;
+            // 상대 쪽을 읽지 못해도 보내기는 막지 않는다 (연결 글만 빠짐)
+            match super::super::link::prompt_for(db, conv, recent, budget, summary_on, ai_vars, preset_prompts).await {
+                Ok(Some(p)) => {
+                    context.phone_link = p.block.map(|b| crate::models::ai_service::PhoneLinkPrompt {
+                        text: b.text,
+                        from: b.from.into(),
+                    });
+                    context.phone_clock = p.clock;
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("[phone-link] 연결 글을 만들지 못함: {e}"),
+            }
+        }
+    }
+
+    if let Some(prompt) = ConversationMode::parse_or_default(&conv.mode).system_prompt(&fallback.phone_mode_prompt) {
+        context.system_rules.push(prompt);
+    }
+
+    let images_on = app.is_some_and(images_feature_on);
+    let loaded_images = match (app, other.character_id()) {
+        (Some(a), Some(cid)) if images_on => load_enabled_images(a, db, cid).await?,
+        _ => LoadedCharacterImages {
+            prompt: vec![],
+            resolvable: vec![],
+        },
+    };
+    let group_cg = settings.0.lock().map(|s| s.cg_group_variants).unwrap_or(false);
+    let prompt_images = if group_cg {
+        super::super::chat_images::group_variants(loaded_images.prompt)
+    } else {
+        loaded_images.prompt
+    };
+    let images = if group_cg {
+        super::super::chat_images::group_variants(loaded_images.resolvable)
+    } else {
+        loaded_images.resolvable
+    };
+    match image_rules(&prompt_images, preset_prompts) {
+        Some(rules) => {
+            context.image_prompt = Some(rules);
+            context.image_keys = super::super::chat_images::image_keys(&prompt_images);
+        }
+        None if images.is_empty() => {
+            for item in context.history.iter_mut() {
+                item.content = strip_cg_tags(&item.content);
+            }
+        }
+        None => {}
+    }
+
+    // 유틸 지시문은 프리셋 블록의 매크로 자리에만 들어간다 (ADR-030 추가: {{auto_image}}·{{multi_char}}·{{vars}})
+    // 이미지 자동 생성: 글쓰기 AI에게 응답 끝 <image> 그림 프롬프트를 쓰게 한다 (imagegen 플러그인 + 기기 전용 autoGenerate 옵션)
+    let auto_image = app.is_some_and(crate::sys::plugins::is_auto_image_enabled);
+    if auto_image {
+        context
+            .util_prompts
+            .insert("auto_image".into(), crate::service::app_prompts::auto_image(preset_prompts));
+    }
+    // 다인봇 (5-F-2-1, ADR-023): 대화에 걸린 로어북에 '캐릭터' 분류 항목이 있으면 그 이름들을 알린다 (인물 설정은 키워드가 나올 때 월드인포로)
+    // 메인 캐릭터의 감정 = 이 대화에 쓰는 에셋 키 (5-F-2-3, 캐릭터 이미지 기능이 켜졌을 때)
+    let char_emotions: Vec<String> = prompt_images.iter().map(|i| i.key.clone()).collect();
+    if let Some(rule) = super::super::cast::multi_char_prompt(db, &context.world_info, &char_emotions, preset_prompts).await {
+        context.util_prompts.insert("multi_char".into(), rule);
+    }
+    // AI 변수 (5-F-4-4): 보이는 변수의 지금 값과 <updateVar> 쓰는 법 (스위치가 켜졌을 때만 — 응답마다 토큰이 늚)
+    if let Some(rule) = super::super::vars::prompt_rule(var_defs, base_vars, preset_prompts) {
+        context.util_prompts.insert("vars".into(), rule);
+    }
+
+    Ok(EnrichedContext {
+        images,
+        auto_image,
+        summary_use,
+        memory_static_hash,
+        memory_static_ids,
+    })
+}
+
+/// 프리셋에서 대화 기록(`chatHistory`) 뒤에 배치된 고정 슬롯 목록을 구한다 (대화 기록이 0개일 때 뒤쪽 블록이 고정 앞부분에 섞이지 않도록 구분).
+pub(crate) fn post_chat_sources(preset: Option<&crate::service::prompt::prompt_manager::LoadedPreset>) -> Vec<(&'static str, Option<String>)> {
+    let Some(p) = preset.filter(|p| !p.blocks.is_empty()) else {
+        return vec![];
+    };
+    let mut rel: Vec<_> = p.blocks.iter().filter(|b| b.enabled && b.position != "in_chat").collect();
+    rel.sort_by_key(|b| b.sort_order);
+    let mut after_chat = false;
+    let mut out = vec![];
+    for b in rel {
+        let norm = b.identifier.to_ascii_lowercase().replace('_', "");
+        if !after_chat {
+            if norm == "chathistory" {
+                after_chat = true;
+            }
+            continue;
+        }
+        match norm.as_str() {
+            "chardescription" => out.push(("character", None)),
+            "personadescription" => out.push(("persona", None)),
+            "dialogueexamples" | "mesexamples" => out.push(("examples", None)),
+            "worldinfo" | "worldinfobefore" | "worldinfoafter" => out.push(("world_info", None)),
+            "chathistory" => {}
+            _ => out.push(("preset", Some(b.name.clone()))),
+        }
+    }
+    out
+}
+
+/// 조립된 프롬프트에서 다음 턴에도 바뀌지 않고 유지되는 앞부분 토큰 수와 중간 주입 여부를 센다.
+/// 다음 요청에도 그대로일 고정 앞부분의 지문. 직전 요청과 비교해 캐시가 이어지는지 본다.
+/// 대화 기록·끼워 넣은 블록 앞까지 해시하고, 보낼 때만 붙는 블록(플러그인·고스트)은 빼서 다시 계산한 프롬프트와 같은 값이 나오게 한다.
+pub(crate) fn fixed_prefix_hash(prompt: &PromptMessage) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for m in &prompt.messages {
+        match m.source.as_ref().map(|s| s.kind.as_str()) {
+            Some("chat" | "author_note" | "inject" | "user_input" | "recall" | "qr" | "regen_extra") => break,
+            Some("plugin" | "ghost") => continue,
+            _ => {}
+        }
+        format!("{:?}", m.role).hash(&mut h);
+        m.content.hash(&mut h);
+    }
+    format!("{:016x}", h.finish())
+}
+
+pub(crate) fn compute_prompt_cache_diag(prompt: &PromptMessage, history_truncated: bool, post_chat: &[(&str, Option<String>)]) -> (u32, bool) {
+    let mut seen_chat = false;
+    let mut stable = 0u32;
+    let mut mid_chat_injection = false;
+    for (idx, m) in prompt.messages.iter().enumerate() {
+        let t = m.token.max(0) as u32;
+        let kind = m.source.as_ref().map(|s| s.kind.as_str());
+        if !seen_chat {
+            match kind {
+                Some("chat") => {
+                    seen_chat = true;
+                    if history_truncated {
+                        break;
+                    }
+                    stable += t;
+                }
+                Some("author_note" | "inject") => {
+                    if prompt
+                        .messages
+                        .iter()
+                        .skip(idx + 1)
+                        .any(|x| x.source.as_ref().map(|s| s.kind.as_str()) == Some("chat"))
+                    {
+                        mid_chat_injection = true;
+                    }
+                    break;
+                }
+                Some("user_input" | "recall" | "memory_graph" | "qr" | "regen_extra") => break,
+                _ => {
+                    let src_name = m.source.as_ref().and_then(|s| s.name.as_deref());
+                    if let Some(k) = kind {
+                        if post_chat.iter().any(|(pk, pn)| *pk == k && pn.as_deref() == src_name) {
+                            break;
+                        }
+                    }
+                    stable += t;
+                }
+            }
+        } else if kind == Some("chat") {
+            stable += t;
+        } else {
+            if prompt
+                .messages
+                .iter()
+                .skip(idx + 1)
+                .any(|x| x.source.as_ref().map(|s| s.kind.as_str()) == Some("chat"))
+            {
+                mid_chat_injection = true;
+            }
+            break;
+        }
+    }
+    (stable, mid_chat_injection)
+}
+
+fn inspect_prefix_volatility(
+    character: &crate::models::conversation::Character,
+    persona: &crate::models::conversation::Persona,
+    preset: Option<&crate::service::prompt::prompt_manager::LoadedPreset>,
+    context: &ChatContext,
+) -> (bool, bool, bool) {
+    let clock_fixed = crate::service::prompt::prompt_manager::is_phone_clock_fixed();
+    let has_time = |s: &str| {
+        let l = s.to_ascii_lowercase();
+        l.contains("{{phone_time}}") || l.contains("{{phone_datetime}}")
+    };
+    let has_var = |s: &str| {
+        let l = s.to_ascii_lowercase();
+        l.contains("{{getvar::") || l.contains("{{getglobalvar::")
+    };
+    let has_vars_slot = |s: &str| s.to_ascii_lowercase().contains("{{vars}}");
+
+    let mut prefix_texts: Vec<&str> = vec![character.description.as_str(), persona.description.as_str()];
+    if let Some(s) = character.system_prompt_override.as_deref() {
+        prefix_texts.push(s);
+    }
+    if let Some(s) = character.example_dialogue.as_deref() {
+        prefix_texts.push(s);
+    }
+
+    let mut wi_before_chat = true;
+    let mut vars_slot_in_prefix = context.util_prompts.contains_key("vars") && preset.is_none_or(|p| p.blocks.is_empty());
+
+    if let Some(p) = preset.filter(|p| !p.blocks.is_empty()) {
+        let mut rel: Vec<_> = p.blocks.iter().filter(|b| b.enabled && b.position != "in_chat").collect();
+        rel.sort_by_key(|b| b.sort_order);
+        let mut wi_idx = None;
+        let mut ch_idx = None;
+        for (i, b) in rel.iter().enumerate() {
+            let norm = b.identifier.to_ascii_lowercase().replace('_', "");
+            match norm.as_str() {
+                "worldinfo" | "worldinfobefore" | "worldinfoafter" if wi_idx.is_none() => wi_idx = Some(i),
+                "chathistory" if ch_idx.is_none() => ch_idx = Some(i),
+                _ => {}
+            }
+            if ch_idx.is_none() {
+                prefix_texts.push(b.content.as_str());
+                if context.util_prompts.contains_key("vars") && has_vars_slot(&b.content) {
+                    vars_slot_in_prefix = true;
+                }
+            }
+        }
+        wi_before_chat = match (wi_idx, ch_idx) {
+            (None, _) => true,
+            (Some(w), Some(c)) => w < c,
+            (Some(_), None) => true,
+        };
+    }
+
+    let has_dynamic_wi_before_chat = wi_before_chat && context.world_info.iter().any(|e| e.enabled && !e.constant && !e.content.trim().is_empty());
+    if wi_before_chat {
+        for e in context.world_info.iter().filter(|e| e.enabled) {
+            prefix_texts.push(e.content.as_str());
+        }
+    }
+
+    let has_volatile_time_macro = !clock_fixed && prefix_texts.iter().any(|s| has_time(s));
+    let has_vars_in_system = vars_slot_in_prefix || prefix_texts.iter().any(|s| has_var(s));
+    (has_volatile_time_macro, has_dynamic_wi_before_chat, has_vars_in_system)
+}
+
+/// 지금 대화·설정 상태로 컨텍스트 사용량을 계산한다 (외부 호출·저장 부작용 없음).
+pub async fn compute_context_usage(
+    app: Option<&AppHandle>,
+    db: &crate::db::conn::DbPool,
+    settings: &SettingsState<AppSetting>,
+    conversation_id: &str,
+) -> std::result::Result<crate::commands::chat::ContextUsage, AppError> {
+    compute_context(app, db, settings, conversation_id, "").await.map(|(u, _)| u)
+}
+
+/// 보낼 프롬프트 미리보기 (5-O-1, ADR-041 ①): 컨텍스트 계산과 같은 조립에 입력칸 글을 이번 사용자 메시지로 넣어 돌려준다 (AI 호출 없음).
+/// 보낼 때만 도는 자동 회상·커뮤니티 플러그인 훅은 들어 있지 않다
+pub async fn preview_prompt(
+    app: Option<&AppHandle>,
+    db: &crate::db::conn::DbPool,
+    settings: &SettingsState<AppSetting>,
+    conversation_id: &str,
+    draft: &str,
+) -> std::result::Result<PromptMessage, AppError> {
+    compute_context(app, db, settings, conversation_id, draft)
+        .await?
+        .1
+        .ok_or_else(|| AppError::validation("프롬프트가 컨텍스트 한도를 넘어 조립하지 못함", None))
+}
+
+/// 컨텍스트 계산 (+ 조립한 프롬프트). `draft`는 이번 사용자 메시지 자리 (사용량 계산은 빈 글)
+async fn compute_context(
+    app: Option<&AppHandle>,
+    db: &crate::db::conn::DbPool,
+    settings: &SettingsState<AppSetting>,
+    conversation_id: &str,
+    draft: &str,
+) -> std::result::Result<(crate::commands::chat::ContextUsage, Option<PromptMessage>), AppError> {
+    use crate::error::ErrorCode;
+    use crate::service::prompt::prompt_manager::{chat_options_from, context_limit_from};
+
+    let conv = get_conversation(db, conversation_id).await?;
+    let mut fallback = current_conv_request(settings).map_err(|e| e.downcast::<AppError>().unwrap_or_else(|e| AppError::internal(e.to_string())))?;
+    if let Some(a) = app {
+        phone_defaults(a, &conv.mode, &mut fallback);
+    }
+    let character = if conv.character_id.is_empty() {
+        None
+    } else {
+        get_character(db, &conv.character_id).await.ok()
+    };
+    let char_default = character.as_ref().and_then(|c| c.default_prompt_preset_id.clone());
+    let preset_id = conv
+        .prompt_preset_id
+        .clone()
+        .filter(|s| !s.is_empty())
+        .or(char_default.filter(|s| !s.is_empty()))
+        .or(Some(fallback.preset_id.clone()).filter(|s| !s.is_empty()));
+    let preset = PromptManager::load_preset(db, preset_id.as_deref()).await?;
+    let limit = preset.as_ref().and_then(|p| context_limit_from(&p.preset)).unwrap_or(DEFAULT_CONTEXT_LIMIT);
+    let reserved = preset.as_ref().and_then(|p| chat_options_from(&p.preset).max_tokens).unwrap_or(0);
+    let preset_name = preset.as_ref().map(|p| p.preset.name.clone());
+
+    let api_id = conv
+        .api_profile_id
+        .clone()
+        .filter(|s| !s.is_empty())
+        .or_else(|| Some(fallback.api_profile_id.clone()).filter(|s| !s.is_empty()));
+    let active_api = match api_id.as_deref() {
+        Some(id) => crate::db::ai_service::get_api_profile(db, id).await.ok(),
+        None => None,
+    };
+    let api_format = active_api.as_ref().map(|p| p.format_type.clone());
+    let base_url = active_api.as_ref().map(|p| p.base_url.clone());
+
+    let Some(character) = character else {
+        return Ok((
+            crate::commands::chat::ContextUsage {
+                used: None,
+                system: 0,
+                history: 0,
+                history_count: 0,
+                limit,
+                reserved,
+                preset_id,
+                preset_name,
+                api_format,
+                base_url,
+                plugins: vec![],
+                memory_recall: None,
+                memory_graph_recall: None,
+                summary: None,
+                cache: None,
+            },
+            None,
+        ));
+    };
+
+    let persona_id = resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await;
+    let persona = get_persona(db, &persona_id).await.unwrap_or_else(|_| crate::models::conversation::Persona {
+        id: persona_id.clone(),
+        name: "User".into(),
+        alias: None,
+        avatar: None,
+        avatar_fit: None,
+        description: String::new(),
+        world_info_ids: vec![],
+        tags: vec![],
+        color: String::new(),
+        is_system_default: false,
+        created_at: 0,
+        updated_at: 0,
+    });
+    let (me, other, char_phone) = phone_sides::sides(db, conv.meta.as_ref(), &character, &persona).await?;
+
+    let mut context = match ContextManager
+        .build_context(
+            db,
+            ContextRequest {
+                conversation_id: conversation_id.to_string(),
+                character_id: conv.character_id.clone(),
+                persona_id: persona.id.clone(),
+                history_limit: HISTORY_FETCH_LIMIT,
+            },
+        )
+        .await
+    {
+        Ok(ctx) => ctx,
+        Err(_) => {
+            let messages = crate::db::conversation::get_messages(db, conversation_id, HISTORY_FETCH_LIMIT, None)
+                .await
+                .unwrap_or_default();
+            let world_info = crate::db::conversation::get_all_conv_worldinfo_book_with_entries(db, conversation_id, &conv.character_id, &persona.id)
+                .await
+                .unwrap_or_default();
+            let variables = conv.meta.as_ref().and_then(|m| m.get("variables")).cloned().unwrap_or_else(|| json!({}));
+            ChatContext {
+                char_name: Some(character.name.clone()),
+                user_name: Some(persona.name.clone()),
+                character_info: Some(character.description.clone()),
+                example_dialogue: character.example_dialogue.clone(),
+                main_prompt: character.system_prompt_override.clone().filter(|s| !s.trim().is_empty()),
+                persona_info: persona.description.clone(),
+                world_info,
+                history: messages
+                    .into_iter()
+                    .filter(|m| !is_hidden(m.meta.as_ref()))
+                    .map(|m| crate::models::ai_service::HistoryItem {
+                        images: super::super::context_manager::attachments_of(m.meta.as_ref()),
+                        role: m.role,
+                        content: m.content,
+                        source: None,
+                    })
+                    .collect(),
+                extra_data: json!({ "variables": variables }),
+                ..Default::default()
+            }
+        }
+    };
+    if let Some(a) = app {
+        with_global_vars(a, &mut context);
+    }
+    if char_phone {
+        phone_sides::apply_sides(&mut context, &me, &other);
+    }
+
+    let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, preset_id.as_deref().unwrap_or_default()).await;
+    let var_defs = match app {
+        Some(a) => ai_var_defs(a, db, &conv.character_id).await,
+        None => vec![],
+    };
+    let base_vars = super::super::vars::current_vars(conv.meta.as_ref());
+    let EnrichedContext {
+        summary_use,
+        memory_static_hash,
+        ..
+    } = enrich_context(
+        app,
+        db,
+        settings,
+        &conv,
+        &fallback,
+        &other,
+        preset_id.as_deref(),
+        &preset_prompts,
+        &var_defs,
+        &base_vars,
+        &mut context,
+    )
+    .await
+    .map_err(|e| e.downcast::<AppError>().unwrap_or_else(|e| AppError::internal(e.to_string())))?;
+
+    let regex = RegexProcessor::load(
+        db,
+        Some(&conv.character_id),
+        preset_id.as_deref(),
+        RegexMacros {
+            char_name: other.name.clone(),
+            user_name: me.name.clone(),
+        },
+    )
+    .await?;
+    let _ = apply_prompt_regex(&regex, &mut context, "", &[RegexTarget::Prompt]);
+
+    let raw_chat_count = context
+        .history
+        .iter()
+        .filter(|h| h.source.is_none() && (!h.content.trim().is_empty() || !h.images.is_empty()))
+        .count() as u32;
+    let (has_volatile_time_macro, has_dynamic_wi_before_chat, has_vars_in_system) = inspect_prefix_volatility(&character, &persona, preset.as_ref(), &context);
+
+    let mut built = None;
+    let (used, system, history, history_count, stable_prefix_tokens, history_truncated, mid_chat_injection, prefix_hash) = match PromptManager.build(
+        PromptRequest {
+            context,
+            user_message: draft.to_string(),
+            preset_id: preset_id.clone(),
+            context_limit: DEFAULT_CONTEXT_LIMIT,
+            world_info_ratio: DEFAULT_WORLD_INFO_RATIO,
+            generation_type: GenerationType::Normal,
+        },
+        preset.as_ref(),
+    ) {
+        Ok(prompt) => {
+            let (s, h, c) = count_prompt_usage(&prompt);
+            let truncated = c < raw_chat_count;
+            let post_chat = post_chat_sources(preset.as_ref());
+            let (stable, mid_inj) = compute_prompt_cache_diag(&prompt, truncated, &post_chat);
+            let hash = fixed_prefix_hash(&prompt);
+            built = Some(prompt);
+            (Some(s + h), s, h, c, stable, truncated, mid_inj, Some(hash))
+        }
+        Err(AppError::Validation {
+            code: ErrorCode::AiContextOverflow,
+            details,
+            ..
+        }) => {
+            let fixed = details.as_ref().and_then(|d| d.get("fixedTokens")).and_then(Value::as_u64).unwrap_or(0) as u32;
+            (Some(fixed), fixed, 0, 0, fixed, raw_chat_count > 0, false, None)
+        }
+        Err(e) => return Err(e),
+    };
+
+    // 보내기 시점에만 도는 플러그인 훅·자동 회상 및 직전 응답의 실제 캐시 적중 정보 조회
+    let community_on = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::COMMUNITY));
+    let memory_graph_on = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY_GRAPH));
+    let recall_on = app.is_some_and(|a| {
+        crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY)
+            && a.try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+                .and_then(|s| s.0.lock().ok().map(|g| g.memory.auto_recall))
+                .unwrap_or(false)
+            && crate::service::memory::is_eligible(conv.meta.as_ref().map(|m| m.to_string()).as_deref())
+    });
+    let mut plugins = vec![];
+    let mut memory_recall = None;
+    let mut memory_graph_recall = None;
+    let mut last_cached_tokens = None;
+    let mut last_model = None;
+    let mut last_response_at = None;
+    let mut prefix_changed = false;
+    let mut memory_static_changed = false;
+    let mut memory_cache_break_reason = None;
+    let recent = crate::db::conversation::get_messages(db, conversation_id, 10, None).await.unwrap_or_default();
+    let mut replies = recent.iter().rev().filter(|m| m.role == "assistant" && !is_hidden(m.meta.as_ref()));
+    let last_reply = replies.next();
+    // 그보다 앞선 응답 중 캐시를 쓴 것이 있었나 (캐싱이 "끊겼다"와 "아직 시작 전"을 가름)
+    let had_earlier_hit = replies.any(|m| {
+        m.meta
+            .as_ref()
+            .and_then(|v| v.pointer("/info/cachedTokens"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            > 0
+    });
+    if let Some(m) = last_reply {
+        if let Some(meta) = m.meta.as_ref() {
+            last_cached_tokens = meta.pointer("/info/cachedTokens").and_then(Value::as_u64);
+            last_response_at = meta.pointer("/info/genFinished").and_then(Value::as_i64);
+            // 직전 요청의 고정 앞부분과 지금 것이 다르면 다음 요청은 캐시를 새로 만든다 (지문이 없는 옛 응답은 비교하지 않음)
+            prefix_changed = match (meta.pointer("/info/prefixHash").and_then(Value::as_str), prefix_hash.as_deref()) {
+                (Some(before), Some(now)) => before != now,
+                _ => false,
+            };
+            if memory_graph_on {
+                let prev_static = meta.pointer("/info/staticMemoryHash").and_then(Value::as_str);
+                let has_prev_key = meta.pointer("/info/staticMemoryHash").is_some();
+                if has_prev_key && prev_static != memory_static_hash.as_deref() {
+                    memory_static_changed = true;
+                    memory_cache_break_reason = Some(
+                        crate::service::memory_graph::static_block::last_change_reason(conversation_id)
+                            .map(|r| r.as_str().to_string())
+                            .unwrap_or_else(|| "snapshot_changed".to_string()),
+                    );
+                }
+                memory_graph_recall = meta.pointer("/info/memoryGraphRecall").and_then(|v| serde_json::from_value(v.clone()).ok());
+            }
+            last_model = meta
+                .pointer("/info/model")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            if community_on {
+                plugins = meta
+                    .pointer("/info/pluginPrompt")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+            }
+            if recall_on {
+                memory_recall = meta.pointer("/info/memoryRecall").and_then(|v| serde_json::from_value(v.clone()).ok());
+            }
+        }
+    }
+
+    let usage = crate::commands::chat::ContextUsage {
+        used,
+        system,
+        history,
+        history_count,
+        limit,
+        reserved,
+        preset_id,
+        preset_name,
+        api_format,
+        base_url,
+        plugins,
+        memory_recall,
+        memory_graph_recall,
+        summary: summary_use,
+        cache: Some(crate::commands::chat::ContextCacheDiag {
+            stable_prefix_tokens,
+            history_truncated,
+            mid_chat_injection,
+            has_volatile_time_macro,
+            has_dynamic_wi_before_chat,
+            has_vars_in_system,
+            last_cached_tokens,
+            last_model,
+            last_response_at,
+            prefix_changed,
+            had_earlier_hit,
+            memory_static_changed,
+            memory_cache_break_reason,
+        }),
+    };
+    Ok((usage, built))
+}
+
+/// 자동 회상에 필요한 것 (3-C-5)
+pub(super) struct RecallPlan {
+    pub(super) cfg: crate::models::settings::MemorySetting,
+    pub(super) profile: crate::models::ai_service::ApiProfiles,
+    pub(super) window: std::collections::HashSet<String>,
+    pub(super) reuse: Option<Vec<crate::service::memory::recall::MemoryRef>>,
+    pub(super) last_assistant: Option<String>,
+}
+
+/// 켜져 있고 쓸 수 있을 때만 계획을 만든다 (꺼져 있으면 아무것도 읽지 않음). 다시 만들기는 이전 응답에서 떠올린 참조를 이어 쓴다
+pub(super) async fn recall_setup(
+    app: &AppHandle,
+    db: &crate::db::conn::DbPool,
+    conv: &crate::models::conversation::Conversation,
+    kind: &TurnKind,
+    target: &Option<Message>,
+    context: &ChatContext,
+    preset_id: &str,
+) -> Option<RecallPlan> {
+    use crate::service::memory::{self, recall::RecallMeta};
+    if !crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::MEMORY) {
+        return None;
+    }
+    let cfg = app
+        .try_state::<SettingsState<crate::models::settings::PluginSetting>>()?
+        .0
+        .lock()
+        .ok()?
+        .memory
+        .clone();
+    if !cfg.auto_recall || !memory::is_eligible(conv.meta.as_ref().map(|m| m.to_string()).as_deref()) {
+        return None;
+    }
+    let profile_id = memory::check_config(&cfg).ok()?;
+    let profile = app.state::<Arc<AiService>>().load_profile(&profile_id).await.ok()?;
+    let reuse = match (kind, target) {
+        (TurnKind::Regenerate { .. }, Some(old)) => {
+            let prev: Option<RecallMeta> = old
+                .meta
+                .as_ref()
+                .and_then(|m| m.pointer("/info/memoryRecall"))
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+            Some(prev.filter(|m| m.status == "used").map(|m| m.hits).unwrap_or_default())
+        }
+        (TurnKind::Regenerate { .. }, None) => Some(vec![]),
+        _ => None,
+    };
+    let loaded = PromptManager::load_preset(db, Some(preset_id)).await.ok().flatten();
+    let limit = loaded
+        .as_ref()
+        .and_then(|p| crate::service::prompt::prompt_manager::context_limit_from(&p.preset))
+        .unwrap_or(DEFAULT_CONTEXT_LIMIT);
+    let hist: Vec<(String, usize)> = context
+        .history
+        .iter()
+        .map(|h| (h.role.clone(), crate::service::prompt::token::count_tokens(&h.content)))
+        .collect();
+    let window = memory::recall::window_ids(db, &conv.id, &hist, limit as usize).await.unwrap_or_default();
+    let last_assistant = context.history.last().filter(|h| h.role == "assistant").map(|h| h.content.clone());
+    Some(RecallPlan {
+        cfg,
+        profile,
+        window,
+        reuse,
+        last_assistant,
+    })
+}

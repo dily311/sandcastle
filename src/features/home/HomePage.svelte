@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Onboarding from "./Onboarding.svelte";
 	// 홈: 사용자가 꾸미는 첫 화면. 블록(이어하기·빠른 실행·즐겨찾기·게임·내 글)을 켜고 끄고 순서를 바꾼다.
 	// AI를 부르지 않는다 (보여주기만). 설정은 앱 설정의 home에 저장
 	import { lastAt } from "$features/character/library.svelte";
@@ -57,17 +58,14 @@
 	// ---- 꾸미기 ----
 	let editing = $state(false);
 	let draft = $state<HomeSetting>(FALLBACK);
-	function startEdit() {
-		draft = structuredClone($state.snapshot(home));
-		// 빠진 블록도 끄는 목록에 보이게 (켜진 것 먼저, 그 순서대로)
-		editing = true;
-	}
 	// 전체 순서 (꺼진 블록은 켜진 것 뒤에). 끌어서 바꾸고, 켜진 것만 저장된다
 	let order = $state<string[]>([]);
-	$effect(() => {
-		if (!editing) return;
+	function startEdit() {
+		draft = structuredClone($state.snapshot(home));
+		// 빠진 블록도 끄는 목록에 보이게 (켜진 것 먼저, 그 순서대로) — 편집 시작 시 한 번만 초기화해 토글 시 순서 점프 방지
 		order = [...draft.blocks.filter((id) => BLOCKS.some((b) => b.id === id)), ...BLOCKS.map((b) => b.id).filter((id) => !draft.blocks.includes(id))];
-	});
+		editing = true;
+	}
 	function setOrder(next: string[]) {
 		order = next;
 		draft.blocks = next.filter((id) => draft.blocks.includes(id));
@@ -75,10 +73,6 @@
 	const sort = new Sortable((from, to) => setOrder(moveItem(order, from, to)));
 	function toggle(id: string, on: boolean) {
 		draft.blocks = on ? order.filter((x) => x === id || draft.blocks.includes(x)) : draft.blocks.filter((x) => x !== id);
-	}
-	function move(id: string, d: -1 | 1) {
-		const i = order.indexOf(id);
-		setOrder(moveItem(order, i, i + d));
 	}
 	// 홈에만 붙는 사용자 CSS (</style>로 빠져나가지 못하게)
 	const customCss = $derived((editing ? draft.css : home.css).replace(/<\/style/gi, ""));
@@ -99,9 +93,13 @@
 			<h1>{greeting}</h1>
 		</div>
 		{#if !editing}
-			<Button size="sm" variant="secondary" onclick={startEdit}>{#snippet icon()}<Pencil />{/snippet}{$_("home.customize")}</Button>
+			<div class="editBtn">
+				<Button size="sm" variant="secondary" onclick={startEdit}>{#snippet icon()}<Pencil />{/snippet}{$_("home.customize")}</Button>
+			</div>
 		{/if}
 	</header>
+
+	{#if !editing}<Onboarding />{/if}
 
 	{#if editing}
 		<section class="card edit">
@@ -215,6 +213,20 @@
 		justify-content: space-between;
 		gap: var(--space-3);
 	}
+	.editBtn {
+		opacity: 0.72;
+		transition: opacity var(--duration-fast) var(--ease);
+	}
+	.hero:hover .editBtn,
+	.hero:focus-within .editBtn {
+		opacity: 1;
+	}
+	@media (hover: none) {
+		.editBtn {
+			opacity: 1;
+		}
+	}
+	
 	.date {
 		color: var(--text-muted);
 		font-size: var(--text-sm);

@@ -74,7 +74,7 @@
 			// 클립보드는 PNG만 받는 곳이 많아 그림 형식이 다르면 PNG로 바꿔 넣음
 			const png = blob.type === "image/png" ? blob : await toPng(blob);
 			await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
-			toasts.success($_("sharedControls.viewerCopiedImg"));
+			toasts.show({ tone: "success", message: $_("sharedControls.viewerCopiedImg"), log: false });
 		} catch (e) {
 			toasts.error($_("sharedControls.viewerCopyImgErr"), String(e));
 		}
@@ -90,7 +90,7 @@
 	async function copyName() {
 		try {
 			await navigator.clipboard.writeText(title);
-			toasts.success($_("sharedControls.viewerCopiedName"));
+			toasts.show({ tone: "success", message: $_("sharedControls.viewerCopiedName"), log: false });
 		} catch (e) {
 			toasts.error($_("sharedControls.viewerCopyErr"), String(e));
 		}
@@ -144,7 +144,7 @@
 						class="copy-val"
 						aria-label={$_("sharedControls.viewerCopyFieldAria", { values: { label: d.label } })}
 						title={$_("sharedControls.viewerCopyFieldAria", { values: { label: d.label } })}
-						onclick={() => navigator.clipboard.writeText(d.value).then(() => toasts.success($_("sharedControls.viewerCopiedField", { values: { label: d.label } })), () => toasts.error($_("sharedControls.viewerCopyFailed")))}
+						onclick={() => navigator.clipboard.writeText(d.value).then(() => toasts.show({ tone: "success", message: $_("sharedControls.viewerCopiedField", { values: { label: d.label } }), log: false }), () => toasts.error($_("sharedControls.viewerCopyFailed")))}
 					><Copy /></button>
 				{/if}
 			</dd>

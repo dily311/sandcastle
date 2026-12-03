@@ -18,9 +18,9 @@ use crate::{
     service::secret_store::{api_key_name, SecretStore},
 };
 
-/// 도구·구조화 출력 요청의 출력 한도 하한. 인자 JSON이 중간에 끊긴 채 "호출"이 되는 일을 줄인다
-/// (Claude 기본 1024, 생각 토큰도 출력 한도를 먹는다). 상한을 올릴 뿐 실제 요금은 모델이 쓴 만큼이다
-const MIN_EXT_TOKENS: u32 = 2048;
+/// 도구·구조화 출력 요청에서 `max_tokens`가 비어 있을 때 쓰는 기본 출력 한도.
+/// 사용자가 명시적으로 설정한 `max_tokens`는 로컬 LM 컨텍스트 한도 등을 고려해 임의로 덮어쓰지 않는다.
+const DEFAULT_EXT_TOKENS: u32 = 2048;
 /// 임베딩 한 번에 받는 글 수 (OpenAI 한도). 더 많으면 호출하는 쪽이 나눠서 부른다 — 한 번에 큰 요금이 나가지 않게
 pub const MAX_EMBED_INPUTS: usize = 2048;
 
@@ -39,6 +39,7 @@ pub struct AiRequest {
 pub struct AiResponse {
     pub content: String,
     pub finish_reason: Option<String>,
+    pub cached_tokens: Option<u64>,
     pub profile_id: String,
     pub model: String,
 }
@@ -59,6 +60,8 @@ pub struct StructuredRequest {
     pub profile_id: String,
     pub prompt: PromptMessage,
     pub schema: ResponseSchema,
+    /// 프로필 기본 모델 대신 쓸 모델 (None이면 프로필 기본 모델)
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -200,7 +203,9 @@ impl AiService {
 
         let mut prompt = request.prompt;
         prompt.chat_options.stream = false;
-        prompt.chat_options.max_tokens = Some(prompt.chat_options.max_tokens.unwrap_or(0).max(MIN_EXT_TOKENS));
+        if prompt.chat_options.max_tokens.is_none() {
+            prompt.chat_options.max_tokens = Some(DEFAULT_EXT_TOKENS);
+        }
         let extras = if native {
             extras
         } else {
@@ -219,7 +224,7 @@ impl AiService {
                 AiRequest {
                     profile_id: profile.id.clone(),
                     prompt,
-                    model: None,
+                    model: request.model,
                 },
                 &extras,
                 cancel,
@@ -330,7 +335,8 @@ impl AiService {
         if let Some(m) = request.model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
             profile.model = m.to_string();
         }
-        // 추론 강도는 모델 목록에 그 값을 받는다고 적힌 모델에만 보낸다 (프리셋은 모델과 무관하게 값을 가질 수 있음)
+        // 추론 강도: 카탈로그에 등록된 알려진 모델이면 허용 레벨만 통과시키고,
+        // 카탈로그에 없는 로컬/커스텀 모델은 사용자가 지정한 값을 그대로 전달한다.
         let mut request = request;
         if let Some(level) = request.prompt.chat_options.reasoning_effort.take() {
             if crate::adapter::catalog::accepts_effort(&profile.model, &level) {
@@ -353,7 +359,9 @@ impl AiService {
         self.ensure_budget(&profile.id, UsageKind::Chat).await?;
         if !extras.tools.is_empty() || extras.response_schema.is_some() {
             let opts = &mut request.prompt.chat_options;
-            opts.max_tokens = Some(opts.max_tokens.unwrap_or(0).max(MIN_EXT_TOKENS));
+            if opts.max_tokens.is_none() {
+                opts.max_tokens = Some(DEFAULT_EXT_TOKENS);
+            }
         }
         let call = ProviderCall {
             http: &self.http,
@@ -422,6 +430,7 @@ impl AiService {
         let response = AiResponse {
             content: std::mem::take(&mut generation.content),
             finish_reason: generation.finish_reason.clone(),
+            cached_tokens: generation.cached_tokens,
             profile_id: profile.id.clone(),
             model: profile.model.clone(),
         };
@@ -435,18 +444,52 @@ impl AiService {
     }
 }
 
-/// API 키는 프로필 id 기준으로 keyring에 저장된다 (commands::ai_service::set_api_key와 같은 규칙)
+/// API 키 없이 동작하는 로컬/LAN OpenAI 호환 서버(Ollama, LM Studio, llama.cpp 등)인지 판별한다.
+pub fn is_keyless_local_profile(profile: &ApiProfiles) -> bool {
+    if !matches!(profile.format_type.as_str(), "openai") {
+        return false;
+    }
+    let prov = profile.provider.trim().to_ascii_lowercase();
+    if matches!(prov.as_str(), "ollama" | "lmstudio" | "lm-studio" | "local" | "llama.cpp" | "vllm") {
+        return true;
+    }
+    is_local_base_url(&profile.base_url)
+}
+
+pub fn is_local_base_url(base_url: &str) -> bool {
+    let trimmed = base_url.trim();
+    let without_scheme = trimmed.strip_prefix("http://").or_else(|| trimmed.strip_prefix("https://")).unwrap_or(trimmed);
+    let authority = without_scheme.split('/').next().unwrap_or("");
+    let host = if authority.starts_with('[') {
+        authority.split(']').next().unwrap_or("").trim_start_matches('[')
+    } else {
+        authority.split(':').next().unwrap_or("")
+    }
+    .to_ascii_lowercase();
+    if matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "0.0.0.0" | "host.docker.internal") || host.ends_with(".local") {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        return ip.is_loopback() || ip.is_private() || ip.is_link_local();
+    }
+    false
+}
+
+/// API 키는 프로필 id 기준으로 keyring에 저장된다 (commands::ai_service::set_api_key와 같은 규칙).
+/// 로컬/LAN OpenAI 호환 서버(Ollama, LM Studio 등)는 키가 없어도 빈 자격 증명으로 통과시킨다.
 fn load_credential(profile: &ApiProfiles) -> Result<String> {
-    SecretStore::get(&api_key_name(&profile.id)).map_err(|_| {
-        AppError::ai_provider(
+    match SecretStore::get(&api_key_name(&profile.id)) {
+        Ok(k) => Ok(k),
+        Err(_) if is_keyless_local_profile(profile) => Ok(String::new()),
+        Err(_) => Err(AppError::ai_provider(
             ErrorCode::AiProviderAuthFailed,
             format!(
                 "이 기기에 '{}' 프로필의 API 키가 없습니다. 설정 > API 키에서 넣어 주세요 (키는 기기마다 따로 저장되고 백업·동기화되지 않음)",
                 profile.name
             ),
             false,
-        )
-    })
+        )),
+    }
 }
 
 /// 프롬프트의 입력 토큰 추정 (PromptManager가 매긴 값이 없으면 다시 센다)

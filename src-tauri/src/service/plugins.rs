@@ -295,7 +295,7 @@ pub async fn image_prompt(ai: &AiService, setting: &ImageGenSetting, chat_profil
         };
         let rules = crate::service::app_prompts::image_prompt(image_is_novelai(ai, setting, chat_profile).await);
         let model = own_model(&setting.prompt_api_profile_id, &setting.prompt_model);
-        ask(ai, pick_profile(&setting.prompt_api_profile_id, chat_profile)?, model, rules.into(), user, 300).await?
+        ask(ai, pick_profile(&setting.prompt_api_profile_id, chat_profile)?, model, rules, user, 300).await?
     } else {
         speakable(message, false)
     };
@@ -408,11 +408,17 @@ pub struct GeneratedImage {
     #[serde(default)]
     pub name: Option<String>,
     /// 태그: "preset"(생성 프리셋으로 씀) / "upload"(그냥 올린 그림) / "background"(배경) 등
+    /// 설명 (이모티콘 뜻 등, 5-L-1). 비면 없음
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     /// 다른 곳(캐릭터·페르소나·에셋)의 그림: 갤러리에서 지우거나 태그를 달 수 없다 (저장하지 않음)
     #[serde(default, skip_deserializing)]
     pub readonly: bool,
+    /// 폴더 구조 표시용 논리 폴더 경로 (예: 캐릭터 에셋의 `"Aria"` 또는 `"Aria/v2"`)
+    #[serde(default, skip_deserializing)]
+    pub folder: Option<String>,
 }
 
 impl GeneratedImage {
@@ -435,7 +441,9 @@ impl GeneratedImage {
             album: None,
             name: Some(name),
             tags,
+            description: None,
             readonly: true,
+            folder: None,
         }
     }
 }
@@ -456,6 +464,23 @@ pub fn rename_image(out_dir: &Path, path: &str, name: &str) -> Result<GeneratedI
         .find(|i| Path::new(&i.path) == Path::new(path))
         .ok_or_else(|| AppError::not_found("그림을 찾을 수 없습니다"))?;
     info.name = Some(name.chars().take(200).collect());
+    std::fs::write(Path::new(&info.path).with_extension("json"), serde_json::to_vec(&info)?)?;
+    Ok(info)
+}
+
+/// 갤러리 그림의 설명 바꾸기 (5-L-1, 이모티콘 뜻 등). 비우면 지움. out_dir 안의 그림만
+pub fn set_image_description(out_dir: &Path, path: &str, description: &str) -> Result<GeneratedImage> {
+    let target = std::fs::canonicalize(path).map_err(|_| AppError::not_found("그림을 찾을 수 없습니다"))?;
+    let root = std::fs::canonicalize(out_dir).map_err(|_| AppError::not_found("그림 폴더가 없습니다"))?;
+    if !target.starts_with(&root) {
+        return Err(AppError::validation("갤러리의 그림에만 설명을 달 수 있습니다", None));
+    }
+    let mut info = list_images(out_dir)
+        .into_iter()
+        .find(|i| Path::new(&i.path) == Path::new(path))
+        .ok_or_else(|| AppError::not_found("그림을 찾을 수 없습니다"))?;
+    let d: String = description.trim().chars().take(200).collect();
+    info.description = (!d.is_empty()).then_some(d);
     std::fs::write(Path::new(&info.path).with_extension("json"), serde_json::to_vec(&info)?)?;
     Ok(info)
 }
@@ -536,12 +561,47 @@ pub fn import_images(out_dir: &Path, paths: &[String]) -> Result<Vec<GeneratedIm
             album: None,
             name: src.file_name().map(|n| n.to_string_lossy().into_owned()),
             tags: vec!["upload".into()],
+            description: None,
             readonly: false,
+            folder: None,
         };
         std::fs::write(out_dir.join(format!("{id}.json")), serde_json::to_vec(&info)?)?;
         out.push(info);
     }
     Ok(out)
+}
+
+/// PNG 파일 머리 8바이트
+const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+/// 대화 캡처를 갤러리에 저장 (5-K-4, ADR-039 ④): PNG 바이트, source "capture", 그 대화에 묶음(폰 사진첩에 보임)
+pub fn save_capture(out_dir: &Path, png: &[u8], conversation_id: &str, album: Option<String>) -> Result<GeneratedImage> {
+    if !png.starts_with(&PNG_SIGNATURE) {
+        return Err(AppError::validation("PNG 그림이 아닙니다", None));
+    }
+    std::fs::create_dir_all(out_dir)?;
+    let id = uuid::Uuid::new_v4();
+    let path = out_dir.join(format!("{id}.png"));
+    std::fs::write(&path, png)?;
+    let now = chrono::Utc::now();
+    let info = GeneratedImage {
+        path: path.to_string_lossy().into_owned(),
+        prompt: String::new(),
+        model: String::new(),
+        source: "capture".into(),
+        message_id: None,
+        conversation_id: Some(conversation_id.to_string()),
+        created_at: now.timestamp_millis(),
+        meta: vec![],
+        album,
+        name: Some(format!("capture_{}.png", now.format("%Y%m%d_%H%M%S"))),
+        tags: vec!["capture".into()],
+        description: None,
+        readonly: false,
+        folder: None,
+    };
+    std::fs::write(out_dir.join(format!("{id}.json")), serde_json::to_vec(&info)?)?;
+    Ok(info)
 }
 
 /// 프롬프트로 그림을 만들어 out_dir에 png(+ 정보 .json)로 저장한다. message = (메시지 id, 대화 id)
@@ -638,7 +698,9 @@ fn save_image(png: Vec<u8>, setting: &ImageGenSetting, prompt: &str, out_dir: &P
         album: None,
         name: None,
         tags: vec![],
+        description: None,
         readonly: false,
+        folder: None,
     };
     std::fs::write(out_dir.join(format!("{id}.json")), serde_json::to_vec(&info)?)?;
     Ok(info)
@@ -765,7 +827,9 @@ pub fn list_images(out_dir: &Path) -> Vec<GeneratedImage> {
                     album: None,
                     name: p.file_name().map(|n| n.to_string_lossy().into_owned()),
                     tags: vec![],
+                    description: None,
                     readonly: false,
+                    folder: None,
                     created_at: std::fs::metadata(&p)
                         .and_then(|m| m.modified())
                         .ok()
@@ -827,6 +891,22 @@ mod tests {
         assert_eq!(own_model(&api, "  "), None, "비우면 그 API의 기본 모델");
         assert_eq!(own_model(&None, "m1"), None, "API가 앱·대화 기본이면 모델도 따르지 않는다");
         assert_eq!(own_model(&Some(String::new()), "m1"), None);
+    }
+
+    #[test]
+    fn capture_is_saved_to_the_gallery_with_its_chat() {
+        let dir = std::env::temp_dir().join(format!("sc-capture-{}", uuid::Uuid::new_v4()));
+        let png = [PNG_SIGNATURE.as_slice(), b"rest"].concat();
+        let g = save_capture(&dir, &png, "c1", Some("persona:min".into())).unwrap();
+        assert_eq!(
+            (g.source.as_str(), g.conversation_id.as_deref(), g.album.as_deref()),
+            ("capture", Some("c1"), Some("persona:min"))
+        );
+        let listed = list_images(&dir);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].tags, vec!["capture".to_string()]);
+        assert!(save_capture(&dir, b"not png", "c1", None).is_err(), "PNG만");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -239,6 +239,18 @@ pub struct ChatContext {
     pub image_keys: Option<String>,
     /// 대화 유틸 지시문 (매크로 이름 → 글): {{auto_image}}·{{multi_char}}·{{vars}}. 프리셋 블록이 매크로를 쓴 자리에만 들어간다 (ADR-030 추가)
     pub util_prompts: std::collections::BTreeMap<String, String>,
+    /// 매크로 {{phone_link}}: 이어진 폰 ↔ 대화의 상대 쪽 최근 메시지 (5-H-2, ADR-034). 자리에 따로 된 메시지로 들어간다
+    pub phone_link: Option<PhoneLinkPrompt>,
+    /// 이 대화의 폰 시각 "YYYY-MM-DD HH:MM" ({{phone_date}}·{{phone_time}}·{{phone_datetime}}). 없으면 앱 전체 폰 시각
+    /// (연결된 짝의 이야기 시각 변수 `datetime` — 5-H-4, ADR-034 ⓑ)
+    pub phone_clock: Option<String>,
+}
+
+/// `{{phone_link}}` 글과 출처 ("phone" = 폰 대화에서, "chat" = 일반 대화에서)
+#[derive(Debug, Serialize, Clone, PartialEq, specta::Type)]
+pub struct PhoneLinkPrompt {
+    pub text: String,
+    pub from: String,
 }
 
 /// 프롬프트 메시지가 어느 시스템에서 주입되었는지 ('보낸 컨텍스트' 표시용, 공급자 요청에는 쓰지 않음)
@@ -250,6 +262,24 @@ pub struct PromptSource {
     /// 프리셋 블록 이름, 플러그인 이름, /inject id 등 세부 이름
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// 월드인포 메시지면 켜진 항목과 이유 (5-O-2, ADR-041 ② — "로어북 작동 기록")
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<WorldInfoHit>,
+}
+
+/// 켜진 로어북 항목 하나 (5-O-2)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldInfoHit {
+    pub entry_id: String,
+    pub book_id: String,
+    /// 항목 제목 (없으면 첫 키워드)
+    pub title: String,
+    /// "constant"(상시) / "keyword"(대화·입력에서 키워드) / "recursive"(다른 항목 글에서 키워드)
+    pub reason: String,
+    /// 맞은 키워드
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 impl PromptSource {
@@ -257,6 +287,7 @@ impl PromptSource {
         Self {
             kind: kind.to_string(),
             name: None,
+            entries: vec![],
         }
     }
 
@@ -266,6 +297,7 @@ impl PromptSource {
         Self {
             kind: kind.to_string(),
             name: (!trimmed.is_empty()).then(|| trimmed.to_string()),
+            entries: vec![],
         }
     }
 }
@@ -412,14 +444,12 @@ pub struct ChatMessageResponse {
 // ---------------------------------------------------------
 #[derive(Serialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
-
 pub struct DialogueTokenEvent {
     pub conversation_id: String,
     pub delta: String,
 }
 #[derive(Serialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
-
 pub struct DialogueDoneEvent {
     pub conversation_id: String,
     pub full_message: String,
@@ -429,7 +459,6 @@ pub struct DialogueDoneEvent {
 
 #[derive(Serialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase")]
-
 pub struct DialogueErrorEvent {
     pub conversation_id: String,
     pub error: AppErrorResponse,
@@ -469,8 +498,8 @@ pub struct OpenaiChatCompletionRequest {
 impl OpenaiChatCompletionRequest {
     pub fn from_row(model: String, messages: Vec<OpenaiChatMessage>, options: ChatOptions) -> Self {
         Self {
-            model: model,
-            messages: messages,
+            model,
+            messages,
             stream: options.stream,
             temperature: options.temperature,
             max_tokens: options.max_tokens,
@@ -540,9 +569,9 @@ pub struct AnthropicChatCompletionRequest {
 impl AnthropicChatCompletionRequest {
     pub fn from_row(model: String, messages: Vec<AnthropicChatMessage>, options: ChatOptions) -> Self {
         Self {
-            model: model,
+            model,
             stream: options.stream,
-            messages: messages,
+            messages,
             max_tokens: options.max_tokens.unwrap_or_default(),
             temperature: options.temperature,
             top_p: options.top_p,
@@ -608,7 +637,7 @@ pub struct GeminiChatRequest {
 impl GeminiChatRequest {
     pub fn from_row(contents: Vec<GeminiContent>, options: ChatOptions) -> Self {
         Self {
-            contents: contents,
+            contents,
             generation_config: Some(GeminiGenerationConfig {
                 max_output_tokens: options.max_tokens,
                 temperature: options.temperature,

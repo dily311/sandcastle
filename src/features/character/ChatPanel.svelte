@@ -1,13 +1,14 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
-	import UtilMacroNote from "./UtilMacroNote.svelte";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
-	import { PictureInPicture2, ArrowUpDown, ChevronRight, GripVertical, Bookmark, Check, ChevronDown, Eye, EyeOff, FileArchive, Folder, IdCard, ImagePlus, Pencil, Plus, Search, Trash2, UserCog, X, ChevronsDownUp, ChevronsUpDown } from "@lucide/svelte";
-	import { Avatar, Button, ChipPicker, ContextMenu, IconButton, Input, ProfilePicker, Select, Spinner, Switch, type MenuItem, type ProfileOption } from "$shared/ui";
+	import { FileSearch, PictureInPicture2, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Trash2, UserCog, X } from "@lucide/svelte";
+	import { Button, ChipPicker, IconButton, ProfilePicker, Select, Switch, type ProfileOption } from "$shared/ui";
 	import { bookmarks, bookmarksOf, onCurrentSwipe, type ChatBookmark } from "./bookmarks";
-	import { assetImport } from "./assetImport.svelte";
 	import { importPresetPaths } from "$features/settings/presetImport";
+	import ChatAssetsTab from "./ChatAssetsTab.svelte";
+	import ChatTocTab from "./ChatTocTab.svelte";
 	import NotesPanel from "./NotesPanel.svelte";
+	import PhoneLinkRow from "./PhoneLinkRow.svelte";
 	import BranchTree from "./BranchTree.svelte";
 	import BookPicker from "$features/lorebook/BookPicker.svelte";
 	import ContextMeter from "./ContextMeter.svelte";
@@ -29,23 +30,24 @@
 	import { nav } from "$app/nav.svelte";
 	import type { RegexScript_Serialize as RegexScript, Value } from "$ipc/bindings";
 	import { call, commands } from "$shared/ipc/client";
-	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
-	import { drops, extOf, isImage, storeFile } from "$app/drop.svelte";
+	import { drops, extOf, storeFile } from "$app/drop.svelte";
 	import { Sortable, moveItem } from "$shared/dnd/sortable.svelte";
-	import { imageSrc } from "$shared/ipc/file";
-	import { imageViewer } from "$shared/stores/imageViewer.svelte";
-	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
+	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { convActions } from "./actions";
 	import { plugins } from "$shared/stores/plugins.svelte";
-	import { preview } from "./format";
-	import { library, type CharacterImage, type Conversation } from "./library.svelte";
+	import { library, type Conversation } from "./library.svelte";
 	import { metaOf, type ChatSession } from "./session.svelte";
 	import { lintOf } from "./lint";
 	import MemoryIndex from "$features/memory/MemoryIndex.svelte";
 	import SummaryPanel from "$features/memory/SummaryPanel.svelte";
 	import MemorySearch from "$features/memory/MemorySearch.svelte";
+	import MemoryGraphList from "$features/memory/MemoryGraphList.svelte";
 	import QuickReplyList from "$features/slash/QuickReplyList.svelte";
 	import ThemePanel from "./ThemePanel.svelte";
+	import SentPromptDialog from "./SentPromptDialog.svelte";
+	import ScheduleCard from "$features/phone/ScheduleCard.svelte";
+	import AppointmentsCard from "./AppointmentsCard.svelte";
+	import { pluginSetting } from "$shared/stores/aiTools.svelte";
 
 	interface Props {
 		conv: Conversation;
@@ -103,7 +105,7 @@
 	);
 	/** 모델 고르기: 모델이 잠긴 대화는 이 대화에, 풀린 대화는 전역 모델. 폰 대화는 이 대화에 저장 */
 	function pickModel(model: string | null) {
-		if (lockable && !lockedModel) return void appSetting.update({ selectedModel: model });
+		if (!lockedModel) return void appSetting.update({ selectedModel: model });
 		setOption({ model });
 	}
 
@@ -122,18 +124,19 @@
 	const assetUsageStamp = $derived((library.images[conv.characterId] ?? []).map((a) => `${a.id}:${a.key}:${a.enabled ? 1 : 0}:${a.folder}`).join(","));
 	$effect(() => {
 		void conv.id;
+		void conv.apiProfileId;
 		void conv.promptPresetId;
 		void conv.personaId;
 		void conv.worldInfoIds;
 		void conv.meta;
 		void character?.defaultPromptPresetId;
-		void character?.defaultPersonaId;
 		void character?.description;
 		void character?.exampleDialogue;
 		void character?.systemPromptOverride;
 		void character?.worldInfoIds;
 		void persona?.id;
 		void persona?.description;
+		void appSetting.value?.selectedApiProfile;
 		void appSetting.value?.selectedPreset;
 		void appSetting.value?.cgGroupVariants;
 		void library.assetVersion[conv.characterId];
@@ -142,11 +145,20 @@
 		void regexVersion.n;
 		void plugins.on("chat.images");
 		void plugins.on("summary");
-		void plugins.on("imageauto");
+		void plugins.on("memory_graph");
+		void plugins.on("imagegen");
+		void pluginSetting.value?.imageGen?.autoGenerate;
 		void plugins.on("status");
-		if (panel.tab === "context") void panel.tab;
+		void mgVersion;
 		if (!session.busy) void loadUsage();
 	});
+
+	let mgVersion = $state(0);
+	let focusedMemoryNodeId = $state<string | null>(null);
+	function jumpToMemoryNode(nodeId: string) {
+		focusedMemoryNodeId = nodeId;
+		panel.tab = "memory";
+	}
 
 	// 프리셋: 컨텍스트 탭 아래에 바로 편집기 (PresetInline)
 	const activePresetId = $derived(conv.promptPresetId || usage?.presetId || null);
@@ -170,7 +182,13 @@
 				if (seq === priceSeq) modelPrice = null;
 			});
 	});
-	// 입력칸에 작성 중인 글의 추정 토큰 (ASCII ~4자/토큰, 한글·CJK ~1.5자/토큰)
+	// 보낼 프롬프트 미리보기 (5-O-1)
+	let previewPrompt = $state<{ msg: null; data: Awaited<ReturnType<ChatSession["sentPrompt"]>> } | null>(null);
+	async function openPreview() {
+		const data = await call(commands.previewPrompt(conv.id, draft?.get() ?? ""), { source: "chat" });
+		previewPrompt = { msg: null, data };
+	}
+
 	const draftTokens = $derived.by(() => {
 		const t = draft?.get().trim() ?? "";
 		if (!t) return 0;
@@ -185,7 +203,6 @@
 
 	// ---- 자물쇠 (5-E-29, ADR-028): 이 대화 > 캐릭터 기본 > 전역. 잠김 = 이 대화에 값이 있음 ----
 	// 폰 대화도 일반 대화와 동일하게 자물쇠로 고정/해제 가능
-	const lockable = true;
 	const lockedApi = $derived(!!conv.apiProfileId);
 	const lockedModel = $derived(!!conv.model);
 	const lockedPreset = $derived(!!conv.promptPresetId);
@@ -194,7 +211,7 @@
 	/** 풀렸을 때 쓰는 프리셋: 캐릭터 기본 → 전역 (백엔드와 같은 순서) */
 	const shownPreset = $derived(conv.promptPresetId || charPreset || appSetting.value?.selectedPreset || null);
 	const presetFrom = $derived(charPreset ? $_("chatPanel.fromCharDefault") : $_("chatPanel.fromGlobal"));
-	const personaFrom = $derived(character?.defaultPersonaId ? $_("chatPanel.fromCharDefault") : $_("chatPanel.fromGlobal"));
+	const personaFrom = $derived($_("chatPanel.fromGlobal"));
 	/** API만 단독으로 이 대화에 고정/해제 */
 	function toggleApi() {
 		if (lockedApi) setOption({ apiProfileId: "" });
@@ -223,25 +240,23 @@
 		toasts.info($_("chatPanel.charStillWins", { values: { kind, name: name ?? "?" } }));
 	}
 	function pickApi(id: string) {
-		if (lockable && !lockedApi) return void appSetting.update({ selectedApiProfile: id || null });
+		if (!lockedApi) return void appSetting.update({ selectedApiProfile: id || null });
 		setOption({ apiProfileId: id });
 	}
 	function pickEffort(v: string) {
-		if (lockable && !lockedModel) return void appSetting.update({ reasoningEffort: v === "auto" ? null : v });
+		if (!lockedModel) return void appSetting.update({ reasoningEffort: v === "auto" ? null : v });
 		void library.patchMeta(conv.id, { reasoningEffort: v });
 	}
 	async function pickPreset(id: string) {
-		if (!lockable || lockedPreset) return setOption({ promptPresetId: id });
+		if (lockedPreset) return setOption({ promptPresetId: id });
 		await appSetting.update({ selectedPreset: id || "default" });
 		if (charPreset && charPreset !== id) charStillWins($_("chatPanel.kindPreset"), library.presets.find((p) => p.id === charPreset)?.name);
 	}
 	async function pickPersona(id: string) {
-		if (!lockable || lockedPersona) return setOption({ personaId: id });
+		if (lockedPersona) return setOption({ personaId: id });
 		await library.setDefaultPersona(id);
-		const own = character?.defaultPersonaId;
-		if (own && own !== id) charStillWins($_("chatPanel.kindPersona"), library.persona(own)?.name);
 	}
-	const personaOptions = $derived<ProfileOption[]>(library.personas.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })));
+	const personaOptions = $derived<ProfileOption[]>(library.personas.map((p) => ({ id: p.id, name: p.name, display: p.alias, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })));
 
 	// ---- 정규식: 이 대화에 걸리는 것 (전역 + 이 캐릭터 + 이 프리셋) ----
 	let scripts = $state<RegexScript[]>([]);
@@ -315,122 +330,8 @@
 		scripts = scripts.filter((x) => x.id !== s.id);
 	}
 
-	// ---- 에셋 ----
-	const assets = $derived(library.images[conv.characterId] ?? []);
-	// 판 폴더 (5-E-21): ZIP의 하위 폴더(v1/·v2/)가 판이 된다. 캐릭터마다 쓸 판을 고르면 그 판과 공통 그림만 대화에 쓴다
-	const folders = $derived([...new Set(assets.map((a) => a.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko")));
-	const version = $derived(library.assetVersion[conv.characterId] ?? null);
-	const inUse = (a: CharacterImage) => !version || !a.folder || a.folder.toLowerCase() === version.toLowerCase();
-	async function moveAsset(a: CharacterImage) {
-		const f = await promptText({ title: $_("chatPanel.folderPromptTitle"), message: $_("chatPanel.folderPromptMsg"), input: { value: a.folder, placeholder: $_("chatPanel.folderPlaceholder") }, confirmLabel: $_("chatPanel.moveConfirm") });
-		if (f === null || f === undefined || f.trim() === a.folder) return;
-		await library.updateImage(a, { folder: f.trim() });
-	}
-	let menu = $state<{ x: number; y: number; align?: "start" | "end" } | null>(null);
-	let menuItems: MenuItem[] = $state([]);
-	async function renameAsset(a: CharacterImage) {
-		const key = await promptText({ title: $_("chatPanel.renameKeyTitle"), message: $_("chatPanel.renameKeyMsg"), input: { value: a.key }, confirmLabel: $_("chatPanel.renameConfirm") });
-		if (!key || key === a.key) return;
-		await library.updateImage(a, { key });
-		const now = assets.find((x) => x.id === a.id);
-		if (now && imageViewer.current?.src === imageSrc(a)) imageViewer.patch({ name: now.key, info: assetInfo(now) });
-	}
-	async function deleteAsset(a: CharacterImage) {
-		if (!(await confirmAction({ title: $_("chatPanel.deleteAssetTitle"), message: $_("chatPanel.deleteAssetMsg", { values: { key: a.key } }), confirmLabel: $_("common.delete"), danger: true }))) return;
-		await library.removeImage(a);
-		imageViewer.close();
-	}
-	const assetInfo = (a: CharacterImage) => [
-		{ label: $_("chatPanel.infoKey"), value: `<cg>${a.key}</cg>` },
-		{ label: $_("chatPanel.infoToAi"), value: a.enabled ? $_("chatPanel.infoSend") : $_("chatPanel.infoNoSend") },
-		{ label: $_("chatPanel.infoVersion"), value: a.folder || $_("chatPanel.infoCommon") },
-	];
-	/** 에셋 크게 보기: 앱 공통 그림 뷰어에 이름 바꾸기·삭제를 이어 줌 */
-	function openAsset(a: CharacterImage) {
-		const src = imageSrc(a);
-		if (src) imageViewer.open({ src, name: a.key, rename: () => renameAsset(a), remove: () => deleteAsset(a), info: assetInfo(a) });
-	}
-	function assetMenu(e: MouseEvent, a: CharacterImage) {
-		e.preventDefault();
-		menuItems = [
-			{ label: a.enabled ? $_("chatPanel.hideFromAi") : $_("chatPanel.sendToAi"), icon: a.enabled ? EyeOff : Eye, onselect: () => library.updateImage(a, { enabled: !a.enabled }) },
-			{ label: $_("chatPanel.renameKeyTitle"), icon: Pencil, onselect: () => renameAsset(a) },
-			{ label: a.folder ? $_("chatPanel.moveVersion", { values: { folder: a.folder } }) : $_("chatPanel.setVersion"), icon: Folder, onselect: () => moveAsset(a) },
-			{ label: $_("common.delete"), icon: Trash2, danger: true, separator: true, onselect: () => deleteAsset(a) },
-		];
-		menu = { x: e.clientX, y: e.clientY };
-	}
-	/** 에셋을 넣는 작업은 앱에 두어 이 화면을 나가도 이어진다 (패널엔 로딩으로, 나가면 토스트로 보임). 변환은 한 장씩이라 ZIP이 크면 오래 걸림 */
-	const withBusy = assetImport.run.bind(assetImport);
-	const zipDone = (n: number) => toasts.success(n ? $_("chatPanel.zipDone", { values: { count: n } }) : $_("chatPanel.zipEmpty"));
-	async function addImages() {
-		const paths = await pickFiles([IMAGE_FILES]);
-		if (paths.length) await withBusy($_("chatPanel.addingImages", { values: { count: paths.length } }), () => library.addImages(conv.characterId, paths));
-	}
-	async function addZip() {
-		const [zip] = await pickFiles([{ name: "ZIP", extensions: ["zip"] }], false);
-		if (zip) await withBusy($_("chatPanel.convertingZip"), async () => zipDone(await library.addImagesZip(conv.characterId, zip)));
-	}
-	// 정렬 · 여러 개 고르기 · 크게 보기
-	let assetSort = $state<"order" | "name" | "new">("order");
-	const sortedAssets = $derived(
-		assetSort === "name" ? [...assets].sort((a, b) => a.key.localeCompare(b.key, "ko")) : assetSort === "new" ? [...assets].sort((a, b) => b.createdAt - a.createdAt) : assets,
-	);
-	let assetPicking = $state(false);
-	let assetPicked = $state<Set<string>>(new Set());
-	function pickAsset(a: CharacterImage) {
-		const next = new Set(assetPicked);
-		if (next.has(a.id)) next.delete(a.id);
-		else next.add(a.id);
-		assetPicked = next;
-	}
-	async function removePickedAssets() {
-		const list = assets.filter((a) => assetPicked.has(a.id));
-		if (!list.length) return;
-		if (!(await confirmAction({ title: $_("chatPanel.deleteAssetTitle"), message: $_("chatPanel.deleteAssetsMsg", { values: { count: list.length } }), confirmLabel: $_("chatPanel.deleteCountBtn", { values: { count: list.length } }), danger: true }))) return;
-		for (const a of list) await library.removeImage(a);
-		assetPicked = new Set();
-		assetPicking = false;
-	}
-	function assetSortMenu(e: MouseEvent) {
-		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		const opts = [
-			{ v: "order", l: $_("chatPanel.sortOrder") },
-			{ v: "new", l: $_("chatPanel.sortNew") },
-			{ v: "name", l: $_("chatPanel.sortName") },
-		] as const;
-		menuItems = opts.map((o) => ({ label: o.l, icon: assetSort === o.v ? Check : undefined, onselect: () => (assetSort = o.v) }));
-		menu = { x: r.right, y: r.bottom + 4, align: "end" };
-	}
 	/** 오른쪽 패널 영역 (파일 끌어다 놓기를 이 안에서만 받음) */
 	const panelZone = () => document.querySelector(".side-panel, .sheet");
-	// 에셋 탭: 패널에 끌어다 놓은 그림은 캐릭터 에셋으로
-	$effect(() => {
-		if (panel.tab !== "assets" || !plugins.on("chat.images")) return;
-		const charId = conv.characterId;
-		return drops.register({
-			priority: 2,
-			zone: panelZone,
-			label: $_("chatPanel.dropAssetLabel"),
-			hint: $_("chatPanel.dropAssetHint"),
-			accept: (f) => isImage(f) || extOf(f) === "zip",
-			ondrop: (files) =>
-				withBusy($_("chatPanel.movingFiles"), async (set) => {
-					const paths = await Promise.all(files.filter(isImage).map((f) => storeFile(f)));
-					if (paths.length) {
-						set($_("chatPanel.addingImages", { values: { count: paths.length } }));
-						await library.addImages(charId, paths);
-					}
-					// ZIP은 에셋 추가 메뉴의 "ZIP"과 같은 처리
-					for (const z of files.filter((f) => extOf(f) === "zip")) {
-						set($_("chatPanel.movingZip", { values: { name: z.name } }));
-						const path = await storeFile(z);
-						set($_("chatPanel.convertingZip"));
-						zipDone(await library.addImagesZip(charId, path));
-					}
-				}),
-		});
-	});
 
 	// 프리셋 탭: 패널에 끌어다 놓은 프리셋 JSON을 가져와 이 대화에 적용
 	$effect(() => {
@@ -466,81 +367,20 @@
 		const m = msgById.get(b.messageId);
 		return !m || onCurrentSwipe(b, metaOf(m).swipeId ?? 0);
 	};
-	const marksOfMsg = $derived.by(() => {
-		const map = new Map<string, ChatBookmark[]>();
-		for (const b of marks) map.set(b.messageId, [...(map.get(b.messageId) ?? []), b]);
-		return map;
-	});
-
-	// ---- 목차 ----
-	let tocQuery = $state("");
-	const toc = $derived.by(() => {
-		// under: 이 메시지가 속한 챕터(그 챕터를 시작한 메시지 id)
-		const out: { kind: "chapter" | "msg"; id: string; n: number; label: string; under?: string; marks?: ChatBookmark[] }[] = [];
-		let cur: string | undefined;
-		session.messages.forEach((m, i) => {
-			const meta = metaOf(m);
-			if (meta.chapter) {
-				cur = m.id;
-				out.push({ kind: "chapter", id: m.id, n: chapters[m.id], label: $_("chatPanel.chapterLabel", { values: { num: chapters[m.id], title: meta.chapter } }) });
-			}
-			out.push({ kind: "msg", id: m.id, n: i + 1, label: meta.hidden ? $_("chatPanel.hiddenMsg") : preview(m.content) || $_("chatPanel.emptyMsg"), under: cur, marks: marksOfMsg.get(m.id) });
-		});
-		return out;
-	});
-	// 접은 챕터 (검색 중에는 모두 펼쳐 보임)
-	let folded = $state<Set<string>>(new Set());
-	function toggleChapter(id: string) {
-		const next = new Set(folded);
-		if (next.has(id)) next.delete(id);
-		else next.add(id);
-		folded = next;
-	}
-	const hasChapters = $derived(toc.some((t) => t.kind === "chapter"));
-	/** 지금 읽는 메시지가 속한 챕터 (5-E-6-1) */
-	const readingChapter = $derived(reading ? toc.find((t) => t.kind === "msg" && t.id === reading)?.under : undefined);
-	let tocList: HTMLOListElement | undefined = $state();
-	// 읽는 자리가 바뀌면 목차에서도 보이게 (목록 안에서만 움직임)
-	$effect(() => {
-		void reading;
-		const el = tocList?.querySelector<HTMLElement>(".current");
-		el?.scrollIntoView({ block: "nearest" });
-	});
-	const tocShown = $derived.by(() => {
-		const q = tocQuery.trim().toLowerCase();
-		if (!q) return toc.filter((t) => !(t.kind === "msg" && t.under && folded.has(t.under)));
-		const num = Number(q.replace("#", ""));
-		return toc.filter((t) => t.label.toLowerCase().includes(q) || (t.kind === "msg" && (t.n === num || !!t.marks?.some((b) => b.text.toLowerCase().includes(q)))));
-	});
-
-	// 목차 항목 오른쪽 클릭(폰: 꾹 누르기): 챕터 등록·이름 바꾸기·해제
-	let tocMenuAt = $state<{ x: number; y: number } | null>(null);
-	let tocMenuItems: MenuItem[] = $state([]);
-	function tocContext(e: MouseEvent, id: string) {
-		e.preventDefault();
-		const m = session.messages.find((x) => x.id === id);
-		if (!m) return;
-		const cur = metaOf(m).chapter;
-		const rename = async () => {
-			const t = await promptText({ title: cur ? $_("chatPanel.chapterRenameTitle") : $_("chatPanel.chapterAddTitle"), message: cur ? $_("chatPanel.chapterRenameMsg") : $_("chatPanel.chapterAddMsg", { values: { num: msgNo.get(id) ?? 0 } }), input: { value: cur ?? "", placeholder: $_("chatPanel.chapterPlaceholder") }, confirmLabel: cur ? $_("chatPanel.renameConfirm") : $_("chatPanel.createBtn") });
-			if (t !== null && t !== undefined) await session.setChapter(m, t.trim() || null);
-		};
-		tocMenuItems = cur
-			? [
-					{ label: $_("chatPanel.chapterRenameTitle"), icon: Pencil, onselect: rename },
-					{ label: $_("chatPanel.removeChapterMenu"), icon: X, danger: true, separator: true, onselect: () => session.setChapter(m, null) },
-				]
-			: [
-					// 제목은 메시지 앞부분으로 바로 등록 (나중에 이름 바꾸기)
-					{ label: $_("chatPanel.startChapterHere"), icon: Bookmark, onselect: () => session.setChapter(m, preview(m.content).slice(0, 20).trim() || `#${msgNo.get(id)}`) },
-					{ label: $_("chatPanel.startChapterNamed"), icon: Pencil, onselect: rename },
-				];
-		tocMenuAt = { x: e.clientX, y: e.clientY };
-	}
 </script>
 
 
-	{#if panel.tab === "theme"}
+	{#if panel.tab === "schedule" && plugins.on("schedule")}
+		<!-- 일과 (5-O-6-1): 오늘 일과·지금 상태 (폰 프로필과 같은 카드, 선톡 칸은 폰에서만) -->
+		<div class="panel-body">
+			<section>
+				<h4>{$_("phoneUi.scheduleOf", { values: { name: library.character(conv.characterId)?.name ?? "" } })}</h4>
+				<ScheduleCard characterId={conv.characterId} />
+			</section>
+			<!-- 약속 (5-O-6-2) -->
+			<AppointmentsCard characterId={conv.characterId} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
+		</div>
+	{:else if panel.tab === "theme"}
 		<ThemePanel />
 	{:else if panel.tab === "quickreply" && draft}
 		<div class="panel-body">
@@ -582,54 +422,7 @@
 			<VariablesPanel {conv} />
 		</div>
 	{:else if panel.tab === "assets"}
-		<div class="panel-body">
-			{#if plugins.on("chat.images")}
-				<UtilMacroNote presetId={shownPreset} macro="img_inprompt" />
-			{:else}
-				<p class="faint">{$_("chatPanel.assetsDisabledHint")}</p>
-			{/if}
-			{#if assetImport.busy}<p class="abusy" role="status"><Spinner />{assetImport.busy}</p>{/if}
-			{#if folders.length}
-				<label class="row"
-					><span>{$_("chatPanel.assetVersionLabel")}</span><Select
-						value={version ?? ""}
-						options={[{ value: "", label: $_("chatPanel.allOption") }, ...folders.map((f) => ({ value: f, label: f }))]}
-						aria-label={$_("chatPanel.assetVersionAria")}
-						onchange={(e) => void library.setAssetVersion(conv.characterId, e.currentTarget.value || null)}
-					/></label
-				>
-			{/if}
-			<div class="atools">
-				<span class="faint">{$_("chatPanel.assetsCountHint", { values: { count: assets.length } })}</span>
-				<IconButton label={$_("chatPanel.sortAria")} size="sm" onclick={assetSortMenu}><ArrowUpDown /></IconButton>
-				<IconButton label={$_("chatPanel.multiDeleteAria")} size="sm" active={assetPicking} disabled={!assets.length} onclick={() => ((assetPicking = !assetPicking), (assetPicked = new Set()))}><Trash2 /></IconButton>
-				<IconButton label={$_("chatPanel.importImagesAria")} size="sm" onclick={addImages}><ImagePlus /></IconButton>
-				<IconButton label={$_("chatPanel.importZipAria")} size="sm" onclick={addZip}><FileArchive /></IconButton>
-			</div>
-			{#if assetPicking}
-				<div class="apick">
-					<button class="link" onclick={() => (assetPicked = new Set(assets.map((a) => a.id)))}>{$_("chatPanel.selectAll")}</button>
-					<span class="sp"></span>
-					<Button size="sm" variant="danger" disabled={!assetPicked.size} onclick={removePickedAssets}>{#snippet icon()}<Trash2 />{/snippet}{$_("chatPanel.deleteCountBtn", { values: { count: assetPicked.size } })}</Button>
-				</div>
-			{/if}
-			{#if assets.length}
-				<div class="agrid">
-					{#each sortedAssets as a (a.id)}
-						<button class="tile" class:off={!a.enabled || !inUse(a)} class:picked={assetPicked.has(a.id)} title={a.enabled ? a.key : $_("chatPanel.assetHiddenTitle", { values: { key: a.key } })} onclick={() => (assetPicking ? pickAsset(a) : openAsset(a))} oncontextmenu={(e) => assetMenu(e, a)}>
-							<span class="thumb">
-								<img src={imageSrc(a, true)} alt="" loading="lazy" />
-								{#if !a.enabled}<EyeOff />{/if}
-							</span>
-							<span class="key">{#if a.folder}<small class="ver">{a.folder}</small> {/if}{a.key}</span>
-						</button>
-					{/each}
-				</div>
-			{:else}
-				<p class="none">{$_("chatPanel.noAssetsHint")}</p>
-			{/if}
-			<ContextMenu at={menu} items={menuItems} label={$_("chatPanel.assetMenuAria")} onclose={() => (menu = null)} />
-		</div>
+		<ChatAssetsTab characterId={conv.characterId} {shownPreset} />
 	{:else if panel.tab === "branches"}
 		<BranchTree {conv} {onopen} />
 	{:else if panel.tab === "bookmarks"}
@@ -648,41 +441,7 @@
 				{/each}
 			</ol>
 	{:else if panel.tab === "toc"}
-		<div class="toc-search">
-			<Input bind:value={tocQuery} placeholder={$_("chatPanel.tocSearchPlaceholder")} aria-label={$_("chatPanel.tocSearchAria")}>
-				{#snippet leading()}<Search />{/snippet}
-			</Input>
-			{#if hasChapters}
-				{#if folded.size}
-					<IconButton label={$_("chatPanel.expandAllAria")} size="sm" onclick={() => (folded = new Set())}><ChevronsUpDown /></IconButton>
-				{:else}
-					<IconButton label={$_("chatPanel.collapseAllAria")} size="sm" onclick={() => (folded = new Set(toc.filter((t) => t.kind === "chapter").map((t) => t.id)))}><ChevronsDownUp /></IconButton>
-				{/if}
-			{/if}
-		</div>
-		<ol class="toc" bind:this={tocList}>
-			{#each tocShown as t (t.kind + t.id)}
-				{@const cur = t.kind === "msg" ? t.id === reading : t.id === readingChapter}
-				<li class={t.kind} class:current={cur} aria-current={cur ? "location" : undefined}>
-					{#if t.kind === "chapter"}
-						<button class="fold" aria-label={folded.has(t.id) ? $_("chatPanel.expandChapterAria") : $_("chatPanel.collapseChapterAria")} aria-expanded={!folded.has(t.id)} onclick={() => toggleChapter(t.id)}><ChevronDown class={folded.has(t.id) ? "rot" : ""} /></button>
-						<button class="chapter" onclick={() => onjump(t.id)} oncontextmenu={(e) => tocContext(e, t.id)}>{t.label}</button>
-					{:else}
-						<button onclick={() => onjump(t.id)} oncontextmenu={(e) => tocContext(e, t.id)}><span class="no">#{t.n}</span>{t.label}</button>
-					{/if}
-					{#if t.marks?.length}
-						<ul class="tbm">
-							{#each t.marks as b (b.id)}
-								<li class:dim={!onShownSwipe(b)}><button onclick={() => onjump(t.id, b)} title={$_("chatPanel.jumpToTextTitle")}><Bookmark />{b.text}</button></li>
-							{/each}
-						</ul>
-					{/if}
-				</li>
-			{:else}
-				<li class="none">{tocQuery ? $_("chatPanel.tocNoMatch") : $_("chatPanel.tocEmpty")}</li>
-			{/each}
-		</ol>
-		<ContextMenu at={tocMenuAt} items={tocMenuItems} label={$_("chatPanel.tocMenuAria")} onclose={() => (tocMenuAt = null)} />
+		<ChatTocTab {conv} {session} {chapters} {reading} {onjump} />
 	{:else if panel.tab === "lint"}
 		<div class="panel-body">
 			{#if plugins.on("lint")}
@@ -703,30 +462,38 @@
 		</div>
 	{:else if panel.tab === "memory"}
 		<div class="panel-body">
+			{#if plugins.on("memory_graph")}
+				<MemoryGraphList {conv} focusNodeId={focusedMemoryNodeId} onmutated={() => mgVersion++} onopen={(cid, mid) => onopen(cid, mid)} />
+			{/if}
 			{#if plugins.on("summary")}
+				{#if plugins.on("memory_graph")}<hr />{/if}
 				<SummaryPanel {conv} memo={memoText} />
 			{/if}
 			{#if plugins.on("memory")}
-				<hr />
+				{#if plugins.on("memory_graph") || plugins.on("summary")}<hr />{/if}
 				<section>
 					<h4>{$_("chatPanel.memorySearchHeading")}</h4>
 					<div class="mem-actions"><MemoryIndex conversationId={conv.id} /></div>
 					<MemorySearch conversationId={conv.id} onopen={(h) => onopen(conv.id, h.firstMessageId)} />
 				</section>
 			{/if}
-			{#if !plugins.on("summary") && !plugins.on("memory")}
+			{#if !plugins.on("summary") && !plugins.on("memory") && !plugins.on("memory_graph")}
 				<p class="faint">{$_("chatPanel.memoryDisabledHint")}</p>
 			{/if}
 		</div>
 	{:else if panel.tab === "context"}
 		<div class="panel-body preset-edit">
 			<section>
-				<h4>{$_("chatPanel.contextHeading")}</h4>
-				<ContextMeter {usage} model={activeModel} price={modelPrice} {draftTokens} />
+				<h4 class="h-row">
+					<span>{$_("chatPanel.contextHeading")}</span>
+					<!-- 보낼 프롬프트 미리보기 (5-O-1): 입력칸 글까지 넣어 조립, AI 호출 없음 -->
+					<IconButton size="sm" label={$_("chatPanel.previewPromptAria")} onclick={() => void openPreview()}><FileSearch /></IconButton>
+				</h4>
+				<ContextMeter {usage} model={activeModel} apiFormat={effectiveApi?.formatType ?? null} baseUrl={effectiveApi?.baseUrl ?? null} price={modelPrice} {draftTokens} onopenhit={(id, messageId) => onopen(id, messageId)} onopennode={jumpToMemoryNode} />
 			</section>
 			<section>
 				<h4>{$_("chatPanel.presetHeading")} <span class="faint">{conv.promptPresetId ? $_("chatPanel.presetConvPicked") : $_("chatPanel.presetDefaultPicked")}</span></h4>
-				<Select value={lockable ? (shownPreset ?? DEFAULT) : (conv.promptPresetId ?? DEFAULT)} options={presetOptions} aria-label={$_("chatPanel.presetConvAria")} onchange={(e) => void pickPreset(e.currentTarget.value)} />
+				<Select value={shownPreset ?? DEFAULT} options={presetOptions} aria-label={$_("chatPanel.presetConvAria")} onchange={(e) => void pickPreset(e.currentTarget.value)} />
 			</section>
 			<PresetInline presetId={activePresetId} onsaved={loadUsage} model={conv.model || effectiveApi?.model || null} />
 		</div>
@@ -734,42 +501,27 @@
 		<div class="panel-body">
 			<section>
 				<h4>{$_("chatPanel.thisConvHeading")}</h4>
-				{#if lockable}
-					<div class="row">
-						<span>API</span>
-						<div class="with-btn">
-							<Select value={effectiveApi?.id ?? DEFAULT} options={effectiveApi ? apiOptions.slice(1) : apiOptions} aria-label={$_("chatPanel.apiConvAria")} onchange={(e) => pickApi(e.currentTarget.value)} />
-							<IconButton label={$_("chatPanel.openApiSettingsAria")} size="sm" onclick={() => nav.go({ page: "settings", tab: "api" })}><Plus /></IconButton>
-							<OptionLock locked={lockedApi} from={$_("chatPanel.fromGlobal")} disabled={!lockedApi && !effectiveApi} onclick={toggleApi} />
-						</div>
+				<div class="row">
+					<span>API</span>
+					<div class="with-btn">
+						<Select value={effectiveApi?.id ?? DEFAULT} options={effectiveApi ? apiOptions.slice(1) : apiOptions} aria-label={$_("chatPanel.apiConvAria")} onchange={(e) => pickApi(e.currentTarget.value)} />
+						<IconButton label={$_("chatPanel.openApiSettingsAria")} size="sm" onclick={() => nav.go({ page: "settings", tab: "api" })}><Plus /></IconButton>
+						<OptionLock locked={lockedApi} from={$_("chatPanel.fromGlobal")} disabled={!lockedApi && !effectiveApi} onclick={toggleApi} />
 					</div>
-				{:else}
-					<div class="row">
-						<span>API</span>
-						<div class="with-btn">
-							<Select value={conv.apiProfileId ?? DEFAULT} options={apiOptions} onchange={(e) => setOption({ apiProfileId: e.currentTarget.value })} />
-							<IconButton label={$_("chatPanel.openApiSettingsAria")} size="sm" onclick={() => nav.go({ page: "settings", tab: "api" })}><Plus /></IconButton>
-						</div>
-					</div>
-				{/if}
+				</div>
 				<div class="row">
 					<span>{$_("chatPanel.modelLabel")}</span>
 					<div class="with-btn">
-						<ModelPicker profile={effectiveApi} value={lockable ? shownModel : conv.model} onchange={pickModel} {effort} oneffort={pickEffort} label={$_("chatPanel.modelConvAria")} />
-						{#if lockable}<OptionLock locked={lockedModel} from={$_("chatPanel.fromGlobal")} disabled={!lockedModel && !shownModel} onclick={toggleModel} />{/if}
+						<ModelPicker profile={effectiveApi} value={shownModel} onchange={pickModel} {effort} oneffort={pickEffort} label={$_("chatPanel.modelConvAria")} />
+						<OptionLock locked={lockedModel} from={$_("chatPanel.fromGlobal")} disabled={!lockedModel && !shownModel} onclick={toggleModel} />
 					</div>
 				</div>
 				<div class="row">
 					<span>{$_("chatPanel.presetHeading")}</span>
 					<div class="with-btn">
-						{#if lockable}
-							<Select value={shownPreset ?? DEFAULT} options={shownPreset ? presetOptions.slice(1) : presetOptions} aria-label={$_("chatPanel.presetHeading")} onchange={(e) => void pickPreset(e.currentTarget.value)} />
-							<IconButton label={`${$_("chatPanel.quickEditPresetAria")}${usage?.presetName ? ` (${usage.presetName})` : ""}`} size="sm" onclick={() => (panel.tab = "context")}><Pencil /></IconButton>
-							<OptionLock locked={lockedPreset} from={presetFrom} disabled={!lockedPreset && !shownPreset} onclick={togglePreset} />
-						{:else}
-							<Select value={conv.promptPresetId ?? DEFAULT} options={presetOptions} aria-label={$_("chatPanel.presetHeading")} onchange={(e) => setOption({ promptPresetId: e.currentTarget.value })} />
-							<IconButton label={`${$_("chatPanel.quickEditPresetAria")}${usage?.presetName ? ` (${usage.presetName})` : ""}`} size="sm" onclick={() => (panel.tab = "context")}><Pencil /></IconButton>
-						{/if}
+						<Select value={shownPreset ?? DEFAULT} options={shownPreset ? presetOptions.slice(1) : presetOptions} aria-label={$_("chatPanel.presetHeading")} onchange={(e) => void pickPreset(e.currentTarget.value)} />
+						<IconButton label={`${$_("chatPanel.quickEditPresetAria")}${usage?.presetName ? ` (${usage.presetName})` : ""}`} size="sm" onclick={() => (panel.tab = "context")}><Pencil /></IconButton>
+						<OptionLock locked={lockedPreset} from={presetFrom} disabled={!lockedPreset && !shownPreset} onclick={togglePreset} />
 					</div>
 				</div>
 				<div class="row">
@@ -781,10 +533,11 @@
 						<div class="with-btn">
 							<ProfilePicker label={$_("chatPanel.changePersonaAria")} options={personaOptions} value={persona?.id} onchange={(id) => void pickPersona(id)} onmanage={() => nav.go({ page: "persona" })} manageLabel={$_("chatPanel.managePersonaLabel")} />
 							<IconButton label={$_("chatPanel.managePersonaLabel")} size="sm" onclick={() => nav.go({ page: "persona" })}><UserCog /></IconButton>
-							{#if lockable}<OptionLock locked={lockedPersona} from={personaFrom} onclick={togglePersona} />{/if}
+							<OptionLock locked={lockedPersona} from={personaFrom} onclick={togglePersona} />
 						</div>
 					{/if}
 				</div>
+				{#if plugins.on("phone") && conv.mode !== "phone"}<PhoneLinkRow {conv} />{/if}
 			</section>
 			<hr />
 			<section>
@@ -844,6 +597,8 @@
 			</section>
 		</div>
 	{/if}
+
+<SentPromptDialog prompt={previewPrompt} preview onclose={() => (previewPrompt = null)} />
 
 <style>
 	.wi {
@@ -933,32 +688,6 @@
 		align-items: center;
 		gap: var(--space-2);
 		font-size: var(--text-sm);
-	}
-	.persona {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		font-size: var(--text-sm);
-	}
-	.atools {
-		display: flex;
-		align-items: center;
-		gap: 2px;
-		margin-bottom: calc(var(--space-2) * -1);
-	}
-	.abusy {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		margin: 0;
-		padding: var(--space-2) var(--space-3);
-		border-radius: var(--radius-md);
-		background: var(--accent-soft);
-		font-size: var(--text-sm);
-	}
-	.atools span {
-		margin-right: auto;
-		font-size: var(--text-xs);
 	}
 	.rx-group {
 		border: 1px solid var(--border);
@@ -1053,193 +782,9 @@
 		width: 14px;
 		height: 14px;
 	}
-	.apick {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
-	.apick .sp {
-		flex: 1;
-	}
-	.apick .link {
-		padding: 0;
-		border: none;
-		background: none;
-		color: var(--accent-text);
-		font: inherit;
-		font-size: var(--text-xs);
-		cursor: pointer;
-	}
-	.tile.picked {
-		outline: 2px solid var(--accent);
-		outline-offset: -2px;
-	}
-	.agrid {
-		display: grid;
-		grid-template-columns: repeat(3, 1fr);
-		gap: var(--space-2);
-	}
-	.tile {
-		display: flex;
-		flex-direction: column;
-		padding: 0;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
-		background: var(--surface);
-		overflow: hidden;
-		cursor: zoom-in;
-	}
-	.tile:hover {
-		border-color: var(--border-strong);
-	}
-	.thumb {
-		position: relative;
-		display: grid;
-		place-items: center;
-		aspect-ratio: 1;
-		background: linear-gradient(135deg, var(--accent-soft-hover), var(--bg-sunken));
-		color: var(--text-muted);
-	}
-	.thumb img {
-		position: absolute;
-		inset: 0;
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-	}
-	.thumb :global(svg) {
-		position: relative;
-	}
-	.tile.off .thumb img {
-		opacity: 0.4;
-		filter: grayscale(1);
-	}
-	.key {
-		padding: 3px 6px;
-		font-size: 11px;
-		font-family: var(--font-mono);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		text-align: left;
-	}
-	.tile.off .key {
-		color: var(--text-faint);
-	}
-	.toc-search {
-		padding: var(--space-3) var(--space-3) var(--space-2);
-	}
-	.toc {
-		list-style: none;
-		margin: 0;
-		padding: 0 var(--space-2) var(--space-4);
-		overflow: auto;
-	}
-
-	.toc li {
-		overflow: hidden;
-	}
-	/* 메시지 아래에 붙는 북마크 */
-	.tbm {
-		list-style: none;
-		margin: 0 0 var(--space-1);
-		padding: 0 0 0 calc(var(--space-2) + 30px + var(--space-2));
-	}
-	.toc .tbm button {
-		display: block;
-		padding: 2px var(--space-2);
-		border-left: 2px solid var(--warning);
-		border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
-		font-size: var(--text-xs);
-		white-space: normal;
-		display: -webkit-box;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
-		-webkit-box-orient: vertical;
-	}
-	.tbm :global(svg) {
-		display: inline;
-		width: 11px;
-		height: 11px;
-		margin-right: 4px;
-		vertical-align: -1px;
-		color: var(--warning);
-	}
 	/* 지금 보는 스와이프의 북마크가 아님 */
 	.dim {
 		opacity: 0.45;
-	}
-	
-	.toc button {
-		display: flex;
-		gap: var(--space-2);
-		width: 100%;
-		padding: 6px var(--space-2);
-		border: none;
-		border-radius: var(--radius-xs);
-		background: transparent;
-		text-align: left;
-		font-size: var(--text-sm);
-		color: var(--text-muted);
-		cursor: pointer;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.toc button:hover {
-		background: var(--surface-hover);
-		color: var(--text);
-	}
-	/* 읽기 화면에서 지금 읽는 메시지·챕터 (5-E-6-1) */
-	.toc li.current > .chapter,
-	.toc li.current > :global(.chapter) {
-		color: var(--accent-text);
-	}
-	.toc li.current > button:not(.fold, .chapter),
-	.toc li.current > :global(button:not(.fold, .chapter)) {
-		color: var(--accent-text);
-		background: var(--accent-soft);
-	}
-	.toc .chapter {
-		display: flex;
-		align-items: center;
-	}
-	.toc .chapter .fold {
-		flex: 0 0 auto;
-		width: 24px;
-		height: 24px;
-		padding: 0;
-		display: grid;
-		place-items: center;
-	}
-	.toc .fold :global(svg) {
-		width: 14px;
-		height: 14px;
-		transition: transform var(--duration-fast) var(--ease);
-	}
-	.toc .fold :global(.rot) {
-		transform: rotate(-90deg);
-	}
-	.fold-all {
-		margin-top: 6px;
-		padding: 2px 6px;
-		border: none;
-		background: none;
-		color: var(--text-muted);
-		font: inherit;
-		font-size: var(--text-xs);
-		cursor: pointer;
-	}
-	.toc .chapter button {
-		font-weight: 700;
-		color: var(--text);
-		margin-top: var(--space-2);
-	}
-	.toc .no {
-		width: 30px;
-		flex: none;
-		color: var(--text-faint);
-		font-variant-numeric: tabular-nums;
 	}
 	.none {
 		padding: var(--space-4);
@@ -1297,11 +842,9 @@
 		padding: 0;
 		text-align: left;
 	}
-	.ver {
-		padding: 0 4px;
-		border-radius: var(--radius-sm);
-		background: var(--surface-2);
-		color: var(--text-muted);
-		font-size: 0.85em;
+	.h-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
 	}
 </style>

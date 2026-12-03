@@ -13,4 +13,13 @@
 	<Group title={$_("settings.gameSec.sceneRules")}>
 		<PromptSlotEditor key="sceneRules" desc={$_("settings.gameSec.sceneRulesDesc")} />
 	</Group>
+	<Group title={$_("settings.gameSec.giveItemRule")}>
+		<PromptSlotEditor key="giveItemRule" desc={$_("settings.gameSec.giveItemRuleDesc")} />
+	</Group>
+	<Group title={$_("settings.gameSec.storyPlanRules")}>
+		<PromptSlotEditor key="storyPlanRules" desc={$_("settings.gameSec.storyPlanRulesDesc")} />
+	</Group>
+	<Group title={$_("settings.gameSec.npcGuideRule")}>
+		<PromptSlotEditor key="npcGuideRule" desc={$_("settings.gameSec.npcGuideRuleDesc")} />
+	</Group>
 </Section>

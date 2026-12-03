@@ -42,8 +42,8 @@
 			.catch(() => {});
 	});
 	const presetOptions = $derived<ProfileOption[]>([
-		{ id: "", name: $_("extraTools.imgPresetSetting"), description: $_("extraTools.imgPresetSettingDesc") },
-		...presetImages.map((i) => ({ id: i.path, name: i.name || i.prompt.slice(0, 30) || $_("extraTools.imgFallback"), avatar: i.path, description: presetSummary(presetFromMeta(i.meta)) || $_("extraTools.imgNoGenInfo") })),
+		{ id: "", name: $_("extraTools.imgPresetSetting"), display: null, description: $_("extraTools.imgPresetSettingDesc") },
+		...presetImages.map((i) => ({ id: i.path, name: i.name || i.prompt.slice(0, 30) || $_("extraTools.imgFallback"), display: null, avatar: i.path, description: presetSummary(presetFromMeta(i.meta)) || $_("extraTools.imgNoGenInfo") })),
 	]);
 	function pickPresetImage(id: string) {
 		presetPick = id || null;

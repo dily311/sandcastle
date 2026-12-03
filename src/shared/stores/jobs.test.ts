@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const show = vi.fn();
 vi.mock("./toast.svelte", () => ({ toasts: { show: (...a: unknown[]) => show(...a) } }));
+vi.mock("$app/syncProgress.svelte", () => ({
+	updateJobProgress: vi.fn(),
+	finishJobProgress: vi.fn(),
+}));
 
 const { jobs, SKIPPED } = await import("./jobs.svelte");
 

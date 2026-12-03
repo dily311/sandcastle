@@ -9,12 +9,14 @@
 	import { gameStore } from "../runtime/gameStore.svelte";
 	import { runtimeStore } from "../runtime/runtimeStore.svelte";
 	import type { RelationshipDetail } from "../types";
-	import { formatGameTime } from "./vn/playUtils";
+	import { formatGameTime } from "./playUtils";
 	import GameSessionTabs from "./GameSessionTabs.svelte";
 	import GameWorldTabs from "./GameWorldTabs.svelte";
-	import VnThemePanel from "./vn/VnThemePanel.svelte";
+	import type { PlayScreen } from "./screens";
 
-	let { gameId, sessionId }: { gameId: string; sessionId: string } = $props();
+	// 화면 전용 탭(예: 비주얼노벨 테마)은 화면 레지스트리가 주고, 열 때만 불러온다 (4-B-2)
+	let { gameId, sessionId, screen }: { gameId: string; sessionId: string; screen: PlayScreen } = $props();
+	const screenTab = $derived(screen.panelTabs.find((t) => t.id === panel.tab));
 	const shared = new Set(["settings", "context", "branches"]);
 
 	const view = $derived(gameStore.view);
@@ -46,8 +48,8 @@
 	const pct = (n: number | undefined) => `${Math.max(0, Math.min(100, Math.abs(n ?? 0)))}%`;
 </script>
 
-{#if panel.tab === "theme"}
-	<VnThemePanel />
+{#if screenTab}
+	{#await screenTab.load() then mod}<mod.default />{/await}
 {:else if shared.has(panel.tab)}
 	<GameSessionTabs {gameId} {sessionId} />
 {:else if panel.tab === "actions" || panel.tab === "map"}

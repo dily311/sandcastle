@@ -201,6 +201,7 @@ struct Acc {
     calls: usize,
     reason: Option<String>,
     usage: Option<(u64, u64)>,
+    cached_tokens: Option<u64>,
 }
 
 /// 서명도 생각 표시도 없는 순수 글 파트인가 (인접한 것끼리 합쳐도 되는)
@@ -245,6 +246,9 @@ fn absorb(json: &Value, acc: &mut Acc, on_delta: &mut OnDelta<'_>) {
     if let Some(u) = gemini_usage(&json["usageMetadata"]) {
         acc.usage = Some(u);
     }
+    if let Some(c) = json["usageMetadata"]["cachedContentTokenCount"].as_u64() {
+        acc.cached_tokens = Some(c);
+    }
 }
 
 fn finish(acc: Acc) -> Result<Generation> {
@@ -271,6 +275,7 @@ fn finish(acc: Acc) -> Result<Generation> {
         content: acc.content,
         finish_reason: acc.reason,
         usage: acc.usage,
+        cached_tokens: acc.cached_tokens,
         stop,
         state: has_calls.then(|| ProviderState {
             provider: STATE_KEY.into(),

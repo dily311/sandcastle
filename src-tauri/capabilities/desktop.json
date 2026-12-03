@@ -7,7 +7,9 @@
   ],
   "windows": [
     "main",
-    "widget"
+    "widget",
+    "messenger",
+    "chat-*"
   ],
   "permissions": [
     "core:default",
@@ -26,10 +28,6 @@
     "store:default",
     "dialog:default",
     "fs:default",
-    "global-shortcut:default",
-    "window-state:default",
-    "clipboard-manager:default",
-    "clipboard-manager:allow-write-text",
-    "background-service:default"
+    "window-state:default"
   ]
 }

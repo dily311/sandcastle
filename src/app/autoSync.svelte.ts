@@ -14,14 +14,21 @@ const t = (k: string, values?: Record<string, string | number>) => get(_)(k, val
 
 const FIRST_DELAY_MS = 20_000;
 const phone = () => !layout.desktop && hasNativeDrive();
-let timer: ReturnType<typeof setTimeout> | null = null;
-let key = "";
+
+/** 자동 동기화 명시적 상태 머신 (세대 epoch로 설정 변경·중단 중 중복 타이머 루프 생성을 원천 차단) */
+type AutoSyncState =
+	| { status: "stopped" }
+	| { status: "waiting"; key: string; intervalMs: number; timer: ReturnType<typeof setTimeout>; epoch: number }
+	| { status: "syncing"; key: string; intervalMs: number; epoch: number };
+
+let state: AutoSyncState = { status: "stopped" };
+let epoch = 0;
 let consentDeclinedInSession = false;
 
 function stop() {
-	if (timer) clearTimeout(timer);
-	timer = null;
-	key = "";
+	epoch++;
+	if (state.status === "waiting") clearTimeout(state.timer);
+	state = { status: "stopped" };
 }
 
 async function runOnce() {
@@ -50,11 +57,15 @@ async function runOnce() {
 	}
 }
 
-function schedule(delay: number, intervalMs: number) {
-	timer = setTimeout(async () => {
+function schedule(key: string, delay: number, intervalMs: number, myEpoch: number) {
+	const timer = setTimeout(async () => {
+		if (epoch !== myEpoch) return;
+		state = { status: "syncing", key, intervalMs, epoch: myEpoch };
 		await runOnce();
-		if (timer) schedule(intervalMs, intervalMs);
+		if (epoch !== myEpoch) return;
+		schedule(key, intervalMs, intervalMs, myEpoch);
 	}, delay);
+	state = { status: "waiting", key, intervalMs, timer, epoch: myEpoch };
 }
 
 /** AppShell이 한 번 부른다. 꺼져 있으면 설정도 읽지 않는다 */
@@ -70,10 +81,10 @@ export function watchAutoSync() {
 			if (!s?.auto || (s.target !== "drive" && (phone() || !s.folder))) return stop();
 			const minutes = Math.max(5, s.intervalMinutes || 30);
 			const next = `${s.target}|${s.folder}|${minutes}`;
-			if (next === key) return;
+			if (state.status !== "stopped" && state.key === next) return;
 			stop();
-			key = next;
-			schedule(FIRST_DELAY_MS, minutes * 60_000);
+			const myEpoch = ++epoch;
+			schedule(next, FIRST_DELAY_MS, minutes * 60_000, myEpoch);
 		});
 	});
 }

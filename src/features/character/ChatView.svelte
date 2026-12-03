@@ -9,8 +9,11 @@
 	import QuickReplyBar from "$features/slash/QuickReplyBar.svelte";
 	import { slashRuns } from "$features/slash/running.svelte";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
-	import { tick, untrack } from "svelte";
-	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable } from "@lucide/svelte";
+	import { onDestroy, tick, untrack } from "svelte";
+	import { silentSend } from "$app/silentSend.svelte";
+	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable, Smartphone, ArrowRightLeft, CalendarClock } from "@lucide/svelte";
+	import MoveConvDialog from "./MoveConvDialog.svelte";
+	import { switchSides, takeFirstReply } from "$features/phone/switch.svelte";
 	import { bookmarks, bookmarksOf, type ChatBookmark } from "./bookmarks";
 	import { findTextRange } from "./highlight";
 	import { childrenOf, pathOf } from "./branches";
@@ -20,7 +23,7 @@
 	import { statusView } from "$features/status/statusView.svelte";
 	import StatusFloat from "$features/status/StatusFloat.svelte";
 	import StatusTop from "$features/status/StatusTop.svelte";
-	import { fade, fly } from "svelte/transition";
+	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
 	import { drops, extOf, isImage, storeFile } from "$app/drop.svelte";
 	import { Button, type MenuItem } from "$shared/ui";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
@@ -49,13 +52,13 @@
 	import { chatImport } from "./chatImport.svelte";
 	import { cgVariants, pickVariants } from "./cgVariants";
 	import { viewed } from "./viewed.svelte";
-	import { library } from "./library.svelte";
+	import { library, type Conversation } from "./library.svelte";
 	import { ChatSession, metaOf, type Message } from "./session.svelte";
 	import { call, commands } from "$/shared/ipc/client";
 	import { convActions } from "./actions";
 	import { nav } from "$/app/nav.svelte";
 
-	let { charId, convId, onopen }: { charId: string; convId: string; onopen: (id: string) => void } = $props();
+	let { charId, convId, msgId, onopen }: { charId: string; convId: string; /** 열면 이 메시지로 (찾기 결과) */ msgId?: string; onopen: (id: string) => void } = $props();
 
 	const conv = $derived(library.conversation(convId));
 	// "최근 본" 정렬용: 대화를 열 때마다 (이 기기에만)
@@ -75,11 +78,13 @@
 			const own: string[] = [];
 			const preset = character?.defaultPromptPresetId;
 			if (preset && !conv.promptPresetId && preset !== appSetting.value?.selectedPreset) own.push($_("chatView.ownPreset", { values: { name: library.presets.find((p) => p.id === preset)?.name ?? "?" } }));
-			const persona = character?.defaultPersonaId;
-			if (persona && !conv.personaId && persona !== library.defaultPersonaId) own.push($_("chatView.ownPersona", { values: { name: library.persona(persona)?.name ?? "?" } }));
 			if (own.length) toasts.info($_("chatView.ownSwitchedToast", { values: { char: character?.name ?? "", items: own.join(" · ") } }));
 		});
 	});
+
+	// 다른 대화의 메시지로 갈 때(분기·찾기 결과, 3-C-4-1): 정해 둔 시간 뒤가 아니라 그 대화를 다 읽은 뒤,
+	// 맨 아래로 내리는 대신 그 메시지로 간다. 다 읽었는데 메시지가 없으면(지워졌거나 최근 2000개 밖) 맨 아래
+	let pendingJump: { conv: string; msg: string } | null = null;
 
 	// 대화가 바뀌면 새 세션
 	let session = $state<ChatSession | null>(null);
@@ -90,7 +95,14 @@
 		void s.load().then(() => {
 			// 불러온 뒤에는 시작을 고정 (새 메시지가 와도 위쪽이 사라지지 않게)
 			shownFrom = Math.max(0, s.messages.length - PAGE);
-			void scrollToEnd(true);
+			const p = pendingJump;
+			pendingJump = null;
+			if (p && p.conv === s.convId && s.messages.some((m) => m.id === p.msg)) {
+				stick = false;
+				void tick().then(() => jumpTo(p.msg));
+			} else void scrollToEnd(true);
+			// AI 제안으로 넘어왔으면 캐릭터가 먼저 한 번 (5-M-6-4)
+			if (takeFirstReply(s.convId)) void s.send("");
 		});
 	});
 
@@ -133,12 +145,14 @@
 			{ id: "context", label: $_("chatView.tabContext"), icon: Gauge },
 			{ id: "toc", label: $_("chatView.tabToc"), icon: ListTree },
 			{ id: "bookmarks", label: $_("chatView.tabBookmarks"), icon: Bookmark },
-			...(plugins.on("summary") || plugins.on("memory") ? [{ id: "memory", label: $_("chatView.tabMemory"), icon: Database }] : []),
+			...(plugins.on("summary") || plugins.on("memory") || plugins.on("memory_graph") ? [{ id: "memory", label: $_("chatView.tabMemory"), icon: Database }] : []),
 			...(plugins.on("lint") ? [{ id: "lint", label: $_("chatView.tabLint"), icon: SpellCheck }] : []),
 			{ id: "branches", label: $_("chatView.tabBranches"), icon: GitBranch },
 			{ id: "assets", label: $_("chatView.tabAssets"), icon: Images },
 			...(plugins.on("slash") ? [{ id: "quickreply", label: $_("chatView.tabQuickReply"), icon: Zap }] : []),
 			...(plugins.on("status") ? [{ id: "status", label: $_("chatView.tabStatus"), icon: Variable }] : []),
+			// 일과 (5-O-6-1, ADR-041 ⑥): 스케줄 기능이 켜졌을 때 그 대화 캐릭터의 일과
+			...(plugins.on("schedule") ? [{ id: "schedule", label: $_("chatView.tabSchedule"), icon: CalendarClock }] : []),
 			{ id: "theme", label: $_("chatView.tabTheme"), icon: Palette },
 		]),
 	);
@@ -228,8 +242,14 @@
 		const path = ownerOf(m)?.avatar;
 		return path ? fileSrc(path) : null;
 	}
-	// 키 → 그림들. "같은 키 묶기"(5-E-25)를 켜면 smile-1·smile-2도 smile로 찾고, 메시지마다 하나를 고른다
-	const imageVariants = $derived(cgVariants(library.imagesInUse(charId).map((i) => ({ key: i.key, src: imageSrc(i) ?? null })), !!appSetting.value?.cgGroupVariants));
+	// 키 → 그림들. 선택된 에셋 버전을 우선 쓰고, 없는 키워드는 기본("") 폴더 에셋으로 폴백한다
+	const imageVariants = $derived(
+		cgVariants(
+			(library.images[charId] ?? []).map((i) => ({ key: i.key, src: imageSrc(i) ?? null, folder: i.folder })),
+			!!appSetting.value?.cgGroupVariants,
+			library.assetVersion[charId] ?? null,
+		),
+	);
 	const images = $derived(pickVariants(imageVariants, "live"));
 
 	// 챕터 번호
@@ -332,6 +352,55 @@
 		for (const p of items) URL.revokeObjectURL(p.url);
 	}
 
+	/** 몰래 보내기 (5-L-3): 응답 없이 내 말로 저장만. 다음 응답 때 기록에 들어감 (요금 없음) */
+	async function sendSilent() {
+		if (!session || session.busy || sending) return;
+		const text = draft.trim();
+		const items = pending;
+		if (!text && !items.length) return;
+		const conv = library.conversation(convId);
+		if (!conv) return;
+		sending = true;
+		let paths: string[];
+		try {
+			paths = await Promise.all(items.map((p) => storeFile(p.file, true)));
+		} catch {
+			sending = false;
+			return;
+		}
+		const persona = library.persona(library.convPersonaId(conv));
+		try {
+			const saved = await call(
+				commands.appendMessage({
+					conversationId: convId,
+					seq: (session.last?.seq ?? 0) + 1,
+					role: "user",
+					name: persona?.name ?? null,
+					content: text,
+					characterId: null,
+					meta: {
+						sender: { type: "user", name: persona?.name ?? null, id: persona?.id ?? null, kind: "persona" },
+						silent: true,
+						...(paths.length ? { attachments: paths } : {}),
+					},
+				}),
+				{ source: "chat" },
+			);
+			draft = "";
+			pending = [];
+			stick = true;
+			session.messages = [...session.messages, saved];
+			await library.refresh(convId);
+			toasts.success($_("chatView.silentSaved"));
+		} finally {
+			sending = false;
+			for (const p of items) URL.revokeObjectURL(p.url);
+		}
+	}
+	const sendSilentRef = () => void sendSilent();
+	const unregisterSilent = silentSend.register(sendSilentRef);
+	onDestroy(unregisterSilent);
+
 	let readerEl: HTMLElement | undefined = $state();
 	// 파일을 끌어다 놓으면: 이미지는 첨부, .jsonl은 이 캐릭터의 대화로 가져오기
 	$effect(() =>
@@ -420,8 +489,15 @@
 	function openAt(id: string, messageId?: string) {
 		if (id === convId) return messageId && jumpTo(messageId);
 		onopen(id);
-		if (messageId) setTimeout(() => jumpTo(messageId), 400);
+		if (messageId) pendingJump = { conv: id, msg: messageId };
 	}
+	// 주소로 받은 메시지 (설정 > 메모리의 찾기 결과 등): 이미 읽은 대화면 바로, 아니면 다 읽은 뒤에
+	$effect(() => {
+		if (!msgId) return;
+		const s = untrack(() => session);
+		if (s && s.convId === convId && !s.loading) void jumpTo(msgId);
+		else pendingJump = { conv: convId, msg: msgId };
+	});
 	// 분기 경로: 맨 위 조상 › … › 지금. 갈래가 있으면 그 수도
 	const path = $derived(conv ? pathOf(conv) : []);
 	const kids = $derived(conv ? childrenOf(conv.id).length : 0);
@@ -500,9 +576,41 @@
 		if (!c) return [];
 		const parent = (c.meta as { branch?: { parentId: string } } | null)?.branch?.parentId;
 		const folders = library.foldersOf(charId ?? "");
+		const navChildren: MenuItem[] = [
+			{ label: $_("nav.character"), icon: Users, onselect: () => nav.go({ page: "character" }) },
+			...(charId
+				? [
+						{
+							label: character?.name ?? $_("chatView.goCharPage"),
+							icon: UserRound,
+							onselect: () => nav.go({ page: "character", charId: charId ?? undefined }),
+						},
+					]
+				: []),
+			...(parent && library.conversation(parent)
+				? [{ label: $_("chatView.goParentMenu"), icon: CornerUpLeft, separator: true, onselect: () => nav.go({ page: "character", charId, convId: parent }) }]
+				: []),
+		];
 		return [
-			...(charId ? [{ label: $_("chatView.goCharPage"), icon: UserRound, onselect: () => nav.go({ page: "character", charId: charId ?? undefined }) }] : []),
-			{ label: $_("chatView.renameMenu"), icon: Pencil, separator: !!charId, onselect: startRename },
+			{ label: $_("chatView.navigateMenu"), icon: CornerUpLeft, children: navChildren },
+			...(charId
+				? [
+						{
+							label: $_("chatView.newConvMenu"),
+							icon: Plus,
+							separator: true,
+							onselect: async () => {
+								const created = await library.createConversation(charId);
+								onopen(created.id);
+							},
+						},
+					]
+				: []),
+			// 폰으로 이어 가기 (5-M-6-2): 이어진 폰 대화로, 그사이 일을 요약해 건넴
+			...(plugins.on("phone") ? [{ label: $_("phoneSwitch.toPhone"), icon: Smartphone, separator: true, onselect: () => void switchSides(c) }] : []),
+			{ label: $_("chatView.renameMenu"), icon: Pencil, separator: true, onselect: startRename },
+			// 다른 캐릭터로 옮기기 (5-O-3)
+			...(c.mode !== "phone" ? [{ label: $_("chatExtra.moveConv.menu"), icon: ArrowRightLeft, onselect: () => (moving = c) }] : []),
 			{ label: c.pinned ? $_("chatView.unpinMenu") : $_("chatView.pinMenu"), icon: c.pinned ? PinOff : Pin, onselect: () => library.togglePin(convId) },
 			{
 				label: $_("chatView.forkMenu"),
@@ -525,9 +633,6 @@
 					toasts.success($_("chatView.branchCreatedToast"));
 				},
 			},
-			...(parent && library.conversation(parent)
-				? [{ label: $_("chatView.goParentMenu"), icon: CornerUpLeft, onselect: () => nav.go({ page: "character", charId, convId: parent }) }]
-				: []),
 			...folders.map((f, i) => ({
 				label: $_("chatView.moveFolderMenu", { values: { name: f.name } }),
 				icon: Folder,
@@ -538,9 +643,11 @@
 			...(c.folderId ? [{ label: $_("chatView.removeFolderMenu"), icon: FolderMinus, onselect: () => library.move(convId, null) }] : []),
 			{ label: $_("chatView.exportMenu"), icon: Download, separator: true, onselect: () => convActions.exportMenu(c) },
 			{ label: $_("common.delete"), icon: Trash2, danger: true, onselect: () => convActions.remove(c) },
+		];
+	});
 
-		]
-	})
+	/** 다른 캐릭터로 옮기는 중인 대화 (5-O-3) */
+	let moving = $state<Conversation | null>(null);
 
 	function openMenu(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -552,7 +659,7 @@
 		const cur = conv.title ?? "";
 		const t = await promptText({ title: $_("chatView.renameConvTitle"), input: { value: cur, placeholder: $_("chatView.renameConvPlaceholder") }, confirmLabel: $_("chatView.renameConfirm") });
 		if (t === null || t === undefined) return;
-		if (draft.trim() && draft.trim() !== conv.title) await library.rename(conv.id, draft);
+		if (t.trim() && t.trim() !== conv.title) await library.rename(conv.id, t);
 	}
 </script>
 
@@ -571,29 +678,6 @@
 		<header class="bar" class:listing={listShown}>
 			<div class="left">
 				<IconButton label={listShown ? $_("chatView.closeListAria") : $_("chatView.openListAria")} size="sm" active={listShown} onclick={toggleList}><Scroll /></IconButton>
-				<!-- <div class="branch-nav">
-					{#if path.length > 1}
-						<nav class="bpath" aria-label={$_("uiPolish.branchPathAria")}>
-							<GitBranch />
-							{#each path.slice(0, -1) as step, i (step.conv?.id ?? `gone-${i}`)}
-								{#if step.conv}
-									<button onclick={() => openAt(step.conv!.id, step.branchAt?.messageId)} title="'{step.conv.title}'로 (#{step.branchAt?.seq}에서 갈라짐)">
-										{step.conv.title}<span>#{step.branchAt?.seq}</span>
-									</button>
-								{:else}
-									<span class="gone" title="원래 대화는 지워졌음">지운 대화<span>#{step.branchAt?.seq}</span></span>
-								{/if}
-								<ChevronRight />
-							{/each}
-							<b>지금</b>
-						</nav>
-					{/if}
-					{#if kids}
-						<button class="branch" onclick={() => { panel.tab = "branches"; if (!panel.open) panel.toggle(); }} title="이 대화에서 갈라진 대화 보기">
-							<GitBranch />갈래 {kids}개
-						</button>
-					{/if}
-				</div> -->
 			</div>
 			<div>
 				<IconButton label={$_("chatView.readModeAria")} size="sm" onclick={toReadMode}><BookOpen /></IconButton>
@@ -694,7 +778,7 @@
 				{#if session && plugins.on("ghostwrite")}
 					<Ghostwrite convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
 				{/if}
-				<Textarea class="sc-input" bind:value={draft} rows={1} autosize maxRows={8} placeholder={!layout.desktop ? $_("chatView.inputPlaceholderMobile") : appSetting.sendOnEnter ? $_("chatView.inputPlaceholderEnter") : $_("chatView.inputPlaceholderCtrlEnter")} aria-label={$_("chatView.inputAria")} readonly={!!session && ghost.isRunning(session.convId)} {onkeydown} {onpaste} />
+				<Textarea class="sc-input" bind:value={draft} rows={1} autosize maxRows={8} placeholder={!layout.desktop ? $_("chatView.inputPlaceholderMobile") : appSetting.sendOnEnter ? $_("chatView.inputPlaceholderEnter") : $_("chatView.inputPlaceholderCtrlEnter")} aria-label={$_("chatView.inputAria")} readonly={!!session && ghost.isRunning(session.convId)} {onkeydown} {onpaste} onfocus={() => silentSend.register(sendSilentRef)} />
 				{#if session && (session.busy || slashRuns.isRunning(session.convId))}
 					<!-- 스크립트가 돌면 스크립트째 멈춤 (5-E-20-6-8), 아니면 응답만 -->
 					<IconButton label={slashRuns.isRunning(session.convId) ? $_("chatView.stopScriptAria") : $_("chatView.stopGenAria")} variant="solid" onclick={() => (session && slashRuns.isRunning(session.convId) ? slashRuns.stop(session.convId, session) : session?.cancel())}><Square /></IconButton>
@@ -748,6 +832,7 @@
 
 <TextCardDialog {card} {charId} {convId} onclose={() => (card = null)} />
 
+<MoveConvDialog bind:conv={moving} />
 <SentPromptDialog {prompt} messageIndex={prompt ? (session?.messages.indexOf(prompt.msg) ?? 0) : 0} onclose={() => (prompt = null)} />
 
 <style>
@@ -790,126 +875,32 @@
 		position: relative;
 	}
 	.bar {
-		position: absolute;
-		z-index: var(--z-above);
+		flex: none;
 		display: flex;
+		align-items: center;
 		justify-content: space-between;
-		padding: var(--space-2) var(--space-3) 0;
-		width: 100%;
-		pointer-events: none;
+		gap: var(--space-2);
+		padding: var(--space-1) var(--space-3);
+		border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
+		background: color-mix(in oklab, var(--surface) 92%, transparent);
 	}
-	/* 대화 목록 버튼은 마우스를 올리거나 키보드로 갔을 때만 보임 */
 	.bar :global(.icon-btn) {
-		pointer-events: auto;
-		opacity: 0;
+		opacity: 0.72;
 		transition: opacity var(--duration-fast) var(--ease);
-		background: color-mix(in oklab, var(--surface) 88%, transparent);
-		backdrop-filter: blur(6px);
 	}
 	.bar:hover :global(.icon-btn),
-	.bar :global(.icon-btn:focus-visible),
+	.bar:focus-within :global(.icon-btn),
 	.bar.listing :global(.icon-btn) {
 		opacity: 1;
 	}
-	.bar {
-		align-items: center;
-		gap: var(--space-2);
+	@media (hover: none) {
+		.bar :global(.icon-btn) {
+			opacity: 1;
+		}
 	}
 	.bar .left {
 		display: flex;
 	}
-
-	/* .branch-nav {
-		display: flex;
-		align-items: center;
-		background: var(--surface);
-	}
-	.bpath {
-		display: flex;
-		align-items: center;
-		gap: 2px;
-		min-width: 0;
-		overflow: hidden;
-		font-size: var(--text-xs);
-		color: var(--text-muted);
-		background: var(--surface);
-	}
-	.bpath > :global(svg) {
-		flex: none;
-		width: 13px;
-		height: 13px;
-		margin-right: 4px;
-		color: var(--accent);
-	}
-	.bpath :global(svg:not(:first-child)) {
-		flex: none;
-		width: 12px;
-		height: 12px;
-		color: var(--text-faint);
-	}
-	.bpath button,
-	.bpath .gone {
-		display: inline-flex;
-		align-items: baseline;
-		gap: 4px;
-		min-width: 0;
-		max-width: 180px;
-		padding: 3px 6px;
-		border: none;
-		border-radius: var(--radius-xs);
-		background: transparent;
-		color: inherit;
-		font: inherit;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		cursor: pointer;
-	}
-	.bpath button:hover {
-		background: var(--surface-hover);
-		color: var(--text);
-	}
-	.bpath .gone {
-		cursor: default;
-		font-style: italic;
-	}
-	.bpath span span,
-	.bpath button span {
-		color: var(--text-faint);
-		font-variant-numeric: tabular-nums;
-	}
-	.bpath b {
-		flex: none;
-		padding: 3px 6px;
-		color: var(--text);
-	}
-	.branch {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		min-width: 0;
-		height: 26px;
-		padding: 0 var(--space-2);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-full);
-		background: var(--surface-2);
-		color: var(--text-muted);
-		font: inherit;
-		font-size: var(--text-xs);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		cursor: pointer;
-	}
-	.branch:hover {
-		border-color: var(--accent);
-		color: var(--text);
-	}
-	.branch :global(svg) {
-		width: 13px;
-		height: 13px;
-		flex-shrink: 0;
-	} */
 	.attach-strip {
 		display: flex;
 		flex-wrap: wrap;
@@ -1000,7 +991,7 @@
 	.text {
 		max-width: var(--page-reading);
 		margin: 0 auto;
-		padding: var(--space-10) var(--space-6) var(--space-10);
+		padding: var(--space-6) var(--space-6) var(--space-10);
 		font-size: 15.5px;
 		line-height: 1.85;
 		display: flex;
@@ -1087,18 +1078,14 @@
 		border-radius: var(--radius-lg);
 	}
 
-	/* 배경 이미지가 설정된 경우: body의 고정 배경을 그대로 비추고 본문(article.text)에만 가림막을 얹음 */
+	/* 배경 이미지가 설정된 경우: body의 고정 배경을 그대로 비추고 가림막은 개별 메시지 버블에 적용 */
 	:global(:root[data-bg-image]) .reader {
 		background: transparent;
 		isolation: isolate;
 	}
 	:global(:root[data-bg-image]) .text {
 		min-height: 100%;
-		background: color-mix(
-			in srgb,
-			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) calc(var(--chat-bg-scrim-alpha, 0.35) * 100%),
-			transparent
-		);
+		background: transparent;
 	}
 	:global(:root[data-bg-image]) .scroll,
 	:global(:root[data-bg-image]) .composer {

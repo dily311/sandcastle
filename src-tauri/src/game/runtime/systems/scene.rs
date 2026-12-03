@@ -63,7 +63,7 @@ impl GameSystem for SceneSystem {
                     .current_scene_id
                     .as_deref()
                     .and_then(|id| def.scene(id))
-                    .map_or(false, |s| s.is_ending == Some(true))
+                    .is_some_and(|s| s.is_ending == Some(true))
                 {
                     return vec![];
                 }

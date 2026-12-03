@@ -17,6 +17,7 @@ import type {
 import { call, commands } from "$shared/ipc/client";
 import { toasts } from "$shared/stores/toast.svelte";
 import { logs } from "$shared/stores/log.svelte";
+import { resolveVersionItems } from "./cgVariants";
 
 const tr = (key: string, values?: Record<string, string | number>) => get(_)(key, values ? { values } : undefined);
 
@@ -94,20 +95,29 @@ class Library {
 		if (apis) this.apis = apis;
 	}
 
+	// id로 찾기: 목록이 바뀔 때 한 번 만든 색인 — 대화마다 캐릭터를 찾는 목록(사이드바 등)이 대화 수 × 캐릭터 수가 되지 않게 (1-K-4, Q7)
+	private charById = $derived(new Map(this.characters.map((c) => [c.id, c])));
+	private convById = $derived(new Map(this.conversations.map((c) => [c.id, c])));
+	private personaById = $derived(new Map(this.personas.map((p) => [p.id, p])));
+	/** 이름으로 찾기 (같은 이름이면 앞의 것) — 다인봇 말한 사람 그림 (5-F-2-4) */
+	private charByName = $derived(new Map([...this.characters].reverse().map((c) => [c.name, c])));
+	characterByName(name: string) {
+		return this.charByName.get(name);
+	}
 	character(id: string | null | undefined) {
-		return this.characters.find((c) => c.id === id);
+		return id ? this.charById.get(id) : undefined;
 	}
 	conversation(id: string | null | undefined) {
-		return this.conversations.find((c) => c.id === id);
+		return id ? this.convById.get(id) : undefined;
 	}
 	persona(id: string | null | undefined) {
-		return this.personas.find((p) => p.id === id);
+		return id ? this.personaById.get(id) : undefined;
 	}
 	/** 전역 기본 페르소나 (사이드바에서 고름, ADR-028) */
 	defaultPersonaId = $state<string | null>(null);
-	/** 대화가 쓰는 페르소나: 대화에 있으면 그것(자물쇠) → 캐릭터 기본 → 전역. 백엔드 resolve_conv_persona와 같은 순서 */
-	convPersonaId(c: Pick<Conversation, "personaId" | "characterId"> | null | undefined): string {
-		return c?.personaId || this.character(c?.characterId)?.defaultPersonaId || this.defaultPersonaId || "default";
+	/** 대화에 고정한 페르소나가 없으면 전역 기본값을 쓴다. */
+	convPersonaId(c: Pick<Conversation, "personaId"> | null | undefined): string {
+		return c?.personaId || this.defaultPersonaId || "default";
 	}
 	/** 사이드바에서 유저 프로필 고르기 = 언제나 전역 (자물쇠를 건 대화는 그대로) */
 	async setDefaultPersona(id: string) {
@@ -115,8 +125,21 @@ class Library {
 		this.defaultPersonaId = id;
 	}
 	/** 최근 활동 순 (폰 대화는 폰 화면에서만 보임) */
-	convsOf(charId: string) {
-		return this.conversations.filter((c) => c.characterId === charId && c.mode !== "phone").sort((a, b) => lastAt(b) - lastAt(a));
+	/** 캐릭터별 일반 대화(최근 순). 목록이 바뀔 때 한 번만 만든다 — 캐릭터 목록 정렬이 캐릭터마다 부르므로 (1-K-3, Q7) */
+	private convIndex = $derived.by(() => {
+		const out = new Map<string, Conversation[]>();
+		for (const c of this.conversations) {
+			if (c.mode === "phone") continue;
+			const list = out.get(c.characterId);
+			if (list) list.push(c);
+			else out.set(c.characterId, [c]);
+		}
+		for (const list of out.values()) list.sort((a, b) => lastAt(b) - lastAt(a));
+		return out;
+	});
+	/** 읽기 전용 (고치려면 복사해서) */
+	convsOf(charId: string): readonly Conversation[] {
+		return this.convIndex.get(charId) ?? [];
 	}
 	foldersOf(charId: string) {
 		return this.folders.filter((f) => f.characterId === charId);
@@ -138,14 +161,15 @@ class Library {
 		if (conv) this.put(conv);
 	}
 
-	/** 새 대화: 캐릭터 기본 페르소나, 첫 메시지(다른 첫 메시지는 스와이프로) */
-	async createConversation(charId: string): Promise<Conversation> {
+	/** New conversations start with the character's persona when one is set; existing conversations stay unchanged. */
+	async createConversation(charId: string, personaId = ""): Promise<Conversation> {
 		const ch = this.character(charId);
 		if (!ch) throw new Error(tr("chatExtra.characterNotFound"));
 		const n = this.convsOf(charId).length + 1;
-		// 페르소나를 복사하지 않는다: 비워 두면 캐릭터 기본 → 전역을 따른다 (ADR-028). 개요 탭 자물쇠로 이 대화에 고정
+		// 새 대화에만 캐릭터 기본 페르소나를 초기 선택으로 저장한다.
+		const initialPersonaId = personaId || ch.defaultPersonaId || "";
 		const conv = await call(
-			commands.createConversation({ title: tr("chatExtra.newChatTitle", { name: ch.name, n }), characterId: charId, personaId: "", worldInfoIds: [], mode: "chat" }),
+			commands.createConversation({ title: tr("chatExtra.newChatTitle", { name: ch.name, n }), characterId: charId, personaId: initialPersonaId, worldInfoIds: [], mode: "chat" }),
 			src,
 		);
 		const greetings = [ch.firstMessage, ...ch.alternateFirstMessage].filter((g): g is string => !!g?.trim());
@@ -174,11 +198,12 @@ class Library {
 	}
 
 	/** 폰 대화: 페르소나(폰 주인)와 캐릭터 한 쌍에 하나. 첫 인사 없이 빈 대화로 시작 */
+	/** 페르소나 폰에서 이 캐릭터와의 대화 (캐릭터 폰 대화(meta.phone)는 빼고) */
+	findPhoneConversation(personaId: string, charId: string): Conversation | undefined {
+		return this.conversations.find((c) => c.mode === "phone" && c.personaId === personaId && c.characterId === charId && !(c.meta as { phone?: unknown } | null)?.phone);
+	}
 	async phoneConversation(personaId: string, charId: string): Promise<Conversation> {
-		// 캐릭터 폰 대화(meta.phone)는 빼고
-		const found = this.conversations.find(
-			(c) => c.mode === "phone" && c.personaId === personaId && c.characterId === charId && !(c.meta as { phone?: unknown } | null)?.phone,
-		);
+		const found = this.findPhoneConversation(personaId, charId);
 		if (found) return found;
 		const ch = this.character(charId);
 		const conv = await call(
@@ -328,10 +353,9 @@ class Library {
 		await call(commands.setCharacterAssetVersion(charId, version), src);
 		this.assetVersion[charId] = version;
 	}
-	/** 대화에 쓰는 그림: 고른 판과 공통(폴더 없음). 판을 고르지 않으면 전체 */
-	imagesInUse(charId: string) {
-		const v = this.assetVersion[charId];
-		return (this.images[charId] ?? []).filter((i) => !v || !i.folder || i.folder.toLowerCase() === v.toLowerCase());
+	/** 대화에 쓰는 그림: 미선택 시 기본(루트 폴더), 버전을 고르면 선택 폴더 우선 + 없는 키워드는 기본 폴더 에셋으로 폴백 */
+	imagesInUse(charId: string, group = false) {
+		return resolveVersionItems(this.images[charId] ?? [], this.assetVersion[charId], group);
 	}
 	async addImages(charId: string, paths: string[]) {
 		if (!paths.length) return;
@@ -376,6 +400,11 @@ class Library {
 	async importSillyTavern(path: string, characterId: string | null = null, opts: { quiet?: boolean } = {}) {
 		const r = await call(commands.importSillytavern(path, null, characterId, null), src);
 		const warnings = r.warnings.map(localizeImportWarning);
+		if (r.kind === "quickReply" || (r.kind === "character" && r.quickReplyCount > 0)) {
+			void import("$features/slash/quickReply.svelte")
+				.then(({ quickReplies }) => quickReplies.load(true))
+				.catch(() => {});
+		}
 		if (opts.quiet) {
 			for (const w of warnings) logs.add("warn", "import", w);
 			return r;
@@ -383,7 +412,10 @@ class Library {
 		await this.load();
 		if (r.kind === "character") toasts.success(tr("chatExtra.charImportedToast", { name: r.character.name }));
 		else if (r.kind === "chat") toasts.success(tr("chatExtra.chatImportedToast", { count: r.messageCount }));
-		else toasts.success(tr("chatExtra.importedToast"));
+		else if (r.kind === "quickReply") {
+			const buttons = r.sets.reduce((n, s) => n + s.items.length, 0);
+			toasts.success(tr("settings.quickReplySec.importedToast", { sets: r.sets.length, buttons }));
+		} else toasts.success(tr("chatExtra.importedToast"));
 		for (const w of warnings) toasts.info(w);
 		return r;
 	}

@@ -3,7 +3,7 @@
 
 [package]
 name = "sandcastle"
-version = "0.4.1"
+version = "0.5.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
@@ -32,15 +32,11 @@ tauri-build = { version = "2", features = [] }
 tempfile = "3"
 tauri = { version = "2", features = ["protocol-asset",  "tray-icon" ] }
 tauri-plugin-opener = "2"
-tauri-plugin-log = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2.4.5"
 tauri-plugin-store = "2.4.2"
 tauri-plugin-os = "2.3.2"
-tauri-plugin-global-shortcut = "2"
 tauri-plugin-window-state = "2"
-tauri-plugin-clipboard-manager = "2.0.0"
-tauri-plugin-background-service = "1.0"
 tauri-plugin-notification = "2"
 
 async-trait = "0.1"
@@ -62,7 +58,6 @@ rand = "0.10.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 tokio = { version = "1.0", features = ["full"] }
 tokio-util = "0.7.20"
-tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 zip = "8.6.0"
 sha2 = "0.11"
 lofty = "0.24.0"
@@ -75,11 +70,12 @@ fancy-regex = "0.20.2"
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 specta = { version = "=2.0.0-rc.28", features = ["derive", "serde_json"] }
 specta-typescript = "=0.0.15"
-notify = "6.1" # 파일 시스템 감시
 
 # Android: keyring v4는 Android 저장소가 없어 Keystore 기반 저장소를 직접 쓴다 (1-C-2, secret_store.rs)
 [target.'cfg(target_os = "android")'.dependencies]
 android-native-keyring-store = "1"
+# 선톡 예약 알림 시각 (tauri-plugin-notification의 Schedule::At, 5-A-6-4)
+time = "0.3"
 keyring-core = "1"
 
 [target.'cfg(target_os = "windows")'.dependencies]

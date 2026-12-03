@@ -3,7 +3,7 @@
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { CircleAlert, CircleCheck, ChevronLeft, FileJson, KeyRound, Zap } from "@lucide/svelte";
-	import { apiLists, firstModel, modelLabel } from "./providers";
+	import { apiLists, firstModel, isKeylessLocalProfile, modelLabel } from "./providers";
 	import { localizeApiTestReply } from "$lib/utils/backendI18n";
 	import { Badge, Button, Field, IconButton, Input, Select, Spinner } from "$shared/ui";
 	import ModelPicker from "./ModelPicker.svelte";
@@ -50,6 +50,7 @@
 	const provider = $derived(apiLists.find((p) => p.provider === providerId));
 	const vertex = $derived(provider?.formatType === "vertexai");
 	const isPluginProvider = $derived(provider?.formatType === "elevenlabs" || provider?.formatType === "novelai");
+	const keyOptional = $derived(!!provider?.keyOptional || isKeylessLocalProfile(providerId, provider?.formatType, baseUrl));
 	const currentProfile = $derived(id ? library.apis.find((x) => x.id === id) : undefined);
 
 	onMount(async () => {
@@ -277,11 +278,11 @@
 				</div>
 			</Field>
 			<Field label={$_("settings.more3.baseUrlLabel")} hint={$_("settings.more3.baseUrlHint")}>
-				<Input bind:value={baseUrl} placeholder="https://" />
+				<Input bind:value={baseUrl} placeholder={keyOptional ? "http://localhost:11434/v1" : "https://"} />
 			</Field>
 		</div>
 	{/if}
-	{#if id && !hasKey}<p class="warn"><Badge tone="warning"><KeyRound /> {$_("settings.apiSec.noKey")}</Badge> {$_("settings.more3.needKeyWarn")}</p>{/if}
+	{#if id && !hasKey && !keyOptional}<p class="warn"><Badge tone="warning"><KeyRound /> {$_("settings.apiSec.noKey")}</Badge> {$_("settings.more3.needKeyWarn")}</p>{/if}
 
 	{#if id}
 		<h2 class="test-head">

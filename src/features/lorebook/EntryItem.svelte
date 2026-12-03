@@ -3,8 +3,9 @@
 	// 로어북 항목 하나: 접힌 줄(켜기·제목·키워드) + 펼치면 편집. 고치면 잠시 뒤 저절로 저장
 	import { GripVertical, ChevronDown, ChevronRight, Copy, Trash2 } from "@lucide/svelte";
 	import { Badge, Field, IconButton, Input, Switch, TagInput, Textarea } from "$shared/ui";
-	import { categoriesOf, entryTitle, isDraft, isValid, lorebook, type Entry } from "./lorebook.svelte";
+	import { CAST_CATEGORY, categoriesOf, entryTitle, isDraft, isValid, lorebook, type Entry } from "./lorebook.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
+	import CastImages from "./CastImages.svelte";
 
 	interface Props {
 		entry: Entry;
@@ -94,7 +95,8 @@
 	</div>
 	{#if open}
 		<div class="body">
-			<Field label={$_("lorebook.titleField")} hint={$_("lorebook.titleHint")}>
+			<!-- '캐릭터' 항목은 대사 이름이 비면 제목이 AI에게 가므로 "보내지 않음" 안내를 뺌 (5-F-2-6) -->
+			<Field label={$_("lorebook.titleField")} hint={draft.category.trim() === CAST_CATEGORY ? undefined : $_("lorebook.titleHint")}>
 				<Input bind:value={draft.comment} placeholder={draft.keys.join(", ") || $_("lorebook.titlePlaceholder")} />
 			</Field>
 			<Field label={$_("lorebook.catField")}>
@@ -103,6 +105,18 @@
 					{#each categoriesOf(lorebook.entries[draft.bookId] ?? []) as c (c)}<option value={c}></option>{/each}
 				</datalist>
 			</Field>
+			<!-- 다인봇 등장인물 그림 (5-F-2-5): '캐릭터' 분류이고 저장된 항목일 때 -->
+			{#if draft.category.trim() === CAST_CATEGORY}
+				<!-- 다인봇 대사 이름 (5-F-2-6): AI에게 알리고 말머리에 쓰는 이름. 비우면 제목 → 첫 키워드 -->
+				<Field label={$_("lorebook.castNameField")}>
+					<Input bind:value={draft.castName} placeholder={draft.comment.trim() || draft.keys[0] || ""} maxlength={24} />
+				</Field>
+			{/if}
+			{#if draft.category.trim() === CAST_CATEGORY && !isDraft(draft)}
+				<Field label={$_("lorebook.castField")}>
+					<CastImages entryId={draft.id} />
+				</Field>
+			{/if}
 			<Field label={$_("lorebook.keysField")} hint={$_("lorebook.keysHint")}>
 				<TagInput bind:value={draft.keys} placeholder={$_("lorebook.keysPlaceholder")} label={$_("lorebook.keysAddAria")} />
 			</Field>
@@ -141,12 +155,20 @@
 	.entry[draggable="true"]:not(.open) {
 		cursor: grab;
 	}
-	/* 손잡이는 터치 화면에서만 (마우스는 줄 전체를 끈다) */
+	/* 정규식 UI처럼 맨 왼쪽에 잡을 수 있는 드래그 핸들 항상 표시 */
 	.grip {
-		display: none;
+		display: flex;
 		align-items: center;
+		padding: 4px 2px;
 		color: var(--text-faint);
 		cursor: grab;
+		flex: none;
+	}
+	.grip:hover {
+		color: var(--text-muted);
+	}
+	.grip:active {
+		cursor: grabbing;
 	}
 	.grip :global(svg) {
 		width: 16px;
@@ -154,7 +176,6 @@
 	}
 	@media (pointer: coarse) {
 		.grip {
-			display: flex;
 			padding: var(--space-2);
 			margin: calc(var(--space-2) * -1) 0;
 		}

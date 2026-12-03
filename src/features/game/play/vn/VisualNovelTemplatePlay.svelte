@@ -3,7 +3,7 @@
 	import { onMount, tick } from "svelte";
 	import { Channel } from "@tauri-apps/api/core";
 	import type { StreamPayload } from "$ipc/bindings";
-	import type { AssetRef, GameCommand, GameJournal, NpcReply, StageLine } from "$features/game/types";
+	import type { AssetRef, GameCommand, NpcReply, StageLine } from "$features/game/types";
 	import { LineKind } from "$features/game/types";
 	import { call, commands, toAppError } from "$shared/ipc/client";
 	import { layout } from "$app/layout.svelte";
@@ -23,9 +23,10 @@
 		foldDirectionLines,
 		getStageLines,
 		itemGainLines,
+		replayScript,
 		normalizeCueType,
 		type PlayAction,
-	} from "./playUtils";
+	} from "../playUtils";
 	import { gameStore } from "$features/game/runtime/gameStore.svelte";
 	import { assetUrl } from "$features/game/runtime/gameStore.svelte";
 	import { runtimeStore } from "$features/game/runtime/runtimeStore.svelte";
@@ -59,12 +60,14 @@
 	let bgmBlocked = $state(false);
 	let isBgmMuted = $state(false);
 	let bgmAudio: HTMLAudioElement;
-	let npcResponseChoices = $state<string[]>([]);
+	/** AI가 생성한 선택지(<choice>) — 백엔드 RenderState.aiChoices에서 복원·동기화된다 */
+	const npcResponseChoices = $derived(runtimeStore.aiChoices);
 	let hideSceneChoicesDuringTalk = $state(false);
 	let freeTextInput = $state("");
 
 	const currentLine = $derived(scriptLines[lineIndex] ?? null);
-	const choices = $derived(hideSceneChoicesDuringTalk ? [] : (runtimeStore.currentChoices ?? []));
+	/** AI 생성 선택지가 있거나 응답 생성 중이면 기존 정적 씬 선택지를 대체한다 */
+	const choices = $derived(hideSceneChoicesDuringTalk || npcResponseChoices.length > 0 || isLoading ? [] : (runtimeStore.currentChoices ?? []));
 	const isReadingScript = $derived(scriptLines.length > 0 && !scriptFinished);
 
 	// ---- 코어 플러그인 AI 도구: 지금 줄 번역 · 읽기 · 장면 그리기 ----
@@ -351,28 +354,21 @@
 		return true;
 	}
 
-	async function restoreCurrentSceneLines() {
-		if (scriptLines.length || !runtimeStore?.currentSceneId) return;
-		const sessions = await call(commands.listSessions(), { source: "game", silent: true });
-		const session = sessions.find((item) => item.id === sessionId);
-		const toSeq = session?.headSeq ?? 1000;
-		const history = (await call(commands.readJournal(sessionId, Math.max(0, toSeq - 1000), toSeq), { source: "game", silent: true })) as unknown as GameJournal[];
-		const savedScript = [...history]
-			.sort((a, b) => a.seq - b.seq)
-			.reverse()
-			.map((row) => row.payloadJson as { type?: string; sceneId?: string; lines?: unknown })
-			.find(
-				(payload) =>
-					payload.type === "sceneScript" &&
-					payload.sceneId === runtimeStore?.currentSceneId &&
-					Array.isArray(payload.lines),
-			);
-		if (Array.isArray(savedScript?.lines) && savedScript.lines.length) {
-			scriptLines = foldDirectionLines(savedScript.lines as StageLine[]);
-			lineIndex = 0;
-			scriptFinished = false;
-			prepareLinePresentation(scriptLines);
-		}
+	/**
+	 * 이어하기·불러오기: 이 플레이의 최근 기록을 그대로 다시 올린다 (씬이 바뀌어도 이어서).
+	 * 장소 이동은 짧은 서술, 고른 선택지·직접 쓴 말은 플레이어의 말로 들어가고, 마지막으로 플레이어가 한 말부터 보여 준다.
+	 * 앞 줄은 ◀로 다시 볼 수 있다.
+	 */
+	async function restoreLines(): Promise<boolean> {
+		const page = await call(commands.readTranscript(sessionId, null, 200), { source: "game", silent: true }).catch(() => null);
+		const { lines, start } = replayScript(page?.entries ?? [], gameStore.view);
+		if (!lines.length) return false;
+		scriptLines = lines;
+		scriptFinished = false;
+		prepareLinePresentation(lines);
+		lineIndex = start;
+		if (lineIndex > 0) rebuildLinePresentation(lineIndex);
+		return true;
 	}
 
 	async function initSession() {
@@ -380,8 +376,8 @@
 			isLoading = true;
 			if (!gameStore.view) await gameStore.loadBundle(gameId);
 			if (runtimeStore?.state?.sessionId !== sessionId) await runtimeStore.loadState(sessionId);
-			if (!acceptResponseLines()) syncBgmFromStage();
-			await restoreCurrentSceneLines();
+			// 저장된 지금 씬·대화의 기록이 먼저. 남아 있는 직전 명령의 이벤트(씬 대본 등)를 다시 틀면 처음부터 시작하는 것처럼 보인다
+			if (!(await restoreLines()) && !acceptResponseLines()) syncBgmFromStage();
 		} catch (error) {
 			console.error("Failed to initialize game session:", error);
 		} finally {
@@ -406,13 +402,11 @@
 			lineIndex = 0;
 			scriptFinished = false;
 			await runtimeStore.dispatchCommand(command);
-			npcResponseChoices = [];
 			if (command.type === "talk") {
 				hideSceneChoicesDuringTalk = false;
 				scriptFinished = true;
 			} else if (command.type === "stopTalk") {
 				hideSceneChoicesDuringTalk = false;
-				npcResponseChoices = [];
 				freeTextInput = "";
 				scriptFinished = true;
 			}
@@ -426,7 +420,9 @@
 							gameStore.view?.locations.find((location) => location.id === arrivalEvent.to),
 						)
 					: null;
-			if (!acceptResponseLines(arrivalLine ? [arrivalLine] : [])) {
+			// 고른 선택지는 플레이어의 대사로 대사창 맨 앞에 (다른 대사와 같이)
+			const chosenLine = choiceText ? [playerLine(choiceText)] : [];
+			if (!acceptResponseLines([...chosenLine, ...(arrivalLine ? [arrivalLine] : [])])) {
 				if (command.type === "interact") {
 					// 조사했는데 이벤트·대사가 하나도 없음: 눌렀는데 반응이 없어 보이지 않게 명시한다
 					acceptResponseLines([{ kind: LineKind.Narration, speaker: null, text: $_("gameUi.nothingHappened"), cues: [] } as StageLine]);
@@ -473,13 +469,13 @@
 		if (!input || !target || isLoading) return;
 		sendError = null;
 		cancelled = false;
-		const prefix = opts.keepLines ? scriptLines : [];
+		// 플레이어가 한 말(직접 입력·제안 선택지)도 대사창에 먼저. 이어지는 선택지는 이미 고른 줄이 앞에 있음
+		const prefix = opts.keepLines ? scriptLines : [playerLine(input)];
 		const startAt = opts.keepLines ? lineIndex : 0;
 		try {
 			isLoading = true;
 			editing = false;
 			if (!opts.fromChoice) freeTextInput = "";
-			npcResponseChoices = [];
 			if (target.kind === "npc") hideSceneChoicesDuringTalk = true;
 			const channel = new Channel<StreamPayload>();
 			channel.onmessage = (p) => (streamingText += p.chunk);
@@ -503,6 +499,10 @@
 		}
 	}
 
+	function playerLine(text: string): StageLine {
+		return { kind: LineKind.Dialogue, speaker: "player", text, cues: [] } as StageLine;
+	}
+
 	/** AI 응답(새로 받은 것, 다시 만든 것)을 무대에 올림. prefix가 있으면 그 뒤에 붙이고 startAt 줄부터 보여준다 */
 	function applyReply(reply: NpcReply, prefix: StageLine[] = [], startAt = 0) {
 		runtimeStore.setState({
@@ -515,7 +515,6 @@
 		scriptLines = [...prefix, ...foldDirectionLines([...reply.lines, ...itemGainLines(reply.events, gameStore.view?.items)])];
 		lineIndex = Math.min(startAt, Math.max(0, scriptLines.length - 1));
 		scriptFinished = scriptLines.length === 0;
-		npcResponseChoices = reply.events.flatMap((event) => (event.type === "choicePresented" ? event.choices : []));
 		lastReply = reply.messageId ? { messageId: reply.messageId, text: reply.text, lines: reply.lines } : null;
 		stageFrom = reply.messageId ?? null;
 		if (scriptLines.length) {
@@ -610,9 +609,9 @@
 		if (!panel.open) panel.toggle();
 	}
 
-	/** 자동 넘김: 대사 길이에 맞춰 잠시 뒤 다음 줄 (선택지·입력에서 멈춤) */
+	/** 자동 넘김: 대사 길이에 맞춰 잠시 뒤 다음 줄 (선택지·입력·오버레이·편집 중에는 멈춤) */
 	$effect(() => {
-		if (!autoAdvance || !isReadingScript || isLoading || uiHidden) return;
+		if (!autoAdvance || !isReadingScript || isLoading || uiHidden || backlogOpen || drawnScene || editing || showWaitMenu) return;
 		const len = currentLine?.text?.length ?? 0;
 		const t = setTimeout(advanceLine, Math.min(8000, 1600 + len * 45));
 		return () => clearTimeout(t);
@@ -626,7 +625,7 @@
 		if (!text) return;
 		const who = speakerName ? `${speakerName}: ` : "";
 		void navigator.clipboard.writeText(who + text).then(
-			() => toasts.success($_("gameUi.lineCopiedToast")),
+			() => toasts.show({ tone: "success", message: $_("gameUi.lineCopiedToast"), log: false }),
 			() => toasts.error($_("gameUi.copyFailedToast")),
 		);
 	}

@@ -51,6 +51,10 @@ pub async fn chat_send(
     ghost: bool,
     on_event: Channel<StreamPayload>,
 ) -> Result<ChatTurn> {
+    // 폰 답장 반응(reply_life)이 켜져 있으면 엔진이 도착 시각까지 기다린 뒤 생성한다 (즉시 토큰 소비 방지)
+    if let Some(deferred) = crate::service::chat::delayed_reply::try_defer(&app, &conversation_id, &text, &attachments, ghost).await? {
+        return Ok(deferred);
+    }
     let saved = chat_task::run(&app, &conversation_id, ChatJob::Send { text, attachments, ghost }, on_event).await?;
     chat_task::into_turn(saved)
 }
@@ -233,6 +237,7 @@ pub async fn export_game_session(state: State<'_, AppState>, session_id: String,
             created_at: messages.first().map_or(0, |m| m.created_at),
             conv_meta: None,
             messages: &messages,
+            persona_file: None,
         },
         &JsonlOptions::default(),
     );
@@ -255,6 +260,8 @@ pub async fn branch_conversation(state: State<'_, AppState>, id: String, message
     crate::service::summary::copy_for_branch(&state.db, &id, &new_id).await?;
     // AI 변수 (5-F-4-4-2): 분기 지점 뒤 메시지들이 바꾼 몫을 되돌린 값으로
     crate::service::chat::vars::branch_vars(&state.db, &id, &new_id, msg.seq).await?;
+    // 기억 그래프 자립 분기 복제 (5-P-4, ADR-042 결정 3): 분기점 이전 노드·출처·엣지를 local로 복제하고 커서 last_extracted_id 초기화
+    crate::service::memory_graph::branch::clone_for_branch(&state.db, &id, &new_id, msg.seq, true).await?;
     Ok(conversation::get_conversation(&state.db, &new_id).await?)
 }
 
@@ -300,6 +307,38 @@ pub async fn display_messages(
         .collect())
 }
 
+/// 프롬프트 캐싱 진단 정보 (컨텍스트 미터의 캐싱 상태 원·툴팁에서 사용)
+#[derive(Debug, Clone, Default, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextCacheDiag {
+    /// 대화 앞부분 중 다음 턴에도 그대로 유지되는 고정 구간 추정 토큰
+    pub stable_prefix_tokens: u32,
+    /// 컨텍스트 한도로 오래된 대화가 잘려 매 턴 대화 기록 앞부분이 밀리는지
+    pub history_truncated: bool,
+    /// 작가 노트·깊이 지정 블록이 대화 중간에 끼어 고정 앞부분을 자르는지
+    pub mid_chat_injection: bool,
+    /// 상단 고정 구간에 실시간 시각 매크로({{phone_time}}, {{phone_datetime}})가 들어 있는지
+    pub has_volatile_time_macro: bool,
+    /// 대화 기록 앞에 키워드 발동형(비상시) 월드인포가 배치되어 있는지
+    pub has_dynamic_wi_before_chat: bool,
+    /// 상단 고정 구간에 AI 변수({{vars}} / {{getvar::}})가 들어 있는지
+    pub has_vars_in_system: bool,
+    /// 직전 AI 응답에서 공급자가 알려준 프롬프트 캐시 적중 토큰 수
+    pub last_cached_tokens: Option<u64>,
+    /// 직전 AI 응답을 만든 모델 id
+    pub last_model: Option<String>,
+    /// 직전 AI 응답이 끝난 시각 (ms). 캐시가 시간이 지나 사라졌는지 가늠한다
+    pub last_response_at: Option<i64>,
+    /// 직전 요청 뒤 고정 앞부분(설정·캐릭터·월드인포 등)이 바뀌었는지 — 다음 요청은 캐시를 새로 만든다
+    pub prefix_changed: bool,
+    /// 직전보다 앞선 응답 중 캐시를 쓴 것이 있었는지
+    pub had_earlier_hit: bool,
+    /// 기억 그래프 정적 기억 스냅샷이 직전 요청과 달라져 캐시가 갱신되는지 (5-P-3)
+    pub memory_static_changed: bool,
+    /// 정적 기억 변경 사유 (pinned_changed | shared_promoted | shared_demoted | node_edited | node_deleted | phone_link_changed | snapshot_changed)
+    pub memory_cache_break_reason: Option<String>,
+}
+
 /// 컨텍스트 사용량 (오른쪽 패널). 대화 화면은 지금 상태로 계산하고, 게임은 마지막 프롬프트 기준
 #[derive(serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -318,12 +357,20 @@ pub struct ContextUsage {
     pub reserved: u32,
     pub preset_id: Option<String>,
     pub preset_name: Option<String>,
+    /// 현재 적용된 API 연결 형식 (openai / claude / gemini / vertexai)
+    pub api_format: Option<String>,
+    /// 현재 적용된 API 연결 주소
+    pub base_url: Option<String>,
     /// 커뮤니티 플러그인이 마지막 응답에 더한 프롬프트 블록 (6-D-5)
     pub plugins: Vec<crate::service::community::prompt_hook::PluginPromptUse>,
     /// 마지막 응답에서 지난 대화를 떠올린 기록 (3-C-5). 자동 회상이 꺼져 있으면 None
     pub memory_recall: Option<crate::service::memory::recall::RecallMeta>,
+    /// 마지막 응답에서 기억 그래프 동적 회상으로 주입된 기록 (5-P-3). 기억 그래프가 꺼져 있으면 None
+    pub memory_graph_recall: Option<crate::service::memory_graph::recall::GraphRecallMeta>,
     /// 지금 컨텍스트에 들어가는 대화 요약 (3-D, 시스템 토큰에 포함)
     pub summary: Option<crate::service::summary::SummaryUse>,
+    /// 프롬프트 캐싱 진단 정보
+    pub cache: Option<ContextCacheDiag>,
 }
 
 #[tauri::command]
@@ -335,6 +382,19 @@ pub async fn context_usage(
     conversation_id: String,
 ) -> Result<ContextUsage> {
     crate::service::chat::chat_manager::compute_context_usage(Some(&app), &state.db, &settings, &conversation_id).await
+}
+
+/// 보낼 프롬프트 미리보기 (5-O-1): 입력칸 글까지 넣어 다음 응답에 보낼 프롬프트를 조립 (AI 호출 없음)
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_prompt(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: State<'_, SettingsState<AppSetting>>,
+    conversation_id: String,
+    draft: String,
+) -> Result<crate::models::ai_service::PromptMessage> {
+    crate::service::chat::chat_manager::preview_prompt(Some(&app), &state.db, &settings, &conversation_id, &draft).await
 }
 
 /// 대화 하나를 파일로 내보내기. format: "jsonl"(SillyTavern 채팅) | "jsonl-img"(같은데 `<cg>키</cg>` → `{{img::키}}`) | "txt"(읽기용 글)
@@ -369,6 +429,7 @@ pub async fn export_conversation(state: State<'_, AppState>, id: String, format:
                 created_at: conv.created_at,
                 conv_meta: conv.meta.as_ref(),
                 messages: &messages,
+                persona_file: None,
             },
             &JsonlOptions {
                 cg_as_img: format == "jsonl-img",
@@ -381,7 +442,8 @@ pub async fn export_conversation(state: State<'_, AppState>, id: String, format:
                     .name
                     .clone()
                     .unwrap_or_else(|| if m.role == "user" { user_name.clone() } else { char_name.clone() });
-                s.push_str(&format!("{name}:\n{}\n\n", m.content.trim()));
+                // 사용자 삽화(5-O-4)는 텍스트로 내보내지 않는다
+                s.push_str(&format!("{name}:\n{}\n\n", crate::service::chat::illust::strip(&m.content)));
             }
             s
         }

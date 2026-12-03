@@ -46,6 +46,7 @@ let state = {
 	currentSceneId: "s1" as string | null,
 	activeNpcId: null as string | null,
 	availableChoices: ["c1", "c2"],
+	aiChoices: [] as string[],
 	availableMoves: [] as unknown[],
 	sceneChat: true,
 	flags: {},
@@ -157,7 +158,7 @@ export const gameHandlers: Record<string, (a: Args) => unknown> = {
 		return {
 			state: structuredClone(state),
 			events: [{ type: "choicePresented", choices: ["오두막으로 가 보자고 한다", "조금 더 쉬었다 간다"] }],
-			lines: [line("dialogue", "player", input), line("narration", null, "잠시 정적이 흐르고, 엘리안이 고개를 끄덕인다."), line("dialogue", "gc1", "그럼 조금만 더 기다려 봐요. 해가 뜨면 길이 보일 거예요.")],
+			lines: [line("narration", null, "잠시 정적이 흐르고, 엘리안이 고개를 끄덕인다."), line("dialogue", "gc1", "그럼 조금만 더 기다려 봐요. 해가 뜨면 길이 보일 거예요.")],
 			text: `나: ${input}
 잠시 정적이 흐르고, 엘리안이 고개를 끄덕인다.
 엘리안: 그럼 조금만 더 기다려 봐요.`,
@@ -191,12 +192,24 @@ export const gameHandlers: Record<string, (a: Args) => unknown> = {
 	}),
 	read_journal: () => [],
 	read_transcript: () => ({
-		entries: [{ seq: 1, gameTime: 8 * 3600, kind: "sceneScript", sceneId: "s1", role: null, lines: intro[0].lines }],
+		// 이어하기 확인용: 대본 → 선택지 → 이동 → 다음 씬 대본 → 플레이어 말 → 대답
+		entries: [
+			{ seq: 1, gameTime: 8 * 3600, kind: "sceneScript", sceneId: "s1", role: null, conversationId: null, locationId: null, choiceId: null, lines: intro[0].lines },
+			{ seq: 3, gameTime: 8 * 3600, kind: "chose", sceneId: null, role: null, conversationId: null, locationId: null, choiceId: "c1", lines: [] },
+			{ seq: 4, gameTime: 8 * 3600, kind: "moved", sceneId: null, role: null, conversationId: null, locationId: "l2", choiceId: null, lines: [] },
+			{ seq: 5, gameTime: 8 * 3600, kind: "sceneScript", sceneId: "s2", role: null, conversationId: null, locationId: null, choiceId: null, lines: [line("narration", null, "작은 오두막 안, 장작이 타닥거린다."), line("dialogue", "gc1", "여기서 쉬어요. 차를 내올게요.")] },
+			{ seq: 7, gameTime: 8 * 3600, kind: "message", sceneId: null, role: "user", conversationId: "gconv1", locationId: null, choiceId: null, lines: [line("dialogue", "player", "여기가 어디죠?")] },
+			{ seq: 8, gameTime: 8 * 3600, kind: "message", sceneId: null, role: "assistant", conversationId: "gconv1", locationId: null, choiceId: null, lines: [line("dialogue", "gc1", "엘도리아 숲의 제 오두막이에요.")] },
+		],
 		hasMore: false,
 		oldestSeq: 1,
 	}),
 	read_current_transcript: () => ({
-		entries: [{ seq: 1, gameTime: 8 * 3600, kind: "sceneScript", sceneId: "s1", role: null, conversationId: null, lines: intro[0].lines }],
+		entries: [
+			{ seq: 1, gameTime: 8 * 3600, kind: "sceneScript", sceneId: "s1", role: null, conversationId: null, lines: intro[0].lines },
+			{ seq: 3, gameTime: 8 * 3600, kind: "message", sceneId: null, role: "user", conversationId: "gconv1", lines: [line("dialogue", "player", "여기가 어디죠?")] },
+			{ seq: 4, gameTime: 8 * 3600, kind: "message", sceneId: null, role: "assistant", conversationId: "gconv1", lines: [line("dialogue", "gc1", "엘도리아 숲이에요. 제가 지키는 곳이죠.")] },
+		],
 		hasMore: false,
 		oldestSeq: 1,
 	}),
@@ -221,7 +234,38 @@ export const gameHandlers: Record<string, (a: Args) => unknown> = {
 		sessionOptions[sessionId as string] = { ...cur, apiProfileId, promptPresetId, ...(playerId ? { playerId } : {}) };
 		return null;
 	},
-	game_context_usage: () => ({ used: 2100, system: 1400, history: 700, historyCount: 9, limit: 16384, reserved: 1024, presetId: "default", presetName: "기본 배치", plugins: [] }),
+	set_game_session_screen: ({ sessionId, screen }) => {
+		sessionOptions[sessionId as string] = { ...(sessionOptions[sessionId as string] ?? {}), screen: (screen as string | null) || null };
+		return null;
+	},
+	game_context_usage: () => ({
+		used: 2100,
+		system: 1400,
+		history: 700,
+		historyCount: 9,
+		limit: 16384,
+		reserved: 1024,
+		presetId: "default",
+		presetName: "기본 배치",
+		apiFormat: "gemini",
+		baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+		plugins: [],
+		memoryRecall: null,
+		summary: null,
+		cache: {
+			stablePrefixTokens: 2100,
+			historyTruncated: false,
+			midChatInjection: false,
+			hasVolatileTimeMacro: false,
+			hasDynamicWiBeforeChat: false,
+			hasVarsInSystem: false,
+			lastCachedTokens: 1400,
+			lastModel: "gemini-2.5-flash",
+			lastResponseAt: Date.now() - 60_000,
+			prefixChanged: false,
+			hadEarlierHit: true,
+		},
+	}),
 	reset: () => {
 		state = { ...state, currentSceneId: "s1", availableChoices: ["c1", "c2"], locationId: "l1" };
 		return null;

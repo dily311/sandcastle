@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Onboarding from "$features/home/Onboarding.svelte";
 	import { chatImport } from "./chatImport.svelte";
 	import { runWithStProgress } from "$app/syncProgress.svelte";
 	import { _ } from "svelte-i18n";
@@ -8,14 +9,14 @@
 	import { Camera, Copy, ImagePlus, Move, Pin, PinOff, X as XIcon } from "@lucide/svelte";
 	import { ChevronRight, Download, Ellipsis, Gamepad2, MessageSquarePlus, Pencil, Plus, Star, StarOff, Trash2, Upload, UserRound, Users } from "@lucide/svelte";
 	import type { GameProject_Serialize as GameProject } from "$ipc/bindings";
-	import { Avatar, Button, ContextMenu, ListToolbar, SelectBar, SplitButton, Dialog, EmptyState, IconButton, Segmented, Spinner, type MenuItem } from "$shared/ui";
+	import { Avatar, Badge, Button, ContextMenu, ItemCard, ListToolbar, SelectBar, SplitButton, Dialog, EmptyState, IconButton, Segmented, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import type { CharacterStats } from "$ipc/bindings";
 	import { bookmarks, bookmarksOf } from "./bookmarks";
 	import { IMAGE_FILES, PACK_FILES, ST_FILES, pickFiles, pickSavePath } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
-	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
+	import { confirmWithCheckbox, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { absolute, relative } from "$shared/time";
 	import ChatView from "./ChatView.svelte";
@@ -23,15 +24,17 @@
 	import CharacterEditor from "./CharacterEditor.svelte";
 	import CharacterGallery from "./CharacterGallery.svelte";
 	import { library, type Character, type Conversation } from "./library.svelte";
-	import { CONV_SORT_KEYS, CONV_SORT_LABEL, compareConversations, type ConvSortBy } from "./convSort";
+	import { CONV_SORT_KEYS, CONV_SORT_LABEL, sortConversations, type ConvSortBy } from "./convSort";
 	import { charActions, convActions } from "./actions";
 	import { fillNames, toBlocks } from "./format";
+	import { cgVariants, pickVariants } from "./cgVariants";
 	import RichText from "./RichText.svelte";
+	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { drops, extOf, storeFile } from "$app/drop.svelte";
 
 	// 캐릭터 목록 → 캐릭터 상세 → 대화 상세 (대화 목록·폴더는 대화 상세의 왼쪽 사이드바)
-	let { charId, convId, edit = false }: { charId?: string; convId?: string; edit?: boolean } = $props();
+	let { charId, convId, edit = false, msgId }: { charId?: string; convId?: string; edit?: boolean; msgId?: string } = $props();
 
 	$effect(() => {
 		if (!library.loaded) void library.load();
@@ -50,6 +53,7 @@
 	$effect(() => {
 		if (!selecting) picked = new Set();
 	});
+	const nameOrder = new Intl.Collator("ko");
 	const lastActive = (id: string) => (library.convsOf(id)[0] ? lastAt(library.convsOf(id)[0]) : 0);
 	const allTags = $derived([...new Set(library.characters.flatMap((c) => c.tags))].sort((a, b) => a.localeCompare(b, "ko")));
 	const FILTERS = $derived([
@@ -72,13 +76,42 @@
 			(filter === "chat" && library.convsOf(c.id).length > 0) ||
 			(filter === "nochat" && !library.convsOf(c.id).length) ||
 			(filter.startsWith("tag:") && c.tags.includes(filter.slice(4)));
+		// 정렬 열쇠는 한 번만 구한다 — 비교마다 대화 색인을 읽으면 캐릭터 1500개에서 60ms 넘게 걸렸다 (1-K-3, Q7)
+		const rows = library.characters
+			.filter((c) => pass(c) && (!q || c.name.toLowerCase().includes(q) || c.tags.some((t) => t.toLowerCase().includes(q))))
+			.map((c) => ({ c, last: sort === "recent" ? lastActive(c.id) : 0 }));
+		type Row = (typeof rows)[number];
 		const by =
 			sort === "name"
-				? (a: Character, b: Character) => a.name.localeCompare(b.name, "ko")
+				? (a: Row, b: Row) => nameOrder.compare(a.c.name, b.c.name)
 				: sort === "new"
-					? (a: Character, b: Character) => b.createdAt - a.createdAt
-					: (a: Character, b: Character) => Number(b.favorite) - Number(a.favorite) || lastActive(b.id) - lastActive(a.id) || a.name.localeCompare(b.name, "ko");
-		return library.characters.filter((c) => pass(c) && (!q || c.name.toLowerCase().includes(q) || c.tags.some((t) => t.toLowerCase().includes(q)))).sort(by);
+					? (a: Row, b: Row) => b.c.createdAt - a.c.createdAt
+					: (a: Row, b: Row) => Number(b.c.favorite) - Number(a.c.favorite) || b.last - a.last || nameOrder.compare(a.c.name, b.c.name);
+		return rows.sort(by).map((r) => r.c);
+	});
+	// 나눠 그리기 (1-K-3): 거르기·정렬·찾기·캐릭터가 바뀌면 처음부터
+	const charPager = new Pager();
+	const convPager = new Pager();
+	const markPager = new Pager();
+	$effect(() => {
+		void query;
+		void filter;
+		void sort;
+		charPager.reset();
+	});
+	$effect(() => {
+		void charId;
+		void convQuery;
+		void convFilter;
+		void convSort;
+		convPager.reset();
+	});
+	$effect(() => {
+		void charId;
+		void markQuery;
+		void markFilter;
+		void markSort;
+		markPager.reset();
 	});
 	function pickChar(id: string) {
 		const next = new Set(picked);
@@ -89,8 +122,17 @@
 	async function removePicked() {
 		const ids = [...picked];
 		if (!ids.length) return;
-		const convs = ids.reduce((n, id) => n + library.convsOf(id).length, 0);
-		if (!(await confirmAction({ title: $_("characterPage.deleteTitle"), message: $_("characterPage.deleteManyMsg", { values: { chars: ids.length, convs } }), confirmLabel: $_("characterPage.deleteCountBtn", { values: { count: ids.length } }), danger: true }))) return;
+		const convIds = library.conversations.filter((v) => ids.includes(v.characterId)).map((v) => v.id);
+		const convs = convIds.length;
+		const { confirmed, checked } = await confirmWithCheckbox({
+			title: $_("characterPage.deleteTitle"),
+			message: $_("characterPage.deleteManyMsg", { values: { chars: ids.length, convs } }),
+			confirmLabel: $_("characterPage.deleteCountBtn", { values: { count: ids.length } }),
+			danger: true,
+			...(convs ? { checkbox: { label: $_("characterPage.deleteRelatedCheckbox", { values: { count: convs } }) } } : {}),
+		});
+		if (!confirmed) return;
+		if (checked && !(await deleteRelatedChats(convIds))) return;
 		selecting = false;
 		// 파일 작업 대기열로 하나씩 (5-E-28). 요약 알림은 대기열이 한 번
 		await Promise.allSettled(ids.map((id) => deleteJob(id, library.character(id)?.name ?? id)));
@@ -231,7 +273,18 @@
 
 	// ---- 상세 ----
 	const character = $derived(library.character(charId));
-	const overviewImages = $derived(charId ? Object.fromEntries((library.images[charId] ?? []).map((i) => [i.key, imageSrc(i) ?? ""])) : {});
+	const overviewImages = $derived(
+		charId
+			? pickVariants(
+					cgVariants(
+						(library.images[charId] ?? []).map((i) => ({ key: i.key, src: imageSrc(i) ?? null, folder: i.folder })),
+						!!appSetting.value?.cgGroupVariants,
+						library.assetVersion[charId] ?? null,
+					),
+					charId,
+				)
+			: {},
+	);
 	$effect(() => {
 		if (charId && !edit && !convId && !library.images[charId]) void library.loadImages(charId);
 	});
@@ -258,9 +311,11 @@
 			(convFilter === "read" && !!c.readMode) ||
 			(convFilter === "chat" && !c.readMode) ||
 			(convFilter.startsWith("folder:") && c.folderId === convFilter.slice(7));
-		return recent
-			.filter((c) => pass(c) && (!q || c.title.toLowerCase().includes(q)))
-			.sort((a, b) => compareConversations(a, b, convSort, convSort !== "name"));
+		return sortConversations(
+			recent.filter((c) => pass(c) && (!q || c.title.toLowerCase().includes(q))),
+			convSort,
+			convSort !== "name",
+		);
 	});
 	// 북마크 탭: 이 캐릭터의 대화마다 남긴 북마크 (대화 meta, 새로 읽지 않음)
 	const marks = $derived(recent.flatMap((c) => bookmarksOf(c).map((b) => ({ ...b, conv: c }))).sort((a, b) => b.createdAt - a.createdAt));
@@ -307,7 +362,11 @@
 	let statsFor = "";
 	$effect(() => {
 		const id = charId;
-		if (tab !== "stats" || !id || statsFor === id) return;
+		if (tab !== "stats") {
+			statsFor = "";
+			return;
+		}
+		if (!id || statsFor === id) return;
 		statsFor = id;
 		stats = null;
 		void call(commands.getCharacterStats(id, -new Date().getTimezoneOffset()), { source: "character" })
@@ -419,18 +478,36 @@
 	}
 	async function copyMark(text: string) {
 		await navigator.clipboard.writeText(text).then(
-			() => toasts.success($_("characterPage.markCopiedToast")),
+			() => toasts.show({ tone: "success", message: $_("characterPage.markCopiedToast"), log: false }),
 			() => toasts.error($_("characterPage.copyFailedToast")),
 		);
 	}
 	async function removeCharacter(c: Character, leave = true) {
-		const n = library.convsOf(c.id).length;
-		if (!(await confirmAction({ title: $_("characterPage.deleteTitle"), message: $_("characterPage.deleteOneMsg", { values: { name: c.name, extra: n ? $_("characterPage.deleteOneExtra", { values: { count: n } }) : "", hint: trashHint() } }), confirmLabel: $_("common.delete"), danger: true }))) return;
+		const convIds = library.conversations.filter((v) => v.characterId === c.id).map((v) => v.id);
+		const n = convIds.length;
+		const { confirmed, checked } = await confirmWithCheckbox({
+			title: $_("characterPage.deleteTitle"),
+			message: $_("characterPage.deleteOneMsg", { values: { name: c.name, extra: n ? $_("characterPage.deleteOneExtra", { values: { count: n } }) : "", hint: trashHint() } }),
+			confirmLabel: $_("common.delete"),
+			danger: true,
+			...(n ? { checkbox: { label: $_("characterPage.deleteRelatedCheckbox", { values: { count: n } }) } } : {}),
+		});
+		if (!confirmed) return;
+		if (checked && !(await deleteRelatedChats(convIds))) return;
 		if (leave) nav.replace({ page: "character" });
 		// 하나씩 빠르게 지워도 앞 것이 끝날 때까지 줄을 서서 기다린다 (5-E-28 — 전에는 "데이터베이스가 사용 중"으로 거절됨)
 		const item = await deleteJob(c.id, c.name).catch(() => null);
 		await library.load();
 		if (item && item !== SKIPPED) trashedToast(item, () => library.load());
+	}
+	async function deleteRelatedChats(ids: string[]) {
+		if (!ids.length) return true;
+		const removed = await jobs.run(
+			$_("settings.dataSec.deleteConvJob", { values: { count: ids.length } }),
+			() => call(commands.deleteConversations(ids), { source: "character" }),
+			{ group: $_("settings.dataSec.deleteConvGroup") },
+		);
+		return removed !== undefined;
 	}
 	/** 캐릭터 하나를 휴지통으로 — 파일 작업 대기열에서 */
 	function deleteJob(id: string, name: string) {
@@ -445,7 +522,7 @@
 	{#if library.conversation(convId)?.readMode}
 		<ReadView {charId} {convId} onopen={(id) => open(charId, id)} />
 	{:else}
-		<ChatView {charId} {convId} onopen={(id) => open(charId, id)} />
+		<ChatView {charId} {convId} {msgId} onopen={(id) => open(charId, id)} />
 	{/if}
 {:else if charId && character && edit}
 	{#key character.id}
@@ -545,9 +622,9 @@
 					</div>
 				{/if}
 				<ul class="recent marks">
-					{#each filteredMarks as b (b.conv.id + b.id)}
+					{#each markPager.take(filteredMarks) as b (b.conv.id + b.id)}
 						<li class="recent-row">
-							<button class="row-main" onclick={() => open(character.id, b.conv.id)}>
+							<button class="row-main" onclick={() => nav.go({ page: "character", charId: character.id, convId: b.conv.id, msgId: b.messageId })}>
 								<span><b class="mark-text">{b.text}</b><small>{b.conv.title} · {relative(b.createdAt)}</small></span>
 								<ChevronRight />
 							</button>
@@ -560,6 +637,7 @@
 						<li class="none">{marks.length ? $_("characterPage.noResults") : $_("characterPage.noMarksHint")}</li>
 					{/each}
 				</ul>
+				<ShowMore pager={markPager} total={filteredMarks.length} />
 			{:else if tab === "gallery"}
 				<CharacterGallery charId={character.id} />
 			{:else if tab === "stats"}
@@ -587,7 +665,7 @@
 					</div>
 				{/if}
 				<ul class="recent">
-					{#each filteredRecent as c (c.id)}
+					{#each convPager.take(filteredRecent) as c (c.id)}
 						<li class="recent-row" oncontextmenu={(e) => openConvMenu(e, c)}>
 							<button class="row-main" onclick={() => open(character.id, c.id)}>
 								<span><b>{c.title}</b><small title={absolute(lastAt(c))}>{$_("characterPage.lastActiveMeta", { values: { when: relative(lastAt(c)), count: c.messageCount } })}</small></span>
@@ -601,6 +679,7 @@
 						<li class="none">{recent.length ? $_("characterPage.noResults") : $_("characterPage.noConvsYet")}</li>
 					{/each}
 				</ul>
+				<ShowMore pager={convPager} total={filteredRecent.length} />
 			{/if}
 		</div>
 	</div>
@@ -619,72 +698,54 @@
 				<SplitButton label={$_("common.create")} onclick={createCharacter} menuLabel={$_("common.import")} items={[{ label: $_("characterPage.importFiles"), icon: Upload, onselect: importFiles }]} />
 			</ListToolbar>
 		</header>
-		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(list.map((c) => c.id)))} ondelete={removePicked} />{/if}
+		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(list.map((c) => c.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} />{/if}
 		{#if !library.characters.length}
+			<!-- 처음이면 시작 안내 (5-C-6), 빈 목록에서 바로 만들기·가져오기 -->
+			<Onboarding />
 			<EmptyState title={$_("characterPage.emptyTitle")} description={$_("characterPage.emptyDesc")}>
 				{#snippet icon()}<Users />{/snippet}
+				{#snippet action()}
+					<Button onclick={createCharacter}>{$_("common.create")}</Button>
+					<Button variant="secondary" onclick={importFiles}>{#snippet icon()}<Upload />{/snippet}{$_("characterPage.importFiles")}</Button>
+				{/snippet}
 			</EmptyState>
 		{:else}
 			<div class="grid">
-				{#each list as ch (ch.id)}
+				{#each charPager.take(list) as ch (ch.id)}
 					{@const convs = library.convsOf(ch.id)}
 					{@const cardImg = fileSrc(ch.avatar) ?? fileSrc(ch.cover)}
 					{@const imgPos = ch.avatar && ch.avatarFit ? `${ch.avatarFit.x ?? 50}% ${ch.avatarFit.y ?? 50}%` : !ch.avatar && ch.cover ? `center ${ch.coverY ?? 50}%` : undefined}
 					{@const summary = firstLine(ch.description)}
 					{@const selected = picked.has(ch.id)}
-					<!-- 카드 전체가 버튼 역할. 안쪽에 메뉴 버튼이 있어 div[role=button] 사용 -->
-					<div
-						class="char-card"
-						class:selected
-						role="button"
-						tabindex="0"
-						aria-pressed={selecting ? selected : undefined}
-						aria-label={ch.name}
+					<ItemCard
+						title={ch.name}
+						desc={summary || null}
+						image={cardImg}
+						ratio="3 / 4"
+						imagePosition={imgPos}
+						{selecting}
+						{selected}
 						onclick={() => (selecting ? pickChar(ch.id) : open(ch.id))}
-						onkeydown={(e) => {
-							if (e.target !== e.currentTarget) return;
-							if (e.key === "Enter" || e.key === " ") {
-								e.preventDefault();
-								if (selecting) pickChar(ch.id);
-								else open(ch.id);
-							}
-						}}
 						oncontextmenu={(e) => openCardMenu(e, ch)}
 					>
-						{#if cardImg}
-							<img class="char-img" src={cardImg} alt="" loading="lazy" style:object-position={imgPos} />
-						{:else}
-							<div class="char-fallback" style:--card-bg={ch.color ?? `oklch(0.45 0.08 ${[...ch.name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 17)})`}>
-								<span class="char-initial" aria-hidden="true">{(ch.name.trim()[0] ?? "?").toUpperCase()}</span>
-							</div>
-						{/if}
-						<div class="char-top">
-							{#if selecting}
-								<span class="char-check" aria-hidden="true">{selected ? "✓" : ""}</span>
-							{:else if ch.favorite}
-								<span class="char-fav" title={$_("characterPage.favMenu")}><Star /></span>
-							{:else}
-								<span></span>
-							{/if}
-							{#if !selecting}
-								<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-								<span class="char-menu" onclick={(e) => e.stopPropagation()}>
-									<IconButton label={$_("characterPage.itemMenuAria", { values: { title: ch.name } })} size="sm" onclick={(e) => openCardMenu(e, ch)}><Ellipsis /></IconButton>
-								</span>
-							{/if}
-						</div>
-						<div class="char-overlay">
-							<b class="char-name" title={ch.name}>{ch.name}</b>
-							{#if summary}<p class="char-desc">{summary}</p>{/if}
-							<div class="char-meta">
-								{#each ch.tags.slice(0, 3) as t (t)}<span class="char-tag">#{t}</span>{/each}
-								{#if convs.length}<span class="char-count">{$_("characterPage.convCountBadge", { values: { count: convs.length } })}</span>{/if}
-							</div>
-						</div>
-					</div>
+						{#snippet fallback()}
+							<Avatar name={ch.name} color={ch.color} size={64} />
+						{/snippet}
+						{#snippet titleAfter()}
+							{#if ch.favorite}<Star size={13} fill="currentColor" />{/if}
+						{/snippet}
+						{#snippet menu()}
+							<IconButton label={$_("characterPage.itemMenuAria", { values: { title: ch.name } })} size="sm" onclick={(e) => openCardMenu(e, ch)}><Ellipsis /></IconButton>
+						{/snippet}
+						{#snippet badges()}
+							{#each ch.tags.slice(0, 3) as t (t)}<Badge>#{t}</Badge>{/each}
+							{#if convs.length}<Badge>{$_("characterPage.convCountBadge", { values: { count: convs.length } })}</Badge>{/if}
+						{/snippet}
+					</ItemCard>
 				{:else}
 					<p class="none">{$_("characterPage.noResults")}</p>
 				{/each}
+				<ShowMore pager={charPager} total={list.length} />
 			</div>
 		{/if}
 	</div>
@@ -729,182 +790,10 @@
 	}
 	.grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(min(200px, 44%), 1fr));
-		gap: var(--space-4);
+		grid-template-columns: repeat(auto-fill, minmax(min(180px, 45%), 1fr));
+		gap: var(--space-3);
 		max-width: var(--page-wide);
 		margin: 0 auto;
-	}
-	.char-card {
-		position: relative;
-		aspect-ratio: 3 / 4;
-		border-radius: var(--radius-lg);
-		border: 1px solid var(--border);
-		background: var(--surface);
-		overflow: hidden;
-		cursor: pointer;
-		-webkit-user-select: none;
-		user-select: none;
-		-webkit-touch-callout: none;
-		transition:
-			transform var(--duration-fast) var(--ease),
-			border-color var(--duration-fast) var(--ease),
-			box-shadow var(--duration-fast) var(--ease);
-	}
-	.char-card:hover {
-		border-color: var(--border-strong);
-		box-shadow: var(--shadow-md);
-		transform: translateY(-2px);
-	}
-	.char-card:focus-visible {
-		outline: 2px solid var(--focus-ring);
-		outline-offset: 2px;
-	}
-	.char-card.selected {
-		border-color: var(--accent);
-		box-shadow: 0 0 0 2px var(--accent);
-	}
-	.char-img {
-		position: absolute;
-		inset: 0;
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		display: block;
-		transition: transform 240ms var(--ease);
-	}
-	.char-card:hover .char-img {
-		transform: scale(1.03);
-	}
-	.char-fallback {
-		position: absolute;
-		inset: 0;
-		display: grid;
-		place-items: center;
-		background: linear-gradient(160deg, var(--card-bg), color-mix(in oklab, var(--card-bg) 55%, #000));
-	}
-	.char-initial {
-		font-size: 3rem;
-		font-weight: 700;
-		color: rgb(255 255 255 / 0.85);
-		text-shadow: 0 2px 10px rgb(0 0 0 / 0.25);
-		transform: translateY(-16%);
-	}
-	.char-top {
-		position: absolute;
-		top: var(--space-2);
-		left: var(--space-2);
-		right: var(--space-2);
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		z-index: 2;
-		pointer-events: none;
-	}
-	.char-check {
-		display: grid;
-		place-items: center;
-		width: 24px;
-		height: 24px;
-		border: 2px solid #fff;
-		border-radius: 6px;
-		background: rgb(0 0 0 / 0.45);
-		color: #fff;
-		font-size: 13px;
-		font-weight: 700;
-	}
-	.char-card.selected .char-check {
-		background: var(--accent);
-	}
-	.char-fav {
-		display: grid;
-		place-items: center;
-		width: 26px;
-		height: 26px;
-		border-radius: var(--radius-full);
-		background: rgb(0 0 0 / 0.45);
-		color: #facc15;
-		backdrop-filter: blur(4px);
-	}
-	.char-fav :global(svg) {
-		width: 14px;
-		height: 14px;
-		fill: currentColor;
-	}
-	.char-menu {
-		pointer-events: auto;
-		border-radius: var(--radius-full);
-		background: rgb(0 0 0 / 0.42);
-		backdrop-filter: blur(4px);
-		opacity: 0;
-		transition: opacity var(--duration-fast) var(--ease);
-	}
-	.char-menu :global(button) {
-		color: #fff;
-	}
-	.char-card:hover .char-menu,
-	.char-card:focus-within .char-menu {
-		opacity: 1;
-	}
-	@media (hover: none) {
-		.char-menu {
-			opacity: 1;
-		}
-	}
-	.char-overlay {
-		position: absolute;
-		inset: auto 0 0 0;
-		padding: var(--space-10) var(--space-3) var(--space-3);
-		background: linear-gradient(to top, rgb(0 0 0 / 0.88) 0%, rgb(0 0 0 / 0.56) 55%, transparent 100%);
-		color: #fff;
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		z-index: 1;
-		pointer-events: none;
-	}
-	.char-name {
-		font-size: var(--text-md);
-		font-weight: 700;
-		line-height: 1.25;
-		color: #fff;
-		text-shadow: 0 1px 3px rgb(0 0 0 / 0.5);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.char-desc {
-		margin: 0;
-		font-size: var(--text-xs);
-		line-height: 1.4;
-		color: rgb(255 255 255 / 0.88);
-		text-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
-		display: -webkit-box;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
-		-webkit-box-orient: vertical;
-		overflow: hidden;
-	}
-	.char-meta {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 4px;
-		margin-top: 2px;
-		min-height: 20px;
-	}
-	.char-tag,
-	.char-count {
-		font-size: 11px;
-		line-height: 1.2;
-		padding: 2px 6px;
-		border-radius: var(--radius-full);
-		background: rgb(255 255 255 / 0.16);
-		color: rgb(255 255 255 / 0.92);
-		backdrop-filter: blur(4px);
-		max-width: 100%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.detail {
 		height: 100%;

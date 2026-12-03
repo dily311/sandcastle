@@ -4,9 +4,12 @@ import { toasts } from "$shared/stores/toast.svelte";
 import {
 	beginStProgress,
 	endStProgress,
+	finishJobProgress,
+	handleJobProgressEvent,
 	handleStProgressEvent,
 	handleSyncProgressEvent,
 	resetBgProgressForTest,
+	updateJobProgress,
 } from "./syncProgress.svelte";
 
 describe("syncProgress · SillyTavern & Sync 진행률 토스트·Android 포그라운드 알림", () => {
@@ -18,11 +21,11 @@ describe("syncProgress · SillyTavern & Sync 진행률 토스트·Android 포그
 	});
 
 	beforeEach(() => {
-		nativeMessages.length = 0;
 		(window as unknown as { SandcastleNative?: { postMessage(msg: string): void } }).SandcastleNative = {
 			postMessage: (msg: string) => nativeMessages.push(msg),
 		};
 		resetBgProgressForTest();
+		nativeMessages.length = 0;
 		toasts.items = [];
 	});
 
@@ -94,5 +97,27 @@ describe("syncProgress · SillyTavern & Sync 진행률 토스트·Android 포그
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("jobs 대기열 작업은 job::progress 이벤트를 클릭 해제 토스트와 Android 포그라운드 알림 막대에 실시간 반영한다", () => {
+		updateJobProgress({ title: "백업", label: "백업", queueDone: 0, queueTotal: 1, delayToastMs: 500 });
+		// 500ms 전에는 짧은 작업을 위해 토스트·알림을 띄우지 않는다
+		expect(toasts.items).toHaveLength(0);
+		expect(nativeMessages).toHaveLength(0);
+
+		// 백엔드에서 job::progress가 올라오면 즉시 클릭 해제 토스트와 Android 포그라운드 막대가 뜬다
+		handleJobProgressEvent({ current: 4, total: 10 });
+		expect(toasts.items).toHaveLength(1);
+		expect(toasts.items[0].dismissOnClick).toBe(true);
+		expect(toasts.items[0].message).toContain("4/10 · 40%");
+		expect(toasts.items[0].progress).toEqual({ current: 4, total: 10 });
+		expect(nativeMessages.some((m) => m.startsWith("sync:progress:"))).toBe(true);
+
+		// 사용자가 눌러 닫으면 이후 갱신에도 토스트는 다시 뜨지 않고 완료 시 sync:stop 전송
+		toasts.dismiss(toasts.items[0].id, true);
+		handleJobProgressEvent({ current: 10, total: 10 });
+		expect(toasts.items).toHaveLength(0);
+		finishJobProgress();
+		expect(nativeMessages.at(-1)).toBe("sync:stop");
 	});
 });

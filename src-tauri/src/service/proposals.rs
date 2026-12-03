@@ -447,14 +447,18 @@ pub async fn pending_count(db: &SqlitePool) -> Result<i64> {
         .await?)
 }
 
-async fn set_status(tx: &mut sqlx::SqliteConnection, id: &str, status: &str, target: Option<&str>) -> Result<()> {
-    sqlx::query("UPDATE change_proposals SET status = ?, decided_at = ?, target_id = COALESCE(?, target_id) WHERE id = ?")
-        .bind(status)
+async fn transition_status(tx: &mut sqlx::SqliteConnection, id: &str, expected: &str, next: &str, target: Option<&str>) -> Result<()> {
+    let res = sqlx::query("UPDATE change_proposals SET status = ?, decided_at = ?, target_id = COALESCE(?, target_id) WHERE id = ? AND status = ?")
+        .bind(next)
         .bind(now_ms())
         .bind(target)
         .bind(id)
+        .bind(expected)
         .execute(tx)
         .await?;
+    if res.rows_affected() == 0 {
+        return Err(bad("이미 처리된 제안입니다"));
+    }
     Ok(())
 }
 
@@ -495,7 +499,7 @@ pub async fn apply(db: &SqlitePool, id: &str) -> Result<ChangeProposal> {
                 return Err(bad("제안한 뒤 원본이 바뀌어 적용하지 않음 — 거절하고 다시 제안받으세요"));
             }
             write(&mut tx, p.kind, &target, &after).await?;
-            set_status(&mut tx, id, "applied", None).await?;
+            transition_status(&mut tx, id, "pending", "applied", None).await?;
         }
         "create" => {
             let parent = p.parent_id.clone().unwrap_or_default();
@@ -519,7 +523,7 @@ pub async fn apply(db: &SqlitePool, id: &str) -> Result<ChangeProposal> {
             .execute(&mut *tx)
             .await?;
             write(&mut tx, p.kind, &new_id, &after).await?;
-            set_status(&mut tx, id, "applied", Some(&new_id)).await?;
+            transition_status(&mut tx, id, "pending", "applied", Some(&new_id)).await?;
         }
         other => return Err(bad(format!("모르는 op: {other}"))),
     }
@@ -532,9 +536,9 @@ pub async fn reject(db: &SqlitePool, id: &str) -> Result<ChangeProposal> {
     if p.status != "pending" {
         return Err(bad(format!("이미 고른 제안 ({})", p.status)));
     }
-    let mut conn = db.acquire().await?;
-    set_status(&mut conn, id, "rejected", None).await?;
-    drop(conn);
+    let mut tx = db.begin().await?;
+    transition_status(&mut tx, id, "pending", "rejected", None).await?;
+    tx.commit().await?;
     get(db, id).await
 }
 
@@ -556,7 +560,7 @@ pub async fn revert(db: &SqlitePool, id: &str) -> Result<ChangeProposal> {
         let before: Map<String, Value> = p.fields.iter().map(|f| (f.field.clone(), f.before.clone())).collect();
         write(&mut tx, p.kind, &target, &before).await?;
     }
-    set_status(&mut tx, id, "reverted", None).await?;
+    transition_status(&mut tx, id, "applied", "reverted", None).await?;
     tx.commit().await?;
     get(db, id).await
 }

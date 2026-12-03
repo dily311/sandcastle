@@ -2,6 +2,8 @@
 	// 메시지·캐릭터 개요 공통 본문 (format.ts의 블록을 그린다, 5-E-27 GFM)
 	import { HtmlView } from "$shared/ui";
 	import { renderUiHtml } from "$shared/html/markdown";
+	import { lookupCg } from "./cgVariants";
+	import { fileSrc } from "$shared/ipc/file";
 	import type { Block } from "./format";
 	import { isStatusPin, pinKey } from "$features/status/pin";
 	import { panel } from "$app/panel.svelte";
@@ -9,6 +11,27 @@
 	/** collapsePins: 상태창 블록을 본문에서 숨기고 고정 자리로 보낸다 (Set이면 선택된 출처만 숨김) */
 	let { blocks, images = {}, collapsePins = false }: { blocks: Block[]; images?: Record<string, string>; collapsePins?: boolean | ReadonlySet<string> } = $props();
 	const isCollapsedPin = (b: Block) => !!collapsePins && isStatusPin(b) && (collapsePins === true || collapsePins.has(pinKey(b)));
+
+	const escAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+	/** 코드 블록 밖 HTML(`<div>…<cg>키</cg>…</div>`) 안에 들어간 `<cg>` 태그도 에셋 그림으로 치환한다 */
+	function renderUiHtmlWithCg(code: string): string {
+		if (!/<cg>/i.test(code)) return renderUiHtml(code);
+		const slots: { key: string; src: string }[] = [];
+		const marked = code.replace(/<cg>\s*([^<]+?)\s*<\/cg>/gi, (_, rawKey: string) => {
+			const key = rawKey.trim();
+			const src = lookupCg(images, key);
+			if (!src) return "";
+			const idx = slots.push({ key, src }) - 1;
+			return `@@SC_CG_SLOT_${idx}@@`;
+		});
+		const html = renderUiHtml(marked);
+		if (!slots.length) return html;
+		return html.replace(/@@SC_CG_SLOT_(\d+)@@/g, (m, n: string) => {
+			const slot = slots[Number(n)];
+			if (!slot) return m;
+			return `<figure class="cg sc-cg"><img src="${escAttr(slot.src)}" alt="${escAttr(slot.key)}" loading="lazy" /><figcaption>${escAttr(slot.key)}</figcaption></figure>`;
+		});
+	}
 </script>
 
 {#each blocks as b, i (i)}
@@ -19,11 +42,17 @@
 		<div class="md sc-md">{@html b.html}</div>
 	{:else if b.kind === "html" && b.scripts === false}
 		<!-- 코드 블록 밖 HTML: 안의 글도 마크다운으로, 허용 목록으로 거른 뒤 UI로 바로 그린다 (JS 없음) -->
-		<div class="ui-html md sc-md sc-ui-html">{@html renderUiHtml(b.code)}</div>
+		<div class="ui-html md sc-md sc-ui-html">{@html renderUiHtmlWithCg(b.code)}</div>
 	{:else if b.kind === "html"}
 		<HtmlView code={b.code} />
-	{:else if b.kind === "cg" && images[b.key]}
-		<figure class="cg sc-cg"><img src={images[b.key]} alt={b.key} loading="lazy" /><figcaption>{b.key}</figcaption></figure>
+	{:else if b.kind === "illust"}
+		<!-- 사용자 삽화 (5-O-4) -->
+		<figure class="illust sc-illust"><img src={fileSrc(b.path)} alt="" loading="lazy" /></figure>
+	{:else if b.kind === "cg"}
+		{@const src = lookupCg(images, b.key)}
+		{#if src}
+			<figure class="cg sc-cg"><img {src} alt={b.key} loading="lazy" /><figcaption>{b.key}</figcaption></figure>
+		{/if}
 	{/if}
 {/each}
 
@@ -159,19 +188,17 @@
 		color: var(--accent-text, var(--accent));
 	}
 	/* 다인봇 말한 사람 (5-F-2) */
+	/* 두 칸: 그림 | "이름 대사" (5-F-2-6). 대사가 길면 오른쪽 칸 안에서 줄바꿈 */
 	.md :global(p.say) {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		column-gap: var(--space-2);
+		align-items: start;
+	}
+	.md :global(p.say .sc-speaker) {
 		display: flex;
-		align-items: baseline;
-		flex-wrap: wrap;
-		gap: 0 6px;
 	}
-	.md :global(.who) {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		align-self: center;
-	}
-	.md :global(.who .av) {
+	.md :global(p.say .av) {
 		width: 20px;
 		height: 20px;
 		border-radius: 50%;
@@ -182,7 +209,12 @@
 		font-size: 11px;
 		font-weight: 600;
 	}
-	.md :global(.who b) {
+	/* 그림이 있으면 감정이 보이게 크게 (이름 첫 글자는 작게 그대로) */
+	.md :global(p.say.pic .av) {
+		width: var(--control-lg);
+		height: var(--control-lg);
+	}
+	.md :global(p.say .name) {
 		font-weight: 600;
 	}
 	/* 코드 블록 밖 HTML (ADR-004 추가) */
@@ -215,5 +247,14 @@
 		color: var(--text-faint);
 		opacity: 0;
 		height: 0;
+	}
+	.illust {
+		margin: var(--space-2) 0;
+	}
+	.illust img {
+		max-width: 100%;
+		max-height: 60vh;
+		border-radius: var(--radius-md);
+		display: block;
 	}
 </style>

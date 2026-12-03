@@ -1,3 +1,6 @@
+import { announce } from "$shared/stores/announce.svelte";
+import { get } from "svelte/store";
+import { _ } from "svelte-i18n";
 // 열린 대화 하나: 메시지 목록, 보내기·다시 생성·멈추기(스트리밍), 스와이프, 수정·숨김·챕터·삭제
 // 메시지 저장은 백엔드(chat_send / chat_regenerate)가 하고, 여기서는 결과만 반영한다.
 import { Channel } from "@tauri-apps/api/core";
@@ -41,11 +44,21 @@ let listening = false;
 function watchDone() {
 	if (listening) return;
 	listening = true;
-	void onEvent<{ conversationId: string }>("chat:dialogue:done", ({ conversationId }) => {
+	void onEvent<{ conversationId: string; fullMessage?: string }>("chat:dialogue:done", ({ conversationId, fullMessage }) => {
+		let shown = false;
 		for (const ref of open) {
 			const s = ref.deref();
 			if (!s) open.delete(ref);
-			else if (s.convId === conversationId && !s.busy) void s.load().then(() => s.finishRewrite()).catch(() => {});
+			else if (s.convId === conversationId) {
+				shown = true;
+				if (!s.busy) void s.load().then(() => s.finishExternalReply()).catch(() => {});
+			}
+		}
+		// 보고 있는 대화의 응답이 끝나면 화면 읽기에 한 번 (5-C-3-5, Q6 ⑤) — 읽씹(빈 메시지)은 알리지 않는다
+		if (shown && (fullMessage === undefined || fullMessage.trim().length > 0)) {
+			const conv = library.conversations.find((c) => c.id === conversationId);
+			const name = library.characters.find((c) => c.id === conv?.characterId)?.name ?? "AI";
+			announce(get(_)("a11y.replyArrived", { values: { name } }));
 		}
 		void library.refresh(conversationId);
 	});
@@ -57,20 +70,36 @@ function watchDone() {
 	});
 }
 
-/** 진행 중인 응답 */
-interface Live {
-	/** send: 새 응답 / regenerate: 기존 메시지 다시 만들기 / continue: 마지막 AI 메시지 뒤에 이어 쓰기 / peek: 폰 엿보기 (AI가 두 사람 몫을 모두 씀) */
-	kind: "send" | "regenerate" | "continue" | "peek";
-	text: string;
-	/** 다시 만들거나 이어 쓰는 메시지 */
-	targetId?: string;
-	/** 이어 쓰기: 받은 조각 앞에 보일 원래 글 */
-	base?: string;
-	/** 저장 전 보여줄 내 입력 */
-	userText?: string;
-	/** 저장 전 보여줄 첨부 이미지 (미리보기 주소) */
-	userImages?: string[];
-}
+/** 진행 중인 응답 (판별 유니온: 종류별 필수 필드를 컴파일 시점에 보장) */
+export type Live =
+	| {
+			/** send: 새 응답 */
+			kind: "send";
+			text: string;
+			/** 저장 전 보여줄 내 입력 */
+			userText?: string;
+			/** 저장 전 보여줄 첨부 이미지 (미리보기 주소) */
+			userImages?: string[];
+	  }
+	| {
+			/** regenerate: 기존 메시지 다시 만들기 */
+			kind: "regenerate";
+			text: string;
+			targetId: string;
+	  }
+	| {
+			/** continue: 마지막 AI 메시지 뒤에 이어 쓰기 */
+			kind: "continue";
+			text: string;
+			targetId: string;
+			/** 이어 쓰기: 받은 조각 앞에 보일 원래 글 */
+			base: string;
+	  }
+	| {
+			/** peek: 폰 엿보기 (AI가 두 사람 몫을 모두 씀) */
+			kind: "peek";
+			text: string;
+	  };
 
 /** 받은 조각을 나눠 붙이는 간격 (ms) */
 const REVEAL_TICK_MS = 30;
@@ -173,20 +202,21 @@ export class ChatSession {
 		this.stopReveal();
 	}
 
-	/** 응답 뒤 자동 번역·읽기·그림·플러그인 후처리. 자동 재생성이 곧 이 응답을 바꿀 예정이면 미루고, 사슬이 끝난 마지막 응답에 한 번만 돌린다 */
+	/** 응답 뒤 자동 번역·읽기·그림·플러그인 후처리. 자동 재생성이 곧 이 응답을 바꿀 예정이거나 읽씹(빈 메시지)이면 건너뛴다 */
 	private runAfterReply(m: Message) {
-		const info = (m.meta as { info?: { rewritePending?: unknown } } | null)?.info;
-		if (info?.rewritePending) return;
+		const info = (m.meta as { info?: { rewritePending?: unknown; seenOnly?: boolean } } | null)?.info;
+		if (info?.rewritePending || info?.seenOnly || !m.content.trim()) return;
 		this.afterDone.add(`${m.id}:${(m.meta as { swipeId?: number } | null)?.swipeId ?? 0}`);
 		void afterReply(m, (x) => this.replace(x)).then((x) => x !== m && this.replace(x));
 	}
 
-	/** 자동 재생성으로 만든 응답이 확정되면(더 이어지지 않음) 후처리를 한 번 돌린다 */
-	finishRewrite() {
+	/** 자동 재생성·지연 답장·선톡처럼 백엔드에서 도착한 응답이 확정되면 후처리를 한 번 돌린다 */
+	finishExternalReply() {
 		const m = this.last;
-		const meta = m?.meta as { swipeId?: number; info?: { rewrite?: unknown; rewritePending?: unknown } } | null;
-		if (!m || m.role !== "assistant" || !meta?.info?.rewrite || meta.info.rewritePending) return;
-		if (this.afterDone.has(`${m.id}:${meta.swipeId ?? 0}`)) return;
+		const meta = m?.meta as { swipeId?: number; info?: { rewrite?: unknown; rewritePending?: unknown; seenOnly?: boolean; deliverAt?: number } } | null;
+		if (!m || m.role !== "assistant" || meta?.info?.rewritePending || meta?.info?.seenOnly) return;
+		if (typeof meta?.info?.deliverAt === "number" && meta.info.deliverAt > Date.now()) return;
+		if (this.afterDone.has(`${m.id}:${meta?.swipeId ?? 0}`)) return;
 		this.runAfterReply(m);
 	}
 
@@ -210,8 +240,10 @@ export class ChatSession {
 			const turn = await call(commands.chatSend(this.convId, text, attachments, ghost, this.channel()), src);
 			await this.drain();
 			if (turn.user) this.messages.push(turn.user);
-			this.replace(turn.assistant);
-			this.runAfterReply(turn.assistant);
+			if (turn.assistant) {
+				this.replace(turn.assistant);
+				this.runAfterReply(turn.assistant);
+			}
 		} catch {
 			// 입력은 응답 실패와 상관없이 저장돼 있을 수 있다
 			await this.load().catch(() => {});
@@ -231,8 +263,10 @@ export class ChatSession {
 		try {
 			const turn = await call(commands.chatContinue(this.convId, this.channel()), src);
 			await this.drain();
-			this.replace(turn.assistant);
-			this.runAfterReply(turn.assistant);
+			if (turn.assistant) {
+				this.replace(turn.assistant);
+				this.runAfterReply(turn.assistant);
+			}
 		} catch {
 			await this.load().catch(() => {});
 		} finally {
@@ -250,8 +284,10 @@ export class ChatSession {
 		try {
 			const turn = await call(commands.chatRegenerate(this.convId, swipe, extra, this.channel()), src);
 			await this.drain();
-			this.replace(turn.assistant);
-			this.runAfterReply(turn.assistant);
+			if (turn.assistant) {
+				this.replace(turn.assistant);
+				this.runAfterReply(turn.assistant);
+			}
 		} catch {
 			/* 토스트로 알림 */
 		} finally {

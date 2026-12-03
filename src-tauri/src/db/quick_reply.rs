@@ -27,6 +27,19 @@ where
         .into())
 }
 
+pub async fn toggle_quick_reply_set<'e, E>(executor: E, id: &str, enabled: bool) -> Result<(), Error>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    sqlx::query("UPDATE quick_reply_sets SET enabled=? WHERE id=?")
+        .bind(enabled)
+        .bind(id)
+        .execute(executor)
+        .await?;
+
+    Ok(())
+}
+
 /// 넣거나 고친다. 저장한 id를 돌려준다
 pub async fn upsert_quick_reply_set<'e, E>(executor: E, input: &QuickReplySetInput) -> Result<String, Error>
 where

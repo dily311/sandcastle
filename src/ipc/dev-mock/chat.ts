@@ -24,6 +24,7 @@ const character = (id: string, name: string, description: string, extra: Partial
 	cover: null,
 	coverY: 50,
 	avatarFit: null,
+	profileImages: [],
 	description,
 	alternateDescriptions: [],
 	firstMessage: null,
@@ -71,6 +72,8 @@ const personas: Persona_Serialize[] = [
 const presets: PromptPresets_Serialize[] = [
 	{ id: "default", name: "기본 배치", description: null, presetType: "chat_completion", sourceFormat: "native", configJson: {}, settingsJson: null, compatibilityJson: null, createdAt: 0, updatedAt: 0 },
 	{ id: "st", name: "Default (ST)", description: null, presetType: "chat_completion", sourceFormat: "sillytavern", configJson: {}, settingsJson: null, compatibilityJson: null, createdAt: 0, updatedAt: 0 },
+	// 폰 SNS 기본 프리셋 (migration 126)
+	{ id: "sns", name: "SNS", description: null, presetType: "chat_completion", sourceFormat: "native", configJson: {}, settingsJson: { temperature: 1, max_tokens: 16000, context_size: 32768, top_p: 0.95, stream: false }, compatibilityJson: null, createdAt: 0, updatedAt: 0 },
 ];
 
 const apis: ApiProfiles[] = [{ id: "gemini", name: "Gemini", provider: "google", formatType: "google", baseUrl: "", model: "gemini-3.7-flash", customModels: [], verified: true, createdAt: 0, updatedAt: 0 }];
@@ -140,14 +143,43 @@ let pluginSetting = {
 		steps: 28,
 		scale: 5,
 		sampler: "k_euler_ancestral",
+		quality: "standard",
+		autoGenerate: false,
 	},
 	quickReply: { sets: [] as unknown[] },
 	phone: { apiProfileId: null as string | null, presetId: null as string | null },
 	memory: { apiProfileId: null as string | null, model: "", dimensions: null as number | null, tokenCap: 200000, docPrefix: "", queryPrefix: "", autoRecall: false, recallTokens: 1500, recallTopK: 4, recallScope: "character" },
 	summary: { apiProfileId: null as string | null },
-	rewrite: { maxAttempts: 1, banned: true, stuck: true },
+	memoryGraph: {
+		apiProfileId: null as string | null,
+		model: "",
+		confirmTail: 4,
+		localSimpleMode: false,
+		autoExtract: false,
+		autoPromote: false,
+		autoDeleteOnSourceDelete: false,
+		thresholds: {
+			absFloor: null as number | null,
+			localReinforceMin: null as number | null,
+			relatedMin: null as number | null,
+			tombstoneBlockMin: null as number | null,
+		},
+		embeddingMode: "remoteApi",
+		localEmbed: {
+			enabled: false,
+			modelId: "embeddinggemma-300m-q4",
+			dimensions: 256,
+			acceptedTerms: false,
+			modelPath: null as string | null,
+		},
+	},
+	rewrite: { enabled: false, maxAttempts: 1, banned: true, bannedWords: [] as string[], stuck: true },
 	ghost: { apiProfileId: null as string | null, length: "medium", guide: "", sendWithoutDraft: false },
 	lint: { unclosed: "report", repeat: "report", stuck: "report", impersonate: "report", banned: "off", bannedWords: [] as string[], length: "off", minChars: 0, maxChars: 0 },
+	status: { aiVars: false },
+	schedule: { aiEdit: false, aiAppointments: false },
+	sns: { feedCount: 10, drawAll: false, presetId: null as string | null },
+	prompts: {},
 	sync: { folder: null as string | null, auto: false, intervalMinutes: 30, target: "folder", driveEmail: null as string | null, wifiOnly: true },
 };
 // 공용 번역 캐시 (언어 + 원문 → 번역문)
@@ -184,6 +216,9 @@ const gallery: MockImage[] = [
 		tags: ["preset"],
 	}),
 	img({ path: "https://placehold.co/600x400/png?text=upload", source: "upload", name: "my_scene.png", tags: ["upload"], createdAt: Date.now() - 7200_000 }),
+	// 이모티콘 팩 (5-K-3)
+	img({ path: "https://placehold.co/160x160/png?text=hi", source: "upload", name: "안녕.png", tags: ["upload", "sticker:토끼"] }),
+	img({ path: "https://placehold.co/160x160/png?text=lol", source: "upload", name: "웃음.png", tags: ["upload", "sticker:토끼"] }),
 ];
 /** 갤러리 밖 그림 (캐릭터 에셋 등) */
 const externalImages: MockImage[] = [img({ path: "https://placehold.co/400x400/png?text=cg", source: "asset", name: "Seraphina · smile", readonly: true, createdAt: Date.now() - 86_400_000 })];
@@ -249,13 +284,30 @@ function addMsg(conv: Conv, role: "user" | "assistant", content: string, ago: nu
 	addMsg(b, "user", "안녕", 300);
 	const f = addConv({ title: "늑대 무리 습격", characterId: "sera", meta: { sillytavern: {} } }, 4000);
 	for (let i = 0; i < 6; i++) addMsg(f, i % 2 ? "user" : "assistant", `${i + 1}번째 메시지`, 4000 - i);
+	// 다인봇 감정 말머리 (5-F-2-4 확인용)
+	addMsg(b, "assistant", "유나|smile: 안녕하세요! 저는 견습 마법사예요.\n유나|cry: 그런데 길을 잃었어요…\nSeraphina: 걱정 마요, 데려다줄게요.", 299);
 	const c = addConv({ title: "성 앞의 약속", characterId: "aria" }, 1500);
-	addMsg(c, "assistant", '"기사가 되면 꼭 지켜줄게."', 1500);
+	// AI가 넘어가기 제안 (5-M-6-3): 응답 끝 <switch/>를 뗀 자리
+	addMsg(c, "assistant", '"기사가 되면 꼭 지켜줄게. 도착하면 문자할게."', 1500, { info: { model: "gemini-3.7-flash", switchOffer: "phone" } });
 	// 폰 대화 (Min의 폰)
 	const p = addConv({ title: "Seraphina", characterId: "sera", mode: "phone" }, 8);
 	addMsg(p, "assistant", "눈 떴어요?\n어제 숲에서 쓰러져 있길래 데려왔어요", 10);
 	addMsg(p, "user", "여기 어디예요??", 9);
-	addMsg(p, "assistant", "제 오두막이에요\n조금 더 쉬어요", 8);
+	addMsg(p, "assistant", "제 오두막이에요\n조금 더 쉬어요\n일어나면 거실로 나와요", 8, { info: { model: "gemini-3.7-flash", switchOffer: "chat" } });
+	// 폰 생활감 (5-A-5): 반응이 붙은 내 말, 30초 뒤 읽고 90초 뒤 오는 답
+	addMsg(p, "user", "고마워요 ㅠㅠ", 3, { reaction: "❤️", reactionAt: now() - 2 * MIN });
+	addMsg(p, "user", "지금 뭐 해요?", 1);
+	addMsg(p, "assistant", "약초 손질 중이에요\n이따 얘기해요", 1, { info: { model: "gemini-3.7-flash", readAt: now() + 30_000, deliverAt: now() + 90_000 } });
+}
+
+// 큰 데이터 확인용 (1-K-3, Q7): 주소에 ?many 를 붙이면 캐릭터·대화를 1500개씩 더한다 (미리보기 전용)
+// (?many=chars 또는 ?many=convs 면 그쪽만)
+const many = typeof location !== "undefined" ? new URLSearchParams(location.search).get("many") : null;
+if (many !== null) {
+	for (let i = 0; i < 1500; i++) {
+		if (many !== "convs") characters.push(character(`many${i}`, `테스트 캐릭터 ${i}`, `많은 데이터 확인용 ${i}`, { tags: [i % 2 ? "짝" : "홀"] }));
+		if (many !== "chars") addConv({ title: `세라 대화 ${i}`, characterId: "sera" }, 3000 + i);
+	}
 }
 
 const view = (c: Conv): Conversation_Serialize => {
@@ -266,6 +318,17 @@ const conv = (id: string) => {
 	const c = convs.find((c) => c.id === id);
 	if (!c) throw { code: "RESOURCE_NOT_FOUND", category: "NOT_FOUND", message: "대화를 찾을 수 없음", retryable: false };
 	return c;
+};
+type PhoneLink = { on: boolean; id: string | null };
+const linkOf = (c: Conv): PhoneLink => ({ on: false, id: null, ...((c.meta as { phoneLink?: PhoneLink } | null)?.phoneLink ?? {}) });
+/** 대화 meta.phoneLink 바꾸기 (onlyIfPointsTo가 있으면 그 대화를 가리킬 때만) */
+const setLink = (id: string, link: PhoneLink | null, onlyIfPointsTo?: string) => {
+	const c = convs.find((x) => x.id === id);
+	if (!c || (onlyIfPointsTo && linkOf(c).id !== onlyIfPointsTo)) return;
+	const meta: Record<string, unknown> = { ...((c.meta as object) ?? {}) };
+	if (link) meta.phoneLink = link;
+	else delete meta.phoneLink;
+	c.meta = meta as never;
 };
 const msgsOf = (id: string) => messages.filter((m) => m.conversationId === id).sort((a, b) => a.createdAt - b.createdAt);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -380,6 +443,20 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		g.tags = tags as string[];
 		return g;
 	},
+	// 이모티콘 뜻 (5-L-1)
+	set_image_description: ({ path, description }) => {
+		const g = gallery.find((x) => x.path === path)! as MockImage & { description?: string | null };
+		g.description = (description as string).trim() || null;
+		return g;
+	},
+	// 그림 가져오기: 미리보기에는 파일이 없어 이름만 쓴 자리 그림
+	import_gallery_images: ({ paths }) =>
+		(paths as string[]).map((p) => {
+			const name = p.split(/[\/]/).pop() ?? "img.png";
+			const g = img({ path: `https://placehold.co/160x160/png?text=${encodeURIComponent(name)}`, source: "upload", name, tags: ["upload"] });
+			gallery.push(g);
+			return g;
+		}),
 	rename_gallery_image: ({ path, name }) => {
 		const g = gallery.find((x) => x.path === path)!;
 		g.name = name as string;
@@ -528,7 +605,7 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 	},
 	export_conversation: ({ id }) => msgsOf(id as string).length,
 	// 첨부는 미리보기가 되도록 data: 주소를 그대로 경로로 씀
-	store_dropped_file: ({ name, dataBase64, keep }) => (keep ? (dataBase64 as string) : `C:/mock/drop/${name as string}`),
+	store_dropped_file: ({ dataBase64 }) => (dataBase64 as string),
 	display_messages: ({ conversationId, items }) => {
 		const c = conv(conversationId as string);
 		const ch = characters.find((x) => x.id === c.characterId)?.name ?? "";
@@ -572,12 +649,106 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		const msgs = msgsOf(conversationId as string).filter((m) => !(m.meta as { hidden?: boolean } | null)?.hidden);
 		const history = msgs.reduce((n, m) => n + Math.ceil(m.content.length / 1.5), 0);
 		const presetId = c.promptPresetId || "default";
-		return { used: 640 + history, system: 640, history, historyCount: msgs.length, limit: 8192, reserved: 1024, presetId, presetName: presetId === "default" ? "기본 배치" : presetId, plugins: [], memoryRecall: null, summary: null };
+		return {
+			used: 640 + history,
+			system: 640,
+			history,
+			historyCount: msgs.length,
+			limit: 8192,
+			reserved: 1024,
+			presetId,
+			presetName: presetId === "default" ? "기본 배치" : presetId,
+			apiFormat: "gemini",
+			baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+			plugins: [],
+			// 회상 표시 확인용 (3-C-5-2): 같은 캐릭터의 다른 대화 첫 메시지 하나
+			memoryRecall: (() => {
+				const other = convs.find((x) => x.characterId === c.characterId && x.id !== c.id && x.mode !== "phone");
+				const first = other ? msgsOf(other.id)[0] : undefined;
+				return other && first
+					? { status: "used", reason: null, tokens: 120, hits: [{ conversationId: other.id, conversationTitle: other.title, firstMessageId: first.id, lastMessageId: first.id, score: 0.8, tokens: 120 }] }
+					: null;
+			})(),
+			summary: null,
+			cache: {
+				stablePrefixTokens: 640 + history,
+				historyTruncated: false,
+				midChatInjection: false,
+				hasVolatileTimeMacro: false,
+				hasDynamicWiBeforeChat: false,
+				hasVarsInSystem: false,
+				lastCachedTokens: null,
+				lastModel: "gemini-3.7-flash",
+				lastResponseAt: null,
+				prefixChanged: false,
+				hadEarlierHit: false,
+			},
+		};
 	},
 	update_message_meta: ({ id, meta }) => {
 		const m = messages.find((x) => x.id === id);
 		if (m) m.meta = meta as never;
 		return null;
+	},
+	// 폰 ↔ 대화 연결 (5-H-1): service/chat/link.rs 흉내 — meta.phoneLink = { on, id }
+	link_phone_conversation: ({ conversationId, otherId }) => {
+		const a = conv(conversationId);
+		const b = conv(otherId);
+		for (const c of [a, b]) {
+			const old = linkOf(c).id;
+			if (old && old !== a.id && old !== b.id) setLink(old, null, c.id);
+		}
+		setLink(a.id, { on: true, id: b.id });
+		setLink(b.id, { on: true, id: a.id });
+		return view(a);
+	},
+	unlink_phone_conversation: ({ conversationId }) => {
+		const c = conv(conversationId);
+		const l = linkOf(c);
+		if (l.id) setLink(l.id, null, c.id);
+		setLink(c.id, l.on ? { on: true, id: null } : null);
+		return view(c);
+	},
+	set_phone_link_on: ({ conversationId, on }) => {
+		const c = conv(conversationId);
+		const l = linkOf(c);
+		const other = l.id ? convs.find((x) => x.id === l.id) : undefined;
+		if (other && linkOf(other).id === c.id) setLink(other.id, { ...linkOf(other), on: on as boolean });
+		setLink(c.id, { ...l, on: on as boolean });
+		return view(c);
+	},
+	list_phone_link_candidates: ({ conversationId }) => {
+		const me = conv(conversationId);
+		return convs.filter((c) => c.id !== me.id && (c.mode === "phone") !== (me.mode === "phone") && c.characterId === me.characterId).map(view);
+	},
+	get_phone_link_partner: ({ conversationId }) => {
+		const me = conv(conversationId);
+		const l = linkOf(me);
+		const o = l.on && l.id ? convs.find((x) => x.id === l.id) : undefined;
+		return o && linkOf(o).id === me.id ? view(o) : null;
+	},
+	// 넘어가기 요약 (5-M-6-1): 가짜 요약을 이어진 상대 대화 meta에
+	phone_switch_summary: ({ conversationId }) => {
+		const me = conv(conversationId);
+		const l = linkOf(me);
+		const o = l.on && l.id ? convs.find((x) => x.id === l.id) : undefined;
+		if (!o) throw new Error("이어진 대화가 없음");
+		const at = Date.now();
+		const h = { text: "(가짜 요약) 두 사람은 역 앞에서 헤어졌고, 도착하면 연락하기로 했다.", from: me.mode === "phone" ? "phone" : "chat", at };
+		o.meta = { ...((o.meta as object) ?? {}), phoneHandoff: h };
+		me.meta = { ...((me.meta as object) ?? {}), phoneSwitchedAt: at };
+		return h;
+	},
+	set_phone_handoff: ({ conversationId, text }) => {
+		const c = conv(conversationId);
+		const meta: Record<string, unknown> = { ...((c.meta as object) ?? {}) };
+		const h = meta.phoneHandoff as { text: string } | undefined;
+		if (h) {
+			if (String(text).trim()) meta.phoneHandoff = { ...h, text: String(text).trim() };
+			else delete meta.phoneHandoff;
+		}
+		c.meta = meta as never;
+		return view(c);
 	},
 	patch_conversation_meta: ({ id, patch }) => {
 		const c = conv(id);
@@ -629,6 +800,8 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		return saved;
 	},
 	delete_quick_reply_set: ({ id }) => ((quickReplySets = quickReplySets.filter((s) => s.id !== id)), null),
+	export_quick_reply_set: () => null,
+	read_quick_reply_files: () => [[], []],
 	// /gen (5-E-20-5): 지시를 받아 짧은 글을 돌려줌
 	slash_generate: async ({ prompt }) => {
 		if (String(prompt).includes("천천히")) await sleep(3000);
@@ -645,6 +818,14 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 	},
 	save_message_prompt: ({ messageId, prompt }) => ((mockPrompts[String(messageId)] = prompt), null),
 	slash_cancel: () => true,
+	// 송금 카드 받기·돌려주기 (5-K-2)
+	set_phone_transfer_status: ({ messageId, status }) => {
+		const m = messages.find((x) => x.id === messageId);
+		const cur = (m?.meta as { transfer?: { status?: string } } | null)?.transfer?.status ?? "pending";
+		if (!m || cur !== "pending") return false;
+		m.meta = { ...(m.meta as object), transfer: { status, at: now() } } as typeof m.meta;
+		return true;
+	},
 	append_message: ({ input }) => {
 		const c = conv(input.conversationId);
 		const m = addMsg(c, input.role, input.content, 0, input.meta ?? {});
@@ -663,6 +844,20 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		);
 		return null;
 	},
+	// 보낼 프롬프트 미리보기 (5-O-1)
+	preview_prompt: ({ conversationId, draft }) => {
+		const c = convs.find((x) => x.id === conversationId);
+		const ch = characters.find((x) => x.id === c?.characterId);
+		return {
+			chatOptions: {},
+			messages: [
+				{ role: "system", content: "[앱 규칙] 캐릭터를 연기한다.", token: 12, source: { kind: "preset", name: "Main Prompt" } },
+				{ role: "system", content: "엘도리아는 고대의 숲이다.", token: 18, source: { kind: "world_info" } },
+				{ role: "system", content: ch?.description ?? "", token: 48, source: { kind: "character" } },
+				...(String(draft ?? "").trim() ? [{ role: "user", content: String(draft), token: 6, source: { kind: "user_input" } }] : []),
+			],
+		};
+	},
 	get_message_prompt: ({ messageId }) => {
 		if (mockPrompts[String(messageId)]) return mockPrompts[String(messageId)];
 		const m = messages.find((m) => m.id === messageId);
@@ -671,7 +866,7 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 			chatOptions: {},
 			messages: [
 				{ role: "system", content: "[앱 규칙] 캐릭터를 연기한다.", token: 12, source: { kind: "preset", name: "Main Prompt" } },
-				{ role: "system", content: "엘도리아는 고대의 숲이다.", token: 18, source: { kind: "world_info" } },
+				{ role: "system", content: "엘도리아는 고대의 숲이다.", token: 18, source: { kind: "world_info", entries: [{ entryId: "we1", bookId: "wb1", title: "엘도리아", reason: "constant" }, { entryId: "we2", bookId: "wb1", title: "숲의 오두막", reason: "keyword", key: "오두막" }] } },
 				{ role: "system", content: characters[0].description, token: 48, source: { kind: "character" } },
 				{ role: "user", content: "여기가 어디죠?", token: 6, source: { kind: "user_input" } },
 			],

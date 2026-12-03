@@ -22,9 +22,9 @@ use sqlx::SqlitePool;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-const MAX_KEY_CHARS: usize = 64;
-const MAX_NAME_CHARS: usize = 100;
-const MAX_TEXT_CHARS: usize = 2000; // 설명/대사 텍스트
+const MAX_KEY_CHARS: usize = 128;
+const MAX_NAME_CHARS: usize = 200;
+const MAX_TEXT_CHARS: usize = 10_000; // 설명/대사 텍스트
 const SNIFF_BYTES: usize = 8192;
 
 /// 추가할 에셋의 정보. 카테고리별로 필요한 필드만 쓰고 나머지는 무시한다.
@@ -172,12 +172,11 @@ fn trimmed(v: &Option<String>) -> Option<String> {
 }
 
 fn too_long(v: &Option<String>, max: usize) -> bool {
-    v.as_deref().map_or(false, |s| s.chars().count() > max)
+    v.as_deref().is_some_and(|s| s.chars().count() > max)
 }
 
 /// 카테고리별 필수값과 참조(캐릭터/위치/시간대/날씨)를 정의에 비춰 확인한다. 키는 따로 정한다.
 pub fn check_new(def: &GameDefinition, a: &NewGameAsset) -> Result<(), AppError> {
-    use crate::game::stage::BGM_MOODS;
     category_kind(&a.category).ok_or_else(|| {
         AppError::validation(
             format!("에셋 카테고리가 올바르지 않습니다: {} (voice, sfx, bgm, character, cg, background)", a.category),
@@ -200,19 +199,17 @@ pub fn check_new(def: &GameDefinition, a: &NewGameAsset) -> Result<(), AppError>
     match a.category.as_str() {
         "sfx" => match trimmed(&a.tag) {
             None => return Err(AppError::validation("효과음에는 tag(소리 그룹 이름)가 필요합니다", None)),
-            Some(t) if bad_chars(&t) || t.chars().count() > 40 => {
-                return Err(AppError::validation("효과음 tag에 < > \" , 줄바꿈은 쓸 수 없고 40자까지입니다", None))
+            Some(t) if bad_chars(&t) || t.chars().count() > 100 => {
+                return Err(AppError::validation("효과음 tag에 < > \" , 줄바꿈은 쓸 수 없고 100자까지입니다", None))
             }
             _ => {}
         },
         "bgm" => match trimmed(&a.tag) {
-            Some(t) if BGM_MOODS.contains(&t.as_str()) => {}
-            _ => {
-                return Err(AppError::validation(
-                    format!("배경음 tag(분위기)가 올바르지 않습니다 (가능: {})", BGM_MOODS.join(", ")),
-                    None,
-                ))
+            None => return Err(AppError::validation("배경음에는 tag(분위기)가 필요합니다", None)),
+            Some(t) if bad_chars(&t) || t.chars().count() > 100 => {
+                return Err(AppError::validation("배경음 tag에 < > \" , 줄바꿈은 쓸 수 없고 100자까지입니다", None))
             }
+            Some(_) => {}
         },
         "character" => {
             if character.is_none() {
@@ -221,8 +218,8 @@ pub fn check_new(def: &GameDefinition, a: &NewGameAsset) -> Result<(), AppError>
             match a.usage.as_deref() {
                 Some("standing") => match trimmed(&a.emotion) {
                     None => return Err(AppError::validation("스탠딩에는 감정명(emotion)이 필요합니다", None)),
-                    Some(e) if bad_chars(&e) || e.contains(':') || e.chars().count() > 40 => {
-                        return Err(AppError::validation("감정명에 < > : \" , 줄바꿈은 쓸 수 없고 40자까지입니다", None))
+                    Some(e) if bad_chars(&e) || e.contains(':') || e.chars().count() > 100 => {
+                        return Err(AppError::validation("감정명에 < > : \" , 줄바꿈은 쓸 수 없고 100자까지입니다", None))
                     }
                     _ => {}
                 },
@@ -306,7 +303,7 @@ pub fn asset_references(def: &GameDefinition, asset_id: &str) -> Vec<String> {
             return false;
         };
         def.character(character_id)
-            .map_or(false, |c| c.name.trim().to_lowercase() == t || c.id.to_lowercase() == t)
+            .is_some_and(|c| c.name.trim().to_lowercase() == t || c.id.to_lowercase() == t)
     };
     let breaks: Box<dyn Fn(&str, &Option<String>, &str) -> bool + '_> = match base.category.as_str() {
         "cg" => Box::new(|name, _, value| name == "cg" && value == base.key),

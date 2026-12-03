@@ -48,7 +48,8 @@ pub fn indexable(m: &MemMsg) -> bool {
 
 /// 코드 블록·HTML 태그·앱 태그(<image>·<cg>)를 빼고 공백을 정리한다
 pub fn clean(text: &str) -> String {
-    let text = &strip_blocks(text, &["image", "cg"]);
+    // 사용자 삽화(5-O-4)도 요약·메모리에 넣지 않는다
+    let text = &strip_blocks(text, &["image", "cg", "illust"]);
     let mut out = String::new();
     let mut in_fence = false;
     for line in text.split('\n') {

@@ -62,7 +62,24 @@ pub async fn upsert_quick_reply_set(state: State<'_, AppState>, input: QuickRepl
 
 #[tauri::command]
 #[specta::specta]
+pub async fn toggle_quick_reply_set(state: State<'_, AppState>, id: String, enabled: bool) -> Result<()> {
+    quick_reply::toggle_quick_reply_set(&state.db, &id, enabled).await?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn delete_quick_reply_set(state: State<'_, AppState>, id: String) -> Result<()> {
     quick_reply::delete_quick_reply_set(&state.db, &id).await?;
     Ok(())
+}
+
+/// 빠른 답장 세트 하나를 SillyTavern 호환 `.json`으로 내보낸다
+#[tauri::command]
+#[specta::specta]
+pub async fn export_quick_reply_set(state: State<'_, AppState>, id: String, path: String) -> Result<()> {
+    let set = quick_reply::get_quick_reply_set(&state.db, &id).await?;
+    let val = crate::service::import::sillytavern::quick_reply::qr_set_to_st(&set);
+    let text = serde_json::to_string_pretty(&val).map_err(|e| AppError::internal(e.to_string()))?;
+    std::fs::write(std::path::PathBuf::from(path), text).map_err(|e| AppError::io(format!("파일을 쓸 수 없습니다: {e}")))
 }
