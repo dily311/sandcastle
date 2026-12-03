@@ -72,7 +72,6 @@ pub async fn create_conversation(state: State<'_, AppState>, mut input: Conversa
     Ok(conversation)
 }
 
-
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_conversation(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> Result<TrashItem> {
@@ -89,7 +88,6 @@ pub async fn delete_conversation(app: tauri::AppHandle, state: State<'_, AppStat
 pub async fn get_all_characters(state: State<'_, AppState>) -> Result<Vec<Character>> {
     Ok(conversation::get_all_characters(&state.db).await?)
 }
-
 
 #[tauri::command]
 #[specta::specta]
@@ -525,9 +523,6 @@ pub async fn update_message(app: tauri::AppHandle, state: State<'_, AppState>, i
     memory_changed(&app, &state, &[id]).await;
     Ok(())
 }
-
-
-
 
 #[tauri::command]
 #[specta::specta]

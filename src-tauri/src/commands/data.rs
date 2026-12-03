@@ -78,11 +78,10 @@ pub async fn delete_all_data(
 
     let mut tx = state.db.begin().await?;
     sqlx::query("PRAGMA defer_foreign_keys = ON").execute(&mut *tx).await?;
-    let mut tables: Vec<String> = sqlx::query_scalar(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations'",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
+    let mut tables: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations'")
+            .fetch_all(&mut *tx)
+            .await?;
     tables.sort();
 
     sqlx::query("UPDATE api_profiles SET selected_preset_id = NULL WHERE selected_preset_id NOT IN ('default', 'sns')")
@@ -133,7 +132,17 @@ pub async fn delete_all_data(
     app.emit(crate::models::settings::ThemeSetting::EVENT_NAME, &theme)
         .map_err(|e| crate::error::AppError::io(e.to_string()))?;
 
-    for name in ["characters", "games", "themes", "generated", "backgrounds", "fonts", "trash", "migration-backups", "logs"] {
+    for name in [
+        "characters",
+        "games",
+        "themes",
+        "generated",
+        "backgrounds",
+        "fonts",
+        "trash",
+        "migration-backups",
+        "logs",
+    ] {
         let path = base.join(name);
         if path.exists() {
             std::fs::remove_dir_all(path)?;

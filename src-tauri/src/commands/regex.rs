@@ -49,7 +49,6 @@ pub fn preview_regex_script(input: RegexScriptInput, text: String, char_name: Op
     preview_script(&script, &text, &macros)
 }
 
-
 pub(crate) fn selected_preset(settings: &SettingsState<AppSetting>) -> Option<String> {
     settings.0.lock().ok().map(|s| s.selected_preset.clone()).filter(|s| !s.is_empty())
 }

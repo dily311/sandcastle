@@ -191,7 +191,6 @@ pub fn get_theme_list(theme_mgr: State<'_, ThemeManager>) -> Result<Vec<CssTheme
     theme_mgr.get_list().map_err(|e| AppError::io(e.to_string()))
 }
 
-
 #[tauri::command]
 #[specta::specta]
 pub fn load_theme(theme_mgr: State<'_, ThemeManager>, filename: String) -> Result<CssTheme> {

@@ -30,15 +30,12 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::AutoLaunchManager;
 use tauri_plugin_store::StoreExt;
 
-
-
 #[tauri::command]
 #[specta::specta]
 pub async fn toggle_widget(app: AppHandle, state: State<'_, MouseTrackerState>) -> Result<(), AppError> {
     WidgetManager::toggle_widget(&app, &state)?;
     Ok(())
 }
-
 
 // =======================================
 // 자동시작 설정
@@ -79,8 +76,6 @@ pub fn update_interactive_regions(upserts: Vec<InteractiveRegion>, removed: Vec<
 
     Ok(())
 }
-
-
 
 // =======================================
 // 음악 플레이어
@@ -205,7 +200,6 @@ pub async fn set_album_art(app: AppHandle, file_path: String, img_path: String) 
     let cache_dir = app.path().app_cache_dir()?;
     music::set_album_art(file_path, img_path, &cache_dir).await
 }
-
 
 // =======================================
 // 시메지 (마스코트)

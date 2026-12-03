@@ -21,7 +21,6 @@ pub async fn list_change_proposals(state: State<'_, AppState>, status: Option<St
     proposals::list(&state.db, status.as_deref()).await
 }
 
-
 /// 적용 (그 사이 원본이 바뀌었으면 거절)
 #[tauri::command]
 #[specta::specta]

@@ -101,7 +101,6 @@ pub async fn get_all_api_profile(state: State<'_, AppState>) -> Result<Vec<ApiPr
     Ok(result)
 }
 
-
 #[tauri::command]
 #[specta::specta]
 pub async fn create_api_profile(state: State<'_, AppState>, ai: State<'_, Arc<AiService>>, input: ApiProfilesInput, api_key: String) -> Result<ApiProfiles> {
@@ -146,7 +145,6 @@ pub async fn add_api_profile_model(state: State<'_, AppState>, id: String, model
     Ok(ai_service::add_custom_model(&state.db, &id, &model).await?)
 }
 
-
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_api_profile(state: State<'_, AppState>, id: String) -> Result<()> {
@@ -154,7 +152,6 @@ pub async fn delete_api_profile(state: State<'_, AppState>, id: String) -> Resul
     ai_service::delete_api_profile(&state.db, &id).await?;
     Ok(())
 }
-
 
 #[tauri::command]
 #[specta::specta]

@@ -8,9 +8,7 @@
 //! ⚠ AppState에 active_runtime: tokio::sync::Mutex<Option<GameRuntime>>가 필요하다.
 //! std Mutex가 아닌 이유: "락 잡고 → dispatch → 저장(async)"을 한 번에 원자적으로 하려면
 //! 가드를 .await 너머로 들고 갈 수 있어야 한다.
-use crate::db::game::{
-    get_all_game_conversations, get_all_game_player_sessions, get_all_game_save, get_game_player_sessions, get_game_save, upsert_game_save,
-};
+use crate::db::game::{get_all_game_conversations, get_all_game_player_sessions, get_all_game_save, get_game_player_sessions, get_game_save, upsert_game_save};
 use crate::error::AppError;
 use crate::game::guard::{check_slot, current_game_id};
 use crate::game::runtime::{GameCommand, GameRepository, GameResponse, GameRuntime, SqlxGameRepository};
@@ -57,7 +55,6 @@ pub async fn start_new_game(state: State<'_, AppState>, settings: State<'_, Sett
     *state.active_runtime.lock().await = Some(runtime);
     Ok(response)
 }
-
 
 /// 게임 정의의 일관성 검사 결과 (Error/Warning). 임포트 직후나 편집기에서 보여주기 위한 것.
 #[tauri::command]
@@ -217,9 +214,6 @@ pub async fn load_save(state: State<'_, AppState>, session_id: String, slot: i64
     open_session(&state, &game_id, &target, history_limit(option_history_limit)).await
 }
 
-
-
-
 /// 게임 엔진에 커맨드 하나를 보낸다. iframe SDK의 game.move() 등이 여기로 온다.
 #[tauri::command]
 #[specta::specta]
@@ -272,7 +266,6 @@ pub async fn save_write(state: State<'_, AppState>, slot: i64, data: serde_json:
     upsert_game_save(&state.db, &game_id, &input, &snapshot_str).await?;
     Ok(())
 }
-
 
 /// 이 게임의 모든 책갈피(여러 세션에 걸쳐). 책갈피 화면용.
 #[tauri::command]

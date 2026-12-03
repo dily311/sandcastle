@@ -284,7 +284,6 @@ pub async fn set_phone_handoff(state: State<'_, AppState>, conversation_id: Stri
     Ok(conversation::get_conversation(&state.db, &conversation_id).await?)
 }
 
-
 /// 선톡 다음 확인 (5-A-8). 타이머가 없으면(기능 꺼짐) `next_at`이 None
 #[derive(serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
