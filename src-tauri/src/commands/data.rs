@@ -99,7 +99,7 @@ pub async fn delete_all_data(
             "prompt_blocks" => "DELETE FROM prompt_blocks WHERE preset_id NOT IN ('default', 'sns')".to_string(),
             _ => format!("DELETE FROM \"{}\"", table.replace('"', "\"\"")),
         };
-        sqlx::query(&sql).execute(&mut *tx).await?;
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&mut *tx).await?;
     }
     tx.commit().await?;
 

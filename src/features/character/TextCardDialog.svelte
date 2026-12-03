@@ -64,7 +64,8 @@
 	});
 
 	// 고른 옵션은 이번 실행 동안 기억 (다음 카드도 같은 모양으로)
-	const opts = $state({ imgRatio: "1:1" as CardImgRatio, design: "none" as CardDesign, style: "theme" as CardStyle, txtShadow: false, font: "app" as CardFont, bold: 500, align: "start" as CardAlign, size: "0", background: null as string | null, speaker: true, time: false });
+	const opts = $state({ imgRatio: "1:1" as CardImgRatio, design: "none" as CardDesign, style: "theme" as CardStyle, txtShadow: false, font: "app" as CardFont, bold: 500, align: "start" as CardAlign, lineSpacing: "", paragraphSpacing: "1.6", size: "0", background: null as string | null, backgroundOverlay: false, speaker: true, time: false });
+	const defaultLineSpacing = $derived(opts.design === "letter" ? 1.9 : 1.6);
 	// 숨길 말·대체어 (5-E-11): 카드 글에만 적용, 이 기기에 기억 (욕설·금지어 목록은 매번 다시 쓰기 번거로움)
 	const MASK_KEY = "sc.card.mask";
 	const mask = $state<CardMask>(
@@ -114,8 +115,11 @@
 			font: opts.font,
 			bold: opts.bold,
 			align: opts.align,
+			lineSpacing: opts.lineSpacing.trim() ? Number(opts.lineSpacing) : undefined,
+			paragraphSpacing: opts.paragraphSpacing.trim() ? Number(opts.paragraphSpacing) : undefined,
 			size: Number(opts.size),
 			background: opts.background,
+			backgroundOverlay: opts.backgroundOverlay,
 		};
 		const my = ++seq;
 		void renderCard(input).then((cv) => {
@@ -150,7 +154,9 @@
 	async function save() {
 		if (!canvas) return;
 		const data = await blobBase64(await cardBlob(canvas));
-		const r = await saveTo("card.png", [{ name: $_("textCard.pngFilterName"), extensions: ["png"] }], async (path) => {
+		const now = new Date();
+		const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}_${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}`;
+		const r = await saveTo(`card - ${stamp}.png`, [{ name: $_("textCard.pngFilterName"), extensions: ["png"] }], async (path) => {
 			await call(commands.savePngFile(path, data), { source: "card" });
 			return true;
 		});
@@ -167,6 +173,9 @@
 				<span>{$_("textCard.backgroundLabel")}</span>
 				<BackgroundPicker label={$_("textCard.backgroundAria")} value={opts.background} images={theme.setting.backgrounds ?? []} extraTabs={bgExtraTabs} onpick={(v) => (opts.background = v)} onupload={upload} />
 			</div>
+			{#if opts.background}
+				<div class="toggle"><span>{$_("textCard.backgroundOverlayLabel")}</span><Switch checked={opts.backgroundOverlay} label={$_("textCard.backgroundOverlayLabel")} hideLabel onchange={(v) => (opts.backgroundOverlay = v)} /></div>
+			{/if}
 			<div class="field">
 				<span>{$_("textCard.ratioLabel")}</span>
 				<div class="group">
@@ -204,6 +213,12 @@
 			<label class="field"><span>{$_("textCard.fontLabel")}</span><Select bind:value={opts.font} options={fontOptions} aria-label={$_("textCard.fontLabel")} /></label>
 			<label class="field">
 				<Slider label={$_("textCard.fontSizeLabel")} bind:value={opts.size} min={32} max={64} step={2} fallback={32} unsetLabel="32" />
+			</label>
+			<label class="field">
+				<Slider label={$_("textCard.lineSpacingLabel")} bind:value={opts.lineSpacing} min={1} max={2.6} step={0.1} fallback={defaultLineSpacing} unsetLabel={$_("textCard.lineSpacingDefault")} format={(n) => n.toFixed(1)} />
+			</label>
+			<label class="field">
+				<Slider label={$_("textCard.paragraphSpacingLabel")} bind:value={opts.paragraphSpacing} min={0} max={4} step={0.1} fallback={1.6} unsetLabel={$_("textCard.lineSpacingDefault")} format={(n) => n.toFixed(1)} />
 			</label>
 			<label class="field"><span>{$_("textCard.hideWordsLabel")}</span><Textarea bind:value={mask.hide} rows={1} autosize maxRows={4} placeholder={$_("textCard.hideWordsPlaceholder")} aria-label={$_("textCard.hideWordsLabel")} /></label>
 			<label class="field"><span>{$_("textCard.replaceWordsLabel")}</span><Textarea bind:value={mask.replace} rows={1} autosize maxRows={4} placeholder={$_("textCard.replaceWordsPlaceholder")} aria-label={$_("textCard.replaceWordsLabel")} /></label>

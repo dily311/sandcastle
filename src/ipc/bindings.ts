@@ -46,7 +46,6 @@ export const commands = {
 	saveTheme: (filename: string, content: CssTheme_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_theme", { filename, content }, options),
 	deleteTheme: (filename: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_theme", { filename }, options),
 	getModels: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("get_models", { profileId }, options),
-	/**  연결(형식·주소·모델)로 되는 것: 임베딩·도구 호출·구조화 출력. 요청을 보내지 않는 순수 계산이라 저장 전에도 부를 수 있다 (3-A-4) */
 	/**
 	 *  연결 확인: 짧은 메시지("Hi") 하나를 보내고 받은 답을 돌려준다 (저장하지 않음).
 	 *  `model`을 주면 그 모델로 일시 테스트하고, 없으면 프로필 기본 모델 → 모델 목록 조회 순으로 확인한다.
@@ -148,7 +147,6 @@ export const commands = {
 	phoneSwitchSummary: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Handoff | null>("phone_switch_summary", { conversationId }, options),
 	/**  받은 넘어가기 요약 고치기 (빈 글이면 지움). 고친 대화를 돌려준다 */
 	setPhoneHandoff: (conversationId: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_handoff", { conversationId, text }, options),
-	/**  지금 이어진 상대 대화 (옵션이 꺼졌거나 상대가 지워졌으면 null) */
 	/**  이 AI 메시지를 만들 때 실제로 보낸 프롬프트 (없으면 null: 가져온 메시지, 취소된 응답 등) */
 	getMessagePrompt: (messageId: string, options?: InvokeOptions) => __TAURI_INVOKE<PromptMessage_Serialize | null>("get_message_prompt", { messageId }, options),
 	listConversationFolders: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ConversationFolder[]>("list_conversation_folders", { characterId }, options),
@@ -259,10 +257,6 @@ export const commands = {
 	deleteRegexScript: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_regex_script", { id }, options),
 	/**  편집 화면 미리보기: 저장하지 않고 텍스트에 적용한 결과 */
 	previewRegexScript: (input: RegexScriptInput_Deserialize, text: string, charName: string | null, userName: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("preview_regex_script", { input, text, charName, userName }, options),
-	/**
-	 *  대화 문맥으로 텍스트에 정규식 적용.
-	 *  프론트는 주로 화면 표시용(target = display)으로 쓴다. 저장/프롬프트용 치환은 백엔드가 알아서 한다.
-	 */
 	listCharacterImages: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<CharacterImage_Serialize[]>("list_character_images", { characterId }, options),
 	/**
 	 *  사용자가 파일 대화상자로 고른 이미지들을 캐릭터에 추가.
@@ -320,6 +314,7 @@ export const commands = {
 	exportQuickReplySet: (id: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("export_quick_reply_set", { id, path }, options),
 	/**  캐릭터 → 채팅 트리, 개수, 저장 공간 */
 	getDataOverview: (options?: InvokeOptions) => __TAURI_INVOKE<DataOverview_Serialize>("get_data_overview", undefined, options),
+	/**  Remove user-created app data while preserving app settings and built-in defaults. */
 	deleteAllData: (options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_all_data", undefined, options),
 	/**  DB 점검: 무결성(PRAGMA integrity_check)과 아무 데도 쓰이지 않는 파일 목록. 지우지 않는다 */
 	checkData: (options?: InvokeOptions) => __TAURI_INVOKE<DataCheck>("check_data", undefined, options),
@@ -415,9 +410,6 @@ export const commands = {
 	deleteMemoryGraphEdge: (edgeId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("delete_memory_graph_edge", { edgeId }, options),
 	/**  캔버스 노드 월드 좌표 저장 (`rev`·정적 캐시 불변, 5-P-5) */
 	updateMemoryGraphPosition: (nodeId: string, canvasX: number | null, canvasY: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_memory_graph_position", { nodeId, canvasX, canvasY }, options),
-	/**  `phone.sns` 사용자 개입 이벤트 배치 요약 추출 (AI 전용 피드 자기강화 차단, 5-P-6) */
-	/**  `game` 세션 `game_journal` 규칙 기반 멱등 기억 추출 (0원, LLM 미호출, 5-P-6) */
-	/**  온디바이스 로컬 임베딩 준비 상태 점검 (fp16 금지·RAM 가드·약관 동의·모델 파일 존재 확인, 5-P-6) */
 	/**  초안(없을 수 있음)으로 사용자의 다음 대사를 쓴다. 쓰는 동안 글 조각을 `on_event`로 흘려보내고, 끝나면 정리한 글을 돌려준다. */
 	ghostwrite: (conversationId: string, brief: string | null, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<string>("ghostwrite", { conversationId, brief, onEvent }, options),
 	/**  진행 중인 대필 멈추기 (받은 데까지는 화면이 이미 입력칸에 가지고 있다). 멈출 게 있었으면 true */
@@ -444,7 +436,6 @@ export const commands = {
 	setUserPluginSetting: (pluginId: string, key: string, value: Value, options?: InvokeOptions) => __TAURI_INVOKE<Value>("set_user_plugin_setting", { pluginId, key, value }, options),
 	/**  제안 목록 (새것부터). status: pending / applied / rejected / reverted, 비우면 전부 */
 	listChangeProposals: (status: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ChangeProposal_Serialize[]>("list_change_proposals", { status }, options),
-	/**  기다리는 제안 수 */
 	/**  적용 (그 사이 원본이 바뀌었으면 거절) */
 	applyChangeProposal: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<ChangeProposal_Serialize>("apply_change_proposal", { id }, options),
 	rejectChangeProposal: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<ChangeProposal_Serialize>("reject_change_proposal", { id }, options),
@@ -684,11 +675,6 @@ export const commands = {
 	 *  GameRuntime을 active_runtime에 넣어둔다.
 	 */
 	startNewGame: (options?: InvokeOptions) => __TAURI_INVOKE<GameResponse_Serialize>("start_new_game", undefined, options),
-	/**
-	 *  화면에 그릴 정적 데이터(맵/위치/캐릭터/씬/변수 정의 등)를 돌려준다. 플레이 중에만 부를 수 있고,
-	 *  이미 메모리에 있는 정의에서 만들어서 DB를 안 읽는다. 어떤 필드를 주고/안 주는지는 runtime/view.rs 참고.
-	 *  현재 값(위치, 시간, 변수 값 등)은 RenderState에 있다.
-	 */
 	/**  게임 정의의 일관성 검사 결과 (Error/Warning). 임포트 직후나 편집기에서 보여주기 위한 것. */
 	validateGame: (options?: InvokeOptions) => __TAURI_INVOKE<Issue[]>("validate_game", undefined, options),
 	/**  세션(책)을 그대로 이어서 플레이한다. 위치/시간/날씨/씬은 세션 테이블에서 복원된다. */
@@ -711,7 +697,6 @@ export const commands = {
 	 *  응답의 state.sessionId가 실제로 열린 세션이다 (분기면 새 세션 id).
 	 */
 	loadSave: (sessionId: string, slot: number, optionHistoryLimit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<ContinueGameResponse_Serialize>("load_save", { sessionId, slot, optionHistoryLimit }, options),
-	/**  일지 읽기 전용 재생용: 세션의 [from_seq, to_seq] 구간. AI를 다시 호출하지 않는다. */
 	/**
 	 *  화면이 HTML 코드 블록을 보여주기 전에 부른다. iframe의 src로 쓸 주소를 돌려준다.
 	 *  theme: 지금 테마의 CSS 변수 (화면이 만든 `:root{…}` 등). 문서 맨 앞에 들어간다.
@@ -793,11 +778,8 @@ export const commands = {
 	 *  응답의 state.sessionId가 새 세션이다.
 	 */
 	forkAt: (sessionId: string, seq: number, optionHistoryLimit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<ContinueGameResponse_Serialize>("fork_at", { sessionId, seq, optionHistoryLimit }, options),
-	/**  세션의 대화 목록 (다시 보기에서 메시지를 읽을 대화를 고르기 위함). */
-	/**  대화의 [from_seq, to_seq] 구간 메시지. meta에는 그때 나온 선택지와 적용된 변수 변경이 들어 있다. */
 	/**  책갈피 저장. 지금 일지 위치(head_seq)와 상태 스냅샷을 현재 세션의 slot에 남긴다. */
 	saveWrite: (slot: number, data: Value, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_write", { slot, data }, options),
-	/**  현재 세션의 slot 책갈피에서 게임이 저장해둔 custom 데이터만 돌려준다 (engine 상태는 노출 안 함). */
 	/**  이 게임의 모든 책갈피(여러 세션에 걸쳐). 책갈피 화면용. */
 	saveList: (options?: InvokeOptions) => __TAURI_INVOKE<GameSave_Serialize[]>("save_list", undefined, options),
 	/**
@@ -883,12 +865,6 @@ export type AiCallLog_Serialize = {
 	finishReason: string | null,
 	error: string | null,
 	createdAt: number,
-};
-
-export type AiCapabilities = {
-	embeddings: Support,
-	tools: Support,
-	structured: Support,
 };
 
 export type ApiProfiles = ApiProfiles_Serialize | ApiProfiles_Deserialize;
@@ -1677,11 +1653,6 @@ export type CharacterInput_Serialize = {
 	defaultPersonaId: string | null,
 	defaultPromptPresetId: string | null,
 	favorite: boolean,
-};
-
-export type CharacterOption = {
-	id: string,
-	name: string,
 };
 
 /**  캐릭터 통계 (5-E-12) */
@@ -2722,30 +2693,6 @@ export type GameCommand_Serialize = { type: "moveTo"; locationId: string } |
 /**  버리기. 핵심 아이템(is_key)은 못 버린다. quantity가 없으면 1개. */
 { type: "dropItem"; itemId: string; quantity: number | null };
 
-export type GameConversations = GameConversations_Serialize | GameConversations_Deserialize;
-
-export type GameConversations_Deserialize = {
-	id: string,
-	gameId: string,
-	sessionId: string,
-	branchKey: string,
-	participantsKey: string,
-	title?: string | null,
-	createdAt: number,
-	updatedAt: number,
-};
-
-export type GameConversations_Serialize = {
-	id: string,
-	gameId: string,
-	sessionId: string,
-	branchKey: string,
-	participantsKey: string,
-	title: string | null,
-	createdAt: number,
-	updatedAt: number,
-};
-
 /**  복사 결과 */
 export type GameCopy = GameCopy_Serialize | GameCopy_Deserialize;
 
@@ -3041,16 +2988,6 @@ export type GameEventsInput_Serialize = {
 	cooldownSeconds: number,
 };
 
-export type GameExtractReport = {
-	scannedEvents: number,
-	created: number,
-	updated: number,
-	reinforced: number,
-	proposed: number,
-	skippedUserDelete: number,
-	cursorSeq: number,
-};
-
 export type GameInteractablesInput = GameInteractablesInput_Serialize | GameInteractablesInput_Deserialize;
 
 export type GameInteractablesInput_Deserialize = {
@@ -3101,15 +3038,6 @@ export type GameItemsInput_Serialize = {
 	useCondition: Value,
 	onAcquireEventId: string | null,
 	settingsJson: Value,
-};
-
-export type GameJournal = {
-	sessionId: string,
-	seq: number,
-	kind: string,
-	payloadJson: Value,
-	gameTime: number,
-	createdAt: number,
 };
 
 export type GameLocationConnectionsInput = GameLocationConnectionsInput_Serialize | GameLocationConnectionsInput_Deserialize;
@@ -3184,34 +3112,6 @@ export type GameMapsZoneInput_Serialize = {
 	name: string,
 	tags: string[],
 	settingsJson: Value,
-};
-
-export type GameMessages = GameMessages_Serialize | GameMessages_Deserialize;
-
-export type GameMessages_Deserialize = {
-	id: string,
-	seq: number,
-	conversationId: string,
-	role: string,
-	name?: string | null,
-	characterId?: string | null,
-	content: string,
-	meta: Value,
-	createdAt: number,
-	updatedAt: number,
-};
-
-export type GameMessages_Serialize = {
-	id: string,
-	seq: number,
-	conversationId: string,
-	role: string,
-	name: string | null,
-	characterId: string | null,
-	content: string,
-	meta: Value,
-	createdAt: number,
-	updatedAt: number,
 };
 
 export type GamePlayerSessions = GamePlayerSessions_Serialize | GamePlayerSessions_Deserialize;
@@ -3909,26 +3809,6 @@ export type LocalEmbedConfig_Serialize = {
 	termsAccepted: boolean,
 	/**  기기에서 허용할 최대 RAM 예산(MB, Android 저사양 가드) */
 	availableRamMb: number,
-};
-
-export type LocalEmbedStatus = LocalEmbedStatus_Serialize | LocalEmbedStatus_Deserialize;
-
-export type LocalEmbedStatus_Deserialize = {
-	ready: boolean,
-	modelKey: string,
-	dtype: LocalDtype,
-	minRamMb: number,
-	reason?: string | null,
-	termsNotice: string,
-};
-
-export type LocalEmbedStatus_Serialize = {
-	ready: boolean,
-	modelKey: string,
-	dtype: LocalDtype,
-	minRamMb: number,
-	reason: string | null,
-	termsNotice: string,
 };
 
 /**  find_regex 안의 매크로 치환 방식 */
@@ -6396,15 +6276,6 @@ export type SnsComment_Serialize = {
 	updatedAt: number,
 };
 
-export type SnsExtractReport = {
-	scannedPosts: number,
-	blockedAiOnlyPosts: number,
-	filteredTrivial: number,
-	created: number,
-	skippedTombstoned: number,
-	cursorTs: number,
-};
-
 export type SnsPost = SnsPost_Serialize | SnsPost_Deserialize;
 
 export type SnsPostInput = SnsPostInput_Serialize | SnsPostInput_Deserialize;
@@ -6746,14 +6617,6 @@ export type SummaryUse = {
 	tokens: number,
 	coveredCount: number,
 };
-
-export type Support = {
-	status: SupportStatus,
-	/**  화면에 보일 이유·안내 */
-	reason: string,
-};
-
-export type SupportStatus = "supported" | "unknown" | "unsupported";
 
 export type SyncApplied = {
 	report: MergeReport,

@@ -197,21 +197,12 @@
 					<Input type="number" min="1" max="50" value={String(plug.phone.linkBudgetPercent ?? 10)} aria-label={$_("phoneExtra.linkBudgetLabel")} onchange={(e) => save("phone", { linkBudgetPercent: clampInt(e.currentTarget.value, 1, 50, 10) })} />
 				</label>
 			</div>
-			<!-- 연결 글 틀 (5-H-8): 프리셋 > 여기 > 기본값 -->
-			<PromptSlotEditor key="phoneLinkPhone" desc={$_("phoneExtra.linkPhonePromptDesc")} vars={"{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}"} />
-			<PromptSlotEditor key="phoneLinkChat" desc={$_("phoneExtra.linkChatPromptDesc")} vars={"{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}"} />
-			<PromptSlotEditor key="peekSummary" desc={$_("phoneExtra.peekSummaryPromptDesc")} vars={"<summary>"} />
-			<PromptSlotEditor key="peekSummaryLine" desc={$_("phoneExtra.peekSummaryLineDesc")} vars={"{{peek_summary}}"} />
 			<!-- AI가 넘어가기 제안 (5-M-6-3): 켜면 응답마다 지시 글이 들어감 -->
 			<div class="row-toggle">
 				<span>{$_("phoneSwitch.offerOption")}</span>
 				<Switch checked={!!plug.phone.switchOffer} label={$_("phoneSwitch.offerOption")} hideLabel onchange={(v) => save("phone", { switchOffer: v })} />
 			</div>
 			<p class="hint">{$_("phoneSwitch.offerCost")}</p>
-			<PromptSlotEditor key="switchOffer" desc={$_("phoneSwitch.offerPromptDesc")} vars={"{{switch_to}} · <switch/>"} />
-			<!-- 넘어가기 요약 (5-M-6-1) -->
-			<PromptSlotEditor key="switchSummary" desc={$_("phoneExtra.switchSummaryDesc")} vars={"{{switch_to}} · {{switch_first}}"} />
-			<PromptSlotEditor key="switchHandoff" desc={$_("phoneExtra.switchHandoffDesc")} vars={"{{handoff_where}} · {{handoff}}"} />
 		</section>
 
 		<section>
@@ -230,26 +221,9 @@
 			</div>
 		</section>
 	{:else}
-		{#if s}
-		<section>
-			<h4>{$_("phoneExtra.modePromptHeading")}</h4>
-			<p class="hint">{$_("phoneExtra.modePromptHint")}</p>
-			<Textarea bind:value={phonePrompt} autosize maxRows={14} rows={5} mono aria-label={$_("phoneExtra.modePromptHeading")} />
-			<div class="end">
-				<Button size="sm" variant="ghost" disabled={phonePrompt === s.phoneModePrompt} onclick={() => (phonePrompt = s.phoneModePrompt)}>{$_("phoneExtra.revertBtn")}</Button>
-				<Button size="sm" variant="primary" disabled={phonePrompt === s.phoneModePrompt} onclick={savePrompt}>{$_("common.save")}</Button>
-			</div>
-		</section>
-	{/if}
-
-	<section>
-		<h4>{$_("phoneExtra.profilePromptHeading")}</h4>
-		<PromptSlotEditor key="phoneProfile" desc={$_("phoneExtra.profilePromptDesc")} vars={$_("phoneExtra.charNameVar")} />
-	</section>
-
 		<!-- 폰 SNS (5-M-2, ADR-040 — 폰 기능의 앱): 새로고침 한 번의 게시물 수와 지시 -->
 		<section>
-			<h4>{$_("phoneExtra.snsPromptHeading")}</h4>
+			<h4>{$_("phoneExtra.snsSettingsHeading")}</h4>
 			<label class="field">
 				<span>{$_("phoneSns.feedCount")}</span>
 				<Input type="number" min="5" max="15" value={String(plug?.sns?.feedCount ?? 10)} aria-label={$_("phoneSns.feedCount")} onchange={(e) => save("sns", { feedCount: clampInt(e.currentTarget.value, 5, 15, 10) })} />
@@ -262,9 +236,43 @@
 				</div>
 				<p class="hint">{$_("phoneSns.drawAllCost")}</p>
 			{/if}
-			<PromptSlotEditor key="snsInstagram" desc={$_("phoneExtra.snsPromptDesc")} vars={"{{owner}} · {{count}}"} />
-			<PromptSlotEditor key="snsReply" desc={$_("phoneExtra.snsReplyDesc")} vars={"{{author}} · {{owner}}"} />
-			<PromptSlotEditor key="snsReact" desc={$_("phoneExtra.snsReactDesc")} vars={"{{owner}}"} />
+		</section>
+
+		<section class="prompts">
+			<h4>{$_("phoneExtra.promptsHeading")}</h4>
+			{#if s}
+				<div class="prompt-group">
+					<h5>{$_("phoneExtra.modePromptHeading")}</h5>
+					<p class="hint">{$_("phoneExtra.modePromptHint")}</p>
+					<Textarea bind:value={phonePrompt} autosize maxRows={14} rows={5} mono aria-label={$_("phoneExtra.modePromptHeading")} />
+					<div class="end">
+						<Button size="sm" variant="ghost" disabled={phonePrompt === s.phoneModePrompt} onclick={() => (phonePrompt = s.phoneModePrompt)}>{$_("phoneExtra.revertBtn")}</Button>
+						<Button size="sm" variant="primary" disabled={phonePrompt === s.phoneModePrompt} onclick={savePrompt}>{$_("common.save")}</Button>
+					</div>
+				</div>
+			{/if}
+			<div class="prompt-group">
+				<h5>{$_("phoneExtra.profilePromptHeading")}</h5>
+				<PromptSlotEditor key="phoneProfile" desc={$_("phoneExtra.profilePromptDesc")} vars={$_("phoneExtra.charNameVar")} />
+			</div>
+			{#if plug}
+				<div class="prompt-group">
+					<h5>{$_("phoneExtra.linkPromptsHeading")}</h5>
+					<PromptSlotEditor key="phoneLinkPhone" desc={$_("phoneExtra.linkPhonePromptDesc")} vars={"{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}"} />
+					<PromptSlotEditor key="phoneLinkChat" desc={$_("phoneExtra.linkChatPromptDesc")} vars={"{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}"} />
+					<PromptSlotEditor key="peekSummary" desc={$_("phoneExtra.peekSummaryPromptDesc")} vars={"<summary>"} />
+					<PromptSlotEditor key="peekSummaryLine" desc={$_("phoneExtra.peekSummaryLineDesc")} vars={"{{peek_summary}}"} />
+					<PromptSlotEditor key="switchOffer" desc={$_("phoneSwitch.offerPromptDesc")} vars={"{{switch_to}} · <switch/>"} />
+					<PromptSlotEditor key="switchSummary" desc={$_("phoneExtra.switchSummaryDesc")} vars={"{{switch_to}} · {{switch_first}}"} />
+					<PromptSlotEditor key="switchHandoff" desc={$_("phoneExtra.switchHandoffDesc")} vars={"{{handoff_where}} · {{handoff}}"} />
+				</div>
+				<div class="prompt-group">
+					<h5>{$_("phoneExtra.snsPromptHeading")}</h5>
+					<PromptSlotEditor key="snsInstagram" desc={$_("phoneExtra.snsPromptDesc")} vars={"{{owner}} · {{count}}"} />
+					<PromptSlotEditor key="snsReply" desc={$_("phoneExtra.snsReplyDesc")} vars={"{{author}} · {{owner}}"} />
+					<PromptSlotEditor key="snsReact" desc={$_("phoneExtra.snsReactDesc")} vars={"{{owner}}"} />
+				</div>
+			{/if}
 		</section>
 	{/if}
 </div>
@@ -283,6 +291,16 @@
 	h4 {
 		margin: 0;
 		font-size: var(--text-sm);
+	}
+	h5 {
+		margin: 0;
+		font-size: var(--text-sm);
+	}
+	.prompt-group {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		padding-top: var(--space-2);
 	}
 	.field {
 		display: flex;

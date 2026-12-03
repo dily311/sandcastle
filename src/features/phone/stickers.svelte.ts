@@ -5,8 +5,10 @@ import { call, commands } from "$shared/ipc/client";
 
 export const STICKER_TAG = "sticker:";
 export const COVER_TAG = "sticker-cover:";
+/** 이전 메시지의 팩/이름 키를 이름 변경 뒤에도 해석하기 위한 태그 */
+export const ALIAS_TAG = "sticker-alias:";
 
-export type Sticker = { key: string; pack: string; path: string; name: string; description: string; cover: boolean; tags: string[] };
+export type Sticker = { key: string; aliases: string[]; pack: string; path: string; name: string; description: string; cover: boolean; tags: string[] };
 export type Pack = { name: string; cover: string | null; count: number };
 
 export function stickerKey(pack: string, name: string | null | undefined, path: string): string {
@@ -27,7 +29,16 @@ export function stickersOf(images: GeneratedImage[]): Sticker[] {
 			.filter((t) => t.startsWith(STICKER_TAG))
 			.map((t) => {
 				const pack = t.slice(STICKER_TAG.length);
-				return { key: stickerKey(pack, g.name, g.path), pack, path: g.path, name: stickerName(g.name, g.path), description: (g as { description?: string | null }).description ?? "", cover: tags.includes(COVER_TAG + pack), tags };
+				return {
+					key: stickerKey(pack, g.name, g.path),
+					aliases: tags.filter((tag) => tag.startsWith(ALIAS_TAG)).map((tag) => tag.slice(ALIAS_TAG.length)),
+					pack,
+					path: g.path,
+					name: stickerName(g.name, g.path),
+					description: (g as { description?: string | null }).description ?? "",
+					cover: tags.includes(COVER_TAG + pack),
+					tags,
+				};
 			});
 	});
 }
@@ -75,7 +86,7 @@ class Stickers {
 		this.loaded = true;
 	}
 	byKey(key: string): Sticker | null {
-		return this.list.find((s) => s.key === key) ?? null;
+		return this.list.find((s) => s.key === key) ?? this.list.find((s) => s.aliases.includes(key)) ?? null;
 	}
 	/** "팩/이름" → 그림 경로 */
 	pathOf(key: string): string | null {
@@ -93,7 +104,7 @@ class Stickers {
 	async renamePack(from: string, to: string) {
 		const name = to.trim();
 		if (!name || name === from || name.includes("/")) return;
-		for (const s of this.list.filter((x) => x.pack === from)) await this.tags(s.path, retag(s.tags, from, name));
+		for (const s of this.list.filter((x) => x.pack === from)) await this.tags(s.path, [...new Set([...retag(s.tags, from, name), ALIAS_TAG + s.key])]);
 		await this.load();
 	}
 	/** 팩 지우기: 태그만 뗌 (그림은 갤러리에 남음) */
@@ -115,6 +126,7 @@ class Stickers {
 	async rename(s: Sticker, name: string) {
 		const n = name.trim();
 		if (!n || n === s.name || n.includes("/")) return;
+		if (!s.tags.includes(ALIAS_TAG + s.key)) await this.tags(s.path, [...s.tags, ALIAS_TAG + s.key]);
 		await call(commands.renameGalleryImage(s.path, n), { source: "phone" });
 		await this.load();
 	}
