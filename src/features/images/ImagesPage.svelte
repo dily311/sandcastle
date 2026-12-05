@@ -510,7 +510,6 @@
 		<header class="head">
 			<div class="title-wrap">
 				<h1>{$_("nav.images")}</h1>
-				<span class="count">{images.length}{$_("common.unitImage")}</span>
 			</div>
 			<ListToolbar bind:query multiFilter bind:selectedFilters bind:sort bind:selecting placeholder={$_("imagesPage.searchPlaceholder")} filters={FILTERS} sorts={SORTS} canSelect={images.some(owned)}>
 				<IconButton size="sm" label={viewMode === "folder" ? $_("imagesPage.viewAll") : $_("imagesPage.viewFolders")} active={viewMode === "folder"} onclick={() => (viewMode = viewMode === "folder" ? "flat" : "folder")}>
@@ -649,11 +648,6 @@
 	}
 	.head h1 {
 		white-space: nowrap;
-	}
-	.count {
-		color: var(--text-faint);
-		font-size: var(--text-sm);
-		font-variant-numeric: tabular-nums;
 	}
 	.create-box {
 		padding: var(--space-5);

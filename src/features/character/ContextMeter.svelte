@@ -452,7 +452,7 @@
 		padding: var(--space-2) var(--space-3);
 		border: 1px solid var(--border);
 		border-radius: var(--radius-md);
-		background: var(--surface);
+		background: var(--surface-solid, var(--surface));
 		color: var(--text);
 		box-shadow: var(--shadow-lg);
 		font-size: var(--text-xs);

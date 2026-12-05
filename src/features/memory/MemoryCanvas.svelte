@@ -454,10 +454,12 @@
 			<h3>{$_("extraTools.mgCanvasTitle")}</h3>
 			<div class="mode-toggle" role="group" aria-label={$_("extraTools.mgCanvasModeAria")}>
 				<Button size="sm" variant={viewMode === "graph" ? "primary" : "ghost"} onclick={() => (viewMode = "graph")}>
-					<Network size={13} />{$_("extraTools.mgCanvasModeGraph")}
+					{#snippet icon()}<Network size={13} />{/snippet}
+					{$_("extraTools.mgCanvasModeGraph")}
 				</Button>
 				<Button size="sm" variant={viewMode === "board" ? "primary" : "ghost"} onclick={() => (viewMode = "board")}>
-					<Columns3 size={13} />{$_("extraTools.mgCanvasModeBoard")}
+					{#snippet icon()}<Columns3 size={13} />{/snippet}
+					{$_("extraTools.mgCanvasModeBoard")}
 				</Button>
 			</div>
 			<span class="hint">
@@ -489,7 +491,8 @@
 				<Maximize2 />
 			</IconButton>
 			<Button size="sm" variant="ghost" loading={rebuilding} onclick={rebuildIndex}>
-				<RefreshCw size={14} />{$_("extraTools.mgCanvasRebuildBtn")}
+				{#snippet icon()}<RefreshCw size={14} />{/snippet}
+				{$_("extraTools.mgCanvasRebuildBtn")}
 			</Button>
 			<IconButton size="sm" label={$_("extraTools.mgCanvasCloseAria")} onclick={onclose}>
 				<X />
@@ -664,10 +667,12 @@
 						<p class="ghost-text">{g.proposal.proposedContent}</p>
 						<div class="ghost-acts">
 							<Button size="sm" variant="primary" onclick={() => acceptProposal(g.proposal.id)}>
-								<Check size={13} />{$_("extraTools.mgProposalAccept")}
+								{#snippet icon()}<Check size={13} />{/snippet}
+								{$_("extraTools.mgProposalAccept")}
 							</Button>
 							<Button size="sm" variant="ghost" onclick={() => rejectProposal(g.proposal.id)}>
-								<X size={13} />{$_("extraTools.mgProposalReject")}
+								{#snippet icon()}<X size={13} />{/snippet}
+								{$_("extraTools.mgProposalReject")}
 							</Button>
 						</div>
 					</div>

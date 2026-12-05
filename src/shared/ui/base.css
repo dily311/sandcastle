@@ -117,3 +117,11 @@ a:hover {
 	filter: brightness(1);
   }
 }
+
+/* 부팅 스피너 (index.html). 인라인 <style>을 두면 Tauri가 CSP style-src에 해시를 넣어 'unsafe-inline'이 무시되고,
+   런타임에 만드는 테마·스니펫·배경 <style>이 막힘(특히 Android) — 그래서 여기에 둔다 */
+@keyframes sc-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}

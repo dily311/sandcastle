@@ -389,7 +389,6 @@
 		color: var(--text-muted);
 	}
 	.quick-util-details {
-		border: 1px solid var(--border);
 		border-radius: var(--radius-md);
 		background: var(--bg-sunken);
 	}

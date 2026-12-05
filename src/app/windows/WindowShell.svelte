@@ -10,7 +10,7 @@
 	import { library } from "$features/character/library.svelte";
 	import { captureGlobalErrors, logs } from "$shared/stores/log.svelte";
 	import PluginOff from "$app/PluginOff.svelte";
-	import MessengerWindow from "./MessengerWindow.svelte";
+	import PhoneWindow from "./PhoneWindow.svelte";
 	import ChatWindow from "./ChatWindow.svelte";
 	import type { WindowKind } from "./windowKind";
 	import WindowTitlebar from "./WindowTitlebar.svelte";
@@ -48,14 +48,14 @@
 <!-- 메신저·대화방 창에서는 몰래 보내기 단축키만 (5-L-3) -->
 <svelte:window onkeydown={(e) => shortcuts.handle(e, ["chat.silentSend"])} />
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<main class="win sc-messenger-window" onmousedown={dragFrom}>
-	<WindowTitlebar title={win.kind === "messenger" ? $_("phoneUi.appMessages") : (chatTitle ?? $_("phoneUi.appMessages"))} />
+<main class="win sc-phone-window" onmousedown={dragFrom}>
+	<WindowTitlebar title={win.kind === "phone" ? $_("phoneUi.appPhone") : (chatTitle ?? $_("phoneUi.appMessages"))} />
 	{#if !ready}
 		<div class="center"><Spinner label={$_("boot.loadingLibrary")} /></div>
 	{:else if !plugins.on("phone")}
 		<PluginOff id="phone" name={$_("settings.tabs.phone")} />
-	{:else if win.kind === "messenger"}
-		<MessengerWindow />
+	{:else if win.kind === "phone"}
+		<PhoneWindow />
 	{:else}
 		<ChatWindow convId={win.conv} />
 	{/if}

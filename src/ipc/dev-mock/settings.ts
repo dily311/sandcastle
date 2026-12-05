@@ -382,7 +382,7 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 	// 대화 캡처 (5-K-4): 가짜 저장
 	save_phone_capture: ({ conversationId, album }) => ({ path: "capture.png", prompt: "", model: "", source: "capture", messageId: null, conversationId, createdAt: Date.now(), meta: [], album, name: "capture.png", tags: ["capture"], readonly: false, folder: null }),
 	// 메신저·대화방 창 (5-I): 미리보기에는 창이 없음
-	open_messenger_window: () => null,
+	open_phone_window: () => null,
 	open_chat_window: () => null,
 	cancel_pending_proactive: () => 0,
 	get_phone_schedule: ({ characterId }) => schedules[characterId as string] ?? [],

@@ -75,18 +75,18 @@
 		}),
 	);
 	let bgScrimDraft = $state<string | null>(null);
-	const bgScrimVal = () => bgScrimDraft ?? String(Math.round(Math.min(0.85, Math.max(0, theme.setting.backgroundOpacity ?? 0.35)) * 100));
+	const bgScrimVal = () => bgScrimDraft ?? String(Math.round(Math.min(1, Math.max(0, theme.setting.backgroundOpacity ?? 0.35)) * 100));
 	const setBgScrimDraft = (v: string) => {
 		bgScrimDraft = v;
 		const n = Number(v);
 		if (!Number.isNaN(n)) {
-			document.documentElement.style.setProperty("--chat-bg-scrim-alpha", String(Math.min(0.85, Math.max(0, n / 100))));
+			document.documentElement.style.setProperty("--chat-bg-scrim-alpha", String(Math.min(1, Math.max(0, n / 100))));
 		}
 	};
 	async function commitBgScrim(v: string) {
 		bgScrimDraft = null;
 		document.documentElement.style.removeProperty("--chat-bg-scrim-alpha");
-		const n = v.trim() === "" ? 35 : Math.min(85, Math.max(0, Number(v) || 0));
+		const n = v.trim() === "" ? 35 : Math.min(100, Math.max(0, Number(v) || 0));
 		await theme.update({ backgroundOpacity: n / 100 });
 	}
 	const selectKey = (key: string) => theme.update({ selectTheme: key });
@@ -238,7 +238,7 @@
 					label={$_("settings.themeSec.bgScrim")}
 					hint={$_("settings.themeSec.bgScrimHint")}
 					min={0}
-					max={85}
+					max={100}
 					step={5}
 					fallback={35}
 					unsetLabel="35%"
@@ -329,11 +329,14 @@
 	}
 	.accents button,
 	.grays button {
+		appearance: none;
+		-webkit-appearance: none;
 		width: 24px;
 		height: 24px;
 		border-radius: 50%;
 		border: 2px solid var(--bg-sunken);
 		box-shadow: 0 0 0 1px var(--border-strong);
+		overflow: hidden;
 		cursor: pointer;
 	}
 	.accents button.on,
@@ -344,11 +347,25 @@
 		width: 24px;
 		height: 24px;
 		padding: 0;
+		appearance: none;
+		-webkit-appearance: none;
 		border: 2px solid var(--bg-sunken);
 		border-radius: 50%;
+		overflow: hidden;
 		box-shadow: 0 0 0 1px var(--border-strong);
 		background: conic-gradient(from 0deg, #ef4444, #f59e0b, #22c55e, #3b82f6, #a855f7, #ef4444);
 		cursor: pointer;
+	}
+	.accents input.custom::-webkit-color-swatch-wrapper {
+		padding: 0;
+	}
+	.accents input.custom::-webkit-color-swatch {
+		border: 0;
+		border-radius: 50%;
+	}
+	.accents input.custom::-moz-color-swatch {
+		border: 0;
+		border-radius: 50%;
 	}
 	.accents input.custom.on {
 		box-shadow: 0 0 0 2px var(--text);

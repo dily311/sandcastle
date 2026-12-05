@@ -349,7 +349,8 @@ async fn import_chat(
         ConversationInput {
             title: title.to_string(),
             character_id: main_character.clone(),
-            persona_id: persona_id.clone(),
+            // 빈 값 = 대화에 고정하지 않고 전역 페르소나를 따름 (ADR-028). 고정은 chat_metadata.persona가 있을 때 가져오기 후속 단계에서 건다
+            persona_id: String::new(),
             world_info_ids: vec![],
             mode: "chat".into(),
             meta: Some({

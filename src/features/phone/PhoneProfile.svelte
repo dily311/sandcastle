@@ -615,10 +615,7 @@
 		padding: 0 20px 18px;
 		text-align: center;
 	}
-	.kk-avatar :global(.avatar) {
-		border-radius: 38% !important;
-		box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
-	}
+
 	.kk-name {
 		margin: 4px 0 0;
 		font-size: 18px;

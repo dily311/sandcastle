@@ -1,5 +1,4 @@
 <script lang="ts">
-	import Onboarding from "$features/home/Onboarding.svelte";
 	import { chatImport } from "./chatImport.svelte";
 	import { runWithStProgress } from "$app/syncProgress.svelte";
 	import { _ } from "svelte-i18n";
@@ -565,7 +564,6 @@
 			</button>
 			<div class="ident">
 				<h1>{character.name}</h1>
-				<p class="faint">{[$_("characterPage.dropCharDefault"), character.category, ...character.tags.slice(0, 4)].filter(Boolean).join(" · ")}</p>
 			</div>
 			<div class="cta">
 				<Button variant="primary" loading={starting} onclick={() => (recent[0] ? open(character.id, recent[0].id) : newConversation(character.id))}>
@@ -692,7 +690,6 @@
 		<header class="head">
 			<div class="title-wrap">
 				<h1>{$_("nav.character")}</h1>
-				<span class="head-count">{library.characters.length}{$_("common.unitPerson")}</span>
 			</div>
 			<ListToolbar bind:query bind:filter bind:sort bind:selecting placeholder={$_("characterPage.searchPlaceholder")} filters={FILTERS} sorts={SORTS} canSelect={!!library.characters.length}>
 				<SplitButton label={$_("common.create")} onclick={createCharacter} menuLabel={$_("common.import")} items={[{ label: $_("characterPage.importFiles"), icon: Upload, onselect: importFiles }]} />
@@ -700,8 +697,6 @@
 		</header>
 		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(list.map((c) => c.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} />{/if}
 		{#if !library.characters.length}
-			<!-- 처음이면 시작 안내 (5-C-6), 빈 목록에서 바로 만들기·가져오기 -->
-			<Onboarding />
 			<EmptyState title={$_("characterPage.emptyTitle")} description={$_("characterPage.emptyDesc")}>
 				{#snippet icon()}<Users />{/snippet}
 				{#snippet action()}
@@ -782,11 +777,6 @@
 	}
 	.head h1 {
 		white-space: nowrap;
-	}
-	.head-count {
-		color: var(--text-faint);
-		font-size: var(--text-sm);
-		font-variant-numeric: tabular-nums;
 	}
 	.grid {
 		display: grid;

@@ -1,5 +1,4 @@
 <script lang="ts">
-	import BottomNav from "./BottomNav.svelte";
 	import { edgeOf, swipeOf } from "./gesture";
 	import { announcer } from "$shared/stores/announce.svelte";
 	import { shortcuts } from "./shortcuts.svelte";
@@ -48,15 +47,14 @@
 		panel.closeSheet();
 	});
 
+	$effect(() => {
+		const route = nav.current as { page: string; convId?: string };
+		const inChat = route.page === "character" && !!route.convId;
+		document.documentElement.toggleAttribute("data-bg-scrim", layout.desktop && !inChat);
+	});
+
 	// 모바일: 화면 왼쪽 끝에서 오른쪽으로 쓸면 서랍 열기
 	/** 손가락으로 쓰는 좁은 화면 (휴대폰) — 마우스로 쓰는 좁은 데스크톱 창은 사이드바 서랍 그대로 */
-	const touchPhone = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
-	/** 목록 단계의 화면인가 — 대화방·게임 플레이·편집 화면은 아님 (하단 탐색을 보일지) */
-	const listLevel = $derived.by(() => {
-		const r = nav.current as { page: string; convId?: string; sessionId?: string; edit?: unknown };
-		return !r.convId && !r.sessionId && !r.edit;
-	});
-	const showBottomNav = $derived((layout.mobile || (touchPhone && layout.narrow)) && listLevel);
 
 	// 가장자리에서 안쪽으로 쓸기 (5-C-4-1): 왼쪽 → 서랍(사이드바), 오른쪽 → 오른쪽 패널. 좁은 화면에서만
 	let swipe: { x: number; y: number; edge: "left" | "right" } | null = null;
@@ -177,8 +175,6 @@
 				{/if}
 			</main>
 		</div>
-		<!-- 휴대폰 하단 탐색 (5-C-4-2): 목록 화면에서만 (대화·게임 플레이·편집 안에서는 숨김) -->
-		{#if showBottomNav}<BottomNav />{/if}
 	{/if}
 </div>
 <DropLayer />

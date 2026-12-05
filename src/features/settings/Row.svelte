@@ -28,6 +28,7 @@ import type { Snippet } from "svelte";
 		padding: var(--space-4) 0;
 		container-type: inline-size;
 		container-name: settings-row;
+		overflow: hidden;
 	}
 	.row + :global(.row) {
 		border-top: 1px solid var(--border);
@@ -51,7 +52,6 @@ import type { Snippet } from "svelte";
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
-		flex: 1 1 0%;
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}

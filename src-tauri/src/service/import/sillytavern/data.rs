@@ -1117,12 +1117,28 @@ async fn bind_character_persona(db: &DbPool, character_id: &str, persona_id: &st
 
 async fn bind_conversation_persona(db: &DbPool, conversation_id: &str, persona_id: &str) -> Result<()> {
     let now = chrono::Utc::now().timestamp_millis();
+    let mut tx = db.begin().await?;
     sqlx::query("UPDATE conversations SET persona_id = ?, updated_at = ? WHERE id = ?")
         .bind(persona_id)
         .bind(now)
         .bind(conversation_id)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
+    // The chat is initially imported with the current/default persona. When a full
+    // SillyTavern import restores the chat's persona connection, keep user message
+    // sender metadata in sync so the UI resolves the correct persona avatar/name.
+    sqlx::query(
+        "UPDATE messages
+         SET meta = json_set(meta, '$.sender.id', ?), updated_at = ?
+         WHERE conversation_id = ? AND role = 'user'
+           AND json_valid(meta) AND json_type(meta, '$.sender') = 'object'",
+    )
+    .bind(persona_id)
+    .bind(now)
+    .bind(conversation_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 

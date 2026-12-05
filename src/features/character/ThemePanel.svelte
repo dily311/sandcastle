@@ -11,6 +11,7 @@
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
 	import { BUILTIN_THEMES, defaultColors, withLegacy, type ColorMap } from "$shared/ui/themes";
 	import ScrimColorPicker from "$features/settings/ScrimColorPicker.svelte";
+	import ThemeCard from "$features/settings/ThemeCard.svelte";
 
 	let customThemes = $state<ThemeMeta[]>([]);
 	onMount(async () => {
@@ -34,18 +35,18 @@
 	const hasBg = $derived(!!theme.setting.backgroundImage);
 
 	let bgScrimDraft = $state<string | null>(null);
-	const bgScrimVal = () => bgScrimDraft ?? String(Math.round(Math.min(0.85, Math.max(0, theme.setting.backgroundOpacity ?? 0.35)) * 100));
+	const bgScrimVal = () => bgScrimDraft ?? String(Math.round(Math.min(1, Math.max(0, theme.setting.backgroundOpacity ?? 0.35)) * 100));
 	const setBgScrimDraft = (v: string) => {
 		bgScrimDraft = v;
 		const n = Number(v);
 		if (!Number.isNaN(n)) {
-			document.documentElement.style.setProperty("--chat-bg-scrim-alpha", String(Math.min(0.85, Math.max(0, n / 100))));
+			document.documentElement.style.setProperty("--chat-bg-scrim-alpha", String(Math.min(1, Math.max(0, n / 100))));
 		}
 	};
 	async function commitBgScrim(v: string) {
 		bgScrimDraft = null;
 		document.documentElement.style.removeProperty("--chat-bg-scrim-alpha");
-		const n = v.trim() === "" ? 35 : Math.min(85, Math.max(0, Number(v) || 0));
+		const n = v.trim() === "" ? 35 : Math.min(100, Math.max(0, Number(v) || 0));
 		await theme.update({ backgroundOpacity: n / 100 });
 	}
 
@@ -87,7 +88,7 @@
 				<Slider
 					label={$_("settings.panels.bgScrimPct")}
 					min={0}
-					max={85}
+					max={100}
 					step={5}
 					fallback={35}
 					unsetLabel="35%"
@@ -112,39 +113,21 @@
 		<div class="theme-grid" role="radiogroup" aria-label={$_("settings.panels.selectThemeAria")}>
 			{#each BUILTIN_THEMES as t (t.id)}
 				{@const key = t.id === "default" ? "default" : `builtin:${t.id}`}
-				{@const c = swatchColors(t.colors)}
-				<button
-					type="button"
-					role="radio"
-					class="tcard"
-					class:on={selected === key}
-					aria-checked={selected === key}
-					onclick={() => theme.update({ selectTheme: key })}
-				>
-					<span class="preview" style:background={c["--bg"]}>
-						<span class="bar" style:background={c["--surface"]}></span>
-						<span class="pill" style:background={c["--accent"]}></span>
-					</span>
-					<span class="tname">{$_(`uiPolish.builtins.${t.id}`, { default: t.name })}</span>
-				</button>
+				<ThemeCard
+					name={$_(`uiPolish.builtins.${t.id}`, { default: t.name })}
+					colors={swatchColors(t.colors)}
+					selected={selected === key}
+					onselect={() => theme.update({ selectTheme: key })}
+				/>
 			{/each}
 			{#each customThemes as t (t.filename ?? t.name)}
 				{@const key = t.filename ?? "default"}
-				{@const c = swatchColors(t.colors)}
-				<button
-					type="button"
-					role="radio"
-					class="tcard"
-					class:on={selected === key}
-					aria-checked={selected === key}
-					onclick={() => theme.update({ selectTheme: key })}
-				>
-					<span class="preview" style:background={c["--bg"]}>
-						<span class="bar" style:background={c["--surface"]}></span>
-						<span class="pill" style:background={c["--accent"]}></span>
-					</span>
-					<span class="tname">{t.name}</span>
-				</button>
+				<ThemeCard
+					name={t.name}
+					colors={swatchColors(t.colors)}
+					selected={selected === key}
+					onselect={() => theme.update({ selectTheme: key })}
+				/>
 			{/each}
 		</div>
 	</section>
@@ -190,54 +173,9 @@
 	}
 	.theme-grid {
 		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: var(--space-2);
-	}
-	.tcard {
-		display: flex;
-		flex-direction: column;
-		gap: 5px;
-		padding: 6px;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
-		background: var(--surface);
-		color: var(--text);
-		font: inherit;
-		text-align: left;
-		cursor: pointer;
-		transition:
-			border-color var(--duration-fast) var(--ease),
-			background var(--duration-fast) var(--ease);
-	}
-	.tcard:hover {
-		border-color: var(--border-strong);
-		background: var(--surface-hover);
-	}
-	.tcard.on {
-		border-color: var(--accent);
-		box-shadow: 0 0 0 1px var(--accent);
-	}
-	.preview {
-		display: flex;
-		align-items: flex-end;
-		justify-content: space-between;
-		gap: 4px;
-		height: 30px;
-		padding: 4px;
-		border-radius: var(--radius-xs);
-		border: 1px solid var(--border);
-		overflow: hidden;
-	}
-	.preview .bar {
-		flex: 1;
-		height: 100%;
-		border-radius: 3px;
-	}
-	.preview .pill {
-		width: 14px;
-		height: 14px;
-		border-radius: 999px;
-		flex: none;
+		grid-template-columns: repeat(auto-fill, minmax(min(190px, 45%), 1fr));
+		gap: var(--space-3);
+		padding: var(--space-4) 0;
 	}
 	.tname {
 		font-size: var(--text-xs);

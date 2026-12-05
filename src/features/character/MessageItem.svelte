@@ -676,15 +676,8 @@
 		backdrop-filter: blur(10px);
 		-webkit-backdrop-filter: blur(10px);
 	}
-	:global(:root[data-bg-image]) .block:hover {
-		background: color-mix(
-			in srgb,
-			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) min(95%, calc(var(--chat-bg-scrim-alpha, 0.35) * 100% + 10%)),
-			transparent
-		);
-	}
 	:global(:root[data-bg-image]) .user {
-		border: 1px solid color-mix(in oklab, var(--text) 16%, transparent);
+		border: none;
 		border-radius: var(--radius-lg);
 		background: color-mix(
 			in srgb,

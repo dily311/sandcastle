@@ -7,6 +7,7 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 
 /** Commands */
 export const commands = {
+	isBackendReady: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_backend_ready", undefined, options),
 	getAppSetting: (options?: InvokeOptions) => __TAURI_INVOKE<AppSetting_Serialize>("get_app_setting", undefined, options),
 	updateAppSetting: (patch: Value, options?: InvokeOptions) => __TAURI_INVOKE<AppSetting_Serialize>("update_app_setting", { patch }, options),
 	/**
@@ -82,8 +83,8 @@ export const commands = {
 	getPendingProactive: (options?: InvokeOptions) => __TAURI_INVOKE<PendingProactive_Serialize[]>("get_pending_proactive", undefined, options),
 	/**  예약된 선톡 취소 (메시지와 예약 알림을 지움). 지운 수 */
 	cancelPendingProactive: (options?: InvokeOptions) => __TAURI_INVOKE<number>("cancel_pending_proactive", undefined, options),
-	/**  메신저 창 열기 (데스크톱, 5-I-1). 이미 있으면 앞으로 */
-	openMessengerWindow: (title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_messenger_window", { title }, options),
+	/**  폰 창 열기 (데스크톱). 이미 있으면 앞으로 */
+	openPhoneWindow: (title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_phone_window", { title }, options),
 	/**  대화방 창 열기 (데스크톱, 5-I-1). 같은 대화를 여러 창에 열 수 있다 */
 	openChatWindow: (conversationId: string, title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_chat_window", { conversationId, title }, options),
 	/**

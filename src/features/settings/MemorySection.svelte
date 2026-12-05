@@ -31,9 +31,9 @@
 	const usesEmbedding = $derived(hasGraph || hasSearch);
 
 	const subOptions = $derived<{ value: SubTab; label: string }[]>([
-		...(hasGraph ? [{ value: "graph" as const, label: $_("settings.tabs.memoryGraph") }] : []),
 		...(hasSummary ? [{ value: "summary" as const, label: $_("settings.tabs.summary") }] : []),
 		...(hasSearch ? [{ value: "search" as const, label: $_("settings.tabs.memory") }] : []),
+		...(hasGraph ? [{ value: "graph" as const, label: $_("settings.tabs.memoryGraph") }] : []),
 	]);
 
 	let selectedSub = $state<SubTab | null>(null);
@@ -323,7 +323,7 @@
 <style>
 	.subbar {
 		display: flex;
-		margin-bottom: var(--space-3);
+		margin: var(--space-3) 0;
 	}
 	.pair {
 		display: flex;

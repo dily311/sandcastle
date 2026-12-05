@@ -881,8 +881,6 @@
 		justify-content: space-between;
 		gap: var(--space-2);
 		padding: var(--space-1) var(--space-3);
-		border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
-		background: color-mix(in oklab, var(--surface) 92%, transparent);
 	}
 	.bar :global(.icon-btn) {
 		opacity: 0.72;
@@ -1091,12 +1089,6 @@
 	:global(:root[data-bg-image]) .composer {
 		position: relative;
 		z-index: 1;
-	}
-	:global(:root[data-bg-image]) .bar :global(.icon-btn) {
-		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 52%, transparent);
-		border: 1px solid color-mix(in oklab, var(--text) 14%, transparent);
-		backdrop-filter: blur(10px);
-		-webkit-backdrop-filter: blur(10px);
 	}
 	:global(:root[data-bg-image]) .earlier {
 		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 62%, transparent);

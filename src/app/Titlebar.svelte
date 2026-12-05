@@ -505,7 +505,6 @@
 		align-self: stretch;
 		margin-left: var(--space-1);
 		padding-left: var(--space-1);
-		border-left: 1px solid color-mix(in oklab, var(--border) 65%, transparent);
 	}
 	.win button {
 		display: grid;

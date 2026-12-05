@@ -379,7 +379,7 @@
 
 	// ---- 사용자 프로필: 언제나 전역 기본 페르소나 (ADR-028). 자물쇠를 건 대화는 그 대화의 것을 쓴다 ----
 	const openConvObj = $derived(library.conversation(openConv));
-	const me = $derived(library.persona(library.defaultPersonaId) ?? library.personas[0]);
+	const me = $derived(library.persona(library.defaultPersonaId || "default") ?? library.personas[0]);
 
 	let profileOpen = $state(false);
 	// 사이드바가 overflow:hidden이라 팝업은 화면 기준(fixed)으로 띄움
@@ -528,7 +528,7 @@
 		<div class="profile">
 			<button bind:this={meBtn} class="me" class:on={cur.page === "persona"} aria-haspopup="listbox" aria-expanded={profileOpen} title={$_("sidebar.defaultProfile")} onclick={toggleProfile}>
 				{#if me}<Avatar name={me.name} src={fileSrc(me.avatar)} fit={me.avatarFit} color={me.color || null} size={26} />{/if}
-				<span class="who"><b>{me?.alias?.trim() || me?.name || $_("sidebar.noPersona")}</b><small>{$_("sidebar.defaultProfile")}</small></span>
+				<span class="who"><b>{me?.name || $_("sidebar.noPersona")}</b><small>{me?.alias?.trim() || $_("sidebar.defaultProfile")}</small></span>
 				<ChevronsUpDown />
 			</button>
 			{#if profileOpen}
@@ -539,7 +539,10 @@
 							<li>
 								<button role="option" aria-selected={p.id === me?.id} onclick={() => choose(p.id)}>
 									<Avatar name={p.name} src={fileSrc(p.avatar)} fit={p.avatarFit} color={p.color || null} size={24} />
-									<span class="t">{p.alias?.trim() || p.name}</span>
+									<span class="pt">
+										<b>{p.name}</b>
+										{#if p.alias}<small>{p.alias.trim()}</small>{/if}
+									</span>
 									{#if p.id === me?.id}<Check />{/if}
 								</button>
 							</li>
@@ -933,6 +936,20 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	.pt {
+		display: flex;
+		flex-direction: column;
+		flex: 1;
+		min-width: 0;
+		line-height: 1.3;
+	}
+	.pt small {
+		color: var(--text-muted);
+		font-size: var(--text-xs);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
 	.more {
 		position: absolute;
 		top: 3px;
@@ -1048,6 +1065,9 @@
 	.pop ul {
 		max-height: 260px;
 		overflow: auto;
+	}
+	.pop li:not(:last-child) {
+		margin-bottom: var(--space-2);
 	}
 	.pop li button,
 	.pop-foot button {

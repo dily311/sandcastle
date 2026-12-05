@@ -298,7 +298,7 @@ fn now_minutes() -> u32 {
 /// 앱 창(메인·메신저·대화방 창, 5-I-4)이 앞에 있고 포커스가 잡혀 있으면 알리지 않는다 (보고 있으니까). 위젯은 셈하지 않음
 fn app_in_front(app: &AppHandle) -> bool {
     app.webview_windows().iter().any(|(label, w)| {
-        (label == "main" || label == "messenger" || label.starts_with("chat-"))
+        (label == "main" || label == "phone" || label.starts_with("chat-"))
             && !w.is_minimized().unwrap_or(false)
             && w.is_visible().unwrap_or(true)
             && w.is_focused().unwrap_or(false)

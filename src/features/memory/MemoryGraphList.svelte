@@ -482,13 +482,16 @@
 		{/if}
 		<span class="grow"></span>
 		<Button size="sm" variant="ghost" onclick={() => (canvasOpen = true)}>
-			<Network size={14} />{$_("extraTools.mgCanvasBtn")}
+			{#snippet icon()}<Network size={14} />{/snippet}
+			{$_("extraTools.mgCanvasBtn")}
 		</Button>
 		<Button size="sm" variant="ghost" onclick={() => (adding = !adding)}>
-			<Plus size={14} />{$_("extraTools.mgAddBtn")}
+			{#snippet icon()}<Plus size={14} />{/snippet}
+			{$_("extraTools.mgAddBtn")}
 		</Button>
 		<Button size="sm" loading={extracting} onclick={extractNow}>
-			<Sparkles size={14} />{$_("extraTools.mgExtractBtn")}
+			{#snippet icon()}<Sparkles size={14} />{/snippet}
+			{$_("extraTools.mgExtractBtn")}
 		</Button>
 	</div>
 

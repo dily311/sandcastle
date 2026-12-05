@@ -92,7 +92,6 @@
 	.md :global(q) {
 		quotes: none;
 		color: var(--text);
-		font-weight: 500;
 	}
 	.md :global(del) {
 		color: var(--text-faint);

@@ -717,9 +717,6 @@
 			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong><ScheduleDot characterId={ch?.id} /></span>
 		</div>
 		<span class="bar-btns">
-			{#if !windowed && layout.desktop}
-				<button class="plain" aria-label={$_("phoneUi.openChatWindow")} title={$_("phoneUi.openChatWindow")} onclick={() => void openChatWindow(conv.id, ch?.name ?? conv.title)}><ExternalLink /></button>
-			{/if}
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
 		</span>
 	</div>
@@ -1129,7 +1126,6 @@
 		margin-top: -6px;
 	}
 	.them :global(.avatar) {
-		border-radius: 38% !important;
 		flex-shrink: 0;
 		overflow: hidden;
 	}

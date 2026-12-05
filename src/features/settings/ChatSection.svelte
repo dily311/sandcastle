@@ -26,7 +26,8 @@
 	onMount(async () => {
 		await Promise.all([appSetting.load(), library.loaded ? null : library.load()]);
 		const conv = await call(commands.getConvSettings(), { source: "settings", silent: true }).catch(() => null);
-		defaultPersona = conv?.defaultPersonaId ?? "default";
+		library.defaultPersonaId = conv?.defaultPersonaId ?? null;
+		defaultPersona = library.defaultPersonaId ?? "default";
 	});
 
 	const s = $derived(appSetting.value);
@@ -101,7 +102,7 @@
 
 	async function setPersona(id: string) {
 		defaultPersona = id;
-		await call(commands.setSystemDefaultPersona(id), { source: "settings" });
+		await library.setDefaultPersona(id);
 	}
 
 	const FRAME_OPTIONS = $derived<{ value: AvatarFrameShape; label: string }[]>([

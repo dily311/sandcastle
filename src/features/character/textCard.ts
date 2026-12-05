@@ -496,7 +496,7 @@ export async function renderCard(input: CardInput): Promise<HTMLCanvasElement> {
 	let panelH = 0;
 	for (;;) {
 		lh = Math.round(size * (input.lineSpacing ?? (design === "letter" ? 1.9 : 1.6)));
-		paragraphGap = Math.round(size * (input.paragraphSpacing ?? 1.6));
+		paragraphGap = Math.round(size * (input.paragraphSpacing ?? 0.8));
 		measure.font = `${bold} ${size}px ${family}`;
 		lines = wrapMarkdown(measure, parsedLines, textW, size, bold, family);
 		speakerH = input.speaker ? Math.round(size * 1.5) : 0;

@@ -15,6 +15,7 @@
 		"noOwnerMsg": "No persona available to own this phone",
 		"goCreatePersona": "Create a Persona",
 		"ownerPhoneLabel": "{name}'s Phone",
+		"appPhone": "Phone",
 		"appMessages": "Messages",
 		"appContacts": "Contacts",
 		"appPhotos": "Photos",
@@ -106,10 +107,9 @@
 		"stopAria": "Stop",
 		"sendAria": "Send",
 		"chatGone": "Chat not found",
-		"openMessengerWindow": "Open in messenger window",
+		"openPhoneWindow": "Open Phone in a separate window",
 		"pinWindow": "Keep on top",
 		"unpinWindow": "Stop keeping on top",
-		"openChatWindow": "Open in new window",
 		"muteChat": "Mute notifications",
 		"unmuteChat": "Unmute notifications",
 		"favoriteChat": "Favorite",
@@ -165,7 +165,9 @@
 		"captureDownloaded": "Capture saved",
 		"captureCopied": "Capture copied",
 		"captureCopyFailed": "Couldn't copy the capture",
-		"panelPhoneHeading": "Phone"
+		"panelPhoneHeading": "Phone",
+		"phoneWindowHeading": "Phone window",
+		"phoneWindowHint": "Open the full Phone screen, including messages and contacts, in a separate window."
 	},
 	"phoneExtra": {
 		"advancedSettingsHeading": "Advanced Settings & Prompts",

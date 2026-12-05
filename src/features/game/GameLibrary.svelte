@@ -126,7 +126,6 @@
 	<header class="head">
 		<div class="title-wrap">
 			<h1>{$_("nav.game")}</h1>
-			<span class="count">{games.list.length}{$_("common.unitItem")}</span>
 		</div>
 		<ListToolbar bind:query bind:filter bind:sort bind:selecting placeholder={$_("gameLib.searchPlaceholder")} filters={FILTERS} sorts={SORTS} canSelect={!!games.list.length}>
 			<SplitButton label={$_("common.create")} onclick={startCreate} disabled={!games.templates.length} menuLabel={$_("common.import")} items={[{ label: $_("gameLib.importFile"), icon: Upload, onselect: importGame }]} />
@@ -205,11 +204,6 @@
 	}
 	.head h1 {
 		white-space: nowrap;
-	}
-	.count {
-		color: var(--text-faint);
-		font-size: var(--text-sm);
-		font-variant-numeric: tabular-nums;
 	}
 	.grid {
 		display: grid;

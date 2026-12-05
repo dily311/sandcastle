@@ -5,7 +5,7 @@
 	import { onMount } from "svelte";
 	import { Aperture, Camera, Image as ImageIcon } from "@lucide/svelte";
 	import SnsApp from "./sns/SnsApp.svelte";
-	import { BatteryFull, ChevronLeft, ChevronRight, Contact, ExternalLink, MessageCircle, Pencil, Plus, Search, Settings, Signal, Trash2, Users, Wifi } from "@lucide/svelte";
+	import { BatteryFull, ChevronLeft, ChevronRight, Contact, MessageCircle, Pencil, Plus, Search, Settings, Signal, Trash2, Users, Wifi } from "@lucide/svelte";
 	import { entryTitle, lorebook } from "$features/lorebook/lorebook.svelte";
 	import { Avatar, ContextMenu, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
@@ -34,13 +34,13 @@
 	import { Bookmark, CalendarClock, Database, GitBranch, Gauge, Images, ListTree, SlidersHorizontal, SpellCheck, Zap } from "@lucide/svelte";
 	import { ChatSession } from "$features/character/session.svelte";
 	import { layout } from "$app/layout.svelte";
-	import { openChatWindow, openMessengerWindow } from "$app/windows/open";
+	import { openPhoneWindow } from "$app/windows/open";
 	import type { ChatBookmark } from "$features/character/bookmarks";
 	import { current as currentPluginSetting, ensureLoaded as ensurePluginSetting } from "$features/settings/pluginSettingForm.svelte";
 
 	type Screen = PhoneApp | "room";
-	// messenger: 메신저 창(5-I-2) — 폰 테두리 없이 목록만, 대화방은 대화방 창으로
-	let { app, convId, messenger = false }: { app?: PhoneApp; convId?: string; messenger?: boolean } = $props();
+	// 별도 폰 창에서도 같은 전체 폰 화면을 렌더링한다.
+	let { app, convId, windowed = false }: { app?: PhoneApp; convId?: string; windowed?: boolean } = $props();
 	/** 이 폰 주인 앨범 키 (카메라 그림) */
 	const albumKey = $derived(phone.prefs.owner ? `${phone.prefs.owner.kind}:${phone.prefs.owner.id}` : "");
 	const room = $derived<Conversation | null>(convId ? (library.conversation(convId) ?? null) : null);
@@ -223,19 +223,11 @@
 		picker = null;
 		const c = await phone.open(w);
 		if (!c) return;
-		// 메신저 창에서는 대화방을 저마다 창으로 (5-I-2)
-		if (messenger) return void openChatWindow(c.id, lookup(w)?.name ?? c.title);
 		nav.go({ page: "phone", app: "messages", convId: c.id });
 	}
 	function closeRoom() {
 		nav.go({ page: "phone", app: "messages" });
 	}
-	function openProfile() {
-		const o = phone.prefs.owner;
-		if (!o) return;
-		nav.go(o.kind === "persona" ? { page: "persona", personaId: o.id } : { page: "character", charId: o.id });
-	}
-
 	function when(t: number) {
 		const d = new Date(t);
 		const today = new Date();
@@ -301,14 +293,12 @@
 	});
 </script>
 
-<div class="phone-page sc-phone" class:messenger>
-<div class="stage" class:full={messenger || phone.prefs.display === "full"}>
-	<div class="device" class:framed={!messenger && phone.prefs.display === "mockup"} class:messenger style:--wall={wallpaperCss(phone.wallpaper)}>
-		{#if !messenger}
-			<div class="status" class:on-wall={screen === "home"}>
-				<span>{clock}</span><span class="icons"><Signal /><Wifi /><BatteryFull /></span>
-			</div>
-		{/if}
+<div class="phone-page sc-phone">
+	<div class="stage" class:full={phone.prefs.display === "full"}>
+	<div class="device" class:framed={phone.prefs.display === "mockup"} style:--wall={wallpaperCss(phone.wallpaper)}>
+		<div class="status" class:on-wall={screen === "home"}>
+			<span>{clock}</span><span class="icons"><Signal /><Wifi /><BatteryFull /></span>
+		</div>
 
 		{#if !ready}
 			<div class="center"><Spinner /></div>
@@ -321,9 +311,14 @@
 			<div class="home">
 				<div class="clock"><b>{clock}</b><span>{dateLabel}</span>{#if phone.isCharacterPhone}<em class="whose">{$_("phoneUi.ownerPhoneLabel", { values: { name: owner.name } })}</em>{/if}</div>
 				<div class="apps">
+					<button class="app" onclick={() => go("messages")}>
+						<span class="ic msg"><MessageCircle />{#if phone.unread}<i>{phone.unread}</i>{/if}</span>{$_("phoneUi.appMessages")}
+					</button>
+					<button class="app" onclick={() => go("contacts")}><span class="ic contact"><Contact /></span>{$_("phoneUi.appContacts")}</button>
 					<button class="app" onclick={() => go("photos")}><span class="ic photos"><ImageIcon /></span>{$_("phoneUi.appPhotos")}</button>
 					{#if plugins.on("imagegen")}<button class="app" onclick={() => go("camera")}><span class="ic camera"><Camera /></span>{$_("phoneUi.appCamera")}</button>{/if}
 					<button class="app" onclick={() => go("sns")}><span class="ic sns"><Aperture /></span>{$_("phoneSns.appName")}</button>
+					<button class="app" onclick={() => go("settings")}><span class="ic set"><Settings /></span>{$_("phoneUi.appSettings")}</button>
 				</div>
 				<div class="dock">
 					<button class="app" aria-label={$_("phoneUi.appMessages")} onclick={() => go("messages")}><span class="ic msg"><MessageCircle />{#if phone.unread}<i>{phone.unread}</i>{/if}</span>{$_("phoneUi.appMessages")}</button>
@@ -373,15 +368,15 @@
 		{:else if screen === "messages"}
 			{#if messengerTab === "friends"}
 				<div class="app-bar">
+					<button class="plain" aria-label={$_("phoneExtra.backAria")} onclick={() => go("home")}><ChevronLeft /></button>
 					<h2>{$_("phoneUi.friendsTitle")}</h2>
 					<span class="bar-icons">
-						{#if !messenger && layout.desktop}<button class="plain" aria-label={$_("phoneUi.openMessengerWindow")} title={$_("phoneUi.openMessengerWindow")} onclick={() => void openMessengerWindow()}><ExternalLink /></button>{/if}
 						<button class="plain" aria-label={$_("phoneUi.addContact")} onclick={() => (picker = "contact")}><Plus /></button>
 					</span>
 				</div>
-				<div class="me-card">
+				<div class="sc-phone-message-me-card" style="display:flex; flex-direction:row; align-items:center; gap:12px; padding:4px 18px 10px">
 					<Avatar name={owner.name} src={fileSrc(owner.avatar)} fit={owner.avatarFit} color={owner.color} size={52} />
-					<div><strong>{owner.name}</strong><span>{$_("phoneUi.myProfile")}{phone.isCharacterPhone ? $_("phoneUi.charSuffix") : ""}</span></div>
+					<div style="display:flex; flex:1; flex-direction:column"><strong>{owner.name}</strong><span>{$_("phoneUi.myProfile")}{phone.isCharacterPhone ? $_("phoneUi.charSuffix") : ""}</span></div>
 				</div>
 				{#if phone.contacts.length > 4 || multiBotGroups.length > 0}
 					<label class="search"><Search /><input bind:value={search} placeholder={$_("phoneUi.searchFriendPlaceholder")} aria-label={$_("phoneUi.searchFriendAria")} /></label>
@@ -486,12 +481,13 @@
 			</nav>
 		{:else if screen === "contacts"}
 			<div class="app-bar">
+				<button class="plain" aria-label={$_("phoneExtra.backAria")} onclick={() => go("home")}><ChevronLeft /></button>
 				<h2>{$_("phoneUi.appContacts")}</h2>
 				<span class="bar-icons"><button class="plain" aria-label={$_("phoneUi.addContact")} onclick={() => (picker = "contact")}><Plus /></button></span>
 			</div>
-			<div class="me-card">
+			<div class="sc-phone-message-me-card" style="display:flex; flex-direction:row; align-items:center; gap:12px; padding:4px 18px 10px">
 				<Avatar name={owner.name} src={fileSrc(owner.avatar)} fit={owner.avatarFit} color={owner.color} size={52} />
-				<div><strong>{owner.name}</strong><span>{$_("phoneUi.myProfile")}{phone.isCharacterPhone ? $_("phoneUi.charSuffix") : ""}</span></div>
+				<div style="display:flex; flex:1; flex-direction:column"><strong>{owner.name}</strong><span>{$_("phoneUi.myProfile")}{phone.isCharacterPhone ? $_("phoneUi.charSuffix") : ""}</span></div>
 			</div>
 			{#if phone.contacts.length > 6}
 				<label class="search"><Search /><input bind:value={search} placeholder={$_("phoneUi.searchNamePlaceholder")} aria-label={$_("phoneUi.searchContactsAria")} /></label>
@@ -527,24 +523,22 @@
 				{/each}
 			</ul>
 		{:else if screen === "settings"}
-			<div class="app-bar"><h2>{$_("phoneUi.appSettings")}</h2></div>
+			<div class="app-bar">
+				<button class="plain" aria-label={$_("phoneExtra.backAria")} onclick={() => go("home")}><ChevronLeft /></button>
+				<h2>{$_("phoneUi.appSettings")}</h2>
+			</div>
 			<div class="settings">
-				<button class="profile" onclick={openProfile}>
-					<Avatar name={owner.name} src={fileSrc(owner.avatar)} fit={owner.avatarFit} color={owner.color} size={52} />
-					<span><strong>{owner.name}</strong><small>{$_("phoneUi.phoneOwnerMeta", { values: { kind: phone.isCharacterPhone ? $_("phoneUi.kindChar") : $_("phoneUi.kindPersonaShort") } })}</small></span>
-					<ChevronRight />
-				</button>
 				<div class="settings-body">
 					<PhoneSettings compact />
 				</div>
 			</div>
 		{/if}
 
-		{#if !messenger}<button class="home-indicator" aria-label={$_("phoneUi.homeAria")} onclick={() => go("home")}></button>{/if}
+		<button class="home-indicator" aria-label={$_("phoneUi.homeAria")} onclick={() => go("home")}></button>
 	</div>
 </div>
-{#if panel.open && ready && !messenger}
-	<SidePanel label={$_("phoneUi.panelAria")}><PhonePanel {room} sns={screen === "sns"} focus={focusWho} session={roomSession} onopen={openRoom} onjump={jumpInRoom} oncard={cardFromPanel} draft={roomDraft} /></SidePanel>
+{#if panel.open && ready}
+	<SidePanel label={$_("phoneUi.panelAria")}><PhonePanel {room} sns={screen === "sns"} focus={focusWho} session={roomSession} onopen={openRoom} onjump={jumpInRoom} oncard={cardFromPanel} draft={roomDraft} onopenphonewindow={layout.desktop ? () => void openPhoneWindow() : undefined} /></SidePanel>
 {/if}
 </div>
 
@@ -554,6 +548,7 @@
 
 <style>
 	.phone-page {
+		position: relative;
 		display: flex;
 		height: 100%;
 		min-height: 0;
@@ -755,13 +750,21 @@
 	}
 	.app-bar h2 {
 		font-size: 22px;
+		min-width: 0;
+		margin: 0;
 	}
 	.grow {
 		flex: 1;
 	}
 	.bar-icons {
 		display: flex;
+		flex: none;
 		gap: 16px;
+	}
+	.bar-icons .plain {
+		flex: none;
+		width: 28px;
+		height: 28px;
 	}
 	.plain {
 		display: grid;
@@ -840,17 +843,19 @@
 		background: none;
 		text-decoration: underline;
 	}
-	.list :global(.avatar),
-	.me-card :global(.avatar),
-	.profile :global(.avatar) {
-		border-radius: 38% !important;
-		overflow: hidden;
-	}
+
 	.main {
 		flex: 1;
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
+	}
+	.row > strong {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.row {
 		display: flex;
@@ -860,6 +865,7 @@
 	}
 	.time {
 		flex: none;
+		margin-left: auto;
 		font-size: 11px;
 		color: var(--text-faint);
 	}
@@ -888,17 +894,19 @@
 		font-size: 12px;
 		color: var(--text-faint);
 	}
-	.me-card {
+	.sc-phone-message-me-card {
 		display: flex;
+		flex-direction: row;
 		gap: 12px;
 		align-items: center;
 		padding: 4px 18px 10px;
 	}
-	.me-card div {
+	.sc-phone-message-me-card > div {
+		flex: 1;
 		display: flex;
 		flex-direction: column;
 	}
-	.me-card span {
+	.sc-phone-message-me-card > div > span {
 		font-size: 12px;
 		color: var(--text-faint);
 	}
@@ -911,86 +919,6 @@
 		margin-bottom: 22px;
 		padding-bottom: 16px;
 	}
-	.settings .section {
-		padding-left: 30px;
-	}
-	.profile {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		width: calc(100% - 32px);
-		margin: 8px 16px 0;
-		padding: 12px;
-		border: 1px solid var(--border);
-		border-radius: 14px;
-		background: var(--surface);
-		text-align: left;
-		color: inherit;
-		cursor: pointer;
-	}
-	.profile span {
-		flex: 1;
-		display: flex;
-		flex-direction: column;
-	}
-	.profile small {
-		color: var(--text-faint);
-	}
-	.profile :global(svg) {
-		color: var(--text-faint);
-	}
-	.group {
-		margin: 0 16px;
-		border: 1px solid var(--border);
-		border-radius: 14px;
-		background: var(--surface);
-		overflow: hidden;
-	}
-	.opt {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		width: 100%;
-		padding: 12px 14px;
-		border: none;
-		background: none;
-		color: inherit;
-		text-align: left;
-		font: inherit;
-		font-size: 15px;
-		cursor: pointer;
-	}
-	.opt:hover {
-		background: var(--surface-hover);
-	}
-	.opt + .opt {
-		border-top: 1px solid var(--border);
-	}
-	.opt :global(.avatar) {
-		border-radius: 38% !important;
-	}
-	.check {
-		margin-left: auto;
-		color: var(--accent);
-		font-weight: 700;
-	}
-	.walls {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 10px;
-		margin: 0 16px;
-	}
-	.wall {
-		width: 56px;
-		height: 96px;
-		border-radius: 12px;
-		border: 3px solid transparent;
-		cursor: pointer;
-	}
-	.wall.on {
-		border-color: var(--accent);
-	}
-
 	.home-indicator {
 		position: absolute;
 		bottom: 8px;
@@ -1011,10 +939,27 @@
 		overflow: auto;
 		padding-bottom: 16px;
 	}
+	.section {
+		padding: 10px 18px;
+	}
 	.inline-list {
 		flex: none;
 		padding: 0;
 		overflow: visible;
+	}
+	.inline-list :global(.avatar) {
+		flex: 0 0 42px;
+		width: 42px !important;
+		height: 42px !important;
+		padding: 0;
+		margin: 0;
+	}
+	.device:has(.kakao-tabs) .list:not(.inline-list) :global(.avatar) {
+		flex: 0 0 46px;
+		width: 46px !important;
+		height: 46px !important;
+		padding: 0;
+		margin: 0;
 	}
 	.kakao-tabs {
 		display: flex;
@@ -1022,34 +967,6 @@
 		background: var(--surface-2);
 		padding: 6px 0 22px;
 		flex: none;
-	}
-	/* 메신저 창 (5-I-2): 폰 테두리 없이, 탭은 왼쪽 세로 줄 (카카오톡 PC처럼) */
-	.stage.full:has(.device.messenger) {
-		padding: 0;
-	}
-	.device.messenger {
-		padding-left: var(--messenger-rail);
-	}
-	.device.messenger .kakao-tabs {
-		position: absolute;
-		inset: 0 auto 0 0;
-		width: var(--messenger-rail);
-		flex-direction: column;
-		justify-content: flex-start;
-		gap: var(--space-3);
-		padding: var(--space-4) 0;
-		border-top: none;
-		border-right: 1px solid var(--border);
-	}
-	.device.messenger .kakao-tabs button {
-		flex: none;
-	}
-	.device.messenger .kakao-tabs button > span:not(.tab-ic) {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip: rect(0 0 0 0);
 	}
 	.kakao-tabs button {
 		flex: 1;

@@ -30,9 +30,7 @@ use service::ai::AiService;
 pub mod sys;
 pub mod task;
 use crate::{
-    models::settings::{AppSetting, FeatureSetting, ThemeSetting},
-    state::{AppState, WindowMode},
-    sys::{settings::SettingsState, themes::ThemeManager},
+    models::settings::{AppSetting, FeatureSetting, ThemeSetting}, state::{AppState, WindowMode}, sys::{settings::{BackendReady, SettingsState}, themes::ThemeManager},
 };
 use commands::{
     ai_service::*, character_image::*, chat::*, community::*, conversation::*, convert::*, data::*, game_engine::*, game_manager::*, ghost::*, import::*,
@@ -80,6 +78,8 @@ pub fn run() {
     {
         builder = builder.invoke_handler(specta.invoke_handler());
     }
+
+    builder = builder.manage(BackendReady(std::sync::atomic::AtomicBool::new(false)));
 
     // setup
     builder = builder.setup(move |app| {
@@ -216,6 +216,9 @@ pub fn run() {
                 }
             }
         }
+
+        // 백엔드 준비 완료
+        app.state::<BackendReady>().0.store(true, std::sync::atomic::Ordering::Release);
         Ok(())
     });
 
@@ -316,6 +319,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::widget::*;
     with_event_types(tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
         // settings
+        is_backend_ready,
         get_app_setting,
         update_app_setting,
         set_typing_image,
@@ -356,7 +360,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         set_proactive_skip,
         get_pending_proactive,
         cancel_pending_proactive,
-        open_messenger_window,
+        open_phone_window,
         open_chat_window,
         generate_phone_schedule,
         phone_schedule_has_prev,
@@ -724,6 +728,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     with_event_types(tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
         // settings
+        is_backend_ready,
         get_app_setting,
         update_app_setting,
         set_typing_image,
@@ -764,7 +769,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         set_proactive_skip,
         get_pending_proactive,
         cancel_pending_proactive,
-        open_messenger_window,
+        open_phone_window,
         open_chat_window,
         generate_phone_schedule,
         phone_schedule_has_prev,

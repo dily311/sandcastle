@@ -277,7 +277,6 @@
 		<header class="head">
 			<div class="title-wrap">
 				<h1>{$_("nav.lorebook")}</h1>
-				<span class="head-count">{lorebook.books.length}{$_("common.unitItem")}</span>
 			</div>
 			<ListToolbar bind:query bind:filter={bookFilter} bind:sort={bookSort} bind:selecting placeholder={$_("lorebook.searchPlaceholder")} filters={BOOK_FILTERS} sorts={BOOK_SORTS} canSelect={!!lorebook.books.length}>
 				<SplitButton label={$_("common.create")} onclick={create} menuLabel={$_("common.import")} items={[{ label: $_("lorebook.importJson"), icon: Upload, onselect: importFiles }]} />
@@ -326,16 +325,15 @@
 									{/if}
 								</div>
 								{#if b.description}<p class="book-desc">{b.description}</p>{/if}
-								{#if users.length}
+								<!-- {#if users.length}
 									<div class="book-badges">
 										{#each users.slice(0, 5) as w (w.id)}
 											<Badge><Avatar name={w.name} src={fileSrc(w.avatar)} fit={w.avatarFit} color={w.color || null} size={14} />{w.name}</Badge>
 										{/each}
 										{#if users.length > 5}<Badge>+{users.length - 5}</Badge>{/if}
 									</div>
-								{/if}
+								{/if} -->
 							</div>
-							<span class="book-meta">{$_("lorebook.bookMeta", { values: { entries: n?.entries ?? 0 } })}{n && n.enabled !== n.entries ? $_("lorebook.bookMetaEnabled", { values: { enabled: n.enabled } }) : ""} · {relative(b.updatedAt)}</span>
 							{#if !selecting}
 								<span class="book-chev" aria-hidden="true"><ChevronRight /></span>
 							{/if}
@@ -406,11 +404,6 @@
 	}
 	.head h1 {
 		white-space: nowrap;
-	}
-	.head-count {
-		color: var(--text-faint);
-		font-size: var(--text-sm);
-		font-variant-numeric: tabular-nums;
 	}
 	.desc-input {
 		width: 100%;
