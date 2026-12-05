@@ -117,5 +117,5 @@ pnpm e2e:build ; pnpm e2e         # E2E 스모크 (Windows, MSEDGEDRIVER 필요)
 ## 12. 알려진 위험과 제한
 
 - 배포용 서명: Windows 코드 서명은 없음(SmartScreen 경고), Android 서명 키는 GitHub Secrets(ADR-010).
-- 실제 공급자·실기기 확인이 부족한 영역(각 마일스톤 기록의 "하지 못한 것")은 `plans/current-milestone.md`에 모아 둔다.
+- 실제 공급자·실기기 확인이 부족한 영역은 `plans/current-milestone.md`에 모아 둔다.
 - 커뮤니티 플러그인과 AI가 쓴 HTML은 격리 iframe에서 돌지만 외부 리소스 요청으로 신호를 보낼 수 있다(ADR-004·012의 한계).
