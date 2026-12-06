@@ -683,6 +683,8 @@ impl ChatManager {
         };
 
         // 자동 회상 (3-C-5): 켜져 있을 때만. 프롬프트 창에 든 메시지는 메모·플러그인 블록이 history에 끼기 전에 계산한다
+        // 고급 기억 (P4): 요약된 원문을 먼저 빼야 회상 창이 실제로 보낼 history 기준이 된다
+        let mut memory_summary = context_preview::apply_memory_summary(Some(app), db, &conv, &preset_prompts, &mut context).await;
         let recall_plan = recall_setup(app, db, &conv, &kind, &target, &context, &preset_id).await;
 
         let EnrichedContext {
@@ -706,6 +708,7 @@ impl ChatManager {
         )
         .await?;
         let summary_use = summary_use.and_then(|u| serde_json::to_value(&u).ok());
+        context_preview::push_memory_summary(&mut memory_summary, &mut context);
 
         // 커뮤니티 플러그인의 프롬프트 블록 (6-D-5). prompt.modify 플러그인이 돌고 있을 때만 화면에 묻고, 늦으면 없이 보낸다
         let plugin_prompt = if crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::COMMUNITY) {
@@ -1078,6 +1081,7 @@ impl ChatManager {
             "memoryRecall": recall_meta,
             "memoryGraphRecall": graph_recall_meta,
             "summary": summary_use,
+            "memorySummary": memory_summary,
             "regenExtra": regen_extra,
             "rewrite": auto_info,
             "rewritePending": rewrite_pending,

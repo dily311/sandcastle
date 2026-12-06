@@ -371,6 +371,8 @@ pub struct ContextUsage {
     pub memory_graph_recall: Option<crate::service::memory_graph::recall::GraphRecallMeta>,
     /// 지금 컨텍스트에 들어가는 대화 요약 (3-D, 시스템 토큰에 포함)
     pub summary: Option<crate::service::summary::SummaryUse>,
+    /// 고급 기억: 요약돼 history에서 뺀 원문 수와 줄거리 블록 토큰
+    pub memory_summary: Option<crate::service::memory_graph::summarize::SummaryApplied>,
     /// 프롬프트 캐싱 진단 정보
     pub cache: Option<ContextCacheDiag>,
 }

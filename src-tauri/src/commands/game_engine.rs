@@ -454,6 +454,7 @@ pub async fn game_context_usage(
         memory_recall: None,
         memory_graph_recall: None,
         summary: None,
+        memory_summary: None,
         cache,
     })
 }

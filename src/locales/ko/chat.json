@@ -508,7 +508,9 @@
 			"error": "질의 임베딩 실패 (기억 없이 보냄, 다시 시도하지 않음)",
 			"regenerate": "다시 만들기: 이전에 떠올린 기억이 없었음",
 			"ineligible": "기억 제외(memoryOff) 또는 엿보기 대화"
-		}
+		},
+		"storyLine": "줄거리 {tokens}",
+		"storyExcluded": "(요약된 원문 {count}개는 빼고 보냄)"
 	},
 	"notesPanel": {
 		"memoHeading": "메모",

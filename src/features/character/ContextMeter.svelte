@@ -160,6 +160,10 @@
 		{#if usage.summary}
 			<p class="faint small plugins">{$_("contextMeter.summaryLine", { values: { tokens: n(usage.summary.tokens) } })} <small>{$_("contextMeter.summaryCovered", { values: { count: usage.summary.coveredCount } })}</small></p>
 		{/if}
+		{#if usage.memorySummary}
+			<!-- 고급 기억: 요약돼 history에서 뺀 원문 (plans/memory-merge-plan.md P4) -->
+			<p class="faint small plugins">{$_("contextMeter.storyLine", { values: { tokens: n(usage.memorySummary.tokens) } })} <small>{$_("contextMeter.storyExcluded", { values: { count: usage.memorySummary.excluded } })}</small></p>
+		{/if}
 		{#if usage.memoryGraphRecall}
 			<!-- 기억 그래프 동적 회상 (5-P-3) -->
 			{#if usage.memoryGraphRecall.status === "used"}

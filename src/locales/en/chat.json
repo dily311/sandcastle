@@ -508,7 +508,9 @@
 			"error": "Query embedding failed (sent without recall)",
 			"regenerate": "Regenerate: no memories were recalled previously",
 			"ineligible": "Excluded (memoryOff) or peek conversation"
-		}
+		},
+		"storyLine": "Story so far {tokens}",
+		"storyExcluded": "({count} summarized messages left out)"
 	},
 	"notesPanel": {
 		"memoHeading": "Memo",

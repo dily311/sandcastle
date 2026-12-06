@@ -1935,6 +1935,8 @@ export type ContextUsage_Deserialize = {
 	memoryGraphRecall?: GraphRecallMeta_Deserialize | null,
 	/**  지금 컨텍스트에 들어가는 대화 요약 (3-D, 시스템 토큰에 포함) */
 	summary?: SummaryUse | null,
+	/**  고급 기억: 요약돼 history에서 뺀 원문 수와 줄거리 블록 토큰 */
+	memorySummary?: SummaryApplied | null,
 	/**  프롬프트 캐싱 진단 정보 */
 	cache?: ContextCacheDiag_Deserialize | null,
 };
@@ -1967,6 +1969,8 @@ export type ContextUsage_Serialize = {
 	memoryGraphRecall: GraphRecallMeta_Serialize | null,
 	/**  지금 컨텍스트에 들어가는 대화 요약 (3-D, 시스템 토큰에 포함) */
 	summary: SummaryUse | null,
+	/**  고급 기억: 요약돼 history에서 뺀 원문 수와 줄거리 블록 토큰 */
+	memorySummary: SummaryApplied | null,
 	/**  프롬프트 캐싱 진단 정보 */
 	cache: ContextCacheDiag_Serialize | null,
 };
@@ -6614,6 +6618,15 @@ export type Suggestion = {
 };
 
 export type SuggestionKind = "event" | "scene";
+
+/**  프롬프트에 적용한 결과 (응답 meta `memorySummary`) */
+export type SummaryApplied = {
+	/**  history에서 뺀 원문 메시지 수 */
+	excluded: number,
+	/**  줄거리 블록에 쓴 조각 수 */
+	chunks: number,
+	tokens: number,
+};
 
 export type SummaryChunk = SummaryChunk_Serialize | SummaryChunk_Deserialize;
 
