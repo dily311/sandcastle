@@ -3012,10 +3012,26 @@ async fn recall_quotes_verify_store_and_attach_by_current_text() {
 
     // 지어낸 인용은 저장하지 않고, 원문에 있는 인용만 저장
     let batch: HashMap<&str, &str> = [(msg_id.as_str(), "리아가 웃었다. 이번 주말엔 꼭 바다 가자. 약속이야.")].into_iter().collect();
-    quotes::store_from_item(&pool, &node.id, &serde_json::json!({ "quote": "다음 달에 산에 가자", "quoteMsgId": msg_id }), &batch).await;
-    let stored: String = sqlx::query_scalar("SELECT meta_json FROM memory_node_sources WHERE node_id = ?").bind(&node.id).fetch_one(&pool).await.unwrap();
+    quotes::store_from_item(
+        &pool,
+        &node.id,
+        &serde_json::json!({ "quote": "다음 달에 산에 가자", "quoteMsgId": msg_id }),
+        &batch,
+    )
+    .await;
+    let stored: String = sqlx::query_scalar("SELECT meta_json FROM memory_node_sources WHERE node_id = ?")
+        .bind(&node.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert!(!stored.contains("quote"));
-    quotes::store_from_item(&pool, &node.id, &serde_json::json!({ "quote": "이번 주말엔 꼭 바다 가자. 약속이야.", "quoteMsgId": msg_id }), &batch).await;
+    quotes::store_from_item(
+        &pool,
+        &node.id,
+        &serde_json::json!({ "quote": "이번 주말엔 꼭 바다 가자. 약속이야.", "quoteMsgId": msg_id }),
+        &batch,
+    )
+    .await;
 
     let hit = GraphRecallHit {
         node_id: node.id.clone(),
@@ -3028,7 +3044,17 @@ async fn recall_quotes_verify_store_and_attach_by_current_text() {
         quote_conversation_id: None,
     };
     let block = format!("[H]\n- {}\n", node.content);
-    let out = quotes::attach(&pool, &block, vec![hit.clone()], &HashSet::new(), RecallQuoteMode::Important, 1500, "리아", "민수").await;
+    let out = quotes::attach(
+        &pool,
+        &block,
+        vec![hit.clone()],
+        &HashSet::new(),
+        RecallQuoteMode::Important,
+        1500,
+        "리아",
+        "민수",
+    )
+    .await;
     assert!(out.block.contains("> 리아: \"이번 주말엔 꼭 바다 가자. 약속이야.\""), "{}", out.block);
     assert_eq!(out.hits[0].quote_message_id.as_deref(), Some(msg_id.as_str()));
     assert_eq!(out.hits[0].quote_conversation_id.as_deref(), Some("conv1"));
@@ -3039,13 +3065,41 @@ async fn recall_quotes_verify_store_and_attach_by_current_text() {
     assert!(out.hits[0].quote.is_none() && out.block == block);
 
     // 원문이 바뀌면 저장한 인용 대신 지금 글에서 다시 고름
-    sqlx::query("UPDATE messages SET content = '그럼 이번 주말엔 바다로 가는 거다.' WHERE id = ?").bind(&msg_id).execute(&pool).await.unwrap();
-    let out = quotes::attach(&pool, &block, vec![hit.clone()], &HashSet::new(), RecallQuoteMode::Important, 1500, "리아", "민수").await;
+    sqlx::query("UPDATE messages SET content = '그럼 이번 주말엔 바다로 가는 거다.' WHERE id = ?")
+        .bind(&msg_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let out = quotes::attach(
+        &pool,
+        &block,
+        vec![hit.clone()],
+        &HashSet::new(),
+        RecallQuoteMode::Important,
+        1500,
+        "리아",
+        "민수",
+    )
+    .await;
     assert_eq!(out.hits[0].quote.as_deref(), Some("그럼 이번 주말엔 바다로 가는 거다."));
 
     // 숨긴 메시지는 인용하지 않음, off면 아무것도 안 함
-    sqlx::query("UPDATE messages SET meta = '{\"hidden\":true}' WHERE id = ?").bind(&msg_id).execute(&pool).await.unwrap();
-    let out = quotes::attach(&pool, &block, vec![hit.clone()], &HashSet::new(), RecallQuoteMode::Important, 1500, "리아", "민수").await;
+    sqlx::query("UPDATE messages SET meta = '{\"hidden\":true}' WHERE id = ?")
+        .bind(&msg_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let out = quotes::attach(
+        &pool,
+        &block,
+        vec![hit.clone()],
+        &HashSet::new(),
+        RecallQuoteMode::Important,
+        1500,
+        "리아",
+        "민수",
+    )
+    .await;
     assert!(out.hits[0].quote.is_none());
     let out = quotes::attach(&pool, &block, vec![hit], &HashSet::new(), RecallQuoteMode::Off, 1500, "리아", "민수").await;
     assert_eq!(out.added_tokens, 0);
