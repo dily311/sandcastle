@@ -1,6 +1,6 @@
 <script lang="ts">
-	// 통합 메모리 설정 (Q1-A): 기억 그래프(5-P) · 대화 요약(3-D) · 메모리 검색(3-C)을 한 탭으로 모아
-	// 공용 임베딩 공급자를 한 곳에서만 설정하고, 켜진 메모리 플러그인만 하위 탭/구역으로 표시한다.
+	// 통합 메모리 설정: 기억 방식은 하나만 (끔 / 간단 = summary / 고급 = memory_graph + 뜻 검색).
+	// 고급일 때만 공용 임베딩 공급자와 그래프·검색 하위 탭을 보인다.
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import type { EmbeddingThresholds, MemoryStatus, SearchHit } from "$ipc/bindings";
@@ -27,13 +27,28 @@
 
 	const hasGraph = $derived(plugins.on("memory_graph"));
 	const hasSummary = $derived(plugins.on("summary"));
-	const hasSearch = $derived(plugins.on("memory"));
-	const usesEmbedding = $derived(hasGraph || hasSearch);
+	const hasSearch = $derived(hasGraph);
+	const usesEmbedding = $derived(hasGraph);
+
+	type Mode = "off" | "simple" | "advanced";
+	const mode = $derived<Mode>(hasGraph ? "advanced" : hasSummary ? "simple" : "off");
+	const MODES = $derived<{ value: Mode; label: string }[]>([
+		{ value: "off", label: $_("settings.memorySec.modeOff") },
+		{ value: "simple", label: $_("settings.memorySec.modeSimple") },
+		{ value: "advanced", label: $_("settings.memorySec.modeAdvanced") },
+	]);
+	/** 기억 방식 바꾸기: 켜는 쪽만 켜면 백엔드가 짝을 끈다 */
+	function setMode(m: Mode) {
+		if (m === mode) return;
+		if (m === "simple") void plugins.set("summary", true);
+		else if (m === "advanced") void plugins.set("memory_graph", true);
+		else void plugins.set(hasGraph ? "memory_graph" : "summary", false);
+	}
 
 	const subOptions = $derived<{ value: SubTab; label: string }[]>([
 		...(hasSummary ? [{ value: "summary" as const, label: $_("settings.tabs.summary") }] : []),
-		...(hasSearch ? [{ value: "search" as const, label: $_("settings.tabs.memory") }] : []),
 		...(hasGraph ? [{ value: "graph" as const, label: $_("settings.tabs.memoryGraph") }] : []),
+		...(hasSearch ? [{ value: "search" as const, label: $_("settings.tabs.memory") }] : []),
 	]);
 
 	let selectedSub = $state<SubTab | null>(null);
@@ -124,6 +139,11 @@
 
 <Section title={$_("settings.memorySec.unifiedTitle")} lead={$_("settings.memorySec.unifiedLead")}>
 	{#if cur}
+		<Group title={$_("settings.memorySec.modeGroup")}>
+			<Row label={$_("settings.memorySec.mode")} desc={$_("settings.memorySec.modeDesc")}>
+				<Segmented label={$_("settings.memorySec.mode")} value={mode} options={MODES} onchange={setMode} />
+			</Row>
+		</Group>
 		{#if usesEmbedding}
 			<Group title={$_("settings.memorySec.sharedEmbedGroup")}>
 				<EmbeddingConfigGroup idPrefix="mem" />

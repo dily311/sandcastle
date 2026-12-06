@@ -35,12 +35,12 @@ pub mod id {
     pub const COMMUNITY: &str = "community";
     /// 응답 저장 직전 메시지 검사·고침 (3-B, ADR-014)
     pub const LINT: &str = "lint";
-    /// 대화 메모리 임베딩 검색 (3-C, ADR-015)
-    pub const MEMORY: &str = "memory";
-    /// 메모리 확장: 대화 요약 (3-D, ADR-016) — 임베딩 메모리와 무관
+    /// 기억 방식 "간단": 대화 요약 (3-D, ADR-016). `MEMORY_GRAPH`와 둘 중 하나만 켜진다
     pub const SUMMARY: &str = "summary";
-    /// 구조화 기억 그래프 (5-P, ADR-042) — memory·summary와 무종속
+    /// 기억 방식 "고급": 구조화 기억 그래프 (5-P, ADR-042) + 조각 요약 + 임베딩 검색·청크 회상(옛 `memory` 플러그인 흡수)
     pub const MEMORY_GRAPH: &str = "memory_graph";
+    /// 없어진 옛 id (임베딩 검색). 시작할 때 저장값에서 지운다 (`normalize`)
+    pub const LEGACY_MEMORY: &str = "memory";
     /// 대필 (5-D, ADR-018): 초안을 AI가 내 말투의 대사로 써 입력칸에 채움
     pub const GHOSTWRITE: &str = "ghostwrite";
     /// 슬래시 커맨드·빠른 답장 (5-E-20-5, ADR-025)
@@ -62,6 +62,8 @@ pub struct CorePlugin {
     /// 데스크톱에서만 되는 기능 (모바일에서는 켜도 동작하지 않음)
     pub desktop_only: bool,
     pub enabled: bool,
+    /// 켜면 꺼지는 짝 (기억 방식: summary ↔ memory_graph)
+    pub exclusive_with: Option<&'static str>,
 }
 
 struct Def {
@@ -153,23 +155,16 @@ const CATALOG: &[Def] = &[
         desktop_only: false,
     },
     Def {
-        id: id::MEMORY,
-        name: "메모리 검색",
-        description: "지난 대화를 뜻으로 찾기. 색인하면 대화 글이 임베딩 공급자에게 전송되고 요금이 듦 (버튼을 눌렀을 때만)",
-        default_enabled: false,
-        desktop_only: false,
-    },
-    Def {
         id: id::SUMMARY,
-        name: "메모리 확장 · 대화 요약",
-        description: "프롬프트 창 밖으로 밀려난 오래된 대화를 줄거리로 요약해 AI에게 전달. 켜면 쌓인 만큼 자동으로 요약하고 요금이 듦",
+        name: "기억 (간단) · 대화 요약",
+        description: "프롬프트 창 밖으로 밀려난 오래된 대화를 줄거리로 요약해 AI에게 전달. 켜면 쌓인 만큼 자동으로 요약하고 요금이 듦. 고급 기억과 함께 켤 수 없음",
         default_enabled: false,
         desktop_only: false,
     },
     Def {
         id: id::MEMORY_GRAPH,
-        name: "기억 그래프",
-        description: "사실·관계·약속·선호를 구조화 노드로 관리하고 모드 간 승격·공유 (memory·summary와 독립 동작, 기본 꺼짐)",
+        name: "기억 (고급) · 기억 그래프",
+        description: "N개마다 요약·추출해 요약된 원문은 프롬프트에서 빼고, 사실·관계·약속을 노드로 회상. 뜻 검색 포함. 간단 기억과 함께 켤 수 없음",
         default_enabled: false,
         desktop_only: false,
     },
@@ -212,6 +207,31 @@ const CATALOG: &[Def] = &[
     },
 ];
 
+/// 둘 중 하나만 켜지는 짝 (기억 방식, 결정 1)
+pub const EXCLUSIVE: &[(&str, &str)] = &[(id::SUMMARY, id::MEMORY_GRAPH)];
+
+/// 켜면 꺼지는 짝
+pub fn exclusive_with(plugin_id: &str) -> Option<&'static str> {
+    EXCLUSIVE.iter().find_map(|&(a, b)| match plugin_id {
+        x if x == a => Some(b),
+        x if x == b => Some(a),
+        _ => None,
+    })
+}
+
+/// 저장값 정리 (앱 시작 시): 없어진 `memory` 키를 지우고, 배타 짝이 둘 다 켜져 있으면 뒤쪽(고급)만 남긴다.
+/// 바뀌었으면 true (저장 필요)
+pub fn normalize(setting: &mut FeatureSetting) -> bool {
+    let mut changed = setting.feature.remove(id::LEGACY_MEMORY).is_some();
+    for &(a, b) in EXCLUSIVE {
+        if setting.feature.get(a).copied().unwrap_or(false) && setting.feature.get(b).copied().unwrap_or(false) {
+            setting.feature.insert(a.to_string(), false);
+            changed = true;
+        }
+    }
+    changed
+}
+
 fn default_of(plugin_id: &str) -> bool {
     CATALOG.iter().find(|d| d.id == plugin_id).is_none_or(|d| d.default_enabled)
 }
@@ -222,7 +242,11 @@ pub fn enabled_in(setting: &FeatureSetting, plugin_id: &str) -> bool {
     if cfg!(mobile) && is_desktop_only(plugin_id) {
         return false;
     }
-    setting.feature.get(plugin_id).copied().unwrap_or_else(|| default_of(plugin_id))
+    let on = setting.feature.get(plugin_id).copied().unwrap_or_else(|| default_of(plugin_id));
+    // 동기화·옛 설정으로 배타 짝이 둘 다 켜져 있으면 뒤쪽(고급)만 켠 것으로 본다
+    on && !EXCLUSIVE
+        .iter()
+        .any(|&(a, b)| a == plugin_id && setting.feature.get(b).copied().unwrap_or_else(|| default_of(b)))
 }
 
 /// 데스크톱 전용인가 (위젯 하위 기능 widget.* 포함)
@@ -274,6 +298,7 @@ pub fn list(setting: &FeatureSetting) -> Vec<CorePlugin> {
             default_enabled: d.default_enabled,
             desktop_only: d.desktop_only,
             enabled: enabled_in(setting, d.id),
+            exclusive_with: exclusive_with(d.id),
         })
         .collect()
 }
@@ -302,6 +327,40 @@ mod tests {
         assert!(enabled_in(&s, id::TRANSLATE));
         // 목록에 없는 키(위젯 하위 기능 등)는 켜진 것으로 본다
         assert!(enabled_in(&s, "widget.music"));
+    }
+
+    #[test]
+    fn memory_modes_are_exclusive() {
+        let mut s = FeatureSetting { feature: HashMap::new() };
+        assert_eq!(exclusive_with(id::SUMMARY), Some(id::MEMORY_GRAPH));
+        assert_eq!(exclusive_with(id::MEMORY_GRAPH), Some(id::SUMMARY));
+        assert_eq!(exclusive_with(id::PHONE), None);
+        // 둘 다 true면 고급만
+        s.feature.insert(id::SUMMARY.into(), true);
+        s.feature.insert(id::MEMORY_GRAPH.into(), true);
+        assert!(!enabled_in(&s, id::SUMMARY));
+        assert!(enabled_in(&s, id::MEMORY_GRAPH));
+        s.feature.insert(id::MEMORY_GRAPH.into(), false);
+        assert!(enabled_in(&s, id::SUMMARY));
+    }
+
+    #[test]
+    fn normalize_drops_legacy_memory_and_resolves_pairs() {
+        let mut s = FeatureSetting { feature: HashMap::new() };
+        assert!(!normalize(&mut s));
+        s.feature.insert(id::LEGACY_MEMORY.into(), true);
+        s.feature.insert(id::SUMMARY.into(), true);
+        s.feature.insert(id::MEMORY_GRAPH.into(), true);
+        assert!(normalize(&mut s));
+        assert!(!s.feature.contains_key(id::LEGACY_MEMORY));
+        assert_eq!(s.feature.get(id::SUMMARY), Some(&false));
+        assert_eq!(s.feature.get(id::MEMORY_GRAPH), Some(&true));
+        // 간단만 켜져 있던 경우는 그대로
+        let mut s2 = FeatureSetting { feature: HashMap::new() };
+        s2.feature.insert(id::LEGACY_MEMORY.into(), true);
+        s2.feature.insert(id::SUMMARY.into(), true);
+        assert!(normalize(&mut s2));
+        assert_eq!(s2.feature.get(id::SUMMARY), Some(&true));
     }
 
     #[test]

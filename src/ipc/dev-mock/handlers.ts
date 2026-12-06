@@ -131,13 +131,14 @@ const base: Record<string, Handler> = {
 				["ghostwrite", "대필", "내가 적은 초안을 AI가 내 말투의 다음 대사로 써서 입력칸에 채움", false, false],
 				["slash", "슬래시 커맨드·빠른 답장", "입력칸에서 /로 시작하는 커맨드와 스크립트 실행 (SillyTavern 방식). /gen 같은 AI 커맨드는 실행할 때마다 응답 하나의 요금이 듦", false, false],
 				["summary", "메모리 확장 · 대화 요약", "프롬프트 창 밖으로 밀려난 오래된 대화를 줄거리로 요약해 AI에게 전달", false, false],
-				["memory", "메모리 검색", "지난 대화를 뜻으로 찾기. 색인하면 대화 글이 임베딩 공급자에게 전송됨", false, false],
 				["memory_graph", "기억 그래프", "사실·관계·약속·선호를 구조화 노드로 관리하고 모드 간 승격·공유", false, false],
 				["community", "커뮤니티 플러그인", "직접 만들거나 받은 플러그인을 파일로 설치. 격리된 곳에서 허락한 권한만으로 동작", false, false],
 			] as const
-		).map(([id, name, description, def, desktopOnly]) => ({ id, name, description, defaultEnabled: def, desktopOnly, enabled: db.feature.feature[id] ?? def })),
+		).map(([id, name, description, def, desktopOnly]) => ({ id, name, description, defaultEnabled: def, desktopOnly, enabled: db.feature.feature[id] ?? def, exclusiveWith: id === "summary" ? "memory_graph" : id === "memory_graph" ? "summary" : null })),
 	update_feature_setting: ({ id, enabled }) => {
 		db.feature.feature[id as string] = enabled as boolean;
+		if (enabled && id === "summary") db.feature.feature.memory_graph = false;
+		if (enabled && id === "memory_graph") db.feature.feature.summary = false;
 		return null;
 	},
 	get_recoverable_tasks: () => [],

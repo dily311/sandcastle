@@ -231,12 +231,20 @@ pub async fn get_feature_setting(state: State<'_, SettingsState<FeatureSetting>>
 #[tauri::command]
 #[specta::specta]
 pub async fn update_feature_setting(app: AppHandle, state: State<'_, SettingsState<FeatureSetting>>, id: String, enabled: bool) -> Result<()> {
+    // 기억 방식처럼 둘 중 하나만 켜지는 짝이면 켤 때 짝을 끈다
+    let partner = if enabled { crate::sys::plugins::exclusive_with(&id) } else { None };
     let wanted = {
         let mut settings = state.0.lock().map_err(|e| AppError::io(e.to_string()))?;
         settings.feature.insert(id.clone(), enabled);
+        if let Some(p) = partner {
+            settings.feature.insert(p.to_string(), false);
+        }
         save(&app, &*settings)?;
         settings.widget_window_wanted()
     };
+    if let Some(p) = partner {
+        app.emit(FeatureSetting::EVENT_NAME, json!({"id": p, "enabled": false})).map_err(|e| AppError::io(e.to_string()))?;
+    }
 
     if id == crate::sys::plugins::id::REGEX {
         crate::service::chat::regex_processor::set_enabled(enabled);

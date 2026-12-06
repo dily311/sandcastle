@@ -712,7 +712,7 @@ export const commands = {
 	 */
 	testNotify: (options?: InvokeOptions) => __TAURI_INVOKE<null>("test_notify", undefined, options),
 	/**  코어 플러그인 목록과 켜짐 상태. 켜고 끄기는 update_feature_setting(id, enabled). */
-	listCorePlugins: (options?: InvokeOptions) => __TAURI_INVOKE<CorePlugin[]>("list_core_plugins", undefined, options),
+	listCorePlugins: (options?: InvokeOptions) => __TAURI_INVOKE<CorePlugin_Serialize[]>("list_core_plugins", undefined, options),
 	getPluginSetting: (options?: InvokeOptions) => __TAURI_INVOKE<PluginSetting_Serialize>("get_plugin_setting", undefined, options),
 	updatePluginSetting: (setting: PluginSetting_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PluginSetting_Serialize>("update_plugin_setting", { setting }, options),
 	/**  글 번역. to를 비우면 설정의 답변 언어. (입력창의 "보내기 전에 번역"은 to에 입력 언어를 넣어 부른다) */
@@ -2122,7 +2122,9 @@ export type Conversation_Serialize = {
 	readMode: boolean,
 };
 
-export type CorePlugin = {
+export type CorePlugin = CorePlugin_Serialize | CorePlugin_Deserialize;
+
+export type CorePlugin_Deserialize = {
 	id: string,
 	name: string,
 	description: string,
@@ -2131,6 +2133,21 @@ export type CorePlugin = {
 	/**  데스크톱에서만 되는 기능 (모바일에서는 켜도 동작하지 않음) */
 	desktopOnly: boolean,
 	enabled: boolean,
+	/**  켜면 꺼지는 짝 (기억 방식: summary ↔ memory_graph) */
+	exclusiveWith?: string | null,
+};
+
+export type CorePlugin_Serialize = {
+	id: string,
+	name: string,
+	description: string,
+	/**  설정에 값이 없을 때 */
+	defaultEnabled: boolean,
+	/**  데스크톱에서만 되는 기능 (모바일에서는 켜도 동작하지 않음) */
+	desktopOnly: boolean,
+	enabled: boolean,
+	/**  켜면 꺼지는 짝 (기억 방식: summary ↔ memory_graph) */
+	exclusiveWith: string | null,
 };
 
 export type CssSnippet = {

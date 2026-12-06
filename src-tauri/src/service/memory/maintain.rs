@@ -91,7 +91,7 @@ fn store_of(app: &AppHandle) -> Option<std::sync::Arc<MemoryStore>> {
 
 /// 메시지가 바뀐 뒤 (고침·지움·숨김·스와이프): 그 대화들의 색인을 백그라운드에서 맞춘다. 플러그인이 꺼져 있으면 아무것도 하지 않는다
 pub fn after_message_change(app: &AppHandle, db: &SqlitePool, conversation_ids: Vec<String>) {
-    if conversation_ids.is_empty() || !crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::MEMORY) {
+    if conversation_ids.is_empty() || !crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::MEMORY_GRAPH) {
         return;
     }
     let Some(store) = store_of(app) else { return };

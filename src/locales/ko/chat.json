@@ -307,7 +307,7 @@
 		"lintFixed": " → 고침",
 		"lintNoHits": "마지막 응답에서 걸린 것 없음",
 		"memorySearchHeading": "메모리 검색",
-		"memoryDisabledHint": "대화 요약·메모리 검색이 꺼져 있음 (설정 > 코어 플러그인)",
+		"memoryDisabledHint": "기억 방식이 꺼져 있음 (설정 > 메모리)",
 		"contextHeading": "컨텍스트",
 		"presetHeading": "프리셋",
 		"presetConvPicked": "이 대화에서 고름",

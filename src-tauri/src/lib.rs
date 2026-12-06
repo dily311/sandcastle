@@ -160,7 +160,11 @@ pub fn run() {
         service::prompt::prompt_manager::set_world_info_config(app_setting.world_info.scan_depth, app_setting.world_info.max_recursion_depth);
         app.manage(SettingsState(Mutex::new(app_setting)));
         app.manage(SettingsState(Mutex::new(sys::settings::load::<ThemeSetting>(&settings_handle))));
-        let features = sys::settings::load::<FeatureSetting>(&settings_handle);
+        let mut features = sys::settings::load::<FeatureSetting>(&settings_handle);
+        // 없어진 플러그인 키·배타 짝 정리 (기억 방식 택1)
+        if sys::plugins::normalize(&mut features) {
+            let _ = sys::settings::save(&settings_handle, &features);
+        }
         service::chat::regex_processor::set_enabled(sys::plugins::enabled_in(&features, sys::plugins::id::REGEX));
         app.manage(SettingsState(Mutex::new(features)));
         // 사용자가 보존 기간을 골랐을 때만: 지난 작업·사용량 상세를 일별 합계로 정리 (1-A-4, 요금 없음)

@@ -307,7 +307,7 @@
 		"lintFixed": " → Fixed",
 		"lintNoHits": "No issues in last reply",
 		"memorySearchHeading": "Memory Search",
-		"memoryDisabledHint": "Chat Summary & Memory Search are disabled (Settings > Core Plugins).",
+		"memoryDisabledHint": "Memory is off (Settings > Memory)",
 		"contextHeading": "Context",
 		"presetHeading": "Preset",
 		"presetConvPicked": "Locked to this chat",

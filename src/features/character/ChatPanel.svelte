@@ -475,20 +475,15 @@
 		<div class="panel-body">
 			{#if plugins.on("memory_graph")}
 				<MemoryGraphList {conv} focusNodeId={focusedMemoryNodeId} onmutated={() => mgVersion++} onopen={(cid, mid) => onopen(cid, mid)} />
-			{/if}
-			{#if plugins.on("summary")}
-				{#if plugins.on("memory_graph")}<hr />{/if}
-				<SummaryPanel {conv} memo={memoText} />
-			{/if}
-			{#if plugins.on("memory")}
-				{#if plugins.on("memory_graph") || plugins.on("summary")}<hr />{/if}
+				<hr />
 				<section>
 					<h4>{$_("chatPanel.memorySearchHeading")}</h4>
 					<div class="mem-actions"><MemoryIndex conversationId={conv.id} /></div>
 					<MemorySearch conversationId={conv.id} onopen={(h) => onopen(conv.id, h.firstMessageId)} />
 				</section>
-			{/if}
-			{#if !plugins.on("summary") && !plugins.on("memory") && !plugins.on("memory_graph")}
+			{:else if plugins.on("summary")}
+				<SummaryPanel {conv} memo={memoText} />
+			{:else}
 				<p class="faint">{$_("chatPanel.memoryDisabledHint")}</p>
 			{/if}
 		</div>

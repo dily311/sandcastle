@@ -108,7 +108,7 @@
 				{ id: "phone", label: $_("settings.tabs.phone"), icon: Smartphone, keywords: $_("settings.extra.tabKeywords.phone"), view: PhoneSection, plugin: "phone" },
 				{ id: "translate", label: $_("settings.tabs.translate"), icon: Languages, keywords: $_("settings.extra.tabKeywords.translate"), view: TranslateSection, plugin: "translate" },
 				{ id: "lint", label: $_("settings.tabs.lint"), icon: ListChecks, keywords: `${$_("settings.extra.tabKeywords.lint")} ${$_("settings.extra.tabKeywords.rewrite")}`, view: LintSection, plugin: "lint" },
-				{ id: "memory", label: $_("settings.tabs.memoryAll"), icon: MemoryStick, keywords: `${$_("settings.extra.tabKeywords.memory")} ${$_("settings.extra.tabKeywords.memoryGraph")} ${$_("settings.extra.tabKeywords.summary")}`, view: MemorySection, props: { initialSub: edit }, plugin: ["memory", "memory_graph", "summary"] },
+				{ id: "memory", label: $_("settings.tabs.memoryAll"), icon: MemoryStick, keywords: `${$_("settings.extra.tabKeywords.memory")} ${$_("settings.extra.tabKeywords.memoryGraph")} ${$_("settings.extra.tabKeywords.summary")}`, view: MemorySection, props: { initialSub: edit }, plugin: ["memory_graph", "summary"] },
 				{ id: "ghostwrite", label: $_("settings.tabs.ghostwrite"), icon: PenLine, keywords: $_("settings.extra.tabKeywords.ghostwrite"), view: GhostSection, plugin: "ghostwrite" },
 				{ id: "schedule", label: $_("settings.tabs.schedule"), icon: CalendarClock, keywords: $_("settings.extra.tabKeywords.schedule"), view: ScheduleSection, plugin: "schedule" },
 				{ id: "quickreply", label: $_("settings.tabs.quickreply"), icon: Zap, keywords: $_("settings.extra.tabKeywords.quickreply"), view: QuickReplySection, plugin: "slash" },

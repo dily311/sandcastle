@@ -598,7 +598,7 @@ async fn compute_context(
     let community_on = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::COMMUNITY));
     let memory_graph_on = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY_GRAPH));
     let recall_on = app.is_some_and(|a| {
-        crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY)
+        crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY_GRAPH)
             && a.try_state::<SettingsState<crate::models::settings::PluginSetting>>()
                 .and_then(|s| s.0.lock().ok().map(|g| g.memory.auto_recall))
                 .unwrap_or(false)
@@ -719,7 +719,7 @@ pub(super) async fn recall_setup(
     preset_id: &str,
 ) -> Option<RecallPlan> {
     use crate::service::memory::{self, recall::RecallMeta};
-    if !crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::MEMORY) {
+    if !crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::MEMORY_GRAPH) {
         return None;
     }
     let cfg = app

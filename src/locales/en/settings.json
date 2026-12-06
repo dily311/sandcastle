@@ -382,8 +382,8 @@
 		},
 		"memorySec": {
 			"unifiedTitle": "Memory",
-			"unifiedLead": "Manage enabled memory core plugins (Memory Graph, Chat Summary, Memory Search) and the shared embedding provider in one place.",
-			"sharedEmbedGroup": "Shared Embedding Provider (Memory Graph & Memory Search)",
+			"unifiedLead": "Manage the memory mode and (in Advanced) the shared embedding provider in one place.",
+			"sharedEmbedGroup": "Embedding provider (memory graph · semantic search)",
 			"subTabAria": "Memory sub-settings",
 			"title": "Memory Search",
 			"lead": "Search past conversations semantically. Runs only when you click index/search and may incur embedding API costs.",
@@ -401,7 +401,13 @@
 			"indexAll": "Index All Conversations",
 			"indexAllDesc": "Review conversation count and estimated tokens before starting.",
 			"status": "Status",
-			"statusDesc": "Stored locally in memory.db (excluded from backups and sync)."
+			"statusDesc": "Stored locally in memory.db (excluded from backups and sync).",
+			"modeGroup": "Memory mode",
+			"mode": "Memory mode",
+			"modeDesc": "Only one can be on. Simple: summarizes messages pushed out of the window. Advanced: summarizes and extracts every N messages, drops summarized raw messages, and includes the memory graph and semantic search",
+			"modeOff": "Off",
+			"modeSimple": "Simple",
+			"modeAdvanced": "Advanced"
 		},
 		"summarySec": {
 			"title": "Chat Summary",
@@ -1887,17 +1893,13 @@
 				"name": "Message Linter",
 				"desc": "Check AI replies for unclosed tags/quotes, repetition, impersonation, banned words, length, and optional auto-rewrite"
 			},
-			"memory": {
-				"name": "Memory Search",
-				"desc": "Search past conversations semantically (indexing sends text to your embedding provider)"
-			},
 			"summary": {
-				"name": "Memory Extension · Chat Summary",
-				"desc": "Summarize older messages outside the context window and pass them to AI automatically"
+				"name": "Memory (Simple) · Summary",
+				"desc": "Summarizes older messages pushed out of the prompt window into a running synopsis. Runs automatically and costs tokens. Cannot be on together with Advanced memory"
 			},
 			"memory_graph": {
-				"name": "Memory Graph",
-				"desc": "Manage facts, relationships, promises, and preferences as structured nodes with controlled sharing across modes"
+				"name": "Memory (Advanced) · Memory Graph",
+				"desc": "Summarizes and extracts every N messages, drops summarized raw messages from the prompt, and recalls facts, relationships and promises as nodes. Includes semantic search. Cannot be on together with Simple memory"
 			},
 			"ghostwrite": {
 				"name": "Ghostwrite",

@@ -129,7 +129,7 @@
 				? [
 						{ id: "toc", label: $_("chatView.tabToc"), icon: ListTree },
 						{ id: "bookmarks", label: $_("chatView.tabBookmarks"), icon: Bookmark },
-						...(plugins.on("summary") || plugins.on("memory") || plugins.on("memory_graph") ? [{ id: "memory", label: $_("chatView.tabMemory"), icon: Database }] : []),
+						...(plugins.on("summary") || plugins.on("memory_graph") ? [{ id: "memory", label: $_("chatView.tabMemory"), icon: Database }] : []),
 						...(plugins.on("lint") ? [{ id: "lint", label: $_("chatView.tabLint"), icon: SpellCheck }] : []),
 						{ id: "branches", label: $_("chatView.tabBranches"), icon: GitBranch },
 						{ id: "assets", label: $_("chatView.tabAssets"), icon: Images },
