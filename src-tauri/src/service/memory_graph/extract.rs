@@ -501,16 +501,6 @@ pub fn build_extraction_prompt_with_preset(
     }
 }
 
-/// 설정에서 지정한 추출 모델 오버라이드 파싱 (비어 있으면 None -> 프로필 기본 모델 사용)
-pub fn resolve_extract_model_override(cfg: &MemoryGraphSetting) -> Option<String> {
-    let trimmed = cfg.model.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
-}
-
 /// 선택적 임베딩 매칭 컨텍스트 (로컬 단순 모드 규칙 reinforce · 보수적 tombstone 의미 차단 · 생성 노드 벡터 즉시 저장용)
 #[derive(Debug, Default)]
 pub struct SemanticGuardContext {
@@ -1161,6 +1151,7 @@ pub async fn run_extract_batch(
     store: &MemoryStore,
     ai: &AiService,
     profile_id: &str,
+    model: Option<&str>,
     cfg: &MemoryGraphSetting,
     mem_cfg: &MemorySetting,
     ctx: &ConversationContext,
@@ -1215,7 +1206,7 @@ pub async fn run_extract_batch(
         // 요약·롤업·인용까지 한 번에 받으므로 출력 몫을 늘린다
         prompt.chat_options.max_tokens = Some(3000);
     }
-    let model = resolve_extract_model_override(cfg);
+    let model = model.map(str::to_string);
 
     let structured = ai
         .generate_structured(

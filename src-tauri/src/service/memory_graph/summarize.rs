@@ -450,6 +450,8 @@ pub struct RunCtx<'a> {
     pub store: &'a MemoryStore,
     pub ai: &'a AiService,
     pub profile_id: &'a str,
+    /// 쓸 모델 (None = 그 API의 기본 모델). `hooks::route_for`로 정한다
+    pub model: Option<&'a str>,
     pub cfg: &'a MemoryGraphSetting,
     pub mem_cfg: &'a MemorySetting,
     pub story_now: Option<&'a str>,
@@ -562,7 +564,7 @@ async fn summarize_only(
                 profile_id: rc.profile_id.to_string(),
                 prompt,
                 schema,
-                model: extract::resolve_extract_model_override(rc.cfg),
+                model: rc.model.map(str::to_string),
             },
             cancel,
         )
@@ -608,6 +610,7 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
                 rc.store,
                 rc.ai,
                 rc.profile_id,
+                rc.model,
                 rc.cfg,
                 rc.mem_cfg,
                 &ctx,
@@ -627,6 +630,7 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
             rc.store,
             rc.ai,
             rc.profile_id,
+            rc.model,
             rc.cfg,
             rc.mem_cfg,
             &ctx,

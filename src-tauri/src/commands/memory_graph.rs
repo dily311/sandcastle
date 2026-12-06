@@ -265,6 +265,7 @@ pub async fn reject_memory_graph_proposal(state: State<'_, AppState>, proposal_i
 /// 요약에 쓸 설정 묶음 (API·기억 그래프 설정·임베딩 설정·이야기 시각·프리셋)
 struct SummarySetup {
     profile_id: String,
+    model: Option<String>,
     mg_cfg: crate::models::settings::MemoryGraphSetting,
     mem_cfg: crate::models::settings::MemorySetting,
     story_now: Option<String>,
@@ -276,10 +277,16 @@ fn summary_setup(
     app_settings: &SettingsState<AppSetting>,
     plugin_settings: &SettingsState<PluginSetting>,
 ) -> Result<SummarySetup> {
-    let (app_profile, app_preset) = app_settings
+    let (app_profile, app_preset, app_model) = app_settings
         .0
         .lock()
-        .map(|s| (s.selected_api_profile.clone().unwrap_or_default(), s.selected_preset.clone()))
+        .map(|s| {
+            (
+                s.selected_api_profile.clone().unwrap_or_default(),
+                s.selected_preset.clone(),
+                s.selected_model.clone(),
+            )
+        })
         .map_err(|_| AppError::internal("settings lock poisoned"))?;
     let (mg_cfg, mem_cfg, story_now) = plugin_settings
         .0
@@ -293,10 +300,18 @@ fn summary_setup(
             (s.memory_graph.clone(), s.memory.clone(), story)
         })
         .map_err(|_| AppError::internal("settings lock poisoned"))?;
-    let profile_id = crate::service::memory_graph::hooks::profile_for(mg_cfg.api_profile_id.as_deref(), conv, &app_profile);
+    let (profile_id, model) = crate::service::memory_graph::hooks::route_for(
+        mg_cfg.api_profile_id.as_deref(),
+        &mg_cfg.model,
+        conv.api_profile_id.as_deref(),
+        conv.model.as_deref(),
+        &app_profile,
+        app_model.as_deref(),
+    );
     let preset_id = conv.prompt_preset_id.clone().filter(|s| !s.is_empty()).unwrap_or(app_preset);
     Ok(SummarySetup {
         profile_id,
+        model,
         mg_cfg,
         mem_cfg,
         story_now,
@@ -374,6 +389,7 @@ pub async fn run_memory_summary(
                 store: &store,
                 ai: &ai,
                 profile_id: &setup.profile_id,
+                model: setup.model.as_deref(),
                 cfg: &setup.mg_cfg,
                 mem_cfg: &setup.mem_cfg,
                 story_now: setup.story_now.as_deref(),

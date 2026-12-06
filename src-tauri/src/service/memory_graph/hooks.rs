@@ -45,13 +45,34 @@ pub fn retry_allowed(failed_at: Option<usize>, pending: usize, every: usize) -> 
     failed_at.is_none_or(|f| pending >= f + every)
 }
 
-/// 이 대화의 요약·추출 API (기억 그래프 설정 → 대화 → 앱 기본)
-pub fn profile_for(cfg_profile: Option<&str>, conv: &Conversation, fallback: &str) -> String {
-    cfg_profile
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_string)
-        .or_else(|| conv.api_profile_id.clone().filter(|s| !s.trim().is_empty()))
-        .unwrap_or_else(|| fallback.to_string())
+/// 이 대화의 요약·추출 (API, 모델). API는 기억 그래프 설정 → 대화 → 앱 기본 순.
+/// 모델은 기억 그래프 설정의 모델 → 그 API에서 고른 모델(대화에 고정한 모델, 앱 기본 API면 앱에서 고른 모델) → None(그 API의 기본 모델).
+/// 고른 모델을 빼먹으면 기본 모델이 비어 있는 프로필(예: Vertex)은 모델 이름 없이 불려 404가 난다 (`chat_manager::game_model`과 같은 규칙).
+pub fn route_for(
+    cfg_profile: Option<&str>,
+    cfg_model: &str,
+    conv_api: Option<&str>,
+    conv_model: Option<&str>,
+    global_api: &str,
+    global_model: Option<&str>,
+) -> (String, Option<String>) {
+    let picked = |m: Option<&str>| m.map(str::trim).filter(|m| !m.is_empty()).map(str::to_string);
+    let own = picked(Some(cfg_model));
+    let conv_api = conv_api.filter(|s| !s.trim().is_empty());
+    let (api, model) = match (cfg_profile.filter(|s| !s.trim().is_empty()), conv_api) {
+        (Some(p), _) => (
+            p.to_string(),
+            own.or_else(|| if conv_api == Some(p) { picked(conv_model) } else { None })
+                .or_else(|| if p == global_api { picked(global_model) } else { None }),
+        ),
+        (None, Some(c)) => (
+            c.to_string(),
+            own.or_else(|| picked(conv_model))
+                .or_else(|| if c == global_api { picked(global_model) } else { None }),
+        ),
+        (None, None) => (global_api.to_string(), own.or_else(|| picked(global_model))),
+    };
+    (api, model)
 }
 
 /// 채팅 턴 저장 완료 직후 호출 (스트리밍을 늦추지 않도록 백그라운드에서 조건 확인 후 실행).
@@ -74,7 +95,17 @@ pub fn after_response(app: &AppHandle, conv: &Conversation, fallback_api_profile
     if !mg_cfg.auto_extract {
         return;
     }
-    let profile_id = profile_for(mg_cfg.api_profile_id.as_deref(), conv, fallback_api_profile_id);
+    let global_model = app
+        .try_state::<SettingsState<crate::models::settings::AppSetting>>()
+        .and_then(|s| s.0.lock().ok().and_then(|a| a.selected_model.clone()));
+    let (profile_id, model) = route_for(
+        mg_cfg.api_profile_id.as_deref(),
+        &mg_cfg.model,
+        conv.api_profile_id.as_deref(),
+        conv.model.as_deref(),
+        fallback_api_profile_id,
+        global_model.as_deref(),
+    );
     if profile_id.trim().is_empty() {
         return;
     }
@@ -121,6 +152,7 @@ pub fn after_response(app: &AppHandle, conv: &Conversation, fallback_api_profile
                     store: &store,
                     ai: &ai,
                     profile_id: &profile_id,
+                    model: model.as_deref(),
                     cfg: &mg_cfg,
                     mem_cfg: &mem_cfg,
                     story_now: story_now.as_deref(),

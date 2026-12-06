@@ -2398,13 +2398,6 @@ async fn extraction_top_k_candidates_english_prompt_and_model_override() {
         false,
         &PresetPrompts::default(),
     );
-    let mut cfg_with_model = crate::models::settings::MemoryGraphSetting::default();
-    cfg_with_model.model = " gpt-4o-mini ".into();
-    assert_eq!(
-        extract::resolve_extract_model_override(&cfg_with_model).as_deref(),
-        Some("gpt-4o-mini"),
-        "cfg.model 오버라이드가 StructuredRequest.model로 전달되어야 함"
-    );
     assert!(
         p_default.messages[0].content.contains("Precision over recall") && p_default.messages[0].content.contains("validUntilReal"),
         "기본 추출 프롬프트는 영어여야 하며 정밀도 우선·이중 시간축 지시를 포함해야 함"
@@ -3111,4 +3104,37 @@ async fn tombstone_hints_query_binds_limit_as_number() {
     let pool = setup_db().await;
     let hints = super::extract::tombstone_hints(&pool, "c1", "p1").await.unwrap();
     assert!(hints.is_empty());
+}
+
+/// 기억 요약·추출 모델: 기본 모델이 빈 프로필(Vertex)에서도 고른 모델을 쓴다 (모델 이름 없이 불러 404가 나던 문제)
+#[test]
+fn memory_route_uses_picked_model() {
+    use super::hooks::route_for;
+    // 대화에 API가 없으면 앱 기본 API + 앱에서 고른 모델
+    assert_eq!(
+        route_for(None, "", None, None, "vtx", Some("gemini-x")),
+        ("vtx".into(), Some("gemini-x".into()))
+    );
+    // 기억 그래프 설정의 모델이 먼저
+    assert_eq!(
+        route_for(None, " m-own ", None, None, "vtx", Some("gemini-x")),
+        ("vtx".into(), Some("m-own".into()))
+    );
+    // 대화에 고정한 API·모델
+    assert_eq!(
+        route_for(None, "", Some("other"), Some("conv-model"), "vtx", Some("gemini-x")),
+        ("other".into(), Some("conv-model".into()))
+    );
+    // 대화 API가 앱 기본과 다르고 모델이 없으면 그 API의 기본 모델
+    assert_eq!(route_for(None, "", Some("other"), None, "vtx", Some("gemini-x")), ("other".into(), None));
+    // 대화 API가 앱 기본과 같으면 앱에서 고른 모델
+    assert_eq!(
+        route_for(None, "", Some("vtx"), None, "vtx", Some("gemini-x")),
+        ("vtx".into(), Some("gemini-x".into()))
+    );
+    // 기억 그래프 설정에 앱 기본 API를 골랐으면 앱에서 고른 모델
+    assert_eq!(
+        route_for(Some("vtx"), "", Some("other"), None, "vtx", Some("gemini-x")),
+        ("vtx".into(), Some("gemini-x".into()))
+    );
 }
