@@ -262,6 +262,8 @@ pub async fn branch_conversation(state: State<'_, AppState>, id: String, message
     crate::service::chat::vars::branch_vars(&state.db, &id, &new_id, msg.seq).await?;
     // 기억 그래프 자립 분기 복제 (5-P-4, ADR-042 결정 3): 분기점 이전 노드·출처·엣지를 local로 복제하고 커서 last_extracted_id 초기화
     crate::service::memory_graph::branch::clone_for_branch(&state.db, &id, &new_id, msg.seq, true).await?;
+    // 고급 기억 요약 조각: 분기점까지 덮은 것만, 메시지 id는 seq로 새 대화에 다시 매핑
+    crate::service::memory_graph::summarize::copy_for_branch(&state.db, &id, &new_id, msg.seq).await?;
     Ok(conversation::get_conversation(&state.db, &new_id).await?)
 }
 
@@ -476,6 +478,16 @@ pub async fn delete_messages(app: AppHandle, state: State<'_, AppState>, ids: Ve
             doomed.push(m);
         }
     }
+    let mut max_before: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    for m in &doomed {
+        if !max_before.contains_key(&m.conversation_id) {
+            let max: Option<i64> = sqlx::query_scalar("SELECT MAX(seq) FROM messages WHERE conversation_id = ?")
+                .bind(&m.conversation_id)
+                .fetch_one(&state.db)
+                .await?;
+            max_before.insert(m.conversation_id.clone(), max.unwrap_or(0));
+        }
+    }
     let mut tx = state.db.begin().await?;
     let mut n = 0;
     for id in &ids {
@@ -489,6 +501,26 @@ pub async fn delete_messages(app: AppHandle, state: State<'_, AppState>, ids: Ve
     let mut conv_ids: Vec<String> = doomed.iter().map(|m| m.conversation_id.clone()).collect();
     conv_ids.sort();
     conv_ids.dedup();
+    // 고급 기억: 지운 메시지를 덮은 요약 조각은 무효, 꼬리를 지웠으면 seq가 다시 쓰일 수 있으니 그 뒤 조각·커서를 되감는다
+    for m in &doomed {
+        let _ = crate::service::memory_graph::summarize::mark_stale_for_message(&state.db, &m.conversation_id, &m.id).await;
+    }
+    for (c, before) in &max_before {
+        let after: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) FROM messages WHERE conversation_id = ?")
+            .bind(c)
+            .fetch_one(&state.db)
+            .await?;
+        if after < *before {
+            let mode: Option<String> = sqlx::query_scalar("SELECT mode FROM conversations WHERE id = ?").bind(c).fetch_optional(&state.db).await?;
+            let scope = if mode.as_deref() == Some("phone") {
+                crate::service::memory_graph::MemoryScope::PhoneMsg
+            } else {
+                crate::service::memory_graph::MemoryScope::Chat
+            };
+            let _ = crate::service::memory_graph::sources::on_tail_rollback(&state.db, scope, c, after).await;
+            let _ = crate::service::memory_graph::summarize::on_tail_rollback(&state.db, c, after).await;
+        }
+    }
     for c in conv_ids {
         crate::service::chat::vars::revert_messages(&state.db, &c, &doomed).await?;
     }
