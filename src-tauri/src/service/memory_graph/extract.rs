@@ -43,6 +43,10 @@ use super::{
 };
 
 pub const FEATURE: &str = "memory_graph";
+
+/// `subjectType`은 스키마에서 enum으로 묶지 않는다: 모델이 `type` 값("relationship" 등)을 넣는 일이 잦아,
+/// enum이면 응답 전체가 스키마 오류로 버려진다. 파싱에서 모르는 값은 unknown으로 받는다 (`MemorySubjectType::parse_or_unknown`)
+const SUBJECT_TYPE_HINT: &str = "One of: person, event, item, place, group, concept, unknown";
 pub const MAX_CONTENT_CHARS: usize = 300;
 pub const MAX_BATCH_MSGS: usize = 30;
 pub const CANDIDATE_NODE_LIMIT: usize = 15;
@@ -323,7 +327,7 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
                             "properties": {
                                 "frame": { "type": "string", "enum": ["story", "real"] },
                                 "type": { "type": "string", "enum": ["fact", "event", "relationship", "preference", "promise", "summary"] },
-                                "subjectType": { "type": ["string", "null"], "enum": ["person", "event", "item", "place", "group", "concept", "unknown", null] },
+                                "subjectType": { "type": ["string", "null"], "description": SUBJECT_TYPE_HINT },
                                 "content": { "type": "string", "minLength": 1, "maxLength": 300 },
                                 "keywords": { "type": "array", "items": { "type": "string" } },
                                 "importance": { "type": "number", "minimum": 0, "maximum": 1 },
@@ -363,7 +367,7 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
                                 "updateKind": { "type": ["string", "null"], "enum": ["updates", "contradicts", null] },
                                 "frame": { "type": ["string", "null"], "enum": ["story", "real", null] },
                                 "type": { "type": ["string", "null"], "enum": ["fact", "event", "relationship", "preference", "promise", "summary", null] },
-                                "subjectType": { "type": ["string", "null"], "enum": ["person", "event", "item", "place", "group", "concept", "unknown", null] },
+                                "subjectType": { "type": ["string", "null"], "description": SUBJECT_TYPE_HINT },
                                 "content": { "type": ["string", "null"] },
                                 "keywords": { "type": "array", "items": { "type": "string" } },
                                 "importance": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },

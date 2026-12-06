@@ -3138,3 +3138,22 @@ fn memory_route_uses_picked_model() {
         ("vtx".into(), Some("gemini-x".into()))
     );
 }
+
+/// 모델이 subjectType에 type 값("relationship")을 넣어도 응답 전체가 스키마 오류로 버려지지 않는다 (파싱에서 unknown)
+#[test]
+fn extraction_schema_accepts_unknown_subject_type() {
+    let item = serde_json::json!({
+        "action": "create", "confidenceLevel": "explicit", "content": "x", "expiresAtReal": null, "frame": "story",
+        "importance": 0.8, "keywords": ["k"], "sourceMsgIds": ["m1"], "subjectType": "relationship", "targetId": null,
+        "type": "relationship", "updateKind": null, "validFromReal": null, "validFromStory": null, "validUntilReal": null, "validUntilStory": null
+    });
+    for simple in [false, true] {
+        let schema = super::extract::extraction_schema(simple);
+        let problems = crate::adapter::schema::validate(&schema.schema, &serde_json::json!({ "actions": [item.clone()] }));
+        assert!(problems.iter().all(|p| !p.contains("subjectType")), "{problems:?}");
+    }
+    assert_eq!(
+        super::MemorySubjectType::parse_or_unknown(Some("relationship")),
+        super::MemorySubjectType::Unknown
+    );
+}
