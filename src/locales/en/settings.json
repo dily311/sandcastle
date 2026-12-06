@@ -1837,7 +1837,19 @@
 			"promptsGroup": "Prompts (English defaults · customizable)",
 			"promptExtractDesc": "System prompt used when extracting structured memories from conversations.",
 			"promptStaticHeaderDesc": "Header prepended to the static pinned & shared memory block.",
-			"promptRecallHeaderDesc": "Header prepended to the dynamic recalled memory block."
+			"promptRecallHeaderDesc": "Header prepended to the dynamic recalled memory block.",
+			"storyGroup": "Story summary",
+			"summaryEvery": "Summary size (messages)",
+			"summaryEveryDesc": "Once this many confirmed messages pile up, they are summarized into one chunk and memories are extracted (4–50).",
+			"keepRaw": "Keep raw (recent messages)",
+			"keepRawDesc": "Even if summarized, this many recent messages stay in the prompt verbatim.",
+			"recallQuotes": "Recall source quotes",
+			"recallQuotesDesc": "Attach the original line a recalled memory came from.",
+			"quotesOff": "Off",
+			"quotesImportant": "Important only",
+			"quotesAll": "All",
+			"promptSummarizeDesc": "Instructions for summarizing a chunk and updating the story rollup.",
+			"promptStoryHeaderDesc": "Header of the story block placed in the prompt."
 		}
 	},
 	"corePlugins": {

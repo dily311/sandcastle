@@ -190,6 +190,40 @@
 				</Row>
 			</Group>
 
+			<Group title={$_("settings.memoryGraphSec.storyGroup")}>
+				<Row label={$_("settings.memoryGraphSec.summaryEvery")} desc={$_("settings.memoryGraphSec.summaryEveryDesc")}>
+					<Input
+						type="number"
+						min="4"
+						max="50"
+						value={String(mg.summaryEvery)}
+						aria-label={$_("settings.memoryGraphSec.summaryEvery")}
+						onchange={(e) => save("memoryGraph", { summaryEvery: Math.max(4, Math.min(50, Math.floor(Number(e.currentTarget.value)) || 10)) })}
+					/>
+				</Row>
+				<Row label={$_("settings.memoryGraphSec.keepRaw")} desc={$_("settings.memoryGraphSec.keepRawDesc")}>
+					<Input
+						type="number"
+						min="0"
+						max="200"
+						value={String(mg.keepRawMessages)}
+						aria-label={$_("settings.memoryGraphSec.keepRaw")}
+						onchange={(e) => save("memoryGraph", { keepRawMessages: Math.max(0, Math.min(200, Math.floor(Number(e.currentTarget.value)) || 0)) })}
+					/>
+				</Row>
+				<Row label={$_("settings.memoryGraphSec.recallQuotes")} desc={$_("settings.memoryGraphSec.recallQuotesDesc")}>
+					<Select
+						value={mg.recallQuotes}
+						options={[
+							{ value: "off", label: $_("settings.memoryGraphSec.quotesOff") },
+							{ value: "important", label: $_("settings.memoryGraphSec.quotesImportant") },
+							{ value: "all", label: $_("settings.memoryGraphSec.quotesAll") },
+						]}
+						onchange={(e) => save("memoryGraph", { recallQuotes: e.currentTarget.value as "off" | "important" | "all" })}
+					/>
+				</Row>
+			</Group>
+
 			<Group title={$_("settings.memoryGraphSec.automationGroup")}>
 				<Row label={$_("settings.memoryGraphSec.autoExtract")} desc={$_("settings.memoryGraphSec.autoExtractDesc")} nowrap>
 					<Switch checked={mg.autoExtract} label={$_("settings.memoryGraphSec.autoExtract")} hideLabel onchange={(v) => save("memoryGraph", { autoExtract: v })} />
@@ -265,6 +299,8 @@
 				<PromptSlotEditor key="memoryGraphExtract" desc={$_("settings.memoryGraphSec.promptExtractDesc")} />
 				<PromptSlotEditor key="memoryGraphStaticHeader" desc={$_("settings.memoryGraphSec.promptStaticHeaderDesc")} />
 				<PromptSlotEditor key="memoryGraphRecallHeader" desc={$_("settings.memoryGraphSec.promptRecallHeaderDesc")} />
+				<PromptSlotEditor key="memoryGraphSummarize" desc={$_("settings.memoryGraphSec.promptSummarizeDesc")} />
+				<PromptSlotEditor key="memoryGraphStoryHeader" desc={$_("settings.memoryGraphSec.promptStoryHeaderDesc")} />
 			</Group>
 		{:else if activeSub === "summary"}
 			<Group title={$_("settings.summarySec.title")}>

@@ -40,6 +40,7 @@
 	import { lintOf } from "./lint";
 	import MemoryIndex from "$features/memory/MemoryIndex.svelte";
 	import SummaryPanel from "$features/memory/SummaryPanel.svelte";
+	import MemorySummaryCard from "$features/memory/MemorySummaryCard.svelte";
 	import MemorySearch from "$features/memory/MemorySearch.svelte";
 	import MemoryGraphList from "$features/memory/MemoryGraphList.svelte";
 	import QuickReplyList from "$features/slash/QuickReplyList.svelte";
@@ -474,6 +475,8 @@
 	{:else if panel.tab === "memory"}
 		<div class="panel-body">
 			{#if plugins.on("memory_graph")}
+				<MemorySummaryCard {conv} onopen={(cid, mid) => onopen(cid, mid)} onchanged={() => mgVersion++} />
+				<hr />
 				<MemoryGraphList {conv} focusNodeId={focusedMemoryNodeId} onmutated={() => mgVersion++} onopen={(cid, mid) => onopen(cid, mid)} />
 				<hr />
 				<section>

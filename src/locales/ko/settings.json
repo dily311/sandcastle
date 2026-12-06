@@ -1837,7 +1837,19 @@
 			"promptsGroup": "프롬프트 (영어 기본값 · 사용자 편집 가능)",
 			"promptExtractDesc": "대화에서 구조화 기억을 추출할 때 사용하는 시스템 지시문 (JSON 스키마 준수).",
 			"promptStaticHeaderDesc": "핀·공유 고정 기억 블록의 머리글 (변경 시 다음 턴 정적 스냅샷이 갱신됩니다).",
-			"promptRecallHeaderDesc": "매 턴 동적으로 회상된 기억 블록의 머리글."
+			"promptRecallHeaderDesc": "매 턴 동적으로 회상된 기억 블록의 머리글.",
+			"storyGroup": "줄거리 요약",
+			"summaryEvery": "요약 단위 (메시지 수)",
+			"summaryEveryDesc": "확정된 메시지가 이만큼 쌓이면 한 조각으로 요약하고 기억을 추출합니다 (4–50).",
+			"keepRaw": "원문 유지 (최근 메시지 수)",
+			"keepRawDesc": "요약된 메시지라도 최근 이만큼은 원문 그대로 프롬프트에 넣습니다.",
+			"recallQuotes": "회상 근거 원문",
+			"recallQuotesDesc": "떠올린 기억 아래에 근거가 된 원문 한 줄을 붙입니다.",
+			"quotesOff": "끄기",
+			"quotesImportant": "중요한 기억만",
+			"quotesAll": "모두",
+			"promptSummarizeDesc": "대화 조각 요약과 줄거리(롤업) 갱신 지시.",
+			"promptStoryHeaderDesc": "프롬프트에 넣는 줄거리 블록의 머리말."
 		}
 	},
 	"corePlugins": {

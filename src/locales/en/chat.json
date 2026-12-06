@@ -1379,5 +1379,29 @@
 		"whenAria": "Appointment time",
 		"titlePlaceholder": "New appointment",
 		"add": "Add appointment"
+	},
+	"memoryStory": {
+		"heading": "Story",
+		"status": "Summarized {done}/{total} · {next} until next · last {keep} kept raw",
+		"autoOff": "Auto off",
+		"progress": "{chunks} chunks saved · {messages} messages done",
+		"makeBtn": "Build memory",
+		"nowBtn": "Summarize now",
+		"remakeBtn": "Rebuild",
+		"remakeTitle": "Rebuild the summary from scratch?",
+		"remakeMsg": "All summary chunks of this chat are deleted and summarized again. Existing memories are kept.",
+		"makeTitle": "Build memory for this chat?",
+		"nowTitle": "Summarize now?",
+		"previewMsg": "{messages} messages will be summarized and extracted in {chunks} chunks. About {tokens} input tokens (this costs money).",
+		"runBtn": "Run",
+		"nothingToDo": "Nothing to summarize.",
+		"summaryMissing": "Some chunks got no summary. Try again later.",
+		"done": "{chunks} chunks summarized, {memories} memories added",
+		"rollupLabel": "Story so far",
+		"rollupPlaceholder": "You can edit the story directly",
+		"undoBtn": "Undo edit",
+		"chunks": "{count} summary chunks",
+		"stale": "Source changed",
+		"resummarize": "Resummarize from here"
 	}
 }
