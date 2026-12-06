@@ -672,7 +672,7 @@ impl Default for RewriteSetting {
     }
 }
 
-/// 대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `summary`(기본 꺼짐, 켜는 것이 동의)
+/// 대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `memory` + 방식 `Simple`
 #[derive(Debug, Serialize, Deserialize, Clone, Default, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SummarySetting {
@@ -682,10 +682,23 @@ pub struct SummarySetting {
     pub model: String,
 }
 
-/// 메모리 임베딩 검색 설정. API 프로필·모델은 기기마다 다르므로 통째로 기기 전용
+/// 메모리 플러그인 동작 방식: 간단(대화 요약) / 고급(기억 그래프 + 조각 요약 + 뜻 검색)
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryMode {
+    /// 간단: 프롬프트 창 밖으로 밀린 대화를 줄거리로 요약
+    #[default]
+    Simple,
+    /// 고급: N개마다 조각 요약·추출, 구조화 기억 그래프, 임베딩 뜻 검색
+    Advanced,
+}
+
+/// 메모리 플러그인 공통·임베딩 검색 설정. API 프로필·모델·방식은 기기마다 다르므로 통째로 기기 전용
 #[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MemorySetting {
+    /// 기억 방식: 간단(대화 요약) / 고급(기억 그래프 + 조각 요약 + 뜻 검색)
+    pub mode: MemoryMode,
     /// 임베딩에 쓸 API 프로필 (비우면 색인·검색을 할 수 없음 — 앱이 고른 채팅 API를 몰래 쓰지 않는다)
     pub api_profile_id: Option<String>,
     /// 임베딩 모델 이름 (사용자가 입력. 앱은 모델·가격을 내장하지 않음)
@@ -710,6 +723,7 @@ pub struct MemorySetting {
 impl Default for MemorySetting {
     fn default() -> Self {
         Self {
+            mode: MemoryMode::Simple,
             api_profile_id: None,
             model: String::new(),
             dimensions: None,

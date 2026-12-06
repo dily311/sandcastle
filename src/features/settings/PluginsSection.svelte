@@ -20,7 +20,7 @@
 	const GROUPS = $derived<{ title: string; ids: PluginId[] }[]>([
 		{ title: $_("corePlugins.groups.screen"), ids: ["phone", "schedule", "game", "widget"] },
 		{ title: $_("corePlugins.groups.chat"), ids: ["chat.images", "html", "regex", "lint", "status"] },
-		{ title: $_("corePlugins.groups.ai"), ids: ["translate", "tts", "imagegen", "summary", "memory_graph", "ghostwrite", "slash"] },
+		{ title: $_("corePlugins.groups.ai"), ids: ["translate", "tts", "imagegen", "memory", "ghostwrite", "slash"] },
 		{ title: $_("corePlugins.groups.data"), ids: ["sync"] },
 	]);
 	/** 세부 설정 탭이 있는 플러그인 */
@@ -36,8 +36,7 @@
 		sync: { tab: "sync" },
 		community: { tab: "community" },
 		lint: { tab: "lint" },
-		summary: { tab: "memory", edit: "summary" },
-		memory_graph: { tab: "memory", edit: "graph" },
+		memory: { tab: "memory" },
 		ghostwrite: { tab: "ghostwrite" },
 		slash: { tab: "quickreply" },
 		schedule: { tab: "schedule" },

@@ -130,15 +130,12 @@ const base: Record<string, Handler> = {
 				["lint", "메시지 linter", "AI 응답 검사·고침 및 자동 재생성(유료 옵션)", false, false],
 				["ghostwrite", "대필", "내가 적은 초안을 AI가 내 말투의 다음 대사로 써서 입력칸에 채움", false, false],
 				["slash", "슬래시 커맨드·빠른 답장", "입력칸에서 /로 시작하는 커맨드와 스크립트 실행 (SillyTavern 방식). /gen 같은 AI 커맨드는 실행할 때마다 응답 하나의 요금이 듦", false, false],
-				["summary", "메모리 확장 · 대화 요약", "프롬프트 창 밖으로 밀려난 오래된 대화를 줄거리로 요약해 AI에게 전달", false, false],
-				["memory_graph", "기억 그래프", "사실·관계·약속·선호를 구조화 노드로 관리하고 모드 간 승격·공유", false, false],
+				["memory", "메모리", "오래된 대화를 요약(간단)하거나 기억 그래프·뜻 검색으로 관리(고급). 설정에서 간단/고급 전환 가능", false, false],
 				["community", "커뮤니티 플러그인", "직접 만들거나 받은 플러그인을 파일로 설치. 격리된 곳에서 허락한 권한만으로 동작", false, false],
 			] as const
-		).map(([id, name, description, def, desktopOnly]) => ({ id, name, description, defaultEnabled: def, desktopOnly, enabled: db.feature.feature[id] ?? def, exclusiveWith: id === "summary" ? "memory_graph" : id === "memory_graph" ? "summary" : null })),
+		).map(([id, name, description, def, desktopOnly]) => ({ id, name, description, defaultEnabled: def, desktopOnly, enabled: db.feature.feature[id] ?? def })),
 	update_feature_setting: ({ id, enabled }) => {
 		db.feature.feature[id as string] = enabled as boolean;
-		if (enabled && id === "summary") db.feature.feature.memory_graph = false;
-		if (enabled && id === "memory_graph") db.feature.feature.summary = false;
 		return null;
 	},
 	get_recoverable_tasks: () => [],
@@ -243,7 +240,28 @@ const base: Record<string, Handler> = {
 	},
 	list_memory_graph_nodes: () => [],
 	list_memory_graph_proposals: () => [],
-	get_memory_graph_cursor: () => null,
+	get_memory_summary_status: ({ conversationId }) => {
+		const chunk = (i: number, stale = false) => ({
+			id: `mock-chunk-${i}`,
+			conversationId: conversationId as string,
+			fromSeq: i * 10 + 1,
+			toSeq: i * 10 + 10,
+			msgIds: [],
+			text: `조각 ${i + 1}: 두 사람이 바닷가 약속을 정하고 다음 주말 계획을 이야기함.`,
+			rollup: i === 0 ? "" : "처음 만난 날 카페에서 이야기를 나눈 뒤, 둘은 주말마다 산책을 하기로 했다.",
+			tokens: 120,
+			editedByUser: false,
+			prevRollup: null,
+			stale,
+			createdAt: 1,
+		});
+		return { total: 46, summarized: 30, pending: 6, untilNext: 4, summaryEvery: 10, keepRaw: 20, auto: false, staleFrom: null, chunks: [chunk(0), chunk(1), chunk(2)] };
+	},
+	preview_memory_summary: () => ({ messages: 6, chunks: 1, estTokens: 2400 }),
+	run_memory_summary: () => ({ chunksSaved: 1, messagesCovered: 6, memoriesCreated: 2, summaryMissing: 0, cancelled: false }),
+	reset_memory_summary: () => null,
+	save_memory_rollup: () => null,
+	undo_memory_rollup: () => null,
 	create_memory_graph_node: (a) => {
 		const inp = (a.input ?? {}) as Record<string, unknown>;
 		const now = Date.now();
@@ -300,20 +318,6 @@ const base: Record<string, Handler> = {
 	reactivate_memory_graph_node: () => null,
 	accept_memory_graph_proposal: () => null,
 	reject_memory_graph_proposal: () => null,
-	extract_memory_graph_now: () => ({
-		processedMessages: 0,
-		created: 0,
-		updated: 0,
-		proposed: 0,
-		reinforced: 0,
-		skipped: 0,
-		rejectedHallucinatedTargets: 0,
-		rejectedInvalidItems: 0,
-		blockedByTombstone: 0,
-		promotedCandidates: 0,
-		cursorSeq: 0,
-		status: "no_new_messages",
-	}),
 	list_memory_graph_revisions: () => [],
 	revert_memory_graph_node: () => null,
 	rebuild_memory_graph_index: () => 0,

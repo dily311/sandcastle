@@ -1115,34 +1115,6 @@ async fn maybe_build_semantic_context(
     })
 }
 
-/// 대화에서 기억 그래프 추출 1회 실행 (TaskManager 작업 안에서 호출).
-#[allow(clippy::too_many_arguments)]
-pub async fn run_extract(
-    db: &SqlitePool,
-    store: &MemoryStore,
-    ai: &AiService,
-    profile_id: &str,
-    cfg: &MemoryGraphSetting,
-    mem_cfg: &MemorySetting,
-    conversation_id: &str,
-    include_recent: bool,
-    story_now: Option<&str>,
-    preset: &PresetPrompts,
-    cancel: &CancellationToken,
-) -> Result<ExtractReport> {
-    let ctx = load_conversation_context(db, conversation_id).await?;
-    let (batch, last_seq) = select_extractable_messages(db, &ctx, cfg.confirm_tail, include_recent).await?;
-    if batch.is_empty() {
-        return Ok(ExtractReport {
-            cursor_seq: last_seq,
-            status: "no_new_messages".into(),
-            ..Default::default()
-        });
-    }
-    let (report, _) = run_extract_batch(db, store, ai, profile_id, cfg, mem_cfg, &ctx, &batch, story_now, preset, None, cancel).await?;
-    Ok(report)
-}
-
 /// 함께 요청할 조각 요약 (고급 기억, plans/memory-merge-plan.md P3)
 #[derive(Debug, Clone, Default)]
 pub struct StoryRequest {

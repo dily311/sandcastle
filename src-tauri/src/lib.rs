@@ -161,9 +161,14 @@ pub fn run() {
         app.manage(SettingsState(Mutex::new(app_setting)));
         app.manage(SettingsState(Mutex::new(sys::settings::load::<ThemeSetting>(&settings_handle))));
         let mut features = sys::settings::load::<FeatureSetting>(&settings_handle);
-        // 없어진 플러그인 키·배타 짝 정리 (기억 방식 택1)
-        if sys::plugins::normalize(&mut features) {
+        let mut plugin_setting = sys::settings::load::<models::settings::PluginSetting>(&settings_handle);
+        // 옛 summary·memory_graph 플러그인 키를 통합 memory 플러그인 + mode로 정리
+        let (feat_changed, plugin_changed) = sys::plugins::normalize(&mut features, &mut plugin_setting);
+        if feat_changed {
             let _ = sys::settings::save(&settings_handle, &features);
+        }
+        if plugin_changed {
+            let _ = sys::settings::save(&settings_handle, &plugin_setting);
         }
         service::chat::regex_processor::set_enabled(sys::plugins::enabled_in(&features, sys::plugins::id::REGEX));
         app.manage(SettingsState(Mutex::new(features)));
@@ -176,7 +181,6 @@ pub fn run() {
                 }
             });
         }
-        let plugin_setting = sys::settings::load::<models::settings::PluginSetting>(&settings_handle);
         service::app_prompts::set(&plugin_setting.prompts);
         service::prompt::prompt_manager::set_phone_clock(
             plugin_setting.phone.custom_datetime_enabled,
@@ -515,7 +519,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         summarize_conversation_now,
         list_memory_graph_nodes,
         list_memory_graph_proposals,
-        get_memory_graph_cursor,
         create_memory_graph_node,
         edit_memory_graph_node,
         undo_memory_graph_node,
@@ -527,7 +530,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         reactivate_memory_graph_node,
         accept_memory_graph_proposal,
         reject_memory_graph_proposal,
-        extract_memory_graph_now,
         get_memory_summary_status,
         preview_memory_summary,
         run_memory_summary,
@@ -930,7 +932,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         summarize_conversation_now,
         list_memory_graph_nodes,
         list_memory_graph_proposals,
-        get_memory_graph_cursor,
         create_memory_graph_node,
         edit_memory_graph_node,
         undo_memory_graph_node,
@@ -942,7 +943,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         reactivate_memory_graph_node,
         accept_memory_graph_proposal,
         reject_memory_graph_proposal,
-        extract_memory_graph_now,
         get_memory_summary_status,
         preview_memory_summary,
         run_memory_summary,

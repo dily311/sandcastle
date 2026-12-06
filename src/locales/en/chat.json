@@ -307,7 +307,7 @@
 		"lintFixed": " → Fixed",
 		"lintNoHits": "No issues in last reply",
 		"memorySearchHeading": "Memory Search",
-		"memoryDisabledHint": "Memory is off (Settings > Memory)",
+		"memoryDisabledHint": "Memory is off (Settings > Core Plugins)",
 		"contextHeading": "Context",
 		"presetHeading": "Preset",
 		"presetConvPicked": "Locked to this chat",
@@ -994,12 +994,6 @@
 		"memUntitled": "(Untitled)",
 		"memStale": "Stale",
 		"mgHeading": "Memory Graph",
-		"mgExtractBtn": "Extract",
-		"mgIncludeRecent": "Include unconfirmed tail turns",
-		"mgCursor": "Cursor #{seq}",
-		"mgExtractNone": "No new confirmed messages to extract",
-		"mgExtractDone": "Extracted: {created} new · {updated} updated · {proposed} proposed · {reinforced} reinforced",
-		"mgExtractConfirmed": "Confirmed memories:\n{memories}",
 		"mgAddBtn": "Add Manual",
 		"mgAddPlaceholder": "Enter a concise fact, promise, or relationship (1-2 sentences)",
 		"mgKeywordsPlaceholder": "Keywords (comma-separated)",
@@ -1141,7 +1135,9 @@
 		"qrContentField": "Content",
 		"qrContentHint": "Text to send or slash command starting with /",
 		"qrContentPlaceholder": "/gen … or message text",
-		"qrShowInBar": "Show in quick reply bar"
+		"qrShowInBar": "Show in quick reply bar",
+		"mgSearchBtn": "Semantic search",
+		"mgFilterBtn": "Filters"
 	},
 	"charMisc": {
 		"assetBusyToast": "Assets are currently being imported. Please try again once finished.",
@@ -1381,18 +1377,17 @@
 		"add": "Add appointment"
 	},
 	"memoryStory": {
-		"heading": "Story",
-		"status": "Summarized {done}/{total} · {next} until next · last {keep} kept raw",
+		"status": "Organized {done}/{total} · {next} until next",
 		"autoOff": "Auto off",
 		"progress": "{chunks} chunks saved · {messages} messages done",
 		"makeBtn": "Build memory",
-		"nowBtn": "Summarize now",
+		"nowBtn": "Organize now",
 		"remakeBtn": "Rebuild",
 		"remakeTitle": "Rebuild the summary from scratch?",
 		"remakeMsg": "All summary chunks of this chat are deleted and summarized again. Existing memories are kept.",
 		"makeTitle": "Build memory for this chat?",
-		"nowTitle": "Summarize now?",
-		"previewMsg": "{messages} messages will be summarized and extracted in {chunks} chunks. About {tokens} input tokens (this costs money).",
+		"nowTitle": "Organize now?",
+		"previewMsg": "{messages} messages will be summarized into {chunks} chunks and memories extracted. About {tokens} input tokens (this costs money).",
 		"runBtn": "Run",
 		"nothingToDo": "Nothing to summarize.",
 		"summaryMissing": "Some chunks got no summary. Try again later.",
@@ -1400,8 +1395,11 @@
 		"rollupLabel": "Story so far",
 		"rollupPlaceholder": "You can edit the story directly",
 		"undoBtn": "Undo edit",
-		"chunks": "{count} summary chunks",
 		"stale": "Source changed",
-		"resummarize": "Resummarize from here"
+		"resummarize": "Redo",
+		"moreAria": "More",
+		"showChunks": "Show summary chunks ({count})",
+		"hideChunks": "Hide summary chunks",
+		"staleNotice": "{count} chunks have edited sources (sent as raw text from there)"
 	}
 }

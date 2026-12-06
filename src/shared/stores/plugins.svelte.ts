@@ -4,10 +4,10 @@ import type { CorePlugin } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
 import { onEvent } from "$shared/ipc/events";
 
-export type PluginId = "phone" | "game" | "chat.images" | "html" | "regex" | "widget" | "translate" | "tts" | "imagegen" | "sync" | "community" | "lint" | "summary" | "memory_graph" | "ghostwrite" | "slash" | "status" | "schedule";
+export type PluginId = "phone" | "game" | "chat.images" | "html" | "regex" | "widget" | "translate" | "tts" | "imagegen" | "sync" | "community" | "lint" | "memory" | "ghostwrite" | "slash" | "status" | "schedule";
 
 /** 백엔드 목록을 읽기 전에 꺼진 것으로 볼 기능 (sys/plugins.rs의 default_enabled: false) */
-const DEFAULT_OFF: PluginId[] = ["translate", "tts", "imagegen", "widget", "html", "sync", "community", "lint", "summary", "memory_graph", "ghostwrite", "slash", "status", "schedule"];
+const DEFAULT_OFF: PluginId[] = ["translate", "tts", "imagegen", "widget", "html", "sync", "community", "lint", "memory", "ghostwrite", "slash", "status", "schedule"];
 
 class Plugins {
 	list = $state<CorePlugin[]>([]);
@@ -36,17 +36,12 @@ class Plugins {
 
 	async set(id: PluginId, enabled: boolean) {
 		const before = this.on(id);
-		// 둘 중 하나만 켜지는 짝 (기억 방식): 켜면 짝도 화면에서 바로 끈다 (백엔드도 끄고 알린다)
-		const partner = enabled ? this.list.find((x) => x.id === id)?.exclusiveWith : null;
-		const partnerBefore = partner ? this.on(partner as PluginId) : false;
 		this.apply(id, enabled);
-		if (partner) this.apply(partner, false);
 		try {
 			// 위젯 창도 백엔드(update_feature_setting)가 열고 닫는다
 			await call(commands.updateFeatureSetting(id, enabled), { source: "plugins" });
 		} catch {
 			this.apply(id, before);
-			if (partner) this.apply(partner, partnerBefore);
 		}
 	}
 }

@@ -2,7 +2,7 @@
 	import { _ } from "svelte-i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { FileSearch, PictureInPicture2, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Trash2, UserCog, X } from "@lucide/svelte";
-	import { Button, ChipPicker, IconButton, ProfilePicker, Select, Switch, type ProfileOption } from "$shared/ui";
+	import { Button, ChipPicker, Dialog, IconButton, ProfilePicker, Select, Switch, type ProfileOption } from "$shared/ui";
 	import { bookmarks, bookmarksOf, onCurrentSwipe, type ChatBookmark } from "./bookmarks";
 	import { importPresetPaths } from "$features/settings/presetImport";
 	import ChatAssetsTab from "./ChatAssetsTab.svelte";
@@ -145,16 +145,22 @@
 		void msgUsageStamp;
 		void regexVersion.n;
 		void plugins.on("chat.images");
-		void plugins.on("summary");
-		void plugins.on("memory_graph");
+		void plugins.on("memory");
+		void pluginSetting.value?.memory?.mode;
 		void plugins.on("imagegen");
 		void pluginSetting.value?.imageGen?.autoGenerate;
 		void plugins.on("status");
 		void mgVersion;
 		if (!session.busy) void loadUsage();
 	});
+	$effect(() => {
+		if (plugins.on("memory") && !pluginSetting.value) void pluginSetting.load();
+	});
 
 	let mgVersion = $state(0);
+	/** 기억 만들기가 끝날 때마다 올림 (기억 목록 다시 읽기) */
+	let storyRuns = $state(0);
+	let memSearchOpen = $state(false);
 	let focusedMemoryNodeId = $state<string | null>(null);
 	function jumpToMemoryNode(nodeId: string) {
 		focusedMemoryNodeId = nodeId;
@@ -474,20 +480,31 @@
 		</div>
 	{:else if panel.tab === "memory"}
 		<div class="panel-body">
-			{#if plugins.on("memory_graph")}
-				<MemorySummaryCard {conv} onopen={(cid, mid) => onopen(cid, mid)} onchanged={() => mgVersion++} />
-				<hr />
-				<MemoryGraphList {conv} focusNodeId={focusedMemoryNodeId} onmutated={() => mgVersion++} onopen={(cid, mid) => onopen(cid, mid)} />
-				<hr />
-				<section>
-					<h4>{$_("chatPanel.memorySearchHeading")}</h4>
-					<div class="mem-actions"><MemoryIndex conversationId={conv.id} /></div>
-					<MemorySearch conversationId={conv.id} onopen={(h) => onopen(conv.id, h.firstMessageId)} />
-				</section>
-			{:else if plugins.on("summary")}
-				<SummaryPanel {conv} memo={memoText} />
-			{:else}
+			{#if !plugins.on("memory")}
 				<p class="faint">{$_("chatPanel.memoryDisabledHint")}</p>
+			{:else if pluginSetting.value?.memory?.mode === "advanced"}
+				<MemorySummaryCard {conv} onopen={(cid, mid) => onopen(cid, mid)} onchanged={() => (storyRuns++, mgVersion++)} />
+				<hr />
+				<MemoryGraphList
+					{conv}
+					focusNodeId={focusedMemoryNodeId}
+					reloadKey={storyRuns}
+					onmutated={() => mgVersion++}
+					onopen={(cid, mid) => onopen(cid, mid)}
+					onsearch={() => (memSearchOpen = true)}
+				/>
+				<Dialog bind:open={memSearchOpen} title={$_("chatPanel.memorySearchHeading")} size="lg">
+					<div class="mem-actions"><MemoryIndex conversationId={conv.id} /></div>
+					<MemorySearch
+						conversationId={conv.id}
+						onopen={(h) => {
+							memSearchOpen = false;
+							onopen(conv.id, h.firstMessageId);
+						}}
+					/>
+				</Dialog>
+			{:else if pluginSetting.value}
+				<SummaryPanel {conv} memo={memoText} />
 			{/if}
 		</div>
 	{:else if panel.tab === "context"}

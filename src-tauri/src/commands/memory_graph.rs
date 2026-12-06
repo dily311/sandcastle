@@ -1,7 +1,7 @@
 //! 구조화 기억 그래프 커맨드 (5-P-2, 5-P-7, 5-P-8, 5-P-9, ADR-042).
 //!
 //! - 조회·편집·승격·삭제·복원·재활성화·제안 수락/거절은 플러그인이 꺼져 있어도 열려 있다(데이터 통제권 보장, `commands/summary.rs`와 동일).
-//! - 유료 AI 추출(`extract_memory_graph_now`)만 코어 플러그인 `memory_graph` 활성화를 요구하며 `TaskManager::run_inline` (`run_by = user`)으로 실행한다.
+//! - 유료 AI 요약·추출(`run_memory_summary`)만 메모리 고급 방식을 요구하며 `TaskManager::run_inline` (`run_by = user`)으로 실행한다.
 //! - 삭제·복원·재활성화·편집·제안 수락 직후 무비용 메타데이터 Outbox(`flush_metadata_outbox`)를 best-effort 즉시 반영한다.
 
 use std::sync::Arc;
@@ -14,14 +14,13 @@ use crate::{
     models::settings::{AppSetting, PluginSetting},
     service::{
         ai::AiService,
-        app_prompts::PresetPrompts,
         memory::{self, store::MemoryStore},
         memory_graph::{
-            extract::{self, ExtractReport},
+            extract,
             repo::{self, CreateNodeInput, EditNodeInput},
             summarize::{self, SummaryChunk, SummaryPreview, SummaryRunReport, SummaryStatus},
-            sync_index, ConfidenceLevel, ExtractCursor, MemoryFrame, MemoryNode, MemoryProposal, MemorySubjectType, MemoryType, NodeLifecycle, NodeOrigin,
-            PromotionState, RestoreConflictPolicy, TombstoneReason,
+            sync_index, ConfidenceLevel, MemoryFrame, MemoryNode, MemoryProposal, MemorySubjectType, MemoryType, NodeLifecycle, NodeOrigin, PromotionState,
+            RestoreConflictPolicy, TombstoneReason,
         },
     },
     state::AppState,
@@ -96,13 +95,6 @@ pub async fn list_memory_graph_nodes(
 #[specta::specta]
 pub async fn list_memory_graph_proposals(state: State<'_, AppState>, conversation_id: String) -> Result<Vec<MemoryProposal>> {
     repo::list_pending_proposals_for_conversation(&state.db, &conversation_id).await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn get_memory_graph_cursor(state: State<'_, AppState>, conversation_id: String) -> Result<Option<ExtractCursor>> {
-    let ctx = extract::load_conversation_context(&state.db, &conversation_id).await?;
-    repo::get_cursor(&state.db, ctx.scope, &ctx.conversation_id).await
 }
 
 #[tauri::command]
@@ -268,77 +260,6 @@ pub async fn accept_memory_graph_proposal(state: State<'_, AppState>, store: Sta
 #[specta::specta]
 pub async fn reject_memory_graph_proposal(state: State<'_, AppState>, proposal_id: String) -> Result<MemoryProposal> {
     repo::reject_proposal(&state.db, &proposal_id).await
-}
-
-/// 수동 기억 추출 (`run_by = user`, TaskManager 작업 1회)
-#[allow(clippy::too_many_arguments)]
-#[tauri::command]
-#[specta::specta]
-pub async fn extract_memory_graph_now(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    ai: State<'_, Arc<AiService>>,
-    tasks: State<'_, Arc<TaskManager>>,
-    store: State<'_, Arc<MemoryStore>>,
-    app_settings: State<'_, SettingsState<AppSetting>>,
-    plugin_settings: State<'_, SettingsState<PluginSetting>>,
-    conversation_id: String,
-    include_recent: bool,
-) -> Result<ExtractReport> {
-    plugins::require(&app, plugins::id::MEMORY_GRAPH)?;
-    let conv = crate::db::conversation::get_conversation(&state.db, &conversation_id).await?;
-    let (app_profile, app_preset) = app_settings
-        .0
-        .lock()
-        .map(|s| (s.selected_api_profile.clone().unwrap_or_default(), s.selected_preset.clone()))
-        .map_err(|_| AppError::internal("settings lock poisoned"))?;
-    let (mg_cfg, mem_cfg, story_now) = plugin_settings
-        .0
-        .lock()
-        .map(|s| {
-            let story = if s.phone.custom_datetime_enabled {
-                Some(format!("{} {}", s.phone.custom_date, s.phone.custom_time).trim().to_string()).filter(|t| !t.is_empty())
-            } else {
-                None
-            };
-            (s.memory_graph.clone(), s.memory.clone(), story)
-        })
-        .map_err(|_| AppError::internal("settings lock poisoned"))?;
-
-    let profile_id = mg_cfg
-        .api_profile_id
-        .clone()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| conv.api_profile_id.clone().filter(|s| !s.trim().is_empty()))
-        .unwrap_or(app_profile);
-    if profile_id.trim().is_empty() {
-        return Err(AppError::validation("기억 추출에 쓸 API를 먼저 고르세요 (대화 설정 또는 설정 > API 키)", None));
-    }
-
-    let preset_id = conv.prompt_preset_id.clone().filter(|s| !s.is_empty()).unwrap_or(app_preset);
-    let preset_prompts = PresetPrompts::load(&state.db, &preset_id).await;
-
-    let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, extract::FEATURE, "기억 그래프 추출", false).owner_ref(&conversation_id);
-    let report = tasks
-        .run_inline(job, |cancel| async move {
-            extract::run_extract(
-                &state.db,
-                &store,
-                &ai,
-                &profile_id,
-                &mg_cfg,
-                &mem_cfg,
-                &conversation_id,
-                include_recent,
-                story_now.as_deref(),
-                &preset_prompts,
-                &cancel,
-            )
-            .await
-        })
-        .await?;
-    crate::service::notify::task_done(&app, "기억 그래프", "기억 추출이 끝남");
-    Ok(report)
 }
 
 /// 요약에 쓸 설정 묶음 (API·기억 그래프 설정·임베딩 설정·이야기 시각·프리셋)

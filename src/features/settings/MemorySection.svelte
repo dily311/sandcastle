@@ -1,9 +1,9 @@
 <script lang="ts">
-	// 통합 메모리 설정: 기억 방식은 하나만 (끔 / 간단 = summary / 고급 = memory_graph + 뜻 검색).
+	// 통합 메모리 설정: 기억 방식은 간단(대화 요약) / 고급(기억 그래프 + 뜻 검색) 중 선택.
 	// 고급일 때만 공용 임베딩 공급자와 그래프·검색 하위 탭을 보인다.
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import type { EmbeddingThresholds, MemoryStatus, SearchHit } from "$ipc/bindings";
+	import type { EmbeddingThresholds, MemoryMode, MemoryStatus, SearchHit } from "$ipc/bindings";
 	import { Button, Input, Segmented, Select, Switch } from "$shared/ui";
 	import Section from "./Section.svelte";
 	import Group from "./Group.svelte";
@@ -20,29 +20,24 @@
 	import { apiOptions, chatApiOptions, current, ensureLoaded, orNull, save } from "./pluginSettingForm.svelte";
 	import { library } from "$features/character/library.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
-	import { plugins } from "$shared/stores/plugins.svelte";
 
 	type SubTab = "graph" | "summary" | "search";
 	let { initialSub }: { initialSub?: string } = $props();
 
-	const hasGraph = $derived(plugins.on("memory_graph"));
-	const hasSummary = $derived(plugins.on("summary"));
+	const cur = $derived(current());
+	const mode = $derived<MemoryMode>(cur?.memory?.mode ?? "simple");
+	const hasGraph = $derived(mode === "advanced");
+	const hasSummary = $derived(mode === "simple");
 	const hasSearch = $derived(hasGraph);
 	const usesEmbedding = $derived(hasGraph);
 
-	type Mode = "off" | "simple" | "advanced";
-	const mode = $derived<Mode>(hasGraph ? "advanced" : hasSummary ? "simple" : "off");
-	const MODES = $derived<{ value: Mode; label: string }[]>([
-		{ value: "off", label: $_("settings.memorySec.modeOff") },
+	const MODES = $derived<{ value: MemoryMode; label: string }[]>([
 		{ value: "simple", label: $_("settings.memorySec.modeSimple") },
 		{ value: "advanced", label: $_("settings.memorySec.modeAdvanced") },
 	]);
-	/** 기억 방식 바꾸기: 켜는 쪽만 켜면 백엔드가 짝을 끈다 */
-	function setMode(m: Mode) {
+	function setMode(m: MemoryMode) {
 		if (m === mode) return;
-		if (m === "simple") void plugins.set("summary", true);
-		else if (m === "advanced") void plugins.set("memory_graph", true);
-		else void plugins.set(hasGraph ? "memory_graph" : "summary", false);
+		void save("memory", { mode: m });
 	}
 
 	const subOptions = $derived<{ value: SubTab; label: string }[]>([
@@ -67,7 +62,6 @@
 		if (hasSearch) void refresh();
 	});
 
-	const cur = $derived(current());
 	const mg = $derived(cur?.memoryGraph ?? null);
 	const effectiveMgProfile = $derived(library.apis.find((a) => a.id === (mg?.apiProfileId || appSetting.value?.selectedApiProfile)));
 

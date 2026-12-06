@@ -404,8 +404,7 @@
 			"statusDesc": "Stored locally in memory.db (excluded from backups and sync).",
 			"modeGroup": "Memory mode",
 			"mode": "Memory mode",
-			"modeDesc": "Only one can be on. Simple: summarizes messages pushed out of the window. Advanced: summarizes and extracts every N messages, drops summarized raw messages, and includes the memory graph and semantic search",
-			"modeOff": "Off",
+			"modeDesc": "Simple: summarizes messages pushed out of the window. Advanced: summarizes and extracts every N messages, drops summarized raw messages, and includes the memory graph and semantic search",
 			"modeSimple": "Simple",
 			"modeAdvanced": "Advanced"
 		},
@@ -1907,13 +1906,9 @@
 				"name": "Message Linter",
 				"desc": "Check AI replies for unclosed tags/quotes, repetition, impersonation, banned words, length, and optional auto-rewrite"
 			},
-			"summary": {
-				"name": "Memory (Simple) · Summary",
-				"desc": "Summarizes older messages pushed out of the prompt window into a running synopsis. Runs automatically and costs tokens. Cannot be on together with Advanced memory"
-			},
-			"memory_graph": {
-				"name": "Memory (Advanced) · Memory Graph",
-				"desc": "Summarizes and extracts every N messages, drops summarized raw messages from the prompt, and recalls facts, relationships and promises as nodes. Includes semantic search. Cannot be on together with Simple memory"
+			"memory": {
+				"name": "Memory",
+				"desc": "Summarize older messages (Simple) or manage facts, relationships, and semantic search via Memory Graph (Advanced). Switch between Simple and Advanced in settings"
 			},
 			"ghostwrite": {
 				"name": "Ghostwrite",

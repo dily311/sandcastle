@@ -379,7 +379,6 @@ export const commands = {
 	summarizeConversationNow: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryInfo_Serialize>("summarize_conversation_now", { conversationId }, options),
 	listMemoryGraphNodes: (conversationId: string, lifecycle: NodeLifecycle | null, promotion: PromotionState | null, frame: MemoryFrame | null, subjectType: MemorySubjectType | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize[]>("list_memory_graph_nodes", { conversationId, lifecycle, promotion, frame, subjectType }, options),
 	listMemoryGraphProposals: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal_Serialize[]>("list_memory_graph_proposals", { conversationId }, options),
-	getMemoryGraphCursor: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<ExtractCursor_Serialize | null>("get_memory_graph_cursor", { conversationId }, options),
 	createMemoryGraphNode: (input: ManualMemoryNodeInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("create_memory_graph_node", { input }, options),
 	editMemoryGraphNode: (request: EditMemoryNodeRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("edit_memory_graph_node", { request }, options),
 	undoMemoryGraphNode: (nodeId: string, expectedRev: number, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("undo_memory_graph_node", { nodeId, expectedRev }, options),
@@ -392,8 +391,6 @@ export const commands = {
 	reactivateMemoryGraphNode: (nodeId: string, expectedRev: number, replaceExisting: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("reactivate_memory_graph_node", { nodeId, expectedRev, replaceExisting }, options),
 	acceptMemoryGraphProposal: (proposalId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("accept_memory_graph_proposal", { proposalId }, options),
 	rejectMemoryGraphProposal: (proposalId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal_Serialize>("reject_memory_graph_proposal", { proposalId }, options),
-	/**  수동 기억 추출 (`run_by = user`, TaskManager 작업 1회) */
-	extractMemoryGraphNow: (conversationId: string, includeRecent: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ExtractReport>("extract_memory_graph_now", { conversationId, includeRecent }, options),
 	/**  고급 기억 요약 상태 (조각 목록·남은 메시지, AI 호출 없음) */
 	getMemorySummaryStatus: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryStatus_Serialize>("get_memory_summary_status", { conversationId }, options),
 	/**  기억 만들기 미리보기: 처리할 메시지·조각 수와 예상 토큰 (AI 호출 없음) */
@@ -724,7 +721,7 @@ export const commands = {
 	 */
 	testNotify: (options?: InvokeOptions) => __TAURI_INVOKE<null>("test_notify", undefined, options),
 	/**  코어 플러그인 목록과 켜짐 상태. 켜고 끄기는 update_feature_setting(id, enabled). */
-	listCorePlugins: (options?: InvokeOptions) => __TAURI_INVOKE<CorePlugin_Serialize[]>("list_core_plugins", undefined, options),
+	listCorePlugins: (options?: InvokeOptions) => __TAURI_INVOKE<CorePlugin[]>("list_core_plugins", undefined, options),
 	getPluginSetting: (options?: InvokeOptions) => __TAURI_INVOKE<PluginSetting_Serialize>("get_plugin_setting", undefined, options),
 	updatePluginSetting: (setting: PluginSetting_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PluginSetting_Serialize>("update_plugin_setting", { setting }, options),
 	/**  글 번역. to를 비우면 설정의 답변 언어. (입력창의 "보내기 전에 번역"은 to에 입력 언어를 넣어 부른다) */
@@ -2146,9 +2143,7 @@ export type Conversation_Serialize = {
 	readMode: boolean,
 };
 
-export type CorePlugin = CorePlugin_Serialize | CorePlugin_Deserialize;
-
-export type CorePlugin_Deserialize = {
+export type CorePlugin = {
 	id: string,
 	name: string,
 	description: string,
@@ -2157,21 +2152,6 @@ export type CorePlugin_Deserialize = {
 	/**  데스크톱에서만 되는 기능 (모바일에서는 켜도 동작하지 않음) */
 	desktopOnly: boolean,
 	enabled: boolean,
-	/**  켜면 꺼지는 짝 (기억 방식: summary ↔ memory_graph) */
-	exclusiveWith?: string | null,
-};
-
-export type CorePlugin_Serialize = {
-	id: string,
-	name: string,
-	description: string,
-	/**  설정에 값이 없을 때 */
-	defaultEnabled: boolean,
-	/**  데스크톱에서만 되는 기능 (모바일에서는 켜도 동작하지 않음) */
-	desktopOnly: boolean,
-	enabled: boolean,
-	/**  켜면 꺼지는 짝 (기억 방식: summary ↔ memory_graph) */
-	exclusiveWith: string | null,
 };
 
 export type CssSnippet = {
@@ -2449,44 +2429,6 @@ export type EmbeddingThresholds = {
 export type ErrorCategory = "ARCHIVE" | "NOT_FOUND" | "VALIDATION" | "DATABASE" | "AI_PROVIDER" | "IO" | "WINDOW" | "GAME" | "INTERNAL";
 
 export type ErrorCode = "INTERNAL_ERROR" | "RESOURCE_NOT_FOUND" | "INVALID_INPUT" | "DATABASE_ERROR" | "DATABASE_LOCKED" | "AI_PROVIDER_ERROR" | "AI_PROVIDER_RATE_LIMIT" | "AI_PROVIDER_AUTH_FAILED" | "AI_PROVIDER_MODEL_NOT_FOUND" | "AI_PROVIDER_TIMEOUT" | "AI_PROVIDER_CONNECTION_FAILED" | "AI_REQUEST_CANCELLED" | "AI_CONTEXT_OVERFLOW" | "AI_FEATURE_UNSUPPORTED" | "AI_STRUCTURED_OUTPUT_INVALID" | "AI_OUTPUT_TRUNCATED" | "TASK_INVALID_TRANSITION" | "TASK_EXECUTOR_MISSING" | "TASK_CANCELLED" | "TASK_INTERRUPTED" | "BUDGET_EXCEEDED" | "GAME_INVALID_STATE" | "GAME_SCENE_NOT_FOUND" | "GAME_EVENT_FAILED" | "GAME_DATA_INVALID" | "GAME_NOT_OPENED" | "GAME_NO_SESSION" | "GAME_SESSION_CHANGED" | "GAME_ACTION_BLOCKED" | "ARCHIVE_INVALID" | "ARCHIVE_CORRUPTED" | "ARCHIVE_UNSAFE_PATH" | "IO_ERROR" | "WINDOW_ERROR";
-
-export type ExtractCursor = ExtractCursor_Serialize | ExtractCursor_Deserialize;
-
-export type ExtractCursor_Deserialize = {
-	scope: MemoryGraphScope,
-	ownerKey: string,
-	timelineEpoch: number,
-	lastExtractedSeq: number,
-	lastExtractedId?: string | null,
-	lastExtractedAt: number,
-	updatedAt: number,
-};
-
-export type ExtractCursor_Serialize = {
-	scope: MemoryGraphScope,
-	ownerKey: string,
-	timelineEpoch: number,
-	lastExtractedSeq: number,
-	lastExtractedId: string | null,
-	lastExtractedAt: number,
-	updatedAt: number,
-};
-
-export type ExtractReport = {
-	processedMessages: number,
-	created: number,
-	updated: number,
-	proposed: number,
-	reinforced: number,
-	skipped: number,
-	rejectedHallucinatedTargets: number,
-	rejectedInvalidItems: number,
-	blockedByTombstone: number,
-	promotedCandidates: number,
-	confirmedMemories: string[],
-	cursorSeq: number,
-	status: string,
-};
 
 export type FeatureSetting = {
 	feature: { [key in string]: boolean },
@@ -4185,6 +4127,13 @@ export type MemoryGraphSetting_Serialize = {
 	recallQuotes: RecallQuoteMode,
 };
 
+/**  메모리 플러그인 동작 방식: 간단(대화 요약) / 고급(기억 그래프 + 조각 요약 + 뜻 검색) */
+export type MemoryMode = 
+/**  간단: 프롬프트 창 밖으로 밀린 대화를 줄거리로 요약 */
+"simple" | 
+/**  고급: N개마다 조각 요약·추출, 구조화 기억 그래프, 임베딩 뜻 검색 */
+"advanced";
+
 export type MemoryNode = MemoryNode_Serialize | MemoryNode_Deserialize;
 
 export type MemoryNodeRevision = MemoryNodeRevision_Serialize | MemoryNodeRevision_Deserialize;
@@ -4367,11 +4316,13 @@ export type MemoryScope_Serialize = {
 	conversationId: string | null,
 };
 
-/**  메모리 임베딩 검색 설정. API 프로필·모델은 기기마다 다르므로 통째로 기기 전용 */
+/**  메모리 플러그인 공통·임베딩 검색 설정. API 프로필·모델·방식은 기기마다 다르므로 통째로 기기 전용 */
 export type MemorySetting = MemorySetting_Serialize | MemorySetting_Deserialize;
 
-/**  메모리 임베딩 검색 설정. API 프로필·모델은 기기마다 다르므로 통째로 기기 전용 */
+/**  메모리 플러그인 공통·임베딩 검색 설정. API 프로필·모델·방식은 기기마다 다르므로 통째로 기기 전용 */
 export type MemorySetting_Deserialize = {
+	/**  기억 방식: 간단(대화 요약) / 고급(기억 그래프 + 조각 요약 + 뜻 검색) */
+	mode?: MemoryMode,
 	/**  임베딩에 쓸 API 프로필 (비우면 색인·검색을 할 수 없음 — 앱이 고른 채팅 API를 몰래 쓰지 않는다) */
 	apiProfileId?: string | null,
 	/**  임베딩 모델 이름 (사용자가 입력. 앱은 모델·가격을 내장하지 않음) */
@@ -4393,8 +4344,10 @@ export type MemorySetting_Deserialize = {
 	recallScope?: string,
 };
 
-/**  메모리 임베딩 검색 설정. API 프로필·모델은 기기마다 다르므로 통째로 기기 전용 */
+/**  메모리 플러그인 공통·임베딩 검색 설정. API 프로필·모델·방식은 기기마다 다르므로 통째로 기기 전용 */
 export type MemorySetting_Serialize = {
+	/**  기억 방식: 간단(대화 요약) / 고급(기억 그래프 + 조각 요약 + 뜻 검색) */
+	mode: MemoryMode,
 	/**  임베딩에 쓸 API 프로필 (비우면 색인·검색을 할 수 없음 — 앱이 고른 채팅 API를 몰래 쓰지 않는다) */
 	apiProfileId: string | null,
 	/**  임베딩 모델 이름 (사용자가 입력. 앱은 모델·가격을 내장하지 않음) */
@@ -6728,10 +6681,10 @@ export type SummaryRunReport = {
 	cancelled: boolean,
 };
 
-/**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `summary`(기본 꺼짐, 켜는 것이 동의) */
+/**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `memory` + 방식 `Simple` */
 export type SummarySetting = SummarySetting_Serialize | SummarySetting_Deserialize;
 
-/**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `summary`(기본 꺼짐, 켜는 것이 동의) */
+/**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `memory` + 방식 `Simple` */
 export type SummarySetting_Deserialize = {
 	/**  요약에 쓸 API 프로필 (비우면 그 대화가 쓰는 API) */
 	apiProfileId?: string | null,
@@ -6739,7 +6692,7 @@ export type SummarySetting_Deserialize = {
 	model?: string,
 };
 
-/**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `summary`(기본 꺼짐, 켜는 것이 동의) */
+/**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `memory` + 방식 `Simple` */
 export type SummarySetting_Serialize = {
 	/**  요약에 쓸 API 프로필 (비우면 그 대화가 쓰는 API) */
 	apiProfileId: string | null,
