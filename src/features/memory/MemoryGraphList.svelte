@@ -5,8 +5,8 @@
 	// - 이중 시간축(사실 유효 시간 validFromStory/validUntilStory vs 시스템 기록 시간 createdAt/updatedAt) 구분 표시·편집
 	// - 변경 이력(memory_node_revisions) 조회 및 과거 리비전 복원, 대체된(superseded) 노드 재활성화
 	// - ContextMeter 회상 히트 클릭 시 해당 노드로 스크롤·강조 점프
-	import { ArrowUpRight, Check, History, Lock, LockOpen, Network, Pencil, Pin, ListFilter, Plus, RotateCcw, Search, Trash2, X } from "@lucide/svelte";
-	import MemoryCanvas from "./MemoryCanvas.svelte";
+	import { ArrowUpRight, Check, Columns3, History, Lock, LockOpen, Pencil, Pin, ListFilter, Plus, RotateCcw, Search, Trash2, X } from "@lucide/svelte";
+	import MemoryBoard from "./MemoryBoard.svelte";
 	import type {
 		MemoryFrame,
 		MemoryNode,
@@ -48,7 +48,7 @@
 	let proposals = $state<MemoryProposal[]>([]);
 	let loading = $state(false);
 	let filtersOpen = $state(false);
-	let canvasOpen = $state(false);
+	let boardOpen = $state(false);
 	let highlightedId = $state<string | null>(null);
 
 	// 필터 상태
@@ -457,7 +457,7 @@
 			<IconButton size="sm" label={$_("extraTools.mgSearchBtn")} onclick={onsearch}><Search size={16} /></IconButton>
 		{/if}
 		<IconButton size="sm" label={$_("extraTools.mgFilterBtn")} active={filtersOpen || filtered} onclick={() => (filtersOpen = !filtersOpen)}><ListFilter size={16} /></IconButton>
-		<IconButton size="sm" label={$_("extraTools.mgCanvasBtn")} onclick={() => (canvasOpen = true)}><Network size={16} /></IconButton>
+		<IconButton size="sm" label={$_("extraTools.mgBoardBtn")} onclick={() => (boardOpen = true)}><Columns3 size={16} /></IconButton>
 		<IconButton size="sm" label={$_("extraTools.mgAddBtn")} active={adding} onclick={() => (adding = !adding)}><Plus size={16} /></IconButton>
 	</div>
 
@@ -729,13 +729,13 @@
 	{/if}
 </section>
 
-{#if canvasOpen}
-	<MemoryCanvas
+{#if boardOpen}
+	<MemoryBoard
 		conversationId={conv.id}
 		{proposals}
 		onchanged={reloadAfterChange}
 		{onopen}
-		onclose={() => (canvasOpen = false)}
+		onclose={() => (boardOpen = false)}
 	/>
 {/if}
 

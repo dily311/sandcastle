@@ -581,6 +581,8 @@
 		author_note: $_("chatExtra.sources.author_note"),
 		inject: "/inject",
 		recall: $_("chatExtra.sources.recall"),
+		summary: $_("chatExtra.sources.summary"),
+		memory_graph: $_("chatExtra.sources.memory_graph"),
 		regen_extra: $_("chatExtra.sources.regen_extra"),
 		plugin: $_("chatExtra.sources.plugin"),
 		ghost: $_("chatExtra.sources.ghost"),

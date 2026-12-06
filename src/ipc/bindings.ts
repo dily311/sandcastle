@@ -412,14 +412,6 @@ export const commands = {
 	 *  임베딩 공급자가 설정되어 있으면 즉시 `TaskManager` 작업 안에서 배치 색인까지 완료한다 (5-P-4, 5-P-7).
 	 */
 	rebuildMemoryGraphIndex: (options?: InvokeOptions) => __TAURI_INVOKE<number>("rebuild_memory_graph_index", undefined, options),
-	/**  특정 대화에 속한 기억 노드들의 엣지 목록 조회 (5-P-5 캔버스) */
-	listMemoryGraphEdges: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryEdge[]>("list_memory_graph_edges", { conversationId }, options),
-	/**  두 기억 노드를 사용자 엣지(`user_linked` 등)로 연결 (5-P-5 캔버스) */
-	upsertMemoryGraphEdge: (fromId: string, toId: string, kind: EdgeKind, weight: number | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryEdge>("upsert_memory_graph_edge", { fromId, toId, kind, weight }, options),
-	/**  기억 엣지 삭제 (5-P-5 캔버스) */
-	deleteMemoryGraphEdge: (edgeId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("delete_memory_graph_edge", { edgeId }, options),
-	/**  캔버스 노드 월드 좌표 저장 (`rev`·정적 캐시 불변, 5-P-5) */
-	updateMemoryGraphPosition: (nodeId: string, canvasX: number | null, canvasY: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_memory_graph_position", { nodeId, canvasX, canvasY }, options),
 	/**  초안(없을 수 있음)으로 사용자의 다음 대사를 쓴다. 쓰는 동안 글 조각을 `on_event`로 흘려보내고, 끝나면 정리한 글을 돌려준다. */
 	ghostwrite: (conversationId: string, brief: string | null, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<string>("ghostwrite", { conversationId, brief, onEvent }, options),
 	/**  진행 중인 대필 멈추기 (받은 데까지는 화면이 이미 입력칸에 가지고 있다). 멈출 게 있었으면 true */
@@ -2358,8 +2350,6 @@ export type DriveStatus_Serialize = {
 	email: string | null,
 };
 
-export type EdgeKind = "related" | "cause" | "contradicts" | "updates" | "user_linked";
-
 export type EditMemoryNodeRequest = EditMemoryNodeRequest_Serialize | EditMemoryNodeRequest_Deserialize;
 
 export type EditMemoryNodeRequest_Deserialize = {
@@ -4047,17 +4037,6 @@ export type MascotPeerChatTurn = {
 	mascotId: string,
 	name: string,
 	text: string,
-};
-
-export type MemoryEdge = {
-	id: string,
-	fromId: string,
-	toId: string,
-	kind: EdgeKind,
-	weight: number | null,
-	origin: NodeOrigin,
-	createdAt: number,
-	updatedAt: number,
 };
 
 export type MemoryFrame = "story" | "real";

@@ -1,48 +1,35 @@
 <script lang="ts">
+	// 기억 보드(칸반) 카드: 열 사이로 끌어 옮기거나(데스크톱) '옮기기' 목록으로 옮긴다(터치). ←/→ 키로 옆 열
 	import { _ } from "svelte-i18n";
-	import { ArrowUpRight, Check, Link2, Lock, LockOpen, Pencil, Pin, Trash2, X } from "@lucide/svelte";
+	import { ArrowUpRight, Check, Lock, LockOpen, Pencil, Pin, Trash2, X } from "@lucide/svelte";
 	import type { MemoryNode, MemorySubjectType, MemoryType, PromotionState } from "$ipc/bindings";
 	import { Badge, Button, IconButton, Input, Select, Textarea } from "$shared/ui";
-	import { CARD_HEIGHT, CARD_WIDTH } from "./canvasLayout";
+	import { adjacentColumn, BOARD_COLUMNS, isPromotionTransitionAllowed } from "./boardLayout";
 
 	let {
 		node,
 		conversationId,
-		x,
-		y,
-		selected = false,
-		connectingFrom = false,
-		connectTargetHighlight = false,
-		onselect,
+		promoLabel,
 		ondragstart,
-		onstartconnect,
-		oncompleteconnect,
+		ondragend,
 		onsaveedit,
 		ontogglepin,
 		ontogglelock,
 		onpromote,
 		ondelete,
 		onopen,
-		onnudge,
 	}: {
 		node: MemoryNode;
 		conversationId?: string;
-		x: number;
-		y: number;
-		selected?: boolean;
-		connectingFrom?: boolean;
-		connectTargetHighlight?: boolean;
-		onselect: () => void;
-		ondragstart: (e: PointerEvent) => void;
-		onstartconnect: () => void;
-		oncompleteconnect: () => void;
+		promoLabel: (state: PromotionState) => string;
+		ondragstart: (e: DragEvent) => void;
+		ondragend: () => void;
 		onsaveedit: (content: string, keywords: string[], subjectType: MemorySubjectType) => Promise<void>;
 		ontogglepin: () => void;
 		ontogglelock: () => void;
 		onpromote: (target: PromotionState) => void;
 		ondelete: () => void;
 		onopen: (conversationId: string, messageId: string) => void;
-		onnudge: (dx: number, dy: number) => void;
 	} = $props();
 
 	let editing = $state(false);
@@ -103,6 +90,10 @@
 		{ value: "unknown", label: $_("extraTools.mgSubjectUnknown") },
 	]);
 
+	const moveOptions = $derived(
+		BOARD_COLUMNS.map((st) => ({ value: st, label: promoLabel(st), disabled: !isPromotionTransitionAllowed(node.promotion, st) })),
+	);
+
 	const originBadge = $derived.by(() => {
 		if (node.originScope === "phone.sns") return $_("extraTools.mgOriginSns");
 		if (conversationId && node.conversationId && node.conversationId !== conversationId) {
@@ -128,20 +119,11 @@
 
 	function handleKeydown(e: KeyboardEvent) {
 		if (editing) return;
-		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLButtonElement) return;
-		const step = e.shiftKey ? 48 : 16;
-		if (e.key === "ArrowLeft") {
+		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLButtonElement) return;
+		if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+			const to = adjacentColumn(node.promotion, e.key === "ArrowLeft" ? -1 : 1);
 			e.preventDefault();
-			onnudge(-step, 0);
-		} else if (e.key === "ArrowRight") {
-			e.preventDefault();
-			onnudge(step, 0);
-		} else if (e.key === "ArrowUp") {
-			e.preventDefault();
-			onnudge(0, -step);
-		} else if (e.key === "ArrowDown") {
-			e.preventDefault();
-			onnudge(0, step);
+			if (to) onpromote(to);
 		} else if (e.key === "Enter") {
 			e.preventDefault();
 			beginEdit();
@@ -161,42 +143,22 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <article
 	class="mg-card"
-	class:selected
 	class:pinned={node.pinned}
 	class:shared={node.promotion === "shared"}
 	class:candidate={node.promotion === "candidate"}
 	class:demoted={node.promotion === "demoted"}
 	class:superseded={node.lifecycle === "superseded"}
-	class:connecting={connectingFrom}
-	class:connect-target={connectTargetHighlight}
-	style:left="{x}px"
-	style:top="{y}px"
-	style:width="{CARD_WIDTH}px"
-	style:min-height="{CARD_HEIGHT}px"
 	aria-label={node.content.slice(0, 60)}
 	tabindex="0"
-	onfocus={onselect}
-	onkeydown={handleKeydown}
-	onclick={(e) => {
-		e.stopPropagation();
-		if (connectTargetHighlight) {
-			oncompleteconnect();
-		} else {
-			onselect();
-		}
+	draggable={!editing}
+	ondragstart={(e) => {
+		if (editing) return;
+		ondragstart(e);
 	}}
+	ondragend={ondragend}
+	onkeydown={handleKeydown}
 >
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div
-		class="card-head"
-		onpointerdown={(e) => {
-			if (editing) return;
-			if ((e.target as HTMLElement).closest("button")) return;
-			e.stopPropagation();
-			onselect();
-			ondragstart(e);
-		}}
-	>
+	<div class="card-head">
 		<div class="badges">
 			<Badge>{node.frame === "real" ? $_("extraTools.mgFrameReal") : $_("extraTools.mgFrameStory")}</Badge>
 			<Badge>{typeLabel}</Badge>
@@ -205,17 +167,6 @@
 			{#if node.sourceStale}<Badge tone="warning">{$_("extraTools.mgStaleBadge")}</Badge>{/if}
 		</div>
 		<div class="tools">
-			<IconButton
-				size="sm"
-				label={$_("extraTools.mgCanvasConnectAria")}
-				onclick={(e) => {
-					e.stopPropagation();
-					if (connectTargetHighlight) oncompleteconnect();
-					else onstartconnect();
-				}}
-			>
-				<Link2 />
-			</IconButton>
 			<IconButton size="sm" label={node.pinned ? $_("extraTools.mgUnpinAria") : $_("extraTools.mgPinAria")} onclick={() => ontogglepin()}>
 				<Pin />
 			</IconButton>
@@ -232,8 +183,7 @@
 	</div>
 
 	{#if editing}
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div class="edit-box" onpointerdown={(e) => e.stopPropagation()}>
+		<div class="edit-box">
 			<Select
 				value={draftSubjectType}
 				options={subjectOptions}
@@ -264,30 +214,29 @@
 				<button
 					type="button"
 					class="src-jump"
-					onclick={(e) => {
-						e.stopPropagation();
-						onopen(firstMsgSource.conversationId, firstMsgSource.id);
-					}}
+					onclick={() => onopen(firstMsgSource.conversationId, firstMsgSource.id)}
 				>
 					#{firstMsgSource.seq} <ArrowUpRight size={11} />
 				</button>
 			{:else}
 				<span class="meta-dim">{$_("extraTools.mgRevLabel", { values: { rev: node.rev } })}</span>
 			{/if}
-			<div class="promo-quick">
-				{#if node.promotion !== "shared"}
-					<button type="button" class="mini-pill" onclick={() => onpromote("shared")}>{$_("extraTools.mgPromoteShared")}</button>
-				{:else}
-					<button type="button" class="mini-pill" onclick={() => onpromote("local")}>{$_("extraTools.mgPromoLocal")}</button>
-				{/if}
-			</div>
+			<Select
+				class="move"
+				value={node.promotion}
+				options={moveOptions}
+				aria-label={$_("extraTools.mgBoardMoveAria")}
+				onchange={(e) => {
+					const to = e.currentTarget.value as PromotionState;
+					if (to !== node.promotion) onpromote(to);
+				}}
+			/>
 		</div>
 	{/if}
 </article>
 
 <style>
 	.mg-card {
-		position: absolute;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-1);
@@ -297,11 +246,10 @@
 		background: var(--surface);
 		color: var(--text);
 		box-shadow: var(--shadow-sm);
-		user-select: text;
+		cursor: grab;
 		transition: border-color var(--duration-fast) var(--ease), box-shadow var(--duration-fast) var(--ease);
 	}
-	.mg-card:focus-visible,
-	.mg-card.selected {
+	.mg-card:focus-visible {
 		outline: none;
 		border-color: var(--focus-ring);
 		box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 30%, transparent), var(--shadow-md);
@@ -320,24 +268,11 @@
 	.mg-card.superseded {
 		opacity: 0.72;
 	}
-	.mg-card.connecting {
-		border-color: var(--accent);
-		box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 45%, transparent);
-	}
-	.mg-card.connect-target {
-		cursor: crosshair;
-		border-color: var(--success);
-	}
 	.card-head {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-1);
-		cursor: grab;
-		user-select: none;
-	}
-	.card-head:active {
-		cursor: grabbing;
 	}
 	.badges {
 		display: flex;
@@ -404,18 +339,9 @@
 		color: var(--text-faint);
 		font-size: var(--text-xs);
 	}
-	.mini-pill {
-		padding: 2px var(--space-2);
-		border-radius: var(--radius-full);
-		border: 1px solid var(--border);
-		background: transparent;
-		color: var(--text-muted);
-		font-size: var(--text-xs);
-		cursor: pointer;
-	}
-	.mini-pill:hover {
-		border-color: var(--accent);
-		color: var(--accent-text);
+	.card-foot :global(.move) {
+		width: auto;
+		max-width: 9rem;
 	}
 	.edit-box {
 		display: flex;

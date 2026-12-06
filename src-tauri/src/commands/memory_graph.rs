@@ -491,37 +491,3 @@ pub async fn rebuild_memory_graph_index(
     }
     Ok(queued)
 }
-
-/// 특정 대화에 속한 기억 노드들의 엣지 목록 조회 (5-P-5 캔버스)
-#[tauri::command]
-#[specta::specta]
-pub async fn list_memory_graph_edges(state: State<'_, AppState>, conversation_id: String) -> Result<Vec<crate::service::memory_graph::MemoryEdge>> {
-    repo::list_edges_for_conversation(&state.db, &conversation_id).await
-}
-
-/// 두 기억 노드를 사용자 엣지(`user_linked` 등)로 연결 (5-P-5 캔버스)
-#[tauri::command]
-#[specta::specta]
-pub async fn upsert_memory_graph_edge(
-    state: State<'_, AppState>,
-    from_id: String,
-    to_id: String,
-    kind: crate::service::memory_graph::EdgeKind,
-    weight: f64,
-) -> Result<crate::service::memory_graph::MemoryEdge> {
-    repo::upsert_edge(&state.db, &from_id, &to_id, kind, weight, NodeOrigin::User).await
-}
-
-/// 기억 엣지 삭제 (5-P-5 캔버스)
-#[tauri::command]
-#[specta::specta]
-pub async fn delete_memory_graph_edge(state: State<'_, AppState>, edge_id: String) -> Result<bool> {
-    repo::delete_edge(&state.db, &edge_id).await
-}
-
-/// 캔버스 노드 월드 좌표 저장 (`rev`·정적 캐시 불변, 5-P-5)
-#[tauri::command]
-#[specta::specta]
-pub async fn update_memory_graph_position(state: State<'_, AppState>, node_id: String, canvas_x: f64, canvas_y: f64) -> Result<()> {
-    repo::update_canvas_position(&state.db, &node_id, canvas_x, canvas_y).await
-}

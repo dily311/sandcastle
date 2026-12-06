@@ -55,6 +55,9 @@ const db = {
 	feature: { feature: { "chat.images": true, widget: true, "widget.music": true } } as FeatureSetting,
 };
 
+/** 기억 그래프 노드 (만들기·승격·고정·지우기가 목록에 보이게) */
+const mgNodes: Record<string, unknown>[] = [];
+
 const base: Record<string, Handler> = {
 	// 실제로는 htmlview:// 프로토콜. 브라우저 개발 모드는 blob 주소로 같은 문서를 흉내 낸다
 	register_html_view: ({ html, theme }) => {
@@ -238,7 +241,7 @@ const base: Record<string, Handler> = {
 			npcGuideRule: d("The [Story guide] below is for reference only. Do not mention it to the player."),
 		};
 	},
-	list_memory_graph_nodes: () => [],
+	list_memory_graph_nodes: () => mgNodes,
 	list_memory_graph_proposals: () => [],
 	get_memory_summary_status: ({ conversationId }) => {
 		const chunk = (i: number, stale = false) => ({
@@ -265,7 +268,7 @@ const base: Record<string, Handler> = {
 	create_memory_graph_node: (a) => {
 		const inp = (a.input ?? {}) as Record<string, unknown>;
 		const now = Date.now();
-		return {
+		const node: Record<string, unknown> = {
 			id: `mg-${now}`,
 			characterId: "mock-char",
 			personaId: "mock-persona",
@@ -307,13 +310,28 @@ const base: Record<string, Handler> = {
 			canvasY: null,
 			originNodeId: null,
 		};
+		mgNodes.unshift(node);
+		return node;
 	},
 	edit_memory_graph_node: () => null,
 	undo_memory_graph_node: () => null,
-	set_memory_graph_flags: () => null,
-	set_memory_graph_promotion: () => null,
+	set_memory_graph_flags: ({ nodeId, pinned, locked }) => {
+		const n = mgNodes.find((x) => x.id === nodeId);
+		if (n && pinned != null) n.pinned = pinned;
+		if (n && locked != null) n.locked = locked;
+		return n ?? null;
+	},
+	set_memory_graph_promotion: ({ nodeId, promotion }) => {
+		const n = mgNodes.find((x) => x.id === nodeId);
+		if (n) Object.assign(n, { promotion, updatedAt: Date.now() });
+		return n ?? null;
+	},
 	clear_memory_graph_stale: () => null,
-	tombstone_memory_graph_node: () => null,
+	tombstone_memory_graph_node: ({ nodeId }) => {
+		const n = mgNodes.find((x) => x.id === nodeId);
+		if (n) n.lifecycle = "tombstoned";
+		return null;
+	},
 	restore_memory_graph_node: () => null,
 	reactivate_memory_graph_node: () => null,
 	accept_memory_graph_proposal: () => null,
@@ -321,10 +339,6 @@ const base: Record<string, Handler> = {
 	list_memory_graph_revisions: () => [],
 	revert_memory_graph_node: () => null,
 	rebuild_memory_graph_index: () => 0,
-	list_memory_graph_edges: () => [],
-	upsert_memory_graph_edge: () => null,
-	delete_memory_graph_edge: () => true,
-	update_memory_graph_position: () => null,
 	extract_sns_memory_graph: () => ({ scannedPosts: 0, blockedAiOnlyPosts: 0, filteredTrivial: 0, created: 0, skippedTombstoned: 0, cursorTs: 0 }),
 	sync_game_memory_graph: () => ({ scannedEvents: 0, created: 0, updated: 0, reinforced: 0, proposed: 0, skippedUserDelete: 0, cursorSeq: 0 }),
 	get_local_embedding_status: () => ({ ready: false, modelKey: "", reason: "Local runtime not installed" }),

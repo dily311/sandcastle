@@ -1688,42 +1688,6 @@ async fn multi_source_tombstone_and_cross_db_outbox_retry_and_full_rebuild() {
 }
 
 #[tokio::test]
-async fn canvas_position_update_keeps_rev_and_static_cache_invariant() {
-    use super::static_block;
-
-    static_block::clear_cache_for_test();
-    let db = setup_db().await;
-    sqlx::query("UPDATE conversations SET persona_id = 'p1' WHERE id = 'conv1'")
-        .execute(&db)
-        .await
-        .unwrap();
-
-    let mut input = chat_input("conv1", "캔버스 배치 테스트 노드");
-    input.pinned = true;
-    let n1 = repo::create_node(&db, input).await.unwrap();
-    let n2 = repo::create_node(&db, chat_input("conv1", "연결 대상 노드")).await.unwrap();
-    let snap_before = static_block::get_or_build_static_snapshot(&db, "conv1").await.unwrap();
-
-    repo::update_canvas_position(&db, &n1.id, 120.5, -45.25).await.unwrap();
-    let n1_after = repo::get_node(&db, &n1.id).await.unwrap().unwrap();
-    assert_eq!(n1_after.canvas_x, Some(120.5));
-    assert_eq!(n1_after.canvas_y, Some(-45.25));
-    assert_eq!(n1_after.rev, 0, "캔버스 좌표 이동은 rev를 올리지 않아야 함");
-    assert_eq!(repo::list_revisions(&db, &n1.id).await.unwrap().len(), 1);
-    let snap_after = static_block::get_or_build_static_snapshot(&db, "conv1").await.unwrap();
-    assert_eq!(snap_before.hash, snap_after.hash, "캔버스 좌표 이동은 정적 캐시를 깨지 않아야 함");
-
-    let edge = repo::upsert_edge(&db, &n1.id, &n2.id, EdgeKind::UserLinked, 1.0, NodeOrigin::User)
-        .await
-        .unwrap();
-    let edges = repo::list_edges_for_conversation(&db, "conv1").await.unwrap();
-    assert_eq!(edges.len(), 1);
-    assert_eq!(edges[0].id, edge.id);
-    assert!(repo::delete_edge(&db, &edge.id).await.unwrap());
-    assert!(repo::list_edges_for_conversation(&db, "conv1").await.unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn sns_blocks_ai_self_reinforcement_filters_trivial_and_caps_batch_local() {
     use super::extract_sns;
 

@@ -28,6 +28,7 @@
 		author_note: $_("chatExtra.sources.author_note"),
 		memory: $_("chatExtra.sources.memory"),
 		summary: $_("chatExtra.sources.summary"),
+		memory_graph: $_("chatExtra.sources.memory_graph"),
 		recall: $_("chatExtra.sources.recall"),
 		inject: $_("chatExtra.sources.inject"),
 		plugin: $_("chatExtra.sources.plugin"),
