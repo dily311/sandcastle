@@ -8,14 +8,12 @@ Stack: Tauri 2 + Svelte 5 + Vite + TypeScript + Pure CSS + PixiJS 8 + Rust/reqwe
 - Rust owns provider HTTP calls so API keys do not live in the Svelte/WebView networking layer.
 - Chat mode is the primary product.
 - Game mode is a separate runtime that can consume the same conversation/state layer.
-- **View more details**: [Tech spec](./docs/Tech%20Spec.md)
 
 ## 현재 상태
 - 저장소: SQLite(sqlx) + 파일 기반 마이그레이션 (`src-tauri/src/db/migrations`)
 - API 키: OS 보안 저장소(keyring). 프로바이더 HTTP 호출은 Rust 어댑터(OpenAI 호환, Claude, Gemini, Vertex AI, NovelAI)
 - 채팅 생성은 작업(Task)으로 실행되어 대화를 오가도 이어지고, 앱을 다시 켜면 중단된 생성을 복구할 수 있다
 - 게임 모드: 이벤트 구동 엔진, .tgame 패키지 가져오기/내보내기, 책갈피 분기
-- 남은 일과 보류한 결정은 `docs/`의 ADR 참고
 
 ## 실행
 ```bash
