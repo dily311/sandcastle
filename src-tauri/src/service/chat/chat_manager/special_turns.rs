@@ -65,7 +65,7 @@ impl ChatManager {
         crate::service::chat::notes::apply(&mut context, conv.meta.as_ref());
         if crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SUMMARY) {
             if let Some((block, _)) = crate::service::summary::block_for(db, conversation_id).await {
-                context.system_rules.push(block);
+                context.memory_blocks.push(("summary".into(), block));
             }
         }
         // 고급 기억: 보내기와 같은 원문 제외·줄거리 블록

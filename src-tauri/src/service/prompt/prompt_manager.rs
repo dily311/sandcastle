@@ -9,7 +9,7 @@
 //!    - 마커 블록(identifier)은 컨텍스트 값으로 채운다: charDescription, personaDescription,
 //!      dialogueExamples, worldInfo(Before/After), chatHistory
 //!    - 그 외 블록은 content를 매크로 치환해 그대로 넣는다
-//! 3. chatHistory 위치에 대화 기록 + 이번 사용자 메시지, 그 사이에 in_chat 블록을 depth만큼 앞에 끼움
+//! 3. chatHistory 위치에 기억 블록(`memory_blocks`: 요약·정적 기억·줄거리) → 대화 기록 + 이번 사용자 메시지, 그 사이에 in_chat 블록을 depth만큼 앞에 끼움
 //!
 //! ## 토큰 예산
 //! `context_limit - max_tokens(응답 몫)`을 넘지 않도록
@@ -170,6 +170,14 @@ impl PromptManager {
             dialogue_examples: ctx.example_dialogue.as_deref().map(|s| macros.apply(s)),
         };
         let user_message = request.user_message.trim().to_string();
+        // 기억 블록: 대화 기록 바로 앞 (앞부분 프롬프트 캐시를 깨지 않게 — 줄거리·요약은 자주 바뀜)
+        let memory_blocks: Vec<Line> = ctx
+            .memory_blocks
+            .iter()
+            .map(|(kind, text)| (kind, macros.apply(text.trim())))
+            .filter(|(_, t)| !t.is_empty())
+            .map(|(kind, t)| (PromptRole::System, t, vec![], Some(PromptSource::of(kind))))
+            .collect();
 
         // ---- 예산 (프리셋에 컨텍스트 크기가 있으면 그 값이 우선)
         let context_limit = preset.and_then(|p| context_limit_from(&p.preset)).unwrap_or(request.context_limit);
@@ -179,7 +187,7 @@ impl PromptManager {
             (context_limit as usize).saturating_sub(options.max_tokens.unwrap_or(0) as usize)
         };
 
-        let mut fixed = token_if(&rules) + token_if(&user_message);
+        let mut fixed = token_if(&rules) + token_if(&user_message) + memory_blocks.iter().map(|l| token_if(&l.1)).sum::<usize>();
         for slot in &layout {
             fixed += match slot {
                 Slot::Text { content, .. } => token_if(content),
@@ -299,6 +307,7 @@ impl PromptManager {
                     section: Section::ChatHistory, ..
                 } => {
                     if !history_placed {
+                        out.extend(memory_blocks.iter().cloned());
                         out.extend(interleave_in_chat(std::mem::take(&mut history), &in_chat));
                         history_placed = true;
                     }

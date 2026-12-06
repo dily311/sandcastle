@@ -244,6 +244,9 @@ pub struct ChatContext {
     /// 이 대화의 폰 시각 "YYYY-MM-DD HH:MM" ({{phone_date}}·{{phone_time}}·{{phone_datetime}}). 없으면 앱 전체 폰 시각
     /// (연결된 짝의 이야기 시각 변수 `datetime` — 5-H-4, ADR-034 ⓑ)
     pub phone_clock: Option<String>,
+    /// 기억 블록 (간단 요약 · 정적 기억 · 줄거리): (출처 종류, 글). 앞부분 캐시가 깨지지 않게 맨 앞 규칙이 아니라
+    /// 대화 기록 바로 앞에 따로 된 시스템 메시지로 들어간다. 바뀌기 드문 것부터 넣는다
+    pub memory_blocks: Vec<(String, String)>,
 }
 
 /// `{{phone_link}}` 글과 출처 ("phone" = 폰 대화에서, "chat" = 일반 대화에서)

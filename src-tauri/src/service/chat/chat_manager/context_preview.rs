@@ -59,12 +59,12 @@ pub(super) async fn enrich_context(
         super::super::vars::apply_triggers(context, var_defs, base_vars);
     }
 
-    // 대화 요약 (3-D, ADR-016): 켜져 있으면 시스템 규칙 끝에 (history에 넣으면 토큰 한도에서 가장 먼저 잘림)
+    // 대화 요약 (3-D, ADR-016): 켜져 있으면 대화 기록 바로 앞에 (history에 넣으면 토큰 한도에서 가장 먼저 잘리고, 맨 앞 규칙에 넣으면 캐시가 깨짐)
     let summary_on = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::SUMMARY));
     let summary_use = if summary_on {
         match crate::service::summary::block_for(db, &conv.id).await {
             Some((block, used)) => {
-                context.system_rules.push(block);
+                context.memory_blocks.push(("summary".into(), block));
                 Some(used)
             }
             None => None,
@@ -78,7 +78,8 @@ pub(super) async fn enrich_context(
         match crate::service::memory_graph::static_block::get_or_build_static_snapshot_with_preset(db, &conv.id, preset_prompts).await {
             Ok(snap) => {
                 if let Some(block) = snap.block {
-                    context.system_rules.push(block);
+                    // 정적 기억은 줄거리보다 덜 바뀌므로 먼저 (줄거리 블록은 push_memory_summary가 뒤에 붙임)
+                    context.memory_blocks.insert(0, ("memory_graph".into(), block));
                 }
                 (snap.hash, snap.included_ids)
             }
@@ -724,10 +725,10 @@ pub(super) async fn apply_memory_summary(
     crate::service::memory_graph::summarize::apply_to_context(db, &conv.id, keep_k, preset_prompts, context).await
 }
 
-/// 줄거리 블록을 `system_rules` 끝(정적 기억 블록 뒤)에 넣는다
+/// 줄거리 블록을 기억 블록 끝(정적 기억 블록 뒤, 대화 기록 바로 앞)에 넣는다
 pub(super) fn push_memory_summary(applied: &mut Option<crate::service::memory_graph::summarize::SummaryApplied>, context: &mut ChatContext) {
     if let Some(block) = applied.as_mut().and_then(|a| a.block.take()) {
-        context.system_rules.push(block);
+        context.memory_blocks.push(("summary".into(), block));
     }
 }
 

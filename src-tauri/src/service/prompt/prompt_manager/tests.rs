@@ -21,6 +21,7 @@ fn ctx() -> ChatContext {
         world_info: vec![],
         history: vec![],
         extra_data: Value::Null,
+        memory_blocks: vec![],
     }
 }
 
@@ -117,6 +118,25 @@ fn default_layout_puts_rules_first_and_user_last() {
     assert_eq!(s[4], (PromptRole::Assistant, "greetings".into()));
     assert_eq!(s.last().unwrap(), &(PromptRole::User, "how are you?".into()));
     assert!(p.messages.iter().all(|m| m.token > 0));
+}
+
+#[test]
+fn memory_blocks_go_right_before_history_not_first() {
+    let mut c = ctx();
+    c.history = vec![hist("user", "hello")];
+    c.memory_blocks = vec![
+        ("memory_graph".into(), "{{char}} owes {{user}} a favor.".into()),
+        ("summary".into(), "Story so far.".into()),
+    ];
+    let p = PromptManager.build(request(c, "hi"), None).unwrap();
+    let s = shape(&p);
+    // 앞부분(규칙·캐릭터·페르소나)은 기억이 바뀌어도 그대로 → 프롬프트 캐시 유지
+    assert_eq!(s[0], (PromptRole::System, "Stay in character as Aria.".into()));
+    let at = s.iter().position(|l| l.1 == "Aria owes Min a favor.").expect("정적 기억");
+    assert_eq!(s[at + 1], (PromptRole::System, "Story so far.".into()));
+    assert_eq!(s[at + 2], (PromptRole::User, "hello".into()), "기억 블록 바로 뒤가 대화 기록");
+    let kinds: Vec<_> = p.messages.iter().filter_map(|m| m.source.as_ref().map(|x| x.kind.as_str())).collect();
+    assert!(kinds.contains(&"memory_graph") && kinds.contains(&"summary"));
 }
 
 #[test]
