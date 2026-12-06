@@ -169,6 +169,22 @@ pub async fn load_conversation_context(db: &SqlitePool, conversation_id: &str) -
     })
 }
 
+/// 최근에 지운 기억 (다시 만들지 말라는 힌트). sqlx는 번호 없는 `?`를 따로 세므로 번호를 섞지 않는다
+pub async fn tombstone_hints(db: &SqlitePool, character_id: &str, persona_id: &str) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT COALESCE(n.content, t.content_preview)
+         FROM memory_tombstones t
+         LEFT JOIN memory_nodes n ON n.id = t.node_id
+         WHERE t.character_id = ?1 AND t.persona_id = ?2 AND t.active = 1
+         ORDER BY t.created_at DESC LIMIT ?3",
+    )
+    .bind(character_id)
+    .bind(persona_id)
+    .bind(TOMBSTONE_HINT_LIMIT as i64)
+    .fetch_all(db)
+    .await?)
+}
+
 /// Least Privilege 필터(숨김·seenOnly·빈 글·user/assistant 외 제외)를 거친 대화 메시지 전체 (seq 오름차순)
 pub async fn load_visible_messages(db: &SqlitePool, conversation_id: &str) -> Result<Vec<ExtractMessage>> {
     let rows = sqlx::query(
@@ -1206,18 +1222,7 @@ pub async fn run_extract_batch(
         .collect();
     let existing_nodes = select_relevant_existing_nodes(&scoped_active, &batch, CANDIDATE_NODE_LIMIT);
 
-    let tombstone_hints: Vec<String> = sqlx::query_scalar(
-        "SELECT COALESCE(n.content, t.content_preview)
-         FROM memory_tombstones t
-         LEFT JOIN memory_nodes n ON n.id = t.node_id
-         WHERE t.character_id = ?1 AND t.persona_id = ?2 AND t.active = 1
-         ORDER BY t.created_at DESC LIMIT ?",
-    )
-    .bind(&ctx.character_id)
-    .bind(&ctx.persona_id)
-    .bind(TOMBSTONE_HINT_LIMIT as i64)
-    .fetch_all(db)
-    .await?;
+    let tombstone_hints = tombstone_hints(db, &ctx.character_id, &ctx.persona_id).await?;
 
     let real_now_iso = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
     let prompt = build_extraction_prompt_with_preset(

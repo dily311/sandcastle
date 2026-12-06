@@ -3104,3 +3104,11 @@ async fn recall_quotes_verify_store_and_attach_by_current_text() {
     let out = quotes::attach(&pool, &block, vec![hit], &HashSet::new(), RecallQuoteMode::Off, 1500, "리아", "민수").await;
     assert_eq!(out.added_tokens, 0);
 }
+
+/// 지운 기억 힌트 쿼리: 번호 붙은 `?`와 번호 없는 `?`를 섞으면 sqlx가 LIMIT에 문자열을 넣어 datatype mismatch가 났다
+#[tokio::test]
+async fn tombstone_hints_query_binds_limit_as_number() {
+    let pool = setup_db().await;
+    let hints = super::extract::tombstone_hints(&pool, "c1", "p1").await.unwrap();
+    assert!(hints.is_empty());
+}
