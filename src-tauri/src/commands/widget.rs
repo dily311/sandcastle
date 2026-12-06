@@ -398,6 +398,7 @@ pub async fn mascot_generate_reply(
             content: h.content,
             images: vec![],
             source: None,
+            message_id: None,
         })
         .collect();
 

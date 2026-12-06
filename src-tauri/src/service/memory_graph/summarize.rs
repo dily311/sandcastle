@@ -1,0 +1,854 @@
+//! 고급 기억 방식의 조각 요약 (plans/memory-merge-plan.md P3·P4·P5).
+//!
+//! - 확정됐고 아직 요약되지 않은 메시지가 `summary_every`(N)개 쌓이면 조각 하나를 요약·추출한다. 기본은 추출과 같은 호출 한 번,
+//!   로컬 모드(`local_simple_mode`)에서는 요약 호출 → 기존 단순 추출 두 번.
+//! - 조각 행은 덮은 메시지 id(`msg_ids`)를 갖는다. 프롬프트에서 원문을 뺄 때는 **유효 조각이 덮은 id만** 뺀다
+//!   (요약이 없거나 실패하면 원문이 그대로 남는 fail-safe, 동기화로 끼어든 메시지·숨김을 푼 메시지도 원문으로 남는다).
+//! - 유효 조각 = `from_seq` 순으로 처음부터 이어지고 `stale = 0`인 조각들. stale 조각부터 뒤는 제외에 쓰지 않는다.
+//! - 롤업: 조각 i의 `rollup`은 조각 1..=(i - RECENT_CHUNKS)의 줄거리. 프롬프트에는 마지막 유효 조각의 롤업 + 최근 조각 요약(최대 3개).
+//! - 실패해도 자동으로 다시 시도하지 않는다 (N개가 더 쌓일 때까지 기다림, `hooks.rs`).
+
+use std::collections::{HashMap, HashSet};
+
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sqlx::{Row, SqlitePool};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+use crate::{
+    adapter::ResponseSchema,
+    error::{AppError, Result},
+    models::{
+        ai_service::{ChatOptions, ChatContext, HistoryItem, PromptMessage, PromptMessageItem, PromptRole},
+        settings::{MemoryGraphSetting, MemorySetting},
+    },
+    service::{
+        ai::{AiService, StructuredRequest},
+        app_prompts::{self, PresetPrompts},
+        memory::store::MemoryStore,
+        prompt::token::count_tokens,
+    },
+};
+
+use super::{
+    extract::{self, ConversationContext, ExtractMessage, StoryRequest},
+    repo,
+};
+
+/// 롤업에 접지 않고 프롬프트에 따로 넣는 최근 조각 수
+pub const RECENT_CHUNKS: usize = 3;
+/// 조각 하나의 최대 메시지 수
+pub const CHUNK_MAX_MSGS: usize = 40;
+/// 조각 하나의 토큰 상한 범위 (프리셋 컨텍스트 한도 × 0.25를 이 범위로 자름)
+pub const CHUNK_MIN_TOKENS: usize = 2_000;
+pub const CHUNK_MAX_TOKENS: usize = 12_000;
+/// 저장하는 요약·롤업 글자 상한 (모델이 지시보다 길게 써도 프롬프트가 불어나지 않게)
+const MAX_SUMMARY_CHARS: usize = 1_500;
+const MAX_ROLLUP_CHARS: usize = 3_000;
+/// 조각마다 붙는 프롬프트·출력 몫 (미리보기 예상 토큰)
+const PER_CHUNK_OVERHEAD: usize = 2_500;
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SummaryChunk {
+    pub id: String,
+    pub conversation_id: String,
+    pub from_seq: i64,
+    pub to_seq: i64,
+    pub msg_ids: Vec<String>,
+    pub text: String,
+    pub rollup: String,
+    pub tokens: u32,
+    pub edited_by_user: bool,
+    pub prev_rollup: Option<String>,
+    pub stale: bool,
+    pub created_at: i64,
+}
+
+/// 기억 탭 상태 카드
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SummaryStatus {
+    /// 요약 대상(보이는 user·assistant) 메시지 수
+    pub total: u32,
+    /// 유효 조각이 덮은 메시지 수
+    pub summarized: u32,
+    /// 확정됐고 아직 요약 안 된 메시지 수
+    pub pending: u32,
+    /// 다음 자동 요약까지 남은 메시지 수 (0이면 다음 응답 뒤)
+    pub until_next: u32,
+    pub summary_every: u32,
+    pub keep_raw: u32,
+    pub auto: bool,
+    pub stale_from: Option<String>,
+    pub chunks: Vec<SummaryChunk>,
+}
+
+/// 실행 전 미리보기 (요금이 드는 초기 처리 확인용)
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SummaryPreview {
+    pub messages: u32,
+    pub chunks: u32,
+    pub est_tokens: u32,
+}
+
+/// 실행 결과
+#[derive(Debug, Clone, Default, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SummaryRunReport {
+    pub chunks_saved: u32,
+    pub messages_covered: u32,
+    pub memories_created: u32,
+    /// 요약 칸이 비어 조각을 저장하지 못한 수 (원문은 그대로 남음)
+    pub summary_missing: u32,
+    pub cancelled: bool,
+}
+
+/// 프롬프트에 적용한 결과 (응답 meta `memorySummary`)
+#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SummaryApplied {
+    /// history에서 뺀 원문 메시지 수
+    pub excluded: u32,
+    /// 줄거리 블록에 쓴 조각 수
+    pub chunks: u32,
+    pub tokens: u32,
+    #[serde(skip)]
+    pub block: Option<String>,
+}
+
+fn now_ms() -> i64 {
+    Utc::now().timestamp_millis()
+}
+
+// ---------------------------------------------------------------- 순수 함수
+
+/// 유효 조각: `from_seq` 순으로 처음부터 이어지는 non-stale 조각 (입력은 from_seq 오름차순)
+pub fn valid_prefix(rows: &[SummaryChunk]) -> &[SummaryChunk] {
+    let n = rows.iter().take_while(|r| !r.stale).count();
+    &rows[..n]
+}
+
+/// 유효 조각이 덮은 메시지 id
+pub fn covered_ids(prefix: &[SummaryChunk]) -> HashSet<String> {
+    prefix.iter().flat_map(|r| r.msg_ids.iter().cloned()).collect()
+}
+
+/// 다음 조각에 넣을 메시지 (`confirmed`는 확정된 보이는 메시지, seq 오름차순).
+/// 유효 조각의 끝(`boundary_seq`) 뒤에서 시작해 토큰·개수 상한까지 담고, user로 끝나면서 뒤에 assistant가 오면 그 user는 다음 조각으로 미룬다.
+pub fn plan_chunk(confirmed: &[ExtractMessage], boundary_seq: i64, cap_tokens: usize, cap_msgs: usize) -> Vec<ExtractMessage> {
+    let pending: Vec<&ExtractMessage> = confirmed.iter().filter(|m| m.seq > boundary_seq).collect();
+    let mut out: Vec<ExtractMessage> = Vec::new();
+    let mut used = 0usize;
+    for m in &pending {
+        let t = count_tokens(&m.content) + 8;
+        if !out.is_empty() && (used + t > cap_tokens || out.len() >= cap_msgs) {
+            break;
+        }
+        used += t;
+        out.push((*m).clone());
+    }
+    if out.len() > 1 && out.len() < pending.len() && out.last().is_some_and(|m| m.role == "user") && pending[out.len()].role == "assistant" {
+        out.pop();
+    }
+    out
+}
+
+/// 확정됐고 유효 조각 뒤에 있는 메시지 수
+pub fn pending_count(confirmed: &[ExtractMessage], boundary_seq: i64) -> usize {
+    confirmed.iter().filter(|m| m.seq > boundary_seq).count()
+}
+
+/// 조각 토큰 상한: 프리셋 컨텍스트 한도의 1/4을 [2k, 12k]로 자름
+pub fn chunk_cap_tokens(context_limit: usize) -> usize {
+    (context_limit / 4).clamp(CHUNK_MIN_TOKENS, CHUNK_MAX_TOKENS)
+}
+
+/// 조각을 요약만 할지(추출 커서가 이미 지나감) 정하고, 커서가 조각 중간이면 커서에서 자른다
+pub fn split_at_extract_cursor(mut chunk: Vec<ExtractMessage>, extract_cursor: i64) -> (Vec<ExtractMessage>, bool) {
+    let Some(first) = chunk.first() else { return (chunk, true) };
+    if first.seq > extract_cursor {
+        return (chunk, false);
+    }
+    chunk.retain(|m| m.seq <= extract_cursor);
+    (chunk, true)
+}
+
+/// history에서 덮인 원문을 뺀다. 마지막 `keep_k`개의 원문(메시지 id가 있는 항목)은 덮였어도 남긴다. 뺀 수를 돌려준다
+pub fn exclude_summarized(history: &mut Vec<HistoryItem>, covered: &HashSet<String>, keep_k: usize) -> usize {
+    let raw_total = history.iter().filter(|h| h.message_id.is_some()).count();
+    let protect_from = raw_total.saturating_sub(keep_k);
+    let mut raw_index = 0usize;
+    let before = history.len();
+    history.retain(|h| {
+        let Some(id) = h.message_id.as_deref() else { return true };
+        let idx = raw_index;
+        raw_index += 1;
+        idx >= protect_from || !covered.contains(id)
+    });
+    before - history.len()
+}
+
+/// 줄거리 블록: 마지막 유효 조각의 롤업 + 원문이 빠진 최근 조각 요약 (최대 RECENT_CHUNKS개)
+pub fn story_block(header: &str, prefix: &[SummaryChunk], excluded_ids: &HashSet<String>) -> Option<(String, u32)> {
+    let last = prefix.last()?;
+    let start = prefix.len().saturating_sub(RECENT_CHUNKS);
+    let recent: Vec<&SummaryChunk> = prefix[start..]
+        .iter()
+        .filter(|c| c.msg_ids.iter().any(|id| excluded_ids.contains(id)))
+        .collect();
+    let rollup = last.rollup.trim();
+    if rollup.is_empty() && recent.is_empty() {
+        return None;
+    }
+    let mut out = format!("{}\n", header.trim());
+    if !rollup.is_empty() {
+        out.push_str(rollup);
+        out.push('\n');
+    }
+    for c in &recent {
+        out.push_str(&format!("- {}\n", c.text.trim()));
+    }
+    Some((out.trim_end().to_string(), recent.len() as u32 + u32::from(!rollup.is_empty())))
+}
+
+/// 모델이 낸 요약 글 정리 (빈 글이면 None)
+pub fn clean_text(v: Option<&Value>, max_chars: usize) -> Option<String> {
+    let t = v?.as_str()?.trim();
+    if t.is_empty() {
+        return None;
+    }
+    Some(t.chars().take(max_chars).collect())
+}
+
+// ---------------------------------------------------------------- 저장소
+
+fn row_to_chunk(r: &sqlx::sqlite::SqliteRow) -> Result<SummaryChunk> {
+    let ids_raw: String = r.try_get("msg_ids")?;
+    Ok(SummaryChunk {
+        id: r.try_get("id")?,
+        conversation_id: r.try_get("conversation_id")?,
+        from_seq: r.try_get("from_seq")?,
+        to_seq: r.try_get("to_seq")?,
+        msg_ids: serde_json::from_str(&ids_raw).unwrap_or_default(),
+        text: r.try_get("text")?,
+        rollup: r.try_get("rollup")?,
+        tokens: r.try_get::<i64, _>("tokens")? as u32,
+        edited_by_user: r.try_get::<i64, _>("edited_by_user")? != 0,
+        prev_rollup: r.try_get("prev_rollup")?,
+        stale: r.try_get::<i64, _>("stale")? != 0,
+        created_at: r.try_get("created_at")?,
+    })
+}
+
+pub async fn list_chunks(db: &SqlitePool, conversation_id: &str) -> Result<Vec<SummaryChunk>> {
+    let rows = sqlx::query("SELECT * FROM memory_summaries WHERE conversation_id = ? ORDER BY from_seq ASC, created_at ASC")
+        .bind(conversation_id)
+        .fetch_all(db)
+        .await?;
+    rows.iter().map(row_to_chunk).collect()
+}
+
+async fn insert_chunk(db: &SqlitePool, conversation_id: &str, chunk: &[ExtractMessage], text: &str, rollup: &str) -> Result<SummaryChunk> {
+    let (Some(first), Some(last)) = (chunk.first(), chunk.last()) else {
+        return Err(AppError::internal("빈 조각은 저장하지 않음"));
+    };
+    let ids: Vec<&str> = chunk.iter().map(|m| m.id.as_str()).collect();
+    let id = Uuid::new_v4().to_string();
+    let now = now_ms();
+    sqlx::query(
+        "INSERT INTO memory_summaries (id, conversation_id, from_seq, to_seq, msg_ids, text, rollup, tokens, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(conversation_id)
+    .bind(first.seq)
+    .bind(last.seq)
+    .bind(serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()))
+    .bind(text)
+    .bind(rollup)
+    .bind((count_tokens(text) + count_tokens(rollup)) as i64)
+    .bind(now)
+    .bind(now)
+    .execute(db)
+    .await?;
+    let row = sqlx::query("SELECT * FROM memory_summaries WHERE id = ?").bind(&id).fetch_one(db).await?;
+    row_to_chunk(&row)
+}
+
+/// 이 메시지를 덮은 조각을 stale로 (편집·삭제·숨김). 바뀐 조각 수
+pub async fn mark_stale_for_message(db: &SqlitePool, conversation_id: &str, message_id: &str) -> Result<u64> {
+    let res = sqlx::query(
+        "UPDATE memory_summaries SET stale = 1, updated_at = ?
+         WHERE conversation_id = ? AND stale = 0
+           AND EXISTS (SELECT 1 FROM json_each(memory_summaries.msg_ids) WHERE json_each.value = ?)",
+    )
+    .bind(now_ms())
+    .bind(conversation_id)
+    .bind(message_id)
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected())
+}
+
+/// 꼬리 삭제로 seq가 다시 쓰일 수 있을 때: `new_max_seq` 뒤를 덮은 조각을 지운다
+pub async fn on_tail_rollback(db: &SqlitePool, conversation_id: &str, new_max_seq: i64) -> Result<u64> {
+    let res = sqlx::query("DELETE FROM memory_summaries WHERE conversation_id = ? AND to_seq > ?")
+        .bind(conversation_id)
+        .bind(new_max_seq)
+        .execute(db)
+        .await?;
+    Ok(res.rows_affected())
+}
+
+/// 이 조각부터 끝까지 지운다 (`from_id`가 없으면 전부). 지운 수
+pub async fn delete_from(db: &SqlitePool, conversation_id: &str, from_id: Option<&str>) -> Result<u64> {
+    let from_seq: i64 = match from_id {
+        Some(id) => sqlx::query_scalar("SELECT from_seq FROM memory_summaries WHERE id = ? AND conversation_id = ?")
+            .bind(id)
+            .bind(conversation_id)
+            .fetch_optional(db)
+            .await?
+            .ok_or_else(|| AppError::not_found("요약 조각을 찾을 수 없음"))?,
+        None => i64::MIN,
+    };
+    let res = sqlx::query("DELETE FROM memory_summaries WHERE conversation_id = ? AND from_seq >= ?")
+        .bind(conversation_id)
+        .bind(from_seq)
+        .execute(db)
+        .await?;
+    Ok(res.rows_affected())
+}
+
+/// 사용자가 마지막 유효 조각의 롤업을 고침 (이전 글은 되돌리기용으로 남김)
+pub async fn save_rollup(db: &SqlitePool, conversation_id: &str, text: &str) -> Result<SummaryChunk> {
+    let rows = list_chunks(db, conversation_id).await?;
+    let last = valid_prefix(&rows).last().ok_or_else(|| AppError::validation("고칠 줄거리가 없음 (먼저 기억을 만드세요)", None))?;
+    let text: String = text.trim().chars().take(MAX_ROLLUP_CHARS).collect();
+    sqlx::query("UPDATE memory_summaries SET prev_rollup = rollup, rollup = ?, edited_by_user = 1, updated_at = ? WHERE id = ?")
+        .bind(&text)
+        .bind(now_ms())
+        .bind(&last.id)
+        .execute(db)
+        .await?;
+    let row = sqlx::query("SELECT * FROM memory_summaries WHERE id = ?").bind(&last.id).fetch_one(db).await?;
+    row_to_chunk(&row)
+}
+
+/// 롤업 고친 것 되돌리기 (한 단계)
+pub async fn undo_rollup(db: &SqlitePool, conversation_id: &str) -> Result<Option<SummaryChunk>> {
+    let rows = list_chunks(db, conversation_id).await?;
+    let Some(last) = valid_prefix(&rows).last().filter(|c| c.prev_rollup.is_some()) else {
+        return Ok(None);
+    };
+    sqlx::query("UPDATE memory_summaries SET rollup = prev_rollup, prev_rollup = NULL, edited_by_user = 0, updated_at = ? WHERE id = ?")
+        .bind(now_ms())
+        .bind(&last.id)
+        .execute(db)
+        .await?;
+    let row = sqlx::query("SELECT * FROM memory_summaries WHERE id = ?").bind(&last.id).fetch_one(db).await?;
+    Ok(Some(row_to_chunk(&row)?))
+}
+
+/// 분기: 분기점(`branch_seq`)까지 덮은 조각만 새 대화로 복제하고, 메시지 id는 seq로 새 대화의 id에 다시 매핑한다
+pub async fn copy_for_branch(db: &SqlitePool, from: &str, to: &str, branch_seq: i64) -> Result<u64> {
+    let rows = list_chunks(db, from).await?;
+    let prefix = valid_prefix(&rows);
+    if prefix.is_empty() {
+        return Ok(0);
+    }
+    let seq_of_old: HashMap<String, i64> = sqlx::query_as::<_, (String, i64)>("SELECT id, seq FROM messages WHERE conversation_id = ?")
+        .bind(from)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .collect();
+    let new_by_seq: HashMap<i64, String> = sqlx::query_as::<_, (String, i64)>("SELECT id, seq FROM messages WHERE conversation_id = ?")
+        .bind(to)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .map(|(id, seq)| (seq, id))
+        .collect();
+    let mut copied = 0u64;
+    for c in prefix.iter().filter(|c| c.to_seq <= branch_seq) {
+        let ids: Vec<String> = c
+            .msg_ids
+            .iter()
+            .filter_map(|old| seq_of_old.get(old).and_then(|s| new_by_seq.get(s)).cloned())
+            .collect();
+        // 덮은 메시지를 하나라도 못 찾으면 그 뒤는 복제하지 않는다 (원문으로 남는 쪽이 안전)
+        if ids.len() != c.msg_ids.len() {
+            break;
+        }
+        let now = now_ms();
+        sqlx::query(
+            "INSERT INTO memory_summaries (id, conversation_id, from_seq, to_seq, msg_ids, text, rollup, tokens, edited_by_user, prev_rollup, stale, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(to)
+        .bind(c.from_seq)
+        .bind(c.to_seq)
+        .bind(serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()))
+        .bind(&c.text)
+        .bind(&c.rollup)
+        .bind(c.tokens as i64)
+        .bind(i64::from(c.edited_by_user))
+        .bind(now)
+        .bind(now)
+        .execute(db)
+        .await?;
+        copied += 1;
+    }
+    Ok(copied)
+}
+
+// ---------------------------------------------------------------- 프롬프트에 적용
+
+/// 덮인 원문을 history에서 빼고 줄거리 블록을 만든다 (블록은 부르는 쪽이 `system_rules` 끝에 넣는다).
+/// `recall_setup` 전에 불러야 회상 창(window)이 줄어든 history 기준이 된다
+pub async fn apply_to_context(db: &SqlitePool, conversation_id: &str, keep_k: usize, preset: &PresetPrompts, context: &mut ChatContext) -> Option<SummaryApplied> {
+    let rows = list_chunks(db, conversation_id).await.ok()?;
+    let prefix = valid_prefix(&rows);
+    if prefix.is_empty() {
+        return None;
+    }
+    let covered = covered_ids(prefix);
+    let excluded = exclude_summarized(&mut context.history, &covered, keep_k);
+    if excluded == 0 {
+        return None;
+    }
+    // 원문이 빠진 메시지: 이번에 뺀 것 + 애초에 history 밖(가져온 한도 밖)이던 덮인 메시지
+    let still: HashSet<String> = context.history.iter().filter_map(|h| h.message_id.clone()).collect();
+    let excluded_ids: HashSet<String> = covered.iter().filter(|id| !still.contains(*id)).cloned().collect();
+    let (block, chunks) = story_block(&app_prompts::memory_graph_story_header(preset), prefix, &excluded_ids)?;
+    Some(SummaryApplied {
+        excluded: excluded as u32,
+        chunks,
+        tokens: count_tokens(&block) as u32,
+        block: Some(block),
+    })
+}
+
+// ---------------------------------------------------------------- 실행
+
+/// 요약 실행에 필요한 것
+pub struct RunCtx<'a> {
+    pub db: &'a SqlitePool,
+    pub store: &'a MemoryStore,
+    pub ai: &'a AiService,
+    pub profile_id: &'a str,
+    pub cfg: &'a MemoryGraphSetting,
+    pub mem_cfg: &'a MemorySetting,
+    pub story_now: Option<&'a str>,
+    pub preset: &'a PresetPrompts,
+    /// 프리셋 컨텍스트 한도 (조각 크기)
+    pub context_limit: usize,
+}
+
+/// 지금 상태 (조각·남은 메시지)
+pub async fn status(db: &SqlitePool, conversation_id: &str, cfg: &MemoryGraphSetting) -> Result<SummaryStatus> {
+    let visible = extract::load_visible_messages(db, conversation_id).await?;
+    let confirmed = &visible[..extract::confirmed_len(&visible, cfg.confirm_tail)];
+    let chunks = list_chunks(db, conversation_id).await?;
+    let prefix = valid_prefix(&chunks);
+    let boundary = prefix.last().map_or(0, |c| c.to_seq);
+    let covered = covered_ids(prefix);
+    let pending = pending_count(confirmed, boundary);
+    let every = cfg.summary_every();
+    Ok(SummaryStatus {
+        total: visible.len() as u32,
+        summarized: visible.iter().filter(|m| covered.contains(&m.id)).count() as u32,
+        pending: pending as u32,
+        until_next: every.saturating_sub(pending) as u32,
+        summary_every: every as u32,
+        keep_raw: cfg.keep_raw_messages,
+        auto: cfg.auto_extract,
+        stale_from: chunks.get(prefix.len()).map(|c| c.id.clone()),
+        chunks,
+    })
+}
+
+/// 처리할 메시지·조각 수와 예상 토큰 (AI 호출 없음)
+pub async fn preview(db: &SqlitePool, conversation_id: &str, cfg: &MemoryGraphSetting, context_limit: usize) -> Result<SummaryPreview> {
+    let visible = extract::load_visible_messages(db, conversation_id).await?;
+    let confirmed = &visible[..extract::confirmed_len(&visible, cfg.confirm_tail)];
+    let chunks = list_chunks(db, conversation_id).await?;
+    let mut boundary = valid_prefix(&chunks).last().map_or(0, |c| c.to_seq);
+    let cap = chunk_cap_tokens(context_limit);
+    let (mut messages, mut n, mut tokens) = (0usize, 0usize, 0usize);
+    loop {
+        let chunk = plan_chunk(confirmed, boundary, cap, CHUNK_MAX_MSGS);
+        let Some(last) = chunk.last() else { break };
+        boundary = last.seq;
+        messages += chunk.len();
+        n += 1;
+        tokens += chunk.iter().map(|m| count_tokens(&m.content) + 8).sum::<usize>() + PER_CHUNK_OVERHEAD;
+    }
+    Ok(SummaryPreview {
+        messages: messages as u32,
+        chunks: n as u32,
+        est_tokens: tokens as u32,
+    })
+}
+
+/// 요약만 받는 호출 (로컬 모드·추출 커서가 이미 지난 조각)
+async fn summarize_only(rc: &RunCtx<'_>, ctx: &ConversationContext, chunk: &[ExtractMessage], story: &StoryRequest, cancel: &CancellationToken) -> Result<Value> {
+    let mut user = format!("- Character: {} / User persona: {}\n", ctx.character_name, ctx.persona_name);
+    user.push_str("\n[Conversation]\n");
+    for m in chunk {
+        let speaker = if !m.name.is_empty() {
+            m.name.as_str()
+        } else if m.role == "user" {
+            ctx.persona_name.as_str()
+        } else {
+            ctx.character_name.as_str()
+        };
+        user.push_str(&format!("{speaker}: {}\n", m.content));
+    }
+    let mut prompt = PromptMessage {
+        messages: vec![
+            PromptMessageItem {
+                role: PromptRole::System,
+                token: 0,
+                content: "You summarize a roleplay or chat conversation for long-term memory. Output only the JSON object with `summary` and `rollup`.".into(),
+                images: vec![],
+                source: None,
+            },
+            PromptMessageItem {
+                role: PromptRole::User,
+                token: 0,
+                content: user,
+                images: vec![],
+                source: None,
+            },
+        ],
+        chat_options: ChatOptions {
+            temperature: Some(0.2),
+            max_tokens: Some(1200),
+            stream: false,
+            ..Default::default()
+        },
+    };
+    extract::attach_story_request(&mut prompt, story, rc.preset);
+    let mut schema = ResponseSchema {
+        name: "memory_story_summary".into(),
+        description: Some("Summarize a conversation chunk and update the story so far".into()),
+        schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+    };
+    extract::add_story_fields(&mut schema);
+    let res = rc
+        .ai
+        .generate_structured(
+            StructuredRequest {
+                profile_id: rc.profile_id.to_string(),
+                prompt,
+                schema,
+                model: extract::resolve_extract_model_override(rc.cfg),
+            },
+            cancel,
+        )
+        .await?;
+    Ok(res.value)
+}
+
+/// 조각 하나를 처리한다. 처리할 조각이 없으면 None
+pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usize, cancel: &CancellationToken) -> Result<Option<SummaryRunReport>> {
+    let ctx = extract::load_conversation_context(rc.db, conversation_id).await?;
+    let visible = extract::load_visible_messages(rc.db, conversation_id).await?;
+    let confirmed = &visible[..extract::confirmed_len(&visible, rc.cfg.confirm_tail)];
+    let rows = list_chunks(rc.db, conversation_id).await?;
+    let prefix = valid_prefix(&rows);
+    let boundary = prefix.last().map_or(0, |c| c.to_seq);
+    if pending_count(confirmed, boundary) < min_pending.max(1) {
+        return Ok(None);
+    }
+    let chunk = plan_chunk(confirmed, boundary, chunk_cap_tokens(rc.context_limit), CHUNK_MAX_MSGS);
+    if chunk.is_empty() {
+        return Ok(None);
+    }
+    let extract_cursor = repo::get_cursor(rc.db, ctx.scope, conversation_id).await?.map_or(0, |c| c.last_extracted_seq);
+    let (chunk, summary_only) = split_at_extract_cursor(chunk, extract_cursor);
+    if chunk.is_empty() {
+        return Ok(None);
+    }
+
+    // 새 조각이 RECENT_CHUNKS번째를 넘으면 가장 오래된 최근 조각을 롤업으로 접는다
+    let n = prefix.len();
+    let story = StoryRequest {
+        prev_rollup: prefix.last().map(|c| c.rollup.clone()).unwrap_or_default(),
+        fold: (n >= RECENT_CHUNKS).then(|| prefix[n - RECENT_CHUNKS].text.clone()),
+    };
+
+    let mut report = SummaryRunReport::default();
+    let value = if summary_only || rc.cfg.local_simple_mode {
+        let v = summarize_only(rc, &ctx, &chunk, &story, cancel).await?;
+        if !summary_only {
+            // 로컬 모드: 같은 조각을 기존 단순 추출로 따로
+            let (r, _) = extract::run_extract_batch(rc.db, rc.store, rc.ai, rc.profile_id, rc.cfg, rc.mem_cfg, &ctx, &chunk, rc.story_now, rc.preset, None, cancel).await?;
+            report.memories_created += r.created;
+        }
+        v
+    } else {
+        let (r, v) = extract::run_extract_batch(rc.db, rc.store, rc.ai, rc.profile_id, rc.cfg, rc.mem_cfg, &ctx, &chunk, rc.story_now, rc.preset, Some(&story), cancel).await?;
+        report.memories_created += r.created;
+        v
+    };
+
+    match clean_text(value.get("summary"), MAX_SUMMARY_CHARS) {
+        Some(text) => {
+            let rollup = match &story.fold {
+                // 접을 것이 있었는데 롤업이 비면 접지 않은 채 직전 롤업에 이어 붙인다 (정보를 잃지 않게)
+                Some(f) => clean_text(value.get("rollup"), MAX_ROLLUP_CHARS)
+                    .unwrap_or_else(|| format!("{}\n{}", story.prev_rollup.trim(), f.trim()).trim().chars().take(MAX_ROLLUP_CHARS).collect()),
+                None => story.prev_rollup.clone(),
+            };
+            insert_chunk(rc.db, conversation_id, &chunk, &text, &rollup).await?;
+            report.chunks_saved = 1;
+            report.messages_covered = chunk.len() as u32;
+        }
+        None => report.summary_missing = 1,
+    }
+    Ok(Some(report))
+}
+
+/// 남은 조각을 차례로 처리한다 (초기 처리 `min_pending = 1`, 자동 `min_pending = N`). 조각마다 저장하므로 취소해도 앞의 것은 남는다
+pub async fn run_all(
+    rc: &RunCtx<'_>,
+    conversation_id: &str,
+    min_pending: usize,
+    max_chunks: usize,
+    cancel: &CancellationToken,
+    mut progress: impl FnMut(&SummaryRunReport),
+) -> Result<SummaryRunReport> {
+    let mut total = SummaryRunReport::default();
+    for _ in 0..max_chunks {
+        if cancel.is_cancelled() {
+            total.cancelled = true;
+            break;
+        }
+        let Some(r) = run_chunk(rc, conversation_id, min_pending, cancel).await? else { break };
+        total.chunks_saved += r.chunks_saved;
+        total.messages_covered += r.messages_covered;
+        total.memories_created += r.memories_created;
+        total.summary_missing += r.summary_missing;
+        progress(&total);
+        // 요약 칸이 비면 같은 조각을 계속 부르지 않는다 (자동 재시도 없음)
+        if r.summary_missing > 0 {
+            break;
+        }
+    }
+    Ok(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    fn msg(seq: i64, role: &str) -> ExtractMessage {
+        ExtractMessage {
+            id: format!("m{seq}"),
+            seq,
+            role: role.into(),
+            name: String::new(),
+            content: format!("line {seq}"),
+            content_hash: String::new(),
+        }
+    }
+
+    fn convo(n: i64) -> Vec<ExtractMessage> {
+        (1..=n).map(|s| msg(s, if s % 2 == 1 { "user" } else { "assistant" })).collect()
+    }
+
+    fn chunk(from: i64, to: i64, stale: bool) -> SummaryChunk {
+        SummaryChunk {
+            id: format!("s{from}"),
+            conversation_id: "conv1".into(),
+            from_seq: from,
+            to_seq: to,
+            msg_ids: (from..=to).map(|s| format!("m{s}")).collect(),
+            text: format!("summary {from}-{to}"),
+            rollup: String::new(),
+            tokens: 0,
+            edited_by_user: false,
+            prev_rollup: None,
+            stale,
+            created_at: 0,
+        }
+    }
+
+    fn hist(ids: &[&str]) -> Vec<HistoryItem> {
+        ids.iter()
+            .map(|id| HistoryItem {
+                role: "user".into(),
+                content: id.to_string(),
+                message_id: Some(id.to_string()),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn valid_prefix_stops_at_first_stale() {
+        let rows = vec![chunk(1, 10, false), chunk(11, 20, true), chunk(21, 30, false)];
+        assert_eq!(valid_prefix(&rows).len(), 1);
+        let covered = covered_ids(valid_prefix(&rows));
+        assert!(covered.contains("m10") && !covered.contains("m11") && !covered.contains("m25"));
+    }
+
+    #[test]
+    fn plan_chunk_respects_boundary_caps_and_turn_edges() {
+        let c = convo(30);
+        // 경계 뒤부터, 개수 상한
+        let ch = plan_chunk(&c, 10, 100_000, 9);
+        assert_eq!(ch.first().unwrap().seq, 11);
+        // 9개째(seq 19)는 user이고 다음이 assistant라 미룬다
+        assert_eq!(ch.last().unwrap().seq, 18);
+        // 남은 게 한 개뿐이면 user여도 담는다
+        let one = plan_chunk(&convo(1), 0, 100_000, 10);
+        assert_eq!(one.len(), 1);
+        // 토큰 상한이 작아도 최소 한 개
+        assert!(!plan_chunk(&c, 0, 1, 40).is_empty());
+        assert_eq!(pending_count(&c, 25), 5);
+    }
+
+    #[test]
+    fn split_at_extract_cursor_cuts_or_marks_summary_only() {
+        let ch = plan_chunk(&convo(20), 0, 100_000, 40);
+        let (a, only) = split_at_extract_cursor(ch.clone(), 0);
+        assert_eq!((a.len(), only), (20, false));
+        let (b, only) = split_at_extract_cursor(ch.clone(), 8);
+        assert_eq!((b.last().unwrap().seq, only), (8, true));
+        let (c, only) = split_at_extract_cursor(ch, 99);
+        assert_eq!((c.len(), only), (20, true));
+    }
+
+    #[test]
+    fn exclude_keeps_last_k_and_uncovered() {
+        let mut h = hist(&["m1", "m2", "m3", "x4", "m5", "m6"]);
+        // 원문이 아닌 블록(메시지 id 없음)은 그대로
+        h.insert(2, HistoryItem { role: "user".into(), content: "note".into(), ..Default::default() });
+        let covered: HashSet<String> = ["m1", "m2", "m3", "m5", "m6"].iter().map(|s| s.to_string()).collect();
+        let removed = exclude_summarized(&mut h, &covered, 2);
+        assert_eq!(removed, 3);
+        let left: Vec<String> = h.iter().map(|x| x.content.clone()).collect();
+        // x4는 덮이지 않았으므로(동기화로 끼어든 메시지 등) 남고, 마지막 2개는 덮였어도 남는다
+        assert_eq!(left, vec!["note", "x4", "m5", "m6"]);
+    }
+
+    #[test]
+    fn story_block_uses_last_rollup_and_recent_excluded_chunks() {
+        let mut rows = vec![chunk(1, 2, false), chunk(3, 4, false), chunk(5, 6, false), chunk(7, 8, false)];
+        rows[3].rollup = "Long ago.".into();
+        let excluded: HashSet<String> = ["m3", "m4", "m5"].iter().map(|s| s.to_string()).collect();
+        let (b, n) = story_block("[H]", &rows, &excluded).unwrap();
+        assert!(b.starts_with("[H]\nLong ago."));
+        // 최근 3개(3-4, 5-6, 7-8) 중 원문이 빠진 것만
+        assert!(b.contains("summary 3-4") && b.contains("summary 5-6") && !b.contains("summary 7-8") && !b.contains("summary 1-2"));
+        assert_eq!(n, 3);
+        assert!(story_block("[H]", &rows[..1], &HashSet::new()).is_none());
+    }
+
+    #[test]
+    fn chunk_cap_is_clamped() {
+        assert_eq!(chunk_cap_tokens(1_000), CHUNK_MIN_TOKENS);
+        assert_eq!(chunk_cap_tokens(20_000), 5_000);
+        assert_eq!(chunk_cap_tokens(1_000_000), CHUNK_MAX_TOKENS);
+    }
+
+    async fn db() -> SqlitePool {
+        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = ON").execute(&pool).await.unwrap();
+        sqlx::migrate!("src/db/migrations").run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', '유나', 1, 1)").execute(&pool).await.unwrap();
+        for c in ["conv1", "conv2"] {
+            sqlx::query("INSERT INTO conversations (id, title, character_id, mode, created_at, updated_at) VALUES (?, 't', 'c1', 'chat', 1, 1)")
+                .bind(c)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for s in 1..=12i64 {
+            let role = if s % 2 == 1 { "user" } else { "assistant" };
+            for (c, prefix) in [("conv1", "m"), ("conv2", "b")] {
+                sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, 1)")
+                    .bind(format!("{prefix}{s}"))
+                    .bind(c)
+                    .bind(s)
+                    .bind(role)
+                    .bind(format!("line {s}"))
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        }
+        pool
+    }
+
+    #[tokio::test]
+    async fn stale_tail_rollback_and_reset() {
+        let pool = db().await;
+        let c = convo(12);
+        insert_chunk(&pool, "conv1", &c[0..4], "a", "").await.unwrap();
+        insert_chunk(&pool, "conv1", &c[4..8], "b", "").await.unwrap();
+        insert_chunk(&pool, "conv1", &c[8..12], "c", "R").await.unwrap();
+        assert_eq!(valid_prefix(&list_chunks(&pool, "conv1").await.unwrap()).len(), 3);
+
+        // 덮은 메시지 편집 → 그 조각부터 제외에 쓰지 않음
+        assert_eq!(mark_stale_for_message(&pool, "conv1", "m6").await.unwrap(), 1);
+        assert_eq!(mark_stale_for_message(&pool, "conv1", "zzz").await.unwrap(), 0);
+        let rows = list_chunks(&pool, "conv1").await.unwrap();
+        assert_eq!(valid_prefix(&rows).len(), 1);
+
+        // 꼬리 삭제: seq 10 뒤를 덮은 조각은 지운다
+        assert_eq!(on_tail_rollback(&pool, "conv1", 10).await.unwrap(), 1);
+        // 여기부터 지우기
+        let rows = list_chunks(&pool, "conv1").await.unwrap();
+        assert_eq!(delete_from(&pool, "conv1", Some(&rows[1].id)).await.unwrap(), 1);
+        assert_eq!(list_chunks(&pool, "conv1").await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn rollup_edit_undo_and_branch_copy_remaps_ids() {
+        let pool = db().await;
+        let c = convo(12);
+        insert_chunk(&pool, "conv1", &c[0..4], "a", "").await.unwrap();
+        insert_chunk(&pool, "conv1", &c[4..8], "b", "old").await.unwrap();
+        let edited = save_rollup(&pool, "conv1", "new").await.unwrap();
+        assert_eq!((edited.rollup.as_str(), edited.edited_by_user), ("new", true));
+        let undone = undo_rollup(&pool, "conv1").await.unwrap().unwrap();
+        assert_eq!(undone.rollup, "old");
+        assert!(undo_rollup(&pool, "conv1").await.unwrap().is_none());
+
+        // 분기점 seq 6: 1-4 조각만 복제, id는 conv2(b*)로
+        assert_eq!(copy_for_branch(&pool, "conv1", "conv2", 6).await.unwrap(), 1);
+        let copied = list_chunks(&pool, "conv2").await.unwrap();
+        assert_eq!(copied.len(), 1);
+        assert_eq!(copied[0].msg_ids, vec!["b1", "b2", "b3", "b4"]);
+    }
+
+    #[tokio::test]
+    async fn apply_to_context_excludes_only_covered_and_builds_block() {
+        let pool = db().await;
+        let c = convo(12);
+        insert_chunk(&pool, "conv1", &c[0..8], "early part", "").await.unwrap();
+        let ids: Vec<String> = (1..=12).map(|s| format!("m{s}")).collect();
+        let mut ctx = ChatContext {
+            history: hist(&ids.iter().map(String::as_str).collect::<Vec<_>>()),
+            ..Default::default()
+        };
+        let applied = apply_to_context(&pool, "conv1", 6, &PresetPrompts::default(), &mut ctx).await.unwrap();
+        // m1~m6 제외 (m7·m8은 마지막 6개 안이라 남음)
+        assert_eq!(applied.excluded, 6);
+        assert_eq!(ctx.history.first().unwrap().content, "m7");
+        assert!(applied.block.unwrap().contains("early part"));
+        // 조각이 없으면 아무것도 하지 않음
+        let mut ctx2 = ChatContext { history: hist(&["b1"]), ..Default::default() };
+        assert!(apply_to_context(&pool, "conv2", 0, &PresetPrompts::default(), &mut ctx2).await.is_none());
+    }
+}

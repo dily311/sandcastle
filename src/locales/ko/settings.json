@@ -1225,7 +1225,9 @@
 			"previewUserName": "나",
 			"utilSlotSwitchSummary": "넘어가기 요약 지시",
 			"utilSlotSwitchHandoff": "넘어가기 요약 한 줄 (연결 글 맨 앞)",
-			"utilSlotSwitchOffer": "넘어가기 제안 지시"
+			"utilSlotSwitchOffer": "넘어가기 제안 지시",
+			"utilSlotMemoryGraphSummarize": "고급 기억 조각 요약·줄거리",
+			"utilSlotMemoryGraphStoryHeader": "고급 기억 줄거리 헤더"
 		},
 		"presetEditor": {
 			"markerCharDesc": "캐릭터 설명",

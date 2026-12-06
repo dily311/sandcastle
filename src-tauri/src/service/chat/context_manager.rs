@@ -48,6 +48,7 @@ impl ContextManager {
                 content: crate::service::chat::phone_extras::with_transfer_status(&crate::service::chat::illust::strip(&m.content), m.meta.as_ref()),
                 role: m.role,
                 source: None,
+                message_id: Some(m.id),
             })
             .collect();
 

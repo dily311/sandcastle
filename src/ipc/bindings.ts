@@ -394,6 +394,18 @@ export const commands = {
 	rejectMemoryGraphProposal: (proposalId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal_Serialize>("reject_memory_graph_proposal", { proposalId }, options),
 	/**  수동 기억 추출 (`run_by = user`, TaskManager 작업 1회) */
 	extractMemoryGraphNow: (conversationId: string, includeRecent: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ExtractReport>("extract_memory_graph_now", { conversationId, includeRecent }, options),
+	/**  고급 기억 요약 상태 (조각 목록·남은 메시지, AI 호출 없음) */
+	getMemorySummaryStatus: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryStatus_Serialize>("get_memory_summary_status", { conversationId }, options),
+	/**  기억 만들기 미리보기: 처리할 메시지·조각 수와 예상 토큰 (AI 호출 없음) */
+	previewMemorySummary: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryPreview>("preview_memory_summary", { conversationId }, options),
+	/**  기억 만들기·지금 요약 (`run_by = user`): 확정됐고 요약 안 된 메시지를 조각마다 요약·추출해 저장한다. 취소하면 앞 조각은 남는다 */
+	runMemorySummary: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryRunReport>("run_memory_summary", { conversationId }, options),
+	/**  요약 조각 지우기: `from_id`부터 끝까지 (없으면 전부). 지운 범위의 원문은 다음 보내기부터 다시 프롬프트에 들어간다 */
+	resetMemorySummary: (conversationId: string, fromId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("reset_memory_summary", { conversationId, fromId }, options),
+	/**  줄거리(롤업) 직접 고치기 */
+	saveMemoryRollup: (conversationId: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize>("save_memory_rollup", { conversationId, text }, options),
+	/**  줄거리 고친 것 되돌리기 (한 단계) */
+	undoMemoryRollup: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize | null>("undo_memory_rollup", { conversationId }, options),
 	/**  특정 기억 노드의 변경 이력(`memory_node_revisions`) 조회 (5-P-4) */
 	listMemoryGraphRevisions: (nodeId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNodeRevision_Serialize[]>("list_memory_graph_revisions", { nodeId }, options),
 	/**  특정 과거 리비전으로 되돌리기 (원자적 CAS, 5-P-4) */
@@ -992,6 +1004,10 @@ export type AppPrompts_Deserialize = {
 	memoryGraphStaticHeader?: PromptSlot,
 	/**  기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값) */
 	memoryGraphRecallHeader?: PromptSlot,
+	/**  고급 기억 조각 요약·롤업 지시 (영어 기본값) */
+	memoryGraphSummarize?: PromptSlot,
+	/**  고급 기억 줄거리 블록 헤더 (영어 기본값) */
+	memoryGraphStoryHeader?: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule?: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
@@ -1057,6 +1073,10 @@ export type AppPrompts_Serialize = {
 	memoryGraphStaticHeader: PromptSlot,
 	/**  기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값) */
 	memoryGraphRecallHeader: PromptSlot,
+	/**  고급 기억 조각 요약·롤업 지시 (영어 기본값) */
+	memoryGraphSummarize: PromptSlot,
+	/**  고급 기억 줄거리 블록 헤더 (영어 기본값) */
+	memoryGraphStoryHeader: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
@@ -4104,6 +4124,12 @@ export type MemoryGraphSetting_Deserialize = {
 	embeddingMode?: EmbeddingMode,
 	/**  2차 온디바이스 로컬 임베딩 설정 (옵트인, 기본 미설치, 5-P-6) */
 	localEmbed?: LocalEmbedConfig_Deserialize,
+	/**  요약 주기 N: 확정됐고 요약 안 된 메시지가 이만큼 쌓이면 자동 요약·추출 (4..=50, 기본 10) */
+	summaryEvery?: number,
+	/**  요약됐어도 프롬프트에 원문으로 남기는 최근 메시지 수 K (기본 20) */
+	keepRawMessages?: number,
+	/**  회상 노드에 근거 원문 인용을 붙이는 범위 */
+	recallQuotes?: RecallQuoteMode,
 };
 
 /**  구조화 기억 그래프 설정 (5-P, ADR-042). API·자동 추출 스위치는 기기 전용. */
@@ -4128,6 +4154,12 @@ export type MemoryGraphSetting_Serialize = {
 	embeddingMode: EmbeddingMode,
 	/**  2차 온디바이스 로컬 임베딩 설정 (옵트인, 기본 미설치, 5-P-6) */
 	localEmbed: LocalEmbedConfig_Serialize,
+	/**  요약 주기 N: 확정됐고 요약 안 된 메시지가 이만큼 쌓이면 자동 요약·추출 (4..=50, 기본 10) */
+	summaryEvery: number,
+	/**  요약됐어도 프롬프트에 원문으로 남기는 최근 메시지 수 K (기본 20) */
+	keepRawMessages: number,
+	/**  회상 노드에 근거 원문 인용을 붙이는 범위 */
+	recallQuotes: RecallQuoteMode,
 };
 
 export type MemoryNode = MemoryNode_Serialize | MemoryNode_Deserialize;
@@ -5828,6 +5860,11 @@ export type RecallMeta_Serialize = {
 	tokens: number,
 };
 
+/**  회상 근거 원문 인용 (plans/memory-merge-plan.md P7) */
+export type RecallQuoteMode = "off" | 
+/**  약속·관계·선호 타입이거나 핀·잠금 노드만 */
+"important" | "all";
+
 /**  어떤 텍스트에 적용할지 */
 export type RegexPlacement = 
 /**  사용자가 보낸 메시지 */
@@ -6578,6 +6615,38 @@ export type Suggestion = {
 
 export type SuggestionKind = "event" | "scene";
 
+export type SummaryChunk = SummaryChunk_Serialize | SummaryChunk_Deserialize;
+
+export type SummaryChunk_Deserialize = {
+	id: string,
+	conversationId: string,
+	fromSeq: number,
+	toSeq: number,
+	msgIds: string[],
+	text: string,
+	rollup: string,
+	tokens: number,
+	editedByUser: boolean,
+	prevRollup?: string | null,
+	stale: boolean,
+	createdAt: number,
+};
+
+export type SummaryChunk_Serialize = {
+	id: string,
+	conversationId: string,
+	fromSeq: number,
+	toSeq: number,
+	msgIds: string[],
+	text: string,
+	rollup: string,
+	tokens: number,
+	editedByUser: boolean,
+	prevRollup: string | null,
+	stale: boolean,
+	createdAt: number,
+};
+
 export type SummaryFailure = {
 	at: number,
 	/**  budget / timeout / cancelled / error / empty */
@@ -6610,6 +6679,23 @@ export type SummaryInfo_Serialize = {
 	failure: SummaryFailure | null,
 };
 
+/**  실행 전 미리보기 (요금이 드는 초기 처리 확인용) */
+export type SummaryPreview = {
+	messages: number,
+	chunks: number,
+	estTokens: number,
+};
+
+/**  실행 결과 */
+export type SummaryRunReport = {
+	chunksSaved: number,
+	messagesCovered: number,
+	memoriesCreated: number,
+	/**  요약 칸이 비어 조각을 저장하지 못한 수 (원문은 그대로 남음) */
+	summaryMissing: number,
+	cancelled: boolean,
+};
+
 /**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `summary`(기본 꺼짐, 켜는 것이 동의) */
 export type SummarySetting = SummarySetting_Serialize | SummarySetting_Deserialize;
 
@@ -6627,6 +6713,43 @@ export type SummarySetting_Serialize = {
 	apiProfileId: string | null,
 	/**  요약에 쓸 모델 (비우면 그 API의 기본 모델. 요약 API를 따로 정했을 때만 쓴다, ADR-020) */
 	model: string,
+};
+
+/**  기억 탭 상태 카드 */
+export type SummaryStatus = SummaryStatus_Serialize | SummaryStatus_Deserialize;
+
+/**  기억 탭 상태 카드 */
+export type SummaryStatus_Deserialize = {
+	/**  요약 대상(보이는 user·assistant) 메시지 수 */
+	total: number,
+	/**  유효 조각이 덮은 메시지 수 */
+	summarized: number,
+	/**  확정됐고 아직 요약 안 된 메시지 수 */
+	pending: number,
+	/**  다음 자동 요약까지 남은 메시지 수 (0이면 다음 응답 뒤) */
+	untilNext: number,
+	summaryEvery: number,
+	keepRaw: number,
+	auto: boolean,
+	staleFrom?: string | null,
+	chunks: SummaryChunk_Deserialize[],
+};
+
+/**  기억 탭 상태 카드 */
+export type SummaryStatus_Serialize = {
+	/**  요약 대상(보이는 user·assistant) 메시지 수 */
+	total: number,
+	/**  유효 조각이 덮은 메시지 수 */
+	summarized: number,
+	/**  확정됐고 아직 요약 안 된 메시지 수 */
+	pending: number,
+	/**  다음 자동 요약까지 남은 메시지 수 (0이면 다음 응답 뒤) */
+	untilNext: number,
+	summaryEvery: number,
+	keepRaw: number,
+	auto: boolean,
+	staleFrom: string | null,
+	chunks: SummaryChunk_Serialize[],
 };
 
 /**  응답 meta.info.summary와 컨텍스트 탭: 이 응답을 만들 때 쓴 요약 */

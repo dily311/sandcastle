@@ -359,6 +359,7 @@ async fn converse(
             role: m.role,
             content: m.content,
             source: None,
+            message_id: None,
         })
         .collect();
 
@@ -371,6 +372,7 @@ async fn converse(
                 role: "assistant".to_string(),
                 content: script,
                 source: None,
+                message_id: None,
             },
         );
     }

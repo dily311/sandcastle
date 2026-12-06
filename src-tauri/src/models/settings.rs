@@ -750,6 +750,30 @@ pub struct MemoryGraphSetting {
     /// 2차 온디바이스 로컬 임베딩 설정 (옵트인, 기본 미설치, 5-P-6)
     #[serde(default)]
     pub local_embed: crate::adapter::local_embed::LocalEmbedConfig,
+    /// 요약 주기 N: 확정됐고 요약 안 된 메시지가 이만큼 쌓이면 자동 요약·추출 (4..=50, 기본 10)
+    pub summary_every: u32,
+    /// 요약됐어도 프롬프트에 원문으로 남기는 최근 메시지 수 K (기본 20)
+    pub keep_raw_messages: u32,
+    /// 회상 노드에 근거 원문 인용을 붙이는 범위
+    pub recall_quotes: RecallQuoteMode,
+}
+
+/// 회상 근거 원문 인용 (plans/memory-merge-plan.md P7)
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RecallQuoteMode {
+    Off,
+    /// 약속·관계·선호 타입이거나 핀·잠금 노드만
+    #[default]
+    Important,
+    All,
+}
+
+impl MemoryGraphSetting {
+    /// 요약 주기 (범위 밖 저장값 방어)
+    pub fn summary_every(&self) -> usize {
+        self.summary_every.clamp(4, 50) as usize
+    }
 }
 
 impl Default for MemoryGraphSetting {
@@ -765,6 +789,9 @@ impl Default for MemoryGraphSetting {
             thresholds: crate::service::memory_graph::EmbeddingThresholds::default(),
             embedding_mode: crate::adapter::local_embed::EmbeddingMode::default(),
             local_embed: crate::adapter::local_embed::LocalEmbedConfig::default(),
+            summary_every: 10,
+            keep_raw_messages: 20,
+            recall_quotes: RecallQuoteMode::Important,
         }
     }
 }
@@ -906,6 +933,10 @@ pub struct AppPrompts {
     pub memory_graph_static_header: PromptSlot,
     /// 기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값)
     pub memory_graph_recall_header: PromptSlot,
+    /// 고급 기억 조각 요약·롤업 지시 (영어 기본값)
+    pub memory_graph_summarize: PromptSlot,
+    /// 고급 기억 줄거리 블록 헤더 (영어 기본값)
+    pub memory_graph_story_header: PromptSlot,
     /// 게임 AI 아이템 지급 규칙 (영어 기본값)
     pub give_item_rule: PromptSlot,
     /// 게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값)

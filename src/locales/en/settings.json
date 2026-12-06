@@ -1225,7 +1225,9 @@
 			"previewUserName": "User",
 			"utilSlotSwitchSummary": "Switch summary instruction",
 			"utilSlotSwitchHandoff": "Switch summary line (top of link text)",
-			"utilSlotSwitchOffer": "Switch suggestion instruction"
+			"utilSlotSwitchOffer": "Switch suggestion instruction",
+			"utilSlotMemoryGraphSummarize": "Advanced Memory Chunk Summary",
+			"utilSlotMemoryGraphStoryHeader": "Advanced Memory Story Header"
 		},
 		"presetEditor": {
 			"markerCharDesc": "Character Description",

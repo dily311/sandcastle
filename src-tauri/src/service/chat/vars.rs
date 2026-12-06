@@ -376,6 +376,7 @@ pub fn apply_triggers(ctx: &mut crate::models::ai_service::ChatContext, defs: &[
                         role: "system".into(),
                         content: text,
                         source: Some(crate::models::ai_service::PromptSource::named("var_trigger", key)),
+                        message_id: None,
                     },
                 );
             }
@@ -608,6 +609,7 @@ mod tests {
             role: "user".into(),
             content: "hi".into(),
             source: None,
+            message_id: None,
         });
         apply_triggers(&mut ctx, &defs, &vars);
         assert_eq!(ctx.system_rules, ["Aria is angry at Min.", "rule"]);

@@ -503,6 +503,7 @@ async fn compute_context(
                         role: m.role,
                         content: m.content,
                         source: None,
+                        message_id: Some(m.id),
                     })
                     .collect(),
                 extra_data: json!({ "variables": variables }),

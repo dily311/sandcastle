@@ -400,6 +400,7 @@ async fn prompt_hook_adds_blocks_within_limits() {
                 role: "user".into(),
                 content: format!("m{i}"),
                 source: None,
+                message_id: None,
             })
             .collect(),
         ..Default::default()

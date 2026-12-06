@@ -17,6 +17,7 @@ pub mod repo;
 pub mod sources;
 pub mod state;
 pub mod static_block;
+pub mod summarize;
 pub mod sync_index;
 #[cfg(test)]
 mod tests;

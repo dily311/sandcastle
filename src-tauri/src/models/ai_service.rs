@@ -302,7 +302,7 @@ impl PromptSource {
     }
 }
 
-#[derive(Serialize, Clone, specta::Type)]
+#[derive(Serialize, Clone, Default, specta::Type)]
 pub struct HistoryItem {
     pub role: String,
     pub content: String,
@@ -311,6 +311,10 @@ pub struct HistoryItem {
     /// 대화 기록에 끼워 넣은 시스템 출처 (없으면 일반 대화 기록)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<PromptSource>,
+    /// DB 메시지에서 온 항목의 id (원문 제외·회상 창 계산용, 직렬화하지 않음)
+    #[serde(skip)]
+    #[specta(skip)]
+    pub message_id: Option<String>,
 }
 
 #[derive(Serialize, specta::Type)]

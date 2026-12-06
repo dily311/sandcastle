@@ -177,6 +177,7 @@ pub fn apply(ctx: &mut ChatContext, answers: Vec<PluginPromptAnswer>) -> Vec<Plu
                             role: "system".into(),
                             content,
                             source: Some(crate::models::ai_service::PromptSource::named("plugin", &name)),
+                            message_id: None,
                         },
                     );
                 }

@@ -825,6 +825,7 @@ impl ChatManager {
                                 role: "user".into(),
                                 content: block,
                                 source: Some(crate::models::ai_service::PromptSource::of("memory_graph")),
+                                message_id: None,
                             });
                         }
                         serde_json::to_value(&out.meta).ok()
@@ -891,6 +892,7 @@ impl ChatManager {
                             role: "user".into(),
                             content: block,
                             source: Some(crate::models::ai_service::PromptSource::of("recall")),
+                            message_id: None,
                         });
                     }
                     serde_json::to_value(&out.meta).ok()
@@ -910,6 +912,7 @@ impl ChatManager {
                 role: "user".into(),
                 content: format!("[Instructions for this response]\n{e}"),
                 source: Some(crate::models::ai_service::PromptSource::of("regen_extra")),
+                message_id: None,
             });
         }
 

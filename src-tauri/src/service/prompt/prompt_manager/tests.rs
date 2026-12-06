@@ -41,6 +41,7 @@ fn hist(role: &str, content: &str) -> HistoryItem {
         role: role.into(),
         content: content.into(),
         source: None,
+        message_id: None,
     }
 }
 
@@ -403,6 +404,7 @@ fn attached_images_ride_along_with_their_messages() {
             role: "user".into(),
             content: "".into(),
             source: None,
+            message_id: None,
         },
         hist("assistant", "nice picture"),
     ];

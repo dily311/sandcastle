@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use serde::Deserialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::{
     error::{AppError, Result},
@@ -18,6 +18,7 @@ use crate::{
         memory::{self, store::MemoryStore},
         memory_graph::{
             extract::{self, ExtractReport},
+            summarize::{self, SummaryChunk, SummaryPreview, SummaryRunReport, SummaryStatus},
             repo::{self, CreateNodeInput, EditNodeInput},
             sync_index, ConfidenceLevel, ExtractCursor, MemoryFrame, MemoryNode, MemoryProposal, MemorySubjectType, MemoryType, NodeLifecycle, NodeOrigin,
             PromotionState, RestoreConflictPolicy, TombstoneReason,
@@ -338,6 +339,162 @@ pub async fn extract_memory_graph_now(
         .await?;
     crate::service::notify::task_done(&app, "기억 그래프", "기억 추출이 끝남");
     Ok(report)
+}
+
+/// 요약에 쓸 설정 묶음 (API·기억 그래프 설정·임베딩 설정·이야기 시각·프리셋)
+struct SummarySetup {
+    profile_id: String,
+    mg_cfg: crate::models::settings::MemoryGraphSetting,
+    mem_cfg: crate::models::settings::MemorySetting,
+    story_now: Option<String>,
+    preset_id: String,
+}
+
+fn summary_setup(
+    conv: &crate::models::conversation::Conversation,
+    app_settings: &SettingsState<AppSetting>,
+    plugin_settings: &SettingsState<PluginSetting>,
+) -> Result<SummarySetup> {
+    let (app_profile, app_preset) = app_settings
+        .0
+        .lock()
+        .map(|s| (s.selected_api_profile.clone().unwrap_or_default(), s.selected_preset.clone()))
+        .map_err(|_| AppError::internal("settings lock poisoned"))?;
+    let (mg_cfg, mem_cfg, story_now) = plugin_settings
+        .0
+        .lock()
+        .map(|s| {
+            let story = if s.phone.custom_datetime_enabled {
+                Some(format!("{} {}", s.phone.custom_date, s.phone.custom_time).trim().to_string()).filter(|t| !t.is_empty())
+            } else {
+                None
+            };
+            (s.memory_graph.clone(), s.memory.clone(), story)
+        })
+        .map_err(|_| AppError::internal("settings lock poisoned"))?;
+    let profile_id = crate::service::memory_graph::hooks::profile_for(mg_cfg.api_profile_id.as_deref(), conv, &app_profile);
+    let preset_id = conv.prompt_preset_id.clone().filter(|s| !s.is_empty()).unwrap_or(app_preset);
+    Ok(SummarySetup {
+        profile_id,
+        mg_cfg,
+        mem_cfg,
+        story_now,
+        preset_id,
+    })
+}
+
+/// 고급 기억 요약 상태 (조각 목록·남은 메시지, AI 호출 없음)
+#[tauri::command]
+#[specta::specta]
+pub async fn get_memory_summary_status(
+    state: State<'_, AppState>,
+    plugin_settings: State<'_, SettingsState<PluginSetting>>,
+    conversation_id: String,
+) -> Result<SummaryStatus> {
+    let cfg = plugin_settings
+        .0
+        .lock()
+        .map(|s| s.memory_graph.clone())
+        .map_err(|_| AppError::internal("settings lock poisoned"))?;
+    summarize::status(&state.db, &conversation_id, &cfg).await
+}
+
+/// 기억 만들기 미리보기: 처리할 메시지·조각 수와 예상 토큰 (AI 호출 없음)
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_memory_summary(
+    state: State<'_, AppState>,
+    app_settings: State<'_, SettingsState<AppSetting>>,
+    plugin_settings: State<'_, SettingsState<PluginSetting>>,
+    conversation_id: String,
+) -> Result<SummaryPreview> {
+    let conv = crate::db::conversation::get_conversation(&state.db, &conversation_id).await?;
+    let setup = summary_setup(&conv, &app_settings, &plugin_settings)?;
+    let limit = crate::service::summary::hooks::limit_of(&state.db, &setup.preset_id).await;
+    summarize::preview(&state.db, &conversation_id, &setup.mg_cfg, limit).await
+}
+
+/// 진행률 이벤트 (조각마다)
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SummaryProgress<'a> {
+    conversation_id: &'a str,
+    chunks_saved: u32,
+    messages_covered: u32,
+}
+
+/// 기억 만들기·지금 요약 (`run_by = user`): 확정됐고 요약 안 된 메시지를 조각마다 요약·추출해 저장한다. 취소하면 앞 조각은 남는다
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+#[specta::specta]
+pub async fn run_memory_summary(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ai: State<'_, Arc<AiService>>,
+    tasks: State<'_, Arc<TaskManager>>,
+    store: State<'_, Arc<MemoryStore>>,
+    app_settings: State<'_, SettingsState<AppSetting>>,
+    plugin_settings: State<'_, SettingsState<PluginSetting>>,
+    conversation_id: String,
+) -> Result<SummaryRunReport> {
+    plugins::require(&app, plugins::id::MEMORY_GRAPH)?;
+    let conv = crate::db::conversation::get_conversation(&state.db, &conversation_id).await?;
+    let setup = summary_setup(&conv, &app_settings, &plugin_settings)?;
+    if setup.profile_id.trim().is_empty() {
+        return Err(AppError::validation("기억을 만들 API를 먼저 고르세요 (대화 설정 또는 설정 > API 키)", None));
+    }
+    let (limit, preset_prompts) = crate::service::summary::hooks::preset_of(&state.db, &setup.preset_id).await;
+    let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, extract::FEATURE, "기억 만들기 (요약·추출)", false).owner_ref(&conversation_id);
+    let app2 = app.clone();
+    let report = tasks
+        .run_inline(job, |cancel| async move {
+            let rc = summarize::RunCtx {
+                db: &state.db,
+                store: &store,
+                ai: &ai,
+                profile_id: &setup.profile_id,
+                cfg: &setup.mg_cfg,
+                mem_cfg: &setup.mem_cfg,
+                story_now: setup.story_now.as_deref(),
+                preset: &preset_prompts,
+                context_limit: limit,
+            };
+            summarize::run_all(&rc, &conversation_id, 1, usize::MAX, &cancel, |r| {
+                let _ = app2.emit(
+                    "memory_summary::progress",
+                    SummaryProgress {
+                        conversation_id: &conversation_id,
+                        chunks_saved: r.chunks_saved,
+                        messages_covered: r.messages_covered,
+                    },
+                );
+            })
+            .await
+        })
+        .await?;
+    crate::service::notify::task_done(&app, "기억", "기억 만들기가 끝남");
+    Ok(report)
+}
+
+/// 요약 조각 지우기: `from_id`부터 끝까지 (없으면 전부). 지운 범위의 원문은 다음 보내기부터 다시 프롬프트에 들어간다
+#[tauri::command]
+#[specta::specta]
+pub async fn reset_memory_summary(state: State<'_, AppState>, conversation_id: String, from_id: Option<String>) -> Result<u32> {
+    Ok(summarize::delete_from(&state.db, &conversation_id, from_id.as_deref()).await? as u32)
+}
+
+/// 줄거리(롤업) 직접 고치기
+#[tauri::command]
+#[specta::specta]
+pub async fn save_memory_rollup(state: State<'_, AppState>, conversation_id: String, text: String) -> Result<SummaryChunk> {
+    summarize::save_rollup(&state.db, &conversation_id, &text).await
+}
+
+/// 줄거리 고친 것 되돌리기 (한 단계)
+#[tauri::command]
+#[specta::specta]
+pub async fn undo_memory_rollup(state: State<'_, AppState>, conversation_id: String) -> Result<Option<SummaryChunk>> {
+    summarize::undo_rollup(&state.db, &conversation_id).await
 }
 
 /// 특정 기억 노드의 변경 이력(`memory_node_revisions`) 조회 (5-P-4)

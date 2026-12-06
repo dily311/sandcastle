@@ -169,23 +169,15 @@ pub async fn load_conversation_context(db: &SqlitePool, conversation_id: &str) -
     })
 }
 
-/// 확정 버퍼 + 커서 + Least Privilege 필터를 적용해 이번 배치에서 추출할 메시지를 선택한다.
-pub async fn select_extractable_messages(
-    db: &SqlitePool,
-    ctx: &ConversationContext,
-    confirm_tail: u32,
-    include_recent: bool,
-) -> Result<(Vec<ExtractMessage>, i64)> {
-    let cursor = repo::get_cursor(db, ctx.scope, &ctx.conversation_id).await?;
-    let last_seq = cursor.as_ref().map_or(0, |c| c.last_extracted_seq);
-
+/// Least Privilege 필터(숨김·seenOnly·빈 글·user/assistant 외 제외)를 거친 대화 메시지 전체 (seq 오름차순)
+pub async fn load_visible_messages(db: &SqlitePool, conversation_id: &str) -> Result<Vec<ExtractMessage>> {
     let rows = sqlx::query(
         "SELECT id, seq, role, COALESCE(name, '') AS name, content, meta
          FROM messages
          WHERE conversation_id = ?
          ORDER BY seq ASC",
     )
-    .bind(&ctx.conversation_id)
+    .bind(conversation_id)
     .fetch_all(db)
     .await?;
 
@@ -213,24 +205,36 @@ pub async fn select_extractable_messages(
             content: trimmed.to_string(),
         });
     }
+    Ok(visible)
+}
 
+/// 확정 버퍼: 앞에서부터 몇 개가 확정됐는가 (끝의 `confirm_tail`개는 스와이프·재생성 가능 구간으로 뺀다)
+pub fn confirmed_len(visible: &[ExtractMessage], confirm_tail: u32) -> usize {
+    let tail = confirm_tail as usize;
+    let mut cutoff = visible.len().saturating_sub(tail);
+    // confirm_tail == 0이어도 직전 AI 응답 뒤 사용자 확인 응답이 없으면 스와이프/재생성 가능 구간으로 제외 (5-P-8 4.2)
+    if tail == 0 {
+        while cutoff > 0 && visible[cutoff - 1].role == "assistant" {
+            cutoff -= 1;
+        }
+    }
+    cutoff
+}
+
+/// 확정 버퍼 + 커서 + Least Privilege 필터를 적용해 이번 배치에서 추출할 메시지를 선택한다.
+pub async fn select_extractable_messages(
+    db: &SqlitePool,
+    ctx: &ConversationContext,
+    confirm_tail: u32,
+    include_recent: bool,
+) -> Result<(Vec<ExtractMessage>, i64)> {
+    let cursor = repo::get_cursor(db, ctx.scope, &ctx.conversation_id).await?;
+    let last_seq = cursor.as_ref().map_or(0, |c| c.last_extracted_seq);
+    let visible = load_visible_messages(db, &ctx.conversation_id).await?;
     if visible.is_empty() {
         return Ok((vec![], last_seq));
     }
-
-    let eligible_len = if include_recent {
-        visible.len()
-    } else {
-        let tail = confirm_tail as usize;
-        let mut cutoff = visible.len().saturating_sub(tail);
-        // confirm_tail == 0이어도 직전 AI 응답 뒤 사용자 확인 응답이 없으면 스와이프/재생성 가능 구간으로 제외 (5-P-8 4.2)
-        if tail == 0 {
-            while cutoff > 0 && visible[cutoff - 1].role == "assistant" {
-                cutoff -= 1;
-            }
-        }
-        cutoff
-    };
+    let eligible_len = if include_recent { visible.len() } else { confirmed_len(&visible, confirm_tail) };
 
     let batch: Vec<ExtractMessage> = visible
         .into_iter()
@@ -1106,7 +1110,67 @@ pub async fn run_extract(
             ..Default::default()
         });
     }
+    let (report, _) = run_extract_batch(db, store, ai, profile_id, cfg, mem_cfg, &ctx, &batch, story_now, preset, None, cancel).await?;
+    Ok(report)
+}
 
+/// 함께 요청할 조각 요약 (고급 기억, plans/memory-merge-plan.md P3)
+#[derive(Debug, Clone, Default)]
+pub struct StoryRequest {
+    /// 직전 조각의 롤업 (없으면 빈 글)
+    pub prev_rollup: String,
+    /// 이번에 롤업으로 접어 넣을 조각 요약 (없으면 롤업을 다시 쓰지 않는다)
+    pub fold: Option<String>,
+}
+
+/// 요약 요청을 프롬프트에 붙인다: 시스템 지시 뒤에 요약 지시, 대화 앞에 [Story so far]·[Fold into story so far]
+pub fn attach_story_request(prompt: &mut PromptMessage, story: &StoryRequest, preset: &PresetPrompts) {
+    if let Some(sys) = prompt.messages.iter_mut().find(|m| m.role == PromptRole::System) {
+        sys.content.push_str("\n\n");
+        sys.content.push_str(&app_prompts::memory_graph_summarize(preset));
+    }
+    if let Some(user) = prompt.messages.iter_mut().rev().find(|m| m.role == PromptRole::User) {
+        let mut pre = String::new();
+        if !story.prev_rollup.trim().is_empty() {
+            pre.push_str(&format!("\n[Story so far]\n{}\n", story.prev_rollup.trim()));
+        }
+        if let Some(f) = story.fold.as_deref().filter(|f| !f.trim().is_empty()) {
+            pre.push_str(&format!("\n[Fold into story so far]\n{}\n", f.trim()));
+        }
+        if let Some(pos) = user.content.find("\n[Conversation]\n") {
+            user.content.insert_str(pos, &pre);
+        } else {
+            user.content.push_str(&pre);
+        }
+    }
+}
+
+/// 스키마에 `summary`·`rollup` 칸을 더한다 (둘 다 선택 — 빠져도 추출 결과는 반영하고 조각만 저장하지 않는다)
+pub fn add_story_fields(schema: &mut ResponseSchema) {
+    if let Some(props) = schema.schema.get_mut("properties").and_then(Value::as_object_mut) {
+        props.insert("summary".into(), json!({ "type": ["string", "null"] }));
+        props.insert("rollup".into(), json!({ "type": ["string", "null"] }));
+    }
+}
+
+/// 이미 고른 배치로 추출을 한 번 돌린다. `story`가 있으면 같은 호출에서 조각 요약·롤업도 받는다 (구조화 결과 값을 함께 돌려줌)
+#[allow(clippy::too_many_arguments)]
+pub async fn run_extract_batch(
+    db: &SqlitePool,
+    store: &MemoryStore,
+    ai: &AiService,
+    profile_id: &str,
+    cfg: &MemoryGraphSetting,
+    mem_cfg: &MemorySetting,
+    ctx: &ConversationContext,
+    batch: &[ExtractMessage],
+    story_now: Option<&str>,
+    preset: &PresetPrompts,
+    story: Option<&StoryRequest>,
+    cancel: &CancellationToken,
+) -> Result<(ExtractReport, Value)> {
+    let ctx = ctx.clone();
+    let batch: Vec<ExtractMessage> = batch.to_vec();
     // 현재 대화 + phoneLink 상대 shared 노드를 모두 모은 뒤 이번 배치와 관련성이 높은 Top-K(15개)를 선정 (5-P-8 4.1)
     let partner_id = linked_partner_id(db, &ctx.conversation_id).await;
     let all_active = repo::list_nodes(
@@ -1153,7 +1217,14 @@ pub async fn run_extract(
         cfg.local_simple_mode,
         preset,
     );
-    let schema = extraction_schema(cfg.local_simple_mode);
+    let mut prompt = prompt;
+    let mut schema = extraction_schema(cfg.local_simple_mode);
+    if let Some(st) = story {
+        attach_story_request(&mut prompt, st, preset);
+        add_story_fields(&mut schema);
+        // 요약·롤업·인용까지 한 번에 받으므로 출력 몫을 늘린다
+        prompt.chat_options.max_tokens = Some(3000);
+    }
     let model = resolve_extract_model_override(cfg);
 
     let structured = ai
@@ -1189,5 +1260,5 @@ pub async fn run_extract(
         let _ = sync_index::index_pending_outbox(db, store, ai, mem_cfg, cancel).await;
     }
 
-    Ok(report)
+    Ok((report, structured.value))
 }
