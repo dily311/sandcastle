@@ -13,6 +13,7 @@ import { watchSystemInsets } from "$app/systemInsets";
 import { watchKeepAlive } from "$app/keepAlive";
 import { watchAndroidBack } from "$app/androidBack.svelte";
 import { commands } from "$shared/ipc/client";
+import { initGeneratedDir } from "$shared/ipc/file";
 
 // 입력칸이나 텍스트가 선택된 상태에서는 브라우저/OS 기본 컨텍스트 메뉴(복사·잘라내기·붙여넣기·번역 등)를 허용하고,
 // 그 외 빈 화면·UI 크롬에서만 기본 우클릭 메뉴를 막는다 (필요한 곳은 자체 ContextMenu 사용)
@@ -52,18 +53,19 @@ async function boot() {
 	}
 
 	// i18n 초기화와 백엔드 준비 대기를 병렬 실행 (완료 전까지 boot-splash 유지)
-	await Promise.all([initI18n(), waitForBackend()]);
+	await Promise.all([initI18n(), waitForBackend(), initGeneratedDir()]);
 
 	void appSetting.load();
 	watchSystemInsets();
 	const target = document.getElementById("app")!;
-	document.getElementById("boot-splash")?.remove();
 	// 메신저·대화방 창 (5-I, ADR-037): 같은 index.html, 메인 셸 대신 가벼운 창 화면
 	const win = currentWindowKind();
 	if (win) {
+		document.getElementById("boot-splash")?.remove();
 		mount(WindowShell, { target, props: { win } });
 		return;
 	}
+	// 메인 셸은 AppShell이 테마·설정·목록 로딩을 마친 뒤 #boot-splash를 한 번에 닫는다 (이중 로딩 방지)
 	mount(AppShell, { target });
 
 	// Android: AI 작업이 도는 동안 앱이 얼지 않게 (화면 꺼짐·뒤로 가기)

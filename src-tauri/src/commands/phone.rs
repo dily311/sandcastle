@@ -365,7 +365,7 @@ pub async fn open_phone_window(app: AppHandle, title: String) -> Result<()> {
     #[cfg(mobile)]
     {
         let _ = title;
-		Err(AppError::validation("폰 별도 창은 데스크톱에서만", None))
+        Err(AppError::validation("폰 별도 창은 데스크톱에서만", None))
     }
 }
 

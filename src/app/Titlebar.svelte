@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { ChevronDown, ChevronLeft, ChevronRight, Copy, CornerUpLeft, Download, Folder, FolderMinus, GitBranch, Menu, Minus, PanelLeft, PanelRight, Pencil, Pin, PinOff, Plus, Square, Trash2, UserRound, Users, X } from "@lucide/svelte";
+	import { BookOpen, ChevronLeft, ChevronRight, Copy, CornerUpLeft, Download, EllipsisVertical, Folder, FolderMinus, GitBranch, Menu, Minus, PanelLeft, PanelRight, Pencil, Pin, PinOff, Plus, Square, Trash2, UserRound, Users, X } from "@lucide/svelte";
 	import { _ } from "svelte-i18n";
 	import { getCurrentWindow } from "@tauri-apps/api/window";
 	import { ContextMenu, IconButton, type MenuItem } from "$shared/ui";
@@ -71,7 +71,7 @@
 		el.select();
 	}
 
-	let menu = $state<{ x: number; y: number } | null>(null);
+	let menu = $state<{ x: number; y: number; align?: "start" | "end" } | null>(null);
 	const menuItems = $derived.by((): MenuItem[] => {
 		const c = conv;
 		if (!c) return [];
@@ -115,6 +115,7 @@
 						},
 					]
 				: []),
+			{ label: c.readMode ? $_("chatExtra.readView.toChatMode") : $_("chatView.readModeAria"), icon: BookOpen, separator: true, onselect: () => void library.setReadMode(c.id, !c.readMode) },
 			{ label: $_("settings.chrome.rename"), icon: Pencil, separator: true, onselect: startRename },
 			{ label: c.pinned ? $_("settings.chrome.unpin") : $_("settings.chrome.pin"), icon: c.pinned ? PinOff : Pin, onselect: () => library.togglePin(c.id) },
 			{
@@ -152,7 +153,7 @@
 	});
 	function openMenu(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		menu = { x: r.left, y: r.bottom + 4 };
+		menu = { x: r.right, y: r.bottom + 4, align: "end" };
 	}
 
 	/** 좁은 화면(대화 외 화면)은 마지막 이름만 보이므로, 그 옆 ▾ 메뉴에서 상위 경로로 이동 */
@@ -249,16 +250,18 @@
 	}
 </script>
 
-<!-- 프로그램 헤더: 사이드바 · 뒤로/앞으로 · 화면 제목 · (빈 곳은 창 끌기) · 오른쪽 패널 · 창 버튼 -->
-<header class="titlebar sc-titlebar" class:frameless={theme.setting.isFrameless} class:desktop={!layout.mobile} class:mobile={layout.mobile} class:narrow={layout.narrow} data-tauri-drag-region>
+<!-- 프로그램 헤더: 사이드바 · 뒤로/앞으로 · 화면 제목 · (빈 곳은 창 끌기) · 더 보기 · 오른쪽 패널 · 창 버튼 -->
+<header class="titlebar sc-titlebar" class:frameless={theme.setting.isFrameless} class:desktop={!layout.mobile} class:mobile={layout.mobile} class:narrow={layout.narrow} class:hidden={layout.narrow && layout.chromeHidden} style:--sidebar-width="{layout.sidebarWidth}px" data-tauri-drag-region>
 	{#if layout.narrow}
-		<!-- 휴대폰: 메뉴 · 뒤로 · 지금 화면 이름 · 패널 -->
+		<!-- 휴대폰: 메뉴 · 뒤로 · 지금 화면 이름 · 더 보기 · 패널 -->
 		<IconButton label={$_("settings.chrome.menuTitle")} onclick={() => layout.toggleSidebar()}><Menu /></IconButton>
 		{#if nav.canBack}<IconButton label={$_("settings.chrome.backAria")} onclick={() => nav.back()}><ChevronLeft /></IconButton>{/if}
 	{:else}
-		<IconButton label={layout.sidebar ? $_("settings.chrome.closeSidebar") : $_("settings.chrome.openSidebar")} size="sm" active={layout.sidebar} onclick={() => layout.toggleSidebar()}>
-			<PanelLeft />
-		</IconButton>
+		<div class="left-zone" class:sidebar-open={layout.sidebar} data-tauri-drag-region>
+			<IconButton label={layout.sidebar ? $_("settings.chrome.closeSidebar") : $_("settings.chrome.openSidebar")} size="sm" active={layout.sidebar} onclick={() => layout.toggleSidebar()}>
+				<PanelLeft />
+			</IconButton>
+		</div>
 		<div class="history">
 			<IconButton label={$_("settings.chrome.backShortcut")} size="sm" disabled={!nav.canBack} onclick={() => nav.back()}><ChevronLeft /></IconButton>
 			<IconButton label={$_("settings.chrome.forwardShortcut")} size="sm" disabled={!nav.canForward} onclick={() => nav.forward()}><ChevronRight /></IconButton>
@@ -284,21 +287,21 @@
 				{:else}
 					<button class="crumb last" title={$_("settings.chrome.clickToRename")} onclick={startRename}>{t.label}</button>
 				{/if}
-				<IconButton label={layout.narrow ? $_("settings.chrome.parentAndConvActions") : $_("settings.chrome.convActions")} size="sm" onclick={openMenu}><ChevronDown /></IconButton>
 			{:else if t.to && i < title.length - 1}
 				<button class="crumb" title={$_("settings.chrome.goToNamed", { values: { label: t.label } })} onclick={() => nav.go(t.to!)}>{t.label}</button>
 			{:else}
 				<span class:last={i === title.length - 1}>{t.label}</span>
 			{/if}
 		{/each}
-		{#if layout.narrow && !conv && crumbMenu.length}
-			<IconButton label={$_("settings.chrome.parentScreen")} size="sm" onclick={openMenu}><ChevronDown /></IconButton>
-		{/if}
 	</h1>
-	<ContextMenu at={menu} items={fullMenu} label={$_("settings.chrome.navMenuAria")} onclose={() => (menu = null)} />
 	<div class="drag" data-tauri-drag-region></div>
 
 	<PluginCommands />
+	{#if fullMenu.length}
+		<IconButton label={conv ? $_("settings.chrome.convActions") : $_("settings.chrome.parentScreen")} size={layout.narrow ? "md" : "sm"} onclick={openMenu}>
+			<EllipsisVertical />
+		</IconButton>
+	{/if}
 	{#if panel.available}
 		<IconButton label={panel.open ? $_("settings.chrome.closeRightPanel") : $_("settings.chrome.openRightPanel")} size={layout.narrow ? "md" : "sm"} active={panel.open} onclick={() => panel.toggle()}>
 			<PanelRight />
@@ -331,6 +334,7 @@
 		{@render winButtons()}
 	{/if}
 </header>
+<ContextMenu at={menu} items={fullMenu} label={$_("settings.chrome.navMenuAria")} onclose={() => (menu = null)} />
 
 {#snippet winButtons()}
 	{#if showWindowControls && theme.setting.isFrameless && layout.desktop}
@@ -353,10 +357,31 @@
 		border-bottom: 1px solid var(--border);
 		flex: none;
 		user-select: none;
+		transition: height 180ms ease, opacity 150ms ease, border-color 150ms ease;
+	}
+	.titlebar.hidden {
+		height: 0;
+		min-height: 0;
+		overflow: hidden;
+		opacity: 0;
+		border-bottom-color: transparent;
+		pointer-events: none;
 	}
 	/* 좁은 화면 배치 (위 마크업의 layout.narrow 분기와 같은 기준). 높이만 휴대폰(.mobile)에서 크게 — tokens.css */
 	.titlebar.narrow {
 		padding: 0 var(--space-1);
+	}
+	.left-zone {
+		display: flex;
+		align-items: center;
+		flex: none;
+		height: 100%;
+		margin-right: var(--space-4);
+	}
+	.left-zone.sidebar-open {
+		width: calc(var(--sidebar-width, 220px) - var(--space-2));
+		margin-right: var(--space-2);
+		border-right: 1px solid var(--border);
 	}
 	.titlebar.narrow .title {
 		flex: 1;

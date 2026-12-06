@@ -81,6 +81,8 @@ mod tests {
         assert_eq!(chat_label("c1", |l| taken.contains(&l)), "chat-c1-3");
         assert_eq!(chat_label("c2", |l| taken.contains(&l)), "chat-c2");
         assert_eq!(chat_label("a b/c", |_| false), "chat-a_b_c", "창 이름에 못 쓰는 글자는 _");
-        assert!(is_phone_or_chat_window("phone") && is_phone_or_chat_window("chat-c1-2") && !is_phone_or_chat_window("main") && !is_phone_or_chat_window("widget"));
+        assert!(
+            is_phone_or_chat_window("phone") && is_phone_or_chat_window("chat-c1-2") && !is_phone_or_chat_window("main") && !is_phone_or_chat_window("widget")
+        );
     }
 }

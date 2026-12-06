@@ -144,7 +144,6 @@
 			{ id: "settings", label: $_("chatView.tabSettings"), icon: SlidersHorizontal },
 			{ id: "context", label: $_("chatView.tabContext"), icon: Gauge },
 			{ id: "toc", label: $_("chatView.tabToc"), icon: ListTree },
-			{ id: "bookmarks", label: $_("chatView.tabBookmarks"), icon: Bookmark },
 			...(plugins.on("summary") || plugins.on("memory") || plugins.on("memory_graph") ? [{ id: "memory", label: $_("chatView.tabMemory"), icon: Database }] : []),
 			...(plugins.on("lint") ? [{ id: "lint", label: $_("chatView.tabLint"), icon: SpellCheck }] : []),
 			{ id: "branches", label: $_("chatView.tabBranches"), icon: GitBranch },
@@ -260,13 +259,36 @@
 		return out;
 	});
 
-	// ---- 스크롤: 맨 아래 근처면 새 내용에 따라감 ----
+	// ---- 스크롤: 맨 아래 근처면 새 내용에 따라감 + 모바일 스크롤 방향에 따라 주변 UI 숨김 ----
 	let scroller: HTMLDivElement | undefined = $state();
 	let stick = true;
+	let lastScrollTop = 0;
+	let scrollDelta = 0;
 	function onscroll() {
 		if (!scroller) return;
-		stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
-		if (scroller.scrollTop < 300 && start > 0) void showEarlier();
+		const st = scroller.scrollTop;
+		const nearBottom = scroller.scrollHeight - st - scroller.clientHeight < 80;
+		stick = nearBottom;
+		if (st < 300 && start > 0) void showEarlier();
+		if (layout.narrow) {
+			const diff = st - lastScrollTop;
+			if (st <= 24 || nearBottom) {
+				layout.chromeHidden = false;
+				scrollDelta = 0;
+			} else if ((diff > 0 && scrollDelta < 0) || (diff < 0 && scrollDelta > 0)) {
+				scrollDelta = diff;
+			} else {
+				scrollDelta += diff;
+				if (scrollDelta > 28) {
+					layout.chromeHidden = true;
+					scrollDelta = 0;
+				} else if (scrollDelta < -18) {
+					layout.chromeHidden = false;
+					scrollDelta = 0;
+				}
+			}
+		}
+		lastScrollTop = st;
 	}
 	async function scrollToEnd(force = false) {
 		await tick();
@@ -564,103 +586,8 @@
 		ghost: $_("chatExtra.sources.ghost"),
 	});
 
-	// ---- 읽기 모드: 대화가 읽기 화면(ReadView)으로 바뀐다 (5-E-6-2, ADR-031) ----
-	function toReadMode() {
-		if (conv) void library.setReadMode(conv.id, true);
-	}
-	
-	// ---- 채팅 파일 관리 ----
-	let menu = $state<{ x: number; y: number; align?: "start" | "end" } | null>(null);
-	const menuItems = $derived.by((): MenuItem[] => {
-		const c = conv;
-		if (!c) return [];
-		const parent = (c.meta as { branch?: { parentId: string } } | null)?.branch?.parentId;
-		const folders = library.foldersOf(charId ?? "");
-		const navChildren: MenuItem[] = [
-			{ label: $_("nav.character"), icon: Users, onselect: () => nav.go({ page: "character" }) },
-			...(charId
-				? [
-						{
-							label: character?.name ?? $_("chatView.goCharPage"),
-							icon: UserRound,
-							onselect: () => nav.go({ page: "character", charId: charId ?? undefined }),
-						},
-					]
-				: []),
-			...(parent && library.conversation(parent)
-				? [{ label: $_("chatView.goParentMenu"), icon: CornerUpLeft, separator: true, onselect: () => nav.go({ page: "character", charId, convId: parent }) }]
-				: []),
-		];
-		return [
-			{ label: $_("chatView.navigateMenu"), icon: CornerUpLeft, children: navChildren },
-			...(charId
-				? [
-						{
-							label: $_("chatView.newConvMenu"),
-							icon: Plus,
-							separator: true,
-							onselect: async () => {
-								const created = await library.createConversation(charId);
-								onopen(created.id);
-							},
-						},
-					]
-				: []),
-			// 폰으로 이어 가기 (5-M-6-2): 이어진 폰 대화로, 그사이 일을 요약해 건넴
-			...(plugins.on("phone") ? [{ label: $_("phoneSwitch.toPhone"), icon: Smartphone, separator: true, onselect: () => void switchSides(c) }] : []),
-			{ label: $_("chatView.renameMenu"), icon: Pencil, separator: true, onselect: startRename },
-			// 다른 캐릭터로 옮기기 (5-O-3)
-			...(c.mode !== "phone" ? [{ label: $_("chatExtra.moveConv.menu"), icon: ArrowRightLeft, onselect: () => (moving = c) }] : []),
-			{ label: c.pinned ? $_("chatView.unpinMenu") : $_("chatView.pinMenu"), icon: c.pinned ? PinOff : Pin, onselect: () => library.togglePin(convId) },
-			{
-				label: $_("chatView.forkMenu"),
-				icon: Copy,
-				separator: true,
-				onselect: async () => {
-					const d = await library.duplicate(convId);
-					if (d) nav.go({ page: "character", charId: d.characterId ?? undefined, convId: d.id });
-				},
-			},
-			{
-				label: $_("chatView.branchLastMenu"),
-				icon: GitBranch,
-				disabled: !c.messageCount,
-				onselect: async () => {
-					const [last] = await call(commands.getMessages(convId, 1, null), { source: "chat" });
-					if (!last) return;
-					const b = await library.branch(convId, last.id);
-					nav.go({ page: "character", charId, convId: b.id });
-					toasts.success($_("chatView.branchCreatedToast"));
-				},
-			},
-			...folders.map((f, i) => ({
-				label: $_("chatView.moveFolderMenu", { values: { name: f.name } }),
-				icon: Folder,
-				separator: i === 0,
-				checked: c.folderId === f.id,
-				onselect: () => library.move(c.id, f.id),
-			})),
-			...(c.folderId ? [{ label: $_("chatView.removeFolderMenu"), icon: FolderMinus, onselect: () => library.move(convId, null) }] : []),
-			{ label: $_("chatView.exportMenu"), icon: Download, separator: true, onselect: () => convActions.exportMenu(c) },
-			{ label: $_("common.delete"), icon: Trash2, danger: true, onselect: () => convActions.remove(c) },
-		];
-	});
-
 	/** 다른 캐릭터로 옮기는 중인 대화 (5-O-3) */
 	let moving = $state<Conversation | null>(null);
-
-	function openMenu(e: MouseEvent) {
-		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		menu = { x: r.right, y: r.bottom + 4, align: "end" };
-	}
-
-	async function startRename() {
-		if (!conv) return;
-		const cur = conv.title ?? "";
-		const t = await promptText({ title: $_("chatView.renameConvTitle"), input: { value: cur, placeholder: $_("chatView.renameConvPlaceholder") }, confirmLabel: $_("chatView.renameConfirm") });
-		if (t === null || t === undefined) return;
-		if (t.trim() && t.trim() !== conv.title) await library.rename(conv.id, t);
-	}
 </script>
 
 <div class="chat sc-chat" class:no-list={!listShown || layout.narrow} class:no-panel={!panel.open || layout.narrow}>
@@ -675,21 +602,6 @@
 	{/if}
 
 	<section class="reader" bind:this={readerEl}>
-		<header class="bar" class:listing={listShown}>
-			<div class="left">
-				<IconButton label={listShown ? $_("chatView.closeListAria") : $_("chatView.openListAria")} size="sm" active={listShown} onclick={toggleList}><Scroll /></IconButton>
-			</div>
-			<div>
-				<IconButton label={$_("chatView.readModeAria")} size="sm" onclick={toReadMode}><BookOpen /></IconButton>
-				<IconButton label={$_("chatView.detailsAria")} size="sm" onclick={openMenu}><EllipsisVertical /></IconButton>
-				<ContextMenu
-					at={menu}
-					label={$_("chatView.fileMenuAria")}
-					items={menuItems}
-					onclose={() => (menu = null)}
-				/>
-			</div>
-		</header>
 		{#if selecting}
 			<div class="selbar" role="toolbar" aria-label={$_("chatView.selectToolbarAria")}>
 				<b>{$_("chatView.selectedCount", { values: { count: picked.size } })}</b>
@@ -752,7 +664,7 @@
 			{/if}
 		</div>
 
-		<div class="composer sc-composer">
+		<div class="composer sc-composer" class:chrome-hidden={layout.narrow && layout.chromeHidden && !draft.trim()}>
 			{#if pending.length}
 				<div class="attach-strip pending-strip" aria-label={$_("chatView.attachStripAria")}>
 					{#each pending as p, i (p.url)}
@@ -873,31 +785,6 @@
 		min-height: 0;
 		background: var(--surface);
 		position: relative;
-	}
-	.bar {
-		flex: none;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		padding: var(--space-1) var(--space-3);
-	}
-	.bar :global(.icon-btn) {
-		opacity: 0.72;
-		transition: opacity var(--duration-fast) var(--ease);
-	}
-	.bar:hover :global(.icon-btn),
-	.bar:focus-within :global(.icon-btn),
-	.bar.listing :global(.icon-btn) {
-		opacity: 1;
-	}
-	@media (hover: none) {
-		.bar :global(.icon-btn) {
-			opacity: 1;
-		}
-	}
-	.bar .left {
-		display: flex;
 	}
 	.attach-strip {
 		display: flex;
@@ -1058,6 +945,17 @@
 		max-width: var(--page-narrow);
 		width: 100%;
 		margin: 0 auto;
+		max-height: 400px;
+		transition: max-height 180ms ease, opacity 150ms ease, padding 180ms ease, border-color 150ms ease;
+	}
+	.composer.chrome-hidden {
+		max-height: 0;
+		opacity: 0;
+		padding-top: 0;
+		padding-bottom: 0;
+		border-top-color: transparent;
+		overflow: hidden;
+		pointer-events: none;
 	}
 
 	.write {

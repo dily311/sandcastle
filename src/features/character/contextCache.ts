@@ -117,8 +117,9 @@ export function evaluateContextCache({ usage, model, apiFormat, baseUrl, t, now 
 	const effectiveModel = (model || usage.cache?.lastModel || "").trim();
 	if (!effectiveModel || (!format && !url)) return idle([t("contextMeter.cacheReasonNoModel")]);
 
+	const normModel = (m: string) => m.trim().toLowerCase().replace(/^models\//, "");
 	const diag = usage.cache ?? null;
-	const sameLastModel = !diag?.lastModel || diag.lastModel.toLowerCase() === effectiveModel.toLowerCase();
+	const sameLastModel = !diag?.lastModel || normModel(diag.lastModel) === normModel(effectiveModel);
 	const lastCached = sameLastModel ? (diag?.lastCachedTokens ?? null) : null;
 	const hit = lastCached != null && lastCached > 0;
 	// 캐시를 쓴 적이 있나: 직전 응답 또는 그 앞 응답 (모델이 바뀌었으면 새로 시작)

@@ -89,7 +89,6 @@
 	$effect(() =>
 		panel.register([
 			{ id: "toc", label: $_("chatExtra.readView.toc"), icon: ListTree },
-			{ id: "bookmarks", label: $_("chatExtra.readView.bookmarks"), icon: Bookmark },
 			{ id: "branches", label: $_("chatExtra.readView.branches"), icon: GitBranch },
 			...(plugins.on("status") ? [{ id: "status", label: $_("chatExtra.readView.status"), icon: Variable }] : []),
 			{ id: "theme", label: $_("chatExtra.readView.theme"), icon: Palette },

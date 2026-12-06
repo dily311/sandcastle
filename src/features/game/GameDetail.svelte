@@ -397,6 +397,11 @@
 	.ident h1 {
 		font-size: var(--text-2xl);
 	}
+	@media (max-width: 720px) {
+		.ident h1 {
+			font-size: var(--text-lg);
+		}
+	}
 	.cta {
 		display: flex;
 		gap: var(--space-2);

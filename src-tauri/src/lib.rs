@@ -30,7 +30,12 @@ use service::ai::AiService;
 pub mod sys;
 pub mod task;
 use crate::{
-    models::settings::{AppSetting, FeatureSetting, ThemeSetting}, state::{AppState, WindowMode}, sys::{settings::{BackendReady, SettingsState}, themes::ThemeManager},
+    models::settings::{AppSetting, FeatureSetting, ThemeSetting},
+    state::{AppState, WindowMode},
+    sys::{
+        settings::{BackendReady, SettingsState},
+        themes::ThemeManager,
+    },
 };
 use commands::{
     ai_service::*, character_image::*, chat::*, community::*, conversation::*, convert::*, data::*, game_engine::*, game_manager::*, ghost::*, import::*,

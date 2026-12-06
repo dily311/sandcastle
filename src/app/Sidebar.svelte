@@ -16,6 +16,7 @@
 	import { nav, type Page } from "./nav.svelte";
 	import { layout, SIDEBAR_MAX, SIDEBAR_MIN } from "./layout.svelte";
 	import { plugins, type PluginId } from "$shared/stores/plugins.svelte";
+	import { phone } from "$features/phone/phone.svelte";
 
 	// 화면이 늘어나면 여기에 추가 (페르소나는 아래 사용자 프로필에서)
 	// 폰·게임은 코어 플러그인이 꺼져 있으면 숨김
@@ -449,7 +450,7 @@
 	<nav aria-label={$_("settings.chrome.navAria")}>
 		{#each items as it (it.page)}
 			<button class="item" class:on={cur.page === it.page} aria-current={cur.page === it.page ? "page" : undefined} title={keyHint(`nav.${it.page}`, it.label)} aria-keyshortcuts={shortcuts.keysOf(`nav.${it.page}`)[0]?.replace("Mod", "Control")} onclick={() => nav.go({ page: it.page } as never)}>
-				<it.icon />{it.label}
+				<it.icon /><span>{it.label}</span>{#if it.page === "phone" && phone.unread}<span class="nav-badge" aria-label={`${phone.unread}`}>{phone.unread > 99 ? "99+" : phone.unread}</span>{/if}
 			</button>
 		{/each}
 	</nav>
@@ -622,6 +623,20 @@
 		align-items: center;
 		gap: 2px;
 		background: var(--bg);
+	}
+	.nav-badge {
+		margin-left: auto;
+		min-width: 18px;
+		height: 18px;
+		padding: 0 5px;
+		border-radius: 999px;
+		background: var(--danger, #e5484d);
+		color: #fff;
+		font-size: 11px;
+		font-weight: 600;
+		line-height: 18px;
+		text-align: center;
+		font-variant-numeric: tabular-nums;
 	}
 	/* 묶음 안의 대화 목록: 스크롤은 바깥 목록(ul.tree)이 하므로 여기서는 늘 펼쳐 둠 */
 	.lists ul.gl {

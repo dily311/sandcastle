@@ -174,7 +174,10 @@
 		subOpen = false;
 		query = "";
 		await positionMain();
-		searchEl?.focus();
+		// 터치 기기(모바일)에서는 검색창 자동 포커스로 가상 키보드가 올라오며 레이아웃이 튀는 것을 방지
+		if (!window.matchMedia?.("(pointer: coarse)").matches) {
+			searchEl?.focus();
+		}
 	}
 
 	function selectModel(next: string | null) {
@@ -247,7 +250,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={onKey} onpointerdown={onWindowDown} onresize={closeAll} />
+<svelte:window onkeydown={onKey} onpointerdown={onWindowDown} onresize={() => { if (open) void positionMain(); }} />
 
 <div class="picker">
 	<button

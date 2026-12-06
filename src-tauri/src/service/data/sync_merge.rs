@@ -105,13 +105,24 @@ fn key_text(vals: &[Value]) -> String {
     serde_json::to_string(vals).unwrap_or_default()
 }
 
+fn is_emptyish(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::String(s) => s.is_empty() || s == "[]" || s == "{}",
+        Value::Array(a) => a.is_empty(),
+        Value::Object(m) => m.is_empty(),
+        _ => false,
+    }
+}
+
 fn same_content(local: &Map<String, Value>, remote: &Map<String, Value>) -> bool {
     // 시각 칸은 비교하지 않는다 (처음 만든 기본 페르소나·프리셋은 기기마다 만든 시각만 다름)
+    // 비어 있는 값끼리(null · "" · "[]" · "{}" · [] · {})는 표기 차이일 뿐 같은 내용으로 본다
     remote
         .iter()
         .filter(|(k, _)| !matches!(k.as_str(), "updated_at" | "created_at"))
         .all(|(k, v)| match local.get(k) {
-            Some(l) => l == v || (l.as_f64().is_some() && l.as_f64() == v.as_f64()),
+            Some(l) => l == v || (is_emptyish(l) && is_emptyish(v)) || (l.as_f64().is_some() && l.as_f64() == v.as_f64()),
             None => true, // 이 기기에 없는 열은 비교하지 않는다
         })
 }

@@ -690,7 +690,7 @@
 			"mergeCount": "{count} merges",
 			"reincludeBtn": "Re-include",
 			"noPeers": "No synced devices yet",
-			"rollbackGroup": "Roll Back Merge",
+			"rollbackGroup": "Restore",
 			"rollbackGroupDesc": "Automatic snapshots taken before merges (last 3). Selecting one restores it on next restart.",
 			"useBackupBtn": "Use Snapshot"
 		},

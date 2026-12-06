@@ -6,7 +6,7 @@
 	import { checkOnStart } from "./updateCheck";
 	import { watchAutoSync } from "./autoSync.svelte";
 	import { onMount } from "svelte";
-	import { ConfirmHost, ImageViewerHost, installImageZoom, Spinner, Toasts } from "$shared/ui";
+	import { ConfirmHost, ImageViewerHost, installImageZoom, Toasts } from "$shared/ui";
 	import { library } from "$features/character/library.svelte";
 	import CharacterPage from "$features/character/CharacterPage.svelte";
 	import { captureGlobalErrors, logs } from "$shared/stores/log.svelte";
@@ -35,15 +35,27 @@
 	import { watchSyncProgress } from "./syncProgress.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
+	import { phone } from "$features/phone/phone.svelte";
 	import { _ } from "svelte-i18n";
 
 	let ready = $state(false);
-	let bootKey = $state<"preparing" | "loadingTheme" | "loadingSettings" | "loadingLibrary">("preparing");
+	function setSplashMsg(key: "preparing" | "loadingTheme" | "loadingSettings" | "loadingLibrary") {
+		const el = document.getElementById("boot-splash-msg");
+		if (el) el.textContent = $_(`boot.${key}`);
+	}
+	function dismissSplash() {
+		const el = document.getElementById("boot-splash");
+		if (!el) return;
+		el.style.opacity = "0";
+		el.style.pointerEvents = "none";
+		setTimeout(() => el.remove(), 200);
+	}
 
-	// 모바일: 다른 화면으로 가면 서랍과 패널 시트를 닫음
+	// 모바일: 다른 화면으로 가면 서랍과 패널 시트를 닫고 숨긴 헤더를 복구
 	$effect(() => {
 		void nav.current;
 		layout.closeDrawer();
+		layout.chromeHidden = false;
 		panel.closeSheet();
 	});
 
@@ -86,15 +98,15 @@
 
 	onMount(async () => {
 		captureGlobalErrors();
-		bootKey = "loadingTheme";
+		setSplashMsg("loadingTheme");
 		await theme.init().catch((e) => logs.error("app", String(e)));
 		logs.info("app", $_("boot.started"));
-		bootKey = "loadingSettings";
+		setSplashMsg("loadingSettings");
 		await Promise.all([
 			appSetting.load().catch((e) => logs.error("app", String(e))),
 			plugins.load().catch((e) => logs.error("app", String(e))),
 		]);
-		bootKey = "loadingLibrary";
+		setSplashMsg("loadingLibrary");
 		await library.load().catch((e) => logs.error("app", String(e)));
 		// 새 버전 확인: 설정을 켰을 때만 (기본 꺼짐, 1-E-2)
 		checkOnStart(appSetting.value?.checkUpdatesOnStart ?? false);
@@ -104,6 +116,11 @@
 			if (last) void nav.replace(last);
 		}
 		ready = true;
+		dismissSplash();
+		// 폰 플러그인이 켜져 있으면 선톡 등 안 읽음 배지가 사이드바에 바로 뜨도록 미리 초기화
+		if (plugins.on("phone")) {
+			void phone.init().catch((e) => logs.error("phone", String(e)));
+		}
 		// 앱 시작 시 알림 권한을 미리 확인·요청한다 (모바일 Android 13+ 포함, 1-J-5)
 		if (__IS_TAURI__) {
 			void call(commands.requestNotifyPermission(), { source: "notify", silent: true }).catch(() => {});
@@ -136,14 +153,7 @@
 	<CommandPalette />
 	<!-- 화면 읽기 알림 (5-C-3-5): 응답이 끝나면 한 번 -->
 	<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcer.text}</div>
-	{#if !ready}
-		<div class="boot-screen" role="status" aria-live="polite" out:fade={{ duration: 180 }}>
-			<div class="boot-card">
-				<Spinner size={28} />
-				<p class="boot-msg">{$_(`boot.${bootKey}`)}</p>
-			</div>
-		</div>
-	{:else}
+	{#if ready}
 		{@const r = nav.current}
 		<div class="body" in:fade={{ duration: 160 }}>
 			{#if layout.narrow}
@@ -228,25 +238,5 @@
 		flex: 1;
 		min-width: 0;
 		min-height: 0;
-	}
-	.boot-screen {
-		flex: 1;
-		min-height: 0;
-		display: grid;
-		place-items: center;
-		background: var(--bg);
-		color: var(--text);
-	}
-	.boot-card {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: var(--space-4);
-		padding: var(--space-6);
-	}
-	.boot-msg {
-		margin: 0;
-		font-size: var(--text-sm);
-		color: var(--text-muted);
 	}
 </style>

@@ -690,7 +690,7 @@
 			"mergeCount": "{count}번",
 			"reincludeBtn": "다시 포함",
 			"noPeers": "아직 합친 기기 없음",
-			"rollbackGroup": "합치기 되돌리기",
+			"rollbackGroup": "복원",
 			"rollbackGroupDesc": "합치기 전에 자동으로 만든 사본 (최근 3개). 고르면 다음 시작 때 그 상태로 돌아감",
 			"useBackupBtn": "이 사본으로"
 		},

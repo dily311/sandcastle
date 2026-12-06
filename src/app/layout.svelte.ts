@@ -37,6 +37,8 @@ class Layout {
 	sidebarWidth = $state(loadWidth());
 	/** 모바일 서랍 열림 */
 	drawer = $state(false);
+	/** 모바일 스크롤 시 상단 헤더·하단 입력창 자동 숨김 */
+	chromeHidden = $state(false);
 	/** 휴대폰만 적용 */
 	mobile = $state(PLATFORM === "android" || PLATFORM === "ios");
 	/** 좁은 창인지 판단 */

@@ -28,7 +28,14 @@
 	let busy = $state<string | null>(null);
 
 	/** 한쪽이 비어 있는 것과 같은 값: 비어 있음끼리는 다른 것이 아니다 (null · "" · [] · {}) */
-	const emptyish = (v: unknown) => v === null || v === undefined || v === "" || v === "[]" || v === "{}" || (Array.isArray(v) && v.length === 0);
+	const emptyish = (v: unknown) =>
+		v === null ||
+		v === undefined ||
+		v === "" ||
+		v === "[]" ||
+		v === "{}" ||
+		(Array.isArray(v) && v.length === 0) ||
+		(typeof v === "object" && !Array.isArray(v) && Object.keys(v as Record<string, unknown>).length === 0);
 	/** 진짜 다른 칸만 (양쪽이 다 비어 있는 칸은 충돌이 아니라 표기 차이) */
 	const realDiff = (c: SyncConflict) => c.diff.filter((d) => !(emptyish(d.local) && emptyish(d.remote)));
 	/** 사람이 고를 것이 없는 충돌: 칸이 모두 비어 있음끼리라 같은 내용 */

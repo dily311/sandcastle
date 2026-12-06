@@ -47,6 +47,7 @@
 	}
 
 	const coarse = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
+	const dockBottom = () => coarse || (typeof window !== "undefined" && window.innerWidth <= 900);
 	let dragging = false;
 	let selTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -135,7 +136,14 @@
 </script>
 
 {#if bar && !disabled}
-	<div class="sel-bar" role="toolbar" aria-label={$_("textCard.selToolbarAria")} style="left: {bar.x}px; top: {bar.y}px;">
+	{@const docked = dockBottom()}
+	<div
+		class="sel-bar"
+		class:docked
+		role="toolbar"
+		aria-label={$_("textCard.selToolbarAria")}
+		style={docked ? undefined : `left: ${bar.x}px; top: ${bar.y}px;`}
+	>
 		<button type="button" onmousedown={(e) => e.preventDefault()} onclick={() => void bookmarkSelection()}>
 			<Bookmark size={13} /><span>{$_("textCard.selBookmark")}</span>
 		</button>
@@ -158,6 +166,21 @@
 		border-radius: var(--radius-md);
 		background: var(--surface);
 		box-shadow: var(--shadow-md, 0 4px 16px rgba(0, 0, 0, 0.2));
+	}
+	.sel-bar.docked {
+		left: 50%;
+		top: auto;
+		bottom: calc(16px + env(safe-area-inset-bottom));
+		transform: translateX(-50%);
+		padding: 6px 8px;
+		gap: 6px;
+		border-radius: 999px;
+		box-shadow: var(--shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.28));
+	}
+	.sel-bar.docked button {
+		padding: 6px 12px;
+		font-size: var(--text-sm);
+		border-radius: 999px;
 	}
 	.sel-bar button {
 		display: inline-flex;

@@ -36,10 +36,12 @@
 		items: MenuItem[];
 		/** 메뉴 아래 줄의 아이콘 단추 (알림·즐겨찾기·고정처럼 켜고 끄는 것). checked면 켜진 모양 */
 		footer?: MenuItem[];
+		/** 모바일(좁은 화면)에서 하단 Bottom Sheet로 표시 */
+		sheet?: boolean;
 		label?: string;
 		onclose: () => void;
 	}
-	let { at, items, footer = [], label, onclose }: Props = $props();
+	let { at, items, footer = [], sheet = false, label, onclose }: Props = $props();
 	const resolvedLabel = $derived(label ?? $_("ui.menu"));
 
 	let el: HTMLDivElement | undefined = $state();
@@ -49,9 +51,10 @@
 	let openSub = $state<string | null>(null);
 	/** 좁은 화면: 하위 메뉴를 옆이 아니라 항목 아래에 펼침 */
 	let inline = $state(false);
+	const asSheet = $derived(sheet && inline);
 	$effect(() => {
 		if (!at) openSub = null;
-		else inline = window.innerWidth < 640;
+		else inline = window.innerWidth <= 900;
 	});
 	const keyOf = (it: MenuItem) => it.id ?? it.label;
 	/** 메뉴를 body로 옮겨 그린다: 서랍처럼 transform이 걸린 조상 안에서는 position: fixed가 화면이 아니라 그 조상을 기준으로 잡혀 메뉴가 화면 밖에 뜸.
@@ -147,8 +150,26 @@
 
 <svelte:window onmousedown={(e) => at && el && !el.contains(e.target as Node) && onclose()} onblur={() => at && onclose()} onresize={() => at && placeMenu()} />
 
+<div style="display:contents">
 {#if at}
-	<div bind:this={el} use:portal class="menu" class:scroll={inline || overflows} role="menu" aria-label={resolvedLabel} tabindex="-1" style:left="{pos.x}px" style:top="{pos.y}px" {onkeydown}>
+	<div use:portal class="ctx-portal">
+		{#if asSheet}
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+			<div class="sheet-scrim" onclick={onclose}></div>
+		{/if}
+		<div
+			bind:this={el}
+			class="menu"
+			class:sheet={asSheet}
+			class:scroll={inline || overflows}
+			role="menu"
+			aria-label={resolvedLabel}
+			tabindex="-1"
+			style:left={asSheet ? undefined : `${pos.x}px`}
+			style:top={asSheet ? undefined : `${pos.y}px`}
+			{onkeydown}
+		>
+			{#if asSheet}<div class="sheet-handle" aria-hidden="true"></div>{/if}
 		{#each items as it}
 			{#if it.visible === undefined || it.visible}
 				{#if it.separator}<div class="sep" role="separator"></div>{/if}
@@ -218,8 +239,10 @@
 				{/each}
 			</div>
 		{/if}
+		</div>
 	</div>
 {/if}
+</div>
 
 <style>
 	.foot {
@@ -234,9 +257,16 @@
 	.foot-btn.on {
 		color: var(--accent);
 	}
+	.ctx-portal {
+		position: fixed;
+		inset: 0;
+		z-index: var(--z-menu);
+		pointer-events: none;
+	}
 	.menu {
 		position: fixed;
 		z-index: var(--z-menu);
+		pointer-events: auto;
 		min-width: min(168px, calc(100vw - 16px));
 		max-width: min(340px, calc(100vw - 16px));
 		max-height: calc(100dvh - 16px);
@@ -350,6 +380,45 @@
 		color: var(--text-faint);
 		font-size: var(--text-md);
 		line-height: 1;
+	}
+	.menu.sheet {
+		left: 0;
+		right: 0;
+		bottom: 0;
+		top: auto;
+		width: 100%;
+		min-width: 100%;
+		max-width: 100%;
+		max-height: 75dvh;
+		padding: var(--space-2) var(--space-3) calc(var(--space-4) + env(safe-area-inset-bottom));
+		border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+		border-bottom: none;
+		animation: sheetIn 180ms var(--ease);
+	}
+	.menu.sheet button {
+		height: 42px;
+		padding: 0 var(--space-3);
+		font-size: var(--text-md);
+		border-radius: var(--radius-sm);
+	}
+	.sheet-scrim {
+		position: fixed;
+		inset: 0;
+		z-index: calc(var(--z-menu) - 1);
+		background: rgb(0 0 0 / 0.4);
+		pointer-events: auto;
+	}
+	.sheet-handle {
+		width: 36px;
+		height: 4px;
+		margin: 2px auto var(--space-2);
+		border-radius: 999px;
+		background: var(--border-strong);
+	}
+	@keyframes sheetIn {
+		from {
+			transform: translateY(100%);
+		}
 	}
 	.sep {
 		height: 1px;

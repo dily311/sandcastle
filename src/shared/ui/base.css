@@ -40,6 +40,11 @@ h1 {
 	font-weight: 700;
 	letter-spacing: -0.01em;
 }
+@media (max-width: 720px) {
+	h1 {
+		font-size: var(--text-lg);
+	}
+}
 h2 {
 	font-size: var(--text-xl);
 	line-height: var(--leading-tight);

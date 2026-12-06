@@ -473,8 +473,7 @@
 		</Group>
 
 		{#if backups.length}
-			<Group title={$_("settings.syncSec.rollbackGroup")}>
-				<p class="meta empty">{$_("settings.syncSec.rollbackGroupDesc")}</p>
+			<Group title={$_("settings.syncSec.rollbackGroup")} help={$_("settings.syncSec.rollbackGroupDesc")}>
 				<ul class="peers">
 					{#each backups as b (b.name)}
 						<li>

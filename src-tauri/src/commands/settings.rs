@@ -1,6 +1,9 @@
 use crate::{
-    error::{AppError, ErrorCode, Result}, models::settings::{AppSetting, CssTheme, CssThemeMeta, FeatureSetting, SettingsDomain, ThemeSetting}, sys::{
-        settings::{BackendReady, SettingsState, apply_patch, save}, themes::ThemeManager,
+    error::{AppError, ErrorCode, Result},
+    models::settings::{AppSetting, CssTheme, CssThemeMeta, FeatureSetting, SettingsDomain, ThemeSetting},
+    sys::{
+        settings::{apply_patch, save, BackendReady, SettingsState},
+        themes::ThemeManager,
     },
 };
 use serde_json::json;
