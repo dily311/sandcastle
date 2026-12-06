@@ -819,8 +819,24 @@ impl ChatManager {
                 )
                 .await
                 {
-                    Ok(out) => {
+                    Ok(mut out) => {
                         if let Some(block) = out.block {
+                            // 근거 원문 인용 (P7): 지금 글 기준, 근거가 이미 history에 원문으로 있으면 붙이지 않음 (API 호출 없음)
+                            let window: std::collections::HashSet<String> = context.history.iter().filter_map(|h| h.message_id.clone()).collect();
+                            let quoted = crate::service::memory_graph::quotes::attach(
+                                db,
+                                &block,
+                                std::mem::take(&mut out.meta.hits),
+                                &window,
+                                mg_cfg.recall_quotes,
+                                crate::service::memory_graph::recall::DEFAULT_RECALL_BUDGET_TOKENS,
+                                context.char_name.as_deref().unwrap_or_default(),
+                                context.user_name.as_deref().unwrap_or_default(),
+                            )
+                            .await;
+                            let block = quoted.block;
+                            out.meta.hits = quoted.hits;
+                            out.meta.tokens += quoted.added_tokens as u32;
                             graph_used_tokens = out.meta.tokens as usize;
                             graph_recalled_msg_ids = out.recalled_source_message_ids;
                             context.history.push(crate::models::ai_service::HistoryItem {

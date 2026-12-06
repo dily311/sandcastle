@@ -234,7 +234,11 @@ pub async fn select_extractable_messages(
     if visible.is_empty() {
         return Ok((vec![], last_seq));
     }
-    let eligible_len = if include_recent { visible.len() } else { confirmed_len(&visible, confirm_tail) };
+    let eligible_len = if include_recent {
+        visible.len()
+    } else {
+        confirmed_len(&visible, confirm_tail)
+    };
 
     let batch: Vec<ExtractMessage> = visible
         .into_iter()
@@ -313,7 +317,9 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
                                 "validFromStory": { "type": ["string", "null"] },
                                 "validUntilStory": { "type": ["string", "null"] },
                                 "expiresAtReal": { "type": ["integer", "null"] },
-                                "sourceMsgIds": { "type": "array", "items": { "type": "string" } }
+                                "sourceMsgIds": { "type": "array", "items": { "type": "string" } },
+                                "quote": { "type": ["string", "null"] },
+                                "quoteMsgId": { "type": ["string", "null"] }
                             },
                             "required": ["frame", "type", "content", "importance", "confidenceLevel", "sourceMsgIds"],
                             "additionalProperties": false
@@ -351,7 +357,9 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
                                 "validFromStory": { "type": ["string", "null"] },
                                 "validUntilStory": { "type": ["string", "null"] },
                                 "expiresAtReal": { "type": ["integer", "null"] },
-                                "sourceMsgIds": { "type": "array", "items": { "type": "string" } }
+                                "sourceMsgIds": { "type": "array", "items": { "type": "string" } },
+                                "quote": { "type": ["string", "null"] },
+                                "quoteMsgId": { "type": ["string", "null"] }
                             },
                             "required": ["action"],
                             "additionalProperties": false
@@ -535,6 +543,7 @@ async fn apply_extraction_value_with_nodes(
     let mut created_or_updated_nodes: Vec<MemoryNode> = Vec::new();
 
     let msg_map: HashMap<&str, &ExtractMessage> = batch.iter().map(|m| (m.id.as_str(), m)).collect();
+    let batch_content: HashMap<&str, &str> = batch.iter().map(|m| (m.id.as_str(), m.content.as_str())).collect();
     let allowed_targets: HashMap<&str, &MemoryNode> = existing_nodes.iter().take(CANDIDATE_NODE_LIMIT).map(|n| (n.id.as_str(), n)).collect();
 
     // 활성 tombstone 해시 세트 (1차 해시 차단)
@@ -601,6 +610,7 @@ async fn apply_extraction_value_with_nodes(
                 }
                 if let Ok(updated) = repo::reinforce_node(db, tid, &source_refs).await {
                     record_confirmed_memory(&mut report, &updated.content);
+                    super::quotes::store_from_item(db, &updated.id, item, &batch_content).await;
                     current_targets.insert(updated.id.clone(), updated);
                     report.reinforced += 1;
                 } else {
@@ -703,6 +713,7 @@ async fn apply_extraction_value_with_nodes(
                     .await
                     {
                         record_confirmed_memory(&mut report, &created.content);
+                        super::quotes::store_from_item(db, &created.id, item, &batch_content).await;
                         created_or_updated_nodes.push(created.clone());
                         current_targets.remove(&target.id);
                         current_targets.insert(created.id.clone(), created);
@@ -754,6 +765,7 @@ async fn apply_extraction_value_with_nodes(
                         if best_sim >= thresholds.local_reinforce_min && !mismatch {
                             if let Ok(reinforced) = repo::reinforce_node(db, &best_id, &source_refs).await {
                                 record_confirmed_memory(&mut report, &reinforced.content);
+                                super::quotes::store_from_item(db, &reinforced.id, item, &batch_content).await;
                                 report.reinforced += 1;
                                 continue;
                             }
@@ -797,6 +809,7 @@ async fn apply_extraction_value_with_nodes(
                 .await?;
                 created_or_updated_nodes.push(created.clone());
                 record_confirmed_memory(&mut report, &created.content);
+                super::quotes::store_from_item(db, &created.id, item, &batch_content).await;
                 report.created += 1;
 
                 if let Some(rel_id) = related_node_id {

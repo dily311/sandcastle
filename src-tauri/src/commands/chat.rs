@@ -513,7 +513,10 @@ pub async fn delete_messages(app: AppHandle, state: State<'_, AppState>, ids: Ve
             .fetch_one(&state.db)
             .await?;
         if after < *before {
-            let mode: Option<String> = sqlx::query_scalar("SELECT mode FROM conversations WHERE id = ?").bind(c).fetch_optional(&state.db).await?;
+            let mode: Option<String> = sqlx::query_scalar("SELECT mode FROM conversations WHERE id = ?")
+                .bind(c)
+                .fetch_optional(&state.db)
+                .await?;
             let scope = if mode.as_deref() == Some("phone") {
                 crate::service::memory_graph::MemoryScope::PhoneMsg
             } else {

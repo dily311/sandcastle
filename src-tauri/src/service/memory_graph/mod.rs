@@ -12,6 +12,7 @@ pub mod extract_game;
 pub mod extract_sns;
 pub mod hooks;
 pub mod lang_rules;
+pub mod quotes;
 pub mod recall;
 pub mod repo;
 pub mod sources;

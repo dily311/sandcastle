@@ -213,7 +213,8 @@ Rules:
 9. If an existing memory already states the same fact, return `action: \"reinforce\"` with its exact `targetId` instead of creating a duplicate.
 10. If an existing memory is updated or contradicted by newer information, return `action: \"update\"` with its exact `targetId`, `updateKind` (\"updates\" or \"contradicts\"), and optional `subjectType` (omit or null to keep existing).
 11. `targetId` MUST come verbatim from `[Existing Memories]`. Never invent or alter an ID.
-12. Never re-extract a fact listed under `[User-Deleted Memories]` unless a genuine new state change or follow-up event occurred.";
+12. Never re-extract a fact listed under `[User-Deleted Memories]` unless a genuine new state change or follow-up event occurred.
+13. For each memory, set `quote` to the single most telling line copied EXACTLY, character for character, from one message (at most 150 characters, no added quotation marks or paraphrase) and `quoteMsgId` to that message's `[id]`. If no line supports it word for word, set both to null.";
 
 /// 기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9)
 pub const DEFAULT_MEMORY_GRAPH_STATIC_HEADER: &str =

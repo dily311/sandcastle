@@ -510,7 +510,8 @@
 			"ineligible": "Excluded (memoryOff) or peek conversation"
 		},
 		"storyLine": "Story so far {tokens}",
-		"storyExcluded": "({count} summarized messages left out)"
+		"storyExcluded": "({count} summarized messages left out)",
+		"openQuoteAria": "Go to the source message"
 	},
 	"notesPanel": {
 		"memoHeading": "Memo",

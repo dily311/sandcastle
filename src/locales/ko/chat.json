@@ -510,7 +510,8 @@
 			"ineligible": "기억 제외(memoryOff) 또는 엿보기 대화"
 		},
 		"storyLine": "줄거리 {tokens}",
-		"storyExcluded": "(요약된 원문 {count}개는 빼고 보냄)"
+		"storyExcluded": "(요약된 원문 {count}개는 빼고 보냄)",
+		"openQuoteAria": "근거 원문 메시지로 이동"
 	},
 	"notesPanel": {
 		"memoHeading": "메모",

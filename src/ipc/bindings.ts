@@ -3551,13 +3551,32 @@ export type GhostSetting_Serialize = {
 	sendWithoutDraft: boolean,
 };
 
-export type GraphRecallHit = {
+export type GraphRecallHit = GraphRecallHit_Serialize | GraphRecallHit_Deserialize;
+
+export type GraphRecallHit_Deserialize = {
 	nodeId: string,
 	content: string,
 	score: number | null,
 	/**  "direct" | "1hop" */
 	via: string,
 	tokens: number,
+	/**  근거 원문 인용 (P7). 옛 meta에는 없으므로 기본값 (재생성 재사용이 조용히 깨지지 않게) */
+	quote?: string | null,
+	quoteMessageId?: string | null,
+	quoteConversationId?: string | null,
+};
+
+export type GraphRecallHit_Serialize = {
+	nodeId: string,
+	content: string,
+	score: number | null,
+	/**  "direct" | "1hop" */
+	via: string,
+	tokens: number,
+	/**  근거 원문 인용 (P7). 옛 meta에는 없으므로 기본값 (재생성 재사용이 조용히 깨지지 않게) */
+	quote: string | null,
+	quoteMessageId: string | null,
+	quoteConversationId: string | null,
 };
 
 export type GraphRecallMeta = GraphRecallMeta_Serialize | GraphRecallMeta_Deserialize;
@@ -3566,7 +3585,7 @@ export type GraphRecallMeta_Deserialize = {
 	/**  "used" | "skipped" */
 	status: string,
 	reason?: string | null,
-	hits: GraphRecallHit[],
+	hits: GraphRecallHit_Deserialize[],
 	tokens: number,
 };
 
@@ -3574,7 +3593,7 @@ export type GraphRecallMeta_Serialize = {
 	/**  "used" | "skipped" */
 	status: string,
 	reason: string | null,
-	hits: GraphRecallHit[],
+	hits: GraphRecallHit_Serialize[],
 	tokens: number,
 };
 

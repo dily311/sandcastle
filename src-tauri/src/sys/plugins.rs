@@ -157,7 +157,8 @@ const CATALOG: &[Def] = &[
     Def {
         id: id::SUMMARY,
         name: "기억 (간단) · 대화 요약",
-        description: "프롬프트 창 밖으로 밀려난 오래된 대화를 줄거리로 요약해 AI에게 전달. 켜면 쌓인 만큼 자동으로 요약하고 요금이 듦. 고급 기억과 함께 켤 수 없음",
+        description:
+            "프롬프트 창 밖으로 밀려난 오래된 대화를 줄거리로 요약해 AI에게 전달. 켜면 쌓인 만큼 자동으로 요약하고 요금이 듦. 고급 기억과 함께 켤 수 없음",
         default_enabled: false,
         desktop_only: false,
     },

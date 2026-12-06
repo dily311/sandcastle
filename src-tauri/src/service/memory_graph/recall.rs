@@ -53,6 +53,13 @@ pub struct GraphRecallHit {
     /// "direct" | "1hop"
     pub via: String,
     pub tokens: u32,
+    /// 근거 원문 인용 (P7). 옛 meta에는 없으므로 기본값 (재생성 재사용이 조용히 깨지지 않게)
+    #[serde(default)]
+    pub quote: Option<String>,
+    #[serde(default)]
+    pub quote_message_id: Option<String>,
+    #[serde(default)]
+    pub quote_conversation_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
@@ -517,6 +524,9 @@ pub fn rank_and_select_with_header(
             score: s.final_score,
             via: s.via.to_string(),
             tokens: count_tokens(&s.node.content) as u32,
+            quote: None,
+            quote_message_id: None,
+            quote_conversation_id: None,
         })
         .collect();
 
@@ -638,6 +648,9 @@ pub async fn recall_for_turn_with_options(
                 score: sc,
                 via: via.to_string(),
                 tokens: count_tokens(&n.content) as u32,
+                quote: None,
+                quote_message_id: None,
+                quote_conversation_id: None,
             });
             used_nodes.push(n);
         }

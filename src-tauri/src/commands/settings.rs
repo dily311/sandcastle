@@ -243,7 +243,8 @@ pub async fn update_feature_setting(app: AppHandle, state: State<'_, SettingsSta
         settings.widget_window_wanted()
     };
     if let Some(p) = partner {
-        app.emit(FeatureSetting::EVENT_NAME, json!({"id": p, "enabled": false})).map_err(|e| AppError::io(e.to_string()))?;
+        app.emit(FeatureSetting::EVENT_NAME, json!({"id": p, "enabled": false}))
+            .map_err(|e| AppError::io(e.to_string()))?;
     }
 
     if id == crate::sys::plugins::id::REGEX {

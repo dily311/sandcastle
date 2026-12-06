@@ -18,8 +18,8 @@ use crate::{
         memory::{self, store::MemoryStore},
         memory_graph::{
             extract::{self, ExtractReport},
-            summarize::{self, SummaryChunk, SummaryPreview, SummaryRunReport, SummaryStatus},
             repo::{self, CreateNodeInput, EditNodeInput},
+            summarize::{self, SummaryChunk, SummaryPreview, SummaryRunReport, SummaryStatus},
             sync_index, ConfidenceLevel, ExtractCursor, MemoryFrame, MemoryNode, MemoryProposal, MemorySubjectType, MemoryType, NodeLifecycle, NodeOrigin,
             PromotionState, RestoreConflictPolicy, TombstoneReason,
         },

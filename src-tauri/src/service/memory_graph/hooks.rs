@@ -98,7 +98,9 @@ pub fn after_response(app: &AppHandle, conv: &Conversation, fallback_api_profile
         if extract::load_conversation_context(&state.db, &conv_id).await.is_err() {
             return;
         }
-        let Ok(st) = summarize::status(&state.db, &conv_id, &mg_cfg).await else { return };
+        let Ok(st) = summarize::status(&state.db, &conv_id, &mg_cfg).await else {
+            return;
+        };
         let every = mg_cfg.summary_every();
         let pending = st.pending as usize;
         if pending < every {

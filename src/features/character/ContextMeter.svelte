@@ -179,6 +179,14 @@
 							<span title={h.content}>{h.content.length > 24 ? `${h.content.slice(0, 24)}…` : h.content}</span>
 						{/if}
 						{#if h.via === "1hop"}<small>(1-hop)</small>{/if}
+						{#if h.quote}
+							<!-- 근거 원문 인용 (P7): 누르면 원문 메시지로 -->
+							{#if onopenhit && h.quoteConversationId && h.quoteMessageId}
+								<button type="button" class="hit quote" title={$_("contextMeter.openQuoteAria")} onclick={() => onopenhit(h.quoteConversationId!, h.quoteMessageId!)}>“{h.quote.length > 30 ? `${h.quote.slice(0, 30)}…` : h.quote}”</button>
+							{:else}
+								<small class="quote">“{h.quote.length > 30 ? `${h.quote.slice(0, 30)}…` : h.quote}”</small>
+							{/if}
+						{/if}
 					{/each}
 					<small>({basis === "last" ? $_("contextMeter.inChat") : $_("contextMeter.lastReply")} · {$_("contextMeter.totalTokens", { values: { count: n(usage.memoryGraphRecall.tokens) } })})</small>
 				</p>
@@ -484,6 +492,9 @@
 		flex-direction: column;
 		gap: 3px;
 		color: var(--text-muted);
+	}
+	.quote {
+		font-style: italic;
 	}
 	.hit {
 		padding: 0;

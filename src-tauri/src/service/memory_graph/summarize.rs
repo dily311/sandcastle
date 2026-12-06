@@ -21,7 +21,7 @@ use crate::{
     adapter::ResponseSchema,
     error::{AppError, Result},
     models::{
-        ai_service::{ChatOptions, ChatContext, HistoryItem, PromptMessage, PromptMessageItem, PromptRole},
+        ai_service::{ChatContext, ChatOptions, HistoryItem, PromptMessage, PromptMessageItem, PromptRole},
         settings::{MemoryGraphSetting, MemorySetting},
     },
     service::{
@@ -326,7 +326,9 @@ pub async fn delete_from(db: &SqlitePool, conversation_id: &str, from_id: Option
 /// 사용자가 마지막 유효 조각의 롤업을 고침 (이전 글은 되돌리기용으로 남김)
 pub async fn save_rollup(db: &SqlitePool, conversation_id: &str, text: &str) -> Result<SummaryChunk> {
     let rows = list_chunks(db, conversation_id).await?;
-    let last = valid_prefix(&rows).last().ok_or_else(|| AppError::validation("고칠 줄거리가 없음 (먼저 기억을 만드세요)", None))?;
+    let last = valid_prefix(&rows)
+        .last()
+        .ok_or_else(|| AppError::validation("고칠 줄거리가 없음 (먼저 기억을 만드세요)", None))?;
     let text: String = text.trim().chars().take(MAX_ROLLUP_CHARS).collect();
     sqlx::query("UPDATE memory_summaries SET prev_rollup = rollup, rollup = ?, edited_by_user = 1, updated_at = ? WHERE id = ?")
         .bind(&text)
@@ -411,7 +413,13 @@ pub async fn copy_for_branch(db: &SqlitePool, from: &str, to: &str, branch_seq: 
 
 /// 덮인 원문을 history에서 빼고 줄거리 블록을 만든다 (블록은 부르는 쪽이 `system_rules` 끝에 넣는다).
 /// `recall_setup` 전에 불러야 회상 창(window)이 줄어든 history 기준이 된다
-pub async fn apply_to_context(db: &SqlitePool, conversation_id: &str, keep_k: usize, preset: &PresetPrompts, context: &mut ChatContext) -> Option<SummaryApplied> {
+pub async fn apply_to_context(
+    db: &SqlitePool,
+    conversation_id: &str,
+    keep_k: usize,
+    preset: &PresetPrompts,
+    context: &mut ChatContext,
+) -> Option<SummaryApplied> {
     let rows = list_chunks(db, conversation_id).await.ok()?;
     let prefix = valid_prefix(&rows);
     if prefix.is_empty() {
@@ -497,7 +505,13 @@ pub async fn preview(db: &SqlitePool, conversation_id: &str, cfg: &MemoryGraphSe
 }
 
 /// 요약만 받는 호출 (로컬 모드·추출 커서가 이미 지난 조각)
-async fn summarize_only(rc: &RunCtx<'_>, ctx: &ConversationContext, chunk: &[ExtractMessage], story: &StoryRequest, cancel: &CancellationToken) -> Result<Value> {
+async fn summarize_only(
+    rc: &RunCtx<'_>,
+    ctx: &ConversationContext,
+    chunk: &[ExtractMessage],
+    story: &StoryRequest,
+    cancel: &CancellationToken,
+) -> Result<Value> {
     let mut user = format!("- Character: {} / User persona: {}\n", ctx.character_name, ctx.persona_name);
     user.push_str("\n[Conversation]\n");
     for m in chunk {
@@ -589,12 +603,40 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
         let v = summarize_only(rc, &ctx, &chunk, &story, cancel).await?;
         if !summary_only {
             // 로컬 모드: 같은 조각을 기존 단순 추출로 따로
-            let (r, _) = extract::run_extract_batch(rc.db, rc.store, rc.ai, rc.profile_id, rc.cfg, rc.mem_cfg, &ctx, &chunk, rc.story_now, rc.preset, None, cancel).await?;
+            let (r, _) = extract::run_extract_batch(
+                rc.db,
+                rc.store,
+                rc.ai,
+                rc.profile_id,
+                rc.cfg,
+                rc.mem_cfg,
+                &ctx,
+                &chunk,
+                rc.story_now,
+                rc.preset,
+                None,
+                cancel,
+            )
+            .await?;
             report.memories_created += r.created;
         }
         v
     } else {
-        let (r, v) = extract::run_extract_batch(rc.db, rc.store, rc.ai, rc.profile_id, rc.cfg, rc.mem_cfg, &ctx, &chunk, rc.story_now, rc.preset, Some(&story), cancel).await?;
+        let (r, v) = extract::run_extract_batch(
+            rc.db,
+            rc.store,
+            rc.ai,
+            rc.profile_id,
+            rc.cfg,
+            rc.mem_cfg,
+            &ctx,
+            &chunk,
+            rc.story_now,
+            rc.preset,
+            Some(&story),
+            cancel,
+        )
+        .await?;
         report.memories_created += r.created;
         v
     };
@@ -603,8 +645,13 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
         Some(text) => {
             let rollup = match &story.fold {
                 // 접을 것이 있었는데 롤업이 비면 접지 않은 채 직전 롤업에 이어 붙인다 (정보를 잃지 않게)
-                Some(f) => clean_text(value.get("rollup"), MAX_ROLLUP_CHARS)
-                    .unwrap_or_else(|| format!("{}\n{}", story.prev_rollup.trim(), f.trim()).trim().chars().take(MAX_ROLLUP_CHARS).collect()),
+                Some(f) => clean_text(value.get("rollup"), MAX_ROLLUP_CHARS).unwrap_or_else(|| {
+                    format!("{}\n{}", story.prev_rollup.trim(), f.trim())
+                        .trim()
+                        .chars()
+                        .take(MAX_ROLLUP_CHARS)
+                        .collect()
+                }),
                 None => story.prev_rollup.clone(),
             };
             insert_chunk(rc.db, conversation_id, &chunk, &text, &rollup).await?;
@@ -631,7 +678,9 @@ pub async fn run_all(
             total.cancelled = true;
             break;
         }
-        let Some(r) = run_chunk(rc, conversation_id, min_pending, cancel).await? else { break };
+        let Some(r) = run_chunk(rc, conversation_id, min_pending, cancel).await? else {
+            break;
+        };
         total.chunks_saved += r.chunks_saved;
         total.messages_covered += r.messages_covered;
         total.memories_created += r.memories_created;
@@ -732,7 +781,14 @@ mod tests {
     fn exclude_keeps_last_k_and_uncovered() {
         let mut h = hist(&["m1", "m2", "m3", "x4", "m5", "m6"]);
         // 원문이 아닌 블록(메시지 id 없음)은 그대로
-        h.insert(2, HistoryItem { role: "user".into(), content: "note".into(), ..Default::default() });
+        h.insert(
+            2,
+            HistoryItem {
+                role: "user".into(),
+                content: "note".into(),
+                ..Default::default()
+            },
+        );
         let covered: HashSet<String> = ["m1", "m2", "m3", "m5", "m6"].iter().map(|s| s.to_string()).collect();
         let removed = exclude_summarized(&mut h, &covered, 2);
         assert_eq!(removed, 3);
@@ -765,7 +821,10 @@ mod tests {
         let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         sqlx::query("PRAGMA foreign_keys = ON").execute(&pool).await.unwrap();
         sqlx::migrate!("src/db/migrations").run(&pool).await.unwrap();
-        sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', '유나', 1, 1)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', '유나', 1, 1)")
+            .execute(&pool)
+            .await
+            .unwrap();
         for c in ["conv1", "conv2"] {
             sqlx::query("INSERT INTO conversations (id, title, character_id, mode, created_at, updated_at) VALUES (?, 't', 'c1', 'chat', 1, 1)")
                 .bind(c)
@@ -848,7 +907,10 @@ mod tests {
         assert_eq!(ctx.history.first().unwrap().content, "m7");
         assert!(applied.block.unwrap().contains("early part"));
         // 조각이 없으면 아무것도 하지 않음
-        let mut ctx2 = ChatContext { history: hist(&["b1"]), ..Default::default() };
+        let mut ctx2 = ChatContext {
+            history: hist(&["b1"]),
+            ..Default::default()
+        };
         assert!(apply_to_context(&pool, "conv2", 0, &PresetPrompts::default(), &mut ctx2).await.is_none());
     }
 }
