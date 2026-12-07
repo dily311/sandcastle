@@ -507,5 +507,24 @@
 	},
 	"a11y": {
 		"replyArrived": "{name} replied"
+	},
+	"importConflict": {
+		"title": "Overwrite existing {kind}?",
+		"messageSingle": "A {kind} named \"{name}\" already exists. Do you want to overwrite it?",
+		"messageMany": "\"{first}\" and {rest} more {kind} items already exist. Do you want to overwrite them?",
+		"overwrite": "Overwrite",
+		"keepBoth": "Keep Both",
+		"skip": "Skip",
+		"applyToAll": "Apply to remaining conflicts",
+		"kind": {
+			"character": "character",
+			"worldInfo": "lorebook",
+			"preset": "preset",
+			"regex": "regex script",
+			"quickReply": "quick reply",
+			"chat": "chat",
+			"game": "game",
+			"pack": "character pack"
+		}
 	}
 }

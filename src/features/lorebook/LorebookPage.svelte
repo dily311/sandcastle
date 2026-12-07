@@ -13,6 +13,7 @@
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { call, commands } from "$shared/ipc/client";
+	import { ImportConflictBatch } from "$shared/importConflict";
 	import { relative } from "$shared/time";
 	import { library } from "$features/character/library.svelte";
 	import EntryItem from "./EntryItem.svelte";
@@ -91,7 +92,11 @@
 		open(b.id);
 	}
 	async function importFiles() {
-		for (const p of await pickFiles([JSON_FILES])) await lorebook.importPath(p).catch(() => null);
+		const paths = await pickFiles([JSON_FILES]);
+		const batch = new ImportConflictBatch(paths.length);
+		for (let i = 0; i < paths.length; i++) {
+			await lorebook.importPath(paths[i], { batch, remaining: paths.length - i - 1 }).catch(() => null);
+		}
 	}
 	$effect(() =>
 		drops.register({
@@ -100,7 +105,10 @@
 			accept: (f) => extOf(f) === "json",
 			ondrop: async (files) => {
 				let last: Book | null = null;
-				for (const f of files) last = (await lorebook.importPath(await storeFile(f)).catch(() => null)) ?? last;
+				const batch = new ImportConflictBatch(files.length);
+				for (let i = 0; i < files.length; i++) {
+					last = (await lorebook.importPath(await storeFile(files[i]), { batch, remaining: files.length - i - 1 }).catch(() => null)) ?? last;
+				}
 				if (last && files.length === 1) open(last.id);
 			},
 		}),

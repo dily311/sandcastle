@@ -288,10 +288,13 @@ export const commands = {
 	 *  - `character_id`: 채팅을 붙일 캐릭터. 비우면 메시지의 캐릭터 이름으로 찾고,
 	 *    못 찾으면 오류의 details.speakers에 화자 이름 목록을 담아 돌려준다 (프론트가 캐릭터를 고르게 하면 됨).
 	 *  - `preset_id`: 정규식 파일을 이 프리셋에 묶어 가져온다 (프리셋과 함께 고른 정규식). 비우면 전역.
+	 *  - `conflict`: 같은 이름의 항목이 이미 있을 때 처리 방식 (비우면 새로 추가).
 	 */
-	importSillytavern: (path: string, name: string | null, characterId: string | null, presetId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SillyTavernImport_Serialize>("import_sillytavern", { path, name, characterId, presetId }, options),
+	importSillytavern: (path: string, name: string | null, characterId: string | null, presetId: string | null, conflict: ImportConflictMode | null, options?: InvokeOptions) => __TAURI_INVOKE<SillyTavernImport_Serialize>("import_sillytavern", { path, name, characterId, presetId, conflict }, options),
 	/**  SillyTavern 파일의 종류만 본다 (가져오지 않음) */
 	detectSillytavern: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<SillyTavernKind>("detect_sillytavern", { path }, options),
+	/**  가져오기 전 같은 이름의 기존 항목이 있는지 검사한다 (DB 변경 없음) */
+	checkSillytavernConflicts: (path: string, name: string | null, characterId: string | null, presetId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ImportConflictInfo>("check_sillytavern_conflicts", { path, name, characterId, presetId }, options),
 	/**
 	 *  SillyTavern 전체 데이터 가져오기 (사용자 폴더 `data/default-user`를 압축한 zip).
 	 *  캐릭터·이미지 에셋·채팅·로어북·프리셋·정규식·페르소나·배경·빠른 답장을 새로 만들기만 한다 (지금 데이터는 그대로).
@@ -504,8 +507,10 @@ export const commands = {
 	 *  `conversation_ids`를 주면 그 대화만, 생략하면 고른 캐릭터의 모든 대화.
 	 */
 	exportCharacterPack: (characterIds: string[], conversationIds: string[] | null, path: string, options?: InvokeOptions) => __TAURI_INVOKE<PackExportSummary>("export_character_pack", { characterIds, conversationIds, path }, options),
-	/**  캐릭터 팩 가져오기 (기존 데이터와 병합, id는 새로 발급) */
-	importCharacterPack: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<PackImportSummary>("import_character_pack", { path }, options),
+	/**  캐릭터 팩 가져오기 전 충돌 검사 (같은 이름의 캐릭터·로어북이 이미 있는지) */
+	checkCharacterPackConflicts: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<PackConflictInfo>("check_character_pack_conflicts", { path }, options),
+	/**  캐릭터 팩 가져오기 (기존 데이터와 병합, `conflict`가 Overwrite면 같은 이름의 기존 항목 덮어쓰기) */
+	importCharacterPack: (path: string, conflict: ImportConflictMode | null, options?: InvokeOptions) => __TAURI_INVOKE<PackImportSummary>("import_character_pack", { path, conflict }, options),
 	/**  전체 백업 (.scbackup) */
 	exportBackup: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<BackupSummary>("export_backup", { path }, options),
 	/**  복원 준비: 백업을 검사해서 스테이징에 풀어 둔다. 실제 교체는 `restart_app` 후 시작할 때. */
@@ -645,7 +650,8 @@ export const commands = {
 	 *  지금 플레이 중이거나 마운트된 게임은 지우지 않는다.
 	 */
 	deleteGame: (gameId: string, options?: InvokeOptions) => __TAURI_INVOKE<TrashItem>("delete_game", { gameId }, options),
-	importGame: (zipPath: string, options?: InvokeOptions) => __TAURI_INVOKE<GameProject_Serialize>("import_game", { zipPath }, options),
+	checkGameImportConflicts: (zipPath: string, options?: InvokeOptions) => __TAURI_INVOKE<GameImportConflict | null>("check_game_import_conflicts", { zipPath }, options),
+	importGame: (zipPath: string, conflict: ImportConflictMode | null, options?: InvokeOptions) => __TAURI_INVOKE<GameProject_Serialize>("import_game", { zipPath, conflict }, options),
 	exportGame: (gameId: string, outputDir: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("export_game", { gameId, outputDir }, options),
 	/**
 	 *  에셋 추가: 파일 대화상자로 고른 이미지/오디오(sourcePath)를 게임 폴더(assets/<category>/)로 복사하고 에셋 행을 만든다.
@@ -2964,6 +2970,12 @@ export type GameEventsInput_Serialize = {
 	cooldownSeconds: number,
 };
 
+/**  게임 패키지 가져오기 전 같은 이름의 게임이 있는지 검사한다 (충돌 시 기존 게임 ID·제목 반환). */
+export type GameImportConflict = {
+	title: string,
+	existingId: string,
+};
+
 export type GameInteractablesInput = GameInteractablesInput_Serialize | GameInteractablesInput_Deserialize;
 
 export type GameInteractablesInput_Deserialize = {
@@ -3618,6 +3630,20 @@ export type ImageGenSetting_Serialize = {
 	/**  글쓰기 AI가 응답 끝 `<image>` 프롬프트를 쓰고 응답 뒤 자동으로 그림 (응답마다 이미지 요금, 기기 전용, 기본 꺼짐) */
 	autoGenerate: boolean,
 };
+
+/**  가져오기 전 충돌 검사 결과 */
+export type ImportConflictInfo = {
+	kind: SillyTavernKind,
+	/**  기존에 같은 이름으로 이미 존재하는 항목 이름 목록 (비어 있으면 충돌 없음) */
+	conflictingNames: string[],
+};
+
+/**  같은 이름의 항목이 이미 있을 때의 처리 방식 */
+export type ImportConflictMode = 
+/**  기존 항목을 두고 새로 추가 (기본값) */
+"keepBoth" | 
+/**  같은 이름의 기존 항목을 덮어쓰기 (ID·연결 유지) */
+"overwrite";
 
 export type ImportedCharacterRef = {
 	oldId: string,
@@ -4759,6 +4785,12 @@ export type OrphanFile = {
 	/**  앱 데이터 폴더 기준 (슬래시) */
 	path: string,
 	bytes: number,
+};
+
+/**  캐릭터 팩 가져오기 전 충돌 검사 결과 */
+export type PackConflictInfo = {
+	characters: string[],
+	books: string[],
 };
 
 export type PackExportSummary = {

@@ -117,6 +117,20 @@ pub struct ImportedCharacter {
     pub warnings: Vec<String>,
 }
 
+/// 카드 JSON에서 캐릭터 이름만 꺼낸다 (충돌 검사·가져오기 공용).
+pub fn card_name(card: &Value) -> Result<String> {
+    let data = if card["data"].is_object() && card["spec"].is_string() {
+        &card["data"]
+    } else {
+        card
+    };
+    as_str(data, "name")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| AppError::validation("캐릭터 이름이 없습니다", None))
+}
+
 pub fn map_card(card: &Value) -> Result<ImportedCharacter> {
     // V2/V3는 data 아래, V1은 최상위
     let data = if card["data"].is_object() && card["spec"].is_string() {
@@ -124,11 +138,7 @@ pub fn map_card(card: &Value) -> Result<ImportedCharacter> {
     } else {
         card
     };
-    let name = as_str(data, "name")
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| AppError::validation("캐릭터 이름이 없습니다", None))?
-        .to_string();
+    let name = card_name(card)?;
     let text = |k: &str| as_str(data, k).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     let mut warnings = vec![];
 

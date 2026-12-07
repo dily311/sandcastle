@@ -971,3 +971,108 @@ async fn memory_graph_backup_round_trip_and_sync_exclusion() {
         assert!(!all_names.is_empty());
     }
 }
+
+#[tokio::test]
+async fn character_pack_conflict_check_and_overwrite() {
+    use crate::models::conversation::{CharacterInput, WorldInfoBookInput, WorldInfoEntryInput};
+    use crate::service::import::sillytavern::ImportConflictMode;
+
+    let (_a, base_a, db_a) = app_dir().await;
+    let book = db::conversation::create_worldinfo_book(
+        &db_a,
+        WorldInfoBookInput {
+            id: None,
+            name: "PackBook".into(),
+            description: Some("v2 book".into()),
+        },
+    )
+    .await
+    .unwrap();
+    db::conversation::upsert_worldinfo_entry(
+        &db_a,
+        WorldInfoEntryInput {
+            id: None,
+            book_id: book.id.clone(),
+            keys: vec!["k".into()],
+            secondary_keys: vec![],
+            content: "v2 content".into(),
+            enabled: true,
+            priority: 100,
+            constant: false,
+            comment: "c".into(),
+            category: String::new(),
+            cast_name: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let ch = db::conversation::create_character(
+        &db_a,
+        CharacterInput {
+            name: "PackChar".into(),
+            avatar: None,
+            description: "v2 desc".into(),
+            alternate_descriptions: vec![],
+            first_message: None,
+            alternate_first_message: vec![],
+            example_dialogue: None,
+            system_prompt_override: None,
+            creator_notes: None,
+            world_info_ids: vec![],
+            color: None,
+            tags: vec![],
+            category: None,
+            default_persona_id: None,
+            default_prompt_preset_id: None,
+            favorite: false,
+        },
+    )
+    .await
+    .unwrap();
+    db::conversation::create_character_worldinfo_ids(&db_a, &ch.id, &book.id).await.unwrap();
+
+    let out = base_a.join("pack.scpack");
+    pack::export_pack(&db_a, &base_a, std::slice::from_ref(&ch.id), None, &out).await.unwrap();
+
+    let (_b, base_b, db_b) = app_dir().await;
+    let c0 = pack::check_pack_conflicts(&db_b, &out).await.unwrap();
+    assert!(c0.characters.is_empty() && c0.books.is_empty());
+
+    let first = pack::import_pack(&db_b, &base_b, &out).await.unwrap();
+    let orig_id = first.characters[0].new_id.clone();
+
+    // 덮어쓰기 대상의 설명을 바꾼 뒤 충돌 검사 및 덮어쓰기
+    let mut existing = db::conversation::get_character(&db_b, &orig_id).await.unwrap();
+    let mut patch = CharacterInput {
+        name: existing.name.clone(),
+        avatar: existing.avatar.take(),
+        description: "v1 local".into(),
+        alternate_descriptions: vec![],
+        first_message: None,
+        alternate_first_message: vec![],
+        example_dialogue: None,
+        system_prompt_override: None,
+        creator_notes: None,
+        world_info_ids: vec![],
+        color: None,
+        tags: vec![],
+        category: None,
+        default_persona_id: None,
+        default_prompt_preset_id: None,
+        favorite: false,
+    };
+    db::conversation::update_character(&db_b, &orig_id, &patch).await.unwrap();
+    patch.description.clear();
+
+    let c1 = pack::check_pack_conflicts(&db_b, &out).await.unwrap();
+    assert_eq!(c1.characters, vec!["PackChar"]);
+    assert_eq!(c1.books, vec!["PackBook"]);
+
+    let second = pack::import_pack_with_conflict(&db_b, &base_b, &out, ImportConflictMode::Overwrite)
+        .await
+        .unwrap();
+    assert_eq!(second.characters[0].new_id, orig_id, "캐릭터 ID 유지");
+    assert_eq!(db::conversation::get_all_characters(&db_b).await.unwrap().len(), 1);
+    assert_eq!(db::conversation::get_all_worldinfo_books(&db_b).await.unwrap().len(), 1);
+    assert_eq!(db::conversation::get_character(&db_b, &orig_id).await.unwrap().description, "v2 desc");
+}

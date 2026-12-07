@@ -61,10 +61,78 @@ pub async fn delete_game(app: AppHandle, state: State<'_, AppState>, game_id: St
     crate::commands::data::move_to_trash(&app, &state, crate::service::data::trash::TrashKind::Game, &game_id).await
 }
 
+/// 게임 패키지 가져오기 전 같은 이름의 게임이 있는지 검사한다 (충돌 시 기존 게임 ID·제목 반환).
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GameImportConflict {
+    pub title: String,
+    pub existing_id: String,
+}
+
 #[tauri::command]
 #[specta::specta]
-pub async fn import_game(app: AppHandle, state: State<'_, AppState>, zip_path: String) -> Result<GameProject, AppError> {
-    let id = GameManager::import_package(&state.db, &games_root(&app)?, &PathBuf::from(zip_path)).await?;
+pub async fn check_game_import_conflicts(state: State<'_, AppState>, zip_path: String) -> Result<Option<GameImportConflict>, AppError> {
+    let p = PathBuf::from(zip_path);
+    let title = tokio::task::spawn_blocking(move || crate::game::package::read_manifest_title(&p))
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))??;
+    let existing_id: Option<String> = sqlx::query_scalar("SELECT id FROM game_projects WHERE title = ? ORDER BY updated_at DESC LIMIT 1")
+        .bind(&title)
+        .fetch_optional(&state.db)
+        .await?;
+    Ok(existing_id.map(|existing_id| GameImportConflict { title, existing_id }))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn import_game(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    zip_path: String,
+    conflict: Option<crate::service::import::sillytavern::ImportConflictMode>,
+) -> Result<GameProject, AppError> {
+    let root = games_root(&app)?;
+    let zip = PathBuf::from(&zip_path);
+    let replace_id = if conflict.unwrap_or_default() == crate::service::import::sillytavern::ImportConflictMode::Overwrite {
+        let p = zip.clone();
+        let title = tokio::task::spawn_blocking(move || crate::game::package::read_manifest_title(&p))
+            .await
+            .map_err(|e| AppError::internal(e.to_string()))??;
+        let existing_id: Option<String> = sqlx::query_scalar("SELECT id FROM game_projects WHERE title = ? ORDER BY updated_at DESC LIMIT 1")
+            .bind(&title)
+            .fetch_optional(&state.db)
+            .await?;
+        if let Some(ref eid) = existing_id {
+            let mounted = state
+                .active_archive
+                .lock()
+                .map_err(|_| AppError::Archive {
+                    code: ErrorCode::ArchiveInvalid,
+                    message: "archive lock poisoned".into(),
+                    details: None,
+                })?
+                .as_ref()
+                .map(|a| a.game_id.clone());
+            if mounted.as_deref() == Some(eid.as_str()) {
+                return Err(AppError::game_invalid_state("지금 열려 있는 게임은 덮어쓸 수 없습니다"));
+            }
+            let playing = state.active_runtime.lock().await.as_ref().map(|r| r.definition().game_id.clone());
+            if playing.as_deref() == Some(eid.as_str()) {
+                return Err(AppError::game_invalid_state("지금 플레이 중인 게임은 덮어쓸 수 없습니다"));
+            }
+        }
+        existing_id
+    } else {
+        None
+    };
+
+    // 새 패키지를 먼저 완전히 가져온 뒤 기존 게임을 제거해 실패 시 기존 게임이 손상되지 않게 한다
+    let id = GameManager::import_package(&state.db, &root, &zip).await?;
+    if let Some(old_id) = replace_id {
+        if crate::db::game::delete_game_project(&state.db, &old_id).await.is_ok() {
+            let _ = std::fs::remove_dir_all(root.join(&old_id));
+        }
+    }
     Ok(crate::db::game::get_game_project(&state.db, &id).await?)
 }
 

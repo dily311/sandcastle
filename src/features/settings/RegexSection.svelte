@@ -9,6 +9,7 @@
 	import { Button, EmptyState, IconButton, Switch } from "$shared/ui";
 	import RegexEditDialog from "./RegexEditDialog.svelte";
 	import { call, commands } from "$shared/ipc/client";
+	import { ImportConflictBatch, resolveSillyTavernConflict } from "$shared/importConflict";
 	import { pickFiles, JSON_FILES } from "$shared/ipc/dialog";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
@@ -101,12 +102,17 @@
 			hint: $_("settings.more.dropRegexHint"),
 			accept: (f) => extOf(f) === "json",
 			ondrop: async (files) => {
-				for (const f of files) await importPath(await storeFile(f)).catch(() => {});
+				const batch = new ImportConflictBatch(files.length);
+				for (let i = 0; i < files.length; i++) {
+					await importPath(await storeFile(files[i]), { batch, remaining: files.length - i - 1 }).catch(() => {});
+				}
 			},
 		}),
 	);
-	async function importPath(path: string) {
-		const r = await call(commands.importSillytavern(path, null, null, null), src);
+	async function importPath(path: string, opts?: { batch?: ImportConflictBatch; remaining?: number }) {
+		const conflict = await resolveSillyTavernConflict(path, { batch: opts?.batch, remaining: opts?.remaining, source: "regex" });
+		if (!conflict) return;
+		const r = await call(commands.importSillytavern(path, null, null, null, conflict), src);
 		regexVersion.bump();
 		if (r.kind === "regex") toasts.success($_("settings.more.regexImported", { values: { count: r.scripts.length } }));
 		else if (r.kind === "preset") toasts.success($_("settings.more.presetRegexImported", { values: { name: r.name, count: r.regexCount } }));

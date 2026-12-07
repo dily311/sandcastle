@@ -56,7 +56,11 @@
 		{/if}
 		{#snippet footer()}
 			{#if !req.hideCancel}<Button variant="ghost" onclick={() => confirmStore.close(null)}>{req.cancelLabel ?? $_("common.cancel")}</Button>{/if}
-			{#if !req.choices || req.multiple}<Button variant={req.danger ? "danger" : "primary"} onclick={ok}>{req.confirmLabel ?? $_("common.confirm")}</Button>{/if}
+			{#if req.actions}
+				{#each req.actions as a (a.id)}
+					<Button variant={a.variant ?? "secondary"} onclick={() => confirmStore.close({ action: a.id, checked: checkOption })}>{a.label}</Button>
+				{/each}
+			{:else if !req.choices || req.multiple}<Button variant={req.danger ? "danger" : "primary"} onclick={ok}>{req.confirmLabel ?? $_("common.confirm")}</Button>{/if}
 		{/snippet}
 	</Dialog>
 {/if}

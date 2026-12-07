@@ -726,6 +726,23 @@ pub struct ImportOverrides {
     pub template_id: String,
 }
 
+/// 패키지 zip에서 게임 제목(manifest.json의 title)만 읽는다 (충돌 검사용).
+pub fn read_manifest_title(zip_path: &Path) -> Result<String, AppError> {
+    let file = std::fs::File::open(zip_path)?;
+    if file.metadata()?.len() > MAX_PACKAGE_BYTES {
+        return Err(AppError::validation("패키지 크기가 너무 큽니다", None));
+    }
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| AppError::archive(ErrorCode::ArchiveInvalid, e.to_string()))?;
+    let mut entry = archive
+        .by_name("manifest.json")
+        .map_err(|_| AppError::validation("manifest.json이 없습니다", None))?;
+    let mut buf = String::new();
+    std::io::Read::read_to_string(&mut entry, &mut buf)?;
+    let manifest: Manifest = serde_json::from_str(&buf)?;
+    check_format_version(&manifest.format_version)?;
+    Ok(manifest.title)
+}
+
 pub async fn import(pool: &SqlitePool, games_root: &Path, zip_path: &Path) -> Result<String, AppError> {
     let file = std::fs::File::open(zip_path)?;
     if file.metadata()?.len() > MAX_PACKAGE_BYTES {

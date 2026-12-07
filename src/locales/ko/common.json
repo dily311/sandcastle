@@ -507,5 +507,24 @@
 	},
 	"a11y": {
 		"replyArrived": "{name}의 응답이 도착함"
+	},
+	"importConflict": {
+		"title": "같은 이름의 {kind} 덮어쓰기",
+		"messageSingle": "\"{name}\" 이름의 {kind} 항목이 이미 있습니다. 기존 항목을 덮어쓸까요?",
+		"messageMany": "\"{first}\" 외 {rest}개의 같은 이름 {kind} 항목이 이미 있습니다. 기존 항목을 덮어쓸까요?",
+		"overwrite": "덮어쓰기",
+		"keepBoth": "새로 추가",
+		"skip": "건너뛰기",
+		"applyToAll": "남은 충돌에도 같은 선택 적용",
+		"kind": {
+			"character": "캐릭터",
+			"worldInfo": "로어북",
+			"preset": "프리셋",
+			"regex": "정규식",
+			"quickReply": "빠른 답장",
+			"chat": "대화",
+			"game": "게임",
+			"pack": "캐릭터 팩"
+		}
 	}
 }

@@ -12,6 +12,7 @@
 	import { layout } from "$app/layout.svelte";
 	import { titlebarMenu } from "$app/titlebarMenu.svelte";
 	import { call, commands } from "$shared/ipc/client";
+	import { ImportConflictBatch, resolveCharacterPackConflict, resolveSillyTavernConflict } from "$shared/importConflict";
 	import type { CharacterStats } from "$ipc/bindings";
 	import { bookmarks, bookmarksOf } from "./bookmarks";
 	import { IMAGE_FILES, PACK_FILES, ST_FILES, pickFiles, pickSavePath } from "$shared/ipc/dialog";
@@ -217,6 +218,18 @@
 		}
 		if (!paths.length) return;
 		const many = paths.length > 1;
+		const batch = new ImportConflictBatch(paths.length);
+		// 단일 파일이면 충돌 확인을 진행률 토스트 시작 전에 먼저 끝낸다
+		let singleConflict: "keepBoth" | "overwrite" | undefined;
+		if (!many) {
+			const p = paths[0];
+			const targetCharId = p.toLowerCase().endsWith(".jsonl") ? (charId ?? null) : null;
+			const resolved = p.toLowerCase().endsWith(".zip")
+				? await resolveCharacterPackConflict(p, { batch, remaining: 0 })
+				: await resolveSillyTavernConflict(p, { characterId: targetCharId, batch, remaining: 0, source: "character" });
+			if (!resolved) return;
+			singleConflict = resolved;
+		}
 		let ok = 0;
 		let failed = 0;
 		await runWithStProgress(
@@ -230,14 +243,23 @@
 			async (step) => {
 				for (let i = 0; i < paths.length; i++) {
 					const p = paths[i];
+					const remaining = paths.length - i - 1;
 					try {
 						if (!p.toLowerCase().endsWith(".zip")) {
-							await library.importSillyTavern(p, p.toLowerCase().endsWith(".jsonl") ? (charId ?? null) : null);
+							const targetCharId = p.toLowerCase().endsWith(".jsonl") ? (charId ?? null) : null;
+							const conflict = singleConflict ?? (await resolveSillyTavernConflict(p, { characterId: targetCharId, batch, remaining, source: "character" }));
+							if (conflict) {
+								await library.importSillyTavern(p, targetCharId, { conflict });
+								ok++;
+							}
 						} else {
-							const r = await call(commands.importCharacterPack(p), { source: "character" });
-							toasts.success($_("characterPage.importedPackToast", { values: { chars: r.characters.length, convs: r.conversationCount } }));
+							const conflict = singleConflict ?? (await resolveCharacterPackConflict(p, { batch, remaining }));
+							if (conflict) {
+								const r = await call(commands.importCharacterPack(p, conflict), { source: "character" });
+								toasts.success($_("characterPage.importedPackToast", { values: { chars: r.characters.length, convs: r.conversationCount } }));
+								ok++;
+							}
 						}
-						ok++;
 					} catch {
 						failed++;
 					}
@@ -245,8 +267,8 @@
 				}
 			},
 		);
-		await library.load();
-		if (many) {
+		if (ok > 0) await library.load();
+		if (many && (ok > 0 || failed > 0)) {
 			const summary = `${$_("jobs.doneItem", { values: { name: $_("characterPage.importJobGroup"), ok } })}${failed ? $_("jobs.failedPart", { values: { count: failed } }) : ""}`;
 			toasts.show({ tone: failed ? "warning" : "success", message: summary, source: $_("jobs.source") });
 		}

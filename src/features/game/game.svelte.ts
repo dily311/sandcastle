@@ -11,6 +11,7 @@ import type {
 	Template_Serialize as Template,
 } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
+import { resolveGameConflict, type ImportConflictBatch } from "$shared/importConflict";
 import { gameStore } from "$features/game/runtime/gameStore.svelte";
 import { effectiveCaps, type Caps } from "./editor/editorCaps";
 
@@ -77,10 +78,16 @@ class Games {
 		this.list = [g, ...this.list];
 		return g;
 	}
-	async import(path: string) {
-		const g = await jobs.run(path.split(/[\\/]/).pop() ?? path, () => call(commands.importGame(path), src), { group: t("gameLib.importJobGroup") });
+	async import(path: string, opts?: { batch?: ImportConflictBatch; remaining?: number }) {
+		const resolved = await resolveGameConflict(path, opts);
+		if (!resolved) return null;
+		if (resolved.mode === "overwrite" && resolved.existingId && this.opened?.project.id === resolved.existingId) {
+			await call(commands.closeGame(), { ...src, silent: true }).catch(() => {});
+			this.opened = null;
+		}
+		const g = await jobs.run(path.split(/[\\/]/).pop() ?? path, () => call(commands.importGame(path, resolved.mode), src), { group: t("gameLib.importJobGroup") });
 		if (!g) return null;
-		this.list = [g, ...this.list.filter((x) => x.id !== g.id)];
+		this.list = [g, ...this.list.filter((x) => x.id !== g.id && (resolved.mode !== "overwrite" || x.id !== resolved.existingId))];
 		return g;
 	}
 	/** dir를 주지 않으면 다운로드 폴더 (데스크톱) */

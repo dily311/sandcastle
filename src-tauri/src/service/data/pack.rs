@@ -27,7 +27,10 @@ use crate::{
         quick_reply::{QuickReplySet, QuickReplySetInput},
         regex::{RegexScope, RegexScript, RegexScriptInput},
     },
-    service::chat::chat_images::{remove_character_dir, store_image_file},
+    service::{
+        chat::chat_images::{remove_character_dir, store_image_file},
+        import::sillytavern::ImportConflictMode,
+    },
 };
 
 use super::archive::{extract_file, open_archive, read_json, safe_relative, write_file, write_json, zip_err};
@@ -362,7 +365,54 @@ pub fn check_manifest(m: &PackManifest) -> Result<()> {
     Ok(())
 }
 
+/// 캐릭터 팩 가져오기 전 충돌 검사 결과
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PackConflictInfo {
+    pub characters: Vec<String>,
+    pub books: Vec<String>,
+}
+
+pub async fn check_pack_conflicts(db: &DbPool, path: &Path) -> Result<PackConflictInfo> {
+    let p = path.to_path_buf();
+    let (manifest, data): (PackManifest, PackData) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut a = open_archive(&p)?;
+        Ok((read_json(&mut a, "manifest.json")?, read_json(&mut a, "data.json")?))
+    })
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))??;
+    check_manifest(&manifest)?;
+
+    let mut characters = vec![];
+    for pc in &data.characters {
+        if let Some(name) = pc.character.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            let exists: Option<String> = sqlx::query_scalar("SELECT id FROM characters WHERE name = ? LIMIT 1")
+                .bind(name)
+                .fetch_optional(db)
+                .await?;
+            if exists.is_some() && !characters.iter().any(|x| x == name) {
+                characters.push(name.to_string());
+            }
+        }
+    }
+    let mut books = vec![];
+    for b in &data.world_info_books {
+        let exists: Option<String> = sqlx::query_scalar("SELECT id FROM worldinfo_books WHERE name = ? LIMIT 1")
+            .bind(&b.name)
+            .fetch_optional(db)
+            .await?;
+        if exists.is_some() && !books.iter().any(|x| x == &b.name) {
+            books.push(b.name.clone());
+        }
+    }
+    Ok(PackConflictInfo { characters, books })
+}
+
 pub async fn import_pack(db: &DbPool, app_data_dir: &Path, path: &Path) -> Result<PackImportSummary> {
+    import_pack_with_conflict(db, app_data_dir, path, ImportConflictMode::KeepBoth).await
+}
+
+pub async fn import_pack_with_conflict(db: &DbPool, app_data_dir: &Path, path: &Path, conflict: ImportConflictMode) -> Result<PackImportSummary> {
     let p = path.to_path_buf();
     let (manifest, data): (PackManifest, PackData) = tokio::task::spawn_blocking(move || -> Result<_> {
         let mut a = open_archive(&p)?;
@@ -375,28 +425,51 @@ pub async fn import_pack(db: &DbPool, app_data_dir: &Path, path: &Path) -> Resul
     // 실패하면 지울 것들
     let mut created_dirs: Vec<String> = vec![];
     let mut created_files: Vec<PathBuf> = vec![];
+    let mut obsolete_files: Vec<PathBuf> = vec![];
     let tmp = tempdir_in(app_data_dir)?;
-    let result = import_pack_inner(db, app_data_dir, path, &tmp, data, &mut created_dirs, &mut created_files).await;
+    let result = import_pack_inner(
+        db,
+        app_data_dir,
+        path,
+        &tmp,
+        data,
+        conflict,
+        &mut created_dirs,
+        &mut created_files,
+        &mut obsolete_files,
+    )
+    .await;
     let _ = std::fs::remove_dir_all(&tmp);
-    if result.is_err() {
-        for f in &created_files {
-            let _ = std::fs::remove_file(f);
+    match result {
+        Ok(summary) => {
+            for f in obsolete_files {
+                let _ = std::fs::remove_file(f);
+            }
+            Ok(summary)
         }
-        for cid in &created_dirs {
-            remove_character_dir(app_data_dir, cid);
+        Err(e) => {
+            for f in &created_files {
+                let _ = std::fs::remove_file(f);
+            }
+            for cid in &created_dirs {
+                remove_character_dir(app_data_dir, cid);
+            }
+            Err(e)
         }
     }
-    result
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn import_pack_inner(
     db: &DbPool,
     app_data_dir: &Path,
     pack_path: &Path,
     tmp: &Path,
     data: PackData,
+    conflict: ImportConflictMode,
     created_dirs: &mut Vec<String>,
     created_files: &mut Vec<PathBuf>,
+    obsolete_files: &mut Vec<PathBuf>,
 ) -> Result<PackImportSummary> {
     let mut warnings = vec![];
     let mut archive = open_archive(pack_path)?;
@@ -411,15 +484,42 @@ async fn import_pack_inner(
     // 로어북
     let mut book_map: HashMap<String, String> = HashMap::new();
     for b in data.world_info_books {
-        let book = db::conversation::create_worldinfo_book(
-            &mut *tx,
-            WorldInfoBookInput {
-                id: None,
-                name: b.name,
-                description: b.description,
-            },
-        )
-        .await?;
+        let existing_book_id = if conflict == ImportConflictMode::Overwrite {
+            sqlx::query_scalar::<_, String>("SELECT id FROM worldinfo_books WHERE name = ? ORDER BY updated_at DESC LIMIT 1")
+                .bind(&b.name)
+                .fetch_optional(&mut *tx)
+                .await?
+        } else {
+            None
+        };
+        let book_id = if let Some(eid) = existing_book_id {
+            db::conversation::update_worldinfo_book(
+                &mut *tx,
+                &eid,
+                &WorldInfoBookInput {
+                    id: Some(eid.clone()),
+                    name: b.name,
+                    description: b.description,
+                },
+            )
+            .await?;
+            sqlx::query("DELETE FROM worldinfo_entries WHERE book_id = ?")
+                .bind(&eid)
+                .execute(&mut *tx)
+                .await?;
+            eid
+        } else {
+            let book = db::conversation::create_worldinfo_book(
+                &mut *tx,
+                WorldInfoBookInput {
+                    id: None,
+                    name: b.name,
+                    description: b.description,
+                },
+            )
+            .await?;
+            book.id
+        };
         for e in b.entries {
             db::conversation::upsert_worldinfo_entry(
                 &mut *tx,
@@ -428,7 +528,7 @@ async fn import_pack_inner(
                     category: e.category,
                     cast_name: e.cast_name,
                     id: None,
-                    book_id: book.id.clone(),
+                    book_id: book_id.clone(),
                     keys: e.keys,
                     secondary_keys: e.secondary_keys,
                     content: e.content,
@@ -439,7 +539,7 @@ async fn import_pack_inner(
             )
             .await?;
         }
-        book_map.insert(b.id, book.id);
+        book_map.insert(b.id, book_id);
     }
 
     // 캐릭터
@@ -475,12 +575,46 @@ async fn import_pack_inner(
             None => input.avatar.filter(|a| !looks_like_path(a)),
         };
         let old_books = std::mem::take(&mut input.world_info_ids);
-        let character = db::conversation::create_character(&mut *tx, input).await?;
-        let new_id = character.id.clone();
-        if favorite {
-            db::conversation::update_character_is_favorite(&mut *tx, &new_id, true).await?;
-        }
-        if character.avatar.is_some() && avatar_fit.is_some() {
+        let char_name = input.name.clone();
+        let existing_char_id = if conflict == ImportConflictMode::Overwrite {
+            sqlx::query_scalar::<_, String>("SELECT id FROM characters WHERE name = ? ORDER BY updated_at DESC LIMIT 1")
+                .bind(&char_name)
+                .fetch_optional(&mut *tx)
+                .await?
+        } else {
+            None
+        };
+
+        let (new_id, has_avatar, overwriting) = if let Some(eid) = existing_char_id {
+            let existing = db::conversation::get_character(&mut *tx, &eid).await?;
+            if input.avatar.is_some() {
+                if let Some(old_av) = existing.avatar.as_ref().filter(|a| Some(*a) != input.avatar.as_ref()) {
+                    let p = PathBuf::from(old_av);
+                    if p.starts_with(app_data_dir.join("characters").join("avatars")) {
+                        obsolete_files.push(p);
+                    }
+                }
+            } else {
+                input.avatar = existing.avatar.clone();
+            }
+            if input.default_persona_id.is_none() {
+                input.default_persona_id = existing.default_persona_id.clone();
+            }
+            if input.default_prompt_preset_id.is_none() {
+                input.default_prompt_preset_id = existing.default_prompt_preset_id.clone();
+            }
+            input.favorite = favorite || existing.favorite;
+            db::conversation::update_character(&mut *tx, &eid, &input).await?;
+            (eid, input.avatar.is_some(), true)
+        } else {
+            let character = db::conversation::create_character(&mut *tx, input).await?;
+            let id = character.id.clone();
+            if favorite {
+                db::conversation::update_character_is_favorite(&mut *tx, &id, true).await?;
+            }
+            (id, character.avatar.is_some(), false)
+        };
+        if has_avatar && avatar_fit.is_some() {
             db::conversation::set_avatar_fit(&mut *tx, "characters", &new_id, avatar_fit).await?;
         }
         if let Some(t) = status_template.as_deref() {
@@ -491,19 +625,40 @@ async fn import_pack_inner(
                 db::conversation::upsert_character_var_defs(&mut *tx, &new_id, &defs).await?;
             }
             Ok(_) => {}
-            Err(why) => warnings.push(format!("'{}'의 변수 정의를 읽지 못해 뺌: {why}", character.name)),
+            Err(why) => warnings.push(format!("'{}'의 변수 정의를 읽지 못해 뺌: {why}", char_name)),
         }
-        for b in old_books {
-            match book_map.get(&b) {
-                Some(nb) => db::conversation::create_character_worldinfo_ids(&mut *tx, &new_id, nb).await?,
-                None => warnings.push(format!("'{}'의 로어북 하나가 팩에 없어 연결하지 못함", character.name)),
+        if overwriting && !old_books.is_empty() {
+            let mut mapped_books = vec![];
+            for b in old_books {
+                match book_map.get(&b) {
+                    Some(nb) => mapped_books.push(nb.clone()),
+                    None => warnings.push(format!("'{}'의 로어북 하나가 팩에 없어 연결하지 못함", char_name)),
+                }
+            }
+            db::conversation::replace_character_worldinfo(&mut tx, &new_id, &mapped_books).await?;
+        } else {
+            for b in old_books {
+                match book_map.get(&b) {
+                    Some(nb) => db::conversation::create_character_worldinfo_ids(&mut *tx, &new_id, nb).await?,
+                    None => warnings.push(format!("'{}'의 로어북 하나가 팩에 없어 연결하지 못함", char_name)),
+                }
             }
         }
 
-        if !pc.images.is_empty() || !pc.profile_image_files.is_empty() {
+        if !overwriting && (!pc.images.is_empty() || !pc.profile_image_files.is_empty()) {
             created_dirs.push(new_id.clone());
         }
         if !pc.profile_image_files.is_empty() {
+            if overwriting {
+                let existing = db::conversation::get_character(&mut *tx, &new_id).await?;
+                let photos_dir = app_data_dir.join("characters").join(&new_id).join("photos");
+                for old_p in existing.profile_images {
+                    let p = PathBuf::from(&old_p);
+                    if p.starts_with(&photos_dir) {
+                        obsolete_files.push(p);
+                    }
+                }
+            }
             let photos_dir = app_data_dir.join("characters").join(&new_id).join("photos");
             std::fs::create_dir_all(&photos_dir)?;
             let mut imported_photos = Vec::with_capacity(pc.profile_image_files.len());
@@ -516,6 +671,19 @@ async fn import_pack_inner(
             }
             db::conversation::set_character_profile_images(&mut *tx, &new_id, &imported_photos).await?;
         }
+        if overwriting && !pc.images.is_empty() {
+            let old_imgs = db::character_image::get_character_images(&mut *tx, &new_id, false).await?;
+            for old_img in old_imgs {
+                obsolete_files.push(PathBuf::from(&old_img.file_path));
+                if let Some(th) = old_img.thumb_path {
+                    obsolete_files.push(PathBuf::from(th));
+                }
+            }
+            sqlx::query("DELETE FROM character_images WHERE character_id = ?")
+                .bind(&new_id)
+                .execute(&mut *tx)
+                .await?;
+        }
         for img in pc.images {
             let src = extract(&img.file, &mut archive)?;
             let image_id = Uuid::new_v4().to_string();
@@ -525,6 +693,10 @@ async fn import_pack_inner(
                     .await
                     .map_err(|e| AppError::internal(e.to_string()))??
             };
+            if overwriting {
+                created_files.push(PathBuf::from(&file_path));
+                created_files.push(PathBuf::from(&thumb_path));
+            }
             let now = chrono::Utc::now().timestamp_millis();
             db::character_image::insert_character_image(
                 &mut *tx,
@@ -544,6 +716,12 @@ async fn import_pack_inner(
             .await?;
         }
 
+        if overwriting && !pc.regex.is_empty() {
+            sqlx::query("DELETE FROM regex_scripts WHERE scope = 'character' AND scope_id = ?")
+                .bind(&new_id)
+                .execute(&mut *tx)
+                .await?;
+        }
         for s in pc.regex {
             let input = RegexScriptInput {
                 id: None,
@@ -566,6 +744,12 @@ async fn import_pack_inner(
             };
             db::regex::upsert_regex_script(&mut *tx, &input).await?;
         }
+        if overwriting && !pc.quick_replies.is_empty() {
+            sqlx::query("DELETE FROM quick_reply_sets WHERE scope = 'character' AND scope_id = ?")
+                .bind(&new_id)
+                .execute(&mut *tx)
+                .await?;
+        }
         for q in pc.quick_replies {
             let input = QuickReplySetInput {
                 id: None,
@@ -584,7 +768,7 @@ async fn import_pack_inner(
         refs.push(ImportedCharacterRef {
             old_id,
             new_id,
-            name: character.name,
+            name: char_name,
         });
     }
 
@@ -610,12 +794,40 @@ async fn import_pack_inner(
         if input.world_info_ids.len() < dropped {
             warnings.push(format!("대화 '{}'에 붙은 로어북 일부는 팩에 없어 빠짐", input.title));
         }
-        let conv = db::conversation::create_conversation(&mut *tx, input).await?;
+        let existing_conv_id = if conflict == ImportConflictMode::Overwrite {
+            sqlx::query_scalar::<_, String>("SELECT id FROM conversations WHERE character_id = ? AND title = ? ORDER BY updated_at DESC LIMIT 1")
+                .bind(&new_char)
+                .bind(&input.title)
+                .fetch_optional(&mut *tx)
+                .await?
+        } else {
+            None
+        };
+        let (conv_id, conv_created_at) = if let Some(eid) = existing_conv_id {
+            sqlx::query("DELETE FROM messages WHERE conversation_id = ?")
+                .bind(&eid)
+                .execute(&mut *tx)
+                .await?;
+            let now = chrono::Utc::now().timestamp_millis();
+            let wi_json = serde_json::to_string(&input.world_info_ids).unwrap_or_else(|_| "[]".into());
+            let meta_str = input.meta.as_ref().map(|v| v.to_string());
+            sqlx::query("UPDATE conversations SET world_info_ids = ?, meta = ?, updated_at = ? WHERE id = ?")
+                .bind(wi_json)
+                .bind(meta_str)
+                .bind(now)
+                .bind(&eid)
+                .execute(&mut *tx)
+                .await?;
+            (eid, now)
+        } else {
+            let conv = db::conversation::create_conversation(&mut *tx, input).await?;
+            (conv.id, conv.created_at)
+        };
 
         for (i, mv) in pc.messages.into_iter().enumerate() {
-            let created_at = mv["createdAt"].as_i64().unwrap_or(conv.created_at + i as i64);
+            let created_at = mv["createdAt"].as_i64().unwrap_or(conv_created_at + i as i64);
             let mut m: MessageInput = serde_json::from_value(mv).map_err(|e| AppError::validation(format!("메시지 데이터를 읽을 수 없습니다: {e}"), None))?;
-            m.conversation_id = conv.id.clone();
+            m.conversation_id = conv_id.clone();
             m.character_id = m.character_id.and_then(|c| char_map.get(&c).cloned());
             if let Some(sender) = m.meta.as_mut().and_then(|v| v.get_mut("sender")).and_then(Value::as_object_mut) {
                 if sender.get("id").and_then(Value::as_str) == Some(old_char.as_str()) {

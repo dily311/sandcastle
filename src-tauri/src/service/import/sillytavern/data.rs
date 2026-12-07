@@ -577,7 +577,7 @@ pub async fn import_data_dir_with_progress(
 
     // 5. 전역 정규식
     if let Some(scripts) = regex_scripts_opt {
-        match import_regex(db, scripts, None).await {
+        match import_regex(db, scripts, None, super::ImportConflictMode::KeepBoth).await {
             Ok(SillyTavernImport::Regex { scripts, warnings }) => {
                 out.regex += scripts.len();
                 out.warnings.extend(warnings.into_iter().map(|w| format!("정규식: {w}")));

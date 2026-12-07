@@ -4,6 +4,7 @@
 	import { Download, Ellipsis, Gamepad2, Pencil, Play, Plus, Search, Trash2, Upload } from "@lucide/svelte";
 	import { Button, ContextMenu, Dialog, EmptyState, Field, IconButton, Input, ItemCard, ListToolbar, Select, SelectBar, SplitButton, type MenuItem } from "$shared/ui";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
+	import { ImportConflictBatch } from "$shared/importConflict";
 	import { pickFiles, PACK_FILES } from "$shared/ipc/dialog";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { relative } from "$shared/time";
@@ -99,8 +100,8 @@
 		const [path] = await pickFiles([{ name: $_("gameLib.packFileLabel"), extensions: ["zip", "tgame"] }, PACK_FILES], false);
 		if (path) await importPath(path);
 	}
-	async function importPath(path: string) {
-		const g = await games.import(path);
+	async function importPath(path: string, opts?: { batch?: ImportConflictBatch; remaining?: number }) {
+		const g = await games.import(path, opts);
 		if (g) toasts.success($_("gameLib.importedToast", { values: { title: g.title } }));
 	}
 	$effect(() =>
@@ -109,7 +110,10 @@
 			hint: $_("gameLib.dropHint"),
 			accept: (f) => ["zip", "tgame"].includes(extOf(f)),
 			ondrop: async (files) => {
-				for (const f of files) await importPath(await storeFile(f)).catch(() => {});
+				const batch = new ImportConflictBatch(files.length);
+				for (let i = 0; i < files.length; i++) {
+					await importPath(await storeFile(files[i]), { batch, remaining: files.length - i - 1 }).catch(() => {});
+				}
 			},
 		}),
 	);
