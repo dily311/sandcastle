@@ -131,6 +131,16 @@ pub async fn import_sillytavern_data(
     res
 }
 
+/// SillyTavern 데이터 가져오기 후, 동명 페르소나가 사용된 캐릭터·대화에 사용자가 고른 페르소나를 일괄 반영한다.
+#[tauri::command]
+#[specta::specta]
+pub async fn apply_character_persona_mappings(
+    state: State<'_, AppState>,
+    mappings: Vec<crate::service::import::sillytavern::data::CharacterPersonaMapping>,
+) -> Result<usize> {
+    crate::service::import::sillytavern::data::apply_character_persona_mappings(&state.db, mappings).await
+}
+
 /// 샌드캐슬 데이터를 SillyTavern 사용자 폴더 모양 zip으로 (캐릭터 카드·이미지 에셋·채팅·로어북·페르소나·전역 정규식·배경·빠른 답장)
 #[tauri::command]
 #[specta::specta]

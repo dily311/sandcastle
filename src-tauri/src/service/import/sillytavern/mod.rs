@@ -512,14 +512,36 @@ async fn import_chat(
         warnings.push(format!("캐릭터를 찾지 못한 화자: {} (이름만 표시됨)", unmatched.join(", ")));
     }
 
-    // 페르소나: 사용자 이름과 같은 페르소나가 하나 있으면 그것, 아니면 기본 페르소나
-    let user_name = messages.iter().find(|m| m.is_user()).map(|m| m.name.clone()).unwrap_or_default();
-    let persona_ids = db::conversation::find_persona_ids_by_name(db, &user_name).await?;
-    let persona_id = if persona_ids.len() == 1 {
-        persona_ids[0].clone()
-    } else {
-        db::conversation::get_system_default_persona(db).await.unwrap_or_else(|_| "default".into())
-    };
+    // 페르소나: 사용자 메시지 이름별로 매칭 (동명 페르소나가 여럿이면 대상 캐릭터의 기본 페르소나를 우선, 없으면 기본 페르소나)
+    let char_default_persona = db::conversation::get_character(db, &main_character)
+        .await
+        .ok()
+        .and_then(|c| c.default_persona_id);
+    let fallback_persona = db::conversation::get_system_default_persona(db).await.unwrap_or_else(|_| "default".into());
+    let mut user_persona_by_name: HashMap<String, String> = HashMap::new();
+    for m in messages.iter().filter(|m| m.is_user()) {
+        let key = m.name.trim().to_string();
+        if user_persona_by_name.contains_key(&key) {
+            continue;
+        }
+        let resolved = if key.is_empty() {
+            char_default_persona.clone().unwrap_or_else(|| fallback_persona.clone())
+        } else {
+            let ids = db::conversation::find_persona_ids_by_name(db, &key).await?;
+            if ids.len() == 1 {
+                ids[0].clone()
+            } else if ids.len() > 1 {
+                if let Some(def) = char_default_persona.as_ref().filter(|d| ids.iter().any(|id| id == *d)) {
+                    def.clone()
+                } else {
+                    fallback_persona.clone()
+                }
+            } else {
+                fallback_persona.clone()
+            }
+        };
+        user_persona_by_name.insert(key, resolved);
+    }
 
     // 작가 노트 (Author's Note): 글·깊이는 대화의 작가 노트로. 빈도·위치(대화 밖)는 없어서 "대화 안 깊이"로 가져온다
     let author_note = chat::author_note(&header["chat_metadata"], &mut warnings);
@@ -598,7 +620,11 @@ async fn import_chat(
             _ => None,
         };
         let mut meta = m.meta;
-        let sender_id = if m.role == "user" { Some(persona_id.clone()) } else { character_id.clone() };
+        let sender_id = if m.role == "user" {
+            user_persona_by_name.get(m.name.trim()).cloned().or_else(|| Some(fallback_persona.clone()))
+        } else {
+            character_id.clone()
+        };
         if let (Some(id), Some(sender)) = (sender_id, meta.get_mut("sender").and_then(Value::as_object_mut)) {
             sender.insert("id".into(), Value::String(id));
         }

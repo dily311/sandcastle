@@ -299,7 +299,9 @@ export const commands = {
 	 *  SillyTavern 전체 데이터 가져오기 (사용자 폴더 `data/default-user`를 압축한 zip).
 	 *  캐릭터·이미지 에셋·채팅·로어북·프리셋·정규식·페르소나·배경·빠른 답장을 새로 만들기만 한다 (지금 데이터는 그대로).
 	 */
-	importSillytavernData: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<SillyTavernDataImport>("import_sillytavern_data", { path }, options),
+	importSillytavernData: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<SillyTavernDataImport_Serialize>("import_sillytavern_data", { path }, options),
+	/**  SillyTavern 데이터 가져오기 후, 동명 페르소나가 사용된 캐릭터·대화에 사용자가 고른 페르소나를 일괄 반영한다. */
+	applyCharacterPersonaMappings: (mappings: CharacterPersonaMapping[], options?: InvokeOptions) => __TAURI_INVOKE<number>("apply_character_persona_mappings", { mappings }, options),
 	/**  샌드캐슬 데이터를 SillyTavern 사용자 폴더 모양 zip으로 (캐릭터 카드·이미지 에셋·채팅·로어북·페르소나·전역 정규식·배경·빠른 답장) */
 	exportSillytavernData: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<SillyTavernDataExport>("export_sillytavern_data", { path }, options),
 	/**  프리셋 하나를 SillyTavern Chat Completion 프리셋(.json)으로 (프리셋에 묶인 정규식 포함) */
@@ -618,6 +620,11 @@ export const commands = {
 	getMessages: (conversationId: string, limit: number, before: number | null, options?: InvokeOptions) => __TAURI_INVOKE<Message_Serialize[]>("get_messages", { conversationId, limit, before }, options),
 	appendMessage: (input: MessageInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Message_Serialize>("append_message", { input }, options),
 	updateMessage: (id: string, content: string, meta: Value | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_message", { id, content, meta }, options),
+	/**
+	 *  사용자 메시지의 화자(말한 페르소나)를 다른 페르소나로 바꾼다.
+	 *  메시지의 `name`과 `meta.sender`를 갱신하며 기존 메타데이터는 유지한다.
+	 */
+	setMessagePersona: (messageId: string, personaId: string, options?: InvokeOptions) => __TAURI_INVOKE<Message_Serialize>("set_message_persona", { messageId, personaId }, options),
 	deleteMessage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_message", { id }, options),
 	createGame: (title: string, templateId: string, options?: InvokeOptions) => __TAURI_INVOKE<GameProject_Serialize>("create_game", { title, templateId }, options),
 	/**
@@ -875,6 +882,29 @@ export type AiCallLog_Serialize = {
 	finishReason: string | null,
 	error: string | null,
 	createdAt: number,
+};
+
+/**  동명 페르소나가 사용된 (캐릭터, 페르소나 이름) 항목 */
+export type AmbiguousCharacterPersona = AmbiguousCharacterPersona_Serialize | AmbiguousCharacterPersona_Deserialize;
+
+/**  동명 페르소나가 사용된 (캐릭터, 페르소나 이름) 항목 */
+export type AmbiguousCharacterPersona_Deserialize = {
+	characterId: string,
+	characterName: string,
+	personaName: string,
+	conversationIds: string[],
+	messageCount: number,
+	suggestedPersonaId?: string | null,
+};
+
+/**  동명 페르소나가 사용된 (캐릭터, 페르소나 이름) 항목 */
+export type AmbiguousCharacterPersona_Serialize = {
+	characterId: string,
+	characterName: string,
+	personaName: string,
+	conversationIds: string[],
+	messageCount: number,
+	suggestedPersonaId: string | null,
 };
 
 export type ApiProfiles = ApiProfiles_Serialize | ApiProfiles_Deserialize;
@@ -1673,6 +1703,16 @@ export type CharacterInput_Serialize = {
 	favorite: boolean,
 };
 
+/**  사용자가 선택한 캐릭터별 페르소나 매핑 적용 요청 */
+export type CharacterPersonaMapping = {
+	characterId: string,
+	personaName: string,
+	personaId: string,
+	conversationIds: string[],
+	/**  이 캐릭터의 기본 페르소나도 함께 맞출지 여부 */
+	bindCharacter: boolean,
+};
+
 /**  캐릭터 통계 (5-E-12) */
 export type CharacterStats = CharacterStats_Serialize | CharacterStats_Deserialize;
 
@@ -2356,6 +2396,12 @@ export type DriveStatus_Serialize = {
 	available: boolean,
 	connected: boolean,
 	email: string | null,
+};
+
+/**  같은 이름을 가진 페르소나 묶음 (실리태번 데이터 가져오기 후 모호성 해소용) */
+export type DuplicatePersonaGroup = {
+	name: string,
+	personaIds: string[],
 };
 
 export type EditMemoryNodeRequest = EditMemoryNodeRequest_Serialize | EditMemoryNodeRequest_Deserialize;
@@ -6237,7 +6283,9 @@ export type SillyTavernDataExport = {
 	warnings: string[],
 };
 
-export type SillyTavernDataImport = {
+export type SillyTavernDataImport = SillyTavernDataImport_Serialize | SillyTavernDataImport_Deserialize;
+
+export type SillyTavernDataImport_Deserialize = {
 	characters: number,
 	characterImages: number,
 	chats: number,
@@ -6249,6 +6297,28 @@ export type SillyTavernDataImport = {
 	quickReplies: number,
 	/**  가져오지 못했거나 건너뛴 것 (파일 이름: 이유) */
 	warnings: string[],
+	/**  같은 이름의 페르소나가 여럿이고 대화에서 이름이 쓰인 그룹 목록 */
+	duplicatePersonaGroups: DuplicatePersonaGroup[],
+	/**  캐릭터별 페르소나 선택이 필요한 항목 목록 */
+	ambiguousPersonas: AmbiguousCharacterPersona_Deserialize[],
+};
+
+export type SillyTavernDataImport_Serialize = {
+	characters: number,
+	characterImages: number,
+	chats: number,
+	books: number,
+	presets: number,
+	regex: number,
+	personas: number,
+	backgrounds: number,
+	quickReplies: number,
+	/**  가져오지 못했거나 건너뛴 것 (파일 이름: 이유) */
+	warnings: string[],
+	/**  같은 이름의 페르소나가 여럿이고 대화에서 이름이 쓰인 그룹 목록 */
+	duplicatePersonaGroups: DuplicatePersonaGroup[],
+	/**  캐릭터별 페르소나 선택이 필요한 항목 목록 */
+	ambiguousPersonas: AmbiguousCharacterPersona_Serialize[],
 };
 
 export type SillyTavernImport = SillyTavernImport_Serialize | SillyTavernImport_Deserialize;

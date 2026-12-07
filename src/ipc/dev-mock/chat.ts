@@ -840,6 +840,17 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		if (m) Object.assign(m, { content, meta, updatedAt: now() });
 		return null;
 	},
+	set_message_persona: ({ messageId, personaId }) => {
+		const m = messages.find((x) => x.id === messageId);
+		const p = personas.find((x) => x.id === personaId);
+		if (m && p) {
+			const prev = (m.meta && typeof m.meta === "object" ? m.meta : {}) as Record<string, unknown>;
+			m.name = p.name;
+			m.meta = { ...prev, sender: { type: "user", name: p.name, id: p.id, kind: "persona" } } as never;
+			m.updatedAt = now();
+		}
+		return m ?? null;
+	},
 	delete_message: ({ id }) => {
 		messages.splice(
 			messages.findIndex((m) => m.id === id),

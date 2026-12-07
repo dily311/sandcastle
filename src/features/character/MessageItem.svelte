@@ -3,7 +3,7 @@
 	import { nav } from "$app/nav.svelte";
 	import { library } from "./library.svelte";
 	import { castStore } from "./castStore.svelte";
-	import { ArrowLeftRight, Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, Languages, Pencil, RefreshCw, Square, Trash2, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
+	import { ArrowLeftRight, Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, Languages, Pencil, RefreshCw, Square, Trash2, UserRound, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Badge, Button, ContextMenu, IconButton, ProviderIcon, Textarea, type MenuItem, Avatar } from "$shared/ui";
@@ -315,6 +315,41 @@
 			);
 		}
 		if (isAi) out.push({ label: $_("msgItem.viewPrompt"), icon: FileSearch, separator: !(isAi && isLast), onselect: () => onprompt(msg) });
+		if (!isAi && msg.role === "user" && library.personas.length > 0) {
+			const sender = (msg.meta as { sender?: { id?: string; name?: string } } | null)?.sender;
+			const curPersonaId = sender?.id ?? null;
+			const nameCounts = new Map<string, number>();
+			for (const p of library.personas) {
+				const k = p.name.trim().toLowerCase();
+				nameCounts.set(k, (nameCounts.get(k) ?? 0) + 1);
+			}
+			const personaChildren: MenuItem[] = library.personas.map((p) => {
+				const isDup = (nameCounts.get(p.name.trim().toLowerCase()) ?? 0) > 1;
+				const desc = p.description?.replace(/\s+/g, " ").trim();
+				const hint = p.alias?.trim() || (isDup && desc ? (desc.length > 22 ? `${desc.slice(0, 22)}…` : desc) : undefined);
+				return {
+					id: `persona-${p.id}`,
+					label: p.name,
+					value: hint,
+					avatar: { name: p.name, src: fileSrc(p.avatar), fit: p.avatarFit, color: p.color || null },
+					checked: curPersonaId === p.id,
+					onselect: async () => {
+						if (curPersonaId === p.id) return;
+						await session.setMessagePersona(msg, p.id);
+						toasts.show({ tone: "success", message: $_("msgItem.personaSwitchedToast", { values: { name: p.name } }), log: false });
+					},
+				};
+			});
+			const curPersona = curPersonaId ? library.persona(curPersonaId) : undefined;
+			out.push({
+				id: "switch-persona",
+				label: $_("msgItem.switchPersonaMenu"),
+				icon: UserRound,
+				value: curPersona ? (curPersona.alias?.trim() ? `${curPersona.name} (${curPersona.alias.trim()})` : curPersona.name) : speakerLabel,
+				separator: true,
+				children: personaChildren,
+			});
+		}
 		if (plugins.on("translate")) out.push({ label: translation ? (showOriginal ? $_("msgItem.showTrans") : $_("msgItem.showOrig")) : $_("msgItem.translateMenu"), icon: Languages, disabled: toolBusy === "translate", onselect: translate });
 		if (plugins.on("tts")) out.push(sayItem);
 		if (plugins.on("imagegen") && isAi) out.push({ label: $_("msgItem.drawScene"), icon: ImagePlus, disabled: toolBusy === "draw", onselect: draw });

@@ -1194,6 +1194,23 @@ where
     Ok(result.rows_affected() != 0)
 }
 
+/// 메시지의 화자 이름(`name`)과 메타데이터(`meta.sender` 포함)를 함께 바꾼다
+pub async fn update_message_speaker<'e, E>(executor: E, id: &str, name: Option<&str>, meta: &serde_json::Value) -> Result<bool, Error>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    let now = chrono::Utc::now().timestamp_millis();
+    let meta_string = serde_json::to_string(meta).unwrap_or_default();
+    let result = sqlx::query("UPDATE messages SET name = ?, meta = ?, updated_at = ? WHERE id = ?")
+        .bind(name)
+        .bind(meta_string)
+        .bind(now)
+        .bind(id)
+        .execute(executor)
+        .await?;
+    Ok(result.rows_affected() != 0)
+}
+
 pub async fn delete_message<'e, E>(executor: E, id: &str) -> Result<bool, Error>
 where
     E: Executor<'e, Database = Sqlite>,

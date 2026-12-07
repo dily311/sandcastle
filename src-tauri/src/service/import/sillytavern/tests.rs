@@ -1619,3 +1619,146 @@ async fn conflict_check_and_overwrite_preserve_ids_for_character_worldinfo_prese
     assert_eq!(message_count, 2);
     assert_eq!(db::conversation::get_messages(&db, &conv1.id, 100, None).await.unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn st_data_detects_duplicate_personas_and_applies_per_character_mappings() {
+    let db = pool().await;
+    let app = tempfile::tempdir().unwrap();
+    let st_dir = tempfile::tempdir().unwrap();
+    let root = st_dir.path();
+    std::fs::create_dir_all(root.join("characters")).unwrap();
+    std::fs::create_dir_all(root.join("chats/Alice")).unwrap();
+    std::fs::create_dir_all(root.join("chats/Bob")).unwrap();
+
+    // 두 캐릭터 카드
+    let card_a = json!({ "spec": "chara_card_v2", "data": { "name": "Alice", "description": "A", "first_mes": "Hi" } });
+    let card_b = json!({ "spec": "chara_card_v2", "data": { "name": "Bob", "description": "B", "first_mes": "Hey" } });
+    write(&root.join("characters"), "Alice.json", card_a.to_string().as_bytes());
+    write(&root.join("characters"), "Bob.json", card_b.to_string().as_bytes());
+
+    // settings.json: 같은 이름 "Luna" 페르소나 2개(현대/판타지) + 유일한 이름 "Solo" 1개
+    let settings = json!({
+        "power_user": {
+            "personas": {
+                "luna_modern.png": "Luna",
+                "luna_fantasy.png": "Luna",
+                "solo.png": "Solo"
+            },
+            "persona_descriptions": {
+                "luna_modern.png": { "title": "현대", "description": "현대 도시의 루나" },
+                "luna_fantasy.png": { "title": "판타지", "description": "마법사의 루나" },
+                "solo.png": { "title": "단독", "description": "유일한 페르소나" }
+            }
+        }
+    });
+    write(root, "settings.json", settings.to_string().as_bytes());
+
+    // Alice 대화 1: 잠금 없음, "Luna" + "Solo" 메시지
+    let alice_chat = format!(
+        "{}\n{}\n{}\n",
+        json!({ "user_name": "Luna", "character_name": "Alice" }),
+        json!({ "name": "Luna", "is_user": true, "mes": "안녕 앨리스" }),
+        json!({ "name": "Solo", "is_user": true, "mes": "솔로 인사" }),
+    );
+    write(&root.join("chats/Alice"), "ep1.jsonl", alice_chat.as_bytes());
+
+    // Alice 대화 2: chat_metadata.persona로 명시적으로 잠긴 대화 → 모호 항목에서 제외되어야 함
+    let alice_locked = format!(
+        "{}\n{}\n",
+        json!({ "user_name": "Luna", "character_name": "Alice", "chat_metadata": { "persona": "luna_modern.png" } }),
+        json!({ "name": "Luna", "is_user": true, "mes": "잠긴 대화" }),
+    );
+    write(&root.join("chats/Alice"), "ep2_locked.jsonl", alice_locked.as_bytes());
+
+    // Bob 대화: 잠금 없음, "Luna" 메시지 2개
+    let bob_chat = format!(
+        "{}\n{}\n{}\n",
+        json!({ "user_name": "Luna", "character_name": "Bob" }),
+        json!({ "name": "Luna", "is_user": true, "mes": "안녕 밥 1" }),
+        json!({ "name": "Luna", "is_user": true, "mes": "안녕 밥 2" }),
+    );
+    write(&root.join("chats/Bob"), "ep1.jsonl", bob_chat.as_bytes());
+
+    let res = data::import_data_dir(&db, app.path(), root).await.unwrap();
+    assert_eq!(res.personas, 3);
+    assert_eq!(res.duplicate_persona_groups.len(), 1);
+    assert_eq!(res.duplicate_persona_groups[0].name, "Luna");
+    assert_eq!(res.duplicate_persona_groups[0].persona_ids.len(), 2);
+
+    // Alice(ep1만)와 Bob(ep1) 두 캐릭터만 모호 목록에 올라와야 함 (잠긴 ep2_locked와 유일한 Solo는 제외)
+    assert_eq!(res.ambiguous_personas.len(), 2);
+    let amb_alice = res.ambiguous_personas.iter().find(|a| a.character_name == "Alice").unwrap();
+    let amb_bob = res.ambiguous_personas.iter().find(|a| a.character_name == "Bob").unwrap();
+    assert_eq!(amb_alice.conversation_ids.len(), 1);
+    assert_eq!(amb_alice.message_count, 1);
+    assert_eq!(amb_bob.conversation_ids.len(), 1);
+    assert_eq!(amb_bob.message_count, 2);
+
+    let personas = db::conversation::get_all_personas(&db).await.unwrap();
+    let luna_modern = personas.iter().find(|p| p.alias.as_deref() == Some("현대")).unwrap();
+    let luna_fantasy = personas.iter().find(|p| p.alias.as_deref() == Some("판타지")).unwrap();
+    let solo = personas.iter().find(|p| p.name == "Solo").unwrap();
+
+    // 유일 이름 Solo는 자동으로 정확히 연결됨
+    let alice_msgs = db::conversation::get_messages(&db, &amb_alice.conversation_ids[0], 100, None).await.unwrap();
+    let solo_msg = alice_msgs.iter().find(|m| m.name.as_deref() == Some("Solo")).unwrap();
+    assert_eq!(solo_msg.meta.as_ref().unwrap()["sender"]["id"], solo.id.as_str());
+
+    // 사용자가 Alice→현대 루나, Bob→판타지 루나로 매핑 적용
+    let updated = data::apply_character_persona_mappings(
+        &db,
+        vec![
+            data::CharacterPersonaMapping {
+                character_id: amb_alice.character_id.clone(),
+                persona_name: amb_alice.persona_name.clone(),
+                persona_id: luna_modern.id.clone(),
+                conversation_ids: amb_alice.conversation_ids.clone(),
+                bind_character: true,
+            },
+            data::CharacterPersonaMapping {
+                character_id: amb_bob.character_id.clone(),
+                persona_name: amb_bob.persona_name.clone(),
+                persona_id: luna_fantasy.id.clone(),
+                conversation_ids: amb_bob.conversation_ids.clone(),
+                bind_character: true,
+            },
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated, 3);
+
+    // 반영 검증: 메시지 sender.id + 캐릭터 기본 페르소나
+    let alice_msgs_after = db::conversation::get_messages(&db, &amb_alice.conversation_ids[0], 100, None).await.unwrap();
+    let alice_luna_msg = alice_msgs_after.iter().find(|m| m.name.as_deref() == Some("Luna")).unwrap();
+    assert_eq!(alice_luna_msg.meta.as_ref().unwrap()["sender"]["id"], luna_modern.id.as_str());
+    let alice_solo_msg = alice_msgs_after.iter().find(|m| m.name.as_deref() == Some("Solo")).unwrap();
+    assert_eq!(
+        alice_solo_msg.meta.as_ref().unwrap()["sender"]["id"],
+        solo.id.as_str(),
+        "다른 페르소나 메시지는 건드리지 않음"
+    );
+
+    let bob_msgs_after = db::conversation::get_messages(&db, &amb_bob.conversation_ids[0], 100, None).await.unwrap();
+    assert!(bob_msgs_after
+        .iter()
+        .all(|m| m.meta.as_ref().unwrap()["sender"]["id"] == luna_fantasy.id.as_str()));
+
+    let alice_char = db::conversation::get_character(&db, &amb_alice.character_id).await.unwrap();
+    let bob_char = db::conversation::get_character(&db, &amb_bob.character_id).await.unwrap();
+    assert_eq!(alice_char.default_persona_id.as_deref(), Some(luna_modern.id.as_str()));
+    assert_eq!(bob_char.default_persona_id.as_deref(), Some(luna_fantasy.id.as_str()));
+
+    // 단일 메시지 화자 전환(update_message_speaker): 기존 meta 보존 + name·sender 갱신
+    let target_msg = &bob_msgs_after[0];
+    let mut new_meta = target_msg.meta.clone().unwrap_or_else(|| json!({}));
+    new_meta["chapter"] = json!("Ch1");
+    new_meta["sender"] = json!({ "type": "user", "name": solo.name, "id": solo.id, "kind": "persona" });
+    assert!(db::conversation::update_message_speaker(&db, &target_msg.id, Some(&solo.name), &new_meta)
+        .await
+        .unwrap());
+    let switched = crate::db::chat_ui::get_message(&db, &target_msg.id).await.unwrap();
+    assert_eq!(switched.name.as_deref(), Some("Solo"));
+    assert_eq!(switched.meta.as_ref().unwrap()["sender"]["id"], solo.id.as_str());
+    assert_eq!(switched.meta.as_ref().unwrap()["chapter"], "Ch1");
+}

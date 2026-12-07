@@ -405,6 +405,8 @@
 		"newSwipeAria": "Generate new swipe",
 		"nextSwipeAria": "Next swipe",
 		"swipeMenu": "Switch Swipe",
+		"switchPersonaMenu": "Switch speaker persona",
+		"personaSwitchedToast": "Switched speaker to \"{name}\"",
 		"markMenuAria": "Bookmark menu",
 		"msgMenuAria": "Message {no} menu",
 		"insertIllust": "Insert image",

@@ -623,7 +623,8 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 	// ---- 가져오기 ----
 	export_sillytavern_data: () => ({ characters: 3, characterImages: 0, chats: 5, books: 2, presets: 2, personas: 2, regex: 1, backgrounds: 0, quickReplies: 2, warnings: [] }),
 	export_preset_sillytavern: () => null,
-	import_sillytavern_data: () => ({ characters: 2, characterImages: 0, chats: 3, books: 1, presets: 1, regex: 2, personas: 1, backgrounds: 0, quickReplies: 1, warnings: ["TextGen Settings: 4개 건너뜀 (Chat Completion 프리셋만 가져옴)", "단체 채팅 1개 건너뜀 (지원하지 않음)"] }),
+	import_sillytavern_data: () => ({ characters: 2, characterImages: 0, chats: 3, books: 1, presets: 1, regex: 2, personas: 1, backgrounds: 0, quickReplies: 1, warnings: ["TextGen Settings: 4개 건너뜀 (Chat Completion 프리셋만 가져옴)", "단체 채팅 1개 건너뜀 (지원하지 않음)"], duplicatePersonaGroups: [], ambiguousPersonas: [] }),
+	apply_character_persona_mappings: ({ mappings }) => (Array.isArray(mappings) ? mappings.length : 0),
 	check_sillytavern_conflicts: ({ path }) => {
 		const name = String(path).split(/[\\/]/).pop()!.replace(/\.json$/, "");
 		const conflictingNames = presets.some((p) => p.name === name) ? [name] : [];

@@ -21,6 +21,7 @@
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 	import PluginVersionsGroup from "./PluginVersionsGroup.svelte";
+	import StPersonaMappingDialog from "./StPersonaMappingDialog.svelte";
 
 	const src = { source: "data" };
 	let data = $state<Overview | null>(null);
@@ -29,6 +30,7 @@
 	let busy = $state<"backup" | "restore" | "st" | "st-out" | "delete-all" | null>(null);
 	/** SillyTavern 데이터 가져오기 결과 (5-E-20-4-1) */
 	let stResult = $state<SillyTavernDataImport | null>(null);
+	let personaMapOpen = $state(false);
 	async function exportSt() {
 		let started = false;
 		try {
@@ -83,6 +85,7 @@
 			stResult = r;
 			toasts.success($_("settings.dataSec.stImported", { values: { characters: r.characters, characterImages: r.characterImages, chats: r.chats, books: r.books, presets: r.presets, regex: r.regex, personas: r.personas, backgrounds: r.backgrounds, quickReplies: r.quickReplies } }));
 			await Promise.all([load(), library.load(), quickReplies.load(true)]);
+			if (r.ambiguousPersonas.length > 0) personaMapOpen = true;
 		} finally {
 			if (started) endStProgress();
 			busy = null;
@@ -307,6 +310,13 @@
 			<Row label={$_("settings.dataSec.exportSt")} desc={$_("settings.dataSec.exportStDesc")}>
 				<Button size="sm" loading={busy === "st-out"} disabled={busy !== null} onclick={exportSt}>{#snippet icon()}<Save />{/snippet}{$_("common.export")}</Button>
 			</Row>
+			{#if stResult?.ambiguousPersonas.length}
+				<Row label={$_("settings.dataSec.stPersonaMapTitle")} desc={$_("settings.dataSec.stPersonaMapBanner", { values: { count: stResult.ambiguousPersonas.length } })}>
+					<Button size="sm" variant="primary" onclick={() => (personaMapOpen = true)}>
+						{$_("settings.dataSec.stPersonaMapBtn", { values: { count: stResult.ambiguousPersonas.length } })}
+					</Button>
+				</Row>
+			{/if}
 			{#if stResult?.warnings.length}
 				<details class="st-warn">
 					<summary>({stResult.warnings.length})</summary>
@@ -381,6 +391,15 @@
 
 	{/if}
 </Section>
+
+{#if stResult?.ambiguousPersonas.length}
+	<StPersonaMappingDialog
+		open={personaMapOpen}
+		groups={stResult.duplicatePersonaGroups}
+		items={stResult.ambiguousPersonas}
+		onclose={() => (personaMapOpen = false)}
+	/>
+{/if}
 
 <style>
 	.st-warn {

@@ -478,6 +478,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         detect_sillytavern,
         check_sillytavern_conflicts,
         import_sillytavern_data,
+        apply_character_persona_mappings,
         export_sillytavern_data,
         export_preset_sillytavern,
         read_quick_reply_files,
@@ -651,6 +652,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         get_messages,
         append_message,
         update_message,
+        set_message_persona,
         delete_message,
         // game_manager
         create_game,
@@ -891,6 +893,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         detect_sillytavern,
         check_sillytavern_conflicts,
         import_sillytavern_data,
+        apply_character_persona_mappings,
         export_sillytavern_data,
         export_preset_sillytavern,
         read_quick_reply_files,
@@ -1064,6 +1067,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         get_messages,
         append_message,
         update_message,
+        set_message_persona,
         delete_message,
         // game_manager
         create_game,

@@ -1,8 +1,11 @@
 <script lang="ts" module>
 	import type { Component } from "svelte";
+	import type { AvatarFit } from "$ipc/bindings";
 	export interface MenuItem {
 		label: string;
 		icon?: Component;
+		/** 작은 프로필 아바타 (페르소나 전환 하위 메뉴 등) */
+		avatar?: { src?: string | null; name: string; fit?: AvatarFit | null; color?: string | null };
 		danger?: boolean;
 		disabled?: boolean;
 		/** 앞에 구분선 */
@@ -31,6 +34,7 @@
 	 */
 	import { _ } from "svelte-i18n";
 	import { layout } from "$app/layout.svelte";
+	import Avatar from "./Avatar.svelte";
 	interface Props {
 		/** align "end": x가 메뉴의 오른쪽 끝 (버튼 오른쪽 끝에 맞춰 버튼 아래에 띄울 때). 메뉴 실제 폭으로 맞춘다 */
 		at: { x: number; y: number; align?: "start" | "end" } | null;
@@ -195,7 +199,8 @@
 												onclose();
 											}}
 										>
-											{#if ch.icon}<ch.icon />{/if}<span class="lbl">{ch.label}</span>
+											{#if ch.avatar}<Avatar name={ch.avatar.name} src={ch.avatar.src} fit={ch.avatar.fit} color={ch.avatar.color} size={20} />{:else if ch.icon}<ch.icon />{/if}<span class="lbl">{ch.label}</span>
+											{#if ch.value}<span class="val">{ch.value}</span>{/if}
 											{#if ch.checked}<span class="check" aria-hidden="true">✓</span>{/if}
 										</button>
 									{/if}
@@ -366,6 +371,10 @@
 		white-space: nowrap;
 		color: var(--text-faint);
 		font-size: var(--text-xs);
+	}
+	.val + .check {
+		margin-left: var(--space-2);
+		padding-left: 0;
 	}
 	.arrow.open {
 		transform: rotate(90deg);

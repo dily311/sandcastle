@@ -387,6 +387,13 @@ export class ChatSession {
 		await this.save(m, m.content, meta);
 	}
 
+	/** 사용자 메시지의 화자(말한 페르소나)를 다른 페르소나로 바꾼다 */
+	async setMessagePersona(m: Message, personaId: string) {
+		const updated = await call(commands.setMessagePersona(m.id, personaId), src);
+		this.replace(updated);
+		return updated;
+	}
+
 	/** 여러 메시지 한 번에 지우기 */
 	async removeMany(ids: string[]) {
 		if (!ids.length) return 0;

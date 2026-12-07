@@ -182,10 +182,9 @@
 		if (sender?.id) return library.persona(sender.id);
 		const name = (m.name ?? sender?.name ?? "").trim();
 		if (name) {
-			const byName = library.personas.find((p) => p.name.trim() === name);
-			if (byName) return byName;
 			const cur = library.persona(library.convPersonaId(conv));
-			return cur && cur.name.trim() === name ? cur : undefined;
+			if (cur && cur.name.trim() === name) return cur;
+			return library.personas.find((p) => p.name.trim() === name);
 		}
 		return library.persona(library.convPersonaId(conv));
 	}

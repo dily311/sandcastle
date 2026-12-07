@@ -529,6 +529,41 @@ pub async fn update_message(app: tauri::AppHandle, state: State<'_, AppState>, i
     Ok(())
 }
 
+/// 사용자 메시지의 화자(말한 페르소나)를 다른 페르소나로 바꾼다.
+/// 메시지의 `name`과 `meta.sender`를 갱신하며 기존 메타데이터는 유지한다.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_message_persona(state: State<'_, AppState>, message_id: String, persona_id: String) -> Result<Message> {
+    let msg = crate::db::chat_ui::get_message(&state.db, &message_id)
+        .await
+        .map_err(|_| AppError::not_found(format!("메시지를 찾을 수 없습니다: {message_id}")))?;
+    if msg.role != "user" {
+        return Err(AppError::validation("사용자 메시지만 페르소나를 바꿀 수 있습니다", None));
+    }
+    let persona = conversation::get_persona(&state.db, &persona_id)
+        .await
+        .map_err(|_| AppError::not_found(format!("페르소나를 찾을 수 없습니다: {persona_id}")))?;
+    let mut meta = match msg.meta {
+        Some(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    meta.insert(
+        "sender".into(),
+        serde_json::json!({
+            "type": "user",
+            "name": persona.name,
+            "id": persona.id,
+            "kind": "persona",
+        }),
+    );
+    let meta_val = serde_json::Value::Object(meta);
+    let updated = conversation::update_message_speaker(&state.db, &message_id, Some(&persona.name), &meta_val).await?;
+    if !updated {
+        return Err(AppError::not_found(format!("메시지를 찾을 수 없습니다: {message_id}")));
+    }
+    Ok(crate::db::chat_ui::get_message(&state.db, &message_id).await?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_message(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> Result<()> {
