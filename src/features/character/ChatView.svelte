@@ -29,7 +29,7 @@
 	import { Button, type MenuItem } from "$shared/ui";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
-	import { ContextMenu, Dialog, EmptyState, IconButton, Spinner, Textarea } from "$shared/ui";
+	import { Avatar, ContextMenu, Dialog, EmptyState, IconButton, Spinner, Textarea } from "$shared/ui";
 	import Ghostwrite from "$features/ghost/Ghostwrite.svelte";
 	import { ghost } from "$features/ghost/ghost.svelte";
 	import { panel } from "$app/panel.svelte";
@@ -650,20 +650,46 @@
 					{/each}
 
 					{#if session.live?.kind === "send"}
+						{@const livePersona = library.persona(library.convPersonaId(conv))}
+						{@const liveUserShape = theme.chat.userAvatarFrame}
+						{@const liveCharShape = theme.chat.charAvatarFrame}
+						{@const liveUserGutter = (messageStyle === "bubble" || messageStyle === "messenger") && showAvatars && liveUserShape !== "none"}
+						{@const liveCharGutter = (messageStyle === "bubble" || messageStyle === "messenger") && showAvatars && liveCharShape !== "none"}
+						{@const liveGutterSize = layout.narrow ? 36 : 42}
 						{#if session.live.userText || session.live.userImages}
 							<div class="block user pending sc-msg sc-msg-user sc-msg-live" class:style-bubble={messageStyle === "bubble"} class:style-messenger={messageStyle === "messenger"}>
-								<div class="who sc-msg-head"><span class="no sc-msg-no">#{session.messages.length + 1}</span><b class="sc-msg-name">{library.persona(library.convPersonaId(conv))?.name ?? $_("chatView.meFallback")}</b><span class="stamp">{$_("chatView.sendingStamp")}</span></div>
-								{#if session.live.userImages}<div class="attach-strip">{#each session.live.userImages as u (u)}<img src={u} alt={$_("chatView.attachedImgAlt")} />{/each}</div>{/if}
-								{#if session.live.userText}<p class="live-p">{session.live.userText}</p>{/if}
+								{#if liveUserGutter}
+									<div class="msg-gutter">
+										<Avatar name={livePersona?.name ?? $_("chatView.meFallback")} src={fileSrc(livePersona?.avatar)} fit={livePersona?.avatarFit} shape={liveUserShape} frameSrc={liveUserShape === "custom" ? fileSrc(theme.chat.userAvatarFrameImage) : null} size={liveGutterSize} />
+										<span class="no sc-msg-no">#{session.messages.length + 1}</span>
+									</div>
+								{/if}
+								<div class="msg-main" class:msg-bubble-col={messageStyle === "bubble"} class:msg-body={messageStyle === "messenger"}>
+									<div class="who sc-msg-head">{#if !liveUserGutter}<span class="no sc-msg-no">#{session.messages.length + 1}</span>{/if}<b class="sc-msg-name">{livePersona?.name ?? $_("chatView.meFallback")}</b><span class="stamp">{$_("chatView.sendingStamp")}</span></div>
+									<div class:msg-card={messageStyle === "bubble"} class:msg-contents={messageStyle !== "bubble"}>
+										{#if session.live.userImages}<div class="attach-strip">{#each session.live.userImages as u (u)}<img src={u} alt={$_("chatView.attachedImgAlt")} />{/each}</div>{/if}
+										{#if session.live.userText}<p class="live-p">{session.live.userText}</p>{/if}
+									</div>
+								</div>
 							</div>
 						{/if}
 						<div class="block ai sc-msg sc-msg-ai sc-msg-live" class:style-bubble={messageStyle === "bubble"} class:style-messenger={messageStyle === "messenger"}>
-							<div class="who sc-msg-head"><b class="sc-msg-name">{character?.name ?? "AI"}</b><span class="stamp">{$_("chatView.generatingStamp")}</span></div>
-							{#if liveBlocks.length}
-								<RichText blocks={liveBlocks} {images} />
-							{:else}
-								<div class="typing"><TypingIndicator name={character?.name ?? ""} /></div>
+							{#if liveCharGutter}
+								<div class="msg-gutter">
+									<Avatar name={character?.name ?? "AI"} src={fileSrc(character?.avatar)} fit={character?.avatarFit} shape={liveCharShape} frameSrc={liveCharShape === "custom" ? fileSrc(theme.chat.charAvatarFrameImage) : null} size={liveGutterSize} />
+									<span class="no sc-msg-no">#{session.messages.length + (session.live.userText || session.live.userImages ? 2 : 1)}</span>
+								</div>
 							{/if}
+							<div class="msg-main" class:msg-bubble-col={messageStyle === "bubble"} class:msg-body={messageStyle === "messenger"}>
+								<div class="who sc-msg-head"><b class="sc-msg-name">{character?.name ?? "AI"}</b><span class="stamp">{$_("chatView.generatingStamp")}</span></div>
+								<div class:msg-card={messageStyle === "bubble"} class:msg-contents={messageStyle !== "bubble"}>
+									{#if liveBlocks.length}
+										<RichText blocks={liveBlocks} {images} />
+									{:else}
+										<div class="typing"><TypingIndicator name={character?.name ?? ""} /></div>
+									{/if}
+								</div>
+							</div>
 						</div>
 					{/if}
 				</article>
@@ -946,44 +972,101 @@
 		border-radius: 0 var(--radius-md) var(--radius-md) 0;
 		background: var(--accent-soft);
 	}
-	.block.style-bubble {
-		margin: 0;
-		max-width: min(88%, 680px);
-		padding: var(--space-3) var(--space-4);
-		border: 1px solid var(--border);
+	.msg-main {
+		min-width: 0;
 	}
-	.block.style-bubble.ai {
-		align-self: flex-start;
-		border-radius: 4px var(--radius-lg) var(--radius-lg) var(--radius-lg);
-		background: var(--surface-2);
+	.msg-contents {
+		display: contents;
+	}
+	.msg-gutter {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 6px;
+		flex: none;
+		padding-top: 2px;
+	}
+	.msg-gutter .no {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		padding: 1px 7px;
+		border-radius: var(--radius-full, 999px);
+		background: color-mix(in oklab, var(--text) 6%, transparent);
+		color: var(--text-muted);
+		font-size: 11px;
+		line-height: 1.4;
+		font-weight: 500;
+	}
+	.block.style-bubble {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-3);
+		width: 100%;
+		margin: 0;
+		padding: 0;
+		border: none;
+		border-radius: 0;
+		background: transparent;
 	}
 	.block.style-bubble.user {
-		align-self: flex-end;
-		max-width: min(84%, 640px);
-		border-left: 1px solid color-mix(in oklab, var(--accent) 28%, var(--border));
-		border-color: color-mix(in oklab, var(--accent) 28%, var(--border));
-		border-radius: var(--radius-lg) 4px var(--radius-lg) var(--radius-lg);
+		border-left: none;
+		border-radius: 0;
+		background: transparent;
 	}
-	.block.style-messenger {
+	.block.style-bubble .msg-bubble-col {
+		flex: 1;
+		min-width: 0;
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
+	}
+	.block.style-bubble .msg-card {
+		width: 100%;
+		min-width: 0;
+		padding: var(--space-3) var(--space-4);
+		border: 1px solid var(--border);
+		border-radius: 4px var(--radius-lg) var(--radius-lg) var(--radius-lg);
+		background: var(--surface);
+		box-shadow: var(--shadow-sm);
+	}
+	.block.style-bubble.user .msg-card {
+		border-color: color-mix(in oklab, var(--accent) 28%, var(--border));
+		background: var(--accent-soft);
+	}
+	.block.style-messenger {
+		display: flex;
+		flex-direction: row;
+		align-items: flex-start;
+		gap: var(--space-3);
+		width: 100%;
 		margin: 0;
 		padding: var(--space-1) 0;
 		border: none;
 		border-radius: 0;
 		background: transparent;
 	}
-	.block.style-messenger.ai {
-		align-items: flex-start;
-	}
 	.block.style-messenger.user {
-		align-items: flex-end;
+		flex-direction: row-reverse;
 		border-left: none;
 		background: transparent;
 	}
+	.block.style-messenger .msg-body {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		align-items: flex-start;
+	}
+	.block.style-messenger.user .msg-body {
+		align-items: flex-end;
+	}
+	.block.style-messenger.user .who {
+		justify-content: flex-end;
+	}
 	.block.style-messenger.user .live-p {
-		max-width: min(82%, 560px);
+		max-width: min(86%, 600px);
 		margin: 0;
 		padding: 8px 14px;
 		border: 1px solid color-mix(in oklab, var(--accent) 28%, var(--border));
@@ -996,6 +1079,17 @@
 		align-items: flex-start;
 		gap: 6px;
 		width: 100%;
+	}
+	.block.style-messenger :global(.md > *),
+	.block.style-messenger :global(.ui-html),
+	.block.style-messenger :global(.html),
+	.block.style-messenger :global(.illust),
+	.block.style-messenger :global(.cg),
+	.block.style-messenger .attach-strip {
+		max-width: min(86%, 600px);
+	}
+	.block.style-messenger :global(.cg) {
+		margin: inherit;
 	}
 	.block.style-messenger :global(.md > p) {
 		display: inline-block;
