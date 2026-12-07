@@ -214,6 +214,8 @@ impl AiProvider for ClaudeClient {
                     finish_reason: reason.map(str::to_string),
                     usage: super::usage_from(&json["usage"], "input_tokens", "output_tokens"),
                     cached_tokens: json["usage"]["cache_read_input_tokens"].as_u64(),
+                    cache_write_tokens: json["usage"]["cache_creation_input_tokens"].as_u64(),
+                    input_excludes_cache: true,
                     stop: stop_kind(reason, !tool_calls.is_empty()),
                     tool_calls,
                     state: None,
@@ -222,7 +224,10 @@ impl AiProvider for ClaudeClient {
             ));
         }
 
-        let mut out = Generation::default();
+        let mut out = Generation {
+            input_excludes_cache: true,
+            ..Generation::default()
+        };
         let mut asm = CallAssembler::default();
         read_sse(resp, |ev| {
             let json: Value = serde_json::from_str(ev.data).map_err(|e| parse_err("Claude 스트림", e))?;
@@ -260,6 +265,9 @@ impl AiProvider for ClaudeClient {
                     }
                     if let Some(c) = json["message"]["usage"]["cache_read_input_tokens"].as_u64() {
                         out.cached_tokens = Some(c);
+                    }
+                    if let Some(c) = json["message"]["usage"]["cache_creation_input_tokens"].as_u64() {
+                        out.cache_write_tokens = Some(c);
                     }
                 }
                 "message_delta" => {

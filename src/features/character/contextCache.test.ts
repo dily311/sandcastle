@@ -31,6 +31,7 @@ function makeUsage(overrides: Partial<ContextUsage> = {}, diagOverrides: Partial
 					hadEarlierHit: false,
 					memoryStaticChanged: false,
 					memoryCacheBreakReason: null,
+					recent: [],
 					...diagOverrides,
 				};
 	return {

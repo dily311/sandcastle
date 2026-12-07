@@ -179,3 +179,65 @@ export function evaluateContextCache({ usage, model, apiFormat, baseUrl, t, now 
 		reasons: [t("contextMeter.cacheReasonConfirmedHit", { values: { cached: fmt(lastCached ?? 0) } }), ...notes],
 	};
 }
+
+/** 응답 한 개의 캐시 기록 (공급자가 알려 준 값) */
+export interface CacheTurnStat {
+	id: string;
+	at: number | null;
+	model: string | null;
+	/** 전체 입력 토큰 (캐시분 포함). 공급자가 안 알려 주면 null */
+	input: number | null;
+	/** 캐시에서 읽은 토큰 */
+	cached: number;
+	/** 새로 캐시에 쓴 토큰 (Claude 등만) */
+	write: number;
+	/** 캐시 없이 새로 계산한 입력 토큰 (입력을 모르면 null) */
+	fresh: number | null;
+	/** 캐시 적중률 0~1 (입력을 모르면 null) */
+	rate: number | null;
+}
+
+export interface CacheHistorySummary {
+	turns: CacheTurnStat[];
+	last: CacheTurnStat | null;
+	/** 입력을 아는 응답들의 토큰 가중 적중률 (없으면 null) */
+	avgRate: number | null;
+	/** 최근 응답들이 캐시에서 읽은 토큰 합 */
+	totalCached: number;
+}
+
+type CacheTurnInput = NonNullable<ContextUsage["cache"]>["recent"][number];
+
+/** 최근 응답들의 캐시 기록을 표시용으로 정리한다. 캐시 정보가 하나도 없는 응답은 뺀다 */
+export function summarizeCacheTurns(recent: readonly CacheTurnInput[] | null | undefined): CacheHistorySummary {
+	const turns: CacheTurnStat[] = [];
+	for (const r of recent ?? []) {
+		if (r.inputTokens == null && r.cachedTokens == null && r.cacheWriteTokens == null) continue;
+		const cached = r.cachedTokens ?? 0;
+		const input = r.inputTokens ?? null;
+		const fresh = input != null ? Math.max(0, input - cached) : null;
+		turns.push({
+			id: r.messageId,
+			at: r.at ?? null,
+			model: r.model ?? null,
+			input,
+			cached,
+			write: r.cacheWriteTokens ?? 0,
+			fresh,
+			rate: input != null && input > 0 ? Math.min(1, cached / input) : null,
+		});
+	}
+	let sumIn = 0;
+	let sumCachedKnown = 0;
+	for (const t of turns) {
+		if (t.input == null || t.input <= 0) continue;
+		sumIn += t.input;
+		sumCachedKnown += Math.min(t.cached, t.input);
+	}
+	return {
+		turns,
+		last: turns.at(-1) ?? null,
+		avgRate: sumIn > 0 ? sumCachedKnown / sumIn : null,
+		totalCached: turns.reduce((a, t) => a + t.cached, 0),
+	};
+}

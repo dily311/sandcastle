@@ -276,6 +276,8 @@ fn finish(acc: Acc) -> Result<Generation> {
         finish_reason: acc.reason,
         usage: acc.usage,
         cached_tokens: acc.cached_tokens,
+        cache_write_tokens: None,
+        input_excludes_cache: false,
         stop,
         state: has_calls.then(|| ProviderState {
             provider: STATE_KEY.into(),

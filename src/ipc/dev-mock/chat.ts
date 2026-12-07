@@ -685,6 +685,16 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 				lastResponseAt: null,
 				prefixChanged: false,
 				hadEarlierHit: false,
+				memoryStaticChanged: false,
+				memoryCacheBreakReason: null,
+				// 최근 응답 캐시 기록 표시용 예시 (첫 응답은 캐시 없음 → 이후 적중, 중간에 한 번 끊김)
+				recent: [
+					[1800, 0],
+					[2100, 1536],
+					[2350, 1792],
+					[2600, 0],
+					[2900, 2304],
+				].map(([inputTokens, cachedTokens], i) => ({ messageId: `mock-cache-${i}`, at: Date.now() - (5 - i) * 60_000, model: "gemini-3.7-flash", inputTokens, cachedTokens, cacheWriteTokens: null })),
 			},
 		};
 	},

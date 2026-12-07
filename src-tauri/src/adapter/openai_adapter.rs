@@ -194,6 +194,8 @@ impl OpenAIClient {
             finish_reason: reason.map(str::to_string),
             usage: super::usage_from(&json["usage"], "prompt_tokens", "completion_tokens"),
             cached_tokens: openai_cached_tokens(&json["usage"]),
+            cache_write_tokens: None,
+            input_excludes_cache: false,
             stop: stop_kind(reason, !tool_calls.is_empty()),
             tool_calls,
             state: None,

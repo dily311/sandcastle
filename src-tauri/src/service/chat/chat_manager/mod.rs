@@ -965,7 +965,8 @@ impl ChatManager {
             )
             .await
         };
-        let (raw, model, finish_reason, cached_tokens, output_tokens, prompt, cancelled): (
+        #[allow(clippy::type_complexity)]
+        let (raw, model, finish_reason, cached_tokens, output_tokens, prompt, cancelled, input_tokens, cache_write_tokens): (
             String,
             String,
             Option<String>,
@@ -973,6 +974,8 @@ impl ChatManager {
             Option<u64>,
             Option<PromptMessage>,
             bool,
+            Option<u64>,
+            Option<u64>,
         ) = match outcome {
             Ok((
                 AiResponse {
@@ -981,13 +984,25 @@ impl ChatManager {
                     finish_reason,
                     cached_tokens,
                     output_tokens,
+                    input_tokens,
+                    cache_write_tokens,
                     ..
                 },
                 prompt,
-            )) => (content, model, finish_reason, cached_tokens, output_tokens, Some(prompt), false),
+            )) => (
+                content,
+                model,
+                finish_reason,
+                cached_tokens,
+                output_tokens,
+                Some(prompt),
+                false,
+                input_tokens,
+                cache_write_tokens,
+            ),
             // 사용자가 멈추면 받은 데까지 저장하지만, 자동 재생성이 멈춘 것은 버린다 (반쯤 쓴 글이 스와이프로 쌓이면 안 됨)
             Err(_) if cancel.is_cancelled() && !received.trim().is_empty() && !matches!(kind, TurnKind::Regenerate { auto: Some(_), .. }) => {
-                (received, String::new(), None, None, None, None, true)
+                (received, String::new(), None, None, None, None, true, None, None)
             }
             Err(e) => return Err(e),
         };
@@ -1097,6 +1112,8 @@ impl ChatManager {
             "genFinished": now_ms(),
             "finishReason": finish_reason,
             "cachedTokens": cached_tokens,
+            "inputTokens": input_tokens,
+            "cacheWriteTokens": cache_write_tokens,
             "outputTokens": output_tokens,
             // 캐시가 이어지는지 다음에 비교할 고정 앞부분 지문
             "prefixHash": prompt.as_ref().map(fixed_prefix_hash),

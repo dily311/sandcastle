@@ -1457,6 +1457,37 @@ export type BudgetWarning_Serialize = {
 	meter: BudgetMeter,
 };
 
+/**  최근 AI 응답 한 개의 입력·캐시 토큰 (공급자가 알려 준 값. 모르면 None) */
+export type CacheTurn = CacheTurn_Serialize | CacheTurn_Deserialize;
+
+/**  최근 AI 응답 한 개의 입력·캐시 토큰 (공급자가 알려 준 값. 모르면 None) */
+export type CacheTurn_Deserialize = {
+	messageId: string,
+	/**  응답이 끝난 시각 (ms) */
+	at?: number | null,
+	model?: string | null,
+	/**  전체 입력 토큰 (캐시분 포함) */
+	inputTokens?: number | null,
+	/**  캐시에서 읽은 입력 토큰 */
+	cachedTokens?: number | null,
+	/**  새로 캐시에 쓴 입력 토큰 (Claude 등 알려 주는 공급자만) */
+	cacheWriteTokens?: number | null,
+};
+
+/**  최근 AI 응답 한 개의 입력·캐시 토큰 (공급자가 알려 준 값. 모르면 None) */
+export type CacheTurn_Serialize = {
+	messageId: string,
+	/**  응답이 끝난 시각 (ms) */
+	at: number | null,
+	model: string | null,
+	/**  전체 입력 토큰 (캐시분 포함) */
+	inputTokens: number | null,
+	/**  캐시에서 읽은 입력 토큰 */
+	cachedTokens: number | null,
+	/**  새로 캐시에 쓴 입력 토큰 (Claude 등 알려 주는 공급자만) */
+	cacheWriteTokens: number | null,
+};
+
 export type Capabilities = Capabilities_Serialize | Capabilities_Deserialize;
 
 export type Capabilities_Deserialize = {
@@ -1909,6 +1940,8 @@ export type ContextCacheDiag_Deserialize = {
 	memoryStaticChanged: boolean,
 	/**  정적 기억 변경 사유 (pinned_changed | shared_promoted | shared_demoted | node_edited | node_deleted | phone_link_changed | snapshot_changed) */
 	memoryCacheBreakReason?: string | null,
+	/**  최근 AI 응답들의 캐시 기록 (오래된 것부터, 최대 10개) */
+	recent: CacheTurn_Deserialize[],
 };
 
 /**  프롬프트 캐싱 진단 정보 (컨텍스트 미터의 캐싱 상태 원·툴팁에서 사용) */
@@ -1939,6 +1972,8 @@ export type ContextCacheDiag_Serialize = {
 	memoryStaticChanged: boolean,
 	/**  정적 기억 변경 사유 (pinned_changed | shared_promoted | shared_demoted | node_edited | node_deleted | phone_link_changed | snapshot_changed) */
 	memoryCacheBreakReason: string | null,
+	/**  최근 AI 응답들의 캐시 기록 (오래된 것부터, 최대 10개) */
+	recent: CacheTurn_Serialize[],
 };
 
 /**  컨텍스트 사용량 (오른쪽 패널). 대화 화면은 지금 상태로 계산하고, 게임은 마지막 프롬프트 기준 */

@@ -435,6 +435,7 @@ pub async fn game_context_usage(
             had_earlier_hit: false,
             memory_static_changed: false,
             memory_cache_break_reason: None,
+            recent: vec![],
         }
     });
     Ok(crate::commands::chat::ContextUsage {

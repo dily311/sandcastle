@@ -2,7 +2,8 @@
 	import { _ } from "svelte-i18n";
 	// 컨텍스트 사용량 막대: 시스템(규칙·캐릭터·월드인포·노트) / 대화 기록 / 응답 몫 / 남은 칸 + 예상 비용·캐싱 상태
 	import type { ContextUsage, ModelPriceInfo } from "$ipc/bindings";
-	import { evaluateContextCache } from "./contextCache";
+	import { evaluateContextCache, summarizeCacheTurns } from "./contextCache";
+	import CacheHistory from "./CacheHistory.svelte";
 
 	let {
 		usage,
@@ -83,6 +84,8 @@
 			now,
 		}),
 	);
+
+	const cacheHist = $derived(summarizeCacheTurns(usage?.cache?.recent));
 
 	let btnEl = $state<HTMLButtonElement | null>(null);
 	let hovering = $state(false);
@@ -275,6 +278,9 @@
 				{:else if price === null}
 					<p class="faint small">{$_("contextMeter.noPriceDesc", { values: { model } })}</p>
 				{/if}
+			{/if}
+			{#if cacheHist.turns.length}
+				<CacheHistory summary={cacheHist} />
 			{/if}
 		</div>
 	{/if}

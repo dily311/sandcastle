@@ -618,7 +618,32 @@ async fn compute_context(
     let mut prefix_changed = false;
     let mut memory_static_changed = false;
     let mut memory_cache_break_reason = None;
-    let recent = crate::db::conversation::get_messages(db, conversation_id, 10, None).await.unwrap_or_default();
+    let recent = crate::db::conversation::get_messages(db, conversation_id, 30, None).await.unwrap_or_default();
+    // 최근 응답들의 캐시 기록 (오래된 것부터)
+    let mut cache_recent: Vec<crate::commands::chat::CacheTurn> = recent
+        .iter()
+        .rev()
+        .filter(|m| m.role == "assistant" && !is_hidden(m.meta.as_ref()))
+        .take(10)
+        .filter_map(|m| {
+            let info = m.meta.as_ref()?.get("info")?;
+            let num = |k: &str| info.get(k).and_then(Value::as_u64);
+            Some(crate::commands::chat::CacheTurn {
+                message_id: m.id.clone(),
+                at: info.get("genFinished").and_then(Value::as_i64),
+                model: info
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                input_tokens: num("inputTokens"),
+                cached_tokens: num("cachedTokens"),
+                cache_write_tokens: num("cacheWriteTokens"),
+            })
+        })
+        .collect();
+    cache_recent.reverse();
     let mut replies = recent.iter().rev().filter(|m| m.role == "assistant" && !is_hidden(m.meta.as_ref()));
     let last_reply = replies.next();
     // 그보다 앞선 응답 중 캐시를 쓴 것이 있었나 (캐싱이 "끊겼다"와 "아직 시작 전"을 가름)
@@ -700,6 +725,7 @@ async fn compute_context(
             had_earlier_hit,
             memory_static_changed,
             memory_cache_break_reason,
+            recent: cache_recent,
         }),
     };
     Ok((usage, built))

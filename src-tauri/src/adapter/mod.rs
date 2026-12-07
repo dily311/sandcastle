@@ -61,12 +61,28 @@ pub struct Generation {
     pub usage: Option<(u64, u64)>,
     /// 공급자가 알려준 프롬프트 캐시 적중 입력 토큰 수 (없으면 None)
     pub cached_tokens: Option<u64>,
+    /// 이번 요청이 새로 캐시에 쓴 입력 토큰 수 (Claude `cache_creation_input_tokens`. 알려 주는 공급자만)
+    pub cache_write_tokens: Option<u64>,
+    /// `usage`의 입력 토큰이 캐시 적중·쓰기분을 빼고 센 값인지 (Claude). 아니면 입력 토큰에 캐시분이 들어 있다 (OpenAI·Gemini)
+    pub input_excludes_cache: bool,
     /// 모델이 한 도구 호출 (도구를 보내지 않았으면 늘 비어 있다). 스트림이 끝난 뒤에 모아서 돌려준다
     pub tool_calls: Vec<ToolCall>,
     /// 멈춘 이유를 정규화한 것 (원문은 `finish_reason`)
     pub stop: StopKind,
     /// 도구 호출이 있을 때, 다음 턴에 그대로 돌려보낼 응답 원본 (`ToolTurn::Assistant.state`)
     pub state: Option<ProviderState>,
+}
+
+impl Generation {
+    /// 공급자가 알려준 전체 입력 토큰 (캐시 적중·쓰기분 포함). 사용량을 받지 못했으면 None
+    pub fn prompt_tokens(&self) -> Option<u64> {
+        let (i, _) = self.usage?;
+        Some(if self.input_excludes_cache {
+            i + self.cached_tokens.unwrap_or(0) + self.cache_write_tokens.unwrap_or(0)
+        } else {
+            i
+        })
+    }
 }
 
 /// 임베딩 목적 (공급자가 검색용 문서/질의를 구분해 더 잘 맞추는 경우)
@@ -316,6 +332,27 @@ fn truncate(s: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_tokens_counts_cache_only_when_provider_excludes_it() {
+        // Claude: input_tokens는 캐시 읽기·쓰기를 뺀 값
+        let claude = Generation {
+            usage: Some((100, 10)),
+            cached_tokens: Some(2000),
+            cache_write_tokens: Some(300),
+            input_excludes_cache: true,
+            ..Default::default()
+        };
+        assert_eq!(claude.prompt_tokens(), Some(2400));
+        // OpenAI·Gemini: 입력 토큰에 캐시분이 이미 들어 있다
+        let openai = Generation {
+            usage: Some((2400, 10)),
+            cached_tokens: Some(2000),
+            ..Default::default()
+        };
+        assert_eq!(openai.prompt_tokens(), Some(2400));
+        assert_eq!(Generation::default().prompt_tokens(), None);
+    }
 
     #[test]
     fn http_error_maps_status_and_message() {
