@@ -138,7 +138,6 @@ const base: Record<string, Handler> = {
 				["ghostwrite", "대필", "내가 적은 초안을 AI가 내 말투의 다음 대사로 써서 입력칸에 채움", false, false],
 				["slash", "슬래시 커맨드·빠른 답장", "입력칸에서 /로 시작하는 커맨드와 스크립트 실행 (SillyTavern 방식). /gen 같은 AI 커맨드는 실행할 때마다 응답 하나의 요금이 듦", false, false],
 				["memory", "메모리", "오래된 대화를 요약(간단)하거나 기억 그래프·뜻 검색으로 관리(고급). 설정에서 간단/고급 전환 가능", false, false],
-				["prompt_cache", "Claude 프롬프트 캐싱", "Claude 대화 응답 요청에 캐시 지점을 넣음", false, false],
 				["community", "커뮤니티 플러그인", "직접 만들거나 받은 플러그인을 파일로 설치. 격리된 곳에서 허락한 권한만으로 동작", false, false],
 			] as const
 		).map(([id, name, description, def, desktopOnly]) => ({ id, name, description, defaultEnabled: def, desktopOnly, enabled: db.feature.feature[id] ?? def })),

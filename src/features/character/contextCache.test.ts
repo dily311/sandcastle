@@ -143,24 +143,18 @@ describe("evaluateContextCache — 회색(시작 전) · 초록(쓰는 중) · �
 		expect(has(midInjectShort.reasons, "contextMeter.cacheReasonMidInjectionShort")).toBe(true);
 	});
 
-	it("Claude는 명시적 지점이 없어 회색, 프록시가 적중을 알려 주면 초록", () => {
+	it("Claude는 앱이 캐시 지점을 넣으므로 명시적 캐싱으로 보고, 적중을 받으면 초록", () => {
 		const direct = run(makeUsage({ apiFormat: "claude", baseUrl: "https://api.anthropic.com" }, { stablePrefixTokens: 3000 }), "claude-sonnet-4-5");
 		expect(direct.state).toBe("idle");
-		expect(direct.kind).toBe("contextMeter.cacheKindNone");
-		expect(direct.reasons).toContain("contextMeter.cacheReasonClaudeNoBreakpoint");
-		const proxyHit = run(
+		expect(direct.kind).toBe("contextMeter.cacheKindExplicit");
+		expect(has(direct.reasons, "contextMeter.cacheReasonEligible")).toBe(true);
+		const short = run(makeUsage({ apiFormat: "claude" }, { stablePrefixTokens: 500 }), "claude-sonnet-4-5");
+		expect(has(short.reasons, "contextMeter.cacheReasonBelowMin")).toBe(true);
+		const hit = run(
 			makeUsage({ apiFormat: "claude", baseUrl: "https://my-proxy.example.com" }, { stablePrefixTokens: 3000, lastCachedTokens: 2048, lastModel: "claude-sonnet-4-5", lastResponseAt: NOW }),
 			"claude-sonnet-4-5",
 		);
-		expect(proxyHit.state).toBe("active");
-	});
-
-	it("Claude 캐싱 플러그인을 켜면 명시적 캐싱으로 보고 길이 기준만 따진다", () => {
-		const usage = makeUsage({ apiFormat: "claude", baseUrl: "https://api.anthropic.com/v1" }, { stablePrefixTokens: 3000 });
-		const on = evaluateContextCache({ usage, model: "claude-sonnet-4-5", t: mockT, now: NOW, claudeCache: true });
-		expect(on.kind).toBe("contextMeter.cacheKindExplicit");
-		expect(on.reasons).not.toContain("contextMeter.cacheReasonClaudeNoBreakpoint");
-		expect(has(on.reasons, "contextMeter.cacheReasonEligible")).toBe(true);
+		expect(hit.state).toBe("active");
 	});
 
 	it("호환 서버는 적중이 확인되기 전까지 회색", () => {
