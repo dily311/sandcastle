@@ -512,7 +512,25 @@ pub async fn run_once(c: &RunCtx<'_>, auto: bool) -> Result<RunOutcome> {
         Ok(conv) => crate::service::memory::reference::build(c.db, c.conversation_id, &conv.character_id, &conv.persona_id, &lines, c.prompts).await,
         Err(_) => None,
     };
-    let prompt = build_prompt(prev, edited, &lines, reference.as_deref(), c.prompts);
+    let mut prompt = build_prompt(prev, edited, &lines, reference.as_deref(), c.prompts);
+    // 대화별 프로필 (5-P-12): 같은 호출에서 받는다
+    let profile_req = match crate::db::conversation::get_conversation(c.db, c.conversation_id).await {
+        Ok(conv) => {
+            crate::service::memory::profile::request(
+                c.db,
+                c.conversation_id,
+                &conv.character_id,
+                &conv.persona_id,
+                c.prompts,
+                crate::service::memory::profile::OutputFormat::Tags,
+            )
+            .await
+        }
+        Err(_) => None,
+    };
+    if let Some(p) = &profile_req {
+        attach_profile_request(&mut prompt, p);
+    }
     let job = CreateTaskRequest::inline(TaskType::MemorySummary, TaskOwner::System, FEATURE, "대화 요약", auto);
     let res = c
         .tasks
@@ -530,8 +548,15 @@ pub async fn run_once(c: &RunCtx<'_>, auto: bool) -> Result<RunOutcome> {
         reason,
         visible_count: plan.visible_count as u32,
     };
+    let mut got_profiles = crate::service::memory::profile::Profiles::default();
     let text = match res {
-        Ok(r) => sanitize(&r.content),
+        Ok(r) => {
+            let (rest, got) = crate::service::memory::profile::take_tags(&r.content);
+            if profile_req.is_some() {
+                got_profiles = got;
+            }
+            sanitize(&rest)
+        }
         Err(e) => {
             let reason = reason_of(&e);
             if auto {
@@ -548,10 +573,23 @@ pub async fn run_once(c: &RunCtx<'_>, auto: bool) -> Result<RunOutcome> {
     }
     let last = vis[plan.end - 1].id.clone();
     if save_rolled(c.db, c.conversation_id, expected_rev, &text, &last, plan.end as u32).await? {
+        crate::service::memory::profile::save(c.db, c.conversation_id, &got_profiles).await?;
         Ok(RunOutcome::Updated(plan.end as u32))
     } else {
         Ok(RunOutcome::Discarded)
     }
+}
+
+/// 프로필 고쳐 쓰기 지시를 시스템 끝에, 지금 프로필을 사용자 글 맨 앞에 붙이고 출력 몫을 늘린다
+pub fn attach_profile_request(prompt: &mut PromptMessage, p: &crate::service::memory::profile::ProfileRequest) {
+    if let Some(sys) = prompt.messages.iter_mut().find(|m| m.role == PromptRole::System) {
+        sys.content.push_str("\n\n");
+        sys.content.push_str(&p.instruction);
+    }
+    if let Some(user) = prompt.messages.iter_mut().rev().find(|m| m.role == PromptRole::User) {
+        user.content.insert_str(0, &format!("{}\n\n", p.current));
+    }
+    prompt.chat_options.max_tokens = prompt.chat_options.max_tokens.map(|t| t + crate::service::memory::profile::EXTRA_OUTPUT_TOKENS);
 }
 
 /// 분기(복사)한 대화에 요약을 가져간다: 새 대화는 메시지 id가 다르므로 개수(위치)로 옮긴다. 분기점 앞에 반영된 메시지만큼이 남아 있을 때만

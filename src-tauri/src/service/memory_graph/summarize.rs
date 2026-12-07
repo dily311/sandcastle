@@ -569,6 +569,10 @@ async fn summarize_only(
         schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
     };
     extract::add_story_fields(&mut schema);
+    if story.profile.is_some() {
+        extract::add_profile_fields(&mut schema);
+        prompt.chat_options.max_tokens = prompt.chat_options.max_tokens.map(|t| t + crate::service::memory::profile::EXTRA_OUTPUT_TOKENS);
+    }
     let res = rc
         .ai
         .generate_structured(
@@ -610,6 +614,15 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
     let story = StoryRequest {
         prev_rollup: prefix.last().map(|c| c.rollup.clone()).unwrap_or_default(),
         fold: (n >= RECENT_CHUNKS).then(|| prefix[n - RECENT_CHUNKS].text.clone()),
+        profile: crate::service::memory::profile::request(
+            rc.db,
+            conversation_id,
+            &ctx.character_id,
+            &ctx.persona_id,
+            rc.preset,
+            crate::service::memory::profile::OutputFormat::Json,
+        )
+        .await,
     };
 
     let mut report = SummaryRunReport::default();
@@ -671,6 +684,9 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
                 None => story.prev_rollup.clone(),
             };
             insert_chunk(rc.db, conversation_id, &chunk, &text, &rollup).await?;
+            if story.profile.is_some() {
+                crate::service::memory::profile::save(rc.db, conversation_id, &crate::service::memory::profile::from_json(&value)).await?;
+            }
             report.chunks_saved = 1;
             report.messages_covered = chunk.len() as u32;
         }

@@ -39,6 +39,8 @@
 		{ key: "memoryGraphSummarize", label: $_("settings.more3.utilSlotMemoryGraphSummarize"), vars: "JSON schema" },
 		{ key: "memoryGraphStoryHeader", label: $_("settings.more3.utilSlotMemoryGraphStoryHeader"), vars: "" },
 		{ key: "memoryReferenceHeader", label: $_("settings.more3.utilSlotMemoryReferenceHeader"), vars: "" },
+		{ key: "memoryProfileUpdate", label: $_("settings.more3.utilSlotMemoryProfileUpdate"), vars: "{{char}} · {{user}} · {{profile_output}}" },
+		{ key: "memoryProfileHeader", label: $_("settings.more3.utilSlotMemoryProfileHeader"), vars: "" },
 	]);
 
 	let defaults = $state<AppPrompts | null>(null);

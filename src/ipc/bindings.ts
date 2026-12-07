@@ -1037,6 +1037,10 @@ export type AppPrompts_Deserialize = {
 	memoryGraphStoryHeader?: PromptSlot,
 	/**  요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값) */
 	memoryReferenceHeader?: PromptSlot,
+	/**  대화별 프로필 고쳐 쓰기 지시 (5-P-12, 영어 기본값, {{profile_output}} = 출력 형식) */
+	memoryProfileUpdate?: PromptSlot,
+	/**  대화별 프로필 블록 머리말 (5-P-12, 영어 기본값) */
+	memoryProfileHeader?: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule?: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
@@ -1108,6 +1112,10 @@ export type AppPrompts_Serialize = {
 	memoryGraphStoryHeader: PromptSlot,
 	/**  요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값) */
 	memoryReferenceHeader: PromptSlot,
+	/**  대화별 프로필 고쳐 쓰기 지시 (5-P-12, 영어 기본값, {{profile_output}} = 출력 형식) */
+	memoryProfileUpdate: PromptSlot,
+	/**  대화별 프로필 블록 머리말 (5-P-12, 영어 기본값) */
+	memoryProfileHeader: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
@@ -4442,6 +4450,10 @@ export type MemorySetting_Deserialize = {
 	summarySendPersona?: boolean,
 	/**  요약·기억 추출 요청에 월드인포(상시 항목 + 요약할 글에서 키워드가 맞은 항목)를 함께 보낼지 */
 	summarySendWorldInfo?: boolean,
+	/**  대화별 프로필 (5-P-12): 요약할 때 같은 호출에서 캐릭터·페르소나의 "지금 상태" 프로필을 대화마다 고쳐 씀 */
+	profileUpdate?: boolean,
+	/**  대화별 프로필을 원본 설명 자리에 바꿔 넣을지 (끄면 대화 기록 바로 앞 블록 — 캐시 유지) */
+	profileReplace?: boolean,
 };
 
 /**  메모리 플러그인 공통·임베딩 검색 설정. API 프로필·모델·방식은 기기마다 다르므로 통째로 기기 전용 */
@@ -4475,6 +4487,10 @@ export type MemorySetting_Serialize = {
 	summarySendPersona: boolean,
 	/**  요약·기억 추출 요청에 월드인포(상시 항목 + 요약할 글에서 키워드가 맞은 항목)를 함께 보낼지 */
 	summarySendWorldInfo: boolean,
+	/**  대화별 프로필 (5-P-12): 요약할 때 같은 호출에서 캐릭터·페르소나의 "지금 상태" 프로필을 대화마다 고쳐 씀 */
+	profileUpdate: boolean,
+	/**  대화별 프로필을 원본 설명 자리에 바꿔 넣을지 (끄면 대화 기록 바로 앞 블록 — 캐시 유지) */
+	profileReplace: boolean,
 };
 
 export type MemoryStatus = {

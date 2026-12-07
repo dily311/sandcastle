@@ -427,7 +427,15 @@
 			"refPersonaDesc": "Description of the persona you use in this conversation",
 			"refWorldInfo": "World info",
 			"refWorldInfoDesc": "Constant entries and entries whose keywords appear in the text being summarized (up to about 2,000 tokens)",
-			"refHeaderDesc": "Header placed before the sent reference material."
+			"refHeaderDesc": "Header placed before the sent reference material.",
+			"profileGroup": "Per-conversation profiles",
+			"profileLead": "Keeps the current state of the character and persona (appearance, relationships, situation…) as changed by the story, per conversation, and uses it from the next reply. It comes from the same summary call (no extra call) but adds output tokens to it. The original descriptions are not changed",
+			"profileUpdate": "Update profiles",
+			"profileUpdateDesc": "Receive changed profiles while summarizing and apply them to this conversation right away (view and edit in the right panel Memory tab)",
+			"profileReplace": "Put in place of the original descriptions",
+			"profileReplaceDesc": "When off, a block goes right before the chat history so the prompt prefix stays cached. When on, the cache after it is rebuilt each time a profile changes",
+			"profilePromptDesc": "Profile update instruction added to summary requests.",
+			"profileHeaderDesc": "Header of the profile block placed before the chat history."
 		},
 		"summarySec": {
 			"title": "Chat Summary",
@@ -1248,7 +1256,9 @@
 			"utilSlotSwitchOffer": "Switch suggestion instruction",
 			"utilSlotMemoryGraphSummarize": "Advanced Memory Chunk Summary",
 			"utilSlotMemoryGraphStoryHeader": "Advanced Memory Story Header",
-			"utilSlotMemoryReferenceHeader": "Summary Reference Header"
+			"utilSlotMemoryReferenceHeader": "Summary Reference Header",
+			"utilSlotMemoryProfileUpdate": "Per-conversation Profile Update",
+			"utilSlotMemoryProfileHeader": "Per-conversation Profile Header"
 		},
 		"presetEditor": {
 			"markerCharDesc": "Character Description",

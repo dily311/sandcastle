@@ -43,6 +43,7 @@
 	import MemorySummaryCard from "$features/memory/MemorySummaryCard.svelte";
 	import MemorySearch from "$features/memory/MemorySearch.svelte";
 	import MemoryGraphList from "$features/memory/MemoryGraphList.svelte";
+	import ConversationProfileCard from "$features/memory/ConversationProfileCard.svelte";
 	import QuickReplyList from "$features/slash/QuickReplyList.svelte";
 	import ThemePanel from "./ThemePanel.svelte";
 	import SentPromptDialog from "./SentPromptDialog.svelte";
@@ -484,6 +485,10 @@
 				<p class="faint">{$_("chatPanel.memoryDisabledHint")}</p>
 			{:else if pluginSetting.value?.memory?.mode === "advanced"}
 				<MemorySummaryCard {conv} onopen={(cid, mid) => onopen(cid, mid)} onchanged={() => (storyRuns++, mgVersion++)} />
+				{#if pluginSetting.value?.memory?.profileUpdate}
+					<hr />
+					<ConversationProfileCard {conv} reloadKey={storyRuns} />
+				{/if}
 				<hr />
 				<MemoryGraphList
 					{conv}
@@ -505,6 +510,10 @@
 				</Dialog>
 			{:else if pluginSetting.value}
 				<SummaryPanel {conv} memo={memoText} />
+				{#if pluginSetting.value.memory?.profileUpdate}
+					<hr />
+					<ConversationProfileCard {conv} />
+				{/if}
 			{/if}
 		</div>
 	{:else if panel.tab === "context"}

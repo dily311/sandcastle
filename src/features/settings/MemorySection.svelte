@@ -167,6 +167,20 @@
 				<PromptSlotEditor key="memoryReferenceHeader" desc={$_("settings.memorySec.refHeaderDesc")} />
 			{/if}
 		</Group>
+		<Group title={$_("settings.memorySec.profileGroup")} help={$_("settings.memorySec.profileLead")}>
+			<Row label={$_("settings.memorySec.profileUpdate")} desc={$_("settings.memorySec.profileUpdateDesc")} nowrap>
+				<Switch checked={cur.memory.profileUpdate} label={$_("settings.memorySec.profileUpdate")} hideLabel onchange={(v) => save("memory", { profileUpdate: v })} />
+			</Row>
+			{#if cur.memory.profileUpdate}
+				<Row label={$_("settings.memorySec.profileReplace")} desc={$_("settings.memorySec.profileReplaceDesc")} nowrap>
+					<Switch checked={cur.memory.profileReplace} label={$_("settings.memorySec.profileReplace")} hideLabel onchange={(v) => save("memory", { profileReplace: v })} />
+				</Row>
+				<PromptSlotEditor key="memoryProfileUpdate" desc={$_("settings.memorySec.profilePromptDesc")} vars={"{{char}} · {{user}} · {{profile_output}}"} />
+				{#if !cur.memory.profileReplace}
+					<PromptSlotEditor key="memoryProfileHeader" desc={$_("settings.memorySec.profileHeaderDesc")} />
+				{/if}
+			{/if}
+		</Group>
 		{#if usesEmbedding}
 			<Group title={$_("settings.memorySec.sharedEmbedGroup")}>
 				<EmbeddingConfigGroup idPrefix="mem" />

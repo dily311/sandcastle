@@ -1,0 +1,132 @@
+<script lang="ts">
+	// 대화별 프로필 (5-P-12): 요약할 때 AI가 고쳐 쓴 캐릭터·페르소나의 "지금 상태". 대화 meta.memoryProfile에 있다.
+	// 사용자가 고치거나 비워(원본 설명으로) 되돌릴 수 있다. 펼칠 때 다시 읽는다 (자동 요약이 뒤에서 바꿀 수 있음)
+	import { _ } from "svelte-i18n";
+	import { Button, Textarea } from "$shared/ui";
+	import { toasts } from "$shared/stores/toast.svelte";
+	import { library, type Conversation } from "$features/character/library.svelte";
+
+	let { conv, reloadKey = 0 }: { conv: Conversation; reloadKey?: number } = $props();
+
+	type Saved = { character?: string | null; persona?: string | null; updatedAt?: number | null };
+	const saved = $derived(((conv.meta as { memoryProfile?: Saved } | null)?.memoryProfile ?? null) as Saved | null);
+
+	let open = $state(false);
+	let character = $state("");
+	let persona = $state("");
+	let busy = $state(false);
+
+	function fill() {
+		character = saved?.character ?? "";
+		persona = saved?.persona ?? "";
+	}
+	$effect(() => {
+		void saved;
+		fill();
+	});
+	$effect(() => {
+		void reloadKey;
+		if (open) void library.refresh(conv.id);
+	});
+
+	const dirty = $derived(character.trim() !== (saved?.character ?? "").trim() || persona.trim() !== (saved?.persona ?? "").trim());
+	const hasAny = $derived(!!saved?.character?.trim() || !!saved?.persona?.trim());
+	const when = $derived(saved?.updatedAt ? new Date(saved.updatedAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "");
+
+	async function save() {
+		busy = true;
+		try {
+			const c = character.trim();
+			const p = persona.trim();
+			// 빈 칸은 지운다 (원본 설명을 씀)
+			await library.patchMeta(conv.id, {
+				memoryProfile: c || p ? { character: c || null, persona: p || null, updatedAt: Date.now() } : null,
+			});
+			toasts.success($_("chatPanel.profileSaved"));
+		} finally {
+			busy = false;
+		}
+	}
+	async function reset() {
+		busy = true;
+		try {
+			await library.patchMeta(conv.id, { memoryProfile: null });
+			toasts.success($_("chatPanel.profileReset"));
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+<details
+	class="profile"
+	bind:open
+	ontoggle={() => {
+		if (open) void library.refresh(conv.id);
+	}}
+>
+	<summary>
+		<span>{$_("chatPanel.profileHeading")}</span>
+		<small>{hasAny ? $_("chatPanel.profileUpdated", { values: { when } }) : $_("chatPanel.profileOriginal")}</small>
+	</summary>
+	<p class="note">{$_("chatPanel.profileHint")}</p>
+	<label class="field">
+		<span>{$_("chatPanel.profileCharacter")}</span>
+		<Textarea bind:value={character} rows={5} placeholder={$_("chatPanel.profileEmpty")} />
+	</label>
+	<label class="field">
+		<span>{$_("chatPanel.profilePersona")}</span>
+		<Textarea bind:value={persona} rows={4} placeholder={$_("chatPanel.profileEmpty")} />
+	</label>
+	<div class="bar">
+		<Button size="sm" variant="primary" disabled={!dirty || busy} onclick={() => void save()}>{$_("chatPanel.profileSave")}</Button>
+		<Button size="sm" disabled={!hasAny || busy} onclick={() => void reset()}>{$_("chatPanel.profileResetBtn")}</Button>
+	</div>
+</details>
+
+<style>
+	.profile summary {
+		cursor: pointer;
+		display: flex;
+		gap: var(--space-2);
+		align-items: baseline;
+		font-size: var(--text-sm);
+		list-style: none;
+	}
+	.profile summary::-webkit-details-marker {
+		display: none;
+	}
+	.profile summary::before {
+		content: "▸";
+		color: var(--text-faint);
+		transition: transform 0.15s;
+	}
+	.profile[open] > summary::before {
+		transform: rotate(90deg);
+	}
+	.profile summary small {
+		color: var(--text-muted);
+		font-size: var(--text-xs);
+	}
+	.profile[open] {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+	.note {
+		margin: 0;
+		font-size: var(--text-xs);
+		color: var(--text-muted);
+	}
+	.field {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		font-size: var(--text-xs);
+		color: var(--text-muted);
+	}
+	.bar {
+		display: flex;
+		gap: var(--space-2);
+	}
+</style>

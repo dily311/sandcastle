@@ -1116,6 +1116,8 @@ pub struct StoryRequest {
     pub prev_rollup: String,
     /// 이번에 롤업으로 접어 넣을 조각 요약 (없으면 롤업을 다시 쓰지 않는다)
     pub fold: Option<String>,
+    /// 대화별 프로필 고쳐 쓰기 (5-P-12). 켜졌을 때만
+    pub profile: Option<crate::service::memory::profile::ProfileRequest>,
 }
 
 /// 요약 요청을 프롬프트에 붙인다: 시스템 지시 뒤에 요약 지시, 대화 앞에 [Story so far]·[Fold into story so far]
@@ -1123,6 +1125,10 @@ pub fn attach_story_request(prompt: &mut PromptMessage, story: &StoryRequest, pr
     if let Some(sys) = prompt.messages.iter_mut().find(|m| m.role == PromptRole::System) {
         sys.content.push_str("\n\n");
         sys.content.push_str(&app_prompts::memory_graph_summarize(preset));
+        if let Some(p) = &story.profile {
+            sys.content.push_str("\n\n");
+            sys.content.push_str(&p.instruction);
+        }
     }
     if let Some(user) = prompt.messages.iter_mut().rev().find(|m| m.role == PromptRole::User) {
         let mut pre = String::new();
@@ -1131,6 +1137,9 @@ pub fn attach_story_request(prompt: &mut PromptMessage, story: &StoryRequest, pr
         }
         if let Some(f) = story.fold.as_deref().filter(|f| !f.trim().is_empty()) {
             pre.push_str(&format!("\n[Fold into story so far]\n{}\n", f.trim()));
+        }
+        if let Some(p) = &story.profile {
+            pre.push_str(&format!("\n{}\n", p.current));
         }
         if let Some(pos) = user.content.find("\n[Conversation]\n") {
             user.content.insert_str(pos, &pre);
@@ -1182,6 +1191,14 @@ pub fn add_story_fields(schema: &mut ResponseSchema) {
     if let Some(props) = schema.schema.get_mut("properties").and_then(Value::as_object_mut) {
         props.insert("summary".into(), json!({ "type": ["string", "null"] }));
         props.insert("rollup".into(), json!({ "type": ["string", "null"] }));
+    }
+}
+
+/// 스키마에 대화별 프로필 칸을 더한다 (5-P-12, 둘 다 선택 — null이면 바뀌지 않음)
+pub fn add_profile_fields(schema: &mut ResponseSchema) {
+    if let Some(props) = schema.schema.get_mut("properties").and_then(Value::as_object_mut) {
+        props.insert("characterProfile".into(), json!({ "type": ["string", "null"] }));
+        props.insert("personaProfile".into(), json!({ "type": ["string", "null"] }));
     }
 }
 
@@ -1249,6 +1266,10 @@ pub async fn run_extract_batch(
         add_story_fields(&mut schema);
         // 요약·롤업·인용까지 한 번에 받으므로 출력 몫을 늘린다
         prompt.chat_options.max_tokens = Some(3000);
+        if st.profile.is_some() {
+            add_profile_fields(&mut schema);
+            prompt.chat_options.max_tokens = Some(3000 + crate::service::memory::profile::EXTRA_OUTPUT_TOKENS);
+        }
     }
     let model = model.map(str::to_string);
 

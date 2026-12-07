@@ -23,6 +23,8 @@ pub struct ReferenceOptions {
     pub character: bool,
     pub persona: bool,
     pub world_info: bool,
+    /// 대화별 프로필 고쳐 쓰기 (5-P-12). 켜면 캐릭터·페르소나는 참고 자료 대신 [Current profiles]로 간다
+    pub profile: bool,
 }
 
 impl ReferenceOptions {
@@ -31,10 +33,18 @@ impl ReferenceOptions {
             character: cfg.summary_send_character,
             persona: cfg.summary_send_persona,
             world_info: cfg.summary_send_world_info,
+            profile: cfg.profile_update,
         }
     }
     fn any(&self) -> bool {
-        self.character || self.persona || self.world_info
+        self.sends_character() || self.sends_persona() || self.world_info
+    }
+    /// 프로필을 고쳐 쓰는 중이면 지금 프로필이 따로 가므로 원본은 보내지 않는다
+    fn sends_character(&self) -> bool {
+        self.character && !self.profile
+    }
+    fn sends_persona(&self) -> bool {
+        self.persona && !self.profile
     }
 }
 
@@ -81,7 +91,7 @@ pub async fn build_with(
         .await
         .ok()?;
     let mut parts: Vec<String> = vec![];
-    if opts.character {
+    if opts.sends_character() {
         let desc = apply_context_macros(&ctx, ctx.character_info.as_deref().unwrap_or_default());
         if !desc.trim().is_empty() {
             parts.push(format!(
@@ -91,7 +101,7 @@ pub async fn build_with(
             ));
         }
     }
-    if opts.persona {
+    if opts.sends_persona() {
         let desc = apply_context_macros(&ctx, &ctx.persona_info);
         if !desc.trim().is_empty() {
             parts.push(format!(

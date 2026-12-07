@@ -745,6 +745,10 @@ pub struct MemorySetting {
     pub summary_send_persona: bool,
     /// 요약·기억 추출 요청에 월드인포(상시 항목 + 요약할 글에서 키워드가 맞은 항목)를 함께 보낼지
     pub summary_send_world_info: bool,
+    /// 대화별 프로필 (5-P-12): 요약할 때 같은 호출에서 캐릭터·페르소나의 "지금 상태" 프로필을 대화마다 고쳐 씀
+    pub profile_update: bool,
+    /// 대화별 프로필을 원본 설명 자리에 바꿔 넣을지 (끄면 대화 기록 바로 앞 블록 — 캐시 유지)
+    pub profile_replace: bool,
 }
 
 impl Default for MemorySetting {
@@ -765,6 +769,8 @@ impl Default for MemorySetting {
             summary_send_character: false,
             summary_send_persona: false,
             summary_send_world_info: false,
+            profile_update: false,
+            profile_replace: false,
         }
     }
 }
@@ -984,6 +990,10 @@ pub struct AppPrompts {
     pub memory_graph_story_header: PromptSlot,
     /// 요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값)
     pub memory_reference_header: PromptSlot,
+    /// 대화별 프로필 고쳐 쓰기 지시 (5-P-12, 영어 기본값, {{profile_output}} = 출력 형식)
+    pub memory_profile_update: PromptSlot,
+    /// 대화별 프로필 블록 머리말 (5-P-12, 영어 기본값)
+    pub memory_profile_header: PromptSlot,
     /// 게임 AI 아이템 지급 규칙 (영어 기본값)
     pub give_item_rule: PromptSlot,
     /// 게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값)

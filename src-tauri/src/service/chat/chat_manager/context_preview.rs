@@ -92,6 +92,18 @@ pub(super) async fn enrich_context(
         (None, std::collections::HashSet::new())
     };
 
+    // 대화별 프로필 (5-P-12): 메모리가 켜지고 프로필 고쳐 쓰기를 켰을 때, 이 대화에 남은 프로필을 넣는다
+    if let Some(a) = app.filter(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY)) {
+        let (on, replace) = a
+            .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+            .and_then(|s| s.0.lock().ok().map(|p| (p.memory.profile_update, p.memory.profile_replace)))
+            .unwrap_or((false, false));
+        if on {
+            let saved = crate::service::memory::profile::from_meta(conv.meta.as_ref());
+            crate::service::memory::profile::apply_to_context(context, &saved, replace, preset_prompts);
+        }
+    }
+
     // 폰 ↔ 대화 연결 (5-H-2, ADR-034): 옵션이 켜진 짝이 있을 때만 상대 대화를 읽는다. 새 AI 호출은 없다
     if let Some(a) = app.filter(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::PHONE)) {
         if super::super::link::link_of(conv.meta.as_ref()).on {

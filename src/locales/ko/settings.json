@@ -427,7 +427,15 @@
 			"refPersonaDesc": "이 대화에서 쓰는 내 페르소나의 설명",
 			"refWorldInfo": "월드인포",
 			"refWorldInfoDesc": "상시 항목과, 요약할 대화에서 키워드가 맞은 항목 (최대 약 2,000토큰)",
-			"refHeaderDesc": "함께 보내는 자료 앞에 붙는 머리말."
+			"refHeaderDesc": "함께 보내는 자료 앞에 붙는 머리말.",
+			"profileGroup": "대화별 프로필",
+			"profileLead": "이야기가 바꾼 캐릭터·페르소나의 지금 상태(외모·관계·처지 등)를 대화마다 프로필로 남기고 다음 응답부터 씀. 따로 부르지 않고 요약할 때 같은 호출에서 받으며, 그 호출의 출력 토큰이 늘어남. 원본 설명은 바뀌지 않음",
+			"profileUpdate": "프로필 고쳐 쓰기",
+			"profileUpdateDesc": "요약할 때 바뀐 프로필을 함께 받아 이 대화에 바로 적용 (오른쪽 패널 메모리 탭에서 보고 고치기)",
+			"profileReplace": "원본 설명 자리에 넣기",
+			"profileReplaceDesc": "끄면 대화 기록 바로 앞에 블록으로 넣어 앞부분 캐시가 유지됨. 켜면 프로필이 바뀔 때마다 그 뒤 캐시가 새로 만들어짐",
+			"profilePromptDesc": "요약 요청에 붙는 프로필 고쳐 쓰기 지시.",
+			"profileHeaderDesc": "대화 기록 앞에 넣는 프로필 블록의 머리말."
 		},
 		"summarySec": {
 			"title": "대화 요약",
@@ -1248,7 +1256,9 @@
 			"utilSlotSwitchOffer": "넘어가기 제안 지시",
 			"utilSlotMemoryGraphSummarize": "고급 기억 조각 요약·줄거리",
 			"utilSlotMemoryGraphStoryHeader": "고급 기억 줄거리 헤더",
-			"utilSlotMemoryReferenceHeader": "요약 참고 자료 머리말"
+			"utilSlotMemoryReferenceHeader": "요약 참고 자료 머리말",
+			"utilSlotMemoryProfileUpdate": "대화별 프로필 고쳐 쓰기",
+			"utilSlotMemoryProfileHeader": "대화별 프로필 머리말"
 		},
 		"presetEditor": {
 			"markerCharDesc": "캐릭터 설명",
