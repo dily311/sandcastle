@@ -418,7 +418,16 @@
 			"modeAdvanced": "고급",
 			"summaryLang": "요약 언어",
 			"summaryLangDesc": "요약과 기억 글을 쓸 언어. 비우면 대화와 같은 언어로 씀 (예: Korean, English)",
-			"summaryLangPlaceholder": "대화와 같은 언어"
+			"summaryLangPlaceholder": "대화와 같은 언어",
+			"refGroup": "요약에 함께 보낼 자료",
+			"refLead": "켜면 요약·기억 추출 요청에 함께 보내, 이미 정해진 설정을 기억으로 다시 적지 않고 이름·관계를 바르게 알아봄. 요청마다 입력 토큰이 그만큼 늘어남",
+			"refCharacter": "캐릭터 설명",
+			"refCharacterDesc": "이 대화 캐릭터의 설명",
+			"refPersona": "페르소나 설명",
+			"refPersonaDesc": "이 대화에서 쓰는 내 페르소나의 설명",
+			"refWorldInfo": "월드인포",
+			"refWorldInfoDesc": "상시 항목과, 요약할 대화에서 키워드가 맞은 항목 (최대 약 2,000토큰)",
+			"refHeaderDesc": "함께 보내는 자료 앞에 붙는 머리말."
 		},
 		"summarySec": {
 			"title": "대화 요약",
@@ -1238,7 +1247,8 @@
 			"utilSlotSwitchHandoff": "넘어가기 요약 한 줄 (연결 글 맨 앞)",
 			"utilSlotSwitchOffer": "넘어가기 제안 지시",
 			"utilSlotMemoryGraphSummarize": "고급 기억 조각 요약·줄거리",
-			"utilSlotMemoryGraphStoryHeader": "고급 기억 줄거리 헤더"
+			"utilSlotMemoryGraphStoryHeader": "고급 기억 줄거리 헤더",
+			"utilSlotMemoryReferenceHeader": "요약 참고 자료 머리말"
 		},
 		"presetEditor": {
 			"markerCharDesc": "캐릭터 설명",

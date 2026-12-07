@@ -607,3 +607,18 @@ fn world_info_source_records_which_entries_fired_and_why() {
         .unwrap();
     assert_eq!(src.entries.len(), 2, "재귀 깊이 기본 0이면 상시·키워드 둘: {:?}", src.entries);
 }
+
+#[test]
+fn world_info_for_text_scans_only_the_given_text() {
+    let mut c = ctx();
+    // 대화 기록의 키워드는 보지 않는다 (요약할 글만)
+    c.history = vec![hist("assistant", "an elf appears")];
+    c.world_info = vec![
+        wi("w1", &["dragon"], "Dragons breathe fire.", false, 1),
+        wi("w2", &[], "The kingdom is at war.", true, 0),
+        wi("w3", &["elf"], "Elves are tall.", false, 9),
+    ];
+    let got = world_info_for_text(&c, "the dragon wakes", 2000);
+    assert_eq!(got, vec!["The kingdom is at war.".to_string(), "Dragons breathe fire.".to_string()]);
+    assert!(world_info_for_text(&c, "the dragon wakes", 0).is_empty());
+}

@@ -550,6 +550,18 @@ async fn summarize_only(
             ..Default::default()
         },
     };
+    if let Some(r) = crate::service::memory::reference::build(
+        rc.db,
+        &ctx.conversation_id,
+        &ctx.character_id,
+        &ctx.persona_id,
+        &extract::scan_text(chunk),
+        rc.preset,
+    )
+    .await
+    {
+        extract::insert_reference(&mut prompt, &r);
+    }
     extract::attach_story_request(&mut prompt, story, rc.preset);
     let mut schema = ResponseSchema {
         name: "memory_story_summary".into(),

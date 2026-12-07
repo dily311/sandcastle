@@ -418,7 +418,16 @@
 			"modeAdvanced": "Advanced",
 			"summaryLang": "Summary language",
 			"summaryLangDesc": "Language for summaries and memory entries. Leave empty to use the conversation's language (e.g. Korean, English)",
-			"summaryLangPlaceholder": "Same as the conversation"
+			"summaryLangPlaceholder": "Same as the conversation",
+			"refGroup": "Send with summaries",
+			"refLead": "When on, these are sent with summary and memory extraction requests so the model knows names and relationships and doesn't re-record established settings. Each request uses more input tokens",
+			"refCharacter": "Character description",
+			"refCharacterDesc": "Description of this conversation's character",
+			"refPersona": "Persona description",
+			"refPersonaDesc": "Description of the persona you use in this conversation",
+			"refWorldInfo": "World info",
+			"refWorldInfoDesc": "Constant entries and entries whose keywords appear in the text being summarized (up to about 2,000 tokens)",
+			"refHeaderDesc": "Header placed before the sent reference material."
 		},
 		"summarySec": {
 			"title": "Chat Summary",
@@ -1238,7 +1247,8 @@
 			"utilSlotSwitchHandoff": "Switch summary line (top of link text)",
 			"utilSlotSwitchOffer": "Switch suggestion instruction",
 			"utilSlotMemoryGraphSummarize": "Advanced Memory Chunk Summary",
-			"utilSlotMemoryGraphStoryHeader": "Advanced Memory Story Header"
+			"utilSlotMemoryGraphStoryHeader": "Advanced Memory Story Header",
+			"utilSlotMemoryReferenceHeader": "Summary Reference Header"
 		},
 		"presetEditor": {
 			"markerCharDesc": "Character Description",

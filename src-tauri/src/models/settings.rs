@@ -739,6 +739,12 @@ pub struct MemorySetting {
     pub recall_scope: String,
     /// 요약·기억 글을 쓸 언어 (예: "Korean", "English"). 비우면 대화와 같은 언어
     pub summary_language: String,
+    /// 요약·기억 추출 요청에 캐릭터 설명을 함께 보낼지 (입력 토큰이 늘어 기본 꺼짐)
+    pub summary_send_character: bool,
+    /// 요약·기억 추출 요청에 페르소나 설명을 함께 보낼지
+    pub summary_send_persona: bool,
+    /// 요약·기억 추출 요청에 월드인포(상시 항목 + 요약할 글에서 키워드가 맞은 항목)를 함께 보낼지
+    pub summary_send_world_info: bool,
 }
 
 impl Default for MemorySetting {
@@ -756,6 +762,9 @@ impl Default for MemorySetting {
             recall_top_k: 4,
             recall_scope: "character".into(),
             summary_language: String::new(),
+            summary_send_character: false,
+            summary_send_persona: false,
+            summary_send_world_info: false,
         }
     }
 }
@@ -973,6 +982,8 @@ pub struct AppPrompts {
     pub memory_graph_summarize: PromptSlot,
     /// 고급 기억 줄거리 블록 헤더 (영어 기본값)
     pub memory_graph_story_header: PromptSlot,
+    /// 요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값)
+    pub memory_reference_header: PromptSlot,
     /// 게임 AI 아이템 지급 규칙 (영어 기본값)
     pub give_item_rule: PromptSlot,
     /// 게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값)

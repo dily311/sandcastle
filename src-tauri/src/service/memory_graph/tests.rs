@@ -3121,3 +3121,51 @@ fn extraction_schema_accepts_unknown_subject_type() {
         super::MemorySubjectType::Unknown
     );
 }
+
+#[test]
+fn reference_goes_right_before_conversation() {
+    use crate::models::ai_service::{PromptMessage, PromptMessageItem, PromptRole};
+    let item = |role, c: &str| PromptMessageItem {
+        role,
+        content: c.into(),
+        token: 0,
+        images: vec![],
+        source: None,
+    };
+    let mut p = PromptMessage {
+        messages: vec![
+            item(PromptRole::System, "sys"),
+            item(
+                PromptRole::User,
+                "[Clock]
+- x
+
+[Conversation]
+[a] hi
+",
+            ),
+        ],
+        chat_options: Default::default(),
+    };
+    super::extract::insert_reference(
+        &mut p,
+        "[Reference]
+<persona name=\"Min\">
+tall
+</persona>",
+    );
+    assert_eq!(
+        p.messages[1].content,
+        "[Clock]
+- x
+
+[Reference]
+<persona name=\"Min\">
+tall
+</persona>
+
+[Conversation]
+[a] hi
+"
+    );
+}

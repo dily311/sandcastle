@@ -153,6 +153,20 @@
 				</datalist>
 			</Row>
 		</Group>
+		<Group title={$_("settings.memorySec.refGroup")} help={$_("settings.memorySec.refLead")}>
+			<Row label={$_("settings.memorySec.refCharacter")} desc={$_("settings.memorySec.refCharacterDesc")} nowrap>
+				<Switch checked={cur.memory.summarySendCharacter} label={$_("settings.memorySec.refCharacter")} hideLabel onchange={(v) => save("memory", { summarySendCharacter: v })} />
+			</Row>
+			<Row label={$_("settings.memorySec.refPersona")} desc={$_("settings.memorySec.refPersonaDesc")} nowrap>
+				<Switch checked={cur.memory.summarySendPersona} label={$_("settings.memorySec.refPersona")} hideLabel onchange={(v) => save("memory", { summarySendPersona: v })} />
+			</Row>
+			<Row label={$_("settings.memorySec.refWorldInfo")} desc={$_("settings.memorySec.refWorldInfoDesc")} nowrap>
+				<Switch checked={cur.memory.summarySendWorldInfo} label={$_("settings.memorySec.refWorldInfo")} hideLabel onchange={(v) => save("memory", { summarySendWorldInfo: v })} />
+			</Row>
+			{#if cur.memory.summarySendCharacter || cur.memory.summarySendPersona || cur.memory.summarySendWorldInfo}
+				<PromptSlotEditor key="memoryReferenceHeader" desc={$_("settings.memorySec.refHeaderDesc")} />
+			{/if}
+		</Group>
 		{#if usesEmbedding}
 			<Group title={$_("settings.memorySec.sharedEmbedGroup")}>
 				<EmbeddingConfigGroup idPrefix="mem" />

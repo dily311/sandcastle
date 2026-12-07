@@ -541,6 +541,21 @@ fn select_world_info(ctx: &ChatContext, user_message: &str, budget: usize, macro
     select_world_info_with(ctx, user_message, budget, macros, scan_depth, max_depth)
 }
 
+/// 요약·기억 추출에 함께 보낼 월드인포: 상시 항목 + `scan` 글에서 키워드가 맞은 항목 (매크로 적용, 예산 안에서)
+pub(crate) fn world_info_for_text(ctx: &ChatContext, scan: &str, budget: usize) -> Vec<String> {
+    let macros = Macros::from_context(ctx);
+    let max_depth = WI_MAX_DEPTH.load(std::sync::atomic::Ordering::Relaxed);
+    select_world_info_with(ctx, scan, budget, &macros, 0, max_depth)
+        .into_iter()
+        .map(|(c, _)| c)
+        .collect()
+}
+
+/// {{char}}·{{user}} 같은 매크로를 이 대화 기준으로 바꾼다 (프롬프트 밖에서 캐릭터·페르소나 글을 보낼 때)
+pub(crate) fn apply_context_macros(ctx: &ChatContext, text: &str) -> String {
+    Macros::from_context(ctx).apply(text)
+}
+
 /// 켤 항목의 (글, 켜진 이유). 예산을 넘는 항목은 건너뛴다
 fn select_world_info_with(
     ctx: &ChatContext,

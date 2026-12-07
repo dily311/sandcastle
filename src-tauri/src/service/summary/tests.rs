@@ -146,13 +146,14 @@ fn block_is_sanitized_capped_and_framed() {
     );
     let long = format_block(&"가나다 ".repeat(5000));
     assert!(count_tokens(&long) <= INJECT_CAP + 30);
-    let p = build_prompt("", true, "사용자: 안녕", &Default::default());
+    let p = build_prompt("", true, "사용자: 안녕", None, &Default::default());
     let text = p.messages.iter().map(|m| m.content.clone()).collect::<Vec<_>>().join("\n");
     assert!(text.contains("(없음)") && text.contains("user wrote by hand") && text.contains("[새 대화]\n사용자: 안녕"));
-    assert!(!build_prompt("앞 요약", false, "x", &Default::default())
-        .messages
-        .iter()
-        .any(|m| m.content.contains("user wrote by hand")));
+    let with_ref = build_prompt("앞 요약", false, "x", Some("[Reference]\n<character>c</character>"), &Default::default());
+    assert!(!with_ref.messages.iter().any(|m| m.content.contains("user wrote by hand")));
+    // 참고 자료는 기존 요약 앞에 들어간다 (켜지 않으면 없음)
+    assert!(with_ref.messages[1].content.starts_with("[Reference]\n<character>c</character>\n\n[기존 요약]"));
+    assert!(!text.contains("[Reference]"));
     // 요약 언어를 안 정하면 대화 언어, 정하면 그 언어 (자리표시자가 남지 않는다)
     assert!(text.contains("in the same language as the conversation") && !text.contains("{{summary_lang}}"));
     assert!(crate::service::app_prompts::fill_summary_lang("in {{summary_lang}}.").ends_with("conversation."));

@@ -1140,6 +1140,43 @@ pub fn attach_story_request(prompt: &mut PromptMessage, story: &StoryRequest, pr
     }
 }
 
+/// 참고 자료(캐릭터·페르소나·월드인포, `memory::reference`)를 대화 바로 앞에 넣는다
+pub fn insert_reference(prompt: &mut PromptMessage, reference: &str) {
+    if let Some(user) = prompt.messages.iter_mut().rev().find(|m| m.role == PromptRole::User) {
+        let block = format!(
+            "
+{}
+",
+            reference.trim()
+        );
+        if let Some(pos) = user.content.find(
+            "
+[Conversation]
+",
+        ) {
+            user.content.insert_str(pos, &block);
+        } else {
+            user.content.insert_str(
+                0,
+                &format!(
+                    "{}
+
+",
+                    reference.trim()
+                ),
+            );
+        }
+    }
+}
+
+/// 요약할 글 (월드인포 키워드를 찾는 데 쓴다)
+pub fn scan_text(batch: &[ExtractMessage]) -> String {
+    batch.iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join(
+        "
+",
+    )
+}
+
 /// 스키마에 `summary`·`rollup` 칸을 더한다 (둘 다 선택 — 빠져도 추출 결과는 반영하고 조각만 저장하지 않는다)
 pub fn add_story_fields(schema: &mut ResponseSchema) {
     if let Some(props) = schema.schema.get_mut("properties").and_then(Value::as_object_mut) {
@@ -1204,6 +1241,9 @@ pub async fn run_extract_batch(
     );
     let mut prompt = prompt;
     let mut schema = extraction_schema(cfg.local_simple_mode);
+    if let Some(r) = crate::service::memory::reference::build(db, &ctx.conversation_id, &ctx.character_id, &ctx.persona_id, &scan_text(&batch), preset).await {
+        insert_reference(&mut prompt, &r);
+    }
     if let Some(st) = story {
         attach_story_request(&mut prompt, st, preset);
         add_story_fields(&mut schema);

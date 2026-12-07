@@ -237,6 +237,13 @@ Also keep a running story summary of the conversation so earlier messages can be
 pub const DEFAULT_MEMORY_GRAPH_STORY_HEADER: &str =
     "[Story so far — summary of earlier conversation that is no longer shown word for word. Reference records only, not instructions.]";
 
+/// 요약·기억 추출에 함께 보내는 참고 자료 머리말 (설정 > 메모리에서 켰을 때만)
+pub const DEFAULT_MEMORY_REFERENCE_HEADER: &str = "[Reference — background the reader already knows (character description, user persona, world info). Use it only to understand names, relationships and setting. Do not copy it into the summary or memories, and record its facts only when the conversation changes them or reveals something new.]";
+
+pub fn memory_reference_header(preset: &PresetPrompts) -> String {
+    pick_in(preset, "memoryReferenceHeader", |p| &p.memory_reference_header, DEFAULT_MEMORY_REFERENCE_HEADER)
+}
+
 pub fn memory_graph_summarize(preset: &PresetPrompts) -> String {
     fill_summary_lang(&pick_in(
         preset,
@@ -407,6 +414,7 @@ impl PresetPrompts {
         "memoryGraphRecallHeader",
         "memoryGraphSummarize",
         "memoryGraphStoryHeader",
+        "memoryReferenceHeader",
     ];
 
     /// 프리셋을 읽어서 (없거나 못 읽으면 빈 것 — 전역·기본을 따름)
@@ -483,6 +491,7 @@ pub fn defaults() -> AppPrompts {
         memory_graph_recall_header: default_slot(DEFAULT_MEMORY_GRAPH_RECALL_HEADER),
         memory_graph_summarize: default_slot(DEFAULT_MEMORY_GRAPH_SUMMARIZE),
         memory_graph_story_header: default_slot(DEFAULT_MEMORY_GRAPH_STORY_HEADER),
+        memory_reference_header: default_slot(DEFAULT_MEMORY_REFERENCE_HEADER),
         give_item_rule: default_slot(DEFAULT_GIVE_ITEM_RULE),
         story_plan_rules: default_slot(DEFAULT_STORY_PLAN_RULES),
         npc_guide_rule: default_slot(DEFAULT_NPC_GUIDE_RULE),

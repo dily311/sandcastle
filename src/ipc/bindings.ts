@@ -1035,6 +1035,8 @@ export type AppPrompts_Deserialize = {
 	memoryGraphSummarize?: PromptSlot,
 	/**  고급 기억 줄거리 블록 헤더 (영어 기본값) */
 	memoryGraphStoryHeader?: PromptSlot,
+	/**  요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값) */
+	memoryReferenceHeader?: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule?: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
@@ -1104,6 +1106,8 @@ export type AppPrompts_Serialize = {
 	memoryGraphSummarize: PromptSlot,
 	/**  고급 기억 줄거리 블록 헤더 (영어 기본값) */
 	memoryGraphStoryHeader: PromptSlot,
+	/**  요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값) */
+	memoryReferenceHeader: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
@@ -4432,6 +4436,12 @@ export type MemorySetting_Deserialize = {
 	recallScope?: string,
 	/**  요약·기억 글을 쓸 언어 (예: "Korean", "English"). 비우면 대화와 같은 언어 */
 	summaryLanguage?: string,
+	/**  요약·기억 추출 요청에 캐릭터 설명을 함께 보낼지 (입력 토큰이 늘어 기본 꺼짐) */
+	summarySendCharacter?: boolean,
+	/**  요약·기억 추출 요청에 페르소나 설명을 함께 보낼지 */
+	summarySendPersona?: boolean,
+	/**  요약·기억 추출 요청에 월드인포(상시 항목 + 요약할 글에서 키워드가 맞은 항목)를 함께 보낼지 */
+	summarySendWorldInfo?: boolean,
 };
 
 /**  메모리 플러그인 공통·임베딩 검색 설정. API 프로필·모델·방식은 기기마다 다르므로 통째로 기기 전용 */
@@ -4459,6 +4469,12 @@ export type MemorySetting_Serialize = {
 	recallScope: string,
 	/**  요약·기억 글을 쓸 언어 (예: "Korean", "English"). 비우면 대화와 같은 언어 */
 	summaryLanguage: string,
+	/**  요약·기억 추출 요청에 캐릭터 설명을 함께 보낼지 (입력 토큰이 늘어 기본 꺼짐) */
+	summarySendCharacter: boolean,
+	/**  요약·기억 추출 요청에 페르소나 설명을 함께 보낼지 */
+	summarySendPersona: boolean,
+	/**  요약·기억 추출 요청에 월드인포(상시 항목 + 요약할 글에서 키워드가 맞은 항목)를 함께 보낼지 */
+	summarySendWorldInfo: boolean,
 };
 
 export type MemoryStatus = {

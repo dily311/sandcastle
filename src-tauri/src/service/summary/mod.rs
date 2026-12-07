@@ -331,7 +331,8 @@ pub fn gated(failure: Option<&SummaryFailure>, visible_count: usize) -> bool {
 // 프롬프트
 // ---------------------------------------------------------------------------
 
-pub fn build_prompt(prev: &str, edited: bool, new_lines: &str, preset: &crate::service::app_prompts::PresetPrompts) -> PromptMessage {
+/// `reference`: 함께 보낼 참고 자료 (캐릭터·페르소나·월드인포, 설정에서 켰을 때만)
+pub fn build_prompt(prev: &str, edited: bool, new_lines: &str, reference: Option<&str>, preset: &crate::service::app_prompts::PresetPrompts) -> PromptMessage {
     let mut system = crate::service::app_prompts::summary(preset).replace("{max}", &MAX_OUTPUT_TOKENS.to_string());
     if edited {
         system.push_str(
@@ -357,7 +358,8 @@ pub fn build_prompt(prev: &str, edited: bool, new_lines: &str, preset: &crate::s
             item(
                 PromptRole::User,
                 format!(
-                    "[기존 요약]\n{}\n\n[새 대화]\n{new_lines}",
+                    "{}[기존 요약]\n{}\n\n[새 대화]\n{new_lines}",
+                    reference.map(|r| format!("{}\n\n", r.trim())).unwrap_or_default(),
                     if prev.trim().is_empty() { "(없음)" } else { prev }
                 ),
             ),
@@ -506,7 +508,11 @@ pub async fn run_once(c: &RunCtx<'_>, auto: bool) -> Result<RunOutcome> {
         Some(r) => (r.text.as_str(), r.edited_by_user, Some(r.rev)),
         None => ("", false, None),
     };
-    let prompt = build_prompt(prev, edited, &lines, c.prompts);
+    let reference = match crate::db::conversation::get_conversation(c.db, c.conversation_id).await {
+        Ok(conv) => crate::service::memory::reference::build(c.db, c.conversation_id, &conv.character_id, &conv.persona_id, &lines, c.prompts).await,
+        Err(_) => None,
+    };
+    let prompt = build_prompt(prev, edited, &lines, reference.as_deref(), c.prompts);
     let job = CreateTaskRequest::inline(TaskType::MemorySummary, TaskOwner::System, FEATURE, "대화 요약", auto);
     let res = c
         .tasks
