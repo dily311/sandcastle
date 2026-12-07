@@ -1482,6 +1482,10 @@
 		"sharedUi": {
 			"changeProfile": "프로필 바꾸기",
 			"addManage": "추가 · 관리",
+			"searchProfilePlaceholder": "검색…",
+			"searchProfileAria": "{label} 검색",
+			"clearSearchAria": "검색어 지우기",
+			"noMatchingProfile": "\"{query}\"와 일치하는 항목이 없습니다.",
 			"bgLabel": "배경",
 			"tagUpload": "업로드",
 			"savedImagesTab": "저장된 이미지",

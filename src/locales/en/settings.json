@@ -1482,6 +1482,10 @@
 		"sharedUi": {
 			"changeProfile": "Change profile",
 			"addManage": "Add · Manage",
+			"searchProfilePlaceholder": "Search…",
+			"searchProfileAria": "Search {label}",
+			"clearSearchAria": "Clear search",
+			"noMatchingProfile": "No items matching \"{query}\".",
 			"bgLabel": "Background",
 			"tagUpload": "Upload",
 			"savedImagesTab": "Saved Images",

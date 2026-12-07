@@ -12,6 +12,7 @@ export { default as IconButton } from "./IconButton.svelte";
 export { default as Input } from "./Input.svelte";
 export { default as Segmented } from "./Segmented.svelte";
 export { default as Select } from "./Select.svelte";
+export { default as SearchSelect, type SearchSelectOption } from "./SearchSelect.svelte";
 export { default as Spinner } from "./Spinner.svelte";
 export { default as Switch } from "./Switch.svelte";
 export { default as Textarea } from "./Textarea.svelte";

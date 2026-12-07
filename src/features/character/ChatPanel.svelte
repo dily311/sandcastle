@@ -2,7 +2,7 @@
 	import { _ } from "svelte-i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { FileSearch, PictureInPicture2, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Trash2, UserCog, X } from "@lucide/svelte";
-	import { Button, ChipPicker, Dialog, IconButton, ProfilePicker, Select, Switch, type ProfileOption } from "$shared/ui";
+	import { Button, ChipPicker, Dialog, IconButton, ProfilePicker, SearchSelect, Switch, type ProfileOption } from "$shared/ui";
 	import { bookmarks, bookmarksOf, onCurrentSwipe, type ChatBookmark } from "./bookmarks";
 	import { importPresetPaths } from "$features/settings/presetImport";
 	import ChatAssetsTab from "./ChatAssetsTab.svelte";
@@ -519,7 +519,7 @@
 			</section>
 			<section>
 				<h4>{$_("chatPanel.presetHeading")} <span class="faint">{conv.promptPresetId ? $_("chatPanel.presetConvPicked") : $_("chatPanel.presetDefaultPicked")}</span></h4>
-				<Select value={shownPreset ?? DEFAULT} options={presetOptions} aria-label={$_("chatPanel.presetConvAria")} onchange={(e) => void pickPreset(e.currentTarget.value)} />
+				<SearchSelect value={shownPreset ?? DEFAULT} options={presetOptions} label={$_("chatPanel.presetConvAria")} onchange={(v) => void pickPreset(v)} />
 			</section>
 			<PresetInline presetId={activePresetId} onsaved={loadUsage} model={conv.model || effectiveApi?.model || null} />
 		</div>
@@ -530,7 +530,7 @@
 				<div class="row">
 					<span>API</span>
 					<div class="with-btn">
-						<Select value={effectiveApi?.id ?? DEFAULT} options={effectiveApi ? apiOptions.slice(1) : apiOptions} aria-label={$_("chatPanel.apiConvAria")} onchange={(e) => pickApi(e.currentTarget.value)} />
+						<SearchSelect value={effectiveApi?.id ?? DEFAULT} options={effectiveApi ? apiOptions.slice(1) : apiOptions} label={$_("chatPanel.apiConvAria")} onchange={(v) => pickApi(v)} />
 						<IconButton label={$_("chatPanel.openApiSettingsAria")} size="sm" onclick={() => nav.go({ page: "settings", tab: "api" })}><Plus /></IconButton>
 						<OptionLock locked={lockedApi} from={$_("chatPanel.fromGlobal")} disabled={!lockedApi && !effectiveApi} onclick={toggleApi} />
 					</div>
@@ -545,7 +545,7 @@
 				<div class="row">
 					<span>{$_("chatPanel.presetHeading")}</span>
 					<div class="with-btn">
-						<Select value={shownPreset ?? DEFAULT} options={shownPreset ? presetOptions.slice(1) : presetOptions} aria-label={$_("chatPanel.presetHeading")} onchange={(e) => void pickPreset(e.currentTarget.value)} />
+						<SearchSelect value={shownPreset ?? DEFAULT} options={shownPreset ? presetOptions.slice(1) : presetOptions} label={$_("chatPanel.presetHeading")} onchange={(v) => void pickPreset(v)} />
 						<IconButton label={`${$_("chatPanel.quickEditPresetAria")}${usage?.presetName ? ` (${usage.presetName})` : ""}`} size="sm" onclick={() => (panel.tab = "context")}><Pencil /></IconButton>
 						<OptionLock locked={lockedPreset} from={presetFrom} disabled={!lockedPreset && !shownPreset} onclick={togglePreset} />
 					</div>
