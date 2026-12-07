@@ -5,11 +5,12 @@
 	import { jobs, SKIPPED } from "$shared/stores/jobs.svelte";
 	import { lastAt } from "$features/character/library.svelte";
 	import { trashHint, trashedToast } from "$shared/trash";
-	import { Camera, Copy, ImagePlus, Move, Pin, PinOff, X as XIcon } from "@lucide/svelte";
-	import { ChevronRight, Download, Ellipsis, Gamepad2, MessageSquarePlus, Pencil, Plus, Star, StarOff, Trash2, Upload, UserRound, Users } from "@lucide/svelte";
+	import { Camera, Copy, ImagePlus, Move, Pin, PinOff, X as XIcon, ChevronRight, Download, Ellipsis, Gamepad2, MessageSquarePlus, Pencil, Plus, Star, StarOff, Trash2, Upload, UserRound, Users } from "@lucide/svelte";
 	import type { GameProject_Serialize as GameProject } from "$ipc/bindings";
 	import { Avatar, Badge, Button, ContextMenu, ItemCard, ListToolbar, SelectBar, SplitButton, Dialog, EmptyState, IconButton, Segmented, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
+	import { layout } from "$app/layout.svelte";
+	import { titlebarMenu } from "$app/titlebarMenu.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import type { CharacterStats } from "$ipc/bindings";
 	import { bookmarks, bookmarksOf } from "./bookmarks";
@@ -403,6 +404,33 @@
 			{ label: $_("common.delete"), icon: Trash2, danger: true, separator: true, onselect: () => removeCharacter(c) },
 		];
 	});
+	// 모바일 캐릭터 상세: 배너 조작 + ⋯ 메뉴를 타이틀바 EllipsisVertical 바텀 시트로 통합
+	const mobileTitlebarItems = $derived.by((): MenuItem[] => {
+		const c = character;
+		if (!c) return [];
+		const coverItems: MenuItem[] = [
+			{ label: c.cover ? $_("characterPage.changeCover") : $_("characterPage.addCover"), icon: ImagePlus, separator: true, onselect: () => changeCover(c.id) },
+			...(c.cover
+				? [
+						{ label: $_("characterPage.adjustPosition"), icon: Move, onselect: () => startPosition(c.coverY ?? 50) },
+						{ label: $_("characterPage.removeCover"), icon: XIcon, onselect: () => changeCover(c.id, true) },
+					]
+				: []),
+		];
+		return [
+			{ label: $_("characterPage.editMenu"), icon: Pencil, onselect: () => nav.go({ page: "character", charId: c.id, edit: true }) },
+			{ label: c.favorite ? $_("characterPage.unfavMenu") : $_("characterPage.favMenu"), icon: c.favorite ? StarOff : Star, onselect: () => toggleFavorite(c) },
+			...coverItems,
+			{ label: $_("characterPage.copyToPersonaMenu"), icon: UserRound, separator: true, onselect: () => toPersona(c) },
+			{ label: $_("characterPage.addToGameMenu"), icon: Gamepad2, onselect: () => openGamePick(c) },
+			{ label: $_("characterPage.exportMenu"), icon: Download, separator: true, onselect: () => charActions.exportMenu(c) },
+			{ label: $_("common.delete"), icon: Trash2, danger: true, separator: true, onselect: () => removeCharacter(c) },
+		];
+	});
+	$effect(() => {
+		if (!layout.narrow || !charId || !character || convId || edit) return;
+		return titlebarMenu.register(() => mobileTitlebarItems);
+	});
 	// ---- 복사: 원본은 그대로, 상대 쪽에 새로 만듦 ----
 	async function toPersona(c: Character) {
 		const p = await call(commands.copyCharacterToPersona(c.id), { source: "character" });
@@ -534,6 +562,7 @@
 			class="banner"
 			class:has-cover={!!character.cover}
 			class:no-cover={!character.cover}
+			class:mobile-empty={!character.cover && !positioning && layout.narrow}
 			class:positioning
 			style:background-image={character.cover ? `url("${fileSrc(character.cover)}")` : undefined}
 			style:background-position-y={character.cover ? `${positioning ? coverY : (character.coverY ?? 50)}%` : undefined}
@@ -547,7 +576,7 @@
 					<Button size="sm" variant="secondary" onclick={() => (positioning = false)}>{$_("common.cancel")}</Button>
 					<Button size="sm" variant="primary" onclick={() => finishPosition(character.id)}>{$_("characterPage.doneBtn")}</Button>
 				</div>
-			{:else}
+			{:else if !layout.narrow}
 				<div class="cover-tools" class:on={!character.cover}>
 					<Button size="sm" variant="secondary" onclick={() => changeCover(character.id)}>{#snippet icon()}<ImagePlus />{/snippet}{character.cover ? $_("characterPage.changeCover") : $_("characterPage.addCover")}</Button>
 					{#if character.cover}
@@ -572,14 +601,16 @@
 				</Button>
 				<div class="sub">
 					{#if recent.length}<Button size="sm" variant="ghost" disabled={starting} onclick={() => newConversation(character.id)}>{$_("characterPage.newConvMenu")}</Button>{/if}
-					<IconButton
-						label={$_("characterPage.moreAria")}
-						size="sm"
-						onclick={(e) => {
-							const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-							more = { x: r.right, y: r.bottom + 4, align: "end" };
-						}}><Ellipsis /></IconButton
-					>
+					{#if !layout.narrow}
+						<IconButton
+							label={$_("characterPage.moreAria")}
+							size="sm"
+							onclick={(e) => {
+								const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+								more = { x: r.right, y: r.bottom + 4, align: "end" };
+							}}><Ellipsis /></IconButton
+						>
+					{/if}
 				</div>
 			</div>
 		</header>
@@ -695,7 +726,7 @@
 				<SplitButton label={$_("common.create")} onclick={createCharacter} menuLabel={$_("common.import")} items={[{ label: $_("characterPage.importFiles"), icon: Upload, onselect: importFiles }]} />
 			</ListToolbar>
 		</header>
-		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(list.map((c) => c.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} />{/if}
+		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(list.map((c) => c.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} onclose={() => (selecting = false)} />{/if}
 		{#if !library.characters.length}
 			<EmptyState title={$_("characterPage.emptyTitle")} description={$_("characterPage.emptyDesc")}>
 				{#snippet icon()}<Users />{/snippet}
@@ -803,6 +834,9 @@
 	}
 	.banner.no-cover .cover-tools {
 		position: static;
+	}
+	.banner.mobile-empty {
+		display: none;
 	}
 	.banner.has-cover {
 		background-size: cover;
@@ -1103,19 +1137,38 @@
 			padding: var(--space-4);
 		}
 	}
-	/* 좁은 화면: 이름이 한 줄에 잘리지 않게 버튼 줄은 아래로 내리고, 긴 이름은 줄바꿈 */
+	/* 좁은 화면: 프사·이름·버튼을 세로(column)로 쌓고, 목록 페이지 제목은 타이틀바와 중복이므로 숨김 */
 	.ident h1 {
 		overflow-wrap: anywhere;
 	}
 	@media (max-width: 900px) {
+		.head .title-wrap {
+			display: none;
+		}
+		.head {
+			justify-content: flex-end;
+		}
 		.profile {
-			grid-template-columns: auto minmax(0, 1fr);
+			display: flex;
+			flex-direction: column;
+			align-items: flex-start;
+			gap: var(--space-3);
 			padding: 0 var(--space-4);
 		}
+		.profile.no-cover {
+			margin-top: var(--space-4);
+			align-items: flex-start;
+		}
+		.ident {
+			width: 100%;
+			margin-top: 0;
+			padding-bottom: 0;
+		}
 		.cta {
-			grid-column: 1 / -1;
+			width: 100%;
 			flex-wrap: wrap;
 			margin-top: 0;
+			padding-bottom: 0;
 		}
 	}
 </style>

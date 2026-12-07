@@ -517,9 +517,9 @@
 				</IconButton>
 				<IconButton size="sm" label={$_("imagesPage.newFolderTitle")} onclick={createFolder}><FolderPlus /></IconButton>
 				{#if plugins.on("imagegen")}
-					<SplitButton label={creating ? $_("common.close") : $_("common.create")} onclick={() => (creating = !creating)} menuLabel={$_("common.import")} items={[{ label: $_("imagesPage.uploadFileMenu"), icon: Upload, onselect: upload }]} />
+					<SplitButton label={creating ? $_("common.close") : $_("common.create")} icon={creating ? X : Plus} onclick={() => (creating = !creating)} menuLabel={$_("common.import")} items={[{ label: $_("imagesPage.uploadFileMenu"), icon: Upload, onselect: upload }]} />
 				{:else}
-					<Button variant="primary" onclick={upload}>{#snippet icon()}<Upload />{/snippet}{$_("common.import")}</Button>
+					<Button variant="primary" aria-label={$_("common.import")} title={$_("common.import")} onclick={upload}>{#snippet icon()}<Upload />{/snippet}<span class="upload-label">{$_("common.import")}</span></Button>
 				{/if}
 			</ListToolbar>
 		</header>
@@ -540,8 +540,8 @@
 			</EmptyState>
 		{:else}
 			{#if selecting}
-				<SelectBar count={picked.size} unit={$_("common.unitImage")} onall={() => (picked = new Set(activeList.filter(owned).map((i) => i.path)))} onclear={() => (picked = new Set())} ondelete={removePicked}>
-					<Button size="sm" variant="ghost" disabled={!picked.size} onclick={bulkTagMenu}>{#snippet icon()}<Tag />{/snippet}{$_("imagesPage.bulkTagLabel")}</Button>
+				<SelectBar count={picked.size} unit={$_("common.unitImage")} onall={() => (picked = new Set(activeList.filter(owned).map((i) => i.path)))} onclear={() => (picked = new Set())} ondelete={removePicked} onclose={stopSelecting}>
+					<Button size="sm" variant="secondary" disabled={!picked.size} onclick={bulkTagMenu}>{#snippet icon()}<Tag />{/snippet}{$_("imagesPage.bulkTagLabel")}</Button>
 				</SelectBar>
 			{/if}
 			{#if useFolderView && folderPath.length}
@@ -603,7 +603,7 @@
 	</div>
 </div>
 
-{#if menu}<ContextMenu at={menu.at} label={menu.label} items={menu.items} onclose={() => (menu = null)} />{/if}
+{#if menu}<ContextMenu at={menu.at} label={menu.label} items={menu.items} sheet onclose={() => (menu = null)} />{/if}
 
 <style>
 	.more {
@@ -761,6 +761,17 @@
 	.folder-meta small {
 		font-size: var(--text-xs);
 		color: var(--text-faint);
+	}
+	@media (max-width: 900px) {
+		.head .title-wrap {
+			display: none;
+		}
+		.head {
+			justify-content: flex-end;
+		}
+		.upload-label {
+			display: none;
+		}
 	}
 	@media (max-width: 720px) {
 		.page {

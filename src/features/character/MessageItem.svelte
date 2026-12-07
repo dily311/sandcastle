@@ -3,7 +3,7 @@
 	import { nav } from "$app/nav.svelte";
 	import { library } from "./library.svelte";
 	import { castStore } from "./castStore.svelte";
-	import { Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, Languages, Pencil, RefreshCw, Square, Trash2, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
+	import { ArrowLeftRight, Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, Languages, Pencil, RefreshCw, Square, Trash2, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Badge, Button, ContextMenu, IconButton, ProviderIcon, Textarea, type MenuItem, Avatar } from "$shared/ui";
@@ -271,8 +271,33 @@
 			{ label: meta.hidden ? $_("msgItem.showToAi") : $_("msgItem.hideFromAi"), icon: meta.hidden ? Eye : EyeOff, onselect: () => session.setHidden(msg, !meta.hidden) },
 		];
 		if (isAi && isLast) {
+			const swipeList = meta.swipes ?? [];
+			const swipeChildren: MenuItem[] = [
+				{ id: "swipe-prev", label: $_("msgItem.prevSwipeAria"), icon: ChevronLeft, disabled: swipeId === 0 || session.busy, onselect: () => session.swipe(msg, -1) },
+				{
+					id: "swipe-next",
+					label: swipeId >= swipes - 1 ? $_("msgItem.newSwipeAria") : $_("msgItem.nextSwipeAria"),
+					icon: ChevronRight,
+					disabled: session.busy,
+					onselect: () => session.swipe(msg, 1),
+				},
+				...(swipeList.length > 1
+					? swipeList.map((s, idx) => {
+							const snippet = s.content.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 28);
+							return {
+								id: `swipe-${idx}`,
+								label: snippet ? `${idx + 1}. ${snippet}` : `#${idx + 1}`,
+								checked: idx === swipeId,
+								disabled: session.busy,
+								separator: idx === 0,
+								onselect: () => session.swipeTo(msg, idx),
+							};
+						})
+					: []),
+			];
 			out.push(
-				{ label: $_("msgItem.regenFresh"), icon: RefreshCw, separator: true, disabled: session.busy, onselect: () => session.regenerate(false) },
+				{ label: $_("msgItem.swipeMenu"), icon: ArrowLeftRight, value: `${swipeId + 1} / ${Math.max(swipes, 1)}`, separator: true, children: swipeChildren },
+				{ label: $_("msgItem.regenFresh"), icon: RefreshCw, disabled: session.busy, onselect: () => session.regenerate(false) },
 				{ label: $_("msgItem.regenWithTitle"), icon: Sparkles, disabled: session.busy, onselect: regenerateWith },
 			);
 		}
@@ -534,8 +559,10 @@
 		border-radius: var(--radius-md);
 		scroll-margin-top: var(--space-6);
 	}
-	.block:hover {
-		background: var(--surface-2);
+	@media (hover: hover) and (pointer: fine) {
+		.block:hover {
+			background: var(--surface-2);
+		}
 	}
 	.block.selecting {
 		cursor: pointer;
@@ -594,19 +621,26 @@
 		pointer-events: none;
 		transition: opacity var(--duration-fast) var(--ease);
 	}
-	.block:hover .actions,
 	.block:focus-within .actions,
 	.block.tapped .actions {
 		opacity: 1;
 		pointer-events: auto;
+	}
+	@media (hover: hover) and (pointer: fine) {
+		.block:hover .actions {
+			opacity: 1;
+			pointer-events: auto;
+		}
 	}
 	.user {
 		border-left: 3px solid var(--accent);
 		border-radius: 0 var(--radius-md) var(--radius-md) 0;
 		background: var(--accent-soft);
 	}
-	.user:hover {
-		background: var(--accent-soft-hover);
+	@media (hover: hover) and (pointer: fine) {
+		.user:hover {
+			background: var(--accent-soft-hover);
+		}
 	}
 	.hidden {
 		opacity: 0.6;
@@ -671,13 +705,15 @@
 		-webkit-backdrop-filter: blur(12px);
 		padding: var(--space-3) var(--space-4);
 	}
-	:global(:root[data-bg-image]) .user:hover {
-		background: color-mix(
-			in srgb,
-			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) min(98%, calc(var(--chat-bg-scrim-alpha, 0.35) * 100% + 22%)),
-			transparent
-		);
-		border-color: color-mix(in oklab, var(--text) 24%, transparent);
+	@media (hover: hover) and (pointer: fine) {
+		:global(:root[data-bg-image]) .user:hover {
+			background: color-mix(
+				in srgb,
+				var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) min(98%, calc(var(--chat-bg-scrim-alpha, 0.35) * 100% + 22%)),
+				transparent
+			);
+			border-color: color-mix(in oklab, var(--text) 24%, transparent);
+		}
 	}
 	:global(:root[data-theme="dark"][data-bg-image]) .ai {
 		text-shadow: 0 1px 3px rgb(0 0 0 / 0.45);

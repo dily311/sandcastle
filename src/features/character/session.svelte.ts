@@ -324,6 +324,20 @@ export class ChatSession {
 		this.replace({ ...m, content, meta: meta as never, updatedAt: Date.now() });
 	}
 
+	/** 지정한 스와이프 번호로 이동 */
+	async swipeTo(m: Message, index: number) {
+		const meta = metaOf(m);
+		const swipes = meta.swipes ?? [];
+		if (index < 0 || index >= swipes.length || index === (meta.swipeId ?? 0)) return;
+		const s = swipes[index];
+		const merged: MessageMeta = { ...meta, ...(s.meta ?? {}), swipes, swipeId: index };
+		// AI가 바꾼 변수 몫은 스와이프마다 (5-F-4-4-2): 고른 스와이프에 없으면 지운다 — 백엔드가 앞 몫을 되돌리고 새 몫을 적용
+		if (!(s.meta as { varChanges?: unknown } | undefined)?.varChanges) delete (merged as { varChanges?: unknown }).varChanges;
+		await this.save(m, s.content, merged);
+		const varsOf = (x: MessageMeta) => JSON.stringify((x as { varChanges?: unknown }).varChanges ?? null);
+		if (varsOf(meta) !== varsOf(merged)) void library.refresh(this.convId); // 대화 변수가 바뀌었으니 상태 탭도
+	}
+
 	/** 스와이프 이동. 마지막 메시지에서 끝을 넘기면 새로 만든다 */
 	async swipe(m: Message, dir: -1 | 1) {
 		const meta = metaOf(m);
@@ -335,13 +349,7 @@ export class ChatSession {
 			if (m.id === this.last?.id) await this.regenerate(true);
 			return;
 		}
-		const s = swipes[next];
-		const merged: MessageMeta = { ...meta, ...(s.meta ?? {}), swipes, swipeId: next };
-		// AI가 바꾼 변수 몫은 스와이프마다 (5-F-4-4-2): 고른 스와이프에 없으면 지운다 — 백엔드가 앞 몫을 되돌리고 새 몫을 적용
-		if (!(s.meta as { varChanges?: unknown } | undefined)?.varChanges) delete (merged as { varChanges?: unknown }).varChanges;
-		await this.save(m, s.content, merged);
-		const varsOf = (x: MessageMeta) => JSON.stringify((x as { varChanges?: unknown }).varChanges ?? null);
-		if (varsOf(meta) !== varsOf(merged)) void library.refresh(this.convId); // 대화 변수가 바뀌었으니 상태 탭도
+		await this.swipeTo(m, next);
 	}
 
 	async edit(m: Message, content: string) {

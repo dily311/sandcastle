@@ -15,7 +15,13 @@
 
 	const MAX_CHIPS = 6;
 
-	let { session, conv, getDraft, setDraft }: { session: ChatSession; conv: Conversation | undefined; getDraft: () => string; setDraft: (v: string) => void } = $props();
+	let {
+		session,
+		conv,
+		getDraft,
+		setDraft,
+		showAll = $bindable(false),
+	}: { session: ChatSession; conv: Conversation | undefined; getDraft: () => string; setDraft: (v: string) => void; showAll?: boolean } = $props();
 
 	onMount(() => void quickReplies.load());
 	const inScope = $derived(setsInScope(conv).filter((s) => s.enabled));
@@ -23,9 +29,40 @@
 	const shown = $derived(buttons.length > MAX_CHIPS ? buttons.slice(0, MAX_CHIPS) : buttons);
 	/** 이 대화에서 스크립트가 도는 중 (5-E-20-6-8) */
 	const scriptRunning = $derived(!!conv && slashRuns.isRunning(conv.id));
-	let showAll = $state(false);
 	let running = $state(false);
 	let menu = $state<{ x: number; y: number } | null>(null);
+	// 모바일 꾹 누르기: 데스크톱 우클릭과 같은 메뉴를 바텀 시트로 열기
+	let pressTimer: ReturnType<typeof setTimeout> | undefined;
+	let pressStartPos: { x: number; y: number } | null = null;
+	let longPressed = false;
+	function clearPress() {
+		clearTimeout(pressTimer);
+		pressTimer = undefined;
+		pressStartPos = null;
+	}
+	function onPickDown(e: PointerEvent) {
+		if (e.pointerType === "mouse") return;
+		clearPress();
+		longPressed = false;
+		const el = e.currentTarget as HTMLElement;
+		pressStartPos = { x: e.clientX, y: e.clientY };
+		pressTimer = setTimeout(() => {
+			longPressed = true;
+			const r = el.getBoundingClientRect();
+			menu = { x: r.right, y: r.top - 4 };
+		}, 450);
+	}
+	function onPickMove(e: PointerEvent) {
+		if (!pressStartPos) return;
+		if (Math.hypot(e.clientX - pressStartPos.x, e.clientY - pressStartPos.y) > 10) clearPress();
+	}
+	function onPickClick() {
+		if (longPressed) {
+			longPressed = false;
+			return;
+		}
+		showAll = !showAll;
+	}
 
 	async function press(b: QuickButton) {
 		if (running || session.busy) return;
@@ -37,6 +74,8 @@
 		}
 	}
 	function openMenu(e: MouseEvent) {
+		e.preventDefault();
+		clearPress();
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		menu = { x: r.right, y: r.top - 4 };
 	}
@@ -56,10 +95,10 @@
 
 {#if showAll}
 	<div class="all" role="dialog" aria-label={$_("extraTools.qrShowAllAria")} tabindex="-1" onkeydown={(e) => e.key === "Escape" && (showAll = false)}>
-		<QuickReplyList {session} {conv} {getDraft} {setDraft} autofocus enabledOnly onran={() => (showAll = false)} />
+		<QuickReplyList {session} {conv} {getDraft} {setDraft} enabledOnly onran={() => (showAll = false)} />
 	</div>
 {/if}
-{#if inScope.length}
+{#if inScope.length && (!quickReplies.barHidden || scriptRunning)}
 	<div class="qr" class:collapsed={quickReplies.barHidden} role="toolbar" aria-label={$_("extraTools.qrToolbarAria")}>
 		<div class="list">
 			{#if scriptRunning}
@@ -74,11 +113,25 @@
 				{/if}
 			{/if}
 		</div>
-		<button type="button" class="pick" class:muted={quickReplies.barHidden} aria-label={$_("extraTools.qrSetMenuAria")} title={quickReplies.barHidden ? $_("extraTools.qrSetMenuHidden") : $_("extraTools.qrSetMenuAria")} onclick={() => (showAll = !showAll)} oncontextmenu={openMenu}><Zap /></button>
+		{#if !quickReplies.barHidden}
+			<button
+				type="button"
+				class="pick"
+				aria-label={$_("extraTools.qrSetMenuAria")}
+				title={$_("extraTools.qrSetMenuAria")}
+				onclick={onPickClick}
+				oncontextmenu={openMenu}
+				onpointerdown={onPickDown}
+				onpointermove={onPickMove}
+				onpointerup={clearPress}
+				onpointerleave={clearPress}
+				onpointercancel={clearPress}><Zap /></button
+			>
+		{/if}
 	</div>
 {/if}
 {#if menu}
-	<ContextMenu at={{ x: menu.x, y: menu.y, align: "end" }} items={menuItems} label={$_("extraTools.qrSetTitle")} onclose={() => (menu = null)} />
+	<ContextMenu at={{ x: menu.x, y: menu.y, align: "end" }} items={menuItems} label={$_("extraTools.qrSetTitle")} sheet onclose={() => (menu = null)} />
 {/if}
 
 <style>
@@ -149,6 +202,9 @@
 		background: none;
 		color: var(--text-faint);
 		cursor: pointer;
+		-webkit-user-select: none;
+		user-select: none;
+		-webkit-touch-callout: none;
 	}
 	.pick :global(svg) {
 		width: 16px;
@@ -157,9 +213,6 @@
 	.qr.collapsed {
 		padding-top: 0;
 		padding-bottom: 0;
-	}
-	.pick.muted {
-		opacity: 0.55;
 	}
 	.pick:hover {
 		color: var(--text);

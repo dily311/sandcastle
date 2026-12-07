@@ -10,8 +10,9 @@
 	import { games } from "./game.svelte";
 	import GamePanel from "./play/GamePanel.svelte";
 	import SidePanel from "$app/SidePanel.svelte";
+	import { nav } from "$app/nav.svelte";
 	import { panel } from "$app/panel.svelte";
-	import { Activity, Compass, Gauge, GitBranch, HeartHandshake, Map as MapIcon, Package, SlidersHorizontal } from "@lucide/svelte";
+	import { Activity, ChevronLeft, Compass, Gauge, GitBranch, HeartHandshake, Map as MapIcon, Package, PanelRight, SlidersHorizontal } from "@lucide/svelte";
 
 	// 게임 목록 → 게임 상세(플레이 기록) → 플레이 / 편집
 	let { gameId, sessionId, edit = false }: { gameId?: string; sessionId?: string; edit?: boolean } = $props();
@@ -53,6 +54,12 @@
 {:else if gameId && sessionId}
 	<div class="play">
 		<div class="stage">
+			<div class="play-chrome">
+				<button type="button" class="play-btn" aria-label={$_("settings.chrome.backAria")} title={$_("settings.chrome.backAria")} onclick={() => (nav.canBack ? nav.back() : nav.go({ page: "game", gameId }))}><ChevronLeft /></button>
+				{#if panel.available}
+					<button type="button" class="play-btn" class:on={panel.open} aria-label={panel.open ? $_("settings.chrome.closeRightPanel") : $_("settings.chrome.openRightPanel")} title={panel.open ? $_("settings.chrome.closeRightPanel") : $_("settings.chrome.openRightPanel")} onclick={() => panel.toggle()}><PanelRight /></button>
+				{/if}
+			</div>
 			{#if !screenReady}
 				<div class="center"><Spinner /></div>
 			{:else}
@@ -93,5 +100,48 @@
 		display: grid;
 		place-items: center;
 		height: 100%;
+	}
+	/* 앱 타이틀바가 숨겨진 게임 플레이 화면의 우측 상단 최소 제어(뒤로·오른쪽 패널) */
+	.play-chrome {
+		position: absolute;
+		top: 12px;
+		right: 12px;
+		z-index: calc(var(--z-stage-ui, 20) + 5);
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		padding: 3px;
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		background: color-mix(in oklab, var(--bg) 78%, transparent);
+		box-shadow: var(--shadow-sm);
+		backdrop-filter: blur(12px);
+		-webkit-backdrop-filter: blur(12px);
+	}
+	.play-btn {
+		display: grid;
+		place-items: center;
+		width: 30px;
+		height: 30px;
+		border: none;
+		border-radius: 999px;
+		background: transparent;
+		color: var(--text-muted);
+		cursor: pointer;
+		transition:
+			background var(--duration-fast) var(--ease),
+			color var(--duration-fast) var(--ease);
+	}
+	.play-btn :global(svg) {
+		width: 16px;
+		height: 16px;
+	}
+	.play-btn:hover {
+		background: var(--surface-hover);
+		color: var(--text);
+	}
+	.play-btn.on {
+		background: var(--accent-soft);
+		color: var(--accent-text);
 	}
 </style>

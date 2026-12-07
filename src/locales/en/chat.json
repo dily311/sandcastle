@@ -404,6 +404,7 @@
 		"prevSwipeAria": "Previous swipe",
 		"newSwipeAria": "Generate new swipe",
 		"nextSwipeAria": "Next swipe",
+		"swipeMenu": "Switch Swipe",
 		"markMenuAria": "Bookmark menu",
 		"msgMenuAria": "Message {no} menu",
 		"insertIllust": "Insert image"
@@ -1091,6 +1092,7 @@
 		"ghostSendBtn": "Generate Draft",
 		"qrUnnamedSet": "Unnamed Set",
 		"qrHideBar": "Hide Quick Reply Bar",
+		"qrShowBar": "Show Quick Reply Bar",
 		"qrSettings": "Quick Reply Settings",
 		"qrShowAllAria": "Show all quick replies",
 		"qrToolbarAria": "Quick Replies",

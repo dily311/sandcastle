@@ -7,11 +7,14 @@
 	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
 	import IconButton from "$shared/ui/IconButton.svelte";
 	import { layout } from "./layout.svelte";
+	import { nav } from "./nav.svelte";
 	import { panel } from "./panel.svelte";
 	import PluginPanelView from "$features/community/PluginPanelView.svelte";
 	import { isPluginTab } from "$features/community/panels";
 
 	let { label, children }: { label: string; children: Snippet } = $props();
+	/** 타이틀바가 숨겨진 화면(게임 플레이)에서는 데스크톱 패널 상단에 자체 탭 줄을 표시 */
+	const showInlineTabs = $derived(nav.current.page === "game" && !!nav.current.sessionId);
 
 	// 탭이 많아 넘치면 휠·끌기로 옆으로 넘김 (좁은 화면에서도 창을 키우지 않고 다른 탭으로 가게)
 	function wheelTabs(e: WheelEvent) {
@@ -76,6 +79,18 @@
 		ondblclick={() => panel.setWidth(300, true)}
 	></div>
 	<aside class="panel sc-side-panel" aria-label={label}>
+		{#if showInlineTabs}
+			<header class="desktop-head">
+				<div class="dtabs" role="tablist" aria-label={label} onwheel={wheelTabs}>
+					{#each panel.allTabs as t (t.id)}
+						<button role="tab" class="dtab" class:on={panel.tab === t.id} aria-selected={panel.tab === t.id} aria-label={t.label} title={t.label} onclick={() => (panel.tab = t.id)} {...panel.tabDrag(t.id)}>
+							<t.icon />
+						</button>
+					{/each}
+				</div>
+				<IconButton size="sm" label={$_("settings.mascot.closePanelAria")} onclick={() => panel.toggle()}><X /></IconButton>
+			</header>
+		{/if}
 		{#if isPluginTab(panel.tab)}<PluginPanelView tab={panel.tab} />{/if}
 			<div class="screen-panel" class:hidden={isPluginTab(panel.tab)}>{@render children()}</div>
 	</aside>
@@ -214,5 +229,53 @@
 		text-align: center;
 		font-size: var(--text-sm);
 		color: var(--text-faint);
+	}
+	.desktop-head {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		height: var(--titlebar-height, 38px);
+		padding: 0 var(--space-2);
+		border-bottom: 1px solid var(--border);
+		flex: none;
+	}
+	.dtabs {
+		display: flex;
+		align-items: center;
+		gap: 1px;
+		flex: 1;
+		min-width: 0;
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+	.dtabs::-webkit-scrollbar {
+		display: none;
+	}
+	.dtab {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 26px;
+		height: 26px;
+		border: none;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		color: var(--text-muted);
+		cursor: pointer;
+	}
+	.dtab :global(svg) {
+		width: 14px;
+		height: 14px;
+	}
+	.dtab:hover {
+		background: var(--surface-hover);
+		color: var(--text);
+	}
+	.dtab.on {
+		background: var(--accent-soft);
+		color: var(--accent-text);
+	}
+	.dtab.on :global(svg) {
+		color: var(--accent);
 	}
 </style>

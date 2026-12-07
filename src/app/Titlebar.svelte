@@ -14,6 +14,7 @@
 	import { layout } from "./layout.svelte";
 	import { nav, type Route } from "./nav.svelte";
 	import { panel } from "./panel.svelte";
+	import { titlebarMenu } from "./titlebarMenu.svelte";
 	import { theme } from "./theme.svelte";
 	import { jobs } from "$shared/stores/jobs.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
@@ -156,9 +157,15 @@
 		menu = { x: r.right, y: r.bottom + 4, align: "end" };
 	}
 
-	/** 좁은 화면(대화 외 화면)은 마지막 이름만 보이므로, 그 옆 ▾ 메뉴에서 상위 경로로 이동 */
-	const crumbMenu = $derived.by((): MenuItem[] => (layout.narrow ? title.slice(0, -1).flatMap((t) => (t.to ? [{ label: t.label, icon: ChevronLeft, onselect: () => nav.go(t.to!) }] : [])) : []));
-	const fullMenu = $derived.by((): MenuItem[] => (conv ? menuItems : crumbMenu));
+	/** 좁은 화면(대화 외 화면)은 마지막 이름만 보이므로, 더 보기 메뉴에서 상위 경로로 이동 (설정 페이지는 불필요) */
+	const crumbMenu = $derived.by((): MenuItem[] => (layout.narrow && nav.current.page !== "settings" ? title.slice(0, -1).flatMap((t) => (t.to ? [{ label: t.label, icon: ChevronLeft, onselect: () => nav.go(t.to!) }] : [])) : []));
+	const fullMenu = $derived.by((): MenuItem[] => {
+		if (conv) return menuItems;
+		const extra = titlebarMenu.items;
+		if (!extra.length) return crumbMenu;
+		if (!crumbMenu.length) return extra;
+		return [...crumbMenu, { ...extra[0], separator: true }, ...extra.slice(1)];
+	});
 
 	// 지금 화면 이름 (Claude Code 헤더처럼 가운데 왼쪽에 보임)
 	// 누르면 그 자리로 가는 경로 (마지막은 지금 화면)
@@ -298,7 +305,7 @@
 
 	<PluginCommands />
 	{#if fullMenu.length}
-		<IconButton label={conv ? $_("settings.chrome.convActions") : $_("settings.chrome.parentScreen")} size={layout.narrow ? "md" : "sm"} onclick={openMenu}>
+		<IconButton label={conv ? $_("settings.chrome.convActions") : titlebarMenu.items.length ? $_("common.more") : $_("settings.chrome.parentScreen")} size={layout.narrow ? "md" : "sm"} onclick={openMenu}>
 			<EllipsisVertical />
 		</IconButton>
 	{/if}
@@ -334,7 +341,7 @@
 		{@render winButtons()}
 	{/if}
 </header>
-<ContextMenu at={menu} items={fullMenu} label={$_("settings.chrome.navMenuAria")} onclose={() => (menu = null)} />
+<ContextMenu at={menu} items={fullMenu} label={$_("settings.chrome.navMenuAria")} sheet onclose={() => (menu = null)} />
 
 {#snippet winButtons()}
 	{#if showWindowControls && theme.setting.isFrameless && layout.desktop}

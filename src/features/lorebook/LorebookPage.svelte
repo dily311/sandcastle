@@ -282,7 +282,7 @@
 				<SplitButton label={$_("common.create")} onclick={create} menuLabel={$_("common.import")} items={[{ label: $_("lorebook.importJson"), icon: Upload, onselect: importFiles }]} />
 			</ListToolbar>
 		</header>
-		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(shown.map((b) => b.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} />{/if}
+		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(shown.map((b) => b.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} onclose={() => (selecting = false)} />{/if}
 		{#if lorebook.books.length}
 			<ul class="book-list">
 				{#each bookPager.take(shown) as b (b.id)}
@@ -605,6 +605,15 @@
 	}
 	.small {
 		font-size: var(--text-xs);
+	}
+	/* 좁은 화면: 앱 타이틀과 중복되는 페이지 제목 숨김 */
+	@media (max-width: 900px) {
+		.head .title-wrap {
+			display: none;
+		}
+		.head {
+			justify-content: flex-end;
+		}
 	}
 	/* 휴대폰 폭: 좌우 여백을 홈과 같게 줄여 도구 줄(찾기·거르기·정렬·선택 + 새로 만들기)이 한 줄에 들어가게 */
 	@media (max-width: 600px) {

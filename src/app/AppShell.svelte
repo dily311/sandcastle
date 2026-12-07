@@ -51,6 +51,9 @@
 		setTimeout(() => el.remove(), 200);
 	}
 
+	// 게임 플레이 화면은 몰입을 위해 데스크톱·모바일 공통으로 앱 타이틀바를 숨김
+	const hideTitlebar = $derived(nav.current.page === "game" && !!nav.current.sessionId);
+
 	// 모바일: 다른 화면으로 가면 서랍과 패널 시트를 닫고 숨긴 헤더를 복구
 	$effect(() => {
 		void nav.current;
@@ -149,7 +152,7 @@
 />
 
 <div class="app sc-app" data-page={nav.current.page} class:desktop={!layout.mobile} class:mobile={layout.mobile}>
-	<Titlebar />
+	{#if !hideTitlebar}<Titlebar />{/if}
 	<CommandPalette />
 	<!-- 화면 읽기 알림 (5-C-3-5): 응답이 끝나면 한 번 -->
 	<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcer.text}</div>

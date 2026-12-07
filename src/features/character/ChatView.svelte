@@ -7,11 +7,12 @@
 	import { _ } from "svelte-i18n";
 	import { isSlash, runSlash, slashQueue } from "$features/slash/commands";
 	import QuickReplyBar from "$features/slash/QuickReplyBar.svelte";
+	import { quickReplies } from "$features/slash/quickReply.svelte";
 	import { slashRuns } from "$features/slash/running.svelte";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { onDestroy, tick, untrack } from "svelte";
 	import { silentSend } from "$app/silentSend.svelte";
-	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable, Smartphone, ArrowRightLeft, CalendarClock } from "@lucide/svelte";
+	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, Eye, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable, Smartphone, ArrowRightLeft, CalendarClock } from "@lucide/svelte";
 	import MoveConvDialog from "./MoveConvDialog.svelte";
 	import { switchSides, takeFirstReply } from "$features/phone/switch.svelte";
 	import { bookmarks, bookmarksOf, type ChatBookmark } from "./bookmarks";
@@ -448,6 +449,7 @@
 		}
 	}
 	let plusMenu = $state<{ x: number; y: number } | null>(null);
+	let qrShowAll = $state(false);
 	function openPlus(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		plusMenu = { x: r.left, y: r.top - 8 - 200 };
@@ -555,6 +557,7 @@
 	$effect(() => {
 		void convId;
 		selecting = false;
+		qrShowAll = false;
 	});
 
 	// ---- 분기 / 보낸 컨텍스트 ----
@@ -679,7 +682,7 @@
 			{/if}
 		
 			{#if session && plugins.on("slash")}
-				<QuickReplyBar {session} {conv} getDraft={() => draft} setDraft={(v) => (draft = v)} />
+				<QuickReplyBar {session} {conv} getDraft={() => draft} setDraft={(v) => (draft = v)} bind:showAll={qrShowAll} />
 			{/if}
 			<form
 				class="write"
@@ -730,6 +733,12 @@
 				},
 				{ label: listShown ? $_("chatView.closeListAria") : $_("chatView.openListAria"), icon: PanelLeft, separator: true, onselect: toggleList },
 				{ label: $_("chatView.multiDeleteMenu"), icon: ListChecks, disabled: !session?.messages.length, onselect: startSelect },
+				...(plugins.on("slash") && quickReplies.barHidden
+					? [
+							{ label: $_("extraTools.qrShowAllAria"), icon: Zap, separator: true, onselect: () => (qrShowAll = !qrShowAll) },
+							{ label: $_("extraTools.qrShowBar"), icon: Eye, onselect: () => quickReplies.setBarHidden(false) },
+						]
+					: []),
 				...(parentConv ? [{ label: $_("chatView.goParentMenu"), icon: CornerUpLeft, onselect: goParent }] : []),
 			]}
 			onclose={() => (plusMenu = null)}

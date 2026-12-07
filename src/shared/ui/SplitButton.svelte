@@ -28,10 +28,10 @@
 </script>
 
 <div class="split" class:sm={size === "sm"} bind:this={box}>
-	<button type="button" class="split-main" {disabled} {onclick}><Icon />{label}</button>
+	<button type="button" class="split-main" aria-label={label} title={label} {disabled} {onclick}><Icon /><span class="split-label">{label}</span></button>
 	<button type="button" class="split-more" aria-label={resolvedMenuLabel} title={resolvedMenuLabel} aria-haspopup="menu" aria-expanded={!!menu} onclick={open}><ChevronDown /></button>
 </div>
-<ContextMenu at={menu} label={resolvedMenuLabel} {items} onclose={() => (menu = null)} />
+<ContextMenu at={menu} label={resolvedMenuLabel} {items} sheet onclose={() => (menu = null)} />
 
 <style>
 	.split {
@@ -87,5 +87,20 @@
 	.split-more :global(svg) {
 		width: 18px;
 		height: 18px;
+	}
+	/* 모바일: '새로 만들기' 글자를 숨기고 + 아이콘만 표시해 도구 줄 공간을 확보 */
+	@media (max-width: 900px) {
+		.split-label {
+			display: none;
+		}
+		button {
+			height: var(--control-sm);
+		}
+		.split-main {
+			padding: 0 8px;
+		}
+		.split-more {
+			padding: 0 6px;
+		}
 	}
 </style>
