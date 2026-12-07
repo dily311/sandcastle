@@ -31,7 +31,7 @@
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import SidePanel from "$app/SidePanel.svelte";
 	import { panel } from "$app/panel.svelte";
-	import { Bookmark, CalendarClock, Database, GitBranch, Gauge, Images, ListTree, SlidersHorizontal, SpellCheck, Zap } from "@lucide/svelte";
+	import { Bookmark, CalendarClock, Database, GitBranch, Gauge, Images, ListTree, Palette, SlidersHorizontal, SpellCheck, Zap } from "@lucide/svelte";
 	import { ChatSession } from "$features/character/session.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openPhoneWindow } from "$app/windows/open";
@@ -135,6 +135,7 @@
 						{ id: "assets", label: $_("chatView.tabAssets"), icon: Images },
 						...(plugins.on("slash") ? [{ id: "quickreply", label: $_("chatView.tabQuickReply"), icon: Zap }] : []),
 						...(plugins.on("status") ? [{ id: "status", label: $_("chatView.tabStatus"), icon: Variable }] : []),
+						{ id: "theme", label: $_("chatView.tabTheme"), icon: Palette },
 					]
 				: []),
 			...(scheduleTab ? [{ id: "schedule", label: $_("phoneUi.panelSchedule"), icon: CalendarClock }] : []),

@@ -7,7 +7,7 @@
 	import { openChatWindow } from "$app/windows/open";
 	import { switchSides, takeFirstReply } from "./switch.svelte";
 	import SwitchOffer from "./SwitchOffer.svelte";
-	import { Footprints, Scissors, Bell, BellOff, Pin, Settings, Star } from "@lucide/svelte";
+	import { Footprints, Palette, Scissors, Bell, BellOff, Pin, Settings, Star } from "@lucide/svelte";
 	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
 	import PhonePlusTray from "./PhonePlusTray.svelte";
 	import PhoneTransferDialog from "./PhoneTransferDialog.svelte";
@@ -28,7 +28,7 @@
 	import Ghostwrite from "$features/ghost/Ghostwrite.svelte";
 	import { ghost } from "$features/ghost/ghost.svelte";
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
-	import { Avatar, Button, ContextMenu, HtmlView, Textarea, type MenuItem } from "$shared/ui";
+	import { Avatar, Button, ContextMenu, Dialog, HtmlView, Textarea, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { IMAGE_FILES, pickFiles, saveTo } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
@@ -45,9 +45,10 @@
 	import SelectionMenu, { type CardInput } from "$features/character/SelectionMenu.svelte";
 	import TextCardDialog from "$features/character/TextCardDialog.svelte";
 	import SentPromptDialog from "$features/character/SentPromptDialog.svelte";
+	import ThemePanel from "$features/character/ThemePanel.svelte";
 	import type { ChatBookmark } from "$features/character/bookmarks";
 	import { findTextRange } from "$features/character/highlight";
-	import { bubbles, lookup, parsePeek, phone, type BubbleLine } from "./phone.svelte";
+	import { bubbles, lookup, parsePeek, phone, wallpaperCss, type BubbleLine } from "./phone.svelte";
 	import PhoneProfile, { type ProfileTarget } from "./PhoneProfile.svelte";
 	import { splitSpeakers } from "./speakers";
 	import TypingIndicator from "$features/character/TypingIndicator.svelte";
@@ -597,7 +598,28 @@
 	// ---- 메뉴 ----
 	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; footer?: MenuItem[]; sheet?: boolean } | null>(null);
 	// 대화방 ≡ 메뉴 아래 줄 (5-J-6): 알림 끄기·즐겨찾기(대화 meta)·맨 위 고정(대화방 창)
-	const roomMeta = $derived((library.conversation(conv.id)?.meta ?? {}) as { chatMuted?: boolean; chatFavorite?: boolean });
+	const roomMeta = $derived(
+		(library.conversation(conv.id)?.meta ?? {}) as {
+			chatMuted?: boolean;
+			chatFavorite?: boolean;
+			phoneWallpaper?: string | null;
+			phoneWallpaperOpacity?: number | null;
+			phoneWallpaperScrimColor?: string | null;
+		},
+	);
+	const roomWallpaper = $derived(roomMeta.phoneWallpaper ?? null);
+	const roomWallBg = $derived(roomWallpaper ? wallpaperCss(roomWallpaper) : null);
+	const roomWallAlpha = $derived(Math.min(1, Math.max(0, typeof roomMeta.phoneWallpaperOpacity === "number" ? roomMeta.phoneWallpaperOpacity : 0.25)));
+	const roomWallScrimColor = $derived(roomMeta.phoneWallpaperScrimColor || null);
+	let themeOpen = $state(false);
+	function openRoomTheme() {
+		if (windowed) {
+			themeOpen = true;
+		} else {
+			panel.tab = "theme";
+			if (!panel.open) panel.toggle();
+		}
+	}
 	function roomFooter(): MenuItem[] {
 		return [
 			{ id: "mute", label: roomMeta.chatMuted ? $_("phoneUi.unmuteChat") : $_("phoneUi.muteChat"), icon: roomMeta.chatMuted ? BellOff : Bell, checked: !!roomMeta.chatMuted, onselect: () => void library.patchMeta(conv.id, { chatMuted: roomMeta.chatMuted ? null : true }) },
@@ -699,6 +721,7 @@
 				{ label: $_("phoneUi.peekMenu"), icon: Eye, disabled: session.busy, onselect: peek },
 				{ label: $_("phoneUi.regenLastMenu"), icon: RefreshCw, disabled: session.busy || !lastAi || session.last?.id !== lastAi.id, onselect: again },
 				{ label: novelView ? $_("phoneUi.toMessengerView") : $_("phoneUi.toNovelView"), icon: novelView ? MessageCircle : BookOpen, separator: true, onselect: () => (novelView = !novelView) },
+				{ label: $_("phoneUi.roomThemeMenu"), icon: Palette, onselect: openRoomTheme },
 				{ label: $_("phoneUi.captureMenu"), icon: Scissors, disabled: novelView, onselect: startCapture },
 				// 대화로 이어 가기 (5-M-6-2): 이어진 일반 대화로, 그사이 일을 요약해 건넴
 				{ label: $_("phoneSwitch.toChat"), icon: Footprints, separator: true, onselect: () => void switchSides(conv) },
@@ -720,7 +743,13 @@
 {#if profileTarget}
 	<PhoneProfile target={profileTarget} convId={conv.id} onback={() => (profileTarget = null)} />
 {:else}
-<div class="room sc-phone-room">
+<div
+	class="room sc-phone-room"
+	class:has-wall={!!roomWallBg}
+	style:--room-wall-bg={roomWallBg ?? undefined}
+	style:--room-wall-alpha={roomWallBg ? String(roomWallAlpha) : undefined}
+	style:--room-wall-scrim={roomWallBg && roomWallScrimColor ? roomWallScrimColor : undefined}
+>
 	<div class="room-bar sc-phone-room-bar">
 		<div class="room-title-wrap">
 			{#if !windowed}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
@@ -1059,14 +1088,55 @@
 	onclose={() => (promptView = null)}
 />
 
+{#if windowed}
+	<Dialog bind:open={themeOpen} title={$_("phoneUi.roomThemeMenu")} size="md">
+		<ThemePanel {conv} inDialog />
+	</Dialog>
+{/if}
+
 <style>
 	.room {
+		position: relative;
 		flex: 1;
 		display: flex;
 		flex-direction: column;
 		min-height: 0;
 		background: color-mix(in oklab, var(--accent) 8%, var(--bg));
 		color: var(--text);
+	}
+	.room.has-wall {
+		isolation: isolate;
+		background: var(--room-wall-bg);
+	}
+	.room.has-wall::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		pointer-events: none;
+		background: var(--phone-room-scrim-color-preview, var(--room-wall-scrim, var(--bg-solid, var(--bg))));
+		opacity: var(--phone-room-scrim-alpha-preview, var(--room-wall-alpha, 0.25));
+	}
+	.room.has-wall .room-bar {
+		background: color-mix(in oklab, var(--surface-solid, var(--surface)) 76%, transparent);
+		backdrop-filter: blur(10px);
+	}
+	.room.has-wall .date {
+		background: color-mix(in oklab, var(--surface-solid, var(--surface)) 78%, transparent);
+		color: var(--text);
+	}
+	.room.has-wall .name,
+	.room.has-wall .t,
+	.room.has-wall .hint {
+		color: var(--text);
+		text-shadow: 0 1px 2px color-mix(in oklab, var(--bg-solid, var(--bg)) 65%, transparent);
+	}
+	.room.has-wall .input {
+		background: color-mix(in oklab, var(--surface-solid, var(--surface)) 86%, transparent);
+		backdrop-filter: blur(10px);
+	}
+	.room.has-wall .msgs.novel {
+		background: transparent;
 	}
 	.room-bar {
 		display: flex;

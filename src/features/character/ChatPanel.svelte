@@ -389,7 +389,7 @@
 			<AppointmentsCard characterId={conv.characterId} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
 		</div>
 	{:else if panel.tab === "theme"}
-		<ThemePanel />
+		<ThemePanel {conv} />
 	{:else if panel.tab === "quickreply" && draft}
 		<div class="panel-body">
 			<QuickReplyList {session} {conv} getDraft={draft.get} setDraft={draft.set} />

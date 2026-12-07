@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { onMount } from "svelte";
+	import { onDestroy, onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { ExternalLink, Upload } from "@lucide/svelte";
 	import type { AvatarFrameShape, CssThemeMeta_Serialize as ThemeMeta, MessageStyle } from "$ipc/bindings";
 	import { nav } from "$app/nav.svelte";
 	import { theme } from "$app/theme.svelte";
+	import { library, type Conversation } from "$features/character/library.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { fileSrc } from "$shared/ipc/file";
 	import { pickFiles } from "$shared/ipc/dialog";
@@ -13,6 +14,21 @@
 	import { BUILTIN_THEMES, defaultColors, withLegacy, type ColorMap } from "$shared/ui/themes";
 	import ScrimColorPicker from "$features/settings/ScrimColorPicker.svelte";
 	import ThemeCard from "$features/settings/ThemeCard.svelte";
+
+	let { conv, inDialog = false }: { conv?: Conversation; inDialog?: boolean } = $props();
+
+	const liveConv = $derived(conv ? (library.conversation(conv.id) ?? conv) : null);
+	const isPhoneRoom = $derived(liveConv?.mode === "phone");
+	const roomMeta = $derived(
+		(liveConv?.meta ?? {}) as {
+			phoneWallpaper?: string | null;
+			phoneWallpaperOpacity?: number | null;
+			phoneWallpaperScrimColor?: string | null;
+		},
+	);
+	const roomWallpaper = $derived(roomMeta.phoneWallpaper ?? null);
+	const roomOpacity = $derived(typeof roomMeta.phoneWallpaperOpacity === "number" ? roomMeta.phoneWallpaperOpacity : 0.25);
+	const roomScrimColor = $derived(roomMeta.phoneWallpaperScrimColor ?? null);
 
 	let customThemes = $state<ThemeMeta[]>([]);
 	onMount(async () => {
@@ -24,6 +40,11 @@
 			if (full?.cssContent) t.colors = withLegacy({ light: {}, dark: {} }, full.cssContent);
 		}
 		customThemes = [...list];
+	});
+	onDestroy(() => {
+		document.documentElement.style.removeProperty("--chat-bg-scrim-alpha");
+		document.documentElement.style.removeProperty("--phone-room-scrim-alpha-preview");
+		document.documentElement.style.removeProperty("--phone-room-scrim-color-preview");
 	});
 
 	const mode = $derived(theme.dark ? "dark" : "light");
@@ -67,6 +88,51 @@
 		await theme.update({ backgroundOpacity: n / 100 });
 	}
 
+	let roomScrimDraft = $state<string | null>(null);
+	const roomScrimVal = () => roomScrimDraft ?? String(Math.round(Math.min(1, Math.max(0, roomOpacity)) * 100));
+	const setRoomScrimDraft = (v: string) => {
+		roomScrimDraft = v;
+		const n = Number(v);
+		if (!Number.isNaN(n)) {
+			document.documentElement.style.setProperty("--phone-room-scrim-alpha-preview", String(Math.min(1, Math.max(0, n / 100))));
+		}
+	};
+	async function commitRoomScrim(v: string) {
+		roomScrimDraft = null;
+		document.documentElement.style.removeProperty("--phone-room-scrim-alpha-preview");
+		if (!liveConv) return;
+		const n = v.trim() === "" ? 25 : Math.min(100, Math.max(0, Number(v) || 0));
+		await library.patchMeta(liveConv.id, { phoneWallpaperOpacity: n / 100 });
+	}
+	function previewRoomScrimColor(c: string | null) {
+		if (c) document.documentElement.style.setProperty("--phone-room-scrim-color-preview", c);
+		else document.documentElement.style.removeProperty("--phone-room-scrim-color-preview");
+	}
+	async function commitRoomScrimColor(c: string | null) {
+		document.documentElement.style.removeProperty("--phone-room-scrim-color-preview");
+		if (!liveConv) return;
+		await library.patchMeta(liveConv.id, { phoneWallpaperScrimColor: c });
+	}
+
+	async function pickRoomWallpaper(v: string | null) {
+		if (!liveConv) return;
+		await library.patchMeta(liveConv.id, { phoneWallpaper: v });
+	}
+	async function uploadRoomBackgrounds() {
+		if (!liveConv) return;
+		const paths = await pickFiles([{ name: $_("settings.more.imgFilter"), extensions: ["png", "jpg", "jpeg", "webp", "gif", "avif"] }], true);
+		if (!paths.length) return;
+		await theme.addBackgrounds(paths, false);
+		const last = theme.setting.backgrounds?.at(-1);
+		if (last) await library.patchMeta(liveConv.id, { phoneWallpaper: last });
+	}
+	async function removeRoomBackground(p: string) {
+		await theme.removeBackground(p);
+		if (liveConv && roomWallpaper === p) {
+			await library.patchMeta(liveConv.id, { phoneWallpaper: null });
+		}
+	}
+
 	async function uploadBackgrounds() {
 		const paths = await pickFiles([{ name: $_("settings.more.imgFilter"), extensions: ["png", "jpg", "jpeg", "webp", "gif", "avif"] }], true);
 		await theme.addBackgrounds(paths, true);
@@ -77,7 +143,7 @@
 	}
 </script>
 
-<div class="panel-body theme-panel">
+<div class="panel-body theme-panel" class:in-dialog={inDialog}>
 	<section>
 		<h4>{$_("settings.themeSec.mode")}</h4>
 		<Segmented
@@ -92,130 +158,185 @@
 		/>
 	</section>
 
-	<section>
-		<h4>
-			<span>{$_("settings.themeSec.chatDisplayGroup")}</span>
-			<button type="button" class="open-settings" onclick={() => nav.go({ page: "settings", tab: "chat" })}>
-				{$_("settings.panels.detailSettings")} <ExternalLink />
-			</button>
-		</h4>
-		<div class="chat-opts">
-			<div class="opt-block">
-				<span class="sub-label">{$_("settings.themeSec.messageStyle")}</span>
-				<Select
-					value={theme.setting.chat?.messageStyle ?? "document"}
-					options={MESSAGE_STYLE_OPTIONS}
-					aria-label={$_("settings.themeSec.messageStyle")}
-					onchange={(e) => theme.updateChat({ messageStyle: e.currentTarget.value as MessageStyle })}
-				/>
-			</div>
-			<div class="opt-row">
-				<span>{$_("settings.themeSec.showAvatars")}</span>
-				<Switch checked={showAvatars} label={$_("settings.themeSec.showAvatars")} hideLabel onchange={(v) => theme.updateChat({ showAvatars: v })} />
-			</div>
-			{#if showAvatars}
-				<div class="opt-block">
-					<span class="sub-label">{$_("settings.themeSec.charFrame")}</span>
-					<div class="frame-ctrl">
-						{#if charFrame !== "none"}
-							<Avatar
-								name="C"
-								size={26}
-								shape={charFrame}
-								frameSrc={charFrame === "custom" ? fileSrc(theme.setting.chat?.charAvatarFrameImage) : null}
-							/>
-						{/if}
-						<Select
-							value={charFrame}
-							options={FRAME_OPTIONS}
-							aria-label={$_("settings.themeSec.charFrame")}
-							onchange={(e) => theme.updateChat({ charAvatarFrame: e.currentTarget.value as AvatarFrameShape })}
-						/>
-						{#if charFrame === "custom"}
-							<Button size="sm" variant="secondary" onclick={() => uploadFrame("char")}>{#snippet icon()}<Upload />{/snippet}{theme.setting.chat?.charAvatarFrameImage ? $_("settings.themeSec.changeFrame") : $_("settings.themeSec.uploadFrame")}</Button>
-						{/if}
-					</div>
+	{#if isPhoneRoom}
+		<section>
+			<h4>
+				<span>{$_("phoneUi.roomWallpaperGroup")}</span>
+			</h4>
+			<p class="room-hint">{$_("phoneUi.roomWallpaperHint")}</p>
+			<BackgroundPicker
+				label={$_("phoneUi.roomWallpaperGroup")}
+				value={roomWallpaper}
+				images={theme.setting.backgrounds ?? []}
+				onpick={(v) => void pickRoomWallpaper(v)}
+				onupload={() => void uploadRoomBackgrounds()}
+				onremove={(p) => void removeRoomBackground(p)}
+			/>
+			{#if roomWallpaper}
+				<div class="sub-ctrl">
+					<Slider
+						label={$_("settings.panels.bgScrimPct")}
+						min={0}
+						max={100}
+						step={5}
+						fallback={25}
+						unsetLabel="25%"
+						bind:value={roomScrimVal, setRoomScrimDraft}
+						oncommit={commitRoomScrim}
+					/>
 				</div>
-				<div class="opt-block">
-					<span class="sub-label">{$_("settings.themeSec.userFrame")}</span>
-					<div class="frame-ctrl">
-						{#if userFrame !== "none"}
-							<Avatar
-								name="U"
-								size={26}
-								shape={userFrame}
-								frameSrc={userFrame === "custom" ? fileSrc(theme.setting.chat?.userAvatarFrameImage) : null}
-							/>
-						{/if}
-						<Select
-							value={userFrame}
-							options={FRAME_OPTIONS}
-							aria-label={$_("settings.themeSec.userFrame")}
-							onchange={(e) => theme.updateChat({ userAvatarFrame: e.currentTarget.value as AvatarFrameShape })}
-						/>
-						{#if userFrame === "custom"}
-							<Button size="sm" variant="secondary" onclick={() => uploadFrame("user")}>{#snippet icon()}<Upload />{/snippet}{theme.setting.chat?.userAvatarFrameImage ? $_("settings.themeSec.changeFrame") : $_("settings.themeSec.uploadFrame")}</Button>
-						{/if}
-					</div>
+				<div class="sub-ctrl">
+					<span class="sub-label">{$_("settings.themeSec.bgScrimColor")}</span>
+					<ScrimColorPicker
+						value={roomScrimColor}
+						onpreview={previewRoomScrimColor}
+						onchange={(c) => void commitRoomScrimColor(c)}
+					/>
 				</div>
 			{/if}
-			<div class="opt-row">
-				<span>{$_("settings.themeSec.multiCharAvatars")}</span>
-				<Switch checked={theme.setting.chat?.showMultiCharAvatars ?? false} label={$_("settings.themeSec.multiCharAvatars")} hideLabel onchange={(v) => theme.updateChat({ showMultiCharAvatars: v })} />
-			</div>
-			<div class="opt-row">
-				<span>{$_("settings.themeSec.showTimestamps")}</span>
-				<Switch checked={theme.setting.chat?.showTimestamps ?? true} label={$_("settings.themeSec.showTimestamps")} hideLabel onchange={(v) => theme.updateChat({ showTimestamps: v })} />
-			</div>
-			<div class="opt-row">
-				<span>{$_("settings.themeSec.showModelName")}</span>
-				<Switch checked={theme.setting.chat?.showModelName ?? false} label={$_("settings.themeSec.showModelName")} hideLabel onchange={(v) => theme.updateChat({ showModelName: v })} />
-			</div>
-			<div class="opt-row">
-				<span>{$_("settings.themeSec.showTokens")}</span>
-				<Switch checked={theme.setting.chat?.showTokens ?? false} label={$_("settings.themeSec.showTokens")} hideLabel onchange={(v) => theme.updateChat({ showTokens: v })} />
-			</div>
-		</div>
-	</section>
+		</section>
 
-	<section>
-		<h4>
-			<span>{$_("settings.themeSec.bgGroup")}</span>
-		</h4>
-		<BackgroundPicker
-			label={$_("settings.panels.chatBg")}
-			value={theme.setting.backgroundImage ?? null}
-			images={theme.setting.backgrounds ?? []}
-			onpick={(v) => theme.setBackground(v)}
-			onupload={uploadBackgrounds}
-			onremove={(p) => theme.removeBackground(p)}
-		/>
-		{#if hasBg}
-			<div class="sub-ctrl">
-				<Slider
-					label={$_("settings.panels.bgScrimPct")}
-					min={0}
-					max={100}
-					step={5}
-					fallback={35}
-					unsetLabel="35%"
-					bind:value={bgScrimVal, setBgScrimDraft}
-					oncommit={commitBgScrim}
-				/>
+		<section>
+			<h4>
+				<span>{$_("settings.themeSec.chatDisplayGroup")}</span>
+			</h4>
+			<div class="chat-opts">
+				<div class="opt-row">
+					<span>{$_("settings.themeSec.multiCharAvatars")}</span>
+					<Switch checked={theme.setting.chat?.showMultiCharAvatars ?? false} label={$_("settings.themeSec.multiCharAvatars")} hideLabel onchange={(v) => theme.updateChat({ showMultiCharAvatars: v })} />
+				</div>
 			</div>
-			<div class="sub-ctrl">
-				<span class="sub-label">{$_("settings.themeSec.bgScrimColor")}</span>
-				<ScrimColorPicker />
+		</section>
+	{:else}
+		<section>
+			<h4>
+				<span>{$_("settings.themeSec.chatDisplayGroup")}</span>
+				{#if !inDialog}
+					<button type="button" class="open-settings" onclick={() => nav.go({ page: "settings", tab: "chat" })}>
+						{$_("settings.panels.detailSettings")} <ExternalLink />
+					</button>
+				{/if}
+			</h4>
+			<div class="chat-opts">
+				<div class="opt-block">
+					<span class="sub-label">{$_("settings.themeSec.messageStyle")}</span>
+					<Select
+						value={theme.setting.chat?.messageStyle ?? "document"}
+						options={MESSAGE_STYLE_OPTIONS}
+						aria-label={$_("settings.themeSec.messageStyle")}
+						onchange={(e) => theme.updateChat({ messageStyle: e.currentTarget.value as MessageStyle })}
+					/>
+				</div>
+				<div class="opt-row">
+					<span>{$_("settings.themeSec.showAvatars")}</span>
+					<Switch checked={showAvatars} label={$_("settings.themeSec.showAvatars")} hideLabel onchange={(v) => theme.updateChat({ showAvatars: v })} />
+				</div>
+				{#if showAvatars}
+					<div class="opt-block">
+						<span class="sub-label">{$_("settings.themeSec.charFrame")}</span>
+						<div class="frame-ctrl">
+							{#if charFrame !== "none"}
+								<Avatar
+									name="C"
+									size={26}
+									shape={charFrame}
+									frameSrc={charFrame === "custom" ? fileSrc(theme.setting.chat?.charAvatarFrameImage) : null}
+								/>
+							{/if}
+							<Select
+								value={charFrame}
+								options={FRAME_OPTIONS}
+								aria-label={$_("settings.themeSec.charFrame")}
+								onchange={(e) => theme.updateChat({ charAvatarFrame: e.currentTarget.value as AvatarFrameShape })}
+							/>
+							{#if charFrame === "custom"}
+								<Button size="sm" variant="secondary" onclick={() => uploadFrame("char")}>{#snippet icon()}<Upload />{/snippet}{theme.setting.chat?.charAvatarFrameImage ? $_("settings.themeSec.changeFrame") : $_("settings.themeSec.uploadFrame")}</Button>
+							{/if}
+						</div>
+					</div>
+					<div class="opt-block">
+						<span class="sub-label">{$_("settings.themeSec.userFrame")}</span>
+						<div class="frame-ctrl">
+							{#if userFrame !== "none"}
+								<Avatar
+									name="U"
+									size={26}
+									shape={userFrame}
+									frameSrc={userFrame === "custom" ? fileSrc(theme.setting.chat?.userAvatarFrameImage) : null}
+								/>
+							{/if}
+							<Select
+								value={userFrame}
+								options={FRAME_OPTIONS}
+								aria-label={$_("settings.themeSec.userFrame")}
+								onchange={(e) => theme.updateChat({ userAvatarFrame: e.currentTarget.value as AvatarFrameShape })}
+							/>
+							{#if userFrame === "custom"}
+								<Button size="sm" variant="secondary" onclick={() => uploadFrame("user")}>{#snippet icon()}<Upload />{/snippet}{theme.setting.chat?.userAvatarFrameImage ? $_("settings.themeSec.changeFrame") : $_("settings.themeSec.uploadFrame")}</Button>
+							{/if}
+						</div>
+					</div>
+				{/if}
+				<div class="opt-row">
+					<span>{$_("settings.themeSec.multiCharAvatars")}</span>
+					<Switch checked={theme.setting.chat?.showMultiCharAvatars ?? false} label={$_("settings.themeSec.multiCharAvatars")} hideLabel onchange={(v) => theme.updateChat({ showMultiCharAvatars: v })} />
+				</div>
+				<div class="opt-row">
+					<span>{$_("settings.themeSec.showTimestamps")}</span>
+					<Switch checked={theme.setting.chat?.showTimestamps ?? true} label={$_("settings.themeSec.showTimestamps")} hideLabel onchange={(v) => theme.updateChat({ showTimestamps: v })} />
+				</div>
+				<div class="opt-row">
+					<span>{$_("settings.themeSec.showModelName")}</span>
+					<Switch checked={theme.setting.chat?.showModelName ?? false} label={$_("settings.themeSec.showModelName")} hideLabel onchange={(v) => theme.updateChat({ showModelName: v })} />
+				</div>
+				<div class="opt-row">
+					<span>{$_("settings.themeSec.showTokens")}</span>
+					<Switch checked={theme.setting.chat?.showTokens ?? false} label={$_("settings.themeSec.showTokens")} hideLabel onchange={(v) => theme.updateChat({ showTokens: v })} />
+				</div>
 			</div>
-		{/if}
-	</section>
+		</section>
+
+		<section>
+			<h4>
+				<span>{$_("settings.themeSec.bgGroup")}</span>
+			</h4>
+			<BackgroundPicker
+				label={$_("settings.panels.chatBg")}
+				value={theme.setting.backgroundImage ?? null}
+				images={theme.setting.backgrounds ?? []}
+				onpick={(v) => theme.setBackground(v)}
+				onupload={uploadBackgrounds}
+				onremove={(p) => theme.removeBackground(p)}
+			/>
+			{#if hasBg}
+				<div class="sub-ctrl">
+					<Slider
+						label={$_("settings.panels.bgScrimPct")}
+						min={0}
+						max={100}
+						step={5}
+						fallback={35}
+						unsetLabel="35%"
+						bind:value={bgScrimVal, setBgScrimDraft}
+						oncommit={commitBgScrim}
+					/>
+				</div>
+				<div class="sub-ctrl">
+					<span class="sub-label">{$_("settings.themeSec.bgScrimColor")}</span>
+					<ScrimColorPicker />
+				</div>
+			{/if}
+		</section>
+	{/if}
 
 	<section>
 		<h4>
 			<span>{$_("settings.tabs.theme")}</span>
-			<button type="button" class="open-settings" onclick={() => nav.go({ page: "settings", tab: "theme" })}>
-				{$_("settings.panels.detailSettings")} <ExternalLink />
-			</button>
+			{#if !inDialog}
+				<button type="button" class="open-settings" onclick={() => nav.go({ page: "settings", tab: "theme" })}>
+					{$_("settings.panels.detailSettings")} <ExternalLink />
+				</button>
+			{/if}
 		</h4>
 		<div class="theme-grid" role="radiogroup" aria-label={$_("settings.panels.selectThemeAria")}>
 			{#each BUILTIN_THEMES as t (t.id)}
@@ -239,14 +360,24 @@
 		</div>
 	</section>
 
-	<div class="foot">
-		<Button size="sm" variant="secondary" onclick={() => nav.go({ page: "settings", tab: "theme" })}>
-			{#snippet icon()}<ExternalLink />{/snippet}{$_("settings.panels.openAllThemeSettings")}
-		</Button>
-	</div>
+	{#if !inDialog}
+		<div class="foot">
+			<Button size="sm" variant="secondary" onclick={() => nav.go({ page: "settings", tab: "theme" })}>
+				{#snippet icon()}<ExternalLink />{/snippet}{$_("settings.panels.openAllThemeSettings")}
+			</Button>
+		</div>
+	{/if}
 </div>
 
 <style>
+	.theme-panel.in-dialog {
+		padding: 0;
+	}
+	.room-hint {
+		margin: -4px 0 0;
+		font-size: var(--text-xs);
+		color: var(--text-faint);
+	}
 	.chat-opts {
 		display: flex;
 		flex-direction: column;
