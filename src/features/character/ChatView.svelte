@@ -12,7 +12,7 @@
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { onDestroy, tick, untrack } from "svelte";
 	import { silentSend } from "$app/silentSend.svelte";
-	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, Eye, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable, Smartphone, ArrowRightLeft, CalendarClock } from "@lucide/svelte";
+	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, Eye, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, PenLine, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, Undo2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable, Smartphone, ArrowRightLeft, CalendarClock } from "@lucide/svelte";
 	import MoveConvDialog from "./MoveConvDialog.svelte";
 	import { switchSides, takeFirstReply } from "$features/phone/switch.svelte";
 	import { bookmarks, bookmarksOf, type ChatBookmark } from "./bookmarks";
@@ -450,6 +450,8 @@
 	}
 	let plusMenu = $state<{ x: number; y: number } | null>(null);
 	let qrShowAll = $state(false);
+	let ghostRef = $state<ReturnType<typeof Ghostwrite> | undefined>();
+	const messageStyle = $derived(theme.chat.messageStyle ?? "document");
 	function openPlus(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		plusMenu = { x: r.left, y: r.top - 8 - 200 };
@@ -650,13 +652,13 @@
 
 					{#if session.live?.kind === "send"}
 						{#if session.live.userText || session.live.userImages}
-							<div class="block user pending sc-msg sc-msg-user sc-msg-live">
+							<div class="block user pending sc-msg sc-msg-user sc-msg-live" class:style-bubble={messageStyle === "bubble"} class:style-messenger={messageStyle === "messenger"}>
 								<div class="who sc-msg-head"><span class="no sc-msg-no">#{session.messages.length + 1}</span><b class="sc-msg-name">{library.persona(library.convPersonaId(conv))?.name ?? $_("chatView.meFallback")}</b><span class="stamp">{$_("chatView.sendingStamp")}</span></div>
 								{#if session.live.userImages}<div class="attach-strip">{#each session.live.userImages as u (u)}<img src={u} alt={$_("chatView.attachedImgAlt")} />{/each}</div>{/if}
-								{#if session.live.userText}<p>{session.live.userText}</p>{/if}
+								{#if session.live.userText}<p class="live-p">{session.live.userText}</p>{/if}
 							</div>
 						{/if}
-						<div class="block ai sc-msg sc-msg-ai sc-msg-live">
+						<div class="block ai sc-msg sc-msg-ai sc-msg-live" class:style-bubble={messageStyle === "bubble"} class:style-messenger={messageStyle === "messenger"}>
 							<div class="who sc-msg-head"><b class="sc-msg-name">{character?.name ?? "AI"}</b><span class="stamp">{$_("chatView.generatingStamp")}</span></div>
 							{#if liveBlocks.length}
 								<RichText blocks={liveBlocks} {images} />
@@ -693,12 +695,16 @@
 			>
 				<IconButton label={$_("chatView.plusMenuAria")} onclick={openPlus} disabled={!session || session.busy}><Plus /></IconButton>
 				{#if session && plugins.on("ghostwrite")}
-					<Ghostwrite convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
+					<Ghostwrite bind:this={ghostRef} headless convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
 				{/if}
 				<Textarea class="sc-input" bind:value={draft} rows={1} autosize maxRows={8} placeholder={!layout.desktop ? $_("chatView.inputPlaceholderMobile") : appSetting.sendOnEnter ? $_("chatView.inputPlaceholderEnter") : $_("chatView.inputPlaceholderCtrlEnter")} aria-label={$_("chatView.inputAria")} readonly={!!session && ghost.isRunning(session.convId)} {onkeydown} {onpaste} onfocus={() => silentSend.register(sendSilentRef)} />
-				{#if session && (session.busy || slashRuns.isRunning(session.convId))}
-					<!-- 스크립트가 돌면 스크립트째 멈춤 (5-E-20-6-8), 아니면 응답만 -->
-					<IconButton label={slashRuns.isRunning(session.convId) ? $_("chatView.stopScriptAria") : $_("chatView.stopGenAria")} variant="solid" onclick={() => (session && slashRuns.isRunning(session.convId) ? slashRuns.stop(session.convId, session) : session?.cancel())}><Square /></IconButton>
+				{#if session && (session.busy || slashRuns.isRunning(session.convId) || ghost.isRunning(session.convId))}
+					<!-- 대필·스크립트가 돌면 그것을 멈춤, 아니면 응답 생성 멈춤 -->
+					<IconButton
+						label={ghost.isRunning(session.convId) ? $_("extraTools.ghostStopAria") : slashRuns.isRunning(session.convId) ? $_("chatView.stopScriptAria") : $_("chatView.stopGenAria")}
+						variant="solid"
+						onclick={() => (session && ghost.isRunning(session.convId) ? ghost.cancel(session.convId) : session && slashRuns.isRunning(session.convId) ? slashRuns.stop(session.convId, session) : session?.cancel())}
+					><Square /></IconButton>
 				{:else}
 					<IconButton class="sc-send-button" label={$_("chatView.sendAria")} variant="solid" type="submit" disabled={sending}><Send /></IconButton>
 				{/if}
@@ -721,6 +727,16 @@
 			label={$_("chatView.plusMenuAria")}
 			items={[
 				{ label: $_("chatView.attachImgMenu"), icon: ImagePlus, disabled: pending.length >= MAX_ATTACH, onselect: () => fileInput?.click() },
+				...(session && plugins.on("ghostwrite")
+					? ghost.isRunning(session.convId)
+						? [{ label: $_("extraTools.ghostStopAria"), icon: Square, onselect: () => session && ghost.cancel(session.convId) }]
+						: [
+								{ label: $_("extraTools.ghostTitle"), icon: PenLine, disabled: session.busy, onselect: () => ghostRef?.press() },
+								...(ghost.canUndo(session.convId, draft)
+									? [{ label: $_("extraTools.ghostUndoAria"), icon: Undo2, onselect: () => session && ghost.undo(session.convId, (v) => (draft = v)) }]
+									: []),
+							]
+					: []),
 				...(plugins.on("translate")
 					? [{ label: $_("chatView.translateInputMenu"), icon: Languages, disabled: !draft.trim(), onselect: async () => (draft = await translateInput(draft).catch(() => draft)) }]
 					: []),
@@ -930,6 +946,71 @@
 		border-left: 3px solid var(--accent);
 		border-radius: 0 var(--radius-md) var(--radius-md) 0;
 		background: var(--accent-soft);
+	}
+	.block.style-bubble {
+		margin: 0;
+		max-width: min(88%, 680px);
+		padding: var(--space-3) var(--space-4);
+		border: 1px solid var(--border);
+	}
+	.block.style-bubble.ai {
+		align-self: flex-start;
+		border-radius: 4px var(--radius-lg) var(--radius-lg) var(--radius-lg);
+		background: var(--surface-2);
+	}
+	.block.style-bubble.user {
+		align-self: flex-end;
+		max-width: min(84%, 640px);
+		border-left: 1px solid color-mix(in oklab, var(--accent) 28%, var(--border));
+		border-color: color-mix(in oklab, var(--accent) 28%, var(--border));
+		border-radius: var(--radius-lg) 4px var(--radius-lg) var(--radius-lg);
+	}
+	.block.style-messenger {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		margin: 0;
+		padding: var(--space-1) 0;
+		border: none;
+		border-radius: 0;
+		background: transparent;
+	}
+	.block.style-messenger.ai {
+		align-items: flex-start;
+	}
+	.block.style-messenger.user {
+		align-items: flex-end;
+		border-left: none;
+		background: transparent;
+	}
+	.block.style-messenger.user .live-p {
+		max-width: min(82%, 560px);
+		margin: 0;
+		padding: 8px 14px;
+		border: 1px solid color-mix(in oklab, var(--accent) 28%, var(--border));
+		border-radius: 16px 4px 16px 16px;
+		background: var(--accent-soft);
+	}
+	.block.style-messenger :global(.md) {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 6px;
+		width: 100%;
+	}
+	.block.style-messenger :global(.md > p) {
+		display: inline-block;
+		width: fit-content;
+		max-width: min(86%, 600px);
+		margin: 0;
+		padding: 8px 14px;
+		border: 1px solid var(--border);
+		border-radius: 4px 16px 16px 16px;
+		background: var(--surface-2);
+	}
+	.block.style-messenger :global(.md > p + p) {
+		margin-top: 0;
+		border-radius: 16px;
 	}
 	.pending {
 		opacity: 0.75;

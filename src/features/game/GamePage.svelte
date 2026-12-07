@@ -10,9 +10,10 @@
 	import { games } from "./game.svelte";
 	import GamePanel from "./play/GamePanel.svelte";
 	import SidePanel from "$app/SidePanel.svelte";
+	import { layout } from "$app/layout.svelte";
 	import { nav } from "$app/nav.svelte";
 	import { panel } from "$app/panel.svelte";
-	import { Activity, ChevronLeft, Compass, Gauge, GitBranch, HeartHandshake, Map as MapIcon, Package, PanelRight, SlidersHorizontal } from "@lucide/svelte";
+	import { Activity, ChevronLeft, Compass, Gauge, GitBranch, HeartHandshake, Map as MapIcon, Menu, Package, PanelLeft, PanelRight, SlidersHorizontal } from "@lucide/svelte";
 
 	// 게임 목록 → 게임 상세(플레이 기록) → 플레이 / 편집
 	let { gameId, sessionId, edit = false }: { gameId?: string; sessionId?: string; edit?: boolean } = $props();
@@ -55,6 +56,16 @@
 	<div class="play">
 		<div class="stage">
 			<div class="play-chrome">
+				<button
+					type="button"
+					class="play-btn"
+					class:on={layout.sidebar}
+					aria-label={layout.narrow ? $_("settings.chrome.menuTitle") : layout.sidebar ? $_("settings.chrome.closeSidebar") : $_("settings.chrome.openSidebar")}
+					title={layout.narrow ? $_("settings.chrome.menuTitle") : layout.sidebar ? $_("settings.chrome.closeSidebar") : $_("settings.chrome.openSidebar")}
+					onclick={() => layout.toggleSidebar()}
+				>
+					{#if layout.narrow}<Menu />{:else}<PanelLeft />{/if}
+				</button>
 				<button type="button" class="play-btn" aria-label={$_("settings.chrome.backAria")} title={$_("settings.chrome.backAria")} onclick={() => (nav.canBack ? nav.back() : nav.go({ page: "game", gameId }))}><ChevronLeft /></button>
 				{#if panel.available}
 					<button type="button" class="play-btn" class:on={panel.open} aria-label={panel.open ? $_("settings.chrome.closeRightPanel") : $_("settings.chrome.openRightPanel")} title={panel.open ? $_("settings.chrome.closeRightPanel") : $_("settings.chrome.openRightPanel")} onclick={() => panel.toggle()}><PanelRight /></button>

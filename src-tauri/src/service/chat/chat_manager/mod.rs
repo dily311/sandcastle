@@ -965,7 +965,7 @@ impl ChatManager {
             )
             .await
         };
-        let (raw, model, finish_reason, cached_tokens, prompt, cancelled): (String, String, Option<String>, Option<u64>, Option<PromptMessage>, bool) =
+        let (raw, model, finish_reason, cached_tokens, output_tokens, prompt, cancelled): (String, String, Option<String>, Option<u64>, Option<u64>, Option<PromptMessage>, bool) =
             match outcome {
                 Ok((
                     AiResponse {
@@ -973,13 +973,14 @@ impl ChatManager {
                         model,
                         finish_reason,
                         cached_tokens,
+                        output_tokens,
                         ..
                     },
                     prompt,
-                )) => (content, model, finish_reason, cached_tokens, Some(prompt), false),
+                )) => (content, model, finish_reason, cached_tokens, output_tokens, Some(prompt), false),
                 // 사용자가 멈추면 받은 데까지 저장하지만, 자동 재생성이 멈춘 것은 버린다 (반쯤 쓴 글이 스와이프로 쌓이면 안 됨)
                 Err(_) if cancel.is_cancelled() && !received.trim().is_empty() && !matches!(kind, TurnKind::Regenerate { auto: Some(_), .. }) => {
-                    (received, String::new(), None, None, None, true)
+                    (received, String::new(), None, None, None, None, true)
                 }
                 Err(e) => return Err(e),
             };
@@ -1089,6 +1090,7 @@ impl ChatManager {
             "genFinished": now_ms(),
             "finishReason": finish_reason,
             "cachedTokens": cached_tokens,
+            "outputTokens": output_tokens,
             // 캐시가 이어지는지 다음에 비교할 고정 앞부분 지문
             "prefixHash": prompt.as_ref().map(fixed_prefix_hash),
             "staticMemoryHash": memory_static_hash,

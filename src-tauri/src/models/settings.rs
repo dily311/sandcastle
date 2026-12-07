@@ -336,6 +336,16 @@ pub enum AvatarFrameShape {
     Custom,
 }
 
+/// 대화 메시지 UI 스타일 (문서 / 말풍선 / 메신저 p태그 말풍선)
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum MessageStyle {
+    #[default]
+    Document,
+    Bubble,
+    Messenger,
+}
+
 /// 대화 화면 표시 설정 (테마 설정과 사용자 커스텀 테마에서 함께 사용)
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
@@ -343,6 +353,12 @@ pub struct ThemeChatSetting {
     pub show_timestamps: bool,
     pub show_avatars: bool,
     pub show_multi_char_avatars: bool,
+    /// 메시지 UI 스타일 (document / bubble / messenger)
+    pub message_style: MessageStyle,
+    /// 메시지 옆에 모델명을 텍스트로 표시
+    pub show_model_name: bool,
+    /// 메시지별 토큰 수 표시
+    pub show_tokens: bool,
     /// 캐릭터 프로필 표시 형식 (none/rect/square/circle/custom)
     pub char_avatar_frame: AvatarFrameShape,
     /// 캐릭터 커스텀 프레임 이미지 경로
@@ -359,6 +375,9 @@ impl Default for ThemeChatSetting {
             show_timestamps: true,
             show_avatars: true,
             show_multi_char_avatars: false,
+            message_style: MessageStyle::Document,
+            show_model_name: false,
+            show_tokens: false,
             char_avatar_frame: AvatarFrameShape::Circle,
             char_avatar_frame_image: None,
             user_avatar_frame: AvatarFrameShape::Circle,

@@ -41,8 +41,6 @@
 	type CurrentBgm = { mood: string; asset: AssetRef };
 
 	let isLoading = $state(false);
-	/** AI 응답을 기다리는 동안 받은 글 (태그는 백엔드가 걸러 보냄). 응답이 오면 비운다 */
-	let streamingText = $state("");
 	// ---- 대사창 아래 동작 ----
 	let uiHidden = $state(false);
 	let autoAdvance = $state(false);
@@ -477,8 +475,8 @@
 			editing = false;
 			if (!opts.fromChoice) freeTextInput = "";
 			if (target.kind === "npc") hideSceneChoicesDuringTalk = true;
+			// 게임 모드에서는 스포일러 방지를 위해 스트리밍 중 도착하는 텍스트를 화면에 노출하지 않음
 			const channel = new Channel<StreamPayload>();
-			channel.onmessage = (p) => (streamingText += p.chunk);
 			const request = target.kind === "scene" ? commands.sceneSay(input, channel) : commands.npcSay(target.characterId, input, channel);
 			const reply = (await call(request, { source: "game", silent: true }).catch((e) => {
 				// 멈춘 것은 오류가 아님. 그 밖에는 알림과 함께 대사창에도 남긴다
@@ -494,7 +492,6 @@
 			if (!opts.fromChoice) freeTextInput = input;
 			hideSceneChoicesDuringTalk = false;
 		} finally {
-			streamingText = "";
 			isLoading = false;
 		}
 	}
@@ -730,7 +727,6 @@
 			{scriptFinished}
 			{isReadingScript}
 			{isLoading}
-			{streamingText}
 			onStageClick={handleStageClick}
 			onPrevious={previousLine}
 			onAdvance={advanceLine}

@@ -4425,6 +4425,9 @@ export type MessageInput_Serialize = {
 	meta: Value | null,
 };
 
+/**  대화 메시지 UI 스타일 (문서 / 말풍선 / 메신저 p태그 말풍선) */
+export type MessageStyle = "document" | "bubble" | "messenger";
+
 export type Message_Deserialize = {
 	id: string,
 	conversationId: string,
@@ -7263,6 +7266,12 @@ export type ThemeChatSetting_Deserialize = {
 	showTimestamps?: boolean,
 	showAvatars?: boolean,
 	showMultiCharAvatars?: boolean,
+	/**  메시지 UI 스타일 (document / bubble / messenger) */
+	messageStyle?: MessageStyle,
+	/**  메시지 옆에 모델명을 텍스트로 표시 */
+	showModelName?: boolean,
+	/**  메시지별 토큰 수 표시 */
+	showTokens?: boolean,
 	/**  캐릭터 프로필 표시 형식 (none/rect/square/circle/custom) */
 	charAvatarFrame?: AvatarFrameShape,
 	/**  캐릭터 커스텀 프레임 이미지 경로 */
@@ -7278,6 +7287,12 @@ export type ThemeChatSetting_Serialize = {
 	showTimestamps: boolean,
 	showAvatars: boolean,
 	showMultiCharAvatars: boolean,
+	/**  메시지 UI 스타일 (document / bubble / messenger) */
+	messageStyle: MessageStyle,
+	/**  메시지 옆에 모델명을 텍스트로 표시 */
+	showModelName: boolean,
+	/**  메시지별 토큰 수 표시 */
+	showTokens: boolean,
 	/**  캐릭터 프로필 표시 형식 (none/rect/square/circle/custom) */
 	charAvatarFrame: AvatarFrameShape,
 	/**  캐릭터 커스텀 프레임 이미지 경로 */

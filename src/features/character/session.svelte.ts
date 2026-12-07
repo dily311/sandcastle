@@ -20,7 +20,16 @@ export interface Swipe {
 }
 export interface MessageMeta {
 	sender?: { type?: string; name?: string; id?: string };
-	info?: { model?: string; apiProfileId?: string; presetId?: string; genStarted?: number; genFinished?: number; cancelled?: boolean };
+	info?: {
+		model?: string;
+		apiProfileId?: string;
+		presetId?: string;
+		genStarted?: number;
+		genFinished?: number;
+		cancelled?: boolean;
+		outputTokens?: number | null;
+		tokens?: number | null;
+	};
 	images?: { key: string; imageId: string; path: string }[];
 	swipes?: Swipe[];
 	swipeId?: number;

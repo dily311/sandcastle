@@ -40,6 +40,7 @@ pub struct AiResponse {
     pub content: String,
     pub finish_reason: Option<String>,
     pub cached_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
     pub profile_id: String,
     pub model: String,
 }
@@ -427,10 +428,12 @@ impl AiService {
         if generation.stop == StopKind::MaxTokens && generation.tool_calls.iter().any(|c| c.parse_error.is_some()) {
             return Err(super::structured::truncated("도구 호출"));
         }
+        let output_tokens = generation.usage.map(|(_, o)| o);
         let response = AiResponse {
             content: std::mem::take(&mut generation.content),
             finish_reason: generation.finish_reason.clone(),
             cached_tokens: generation.cached_tokens,
+            output_tokens,
             profile_id: profile.id.clone(),
             model: profile.model.clone(),
         };

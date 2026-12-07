@@ -17,7 +17,7 @@
 	import PromptSlotEditor from "./PromptSlotEditor.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import TypingIndicator from "$features/character/TypingIndicator.svelte";
-	import type { AvatarFrameShape, DoneNotify_Serialize as NotifySetting, NotifySoundMode, TypingIndicator_Serialize as TypingSetting, TypingStyle } from "$ipc/bindings";
+	import type { AvatarFrameShape, DoneNotify_Serialize as NotifySetting, MessageStyle, NotifySoundMode, TypingIndicator_Serialize as TypingSetting, TypingStyle } from "$ipc/bindings";
 	import ProfilePicker, { type ProfileOption } from "$/shared/ui/ProfilePicker.svelte";
 	import { playNotifySound } from "$app/notifySound";
 
@@ -105,6 +105,11 @@
 		await library.setDefaultPersona(id);
 	}
 
+	const MESSAGE_STYLE_OPTIONS = $derived<{ value: MessageStyle; label: string }[]>([
+		{ value: "document", label: $_("settings.themeSec.styleDocument") },
+		{ value: "bubble", label: $_("settings.themeSec.styleBubble") },
+		{ value: "messenger", label: $_("settings.themeSec.styleMessenger") },
+	]);
 	const FRAME_OPTIONS = $derived<{ value: AvatarFrameShape; label: string }[]>([
 		{ value: "none", label: $_("settings.themeSec.frameNone") },
 		{ value: "rect", label: $_("settings.themeSec.frameRect") },
@@ -127,8 +132,22 @@
 		</Group>
 
 		<Group title={$_("settings.themeSec.chatDisplayGroup")}>
+			<Row label={$_("settings.themeSec.messageStyle")} desc={$_("settings.themeSec.messageStyleDesc")}>
+				<Select
+					value={theme.setting.chat?.messageStyle ?? "document"}
+					options={MESSAGE_STYLE_OPTIONS}
+					aria-label={$_("settings.themeSec.messageStyle")}
+					onchange={(e) => theme.updateChat({ messageStyle: e.currentTarget.value as MessageStyle })}
+				/>
+			</Row>
 			<Row label={$_("settings.themeSec.showTimestamps")} desc={$_("settings.themeSec.showTimestampsDesc")} nowrap>
 				<Switch checked={theme.setting.chat?.showTimestamps ?? true} label={$_("settings.themeSec.showTimestamps")} hideLabel onchange={(v) => theme.updateChat({ showTimestamps: v })} />
+			</Row>
+			<Row label={$_("settings.themeSec.showModelName")} desc={$_("settings.themeSec.showModelNameDesc")} nowrap>
+				<Switch checked={theme.setting.chat?.showModelName ?? false} label={$_("settings.themeSec.showModelName")} hideLabel onchange={(v) => theme.updateChat({ showModelName: v })} />
+			</Row>
+			<Row label={$_("settings.themeSec.showTokens")} desc={$_("settings.themeSec.showTokensDesc")} nowrap>
+				<Switch checked={theme.setting.chat?.showTokens ?? false} label={$_("settings.themeSec.showTokens")} hideLabel onchange={(v) => theme.updateChat({ showTokens: v })} />
 			</Row>
 			<Row label={$_("settings.themeSec.showAvatars")} desc={$_("settings.themeSec.showAvatarsDesc")} nowrap>
 				<Switch checked={theme.setting.chat?.showAvatars ?? true} label={$_("settings.themeSec.showAvatars")} hideLabel onchange={(v) => theme.updateChat({ showAvatars: v })} />
