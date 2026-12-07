@@ -75,6 +75,28 @@ fn tail_messages(tail: &[ToolTurn]) -> Vec<Value> {
     out
 }
 
+/// 캐시 지점 2: 마지막 메시지 바로 앞 (지난 대화). 마지막 user 턴은 이번에만 붙는 회상·작가 노트가 섞여
+/// 다음 요청에서 바뀌므로 그 앞에 둔다 — 다음 턴에는 이 지점까지가 그대로라 캐시에서 읽는다
+fn mark_history_breakpoint(messages: &mut [Value]) {
+    let n = messages.len();
+    if n < 2 {
+        return;
+    }
+    let m = &mut messages[n - 2];
+    let mut blocks = match m["content"].take() {
+        Value::String(text) => vec![json!({ "type": "text", "text": text })],
+        Value::Array(a) => a,
+        other => {
+            m["content"] = other;
+            return;
+        }
+    };
+    if let Some(last) = blocks.last_mut() {
+        last["cache_control"] = json!({ "type": "ephemeral" });
+    }
+    m["content"] = Value::Array(blocks);
+}
+
 impl ClaudeClient {
     fn auth(req: RequestBuilder, call: &ProviderCall<'_>) -> RequestBuilder {
         req.header("x-api-key", call.credential).header("anthropic-version", ANTHROPIC_VERSION)
@@ -93,7 +115,15 @@ impl ClaudeClient {
         body.insert("max_tokens".into(), json!(opts.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS)));
         body.insert("stream".into(), json!(opts.stream));
         if let Some(system) = system {
-            body.insert("system".into(), json!(system));
+            if opts.prompt_cache {
+                // 캐시 지점 1: 시스템 끝 (규칙·캐릭터·프리셋)
+                body.insert(
+                    "system".into(),
+                    json!([{ "type": "text", "text": system, "cache_control": { "type": "ephemeral" } }]),
+                );
+            } else {
+                body.insert("system".into(), json!(system));
+            }
         }
         let mut messages: Vec<Value> = turns
             .iter()
@@ -113,6 +143,9 @@ impl ClaudeClient {
                 json!({ "role": t.role.as_str(), "content": parts })
             })
             .collect();
+        if opts.prompt_cache {
+            mark_history_breakpoint(&mut messages);
+        }
         messages.extend(tail_messages(&extras.tail));
         body.insert("messages".into(), Value::Array(messages));
         if let Some(v) = opts.temperature {
@@ -344,6 +377,41 @@ mod tests {
             profile: p,
             credential: "test-key",
         }
+    }
+
+    #[test]
+    fn prompt_cache_marks_system_and_message_before_last() {
+        let mut p = prompt(false);
+        // 꺼져 있으면 시스템은 글 그대로, cache_control 없음
+        let off = ClaudeClient::body("claude-opus-5-5", &p);
+        assert_eq!(off["system"], "규칙");
+        assert!(!off.to_string().contains("cache_control"));
+
+        p.messages.push(PromptMessageItem {
+            role: PromptRole::Assistant,
+            content: "맑아요".into(),
+            token: 0,
+            images: vec![],
+            source: None,
+        });
+        p.messages.push(PromptMessageItem {
+            role: PromptRole::User,
+            content: "내일은?".into(),
+            token: 0,
+            images: vec![],
+            source: None,
+        });
+        p.chat_options.prompt_cache = true;
+        let on = ClaudeClient::body("claude-opus-5-5", &p);
+        assert_eq!(on["system"][0]["text"], "규칙");
+        assert_eq!(on["system"][0]["cache_control"]["type"], "ephemeral");
+        let msgs = on["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 3);
+        // 마지막 바로 앞(assistant)에만 지점, 마지막 user는 글 그대로
+        assert_eq!(msgs[1]["content"][0]["text"], "맑아요");
+        assert_eq!(msgs[1]["content"][0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(msgs[2]["content"], "내일은?");
+        assert_eq!(on.to_string().matches("cache_control").count(), 2);
     }
 
     #[test]

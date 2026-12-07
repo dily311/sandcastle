@@ -129,6 +129,8 @@ impl ChatManager {
         if let Some(e) = effort {
             prompt.chat_options.reasoning_effort = Some(e);
         }
+        // 대화 응답만 캐시 지점을 넣는다 (요약·추출 같은 한 번짜리 호출은 다시 읽지 않아 쓰기 비용만 듦)
+        prompt.chat_options.prompt_cache = crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::PROMPT_CACHE);
 
         let ai = app
             .try_state::<Arc<AiService>>()

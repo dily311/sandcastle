@@ -3,8 +3,8 @@ import type { ContextUsage } from "$ipc/bindings";
 /** idle = 아직 캐시를 쓴 적 없음(회색), active = 캐시를 쓰는 중(초록), broken = 쓰다가 끊김(빨강) */
 export type CacheStatusState = "idle" | "active" | "broken";
 
-/** implicit = 공급자가 알아서 캐싱(앱이 지점을 정하지 않음), none = 캐싱하려면 명시적 지점이 필요한데 앱이 두지 않음 */
-export type CacheKind = "implicit" | "none";
+/** implicit = 공급자가 알아서 캐싱(앱이 지점을 정하지 않음), explicit = 앱이 캐시 지점을 넣음(Claude, 코어 플러그인 prompt_cache), none = 캐싱하려면 명시적 지점이 필요한데 앱이 두지 않음 */
+export type CacheKind = "implicit" | "explicit" | "none";
 
 export interface CacheEvaluation {
 	state: CacheStatusState;
@@ -25,6 +25,8 @@ export interface EvaluateContextCacheInput {
 	apiFormat?: string | null;
 	baseUrl?: string | null;
 	t: TranslateFn;
+	/** Claude 캐시 지점 플러그인(prompt_cache)이 켜져 있나 */
+	claudeCache?: boolean;
 	/** 지금 시각 (ms, 시험용) */
 	now?: number;
 }
@@ -35,10 +37,11 @@ export const CACHE_TTL_MS = 5 * 60_000;
 type ProviderPolicy =
 	| { kind: "auto"; minTokens: number }
 	| { kind: "claude_no_breakpoint" }
+	| { kind: "explicit"; minTokens: number }
 	| { kind: "unsupported" }
 	| { kind: "compatible" };
 
-function resolvePolicy(format: string, url: string, rawModel: string): ProviderPolicy {
+function resolvePolicy(format: string, url: string, rawModel: string, claudeCache: boolean): ProviderPolicy {
 	const m = rawModel.toLowerCase();
 	const slash = m.indexOf("/");
 	const vendor = slash >= 0 ? m.slice(0, slash) : "";
@@ -46,7 +49,8 @@ function resolvePolicy(format: string, url: string, rawModel: string): ProviderP
 
 	// 1. Anthropic Claude (직접 연결 또는 OpenRouter anthropic/*)
 	if (format === "claude" || format === "anthropic" || vendor === "anthropic" || bare.startsWith("claude-")) {
-		return { kind: "claude_no_breakpoint" };
+		// 앱이 지점을 넣으면 최소 길이(모델마다 1024~4096, 가장 낮은 값)를 넘을 때 캐싱
+		return claudeCache ? { kind: "explicit", minTokens: 1024 } : { kind: "claude_no_breakpoint" };
 	}
 
 	// 2. Google Gemini / Vertex AI
@@ -106,7 +110,7 @@ function resolvePolicy(format: string, url: string, rawModel: string): ProviderP
 	return { kind: "compatible" };
 }
 
-export function evaluateContextCache({ usage, model, apiFormat, baseUrl, t, now = Date.now() }: EvaluateContextCacheInput): CacheEvaluation {
+export function evaluateContextCache({ usage, model, apiFormat, baseUrl, t, claudeCache = false, now = Date.now() }: EvaluateContextCacheInput): CacheEvaluation {
 	const fmt = (v: number) => v.toLocaleString();
 	const idle = (reasons: string[], kind: string | null = null): CacheEvaluation => ({ state: "idle", title: t("contextMeter.cacheIdle"), kind, reasons });
 
@@ -125,8 +129,10 @@ export function evaluateContextCache({ usage, model, apiFormat, baseUrl, t, now 
 	// 캐시를 쓴 적이 있나: 직전 응답 또는 그 앞 응답 (모델이 바뀌었으면 새로 시작)
 	const everHit = hit || (sameLastModel && !!diag?.hadEarlierHit);
 	const prefix = diag ? diag.stablePrefixTokens : usage.system;
-	const policy = resolvePolicy(format, url, effectiveModel);
-	const kind = t(policy.kind === "claude_no_breakpoint" ? "contextMeter.cacheKindNone" : "contextMeter.cacheKindImplicit");
+	const policy = resolvePolicy(format, url, effectiveModel, claudeCache);
+	const kind = t(
+		policy.kind === "claude_no_breakpoint" ? "contextMeter.cacheKindNone" : policy.kind === "explicit" ? "contextMeter.cacheKindExplicit" : "contextMeter.cacheKindImplicit",
+	);
 
 	// 모델·연결 때문에 캐시가 안 된다고 보는 이유 — 공급자가 적중을 알려 주면(프록시 등) 맞지 않으므로 적중이 없을 때만
 	const modelBlockers: string[] = [];
@@ -135,14 +141,14 @@ export function evaluateContextCache({ usage, model, apiFormat, baseUrl, t, now 
 	// 프롬프트 때문에 다음 요청이 캐시를 못 쓰는 이유 (길이·변하는 매크로)
 	const blockers: string[] = [];
 	if (diag?.hasVolatileTimeMacro) blockers.push(t("contextMeter.cacheReasonVolatileTime"));
-	if (policy.kind === "auto" && prefix < policy.minTokens) {
+	if ((policy.kind === "auto" || policy.kind === "explicit") && prefix < policy.minTokens) {
 		const values = { prefix: fmt(prefix), min: fmt(policy.minTokens) };
 		if (diag?.historyTruncated) blockers.push(t("contextMeter.cacheReasonHistoryOverflowShort", { values }));
 		else if (diag?.midChatInjection) blockers.push(t("contextMeter.cacheReasonMidInjectionShort", { values }));
 		else blockers.push(t("contextMeter.cacheReasonBelowMin", { values }));
 	}
 	const notes: string[] = [];
-	if (diag?.historyTruncated && policy.kind === "auto" && prefix >= policy.minTokens) notes.push(t("contextMeter.cacheNoteHistoryTruncated", { values: { prefix: fmt(prefix) } }));
+	if (diag?.historyTruncated && (policy.kind === "auto" || policy.kind === "explicit") && prefix >= policy.minTokens) notes.push(t("contextMeter.cacheNoteHistoryTruncated", { values: { prefix: fmt(prefix) } }));
 	if (diag?.hasDynamicWiBeforeChat) notes.push(t("contextMeter.cacheNoteDynamicWi"));
 	if (diag?.hasVarsInSystem) notes.push(t("contextMeter.cacheNoteVarsInSystem"));
 
@@ -150,7 +156,7 @@ export function evaluateContextCache({ usage, model, apiFormat, baseUrl, t, now 
 	if (!everHit) {
 		if (modelBlockers.length || blockers.length) return idle([...modelBlockers, ...blockers], kind);
 		const reasons =
-			policy.kind === "auto"
+			policy.kind === "auto" || policy.kind === "explicit"
 				? [t("contextMeter.cacheReasonEligible", { values: { prefix: fmt(prefix), min: fmt(policy.minTokens) } })]
 				: [t("contextMeter.cacheReasonCompatUnknown")];
 		if (lastCached === 0 && usage.historyCount >= 4) reasons.push(t("contextMeter.cacheReasonZeroHit"));

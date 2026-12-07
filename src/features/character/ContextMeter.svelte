@@ -4,6 +4,7 @@
 	import type { ContextUsage, ModelPriceInfo } from "$ipc/bindings";
 	import { evaluateContextCache, summarizeCacheTurns } from "./contextCache";
 	import CacheHistory from "./CacheHistory.svelte";
+	import { plugins } from "$shared/stores/plugins.svelte";
 
 	let {
 		usage,
@@ -81,6 +82,7 @@
 			apiFormat,
 			baseUrl,
 			t: $_,
+			claudeCache: plugins.on("prompt_cache"),
 			now,
 		}),
 	);

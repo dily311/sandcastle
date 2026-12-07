@@ -423,6 +423,9 @@ pub struct ChatOptions {
     /// 추론 강도 (low·medium·high 등). 모델 목록에 이 값을 받는다고 적힌 모델에서만 보냄 (AiService가 걸러냄)
     #[serde(default)]
     pub reasoning_effort: Option<String>,
+    /// 프롬프트 캐시 지점을 넣을지 (코어 플러그인 `prompt_cache`, 대화 응답에만). 지금은 Claude만 쓴다. 저장·전송하지 않는다
+    #[serde(skip)]
+    pub prompt_cache: bool,
 }
 
 impl Default for ChatOptions {
@@ -434,6 +437,7 @@ impl Default for ChatOptions {
             top_k: None,
             stream: true,
             reasoning_effort: None,
+            prompt_cache: false,
         }
     }
 }

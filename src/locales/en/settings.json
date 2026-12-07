@@ -1940,6 +1940,10 @@
 				"name": "Memory",
 				"desc": "Summarize older messages (Simple) or manage facts, relationships, and semantic search via Memory Graph (Advanced). Switch between Simple and Advanced in settings"
 			},
+			"prompt_cache": {
+				"name": "Claude prompt caching",
+				"desc": "Adds cache breakpoints to chat reply requests sent to Claude so the next request re-reads the same prefix at a lower price. The first cache write costs more than normal input (pays off when you send the next message within 5 minutes)"
+			},
 			"ghostwrite": {
 				"name": "Ghostwrite",
 				"desc": "Expand your rough draft into dialogue in your persona's voice inside the input box without sending"

@@ -29,14 +29,15 @@
 	const last = $derived(summary.last);
 </script>
 
-<div class="hist">
-	<div class="head">
+<details class="hist">
+	<summary class="head">
 		<span>{$_("contextMeter.cacheHist.title")}</span>
 		{#if summary.avgRate != null}
 			<b>{pctText(summary.avgRate)}</b>
 			<small>{$_("contextMeter.cacheHist.avg", { values: { count: summary.turns.length } })}</small>
 		{/if}
-	</div>
+	</summary>
+	<div class="body">
 	<div class="bars" role="img" aria-label={$_("contextMeter.cacheHist.barsAria", { values: { count: summary.turns.length, rate: pctText(summary.avgRate) } })}>
 		{#each summary.turns as t (t.id)}
 			{@const s = segs(t)}
@@ -64,13 +65,11 @@
 			<p class="line faint">{$_("contextMeter.cacheHist.noInput")}</p>
 		{/if}
 	{/if}
-</div>
+	</div>
+</details>
 
 <style>
 	.hist {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-1);
 		margin-top: var(--space-2);
 		padding-top: var(--space-2);
 		border-top: 1px solid var(--border);
@@ -81,6 +80,30 @@
 		display: flex;
 		align-items: baseline;
 		gap: var(--space-1);
+		cursor: pointer;
+		list-style: none;
+	}
+	.head::-webkit-details-marker {
+		display: none;
+	}
+	.head::before {
+		content: "▸";
+		color: var(--text-faint);
+		transition: transform 0.15s;
+	}
+	.hist[open] > .head::before {
+		transform: rotate(90deg);
+	}
+	.head:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+		border-radius: var(--radius-sm, 4px);
+	}
+	.body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		margin-top: var(--space-1);
 	}
 	.head b {
 		margin-left: auto;

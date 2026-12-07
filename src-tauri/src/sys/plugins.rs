@@ -49,6 +49,8 @@ pub mod id {
     pub const STATUS: &str = "status";
     /// 캐릭터 일과 (스케줄, ADR-038 ①). 선톡·답장 반응은 폰 옵션이고 이 기능에 기대지 않는다
     pub const SCHEDULE: &str = "schedule";
+    /// Claude 프롬프트 캐시 지점 (cache_control). 캐시 쓰기는 입력 단가보다 비싸서 기본 꺼짐
+    pub const PROMPT_CACHE: &str = "prompt_cache";
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -185,6 +187,15 @@ const CATALOG: &[Def] = &[
         id: id::STATUS,
         name: "상태창·변수",
         description: "대화의 변수를 보고 고치고, 메시지마다 뜨는 상태창을 한 곳에 모아 보여줌",
+        default_enabled: false,
+        desktop_only: false,
+    },
+    // 캐시에 쓰는 토큰은 입력 단가의 1.25배라 짧은 대화에서는 오히려 비쌀 수 있어 기본 꺼짐
+    Def {
+        id: id::PROMPT_CACHE,
+        name: "Claude 프롬프트 캐싱",
+        description:
+            "Claude에 보내는 대화 응답 요청에 캐시 지점을 넣어, 다음 요청에서 같은 앞부분을 싼 값으로 다시 읽음. 캐시에 처음 쓸 때는 입력 단가보다 비쌈",
         default_enabled: false,
         desktop_only: false,
     },

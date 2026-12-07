@@ -155,6 +155,14 @@ describe("evaluateContextCache — 회색(시작 전) · 초록(쓰는 중) · �
 		expect(proxyHit.state).toBe("active");
 	});
 
+	it("Claude 캐싱 플러그인을 켜면 명시적 캐싱으로 보고 길이 기준만 따진다", () => {
+		const usage = makeUsage({ apiFormat: "claude", baseUrl: "https://api.anthropic.com/v1" }, { stablePrefixTokens: 3000 });
+		const on = evaluateContextCache({ usage, model: "claude-sonnet-4-5", t: mockT, now: NOW, claudeCache: true });
+		expect(on.kind).toBe("contextMeter.cacheKindExplicit");
+		expect(on.reasons).not.toContain("contextMeter.cacheReasonClaudeNoBreakpoint");
+		expect(has(on.reasons, "contextMeter.cacheReasonEligible")).toBe(true);
+	});
+
 	it("호환 서버는 적중이 확인되기 전까지 회색", () => {
 		const unknownCompat = run(makeUsage({ apiFormat: "openai", baseUrl: "http://localhost:8000/v1", historyCount: 2 }, { lastCachedTokens: 0 }), "qwen2.5-72b");
 		expect(unknownCompat.state).toBe("idle");
