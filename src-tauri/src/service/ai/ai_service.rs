@@ -40,6 +40,11 @@ pub struct AiResponse {
     pub content: String,
     pub finish_reason: Option<String>,
     pub cached_tokens: Option<u64>,
+    /// 공급자가 알려준 전체 입력 토큰 (캐시분 포함)
+    pub input_tokens: Option<u64>,
+    /// 새로 캐시에 쓴 입력 토큰 (알려 주는 공급자만)
+    pub cache_write_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
     pub profile_id: String,
     pub model: String,
 }
@@ -427,10 +432,14 @@ impl AiService {
         if generation.stop == StopKind::MaxTokens && generation.tool_calls.iter().any(|c| c.parse_error.is_some()) {
             return Err(super::structured::truncated("도구 호출"));
         }
+        let output_tokens = generation.usage.map(|(_, o)| o);
         let response = AiResponse {
             content: std::mem::take(&mut generation.content),
             finish_reason: generation.finish_reason.clone(),
             cached_tokens: generation.cached_tokens,
+            input_tokens: generation.prompt_tokens(),
+            cache_write_tokens: generation.cache_write_tokens,
+            output_tokens,
             profile_id: profile.id.clone(),
             model: profile.model.clone(),
         };

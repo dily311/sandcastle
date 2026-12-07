@@ -62,7 +62,7 @@ pub async fn preview_memory_index(
     plugin: State<'_, SettingsState<PluginSetting>>,
     scope: MemoryScope,
 ) -> Result<IndexPreview> {
-    plugins::require(&app, plugins::id::MEMORY)?;
+    plugins::require(&app, plugins::id::MEMORY_GRAPH)?;
     let cfg = cfg_of(&plugin)?;
     let profile = profile_of(&ai, &cfg).await?;
     index::preview(&state.db, &store, &profile, &cfg, &scope).await
@@ -82,7 +82,7 @@ pub async fn run_memory_index(
     scope: MemoryScope,
     allow_over_cap: bool,
 ) -> Result<IndexResult> {
-    plugins::require(&app, plugins::id::MEMORY)?;
+    plugins::require(&app, plugins::id::MEMORY_GRAPH)?;
     let cfg = cfg_of(&plugin)?;
     let profile = profile_of(&ai, &cfg).await?;
     let label = if scope.conversation_id.is_some() {
@@ -112,7 +112,7 @@ pub async fn search_memory(
     plugin: State<'_, SettingsState<PluginSetting>>,
     request: SearchRequest,
 ) -> Result<SearchResult> {
-    plugins::require(&app, plugins::id::MEMORY)?;
+    plugins::require(&app, plugins::id::MEMORY_GRAPH)?;
     let cfg = cfg_of(&plugin)?;
     let profile = profile_of(&ai, &cfg).await?;
     let job = CreateTaskRequest::inline(TaskType::Embedding, TaskOwner::System, memory::FEATURE, "메모리 검색", false);

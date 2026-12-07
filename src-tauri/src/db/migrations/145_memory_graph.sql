@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS memory_nodes (
   canvas_x REAL,
   canvas_y REAL,
   origin_node_id TEXT,
+  subject_type TEXT NOT NULL DEFAULT 'unknown'
+    CHECK (subject_type IN ('person', 'event', 'item', 'place', 'group', 'concept', 'unknown')),
 
   -- 컨테이너 FK 일치성 (교차 오염 방지)
   CHECK (
@@ -166,7 +168,12 @@ CREATE TABLE IF NOT EXISTS memory_proposals (
   source_refs_json TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'rejected', 'stale')),
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL DEFAULT 0
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  proposed_subject_type TEXT
+    CHECK (
+        proposed_subject_type IS NULL
+        OR proposed_subject_type IN ('person', 'event', 'item', 'place', 'group', 'concept', 'unknown')
+    )
 );
 
 CREATE INDEX IF NOT EXISTS idx_memory_proposals_target
@@ -223,3 +230,6 @@ CREATE TABLE IF NOT EXISTS memory_extract_cursors (
   updated_at INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (scope, owner_key)
 );
+
+CREATE INDEX IF NOT EXISTS idx_memory_nodes_subject_type
+    ON memory_nodes (character_id, subject_type, lifecycle);

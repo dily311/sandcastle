@@ -282,6 +282,7 @@ async fn st_seraphina_prompt_matches_sillytavern_order() {
                         role: "assistant".into(),
                         content: character.first_message.clone().unwrap(),
                         source: None,
+                        message_id: None,
                     }],
                     ..Default::default()
                 },
@@ -1344,4 +1345,420 @@ async fn quick_replies_roundtrip_across_global_preset_character_scopes() {
     assert_eq!(qrs2.iter().filter(|s| s.scope == "global").count(), 1);
     assert_eq!(qrs2.iter().filter(|s| s.scope == "preset").count(), 1);
     assert_eq!(qrs2.iter().filter(|s| s.scope == "character").count(), 1);
+}
+
+#[tokio::test]
+async fn conflict_check_and_overwrite_preserve_ids_for_character_worldinfo_preset_regex_qr_chat() {
+    let db = pool().await;
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. 캐릭터 카드 덮어쓰기: ID·즐겨찾기·아바타(JSON 재가져오기 시) 유지 + 내용 갱신
+    let card_v1 = json!({
+        "spec": "chara_card_v2",
+        "data": {
+            "name": "Aria",
+            "description": "Old description",
+            "first_mes": "Hello v1",
+            "character_book": {
+                "name": "Aria Lore",
+                "entries": [{ "keys": ["k1"], "content": "old entry", "enabled": true }]
+            }
+        }
+    });
+    let png_path = write(
+        dir.path(),
+        "aria.png",
+        &card::tests::png_with_text("chara", &BASE64_STANDARD.encode(card_v1.to_string())),
+    );
+    let c0 = check_file_conflicts(&db, &png_path, None, None, None).await.unwrap();
+    assert_eq!(c0.kind, SillyTavernKind::Character);
+    assert!(c0.conflicting_names.is_empty());
+
+    let SillyTavernImport::Character {
+        character: ch1,
+        world_info_book_id: book1_id,
+        ..
+    } = import_file(&db, dir.path(), &png_path, None).await.unwrap()
+    else {
+        panic!("캐릭터여야 함")
+    };
+    let book1_id = book1_id.unwrap();
+    db::conversation::update_character_is_favorite(&db, &ch1.id, true).await.unwrap();
+
+    let card_v2 = json!({
+        "spec": "chara_card_v2",
+        "data": {
+            "name": "Aria",
+            "description": "New description v2",
+            "first_mes": "Hello v2",
+            "character_book": {
+                "name": "Aria Lore",
+                "entries": [
+                    { "keys": ["k2"], "content": "new entry 1", "enabled": true },
+                    { "keys": ["k3"], "content": "new entry 2", "enabled": true }
+                ]
+            }
+        }
+    });
+    let json_card_path = write(dir.path(), "aria.json", card_v2.to_string().as_bytes());
+    let c1 = check_file_conflicts(&db, &json_card_path, None, None, None).await.unwrap();
+    assert_eq!(c1.conflicting_names, vec!["Aria"]);
+
+    let SillyTavernImport::Character {
+        character: ch2,
+        world_info_book_id: book2_id,
+        ..
+    } = import_file_with(
+        &db,
+        dir.path(),
+        &json_card_path,
+        ImportOptions {
+            conflict: ImportConflictMode::Overwrite,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    else {
+        panic!("캐릭터여야 함")
+    };
+    assert_eq!(ch2.id, ch1.id, "덮어쓰기 시 캐릭터 ID 유지");
+    assert_eq!(ch2.description, "New description v2");
+    assert!(ch2.favorite, "기존 즐겨찾기 유지");
+    assert_eq!(ch2.avatar, ch1.avatar, "JSON 카드 덮어쓰기 시 기존 아바타 유지");
+    assert_eq!(book2_id.as_deref(), Some(book1_id.as_str()), "연결된 같은 이름 로어북 ID 유지");
+    assert_eq!(db::conversation::get_all_characters(&db).await.unwrap().len(), 1);
+    assert_eq!(db::conversation::get_all_worldinfo_entries(&db, &book1_id).await.unwrap().len(), 2);
+
+    // 2. 로어북 덮어쓰기: ID 유지 + 항목 교체
+    let wi_v1 = json!({ "name": "World", "entries": { "0": { "key": ["a"], "content": "one" } } });
+    let wi_v2 = json!({
+        "name": "World",
+        "entries": {
+            "0": { "key": ["b"], "content": "two" },
+            "1": { "key": ["c"], "content": "three" }
+        }
+    });
+    let wi1_path = write(dir.path(), "world.json", wi_v1.to_string().as_bytes());
+    let wi2_path = write(dir.path(), "world2.json", wi_v2.to_string().as_bytes());
+    let SillyTavernImport::WorldInfo { book: b1, .. } = import_file(&db, dir.path(), &wi1_path, None).await.unwrap() else {
+        panic!("로어북이어야 함")
+    };
+    let wc = check_file_conflicts(&db, &wi2_path, None, None, None).await.unwrap();
+    assert_eq!(wc.kind, SillyTavernKind::WorldInfo);
+    assert_eq!(wc.conflicting_names, vec!["World"]);
+
+    let SillyTavernImport::WorldInfo { book: b2, entry_count, .. } = import_file_with(
+        &db,
+        dir.path(),
+        &wi2_path,
+        ImportOptions {
+            conflict: ImportConflictMode::Overwrite,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!("로어북이어야 함")
+    };
+    assert_eq!(b2.id, b1.id, "로어북 ID 유지");
+    assert_eq!(entry_count, 2);
+    assert_eq!(db::conversation::get_all_worldinfo_entries(&db, &b1.id).await.unwrap().len(), 2);
+
+    // 3. 프리셋 덮어쓰기: ID 유지 + 블록 교체
+    let preset_v1 = json!({
+        "prompts": [{ "identifier": "main", "name": "Main", "role": "system", "content": "v1" }],
+        "prompt_order": [{ "character_id": 100001, "order": [{ "identifier": "main", "enabled": true }] }]
+    });
+    let preset_v2 = json!({
+        "prompts": [
+            { "identifier": "main", "name": "Main", "role": "system", "content": "v2" },
+            { "identifier": "extra", "name": "Extra", "role": "system", "content": "extra" }
+        ],
+        "prompt_order": [{
+            "character_id": 100001,
+            "order": [
+                { "identifier": "main", "enabled": true },
+                { "identifier": "extra", "enabled": true }
+            ]
+        }]
+    });
+    let p_path = write(dir.path(), "MyPreset.json", preset_v1.to_string().as_bytes());
+    let SillyTavernImport::Preset { preset_id: pid1, .. } = import_file(&db, dir.path(), &p_path, None).await.unwrap() else {
+        panic!("프리셋이어야 함")
+    };
+    write(dir.path(), "MyPreset.json", preset_v2.to_string().as_bytes());
+    let pc = check_file_conflicts(&db, &p_path, None, None, None).await.unwrap();
+    assert_eq!(pc.kind, SillyTavernKind::Preset);
+    assert_eq!(pc.conflicting_names, vec!["MyPreset"]);
+
+    let SillyTavernImport::Preset {
+        preset_id: pid2, block_count, ..
+    } = import_file_with(
+        &db,
+        dir.path(),
+        &p_path,
+        ImportOptions {
+            conflict: ImportConflictMode::Overwrite,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    else {
+        panic!("프리셋이어야 함")
+    };
+    assert_eq!(pid2, pid1, "프리셋 ID 유지");
+    assert_eq!(block_count, 2);
+    let blocks = db::ai_service::get_prompt_blocks_by_preset(&db, &pid1).await.unwrap();
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks[0].content, "v2");
+
+    // 4. 정규식 덮어쓰기: 같은 이름 스크립트 ID 유지 + 교체
+    let rx_v1 = json!({ "scriptName": "Clean", "findRegex": "/foo/g", "replaceString": "bar", "placement": [2] });
+    let rx_v2 = json!({ "scriptName": "Clean", "findRegex": "/foo/g", "replaceString": "baz", "placement": [2] });
+    let rx_path = write(dir.path(), "clean.json", rx_v1.to_string().as_bytes());
+    let SillyTavernImport::Regex { scripts: r1, .. } = import_file(&db, dir.path(), &rx_path, None).await.unwrap() else {
+        panic!("정규식이어야 함")
+    };
+    write(dir.path(), "clean.json", rx_v2.to_string().as_bytes());
+    let rc = check_file_conflicts(&db, &rx_path, None, None, None).await.unwrap();
+    assert_eq!(rc.conflicting_names, vec!["Clean"]);
+    let SillyTavernImport::Regex { scripts: r2, .. } = import_file_with(
+        &db,
+        dir.path(),
+        &rx_path,
+        ImportOptions {
+            conflict: ImportConflictMode::Overwrite,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!("정규식이어야 함")
+    };
+    assert_eq!(r2[0].id, r1[0].id);
+    assert_eq!(r2[0].replace_string, "baz");
+
+    // 5. 빠른 답장 덮어쓰기
+    let qr_v1 = json!({ "name": "Actions", "qrList": [{ "label": "Hi", "message": "hello" }] });
+    let qr_v2 = json!({ "name": "Actions", "qrList": [{ "label": "Bye", "message": "goodbye" }] });
+    let qr_path = write(dir.path(), "actions.json", qr_v1.to_string().as_bytes());
+    let SillyTavernImport::QuickReply { sets: q1, .. } = import_file(&db, dir.path(), &qr_path, None).await.unwrap() else {
+        panic!("빠른 답장이어야 함")
+    };
+    write(dir.path(), "actions.json", qr_v2.to_string().as_bytes());
+    let qc = check_file_conflicts(&db, &qr_path, None, None, None).await.unwrap();
+    assert_eq!(qc.conflicting_names, vec!["Actions"]);
+    let SillyTavernImport::QuickReply { sets: q2, .. } = import_file_with(
+        &db,
+        dir.path(),
+        &qr_path,
+        ImportOptions {
+            conflict: ImportConflictMode::Overwrite,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!("빠른 답장이어야 함")
+    };
+    assert_eq!(q2[0].id, q1[0].id);
+    assert_eq!(q2[0].items[0].label, "Bye");
+
+    // 6. 채팅(.jsonl) 덮어쓰기: 같은 캐릭터의 같은 제목 대화 ID 유지 + 메시지 교체
+    let chat_v1 = format!(
+        "{}\n{}\n",
+        json!({ "user_name": "You", "character_name": "Aria" }),
+        json!({ "name": "Aria", "is_user": false, "mes": "first" }),
+    );
+    let chat_v2 = format!(
+        "{}\n{}\n{}\n",
+        json!({ "user_name": "You", "character_name": "Aria" }),
+        json!({ "name": "Aria", "is_user": false, "mes": "updated 1" }),
+        json!({ "name": "You", "is_user": true, "mes": "updated 2" }),
+    );
+    let chat_path = write(dir.path(), "log1.jsonl", chat_v1.as_bytes());
+    let SillyTavernImport::Chat { conversation: conv1, .. } = import_file_with(
+        &db,
+        dir.path(),
+        &chat_path,
+        ImportOptions {
+            character_id: Some(ch1.id.clone()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!("채팅이어야 함")
+    };
+    write(dir.path(), "log1.jsonl", chat_v2.as_bytes());
+    let cc = check_file_conflicts(&db, &chat_path, None, Some(ch1.id.clone()), None).await.unwrap();
+    assert_eq!(cc.kind, SillyTavernKind::Chat);
+    assert_eq!(cc.conflicting_names, vec!["log1"]);
+    let SillyTavernImport::Chat {
+        conversation: conv2,
+        message_count,
+        ..
+    } = import_file_with(
+        &db,
+        dir.path(),
+        &chat_path,
+        ImportOptions {
+            character_id: Some(ch1.id.clone()),
+            conflict: ImportConflictMode::Overwrite,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    else {
+        panic!("채팅이어야 함")
+    };
+    assert_eq!(conv2.id, conv1.id, "대화 ID 유지");
+    assert_eq!(message_count, 2);
+    assert_eq!(db::conversation::get_messages(&db, &conv1.id, 100, None).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn st_data_detects_duplicate_personas_and_applies_per_character_mappings() {
+    let db = pool().await;
+    let app = tempfile::tempdir().unwrap();
+    let st_dir = tempfile::tempdir().unwrap();
+    let root = st_dir.path();
+    std::fs::create_dir_all(root.join("characters")).unwrap();
+    std::fs::create_dir_all(root.join("chats/Alice")).unwrap();
+    std::fs::create_dir_all(root.join("chats/Bob")).unwrap();
+
+    // 두 캐릭터 카드
+    let card_a = json!({ "spec": "chara_card_v2", "data": { "name": "Alice", "description": "A", "first_mes": "Hi" } });
+    let card_b = json!({ "spec": "chara_card_v2", "data": { "name": "Bob", "description": "B", "first_mes": "Hey" } });
+    write(&root.join("characters"), "Alice.json", card_a.to_string().as_bytes());
+    write(&root.join("characters"), "Bob.json", card_b.to_string().as_bytes());
+
+    // settings.json: 같은 이름 "Luna" 페르소나 2개(현대/판타지) + 유일한 이름 "Solo" 1개
+    let settings = json!({
+        "power_user": {
+            "personas": {
+                "luna_modern.png": "Luna",
+                "luna_fantasy.png": "Luna",
+                "solo.png": "Solo"
+            },
+            "persona_descriptions": {
+                "luna_modern.png": { "title": "현대", "description": "현대 도시의 루나" },
+                "luna_fantasy.png": { "title": "판타지", "description": "마법사의 루나" },
+                "solo.png": { "title": "단독", "description": "유일한 페르소나" }
+            }
+        }
+    });
+    write(root, "settings.json", settings.to_string().as_bytes());
+
+    // Alice 대화 1: 잠금 없음, "Luna" + "Solo" 메시지
+    let alice_chat = format!(
+        "{}\n{}\n{}\n",
+        json!({ "user_name": "Luna", "character_name": "Alice" }),
+        json!({ "name": "Luna", "is_user": true, "mes": "안녕 앨리스" }),
+        json!({ "name": "Solo", "is_user": true, "mes": "솔로 인사" }),
+    );
+    write(&root.join("chats/Alice"), "ep1.jsonl", alice_chat.as_bytes());
+
+    // Alice 대화 2: chat_metadata.persona로 명시적으로 잠긴 대화 → 모호 항목에서 제외되어야 함
+    let alice_locked = format!(
+        "{}\n{}\n",
+        json!({ "user_name": "Luna", "character_name": "Alice", "chat_metadata": { "persona": "luna_modern.png" } }),
+        json!({ "name": "Luna", "is_user": true, "mes": "잠긴 대화" }),
+    );
+    write(&root.join("chats/Alice"), "ep2_locked.jsonl", alice_locked.as_bytes());
+
+    // Bob 대화: 잠금 없음, "Luna" 메시지 2개
+    let bob_chat = format!(
+        "{}\n{}\n{}\n",
+        json!({ "user_name": "Luna", "character_name": "Bob" }),
+        json!({ "name": "Luna", "is_user": true, "mes": "안녕 밥 1" }),
+        json!({ "name": "Luna", "is_user": true, "mes": "안녕 밥 2" }),
+    );
+    write(&root.join("chats/Bob"), "ep1.jsonl", bob_chat.as_bytes());
+
+    let res = data::import_data_dir(&db, app.path(), root).await.unwrap();
+    assert_eq!(res.personas, 3);
+    assert_eq!(res.duplicate_persona_groups.len(), 1);
+    assert_eq!(res.duplicate_persona_groups[0].name, "Luna");
+    assert_eq!(res.duplicate_persona_groups[0].persona_ids.len(), 2);
+
+    // Alice(ep1만)와 Bob(ep1) 두 캐릭터만 모호 목록에 올라와야 함 (잠긴 ep2_locked와 유일한 Solo는 제외)
+    assert_eq!(res.ambiguous_personas.len(), 2);
+    let amb_alice = res.ambiguous_personas.iter().find(|a| a.character_name == "Alice").unwrap();
+    let amb_bob = res.ambiguous_personas.iter().find(|a| a.character_name == "Bob").unwrap();
+    assert_eq!(amb_alice.conversation_ids.len(), 1);
+    assert_eq!(amb_alice.message_count, 1);
+    assert_eq!(amb_bob.conversation_ids.len(), 1);
+    assert_eq!(amb_bob.message_count, 2);
+
+    let personas = db::conversation::get_all_personas(&db).await.unwrap();
+    let luna_modern = personas.iter().find(|p| p.alias.as_deref() == Some("현대")).unwrap();
+    let luna_fantasy = personas.iter().find(|p| p.alias.as_deref() == Some("판타지")).unwrap();
+    let solo = personas.iter().find(|p| p.name == "Solo").unwrap();
+
+    // 유일 이름 Solo는 자동으로 정확히 연결됨
+    let alice_msgs = db::conversation::get_messages(&db, &amb_alice.conversation_ids[0], 100, None).await.unwrap();
+    let solo_msg = alice_msgs.iter().find(|m| m.name.as_deref() == Some("Solo")).unwrap();
+    assert_eq!(solo_msg.meta.as_ref().unwrap()["sender"]["id"], solo.id.as_str());
+
+    // 사용자가 Alice→현대 루나, Bob→판타지 루나로 매핑 적용
+    let updated = data::apply_character_persona_mappings(
+        &db,
+        vec![
+            data::CharacterPersonaMapping {
+                character_id: amb_alice.character_id.clone(),
+                persona_name: amb_alice.persona_name.clone(),
+                persona_id: luna_modern.id.clone(),
+                conversation_ids: amb_alice.conversation_ids.clone(),
+                bind_character: true,
+            },
+            data::CharacterPersonaMapping {
+                character_id: amb_bob.character_id.clone(),
+                persona_name: amb_bob.persona_name.clone(),
+                persona_id: luna_fantasy.id.clone(),
+                conversation_ids: amb_bob.conversation_ids.clone(),
+                bind_character: true,
+            },
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated, 3);
+
+    // 반영 검증: 메시지 sender.id + 캐릭터 기본 페르소나
+    let alice_msgs_after = db::conversation::get_messages(&db, &amb_alice.conversation_ids[0], 100, None).await.unwrap();
+    let alice_luna_msg = alice_msgs_after.iter().find(|m| m.name.as_deref() == Some("Luna")).unwrap();
+    assert_eq!(alice_luna_msg.meta.as_ref().unwrap()["sender"]["id"], luna_modern.id.as_str());
+    let alice_solo_msg = alice_msgs_after.iter().find(|m| m.name.as_deref() == Some("Solo")).unwrap();
+    assert_eq!(
+        alice_solo_msg.meta.as_ref().unwrap()["sender"]["id"],
+        solo.id.as_str(),
+        "다른 페르소나 메시지는 건드리지 않음"
+    );
+
+    let bob_msgs_after = db::conversation::get_messages(&db, &amb_bob.conversation_ids[0], 100, None).await.unwrap();
+    assert!(bob_msgs_after
+        .iter()
+        .all(|m| m.meta.as_ref().unwrap()["sender"]["id"] == luna_fantasy.id.as_str()));
+
+    let alice_char = db::conversation::get_character(&db, &amb_alice.character_id).await.unwrap();
+    let bob_char = db::conversation::get_character(&db, &amb_bob.character_id).await.unwrap();
+    assert_eq!(alice_char.default_persona_id.as_deref(), Some(luna_modern.id.as_str()));
+    assert_eq!(bob_char.default_persona_id.as_deref(), Some(luna_fantasy.id.as_str()));
+
+    // 단일 메시지 화자 전환(update_message_speaker): 기존 meta 보존 + name·sender 갱신
+    let target_msg = &bob_msgs_after[0];
+    let mut new_meta = target_msg.meta.clone().unwrap_or_else(|| json!({}));
+    new_meta["chapter"] = json!("Ch1");
+    new_meta["sender"] = json!({ "type": "user", "name": solo.name, "id": solo.id, "kind": "persona" });
+    assert!(db::conversation::update_message_speaker(&db, &target_msg.id, Some(&solo.name), &new_meta)
+        .await
+        .unwrap());
+    let switched = crate::db::chat_ui::get_message(&db, &target_msg.id).await.unwrap();
+    assert_eq!(switched.name.as_deref(), Some("Solo"));
+    assert_eq!(switched.meta.as_ref().unwrap()["sender"]["id"], solo.id.as_str());
+    assert_eq!(switched.meta.as_ref().unwrap()["chapter"], "Ch1");
 }

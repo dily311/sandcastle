@@ -58,6 +58,8 @@ pub const UNSYNCED_TABLES: &[&str] = &[
     "memory_node_revisions",
     "memory_tombstone_sources",
     "memory_vector_outbox",
+    // 고급 기억 방식의 조각 요약 (plans/memory-merge-plan.md P2) — 기억 그래프와 같은 정책
+    "memory_summaries",
     // 고치기 제안 (6-D-3) — 적용한 결과는 원래 테이블에서 동기화된다
     "change_proposals",
 ];

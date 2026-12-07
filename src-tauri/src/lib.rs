@@ -32,7 +32,10 @@ pub mod task;
 use crate::{
     models::settings::{AppSetting, FeatureSetting, ThemeSetting},
     state::{AppState, WindowMode},
-    sys::{settings::SettingsState, themes::ThemeManager},
+    sys::{
+        settings::{BackendReady, SettingsState},
+        themes::ThemeManager,
+    },
 };
 use commands::{
     ai_service::*, character_image::*, chat::*, community::*, conversation::*, convert::*, data::*, game_engine::*, game_manager::*, ghost::*, import::*,
@@ -80,6 +83,8 @@ pub fn run() {
     {
         builder = builder.invoke_handler(specta.invoke_handler());
     }
+
+    builder = builder.manage(BackendReady(std::sync::atomic::AtomicBool::new(false)));
 
     // setup
     builder = builder.setup(move |app| {
@@ -155,7 +160,16 @@ pub fn run() {
         service::prompt::prompt_manager::set_world_info_config(app_setting.world_info.scan_depth, app_setting.world_info.max_recursion_depth);
         app.manage(SettingsState(Mutex::new(app_setting)));
         app.manage(SettingsState(Mutex::new(sys::settings::load::<ThemeSetting>(&settings_handle))));
-        let features = sys::settings::load::<FeatureSetting>(&settings_handle);
+        let mut features = sys::settings::load::<FeatureSetting>(&settings_handle);
+        let mut plugin_setting = sys::settings::load::<models::settings::PluginSetting>(&settings_handle);
+        // 옛 summary·memory_graph 플러그인 키를 통합 memory 플러그인 + mode로 정리
+        let (feat_changed, plugin_changed) = sys::plugins::normalize(&mut features, &mut plugin_setting);
+        if feat_changed {
+            let _ = sys::settings::save(&settings_handle, &features);
+        }
+        if plugin_changed {
+            let _ = sys::settings::save(&settings_handle, &plugin_setting);
+        }
         service::chat::regex_processor::set_enabled(sys::plugins::enabled_in(&features, sys::plugins::id::REGEX));
         app.manage(SettingsState(Mutex::new(features)));
         // 사용자가 보존 기간을 골랐을 때만: 지난 작업·사용량 상세를 일별 합계로 정리 (1-A-4, 요금 없음)
@@ -167,8 +181,9 @@ pub fn run() {
                 }
             });
         }
-        let plugin_setting = sys::settings::load::<models::settings::PluginSetting>(&settings_handle);
         service::app_prompts::set(&plugin_setting.prompts);
+        service::app_prompts::set_summary_language(&plugin_setting.memory.summary_language);
+        service::memory::reference::set_options(&plugin_setting.memory);
         service::prompt::prompt_manager::set_phone_clock(
             plugin_setting.phone.custom_datetime_enabled,
             plugin_setting.phone.custom_date.clone(),
@@ -216,6 +231,9 @@ pub fn run() {
                 }
             }
         }
+
+        // 백엔드 준비 완료
+        app.state::<BackendReady>().0.store(true, std::sync::atomic::Ordering::Release);
         Ok(())
     });
 
@@ -316,6 +334,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::widget::*;
     with_event_types(tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
         // settings
+        is_backend_ready,
         get_app_setting,
         update_app_setting,
         set_typing_image,
@@ -356,7 +375,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         set_proactive_skip,
         get_pending_proactive,
         cancel_pending_proactive,
-        open_messenger_window,
+        open_phone_window,
         open_chat_window,
         generate_phone_schedule,
         phone_schedule_has_prev,
@@ -459,7 +478,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         // import
         import_sillytavern,
         detect_sillytavern,
+        check_sillytavern_conflicts,
         import_sillytavern_data,
+        apply_character_persona_mappings,
         export_sillytavern_data,
         export_preset_sillytavern,
         read_quick_reply_files,
@@ -502,7 +523,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         summarize_conversation_now,
         list_memory_graph_nodes,
         list_memory_graph_proposals,
-        get_memory_graph_cursor,
         create_memory_graph_node,
         edit_memory_graph_node,
         undo_memory_graph_node,
@@ -514,14 +534,15 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         reactivate_memory_graph_node,
         accept_memory_graph_proposal,
         reject_memory_graph_proposal,
-        extract_memory_graph_now,
+        get_memory_summary_status,
+        preview_memory_summary,
+        run_memory_summary,
+        reset_memory_summary,
+        save_memory_rollup,
+        undo_memory_rollup,
         list_memory_graph_revisions,
         revert_memory_graph_node,
         rebuild_memory_graph_index,
-        list_memory_graph_edges,
-        upsert_memory_graph_edge,
-        delete_memory_graph_edge,
-        update_memory_graph_position,
         ghostwrite,
         ghostwrite_cancel,
         slash_generate,
@@ -565,6 +586,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         delete_conversations,
         reassign_conversations_character,
         export_character_pack,
+        check_character_pack_conflicts,
         import_character_pack,
         export_backup,
         prepare_restore,
@@ -632,6 +654,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         get_messages,
         append_message,
         update_message,
+        set_message_persona,
         delete_message,
         // game_manager
         create_game,
@@ -643,6 +666,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         get_package_data,
         save_package,
         delete_game,
+        check_game_import_conflicts,
         import_game,
         export_game,
         add_game_asset,
@@ -662,6 +686,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         sys::html_view::register_html_view,
         service::notify::request_notify_permission,
         service::notify::test_notify,
+        service::notify::set_notify_focus,
         sys::plugins::list_core_plugins,
         commands::plugins::get_plugin_setting,
         commands::plugins::update_plugin_setting,
@@ -724,6 +749,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     with_event_types(tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
         // settings
+        is_backend_ready,
         get_app_setting,
         update_app_setting,
         set_typing_image,
@@ -764,7 +790,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         set_proactive_skip,
         get_pending_proactive,
         cancel_pending_proactive,
-        open_messenger_window,
+        open_phone_window,
         open_chat_window,
         generate_phone_schedule,
         phone_schedule_has_prev,
@@ -867,7 +893,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         // import
         import_sillytavern,
         detect_sillytavern,
+        check_sillytavern_conflicts,
         import_sillytavern_data,
+        apply_character_persona_mappings,
         export_sillytavern_data,
         export_preset_sillytavern,
         read_quick_reply_files,
@@ -910,7 +938,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         summarize_conversation_now,
         list_memory_graph_nodes,
         list_memory_graph_proposals,
-        get_memory_graph_cursor,
         create_memory_graph_node,
         edit_memory_graph_node,
         undo_memory_graph_node,
@@ -922,14 +949,15 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         reactivate_memory_graph_node,
         accept_memory_graph_proposal,
         reject_memory_graph_proposal,
-        extract_memory_graph_now,
+        get_memory_summary_status,
+        preview_memory_summary,
+        run_memory_summary,
+        reset_memory_summary,
+        save_memory_rollup,
+        undo_memory_rollup,
         list_memory_graph_revisions,
         revert_memory_graph_node,
         rebuild_memory_graph_index,
-        list_memory_graph_edges,
-        upsert_memory_graph_edge,
-        delete_memory_graph_edge,
-        update_memory_graph_position,
         ghostwrite,
         ghostwrite_cancel,
         slash_generate,
@@ -973,6 +1001,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         delete_conversations,
         reassign_conversations_character,
         export_character_pack,
+        check_character_pack_conflicts,
         import_character_pack,
         export_backup,
         prepare_restore,
@@ -1040,6 +1069,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         get_messages,
         append_message,
         update_message,
+        set_message_persona,
         delete_message,
         // game_manager
         create_game,
@@ -1051,6 +1081,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         get_package_data,
         save_package,
         delete_game,
+        check_game_import_conflicts,
         import_game,
         export_game,
         add_game_asset,
@@ -1070,6 +1101,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         sys::html_view::register_html_view,
         service::notify::request_notify_permission,
         service::notify::test_notify,
+        service::notify::set_notify_focus,
         sys::plugins::list_core_plugins,
         commands::plugins::get_plugin_setting,
         commands::plugins::update_plugin_setting,

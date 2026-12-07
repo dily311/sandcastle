@@ -291,7 +291,7 @@ pub async fn npc_say(
     // on_event: 기다리는 동안 보여줄 미리보기(태그를 걸러낸 글). 최종 대사·연출은 반환값
     let notify_app = app.clone();
     let out = crate::game::npc::say(app, &state, &settings, character_id, input, Some(on_event)).await?;
-    crate::service::notify::notify_kind(&notify_app, crate::service::notify::NotifyKind::Reply, "게임 대화", "캐릭터 응답이 도착함");
+    crate::service::notify::game_reply_done(&notify_app, "게임 대화", "캐릭터 응답이 도착함");
     Ok(out)
 }
 
@@ -310,7 +310,7 @@ pub async fn scene_say(
     crate::sys::plugins::require(&app, crate::sys::plugins::id::GAME)?;
     let notify_app = app.clone();
     let out = crate::game::npc::scene_say(app, &state, &settings, input, Some(on_event)).await?;
-    crate::service::notify::notify_kind(&notify_app, crate::service::notify::NotifyKind::Reply, "장면 진행", "장면 응답이 도착함");
+    crate::service::notify::game_reply_done(&notify_app, "장면 진행", "장면 응답이 도착함");
     Ok(out)
 }
 
@@ -435,6 +435,7 @@ pub async fn game_context_usage(
             had_earlier_hit: false,
             memory_static_changed: false,
             memory_cache_break_reason: None,
+            recent: vec![],
         }
     });
     Ok(crate::commands::chat::ContextUsage {
@@ -454,6 +455,7 @@ pub async fn game_context_usage(
         memory_recall: None,
         memory_graph_recall: None,
         summary: None,
+        memory_summary: None,
         cache,
     })
 }
@@ -476,7 +478,7 @@ pub async fn regenerate_game_reply(
 ) -> Result<crate::game::npc::NpcReply, AppError> {
     let notify_app = app.clone();
     let out = crate::game::npc::regenerate_reply(app, &state, &settings, message_id).await?;
-    crate::service::notify::notify_kind(&notify_app, crate::service::notify::NotifyKind::Reply, "게임 응답", "다시 생성된 응답이 도착함");
+    crate::service::notify::game_reply_done(&notify_app, "게임 응답", "다시 생성된 응답이 도착함");
     Ok(out)
 }
 

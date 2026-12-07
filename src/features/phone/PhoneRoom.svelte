@@ -7,7 +7,7 @@
 	import { openChatWindow } from "$app/windows/open";
 	import { switchSides, takeFirstReply } from "./switch.svelte";
 	import SwitchOffer from "./SwitchOffer.svelte";
-	import { Footprints, Scissors, Bell, BellOff, Pin, Star } from "@lucide/svelte";
+	import { Footprints, Palette, Scissors, Bell, BellOff, Pin, Settings, Star } from "@lucide/svelte";
 	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
 	import PhonePlusTray from "./PhonePlusTray.svelte";
 	import PhoneTransferDialog from "./PhoneTransferDialog.svelte";
@@ -28,7 +28,7 @@
 	import Ghostwrite from "$features/ghost/Ghostwrite.svelte";
 	import { ghost } from "$features/ghost/ghost.svelte";
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
-	import { Avatar, Button, ContextMenu, HtmlView, Textarea, type MenuItem } from "$shared/ui";
+	import { Avatar, Button, ContextMenu, Dialog, HtmlView, Textarea, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { IMAGE_FILES, pickFiles, saveTo } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
@@ -45,14 +45,15 @@
 	import SelectionMenu, { type CardInput } from "$features/character/SelectionMenu.svelte";
 	import TextCardDialog from "$features/character/TextCardDialog.svelte";
 	import SentPromptDialog from "$features/character/SentPromptDialog.svelte";
+	import ThemePanel from "$features/character/ThemePanel.svelte";
 	import type { ChatBookmark } from "$features/character/bookmarks";
 	import { findTextRange } from "$features/character/highlight";
-	import { bubbles, lookup, parsePeek, phone, type BubbleLine } from "./phone.svelte";
+	import { bubbles, lookup, parsePeek, phone, wallpaperCss, type BubbleLine } from "./phone.svelte";
 	import PhoneProfile, { type ProfileTarget } from "./PhoneProfile.svelte";
 	import { splitSpeakers } from "./speakers";
 	import TypingIndicator from "$features/character/TypingIndicator.svelte";
 	import { isSlash, runSlash, slashQueue } from "$features/slash/commands";
-	import QuickReplyBar from "$features/slash/QuickReplyBar.svelte";
+	import QuickReplyList from "$features/slash/QuickReplyList.svelte";
 	import { slashRuns } from "$features/slash/running.svelte";
 	import { registerComposer } from "$shared/html/bridge";
 	import { isStatusPin } from "$features/status/pin";
@@ -64,7 +65,8 @@
 		onback,
 		session: given,
 		windowed = false,
-	}: { conv: Conversation; onback: () => void; session?: ChatSession; windowed?: boolean } = $props();
+		onopenpanel,
+	}: { conv: Conversation; onback: () => void; session?: ChatSession; windowed?: boolean; onopenpanel?: () => void } = $props();
 
 	// 폰 화면이 만든 세션을 같이 씀 (오른쪽 패널의 목차·컨텍스트도 같은 메시지를 봄)
 	// svelte-ignore state_referenced_locally
@@ -98,11 +100,13 @@
 	const images = $derived(pickVariants(imageVariants, conv.id));
 	let draft = $state("");
 	let scroller: HTMLDivElement | undefined = $state();
-	/** 입력창 아래 트레이 상태 (상호 배타: 둘이 동시에 열릴 수 없다) */
-	type ComposerTray = "closed" | "plus" | "sticker";
+	/** 입력창 아래 트레이 상태 (상호 배타: 셋이 동시에 열릴 수 없다) */
+	type ComposerTray = "closed" | "plus" | "sticker" | "qr";
 	let tray = $state<ComposerTray>("closed");
 	const plusOpen = $derived(tray === "plus");
 	const stickerOpen = $derived(tray === "sticker");
+	const qrOpen = $derived(tray === "qr" && plugins.on("slash"));
+	const trayOpen = $derived(plusOpen || stickerOpen || qrOpen);
 	/** 전송 모드 (상호 배타: 몰래 보내기와 사칭 모드가 동시에 켜질 수 없다) */
 	type SendMode = "normal" | "silent" | "impersonating";
 	let sendMode = $state<SendMode>("normal");
@@ -126,7 +130,6 @@
 	const pickedCount = $derived(Object.values(picked).filter(Boolean).length);
 	function startCapture() {
 		tray = "closed";
-		qrOpen = false;
 		editingId = null;
 		capturing = true;
 		picked = {};
@@ -593,18 +596,39 @@
 	const lastAi = $derived([...session.messages].reverse().find((m) => m.role === "assistant" && !hiddenReply(m)));
 
 	// ---- 메뉴 ----
-	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; footer?: MenuItem[] } | null>(null);
+	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; footer?: MenuItem[]; sheet?: boolean } | null>(null);
 	// 대화방 ≡ 메뉴 아래 줄 (5-J-6): 알림 끄기·즐겨찾기(대화 meta)·맨 위 고정(대화방 창)
-	const roomMeta = $derived((library.conversation(conv.id)?.meta ?? {}) as { chatMuted?: boolean; chatFavorite?: boolean });
+	const roomMeta = $derived(
+		(library.conversation(conv.id)?.meta ?? {}) as {
+			chatMuted?: boolean;
+			chatFavorite?: boolean;
+			phoneWallpaper?: string | null;
+			phoneWallpaperOpacity?: number | null;
+			phoneWallpaperScrimColor?: string | null;
+		},
+	);
+	const roomWallpaper = $derived(roomMeta.phoneWallpaper ?? null);
+	const roomWallBg = $derived(roomWallpaper ? wallpaperCss(roomWallpaper) : null);
+	const roomWallAlpha = $derived(Math.min(1, Math.max(0, typeof roomMeta.phoneWallpaperOpacity === "number" ? roomMeta.phoneWallpaperOpacity : 0.25)));
+	const roomWallScrimColor = $derived(roomMeta.phoneWallpaperScrimColor || null);
+	let themeOpen = $state(false);
+	function openRoomTheme() {
+		if (windowed) {
+			themeOpen = true;
+		} else {
+			panel.tab = "theme";
+			if (!panel.open) panel.toggle();
+		}
+	}
 	function roomFooter(): MenuItem[] {
 		return [
 			{ id: "mute", label: roomMeta.chatMuted ? $_("phoneUi.unmuteChat") : $_("phoneUi.muteChat"), icon: roomMeta.chatMuted ? BellOff : Bell, checked: !!roomMeta.chatMuted, onselect: () => void library.patchMeta(conv.id, { chatMuted: roomMeta.chatMuted ? null : true }) },
 			{ id: "fav", label: roomMeta.chatFavorite ? $_("phoneUi.unfavoriteChat") : $_("phoneUi.favoriteChat"), icon: Star, checked: !!roomMeta.chatFavorite, onselect: () => void library.patchMeta(conv.id, { chatFavorite: roomMeta.chatFavorite ? null : true }) },
+			...(onopenpanel ? [{ id: "panel", label: panel.open ? $_("settings.chrome.closeRightPanel") : $_("settings.chrome.openRightPanel"), icon: Settings, checked: panel.open, onselect: onopenpanel }] : []),
 			{ id: "pin", label: pinned ? $_("phoneUi.unpinWindow") : $_("phoneUi.pinWindow"), icon: Pin, checked: pinned, visible: windowed, onselect: () => void togglePin() },
 		];
 	}
-	// + 메뉴로 옮긴 빠른 답장·대필 (5-J-6): 빠른 답장 줄은 + 메뉴에서 켤 때만 보임
-	let qrOpen = $state(false);
+	// + 메뉴로 옮긴 대필 (5-J-6)
 	let ghostRef = $state<{ press: () => void } | null>(null);
 	/** 번역이 있는 메시지 중 원문을 보기로 한 것 */
 	let originals = $state<Record<string, boolean>>({});
@@ -639,6 +663,7 @@
 		const isFolded = !!folded[m.id];
 		menu = {
 			at: { x: e.clientX, y: e.clientY },
+			sheet: true,
 			items: [
 				{
 					label: $_("phoneUi.copyMenu"),
@@ -680,6 +705,13 @@
 			],
 		};
 	}
+	function tapBubble(e: MouseEvent, r: Row) {
+		if (capturing || !layout.mobile) return;
+		const target = e.target as Element;
+		if (target.closest("button, a, input, textarea, [contenteditable]")) return;
+		if (!novelView && !target.closest(".b, .photo, .sc-phone-sticker, .sticker-missing, .sc-phone-transfer, .html-card")) return;
+		bubbleMenu(e, r);
+	}
 	function roomMenu(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		menu = {
@@ -689,6 +721,7 @@
 				{ label: $_("phoneUi.peekMenu"), icon: Eye, disabled: session.busy, onselect: peek },
 				{ label: $_("phoneUi.regenLastMenu"), icon: RefreshCw, disabled: session.busy || !lastAi || session.last?.id !== lastAi.id, onselect: again },
 				{ label: novelView ? $_("phoneUi.toMessengerView") : $_("phoneUi.toNovelView"), icon: novelView ? MessageCircle : BookOpen, separator: true, onselect: () => (novelView = !novelView) },
+				{ label: $_("phoneUi.roomThemeMenu"), icon: Palette, onselect: openRoomTheme },
 				{ label: $_("phoneUi.captureMenu"), icon: Scissors, disabled: novelView, onselect: startCapture },
 				// 대화로 이어 가기 (5-M-6-2): 이어진 일반 대화로, 그사이 일을 요약해 건넴
 				{ label: $_("phoneSwitch.toChat"), icon: Footprints, separator: true, onselect: () => void switchSides(conv) },
@@ -710,16 +743,19 @@
 {#if profileTarget}
 	<PhoneProfile target={profileTarget} convId={conv.id} onback={() => (profileTarget = null)} />
 {:else}
-<div class="room sc-phone-room">
+<div
+	class="room sc-phone-room"
+	class:has-wall={!!roomWallBg}
+	style:--room-wall-bg={roomWallBg ?? undefined}
+	style:--room-wall-alpha={roomWallBg ? String(roomWallAlpha) : undefined}
+	style:--room-wall-scrim={roomWallBg && roomWallScrimColor ? roomWallScrimColor : undefined}
+>
 	<div class="room-bar sc-phone-room-bar">
 		<div class="room-title-wrap">
 			{#if !windowed}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
 			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong><ScheduleDot characterId={ch?.id} /></span>
 		</div>
 		<span class="bar-btns">
-			{#if !windowed && layout.desktop}
-				<button class="plain" aria-label={$_("phoneUi.openChatWindow")} title={$_("phoneUi.openChatWindow")} onclick={() => void openChatWindow(conv.id, ch?.name ?? conv.title)}><ExternalLink /></button>
-			{/if}
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
 		</span>
 	</div>
@@ -739,11 +775,12 @@
 				{@const who = mine ? { name: me?.name ?? $_("phoneUi.meFallback"), avatar: me?.avatar ?? null, avatarFit: me?.avatarFit ?? null, color: me?.color } : speakerLook(m.name ?? undefined)}
 				{@const attachments = Array.isArray((m.meta as { attachments?: unknown } | null)?.attachments) ? (m.meta as { attachments: string[] }).attachments : []}
 				{@const genPhotos = plugins.on("imagegen") ? generatedImagesOf(m) : []}
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 				<div
 					id="msg-{m.id}"
 					class="novel-block"
 					class:novel-user={mine}
+					onclick={(e) => tapBubble(e, { key: m.id, kind: "msg", mine, msg: m })}
 					oncontextmenu={(e) => bubbleMenu(e, { key: m.id, kind: "msg", mine, msg: m })}
 				>
 					<div class="who">
@@ -813,7 +850,8 @@
 			{#if r.kind === "date"}
 				<div class="date">{r.date}</div>
 			{:else if r.mine}
-				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="me sc-bubble-group sc-bubble-me" class:cont={r.cont} class:picked={!!(r.msg && picked[r.msg.id])} role="group" oncontextmenu={(e) => bubbleMenu(e, r)}>
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="me sc-bubble-group sc-bubble-me" class:cont={r.cont} class:picked={!!(r.msg && picked[r.msg.id])} role="group" onclick={(e) => tapBubble(e, r)} oncontextmenu={(e) => bubbleMenu(e, r)}>
 					{#if r.msg && editingId === r.msg.id}
 						<div class="inline-edit bubble-edit">
 							<Textarea
@@ -861,7 +899,8 @@
 					{/if}
 				</div>
 			{:else}
-				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="them sc-bubble-group sc-bubble-them" class:cont={r.cont} class:picked={!!(r.msg && picked[r.msg.id])} role="group" oncontextmenu={(e) => bubbleMenu(e, r)}>
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="them sc-bubble-group sc-bubble-them" class:cont={r.cont} class:picked={!!(r.msg && picked[r.msg.id])} role="group" onclick={(e) => tapBubble(e, r)} oncontextmenu={(e) => bubbleMenu(e, r)}>
 					{#if !r.cont}{@const who = speakerLook(r.speaker)}<button type="button" class="av-btn" title={$_("phoneUi.viewProfileTitle", { values: { name: who.name } })} onclick={() => openProfilePage(r.speaker)}><Avatar name={who.name} src={fileSrc(who.avatar)} fit={who.avatarFit} color={who.color} size={36} /></button>{:else}<span class="pad"></span>{/if}
 					<div class="stack">
 						{#if !r.cont}<span class="name sc-bubble-name">{speakerLook(r.speaker).name}</span>{/if}
@@ -949,11 +988,6 @@
 		{/if}
 	</div>
 
-	{#if plugins.on("slash") && qrOpen}
-		<div class="qr sc-phone-quick-reply">
-			<QuickReplyBar {session} conv={library.conversation(conv.id) ?? conv} getDraft={() => draft} setDraft={(v) => (draft = v)} />
-		</div>
-	{/if}
 	{#if pendingImages.length}
 		<div class="attach-strip">
 			{#each pendingImages as p, i (p + i)}
@@ -983,7 +1017,7 @@
 			void send();
 		}}
 	>
-		<button type="button" class="plus-btn" class:on={plusOpen} aria-label={$_("phoneUi.plusMenuAria")} aria-expanded={plusOpen} onclick={() => (tray = plusOpen ? "closed" : "plus")}><Plus /></button>
+		<button type="button" class="plus-btn" class:on={trayOpen} aria-label={$_("phoneUi.plusMenuAria")} aria-expanded={trayOpen} onclick={() => (tray = trayOpen ? "closed" : "plus")}><Plus /></button>
 		{#if plugins.on("ghostwrite")}
 			<Ghostwrite bind:this={ghostRef} headless convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
 		{/if}
@@ -1006,29 +1040,35 @@
 			oncopy={captureCopy}
 		/>
 	{/if}
-	{#if stickerOpen}
-		<StickerPicker onpick={(k) => void sendSticker(k)} />
-	{/if}
-	{#if plusOpen}
-		<PhonePlusTray
-			convId={session.convId}
-			busy={session.busy}
-			{impersonating}
-			{silent}
-			{qrOpen}
-			{draft}
-			onpickimages={pickImages}
-			ontoggleimpersonate={() => (sendMode = impersonating ? "normal" : "impersonating")}
-			onnudge={() => void nudge()}
-			onopensticker={() => (tray = "sticker")}
-			onopentransfer={() => (transferOpen = true)}
-			ontogglesilent={() => (sendMode = silent ? "normal" : "silent")}
-			ontoggleqr={() => (qrOpen = !qrOpen)}
-			onghostpress={() => ghostRef?.press()}
-			onghostundo={() => ghost.undo(session.convId, (v) => (draft = v))}
-			onpeek={() => void peek()}
-			onclose={() => (tray = "closed")}
-		/>
+	{#if trayOpen}
+		<div class="tray-pane">
+			{#if stickerOpen}
+				<StickerPicker onpick={(k) => void sendSticker(k)} />
+			{:else if qrOpen}
+				<div class="tray-qr sc-phone-quick-reply">
+					<QuickReplyList {session} conv={library.conversation(conv.id) ?? conv} getDraft={() => draft} setDraft={(v) => (draft = v)} enabledOnly onran={() => (tray = "closed")} />
+				</div>
+			{:else if plusOpen}
+				<PhonePlusTray
+					convId={session.convId}
+					busy={session.busy}
+					{impersonating}
+					{silent}
+					{draft}
+					onpickimages={pickImages}
+					ontoggleimpersonate={() => (sendMode = impersonating ? "normal" : "impersonating")}
+					onnudge={() => void nudge()}
+					onopensticker={() => (tray = "sticker")}
+					onopentransfer={() => (transferOpen = true)}
+					ontogglesilent={() => (sendMode = silent ? "normal" : "silent")}
+					onopenqr={() => (tray = "qr")}
+					onghostpress={() => ghostRef?.press()}
+					onghostundo={() => ghost.undo(session.convId, (v) => (draft = v))}
+					onpeek={() => void peek()}
+					onclose={() => (tray = "closed")}
+				/>
+			{/if}
+		</div>
 	{/if}
 </div>
 {/if}
@@ -1036,7 +1076,7 @@
 <PhoneTransferDialog bind:open={transferOpen} onsend={(amount, memo) => void sendTransfer(amount, memo)} />
 
 {#if menu}
-	<ContextMenu at={menu.at} items={menu.items} footer={menu.footer} label={$_("finalPolish.phoneMsgMenuAria")} onclose={() => (menu = null)} />
+	<ContextMenu at={menu.at} items={menu.items} footer={menu.footer} sheet={menu.sheet} label={$_("finalPolish.phoneMsgMenuAria")} onclose={() => (menu = null)} />
 {/if}
 
 <SelectionMenu {scroller} conv={library.conversation(conv.id) ?? conv} {session} characterName={ch?.name} disabled={!!editingId} oncard={(c) => (card = c)} />
@@ -1048,14 +1088,55 @@
 	onclose={() => (promptView = null)}
 />
 
+{#if windowed}
+	<Dialog bind:open={themeOpen} title={$_("phoneUi.roomThemeMenu")} size="md">
+		<ThemePanel {conv} inDialog />
+	</Dialog>
+{/if}
+
 <style>
 	.room {
+		position: relative;
 		flex: 1;
 		display: flex;
 		flex-direction: column;
 		min-height: 0;
 		background: color-mix(in oklab, var(--accent) 8%, var(--bg));
 		color: var(--text);
+	}
+	.room.has-wall {
+		isolation: isolate;
+		background: var(--room-wall-bg);
+	}
+	.room.has-wall::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		pointer-events: none;
+		background: var(--phone-room-scrim-color-preview, var(--room-wall-scrim, var(--bg-solid, var(--bg))));
+		opacity: var(--phone-room-scrim-alpha-preview, var(--room-wall-alpha, 0.25));
+	}
+	.room.has-wall .room-bar {
+		background: color-mix(in oklab, var(--surface-solid, var(--surface)) 76%, transparent);
+		backdrop-filter: blur(10px);
+	}
+	.room.has-wall .date {
+		background: color-mix(in oklab, var(--surface-solid, var(--surface)) 78%, transparent);
+		color: var(--text);
+	}
+	.room.has-wall .name,
+	.room.has-wall .t,
+	.room.has-wall .hint {
+		color: var(--text);
+		text-shadow: 0 1px 2px color-mix(in oklab, var(--bg-solid, var(--bg)) 65%, transparent);
+	}
+	.room.has-wall .input {
+		background: color-mix(in oklab, var(--surface-solid, var(--surface)) 86%, transparent);
+		backdrop-filter: blur(10px);
+	}
+	.room.has-wall .msgs.novel {
+		background: transparent;
 	}
 	.room-bar {
 		display: flex;
@@ -1129,7 +1210,6 @@
 		margin-top: -6px;
 	}
 	.them :global(.avatar) {
-		border-radius: 38% !important;
 		flex-shrink: 0;
 		overflow: hidden;
 	}
@@ -1208,10 +1288,20 @@
 		font-size: 12px;
 		cursor: pointer;
 	}
-	.qr {
-		padding: 6px 12px 0;
-		background: var(--surface);
+	.tray-pane {
+		flex: none;
+		height: var(--phone-tray-height, 268px);
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+		background: var(--surface-2);
 		border-top: 1px solid var(--border);
+	}
+	.tray-qr {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		padding: 12px 14px 20px;
 	}
 	.input {
 		display: flex;

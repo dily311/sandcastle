@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::{
     error::{AppError, ErrorCode, Result},
-    models::settings::FeatureSetting,
+    models::settings::{FeatureSetting, MemoryMode, PluginSetting},
     sys::settings::SettingsState,
 };
 
@@ -35,11 +35,11 @@ pub mod id {
     pub const COMMUNITY: &str = "community";
     /// 응답 저장 직전 메시지 검사·고침 (3-B, ADR-014)
     pub const LINT: &str = "lint";
-    /// 대화 메모리 임베딩 검색 (3-C, ADR-015)
+    /// 메모리 플러그인 (간단=대화 요약 / 고급=기억 그래프·조각 요약·뜻 검색). 방식은 `PluginSetting.memory.mode`
     pub const MEMORY: &str = "memory";
-    /// 메모리 확장: 대화 요약 (3-D, ADR-016) — 임베딩 메모리와 무관
+    /// 메모리 하위 방식 "간단" 판별용 가상 id (CATALOG에는 없고 `MEMORY` + `MemoryMode::Simple`로 판별)
     pub const SUMMARY: &str = "summary";
-    /// 구조화 기억 그래프 (5-P, ADR-042) — memory·summary와 무종속
+    /// 메모리 하위 방식 "고급" 판별용 가상 id (CATALOG에는 없고 `MEMORY` + `MemoryMode::Advanced`로 판별)
     pub const MEMORY_GRAPH: &str = "memory_graph";
     /// 대필 (5-D, ADR-018): 초안을 AI가 내 말투의 대사로 써 입력칸에 채움
     pub const GHOSTWRITE: &str = "ghostwrite";
@@ -154,22 +154,8 @@ const CATALOG: &[Def] = &[
     },
     Def {
         id: id::MEMORY,
-        name: "메모리 검색",
-        description: "지난 대화를 뜻으로 찾기. 색인하면 대화 글이 임베딩 공급자에게 전송되고 요금이 듦 (버튼을 눌렀을 때만)",
-        default_enabled: false,
-        desktop_only: false,
-    },
-    Def {
-        id: id::SUMMARY,
-        name: "메모리 확장 · 대화 요약",
-        description: "프롬프트 창 밖으로 밀려난 오래된 대화를 줄거리로 요약해 AI에게 전달. 켜면 쌓인 만큼 자동으로 요약하고 요금이 듦",
-        default_enabled: false,
-        desktop_only: false,
-    },
-    Def {
-        id: id::MEMORY_GRAPH,
-        name: "기억 그래프",
-        description: "사실·관계·약속·선호를 구조화 노드로 관리하고 모드 간 승격·공유 (memory·summary와 독립 동작, 기본 꺼짐)",
+        name: "메모리",
+        description: "오래된 대화를 요약(간단)하거나 기억 그래프·뜻 검색으로 관리(고급). 설정에서 간단/고급 전환 가능",
         default_enabled: false,
         desktop_only: false,
     },
@@ -212,6 +198,31 @@ const CATALOG: &[Def] = &[
     },
 ];
 
+/// 저장값 정리 (앱 시작 시): 옛 `summary`/`memory_graph` 키를 통합 `memory` 플러그인과 `PluginSetting.memory.mode`로 옮긴다.
+/// 반환: `(feature_setting 변경 여부, plugin_setting 변경 여부)`
+pub fn normalize(features: &mut FeatureSetting, plugin: &mut PluginSetting) -> (bool, bool) {
+    let old_summary = features.feature.remove(id::SUMMARY);
+    let old_graph = features.feature.remove(id::MEMORY_GRAPH);
+    if old_summary.is_none() && old_graph.is_none() {
+        return (false, false);
+    }
+    let mut plugin_changed = false;
+    if old_graph == Some(true) {
+        features.feature.insert(id::MEMORY.to_string(), true);
+        if plugin.memory.mode != MemoryMode::Advanced {
+            plugin.memory.mode = MemoryMode::Advanced;
+            plugin_changed = true;
+        }
+    } else if old_summary == Some(true) {
+        features.feature.insert(id::MEMORY.to_string(), true);
+        if plugin.memory.mode != MemoryMode::Simple {
+            plugin.memory.mode = MemoryMode::Simple;
+            plugin_changed = true;
+        }
+    }
+    (true, plugin_changed)
+}
+
 fn default_of(plugin_id: &str) -> bool {
     CATALOG.iter().find(|d| d.id == plugin_id).is_none_or(|d| d.default_enabled)
 }
@@ -231,11 +242,25 @@ fn is_desktop_only(plugin_id: &str) -> bool {
     CATALOG.iter().any(|d| d.desktop_only && d.id == root)
 }
 
+/// 현재 메모리 동작 방식 (`PluginSetting.memory.mode`, 기본 `Simple`)
+pub fn memory_mode(app: &AppHandle) -> MemoryMode {
+    app.try_state::<SettingsState<PluginSetting>>()
+        .and_then(|s| s.0.lock().ok().map(|p| p.memory.mode))
+        .unwrap_or_default()
+}
+
 /// 앱 상태에서 켜져 있는가. 설정을 읽을 수 없으면 기본값.
+/// - `id::SUMMARY`: 메모리 플러그인이 켜져 있고 방식이 `Simple`일 때만 true
+/// - `id::MEMORY_GRAPH`: 메모리 플러그인이 켜져 있고 방식이 `Advanced`일 때만 true
 pub fn is_enabled(app: &AppHandle, plugin_id: &str) -> bool {
-    app.try_state::<SettingsState<FeatureSetting>>()
-        .and_then(|s| s.0.lock().ok().map(|f| enabled_in(&f, plugin_id)))
-        .unwrap_or_else(|| default_of(plugin_id))
+    match plugin_id {
+        id::SUMMARY => is_enabled(app, id::MEMORY) && memory_mode(app) == MemoryMode::Simple,
+        id::MEMORY_GRAPH => is_enabled(app, id::MEMORY) && memory_mode(app) == MemoryMode::Advanced,
+        _ => app
+            .try_state::<SettingsState<FeatureSetting>>()
+            .and_then(|s| s.0.lock().ok().map(|f| enabled_in(&f, plugin_id)))
+            .unwrap_or_else(|| default_of(plugin_id)),
+    }
 }
 
 /// 이미지 자동 생성이 활성화되어 있는가: 코어 플러그인 `imagegen`이 켜져 있고
@@ -244,7 +269,7 @@ pub fn is_auto_image_enabled(app: &AppHandle) -> bool {
     if !is_enabled(app, id::IMAGE_GEN) {
         return false;
     }
-    app.try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+    app.try_state::<SettingsState<PluginSetting>>()
         .and_then(|s| s.0.lock().ok().map(|p| p.image_gen.auto_generate))
         .unwrap_or(false)
 }
@@ -253,6 +278,23 @@ pub fn is_auto_image_enabled(app: &AppHandle) -> bool {
 pub fn require(app: &AppHandle, plugin_id: &str) -> Result<()> {
     if is_enabled(app, plugin_id) {
         return Ok(());
+    }
+    // summary / memory_graph는 메모리 플러그인의 하위 방식: 메모리 자체가 꺼졌으면 '메모리' 안내
+    if matches!(plugin_id, id::SUMMARY | id::MEMORY_GRAPH) {
+        if !is_enabled(app, id::MEMORY) {
+            let name = CATALOG.iter().find(|d| d.id == id::MEMORY).map_or(id::MEMORY, |d| d.name);
+            return Err(AppError::Validation {
+                code: ErrorCode::InvalidInput,
+                message: format!("'{name}' 기능이 꺼져 있습니다 (설정 > 코어 플러그인)"),
+                details: Some(serde_json::json!({ "plugin": id::MEMORY })),
+            });
+        }
+        let mode_name = if plugin_id == id::SUMMARY { "기억 (간단)" } else { "기억 (고급)" };
+        return Err(AppError::Validation {
+            code: ErrorCode::InvalidInput,
+            message: format!("'{mode_name}' 방식이 선택되어 있지 않습니다 (설정 > 메모리)"),
+            details: None,
+        });
     }
     let name = CATALOG.iter().find(|d| d.id == plugin_id).map_or(plugin_id, |d| d.name);
     Err(AppError::Validation {
@@ -302,6 +344,39 @@ mod tests {
         assert!(enabled_in(&s, id::TRANSLATE));
         // 목록에 없는 키(위젯 하위 기능 등)는 켜진 것으로 본다
         assert!(enabled_in(&s, "widget.music"));
+    }
+
+    #[test]
+    fn normalize_migrates_legacy_summary_and_memory_graph() {
+        let mut s = FeatureSetting { feature: HashMap::new() };
+        let mut p = PluginSetting::default();
+        assert_eq!(normalize(&mut s, &mut p), (false, false));
+
+        // 둘 다 켜져 있으면 고급으로 통합
+        s.feature.insert(id::SUMMARY.into(), true);
+        s.feature.insert(id::MEMORY_GRAPH.into(), true);
+        assert_eq!(normalize(&mut s, &mut p), (true, true));
+        assert!(!s.feature.contains_key(id::SUMMARY));
+        assert!(!s.feature.contains_key(id::MEMORY_GRAPH));
+        assert_eq!(s.feature.get(id::MEMORY), Some(&true));
+        assert_eq!(p.memory.mode, MemoryMode::Advanced);
+
+        // 간단만 켜져 있던 경우 -> memory=true, mode=Simple
+        let mut s2 = FeatureSetting { feature: HashMap::new() };
+        let mut p2 = PluginSetting::default();
+        p2.memory.mode = MemoryMode::Advanced;
+        s2.feature.insert(id::SUMMARY.into(), true);
+        assert_eq!(normalize(&mut s2, &mut p2), (true, true));
+        assert_eq!(s2.feature.get(id::MEMORY), Some(&true));
+        assert_eq!(p2.memory.mode, MemoryMode::Simple);
+
+        // 둘 다 꺼져 있던 경우 -> 옛 키만 제거, memory는 켜지 않음
+        let mut s3 = FeatureSetting { feature: HashMap::new() };
+        let mut p3 = PluginSetting::default();
+        s3.feature.insert(id::SUMMARY.into(), false);
+        s3.feature.insert(id::MEMORY_GRAPH.into(), false);
+        assert_eq!(normalize(&mut s3, &mut p3), (true, false));
+        assert!(!enabled_in(&s3, id::MEMORY));
     }
 
     #[test]

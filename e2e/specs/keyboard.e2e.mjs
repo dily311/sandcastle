@@ -86,6 +86,8 @@ describe("키보드만으로 (Q6)", () => {
 				}),
 			{ timeout: 30_000, interval: 500, timeoutMsg: "앱 화면이 뜨지 않음" },
 		);
+		// 백엔드 설정의 언어도 맞춘다: localStorage만 바꾸면 뒤의 설정 변경 이벤트(app_setting::changed)가 옛 언어(러너의 en)를 실어 와 화면을 영어로 되돌린다
+		await must("update_app_setting", { patch: { language: "ko" } });
 		// 준비: 캐릭터·가짜 공급자 연결·폰 기능 (화면 조작이 아니라 시험 데이터)
 		const imported = await must("import_sillytavern", { path: card, name: null, characterId: null, presetId: null });
 		characterId = imported.character?.id;

@@ -59,12 +59,12 @@ pub(super) async fn enrich_context(
         super::super::vars::apply_triggers(context, var_defs, base_vars);
     }
 
-    // 대화 요약 (3-D, ADR-016): 켜져 있으면 시스템 규칙 끝에 (history에 넣으면 토큰 한도에서 가장 먼저 잘림)
+    // 대화 요약 (3-D, ADR-016): 켜져 있으면 대화 기록 바로 앞에 (history에 넣으면 토큰 한도에서 가장 먼저 잘리고, 맨 앞 규칙에 넣으면 캐시가 깨짐)
     let summary_on = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::SUMMARY));
     let summary_use = if summary_on {
         match crate::service::summary::block_for(db, &conv.id).await {
             Some((block, used)) => {
-                context.system_rules.push(block);
+                context.memory_blocks.push(("summary".into(), block));
                 Some(used)
             }
             None => None,
@@ -78,7 +78,8 @@ pub(super) async fn enrich_context(
         match crate::service::memory_graph::static_block::get_or_build_static_snapshot_with_preset(db, &conv.id, preset_prompts).await {
             Ok(snap) => {
                 if let Some(block) = snap.block {
-                    context.system_rules.push(block);
+                    // 정적 기억은 줄거리보다 덜 바뀌므로 먼저 (줄거리 블록은 push_memory_summary가 뒤에 붙임)
+                    context.memory_blocks.insert(0, ("memory_graph".into(), block));
                 }
                 (snap.hash, snap.included_ids)
             }
@@ -90,6 +91,18 @@ pub(super) async fn enrich_context(
     } else {
         (None, std::collections::HashSet::new())
     };
+
+    // 대화별 프로필 (5-P-12): 메모리가 켜지고 프로필 고쳐 쓰기를 켰을 때, 이 대화에 남은 프로필을 넣는다
+    if let Some(a) = app.filter(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY)) {
+        let (on, replace) = a
+            .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+            .and_then(|s| s.0.lock().ok().map(|p| (p.memory.profile_update, p.memory.profile_replace)))
+            .unwrap_or((false, false));
+        if on {
+            let saved = crate::service::memory::profile::from_meta(conv.meta.as_ref());
+            crate::service::memory::profile::apply_to_context(context, &saved, replace, preset_prompts);
+        }
+    }
 
     // 폰 ↔ 대화 연결 (5-H-2, ADR-034): 옵션이 켜진 짝이 있을 때만 상대 대화를 읽는다. 새 AI 호출은 없다
     if let Some(a) = app.filter(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::PHONE)) {
@@ -443,6 +456,7 @@ async fn compute_context(
                 memory_recall: None,
                 memory_graph_recall: None,
                 summary: None,
+                memory_summary: None,
                 cache: None,
             },
             None,
@@ -503,6 +517,7 @@ async fn compute_context(
                         role: m.role,
                         content: m.content,
                         source: None,
+                        message_id: Some(m.id),
                     })
                     .collect(),
                 extra_data: json!({ "variables": variables }),
@@ -523,6 +538,7 @@ async fn compute_context(
         None => vec![],
     };
     let base_vars = super::super::vars::current_vars(conv.meta.as_ref());
+    let mut memory_summary = apply_memory_summary(app, db, &conv, &preset_prompts, &mut context).await;
     let EnrichedContext {
         summary_use,
         memory_static_hash,
@@ -542,6 +558,7 @@ async fn compute_context(
     )
     .await
     .map_err(|e| e.downcast::<AppError>().unwrap_or_else(|e| AppError::internal(e.to_string())))?;
+    push_memory_summary(&mut memory_summary, &mut context);
 
     let regex = RegexProcessor::load(
         db,
@@ -598,7 +615,7 @@ async fn compute_context(
     let community_on = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::COMMUNITY));
     let memory_graph_on = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY_GRAPH));
     let recall_on = app.is_some_and(|a| {
-        crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY)
+        crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY_GRAPH)
             && a.try_state::<SettingsState<crate::models::settings::PluginSetting>>()
                 .and_then(|s| s.0.lock().ok().map(|g| g.memory.auto_recall))
                 .unwrap_or(false)
@@ -613,7 +630,32 @@ async fn compute_context(
     let mut prefix_changed = false;
     let mut memory_static_changed = false;
     let mut memory_cache_break_reason = None;
-    let recent = crate::db::conversation::get_messages(db, conversation_id, 10, None).await.unwrap_or_default();
+    let recent = crate::db::conversation::get_messages(db, conversation_id, 30, None).await.unwrap_or_default();
+    // 최근 응답들의 캐시 기록 (오래된 것부터)
+    let mut cache_recent: Vec<crate::commands::chat::CacheTurn> = recent
+        .iter()
+        .rev()
+        .filter(|m| m.role == "assistant" && !is_hidden(m.meta.as_ref()))
+        .take(10)
+        .filter_map(|m| {
+            let info = m.meta.as_ref()?.get("info")?;
+            let num = |k: &str| info.get(k).and_then(Value::as_u64);
+            Some(crate::commands::chat::CacheTurn {
+                message_id: m.id.clone(),
+                at: info.get("genFinished").and_then(Value::as_i64),
+                model: info
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                input_tokens: num("inputTokens"),
+                cached_tokens: num("cachedTokens"),
+                cache_write_tokens: num("cacheWriteTokens"),
+            })
+        })
+        .collect();
+    cache_recent.reverse();
     let mut replies = recent.iter().rev().filter(|m| m.role == "assistant" && !is_hidden(m.meta.as_ref()));
     let last_reply = replies.next();
     // 그보다 앞선 응답 중 캐시를 쓴 것이 있었나 (캐싱이 "끊겼다"와 "아직 시작 전"을 가름)
@@ -680,6 +722,7 @@ async fn compute_context(
         memory_recall,
         memory_graph_recall,
         summary: summary_use,
+        memory_summary,
         cache: Some(crate::commands::chat::ContextCacheDiag {
             stable_prefix_tokens,
             history_truncated,
@@ -694,9 +737,37 @@ async fn compute_context(
             had_earlier_hit,
             memory_static_changed,
             memory_cache_break_reason,
+            recent: cache_recent,
         }),
     };
     Ok((usage, built))
+}
+
+/// 고급 기억 (plans/memory-merge-plan.md P4): 유효 요약 조각이 덮은 원문을 history에서 빼고 줄거리 블록을 돌려준다.
+/// 회상 창이 줄어든 history 기준이 되도록 `recall_setup` 전에 부르고, 블록은 `push_memory_summary`로 정적 블록 뒤에 넣는다
+pub(super) async fn apply_memory_summary(
+    app: Option<&AppHandle>,
+    db: &crate::db::conn::DbPool,
+    conv: &crate::models::conversation::Conversation,
+    preset_prompts: &crate::service::app_prompts::PresetPrompts,
+    context: &mut ChatContext,
+) -> Option<crate::service::memory_graph::summarize::SummaryApplied> {
+    let a = app?;
+    if !crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY_GRAPH) {
+        return None;
+    }
+    let keep_k = a
+        .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+        .and_then(|s| s.0.lock().ok().map(|p| p.memory_graph.keep_raw_messages))
+        .unwrap_or(20) as usize;
+    crate::service::memory_graph::summarize::apply_to_context(db, &conv.id, keep_k, preset_prompts, context).await
+}
+
+/// 줄거리 블록을 기억 블록 끝(정적 기억 블록 뒤, 대화 기록 바로 앞)에 넣는다
+pub(super) fn push_memory_summary(applied: &mut Option<crate::service::memory_graph::summarize::SummaryApplied>, context: &mut ChatContext) {
+    if let Some(block) = applied.as_mut().and_then(|a| a.block.take()) {
+        context.memory_blocks.push(("summary".into(), block));
+    }
 }
 
 /// 자동 회상에 필요한 것 (3-C-5)
@@ -719,7 +790,7 @@ pub(super) async fn recall_setup(
     preset_id: &str,
 ) -> Option<RecallPlan> {
     use crate::service::memory::{self, recall::RecallMeta};
-    if !crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::MEMORY) {
+    if !crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::MEMORY_GRAPH) {
         return None;
     }
     let cfg = app
@@ -751,12 +822,12 @@ pub(super) async fn recall_setup(
         .as_ref()
         .and_then(|p| crate::service::prompt::prompt_manager::context_limit_from(&p.preset))
         .unwrap_or(DEFAULT_CONTEXT_LIMIT);
-    let hist: Vec<(String, usize)> = context
+    let hist: Vec<(Option<String>, usize)> = context
         .history
         .iter()
-        .map(|h| (h.role.clone(), crate::service::prompt::token::count_tokens(&h.content)))
+        .map(|h| (h.message_id.clone(), crate::service::prompt::token::count_tokens(&h.content)))
         .collect();
-    let window = memory::recall::window_ids(db, &conv.id, &hist, limit as usize).await.unwrap_or_default();
+    let window = memory::recall::window_ids(&hist, limit as usize);
     let last_assistant = context.history.last().filter(|h| h.role == "assistant").map(|h| h.content.clone());
     Some(RecallPlan {
         cfg,

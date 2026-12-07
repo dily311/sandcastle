@@ -47,11 +47,12 @@
 
 <style>
 	.picker {
+		flex: 1;
+		min-height: 0;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
 		padding: var(--space-2) var(--space-3) var(--space-3);
-		max-height: 260px;
 	}
 	.tabs {
 		display: flex;
@@ -92,8 +93,11 @@
 		height: 16px;
 	}
 	.grid {
+		flex: 1;
+		min-height: 0;
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+		align-content: start;
 		gap: var(--space-2);
 		overflow-y: auto;
 	}
@@ -114,7 +118,10 @@
 		object-fit: contain;
 	}
 	.empty {
+		flex: 1;
 		margin: 0;
+		display: grid;
+		place-items: center;
 		font-size: var(--text-sm);
 		color: var(--text-muted);
 	}

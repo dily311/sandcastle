@@ -3,11 +3,8 @@
 CREATE TABLE IF NOT EXISTS phone_schedules (
   character_id TEXT PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
   slots_json   TEXT NOT NULL DEFAULT '[]',
-  updated_at   INTEGER NOT NULL DEFAULT 0
+  updated_at   INTEGER NOT NULL DEFAULT 0,
+  override_json TEXT,
+  prev_slots_json TEXT
 );
 
--- 호감도·선톡은 연락처(폰 주인 × 연락처)마다
-ALTER TABLE phone_links ADD COLUMN affection INTEGER NOT NULL DEFAULT 50;
--- 이 연락처가 먼저 말을 걸 수 있는가 (기본 꺼짐, ADR-036 ①)
-ALTER TABLE phone_links ADD COLUMN proactive INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE phone_links ADD COLUMN last_proactive_at INTEGER;

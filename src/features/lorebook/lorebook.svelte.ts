@@ -7,6 +7,7 @@ import { trashedToast } from "$shared/trash";
 import { moveItem } from "$shared/dnd/sortable.svelte";
 import type { WorldInfoBook_Serialize as Book, WorldInfoEntry as Entry, WorldInfoEntryInput_Deserialize as EntryInput } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
+import { resolveSillyTavernConflict, type ImportConflictBatch } from "$shared/importConflict";
 import { JSON_FILES, saveTo } from "$shared/ipc/dialog";
 import { confirmAction } from "$shared/stores/confirm.svelte";
 import { toasts } from "$shared/stores/toast.svelte";
@@ -110,8 +111,10 @@ class Lorebook {
 		exportPicker.open(tr("chatExtra.lorebookExtra.exportTitle"), "sc.export.lorebook", BOOK_FORMATS, (f: BookFormat) => void this.export(b, f));
 	}
 	/** SillyTavern 월드인포 JSON 가져오기. 가져온 책을 돌려줌 */
-	async importPath(path: string) {
-		const r = await runWithStProgress({ kind: "import", initialPhase: "books", delayToastMs: 150 }, () => call(commands.importSillytavern(path, null, null, null), src));
+	async importPath(path: string, opts?: { batch?: ImportConflictBatch; remaining?: number }) {
+		const conflict = await resolveSillyTavernConflict(path, { batch: opts?.batch, remaining: opts?.remaining, source: "lorebook" });
+		if (!conflict) return null;
+		const r = await runWithStProgress({ kind: "import", initialPhase: "books", delayToastMs: 150 }, () => call(commands.importSillytavern(path, null, null, null, conflict), src));
 		if (!r) return null;
 		await this.load();
 		for (const w of r.warnings) toasts.info(localizeImportWarning(w));
@@ -120,6 +123,7 @@ class Lorebook {
 			await library.load();
 			return null;
 		}
+		if (this.entries[r.book.id]) await this.loadEntries(r.book.id, true);
 		toasts.success(tr("chatExtra.lorebookExtra.importedToast", { name: r.book.name, count: r.entryCount }));
 		return this.book(r.book.id) ?? null;
 	}

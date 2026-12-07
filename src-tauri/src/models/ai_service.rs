@@ -244,6 +244,9 @@ pub struct ChatContext {
     /// 이 대화의 폰 시각 "YYYY-MM-DD HH:MM" ({{phone_date}}·{{phone_time}}·{{phone_datetime}}). 없으면 앱 전체 폰 시각
     /// (연결된 짝의 이야기 시각 변수 `datetime` — 5-H-4, ADR-034 ⓑ)
     pub phone_clock: Option<String>,
+    /// 기억 블록 (간단 요약 · 정적 기억 · 줄거리): (출처 종류, 글). 앞부분 캐시가 깨지지 않게 맨 앞 규칙이 아니라
+    /// 대화 기록 바로 앞에 따로 된 시스템 메시지로 들어간다. 바뀌기 드문 것부터 넣는다
+    pub memory_blocks: Vec<(String, String)>,
 }
 
 /// `{{phone_link}}` 글과 출처 ("phone" = 폰 대화에서, "chat" = 일반 대화에서)
@@ -302,7 +305,7 @@ impl PromptSource {
     }
 }
 
-#[derive(Serialize, Clone, specta::Type)]
+#[derive(Serialize, Clone, Default, specta::Type)]
 pub struct HistoryItem {
     pub role: String,
     pub content: String,
@@ -311,6 +314,10 @@ pub struct HistoryItem {
     /// 대화 기록에 끼워 넣은 시스템 출처 (없으면 일반 대화 기록)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<PromptSource>,
+    /// DB 메시지에서 온 항목의 id (원문 제외·회상 창 계산용, 직렬화하지 않음)
+    #[serde(skip)]
+    #[specta(skip)]
+    pub message_id: Option<String>,
 }
 
 #[derive(Serialize, specta::Type)]
@@ -416,6 +423,9 @@ pub struct ChatOptions {
     /// 추론 강도 (low·medium·high 등). 모델 목록에 이 값을 받는다고 적힌 모델에서만 보냄 (AiService가 걸러냄)
     #[serde(default)]
     pub reasoning_effort: Option<String>,
+    /// 프롬프트 캐시 지점을 넣을지 (대화 응답 요청에서 늘 켬). 지금은 Claude만 쓴다. 저장·전송하지 않는다
+    #[serde(skip)]
+    pub prompt_cache: bool,
 }
 
 impl Default for ChatOptions {
@@ -427,6 +437,7 @@ impl Default for ChatOptions {
             top_k: None,
             stream: true,
             reasoning_effort: None,
+            prompt_cache: false,
         }
     }
 }

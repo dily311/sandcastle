@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
+	import { ExternalLink } from "@lucide/svelte";
 	// 폰 화면의 오른쪽 패널 (Q4-A: 중복되던 '정보' 탭 제거 — 상세 설정은 앱 설정 > 폰으로 일원화)
 	// - 대화방이면 대화 화면과 같은 공통 탭(대화 설정 · 컨텍스트·프리셋 · 분기 등)을 ChatPanel로 그대로
 	// - 대화방 밖(5-M-8): 개요 = 폰 주인·새 채팅방 기본값, 컨텍스트 = 폰 기본 프리셋의 블록
-	import { ProfilePicker, type ProfileOption } from "$shared/ui";
+	import { Button, ProfilePicker, type ProfileOption } from "$shared/ui";
 	import PresetInline from "$features/settings/PresetInline.svelte";
 	import { current } from "$features/settings/pluginSettingForm.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
@@ -24,6 +25,7 @@
 		onjump,
 		oncard,
 		draft,
+		onopenphonewindow,
 		focus = null,
 		sns = false,
 	}: {
@@ -37,8 +39,9 @@
 		onjump?: (messageId: string, mark?: ChatBookmark) => void;
 		oncard?: (mark: ChatBookmark) => void;
 		draft?: { get: () => string; set: (v: string) => void };
+		onopenphonewindow?: () => void;
 	} = $props();
-	const shared = new Set(["settings", "context", "toc", "bookmarks", "memory", "lint", "branches", "assets", "quickreply", "status"]);
+	const shared = new Set(["settings", "context", "toc", "bookmarks", "memory", "lint", "branches", "assets", "quickreply", "status", "theme"]);
 	const chapters = $derived.by(() => {
 		const out: Record<string, number> = {};
 		let n = 0;
@@ -104,6 +107,16 @@
 {:else}
 	<!-- 대화방 밖 (5-M-8): 폰 개요 — 폰 주인과 새 채팅방 기본값 -->
 	<div class="panel-body">
+		{#if panel.tab === "settings" && onopenphonewindow}
+			<section>
+				<h4>{$_("phoneUi.phoneWindowHeading")}</h4>
+				<p class="hint">{$_("phoneUi.phoneWindowHint")}</p>
+				<Button size="sm" variant="secondary" block onclick={onopenphonewindow}>
+					{#snippet icon()}<ExternalLink />{/snippet}
+					{$_("phoneUi.openPhoneWindow")}
+				</Button>
+			</section>
+		{/if}
 		<section>
 			<h4>{$_("phoneUi.panelPhoneHeading")}</h4>
 			<ProfilePicker label={me.label} options={me.options} value={me.value} hint={me.hint} onchange={me.onchange} />

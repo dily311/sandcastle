@@ -12,6 +12,7 @@ import { fileSrc } from "$shared/ipc/file";
 import { splitHtmlBlocks } from "$shared/html/blocks";
 import type { Message_Serialize as Message, PhoneContact } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
+import { onEvent } from "$shared/ipc/events";
 import { library, type Conversation } from "$features/character/library.svelte";
 
 export type { PhoneContact };
@@ -187,9 +188,26 @@ class PhoneState {
 		if (p && p.at <= (this.prefs.lastRead[convId] ?? 0)) p.unread = 0;
 	}
 
+	private watchingDone = false;
+	/** 폰 대화에 새 메시지(선톡 포함)가 도착하면 폰 화면 밖에서도 안 읽음 수를 갱신한다 */
+	private watchIncoming() {
+		if (this.watchingDone || typeof window === "undefined") return;
+		this.watchingDone = true;
+		void onEvent<{ conversationId?: string; conversation_id?: string }>("chat:dialogue:done", async (payload) => {
+			const convId = payload?.conversationId ?? payload?.conversation_id;
+			if (!convId) return;
+			await library.refresh(convId).catch(() => {});
+			const conv = library.conversation(convId);
+			if (conv?.mode === "phone") {
+				await this.loadPreviews();
+			}
+		});
+	}
+
 	/** 폰 주인: 저장한 값 → 시스템 기본 페르소나 → 첫 페르소나 */
 	async init() {
 		this.followOtherWindows();
+		this.watchIncoming();
 		if (!library.loaded) await library.load();
 		if (!lookup(this.prefs.owner)) {
 			const conv = await call(commands.getConvSettings(), { ...src, silent: true }).catch(() => null);

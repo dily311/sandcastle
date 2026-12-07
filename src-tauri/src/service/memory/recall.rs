@@ -111,35 +111,21 @@ pub fn build_query(input: &str, last_assistant: Option<&str>) -> Option<String> 
     })
 }
 
-/// 프롬프트 창에 이미 든 메시지 id. `history`는 숨기지 않은 메시지와 같은 순서이며(ContextManager), 최근 것부터 `limit_tokens`까지를 창으로 본다.
-/// 실제 창은 시스템 몫을 뺀 만큼이라 조금 더 작지만, 더 넓게 빼서(겹침 방지) 중복을 막는 쪽으로 틀린다
-pub async fn window_ids(db: &SqlitePool, conversation_id: &str, history: &[(String, usize)], limit_tokens: usize) -> Result<HashSet<String>> {
-    let rows: Vec<(String, Option<String>)> = sqlx::query_as("SELECT id, meta FROM messages WHERE conversation_id = ? ORDER BY seq DESC LIMIT 600")
-        .bind(conversation_id)
-        .fetch_all(db)
-        .await?;
-    let ids: Vec<String> = rows
-        .into_iter()
-        .filter(|(_, meta)| {
-            !meta
-                .as_deref()
-                .and_then(|r| serde_json::from_str::<Value>(r).ok())
-                .and_then(|m| m.get("hidden").and_then(Value::as_bool))
-                .unwrap_or(false)
-        })
-        .map(|(id, _)| id)
-        .collect();
+/// 프롬프트 창에 드는 메시지 id: history 끝(최근)부터 토큰을 더해 한도 안에 드는 원문 항목의 id.
+/// history 항목이 가진 메시지 id를 그대로 쓴다 (예전처럼 DB 순서와 위치로 짝짓지 않음 — 숨김·미도착·읽씹·요약 제외로 어긋나지 않게)
+pub fn window_ids(history: &[(Option<String>, usize)], limit_tokens: usize) -> HashSet<String> {
     let mut used = 0usize;
     let mut out = HashSet::new();
-    // history는 오래된 것부터 — 최근 것(끝)부터 거슬러 올라가며 id(최근 것부터)와 짝짓는다
-    for ((_, tokens), id) in history.iter().rev().zip(ids) {
+    for (id, tokens) in history.iter().rev() {
         used += tokens;
         if used > limit_tokens {
             break;
         }
-        out.insert(id);
+        if let Some(id) = id {
+            out.insert(id.clone());
+        }
     }
-    Ok(out)
+    out
 }
 
 fn clean_title(t: &str) -> String {

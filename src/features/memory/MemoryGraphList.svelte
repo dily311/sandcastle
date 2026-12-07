@@ -5,10 +5,9 @@
 	// - 이중 시간축(사실 유효 시간 validFromStory/validUntilStory vs 시스템 기록 시간 createdAt/updatedAt) 구분 표시·편집
 	// - 변경 이력(memory_node_revisions) 조회 및 과거 리비전 복원, 대체된(superseded) 노드 재활성화
 	// - ContextMeter 회상 히트 클릭 시 해당 노드로 스크롤·강조 점프
-	import { ArrowUpRight, Check, History, Lock, LockOpen, Network, Pencil, Pin, Plus, RotateCcw, Sparkles, Trash2, X } from "@lucide/svelte";
-	import MemoryCanvas from "./MemoryCanvas.svelte";
+	import { ArrowUpRight, Check, Columns3, History, Lock, LockOpen, Pencil, Pin, ListFilter, Plus, RotateCcw, Search, Trash2, X } from "@lucide/svelte";
+	import MemoryBoard from "./MemoryBoard.svelte";
 	import type {
-		ExtractCursor,
 		MemoryFrame,
 		MemoryNode,
 		MemoryNodeRevision,
@@ -29,11 +28,17 @@
 		onopen,
 		focusNodeId = null,
 		onmutated,
+		onsearch,
+		reloadKey = 0,
 	}: {
 		conv: Conversation;
 		onopen: (conversationId: string, messageId: string) => void;
 		focusNodeId?: string | null;
 		onmutated?: () => void;
+		/** 있으면 머리줄에 뜻 검색 단추 */
+		onsearch?: () => void;
+		/** 바뀌면 다시 읽는다 (위의 기억 만들기가 끝났을 때) */
+		reloadKey?: number;
 	} = $props();
 
 	const src = { source: "memory_graph" };
@@ -41,11 +46,9 @@
 	let listEl = $state<HTMLUListElement | null>(null);
 	let nodes = $state<MemoryNode[]>([]);
 	let proposals = $state<MemoryProposal[]>([]);
-	let cursor = $state<ExtractCursor | null>(null);
 	let loading = $state(false);
-	let extracting = $state(false);
-	let includeRecent = $state(false);
-	let canvasOpen = $state(false);
+	let filtersOpen = $state(false);
+	let boardOpen = $state(false);
 	let highlightedId = $state<string | null>(null);
 
 	// 필터 상태
@@ -54,6 +57,8 @@
 	let subjectFilter = $state<"" | MemorySubjectType>("");
 	let promoFilter = $state<"" | PromotionState>("");
 	let staleOnly = $state(false);
+	/** 기본값이 아닌 필터가 하나라도 있으면 필터 단추를 켜진 모양으로 */
+	const filtered = $derived(lifecycleFilter !== "active" || frameFilter !== "" || subjectFilter !== "" || promoFilter !== "" || staleOnly);
 
 	// 수동 추가 폼
 	let adding = $state(false);
@@ -93,17 +98,15 @@
 	async function load() {
 		loading = true;
 		try {
-			const [list, propsList, cur] = await Promise.all([
+			const [list, propsList] = await Promise.all([
 				call(
 					commands.listMemoryGraphNodes(conv.id, lifecycleFilter, promoFilter || null, frameFilter || null, subjectFilter || null),
 					{ ...src, silent: true },
 				).catch(() => [] as MemoryNode[]),
 				call(commands.listMemoryGraphProposals(conv.id), { ...src, silent: true }).catch(() => [] as MemoryProposal[]),
-				call(commands.getMemoryGraphCursor(conv.id), { ...src, silent: true }).catch(() => null),
 			]);
 			nodes = list;
 			proposals = propsList;
-			cursor = cur;
 		} finally {
 			loading = false;
 		}
@@ -116,6 +119,7 @@
 
 	$effect(() => {
 		void conv.id;
+		void reloadKey;
 		void lifecycleFilter;
 		void frameFilter;
 		void subjectFilter;
@@ -145,36 +149,6 @@
 			clearTimeout(clearTimer);
 		};
 	});
-
-	async function extractNow() {
-		if (extracting) return;
-		extracting = true;
-		try {
-			const report = await call(commands.extractMemoryGraphNow(conv.id, includeRecent), src);
-			if (report.status === "no_new_messages") {
-				toasts.info($_("extraTools.mgExtractNone"));
-			} else {
-				const confirmed = report.confirmedMemories.map((memory) => `• ${memory}`).join("\n");
-				toasts.show({
-					tone: "success",
-					message: $_("extraTools.mgExtractDone", {
-						values: {
-							created: report.created,
-							updated: report.updated,
-							proposed: report.proposed,
-							reinforced: report.reinforced,
-						},
-					}),
-					...(confirmed ? { detail: $_("extraTools.mgExtractConfirmed", { values: { memories: confirmed } }) } : {}),
-				});
-			}
-			await reloadAfterChange();
-		} catch {
-			/* call() displays toast */
-		} finally {
-			extracting = false;
-		}
-	}
 
 	function parseKeywords(raw: string): string[] {
 		return raw
@@ -477,25 +451,15 @@
 <section class="mg-wrap">
 	<div class="mg-head">
 		<h4>{$_("extraTools.mgHeading")}</h4>
-		{#if cursor}
-			<span class="mg-cursor">{$_("extraTools.mgCursor", { values: { seq: cursor.lastExtractedSeq } })}</span>
-		{/if}
+		<span class="mg-count">{filteredNodes.length}</span>
 		<span class="grow"></span>
-		<Button size="sm" variant="ghost" onclick={() => (canvasOpen = true)}>
-			<Network size={14} />{$_("extraTools.mgCanvasBtn")}
-		</Button>
-		<Button size="sm" variant="ghost" onclick={() => (adding = !adding)}>
-			<Plus size={14} />{$_("extraTools.mgAddBtn")}
-		</Button>
-		<Button size="sm" loading={extracting} onclick={extractNow}>
-			<Sparkles size={14} />{$_("extraTools.mgExtractBtn")}
-		</Button>
+		{#if onsearch}
+			<IconButton size="sm" label={$_("extraTools.mgSearchBtn")} onclick={onsearch}><Search size={16} /></IconButton>
+		{/if}
+		<IconButton size="sm" label={$_("extraTools.mgFilterBtn")} active={filtersOpen || filtered} onclick={() => (filtersOpen = !filtersOpen)}><ListFilter size={16} /></IconButton>
+		<IconButton size="sm" label={$_("extraTools.mgBoardBtn")} onclick={() => (boardOpen = true)}><Columns3 size={16} /></IconButton>
+		<IconButton size="sm" label={$_("extraTools.mgAddBtn")} active={adding} onclick={() => (adding = !adding)}><Plus size={16} /></IconButton>
 	</div>
-
-	<label class="mg-check">
-		<input type="checkbox" bind:checked={includeRecent} />
-		<span>{$_("extraTools.mgIncludeRecent")}</span>
-	</label>
 
 	{#if adding}
 		<div class="mg-form">
@@ -549,36 +513,38 @@
 		</div>
 	{/if}
 
-	<div class="mg-filters">
-		<Select
-			value={lifecycleFilter}
-			options={lifecycleOptions}
-			aria-label={$_("extraTools.mgFilterLifecycleAria")}
-			onchange={(e) => (lifecycleFilter = e.currentTarget.value as NodeLifecycle)}
-		/>
-		<Select
-			value={frameFilter}
-			options={frameOptions}
-			aria-label={$_("extraTools.mgFilterFrameAria")}
-			onchange={(e) => (frameFilter = e.currentTarget.value as "" | MemoryFrame)}
-		/>
-		<Select
-			value={subjectFilter}
-			options={subjectFilterOptions}
-			aria-label={$_("extraTools.mgFilterSubjectAria")}
-			onchange={(e) => (subjectFilter = e.currentTarget.value as "" | MemorySubjectType)}
-		/>
-		<Select
-			value={promoFilter}
-			options={promoOptions}
-			aria-label={$_("extraTools.mgFilterPromoAria")}
-			onchange={(e) => (promoFilter = e.currentTarget.value as "" | PromotionState)}
-		/>
-	</div>
-	<label class="mg-check">
-		<input type="checkbox" bind:checked={staleOnly} />
-		<span>{$_("extraTools.mgStaleOnly")}</span>
-	</label>
+	{#if filtersOpen}
+		<div class="mg-filters">
+			<Select
+				value={lifecycleFilter}
+				options={lifecycleOptions}
+				aria-label={$_("extraTools.mgFilterLifecycleAria")}
+				onchange={(e) => (lifecycleFilter = e.currentTarget.value as NodeLifecycle)}
+			/>
+			<Select
+				value={frameFilter}
+				options={frameOptions}
+				aria-label={$_("extraTools.mgFilterFrameAria")}
+				onchange={(e) => (frameFilter = e.currentTarget.value as "" | MemoryFrame)}
+			/>
+			<Select
+				value={subjectFilter}
+				options={subjectFilterOptions}
+				aria-label={$_("extraTools.mgFilterSubjectAria")}
+				onchange={(e) => (subjectFilter = e.currentTarget.value as "" | MemorySubjectType)}
+			/>
+			<Select
+				value={promoFilter}
+				options={promoOptions}
+				aria-label={$_("extraTools.mgFilterPromoAria")}
+				onchange={(e) => (promoFilter = e.currentTarget.value as "" | PromotionState)}
+			/>
+		</div>
+		<label class="mg-check">
+			<input type="checkbox" bind:checked={staleOnly} />
+			<span>{$_("extraTools.mgStaleOnly")}</span>
+		</label>
+	{/if}
 
 	{#if !loading && filteredNodes.length === 0}
 		<p class="faint">{$_("extraTools.mgEmpty")}</p>
@@ -763,13 +729,13 @@
 	{/if}
 </section>
 
-{#if canvasOpen}
-	<MemoryCanvas
+{#if boardOpen}
+	<MemoryBoard
 		conversationId={conv.id}
 		{proposals}
 		onchanged={reloadAfterChange}
 		{onopen}
-		onclose={() => (canvasOpen = false)}
+		onclose={() => (boardOpen = false)}
 	/>
 {/if}
 
@@ -788,9 +754,10 @@
 	.mg-head h4 {
 		margin: 0;
 	}
-	.mg-cursor {
+	.mg-count {
 		font-size: var(--text-xs);
 		color: var(--text-faint);
+		font-variant-numeric: tabular-nums;
 	}
 	.grow {
 		flex: 1;

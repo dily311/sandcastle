@@ -30,8 +30,6 @@
 		scriptFinished: boolean;
 		isReadingScript: boolean;
 		isLoading: boolean;
-		/** 응답을 기다리는 동안 받은 미리보기 글 */
-		streamingText?: string;
 		onStageClick: () => void;
 		onPrevious: () => void;
 		onAdvance: () => void;
@@ -86,7 +84,9 @@
 	/** 이 줄이 통째로 HTML 코드 블록이면 그 코드 (백엔드 대본 파서가 코드 블록을 한 줄로 둔다) */
 	const htmlCode = $derived(p.line ? wholeHtmlBlock(p.line.text) : null);
 	const text = $derived(p.line ? p.line.text || "…" : (p.sceneDescription ?? $_("gameUi.sceneStarted")));
-	const showLine = $derived(!p.scriptFinished && (p.line || p.sceneDescription));
+	const hasChoices = $derived(p.scriptFinished && !p.editing && !p.isLoading && (p.choices.length > 0 || p.npcChoices.length > 0));
+	/** 선택지나 입력칸이 뜰 때도 마지막 대사를 대사창 안에 유지해 맥락을 잃지 않게 함 */
+	const showLine = $derived(Boolean(p.line || p.sceneDescription) && (!p.scriptFinished || hasChoices || p.canSendInput));
 
 	function submit(e: SubmitEvent) {
 		e.preventDefault();
@@ -96,6 +96,36 @@
 
 {#if p.show}
 	<div class="dock" bind:offsetHeight={dockH}>
+	{#if hasChoices}
+		<div class="choice-stack">
+			{#if p.choices.length}
+				<ol class="choices" aria-label={$_("gameUi.choicesAria")}>
+					{#each p.choices as choice, i (choice.id)}
+						<li>
+							<button class="choice" disabled={p.isLoading} onclick={() => p.onChoose(choice.id)}>
+								<span class="choice-ic" aria-hidden="true"><MessageCircle fill="currentColor" /></span>
+								<span class="choice-txt">{choice.text}</span>
+								<kbd>{i + 1}</kbd>
+							</button>
+						</li>
+					{/each}
+				</ol>
+			{/if}
+			{#if p.npcChoices.length}
+				<ol class="choices suggest" aria-label={$_("gameUi.suggestAria")}>
+					{#each p.npcChoices as choice, i (`${i}:${choice}`)}
+						<li>
+							<button class="choice" disabled={p.isLoading} onclick={() => p.onNpcChoice(choice)}>
+								<span class="choice-ic" aria-hidden="true"><MessageCircle fill="currentColor" /></span>
+								<span class="choice-txt">{choice}</span>
+								<kbd>{p.choices.length + i + 1}</kbd>
+							</button>
+						</li>
+					{/each}
+				</ol>
+			{/if}
+		</div>
+	{/if}
 	<section class="dialogue" aria-live="polite">
 		{#if p.editing}
 			<!-- 메시지 전체를 고침: 한 줄에 하나씩, 대사는 `이름: 내용`, 지문은 이름 없이 -->
@@ -116,38 +146,14 @@
 					<button class="g-btn primary" type="button" disabled={p.isLoading || !p.editDraft.trim()} onclick={p.onEditSave}>{$_("common.save")}</button>
 				</div>
 			</div>
-		{:else if p.isLoading && p.streamingText?.trim()}
-			<!-- 응답 원문에는 "이름:" 접두가 들어 있어서 화자 표시는 따로 하지 않는다 -->
-			<p class="line streaming" aria-busy="true">{p.streamingText.trim()}</p>
-		{:else if showLine}
-			{#if !narration && p.speakerName}<span class="speaker">{p.speakerName}</span>{/if}
-			{#if htmlCode}<div class="html-line"><HtmlView code={htmlCode} /></div>{/if}
-			<button class="line" type="button" onclick={p.onStageClick} disabled={!p.isReadingScript} title={$_("gameUi.nextSpaceTitle")}>
-				<span class:narration>{htmlCode ? "" : text}</span>
-				{#if p.isReadingScript}<span class="next-mark" aria-hidden="true">▼</span>{/if}
-			</button>
-		{:else if p.scriptFinished}
-			{#if p.choices.length}
-				<ol class="choices" aria-label={$_("gameUi.choicesAria")}>
-					{#each p.choices as choice, i (choice.id)}
-						<li>
-							<button class="choice" disabled={p.isLoading} onclick={() => p.onChoose(choice.id)}>
-								<kbd>{i + 1}</kbd><span>{choice.text}</span>
-							</button>
-						</li>
-					{/each}
-				</ol>
-			{/if}
-			{#if p.npcChoices.length}
-				<ol class="choices suggest" aria-label={$_("gameUi.suggestAria")}>
-					{#each p.npcChoices as choice, i (`${i}:${choice}`)}
-						<li>
-							<button class="choice" disabled={p.isLoading} onclick={() => p.onNpcChoice(choice)}>
-								<kbd>{p.choices.length + i + 1}</kbd><span>{choice}</span>
-							</button>
-						</li>
-					{/each}
-				</ol>
+		{:else}
+			{#if showLine}
+				{#if !narration && p.speakerName}<span class="speaker">{p.speakerName}</span>{/if}
+				{#if htmlCode}<div class="html-line"><HtmlView code={htmlCode} /></div>{/if}
+				<button class="line" type="button" onclick={p.onStageClick} disabled={!p.isReadingScript} title={p.isReadingScript ? $_("gameUi.nextSpaceTitle") : undefined}>
+					<span class:narration>{htmlCode ? "" : text}</span>
+					{#if p.isReadingScript}<span class="next-mark" aria-hidden="true">▼</span>{/if}
+				</button>
 			{/if}
 			{#if p.sendError}
 				<p class="send-err" role="alert">
@@ -156,46 +162,41 @@
 					<button class="g-icon" type="button" aria-label={$_("gameUi.dismissErrAria")} onclick={p.onDismissError}>×</button>
 				</p>
 			{/if}
-			{#if p.canSendInput}
-				<form class="say" onsubmit={submit}>
-					<input
-						value={p.inputValue}
-						oninput={(e) => p.onInputChange(e.currentTarget.value)}
-						placeholder={p.inputPlaceholder ?? $_("gameUi.inputPlaceholder")}
-						aria-label={p.inputPlaceholder ?? $_("gameUi.inputAria")}
-						disabled={p.isLoading}
-					/>
-					{#if p.isLoading && p.onCancel}
-						<button class="g-btn primary" type="button" onclick={p.onCancel}><Square />{$_("gameUi.stopBtn")}</button>
-					{:else}
-						<button class="g-btn primary" type="submit" disabled={p.isLoading || !p.inputValue.trim()}><Send />{$_("gameUi.sendBtn")}</button>
+			{#if p.scriptFinished}
+				{#if p.canSendInput}
+					<form class="say" onsubmit={submit}>
+						<input
+							value={p.inputValue}
+							oninput={(e) => p.onInputChange(e.currentTarget.value)}
+							placeholder={p.inputPlaceholder ?? $_("gameUi.inputPlaceholder")}
+							aria-label={p.inputPlaceholder ?? $_("gameUi.inputAria")}
+							disabled={p.isLoading}
+						/>
+						{#if p.isLoading && p.onCancel}
+							<button class="g-btn primary" type="button" onclick={p.onCancel}><Square />{$_("gameUi.stopBtn")}</button>
+						{:else}
+							<button class="g-btn primary" type="submit" disabled={p.isLoading || !p.inputValue.trim()}><Send />{$_("gameUi.sendBtn")}</button>
+						{/if}
+					</form>
+				{:else if !p.choices.length && !p.npcChoices.length}
+					{#if p.actions?.length}
+						<ul class="acts" aria-label={$_("gameUi.nextActionsAria")}>
+							{#each p.actions as action (action.id)}
+								{@const Icon = actionIcon[action.kind]}
+								<li>
+									<button class="act-chip" type="button" disabled={p.isLoading || action.disabled} title={action.hint} onclick={action.run}>
+										<Icon /><span>{action.label}</span>{#if action.hint}<small>{action.hint}</small>{/if}
+									</button>
+								</li>
+							{/each}
+						</ul>
+					{:else if !showLine}
+						<p class="idle">{$_("gameUi.nothingToDo")}</p>
 					{/if}
-				</form>
-			{:else if !p.choices.length && !p.npcChoices.length}
-				{#if p.actions?.length}
-					<ul class="acts" aria-label={$_("gameUi.nextActionsAria")}>
-						{#each p.actions as action (action.id)}
-							{@const Icon = actionIcon[action.kind]}
-							<li>
-								<button class="act-chip" type="button" disabled={p.isLoading || action.disabled} title={action.hint} onclick={action.run}>
-									<Icon /><span>{action.label}</span>{#if action.hint}<small>{action.hint}</small>{/if}
-								</button>
-							</li>
-						{/each}
-					</ul>
-				{:else}
-					<p class="idle">{$_("gameUi.nothingToDo")}</p>
 				{/if}
+			{:else if p.isLoading && !showLine}
+				<p class="idle">{$_("gameUi.loadingScene")}</p>
 			{/if}
-		{:else if p.isLoading}
-			<p class="idle">{$_("gameUi.loadingScene")}</p>
-		{/if}
-		{#if p.sendError && !p.scriptFinished}
-			<p class="send-err" role="alert">
-				<span>{$_("gameUi.sendErrPrefix", { values: { msg: p.sendError } })}</span>
-				{#if p.onRetry}<button class="g-btn" type="button" disabled={p.isLoading} onclick={p.onRetry}><RefreshCw />{$_("gameUi.retryBtn")}</button>{/if}
-				<button class="g-icon" type="button" aria-label={$_("gameUi.dismissErrAria")} onclick={p.onDismissError}>×</button>
-			</p>
 		{/if}
 
 		{#if p.lineCount > 0 || p.canStopTalk || p.canEndScene}
@@ -390,6 +391,9 @@
 		padding: 4px clamp(14px, 4vw, 44px) 6px;
 		background: var(--game-dialogue-bg);
 	}
+	:global(.vn-player[data-vn-box="bar"]) .choice-stack {
+		right: clamp(14px, 4vw, 44px);
+	}
 	:global(.vn-player[data-vn-box="classic"]) .dialogue {
 		border: 2px solid var(--game-border);
 		outline: 1px solid var(--game-border-subtle);
@@ -406,11 +410,6 @@
 	.html-line {
 		max-height: 50vh;
 		overflow: auto;
-	}
-	.line.streaming {
-		margin: 0;
-		cursor: default;
-		opacity: 0.85;
 	}
 	.narration {
 		color: var(--game-text-secondary);
@@ -430,19 +429,49 @@
 			opacity: 0.6;
 		}
 	}
+	/* 선택지: 대사창 바깥 우측 상단에 원신/비주얼노벨 스타일의 둥근 플로팅 필로 표시 */
+	.choice-stack {
+		position: absolute;
+		right: 0;
+		bottom: calc(100% + 14px);
+		z-index: 2;
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+		gap: 8px;
+		width: min(420px, 100%);
+		max-height: 44vh;
+		overflow-y: auto;
+		padding: 2px;
+		pointer-events: none;
+		animation: choiceIn 180ms var(--ease);
+	}
+	@keyframes choiceIn {
+		from {
+			opacity: 0;
+			transform: translateY(8px);
+		}
+	}
 	.choices {
 		list-style: none;
 		margin: 0;
 		padding: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		align-items: flex-end;
+		gap: 8px;
+		width: 100%;
+	}
+	.choices li {
+		display: flex;
+		justify-content: flex-end;
+		width: 100%;
 	}
 	.send-err {
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		margin: 0 0 10px;
+		margin: 8px 0 4px;
 		padding: 8px 10px;
 		border-radius: 8px;
 		background: color-mix(in srgb, var(--danger, #e5484d) 18%, transparent);
@@ -454,51 +483,88 @@
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}
-	.choices + .say {
-		margin-top: 10px;
-	}
 	.choice {
+		pointer-events: auto;
 		display: flex;
 		align-items: center;
-		gap: 12px;
-		width: 100%;
+		gap: 11px;
+		width: fit-content;
+		min-width: min(260px, 100%);
+		max-width: 100%;
 		min-height: 44px;
-		padding: 8px 14px;
-		border: 1px solid var(--game-border);
-		border-radius: 12px;
-		background: var(--surface-hover);
-		color: var(--game-text-main);
+		padding: 10px 16px 10px 12px;
+		border: 1px solid color-mix(in oklab, var(--game-border, rgb(255 255 255 / 0.2)) 85%, rgb(255 255 255 / 0.22));
+		border-radius: 22px;
+		background: color-mix(in oklab, var(--game-panel-bg, rgb(18 22 30 / 0.88)) 90%, transparent);
+		backdrop-filter: blur(14px);
+		-webkit-backdrop-filter: blur(14px);
+		box-shadow: 0 6px 20px rgb(0 0 0 / 0.34);
+		color: var(--game-text-primary, #f4f6fa);
 		font: inherit;
-		font-size: 15px;
+		font-size: 14.5px;
+		font-weight: 500;
+		line-height: 1.4;
 		text-align: left;
 		cursor: pointer;
 		transition:
-			background 120ms ease,
-			border-color 120ms ease;
+			background 140ms ease,
+			border-color 140ms ease,
+			transform 140ms ease,
+			box-shadow 140ms ease;
 	}
-	.choice:hover:not(:disabled) {
-		border-color: var(--game-accent-border);
-		background: var(--game-accent-soft);
-		color: var(--game-text-primary);
+	.choice:hover:not(:disabled),
+	.choice:focus-visible:not(:disabled) {
+		border-color: color-mix(in oklab, var(--game-accent, #7dd3fc) 72%, white);
+		background: color-mix(in oklab, var(--game-accent-soft, rgb(56 189 248 / 0.24)) 45%, var(--game-panel-bg, rgb(20 26 38 / 0.94)));
+		box-shadow: 0 8px 24px rgb(0 0 0 / 0.42);
+		transform: translateX(-4px);
+		outline: none;
 	}
-	.suggest .choice {
-		border-style: dashed;
+	.choice:disabled {
+		opacity: 0.5;
+		cursor: default;
 	}
-	kbd {
+	.choice-ic {
+		flex: none;
 		display: grid;
 		place-items: center;
-		min-width: 22px;
-		height: 22px;
-		border-radius: 6px;
-		background: var(--surface-hover);
-		color: var(--game-accent);
+		width: 24px;
+		height: 24px;
+		border-radius: 50%;
+		background: rgb(255 255 255 / 0.14);
+		color: var(--game-text-primary, #fff);
+	}
+	.choice-ic :global(svg) {
+		width: 14px;
+		height: 14px;
+	}
+	.choice-txt {
+		flex: 1;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.suggest .choice {
+		border-style: solid;
+		border-color: color-mix(in oklab, var(--game-accent-border, rgb(255 255 255 / 0.28)) 80%, transparent);
+	}
+	kbd {
+		flex: none;
+		display: grid;
+		place-items: center;
+		min-width: 20px;
+		height: 20px;
+		padding: 0 5px;
+		border-radius: 999px;
+		background: rgb(255 255 255 / 0.1);
+		color: var(--game-text-muted);
 		font-family: var(--font-mono);
-		font-size: 12px;
-		font-weight: 700;
+		font-size: 11px;
+		font-weight: 600;
 	}
 	.say {
 		display: flex;
 		gap: 8px;
+		margin-top: 8px;
 	}
 	.say input {
 		flex: 1;
@@ -610,6 +676,18 @@
 		}
 		.line {
 			font-size: 15px;
+		}
+		.choice-stack {
+			width: min(340px, 100%);
+			bottom: calc(100% + 10px);
+		}
+		.choice {
+			min-width: 0;
+			font-size: 14px;
+			padding: 9px 14px 9px 10px;
+		}
+		.choice kbd {
+			display: none;
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {

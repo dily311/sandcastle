@@ -60,7 +60,7 @@
 		z-index: var(--z-stage-ui);
 		top: 14px;
 		left: 14px;
-		right: 14px;
+		right: 128px;
 		display: flex;
 		pointer-events: none;
 	}

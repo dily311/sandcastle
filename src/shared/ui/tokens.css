@@ -148,7 +148,6 @@
 	--rail-width: 232px;
 	--panel-width: 300px;
 	/* 메신저 창의 왼쪽 세로 탭 (5-I-2) */
-	--messenger-rail: 64px;
 	/* 폰 대화 캡처 그림의 폭 (모바일 폭, 5-M-5) */
 	--capture-width: 380px;
 	--titlebar-height: 36px;

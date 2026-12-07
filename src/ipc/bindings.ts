@@ -7,6 +7,7 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 
 /** Commands */
 export const commands = {
+	isBackendReady: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_backend_ready", undefined, options),
 	getAppSetting: (options?: InvokeOptions) => __TAURI_INVOKE<AppSetting_Serialize>("get_app_setting", undefined, options),
 	updateAppSetting: (patch: Value, options?: InvokeOptions) => __TAURI_INVOKE<AppSetting_Serialize>("update_app_setting", { patch }, options),
 	/**
@@ -82,8 +83,8 @@ export const commands = {
 	getPendingProactive: (options?: InvokeOptions) => __TAURI_INVOKE<PendingProactive_Serialize[]>("get_pending_proactive", undefined, options),
 	/**  예약된 선톡 취소 (메시지와 예약 알림을 지움). 지운 수 */
 	cancelPendingProactive: (options?: InvokeOptions) => __TAURI_INVOKE<number>("cancel_pending_proactive", undefined, options),
-	/**  메신저 창 열기 (데스크톱, 5-I-1). 이미 있으면 앞으로 */
-	openMessengerWindow: (title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_messenger_window", { title }, options),
+	/**  폰 창 열기 (데스크톱). 이미 있으면 앞으로 */
+	openPhoneWindow: (title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_phone_window", { title }, options),
 	/**  대화방 창 열기 (데스크톱, 5-I-1). 같은 대화를 여러 창에 열 수 있다 */
 	openChatWindow: (conversationId: string, title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_chat_window", { conversationId, title }, options),
 	/**
@@ -287,15 +288,20 @@ export const commands = {
 	 *  - `character_id`: 채팅을 붙일 캐릭터. 비우면 메시지의 캐릭터 이름으로 찾고,
 	 *    못 찾으면 오류의 details.speakers에 화자 이름 목록을 담아 돌려준다 (프론트가 캐릭터를 고르게 하면 됨).
 	 *  - `preset_id`: 정규식 파일을 이 프리셋에 묶어 가져온다 (프리셋과 함께 고른 정규식). 비우면 전역.
+	 *  - `conflict`: 같은 이름의 항목이 이미 있을 때 처리 방식 (비우면 새로 추가).
 	 */
-	importSillytavern: (path: string, name: string | null, characterId: string | null, presetId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SillyTavernImport_Serialize>("import_sillytavern", { path, name, characterId, presetId }, options),
+	importSillytavern: (path: string, name: string | null, characterId: string | null, presetId: string | null, conflict: ImportConflictMode | null, options?: InvokeOptions) => __TAURI_INVOKE<SillyTavernImport_Serialize>("import_sillytavern", { path, name, characterId, presetId, conflict }, options),
 	/**  SillyTavern 파일의 종류만 본다 (가져오지 않음) */
 	detectSillytavern: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<SillyTavernKind>("detect_sillytavern", { path }, options),
+	/**  가져오기 전 같은 이름의 기존 항목이 있는지 검사한다 (DB 변경 없음) */
+	checkSillytavernConflicts: (path: string, name: string | null, characterId: string | null, presetId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ImportConflictInfo>("check_sillytavern_conflicts", { path, name, characterId, presetId }, options),
 	/**
 	 *  SillyTavern 전체 데이터 가져오기 (사용자 폴더 `data/default-user`를 압축한 zip).
 	 *  캐릭터·이미지 에셋·채팅·로어북·프리셋·정규식·페르소나·배경·빠른 답장을 새로 만들기만 한다 (지금 데이터는 그대로).
 	 */
-	importSillytavernData: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<SillyTavernDataImport>("import_sillytavern_data", { path }, options),
+	importSillytavernData: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<SillyTavernDataImport_Serialize>("import_sillytavern_data", { path }, options),
+	/**  SillyTavern 데이터 가져오기 후, 동명 페르소나가 사용된 캐릭터·대화에 사용자가 고른 페르소나를 일괄 반영한다. */
+	applyCharacterPersonaMappings: (mappings: CharacterPersonaMapping[], options?: InvokeOptions) => __TAURI_INVOKE<number>("apply_character_persona_mappings", { mappings }, options),
 	/**  샌드캐슬 데이터를 SillyTavern 사용자 폴더 모양 zip으로 (캐릭터 카드·이미지 에셋·채팅·로어북·페르소나·전역 정규식·배경·빠른 답장) */
 	exportSillytavernData: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<SillyTavernDataExport>("export_sillytavern_data", { path }, options),
 	/**  프리셋 하나를 SillyTavern Chat Completion 프리셋(.json)으로 (프리셋에 묶인 정규식 포함) */
@@ -378,7 +384,6 @@ export const commands = {
 	summarizeConversationNow: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryInfo_Serialize>("summarize_conversation_now", { conversationId }, options),
 	listMemoryGraphNodes: (conversationId: string, lifecycle: NodeLifecycle | null, promotion: PromotionState | null, frame: MemoryFrame | null, subjectType: MemorySubjectType | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize[]>("list_memory_graph_nodes", { conversationId, lifecycle, promotion, frame, subjectType }, options),
 	listMemoryGraphProposals: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal_Serialize[]>("list_memory_graph_proposals", { conversationId }, options),
-	getMemoryGraphCursor: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<ExtractCursor_Serialize | null>("get_memory_graph_cursor", { conversationId }, options),
 	createMemoryGraphNode: (input: ManualMemoryNodeInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("create_memory_graph_node", { input }, options),
 	editMemoryGraphNode: (request: EditMemoryNodeRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("edit_memory_graph_node", { request }, options),
 	undoMemoryGraphNode: (nodeId: string, expectedRev: number, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("undo_memory_graph_node", { nodeId, expectedRev }, options),
@@ -391,8 +396,18 @@ export const commands = {
 	reactivateMemoryGraphNode: (nodeId: string, expectedRev: number, replaceExisting: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("reactivate_memory_graph_node", { nodeId, expectedRev, replaceExisting }, options),
 	acceptMemoryGraphProposal: (proposalId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("accept_memory_graph_proposal", { proposalId }, options),
 	rejectMemoryGraphProposal: (proposalId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal_Serialize>("reject_memory_graph_proposal", { proposalId }, options),
-	/**  수동 기억 추출 (`run_by = user`, TaskManager 작업 1회) */
-	extractMemoryGraphNow: (conversationId: string, includeRecent: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ExtractReport>("extract_memory_graph_now", { conversationId, includeRecent }, options),
+	/**  고급 기억 요약 상태 (조각 목록·남은 메시지, AI 호출 없음) */
+	getMemorySummaryStatus: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryStatus_Serialize>("get_memory_summary_status", { conversationId }, options),
+	/**  기억 만들기 미리보기: 처리할 메시지·조각 수와 예상 토큰 (AI 호출 없음) */
+	previewMemorySummary: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryPreview>("preview_memory_summary", { conversationId }, options),
+	/**  기억 만들기·지금 요약 (`run_by = user`): 확정됐고 요약 안 된 메시지를 조각마다 요약·추출해 저장한다. 취소하면 앞 조각은 남는다 */
+	runMemorySummary: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryRunReport>("run_memory_summary", { conversationId }, options),
+	/**  요약 조각 지우기: `from_id`부터 끝까지 (없으면 전부). 지운 범위의 원문은 다음 보내기부터 다시 프롬프트에 들어간다 */
+	resetMemorySummary: (conversationId: string, fromId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("reset_memory_summary", { conversationId, fromId }, options),
+	/**  줄거리(롤업) 직접 고치기 */
+	saveMemoryRollup: (conversationId: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize>("save_memory_rollup", { conversationId, text }, options),
+	/**  줄거리 고친 것 되돌리기 (한 단계) */
+	undoMemoryRollup: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize | null>("undo_memory_rollup", { conversationId }, options),
 	/**  특정 기억 노드의 변경 이력(`memory_node_revisions`) 조회 (5-P-4) */
 	listMemoryGraphRevisions: (nodeId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNodeRevision_Serialize[]>("list_memory_graph_revisions", { nodeId }, options),
 	/**  특정 과거 리비전으로 되돌리기 (원자적 CAS, 5-P-4) */
@@ -402,14 +417,6 @@ export const commands = {
 	 *  임베딩 공급자가 설정되어 있으면 즉시 `TaskManager` 작업 안에서 배치 색인까지 완료한다 (5-P-4, 5-P-7).
 	 */
 	rebuildMemoryGraphIndex: (options?: InvokeOptions) => __TAURI_INVOKE<number>("rebuild_memory_graph_index", undefined, options),
-	/**  특정 대화에 속한 기억 노드들의 엣지 목록 조회 (5-P-5 캔버스) */
-	listMemoryGraphEdges: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryEdge[]>("list_memory_graph_edges", { conversationId }, options),
-	/**  두 기억 노드를 사용자 엣지(`user_linked` 등)로 연결 (5-P-5 캔버스) */
-	upsertMemoryGraphEdge: (fromId: string, toId: string, kind: EdgeKind, weight: number | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryEdge>("upsert_memory_graph_edge", { fromId, toId, kind, weight }, options),
-	/**  기억 엣지 삭제 (5-P-5 캔버스) */
-	deleteMemoryGraphEdge: (edgeId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("delete_memory_graph_edge", { edgeId }, options),
-	/**  캔버스 노드 월드 좌표 저장 (`rev`·정적 캐시 불변, 5-P-5) */
-	updateMemoryGraphPosition: (nodeId: string, canvasX: number | null, canvasY: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_memory_graph_position", { nodeId, canvasX, canvasY }, options),
 	/**  초안(없을 수 있음)으로 사용자의 다음 대사를 쓴다. 쓰는 동안 글 조각을 `on_event`로 흘려보내고, 끝나면 정리한 글을 돌려준다. */
 	ghostwrite: (conversationId: string, brief: string | null, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<string>("ghostwrite", { conversationId, brief, onEvent }, options),
 	/**  진행 중인 대필 멈추기 (받은 데까지는 화면이 이미 입력칸에 가지고 있다). 멈출 게 있었으면 true */
@@ -502,8 +509,10 @@ export const commands = {
 	 *  `conversation_ids`를 주면 그 대화만, 생략하면 고른 캐릭터의 모든 대화.
 	 */
 	exportCharacterPack: (characterIds: string[], conversationIds: string[] | null, path: string, options?: InvokeOptions) => __TAURI_INVOKE<PackExportSummary>("export_character_pack", { characterIds, conversationIds, path }, options),
-	/**  캐릭터 팩 가져오기 (기존 데이터와 병합, id는 새로 발급) */
-	importCharacterPack: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<PackImportSummary>("import_character_pack", { path }, options),
+	/**  캐릭터 팩 가져오기 전 충돌 검사 (같은 이름의 캐릭터·로어북이 이미 있는지) */
+	checkCharacterPackConflicts: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<PackConflictInfo>("check_character_pack_conflicts", { path }, options),
+	/**  캐릭터 팩 가져오기 (기존 데이터와 병합, `conflict`가 Overwrite면 같은 이름의 기존 항목 덮어쓰기) */
+	importCharacterPack: (path: string, conflict: ImportConflictMode | null, options?: InvokeOptions) => __TAURI_INVOKE<PackImportSummary>("import_character_pack", { path, conflict }, options),
 	/**  전체 백업 (.scbackup) */
 	exportBackup: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<BackupSummary>("export_backup", { path }, options),
 	/**  복원 준비: 백업을 검사해서 스테이징에 풀어 둔다. 실제 교체는 `restart_app` 후 시작할 때. */
@@ -611,6 +620,11 @@ export const commands = {
 	getMessages: (conversationId: string, limit: number, before: number | null, options?: InvokeOptions) => __TAURI_INVOKE<Message_Serialize[]>("get_messages", { conversationId, limit, before }, options),
 	appendMessage: (input: MessageInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Message_Serialize>("append_message", { input }, options),
 	updateMessage: (id: string, content: string, meta: Value | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_message", { id, content, meta }, options),
+	/**
+	 *  사용자 메시지의 화자(말한 페르소나)를 다른 페르소나로 바꾼다.
+	 *  메시지의 `name`과 `meta.sender`를 갱신하며 기존 메타데이터는 유지한다.
+	 */
+	setMessagePersona: (messageId: string, personaId: string, options?: InvokeOptions) => __TAURI_INVOKE<Message_Serialize>("set_message_persona", { messageId, personaId }, options),
 	deleteMessage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_message", { id }, options),
 	createGame: (title: string, templateId: string, options?: InvokeOptions) => __TAURI_INVOKE<GameProject_Serialize>("create_game", { title, templateId }, options),
 	/**
@@ -643,7 +657,8 @@ export const commands = {
 	 *  지금 플레이 중이거나 마운트된 게임은 지우지 않는다.
 	 */
 	deleteGame: (gameId: string, options?: InvokeOptions) => __TAURI_INVOKE<TrashItem>("delete_game", { gameId }, options),
-	importGame: (zipPath: string, options?: InvokeOptions) => __TAURI_INVOKE<GameProject_Serialize>("import_game", { zipPath }, options),
+	checkGameImportConflicts: (zipPath: string, options?: InvokeOptions) => __TAURI_INVOKE<GameImportConflict | null>("check_game_import_conflicts", { zipPath }, options),
+	importGame: (zipPath: string, conflict: ImportConflictMode | null, options?: InvokeOptions) => __TAURI_INVOKE<GameProject_Serialize>("import_game", { zipPath, conflict }, options),
 	exportGame: (gameId: string, outputDir: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("export_game", { gameId, outputDir }, options),
 	/**
 	 *  에셋 추가: 파일 대화상자로 고른 이미지/오디오(sourcePath)를 게임 폴더(assets/<category>/)로 복사하고 에셋 행을 만든다.
@@ -710,6 +725,8 @@ export const commands = {
 	 *  일코모드 OFF면 실제 캐릭터 아바타(없으면 샘플) + 샘플 메시지를, ON이면 커스텀 제목·본문·아이콘을 미리 본다.
 	 */
 	testNotify: (options?: InvokeOptions) => __TAURI_INVOKE<null>("test_notify", undefined, options),
+	/**  프런트가 현재 화면 가시성과 보고 있는 대화방·게임 플레이 여부를 백엔드에 알린다. */
+	setNotifyFocus: (visible: boolean, convId: string | null, gamePlay: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("set_notify_focus", { visible, convId, gamePlay }, options),
 	/**  코어 플러그인 목록과 켜짐 상태. 켜고 끄기는 update_feature_setting(id, enabled). */
 	listCorePlugins: (options?: InvokeOptions) => __TAURI_INVOKE<CorePlugin[]>("list_core_plugins", undefined, options),
 	getPluginSetting: (options?: InvokeOptions) => __TAURI_INVOKE<PluginSetting_Serialize>("get_plugin_setting", undefined, options),
@@ -867,6 +884,29 @@ export type AiCallLog_Serialize = {
 	createdAt: number,
 };
 
+/**  동명 페르소나가 사용된 (캐릭터, 페르소나 이름) 항목 */
+export type AmbiguousCharacterPersona = AmbiguousCharacterPersona_Serialize | AmbiguousCharacterPersona_Deserialize;
+
+/**  동명 페르소나가 사용된 (캐릭터, 페르소나 이름) 항목 */
+export type AmbiguousCharacterPersona_Deserialize = {
+	characterId: string,
+	characterName: string,
+	personaName: string,
+	conversationIds: string[],
+	messageCount: number,
+	suggestedPersonaId?: string | null,
+};
+
+/**  동명 페르소나가 사용된 (캐릭터, 페르소나 이름) 항목 */
+export type AmbiguousCharacterPersona_Serialize = {
+	characterId: string,
+	characterName: string,
+	personaName: string,
+	conversationIds: string[],
+	messageCount: number,
+	suggestedPersonaId: string | null,
+};
+
 export type ApiProfiles = ApiProfiles_Serialize | ApiProfiles_Deserialize;
 
 export type ApiProfilesInput = {
@@ -950,7 +990,7 @@ export type AppPrompts_Deserialize = {
 	gameRules?: PromptSlot,
 	/**  씬 입력(서술자) 규칙 (한 줄에 하나) */
 	sceneRules?: PromptSlot,
-	/**  대화 요약 지시 ({max} = 요약 최대 토큰) */
+	/**  대화 요약 지시 ({max} = 요약 최대 토큰, {{summary_lang}} = 요약 언어) */
 	summary?: PromptSlot,
 	/**  다인봇 지시 ({{names}} = 등장인물 이름). 프리셋 블록의 {{multi_char}} 자리에 */
 	multiChar?: PromptSlot,
@@ -985,12 +1025,22 @@ export type AppPrompts_Deserialize = {
 	switchHandoff?: PromptSlot,
 	/**  AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}}) */
 	switchOffer?: PromptSlot,
-	/**  기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값) */
+	/**  기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값, {{summary_lang}} = 요약 언어) */
 	memoryGraphExtract?: PromptSlot,
 	/**  기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값) */
 	memoryGraphStaticHeader?: PromptSlot,
 	/**  기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값) */
 	memoryGraphRecallHeader?: PromptSlot,
+	/**  고급 기억 조각 요약·롤업 지시 (영어 기본값, {{summary_lang}} = 요약 언어) */
+	memoryGraphSummarize?: PromptSlot,
+	/**  고급 기억 줄거리 블록 헤더 (영어 기본값) */
+	memoryGraphStoryHeader?: PromptSlot,
+	/**  요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값) */
+	memoryReferenceHeader?: PromptSlot,
+	/**  대화별 프로필 고쳐 쓰기 지시 (5-P-12, 영어 기본값, {{profile_output}} = 출력 형식) */
+	memoryProfileUpdate?: PromptSlot,
+	/**  대화별 프로필 블록 머리말 (5-P-12, 영어 기본값) */
+	memoryProfileHeader?: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule?: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
@@ -1015,7 +1065,7 @@ export type AppPrompts_Serialize = {
 	gameRules: PromptSlot,
 	/**  씬 입력(서술자) 규칙 (한 줄에 하나) */
 	sceneRules: PromptSlot,
-	/**  대화 요약 지시 ({max} = 요약 최대 토큰) */
+	/**  대화 요약 지시 ({max} = 요약 최대 토큰, {{summary_lang}} = 요약 언어) */
 	summary: PromptSlot,
 	/**  다인봇 지시 ({{names}} = 등장인물 이름). 프리셋 블록의 {{multi_char}} 자리에 */
 	multiChar: PromptSlot,
@@ -1050,12 +1100,22 @@ export type AppPrompts_Serialize = {
 	switchHandoff: PromptSlot,
 	/**  AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}}) */
 	switchOffer: PromptSlot,
-	/**  기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값) */
+	/**  기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값, {{summary_lang}} = 요약 언어) */
 	memoryGraphExtract: PromptSlot,
 	/**  기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값) */
 	memoryGraphStaticHeader: PromptSlot,
 	/**  기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값) */
 	memoryGraphRecallHeader: PromptSlot,
+	/**  고급 기억 조각 요약·롤업 지시 (영어 기본값, {{summary_lang}} = 요약 언어) */
+	memoryGraphSummarize: PromptSlot,
+	/**  고급 기억 줄거리 블록 헤더 (영어 기본값) */
+	memoryGraphStoryHeader: PromptSlot,
+	/**  요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값) */
+	memoryReferenceHeader: PromptSlot,
+	/**  대화별 프로필 고쳐 쓰기 지시 (5-P-12, 영어 기본값, {{profile_output}} = 출력 형식) */
+	memoryProfileUpdate: PromptSlot,
+	/**  대화별 프로필 블록 머리말 (5-P-12, 영어 기본값) */
+	memoryProfileHeader: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
@@ -1409,6 +1469,37 @@ export type BudgetWarning_Serialize = {
 	meter: BudgetMeter,
 };
 
+/**  최근 AI 응답 한 개의 입력·캐시 토큰 (공급자가 알려 준 값. 모르면 None) */
+export type CacheTurn = CacheTurn_Serialize | CacheTurn_Deserialize;
+
+/**  최근 AI 응답 한 개의 입력·캐시 토큰 (공급자가 알려 준 값. 모르면 None) */
+export type CacheTurn_Deserialize = {
+	messageId: string,
+	/**  응답이 끝난 시각 (ms) */
+	at?: number | null,
+	model?: string | null,
+	/**  전체 입력 토큰 (캐시분 포함) */
+	inputTokens?: number | null,
+	/**  캐시에서 읽은 입력 토큰 */
+	cachedTokens?: number | null,
+	/**  새로 캐시에 쓴 입력 토큰 (Claude 등 알려 주는 공급자만) */
+	cacheWriteTokens?: number | null,
+};
+
+/**  최근 AI 응답 한 개의 입력·캐시 토큰 (공급자가 알려 준 값. 모르면 None) */
+export type CacheTurn_Serialize = {
+	messageId: string,
+	/**  응답이 끝난 시각 (ms) */
+	at: number | null,
+	model: string | null,
+	/**  전체 입력 토큰 (캐시분 포함) */
+	inputTokens: number | null,
+	/**  캐시에서 읽은 입력 토큰 */
+	cachedTokens: number | null,
+	/**  새로 캐시에 쓴 입력 토큰 (Claude 등 알려 주는 공급자만) */
+	cacheWriteTokens: number | null,
+};
+
 export type Capabilities = Capabilities_Serialize | Capabilities_Deserialize;
 
 export type Capabilities_Deserialize = {
@@ -1655,6 +1746,16 @@ export type CharacterInput_Serialize = {
 	favorite: boolean,
 };
 
+/**  사용자가 선택한 캐릭터별 페르소나 매핑 적용 요청 */
+export type CharacterPersonaMapping = {
+	characterId: string,
+	personaName: string,
+	personaId: string,
+	conversationIds: string[],
+	/**  이 캐릭터의 기본 페르소나도 함께 맞출지 여부 */
+	bindCharacter: boolean,
+};
+
 /**  캐릭터 통계 (5-E-12) */
 export type CharacterStats = CharacterStats_Serialize | CharacterStats_Deserialize;
 
@@ -1851,6 +1952,8 @@ export type ContextCacheDiag_Deserialize = {
 	memoryStaticChanged: boolean,
 	/**  정적 기억 변경 사유 (pinned_changed | shared_promoted | shared_demoted | node_edited | node_deleted | phone_link_changed | snapshot_changed) */
 	memoryCacheBreakReason?: string | null,
+	/**  최근 AI 응답들의 캐시 기록 (오래된 것부터, 최대 10개) */
+	recent: CacheTurn_Deserialize[],
 };
 
 /**  프롬프트 캐싱 진단 정보 (컨텍스트 미터의 캐싱 상태 원·툴팁에서 사용) */
@@ -1881,6 +1984,8 @@ export type ContextCacheDiag_Serialize = {
 	memoryStaticChanged: boolean,
 	/**  정적 기억 변경 사유 (pinned_changed | shared_promoted | shared_demoted | node_edited | node_deleted | phone_link_changed | snapshot_changed) */
 	memoryCacheBreakReason: string | null,
+	/**  최근 AI 응답들의 캐시 기록 (오래된 것부터, 최대 10개) */
+	recent: CacheTurn_Serialize[],
 };
 
 /**  컨텍스트 사용량 (오른쪽 패널). 대화 화면은 지금 상태로 계산하고, 게임은 마지막 프롬프트 기준 */
@@ -1914,6 +2019,8 @@ export type ContextUsage_Deserialize = {
 	memoryGraphRecall?: GraphRecallMeta_Deserialize | null,
 	/**  지금 컨텍스트에 들어가는 대화 요약 (3-D, 시스템 토큰에 포함) */
 	summary?: SummaryUse | null,
+	/**  고급 기억: 요약돼 history에서 뺀 원문 수와 줄거리 블록 토큰 */
+	memorySummary?: SummaryApplied | null,
 	/**  프롬프트 캐싱 진단 정보 */
 	cache?: ContextCacheDiag_Deserialize | null,
 };
@@ -1946,6 +2053,8 @@ export type ContextUsage_Serialize = {
 	memoryGraphRecall: GraphRecallMeta_Serialize | null,
 	/**  지금 컨텍스트에 들어가는 대화 요약 (3-D, 시스템 토큰에 포함) */
 	summary: SummaryUse | null,
+	/**  고급 기억: 요약돼 history에서 뺀 원문 수와 줄거리 블록 토큰 */
+	memorySummary: SummaryApplied | null,
 	/**  프롬프트 캐싱 진단 정보 */
 	cache: ContextCacheDiag_Serialize | null,
 };
@@ -2336,7 +2445,11 @@ export type DriveStatus_Serialize = {
 	email: string | null,
 };
 
-export type EdgeKind = "related" | "cause" | "contradicts" | "updates" | "user_linked";
+/**  같은 이름을 가진 페르소나 묶음 (실리태번 데이터 가져오기 후 모호성 해소용) */
+export type DuplicatePersonaGroup = {
+	name: string,
+	personaIds: string[],
+};
 
 export type EditMemoryNodeRequest = EditMemoryNodeRequest_Serialize | EditMemoryNodeRequest_Deserialize;
 
@@ -2407,44 +2520,6 @@ export type EmbeddingThresholds = {
 export type ErrorCategory = "ARCHIVE" | "NOT_FOUND" | "VALIDATION" | "DATABASE" | "AI_PROVIDER" | "IO" | "WINDOW" | "GAME" | "INTERNAL";
 
 export type ErrorCode = "INTERNAL_ERROR" | "RESOURCE_NOT_FOUND" | "INVALID_INPUT" | "DATABASE_ERROR" | "DATABASE_LOCKED" | "AI_PROVIDER_ERROR" | "AI_PROVIDER_RATE_LIMIT" | "AI_PROVIDER_AUTH_FAILED" | "AI_PROVIDER_MODEL_NOT_FOUND" | "AI_PROVIDER_TIMEOUT" | "AI_PROVIDER_CONNECTION_FAILED" | "AI_REQUEST_CANCELLED" | "AI_CONTEXT_OVERFLOW" | "AI_FEATURE_UNSUPPORTED" | "AI_STRUCTURED_OUTPUT_INVALID" | "AI_OUTPUT_TRUNCATED" | "TASK_INVALID_TRANSITION" | "TASK_EXECUTOR_MISSING" | "TASK_CANCELLED" | "TASK_INTERRUPTED" | "BUDGET_EXCEEDED" | "GAME_INVALID_STATE" | "GAME_SCENE_NOT_FOUND" | "GAME_EVENT_FAILED" | "GAME_DATA_INVALID" | "GAME_NOT_OPENED" | "GAME_NO_SESSION" | "GAME_SESSION_CHANGED" | "GAME_ACTION_BLOCKED" | "ARCHIVE_INVALID" | "ARCHIVE_CORRUPTED" | "ARCHIVE_UNSAFE_PATH" | "IO_ERROR" | "WINDOW_ERROR";
-
-export type ExtractCursor = ExtractCursor_Serialize | ExtractCursor_Deserialize;
-
-export type ExtractCursor_Deserialize = {
-	scope: MemoryGraphScope,
-	ownerKey: string,
-	timelineEpoch: number,
-	lastExtractedSeq: number,
-	lastExtractedId?: string | null,
-	lastExtractedAt: number,
-	updatedAt: number,
-};
-
-export type ExtractCursor_Serialize = {
-	scope: MemoryGraphScope,
-	ownerKey: string,
-	timelineEpoch: number,
-	lastExtractedSeq: number,
-	lastExtractedId: string | null,
-	lastExtractedAt: number,
-	updatedAt: number,
-};
-
-export type ExtractReport = {
-	processedMessages: number,
-	created: number,
-	updated: number,
-	proposed: number,
-	reinforced: number,
-	skipped: number,
-	rejectedHallucinatedTargets: number,
-	rejectedInvalidItems: number,
-	blockedByTombstone: number,
-	promotedCandidates: number,
-	confirmedMemories: string[],
-	cursorSeq: number,
-	status: string,
-};
 
 export type FeatureSetting = {
 	feature: { [key in string]: boolean },
@@ -2988,6 +3063,12 @@ export type GameEventsInput_Serialize = {
 	cooldownSeconds: number,
 };
 
+/**  게임 패키지 가져오기 전 같은 이름의 게임이 있는지 검사한다 (충돌 시 기존 게임 ID·제목 반환). */
+export type GameImportConflict = {
+	title: string,
+	existingId: string,
+};
+
 export type GameInteractablesInput = GameInteractablesInput_Serialize | GameInteractablesInput_Deserialize;
 
 export type GameInteractablesInput_Deserialize = {
@@ -3509,13 +3590,32 @@ export type GhostSetting_Serialize = {
 	sendWithoutDraft: boolean,
 };
 
-export type GraphRecallHit = {
+export type GraphRecallHit = GraphRecallHit_Serialize | GraphRecallHit_Deserialize;
+
+export type GraphRecallHit_Deserialize = {
 	nodeId: string,
 	content: string,
 	score: number | null,
 	/**  "direct" | "1hop" */
 	via: string,
 	tokens: number,
+	/**  근거 원문 인용 (P7). 옛 meta에는 없으므로 기본값 (재생성 재사용이 조용히 깨지지 않게) */
+	quote?: string | null,
+	quoteMessageId?: string | null,
+	quoteConversationId?: string | null,
+};
+
+export type GraphRecallHit_Serialize = {
+	nodeId: string,
+	content: string,
+	score: number | null,
+	/**  "direct" | "1hop" */
+	via: string,
+	tokens: number,
+	/**  근거 원문 인용 (P7). 옛 meta에는 없으므로 기본값 (재생성 재사용이 조용히 깨지지 않게) */
+	quote: string | null,
+	quoteMessageId: string | null,
+	quoteConversationId: string | null,
 };
 
 export type GraphRecallMeta = GraphRecallMeta_Serialize | GraphRecallMeta_Deserialize;
@@ -3524,7 +3624,7 @@ export type GraphRecallMeta_Deserialize = {
 	/**  "used" | "skipped" */
 	status: string,
 	reason?: string | null,
-	hits: GraphRecallHit[],
+	hits: GraphRecallHit_Deserialize[],
 	tokens: number,
 };
 
@@ -3532,7 +3632,7 @@ export type GraphRecallMeta_Serialize = {
 	/**  "used" | "skipped" */
 	status: string,
 	reason: string | null,
-	hits: GraphRecallHit[],
+	hits: GraphRecallHit_Serialize[],
 	tokens: number,
 };
 
@@ -3623,6 +3723,20 @@ export type ImageGenSetting_Serialize = {
 	/**  글쓰기 AI가 응답 끝 `<image>` 프롬프트를 쓰고 응답 뒤 자동으로 그림 (응답마다 이미지 요금, 기기 전용, 기본 꺼짐) */
 	autoGenerate: boolean,
 };
+
+/**  가져오기 전 충돌 검사 결과 */
+export type ImportConflictInfo = {
+	kind: SillyTavernKind,
+	/**  기존에 같은 이름으로 이미 존재하는 항목 이름 목록 (비어 있으면 충돌 없음) */
+	conflictingNames: string[],
+};
+
+/**  같은 이름의 항목이 이미 있을 때의 처리 방식 */
+export type ImportConflictMode = 
+/**  기존 항목을 두고 새로 추가 (기본값) */
+"keepBoth" | 
+/**  같은 이름의 기존 항목을 덮어쓰기 (ID·연결 유지) */
+"overwrite";
 
 export type ImportedCharacterRef = {
 	oldId: string,
@@ -4046,17 +4160,6 @@ export type MascotPeerChatTurn = {
 	text: string,
 };
 
-export type MemoryEdge = {
-	id: string,
-	fromId: string,
-	toId: string,
-	kind: EdgeKind,
-	weight: number | null,
-	origin: NodeOrigin,
-	createdAt: number,
-	updatedAt: number,
-};
-
 export type MemoryFrame = "story" | "real";
 
 export type MemoryGraphScope = "chat" | "phone.msg" | "phone.sns" | "game";
@@ -4086,6 +4189,12 @@ export type MemoryGraphSetting_Deserialize = {
 	embeddingMode?: EmbeddingMode,
 	/**  2차 온디바이스 로컬 임베딩 설정 (옵트인, 기본 미설치, 5-P-6) */
 	localEmbed?: LocalEmbedConfig_Deserialize,
+	/**  요약 주기 N: 확정됐고 요약 안 된 메시지가 이만큼 쌓이면 자동 요약·추출 (4..=50, 기본 10) */
+	summaryEvery?: number,
+	/**  요약됐어도 프롬프트에 원문으로 남기는 최근 메시지 수 K (기본 20) */
+	keepRawMessages?: number,
+	/**  회상 노드에 근거 원문 인용을 붙이는 범위 */
+	recallQuotes?: RecallQuoteMode,
 };
 
 /**  구조화 기억 그래프 설정 (5-P, ADR-042). API·자동 추출 스위치는 기기 전용. */
@@ -4110,7 +4219,20 @@ export type MemoryGraphSetting_Serialize = {
 	embeddingMode: EmbeddingMode,
 	/**  2차 온디바이스 로컬 임베딩 설정 (옵트인, 기본 미설치, 5-P-6) */
 	localEmbed: LocalEmbedConfig_Serialize,
+	/**  요약 주기 N: 확정됐고 요약 안 된 메시지가 이만큼 쌓이면 자동 요약·추출 (4..=50, 기본 10) */
+	summaryEvery: number,
+	/**  요약됐어도 프롬프트에 원문으로 남기는 최근 메시지 수 K (기본 20) */
+	keepRawMessages: number,
+	/**  회상 노드에 근거 원문 인용을 붙이는 범위 */
+	recallQuotes: RecallQuoteMode,
 };
+
+/**  메모리 플러그인 동작 방식: 간단(대화 요약) / 고급(기억 그래프 + 조각 요약 + 뜻 검색) */
+export type MemoryMode = 
+/**  간단: 프롬프트 창 밖으로 밀린 대화를 줄거리로 요약 */
+"simple" | 
+/**  고급: N개마다 조각 요약·추출, 구조화 기억 그래프, 임베딩 뜻 검색 */
+"advanced";
 
 export type MemoryNode = MemoryNode_Serialize | MemoryNode_Deserialize;
 
@@ -4294,11 +4416,13 @@ export type MemoryScope_Serialize = {
 	conversationId: string | null,
 };
 
-/**  메모리 임베딩 검색 설정. API 프로필·모델은 기기마다 다르므로 통째로 기기 전용 */
+/**  메모리 플러그인 공통·임베딩 검색 설정. API 프로필·모델·방식은 기기마다 다르므로 통째로 기기 전용 */
 export type MemorySetting = MemorySetting_Serialize | MemorySetting_Deserialize;
 
-/**  메모리 임베딩 검색 설정. API 프로필·모델은 기기마다 다르므로 통째로 기기 전용 */
+/**  메모리 플러그인 공통·임베딩 검색 설정. API 프로필·모델·방식은 기기마다 다르므로 통째로 기기 전용 */
 export type MemorySetting_Deserialize = {
+	/**  기억 방식: 간단(대화 요약) / 고급(기억 그래프 + 조각 요약 + 뜻 검색) */
+	mode?: MemoryMode,
 	/**  임베딩에 쓸 API 프로필 (비우면 색인·검색을 할 수 없음 — 앱이 고른 채팅 API를 몰래 쓰지 않는다) */
 	apiProfileId?: string | null,
 	/**  임베딩 모델 이름 (사용자가 입력. 앱은 모델·가격을 내장하지 않음) */
@@ -4318,10 +4442,24 @@ export type MemorySetting_Deserialize = {
 	recallTopK?: number,
 	/**  어디서 찾나: "conversation"(이 대화) / "character"(같은 캐릭터의 대화) / "all"(전체) */
 	recallScope?: string,
+	/**  요약·기억 글을 쓸 언어 (예: "Korean", "English"). 비우면 대화와 같은 언어 */
+	summaryLanguage?: string,
+	/**  요약·기억 추출 요청에 캐릭터 설명을 함께 보낼지 (입력 토큰이 늘어 기본 꺼짐) */
+	summarySendCharacter?: boolean,
+	/**  요약·기억 추출 요청에 페르소나 설명을 함께 보낼지 */
+	summarySendPersona?: boolean,
+	/**  요약·기억 추출 요청에 월드인포(상시 항목 + 요약할 글에서 키워드가 맞은 항목)를 함께 보낼지 */
+	summarySendWorldInfo?: boolean,
+	/**  대화별 프로필 (5-P-12): 요약할 때 같은 호출에서 캐릭터·페르소나의 "지금 상태" 프로필을 대화마다 고쳐 씀 */
+	profileUpdate?: boolean,
+	/**  대화별 프로필을 원본 설명 자리에 바꿔 넣을지 (끄면 대화 기록 바로 앞 블록 — 캐시 유지) */
+	profileReplace?: boolean,
 };
 
-/**  메모리 임베딩 검색 설정. API 프로필·모델은 기기마다 다르므로 통째로 기기 전용 */
+/**  메모리 플러그인 공통·임베딩 검색 설정. API 프로필·모델·방식은 기기마다 다르므로 통째로 기기 전용 */
 export type MemorySetting_Serialize = {
+	/**  기억 방식: 간단(대화 요약) / 고급(기억 그래프 + 조각 요약 + 뜻 검색) */
+	mode: MemoryMode,
 	/**  임베딩에 쓸 API 프로필 (비우면 색인·검색을 할 수 없음 — 앱이 고른 채팅 API를 몰래 쓰지 않는다) */
 	apiProfileId: string | null,
 	/**  임베딩 모델 이름 (사용자가 입력. 앱은 모델·가격을 내장하지 않음) */
@@ -4341,6 +4479,18 @@ export type MemorySetting_Serialize = {
 	recallTopK: number,
 	/**  어디서 찾나: "conversation"(이 대화) / "character"(같은 캐릭터의 대화) / "all"(전체) */
 	recallScope: string,
+	/**  요약·기억 글을 쓸 언어 (예: "Korean", "English"). 비우면 대화와 같은 언어 */
+	summaryLanguage: string,
+	/**  요약·기억 추출 요청에 캐릭터 설명을 함께 보낼지 (입력 토큰이 늘어 기본 꺼짐) */
+	summarySendCharacter: boolean,
+	/**  요약·기억 추출 요청에 페르소나 설명을 함께 보낼지 */
+	summarySendPersona: boolean,
+	/**  요약·기억 추출 요청에 월드인포(상시 항목 + 요약할 글에서 키워드가 맞은 항목)를 함께 보낼지 */
+	summarySendWorldInfo: boolean,
+	/**  대화별 프로필 (5-P-12): 요약할 때 같은 호출에서 캐릭터·페르소나의 "지금 상태" 프로필을 대화마다 고쳐 씀 */
+	profileUpdate: boolean,
+	/**  대화별 프로필을 원본 설명 자리에 바꿔 넣을지 (끄면 대화 기록 바로 앞 블록 — 캐시 유지) */
+	profileReplace: boolean,
 };
 
 export type MemoryStatus = {
@@ -4419,6 +4569,9 @@ export type MessageInput_Serialize = {
 	characterId: string | null,
 	meta: Value | null,
 };
+
+/**  대화 메시지 UI 스타일 (문서 / 말풍선 / 메신저 p태그 말풍선) */
+export type MessageStyle = "document" | "bubble" | "messenger";
 
 export type Message_Deserialize = {
 	id: string,
@@ -4749,6 +4902,12 @@ export type OrphanFile = {
 	/**  앱 데이터 폴더 기준 (슬래시) */
 	path: string,
 	bytes: number,
+};
+
+/**  캐릭터 팩 가져오기 전 충돌 검사 결과 */
+export type PackConflictInfo = {
+	characters: string[],
+	books: string[],
 };
 
 export type PackExportSummary = {
@@ -5810,6 +5969,11 @@ export type RecallMeta_Serialize = {
 	tokens: number,
 };
 
+/**  회상 근거 원문 인용 (plans/memory-merge-plan.md P7) */
+export type RecallQuoteMode = "off" | 
+/**  약속·관계·선호 타입이거나 핀·잠금 노드만 */
+"important" | "all";
+
 /**  어떤 텍스트에 적용할지 */
 export type RegexPlacement = 
 /**  사용자가 보낸 메시지 */
@@ -6190,7 +6354,9 @@ export type SillyTavernDataExport = {
 	warnings: string[],
 };
 
-export type SillyTavernDataImport = {
+export type SillyTavernDataImport = SillyTavernDataImport_Serialize | SillyTavernDataImport_Deserialize;
+
+export type SillyTavernDataImport_Deserialize = {
 	characters: number,
 	characterImages: number,
 	chats: number,
@@ -6202,6 +6368,28 @@ export type SillyTavernDataImport = {
 	quickReplies: number,
 	/**  가져오지 못했거나 건너뛴 것 (파일 이름: 이유) */
 	warnings: string[],
+	/**  같은 이름의 페르소나가 여럿이고 대화에서 이름이 쓰인 그룹 목록 */
+	duplicatePersonaGroups: DuplicatePersonaGroup[],
+	/**  캐릭터별 페르소나 선택이 필요한 항목 목록 */
+	ambiguousPersonas: AmbiguousCharacterPersona_Deserialize[],
+};
+
+export type SillyTavernDataImport_Serialize = {
+	characters: number,
+	characterImages: number,
+	chats: number,
+	books: number,
+	presets: number,
+	regex: number,
+	personas: number,
+	backgrounds: number,
+	quickReplies: number,
+	/**  가져오지 못했거나 건너뛴 것 (파일 이름: 이유) */
+	warnings: string[],
+	/**  같은 이름의 페르소나가 여럿이고 대화에서 이름이 쓰인 그룹 목록 */
+	duplicatePersonaGroups: DuplicatePersonaGroup[],
+	/**  캐릭터별 페르소나 선택이 필요한 항목 목록 */
+	ambiguousPersonas: AmbiguousCharacterPersona_Serialize[],
 };
 
 export type SillyTavernImport = SillyTavernImport_Serialize | SillyTavernImport_Deserialize;
@@ -6560,6 +6748,47 @@ export type Suggestion = {
 
 export type SuggestionKind = "event" | "scene";
 
+/**  프롬프트에 적용한 결과 (응답 meta `memorySummary`) */
+export type SummaryApplied = {
+	/**  history에서 뺀 원문 메시지 수 */
+	excluded: number,
+	/**  줄거리 블록에 쓴 조각 수 */
+	chunks: number,
+	tokens: number,
+};
+
+export type SummaryChunk = SummaryChunk_Serialize | SummaryChunk_Deserialize;
+
+export type SummaryChunk_Deserialize = {
+	id: string,
+	conversationId: string,
+	fromSeq: number,
+	toSeq: number,
+	msgIds: string[],
+	text: string,
+	rollup: string,
+	tokens: number,
+	editedByUser: boolean,
+	prevRollup?: string | null,
+	stale: boolean,
+	createdAt: number,
+};
+
+export type SummaryChunk_Serialize = {
+	id: string,
+	conversationId: string,
+	fromSeq: number,
+	toSeq: number,
+	msgIds: string[],
+	text: string,
+	rollup: string,
+	tokens: number,
+	editedByUser: boolean,
+	prevRollup: string | null,
+	stale: boolean,
+	createdAt: number,
+};
+
 export type SummaryFailure = {
 	at: number,
 	/**  budget / timeout / cancelled / error / empty */
@@ -6592,10 +6821,27 @@ export type SummaryInfo_Serialize = {
 	failure: SummaryFailure | null,
 };
 
-/**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `summary`(기본 꺼짐, 켜는 것이 동의) */
+/**  실행 전 미리보기 (요금이 드는 초기 처리 확인용) */
+export type SummaryPreview = {
+	messages: number,
+	chunks: number,
+	estTokens: number,
+};
+
+/**  실행 결과 */
+export type SummaryRunReport = {
+	chunksSaved: number,
+	messagesCovered: number,
+	memoriesCreated: number,
+	/**  요약 칸이 비어 조각을 저장하지 못한 수 (원문은 그대로 남음) */
+	summaryMissing: number,
+	cancelled: boolean,
+};
+
+/**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `memory` + 방식 `Simple` */
 export type SummarySetting = SummarySetting_Serialize | SummarySetting_Deserialize;
 
-/**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `summary`(기본 꺼짐, 켜는 것이 동의) */
+/**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `memory` + 방식 `Simple` */
 export type SummarySetting_Deserialize = {
 	/**  요약에 쓸 API 프로필 (비우면 그 대화가 쓰는 API) */
 	apiProfileId?: string | null,
@@ -6603,12 +6849,49 @@ export type SummarySetting_Deserialize = {
 	model?: string,
 };
 
-/**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `summary`(기본 꺼짐, 켜는 것이 동의) */
+/**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `memory` + 방식 `Simple` */
 export type SummarySetting_Serialize = {
 	/**  요약에 쓸 API 프로필 (비우면 그 대화가 쓰는 API) */
 	apiProfileId: string | null,
 	/**  요약에 쓸 모델 (비우면 그 API의 기본 모델. 요약 API를 따로 정했을 때만 쓴다, ADR-020) */
 	model: string,
+};
+
+/**  기억 탭 상태 카드 */
+export type SummaryStatus = SummaryStatus_Serialize | SummaryStatus_Deserialize;
+
+/**  기억 탭 상태 카드 */
+export type SummaryStatus_Deserialize = {
+	/**  요약 대상(보이는 user·assistant) 메시지 수 */
+	total: number,
+	/**  유효 조각이 덮은 메시지 수 */
+	summarized: number,
+	/**  확정됐고 아직 요약 안 된 메시지 수 */
+	pending: number,
+	/**  다음 자동 요약까지 남은 메시지 수 (0이면 다음 응답 뒤) */
+	untilNext: number,
+	summaryEvery: number,
+	keepRaw: number,
+	auto: boolean,
+	staleFrom?: string | null,
+	chunks: SummaryChunk_Deserialize[],
+};
+
+/**  기억 탭 상태 카드 */
+export type SummaryStatus_Serialize = {
+	/**  요약 대상(보이는 user·assistant) 메시지 수 */
+	total: number,
+	/**  유효 조각이 덮은 메시지 수 */
+	summarized: number,
+	/**  확정됐고 아직 요약 안 된 메시지 수 */
+	pending: number,
+	/**  다음 자동 요약까지 남은 메시지 수 (0이면 다음 응답 뒤) */
+	untilNext: number,
+	summaryEvery: number,
+	keepRaw: number,
+	auto: boolean,
+	staleFrom: string | null,
+	chunks: SummaryChunk_Serialize[],
 };
 
 /**  응답 meta.info.summary와 컨텍스트 탭: 이 응답을 만들 때 쓴 요약 */
@@ -7158,6 +7441,12 @@ export type ThemeChatSetting_Deserialize = {
 	showTimestamps?: boolean,
 	showAvatars?: boolean,
 	showMultiCharAvatars?: boolean,
+	/**  메시지 UI 스타일 (document / bubble / messenger) */
+	messageStyle?: MessageStyle,
+	/**  메시지 옆에 모델명을 텍스트로 표시 */
+	showModelName?: boolean,
+	/**  메시지별 토큰 수 표시 */
+	showTokens?: boolean,
 	/**  캐릭터 프로필 표시 형식 (none/rect/square/circle/custom) */
 	charAvatarFrame?: AvatarFrameShape,
 	/**  캐릭터 커스텀 프레임 이미지 경로 */
@@ -7173,6 +7462,12 @@ export type ThemeChatSetting_Serialize = {
 	showTimestamps: boolean,
 	showAvatars: boolean,
 	showMultiCharAvatars: boolean,
+	/**  메시지 UI 스타일 (document / bubble / messenger) */
+	messageStyle: MessageStyle,
+	/**  메시지 옆에 모델명을 텍스트로 표시 */
+	showModelName: boolean,
+	/**  메시지별 토큰 수 표시 */
+	showTokens: boolean,
 	/**  캐릭터 프로필 표시 형식 (none/rect/square/circle/custom) */
 	charAvatarFrame: AvatarFrameShape,
 	/**  캐릭터 커스텀 프레임 이미지 경로 */

@@ -40,11 +40,11 @@
 			<button class="x" aria-label={$_("extraTools.bookRemoveAria", { values: { name: b.name } })} onclick={() => onchange(value.filter((id) => id !== b.id))}><X /></button>
 		</span>
 	{:else}
-		<span class="empty">{effectiveEmpty}</span>
+		<button type="button" class="empty" aria-haspopup="menu" onclick={openMenu}>{effectiveEmpty}</button>
 	{/each}
-	<button class="add" aria-label={$_("extraTools.bookAddAria", { values: { label } })} aria-haspopup="menu" onclick={openMenu}><Plus /></button>
+	<button type="button" class="add" aria-label={$_("extraTools.bookAddAria", { values: { label } })} aria-haspopup="menu" onclick={openMenu}><Plus /></button>
 </div>
-<ContextMenu at={menu} label={$_("extraTools.bookAddMenuAria")} {items} onclose={() => (menu = null)} />
+<ContextMenu at={menu} label={$_("extraTools.bookAddMenuAria")} {items} sheet onclose={() => (menu = null)} />
 
 <style>
 	.picker {
@@ -97,9 +97,15 @@
 		height: 13px;
 	}
 	.empty {
+		flex: 1;
 		padding: 0 6px;
+		border: none;
+		background: transparent;
+		font: inherit;
 		font-size: var(--text-sm);
 		color: var(--text-faint);
+		text-align: left;
+		cursor: pointer;
 	}
 	.add {
 		display: grid;
@@ -116,5 +122,28 @@
 	.add:hover {
 		background: var(--surface-hover);
 		color: var(--text);
+	}
+	@media (max-width: 900px) {
+		.picker {
+			min-height: 40px;
+			padding: 5px 6px;
+			gap: 6px;
+		}
+		.name {
+			padding: 4px 4px 4px 10px;
+		}
+		.x {
+			width: 28px;
+			height: 28px;
+		}
+		.add {
+			width: 32px;
+			height: 32px;
+		}
+		.x :global(svg),
+		.add :global(svg) {
+			width: 15px;
+			height: 15px;
+		}
 	}
 </style>

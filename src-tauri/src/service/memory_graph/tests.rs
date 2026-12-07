@@ -1688,42 +1688,6 @@ async fn multi_source_tombstone_and_cross_db_outbox_retry_and_full_rebuild() {
 }
 
 #[tokio::test]
-async fn canvas_position_update_keeps_rev_and_static_cache_invariant() {
-    use super::static_block;
-
-    static_block::clear_cache_for_test();
-    let db = setup_db().await;
-    sqlx::query("UPDATE conversations SET persona_id = 'p1' WHERE id = 'conv1'")
-        .execute(&db)
-        .await
-        .unwrap();
-
-    let mut input = chat_input("conv1", "캔버스 배치 테스트 노드");
-    input.pinned = true;
-    let n1 = repo::create_node(&db, input).await.unwrap();
-    let n2 = repo::create_node(&db, chat_input("conv1", "연결 대상 노드")).await.unwrap();
-    let snap_before = static_block::get_or_build_static_snapshot(&db, "conv1").await.unwrap();
-
-    repo::update_canvas_position(&db, &n1.id, 120.5, -45.25).await.unwrap();
-    let n1_after = repo::get_node(&db, &n1.id).await.unwrap().unwrap();
-    assert_eq!(n1_after.canvas_x, Some(120.5));
-    assert_eq!(n1_after.canvas_y, Some(-45.25));
-    assert_eq!(n1_after.rev, 0, "캔버스 좌표 이동은 rev를 올리지 않아야 함");
-    assert_eq!(repo::list_revisions(&db, &n1.id).await.unwrap().len(), 1);
-    let snap_after = static_block::get_or_build_static_snapshot(&db, "conv1").await.unwrap();
-    assert_eq!(snap_before.hash, snap_after.hash, "캔버스 좌표 이동은 정적 캐시를 깨지 않아야 함");
-
-    let edge = repo::upsert_edge(&db, &n1.id, &n2.id, EdgeKind::UserLinked, 1.0, NodeOrigin::User)
-        .await
-        .unwrap();
-    let edges = repo::list_edges_for_conversation(&db, "conv1").await.unwrap();
-    assert_eq!(edges.len(), 1);
-    assert_eq!(edges[0].id, edge.id);
-    assert!(repo::delete_edge(&db, &edge.id).await.unwrap());
-    assert!(repo::list_edges_for_conversation(&db, "conv1").await.unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn sns_blocks_ai_self_reinforcement_filters_trivial_and_caps_batch_local() {
     use super::extract_sns;
 
@@ -2398,13 +2362,6 @@ async fn extraction_top_k_candidates_english_prompt_and_model_override() {
         false,
         &PresetPrompts::default(),
     );
-    let mut cfg_with_model = crate::models::settings::MemoryGraphSetting::default();
-    cfg_with_model.model = " gpt-4o-mini ".into();
-    assert_eq!(
-        extract::resolve_extract_model_override(&cfg_with_model).as_deref(),
-        Some("gpt-4o-mini"),
-        "cfg.model 오버라이드가 StructuredRequest.model로 전달되어야 함"
-    );
     assert!(
         p_default.messages[0].content.contains("Precision over recall") && p_default.messages[0].content.contains("validUntilReal"),
         "기본 추출 프롬프트는 영어여야 하며 정밀도 우선·이중 시간축 지시를 포함해야 함"
@@ -2987,4 +2944,228 @@ async fn live_provider_memory_graph_benchmark() {
         total_turns += v["turns"].as_array().map_or(0, Vec::len);
     }
     assert!(total_turns >= 100, "골든셋 총 턴 수는 100턴 이상이어야 함: {total_turns}");
+}
+
+// ---- 회상 근거 원문 인용 (plans/memory-merge-plan.md P7) ----
+#[tokio::test]
+async fn recall_quotes_verify_store_and_attach_by_current_text() {
+    use super::{quotes, recall::GraphRecallHit};
+    use crate::models::settings::RecallQuoteMode;
+    use std::collections::{HashMap, HashSet};
+
+    let pool = setup_db().await;
+    let content = "약속";
+    let msg_id = format!("m-{content}");
+    sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES (?, 'conv1', 1, 'assistant', ?, 1, 1)")
+        .bind(&msg_id)
+        .bind("리아가 웃었다. 이번 주말엔 꼭 바다 가자. 약속이야.")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut input = chat_input("conv1", content);
+    input.node_type = MemoryType::Promise;
+    input.keywords = vec!["바다".into(), "주말".into()];
+    let node = repo::create_node(&pool, input).await.unwrap();
+
+    // 지어낸 인용은 저장하지 않고, 원문에 있는 인용만 저장
+    let batch: HashMap<&str, &str> = [(msg_id.as_str(), "리아가 웃었다. 이번 주말엔 꼭 바다 가자. 약속이야.")].into_iter().collect();
+    quotes::store_from_item(
+        &pool,
+        &node.id,
+        &serde_json::json!({ "quote": "다음 달에 산에 가자", "quoteMsgId": msg_id }),
+        &batch,
+    )
+    .await;
+    let stored: String = sqlx::query_scalar("SELECT meta_json FROM memory_node_sources WHERE node_id = ?")
+        .bind(&node.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!stored.contains("quote"));
+    quotes::store_from_item(
+        &pool,
+        &node.id,
+        &serde_json::json!({ "quote": "이번 주말엔 꼭 바다 가자. 약속이야.", "quoteMsgId": msg_id }),
+        &batch,
+    )
+    .await;
+
+    let hit = GraphRecallHit {
+        node_id: node.id.clone(),
+        content: node.content.clone(),
+        score: 1.0,
+        via: "direct".into(),
+        tokens: 1,
+        quote: None,
+        quote_message_id: None,
+        quote_conversation_id: None,
+    };
+    let block = format!("[H]\n- {}\n", node.content);
+    let out = quotes::attach(
+        &pool,
+        &block,
+        vec![hit.clone()],
+        &HashSet::new(),
+        RecallQuoteMode::Important,
+        1500,
+        "리아",
+        "민수",
+    )
+    .await;
+    assert!(out.block.contains("> 리아: \"이번 주말엔 꼭 바다 가자. 약속이야.\""), "{}", out.block);
+    assert_eq!(out.hits[0].quote_message_id.as_deref(), Some(msg_id.as_str()));
+    assert_eq!(out.hits[0].quote_conversation_id.as_deref(), Some("conv1"));
+
+    // 근거가 이미 history 창 안이면 붙이지 않음
+    let window: HashSet<String> = [msg_id.clone()].into_iter().collect();
+    let out = quotes::attach(&pool, &block, vec![hit.clone()], &window, RecallQuoteMode::Important, 1500, "리아", "민수").await;
+    assert!(out.hits[0].quote.is_none() && out.block == block);
+
+    // 원문이 바뀌면 저장한 인용 대신 지금 글에서 다시 고름
+    sqlx::query("UPDATE messages SET content = '그럼 이번 주말엔 바다로 가는 거다.' WHERE id = ?")
+        .bind(&msg_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let out = quotes::attach(
+        &pool,
+        &block,
+        vec![hit.clone()],
+        &HashSet::new(),
+        RecallQuoteMode::Important,
+        1500,
+        "리아",
+        "민수",
+    )
+    .await;
+    assert_eq!(out.hits[0].quote.as_deref(), Some("그럼 이번 주말엔 바다로 가는 거다."));
+
+    // 숨긴 메시지는 인용하지 않음, off면 아무것도 안 함
+    sqlx::query("UPDATE messages SET meta = '{\"hidden\":true}' WHERE id = ?")
+        .bind(&msg_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let out = quotes::attach(
+        &pool,
+        &block,
+        vec![hit.clone()],
+        &HashSet::new(),
+        RecallQuoteMode::Important,
+        1500,
+        "리아",
+        "민수",
+    )
+    .await;
+    assert!(out.hits[0].quote.is_none());
+    let out = quotes::attach(&pool, &block, vec![hit], &HashSet::new(), RecallQuoteMode::Off, 1500, "리아", "민수").await;
+    assert_eq!(out.added_tokens, 0);
+}
+
+/// 지운 기억 힌트 쿼리: 번호 붙은 `?`와 번호 없는 `?`를 섞으면 sqlx가 LIMIT에 문자열을 넣어 datatype mismatch가 났다
+#[tokio::test]
+async fn tombstone_hints_query_binds_limit_as_number() {
+    let pool = setup_db().await;
+    let hints = super::extract::tombstone_hints(&pool, "c1", "p1").await.unwrap();
+    assert!(hints.is_empty());
+}
+
+/// 기억 요약·추출 모델: 기본 모델이 빈 프로필(Vertex)에서도 고른 모델을 쓴다 (모델 이름 없이 불러 404가 나던 문제)
+#[test]
+fn memory_route_uses_picked_model() {
+    use super::hooks::route_for;
+    // 대화에 API가 없으면 앱 기본 API + 앱에서 고른 모델
+    assert_eq!(
+        route_for(None, "", None, None, "vtx", Some("gemini-x")),
+        ("vtx".into(), Some("gemini-x".into()))
+    );
+    // 기억 그래프 설정의 모델이 먼저
+    assert_eq!(
+        route_for(None, " m-own ", None, None, "vtx", Some("gemini-x")),
+        ("vtx".into(), Some("m-own".into()))
+    );
+    // 대화에 고정한 API·모델
+    assert_eq!(
+        route_for(None, "", Some("other"), Some("conv-model"), "vtx", Some("gemini-x")),
+        ("other".into(), Some("conv-model".into()))
+    );
+    // 대화 API가 앱 기본과 다르고 모델이 없으면 그 API의 기본 모델
+    assert_eq!(route_for(None, "", Some("other"), None, "vtx", Some("gemini-x")), ("other".into(), None));
+    // 대화 API가 앱 기본과 같으면 앱에서 고른 모델
+    assert_eq!(
+        route_for(None, "", Some("vtx"), None, "vtx", Some("gemini-x")),
+        ("vtx".into(), Some("gemini-x".into()))
+    );
+    // 기억 그래프 설정에 앱 기본 API를 골랐으면 앱에서 고른 모델
+    assert_eq!(
+        route_for(Some("vtx"), "", Some("other"), None, "vtx", Some("gemini-x")),
+        ("vtx".into(), Some("gemini-x".into()))
+    );
+}
+
+/// 모델이 subjectType에 type 값("relationship")을 넣어도 응답 전체가 스키마 오류로 버려지지 않는다 (파싱에서 unknown)
+#[test]
+fn extraction_schema_accepts_unknown_subject_type() {
+    let item = serde_json::json!({
+        "action": "create", "confidenceLevel": "explicit", "content": "x", "expiresAtReal": null, "frame": "story",
+        "importance": 0.8, "keywords": ["k"], "sourceMsgIds": ["m1"], "subjectType": "relationship", "targetId": null,
+        "type": "relationship", "updateKind": null, "validFromReal": null, "validFromStory": null, "validUntilReal": null, "validUntilStory": null
+    });
+    for simple in [false, true] {
+        let schema = super::extract::extraction_schema(simple);
+        let problems = crate::adapter::schema::validate(&schema.schema, &serde_json::json!({ "actions": [item.clone()] }));
+        assert!(problems.iter().all(|p| !p.contains("subjectType")), "{problems:?}");
+    }
+    assert_eq!(
+        super::MemorySubjectType::parse_or_unknown(Some("relationship")),
+        super::MemorySubjectType::Unknown
+    );
+}
+
+#[test]
+fn reference_goes_right_before_conversation() {
+    use crate::models::ai_service::{PromptMessage, PromptMessageItem, PromptRole};
+    let item = |role, c: &str| PromptMessageItem {
+        role,
+        content: c.into(),
+        token: 0,
+        images: vec![],
+        source: None,
+    };
+    let mut p = PromptMessage {
+        messages: vec![
+            item(PromptRole::System, "sys"),
+            item(
+                PromptRole::User,
+                "[Clock]
+- x
+
+[Conversation]
+[a] hi
+",
+            ),
+        ],
+        chat_options: Default::default(),
+    };
+    super::extract::insert_reference(
+        &mut p,
+        "[Reference]
+<persona name=\"Min\">
+tall
+</persona>",
+    );
+    assert_eq!(
+        p.messages[1].content,
+        "[Clock]
+- x
+
+[Reference]
+<persona name=\"Min\">
+tall
+</persona>
+
+[Conversation]
+[a] hi
+"
+    );
 }

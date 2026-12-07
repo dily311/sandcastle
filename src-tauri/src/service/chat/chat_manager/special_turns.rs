@@ -65,9 +65,13 @@ impl ChatManager {
         crate::service::chat::notes::apply(&mut context, conv.meta.as_ref());
         if crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SUMMARY) {
             if let Some((block, _)) = crate::service::summary::block_for(db, conversation_id).await {
-                context.system_rules.push(block);
+                context.memory_blocks.push(("summary".into(), block));
             }
         }
+        // 고급 기억: 보내기와 같은 원문 제외·줄거리 블록
+        let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, &preset_id).await;
+        let mut memory_summary = super::context_preview::apply_memory_summary(Some(app), db, &conv, &preset_prompts, &mut context).await;
+        super::context_preview::push_memory_summary(&mut memory_summary, &mut context);
         let history: Vec<(String, String)> = context.history.iter().map(|h| (h.role.clone(), h.content.clone())).collect();
         // 여러 캐릭터 대화: 로어북 '캐릭터' 분류의 등장인물 이름으로도 자른다 (AI가 그 사람 몫을 이어 쓴 것)
         let cast = super::super::cast::cast_names(&context.world_info);
@@ -396,6 +400,10 @@ pub(super) async fn quiet_prompt(
         with_global_vars(app, &mut context);
     }
     crate::service::chat::notes::apply(&mut context, conv.meta.as_ref());
+    // 고급 기억: 보내기와 같은 원문 제외·줄거리 블록
+    let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, &preset_id).await;
+    let mut memory_summary = super::context_preview::apply_memory_summary(app, db, conv, &preset_prompts, &mut context).await;
+    super::context_preview::push_memory_summary(&mut memory_summary, &mut context);
     // 마지막 AI 답장도 맥락이라 지우지 않는다 (대필과 달리 이어 쓸 자리가 아님).
     // 지시를 user_message로 넘겨 월드인포 키워드 스캔·토큰 예산에 포함시키고, Quiet 생성이므로 프롬프트 맨 끝에 붙인다.
     let mut prompt = PromptManager

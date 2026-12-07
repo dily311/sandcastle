@@ -7,11 +7,12 @@
 	import { _ } from "svelte-i18n";
 	import { isSlash, runSlash, slashQueue } from "$features/slash/commands";
 	import QuickReplyBar from "$features/slash/QuickReplyBar.svelte";
+	import { quickReplies } from "$features/slash/quickReply.svelte";
 	import { slashRuns } from "$features/slash/running.svelte";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { onDestroy, tick, untrack } from "svelte";
 	import { silentSend } from "$app/silentSend.svelte";
-	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable, Smartphone, ArrowRightLeft, CalendarClock } from "@lucide/svelte";
+	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, Eye, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, PenLine, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, Undo2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable, Smartphone, ArrowRightLeft, CalendarClock } from "@lucide/svelte";
 	import MoveConvDialog from "./MoveConvDialog.svelte";
 	import { switchSides, takeFirstReply } from "$features/phone/switch.svelte";
 	import { bookmarks, bookmarksOf, type ChatBookmark } from "./bookmarks";
@@ -28,7 +29,7 @@
 	import { Button, type MenuItem } from "$shared/ui";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
-	import { ContextMenu, Dialog, EmptyState, IconButton, Spinner, Textarea } from "$shared/ui";
+	import { Avatar, ContextMenu, Dialog, EmptyState, IconButton, Spinner, Textarea } from "$shared/ui";
 	import Ghostwrite from "$features/ghost/Ghostwrite.svelte";
 	import { ghost } from "$features/ghost/ghost.svelte";
 	import { panel } from "$app/panel.svelte";
@@ -144,8 +145,7 @@
 			{ id: "settings", label: $_("chatView.tabSettings"), icon: SlidersHorizontal },
 			{ id: "context", label: $_("chatView.tabContext"), icon: Gauge },
 			{ id: "toc", label: $_("chatView.tabToc"), icon: ListTree },
-			{ id: "bookmarks", label: $_("chatView.tabBookmarks"), icon: Bookmark },
-			...(plugins.on("summary") || plugins.on("memory") || plugins.on("memory_graph") ? [{ id: "memory", label: $_("chatView.tabMemory"), icon: Database }] : []),
+			...(plugins.on("memory") ? [{ id: "memory", label: $_("chatView.tabMemory"), icon: Database }] : []),
 			...(plugins.on("lint") ? [{ id: "lint", label: $_("chatView.tabLint"), icon: SpellCheck }] : []),
 			{ id: "branches", label: $_("chatView.tabBranches"), icon: GitBranch },
 			{ id: "assets", label: $_("chatView.tabAssets"), icon: Images },
@@ -230,10 +230,9 @@
 		if (sender?.id) return library.persona(sender.id);
 		const name = (m.name ?? sender?.name ?? "").trim();
 		if (name) {
-			const byName = library.personas.find((p) => p.name.trim() === name);
-			if (byName) return byName;
 			const cur = library.persona(library.convPersonaId(conv));
-			return cur && cur.name.trim() === name ? cur : undefined;
+			if (cur && cur.name.trim() === name) return cur;
+			return library.personas.find((p) => p.name.trim() === name);
 		}
 		return library.persona(library.convPersonaId(conv));
 	}
@@ -260,13 +259,36 @@
 		return out;
 	});
 
-	// ---- 스크롤: 맨 아래 근처면 새 내용에 따라감 ----
+	// ---- 스크롤: 맨 아래 근처면 새 내용에 따라감 + 모바일 스크롤 방향에 따라 주변 UI 숨김 ----
 	let scroller: HTMLDivElement | undefined = $state();
 	let stick = true;
+	let lastScrollTop = 0;
+	let scrollDelta = 0;
 	function onscroll() {
 		if (!scroller) return;
-		stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
-		if (scroller.scrollTop < 300 && start > 0) void showEarlier();
+		const st = scroller.scrollTop;
+		const nearBottom = scroller.scrollHeight - st - scroller.clientHeight < 80;
+		stick = nearBottom;
+		if (st < 300 && start > 0) void showEarlier();
+		if (layout.narrow) {
+			const diff = st - lastScrollTop;
+			if (st <= 24 || nearBottom) {
+				layout.chromeHidden = false;
+				scrollDelta = 0;
+			} else if ((diff > 0 && scrollDelta < 0) || (diff < 0 && scrollDelta > 0)) {
+				scrollDelta = diff;
+			} else {
+				scrollDelta += diff;
+				if (scrollDelta > 28) {
+					layout.chromeHidden = true;
+					scrollDelta = 0;
+				} else if (scrollDelta < -18) {
+					layout.chromeHidden = false;
+					scrollDelta = 0;
+				}
+			}
+		}
+		lastScrollTop = st;
 	}
 	async function scrollToEnd(force = false) {
 		await tick();
@@ -426,6 +448,9 @@
 		}
 	}
 	let plusMenu = $state<{ x: number; y: number } | null>(null);
+	let qrShowAll = $state(false);
+	let ghostRef = $state<ReturnType<typeof Ghostwrite> | undefined>();
+	const messageStyle = $derived(theme.chat.messageStyle ?? "document");
 	function openPlus(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		plusMenu = { x: r.left, y: r.top - 8 - 200 };
@@ -533,6 +558,7 @@
 	$effect(() => {
 		void convId;
 		selecting = false;
+		qrShowAll = false;
 	});
 
 	// ---- 분기 / 보낸 컨텍스트 ----
@@ -559,108 +585,15 @@
 		author_note: $_("chatExtra.sources.author_note"),
 		inject: "/inject",
 		recall: $_("chatExtra.sources.recall"),
+		summary: $_("chatExtra.sources.summary"),
+		memory_graph: $_("chatExtra.sources.memory_graph"),
 		regen_extra: $_("chatExtra.sources.regen_extra"),
 		plugin: $_("chatExtra.sources.plugin"),
 		ghost: $_("chatExtra.sources.ghost"),
 	});
 
-	// ---- 읽기 모드: 대화가 읽기 화면(ReadView)으로 바뀐다 (5-E-6-2, ADR-031) ----
-	function toReadMode() {
-		if (conv) void library.setReadMode(conv.id, true);
-	}
-	
-	// ---- 채팅 파일 관리 ----
-	let menu = $state<{ x: number; y: number; align?: "start" | "end" } | null>(null);
-	const menuItems = $derived.by((): MenuItem[] => {
-		const c = conv;
-		if (!c) return [];
-		const parent = (c.meta as { branch?: { parentId: string } } | null)?.branch?.parentId;
-		const folders = library.foldersOf(charId ?? "");
-		const navChildren: MenuItem[] = [
-			{ label: $_("nav.character"), icon: Users, onselect: () => nav.go({ page: "character" }) },
-			...(charId
-				? [
-						{
-							label: character?.name ?? $_("chatView.goCharPage"),
-							icon: UserRound,
-							onselect: () => nav.go({ page: "character", charId: charId ?? undefined }),
-						},
-					]
-				: []),
-			...(parent && library.conversation(parent)
-				? [{ label: $_("chatView.goParentMenu"), icon: CornerUpLeft, separator: true, onselect: () => nav.go({ page: "character", charId, convId: parent }) }]
-				: []),
-		];
-		return [
-			{ label: $_("chatView.navigateMenu"), icon: CornerUpLeft, children: navChildren },
-			...(charId
-				? [
-						{
-							label: $_("chatView.newConvMenu"),
-							icon: Plus,
-							separator: true,
-							onselect: async () => {
-								const created = await library.createConversation(charId);
-								onopen(created.id);
-							},
-						},
-					]
-				: []),
-			// 폰으로 이어 가기 (5-M-6-2): 이어진 폰 대화로, 그사이 일을 요약해 건넴
-			...(plugins.on("phone") ? [{ label: $_("phoneSwitch.toPhone"), icon: Smartphone, separator: true, onselect: () => void switchSides(c) }] : []),
-			{ label: $_("chatView.renameMenu"), icon: Pencil, separator: true, onselect: startRename },
-			// 다른 캐릭터로 옮기기 (5-O-3)
-			...(c.mode !== "phone" ? [{ label: $_("chatExtra.moveConv.menu"), icon: ArrowRightLeft, onselect: () => (moving = c) }] : []),
-			{ label: c.pinned ? $_("chatView.unpinMenu") : $_("chatView.pinMenu"), icon: c.pinned ? PinOff : Pin, onselect: () => library.togglePin(convId) },
-			{
-				label: $_("chatView.forkMenu"),
-				icon: Copy,
-				separator: true,
-				onselect: async () => {
-					const d = await library.duplicate(convId);
-					if (d) nav.go({ page: "character", charId: d.characterId ?? undefined, convId: d.id });
-				},
-			},
-			{
-				label: $_("chatView.branchLastMenu"),
-				icon: GitBranch,
-				disabled: !c.messageCount,
-				onselect: async () => {
-					const [last] = await call(commands.getMessages(convId, 1, null), { source: "chat" });
-					if (!last) return;
-					const b = await library.branch(convId, last.id);
-					nav.go({ page: "character", charId, convId: b.id });
-					toasts.success($_("chatView.branchCreatedToast"));
-				},
-			},
-			...folders.map((f, i) => ({
-				label: $_("chatView.moveFolderMenu", { values: { name: f.name } }),
-				icon: Folder,
-				separator: i === 0,
-				checked: c.folderId === f.id,
-				onselect: () => library.move(c.id, f.id),
-			})),
-			...(c.folderId ? [{ label: $_("chatView.removeFolderMenu"), icon: FolderMinus, onselect: () => library.move(convId, null) }] : []),
-			{ label: $_("chatView.exportMenu"), icon: Download, separator: true, onselect: () => convActions.exportMenu(c) },
-			{ label: $_("common.delete"), icon: Trash2, danger: true, onselect: () => convActions.remove(c) },
-		];
-	});
-
 	/** 다른 캐릭터로 옮기는 중인 대화 (5-O-3) */
 	let moving = $state<Conversation | null>(null);
-
-	function openMenu(e: MouseEvent) {
-		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		menu = { x: r.right, y: r.bottom + 4, align: "end" };
-	}
-
-	async function startRename() {
-		if (!conv) return;
-		const cur = conv.title ?? "";
-		const t = await promptText({ title: $_("chatView.renameConvTitle"), input: { value: cur, placeholder: $_("chatView.renameConvPlaceholder") }, confirmLabel: $_("chatView.renameConfirm") });
-		if (t === null || t === undefined) return;
-		if (t.trim() && t.trim() !== conv.title) await library.rename(conv.id, t);
-	}
 </script>
 
 <div class="chat sc-chat" class:no-list={!listShown || layout.narrow} class:no-panel={!panel.open || layout.narrow}>
@@ -675,21 +608,6 @@
 	{/if}
 
 	<section class="reader" bind:this={readerEl}>
-		<header class="bar" class:listing={listShown}>
-			<div class="left">
-				<IconButton label={listShown ? $_("chatView.closeListAria") : $_("chatView.openListAria")} size="sm" active={listShown} onclick={toggleList}><Scroll /></IconButton>
-			</div>
-			<div>
-				<IconButton label={$_("chatView.readModeAria")} size="sm" onclick={toReadMode}><BookOpen /></IconButton>
-				<IconButton label={$_("chatView.detailsAria")} size="sm" onclick={openMenu}><EllipsisVertical /></IconButton>
-				<ContextMenu
-					at={menu}
-					label={$_("chatView.fileMenuAria")}
-					items={menuItems}
-					onclose={() => (menu = null)}
-				/>
-			</div>
-		</header>
 		{#if selecting}
 			<div class="selbar" role="toolbar" aria-label={$_("chatView.selectToolbarAria")}>
 				<b>{$_("chatView.selectedCount", { values: { count: picked.size } })}</b>
@@ -732,27 +650,53 @@
 					{/each}
 
 					{#if session.live?.kind === "send"}
+						{@const livePersona = library.persona(library.convPersonaId(conv))}
+						{@const liveUserShape = theme.chat.userAvatarFrame}
+						{@const liveCharShape = theme.chat.charAvatarFrame}
+						{@const liveUserGutter = (messageStyle === "bubble" || messageStyle === "messenger") && showAvatars && liveUserShape !== "none"}
+						{@const liveCharGutter = (messageStyle === "bubble" || messageStyle === "messenger") && showAvatars && liveCharShape !== "none"}
+						{@const liveGutterSize = layout.narrow ? 36 : 42}
 						{#if session.live.userText || session.live.userImages}
-							<div class="block user pending sc-msg sc-msg-user sc-msg-live">
-								<div class="who sc-msg-head"><span class="no sc-msg-no">#{session.messages.length + 1}</span><b class="sc-msg-name">{library.persona(library.convPersonaId(conv))?.name ?? $_("chatView.meFallback")}</b><span class="stamp">{$_("chatView.sendingStamp")}</span></div>
-								{#if session.live.userImages}<div class="attach-strip">{#each session.live.userImages as u (u)}<img src={u} alt={$_("chatView.attachedImgAlt")} />{/each}</div>{/if}
-								{#if session.live.userText}<p>{session.live.userText}</p>{/if}
+							<div class="block user pending sc-msg sc-msg-user sc-msg-live" class:style-bubble={messageStyle === "bubble"} class:style-messenger={messageStyle === "messenger"}>
+								{#if liveUserGutter}
+									<div class="msg-gutter">
+										<Avatar name={livePersona?.name ?? $_("chatView.meFallback")} src={fileSrc(livePersona?.avatar)} fit={livePersona?.avatarFit} shape={liveUserShape} frameSrc={liveUserShape === "custom" ? fileSrc(theme.chat.userAvatarFrameImage) : null} size={liveGutterSize} />
+										<span class="no sc-msg-no">#{session.messages.length + 1}</span>
+									</div>
+								{/if}
+								<div class="msg-main" class:msg-bubble-col={messageStyle === "bubble"} class:msg-body={messageStyle === "messenger"}>
+									<div class="who sc-msg-head">{#if !liveUserGutter}<span class="no sc-msg-no">#{session.messages.length + 1}</span>{/if}<b class="sc-msg-name">{livePersona?.name ?? $_("chatView.meFallback")}</b><span class="stamp">{$_("chatView.sendingStamp")}</span></div>
+									<div class:msg-card={messageStyle === "bubble"} class:msg-contents={messageStyle !== "bubble"}>
+										{#if session.live.userImages}<div class="attach-strip">{#each session.live.userImages as u (u)}<img src={u} alt={$_("chatView.attachedImgAlt")} />{/each}</div>{/if}
+										{#if session.live.userText}<p class="live-p">{session.live.userText}</p>{/if}
+									</div>
+								</div>
 							</div>
 						{/if}
-						<div class="block ai sc-msg sc-msg-ai sc-msg-live">
-							<div class="who sc-msg-head"><b class="sc-msg-name">{character?.name ?? "AI"}</b><span class="stamp">{$_("chatView.generatingStamp")}</span></div>
-							{#if liveBlocks.length}
-								<RichText blocks={liveBlocks} {images} />
-							{:else}
-								<div class="typing"><TypingIndicator name={character?.name ?? ""} /></div>
+						<div class="block ai sc-msg sc-msg-ai sc-msg-live" class:style-bubble={messageStyle === "bubble"} class:style-messenger={messageStyle === "messenger"}>
+							{#if liveCharGutter}
+								<div class="msg-gutter">
+									<Avatar name={character?.name ?? "AI"} src={fileSrc(character?.avatar)} fit={character?.avatarFit} shape={liveCharShape} frameSrc={liveCharShape === "custom" ? fileSrc(theme.chat.charAvatarFrameImage) : null} size={liveGutterSize} />
+									<span class="no sc-msg-no">#{session.messages.length + (session.live.userText || session.live.userImages ? 2 : 1)}</span>
+								</div>
 							{/if}
+							<div class="msg-main" class:msg-bubble-col={messageStyle === "bubble"} class:msg-body={messageStyle === "messenger"}>
+								<div class="who sc-msg-head"><b class="sc-msg-name">{character?.name ?? "AI"}</b><span class="stamp">{$_("chatView.generatingStamp")}</span></div>
+								<div class:msg-card={messageStyle === "bubble"} class:msg-contents={messageStyle !== "bubble"}>
+									{#if liveBlocks.length}
+										<RichText blocks={liveBlocks} {images} />
+									{:else}
+										<div class="typing"><TypingIndicator name={character?.name ?? ""} /></div>
+									{/if}
+								</div>
+							</div>
 						</div>
 					{/if}
 				</article>
 			{/if}
 		</div>
 
-		<div class="composer sc-composer">
+		<div class="composer sc-composer" class:chrome-hidden={layout.narrow && layout.chromeHidden && !draft.trim()}>
 			{#if pending.length}
 				<div class="attach-strip pending-strip" aria-label={$_("chatView.attachStripAria")}>
 					{#each pending as p, i (p.url)}
@@ -765,7 +709,7 @@
 			{/if}
 		
 			{#if session && plugins.on("slash")}
-				<QuickReplyBar {session} {conv} getDraft={() => draft} setDraft={(v) => (draft = v)} />
+				<QuickReplyBar {session} {conv} getDraft={() => draft} setDraft={(v) => (draft = v)} bind:showAll={qrShowAll} />
 			{/if}
 			<form
 				class="write"
@@ -776,12 +720,16 @@
 			>
 				<IconButton label={$_("chatView.plusMenuAria")} onclick={openPlus} disabled={!session || session.busy}><Plus /></IconButton>
 				{#if session && plugins.on("ghostwrite")}
-					<Ghostwrite convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
+					<Ghostwrite bind:this={ghostRef} headless convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
 				{/if}
 				<Textarea class="sc-input" bind:value={draft} rows={1} autosize maxRows={8} placeholder={!layout.desktop ? $_("chatView.inputPlaceholderMobile") : appSetting.sendOnEnter ? $_("chatView.inputPlaceholderEnter") : $_("chatView.inputPlaceholderCtrlEnter")} aria-label={$_("chatView.inputAria")} readonly={!!session && ghost.isRunning(session.convId)} {onkeydown} {onpaste} onfocus={() => silentSend.register(sendSilentRef)} />
-				{#if session && (session.busy || slashRuns.isRunning(session.convId))}
-					<!-- 스크립트가 돌면 스크립트째 멈춤 (5-E-20-6-8), 아니면 응답만 -->
-					<IconButton label={slashRuns.isRunning(session.convId) ? $_("chatView.stopScriptAria") : $_("chatView.stopGenAria")} variant="solid" onclick={() => (session && slashRuns.isRunning(session.convId) ? slashRuns.stop(session.convId, session) : session?.cancel())}><Square /></IconButton>
+				{#if session && (session.busy || slashRuns.isRunning(session.convId) || ghost.isRunning(session.convId))}
+					<!-- 대필·스크립트가 돌면 그것을 멈춤, 아니면 응답 생성 멈춤 -->
+					<IconButton
+						label={ghost.isRunning(session.convId) ? $_("extraTools.ghostStopAria") : slashRuns.isRunning(session.convId) ? $_("chatView.stopScriptAria") : $_("chatView.stopGenAria")}
+						variant="solid"
+						onclick={() => (session && ghost.isRunning(session.convId) ? ghost.cancel(session.convId) : session && slashRuns.isRunning(session.convId) ? slashRuns.stop(session.convId, session) : session?.cancel())}
+					><Square /></IconButton>
 				{:else}
 					<IconButton class="sc-send-button" label={$_("chatView.sendAria")} variant="solid" type="submit" disabled={sending}><Send /></IconButton>
 				{/if}
@@ -804,6 +752,16 @@
 			label={$_("chatView.plusMenuAria")}
 			items={[
 				{ label: $_("chatView.attachImgMenu"), icon: ImagePlus, disabled: pending.length >= MAX_ATTACH, onselect: () => fileInput?.click() },
+				...(session && plugins.on("ghostwrite")
+					? ghost.isRunning(session.convId)
+						? [{ label: $_("extraTools.ghostStopAria"), icon: Square, onselect: () => session && ghost.cancel(session.convId) }]
+						: [
+								{ label: $_("extraTools.ghostTitle"), icon: PenLine, disabled: session.busy, onselect: () => ghostRef?.press() },
+								...(ghost.canUndo(session.convId, draft)
+									? [{ label: $_("extraTools.ghostUndoAria"), icon: Undo2, onselect: () => session && ghost.undo(session.convId, (v) => (draft = v)) }]
+									: []),
+							]
+					: []),
 				...(plugins.on("translate")
 					? [{ label: $_("chatView.translateInputMenu"), icon: Languages, disabled: !draft.trim(), onselect: async () => (draft = await translateInput(draft).catch(() => draft)) }]
 					: []),
@@ -816,6 +774,12 @@
 				},
 				{ label: listShown ? $_("chatView.closeListAria") : $_("chatView.openListAria"), icon: PanelLeft, separator: true, onselect: toggleList },
 				{ label: $_("chatView.multiDeleteMenu"), icon: ListChecks, disabled: !session?.messages.length, onselect: startSelect },
+				...(plugins.on("slash") && quickReplies.barHidden
+					? [
+							{ label: $_("extraTools.qrShowAllAria"), icon: Zap, separator: true, onselect: () => (qrShowAll = !qrShowAll) },
+							{ label: $_("extraTools.qrShowBar"), icon: Eye, onselect: () => quickReplies.setBarHidden(false) },
+						]
+					: []),
 				...(parentConv ? [{ label: $_("chatView.goParentMenu"), icon: CornerUpLeft, onselect: goParent }] : []),
 			]}
 			onclose={() => (plusMenu = null)}
@@ -873,33 +837,6 @@
 		min-height: 0;
 		background: var(--surface);
 		position: relative;
-	}
-	.bar {
-		flex: none;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		padding: var(--space-1) var(--space-3);
-		border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
-		background: color-mix(in oklab, var(--surface) 92%, transparent);
-	}
-	.bar :global(.icon-btn) {
-		opacity: 0.72;
-		transition: opacity var(--duration-fast) var(--ease);
-	}
-	.bar:hover :global(.icon-btn),
-	.bar:focus-within :global(.icon-btn),
-	.bar.listing :global(.icon-btn) {
-		opacity: 1;
-	}
-	@media (hover: none) {
-		.bar :global(.icon-btn) {
-			opacity: 1;
-		}
-	}
-	.bar .left {
-		display: flex;
 	}
 	.attach-strip {
 		display: flex;
@@ -1035,6 +972,139 @@
 		border-radius: 0 var(--radius-md) var(--radius-md) 0;
 		background: var(--accent-soft);
 	}
+	.msg-main {
+		min-width: 0;
+	}
+	.msg-contents {
+		display: contents;
+	}
+	.msg-gutter {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 6px;
+		flex: none;
+		padding-top: 2px;
+	}
+	.msg-gutter .no {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		padding: 1px 7px;
+		border-radius: var(--radius-full, 999px);
+		background: color-mix(in oklab, var(--text) 6%, transparent);
+		color: var(--text-muted);
+		font-size: 11px;
+		line-height: 1.4;
+		font-weight: 500;
+	}
+	.block.style-bubble {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-3);
+		width: 100%;
+		margin: 0;
+		padding: 0;
+		border: none;
+		border-radius: 0;
+		background: transparent;
+	}
+	.block.style-bubble.user {
+		border-left: none;
+		border-radius: 0;
+		background: transparent;
+	}
+	.block.style-bubble .msg-bubble-col {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+	.block.style-bubble .msg-card {
+		width: 100%;
+		min-width: 0;
+		padding: var(--space-3) var(--space-4);
+		border: 1px solid var(--border);
+		border-radius: 4px var(--radius-lg) var(--radius-lg) var(--radius-lg);
+		background: var(--surface);
+		box-shadow: var(--shadow-sm);
+	}
+	.block.style-bubble.user .msg-card {
+		border-color: color-mix(in oklab, var(--accent) 28%, var(--border));
+		background: var(--accent-soft);
+	}
+	.block.style-messenger {
+		display: flex;
+		flex-direction: row;
+		align-items: flex-start;
+		gap: var(--space-3);
+		width: 100%;
+		margin: 0;
+		padding: var(--space-1) 0;
+		border: none;
+		border-radius: 0;
+		background: transparent;
+	}
+	.block.style-messenger.user {
+		flex-direction: row-reverse;
+		border-left: none;
+		background: transparent;
+	}
+	.block.style-messenger .msg-body {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		align-items: flex-start;
+	}
+	.block.style-messenger.user .msg-body {
+		align-items: flex-end;
+	}
+	.block.style-messenger.user .who {
+		justify-content: flex-end;
+	}
+	.block.style-messenger.user .live-p {
+		max-width: min(86%, 600px);
+		margin: 0;
+		padding: 8px 14px;
+		border: 1px solid color-mix(in oklab, var(--accent) 28%, var(--border));
+		border-radius: 16px 4px 16px 16px;
+		background: var(--accent-soft);
+	}
+	.block.style-messenger :global(.md) {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 6px;
+		width: 100%;
+	}
+	.block.style-messenger :global(.md > *),
+	.block.style-messenger :global(.ui-html),
+	.block.style-messenger :global(.html),
+	.block.style-messenger :global(.illust),
+	.block.style-messenger :global(.cg),
+	.block.style-messenger .attach-strip {
+		max-width: min(86%, 600px);
+	}
+	.block.style-messenger :global(.cg) {
+		margin: inherit;
+	}
+	.block.style-messenger :global(.md > p) {
+		display: inline-block;
+		width: fit-content;
+		max-width: min(86%, 600px);
+		margin: 0;
+		padding: 8px 14px;
+		border: 1px solid var(--border);
+		border-radius: 4px 16px 16px 16px;
+		background: var(--surface-2);
+	}
+	.block.style-messenger :global(.md > p + p) {
+		margin-top: 0;
+		border-radius: 16px;
+	}
 	.pending {
 		opacity: 0.75;
 	}
@@ -1060,6 +1130,17 @@
 		max-width: var(--page-narrow);
 		width: 100%;
 		margin: 0 auto;
+		max-height: 400px;
+		transition: max-height 180ms ease, opacity 150ms ease, padding 180ms ease, border-color 150ms ease;
+	}
+	.composer.chrome-hidden {
+		max-height: 0;
+		opacity: 0;
+		padding-top: 0;
+		padding-bottom: 0;
+		border-top-color: transparent;
+		overflow: hidden;
+		pointer-events: none;
 	}
 
 	.write {
@@ -1091,12 +1172,6 @@
 	:global(:root[data-bg-image]) .composer {
 		position: relative;
 		z-index: 1;
-	}
-	:global(:root[data-bg-image]) .bar :global(.icon-btn) {
-		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 52%, transparent);
-		border: 1px solid color-mix(in oklab, var(--text) 14%, transparent);
-		backdrop-filter: blur(10px);
-		-webkit-backdrop-filter: blur(10px);
 	}
 	:global(:root[data-bg-image]) .earlier {
 		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 62%, transparent);

@@ -9,7 +9,9 @@
 pub mod chunker;
 pub mod index;
 pub mod maintain;
+pub mod profile;
 pub mod recall;
+pub mod reference;
 pub mod search;
 pub mod store;
 #[cfg(test)]

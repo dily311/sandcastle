@@ -5,7 +5,7 @@
 	import UtilMacroNote from "./UtilMacroNote.svelte";
 	import { presetOf } from "./presetMacros.svelte";
 	import { Plus, Trash2 } from "@lucide/svelte";
-	import { Button, Dialog, IconButton, Input, Switch } from "$shared/ui";
+	import { Button, Dialog, HelpTip, IconButton, Input, Switch } from "$shared/ui";
 	import { ListPlus, SlidersHorizontal } from "@lucide/svelte";
 	import VarDefsEditor from "./VarDefsEditor.svelte";
 	import type { VarDef } from "./library.svelte";
@@ -120,16 +120,18 @@
 </script>
 
 <div class="vars sc-variables">
-	<!-- AI가 변수를 읽고 바꾸기 (5-F-4-4): 기기마다, 기본 꺼짐. 요금이 늘어 부연 설명을 둔다 -->
-	<Switch
-		checked={!!pluginSetting.value?.status?.aiVars}
-		label={$_("varsPanel.aiVarsLabel")}
-		description={$_("varsPanel.aiVarsDesc")}
-		onchange={(v) => {
-			const cur = pluginSetting.value;
-			if (cur) void pluginSetting.save({ ...cur, status: { ...cur.status, aiVars: v } });
-		}}
-	/>
+	<!-- AI가 변수를 읽고 바꾸기 (5-F-4-4): 기기마다, 기본 꺼짐 -->
+	<div class="ai-vars-row">
+		<Switch
+			checked={!!pluginSetting.value?.status?.aiVars}
+			label={$_("varsPanel.aiVarsLabel")}
+			onchange={(v) => {
+				const cur = pluginSetting.value;
+				if (cur) void pluginSetting.save({ ...cur, status: { ...cur.status, aiVars: v } });
+			}}
+		/>
+		<HelpTip text={$_("varsPanel.aiVarsDesc")} />
+	</div>
 	{#if pluginSetting.value?.status?.aiVars}<UtilMacroNote presetId={presetOf(conv)} macro="vars" />{/if}
 	{#each groups as g (g.id)}
 		<section>
@@ -192,6 +194,11 @@
 </Dialog>
 
 <style>
+	.ai-vars-row {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+	}
 	.vars {
 		display: flex;
 		flex-direction: column;

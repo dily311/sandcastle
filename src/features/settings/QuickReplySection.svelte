@@ -7,6 +7,7 @@
 	import { drops, extOf, storeFile } from "$app/drop.svelte";
 	import { localizeImportWarning } from "$lib/utils/backendI18n";
 	import { call, commands } from "$shared/ipc/client";
+	import { ImportConflictBatch, resolveImportConflict } from "$shared/importConflict";
 	import { pickFiles, JSON_FILES } from "$shared/ipc/dialog";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
@@ -119,13 +120,30 @@
 		if (!paths.length) return;
 		const res = resolveScopeTarget(scope, scopeId);
 		if (!res.ok) return;
+		await quickReplies.load();
 		const [inputs, warnings] = await call(commands.readQuickReplyFiles(paths), { source: "slash" });
-		for (const input of inputs) {
-			const s = await quickReplies.save({ ...input, scope, scopeId: res.scopeId, sortOrder: quickReplies.sets.length });
+		const batch = new ImportConflictBatch(inputs.length);
+		let importedSets = 0;
+		let importedButtons = 0;
+		for (let i = 0; i < inputs.length; i++) {
+			const input = inputs[i];
+			const existing = quickReplies.sets.find((s) => s.scope === scope && (scope === "global" || s.scopeId === res.scopeId) && s.name === input.name);
+			let targetId: string | null = null;
+			let sortOrder = quickReplies.sets.length;
+			if (existing) {
+				const choice = await resolveImportConflict({ kind: "quickReply", names: [input.name], batch, remaining: inputs.length - i - 1 });
+				if (choice === "skip") continue;
+				if (choice === "overwrite") {
+					targetId = existing.id;
+					sortOrder = existing.sortOrder;
+				}
+			}
+			const s = await quickReplies.save({ ...input, id: targetId, scope, scopeId: res.scopeId, sortOrder });
 			open[s.id] = true;
+			importedSets++;
+			importedButtons += input.items.length;
 		}
-		const buttons = inputs.reduce((n, s) => n + s.items.length, 0);
-		if (inputs.length) toasts.success($_("settings.quickReplySec.importedToast", { values: { sets: inputs.length, buttons } }));
+		if (importedSets) toasts.success($_("settings.quickReplySec.importedToast", { values: { sets: importedSets, buttons: importedButtons } }));
 		if (warnings.length) toasts.info(warnings.map(localizeImportWarning).join(" · "));
 	}
 	async function importSt(scope: Scope = scopeFilter === "all" ? "global" : scopeFilter, scopeId?: string | null) {

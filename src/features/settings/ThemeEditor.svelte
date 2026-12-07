@@ -508,15 +508,29 @@
 	}
 	.accents button,
 	.accents input {
+		appearance: none;
+		-webkit-appearance: none;
 		width: 28px;
 		height: 28px;
 		padding: 0;
 		border: 2px solid transparent;
 		border-radius: var(--radius-full, 999px);
+		overflow: hidden;
 		cursor: pointer;
 	}
 	.accents input {
-		background: none;
+		background: conic-gradient(from 0deg, #ef4444, #f59e0b, #22c55e, #3b82f6, #a855f7, #ef4444);
+	}
+	.accents input::-webkit-color-swatch-wrapper {
+		padding: 0;
+	}
+	.accents input::-webkit-color-swatch {
+		border: 0;
+		border-radius: 50%;
+	}
+	.accents input::-moz-color-swatch {
+		border: 0;
+		border-radius: 50%;
 	}
 	.accents .on {
 		border-color: var(--text);

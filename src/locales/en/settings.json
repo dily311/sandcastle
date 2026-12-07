@@ -207,6 +207,15 @@
 			"changeFrame": "Change Frame",
 			"multiCharAvatars": "Show Multi-Character Avatars",
 			"multiCharAvatarsDesc": "Replace `Name: dialogue` prefixes with matching character avatars.",
+			"messageStyle": "Message Style",
+			"messageStyleDesc": "Choose between document, speech bubble, or messenger (per-paragraph bubble) layout.",
+			"styleDocument": "Document (Default)",
+			"styleBubble": "Bubble",
+			"styleMessenger": "Messenger (Paragraph Bubbles)",
+			"showModelName": "Show Model Name Text",
+			"showModelNameDesc": "Display the model name text next to the provider icon on AI messages.",
+			"showTokens": "Show Message Tokens",
+			"showTokensDesc": "Show the token count (reported output tokens or estimate) on each message.",
 			"bgGroup": "Background Image",
 			"bgDesc": "Background image for chat screens (supports GIF, copied to app data).",
 			"bgScrim": "Background Scrim (%)",
@@ -382,8 +391,8 @@
 		},
 		"memorySec": {
 			"unifiedTitle": "Memory",
-			"unifiedLead": "Manage enabled memory core plugins (Memory Graph, Chat Summary, Memory Search) and the shared embedding provider in one place.",
-			"sharedEmbedGroup": "Shared Embedding Provider (Memory Graph & Memory Search)",
+			"unifiedLead": "Manage the memory mode and (in Advanced) the shared embedding provider in one place.",
+			"sharedEmbedGroup": "Embedding provider (memory graph · semantic search)",
 			"subTabAria": "Memory sub-settings",
 			"title": "Memory Search",
 			"lead": "Search past conversations semantically. Runs only when you click index/search and may incur embedding API costs.",
@@ -401,7 +410,32 @@
 			"indexAll": "Index All Conversations",
 			"indexAllDesc": "Review conversation count and estimated tokens before starting.",
 			"status": "Status",
-			"statusDesc": "Stored locally in memory.db (excluded from backups and sync)."
+			"statusDesc": "Stored locally in memory.db (excluded from backups and sync).",
+			"modeGroup": "Memory mode",
+			"mode": "Memory mode",
+			"modeDesc": "Simple: summarizes messages pushed out of the window. Advanced: summarizes and extracts every N messages, drops summarized raw messages, and includes the memory graph and semantic search",
+			"modeSimple": "Simple",
+			"modeAdvanced": "Advanced",
+			"summaryLang": "Summary language",
+			"summaryLangDesc": "Language for summaries and memory entries. Leave empty to use the conversation's language (e.g. Korean, English)",
+			"summaryLangPlaceholder": "Same as the conversation",
+			"refGroup": "Send with summaries",
+			"refLead": "When on, these are sent with summary and memory extraction requests so the model knows names and relationships and doesn't re-record established settings. Each request uses more input tokens",
+			"refCharacter": "Character description",
+			"refCharacterDesc": "Description of this conversation's character",
+			"refPersona": "Persona description",
+			"refPersonaDesc": "Description of the persona you use in this conversation",
+			"refWorldInfo": "World info",
+			"refWorldInfoDesc": "Constant entries and entries whose keywords appear in the text being summarized (up to about 2,000 tokens)",
+			"refHeaderDesc": "Header placed before the sent reference material.",
+			"profileGroup": "Per-conversation profiles",
+			"profileLead": "Keeps the current state of the character and persona (appearance, relationships, situation…) as changed by the story, per conversation, and uses it from the next reply. It comes from the same summary call (no extra call) but adds output tokens to it. The original descriptions are not changed",
+			"profileUpdate": "Update profiles",
+			"profileUpdateDesc": "Receive changed profiles while summarizing and apply them to this conversation right away (view and edit in the right panel Memory tab)",
+			"profileReplace": "Put in place of the original descriptions",
+			"profileReplaceDesc": "When off, a block goes right before the chat history so the prompt prefix stays cached. When on, the cache after it is rebuilt each time a profile changes",
+			"profilePromptDesc": "Profile update instruction added to summary requests.",
+			"profileHeaderDesc": "Header of the profile block placed before the chat history."
 		},
 		"summarySec": {
 			"title": "Chat Summary",
@@ -690,7 +724,7 @@
 			"mergeCount": "{count} merges",
 			"reincludeBtn": "Re-include",
 			"noPeers": "No synced devices yet",
-			"rollbackGroup": "Roll Back Merge",
+			"rollbackGroup": "Restore",
 			"rollbackGroupDesc": "Automatic snapshots taken before merges (last 3). Selecting one restores it on next restart.",
 			"useBackupBtn": "Use Snapshot"
 		},
@@ -1219,7 +1253,12 @@
 			"previewUserName": "User",
 			"utilSlotSwitchSummary": "Switch summary instruction",
 			"utilSlotSwitchHandoff": "Switch summary line (top of link text)",
-			"utilSlotSwitchOffer": "Switch suggestion instruction"
+			"utilSlotSwitchOffer": "Switch suggestion instruction",
+			"utilSlotMemoryGraphSummarize": "Advanced Memory Chunk Summary",
+			"utilSlotMemoryGraphStoryHeader": "Advanced Memory Story Header",
+			"utilSlotMemoryReferenceHeader": "Summary Reference Header",
+			"utilSlotMemoryProfileUpdate": "Per-conversation Profile Update",
+			"utilSlotMemoryProfileHeader": "Per-conversation Profile Header"
 		},
 		"presetEditor": {
 			"markerCharDesc": "Character Description",
@@ -1466,6 +1505,10 @@
 		"sharedUi": {
 			"changeProfile": "Change profile",
 			"addManage": "Add · Manage",
+			"searchProfilePlaceholder": "Search…",
+			"searchProfileAria": "Search {label}",
+			"clearSearchAria": "Clear search",
+			"noMatchingProfile": "No items matching \"{query}\".",
 			"bgLabel": "Background",
 			"tagUpload": "Upload",
 			"savedImagesTab": "Saved Images",
@@ -1574,6 +1617,20 @@
 			"stExportWarnings": "{count} items skipped",
 			"stImportGroup": "SillyTavern Import",
 			"stImported": "Imported · {characters} characters, {characterImages} assets, {chats} chats, {books} lorebooks, {presets} presets, {regex} regex, {personas} personas, {backgrounds} backgrounds, {quickReplies} quick replies",
+			"stPersonaMapBtn": "Match duplicate personas ({count})",
+			"stPersonaMapBanner": "Multiple personas share the same name. {count} character mappings need review.",
+			"stPersonaMapTitle": "Match Duplicate Personas",
+			"stPersonaMapDesc": "Imported chats only store persona names, so multiple personas with the same name cannot be matched automatically. Choose which persona belongs to each character.",
+			"stPersonaMapGroup": "\"{name}\" ({count} candidates)",
+			"stPersonaMapApplyAll": "Apply one to all with this name",
+			"stPersonaMapStats": "{chats} chats · {messages} messages",
+			"stPersonaMapCandidates": "Same-name candidates",
+			"stPersonaMapOthers": "Other personas",
+			"stPersonaMapBindChar": "Also set as character default persona",
+			"stPersonaMapApply": "Apply",
+			"stPersonaMapLater": "Later",
+			"stPersonaMapApplied": "Applied personas to {messages} messages across {chars} characters",
+			"stPersonaMapNoDesc": "No description",
 			"stImportProgressTitle": "SillyTavern Import",
 			"stExportProgressTitle": "SillyTavern Export",
 			"stStepPreparing": "Preparing files",
@@ -1829,7 +1886,19 @@
 			"promptsGroup": "Prompts (English defaults · customizable)",
 			"promptExtractDesc": "System prompt used when extracting structured memories from conversations.",
 			"promptStaticHeaderDesc": "Header prepended to the static pinned & shared memory block.",
-			"promptRecallHeaderDesc": "Header prepended to the dynamic recalled memory block."
+			"promptRecallHeaderDesc": "Header prepended to the dynamic recalled memory block.",
+			"storyGroup": "Story summary",
+			"summaryEvery": "Summary size (messages)",
+			"summaryEveryDesc": "Once this many confirmed messages pile up, they are summarized into one chunk and memories are extracted (4–50).",
+			"keepRaw": "Keep raw (recent messages)",
+			"keepRawDesc": "Even if summarized, this many recent messages stay in the prompt verbatim.",
+			"recallQuotes": "Recall source quotes",
+			"recallQuotesDesc": "Attach the original line a recalled memory came from.",
+			"quotesOff": "Off",
+			"quotesImportant": "Important only",
+			"quotesAll": "All",
+			"promptSummarizeDesc": "Instructions for summarizing a chunk and updating the story rollup.",
+			"promptStoryHeaderDesc": "Header of the story block placed in the prompt."
 		}
 	},
 	"corePlugins": {
@@ -1888,16 +1957,8 @@
 				"desc": "Check AI replies for unclosed tags/quotes, repetition, impersonation, banned words, length, and optional auto-rewrite"
 			},
 			"memory": {
-				"name": "Memory Search",
-				"desc": "Search past conversations semantically (indexing sends text to your embedding provider)"
-			},
-			"summary": {
-				"name": "Memory Extension · Chat Summary",
-				"desc": "Summarize older messages outside the context window and pass them to AI automatically"
-			},
-			"memory_graph": {
-				"name": "Memory Graph",
-				"desc": "Manage facts, relationships, promises, and preferences as structured nodes with controlled sharing across modes"
+				"name": "Memory",
+				"desc": "Summarize older messages (Simple) or manage facts, relationships, and semantic search via Memory Graph (Advanced). Switch between Simple and Advanced in settings"
 			},
 			"ghostwrite": {
 				"name": "Ghostwrite",

@@ -21,6 +21,9 @@ const DEFAULT_CHAT: ThemeChatSetting = {
 	showTimestamps: true,
 	showAvatars: true,
 	showMultiCharAvatars: false,
+	messageStyle: "document",
+	showModelName: false,
+	showTokens: false,
 	charAvatarFrame: "circle",
 	charAvatarFrameImage: null,
 	userAvatarFrame: "circle",
@@ -102,6 +105,9 @@ class Theme {
 			showTimestamps: c?.showTimestamps ?? DEFAULT_CHAT.showTimestamps,
 			showAvatars: c?.showAvatars ?? DEFAULT_CHAT.showAvatars,
 			showMultiCharAvatars: c?.showMultiCharAvatars ?? DEFAULT_CHAT.showMultiCharAvatars,
+			messageStyle: this.setting.chat?.messageStyle ?? c?.messageStyle ?? DEFAULT_CHAT.messageStyle,
+			showModelName: this.setting.chat?.showModelName ?? c?.showModelName ?? DEFAULT_CHAT.showModelName,
+			showTokens: this.setting.chat?.showTokens ?? c?.showTokens ?? DEFAULT_CHAT.showTokens,
 			charAvatarFrame: c?.charAvatarFrame ?? DEFAULT_CHAT.charAvatarFrame,
 			charAvatarFrameImage: c?.charAvatarFrameImage ?? DEFAULT_CHAT.charAvatarFrameImage,
 			userAvatarFrame: c?.userAvatarFrame ?? DEFAULT_CHAT.userAvatarFrame,
@@ -216,7 +222,7 @@ class Theme {
 		const baseSurface2 = read("--surface-2");
 		const baseSunken = read("--bg-sunken");
 
-		const scrim = Math.min(0.85, Math.max(0, this.setting.backgroundOpacity ?? 0.35));
+		const scrim = Math.min(1, Math.max(0, this.setting.backgroundOpacity ?? 0.35));
 		const scrimColor = this.scrimColor || baseBg;
 		const bgValue = gradient
 			? gradientCss(gradient)
@@ -235,16 +241,30 @@ class Theme {
 		const panelSunken = this.dark
 			? `color-mix(in srgb, ${baseSunken} 68%, transparent)`
 			: `color-mix(in srgb, ${baseSunken} 80%, transparent)`;
+		const scrimPercent = `${Math.round(scrim * 100)}%`;
 		root.dataset.bgImage = "";
 		el.textContent = [
 			`:root[data-bg-image] {`,
 			`  --bg-solid: ${baseBg};`,
+			`  --surface-solid: ${baseSurface};`,
+			`  --bg: ${panelBg};`,
+			`  --surface: ${panelSurface};`,
+			`  --surface-2: ${panelSurface2};`,
+			`  --bg-sunken: ${panelSunken};`,
 			`  --chat-bg-image: ${bgValue};`,
 			`  --chat-bg-scrim-color: ${scrimColor};`,
 			`  --chat-bg-scrim-alpha: ${scrim};`,
 			`}`,
 			`:root[data-bg-image] body {`,
-			`  background: ${baseBg} ${bgValue} center / cover no-repeat fixed;`,
+			`  background-color: ${baseBg};`,
+			`  background-image: ${bgValue};`,
+			`  background-position: center;`,
+			`  background-size: cover;`,
+			`  background-repeat: no-repeat;`,
+			`  background-attachment: scroll;`,
+			`}`,
+			`:root[data-bg-image][data-bg-scrim] body {`,
+			`  background-image: linear-gradient(color-mix(in srgb, ${scrimColor} ${scrimPercent}, transparent), color-mix(in srgb, ${scrimColor} ${scrimPercent}, transparent)), ${bgValue};`,
 			`}`,
 			`:root[data-bg-image] .sidebar,`,
 			`:root[data-bg-image] .convs,`,

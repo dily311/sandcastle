@@ -64,7 +64,7 @@
 	});
 
 	// 고른 옵션은 이번 실행 동안 기억 (다음 카드도 같은 모양으로)
-	const opts = $state({ imgRatio: "1:1" as CardImgRatio, design: "none" as CardDesign, style: "theme" as CardStyle, txtShadow: false, font: "app" as CardFont, bold: 500, align: "start" as CardAlign, lineSpacing: "", paragraphSpacing: "1.6", size: "0", background: null as string | null, backgroundOverlay: false, speaker: true, time: false });
+	const opts = $state({ imgRatio: "1:1" as CardImgRatio, design: "none" as CardDesign, style: "theme" as CardStyle, txtShadow: false, font: "app" as CardFont, bold: 500, align: "start" as CardAlign, lineSpacing: "", paragraphSpacing: "0.8", size: "0", background: null as string | null, backgroundOverlay: false, speaker: true, time: false });
 	const defaultLineSpacing = $derived(opts.design === "letter" ? 1.9 : 1.6);
 	// 숨길 말·대체어 (5-E-11): 카드 글에만 적용, 이 기기에 기억 (욕설·금지어 목록은 매번 다시 쓰기 번거로움)
 	const MASK_KEY = "sc.card.mask";
@@ -218,7 +218,7 @@
 				<Slider label={$_("textCard.lineSpacingLabel")} bind:value={opts.lineSpacing} min={1} max={2.6} step={0.1} fallback={defaultLineSpacing} unsetLabel={$_("textCard.lineSpacingDefault")} format={(n) => n.toFixed(1)} />
 			</label>
 			<label class="field">
-				<Slider label={$_("textCard.paragraphSpacingLabel")} bind:value={opts.paragraphSpacing} min={0} max={4} step={0.1} fallback={1.6} unsetLabel={$_("textCard.lineSpacingDefault")} format={(n) => n.toFixed(1)} />
+				<Slider label={$_("textCard.paragraphSpacingLabel")} bind:value={opts.paragraphSpacing} min={0} max={4} step={0.1} fallback={0.8} unsetLabel={$_("textCard.lineSpacingDefault")} format={(n) => n.toFixed(1)} />
 			</label>
 			<label class="field"><span>{$_("textCard.hideWordsLabel")}</span><Textarea bind:value={mask.hide} rows={1} autosize maxRows={4} placeholder={$_("textCard.hideWordsPlaceholder")} aria-label={$_("textCard.hideWordsLabel")} /></label>
 			<label class="field"><span>{$_("textCard.replaceWordsLabel")}</span><Textarea bind:value={mask.replace} rows={1} autosize maxRows={4} placeholder={$_("textCard.replaceWordsPlaceholder")} aria-label={$_("textCard.replaceWordsLabel")} /></label>

@@ -129,6 +129,8 @@ impl ChatManager {
         if let Some(e) = effort {
             prompt.chat_options.reasoning_effort = Some(e);
         }
+        // 대화 응답은 늘 캐시 지점을 넣는다 (요약·추출 같은 한 번짜리 호출은 다시 읽지 않아 쓰기 비용만 들어 넣지 않음)
+        prompt.chat_options.prompt_cache = true;
 
         let ai = app
             .try_state::<Arc<AiService>>()

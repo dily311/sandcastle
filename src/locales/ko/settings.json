@@ -207,6 +207,15 @@
 			"changeFrame": "프레임 변경",
 			"multiCharAvatars": "메시지에 멀티 프로필 그림 표시",
 			"multiCharAvatarsDesc": "`캐릭터이름: 대사` 형식의 이름 부분을 아바타로 교체해 표시",
+			"messageStyle": "메시지 스타일",
+			"messageStyleDesc": "대화 메시지를 문서형·말풍선형·메신저형(문단별 말풍선) 중 선택",
+			"styleDocument": "문서 (기본)",
+			"styleBubble": "말풍선",
+			"styleMessenger": "메신저 (문단별 말풍선)",
+			"showModelName": "모델명 텍스트 표시",
+			"showModelNameDesc": "AI 메시지 헤더에 공급자 아이콘 옆으로 모델명을 텍스트로 표시",
+			"showTokens": "메시지 토큰 표시",
+			"showTokensDesc": "각 메시지의 토큰 수(응답 토큰 또는 추정치)를 헤더에 표시",
 			"bgGroup": "배경 이미지",
 			"bgDesc": "대화 화면 배경으로 깔 그림. 여러 장 올려 두고 골라 씀 (움짤 GIF 가능, 앱 데이터에 복사). 더보기에서 지울 수 있음",
 			"bgScrim": "배경 가림막 (%)",
@@ -382,8 +391,8 @@
 		},
 		"memorySec": {
 			"unifiedTitle": "메모리",
-			"unifiedLead": "활성화된 메모리 코어 플러그인(기억 그래프·대화 요약·메모리 검색)과 공용 임베딩 공급자를 한 곳에서 관리합니다.",
-			"sharedEmbedGroup": "공용 임베딩 공급자 (기억 그래프 · 메모리 검색 공용)",
+			"unifiedLead": "기억 방식과 (고급일 때) 공용 임베딩 공급자를 한 곳에서 관리합니다.",
+			"sharedEmbedGroup": "임베딩 공급자 (기억 그래프 · 뜻 검색 공용)",
 			"subTabAria": "메모리 하위 설정",
 			"title": "메모리 검색",
 			"lead": "지난 대화를 뜻으로 찾음. 색인과 검색은 버튼을 눌렀을 때만 돌고, 대화 글이 임베딩 공급자에게 전송되어 요금이 들 수 있음",
@@ -401,7 +410,32 @@
 			"indexAll": "전체 대화 색인",
 			"indexAllDesc": "미리보기에서 대화 수·예상 토큰을 확인한 뒤 시작. 대화마다 '이 대화 색인'은 대화 오른쪽 패널에도 있음",
 			"status": "상태",
-			"statusDesc": "벡터 파일은 앱 데이터 폴더의 memory.db (백업·동기화에는 들어가지 않음)"
+			"statusDesc": "벡터 파일은 앱 데이터 폴더의 memory.db (백업·동기화에는 들어가지 않음)",
+			"modeGroup": "기억 방식",
+			"mode": "기억 방식",
+			"modeDesc": "간단: 창 밖으로 밀린 대화를 줄거리로 요약. 고급: N개마다 요약·추출하고 요약된 원문은 빼며, 기억 그래프·뜻 검색 포함",
+			"modeSimple": "간단",
+			"modeAdvanced": "고급",
+			"summaryLang": "요약 언어",
+			"summaryLangDesc": "요약과 기억 글을 쓸 언어. 비우면 대화와 같은 언어로 씀 (예: Korean, English)",
+			"summaryLangPlaceholder": "대화와 같은 언어",
+			"refGroup": "요약에 함께 보낼 자료",
+			"refLead": "켜면 요약·기억 추출 요청에 함께 보내, 이미 정해진 설정을 기억으로 다시 적지 않고 이름·관계를 바르게 알아봄. 요청마다 입력 토큰이 그만큼 늘어남",
+			"refCharacter": "캐릭터 설명",
+			"refCharacterDesc": "이 대화 캐릭터의 설명",
+			"refPersona": "페르소나 설명",
+			"refPersonaDesc": "이 대화에서 쓰는 내 페르소나의 설명",
+			"refWorldInfo": "월드인포",
+			"refWorldInfoDesc": "상시 항목과, 요약할 대화에서 키워드가 맞은 항목 (최대 약 2,000토큰)",
+			"refHeaderDesc": "함께 보내는 자료 앞에 붙는 머리말.",
+			"profileGroup": "대화별 프로필",
+			"profileLead": "이야기가 바꾼 캐릭터·페르소나의 지금 상태(외모·관계·처지 등)를 대화마다 프로필로 남기고 다음 응답부터 씀. 따로 부르지 않고 요약할 때 같은 호출에서 받으며, 그 호출의 출력 토큰이 늘어남. 원본 설명은 바뀌지 않음",
+			"profileUpdate": "프로필 고쳐 쓰기",
+			"profileUpdateDesc": "요약할 때 바뀐 프로필을 함께 받아 이 대화에 바로 적용 (오른쪽 패널 메모리 탭에서 보고 고치기)",
+			"profileReplace": "원본 설명 자리에 넣기",
+			"profileReplaceDesc": "끄면 대화 기록 바로 앞에 블록으로 넣어 앞부분 캐시가 유지됨. 켜면 프로필이 바뀔 때마다 그 뒤 캐시가 새로 만들어짐",
+			"profilePromptDesc": "요약 요청에 붙는 프로필 고쳐 쓰기 지시.",
+			"profileHeaderDesc": "대화 기록 앞에 넣는 프로필 블록의 머리말."
 		},
 		"summarySec": {
 			"title": "대화 요약",
@@ -690,7 +724,7 @@
 			"mergeCount": "{count}번",
 			"reincludeBtn": "다시 포함",
 			"noPeers": "아직 합친 기기 없음",
-			"rollbackGroup": "합치기 되돌리기",
+			"rollbackGroup": "복원",
 			"rollbackGroupDesc": "합치기 전에 자동으로 만든 사본 (최근 3개). 고르면 다음 시작 때 그 상태로 돌아감",
 			"useBackupBtn": "이 사본으로"
 		},
@@ -1219,7 +1253,12 @@
 			"previewUserName": "나",
 			"utilSlotSwitchSummary": "넘어가기 요약 지시",
 			"utilSlotSwitchHandoff": "넘어가기 요약 한 줄 (연결 글 맨 앞)",
-			"utilSlotSwitchOffer": "넘어가기 제안 지시"
+			"utilSlotSwitchOffer": "넘어가기 제안 지시",
+			"utilSlotMemoryGraphSummarize": "고급 기억 조각 요약·줄거리",
+			"utilSlotMemoryGraphStoryHeader": "고급 기억 줄거리 헤더",
+			"utilSlotMemoryReferenceHeader": "요약 참고 자료 머리말",
+			"utilSlotMemoryProfileUpdate": "대화별 프로필 고쳐 쓰기",
+			"utilSlotMemoryProfileHeader": "대화별 프로필 머리말"
 		},
 		"presetEditor": {
 			"markerCharDesc": "캐릭터 설명",
@@ -1466,6 +1505,10 @@
 		"sharedUi": {
 			"changeProfile": "프로필 바꾸기",
 			"addManage": "추가 · 관리",
+			"searchProfilePlaceholder": "검색…",
+			"searchProfileAria": "{label} 검색",
+			"clearSearchAria": "검색어 지우기",
+			"noMatchingProfile": "\"{query}\"와 일치하는 항목이 없습니다.",
 			"bgLabel": "배경",
 			"tagUpload": "업로드",
 			"savedImagesTab": "저장된 이미지",
@@ -1574,6 +1617,20 @@
 			"stExportWarnings": "넣지 못한 것 {count}개",
 			"stImportGroup": "SillyTavern 가져오기",
 			"stImported": "가져옴 · 캐릭터 {characters}, 에셋 {characterImages}, 채팅 {chats}, 로어북 {books}, 프리셋 {presets}, 정규식 {regex}, 페르소나 {personas}, 배경 {backgrounds}, 빠른 답장 {quickReplies}",
+			"stPersonaMapBtn": "겹친 페르소나 맞추기 ({count})",
+			"stPersonaMapBanner": "같은 이름의 페르소나가 여러 개 감지되어 캐릭터별 확인이 필요한 항목이 {count}개 있습니다.",
+			"stPersonaMapTitle": "같은 이름의 페르소나 맞추기",
+			"stPersonaMapDesc": "대화에는 페르소나 이름만 저장되어 있어, 같은 이름의 페르소나가 여러 개면 자동으로 구분할 수 없습니다. 캐릭터마다 사용한 페르소나를 골라 주세요.",
+			"stPersonaMapGroup": "\"{name}\" (후보 {count}명)",
+			"stPersonaMapApplyAll": "이 이름 전부 한꺼번에 선택",
+			"stPersonaMapStats": "대화 {chats}개 · 메시지 {messages}개",
+			"stPersonaMapCandidates": "같은 이름 후보",
+			"stPersonaMapOthers": "다른 페르소나",
+			"stPersonaMapBindChar": "캐릭터의 기본 페르소나로도 설정",
+			"stPersonaMapApply": "적용",
+			"stPersonaMapLater": "나중에",
+			"stPersonaMapApplied": "캐릭터 {chars}개의 메시지 {messages}개에 페르소나를 적용했습니다",
+			"stPersonaMapNoDesc": "설명 없음",
 			"stImportProgressTitle": "SillyTavern 가져오기",
 			"stExportProgressTitle": "SillyTavern 내보내기",
 			"stStepPreparing": "파일 준비 중",
@@ -1829,7 +1886,19 @@
 			"promptsGroup": "프롬프트 (영어 기본값 · 사용자 편집 가능)",
 			"promptExtractDesc": "대화에서 구조화 기억을 추출할 때 사용하는 시스템 지시문 (JSON 스키마 준수).",
 			"promptStaticHeaderDesc": "핀·공유 고정 기억 블록의 머리글 (변경 시 다음 턴 정적 스냅샷이 갱신됩니다).",
-			"promptRecallHeaderDesc": "매 턴 동적으로 회상된 기억 블록의 머리글."
+			"promptRecallHeaderDesc": "매 턴 동적으로 회상된 기억 블록의 머리글.",
+			"storyGroup": "줄거리 요약",
+			"summaryEvery": "요약 단위 (메시지 수)",
+			"summaryEveryDesc": "확정된 메시지가 이만큼 쌓이면 한 조각으로 요약하고 기억을 추출합니다 (4–50).",
+			"keepRaw": "원문 유지 (최근 메시지 수)",
+			"keepRawDesc": "요약된 메시지라도 최근 이만큼은 원문 그대로 프롬프트에 넣습니다.",
+			"recallQuotes": "회상 근거 원문",
+			"recallQuotesDesc": "떠올린 기억 아래에 근거가 된 원문 한 줄을 붙입니다.",
+			"quotesOff": "끄기",
+			"quotesImportant": "중요한 기억만",
+			"quotesAll": "모두",
+			"promptSummarizeDesc": "대화 조각 요약과 줄거리(롤업) 갱신 지시.",
+			"promptStoryHeaderDesc": "프롬프트에 넣는 줄거리 블록의 머리말."
 		}
 	},
 	"corePlugins": {
@@ -1888,16 +1957,8 @@
 				"desc": "AI 응답의 닫히지 않은 태그·따옴표, 반복, 대사 대신 쓰기, 금지어, 길이 검사 및 자동 재생성(유료 옵션)"
 			},
 			"memory": {
-				"name": "메모리 검색",
-				"desc": "지난 대화를 뜻으로 찾기. 색인하면 대화 글이 임베딩 공급자에게 전송되고 요금이 듦 (버튼을 눌렀을 때만)"
-			},
-			"summary": {
-				"name": "메모리 확장 · 대화 요약",
-				"desc": "프롬프트 창 밖으로 밀려난 오래된 대화를 줄거리로 요약해 AI에게 전달. 켜면 쌓인 만큼 자동으로 요약하고 요금이 듦"
-			},
-			"memory_graph": {
-				"name": "기억 그래프",
-				"desc": "사실·관계·약속·선호를 구조화 노드로 관리하고 모드 간 승격·공유 (메모리 검색·대화 요약과 독립 동작)"
+				"name": "메모리",
+				"desc": "오래된 대화를 요약(간단)하거나 기억 그래프·뜻 검색으로 관리(고급). 설정에서 간단/고급 전환 가능"
 			},
 			"ghostwrite": {
 				"name": "대필",

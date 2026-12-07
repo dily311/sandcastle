@@ -382,7 +382,7 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 	// 대화 캡처 (5-K-4): 가짜 저장
 	save_phone_capture: ({ conversationId, album }) => ({ path: "capture.png", prompt: "", model: "", source: "capture", messageId: null, conversationId, createdAt: Date.now(), meta: [], album, name: "capture.png", tags: ["capture"], readonly: false, folder: null }),
 	// 메신저·대화방 창 (5-I): 미리보기에는 창이 없음
-	open_messenger_window: () => null,
+	open_phone_window: () => null,
 	open_chat_window: () => null,
 	cancel_pending_proactive: () => 0,
 	get_phone_schedule: ({ characterId }) => schedules[characterId as string] ?? [],
@@ -623,10 +623,21 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 	// ---- 가져오기 ----
 	export_sillytavern_data: () => ({ characters: 3, characterImages: 0, chats: 5, books: 2, presets: 2, personas: 2, regex: 1, backgrounds: 0, quickReplies: 2, warnings: [] }),
 	export_preset_sillytavern: () => null,
-	import_sillytavern_data: () => ({ characters: 2, characterImages: 0, chats: 3, books: 1, presets: 1, regex: 2, personas: 1, backgrounds: 0, quickReplies: 1, warnings: ["TextGen Settings: 4개 건너뜀 (Chat Completion 프리셋만 가져옴)", "단체 채팅 1개 건너뜀 (지원하지 않음)"] }),
-	import_sillytavern: ({ path }) => {
-		const p = { id: uid("p"), name: String(path).split(/[\\/]/).pop()!.replace(/\.json$/, ""), description: null, presetType: "chat_completion", sourceFormat: "sillytavern", configJson: {}, settingsJson: { temperature: 1 }, compatibilityJson: null, createdAt: now(), updatedAt: now() };
-		presets.push(p);
+	import_sillytavern_data: () => ({ characters: 2, characterImages: 0, chats: 3, books: 1, presets: 1, regex: 2, personas: 1, backgrounds: 0, quickReplies: 1, warnings: ["TextGen Settings: 4개 건너뜀 (Chat Completion 프리셋만 가져옴)", "단체 채팅 1개 건너뜀 (지원하지 않음)"], duplicatePersonaGroups: [], ambiguousPersonas: [] }),
+	apply_character_persona_mappings: ({ mappings }) => (Array.isArray(mappings) ? mappings.length : 0),
+	check_sillytavern_conflicts: ({ path }) => {
+		const name = String(path).split(/[\\/]/).pop()!.replace(/\.json$/, "");
+		const conflictingNames = presets.some((p) => p.name === name) ? [name] : [];
+		return { kind: "preset", conflictingNames };
+	},
+	check_character_pack_conflicts: () => ({ characters: [], books: [] }),
+	check_game_import_conflicts: () => null,
+	import_sillytavern: ({ path, conflict }) => {
+		const name = String(path).split(/[\\/]/).pop()!.replace(/\.json$/, "");
+		const existing = conflict === "overwrite" ? presets.find((x) => x.name === name) : undefined;
+		const p = existing ?? { id: uid("p"), name, description: null, presetType: "chat_completion", sourceFormat: "sillytavern", configJson: {}, settingsJson: { temperature: 1 }, compatibilityJson: null, createdAt: now(), updatedAt: now() };
+		if (!existing) presets.push(p);
+		else p.updatedAt = now();
 		blocks.set(p.id, [block(p.id, 0, "main", "Main Prompt", "Write the next reply.")]);
 		return { kind: "preset", presetId: p.id, name: p.name, blockCount: 1, regexCount: 0, quickReplyCount: 0, warnings: [] };
 	},

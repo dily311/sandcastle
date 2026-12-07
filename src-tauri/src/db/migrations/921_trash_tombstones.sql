@@ -283,9 +283,6 @@ CREATE TRIGGER personas_untombstone AFTER INSERT ON personas FOR EACH ROW BEGIN 
 CREATE TRIGGER phone_links_tombstone AFTER DELETE ON phone_links FOR EACH ROW BEGIN INSERT OR REPLACE INTO sync_tombstones (tbl, key, deleted_at) VALUES ('phone_links', json_array(OLD.owner_kind, OLD.owner_id, OLD.contact_kind, OLD.contact_id), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)); END;
 CREATE TRIGGER phone_links_untombstone AFTER INSERT ON phone_links FOR EACH ROW BEGIN DELETE FROM sync_tombstones WHERE tbl = 'phone_links' AND key = json_array(NEW.owner_kind, NEW.owner_id, NEW.contact_kind, NEW.contact_id); END;
 
--- proactive_settings (id)
-CREATE TRIGGER proactive_settings_tombstone AFTER DELETE ON proactive_settings FOR EACH ROW BEGIN INSERT OR REPLACE INTO sync_tombstones (tbl, key, deleted_at) VALUES ('proactive_settings', json_array(OLD.id), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)); END;
-CREATE TRIGGER proactive_settings_untombstone AFTER INSERT ON proactive_settings FOR EACH ROW BEGIN DELETE FROM sync_tombstones WHERE tbl = 'proactive_settings' AND key = json_array(NEW.id); END;
 
 -- prompt_blocks (id)
 CREATE TRIGGER prompt_blocks_tombstone AFTER DELETE ON prompt_blocks FOR EACH ROW BEGIN INSERT OR REPLACE INTO sync_tombstones (tbl, key, deleted_at) VALUES ('prompt_blocks', json_array(OLD.id), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)); END;
@@ -306,3 +303,17 @@ CREATE TRIGGER worldinfo_books_untombstone AFTER INSERT ON worldinfo_books FOR E
 -- worldinfo_entries (id)
 CREATE TRIGGER worldinfo_entries_tombstone AFTER DELETE ON worldinfo_entries FOR EACH ROW BEGIN INSERT OR REPLACE INTO sync_tombstones (tbl, key, deleted_at) VALUES ('worldinfo_entries', json_array(OLD.id), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)); END;
 CREATE TRIGGER worldinfo_entries_untombstone AFTER INSERT ON worldinfo_entries FOR EACH ROW BEGIN DELETE FROM sync_tombstones WHERE tbl = 'worldinfo_entries' AND key = json_array(NEW.id); END;
+
+-- 뒤에 생긴 표 (빠른 답장 140, 등장인물 그림 014, 폰 스케줄 122, SNS 125, 약속 127)
+CREATE TRIGGER quick_reply_sets_tombstone AFTER DELETE ON quick_reply_sets FOR EACH ROW BEGIN INSERT OR REPLACE INTO sync_tombstones (tbl, key, deleted_at) VALUES ('quick_reply_sets', json_array(OLD.id), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)); END;
+CREATE TRIGGER quick_reply_sets_untombstone AFTER INSERT ON quick_reply_sets FOR EACH ROW BEGIN DELETE FROM sync_tombstones WHERE tbl = 'quick_reply_sets' AND key = json_array(NEW.id); END;
+CREATE TRIGGER worldinfo_entry_images_tombstone AFTER DELETE ON worldinfo_entry_images FOR EACH ROW BEGIN INSERT OR REPLACE INTO sync_tombstones (tbl, key, deleted_at) VALUES ('worldinfo_entry_images', json_array(OLD.id), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)); END;
+CREATE TRIGGER worldinfo_entry_images_untombstone AFTER INSERT ON worldinfo_entry_images FOR EACH ROW BEGIN DELETE FROM sync_tombstones WHERE tbl = 'worldinfo_entry_images' AND key = json_array(NEW.id); END;
+CREATE TRIGGER phone_schedules_tombstone AFTER DELETE ON phone_schedules FOR EACH ROW BEGIN INSERT OR REPLACE INTO sync_tombstones (tbl, key, deleted_at) VALUES ('phone_schedules', json_array(OLD.character_id), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)); END;
+CREATE TRIGGER phone_schedules_untombstone AFTER INSERT ON phone_schedules FOR EACH ROW BEGIN DELETE FROM sync_tombstones WHERE tbl = 'phone_schedules' AND key = json_array(NEW.character_id); END;
+CREATE TRIGGER sns_posts_tombstone AFTER DELETE ON sns_posts FOR EACH ROW BEGIN INSERT OR REPLACE INTO sync_tombstones (tbl, key, deleted_at) VALUES ('sns_posts', json_array(OLD.id), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)); END;
+CREATE TRIGGER sns_posts_untombstone AFTER INSERT ON sns_posts FOR EACH ROW BEGIN DELETE FROM sync_tombstones WHERE tbl = 'sns_posts' AND key = json_array(NEW.id); END;
+CREATE TRIGGER sns_comments_tombstone AFTER DELETE ON sns_comments FOR EACH ROW BEGIN INSERT OR REPLACE INTO sync_tombstones (tbl, key, deleted_at) VALUES ('sns_comments', json_array(OLD.id), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)); END;
+CREATE TRIGGER sns_comments_untombstone AFTER INSERT ON sns_comments FOR EACH ROW BEGIN DELETE FROM sync_tombstones WHERE tbl = 'sns_comments' AND key = json_array(NEW.id); END;
+CREATE TRIGGER appointments_tombstone AFTER DELETE ON appointments FOR EACH ROW BEGIN INSERT OR REPLACE INTO sync_tombstones (tbl, key, deleted_at) VALUES ('appointments', json_array(OLD.id), CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)); END;
+CREATE TRIGGER appointments_untombstone AFTER INSERT ON appointments FOR EACH ROW BEGIN DELETE FROM sync_tombstones WHERE tbl = 'appointments' AND key = json_array(NEW.id); END;

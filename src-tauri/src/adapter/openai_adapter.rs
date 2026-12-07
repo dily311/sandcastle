@@ -4,8 +4,12 @@ use serde_json::{json, Map, Value};
 
 use crate::{
     adapter::{
-        capabilities::is_official_openai, ensure_success, net_err, parse_err, schema::is_strict_ready, sse::read_sse, tools::CallAssembler, AiProvider,
-        ChatExtras, EmbedRequest, EmbedTask, Embeddings, Generation, OnDelta, ProviderCall, StopKind, ToolChoice, ToolTurn,
+        capabilities::{is_official_openai, supports_stream_usage},
+        ensure_success, net_err, parse_err,
+        schema::is_strict_ready,
+        sse::read_sse,
+        tools::CallAssembler,
+        AiProvider, ChatExtras, EmbedRequest, EmbedTask, Embeddings, Generation, OnDelta, ProviderCall, StopKind, ToolChoice, ToolTurn,
     },
     error::Result,
     models::ai_service::PromptMessage,
@@ -75,8 +79,14 @@ impl OpenAIClient {
         Self::body_with(model, prompt, &ChatExtras::default(), false)
     }
 
-    /// `official`: 공식 OpenAI 주소 — `strict`와 `stream_options`는 공식에서만 보낸다 (호환 서버는 모르는 필드에 400을 내기도 함)
+    #[cfg(test)]
     pub(crate) fn body_with(model: &str, prompt: &PromptMessage, extras: &ChatExtras, official: bool) -> Value {
+        Self::body_with_opts(model, prompt, extras, official, official)
+    }
+
+    /// `official`: 공식 OpenAI 주소 — `strict`는 공식에서만 보낸다.
+    /// `stream_usage`: 스트리밍 끝에 `usage`(+`cached_tokens`)를 받을 수 있는 주소에서만 `stream_options.include_usage`를 보낸다.
+    pub(crate) fn body_with_opts(model: &str, prompt: &PromptMessage, extras: &ChatExtras, official: bool, stream_usage: bool) -> Value {
         let mut messages: Vec<Value> = prompt
             .messages
             .iter()
@@ -101,8 +111,8 @@ impl OpenAIClient {
         body.insert("model".into(), json!(model));
         body.insert("messages".into(), Value::Array(messages));
         body.insert("stream".into(), json!(opts.stream));
-        if official && opts.stream {
-            // 스트림 끝에 실제 사용량을 받는다 (없으면 앱이 추정)
+        if stream_usage && opts.stream {
+            // 스트림 끝에 실제 사용량·cached_tokens를 받는다 (없으면 앱이 추정)
             body.insert("stream_options".into(), json!({ "include_usage": true }));
         }
         if let Some(v) = opts.temperature {
@@ -184,6 +194,8 @@ impl OpenAIClient {
             finish_reason: reason.map(str::to_string),
             usage: super::usage_from(&json["usage"], "prompt_tokens", "completion_tokens"),
             cached_tokens: openai_cached_tokens(&json["usage"]),
+            cache_write_tokens: None,
+            input_excludes_cache: false,
             stop: stop_kind(reason, !tool_calls.is_empty()),
             tool_calls,
             state: None,
@@ -220,8 +232,9 @@ impl AiProvider for OpenAIClient {
 
     async fn generate_with(&self, call: &ProviderCall<'_>, prompt: &PromptMessage, extras: &ChatExtras, on_delta: &mut OnDelta<'_>) -> Result<Generation> {
         let official = is_official_openai(&call.profile.base_url);
+        let stream_usage = supports_stream_usage(&call.profile.base_url);
         let resp = with_auth(call.http.post(call.url("chat/completions")), call.credential)
-            .json(&Self::body_with(&call.profile.model, prompt, extras, official))
+            .json(&Self::body_with_opts(&call.profile.model, prompt, extras, official, stream_usage))
             .send()
             .await
             .map_err(net_err)?;

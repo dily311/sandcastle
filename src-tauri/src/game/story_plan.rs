@@ -490,6 +490,7 @@ pub fn build_context(
         util_prompts: Default::default(),
         phone_link: None,
         phone_clock: None,
+        memory_blocks: vec![],
     };
     let message = format!("Checkpoint: {}. Write a new plan JSON based on the information above.", reason_label(reason));
     (context, message)

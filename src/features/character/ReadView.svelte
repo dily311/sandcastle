@@ -89,7 +89,6 @@
 	$effect(() =>
 		panel.register([
 			{ id: "toc", label: $_("chatExtra.readView.toc"), icon: ListTree },
-			{ id: "bookmarks", label: $_("chatExtra.readView.bookmarks"), icon: Bookmark },
 			{ id: "branches", label: $_("chatExtra.readView.branches"), icon: GitBranch },
 			...(plugins.on("status") ? [{ id: "status", label: $_("chatExtra.readView.status"), icon: Variable }] : []),
 			{ id: "theme", label: $_("chatExtra.readView.theme"), icon: Palette },
@@ -183,10 +182,9 @@
 		if (sender?.id) return library.persona(sender.id);
 		const name = (m.name ?? sender?.name ?? "").trim();
 		if (name) {
-			const byName = library.personas.find((p) => p.name.trim() === name);
-			if (byName) return byName;
 			const cur = library.persona(library.convPersonaId(conv));
-			return cur && cur.name.trim() === name ? cur : undefined;
+			if (cur && cur.name.trim() === name) return cur;
+			return library.personas.find((p) => p.name.trim() === name);
 		}
 		return library.persona(library.convPersonaId(conv));
 	}

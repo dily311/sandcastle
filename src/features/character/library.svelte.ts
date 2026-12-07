@@ -10,14 +10,18 @@ import type {
 	Character_Serialize as Character,
 	ConversationFolder,
 	Conversation_Serialize as Conversation,
+	ImportConflictMode,
 	Persona_Serialize as Persona,
 	PromptPresets_Serialize as Preset,
 	VarDef_Serialize as VarDef,
 } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
+import { resolveSillyTavernConflict, type ImportConflictBatch } from "$shared/importConflict";
+import { regexVersion } from "$shared/stores/regexVersion.svelte";
 import { toasts } from "$shared/stores/toast.svelte";
 import { logs } from "$shared/stores/log.svelte";
 import { resolveVersionItems } from "./cgVariants";
+import { presetMacros } from "./presetMacros.svelte";
 
 const tr = (key: string, values?: Record<string, string | number>) => get(_)(key, values ? { values } : undefined);
 
@@ -397,12 +401,33 @@ class Library {
 	// ---- 가져오기 ----
 	/** SillyTavern 파일(카드·채팅 등). 채팅이면 `characterId`에 붙인다 */
 	/** `quiet`: 여러 파일을 차례로 가져올 때 — 파일마다 목록을 다시 읽거나 알리지 않는다 (경고는 로그에만) */
-	async importSillyTavern(path: string, characterId: string | null = null, opts: { quiet?: boolean } = {}) {
-		const r = await call(commands.importSillytavern(path, null, characterId, null), src);
+	async importSillyTavern(
+		path: string,
+		characterId: string | null = null,
+		opts: { quiet?: boolean; batch?: ImportConflictBatch; remaining?: number; conflict?: ImportConflictMode } = {},
+	) {
+		const conflict = opts.conflict ?? (await resolveSillyTavernConflict(path, { characterId, batch: opts.batch, remaining: opts.remaining, source: "library" }));
+		if (!conflict) return null;
+		const r = await call(commands.importSillytavern(path, null, characterId, null, conflict), src);
 		const warnings = r.warnings.map(localizeImportWarning);
-		if (r.kind === "quickReply" || (r.kind === "character" && r.quickReplyCount > 0)) {
+		if (r.kind === "preset") presetMacros.forget(r.presetId);
+		if (r.kind === "regex" || (r.kind === "character" && r.regexCount > 0) || (r.kind === "preset" && r.regexCount > 0)) {
+			regexVersion.bump();
+		}
+		if (r.kind === "quickReply" || (r.kind === "character" && r.quickReplyCount > 0) || (r.kind === "preset" && r.quickReplyCount > 0)) {
 			void import("$features/slash/quickReply.svelte")
 				.then(({ quickReplies }) => quickReplies.load(true))
+				.catch(() => {});
+		}
+		if (r.kind === "worldInfo" || (r.kind === "character" && r.worldInfoBookId)) {
+			const bid = r.kind === "worldInfo" ? r.book.id : r.worldInfoBookId;
+			void import("$features/lorebook/lorebook.svelte")
+				.then(async ({ lorebook }) => {
+					if (lorebook.loaded) {
+						await lorebook.load();
+						if (bid && lorebook.entries[bid]) await lorebook.loadEntries(bid, true);
+					}
+				})
 				.catch(() => {});
 		}
 		if (opts.quiet) {

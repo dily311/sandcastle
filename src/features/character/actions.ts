@@ -54,7 +54,7 @@ export const convActions = {
 		let started = false;
 		try {
 			const n = await saveTo(
-				`${ch?.name ?? "chat"} - ${conv.title}.${ext}`,
+				`${conv.title}.${ext}`,
 				[filter],
 				(path) => call(commands.exportConversation(conv.id, format, path), { source: "character" }),
 				{
@@ -91,7 +91,7 @@ export const convActions = {
 		let started = false;
 		try {
 			const r = await saveTo(
-				`${ch?.name ?? "chat"} - ${conv.title}.zip`,
+				`${conv.title}.zip`,
 				[PACK_FILES],
 				(path) => call(commands.exportCharacterPack([conv.characterId], [conv.id], path), { source: "character" }),
 				{

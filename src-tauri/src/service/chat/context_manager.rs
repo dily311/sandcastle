@@ -48,6 +48,7 @@ impl ContextManager {
                 content: crate::service::chat::phone_extras::with_transfer_status(&crate::service::chat::illust::strip(&m.content), m.meta.as_ref()),
                 role: m.role,
                 source: None,
+                message_id: Some(m.id),
             })
             .collect();
 
@@ -59,6 +60,7 @@ impl ContextManager {
             util_prompts: Default::default(),
             phone_link: None,
             phone_clock: None,
+            memory_blocks: vec![],
             system_rules: vec![],
             char_name: Some(character.name.clone()),
             user_name: Some(persona.name.clone()),

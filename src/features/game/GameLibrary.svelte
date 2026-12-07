@@ -4,6 +4,7 @@
 	import { Download, Ellipsis, Gamepad2, Pencil, Play, Plus, Search, Trash2, Upload } from "@lucide/svelte";
 	import { Button, ContextMenu, Dialog, EmptyState, Field, IconButton, Input, ItemCard, ListToolbar, Select, SelectBar, SplitButton, type MenuItem } from "$shared/ui";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
+	import { ImportConflictBatch } from "$shared/importConflict";
 	import { pickFiles, PACK_FILES } from "$shared/ipc/dialog";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { relative } from "$shared/time";
@@ -99,8 +100,8 @@
 		const [path] = await pickFiles([{ name: $_("gameLib.packFileLabel"), extensions: ["zip", "tgame"] }, PACK_FILES], false);
 		if (path) await importPath(path);
 	}
-	async function importPath(path: string) {
-		const g = await games.import(path);
+	async function importPath(path: string, opts?: { batch?: ImportConflictBatch; remaining?: number }) {
+		const g = await games.import(path, opts);
 		if (g) toasts.success($_("gameLib.importedToast", { values: { title: g.title } }));
 	}
 	$effect(() =>
@@ -109,7 +110,10 @@
 			hint: $_("gameLib.dropHint"),
 			accept: (f) => ["zip", "tgame"].includes(extOf(f)),
 			ondrop: async (files) => {
-				for (const f of files) await importPath(await storeFile(f)).catch(() => {});
+				const batch = new ImportConflictBatch(files.length);
+				for (let i = 0; i < files.length; i++) {
+					await importPath(await storeFile(files[i]), { batch, remaining: files.length - i - 1 }).catch(() => {});
+				}
 			},
 		}),
 	);
@@ -126,13 +130,12 @@
 	<header class="head">
 		<div class="title-wrap">
 			<h1>{$_("nav.game")}</h1>
-			<span class="count">{games.list.length}{$_("common.unitItem")}</span>
 		</div>
 		<ListToolbar bind:query bind:filter bind:sort bind:selecting placeholder={$_("gameLib.searchPlaceholder")} filters={FILTERS} sorts={SORTS} canSelect={!!games.list.length}>
 			<SplitButton label={$_("common.create")} onclick={startCreate} disabled={!games.templates.length} menuLabel={$_("common.import")} items={[{ label: $_("gameLib.importFile"), icon: Upload, onselect: importGame }]} />
 		</ListToolbar>
 	</header>
-	{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(list.map((g) => g.id)))} ondelete={removePicked} />{/if}
+	{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(list.map((g) => g.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} onclose={() => (selecting = false)} />{/if}
 
 	{#if !games.list.length}
 		<EmptyState title={$_("gameLib.emptyTitle")} description={$_("gameLib.emptyDesc")}>
@@ -206,11 +209,6 @@
 	.head h1 {
 		white-space: nowrap;
 	}
-	.count {
-		color: var(--text-faint);
-		font-size: var(--text-sm);
-		font-variant-numeric: tabular-nums;
-	}
 	.grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(min(220px, 45%), 1fr));
@@ -228,6 +226,15 @@
 	}
 	.caps {
 		font-size: var(--text-xs);
+	}
+	/* 좁은 화면: 앱 타이틀과 중복되는 페이지 제목 숨김 */
+	@media (max-width: 900px) {
+		.head .title-wrap {
+			display: none;
+		}
+		.head {
+			justify-content: flex-end;
+		}
 	}
 	/* 휴대폰 폭: 좌우 여백을 홈과 같게 줄여 도구 줄(찾기·거르기·정렬·선택 + 새로 만들기)이 한 줄에 들어가게 */
 	@media (max-width: 600px) {

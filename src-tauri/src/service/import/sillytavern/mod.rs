@@ -22,13 +22,13 @@ pub mod regex;
 pub mod worldinfo;
 
 use std::{
-    collections::HashMap,
-    path::Path,
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -119,6 +119,26 @@ pub enum SillyTavernKind {
     Chat,
 }
 
+/// 같은 이름의 항목이 이미 있을 때의 처리 방식
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ImportConflictMode {
+    /// 기존 항목을 두고 새로 추가 (기본값)
+    #[default]
+    KeepBoth,
+    /// 같은 이름의 기존 항목을 덮어쓰기 (ID·연결 유지)
+    Overwrite,
+}
+
+/// 가져오기 전 충돌 검사 결과
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportConflictInfo {
+    pub kind: SillyTavernKind,
+    /// 기존에 같은 이름으로 이미 존재하는 항목 이름 목록 (비어 있으면 충돌 없음)
+    pub conflicting_names: Vec<String>,
+}
+
 /// 가져오기 옵션
 #[derive(Clone, Default)]
 pub struct ImportOptions {
@@ -130,6 +150,8 @@ pub struct ImportOptions {
     pub preset_id: Option<String>,
     /// 카드 안의 character_book을 만들지 않는다 (이미 worlds 폴더에서 가져온 로어북을 연결할 때 중복 방지)
     pub skip_character_book: bool,
+    /// 같은 이름의 항목이 있을 때 처리 방식 (기본: 새로 추가)
+    pub conflict: ImportConflictMode,
     /// 단일 대용량 파일(.jsonl 채팅·월드인포 등) 진행률 콜백
     pub progress: Option<Arc<dyn Fn(StProgress) + Send + Sync>>,
 }
@@ -141,6 +163,7 @@ impl std::fmt::Debug for ImportOptions {
             .field("character_id", &self.character_id)
             .field("preset_id", &self.preset_id)
             .field("skip_character_book", &self.skip_character_book)
+            .field("conflict", &self.conflict)
             .field("has_progress", &self.progress.is_some())
             .finish()
     }
@@ -239,8 +262,170 @@ pub fn detect_file(path: &Path) -> Result<SillyTavernKind> {
     Ok(detect(&std::fs::read(path)?)?.0)
 }
 
+fn push_unique(list: &mut Vec<String>, name: String) {
+    if !list.iter().any(|x| x == &name) {
+        list.push(name);
+    }
+}
+
+/// 가져오기 전, 같은 이름의 기존 항목이 있는지 검사한다 (DB를 수정하지 않음).
+pub async fn check_file_conflicts(
+    db: &DbPool,
+    path: &Path,
+    name: Option<String>,
+    character_id: Option<String>,
+    preset_id: Option<String>,
+) -> Result<ImportConflictInfo> {
+    let meta = std::fs::metadata(path).map_err(|e| AppError::io(format!("파일을 열 수 없습니다: {e}")))?;
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(AppError::validation("파일이 너무 큽니다 (50MB 이하)", None));
+    }
+    let bytes = std::fs::read(path)?;
+    let (kind, json) = detect(&bytes)?;
+    let file_name = name
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| path.file_stem().map(|s| s.to_string_lossy().to_string()))
+        .unwrap_or_else(|| "가져온 항목".into());
+
+    let mut conflicting_names = vec![];
+    match kind {
+        SillyTavernKind::Character => {
+            let char_name = card::card_name(&json)?;
+            let exists: Option<String> = sqlx::query_scalar("SELECT id FROM characters WHERE name = ? LIMIT 1")
+                .bind(&char_name)
+                .fetch_optional(db)
+                .await?;
+            if exists.is_some() {
+                conflicting_names.push(char_name);
+            }
+        }
+        SillyTavernKind::WorldInfo => {
+            let book_name = as_str(&json, "name").filter(|s| !s.trim().is_empty()).unwrap_or(&file_name);
+            let exists: Option<String> = sqlx::query_scalar("SELECT id FROM worldinfo_books WHERE name = ? LIMIT 1")
+                .bind(book_name)
+                .fetch_optional(db)
+                .await?;
+            if exists.is_some() {
+                conflicting_names.push(book_name.to_string());
+            }
+        }
+        SillyTavernKind::Preset => {
+            let exists: Option<String> = sqlx::query_scalar("SELECT id FROM prompt_presets WHERE name = ? LIMIT 1")
+                .bind(&file_name)
+                .fetch_optional(db)
+                .await?;
+            if exists.is_some() {
+                conflicting_names.push(file_name);
+            }
+        }
+        SillyTavernKind::Regex => {
+            let mut warnings = vec![];
+            let scope_id = preset_id.filter(|s| !s.is_empty());
+            let scope = if scope_id.is_some() { RegexScope::Preset } else { RegexScope::Global };
+            let scripts = regex::map_regex_scripts(&json, scope, scope_id.clone(), &mut warnings);
+            let scope_str = scope.to_string();
+            for s in scripts {
+                let exists: Option<String> = match &scope_id {
+                    Some(sid) => {
+                        sqlx::query_scalar("SELECT id FROM regex_scripts WHERE scope = ? AND scope_id = ? AND name = ? LIMIT 1")
+                            .bind(&scope_str)
+                            .bind(sid)
+                            .bind(&s.name)
+                            .fetch_optional(db)
+                            .await?
+                    }
+                    None => {
+                        sqlx::query_scalar("SELECT id FROM regex_scripts WHERE scope = ? AND scope_id IS NULL AND name = ? LIMIT 1")
+                            .bind(&scope_str)
+                            .bind(&s.name)
+                            .fetch_optional(db)
+                            .await?
+                    }
+                };
+                if exists.is_some() {
+                    push_unique(&mut conflicting_names, s.name);
+                }
+            }
+        }
+        SillyTavernKind::QuickReply => {
+            let mut warnings = vec![];
+            let (scope, scope_id) = if let Some(pid) = preset_id.filter(|s| !s.is_empty()) {
+                ("preset", Some(pid))
+            } else if let Some(cid) = character_id.filter(|s| !s.is_empty()) {
+                ("character", Some(cid))
+            } else {
+                ("global", None)
+            };
+            let inputs = quick_reply::map_qr_sets(&json, &file_name, scope, scope_id.clone(), &mut warnings);
+            for input in inputs {
+                let exists: Option<String> = match &scope_id {
+                    Some(sid) => {
+                        sqlx::query_scalar("SELECT id FROM quick_reply_sets WHERE scope = ? AND scope_id = ? AND name = ? LIMIT 1")
+                            .bind(scope)
+                            .bind(sid)
+                            .bind(&input.name)
+                            .fetch_optional(db)
+                            .await?
+                    }
+                    None => {
+                        sqlx::query_scalar("SELECT id FROM quick_reply_sets WHERE scope = ? AND scope_id IS NULL AND name = ? LIMIT 1")
+                            .bind(scope)
+                            .bind(&input.name)
+                            .fetch_optional(db)
+                            .await?
+                    }
+                };
+                if exists.is_some() {
+                    push_unique(&mut conflicting_names, input.name);
+                }
+            }
+        }
+        SillyTavernKind::Chat => {
+            // 채팅의 대상 캐릭터가 결정될 때만 같은 제목의 대화를 확인한다
+            let resolved_char = if let Some(cid) = character_id.filter(|s| !s.is_empty()) {
+                Some(cid)
+            } else if let Ok((_, raw)) = chat::parse_jsonl(&bytes) {
+                let mut warnings = vec![];
+                let messages = chat::map_messages(&raw, &mut warnings);
+                let mut counts: Vec<(String, usize)> = vec![];
+                for m in messages.iter().filter(|m| m.role == "assistant" && !m.name.is_empty()) {
+                    match counts.iter_mut().find(|(n, _)| *n == m.name) {
+                        Some((_, c)) => *c += 1,
+                        None => counts.push((m.name.clone(), 1)),
+                    }
+                }
+                counts.sort_by_key(|a| std::cmp::Reverse(a.1));
+                let mut found = None;
+                for (speaker, _) in counts {
+                    let ids = db::conversation::find_character_ids_by_name(db, &speaker).await?;
+                    if ids.len() == 1 {
+                        found = Some(ids[0].clone());
+                        break;
+                    }
+                }
+                found
+            } else {
+                None
+            };
+            if let Some(cid) = resolved_char {
+                let exists: Option<String> = sqlx::query_scalar("SELECT id FROM conversations WHERE character_id = ? AND title = ? LIMIT 1")
+                    .bind(&cid)
+                    .bind(&file_name)
+                    .fetch_optional(db)
+                    .await?;
+                if exists.is_some() {
+                    conflicting_names.push(file_name);
+                }
+            }
+        }
+    }
+
+    Ok(ImportConflictInfo { kind, conflicting_names })
+}
+
 pub async fn import_file_with(db: &DbPool, app_data_dir: &Path, path: &Path, options: ImportOptions) -> Result<SillyTavernImport> {
     let name = options.name;
+    let conflict = options.conflict;
     let meta = std::fs::metadata(path).map_err(|e| AppError::io(format!("파일을 열 수 없습니다: {e}")))?;
     if meta.len() > MAX_FILE_BYTES {
         return Err(AppError::validation("파일이 너무 큽니다 (50MB 이하)", None));
@@ -255,13 +440,13 @@ pub async fn import_file_with(db: &DbPool, app_data_dir: &Path, path: &Path, opt
     match kind {
         SillyTavernKind::Character => {
             let avatar_bytes = card::is_png(&bytes).then_some(bytes.as_slice());
-            import_character(db, app_data_dir, &json, avatar_bytes, options.skip_character_book).await
+            import_character(db, app_data_dir, &json, avatar_bytes, options.skip_character_book, conflict).await
         }
-        SillyTavernKind::Preset => import_preset(db, &json, &file_name).await,
-        SillyTavernKind::Regex => import_regex(db, &json, options.preset_id).await,
-        SillyTavernKind::QuickReply => import_quick_reply(db, &json, &file_name, options.character_id, options.preset_id).await,
-        SillyTavernKind::WorldInfo => import_worldinfo(db, &json, &file_name, options.progress.as_deref()).await,
-        SillyTavernKind::Chat => import_chat(db, &bytes, &file_name, options.character_id, options.progress.as_deref()).await,
+        SillyTavernKind::Preset => import_preset(db, &json, &file_name, conflict).await,
+        SillyTavernKind::Regex => import_regex(db, &json, options.preset_id, conflict).await,
+        SillyTavernKind::QuickReply => import_quick_reply(db, &json, &file_name, options.character_id, options.preset_id, conflict).await,
+        SillyTavernKind::WorldInfo => import_worldinfo(db, &json, &file_name, conflict, options.progress.as_deref()).await,
+        SillyTavernKind::Chat => import_chat(db, &bytes, &file_name, options.character_id, conflict, options.progress.as_deref()).await,
     }
 }
 
@@ -270,6 +455,7 @@ async fn import_chat(
     bytes: &[u8],
     title: &str,
     character_id: Option<String>,
+    conflict: ImportConflictMode,
     progress: Option<&(dyn Fn(StProgress) + Send + Sync)>,
 ) -> Result<SillyTavernImport> {
     let (header, raw) = chat::parse_jsonl(bytes)?;
@@ -326,14 +512,36 @@ async fn import_chat(
         warnings.push(format!("캐릭터를 찾지 못한 화자: {} (이름만 표시됨)", unmatched.join(", ")));
     }
 
-    // 페르소나: 사용자 이름과 같은 페르소나가 하나 있으면 그것, 아니면 기본 페르소나
-    let user_name = messages.iter().find(|m| m.is_user()).map(|m| m.name.clone()).unwrap_or_default();
-    let persona_ids = db::conversation::find_persona_ids_by_name(db, &user_name).await?;
-    let persona_id = if persona_ids.len() == 1 {
-        persona_ids[0].clone()
-    } else {
-        db::conversation::get_system_default_persona(db).await.unwrap_or_else(|_| "default".into())
-    };
+    // 페르소나: 사용자 메시지 이름별로 매칭 (동명 페르소나가 여럿이면 대상 캐릭터의 기본 페르소나를 우선, 없으면 기본 페르소나)
+    let char_default_persona = db::conversation::get_character(db, &main_character)
+        .await
+        .ok()
+        .and_then(|c| c.default_persona_id);
+    let fallback_persona = db::conversation::get_system_default_persona(db).await.unwrap_or_else(|_| "default".into());
+    let mut user_persona_by_name: HashMap<String, String> = HashMap::new();
+    for m in messages.iter().filter(|m| m.is_user()) {
+        let key = m.name.trim().to_string();
+        if user_persona_by_name.contains_key(&key) {
+            continue;
+        }
+        let resolved = if key.is_empty() {
+            char_default_persona.clone().unwrap_or_else(|| fallback_persona.clone())
+        } else {
+            let ids = db::conversation::find_persona_ids_by_name(db, &key).await?;
+            if ids.len() == 1 {
+                ids[0].clone()
+            } else if ids.len() > 1 {
+                if let Some(def) = char_default_persona.as_ref().filter(|d| ids.iter().any(|id| id == *d)) {
+                    def.clone()
+                } else {
+                    fallback_persona.clone()
+                }
+            } else {
+                fallback_persona.clone()
+            }
+        };
+        user_persona_by_name.insert(key, resolved);
+    }
 
     // 작가 노트 (Author's Note): 글·깊이는 대화의 작가 노트로. 빈도·위치(대화 밖)는 없어서 "대화 안 깊이"로 가져온다
     let author_note = chat::author_note(&header["chat_metadata"], &mut warnings);
@@ -343,33 +551,62 @@ async fn import_chat(
     let hidden_count = messages.iter().filter(|m| m.hidden).count();
     let message_count = messages.len();
 
+    let conv_meta = {
+        let mut meta = serde_json::json!({
+            "importedFrom": "sillytavern",
+            "sillytavern": {
+                "chatMetadata": header["chat_metadata"],
+                "userName": header["user_name"],
+                "characterName": header["character_name"],
+            }
+        });
+        if let Some(n) = author_note {
+            meta["authorNote"] = n;
+        }
+        meta
+    };
+
     let mut tx = db.begin().await?;
-    let conversation = db::conversation::create_conversation(
-        &mut *tx,
-        ConversationInput {
-            title: title.to_string(),
-            character_id: main_character.clone(),
-            persona_id: persona_id.clone(),
-            world_info_ids: vec![],
-            mode: "chat".into(),
-            meta: Some({
-                let mut meta = serde_json::json!({
-                "importedFrom": "sillytavern",
-                "sillytavern": {
-                    "chatMetadata": header["chat_metadata"],
-                    "userName": header["user_name"],
-                    "characterName": header["character_name"],
-                }
-                });
-                if let Some(n) = author_note {
-                    meta["authorNote"] = n;
-                }
-                meta
-            }),
-            images_enabled: None,
-        },
-    )
-    .await?;
+    let existing_conv_id = if conflict == ImportConflictMode::Overwrite {
+        sqlx::query_scalar::<_, String>("SELECT id FROM conversations WHERE character_id = ? AND title = ? ORDER BY updated_at DESC LIMIT 1")
+            .bind(&main_character)
+            .bind(title)
+            .fetch_optional(&mut *tx)
+            .await?
+    } else {
+        None
+    };
+
+    let conversation_id = if let Some(existing_id) = existing_conv_id {
+        sqlx::query("DELETE FROM messages WHERE conversation_id = ?")
+            .bind(&existing_id)
+            .execute(&mut *tx)
+            .await?;
+        let now = chrono::Utc::now().timestamp_millis();
+        sqlx::query("UPDATE conversations SET meta = ?, updated_at = ? WHERE id = ?")
+            .bind(conv_meta.to_string())
+            .bind(now)
+            .bind(&existing_id)
+            .execute(&mut *tx)
+            .await?;
+        existing_id
+    } else {
+        let conversation = db::conversation::create_conversation(
+            &mut *tx,
+            ConversationInput {
+                title: title.to_string(),
+                character_id: main_character.clone(),
+                // 빈 값 = 대화에 고정하지 않고 전역 페르소나를 따름 (ADR-028). 고정은 chat_metadata.persona가 있을 때 가져오기 후속 단계에서 건다
+                persona_id: String::new(),
+                world_info_ids: vec![],
+                mode: "chat".into(),
+                meta: Some(conv_meta),
+                images_enabled: None,
+            },
+        )
+        .await?;
+        conversation.id
+    };
 
     let throttle = progress.map(StProgressThrottle::new);
     if let Some(t) = &throttle {
@@ -383,14 +620,18 @@ async fn import_chat(
             _ => None,
         };
         let mut meta = m.meta;
-        let sender_id = if m.role == "user" { Some(persona_id.clone()) } else { character_id.clone() };
+        let sender_id = if m.role == "user" {
+            user_persona_by_name.get(m.name.trim()).cloned().or_else(|| Some(fallback_persona.clone()))
+        } else {
+            character_id.clone()
+        };
         if let (Some(id), Some(sender)) = (sender_id, meta.get_mut("sender").and_then(Value::as_object_mut)) {
             sender.insert("id".into(), Value::String(id));
         }
         db::conversation::insert_message_at(
             &mut *tx,
             MessageInput {
-                conversation_id: conversation.id.clone(),
+                conversation_id: conversation_id.clone(),
                 seq: i as i64 + 1,
                 role: m.role,
                 name: Some(m.name).filter(|n| !n.is_empty()),
@@ -409,7 +650,7 @@ async fn import_chat(
     }
     tx.commit().await?;
 
-    let conversation = db::conversation::get_conversation(db, &conversation.id).await?;
+    let conversation = db::conversation::get_conversation(db, &conversation_id).await?;
     Ok(SillyTavernImport::Chat {
         conversation,
         message_count,
@@ -424,6 +665,7 @@ async fn import_character(
     card_json: &Value,
     avatar_png: Option<&[u8]>,
     skip_character_book: bool,
+    conflict: ImportConflictMode,
 ) -> Result<SillyTavernImport> {
     let mut imported = card::map_card(card_json)?;
     if skip_character_book {
@@ -443,40 +685,115 @@ async fn import_character(
 
     let result: Result<_> = async {
         let mut tx = db.begin().await?;
-        let character = db::conversation::create_character(&mut *tx, imported.character).await?;
+        let existing_id = if conflict == ImportConflictMode::Overwrite {
+            sqlx::query_scalar::<_, String>("SELECT id FROM characters WHERE name = ? ORDER BY updated_at DESC LIMIT 1")
+                .bind(&imported.character.name)
+                .fetch_optional(&mut *tx)
+                .await?
+        } else {
+            None
+        };
+
+        let mut old_avatar_to_remove: Option<String> = None;
+        let (char_id, overwriting) = if let Some(existing_id) = existing_id {
+            let existing = db::conversation::get_character(&mut *tx, &existing_id).await?;
+            let mut updated = imported.character;
+            if updated.avatar.is_some() {
+                if existing.avatar != updated.avatar {
+                    old_avatar_to_remove = existing.avatar.clone();
+                }
+            } else {
+                // JSON 카드 등으로 덮어쓸 때는 기존 아바타를 유지한다
+                updated.avatar = existing.avatar.clone();
+            }
+            updated.favorite = existing.favorite;
+            if updated.default_persona_id.is_none() {
+                updated.default_persona_id = existing.default_persona_id.clone();
+            }
+            if updated.default_prompt_preset_id.is_none() {
+                updated.default_prompt_preset_id = existing.default_prompt_preset_id.clone();
+            }
+            db::conversation::update_character(&mut *tx, &existing_id, &updated).await?;
+            (existing_id, true)
+        } else {
+            let character = db::conversation::create_character(&mut *tx, imported.character).await?;
+            (character.id, false)
+        };
 
         let mut book_id = None;
-        if let Some((book, entries)) = imported.book {
-            let book = db::conversation::create_worldinfo_book(&mut *tx, book).await?;
+        if let Some((book_input, entries)) = imported.book {
+            let existing_book_id = if overwriting {
+                sqlx::query_scalar::<_, String>(
+                    "SELECT w.id FROM worldinfo_books w
+                     JOIN character_worldinfo cw ON cw.book_id = w.id
+                     WHERE cw.character_id = ? AND w.name = ?
+                     ORDER BY w.updated_at DESC LIMIT 1",
+                )
+                .bind(&char_id)
+                .bind(&book_input.name)
+                .fetch_optional(&mut *tx)
+                .await?
+            } else {
+                None
+            };
+            let target_book_id = if let Some(existing_bid) = existing_book_id {
+                db::conversation::update_worldinfo_book(&mut *tx, &existing_bid, &book_input).await?;
+                sqlx::query("DELETE FROM worldinfo_entries WHERE book_id = ?")
+                    .bind(&existing_bid)
+                    .execute(&mut *tx)
+                    .await?;
+                existing_bid
+            } else {
+                let created = db::conversation::create_worldinfo_book(&mut *tx, book_input).await?;
+                db::conversation::create_character_worldinfo_ids(&mut *tx, &char_id, &created.id).await?;
+                created.id
+            };
             for mut e in entries {
-                e.book_id = book.id.clone();
+                e.book_id = target_book_id.clone();
                 db::conversation::upsert_worldinfo_entry(&mut *tx, e).await?;
             }
-            db::conversation::create_character_worldinfo_ids(&mut *tx, &character.id, &book.id).await?;
-            book_id = Some(book.id);
+            book_id = Some(target_book_id);
         }
 
         let mut regex = imported.regex;
+        if overwriting && !regex.is_empty() {
+            sqlx::query("DELETE FROM regex_scripts WHERE scope = 'character' AND scope_id = ?")
+                .bind(&char_id)
+                .execute(&mut *tx)
+                .await?;
+        }
         for r in regex.iter_mut() {
-            r.scope_id = Some(character.id.clone());
+            r.scope_id = Some(char_id.clone());
         }
         let saved = save_regex(&mut tx, regex, &mut imported.warnings).await?;
+
+        if overwriting && !imported.quick_replies.is_empty() {
+            sqlx::query("DELETE FROM quick_reply_sets WHERE scope = 'character' AND scope_id = ?")
+                .bind(&char_id)
+                .execute(&mut *tx)
+                .await?;
+        }
         let mut qr_count = 0usize;
         for mut q in imported.quick_replies {
             q.scope = "character".into();
-            q.scope_id = Some(character.id.clone());
+            q.scope_id = Some(char_id.clone());
             db::quick_reply::upsert_quick_reply_set(&mut *tx, &q).await?;
             qr_count += 1;
         }
         tx.commit().await?;
-        Ok((character, book_id, saved.len(), qr_count))
+        let character = db::conversation::get_character(db, &char_id).await?;
+        Ok((character, book_id, saved.len(), qr_count, old_avatar_to_remove))
     }
     .await;
 
     match result {
-        Ok((mut character, world_info_book_id, regex_count, quick_reply_count)) => {
-            if let Some(id) = &world_info_book_id {
-                character.world_info_ids = vec![id.clone()];
+        Ok((character, world_info_book_id, regex_count, quick_reply_count, old_avatar_to_remove)) => {
+            if let Some(old_path) = old_avatar_to_remove {
+                let avatars_dir = app_data_dir.join("characters").join("avatars");
+                let p = PathBuf::from(&old_path);
+                if p.starts_with(&avatars_dir) {
+                    let _ = std::fs::remove_file(p);
+                }
             }
             Ok(SillyTavernImport::Character {
                 character,
@@ -495,13 +812,36 @@ async fn import_character(
     }
 }
 
-async fn import_preset(db: &DbPool, json: &Value, name: &str) -> Result<SillyTavernImport> {
-    let preset_id = Uuid::new_v4().to_string();
+async fn import_preset(db: &DbPool, json: &Value, name: &str, conflict: ImportConflictMode) -> Result<SillyTavernImport> {
+    let mut tx = db.begin().await?;
+    let existing_id = if conflict == ImportConflictMode::Overwrite {
+        sqlx::query_scalar::<_, String>("SELECT id FROM prompt_presets WHERE name = ? ORDER BY updated_at DESC LIMIT 1")
+            .bind(name)
+            .fetch_optional(&mut *tx)
+            .await?
+    } else {
+        None
+    };
+    let overwriting = existing_id.is_some();
+    let preset_id = existing_id.unwrap_or_else(|| Uuid::new_v4().to_string());
     let mut imported = preset::map_preset(json, &preset_id, name);
     let block_count = imported.blocks.len();
 
-    let mut tx = db.begin().await?;
     db::ai_service::upsert_prompt_preset(&mut *tx, imported.preset).await?;
+    if overwriting {
+        sqlx::query("DELETE FROM prompt_blocks WHERE preset_id = ?")
+            .bind(&preset_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM regex_scripts WHERE scope = 'preset' AND scope_id = ?")
+            .bind(&preset_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM quick_reply_sets WHERE scope = 'preset' AND scope_id = ?")
+            .bind(&preset_id)
+            .execute(&mut *tx)
+            .await?;
+    }
     for b in imported.blocks {
         db::ai_service::upsert_prompt_block(&mut *tx, &preset_id, b).await?;
     }
@@ -525,7 +865,14 @@ async fn import_preset(db: &DbPool, json: &Value, name: &str) -> Result<SillyTav
     })
 }
 
-async fn import_quick_reply(db: &DbPool, json: &Value, name: &str, character_id: Option<String>, preset_id: Option<String>) -> Result<SillyTavernImport> {
+async fn import_quick_reply(
+    db: &DbPool,
+    json: &Value,
+    name: &str,
+    character_id: Option<String>,
+    preset_id: Option<String>,
+    conflict: ImportConflictMode,
+) -> Result<SillyTavernImport> {
     let mut warnings = vec![];
     let (scope, scope_id) = if let Some(pid) = preset_id.filter(|s| !s.is_empty()) {
         ("preset", Some(pid))
@@ -534,7 +881,7 @@ async fn import_quick_reply(db: &DbPool, json: &Value, name: &str, character_id:
     } else {
         ("global", None)
     };
-    let inputs = quick_reply::map_qr_sets(json, name, scope, scope_id, &mut warnings);
+    let inputs = quick_reply::map_qr_sets(json, name, scope, scope_id.clone(), &mut warnings);
     if inputs.is_empty() {
         return Err(AppError::Validation {
             code: crate::error::ErrorCode::InvalidInput,
@@ -544,7 +891,32 @@ async fn import_quick_reply(db: &DbPool, json: &Value, name: &str, character_id:
     }
     let mut tx = db.begin().await?;
     let mut ids = vec![];
-    for input in inputs {
+    let mut used_ids: HashSet<String> = HashSet::new();
+    for mut input in inputs {
+        if conflict == ImportConflictMode::Overwrite {
+            let candidates: Vec<(String, i64)> = match &scope_id {
+                Some(sid) => {
+                    sqlx::query_as("SELECT id, sort_order FROM quick_reply_sets WHERE scope = ? AND scope_id = ? AND name = ? ORDER BY updated_at DESC")
+                        .bind(scope)
+                        .bind(sid)
+                        .bind(&input.name)
+                        .fetch_all(&mut *tx)
+                        .await?
+                }
+                None => {
+                    sqlx::query_as("SELECT id, sort_order FROM quick_reply_sets WHERE scope = ? AND scope_id IS NULL AND name = ? ORDER BY updated_at DESC")
+                        .bind(scope)
+                        .bind(&input.name)
+                        .fetch_all(&mut *tx)
+                        .await?
+                }
+            };
+            if let Some((existing_id, sort_order)) = candidates.into_iter().find(|(id, _)| !used_ids.contains(id)) {
+                used_ids.insert(existing_id.clone());
+                input.id = Some(existing_id);
+                input.sort_order = sort_order;
+            }
+        }
         ids.push(db::quick_reply::upsert_quick_reply_set(&mut *tx, &input).await?);
     }
     tx.commit().await?;
@@ -556,11 +928,40 @@ async fn import_quick_reply(db: &DbPool, json: &Value, name: &str, character_id:
     Ok(SillyTavernImport::QuickReply { sets, warnings })
 }
 
-async fn import_regex(db: &DbPool, json: &Value, preset_id: Option<String>) -> Result<SillyTavernImport> {
+async fn import_regex(db: &DbPool, json: &Value, preset_id: Option<String>, conflict: ImportConflictMode) -> Result<SillyTavernImport> {
     let mut warnings = vec![];
-    let scope = if preset_id.is_some() { RegexScope::Preset } else { RegexScope::Global };
-    let scripts = regex::map_regex_scripts(json, scope, preset_id, &mut warnings);
+    let scope_id = preset_id.filter(|s| !s.is_empty());
+    let scope = if scope_id.is_some() { RegexScope::Preset } else { RegexScope::Global };
+    let mut scripts = regex::map_regex_scripts(json, scope, scope_id.clone(), &mut warnings);
     let mut tx = db.begin().await?;
+    if conflict == ImportConflictMode::Overwrite {
+        let scope_str = scope.to_string();
+        let mut used_ids: HashSet<String> = HashSet::new();
+        for s in &mut scripts {
+            let candidates: Vec<(String, i64)> = match &scope_id {
+                Some(sid) => {
+                    sqlx::query_as("SELECT id, sort_order FROM regex_scripts WHERE scope = ? AND scope_id = ? AND name = ? ORDER BY updated_at DESC")
+                        .bind(&scope_str)
+                        .bind(sid)
+                        .bind(&s.name)
+                        .fetch_all(&mut *tx)
+                        .await?
+                }
+                None => {
+                    sqlx::query_as("SELECT id, sort_order FROM regex_scripts WHERE scope = ? AND scope_id IS NULL AND name = ? ORDER BY updated_at DESC")
+                        .bind(&scope_str)
+                        .bind(&s.name)
+                        .fetch_all(&mut *tx)
+                        .await?
+                }
+            };
+            if let Some((existing_id, sort_order)) = candidates.into_iter().find(|(id, _)| !used_ids.contains(id)) {
+                used_ids.insert(existing_id.clone());
+                s.id = Some(existing_id);
+                s.sort_order = sort_order;
+            }
+        }
+    }
     let ids = save_regex(&mut tx, scripts, &mut warnings).await?;
     tx.commit().await?;
 
@@ -578,21 +979,57 @@ async fn import_regex(db: &DbPool, json: &Value, preset_id: Option<String>) -> R
     Ok(SillyTavernImport::Regex { scripts: saved, warnings })
 }
 
-async fn import_worldinfo(db: &DbPool, json: &Value, name: &str, progress: Option<&(dyn Fn(StProgress) + Send + Sync)>) -> Result<SillyTavernImport> {
+async fn import_worldinfo(
+    db: &DbPool,
+    json: &Value,
+    name: &str,
+    conflict: ImportConflictMode,
+    progress: Option<&(dyn Fn(StProgress) + Send + Sync)>,
+) -> Result<SillyTavernImport> {
     let mut warnings = vec![];
     let entries = worldinfo::map_entries(json, &mut warnings);
     let book_name = as_str(json, "name").filter(|s| !s.trim().is_empty()).unwrap_or(name);
+    let description = as_str(json, "description").map(str::to_string);
 
     let mut tx = db.begin().await?;
-    let book = db::conversation::create_worldinfo_book(
-        &mut *tx,
-        WorldInfoBookInput {
-            id: None,
-            name: book_name.to_string(),
-            description: as_str(json, "description").map(str::to_string),
-        },
-    )
-    .await?;
+    let existing_id = if conflict == ImportConflictMode::Overwrite {
+        sqlx::query_scalar::<_, String>("SELECT id FROM worldinfo_books WHERE name = ? ORDER BY updated_at DESC LIMIT 1")
+            .bind(book_name)
+            .fetch_optional(&mut *tx)
+            .await?
+    } else {
+        None
+    };
+
+    let book_id = if let Some(existing_id) = existing_id {
+        db::conversation::update_worldinfo_book(
+            &mut *tx,
+            &existing_id,
+            &WorldInfoBookInput {
+                id: Some(existing_id.clone()),
+                name: book_name.to_string(),
+                description,
+            },
+        )
+        .await?;
+        sqlx::query("DELETE FROM worldinfo_entries WHERE book_id = ?")
+            .bind(&existing_id)
+            .execute(&mut *tx)
+            .await?;
+        existing_id
+    } else {
+        let created = db::conversation::create_worldinfo_book(
+            &mut *tx,
+            WorldInfoBookInput {
+                id: None,
+                name: book_name.to_string(),
+                description,
+            },
+        )
+        .await?;
+        created.id
+    };
+
     let entry_count = entries.len();
     let throttle = progress.map(StProgressThrottle::new);
     if let Some(t) = &throttle {
@@ -600,7 +1037,7 @@ async fn import_worldinfo(db: &DbPool, json: &Value, name: &str, progress: Optio
         tokio::task::yield_now().await;
     }
     for (i, mut e) in entries.into_iter().enumerate() {
-        e.book_id = book.id.clone();
+        e.book_id = book_id.clone();
         db::conversation::upsert_worldinfo_entry(&mut *tx, e).await?;
         if let Some(t) = &throttle {
             if t.emit(StProgress::counted("import", "books", (i + 1) as u32, entry_count as u32)) {
@@ -609,6 +1046,7 @@ async fn import_worldinfo(db: &DbPool, json: &Value, name: &str, progress: Optio
         }
     }
     tx.commit().await?;
+    let book = db::conversation::get_worldinfo_book(db, &book_id).await?;
     Ok(SillyTavernImport::WorldInfo { book, entry_count, warnings })
 }
 

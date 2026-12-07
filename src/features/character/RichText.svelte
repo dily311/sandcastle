@@ -3,7 +3,7 @@
 	import { HtmlView } from "$shared/ui";
 	import { renderUiHtml } from "$shared/html/markdown";
 	import { lookupCg } from "./cgVariants";
-	import { fileSrc } from "$shared/ipc/file";
+	import { illustSrc } from "$shared/ipc/file";
 	import type { Block } from "./format";
 	import { isStatusPin, pinKey } from "$features/status/pin";
 	import { panel } from "$app/panel.svelte";
@@ -47,7 +47,7 @@
 		<HtmlView code={b.code} />
 	{:else if b.kind === "illust"}
 		<!-- 사용자 삽화 (5-O-4) -->
-		<figure class="illust sc-illust"><img src={fileSrc(b.path)} alt="" loading="lazy" /></figure>
+		<figure class="illust sc-illust"><img src={illustSrc(b.path)} alt="" loading="lazy" /></figure>
 	{:else if b.kind === "cg"}
 		{@const src = lookupCg(images, b.key)}
 		{#if src}
@@ -92,7 +92,6 @@
 	.md :global(q) {
 		quotes: none;
 		color: var(--text);
-		font-weight: 500;
 	}
 	.md :global(del) {
 		color: var(--text-faint);

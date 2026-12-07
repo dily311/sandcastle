@@ -7,7 +7,9 @@ pub use crate::service::import::sillytavern::StProgress;
 use crate::{
     commands::character_image::app_data_dir,
     error::Result,
-    service::import::sillytavern::{detect_file, import_file_with, ImportOptions, SillyTavernImport, SillyTavernKind},
+    service::import::sillytavern::{
+        check_file_conflicts, detect_file, import_file_with, ImportConflictInfo, ImportConflictMode, ImportOptions, SillyTavernImport, SillyTavernKind,
+    },
     state::AppState,
 };
 
@@ -18,6 +20,7 @@ const ST_PROGRESS_EVENT: &str = "st::progress";
 /// - `character_id`: 채팅을 붙일 캐릭터. 비우면 메시지의 캐릭터 이름으로 찾고,
 ///   못 찾으면 오류의 details.speakers에 화자 이름 목록을 담아 돌려준다 (프론트가 캐릭터를 고르게 하면 됨).
 /// - `preset_id`: 정규식 파일을 이 프리셋에 묶어 가져온다 (프리셋과 함께 고른 정규식). 비우면 전역.
+/// - `conflict`: 같은 이름의 항목이 이미 있을 때 처리 방식 (비우면 새로 추가).
 #[tauri::command]
 #[specta::specta]
 pub async fn import_sillytavern(
@@ -27,6 +30,7 @@ pub async fn import_sillytavern(
     name: Option<String>,
     character_id: Option<String>,
     preset_id: Option<String>,
+    conflict: Option<ImportConflictMode>,
 ) -> Result<SillyTavernImport> {
     let base = app_data_dir(&app)?;
     let emit_app = app.clone();
@@ -44,6 +48,7 @@ pub async fn import_sillytavern(
             name,
             character_id,
             preset_id,
+            conflict: conflict.unwrap_or_default(),
             progress: Some(progress),
             ..Default::default()
         },
@@ -60,6 +65,19 @@ pub async fn import_sillytavern(
 #[specta::specta]
 pub fn detect_sillytavern(path: String) -> Result<SillyTavernKind> {
     detect_file(&PathBuf::from(path))
+}
+
+/// 가져오기 전 같은 이름의 기존 항목이 있는지 검사한다 (DB 변경 없음)
+#[tauri::command]
+#[specta::specta]
+pub async fn check_sillytavern_conflicts(
+    state: State<'_, AppState>,
+    path: String,
+    name: Option<String>,
+    character_id: Option<String>,
+    preset_id: Option<String>,
+) -> Result<ImportConflictInfo> {
+    check_file_conflicts(&state.db, &PathBuf::from(path), name, character_id, preset_id).await
 }
 
 /// SillyTavern 전체 데이터 가져오기 (사용자 폴더 `data/default-user`를 압축한 zip).
@@ -111,6 +129,16 @@ pub async fn import_sillytavern_data(
         ),
     }
     res
+}
+
+/// SillyTavern 데이터 가져오기 후, 동명 페르소나가 사용된 캐릭터·대화에 사용자가 고른 페르소나를 일괄 반영한다.
+#[tauri::command]
+#[specta::specta]
+pub async fn apply_character_persona_mappings(
+    state: State<'_, AppState>,
+    mappings: Vec<crate::service::import::sillytavern::data::CharacterPersonaMapping>,
+) -> Result<usize> {
+    crate::service::import::sillytavern::data::apply_character_persona_mappings(&state.db, mappings).await
 }
 
 /// 샌드캐슬 데이터를 SillyTavern 사용자 폴더 모양 zip으로 (캐릭터 카드·이미지 에셋·채팅·로어북·페르소나·전역 정규식·배경·빠른 답장)

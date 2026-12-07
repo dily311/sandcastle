@@ -7,6 +7,8 @@ use crate::{
     models::settings::SettingsDomain,
 };
 
+pub struct BackendReady(pub std::sync::atomic::AtomicBool);
+
 const STORE_PATH: &str = "settings.json";
 pub struct SettingsState<T>(pub Mutex<T>);
 

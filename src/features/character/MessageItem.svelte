@@ -1,10 +1,9 @@
 <script lang="ts">
-	import { edgeOf, swipeOf } from "$app/gesture";
 	import { _ } from "svelte-i18n";
 	import { nav } from "$app/nav.svelte";
 	import { library } from "./library.svelte";
 	import { castStore } from "./castStore.svelte";
-	import { Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, Languages, Pencil, RefreshCw, Square, Trash2, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
+	import { ArrowLeftRight, Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, Languages, Pencil, RefreshCw, Square, Trash2, UserRound, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Badge, Button, ContextMenu, IconButton, ProviderIcon, Textarea, type MenuItem, Avatar } from "$shared/ui";
@@ -13,6 +12,8 @@
 	import { absolute, relative } from "$shared/time";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
+	import { imageViewer } from "$shared/stores/imageViewer.svelte";
+	import { estimateTokens } from "$shared/token";
 	import { theme } from "$app/theme.svelte";
 	import { toBlocks } from "./format";
 	import RichText from "./RichText.svelte";
@@ -124,24 +125,21 @@
 	const blocks = $derived(toBlocks(text, { safeHtml: plugins.on("html"), speakers: multi, avatarOf: speakerAvatar }));
 	const swipes = $derived(meta.swipes?.length ?? 0);
 	const swipeId = $derived(meta.swipeId ?? 0);
-	// 마지막 AI 메시지를 옆으로 쓸면 다른 응답 (5-C-4-1): 왼쪽 = 다음, 오른쪽 = 이전.
-	// 끝에서 쓸어도 새 응답은 만들지 않는다 — 요금이 드는 호출이라 잘못 쓸어서 생기지 않게 "새 응답" 단추로만 (Explicit Execution)
-	let touchFrom: { x: number; y: number } | null = null;
-	function swipeStart(e: TouchEvent) {
-		const t = e.touches[0];
-		const canSwipe = isAi && isLast && !editing && !live && !readonly && !session.busy && swipes > 1;
-		touchFrom = canSwipe && !edgeOf(t.clientX, window.innerWidth) ? { x: t.clientX, y: t.clientY } : null;
-	}
-	function swipeMove(e: TouchEvent) {
-		if (!touchFrom) return;
-		const t = e.touches[0];
-		const dir = swipeOf(touchFrom, { x: t.clientX, y: t.clientY });
-		if (!dir) return;
-		touchFrom = null;
-		if (dir === "left" && swipeId < swipes - 1) void session.swipe(msg, 1);
-		else if (dir === "right" && swipeId > 0) void session.swipe(msg, -1);
-	}
 	const model = $derived(meta.info?.model || undefined);
+	const messageStyle = $derived(theme.chat.messageStyle ?? "document");
+	const showAvatar = $derived(avatar !== undefined && avatarShape !== "none");
+	const sideGutter = $derived((messageStyle === "bubble" || messageStyle === "messenger") && showAvatar);
+	const gutterAvatarSize = $derived(layout.narrow ? 36 : 42);
+	const reportedTokens = $derived(
+		typeof meta.info?.outputTokens === "number"
+			? meta.info.outputTokens
+			: typeof meta.info?.tokens === "number"
+				? meta.info.tokens
+				: null,
+	);
+	const tokenExact = $derived(reportedTokens !== null && !live);
+	const tokenCount = $derived(reportedTokens !== null && !live ? reportedTokens : estimateTokens(msg.content));
+	const speakerLabel = $derived(msg.name ?? (isAi ? "AI" : $_("msgItem.meFallback")));
 	/** 응답 길이 한도에서 끊긴 답 (5-E-20-6-6) */
 	const truncated = $derived(["length", "max_tokens", "MAX_TOKENS"].includes(String((meta.info as { finishReason?: string } | undefined)?.finishReason ?? "")));
 
@@ -163,7 +161,8 @@
 		if (!img?.path) return;
 		const ta = el?.querySelector<HTMLTextAreaElement>(".edit textarea");
 		const at = ta ? ta.selectionStart : draft.length;
-		const tag = `\n<illust>${img.path}</illust>\n`;
+		const name = img.path.split(/[\\/]/).pop() || img.path;
+		const tag = `\n<illust>${name}</illust>\n`;
 		draft = draft.slice(0, at) + tag + draft.slice(at);
 	}
 	// 터치 화면: 메시지를 누르면 도구 줄을 보이고, 다른 곳을 누르면 숨김
@@ -288,12 +287,72 @@
 			{ label: meta.hidden ? $_("msgItem.showToAi") : $_("msgItem.hideFromAi"), icon: meta.hidden ? Eye : EyeOff, onselect: () => session.setHidden(msg, !meta.hidden) },
 		];
 		if (isAi && isLast) {
+			const swipeList = meta.swipes ?? [];
+			const swipeChildren: MenuItem[] = [
+				{ id: "swipe-prev", label: $_("msgItem.prevSwipeAria"), icon: ChevronLeft, disabled: swipeId === 0 || session.busy, onselect: () => session.swipe(msg, -1) },
+				{
+					id: "swipe-next",
+					label: swipeId >= swipes - 1 ? $_("msgItem.newSwipeAria") : $_("msgItem.nextSwipeAria"),
+					icon: ChevronRight,
+					disabled: session.busy,
+					onselect: () => session.swipe(msg, 1),
+				},
+				...(swipeList.length > 1
+					? swipeList.map((s, idx) => {
+							const snippet = s.content.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 28);
+							return {
+								id: `swipe-${idx}`,
+								label: snippet ? `${idx + 1}. ${snippet}` : `#${idx + 1}`,
+								checked: idx === swipeId,
+								disabled: session.busy,
+								separator: idx === 0,
+								onselect: () => session.swipeTo(msg, idx),
+							};
+						})
+					: []),
+			];
 			out.push(
-				{ label: $_("msgItem.regenFresh"), icon: RefreshCw, separator: true, disabled: session.busy, onselect: () => session.regenerate(false) },
+				{ label: $_("msgItem.swipeMenu"), icon: ArrowLeftRight, value: `${swipeId + 1} / ${Math.max(swipes, 1)}`, separator: true, children: swipeChildren },
+				{ label: $_("msgItem.regenFresh"), icon: RefreshCw, disabled: session.busy, onselect: () => session.regenerate(false) },
 				{ label: $_("msgItem.regenWithTitle"), icon: Sparkles, disabled: session.busy, onselect: regenerateWith },
 			);
 		}
 		if (isAi) out.push({ label: $_("msgItem.viewPrompt"), icon: FileSearch, separator: !(isAi && isLast), onselect: () => onprompt(msg) });
+		if (!isAi && msg.role === "user" && library.personas.length > 0) {
+			const sender = (msg.meta as { sender?: { id?: string; name?: string } } | null)?.sender;
+			const curPersonaId = sender?.id ?? null;
+			const nameCounts = new Map<string, number>();
+			for (const p of library.personas) {
+				const k = p.name.trim().toLowerCase();
+				nameCounts.set(k, (nameCounts.get(k) ?? 0) + 1);
+			}
+			const personaChildren: MenuItem[] = library.personas.map((p) => {
+				const isDup = (nameCounts.get(p.name.trim().toLowerCase()) ?? 0) > 1;
+				const desc = p.description?.replace(/\s+/g, " ").trim();
+				const hint = p.alias?.trim() || (isDup && desc ? (desc.length > 22 ? `${desc.slice(0, 22)}…` : desc) : undefined);
+				return {
+					id: `persona-${p.id}`,
+					label: p.name,
+					value: hint,
+					avatar: { name: p.name, src: fileSrc(p.avatar), fit: p.avatarFit, color: p.color || null },
+					checked: curPersonaId === p.id,
+					onselect: async () => {
+						if (curPersonaId === p.id) return;
+						await session.setMessagePersona(msg, p.id);
+						toasts.show({ tone: "success", message: $_("msgItem.personaSwitchedToast", { values: { name: p.name } }), log: false });
+					},
+				};
+			});
+			const curPersona = curPersonaId ? library.persona(curPersonaId) : undefined;
+			out.push({
+				id: "switch-persona",
+				label: $_("msgItem.switchPersonaMenu"),
+				icon: UserRound,
+				value: curPersona ? (curPersona.alias?.trim() ? `${curPersona.name} (${curPersona.alias.trim()})` : curPersona.name) : speakerLabel,
+				separator: true,
+				children: personaChildren,
+			});
+		}
 		if (plugins.on("translate")) out.push({ label: translation ? (showOriginal ? $_("msgItem.showTrans") : $_("msgItem.showOrig")) : $_("msgItem.translateMenu"), icon: Languages, disabled: toolBusy === "translate", onselect: translate });
 		if (plugins.on("tts")) out.push(sayItem);
 		if (plugins.on("imagegen") && isAi) out.push({ label: $_("msgItem.drawScene"), icon: ImagePlus, disabled: toolBusy === "draw", onselect: draw });
@@ -306,11 +365,49 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div bind:this={el} class="block sc-msg" class:ai={isAi} class:user={!isAi} class:sc-msg-ai={isAi} class:sc-msg-user={!isAi} class:sc-msg-hidden={meta.hidden} class:hidden={meta.hidden} class:selecting class:picked={selected} id="msg-{msg.id}" data-no={no} class:tapped onclick={tap} oncontextmenu={openMenu} ontouchstart={swipeStart} ontouchmove={swipeMove}>
+<div bind:this={el} class="block sc-msg" class:ai={isAi} class:user={!isAi} class:sc-msg-ai={isAi} class:sc-msg-user={!isAi} class:sc-msg-hidden={meta.hidden} class:hidden={meta.hidden} class:selecting class:picked={selected} class:editing class:style-bubble={messageStyle === "bubble"} class:style-messenger={messageStyle === "messenger"} class:has-gutter={sideGutter} id="msg-{msg.id}" data-no={no} class:tapped onclick={tap} oncontextmenu={openMenu}>
+	{#if sideGutter}
+		<div class="msg-gutter">
+			{#if selecting}<input class="pick" type="checkbox" checked={selected} aria-label={$_("msgItem.selectMsgAria", { values: { no } })} onclick={(e) => e.stopPropagation()} onchange={(e) => onselect?.(msg, e.currentTarget.checked)} />{/if}
+			{#if avatar}
+				<button
+					type="button"
+					class="avatar-btn"
+					aria-label={$_("msgItem.viewAvatarAria", { values: { name: speakerLabel } })}
+					onclick={(e) => {
+						e.stopPropagation();
+						imageViewer.open({ src: avatar, name: speakerLabel });
+					}}
+				>
+					<Avatar name={speakerLabel} src={avatar} fit={avatarFit} shape={avatarShape === "none" ? "circle" : avatarShape} frameSrc={avatarFrameSrc} size={gutterAvatarSize} />
+				</button>
+			{:else}
+				<Avatar name={speakerLabel} src={avatar} fit={avatarFit} shape={avatarShape === "none" ? "circle" : avatarShape} frameSrc={avatarFrameSrc} size={gutterAvatarSize} />
+			{/if}
+			<span class="no sc-msg-no">#{no}</span>
+		</div>
+	{/if}
+	<div class="msg-main" class:msg-bubble-col={messageStyle === "bubble"} class:msg-body={messageStyle === "messenger"}>
 	<div class="who sc-msg-head">
-		{#if selecting}<input class="pick" type="checkbox" checked={selected} aria-label={$_("msgItem.selectMsgAria", { values: { no } })} onclick={(e) => e.stopPropagation()} onchange={(e) => onselect?.(msg, e.currentTarget.checked)} />{/if}
-		{#if avatar !== undefined && avatarShape !== "none"}<Avatar name={msg.name ?? (isAi ? "AI" : $_("msgItem.meFallback"))} src={avatar} fit={avatarFit} shape={avatarShape} frameSrc={avatarFrameSrc} size={avatarShape === "rect" || avatarShape === "custom" ? 30 : 24} />{/if}
-		<span class="no sc-msg-no">#{no}</span><b class="sc-msg-name">{msg.name ?? (isAi ? "AI" : $_("msgItem.meFallback"))}</b>
+		{#if selecting && !sideGutter}<input class="pick" type="checkbox" checked={selected} aria-label={$_("msgItem.selectMsgAria", { values: { no } })} onclick={(e) => e.stopPropagation()} onchange={(e) => onselect?.(msg, e.currentTarget.checked)} />{/if}
+		{#if showAvatar && !sideGutter}
+			{#if avatar}
+				<button
+					type="button"
+					class="avatar-btn"
+					aria-label={$_("msgItem.viewAvatarAria", { values: { name: speakerLabel } })}
+					onclick={(e) => {
+						e.stopPropagation();
+						imageViewer.open({ src: avatar, name: speakerLabel });
+					}}
+				>
+					<Avatar name={speakerLabel} src={avatar} fit={avatarFit} shape={avatarShape === "none" ? "circle" : avatarShape} frameSrc={avatarFrameSrc} size={avatarShape === "rect" || avatarShape === "custom" ? 30 : 24} />
+				</button>
+			{:else}
+				<Avatar name={speakerLabel} src={avatar} fit={avatarFit} shape={avatarShape === "none" ? "circle" : avatarShape} frameSrc={avatarFrameSrc} size={avatarShape === "rect" || avatarShape === "custom" ? 30 : 24} />
+			{/if}
+		{/if}
+		{#if !sideGutter}<span class="no sc-msg-no">#{no}</span>{/if}<b class="sc-msg-name">{speakerLabel}</b>
 		{#if meta.hidden}<Badge><EyeOff /> {$_("msgItem.hiddenBadge")}</Badge>{/if}
 		{#if (msg.meta as { ghost?: boolean } | null)?.ghost}<span class="ghost" role="img" aria-label={$_("msgItem.ghostLabel")} title={$_("msgItem.ghostLabel")}><PenLine size={12} /></span>{/if}
 		{#if live}
@@ -321,6 +418,8 @@
 			<span class="stamp">
 				{#if theme.chat.showTimestamps}<time datetime={new Date(msg.createdAt).toISOString()} title={absolute(msg.createdAt)}>{relative(msg.createdAt)}</time>{/if}
 				{#if isAi}<ProviderIcon {model} size={12} />{/if}
+				{#if isAi && model && theme.chat.showModelName}<span class="model-name" title={model}>{model}</span>{/if}
+				{#if theme.chat.showTokens && tokenCount > 0}<span class="token-count" title={tokenExact ? $_("msgItem.tokensExactTitle") : $_("msgItem.tokensEstTitle")}>{tokenExact ? "" : "~"}{tokenCount.toLocaleString()} tok</span>{/if}
 				{#if meta.info?.cancelled}<span class="model">{$_("msgItem.stoppedStamp")}</span>{/if}
 				{#if isAi && truncated}<button type="button" class="cut" title={$_("msgItem.cutTitle")} onclick={() => nav.go({ page: "settings", tab: "preset" })}>{$_("msgItem.cutLabel")}</button>{/if}
 			</span>
@@ -382,6 +481,7 @@
 		{/if}
 	</div>
 
+	<div class:msg-card={messageStyle === "bubble"} class:msg-contents={messageStyle !== "bubble"}>
 	{#if folded && !editing}
 		<button class="folded-line" onclick={(e) => { e.stopPropagation(); open = true; }} title={$_("msgItem.expandTitle")}>{preview || $_("msgItem.emptyMsg")}</button>
 	{:else if editing}
@@ -445,9 +545,11 @@
 			<IconButton label={swipeId >= swipes - 1 ? $_("msgItem.newSwipeAria") : $_("msgItem.nextSwipeAria")} size="sm" disabled={session.busy} onclick={() => session.swipe(msg, 1)}><ChevronRight /></IconButton>
 		</div>
 	{/if}
+	</div>
+	</div>
 </div>
 <ContextMenu at={markMenuAt} items={markMenuItems} label={$_("msgItem.markMenuAria")} onclose={() => (markMenuAt = null)} />
-<ContextMenu at={menuAt} items={menuItems} label={$_("msgItem.msgMenuAria", { values: { no } })} onclose={() => (menuAt = null)} />
+<ContextMenu at={menuAt} items={menuItems} label={$_("msgItem.msgMenuAria", { values: { no } })} sheet onclose={() => (menuAt = null)} />
 
 <style>
 	.var-changes {
@@ -551,8 +653,10 @@
 		border-radius: var(--radius-md);
 		scroll-margin-top: var(--space-6);
 	}
-	.block:hover {
-		background: var(--surface-2);
+	@media (hover: hover) and (pointer: fine) {
+		.block:hover {
+			background: var(--surface-2);
+		}
 	}
 	.block.selecting {
 		cursor: pointer;
@@ -573,11 +677,25 @@
 	.who {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		flex-wrap: wrap;
+		gap: 4px var(--space-2);
 		min-height: 28px;
 		font-size: var(--text-xs);
 		color: var(--text-muted);
 		line-height: 1;
+	}
+	.avatar-btn {
+		display: inline-flex;
+		padding: 0;
+		border: none;
+		background: none;
+		cursor: zoom-in;
+		flex: none;
+		border-radius: var(--radius-xs);
+	}
+	.avatar-btn:focus-visible {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: 2px;
 	}
 	.who b {
 		white-space: nowrap;
@@ -587,10 +705,26 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.stamp {
-		white-space: nowrap;
 		display: inline-flex;
-		gap: 4px;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 4px 6px;
 		color: var(--text-faint);
+	}
+	.model-name {
+		max-width: 180px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-family: var(--font-mono, monospace);
+		font-size: 11px;
+		color: var(--text-faint);
+	}
+	.token-count {
+		font-variant-numeric: tabular-nums;
+		font-size: 11px;
+		color: var(--text-faint);
+		white-space: nowrap;
 	}
 	.stamp time {
 		cursor: help;
@@ -611,19 +745,26 @@
 		pointer-events: none;
 		transition: opacity var(--duration-fast) var(--ease);
 	}
-	.block:hover .actions,
 	.block:focus-within .actions,
 	.block.tapped .actions {
 		opacity: 1;
 		pointer-events: auto;
+	}
+	@media (hover: hover) and (pointer: fine) {
+		.block:hover .actions {
+			opacity: 1;
+			pointer-events: auto;
+		}
 	}
 	.user {
 		border-left: 3px solid var(--accent);
 		border-radius: 0 var(--radius-md) var(--radius-md) 0;
 		background: var(--accent-soft);
 	}
-	.user:hover {
-		background: var(--accent-soft-hover);
+	@media (hover: hover) and (pointer: fine) {
+		.user:hover {
+			background: var(--accent-soft-hover);
+		}
 	}
 	.hidden {
 		opacity: 0.6;
@@ -664,8 +805,273 @@
 		text-decoration: underline;
 	}
 
-	/* 배경 이미지가 활성화된 대화 화면: article.text가 아닌 개별 메시지 버블에 가림막을 적용 */
-	:global(:root[data-bg-image]) .block {
+	/* ---- 공통 왼쪽 아바타 거터 (말풍선·메신저) ---- */
+	.msg-main {
+		min-width: 0;
+	}
+	.msg-contents {
+		display: contents;
+	}
+	.msg-gutter {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 6px;
+		flex: none;
+		padding-top: 2px;
+	}
+	.msg-gutter .no {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		padding: 1px 7px;
+		border-radius: var(--radius-full, 999px);
+		background: color-mix(in oklab, var(--text) 6%, transparent);
+		color: var(--text-muted);
+		font-size: 11px;
+		line-height: 1.4;
+		font-weight: 500;
+	}
+
+	/* ---- 메시지 스타일: 말풍선 (bubble — 왼쪽 아바타+#번호, 오른쪽 카드) ---- */
+	.block.style-bubble {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-3);
+		width: 100%;
+		margin: 0;
+		padding: 0;
+		border: none;
+		border-radius: 0;
+		background: transparent;
+	}
+	.block.style-bubble.user {
+		border-left: none;
+		border-radius: 0;
+		background: transparent;
+	}
+	.block.style-bubble.hidden {
+		outline: none;
+	}
+	.block.style-bubble.picked {
+		outline: none;
+	}
+	.block.style-bubble .msg-bubble-col {
+		position: relative;
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+	.block.style-bubble .msg-card {
+		position: relative;
+		width: 100%;
+		min-width: 0;
+		padding: var(--space-3) var(--space-4);
+		border: 1px solid var(--border);
+		border-radius: 4px var(--radius-lg) var(--radius-lg) var(--radius-lg);
+		background: var(--surface);
+		box-shadow: var(--shadow-sm);
+		transition: border-color var(--duration-fast) var(--ease), background var(--duration-fast) var(--ease);
+	}
+	.block.style-bubble.user .msg-card {
+		border-color: color-mix(in oklab, var(--accent) 28%, var(--border));
+		background: var(--accent-soft);
+	}
+	.block.style-bubble.hidden .msg-card {
+		outline: 1px dashed var(--border-strong);
+	}
+	.block.style-bubble.picked .msg-card {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
+	.block.style-bubble .who b {
+		font-size: var(--text-sm);
+		color: var(--text);
+	}
+	.block.style-bubble .actions {
+		top: 0;
+		right: 0;
+	}
+	@media (hover: hover) and (pointer: fine) {
+		.block.style-bubble:hover,
+		.block.style-bubble.user:hover {
+			background: transparent;
+		}
+		.block.style-bubble:hover .msg-card {
+			border-color: var(--border-strong);
+		}
+		.block.style-bubble.user:hover .msg-card {
+			background: var(--accent-soft-hover);
+		}
+	}
+
+	/* ---- 메시지 스타일: 메신저 (p 태그 말풍선 + 모든 블록 동일 최대폭 + 사이드 아바타) ---- */
+	.block.style-messenger {
+		display: flex;
+		flex-direction: row;
+		align-items: flex-start;
+		gap: var(--space-3);
+		width: 100%;
+		margin: 0;
+		padding: var(--space-1) 0;
+		border: none;
+		border-radius: 0;
+		background: transparent;
+	}
+	.block.style-messenger.user {
+		flex-direction: row-reverse;
+		border-left: none;
+		background: transparent;
+	}
+	.block.style-messenger .msg-body {
+		position: relative;
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		align-items: flex-start;
+	}
+	.block.style-messenger.user .msg-body {
+		align-items: flex-end;
+	}
+	.block.style-messenger .who {
+		width: 100%;
+	}
+	.block.style-messenger.user .who {
+		justify-content: flex-end;
+	}
+	.block.style-messenger .actions {
+		top: 0;
+		right: 0;
+	}
+	.block.style-messenger.user .actions {
+		right: auto;
+		left: 0;
+	}
+	.block.style-messenger .edit {
+		width: 100%;
+	}
+	.block.style-messenger .swipe {
+		width: 100%;
+		justify-content: flex-start;
+	}
+	.block.style-messenger :global(.md) {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		width: 100%;
+	}
+	.block.style-messenger.ai :global(.md) {
+		align-items: flex-start;
+	}
+	.block.style-messenger.user :global(.md) {
+		align-items: flex-end;
+	}
+	.block.style-messenger :global(.md > *),
+	.block.style-messenger :global(.ui-html),
+	.block.style-messenger :global(.html),
+	.block.style-messenger :global(.illust),
+	.block.style-messenger :global(.cg),
+	.block.style-messenger .attach,
+	.block.style-messenger .drawn,
+	.block.style-messenger .folded-line {
+		max-width: min(86%, 600px);
+	}
+	.block.style-messenger :global(.html) {
+		width: 100%;
+	}
+	.block.style-messenger :global(.cg) {
+		margin: 1em 0;
+	}
+	.block.style-messenger :global(.md > p) {
+		display: inline-block;
+		width: fit-content;
+		max-width: min(86%, 600px);
+		margin: 0;
+		padding: 8px 14px;
+		border: 1px solid var(--border);
+		border-radius: 4px 16px 16px 16px;
+		background: var(--surface-2);
+	}
+	.block.style-messenger :global(.md > p + p) {
+		margin-top: 0;
+		border-radius: 16px;
+	}
+	.block.style-messenger.user :global(.md > p) {
+		max-width: min(86%, 600px);
+		border-color: color-mix(in oklab, var(--accent) 28%, var(--border));
+		border-radius: 16px 4px 16px 16px;
+		background: var(--accent-soft);
+	}
+	.block.style-messenger.user :global(.md > p + p) {
+		border-radius: 16px;
+	}
+	@media (hover: hover) and (pointer: fine) {
+		.block.style-messenger:hover,
+		.block.style-messenger.user:hover {
+			background: transparent;
+		}
+	}
+
+	/* 배경 이미지가 활성화된 대화 화면: article.text가 아닌 개별 메시지 버블·카드에 가림막을 적용 */
+	:global(:root[data-bg-image]) .block.style-bubble,
+	:global(:root[data-bg-image]) .block.style-bubble.user {
+		background: transparent;
+		backdrop-filter: none;
+		-webkit-backdrop-filter: none;
+		padding: 0;
+		border-radius: 0;
+	}
+	:global(:root[data-bg-image]) .block.style-bubble .msg-card {
+		background: color-mix(
+			in srgb,
+			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) calc(var(--chat-bg-scrim-alpha, 0.35) * 100%),
+			transparent
+		);
+		border-color: color-mix(in oklab, var(--text) 16%, transparent);
+		backdrop-filter: blur(10px);
+		-webkit-backdrop-filter: blur(10px);
+	}
+	:global(:root[data-bg-image]) .block.style-bubble.user .msg-card {
+		background: color-mix(
+			in srgb,
+			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) min(95%, calc(var(--chat-bg-scrim-alpha, 0.35) * 100% + 15%)),
+			transparent
+		);
+		border-color: color-mix(in oklab, var(--text) 18%, transparent);
+		backdrop-filter: blur(12px);
+		-webkit-backdrop-filter: blur(12px);
+	}
+	:global(:root[data-bg-image]) .block.style-messenger,
+	:global(:root[data-bg-image]) .block.style-messenger.user {
+		background: transparent;
+		backdrop-filter: none;
+		-webkit-backdrop-filter: none;
+		padding: var(--space-1) 0;
+		border-radius: 0;
+	}
+	:global(:root[data-bg-image]) .block.style-messenger :global(.md > p) {
+		background: color-mix(
+			in srgb,
+			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) calc(var(--chat-bg-scrim-alpha, 0.35) * 100%),
+			transparent
+		);
+		border-color: color-mix(in oklab, var(--text) 16%, transparent);
+		backdrop-filter: blur(10px);
+		-webkit-backdrop-filter: blur(10px);
+	}
+	:global(:root[data-bg-image]) .block.style-messenger.user :global(.md > p) {
+		background: color-mix(
+			in srgb,
+			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) min(95%, calc(var(--chat-bg-scrim-alpha, 0.35) * 100% + 15%)),
+			transparent
+		);
+		border-color: color-mix(in oklab, var(--text) 18%, transparent);
+	}
+	:global(:root[data-bg-image]) .block:not(.style-messenger):not(.style-bubble) {
 		background: color-mix(
 			in srgb,
 			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) calc(var(--chat-bg-scrim-alpha, 0.35) * 100%),
@@ -676,15 +1082,8 @@
 		backdrop-filter: blur(10px);
 		-webkit-backdrop-filter: blur(10px);
 	}
-	:global(:root[data-bg-image]) .block:hover {
-		background: color-mix(
-			in srgb,
-			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) min(95%, calc(var(--chat-bg-scrim-alpha, 0.35) * 100% + 10%)),
-			transparent
-		);
-	}
-	:global(:root[data-bg-image]) .user {
-		border: 1px solid color-mix(in oklab, var(--text) 16%, transparent);
+	:global(:root[data-bg-image]) .user:not(.style-messenger):not(.style-bubble) {
+		border: none;
 		border-radius: var(--radius-lg);
 		background: color-mix(
 			in srgb,
@@ -695,13 +1094,15 @@
 		-webkit-backdrop-filter: blur(12px);
 		padding: var(--space-3) var(--space-4);
 	}
-	:global(:root[data-bg-image]) .user:hover {
-		background: color-mix(
-			in srgb,
-			var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) min(98%, calc(var(--chat-bg-scrim-alpha, 0.35) * 100% + 22%)),
-			transparent
-		);
-		border-color: color-mix(in oklab, var(--text) 24%, transparent);
+	@media (hover: hover) and (pointer: fine) {
+		:global(:root[data-bg-image]) .user:not(.style-messenger):not(.style-bubble):hover {
+			background: color-mix(
+				in srgb,
+				var(--chat-bg-scrim-color, var(--bg-solid, var(--bg))) min(98%, calc(var(--chat-bg-scrim-alpha, 0.35) * 100% + 22%)),
+				transparent
+			);
+			border-color: color-mix(in oklab, var(--text) 24%, transparent);
+		}
 	}
 	:global(:root[data-theme="dark"][data-bg-image]) .ai {
 		text-shadow: 0 1px 3px rgb(0 0 0 / 0.45);

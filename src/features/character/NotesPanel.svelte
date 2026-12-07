@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	// 메모(내 것, AI에게 보내지 않음)와 작가 노트(보낼 때 프롬프트에 들어감) — 대화 meta에 저장. 대화·폰 패널이 같이 씀
-	import { Input, Textarea } from "$shared/ui";
+	import { HelpTip, Input, Textarea } from "$shared/ui";
 	import { library, type Conversation } from "./library.svelte";
 
 	/** bare: 감싸는 panel-body 없이 섹션만 (대화 설정 탭 안에 넣을 때) */
@@ -41,10 +41,9 @@
 		<h4>{$_("notesPanel.anHeading")}</h4>
 		<Textarea bind:value={noteText} autosize rows={4} maxRows={14} placeholder={$_("notesPanel.anPlaceholder")} aria-label={$_("notesPanel.anHeading")} onblur={saveNote} />
 		<label class="depth">
-			<span>{$_("notesPanel.depthLabel")}</span>
+			<span class="depth-lbl">{$_("notesPanel.depthLabel")}<HelpTip text={$_("notesPanel.depthHint")} /></span>
 			<Input type="number" min="0" max="50" bind:value={noteDepth} aria-label={$_("notesPanel.depthAria")} onblur={saveNote} />
 		</label>
-		<p class="hint">{$_("notesPanel.depthHint")}</p>
 	</section>
 {/snippet}
 
@@ -57,19 +56,14 @@
 <style>
 	.depth {
 		display: grid;
-		grid-template-columns: 64px 96px;
+		grid-template-columns: auto 96px;
 		align-items: center;
 		gap: var(--space-2);
 		font-size: var(--text-sm);
 	}
-	.hint {
-		margin: 0;
-		font-size: var(--text-xs);
-		color: var(--text-muted);
-		line-height: 1.5;
-	}
-	.hint code {
-		font-family: var(--font-mono);
-		font-size: 11px;
+	.depth-lbl {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
 	}
 </style>

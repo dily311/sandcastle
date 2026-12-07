@@ -64,6 +64,7 @@ pub fn apply(ctx: &mut ChatContext, meta: Option<&Value>) {
                 role: "system".into(),
                 content: format!("[Author's note]\n{}", macros(&t, &char_name, &user_name, &extra)),
                 source: Some(PromptSource::of("author_note")),
+                message_id: None,
             },
         );
     }
@@ -92,6 +93,7 @@ pub fn apply(ctx: &mut ChatContext, meta: Option<&Value>) {
                             role: role.into(),
                             content: value,
                             source: Some(PromptSource::named("inject", id)),
+                            message_id: None,
                         },
                     );
                 }
@@ -118,6 +120,7 @@ mod tests {
                     role: "user".into(),
                     content: format!("m{i}"),
                     source: None,
+                    message_id: None,
                 })
                 .collect(),
             ..Default::default()

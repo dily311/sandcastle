@@ -2,7 +2,8 @@
 	import { _ } from "svelte-i18n";
 	// 컨텍스트 사용량 막대: 시스템(규칙·캐릭터·월드인포·노트) / 대화 기록 / 응답 몫 / 남은 칸 + 예상 비용·캐싱 상태
 	import type { ContextUsage, ModelPriceInfo } from "$ipc/bindings";
-	import { evaluateContextCache } from "./contextCache";
+	import { evaluateContextCache, summarizeCacheTurns } from "./contextCache";
+	import CacheHistory from "./CacheHistory.svelte";
 
 	let {
 		usage,
@@ -84,6 +85,8 @@
 		}),
 	);
 
+	const cacheHist = $derived(summarizeCacheTurns(usage?.cache?.recent));
+
 	let btnEl = $state<HTMLButtonElement | null>(null);
 	let hovering = $state(false);
 	let focused = $state(false);
@@ -160,6 +163,10 @@
 		{#if usage.summary}
 			<p class="faint small plugins">{$_("contextMeter.summaryLine", { values: { tokens: n(usage.summary.tokens) } })} <small>{$_("contextMeter.summaryCovered", { values: { count: usage.summary.coveredCount } })}</small></p>
 		{/if}
+		{#if usage.memorySummary}
+			<!-- 고급 기억: 요약돼 history에서 뺀 원문 (plans/memory-merge-plan.md P4) -->
+			<p class="faint small plugins">{$_("contextMeter.storyLine", { values: { tokens: n(usage.memorySummary.tokens) } })} <small>{$_("contextMeter.storyExcluded", { values: { count: usage.memorySummary.excluded } })}</small></p>
+		{/if}
 		{#if usage.memoryGraphRecall}
 			<!-- 기억 그래프 동적 회상 (5-P-3) -->
 			{#if usage.memoryGraphRecall.status === "used"}
@@ -175,6 +182,14 @@
 							<span title={h.content}>{h.content.length > 24 ? `${h.content.slice(0, 24)}…` : h.content}</span>
 						{/if}
 						{#if h.via === "1hop"}<small>(1-hop)</small>{/if}
+						{#if h.quote}
+							<!-- 근거 원문 인용 (P7): 누르면 원문 메시지로 -->
+							{#if onopenhit && h.quoteConversationId && h.quoteMessageId}
+								<button type="button" class="hit quote" title={$_("contextMeter.openQuoteAria")} onclick={() => onopenhit(h.quoteConversationId!, h.quoteMessageId!)}>“{h.quote.length > 30 ? `${h.quote.slice(0, 30)}…` : h.quote}”</button>
+							{:else}
+								<small class="quote">“{h.quote.length > 30 ? `${h.quote.slice(0, 30)}…` : h.quote}”</small>
+							{/if}
+						{/if}
 					{/each}
 					<small>({basis === "last" ? $_("contextMeter.inChat") : $_("contextMeter.lastReply")} · {$_("contextMeter.totalTokens", { values: { count: n(usage.memoryGraphRecall.tokens) } })})</small>
 				</p>
@@ -263,6 +278,9 @@
 				{:else if price === null}
 					<p class="faint small">{$_("contextMeter.noPriceDesc", { values: { model } })}</p>
 				{/if}
+			{/if}
+			{#if cacheHist.turns.length}
+				<CacheHistory summary={cacheHist} />
 			{/if}
 		</div>
 	{/if}
@@ -452,7 +470,7 @@
 		padding: var(--space-2) var(--space-3);
 		border: 1px solid var(--border);
 		border-radius: var(--radius-md);
-		background: var(--surface);
+		background: var(--surface-solid, var(--surface));
 		color: var(--text);
 		box-shadow: var(--shadow-lg);
 		font-size: var(--text-xs);
@@ -480,6 +498,9 @@
 		flex-direction: column;
 		gap: 3px;
 		color: var(--text-muted);
+	}
+	.quote {
+		font-style: italic;
 	}
 	.hit {
 		padding: 0;

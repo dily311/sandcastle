@@ -13,7 +13,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{import_file_with, import_regex, ImportOptions, SillyTavernImport, StProgress, StProgressThrottle};
@@ -106,6 +106,38 @@ fn wanted(rel: &Path) -> bool {
     false
 }
 
+/// 같은 이름을 가진 페르소나 묶음 (실리태번 데이터 가져오기 후 모호성 해소용)
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicatePersonaGroup {
+    pub name: String,
+    pub persona_ids: Vec<String>,
+}
+
+/// 동명 페르소나가 사용된 (캐릭터, 페르소나 이름) 항목
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AmbiguousCharacterPersona {
+    pub character_id: String,
+    pub character_name: String,
+    pub persona_name: String,
+    pub conversation_ids: Vec<String>,
+    pub message_count: usize,
+    pub suggested_persona_id: Option<String>,
+}
+
+/// 사용자가 선택한 캐릭터별 페르소나 매핑 적용 요청
+#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CharacterPersonaMapping {
+    pub character_id: String,
+    pub persona_name: String,
+    pub persona_id: String,
+    pub conversation_ids: Vec<String>,
+    /// 이 캐릭터의 기본 페르소나도 함께 맞출지 여부
+    pub bind_character: bool,
+}
+
 #[derive(Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SillyTavernDataImport {
@@ -120,6 +152,10 @@ pub struct SillyTavernDataImport {
     pub quick_replies: usize,
     /// 가져오지 못했거나 건너뛴 것 (파일 이름: 이유)
     pub warnings: Vec<String>,
+    /// 같은 이름의 페르소나가 여럿이고 대화에서 이름이 쓰인 그룹 목록
+    pub duplicate_persona_groups: Vec<DuplicatePersonaGroup>,
+    /// 캐릭터별 페르소나 선택이 필요한 항목 목록
+    pub ambiguous_personas: Vec<AmbiguousCharacterPersona>,
     /// 새로 복사된 배경 이미지 절대 경로 (커맨드에서 ThemeSetting.backgrounds에 등록)
     #[serde(skip)]
     pub imported_backgrounds: Vec<String>,
@@ -422,6 +458,7 @@ pub async fn import_data_dir_with_progress(
     //    분기(헤더 chat_metadata.main_chat = 부모 채팅 파일 이름)는 다 가져온 뒤 부모 대화에 잇는다
     let mut chats_by_stem: HashMap<String, Vec<String>> = HashMap::new();
     let mut chat_meta_personas: Vec<(String, String)> = vec![];
+    let mut imported_convs: Vec<(String, String)> = vec![];
     for (d, chat_files) in chat_dir_files {
         let folder = d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let mut character_id = chars.get(&folder).cloned();
@@ -468,6 +505,7 @@ pub async fn import_data_dir_with_progress(
             match result {
                 Ok(SillyTavernImport::Chat { conversation, .. }) => {
                     out.chats += 1;
+                    imported_convs.push((conversation.id.clone(), conversation.character_id.clone()));
                     let chat_stem = stem(&p);
                     chats_by_stem.entry(chat_stem.clone()).or_default().push(conversation.id.clone());
                     if let Some(pf) = conversation
@@ -577,7 +615,7 @@ pub async fn import_data_dir_with_progress(
 
     // 5. 전역 정규식
     if let Some(scripts) = regex_scripts_opt {
-        match import_regex(db, scripts, None).await {
+        match import_regex(db, scripts, None, super::ImportConflictMode::KeepBoth).await {
             Ok(SillyTavernImport::Regex { scripts, warnings }) => {
                 out.regex += scripts.len();
                 out.warnings.extend(warnings.into_iter().map(|w| format!("정규식: {w}")));
@@ -594,6 +632,7 @@ pub async fn import_data_dir_with_progress(
     // 6. 페르소나: power_user.personas {그림 파일: 이름}, persona_descriptions {그림 파일: {description, title, lorebook, connections}}
     let mut personas_by_file: HashMap<String, String> = HashMap::new();
     let mut bound_convs: HashSet<String> = HashSet::new();
+    let mut char_bound_persona: HashMap<String, String> = HashMap::new();
     if !persona_items.is_empty() {
         let avatar_dir = app_data_dir.join("characters").join("avatars");
         for (file, name) in persona_items.drain(..) {
@@ -659,6 +698,8 @@ pub async fn import_data_dir_with_progress(
                                     if let Some(cid) = chars.get(raw_id).or_else(|| chars.get(&stem_key)) {
                                         if let Err(e) = bind_character_persona(db, cid, &persona.id).await {
                                             out.warnings.push(format!("페르소나 {name} 봇 연결 못 함 ({e})"));
+                                        } else {
+                                            char_bound_persona.insert(cid.clone(), persona.id.clone());
                                         }
                                     }
                                 }
@@ -693,7 +734,21 @@ pub async fn import_data_dir_with_progress(
             continue;
         }
         if let Some(pid) = personas_by_file.get(&persona_file) {
-            let _ = bind_conversation_persona(db, &conv_id, pid).await;
+            if bind_conversation_persona(db, &conv_id, pid).await.is_ok() {
+                bound_convs.insert(conv_id);
+            }
+        }
+    }
+
+    // 6-2. 채팅이 페르소나보다 먼저 들어왔으므로, 잠기지 않은 대화의 사용자 메시지를 방금 가져온 페르소나와 맞춘다.
+    //      이름이 유일하면 바로 연결하고, 같은 이름의 페르소나가 여럿이면 캐릭터별로 고를 수 있게 목록을 돌려준다.
+    if !imported_convs.is_empty() {
+        match reconcile_imported_user_personas(db, &imported_convs, &bound_convs, &char_names_by_id, &char_bound_persona).await {
+            Ok((groups, ambiguous)) => {
+                out.duplicate_persona_groups = groups;
+                out.ambiguous_personas = ambiguous;
+            }
+            Err(e) => out.warnings.push(format!("페르소나 화자 정리 중 오류 ({e})")),
         }
     }
 
@@ -1117,12 +1172,28 @@ async fn bind_character_persona(db: &DbPool, character_id: &str, persona_id: &st
 
 async fn bind_conversation_persona(db: &DbPool, conversation_id: &str, persona_id: &str) -> Result<()> {
     let now = chrono::Utc::now().timestamp_millis();
+    let mut tx = db.begin().await?;
     sqlx::query("UPDATE conversations SET persona_id = ?, updated_at = ? WHERE id = ?")
         .bind(persona_id)
         .bind(now)
         .bind(conversation_id)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
+    // The chat is initially imported with the current/default persona. When a full
+    // SillyTavern import restores the chat's persona connection, keep user message
+    // sender metadata in sync so the UI resolves the correct persona avatar/name.
+    sqlx::query(
+        "UPDATE messages
+         SET meta = json_set(meta, '$.sender.id', ?), updated_at = ?
+         WHERE conversation_id = ? AND role = 'user'
+           AND json_valid(meta) AND json_type(meta, '$.sender') = 'object'",
+    )
+    .bind(persona_id)
+    .bind(now)
+    .bind(conversation_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -1135,4 +1206,177 @@ async fn set_default_persona_flags(db: &DbPool, persona_id: &str) -> Result<()> 
         .await?;
     let _ = db::conversation::set_system_default_persona(db, persona_id).await;
     Ok(())
+}
+
+async fn reconcile_imported_user_personas(
+    db: &DbPool,
+    imported_convs: &[(String, String)],
+    bound_convs: &HashSet<String>,
+    char_names_by_id: &HashMap<String, String>,
+    char_bound_persona: &HashMap<String, String>,
+) -> Result<(Vec<DuplicatePersonaGroup>, Vec<AmbiguousCharacterPersona>)> {
+    let all_personas: Vec<(String, String)> = sqlx::query_as("SELECT id, name FROM personas ORDER BY created_at ASC, id ASC")
+        .fetch_all(db)
+        .await?;
+    let mut by_lower: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    for (id, name) in all_personas {
+        let key = name.trim().to_lowercase();
+        if !key.is_empty() {
+            by_lower.entry(key).or_default().push((id, name));
+        }
+    }
+    let sys_default = db::conversation::get_system_default_persona(db).await.ok();
+    let now = chrono::Utc::now().timestamp_millis();
+
+    let mut used_dup_keys: HashMap<String, String> = HashMap::new();
+    // (char_id, lower_persona_name) -> AmbiguousCharacterPersona
+    let mut amb_map: HashMap<(String, String), AmbiguousCharacterPersona> = HashMap::new();
+
+    let mut tx = db.begin().await?;
+    for (conv_id, char_id) in imported_convs {
+        if bound_convs.contains(conv_id) {
+            continue;
+        }
+        let rows: Vec<(String, Option<String>)> = sqlx::query_as("SELECT id, name FROM messages WHERE conversation_id = ? AND role = 'user'")
+            .bind(conv_id)
+            .fetch_all(&mut *tx)
+            .await?;
+        let mut by_msg_name: HashMap<String, (String, Vec<String>)> = HashMap::new();
+        for (mid, raw_name) in rows {
+            let trimmed = raw_name.as_deref().map(str::trim).unwrap_or_default();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let key = trimmed.to_lowercase();
+            by_msg_name.entry(key).or_insert_with(|| (trimmed.to_string(), vec![])).1.push(mid);
+        }
+
+        for (lower_name, (display_name, msg_ids)) in by_msg_name {
+            let Some(candidates) = by_lower.get(&lower_name) else {
+                continue;
+            };
+            if candidates.len() == 1 {
+                let target_id = &candidates[0].0;
+                for mid in &msg_ids {
+                    sqlx::query(
+                        "UPDATE messages
+                         SET meta = json_set(CASE WHEN json_valid(meta) THEN meta ELSE '{}' END, '$.sender.id', ?), updated_at = ?
+                         WHERE id = ? AND json_type(CASE WHEN json_valid(meta) THEN meta ELSE '{}' END, '$.sender') = 'object'",
+                    )
+                    .bind(target_id)
+                    .bind(now)
+                    .bind(mid)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            } else if candidates.len() >= 2 {
+                let suggested = char_bound_persona
+                    .get(char_id)
+                    .filter(|pid| candidates.iter().any(|(id, _)| id == *pid))
+                    .cloned()
+                    .or_else(|| sys_default.as_ref().filter(|pid| candidates.iter().any(|(id, _)| id == *pid)).cloned())
+                    .unwrap_or_else(|| candidates[0].0.clone());
+
+                for mid in &msg_ids {
+                    sqlx::query(
+                        "UPDATE messages
+                         SET meta = json_set(CASE WHEN json_valid(meta) THEN meta ELSE '{}' END, '$.sender.id', ?), updated_at = ?
+                         WHERE id = ? AND json_type(CASE WHEN json_valid(meta) THEN meta ELSE '{}' END, '$.sender') = 'object'",
+                    )
+                    .bind(&suggested)
+                    .bind(now)
+                    .bind(mid)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+
+                used_dup_keys.entry(lower_name.clone()).or_insert_with(|| candidates[0].1.clone());
+                let entry = amb_map.entry((char_id.clone(), lower_name.clone())).or_insert_with(|| {
+                    let char_name = char_names_by_id.get(char_id).cloned().unwrap_or_default();
+                    AmbiguousCharacterPersona {
+                        character_id: char_id.clone(),
+                        character_name: char_name,
+                        persona_name: display_name.clone(),
+                        conversation_ids: vec![],
+                        message_count: 0,
+                        suggested_persona_id: Some(suggested.clone()),
+                    }
+                });
+                if !entry.conversation_ids.iter().any(|c| c == conv_id) {
+                    entry.conversation_ids.push(conv_id.clone());
+                }
+                entry.message_count += msg_ids.len();
+            }
+        }
+    }
+    tx.commit().await?;
+
+    let mut groups: Vec<DuplicatePersonaGroup> = used_dup_keys
+        .into_iter()
+        .filter_map(|(k, name)| {
+            by_lower.get(&k).map(|cands| DuplicatePersonaGroup {
+                name,
+                persona_ids: cands.iter().map(|(id, _)| id.clone()).collect(),
+            })
+        })
+        .collect();
+    groups.sort_by(|a, b| a.name.cmp(&b.name));
+
+    let mut ambiguous: Vec<AmbiguousCharacterPersona> = amb_map.into_values().collect();
+    ambiguous.sort_by(|a, b| a.persona_name.cmp(&b.persona_name).then_with(|| a.character_name.cmp(&b.character_name)));
+    Ok((groups, ambiguous))
+}
+
+/// 사용자가 고른 캐릭터별 페르소나 매핑을 대화의 사용자 메시지(및 캐릭터 기본 페르소나)에 일괄 반영한다.
+pub async fn apply_character_persona_mappings(db: &DbPool, mappings: Vec<CharacterPersonaMapping>) -> Result<usize> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut tx = db.begin().await?;
+    let mut updated_messages = 0usize;
+    for m in mappings {
+        let persona = db::conversation::get_persona(&mut *tx, &m.persona_id)
+            .await
+            .map_err(|_| AppError::not_found(format!("페르소나를 찾을 수 없습니다: {}", m.persona_id)))?;
+        let target_name = m.persona_name.trim();
+        for conv_id in &m.conversation_ids {
+            let res = sqlx::query(
+                "UPDATE messages
+                 SET name = ?,
+                     meta = json_set(
+                         CASE WHEN json_valid(meta) THEN meta ELSE '{}' END,
+                         '$.sender',
+                         json_object('type', 'user', 'name', ?, 'id', ?, 'kind', 'persona')
+                     ),
+                     updated_at = ?
+                 WHERE conversation_id = ? AND role = 'user'
+                   AND (
+                       TRIM(COALESCE(name, '')) = ? COLLATE NOCASE
+                       OR (
+                           TRIM(COALESCE(name, '')) = ''
+                           AND json_valid(meta)
+                           AND TRIM(COALESCE(json_extract(meta, '$.sender.name'), '')) = ? COLLATE NOCASE
+                       )
+                   )",
+            )
+            .bind(&persona.name)
+            .bind(&persona.name)
+            .bind(&persona.id)
+            .bind(now)
+            .bind(conv_id)
+            .bind(target_name)
+            .bind(target_name)
+            .execute(&mut *tx)
+            .await?;
+            updated_messages += res.rows_affected() as usize;
+        }
+        if m.bind_character {
+            sqlx::query("UPDATE characters SET default_persona_id = ?, updated_at = ? WHERE id = ?")
+                .bind(&persona.id)
+                .bind(now)
+                .bind(&m.character_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(updated_messages)
 }

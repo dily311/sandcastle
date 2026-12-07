@@ -262,6 +262,8 @@ pub async fn branch_conversation(state: State<'_, AppState>, id: String, message
     crate::service::chat::vars::branch_vars(&state.db, &id, &new_id, msg.seq).await?;
     // 기억 그래프 자립 분기 복제 (5-P-4, ADR-042 결정 3): 분기점 이전 노드·출처·엣지를 local로 복제하고 커서 last_extracted_id 초기화
     crate::service::memory_graph::branch::clone_for_branch(&state.db, &id, &new_id, msg.seq, true).await?;
+    // 고급 기억 요약 조각: 분기점까지 덮은 것만, 메시지 id는 seq로 새 대화에 다시 매핑
+    crate::service::memory_graph::summarize::copy_for_branch(&state.db, &id, &new_id, msg.seq).await?;
     Ok(conversation::get_conversation(&state.db, &new_id).await?)
 }
 
@@ -307,6 +309,22 @@ pub async fn display_messages(
         .collect())
 }
 
+/// 최근 AI 응답 한 개의 입력·캐시 토큰 (공급자가 알려 준 값. 모르면 None)
+#[derive(Debug, Clone, Default, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheTurn {
+    pub message_id: String,
+    /// 응답이 끝난 시각 (ms)
+    pub at: Option<i64>,
+    pub model: Option<String>,
+    /// 전체 입력 토큰 (캐시분 포함)
+    pub input_tokens: Option<u64>,
+    /// 캐시에서 읽은 입력 토큰
+    pub cached_tokens: Option<u64>,
+    /// 새로 캐시에 쓴 입력 토큰 (Claude 등 알려 주는 공급자만)
+    pub cache_write_tokens: Option<u64>,
+}
+
 /// 프롬프트 캐싱 진단 정보 (컨텍스트 미터의 캐싱 상태 원·툴팁에서 사용)
 #[derive(Debug, Clone, Default, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -337,6 +355,8 @@ pub struct ContextCacheDiag {
     pub memory_static_changed: bool,
     /// 정적 기억 변경 사유 (pinned_changed | shared_promoted | shared_demoted | node_edited | node_deleted | phone_link_changed | snapshot_changed)
     pub memory_cache_break_reason: Option<String>,
+    /// 최근 AI 응답들의 캐시 기록 (오래된 것부터, 최대 10개)
+    pub recent: Vec<CacheTurn>,
 }
 
 /// 컨텍스트 사용량 (오른쪽 패널). 대화 화면은 지금 상태로 계산하고, 게임은 마지막 프롬프트 기준
@@ -369,6 +389,8 @@ pub struct ContextUsage {
     pub memory_graph_recall: Option<crate::service::memory_graph::recall::GraphRecallMeta>,
     /// 지금 컨텍스트에 들어가는 대화 요약 (3-D, 시스템 토큰에 포함)
     pub summary: Option<crate::service::summary::SummaryUse>,
+    /// 고급 기억: 요약돼 history에서 뺀 원문 수와 줄거리 블록 토큰
+    pub memory_summary: Option<crate::service::memory_graph::summarize::SummaryApplied>,
     /// 프롬프트 캐싱 진단 정보
     pub cache: Option<ContextCacheDiag>,
 }
@@ -476,6 +498,16 @@ pub async fn delete_messages(app: AppHandle, state: State<'_, AppState>, ids: Ve
             doomed.push(m);
         }
     }
+    let mut max_before: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    for m in &doomed {
+        if !max_before.contains_key(&m.conversation_id) {
+            let max: Option<i64> = sqlx::query_scalar("SELECT MAX(seq) FROM messages WHERE conversation_id = ?")
+                .bind(&m.conversation_id)
+                .fetch_one(&state.db)
+                .await?;
+            max_before.insert(m.conversation_id.clone(), max.unwrap_or(0));
+        }
+    }
     let mut tx = state.db.begin().await?;
     let mut n = 0;
     for id in &ids {
@@ -489,6 +521,29 @@ pub async fn delete_messages(app: AppHandle, state: State<'_, AppState>, ids: Ve
     let mut conv_ids: Vec<String> = doomed.iter().map(|m| m.conversation_id.clone()).collect();
     conv_ids.sort();
     conv_ids.dedup();
+    // 고급 기억: 지운 메시지를 덮은 요약 조각은 무효, 꼬리를 지웠으면 seq가 다시 쓰일 수 있으니 그 뒤 조각·커서를 되감는다
+    for m in &doomed {
+        let _ = crate::service::memory_graph::summarize::mark_stale_for_message(&state.db, &m.conversation_id, &m.id).await;
+    }
+    for (c, before) in &max_before {
+        let after: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) FROM messages WHERE conversation_id = ?")
+            .bind(c)
+            .fetch_one(&state.db)
+            .await?;
+        if after < *before {
+            let mode: Option<String> = sqlx::query_scalar("SELECT mode FROM conversations WHERE id = ?")
+                .bind(c)
+                .fetch_optional(&state.db)
+                .await?;
+            let scope = if mode.as_deref() == Some("phone") {
+                crate::service::memory_graph::MemoryScope::PhoneMsg
+            } else {
+                crate::service::memory_graph::MemoryScope::Chat
+            };
+            let _ = crate::service::memory_graph::sources::on_tail_rollback(&state.db, scope, c, after).await;
+            let _ = crate::service::memory_graph::summarize::on_tail_rollback(&state.db, c, after).await;
+        }
+    }
     for c in conv_ids {
         crate::service::chat::vars::revert_messages(&state.db, &c, &doomed).await?;
     }

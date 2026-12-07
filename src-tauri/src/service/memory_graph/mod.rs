@@ -12,11 +12,13 @@ pub mod extract_game;
 pub mod extract_sns;
 pub mod hooks;
 pub mod lang_rules;
+pub mod quotes;
 pub mod recall;
 pub mod repo;
 pub mod sources;
 pub mod state;
 pub mod static_block;
+pub mod summarize;
 pub mod sync_index;
 #[cfg(test)]
 mod tests;

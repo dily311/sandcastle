@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS sync_peers (
   -- 받은 행이 이 기기 행의 출처 기기가 이미 본 옛 판이면 충돌이 아니라 건너뛴다 (sync_merge)
   acks TEXT,
   -- 1-F-3-3: 오래 못 본 기기를 사용자가 "제외"하면 지운 기록 정리가 그 기기를 기다리지 않는다. 기기마다 (sync_peers와 같이 동기화 안 함).
-  excluded INTEGER NOT NULL DEFAULT 0
+  excluded INTEGER NOT NULL DEFAULT 0,
+  name TEXT
 );
 
 -- 합칠 때 둘 다 남긴 것 (2-E 화면에서 고른다)

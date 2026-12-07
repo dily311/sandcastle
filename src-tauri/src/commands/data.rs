@@ -89,7 +89,7 @@ pub async fn delete_all_data(
         .await?;
 
     for table in tables {
-        if matches!(table.as_str(), "conv_settings" | "api_profiles" | "memory_settings" | "proactive_settings") {
+        if matches!(table.as_str(), "conv_settings" | "api_profiles" | "memory_settings") {
             continue;
         }
         let sql = match table.as_str() {
@@ -345,11 +345,23 @@ pub async fn export_character_pack(
     .await
 }
 
-/// 캐릭터 팩 가져오기 (기존 데이터와 병합, id는 새로 발급)
+/// 캐릭터 팩 가져오기 전 충돌 검사 (같은 이름의 캐릭터·로어북이 이미 있는지)
 #[tauri::command]
 #[specta::specta]
-pub async fn import_character_pack(app: AppHandle, state: State<'_, AppState>, path: String) -> Result<PackImportSummary> {
-    pack::import_pack(&state.db, &app_data_dir(&app)?, &PathBuf::from(path)).await
+pub async fn check_character_pack_conflicts(state: State<'_, AppState>, path: String) -> Result<pack::PackConflictInfo> {
+    pack::check_pack_conflicts(&state.db, &PathBuf::from(path)).await
+}
+
+/// 캐릭터 팩 가져오기 (기존 데이터와 병합, `conflict`가 Overwrite면 같은 이름의 기존 항목 덮어쓰기)
+#[tauri::command]
+#[specta::specta]
+pub async fn import_character_pack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    conflict: Option<crate::service::import::sillytavern::ImportConflictMode>,
+) -> Result<PackImportSummary> {
+    pack::import_pack_with_conflict(&state.db, &app_data_dir(&app)?, &PathBuf::from(path), conflict.unwrap_or_default()).await
 }
 
 /// 전체 백업 (.scbackup)

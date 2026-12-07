@@ -2,6 +2,17 @@
 	import { _ } from "svelte-i18n";
 	import { theme } from "$app/theme.svelte";
 
+	let {
+		value,
+		onchange,
+		onpreview,
+	}: {
+		/** 지정 시 전역 배경 대신 호출자가 관리하는 색을 편집 */
+		value?: string | null;
+		onchange?: (color: string | null) => void;
+		onpreview?: (color: string | null) => void;
+	} = $props();
+
 	const PRESETS = $derived<{ value: string; label: string }[]>([
 		{ value: "#000000", label: $_("settings.scrim.black") },
 		{ value: "#ffffff", label: $_("settings.scrim.white") },
@@ -11,9 +22,22 @@
 		{ value: "#0f2318", label: $_("settings.scrim.deepGreen") },
 	]);
 
-	const cur = $derived(theme.scrimColor);
+	const cur = $derived(onchange ? (value ?? null) : theme.scrimColor);
 	const isCustom = $derived(!!cur && !PRESETS.some((p) => p.value.toLowerCase() === cur.toLowerCase()));
 	const pickerValue = $derived(cur ?? (theme.dark ? "#000000" : "#ffffff"));
+
+	function commit(color: string | null) {
+		if (onchange) onchange(color);
+		else theme.setScrimColor(color);
+	}
+	function preview(color: string | null) {
+		if (onchange) {
+			onpreview?.(color);
+			return;
+		}
+		if (color) document.documentElement.style.setProperty("--chat-bg-scrim-color", color);
+		else document.documentElement.style.removeProperty("--chat-bg-scrim-color");
+	}
 </script>
 
 <div class="scrim-colors" role="radiogroup" aria-label={$_("settings.scrim.ariaGroup")}>
@@ -24,7 +48,7 @@
 		class:on={cur === null}
 		aria-checked={cur === null}
 		title={$_("settings.scrim.autoTitle")}
-		onclick={() => theme.setScrimColor(null)}
+		onclick={() => commit(null)}
 	>
 		{$_("settings.scrim.auto")}
 	</button>
@@ -38,7 +62,7 @@
 			aria-label={p.label}
 			title={p.label}
 			style:background={p.value}
-			onclick={() => theme.setScrimColor(p.value)}
+			onclick={() => commit(p.value)}
 		></button>
 	{/each}
 	<input
@@ -48,12 +72,10 @@
 		value={pickerValue}
 		aria-label={$_("settings.scrim.customAria")}
 		title={$_("settings.scrim.customTitle")}
-		oninput={(e) => {
-			document.documentElement.style.setProperty("--chat-bg-scrim-color", e.currentTarget.value);
-		}}
+		oninput={(e) => preview(e.currentTarget.value)}
 		onchange={(e) => {
-			document.documentElement.style.removeProperty("--chat-bg-scrim-color");
-			theme.setScrimColor(e.currentTarget.value);
+			preview(null);
+			commit(e.currentTarget.value);
 		}}
 	/>
 </div>

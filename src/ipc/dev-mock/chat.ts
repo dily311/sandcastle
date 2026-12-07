@@ -148,7 +148,7 @@ let pluginSetting = {
 	},
 	quickReply: { sets: [] as unknown[] },
 	phone: { apiProfileId: null as string | null, presetId: null as string | null },
-	memory: { apiProfileId: null as string | null, model: "", dimensions: null as number | null, tokenCap: 200000, docPrefix: "", queryPrefix: "", autoRecall: false, recallTokens: 1500, recallTopK: 4, recallScope: "character" },
+	memory: { mode: "simple" as "simple" | "advanced", apiProfileId: null as string | null, model: "", dimensions: null as number | null, tokenCap: 200000, docPrefix: "", queryPrefix: "", autoRecall: false, recallTokens: 1500, recallTopK: 4, recallScope: "character", summaryLanguage: "", summarySendCharacter: false, summarySendPersona: false, summarySendWorldInfo: false, profileUpdate: false, profileReplace: false },
 	summary: { apiProfileId: null as string | null },
 	memoryGraph: {
 		apiProfileId: null as string | null,
@@ -158,6 +158,9 @@ let pluginSetting = {
 		autoExtract: false,
 		autoPromote: false,
 		autoDeleteOnSourceDelete: false,
+		summaryEvery: 10,
+		keepRawMessages: 20,
+		recallQuotes: "important" as "off" | "important" | "all",
 		thresholds: {
 			absFloor: null as number | null,
 			localReinforceMin: null as number | null,
@@ -682,6 +685,16 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 				lastResponseAt: null,
 				prefixChanged: false,
 				hadEarlierHit: false,
+				memoryStaticChanged: false,
+				memoryCacheBreakReason: null,
+				// 최근 응답 캐시 기록 표시용 예시 (첫 응답은 캐시 없음 → 이후 적중, 중간에 한 번 끊김)
+				recent: [
+					[1800, 0],
+					[2100, 1536],
+					[2350, 1792],
+					[2600, 0],
+					[2900, 2304],
+				].map(([inputTokens, cachedTokens], i) => ({ messageId: `mock-cache-${i}`, at: Date.now() - (5 - i) * 60_000, model: "gemini-3.7-flash", inputTokens, cachedTokens, cacheWriteTokens: null })),
 			},
 		};
 	},
@@ -836,6 +849,17 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		const m = messages.find((m) => m.id === id);
 		if (m) Object.assign(m, { content, meta, updatedAt: now() });
 		return null;
+	},
+	set_message_persona: ({ messageId, personaId }) => {
+		const m = messages.find((x) => x.id === messageId);
+		const p = personas.find((x) => x.id === personaId);
+		if (m && p) {
+			const prev = (m.meta && typeof m.meta === "object" ? m.meta : {}) as Record<string, unknown>;
+			m.name = p.name;
+			m.meta = { ...prev, sender: { type: "user", name: p.name, id: p.id, kind: "persona" } } as never;
+			m.updatedAt = now();
+		}
+		return m ?? null;
 	},
 	delete_message: ({ id }) => {
 		messages.splice(

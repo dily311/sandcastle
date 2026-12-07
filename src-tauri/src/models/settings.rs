@@ -336,6 +336,16 @@ pub enum AvatarFrameShape {
     Custom,
 }
 
+/// 대화 메시지 UI 스타일 (문서 / 말풍선 / 메신저 p태그 말풍선)
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum MessageStyle {
+    #[default]
+    Document,
+    Bubble,
+    Messenger,
+}
+
 /// 대화 화면 표시 설정 (테마 설정과 사용자 커스텀 테마에서 함께 사용)
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
@@ -343,6 +353,12 @@ pub struct ThemeChatSetting {
     pub show_timestamps: bool,
     pub show_avatars: bool,
     pub show_multi_char_avatars: bool,
+    /// 메시지 UI 스타일 (document / bubble / messenger)
+    pub message_style: MessageStyle,
+    /// 메시지 옆에 모델명을 텍스트로 표시
+    pub show_model_name: bool,
+    /// 메시지별 토큰 수 표시
+    pub show_tokens: bool,
     /// 캐릭터 프로필 표시 형식 (none/rect/square/circle/custom)
     pub char_avatar_frame: AvatarFrameShape,
     /// 캐릭터 커스텀 프레임 이미지 경로
@@ -359,6 +375,9 @@ impl Default for ThemeChatSetting {
             show_timestamps: true,
             show_avatars: true,
             show_multi_char_avatars: false,
+            message_style: MessageStyle::Document,
+            show_model_name: false,
+            show_tokens: false,
             char_avatar_frame: AvatarFrameShape::Circle,
             char_avatar_frame_image: None,
             user_avatar_frame: AvatarFrameShape::Circle,
@@ -672,7 +691,7 @@ impl Default for RewriteSetting {
     }
 }
 
-/// 대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `summary`(기본 꺼짐, 켜는 것이 동의)
+/// 대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `memory` + 방식 `Simple`
 #[derive(Debug, Serialize, Deserialize, Clone, Default, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SummarySetting {
@@ -682,10 +701,23 @@ pub struct SummarySetting {
     pub model: String,
 }
 
-/// 메모리 임베딩 검색 설정. API 프로필·모델은 기기마다 다르므로 통째로 기기 전용
+/// 메모리 플러그인 동작 방식: 간단(대화 요약) / 고급(기억 그래프 + 조각 요약 + 뜻 검색)
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryMode {
+    /// 간단: 프롬프트 창 밖으로 밀린 대화를 줄거리로 요약
+    #[default]
+    Simple,
+    /// 고급: N개마다 조각 요약·추출, 구조화 기억 그래프, 임베딩 뜻 검색
+    Advanced,
+}
+
+/// 메모리 플러그인 공통·임베딩 검색 설정. API 프로필·모델·방식은 기기마다 다르므로 통째로 기기 전용
 #[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MemorySetting {
+    /// 기억 방식: 간단(대화 요약) / 고급(기억 그래프 + 조각 요약 + 뜻 검색)
+    pub mode: MemoryMode,
     /// 임베딩에 쓸 API 프로필 (비우면 색인·검색을 할 수 없음 — 앱이 고른 채팅 API를 몰래 쓰지 않는다)
     pub api_profile_id: Option<String>,
     /// 임베딩 모델 이름 (사용자가 입력. 앱은 모델·가격을 내장하지 않음)
@@ -705,11 +737,24 @@ pub struct MemorySetting {
     pub recall_top_k: u32,
     /// 어디서 찾나: "conversation"(이 대화) / "character"(같은 캐릭터의 대화) / "all"(전체)
     pub recall_scope: String,
+    /// 요약·기억 글을 쓸 언어 (예: "Korean", "English"). 비우면 대화와 같은 언어
+    pub summary_language: String,
+    /// 요약·기억 추출 요청에 캐릭터 설명을 함께 보낼지 (입력 토큰이 늘어 기본 꺼짐)
+    pub summary_send_character: bool,
+    /// 요약·기억 추출 요청에 페르소나 설명을 함께 보낼지
+    pub summary_send_persona: bool,
+    /// 요약·기억 추출 요청에 월드인포(상시 항목 + 요약할 글에서 키워드가 맞은 항목)를 함께 보낼지
+    pub summary_send_world_info: bool,
+    /// 대화별 프로필 (5-P-12): 요약할 때 같은 호출에서 캐릭터·페르소나의 "지금 상태" 프로필을 대화마다 고쳐 씀
+    pub profile_update: bool,
+    /// 대화별 프로필을 원본 설명 자리에 바꿔 넣을지 (끄면 대화 기록 바로 앞 블록 — 캐시 유지)
+    pub profile_replace: bool,
 }
 
 impl Default for MemorySetting {
     fn default() -> Self {
         Self {
+            mode: MemoryMode::Simple,
             api_profile_id: None,
             model: String::new(),
             dimensions: None,
@@ -720,6 +765,12 @@ impl Default for MemorySetting {
             recall_tokens: 1500,
             recall_top_k: 4,
             recall_scope: "character".into(),
+            summary_language: String::new(),
+            summary_send_character: false,
+            summary_send_persona: false,
+            summary_send_world_info: false,
+            profile_update: false,
+            profile_replace: false,
         }
     }
 }
@@ -750,6 +801,30 @@ pub struct MemoryGraphSetting {
     /// 2차 온디바이스 로컬 임베딩 설정 (옵트인, 기본 미설치, 5-P-6)
     #[serde(default)]
     pub local_embed: crate::adapter::local_embed::LocalEmbedConfig,
+    /// 요약 주기 N: 확정됐고 요약 안 된 메시지가 이만큼 쌓이면 자동 요약·추출 (4..=50, 기본 10)
+    pub summary_every: u32,
+    /// 요약됐어도 프롬프트에 원문으로 남기는 최근 메시지 수 K (기본 20)
+    pub keep_raw_messages: u32,
+    /// 회상 노드에 근거 원문 인용을 붙이는 범위
+    pub recall_quotes: RecallQuoteMode,
+}
+
+/// 회상 근거 원문 인용 (plans/memory-merge-plan.md P7)
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RecallQuoteMode {
+    Off,
+    /// 약속·관계·선호 타입이거나 핀·잠금 노드만
+    #[default]
+    Important,
+    All,
+}
+
+impl MemoryGraphSetting {
+    /// 요약 주기 (범위 밖 저장값 방어)
+    pub fn summary_every(&self) -> usize {
+        self.summary_every.clamp(4, 50) as usize
+    }
 }
 
 impl Default for MemoryGraphSetting {
@@ -765,6 +840,9 @@ impl Default for MemoryGraphSetting {
             thresholds: crate::service::memory_graph::EmbeddingThresholds::default(),
             embedding_mode: crate::adapter::local_embed::EmbeddingMode::default(),
             local_embed: crate::adapter::local_embed::LocalEmbedConfig::default(),
+            summary_every: 10,
+            keep_raw_messages: 20,
+            recall_quotes: RecallQuoteMode::Important,
         }
     }
 }
@@ -867,7 +945,7 @@ pub struct AppPrompts {
     pub game_rules: PromptSlot,
     /// 씬 입력(서술자) 규칙 (한 줄에 하나)
     pub scene_rules: PromptSlot,
-    /// 대화 요약 지시 ({max} = 요약 최대 토큰)
+    /// 대화 요약 지시 ({max} = 요약 최대 토큰, {{summary_lang}} = 요약 언어)
     pub summary: PromptSlot,
     /// 다인봇 지시 ({{names}} = 등장인물 이름). 프리셋 블록의 {{multi_char}} 자리에
     pub multi_char: PromptSlot,
@@ -900,12 +978,22 @@ pub struct AppPrompts {
     pub switch_handoff: PromptSlot,
     /// AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}})
     pub switch_offer: PromptSlot,
-    /// 기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값)
+    /// 기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값, {{summary_lang}} = 요약 언어)
     pub memory_graph_extract: PromptSlot,
     /// 기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값)
     pub memory_graph_static_header: PromptSlot,
     /// 기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값)
     pub memory_graph_recall_header: PromptSlot,
+    /// 고급 기억 조각 요약·롤업 지시 (영어 기본값, {{summary_lang}} = 요약 언어)
+    pub memory_graph_summarize: PromptSlot,
+    /// 고급 기억 줄거리 블록 헤더 (영어 기본값)
+    pub memory_graph_story_header: PromptSlot,
+    /// 요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값)
+    pub memory_reference_header: PromptSlot,
+    /// 대화별 프로필 고쳐 쓰기 지시 (5-P-12, 영어 기본값, {{profile_output}} = 출력 형식)
+    pub memory_profile_update: PromptSlot,
+    /// 대화별 프로필 블록 머리말 (5-P-12, 영어 기본값)
+    pub memory_profile_header: PromptSlot,
     /// 게임 AI 아이템 지급 규칙 (영어 기본값)
     pub give_item_rule: PromptSlot,
     /// 게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값)

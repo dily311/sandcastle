@@ -42,11 +42,11 @@
 			<button class="x" aria-label={$_("ui.chipRemove", { values: { label: o.label } })} onclick={() => onchange(value.filter((id) => id !== o.id))}><X /></button>
 		</span>
 	{:else}
-		<span class="empty">{empty ?? $_("ui.chipEmpty")}</span>
+		<button type="button" class="empty" aria-haspopup="menu" disabled={!items.length} onclick={openMenu}>{empty ?? $_("ui.chipEmpty")}</button>
 	{/each}
-	<button class="add" aria-label={$_("ui.chipAdd", { values: { label } })} aria-haspopup="menu" disabled={!items.length} onclick={openMenu}><Plus /></button>
+	<button type="button" class="add" aria-label={$_("ui.chipAdd", { values: { label } })} aria-haspopup="menu" disabled={!items.length} onclick={openMenu}><Plus /></button>
 </div>
-<ContextMenu at={menu} label={$_("ui.chipAdd", { values: { label } })} {items} onclose={() => (menu = null)} />
+<ContextMenu at={menu} label={$_("ui.chipAdd", { values: { label } })} {items} sheet onclose={() => (menu = null)} />
 
 <style>
 	.picker {
@@ -93,9 +93,18 @@
 		height: 13px;
 	}
 	.empty {
+		flex: 1;
 		padding: 0 6px;
+		border: none;
+		background: transparent;
+		font: inherit;
 		font-size: var(--text-sm);
 		color: var(--text-faint);
+		text-align: left;
+		cursor: pointer;
+	}
+	.empty:disabled {
+		cursor: default;
 	}
 	.add {
 		display: grid;
@@ -116,5 +125,28 @@
 	.add:disabled {
 		opacity: 0.4;
 		cursor: default;
+	}
+	@media (max-width: 900px) {
+		.picker {
+			min-height: 40px;
+			padding: 5px 6px;
+			gap: 6px;
+		}
+		.name {
+			padding: 4px 4px 4px 10px;
+		}
+		.x {
+			width: 28px;
+			height: 28px;
+		}
+		.add {
+			width: 32px;
+			height: 32px;
+		}
+		.x :global(svg),
+		.add :global(svg) {
+			width: 15px;
+			height: 15px;
+		}
 	}
 </style>

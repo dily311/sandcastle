@@ -460,7 +460,8 @@ CREATE TABLE IF NOT EXISTS game_session_options (
   prompt_preset_id TEXT,
   -- 게임 플레이(세션)별 모델: NULL = 이 플레이의 API 프로필의 기본 모델을 따라간다. 플레이의 API를 바꾸면 NULL로 돌아간다 (대화와 같은 규칙).
   model TEXT,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  screen TEXT
 );
 
 CREATE TABLE IF NOT EXISTS game_saves (

@@ -1,17 +1,18 @@
 <script lang="ts">
-	import Onboarding from "$features/home/Onboarding.svelte";
 	import { chatImport } from "./chatImport.svelte";
 	import { runWithStProgress } from "$app/syncProgress.svelte";
 	import { _ } from "svelte-i18n";
 	import { jobs, SKIPPED } from "$shared/stores/jobs.svelte";
 	import { lastAt } from "$features/character/library.svelte";
 	import { trashHint, trashedToast } from "$shared/trash";
-	import { Camera, Copy, ImagePlus, Move, Pin, PinOff, X as XIcon } from "@lucide/svelte";
-	import { ChevronRight, Download, Ellipsis, Gamepad2, MessageSquarePlus, Pencil, Plus, Star, StarOff, Trash2, Upload, UserRound, Users } from "@lucide/svelte";
+	import { Camera, Copy, ImagePlus, Move, Pin, PinOff, X as XIcon, ChevronRight, Download, Ellipsis, Gamepad2, MessageSquarePlus, Pencil, Plus, Star, StarOff, Trash2, Upload, UserRound, Users } from "@lucide/svelte";
 	import type { GameProject_Serialize as GameProject } from "$ipc/bindings";
 	import { Avatar, Badge, Button, ContextMenu, ItemCard, ListToolbar, SelectBar, SplitButton, Dialog, EmptyState, IconButton, Segmented, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
+	import { layout } from "$app/layout.svelte";
+	import { titlebarMenu } from "$app/titlebarMenu.svelte";
 	import { call, commands } from "$shared/ipc/client";
+	import { ImportConflictBatch, resolveCharacterPackConflict, resolveSillyTavernConflict } from "$shared/importConflict";
 	import type { CharacterStats } from "$ipc/bindings";
 	import { bookmarks, bookmarksOf } from "./bookmarks";
 	import { IMAGE_FILES, PACK_FILES, ST_FILES, pickFiles, pickSavePath } from "$shared/ipc/dialog";
@@ -217,6 +218,18 @@
 		}
 		if (!paths.length) return;
 		const many = paths.length > 1;
+		const batch = new ImportConflictBatch(paths.length);
+		// 단일 파일이면 충돌 확인을 진행률 토스트 시작 전에 먼저 끝낸다
+		let singleConflict: "keepBoth" | "overwrite" | undefined;
+		if (!many) {
+			const p = paths[0];
+			const targetCharId = p.toLowerCase().endsWith(".jsonl") ? (charId ?? null) : null;
+			const resolved = p.toLowerCase().endsWith(".zip")
+				? await resolveCharacterPackConflict(p, { batch, remaining: 0 })
+				: await resolveSillyTavernConflict(p, { characterId: targetCharId, batch, remaining: 0, source: "character" });
+			if (!resolved) return;
+			singleConflict = resolved;
+		}
 		let ok = 0;
 		let failed = 0;
 		await runWithStProgress(
@@ -230,14 +243,23 @@
 			async (step) => {
 				for (let i = 0; i < paths.length; i++) {
 					const p = paths[i];
+					const remaining = paths.length - i - 1;
 					try {
 						if (!p.toLowerCase().endsWith(".zip")) {
-							await library.importSillyTavern(p, p.toLowerCase().endsWith(".jsonl") ? (charId ?? null) : null);
+							const targetCharId = p.toLowerCase().endsWith(".jsonl") ? (charId ?? null) : null;
+							const conflict = singleConflict ?? (await resolveSillyTavernConflict(p, { characterId: targetCharId, batch, remaining, source: "character" }));
+							if (conflict) {
+								await library.importSillyTavern(p, targetCharId, { conflict });
+								ok++;
+							}
 						} else {
-							const r = await call(commands.importCharacterPack(p), { source: "character" });
-							toasts.success($_("characterPage.importedPackToast", { values: { chars: r.characters.length, convs: r.conversationCount } }));
+							const conflict = singleConflict ?? (await resolveCharacterPackConflict(p, { batch, remaining }));
+							if (conflict) {
+								const r = await call(commands.importCharacterPack(p, conflict), { source: "character" });
+								toasts.success($_("characterPage.importedPackToast", { values: { chars: r.characters.length, convs: r.conversationCount } }));
+								ok++;
+							}
 						}
-						ok++;
 					} catch {
 						failed++;
 					}
@@ -245,8 +267,8 @@
 				}
 			},
 		);
-		await library.load();
-		if (many) {
+		if (ok > 0) await library.load();
+		if (many && (ok > 0 || failed > 0)) {
 			const summary = `${$_("jobs.doneItem", { values: { name: $_("characterPage.importJobGroup"), ok } })}${failed ? $_("jobs.failedPart", { values: { count: failed } }) : ""}`;
 			toasts.show({ tone: failed ? "warning" : "success", message: summary, source: $_("jobs.source") });
 		}
@@ -404,6 +426,33 @@
 			{ label: $_("common.delete"), icon: Trash2, danger: true, separator: true, onselect: () => removeCharacter(c) },
 		];
 	});
+	// 모바일 캐릭터 상세: 배너 조작 + ⋯ 메뉴를 타이틀바 EllipsisVertical 바텀 시트로 통합
+	const mobileTitlebarItems = $derived.by((): MenuItem[] => {
+		const c = character;
+		if (!c) return [];
+		const coverItems: MenuItem[] = [
+			{ label: c.cover ? $_("characterPage.changeCover") : $_("characterPage.addCover"), icon: ImagePlus, separator: true, onselect: () => changeCover(c.id) },
+			...(c.cover
+				? [
+						{ label: $_("characterPage.adjustPosition"), icon: Move, onselect: () => startPosition(c.coverY ?? 50) },
+						{ label: $_("characterPage.removeCover"), icon: XIcon, onselect: () => changeCover(c.id, true) },
+					]
+				: []),
+		];
+		return [
+			{ label: $_("characterPage.editMenu"), icon: Pencil, onselect: () => nav.go({ page: "character", charId: c.id, edit: true }) },
+			{ label: c.favorite ? $_("characterPage.unfavMenu") : $_("characterPage.favMenu"), icon: c.favorite ? StarOff : Star, onselect: () => toggleFavorite(c) },
+			...coverItems,
+			{ label: $_("characterPage.copyToPersonaMenu"), icon: UserRound, separator: true, onselect: () => toPersona(c) },
+			{ label: $_("characterPage.addToGameMenu"), icon: Gamepad2, onselect: () => openGamePick(c) },
+			{ label: $_("characterPage.exportMenu"), icon: Download, separator: true, onselect: () => charActions.exportMenu(c) },
+			{ label: $_("common.delete"), icon: Trash2, danger: true, separator: true, onselect: () => removeCharacter(c) },
+		];
+	});
+	$effect(() => {
+		if (!layout.narrow || !charId || !character || convId || edit) return;
+		return titlebarMenu.register(() => mobileTitlebarItems);
+	});
 	// ---- 복사: 원본은 그대로, 상대 쪽에 새로 만듦 ----
 	async function toPersona(c: Character) {
 		const p = await call(commands.copyCharacterToPersona(c.id), { source: "character" });
@@ -535,6 +584,7 @@
 			class="banner"
 			class:has-cover={!!character.cover}
 			class:no-cover={!character.cover}
+			class:mobile-empty={!character.cover && !positioning && layout.narrow}
 			class:positioning
 			style:background-image={character.cover ? `url("${fileSrc(character.cover)}")` : undefined}
 			style:background-position-y={character.cover ? `${positioning ? coverY : (character.coverY ?? 50)}%` : undefined}
@@ -548,7 +598,7 @@
 					<Button size="sm" variant="secondary" onclick={() => (positioning = false)}>{$_("common.cancel")}</Button>
 					<Button size="sm" variant="primary" onclick={() => finishPosition(character.id)}>{$_("characterPage.doneBtn")}</Button>
 				</div>
-			{:else}
+			{:else if !layout.narrow}
 				<div class="cover-tools" class:on={!character.cover}>
 					<Button size="sm" variant="secondary" onclick={() => changeCover(character.id)}>{#snippet icon()}<ImagePlus />{/snippet}{character.cover ? $_("characterPage.changeCover") : $_("characterPage.addCover")}</Button>
 					{#if character.cover}
@@ -565,7 +615,6 @@
 			</button>
 			<div class="ident">
 				<h1>{character.name}</h1>
-				<p class="faint">{[$_("characterPage.dropCharDefault"), character.category, ...character.tags.slice(0, 4)].filter(Boolean).join(" · ")}</p>
 			</div>
 			<div class="cta">
 				<Button variant="primary" loading={starting} onclick={() => (recent[0] ? open(character.id, recent[0].id) : newConversation(character.id))}>
@@ -574,14 +623,16 @@
 				</Button>
 				<div class="sub">
 					{#if recent.length}<Button size="sm" variant="ghost" disabled={starting} onclick={() => newConversation(character.id)}>{$_("characterPage.newConvMenu")}</Button>{/if}
-					<IconButton
-						label={$_("characterPage.moreAria")}
-						size="sm"
-						onclick={(e) => {
-							const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-							more = { x: r.right, y: r.bottom + 4, align: "end" };
-						}}><Ellipsis /></IconButton
-					>
+					{#if !layout.narrow}
+						<IconButton
+							label={$_("characterPage.moreAria")}
+							size="sm"
+							onclick={(e) => {
+								const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+								more = { x: r.right, y: r.bottom + 4, align: "end" };
+							}}><Ellipsis /></IconButton
+						>
+					{/if}
 				</div>
 			</div>
 		</header>
@@ -692,16 +743,13 @@
 		<header class="head">
 			<div class="title-wrap">
 				<h1>{$_("nav.character")}</h1>
-				<span class="head-count">{library.characters.length}{$_("common.unitPerson")}</span>
 			</div>
 			<ListToolbar bind:query bind:filter bind:sort bind:selecting placeholder={$_("characterPage.searchPlaceholder")} filters={FILTERS} sorts={SORTS} canSelect={!!library.characters.length}>
 				<SplitButton label={$_("common.create")} onclick={createCharacter} menuLabel={$_("common.import")} items={[{ label: $_("characterPage.importFiles"), icon: Upload, onselect: importFiles }]} />
 			</ListToolbar>
 		</header>
-		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(list.map((c) => c.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} />{/if}
+		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(list.map((c) => c.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} onclose={() => (selecting = false)} />{/if}
 		{#if !library.characters.length}
-			<!-- 처음이면 시작 안내 (5-C-6), 빈 목록에서 바로 만들기·가져오기 -->
-			<Onboarding />
 			<EmptyState title={$_("characterPage.emptyTitle")} description={$_("characterPage.emptyDesc")}>
 				{#snippet icon()}<Users />{/snippet}
 				{#snippet action()}
@@ -750,7 +798,7 @@
 		{/if}
 	</div>
 {/if}
-{#if cardMenu}<ContextMenu at={cardMenu.at} items={cardMenu.items} label={$_("characterPage.charMenuAria")} onclose={() => (cardMenu = null)} />{/if}
+{#if cardMenu}<ContextMenu at={cardMenu.at} items={cardMenu.items} label={$_("characterPage.charMenuAria")} sheet onclose={() => (cardMenu = null)} />{/if}
 
 <style>
 	.center {
@@ -783,11 +831,6 @@
 	.head h1 {
 		white-space: nowrap;
 	}
-	.head-count {
-		color: var(--text-faint);
-		font-size: var(--text-sm);
-		font-variant-numeric: tabular-nums;
-	}
 	.grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(min(180px, 45%), 1fr));
@@ -813,6 +856,9 @@
 	}
 	.banner.no-cover .cover-tools {
 		position: static;
+	}
+	.banner.mobile-empty {
+		display: none;
 	}
 	.banner.has-cover {
 		background-size: cover;
@@ -1113,19 +1159,38 @@
 			padding: var(--space-4);
 		}
 	}
-	/* 좁은 화면: 이름이 한 줄에 잘리지 않게 버튼 줄은 아래로 내리고, 긴 이름은 줄바꿈 */
+	/* 좁은 화면: 프사·이름·버튼을 세로(column)로 쌓고, 목록 페이지 제목은 타이틀바와 중복이므로 숨김 */
 	.ident h1 {
 		overflow-wrap: anywhere;
 	}
 	@media (max-width: 900px) {
+		.head .title-wrap {
+			display: none;
+		}
+		.head {
+			justify-content: flex-end;
+		}
 		.profile {
-			grid-template-columns: auto minmax(0, 1fr);
+			display: flex;
+			flex-direction: column;
+			align-items: flex-start;
+			gap: var(--space-3);
 			padding: 0 var(--space-4);
 		}
+		.profile.no-cover {
+			margin-top: var(--space-4);
+			align-items: flex-start;
+		}
+		.ident {
+			width: 100%;
+			margin-top: 0;
+			padding-bottom: 0;
+		}
 		.cta {
-			grid-column: 1 / -1;
+			width: 100%;
 			flex-wrap: wrap;
 			margin-top: 0;
+			padding-bottom: 0;
 		}
 	}
 </style>

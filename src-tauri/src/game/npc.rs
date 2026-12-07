@@ -359,6 +359,7 @@ async fn converse(
             role: m.role,
             content: m.content,
             source: None,
+            message_id: None,
         })
         .collect();
 
@@ -371,6 +372,7 @@ async fn converse(
                 role: "assistant".to_string(),
                 content: script,
                 source: None,
+                message_id: None,
             },
         );
     }
@@ -410,6 +412,7 @@ async fn converse(
         util_prompts: Default::default(),
         phone_link: None,
         phone_clock: None,
+        memory_blocks: vec![],
         char_name: Some(snap.character_name.clone()),
         user_name: Some(persona.name.clone()),
         system_rules: match &mode {

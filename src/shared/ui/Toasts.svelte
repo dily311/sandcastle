@@ -79,7 +79,7 @@
 		padding: var(--space-3);
 		border: 1px solid var(--border);
 		border-radius: var(--radius-md);
-		background: var(--surface);
+		background: var(--surface-solid, var(--surface));
 		box-shadow: var(--shadow-lg);
 		pointer-events: auto;
 		animation: in var(--duration) var(--ease);

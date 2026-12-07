@@ -519,9 +519,49 @@ pub async fn update_message(app: tauri::AppHandle, state: State<'_, AppState>, i
             swap_changes(&state.db, &old.conversation_id, &before, &after).await?;
         }
         let _ = crate::service::memory_graph::sources::on_message_edited(&state.db, &old.conversation_id, &id, &content).await;
+        // 고급 기억: 요약된 메시지의 글이 바뀌거나 숨김이 바뀌면 그 조각을 무효로 (원문이 다시 프롬프트에 들어감)
+        let hidden = |m: Option<&serde_json::Value>| crate::service::chat::context_manager::is_hidden(m);
+        if old.content != content || hidden(old.meta.as_ref()) != hidden(meta.as_ref()) {
+            let _ = crate::service::memory_graph::summarize::mark_stale_for_message(&state.db, &old.conversation_id, &id).await;
+        }
     }
     memory_changed(&app, &state, &[id]).await;
     Ok(())
+}
+
+/// 사용자 메시지의 화자(말한 페르소나)를 다른 페르소나로 바꾼다.
+/// 메시지의 `name`과 `meta.sender`를 갱신하며 기존 메타데이터는 유지한다.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_message_persona(state: State<'_, AppState>, message_id: String, persona_id: String) -> Result<Message> {
+    let msg = crate::db::chat_ui::get_message(&state.db, &message_id)
+        .await
+        .map_err(|_| AppError::not_found(format!("메시지를 찾을 수 없습니다: {message_id}")))?;
+    if msg.role != "user" {
+        return Err(AppError::validation("사용자 메시지만 페르소나를 바꿀 수 있습니다", None));
+    }
+    let persona = conversation::get_persona(&state.db, &persona_id)
+        .await
+        .map_err(|_| AppError::not_found(format!("페르소나를 찾을 수 없습니다: {persona_id}")))?;
+    let mut meta = match msg.meta {
+        Some(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    meta.insert(
+        "sender".into(),
+        serde_json::json!({
+            "type": "user",
+            "name": persona.name,
+            "id": persona.id,
+            "kind": "persona",
+        }),
+    );
+    let meta_val = serde_json::Value::Object(meta);
+    let updated = conversation::update_message_speaker(&state.db, &message_id, Some(&persona.name), &meta_val).await?;
+    if !updated {
+        return Err(AppError::not_found(format!("메시지를 찾을 수 없습니다: {message_id}")));
+    }
+    Ok(crate::db::chat_ui::get_message(&state.db, &message_id).await?)
 }
 
 #[tauri::command]
@@ -551,6 +591,7 @@ pub async fn delete_message(app: tauri::AppHandle, state: State<'_, AppState>, i
             .and_then(|s| s.0.lock().ok().map(|p| p.memory_graph.auto_delete_on_source_delete))
             .unwrap_or(false);
         let _ = crate::service::memory_graph::sources::on_message_deleted(&state.db, &conv_id, &id, auto_delete).await;
+        let _ = crate::service::memory_graph::summarize::mark_stale_for_message(&state.db, &conv_id, &id).await;
         // 꼬리 메시지 삭제면 seq 재사용 방지를 위해 timeline_epoch += 1 + 이후 리비전 rolled_back = 1 (5-P-4)
         if max_seq_before == Some(m.seq) {
             let new_max: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) FROM messages WHERE conversation_id = ?")
@@ -570,6 +611,7 @@ pub async fn delete_message(app: tauri::AppHandle, state: State<'_, AppState>, i
                 crate::service::memory_graph::MemoryScope::Chat
             };
             let _ = crate::service::memory_graph::sources::on_tail_rollback(&state.db, scope, &conv_id, new_max).await;
+            let _ = crate::service::memory_graph::summarize::on_tail_rollback(&state.db, &conv_id, new_max).await;
         }
         crate::service::chat::vars::revert_messages(&state.db, &conv_id, &[m]).await?;
     }

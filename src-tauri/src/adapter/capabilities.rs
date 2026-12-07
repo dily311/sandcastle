@@ -102,6 +102,16 @@ pub(crate) fn is_official_openai(base_url: &str) -> bool {
     host.split('/').next().is_some_and(|h| h.eq_ignore_ascii_case("api.openai.com"))
 }
 
+/// 스트리밍 응답 끝에 `usage`(및 `cached_tokens`)를 받기 위해 `stream_options.include_usage`를 지원하는 OpenAI 호환 엔드포인트
+pub(crate) fn supports_stream_usage(base_url: &str) -> bool {
+    let host = base_url.trim().trim_start_matches("https://").trim_start_matches("http://");
+    let domain = host.split('/').next().unwrap_or("").split(':').next().unwrap_or("");
+    matches!(
+        domain.to_ascii_lowercase().as_str(),
+        "api.openai.com" | "openrouter.ai" | "api.deepseek.com" | "api.x.ai" | "generativelanguage.googleapis.com"
+    )
+}
+
 pub fn capabilities(format_type: &str, base_url: &str, model: &str) -> AiCapabilities {
     let mut c = by_name(format_type, base_url, model);
     // 모델 목록(default_text_models.json)에 이 모델이 할 수 있다고 적어 둔 것은 이름 규칙보다 우선한다.

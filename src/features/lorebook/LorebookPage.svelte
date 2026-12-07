@@ -6,12 +6,14 @@
 	import { BookOpen, Check, ChevronRight, Download, Ellipsis, Funnel, Pencil, Plus, Search, Trash2, Upload } from "@lucide/svelte";
 	import { Avatar, Badge, Button, ContextMenu, EmptyState, ExportSplit, IconButton, Input, ListToolbar, SelectBar, SplitButton, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
+	import { layout } from "$app/layout.svelte";
 	import { drops, extOf, storeFile } from "$app/drop.svelte";
 	import { JSON_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { fileSrc } from "$shared/ipc/file";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { call, commands } from "$shared/ipc/client";
+	import { ImportConflictBatch } from "$shared/importConflict";
 	import { relative } from "$shared/time";
 	import { library } from "$features/character/library.svelte";
 	import EntryItem from "./EntryItem.svelte";
@@ -90,7 +92,11 @@
 		open(b.id);
 	}
 	async function importFiles() {
-		for (const p of await pickFiles([JSON_FILES])) await lorebook.importPath(p).catch(() => null);
+		const paths = await pickFiles([JSON_FILES]);
+		const batch = new ImportConflictBatch(paths.length);
+		for (let i = 0; i < paths.length; i++) {
+			await lorebook.importPath(paths[i], { batch, remaining: paths.length - i - 1 }).catch(() => null);
+		}
 	}
 	$effect(() =>
 		drops.register({
@@ -99,19 +105,19 @@
 			accept: (f) => extOf(f) === "json",
 			ondrop: async (files) => {
 				let last: Book | null = null;
-				for (const f of files) last = (await lorebook.importPath(await storeFile(f)).catch(() => null)) ?? last;
+				const batch = new ImportConflictBatch(files.length);
+				for (let i = 0; i < files.length; i++) {
+					last = (await lorebook.importPath(await storeFile(files[i]), { batch, remaining: files.length - i - 1 }).catch(() => null)) ?? last;
+				}
 				if (last && files.length === 1) open(last.id);
 			},
 		}),
 	);
 
 	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[] } | null>(null);
-	function bookMenu(e: MouseEvent, b: Book) {
-		e.preventDefault();
-		e.stopPropagation();
-		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+	function openBookMenuAt(at: { x: number; y: number; align?: "start" | "end" }, b: Book) {
 		menu = {
-			at: e.type === "contextmenu" ? { x: e.clientX, y: e.clientY } : { x: r.right, y: r.bottom + 4, align: "end" },
+			at,
 			items: [
 				{ label: $_("lorebook.renameMenu"), icon: Pencil, onselect: () => rename(b) },
 				{ label: $_("lorebook.exportMenu"), icon: Download, onselect: () => lorebook.exportMenu(b) },
@@ -126,6 +132,46 @@
 				},
 			],
 		};
+	}
+	function bookMenu(e: MouseEvent, b: Book) {
+		e.preventDefault();
+		e.stopPropagation();
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		openBookMenuAt(e.type === "contextmenu" ? { x: e.clientX, y: e.clientY } : { x: r.right, y: r.bottom + 4, align: "end" }, b);
+	}
+
+	// 모바일 꾹 누르기: 로어북 아이템을 길게 누르면 바텀 시트 메뉴 열기
+	let pressTimer: ReturnType<typeof setTimeout> | undefined;
+	let pressStartPos: { x: number; y: number } | null = null;
+	let longPressed = false;
+	function clearPress() {
+		clearTimeout(pressTimer);
+		pressTimer = undefined;
+		pressStartPos = null;
+	}
+	function onBookDown(e: PointerEvent, b: Book) {
+		if (selecting || !layout.mobile) return;
+		clearPress();
+		longPressed = false;
+		const x = e.clientX;
+		const y = e.clientY;
+		pressStartPos = { x, y };
+		pressTimer = setTimeout(() => {
+			longPressed = true;
+			openBookMenuAt({ x, y }, b);
+		}, 450);
+	}
+	function onBookMove(e: PointerEvent) {
+		if (!pressStartPos) return;
+		if (Math.hypot(e.clientX - pressStartPos.x, e.clientY - pressStartPos.y) > 10) clearPress();
+	}
+	function onBookClick(b: Book) {
+		if (longPressed) {
+			longPressed = false;
+			return;
+		}
+		if (selecting) pickBook(b.id);
+		else open(b.id);
 	}
 	async function rename(b: Book) {
 		const name = await promptText({ title: $_("lorebook.renameMenu"), input: { value: b.name }, confirmLabel: $_("lorebook.renameConfirm") });
@@ -243,7 +289,7 @@
 				{#if filter !== "all"}<button class="filter-chip" title={$_("lorebook.clearFilterTitle")} onclick={() => (filter = "all")}>{FILTERS.find((f) => f.id === filter)?.label} ×</button>{/if}
 				{#if categoryFilter !== null}<button class="filter-chip" title={$_("lorebook.clearCatFilterTitle")} onclick={() => (categoryFilter = null)}>{categoryFilter} ×</button>{/if}
 			</span>
-			<ContextMenu at={filterMenu} label={$_("lorebook.entryFilterMenuAria")} items={filterItems} onclose={() => (filterMenu = null)} />
+			<ContextMenu at={filterMenu} label={$_("lorebook.entryFilterMenuAria")} items={filterItems} sheet onclose={() => (filterMenu = null)} />
 			<Button variant="primary" onclick={addEntry}>{#snippet icon()}<Plus />{/snippet}{$_("lorebook.addEntryBtn")}</Button>
 		</div>
 		<p class="count faint small">
@@ -277,13 +323,12 @@
 		<header class="head">
 			<div class="title-wrap">
 				<h1>{$_("nav.lorebook")}</h1>
-				<span class="head-count">{lorebook.books.length}{$_("common.unitItem")}</span>
 			</div>
 			<ListToolbar bind:query bind:filter={bookFilter} bind:sort={bookSort} bind:selecting placeholder={$_("lorebook.searchPlaceholder")} filters={BOOK_FILTERS} sorts={BOOK_SORTS} canSelect={!!lorebook.books.length}>
 				<SplitButton label={$_("common.create")} onclick={create} menuLabel={$_("common.import")} items={[{ label: $_("lorebook.importJson"), icon: Upload, onselect: importFiles }]} />
 			</ListToolbar>
 		</header>
-		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(shown.map((b) => b.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} />{/if}
+		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(shown.map((b) => b.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} onclose={() => (selecting = false)} />{/if}
 		{#if lorebook.books.length}
 			<ul class="book-list">
 				{#each bookPager.take(shown) as b (b.id)}
@@ -299,7 +344,12 @@
 							tabindex="0"
 							aria-pressed={selecting ? selected : undefined}
 							aria-label={b.name}
-							onclick={() => (selecting ? pickBook(b.id) : open(b.id))}
+							onclick={() => onBookClick(b)}
+							onpointerdown={(e) => onBookDown(e, b)}
+							onpointermove={onBookMove}
+							onpointerup={clearPress}
+							onpointerleave={clearPress}
+							onpointercancel={clearPress}
 							onkeydown={(e) => {
 								if (e.target !== e.currentTarget) return;
 								if (e.key === "Enter" || e.key === " ") {
@@ -308,7 +358,10 @@
 									else open(b.id);
 								}
 							}}
-							oncontextmenu={(e) => bookMenu(e, b)}
+							oncontextmenu={(e) => {
+								clearPress();
+								bookMenu(e, b);
+							}}
 						>
 							{#if selecting}
 								<span class="book-check" aria-hidden="true">{selected ? "✓" : ""}</span>
@@ -318,7 +371,7 @@
 							<div class="book-main">
 								<div class="book-title-row">
 									<b class="book-title">{b.name}</b>
-									{#if !selecting}
+									{#if !selecting && !layout.mobile}
 										<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 										<span class="book-more" onclick={(e) => e.stopPropagation()}>
 											<IconButton label={$_("lorebook.itemMenuAria", { values: { name: b.name } })} size="sm" variant="ghost" onclick={(e) => bookMenu(e, b)}><Ellipsis /></IconButton>
@@ -326,16 +379,15 @@
 									{/if}
 								</div>
 								{#if b.description}<p class="book-desc">{b.description}</p>{/if}
-								{#if users.length}
+								<!-- {#if users.length}
 									<div class="book-badges">
 										{#each users.slice(0, 5) as w (w.id)}
 											<Badge><Avatar name={w.name} src={fileSrc(w.avatar)} fit={w.avatarFit} color={w.color || null} size={14} />{w.name}</Badge>
 										{/each}
 										{#if users.length > 5}<Badge>+{users.length - 5}</Badge>{/if}
 									</div>
-								{/if}
+								{/if} -->
 							</div>
-							<span class="book-meta">{$_("lorebook.bookMeta", { values: { entries: n?.entries ?? 0 } })}{n && n.enabled !== n.entries ? $_("lorebook.bookMetaEnabled", { values: { enabled: n.enabled } }) : ""} · {relative(b.updatedAt)}</span>
 							{#if !selecting}
 								<span class="book-chev" aria-hidden="true"><ChevronRight /></span>
 							{/if}
@@ -355,7 +407,7 @@
 {/if}
 
 {#if menu}
-	<ContextMenu at={menu.at} items={menu.items} label={$_("lorebook.bookMenuAria")} onclose={() => (menu = null)} />
+	<ContextMenu at={menu.at} items={menu.items} label={$_("lorebook.bookMenuAria")} sheet onclose={() => (menu = null)} />
 {/if}
 
 <style>
@@ -407,11 +459,6 @@
 	.head h1 {
 		white-space: nowrap;
 	}
-	.head-count {
-		color: var(--text-faint);
-		font-size: var(--text-sm);
-		font-variant-numeric: tabular-nums;
-	}
 	.desc-input {
 		width: 100%;
 		padding: 2px 6px;
@@ -459,6 +506,9 @@
 		padding: var(--space-3) var(--space-4);
 		cursor: pointer;
 		transition: background var(--duration-fast) var(--ease);
+		-webkit-user-select: none;
+		user-select: none;
+		-webkit-touch-callout: none;
 	}
 	.book-row:hover {
 		background: var(--surface-hover);
@@ -612,6 +662,15 @@
 	}
 	.small {
 		font-size: var(--text-xs);
+	}
+	/* 좁은 화면: 앱 타이틀과 중복되는 페이지 제목 숨김 */
+	@media (max-width: 900px) {
+		.head .title-wrap {
+			display: none;
+		}
+		.head {
+			justify-content: flex-end;
+		}
 	}
 	/* 휴대폰 폭: 좌우 여백을 홈과 같게 줄여 도구 줄(찾기·거르기·정렬·선택 + 새로 만들기)이 한 줄에 들어가게 */
 	@media (max-width: 600px) {

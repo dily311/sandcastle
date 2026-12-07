@@ -23,7 +23,6 @@
 	let entries = $state<Entry[]>([]);
 	let phase = $state<ChatPlayPhase>("initializing");
 	const busy = $derived(phase !== "idle");
-	let streaming = $state("");
 	let input = $state("");
 	/** AI가 응답에 붙인 제안 선택지 — 백엔드 RenderState.aiChoices에서 복원·동기화된다 */
 	const suggested = $derived(runtimeStore.aiChoices);
@@ -104,11 +103,8 @@
 		cancelled = false;
 		if (!fromChoice) input = "";
 		try {
+			// 게임 모드에서는 스포일러 방지를 위해 스트리밍 중 도착하는 텍스트를 노출하지 않음
 			const channel = new Channel<StreamPayload>();
-			channel.onmessage = (p) => {
-				streaming += p.chunk;
-				void tick().then(() => log?.scrollTo({ top: log.scrollHeight }));
-			};
 			const request = t.kind === "scene" ? commands.sceneSay(text, channel) : commands.npcSay(t.id, text, channel);
 			const reply = (await call(request, { source: "game", silent: true })) as unknown as NpcReply;
 			runtimeStore.setState({ state: reply.state, events: reply.events, history: { entries: [], hasMore: false, oldestSeq: 0 } });
@@ -119,7 +115,6 @@
 				if (!fromChoice) input = text;
 			}
 		} finally {
-			streaming = "";
 			phase = "idle";
 			await reload();
 		}
@@ -164,8 +159,7 @@
 				<p class="narr sc-game-chat-narration">{l.text}</p>
 			{/if}
 		{/each}
-		{#if streaming}<p class="narr live">{streaming}</p>
-		{:else if busy}<p class="narr live"><Spinner label={$_("gameUi.generatingAria")} /></p>{/if}
+		{#if busy}<p class="narr live"><Spinner label={$_("gameUi.generatingAria")} /></p>{/if}
 	</div>
 
 	<div class="dock">

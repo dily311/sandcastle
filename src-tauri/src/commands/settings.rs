@@ -2,12 +2,18 @@ use crate::{
     error::{AppError, ErrorCode, Result},
     models::settings::{AppSetting, CssTheme, CssThemeMeta, FeatureSetting, SettingsDomain, ThemeSetting},
     sys::{
-        settings::{apply_patch, save, SettingsState},
+        settings::{apply_patch, save, BackendReady, SettingsState},
         themes::ThemeManager,
     },
 };
 use serde_json::json;
 use tauri::{AppHandle, Emitter, State};
+
+#[tauri::command]
+#[specta::specta]
+pub fn is_backend_ready(state: State<'_, BackendReady>) -> bool {
+    state.0.load(std::sync::atomic::Ordering::Acquire)
+}
 
 // =======================================
 // ---- AppSetting ----

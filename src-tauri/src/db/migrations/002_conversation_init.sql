@@ -19,7 +19,9 @@ CREATE TABLE IF NOT EXISTS personas (
   color TEXT,
   is_system_default INTEGER DEFAULT 0,
   created_at INTEGER,
-  updated_at INTEGER
+  updated_at INTEGER,
+  avatar_fit TEXT,
+  alias TEXT
 );
 
 CREATE TABLE IF NOT EXISTS characters (
@@ -45,7 +47,13 @@ CREATE TABLE IF NOT EXISTS characters (
   -- cover_position으로 변경 필요 (x/y 값 및 확대를 했는지도 저장하려면)
   cover_y REAL NOT NULL DEFAULT 50,
   created_at INTEGER,
-  updated_at INTEGER
+  updated_at INTEGER,
+  asset_version TEXT,
+  avatar_fit TEXT,
+  var_defs TEXT,
+  status_template TEXT,
+  profile_images TEXT NOT NULL DEFAULT '[]',
+  talkativeness INTEGER NOT NULL DEFAULT 50
 );
 
 -- ---------------------------------------------------------
@@ -67,7 +75,8 @@ CREATE TABLE IF NOT EXISTS character_images (
   enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  folder TEXT NOT NULL DEFAULT ''
 );
 
 -- ---------------------------------------------------------
@@ -91,7 +100,9 @@ CREATE TABLE IF NOT EXISTS worldinfo_entries (
   enabled INTEGER DEFAULT 1,
   priority INTEGER DEFAULT 0,
   constant INTEGER DEFAULT 0,
-  updated_at INTEGER NOT NULL DEFAULT 0
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  category TEXT NOT NULL DEFAULT '',
+  cast_name TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS persona_worldinfo (
@@ -141,7 +152,8 @@ CREATE TABLE IF NOT EXISTS conversations (
   folder_id TEXT REFERENCES conversation_folders(id) ON DELETE SET NULL,
   api_profile_id TEXT REFERENCES api_profiles(id) ON DELETE SET NULL,
   created_at INTEGER,
-  updated_at INTEGER
+  updated_at INTEGER,
+  read_mode INTEGER NOT NULL DEFAULT 0
 );
 
 -- ---------------------------------------------------------
@@ -176,7 +188,8 @@ CREATE TABLE IF NOT EXISTS message_bookmarks (
   id TEXT PRIMARY KEY,
   message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
   note TEXT,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL DEFAULT 0
 );
 
 -- 태그
@@ -217,15 +230,21 @@ CREATE TABLE IF NOT EXISTS collection_messages (
 -- =========================================================
 CREATE INDEX IF NOT EXISTS idx_conversation_folders_char ON conversation_folders(character_id, sort_order);
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_character_images_key ON character_images(character_id, key COLLATE NOCASE);
+-- 같은 키는 같은 판 폴더 안에서만 겹치지 않으면 된다 (v1/smile·v2/smile)
+CREATE UNIQUE INDEX IF NOT EXISTS idx_character_images_key ON character_images(character_id, folder, key COLLATE NOCASE);
 
 -- =========================================================
 -- 뷰
 -- =========================================================
-CREATE VIEW IF NOT EXISTS v_conversations_with_count AS SELECT c.*, COUNT(m.id) AS message_count FROM conversations c LEFT JOIN messages m ON c.id = m.conversation_id GROUP BY c.id;
+-- last_message_at: 메시지의 가장 늦은 작성 시각 (가져온 대화도 목록에서 마지막 메시지 시각으로 보이고 정렬되게)
+CREATE VIEW IF NOT EXISTS v_conversations_with_count AS
+SELECT c.*, COUNT(m.id) AS message_count, MAX(m.created_at) AS last_message_at
+FROM conversations c
+LEFT JOIN messages m ON c.id = m.conversation_id
+GROUP BY c.id;
 
 -- =========================================================
 -- 기본 설정
 -- =========================================================
-INSERT OR IGNORE INTO personas (id,name,avatar,description,tags,color,is_system_default,created_at,updated_at) VALUES ("default","user",NULL,NULL,NULL,NULL,0,strftime('%s','now'),strftime('%s','now'));
+INSERT OR IGNORE INTO personas (id,name,avatar,description,tags,color,is_system_default,created_at,updated_at) VALUES ("default","user",NULL,NULL,NULL,NULL,0,strftime('%s','now') * 1000,strftime('%s','now') * 1000);
 INSERT OR IGNORE INTO conv_settings (id, default_persona_id, updated_at) VALUES (1, "default", strftime('%s','now') * 1000);

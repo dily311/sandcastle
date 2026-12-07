@@ -411,12 +411,6 @@ impl ChatManager {
         reject_read_mode(&conv)?;
         let mut fallback = current_conv_request(settings)?;
         phone_defaults(app, &conv.mode, &mut fallback);
-        let api_profile_id = conv
-            .api_profile_id
-            .clone()
-            .filter(|s| !s.is_empty())
-            .or(Some(fallback.api_profile_id.clone()).filter(|s| !s.is_empty()))
-            .ok_or_else(|| AppError::validation("API를 먼저 고르세요 (대화 설정 또는 설정 > API 키)", None))?;
         let persona_id = resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await;
         if conv.character_id.is_empty() {
             return Err(AppError::validation("캐릭터가 지워진 대화", None).into());
@@ -435,6 +429,59 @@ impl ChatManager {
 
         // 나/상대: 캐릭터 폰이면 주인 캐릭터와 연락처, 아니면 페르소나와 캐릭터
         let (me, other, char_phone) = phone_sides::sides(db, conv.meta.as_ref(), &character, &persona).await?;
+        let regex = RegexProcessor::load(
+            db,
+            Some(&conv.character_id),
+            Some(&preset_id),
+            RegexMacros {
+                char_name: other.name.clone(),
+                user_name: me.name.clone(),
+            },
+        )
+        .await?;
+
+        // 새 사용자 입력은 API 검사·회상·응답 생성보다 먼저 저장한다 (중간에 실패·취소돼도 보낸 메시지는 남는다)
+        let mut user_msg = None;
+        if let TurnKind::Send(text, images, ghost) = &kind {
+            let clean = super::illust::strip(text.trim());
+            if !clean.is_empty() || !images.is_empty() {
+                let stored = regex.apply(&clean, RegexPlacement::UserInput, &[RegexTarget::Stored], Some(0));
+                let saved = chat_ui::push_message(
+                    db,
+                    MessageInput {
+                        conversation_id: conversation_id.to_string(),
+                        seq: 0,
+                        role: "user".into(),
+                        name: Some(me.name.clone()),
+                        content: stored,
+                        character_id: None,
+                        meta: Some({
+                            let mut meta = json!({ "sender": { "type": "user", "name": me.name, "id": me.id, "kind": me.kind } });
+                            if let Some(id) = task_id {
+                                meta["taskId"] = json!(id);
+                            }
+                            if !images.is_empty() {
+                                meta["attachments"] = json!(images);
+                            }
+                            if *ghost {
+                                meta["ghost"] = json!(true);
+                            }
+                            meta
+                        }),
+                    },
+                )
+                .await
+                .map_err(AppError::from)?;
+                user_msg = Some(saved);
+            }
+        }
+
+        let api_profile_id = conv
+            .api_profile_id
+            .clone()
+            .filter(|s| !s.is_empty())
+            .or(Some(fallback.api_profile_id.clone()).filter(|s| !s.is_empty()))
+            .ok_or_else(|| AppError::validation("API를 먼저 고르세요 (대화 설정 또는 설정 > API 키)", None))?;
         // 폰 생활감 (5-A-5, ADR-036): 기능이 켜져 있고 상대 캐릭터에 일과가 있을 때만
         let ahead_minutes = match &kind {
             TurnKind::Proactive { deliver_at: Some(at) } => ((at - now_ms()) / 60_000).max(0) as u32,
@@ -584,14 +631,21 @@ impl ChatManager {
         // 이번에 보낼 사용자 입력: 새로 쓴 것, 또는 (다시 생성일 때) 기록의 마지막 사용자 메시지
         let (input, already_stored, generation_type) = match (&kind, &target) {
             (TurnKind::Send(text, images, _), _) => {
-                let t = super::illust::strip(text.trim());
+                // 위에서 이미 DB에 저장했으면 history 끝에 들어있으므로 중복 방지를 위해 꺼낸다
+                if user_msg.is_some() && context.history.last().is_some_and(|h| h.role == "user") {
+                    context.history.pop();
+                }
+                let t = user_msg
+                    .as_ref()
+                    .map(|m| m.content.clone())
+                    .unwrap_or_else(|| super::illust::strip(text.trim()));
                 context.user_images = images.clone();
                 let gt = if continue_of.is_some() {
                     GenerationType::Continue
                 } else {
                     GenerationType::Normal
                 };
-                (t, false, gt)
+                (t, user_msg.is_some(), gt)
             }
             (TurnKind::Regenerate { swipe, .. }, Some(t)) => {
                 // 읽씹(seenOnly) 메시지는 ContextManager가 이미 history에서 뺐으므로 pop하면 마지막 사용자 메시지가 지워진다
@@ -629,6 +683,8 @@ impl ChatManager {
         };
 
         // 자동 회상 (3-C-5): 켜져 있을 때만. 프롬프트 창에 든 메시지는 메모·플러그인 블록이 history에 끼기 전에 계산한다
+        // 고급 기억 (P4): 요약된 원문을 먼저 빼야 회상 창이 실제로 보낼 history 기준이 된다
+        let mut memory_summary = context_preview::apply_memory_summary(Some(app), db, &conv, &preset_prompts, &mut context).await;
         let recall_plan = recall_setup(app, db, &conv, &kind, &target, &context, &preset_id).await;
 
         let EnrichedContext {
@@ -652,6 +708,7 @@ impl ChatManager {
         )
         .await?;
         let summary_use = summary_use.and_then(|u| serde_json::to_value(&u).ok());
+        context_preview::push_memory_summary(&mut memory_summary, &mut context);
 
         // 커뮤니티 플러그인의 프롬프트 블록 (6-D-5). prompt.modify 플러그인이 돌고 있을 때만 화면에 묻고, 늦으면 없이 보낸다
         let plugin_prompt = if crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::COMMUNITY) {
@@ -665,16 +722,7 @@ impl ChatManager {
             vec![]
         };
 
-        let regex = RegexProcessor::load(
-            db,
-            Some(&conv.character_id),
-            Some(&preset_id),
-            RegexMacros {
-                char_name: other.name.clone(),
-                user_name: me.name.clone(),
-            },
-        )
-        .await?;
+        // regex는 위에서 미리 불러왔음 (사용자 메시지 저장과 프롬프트 적용에 공용)
 
         // 기억 그래프 동적 회상 (5-P-3, 5-P-7, 5-P-9, ADR-042):
         // - 공용 build_query(직전 AI 답의 끝부분) + 공용 질의 임베딩 캐시(embed_query_for_turn) + 사용자 임계값(mg_cfg.thresholds)을 연결한다.
@@ -771,8 +819,24 @@ impl ChatManager {
                 )
                 .await
                 {
-                    Ok(out) => {
+                    Ok(mut out) => {
                         if let Some(block) = out.block {
+                            // 근거 원문 인용 (P7): 지금 글 기준, 근거가 이미 history에 원문으로 있으면 붙이지 않음 (API 호출 없음)
+                            let window: std::collections::HashSet<String> = context.history.iter().filter_map(|h| h.message_id.clone()).collect();
+                            let quoted = crate::service::memory_graph::quotes::attach(
+                                db,
+                                &block,
+                                std::mem::take(&mut out.meta.hits),
+                                &window,
+                                mg_cfg.recall_quotes,
+                                crate::service::memory_graph::recall::DEFAULT_RECALL_BUDGET_TOKENS,
+                                context.char_name.as_deref().unwrap_or_default(),
+                                context.user_name.as_deref().unwrap_or_default(),
+                            )
+                            .await;
+                            let block = quoted.block;
+                            out.meta.hits = quoted.hits;
+                            out.meta.tokens += quoted.added_tokens as u32;
                             graph_used_tokens = out.meta.tokens as usize;
                             graph_recalled_msg_ids = out.recalled_source_message_ids;
                             context.history.push(crate::models::ai_service::HistoryItem {
@@ -780,6 +844,7 @@ impl ChatManager {
                                 role: "user".into(),
                                 content: block,
                                 source: Some(crate::models::ai_service::PromptSource::of("memory_graph")),
+                                message_id: None,
                             });
                         }
                         serde_json::to_value(&out.meta).ok()
@@ -846,6 +911,7 @@ impl ChatManager {
                             role: "user".into(),
                             content: block,
                             source: Some(crate::models::ai_service::PromptSource::of("recall")),
+                            message_id: None,
                         });
                     }
                     serde_json::to_value(&out.meta).ok()
@@ -865,48 +931,12 @@ impl ChatManager {
                 role: "user".into(),
                 content: format!("[Instructions for this response]\n{e}"),
                 source: Some(crate::models::ai_service::PromptSource::of("regen_extra")),
+                message_id: None,
             });
         }
 
-        // 새 입력은 저장용 정규식을 거쳐 먼저 저장한다 (응답이 실패해도 입력은 남는다)
-        let mut user_msg = None;
-        let attachments = match &kind {
-            TurnKind::Send(_, images, _) => images.clone(),
-            _ => vec![],
-        };
-        let prompt_input = if already_stored || (input.is_empty() && attachments.is_empty()) {
-            apply_prompt_regex(&regex, &mut context, &input, &[RegexTarget::Prompt])
-        } else {
-            let stored = regex.apply(&input, RegexPlacement::UserInput, &[RegexTarget::Stored], Some(0));
-            let saved = chat_ui::push_message(
-                db,
-                MessageInput {
-                    conversation_id: conversation_id.to_string(),
-                    seq: 0,
-                    role: "user".into(),
-                    name: Some(me.name.clone()),
-                    content: stored.clone(),
-                    character_id: None,
-                    meta: Some({
-                        let mut meta = json!({ "sender": { "type": "user", "name": me.name, "id": me.id, "kind": me.kind } });
-                        if let Some(id) = task_id {
-                            meta["taskId"] = json!(id);
-                        }
-                        if !attachments.is_empty() {
-                            meta["attachments"] = json!(attachments);
-                        }
-                        if matches!(&kind, TurnKind::Send(_, _, true)) {
-                            meta["ghost"] = json!(true);
-                        }
-                        meta
-                    }),
-                },
-            )
-            .await
-            .map_err(AppError::from)?;
-            user_msg = Some(saved);
-            apply_prompt_regex(&regex, &mut context, &stored, &[RegexTarget::Prompt])
-        };
+        // 새 입력은 위에서 이미 저장됨 — 프롬프트용 정규식만 적용한다
+        let prompt_input = apply_prompt_regex(&regex, &mut context, &input, &[RegexTarget::Prompt]);
 
         // 응답 받기 (조각을 모아 두면 취소돼도 받은 데까지 저장할 수 있다)
         let gen_started = now_ms();
@@ -935,24 +965,47 @@ impl ChatManager {
             )
             .await
         };
-        let (raw, model, finish_reason, cached_tokens, prompt, cancelled): (String, String, Option<String>, Option<u64>, Option<PromptMessage>, bool) =
-            match outcome {
-                Ok((
-                    AiResponse {
-                        content,
-                        model,
-                        finish_reason,
-                        cached_tokens,
-                        ..
-                    },
-                    prompt,
-                )) => (content, model, finish_reason, cached_tokens, Some(prompt), false),
-                // 사용자가 멈추면 받은 데까지 저장하지만, 자동 재생성이 멈춘 것은 버린다 (반쯤 쓴 글이 스와이프로 쌓이면 안 됨)
-                Err(_) if cancel.is_cancelled() && !received.trim().is_empty() && !matches!(kind, TurnKind::Regenerate { auto: Some(_), .. }) => {
-                    (received, String::new(), None, None, None, true)
-                }
-                Err(e) => return Err(e),
-            };
+        #[allow(clippy::type_complexity)]
+        let (raw, model, finish_reason, cached_tokens, output_tokens, prompt, cancelled, input_tokens, cache_write_tokens): (
+            String,
+            String,
+            Option<String>,
+            Option<u64>,
+            Option<u64>,
+            Option<PromptMessage>,
+            bool,
+            Option<u64>,
+            Option<u64>,
+        ) = match outcome {
+            Ok((
+                AiResponse {
+                    content,
+                    model,
+                    finish_reason,
+                    cached_tokens,
+                    output_tokens,
+                    input_tokens,
+                    cache_write_tokens,
+                    ..
+                },
+                prompt,
+            )) => (
+                content,
+                model,
+                finish_reason,
+                cached_tokens,
+                output_tokens,
+                Some(prompt),
+                false,
+                input_tokens,
+                cache_write_tokens,
+            ),
+            // 사용자가 멈추면 받은 데까지 저장하지만, 자동 재생성이 멈춘 것은 버린다 (반쯤 쓴 글이 스와이프로 쌓이면 안 됨)
+            Err(_) if cancel.is_cancelled() && !received.trim().is_empty() && !matches!(kind, TurnKind::Regenerate { auto: Some(_), .. }) => {
+                (received, String::new(), None, None, None, None, true, None, None)
+            }
+            Err(e) => return Err(e),
+        };
 
         let result = regex.apply(&raw, RegexPlacement::AiOutput, &[RegexTarget::Stored], Some(0));
         // <image> 그림 프롬프트는 본문에서 빼서 meta에 (자동 생성이 꺼져 있어도 태그는 지운다)
@@ -1059,6 +1112,9 @@ impl ChatManager {
             "genFinished": now_ms(),
             "finishReason": finish_reason,
             "cachedTokens": cached_tokens,
+            "inputTokens": input_tokens,
+            "cacheWriteTokens": cache_write_tokens,
+            "outputTokens": output_tokens,
             // 캐시가 이어지는지 다음에 비교할 고정 앞부분 지문
             "prefixHash": prompt.as_ref().map(fixed_prefix_hash),
             "staticMemoryHash": memory_static_hash,
@@ -1067,6 +1123,7 @@ impl ChatManager {
             "memoryRecall": recall_meta,
             "memoryGraphRecall": graph_recall_meta,
             "summary": summary_use,
+            "memorySummary": memory_summary,
             "regenExtra": regen_extra,
             "rewrite": auto_info,
             "rewritePending": rewrite_pending,

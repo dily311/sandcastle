@@ -2,7 +2,7 @@
 	import { _ } from "svelte-i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { FileSearch, PictureInPicture2, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Trash2, UserCog, X } from "@lucide/svelte";
-	import { Button, ChipPicker, IconButton, ProfilePicker, Select, Switch, type ProfileOption } from "$shared/ui";
+	import { Button, ChipPicker, Dialog, IconButton, ProfilePicker, SearchSelect, Switch, type ProfileOption } from "$shared/ui";
 	import { bookmarks, bookmarksOf, onCurrentSwipe, type ChatBookmark } from "./bookmarks";
 	import { importPresetPaths } from "$features/settings/presetImport";
 	import ChatAssetsTab from "./ChatAssetsTab.svelte";
@@ -40,8 +40,10 @@
 	import { lintOf } from "./lint";
 	import MemoryIndex from "$features/memory/MemoryIndex.svelte";
 	import SummaryPanel from "$features/memory/SummaryPanel.svelte";
+	import MemorySummaryCard from "$features/memory/MemorySummaryCard.svelte";
 	import MemorySearch from "$features/memory/MemorySearch.svelte";
 	import MemoryGraphList from "$features/memory/MemoryGraphList.svelte";
+	import ConversationProfileCard from "$features/memory/ConversationProfileCard.svelte";
 	import QuickReplyList from "$features/slash/QuickReplyList.svelte";
 	import ThemePanel from "./ThemePanel.svelte";
 	import SentPromptDialog from "./SentPromptDialog.svelte";
@@ -144,16 +146,22 @@
 		void msgUsageStamp;
 		void regexVersion.n;
 		void plugins.on("chat.images");
-		void plugins.on("summary");
-		void plugins.on("memory_graph");
+		void plugins.on("memory");
+		void pluginSetting.value?.memory?.mode;
 		void plugins.on("imagegen");
 		void pluginSetting.value?.imageGen?.autoGenerate;
 		void plugins.on("status");
 		void mgVersion;
 		if (!session.busy) void loadUsage();
 	});
+	$effect(() => {
+		if (plugins.on("memory") && !pluginSetting.value) void pluginSetting.load();
+	});
 
 	let mgVersion = $state(0);
+	/** 기억 만들기가 끝날 때마다 올림 (기억 목록 다시 읽기) */
+	let storyRuns = $state(0);
+	let memSearchOpen = $state(false);
 	let focusedMemoryNodeId = $state<string | null>(null);
 	function jumpToMemoryNode(nodeId: string) {
 		focusedMemoryNodeId = nodeId;
@@ -355,6 +363,7 @@
 
 	// ---- 북마크 ----
 	const marks = $derived(bookmarksOf(conv));
+	let showBookmarks = $state(false);
 	const msgNo = $derived(new Map(session.messages.map((m, i) => [m.id, i + 1])));
 	const msgById = $derived(new Map(session.messages.map((m) => [m.id, m])));
 	/** 북마크가 어느 스와이프의 것인지 (스와이프가 하나뿐이면 말하지 않음) */
@@ -381,7 +390,7 @@
 			<AppointmentsCard characterId={conv.characterId} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
 		</div>
 	{:else if panel.tab === "theme"}
-		<ThemePanel />
+		<ThemePanel {conv} />
 	{:else if panel.tab === "quickreply" && draft}
 		<div class="panel-body">
 			<QuickReplyList {session} {conv} getDraft={draft.get} setDraft={draft.set} />
@@ -425,23 +434,33 @@
 		<ChatAssetsTab characterId={conv.characterId} {shownPreset} />
 	{:else if panel.tab === "branches"}
 		<BranchTree {conv} {onopen} />
-	{:else if panel.tab === "bookmarks"}
-			<ol class="marks">
-				{#each [...marks].reverse() as b (b.id)}
-					<li class:dim={!onShownSwipe(b)}>
-						<button class="mark" onclick={() => onjump(b.messageId, b)} title={onShownSwipe(b) ? $_("chatPanel.jumpToTextTitle") : $_("chatPanel.jumpOtherSwipeTitle")} disabled={!msgNo.has(b.messageId)}>
-							<span class="mtext">{b.text}</span>
-							<span class="mmeta">{msgNo.has(b.messageId) ? `#${msgNo.get(b.messageId)}` : $_("chatPanel.deletedMsg")}{swipeLabel(b) ? ` · ${swipeLabel(b)}` : ""} · {new Date(b.createdAt).toLocaleDateString()}</span>
-						</button>
-						{#if oncard}<IconButton label={$_("chatPanel.makeCardAria")} size="sm" onclick={() => oncard(b)}><IdCard /></IconButton>{/if}
-						<IconButton label={$_("chatPanel.removeMarkAria")} size="sm" onclick={() => bookmarks.remove(conv, b.id)}><X /></IconButton>
-					</li>
-				{:else}
-					<li class="none"><Bookmark /><br />{$_("chatPanel.noMarksHint")}</li>
-				{/each}
-			</ol>
 	{:else if panel.tab === "toc"}
-		<ChatTocTab {conv} {session} {chapters} {reading} {onjump} />
+		<div class="toc-wrap">
+			<div class="toc-bar">
+				<span class="toc-title">{showBookmarks ? $_("chatView.tabBookmarks") : $_("chatView.tabToc")}</span>
+				<IconButton label={$_("chatView.tabBookmarks")} size="sm" active={showBookmarks} onclick={() => (showBookmarks = !showBookmarks)}>
+					<Bookmark />
+				</IconButton>
+			</div>
+			{#if showBookmarks}
+				<ol class="marks">
+					{#each [...marks].reverse() as b (b.id)}
+						<li class:dim={!onShownSwipe(b)}>
+							<button class="mark" onclick={() => onjump(b.messageId, b)} title={onShownSwipe(b) ? $_("chatPanel.jumpToTextTitle") : $_("chatPanel.jumpOtherSwipeTitle")} disabled={!msgNo.has(b.messageId)}>
+								<span class="mtext">{b.text}</span>
+								<span class="mmeta">{msgNo.has(b.messageId) ? `#${msgNo.get(b.messageId)}` : $_("chatPanel.deletedMsg")}{swipeLabel(b) ? ` · ${swipeLabel(b)}` : ""} · {new Date(b.createdAt).toLocaleDateString()}</span>
+							</button>
+							{#if oncard}<IconButton label={$_("chatPanel.makeCardAria")} size="sm" onclick={() => oncard(b)}><IdCard /></IconButton>{/if}
+							<IconButton label={$_("chatPanel.removeMarkAria")} size="sm" onclick={() => bookmarks.remove(conv, b.id)}><X /></IconButton>
+						</li>
+					{:else}
+						<li class="none"><Bookmark /><br />{$_("chatPanel.noMarksHint")}</li>
+					{/each}
+				</ol>
+			{:else}
+				<ChatTocTab {conv} {session} {chapters} {reading} {onjump} />
+			{/if}
+		</div>
 	{:else if panel.tab === "lint"}
 		<div class="panel-body">
 			{#if plugins.on("lint")}
@@ -462,23 +481,39 @@
 		</div>
 	{:else if panel.tab === "memory"}
 		<div class="panel-body">
-			{#if plugins.on("memory_graph")}
-				<MemoryGraphList {conv} focusNodeId={focusedMemoryNodeId} onmutated={() => mgVersion++} onopen={(cid, mid) => onopen(cid, mid)} />
-			{/if}
-			{#if plugins.on("summary")}
-				{#if plugins.on("memory_graph")}<hr />{/if}
-				<SummaryPanel {conv} memo={memoText} />
-			{/if}
-			{#if plugins.on("memory")}
-				{#if plugins.on("memory_graph") || plugins.on("summary")}<hr />{/if}
-				<section>
-					<h4>{$_("chatPanel.memorySearchHeading")}</h4>
-					<div class="mem-actions"><MemoryIndex conversationId={conv.id} /></div>
-					<MemorySearch conversationId={conv.id} onopen={(h) => onopen(conv.id, h.firstMessageId)} />
-				</section>
-			{/if}
-			{#if !plugins.on("summary") && !plugins.on("memory") && !plugins.on("memory_graph")}
+			{#if !plugins.on("memory")}
 				<p class="faint">{$_("chatPanel.memoryDisabledHint")}</p>
+			{:else if pluginSetting.value?.memory?.mode === "advanced"}
+				<MemorySummaryCard {conv} onopen={(cid, mid) => onopen(cid, mid)} onchanged={() => (storyRuns++, mgVersion++)} />
+				{#if pluginSetting.value?.memory?.profileUpdate}
+					<hr />
+					<ConversationProfileCard {conv} reloadKey={storyRuns} />
+				{/if}
+				<hr />
+				<MemoryGraphList
+					{conv}
+					focusNodeId={focusedMemoryNodeId}
+					reloadKey={storyRuns}
+					onmutated={() => mgVersion++}
+					onopen={(cid, mid) => onopen(cid, mid)}
+					onsearch={() => (memSearchOpen = true)}
+				/>
+				<Dialog bind:open={memSearchOpen} title={$_("chatPanel.memorySearchHeading")} size="lg">
+					<div class="mem-actions"><MemoryIndex conversationId={conv.id} /></div>
+					<MemorySearch
+						conversationId={conv.id}
+						onopen={(h) => {
+							memSearchOpen = false;
+							onopen(conv.id, h.firstMessageId);
+						}}
+					/>
+				</Dialog>
+			{:else if pluginSetting.value}
+				<SummaryPanel {conv} memo={memoText} />
+				{#if pluginSetting.value.memory?.profileUpdate}
+					<hr />
+					<ConversationProfileCard {conv} />
+				{/if}
 			{/if}
 		</div>
 	{:else if panel.tab === "context"}
@@ -493,7 +528,7 @@
 			</section>
 			<section>
 				<h4>{$_("chatPanel.presetHeading")} <span class="faint">{conv.promptPresetId ? $_("chatPanel.presetConvPicked") : $_("chatPanel.presetDefaultPicked")}</span></h4>
-				<Select value={shownPreset ?? DEFAULT} options={presetOptions} aria-label={$_("chatPanel.presetConvAria")} onchange={(e) => void pickPreset(e.currentTarget.value)} />
+				<SearchSelect value={shownPreset ?? DEFAULT} options={presetOptions} label={$_("chatPanel.presetConvAria")} onchange={(v) => void pickPreset(v)} />
 			</section>
 			<PresetInline presetId={activePresetId} onsaved={loadUsage} model={conv.model || effectiveApi?.model || null} />
 		</div>
@@ -504,7 +539,7 @@
 				<div class="row">
 					<span>API</span>
 					<div class="with-btn">
-						<Select value={effectiveApi?.id ?? DEFAULT} options={effectiveApi ? apiOptions.slice(1) : apiOptions} aria-label={$_("chatPanel.apiConvAria")} onchange={(e) => pickApi(e.currentTarget.value)} />
+						<SearchSelect value={effectiveApi?.id ?? DEFAULT} options={effectiveApi ? apiOptions.slice(1) : apiOptions} label={$_("chatPanel.apiConvAria")} onchange={(v) => pickApi(v)} />
 						<IconButton label={$_("chatPanel.openApiSettingsAria")} size="sm" onclick={() => nav.go({ page: "settings", tab: "api" })}><Plus /></IconButton>
 						<OptionLock locked={lockedApi} from={$_("chatPanel.fromGlobal")} disabled={!lockedApi && !effectiveApi} onclick={toggleApi} />
 					</div>
@@ -519,7 +554,7 @@
 				<div class="row">
 					<span>{$_("chatPanel.presetHeading")}</span>
 					<div class="with-btn">
-						<Select value={shownPreset ?? DEFAULT} options={shownPreset ? presetOptions.slice(1) : presetOptions} aria-label={$_("chatPanel.presetHeading")} onchange={(e) => void pickPreset(e.currentTarget.value)} />
+						<SearchSelect value={shownPreset ?? DEFAULT} options={shownPreset ? presetOptions.slice(1) : presetOptions} label={$_("chatPanel.presetHeading")} onchange={(v) => void pickPreset(v)} />
 						<IconButton label={`${$_("chatPanel.quickEditPresetAria")}${usage?.presetName ? ` (${usage.presetName})` : ""}`} size="sm" onclick={() => (panel.tab = "context")}><Pencil /></IconButton>
 						<OptionLock locked={lockedPreset} from={presetFrom} disabled={!lockedPreset && !shownPreset} onclick={togglePreset} />
 					</div>
@@ -846,5 +881,24 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+	}
+	.toc-wrap {
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+		height: 100%;
+	}
+	.toc-bar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: var(--space-2) var(--space-3);
+		border-bottom: 1px solid var(--border);
+		flex: none;
+	}
+	.toc-title {
+		font-size: var(--text-xs);
+		font-weight: 600;
+		color: var(--text-muted);
 	}
 </style>
