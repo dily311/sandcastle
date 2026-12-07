@@ -145,7 +145,13 @@ impl TaskExecutor for ChatTaskExecutor {
                     .map_err(task_err)?;
                 if let Some(m) = saved.iter().rev().find(|m| m.role == "assistant") {
                     let avatar = char_avatar_for_conv(db, &conversation_id).await;
-                    crate::service::notify::reply_done(&self.app, &conversation_id, m.name.as_deref().unwrap_or("AI"), avatar.as_deref(), Some(&m.content));
+                    crate::service::notify::reply_done(
+                        &self.app,
+                        &conversation_id,
+                        m.name.as_deref().unwrap_or("AI"),
+                        avatar.as_deref(),
+                        Some(&m.content),
+                    );
                 }
                 return Ok(TaskOutput::Messages {
                     message_ids: saved.into_iter().map(|m| m.id).collect(),

@@ -84,6 +84,7 @@ pub async fn update_plugin_setting(app: AppHandle, state: State<'_, SettingsStat
         crate::sys::tray::sync(&app);
     }
     crate::service::app_prompts::set(&setting.prompts);
+    crate::service::app_prompts::set_summary_language(&setting.memory.summary_language);
     crate::service::prompt::prompt_manager::set_phone_clock(
         setting.phone.custom_datetime_enabled,
         setting.phone.custom_date.clone(),

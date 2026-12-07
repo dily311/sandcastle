@@ -990,7 +990,7 @@ export type AppPrompts_Deserialize = {
 	gameRules?: PromptSlot,
 	/**  씬 입력(서술자) 규칙 (한 줄에 하나) */
 	sceneRules?: PromptSlot,
-	/**  대화 요약 지시 ({max} = 요약 최대 토큰) */
+	/**  대화 요약 지시 ({max} = 요약 최대 토큰, {{summary_lang}} = 요약 언어) */
 	summary?: PromptSlot,
 	/**  다인봇 지시 ({{names}} = 등장인물 이름). 프리셋 블록의 {{multi_char}} 자리에 */
 	multiChar?: PromptSlot,
@@ -1025,13 +1025,13 @@ export type AppPrompts_Deserialize = {
 	switchHandoff?: PromptSlot,
 	/**  AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}}) */
 	switchOffer?: PromptSlot,
-	/**  기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값) */
+	/**  기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값, {{summary_lang}} = 요약 언어) */
 	memoryGraphExtract?: PromptSlot,
 	/**  기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값) */
 	memoryGraphStaticHeader?: PromptSlot,
 	/**  기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값) */
 	memoryGraphRecallHeader?: PromptSlot,
-	/**  고급 기억 조각 요약·롤업 지시 (영어 기본값) */
+	/**  고급 기억 조각 요약·롤업 지시 (영어 기본값, {{summary_lang}} = 요약 언어) */
 	memoryGraphSummarize?: PromptSlot,
 	/**  고급 기억 줄거리 블록 헤더 (영어 기본값) */
 	memoryGraphStoryHeader?: PromptSlot,
@@ -1059,7 +1059,7 @@ export type AppPrompts_Serialize = {
 	gameRules: PromptSlot,
 	/**  씬 입력(서술자) 규칙 (한 줄에 하나) */
 	sceneRules: PromptSlot,
-	/**  대화 요약 지시 ({max} = 요약 최대 토큰) */
+	/**  대화 요약 지시 ({max} = 요약 최대 토큰, {{summary_lang}} = 요약 언어) */
 	summary: PromptSlot,
 	/**  다인봇 지시 ({{names}} = 등장인물 이름). 프리셋 블록의 {{multi_char}} 자리에 */
 	multiChar: PromptSlot,
@@ -1094,13 +1094,13 @@ export type AppPrompts_Serialize = {
 	switchHandoff: PromptSlot,
 	/**  AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}}) */
 	switchOffer: PromptSlot,
-	/**  기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값) */
+	/**  기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값, {{summary_lang}} = 요약 언어) */
 	memoryGraphExtract: PromptSlot,
 	/**  기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값) */
 	memoryGraphStaticHeader: PromptSlot,
 	/**  기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값) */
 	memoryGraphRecallHeader: PromptSlot,
-	/**  고급 기억 조각 요약·롤업 지시 (영어 기본값) */
+	/**  고급 기억 조각 요약·롤업 지시 (영어 기본값, {{summary_lang}} = 요약 언어) */
 	memoryGraphSummarize: PromptSlot,
 	/**  고급 기억 줄거리 블록 헤더 (영어 기본값) */
 	memoryGraphStoryHeader: PromptSlot,
@@ -4395,6 +4395,8 @@ export type MemorySetting_Deserialize = {
 	recallTopK?: number,
 	/**  어디서 찾나: "conversation"(이 대화) / "character"(같은 캐릭터의 대화) / "all"(전체) */
 	recallScope?: string,
+	/**  요약·기억 글을 쓸 언어 (예: "Korean", "English"). 비우면 대화와 같은 언어 */
+	summaryLanguage?: string,
 };
 
 /**  메모리 플러그인 공통·임베딩 검색 설정. API 프로필·모델·방식은 기기마다 다르므로 통째로 기기 전용 */
@@ -4420,6 +4422,8 @@ export type MemorySetting_Serialize = {
 	recallTopK: number,
 	/**  어디서 찾나: "conversation"(이 대화) / "character"(같은 캐릭터의 대화) / "all"(전체) */
 	recallScope: string,
+	/**  요약·기억 글을 쓸 언어 (예: "Korean", "English"). 비우면 대화와 같은 언어 */
+	summaryLanguage: string,
 };
 
 export type MemoryStatus = {

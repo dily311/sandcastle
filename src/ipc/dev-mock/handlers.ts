@@ -71,6 +71,7 @@ const base: Record<string, Handler> = {
 		const helper = `<script>(()=>{const post=(a,t)=>parent.postMessage({type:"sc-action",action:a,text:String(t??"").slice(0,a==="slash"?20000:4000)},"*");const slash=t=>(post("slash",t),Promise.resolve(""));window.sandcastle=Object.freeze({fill:t=>post("fill",t),send:t=>post("send",t),choose:t=>post("send",t),slash});window.triggerSlash=slash;addEventListener("click",e=>{const el=e.target&&e.target.closest?e.target.closest("[data-sc-send],[data-sc-choice],[data-sc-fill]"):null;if(!el)return;e.preventDefault();const s=el.getAttribute("data-sc-send")??el.getAttribute("data-sc-choice");if(s!==null)post("send",s||el.textContent.trim());else post("fill",el.getAttribute("data-sc-fill")||el.textContent.trim())},true)})();<\/script>`;
 		return URL.createObjectURL(new Blob([helper + doc + report], { type: "text/html" }));
 	},
+	is_backend_ready: () => true,
 	get_app_setting: () => db.appSetting,
 	update_app_setting: ({ patch }) => (db.appSetting = { ...db.appSetting, ...(patch as object) }),
 	get_theme_setting: () => db.themeSetting,

@@ -415,7 +415,10 @@
 			"mode": "Memory mode",
 			"modeDesc": "Simple: summarizes messages pushed out of the window. Advanced: summarizes and extracts every N messages, drops summarized raw messages, and includes the memory graph and semantic search",
 			"modeSimple": "Simple",
-			"modeAdvanced": "Advanced"
+			"modeAdvanced": "Advanced",
+			"summaryLang": "Summary language",
+			"summaryLangDesc": "Language for summaries and memory entries. Leave empty to use the conversation's language (e.g. Korean, English)",
+			"summaryLangPlaceholder": "Same as the conversation"
 		},
 		"summarySec": {
 			"title": "Chat Summary",

@@ -415,7 +415,10 @@
 			"mode": "기억 방식",
 			"modeDesc": "간단: 창 밖으로 밀린 대화를 줄거리로 요약. 고급: N개마다 요약·추출하고 요약된 원문은 빼며, 기억 그래프·뜻 검색 포함",
 			"modeSimple": "간단",
-			"modeAdvanced": "고급"
+			"modeAdvanced": "고급",
+			"summaryLang": "요약 언어",
+			"summaryLangDesc": "요약과 기억 글을 쓸 언어. 비우면 대화와 같은 언어로 씀 (예: Korean, English)",
+			"summaryLangPlaceholder": "대화와 같은 언어"
 		},
 		"summarySec": {
 			"title": "대화 요약",

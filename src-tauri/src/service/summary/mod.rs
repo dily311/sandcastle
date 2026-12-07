@@ -334,7 +334,9 @@ pub fn gated(failure: Option<&SummaryFailure>, visible_count: usize) -> bool {
 pub fn build_prompt(prev: &str, edited: bool, new_lines: &str, preset: &crate::service::app_prompts::PresetPrompts) -> PromptMessage {
     let mut system = crate::service::app_prompts::summary(preset).replace("{max}", &MAX_OUTPUT_TOKENS.to_string());
     if edited {
-        system.push_str("\n- 기존 요약에는 사용자가 직접 쓴 줄이 있습니다. 사용자가 쓴 줄은 한 글자도 바꾸지 말고 그대로 남깁니다.");
+        system.push_str(
+            "\n- The existing summary contains lines the user wrote by hand. Keep every user-written line exactly as it is, character for character.",
+        );
     }
     let item = |role, content: String| PromptMessageItem {
         images: vec![],

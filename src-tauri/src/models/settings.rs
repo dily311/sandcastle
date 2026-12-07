@@ -737,6 +737,8 @@ pub struct MemorySetting {
     pub recall_top_k: u32,
     /// 어디서 찾나: "conversation"(이 대화) / "character"(같은 캐릭터의 대화) / "all"(전체)
     pub recall_scope: String,
+    /// 요약·기억 글을 쓸 언어 (예: "Korean", "English"). 비우면 대화와 같은 언어
+    pub summary_language: String,
 }
 
 impl Default for MemorySetting {
@@ -753,6 +755,7 @@ impl Default for MemorySetting {
             recall_tokens: 1500,
             recall_top_k: 4,
             recall_scope: "character".into(),
+            summary_language: String::new(),
         }
     }
 }
@@ -927,7 +930,7 @@ pub struct AppPrompts {
     pub game_rules: PromptSlot,
     /// 씬 입력(서술자) 규칙 (한 줄에 하나)
     pub scene_rules: PromptSlot,
-    /// 대화 요약 지시 ({max} = 요약 최대 토큰)
+    /// 대화 요약 지시 ({max} = 요약 최대 토큰, {{summary_lang}} = 요약 언어)
     pub summary: PromptSlot,
     /// 다인봇 지시 ({{names}} = 등장인물 이름). 프리셋 블록의 {{multi_char}} 자리에
     pub multi_char: PromptSlot,
@@ -960,13 +963,13 @@ pub struct AppPrompts {
     pub switch_handoff: PromptSlot,
     /// AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}})
     pub switch_offer: PromptSlot,
-    /// 기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값)
+    /// 기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값, {{summary_lang}} = 요약 언어)
     pub memory_graph_extract: PromptSlot,
     /// 기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값)
     pub memory_graph_static_header: PromptSlot,
     /// 기억 그래프 동적 회상 블록 헤더 (5-P-9, 영어 기본값)
     pub memory_graph_recall_header: PromptSlot,
-    /// 고급 기억 조각 요약·롤업 지시 (영어 기본값)
+    /// 고급 기억 조각 요약·롤업 지시 (영어 기본값, {{summary_lang}} = 요약 언어)
     pub memory_graph_summarize: PromptSlot,
     /// 고급 기억 줄거리 블록 헤더 (영어 기본값)
     pub memory_graph_story_header: PromptSlot,

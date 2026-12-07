@@ -148,11 +148,14 @@ fn block_is_sanitized_capped_and_framed() {
     assert!(count_tokens(&long) <= INJECT_CAP + 30);
     let p = build_prompt("", true, "사용자: 안녕", &Default::default());
     let text = p.messages.iter().map(|m| m.content.clone()).collect::<Vec<_>>().join("\n");
-    assert!(text.contains("(없음)") && text.contains("한 글자도 바꾸지 말고") && text.contains("[새 대화]\n사용자: 안녕"));
+    assert!(text.contains("(없음)") && text.contains("user wrote by hand") && text.contains("[새 대화]\n사용자: 안녕"));
     assert!(!build_prompt("앞 요약", false, "x", &Default::default())
         .messages
         .iter()
-        .any(|m| m.content.contains("한 글자도")));
+        .any(|m| m.content.contains("user wrote by hand")));
+    // 요약 언어를 안 정하면 대화 언어, 정하면 그 언어 (자리표시자가 남지 않는다)
+    assert!(text.contains("in the same language as the conversation") && !text.contains("{{summary_lang}}"));
+    assert!(crate::service::app_prompts::fill_summary_lang("in {{summary_lang}}.").ends_with("conversation."));
 }
 
 async fn count_tasks(db: &SqlitePool) -> Vec<(String, String)> {
@@ -276,7 +279,7 @@ async fn user_edits_win_over_a_run_in_flight_and_survive_as_the_base() {
         .map(|m| m["content"].as_str().unwrap().to_string())
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(all.contains("한 글자도 바꾸지 말고") && all.contains("[기존 요약]\n- 내가 쓴 줄"));
+    assert!(all.contains("user wrote by hand") && all.contains("[기존 요약]\n- 내가 쓴 줄"));
     // 되돌리기: 한 단계 전(내가 쓴 글)으로, 다시 되돌리면 원래대로
     let back = undo(&e.db, "c").await.unwrap().unwrap();
     assert_eq!(back.text, "- 내가 쓴 줄");

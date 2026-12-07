@@ -965,25 +965,32 @@ impl ChatManager {
             )
             .await
         };
-        let (raw, model, finish_reason, cached_tokens, output_tokens, prompt, cancelled): (String, String, Option<String>, Option<u64>, Option<u64>, Option<PromptMessage>, bool) =
-            match outcome {
-                Ok((
-                    AiResponse {
-                        content,
-                        model,
-                        finish_reason,
-                        cached_tokens,
-                        output_tokens,
-                        ..
-                    },
-                    prompt,
-                )) => (content, model, finish_reason, cached_tokens, output_tokens, Some(prompt), false),
-                // 사용자가 멈추면 받은 데까지 저장하지만, 자동 재생성이 멈춘 것은 버린다 (반쯤 쓴 글이 스와이프로 쌓이면 안 됨)
-                Err(_) if cancel.is_cancelled() && !received.trim().is_empty() && !matches!(kind, TurnKind::Regenerate { auto: Some(_), .. }) => {
-                    (received, String::new(), None, None, None, None, true)
-                }
-                Err(e) => return Err(e),
-            };
+        let (raw, model, finish_reason, cached_tokens, output_tokens, prompt, cancelled): (
+            String,
+            String,
+            Option<String>,
+            Option<u64>,
+            Option<u64>,
+            Option<PromptMessage>,
+            bool,
+        ) = match outcome {
+            Ok((
+                AiResponse {
+                    content,
+                    model,
+                    finish_reason,
+                    cached_tokens,
+                    output_tokens,
+                    ..
+                },
+                prompt,
+            )) => (content, model, finish_reason, cached_tokens, output_tokens, Some(prompt), false),
+            // 사용자가 멈추면 받은 데까지 저장하지만, 자동 재생성이 멈춘 것은 버린다 (반쯤 쓴 글이 스와이프로 쌓이면 안 됨)
+            Err(_) if cancel.is_cancelled() && !received.trim().is_empty() && !matches!(kind, TurnKind::Regenerate { auto: Some(_), .. }) => {
+                (received, String::new(), None, None, None, None, true)
+            }
+            Err(e) => return Err(e),
+        };
 
         let result = regex.apply(&raw, RegexPlacement::AiOutput, &[RegexTarget::Stored], Some(0));
         // <image> 그림 프롬프트는 본문에서 빼서 meta에 (자동 생성이 꺼져 있어도 태그는 지운다)

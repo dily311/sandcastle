@@ -182,6 +182,7 @@ pub fn run() {
             });
         }
         service::app_prompts::set(&plugin_setting.prompts);
+        service::app_prompts::set_summary_language(&plugin_setting.memory.summary_language);
         service::prompt::prompt_manager::set_phone_clock(
             plugin_setting.phone.custom_datetime_enabled,
             plugin_setting.phone.custom_date.clone(),

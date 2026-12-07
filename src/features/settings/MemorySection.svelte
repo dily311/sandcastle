@@ -137,6 +137,21 @@
 			<Row label={$_("settings.memorySec.mode")} desc={$_("settings.memorySec.modeDesc")}>
 				<Segmented label={$_("settings.memorySec.mode")} value={mode} options={MODES} onchange={setMode} />
 			</Row>
+			<Row label={$_("settings.memorySec.summaryLang")} desc={$_("settings.memorySec.summaryLangDesc")}>
+				<Input
+					value={cur.memory.summaryLanguage}
+					placeholder={$_("settings.memorySec.summaryLangPlaceholder")}
+					list="mem-summary-langs"
+					aria-label={$_("settings.memorySec.summaryLang")}
+					onchange={(e) => save("memory", { summaryLanguage: e.currentTarget.value.trim() })}
+				/>
+				<datalist id="mem-summary-langs">
+					<option value="Korean"></option>
+					<option value="English"></option>
+					<option value="Japanese"></option>
+					<option value="Simplified Chinese"></option>
+				</datalist>
+			</Row>
 		</Group>
 		{#if usesEmbedding}
 			<Group title={$_("settings.memorySec.sharedEmbedGroup")}>
@@ -290,10 +305,10 @@
 			</Group>
 
 			<Group title={$_("settings.memoryGraphSec.promptsGroup")}>
-				<PromptSlotEditor key="memoryGraphExtract" desc={$_("settings.memoryGraphSec.promptExtractDesc")} />
+				<PromptSlotEditor key="memoryGraphExtract" desc={$_("settings.memoryGraphSec.promptExtractDesc")} vars={"{{summary_lang}}"} />
 				<PromptSlotEditor key="memoryGraphStaticHeader" desc={$_("settings.memoryGraphSec.promptStaticHeaderDesc")} />
 				<PromptSlotEditor key="memoryGraphRecallHeader" desc={$_("settings.memoryGraphSec.promptRecallHeaderDesc")} />
-				<PromptSlotEditor key="memoryGraphSummarize" desc={$_("settings.memoryGraphSec.promptSummarizeDesc")} />
+				<PromptSlotEditor key="memoryGraphSummarize" desc={$_("settings.memoryGraphSec.promptSummarizeDesc")} vars={"{{summary_lang}}"} />
 				<PromptSlotEditor key="memoryGraphStoryHeader" desc={$_("settings.memoryGraphSec.promptStoryHeaderDesc")} />
 			</Group>
 		{:else if activeSub === "summary"}
@@ -308,7 +323,7 @@
 				{/if}
 			</Group>
 			<Group title={$_("settings.summarySec.promptGroup")}>
-				<PromptSlotEditor key="summary" desc={$_("settings.summarySec.promptDesc")} vars={"{max}"} />
+				<PromptSlotEditor key="summary" desc={$_("settings.summarySec.promptDesc")} vars={"{max} · {{summary_lang}}"} />
 			</Group>
 		{:else if activeSub === "search"}
 			<Group title={$_("settings.memorySec.indexGroup")}>

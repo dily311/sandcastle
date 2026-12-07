@@ -18,7 +18,7 @@
 		{ key: "autoImage", label: $_("settings.more3.utilSlotAutoImage"), vars: "{{auto_image}}" },
 		{ key: "multiChar", label: $_("settings.more3.utilSlotMultiChar"), vars: "{{names}} · {{char_emotions}} · {{multi_char}}" },
 		{ key: "vars", label: $_("settings.more3.utilSlotVars"), vars: "{{var_list}} · {{vars}}" },
-		{ key: "summary", label: $_("settings.more3.utilSlotSummary"), vars: "{max}" },
+		{ key: "summary", label: $_("settings.more3.utilSlotSummary"), vars: "{max} · {{summary_lang}}" },
 		{ key: "ghost", label: $_("settings.more3.utilSlotGhost"), vars: "{{user}} · {{char}} · {{length}}" },
 		{ key: "phoneProfile", label: $_("settings.more3.utilSlotPhoneProfile"), vars: "{{char}}" },
 		{ key: "phoneLinkPhone", label: $_("settings.more3.utilSlotPhoneLinkPhone"), vars: "{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}" },
