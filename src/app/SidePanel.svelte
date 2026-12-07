@@ -12,9 +12,9 @@
 	import PluginPanelView from "$features/community/PluginPanelView.svelte";
 	import { isPluginTab } from "$features/community/panels";
 
-	let { label, children }: { label: string; children: Snippet } = $props();
-	/** 타이틀바가 숨겨진 화면(게임 플레이)에서는 데스크톱 패널 상단에 자체 탭 줄을 표시 */
-	const showInlineTabs = $derived(nav.current.page === "game" && !!nav.current.sessionId);
+	let { label, inlineTabs = false, children }: { label: string; inlineTabs?: boolean; children: Snippet } = $props();
+	/** 타이틀바가 없거나 숨겨진 화면(게임 플레이·외부 폰 창)에서는 데스크톱 패널 상단에 자체 탭 줄을 표시 */
+	const showInlineTabs = $derived(inlineTabs || (nav.current.page === "game" && !!nav.current.sessionId));
 
 	// 탭이 많아 넘치면 휠·끌기로 옆으로 넘김 (좁은 화면에서도 창을 키우지 않고 다른 탭으로 가게)
 	function wheelTabs(e: WheelEvent) {

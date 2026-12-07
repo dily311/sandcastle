@@ -51,8 +51,11 @@
 		setTimeout(() => el.remove(), 200);
 	}
 
-	// 게임 플레이 화면은 몰입을 위해 데스크톱·모바일 공통으로 앱 타이틀바를 숨김
-	const hideTitlebar = $derived(nav.current.page === "game" && !!nav.current.sessionId);
+	// 게임 플레이 화면(공통)과 모바일 폰 화면은 몰입을 위해 앱 타이틀바를 숨김
+	const hideTitlebar = $derived(
+		(nav.current.page === "game" && !!nav.current.sessionId) ||
+			(layout.mobile && nav.current.page === "phone"),
+	);
 
 	// 모바일: 다른 화면으로 가면 서랍과 패널 시트를 닫고 숨긴 헤더를 복구
 	$effect(() => {
@@ -71,24 +74,66 @@
 	// 모바일: 화면 왼쪽 끝에서 오른쪽으로 쓸면 서랍 열기
 	/** 손가락으로 쓰는 좁은 화면 (휴대폰) — 마우스로 쓰는 좁은 데스크톱 창은 사이드바 서랍 그대로 */
 
-	// 가장자리에서 안쪽으로 쓸기 (5-C-4-1): 왼쪽 → 서랍(사이드바), 오른쪽 → 오른쪽 패널. 좁은 화면에서만
-	let swipe: { x: number; y: number; edge: "left" | "right" } | null = null;
+	// 가장자리에서 안쪽으로 쓸기 (5-C-4-1): 왼쪽 → 서랍(사이드바), 오른쪽 → 오른쪽 패널.
+	// 모바일 폰 화면은 타이틀바가 없으므로(시스템 뒤로 제스처와 겹치지 않게) 화면 어디서든 가로 스와이프로 열기·닫기 허용.
+	let swipe: { x: number; y: number; edge: "left" | "right" | "any" | "close-drawer" | "close-panel" } | null = null;
+	function isSwipeBlocked(target: EventTarget | null): boolean {
+		if (!(target instanceof Element)) return false;
+		if (target.closest("input, textarea, select, [contenteditable], dialog[open], .ctx-portal, .fs-portal")) return true;
+		for (let el: Element | null = target; el && el !== document.body; el = el.parentElement) {
+			if (el.scrollWidth > el.clientWidth + 2) {
+				const ox = getComputedStyle(el).overflowX;
+				if (ox === "auto" || ox === "scroll") return true;
+			}
+		}
+		return false;
+	}
 	function touchStart(e: TouchEvent) {
+		if (e.touches.length !== 1) {
+			swipe = null;
+			return;
+		}
 		const t = e.touches[0];
-		const edge = layout.narrow && !layout.drawer && !panel.open ? edgeOf(t.clientX, window.innerWidth) : null;
+		if (!layout.narrow) {
+			swipe = null;
+			return;
+		}
+		if (layout.drawer) {
+			swipe = isSwipeBlocked(e.target) ? null : { x: t.clientX, y: t.clientY, edge: "close-drawer" };
+			return;
+		}
+		if (panel.open) {
+			swipe = isSwipeBlocked(e.target) ? null : { x: t.clientX, y: t.clientY, edge: "close-panel" };
+			return;
+		}
+		if (layout.mobile && nav.current.page === "phone") {
+			swipe = isSwipeBlocked(e.target) ? null : { x: t.clientX, y: t.clientY, edge: "any" };
+			return;
+		}
+		const edge = edgeOf(t.clientX, window.innerWidth);
 		swipe = edge ? { x: t.clientX, y: t.clientY, edge } : null;
 	}
 	function touchMove(e: TouchEvent) {
-		if (!swipe) return;
+		if (!swipe || e.touches.length !== 1) return;
 		const t = e.touches[0];
 		const dir = swipeOf(swipe, { x: t.clientX, y: t.clientY });
-		if (swipe.edge === "left" && dir === "right") {
+		if (!dir) return;
+		if ((swipe.edge === "left" || swipe.edge === "any") && dir === "right") {
 			layout.drawer = true;
 			swipe = null;
-		} else if (swipe.edge === "right" && dir === "left" && panel.tabs.length) {
+		} else if ((swipe.edge === "right" || swipe.edge === "any") && dir === "left" && panel.tabs.length) {
+			panel.toggle();
+			swipe = null;
+		} else if (swipe.edge === "close-drawer" && dir === "left") {
+			layout.closeDrawer();
+			swipe = null;
+		} else if (swipe.edge === "close-panel" && dir === "right") {
 			panel.toggle();
 			swipe = null;
 		}
+	}
+	function touchEnd() {
+		swipe = null;
 	}
 
 	// 모든 그림은 눌러서 크게 보기 (링크·버튼 안의 그림은 제외, 이유는 imageZoom.ts)
@@ -97,6 +142,42 @@
 	$effect(() => {
 		const r = nav.current;
 		if (ready) saveLastRoute(r);
+	});
+
+	// 현재 포커스된 페이지(대화방·게임 플레이)를 백엔드에 알려 모바일에서 보고 있는 화면의 답변 알림을 막는다
+	let pageVisible = $state(typeof document === "undefined" ? true : document.visibilityState === "visible");
+	onMount(() => {
+		const syncVis = () => {
+			pageVisible = document.visibilityState === "visible" && (layout.mobile || document.hasFocus());
+		};
+		const onHide = () => {
+			pageVisible = false;
+		};
+		syncVis();
+		document.addEventListener("visibilitychange", syncVis);
+		window.addEventListener("focus", syncVis);
+		window.addEventListener("blur", syncVis);
+		window.addEventListener("pageshow", syncVis);
+		window.addEventListener("pagehide", onHide);
+		return () => {
+			document.removeEventListener("visibilitychange", syncVis);
+			window.removeEventListener("focus", syncVis);
+			window.removeEventListener("blur", syncVis);
+			window.removeEventListener("pageshow", syncVis);
+			window.removeEventListener("pagehide", onHide);
+		};
+	});
+	$effect(() => {
+		if (!__IS_TAURI__) return;
+		const r = nav.current;
+		const convId =
+			r.page === "character" && !r.edit
+				? (r.convId ?? null)
+				: r.page === "phone"
+					? (r.convId ?? null)
+					: null;
+		const gamePlay = r.page === "game" && !!r.sessionId;
+		void call(commands.setNotifyFocus(pageVisible, convId, gamePlay), { source: "notify", silent: true }).catch(() => {});
 	});
 
 	onMount(async () => {
@@ -140,6 +221,8 @@
 <svelte:window
 	ontouchstart={touchStart}
 	ontouchmove={touchMove}
+	ontouchend={touchEnd}
+	ontouchcancel={touchEnd}
 	onkeydown={(e) => {
 		if (e.key === "Escape" && layout.drawer) return layout.closeDrawer();
 		// 단축키는 동작 목록 하나로 (5-C-1): 설정 > 단축키에서 바꿀 수 있고 명령 팔레트도 같은 목록

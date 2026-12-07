@@ -157,12 +157,12 @@
 		menu = { x: r.right, y: r.bottom + 4, align: "end" };
 	}
 
-	/** 좁은 화면(대화 외 화면)은 마지막 이름만 보이므로, 더 보기 메뉴에서 상위 경로로 이동 (설정 페이지는 불필요) */
-	const crumbMenu = $derived.by((): MenuItem[] => (layout.narrow && nav.current.page !== "settings" ? title.slice(0, -1).flatMap((t) => (t.to ? [{ label: t.label, icon: ChevronLeft, onselect: () => nav.go(t.to!) }] : [])) : []));
+	/** 좁은 화면(대화 외 화면)은 마지막 이름만 보이므로, 추가 동작이 있는 화면에서 상위 경로 이동도 함께 제공 */
+	const crumbMenu = $derived.by((): MenuItem[] => (layout.narrow ? title.slice(0, -1).flatMap((t) => (t.to ? [{ label: t.label, icon: ChevronLeft, onselect: () => nav.go(t.to!) }] : [])) : []));
 	const fullMenu = $derived.by((): MenuItem[] => {
 		if (conv) return menuItems;
 		const extra = titlebarMenu.items;
-		if (!extra.length) return crumbMenu;
+		if (!extra.length) return [];
 		if (!crumbMenu.length) return extra;
 		return [...crumbMenu, { ...extra[0], separator: true }, ...extra.slice(1)];
 	});
@@ -305,7 +305,7 @@
 
 	<PluginCommands />
 	{#if fullMenu.length}
-		<IconButton label={conv ? $_("settings.chrome.convActions") : titlebarMenu.items.length ? $_("common.more") : $_("settings.chrome.parentScreen")} size={layout.narrow ? "md" : "sm"} onclick={openMenu}>
+		<IconButton label={conv ? $_("settings.chrome.convActions") : $_("common.more")} size={layout.narrow ? "md" : "sm"} onclick={openMenu}>
 			<EllipsisVertical />
 		</IconButton>
 	{/if}

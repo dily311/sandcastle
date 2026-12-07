@@ -335,7 +335,7 @@
 			<PhoneCamera album={albumKey} onback={() => go("home")} onalbum={() => go("photos")} />
 		{:else if screen === "room" && room}
 			{#key room.id}
-				<PhoneRoom bind:this={roomRef} conv={room} onback={closeRoom} session={roomSession ?? undefined} />
+				<PhoneRoom bind:this={roomRef} conv={room} onback={closeRoom} session={roomSession ?? undefined} onopenpanel={windowed || layout.mobile ? () => panel.toggle() : undefined} />
 			{/key}
 		{:else if viewingProfile}
 			{@const vp = viewingProfile}
@@ -538,7 +538,7 @@
 	</div>
 </div>
 {#if panel.open && ready}
-	<SidePanel label={$_("phoneUi.panelAria")}><PhonePanel {room} sns={screen === "sns"} focus={focusWho} session={roomSession} onopen={openRoom} onjump={jumpInRoom} oncard={cardFromPanel} draft={roomDraft} onopenphonewindow={layout.desktop ? () => void openPhoneWindow() : undefined} /></SidePanel>
+	<SidePanel label={$_("phoneUi.panelAria")} inlineTabs={windowed}><PhonePanel {room} sns={screen === "sns"} focus={focusWho} session={roomSession} onopen={openRoom} onjump={jumpInRoom} oncard={cardFromPanel} draft={roomDraft} onopenphonewindow={layout.desktop && !windowed ? () => void openPhoneWindow() : undefined} /></SidePanel>
 {/if}
 </div>
 

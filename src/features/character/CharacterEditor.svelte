@@ -179,8 +179,20 @@
 		...(varsOn ? [{ id: "vars", label: $_("charEditor.secVars") }] : []),
 	]);
 	let body: HTMLDivElement | undefined = $state();
+	let activeSec = $state("basic");
 	function jump(id: string) {
+		activeSec = id;
 		body?.querySelector(`#ce-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+	}
+	function onBodyScroll() {
+		if (!body) return;
+		const top = body.getBoundingClientRect().top + 48;
+		let current = SECTIONS[0]?.id ?? "basic";
+		for (const s of SECTIONS) {
+			const el = body.querySelector<HTMLElement>(`#ce-${s.id}`);
+			if (el && el.getBoundingClientRect().top <= top) current = s.id;
+		}
+		activeSec = current;
 	}
 	const count = (s: string) => $_("charEditor.charCount", { values: { count: s.length.toLocaleString() } });
 </script>
@@ -188,9 +200,11 @@
 <div class="editor">
 	<div class="layout">
 		<nav class="toc" aria-label={$_("charEditor.tocAria")}>
-			{#each SECTIONS as s (s.id)}
-				<button class="link" onclick={() => jump(s.id)}>{s.label}</button>
-			{/each}
+			<div class="toc-links">
+				{#each SECTIONS as s (s.id)}
+					<button type="button" class="link" class:active={activeSec === s.id} onclick={() => jump(s.id)}>{s.label}</button>
+				{/each}
+			</div>
 			<div class="actions">
 				{#if dirty}<span class="dirty">{$_("charEditor.dirtyLabel")}</span>{/if}
 				<div class="btns">
@@ -200,7 +214,7 @@
 			</div>
 		</nav>
 
-		<div class="body" bind:this={body}>
+		<div class="body" bind:this={body} onscroll={onBodyScroll}>
 			<section id="ce-basic">
 				<h2>{$_("charEditor.secBasic")}</h2>
 				<div class="card">
@@ -343,6 +357,11 @@
 		border-right: 1px solid var(--border);
 		background: var(--bg);
 	}
+	.toc-links {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
 	.toc .link {
 		height: 30px;
 		padding: 0 var(--space-2);
@@ -357,6 +376,11 @@
 	.toc .link:hover {
 		background: var(--surface-hover);
 		color: var(--text);
+	}
+	.toc .link.active {
+		background: var(--accent-soft);
+		color: var(--accent-text, var(--accent));
+		font-weight: 600;
 	}
 	.body {
 		overflow: auto;
@@ -457,6 +481,7 @@
 	}
 	.first-head {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-1);
 		font-size: var(--text-sm);
@@ -467,31 +492,98 @@
 	.small {
 		font-size: var(--text-xs);
 	}
-	@media (max-width: 860px) {
+	@media (hover: none) {
+		.cam {
+			inset: auto 2px 2px auto;
+			width: 28px;
+			height: 28px;
+			opacity: 1;
+			background: color-mix(in srgb, var(--surface) 90%, transparent);
+			color: var(--text);
+			box-shadow: var(--shadow-sm);
+		}
+		.cam :global(svg) {
+			width: 15px;
+			height: 15px;
+		}
+	}
+	@media (max-width: 900px) {
 		.layout {
 			grid-template-columns: minmax(0, 1fr);
-		}
-		/* 좁으면 목차는 숨기고 저장 줄만 아래에 */
-		.layout {
-			grid-template-rows: minmax(0, 1fr) auto;
+			grid-template-rows: auto minmax(0, 1fr) auto;
 		}
 		.toc {
-			order: 2;
-			padding: var(--space-2) var(--space-3);
-			border-right: none;
-			border-top: 1px solid var(--border);
+			display: contents;
 		}
-		.toc .link {
+		.toc-links {
+			grid-row: 1;
+			flex-direction: row;
+			gap: var(--space-1);
+			padding: var(--space-2) var(--space-3);
+			border-bottom: 1px solid var(--border);
+			background: var(--bg);
+			overflow-x: auto;
+			scrollbar-width: none;
+		}
+		.toc-links::-webkit-scrollbar {
 			display: none;
 		}
+		.toc-links .link {
+			flex: none;
+			white-space: nowrap;
+			height: 32px;
+			padding: 0 var(--space-3);
+			border-radius: 999px;
+			font-size: var(--text-sm);
+			text-align: center;
+		}
+		.body {
+			grid-row: 2;
+			padding: var(--space-3) var(--space-3) 18vh;
+		}
+		section {
+			margin-bottom: var(--space-6);
+		}
+		.card {
+			padding: var(--space-4);
+		}
 		.actions {
+			grid-row: 3;
 			margin-top: 0;
+			padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom));
+			border-top: 1px solid var(--border);
+			background: var(--bg);
 			flex-direction: row;
 			align-items: center;
 			justify-content: flex-end;
 		}
+		.dirty {
+			margin-right: auto;
+			font-size: var(--text-xs);
+		}
+		.btns {
+			flex: 1;
+			max-width: 240px;
+		}
 		.two {
 			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+	@media (max-width: 600px) {
+		.who {
+			flex-direction: column;
+			align-items: center;
+			gap: var(--space-3);
+		}
+		.who-fields {
+			width: 100%;
+			align-items: stretch;
+		}
+		.avatar-btn {
+			align-self: center;
+		}
+		.avatar-acts {
+			justify-content: center;
 		}
 	}
 </style>

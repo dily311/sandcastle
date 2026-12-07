@@ -712,6 +712,8 @@ export const commands = {
 	 *  일코모드 OFF면 실제 캐릭터 아바타(없으면 샘플) + 샘플 메시지를, ON이면 커스텀 제목·본문·아이콘을 미리 본다.
 	 */
 	testNotify: (options?: InvokeOptions) => __TAURI_INVOKE<null>("test_notify", undefined, options),
+	/**  프런트가 현재 화면 가시성과 보고 있는 대화방·게임 플레이 여부를 백엔드에 알린다. */
+	setNotifyFocus: (visible: boolean, convId: string | null, gamePlay: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("set_notify_focus", { visible, convId, gamePlay }, options),
 	/**  코어 플러그인 목록과 켜짐 상태. 켜고 끄기는 update_feature_setting(id, enabled). */
 	listCorePlugins: (options?: InvokeOptions) => __TAURI_INVOKE<CorePlugin[]>("list_core_plugins", undefined, options),
 	getPluginSetting: (options?: InvokeOptions) => __TAURI_INVOKE<PluginSetting_Serialize>("get_plugin_setting", undefined, options),

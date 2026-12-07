@@ -295,6 +295,50 @@ fn now_minutes() -> u32 {
     t.hour() * 60 + t.minute()
 }
 
+/// 프런트가 보고 있는 화면 상태 (모바일에서 is_focused() 미지원 보완 및 해당 페이지 포커스 판별)
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct NotifyFocusState {
+    visible: bool,
+    conv_id: Option<String>,
+    game_play: bool,
+}
+
+fn focus_store() -> &'static std::sync::RwLock<NotifyFocusState> {
+    static STORE: std::sync::OnceLock<std::sync::RwLock<NotifyFocusState>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::RwLock::new(NotifyFocusState::default()))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyTarget<'a> {
+    Conversation(&'a str),
+    GamePlay,
+}
+
+/// 프런트가 현재 화면 가시성과 보고 있는 대화방·게임 플레이 여부를 백엔드에 알린다.
+#[tauri::command]
+#[specta::specta]
+pub fn set_notify_focus(visible: bool, conv_id: Option<String>, game_play: bool) {
+    if let Ok(mut g) = focus_store().write() {
+        g.visible = visible;
+        g.conv_id = conv_id.filter(|s| !s.trim().is_empty());
+        g.game_play = game_play;
+    }
+}
+
+/// 현재 사용자가 해당 응답 페이지(대화방·게임 플레이)에 포커스 중인가
+fn viewing_reply_target(target: ReplyTarget<'_>) -> bool {
+    let Ok(g) = focus_store().read() else {
+        return false;
+    };
+    if !g.visible {
+        return false;
+    }
+    match target {
+        ReplyTarget::Conversation(id) => g.conv_id.as_deref() == Some(id),
+        ReplyTarget::GamePlay => g.game_play,
+    }
+}
+
 /// 앱 창(메인·메신저·대화방 창, 5-I-4)이 앞에 있고 포커스가 잡혀 있으면 알리지 않는다 (보고 있으니까). 위젯은 셈하지 않음
 fn app_in_front(app: &AppHandle) -> bool {
     app.webview_windows().iter().any(|(label, w)| {
@@ -315,17 +359,17 @@ fn read_cfg_and_lang(app: &AppHandle) -> (Option<DoneNotify>, String) {
     }
 }
 
-/// 응답이 도착함 (켜져 있고 앱이 가려져 있을 때만). 실패해도 대화에는 영향 없음
-pub fn reply_done(app: &AppHandle, char_name: &str, avatar_path: Option<&str>, message_text: Option<&str>) {
-    notify_reply(app, char_name, &format!("{char_name}의 응답이 도착함"), avatar_path, message_text);
+/// 응답이 도착함 (켜져 있고 해당 화면/앱이 가려져 있을 때만). 실패해도 대화에는 영향 없음
+pub fn reply_done(app: &AppHandle, conv_id: &str, char_name: &str, avatar_path: Option<&str>, message_text: Option<&str>) {
+    notify_reply(app, conv_id, char_name, &format!("{char_name}의 응답이 도착함"), avatar_path, message_text);
 }
 
 /// 캐릭터가 먼저 보낸 메시지(선톡, 5-A-8). 응답 알림과 같은 종류·조용한 시간을 따른다
-pub fn proactive_arrived(app: &AppHandle, char_name: &str, avatar_path: Option<&str>, message_text: Option<&str>) {
-    notify_reply(app, char_name, &format!("{char_name}에게서 메시지가 옴"), avatar_path, message_text);
+pub fn proactive_arrived(app: &AppHandle, conv_id: &str, char_name: &str, avatar_path: Option<&str>, message_text: Option<&str>) {
+    notify_reply(app, conv_id, char_name, &format!("{char_name}에게서 메시지가 옴"), avatar_path, message_text);
 }
 
-fn notify_reply(app: &AppHandle, char_name: &str, fallback_body: &str, avatar_path: Option<&str>, message_text: Option<&str>) {
+fn notify_reply(app: &AppHandle, conv_id: &str, char_name: &str, fallback_body: &str, avatar_path: Option<&str>, message_text: Option<&str>) {
     let (cfg_opt, lang) = read_cfg_and_lang(app);
     let (target_loc, body_loc) = localize_pair(char_name, fallback_body, &lang);
     // 위젯 시메지에도 알림 이벤트를 전달한다 (OS 알림 설정과 무관하게 시메지가 반응할 수 있도록)
@@ -339,7 +383,7 @@ fn notify_reply(app: &AppHandle, char_name: &str, fallback_body: &str, avatar_pa
     let Some(cfg) = cfg_opt.filter(|c| c.enabled) else {
         return;
     };
-    if app_in_front(app) || !allowed(&cfg, NotifyKind::Reply, now_minutes(), false) {
+    if app_in_front(app) || viewing_reply_target(ReplyTarget::Conversation(conv_id)) || !allowed(&cfg, NotifyKind::Reply, now_minutes(), false) {
         return;
     }
     let resolved = resolve_notification(&cfg, &lang, &target_loc, &body_loc, true, avatar_path, message_text);
@@ -411,8 +455,17 @@ pub fn task_done(app: &AppHandle, target_name: &str, body: &str) {
     notify_kind(app, NotifyKind::Task, target_name, body);
 }
 
+/// 게임 플레이 응답 도착 알림 (게임 플레이 화면에 포커스 중이면 생략)
+pub fn game_reply_done(app: &AppHandle, target_name: &str, body: &str) {
+    notify_kind_with_target(app, NotifyKind::Reply, target_name, body, Some(ReplyTarget::GamePlay));
+}
+
 /// 종류를 정해 알림 (5-C-5: 종류별 켬/끔·조용한 시간)
 pub fn notify_kind(app: &AppHandle, kind: NotifyKind, target_name: &str, body: &str) {
+    notify_kind_with_target(app, kind, target_name, body, None);
+}
+
+fn notify_kind_with_target(app: &AppHandle, kind: NotifyKind, target_name: &str, body: &str, target: Option<ReplyTarget<'_>>) {
     let (cfg_opt, lang) = read_cfg_and_lang(app);
     let (target_loc, body_loc) = localize_pair(target_name, body, &lang);
     // 위젯 시메지에도 알림 이벤트를 전달한다 (OS 알림 설정과 무관하게 시메지가 반응할 수 있도록)
@@ -426,7 +479,8 @@ pub fn notify_kind(app: &AppHandle, kind: NotifyKind, target_name: &str, body: &
     let Some(cfg) = cfg_opt.filter(|c| c.enabled) else {
         return;
     };
-    if app_in_front(app) || !allowed(&cfg, kind, now_minutes(), false) {
+    let focused_target = target.is_some_and(viewing_reply_target);
+    if app_in_front(app) || focused_target || !allowed(&cfg, kind, now_minutes(), false) {
         return;
     }
     let resolved = resolve_notification(&cfg, &lang, &target_loc, &body_loc, false, None, None);
@@ -827,5 +881,23 @@ mod tests {
         );
         assert_eq!(on_default_body.body, "아리아의 응답이 도착함");
         assert!(!on_default_body.body.contains("비밀"));
+    }
+
+    #[test]
+    fn focus_state_suppresses_only_matching_visible_target() {
+        set_notify_focus(true, Some("conv-1".into()), false);
+        assert!(viewing_reply_target(ReplyTarget::Conversation("conv-1")));
+        assert!(!viewing_reply_target(ReplyTarget::Conversation("conv-2")));
+        assert!(!viewing_reply_target(ReplyTarget::GamePlay));
+
+        set_notify_focus(false, Some("conv-1".into()), true);
+        assert!(!viewing_reply_target(ReplyTarget::Conversation("conv-1")));
+        assert!(!viewing_reply_target(ReplyTarget::GamePlay));
+
+        set_notify_focus(true, None, true);
+        assert!(viewing_reply_target(ReplyTarget::GamePlay));
+        assert!(!viewing_reply_target(ReplyTarget::Conversation("conv-1")));
+
+        set_notify_focus(false, None, false);
     }
 }

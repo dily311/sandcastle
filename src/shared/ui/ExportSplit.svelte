@@ -57,7 +57,7 @@
 	<IconButton label={$_("sharedControls.exportFormatAria", { values: { label: current.label } })} size={size === "sm" ? "sm" : undefined} variant="soft" aria-haspopup="menu" aria-expanded={!!menu} onclick={openMenu}><ChevronDown /></IconButton>
 </div>
 {#if hint && size !== "sm"}<p class="fmt">{current.label}{current.desc ? ` · ${current.desc}` : ""}</p>{/if}
-<ContextMenu at={menu} label={$_("sharedControls.exportFormatMenuAria")} {items} onclose={() => (menu = null)} />
+<ContextMenu at={menu} label={$_("sharedControls.exportFormatMenuAria")} {items} sheet onclose={() => (menu = null)} />
 
 <style>
 	.export-split {

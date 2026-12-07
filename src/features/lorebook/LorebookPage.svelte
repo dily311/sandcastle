@@ -6,6 +6,7 @@
 	import { BookOpen, Check, ChevronRight, Download, Ellipsis, Funnel, Pencil, Plus, Search, Trash2, Upload } from "@lucide/svelte";
 	import { Avatar, Badge, Button, ContextMenu, EmptyState, ExportSplit, IconButton, Input, ListToolbar, SelectBar, SplitButton, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
+	import { layout } from "$app/layout.svelte";
 	import { drops, extOf, storeFile } from "$app/drop.svelte";
 	import { JSON_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { fileSrc } from "$shared/ipc/file";
@@ -106,12 +107,9 @@
 	);
 
 	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[] } | null>(null);
-	function bookMenu(e: MouseEvent, b: Book) {
-		e.preventDefault();
-		e.stopPropagation();
-		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+	function openBookMenuAt(at: { x: number; y: number; align?: "start" | "end" }, b: Book) {
 		menu = {
-			at: e.type === "contextmenu" ? { x: e.clientX, y: e.clientY } : { x: r.right, y: r.bottom + 4, align: "end" },
+			at,
 			items: [
 				{ label: $_("lorebook.renameMenu"), icon: Pencil, onselect: () => rename(b) },
 				{ label: $_("lorebook.exportMenu"), icon: Download, onselect: () => lorebook.exportMenu(b) },
@@ -126,6 +124,46 @@
 				},
 			],
 		};
+	}
+	function bookMenu(e: MouseEvent, b: Book) {
+		e.preventDefault();
+		e.stopPropagation();
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		openBookMenuAt(e.type === "contextmenu" ? { x: e.clientX, y: e.clientY } : { x: r.right, y: r.bottom + 4, align: "end" }, b);
+	}
+
+	// 모바일 꾹 누르기: 로어북 아이템을 길게 누르면 바텀 시트 메뉴 열기
+	let pressTimer: ReturnType<typeof setTimeout> | undefined;
+	let pressStartPos: { x: number; y: number } | null = null;
+	let longPressed = false;
+	function clearPress() {
+		clearTimeout(pressTimer);
+		pressTimer = undefined;
+		pressStartPos = null;
+	}
+	function onBookDown(e: PointerEvent, b: Book) {
+		if (selecting || !layout.mobile) return;
+		clearPress();
+		longPressed = false;
+		const x = e.clientX;
+		const y = e.clientY;
+		pressStartPos = { x, y };
+		pressTimer = setTimeout(() => {
+			longPressed = true;
+			openBookMenuAt({ x, y }, b);
+		}, 450);
+	}
+	function onBookMove(e: PointerEvent) {
+		if (!pressStartPos) return;
+		if (Math.hypot(e.clientX - pressStartPos.x, e.clientY - pressStartPos.y) > 10) clearPress();
+	}
+	function onBookClick(b: Book) {
+		if (longPressed) {
+			longPressed = false;
+			return;
+		}
+		if (selecting) pickBook(b.id);
+		else open(b.id);
 	}
 	async function rename(b: Book) {
 		const name = await promptText({ title: $_("lorebook.renameMenu"), input: { value: b.name }, confirmLabel: $_("lorebook.renameConfirm") });
@@ -243,7 +281,7 @@
 				{#if filter !== "all"}<button class="filter-chip" title={$_("lorebook.clearFilterTitle")} onclick={() => (filter = "all")}>{FILTERS.find((f) => f.id === filter)?.label} ×</button>{/if}
 				{#if categoryFilter !== null}<button class="filter-chip" title={$_("lorebook.clearCatFilterTitle")} onclick={() => (categoryFilter = null)}>{categoryFilter} ×</button>{/if}
 			</span>
-			<ContextMenu at={filterMenu} label={$_("lorebook.entryFilterMenuAria")} items={filterItems} onclose={() => (filterMenu = null)} />
+			<ContextMenu at={filterMenu} label={$_("lorebook.entryFilterMenuAria")} items={filterItems} sheet onclose={() => (filterMenu = null)} />
 			<Button variant="primary" onclick={addEntry}>{#snippet icon()}<Plus />{/snippet}{$_("lorebook.addEntryBtn")}</Button>
 		</div>
 		<p class="count faint small">
@@ -298,7 +336,12 @@
 							tabindex="0"
 							aria-pressed={selecting ? selected : undefined}
 							aria-label={b.name}
-							onclick={() => (selecting ? pickBook(b.id) : open(b.id))}
+							onclick={() => onBookClick(b)}
+							onpointerdown={(e) => onBookDown(e, b)}
+							onpointermove={onBookMove}
+							onpointerup={clearPress}
+							onpointerleave={clearPress}
+							onpointercancel={clearPress}
 							onkeydown={(e) => {
 								if (e.target !== e.currentTarget) return;
 								if (e.key === "Enter" || e.key === " ") {
@@ -307,7 +350,10 @@
 									else open(b.id);
 								}
 							}}
-							oncontextmenu={(e) => bookMenu(e, b)}
+							oncontextmenu={(e) => {
+								clearPress();
+								bookMenu(e, b);
+							}}
 						>
 							{#if selecting}
 								<span class="book-check" aria-hidden="true">{selected ? "✓" : ""}</span>
@@ -317,7 +363,7 @@
 							<div class="book-main">
 								<div class="book-title-row">
 									<b class="book-title">{b.name}</b>
-									{#if !selecting}
+									{#if !selecting && !layout.mobile}
 										<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 										<span class="book-more" onclick={(e) => e.stopPropagation()}>
 											<IconButton label={$_("lorebook.itemMenuAria", { values: { name: b.name } })} size="sm" variant="ghost" onclick={(e) => bookMenu(e, b)}><Ellipsis /></IconButton>
@@ -353,7 +399,7 @@
 {/if}
 
 {#if menu}
-	<ContextMenu at={menu.at} items={menu.items} label={$_("lorebook.bookMenuAria")} onclose={() => (menu = null)} />
+	<ContextMenu at={menu.at} items={menu.items} label={$_("lorebook.bookMenuAria")} sheet onclose={() => (menu = null)} />
 {/if}
 
 <style>
@@ -452,6 +498,9 @@
 		padding: var(--space-3) var(--space-4);
 		cursor: pointer;
 		transition: background var(--duration-fast) var(--ease);
+		-webkit-user-select: none;
+		user-select: none;
+		-webkit-touch-callout: none;
 	}
 	.book-row:hover {
 		background: var(--surface-hover);

@@ -30,13 +30,14 @@
 	 *   <ContextMenu at={menu} items={...} onclose={() => (menu = null)} />
 	 */
 	import { _ } from "svelte-i18n";
+	import { layout } from "$app/layout.svelte";
 	interface Props {
 		/** align "end": x가 메뉴의 오른쪽 끝 (버튼 오른쪽 끝에 맞춰 버튼 아래에 띄울 때). 메뉴 실제 폭으로 맞춘다 */
 		at: { x: number; y: number; align?: "start" | "end" } | null;
 		items: MenuItem[];
 		/** 메뉴 아래 줄의 아이콘 단추 (알림·즐겨찾기·고정처럼 켜고 끄는 것). checked면 켜진 모양 */
 		footer?: MenuItem[];
-		/** 모바일(좁은 화면)에서 하단 Bottom Sheet로 표시 */
+		/** 모바일(Android/iOS)에서 하단 Bottom Sheet로 표시 */
 		sheet?: boolean;
 		label?: string;
 		onclose: () => void;
@@ -51,7 +52,7 @@
 	let openSub = $state<string | null>(null);
 	/** 좁은 화면: 하위 메뉴를 옆이 아니라 항목 아래에 펼침 */
 	let inline = $state(false);
-	const asSheet = $derived(sheet && inline);
+	const asSheet = $derived(sheet && layout.mobile);
 	$effect(() => {
 		if (!at) openSub = null;
 		else inline = window.innerWidth <= 900;

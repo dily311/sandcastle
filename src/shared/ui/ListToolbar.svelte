@@ -121,7 +121,7 @@
 		</button>
 	{/if}
 	<IconButton size="sm" label={$_("common.search")} active={searchOpen || !!query} onclick={() => ((searchOpen = !searchOpen), !searchOpen && (query = ""))}><Search /></IconButton>
-	{#if layout.narrow}
+	{#if layout.mobile}
 		{#if hasFilters || hasSorts}
 			<IconButton size="sm" label={$_("common.filterAndSort")} active={anyFilterOrSortActive} onclick={() => (sheetOpen = true)}><SlidersHorizontal /></IconButton>
 		{/if}

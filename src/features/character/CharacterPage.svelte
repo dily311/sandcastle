@@ -776,7 +776,7 @@
 		{/if}
 	</div>
 {/if}
-{#if cardMenu}<ContextMenu at={cardMenu.at} items={cardMenu.items} label={$_("characterPage.charMenuAria")} onclose={() => (cardMenu = null)} />{/if}
+{#if cardMenu}<ContextMenu at={cardMenu.at} items={cardMenu.items} label={$_("characterPage.charMenuAria")} sheet onclose={() => (cardMenu = null)} />{/if}
 
 <style>
 	.center {

@@ -145,7 +145,7 @@ impl TaskExecutor for ChatTaskExecutor {
                     .map_err(task_err)?;
                 if let Some(m) = saved.iter().rev().find(|m| m.role == "assistant") {
                     let avatar = char_avatar_for_conv(db, &conversation_id).await;
-                    crate::service::notify::reply_done(&self.app, m.name.as_deref().unwrap_or("AI"), avatar.as_deref(), Some(&m.content));
+                    crate::service::notify::reply_done(&self.app, &conversation_id, m.name.as_deref().unwrap_or("AI"), avatar.as_deref(), Some(&m.content));
                 }
                 return Ok(TaskOutput::Messages {
                     message_ids: saved.into_iter().map(|m| m.id).collect(),
@@ -210,14 +210,14 @@ impl TaskExecutor for ChatTaskExecutor {
                     None => None,
                 };
                 if proactive_now {
-                    crate::service::notify::proactive_arrived(&self.app, name, avatar.as_deref(), Some(&assistant.content));
+                    crate::service::notify::proactive_arrived(&self.app, &conversation_id, name, avatar.as_deref(), Some(&assistant.content));
                 } else if proactive_later {
                     // 보일 시각에 OS 예약 알림 (5-A-6-4, Android)
                     if let Some(at) = assistant.meta.as_ref().and_then(|m| m.pointer("/info/deliverAt")).and_then(|v| v.as_i64()) {
                         crate::service::notify::schedule_proactive(&self.app, name, avatar.as_deref(), Some(&assistant.content), &assistant.id, at);
                     }
                 } else {
-                    crate::service::notify::reply_done(&self.app, name, avatar.as_deref(), Some(&assistant.content));
+                    crate::service::notify::reply_done(&self.app, &conversation_id, name, avatar.as_deref(), Some(&assistant.content));
                 }
             }
         }

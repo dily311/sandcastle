@@ -11,7 +11,6 @@
 		busy,
 		impersonating,
 		silent,
-		qrOpen,
 		draft,
 		onpickimages,
 		ontoggleimpersonate,
@@ -19,7 +18,7 @@
 		onopensticker,
 		onopentransfer,
 		ontogglesilent,
-		ontoggleqr,
+		onopenqr,
 		onghostpress,
 		onghostundo,
 		onpeek,
@@ -29,7 +28,6 @@
 		busy: boolean;
 		impersonating: boolean;
 		silent: boolean;
-		qrOpen: boolean;
 		draft: string;
 		onpickimages: () => void;
 		ontoggleimpersonate: () => void;
@@ -37,7 +35,7 @@
 		onopensticker: () => void;
 		onopentransfer: () => void;
 		ontogglesilent: () => void;
-		ontoggleqr: () => void;
+		onopenqr: () => void;
 		onghostpress: () => void;
 		onghostundo: () => void;
 		onpeek: () => void;
@@ -46,14 +44,6 @@
 </script>
 
 <div class="plus-tray" role="menu" aria-label={$_("finalPolish.phoneTrayAria")}>
-	<button type="button" class="tray-btn" onclick={onpickimages}>
-		<span class="tray-ic img"><ImagePlus /></span>
-		<span>{$_("finalPolish.phoneSendImage")}</span>
-	</button>
-	<button type="button" class="tray-btn" class:active={impersonating} onclick={() => (ontoggleimpersonate(), onclose())}>
-		<span class="tray-ic imp"><UserRoundPen /></span>
-		<span>{impersonating ? $_("finalPolish.phoneImpersonateOn") : $_("finalPolish.phoneImpersonate")}</span>
-	</button>
 	<button type="button" class="tray-btn" disabled={busy} onclick={() => (onclose(), onnudge())}>
 		<span class="tray-ic nudge"><MessageCirclePlus /></span>
 		<span>{$_("finalPolish.phoneNudge")}</span>
@@ -62,20 +52,28 @@
 		<span class="tray-ic sticker-ic"><Smile /></span>
 		<span>{$_("phoneUi.trayStickers")}</span>
 	</button>
+	<button type="button" class="tray-btn" onclick={onpickimages}>
+		<span class="tray-ic img"><ImagePlus /></span>
+		<span>{$_("finalPolish.phoneSendImage")}</span>
+	</button>
 	<button type="button" class="tray-btn" disabled={busy} onclick={() => (onclose(), onopentransfer())}>
 		<span class="tray-ic transfer-ic"><Banknote /></span>
 		<span>{$_("phoneUi.trayTransfer")}</span>
 	</button>
-	<button type="button" class="tray-btn" class:active={silent} onclick={() => (ontogglesilent(), onclose())}>
-		<span class="tray-ic silent-ic"><EyeOff /></span>
-		<span>{silent ? $_("phoneUi.silentOff") : $_("phoneUi.traySilent")}</span>
-	</button>
 	{#if plugins.on("slash")}
-		<button type="button" class="tray-btn" class:active={qrOpen} onclick={() => (ontoggleqr(), onclose())}>
+		<button type="button" class="tray-btn" onclick={onopenqr}>
 			<span class="tray-ic qr-ic"><Zap /></span>
 			<span>{$_("phoneUi.trayQuickReply")}</span>
 		</button>
 	{/if}
+	<button type="button" class="tray-btn" class:active={silent} onclick={() => (ontogglesilent(), onclose())}>
+		<span class="tray-ic silent-ic"><EyeOff /></span>
+		<span>{silent ? $_("phoneUi.silentOff") : $_("phoneUi.traySilent")}</span>
+	</button>
+	<button type="button" class="tray-btn" class:active={impersonating} onclick={() => (ontoggleimpersonate(), onclose())}>
+		<span class="tray-ic imp"><UserRoundPen /></span>
+		<span>{impersonating ? $_("finalPolish.phoneImpersonateOn") : $_("finalPolish.phoneImpersonate")}</span>
+	</button>
 	{#if plugins.on("ghostwrite")}
 		{#if ghost.isRunning(convId)}
 			<button type="button" class="tray-btn" onclick={() => (onclose(), ghost.cancel(convId))}>
@@ -105,12 +103,14 @@
 
 <style>
 	.plus-tray {
+		flex: 1;
+		min-height: 0;
 		display: grid;
 		grid-template-columns: repeat(4, 1fr);
+		align-content: start;
 		gap: 12px 8px;
-		padding: 14px 16px 26px;
-		background: var(--surface-2);
-		border-top: 1px solid var(--border);
+		padding: 14px 16px 20px;
+		overflow-y: auto;
 	}
 	.tray-btn {
 		display: flex;
