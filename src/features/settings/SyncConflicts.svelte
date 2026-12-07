@@ -64,7 +64,7 @@
 		prompt_blocks: $_("settings.dataSec.counts.promptPresets"),
 		regex_scripts: $_("settings.dataSec.counts.regexScripts"),
 		game_projects: $_("settings.dataSec.counts.games"),
-		phone_contacts: $_("settings.dataSec.phoneBadge"),
+		phone_links: $_("settings.dataSec.phoneBadge"),
 		api_profiles: $_("settings.more3.apiKeysLabel"),
 	});
 	const KIND = $derived<Record<string, string>>({

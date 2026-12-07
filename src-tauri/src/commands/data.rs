@@ -89,7 +89,7 @@ pub async fn delete_all_data(
         .await?;
 
     for table in tables {
-        if matches!(table.as_str(), "conv_settings" | "api_profiles" | "memory_settings" | "proactive_settings") {
+        if matches!(table.as_str(), "conv_settings" | "api_profiles" | "memory_settings") {
             continue;
         }
         let sql = match table.as_str() {

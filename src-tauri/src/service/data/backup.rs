@@ -380,6 +380,10 @@ async fn prepare_inner(stage: &Path, backup: &Path, progress: std::sync::Arc<dyn
 /// - 이 앱에 없는 버전 → 더 새 앱의 백업
 /// - 체크섬이 다름 → 같은 번호의 마이그레이션 내용이 바뀜 (그대로 열면 sqlx가 시작을 거부함)
 pub fn check_schema(backup: &[MigrationInfo]) -> Result<()> {
+    // 마이그레이션을 합치기 전 판의 백업: 열 때 기록이 합친 판으로 바뀐다 (db::conn::adopt_merged_migrations)
+    if crate::db::conn::is_pre_merge(&backup.iter().map(|m| m.version).collect::<Vec<_>>()) {
+        return Ok(());
+    }
     let app = schema_migrations();
     for m in backup {
         match app.iter().find(|(v, _)| *v == m.version) {

@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS api_profiles (
   custom_models TEXT NOT NULL DEFAULT '[]',
   -- api_key 컬럼 없음! 키링에만 존재
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  verified INTEGER NOT NULL DEFAULT 0
 );
 
 -- ---------------------------------------------------------
@@ -92,15 +93,6 @@ CREATE TABLE IF NOT EXISTS memory_embeddings (
   updated_at INTEGER
 );
 
-CREATE TABLE IF NOT EXISTS proactive_settings (
-  id TEXT PRIMARY KEY,
-  character_id TEXT NOT NULL UNIQUE REFERENCES characters(id) ON DELETE CASCADE,
-  enabled INTEGER DEFAULT 1,
-  avg_interval_hours REAL,          -- 최근 대화 간격 이동평균 (앱이 주기적으로 갱신)
-  dormant_after_days INTEGER DEFAULT 10,
-  last_computed_at INTEGER,
-  updated_at INTEGER
-);
 
 -- =========================================================
 -- 인덱스
@@ -132,7 +124,15 @@ INSERT OR IGNORE INTO prompt_blocks (id, preset_id, identifier, block_type, name
 ('default-char', 'default', 'charDescription', 'text', 'Character Description', 'system', '', 1, 'relative', NULL, 2, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000),
 ('default-persona', 'default', 'personaDescription', 'text', 'User Persona', 'system', '', 1, 'relative', NULL, 3, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000),
 ('default-examples', 'default', 'dialogueExamples', 'text', 'Example Dialogue', 'system', '', 1, 'relative', NULL, 4, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000),
-('default-history', 'default', 'chatHistory', 'text', 'Chat History', 'system', '', 1, 'relative', NULL, 5, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000),
+-- 대화 유틸 지시문(캐릭터 이미지·다인봇·자동 그림·AI 변수·폰 연결)은 이 매크로 자리에만 들어간다. 기능이 꺼져 있으면 빈 글이라 빠짐
+('default-utils', 'default', 'utils', 'text', 'Utility Prompts', 'system',
+ '{{img_inprompt}}
+{{multi_char}}
+{{auto_image}}
+{{vars}}
+{{phone_link}}',
+ 1, 'relative', NULL, 5, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000),
+('default-history', 'default', 'chatHistory', 'text', 'Chat History', 'system', '', 1, 'relative', NULL, 6, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000),
 ('default-post', 'default', 'postHistory', 'text', 'Reminder', 'system',
  '[Continue as {{char}}. Do not write {{user}}''s words or actions. Keep the reply focused on what happens next.]',
- 1, 'relative', NULL, 6, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000);
+ 1, 'relative', NULL, 7, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000);

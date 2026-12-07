@@ -29,8 +29,55 @@ pub async fn init_pool(app_data_dir: PathBuf) -> Result<DbPool, sqlx::Error> {
         Err(e) => eprintln!("[db] 마이그레이션 전 사본을 만들지 못함 (계속 진행): {e}"),
     }
 
+    if adopt_merged_migrations(&pool).await? {
+        eprintln!("[db] 합치기 전 마이그레이션 기록을 합친 판으로 바꿈 (Q5-1)");
+    }
     sqlx::migrate!("src/db/migrations").run(&pool).await?;
     Ok(pool)
+}
+
+/// Q5-1 (1.0 전 한 번): ALTER를 CREATE에 합치기 전의 마이그레이션 버전 목록.
+/// 이것이 모두 적용된 DB는 스키마가 합친 판과 같다 (같은 열 순서·인덱스·트리거·기본 행).
+/// 내 기기들이 합친 판으로 한 번씩 연 뒤 이 목록과 아래 함수를 지운다.
+const PRE_MERGE_VERSIONS: &[i64] = &[
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 100, 101, 102, 110, 111, 120, 121, 122, 123, 124, 125, 126, 127, 130, 140, 145, 146, 147, 148, 200,
+    201, 202, 900, 901, 910, 911, 912, 913, 914, 920, 921, 930, 931, 932, 933, 934, 935, 936, 937, 938, 939,
+];
+
+/// 적용된 버전 목록이 합치기 전 판 전체인가 (백업 복원 검사에도 씀: 그런 백업은 열 때 기록이 바뀐다)
+pub fn is_pre_merge(applied: &[i64]) -> bool {
+    let mut v = applied.to_vec();
+    v.sort_unstable();
+    v == PRE_MERGE_VERSIONS
+}
+
+/// 합치기 전 판이 모두 적용된 DB면 `_sqlx_migrations` 기록만 합친 판(버전·체크섬)으로 바꾼다. 바꿨으면 true.
+/// 스키마는 건드리지 않는다. 일부만 적용된 옛 DB는 그대로 두어 sqlx가 거부한다 (옛 판으로 한 번 열어 끝까지 올린 뒤 다시)
+pub async fn adopt_merged_migrations(pool: &DbPool) -> Result<bool, sqlx::Error> {
+    let has_table: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')")
+        .fetch_one(pool)
+        .await?;
+    if !has_table {
+        return Ok(false);
+    }
+    let applied: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success = 1")
+        .fetch_all(pool)
+        .await?;
+    if !is_pre_merge(&applied) {
+        return Ok(false);
+    }
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM _sqlx_migrations").execute(&mut *tx).await?;
+    for m in sqlx::migrate!("src/db/migrations").migrations.iter() {
+        sqlx::query("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (?, ?, 1, ?, 0)")
+            .bind(m.version)
+            .bind(m.description.as_ref())
+            .bind(m.checksum.as_ref())
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// 이미 쓰던 DB에 이 빌드의 새 마이그레이션이 있으면 `migration-backups/app-<시각>-v<지금 버전>.db`로 사본을 만든다.
@@ -146,5 +193,33 @@ mod tests {
         let left = backups(&base);
         assert_eq!(left.len(), MIGRATION_BACKUP_KEEP);
         assert!(left.contains(&copy), "가장 최근 사본은 남음");
+    }
+
+    #[tokio::test]
+    async fn pre_merge_db_gets_merged_migration_records_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("appdata");
+        let pool = init_pool(base.clone()).await.unwrap();
+        // 합치기 전 판이 모두 적용된 기록을 흉내 (체크섬은 지금 판과 다름)
+        sqlx::query("DELETE FROM _sqlx_migrations").execute(&pool).await.unwrap();
+        for v in PRE_MERGE_VERSIONS {
+            sqlx::query("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (?, 'old', 1, x'00', 0)")
+                .bind(v)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        assert!(sqlx::migrate!("src/db/migrations").run(&pool).await.is_err(), "그대로면 sqlx가 거부");
+        pool.close().await;
+
+        // 다시 열면 기록을 바꾸고 정상으로 열림, 그 뒤로는 바꾸지 않음
+        let pool = init_pool(base.clone()).await.unwrap();
+        let applied: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(applied, schema_migrations().iter().map(|(v, _)| *v).collect::<Vec<_>>());
+        assert!(!adopt_merged_migrations(&pool).await.unwrap());
+        assert!(!is_pre_merge(&applied));
     }
 }
