@@ -24,6 +24,13 @@
 		el.scrollLeft += e.deltaY;
 	}
 
+	/** 고른 탭이 탭 줄 밖에 있으면 보이게 옆으로 넘김 */
+	function showWhenOn(node: HTMLElement, on: boolean) {
+		const reveal = (v: boolean) => v && node.scrollIntoView({ block: "nearest", inline: "nearest" });
+		reveal(on);
+		return { update: reveal };
+	}
+
 	function startResize(e: PointerEvent) {
 		e.preventDefault();
 		const startX = e.clientX;
@@ -49,8 +56,9 @@
 		<header class="sheet-head">
 			<div class="stabs" role="tablist" aria-label={label} onwheel={wheelTabs}>
 				{#each panel.allTabs as t (t.id)}
-					<button role="tab" class:on={panel.tab === t.id} aria-selected={panel.tab === t.id} onclick={() => (panel.tab = t.id)} {...panel.tabDrag(t.id)}>
-						<t.icon /><span>{t.label}</span>
+					<!-- 탭이 많아 다 안 보이므로 고른 탭만 이름을 쓰고 나머지는 아이콘만 -->
+					<button role="tab" class:on={panel.tab === t.id} aria-selected={panel.tab === t.id} aria-label={t.label} title={t.label} onclick={() => (panel.tab = t.id)} use:showWhenOn={panel.tab === t.id} {...panel.tabDrag(t.id)}>
+						<t.icon />{#if panel.tab === t.id}<span>{t.label}</span>{/if}
 					</button>
 				{/each}
 			</div>
@@ -147,8 +155,10 @@
 		align-items: center;
 		gap: 6px;
 		flex: none;
-		height: 34px;
-		padding: 0 12px;
+		min-width: 40px;
+		height: 40px;
+		justify-content: center;
+		padding: 0 10px;
 		border: none;
 		border-radius: var(--radius-full);
 		background: transparent;
@@ -158,8 +168,8 @@
 		cursor: pointer;
 	}
 	.stabs button :global(svg) {
-		width: 15px;
-		height: 15px;
+		width: 18px;
+		height: 18px;
 	}
 	.stabs button.on {
 		background: var(--surface-active);

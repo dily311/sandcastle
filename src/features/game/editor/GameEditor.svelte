@@ -513,12 +513,21 @@
 			flex-shrink: 0;
 			white-space: nowrap;
 		}
+		/* 저장은 탭 줄 오른쪽 끝에 붙여 둔다: 탭을 옆으로 넘기지 않아도 늘 보이게 */
 		.side .bottom {
-			margin: 0 0 0 auto;
-			padding-top: 0;
+			position: sticky;
+			right: calc(-1 * var(--space-2));
+			z-index: 1;
+			margin: 0 calc(-1 * var(--space-2)) 0 auto;
+			padding: 0 var(--space-2) 0 var(--space-3);
 			border-top: none;
 			align-items: center;
 			gap: var(--space-2);
+			background: var(--bg);
+			box-shadow: -12px 0 12px -8px var(--bg);
+		}
+		.side .bottom kbd {
+			display: none;
 		}
 	}
 </style>
