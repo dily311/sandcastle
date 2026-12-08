@@ -393,9 +393,6 @@
 		"newPost": "New post",
 		"refresh": "Refresh",
 		"refreshCost": "Each refresh costs one AI reply",
-		"sourcesAria": "Chats used for refresh",
-		"sourcePhone": "{name} · phone",
-		"sourceChat": "{name} · {title}",
 		"empty": "No posts yet. Refresh to see posts from your contacts' characters.",
 		"emptyAccount": "No posts.",
 		"postCount": "{n} posts",
@@ -424,7 +421,7 @@
 		"drawAll": "Draw all on refresh",
 		"drawAllCost": "When on, each refresh costs one image per post.",
 		"typing": "Replying…",
-		"previewMeta": "About {tokens} tokens · reply {max} tokens · {n} chats included",
+		"previewMeta": "About {tokens} tokens · reply {max} tokens",
 		"presetHeading": "SNS preset",
 		"sendHeading": "What will be sent",
 		"reloadPreview": "Rebuild preview"

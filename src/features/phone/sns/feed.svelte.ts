@@ -1,27 +1,18 @@
-// 폰 SNS 피드 데이터 (5-M-2-3, ADR-040): 게시물·넣을 수 있는 대화(칩)·끈 대화.
-// 화면 상태(열어 둔 계정·쓰기 창)는 화면 쪽에 둔다. 끈 대화는 폰 주인별로 이 기기에 기억한다.
+// 폰 SNS 피드 데이터 (5-M-2-3, ADR-040): 게시물. 대화 기록은 프롬프트에 넣지 않는다 (폰 개편 3단계).
+// 화면 상태(열어 둔 계정·쓰기 창)는 화면 쪽에 둔다.
 import { untrack } from "svelte";
 import { call, commands } from "$shared/ipc/client";
-import type { SnsComment, SnsPost, SnsPostInput, SnsSource } from "$ipc/bindings";
+import type { SnsComment, SnsPost, SnsPostInput } from "$ipc/bindings";
 import type { Who } from "../phone.svelte";
 
 const src = { source: "sns" };
 export type SnsAppId = "instagram" | "x" | "threadic";
 /** 지금 만드는 기본 앱 (인스타그램) */
 export const SNS_APP: SnsAppId = "instagram";
-const EXCLUDE_KEY = "sc-sns-exclude";
 
 /** 게시물 meta를 안전하게 객체로 읽는다 */
 export function postMeta(p: SnsPost): Record<string, unknown> {
 	return p.meta && typeof p.meta === "object" && !Array.isArray(p.meta) ? (p.meta as Record<string, unknown>) : {};
-}
-
-function loadExclude(): Record<string, string[]> {
-	try {
-		return JSON.parse(localStorage.getItem(EXCLUDE_KEY) ?? "{}") as Record<string, string[]>;
-	} catch {
-		return {};
-	}
 }
 
 /** 올린 사람 (캐릭터·페르소나 또는 곁다리) */
@@ -31,9 +22,6 @@ class SnsFeed {
 	app = $state<SnsAppId>("instagram");
 	owner = $state<Who | null>(null);
 	posts = $state<SnsPost[]>([]);
-	sources = $state<SnsSource[]>([]);
-	/** 마지막 새로고침에 실제로 넣은 대화 id (새로고침 전에는 null) */
-	used = $state<string[] | null>(null);
 	loading = $state(false);
 	refreshing = $state(false);
 	private loadToken = 0;
@@ -42,20 +30,6 @@ class SnsFeed {
 	private inFlightKey = "";
 	/** 그리는 중인 게시물 id */
 	drawing = $state<Record<string, boolean>>({});
-	private excludeAll = $state<Record<string, string[]>>(loadExclude());
-
-	private get key() {
-		return this.owner ? `${this.owner.kind}:${this.owner.id}` : "";
-	}
-	get exclude(): string[] {
-		return this.excludeAll[this.key] ?? [];
-	}
-	toggleSource(convId: string) {
-		const cur = this.exclude;
-		const next = cur.includes(convId) ? cur.filter((x) => x !== convId) : [...cur, convId];
-		this.excludeAll = { ...this.excludeAll, [this.key]: next };
-		localStorage.setItem(EXCLUDE_KEY, JSON.stringify(this.excludeAll));
-	}
 
 	async load(owner: Who, app: SnsAppId = "instagram") {
 		const nextKey = `${app}:${owner.kind}:${owner.id}`;
@@ -74,14 +48,12 @@ class SnsFeed {
 			} else if (!this.owner) {
 				this.owner = { kind: owner.kind, id: owner.id };
 			}
-			this.used = null;
 			this.loading = true;
 		});
 		try {
-			const [posts, sources] = await Promise.all([call(commands.listSnsPosts(app, owner.kind, owner.id), src), call(commands.listSnsSources(owner.kind, owner.id), src)]);
+			const posts = await call(commands.listSnsPosts(app, owner.kind, owner.id), src);
 			if (this.loadToken !== token) return;
 			this.posts = posts;
-			this.sources = sources;
 		} finally {
 			if (this.inFlightKey === nextKey) this.inFlightKey = "";
 			if (this.loadToken === token) this.loading = false;
@@ -97,11 +69,10 @@ class SnsFeed {
 		this.refreshing = true;
 		let fresh: SnsPost[] = [];
 		try {
-			const r = await call(commands.snsRefresh(app, o.kind, o.id, this.exclude), src);
+			const posts = await call(commands.snsRefresh(app, o.kind, o.id), src);
 			if (this.refreshToken !== token || this.owner !== o || this.app !== app) return;
-			fresh = r.posts;
-			this.posts = [...r.posts, ...this.posts];
-			this.used = r.used.map((s) => s.conversationId);
+			fresh = posts;
+			this.posts = [...posts, ...this.posts];
 		} finally {
 			if (this.refreshToken === token) this.refreshing = false;
 		}

@@ -168,7 +168,6 @@
 		onback();
 	}
 
-	const sourceLabel = (s: { kind: string; characterName: string; title: string }) => (s.kind === "phone" ? $_("phoneSns.sourcePhone", { values: { name: s.characterName } }) : $_("phoneSns.sourceChat", { values: { name: s.characterName, title: s.title } }));
 	const dateLoc = $derived(getAppLocale() === "en" ? "en-US" : "ko-KR");
 	function fullDate(ms: number) {
 		const d = new Date(ms);
@@ -367,14 +366,6 @@
 					<button role="tab" aria-selected={feedTab === "foryou"} class:on={feedTab === "foryou"} onclick={() => (feedTab = "foryou")}><span>{$_("phoneX.forYouTab")}</span></button>
 					<button role="tab" aria-selected={feedTab === "following"} class:on={feedTab === "following"} onclick={() => (feedTab = "following")}><span>{$_("phoneX.followingTab")}</span></button>
 				</div>
-				{#if snsFeed.sources.length}
-					<div class="chips" role="group" aria-label={$_("phoneSns.sourcesAria")}>
-						{#each snsFeed.sources as s (s.conversationId)}
-							{@const off = snsFeed.exclude.includes(s.conversationId)}
-							<button class="chip" class:off class:used={snsFeed.used?.includes(s.conversationId)} aria-pressed={!off} onclick={() => snsFeed.toggleSource(s.conversationId)}>{sourceLabel(s)}</button>
-						{/each}
-					</div>
-				{/if}
 			{/if}
 
 			<div class="scroll">
@@ -551,33 +542,6 @@
 		height: 3px;
 		border-radius: 999px;
 		background: #1d9bf0;
-	}
-	.chips {
-		display: flex;
-		gap: 6px;
-		padding: 7px 12px;
-		overflow-x: auto;
-		border-bottom: 1px solid var(--x-line);
-		flex: none;
-	}
-	.chip {
-		flex: none;
-		padding: 3px 10px;
-		border: 1px solid var(--x-line);
-		border-radius: 999px;
-		background: var(--x-card);
-		color: inherit;
-		font: inherit;
-		font-size: 11.5px;
-		cursor: pointer;
-	}
-	.chip.off {
-		background: transparent;
-		color: var(--x-faint);
-		text-decoration: line-through;
-	}
-	.chip.used {
-		border-color: #1d9bf0;
 	}
 	.scroll {
 		flex: 1;

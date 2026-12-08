@@ -393,9 +393,6 @@
 		"newPost": "새 게시물",
 		"refresh": "새로고침",
 		"refreshCost": "새로고침마다 AI 응답 하나의 요금",
-		"sourcesAria": "새로고침에 넣을 대화",
-		"sourcePhone": "{name} · 폰",
-		"sourceChat": "{name} · {title}",
 		"empty": "아직 게시물이 없어요. 새로고침을 누르면 연락처 캐릭터들의 게시물이 올라와요.",
 		"emptyAccount": "게시물이 없어요.",
 		"postCount": "게시물 {n}",
@@ -424,7 +421,7 @@
 		"drawAll": "새로고침 때 모두 그리기",
 		"drawAllCost": "켜면 새로고침마다 게시물 수만큼 이미지 요금이 들어요.",
 		"typing": "답글 다는 중…",
-		"previewMeta": "약 {tokens}토큰 · 응답 몫 {max}토큰 · 넣은 대화 {n}개",
+		"previewMeta": "약 {tokens}토큰 · 응답 몫 {max}토큰",
 		"presetHeading": "SNS 프리셋",
 		"sendHeading": "보낼 내용",
 		"reloadPreview": "보낼 내용 다시 만들기"

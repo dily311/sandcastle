@@ -1,4 +1,3 @@
-use serde_json::json;
 use sqlx::sqlite::SqlitePoolOptions;
 
 use super::*;
@@ -65,53 +64,28 @@ async fn say(pool: &SqlitePool, conv_id: &str, seq: i64, role: &str, content: &s
 }
 
 #[tokio::test]
-async fn prompt_carries_accounts_summaries_and_recent_lines_but_not_hidden_peek_or_excluded() {
+async fn prompt_carries_accounts_and_now_but_no_conversations() {
     let db = pool().await;
     let phone_conv = new_conv(&db, "sera", "phone", "Seraphina").await;
     let chat = new_conv(&db, "sera", "chat", "숲에서 깨어남").await;
-    // 대화방 폰은 전역 SNS의 출처가 아니다
-    sqlx::query("INSERT INTO conversations (id, title, character_id, persona_id, mode, host_conversation_id, created_at, updated_at) VALUES ('room', 'r', 'sera', 'min', 'phone', ?, 0, 0)")
-        .bind(&chat)
-        .execute(&db)
-        .await
-        .unwrap();
-    let aria_phone = new_conv(&db, "aria", "phone", "Aria").await;
     say(&db, &phone_conv, 1, "user", "내일 장 보러 갈래?", None).await;
-    say(&db, &phone_conv, 2, "assistant", "좋아요, 약초도 사요", None).await;
-    say(&db, &phone_conv, 3, "assistant", "비밀 메모", Some(json!({ "hidden": true }))).await;
-    say(&db, &phone_conv, 4, "assistant", "엿보기 원문", Some(json!({ "info": { "peek": true } }))).await;
-    say(&db, &chat, 5, "assistant", "*늑대가 운다*", None).await;
+    say(&db, &chat, 2, "assistant", "*늑대가 운다*", None).await;
     crate::service::summary::save_user(&db, &chat, "Min woke up in Seraphina's cottage.")
         .await
         .unwrap();
-    say(&db, &aria_phone, 6, "user", "검술 연습 어땠어?", None).await;
 
     let accounts = accounts(&db, "persona", "min").await.unwrap();
     assert_eq!(accounts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Seraphina", "Aria"]);
-    let sources = sources(&db, "persona", "min", &accounts).await.unwrap();
-    let kinds: Vec<_> = sources.iter().map(|s| (s.conversation_id.as_str(), s.kind.as_str())).collect();
-    assert_eq!(
-        kinds,
-        [(phone_conv.as_str(), "phone"), (aria_phone.as_str(), "phone")],
-        "전역 폰만 (이어진 일반 대화·대화방 폰 없음)"
-    );
-
     let now = HashMap::from([("sera".to_string(), "picking herbs".to_string())]);
-    let (parts, used) = feed_parts(&db, "instagram", "Min", 10, &accounts, &sources, std::slice::from_ref(&aria_phone), &now)
-        .await
-        .unwrap();
+    let parts = feed_parts("instagram", "Min", 10, &accounts, &now);
     assert!(parts.rules.contains("10 new posts") && parts.rules.contains("Min sees"), "{}", parts.rules);
     assert!(
         parts.accounts.contains("- Seraphina (now: picking herbs): A forest guardian"),
         "{}",
         parts.accounts
     );
-    let text = &parts.message;
-    assert!(text.contains("Min: 내일 장 보러 갈래?") && text.contains("Seraphina: 좋아요, 약초도 사요"));
-    assert!(!text.contains("Min woke up") && !text.contains("*늑대가 운다*"), "일반 대화는 넣지 않음");
-    assert!(!text.contains("비밀 메모") && !text.contains("엿보기 원문"), "숨김·엿보기는 빠짐");
-    assert!(!text.contains("검술 연습"), "끈 대화는 읽지 않음");
-    assert_eq!(used.iter().map(|s| s.conversation_id.clone()).collect::<Vec<_>>(), [phone_conv]);
+    // 폰 개편 3단계: 대화 기록(폰·일반 대화·요약)은 넣지 않는다
+    assert_eq!(parts.message, "Write the feed now.");
 }
 
 #[test]
@@ -271,25 +245,19 @@ async fn assembles_with_the_sns_preset_and_world_info() {
     .unwrap();
 
     let accounts = accounts(&db, "persona", "min").await.unwrap();
-    let sources = sources(&db, "persona", "min", &accounts).await.unwrap();
-    let (parts, _) = feed_parts(&db, "instagram", "Min", 10, &accounts, &sources, &[], &HashMap::new())
-        .await
-        .unwrap();
+    let parts = feed_parts("instagram", "Min", 10, &accounts, &HashMap::new());
     let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
-    let wi = world_info(&db, "persona", "min", &ids, &sources).await.unwrap();
+    let wi = world_info(&db, "persona", "min", &ids).await.unwrap();
     assert_eq!(wi.len(), 3, "붙은 로어북(b1)의 켜진 항목만");
 
     let prompt = assemble(&db, DEFAULT_PRESET, "Min", parts, wi).await.unwrap();
     let all: Vec<&str> = prompt.messages.iter().map(|m| m.content.as_str()).collect();
     let joined = all.join("\n---\n");
     assert!(all[0].contains("10 new posts"), "지시가 맨 앞 블록: {joined}");
+    assert!(joined.contains("Eldoria is a quiet forest kingdom."), "{joined}");
     assert!(
-        joined.contains("Eldoria is a quiet forest kingdom.") && joined.contains("The herb market opens on Sundays."),
-        "{joined}"
-    );
-    assert!(
-        !joined.contains("Dragons sleep") && !joined.contains("Not attached"),
-        "키워드 없는 항목·안 붙은 로어북은 빠짐"
+        !joined.contains("The herb market") && !joined.contains("Dragons sleep") && !joined.contains("Not attached"),
+        "대화 기록을 넣지 않으므로 키워드 항목은 켜지지 않고, 안 붙은 로어북은 빠짐: {joined}"
     );
     assert!(joined.contains("[Accounts]\n- Seraphina") && joined.contains("Write the feed now."), "{joined}");
     assert_eq!((prompt.chat_options.max_tokens, prompt.chat_options.stream), (Some(16000), false));
@@ -353,11 +321,10 @@ async fn user_registered_image_reaches_react_and_reply_prompts() {
 async fn x_and_threadic_parse_meta_prompts_and_replies() {
     let db = pool().await;
     let accounts = accounts(&db, "persona", "min").await.unwrap();
-    let sources = sources(&db, "persona", "min", &accounts).await.unwrap();
     let now = 1_800_000_000_000;
 
     // X feed prompt & metadata parsing (reposts, views, verified, quoted)
-    let (x_parts, _) = feed_parts(&db, "x", "Min", 8, &accounts, &sources, &[], &HashMap::new()).await.unwrap();
+    let x_parts = feed_parts("x", "Min", 8, &accounts, &HashMap::new());
     assert!(x_parts.rules.contains("X (formerly Twitter)") && x_parts.rules.contains("8 new posts"));
     let x_json = r#"{"posts":[{"author":"Seraphina","handle":"sera_leaf","caption":"비 온 뒤 숲 냄새 너무 좋다 #엘도리아","likes":55,"reposts":14,"views":2100,"verified":true,"quoted":{"author":"Aria","handle":"@aria_k","text":"오늘 훈련 취소됨!!"},"minutesAgo":10}]}"#;
     let x_items = parse_posts(x_json, "x", "persona", "min", "Min", &accounts, now).unwrap();
@@ -385,7 +352,7 @@ async fn x_and_threadic_parse_meta_prompts_and_replies() {
     assert_eq!(x_after2.meta.as_ref().unwrap()["reposts"], 30);
 
     // Threadic feed prompt & metadata parsing (board, title, anonymous default, >>N format)
-    let (th_parts, _) = feed_parts(&db, "threadic", "Min", 6, &accounts, &sources, &[], &HashMap::new()).await.unwrap();
+    let th_parts = feed_parts("threadic", "Min", 6, &accounts, &HashMap::new());
     assert!(th_parts.rules.contains("Threadic") && th_parts.message.contains("Write the threads now."));
     let th_json = r#"{"posts":[{"board":"잡담","title":"오늘 숲길에서 본 사람","author":"","caption":"약초 바구니 들고 가던데 분위기 미침","likes":9,"minutesAgo":15,"comments":[{"author":"","text":">>1 세라피나 아님?"}]}]}"#;
     let th_items = parse_posts(th_json, "threadic", "persona", "min", "Min", &accounts, now).unwrap();

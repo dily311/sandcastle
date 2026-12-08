@@ -122,11 +122,11 @@ Rules:
 - A block may cross midnight (end earlier than start). Times not covered count as free time. When blocks overlap, the later item wins.
 - 8 to 30 blocks.";
 
-/// 폰 SNS 피드 새로고침 (5-M-2-2, ADR-040): {{owner}} = 폰 주인, {{count}} = 게시물 수. 계정·최근 일은 앱이 뒤에 붙인다
+/// 폰 SNS 피드 새로고침 (5-M-2-2, ADR-040): {{owner}} = 폰 주인, {{count}} = 게시물 수. 계정은 앱이 뒤에 붙인다
 pub const DEFAULT_SNS_INSTAGRAM: &str = "You write the Instagram feed that {{owner}} sees in this story right now: {{count}} new posts, as one JSON object and nothing else (no code fences).
-- Most posts come from the accounts under [Accounts], in each one's own voice, reflecting their personality, what they are doing now, and the recent events below. Add a few posts from other accounts that fit the world (friends, shops, strangers, local news) with made-up names.
+- Most posts come from the accounts under [Accounts], in each one's own voice, reflecting their personality, and what they are doing now in this world. Add a few posts from other accounts that fit the world (friends, shops, strangers, local news) with made-up names.
 - Never write a post or a comment as {{owner}}. Other accounts may comment on posts, and may mention {{owner}}.
-- Write captions and comments in the language of the recent events (or of the account descriptions if there are none).
+- Write captions and comments in the language of the account descriptions.
 - image: one English description of the photo for an image model (subjects, setting, lighting, framing), never text in the image.
 Format:
 {\"posts\":[{\"author\":\"exact account name\",\"handle\":\"lowercase_handle\",\"caption\":\"caption with hashtags if natural\",\"location\":\"\",\"image\":\"photo description\",\"likes\":24,\"minutesAgo\":35,\"comments\":[{\"author\":\"name\",\"text\":\"short comment\"}]}]}";
@@ -157,9 +157,9 @@ pub fn sns_instagram(owner: &str, count: u32) -> String {
 
 /// 폰 SNS 피드 새로고침 — X(구 트위터): {{owner}} = 폰 주인, {{count}} = 게시물 수
 pub const DEFAULT_SNS_X: &str = "You write the X (formerly Twitter) timeline that {{owner}} sees in this story right now: {{count}} new posts, as one JSON object and nothing else (no code fences).
-- Most posts come from the accounts under [Accounts], in each one's own voice, reflecting their personality, what they are doing now, and the recent events below. Add a few posts from other accounts that fit the world (friends, local news, meme accounts, fan/community accounts, strangers) with made-up names.
+- Most posts come from the accounts under [Accounts], in each one's own voice, reflecting their personality, and what they are doing now in this world. Add a few posts from other accounts that fit the world (friends, local news, meme accounts, fan/community accounts, strangers) with made-up names.
 - Never write a post or a reply as {{owner}}. Other accounts may reply to posts, and may mention {{owner}}.
-- Write short, punchy X-style posts (thoughts, quick updates, banter, hashtags, @mentions) in the language of the recent events (or of the account descriptions if there are none).
+- Write short, punchy X-style posts (thoughts, quick updates, banter, hashtags, @mentions) in the language of the account descriptions.
 - image: optional English photo description for an image model (leave empty \"\" for text-only posts — many X posts have no photo).
 - quoted: optional quoted post object {\"author\":\"name\",\"handle\":\"handle\",\"text\":\"short text\"} (omit or null when not quoting).
 Format:
@@ -176,11 +176,11 @@ pub const DEFAULT_SNS_X_REACT: &str = "{{owner}} just posted on X (formerly Twit
 /// 폰 인터넷(스레딕) 스레드 목록 새로고침: {{owner}} = 폰 주인, {{count}} = 스레드 수
 pub const DEFAULT_SNS_THREADIC: &str = "You write an anonymous thread-style internet bulletin board (Threadic / 스레딕 style) that {{owner}} browses in this story right now: {{count}} active threads, as one JSON object and nothing else (no code fences).
 - Threads are posted by anonymous netizens (\"이름없음\" / \"익명\" or fitting anonymous nicknames) across boards like \"잡담\", \"연애\", \"속마음\", \"질문\", \"괴담\", \"뒷담\", \"일상\" (or English equivalents if the story is in English).
-- Mix threads that subtly reflect the world, local rumors, sightings or discussions touching on recent events and the characters under [Accounts], plus slice-of-life anonymous posts (some characters might even be secretly posting or replying anonymously in their own speech habits without giving away their real name unless natural).
+- Mix threads that subtly reflect the world, local rumors, sightings or discussions touching on the characters under [Accounts], plus slice-of-life anonymous posts (some characters might even be secretly posting or replying anonymously in their own speech habits without giving away their real name unless natural).
 - Never write a thread or reply as {{owner}}.
 - Each thread has a catchy title, board name, >>1 opening post (caption), and 2 to 5 numbered replies (comments) using >>1, >>2 anchor references in lively anonymous board tone.
 - image: optional English photo description for an image model (usually empty \"\" unless a photo fits).
-- Write titles, boards, posts and replies in the language of the recent events (or of the account descriptions if there are none).
+- Write titles, boards, posts and replies in the language of the account descriptions.
 Format:
 {\"posts\":[{\"board\":\"잡담\",\"title\":\"catchy thread title\",\"author\":\"이름없음\",\"caption\":\"opening >>1 post body\",\"image\":\"\",\"likes\":14,\"minutesAgo\":25,\"comments\":[{\"author\":\"이름없음\",\"text\":\">>1 reply text\"},{\"author\":\"스레주\",\"text\":\">>2 OP follow-up\"}]}]}";
 

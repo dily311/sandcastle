@@ -27,13 +27,13 @@
 	let loading = $state(false);
 	let failed = $state("");
 	let previewToken = 0;
-	async function load(a = activeApp, o = snsFeed.owner, exclude = snsFeed.exclude) {
+	async function load(a = activeApp, o = snsFeed.owner) {
 		if (!o) return;
 		const token = ++previewToken;
 		loading = true;
 		failed = "";
 		try {
-			const res = await call(commands.snsPreview(a, o.kind, o.id, exclude), { source: "sns", silent: true });
+			const res = await call(commands.snsPreview(a, o.kind, o.id), { source: "sns", silent: true });
 			if (previewToken !== token) return;
 			preview = res;
 		} catch (e) {
@@ -44,16 +44,15 @@
 			if (previewToken === token) loading = false;
 		}
 	}
-	// 앱·주인·끈 대화·프리셋이 바뀌면 다시 (AI 호출 없음, untrack으로 내부 상태 읽기/쓰기 루프 차단)
+	// 앱·주인·프리셋이 바뀌면 다시 (AI 호출 없음, untrack으로 내부 상태 읽기/쓰기 루프 차단)
 	$effect(() => {
 		const a = activeApp;
 		const kind = snsFeed.owner?.kind;
 		const id = snsFeed.owner?.id;
-		const exclude = [...snsFeed.exclude];
 		void presetId;
 		if (!kind || !id) return;
 		untrack(() => {
-			void load(a, { kind, id }, exclude);
+			void load(a, { kind, id });
 		});
 	});
 </script>
@@ -76,7 +75,7 @@
 		{:else if failed}
 			<p class="err">{failed}</p>
 		{:else if preview}
-			<p class="meta">{$_("phoneSns.previewMeta", { values: { tokens: preview.tokens, max: preview.maxTokens ?? "—", n: preview.used.length } })}</p>
+			<p class="meta">{$_("phoneSns.previewMeta", { values: { tokens: preview.tokens, max: preview.maxTokens ?? "—" } })}</p>
 			{#each preview.messages as m, i (i)}
 				<details class="msg">
 					<summary><b>{m.role}</b>{#if m.source}<span>{m.source}</span>{/if}<small>{m.content.length}</small></summary>

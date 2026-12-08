@@ -1,41 +1,33 @@
 //! 폰 SNS 앱 (5-M-2, ADR-040): 피드 새로고침.
 //!
 //! - 올리는 사람: 폰 주인의 연락처 캐릭터(계정) + AI가 만든 곁다리 계정.
-//! - 프롬프트에 넣는 대화(출처): 연락처 캐릭터마다 폰 주인 폰의 그 캐릭터 대화와, 그 대화에 이어진 일반 대화(ADR-034).
-//!   각 출처의 **이미 만든 요약**(새 요약 호출 없음)과 최근 몇 줄. 숨긴 메시지·system·엿보기 원문은 넣지 않는다.
-//!   사용자가 끈 출처(`exclude`)는 읽지 않는다. 쓴 출처 목록을 화면이 칩으로 보인다.
+//! - 대화 기록은 넣지 않는다 (폰 개편 3단계): 계정 목록·지금 하는 일·로어북·앱 규칙만으로 만든다.
+//!   전역 폰의 SNS는 전역 폰 기억(`phone.sns`)으로만 이어진다.
 //! - AI 호출은 커맨드가 TaskManager 작업 안에서 한 번 부른다. 여기는 프롬프트 만들기·읽기·저장만.
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
-use specta::Type;
 use sqlx::SqlitePool;
 
 use crate::{
     db::{
-        conversation::{get_all_conv_worldinfo_book_with_entries, get_all_conversations, get_character, get_messages, get_persona},
+        conversation::{get_all_conv_worldinfo_book_with_entries, get_character, get_persona},
         phone::{self, Who},
         sns,
     },
     error::{AppError, Result},
     models::{
         ai_service::{ChatContext, GenerationType, PromptMessage, PromptRequest},
-        conversation::{Conversation, WorldInfoEntry},
+        conversation::WorldInfoEntry,
         sns::{SnsCommentInput, SnsPost, SnsPostInput},
     },
-    service::{
-        app_prompts,
-        chat::{context_manager::is_hidden, link, phone::phone_meta},
-    },
+    service::app_prompts,
 };
 
 /// 새로고침 한 번의 게시물 수 (설정, ADR-040 ②)
 pub const MIN_COUNT: u32 = 5;
 pub const MAX_COUNT: u32 = 15;
-/// 출처마다 넣는 최근 줄 수·한 줄 글자 수
-const RECENT_LINES: i64 = 6;
-const LINE_CHARS: usize = 200;
 /// 캐릭터 설명 글자 수
 const DESC_CHARS: usize = 400;
 /// AI가 쓴 "몇 분 전"의 상한 (일주일)
@@ -95,18 +87,6 @@ pub struct Account {
     pub description: String,
 }
 
-/// 프롬프트에 넣을 수 있는 대화 하나 (화면의 칩)
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct SnsSource {
-    pub conversation_id: String,
-    /// "phone" (폰 대화) / "chat" (이어진 일반 대화)
-    pub kind: String,
-    pub title: String,
-    pub character_id: String,
-    pub character_name: String,
-}
-
 /// 폰 주인 이름 (페르소나·캐릭터)
 pub async fn owner_name(db: &SqlitePool, owner_kind: &str, owner_id: &str) -> Result<String> {
     Ok(match owner_kind {
@@ -138,83 +118,6 @@ pub async fn accounts(db: &SqlitePool, owner_kind: &str, owner_id: &str) -> Resu
     Ok(out)
 }
 
-/// 폰 주인 폰에서 그 캐릭터와의 대화 (페르소나 폰: 대화 캐릭터, 캐릭터 폰: meta.phone의 주인·연락처)
-fn is_owner_chat_with(c: &Conversation, owner_kind: &str, owner_id: &str, character_id: &str) -> bool {
-    if c.mode != "phone" || c.host_conversation_id.is_some() {
-        return false;
-    }
-    match phone_meta(c.meta.as_ref()) {
-        Some(m) => m.owner_kind == owner_kind && m.owner_id == owner_id && m.contact_kind == "character" && m.contact_id == character_id,
-        None => owner_kind == "persona" && c.persona_id == owner_id && c.character_id == character_id,
-    }
-}
-
-/// 넣을 수 있는 대화: 계정마다 폰 주인 폰의 그 캐릭터 대화 (전역 폰은 일반 대화와 이어지지 않는다)
-pub async fn sources(db: &SqlitePool, owner_kind: &str, owner_id: &str, accounts: &[Account]) -> Result<Vec<SnsSource>> {
-    let all = get_all_conversations(db).await?;
-    let mut out = vec![];
-    for a in accounts {
-        for c in all.iter().filter(|c| is_owner_chat_with(c, owner_kind, owner_id, &a.id)) {
-            out.push(SnsSource {
-                conversation_id: c.id.clone(),
-                kind: "phone".into(),
-                title: c.title.clone(),
-                character_id: a.id.clone(),
-                character_name: a.name.clone(),
-            });
-        }
-    }
-    Ok(out)
-}
-
-/// 출처 하나의 글: 요약(있으면) + 최근 몇 줄 (숨김·system·엿보기·빈 글 제외)
-async fn source_text(db: &SqlitePool, s: &SnsSource, owner: &str) -> Result<Option<String>> {
-    let summary = crate::service::summary::get(db, &s.conversation_id)
-        .await
-        .ok()
-        .flatten()
-        .map(|r| crate::service::summary::linked_text(&r.text))
-        .filter(|t| !t.trim().is_empty());
-    let msgs = get_messages(db, &s.conversation_id, RECENT_LINES * 3, None).await?;
-    let mut lines: Vec<String> = msgs
-        .iter()
-        .filter(|m| matches!(m.role.as_str(), "user" | "assistant"))
-        .filter(|m| !m.content.trim().is_empty() && !is_hidden(m.meta.as_ref()) && !link::is_peek(m.meta.as_ref()))
-        .map(|m| {
-            let who = match m.role.as_str() {
-                "user" => owner,
-                _ => m.name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&s.character_name),
-            };
-            let text: String = crate::service::chat::illust::strip(&m.content)
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(LINE_CHARS)
-                .collect();
-            format!("{who}: {text}")
-        })
-        .collect();
-    let skip = lines.len().saturating_sub(RECENT_LINES as usize);
-    lines.drain(..skip);
-    if summary.is_none() && lines.is_empty() {
-        return Ok(None);
-    }
-    let place = match s.kind.as_str() {
-        "phone" => format!("text messages between {owner} and {}", s.character_name),
-        _ => format!("story scene between {owner} and {}", s.character_name),
-    };
-    let mut out = format!("[{place}]");
-    if let Some(sum) = summary {
-        out.push_str(&format!("\nSummary: {sum}"));
-    }
-    for l in lines {
-        out.push('\n');
-        out.push_str(&l);
-    }
-    Ok(Some(out))
-}
-
 /// SNS 프롬프트 조각 (5-M-11): 프리셋 블록의 `{{sns_rules}}`·`{{sns_accounts}}` 자리와 사용자 메시지(대화 기록 자리, 월드인포 키워드도 여기서 찾음)
 #[derive(Debug, Clone, PartialEq)]
 pub struct SnsParts {
@@ -242,56 +145,31 @@ fn accounts_text(accounts: &[Account], now: &HashMap<String, String>) -> String 
         .join("\n")
 }
 
-/// 새로고침 조각과 실제로 넣은 출처. `now`: 계정 id → 지금 하는 일(스케줄이 켜졌을 때만 채움)
-#[allow(clippy::too_many_arguments)]
-pub async fn feed_parts(
-    db: &SqlitePool,
-    app: &str,
-    owner: &str,
-    count: u32,
-    accounts: &[Account],
-    sources: &[SnsSource],
-    exclude: &[String],
-    now: &HashMap<String, String>,
-) -> Result<(SnsParts, Vec<SnsSource>)> {
-    let mut used = vec![];
-    let mut events = vec![];
-    for s in sources.iter().filter(|s| !exclude.contains(&s.conversation_id)) {
-        if let Some(t) = source_text(db, s, owner).await? {
-            events.push(t);
-            used.push(s.clone());
-        }
-    }
-    let mut message = String::new();
-    if !events.is_empty() {
-        message.push_str("[Recent events]\n");
-        message.push_str(&events.join("\n\n"));
-        message.push_str("\n\n");
-    }
-    message.push_str(match app {
+/// 새로고침 조각. `now`: 계정 id → 지금 하는 일(스케줄이 켜졌을 때만 채움)
+pub fn feed_parts(app: &str, owner: &str, count: u32, accounts: &[Account], now: &HashMap<String, String>) -> SnsParts {
+    let message = match app {
         "threadic" => "Write the threads now.",
         _ => "Write the feed now.",
-    });
+    }
+    .to_string();
     let clamped = count.clamp(MIN_COUNT, MAX_COUNT);
     let rules = match app {
         "x" => app_prompts::sns_x(owner, clamped),
         "threadic" => app_prompts::sns_threadic(owner, clamped),
         _ => app_prompts::sns_instagram(owner, clamped),
     };
-    Ok((
-        SnsParts {
-            rules,
-            accounts: accounts_text(accounts, now),
-            message,
-            images: vec![],
-        },
-        used,
-    ))
+    SnsParts {
+        rules,
+        accounts: accounts_text(accounts, now),
+        message,
+        images: vec![],
+    }
 }
 
-/// 넣을 로어북 항목 (ADR-040 추가 5-M-11, "캐릭터" 분류는 늘): 계정마다 그 캐릭터의 로어북 + 폰 주인(페르소나·캐릭터)의 로어북 + 그 캐릭터와의 폰 대화·이어진 대화에 붙인 로어북.
+/// 넣을 로어북 항목 (ADR-040 추가 5-M-11, "캐릭터" 분류는 늘): 계정마다 그 캐릭터의 로어북 + 폰 주인(페르소나·캐릭터)의 로어북.
+/// 대화에 붙인 로어북은 넣지 않는다 (폰 개편 3단계: SNS는 대화와 이어지지 않음).
 /// 켜는 것은 대화와 같은 규칙(상시 항목 + 사용자 메시지·기록에서 키워드)으로 조립기가 한다
-pub async fn world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, character_ids: &[String], sources: &[SnsSource]) -> Result<Vec<WorldInfoEntry>> {
+pub async fn world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, character_ids: &[String]) -> Result<Vec<WorldInfoEntry>> {
     let persona = if owner_kind == "persona" { owner_id } else { "" };
     let mut seen = std::collections::HashSet::new();
     let mut out = vec![];
@@ -310,10 +188,7 @@ pub async fn world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, chara
         add(get_all_conv_worldinfo_book_with_entries(db, "", owner_id, "").await?);
     }
     for cid in character_ids {
-        let convs: Vec<&str> = sources.iter().filter(|s| &s.character_id == cid).map(|s| s.conversation_id.as_str()).collect();
-        for conv in if convs.is_empty() { vec![""] } else { convs } {
-            add(get_all_conv_worldinfo_book_with_entries(db, conv, cid, persona).await?);
-        }
+        add(get_all_conv_worldinfo_book_with_entries(db, "", cid, persona).await?);
     }
     Ok(out)
 }

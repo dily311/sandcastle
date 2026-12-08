@@ -250,7 +250,6 @@
 		return h;
 	}
 
-	const sourceLabel = (s: { kind: string; characterName: string; title: string }) => (s.kind === "phone" ? $_("phoneSns.sourcePhone", { values: { name: s.characterName } }) : $_("phoneSns.sourceChat", { values: { name: s.characterName, title: s.title } }));
 </script>
 
 <div class="browser sc-sns-threadic">
@@ -478,14 +477,6 @@
 				{/each}
 			</nav>
 
-			{#if snsFeed.sources.length}
-				<div class="chips" role="group" aria-label={$_("phoneSns.sourcesAria")}>
-					{#each snsFeed.sources as s (s.conversationId)}
-						{@const off = snsFeed.exclude.includes(s.conversationId)}
-						<button class="chip" class:off class:used={snsFeed.used?.includes(s.conversationId)} aria-pressed={!off} onclick={() => snsFeed.toggleSource(s.conversationId)}>{sourceLabel(s)}</button>
-					{/each}
-				</div>
-			{/if}
 
 			<!-- 스레드 목록 -->
 			<div class="scroll list-scroll">
@@ -774,34 +765,6 @@
 		color: #ffffff;
 	}
 
-	.chips {
-		display: flex;
-		gap: 5px;
-		padding: 6px 10px;
-		overflow-x: auto;
-		border-bottom: 1px solid var(--th-line);
-		background: var(--th-bg);
-		flex: none;
-	}
-	.chip {
-		flex: none;
-		padding: 2px 9px;
-		border: 1px solid var(--th-line);
-		border-radius: 999px;
-		background: var(--surface);
-		color: inherit;
-		font: inherit;
-		font-size: 11px;
-		cursor: pointer;
-	}
-	.chip.off {
-		background: transparent;
-		color: var(--th-faint);
-		text-decoration: line-through;
-	}
-	.chip.used {
-		border-color: var(--th-accent);
-	}
 
 	.scroll {
 		flex: 1;
