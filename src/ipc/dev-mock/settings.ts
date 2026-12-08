@@ -1,6 +1,6 @@
 // 설정 화면용 가짜 백엔드 (테마·API·프리셋·정규식·데이터·위젯)
 import type { DataOverview_Serialize, GameProject_Serialize, PhoneContact, PromptBlocks_Serialize, PromptPresetDetail_Serialize, ScheduleSlot } from "../bindings";
-import { mockData } from "./chat";
+import { castLookup, mockData } from "./chat";
 import { gameView } from "./game";
 
 const books = [
@@ -26,6 +26,7 @@ let castImages = [
 	{ id: "ci2", castMemberId: "cm1", emotion: "cry", path: "https://placehold.co/96x96/png?text=cry", thumbnailPath: null as string | null, sortOrder: 1, updatedAt: 0 },
 ];
 const castOff = new Set<string>();
+castLookup.find = (id) => castMembers.find((m) => m.id === id);
 const multiChar = { character: {} as Record<string, boolean>, conversation: {} as Record<string, boolean | null> };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -488,6 +489,18 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 		return { ...e };
 	},
 	list_character_cast: ({ characterId }) => castMembers.filter((m) => m.characterId === characterId),
+	get_cast_member: ({ id }) => {
+		const m = castMembers.find((x) => x.id === id);
+		if (!m) throw new Error("출연진을 찾을 수 없습니다");
+		return m;
+	},
+	// 대화방 폰 연락처: 스위치와 상관없이 켜진 것, 대화방에서 끈 것 빼고, 같은 이름은 대화방 것이 이긴다
+	list_room_phone_cast: ({ conversationId }) => {
+		const characterId = convs.find((c) => c.id === conversationId)?.characterId ?? "";
+		const all = castMembers.filter((m) => m.enabled && ((m.characterId === characterId && !castOff.has(`${conversationId}/${m.id}`)) || m.conversationId === conversationId));
+		const roomNames = new Set(all.filter((m) => m.conversationId).map((m) => m.name.trim().toLowerCase()));
+		return all.filter((m) => m.conversationId || !roomNames.has(m.name.trim().toLowerCase()));
+	},
 	get_room_cast: ({ conversationId }) => {
 		const characterId = convs.find((c) => c.id === conversationId)?.characterId ?? "";
 		const ch = multiChar.character[characterId] ?? false;
@@ -505,7 +518,12 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 		return { ...m };
 	},
 	reorder_cast_members: ({ ids }) => ((ids as string[]).forEach((id, n) => { const m = castMembers.find((x) => x.id === id); if (m) m.sortOrder = n; }), null),
-	delete_cast_member: ({ id }) => ((castMembers = castMembers.filter((m) => m.id !== id)), null),
+	delete_cast_member: ({ id }) => {
+		castMembers = castMembers.filter((m) => m.id !== id);
+		// 그 사람과의 폰 대화도
+		for (const c of convs.filter((x) => (x.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact?.id === id)) convs.splice(convs.indexOf(c), 1);
+		return null;
+	},
 	set_room_cast_off: ({ conversationId, castMemberId, off }) => (off ? castOff.add(`${conversationId}/${castMemberId}`) : castOff.delete(`${conversationId}/${castMemberId}`), null),
 	set_character_multi_char: ({ characterId, enabled }) => ((multiChar.character[characterId as string] = enabled as boolean), null),
 	get_character_multi_char: ({ characterId }) => multiChar.character[characterId as string] ?? false,

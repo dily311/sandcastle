@@ -79,10 +79,10 @@ fn salvage_posts(text: &str) -> Vec<RawPost> {
     out
 }
 
-/// 올릴 수 있는 계정 (폰 주인의 연락처 캐릭터, 대화방 폰이면 커스텀 연락처도)
+/// 올릴 수 있는 계정 (폰 주인의 연락처 캐릭터, 대화방 폰이면 출연진도)
 #[derive(Debug, Clone, PartialEq)]
 pub struct Account {
-    /// "character" | "custom" (게시물·댓글의 author_kind가 된다)
+    /// "character" | "cast" (게시물·댓글의 author_kind가 된다)
     pub kind: String,
     pub id: String,
     pub name: String,
@@ -129,7 +129,7 @@ pub async fn room_owner(db: &SqlitePool, host: &str) -> Result<String> {
     Ok(crate::db::conversation::resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await)
 }
 
-/// 대화방 폰의 계정: 대화방 캐릭터 + 더한 캐릭터 + 커스텀 연락처 (폰 탭의 연락처 순서)
+/// 대화방 폰의 계정: 대화방 캐릭터 + 더한 캐릭터 + 출연진 (폰 탭의 연락처 순서)
 pub async fn room_accounts(db: &SqlitePool, host: &str) -> Result<Vec<Account>> {
     let conv = crate::db::conversation::get_conversation(db, host)
         .await
@@ -151,9 +151,10 @@ pub async fn room_accounts(db: &SqlitePool, host: &str) -> Result<Vec<Account>> 
             });
         }
     }
-    for c in phone::list_custom_contacts_of_host(db, host).await? {
+    // 출연진 (M46): 캐릭터 출연진(여기서 끈 것 빼고) + 대화방 출연진
+    for c in crate::service::chat::cast::phone_cast(db, host, &conv.character_id).await? {
         out.push(Account {
-            kind: "custom".into(),
+            kind: "cast".into(),
             id: c.id,
             name: c.name,
             description: c.description.chars().take(DESC_CHARS).collect(),
@@ -653,7 +654,7 @@ pub async fn reply_parts(db: &SqlitePool, post: &SnsPost, owner: &str) -> Result
             .await
             .map(|c| c.description.chars().take(DESC_CHARS).collect::<String>())
             .unwrap_or_default(),
-        ("custom", Some(id)) => phone::get_custom_contact(db, id)
+        ("cast", Some(id)) => crate::db::cast::get_cast_member(db, id)
             .await
             .map(|c| c.description.chars().take(DESC_CHARS).collect::<String>())
             .unwrap_or_default(),

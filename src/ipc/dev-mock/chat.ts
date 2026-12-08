@@ -8,8 +8,6 @@ import type {
 	Conversation_Serialize,
 	Message_Serialize,
 	Persona_Serialize,
-	PhoneCustomContactInput_Deserialize,
-	PhoneCustomContact_Serialize,
 	PromptPresets_Serialize,
 	RegexScript_Serialize,
 } from "../bindings";
@@ -132,7 +130,8 @@ const regex: RegexScript_Serialize[] = [
 type Conv = Omit<Conversation_Serialize, "messageCount" | "lastMessageAt">;
 const convs: Conv[] = [];
 const chatPhoneChars: ChatPhoneContact[] = [];
-const customContacts: PhoneCustomContact_Serialize[] = [];
+/** 대화방 폰의 출연진 연락처 찾기 (출연진 데이터는 settings.ts에 있어 그쪽이 채운다) */
+export const castLookup = { find: (_id: string): { id: string; name: string } | undefined => undefined };
 const messages: Message_Serialize[] = [];
 let pluginSetting = {
 	translate: { apiProfileId: null as string | null, targetLang: "", inputLang: "English", autoTranslate: false },
@@ -540,44 +539,19 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		if (c) c.status = String(status);
 		return null;
 	},
-	list_phone_custom_contacts: ({ hostConversationId, ownerKind, ownerId }) =>
-		customContacts.filter((c) => (hostConversationId ? c.hostConversationId === hostConversationId : !c.hostConversationId && c.ownerKind === ownerKind && c.ownerId === ownerId)),
-	get_phone_custom_contact: ({ id }) => {
-		const c = customContacts.find((x) => x.id === id);
-		if (!c) throw new Error("연락처를 찾을 수 없습니다");
-		return c;
-	},
-	upsert_phone_custom_contact: ({ input }) => {
-		const i = input as PhoneCustomContactInput_Deserialize;
-		if (!i.name.trim()) throw new Error("이름을 적어 주세요");
-		const host = i.hostConversationId ? conv(i.hostConversationId) : null;
-		const old = i.id ? customContacts.find((x) => x.id === i.id) : undefined;
-		const base = { name: i.name.trim(), description: i.description ?? "", avatar: i.avatar ?? null, avatarFit: i.avatarFit ?? null, color: i.color ?? null, status: (i.status ?? "").trim(), updatedAt: now() };
-		if (old) return Object.assign(old, base);
-		const c: PhoneCustomContact_Serialize = { id: uid("pc"), hostConversationId: i.hostConversationId ?? null, ownerKind: host ? "persona" : (i.ownerKind ?? "persona"), ownerId: host ? host.personaId : (i.ownerId ?? ""), sortOrder: customContacts.length, createdAt: now(), ...base };
-		customContacts.push(c);
-		return c;
-	},
-	delete_phone_custom_contact: ({ id }) => {
-		const i = customContacts.findIndex((x) => x.id === id);
-		if (i < 0) throw new Error("연락처를 찾을 수 없습니다");
-		customContacts.splice(i, 1);
-		for (const c of convs.filter((x) => (x.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact?.id === id)) convs.splice(convs.indexOf(c), 1);
-		return null;
-	},
 	open_chat_phone_conversation: ({ hostConversationId, contactKind, contactId }) => {
 		const host = conv(String(hostConversationId));
-		const custom = contactKind === "custom";
+		const custom = contactKind === "cast";
 		const found = convs.find((x) => {
 			if (x.hostConversationId !== hostConversationId) return false;
 			const m = (x.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact;
-			return custom ? m?.kind === "custom" && m.id === contactId : !m && x.characterId === contactId;
+			return custom ? m?.kind === "cast" && m.id === contactId : !m && x.characterId === contactId;
 		});
 		if (found) return view(found);
-		const cc = custom ? customContacts.find((x) => x.id === contactId) : null;
+		const cc = custom ? castLookup.find(String(contactId)) : null;
 		if (custom && !cc) throw new Error("연락처를 찾을 수 없습니다");
 		const name = cc?.name ?? characters.find((c) => c.id === contactId)?.name ?? "폰";
-		const meta = cc ? { phone: { owner: { kind: "persona", id: host.personaId }, contact: { kind: "custom", id: cc.id } } } : null;
+		const meta = cc ? { phone: { owner: { kind: "persona", id: host.personaId }, contact: { kind: "cast", id: cc.id } } } : null;
 		return view(addConv({ title: name, characterId: cc ? host.characterId : String(contactId), personaId: host.personaId, mode: "phone", meta, hostConversationId: host.id }, 0));
 	},
 	// 변수 정의 (5-F-4-3): 실제로는 백엔드가 이름 겹침·범위를 확인하고 다듬는다

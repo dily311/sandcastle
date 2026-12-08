@@ -25,6 +25,30 @@ pub async fn list_character_cast(state: State<'_, AppState>, character_id: Strin
         .collect())
 }
 
+/// 출연진 하나 (대화방 폰 창·SNS가 상대 이름·그림을 찾을 때)
+#[tauri::command]
+#[specta::specta]
+pub async fn get_cast_member(state: State<'_, AppState>, id: String) -> Result<CastMember> {
+    crate::db::cast::get_cast_member(&state.db, &id)
+        .await
+        .map(Into::into)
+        .map_err(|_| AppError::not_found("출연진을 찾을 수 없습니다"))
+}
+
+/// 대화방 폰의 출연진 연락처: 다인봇 스위치와 상관없이 켜진 것, 대화방에서 끈 것 빼고, 같은 이름은 한 번
+#[tauri::command]
+#[specta::specta]
+pub async fn list_room_phone_cast(state: State<'_, AppState>, conversation_id: String) -> Result<Vec<CastMember>> {
+    let conv = crate::db::conversation::get_conversation(&state.db, &conversation_id)
+        .await
+        .map_err(|_| AppError::not_found("대화방을 찾을 수 없습니다"))?;
+    Ok(cast::phone_cast(&state.db, &conversation_id, &conv.character_id)
+        .await?
+        .into_iter()
+        .map(Into::into)
+        .collect())
+}
+
 /// 대화방의 다인봇 상태와 출연진 (캐릭터 출연진 + 대화방 출연진, 그림 포함)
 #[tauri::command]
 #[specta::specta]
@@ -55,7 +79,12 @@ pub async fn reorder_cast_members(state: State<'_, AppState>, ids: Vec<String>) 
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_cast_member(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<()> {
-    cast::delete_member(&state.db, &base(&app)?, &id).await
+    cast::delete_member(&state.db, &base(&app)?, &id).await?;
+    // 같이 지운 폰 대화의 공유 기억이 호스트 대화방의 정적 기억 캐시에 남지 않게
+    crate::service::memory_graph::static_block::invalidate_all_with_reason(
+        crate::service::memory_graph::static_block::StaticMemoryChangeReason::PhoneLinkChanged,
+    );
+    Ok(())
 }
 
 /// 캐릭터 출연진을 이 대화방에서만 끄기·다시 켜기

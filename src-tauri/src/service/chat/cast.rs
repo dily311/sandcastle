@@ -63,6 +63,12 @@ pub async fn active_cast(db: &DbPool, conversation_id: &str, character_id: &str)
     Ok(dedupe_by_name(rows.into_iter().filter(|m| m.enabled != 0 && !off.contains(&m.id)).collect()))
 }
 
+/// 대화방 폰의 출연진 연락처: 다인봇 스위치와 상관없이 켜진 것만, 대화방에서 끈 것 빼고, 같은 이름은 한 번
+pub async fn phone_cast(db: &DbPool, conversation_id: &str, character_id: &str) -> Result<Vec<CastMemberRow>> {
+    let (rows, off) = room_rows(db, conversation_id, character_id).await?;
+    Ok(dedupe_by_name(rows.into_iter().filter(|m| m.enabled != 0 && !off.contains(&m.id)).collect()))
+}
+
 /// 출연진 설명을 월드인포 항목으로: 상시면 constant, 아니면 키워드(비었으면 이름)로 켜진다. 설명이 없으면 넣지 않는다
 pub fn cast_world_info(members: &[CastMemberRow]) -> Vec<WorldInfoEntry> {
     members
@@ -242,20 +248,31 @@ pub async fn reorder_members(db: &DbPool, ids: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// 지우기: 행(그림 행은 FK로 같이)과 그림 폴더
+/// 지우기: 행(그림 행은 FK로 같이), 그 사람과의 폰 대화, 그림 폴더
 pub async fn delete_member(db: &DbPool, base: &Path, id: &str) -> Result<()> {
     let row = db_cast::get_cast_member(db, id)
         .await
         .map_err(|_| AppError::not_found("출연진을 찾을 수 없습니다"))?;
-    db_cast::delete_cast_member(db, id).await?;
+    let mut tx = db.begin().await?;
+    sqlx::query(
+        "DELETE FROM conversations WHERE mode = 'phone' AND json_valid(meta)
+         AND json_extract(meta, '$.phone.contact.kind') = 'cast' AND json_extract(meta, '$.phone.contact.id') = ?",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    db_cast::delete_cast_member(&mut *tx, id).await?;
+    tx.commit().await?;
     if let Some(d) = member_dir(&row) {
         let _ = std::fs::remove_dir_all(base.join(d));
     }
     Ok(())
 }
 
-/// 대화방 분기: 대화방 출연진(그림 파일째)과 대화방에서 끈 캐릭터 출연진을 새 대화방으로 복사
-pub async fn copy_room_cast(db: &DbPool, base: &Path, src: &str, dst: &str) -> Result<()> {
+/// 대화방 분기: 대화방 출연진(그림 파일째)과 대화방에서 끈 캐릭터 출연진을 새 대화방으로 복사.
+/// 돌려주는 값은 (옛 id → 새 id): 딸린 폰 대화의 상대를 새 출연진으로 바꿀 때 쓴다
+pub async fn copy_room_cast(db: &DbPool, base: &Path, src: &str, dst: &str) -> Result<std::collections::HashMap<String, String>> {
+    let mut map = std::collections::HashMap::new();
     let now = chrono::Utc::now().timestamp_millis();
     for off in db_cast::list_cast_off(db, src).await? {
         db_cast::set_cast_off(db, dst, &off, true, now).await?;
@@ -280,6 +297,7 @@ pub async fn copy_room_cast(db: &DbPool, base: &Path, src: &str, dst: &str) -> R
             enabled: m.enabled != 0,
         };
         db_cast::upsert_cast_member(db, &new_id, &input, m.sort_order, now).await?;
+        map.insert(m.id.clone(), new_id.clone());
         let new_row = db_cast::get_cast_member(db, &new_id).await?;
         let (Some(from_dir), Some(to_dir)) = (member_dir(&m), member_dir(&new_row)) else {
             continue;
@@ -306,7 +324,7 @@ pub async fn copy_room_cast(db: &DbPool, base: &Path, src: &str, dst: &str) -> R
             .await?;
         }
     }
-    Ok(())
+    Ok(map)
 }
 
 // ---------------------------------------------------------------------------

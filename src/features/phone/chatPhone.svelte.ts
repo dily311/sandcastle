@@ -1,18 +1,17 @@
 // 대화방 폰: 대화방(host) 하나에 딸린 폰. 주인은 그 대화방의 페르소나, 연락처는
-// 대화방 캐릭터 + 따로 넣은 캐릭터 + 커스텀 연락처(로어북 항목에서 복사한 것 포함).
-// 대화는 host_conversation_id로 대화방에 묶여 같이 지워지고 같이 분기된다
-import type { AvatarFit, ChatPhoneContact, PhoneCustomContact_Serialize as PhoneCustomContact, PhoneCustomContactInput_Deserialize as PhoneCustomContactInput, WorldInfoEntry } from "$ipc/bindings";
+// 대화방 캐릭터 + 따로 넣은 캐릭터 + 출연진(M46: 캐릭터 출연진 중 이 대화방에서 끈 것 빼고 + 대화방 출연진).
+// 출연진은 "출연진" 탭에서 고친다. 대화는 host_conversation_id로 대화방에 묶여 같이 지워지고 같이 분기된다
+import type { AvatarFit, CastMember_Serialize as CastMember, ChatPhoneContact } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
 import { library, type Conversation } from "$features/character/library.svelte";
-import { CAST_CATEGORY } from "$features/lorebook/lorebook.svelte";
-import { lookup, phoneMeta } from "./phone.svelte";
+import { lookup } from "./phone.svelte";
 
-export type { PhoneCustomContact, PhoneCustomContactInput };
+export type { CastMember };
 const src = { source: "phone" };
 
-/** 폰 화면에 보일 사람 하나 (페르소나·캐릭터·커스텀 연락처) */
+/** 폰 화면에 보일 사람 하나 (페르소나·캐릭터·출연진) */
 export interface Look {
-	kind: "persona" | "character" | "custom";
+	kind: "persona" | "character" | "cast";
 	id: string;
 	name: string;
 	avatar: string | null;
@@ -21,8 +20,8 @@ export interface Look {
 	description: string;
 }
 
-export const customLook = (c: PhoneCustomContact): Look => ({
-	kind: "custom",
+export const castLook = (c: CastMember): Look => ({
+	kind: "cast",
 	id: c.id,
 	name: c.name,
 	avatar: c.avatar,
@@ -31,39 +30,33 @@ export const customLook = (c: PhoneCustomContact): Look => ({
 	description: c.description,
 });
 
-/** 로어북 항목 → 연락처 이름 (제목 → 첫 키워드) */
-export const entryName = (e: Pick<WorldInfoEntry, "comment" | "keys">) => e.comment.trim() || e.keys[0]?.trim() || "";
-
-/** 로어북 항목 중 등장인물로 보이는 것: 캐릭터 분류 */
-export const isPersonEntry = (e: WorldInfoEntry) => e.category.trim() === CAST_CATEGORY;
-
 class ChatPhoneState {
 	/** 지금 보고 있는 대화방 */
 	host = $state<string | null>(null);
 	characters = $state<ChatPhoneContact[]>([]);
-	custom = $state<PhoneCustomContact[]>([]);
+	cast = $state<CastMember[]>([]);
 	loading = $state(false);
-	/** 커스텀 연락처 id → 연락처 (다른 대화방 폰 창에서도 이름·그림을 찾도록 모아 둠) */
-	known = $state<Record<string, PhoneCustomContact>>({});
+	/** 출연진 id → 출연진 (다른 대화방 폰 창·SNS에서도 이름·그림을 찾도록 모아 둠) */
+	known = $state<Record<string, CastMember>>({});
 
 	async load(hostId: string) {
 		this.host = hostId;
 		this.loading = true;
 		try {
-			const [chars, custom] = await Promise.all([
+			const [chars, cast] = await Promise.all([
 				call(commands.listChatPhoneContacts(hostId), {
 					...src,
 					silent: true,
 				}).catch(() => [] as ChatPhoneContact[]),
-				call(commands.listPhoneCustomContacts(hostId, null, null), {
+				call(commands.listRoomPhoneCast(hostId), {
 					...src,
 					silent: true,
-				}).catch(() => [] as PhoneCustomContact[]),
+				}).catch(() => [] as CastMember[]),
 			]);
 			if (this.host !== hostId) return;
 			this.characters = chars;
-			this.custom = custom;
-			for (const c of custom) this.known[c.id] = c;
+			this.cast = cast;
+			for (const c of cast) this.known[c.id] = c;
 		} finally {
 			if (this.host === hostId) this.loading = false;
 		}
@@ -83,48 +76,27 @@ class ChatPhoneState {
 		if (this.host === hostId) this.characters = this.characters.filter((x) => x.characterId !== characterId);
 	}
 
-	async saveCustom(input: PhoneCustomContactInput) {
-		const c = await call(commands.upsertPhoneCustomContact(input), src);
-		this.known[c.id] = c;
-		if (this.host && c.hostConversationId === this.host) {
-			const i = this.custom.findIndex((x) => x.id === c.id);
-			this.custom = i < 0 ? [...this.custom, c] : this.custom.map((x) => (x.id === c.id ? c : x));
-		}
-		return c;
-	}
-	/** 지우면 그 연락처와의 폰 대화도 같이 지워진다 (백엔드) */
-	async removeCustom(id: string) {
-		await call(commands.deletePhoneCustomContact(id), src);
-		this.custom = this.custom.filter((x) => x.id !== id);
+	/** 출연진을 지운 뒤: 백엔드가 그 사람과의 폰 대화도 지웠으므로 목록에서 뺀다 */
+	forgetCast(id: string) {
+		this.cast = this.cast.filter((x) => x.id !== id);
 		delete this.known[id];
 		library.conversations = library.conversations.filter((c) => {
-			const m = phoneMeta(c);
-			return !(m?.contact.kind === ("custom" as string) && m.contact.id === id);
-		});
-	}
-
-	/** 로어북 항목 → 커스텀 연락처로 복사 (복사본이라 로어북을 고쳐도 연락처는 그대로) */
-	async importEntry(hostId: string, personaId: string, e: WorldInfoEntry) {
-		return this.saveCustom({
-			hostConversationId: hostId,
-			ownerKind: "persona",
-			ownerId: personaId,
-			name: entryName(e),
-			description: e.content,
+			const m = (c.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact;
+			return !(m?.kind === "cast" && m.id === id);
 		});
 	}
 
 	/** 연락처와의 대화방 열기 (없으면 만듦) */
-	async open(hostId: string, kind: "character" | "custom", id: string): Promise<Conversation> {
+	async open(hostId: string, kind: "character" | "cast", id: string): Promise<Conversation> {
 		const conv = await call(commands.openChatPhoneConversation(hostId, kind, id), src);
 		if (!library.conversation(conv.id)) library.conversations = [conv, ...library.conversations];
 		return library.conversation(conv.id) ?? conv;
 	}
 
-	/** 커스텀 연락처를 모르면 불러 둠 (대화방 폰 창이 따로 열렸을 때) */
-	async ensureCustom(id: string) {
+	/** 출연진을 모르면 불러 둠 (대화방 폰 창이 따로 열렸을 때) */
+	async ensureCast(id: string) {
 		if (this.known[id]) return;
-		const c = await call(commands.getPhoneCustomContact(id), {
+		const c = await call(commands.getCastMember(id), {
 			...src,
 			silent: true,
 		}).catch(() => null);
@@ -140,25 +112,25 @@ export function hostedOwner(conv: Conversation): Look | undefined {
 	return p ? { ...p, kind: "persona" } : undefined;
 }
 
-/** 대화방 폰의 상대: 커스텀 연락처면 그 연락처, 아니면 캐릭터 */
+/** 대화방 폰의 상대: 출연진이면 그 사람, 아니면 캐릭터 */
 export function hostedContact(conv: Conversation): Look | undefined {
 	const m = (conv.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact;
-	if (m?.kind === "custom" && m.id) {
+	if (m?.kind === "cast" && m.id) {
 		const c = chatPhone.known[m.id];
-		if (!c) void chatPhone.ensureCustom(m.id);
-		return c ? customLook(c) : undefined;
+		if (!c) void chatPhone.ensureCast(m.id);
+		return c ? castLook(c) : undefined;
 	}
 	const ch = lookup(conv.characterId ? { kind: "character", id: conv.characterId } : null);
 	return ch ? { ...ch, kind: "character" } : undefined;
 }
 
-/** SNS 게시물·댓글을 쓴 사람의 표시 정보: 캐릭터·페르소나, 또는 대화방 폰의 커스텀 연락처 */
+/** SNS 게시물·댓글을 쓴 사람의 표시 정보: 캐릭터·페르소나, 또는 대화방 폰의 출연진 */
 export function authorLook(kind: string, id: string | null | undefined): Look | undefined {
 	if (!id) return undefined;
-	if (kind === "custom") {
+	if (kind === "cast") {
 		const c = chatPhone.known[id];
-		if (!c) void chatPhone.ensureCustom(id);
-		return c ? customLook(c) : undefined;
+		if (!c) void chatPhone.ensureCast(id);
+		return c ? castLook(c) : undefined;
 	}
 	if (kind !== "character" && kind !== "persona") return undefined;
 	const w = lookup({ kind, id });

@@ -267,10 +267,10 @@ pub async fn branch_conversation(app: tauri::AppHandle, state: State<'_, AppStat
     crate::service::memory_graph::summarize::copy_for_branch(&state.db, &id, &new_id, msg.seq).await?;
     // 다인봇 대화방 출연진·대화방에서 끈 캐릭터 출연진 (M46)
     let base = crate::commands::character_image::app_data_dir(&app)?;
-    crate::service::chat::cast::copy_room_cast(&state.db, &base, &id, &new_id).await?;
+    let cast_map = crate::service::chat::cast::copy_room_cast(&state.db, &base, &id, &new_id).await?;
     // 대화방 폰 (폰 개편 2단계): 호스트 대화방이면 딸린 폰도 분기점 시각까지 복제. 폰 대화를 분기하면 같은 대화방에 남는다(copy가 host를 따라감)
     if src.mode != "phone" {
-        crate::service::chat::room_phone::branch_room_phones(&state.db, &id, &new_id, msg.created_at).await?;
+        crate::service::chat::room_phone::branch_room_phones(&state.db, &id, &new_id, msg.created_at, &cast_map).await?;
     }
     Ok(conversation::get_conversation(&state.db, &new_id).await?)
 }

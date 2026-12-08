@@ -296,7 +296,7 @@
 			avatar: ch.avatar,
 			avatarFit: ch.avatarFit,
 			color: ch.color,
-			who: ch.kind === "custom" ? undefined : { kind: ch.kind, id: ch.id },
+			who: ch.kind === "cast" ? undefined : { kind: ch.kind, id: ch.id },
 		};
 	}
 

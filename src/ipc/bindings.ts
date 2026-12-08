@@ -73,18 +73,10 @@ export const commands = {
 	addChatPhoneContact: (hostConversationId: string, characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ChatPhoneContact>("add_chat_phone_contact", { hostConversationId, characterId }, options),
 	removeChatPhoneContact: (hostConversationId: string, characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_chat_phone_contact", { hostConversationId, characterId }, options),
 	setChatPhoneContactStatus: (hostConversationId: string, characterId: string, status: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_chat_phone_contact_status", { hostConversationId, characterId, status }, options),
-	/**  커스텀 연락처: 대화방을 주면 그 대화방 소속, 아니면 전역 폰 주인(owner)의 것 */
-	listPhoneCustomContacts: (hostConversationId: string | null, ownerKind: string | null, ownerId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PhoneCustomContact_Serialize[]>("list_phone_custom_contacts", { hostConversationId, ownerKind, ownerId }, options),
-	/**  커스텀 연락처 하나 (대화방 폰 창이 상대 이름·그림을 찾을 때) */
-	getPhoneCustomContact: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<PhoneCustomContact_Serialize>("get_phone_custom_contact", { id }, options),
-	/**  커스텀 연락처 만들기(id 없음)·고치기 */
-	upsertPhoneCustomContact: (input: PhoneCustomContactInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PhoneCustomContact_Serialize>("upsert_phone_custom_contact", { input }, options),
-	/**  커스텀 연락처 지우기 (그 연락처와의 폰 대화도 지움) */
-	deletePhoneCustomContact: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_phone_custom_contact", { id }, options),
 	/**
 	 *  대화방 폰에서 연락처와의 폰 대화 열기: 있으면 그것, 없으면 만든다.
 	 *  새 폰 대화는 호스트 대화방의 페르소나·로어북·이미지 설정을 따르고 `host_conversation_id`가 호스트를 가리킨다.
-	 *  `contact_kind`: "character"(호스트 캐릭터 또는 더한 캐릭터) | "custom"(이 대화방 소속 커스텀 연락처)
+	 *  `contact_kind`: "character"(호스트 캐릭터 또는 더한 캐릭터) | "cast"(이 대화방의 출연진: 캐릭터 출연진 중 여기서 끈 것 빼고 + 대화방 출연진)
 	 */
 	openChatPhoneConversation: (hostConversationId: string, contactKind: string, contactId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("open_chat_phone_conversation", { hostConversationId, contactKind, contactId }, options),
 	/**  캐릭터의 수다스러움 (ADR-038 ③) */
@@ -603,6 +595,10 @@ export const commands = {
 	listCharacterCast: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize[]>("list_character_cast", { characterId }, options),
 	/**  대화방의 다인봇 상태와 출연진 (캐릭터 출연진 + 대화방 출연진, 그림 포함) */
 	getRoomCast: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<RoomCast_Serialize>("get_room_cast", { conversationId }, options),
+	/**  출연진 하나 (대화방 폰 창·SNS가 상대 이름·그림을 찾을 때) */
+	getCastMember: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize>("get_cast_member", { id }, options),
+	/**  대화방 폰의 출연진 연락처: 다인봇 스위치와 상관없이 켜진 것, 대화방에서 끈 것 빼고, 같은 이름은 한 번 */
+	listRoomPhoneCast: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize[]>("list_room_phone_cast", { conversationId }, options),
 	/**  출연진 만들기(id 없음)·고치기. 새로 고른 그림은 앱 아바타 폴더로 복사해 둔다 */
 	upsertCastMember: (input: CastMemberInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize>("upsert_cast_member", { input }, options),
 	/**  같은 주인 안에서 순서 바꾸기 */
@@ -5331,76 +5327,6 @@ export type PhoneContact_Serialize = {
 	proactive: boolean,
 	/**  마지막 선톡 시각 (ms) */
 	lastProactiveAt: number | null,
-};
-
-/**  캐릭터 카드가 아닌 폰 연락처 (단역·지인 등). 대화방 소속이면 `host_conversation_id`, 전역 폰이면 주인(owner)에 딸린다 */
-export type PhoneCustomContact = PhoneCustomContact_Serialize | PhoneCustomContact_Deserialize;
-
-/**  커스텀 연락처 만들기·고치기 (id가 없으면 새로 만듦) */
-export type PhoneCustomContactInput = PhoneCustomContactInput_Serialize | PhoneCustomContactInput_Deserialize;
-
-/**  커스텀 연락처 만들기·고치기 (id가 없으면 새로 만듦) */
-export type PhoneCustomContactInput_Deserialize = {
-	id?: string | null,
-	hostConversationId?: string | null,
-	ownerKind?: string | null,
-	ownerId?: string | null,
-	name: string,
-	description?: string,
-	avatar?: string | null,
-	avatarFit?: string | null,
-	color?: string | null,
-	status?: string,
-};
-
-/**  커스텀 연락처 만들기·고치기 (id가 없으면 새로 만듦) */
-export type PhoneCustomContactInput_Serialize = {
-	id: string | null,
-	hostConversationId: string | null,
-	ownerKind: string | null,
-	ownerId: string | null,
-	name: string,
-	description: string,
-	avatar: string | null,
-	avatarFit: string | null,
-	color: string | null,
-	status: string,
-};
-
-/**  캐릭터 카드가 아닌 폰 연락처 (단역·지인 등). 대화방 소속이면 `host_conversation_id`, 전역 폰이면 주인(owner)에 딸린다 */
-export type PhoneCustomContact_Deserialize = {
-	id: string,
-	hostConversationId?: string | null,
-	/**  "persona" | "character" (전역 폰 주인. 대화방 소속이면 그 대화방의 페르소나) */
-	ownerKind: string,
-	ownerId: string,
-	name: string,
-	description: string,
-	avatar?: string | null,
-	avatarFit?: string | null,
-	color?: string | null,
-	status: string,
-	sortOrder: number,
-	createdAt: number,
-	updatedAt: number,
-};
-
-/**  캐릭터 카드가 아닌 폰 연락처 (단역·지인 등). 대화방 소속이면 `host_conversation_id`, 전역 폰이면 주인(owner)에 딸린다 */
-export type PhoneCustomContact_Serialize = {
-	id: string,
-	hostConversationId: string | null,
-	/**  "persona" | "character" (전역 폰 주인. 대화방 소속이면 그 대화방의 페르소나) */
-	ownerKind: string,
-	ownerId: string,
-	name: string,
-	description: string,
-	avatar: string | null,
-	avatarFit: string | null,
-	color: string | null,
-	status: string,
-	sortOrder: number,
-	createdAt: number,
-	updatedAt: number,
 };
 
 /**  캐릭터의 지금 스케줄 상태 (폰 시계 기준). 스케줄이 없는 캐릭터는 None (5-A-3) */

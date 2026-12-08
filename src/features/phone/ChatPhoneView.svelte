@@ -1,9 +1,9 @@
 <script lang="ts">
 	// 대화방 패널의 폰 탭: 이 대화방의 페르소나가 들고 있는 폰 (홈 화면 → 메시지·SNS·X·인터넷·사진첩·카메라).
-	// 연락처 = 대화방 캐릭터 + 더한 캐릭터 + 커스텀 연락처. 연락처를 누르면 그 대화방이 패널을 꽉 채워 열린다.
+	// 연락처 = 대화방 캐릭터 + 더한 캐릭터 + 출연진(M46, "출연진" 탭에서 고침). 연락처를 누르면 그 대화방이 패널을 꽉 채워 열린다.
 	// SNS는 대화방마다 따로 피드 (계정 = 이 폰의 연락처, 대화 내용은 넣지 않음)
 	import { _ } from "svelte-i18n";
-	import { Aperture, BookOpen, Camera, ChevronLeft, Globe, Image as ImageIcon, MessageCircle, Pencil, Plus, Trash2, UserPlus, UserRoundPlus } from "@lucide/svelte";
+	import { Aperture, BookOpen, Camera, ChevronLeft, EyeOff, Globe, Image as ImageIcon, MessageCircle, Pencil, Plus, Trash2, UserPlus, Users } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import SnsApp from "./sns/SnsApp.svelte";
 	import XApp from "./sns/XApp.svelte";
@@ -15,10 +15,13 @@
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { library, lastAt, type Conversation } from "$features/character/library.svelte";
 	import PhoneRoom from "./PhoneRoom.svelte";
-	import PhoneCustomContactDialog from "./PhoneCustomContactDialog.svelte";
-	import PhoneEntryImportDialog from "./PhoneEntryImportDialog.svelte";
 	import PhoneCharacterPickDialog from "./PhoneCharacterPickDialog.svelte";
-	import { chatPhone, customLook, hostedOwner, type Look, type PhoneCustomContact } from "./chatPhone.svelte";
+	import CastImportDialog from "$features/cast/CastImportDialog.svelte";
+	import { castEditor } from "$features/cast/cast.svelte";
+	import { castStore } from "$features/character/castStore.svelte";
+	import { panel } from "$app/panel.svelte";
+	import { call, commands } from "$shared/ipc/client";
+	import { chatPhone, castLook, hostedOwner, type CastMember, type Look } from "./chatPhone.svelte";
 	import { lookup, wallpaperCss } from "./phone.svelte";
 
 	let { conv }: { conv: Conversation } = $props();
@@ -38,14 +41,13 @@
 	$effect(() => {
 		if (room && room.hostConversationId !== hostId) room = null;
 	});
-	let editing = $state<PhoneCustomContact | "new" | null>(null);
 	let importing = $state(false);
 	let picking = $state(false);
 	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[] } | null>(null);
 
 	const owner = $derived(hostedOwner(conv));
 	const ownerWho = $derived(owner ? { kind: "persona" as const, id: owner.id } : null);
-	type Row = { look: Look; removable: "character" | "custom" | null; custom?: PhoneCustomContact };
+	type Row = { look: Look; removable: "character" | "cast" | null; cast?: CastMember };
 	const rows = $derived.by(() => {
 		const out: Row[] = [];
 		const seen = new Set<string>();
@@ -57,7 +59,7 @@
 		};
 		add(conv.characterId, null);
 		for (const c of chatPhone.characters) add(c.characterId, "character");
-		for (const c of chatPhone.custom) out.push({ look: customLook(c), removable: "custom", custom: c });
+		for (const c of chatPhone.cast) out.push({ look: castLook(c), removable: "cast", cast: c });
 		return out;
 	});
 
@@ -65,7 +67,7 @@
 	function chatOf(l: Look): Conversation | undefined {
 		return chatPhone.chats(hostId).find((c) => {
 			const m = (c.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact;
-			return l.kind === "custom" ? m?.kind === "custom" && m.id === l.id : !m && c.characterId === l.id;
+			return l.kind === "cast" ? m?.kind === "cast" && m.id === l.id : !m && c.characterId === l.id;
 		});
 	}
 
@@ -80,7 +82,7 @@
 			at: { x: b.right, y: b.bottom + 4, align: "end" },
 			items: [
 				{ label: $_("chatPhone.addCharacter"), icon: UserPlus, onselect: () => (picking = true) },
-				{ label: $_("chatPhone.newContact"), icon: UserRoundPlus, onselect: () => (editing = "new") },
+				{ label: $_("chatPhone.editCast"), icon: Users, onselect: () => (panel.tab = "cast") },
 				{ label: $_("chatPhone.fromLorebook"), icon: BookOpen, onselect: () => (importing = true) },
 			],
 		};
@@ -90,21 +92,31 @@
 		e.preventDefault();
 		if (!r.removable) return;
 		const items: MenuItem[] = [];
-		if (r.custom) {
-			const c = r.custom;
-			items.push({ label: $_("chatPhone.editContact"), icon: Pencil, onselect: () => (editing = c) });
+		if (r.cast) {
+			items.push({ label: $_("chatPhone.editCast"), icon: Pencil, onselect: () => (panel.tab = "cast") });
+			// 캐릭터 출연진은 캐릭터에 딸려 있어 여기서는 이 대화방에서만 끈다
+			if (r.cast.characterId) items.push({ label: $_("chatPhone.castOffHere"), icon: EyeOff, onselect: () => void offHere(r.look.id) });
+			else items.push({ label: $_("chatPhone.removeContact"), icon: Trash2, danger: true, onselect: () => void remove(r) });
+		} else {
+			items.push({ label: $_("chatPhone.removeContact"), icon: Trash2, danger: true, onselect: () => void remove(r) });
 		}
-		items.push({ label: $_("chatPhone.removeContact"), icon: Trash2, danger: true, onselect: () => void remove(r) });
 		menu = { at: { x: e.clientX, y: e.clientY }, items };
 	}
 
 	async function remove(r: Row) {
-		if (r.removable === "custom") {
+		if (r.removable === "cast") {
 			const ok = await confirmAction({ title: $_("chatPhone.removeCustomTitle", { values: { name: r.look.name } }), message: $_("chatPhone.removeCustomBody"), confirmLabel: $_("common.delete"), danger: true });
-			if (ok) await chatPhone.removeCustom(r.look.id);
+			if (!ok) return;
+			await castEditor.remove(r.look.id);
+			chatPhone.forgetCast(r.look.id);
 		} else if (r.removable === "character") {
 			await chatPhone.removeCharacter(hostId, r.look.id);
 		}
+	}
+	async function offHere(id: string) {
+		await call(commands.setRoomCastOff(hostId, id, true), { source: "phone" });
+		castStore.forget();
+		await chatPhone.load(hostId);
 	}
 	const preview = (c: Conversation | undefined) => (c ? new Date(lastAt(c)).toLocaleDateString() : "");
 </script>
@@ -161,14 +173,14 @@
 							<Avatar name={r.look.name} src={fileSrc(r.look.avatar)} fit={r.look.avatarFit} color={r.look.color ?? undefined} size={40} />
 							<span class="text">
 								<b>{r.look.name}</b>
-								<span class="sub">{r.custom?.status || (r.look.kind === "custom" ? r.look.description : "") || (c ? "" : $_("chatPhone.noChatYet"))}</span>
+								<span class="sub">{r.cast?.status || (r.look.kind === "cast" ? r.look.description : "") || (c ? "" : $_("chatPhone.noChatYet"))}</span>
 							</span>
 							{#if c}<span class="when">{preview(c)}</span>{/if}
 						</button>
 					</li>
 				{/each}
 			</ul>
-			{#if !chatPhone.custom.length && !chatPhone.characters.length}
+			{#if !chatPhone.cast.length && !chatPhone.characters.length}
 				<div class="empty">
 					<Button size="sm" variant="ghost" onclick={() => (importing = true)}><BookOpen /> {$_("chatPhone.fromLorebook")}</Button>
 				</div>
@@ -180,11 +192,8 @@
 {#if menu}
 	<ContextMenu at={menu.at} items={menu.items} onclose={() => (menu = null)} />
 {/if}
-{#if editing}
-	<PhoneCustomContactDialog hostId={hostId} contact={editing === "new" ? null : editing} onclose={() => (editing = null)} />
-{/if}
 {#if importing}
-	<PhoneEntryImportDialog {conv} onclose={() => (importing = false)} />
+	<CastImportDialog bind:open={importing} owner={{ conversationId: conv.id }} ondone={() => void chatPhone.load(hostId)} />
 {/if}
 {#if picking}
 	<PhoneCharacterPickDialog exclude={rows.filter((r) => r.look.kind === "character").map((r) => r.look.id)} onpick={(id) => void chatPhone.addCharacter(hostId, id)} onclose={() => (picking = false)} />

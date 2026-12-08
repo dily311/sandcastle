@@ -3,8 +3,8 @@
 //! - 페르소나 폰(기본): 나 = 페르소나, 상대(AI) = 캐릭터 — 일반 대화와 같음
 //! - 캐릭터 폰: 대화 meta.phone = { owner: {kind:"character", id}, contact: {kind, id} }
 //!   나 = 주인 캐릭터, 상대(AI) = 연락처(다른 캐릭터나 페르소나)
-//! - 커스텀 연락처: meta.phone = { owner: {kind:"persona", id}, contact: {kind:"custom", id} }
-//!   상대(AI) = `phone_custom_contacts`의 인물 (캐릭터 카드 아님). 대화의 character_id는 호스트 대화방의 캐릭터
+//! - 출연진 연락처(대화방 폰): meta.phone = { owner: {kind:"persona", id}, contact: {kind:"cast", id} }
+//!   상대(AI) = `cast_members`의 인물 (캐릭터 카드 아님). 대화의 character_id는 호스트 대화방의 캐릭터
 //! - 엿보기: 두 사람 몫을 AI가 모두 "이름: 메시지" 줄로 쓰고, 여기서 말풍선으로 나눈다
 use serde_json::Value;
 
@@ -53,9 +53,9 @@ impl Side {
             main_prompt: None,
         }
     }
-    pub fn custom(c: &crate::models::conversation::PhoneCustomContact) -> Self {
+    pub fn cast(c: &crate::models::cast::CastMemberRow) -> Self {
         Self {
-            kind: "custom".into(),
+            kind: "cast".into(),
             id: c.id.clone(),
             name: c.name.clone(),
             description: c.description.clone(),
@@ -99,15 +99,15 @@ async fn load_side(db: &DbPool, kind: &str, id: &str) -> Result<Side, AppError> 
             .await
             .map(|p| Side::persona(&p))
             .map_err(|_| AppError::validation("연락처 페르소나가 지워짐", None)),
-        "custom" => crate::db::phone::get_custom_contact(db, id)
+        "cast" => crate::db::cast::get_cast_member(db, id)
             .await
-            .map(|c| Side::custom(&c))
-            .map_err(|_| AppError::validation("커스텀 연락처가 지워짐", None)),
+            .map(|c| Side::cast(&c))
+            .map_err(|_| AppError::validation("출연진 연락처가 지워짐", None)),
         _ => Err(AppError::validation(format!("알 수 없는 종류: {kind}"), None)),
     }
 }
 
-/// (나, 상대, 바꿔 넣기). 캐릭터 폰이면 주인 캐릭터와 연락처, 커스텀 연락처면 페르소나와 그 인물, 아니면 페르소나와 캐릭터.
+/// (나, 상대, 바꿔 넣기). 캐릭터 폰이면 주인 캐릭터와 연락처, 출연진 연락처면 페르소나와 그 인물, 아니면 페르소나와 캐릭터.
 /// 세 번째 값이 true면 컨텍스트의 {{char}}/{{user}}·설명을 두 쪽으로 바꿔야 한다 (`apply_sides`)
 pub async fn sides(db: &DbPool, meta: Option<&Value>, character: &Character, persona: &Persona) -> Result<(Side, Side, bool), AppError> {
     match phone_meta(meta) {
@@ -116,8 +116,8 @@ pub async fn sides(db: &DbPool, meta: Option<&Value>, character: &Character, per
             let other = load_side(db, &m.contact_kind, &m.contact_id).await?;
             Ok((me, other, true))
         }
-        // 대화방 폰의 커스텀 연락처: 나는 대화의 페르소나 그대로
-        Some(m) if m.contact_kind == "custom" => {
+        // 대화방 폰의 출연진 연락처: 나는 대화의 페르소나 그대로
+        Some(m) if m.contact_kind == "cast" => {
             let other = load_side(db, &m.contact_kind, &m.contact_id).await?;
             Ok((Side::persona(persona), other, true))
         }
