@@ -529,6 +529,9 @@ pub async fn open_chat_phone_conversation(
         },
         _ => return Err(AppError::validation(format!("종류는 character 또는 cast여야 합니다: {contact_kind}"), None)),
     };
+    // 두 번 빨리 눌러도 폰 대화가 둘 생기지 않게 찾기·만들기를 한 번에 하나씩 (M47-6)
+    static OPEN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _open = OPEN.lock().await;
     if let Some(id) = phone::find_hosted_phone_conversation(&state.db, &host_conversation_id, contact).await? {
         return Ok(conversation::get_conversation(&state.db, &id).await?);
     }
