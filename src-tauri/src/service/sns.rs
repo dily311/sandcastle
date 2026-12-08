@@ -174,7 +174,8 @@ pub async fn feed_accounts(db: &SqlitePool, owner_kind: &str, owner_id: &str, ho
 /// 피드의 로어북: 대화방 폰이면 대화방에 건 것 + 캐릭터 계정의 것, 아니면 [world_info]
 pub async fn feed_world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, accounts: &[Account], host: Option<&str>) -> Result<Vec<WorldInfoEntry>> {
     let ids: Vec<String> = accounts.iter().filter(|a| a.kind == "character").map(|a| a.id.clone()).collect();
-    let mut out = world_info(db, owner_kind, owner_id, &ids).await?;
+    // 대화방 폰은 출연진 설명을 계정으로 나온 출연진에서만 넣는다 (대화방에서 끈 것·같은 이름은 계정 목록이 이미 거름, M47-2)
+    let mut out = world_info(db, owner_kind, owner_id, &ids, host.is_none()).await?;
     if let Some(h) = host {
         let conv = crate::db::conversation::get_conversation(db, h).await?;
         let mut seen: std::collections::HashSet<String> = out.iter().map(|e| e.id.clone()).collect();
@@ -183,12 +184,13 @@ pub async fn feed_world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, 
                 out.push(e);
             }
         }
-        // 대화방 출연진 (M46): 계정 캐릭터의 출연진처럼 상시로
-        let members: Vec<_> = crate::db::cast::list_conversation_cast(db, h)
-            .await?
-            .into_iter()
-            .filter(|m| m.enabled != 0)
-            .collect();
+        // 계정으로 나온 출연진 (M46): 글을 쓰는 사람이므로 상시로
+        let mut members = vec![];
+        for a in accounts.iter().filter(|a| a.kind == "cast") {
+            if let Ok(m) = crate::db::cast::get_cast_member(db, &a.id).await {
+                members.push(m);
+            }
+        }
         for e in crate::service::chat::cast::cast_world_info(&members) {
             if seen.insert(e.id.clone()) {
                 out.push(WorldInfoEntry { constant: true, ..e });
@@ -250,7 +252,8 @@ pub fn feed_parts(app: &str, owner: &str, count: u32, accounts: &[Account], now:
 /// 대화에 붙인 로어북은 넣지 않는다 (폰 개편 3단계: SNS는 대화와 이어지지 않음).
 /// 켜는 것은 대화와 같은 규칙(상시 항목 + 사용자 메시지·기록에서 키워드)으로 조립기가 한다.
 /// 그 캐릭터들의 켜진 출연진(M46) 설명은 키워드가 없어도 모두 넣는다 (SNS는 등장인물 정보가 늘 필요) — 상시 항목처럼, 예산 규칙은 그대로
-pub async fn world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, character_ids: &[String]) -> Result<Vec<WorldInfoEntry>> {
+/// `with_cast`: 캐릭터 출연진 설명도 넣을지 (전역 폰. 대화방 폰은 `feed_world_info`가 계정 출연진만 넣음)
+pub async fn world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, character_ids: &[String], with_cast: bool) -> Result<Vec<WorldInfoEntry>> {
     let persona = if owner_kind == "persona" { owner_id } else { "" };
     let mut seen = std::collections::HashSet::new();
     let mut out = vec![];
@@ -270,7 +273,7 @@ pub async fn world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, chara
         add(get_all_conv_worldinfo_book_with_entries(db, "", cid, persona).await?);
         owners.push(cid);
     }
-    for cid in owners {
+    for cid in owners.into_iter().filter(|_| with_cast) {
         let members: Vec<_> = crate::db::cast::list_character_cast(db, cid)
             .await?
             .into_iter()

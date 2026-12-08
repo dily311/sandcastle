@@ -249,7 +249,7 @@ async fn assembles_with_the_sns_preset_and_world_info() {
     let accounts = accounts(&db, "persona", "min").await.unwrap();
     let parts = feed_parts("instagram", "Min", 10, &accounts, &HashMap::new());
     let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
-    let wi = world_info(&db, "persona", "min", &ids).await.unwrap();
+    let wi = world_info(&db, "persona", "min", &ids, true).await.unwrap();
     assert_eq!(wi.len(), 3, "붙은 로어북(b1)의 켜진 항목만");
 
     let prompt = assemble(&db, DEFAULT_PRESET, "Min", parts, wi).await.unwrap();

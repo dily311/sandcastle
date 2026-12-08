@@ -132,7 +132,7 @@ async fn worldinfo_filters_attached_books_and_always_adds_character_cast() {
     let accounts = accounts(&db, "persona", "min").await.unwrap();
     let parts = feed_parts("instagram", "Min", 10, &accounts, &HashMap::new());
     let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
-    let wi = world_info(&db, "persona", "min", &ids).await.unwrap();
+    let wi = world_info(&db, "persona", "min", &ids, true).await.unwrap();
 
     assert_eq!(wi.len(), 4, "붙은 로어북(b1)의 켜진 항목(e1, e2, e3)과 출연진");
     assert!(wi.iter().find(|e| e.id == "cast:m5").unwrap().constant, "출연진 설명은 constant=true로");
@@ -184,7 +184,7 @@ async fn room_feed_is_separate_and_goes_with_its_host() {
     sqlx::query(
         "INSERT INTO cast_members (id, character_id, conversation_id, name, description, sort_order, created_at) VALUES
          ('rina', 'sera', NULL, 'Rina', 'sister', 0, 0),
-         ('off', 'sera', NULL, 'Off Here', '', 1, 0),
+         ('off', 'sera', NULL, 'Off Here', 'hidden here', 1, 0),
          ('cafe', NULL, 'room', 'Cafe Owner', 'kind barista', 0, 0)",
     )
     .execute(&db)
@@ -200,6 +200,10 @@ async fn room_feed_is_separate_and_goes_with_its_host() {
         [("character", "sera"), ("character", "aria"), ("cast", "rina"), ("cast", "cafe")]
     );
     assert_eq!(room_owner(&db, "room").await.unwrap(), "min");
+    // 피드 로어북의 출연진 설명도 계정과 같은 집합: 여기서 끈 출연진은 넣지 않는다 (M47-2)
+    let wi = crate::service::sns::feed_world_info(&db, "persona", "min", &accs, Some("room")).await.unwrap();
+    let cast_ids: Vec<&str> = wi.iter().filter(|e| e.book_id == "cast").map(|e| e.id.as_str()).collect();
+    assert_eq!(cast_ids, ["cast:rina", "cast:cafe"]);
 
     // 출연진이 쓴 글은 author_kind = cast
     let text = r#"{"posts":[{"author":"Cafe Owner","caption":"new latte","image":"","likes":2,"minutesAgo":5,"comments":[{"author":"Aria","text":"yum"}]}]}"#;
