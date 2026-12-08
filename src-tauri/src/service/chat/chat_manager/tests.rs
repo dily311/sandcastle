@@ -332,6 +332,7 @@ mod context_usage_tests {
         crate::db::conversation::create_conversation(
             pool,
             ConversationInput {
+                host_conversation_id: None,
                 title: "시험".into(),
                 character_id: "c1".into(),
                 persona_id: "default".into(),

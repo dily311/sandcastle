@@ -13,7 +13,7 @@ use crate::{
     error::{AppError, Result},
     models::{
         ai_service::StreamPayload,
-        conversation::{Conversation, Message, PhoneContact},
+        conversation::{ChatPhoneContact, Conversation, ConversationInput, Message, PhoneContact, PhoneCustomContact, PhoneCustomContactInput},
         settings::AppSetting,
     },
     service::{
@@ -541,4 +541,170 @@ pub async fn save_appointment(
 #[specta::specta]
 pub async fn delete_appointment(state: State<'_, AppState>, id: String) -> Result<bool> {
     Ok(crate::db::appointment::delete_appointments(&state.db, &id).await?)
+}
+
+// ---------------------------------------------------------------------------
+// 대화방 폰 (일반 대화방에 딸린 폰): 연락처·커스텀 연락처·폰 대화 열기
+// ---------------------------------------------------------------------------
+
+/// 호스트가 될 수 있는 대화(폰 대화가 아닌 것)를 읽는다
+async fn host_conversation(state: &AppState, host_conversation_id: &str) -> Result<Conversation> {
+    let host = conversation::get_conversation(&state.db, host_conversation_id)
+        .await
+        .map_err(|_| AppError::not_found("대화방을 찾을 수 없습니다"))?;
+    if host.mode == "phone" || host.host_conversation_id.is_some() {
+        return Err(AppError::validation("폰 대화에는 대화방 폰을 둘 수 없습니다", None));
+    }
+    Ok(host)
+}
+
+/// 대화방 폰에 더한 다른 캐릭터 (호스트 대화방의 캐릭터는 목록에 없어도 늘 연락처)
+#[tauri::command]
+#[specta::specta]
+pub async fn list_chat_phone_contacts(state: State<'_, AppState>, host_conversation_id: String) -> Result<Vec<ChatPhoneContact>> {
+    Ok(phone::list_chat_contacts(&state.db, &host_conversation_id).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn add_chat_phone_contact(state: State<'_, AppState>, host_conversation_id: String, character_id: String) -> Result<ChatPhoneContact> {
+    let host = host_conversation(&state, &host_conversation_id).await?;
+    if host.character_id == character_id {
+        return Err(AppError::validation("대화방의 캐릭터는 이미 연락처에 있습니다", None));
+    }
+    conversation::get_character(&state.db, &character_id)
+        .await
+        .map_err(|_| AppError::not_found("캐릭터를 찾을 수 없습니다"))?;
+    Ok(phone::add_chat_contact(&state.db, &host_conversation_id, &character_id).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_chat_phone_contact(state: State<'_, AppState>, host_conversation_id: String, character_id: String) -> Result<()> {
+    if !phone::remove_chat_contact(&state.db, &host_conversation_id, &character_id).await? {
+        return Err(AppError::not_found("연락처를 찾을 수 없습니다"));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_chat_phone_contact_status(state: State<'_, AppState>, host_conversation_id: String, character_id: String, status: String) -> Result<()> {
+    if !phone::set_chat_contact_status(&state.db, &host_conversation_id, &character_id, status.trim()).await? {
+        return Err(AppError::not_found("연락처를 찾을 수 없습니다"));
+    }
+    Ok(())
+}
+
+/// 커스텀 연락처: 대화방을 주면 그 대화방 소속, 아니면 전역 폰 주인(owner)의 것
+#[tauri::command]
+#[specta::specta]
+pub async fn list_phone_custom_contacts(
+    state: State<'_, AppState>,
+    host_conversation_id: Option<String>,
+    owner_kind: Option<String>,
+    owner_id: Option<String>,
+) -> Result<Vec<PhoneCustomContact>> {
+    match host_conversation_id {
+        Some(h) => Ok(phone::list_custom_contacts_of_host(&state.db, &h).await?),
+        None => {
+            let (kind, id) = (owner_kind.unwrap_or_default(), owner_id.unwrap_or_default());
+            Ok(phone::list_custom_contacts_of_owner(&state.db, who(&kind, &id)?).await?)
+        }
+    }
+}
+
+/// 커스텀 연락처 만들기(id 없음)·고치기
+#[tauri::command]
+#[specta::specta]
+pub async fn upsert_phone_custom_contact(state: State<'_, AppState>, mut input: PhoneCustomContactInput) -> Result<PhoneCustomContact> {
+    input.name = input.name.trim().to_string();
+    if input.name.is_empty() {
+        return Err(AppError::validation("이름을 적어 주세요", None));
+    }
+    input.status = input.status.trim().to_string();
+    // 대화방 소속이면 주인은 그 대화방의 페르소나
+    let (owner_kind, owner_id) = match input.host_conversation_id.as_deref() {
+        Some(h) => {
+            let host = host_conversation(&state, h).await?;
+            let persona = conversation::resolve_conv_persona(&state.db, &host.persona_id, &host.character_id).await;
+            ("persona".to_string(), persona)
+        }
+        None => (input.owner_kind.clone().unwrap_or_default(), input.owner_id.clone().unwrap_or_default()),
+    };
+    Ok(phone::upsert_custom_contact(&state.db, &input, who(&owner_kind, &owner_id)?).await?)
+}
+
+/// 커스텀 연락처 지우기 (그 연락처와의 폰 대화도 지움)
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_phone_custom_contact(state: State<'_, AppState>, id: String) -> Result<()> {
+    if !phone::delete_custom_contact(&state.db, &id).await? {
+        return Err(AppError::not_found("연락처를 찾을 수 없습니다"));
+    }
+    Ok(())
+}
+
+/// 대화방 폰에서 연락처와의 폰 대화 열기: 있으면 그것, 없으면 만든다.
+/// 새 폰 대화는 호스트 대화방의 페르소나·로어북·이미지 설정을 따르고 `host_conversation_id`가 호스트를 가리킨다.
+/// `contact_kind`: "character"(호스트 캐릭터 또는 더한 캐릭터) | "custom"(이 대화방 소속 커스텀 연락처)
+#[tauri::command]
+#[specta::specta]
+pub async fn open_chat_phone_conversation(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    host_conversation_id: String,
+    contact_kind: String,
+    contact_id: String,
+) -> Result<Conversation> {
+    plugins::require(&app, plugins::id::PHONE)?;
+    let host = host_conversation(&state, &host_conversation_id).await?;
+    let contact = match contact_kind.as_str() {
+        "character" | "custom" => Who {
+            kind: &contact_kind,
+            id: &contact_id,
+        },
+        _ => return Err(AppError::validation(format!("종류는 character 또는 custom이어야 합니다: {contact_kind}"), None)),
+    };
+    if let Some(id) = phone::find_hosted_phone_conversation(&state.db, &host_conversation_id, contact).await? {
+        return Ok(conversation::get_conversation(&state.db, &id).await?);
+    }
+    let (title, character_id, meta) = if contact_kind == "custom" {
+        let c = phone::get_custom_contact(&state.db, &contact_id)
+            .await
+            .map_err(|_| AppError::not_found("연락처를 찾을 수 없습니다"))?;
+        if c.host_conversation_id.as_deref() != Some(host_conversation_id.as_str()) {
+            return Err(AppError::validation("이 대화방의 연락처가 아닙니다", None));
+        }
+        let persona = conversation::resolve_conv_persona(&state.db, &host.persona_id, &host.character_id).await;
+        let meta = serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": persona }, "contact": { "kind": "custom", "id": c.id } } });
+        (c.name, host.character_id.clone(), Some(meta))
+    } else {
+        let in_room = contact_id == host.character_id
+            || phone::list_chat_contacts(&state.db, &host_conversation_id)
+                .await?
+                .iter()
+                .any(|c| c.character_id == contact_id);
+        if !in_room {
+            return Err(AppError::validation("이 대화방 폰의 연락처가 아닙니다", None));
+        }
+        let ch = conversation::get_character(&state.db, &contact_id)
+            .await
+            .map_err(|_| AppError::not_found("캐릭터를 찾을 수 없습니다"))?;
+        (ch.name, contact_id.clone(), None)
+    };
+    Ok(conversation::create_conversation(
+        &state.db,
+        ConversationInput {
+            host_conversation_id: Some(host_conversation_id.clone()),
+            title,
+            character_id,
+            persona_id: host.persona_id.clone(),
+            world_info_ids: host.world_info_ids.clone(),
+            mode: "phone".into(),
+            meta,
+            images_enabled: Some(host.images_enabled),
+        },
+    )
+    .await?)
 }

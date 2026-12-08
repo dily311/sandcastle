@@ -233,7 +233,8 @@ pub async fn try_defer(app: &AppHandle, conversation_id: &str, text: &str, attac
     if !matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {
         return Ok(None);
     }
-    if conv.read_mode {
+    // 대화방 폰은 아직 생활감을 쓰지 않는다
+    if conv.read_mode || conv.host_conversation_id.is_some() {
         return Ok(None);
     }
 

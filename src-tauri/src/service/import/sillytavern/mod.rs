@@ -594,6 +594,7 @@ async fn import_chat(
         let conversation = db::conversation::create_conversation(
             &mut *tx,
             ConversationInput {
+                host_conversation_id: None,
                 title: title.to_string(),
                 character_id: main_character.clone(),
                 // 빈 값 = 대화에 고정하지 않고 전역 페르소나를 따름 (ADR-028). 고정은 chat_metadata.persona가 있을 때 가져오기 후속 단계에서 건다

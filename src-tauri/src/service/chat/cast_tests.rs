@@ -156,6 +156,7 @@ async fn conversation_cast_comes_from_linked_lorebooks() {
     let conv = crate::db::conversation::create_conversation(
         &e.db,
         crate::models::conversation::ConversationInput {
+            host_conversation_id: None,
             title: "t".into(),
             character_id: "c1".into(),
             persona_id: "default".into(),

@@ -67,7 +67,9 @@ pub(super) async fn apply_preview_turn_rules(
         .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
         .and_then(|s| s.0.lock().ok().map(|g| g.phone.reply_life))
         .unwrap_or(false);
-    let life_sched = if other.kind == "character" {
+    // 대화방 폰은 아직 생활감·스케줄을 쓰지 않는다 (보내기와 같게)
+    let room_phone = conv.host_conversation_id.is_some();
+    let life_sched = if other.kind == "character" && !room_phone {
         super::super::proactive::schedule_of(app, db, &other.id).await
     } else {
         super::super::schedule::CharSchedule::default()
@@ -81,6 +83,7 @@ pub(super) async fn apply_preview_turn_rules(
     let schedule_wm = super::super::schedule::now_week_minute();
     let schedule_rule = schedule_edit.then(|| super::super::schedule_edit::rule(&other.name, &life_sched.slots, &life_sched.status(schedule_wm, now_ms())));
     let appointment_rule = (other.kind == "character"
+        && !room_phone
         && me.kind == "persona"
         && crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SCHEDULE)
         && app
@@ -88,7 +91,16 @@ pub(super) async fn apply_preview_turn_rules(
             .and_then(|s| s.0.lock().ok().map(|g| g.schedule.ai_appointments))
             .unwrap_or(false))
     .then(|| super::super::appointments::ai_rule(&other.name, &me.name, now_ms()));
-    let life = super::super::phone_life::load(reply_life, db, phone_mode, (&me.kind, &me.id), (&other.kind, &other.id), life_sched, 0).await;
+    let life = super::super::phone_life::load(
+        reply_life && !room_phone,
+        db,
+        phone_mode,
+        (&me.kind, &me.id),
+        (&other.kind, &other.id),
+        life_sched,
+        0,
+    )
+    .await;
 
     let switch_offer = crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::PHONE)
         && app
@@ -605,7 +617,7 @@ async fn compute_context(
         created_at: 0,
         updated_at: 0,
     });
-    let (me, other, char_phone) = phone_sides::sides(db, conv.meta.as_ref(), &character, &persona).await?;
+    let (me, other, swap_sides) = phone_sides::sides(db, conv.meta.as_ref(), &character, &persona).await?;
 
     let mut context = match ContextManager
         .build_context(
@@ -655,7 +667,7 @@ async fn compute_context(
     if let Some(a) = app {
         with_global_vars(a, &mut context);
     }
-    if char_phone {
+    if swap_sides {
         phone_sides::apply_sides(&mut context, &me, &other);
     }
 

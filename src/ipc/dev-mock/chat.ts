@@ -244,6 +244,7 @@ function addConv(c: Partial<Conv> & { title: string; characterId: string }, ago:
 		apiProfileId: null,
 		model: null,
 		...c,
+		hostConversationId: c.hostConversationId ?? null,
 	};
 	convs.push(conv);
 	return conv;

@@ -14,6 +14,8 @@ pub mod conn;
 pub mod conversation;
 pub mod game;
 pub mod phone;
+#[cfg(test)]
+mod phone_tests;
 pub mod quick_reply;
 pub mod regex;
 pub mod schema;
