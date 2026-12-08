@@ -7,33 +7,36 @@ use uuid::Uuid;
 use crate::models::sns::*;
 
 const POST_COLUMNS: &str =
-    "id, app, owner_kind, owner_id, author_kind, author_id, author_name, handle, caption, image_prompt, image_path, location, likes, liked, meta, created_at, updated_at";
+    "id, app, owner_kind, owner_id, author_kind, author_id, author_name, handle, caption, image_prompt, image_path, location, likes, liked, meta, created_at, updated_at, host_conversation_id";
 const COMMENT_COLUMNS: &str = "id, post_id, author_kind, author_id, author_name, text, created_at, updated_at";
 
 fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// 그 앱·폰 주인의 게시물 (새것부터, 댓글은 오래된 것부터 붙여서)
-pub async fn get_all_sns_posts(db: &SqlitePool, app: &str, owner_kind: &str, owner_id: &str) -> Result<Vec<SnsPost>, Error> {
-    let sql = format!("SELECT {POST_COLUMNS} FROM sns_posts WHERE app = ? AND owner_kind = ? AND owner_id = ? ORDER BY created_at DESC, rowid DESC");
+/// 그 앱·폰 주인의 게시물 (새것부터, 댓글은 오래된 것부터 붙여서).
+/// `host`가 있으면 그 대화방 폰의 피드, 없으면 전역 폰 피드 (둘은 섞이지 않는다)
+pub async fn get_all_sns_posts(db: &SqlitePool, app: &str, owner_kind: &str, owner_id: &str, host: Option<&str>) -> Result<Vec<SnsPost>, Error> {
+    let sql = format!("SELECT {POST_COLUMNS} FROM sns_posts WHERE app = ? AND owner_kind = ? AND owner_id = ? AND host_conversation_id IS ? ORDER BY created_at DESC, rowid DESC");
     let mut posts: Vec<SnsPost> = sqlx::query_as::<_, SnsPostRow>(sqlx::AssertSqlSafe(sql))
         .bind(app)
         .bind(owner_kind)
         .bind(owner_id)
+        .bind(host)
         .fetch_all(db)
         .await?
         .into_iter()
         .map(Into::into)
         .collect();
     let sql = format!(
-        "SELECT c.{} FROM sns_comments c JOIN sns_posts p ON p.id = c.post_id WHERE p.app = ? AND p.owner_kind = ? AND p.owner_id = ? ORDER BY c.created_at, c.rowid",
+        "SELECT c.{} FROM sns_comments c JOIN sns_posts p ON p.id = c.post_id WHERE p.app = ? AND p.owner_kind = ? AND p.owner_id = ? AND p.host_conversation_id IS ? ORDER BY c.created_at, c.rowid",
         COMMENT_COLUMNS.replace(", ", ", c.")
     );
     let comments: Vec<SnsComment> = sqlx::query_as::<_, SnsCommentRow>(sqlx::AssertSqlSafe(sql))
         .bind(app)
         .bind(owner_kind)
         .bind(owner_id)
+        .bind(host)
         .fetch_all(db)
         .await?
         .into_iter()
@@ -68,8 +71,8 @@ pub async fn upsert_sns_posts(db: &SqlitePool, input: &SnsPostInput) -> Result<S
     let id = input.id.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| Uuid::new_v4().to_string());
     let now = now();
     sqlx::query(
-        "INSERT INTO sns_posts (id, app, owner_kind, owner_id, author_kind, author_id, author_name, handle, caption, image_prompt, image_path, location, likes, liked, meta, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO sns_posts (id, app, owner_kind, owner_id, author_kind, author_id, author_name, handle, caption, image_prompt, image_path, location, likes, liked, meta, created_at, updated_at, host_conversation_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET author_kind = excluded.author_kind, author_id = excluded.author_id, author_name = excluded.author_name,
            handle = excluded.handle, caption = excluded.caption, image_prompt = excluded.image_prompt, image_path = excluded.image_path,
            location = excluded.location, likes = excluded.likes, liked = excluded.liked, meta = excluded.meta, updated_at = excluded.updated_at",
@@ -91,6 +94,7 @@ pub async fn upsert_sns_posts(db: &SqlitePool, input: &SnsPostInput) -> Result<S
     .bind(input.meta.as_ref().map(|m| m.to_string()))
     .bind(input.created_at.unwrap_or(now))
     .bind(now)
+    .bind(&input.host_conversation_id)
     .execute(db)
     .await?;
     Ok(id)

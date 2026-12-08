@@ -208,7 +208,9 @@
 		const png = await shoot();
 		if (!png) return;
 		const o = ownerWho;
-		await call(commands.savePhoneCapture(conv.id, png, o ? `${o.kind}:${o.id}` : null), { source: "phone" });
+		// 대화방 폰은 그 대화방 폰의 사진첩으로 (전역 폰 사진첩과 섞이지 않게)
+		const album = conv.hostConversationId ? `room:${conv.hostConversationId}` : o ? `${o.kind}:${o.id}` : null;
+		await call(commands.savePhoneCapture(conv.id, png, album), { source: "phone" });
 		toasts.success($_("phoneUi.captureSaved"));
 		endCapture();
 	}

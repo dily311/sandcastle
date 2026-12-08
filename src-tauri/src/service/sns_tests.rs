@@ -91,6 +91,7 @@ async fn prompt_carries_accounts_and_now_but_no_conversations() {
 #[test]
 fn parse_maps_accounts_extras_and_drops_owner_lines() {
     let accounts = vec![Account {
+        kind: "character".into(),
         id: "sera".into(),
         name: "Seraphina".into(),
         description: String::new(),
@@ -137,12 +138,13 @@ async fn save_posts_stores_comments_newest_post_first() {
     let saved = save_posts(&db, items).await.unwrap();
     assert_eq!(saved.iter().map(|p| p.caption.as_str()).collect::<Vec<_>>(), ["new", "old"]);
     assert_eq!(saved[0].comments[0].author_id.as_deref(), Some("aria"));
-    assert_eq!(sns::get_all_sns_posts(&db, "instagram", "persona", "min").await.unwrap().len(), 2);
+    assert_eq!(sns::get_all_sns_posts(&db, "instagram", "persona", "min", None).await.unwrap().len(), 2);
 }
 
 #[test]
 fn truncated_or_chatty_responses_still_give_complete_posts() {
     let accounts = vec![Account {
+        kind: "character".into(),
         id: "sera".into(),
         name: "Seraphina".into(),
         description: String::new(),

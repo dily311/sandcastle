@@ -15,12 +15,15 @@ export function postMeta(p: SnsPost): Record<string, unknown> {
 	return p.meta && typeof p.meta === "object" && !Array.isArray(p.meta) ? (p.meta as Record<string, unknown>) : {};
 }
 
-/** 올린 사람 (캐릭터·페르소나 또는 곁다리) */
+/** 피드 주인: 전역 폰 주인, 또는 대화방 폰(host = 그 대화방, 주인은 그 대화방의 페르소나) */
+export type FeedOwner = Who & { host?: string | null };
+
+/** 올린 사람 (캐릭터·페르소나·커스텀 연락처 또는 곁다리) */
 export type Author = { kind: string; id: string | null; name: string };
 
 class SnsFeed {
 	app = $state<SnsAppId>("instagram");
-	owner = $state<Who | null>(null);
+	owner = $state<FeedOwner | null>(null);
 	posts = $state<SnsPost[]>([]);
 	loading = $state(false);
 	refreshing = $state(false);
@@ -31,8 +34,9 @@ class SnsFeed {
 	/** 그리는 중인 게시물 id */
 	drawing = $state<Record<string, boolean>>({});
 
-	async load(owner: Who, app: SnsAppId = "instagram") {
-		const nextKey = `${app}:${owner.kind}:${owner.id}`;
+	async load(owner: FeedOwner, app: SnsAppId = "instagram") {
+		const host = owner.host ?? null;
+		const nextKey = `${app}:${owner.kind}:${owner.id}:${host ?? ""}`;
 		// 같은 (앱, 주인) 조회가 이미 진행 중이면 중복 DB 요청을 막는다
 		if (this.inFlightKey === nextKey) return;
 		const changed = this.activeKey !== nextKey;
@@ -43,15 +47,15 @@ class SnsFeed {
 		untrack(() => {
 			if (changed) {
 				this.app = app;
-				this.owner = { kind: owner.kind, id: owner.id };
+				this.owner = { kind: owner.kind, id: owner.id, host };
 				this.posts = [];
 			} else if (!this.owner) {
-				this.owner = { kind: owner.kind, id: owner.id };
+				this.owner = { kind: owner.kind, id: owner.id, host };
 			}
 			this.loading = true;
 		});
 		try {
-			const posts = await call(commands.listSnsPosts(app, owner.kind, owner.id), src);
+			const posts = await call(commands.listSnsPosts(app, owner.kind, owner.id, host), src);
 			if (this.loadToken !== token) return;
 			this.posts = posts;
 		} finally {
@@ -69,7 +73,7 @@ class SnsFeed {
 		this.refreshing = true;
 		let fresh: SnsPost[] = [];
 		try {
-			const posts = await call(commands.snsRefresh(app, o.kind, o.id), src);
+			const posts = await call(commands.snsRefresh(app, o.kind, o.id, o.host ?? null), src);
 			if (this.refreshToken !== token || this.owner !== o || this.app !== app) return;
 			fresh = posts;
 			this.posts = [...posts, ...this.posts];
@@ -86,7 +90,7 @@ class SnsFeed {
 		if (!o || this.drawing[p.id] || !p.imagePrompt.trim()) return false;
 		this.drawing[p.id] = true;
 		try {
-			const img = await call(commands.generateImageFromPrompt(p.imagePrompt, false, "phone", null, `${o.kind}:${o.id}`), src);
+			const img = await call(commands.generateImageFromPrompt(p.imagePrompt, false, "phone", null, albumOf(o)), src);
 			const cur = this.posts.find((x) => x.id === p.id) ?? p;
 			await this.save({ ...toInput(cur), imagePath: img.path });
 			return true;
@@ -169,6 +173,9 @@ class SnsFeed {
 	}
 }
 
+/** 피드 주인의 사진첩 키: 전역 폰은 "persona:id", 대화방 폰은 "room:대화방id" (전역 사진첩과 섞이지 않게) */
+export const albumOf = (o: FeedOwner) => (o.host ? `room:${o.host}` : `${o.kind}:${o.id}`);
+
 /** 저장된 게시물 → 고칠 입력 */
 export function toInput(p: SnsPost): SnsPostInput {
 	return {
@@ -188,6 +195,7 @@ export function toInput(p: SnsPost): SnsPostInput {
 		liked: p.liked,
 		meta: p.meta ?? null,
 		createdAt: p.createdAt,
+		hostConversationId: p.hostConversationId ?? null,
 	};
 }
 

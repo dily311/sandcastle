@@ -28,16 +28,19 @@ function post(input: SnsPostInput, id = nid("sp")): SnsPost {
 		meta: input.meta,
 		createdAt: input.createdAt ?? Date.now(),
 		updatedAt: Date.now(),
+		hostConversationId: input.hostConversationId ?? null,
 		comments: [],
 	};
 }
 function comment(c: SnsCommentInput, at = Date.now()): SnsComment {
 	return { id: nid("sc"), postId: c.postId, authorKind: c.authorKind, authorId: c.authorId, authorName: c.authorName, text: c.text, createdAt: c.createdAt ?? at, updatedAt: at };
 }
-const base = (app: string, ownerKind: string, ownerId: string) => ({ id: null, app, ownerKind, ownerId, imagePath: null, location: "", liked: false, meta: null });
+const base = (app: string, ownerKind: string, ownerId: string, hostConversationId: string | null = null) => ({ id: null, app, ownerKind, ownerId, imagePath: null, location: "", liked: false, meta: null, hostConversationId });
 
 export const snsHandlers: Record<string, Handler> = {
-	list_sns_posts: ({ snsApp, ownerKind, ownerId }) => posts.filter((p) => p.app === snsApp && p.ownerKind === ownerKind && p.ownerId === ownerId).sort((a, b) => b.createdAt - a.createdAt),
+	// 대화방 폰 피드는 host로만 거른다 (주인은 그 대화방의 페르소나)
+	list_sns_posts: ({ snsApp, ownerKind, ownerId, hostConversationId }) =>
+		posts.filter((p) => p.app === snsApp && (hostConversationId ? p.hostConversationId === hostConversationId : !p.hostConversationId && p.ownerKind === ownerKind && p.ownerId === ownerId)).sort((a, b) => b.createdAt - a.createdAt),
 	sns_preview: ({ snsApp }) => {
 		const appName = snsApp === "x" ? "X (formerly Twitter) timeline" : snsApp === "threadic" ? "Threadic anonymous bulletin board" : "Instagram feed";
 		const prompt = `You write the ${appName} that Min sees in this story right now: 10 new posts, as one JSON object and nothing else (no code fences).\n…\n\n[Accounts]\n- Seraphina: A gentle forest guardian.\n- Aria: A knight in training.`;
@@ -50,10 +53,10 @@ export const snsHandlers: Record<string, Handler> = {
 		];
 		return { messages, tokens: Math.round(prompt.length / 3), maxTokens: 16000, presetId: "sns" };
 	},
-	sns_refresh: async ({ snsApp, ownerKind, ownerId }) => {
+	sns_refresh: async ({ snsApp, ownerKind, ownerId, hostConversationId }) => {
 		await new Promise((r) => setTimeout(r, 600));
 		const app = String(snsApp ?? "instagram");
-		const o = base(app, String(ownerKind), String(ownerId));
+		const o = base(app, String(ownerKind), String(ownerId), (hostConversationId as string | null) ?? null);
 		const now = Date.now();
 		let made: SnsPost[];
 		if (app === "x") {

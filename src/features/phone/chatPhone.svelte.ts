@@ -151,3 +151,16 @@ export function hostedContact(conv: Conversation): Look | undefined {
 	const ch = lookup(conv.characterId ? { kind: "character", id: conv.characterId } : null);
 	return ch ? { ...ch, kind: "character" } : undefined;
 }
+
+/** SNS 게시물·댓글을 쓴 사람의 표시 정보: 캐릭터·페르소나, 또는 대화방 폰의 커스텀 연락처 */
+export function authorLook(kind: string, id: string | null | undefined): Look | undefined {
+	if (!id) return undefined;
+	if (kind === "custom") {
+		const c = chatPhone.known[id];
+		if (!c) void chatPhone.ensureCustom(id);
+		return c ? customLook(c) : undefined;
+	}
+	if (kind !== "character" && kind !== "persona") return undefined;
+	const w = lookup({ kind, id });
+	return w ? { ...w, kind } : undefined;
+}

@@ -79,9 +79,11 @@ fn salvage_posts(text: &str) -> Vec<RawPost> {
     out
 }
 
-/// 올릴 수 있는 계정 (폰 주인의 연락처 캐릭터)
+/// 올릴 수 있는 계정 (폰 주인의 연락처 캐릭터, 대화방 폰이면 커스텀 연락처도)
 #[derive(Debug, Clone, PartialEq)]
 pub struct Account {
+    /// "character" | "custom" (게시물·댓글의 author_kind가 된다)
+    pub kind: String,
     pub id: String,
     pub name: String,
     pub description: String,
@@ -109,10 +111,79 @@ pub async fn accounts(db: &SqlitePool, owner_kind: &str, owner_id: &str) -> Resu
     for c in contacts.into_iter().filter(|c| c.contact_kind == "character") {
         if let Ok(ch) = get_character(db, &c.contact_id).await {
             out.push(Account {
+                kind: "character".into(),
                 id: ch.id,
                 name: ch.name,
                 description: ch.description.chars().take(DESC_CHARS).collect(),
             });
+        }
+    }
+    Ok(out)
+}
+
+/// 대화방 폰 피드의 주인: 그 대화방의 페르소나
+pub async fn room_owner(db: &SqlitePool, host: &str) -> Result<String> {
+    let conv = crate::db::conversation::get_conversation(db, host)
+        .await
+        .map_err(|_| AppError::not_found("대화방을 찾을 수 없습니다"))?;
+    Ok(crate::db::conversation::resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await)
+}
+
+/// 대화방 폰의 계정: 대화방 캐릭터 + 더한 캐릭터 + 커스텀 연락처 (폰 탭의 연락처 순서)
+pub async fn room_accounts(db: &SqlitePool, host: &str) -> Result<Vec<Account>> {
+    let conv = crate::db::conversation::get_conversation(db, host)
+        .await
+        .map_err(|_| AppError::not_found("대화방을 찾을 수 없습니다"))?;
+    let mut ids = vec![conv.character_id.clone()];
+    for c in phone::list_chat_contacts(db, host).await? {
+        if !ids.contains(&c.character_id) {
+            ids.push(c.character_id);
+        }
+    }
+    let mut out = vec![];
+    for id in ids {
+        if let Ok(ch) = get_character(db, &id).await {
+            out.push(Account {
+                kind: "character".into(),
+                id: ch.id,
+                name: ch.name,
+                description: ch.description.chars().take(DESC_CHARS).collect(),
+            });
+        }
+    }
+    for c in phone::list_custom_contacts_of_host(db, host).await? {
+        out.push(Account {
+            kind: "custom".into(),
+            id: c.id,
+            name: c.name,
+            description: c.description.chars().take(DESC_CHARS).collect(),
+        });
+    }
+    Ok(out)
+}
+
+/// 피드의 계정: 대화방 폰이면 대화방 연락처, 아니면 폰 주인의 연락처
+pub async fn feed_accounts(db: &SqlitePool, owner_kind: &str, owner_id: &str, host: Option<&str>) -> Result<Vec<Account>> {
+    match host {
+        Some(h) => room_accounts(db, h).await,
+        None => accounts(db, owner_kind, owner_id).await,
+    }
+}
+
+/// 피드의 로어북: 대화방 폰이면 대화방에 건 것 + 캐릭터 계정의 것, 아니면 [world_info]
+pub async fn feed_world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, accounts: &[Account], host: Option<&str>) -> Result<Vec<WorldInfoEntry>> {
+    let ids: Vec<String> = accounts.iter().filter(|a| a.kind == "character").map(|a| a.id.clone()).collect();
+    let mut out = world_info(db, owner_kind, owner_id, &ids).await?;
+    if let Some(h) = host {
+        let conv = crate::db::conversation::get_conversation(db, h).await?;
+        let mut seen: std::collections::HashSet<String> = out.iter().map(|e| e.id.clone()).collect();
+        for mut e in get_all_conv_worldinfo_book_with_entries(db, h, &conv.character_id, owner_id).await? {
+            if seen.insert(e.id.clone()) {
+                if e.category.trim() == crate::service::chat::cast::CAST_CATEGORY {
+                    e.constant = true;
+                }
+                out.push(e);
+            }
         }
     }
     Ok(out)
@@ -344,7 +415,7 @@ pub fn parse_posts(
     let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
     let who = |name: &str| -> (String, Option<String>) {
         match accounts.iter().find(|a| same(&a.name, name)) {
-            Some(a) => ("character".into(), Some(a.id.clone())),
+            Some(a) => (a.kind.clone(), Some(a.id.clone())),
             None => ("extra".into(), None),
         }
     };
@@ -438,6 +509,7 @@ pub fn parse_posts(
             liked: false,
             meta,
             created_at: Some(created),
+            host_conversation_id: None,
         };
         let comments = p
             .comments
@@ -558,7 +630,9 @@ fn thread_of(post: &SnsPost) -> String {
 /// 답글 조각 (5-M-2-5): 게시물 주인이 마지막 댓글(폰 주인)에 답함. 캐릭터면 설명도 계정 자리에
 pub async fn reply_parts(db: &SqlitePool, post: &SnsPost, owner: &str) -> Result<SnsParts> {
     if post.app == "threadic" {
-        let accs = accounts(db, &post.owner_kind, &post.owner_id).await.unwrap_or_default();
+        let accs = feed_accounts(db, &post.owner_kind, &post.owner_id, post.host_conversation_id.as_deref())
+            .await
+            .unwrap_or_default();
         return Ok(SnsParts {
             rules: app_prompts::sns_threadic_reply(owner, &thread_title(post)),
             accounts: accounts_text(&accs, &HashMap::new()),
@@ -568,6 +642,10 @@ pub async fn reply_parts(db: &SqlitePool, post: &SnsPost, owner: &str) -> Result
     }
     let about = match (post.author_kind.as_str(), post.author_id.as_deref()) {
         ("character", Some(id)) => get_character(db, id)
+            .await
+            .map(|c| c.description.chars().take(DESC_CHARS).collect::<String>())
+            .unwrap_or_default(),
+        ("custom", Some(id)) => phone::get_custom_contact(db, id)
             .await
             .map(|c| c.description.chars().take(DESC_CHARS).collect::<String>())
             .unwrap_or_default(),
@@ -722,7 +800,7 @@ pub fn parse_react(text: &str, post_id: &str, owner: &str, accounts: &[Account],
             SnsCommentInput {
                 id: None,
                 post_id: post_id.into(),
-                author_kind: if acc.is_some() { "character".into() } else { "extra".into() },
+                author_kind: acc.map(|a| a.kind.clone()).unwrap_or_else(|| "extra".into()),
                 author_id: acc.map(|a| a.id.clone()),
                 author_name: acc.map(|a| a.name.clone()).unwrap_or_else(|| c.author.trim().to_string()),
                 text: c.text.trim().to_string(),
@@ -767,6 +845,7 @@ pub async fn save_react(db: &SqlitePool, post: &SnsPost, outcome: ReactOutcome) 
             liked: post.liked,
             meta,
             created_at: Some(post.created_at),
+            host_conversation_id: post.host_conversation_id.clone(),
         };
         sns::upsert_sns_posts(db, &input).await?;
     }

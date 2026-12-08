@@ -19,7 +19,8 @@
 
 	const THREADIC_APP = "threadic" as const;
 
-	let { owner, onback }: { owner: Who; onback: () => void } = $props();
+	// host: 대화방 폰이면 그 대화방 (대화방마다 따로 피드, 주인은 그 대화방의 페르소나)
+	let { owner, onback, host = null }: { owner: Who; onback: () => void; host?: string | null } = $props();
 	const ownerWho = $derived(lookup(owner));
 	const me = $derived.by<Author>(() => ({ kind: owner.kind, id: owner.id, name: ownerWho?.name ?? "" }));
 
@@ -29,8 +30,9 @@
 	$effect(() => {
 		const kind = owner.kind;
 		const id = owner.id;
+		const h = host;
 		untrack(() => {
-			void snsFeed.load({ kind, id }, THREADIC_APP);
+			void snsFeed.load({ kind, id, host: h }, THREADIC_APP);
 		});
 	});
 
@@ -165,6 +167,7 @@
 				liked: c.liked,
 				meta: { title, board, anonymous: c.anonymous },
 				createdAt: c.createdAt,
+				hostConversationId: host,
 			});
 			composing = null;
 			openThreadId = saved.id;

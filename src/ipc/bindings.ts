@@ -134,8 +134,8 @@ export const commands = {
 	saveAppointment: (input: AppointmentInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Appointment_Serialize>("save_appointment", { input }, options),
 	/**  약속 지우기 (화면에서 확인) */
 	deleteAppointment: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("delete_appointment", { id }, options),
-	/**  그 앱·폰 주인의 게시물 (새것부터, 댓글 포함) */
-	listSnsPosts: (snsApp: string, ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize[]>("list_sns_posts", { snsApp, ownerKind, ownerId }, options),
+	/**  그 앱·폰 주인의 게시물 (새것부터, 댓글 포함). `host_conversation_id`가 있으면 그 대화방 폰의 피드 */
+	listSnsPosts: (snsApp: string, ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize[]>("list_sns_posts", { snsApp, ownerKind, ownerId, hostConversationId }, options),
 	/**  게시물 쓰기·고치기 (id가 있으면 고침) */
 	saveSnsPost: (input: SnsPostInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize>("save_sns_post", { input }, options),
 	/**  게시물 지우기 → 휴지통 (댓글도 같이, 되살릴 수 있음) */
@@ -147,8 +147,8 @@ export const commands = {
 	/**  댓글 지우기 (화면에서 확인을 받음) */
 	deleteSnsComment: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("delete_sns_comment", { id }, options),
 	/**  피드 새로고침 (5-M-2-2, ADR-040): AI 한 번(작업 `sns`, 사용자 실행)으로 게시물 N개. 새 게시물(새것부터)을 돌려준다 */
-	snsRefresh: (snsApp: string, ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize[]>("sns_refresh", { snsApp, ownerKind, ownerId }, options),
-	snsPreview: (snsApp: string, ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsPreview_Serialize>("sns_preview", { snsApp, ownerKind, ownerId }, options),
+	snsRefresh: (snsApp: string, ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize[]>("sns_refresh", { snsApp, ownerKind, ownerId, hostConversationId }, options),
+	snsPreview: (snsApp: string, ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SnsPreview_Serialize>("sns_preview", { snsApp, ownerKind, ownerId, hostConversationId }, options),
 	/**  내 댓글에 게시물 주인이 답글(스레딕은 갱신/답글 시 여러 익명 레스 생성): AI 한 번. 새로 저장된 댓글들을 순서대로 돌려준다 */
 	snsReply: (postId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsComment_Serialize[]>("sns_reply", { postId }, options),
 	/**  내 게시물에 연락처 캐릭터들의 반응 (5-M-2-5): 올린 뒤 화면이 부른다 — AI 한 번. 댓글·좋아요가 붙은 게시물을 돌려준다 */
@@ -6750,6 +6750,8 @@ export type SnsPostInput_Deserialize = {
 	meta?: Value | null,
 	/**  없으면 지금 (고칠 때는 원래 시각을 둔다) */
 	createdAt?: number | null,
+	/**  대화방 폰 피드면 그 대화방 (전역 폰은 비움). 고칠 때는 바뀌지 않는다 */
+	hostConversationId?: string | null,
 };
 
 export type SnsPostInput_Serialize = {
@@ -6771,6 +6773,8 @@ export type SnsPostInput_Serialize = {
 	meta: Value | null,
 	/**  없으면 지금 (고칠 때는 원래 시각을 둔다) */
 	createdAt: number | null,
+	/**  대화방 폰 피드면 그 대화방 (전역 폰은 비움). 고칠 때는 바뀌지 않는다 */
+	hostConversationId: string | null,
 };
 
 export type SnsPost_Deserialize = {
@@ -6792,6 +6796,8 @@ export type SnsPost_Deserialize = {
 	meta?: Value | null,
 	createdAt: number,
 	updatedAt: number,
+	/**  대화방 폰 피드면 그 대화방 (전역 폰 피드는 None) */
+	hostConversationId?: string | null,
 	/**  오래된 것부터 */
 	comments: SnsComment_Deserialize[],
 };
@@ -6815,6 +6821,8 @@ export type SnsPost_Serialize = {
 	meta: Value | null,
 	createdAt: number,
 	updatedAt: number,
+	/**  대화방 폰 피드면 그 대화방 (전역 폰 피드는 None) */
+	hostConversationId: string | null,
 	/**  오래된 것부터 */
 	comments: SnsComment_Serialize[],
 };
