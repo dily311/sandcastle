@@ -156,6 +156,34 @@ mod quiet_gen_tests {
         assert_eq!(last.content, "프롬프트 내용 : 엘도리아에 대해 설명해줘");
         assert!(last.token > 0);
     }
+
+    #[tokio::test]
+    async fn quiet_prompt_injects_phone_mode_prompt_and_character_phone_sides() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::conn::init_pool(dir.path().to_path_buf()).await.unwrap();
+        for sql in [
+            "INSERT INTO characters (id, name, description, created_at, updated_at) VALUES ('owner', '아리아', '주인 기사', 1, 1)",
+            "INSERT INTO characters (id, name, description, created_at, updated_at) VALUES ('contact', '세라', '연락처 마법사', 1, 1)",
+            r#"INSERT INTO conversations (id, title, character_id, mode, meta) VALUES ('p1', '폰', 'owner', 'phone', '{"phone":{"owner":{"kind":"character","id":"owner"},"contact":{"kind":"character","id":"contact"}}}')"#,
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&db).await.unwrap();
+        }
+        let conv = get_conversation(&db, "p1").await.unwrap();
+        let fallback = ChatRequest {
+            api_profile_id: "p".into(),
+            model: None,
+            preset_id: String::new(),
+            phone_mode_prompt: "[Phone mode for {{char}} and {{user}}]".into(),
+            reasoning_effort: None,
+        };
+        let (_, prompt) = quiet_prompt(&db, None, &conv, fallback, "프로필을 만들어줘").await.unwrap();
+        let all: String = prompt.messages.iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n");
+        assert!(
+            all.contains("[Phone mode for 세라 and 아리아]"),
+            "캐릭터 폰의 {{char}}/{{user}} 및 폰 모드 프롬프트 적용: {all}"
+        );
+        assert!(all.contains("연락처 마법사") && all.contains("주인 기사"), "{all}");
+    }
 }
 
 #[cfg(test)]
@@ -559,6 +587,35 @@ mod prefix_hash_tests {
         assert_ne!(
             base,
             fixed_prefix_hash(&prompt(vec![item("preset", "규칙"), item("character", "세라피나"), item("chat", "안녕")]))
+        );
+        // 대화 뒤 동적 규칙·동적 월드인포가 달라져도 고정 앞부분 해시는 같음
+        let dyn_wi_a = PromptMessageItem {
+            role: PromptRole::System,
+            content: "동적 A".into(),
+            token: 1,
+            images: vec![],
+            source: Some(PromptSource::named("world_info", "dynamic")),
+        };
+        let dyn_wi_b = PromptMessageItem {
+            role: PromptRole::System,
+            content: "동적 B".into(),
+            token: 1,
+            images: vec![],
+            source: Some(PromptSource::named("world_info", "dynamic")),
+        };
+        assert_eq!(
+            fixed_prefix_hash(&prompt(vec![
+                item("preset", "규칙"),
+                item("character", "세라"),
+                dyn_wi_a,
+                item("dynamic_rules", "Now: 10:00"),
+            ])),
+            fixed_prefix_hash(&prompt(vec![
+                item("preset", "규칙"),
+                item("character", "세라"),
+                dyn_wi_b,
+                item("dynamic_rules", "Now: 10:05"),
+            ]))
         );
     }
 }

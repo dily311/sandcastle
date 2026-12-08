@@ -30,28 +30,114 @@ pub(super) struct EnrichedContext {
     pub(super) memory_static_ids: std::collections::HashSet<String>,
 }
 
+/// 텍스트 안에 캐시를 깨뜨리는 변동 매크로(고정되지 않은 실시간 시각·변수)가 들어 있는가
+pub(super) fn has_volatile_macro(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let time_volatile =
+        !crate::service::prompt::prompt_manager::is_phone_clock_fixed() && (lower.contains("{{phone_time}}") || lower.contains("{{phone_datetime}}"));
+    time_volatile || lower.contains("{{getvar::") || lower.contains("{{getglobalvar::")
+}
+
+/// 폰 모드 기본 시스템 프롬프트 주입: 정적이면 `system_rules`, 실시간 시각·변수 매크로가 있으면 캐시 보호를 위해 `dynamic_rules`에 넣는다.
+pub(super) fn push_phone_mode_prompt(conv: &crate::models::conversation::Conversation, fallback: &ChatRequest, context: &mut ChatContext) {
+    if let Some(prompt) = ConversationMode::parse_or_default(&conv.mode).system_prompt(&fallback.phone_mode_prompt) {
+        if has_volatile_macro(&prompt) {
+            context.dynamic_rules.push(prompt);
+        } else {
+            context.system_rules.push(prompt);
+        }
+    }
+}
+
+/// 대화 턴과 컨텍스트 미리보기가 공통으로 주입하는 정적/동적 모드·스케줄·약속 규칙.
+/// - 정적 규칙(`switch_offer`, `phone_extras::rule`) → `system_rules` (앞부분 캐시 유지)
+/// - 동적 규칙(`phone_life::rule`, `schedule_edit::rule`, `appointments::ai_rule`) → `dynamic_rules` (대화 뒤 꼬리)
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn enrich_context(
+pub(super) async fn apply_preview_turn_rules(
+    app: &AppHandle,
+    db: &crate::db::conn::DbPool,
+    conv: &crate::models::conversation::Conversation,
+    me: &Side,
+    other: &Side,
+    preset_prompts: &crate::service::app_prompts::PresetPrompts,
+    context: &mut ChatContext,
+) {
+    let phone_mode = matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone);
+    let reply_life = app
+        .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+        .and_then(|s| s.0.lock().ok().map(|g| g.phone.reply_life))
+        .unwrap_or(false);
+    let life_sched = if other.kind == "character" {
+        super::super::proactive::schedule_of(app, db, &other.id).await
+    } else {
+        super::super::schedule::CharSchedule::default()
+    };
+    let schedule_edit = other.kind == "character"
+        && !life_sched.slots.is_empty()
+        && app
+            .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+            .and_then(|s| s.0.lock().ok().map(|g| g.schedule.ai_edit))
+            .unwrap_or(false);
+    let schedule_wm = super::super::schedule::now_week_minute();
+    let schedule_rule = schedule_edit.then(|| super::super::schedule_edit::rule(&other.name, &life_sched.slots, &life_sched.status(schedule_wm, now_ms())));
+    let appointment_rule = (other.kind == "character"
+        && me.kind == "persona"
+        && crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SCHEDULE)
+        && app
+            .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+            .and_then(|s| s.0.lock().ok().map(|g| g.schedule.ai_appointments))
+            .unwrap_or(false))
+    .then(|| super::super::appointments::ai_rule(&other.name, &me.name, now_ms()));
+    let life = super::super::phone_life::load(reply_life, db, phone_mode, (&me.kind, &me.id), (&other.kind, &other.id), life_sched, 0).await;
+
+    let switch_offer = crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::PHONE)
+        && app
+            .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+            .and_then(|s| s.0.lock().ok().map(|g| g.phone.switch_offer))
+            .unwrap_or(false);
+    if switch_offer {
+        context.system_rules.push(crate::service::app_prompts::switch_offer(
+            if phone_mode { "chat" } else { "phone" },
+            preset_prompts,
+        ));
+    }
+    if phone_mode {
+        let stickers = super::super::phone_extras::sticker_names(app);
+        context.system_rules.push(super::super::phone_extras::rule(&other.name, &me.name, &stickers));
+    }
+    if let Some(l) = &life {
+        context.dynamic_rules.push(super::super::phone_life::rule(l, &other.name, &me.name));
+    }
+    if let Some(r) = &schedule_rule {
+        context.dynamic_rules.push(r.clone());
+    }
+    if let Some(r) = &appointment_rule {
+        context.dynamic_rules.push(r.clone());
+    }
+}
+
+/// 모든 특수 턴(대필·/gen·엿보기)과 일반 턴이 공유하는 컨텍스트 보강:
+/// 작가 노트·약속(동적)·변수 트리거(동적)·요약·정적 기억·대화별 프로필·폰 연결·폰 모드 프롬프트.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn enrich_shared_context(
     app: Option<&AppHandle>,
     db: &crate::db::conn::DbPool,
-    settings: &SettingsState<AppSetting>,
     conv: &crate::models::conversation::Conversation,
     fallback: &ChatRequest,
-    other: &Side,
     preset_id: Option<&str>,
     preset_prompts: &crate::service::app_prompts::PresetPrompts,
     var_defs: &[crate::models::conversation::VarDef],
     base_vars: &Map<String, Value>,
     context: &mut ChatContext,
-) -> Result<EnrichedContext> {
+) -> (Option<crate::service::summary::SummaryUse>, Option<String>, std::collections::HashSet<String>) {
     // 대화별 메모·작가 노트 (오른쪽 패널)
     crate::service::chat::notes::apply(context, conv.meta.as_ref());
-    // 약속 (5-O-6-2, ADR-041 ⑥): 스케줄 기능이 켜졌을 때 대화 캐릭터 × 페르소나의 다가오는 약속
+    // 약속 (5-O-6-2, ADR-041 ⑥): 현재 시각(`Now:`)이 매 분 바뀌므로 캐시 보호를 위해 `dynamic_rules`에 넣는다
     if app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::SCHEDULE)) {
         let persona_id = resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await;
         let (char_name, user_name) = (context.char_name.clone().unwrap_or_default(), context.user_name.clone().unwrap_or_default());
         if let Some(rule) = super::super::appointments::rule_for(db, &conv.character_id, &persona_id, &char_name, &user_name).await {
-            context.system_rules.push(rule);
+            context.dynamic_rules.push(rule);
         }
     }
     // 변수 트리거 (5-O-5, ADR-041 ⑤): 상태창·변수 플러그인이 켜졌을 때만
@@ -59,7 +145,7 @@ pub(super) async fn enrich_context(
         super::super::vars::apply_triggers(context, var_defs, base_vars);
     }
 
-    // 대화 요약 (3-D, ADR-016): 켜져 있으면 대화 기록 바로 앞에 (history에 넣으면 토큰 한도에서 가장 먼저 잘리고, 맨 앞 규칙에 넣으면 캐시가 깨짐)
+    // 대화 요약 (3-D, ADR-016): 켜져 있으면 대화 기록 바로 앞에
     let summary_on = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::SUMMARY));
     let summary_use = if summary_on {
         match crate::service::summary::block_for(db, &conv.id).await {
@@ -137,11 +223,28 @@ pub(super) async fn enrich_context(
         }
     }
 
-    if let Some(prompt) = ConversationMode::parse_or_default(&conv.mode).system_prompt(&fallback.phone_mode_prompt) {
-        context.system_rules.push(prompt);
-    }
+    push_phone_mode_prompt(conv, fallback, context);
+    (summary_use, memory_static_hash, memory_static_ids)
+}
 
-    let images_on = app.is_some_and(images_feature_on);
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn enrich_context(
+    app: Option<&AppHandle>,
+    db: &crate::db::conn::DbPool,
+    settings: &SettingsState<AppSetting>,
+    conv: &crate::models::conversation::Conversation,
+    fallback: &ChatRequest,
+    other: &Side,
+    preset_id: Option<&str>,
+    preset_prompts: &crate::service::app_prompts::PresetPrompts,
+    var_defs: &[crate::models::conversation::VarDef],
+    base_vars: &Map<String, Value>,
+    context: &mut ChatContext,
+) -> Result<EnrichedContext> {
+    let (summary_use, memory_static_hash, memory_static_ids) =
+        enrich_shared_context(app, db, conv, fallback, preset_id, preset_prompts, var_defs, base_vars, context).await;
+
+    let images_on = conv.images_enabled && app.is_some_and(images_feature_on);
     let loaded_images = match (app, other.character_id()) {
         (Some(a), Some(cid)) if images_on => load_enabled_images(a, db, cid).await?,
         _ => LoadedCharacterImages {
@@ -237,8 +340,12 @@ pub(crate) fn fixed_prefix_hash(prompt: &PromptMessage) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for m in &prompt.messages {
-        match m.source.as_ref().map(|s| s.kind.as_str()) {
-            Some("chat" | "author_note" | "inject" | "user_input" | "recall" | "qr" | "regen_extra") => break,
+        let src = m.source.as_ref();
+        if src.is_some_and(|s| s.kind == "world_info" && s.name.as_deref() == Some("dynamic")) {
+            break;
+        }
+        match src.map(|s| s.kind.as_str()) {
+            Some("chat" | "author_note" | "inject" | "user_input" | "recall" | "qr" | "regen_extra" | "dynamic_rules") => break,
             Some("plugin" | "ghost") => continue,
             _ => {}
         }
@@ -254,8 +361,13 @@ pub(crate) fn compute_prompt_cache_diag(prompt: &PromptMessage, history_truncate
     let mut mid_chat_injection = false;
     for (idx, m) in prompt.messages.iter().enumerate() {
         let t = m.token.max(0) as u32;
-        let kind = m.source.as_ref().map(|s| s.kind.as_str());
+        let src = m.source.as_ref();
+        let kind = src.map(|s| s.kind.as_str());
+        let is_dynamic_wi = src.is_some_and(|s| s.kind == "world_info" && s.name.as_deref() == Some("dynamic"));
         if !seen_chat {
+            if is_dynamic_wi {
+                break;
+            }
             match kind {
                 Some("chat") => {
                     seen_chat = true;
@@ -275,9 +387,9 @@ pub(crate) fn compute_prompt_cache_diag(prompt: &PromptMessage, history_truncate
                     }
                     break;
                 }
-                Some("user_input" | "recall" | "memory_graph" | "qr" | "regen_extra") => break,
+                Some("user_input" | "recall" | "memory_graph" | "qr" | "regen_extra" | "dynamic_rules") => break,
                 _ => {
-                    let src_name = m.source.as_ref().and_then(|s| s.name.as_deref());
+                    let src_name = src.and_then(|s| s.name.as_deref());
                     if let Some(k) = kind {
                         if post_chat.iter().any(|(pk, pn)| *pk == k && pn.as_deref() == src_name) {
                             break;
@@ -289,11 +401,13 @@ pub(crate) fn compute_prompt_cache_diag(prompt: &PromptMessage, history_truncate
         } else if kind == Some("chat") {
             stable += t;
         } else {
-            if prompt
-                .messages
-                .iter()
-                .skip(idx + 1)
-                .any(|x| x.source.as_ref().map(|s| s.kind.as_str()) == Some("chat"))
+            if !is_dynamic_wi
+                && kind != Some("dynamic_rules")
+                && prompt
+                    .messages
+                    .iter()
+                    .skip(idx + 1)
+                    .any(|x| x.source.as_ref().map(|s| s.kind.as_str()) == Some("chat"))
             {
                 mid_chat_injection = true;
             }
@@ -321,6 +435,9 @@ fn inspect_prefix_volatility(
     let has_vars_slot = |s: &str| s.to_ascii_lowercase().contains("{{vars}}");
 
     let mut prefix_texts: Vec<&str> = vec![character.description.as_str(), persona.description.as_str()];
+    for rule in &context.system_rules {
+        prefix_texts.push(rule.as_str());
+    }
     if let Some(s) = character.system_prompt_override.as_deref() {
         prefix_texts.push(s);
     }
@@ -328,18 +445,23 @@ fn inspect_prefix_volatility(
         prefix_texts.push(s);
     }
 
-    let mut wi_before_chat = true;
-    let mut vars_slot_in_prefix = context.util_prompts.contains_key("vars") && preset.is_none_or(|p| p.blocks.is_empty());
+    // 동적(키워드·재귀) 월드인포는 worldInfoAfter가 명시적으로 chatHistory 앞에 있을 때만 앞부분에 들어간다.
+    // 기본 배치·default 프리셋처럼 worldInfoBefore만 있으면 PromptManager가 동적 항목을 자동으로 대화 뒤 동적 꼬리에 배치한다.
+    let mut const_wi_before_chat = true;
+    let mut dynamic_wi_before_chat = false;
+    let mut vars_slot_in_prefix = false;
 
     if let Some(p) = preset.filter(|p| !p.blocks.is_empty()) {
         let mut rel: Vec<_> = p.blocks.iter().filter(|b| b.enabled && b.position != "in_chat").collect();
         rel.sort_by_key(|b| b.sort_order);
-        let mut wi_idx = None;
+        let mut wi_before_idx = None;
+        let mut wi_after_idx = None;
         let mut ch_idx = None;
         for (i, b) in rel.iter().enumerate() {
             let norm = b.identifier.to_ascii_lowercase().replace('_', "");
             match norm.as_str() {
-                "worldinfo" | "worldinfobefore" | "worldinfoafter" if wi_idx.is_none() => wi_idx = Some(i),
+                "worldinfo" | "worldinfobefore" if wi_before_idx.is_none() => wi_before_idx = Some(i),
+                "worldinfoafter" if wi_after_idx.is_none() => wi_after_idx = Some(i),
                 "chathistory" if ch_idx.is_none() => ch_idx = Some(i),
                 _ => {}
             }
@@ -350,16 +472,21 @@ fn inspect_prefix_volatility(
                 }
             }
         }
-        wi_before_chat = match (wi_idx, ch_idx) {
+        const_wi_before_chat = match (wi_before_idx.or(wi_after_idx), ch_idx) {
             (None, _) => true,
             (Some(w), Some(c)) => w < c,
             (Some(_), None) => true,
         };
+        dynamic_wi_before_chat = match (wi_after_idx, ch_idx) {
+            (Some(w), Some(c)) => w < c,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
     }
 
-    let has_dynamic_wi_before_chat = wi_before_chat && context.world_info.iter().any(|e| e.enabled && !e.constant && !e.content.trim().is_empty());
-    if wi_before_chat {
-        for e in context.world_info.iter().filter(|e| e.enabled) {
+    let has_dynamic_wi_before_chat = dynamic_wi_before_chat && context.world_info.iter().any(|e| e.enabled && !e.constant && !e.content.trim().is_empty());
+    for e in context.world_info.iter().filter(|e| e.enabled) {
+        if (e.constant && const_wi_before_chat) || (!e.constant && dynamic_wi_before_chat) {
             prefix_texts.push(e.content.as_str());
         }
     }
@@ -533,6 +660,9 @@ async fn compute_context(
     }
 
     let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, preset_id.as_deref().unwrap_or_default()).await;
+    if let Some(a) = app {
+        apply_preview_turn_rules(a, db, &conv, &me, &other, &preset_prompts, &mut context).await;
+    }
     let var_defs = match app {
         Some(a) => ai_var_defs(a, db, &conv.character_id).await,
         None => vec![],

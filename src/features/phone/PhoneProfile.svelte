@@ -172,37 +172,10 @@
 		}
 	}
 
-	async function resolveProfilePrompt(charName: string): Promise<string> {
-		const fallback = [
-			`Based on the conversation so far and the character settings, generate messenger profile decoration data for '{{char}}' as a single JSON object.`,
-			`Output only the raw JSON object with no explanation or code fences, and write all text values in the language of the conversation.`,
-			`Format:`,
-			`{`,
-			`  "status": "Short status message shown under the name (around 15 chars)",`,
-			`  "note": "Short mood memo shown on the profile background (1-2 lines, \\n allowed)",`,
-			`  "bgmTitle": "Profile music title fitting the character's mood",`,
-			`  "bgmArtist": "Profile music artist name"`,
-			`}`,
-		].join("\n");
-		try {
-			const [ps, defs] = await Promise.all([
-				call(commands.getPluginSetting(), { source: "phone", silent: true }).catch(() => null),
-				call(commands.defaultAppPrompts(), { source: "phone", silent: true }).catch(() => null),
-			]);
-			const slot = ps?.prompts?.phoneProfile;
-			const chosen = slot?.items.find((v) => v.id === slot.selected)?.text.trim();
-			const tpl = chosen || defs?.phoneProfile?.items[0]?.text || fallback;
-			return tpl.replaceAll("{{char}}", charName);
-		} catch {
-			return fallback.replaceAll("{{char}}", charName);
-		}
-	}
-
 	async function generateWithAi() {
 		if (generating) return;
 		generating = true;
 		try {
-			const prompt = await resolveProfilePrompt(target.name);
 			let cid = convId;
 			if (!cid) {
 				const chatWho = target.chatWho ?? target.who;
@@ -212,7 +185,8 @@
 				toasts.error($_("phoneProfileUi.openChatFirstErr"));
 				return;
 			}
-			const raw = await call(commands.phoneGenerateProfile(cid, prompt), { source: "phone" });
+			// 빈 문자열을 넘기면 백엔드가 해당 대화의 프리셋 > 전역 > 기본값 순으로 phoneProfile 슬롯을 적용한다
+			const raw = await call(commands.phoneGenerateProfile(cid, ""), { source: "phone" });
 			const parsed = parseAiJson(raw);
 			if (!parsed) {
 				toasts.error($_("phoneProfileUi.aiParseErr"));

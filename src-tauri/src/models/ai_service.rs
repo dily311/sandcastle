@@ -217,8 +217,13 @@ pub struct ContextRequest {
 
 #[derive(Serialize, Clone, Default, specta::Type)]
 pub struct ChatContext {
-    /// 앱이 고정한 규칙. 프리셋보다 항상 앞에 들어가며 프리셋으로 바꿀 수 없다 (ADR-003)
+    /// 앱이 고정한 정적 규칙. 프리셋보다 항상 앞에 들어가며 프리셋으로 바꿀 수 없다 (ADR-003).
+    /// 프롬프트 캐시(Breakpoint 1) 유지를 위해 매 턴/매 분 변하는 값(시각·일과·상태 등)은 `dynamic_rules`에 넣는다.
     pub system_rules: Vec<String>,
+    /// 매 턴 또는 시간에 따라 변하는 동적 시스템 규칙(현재 시각·약속·일과 상태·변수 트리거·게임 런타임 상태 등).
+    /// 프롬프트 앞부분 캐시(Breakpoint 1·2)를 깨뜨리지 않도록 대화 기록·이번 입력 바로 뒤에 시스템 메시지로 주입된다.
+    #[serde(default)]
+    pub dynamic_rules: Vec<String>,
     /// 매크로 {{char}}
     pub char_name: Option<String>,
     /// 매크로 {{user}}

@@ -272,6 +272,18 @@
 					<PromptSlotEditor key="snsReply" desc={$_("phoneExtra.snsReplyDesc")} vars={"{{author}} · {{owner}}"} />
 					<PromptSlotEditor key="snsReact" desc={$_("phoneExtra.snsReactDesc")} vars={"{{owner}}"} />
 				</div>
+				<div class="prompt-group">
+					<h5>{$_("phoneExtra.snsXPromptHeading")}</h5>
+					<PromptSlotEditor key="snsX" desc={$_("phoneExtra.snsXPromptDesc")} vars={"{{owner}} · {{count}}"} />
+					<PromptSlotEditor key="snsXReply" desc={$_("phoneExtra.snsXReplyDesc")} vars={"{{author}} · {{owner}}"} />
+					<PromptSlotEditor key="snsXReact" desc={$_("phoneExtra.snsXReactDesc")} vars={"{{owner}}"} />
+				</div>
+				<div class="prompt-group">
+					<h5>{$_("phoneExtra.snsThreadicPromptHeading")}</h5>
+					<PromptSlotEditor key="snsThreadic" desc={$_("phoneExtra.snsThreadicPromptDesc")} vars={"{{owner}} · {{count}}"} />
+					<PromptSlotEditor key="snsThreadicReply" desc={$_("phoneExtra.snsThreadicReplyDesc")} vars={"{{owner}} · {{title}}"} />
+					<PromptSlotEditor key="snsThreadicReact" desc={$_("phoneExtra.snsThreadicReactDesc")} vars={"{{owner}}"} />
+				</div>
 			{/if}
 		</section>
 	{/if}

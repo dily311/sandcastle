@@ -176,7 +176,8 @@ pub async fn phone_peek(app: AppHandle, conversation_id: String, on_event: Chann
     crate::service::chat::chat_task::run(&app, &conversation_id, crate::service::chat::chat_task::ChatJob::Peek, on_event).await
 }
 
-/// 폰 캐릭터 개인 페이지(SNS 프로필·상태 메시지·게시물)를 대화 맥락을 바탕으로 AI가 생성한다
+/// 폰 캐릭터 개인 페이지(SNS 프로필·상태 메시지·게시물)를 대화 맥락을 바탕으로 AI가 생성한다.
+/// `prompt`가 비어 있으면 앱 프롬프트 `phoneProfile` 슬롯(프리셋 > 전역 > 기본값)을 자동으로 사용한다.
 #[tauri::command]
 #[specta::specta]
 pub async fn phone_generate_profile(
@@ -187,9 +188,24 @@ pub async fn phone_generate_profile(
     conversation_id: String,
     prompt: String,
 ) -> Result<String> {
-    let prompt = prompt.trim().to_string();
+    let mut prompt = prompt.trim().to_string();
     if prompt.is_empty() {
-        return Err(AppError::validation("프로필 생성 지시가 비어 있습니다", None));
+        let conv = conversation::get_conversation(&state.db, &conversation_id).await?;
+        let character = conversation::get_character(&state.db, &conv.character_id).await?;
+        let persona_id = conversation::resolve_conv_persona(&state.db, &conv.persona_id, &conv.character_id).await;
+        let persona = conversation::get_persona(&state.db, &persona_id).await?;
+        let (_, other, _) = crate::service::chat::phone::sides(&state.db, conv.meta.as_ref(), &character, &persona).await?;
+        let mut fallback = crate::service::chat::chat_manager::current_conv_request(&settings)
+            .map_err(|e| e.downcast::<AppError>().unwrap_or_else(|e| AppError::internal(e.to_string())))?;
+        crate::service::chat::chat_manager::phone_defaults(&app, &conv.mode, &mut fallback);
+        let preset_id = conv
+            .prompt_preset_id
+            .clone()
+            .filter(|s| !s.is_empty())
+            .or(character.default_prompt_preset_id.clone().filter(|s| !s.is_empty()))
+            .unwrap_or(fallback.preset_id);
+        let preset_prompts = crate::service::app_prompts::PresetPrompts::load(&state.db, &preset_id).await;
+        prompt = crate::service::app_prompts::phone_profile(&other.name, &preset_prompts);
     }
     let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, "phone", "폰 개인 페이지 생성", false).owner_ref(&conversation_id);
     tasks

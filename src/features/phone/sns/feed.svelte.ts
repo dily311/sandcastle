@@ -1,13 +1,20 @@
 // 폰 SNS 피드 데이터 (5-M-2-3, ADR-040): 게시물·넣을 수 있는 대화(칩)·끈 대화.
 // 화면 상태(열어 둔 계정·쓰기 창)는 화면 쪽에 둔다. 끈 대화는 폰 주인별로 이 기기에 기억한다.
+import { untrack } from "svelte";
 import { call, commands } from "$shared/ipc/client";
 import type { SnsComment, SnsPost, SnsPostInput, SnsSource } from "$ipc/bindings";
 import type { Who } from "../phone.svelte";
 
 const src = { source: "sns" };
-/** 지금 만드는 앱 (다른 SNS는 슬롯·스킨을 더해 같은 저장소를 씀) */
-export const SNS_APP = "instagram";
+export type SnsAppId = "instagram" | "x" | "threadic";
+/** 지금 만드는 기본 앱 (인스타그램) */
+export const SNS_APP: SnsAppId = "instagram";
 const EXCLUDE_KEY = "sc-sns-exclude";
+
+/** 게시물 meta를 안전하게 객체로 읽는다 */
+export function postMeta(p: SnsPost): Record<string, unknown> {
+	return p.meta && typeof p.meta === "object" && !Array.isArray(p.meta) ? (p.meta as Record<string, unknown>) : {};
+}
 
 function loadExclude(): Record<string, string[]> {
 	try {
@@ -21,6 +28,7 @@ function loadExclude(): Record<string, string[]> {
 export type Author = { kind: string; id: string | null; name: string };
 
 class SnsFeed {
+	app = $state<SnsAppId>("instagram");
 	owner = $state<Who | null>(null);
 	posts = $state<SnsPost[]>([]);
 	sources = $state<SnsSource[]>([]);
@@ -30,6 +38,8 @@ class SnsFeed {
 	refreshing = $state(false);
 	private loadToken = 0;
 	private refreshToken = 0;
+	private activeKey = "";
+	private inFlightKey = "";
 	/** 그리는 중인 게시물 id */
 	drawing = $state<Record<string, boolean>>({});
 	private excludeAll = $state<Record<string, string[]>>(loadExclude());
@@ -47,17 +57,33 @@ class SnsFeed {
 		localStorage.setItem(EXCLUDE_KEY, JSON.stringify(this.excludeAll));
 	}
 
-	async load(owner: Who) {
+	async load(owner: Who, app: SnsAppId = "instagram") {
+		const nextKey = `${app}:${owner.kind}:${owner.id}`;
+		// 같은 (앱, 주인) 조회가 이미 진행 중이면 중복 DB 요청을 막는다
+		if (this.inFlightKey === nextKey) return;
+		const changed = this.activeKey !== nextKey;
+		this.activeKey = nextKey;
+		this.inFlightKey = nextKey;
 		const token = ++this.loadToken;
-		this.owner = owner;
-		this.used = null;
-		this.loading = true;
+		// $effect 안에서 호출돼도 내부 $state 읽기/쓰기로 재귀 트리거(effect_update_depth_exceeded)가 발생하지 않도록 untrack 처리
+		untrack(() => {
+			if (changed) {
+				this.app = app;
+				this.owner = { kind: owner.kind, id: owner.id };
+				this.posts = [];
+			} else if (!this.owner) {
+				this.owner = { kind: owner.kind, id: owner.id };
+			}
+			this.used = null;
+			this.loading = true;
+		});
 		try {
-			const [posts, sources] = await Promise.all([call(commands.listSnsPosts(SNS_APP, owner.kind, owner.id), src), call(commands.listSnsSources(owner.kind, owner.id), src)]);
+			const [posts, sources] = await Promise.all([call(commands.listSnsPosts(app, owner.kind, owner.id), src), call(commands.listSnsSources(owner.kind, owner.id), src)]);
 			if (this.loadToken !== token) return;
 			this.posts = posts;
 			this.sources = sources;
 		} finally {
+			if (this.inFlightKey === nextKey) this.inFlightKey = "";
 			if (this.loadToken === token) this.loading = false;
 		}
 	}
@@ -65,13 +91,14 @@ class SnsFeed {
 	/** 새로고침 (AI 한 번 — 누른 것이 실행 주체). `drawAll`이면 새 게시물 그림을 하나씩 그린다(게시물마다 이미지 요금) */
 	async refresh(drawAll = false) {
 		const o = this.owner;
+		const app = this.app;
 		if (!o || this.refreshing) return;
 		const token = ++this.refreshToken;
 		this.refreshing = true;
 		let fresh: SnsPost[] = [];
 		try {
-			const r = await call(commands.snsRefresh(SNS_APP, o.kind, o.id, this.exclude), src);
-			if (this.refreshToken !== token || this.owner !== o) return;
+			const r = await call(commands.snsRefresh(app, o.kind, o.id, this.exclude), src);
+			if (this.refreshToken !== token || this.owner !== o || this.app !== app) return;
 			fresh = r.posts;
 			this.posts = [...r.posts, ...this.posts];
 			this.used = r.used.map((s) => s.conversationId);
@@ -107,6 +134,18 @@ class SnsFeed {
 
 	async like(p: SnsPost) {
 		this.put(await call(commands.setSnsPostLiked(p.id, !p.liked), src));
+	}
+	/** X 재게시 토글 (AI 호출 없음) */
+	async toggleRepost(p: SnsPost) {
+		const m = postMeta(p);
+		const next = !m.reposted;
+		const count = Math.max(0, Number(m.reposts ?? 0) + (next ? 1 : -1));
+		await this.save({ ...toInput(p), meta: { ...m, reposted: next, reposts: count } });
+	}
+	/** X 북마크 토글 (AI 호출 없음) */
+	async toggleBookmark(p: SnsPost) {
+		const m = postMeta(p);
+		await this.save({ ...toInput(p), meta: { ...m, bookmarked: !m.bookmarked } });
 	}
 	async save(input: SnsPostInput) {
 		const p = await call(commands.saveSnsPost(input), src);

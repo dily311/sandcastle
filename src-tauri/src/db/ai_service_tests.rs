@@ -80,13 +80,20 @@ async fn default_preset_is_seeded_and_builds() {
     sqlx::migrate!("src/db/migrations").run(&pool).await.unwrap();
     let p = PromptManager::load_preset(&pool, Some("default")).await.unwrap().expect("기본 프리셋");
     assert_eq!(p.preset.name, "Default");
-    assert_eq!(p.blocks.len(), 8);
+    assert_eq!(p.blocks.len(), 9);
     assert!(p.blocks.iter().any(|b| b.identifier == "main" && b.content.contains("{{char}}'s next reply")));
-    // 유틸 지시문 자리 (5-F-7-1, ADR-030 추가): 대화 기록 바로 앞
+    // 정적 유틸({{img_inprompt}}·{{multi_char}}·{{auto_image}})은 대화 기록 앞, 동적 유틸({{vars}}·{{phone_link}})은 대화 기록 뒤(캐시 보호)
     let order = |id: &str| p.blocks.iter().find(|b| b.identifier == id).map(|b| b.sort_order).unwrap();
     assert!(p
         .blocks
         .iter()
-        .any(|b| b.identifier == "utils" && b.content.contains("{{vars}}") && b.content.contains("{{img_inprompt}}")));
-    assert_eq!((order("utils") + 1, order("chatHistory") + 1), (order("chatHistory"), order("postHistory")));
+        .any(|b| b.identifier == "utils" && b.content.contains("{{img_inprompt}}") && !b.content.contains("{{vars}}")));
+    assert!(p
+        .blocks
+        .iter()
+        .any(|b| b.identifier == "dynamicUtils" && b.content.contains("{{vars}}") && b.content.contains("{{phone_link}}")));
+    assert_eq!(
+        (order("utils") + 1, order("chatHistory") + 1, order("dynamicUtils") + 1),
+        (order("chatHistory"), order("dynamicUtils"), order("postHistory"))
+    );
 }

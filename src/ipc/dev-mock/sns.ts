@@ -34,7 +34,7 @@ function post(input: SnsPostInput, id = nid("sp")): SnsPost {
 function comment(c: SnsCommentInput, at = Date.now()): SnsComment {
 	return { id: nid("sc"), postId: c.postId, authorKind: c.authorKind, authorId: c.authorId, authorName: c.authorName, text: c.text, createdAt: c.createdAt ?? at, updatedAt: at };
 }
-const base = (ownerKind: string, ownerId: string) => ({ id: null, app: "instagram", ownerKind, ownerId, imagePath: null, location: "", liked: false, meta: null });
+const base = (app: string, ownerKind: string, ownerId: string) => ({ id: null, app, ownerKind, ownerId, imagePath: null, location: "", liked: false, meta: null });
 
 const sources: SnsSource[] = [
 	{ conversationId: "c119", kind: "phone", title: "Seraphina", characterId: "sera", characterName: "Seraphina" },
@@ -44,31 +44,52 @@ const sources: SnsSource[] = [
 export const snsHandlers: Record<string, Handler> = {
 	list_sns_posts: ({ snsApp, ownerKind, ownerId }) => posts.filter((p) => p.app === snsApp && p.ownerKind === ownerKind && p.ownerId === ownerId).sort((a, b) => b.createdAt - a.createdAt),
 	list_sns_sources: () => sources,
-	sns_preview: ({ exclude }) => {
+	sns_preview: ({ snsApp, exclude }) => {
+		const appName = snsApp === "x" ? "X (formerly Twitter) timeline" : snsApp === "threadic" ? "Threadic anonymous bulletin board" : "Instagram feed";
 		const ex = (exclude as string[]) ?? [];
 		const used = sources.filter((s) => !ex.includes(s.conversationId));
-		const prompt = "You write the Instagram feed that Min sees in this story right now: 10 new posts, as one JSON object and nothing else (no code fences).\n…\n\n[Accounts]\n- Seraphina: A gentle forest guardian.\n- Aria: A knight in training.\n\n[Recent events]\n" + used.map((s) => `[${s.kind === "phone" ? "text messages" : "story scene"} between Min and ${s.characterName}]\nMin: 여기 어디예요??\n${s.characterName}: 제 오두막이에요`).join("\n\n");
+		const prompt = `You write the ${appName} that Min sees in this story right now: 10 new posts, as one JSON object and nothing else (no code fences).\n…\n\n[Accounts]\n- Seraphina: A gentle forest guardian.\n- Aria: A knight in training.\n\n[Recent events]\n` + used.map((s) => `[${s.kind === "phone" ? "text messages" : "story scene"} between Min and ${s.characterName}]\nMin: 여기 어디예요??\n${s.characterName}: 제 오두막이에요`).join("\n\n");
 		const [rules, rest] = prompt.split("\n…\n");
 		const messages = [
 			{ role: "system", content: rules, source: "preset" },
 			{ role: "system", content: "Eldoria is a quiet forest kingdom.", source: "world_info" },
 			{ role: "system", content: rest.split("\n\n[Recent events]")[0].trim(), source: "preset" },
-			{ role: "user", content: "[Recent events]" + (rest.split("[Recent events]")[1] ?? "") + "\n\nWrite the feed now.", source: "user_input" },
+			{ role: "user", content: "[Recent events]" + (rest.split("[Recent events]")[1] ?? "") + (snsApp === "threadic" ? "\n\nWrite the threads now." : "\n\nWrite the feed now."), source: "user_input" },
 		];
 		return { messages, used, tokens: Math.round(prompt.length / 3), maxTokens: 16000, presetId: "sns" };
 	},
-	sns_refresh: async ({ ownerKind, ownerId, exclude }) => {
+	sns_refresh: async ({ snsApp, ownerKind, ownerId, exclude }) => {
 		await new Promise((r) => setTimeout(r, 600));
-		const o = base(String(ownerKind), String(ownerId));
+		const app = String(snsApp ?? "instagram");
+		const o = base(app, String(ownerKind), String(ownerId));
 		const now = Date.now();
-		const made = [
-			post({ ...o, authorKind: "character", authorId: "sera", authorName: "Seraphina", handle: "sera.forest", caption: "오늘 딴 약초들 🌿 손님이 와서 차를 한 잔 더 끓였어요 #엘도리아", imagePrompt: "fresh herbs drying on a wooden table in a forest cottage, soft morning light", location: "엘도리아 숲", likes: 42, createdAt: now - 25 * MIN }),
-			post({ ...o, authorKind: "extra", authorId: null, authorName: "Forest Cafe", handle: "forest.cafe", caption: "비 오는 날엔 따뜻한 허브티 ☕ 오늘만 1+1", imagePrompt: "a cozy cafe window with rain drops, herbal tea cups", likes: 88, createdAt: now - 95 * MIN }),
-			post({ ...o, authorKind: "character", authorId: "aria", authorName: "Aria", handle: "aria_knight", caption: "검술 연습 3시간째… 팔이 안 올라가요 😵", imagePrompt: "a training sword leaning on a stone wall at sunset", likes: 17, createdAt: now - 180 * MIN }),
-		];
+		let made: SnsPost[];
+		if (app === "x") {
+			made = [
+				post({ ...o, authorKind: "character", authorId: "sera", authorName: "Seraphina", handle: "sera_forest", caption: "비 온 뒤 숲 냄새가 유난히 짙네요. 손님용 허브티도 넉넉히 우려뒀어요 🌿 #엘도리아", imagePrompt: "herbal tea steaming by a rainy forest cottage window", likes: 64, meta: { reposts: 15, reposted: false, views: 1840, bookmarked: false, verified: true }, createdAt: now - 12 * MIN }),
+				post({ ...o, authorKind: "character", authorId: "aria", authorName: "Aria", handle: "aria_knight", caption: "오늘 검술 훈련 3시간 실화냐… 팔이 떨려서 물컵도 못 들겠음 @sera_forest 약초 파스 좀 주세요 살려줘", imagePrompt: "", likes: 38, meta: { reposts: 7, reposted: false, views: 920, bookmarked: false, verified: false, quoted: { author: "기사단 공지", handle: "eldoria_knights", text: "우천 시에도 오전 야외 훈련은 정상 진행합니다." } }, createdAt: now - 48 * MIN }),
+				post({ ...o, authorKind: "extra", authorId: null, authorName: "엘도리아 날씨봇", handle: "eldoria_weather", caption: "오후 3시 기준 남부 숲 소나기 그침 ☀️ 저녁 기온 14도 예상. 산책하기 좋은 날씨입니다.", imagePrompt: "", likes: 121, meta: { reposts: 44, reposted: false, views: 5400, bookmarked: false, verified: true }, createdAt: now - 110 * MIN }),
+			];
+			made[0].comments.push(comment({ id: null, postId: made[0].id, authorKind: "character", authorId: "aria", authorName: "Aria", text: "지금 바로 뛰어갑니다 🏃‍♀️", createdAt: now - 8 * MIN }) as never);
+		} else if (app === "threadic") {
+			made = [
+				post({ ...o, authorKind: "extra", authorId: null, authorName: "이름없음", handle: "anon", caption: "아까 엘도리아 숲 입구 쪽 지나가는데 약초 바구니 들고 걷던 사람 봤거든\n분위기 진짜 무슨 동화 속 사람 같더라 혹시 누구인지 아는 레스더 있음?", imagePrompt: "", likes: 18, meta: { board: "잡담", title: "오늘 숲 입구에서 본 사람 아냐", anonymous: true }, createdAt: now - 15 * MIN }),
+				post({ ...o, authorKind: "extra", authorId: null, authorName: "이름없음", handle: "anon", caption: "비 오는 날 야외 훈련 강행하는 거 진짜 에바 아니냐\n갑옷 다 젖어서 무거워 죽겠음… 다들 오늘 하루 어땠어?", imagePrompt: "", likes: 27, meta: { board: "속마음", title: "기사단 훈련 너무 빡세서 현타온다", anonymous: true }, createdAt: now - 65 * MIN }),
+				post({ ...o, authorKind: "extra", authorId: null, authorName: "이름없음", handle: "anon", caption: "밤마다 오두막 쪽에서 은은한 허브 향이랑 불빛이 보이던데\n거기 길 잃은 여행자들 쉬어가는 곳 맞지? 차 엄청 맛있다는 소문 들음", imagePrompt: "", likes: 11, meta: { board: "일상", title: "남부 숲 오두막 소문 진짜임?", anonymous: true }, createdAt: now - 150 * MIN }),
+			];
+			made[0].comments.push(comment({ id: null, postId: made[0].id, authorKind: "extra", authorId: null, authorName: "이름없음", text: ">>1 헐 그거 세라피나 아님? 약초 바구니면 백퍼임", createdAt: now - 12 * MIN }) as never);
+			made[0].comments.push(comment({ id: null, postId: made[0].id, authorKind: "extra", authorId: null, authorName: "스레주", text: ">>2 오 맞다 그 이름 들어본 적 있어! 인사할걸 괜히 쫄아서 못함ㅋㅋ", createdAt: now - 9 * MIN }) as never);
+			made[1].comments.push(comment({ id: null, postId: made[1].id, authorKind: "extra", authorId: null, authorName: "이름없음", text: ">>1 고생한다 진짜… 끝나고 따뜻한 거 먹어", createdAt: now - 55 * MIN }) as never);
+		} else {
+			made = [
+				post({ ...o, authorKind: "character", authorId: "sera", authorName: "Seraphina", handle: "sera.forest", caption: "오늘 딴 약초들 🌿 손님이 와서 차를 한 잔 더 끓였어요 #엘도리아", imagePrompt: "fresh herbs drying on a wooden table in a forest cottage, soft morning light", location: "엘도리아 숲", likes: 42, createdAt: now - 25 * MIN }),
+				post({ ...o, authorKind: "extra", authorId: null, authorName: "Forest Cafe", handle: "forest.cafe", caption: "비 오는 날엔 따뜻한 허브티 ☕ 오늘만 1+1", imagePrompt: "a cozy cafe window with rain drops, herbal tea cups", likes: 88, createdAt: now - 95 * MIN }),
+				post({ ...o, authorKind: "character", authorId: "aria", authorName: "Aria", handle: "aria_knight", caption: "검술 연습 3시간째… 팔이 안 올라가요 😵", imagePrompt: "a training sword leaning on a stone wall at sunset", likes: 17, createdAt: now - 180 * MIN }),
+			];
+			const c = comment({ id: null, postId: made[0].id, authorKind: "character", authorId: "aria", authorName: "Aria", text: "저도 차 마시러 갈래요!", createdAt: now - 20 * MIN });
+			made[0].comments.push(c as never);
+		}
 		posts.unshift(...made);
-		const c = comment({ id: null, postId: made[0].id, authorKind: "character", authorId: "aria", authorName: "Aria", text: "저도 차 마시러 갈래요!", createdAt: now - 20 * MIN });
-		made[0].comments.push(c as never);
 		const ex = (exclude as string[]) ?? [];
 		return { posts: made, used: sources.filter((s) => !ex.includes(s.conversationId)) };
 	},
@@ -106,7 +127,10 @@ export const snsHandlers: Record<string, Handler> = {
 		await new Promise((r) => setTimeout(r, 500));
 		const p = posts.find((x) => x.id === postId);
 		if (!p) throw new Error("게시물 없음");
-		const c = comment({ id: null, postId: p.id, authorKind: p.authorKind, authorId: p.authorId ?? null, authorName: p.authorName, text: "고마워요! 다음에 같이 가요 😊", createdAt: null });
+		const lastRes = p.comments.length + 1;
+		const c = p.app === "threadic"
+			? comment({ id: null, postId: p.id, authorKind: "extra", authorId: null, authorName: "이름없음", text: `>>${lastRes} 헐 진짜?? 나도 그거 궁금했음ㅋㅋ`, createdAt: null })
+			: comment({ id: null, postId: p.id, authorKind: p.authorKind, authorId: p.authorId ?? null, authorName: p.authorName, text: "고마워요! 다음에 같이 가요 😊", createdAt: null });
 		p.comments.push(c as never);
 		return c;
 	},
@@ -115,7 +139,20 @@ export const snsHandlers: Record<string, Handler> = {
 		const p = posts.find((x) => x.id === postId);
 		if (!p) throw new Error("게시물 없음");
 		p.likes = 12 + (p.liked ? 1 : 0);
-		for (const [name, id, text] of [["Seraphina", "sera", "예쁘다! 🌿"], ["Aria", "aria", "나도 데려가요"]] as const) p.comments.push(comment({ id: null, postId: p.id, authorKind: "character", authorId: id, authorName: name, text, createdAt: null }) as never);
+		if (p.app === "x") {
+			const meta = (p.meta && typeof p.meta === "object" && !Array.isArray(p.meta) ? { ...(p.meta as Record<string, unknown>) } : {}) as Record<string, unknown>;
+			meta.reposts = Math.max(Number(meta.reposts ?? 0), 4 + (meta.reposted ? 1 : 0));
+			p.meta = meta as SnsPost["meta"];
+		}
+		if (p.app === "threadic") {
+			for (const text of [">>1 오 흥미로운데? 갱신 기대할게", ">>1 나도 비슷한 일 겪은 적 있음ㅋㅋ", ">>2 ㅇㅈ 나도 구경하러 옴"]) {
+				p.comments.push(comment({ id: null, postId: p.id, authorKind: "extra", authorId: null, authorName: "이름없음", text, createdAt: null }) as never);
+			}
+		} else {
+			for (const [name, id, text] of [["Seraphina", "sera", "예쁘다! 🌿"], ["Aria", "aria", "나도 데려가요"]] as const) {
+				p.comments.push(comment({ id: null, postId: p.id, authorKind: "character", authorId: id, authorName: name, text, createdAt: null }) as never);
+			}
+		}
 		return p;
 	},
 	delete_sns_comment: ({ id }) => {

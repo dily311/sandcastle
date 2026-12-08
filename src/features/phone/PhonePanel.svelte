@@ -10,6 +10,7 @@
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import PhoneDefaults from "./PhoneDefaults.svelte";
 	import SnsContextPanel from "./sns/SnsContextPanel.svelte";
+	import type { SnsAppId } from "./sns/feed.svelte";
 	import { panel } from "$app/panel.svelte";
 	import ChatPanel from "$features/character/ChatPanel.svelte";
 	import type { ChatBookmark } from "$features/character/bookmarks";
@@ -27,10 +28,10 @@
 		draft,
 		onopenphonewindow,
 		focus = null,
-		sns = false,
+		snsApp = null,
 	}: {
 		/** SNS 앱을 보는 중 (5-M-12): 컨텍스트 탭이 SNS 프리셋·보낼 내용 */
-		sns?: boolean;
+		snsApp?: SnsAppId | null;
 		room: Conversation | null;
 		/** 일과 탭의 상대 (5-M-3): 열어 둔 프로필 또는 채팅방 상대 */
 		focus?: Who | null;
@@ -92,8 +93,8 @@
 			<p class="hint">{$_("phoneUi.scheduleNoFocus")}</p>
 		{/if}
 	</div>
-{:else if sns && panel.tab === "context"}
-	<SnsContextPanel />
+{:else if snsApp && panel.tab === "context"}
+	<SnsContextPanel app={snsApp} />
 {:else if conv && session && shared.has(panel.tab)}
 	<ChatPanel {conv} {session} {chapters} onjump={onjump ?? (() => {})} {oncard} {onopen} {me} {draft} />
 {:else if panel.tab === "context"}

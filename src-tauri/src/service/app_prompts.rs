@@ -155,6 +155,77 @@ pub fn sns_instagram(owner: &str, count: u32) -> String {
         .replace("{{count}}", &count.to_string())
 }
 
+/// 폰 SNS 피드 새로고침 — X(구 트위터): {{owner}} = 폰 주인, {{count}} = 게시물 수
+pub const DEFAULT_SNS_X: &str = "You write the X (formerly Twitter) timeline that {{owner}} sees in this story right now: {{count}} new posts, as one JSON object and nothing else (no code fences).
+- Most posts come from the accounts under [Accounts], in each one's own voice, reflecting their personality, what they are doing now, and the recent events below. Add a few posts from other accounts that fit the world (friends, local news, meme accounts, fan/community accounts, strangers) with made-up names.
+- Never write a post or a reply as {{owner}}. Other accounts may reply to posts, and may mention {{owner}}.
+- Write short, punchy X-style posts (thoughts, quick updates, banter, hashtags, @mentions) in the language of the recent events (or of the account descriptions if there are none).
+- image: optional English photo description for an image model (leave empty \"\" for text-only posts — many X posts have no photo).
+- quoted: optional quoted post object {\"author\":\"name\",\"handle\":\"handle\",\"text\":\"short text\"} (omit or null when not quoting).
+Format:
+{\"posts\":[{\"author\":\"exact account name\",\"handle\":\"lowercase_handle\",\"caption\":\"short post text\",\"image\":\"\",\"likes\":48,\"reposts\":12,\"views\":1340,\"verified\":false,\"minutesAgo\":18,\"comments\":[{\"author\":\"name\",\"text\":\"short reply\"}]}]}";
+
+/// 폰 SNS 답글 — X: {{author}} = 게시물 주인, {{owner}} = 폰 주인
+pub const DEFAULT_SNS_X_REPLY: &str = "You are {{author}} on X (formerly Twitter). {{owner}} just left the last reply on your post below. Write {{author}}'s reply: one or two short, punchy sentences in {{author}}'s voice, in the language of the reply. Output only the reply text, without a name or quotes.";
+
+/// 폰 SNS 반응 — X: {{owner}} = 폰 주인
+pub const DEFAULT_SNS_X_REACT: &str = "{{owner}} just posted on X (formerly Twitter) below. Write how people react, as one JSON object and nothing else (no code fences): {\"likes\": number of likes, \"reposts\": number of reposts, \"comments\": [{\"author\": \"name\", \"text\": \"short reply\"}]}.
+- 2 to 4 replies, mostly from the accounts under [Accounts] in their own voice, maybe one from another fitting account with a made-up name.
+- Never write a reply as {{owner}}. Write in the language of the post.";
+
+/// 폰 인터넷(스레딕) 스레드 목록 새로고침: {{owner}} = 폰 주인, {{count}} = 스레드 수
+pub const DEFAULT_SNS_THREADIC: &str = "You write an anonymous thread-style internet bulletin board (Threadic / 스레딕 style) that {{owner}} browses in this story right now: {{count}} active threads, as one JSON object and nothing else (no code fences).
+- Threads are posted by anonymous netizens (\"이름없음\" / \"익명\" or fitting anonymous nicknames) across boards like \"잡담\", \"연애\", \"속마음\", \"질문\", \"괴담\", \"뒷담\", \"일상\" (or English equivalents if the story is in English).
+- Mix threads that subtly reflect the world, local rumors, sightings or discussions touching on recent events and the characters under [Accounts], plus slice-of-life anonymous posts (some characters might even be secretly posting or replying anonymously in their own speech habits without giving away their real name unless natural).
+- Never write a thread or reply as {{owner}}.
+- Each thread has a catchy title, board name, >>1 opening post (caption), and 2 to 5 numbered replies (comments) using >>1, >>2 anchor references in lively anonymous board tone.
+- image: optional English photo description for an image model (usually empty \"\" unless a photo fits).
+- Write titles, boards, posts and replies in the language of the recent events (or of the account descriptions if there are none).
+Format:
+{\"posts\":[{\"board\":\"잡담\",\"title\":\"catchy thread title\",\"author\":\"이름없음\",\"caption\":\"opening >>1 post body\",\"image\":\"\",\"likes\":14,\"minutesAgo\":25,\"comments\":[{\"author\":\"이름없음\",\"text\":\">>1 reply text\"},{\"author\":\"스레주\",\"text\":\">>2 OP follow-up\"}]}]}";
+
+/// 폰 인터넷(스레딕) 레스 답글: {{owner}} = 폰 주인, {{title}} = 스레드 제목
+pub const DEFAULT_SNS_THREADIC_REPLY: &str = "You write the next anonymous reply (res / 레스) in the Threadic-style thread titled \"{{title}}\" below, right after {{owner}}'s last reply.
+- Reply naturally in anonymous board style, referencing the latest reply with >>N when fitting.
+- Output either one JSON object {\"author\":\"스레주 or 이름없음\",\"text\":\"reply text\"} or just the reply text, in the language of the thread. No code fences or explanations.";
+
+/// 폰 인터넷(스레딕) 새 스레드 반응: {{owner}} = 폰 주인
+pub const DEFAULT_SNS_THREADIC_REACT: &str = "{{owner}} just started a new anonymous thread (>>1) on a Threadic-style bulletin board below. Write how anonymous board users react, as one JSON object and nothing else (no code fences): {\"likes\": number of upvotes, \"comments\": [{\"author\": \"이름없음\", \"text\": \">>1 short anonymous reply\"}]}.
+- 3 to 5 lively anonymous replies (>>2, >>3, ...), using >>1 or >>2 anchors naturally; one or two may subtly mirror the speech habits of characters under [Accounts] browsing anonymously.
+- Never write a reply as {{owner}}. Write in the language of the thread.";
+
+pub fn sns_x(owner: &str, count: u32) -> String {
+    pick(|p| &p.sns_x, DEFAULT_SNS_X)
+        .replace("{{owner}}", owner)
+        .replace("{{count}}", &count.to_string())
+}
+
+pub fn sns_x_reply(author: &str, owner: &str) -> String {
+    pick(|p| &p.sns_x_reply, DEFAULT_SNS_X_REPLY)
+        .replace("{{author}}", author)
+        .replace("{{owner}}", owner)
+}
+
+pub fn sns_x_react(owner: &str) -> String {
+    pick(|p| &p.sns_x_react, DEFAULT_SNS_X_REACT).replace("{{owner}}", owner)
+}
+
+pub fn sns_threadic(owner: &str, count: u32) -> String {
+    pick(|p| &p.sns_threadic, DEFAULT_SNS_THREADIC)
+        .replace("{{owner}}", owner)
+        .replace("{{count}}", &count.to_string())
+}
+
+pub fn sns_threadic_reply(owner: &str, title: &str) -> String {
+    pick(|p| &p.sns_threadic_reply, DEFAULT_SNS_THREADIC_REPLY)
+        .replace("{{owner}}", owner)
+        .replace("{{title}}", title)
+}
+
+pub fn sns_threadic_react(owner: &str) -> String {
+    pick(|p| &p.sns_threadic_react, DEFAULT_SNS_THREADIC_REACT).replace("{{owner}}", owner)
+}
+
 /// 폰 ↔ 대화 연결 (5-H-8, ADR-034): 일반 대화가 받는 연결된 폰 대화의 글.
 /// 자리표시가 들어 있는데 모두 빈 줄은 빠진다 (요약이 없으면 요약 줄, 메시지가 없으면 마지막 시각 줄 등)
 pub const DEFAULT_PHONE_LINK_PHONE: &str =
@@ -500,6 +571,12 @@ pub fn defaults() -> AppPrompts {
         sns_instagram: default_slot(DEFAULT_SNS_INSTAGRAM),
         sns_reply: default_slot(DEFAULT_SNS_REPLY),
         sns_react: default_slot(DEFAULT_SNS_REACT),
+        sns_x: default_slot(DEFAULT_SNS_X),
+        sns_x_reply: default_slot(DEFAULT_SNS_X_REPLY),
+        sns_x_react: default_slot(DEFAULT_SNS_X_REACT),
+        sns_threadic: default_slot(DEFAULT_SNS_THREADIC),
+        sns_threadic_reply: default_slot(DEFAULT_SNS_THREADIC_REPLY),
+        sns_threadic_react: default_slot(DEFAULT_SNS_THREADIC_REACT),
         schedule: default_slot(DEFAULT_SCHEDULE),
         phone_link_phone: default_slot(DEFAULT_PHONE_LINK_PHONE),
         phone_link_chat: default_slot(DEFAULT_PHONE_LINK_CHAT),
@@ -522,11 +599,16 @@ pub fn defaults() -> AppPrompts {
     }
 }
 
-pub fn ghost(me: &str, other: &str, len: &str) -> String {
-    pick(|p| &p.ghost, DEFAULT_GHOST)
+pub fn ghost(me: &str, other: &str, len: &str, preset: &PresetPrompts) -> String {
+    pick_in(preset, "ghost", |p| &p.ghost, DEFAULT_GHOST)
         .replace("{{user}}", me)
         .replace("{{char}}", other)
         .replace("{{length}}", len)
+}
+
+/// 폰 메신저 프로필 AI 꾸미기 지시문 (프리셋 > 전역 > 기본값)
+pub fn phone_profile(char_name: &str, preset: &PresetPrompts) -> String {
+    pick_in(preset, "phoneProfile", |p| &p.phone_profile, DEFAULT_PHONE_PROFILE).replace("{{char}}", char_name)
 }
 
 /// AI 한 주 일과 만들기 지시 (프리셋 없이 돌아 전역·기본만)
@@ -602,6 +684,18 @@ mod tests {
         assert!(!p.0.contains_key("translate"), "프리셋이 고칠 수 없는 슬롯은 무시");
         assert!(summary(&p).contains("{max}"), "글이 아니면 무시");
         assert!(PresetPrompts::from_settings(None).0.is_empty());
+
+        // ghost·phoneProfile 슬롯도 프리셋 오버라이드를 따른다
+        let gp = PresetPrompts::from_settings(Some(&serde_json::json!({
+            "appPrompts": {
+                "ghost": "GHOST {{user}} -> {{char}} ({{length}})",
+                "phoneProfile": "PROFILE {{char}}"
+            }
+        })));
+        assert_eq!(ghost("Min", "Aria", "short", &gp), "GHOST Min -> Aria (short)");
+        assert_eq!(phone_profile("Aria", &gp), "PROFILE Aria");
+        assert!(ghost("Min", "Aria", "short", &NO_PRESET).starts_with("[Ghostwrite request]"));
+        assert!(phone_profile("Aria", &NO_PRESET).contains("'Aria'"));
     }
 
     #[test]

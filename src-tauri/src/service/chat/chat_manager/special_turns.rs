@@ -62,21 +62,39 @@ impl ChatManager {
         if char_phone {
             phone_sides::apply_sides(&mut context, &me, &other);
         }
-        crate::service::chat::notes::apply(&mut context, conv.meta.as_ref());
-        if crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SUMMARY) {
-            if let Some((block, _)) = crate::service::summary::block_for(db, conversation_id).await {
-                context.memory_blocks.push(("summary".into(), block));
-            }
-        }
-        // 고급 기억: 보내기와 같은 원문 제외·줄거리 블록
         let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, &preset_id).await;
+        if matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {
+            let stickers = super::super::phone_extras::sticker_names(app);
+            context.system_rules.push(super::super::phone_extras::rule(&other.name, &me.name, &stickers));
+        }
+        let var_defs = ai_var_defs(app, db, &conv.character_id).await;
+        let base_vars = super::super::vars::current_vars(conv.meta.as_ref());
+        // 고급 기억: 보내기와 같은 원문 제외·줄거리 블록
         let mut memory_summary = super::context_preview::apply_memory_summary(Some(app), db, &conv, &preset_prompts, &mut context).await;
+        let _ = super::context_preview::enrich_shared_context(
+            Some(app),
+            db,
+            &conv,
+            &fallback,
+            Some(preset_id.as_str()),
+            &preset_prompts,
+            &var_defs,
+            &base_vars,
+            &mut context,
+        )
+        .await;
         super::context_preview::push_memory_summary(&mut memory_summary, &mut context);
+        if let Some(rule) = super::super::cast::multi_char_prompt(db, &context.world_info, &[], &preset_prompts).await {
+            context.util_prompts.insert("multi_char".into(), rule);
+        }
+        if let Some(rule) = super::super::vars::prompt_rule(&var_defs, &base_vars, &preset_prompts) {
+            context.util_prompts.insert("vars".into(), rule);
+        }
         let history: Vec<(String, String)> = context.history.iter().map(|h| (h.role.clone(), h.content.clone())).collect();
         // 여러 캐릭터 대화: 로어북 '캐릭터' 분류의 등장인물 이름으로도 자른다 (AI가 그 사람 몫을 이어 쓴 것)
         let cast = super::super::cast::cast_names(&context.world_info);
         let samples = super::super::ghost::style_samples(&history);
-        let instruction = super::super::ghost::build_instruction(&me.name, &other.name, brief.as_deref(), &samples, cfg);
+        let instruction = super::super::ghost::build_instruction(&me.name, &other.name, brief.as_deref(), &samples, cfg, &preset_prompts);
 
         // 프롬프트: 입력 없이(user_message 비움) Impersonate로 짜서 프리셋이 대필용 블록을 고르게 하고, 마지막에 지시를 붙인다
         let mut prompt = PromptManager
@@ -228,17 +246,32 @@ impl ChatManager {
         for item in context.history.iter_mut() {
             item.content = strip_cg_tags(&item.content);
         }
+        let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, &preset_id).await;
+        let stickers = super::super::phone_extras::sticker_names(app);
+        context.system_rules.push(super::super::phone_extras::rule(&other.name, &me.name, &stickers));
+        let var_defs = ai_var_defs(app, db, &conv.character_id).await;
+        let base_vars = super::super::vars::current_vars(conv.meta.as_ref());
+        let mut memory_summary = super::context_preview::apply_memory_summary(Some(app), db, &conv, &preset_prompts, &mut context).await;
+        let _ = super::context_preview::enrich_shared_context(
+            Some(app),
+            db,
+            &conv,
+            &fallback,
+            Some(preset_id.as_str()),
+            &preset_prompts,
+            &var_defs,
+            &base_vars,
+            &mut context,
+        )
+        .await;
+        super::context_preview::push_memory_summary(&mut memory_summary, &mut context);
         // 엿보기 요약 (5-H-5, ADR-034 ⓒ): 요약 플러그인이 켜졌고 일반 대화와 이어졌을 때만 — 보낼 곳이 없으면 토큰만 늚
         let with_summary =
             crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SUMMARY) && super::super::link::partner(db, &conv).await.ok().flatten().is_some();
-        // 지시 글은 앱 프롬프트 peekSummary (프리셋 > 전역 > 기본값, 5-H-9) — 요약을 쓸 때만 프리셋을 읽는다
-        let summary_rule = match with_summary {
-            true => Some(crate::service::app_prompts::peek_summary(
-                &crate::service::app_prompts::PresetPrompts::load(db, &preset_id).await,
-            )),
-            false => None,
-        };
-        context.system_rules.push(phone_sides::peek_rule(&me, &other, summary_rule.as_deref()));
+        // 지시 글은 앱 프롬프트 peekSummary (프리셋 > 전역 > 기본값, 5-H-9)
+        let summary_rule = with_summary.then(|| crate::service::app_prompts::peek_summary(&preset_prompts));
+        // 엿보기 전용 규칙은 dynamic_rules에 두어 일반 폰 대화의 정적 시스템 앞부분(Breakpoint 1) 캐시를 공유한다
+        context.dynamic_rules.push(phone_sides::peek_rule(&me, &other, summary_rule.as_deref()));
 
         let gen_started = now_ms();
         let mut received = String::new();
@@ -379,12 +412,14 @@ pub(super) async fn quiet_prompt(
         return Err(AppError::validation("캐릭터가 지워진 대화", None).into());
     }
     let character = get_character(db, &conv.character_id).await.map_err(AppError::from)?;
+    let persona = get_persona(db, &persona_id).await.map_err(AppError::from)?;
+    let (me, other, char_phone) = phone_sides::sides(db, conv.meta.as_ref(), &character, &persona).await?;
     let preset_id = conv
         .prompt_preset_id
         .clone()
         .filter(|s| !s.is_empty())
         .or(character.default_prompt_preset_id.clone().filter(|s| !s.is_empty()))
-        .unwrap_or(fallback.preset_id);
+        .unwrap_or_else(|| fallback.preset_id.clone());
     let mut context = ContextManager
         .build_context(
             db,
@@ -399,11 +434,33 @@ pub(super) async fn quiet_prompt(
     if let Some(app) = app {
         with_global_vars(app, &mut context);
     }
-    crate::service::chat::notes::apply(&mut context, conv.meta.as_ref());
-    // 고급 기억: 보내기와 같은 원문 제외·줄거리 블록
+    if char_phone {
+        phone_sides::apply_sides(&mut context, &me, &other);
+    }
     let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, &preset_id).await;
+    let var_defs = match app {
+        Some(a) => ai_var_defs(a, db, &conv.character_id).await,
+        None => vec![],
+    };
+    let base_vars = super::super::vars::current_vars(conv.meta.as_ref());
+    // 고급 기억: 보내기와 같은 원문 제외·줄거리 블록
     let mut memory_summary = super::context_preview::apply_memory_summary(app, db, conv, &preset_prompts, &mut context).await;
+    let _ = super::context_preview::enrich_shared_context(
+        app,
+        db,
+        conv,
+        &fallback,
+        Some(preset_id.as_str()),
+        &preset_prompts,
+        &var_defs,
+        &base_vars,
+        &mut context,
+    )
+    .await;
     super::context_preview::push_memory_summary(&mut memory_summary, &mut context);
+    if let Some(rule) = super::super::vars::prompt_rule(&var_defs, &base_vars, &preset_prompts) {
+        context.util_prompts.insert("vars".into(), rule);
+    }
     // 마지막 AI 답장도 맥락이라 지우지 않는다 (대필과 달리 이어 쓸 자리가 아님).
     // 지시를 user_message로 넘겨 월드인포 키워드 스캔·토큰 예산에 포함시키고, Quiet 생성이므로 프롬프트 맨 끝에 붙인다.
     let mut prompt = PromptManager

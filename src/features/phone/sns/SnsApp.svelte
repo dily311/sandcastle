@@ -1,7 +1,7 @@
 <script lang="ts">
 	// 폰 SNS 앱 (5-M-2-3, ADR-040): 피드·계정 페이지·게시물 쓰기.
 	// 새로고침은 AI 한 번(누를 때만). 위의 칩 = 새로고침에 넣을 대화 — 눌러 끄면 그 대화는 읽지 않는다.
-	import { onMount } from "svelte";
+	import { onMount, untrack } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { ChevronLeft, FileSearch, ImagePlus, Plus, RefreshCw, X } from "@lucide/svelte";
 	import { Avatar, Button, Input, Textarea } from "$shared/ui";
@@ -22,8 +22,14 @@
 	const me = $derived.by<Author>(() => ({ kind: owner.kind, id: owner.id, name: lookup(owner)?.name ?? "" }));
 
 	onMount(() => {
-		void snsFeed.load(owner);
 		if (!pluginSetting.value) void pluginSetting.load();
+	});
+	$effect(() => {
+		const kind = owner.kind;
+		const id = owner.id;
+		untrack(() => {
+			void snsFeed.load({ kind, id }, SNS_APP);
+		});
 	});
 	// 새로고침 때 모두 그리기 (5-M-2-4): 옵션 + 그림 생성·자동 생성 옵션이 켜졌을 때만
 	const drawAll = $derived(!!pluginSetting.value?.sns?.drawAll && plugins.on("imagegen") && !!pluginSetting.value?.imageGen?.autoGenerate);

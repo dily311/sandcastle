@@ -87,7 +87,7 @@ async fn prompt_carries_accounts_summaries_and_recent_lines_but_not_hidden_peek_
     assert_eq!(kinds, [(phone_conv.as_str(), "phone"), (chat.as_str(), "chat"), (aria_phone.as_str(), "phone")]);
 
     let now = HashMap::from([("sera".to_string(), "picking herbs".to_string())]);
-    let (parts, used) = feed_parts(&db, "Min", 10, &accounts, &sources, std::slice::from_ref(&aria_phone), &now)
+    let (parts, used) = feed_parts(&db, "instagram", "Min", 10, &accounts, &sources, std::slice::from_ref(&aria_phone), &now)
         .await
         .unwrap();
     assert!(parts.rules.contains("10 new posts") && parts.rules.contains("Min sees"), "{}", parts.rules);
@@ -212,7 +212,7 @@ async fn reply_and_react_prompts_and_parsing() {
 
     let k = react_parts(&post, "Min", &accounts);
     assert!(k.rules.contains("Min just posted") && k.accounts.contains("- Aria: A knight in training.") && k.message.starts_with("[Post]"));
-    let (likes, comments) = parse_react(
+    let outcome = parse_react(
         r#"{"likes":"12","comments":[{"author":"aria","text":"멋져요"},{"author":"Min","text":"자화자찬"},{"author":"bakery","text":"🍞"}]}"#,
         &post.id,
         "Min",
@@ -220,14 +220,18 @@ async fn reply_and_react_prompts_and_parsing() {
         5,
     )
     .unwrap();
-    assert_eq!(likes, Some(12));
+    assert_eq!(outcome.likes, Some(12));
     assert_eq!(
-        comments.iter().map(|c| (c.author_kind.as_str(), c.author_name.as_str())).collect::<Vec<_>>(),
+        outcome
+            .comments
+            .iter()
+            .map(|c| (c.author_kind.as_str(), c.author_name.as_str()))
+            .collect::<Vec<_>>(),
         [("character", "Aria"), ("extra", "bakery")]
     );
     assert!(parse_react("{}", &post.id, "Min", &accounts, 5).is_err());
 
-    let after = save_react(&db, &post, likes, comments).await.unwrap();
+    let after = save_react(&db, &post, outcome).await.unwrap();
     assert_eq!((after.likes, after.comments.len()), (12, 3));
 }
 
@@ -258,7 +262,9 @@ async fn assembles_with_the_sns_preset_and_world_info() {
 
     let accounts = accounts(&db, "persona", "min").await.unwrap();
     let sources = sources(&db, "persona", "min", &accounts).await.unwrap();
-    let (parts, _) = feed_parts(&db, "Min", 10, &accounts, &sources, &[], &HashMap::new()).await.unwrap();
+    let (parts, _) = feed_parts(&db, "instagram", "Min", 10, &accounts, &sources, &[], &HashMap::new())
+        .await
+        .unwrap();
     let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
     let wi = world_info(&db, "persona", "min", &ids, &sources).await.unwrap();
     assert_eq!(wi.len(), 3, "붙은 로어북(b1)의 켜진 항목만");
@@ -331,4 +337,61 @@ async fn user_registered_image_reaches_react_and_reply_prompts() {
         .find(|m| m.role == crate::models::ai_service::PromptRole::User)
         .expect("reply user message");
     assert_eq!(reply_user.images, vec!["/tmp/user_photo.png"]);
+}
+
+#[tokio::test]
+async fn x_and_threadic_parse_meta_prompts_and_replies() {
+    let db = pool().await;
+    let accounts = accounts(&db, "persona", "min").await.unwrap();
+    let sources = sources(&db, "persona", "min", &accounts).await.unwrap();
+    let now = 1_800_000_000_000;
+
+    // X feed prompt & metadata parsing (reposts, views, verified, quoted)
+    let (x_parts, _) = feed_parts(&db, "x", "Min", 8, &accounts, &sources, &[], &HashMap::new()).await.unwrap();
+    assert!(x_parts.rules.contains("X (formerly Twitter)") && x_parts.rules.contains("8 new posts"));
+    let x_json = r#"{"posts":[{"author":"Seraphina","handle":"sera_leaf","caption":"비 온 뒤 숲 냄새 너무 좋다 #엘도리아","likes":55,"reposts":14,"views":2100,"verified":true,"quoted":{"author":"Aria","handle":"@aria_k","text":"오늘 훈련 취소됨!!"},"minutesAgo":10}]}"#;
+    let x_items = parse_posts(x_json, "x", "persona", "min", "Min", &accounts, now).unwrap();
+    let x_saved = save_posts(&db, x_items).await.unwrap();
+    let x_post = &x_saved[0];
+    let x_meta = x_post.meta.as_ref().unwrap();
+    assert_eq!(x_meta["reposts"], 14);
+    assert_eq!(x_meta["views"], 2100);
+    assert_eq!(x_meta["verified"], true);
+    assert_eq!(x_meta["quoted"]["handle"], "aria_k");
+
+    // X reaction updates reposts in meta
+    let x_react = parse_react(
+        r#"{"likes":20,"reposts":5,"comments":[{"author":"Aria","text":"RT함"}]}"#,
+        &x_post.id,
+        "Min",
+        &accounts,
+        now,
+    )
+    .unwrap();
+    let x_after = save_react(&db, x_post, x_react).await.unwrap();
+    assert_eq!(x_after.meta.as_ref().unwrap()["reposts"], 14); // max(prev 14, new 5)
+    let x_react2 = parse_react(r#"{"likes":99,"reposts":30,"comments":[]}"#, &x_after.id, "Min", &accounts, now).unwrap();
+    let x_after2 = save_react(&db, &x_after, x_react2).await.unwrap();
+    assert_eq!(x_after2.meta.as_ref().unwrap()["reposts"], 30);
+
+    // Threadic feed prompt & metadata parsing (board, title, anonymous default, >>N format)
+    let (th_parts, _) = feed_parts(&db, "threadic", "Min", 6, &accounts, &sources, &[], &HashMap::new()).await.unwrap();
+    assert!(th_parts.rules.contains("Threadic") && th_parts.message.contains("Write the threads now."));
+    let th_json = r#"{"posts":[{"board":"잡담","title":"오늘 숲길에서 본 사람","author":"","caption":"약초 바구니 들고 가던데 분위기 미침","likes":9,"minutesAgo":15,"comments":[{"author":"","text":">>1 세라피나 아님?"}]}]}"#;
+    let th_items = parse_posts(th_json, "threadic", "persona", "min", "Min", &accounts, now).unwrap();
+    let th_saved = save_posts(&db, th_items).await.unwrap();
+    let th_post = &th_saved[0];
+    assert_eq!(th_post.author_name, "이름없음");
+    assert_eq!(th_post.meta.as_ref().unwrap()["board"], "잡담");
+    assert_eq!(th_post.meta.as_ref().unwrap()["title"], "오늘 숲길에서 본 사람");
+    assert_eq!(th_post.comments[0].author_name, "이름없음");
+
+    let th_reply_parts = reply_parts(&db, th_post, "Min").await.unwrap();
+    assert!(th_reply_parts.message.contains("[Board: 잡담] 오늘 숲길에서 본 사람"));
+    assert!(th_reply_parts.message.contains(">>1 (이름없음):"));
+    assert!(th_reply_parts.message.contains(">>2 (이름없음): >>1 세라피나 아님?"));
+    assert_eq!(
+        parse_threadic_reply(r#"{"author":"스레주","text":">>2 헐 맞음!"}"#, th_post, "Min"),
+        ("스레주".to_string(), ">>2 헐 맞음!".to_string())
+    );
 }

@@ -475,6 +475,7 @@ pub fn build_context(
 
     let context = ChatContext {
         system_rules: crate::service::app_prompts::story_plan_rules(preset_prompts),
+        dynamic_rules: vec![],
         char_name: Some("Story planner".to_string()),
         user_name: None,
         character_info: Some(info),

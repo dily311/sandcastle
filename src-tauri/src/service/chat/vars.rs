@@ -359,14 +359,14 @@ pub fn triggered<'a>(defs: &'a [VarDef], vars: &Map<String, Value>) -> Vec<(&'a 
     out
 }
 
-/// 맞은 트리거의 글을 넣는다 (`/inject`와 같은 자리: 앞·뒤는 앱 규칙, chat은 기록 뒤에서 depth번째 앞에 출처 `var_trigger`)
+/// 맞은 트리거의 글을 넣는다 (앞·뒤는 프롬프트 캐시 보호를 위해 동적 규칙 `dynamic_rules`, chat은 기록 뒤에서 depth번째 앞에 출처 `var_trigger`)
 pub fn apply_triggers(ctx: &mut crate::models::ai_service::ChatContext, defs: &[VarDef], vars: &Map<String, Value>) {
     let char_name = ctx.char_name.clone().unwrap_or_default();
     let user_name = ctx.user_name.clone().unwrap_or_default();
     for (key, t) in triggered(defs, vars) {
         let text = t.text.trim().replace("{{char}}", &char_name).replace("{{user}}", &user_name);
         match t.position.as_str() {
-            "before" => ctx.system_rules.insert(0, text),
+            "before" => ctx.dynamic_rules.insert(0, text),
             "chat" => {
                 let at = ctx.history.len().saturating_sub(t.depth as usize);
                 ctx.history.insert(
@@ -380,7 +380,7 @@ pub fn apply_triggers(ctx: &mut crate::models::ai_service::ChatContext, defs: &[
                     },
                 );
             }
-            _ => ctx.system_rules.push(text),
+            _ => ctx.dynamic_rules.push(text),
         }
     }
 }
@@ -612,7 +612,8 @@ mod tests {
             message_id: None,
         });
         apply_triggers(&mut ctx, &defs, &vars);
-        assert_eq!(ctx.system_rules, ["Aria is angry at Min.", "rule"]);
+        assert_eq!(ctx.system_rules, ["rule"], "정적 system_rules는 변하지 않음 (캐시 유지)");
+        assert_eq!(ctx.dynamic_rules, ["Aria is angry at Min."]);
         let last = ctx.history.last().unwrap();
         assert_eq!(
             (last.content.as_str(), last.source.as_ref().unwrap().name.as_deref()),

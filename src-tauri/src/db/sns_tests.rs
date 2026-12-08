@@ -130,7 +130,9 @@ async fn worldinfo_filters_attached_books_and_treats_character_category_as_const
 
     let accounts = accounts(&db, "persona", "min").await.unwrap();
     let sources = sources(&db, "persona", "min", &accounts).await.unwrap();
-    let (parts, _) = feed_parts(&db, "Min", 10, &accounts, &sources, &[], &HashMap::new()).await.unwrap();
+    let (parts, _) = feed_parts(&db, "instagram", "Min", 10, &accounts, &sources, &[], &HashMap::new())
+        .await
+        .unwrap();
     let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
     let wi = world_info(&db, "persona", "min", &ids, &sources).await.unwrap();
 

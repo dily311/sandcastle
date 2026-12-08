@@ -204,6 +204,7 @@ pub async fn list_sns_sources(app: AppHandle, state: State<'_, AppState>, owner_
 async fn refresh_prompt(
     app: &AppHandle,
     db: &sqlx::SqlitePool,
+    sns_app: &str,
     owner_kind: &str,
     owner_id: &str,
     exclude: &[String],
@@ -228,7 +229,7 @@ async fn refresh_prompt(
         .try_state::<SettingsState<PluginSetting>>()
         .and_then(|s| s.0.lock().ok().map(|p| p.sns.feed_count))
         .unwrap_or(10);
-    let (parts, used) = feed::feed_parts(db, &owner, count, &accounts, &sources, exclude, &now).await?;
+    let (parts, used) = feed::feed_parts(db, sns_app, &owner, count, &accounts, &sources, exclude, &now).await?;
     let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
     let wi = feed::world_info(db, owner_kind, owner_id, &ids, &sources).await?;
     let prompt = feed::assemble(db, &preset_id(app), &owner, parts, wi).await?;
@@ -260,10 +261,18 @@ pub struct SnsPreview {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn sns_preview(app: AppHandle, state: State<'_, AppState>, owner_kind: String, owner_id: String, exclude: Vec<String>) -> Result<SnsPreview> {
+pub async fn sns_preview(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    sns_app: String,
+    owner_kind: String,
+    owner_id: String,
+    exclude: Vec<String>,
+) -> Result<SnsPreview> {
     plugins::require(&app, plugins::id::PHONE)?;
+    check_app(&sns_app)?;
     check_owner(&owner_kind)?;
-    let (_, _, prompt, used) = refresh_prompt(&app, &state.db, &owner_kind, &owner_id, &exclude).await?;
+    let (_, _, prompt, used) = refresh_prompt(&app, &state.db, &sns_app, &owner_kind, &owner_id, &exclude).await?;
     let messages: Vec<SnsPromptItem> = prompt
         .messages
         .iter()
@@ -316,7 +325,7 @@ pub async fn sns_refresh(
     check_app(&sns_app)?;
     check_owner(&owner_kind)?;
     let db = &state.db;
-    let (owner, accounts, prompt, used) = refresh_prompt(&app, db, &owner_kind, &owner_id, &exclude).await?;
+    let (owner, accounts, prompt, used) = refresh_prompt(&app, db, &sns_app, &owner_kind, &owner_id, &exclude).await?;
     let (text, cut) = ask(&app, &settings, &tasks, &ai, "SNS 새로고침", &owner_id, prompt).await?;
     let items = feed::parse_posts(
         &text,
@@ -357,24 +366,44 @@ pub async fn sns_reply(
     plugins::require(&app, plugins::id::PHONE)?;
     let db = &state.db;
     let post = sns::get_sns_post(db, &post_id).await?;
-    if post.author_kind == post.owner_kind && post.author_id.as_deref() == Some(post.owner_id.as_str()) {
+    let is_owner_post = post.author_kind == post.owner_kind && post.author_id.as_deref() == Some(post.owner_id.as_str());
+    if is_owner_post && post.app != "threadic" {
         return Err(AppError::validation("내 게시물에는 답글을 받지 않음 (반응은 올릴 때)", None));
     }
     let owner = feed::owner_name(db, &post.owner_kind, &post.owner_id).await?;
     let mut parts = feed::reply_parts(db, &post, &owner).await?;
     resolve_sns_images(&app, &mut parts);
-    let ids: Vec<String> = post.author_id.iter().filter(|_| post.author_kind == "character").cloned().collect();
-    let sources = match ids.first() {
-        Some(_) => {
-            let accounts = feed::accounts(db, &post.owner_kind, &post.owner_id).await?;
-            feed::sources(db, &post.owner_kind, &post.owner_id, &accounts).await?
-        }
-        None => vec![],
+    let accounts = feed::accounts(db, &post.owner_kind, &post.owner_id).await?;
+    let ids: Vec<String> = if post.app == "threadic" {
+        accounts.iter().map(|a| a.id.clone()).collect()
+    } else {
+        post.author_id.iter().filter(|_| post.author_kind == "character").cloned().collect()
+    };
+    let sources = if ids.is_empty() {
+        vec![]
+    } else {
+        feed::sources(db, &post.owner_kind, &post.owner_id, &accounts).await?
     };
     let wi = feed::world_info(db, &post.owner_kind, &post.owner_id, &ids, &sources).await?;
     let prompt = feed::assemble(db, &preset_id(&app), &owner, parts, wi).await?;
     let (text, _) = ask(&app, &settings, &tasks, &ai, "SNS 답글", &post.owner_id, prompt).await?;
-    let reply = feed::clean_reply(&text, &post.author_name);
+    let (author_kind, author_id, author_name, reply) = if post.app == "threadic" {
+        let (a_name, body) = feed::parse_threadic_reply(&text, &post, &owner);
+        let matched = accounts.iter().find(|a| a.name.trim().eq_ignore_ascii_case(a_name.trim()));
+        (
+            if matched.is_some() { "character".to_string() } else { "extra".to_string() },
+            matched.map(|a| a.id.clone()),
+            matched.map(|a| a.name.clone()).unwrap_or(a_name),
+            body,
+        )
+    } else {
+        (
+            post.author_kind.clone(),
+            post.author_id.clone(),
+            post.author_name.clone(),
+            feed::clean_reply(&text, &post.author_name),
+        )
+    };
     if reply.is_empty() {
         return Err(AppError::validation("답글이 비어 있음", None));
     }
@@ -383,9 +412,9 @@ pub async fn sns_reply(
         &SnsCommentInput {
             id: None,
             post_id: post.id.clone(),
-            author_kind: post.author_kind.clone(),
-            author_id: post.author_id.clone(),
-            author_name: post.author_name.clone(),
+            author_kind,
+            author_id,
+            author_name,
             text: reply,
             created_at: None,
         },
@@ -425,7 +454,6 @@ pub async fn sns_react(
     let wi = feed::world_info(db, &post.owner_kind, &post.owner_id, &ids, &sources).await?;
     let prompt = feed::assemble(db, &preset_id(&app), &owner, parts, wi).await?;
     let (text, cut) = ask(&app, &settings, &tasks, &ai, "SNS 반응", &post.owner_id, prompt).await?;
-    let (likes, comments) =
-        feed::parse_react(&text, &post.id, &owner, &accounts, chrono::Utc::now().timestamp_millis()).map_err(|e| feed::explain(e, &text, cut))?;
-    feed::save_react(db, &post, likes, comments).await
+    let outcome = feed::parse_react(&text, &post.id, &owner, &accounts, chrono::Utc::now().timestamp_millis()).map_err(|e| feed::explain(e, &text, cut))?;
+    feed::save_react(db, &post, outcome).await
 }

@@ -143,7 +143,7 @@ impl PromptManager {
         // ---- 배치 결정
         let (mut layout, in_chat) = match preset {
             Some(p) if !p.blocks.is_empty() => layout_from_preset(p, request.generation_type, &macros, ctx.main_prompt.as_deref()),
-            _ => (default_layout(&macros), vec![]),
+            _ => (default_layout(&macros, ctx.main_prompt.as_deref()), vec![]),
         };
         if !layout.iter().any(|s| {
             matches!(
@@ -164,6 +164,7 @@ impl PromptManager {
         // ---- 고정 내용
         // 유틸 지시문(이미지·자동 그림·다인봇·변수)은 프리셋 블록의 매크로 자리에만 — 앱이 끝에 붙이지 않는다 (ADR-030 추가)
         let rules = macros.apply(ctx.system_rules.join("\n").trim());
+        let dynamic_rules = macros.apply(ctx.dynamic_rules.join("\n\n").trim());
         let sections = SectionValues {
             char_description: ctx.character_info.as_deref().map(|s| macros.apply(s)),
             persona_description: Some(macros.apply(&ctx.persona_info)),
@@ -187,7 +188,7 @@ impl PromptManager {
             (context_limit as usize).saturating_sub(options.max_tokens.unwrap_or(0) as usize)
         };
 
-        let mut fixed = token_if(&rules) + token_if(&user_message) + memory_blocks.iter().map(|l| token_if(&l.1)).sum::<usize>();
+        let mut fixed = token_if(&rules) + token_if(&dynamic_rules) + token_if(&user_message) + memory_blocks.iter().map(|l| token_if(&l.1)).sum::<usize>();
         for slot in &layout {
             fixed += match slot {
                 Slot::Text { content, .. } => token_if(content),
@@ -207,7 +208,7 @@ impl PromptManager {
         }
         let remaining = budget - fixed;
 
-        // ---- 월드인포
+        // ---- 월드인포 (상시 항목은 고정 앞부분에, 키워드/재귀 동적 항목은 캐시 보호를 위해 worldInfoAfter 또는 대화 뒤 동적 꼬리에 배치)
         let ratio = preset
             .and_then(|p| world_info_ratio_from(&p.preset))
             .unwrap_or(request.world_info_ratio)
@@ -217,22 +218,87 @@ impl PromptManager {
         } else {
             (remaining as f64 * ratio) as usize
         };
-        let (world_info, wi_hits): (Vec<String>, Vec<WorldInfoHit>) = select_world_info(ctx, &user_message, wi_budget, &macros).into_iter().unzip();
-        // 월드인포 메시지의 출처에 켜진 항목을 싣는다 (5-O-2: 보낸 프롬프트·미리보기에서 보임)
-        let wi_source = PromptSource {
-            entries: wi_hits,
-            ..PromptSource::of("world_info")
-        };
-        let wi_label = layout.iter().find_map(|s| match s {
-            Slot::Section {
-                section: Section::WorldInfo,
-                label,
-                ..
-            } => Some(label.clone()),
+        let selected_wi = select_world_info(ctx, &user_message, wi_budget, &macros);
+        let mut const_wi_texts = Vec::new();
+        let mut const_wi_hits = Vec::new();
+        let mut dyn_wi_texts = Vec::new();
+        let mut dyn_wi_hits = Vec::new();
+        for (text, hit) in selected_wi {
+            if hit.reason == "constant" {
+                const_wi_texts.push(text);
+                const_wi_hits.push(hit);
+            } else {
+                dyn_wi_texts.push(text);
+                dyn_wi_hits.push(hit);
+            }
+        }
+        let wi_before_idx = layout.iter().position(|s| {
+            matches!(
+                s,
+                Slot::Section {
+                    section: Section::WorldInfo | Section::WorldInfoBefore,
+                    ..
+                }
+            )
+        });
+        let wi_after_idx = layout.iter().position(|s| {
+            matches!(
+                s,
+                Slot::Section {
+                    section: Section::WorldInfoAfter,
+                    ..
+                }
+            )
+        });
+        let chat_idx = layout.iter().position(|s| {
+            matches!(
+                s,
+                Slot::Section {
+                    section: Section::ChatHistory,
+                    ..
+                }
+            )
+        });
+        let wi_before_is_after_chat = matches!((wi_before_idx, chat_idx), (Some(w), Some(c)) if w > c);
+        // 동적 월드인포 배치:
+        // 1) 프리셋에 worldInfoAfter 슬롯이 있으면 그 자리에
+        // 2) worldInfo/worldInfoBefore 자체가 chatHistory 뒤에 있으면 그 자리에 합쳐서
+        // 3) 그 외(기본 배치·worldInfoBefore가 chatHistory 앞)에는 앞부분 캐시 보호를 위해 대화 뒤 동적 꼬리에
+        let dyn_wi_in_after_slot = wi_after_idx.is_some();
+        let dyn_wi_merged_into_before = !dyn_wi_in_after_slot && wi_before_is_after_chat;
+        let dyn_wi_in_tail = !dyn_wi_in_after_slot && !dyn_wi_merged_into_before;
+        if dyn_wi_merged_into_before {
+            const_wi_texts.extend(std::mem::take(&mut dyn_wi_texts));
+            const_wi_hits.extend(std::mem::take(&mut dyn_wi_hits));
+        }
+        let wi_before_label = wi_before_idx.and_then(|i| match &layout[i] {
+            Slot::Section { label, .. } => label.clone(),
             _ => None,
         });
-        let world_info_text = (!world_info.is_empty()).then(|| with_label(wi_label.flatten().as_deref(), &world_info.join("\n")));
-        let wi_used = world_info_text.as_deref().map(token_if).unwrap_or(0);
+        let wi_after_label = wi_after_idx.and_then(|i| match &layout[i] {
+            Slot::Section { label, .. } => label.clone(),
+            _ => None,
+        });
+        let const_wi_source = PromptSource {
+            entries: const_wi_hits,
+            ..PromptSource::of("world_info")
+        };
+        let dyn_wi_source = PromptSource {
+            entries: dyn_wi_hits,
+            ..if dyn_wi_in_tail {
+                PromptSource::named("world_info", "dynamic")
+            } else {
+                PromptSource::of("world_info")
+            }
+        };
+        let const_wi_text = (!const_wi_texts.is_empty()).then(|| with_label(wi_before_label.as_deref(), &const_wi_texts.join("\n")));
+        let dyn_wi_label = if dyn_wi_in_after_slot {
+            wi_after_label.as_deref()
+        } else {
+            wi_before_label.as_deref()
+        };
+        let dyn_wi_text = (!dyn_wi_texts.is_empty()).then(|| with_label(dyn_wi_label, &dyn_wi_texts.join("\n")));
+        let wi_used = const_wi_text.as_deref().map(token_if).unwrap_or(0) + dyn_wi_text.as_deref().map(token_if).unwrap_or(0);
 
         // ---- 대화 기록 (최근부터)
         let history_budget = remaining.saturating_sub(wi_used);
@@ -262,27 +328,31 @@ impl PromptManager {
             None
         };
 
+        // 대화 뒤 동적 꼬리 (동적 월드인포 + 동적 시스템 규칙)
+        let mut tail_dynamic: Vec<Line> = vec![];
+        if dyn_wi_in_tail {
+            if let Some(wi) = &dyn_wi_text {
+                tail_dynamic.push((PromptRole::System, wi.clone(), vec![], Some(dyn_wi_source.clone())));
+            }
+        }
+        if !dynamic_rules.is_empty() {
+            tail_dynamic.push((PromptRole::System, dynamic_rules, vec![], Some(PromptSource::of("dynamic_rules"))));
+        }
+
         // ---- 조립
         let mut out: Vec<Line> = vec![];
         if !rules.is_empty() {
             out.push((PromptRole::System, rules, vec![], Some(PromptSource::of("system_rules"))));
         }
-        let has_wi_slot = layout.iter().any(|s| {
-            matches!(
-                s,
-                Slot::Section {
-                    section: Section::WorldInfo,
-                    ..
-                }
-            )
-        });
-        if !has_wi_slot {
-            if let Some(wi) = &world_info_text {
-                out.push((PromptRole::System, wi.clone(), vec![], Some(wi_source.clone())));
+        let has_any_wi_slot = wi_before_idx.is_some() || wi_after_idx.is_some();
+        if !has_any_wi_slot {
+            if let Some(wi) = &const_wi_text {
+                out.push((PromptRole::System, wi.clone(), vec![], Some(const_wi_source.clone())));
             }
         }
 
-        let mut wi_placed = false;
+        let mut const_wi_placed = false;
+        let mut dyn_wi_placed = false;
         let mut history_placed = false;
         for slot in layout {
             match slot {
@@ -292,15 +362,34 @@ impl PromptManager {
                     }
                 }
                 Slot::Section {
-                    section: Section::WorldInfo,
+                    section: Section::WorldInfo | Section::WorldInfoBefore,
                     role,
                     ..
                 } => {
-                    if !wi_placed {
-                        if let Some(wi) = &world_info_text {
-                            out.push((role, wi.clone(), vec![], Some(wi_source.clone())));
+                    if !const_wi_placed {
+                        if let Some(wi) = &const_wi_text {
+                            out.push((role, wi.clone(), vec![], Some(const_wi_source.clone())));
                         }
-                        wi_placed = true;
+                        const_wi_placed = true;
+                    }
+                }
+                Slot::Section {
+                    section: Section::WorldInfoAfter,
+                    role,
+                    ..
+                } => {
+                    // worldInfoBefore 없이 worldInfoAfter만 있는 프리셋이면 상시 항목도 여기에 둔다
+                    if wi_before_idx.is_none() && !const_wi_placed {
+                        if let Some(wi) = &const_wi_text {
+                            out.push((role, wi.clone(), vec![], Some(const_wi_source.clone())));
+                        }
+                        const_wi_placed = true;
+                    }
+                    if dyn_wi_in_after_slot && !dyn_wi_placed {
+                        if let Some(wi) = &dyn_wi_text {
+                            out.push((role, wi.clone(), vec![], Some(dyn_wi_source.clone())));
+                        }
+                        dyn_wi_placed = true;
                     }
                 }
                 Slot::Section {
@@ -308,7 +397,7 @@ impl PromptManager {
                 } => {
                     if !history_placed {
                         out.extend(memory_blocks.iter().cloned());
-                        out.extend(interleave_in_chat(std::mem::take(&mut history), &in_chat));
+                        out.extend(interleave_in_chat(std::mem::take(&mut history), &in_chat, std::mem::take(&mut tail_dynamic)));
                         history_placed = true;
                     }
                 }
@@ -318,6 +407,9 @@ impl PromptManager {
                     }
                 }
             }
+        }
+        if !tail_dynamic.is_empty() {
+            out.extend(tail_dynamic);
         }
         if let Some(tail) = quiet_tail {
             out.push(tail);
@@ -349,6 +441,8 @@ enum Section {
     PersonaDescription,
     DialogueExamples,
     WorldInfo,
+    WorldInfoBefore,
+    WorldInfoAfter,
     ChatHistory,
 }
 
@@ -358,7 +452,9 @@ impl Section {
             "chardescription" => Some(Self::CharDescription),
             "personadescription" => Some(Self::PersonaDescription),
             "dialogueexamples" | "mesexamples" => Some(Self::DialogueExamples),
-            "worldinfo" | "worldinfobefore" | "worldinfoafter" => Some(Self::WorldInfo),
+            "worldinfo" => Some(Self::WorldInfo),
+            "worldinfobefore" => Some(Self::WorldInfoBefore),
+            "worldinfoafter" => Some(Self::WorldInfoAfter),
             "chathistory" => Some(Self::ChatHistory),
             _ => None,
         }
@@ -369,7 +465,7 @@ impl Section {
             Self::CharDescription => "character",
             Self::PersonaDescription => "persona",
             Self::DialogueExamples => "examples",
-            Self::WorldInfo => "world_info",
+            Self::WorldInfo | Self::WorldInfoBefore | Self::WorldInfoAfter => "world_info",
             Self::ChatHistory => "chat",
         })
     }
@@ -409,32 +505,42 @@ impl SectionValues {
             Section::CharDescription => self.char_description.as_deref(),
             Section::PersonaDescription => self.persona_description.as_deref(),
             Section::DialogueExamples => self.dialogue_examples.as_deref(),
-            Section::WorldInfo | Section::ChatHistory => None,
+            Section::WorldInfo | Section::WorldInfoBefore | Section::WorldInfoAfter | Section::ChatHistory => None,
         };
         v.map(str::trim).filter(|s| !s.is_empty())
     }
 }
 
-/// 프리셋이 없을 때의 기본 배치
-fn default_layout(macros: &Macros) -> Vec<Slot> {
+/// 프리셋이 없을 때의 기본 배치 (캐시 보호: 정적 유틸은 chatHistory 앞, 동적 유틸 {{vars}}·{{phone_link}}는 chatHistory 뒤)
+fn default_layout(macros: &Macros, main_override: Option<&str>) -> Vec<Slot> {
     let section = |section, label: &str| Slot::Section {
         section,
         role: PromptRole::System,
         label: Some(macros.apply(label)),
     };
-    let mut out = vec![
-        section(Section::WorldInfo, "[World Info]"),
+    let mut out = vec![];
+    if let Some(o) = main_override.map(str::trim).filter(|s| !s.is_empty()) {
+        out.push(Slot::Text {
+            role: PromptRole::System,
+            content: macros.apply(o),
+            source: PromptSource::named("character", "system_prompt"),
+        });
+    }
+    out.extend([
+        section(Section::WorldInfoBefore, "[World Info]"),
         section(Section::CharDescription, "[Character: {{char}}]"),
         section(Section::PersonaDescription, "[User: {{user}}]"),
         section(Section::DialogueExamples, "[Example Dialogue]"),
-    ];
-    // 유틸 지시문 자리 (기본 프리셋의 'utils' 블록과 같게, ADR-030 추가). 꺼진 기능은 빈 글이라 빠짐
-    out.extend(text_slots(PromptRole::System, DEFAULT_UTILS_BLOCK, "유틸 지시문", macros));
+    ]);
+    // 정적 유틸 지시문 자리 (꺼진 기능은 빈 글이라 빠짐)
+    out.extend(text_slots(PromptRole::System, DEFAULT_STATIC_UTILS_BLOCK, "유틸 지시문", macros));
     out.push(Slot::Section {
         section: Section::ChatHistory,
         role: PromptRole::User,
         label: None,
     });
+    // 매 턴 변할 수 있는 동적 유틸 지시문({{vars}}·{{phone_link}})은 대화 기록 뒤에 두어 앞부분 캐시를 보호한다
+    out.extend(text_slots(PromptRole::System, DEFAULT_DYNAMIC_UTILS_BLOCK, "동적 유틸 지시문", macros));
     out
 }
 
@@ -471,11 +577,19 @@ fn layout_from_preset(preset: &LoadedPreset, generation_type: GenerationType, ma
 
     let mut layout = vec![];
     let mut in_chat = vec![];
+    let mut main_override_used = false;
     for b in blocks {
         let role = PromptRole::from_history(&b.role);
         let block_name = if b.name.trim().is_empty() { b.identifier.clone() } else { b.name.clone() };
         if b.position == "in_chat" {
-            let content = macros.apply(&b.content);
+            let raw = match main_override {
+                Some(o) if b.identifier.eq_ignore_ascii_case("main") => {
+                    main_override_used = true;
+                    o
+                }
+                _ => b.content.as_str(),
+            };
+            let content = macros.apply(raw);
             if !content.trim().is_empty() {
                 in_chat.push(InChat {
                     depth: b.depth.max(0) as usize,
@@ -491,11 +605,27 @@ fn layout_from_preset(preset: &LoadedPreset, generation_type: GenerationType, ma
             None => {
                 // 캐릭터가 시스템 프롬프트를 덮어쓰면 main 블록 내용 대신 씀 (SillyTavern과 같은 동작)
                 let content = match main_override {
-                    Some(o) if b.identifier.eq_ignore_ascii_case("main") => o,
+                    Some(o) if b.identifier.eq_ignore_ascii_case("main") => {
+                        main_override_used = true;
+                        o
+                    }
                     _ => b.content.as_str(),
                 };
                 layout.extend(text_slots(role, content, &block_name, macros))
             }
+        }
+    }
+    // 프리셋에 활성 main 블록이 없더라도 캐릭터의 system_prompt_override가 누락되지 않도록 정적 앞부분 맨 앞에 주입한다
+    if !main_override_used {
+        if let Some(o) = main_override.map(str::trim).filter(|s| !s.is_empty()) {
+            layout.insert(
+                0,
+                Slot::Text {
+                    role: PromptRole::System,
+                    content: macros.apply(o),
+                    source: PromptSource::named("character", "system_prompt"),
+                },
+            );
         }
     }
     (layout, in_chat)
@@ -514,7 +644,7 @@ fn trigger_matches(triggers: &Value, generation_type: GenerationType) -> bool {
 /// 프롬프트 한 줄: 역할, 내용, 붙인 이미지, 출처
 type Line = (PromptRole, String, Vec<String>, Option<PromptSource>);
 
-fn interleave_in_chat(chat: Vec<Line>, in_chat: &[InChat]) -> Vec<Line> {
+fn interleave_in_chat(chat: Vec<Line>, in_chat: &[InChat], tail_dynamic: Vec<Line>) -> Vec<Line> {
     let n = chat.len();
     let at = |pos: usize| {
         in_chat
@@ -522,11 +652,12 @@ fn interleave_in_chat(chat: Vec<Line>, in_chat: &[InChat]) -> Vec<Line> {
             .filter(move |b| n - b.depth.min(n) == pos)
             .map(|b| (b.role, b.content.clone(), vec![], Some(PromptSource::named("preset", &b.name))))
     };
-    let mut out = Vec::with_capacity(n + in_chat.len());
+    let mut out = Vec::with_capacity(n + in_chat.len() + tail_dynamic.len());
     for (i, msg) in chat.into_iter().enumerate() {
         out.extend(at(i));
         out.push(msg);
     }
+    out.extend(tail_dynamic);
     out.extend(at(n));
     out
 }
@@ -763,8 +894,10 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
 /// 대화 유틸 지시문 매크로 (ChatContext.util_prompts의 키). `{{img_inprompt}}`와 함께 프리셋이 자리를 정한다 (ADR-030 추가)
 /// `sns_rules`·`sns_accounts`: 폰 SNS 프리셋 (5-M-11) — 대화에서는 비어 있음
 pub const UTIL_MACROS: &[&str] = &["auto_image", "multi_char", "vars", "sns_rules", "sns_accounts"];
-/// 프리셋이 없을 때의 유틸 자리 (migration 011·013의 기본 프리셋 'utils' 블록과 같은 글)
-const DEFAULT_UTILS_BLOCK: &str = "{{img_inprompt}}\n{{multi_char}}\n{{auto_image}}\n{{vars}}\n{{phone_link}}";
+/// 프리셋이 없을 때의 정적 유틸 자리 (캐시 앞부분)
+const DEFAULT_STATIC_UTILS_BLOCK: &str = "{{img_inprompt}}\n{{multi_char}}\n{{auto_image}}";
+/// 프리셋이 없을 때의 동적 유틸 자리 (chatHistory 뒤, 캐시 보호)
+const DEFAULT_DYNAMIC_UTILS_BLOCK: &str = "{{vars}}\n{{phone_link}}";
 /// 폰 ↔ 대화 연결 자리 (5-H-2, ADR-034 ⓔ). 소문자로 찾는다
 const PHONE_LINK_MACRO: &str = "{{phone_link}}";
 

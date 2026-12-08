@@ -1370,6 +1370,8 @@
 			"phonePhotos": "Photos",
 			"phoneCamera": "Camera",
 			"phoneSns": "Instagram",
+			"phoneX": "X",
+			"phoneInternet": "Internet",
 			"gamePlay": "Play",
 			"phoneChatFallback": "Chat",
 			"pendingJobsTitle": "Tasks Still Running",

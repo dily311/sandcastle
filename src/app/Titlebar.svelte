@@ -211,6 +211,8 @@
 					photos: $_("settings.chrome.phonePhotos"),
 					camera: $_("settings.chrome.phoneCamera"),
 					sns: $_("settings.chrome.phoneSns"),
+					x: $_("settings.chrome.phoneX"),
+					internet: $_("settings.chrome.phoneInternet"),
 					settings: $_("nav.settings"),
 				};
 				if (r.convId) {

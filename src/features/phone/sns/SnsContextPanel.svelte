@@ -1,7 +1,7 @@
 <script lang="ts">
 	// 폰 SNS 컨텍스트 (5-M-12, ADR-040 추가): 오른쪽 패널 "컨텍스트·프리셋" 탭 — SNS 프리셋 고르기·편집(응답 몫·컨텍스트 크기 등)과
 	// 새로고침이 보낼 내용(실제 조립 결과). 미리 보기는 AI를 부르지 않는다
-	import { onMount } from "svelte";
+	import { onMount, untrack } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { RefreshCw } from "@lucide/svelte";
 	import { IconButton, Select, Spinner } from "$shared/ui";
@@ -11,7 +11,10 @@
 	import PresetInline from "$features/settings/PresetInline.svelte";
 	import UtilMacroNote from "$features/character/UtilMacroNote.svelte";
 	import { current, ensureLoaded, save } from "$features/settings/pluginSettingForm.svelte";
-	import { snsFeed } from "./feed.svelte";
+	import { snsFeed, type SnsAppId } from "./feed.svelte";
+
+	let { app }: { app?: SnsAppId } = $props();
+	const activeApp = $derived<SnsAppId>(app ?? snsFeed.app);
 
 	/** 기본 SNS 프리셋 (migration 126) */
 	const DEFAULT_PRESET = "sns";
@@ -23,26 +26,35 @@
 	let preview = $state<SnsPreview | null>(null);
 	let loading = $state(false);
 	let failed = $state("");
-	async function load() {
-		const o = snsFeed.owner;
+	let previewToken = 0;
+	async function load(a = activeApp, o = snsFeed.owner, exclude = snsFeed.exclude) {
 		if (!o) return;
+		const token = ++previewToken;
 		loading = true;
 		failed = "";
 		try {
-			preview = await call(commands.snsPreview(o.kind, o.id, snsFeed.exclude), { source: "sns", silent: true });
+			const res = await call(commands.snsPreview(a, o.kind, o.id, exclude), { source: "sns", silent: true });
+			if (previewToken !== token) return;
+			preview = res;
 		} catch (e) {
+			if (previewToken !== token) return;
 			preview = null;
 			failed = e instanceof Error ? e.message : String(e);
 		} finally {
-			loading = false;
+			if (previewToken === token) loading = false;
 		}
 	}
-	// 주인·끈 대화·프리셋이 바뀌면 다시 (AI 호출 없음)
+	// 앱·주인·끈 대화·프리셋이 바뀌면 다시 (AI 호출 없음, untrack으로 내부 상태 읽기/쓰기 루프 차단)
 	$effect(() => {
-		void snsFeed.owner;
-		void snsFeed.exclude.length;
+		const a = activeApp;
+		const kind = snsFeed.owner?.kind;
+		const id = snsFeed.owner?.id;
+		const exclude = [...snsFeed.exclude];
 		void presetId;
-		void load();
+		if (!kind || !id) return;
+		untrack(() => {
+			void load(a, { kind, id }, exclude);
+		});
 	});
 </script>
 

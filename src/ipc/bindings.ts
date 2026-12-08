@@ -104,7 +104,10 @@ export const commands = {
 	setPhoneSchedule: (characterId: string, slots: ScheduleSlot_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_schedule", { characterId, slots }, options),
 	/**  엿보기: 캐릭터 폰의 대화를 AI가 두 사람 몫 모두 이어서 씀. 새로 저장된 메시지들을 돌려준다 */
 	phonePeek: (conversationId: string, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<Message_Serialize[]>("phone_peek", { conversationId, onEvent }, options),
-	/**  폰 캐릭터 개인 페이지(SNS 프로필·상태 메시지·게시물)를 대화 맥락을 바탕으로 AI가 생성한다 */
+	/**
+	 *  폰 캐릭터 개인 페이지(SNS 프로필·상태 메시지·게시물)를 대화 맥락을 바탕으로 AI가 생성한다.
+	 *  `prompt`가 비어 있으면 앱 프롬프트 `phoneProfile` 슬롯(프리셋 > 전역 > 기본값)을 자동으로 사용한다.
+	 */
 	phoneGenerateProfile: (conversationId: string, prompt: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("phone_generate_profile", { conversationId, prompt }, options),
 	/**  대화(일반 또는 폰)와 상대 대화를 잇고 "폰과 연결"을 켠다. 고친 대화를 돌려준다 */
 	linkPhoneConversation: (conversationId: string, otherId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("link_phone_conversation", { conversationId, otherId }, options),
@@ -136,7 +139,7 @@ export const commands = {
 	listSnsSources: (ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsSource[]>("list_sns_sources", { ownerKind, ownerId }, options),
 	/**  피드 새로고침 (5-M-2-2, ADR-040): AI 한 번(작업 `sns`, 사용자 실행)으로 게시물 N개. `exclude` = 끈 대화 id */
 	snsRefresh: (snsApp: string, ownerKind: string, ownerId: string, exclude: string[], options?: InvokeOptions) => __TAURI_INVOKE<SnsRefresh_Serialize>("sns_refresh", { snsApp, ownerKind, ownerId, exclude }, options),
-	snsPreview: (ownerKind: string, ownerId: string, exclude: string[], options?: InvokeOptions) => __TAURI_INVOKE<SnsPreview_Serialize>("sns_preview", { ownerKind, ownerId, exclude }, options),
+	snsPreview: (snsApp: string, ownerKind: string, ownerId: string, exclude: string[], options?: InvokeOptions) => __TAURI_INVOKE<SnsPreview_Serialize>("sns_preview", { snsApp, ownerKind, ownerId, exclude }, options),
 	/**  내 댓글에 게시물 주인이 답글 (5-M-2-5): 내가 댓글을 보낸 뒤 화면이 부른다 — AI 한 번. 새 답글을 돌려준다 */
 	snsReply: (postId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsComment_Serialize>("sns_reply", { postId }, options),
 	/**  내 게시물에 연락처 캐릭터들의 반응 (5-M-2-5): 올린 뒤 화면이 부른다 — AI 한 번. 댓글·좋아요가 붙은 게시물을 돌려준다 */
@@ -1000,12 +1003,24 @@ export type AppPrompts_Deserialize = {
 	ghost?: PromptSlot,
 	/**  폰 메신저 프로필 AI 꾸미기 지시문 ({{char}} = 캐릭터 이름) */
 	phoneProfile?: PromptSlot,
-	/**  폰 SNS 피드 새로고침 지시 (5-M-2-2, {{owner}}·{{count}}) */
+	/**  폰 SNS 피드 새로고침 지시 — 인스타그램 (5-M-2-2, {{owner}}·{{count}}) */
 	snsInstagram?: PromptSlot,
-	/**  폰 SNS 답글 지시 (5-M-2-5, {{author}}·{{owner}}) */
+	/**  폰 SNS 답글 지시 — 인스타그램 (5-M-2-5, {{author}}·{{owner}}) */
 	snsReply?: PromptSlot,
-	/**  폰 SNS 반응 지시 (5-M-2-5, {{owner}}) */
+	/**  폰 SNS 반응 지시 — 인스타그램 (5-M-2-5, {{owner}}) */
 	snsReact?: PromptSlot,
+	/**  폰 SNS 피드 새로고침 지시 — X(구 트위터) ({{owner}}·{{count}}) */
+	snsX?: PromptSlot,
+	/**  폰 SNS 답글 지시 — X ({{author}}·{{owner}}) */
+	snsXReply?: PromptSlot,
+	/**  폰 SNS 반응 지시 — X ({{owner}}) */
+	snsXReact?: PromptSlot,
+	/**  폰 인터넷(스레딕) 스레드 새로고침 지시 ({{owner}}·{{count}}) */
+	snsThreadic?: PromptSlot,
+	/**  폰 인터넷(스레딕) 레스 답글 지시 ({{owner}}·{{title}}) */
+	snsThreadicReply?: PromptSlot,
+	/**  폰 인터넷(스레딕) 새 스레드 반응 지시 ({{owner}}) */
+	snsThreadicReact?: PromptSlot,
 	/**  AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명) */
 	schedule?: PromptSlot,
 	/**
@@ -1075,12 +1090,24 @@ export type AppPrompts_Serialize = {
 	ghost: PromptSlot,
 	/**  폰 메신저 프로필 AI 꾸미기 지시문 ({{char}} = 캐릭터 이름) */
 	phoneProfile: PromptSlot,
-	/**  폰 SNS 피드 새로고침 지시 (5-M-2-2, {{owner}}·{{count}}) */
+	/**  폰 SNS 피드 새로고침 지시 — 인스타그램 (5-M-2-2, {{owner}}·{{count}}) */
 	snsInstagram: PromptSlot,
-	/**  폰 SNS 답글 지시 (5-M-2-5, {{author}}·{{owner}}) */
+	/**  폰 SNS 답글 지시 — 인스타그램 (5-M-2-5, {{author}}·{{owner}}) */
 	snsReply: PromptSlot,
-	/**  폰 SNS 반응 지시 (5-M-2-5, {{owner}}) */
+	/**  폰 SNS 반응 지시 — 인스타그램 (5-M-2-5, {{owner}}) */
 	snsReact: PromptSlot,
+	/**  폰 SNS 피드 새로고침 지시 — X(구 트위터) ({{owner}}·{{count}}) */
+	snsX: PromptSlot,
+	/**  폰 SNS 답글 지시 — X ({{author}}·{{owner}}) */
+	snsXReply: PromptSlot,
+	/**  폰 SNS 반응 지시 — X ({{owner}}) */
+	snsXReact: PromptSlot,
+	/**  폰 인터넷(스레딕) 스레드 새로고침 지시 ({{owner}}·{{count}}) */
+	snsThreadic: PromptSlot,
+	/**  폰 인터넷(스레딕) 레스 답글 지시 ({{owner}}·{{title}}) */
+	snsThreadicReply: PromptSlot,
+	/**  폰 인터넷(스레딕) 새 스레드 반응 지시 ({{owner}}) */
+	snsThreadicReact: PromptSlot,
 	/**  AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명) */
 	schedule: PromptSlot,
 	/**

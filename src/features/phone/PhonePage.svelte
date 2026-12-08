@@ -3,8 +3,11 @@
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { lastAt } from "$features/character/library.svelte";
 	import { onMount } from "svelte";
-	import { Aperture, Camera, Image as ImageIcon } from "@lucide/svelte";
+	import { Aperture, Camera, Globe, Image as ImageIcon } from "@lucide/svelte";
 	import SnsApp from "./sns/SnsApp.svelte";
+	import XApp from "./sns/XApp.svelte";
+	import ThreadicApp from "./sns/ThreadicApp.svelte";
+	import type { SnsAppId } from "./sns/feed.svelte";
 	import { BatteryFull, ChevronLeft, ChevronRight, Contact, MessageCircle, Pencil, Plus, Search, Settings, Signal, Trash2, Users, Wifi } from "@lucide/svelte";
 	import { entryTitle, lorebook } from "$features/lorebook/lorebook.svelte";
 	import { Avatar, ContextMenu, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
@@ -319,6 +322,14 @@
 					<button class="app" onclick={() => go("photos")}><span class="ic photos"><ImageIcon /></span>{$_("phoneUi.appPhotos")}</button>
 					{#if plugins.on("imagegen")}<button class="app" onclick={() => go("camera")}><span class="ic camera"><Camera /></span>{$_("phoneUi.appCamera")}</button>{/if}
 					<button class="app" onclick={() => go("sns")}><span class="ic sns"><Aperture /></span>{$_("phoneSns.appName")}</button>
+					<button class="app" onclick={() => go("x")}>
+						<span class="ic x-ic">
+							<svg viewBox="0 0 24 24" aria-hidden="true">
+								<path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+							</svg>
+						</span>{$_("phoneX.appName")}
+					</button>
+					<button class="app" onclick={() => go("internet")}><span class="ic internet"><Globe /></span>{$_("phoneThreadic.appName")}</button>
 					<button class="app" onclick={() => go("settings")}><span class="ic set"><Settings /></span>{$_("phoneUi.appSettings")}</button>
 				</div>
 				<div class="dock">
@@ -332,6 +343,10 @@
 		{:else if screen === "sns"}
 			<!-- 폰 SNS (5-M-2, ADR-040): 폰 기능의 앱 — 새로고침·반응은 누를 때만 AI 호출 -->
 			<SnsApp owner={phone.prefs.owner ?? { kind: owner.kind, id: owner.id }} onback={() => go("home")} />
+		{:else if screen === "x"}
+			<XApp owner={phone.prefs.owner ?? { kind: owner.kind, id: owner.id }} onback={() => go("home")} />
+		{:else if screen === "internet"}
+			<ThreadicApp owner={phone.prefs.owner ?? { kind: owner.kind, id: owner.id }} onback={() => go("home")} />
 		{:else if screen === "camera"}
 			<PhoneCamera album={albumKey} onback={() => go("home")} onalbum={() => go("photos")} />
 		{:else if screen === "room" && room}
@@ -539,7 +554,8 @@
 	</div>
 </div>
 {#if panel.open && ready}
-	<SidePanel label={$_("phoneUi.panelAria")} inlineTabs={windowed}><PhonePanel {room} sns={screen === "sns"} focus={focusWho} session={roomSession} onopen={openRoom} onjump={jumpInRoom} oncard={cardFromPanel} draft={roomDraft} onopenphonewindow={layout.desktop && !windowed ? () => void openPhoneWindow() : undefined} /></SidePanel>
+	{@const snsApp: SnsAppId | null = screen === "sns" ? "instagram" : screen === "x" ? "x" : screen === "internet" ? "threadic" : null}
+	<SidePanel label={$_("phoneUi.panelAria")} inlineTabs={windowed}><PhonePanel {room} {snsApp} focus={focusWho} session={roomSession} onopen={openRoom} onjump={jumpInRoom} oncard={cardFromPanel} draft={roomDraft} onopenphonewindow={layout.desktop && !windowed ? () => void openPhoneWindow() : undefined} /></SidePanel>
 {/if}
 </div>
 
@@ -730,6 +746,12 @@
 	}
 	.sns {
 		background: linear-gradient(45deg, #f9ce34, #ee2a7b 50%, #6228d7);
+	}
+	.x-ic {
+		background: #0f1419;
+	}
+	.internet {
+		background: linear-gradient(135deg, #38bdf8, #2563eb 65%, #1d4ed8);
 	}
 	.dock {
 		margin-top: auto;

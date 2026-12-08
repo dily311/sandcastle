@@ -2,8 +2,8 @@
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
-/// 앱 이름 (지금은 instagram 하나 — 다른 SNS는 슬롯·스킨을 더해 같은 저장소를 쓴다)
-pub const APPS: &[&str] = &["instagram"];
+/// 앱 이름 (같은 저장소를 쓰고 앱별 슬롯·스킨으로 나눈다)
+pub const APPS: &[&str] = &["instagram", "x", "threadic"];
 /// 올린 사람 종류: 캐릭터·페르소나, 또는 AI가 만든 곁다리 계정
 pub const AUTHOR_KINDS: &[&str] = &["character", "persona", "extra"];
 

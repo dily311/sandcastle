@@ -955,12 +955,24 @@ pub struct AppPrompts {
     pub ghost: PromptSlot,
     /// 폰 메신저 프로필 AI 꾸미기 지시문 ({{char}} = 캐릭터 이름)
     pub phone_profile: PromptSlot,
-    /// 폰 SNS 피드 새로고침 지시 (5-M-2-2, {{owner}}·{{count}})
+    /// 폰 SNS 피드 새로고침 지시 — 인스타그램 (5-M-2-2, {{owner}}·{{count}})
     pub sns_instagram: PromptSlot,
-    /// 폰 SNS 답글 지시 (5-M-2-5, {{author}}·{{owner}})
+    /// 폰 SNS 답글 지시 — 인스타그램 (5-M-2-5, {{author}}·{{owner}})
     pub sns_reply: PromptSlot,
-    /// 폰 SNS 반응 지시 (5-M-2-5, {{owner}})
+    /// 폰 SNS 반응 지시 — 인스타그램 (5-M-2-5, {{owner}})
     pub sns_react: PromptSlot,
+    /// 폰 SNS 피드 새로고침 지시 — X(구 트위터) ({{owner}}·{{count}})
+    pub sns_x: PromptSlot,
+    /// 폰 SNS 답글 지시 — X ({{author}}·{{owner}})
+    pub sns_x_reply: PromptSlot,
+    /// 폰 SNS 반응 지시 — X ({{owner}})
+    pub sns_x_react: PromptSlot,
+    /// 폰 인터넷(스레딕) 스레드 새로고침 지시 ({{owner}}·{{count}})
+    pub sns_threadic: PromptSlot,
+    /// 폰 인터넷(스레딕) 레스 답글 지시 ({{owner}}·{{title}})
+    pub sns_threadic_reply: PromptSlot,
+    /// 폰 인터넷(스레딕) 새 스레드 반응 지시 ({{owner}})
+    pub sns_threadic_react: PromptSlot,
     /// AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명)
     pub schedule: PromptSlot,
     /// 폰 ↔ 대화 연결 (5-H-8): 일반 대화가 받는 연결된 폰 대화의 글 틀. 프리셋 블록의 {{phone_link}} 자리에

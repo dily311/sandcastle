@@ -113,6 +113,7 @@ struct NpcSnapshot {
     character_world_info: Vec<WorldInfoEntry>,
     character_info: Option<String>,
     example_dialogue: Option<String>,
+    main_prompt: Option<String>,
     extra_data: serde_json::Value,
     /// 이 게임이 StoryPlan을 쓰는가 (쓰면 최근 플랜의 활성 단계/사실을 프롬프트에 붙인다)
     story_plan_enabled: bool,
@@ -257,6 +258,7 @@ async fn snapshot(state: &State<'_, AppState>, character_id: &str) -> Result<Npc
         character_name: character.name.clone(),
         character_info: character.description.clone(),
         example_dialogue: character.example_dialogue.clone(),
+        main_prompt: character.system_prompt_override.clone().filter(|s| !s.trim().is_empty()),
         extra_data,
         story_plan_enabled: crate::game::story_plan::settings(def).enabled,
     })
@@ -424,31 +426,27 @@ async fn converse(
                 .chain(crate::service::app_prompts::scene_rules(&preset_prompts))
                 .collect(),
         },
+        dynamic_rules: vec![],
         character_info: snap.character_info,
         example_dialogue: snap.example_dialogue,
-        main_prompt: None,
+        main_prompt: snap.main_prompt,
         persona_info,
         world_info,
         history,
         extra_data: snap.extra_data,
     };
-    // 게임 상태(변수·관계·인물·연출 목록 등)를 캐릭터 설정 뒤에 — 규칙이 가리키는 목록들 (4-A-1)
-    if let Some(block) = crate::game::state_prompt::state_block(&context.extra_data) {
-        context.character_info = Some(match context.character_info.take() {
-            Some(c) if !c.trim().is_empty() => format!("{c}\n\n{block}"),
-            _ => block,
-        });
-    }
-    // 줄 수 있는 아이템이 있는 게임에서만 지급 규칙을 더한다 (4-A-2, 설정 > 게임 / 프리셋에서 수정 가능)
+    // 줄 수 있는 아이템이 있는 게임에서만 지급 규칙을 더한다 (4-A-2, 게임 정의 기준 정적 규칙)
     if context.extra_data.get("givableItems").and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty()) {
         context.system_rules.push(crate::service::app_prompts::give_item_rule(&preset_prompts));
     }
+    // 게임 상태(변수·관계·위치·시각·인물·연출 목록)와 StoryPlan 가이드는 매 턴 변하므로
+    // 캐릭터 설명(정적 앞부분)에 섞지 않고 대화 뒤 동적 꼬리(dynamic_rules)에 넣어 프롬프트 캐시를 보호한다.
+    if let Some(block) = crate::game::state_prompt::state_block(&context.extra_data) {
+        context.dynamic_rules.push(block);
+    }
     if let Some(guide) = &story_guide {
-        context.system_rules.push(crate::service::app_prompts::npc_guide_rule(&preset_prompts));
-        context.character_info = Some(match context.character_info.take() {
-            Some(c) if !c.trim().is_empty() => format!("{c}\n\n{guide}"),
-            _ => guide.clone(),
-        });
+        context.dynamic_rules.push(crate::service::app_prompts::npc_guide_rule(&preset_prompts));
+        context.dynamic_rules.push(guide.clone());
     }
 
     let target = crate::service::chat::chat_manager::GameChatTarget {
@@ -844,6 +842,7 @@ async fn snapshot_scene(state: &State<'_, AppState>) -> Result<NpcSnapshot, AppE
         character_name: "나레이터".to_string(),
         character_info: Some(info),
         example_dialogue: None,
+        main_prompt: None,
         extra_data,
         story_plan_enabled: crate::game::story_plan::settings(def).enabled,
     })

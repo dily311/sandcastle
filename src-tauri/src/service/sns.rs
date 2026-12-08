@@ -252,8 +252,10 @@ fn accounts_text(accounts: &[Account], now: &HashMap<String, String>) -> String 
 }
 
 /// 새로고침 조각과 실제로 넣은 출처. `now`: 계정 id → 지금 하는 일(스케줄이 켜졌을 때만 채움)
+#[allow(clippy::too_many_arguments)]
 pub async fn feed_parts(
     db: &SqlitePool,
+    app: &str,
     owner: &str,
     count: u32,
     accounts: &[Account],
@@ -275,10 +277,19 @@ pub async fn feed_parts(
         message.push_str(&events.join("\n\n"));
         message.push_str("\n\n");
     }
-    message.push_str("Write the feed now.");
+    message.push_str(match app {
+        "threadic" => "Write the threads now.",
+        _ => "Write the feed now.",
+    });
+    let clamped = count.clamp(MIN_COUNT, MAX_COUNT);
+    let rules = match app {
+        "x" => app_prompts::sns_x(owner, clamped),
+        "threadic" => app_prompts::sns_threadic(owner, clamped),
+        _ => app_prompts::sns_instagram(owner, clamped),
+    };
     Ok((
         SnsParts {
-            rules: app_prompts::sns_instagram(owner, count.clamp(MIN_COUNT, MAX_COUNT)),
+            rules,
             accounts: accounts_text(accounts, now),
             message,
             images: vec![],
@@ -359,11 +370,26 @@ struct RawComment {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct RawQuoted {
+    #[serde(default)]
+    author: String,
+    #[serde(default)]
+    handle: String,
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawPost {
     #[serde(default)]
     author: String,
     #[serde(default)]
     handle: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    board: String,
     #[serde(default)]
     caption: String,
     #[serde(default)]
@@ -372,6 +398,14 @@ struct RawPost {
     image: String,
     #[serde(default)]
     likes: Option<Value>,
+    #[serde(default)]
+    reposts: Option<Value>,
+    #[serde(default)]
+    views: Option<Value>,
+    #[serde(default)]
+    verified: Option<bool>,
+    #[serde(default)]
+    quoted: Option<RawQuoted>,
     #[serde(default)]
     minutes_ago: Option<Value>,
     #[serde(default)]
@@ -439,8 +473,13 @@ pub fn parse_posts(
     };
     let mut out = vec![];
     for p in root.posts {
-        let author = p.author.trim();
-        if author.is_empty() || same(author, owner) || (p.caption.trim().is_empty() && p.image.trim().is_empty()) {
+        let raw_author = p.author.trim();
+        let author = if raw_author.is_empty() && app == "threadic" {
+            "이름없음"
+        } else {
+            raw_author
+        };
+        if author.is_empty() || same(author, owner) || (p.caption.trim().is_empty() && p.image.trim().is_empty() && p.title.trim().is_empty()) {
             continue;
         }
         let (author_kind, author_id) = who(author);
@@ -454,6 +493,57 @@ pub fn parse_posts(
         let handle = Some(p.handle.trim().trim_start_matches('@').to_string())
             .filter(|h| !h.is_empty())
             .unwrap_or_else(|| handle_of(&name));
+        let likes = as_i64(p.likes.as_ref()).unwrap_or(0).max(0);
+        let meta = match app {
+            "x" => {
+                let mut map = serde_json::Map::new();
+                let reposts = as_i64(p.reposts.as_ref()).unwrap_or(0).max(0);
+                let views = as_i64(p.views.as_ref())
+                    .map(|v| v.max(0))
+                    .unwrap_or_else(|| (likes * 18 + reposts * 45 + 120).max(likes));
+                map.insert("reposts".into(), Value::from(reposts));
+                map.insert("reposted".into(), Value::from(false));
+                map.insert("views".into(), Value::from(views));
+                map.insert("bookmarked".into(), Value::from(false));
+                if p.verified.unwrap_or(false) {
+                    map.insert("verified".into(), Value::from(true));
+                }
+                if let Some(q) = p.quoted.filter(|q| !q.text.trim().is_empty()) {
+                    let q_author = q.author.trim();
+                    let q_handle = q.handle.trim().trim_start_matches('@');
+                    map.insert(
+                        "quoted".into(),
+                        serde_json::json!({
+                            "author": q_author,
+                            "handle": if q_handle.is_empty() { handle_of(q_author) } else { q_handle.to_string() },
+                            "text": q.text.trim(),
+                        }),
+                    );
+                }
+                Some(Value::Object(map))
+            }
+            "threadic" => {
+                let raw_title = p.title.trim();
+                let title = if raw_title.is_empty() {
+                    p.caption.trim().lines().next().unwrap_or("").chars().take(48).collect::<String>()
+                } else {
+                    raw_title.to_string()
+                };
+                let board = p.board.trim();
+                let board = if board.is_empty() { "잡담" } else { board };
+                Some(serde_json::json!({
+                    "title": title,
+                    "board": board,
+                    "anonymous": author_kind == "extra",
+                }))
+            }
+            _ => None,
+        };
+        let caption = if p.caption.trim().is_empty() && app == "threadic" {
+            p.title.trim().to_string()
+        } else {
+            p.caption.trim().to_string()
+        };
         let post = SnsPostInput {
             id: None,
             app: app.into(),
@@ -463,29 +553,40 @@ pub fn parse_posts(
             author_id,
             author_name: name,
             handle,
-            caption: p.caption.trim().to_string(),
+            caption,
             image_prompt: p.image.trim().to_string(),
             image_path: None,
             location: p.location.trim().to_string(),
-            likes: as_i64(p.likes.as_ref()).unwrap_or(0).max(0),
+            likes,
             liked: false,
-            meta: None,
+            meta,
             created_at: Some(created),
         };
         let comments = p
             .comments
             .into_iter()
-            .filter(|c| !c.author.trim().is_empty() && !c.text.trim().is_empty() && !same(&c.author, owner))
+            .filter_map(|c| {
+                let text = c.text.trim();
+                if text.is_empty() {
+                    return None;
+                }
+                let raw_a = c.author.trim();
+                let a = if raw_a.is_empty() && app == "threadic" { "이름없음" } else { raw_a };
+                if a.is_empty() || same(a, owner) {
+                    return None;
+                }
+                Some((a.to_string(), text.to_string()))
+            })
             .enumerate()
-            .map(|(i, c)| {
-                let (author_kind, author_id) = who(&c.author);
+            .map(|(i, (a, text))| {
+                let (author_kind, author_id) = who(&a);
                 SnsCommentInput {
                     id: None,
                     post_id: String::new(),
                     author_kind,
                     author_id,
-                    author_name: c.author.trim().to_string(),
-                    text: c.text.trim().to_string(),
+                    author_name: a,
+                    text,
                     // 게시물 뒤, 순서대로
                     created_at: Some(created + (i as i64 + 1) * 60_000),
                 }
@@ -523,8 +624,48 @@ fn post_images(post: &SnsPost) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn thread_title(post: &SnsPost) -> String {
+    post.meta
+        .as_ref()
+        .and_then(|m| m.get("title"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| post.caption.trim().lines().next().unwrap_or("").chars().take(48).collect())
+}
+
+fn thread_board(post: &SnsPost) -> String {
+    post.meta
+        .as_ref()
+        .and_then(|m| m.get("board"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("잡담")
+        .to_string()
+}
+
 /// 게시물 글과 댓글 줄 (오래된 것부터)
 fn thread_of(post: &SnsPost) -> String {
+    if post.app == "threadic" {
+        let mut t = format!(
+            "[Board: {}] {}\n>>1 ({}): {}",
+            thread_board(post),
+            thread_title(post),
+            post.author_name,
+            post.caption.trim()
+        );
+        if !post.image_prompt.trim().is_empty() {
+            t.push_str(&format!("\n(Photo: {})", post.image_prompt.trim()));
+        } else if post.image_path.as_deref().is_some_and(|p| !p.trim().is_empty()) {
+            t.push_str("\n(Photo attached)");
+        }
+        for (i, c) in post.comments.iter().enumerate() {
+            t.push_str(&format!("\n>>{} ({}): {}", i + 2, c.author_name, c.text.trim()));
+        }
+        return t;
+    }
     let mut t = format!("Post by {}: {}", post.author_name, post.caption.trim());
     if !post.image_prompt.trim().is_empty() {
         t.push_str(&format!("\n(Photo: {})", post.image_prompt.trim()));
@@ -539,6 +680,15 @@ fn thread_of(post: &SnsPost) -> String {
 
 /// 답글 조각 (5-M-2-5): 게시물 주인이 마지막 댓글(폰 주인)에 답함. 캐릭터면 설명도 계정 자리에
 pub async fn reply_parts(db: &SqlitePool, post: &SnsPost, owner: &str) -> Result<SnsParts> {
+    if post.app == "threadic" {
+        let accs = accounts(db, &post.owner_kind, &post.owner_id).await.unwrap_or_default();
+        return Ok(SnsParts {
+            rules: app_prompts::sns_threadic_reply(owner, &thread_title(post)),
+            accounts: accounts_text(&accs, &HashMap::new()),
+            message: format!("[Thread]\n{}", thread_of(post)),
+            images: post_images(post),
+        });
+    }
     let about = match (post.author_kind.as_str(), post.author_id.as_deref()) {
         ("character", Some(id)) => get_character(db, id)
             .await
@@ -550,12 +700,37 @@ pub async fn reply_parts(db: &SqlitePool, post: &SnsPost, owner: &str) -> Result
         a if a.is_empty() => format!("- {}", post.author_name),
         a => format!("- {}: {a}", post.author_name),
     };
+    let rules = match post.app.as_str() {
+        "x" => app_prompts::sns_x_reply(&post.author_name, owner),
+        _ => app_prompts::sns_reply(&post.author_name, owner),
+    };
     Ok(SnsParts {
-        rules: app_prompts::sns_reply(&post.author_name, owner),
+        rules,
         accounts,
         message: format!("[Thread]\n{}", thread_of(post)),
         images: post_images(post),
     })
+}
+
+/// 스레딕 답글 읽기: JSON `{"author","text"}`이면 작성자·본문을, 아니면 일반 글로 읽는다
+pub fn parse_threadic_reply(text: &str, post: &SnsPost, owner: &str) -> (String, String) {
+    let is_owner_op = post.author_kind == post.owner_kind && post.author_id.as_deref() == Some(post.owner_id.as_str());
+    let fallback_author = if is_owner_op { "이름없음".to_string() } else { "스레주".to_string() };
+    if let Some(tail) = json_tail(text) {
+        if let Some(Ok(c)) = serde_json::Deserializer::from_str(tail).into_iter::<RawComment>().next() {
+            let body = c.text.trim();
+            if !body.is_empty() {
+                let raw_author = c.author.trim();
+                let author = if raw_author.is_empty() || raw_author.eq_ignore_ascii_case(owner.trim()) || (is_owner_op && raw_author == "스레주") {
+                    fallback_author
+                } else {
+                    raw_author.to_string()
+                };
+                return (author, body.to_string());
+            }
+        }
+    }
+    (fallback_author, clean_reply(text, &post.author_name))
 }
 
 /// 답글 다듬기: 따옴표·"이름:" 머리를 떼고 한 덩어리로
@@ -568,16 +743,28 @@ pub fn clean_reply(text: &str, author: &str) -> String {
 
 /// 반응 조각 (5-M-2-5): 폰 주인이 올린 게시물에 연락처 캐릭터들(과 곁다리)이 댓글·좋아요
 pub fn react_parts(post: &SnsPost, owner: &str, accounts: &[Account]) -> SnsParts {
+    let rules = match post.app.as_str() {
+        "x" => app_prompts::sns_x_react(owner),
+        "threadic" => app_prompts::sns_threadic_react(owner),
+        _ => app_prompts::sns_react(owner),
+    };
     SnsParts {
-        rules: app_prompts::sns_react(owner),
+        rules,
         accounts: accounts_text(accounts, &HashMap::new()),
         message: format!("[Post]\n{}", thread_of(post)),
         images: post_images(post),
     }
 }
 
-/// 반응 JSON `{ "likes": n, "comments": [{ "author", "text" }] }` → (새 좋아요 수, 댓글들). 폰 주인 이름 댓글은 버림
-pub fn parse_react(text: &str, post_id: &str, owner: &str, accounts: &[Account], now_ms: i64) -> Result<(Option<i64>, Vec<SnsCommentInput>)> {
+/// 반응 읽기 결과
+pub struct ReactOutcome {
+    pub likes: Option<i64>,
+    pub reposts: Option<i64>,
+    pub comments: Vec<SnsCommentInput>,
+}
+
+/// 반응 JSON `{ "likes": n, "reposts": m, "comments": [{ "author", "text" }] }` → 좋아요·재게시·댓글들. 폰 주인 이름 댓글은 버림
+pub fn parse_react(text: &str, post_id: &str, owner: &str, accounts: &[Account], now_ms: i64) -> Result<ReactOutcome> {
     let Some(json) = json_tail(text) else {
         return Err(AppError::validation("반응 응답에 JSON이 없음 (지시대로 쓰지 않음)", None));
     };
@@ -585,6 +772,8 @@ pub fn parse_react(text: &str, post_id: &str, owner: &str, accounts: &[Account],
     struct Root {
         #[serde(default)]
         likes: Option<Value>,
+        #[serde(default)]
+        reposts: Option<Value>,
         #[serde(default)]
         comments: Vec<RawComment>,
     }
@@ -613,16 +802,26 @@ pub fn parse_react(text: &str, post_id: &str, owner: &str, accounts: &[Account],
         })
         .collect();
     let likes = as_i64(root.likes.as_ref()).map(|n| n.max(0));
-    if comments.is_empty() && likes.is_none() {
+    let reposts = as_i64(root.reposts.as_ref()).map(|n| n.max(0));
+    if comments.is_empty() && likes.is_none() && reposts.is_none() {
         return Err(AppError::validation("반응 응답에 쓸 것이 없음", None));
     }
-    Ok((likes, comments))
+    Ok(ReactOutcome { likes, reposts, comments })
 }
 
-/// 반응 저장: 좋아요 수(내가 누른 것은 따로 더함)와 댓글
-pub async fn save_react(db: &SqlitePool, post: &SnsPost, likes: Option<i64>, comments: Vec<SnsCommentInput>) -> Result<SnsPost> {
-    if let Some(n) = likes {
-        let mut input = SnsPostInput {
+/// 반응 저장: 좋아요 수(내가 누른 것은 따로 더함)·재게시 수와 댓글
+pub async fn save_react(db: &SqlitePool, post: &SnsPost, outcome: ReactOutcome) -> Result<SnsPost> {
+    if outcome.likes.is_some() || outcome.reposts.is_some() {
+        let mut meta = post.meta.clone();
+        if let Some(r) = outcome.reposts {
+            let mut map = meta.and_then(|v| v.as_object().cloned()).unwrap_or_default();
+            let reposted = map.get("reposted").and_then(Value::as_bool).unwrap_or(false);
+            let prev = map.get("reposts").and_then(Value::as_i64).unwrap_or(0);
+            map.insert("reposts".into(), Value::from((r + i64::from(reposted)).max(prev)));
+            meta = Some(Value::Object(map));
+        }
+        let next_likes = outcome.likes.map(|n| (n + i64::from(post.liked)).max(post.likes)).unwrap_or(post.likes);
+        let input = SnsPostInput {
             id: Some(post.id.clone()),
             app: post.app.clone(),
             owner_kind: post.owner_kind.clone(),
@@ -635,15 +834,14 @@ pub async fn save_react(db: &SqlitePool, post: &SnsPost, likes: Option<i64>, com
             image_prompt: post.image_prompt.clone(),
             image_path: post.image_path.clone(),
             location: post.location.clone(),
-            likes: n + i64::from(post.liked),
+            likes: next_likes,
             liked: post.liked,
-            meta: post.meta.clone(),
+            meta,
             created_at: Some(post.created_at),
         };
-        input.likes = input.likes.max(post.likes);
         sns::upsert_sns_posts(db, &input).await?;
     }
-    for c in comments {
+    for c in outcome.comments {
         sns::upsert_sns_comments(db, &c).await?;
     }
     Ok(sns::get_sns_post(db, &post.id).await?)

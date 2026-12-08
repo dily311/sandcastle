@@ -590,27 +590,9 @@ impl ChatManager {
                 .unwrap_or_else(|| crate::service::prompt::prompt_manager::current_phone_clock().2);
             context.phone_clock = super::phone_life::shift_clock(&base, (at - now_ms()) / 60_000).or(Some(base));
         }
-        match &life {
-            Some(l) if proactive => {
-                // 마지막이 답하지 않은 내 말(몰래 보내기 등)인가 (5-K-1)
-                let user_waiting = context.history.last().is_some_and(|h| h.role == "user");
-                context
-                    .system_rules
-                    .push(super::phone_life::proactive_rule(l, &other.name, &me.name, user_waiting))
-            }
-            Some(l) => context.system_rules.push(super::phone_life::rule(l, &other.name, &me.name)),
-            None if proactive => return Err(AppError::validation("선톡은 폰 대화의 캐릭터 연락처에만", None).into()),
-            None => {}
-        }
-        if let Some(r) = &schedule_rule {
-            context.system_rules.push(r.clone());
-        }
-        if let Some(r) = &appointment_rule {
-            context.system_rules.push(r.clone());
-        }
-        // 폰 메신저 부가 기능 규칙 (5-K, ADR-039): 송금·이모티콘. 폰 대화에서만
+        // 폰 메신저 부가 기능 규칙 (5-K, ADR-039): 송금·이모티콘. 폰 대화에서만 (정적 규칙 → system_rules)
         let phone_mode = matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone);
-        // AI가 넘어가기 제안 (5-M-6-3): 폰 기능 + 옵션. 선톡에는 넣지 않는다
+        // AI가 넘어가기 제안 (5-M-6-3): 폰 기능 + 옵션. 선톡에는 넣지 않는다 (정적 규칙 → system_rules)
         let switch_offer = !proactive
             && crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::PHONE)
             && app
@@ -626,6 +608,25 @@ impl ChatManager {
         if phone_mode {
             let stickers = super::phone_extras::sticker_names(app);
             context.system_rules.push(super::phone_extras::rule(&other.name, &me.name, &stickers));
+        }
+        // 시간·일과·상태에 따라 매 턴/매 분 변하는 규칙은 프롬프트 앞부분 캐시를 깨지 않도록 dynamic_rules(대화 뒤 꼬리)에 넣는다
+        match &life {
+            Some(l) if proactive => {
+                // 마지막이 답하지 않은 내 말(몰래 보내기 등)인가 (5-K-1)
+                let user_waiting = context.history.last().is_some_and(|h| h.role == "user");
+                context
+                    .dynamic_rules
+                    .push(super::phone_life::proactive_rule(l, &other.name, &me.name, user_waiting))
+            }
+            Some(l) => context.dynamic_rules.push(super::phone_life::rule(l, &other.name, &me.name)),
+            None if proactive => return Err(AppError::validation("선톡은 폰 대화의 캐릭터 연락처에만", None).into()),
+            None => {}
+        }
+        if let Some(r) = &schedule_rule {
+            context.dynamic_rules.push(r.clone());
+        }
+        if let Some(r) = &appointment_rule {
+            context.dynamic_rules.push(r.clone());
         }
 
         // 이번에 보낼 사용자 입력: 새로 쓴 것, 또는 (다시 생성일 때) 기록의 마지막 사용자 메시지
