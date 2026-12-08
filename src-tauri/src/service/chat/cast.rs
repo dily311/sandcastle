@@ -298,6 +298,18 @@ pub async fn reorder_members(db: &DbPool, ids: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// 지우면 같이 지워질 폰 대화 수 (지우기 확인 창에 보임, M47-5)
+pub async fn phone_chat_count(db: &DbPool, id: &str) -> Result<u32> {
+    let n: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM conversations WHERE mode = 'phone' AND json_valid(meta)
+         AND json_extract(meta, '$.phone.contact.kind') = 'cast' AND json_extract(meta, '$.phone.contact.id') = ?",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await?;
+    Ok(n as u32)
+}
+
 /// 지우기: 행과 그 사람과의 폰 대화
 pub async fn delete_member(db: &DbPool, id: &str) -> Result<()> {
     db_cast::get_cast_member(db, id)

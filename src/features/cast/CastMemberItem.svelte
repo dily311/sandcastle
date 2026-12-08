@@ -65,7 +65,9 @@
 		if (path) draft.avatar = path;
 	}
 	async function remove() {
-		const ok = await confirmAction({ title: $_("cast.deleteTitle"), message: $_("cast.deleteMsg", { values: { name: draft.name } }), confirmLabel: $_("common.delete"), danger: true });
+		const chats = await castEditor.phoneChats(draft.id);
+		const message = chats ? $_("cast.deletePhoneChats", { values: { name: draft.name, count: chats } }) : $_("cast.deleteMsg", { values: { name: draft.name } });
+		const ok = await confirmAction({ title: $_("cast.deleteTitle"), message, confirmLabel: $_("common.delete"), danger: true });
 		if (!ok) return;
 		await castEditor.remove(draft.id);
 		onchange?.();

@@ -253,23 +253,34 @@ pub async fn branch_conversation(state: State<'_, AppState>, id: String, message
     let msg = chat_ui::get_message(&state.db, &message_id).await?;
     let title = format!("{} · #{} 분기", src.title, msg.seq);
     let new_id = chat_ui::copy_conversation(&state.db, &id, &title, Some(&message_id)).await?;
-    // 어디서 갈라졌는지 기억 (부모 대화로 돌아가기·분기 경로 표시용)
-    let branch = serde_json::json!({ "branch": { "parentId": id, "messageId": message_id, "seq": msg.seq } });
-    chat_ui::patch_conversation_meta(&state.db, &new_id, &branch).await?;
-    // 요약은 메시지 id가 아니라 개수(위치)로 옮긴다 — 분기 대화는 id가 새로 붙으므로
-    crate::service::summary::copy_for_branch(&state.db, &id, &new_id).await?;
-    // AI 변수 (5-F-4-4-2): 분기 지점 뒤 메시지들이 바꾼 몫을 되돌린 값으로
-    crate::service::chat::vars::branch_vars(&state.db, &id, &new_id, msg.seq).await?;
-    // 기억 그래프 자립 분기 복제 (5-P-4, ADR-042 결정 3): 분기점 이전 노드·출처·엣지를 local로 복제하고 커서 last_extracted_id 초기화
-    // 이어진 대화(대화방 폰)의 공유 기억은 아래에서 폰 대화째 복제하므로 따로 옮기지 않는다
-    crate::service::memory_graph::branch::clone_for_branch(&state.db, &id, &new_id, msg.seq, false).await?;
-    // 고급 기억 요약 조각: 분기점까지 덮은 것만, 메시지 id는 seq로 새 대화에 다시 매핑
-    crate::service::memory_graph::summarize::copy_for_branch(&state.db, &id, &new_id, msg.seq).await?;
-    // 다인봇 대화방 출연진·대화방에서 끈 캐릭터 출연진 (M46)
-    let cast_map = crate::service::chat::cast::copy_room_cast(&state.db, &id, &new_id).await?;
-    // 대화방 폰 (폰 개편 2단계): 호스트 대화방이면 딸린 폰도 분기점 시각까지 복제. 폰 대화를 분기하면 같은 대화방에 남는다(copy가 host를 따라감)
-    if src.mode != "phone" {
-        crate::service::chat::room_phone::branch_room_phones(&state.db, &id, &new_id, msg.created_at, &cast_map).await?;
+    // 나머지가 중간에 실패하면 반쪽짜리 분기가 남지 않게 새 대화를 지운다 (딸린 폰·출연진·SNS는 FK CASCADE로 같이, M47-5)
+    let copied: Result<()> = async {
+        // 어디서 갈라졌는지 기억 (부모 대화로 돌아가기·분기 경로 표시용)
+        let branch = serde_json::json!({ "branch": { "parentId": id, "messageId": message_id, "seq": msg.seq } });
+        chat_ui::patch_conversation_meta(&state.db, &new_id, &branch).await?;
+        // 요약은 메시지 id가 아니라 개수(위치)로 옮긴다 — 분기 대화는 id가 새로 붙으므로
+        crate::service::summary::copy_for_branch(&state.db, &id, &new_id).await?;
+        // AI 변수 (5-F-4-4-2): 분기 지점 뒤 메시지들이 바꾼 몫을 되돌린 값으로
+        crate::service::chat::vars::branch_vars(&state.db, &id, &new_id, msg.seq).await?;
+        // 기억 그래프 자립 분기 복제 (5-P-4, ADR-042 결정 3): 분기점 이전 노드·출처·엣지를 local로 복제하고 커서 last_extracted_id 초기화
+        // 이어진 대화(대화방 폰)의 공유 기억은 아래에서 폰 대화째 복제하므로 따로 옮기지 않는다
+        crate::service::memory_graph::branch::clone_for_branch(&state.db, &id, &new_id, msg.seq, false).await?;
+        // 고급 기억 요약 조각: 분기점까지 덮은 것만, 메시지 id는 seq로 새 대화에 다시 매핑
+        crate::service::memory_graph::summarize::copy_for_branch(&state.db, &id, &new_id, msg.seq).await?;
+        // 다인봇 대화방 출연진·대화방에서 끈 캐릭터 출연진 (M46)
+        let cast_map = crate::service::chat::cast::copy_room_cast(&state.db, &id, &new_id).await?;
+        // 대화방 폰 (폰 개편 2단계): 호스트 대화방이면 딸린 폰도 분기점 시각까지 복제. 폰 대화를 분기하면 같은 대화방에 남는다(copy가 host를 따라감)
+        if src.mode != "phone" {
+            crate::service::chat::room_phone::branch_room_phones(&state.db, &id, &new_id, msg.created_at, &cast_map).await?;
+            // 대화방 SNS 피드도 분기 시각까지 (M47-5)
+            crate::service::chat::room_phone::branch_room_sns(&state.db, &id, &new_id, msg.created_at, &cast_map).await?;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(e) = copied {
+        let _ = sqlx::query("DELETE FROM conversations WHERE id = ?").bind(&new_id).execute(&state.db).await;
+        return Err(e);
     }
     Ok(conversation::get_conversation(&state.db, &new_id).await?)
 }

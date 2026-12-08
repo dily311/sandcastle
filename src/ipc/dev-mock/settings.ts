@@ -1291,6 +1291,15 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
     }),
     null
   ),
+  count_cast_phone_chats: ({ id }) =>
+    convs.filter(
+      (x) =>
+        (
+          x.meta as {
+            phone?: { contact?: { kind?: string; id?: string } };
+          } | null
+        )?.phone?.contact?.id === id,
+    ).length,
   delete_cast_member: ({ id }) => {
     castMembers = castMembers.filter((m) => m.id !== id);
     // 그 사람과의 폰 대화도

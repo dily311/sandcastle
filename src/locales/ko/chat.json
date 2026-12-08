@@ -1431,7 +1431,8 @@
 	"cast": {
 		"emotionDefault": "기본",
 		"deleteTitle": "출연진 삭제",
-		"deleteMsg": "{name}과 그 그림을 지움. 되살릴 수 없음",
+		"deleteMsg": "{name}을(를) 지움. 되살릴 수 없음",
+		"deletePhoneChats": "{name}과(와) 나눈 폰 대화 {count}개도 같이 지워짐. 되살릴 수 없음",
 		"deleteAria": "{name} 삭제",
 		"statusSaving": "저장 중…",
 		"statusFailed": "저장하지 못함",

@@ -604,6 +604,8 @@ export const commands = {
 	/**  같은 주인 안에서 순서 바꾸기 */
 	reorderCastMembers: (ids: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("reorder_cast_members", { ids }, options),
 	deleteCastMember: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_cast_member", { id }, options),
+	/**  출연진을 지우면 같이 지워질 폰 대화 수 (되돌릴 수 없으므로 확인 창에 보임) */
+	countCastPhoneChats: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("count_cast_phone_chats", { id }, options),
 	/**  캐릭터 출연진을 이 대화방에서만 끄기·다시 켜기 */
 	setRoomCastOff: (conversationId: string, castMemberId: string, off: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_room_cast_off", { conversationId, castMemberId, off }, options),
 	/**  캐릭터의 다인봇 스위치 */

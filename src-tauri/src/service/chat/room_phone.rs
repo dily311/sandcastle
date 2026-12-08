@@ -4,6 +4,7 @@
 //! - 대화방 폰에 더한 캐릭터(`chat_phone_contacts`)도 새 대화방으로
 //! - 폰 대화는 분기점 메시지의 작성 시각 이전 메시지만 복사한다 (그 시각까지 메시지가 없던 폰 대화는 복제하지 않음)
 //! - 요약·AI 변수·기억 그래프·기억 요약 조각은 일반 분기와 같은 방식으로 각 폰 대화마다 옮긴다
+//! - 대화방 SNS 피드(SNS·X·인터넷)도 분기 시각까지의 글과 댓글을 새 id로 복사한다 (M47-5, 좋아요·반응은 글에 있어 같이)
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -80,4 +81,62 @@ async fn remap_cast_contact(db: &SqlitePool, conv_id: &str, map: &HashMap<String
         .execute(db)
         .await?;
     Ok(())
+}
+
+/// 대화방 SNS 피드 분기 (M47-5): 분기 시각까지의 글과 그때까지의 댓글을 새 대화방으로. 출연진 글쓴이는 새 출연진 id로.
+/// 한 트랜잭션. 그림 파일은 글을 지워도 남으므로 같은 경로를 쓴다. 복사한 글 수
+pub async fn branch_room_sns(db: &SqlitePool, src_host: &str, new_host: &str, cutoff_ts: i64, cast_map: &HashMap<String, String>) -> Result<u32> {
+    let remap = |kind: &str, id: Option<String>| -> Option<String> {
+        match (kind, id) {
+            ("cast", Some(id)) => Some(cast_map.get(&id).cloned().unwrap_or(id)),
+            (_, id) => id,
+        }
+    };
+    let mut tx = db.begin().await?;
+    let posts: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, author_kind FROM sns_posts WHERE host_conversation_id = ? AND created_at <= ? ORDER BY created_at")
+            .bind(src_host)
+            .bind(cutoff_ts)
+            .fetch_all(&mut *tx)
+            .await?;
+    for (old_id, kind) in &posts {
+        let new_id = uuid::Uuid::new_v4().to_string();
+        let author: Option<String> = sqlx::query_scalar("SELECT author_id FROM sns_posts WHERE id = ?")
+            .bind(old_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO sns_posts (id, app, owner_kind, owner_id, author_kind, author_id, author_name, handle, caption, image_prompt, image_path,
+                                    location, likes, liked, meta, created_at, host_conversation_id)
+             SELECT ?, app, owner_kind, owner_id, author_kind, ?, author_name, handle, caption, image_prompt, image_path,
+                    location, likes, liked, meta, created_at, ?
+             FROM sns_posts WHERE id = ?",
+        )
+        .bind(&new_id)
+        .bind(remap(kind, author))
+        .bind(new_host)
+        .bind(old_id)
+        .execute(&mut *tx)
+        .await?;
+        let comments: Vec<(String, String, Option<String>)> =
+            sqlx::query_as("SELECT id, author_kind, author_id FROM sns_comments WHERE post_id = ? AND created_at <= ? ORDER BY created_at")
+                .bind(old_id)
+                .bind(cutoff_ts)
+                .fetch_all(&mut *tx)
+                .await?;
+        for (cid, ckind, cauthor) in comments {
+            sqlx::query(
+                "INSERT INTO sns_comments (id, post_id, author_kind, author_id, author_name, text, created_at)
+                 SELECT ?, ?, author_kind, ?, author_name, text, created_at FROM sns_comments WHERE id = ?",
+            )
+            .bind(uuid::Uuid::new_v4().to_string())
+            .bind(&new_id)
+            .bind(remap(&ckind, cauthor))
+            .bind(&cid)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(posts.len() as u32)
 }

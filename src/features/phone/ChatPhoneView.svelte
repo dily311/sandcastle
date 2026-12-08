@@ -109,7 +109,9 @@
 
 	async function remove(r: Row) {
 		if (r.removable === "cast") {
-			const ok = await confirmAction({ title: $_("chatPhone.removeCustomTitle", { values: { name: r.look.name } }), message: $_("chatPhone.removeCustomBody"), confirmLabel: $_("common.delete"), danger: true });
+			const chats = await castEditor.phoneChats(r.look.id);
+			const message = chats ? $_("chatPhone.removeCustomChats", { values: { count: chats } }) : $_("chatPhone.removeCustomBody");
+			const ok = await confirmAction({ title: $_("chatPhone.removeCustomTitle", { values: { name: r.look.name } }), message, confirmLabel: $_("common.delete"), danger: true });
 			if (!ok) return;
 			await castEditor.remove(r.look.id);
 			chatPhone.forgetCast(r.look.id);

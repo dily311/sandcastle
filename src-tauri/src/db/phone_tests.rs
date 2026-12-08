@@ -321,6 +321,69 @@ async fn branching_host_copies_its_phone_up_to_the_branch_time() {
     );
 }
 
+/// M47-5: 대화방 SNS 피드도 분기 시각까지 (글·그때까지의 댓글, 출연진 글쓴이는 새 id로)
+#[tokio::test]
+async fn branching_host_copies_its_sns_up_to_the_branch_time() {
+    use crate::service::chat::room_phone::branch_room_sns;
+    let (_d, _base, db) = app_db().await;
+    character(&db, "sera", "Seraphina").await;
+    let host = create_conversation(&db, conv("sera", "chat", None, None)).await.unwrap();
+    msg(&db, &host.id, "h1", 1, 100).await;
+    let mina = room_cast(&db, &host.id, "Mina").await;
+    for (id, at, kind, author) in [
+        ("p1", 100, "cast", mina.id.as_str()),
+        ("p2", 200, "character", "sera"),
+        ("p3", 400, "character", "sera"),
+    ] {
+        sqlx::query(
+            "INSERT INTO sns_posts (id, app, owner_kind, owner_id, author_kind, author_id, author_name, caption, likes, liked, created_at, host_conversation_id)
+             VALUES (?, 'instagram', 'persona', 'default', ?, ?, 'x', ?, 3, 1, ?, ?)",
+        )
+        .bind(id)
+        .bind(kind)
+        .bind(author)
+        .bind(id)
+        .bind(at)
+        .bind(&host.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    for (id, at) in [("c1", 150), ("c2", 500)] {
+        sqlx::query("INSERT INTO sns_comments (id, post_id, author_kind, author_id, author_name, text, created_at) VALUES (?, 'p1', 'cast', ?, 'Mina', ?, ?)")
+            .bind(id)
+            .bind(&mina.id)
+            .bind(id)
+            .bind(at)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+
+    let new_host = super::chat_ui::copy_conversation(&db, &host.id, "branch", Some("h1")).await.unwrap();
+    let cast_map = crate::service::chat::cast::copy_room_cast(&db, &host.id, &new_host).await.unwrap();
+    assert_eq!(branch_room_sns(&db, &host.id, &new_host, 300, &cast_map).await.unwrap(), 2);
+
+    let posts: Vec<(String, String, Option<String>, i64, i64)> =
+        sqlx::query_as("SELECT id, caption, author_id, likes, liked FROM sns_posts WHERE host_conversation_id = ? ORDER BY created_at")
+            .bind(&new_host)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(posts.iter().map(|p| p.1.as_str()).collect::<Vec<_>>(), ["p1", "p2"], "분기 시각 뒤 글은 빠짐");
+    assert!(posts.iter().all(|p| p.0 != "p1" && p.0 != "p2"), "새 id");
+    assert_eq!(posts[0].2.as_deref(), cast_map.get(&mina.id).map(String::as_str), "출연진 글쓴이는 새 출연진");
+    assert_eq!((posts[0].3, posts[0].4), (3, 1), "좋아요도 같이");
+    let comments: Vec<(String, Option<String>)> = sqlx::query_as("SELECT text, author_id FROM sns_comments WHERE post_id = ?")
+        .bind(&posts[0].0)
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(comments.len(), 1, "분기 시각 뒤 댓글은 빠짐");
+    assert_eq!(comments[0].1.as_deref(), cast_map.get(&mina.id).map(String::as_str));
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM sns_posts").await, 5, "원래 피드는 그대로");
+}
+
 #[tokio::test]
 async fn global_sns_memory_is_only_for_global_phone() {
     use crate::service::memory_graph::{

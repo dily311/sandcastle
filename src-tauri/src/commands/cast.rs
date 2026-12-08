@@ -87,6 +87,13 @@ pub async fn delete_cast_member(state: State<'_, AppState>, id: String) -> Resul
     Ok(())
 }
 
+/// 출연진을 지우면 같이 지워질 폰 대화 수 (되돌릴 수 없으므로 확인 창에 보임)
+#[tauri::command]
+#[specta::specta]
+pub async fn count_cast_phone_chats(state: State<'_, AppState>, id: String) -> Result<u32> {
+    cast::phone_chat_count(&state.db, &id).await
+}
+
 /// 캐릭터 출연진을 이 대화방에서만 끄기·다시 켜기
 #[tauri::command]
 #[specta::specta]

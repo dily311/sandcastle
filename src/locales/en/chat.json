@@ -1431,7 +1431,8 @@
 	"cast": {
 		"emotionDefault": "Default",
 		"deleteTitle": "Delete cast member",
-		"deleteMsg": "Deletes {name} and their images. This can't be undone",
+		"deleteMsg": "Deletes {name}. This can't be undone",
+		"deletePhoneChats": "Deletes {name} and {count} phone chats with them. This can't be undone",
 		"deleteAria": "Delete {name}",
 		"statusSaving": "Saving…",
 		"statusFailed": "Couldn't save",
