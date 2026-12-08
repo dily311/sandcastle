@@ -577,6 +577,86 @@ fn st_user_root_is_found_under_wrapping_folders() {
     assert!(data::find_user_root(&dir.path().join("a/other")).is_none());
 }
 
+/// 가져올 파일 2개(각 1000바이트) + 가져오지 않는 큰 파일 1개짜리 zip
+fn st_zip_for_space_tests(dir: &Path) -> PathBuf {
+    use std::io::Write;
+    let zip_path = dir.join("st.zip");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+    let opt = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, len) in [("u/characters/a.png", 1000usize), ("u/chats/a/c.jsonl", 1000), ("u/extensions/big.bin", 50_000)] {
+        zip.start_file(name, opt).unwrap();
+        zip.write_all(&vec![7u8; len]).unwrap();
+    }
+    zip.finish().unwrap();
+    zip_path
+}
+
+#[test]
+fn st_zip_limits_allow_100gb() {
+    const GB: u64 = 1024 * 1024 * 1024;
+    assert_eq!(data::ZIP_LIMITS.zip_bytes, 100 * GB);
+    assert_eq!(data::ZIP_LIMITS.total_bytes, 100 * GB);
+    // 압축 폭탄 방어는 그대로
+    assert_eq!(data::ZIP_LIMITS.file_bytes, 50 * 1024 * 1024);
+    assert_eq!(data::ZIP_LIMITS.ratio, 200);
+}
+
+#[test]
+fn st_free_space_check_counts_temp_and_final_copy() {
+    let planned = 10 * 1024 * 1024 * 1024u64;
+    let need = data::required_space(planned);
+    assert!(need > planned * 2, "임시 한 벌 + 앱 폴더 한 벌 + 여유분");
+    assert!(data::check_free_space(planned, need).is_ok());
+    let err = data::check_free_space(planned, need - 1).unwrap_err().to_string();
+    assert!(err.contains("디스크 공간이 모자랍니다"), "{err}");
+    assert!(data::check_free_space(u64::MAX, u64::MAX - 1).is_err(), "아주 큰 값도 넘침(panic) 없이 계산");
+}
+
+#[test]
+fn st_zip_stops_before_extracting_when_disk_is_short() {
+    let dir = tempfile::tempdir().unwrap();
+    let zip_path = st_zip_for_space_tests(dir.path());
+    let out = dir.path().join("out");
+    // 가져올 파일만(2000바이트) 셈한다 — 가져오지 않는 50KB는 계산에 넣지 않음
+    let need = data::required_space(2000);
+    let seen = std::sync::Mutex::new(None);
+    let short = |p: &Path| {
+        *seen.lock().unwrap() = Some(p.to_path_buf());
+        Ok(need - 1)
+    };
+    let err = data::extract_zip_checked(&zip_path, &out, data::ZIP_LIMITS, &|_| {}, &short).unwrap_err();
+    assert!(err.to_string().contains("디스크 공간이 모자랍니다"), "{err}");
+    assert!(!out.exists(), "공간이 모자라면 아무것도 풀지 않는다");
+    assert_eq!(
+        seen.lock().unwrap().as_deref(),
+        Some(dir.path()),
+        "아직 없는 out 대신 있는 상위 폴더에서 공간을 잰다"
+    );
+
+    let enough = |_: &Path| Ok(need);
+    data::extract_zip_checked(&zip_path, &out, data::ZIP_LIMITS, &|_| {}, &enough).unwrap();
+    assert!(out.join("u/characters/a.png").is_file());
+    assert!(!out.join("u/extensions/big.bin").exists());
+
+    // 공간을 못 읽는 파일 시스템이면 막지 않는다
+    let unknown = |_: &Path| Err(std::io::Error::other("unsupported"));
+    data::extract_zip_checked(&zip_path, &dir.path().join("o2"), data::ZIP_LIMITS, &|_| {}, &unknown).unwrap();
+}
+
+#[test]
+fn st_zip_rejects_oversized_total_before_extracting() {
+    let dir = tempfile::tempdir().unwrap();
+    let zip_path = st_zip_for_space_tests(dir.path());
+    let out = dir.path().join("out");
+    let limits = data::ZipLimits {
+        total_bytes: 1500,
+        ..data::ZIP_LIMITS
+    };
+    let err = data::extract_zip(&zip_path, &out, limits).unwrap_err();
+    assert!(err.to_string().contains("가져올 파일만 풀어도"), "{err}");
+    assert!(!out.exists(), "합계가 넘으면 반쯤 풀다 멈추지 않고 처음부터 거절");
+}
+
 #[test]
 fn st_zip_unpacks_only_what_it_imports_and_skips_oversized() {
     use std::io::Write;

@@ -1582,7 +1582,7 @@
 			"restoreBackupDesc": "Moves current data safely aside before restoring. The app will restart.",
 			"restoreBtn": "Restore",
 			"importSt": "Import SillyTavern Data",
-			"importStDesc": "Import a zipped data/default-user folder (up to 10GB).",
+			"importStDesc": "Import a zipped data/default-user folder (up to 100GB).",
 			"exportSt": "Export in SillyTavern Format",
 			"exportStDesc": "Exports character cards, image assets, chats, lorebooks, presets, personas, regex, backgrounds, and quick replies (excludes Game & Phone).",
 			"checkGroup": "Integrity Check",

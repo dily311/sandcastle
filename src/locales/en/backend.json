@@ -474,6 +474,8 @@
 			"stZipNotZip": "Invalid ZIP file: {err}",
 			"stZipTooLargeGb": "ZIP exceeds {max}GB limit and cannot be imported",
 			"stZipTooManyEntries": "ZIP has too many entries (up to {max})",
+			"stImportNoDiskSpaceGb": "Not enough disk space (need {need}GB, {free}GB free)",
+			"pickedNoDiskSpaceMb": "Not enough device storage to import this file (need {need}MB, {free}MB free)",
 			"stZipUnpackedTooLargeGb": "Extracted import files exceed {max}GB limit",
 			"stZipTempExtractErr": "Failed to extract to temp folder (check available disk space): {err}",
 			"stNotDataFolder": "Not a SillyTavern data folder (missing characters, worlds, chats, or settings.json)",

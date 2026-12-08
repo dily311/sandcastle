@@ -474,6 +474,8 @@
 			"stZipNotZip": "ZIP 파일이 아닙니다: {err}",
 			"stZipTooLargeGb": "ZIP이 {max}GB보다 커서 가져올 수 없습니다",
 			"stZipTooManyEntries": "ZIP에 항목이 너무 많습니다 ({max}개까지)",
+			"stImportNoDiskSpaceGb": "디스크 공간이 모자랍니다 (필요 {need}GB, 남은 공간 {free}GB)",
+			"pickedNoDiskSpaceMb": "기기 저장 공간이 모자라 파일을 가져올 수 없습니다 (필요 {need}MB, 남은 공간 {free}MB)",
 			"stZipUnpackedTooLargeGb": "가져올 파일만 풀어도 {max}GB가 넘습니다",
 			"stZipTempExtractErr": "임시 폴더에 풀지 못했습니다 (디스크 공간이 모자랄 수 있음): {err}",
 			"stNotDataFolder": "SillyTavern 데이터 폴더가 아닙니다 (characters·worlds·chats 폴더나 settings.json이 없음)",

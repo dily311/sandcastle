@@ -96,7 +96,10 @@ pub async fn import_sillytavern_data(
     let progress = Arc::new(move |p: StProgress| {
         let _ = emit_app.emit(ST_PROGRESS_EVENT, p);
     });
-    let res = crate::service::import::sillytavern::data::import_data_zip_with_progress(&state.db, &base, &PathBuf::from(path), progress).await;
+    let zip_path = PathBuf::from(path);
+    let res = crate::service::import::sillytavern::data::import_data_zip_with_progress(&state.db, &base, &zip_path, progress).await;
+    // Android에서 고른 zip은 앱 임시 폴더에 복사돼 있다: 성공·실패와 관계없이 지운다 (수십 GB가 남지 않게)
+    crate::service::picked_file::discard_staged(&base, &zip_path);
     let _ = app.emit(ST_PROGRESS_EVENT, StProgress::done("import"));
     if let Ok(ref imported) = res {
         if !imported.imported_backgrounds.is_empty() {

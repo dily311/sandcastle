@@ -1582,7 +1582,7 @@
 			"restoreBackupDesc": "지금 데이터는 지우지 않고 따로 옮겨 둔 뒤 바꿈. 앱이 다시 시작됨",
 			"restoreBtn": "복원",
 			"importSt": "SillyTavern 데이터 가져오기",
-			"importStDesc": "data/default-user 폴더를 압축한 zip(10GB까지). 새로 만들기만 하므로 다시 가져오면 한 벌 더 생김",
+			"importStDesc": "data/default-user 폴더를 압축한 zip(100GB까지). 새로 만들기만 하므로 다시 가져오면 한 벌 더 생김",
 			"exportSt": "SillyTavern 모양으로 내보내기",
 			"exportStDesc": "캐릭터 카드·이미지 에셋·채팅·로어북·프리셋·페르소나·정규식·배경·빠른 답장. 게임·폰 기능은 빠짐",
 			"checkGroup": "점검",

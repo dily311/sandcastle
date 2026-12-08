@@ -958,6 +958,16 @@ const TEMPLATE_RULES: &[TemplateRule] = &[
         args: &["enc"],
     },
     TemplateRule {
+        key: "errors.detail.stImportNoDiskSpaceGb",
+        segs: &["디스크 공간이 모자랍니다 (필요 ", "GB, 남은 공간 ", "GB)"],
+        args: &["need", "free"],
+    },
+    TemplateRule {
+        key: "errors.detail.pickedNoDiskSpaceMb",
+        segs: &["기기 저장 공간이 모자라 파일을 가져올 수 없습니다 (필요 ", "MB, 남은 공간 ", "MB)"],
+        args: &["need", "free"],
+    },
+    TemplateRule {
         key: "errors.detail.stZipUnpackedTooLargeGb",
         segs: &["가져올 파일만 풀어도 ", "GB가 넘습니다"],
         args: &["max"],
@@ -1964,6 +1974,19 @@ mod tests {
         assert_eq!(args.get("subKey").map(String::as_str), Some("errors.detail.manifestInvalidId"));
         assert_eq!(args.get("max").map(String::as_str), Some("40"));
         assert_eq!(args.get("id").map(String::as_str), Some("\"Bad\""));
+    }
+
+    #[test]
+    fn classifies_disk_space_errors_with_both_numbers() {
+        let r = classify_message("디스크 공간이 모자랍니다 (필요 12.3GB, 남은 공간 4.0GB)").expect("matched");
+        assert_eq!(r.key, "errors.detail.stImportNoDiskSpaceGb");
+        let args = r.args.expect("args");
+        assert_eq!(args.get("need").map(String::as_str), Some("12.3"));
+        assert_eq!(args.get("free").map(String::as_str), Some("4.0"));
+
+        let p = classify_message("기기 저장 공간이 모자라 파일을 가져올 수 없습니다 (필요 900MB, 남은 공간 10MB)").expect("matched");
+        assert_eq!(p.key, "errors.detail.pickedNoDiskSpaceMb");
+        assert_eq!(p.args.expect("args").get("need").map(String::as_str), Some("900"));
     }
 
     #[test]
