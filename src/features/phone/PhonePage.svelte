@@ -1,4 +1,5 @@
 <script lang="ts">
+	import "./phoneUi.css";
 	import { _ } from "svelte-i18n";
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { lastAt } from "$features/character/library.svelte";
@@ -375,6 +376,7 @@
 				}}
 			/>
 		{:else if picker}
+		<div class="sc-phone-ui">
 			<div class="app-bar">
 				<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (picker = null)}><ChevronLeft /></button>
 				<h2 class="grow">{picker === "contact" ? $_("phoneUi.addContact") : $_("phoneUi.newChat")}</h2>
@@ -391,7 +393,9 @@
 					<li class="none">{picker === "contact" ? $_("phoneUi.noMoreContacts") : $_("phoneUi.noChars")}</li>
 				{/each}
 			</ul>
+		</div>
 		{:else if screen === "messages"}
+		<div class="sc-phone-ui">
 			{#if messengerTab === "friends"}
 				<div class="app-bar">
 					<button class="plain" aria-label={$_("phoneExtra.backAria")} onclick={() => go("home")}><ChevronLeft /></button>
@@ -514,7 +518,9 @@
 					<span class="tab-ic"><MessageCircle />{#if phone.unread}<i>{phone.unread}</i>{/if}</span><span>{$_("phoneUi.chatsTitle")}</span>
 				</button>
 			</nav>
+		</div>
 		{:else if screen === "contacts"}
+		<div class="sc-phone-ui">
 			<div class="app-bar">
 				<button class="plain" aria-label={$_("phoneExtra.backAria")} onclick={() => go("home")}><ChevronLeft /></button>
 				<h2>{$_("phoneUi.appContacts")}</h2>
@@ -557,7 +563,9 @@
 					</li>
 				{/each}
 			</ul>
+		</div>
 		{:else if screen === "settings"}
+		<div class="sc-phone-ui">
 			<div class="app-bar">
 				<button class="plain" aria-label={$_("phoneExtra.backAria")} onclick={() => go("home")}><ChevronLeft /></button>
 				<h2>{$_("phoneUi.appSettings")}</h2>
@@ -567,6 +575,7 @@
 					<PhoneSettings compact />
 				</div>
 			</div>
+		</div>
 		{/if}
 
 		<button class="home-indicator" aria-label={$_("phoneUi.homeAria")} onclick={() => go("home")}></button>
@@ -786,210 +795,6 @@
 		backdrop-filter: blur(12px);
 	}
 
-	/* ---- 공통 앱 화면 ---- */
-	.app-bar {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
-		padding: 8px 18px 12px;
-	}
-	.app-bar h2 {
-		font-size: 22px;
-		min-width: 0;
-		margin: 0;
-	}
-	.grow {
-		flex: 1;
-	}
-	.bar-icons {
-		display: flex;
-		flex: none;
-		gap: 16px;
-	}
-	.bar-icons .plain {
-		flex: none;
-		width: 28px;
-		height: 28px;
-	}
-	.plain {
-		display: grid;
-		place-items: center;
-		border: none;
-		background: none;
-		color: inherit;
-		padding: 0;
-		cursor: pointer;
-	}
-	.app-bar :global(svg) {
-		width: 22px;
-		height: 22px;
-	}
-	.search {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		margin: 0 18px 8px;
-		padding: 0 10px;
-		height: 34px;
-		border-radius: 10px;
-		background: var(--bg-sunken);
-		color: var(--text-faint);
-	}
-	.search :global(svg) {
-		width: 16px;
-		height: 16px;
-	}
-	.search input {
-		flex: 1;
-		border: none;
-		outline: none;
-		background: none;
-		color: var(--text);
-		font: inherit;
-		font-size: 14px;
-	}
-	.list {
-		flex: 1;
-		list-style: none;
-		margin: 0;
-		padding: 0 0 30px;
-		overflow: auto;
-	}
-	.list button {
-		display: flex;
-		gap: 12px;
-		align-items: center;
-		width: 100%;
-		padding: 10px 18px;
-		border: none;
-		background: none;
-		color: inherit;
-		text-align: left;
-		cursor: pointer;
-	}
-	.list button:hover {
-		background: var(--surface-hover);
-	}
-	.none {
-		padding: 40px 18px;
-		color: var(--text-faint);
-		font-size: 14px;
-		text-align: center;
-		line-height: 2;
-	}
-	.list .none .link {
-		display: inline;
-		width: auto;
-		padding: 0;
-		text-align: center;
-		color: var(--accent);
-	}
-	.list .none .link:hover {
-		background: none;
-		text-decoration: underline;
-	}
-
-	.main {
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
-	}
-	.row > strong {
-		flex: 1;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.row {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		gap: 8px;
-	}
-	.host-badge {
-		flex: 0 1 auto;
-		min-width: 0;
-		max-width: 50%;
-		padding: 1px 6px;
-		border-radius: 999px;
-		background: color-mix(in oklab, var(--accent) 14%, transparent);
-		color: var(--accent);
-		font-size: 10.5px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.chat-filter {
-		display: flex;
-		gap: 6px;
-		padding: 0 16px 8px;
-	}
-	.chat-filter button {
-		padding: 3px 10px;
-		border: 1px solid var(--border);
-		border-radius: 999px;
-		background: transparent;
-		color: var(--text-muted);
-		font: inherit;
-		font-size: 12px;
-		cursor: pointer;
-	}
-	.chat-filter button.on {
-		border-color: var(--accent);
-		background: color-mix(in oklab, var(--accent) 12%, transparent);
-		color: var(--text);
-	}
-	.time {
-		flex: none;
-		margin-left: auto;
-		font-size: 11px;
-		color: var(--text-faint);
-	}
-	.last {
-		font-size: 13px;
-		color: var(--text-muted);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.badge {
-		flex: none;
-		min-width: 18px;
-		height: 18px;
-		padding: 0 5px;
-		border-radius: 9px;
-		background: #ff3b30;
-		color: white;
-		font-size: 11px;
-		font-weight: 700;
-		display: grid;
-		place-items: center;
-	}
-	.section {
-		padding: 14px 18px 6px;
-		font-size: 12px;
-		color: var(--text-faint);
-	}
-	.sc-phone-message-me-card {
-		display: flex;
-		flex-direction: row;
-		gap: 12px;
-		align-items: center;
-		padding: 4px 18px 10px;
-	}
-	.sc-phone-message-me-card > div {
-		flex: 1;
-		display: flex;
-		flex-direction: column;
-	}
-	.sc-phone-message-me-card > div > span {
-		font-size: 12px;
-		color: var(--text-faint);
-	}
-
 	/* ---- 설정 앱 ---- */
 	.settings {
 		flex: 1;
@@ -1011,82 +816,6 @@
 		background: var(--text-muted);
 		opacity: 0.65;
 		cursor: pointer;
-	}
-	.kakao-scroll {
-		flex: 1;
-		min-height: 0;
-		overflow: auto;
-		padding-bottom: 16px;
-	}
-	.section {
-		padding: 10px 18px;
-	}
-	.inline-list {
-		flex: none;
-		padding: 0;
-		overflow: visible;
-	}
-	.inline-list :global(.avatar) {
-		flex: 0 0 42px;
-		width: 42px !important;
-		height: 42px !important;
-		padding: 0;
-		margin: 0;
-	}
-	.device:has(.kakao-tabs) .list:not(.inline-list) :global(.avatar) {
-		flex: 0 0 46px;
-		width: 46px !important;
-		height: 46px !important;
-		padding: 0;
-		margin: 0;
-	}
-	.kakao-tabs {
-		display: flex;
-		border-top: 1px solid var(--border);
-		background: var(--surface-2);
-		padding: 6px 0 22px;
-		flex: none;
-	}
-	.kakao-tabs button {
-		flex: 1;
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 2px;
-		border: none;
-		background: none;
-		color: var(--text-faint);
-		font: inherit;
-		font-size: 11px;
-		cursor: pointer;
-	}
-	.kakao-tabs button.on {
-		color: var(--text);
-		font-weight: 600;
-	}
-	.kakao-tabs :global(svg) {
-		width: 22px;
-		height: 22px;
-	}
-	.tab-ic {
-		position: relative;
-		display: inline-flex;
-	}
-	.tab-ic i {
-		position: absolute;
-		top: -4px;
-		right: -10px;
-		min-width: 16px;
-		height: 16px;
-		padding: 0 4px;
-		border-radius: 8px;
-		background: #ff3b30;
-		color: #fff;
-		font-style: normal;
-		font-size: 10px;
-		font-weight: 700;
-		display: grid;
-		place-items: center;
 	}
 	.device:has(.home) .home-indicator {
 		background: white;

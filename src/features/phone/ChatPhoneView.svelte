@@ -3,7 +3,7 @@
 	// 연락처 = 대화방 캐릭터 + 더한 캐릭터 + 출연진(M46, "출연진" 탭에서 고침). 연락처를 누르면 그 대화방이 패널을 꽉 채워 열린다.
 	// SNS는 대화방마다 따로 피드 (계정 = 이 폰의 연락처, 대화 내용은 넣지 않음)
 	import { _ } from "svelte-i18n";
-	import { Aperture, BookOpen, Camera, ChevronLeft, EyeOff, Globe, Image as ImageIcon, MessageCircle, Pencil, Plus, Settings, Trash2, UserPlus, Users } from "@lucide/svelte";
+	import { Aperture, BookOpen, Camera, ChevronLeft, Contact, EyeOff, Globe, Image as ImageIcon, MessageCircle, Pencil, Plus, Search, Settings, Trash2, UserPlus, Users } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import SnsApp from "./sns/SnsApp.svelte";
 	import XApp from "./sns/XApp.svelte";
@@ -11,8 +11,7 @@
 	import PhoneAlbum from "./PhoneAlbum.svelte";
 	import PhoneCamera from "./PhoneCamera.svelte";
 	import PhoneDefaults from "./PhoneDefaults.svelte";
-	import PhoneApiDialog from "./PhoneApiDialog.svelte";
-	import { Avatar, Button, ContextMenu, HelpTip, IconButton, type MenuItem } from "$shared/ui";
+	import { Avatar, ContextMenu, HelpTip, type MenuItem } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { library, lastAt, type Conversation } from "$features/character/library.svelte";
@@ -24,7 +23,11 @@
 	import { panel } from "$app/panel.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { chatPhone, castLook, hostedOwner, type CastMember, type Look } from "./chatPhone.svelte";
-	import { lookup, wallpaperCss } from "./phone.svelte";
+	import { lookup, phone, wallpaperCss } from "./phone.svelte";
+	import "./phoneUi.css";
+	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
+	import { theme } from "$app/theme.svelte";
+	import { pickFiles } from "$shared/ipc/dialog";
 
 	let { conv }: { conv: Conversation } = $props();
 
@@ -35,7 +38,7 @@
 
 	let room = $state<Conversation | null>(null);
 	/** 폰 화면: 홈 또는 앱 하나 */
-	type Screen = "home" | "messages" | "sns" | "x" | "internet" | "photos" | "camera" | "settings";
+	type Screen = "home" | "messages" | "contacts" | "sns" | "x" | "internet" | "photos" | "camera" | "settings";
 	let screen = $state<Screen>("home");
 	/** 이 대화방 폰의 사진첩 (전역 폰 사진첩과 섞이지 않게) */
 	const album = $derived(`room:${conv.id}`);
@@ -44,8 +47,6 @@
 		if (room && room.hostConversationId !== hostId) room = null;
 	});
 	let importing = $state(false);
-	/** 메신저 머리 톱니: 폰 API 창 */
-	let apiDialog = $state(false);
 	let picking = $state(false);
 	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[] } | null>(null);
 
@@ -140,7 +141,31 @@
 		castStore.forget();
 		await chatPhone.load(hostId);
 	}
-	const preview = (c: Conversation | undefined) => (c ? new Date(lastAt(c)).toLocaleDateString() : "");
+	// ---- 메신저 (M48-7): 친구 탭·채팅 탭, 연락처 앱 ----
+	let tab = $state<"friends" | "chats">("friends");
+	let search = $state("");
+	const shownRows = $derived(search.trim() ? rows.filter((r) => r.look.name.toLowerCase().includes(search.trim().toLowerCase())) : rows);
+	const chatRows = $derived(
+		chatPhone
+			.chats(hostId)
+			.map((c) => ({ c, look: rows.find((r) => r.chat?.id === c.id || chatOf(r.look)?.id === c.id)?.look }))
+			.sort((a, b) => (phone.previews[b.c.id]?.at ?? lastAt(b.c)) - (phone.previews[a.c.id]?.at ?? lastAt(a.c))),
+	);
+	const unread = $derived(chatPhone.chats(hostId).reduce((n, c) => n + (phone.previews[c.id]?.unread ?? 0), 0));
+	$effect(() => {
+		if (screen === "messages" && !room) void phone.loadPreviews(chatPhone.chats(hostId));
+	});
+	function when(at: number) {
+		const d = new Date(at);
+		return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString();
+	}
+	async function uploadWallpaper() {
+		const paths = await pickFiles([{ name: $_("phoneExtra.imageFileLabel"), extensions: ["png", "jpg", "jpeg", "webp", "gif", "avif"] }], true);
+		if (!paths.length) return;
+		await theme.addBackgrounds(paths, false);
+		const last = theme.setting.backgrounds?.at(-1);
+		if (last) phone.setRoomWallpaper(hostId, last);
+	}
 </script>
 
 <div class="chat-phone sc-chat-phone">
@@ -149,10 +174,11 @@
 			<PhoneRoom conv={room} embedded onback={() => (room = null)} />
 		{/key}
 	{:else if screen === "home"}
-		<div class="home" style:--wall={wallpaperCss(null)}>
+		<div class="home" style:--wall={wallpaperCss(phone.roomWallpaper(hostId))}>
 			<div class="whose">{$_("chatPhone.ownerPhone", { values: { name: owner?.name ?? $_("phoneUi.meFallback") } })}</div>
 			<div class="apps">
 				<button class="app" onclick={() => (screen = "messages")}><span class="ic msg"><MessageCircle /></span>{$_("phoneUi.appMessages")}</button>
+				<button class="app" onclick={() => (screen = "contacts")}><span class="ic contact"><Contact /></span>{$_("phoneUi.appContacts")}</button>
 				<button class="app" onclick={() => (screen = "photos")}><span class="ic photos"><ImageIcon /></span>{$_("phoneUi.appPhotos")}</button>
 				{#if plugins.on("imagegen")}<button class="app" onclick={() => (screen = "camera")}><span class="ic camera"><Camera /></span>{$_("phoneUi.appCamera")}</button>{/if}
 				<button class="app" onclick={() => (screen = "sns")}><span class="ic sns"><Aperture /></span>{$_("phoneSns.appName")}</button>
@@ -178,52 +204,86 @@
 	{:else if screen === "camera"}
 		<div class="app-screen"><PhoneCamera {album} onback={() => (screen = "home")} onalbum={() => (screen = "photos")} /></div>
 	{:else if screen === "settings"}
-		<header>
-			<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (screen = "home")}><ChevronLeft /></button>
-			<b class="grow">{$_("phoneUi.appSettings")}</b>
-		</header>
-		<div class="scroll settings">
-			<PhoneDefaults onpreset={() => (panel.tab = "context")} />
+		<div class="sc-phone-ui">
+			<div class="app-bar">
+				<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (screen = "home")}><ChevronLeft /></button>
+				<h2 class="grow">{$_("phoneUi.appSettings")}</h2>
+			</div>
+			<div class="settings">
+				<div class="wall">
+					<span>{$_("phoneExtra.wallLabel")}</span>
+					<BackgroundPicker label={$_("phoneExtra.wallAria")} value={phone.roomWallpaper(hostId)} images={theme.setting.backgrounds ?? []} allowNone={false} onpick={(v) => v && phone.setRoomWallpaper(hostId, v)} onupload={uploadWallpaper} />
+				</div>
+				<PhoneDefaults onpreset={() => (panel.tab = "context")} />
+			</div>
 		</div>
 	{:else}
-		<header>
-			<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (screen = "home")}><ChevronLeft /></button>
-			<div class="owner">
-				<Avatar name={owner?.name ?? "?"} src={fileSrc(owner?.avatar)} fit={owner?.avatarFit} color={owner?.color ?? undefined} size={28} />
-				<b>{$_("chatPhone.ownerPhone", { values: { name: owner?.name ?? $_("phoneUi.meFallback") } })}</b>
-				<HelpTip text={$_("chatPhone.hint")} />
-			</div>
-			<IconButton label={$_("phoneExtra.apiSettingsAria")} size="sm" onclick={() => (apiDialog = true)}><Settings /></IconButton>
-			<IconButton label={$_("chatPhone.addAria")} size="sm" onclick={addMenu}><Plus /></IconButton>
-		</header>
-		<div class="scroll">
-			<ul class="contacts">
-				{#each rows as r (`${r.look.kind}:${r.look.id}`)}
-					{@const c = chatOf(r.look)}
-					<li>
-						<button class="row" onclick={() => void openRow(r)} oncontextmenu={(e) => rowMenu(e, r)}>
-							<Avatar name={r.look.name} src={fileSrc(r.look.avatar)} fit={r.look.avatarFit} color={r.look.color ?? undefined} size={40} />
-							<span class="text">
-								<b>{r.look.name}</b>
-								<span class="sub">{r.chat ? $_("chatPhone.notContact") : r.cast?.status || (r.look.kind === "cast" ? r.look.description : "") || (c ? "" : $_("chatPhone.noChatYet"))}</span>
-							</span>
-							{#if c}<span class="when">{preview(c)}</span>{/if}
-						</button>
-					</li>
-				{/each}
-			</ul>
-			{#if !chatPhone.cast.length && !chatPhone.characters.length}
-				<div class="empty">
-					<Button size="sm" variant="ghost" onclick={() => (importing = true)}><BookOpen /> {$_("chatPhone.fromLorebook")}</Button>
+		<!-- 메신저·연락처: 전역 폰과 같은 모양 (M48-7, phoneUi.css) -->
+		<div class="sc-phone-ui">
+			{#if screen === "contacts" || tab === "friends"}
+				<div class="app-bar">
+					<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (screen = "home")}><ChevronLeft /></button>
+					<h2 class="title">{screen === "contacts" ? $_("phoneUi.appContacts") : $_("phoneUi.friendsTitle")}<HelpTip text={$_("chatPhone.hint")} /></h2>
+					<span class="bar-icons"><button class="plain" aria-label={$_("chatPhone.addAria")} onclick={addMenu}><Plus /></button></span>
 				</div>
+				<div class="sc-phone-message-me-card">
+					<Avatar name={owner?.name ?? "?"} src={fileSrc(owner?.avatar)} fit={owner?.avatarFit} color={owner?.color ?? undefined} size={52} />
+					<div><strong>{owner?.name ?? $_("phoneUi.meFallback")}</strong><span>{$_("phoneUi.myProfile")}</span></div>
+				</div>
+				{#if rows.length > 6}
+					<label class="search"><Search /><input bind:value={search} placeholder={$_("phoneUi.searchFriendPlaceholder")} aria-label={$_("phoneUi.searchFriendAria")} /></label>
+				{/if}
+				<div class="kakao-scroll">
+					<p class="section">{$_("phoneUi.friendsCount", { values: { count: shownRows.length } })}</p>
+					<ul class="list inline-list">
+						{#each shownRows as r (`${r.look.kind}:${r.look.id}`)}
+							{@const sub = r.chat ? $_("chatPhone.notContact") : r.cast?.status || (r.look.kind === "cast" ? r.look.description : "")}
+							<li>
+								<button onclick={() => void openRow(r)} oncontextmenu={(e) => rowMenu(e, r)}>
+									<Avatar name={r.look.name} src={fileSrc(r.look.avatar)} fit={r.look.avatarFit} color={r.look.color ?? undefined} size={42} />
+									<span class="main"><strong>{r.look.name}</strong>{#if sub}<span class="last">{sub}</span>{/if}</span>
+								</button>
+							</li>
+						{:else}
+							<li class="none">
+								{$_("phoneUi.noFriends")}<br />
+								<button class="link" onclick={() => (importing = true)}>{$_("chatPhone.fromLorebook")}</button>
+							</li>
+						{/each}
+					</ul>
+				</div>
+			{:else}
+				<div class="app-bar">
+					<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (screen = "home")}><ChevronLeft /></button>
+					<h2 class="grow">{$_("phoneUi.chatsTitle")}</h2>
+				</div>
+				<ul class="list">
+					{#each chatRows as { c, look } (c.id)}
+						{@const p = phone.previews[c.id]}
+						<li>
+							<button onclick={() => (room = c)}>
+								<Avatar name={look?.name ?? c.title} src={fileSrc(look?.avatar)} fit={look?.avatarFit} color={look?.color ?? undefined} size={46} />
+								<span class="main">
+									<span class="row"><strong>{look?.name ?? c.title}</strong><span class="time">{when(p?.at ?? lastAt(c))}</span></span>
+									<span class="row"><span class="last">{p?.text || $_("phoneUi.startChatHint")}</span>{#if p?.unread}<span class="badge">{p.unread}</span>{/if}</span>
+								</span>
+							</button>
+						</li>
+					{:else}
+						<li class="none">{$_("phoneUi.noChats")}</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if screen === "messages"}
+				<nav class="kakao-tabs" aria-label={$_("phoneUi.messengerTabsAria")}>
+					<button type="button" class:on={tab === "friends"} onclick={() => ((tab = "friends"), (search = ""))}><Users /><span>{$_("phoneUi.friendsTitle")}</span></button>
+					<button type="button" class:on={tab === "chats"} onclick={() => ((tab = "chats"), (search = ""))}><span class="tab-ic"><MessageCircle />{#if unread}<i>{unread}</i>{/if}</span><span>{$_("phoneUi.chatsTitle")}</span></button>
+				</nav>
 			{/if}
 		</div>
 	{/if}
 </div>
 
-{#if apiDialog}
-	<PhoneApiDialog onclose={() => (apiDialog = false)} />
-{/if}
 {#if menu}
 	<ContextMenu at={menu.at} items={menu.items} onclose={() => (menu = null)} />
 {/if}
@@ -301,11 +361,22 @@
 	.internet {
 		background: linear-gradient(135deg, #38bdf8, #2563eb 65%, #1d4ed8);
 	}
+	.contact {
+		background: #8e8e93;
+	}
+	.title {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		gap: var(--space-1);
+	}
+	.wall {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
 	.set {
 		background: linear-gradient(135deg, #8e8e93, #636366);
-	}
-	.grow {
-		flex: 1;
 	}
 	.settings {
 		display: flex;
@@ -321,88 +392,11 @@
 		min-height: 0;
 		overflow: hidden;
 	}
-	.plain {
-		display: grid;
-		place-items: center;
-		padding: 2px;
-		border: none;
-		background: none;
-		color: inherit;
-		cursor: pointer;
-	}
 	.chat-phone {
 		flex: 1;
 		display: flex;
 		flex-direction: column;
 		min-height: 0;
 		overflow: hidden;
-	}
-	header {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		padding: var(--space-3) var(--space-4) var(--space-2);
-	}
-	.owner {
-		flex: 1;
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		min-width: 0;
-	}
-	.owner b {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.scroll {
-		flex: 1;
-		min-height: 0;
-		overflow: auto;
-	}
-	.contacts {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-	}
-	.row {
-		display: flex;
-		align-items: center;
-		gap: var(--space-3);
-		width: 100%;
-		padding: var(--space-2) var(--space-4);
-		border: none;
-		background: none;
-		color: inherit;
-		font: inherit;
-		text-align: left;
-		cursor: pointer;
-	}
-	.row:hover {
-		background: var(--surface-hover);
-	}
-	.text {
-		display: flex;
-		flex: 1;
-		flex-direction: column;
-		min-width: 0;
-	}
-	.sub {
-		overflow: hidden;
-		color: var(--text-muted);
-		font-size: var(--text-sm);
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.when {
-		flex: none;
-		color: var(--text-muted);
-		font-size: var(--text-xs);
-	}
-	.empty {
-		display: flex;
-		justify-content: center;
-		padding: var(--space-3);
 	}
 </style>

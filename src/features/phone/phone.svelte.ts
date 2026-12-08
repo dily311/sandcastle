@@ -232,6 +232,14 @@ class PhoneState {
 		this.prefs.wallpapers[ownerKey(this.prefs.owner)] = id;
 		this.save();
 	}
+	/** 대화방 폰의 배경화면 (M48-7): 대화방마다, 이 기기에만 */
+	roomWallpaper(hostId: string) {
+		return this.prefs.wallpapers[`room:${hostId}`] ?? "sea";
+	}
+	setRoomWallpaper(hostId: string, id: string) {
+		this.prefs.wallpapers[`room:${hostId}`] = id;
+		this.save();
+	}
 	setDisplay(d: Prefs["display"]) {
 		this.prefs.display = d;
 		this.save();
@@ -374,8 +382,8 @@ class PhoneState {
 		return conv;
 	}
 
-	async loadPreviews() {
-		const chats = [...this.chats, ...this.hostedChats];
+	async loadPreviews(only?: Conversation[]) {
+		const chats = only ?? [...this.chats, ...this.hostedChats];
 		const entries = await Promise.all(
 			chats.map(async (c) => [c.id, await call(commands.getMessages(c.id, 30, null), { ...src, silent: true }).catch(() => [] as Message[])] as const),
 		);
