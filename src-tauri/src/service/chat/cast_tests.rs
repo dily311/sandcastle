@@ -326,6 +326,53 @@ async fn branch_copies_room_cast() {
     assert!(Path::new(&copy.images[0].path).is_file());
 }
 
+/// 로어북 → 출연진: 캐릭터의 로어북 항목만 후보, 이름 = 제목 → 첫 키워드, 원본은 두기·끄기·지우기
+#[tokio::test]
+async fn lorebook_entries_become_cast() {
+    let e = env().await;
+    for sql in [
+        "INSERT INTO worldinfo_books (id, name, created_at, updated_at) VALUES ('b1', 'B', 0, 0), ('b2', 'Other', 0, 0)",
+        "INSERT INTO character_worldinfo (character_id, book_id) VALUES ('c1', 'b1')",
+        r#"INSERT INTO worldinfo_entries (id, book_id, keys, content, constant, comment, category) VALUES
+           ('e1', 'b1', '["유나"]', '동생', 1, '유나', '캐릭터'),
+           ('e2', 'b1', '["세라", "S"]', '친구', 0, '', '캐릭터'),
+           ('e3', 'b1', '["a"]', '이상한 이름', 0, 'x|y: z', ''),
+           ('e4', 'b2', '["숲"]', '안 붙은 책', 0, '숲', '')"#,
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&e.db).await.unwrap();
+    }
+    let c = lorebook_candidates(&e.db, Some("c1"), None).await.unwrap();
+    assert_eq!(c.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["유나", "세라", "x y z"]);
+    assert_eq!(c[0].category, "캐릭터");
+    // 대화방 범위도 캐릭터 로어북을 포함
+    assert_eq!(lorebook_candidates(&e.db, None, Some(&e.conv)).await.unwrap().len(), 3);
+
+    let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let got = import_from_lorebook(&e.db, Some("c1".into()), None, &ids(&["e1", "e2"]), CastSourceAction::Disable)
+        .await
+        .unwrap();
+    assert_eq!(got.len(), 2);
+    assert!(got[0].always_active && got[0].keys.is_empty(), "이름과 같은 키워드 하나는 비움");
+    assert_eq!((got[1].name.as_str(), got[1].description.as_str()), ("세라", "친구"));
+    assert_eq!(got[1].keys, vec!["세라", "S"]);
+    let enabled: Vec<i64> = sqlx::query_scalar("SELECT enabled FROM worldinfo_entries WHERE id IN ('e1','e2')")
+        .fetch_all(&e.db)
+        .await
+        .unwrap();
+    assert_eq!(enabled, vec![0, 0], "원본 끔");
+
+    import_from_lorebook(&e.db, None, Some(e.conv.clone()), &ids(&["e3"]), CastSourceAction::Delete)
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM worldinfo_entries WHERE id = 'e3'")
+        .fetch_one(&e.db)
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "원본 지움");
+    assert_eq!(crate::db::cast::list_conversation_cast(&e.db, &e.conv).await.unwrap()[0].name, "x y z");
+    assert!(import_from_lorebook(&e.db, None, None, &ids(&["e4"]), CastSourceAction::Keep).await.is_err());
+}
+
 #[test]
 fn folders_refuse_path_characters() {
     assert_eq!(conversation_dir("a/b"), None);

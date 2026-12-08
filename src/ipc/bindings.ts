@@ -623,6 +623,10 @@ export const commands = {
 	/**  감정 이름 바꾸기 (빈 글 = 기본 그림) */
 	updateCastMemberImage: (id: string, emotion: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberImage_Serialize>("update_cast_member_image", { id, emotion }, options),
 	deleteCastMemberImage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_cast_member_image", { id }, options),
+	/**  출연진으로 가져올 수 있는 로어북 항목 (캐릭터 또는 대화방의 로어북) */
+	listCastCandidates: (characterId: string | null, conversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CastCandidate[]>("list_cast_candidates", { characterId, conversationId }, options),
+	/**  로어북 항목들을 출연진으로 가져오기. 원본은 그대로 두거나 끄거나 지운다 */
+	importCastFromLorebook: (characterId: string | null, conversationId: string | null, entryIds: string[], source: CastSourceAction, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize[]>("import_cast_from_lorebook", { characterId, conversationId, entryIds, source }, options),
 	/**  책 이름·설명 바꾸기 */
 	updateWorldinfoBook: (id: string, input: WorldInfoBookInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_worldinfo_book", { id, input }, options),
 	/**  책마다 항목 수 (목록 화면) */
@@ -1558,6 +1562,20 @@ export type Capabilities_Serialize = {
 	time: boolean,
 };
 
+/**  출연진으로 가져올 수 있는 로어북 항목 (M46) */
+export type CastCandidate = {
+	id: string,
+	bookId: string,
+	bookName: string,
+	/**  출연진이 될 이름 (제목 → 첫 키워드) */
+	name: string,
+	category: string,
+	keys: string[],
+	content: string,
+	constant: boolean,
+	enabled: boolean,
+};
+
 /**  프런트 전달용 출연진 */
 export type CastMember = CastMember_Serialize | CastMember_Deserialize;
 
@@ -1662,6 +1680,15 @@ export type CastMember_Serialize = {
 	sortOrder: number,
 	updatedAt: number,
 };
+
+/**  가져온 뒤 원본 로어북 항목을 어떻게 할지 */
+export type CastSourceAction = 
+/**  그대로 둠 (설명이 두 번 들어갈 수 있음) */
+"keep" | 
+/**  끔 */
+"disable" | 
+/**  지움 */
+"delete";
 
 export type CgAssetsInput = CgAssetsInput_Serialize | CgAssetsInput_Deserialize;
 

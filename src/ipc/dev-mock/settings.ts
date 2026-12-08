@@ -524,6 +524,16 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 		return { ...img };
 	},
 	delete_cast_member_image: ({ id }) => ((castImages = castImages.filter((i) => i.id !== id)), null),
+	list_cast_candidates: () =>
+		wiEntries.map((e) => ({ id: e.id, bookId: e.bookId, bookName: books.find((b) => b.id === e.bookId)?.name ?? "", name: e.comment || e.keys[0] || "", category: (e as { category?: string }).category ?? "", keys: e.keys, content: e.content, constant: e.constant, enabled: e.enabled })),
+	import_cast_from_lorebook: ({ characterId, conversationId, entryIds, source }) =>
+		(entryIds as string[]).map((id) => {
+			const e = wiEntries.find((x) => x.id === id)!;
+			if (source === "disable") e.enabled = false;
+			const m = { id: uid("cm"), characterId: characterId ?? null, conversationId: conversationId ?? null, name: e.comment || e.keys[0], description: e.content, avatar: null, avatarFit: null, color: null, status: "", alwaysActive: e.constant, keys: e.keys, enabled: true, sortOrder: castMembers.length, updatedAt: now() };
+			castMembers.push(m);
+			return m;
+		}),
 	delete_worldinfo_entry: ({ id }) => {
 		wiEntries.splice(wiEntries.findIndex((e) => e.id === id), 1);
 		return null;

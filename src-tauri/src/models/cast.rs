@@ -165,3 +165,19 @@ impl CastMemberImage {
         }
     }
 }
+
+/// 출연진으로 가져올 수 있는 로어북 항목 (M46)
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CastCandidate {
+    pub id: String,
+    pub book_id: String,
+    pub book_name: String,
+    /// 출연진이 될 이름 (제목 → 첫 키워드)
+    pub name: String,
+    pub category: String,
+    pub keys: Vec<String>,
+    pub content: String,
+    pub constant: bool,
+    pub enabled: bool,
+}

@@ -435,7 +435,25 @@ class Library {
 			return r;
 		}
 		await this.load();
-		if (r.kind === "character") toasts.success(tr("chatExtra.charImportedToast", { name: r.character.name }));
+		if (r.kind === "character") {
+			toasts.success(tr("chatExtra.charImportedToast", { name: r.character.name }));
+			// 카드에 로어북이 있으면 출연진으로 옮기는 바로가기 (M46)
+			const charId = r.character.id;
+			if (r.worldInfoBookId)
+				toasts.show({
+					tone: "info",
+					message: tr("cast.cardImportHint"),
+					action: {
+						label: tr("cast.importOpen"),
+						run: () => {
+							void Promise.all([import("$features/cast/cast.svelte"), import("$app/nav.svelte")]).then(([{ castImportRequest }, { nav }]) => {
+								castImportRequest.characterId = charId;
+								nav.go({ page: "character", charId, edit: true });
+							});
+						},
+					},
+				}, 10000);
+		}
 		else if (r.kind === "chat") toasts.success(tr("chatExtra.chatImportedToast", { count: r.messageCount }));
 		else if (r.kind === "quickReply") {
 			const buttons = r.sets.reduce((n, s) => n + s.items.length, 0);

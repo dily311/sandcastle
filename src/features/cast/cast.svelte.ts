@@ -52,3 +52,6 @@ export const castEditor = {
 		castStore.forget();
 	},
 };
+
+/** 실리태번 카드를 가져온 뒤 "출연진으로 가져오기" 바로가기: 캐릭터 편집을 열면 출연진 칸으로 가서 가져오기 창을 연다 (한 번만) */
+export const castImportRequest = $state<{ characterId: string | null }>({ characterId: null });

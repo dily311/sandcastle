@@ -12,7 +12,7 @@ use crate::{
     db::{cast as db_cast, conn::DbPool},
     error::{AppError, Result},
     models::{
-        cast::{CastMember, CastMemberImage, CastMemberImageRow, CastMemberInput, CastMemberRow, RoomCast, RoomCastMember},
+        cast::{CastCandidate, CastMember, CastMemberImage, CastMemberImageRow, CastMemberInput, CastMemberRow, RoomCast, RoomCastMember},
         conversation::WorldInfoEntry,
     },
     service::chat::chat_images::{key_from_path, remove_image_files, store_image_in},
@@ -307,6 +307,168 @@ pub async fn copy_room_cast(db: &DbPool, base: &Path, src: &str, dst: &str) -> R
         }
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 로어북 → 출연진 가져오기
+// ---------------------------------------------------------------------------
+
+/// (id, 책 id, 책 이름, 키워드 JSON, 내용, 상시, 켜짐, 제목, 분류)
+type CandidateRow = (String, String, String, Option<String>, String, i64, i64, String, String);
+
+/// 가져올 수 있는 로어북 항목: 캐릭터면 그 캐릭터의 로어북, 대화방이면 보낼 때와 같은 범위(대화·캐릭터·페르소나 로어북). 꺼진 항목도
+pub async fn lorebook_candidates(db: &DbPool, character_id: Option<&str>, conversation_id: Option<&str>) -> Result<Vec<CastCandidate>> {
+    let (conv, character, persona) = match (conversation_id, character_id) {
+        (Some(c), _) => {
+            let conv = crate::db::conversation::get_conversation(db, c).await?;
+            let persona = crate::db::conversation::resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await;
+            (c.to_string(), conv.character_id, persona)
+        }
+        (None, Some(ch)) => (String::new(), ch.to_string(), String::new()),
+        (None, None) => return Err(AppError::validation("출연진은 캐릭터 또는 대화방 하나에 속해야 합니다", None)),
+    };
+    let rows: Vec<CandidateRow> = sqlx::query_as(
+        r#"
+        SELECT e.id, e.book_id, b.name, e.keys, e.content, e.constant, e.enabled, COALESCE(e.comment, ''), e.category
+        FROM worldinfo_entries e JOIN worldinfo_books b ON b.id = e.book_id
+        WHERE e.book_id IN (
+            SELECT j.value FROM conversations c,
+                 json_each(CASE WHEN json_valid(c.world_info_ids) THEN c.world_info_ids ELSE '[]' END) j
+            WHERE c.id = ?
+            UNION SELECT book_id FROM character_worldinfo WHERE character_id = ?
+            UNION SELECT book_id FROM persona_worldinfo WHERE persona_id = ?
+        )
+        ORDER BY b.name, e.priority DESC, e.rowid
+        "#,
+    )
+    .bind(&conv)
+    .bind(&character)
+    .bind(&persona)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, book_id, book_name, keys, content, constant, enabled, comment, category)| {
+            let keys: Vec<String> = keys.and_then(|k| serde_json::from_str(&k).ok()).unwrap_or_default();
+            CastCandidate {
+                name: candidate_name(&comment, &keys),
+                category,
+                id,
+                book_id,
+                book_name,
+                keys,
+                content,
+                constant: constant != 0,
+                enabled: enabled != 0,
+            }
+        })
+        .collect())
+}
+
+/// 로어북 항목 → 출연진 이름: 제목 → 첫 키워드, 말머리를 깨는 문자는 빼고
+pub fn candidate_name(comment: &str, keys: &[String]) -> String {
+    let raw = [comment.trim(), keys.first().map(|k| k.trim()).unwrap_or_default()]
+        .into_iter()
+        .find(|n| !n.is_empty())
+        .unwrap_or_default();
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if matches!(c, '|' | ':' | '：' | '<' | '>' | '\n') { ' ' } else { c })
+        .collect();
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(24).collect()
+}
+
+/// 가져온 뒤 원본 로어북 항목을 어떻게 할지
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CastSourceAction {
+    /// 그대로 둠 (설명이 두 번 들어갈 수 있음)
+    Keep,
+    /// 끔
+    Disable,
+    /// 지움
+    Delete,
+}
+
+/// 로어북 항목들을 출연진으로: 이름 = 제목 → 첫 키워드, 설명 = 내용, 키워드·상시는 그대로. 한 트랜잭션
+pub async fn import_from_lorebook(
+    db: &DbPool,
+    character_id: Option<String>,
+    conversation_id: Option<String>,
+    entry_ids: &[String],
+    action: CastSourceAction,
+) -> Result<Vec<CastMember>> {
+    let owner = CastMemberInput {
+        id: None,
+        character_id: character_id.filter(|s| !s.is_empty()),
+        conversation_id: conversation_id.filter(|s| !s.is_empty()),
+        name: String::new(),
+        description: String::new(),
+        avatar: None,
+        avatar_fit: None,
+        color: None,
+        status: String::new(),
+        always_active: false,
+        keys: vec![],
+        enabled: true,
+    };
+    if owner.character_id.is_some() == owner.conversation_id.is_some() {
+        return Err(AppError::validation("출연진은 캐릭터 또는 대화방 하나에 속해야 합니다", None));
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut tx = db.begin().await?;
+    let mut order = db_cast::next_cast_order(&mut *tx, owner.character_id.as_deref(), owner.conversation_id.as_deref()).await?;
+    let mut ids = vec![];
+    for entry_id in entry_ids {
+        let Some(row) = sqlx::query_as::<_, crate::models::conversation::WorldInfoEntryRow>(
+            "SELECT id, book_id, keys, secondary_keys, content, enabled, priority, constant, comment, category FROM worldinfo_entries WHERE id = ?",
+        )
+        .bind(entry_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        else {
+            continue;
+        };
+        let e = WorldInfoEntry::from(row);
+        let name = candidate_name(&e.comment, &e.keys);
+        if name.is_empty() {
+            continue;
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let input = CastMemberInput {
+            name: name.clone(),
+            description: e.content.trim().to_string(),
+            always_active: e.constant,
+            // 이름과 같은 키워드 하나뿐이면 비워 둔다 (비면 이름이 키워드)
+            keys: if e.keys.len() == 1 && e.keys[0].trim() == name {
+                vec![]
+            } else {
+                e.keys.clone()
+            },
+            ..owner.clone()
+        };
+        db_cast::upsert_cast_member(&mut *tx, &id, &input, order, now).await?;
+        order += 1;
+        ids.push(id);
+        match action {
+            CastSourceAction::Keep => {}
+            CastSourceAction::Disable => {
+                sqlx::query("UPDATE worldinfo_entries SET enabled = 0 WHERE id = ?")
+                    .bind(&e.id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            CastSourceAction::Delete => {
+                crate::db::conversation::delete_worldinfo_entry(&mut *tx, &e.id).await?;
+            }
+        }
+    }
+    tx.commit().await?;
+    let mut out = vec![];
+    for id in ids {
+        out.push(db_cast::get_cast_member(db, &id).await?.into());
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------

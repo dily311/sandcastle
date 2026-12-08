@@ -7,11 +7,15 @@
 	import { call, commands } from "$shared/ipc/client";
 	import { castStore } from "$features/character/castStore.svelte";
 	import CastList from "./CastList.svelte";
+	import { castImportRequest } from "./cast.svelte";
 
 	let { characterId }: { characterId: string } = $props();
 	const src = { source: "cast" };
 	let enabled = $state(false);
 	let members = $state<CastMember[]>([]);
+	// svelte-ignore state_referenced_locally
+	const autoImport = castImportRequest.characterId === characterId;
+	if (autoImport) castImportRequest.characterId = null;
 
 	async function load() {
 		members = await call(commands.listCharacterCast(characterId), { ...src, silent: true }).catch(() => []);
@@ -28,7 +32,7 @@
 
 <div class="character-cast">
 	<Switch bind:checked={enabled} label={$_("cast.charSwitch")} description={$_("cast.charSwitchDesc")} onchange={toggle} />
-	<CastList owner={{ characterId }} {members} onchange={load} />
+	<CastList owner={{ characterId }} {members} onchange={load} {autoImport} />
 </div>
 
 <style>

@@ -127,3 +127,28 @@ pub async fn update_cast_member_image(app: AppHandle, state: State<'_, AppState>
 pub async fn delete_cast_member_image(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<()> {
     cast::delete_image(&state.db, &base(&app)?, &id).await
 }
+
+/// 출연진으로 가져올 수 있는 로어북 항목 (캐릭터 또는 대화방의 로어북)
+#[tauri::command]
+#[specta::specta]
+pub async fn list_cast_candidates(
+    state: State<'_, AppState>,
+    character_id: Option<String>,
+    conversation_id: Option<String>,
+) -> Result<Vec<crate::models::cast::CastCandidate>> {
+    cast::lorebook_candidates(&state.db, character_id.as_deref(), conversation_id.as_deref()).await
+}
+
+/// 로어북 항목들을 출연진으로 가져오기. 원본은 그대로 두거나 끄거나 지운다
+#[tauri::command]
+#[specta::specta]
+pub async fn import_cast_from_lorebook(
+    state: State<'_, AppState>,
+    character_id: Option<String>,
+    conversation_id: Option<String>,
+    entry_ids: Vec<String>,
+    source: cast::CastSourceAction,
+) -> Result<Vec<CastMember>> {
+    let out = cast::import_from_lorebook(&state.db, character_id, conversation_id, &entry_ids, source).await?;
+    Ok(out)
+}
