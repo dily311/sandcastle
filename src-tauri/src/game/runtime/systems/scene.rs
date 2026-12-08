@@ -18,7 +18,9 @@ pub struct SceneSystem;
 
 fn open_scene(def: &GameDefinition, state: &mut GameState, scene_id: &str) -> Vec<GameEvent> {
     let Some(scene) = def.scene(scene_id) else {
-        return vec![]; // 데이터 정합성 문제 — 조용히 무시 (TODO: 로깅)
+        // 데이터 정합성 문제 — 씬은 열지 않고 경고만 남긴다.
+        eprintln!("[game] 없는 씬을 열려고 했다: {scene_id}");
+        return vec![];
     };
     let mut out = vec![];
     // 대화 중이면 먼저 닫는다 (DialogueSystem이 다음 라운드에 active_npc_id를 비운다).

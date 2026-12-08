@@ -94,10 +94,23 @@ pub struct PackageData {
     /// project/characters의 world_info_ids가 가리키는 북들. 페르소나 쪽 북은 개인 설정이라 안 담는다.
     #[serde(default)]
     pub world_info_books: Vec<PackageWorldInfoBook>,
-    // TODO: game_assets — GameDefinition에 추가되면 여기도.
 }
 
-const MAX_PACKAGE_BYTES: u64 = 200 * 1024 * 1024; // TODO: 실제 상한 정하기
+/// .tgame 파일(압축된 상태) 크기 상한.
+const MAX_PACKAGE_BYTES: u64 = 200 * 1024 * 1024;
+/// 압축을 푼 뒤 전체 크기 상한. 압축 크기만 보면 작은 파일이 수 GB로 풀리는 zip 폭탄을 못 막는다.
+const MAX_UNPACKED_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// `reader`를 `out`에 복사하되 남은 예산(`budget`)을 넘으면 멈추고 에러를 낸다. 복사한 만큼 예산을 줄인다.
+/// zip 항목 헤더의 크기는 위조할 수 있어서 믿지 않고 실제로 읽은 바이트를 센다.
+fn copy_limited(reader: &mut impl std::io::Read, out: &mut impl std::io::Write, budget: &mut u64) -> Result<(), AppError> {
+    let copied = std::io::copy(&mut std::io::Read::take(reader, *budget + 1), out)?;
+    if copied > *budget {
+        return Err(AppError::validation("패키지 압축을 풀면 너무 큽니다", None));
+    }
+    *budget -= copied;
+    Ok(())
+}
 
 /// GameDefinition(조회용 Output 타입들)을 PackageData(Input 타입들)로 바꾼다. export 전용.
 /// 각 Output → Input 변환은 models::game의 From 구현을 쓴다.
@@ -789,6 +802,7 @@ async fn import_into<R: std::io::Read + std::io::Seek>(
 ) -> Result<String, AppError> {
     let mut manifest_raw: Option<String> = None;
     let mut data_raw: Option<String> = None;
+    let mut budget = MAX_UNPACKED_BYTES;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| AppError::archive(ErrorCode::ArchiveInvalid, e.to_string()))?;
         let Some(rel_path) = entry.enclosed_name() else {
@@ -799,8 +813,9 @@ async fn import_into<R: std::io::Read + std::io::Seek>(
         // 저장한 뒤로는 낡은 사본이 되고(export가 같은 이름을 또 넣어서 중복 파일 오류가 났던 원인이기도 하다)
         // game:// 로 그대로 서빙될 수도 있다.
         if name == "manifest.json" || name == "data/definition.json" {
-            let mut buf = String::new();
-            std::io::Read::read_to_string(&mut entry, &mut buf)?;
+            let mut bytes = Vec::new();
+            copy_limited(&mut entry, &mut bytes, &mut budget)?;
+            let buf = String::from_utf8(bytes).map_err(|_| AppError::validation(format!("{name}이 UTF-8이 아닙니다"), None))?;
             if name == "manifest.json" {
                 manifest_raw = Some(buf)
             } else {
@@ -822,7 +837,7 @@ async fn import_into<R: std::io::Read + std::io::Seek>(
                 std::fs::create_dir_all(parent)?;
             }
             let mut out_file = std::fs::File::create(&out_path)?;
-            std::io::copy(&mut entry, &mut out_file)?;
+            copy_limited(&mut entry, &mut out_file, &mut budget)?;
         }
     }
 
@@ -996,5 +1011,45 @@ mod engine_version_tests {
         assert!(check_api_version("2.0", "1").is_err());
         let msg = check_api_version("2.0", "1").unwrap_err().to_string();
         assert!(msg.contains("2.0") && msg.contains("API 1"), "{msg}");
+    }
+}
+
+#[cfg(test)]
+mod unpack_limit_tests {
+    use super::copy_limited;
+    use std::io::{Cursor, Write};
+
+    #[test]
+    fn copy_limited_counts_down_and_allows_exact_fit() {
+        let mut budget = 10;
+        let mut out = Vec::new();
+        copy_limited(&mut Cursor::new(vec![1u8; 4]), &mut out, &mut budget).unwrap();
+        copy_limited(&mut Cursor::new(vec![2u8; 6]), &mut out, &mut budget).unwrap();
+        assert_eq!(out.len(), 10);
+        assert_eq!(budget, 0);
+    }
+
+    #[test]
+    fn copy_limited_rejects_over_budget_without_writing_past_it() {
+        let mut budget = 10;
+        let mut out = Vec::new();
+        assert!(copy_limited(&mut Cursor::new(vec![0u8; 11]), &mut out, &mut budget).is_err());
+        assert!(out.len() <= 11, "예산 + 1바이트보다 더 쓰면 안 된다");
+    }
+
+    /// 작게 압축되지만 크게 풀리는 항목(zip 폭탄 모양)을 실제 zip으로 만들어 막히는지 본다.
+    #[test]
+    fn highly_compressed_zip_entry_is_stopped_by_budget() {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file("assets/big.bin", opts).unwrap();
+        zip.write_all(&vec![0u8; 1024 * 1024]).unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        assert!(bytes.len() < 64 * 1024, "압축 후에는 작아야 테스트가 의미 있다");
+
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut entry = archive.by_index(0).unwrap();
+        let mut budget = 512 * 1024;
+        assert!(copy_limited(&mut entry, &mut std::io::sink(), &mut budget).is_err());
     }
 }
