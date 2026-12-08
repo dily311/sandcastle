@@ -2,7 +2,7 @@
 	import { _ } from "svelte-i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { FileSearch, PictureInPicture2, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Trash2, UserCog, X } from "@lucide/svelte";
-	import { Button, ChipPicker, Dialog, IconButton, ProfilePicker, SearchSelect, Switch, type ProfileOption } from "$shared/ui";
+	import { Button, ChipPicker, Dialog, HelpTip, IconButton, ProfilePicker, SearchSelect, Switch, type ProfileOption } from "$shared/ui";
 	import { bookmarks, bookmarksOf, onCurrentSwipe, type ChatBookmark } from "./bookmarks";
 	import { importPresetPaths } from "$features/settings/presetImport";
 	import ChatAssetsTab from "./ChatAssetsTab.svelte";
@@ -537,13 +537,9 @@
 		</div>
 	{:else if panel.tab === "context"}
 		<div class="panel-body preset-edit">
-			{#if phoneLinkNote}
-				<!-- 폰 개편: 이 대화에 무엇이 같이 들어가는지 (대화방 ↔ 대화방 폰 자동 연결, 전역 폰은 따로) -->
-				<p class="link-note sc-phone-link-note">{phoneLinkNote}</p>
-			{/if}
 			<section>
 				<h4 class="h-row">
-					<span>{$_("chatPanel.contextHeading")}</span>
+					<span>{$_("chatPanel.contextHeading")}{#if phoneLinkNote}<HelpTip text={phoneLinkNote} />{/if}</span>
 					<!-- 보낼 프롬프트 미리보기 (5-O-1): 입력칸 글까지 넣어 조립, AI 호출 없음 -->
 					<IconButton size="sm" label={$_("chatPanel.previewPromptAria")} onclick={() => void openPreview()}><FileSearch /></IconButton>
 				</h4>

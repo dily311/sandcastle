@@ -529,6 +529,8 @@
 		"searchCharacter": "캐릭터 찾기",
 		"noCharacters": "더할 캐릭터가 없어요",
 		"editCast": "출연진 고치기",
-		"castOffHere": "이 대화방에서 끄기"
+		"castOffHere": "이 대화방에서 끄기",
+		"deleteChat": "폰 대화 지우기",
+		"notContact": "연락처에 없음 (같은 이름이 있거나 꺼짐)"
 	}
 }

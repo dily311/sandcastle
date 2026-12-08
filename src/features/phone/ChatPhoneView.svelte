@@ -12,7 +12,7 @@
 	import PhoneCamera from "./PhoneCamera.svelte";
 	import PhoneDefaults from "./PhoneDefaults.svelte";
 	import PhoneApiDialog from "./PhoneApiDialog.svelte";
-	import { Avatar, Button, ContextMenu, IconButton, type MenuItem } from "$shared/ui";
+	import { Avatar, Button, ContextMenu, HelpTip, IconButton, type MenuItem } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { library, lastAt, type Conversation } from "$features/character/library.svelte";
@@ -51,7 +51,8 @@
 
 	const owner = $derived(hostedOwner(conv));
 	const ownerWho = $derived(owner ? { kind: "persona" as const, id: owner.id } : null);
-	type Row = { look: Look; removable: "character" | "cast" | null; cast?: CastMember };
+	/** `chat`: 연락처에 없는 출연진과의 폰 대화 (같은 이름의 대화방 출연진에 가려졌거나 꺼짐, M48-6) — 열기·지우기만 */
+	type Row = { look: Look; removable: "character" | "cast" | "chat" | null; cast?: CastMember; chat?: Conversation };
 	const rows = $derived.by(() => {
 		const out: Row[] = [];
 		const seen = new Set<string>();
@@ -64,6 +65,15 @@
 		add(conv.characterId, null);
 		for (const c of chatPhone.characters) add(c.characterId, "character");
 		for (const c of chatPhone.cast) out.push({ look: castLook(c), removable: "cast", cast: c });
+		const shown = new Set(chatPhone.cast.map((c) => c.id));
+		for (const chat of chatPhone.chats(hostId)) {
+			const m = (chat.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact;
+			if (m?.kind !== "cast" || !m.id || shown.has(m.id)) continue;
+			shown.add(m.id);
+			const known = chatPhone.known[m.id];
+			const look: Look = known ? castLook(known) : { kind: "cast", id: m.id, name: chat.title, avatar: null, avatarFit: null, color: null, description: "" };
+			out.push({ look, removable: "chat", chat });
+		}
 		return out;
 	});
 
@@ -76,6 +86,10 @@
 	}
 
 	async function openRow(r: Row) {
+		if (r.chat) {
+			room = r.chat;
+			return;
+		}
 		if (r.look.kind === "persona") return;
 		room = await chatPhone.open(hostId, r.look.kind, r.look.id);
 	}
@@ -96,7 +110,9 @@
 		e.preventDefault();
 		if (!r.removable) return;
 		const items: MenuItem[] = [];
-		if (r.cast) {
+		if (r.chat) {
+			items.push({ label: $_("chatPhone.deleteChat"), icon: Trash2, danger: true, onselect: () => void library.remove(r.chat!.id) });
+		} else if (r.cast) {
 			items.push({ label: $_("chatPhone.editCast"), icon: Pencil, onselect: () => (panel.tab = "cast") });
 			// 캐릭터 출연진은 캐릭터에 딸려 있어 여기서는 이 대화방에서만 끈다
 			if (r.cast.characterId) items.push({ label: $_("chatPhone.castOffHere"), icon: EyeOff, onselect: () => void offHere(r.look.id) });
@@ -175,11 +191,11 @@
 			<div class="owner">
 				<Avatar name={owner?.name ?? "?"} src={fileSrc(owner?.avatar)} fit={owner?.avatarFit} color={owner?.color ?? undefined} size={28} />
 				<b>{$_("chatPhone.ownerPhone", { values: { name: owner?.name ?? $_("phoneUi.meFallback") } })}</b>
+				<HelpTip text={$_("chatPhone.hint")} />
 			</div>
 			<IconButton label={$_("phoneExtra.apiSettingsAria")} size="sm" onclick={() => (apiDialog = true)}><Settings /></IconButton>
 			<IconButton label={$_("chatPhone.addAria")} size="sm" onclick={addMenu}><Plus /></IconButton>
 		</header>
-		<p class="hint">{$_("chatPhone.hint")}</p>
 		<div class="scroll">
 			<ul class="contacts">
 				{#each rows as r (`${r.look.kind}:${r.look.id}`)}
@@ -189,7 +205,7 @@
 							<Avatar name={r.look.name} src={fileSrc(r.look.avatar)} fit={r.look.avatarFit} color={r.look.color ?? undefined} size={40} />
 							<span class="text">
 								<b>{r.look.name}</b>
-								<span class="sub">{r.cast?.status || (r.look.kind === "cast" ? r.look.description : "") || (c ? "" : $_("chatPhone.noChatYet"))}</span>
+								<span class="sub">{r.chat ? $_("chatPhone.notContact") : r.cast?.status || (r.look.kind === "cast" ? r.look.description : "") || (c ? "" : $_("chatPhone.noChatYet"))}</span>
 							</span>
 							{#if c}<span class="when">{preview(c)}</span>{/if}
 						</button>
@@ -339,12 +355,6 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-	.hint {
-		margin: 0;
-		padding: 0 var(--space-4) var(--space-2);
-		color: var(--text-muted);
-		font-size: var(--text-sm);
 	}
 	.scroll {
 		flex: 1;

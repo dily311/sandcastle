@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
+	import { HelpTip } from "$shared/ui";
 	// 컨텍스트 사용량 막대: 시스템(규칙·캐릭터·월드인포·노트) / 대화 기록 / 응답 몫 / 남은 칸 + 예상 비용·캐싱 상태
 	import type { ContextUsage, ModelPriceInfo } from "$ipc/bindings";
 	import { evaluateContextCache, summarizeCacheTurns } from "./contextCache";
@@ -56,6 +57,17 @@
 	const pct = (v: number) => (usage && usage.limit ? `${Math.min(100, (v / usage.limit) * 100)}%` : "0%");
 	const total = $derived(usage?.used != null ? usage.used + usage.reserved : 0);
 	const ratio = $derived(usage && usage.limit ? total / usage.limit : 0);
+	// 늘 떠 있지 않아도 되는 안내는 ? 툴팁 하나로 (M48-5): 회상 건너뜀 이유, 한도 가까움
+	const quietNotes = $derived.by(() => {
+		const out: string[] = [];
+		const skipped = (r: { status: string; reason?: string | null } | null | undefined, key: string) => {
+			if (r && r.status !== "used") out.push($_(key, { values: { reason: RECALL_REASON[r.reason ?? ""] ?? r.reason ?? "" } }));
+		};
+		skipped(usage?.memoryGraphRecall, "contextMeter.memoryGraphSkipped");
+		skipped(usage?.memoryRecall, "contextMeter.memorySkipped");
+		if (usage && !(usage.limit && ratio > 1) && ratio >= 0.8) out.push($_("contextMeter.nearLimitNote"));
+		return out;
+	});
 	const tone = $derived(ratio >= 0.95 ? "danger" : ratio >= 0.8 ? "warn" : "ok");
 
 	const inputTokens = $derived(usage?.used != null ? usage.used + Math.max(0, draftTokens) : 0);
@@ -193,8 +205,6 @@
 					{/each}
 					<small>({basis === "last" ? $_("contextMeter.inChat") : $_("contextMeter.lastReply")} · {$_("contextMeter.totalTokens", { values: { count: n(usage.memoryGraphRecall.tokens) } })})</small>
 				</p>
-			{:else}
-				<p class="faint small plugins">{$_("contextMeter.memoryGraphSkipped", { values: { reason: RECALL_REASON[usage.memoryGraphRecall.reason ?? ""] ?? usage.memoryGraphRecall.reason ?? "" } })}{#if basis === "current"} <small>({$_("contextMeter.lastReply")})</small>{/if}</p>
 			{/if}
 		{/if}
 		{#if usage.memoryRecall}
@@ -211,17 +221,13 @@
 					{/each}
 					<small>({basis === "last" ? $_("contextMeter.inChat") : $_("contextMeter.lastReply")} · {$_("contextMeter.totalTokens", { values: { count: n(usage.memoryRecall.tokens) } })})</small>
 				</p>
-			{:else}
-				<p class="faint small plugins">{$_("contextMeter.memorySkipped", { values: { reason: RECALL_REASON[usage.memoryRecall.reason ?? ""] ?? usage.memoryRecall.reason ?? "" } })}{#if basis === "current"} <small>({$_("contextMeter.lastReply")})</small>{/if}</p>
 			{/if}
 		{/if}
 		{#if usage.limit && ratio > 1}
 			<p class="note">{$_("contextMeter.overLimitNote")}</p>
-		{:else if ratio >= 0.8}
-			<p class="note">{$_("contextMeter.nearLimitNote")}</p>
 		{/if}
 	{/if}
-	<p class="faint small">{basis === "last" ? $_("contextMeter.basisLast") : $_("contextMeter.basisCurrent")}{usage?.presetName ? $_("contextMeter.presetSuffix", { values: { name: usage.presetName } }) : ""}</p>
+	<p class="faint small basis">{basis === "last" ? $_("contextMeter.basisLast") : $_("contextMeter.basisCurrent")}{usage?.presetName ? $_("contextMeter.presetSuffix", { values: { name: usage.presetName } }) : ""}{#if quietNotes.length}<HelpTip text={quietNotes.join(" · ")} />{/if}</p>
 	{#if usage}
 		<div class="cost" aria-label={$_("contextMeter.costAria")}>
 			<div class="cost-head">

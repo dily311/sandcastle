@@ -109,7 +109,6 @@ pub async fn set_room_cast_off(state: State<'_, AppState>, conversation_id: Stri
     Ok(())
 }
 
-
 /// 출연진으로 가져올 수 있는 로어북 항목 (캐릭터 또는 대화방의 로어북)
 #[tauri::command]
 #[specta::specta]

@@ -30,7 +30,6 @@ fn dedupe_by_name(mut members: Vec<CastMemberRow>) -> Vec<CastMemberRow> {
     out
 }
 
-
 /// 대화방에 보이는 모든 출연진 (꺼진 것 포함)과 대화방에서 끈 캐릭터 출연진 id
 async fn room_rows(db: &DbPool, conversation_id: &str, character_id: &str) -> Result<(Vec<CastMemberRow>, Vec<String>)> {
     let mut rows = if character_id.is_empty() {
@@ -113,7 +112,12 @@ pub fn cast_names(members: &[CastMemberRow]) -> Vec<String> {
 /// 에셋 키에서 이 사람으로 볼 이름들: 이름과 별칭 (M48-4)
 pub fn asset_names(m: &CastMemberRow) -> Vec<String> {
     let mut out = vec![m.name.trim().to_string()];
-    out.extend(serde_json::from_str::<Vec<String>>(&m.aliases).unwrap_or_default().into_iter().map(|a| a.trim().to_string()));
+    out.extend(
+        serde_json::from_str::<Vec<String>>(&m.aliases)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| a.trim().to_string()),
+    );
     out.retain(|n| !n.is_empty());
     out
 }
@@ -246,10 +250,7 @@ pub async fn room_cast(db: &DbPool, conversation_id: &str) -> Result<RoomCast> {
             member: CastMember::from(m),
         })
         .collect();
-    Ok(RoomCast {
-        enabled,
-        members,
-    })
+    Ok(RoomCast { enabled, members })
 }
 
 // ---------------------------------------------------------------------------

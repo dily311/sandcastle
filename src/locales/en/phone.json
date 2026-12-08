@@ -529,6 +529,8 @@
 		"searchCharacter": "Search characters",
 		"noCharacters": "No characters to add",
 		"editCast": "Edit cast",
-		"castOffHere": "Turn off in this chat"
+		"castOffHere": "Turn off in this chat",
+		"deleteChat": "Delete phone chat",
+		"notContact": "Not a contact (same name or turned off)"
 	}
 }
