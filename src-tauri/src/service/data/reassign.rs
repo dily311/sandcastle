@@ -59,6 +59,7 @@ mod tests {
         conv::create_conversation(
             pool,
             ConversationInput {
+                host_conversation_id: None,
                 title: "x".into(),
                 character_id: character.into(),
                 persona_id: "default".into(),

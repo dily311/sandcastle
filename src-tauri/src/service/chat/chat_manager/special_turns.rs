@@ -45,7 +45,7 @@ impl ChatManager {
             .or(character.default_prompt_preset_id.clone().filter(|s| !s.is_empty()))
             .unwrap_or_else(|| fallback.preset_id.clone());
         // 나/상대: 캐릭터 폰이면 주인 캐릭터와 연락처 — "내 대사"는 `me`의 것
-        let (me, other, char_phone) = phone_sides::sides(db, conv.meta.as_ref(), &character, &persona).await?;
+        let (me, other, swap_sides) = phone_sides::sides(db, conv.meta.as_ref(), &character, &persona).await?;
 
         let mut context = ContextManager
             .build_context(
@@ -59,7 +59,7 @@ impl ChatManager {
             )
             .await?;
         with_global_vars(app, &mut context);
-        if char_phone {
+        if swap_sides {
             phone_sides::apply_sides(&mut context, &me, &other);
         }
         let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, &preset_id).await;
@@ -413,7 +413,7 @@ pub(super) async fn quiet_prompt(
     }
     let character = get_character(db, &conv.character_id).await.map_err(AppError::from)?;
     let persona = get_persona(db, &persona_id).await.map_err(AppError::from)?;
-    let (me, other, char_phone) = phone_sides::sides(db, conv.meta.as_ref(), &character, &persona).await?;
+    let (me, other, swap_sides) = phone_sides::sides(db, conv.meta.as_ref(), &character, &persona).await?;
     let preset_id = conv
         .prompt_preset_id
         .clone()
@@ -434,7 +434,7 @@ pub(super) async fn quiet_prompt(
     if let Some(app) = app {
         with_global_vars(app, &mut context);
     }
-    if char_phone {
+    if swap_sides {
         phone_sides::apply_sides(&mut context, &me, &other);
     }
     let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, &preset_id).await;

@@ -339,6 +339,7 @@ pub(crate) async fn copy_game_core(
         let conv = conversation::create_conversation(
             &mut *tx,
             crate::models::conversation::ConversationInput {
+                host_conversation_id: None,
                 title: format!("{} 플레이", project.title),
                 character_id: c.id.clone(),
                 persona_id,

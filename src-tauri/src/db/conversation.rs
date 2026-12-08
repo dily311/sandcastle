@@ -35,8 +35,8 @@ where
     let meta = serde_json::to_string(&input.meta).unwrap_or_default();
 
     sqlx::query(
-        "INSERT INTO conversations (id,title,character_id,persona_id,world_info_ids,mode,meta,images_enabled,created_at,updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO conversations (id,title,character_id,persona_id,world_info_ids,mode,meta,images_enabled,created_at,updated_at,host_conversation_id)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)",
     )
     .bind(&id)
     .bind(&input.title)
@@ -49,6 +49,7 @@ where
     .bind(input.images_enabled.unwrap_or(true))
     .bind(now)
     .bind(now)
+    .bind(input.host_conversation_id.as_deref())
     .execute(executor)
     .await?;
 
@@ -71,6 +72,7 @@ where
         model: None,
         last_message_at: None,
         read_mode: false,
+        host_conversation_id: input.host_conversation_id,
     })
 }
 

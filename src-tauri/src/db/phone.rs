@@ -1,7 +1,7 @@
 //! 폰 화면: 주인(페르소나·캐릭터)별 연락처
 use sqlx::{Error, SqlitePool};
 
-use crate::models::conversation::PhoneContact;
+use crate::models::conversation::{ChatPhoneContact, PhoneContact, PhoneCustomContact, PhoneCustomContactInput};
 
 /// 주인이나 연락처 하나 (종류 + id)
 #[derive(Debug, Clone, Copy)]
@@ -205,6 +205,7 @@ pub async fn get_phone_conversations_of(pool: &SqlitePool, character_id: &str) -
                           FROM messages m WHERE m.conversation_id = c.id ORDER BY m.seq DESC LIMIT 1), 0)
          FROM conversations c
          WHERE c.mode = 'phone' AND c.character_id = ? AND c.read_mode = 0 AND json_extract(c.meta, '$.phone.owner') IS NULL
+           AND c.host_conversation_id IS NULL
          ORDER BY c.updated_at DESC",
     )
     .bind(character_id)
@@ -272,4 +273,182 @@ pub async fn has_phone_schedule_prev(pool: &SqlitePool, character_id: &str) -> R
         .fetch_optional(pool)
         .await?;
     Ok(v.is_some())
+}
+
+// ---------------------------------------------------------------------------
+// 커스텀 연락처 (캐릭터 카드가 아닌 인물)
+// ---------------------------------------------------------------------------
+
+pub async fn get_custom_contact(pool: &SqlitePool, id: &str) -> Result<PhoneCustomContact, Error> {
+    sqlx::query_as::<_, PhoneCustomContact>("SELECT * FROM phone_custom_contacts WHERE id = ?")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+}
+
+/// 대화방 소속 커스텀 연락처
+pub async fn list_custom_contacts_of_host(pool: &SqlitePool, host_conversation_id: &str) -> Result<Vec<PhoneCustomContact>, Error> {
+    sqlx::query_as::<_, PhoneCustomContact>("SELECT * FROM phone_custom_contacts WHERE host_conversation_id = ? ORDER BY sort_order, created_at")
+        .bind(host_conversation_id)
+        .fetch_all(pool)
+        .await
+}
+
+/// 전역 폰 주인의 커스텀 연락처 (대화방 소속 제외)
+pub async fn list_custom_contacts_of_owner(pool: &SqlitePool, owner: Who<'_>) -> Result<Vec<PhoneCustomContact>, Error> {
+    sqlx::query_as::<_, PhoneCustomContact>(
+        "SELECT * FROM phone_custom_contacts WHERE host_conversation_id IS NULL AND owner_kind = ? AND owner_id = ? ORDER BY sort_order, created_at",
+    )
+    .bind(owner.kind)
+    .bind(owner.id)
+    .fetch_all(pool)
+    .await
+}
+
+/// 만들기(id 없음) 또는 고치기. 고칠 때 소속(대화방·주인)은 바꾸지 않는다
+pub async fn upsert_custom_contact(pool: &SqlitePool, input: &PhoneCustomContactInput, owner: Who<'_>) -> Result<PhoneCustomContact, Error> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let id = match input.id.as_deref().filter(|s| !s.is_empty()) {
+        Some(id) => {
+            sqlx::query("UPDATE phone_custom_contacts SET name = ?, description = ?, avatar = ?, avatar_fit = ?, color = ?, status = ? WHERE id = ?")
+                .bind(&input.name)
+                .bind(&input.description)
+                .bind(&input.avatar)
+                .bind(&input.avatar_fit)
+                .bind(&input.color)
+                .bind(&input.status)
+                .bind(id)
+                .execute(pool)
+                .await?;
+            id.to_string()
+        }
+        None => {
+            let id = uuid::Uuid::new_v4().to_string();
+            let next: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM phone_custom_contacts
+                 WHERE host_conversation_id IS ?1 AND (?1 IS NOT NULL OR (owner_kind = ?2 AND owner_id = ?3))",
+            )
+            .bind(&input.host_conversation_id)
+            .bind(owner.kind)
+            .bind(owner.id)
+            .fetch_one(pool)
+            .await?;
+            sqlx::query(
+                "INSERT INTO phone_custom_contacts
+                 (id, host_conversation_id, owner_kind, owner_id, name, description, avatar, avatar_fit, color, status, sort_order, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&id)
+            .bind(&input.host_conversation_id)
+            .bind(owner.kind)
+            .bind(owner.id)
+            .bind(&input.name)
+            .bind(&input.description)
+            .bind(&input.avatar)
+            .bind(&input.avatar_fit)
+            .bind(&input.color)
+            .bind(&input.status)
+            .bind(next)
+            .bind(now)
+            .execute(pool)
+            .await?;
+            id
+        }
+    };
+    get_custom_contact(pool, &id).await
+}
+
+/// 지우면 그 연락처와의 폰 대화도 지운다 (meta.phone.contact가 이 연락처인 대화)
+pub async fn delete_custom_contact(pool: &SqlitePool, id: &str) -> Result<bool, Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "DELETE FROM conversations WHERE mode = 'phone'
+         AND json_extract(meta, '$.phone.contact.kind') = 'custom' AND json_extract(meta, '$.phone.contact.id') = ?",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    let r = sqlx::query("DELETE FROM phone_custom_contacts WHERE id = ?").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(r.rows_affected() > 0)
+}
+
+// ---------------------------------------------------------------------------
+// 대화방 폰에 더한 캐릭터
+// ---------------------------------------------------------------------------
+
+pub async fn list_chat_contacts(pool: &SqlitePool, host_conversation_id: &str) -> Result<Vec<ChatPhoneContact>, Error> {
+    sqlx::query_as::<_, ChatPhoneContact>(
+        "SELECT host_conversation_id, character_id, status, sort_order, created_at FROM chat_phone_contacts
+         WHERE host_conversation_id = ? ORDER BY sort_order, created_at",
+    )
+    .bind(host_conversation_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// 이미 있으면 그대로 둔다
+pub async fn add_chat_contact(pool: &SqlitePool, host_conversation_id: &str, character_id: &str) -> Result<ChatPhoneContact, Error> {
+    let next: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM chat_phone_contacts WHERE host_conversation_id = ?")
+        .bind(host_conversation_id)
+        .fetch_one(pool)
+        .await?;
+    sqlx::query("INSERT OR IGNORE INTO chat_phone_contacts (host_conversation_id, character_id, status, sort_order, created_at) VALUES (?, ?, '', ?, ?)")
+        .bind(host_conversation_id)
+        .bind(character_id)
+        .bind(next)
+        .bind(chrono::Utc::now().timestamp_millis())
+        .execute(pool)
+        .await?;
+    sqlx::query_as::<_, ChatPhoneContact>(
+        "SELECT host_conversation_id, character_id, status, sort_order, created_at FROM chat_phone_contacts
+         WHERE host_conversation_id = ? AND character_id = ?",
+    )
+    .bind(host_conversation_id)
+    .bind(character_id)
+    .fetch_one(pool)
+    .await
+}
+
+pub async fn remove_chat_contact(pool: &SqlitePool, host_conversation_id: &str, character_id: &str) -> Result<bool, Error> {
+    let r = sqlx::query("DELETE FROM chat_phone_contacts WHERE host_conversation_id = ? AND character_id = ?")
+        .bind(host_conversation_id)
+        .bind(character_id)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+pub async fn set_chat_contact_status(pool: &SqlitePool, host_conversation_id: &str, character_id: &str, status: &str) -> Result<bool, Error> {
+    let r = sqlx::query("UPDATE chat_phone_contacts SET status = ? WHERE host_conversation_id = ? AND character_id = ?")
+        .bind(status)
+        .bind(host_conversation_id)
+        .bind(character_id)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+/// 대화방 소속 폰 대화 중 이 연락처와의 것 (없으면 None)
+pub async fn find_hosted_phone_conversation(pool: &SqlitePool, host_conversation_id: &str, contact: Who<'_>) -> Result<Option<String>, Error> {
+    // 캐릭터 연락처: 전역 페르소나 폰처럼 대화의 character_id가 상대 (meta.phone 없음)
+    // 커스텀 연락처: meta.phone.contact = {kind: "custom", id}
+    let sql = if contact.kind == "custom" {
+        "SELECT id FROM conversations WHERE mode = 'phone' AND host_conversation_id = ?
+         AND json_extract(meta, '$.phone.contact.kind') = 'custom' AND json_extract(meta, '$.phone.contact.id') = ?
+         ORDER BY created_at LIMIT 1"
+    } else {
+        "SELECT id FROM conversations WHERE mode = 'phone' AND host_conversation_id = ?
+         AND character_id = ? AND json_extract(meta, '$.phone.contact') IS NULL
+         ORDER BY created_at LIMIT 1"
+    };
+    sqlx::query_scalar(sql).bind(host_conversation_id).bind(contact.id).fetch_optional(pool).await
+}
+
+/// 대화방에 딸린 폰 대화 id (최근 것부터)
+pub async fn list_hosted_phone_conversations(pool: &SqlitePool, host_conversation_id: &str) -> Result<Vec<String>, Error> {
+    sqlx::query_scalar("SELECT id FROM conversations WHERE host_conversation_id = ? ORDER BY updated_at DESC")
+        .bind(host_conversation_id)
+        .fetch_all(pool)
+        .await
 }

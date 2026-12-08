@@ -428,7 +428,7 @@ impl ChatManager {
         let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, &preset_id).await;
 
         // 나/상대: 캐릭터 폰이면 주인 캐릭터와 연락처, 아니면 페르소나와 캐릭터
-        let (me, other, char_phone) = phone_sides::sides(db, conv.meta.as_ref(), &character, &persona).await?;
+        let (me, other, swap_sides) = phone_sides::sides(db, conv.meta.as_ref(), &character, &persona).await?;
         let regex = RegexProcessor::load(
             db,
             Some(&conv.character_id),
@@ -492,7 +492,9 @@ impl ChatManager {
             .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
             .and_then(|s| s.0.lock().ok().map(|g| g.phone.reply_life))
             .unwrap_or(false);
-        let life_sched = if other.kind == "character" {
+        // 대화방 폰(호스트 대화방에 딸린 폰)은 아직 생활감·스케줄·선톡을 쓰지 않는다 (폰 개편 뒤 따로)
+        let room_phone = conv.host_conversation_id.is_some();
+        let life_sched = if other.kind == "character" && !room_phone {
             super::proactive::schedule_of(app, db, &other.id).await
         } else {
             super::schedule::CharSchedule::default()
@@ -508,6 +510,7 @@ impl ChatManager {
         let schedule_rule = schedule_edit.then(|| super::schedule_edit::rule(&other.name, &life_sched.slots, &life_sched.status(schedule_wm, now_ms())));
         // AI가 약속을 기록 (5-O-6-3, ADR-041 ⑥): 스케줄 기능 + 옵션 + 캐릭터와 페르소나 사이
         let appointment_rule = (other.kind == "character"
+            && !room_phone
             && me.kind == "persona"
             && crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SCHEDULE)
             && app
@@ -516,7 +519,7 @@ impl ChatManager {
                 .unwrap_or(false))
         .then(|| super::appointments::ai_rule(&other.name, &me.name, now_ms()));
         let life = super::phone_life::load(
-            reply_life || matches!(kind, TurnKind::Proactive { .. } | TurnKind::DelayedReply),
+            !room_phone && (reply_life || matches!(kind, TurnKind::Proactive { .. } | TurnKind::DelayedReply)),
             db,
             matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone),
             (&me.kind, &me.id),
@@ -574,7 +577,7 @@ impl ChatManager {
             )
             .await?;
         with_global_vars(app, &mut context);
-        if char_phone {
+        if swap_sides {
             phone_sides::apply_sides(&mut context, &me, &other);
         }
         let proactive = matches!(kind, TurnKind::Proactive { .. });

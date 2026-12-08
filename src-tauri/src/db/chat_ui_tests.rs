@@ -21,6 +21,7 @@ async fn new_conv(pool: &sqlx::SqlitePool) -> String {
     conv::create_conversation(
         pool,
         ConversationInput {
+            host_conversation_id: None,
             title: "본편".into(),
             character_id: "c1".into(),
             persona_id: "default".into(),
@@ -339,6 +340,7 @@ async fn proactive_candidates_counts_and_conversations() {
     let phone_conv = conv::create_conversation(
         &pool,
         ConversationInput {
+            host_conversation_id: None,
             title: "폰".into(),
             character_id: "c1".into(),
             persona_id: "default".into(),

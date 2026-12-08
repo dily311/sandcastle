@@ -25,6 +25,7 @@ async fn new_conv(pool: &SqlitePool, mode: &str) -> String {
     conv::create_conversation(
         pool,
         ConversationInput {
+            host_conversation_id: None,
             title: "x".into(),
             character_id: "t".into(),
             persona_id: "default".into(),
