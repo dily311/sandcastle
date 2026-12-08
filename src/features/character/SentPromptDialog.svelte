@@ -14,6 +14,15 @@
 	}
 	let { prompt, messageIndex = 0, preview = false, onclose }: Props = $props();
 
+	// details가 닫혀 있을 때 Chromium(WebView2)의 ::details-content(content-visibility: hidden) 안에
+	// 스크롤 가능한 <pre>가 미리 있으면, 열었을 때 합성 레이어가 .body 스크롤을 따라가지 않고 고정되는 버그가 있다.
+	// 열린 항목만 본문을 마운트해 content-visibility 전환 경로를 피한다.
+	let openMap = $state<Record<number, boolean>>({});
+	$effect(() => {
+		prompt;
+		openMap = {};
+	});
+
 	const roleName = $derived<Record<string, string>>({ system: $_("chatExtra.roles.system"), user: $_("chatExtra.roles.user"), assistant: $_("chatExtra.roles.assistant") });
 	const sourceName = $derived<Record<string, string>>({
 		preset: $_("chatExtra.sources.preset"),
@@ -55,12 +64,21 @@
 		<ol class="plist">
 			{#each prompt.data.messages as pm, i (i)}
 				<li>
-					<details class="prole">
+					<details
+						class="prole"
+						open={!!openMap[i]}
+						ontoggle={(e) => {
+							const isOpen = e.currentTarget.open;
+							if (!!openMap[i] !== isOpen) openMap[i] = isOpen;
+						}}
+					>
 						<summary>
 							<b>{roleName[pm.role] ?? pm.role}</b>{#if pm.source}<span class="psrc" data-kind={pm.source.kind}>{srcLabel(pm.source)}</span>{#if pm.source.name && pm.source.kind !== "phone_link"}<span class="pname">{pm.source.name}</span>{/if}{/if}<span class="ptok">{$_("chatExtra.sentPrompt.tokens", { values: { count: pm.token } })}</span>
 						</summary>
-						{#if pm.source?.entries?.length}<div class="phits"><WorldInfoHits entries={pm.source.entries} /></div>{/if}
-						<pre>{pm.content}</pre>
+						{#if openMap[i]}
+							{#if pm.source?.entries?.length}<div class="phits"><WorldInfoHits entries={pm.source.entries} /></div>{/if}
+							<pre>{pm.content}</pre>
+						{/if}
 					</details>
 				</li>
 			{/each}
@@ -84,7 +102,11 @@
 		flex-direction: column;
 		gap: var(--space-3);
 	}
+	.plist > li {
+		min-width: 0;
+	}
 	.prole {
+		min-width: 0;
 		font-size: var(--text-xs);
 		color: var(--text-muted);
 	}

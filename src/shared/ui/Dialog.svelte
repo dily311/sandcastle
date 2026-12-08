@@ -118,6 +118,9 @@
 		color: var(--text-muted);
 	}
 	.body {
+		position: relative;
+		isolation: isolate;
+		flex: 1 1 auto;
 		padding: 0 var(--space-5) var(--space-5);
 		min-height: 0;
 		overflow: auto;
