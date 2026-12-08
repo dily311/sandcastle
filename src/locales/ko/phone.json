@@ -282,7 +282,11 @@
 		"snsThreadicPromptHeading": "폰 인터넷 (스레딕)",
 		"snsThreadicPromptDesc": "스레딕 스레드 목록을 새로고침할 때 보내는 지시 (연락처·최근 일은 앱이 뒤에 붙임)",
 		"snsThreadicReplyDesc": "스레딕 스레드에 레스를 달거나 갱신할 때 다음 익명 레스를 만드는 지시 (요청마다 AI 한 번)",
-		"snsThreadicReactDesc": "내가 새 스레드를 세웠을 때 익명 레스더들이 반응하는 지시 (세울 때마다 AI 한 번)"
+		"snsThreadicReactDesc": "내가 새 스레드를 세웠을 때 익명 레스더들이 반응하는 지시 (세울 때마다 AI 한 번)",
+		"snsLinkLabel": "SNS ↔ 메신저 기억 나누기",
+		"snsLinkHint": "메신저 답장에 그 상대의 최근 SNS 글·서로 단 댓글을, SNS 새로고침에 계정별 최근 메신저 대화를 같이 보내요. AI 호출은 늘지 않지만 보내는 글이 늘어나요.",
+		"snsLinkMessengerDesc": "메신저 답장이 받는 상대의 최근 SNS 활동 머리말",
+		"snsLinkFeedDesc": "SNS 새로고침이 받는 계정별 최근 메신저 대화 머리말"
 	},
 	"phoneProfileUi": {
 		"savedToast": "프로필을 저장함",

@@ -217,7 +217,7 @@ pub async fn import_sns(db: &SqlitePool, app_data_dir: &Path, feed: &Feed<'_>, p
 }
 
 /// 전역 폰의 메신저 대화 id와 상대
-async fn phone_chats(db: &SqlitePool, owner: Who<'_>) -> Result<Vec<(String, String, String)>> {
+pub(crate) async fn phone_chats(db: &SqlitePool, owner: Who<'_>) -> Result<Vec<(String, String, String)>> {
     let rows: Vec<(String, String, Option<String>, Option<String>)> = if owner.kind == "character" {
         sqlx::query_as(
             "SELECT id, character_id, json_extract(meta, '$.phone.contact.kind'), json_extract(meta, '$.phone.contact.id') FROM conversations

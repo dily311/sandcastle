@@ -2,7 +2,7 @@
 	import { _ } from "svelte-i18n";
 	// 폰 내부에서는 화면·주인·배경·시각만 설정하고, 상세 옵션과 프롬프트는 설정 > 폰에서 관리한다.
 	import { onMount } from "svelte";
-	import { Button, Input, ProfilePicker, Segmented, Select, Switch, Textarea, type ProfileOption } from "$shared/ui";
+	import { Button, HelpTip, Input, ProfilePicker, Segmented, Select, Switch, Textarea, type ProfileOption } from "$shared/ui";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
 	import { library } from "$features/character/library.svelte";
 	import PromptSlotEditor from "$features/settings/PromptSlotEditor.svelte";
@@ -206,6 +206,11 @@
 					<Input type="number" min="1" max="50" value={String(plug.phone.linkBudgetPercent ?? 10)} aria-label={$_("phoneExtra.linkBudgetLabel")} onchange={(e) => save("phone", { linkBudgetPercent: clampInt(e.currentTarget.value, 1, 50, 10) })} />
 				</label>
 			</div>
+			<!-- SNS ↔ 메신저 (M48-12): 기본 꺼짐, 보내는 글이 늘어남 (AI 호출은 늘지 않음) -->
+			<div class="row-toggle">
+				<span>{$_("phoneExtra.snsLinkLabel")} <HelpTip text={$_("phoneExtra.snsLinkHint")} /></span>
+				<Switch checked={!!plug.phone.snsLink} label={$_("phoneExtra.snsLinkLabel")} hideLabel onchange={(v) => save("phone", { snsLink: v })} />
+			</div>
 		</section>
 
 		{/if}
@@ -261,6 +266,8 @@
 					<PromptSlotEditor key="phoneLinkChat" desc={$_("phoneExtra.linkChatPromptDesc")} vars={"{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}"} />
 					<PromptSlotEditor key="peekSummary" desc={$_("phoneExtra.peekSummaryPromptDesc")} vars={"<summary>"} />
 					<PromptSlotEditor key="peekSummaryLine" desc={$_("phoneExtra.peekSummaryLineDesc")} vars={"{{peek_summary}}"} />
+					<PromptSlotEditor key="snsLinkMessenger" desc={$_("phoneExtra.snsLinkMessengerDesc")} vars={"{{link_me}} · {{link_them}}"} />
+					<PromptSlotEditor key="snsLinkFeed" desc={$_("phoneExtra.snsLinkFeedDesc")} vars={"{{owner}}"} />
 				</div>
 				<div class="prompt-group">
 					<h5>{$_("phoneExtra.snsPromptHeading")}</h5>

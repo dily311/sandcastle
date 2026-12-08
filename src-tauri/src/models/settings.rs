@@ -983,6 +983,10 @@ pub struct AppPrompts {
     pub phone_link_phone: PromptSlot,
     /// 폰 ↔ 대화 연결 (5-H-8): 폰 대화가 받는 연결된 일반 대화의 글 틀 (같은 자리표시, {{link_clock}}은 비어 있음)
     pub phone_link_chat: PromptSlot,
+    /// SNS ↔ 메신저 (M48-12): 메신저 답장이 받는 그 상대의 최근 SNS 활동 머리말 ({{link_me}}·{{link_them}})
+    pub sns_link_messenger: PromptSlot,
+    /// SNS ↔ 메신저 (M48-12): SNS 새로고침이 받는 계정별 최근 메신저 대화 머리말 ({{owner}})
+    pub sns_link_feed: PromptSlot,
     /// 엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만
     pub peek_summary: PromptSlot,
     /// 연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약)
@@ -1095,6 +1099,8 @@ pub struct PhoneSetting {
     pub proactive: bool,
     /// 앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐
     pub proactive_background: bool,
+    /// SNS ↔ 메신저 기억 나누기 (M48-12): 메신저 답장에 상대의 최근 SNS 활동, SNS 새로고침에 계정별 최근 메신저 대화. 기본 꺼짐 (보내는 글이 늘어남)
+    pub sns_link: bool,
 }
 
 impl Default for PhoneSetting {
@@ -1111,6 +1117,7 @@ impl Default for PhoneSetting {
             reply_life: false,
             proactive: false,
             proactive_background: false,
+            sns_link: false,
         }
     }
 }

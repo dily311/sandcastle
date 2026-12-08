@@ -20,6 +20,7 @@ pub mod prices;
 pub mod prompt;
 pub mod proposals;
 pub mod sns;
+pub mod sns_link;
 pub mod summary;
 pub mod update;
 pub use chat::chat_manager::ChatManager;

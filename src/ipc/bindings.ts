@@ -1050,6 +1050,10 @@ export type AppPrompts_Deserialize = {
 	phoneLinkPhone?: PromptSlot,
 	/**  폰 ↔ 대화 연결 (5-H-8): 폰 대화가 받는 연결된 일반 대화의 글 틀 (같은 자리표시, {{link_clock}}은 비어 있음) */
 	phoneLinkChat?: PromptSlot,
+	/**  SNS ↔ 메신저 (M48-12): 메신저 답장이 받는 그 상대의 최근 SNS 활동 머리말 ({{link_me}}·{{link_them}}) */
+	snsLinkMessenger?: PromptSlot,
+	/**  SNS ↔ 메신저 (M48-12): SNS 새로고침이 받는 계정별 최근 메신저 대화 머리말 ({{owner}}) */
+	snsLinkFeed?: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary?: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
@@ -1131,6 +1135,10 @@ export type AppPrompts_Serialize = {
 	phoneLinkPhone: PromptSlot,
 	/**  폰 ↔ 대화 연결 (5-H-8): 폰 대화가 받는 연결된 일반 대화의 글 틀 (같은 자리표시, {{link_clock}}은 비어 있음) */
 	phoneLinkChat: PromptSlot,
+	/**  SNS ↔ 메신저 (M48-12): 메신저 답장이 받는 그 상대의 최근 SNS 활동 머리말 ({{link_me}}·{{link_them}}) */
+	snsLinkMessenger: PromptSlot,
+	/**  SNS ↔ 메신저 (M48-12): SNS 새로고침이 받는 계정별 최근 메신저 대화 머리말 ({{owner}}) */
+	snsLinkFeed: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
@@ -5377,6 +5385,8 @@ export type PhoneSetting_Deserialize = {
 	proactive?: boolean,
 	/**  앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐 */
 	proactiveBackground?: boolean,
+	/**  SNS ↔ 메신저 기억 나누기 (M48-12): 메신저 답장에 상대의 최근 SNS 활동, SNS 새로고침에 계정별 최근 메신저 대화. 기본 꺼짐 (보내는 글이 늘어남) */
+	snsLink?: boolean,
 };
 
 /**  폰 대화의 기본 API·프리셋 (대화에 따로 고르지 않았을 때. 비우면 앱 기본값) */
@@ -5401,6 +5411,8 @@ export type PhoneSetting_Serialize = {
 	proactive: boolean,
 	/**  앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐 */
 	proactiveBackground: boolean,
+	/**  SNS ↔ 메신저 기억 나누기 (M48-12): 메신저 답장에 상대의 최근 SNS 활동, SNS 새로고침에 계정별 최근 메신저 대화. 기본 꺼짐 (보내는 글이 늘어남) */
+	snsLink: boolean,
 };
 
 export type Playlist = Playlist_Serialize | Playlist_Deserialize;

@@ -240,11 +240,26 @@ async fn refresh_prompt(
             now.insert(a.id.clone(), sched.status(wm, now_ms).activity);
         }
     }
-    let count = app
+    let (count, sns_link) = app
         .try_state::<SettingsState<PluginSetting>>()
-        .and_then(|s| s.0.lock().ok().map(|p| p.sns.feed_count))
-        .unwrap_or(10);
-    let parts = feed::feed_parts(sns_app, &owner, count, &accounts, &now);
+        .and_then(|s| s.0.lock().ok().map(|p| (p.sns.feed_count, p.phone.sns_link)))
+        .unwrap_or((10, false));
+    let mut parts = feed::feed_parts(sns_app, &owner, count, &accounts, &now);
+    // SNS ↔ 메신저 (M48-12): 계정별 최근 메신저 대화를 사용자 메시지 앞에 (AI 호출 없음)
+    if sns_link {
+        let who = crate::db::phone::Who {
+            kind: owner_kind,
+            id: owner_id,
+        };
+        if let Some(digest) = crate::service::sns_link::feed_digest(db, who, &owner, host, &accounts).await {
+            parts.message = format!(
+                "{digest}
+
+{}",
+                parts.message
+            );
+        }
+    }
     let wi = feed::feed_world_info(db, owner_kind, owner_id, &accounts, host).await?;
     let prompt = feed::assemble(db, &preset_id(app), &owner, parts, wi).await?;
     Ok((owner, accounts, prompt))

@@ -1271,7 +1271,8 @@
 			"utilSlotMemoryGraphStoryHeader": "Advanced Memory Story Header",
 			"utilSlotMemoryReferenceHeader": "Summary Reference Header",
 			"utilSlotMemoryProfileUpdate": "Per-conversation Profile Update",
-			"utilSlotMemoryProfileHeader": "Per-conversation Profile Header"
+			"utilSlotMemoryProfileHeader": "Per-conversation Profile Header",
+			"utilSlotSnsLinkMessenger": "SNS activity (for messenger replies)"
 		},
 		"presetEditor": {
 			"markerCharDesc": "Character Description",

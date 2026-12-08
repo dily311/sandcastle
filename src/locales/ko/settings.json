@@ -1271,7 +1271,8 @@
 			"utilSlotMemoryGraphStoryHeader": "고급 기억 줄거리 헤더",
 			"utilSlotMemoryReferenceHeader": "요약 참고 자료 머리말",
 			"utilSlotMemoryProfileUpdate": "대화별 프로필 고쳐 쓰기",
-			"utilSlotMemoryProfileHeader": "대화별 프로필 머리말"
+			"utilSlotMemoryProfileHeader": "대화별 프로필 머리말",
+			"utilSlotSnsLinkMessenger": "SNS 활동 (메신저 답장이 받는 것)"
 		},
 		"presetEditor": {
 			"markerCharDesc": "캐릭터 설명",

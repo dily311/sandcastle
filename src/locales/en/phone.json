@@ -282,7 +282,11 @@
 		"snsThreadicPromptHeading": "Phone Internet (Threadic)",
 		"snsThreadicPromptDesc": "Instruction sent when refreshing the Threadic board list (the app appends contacts and recent events)",
 		"snsThreadicReplyDesc": "Instruction for generating the next anonymous reply (res) in a Threadic thread (one AI call per request)",
-		"snsThreadicReactDesc": "Instruction for anonymous replies to a new Threadic thread you created (one AI call per thread)"
+		"snsThreadicReactDesc": "Instruction for anonymous replies to a new Threadic thread you created (one AI call per thread)",
+		"snsLinkLabel": "Share memory between SNS and messenger",
+		"snsLinkHint": "Messenger replies get the contact's recent SNS posts and comments between you two; SNS refresh gets each account's recent messenger chat. No extra AI calls, but more text is sent.",
+		"snsLinkMessengerDesc": "Header for the contact's recent SNS activity in messenger replies",
+		"snsLinkFeedDesc": "Header for each account's recent messenger chat in SNS refresh"
 	},
 	"phoneProfileUi": {
 		"savedToast": "Profile saved",

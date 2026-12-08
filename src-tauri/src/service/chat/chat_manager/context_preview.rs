@@ -202,10 +202,22 @@ pub(super) async fn enrich_shared_context(
     // 폰 ↔ 대화 연결 (5-H-2, ADR-034, 폰 개편 2단계): 대화방 폰과 호스트 대화방 사이에서만 상대 대화를 읽는다. 새 AI 호출은 없다
     // 전역 폰은 이어진 대화가 없다 (prompt_for가 None)
     if let Some(a) = app.filter(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::PHONE)) {
-        let (recent, percent, ai_vars_setting) = a
+        let (recent, percent, ai_vars_setting, sns_link) = a
             .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
-            .and_then(|s| s.0.lock().ok().map(|p| (p.phone.link_recent, p.phone.link_budget_percent, p.status.ai_vars)))
-            .unwrap_or((10, 10, false));
+            .and_then(|s| {
+                s.0.lock()
+                    .ok()
+                    .map(|p| (p.phone.link_recent, p.phone.link_budget_percent, p.status.ai_vars, p.phone.sns_link))
+            })
+            .unwrap_or((10, 10, false, false));
+        // SNS ↔ 메신저 (M48-12): 폰 대화면 상대의 최근 SNS 활동을 대화 기록 바로 앞에 (AI 호출 없음)
+        if sns_link {
+            let me = context.user_name.clone().unwrap_or_default();
+            let them = context.char_name.clone().unwrap_or_default();
+            if let Some(block) = crate::service::sns_link::messenger_block(db, conv, &me, &them, preset_prompts).await {
+                context.memory_blocks.push(("sns_link".into(), block));
+            }
+        }
         let ai_vars = ai_vars_setting && crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::STATUS);
         let limit = match preset_id {
             Some(id) => PromptManager::load_preset(db, Some(id))
