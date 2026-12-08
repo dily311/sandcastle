@@ -1,7 +1,8 @@
 <script lang="ts">
 	// 통합 메모리 설정: 기억 방식은 간단(대화 요약) / 고급(기억 그래프 + 뜻 검색) 중 선택.
 	// 고급일 때만 공용 임베딩 공급자와 그래프·검색 하위 탭을 보인다.
-	import { onMount } from "svelte";
+	import { onMount, tick } from "svelte";
+	import { CircleAlert, CircleCheck } from "@lucide/svelte";
 	import { _ } from "svelte-i18n";
 	import type { EmbeddingThresholds, MemoryMode, MemoryStatus, SearchHit } from "$ipc/bindings";
 	import { Button, Input, Segmented, Select, Switch } from "$shared/ui";
@@ -13,6 +14,8 @@
 	import ModelPicker from "$features/settings/ModelPicker.svelte";
 	import PromptSlotEditor from "./PromptSlotEditor.svelte";
 	import EmbeddingConfigGroup from "./EmbeddingConfigGroup.svelte";
+	import Fold from "./Fold.svelte";
+	import { memoryReadiness } from "./memoryReadiness";
 	import { call, commands } from "$shared/ipc/client";
 	import { nav } from "$app/nav.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
@@ -35,6 +38,14 @@
 		{ value: "simple", label: $_("settings.memorySec.modeSimple") },
 		{ value: "advanced", label: $_("settings.memorySec.modeAdvanced") },
 	]);
+	// 요약 언어: 값은 프롬프트에 그대로 들어가는 영어 이름 (백엔드 app_prompts::SUMMARY_LANGUAGES와 같은 목록), 빈 값 = 대화와 같은 언어
+	const SUMMARY_LANGS = $derived([
+		{ value: "", label: $_("settings.memorySec.summaryLangPlaceholder") },
+		{ value: "Korean", label: $_("settings.memorySec.langKorean") },
+		{ value: "English", label: $_("settings.memorySec.langEnglish") },
+		{ value: "Japanese", label: $_("settings.memorySec.langJapanese") },
+		{ value: "Simplified Chinese", label: $_("settings.memorySec.langChinese") },
+	]);
 	function setMode(m: MemoryMode) {
 		if (m === mode) return;
 		void save("memory", { mode: m });
@@ -42,8 +53,8 @@
 
 	const subOptions = $derived<{ value: SubTab; label: string }[]>([
 		...(hasSummary ? [{ value: "summary" as const, label: $_("settings.tabs.summary") }] : []),
-		...(hasGraph ? [{ value: "graph" as const, label: $_("settings.tabs.memoryGraph") }] : []),
-		...(hasSearch ? [{ value: "search" as const, label: $_("settings.tabs.memory") }] : []),
+		...(hasGraph ? [{ value: "graph" as const, label: $_("settings.memorySec.subGraph") }] : []),
+		...(hasSearch ? [{ value: "search" as const, label: $_("settings.memorySec.subSearch") }] : []),
 	]);
 
 	let selectedSub = $state<SubTab | null>(null);
@@ -64,6 +75,24 @@
 
 	const mg = $derived(cur?.memoryGraph ?? null);
 	const effectiveMgProfile = $derived(library.apis.find((a) => a.id === (mg?.apiProfileId || appSetting.value?.selectedApiProfile)));
+
+	// ---- 고급 모드 준비 상태: 빠진 설정을 누르면 그 자리로 이동 ----
+	const readiness = $derived(
+		cur && mg
+			? memoryReadiness({
+					embedApiId: cur.memory.apiProfileId,
+					embedModel: cur.memory.model,
+					extractApiId: mg.apiProfileId,
+					apiIds: library.apis.map((a) => a.id),
+					autoExtract: mg.autoExtract,
+				})
+			: null,
+	);
+	async function jumpTo(anchor: string, sub?: SubTab) {
+		if (sub) selectedSub = sub;
+		await tick();
+		document.getElementById(anchor)?.scrollIntoView({ behavior: "smooth", block: "center" });
+	}
 
 	// ---- 메모리 검색 상태 ----
 	let capDraft = $state<number | null>(null);
@@ -138,21 +167,34 @@
 				<Segmented label={$_("settings.memorySec.mode")} value={mode} options={MODES} onchange={setMode} />
 			</Row>
 			<Row label={$_("settings.memorySec.summaryLang")} desc={$_("settings.memorySec.summaryLangDesc")}>
-				<Input
-					value={cur.memory.summaryLanguage}
-					placeholder={$_("settings.memorySec.summaryLangPlaceholder")}
-					list="mem-summary-langs"
+				<Select
+					value={SUMMARY_LANGS.some((o) => o.value === cur.memory.summaryLanguage) ? cur.memory.summaryLanguage : ""}
+					options={SUMMARY_LANGS}
 					aria-label={$_("settings.memorySec.summaryLang")}
-					onchange={(e) => save("memory", { summaryLanguage: e.currentTarget.value.trim() })}
+					onchange={(e) => save("memory", { summaryLanguage: e.currentTarget.value })}
 				/>
-				<datalist id="mem-summary-langs">
-					<option value="Korean"></option>
-					<option value="English"></option>
-					<option value="Japanese"></option>
-					<option value="Simplified Chinese"></option>
-				</datalist>
 			</Row>
 		</Group>
+		{#if hasGraph && readiness}
+			{@const items = [
+				{ ok: readiness.embed, label: $_("settings.memorySec.readyEmbed"), state: readiness.embed ? $_("settings.memorySec.readyOk") : $_("settings.memorySec.readyMissing"), go: () => jumpTo("mem-embed") },
+				{ ok: readiness.extract, label: $_("settings.memorySec.readyExtract"), state: readiness.extract ? $_("settings.memorySec.readyOk") : $_("settings.memorySec.readyMissing"), go: () => jumpTo("mem-extract", "graph") },
+				{ ok: readiness.autoExtract, label: $_("settings.memorySec.readyAuto"), state: readiness.autoExtract ? $_("settings.memorySec.readyAutoOn") : $_("settings.memorySec.readyAutoOff"), go: () => jumpTo("mem-auto", "graph") },
+			]}
+			<Group title={$_("settings.memorySec.readyTitle")} help={$_("settings.memorySec.readyHint")} flush>
+				<ul class="ready">
+					{#each items as it (it.label)}
+						<li>
+							<button type="button" class="ready-item" class:ok={it.ok} onclick={it.go}>
+								{#if it.ok}<CircleCheck size={16} />{:else}<CircleAlert size={16} />{/if}
+								<span class="ready-label">{it.label}</span>
+								<span class="ready-state">{it.state}</span>
+							</button>
+						</li>
+					{/each}
+				</ul>
+			</Group>
+		{/if}
 		<Group title={$_("settings.memorySec.refGroup")} help={$_("settings.memorySec.refLead")}>
 			<Row label={$_("settings.memorySec.refCharacter")} desc={$_("settings.memorySec.refCharacterDesc")} nowrap>
 				<Switch checked={cur.memory.summarySendCharacter} label={$_("settings.memorySec.refCharacter")} hideLabel onchange={(v) => save("memory", { summarySendCharacter: v })} />
@@ -164,7 +206,9 @@
 				<Switch checked={cur.memory.summarySendWorldInfo} label={$_("settings.memorySec.refWorldInfo")} hideLabel onchange={(v) => save("memory", { summarySendWorldInfo: v })} />
 			</Row>
 			{#if cur.memory.summarySendCharacter || cur.memory.summarySendPersona || cur.memory.summarySendWorldInfo}
-				<PromptSlotEditor key="memoryReferenceHeader" desc={$_("settings.memorySec.refHeaderDesc")} />
+				<Fold summary={$_("settings.memorySec.promptsFold")}>
+					<PromptSlotEditor key="memoryReferenceHeader" desc={$_("settings.memorySec.refHeaderDesc")} />
+				</Fold>
 			{/if}
 		</Group>
 		<Group title={$_("settings.memorySec.profileGroup")} help={$_("settings.memorySec.profileLead")}>
@@ -175,16 +219,20 @@
 				<Row label={$_("settings.memorySec.profileReplace")} desc={$_("settings.memorySec.profileReplaceDesc")} nowrap>
 					<Switch checked={cur.memory.profileReplace} label={$_("settings.memorySec.profileReplace")} hideLabel onchange={(v) => save("memory", { profileReplace: v })} />
 				</Row>
-				<PromptSlotEditor key="memoryProfileUpdate" desc={$_("settings.memorySec.profilePromptDesc")} vars={"{{char}} · {{user}} · {{profile_output}}"} />
-				{#if !cur.memory.profileReplace}
-					<PromptSlotEditor key="memoryProfileHeader" desc={$_("settings.memorySec.profileHeaderDesc")} />
-				{/if}
+				<Fold summary={$_("settings.memorySec.promptsFold")}>
+					<PromptSlotEditor key="memoryProfileUpdate" desc={$_("settings.memorySec.profilePromptDesc")} vars={"{{char}} · {{user}} · {{profile_output}}"} />
+					{#if !cur.memory.profileReplace}
+						<PromptSlotEditor key="memoryProfileHeader" desc={$_("settings.memorySec.profileHeaderDesc")} />
+					{/if}
+				</Fold>
 			{/if}
 		</Group>
 		{#if usesEmbedding}
-			<Group title={$_("settings.memorySec.sharedEmbedGroup")}>
-				<EmbeddingConfigGroup idPrefix="mem" />
-			</Group>
+			<div id="mem-embed" class="anchor">
+				<Group title={$_("settings.memorySec.sharedEmbedGroup")}>
+					<EmbeddingConfigGroup idPrefix="mem" />
+				</Group>
+			</div>
 		{/if}
 
 		{#if subOptions.length > 1 && activeSub}
@@ -194,150 +242,146 @@
 		{/if}
 
 		{#if activeSub === "graph" && mg}
-			<Group title={$_("settings.memoryGraphSec.extractGroup")}>
-				<Row label={$_("settings.memoryGraphSec.api")} desc={$_("settings.memoryGraphSec.apiDesc")}>
-					<Select
-						value={mg.apiProfileId ?? ""}
-						options={chatApiOptions($_("settings.summarySec.chatApi"))}
-						onchange={(e) => save("memoryGraph", { apiProfileId: orNull(e.currentTarget.value) })}
-					/>
-				</Row>
-				{#if effectiveMgProfile}
-					<Row label={$_("settings.memoryGraphSec.model")} desc={$_("settings.summarySec.modelDesc")}>
-						<ModelPicker
-							profile={effectiveMgProfile}
-							value={mg.model || null}
-							onchange={(m) => save("memoryGraph", { model: m ?? "" })}
-							label={$_("settings.memoryGraphSec.model")}
+			<div id="mem-extract" class="anchor">
+				<Group title={$_("settings.memoryGraphSec.extractGroup")}>
+					<Row label={$_("settings.memoryGraphSec.api")} desc={$_("settings.memoryGraphSec.apiDesc")}>
+						<Select
+							value={mg.apiProfileId ?? ""}
+							options={chatApiOptions($_("settings.summarySec.chatApi"))}
+							onchange={(e) => save("memoryGraph", { apiProfileId: orNull(e.currentTarget.value) })}
 						/>
 					</Row>
-				{/if}
-				<Row label={$_("settings.memoryGraphSec.confirmTail")} desc={$_("settings.memoryGraphSec.confirmTailDesc")}>
-					<Input
-						type="number"
-						min="0"
-						max="20"
-						value={String(mg.confirmTail)}
-						aria-label={$_("settings.memoryGraphSec.confirmTail")}
-						onchange={(e) => save("memoryGraph", { confirmTail: Math.max(0, Math.min(20, Math.floor(Number(e.currentTarget.value)) || 0)) })}
-					/>
-				</Row>
-				<Row label={$_("settings.memoryGraphSec.localSimple")} desc={$_("settings.memoryGraphSec.localSimpleDesc")} nowrap>
-					<Switch checked={mg.localSimpleMode} label={$_("settings.memoryGraphSec.localSimple")} hideLabel onchange={(v) => save("memoryGraph", { localSimpleMode: v })} />
-				</Row>
-			</Group>
-
-			<Group title={$_("settings.memoryGraphSec.storyGroup")}>
-				<Row label={$_("settings.memoryGraphSec.summaryEvery")} desc={$_("settings.memoryGraphSec.summaryEveryDesc")}>
-					<Input
-						type="number"
-						min="4"
-						max="50"
-						value={String(mg.summaryEvery)}
-						aria-label={$_("settings.memoryGraphSec.summaryEvery")}
-						onchange={(e) => save("memoryGraph", { summaryEvery: Math.max(4, Math.min(50, Math.floor(Number(e.currentTarget.value)) || 10)) })}
-					/>
-				</Row>
-				<Row label={$_("settings.memoryGraphSec.keepRaw")} desc={$_("settings.memoryGraphSec.keepRawDesc")}>
-					<Input
-						type="number"
-						min="0"
-						max="200"
-						value={String(mg.keepRawMessages)}
-						aria-label={$_("settings.memoryGraphSec.keepRaw")}
-						onchange={(e) => save("memoryGraph", { keepRawMessages: Math.max(0, Math.min(200, Math.floor(Number(e.currentTarget.value)) || 0)) })}
-					/>
-				</Row>
-				<Row label={$_("settings.memoryGraphSec.recallQuotes")} desc={$_("settings.memoryGraphSec.recallQuotesDesc")}>
-					<Select
-						value={mg.recallQuotes}
-						options={[
-							{ value: "off", label: $_("settings.memoryGraphSec.quotesOff") },
-							{ value: "important", label: $_("settings.memoryGraphSec.quotesImportant") },
-							{ value: "all", label: $_("settings.memoryGraphSec.quotesAll") },
-						]}
-						onchange={(e) => save("memoryGraph", { recallQuotes: e.currentTarget.value as "off" | "important" | "all" })}
-					/>
-				</Row>
-			</Group>
-
-			<Group title={$_("settings.memoryGraphSec.automationGroup")}>
-				<Row label={$_("settings.memoryGraphSec.autoExtract")} desc={$_("settings.memoryGraphSec.autoExtractDesc")} nowrap>
-					<Switch checked={mg.autoExtract} label={$_("settings.memoryGraphSec.autoExtract")} hideLabel onchange={(v) => save("memoryGraph", { autoExtract: v })} />
-				</Row>
-				<Row label={$_("settings.memoryGraphSec.autoPromote")} desc={$_("settings.memoryGraphSec.autoPromoteDesc")} nowrap>
-					<Switch checked={mg.autoPromote} label={$_("settings.memoryGraphSec.autoPromote")} hideLabel onchange={(v) => save("memoryGraph", { autoPromote: v })} />
-				</Row>
-				<Row label={$_("settings.memoryGraphSec.autoDeleteSource")} desc={$_("settings.memoryGraphSec.autoDeleteSourceDesc")} nowrap>
-					<Switch checked={mg.autoDeleteOnSourceDelete} label={$_("settings.memoryGraphSec.autoDeleteSource")} hideLabel onchange={(v) => save("memoryGraph", { autoDeleteOnSourceDelete: v })} />
-				</Row>
-			</Group>
-
-			<Group title={$_("settings.memoryGraphSec.embedGroup")}>
-				<Row label={$_("settings.memoryGraphSec.rebuild")} desc={$_("settings.memoryGraphSec.rebuildDesc")} nowrap>
-					<Button size="sm" loading={rebuilding} onclick={rebuildIndex}>{$_("settings.memoryGraphSec.rebuildBtn")}</Button>
-				</Row>
-				<details class="adv">
-					<summary>{$_("settings.memoryGraphSec.thresholdsSummary")}</summary>
-					<div class="adv-body">
-						<Row label={$_("settings.memoryGraphSec.threshAbsFloor")} desc={$_("settings.memoryGraphSec.threshAbsFloorDesc")}>
-							<Input
-								type="number"
-								min="0"
-								max="1"
-								step="0.01"
-								placeholder="0.55"
-								value={mg.thresholds?.absFloor != null ? String(mg.thresholds.absFloor) : ""}
-								aria-label={$_("settings.memoryGraphSec.threshAbsFloor")}
-								onchange={(e) => saveThreshold("absFloor", e.currentTarget.value)}
+					{#if effectiveMgProfile}
+						<Row label={$_("settings.memoryGraphSec.model")} desc={$_("settings.summarySec.modelDesc")}>
+							<ModelPicker
+								profile={effectiveMgProfile}
+								value={mg.model || null}
+								onchange={(m) => save("memoryGraph", { model: m ?? "" })}
+								label={$_("settings.memoryGraphSec.model")}
 							/>
 						</Row>
-						<Row label={$_("settings.memoryGraphSec.threshReinforce")} desc={$_("settings.memoryGraphSec.threshReinforceDesc")}>
-							<Input
-								type="number"
-								min="0"
-								max="1"
-								step="0.01"
-								placeholder="0.93"
-								value={mg.thresholds?.localReinforceMin != null ? String(mg.thresholds.localReinforceMin) : ""}
-								aria-label={$_("settings.memoryGraphSec.threshReinforce")}
-								onchange={(e) => saveThreshold("localReinforceMin", e.currentTarget.value)}
-							/>
-						</Row>
-						<Row label={$_("settings.memoryGraphSec.threshRelated")} desc={$_("settings.memoryGraphSec.threshRelatedDesc")}>
-							<Input
-								type="number"
-								min="0"
-								max="1"
-								step="0.01"
-								placeholder="0.80"
-								value={mg.thresholds?.relatedMin != null ? String(mg.thresholds.relatedMin) : ""}
-								aria-label={$_("settings.memoryGraphSec.threshRelated")}
-								onchange={(e) => saveThreshold("relatedMin", e.currentTarget.value)}
-							/>
-						</Row>
-						<Row label={$_("settings.memoryGraphSec.threshTombstone")} desc={$_("settings.memoryGraphSec.threshTombstoneDesc")}>
-							<Input
-								type="number"
-								min="0"
-								max="1"
-								step="0.01"
-								placeholder="0.92"
-								value={mg.thresholds?.tombstoneBlockMin != null ? String(mg.thresholds.tombstoneBlockMin) : ""}
-								aria-label={$_("settings.memoryGraphSec.threshTombstone")}
-								onchange={(e) => saveThreshold("tombstoneBlockMin", e.currentTarget.value)}
-							/>
+					{/if}
+					<div id="mem-auto" class="anchor">
+						<Row label={$_("settings.memoryGraphSec.autoExtract")} desc={$_("settings.memoryGraphSec.autoExtractDesc")} nowrap>
+							<Switch checked={mg.autoExtract} label={$_("settings.memoryGraphSec.autoExtract")} hideLabel onchange={(v) => save("memoryGraph", { autoExtract: v })} />
 						</Row>
 					</div>
-				</details>
-			</Group>
+				</Group>
+			</div>
 
-			<Group title={$_("settings.memoryGraphSec.promptsGroup")}>
-				<PromptSlotEditor key="memoryGraphExtract" desc={$_("settings.memoryGraphSec.promptExtractDesc")} vars={"{{summary_lang}}"} />
-				<PromptSlotEditor key="memoryGraphStaticHeader" desc={$_("settings.memoryGraphSec.promptStaticHeaderDesc")} />
-				<PromptSlotEditor key="memoryGraphRecallHeader" desc={$_("settings.memoryGraphSec.promptRecallHeaderDesc")} />
-				<PromptSlotEditor key="memoryGraphSummarize" desc={$_("settings.memoryGraphSec.promptSummarizeDesc")} vars={"{{summary_lang}}"} />
-				<PromptSlotEditor key="memoryGraphStoryHeader" desc={$_("settings.memoryGraphSec.promptStoryHeaderDesc")} />
+			<Group>
+				<Fold summary={$_("settings.memorySec.detailFold")}>
+					<Row label={$_("settings.memoryGraphSec.summaryEvery")} desc={$_("settings.memoryGraphSec.summaryEveryDesc")}>
+						<Input
+							type="number"
+							min="4"
+							max="50"
+							value={String(mg.summaryEvery)}
+							aria-label={$_("settings.memoryGraphSec.summaryEvery")}
+							onchange={(e) => save("memoryGraph", { summaryEvery: Math.max(4, Math.min(50, Math.floor(Number(e.currentTarget.value)) || 10)) })}
+						/>
+					</Row>
+					<Row label={$_("settings.memoryGraphSec.keepRaw")} desc={$_("settings.memoryGraphSec.keepRawDesc")}>
+						<Input
+							type="number"
+							min="0"
+							max="200"
+							value={String(mg.keepRawMessages)}
+							aria-label={$_("settings.memoryGraphSec.keepRaw")}
+							onchange={(e) => save("memoryGraph", { keepRawMessages: Math.max(0, Math.min(200, Math.floor(Number(e.currentTarget.value)) || 0)) })}
+						/>
+					</Row>
+					<Row label={$_("settings.memoryGraphSec.recallQuotes")} desc={$_("settings.memoryGraphSec.recallQuotesDesc")}>
+						<Select
+							value={mg.recallQuotes}
+							options={[
+								{ value: "off", label: $_("settings.memoryGraphSec.quotesOff") },
+								{ value: "important", label: $_("settings.memoryGraphSec.quotesImportant") },
+								{ value: "all", label: $_("settings.memoryGraphSec.quotesAll") },
+							]}
+							onchange={(e) => save("memoryGraph", { recallQuotes: e.currentTarget.value as "off" | "important" | "all" })}
+						/>
+					</Row>
+					<Row label={$_("settings.memoryGraphSec.confirmTail")} desc={$_("settings.memoryGraphSec.confirmTailDesc")}>
+						<Input
+							type="number"
+							min="0"
+							max="20"
+							value={String(mg.confirmTail)}
+							aria-label={$_("settings.memoryGraphSec.confirmTail")}
+							onchange={(e) => save("memoryGraph", { confirmTail: Math.max(0, Math.min(20, Math.floor(Number(e.currentTarget.value)) || 0)) })}
+						/>
+					</Row>
+					<Row label={$_("settings.memoryGraphSec.localSimple")} desc={$_("settings.memoryGraphSec.localSimpleDesc")} nowrap>
+						<Switch checked={mg.localSimpleMode} label={$_("settings.memoryGraphSec.localSimple")} hideLabel onchange={(v) => save("memoryGraph", { localSimpleMode: v })} />
+					</Row>
+					<Row label={$_("settings.memoryGraphSec.autoPromote")} desc={$_("settings.memoryGraphSec.autoPromoteDesc")} nowrap>
+						<Switch checked={mg.autoPromote} label={$_("settings.memoryGraphSec.autoPromote")} hideLabel onchange={(v) => save("memoryGraph", { autoPromote: v })} />
+					</Row>
+					<Row label={$_("settings.memoryGraphSec.rebuild")} desc={$_("settings.memoryGraphSec.rebuildDesc")} nowrap>
+						<Button size="sm" loading={rebuilding} onclick={rebuildIndex}>{$_("settings.memoryGraphSec.rebuildBtn")}</Button>
+					</Row>
+					<details class="adv">
+						<summary>{$_("settings.memoryGraphSec.thresholdsSummary")}</summary>
+						<div class="adv-body">
+							<Row label={$_("settings.memoryGraphSec.threshAbsFloor")} desc={$_("settings.memoryGraphSec.threshAbsFloorDesc")}>
+								<Input
+									type="number"
+									min="0"
+									max="1"
+									step="0.01"
+									placeholder="0.35"
+									value={mg.thresholds?.absFloor != null ? String(mg.thresholds.absFloor) : ""}
+									aria-label={$_("settings.memoryGraphSec.threshAbsFloor")}
+									onchange={(e) => saveThreshold("absFloor", e.currentTarget.value)}
+								/>
+							</Row>
+							<Row label={$_("settings.memoryGraphSec.threshReinforce")} desc={$_("settings.memoryGraphSec.threshReinforceDesc")}>
+								<Input
+									type="number"
+									min="0"
+									max="1"
+									step="0.01"
+									placeholder="0.93"
+									value={mg.thresholds?.localReinforceMin != null ? String(mg.thresholds.localReinforceMin) : ""}
+									aria-label={$_("settings.memoryGraphSec.threshReinforce")}
+									onchange={(e) => saveThreshold("localReinforceMin", e.currentTarget.value)}
+								/>
+							</Row>
+							<Row label={$_("settings.memoryGraphSec.threshRelated")} desc={$_("settings.memoryGraphSec.threshRelatedDesc")}>
+								<Input
+									type="number"
+									min="0"
+									max="1"
+									step="0.01"
+									placeholder="0.80"
+									value={mg.thresholds?.relatedMin != null ? String(mg.thresholds.relatedMin) : ""}
+									aria-label={$_("settings.memoryGraphSec.threshRelated")}
+									onchange={(e) => saveThreshold("relatedMin", e.currentTarget.value)}
+								/>
+							</Row>
+							<Row label={$_("settings.memoryGraphSec.threshTombstone")} desc={$_("settings.memoryGraphSec.threshTombstoneDesc")}>
+								<Input
+									type="number"
+									min="0"
+									max="1"
+									step="0.01"
+									placeholder="0.94"
+									value={mg.thresholds?.tombstoneBlockMin != null ? String(mg.thresholds.tombstoneBlockMin) : ""}
+									aria-label={$_("settings.memoryGraphSec.threshTombstone")}
+									onchange={(e) => saveThreshold("tombstoneBlockMin", e.currentTarget.value)}
+								/>
+							</Row>
+						</div>
+					</details>
+				</Fold>
+				<Fold summary={$_("settings.memorySec.promptsFold")}>
+					<PromptSlotEditor key="memoryGraphExtract" desc={$_("settings.memoryGraphSec.promptExtractDesc")} vars={"{{summary_lang}}"} />
+					<PromptSlotEditor key="memoryGraphStaticHeader" desc={$_("settings.memoryGraphSec.promptStaticHeaderDesc")} />
+					<PromptSlotEditor key="memoryGraphRecallHeader" desc={$_("settings.memoryGraphSec.promptRecallHeaderDesc")} />
+					<PromptSlotEditor key="memoryGraphSummarize" desc={$_("settings.memoryGraphSec.promptSummarizeDesc")} vars={"{{summary_lang}}"} />
+					<PromptSlotEditor key="memoryGraphStoryHeader" desc={$_("settings.memoryGraphSec.promptStoryHeaderDesc")} />
+				</Fold>
 			</Group>
 		{:else if activeSub === "summary"}
 			<Group title={$_("settings.summarySec.title")}>
@@ -350,8 +394,10 @@
 					</Row>
 				{/if}
 			</Group>
-			<Group title={$_("settings.summarySec.promptGroup")}>
-				<PromptSlotEditor key="summary" desc={$_("settings.summarySec.promptDesc")} vars={"{max} · {{summary_lang}}"} />
+			<Group>
+				<Fold summary={$_("settings.memorySec.promptsFold")}>
+					<PromptSlotEditor key="summary" desc={$_("settings.summarySec.promptDesc")} vars={"{max} · {{summary_lang}}"} />
+				</Fold>
 			</Group>
 		{:else if activeSub === "search"}
 			<Group title={$_("settings.memorySec.indexGroup")}>
@@ -445,6 +491,44 @@
 		text-align: right;
 		font-variant-numeric: tabular-nums;
 		font-weight: 600;
+	}
+	.anchor {
+		scroll-margin-top: var(--space-6);
+	}
+	.ready {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.ready-item {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		width: 100%;
+		padding: var(--space-2) var(--space-3);
+		border: 0;
+		border-radius: var(--radius-md);
+		background: none;
+		color: var(--warning, var(--text));
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.ready-item:hover {
+		background: var(--bg-hover, var(--bg));
+	}
+	.ready-item.ok {
+		color: var(--text-muted);
+	}
+	.ready-label {
+		flex: 1;
+		color: var(--text);
+	}
+	.ready-state {
+		font-size: var(--text-sm);
 	}
 	.adv {
 		margin-top: var(--space-2);

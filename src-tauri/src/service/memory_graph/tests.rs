@@ -676,7 +676,7 @@ async fn local_simple_mode_embedding_reinforce_and_source_sync_hooks() {
     assert!(after_edit.source_stale);
     assert_eq!(after_edit.rev, 0);
 
-    // 원본 삭제 (auto_delete = false 기본값) -> 노드 보존, stale만 표시
+    // 원본 삭제 -> 유일 근거 + auto + !locked + !pinned 노드는 늘 휴지통(tombstoned)으로
     let auto_only = repo::create_node(
         &db,
         CreateNodeInput {
@@ -691,13 +691,8 @@ async fn local_simple_mode_embedding_reinforce_and_source_sync_hooks() {
     )
     .await
     .unwrap();
-    let (_, del_off) = sources::on_message_deleted(&db, "conv1", "m-del", false).await.unwrap();
-    assert_eq!(del_off, 0);
-    assert_eq!(repo::get_node(&db, &auto_only.id).await.unwrap().unwrap().lifecycle, NodeLifecycle::Active);
-
-    // 원본 삭제 (auto_delete = true 옵트인) -> 유일 근거 + auto + !locked + !pinned 노드만 tombstoned
-    let (_, del_on) = sources::on_message_deleted(&db, "conv1", "m-del", true).await.unwrap();
-    assert_eq!(del_on, 1);
+    let (_, deleted) = sources::on_message_deleted(&db, "conv1", "m-del").await.unwrap();
+    assert_eq!(deleted, 1);
     assert_eq!(repo::get_node(&db, &auto_only.id).await.unwrap().unwrap().lifecycle, NodeLifecycle::Tombstoned);
 }
 

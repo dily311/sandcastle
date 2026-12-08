@@ -4208,8 +4208,6 @@ export type MemoryGraphSetting_Deserialize = {
 	autoExtract?: boolean,
 	/**  중요 기억 자동 승격 스위치 (기본 꺼짐 — 기본은 사용자 승인 대기 candidate) */
 	autoPromote?: boolean,
-	/**  원본 메시지 삭제 시 유일 근거·자동 추출·비잠금·비핀 노드도 함께 tombstone (기본 꺼짐) */
-	autoDeleteOnSourceDelete?: boolean,
 	/**  모델·언어별 임베딩 임계값 프로필 */
 	thresholds?: EmbeddingThresholds,
 	/**  임베딩·추출 실행 모드 (로컬만 / 외부 API만 / 로컬 임베딩+외부 추출, 5-P-6) */
@@ -4238,8 +4236,6 @@ export type MemoryGraphSetting_Serialize = {
 	autoExtract: boolean,
 	/**  중요 기억 자동 승격 스위치 (기본 꺼짐 — 기본은 사용자 승인 대기 candidate) */
 	autoPromote: boolean,
-	/**  원본 메시지 삭제 시 유일 근거·자동 추출·비잠금·비핀 노드도 함께 tombstone (기본 꺼짐) */
-	autoDeleteOnSourceDelete: boolean,
 	/**  모델·언어별 임베딩 임계값 프로필 */
 	thresholds: EmbeddingThresholds,
 	/**  임베딩·추출 실행 모드 (로컬만 / 외부 API만 / 로컬 임베딩+외부 추출, 5-P-6) */
@@ -4469,7 +4465,7 @@ export type MemorySetting_Deserialize = {
 	recallTopK?: number,
 	/**  어디서 찾나: "conversation"(이 대화) / "character"(같은 캐릭터의 대화) / "all"(전체) */
 	recallScope?: string,
-	/**  요약·기억 글을 쓸 언어 (예: "Korean", "English"). 비우면 대화와 같은 언어 */
+	/**  요약·기억 글을 쓸 언어 (`app_prompts::SUMMARY_LANGUAGES` 중 하나). 비우거나 목록 밖이면 대화와 같은 언어 */
 	summaryLanguage?: string,
 	/**  요약·기억 추출 요청에 캐릭터 설명을 함께 보낼지 (입력 토큰이 늘어 기본 꺼짐) */
 	summarySendCharacter?: boolean,
@@ -4506,7 +4502,7 @@ export type MemorySetting_Serialize = {
 	recallTopK: number,
 	/**  어디서 찾나: "conversation"(이 대화) / "character"(같은 캐릭터의 대화) / "all"(전체) */
 	recallScope: string,
-	/**  요약·기억 글을 쓸 언어 (예: "Korean", "English"). 비우면 대화와 같은 언어 */
+	/**  요약·기억 글을 쓸 언어 (`app_prompts::SUMMARY_LANGUAGES` 중 하나). 비우거나 목록 밖이면 대화와 같은 언어 */
 	summaryLanguage: string,
 	/**  요약·기억 추출 요청에 캐릭터 설명을 함께 보낼지 (입력 토큰이 늘어 기본 꺼짐) */
 	summarySendCharacter: boolean,

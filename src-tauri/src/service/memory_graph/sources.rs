@@ -1,8 +1,8 @@
 //! 원본 메시지 편집·스와이프 전환·삭제 시 기억 그래프 노드 동기화 (5-P-2, ADR-042).
 //!
 //! - 원본 편집/스와이프 전환: `memory_node_sources` 해시 비교 후 달라진 노드에 `source_stale = 1` 표시 (자동 LLM 재호출 없음).
-//! - 원본 삭제: 기본은 `source_stale = 1` 표시만 남기고, 사용자가 `auto_delete_on_source_delete`를 명시적으로 켠 경우에만
-//!   유일 근거 + `origin = 'auto'` + `!locked && !pinned` + `lifecycle = 'active'` 노드를 `tombstoned(source_deleted_auto)`로 전이한다.
+//! - 원본 삭제: 참조 노드에 `source_stale = 1`을 표시하고, 유일 근거 + `origin = 'auto'` + `!locked && !pinned` + `lifecycle = 'active'`
+//!   노드는 늘 `tombstoned(source_deleted_auto)`로 전이한다 (휴지통에서 복원 가능).
 
 use chrono::Utc;
 use sqlx::{Row, SqlitePool};
@@ -37,8 +37,8 @@ pub async fn on_message_edited(db: &SqlitePool, conversation_id: &str, message_i
 
 /// 원본 메시지 삭제 후 호출:
 /// - 항상 참조 노드에 `source_stale = 1` 표시.
-/// - `auto_delete_enabled == true`일 때만 유일 근거·자동 추출·비잠금·비핀 활성 노드를 `tombstoned(source_deleted_auto)`로 전이.
-pub async fn on_message_deleted(db: &SqlitePool, conversation_id: &str, message_id: &str, auto_delete_enabled: bool) -> Result<(u64, u64)> {
+/// - 유일 근거·자동 추출·비잠금·비핀 활성 노드는 `tombstoned(source_deleted_auto)`로 전이 (휴지통).
+pub async fn on_message_deleted(db: &SqlitePool, conversation_id: &str, message_id: &str) -> Result<(u64, u64)> {
     let now = Utc::now().timestamp_millis();
     let rows = sqlx::query(
         "SELECT DISTINCT n.id, n.rev, n.origin, n.locked, n.pinned, n.lifecycle,
@@ -77,10 +77,14 @@ pub async fn on_message_deleted(db: &SqlitePool, conversation_id: &str, message_
             .await?;
         staled += 1;
 
-        if auto_delete_enabled && total_sources <= 1 && origin == "auto" && locked == 0 && pinned == 0 && lifecycle == "active" {
-            if repo::tombstone_node(db, &node_id, rev, TombstoneReason::SourceDeletedAuto).await.is_ok() {
-                deleted += 1;
-            }
+        if total_sources <= 1
+            && origin == "auto"
+            && locked == 0
+            && pinned == 0
+            && lifecycle == "active"
+            && repo::tombstone_node(db, &node_id, rev, TombstoneReason::SourceDeletedAuto).await.is_ok()
+        {
+            deleted += 1;
         }
     }
 

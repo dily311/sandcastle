@@ -5,7 +5,7 @@
 	// - 이중 시간축(사실 유효 시간 validFromStory/validUntilStory vs 시스템 기록 시간 createdAt/updatedAt) 구분 표시·편집
 	// - 변경 이력(memory_node_revisions) 조회 및 과거 리비전 복원, 대체된(superseded) 노드 재활성화
 	// - ContextMeter 회상 히트 클릭 시 해당 노드로 스크롤·강조 점프
-	import { ArrowUpRight, Check, Columns3, History, Lock, LockOpen, Pencil, Pin, ListFilter, Plus, RotateCcw, Search, Trash2, X } from "@lucide/svelte";
+	import { ArrowUpRight, Check, Columns3, Ellipsis, History, Lock, LockOpen, Pencil, Pin, PinOff, ListFilter, Plus, RotateCcw, Search, Link2, Unlink2, Trash2, Undo2, X } from "@lucide/svelte";
 	import MemoryBoard from "./MemoryBoard.svelte";
 	import type {
 		MemoryFrame,
@@ -17,7 +17,7 @@
 		NodeLifecycle,
 		PromotionState,
 	} from "$ipc/bindings";
-	import { Badge, Button, IconButton, Input, Select, Textarea } from "$shared/ui";
+	import { Badge, Button, ContextMenu, IconButton, Input, Select, Textarea, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
@@ -60,8 +60,9 @@
 	/** 기본값이 아닌 필터가 하나라도 있으면 필터 단추를 켜진 모양으로 */
 	const filtered = $derived(lifecycleFilter !== "active" || frameFilter !== "" || subjectFilter !== "" || promoFilter !== "" || staleOnly);
 
-	// 수동 추가 폼
+	// 수동 추가 폼: 기본은 내용 한 칸, 종류·키워드·기간은 '더 정하기'로 펼침
 	let adding = $state(false);
+	let addMoreOpen = $state(false);
 	let newFrame = $state<MemoryFrame>("story");
 	let newType = $state<MemoryType>("fact");
 	let newSubjectType = $state<MemorySubjectType>("unknown");
@@ -184,6 +185,7 @@
 		newValidFromStory = "";
 		newValidUntilStory = "";
 		adding = false;
+		addMoreOpen = false;
 		await reloadAfterChange();
 	}
 
@@ -336,6 +338,44 @@
 		await reloadAfterChange();
 	}
 
+	// 카드 '더 보기' 메뉴: 자주 안 쓰는 동작 (잠금·공유·이력·되돌리기·삭제)
+	let menu = $state<{ x: number; y: number; align?: "start" | "end" } | null>(null);
+	let menuNode = $state<MemoryNode | null>(null);
+	function openMenu(n: MemoryNode, e: MouseEvent) {
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		menuNode = n;
+		menu = { x: r.right, y: r.bottom + 4, align: "end" };
+	}
+	const menuItems = $derived.by<MenuItem[]>(() => {
+		const n = menuNode;
+		if (!n) return [];
+		const superseded = n.lifecycle === "superseded";
+		return [
+			{ label: n.locked ? $_("extraTools.mgUnlockAria") : $_("extraTools.mgLockAria"), icon: n.locked ? LockOpen : Lock, onselect: () => void toggleLock(n) },
+			{ label: $_("extraTools.mgHistoryAria"), icon: History, onselect: () => void toggleHistory(n) },
+			{ label: $_("extraTools.mgUndoAria"), icon: Undo2, visible: !!n.prevContent, onselect: () => void undoEdit(n) },
+			{ label: $_("extraTools.mgReactivateBtn"), icon: RotateCcw, visible: superseded, separator: true, onselect: () => void reactivateNode(n) },
+			{ label: $_("extraTools.mgPromoteShared"), icon: Link2, visible: !superseded && n.promotion !== "shared", separator: true, onselect: () => void setPromotion(n, "shared") },
+			{
+				label: $_("extraTools.mgDemote"),
+				icon: Unlink2,
+				visible: !superseded && (n.promotion === "shared" || n.promotion === "candidate"),
+				separator: n.promotion === "shared",
+				onselect: () => void setPromotion(n, "demoted"),
+			},
+			{ label: $_("extraTools.mgDeleteAria"), icon: Trash2, danger: true, separator: true, onselect: () => void removeNode(n) },
+		];
+	});
+
+	/** 배지 대신 카드 아래 흐린 글씨로 보이는 부가 정보 (극중·현실 · 대상 · 확신 · 반복) */
+	function metaOf(n: MemoryNode): string {
+		const parts = [n.frame === "real" ? $_("extraTools.mgFrameReal") : $_("extraTools.mgFrameStory")];
+		if (n.subjectType !== "unknown") parts.push(subjectLabel(n.subjectType));
+		parts.push(confLabel(n.confidenceLevel));
+		if (n.reinforceCount > 0) parts.push($_("extraTools.mgReinforceBadge", { values: { count: n.reinforceCount } }));
+		return parts.join(" · ");
+	}
+
 	function fmtDate(ms: number | null | undefined): string {
 		if (!ms) return "";
 		try {
@@ -463,49 +503,54 @@
 
 	{#if adding}
 		<div class="mg-form">
-			<div class="mg-row">
-				<Select
-					value={newFrame}
-					options={newFrameOptions}
-					aria-label={$_("extraTools.mgFilterFrameAria")}
-					onchange={(e) => (newFrame = e.currentTarget.value as MemoryFrame)}
-				/>
-				<Select
-					value={newType}
-					options={newTypeOptions}
-					aria-label={$_("extraTools.mgFilterTypeAria")}
-					onchange={(e) => (newType = e.currentTarget.value as MemoryType)}
-				/>
-				<Select
-					value={newSubjectType}
-					options={subjectOptions}
-					aria-label={$_("extraTools.mgFilterSubjectAria")}
-					onchange={(e) => (newSubjectType = e.currentTarget.value as MemorySubjectType)}
-				/>
-			</div>
 			<Textarea
 				bind:value={newContent}
 				rows={2}
 				placeholder={$_("extraTools.mgAddPlaceholder")}
 				aria-label={$_("extraTools.mgAddPlaceholder")}
 			/>
-			<Input
-				bind:value={newKeywords}
-				placeholder={$_("extraTools.mgKeywordsPlaceholder")}
-				aria-label={$_("extraTools.mgKeywordsPlaceholder")}
-			/>
-			<div class="mg-row">
-				<Input
-					bind:value={newValidFromStory}
-					placeholder={$_("extraTools.mgValidFromPlaceholder")}
-					aria-label={$_("extraTools.mgValidFromPlaceholder")}
-				/>
-				<Input
-					bind:value={newValidUntilStory}
-					placeholder={$_("extraTools.mgValidUntilPlaceholder")}
-					aria-label={$_("extraTools.mgValidUntilPlaceholder")}
-				/>
-			</div>
+			<details class="mg-more" bind:open={addMoreOpen}>
+				<summary>{$_("extraTools.mgAddMore")}</summary>
+				<div class="mg-more-body">
+					<div class="mg-row">
+						<Select
+							value={newFrame}
+							options={newFrameOptions}
+							aria-label={$_("extraTools.mgFilterFrameAria")}
+							onchange={(e) => (newFrame = e.currentTarget.value as MemoryFrame)}
+						/>
+						<Select
+							value={newType}
+							options={newTypeOptions}
+							aria-label={$_("extraTools.mgFilterTypeAria")}
+							onchange={(e) => (newType = e.currentTarget.value as MemoryType)}
+						/>
+						<Select
+							value={newSubjectType}
+							options={subjectOptions}
+							aria-label={$_("extraTools.mgFilterSubjectAria")}
+							onchange={(e) => (newSubjectType = e.currentTarget.value as MemorySubjectType)}
+						/>
+					</div>
+					<Input
+						bind:value={newKeywords}
+						placeholder={$_("extraTools.mgKeywordsPlaceholder")}
+						aria-label={$_("extraTools.mgKeywordsPlaceholder")}
+					/>
+					<div class="mg-row">
+						<Input
+							bind:value={newValidFromStory}
+							placeholder={$_("extraTools.mgValidFromPlaceholder")}
+							aria-label={$_("extraTools.mgValidFromPlaceholder")}
+						/>
+						<Input
+							bind:value={newValidUntilStory}
+							placeholder={$_("extraTools.mgValidUntilPlaceholder")}
+							aria-label={$_("extraTools.mgValidUntilPlaceholder")}
+						/>
+					</div>
+				</div>
+			</details>
 			<div class="mg-actions">
 				<Button size="sm" variant="ghost" onclick={() => (adding = false)}>{$_("extraTools.mgCancelBtn")}</Button>
 				<Button size="sm" disabled={!newContent.trim()} onclick={createManual}>{$_("extraTools.mgSaveBtn")}</Button>
@@ -556,18 +601,15 @@
 				{@const validSpan = validitySpanOf(n)}
 				<li class="mg-card" class:pinned={n.pinned} class:highlighted={highlightedId === n.id} data-node-id={n.id}>
 					<div class="mg-badges">
-						<Badge>{n.frame === "real" ? $_("extraTools.mgFrameReal") : $_("extraTools.mgFrameStory")}</Badge>
 						<Badge>{typeLabel(n.type)}</Badge>
-						<Badge>{subjectLabel(n.subjectType)}</Badge>
-						<Badge>{confLabel(n.confidenceLevel)}</Badge>
 						<Badge tone={n.promotion === "shared" ? "accent" : n.promotion === "candidate" ? "warning" : "neutral"}>
 							{promoLabel(n.promotion)}
 						</Badge>
 						{#if originBadge}
 							<Badge tone="accent">{originBadge}</Badge>
 						{/if}
-						{#if n.reinforceCount > 0}
-							<Badge>{$_("extraTools.mgReinforceBadge", { values: { count: n.reinforceCount } })}</Badge>
+						{#if n.locked}
+							<span class="mg-flag" title={$_("extraTools.mgLockAria")}><Lock size={12} /></span>
 						{/if}
 						{#if n.sourceStale}
 							<Badge tone="warning">{$_("extraTools.mgStaleBadge")}</Badge>
@@ -611,6 +653,7 @@
 					{:else}
 						<p class="mg-content">{n.content}</p>
 						<div class="mg-time-row">
+							<span>{metaOf(n)}</span>
 							{#if validSpan}
 								<span>{$_("extraTools.mgValidSpan", { values: { span: validSpan } })}</span>
 							{/if}
@@ -632,42 +675,15 @@
 
 					<div class="mg-toolbar">
 						{#if n.lifecycle !== "tombstoned"}
-							<IconButton size="sm" label={$_("extraTools.mgPinAria")} onclick={() => togglePin(n)}>
-								<Pin size={14} />
-							</IconButton>
-							<IconButton size="sm" label={$_("extraTools.mgLockAria")} onclick={() => toggleLock(n)}>
-								{#if n.locked}<Lock size={14} />{:else}<LockOpen size={14} />{/if}
+							<IconButton size="sm" label={n.pinned ? $_("extraTools.mgUnpinAria") : $_("extraTools.mgPinAria")} active={n.pinned} onclick={() => togglePin(n)}>
+								{#if n.pinned}<PinOff size={14} />{:else}<Pin size={14} />{/if}
 							</IconButton>
 							<IconButton size="sm" label={$_("extraTools.mgEditAria")} onclick={() => beginEdit(n)}>
 								<Pencil size={14} />
 							</IconButton>
-							<IconButton size="sm" label={$_("extraTools.mgHistoryAria")} onclick={() => toggleHistory(n)}>
-								<History size={14} />
-							</IconButton>
-							{#if n.prevContent}
-								<IconButton size="sm" label={$_("extraTools.mgUndoAria")} onclick={() => undoEdit(n)}>
-									<RotateCcw size={14} />
-								</IconButton>
-							{/if}
 							<span class="grow"></span>
-							{#if n.lifecycle === "superseded"}
-								<button type="button" class="mg-link-btn" onclick={() => reactivateNode(n)}>
-									{$_("extraTools.mgReactivateBtn")}
-								</button>
-							{:else}
-								{#if n.promotion !== "shared"}
-									<button type="button" class="mg-link-btn" onclick={() => setPromotion(n, "shared")}>
-										{$_("extraTools.mgPromoteShared")}
-									</button>
-								{/if}
-								{#if n.promotion === "shared" || n.promotion === "candidate"}
-									<button type="button" class="mg-link-btn" onclick={() => setPromotion(n, "demoted")}>
-										{$_("extraTools.mgDemote")}
-									</button>
-								{/if}
-							{/if}
-							<IconButton size="sm" variant="danger" label={$_("extraTools.mgDeleteAria")} onclick={() => removeNode(n)}>
-								<Trash2 size={14} />
+							<IconButton size="sm" label={$_("extraTools.mgMoreAria")} onclick={(e: MouseEvent) => openMenu(n, e)}>
+								<Ellipsis size={14} />
 							</IconButton>
 						{:else}
 							<span class="grow"></span>
@@ -728,6 +744,15 @@
 		</ul>
 	{/if}
 </section>
+
+<ContextMenu
+	at={menu}
+	items={menuItems}
+	onclose={() => {
+		menu = null;
+		menuNode = null;
+	}}
+/>
 
 {#if boardOpen}
 	<MemoryBoard
@@ -865,6 +890,23 @@
 		align-items: center;
 		gap: var(--space-1);
 		flex-wrap: wrap;
+	}
+	.mg-flag {
+		display: inline-flex;
+		align-items: center;
+		color: var(--text-faint);
+	}
+	.mg-more summary {
+		cursor: pointer;
+		font-size: var(--text-xs);
+		color: var(--text-muted);
+		user-select: none;
+	}
+	.mg-more-body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		padding-top: var(--space-1);
 	}
 	.mg-link-btn {
 		border: none;
