@@ -100,7 +100,6 @@
 		await snsFeed.remove(p);
 		toasts.success($_("phoneSns.deleted"));
 	}
-	const sourceLabel = (s: { kind: string; characterName: string; title: string }) => (s.kind === "phone" ? $_("phoneSns.sourcePhone", { values: { name: s.characterName } }) : $_("phoneSns.sourceChat", { values: { name: s.characterName, title: s.title } }));
 </script>
 
 <div class="sns sc-sns-{SNS_APP}">
@@ -134,13 +133,6 @@
 			<div class="profile">
 				<Avatar name={account.name} src={fileSrc(accountWho?.avatar)} fit={accountWho?.avatarFit} color={accountWho?.color} size={72} />
 				<div><b>{account.name}</b><span>{$_("phoneSns.postCount", { values: { n: shown.length } })}</span></div>
-			</div>
-		{:else if snsFeed.sources.length}
-			<div class="chips" role="group" aria-label={$_("phoneSns.sourcesAria")}>
-				{#each snsFeed.sources as s (s.conversationId)}
-					{@const off = snsFeed.exclude.includes(s.conversationId)}
-					<button class="chip" class:off class:used={snsFeed.used?.includes(s.conversationId)} aria-pressed={!off} onclick={() => snsFeed.toggleSource(s.conversationId)}>{sourceLabel(s)}</button>
-				{/each}
 			</div>
 		{/if}
 
@@ -209,32 +201,6 @@
 		to {
 			transform: rotate(360deg);
 		}
-	}
-	.chips {
-		display: flex;
-		gap: 6px;
-		padding: 8px 12px;
-		overflow-x: auto;
-		border-bottom: 1px solid var(--sns-line);
-	}
-	.chip {
-		flex: none;
-		padding: 4px 10px;
-		border: 1px solid var(--sns-line);
-		border-radius: 999px;
-		background: var(--sns-card);
-		color: inherit;
-		font: inherit;
-		font-size: 12px;
-		cursor: pointer;
-	}
-	.chip.off {
-		background: transparent;
-		color: var(--sns-faint);
-		text-decoration: line-through;
-	}
-	.chip.used {
-		border-color: var(--accent);
 	}
 	.profile {
 		display: flex;

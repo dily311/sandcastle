@@ -1,5 +1,5 @@
 // 폰 SNS 가짜 응답 (5-M-2, ADR-040). 새로고침은 정해 둔 게시물을 올린다
-import type { SnsComment, SnsCommentInput, SnsPost, SnsPostInput, SnsSource } from "../bindings";
+import type { SnsComment, SnsCommentInput, SnsPost, SnsPostInput } from "../bindings";
 
 type Args = Record<string, unknown>;
 type Handler = (args: Args) => unknown;
@@ -36,29 +36,21 @@ function comment(c: SnsCommentInput, at = Date.now()): SnsComment {
 }
 const base = (app: string, ownerKind: string, ownerId: string) => ({ id: null, app, ownerKind, ownerId, imagePath: null, location: "", liked: false, meta: null });
 
-const sources: SnsSource[] = [
-	{ conversationId: "c119", kind: "phone", title: "Seraphina", characterId: "sera", characterName: "Seraphina" },
-	{ conversationId: "c100", kind: "chat", title: "숲에서 깨어남", characterId: "sera", characterName: "Seraphina" },
-];
-
 export const snsHandlers: Record<string, Handler> = {
 	list_sns_posts: ({ snsApp, ownerKind, ownerId }) => posts.filter((p) => p.app === snsApp && p.ownerKind === ownerKind && p.ownerId === ownerId).sort((a, b) => b.createdAt - a.createdAt),
-	list_sns_sources: () => sources,
-	sns_preview: ({ snsApp, exclude }) => {
+	sns_preview: ({ snsApp }) => {
 		const appName = snsApp === "x" ? "X (formerly Twitter) timeline" : snsApp === "threadic" ? "Threadic anonymous bulletin board" : "Instagram feed";
-		const ex = (exclude as string[]) ?? [];
-		const used = sources.filter((s) => !ex.includes(s.conversationId));
-		const prompt = `You write the ${appName} that Min sees in this story right now: 10 new posts, as one JSON object and nothing else (no code fences).\n…\n\n[Accounts]\n- Seraphina: A gentle forest guardian.\n- Aria: A knight in training.\n\n[Recent events]\n` + used.map((s) => `[${s.kind === "phone" ? "text messages" : "story scene"} between Min and ${s.characterName}]\nMin: 여기 어디예요??\n${s.characterName}: 제 오두막이에요`).join("\n\n");
+		const prompt = `You write the ${appName} that Min sees in this story right now: 10 new posts, as one JSON object and nothing else (no code fences).\n…\n\n[Accounts]\n- Seraphina: A gentle forest guardian.\n- Aria: A knight in training.`;
 		const [rules, rest] = prompt.split("\n…\n");
 		const messages = [
 			{ role: "system", content: rules, source: "preset" },
 			{ role: "system", content: "Eldoria is a quiet forest kingdom.", source: "world_info" },
-			{ role: "system", content: rest.split("\n\n[Recent events]")[0].trim(), source: "preset" },
-			{ role: "user", content: "[Recent events]" + (rest.split("[Recent events]")[1] ?? "") + (snsApp === "threadic" ? "\n\nWrite the threads now." : "\n\nWrite the feed now."), source: "user_input" },
+			{ role: "system", content: rest.trim(), source: "preset" },
+			{ role: "user", content: snsApp === "threadic" ? "Write the threads now." : "Write the feed now.", source: "user_input" },
 		];
-		return { messages, used, tokens: Math.round(prompt.length / 3), maxTokens: 16000, presetId: "sns" };
+		return { messages, tokens: Math.round(prompt.length / 3), maxTokens: 16000, presetId: "sns" };
 	},
-	sns_refresh: async ({ snsApp, ownerKind, ownerId, exclude }) => {
+	sns_refresh: async ({ snsApp, ownerKind, ownerId }) => {
 		await new Promise((r) => setTimeout(r, 600));
 		const app = String(snsApp ?? "instagram");
 		const o = base(app, String(ownerKind), String(ownerId));
@@ -90,8 +82,7 @@ export const snsHandlers: Record<string, Handler> = {
 			made[0].comments.push(c as never);
 		}
 		posts.unshift(...made);
-		const ex = (exclude as string[]) ?? [];
-		return { posts: made, used: sources.filter((s) => !ex.includes(s.conversationId)) };
+		return made;
 	},
 	save_sns_post: ({ input }) => {
 		const i = input as SnsPostInput;

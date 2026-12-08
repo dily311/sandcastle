@@ -103,7 +103,7 @@ async fn worldinfo_filters_attached_books_and_treats_character_category_as_const
         "INSERT INTO personas (id, name, created_at, updated_at) VALUES ('min', 'Min', 1, 1)",
         "INSERT INTO characters (id, name, description, created_at, updated_at) VALUES ('sera', 'Seraphina', '숲의 수호자', 1, 1)",
         "INSERT INTO phone_links (owner_kind, owner_id, contact_kind, contact_id, created_at) VALUES ('persona', 'min', 'character', 'sera', 1)",
-        // 2) '약초 시장' 키워드가 포함된 폰 대화 + 메시지 추가
+        // 2) "약초 시장" 키워드가 있는 폰 대화 (SNS는 대화를 읽지 않으므로 그 키워드 항목은 켜지지 않아야 함)
         "INSERT INTO conversations (id, character_id, persona_id, title, mode, created_at, updated_at) VALUES ('c1', 'sera', 'min', '폰 대화', 'phone', 1, 1)",
         "INSERT INTO messages (id, conversation_id, seq, role, content, created_at) VALUES ('m1', 'c1', 1, 'user', '내일 약초 시장 같이 갈래?', 1)",
         // 3) 로어북 및 항목
@@ -129,12 +129,9 @@ async fn worldinfo_filters_attached_books_and_treats_character_category_as_const
     }
 
     let accounts = accounts(&db, "persona", "min").await.unwrap();
-    let sources = sources(&db, "persona", "min", &accounts).await.unwrap();
-    let (parts, _) = feed_parts(&db, "instagram", "Min", 10, &accounts, &sources, &[], &HashMap::new())
-        .await
-        .unwrap();
+    let parts = feed_parts("instagram", "Min", 10, &accounts, &HashMap::new());
     let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
-    let wi = world_info(&db, "persona", "min", &ids, &sources).await.unwrap();
+    let wi = world_info(&db, "persona", "min", &ids).await.unwrap();
 
     assert_eq!(wi.len(), 4, "붙은 로어북(b1)의 켜진 항목만 (e1, e2, e3, e5)");
     assert!(wi.iter().find(|e| e.id == "e5").unwrap().constant, "캐릭터 분류 항목은 constant=true로 승격");
@@ -145,14 +142,12 @@ async fn worldinfo_filters_attached_books_and_treats_character_category_as_const
 
     assert!(all[0].contains("10 new posts"), "지시가 맨 앞 블록: {joined}");
     assert!(
-        joined.contains("Eldoria is a quiet forest kingdom.")
-            && joined.contains("The herb market opens on Sundays.")
-            && joined.contains("Seraphina hates rain."),
+        joined.contains("Eldoria is a quiet forest kingdom.") && joined.contains("Seraphina hates rain."),
         "{joined}"
     );
     assert!(
-        !joined.contains("Dragons sleep") && !joined.contains("Not attached"),
-        "키워드 없는 항목·안 붙은 로어북은 빠짐"
+        !joined.contains("The herb market") && !joined.contains("Dragons sleep") && !joined.contains("Not attached"),
+        "대화 기록을 넣지 않으므로 키워드 항목은 켜지지 않고, 안 붙은 로어북은 빠짐: {joined}"
     );
     assert!(joined.contains("[Accounts]\n- Seraphina") && joined.contains("Write the feed now."), "{joined}");
 }

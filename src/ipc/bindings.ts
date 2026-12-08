@@ -144,11 +144,9 @@ export const commands = {
 	saveSnsComment: (input: SnsCommentInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SnsComment_Serialize>("save_sns_comment", { input }, options),
 	/**  댓글 지우기 (화면에서 확인을 받음) */
 	deleteSnsComment: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("delete_sns_comment", { id }, options),
-	/**  새로고침에 넣을 수 있는 대화 (화면의 칩, AI 호출 없음) */
-	listSnsSources: (ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsSource[]>("list_sns_sources", { ownerKind, ownerId }, options),
-	/**  피드 새로고침 (5-M-2-2, ADR-040): AI 한 번(작업 `sns`, 사용자 실행)으로 게시물 N개. `exclude` = 끈 대화 id */
-	snsRefresh: (snsApp: string, ownerKind: string, ownerId: string, exclude: string[], options?: InvokeOptions) => __TAURI_INVOKE<SnsRefresh_Serialize>("sns_refresh", { snsApp, ownerKind, ownerId, exclude }, options),
-	snsPreview: (snsApp: string, ownerKind: string, ownerId: string, exclude: string[], options?: InvokeOptions) => __TAURI_INVOKE<SnsPreview_Serialize>("sns_preview", { snsApp, ownerKind, ownerId, exclude }, options),
+	/**  피드 새로고침 (5-M-2-2, ADR-040): AI 한 번(작업 `sns`, 사용자 실행)으로 게시물 N개. 새 게시물(새것부터)을 돌려준다 */
+	snsRefresh: (snsApp: string, ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize[]>("sns_refresh", { snsApp, ownerKind, ownerId }, options),
+	snsPreview: (snsApp: string, ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsPreview_Serialize>("sns_preview", { snsApp, ownerKind, ownerId }, options),
 	/**  내 댓글에 게시물 주인이 답글(스레딕은 갱신/답글 시 여러 익명 레스 생성): AI 한 번. 새로 저장된 댓글들을 순서대로 돌려준다 */
 	snsReply: (postId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsComment_Serialize[]>("sns_reply", { postId }, options),
 	/**  내 게시물에 연락처 캐릭터들의 반응 (5-M-2-5): 올린 뒤 화면이 부른다 — AI 한 번. 댓글·좋아요가 붙은 게시물을 돌려준다 */
@@ -6649,7 +6647,6 @@ export type SnsPreview = SnsPreview_Serialize | SnsPreview_Deserialize;
 /**  보낼 내용 미리 보기 (5-M-9·5-M-12): 새로고침이 보낼 프롬프트 그대로 — AI 호출 없음 */
 export type SnsPreview_Deserialize = {
 	messages: SnsPromptItem_Deserialize[],
-	used: SnsSource[],
 	/**  프롬프트의 대략의 토큰 수 */
 	tokens: number,
 	/**  응답 몫 (프리셋) */
@@ -6660,7 +6657,6 @@ export type SnsPreview_Deserialize = {
 /**  보낼 내용 미리 보기 (5-M-9·5-M-12): 새로고침이 보낼 프롬프트 그대로 — AI 호출 없음 */
 export type SnsPreview_Serialize = {
 	messages: SnsPromptItem_Serialize[],
-	used: SnsSource[],
 	/**  프롬프트의 대략의 토큰 수 */
 	tokens: number,
 	/**  응답 몫 (프리셋) */
@@ -6687,21 +6683,6 @@ export type SnsPromptItem_Serialize = {
 	source: string | null,
 };
 
-/**  새로고침 결과: 새 게시물(새것부터)과 실제로 넣은 대화 */
-export type SnsRefresh = SnsRefresh_Serialize | SnsRefresh_Deserialize;
-
-/**  새로고침 결과: 새 게시물(새것부터)과 실제로 넣은 대화 */
-export type SnsRefresh_Deserialize = {
-	posts: SnsPost_Deserialize[],
-	used: SnsSource[],
-};
-
-/**  새로고침 결과: 새 게시물(새것부터)과 실제로 넣은 대화 */
-export type SnsRefresh_Serialize = {
-	posts: SnsPost_Serialize[],
-	used: SnsSource[],
-};
-
 /**  폰 SNS 옵션 */
 export type SnsSetting = SnsSetting_Serialize | SnsSetting_Deserialize;
 
@@ -6723,16 +6704,6 @@ export type SnsSetting_Serialize = {
 	drawAll: boolean,
 	/**  새로고침·답글·반응을 조립할 프리셋 (5-M-11). 비우면 기본 SNS 프리셋 `sns` */
 	presetId: string | null,
-};
-
-/**  프롬프트에 넣을 수 있는 대화 하나 (화면의 칩) */
-export type SnsSource = {
-	conversationId: string,
-	/**  "phone" (폰 대화) / "chat" (이어진 일반 대화) */
-	kind: string,
-	title: string,
-	characterId: string,
-	characterName: string,
 };
 
 /**  다형 원본 참조 (`memory_node_sources`의 종류별 필수/미사용 컬럼 제약과 일치) */
