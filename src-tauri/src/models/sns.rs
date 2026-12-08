@@ -5,7 +5,7 @@ use sqlx::FromRow;
 /// 앱 이름 (같은 저장소를 쓰고 앱별 슬롯·스킨으로 나눈다)
 pub const APPS: &[&str] = &["instagram", "x", "threadic"];
 /// 올린 사람 종류: 캐릭터·페르소나, 또는 AI가 만든 곁다리 계정
-pub const AUTHOR_KINDS: &[&str] = &["character", "persona", "extra"];
+pub const AUTHOR_KINDS: &[&str] = &["character", "persona", "extra", "custom"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -82,6 +82,8 @@ pub struct SnsPost {
     pub meta: Option<serde_json::Value>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// 대화방 폰 피드면 그 대화방 (전역 폰 피드는 None)
+    pub host_conversation_id: Option<String>,
     /// 오래된 것부터
     pub comments: Vec<SnsComment>,
 }
@@ -105,6 +107,8 @@ pub struct SnsPostRow {
     pub meta: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    #[sqlx(default)]
+    pub host_conversation_id: Option<String>,
 }
 
 impl From<SnsPostRow> for SnsPost {
@@ -127,6 +131,7 @@ impl From<SnsPostRow> for SnsPost {
             meta: r.meta.and_then(|m| serde_json::from_str(&m).ok()),
             created_at: r.created_at,
             updated_at: r.updated_at,
+            host_conversation_id: r.host_conversation_id,
             comments: vec![],
         }
     }
@@ -153,4 +158,7 @@ pub struct SnsPostInput {
     pub meta: Option<serde_json::Value>,
     /// 없으면 지금 (고칠 때는 원래 시각을 둔다)
     pub created_at: Option<i64>,
+    /// 대화방 폰 피드면 그 대화방 (전역 폰은 비움). 고칠 때는 바뀌지 않는다
+    #[serde(default)]
+    pub host_conversation_id: Option<String>,
 }

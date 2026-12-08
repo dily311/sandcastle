@@ -15,6 +15,7 @@
 	import { getAppLocale } from "$lib/utils/i18n";
 	import type { SnsPost } from "$ipc/bindings";
 	import { lookup, type Who } from "../phone.svelte";
+	import { authorLook } from "../chatPhone.svelte";
 	import { snsFeed, type Author } from "./feed.svelte";
 	import XPostCard from "./XPostCard.svelte";
 	import { formatCompactCount, readXMeta, tokenizeXText } from "./xFormat";
@@ -22,7 +23,8 @@
 	const X_APP = "x" as const;
 	const MAX_CHARS = 280;
 
-	let { owner, onback }: { owner: Who; onback: () => void } = $props();
+	// host: 대화방 폰이면 그 대화방 (대화방마다 따로 피드, 주인은 그 대화방의 페르소나)
+	let { owner, onback, host = null }: { owner: Who; onback: () => void; host?: string | null } = $props();
 	const ownerWho = $derived(lookup(owner));
 	const me = $derived.by<Author>(() => ({ kind: owner.kind, id: owner.id, name: ownerWho?.name ?? "" }));
 
@@ -32,8 +34,9 @@
 	$effect(() => {
 		const kind = owner.kind;
 		const id = owner.id;
+		const h = host;
 		untrack(() => {
-			void snsFeed.load({ kind, id }, X_APP);
+			void snsFeed.load({ kind, id, host: h }, X_APP);
 		});
 	});
 
@@ -51,7 +54,7 @@
 	const sameAuthor = (p: SnsPost, a: Author) => (a.id ? p.authorId === a.id : !p.authorId && p.authorName === a.name);
 	const openPost = $derived(openPostId ? (snsFeed.posts.find((p) => p.id === openPostId) ?? null) : null);
 	const activeAccount = $derived(navTab === "profile" ? (account ?? me) : account);
-	const accountWho = $derived(activeAccount?.id && (activeAccount.kind === "character" || activeAccount.kind === "persona") ? lookup({ kind: activeAccount.kind, id: activeAccount.id } as Who) : undefined);
+	const accountWho = $derived(activeAccount?.id ? authorLook(activeAccount.kind, activeAccount.id) : undefined);
 
 	const filteredPosts = $derived.by(() => {
 		if (activeAccount) {
@@ -119,6 +122,7 @@
 				liked: c.liked,
 				meta: old?.meta ?? { reposts: 0, reposted: false, views: 1, bookmarked: false, verified: false },
 				createdAt: c.createdAt,
+				hostConversationId: host,
 			});
 			composing = null;
 			if (!c.id) void snsFeed.react(saved);
@@ -213,7 +217,7 @@
 		</div>
 	{:else if openPost}
 		{@const p = openPost}
-		{@const pWho = p.authorId && (p.authorKind === "character" || p.authorKind === "persona") ? lookup({ kind: p.authorKind, id: p.authorId } as Who) : undefined}
+		{@const pWho = p.authorId ? authorLook(p.authorKind, p.authorId) : undefined}
 		{@const pMeta = readXMeta(p)}
 		{@const pAuthor = { kind: p.authorKind, id: p.authorId ?? null, name: p.authorName }}
 		<div class="bar">
@@ -275,7 +279,7 @@
 
 			<div class="replies">
 				{#each p.comments as c (c.id)}
-					{@const cWho = c.authorId && (c.authorKind === "character" || c.authorKind === "persona") ? lookup({ kind: c.authorKind, id: c.authorId } as Who) : undefined}
+					{@const cWho = c.authorId ? authorLook(c.authorKind, c.authorId) : undefined}
 					<div class="reply-item">
 						<Avatar name={c.authorName} src={fileSrc(cWho?.avatar)} fit={cWho?.avatarFit} color={cWho?.color} size={34} />
 						<div class="reply-main">
