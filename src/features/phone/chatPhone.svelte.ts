@@ -1,6 +1,7 @@
 // 대화방 폰: 대화방(host) 하나에 딸린 폰. 주인은 그 대화방의 페르소나, 연락처는
 // 대화방 캐릭터 + 따로 넣은 캐릭터 + 출연진(M46: 캐릭터 출연진 중 이 대화방에서 끈 것 빼고 + 대화방 출연진).
 // 출연진은 "출연진" 탭에서 고친다. 대화는 host_conversation_id로 대화방에 묶여 같이 지워지고 같이 분기된다
+import { castFit } from "$features/cast/cast.svelte";
 import type { AvatarFit, CastMember_Serialize as CastMember, ChatPhoneContact } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
 import { library, type Conversation } from "$features/character/library.svelte";
@@ -25,7 +26,7 @@ export const castLook = (c: CastMember): Look => ({
 	id: c.id,
 	name: c.name,
 	avatar: c.avatar,
-	avatarFit: (c.avatarFit as AvatarFit | null) ?? null,
+	avatarFit: castFit(c.avatarFit),
 	color: c.color,
 	description: c.description,
 });

@@ -408,10 +408,13 @@
 		"chipEmpty": "없음",
 		"chipRemove": "{label} 빼기",
 		"chipAdd": "{label}에 넣기",
-		"avatarFitTitle": "프로필 그림 맞추기",
 		"avatarFitStageAria": "끌거나 방향키로 위치, 휠로 확대",
 		"avatarFitZoomAria": "확대",
-		"avatarFitCenter": "가운데로"
+		"avatarFitCenter": "가운데로",
+		"avatarEditTitle": "프로필 그림",
+		"avatarFromApp": "앱 그림에서 고르기",
+		"avatarUpload": "파일 올리기",
+		"avatarRemove": "지우기"
 	},
 	"palette": {
 		"accents": {

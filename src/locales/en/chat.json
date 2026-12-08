@@ -614,8 +614,6 @@
 		"changeAvatarAria": "Change avatar",
 		"nameField": "Name",
 		"nameHint": "Inserted wherever '{{char}}' is used in chats",
-		"avatarFitBtn": "Position & Zoom",
-		"avatarRemoveBtn": "Remove Avatar",
 		"catField": "Category",
 		"catHint": "Shown under the name in lists",
 		"catPlaceholder": "e.g. Fantasy",
@@ -649,7 +647,8 @@
 		"noWiBooks": "No lorebooks available",
 		"statusTplField": "Status Window Template",
 		"statusTplHint": "HTML supporting '{{getvar::name}}', '{{getglobalvar::name}}', '{{char}}', '{{user}}'. Overrides message status windows if set.",
-		"secCast": "Multi-character cast"
+		"secCast": "Multi-character cast",
+		"assetsTab": "Assets"
 	},
 	"charGallery": {
 		"filterAll": "All {count}",
@@ -735,8 +734,6 @@
 		"toList": "Back to list",
 		"emptyDesc": "Create personas to represent yourself in chats.",
 		"menuAria": "Persona menu",
-		"avatarFitMenu": "Avatar Position & Zoom",
-		"avatarClearMenu": "Remove Avatar",
 		"changeAvatarAria": "Change avatar",
 		"unnamed": "Unnamed",
 		"roleLabel": "Persona",
@@ -1443,7 +1440,6 @@
 		"unnamed": "(No name)",
 		"alwaysBadge": "Always",
 		"avatarPick": "Choose avatar",
-		"avatarClear": "Remove avatar",
 		"nameField": "Name",
 		"nameHint": "Told to the AI and used as the speaker label (Name: line). Can't contain | : < >",
 		"descField": "Description",

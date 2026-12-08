@@ -408,10 +408,13 @@
 		"chipEmpty": "None",
 		"chipRemove": "Remove {label}",
 		"chipAdd": "Add to {label}",
-		"avatarFitTitle": "Adjust Avatar",
 		"avatarFitStageAria": "Drag or use arrow keys to position, scroll to zoom",
 		"avatarFitZoomAria": "Zoom",
-		"avatarFitCenter": "Center"
+		"avatarFitCenter": "Center",
+		"avatarEditTitle": "Profile picture",
+		"avatarFromApp": "Pick from app images",
+		"avatarUpload": "Upload file",
+		"avatarRemove": "Remove"
 	},
 	"palette": {
 		"accents": {

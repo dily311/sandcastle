@@ -1,4 +1,5 @@
 // 다인봇 출연진 (M46): 캐릭터 편집·대화 패널이 같이 쓰는 저장·삭제와 표시용 순수 함수
+import type { AvatarFit } from "$ipc/bindings";
 import type { CastMember_Serialize as CastMember, CastMemberInput_Deserialize as CastMemberInput } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
 import { castStore } from "$features/character/castStore.svelte";
@@ -18,6 +19,17 @@ export function castSummary(m: Pick<CastMember, "alwaysActive" | "keys" | "name"
 }
 
 /** 저장할 입력 (주인은 새로 만들 때만 쓰임) */
+/** 출연진 아바타 위치·확대: DB에는 JSON 글로 (M48-8) */
+export function castFit(v: string | null | undefined): AvatarFit | null {
+	if (!v) return null;
+	try {
+		const f = JSON.parse(v) as AvatarFit;
+		return typeof f === "object" && f ? f : null;
+	} catch {
+		return null;
+	}
+}
+
 export function toInput(m: CastMember): CastMemberInput {
 	return {
 		id: m.id || null,

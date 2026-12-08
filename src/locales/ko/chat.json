@@ -614,8 +614,6 @@
 		"changeAvatarAria": "아바타 바꾸기",
 		"nameField": "이름",
 		"nameHint": "대화에서 '{{char}}' 자리에 들어감",
-		"avatarFitBtn": "위치·확대",
-		"avatarRemoveBtn": "아바타 지우기",
 		"catField": "분류",
 		"catHint": "목록에 이름 아래 보임",
 		"catPlaceholder": "예: 판타지",
@@ -649,7 +647,8 @@
 		"noWiBooks": "월드인포 책 없음",
 		"statusTplField": "상태창 틀",
 		"statusTplHint": "HTML. '{{getvar::이름}}'·'{{getglobalvar::이름}}'·'{{char}}'·'{{user}}'가 값으로 바뀜. 있으면 메시지의 상태창 대신 이것을 그림",
-		"secCast": "다인봇 출연진"
+		"secCast": "다인봇 출연진",
+		"assetsTab": "에셋"
 	},
 	"charGallery": {
 		"filterAll": "전부 {count}",
@@ -735,8 +734,6 @@
 		"toList": "목록으로",
 		"emptyDesc": "대화에서 내가 될 인물을 만들어 둠",
 		"menuAria": "페르소나 메뉴",
-		"avatarFitMenu": "아바타 위치·확대",
-		"avatarClearMenu": "아바타 지우기",
 		"changeAvatarAria": "아바타 바꾸기",
 		"unnamed": "이름 없음",
 		"roleLabel": "페르소나",
@@ -1443,7 +1440,6 @@
 		"unnamed": "(이름 없음)",
 		"alwaysBadge": "상시",
 		"avatarPick": "프사 고르기",
-		"avatarClear": "프사 지우기",
 		"nameField": "이름",
 		"nameHint": "AI에게 알리고 말머리(이름: 대사)에 쓰는 이름. | : < > 는 못 씀",
 		"descField": "설명",

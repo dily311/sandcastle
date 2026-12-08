@@ -1,16 +1,16 @@
 <script lang="ts">
 	// 출연진 한 명 (M46): 접힌 줄(켜기·프사·이름·요약) + 펼치면 편집. 고치면 잠시 뒤 저절로 저장 (로어북 항목과 같은 방식)
 	import { _ } from "svelte-i18n";
-	import { ChevronDown, ChevronRight, ImagePlus, Trash2, X } from "@lucide/svelte";
-	import { Avatar, Badge, ColorPicker, Field, IconButton, Input, Switch, TagInput, Textarea } from "$shared/ui";
+	import { ChevronDown, ChevronRight, ImagePlus, Trash2 } from "@lucide/svelte";
+	import { Avatar, AvatarEditorDialog, Badge, ColorPicker, Field, IconButton, Input, Switch, TagInput, Textarea } from "$shared/ui";
 	import type { CastMember_Serialize as CastMember } from "$ipc/bindings";
-	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { library } from "$features/character/library.svelte";
 	import { splitPerson } from "$features/character/castLook";
 	import { castStore } from "$features/character/castStore.svelte";
-	import { castEditor, castSummary, isValidName } from "./cast.svelte";
+	import { castEditor, castFit, castSummary, isValidName } from "./cast.svelte";
+	import type { AvatarFit } from "$ipc/bindings";
 
 	interface Props {
 		member: CastMember;
@@ -64,9 +64,12 @@
 			saving = false;
 		}
 	}
-	async function pickAvatar() {
-		const [path] = await pickFiles([IMAGE_FILES], false);
-		if (path) draft.avatar = path;
+	// 공통 아바타 편집기 (M48-8): 고르기·올리기·지우기·위치·확대. 저장은 자동 저장이 한다
+	let avatarOpen = $state(false);
+	const fit = $derived(castFit(draft.avatarFit));
+	function saveAvatar(r: { path: string | null; fit: AvatarFit | null }) {
+		draft.avatar = r.path;
+		draft.avatarFit = r.fit ? JSON.stringify(r.fit) : null;
 	}
 	async function remove() {
 		const chats = await castEditor.phoneChats(draft.id);
@@ -79,7 +82,7 @@
 	// 감정 그림 = 캐릭터 에셋 중 키가 `이름_감정`·`이름-감정`·`이름`인 것 (M47-4). 대화방 출연진은 그 대화방 캐릭터의 에셋
 	const ownerCharId = $derived(member.characterId ?? library.conversation(member.conversationId)?.characterId ?? null);
 	$effect(() => {
-		if (open && ownerCharId && !library.images[ownerCharId]) void library.loadImages(ownerCharId);
+		if ((open || avatarOpen) && ownerCharId && !library.images[ownerCharId]) void library.loadImages(ownerCharId);
 	});
 	const people = (names: string[]) => [[library.character(ownerCharId)?.name ?? ""], names.map((n) => n.trim()).filter(Boolean)];
 	function assetsOf(names: string[]) {
@@ -87,6 +90,7 @@
 		return (library.images[ownerCharId ?? ""] ?? []).filter((a) => splitPerson(a.key, p)?.index === 1);
 	}
 	const assets = $derived(assetsOf([draft.name, ...draft.aliases]));
+	const assetTabs = $derived([{ id: "assets", label: $_("charEditor.assetsTab"), images: (library.images[ownerCharId ?? ""] ?? []).map((a) => ({ path: a.path, label: a.key })) }]);
 
 	// 이름을 바꾸면 옛 이름이 붙은 에셋 키도 같이 바꿀지 묻는다 (안 바꾸면 그림이 끊김)
 	let nameBefore = "";
@@ -121,7 +125,7 @@
 		{/if}
 		<button class="toggle" aria-expanded={open} onclick={ontoggle}>
 			{#if open}<ChevronDown />{:else}<ChevronRight />{/if}
-			<Avatar name={draft.name} src={fileSrc(draft.avatar)} color={draft.color} size={28} />
+			<Avatar name={draft.name} src={fileSrc(draft.avatar)} color={draft.color} size={28} {fit} />
 			<span class="t">
 				<b>{draft.name || $_("cast.unnamed")}</b>
 				{#if !open}<small>{castSummary(draft, $_)}</small>{/if}
@@ -133,13 +137,11 @@
 	{#if open}
 		<div class="body">
 			<div class="row">
-				<div class="avatar">
-					<Avatar name={draft.name} src={fileSrc(draft.avatar)} color={draft.color} size={56} />
-					<div class="avatar-btns">
-						<IconButton label={$_("cast.avatarPick")} size="sm" onclick={pickAvatar}><ImagePlus /></IconButton>
-						{#if draft.avatar}<IconButton label={$_("cast.avatarClear")} size="sm" onclick={() => (draft.avatar = null)}><X /></IconButton>{/if}
-					</div>
-				</div>
+				<button type="button" class="avatar" title={$_("cast.avatarPick")} aria-label={$_("cast.avatarPick")} onclick={() => (avatarOpen = true)}>
+					<Avatar name={draft.name} src={fileSrc(draft.avatar)} color={draft.color} size={56} {fit} />
+					<span class="cam"><ImagePlus /></span>
+				</button>
+				<AvatarEditorDialog open={avatarOpen} name={draft.name} path={draft.avatar} color={draft.color} {fit} extraTabs={assetTabs} onclose={() => (avatarOpen = false)} onsave={saveAvatar} />
 				<Field label={$_("cast.nameField")} hint={$_("cast.nameHint")} required>
 					<Input bind:value={draft.name} maxlength={24} invalid={!valid} onfocus={() => (nameBefore = draft.name.trim())} onchange={() => void renameAssets()} />
 				</Field>
@@ -287,13 +289,31 @@
 		min-width: 0;
 	}
 	.avatar {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: var(--space-1);
+		position: relative;
+		display: grid;
+		flex: none;
+		padding: 0;
+		border: none;
+		border-radius: 50%;
+		background: none;
+		cursor: pointer;
 	}
-	.avatar-btns {
-		display: flex;
+	.cam {
+		position: absolute;
+		right: -2px;
+		bottom: -2px;
+		display: grid;
+		place-items: center;
+		width: 22px;
+		height: 22px;
+		border-radius: 50%;
+		background: var(--surface-2);
+		box-shadow: 0 0 0 1px var(--border);
+		color: var(--text-muted);
+	}
+	.cam :global(svg) {
+		width: 13px;
+		height: 13px;
 	}
 	.foot {
 		display: flex;

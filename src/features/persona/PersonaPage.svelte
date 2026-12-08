@@ -9,7 +9,6 @@
 	import { Avatar, Button, ContextMenu, EmptyState, IconButton, Input, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { fileSrc } from "$shared/ipc/file";
-	import { pickFiles, IMAGE_FILES } from "$shared/ipc/dialog";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { nav } from "$app/nav.svelte";
@@ -107,19 +106,13 @@
 			saving = false;
 		}
 	}
-	async function avatar(pick: boolean) {
+	/** 아바타 편집기 (M48-8): 그림이 바뀌었으면 먼저 바꾸고 위치·확대 저장 */
+	async function avatar(r: { path: string | null; fit: AvatarFit | null }) {
 		if (!current) return;
-		let path: string | null = null;
-		if (pick) {
-			[path] = await pickFiles([IMAGE_FILES], false);
-			if (!path) return;
-		}
-		put(await call(commands.setPersonaAvatar(current.id, path), src));
-	}
-	async function avatarFit(fit: AvatarFit | null) {
-		if (!current) return;
-		await call(commands.setAvatarFit("persona", current.id, fit), src);
-		put({ ...current, avatarFit: fit });
+		if (r.path !== current.avatar) put(await call(commands.setPersonaAvatar(current.id, r.path), src));
+		if (!r.path || !current) return;
+		await call(commands.setAvatarFit("persona", current.id, r.fit), src);
+		put({ ...current, avatarFit: r.fit });
 	}
 	// 끌어다 놓은 그림은 지금 보고 있는 페르소나의 아바타로 (아바타 버튼과 같은 처리)
 	$effect(() => {
@@ -264,7 +257,6 @@
 						bind:dirty
 						onsave={save}
 						onavatar={avatar}
-						onavatarfit={avatarFit}
 						ondefault={makeDefault}
 						onduplicate={duplicate}
 						ontocharacter={toCharacter}

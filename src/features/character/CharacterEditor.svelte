@@ -1,13 +1,12 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import { onMount } from "svelte";
-	import { ArrowUp, Camera, Crop, Plus, Trash2, X } from "@lucide/svelte";
+	import { ArrowUp, Camera, Plus, Trash2 } from "@lucide/svelte";
 	import type { CharacterInput_Deserialize as CharacterInput } from "$ipc/bindings";
-	import { Avatar, AvatarFitDialog, Button, ColorPicker, Field, IconButton, Input, Select, TagInput, Textarea } from "$shared/ui";
+	import { Avatar, AvatarEditorDialog, Button, ColorPicker, Field, IconButton, Input, Select, TagInput, Textarea } from "$shared/ui";
 	import type { AvatarFit } from "$ipc/bindings";
 	import { call, commands } from "$shared/ipc/client";
 	import { fileSrc } from "$shared/ipc/file";
-	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { nav } from "$app/nav.svelte";
@@ -137,14 +136,6 @@
 			saving = false;
 		}
 	}
-	async function avatar(pick: boolean) {
-		let path: string | null = null;
-		if (pick) {
-			[path] = await pickFiles([IMAGE_FILES], false);
-			if (!path) return;
-		}
-		await setAvatar(path);
-	}
 	async function setAvatar(path: string | null) {
 		const saved = await call(commands.setCharacterAvatar(character.id, path), src);
 		const c = library.character(character.id);
@@ -153,9 +144,18 @@
 			c.avatarFit = saved.avatarFit;
 		}
 	}
-	// 프로필 그림 확대·위치 (5-E-17-3): 바로 저장 (커버 위치와 같음)
-	let fitOpen = $state(false);
+	// 공통 아바타 편집기 (M48-8): 그림 고르기·올리기·지우기와 위치·확대. 바로 저장 (커버 위치와 같음)
+	let avatarOpen = $state(false);
 	const avatarFit = $derived(library.character(character.id)?.avatarFit ?? character.avatarFit ?? null);
+	/** 이 캐릭터의 에셋을 앱 그림 고르기 창의 탭으로 */
+	const assetTabs = $derived([{ id: "assets", label: $_("charEditor.assetsTab"), images: (library.images[character.id] ?? []).map((a) => ({ path: a.path, label: a.key })) }]);
+	$effect(() => {
+		if (avatarOpen && !library.images[character.id]) void library.loadImages(character.id);
+	});
+	async function saveAvatar(r: { path: string | null; fit: AvatarFit | null }) {
+		if (r.path !== character.avatar && r.path !== library.character(character.id)?.avatar) await setAvatar(r.path);
+		if (r.path) await saveFit(r.fit);
+	}
 	async function saveFit(fit: AvatarFit | null) {
 		await call(commands.setAvatarFit("character", character.id, fit), src);
 		const c = library.character(character.id);
@@ -225,19 +225,13 @@
 				<h2>{$_("charEditor.secBasic")}</h2>
 				<div class="card">
 					<div class="who">
-						<button class="avatar-btn" title={$_("charEditor.changeAvatarAria")} aria-label={$_("charEditor.changeAvatarAria")} onclick={() => avatar(true)}>
+						<button class="avatar-btn" title={$_("charEditor.changeAvatarAria")} aria-label={$_("charEditor.changeAvatarAria")} onclick={() => (avatarOpen = true)}>
 							<Avatar name={name || character.name} src={fileSrc(character.avatar)} color={color || null} size={88} fit={avatarFit} />
 							<span class="cam"><Camera /></span>
 						</button>
 						<div class="who-fields">
 							<Field label={$_("charEditor.nameField")} required hint={$_("charEditor.nameHint")}><Input bind:value={name} /></Field>
-							{#if character.avatar}
-								<div class="avatar-acts">
-									<Button size="sm" variant="ghost" onclick={() => (fitOpen = true)}>{#snippet icon()}<Crop />{/snippet}{$_("charEditor.avatarFitBtn")}</Button>
-									<Button size="sm" variant="ghost" onclick={() => avatar(false)}>{#snippet icon()}<X />{/snippet}{$_("charEditor.avatarRemoveBtn")}</Button>
-								</div>
-								<AvatarFitDialog open={fitOpen} name={name || character.name} src={fileSrc(character.avatar)} color={color || null} fit={avatarFit} onclose={() => (fitOpen = false)} onsave={saveFit} />
-							{/if}
+							<AvatarEditorDialog open={avatarOpen} name={name || character.name} path={library.character(character.id)?.avatar ?? character.avatar} color={color || null} fit={avatarFit} extraTabs={assetTabs} onclose={() => (avatarOpen = false)} onsave={saveAvatar} />
 						</div>
 					</div>
 					<CharacterPhotos {character} compact />
@@ -443,11 +437,6 @@
 		align-self: stretch;
 	}
 	/* 세로로 긴 그림이어도 둥근 모양 그대로 (flex에 늘어나지 않게) */
-	.avatar-acts {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-1);
-	}
 	.avatar-btn {
 		position: relative;
 		flex: none;
@@ -594,9 +583,6 @@
 		}
 		.avatar-btn {
 			align-self: center;
-		}
-		.avatar-acts {
-			justify-content: center;
 		}
 	}
 </style>
