@@ -1,4 +1,5 @@
 pub mod ai_service;
+pub mod cast;
 pub mod character_image;
 pub mod community;
 pub mod data;

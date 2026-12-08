@@ -599,15 +599,34 @@ export const commands = {
 	getWorldinfoEntries: (bookId: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldInfoEntry[]>("get_worldinfo_entries", { bookId }, options),
 	upsertWorldinfoEntry: (input: WorldInfoEntryInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldInfoEntry>("upsert_worldinfo_entry", { input }, options),
 	deleteWorldinfoEntry: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_worldinfo_entry", { id }, options),
-	/**  로어북 항목들의 등장인물 그림 */
-	listWorldinfoEntryImages: (entryIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<WorldinfoEntryImage_Serialize[]>("list_worldinfo_entry_images", { entryIds }, options),
-	/**  이 대화의 등장인물과 그림 (5-F-2-4) — 화면이 `이름|감정` 말머리에 그림을 붙일 때 */
-	listConversationCast: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize[]>("list_conversation_cast", { conversationId }, options),
+	/**  캐릭터의 출연진 (꺼진 것 포함) */
+	listCharacterCast: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize[]>("list_character_cast", { characterId }, options),
+	/**  대화방의 다인봇 상태와 출연진 (캐릭터 출연진 + 대화방 출연진, 그림 포함) */
+	getRoomCast: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<RoomCast_Serialize>("get_room_cast", { conversationId }, options),
+	/**  출연진 만들기(id 없음)·고치기. 새로 고른 그림은 앱 아바타 폴더로 복사해 둔다 */
+	upsertCastMember: (input: CastMemberInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize>("upsert_cast_member", { input }, options),
+	/**  같은 주인 안에서 순서 바꾸기 */
+	reorderCastMembers: (ids: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("reorder_cast_members", { ids }, options),
+	deleteCastMember: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_cast_member", { id }, options),
+	/**  캐릭터 출연진을 이 대화방에서만 끄기·다시 켜기 */
+	setRoomCastOff: (conversationId: string, castMemberId: string, off: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_room_cast_off", { conversationId, castMemberId, off }, options),
+	/**  캐릭터의 다인봇 스위치 */
+	setCharacterMultiChar: (characterId: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_character_multi_char", { characterId, enabled }, options),
+	/**  캐릭터의 다인봇 스위치 읽기 */
+	getCharacterMultiChar: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("get_character_multi_char", { characterId }, options),
+	/**  대화방의 다인봇 스위치: None이면 캐릭터를 따름 */
+	setConversationMultiChar: (conversationId: string, enabled: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_conversation_multi_char", { conversationId, enabled }, options),
+	/**  출연진들의 그림 */
+	listCastMemberImages: (memberIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<CastMemberImage_Serialize[]>("list_cast_member_images", { memberIds }, options),
 	/**  그림 넣기 (감정 이름 = 파일 이름, 같은 감정이면 그림을 바꿈) */
-	addWorldinfoEntryImages: (entryId: string, paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<WorldinfoEntryImage_Serialize[]>("add_worldinfo_entry_images", { entryId, paths }, options),
+	addCastMemberImages: (memberId: string, paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<CastMemberImage_Serialize[]>("add_cast_member_images", { memberId, paths }, options),
 	/**  감정 이름 바꾸기 (빈 글 = 기본 그림) */
-	updateWorldinfoEntryImage: (id: string, input: WorldinfoEntryImageInput, options?: InvokeOptions) => __TAURI_INVOKE<WorldinfoEntryImage_Serialize>("update_worldinfo_entry_image", { id, input }, options),
-	deleteWorldinfoEntryImage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_worldinfo_entry_image", { id }, options),
+	updateCastMemberImage: (id: string, emotion: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberImage_Serialize>("update_cast_member_image", { id, emotion }, options),
+	deleteCastMemberImage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_cast_member_image", { id }, options),
+	/**  출연진으로 가져올 수 있는 로어북 항목 (캐릭터 또는 대화방의 로어북) */
+	listCastCandidates: (characterId: string | null, conversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CastCandidate[]>("list_cast_candidates", { characterId, conversationId }, options),
+	/**  로어북 항목들을 출연진으로 가져오기. 원본은 그대로 두거나 끄거나 지운다 */
+	importCastFromLorebook: (characterId: string | null, conversationId: string | null, entryIds: string[], source: CastSourceAction, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize[]>("import_cast_from_lorebook", { characterId, conversationId, entryIds, source }, options),
 	/**  책 이름·설명 바꾸기 */
 	updateWorldinfoBook: (id: string, input: WorldInfoBookInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_worldinfo_book", { id, input }, options),
 	/**  책마다 항목 수 (목록 화면) */
@@ -1543,20 +1562,133 @@ export type Capabilities_Serialize = {
 	time: boolean,
 };
 
-/**  화면용 등장인물 (5-F-2-4): 이름과 그 사람의 그림들 */
+/**  출연진으로 가져올 수 있는 로어북 항목 (M46) */
+export type CastCandidate = {
+	id: string,
+	bookId: string,
+	bookName: string,
+	/**  출연진이 될 이름 (제목 → 첫 키워드) */
+	name: string,
+	category: string,
+	keys: string[],
+	content: string,
+	constant: boolean,
+	enabled: boolean,
+};
+
+/**  프런트 전달용 출연진 */
 export type CastMember = CastMember_Serialize | CastMember_Deserialize;
 
-/**  화면용 등장인물 (5-F-2-4): 이름과 그 사람의 그림들 */
-export type CastMember_Deserialize = {
-	name: string,
-	images: WorldinfoEntryImage_Deserialize[],
+/**  프런트 전달용. 경로는 절대 경로 */
+export type CastMemberImage = CastMemberImage_Serialize | CastMemberImage_Deserialize;
+
+/**  프런트 전달용. 경로는 절대 경로 */
+export type CastMemberImage_Deserialize = {
+	id: string,
+	castMemberId: string,
+	emotion: string,
+	path: string,
+	thumbnailPath?: string | null,
+	sortOrder: number,
+	updatedAt: number,
 };
 
-/**  화면용 등장인물 (5-F-2-4): 이름과 그 사람의 그림들 */
-export type CastMember_Serialize = {
-	name: string,
-	images: WorldinfoEntryImage_Serialize[],
+/**  프런트 전달용. 경로는 절대 경로 */
+export type CastMemberImage_Serialize = {
+	id: string,
+	castMemberId: string,
+	emotion: string,
+	path: string,
+	thumbnailPath: string | null,
+	sortOrder: number,
+	updatedAt: number,
 };
+
+/**  출연진 만들기(id 없음)·고치기. 주인은 character_id·conversation_id 중 하나 */
+export type CastMemberInput = CastMemberInput_Serialize | CastMemberInput_Deserialize;
+
+/**  출연진 만들기(id 없음)·고치기. 주인은 character_id·conversation_id 중 하나 */
+export type CastMemberInput_Deserialize = {
+	id?: string | null,
+	characterId?: string | null,
+	conversationId?: string | null,
+	name: string,
+	description?: string,
+	avatar?: string | null,
+	avatarFit?: string | null,
+	color?: string | null,
+	status?: string,
+	alwaysActive?: boolean,
+	keys?: string[],
+	enabled?: boolean,
+};
+
+/**  출연진 만들기(id 없음)·고치기. 주인은 character_id·conversation_id 중 하나 */
+export type CastMemberInput_Serialize = {
+	id: string | null,
+	characterId: string | null,
+	conversationId: string | null,
+	name: string,
+	description: string,
+	avatar: string | null,
+	avatarFit: string | null,
+	color: string | null,
+	status: string,
+	alwaysActive: boolean,
+	keys: string[],
+	enabled: boolean,
+};
+
+/**  프런트 전달용 출연진 */
+export type CastMember_Deserialize = {
+	id: string,
+	/**  캐릭터 출연진이면 그 캐릭터 */
+	characterId?: string | null,
+	/**  대화방 출연진이면 그 대화방 */
+	conversationId?: string | null,
+	name: string,
+	description: string,
+	avatar?: string | null,
+	avatarFit?: string | null,
+	color?: string | null,
+	status: string,
+	/**  설명을 늘 보냄 (아니면 키워드가 나올 때만) */
+	alwaysActive: boolean,
+	keys: string[],
+	enabled: boolean,
+	sortOrder: number,
+	updatedAt: number,
+};
+
+/**  프런트 전달용 출연진 */
+export type CastMember_Serialize = {
+	id: string,
+	/**  캐릭터 출연진이면 그 캐릭터 */
+	characterId: string | null,
+	/**  대화방 출연진이면 그 대화방 */
+	conversationId: string | null,
+	name: string,
+	description: string,
+	avatar: string | null,
+	avatarFit: string | null,
+	color: string | null,
+	status: string,
+	/**  설명을 늘 보냄 (아니면 키워드가 나올 때만) */
+	alwaysActive: boolean,
+	keys: string[],
+	enabled: boolean,
+	sortOrder: number,
+	updatedAt: number,
+};
+
+/**  가져온 뒤 원본 로어북 항목을 어떻게 할지 */
+export type CastSourceAction = 
+/**  그대로 둠 (설명이 두 번 들어갈 수 있음) */
+"keep" | 
+/**  끔 */
+"disable" | 
+/**  지움 */
+"delete";
 
 export type CgAssetsInput = CgAssetsInput_Serialize | CgAssetsInput_Deserialize;
 
@@ -6295,6 +6427,50 @@ export type RewriteSetting_Serialize = {
 	stuck: boolean,
 };
 
+/**  대화방의 다인봇 상태 */
+export type RoomCast = RoomCast_Serialize | RoomCast_Deserialize;
+
+/**  대화방에서 보이는 출연진: 어디서 왔는지와 대화방에서 끈 것인지 */
+export type RoomCastMember = RoomCastMember_Serialize | RoomCastMember_Deserialize;
+
+/**  대화방에서 보이는 출연진: 어디서 왔는지와 대화방에서 끈 것인지 */
+export type RoomCastMember_Deserialize = {
+	/**  캐릭터 출연진인데 이 대화방에서 끔 */
+	offHere: boolean,
+	images: CastMemberImage_Deserialize[],
+} & CastMember_Deserialize;
+
+/**  대화방에서 보이는 출연진: 어디서 왔는지와 대화방에서 끈 것인지 */
+export type RoomCastMember_Serialize = {
+	/**  캐릭터 출연진인데 이 대화방에서 끔 */
+	offHere: boolean,
+	images: CastMemberImage_Serialize[],
+} & CastMember_Serialize;
+
+/**  대화방의 다인봇 상태 */
+export type RoomCast_Deserialize = {
+	/**  캐릭터의 다인봇 스위치 */
+	characterEnabled: boolean,
+	/**  대화방 덮어쓰기 (없으면 캐릭터를 따름) */
+	conversationEnabled?: boolean | null,
+	/**  실제로 다인봇 지시를 보내는지 */
+	enabled: boolean,
+	/**  캐릭터 출연진 다음 대화방 출연진 */
+	members: RoomCastMember_Deserialize[],
+};
+
+/**  대화방의 다인봇 상태 */
+export type RoomCast_Serialize = {
+	/**  캐릭터의 다인봇 스위치 */
+	characterEnabled: boolean,
+	/**  대화방 덮어쓰기 (없으면 캐릭터를 따름) */
+	conversationEnabled: boolean | null,
+	/**  실제로 다인봇 지시를 보내는지 */
+	enabled: boolean,
+	/**  캐릭터 출연진 다음 대화방 출연진 */
+	members: RoomCastMember_Serialize[],
+};
+
 /**  작업을 누가 시작했나. 비용이 드는 작업은 항상 실행 주체가 분명해야 한다 (CLAUDE.md 원칙) */
 export type RunBy = 
 /**  사용자가 누른 버튼·전송 */
@@ -8155,8 +8331,6 @@ export type WorldInfoEntry = {
 	comment: string,
 	/**  분류: 캐릭터·장소·아이템·이벤트·세계 또는 사용자가 만든 것. 빈 글 = 분류 없음 (5-F-1) */
 	category: string,
-	/**  다인봇 대사 이름: AI에게 알리고 말머리에 쓰는 이름. 비우면 제목 → 첫 키워드 (5-F-2-6) */
-	castName: string,
 };
 
 export type WorldInfoEntryInput = WorldInfoEntryInput_Serialize | WorldInfoEntryInput_Deserialize;
@@ -8174,8 +8348,6 @@ export type WorldInfoEntryInput_Deserialize = {
 	comment?: string,
 	/**  분류 (없으면 빈 값, 5-F-1) */
 	category?: string,
-	/**  다인봇 대사 이름 (없으면 빈 값, 5-F-2-6) */
-	castName?: string,
 };
 
 export type WorldInfoEntryInput_Serialize = {
@@ -8191,8 +8363,6 @@ export type WorldInfoEntryInput_Serialize = {
 	comment: string,
 	/**  분류 (없으면 빈 값, 5-F-1) */
 	category: string,
-	/**  다인봇 대사 이름 (없으면 빈 값, 5-F-2-6) */
-	castName: string,
 };
 
 /**  켜진 로어북 항목 하나 (5-O-2) */
@@ -8239,34 +8409,4 @@ export type WorldInfoSetting_Serialize = {
 	scanDepth: number,
 	/**  발동된 월드인포 항목의 내용에서 추가 키워드를 재귀 탐색할 최대 깊이 (0 = 재귀 없음, 1~10) */
 	maxRecursionDepth: number,
-};
-
-/**  프런트 전달용. 경로는 절대 경로 */
-export type WorldinfoEntryImage = WorldinfoEntryImage_Serialize | WorldinfoEntryImage_Deserialize;
-
-/**  감정 이름 바꾸기 */
-export type WorldinfoEntryImageInput = {
-	emotion: string,
-};
-
-/**  프런트 전달용. 경로는 절대 경로 */
-export type WorldinfoEntryImage_Deserialize = {
-	id: string,
-	entryId: string,
-	emotion: string,
-	path: string,
-	thumbnailPath?: string | null,
-	sortOrder: number,
-	updatedAt: number,
-};
-
-/**  프런트 전달용. 경로는 절대 경로 */
-export type WorldinfoEntryImage_Serialize = {
-	id: string,
-	entryId: string,
-	emotion: string,
-	path: string,
-	thumbnailPath: string | null,
-	sortOrder: number,
-	updatedAt: number,
 };

@@ -1,13 +1,13 @@
-// 대화마다의 다인봇 등장인물과 그림 (5-F-2-4). "멀티 프로필 그림"을 켰을 때만 읽는다 (Lazy Initialization).
-// 그림 고르기는 castLook.ts의 순수 함수. 로어북에서 그림을 바꾸면 forget()으로 다시 읽게 한다.
-import type { CastMember_Serialize as CastMember } from "$ipc/bindings";
+// 대화마다의 다인봇 출연진과 그림 (5-F-2-4, M46). "멀티 프로필 그림"을 켰을 때만 읽는다 (Lazy Initialization).
+// 그림 고르기는 castLook.ts의 순수 함수. 출연진을 고치면 forget()으로 다시 읽게 한다.
+import type { RoomCastMember_Serialize as RoomCastMember } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
 import { fileSrc } from "$shared/ipc/file";
 import { library } from "./library.svelte";
 import { lookFor, type LookCharacter } from "./castLook";
 
 class CastStore {
-	byConv = $state<Record<string, CastMember[]>>({});
+	byConv = $state<Record<string, RoomCastMember[]>>({});
 	private loading = new Set<string>();
 
 	private imagesFor = new Set<string>();
@@ -20,13 +20,13 @@ class CastStore {
 		}
 		if (this.byConv[convId] || this.loading.has(convId)) return;
 		this.loading.add(convId);
-		call(commands.listConversationCast(convId), { source: "chat", silent: true })
-			.then((list) => (this.byConv = { ...this.byConv, [convId]: list }))
+		call(commands.getRoomCast(convId), { source: "chat", silent: true })
+			.then((room) => (this.byConv = { ...this.byConv, [convId]: room.members }))
 			.catch(() => {})
 			.finally(() => this.loading.delete(convId));
 	}
 
-	/** 등장인물 그림이 바뀌면 (로어북 편집) */
+	/** 출연진·그림이 바뀌면 */
 	forget() {
 		this.byConv = {};
 	}

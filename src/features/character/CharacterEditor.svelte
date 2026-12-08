@@ -16,6 +16,8 @@
 	import { library, type Character, type VarDef } from "./library.svelte";
 	import CharacterPhotos from "./CharacterPhotos.svelte";
 	import VarDefsEditor from "./VarDefsEditor.svelte";
+	import CharacterCast from "$features/cast/CharacterCast.svelte";
+	import { castImportRequest } from "$features/cast/cast.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 
 	let { character }: { character: Character } = $props();
@@ -46,7 +48,10 @@
 	// 상태창 틀 (5-F-4-5): 변수로 채워 고정 자리에 그리는 HTML
 	let statusTemplate = $state("");
 	let statusTemplateOriginal = $state("");
+	const jumpToCast = castImportRequest.characterId === c0.id;
 	onMount(async () => {
+		// 카드 가져오기 바로가기 (M46): 출연진 칸으로 (요청은 자식 CharacterCast가 지우므로 먼저 읽어 둔 값으로)
+		if (jumpToCast) setTimeout(() => jump("cast"), 0);
 		if (varsOn) {
 			varDefs = (await library.loadVarDefs(c0.id)).map((d) => ({ ...d }));
 			varDefsOriginal = JSON.stringify(varDefs);
@@ -176,6 +181,7 @@
 		{ id: "prompt", label: $_("charEditor.secPrompt") },
 		{ id: "first", label: $_("charEditor.secFirst") },
 		{ id: "links", label: $_("charEditor.secLinks") },
+		{ id: "cast", label: $_("charEditor.secCast") },
 		...(varsOn ? [{ id: "vars", label: $_("charEditor.secVars") }] : []),
 	]);
 	let body: HTMLDivElement | undefined = $state();
@@ -302,6 +308,13 @@
 					<Field label={$_("charEditor.wiField")} hint={$_("charEditor.wiHint")}>
 						<BookPicker label={$_("charEditor.wiField")} value={worldInfoIds} onchange={(ids) => (worldInfoIds = ids)} />
 					</Field>
+				</div>
+			</section>
+			<!-- 다인봇 출연진 (M46): 바로 저장 -->
+			<section id="ce-cast">
+				<h2>{$_("charEditor.secCast")}</h2>
+				<div class="card">
+					<CharacterCast characterId={character.id} />
 				</div>
 			</section>
 			{#if varsOn}

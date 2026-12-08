@@ -188,7 +188,6 @@ pub(crate) fn game_entries(
         constant: false,
         comment: name.trim().to_string(),
         category: category.to_string(),
-        cast_name: String::new(),
     };
     let mut out = vec![];
     for c in characters.iter().filter(|c| !c.name.trim().is_empty()) {
