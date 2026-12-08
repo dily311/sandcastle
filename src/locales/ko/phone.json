@@ -177,7 +177,8 @@
 		"chatFilterHosted": "대화방 기록",
 		"hostBadgeTitle": "대화방 「{title}」의 폰",
 		"hostBadgeFallback": "대화방",
-		"goToHostChat": "대화방으로 이동"
+		"goToHostChat": "대화방으로 이동",
+		"openWindow": "새 창으로 열기"
 	},
 	"phoneExtra": {
 		"advancedSettingsHeading": "상세 설정 · 프롬프트",

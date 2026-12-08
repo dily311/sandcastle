@@ -5,7 +5,7 @@
 	import { ensurePhoneOptions, phoneOptions } from "./phoneOptions.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openChatWindow } from "$app/windows/open";
-	import { Palette, Scissors, Bell, BellOff, Pin, Settings, Star } from "@lucide/svelte";
+	import { AppWindow, Palette, PanelRight, Scissors, Bell, BellOff, Pin, Settings, Star } from "@lucide/svelte";
 	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
 	import PhonePlusTray from "./PhonePlusTray.svelte";
 	import PhoneTransferDialog from "./PhoneTransferDialog.svelte";
@@ -639,7 +639,10 @@
 		return [
 			{ id: "mute", label: roomMeta.chatMuted ? $_("phoneUi.unmuteChat") : $_("phoneUi.muteChat"), icon: roomMeta.chatMuted ? BellOff : Bell, checked: !!roomMeta.chatMuted, onselect: () => void library.patchMeta(conv.id, { chatMuted: roomMeta.chatMuted ? null : true }) },
 			{ id: "fav", label: roomMeta.chatFavorite ? $_("phoneUi.unfavoriteChat") : $_("phoneUi.favoriteChat"), icon: Star, checked: !!roomMeta.chatFavorite, onselect: () => void library.patchMeta(conv.id, { chatFavorite: roomMeta.chatFavorite ? null : true }) },
-			...(onopenpanel ? [{ id: "panel", label: panel.open ? $_("settings.chrome.closeRightPanel") : $_("settings.chrome.openRightPanel"), icon: Settings, checked: panel.open, onselect: onopenpanel }] : []),
+			// 설정(톱니)은 API 설정 하나로 (M48-2). 오른쪽 패널은 패널 아이콘
+			{ id: "api", label: $_("phoneExtra.apiSettingsAria"), icon: Settings, onselect: () => (apiDialog = true) },
+			...(onopenpanel ? [{ id: "panel", label: panel.open ? $_("settings.chrome.closeRightPanel") : $_("settings.chrome.openRightPanel"), icon: PanelRight, checked: panel.open, onselect: onopenpanel }] : []),
+			{ id: "window", label: $_("phoneUi.openWindow"), icon: AppWindow, visible: !windowed, onselect: () => void openChatWindow(conv.id, ch?.name ?? conv.title) },
 			{ id: "pin", label: pinned ? $_("phoneUi.unpinWindow") : $_("phoneUi.pinWindow"), icon: Pin, checked: pinned, visible: windowed, onselect: () => void togglePin() },
 		];
 	}
@@ -770,7 +773,6 @@
 			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong>{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}<ScheduleDot characterId={!hosted && ch?.kind === "character" ? ch.id : null} /></span>
 		</div>
 		<span class="bar-btns">
-			<button class="plain" aria-label={$_("phoneExtra.apiSettingsAria")} onclick={() => (apiDialog = true)}><Settings /></button>
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
 		</span>
 	</div>

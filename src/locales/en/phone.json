@@ -177,7 +177,8 @@
 		"chatFilterHosted": "From chats",
 		"hostBadgeTitle": "Phone of chat \"{title}\"",
 		"hostBadgeFallback": "Chat",
-		"goToHostChat": "Go to chat"
+		"goToHostChat": "Go to chat",
+		"openWindow": "Open in new window"
 	},
 	"phoneExtra": {
 		"advancedSettingsHeading": "Advanced Settings & Prompts",
