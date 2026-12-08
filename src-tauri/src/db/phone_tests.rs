@@ -58,6 +58,7 @@ async fn room_cast(db: &SqlitePool, host: &str, name: &str) -> CastMember {
             status: String::new(),
             always_active: false,
             keys: vec![],
+            aliases: vec![],
             enabled: true,
         },
     )

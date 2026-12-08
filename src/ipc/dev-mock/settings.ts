@@ -19,11 +19,10 @@ const wiEntries = [
 /** 다인봇 출연진 (cast_members 흉내, M46). 감정 그림은 캐릭터 에셋 `이름_감정` (M47-4) */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let castMembers: any[] = [
-	{ id: "cm1", characterId: "sera", conversationId: null, name: "유나", description: "숲의 견습 마법사.", avatar: null, avatarFit: null, color: null, status: "", alwaysActive: false, keys: ["유나"], enabled: true, sortOrder: 0, updatedAt: 0 },
+	{ id: "cm1", characterId: "sera", conversationId: null, name: "유나", description: "숲의 견습 마법사.", avatar: null, avatarFit: null, color: null, status: "", alwaysActive: false, keys: ["유나"], aliases: [], enabled: true, sortOrder: 0, updatedAt: 0 },
 ];
 const castOff = new Set<string>();
 castLookup.find = (id) => castMembers.find((m) => m.id === id);
-const multiChar = { character: {} as Record<string, boolean>, conversation: {} as Record<string, boolean | null> };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Args = Record<string, any>;
@@ -499,16 +498,15 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 	},
 	get_room_cast: ({ conversationId }) => {
 		const characterId = convs.find((c) => c.id === conversationId)?.characterId ?? "";
-		const ch = multiChar.character[characterId] ?? false;
-		const conv = multiChar.conversation[conversationId as string] ?? null;
 		const members = castMembers
 			.filter((m) => m.characterId === characterId || m.conversationId === conversationId)
 			.map((m) => ({ ...m, offHere: castOff.has(`${conversationId}/${m.id}`) }));
-		return { characterEnabled: ch, conversationEnabled: conv, enabled: conv ?? ch, members };
+		const enabled = members.some((m) => m.enabled && !m.offHere);
+		return { enabled, members };
 	},
 	upsert_cast_member: ({ input }) => {
 		const i = castMembers.findIndex((m) => m.id === input.id);
-		const m = { alwaysActive: false, keys: [], enabled: true, status: "", description: "", avatar: null, avatarFit: null, color: null, ...(i >= 0 ? castMembers[i] : {}), ...input, id: input.id ?? uid("cm"), updatedAt: now() };
+		const m = { alwaysActive: false, keys: [], aliases: [], enabled: true, status: "", description: "", avatar: null, avatarFit: null, color: null, ...(i >= 0 ? castMembers[i] : {}), ...input, id: input.id ?? uid("cm"), updatedAt: now() };
 		if (i >= 0) castMembers[i] = m;
 		else castMembers.push({ ...m, sortOrder: castMembers.length });
 		return { ...m };
@@ -522,9 +520,6 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 		return null;
 	},
 	set_room_cast_off: ({ conversationId, castMemberId, off }) => (off ? castOff.add(`${conversationId}/${castMemberId}`) : castOff.delete(`${conversationId}/${castMemberId}`), null),
-	set_character_multi_char: ({ characterId, enabled }) => ((multiChar.character[characterId as string] = enabled as boolean), null),
-	get_character_multi_char: ({ characterId }) => multiChar.character[characterId as string] ?? false,
-	set_conversation_multi_char: ({ conversationId, enabled }) => ((multiChar.conversation[conversationId as string] = (enabled as boolean | null) ?? null), null),
 	list_cast_candidates: () =>
 		wiEntries.map((e) => ({ id: e.id, bookId: e.bookId, bookName: books.find((b) => b.id === e.bookId)?.name ?? "", name: e.comment || e.keys[0] || "", category: (e as { category?: string }).category ?? "", keys: e.keys, content: e.content, constant: e.constant, enabled: e.enabled })),
 	import_cast_from_lorebook: ({ characterId, conversationId, entryIds, source }) =>

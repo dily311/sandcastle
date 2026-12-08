@@ -33,7 +33,7 @@ class CastStore {
 
 	/** 말한 사람 그림 고르기: 대화의 캐릭터 → 이 대화방 출연진(대화 캐릭터 에셋의 `이름_감정`) → 같은 이름의 다른 앱 캐릭터 (M47-4) */
 	avatarOf(convId: string, mainCharId: string | null | undefined): (name: string, emotion: string | null) => { src: string; full: string } | null {
-		const cast = (this.byConv[convId] ?? []).map((m) => ({ name: m.name, avatar: m.avatar }));
+		const cast = (this.byConv[convId] ?? []).map((m) => ({ name: m.name, avatar: m.avatar, aliases: m.aliases }));
 		const look = (c: NonNullable<ReturnType<typeof library.character>>): LookCharacter => ({
 			name: c.name,
 			avatar: c.avatar,

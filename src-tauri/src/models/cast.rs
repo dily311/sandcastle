@@ -17,6 +17,8 @@ pub struct CastMemberRow {
     pub always_active: i64,
     /// JSON 배열
     pub keys: String,
+    /// JSON 배열: 에셋 키에서 이 사람으로 볼 다른 이름 (M48-4)
+    pub aliases: String,
     pub enabled: i64,
     pub sort_order: i64,
     pub created_at: i64,
@@ -41,6 +43,8 @@ pub struct CastMember {
     /// 설명을 늘 보냄 (아니면 키워드가 나올 때만)
     pub always_active: bool,
     pub keys: Vec<String>,
+    /// 에셋 키에서 이 사람으로 볼 다른 이름 (영어 이름 등, M48-4)
+    pub aliases: Vec<String>,
     pub enabled: bool,
     pub sort_order: i64,
     pub updated_at: i64,
@@ -50,6 +54,7 @@ impl From<CastMemberRow> for CastMember {
     fn from(r: CastMemberRow) -> Self {
         Self {
             keys: serde_json::from_str(&r.keys).unwrap_or_default(),
+            aliases: serde_json::from_str(&r.aliases).unwrap_or_default(),
             always_active: r.always_active != 0,
             enabled: r.enabled != 0,
             id: r.id,
@@ -91,6 +96,8 @@ pub struct CastMemberInput {
     pub always_active: bool,
     #[serde(default)]
     pub keys: Vec<String>,
+    #[serde(default)]
+    pub aliases: Vec<String>,
     #[serde(default = "yes")]
     pub enabled: bool,
 }
@@ -109,15 +116,11 @@ pub struct RoomCastMember {
     pub off_here: bool,
 }
 
-/// 대화방의 다인봇 상태
+/// 대화방의 다인봇 상태: 켜진 출연진이 있으면 다인봇 (스위치 없음, M48-3)
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomCast {
-    /// 캐릭터의 다인봇 스위치
-    pub character_enabled: bool,
-    /// 대화방 덮어쓰기 (없으면 캐릭터를 따름)
-    pub conversation_enabled: Option<bool>,
-    /// 실제로 다인봇 지시를 보내는지
+    /// 실제로 다인봇 지시를 보내는지 (나오는 출연진이 있음)
     pub enabled: bool,
     /// 캐릭터 출연진 다음 대화방 출연진
     pub members: Vec<RoomCastMember>,

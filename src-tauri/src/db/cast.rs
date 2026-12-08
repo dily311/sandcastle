@@ -4,7 +4,7 @@ use sqlx::{Error, Executor, Sqlite};
 use crate::models::cast::{CastMemberInput, CastMemberRow};
 
 const COLS: &str =
-    "id, character_id, conversation_id, name, description, avatar, avatar_fit, color, status, always_active, keys, enabled, sort_order, created_at, updated_at";
+    "id, character_id, conversation_id, name, description, avatar, avatar_fit, color, status, always_active, keys, aliases, enabled, sort_order, created_at, updated_at";
 
 pub async fn get_cast_member<'e, E>(executor: E, id: &str) -> Result<CastMemberRow, Error>
 where
@@ -60,11 +60,11 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     sqlx::query(
-        "INSERT INTO cast_members (id, character_id, conversation_id, name, description, avatar, avatar_fit, color, status, always_active, keys, enabled, sort_order, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO cast_members (id, character_id, conversation_id, name, description, avatar, avatar_fit, color, status, always_active, keys, aliases, enabled, sort_order, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description, avatar = excluded.avatar,
            avatar_fit = excluded.avatar_fit, color = excluded.color, status = excluded.status, always_active = excluded.always_active,
-           keys = excluded.keys, enabled = excluded.enabled",
+           keys = excluded.keys, aliases = excluded.aliases, enabled = excluded.enabled",
     )
     .bind(id)
     .bind(&input.character_id)
@@ -77,6 +77,7 @@ where
     .bind(&input.status)
     .bind(input.always_active as i64)
     .bind(serde_json::to_string(&input.keys).unwrap_or_else(|_| "[]".into()))
+    .bind(serde_json::to_string(&input.aliases).unwrap_or_else(|_| "[]".into()))
     .bind(input.enabled as i64)
     .bind(sort_order)
     .bind(now)
@@ -138,45 +139,3 @@ where
     Ok(())
 }
 
-/// (캐릭터 스위치, 대화방 덮어쓰기). 대화방이 없으면 캐릭터 값만
-pub async fn multi_char_flags<'e, E>(executor: E, conversation_id: &str, character_id: &str) -> Result<(bool, Option<bool>), Error>
-where
-    E: Executor<'e, Database = Sqlite>,
-{
-    let row: Option<(Option<i64>, Option<i64>)> = sqlx::query_as(
-        "SELECT (SELECT multi_char_enabled FROM characters WHERE id = ?),
-                (SELECT multi_char_enabled FROM conversations WHERE id = ?)",
-    )
-    .bind(character_id)
-    .bind(conversation_id)
-    .fetch_optional(executor)
-    .await?;
-    let (ch, conv) = row.unwrap_or_default();
-    Ok((ch.unwrap_or(0) != 0, conv.map(|v| v != 0)))
-}
-
-pub async fn set_character_multi_char<'e, E>(executor: E, character_id: &str, on: bool) -> Result<bool, Error>
-where
-    E: Executor<'e, Database = Sqlite>,
-{
-    Ok(sqlx::query("UPDATE characters SET multi_char_enabled = ? WHERE id = ?")
-        .bind(on as i64)
-        .bind(character_id)
-        .execute(executor)
-        .await?
-        .rows_affected()
-        > 0)
-}
-
-pub async fn set_conversation_multi_char<'e, E>(executor: E, conversation_id: &str, on: Option<bool>) -> Result<bool, Error>
-where
-    E: Executor<'e, Database = Sqlite>,
-{
-    Ok(sqlx::query("UPDATE conversations SET multi_char_enabled = ? WHERE id = ?")
-        .bind(on.map(|v| v as i64))
-        .bind(conversation_id)
-        .execute(executor)
-        .await?
-        .rows_affected()
-        > 0)
-}

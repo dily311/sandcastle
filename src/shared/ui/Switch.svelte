@@ -1,8 +1,10 @@
 <script lang="ts">
+	import HelpTip from "./HelpTip.svelte";
+
 	interface Props {
 		checked?: boolean;
 		label: string;
-		/** 라벨 아래 설명 */
+		/** 설명: 라벨 옆 ? 툴팁 (M48-5) */
 		description?: string;
 		disabled?: boolean;
 		onchange?: (checked: boolean) => void;
@@ -22,10 +24,10 @@
 
 <div class="switch-row" class:disabled>
 	{#if !hideLabel}
-		<label class="text" for={id}>
-			<span class="label">{label}</span>
-			{#if description}<span class="desc">{description}</span>{/if}
-		</label>
+		<span class="text">
+			<label class="label" for={id}>{label}</label>
+			{#if description}<HelpTip text={description} {label} />{/if}
+		</span>
 	{/if}
 	<button
 		{id}
@@ -50,17 +52,16 @@
 		gap: var(--space-4);
 	}
 	.text {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+		min-width: 0;
+	}
+	.label {
 		cursor: pointer;
 	}
 	.label {
 		font-weight: 500;
-	}
-	.desc {
-		font-size: var(--text-sm);
-		color: var(--text-muted);
 	}
 	.switch {
 		position: relative;

@@ -8,7 +8,7 @@
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { library } from "$features/character/library.svelte";
-	import { splitAssetKey } from "$features/character/castLook";
+	import { splitPerson } from "$features/character/castLook";
 	import { castStore } from "$features/character/castStore.svelte";
 	import { castEditor, castSummary, isValidName } from "./cast.svelte";
 
@@ -18,8 +18,10 @@
 		ontoggle: () => void;
 		/** 저장·삭제 뒤 (목록 다시 읽기) */
 		onchange?: () => void;
+		/** 대화방에서 보는 캐릭터 출연진 (M48-5): 머리 스위치가 "이 대화방에 내보내기", 출연진 자체 켜기는 펼친 안쪽 */
+		here?: { on: boolean; set: (on: boolean) => void };
 	}
-	let { member, open = false, ontoggle, onchange }: Props = $props();
+	let { member, open = false, ontoggle, onchange, here }: Props = $props();
 
 	// svelte-ignore state_referenced_locally
 	let draft = $state<CastMember>(structuredClone($state.snapshot(member)));
@@ -49,10 +51,12 @@
 		if (saving || !isValidName(draft.name)) return;
 		saving = true;
 		failed = false;
+		const sent = JSON.stringify(draft);
 		try {
 			const r = await castEditor.save($state.snapshot(draft) as CastMember);
 			saved = JSON.stringify(r);
-			draft = structuredClone(r);
+			// 저장하는 동안 더 쓴 글은 그대로 둔다 (덮으면 입력이 튐)
+			if (JSON.stringify(draft) === sent) draft = structuredClone(r);
 			onchange?.();
 		} catch {
 			failed = true;
@@ -77,11 +81,12 @@
 	$effect(() => {
 		if (open && ownerCharId && !library.images[ownerCharId]) void library.loadImages(ownerCharId);
 	});
-	function assetsOf(name: string) {
-		const main = library.character(ownerCharId)?.name ?? "";
-		return (library.images[ownerCharId ?? ""] ?? []).filter((a) => splitAssetKey(a.key, [main, name])?.index === 1);
+	const people = (names: string[]) => [[library.character(ownerCharId)?.name ?? ""], names.map((n) => n.trim()).filter(Boolean)];
+	function assetsOf(names: string[]) {
+		const p = people(names);
+		return (library.images[ownerCharId ?? ""] ?? []).filter((a) => splitPerson(a.key, p)?.index === 1);
 	}
-	const assets = $derived(assetsOf(draft.name));
+	const assets = $derived(assetsOf([draft.name, ...draft.aliases]));
 
 	// 이름을 바꾸면 옛 이름이 붙은 에셋 키도 같이 바꿀지 묻는다 (안 바꾸면 그림이 끊김)
 	let nameBefore = "";
@@ -90,7 +95,7 @@
 		const after = draft.name.trim();
 		nameBefore = after;
 		if (!before || !after || before === after || !isValidName(after)) return;
-		const old = assetsOf(before);
+		const old = assetsOf([before]);
 		if (!old.length) return;
 		const ok = await confirmAction({
 			title: $_("cast.renameAssetsTitle"),
@@ -98,9 +103,8 @@
 			confirmLabel: $_("cast.renameAssetsConfirm"),
 		});
 		if (!ok) return;
-		const main = library.character(ownerCharId)?.name ?? "";
 		for (const a of old) {
-			const tail = splitAssetKey(a.key, [main, before])?.tail ?? "";
+			const tail = splitPerson(a.key, people([before]))?.tail ?? "";
 			await library.updateImage(a, { key: after + tail });
 		}
 		castStore.forget();
@@ -108,9 +112,13 @@
 	const status = $derived(saving ? $_("cast.statusSaving") : failed ? $_("cast.statusFailed") : !valid ? $_("cast.statusInvalid") : dirty ? $_("cast.statusEditing") : $_("cast.statusSaved"));
 </script>
 
-<li class="member" class:open class:off={!draft.enabled}>
+<li class="member" class:open class:off={!draft.enabled || (here && !here.on)}>
 	<div class="head">
-		<Switch bind:checked={draft.enabled} label={$_("cast.enableAria", { values: { name: draft.name } })} hideLabel />
+		{#if here}
+			<Switch checked={here.on && draft.enabled} disabled={!draft.enabled} label={$_("cast.hereAria", { values: { name: draft.name } })} hideLabel onchange={(v) => here.set(v)} />
+		{:else}
+			<Switch bind:checked={draft.enabled} label={$_("cast.enableAria", { values: { name: draft.name } })} hideLabel />
+		{/if}
 		<button class="toggle" aria-expanded={open} onclick={ontoggle}>
 			{#if open}<ChevronDown />{:else}<ChevronRight />{/if}
 			<Avatar name={draft.name} src={fileSrc(draft.avatar)} color={draft.color} size={28} />
@@ -139,18 +147,22 @@
 			<Field label={$_("cast.descField")} hint={$_("cast.descHint")}>
 				<Textarea bind:value={draft.description} rows={3} autosize maxRows={14} />
 			</Field>
+			{#if here}<Switch bind:checked={draft.enabled} label={$_("cast.enabledInCharacter")} />{/if}
 			<Switch bind:checked={draft.alwaysActive} label={$_("cast.alwaysLabel")} description={$_("cast.alwaysDesc")} />
 			{#if !draft.alwaysActive}
 				<Field label={$_("cast.keysField")} hint={$_("cast.keysHint")}>
 					<TagInput bind:value={draft.keys} placeholder={draft.name} label={$_("cast.keysAddAria")} />
 				</Field>
 			{/if}
+			<Field label={$_("cast.aliasesField")} hint={$_("cast.aliasesHint")}>
+				<TagInput bind:value={draft.aliases} placeholder="Yuna" label={$_("cast.aliasesAddAria")} />
+			</Field>
 			<Field label={$_("cast.colorField")}><ColorPicker bind:value={() => draft.color ?? "", (v) => (draft.color = v || null)} /></Field>
 			<Field label={$_("cast.imagesField")} hint={$_("cast.imagesHint", { values: { name: draft.name || $_("cast.unnamed") } })}>
 				{#if assets.length}
 					<ul class="assets">
 						{#each assets as a (a.id)}
-							<li title={a.key}><img src={imageSrc(a)} alt={a.key} loading="lazy" /><small>{splitAssetKey(a.key, [library.character(ownerCharId)?.name ?? "", draft.name])?.emotion || $_("cast.emotionDefault")}</small></li>
+							<li title={a.key}><img src={imageSrc(a)} alt={a.key} loading="lazy" /><small>{splitPerson(a.key, people([draft.name, ...draft.aliases]))?.emotion || $_("cast.emotionDefault")}</small></li>
 						{/each}
 					</ul>
 				{:else}

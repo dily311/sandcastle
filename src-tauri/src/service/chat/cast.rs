@@ -30,11 +30,6 @@ fn dedupe_by_name(mut members: Vec<CastMemberRow>) -> Vec<CastMemberRow> {
     out
 }
 
-/// 대화방의 다인봇 스위치 (캐릭터 값, 대화방 덮어쓰기, 실제 값)
-pub async fn flags(db: &DbPool, conversation_id: &str, character_id: &str) -> Result<(bool, Option<bool>, bool)> {
-    let (ch, conv) = db_cast::multi_char_flags(db, conversation_id, character_id).await?;
-    Ok((ch, conv, conv.unwrap_or(ch)))
-}
 
 /// 대화방에 보이는 모든 출연진 (꺼진 것 포함)과 대화방에서 끈 캐릭터 출연진 id
 async fn room_rows(db: &DbPool, conversation_id: &str, character_id: &str) -> Result<(Vec<CastMemberRow>, Vec<String>)> {
@@ -64,20 +59,16 @@ async fn is_phone(db: &DbPool, conversation_id: &str) -> Result<bool> {
     Ok(mode.as_deref() == Some("phone"))
 }
 
-/// 지금 대화방에 나오는 출연진: 폰 대화이거나 스위치가 꺼졌으면 없음. 켜진 것만, 대화방에서 끈 것 빼고, 같은 이름은 한 번
+/// 지금 대화방에 나오는 출연진: 폰 대화면 없음. 켜진 것만, 대화방에서 끈 것 빼고, 같은 이름은 한 번 (있으면 다인봇, M48-3)
 pub async fn active_cast(db: &DbPool, conversation_id: &str, character_id: &str) -> Result<Vec<CastMemberRow>> {
     if is_phone(db, conversation_id).await? {
-        return Ok(vec![]);
-    }
-    let (_, _, on) = flags(db, conversation_id, character_id).await?;
-    if !on {
         return Ok(vec![]);
     }
     let (rows, off) = room_rows(db, conversation_id, character_id).await?;
     Ok(dedupe_by_name(rows.into_iter().filter(|m| m.enabled != 0 && !off.contains(&m.id)).collect()))
 }
 
-/// 대화방 폰의 출연진 연락처: 다인봇 스위치와 상관없이 켜진 것만, 대화방에서 끈 것 빼고, 같은 이름은 한 번
+/// 대화방 폰의 출연진 연락처: 켜진 것만, 대화방에서 끈 것 빼고, 같은 이름은 한 번
 pub async fn phone_cast(db: &DbPool, conversation_id: &str, character_id: &str) -> Result<Vec<CastMemberRow>> {
     let (rows, off) = room_rows(db, conversation_id, character_id).await?;
     Ok(dedupe_by_name(rows.into_iter().filter(|m| m.enabled != 0 && !off.contains(&m.id)).collect()))
@@ -117,6 +108,27 @@ pub fn cast_world_info(members: &[CastMemberRow]) -> Vec<WorldInfoEntry> {
 /// 출연진 이름 (대필이 자르는 곳)
 pub fn cast_names(members: &[CastMemberRow]) -> Vec<String> {
     members.iter().map(|m| m.name.trim().to_string()).filter(|n| !n.is_empty()).collect()
+}
+
+/// 에셋 키에서 이 사람으로 볼 이름들: 이름과 별칭 (M48-4)
+pub fn asset_names(m: &CastMemberRow) -> Vec<String> {
+    let mut out = vec![m.name.trim().to_string()];
+    out.extend(serde_json::from_str::<Vec<String>>(&m.aliases).unwrap_or_default().into_iter().map(|a| a.trim().to_string()));
+    out.retain(|n| !n.is_empty());
+    out
+}
+
+/// 사람마다 여러 이름(이름·별칭)일 때 에셋 키에서 사람 떼기: (사람 순번, 감정)
+pub fn split_person(key: &str, people: &[Vec<String>]) -> Option<(usize, String)> {
+    let mut names = vec![];
+    let mut owner = vec![];
+    for (i, p) in people.iter().enumerate() {
+        for n in p {
+            names.push(n.clone());
+            owner.push(i);
+        }
+    }
+    split_asset_key(key, &names).map(|(i, e)| (owner[i], e))
 }
 
 /// 감정 목록 글: 비었으면 빈 글, 있으면 ` (emotions: smile, cry)`
@@ -170,11 +182,11 @@ pub fn multi_char_prompt(
     if members.is_empty() {
         return None;
     }
-    let mut names: Vec<String> = vec![char_name.trim().to_string()];
-    names.extend(members.iter().map(|m| m.name.trim().to_string()));
-    let mut emotions: Vec<Vec<String>> = vec![vec![]; names.len()];
+    let mut people: Vec<Vec<String>> = vec![vec![char_name.trim().to_string()]];
+    people.extend(members.iter().map(asset_names));
+    let mut emotions: Vec<Vec<String>> = vec![vec![]; people.len()];
     for key in asset_keys {
-        match split_asset_key(key, &names) {
+        match split_person(key, &people) {
             Some((i, e)) => push_emotion(&mut emotions[i], e),
             None => push_emotion(&mut emotions[0], key.trim().to_string()),
         }
@@ -197,11 +209,11 @@ pub fn is_cast_asset(key: &str, char_name: &str, cast_names: &[String]) -> bool 
     matches!(split_asset_key(key, &names), Some((i, _)) if i > 0)
 }
 
-/// 대화방에 있는 모든 출연진 이름 (꺼진 것 포함 — 그 사람의 에셋은 메인 캐릭터 `<cg>`가 아님)
+/// 대화방에 있는 모든 출연진 이름과 별칭 (꺼진 것 포함 — 그 사람의 에셋은 메인 캐릭터 `<cg>`가 아님)
 pub async fn room_cast_names(db: &DbPool, conversation_id: &str, character_id: &str) -> Vec<String> {
     room_rows(db, conversation_id, character_id)
         .await
-        .map(|(rows, _)| cast_names(&rows))
+        .map(|(rows, _)| rows.iter().flat_map(asset_names).collect())
         .unwrap_or_default()
 }
 
@@ -225,7 +237,7 @@ pub async fn insert_multi_char(
 /// 화면용: 대화방의 다인봇 상태와 출연진(꺼진 것·대화방에서 끈 것 포함)
 pub async fn room_cast(db: &DbPool, conversation_id: &str) -> Result<RoomCast> {
     let conv = crate::db::conversation::get_conversation(db, conversation_id).await?;
-    let (character_enabled, conversation_enabled, enabled) = flags(db, conversation_id, &conv.character_id).await?;
+    let enabled = !active_cast(db, conversation_id, &conv.character_id).await?.is_empty();
     let (rows, off) = room_rows(db, conversation_id, &conv.character_id).await?;
     let members = rows
         .into_iter()
@@ -235,8 +247,6 @@ pub async fn room_cast(db: &DbPool, conversation_id: &str) -> Result<RoomCast> {
         })
         .collect();
     Ok(RoomCast {
-        character_enabled,
-        conversation_enabled,
         enabled,
         members,
     })
@@ -258,6 +268,7 @@ fn clean_input(input: &mut CastMemberInput) -> Result<()> {
     input.description = input.description.trim().to_string();
     input.status = input.status.trim().to_string();
     input.keys = input.keys.iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect();
+    input.aliases = input.aliases.iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect();
     input.character_id = input.character_id.take().filter(|s| !s.is_empty());
     input.conversation_id = input.conversation_id.take().filter(|s| !s.is_empty());
     Ok(())
@@ -354,6 +365,7 @@ where
             status: m.status.clone(),
             always_active: m.always_active != 0,
             keys: serde_json::from_str(&m.keys).unwrap_or_default(),
+            aliases: serde_json::from_str(&m.aliases).unwrap_or_default(),
             enabled: m.enabled != 0,
         };
         db_cast::upsert_cast_member(&mut *conn, &new_id, &input, m.sort_order, now).await?;
@@ -463,6 +475,7 @@ pub async fn import_from_lorebook(
         status: String::new(),
         always_active: false,
         keys: vec![],
+        aliases: vec![],
         enabled: true,
     };
     if owner.character_id.is_some() == owner.conversation_id.is_some() {

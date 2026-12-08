@@ -113,4 +113,10 @@ describe("다인봇 말한 사람 그림 (5-F-2-4, M47-4)", () => {
 			lookFor({ name: "유나", emotion: null }, main, [], () => other)?.src,
 		).toBe("other.png");
 	});
+
+	it("별칭 (M48-4): 에셋 키가 다른 이름으로 적혀 있어도 그 출연진 것", () => {
+		const m: LookCharacter = { name: "Aria", avatar: null, assets: [{ key: "Yuna_smile", path: "ys.webp", enabled: true, folder: "" }] };
+		expect(lookFor({ name: "유나", emotion: "smile" }, m, [{ name: "유나", aliases: ["Yuna"] }], none)?.src).toBe("ys.webp");
+		expect(lookFor({ name: "유나", emotion: "smile" }, m, [{ name: "유나" }], none)).toBeNull();
+	});
 });

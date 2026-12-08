@@ -109,32 +109,6 @@ pub async fn set_room_cast_off(state: State<'_, AppState>, conversation_id: Stri
     Ok(())
 }
 
-/// 캐릭터의 다인봇 스위치
-#[tauri::command]
-#[specta::specta]
-pub async fn set_character_multi_char(state: State<'_, AppState>, character_id: String, enabled: bool) -> Result<()> {
-    if !crate::db::cast::set_character_multi_char(&state.db, &character_id, enabled).await? {
-        return Err(AppError::not_found("캐릭터를 찾을 수 없습니다"));
-    }
-    Ok(())
-}
-
-/// 캐릭터의 다인봇 스위치 읽기
-#[tauri::command]
-#[specta::specta]
-pub async fn get_character_multi_char(state: State<'_, AppState>, character_id: String) -> Result<bool> {
-    Ok(crate::db::cast::multi_char_flags(&state.db, "", &character_id).await?.0)
-}
-
-/// 대화방의 다인봇 스위치: None이면 캐릭터를 따름
-#[tauri::command]
-#[specta::specta]
-pub async fn set_conversation_multi_char(state: State<'_, AppState>, conversation_id: String, enabled: Option<bool>) -> Result<()> {
-    if !crate::db::cast::set_conversation_multi_char(&state.db, &conversation_id, enabled).await? {
-        return Err(AppError::not_found("대화를 찾을 수 없습니다"));
-    }
-    Ok(())
-}
 
 /// 출연진으로 가져올 수 있는 로어북 항목 (캐릭터 또는 대화방의 로어북)
 #[tauri::command]

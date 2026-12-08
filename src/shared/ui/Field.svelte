@@ -1,5 +1,7 @@
 <script lang="ts">
+	// 부가 설명(hint)은 라벨 옆 ? 툴팁으로 (M48-5: 화면에 늘 떠 있는 설명 줄이기)
 	import type { Snippet } from "svelte";
+	import HelpTip from "./HelpTip.svelte";
 
 	interface Props {
 		label: string;
@@ -17,17 +19,18 @@
 
 <div class="field" class:invalid={!!error}>
 	<div class="head">
-		<label for={htmlFor}>
+		<span class="lbl">
+			<label for={htmlFor}>
 			{label}
-			{#if required}<span class="req" aria-hidden="true">*</span>{/if}
-		</label>
+				{#if required}<span class="req" aria-hidden="true">*</span>{/if}
+			</label>
+			{#if hint && !error}<HelpTip text={hint} {label} />{/if}
+		</span>
 		{#if aside}<span class="aside">{@render aside()}</span>{/if}
 	</div>
 	{@render children()}
 	{#if error}
 		<p class="msg error" role="alert">{error}</p>
-	{:else if hint}
-		<p class="msg">{hint}</p>
 	{/if}
 </div>
 
@@ -43,6 +46,12 @@
 		align-items: baseline;
 		justify-content: space-between;
 		gap: var(--space-2);
+	}
+	.lbl {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+		min-width: 0;
 	}
 	label {
 		font-weight: 600;

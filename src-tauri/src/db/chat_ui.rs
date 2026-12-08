@@ -217,8 +217,8 @@ pub async fn copy_conversation(pool: &SqlitePool, id: &str, title: &str, upto: O
     let new_id = Uuid::new_v4().to_string();
     let t = now();
     sqlx::query(
-        "INSERT INTO conversations (id,title,character_id,persona_id,prompt_preset_id,world_info_ids,mode,meta,pinned,images_enabled,folder_id,api_profile_id,model,created_at,updated_at,host_conversation_id,multi_char_enabled)
-         SELECT ?,?,character_id,persona_id,prompt_preset_id,world_info_ids,mode,meta,0,images_enabled,folder_id,api_profile_id,model,?,?,host_conversation_id,multi_char_enabled FROM conversations WHERE id = ?",
+        "INSERT INTO conversations (id,title,character_id,persona_id,prompt_preset_id,world_info_ids,mode,meta,pinned,images_enabled,folder_id,api_profile_id,model,created_at,updated_at,host_conversation_id)
+         SELECT ?,?,character_id,persona_id,prompt_preset_id,world_info_ids,mode,meta,0,images_enabled,folder_id,api_profile_id,model,?,?,host_conversation_id FROM conversations WHERE id = ?",
     )
     .bind(&new_id)
     .bind(title)

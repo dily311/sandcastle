@@ -72,9 +72,7 @@ struct PackCharacter {
     regex: Vec<RegexScript>,
     #[serde(default)]
     quick_replies: Vec<QuickReplySet>,
-    /// 다인봇 스위치와 출연진 (M46)
-    #[serde(default)]
-    multi_char_enabled: bool,
+    /// 출연진 (M46). 켜진 출연진이 있으면 다인봇 (M48-3)
     #[serde(default)]
     cast: Vec<PackCast>,
 }
@@ -92,6 +90,8 @@ struct PackCast {
     status: String,
     always_active: bool,
     keys: Vec<String>,
+    #[serde(default)]
+    aliases: Vec<String>,
     enabled: bool,
     sort_order: i64,
 }
@@ -140,9 +140,7 @@ struct PackConversation {
     conversation: Value,
     /// Message JSON 목록 (createdAt 포함)
     messages: Vec<Value>,
-    /// 다인봇 스위치 덮어쓰기·대화방 출연진·대화방에서 끈 캐릭터 출연진(팩 안 id) (M46)
-    #[serde(default)]
-    multi_char_enabled: Option<bool>,
+    /// 대화방 출연진·대화방에서 끈 캐릭터 출연진(팩 안 id) (M46)
     #[serde(default)]
     cast: Vec<PackCast>,
     #[serde(default)]
@@ -269,7 +267,6 @@ pub async fn export_pack(
         if let Some(t) = db::conversation::get_character_status_template(db, cid).await.ok().flatten() {
             character_json["statusTemplate"] = serde_json::Value::String(t);
         }
-        let multi_char_enabled = db::cast::multi_char_flags(db, "", cid).await?.0;
         let cast = export_cast(db::cast::list_character_cast(db, cid).await?, &mut files);
         characters.push(PackCharacter {
             character: character_json,
@@ -278,7 +275,6 @@ pub async fn export_pack(
             images,
             regex,
             quick_replies,
-            multi_char_enabled,
             cast,
         });
     }
@@ -329,12 +325,10 @@ pub async fn export_pack(
         let conv = db::conversation::get_conversation(db, id).await?;
         let messages = db::conversation::get_messages(db, id, i64::MAX, None).await?;
         message_count += messages.len();
-        let multi_char_enabled = db::cast::multi_char_flags(db, id, "").await?.1;
         let cast = export_cast(db::cast::list_conversation_cast(db, id).await?, &mut files);
         conversations.push(PackConversation {
             conversation: serde_json::to_value(&conv)?,
             messages: messages.iter().map(serde_json::to_value).collect::<std::result::Result<_, _>>()?,
-            multi_char_enabled,
             cast,
             cast_off: db::cast::list_cast_off(db, id).await?,
         });
@@ -758,7 +752,6 @@ async fn import_pack_inner(
                 db::cast::delete_cast_member(&mut *tx, &old.id).await?;
             }
         }
-        db::cast::set_character_multi_char(&mut *tx, &new_id, pc.multi_char_enabled).await?;
         let owner = (Some(new_id.clone()), None);
         cast_map.extend(import_cast(&mut tx, app_data_dir, owner, pc.cast, &mut |n| extract(n, &mut archive), created_files).await?);
 
@@ -870,9 +863,6 @@ async fn import_pack_inner(
             (conv.id, conv.created_at)
         };
 
-        if let Some(on) = pc.multi_char_enabled {
-            db::cast::set_conversation_multi_char(&mut *tx, &conv_id, Some(on)).await?;
-        }
         if !pc.cast.is_empty() {
             for old in db::cast::list_conversation_cast(&mut *tx, &conv_id).await? {
                 db::cast::delete_cast_member(&mut *tx, &old.id).await?;
@@ -922,6 +912,7 @@ fn export_cast(rows: Vec<crate::models::cast::CastMemberRow>, files: &mut Vec<(S
             });
             PackCast {
                 keys: serde_json::from_str(&m.keys).unwrap_or_default(),
+                aliases: serde_json::from_str(&m.aliases).unwrap_or_default(),
                 always_active: m.always_active != 0,
                 enabled: m.enabled != 0,
                 id: m.id,
@@ -974,6 +965,7 @@ async fn import_cast(
             status: c.status,
             always_active: c.always_active,
             keys: c.keys,
+            aliases: c.aliases,
             enabled: c.enabled,
         };
         db::cast::upsert_cast_member(&mut **tx, &id, &input, c.sort_order, now).await?;

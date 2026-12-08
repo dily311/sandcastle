@@ -608,12 +608,6 @@ export const commands = {
 	countCastPhoneChats: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("count_cast_phone_chats", { id }, options),
 	/**  캐릭터 출연진을 이 대화방에서만 끄기·다시 켜기 */
 	setRoomCastOff: (conversationId: string, castMemberId: string, off: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_room_cast_off", { conversationId, castMemberId, off }, options),
-	/**  캐릭터의 다인봇 스위치 */
-	setCharacterMultiChar: (characterId: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_character_multi_char", { characterId, enabled }, options),
-	/**  캐릭터의 다인봇 스위치 읽기 */
-	getCharacterMultiChar: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("get_character_multi_char", { characterId }, options),
-	/**  대화방의 다인봇 스위치: None이면 캐릭터를 따름 */
-	setConversationMultiChar: (conversationId: string, enabled: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_conversation_multi_char", { conversationId, enabled }, options),
 	/**  출연진으로 가져올 수 있는 로어북 항목 (캐릭터 또는 대화방의 로어북) */
 	listCastCandidates: (characterId: string | null, conversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CastCandidate[]>("list_cast_candidates", { characterId, conversationId }, options),
 	/**  로어북 항목들을 출연진으로 가져오기. 원본은 그대로 두거나 끄거나 지운다 */
@@ -1586,6 +1580,7 @@ export type CastMemberInput_Deserialize = {
 	status?: string,
 	alwaysActive?: boolean,
 	keys?: string[],
+	aliases?: string[],
 	enabled?: boolean,
 };
 
@@ -1602,6 +1597,7 @@ export type CastMemberInput_Serialize = {
 	status: string,
 	alwaysActive: boolean,
 	keys: string[],
+	aliases: string[],
 	enabled: boolean,
 };
 
@@ -1621,6 +1617,8 @@ export type CastMember_Deserialize = {
 	/**  설명을 늘 보냄 (아니면 키워드가 나올 때만) */
 	alwaysActive: boolean,
 	keys: string[],
+	/**  에셋 키에서 이 사람으로 볼 다른 이름 (영어 이름 등, M48-4) */
+	aliases: string[],
 	enabled: boolean,
 	sortOrder: number,
 	updatedAt: number,
@@ -1642,6 +1640,8 @@ export type CastMember_Serialize = {
 	/**  설명을 늘 보냄 (아니면 키워드가 나올 때만) */
 	alwaysActive: boolean,
 	keys: string[],
+	/**  에셋 키에서 이 사람으로 볼 다른 이름 (영어 이름 등, M48-4) */
+	aliases: string[],
 	enabled: boolean,
 	sortOrder: number,
 	updatedAt: number,
@@ -6323,7 +6323,7 @@ export type RewriteSetting_Serialize = {
 	stuck: boolean,
 };
 
-/**  대화방의 다인봇 상태 */
+/**  대화방의 다인봇 상태: 켜진 출연진이 있으면 다인봇 (스위치 없음, M48-3) */
 export type RoomCast = RoomCast_Serialize | RoomCast_Deserialize;
 
 /**  대화방에서 보이는 출연진: 어디서 왔는지와 대화방에서 끈 것인지 */
@@ -6341,25 +6341,17 @@ export type RoomCastMember_Serialize = {
 	offHere: boolean,
 } & CastMember_Serialize;
 
-/**  대화방의 다인봇 상태 */
+/**  대화방의 다인봇 상태: 켜진 출연진이 있으면 다인봇 (스위치 없음, M48-3) */
 export type RoomCast_Deserialize = {
-	/**  캐릭터의 다인봇 스위치 */
-	characterEnabled: boolean,
-	/**  대화방 덮어쓰기 (없으면 캐릭터를 따름) */
-	conversationEnabled?: boolean | null,
-	/**  실제로 다인봇 지시를 보내는지 */
+	/**  실제로 다인봇 지시를 보내는지 (나오는 출연진이 있음) */
 	enabled: boolean,
 	/**  캐릭터 출연진 다음 대화방 출연진 */
 	members: RoomCastMember_Deserialize[],
 };
 
-/**  대화방의 다인봇 상태 */
+/**  대화방의 다인봇 상태: 켜진 출연진이 있으면 다인봇 (스위치 없음, M48-3) */
 export type RoomCast_Serialize = {
-	/**  캐릭터의 다인봇 스위치 */
-	characterEnabled: boolean,
-	/**  대화방 덮어쓰기 (없으면 캐릭터를 따름) */
-	conversationEnabled: boolean | null,
-	/**  실제로 다인봇 지시를 보내는지 */
+	/**  실제로 다인봇 지시를 보내는지 (나오는 출연진이 있음) */
 	enabled: boolean,
 	/**  캐릭터 출연진 다음 대화방 출연진 */
 	members: RoomCastMember_Serialize[],

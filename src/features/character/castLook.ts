@@ -44,6 +44,18 @@ export function splitAssetKey(key: string, names: string[]): { index: number; em
 	return null;
 }
 
+/** 사람마다 여러 이름(이름·별칭, M48-4)일 때: 그 사람의 순번과 감정 */
+export function splitPerson(key: string, people: string[][]): { index: number; emotion: string; tail: string } | null {
+	const names: string[] = [];
+	const owner: number[] = [];
+	people.forEach((p, i) => p.forEach((n) => (names.push(n), owner.push(i))));
+	const s = splitAssetKey(key, names);
+	return s ? { ...s, index: owner[s.index] } : null;
+}
+
+/** 에셋 키에서 이 출연진으로 볼 이름들: 이름과 별칭 */
+export const namesOf = (c: { name: string; aliases?: string[] }) => [c.name, ...(c.aliases ?? [])].map((n) => n.trim()).filter(Boolean);
+
 export interface LookAsset {
 	key: string;
 	path: string;
@@ -64,6 +76,8 @@ export interface LookCharacter {
 export interface LookCast {
 	name: string;
 	avatar?: string | null;
+	/** 에셋 키에서 이 사람으로 볼 다른 이름 (M48-4) */
+	aliases?: string[];
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -84,10 +98,10 @@ function pickAsset(ch: LookCharacter, match: (a: LookAsset) => boolean): LookAss
 }
 
 /** 캐릭터 자기 감정 그림: 키가 감정 그대로이거나 `캐릭터이름_감정` (출연진 이름이 붙은 키는 빼고) */
-function ownEmotion(ch: LookCharacter, emotion: string, castNames: string[]): LookAsset | undefined {
-	const names = [ch.name, ...castNames];
+function ownEmotion(ch: LookCharacter, emotion: string, cast: LookCast[]): LookAsset | undefined {
+	const people = [[ch.name], ...cast.map(namesOf)];
 	return pickAsset(ch, (a) => {
-		const s = splitAssetKey(a.key, names);
+		const s = splitPerson(a.key, people);
 		return s ? s.index === 0 && same(s.emotion, emotion) : same(a.key, emotion);
 	});
 }
@@ -97,19 +111,19 @@ function ownEmotion(ch: LookCharacter, emotion: string, castNames: string[]): Lo
  * `main`: 대화의 캐릭터 (출연진 그림도 이 캐릭터의 에셋), `cast`: 이 대화방의 출연진, `characterOf`: 같은 이름의 다른 앱 캐릭터
  */
 export function lookFor(who: Who, main: LookCharacter | undefined, cast: LookCast[], characterOf: (name: string) => LookCharacter | undefined): Look | null {
-	const castNames = cast.map((c) => c.name);
 	if (main && same(main.name, who.name)) {
-		const hit = who.emotion ? ownEmotion(main, who.emotion, castNames) : undefined;
+		const hit = who.emotion ? ownEmotion(main, who.emotion, cast) : undefined;
 		if (hit) return pic(hit);
 		if (main.avatar) return plain(main.avatar);
 	}
-	const member = cast.find((m) => same(m.name, who.name));
+	const at = cast.findIndex((m) => same(m.name, who.name));
+	const member = cast[at];
 	if (member) {
 		if (main) {
-			const names = [main.name, ...castNames];
+			const people = [[main.name], ...cast.map(namesOf)];
 			const mine = (want: string) => (a: LookAsset) => {
-				const s = splitAssetKey(a.key, names);
-				return !!s && same(names[s.index], member.name) && same(s.emotion, want);
+				const s = splitPerson(a.key, people);
+				return !!s && s.index === at + 1 && same(s.emotion, want);
 			};
 			const hit = (who.emotion ? pickAsset(main, mine(who.emotion)) : undefined) ?? pickAsset(main, mine(""));
 			if (hit) return pic(hit);

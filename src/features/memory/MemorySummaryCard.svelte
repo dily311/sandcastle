@@ -20,6 +20,7 @@
 	let busy = $state(false);
 	let progress = $state<{ chunks: number; messages: number } | null>(null);
 	let rollup = $state("");
+	let rollupBefore = "";
 	let showChunks = $state(false);
 	let menu = $state<{ x: number; y: number; align?: "start" | "end" } | null>(null);
 
@@ -38,7 +39,9 @@
 
 	async function load() {
 		st = await call(commands.getMemorySummaryStatus(conv.id), { ...src, silent: true }).catch(() => null);
-		rollup = last?.rollup ?? "";
+		// 줄거리를 아직 따로 안 만들었으면 마지막 조각 글이 줄거리다 (미리보기와 같게)
+		rollupBefore = last ? last.rollup.trim() || last.text : "";
+		rollup = rollupBefore;
 	}
 	onMount(() => {
 		let off: (() => void) | undefined;
@@ -95,7 +98,7 @@
 		await run();
 	}
 	async function saveRollup() {
-		if (!last || rollup.trim() === last.rollup.trim()) return;
+		if (!last || rollup.trim() === rollupBefore.trim()) return;
 		await call(commands.saveMemoryRollup(conv.id, rollup), src);
 		await load();
 	}

@@ -510,9 +510,9 @@ async fn make_branch(conn: &mut SqliteConnection, ctx: &Ctx<'_>, conv: &str, fro
     let id = uuid::Uuid::new_v4().to_string();
     let branch = serde_json::json!({ "parentId": conv, "seq": from_seq - 1, "fromDevice": ctx.device }).to_string();
     sqlx::query(
-        "INSERT INTO conversations (id,title,character_id,persona_id,prompt_preset_id,world_info_ids,mode,meta,pinned,images_enabled,multi_char_enabled,folder_id,api_profile_id,created_at,updated_at)
+        "INSERT INTO conversations (id,title,character_id,persona_id,prompt_preset_id,world_info_ids,mode,meta,pinned,images_enabled,folder_id,api_profile_id,created_at,updated_at)
          SELECT ?, COALESCE(title, '') || ' · 다른 기기', character_id,persona_id,prompt_preset_id,world_info_ids,mode,
-                json_set(COALESCE(meta, '{}'), '$.branch', json(?)), 0, images_enabled,multi_char_enabled,folder_id,api_profile_id, ?, ?
+                json_set(COALESCE(meta, '{}'), '$.branch', json(?)), 0, images_enabled,folder_id,api_profile_id, ?, ?
          FROM conversations WHERE id = ?",
     )
     .bind(&id)

@@ -1113,13 +1113,12 @@ async fn character_pack_carries_cast() {
         status: String::new(),
         always_active: true,
         keys: vec!["k".into()],
+        aliases: vec!["Yuna".into()],
         enabled: true,
     };
     let yuna = cast::upsert_member(&db_a, mk("유나", Some("c1"), None)).await.unwrap();
     let sera = cast::upsert_member(&db_a, mk("세라", Some("c1"), None)).await.unwrap();
     cast::upsert_member(&db_a, mk("민호", None, Some(&conv.id))).await.unwrap();
-    db::cast::set_character_multi_char(&db_a, "c1", true).await.unwrap();
-    db::cast::set_conversation_multi_char(&db_a, &conv.id, Some(true)).await.unwrap();
     db::cast::set_cast_off(&db_a, &conv.id, &sera.id, true, 1).await.unwrap();
 
     let out = base_a.join("exports/a.scpack");
@@ -1134,7 +1133,7 @@ async fn character_pack_carries_cast() {
         .unwrap();
 
     let room = cast::room_cast(&db_b, &conv_b).await.unwrap();
-    assert!(room.character_enabled && room.conversation_enabled == Some(true));
+    assert!(room.enabled);
     let names: Vec<(&str, bool)> = room.members.iter().map(|m| (m.member.name.as_str(), m.off_here)).collect();
     assert_eq!(names, vec![("유나", false), ("세라", true), ("민호", false)]);
     let y = &room.members[0];

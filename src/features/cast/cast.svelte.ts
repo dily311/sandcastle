@@ -31,6 +31,7 @@ export function toInput(m: CastMember): CastMemberInput {
 		status: m.status,
 		alwaysActive: m.alwaysActive,
 		keys: m.keys,
+		aliases: m.aliases,
 		enabled: m.enabled,
 	};
 }

@@ -51,6 +51,7 @@ fn input(name: &str) -> CastMemberInput {
         status: String::new(),
         always_active: false,
         keys: vec![],
+        aliases: vec![],
         enabled: true,
     }
 }
@@ -126,14 +127,13 @@ async fn a_member_belongs_to_exactly_one_owner() {
 
 /// A안: 대화방 출연진 = 캐릭터 출연진(대화방에서 끈 것 빼고) + 대화방 출연진, 실시간. 스위치가 꺼지면 아무도 없음
 #[tokio::test]
-async fn room_cast_is_the_live_union_behind_the_switch() {
+async fn room_cast_is_the_live_union_of_enabled_members() {
     let e = env().await;
     let yuna = of_character(&e, "유나").await;
     let sera = of_character(&e, "세라").await;
     of_room(&e, "민호").await;
 
-    assert!(active_cast(&e.db, &e.conv, "c1").await.unwrap().is_empty(), "기본은 꺼짐");
-    crate::db::cast::set_character_multi_char(&e.db, "c1", true).await.unwrap();
+    // 스위치 없음: 켜진 출연진이 있으면 다인봇 (M48-3)
     assert_eq!(names(&active_cast(&e.db, &e.conv, "c1").await.unwrap()), vec!["유나", "세라", "민호"]);
 
     // 대화방에서 캐릭터 출연진 하나 끄기
@@ -157,14 +157,8 @@ async fn room_cast_is_the_live_union_behind_the_switch() {
     .unwrap();
     assert_eq!(names(&active_cast(&e.db, &e.conv, "c1").await.unwrap()), vec!["지호", "민호"]);
 
-    // 대화방이 덮어쓰기: 끔 → 아무도 없음, 따름(None) → 캐릭터 값
-    crate::db::cast::set_conversation_multi_char(&e.db, &e.conv, Some(false)).await.unwrap();
-    assert!(active_cast(&e.db, &e.conv, "c1").await.unwrap().is_empty());
-    crate::db::cast::set_conversation_multi_char(&e.db, &e.conv, None).await.unwrap();
-    assert_eq!(active_cast(&e.db, &e.conv, "c1").await.unwrap().len(), 2);
-
     let room = room_cast(&e.db, &e.conv).await.unwrap();
-    assert!(room.character_enabled && room.enabled && room.conversation_enabled.is_none());
+    assert!(room.enabled);
     assert_eq!(room.members.len(), 4, "화면에는 꺼진 것도 보임");
     assert!(room.members.iter().find(|m| m.member.id == sera.id).unwrap().off_here);
 }
@@ -173,7 +167,6 @@ async fn room_cast_is_the_live_union_behind_the_switch() {
 #[tokio::test]
 async fn phone_conversations_have_no_cast() {
     let e = env().await;
-    crate::db::cast::set_character_multi_char(&e.db, "c1", true).await.unwrap();
     let yuna = of_character(&e, "유나").await;
     let phone = crate::db::conversation::create_conversation(
         &e.db,
@@ -198,7 +191,6 @@ async fn phone_conversations_have_no_cast() {
 #[tokio::test]
 async fn same_name_in_the_room_wins_over_the_character() {
     let e = env().await;
-    crate::db::cast::set_character_multi_char(&e.db, "c1", true).await.unwrap();
     of_character(&e, "유나").await;
     let mine = of_room(&e, "유나").await;
     let cast = active_cast(&e.db, &e.conv, "c1").await.unwrap();
@@ -254,6 +246,16 @@ fn asset_keys_split_by_cast_name() {
     assert!(!is_cast_asset("smile", "Aria", &names[1..]));
 }
 
+/// 별칭 (M48-4): 에셋 키가 다른 이름(영어 등)으로 적혀 있어도 그 사람의 것
+#[test]
+fn asset_keys_split_by_alias() {
+    let people = vec![vec!["Aria".to_string()], vec!["유나".to_string(), "Yuna".to_string()]];
+    assert_eq!(split_person("yuna_smile", &people), Some((1, "smile".into())));
+    assert_eq!(split_person("유나-cry", &people), Some((1, "cry".into())));
+    assert_eq!(split_person("Aria_joy", &people), Some((0, "joy".into())));
+    assert_eq!(split_person("joy", &people), None);
+}
+
 /// 대화방을 휴지통에 넣으면 대화방 출연진도 같이 가고, 되살리면 같이 돌아온다
 #[tokio::test]
 async fn conversation_trash_takes_and_restores_room_cast() {
@@ -285,19 +287,17 @@ async fn multi_char_prompt_lists_emotions_per_person() {
     assert!(p.contains("`Name|emotion: text`"), "{p}");
 }
 
-/// 대화방 분기: 대화방 출연진·끈 캐릭터 출연진·스위치가 새 대화방으로 복사되고, 원래 것과 따로 논다
+/// 대화방 분기: 대화방 출연진·끈 캐릭터 출연진이 새 대화방으로 복사되고, 원래 것과 따로 논다
 #[tokio::test]
 async fn branch_copies_room_cast() {
     let e = env().await;
     let sera = of_character(&e, "세라").await;
     let m = of_room(&e, "민호").await;
     crate::db::cast::set_cast_off(&e.db, &e.conv, &sera.id, true, 1).await.unwrap();
-    crate::db::cast::set_conversation_multi_char(&e.db, &e.conv, Some(true)).await.unwrap();
 
     let b = crate::db::chat_ui::copy_conversation(&e.db, &e.conv, "분기", None).await.unwrap();
     copy_room_cast(&e.db, &e.conv, &b).await.unwrap();
     let room = room_cast(&e.db, &b).await.unwrap();
-    assert_eq!(room.conversation_enabled, Some(true));
     assert!(room.members.iter().find(|x| x.member.id == sera.id).unwrap().off_here);
     let copy = room.members.iter().find(|x| x.member.name == "민호").unwrap();
     assert_ne!(copy.member.id, m.id);
