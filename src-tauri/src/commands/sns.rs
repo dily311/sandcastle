@@ -183,7 +183,7 @@ async fn ask(
 ) -> Result<(String, bool)> {
     use crate::service::ai::AiRequest;
     let mut fb = crate::service::chat::chat_manager::current_conv_request(settings).map_err(into_app_error)?;
-    crate::service::chat::chat_manager::phone_defaults(app, "phone", &mut fb);
+    crate::service::chat::chat_manager::sns_defaults(app, &mut fb);
     if fb.api_profile_id.is_empty() {
         return Err(AppError::validation("API를 먼저 고르세요 (설정 > API 키)", None));
     }

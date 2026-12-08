@@ -123,7 +123,7 @@
 			<ProfilePicker label={me.label} options={me.options} value={me.value} hint={me.hint} onchange={me.onchange} />
 		</section>
 		<section>
-			<h4>{$_("phoneExtra.newRoomDefaultsHeading")}</h4>
+			<h4>{$_("phoneExtra.apiHeading")}</h4>
 			<PhoneDefaults onpreset={() => (panel.tab = "context")} />
 		</section>
 	</div>

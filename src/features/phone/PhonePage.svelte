@@ -30,6 +30,7 @@
 	import PhoneProfile, { type ProfileTarget } from "./PhoneProfile.svelte";
 	import PhonePanel from "./PhonePanel.svelte";
 	import PhoneSettings from "./PhoneSettings.svelte";
+	import PhoneApiDialog from "./PhoneApiDialog.svelte";
 	import PhoneAlbum from "./PhoneAlbum.svelte";
 	import PhoneCamera from "./PhoneCamera.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
@@ -55,6 +56,8 @@
 	let search = $state("");
 	/** 메신저(대화) 앱 안의 카카오톡식 탭: 열면 친구 목록이 먼저 표시됨 */
 	let messengerTab = $state<"friends" | "chats">("friends");
+	/** 메신저 머리 톱니: 폰 API 창 (M47-3) */
+	let apiDialog = $state(false);
 	/** 친구 목록에서 캐릭터 클릭 시 열리는 상세 페이지(카카오톡 스타일 프로필) */
 	let viewingProfile = $state<{ target: ProfileTarget; chatWho: Who } | null>(null);
 
@@ -394,6 +397,7 @@
 					<button class="plain" aria-label={$_("phoneExtra.backAria")} onclick={() => go("home")}><ChevronLeft /></button>
 					<h2>{$_("phoneUi.friendsTitle")}</h2>
 					<span class="bar-icons">
+						<button class="plain" aria-label={$_("phoneExtra.apiSettingsAria")} onclick={() => (apiDialog = true)}><Settings /></button>
 						<button class="plain" aria-label={$_("phoneUi.addContact")} onclick={() => (picker = "contact")}><Plus /></button>
 					</span>
 				</div>
@@ -467,7 +471,7 @@
 			{:else}
 				<div class="app-bar">
 					<h2>{$_("phoneUi.chatsTitle")}</h2>
-					<span class="bar-icons"><button class="plain" aria-label={$_("phoneUi.newChat")} onclick={() => (picker = "chat")}><Plus /></button></span>
+					<span class="bar-icons"><button class="plain" aria-label={$_("phoneExtra.apiSettingsAria")} onclick={() => (apiDialog = true)}><Settings /></button><button class="plain" aria-label={$_("phoneUi.newChat")} onclick={() => (picker = "chat")}><Plus /></button></span>
 				</div>
 				{#if chats.length > 4 || q}
 					<label class="search"><Search /><input bind:value={search} placeholder={$_("phoneUi.searchChatPlaceholder")} aria-label={$_("phoneUi.searchChatPlaceholder")} /></label>
@@ -576,6 +580,10 @@
 
 {#if menu}
 	<ContextMenu at={menu.at} items={menu.items} label={$_("phoneUi.contactMenuAria")} onclose={() => (menu = null)} />
+{/if}
+
+{#if apiDialog}
+	<PhoneApiDialog onclose={() => (apiDialog = false)} />
 {/if}
 
 <style>

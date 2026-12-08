@@ -6806,6 +6806,10 @@ export type SnsSetting_Deserialize = {
 	drawAll?: boolean,
 	/**  새로고침·답글·반응을 조립할 프리셋 (5-M-11). 비우면 기본 SNS 프리셋 `sns` */
 	presetId?: string | null,
+	/**  SNS(SNS·X·인터넷)에 쓸 API (M47-3). 비우면 폰 대화와 같은 API */
+	apiProfileId?: string | null,
+	/**  SNS 모델 (비우면 그 API의 기본 모델). API를 정했을 때만 쓴다 */
+	model?: string,
 };
 
 /**  폰 SNS 옵션 */
@@ -6816,6 +6820,10 @@ export type SnsSetting_Serialize = {
 	drawAll: boolean,
 	/**  새로고침·답글·반응을 조립할 프리셋 (5-M-11). 비우면 기본 SNS 프리셋 `sns` */
 	presetId: string | null,
+	/**  SNS(SNS·X·인터넷)에 쓸 API (M47-3). 비우면 폰 대화와 같은 API */
+	apiProfileId: string | null,
+	/**  SNS 모델 (비우면 그 API의 기본 모델). API를 정했을 때만 쓴다 */
+	model: string,
 };
 
 /**  다형 원본 참조 (`memory_node_sources`의 종류별 필수/미사용 컬럼 제약과 일치) */

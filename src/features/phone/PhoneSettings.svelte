@@ -155,6 +155,12 @@
 			</p>
 		</section>
 
+		<!-- 폰 API (M47-3): 폰 설정 앱(compact)에서도 보인다 -->
+		<section>
+			<h4>{$_("phoneExtra.apiHeading")}</h4>
+			<PhoneDefaults />
+		</section>
+
 		{#if !compact}
 		<!-- 답장 반응·선톡 (ADR-038 ②): 폰 옵션, 스케줄 기능 없이도 돈다 -->
 		<section>
@@ -199,10 +205,6 @@
 			</div>
 		</section>
 
-		<section>
-			<h4>{$_("phoneExtra.newRoomDefaultsHeading")}</h4>
-			<PhoneDefaults />
-		</section>
 		{/if}
 	{/if}
 

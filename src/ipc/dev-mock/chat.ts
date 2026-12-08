@@ -184,7 +184,7 @@ let pluginSetting = {
 	lint: { unclosed: "report", repeat: "report", stuck: "report", impersonate: "report", banned: "off", bannedWords: [] as string[], length: "off", minChars: 0, maxChars: 0 },
 	status: { aiVars: false },
 	schedule: { aiEdit: false, aiAppointments: false },
-	sns: { feedCount: 10, drawAll: false, presetId: null as string | null },
+	sns: { feedCount: 10, drawAll: false, presetId: null as string | null, apiProfileId: null as string | null, model: "" },
 	prompts: {},
 	sync: { folder: null as string | null, auto: false, intervalMinutes: 30, target: "folder", driveEmail: null as string | null, wifiOnly: true },
 };

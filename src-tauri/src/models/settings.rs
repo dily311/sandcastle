@@ -559,6 +559,10 @@ pub struct SnsSetting {
     pub draw_all: bool,
     /// 새로고침·답글·반응을 조립할 프리셋 (5-M-11). 비우면 기본 SNS 프리셋 `sns`
     pub preset_id: Option<String>,
+    /// SNS(SNS·X·인터넷)에 쓸 API (M47-3). 비우면 폰 대화와 같은 API
+    pub api_profile_id: Option<String>,
+    /// SNS 모델 (비우면 그 API의 기본 모델). API를 정했을 때만 쓴다
+    pub model: String,
 }
 
 impl Default for SnsSetting {
@@ -567,6 +571,8 @@ impl Default for SnsSetting {
             feed_count: 10,
             draw_all: false,
             preset_id: None,
+            api_profile_id: None,
+            model: String::new(),
         }
     }
 }

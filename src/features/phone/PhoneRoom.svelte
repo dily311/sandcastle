@@ -10,6 +10,7 @@
 	import PhonePlusTray from "./PhonePlusTray.svelte";
 	import PhoneTransferDialog from "./PhoneTransferDialog.svelte";
 	import PhoneCaptureBar from "./PhoneCaptureBar.svelte";
+	import PhoneApiDialog from "./PhoneApiDialog.svelte";
 	import StickerPicker from "./StickerPicker.svelte";
 	import { stickerLine, type Sticker } from "./stickers.svelte";
 	import { silentSend } from "$app/silentSend.svelte";
@@ -67,6 +68,8 @@
 		embedded = false,
 		onopenpanel,
 	}: { conv: Conversation; onback: () => void; session?: ChatSession; windowed?: boolean; embedded?: boolean; onopenpanel?: () => void } = $props();
+	/** 방 머리 톱니: 폰 API 창 (M47-3) */
+	let apiDialog = $state(false);
 
 	// 폰 화면이 만든 세션을 같이 씀 (오른쪽 패널의 목차·컨텍스트도 같은 메시지를 봄)
 	// svelte-ignore state_referenced_locally
@@ -767,6 +770,7 @@
 			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong>{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}<ScheduleDot characterId={!hosted && ch?.kind === "character" ? ch.id : null} /></span>
 		</div>
 		<span class="bar-btns">
+			<button class="plain" aria-label={$_("phoneExtra.apiSettingsAria")} onclick={() => (apiDialog = true)}><Settings /></button>
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
 		</span>
 	</div>
@@ -1099,6 +1103,10 @@
 	<Dialog bind:open={themeOpen} title={$_("phoneUi.roomThemeMenu")} size="md">
 		<ThemePanel {conv} inDialog />
 	</Dialog>
+{/if}
+
+{#if apiDialog}
+	<PhoneApiDialog onclose={() => (apiDialog = false)} />
 {/if}
 
 <style>

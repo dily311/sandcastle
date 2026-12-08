@@ -102,6 +102,19 @@ pub(crate) fn phone_defaults(app: &AppHandle, mode: &str, req: &mut ChatRequest)
     }
 }
 
+/// SNS(SNS·X·인터넷)의 API (M47-3): SNS에 고른 것 → 폰 기본 → 앱 기본
+pub(crate) fn sns_defaults(app: &AppHandle, req: &mut ChatRequest) {
+    phone_defaults(app, "phone", req);
+    let Some(state) = app.try_state::<SettingsState<crate::models::settings::PluginSetting>>() else {
+        return;
+    };
+    let Ok(s) = state.0.lock().map(|s| s.sns.clone()) else { return };
+    if let Some(id) = s.api_profile_id.filter(|s| !s.is_empty()) {
+        req.api_profile_id = id;
+        req.model = Some(s.model.trim().to_string()).filter(|m| !m.is_empty());
+    }
+}
+
 /// 대화에서 고른 모델 (ADR-020). 대화에 API 프로필이 정해져 있을 때만 쓴다 — 앱 기본 API를 따라가는 대화에는 모델 이름이 딸려 있지 않다
 /// 읽기 모드인 대화는 AI 응답을 만들지 않는다 — 보내기·다시 생성·이어 쓰기·스와이프·대필·/gen (5-E-6-2, ADR-031)
 pub(crate) fn reject_read_mode(conv: &crate::models::conversation::Conversation) -> std::result::Result<(), AppError> {

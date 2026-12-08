@@ -1,5 +1,6 @@
 <script lang="ts">
-	// 새 폰 채팅방의 기본 API·모델·프리셋 (대화에 따로 고르지 않았을 때). 상세 관리는 설정 > 폰에서 한다.
+	// 폰 API (M47-3): 폰 대화의 기본 API·모델·프리셋(대화에 따로 고르지 않았을 때)과 SNS의 API·모델.
+	// 전역 설정이라 모든 폰에 적용된다. 설정 > 폰, 폰 설정 앱, 대화방 폰 설정 앱, 메신저 톱니에서 같은 화면을 쓴다.
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { Pencil } from "@lucide/svelte";
@@ -16,6 +17,8 @@
 </script>
 
 {#if plug}
+	<p class="all">{$_("phoneExtra.apiAllPhones")}</p>
+	<h5>{$_("phoneExtra.messagesPart")}</h5>
 	<label class="field"
 		><span>API <small>{$_("phoneExtra.apiRoomPriority")}</small></span>
 		<Select value={plug.phone.apiProfileId ?? ""} options={chatApiOptions($_("phoneExtra.appDefaultApi"))} onchange={(e) => save("phone", { apiProfileId: orNull(e.currentTarget.value) })} />
@@ -33,9 +36,29 @@
 			{#if onpreset}<IconButton label={$_("chatPanel.quickEditPresetAria")} size="sm" onclick={onpreset}><Pencil /></IconButton>{/if}
 		</div>
 	</div>
+	<h5>{$_("phoneExtra.snsPart")}</h5>
+	<label class="field"
+		><span>API</span>
+		<Select value={plug.sns.apiProfileId ?? ""} options={chatApiOptions($_("phoneExtra.snsSameApi"))} onchange={(e) => save("sns", { apiProfileId: orNull(e.currentTarget.value) })} />
+	</label>
+	{#if plug.sns.apiProfileId}
+		<label class="field"
+			><span>{$_("phoneExtra.modelLabel")} <small>{$_("phoneExtra.modelDefaultHint")}</small></span>
+			<ModelPicker profile={library.apis.find((a) => a.id === plug?.sns.apiProfileId)} value={plug.sns.model || null} onchange={(m) => save("sns", { model: m ?? "" })} label={$_("phoneExtra.snsModelAria")} />
+		</label>
+	{/if}
 {/if}
 
 <style>
+	.all {
+		margin: 0;
+		color: var(--text-faint);
+		font-size: var(--text-xs);
+	}
+	h5 {
+		margin: var(--space-2) 0 0;
+		font-size: var(--text-sm);
+	}
 	.field {
 		display: flex;
 		flex-direction: column;

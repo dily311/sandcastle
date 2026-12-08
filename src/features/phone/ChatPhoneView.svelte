@@ -3,13 +3,15 @@
 	// 연락처 = 대화방 캐릭터 + 더한 캐릭터 + 출연진(M46, "출연진" 탭에서 고침). 연락처를 누르면 그 대화방이 패널을 꽉 채워 열린다.
 	// SNS는 대화방마다 따로 피드 (계정 = 이 폰의 연락처, 대화 내용은 넣지 않음)
 	import { _ } from "svelte-i18n";
-	import { Aperture, BookOpen, Camera, ChevronLeft, EyeOff, Globe, Image as ImageIcon, MessageCircle, Pencil, Plus, Trash2, UserPlus, Users } from "@lucide/svelte";
+	import { Aperture, BookOpen, Camera, ChevronLeft, EyeOff, Globe, Image as ImageIcon, MessageCircle, Pencil, Plus, Settings, Trash2, UserPlus, Users } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import SnsApp from "./sns/SnsApp.svelte";
 	import XApp from "./sns/XApp.svelte";
 	import ThreadicApp from "./sns/ThreadicApp.svelte";
 	import PhoneAlbum from "./PhoneAlbum.svelte";
 	import PhoneCamera from "./PhoneCamera.svelte";
+	import PhoneDefaults from "./PhoneDefaults.svelte";
+	import PhoneApiDialog from "./PhoneApiDialog.svelte";
 	import { Avatar, Button, ContextMenu, IconButton, type MenuItem } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
@@ -33,7 +35,7 @@
 
 	let room = $state<Conversation | null>(null);
 	/** 폰 화면: 홈 또는 앱 하나 */
-	type Screen = "home" | "messages" | "sns" | "x" | "internet" | "photos" | "camera";
+	type Screen = "home" | "messages" | "sns" | "x" | "internet" | "photos" | "camera" | "settings";
 	let screen = $state<Screen>("home");
 	/** 이 대화방 폰의 사진첩 (전역 폰 사진첩과 섞이지 않게) */
 	const album = $derived(`room:${conv.id}`);
@@ -42,6 +44,8 @@
 		if (room && room.hostConversationId !== hostId) room = null;
 	});
 	let importing = $state(false);
+	/** 메신저 머리 톱니: 폰 API 창 */
+	let apiDialog = $state(false);
 	let picking = $state(false);
 	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[] } | null>(null);
 
@@ -142,6 +146,7 @@
 					</span>{$_("phoneX.appName")}
 				</button>
 				<button class="app" onclick={() => (screen = "internet")}><span class="ic internet"><Globe /></span>{$_("phoneThreadic.appName")}</button>
+				<button class="app" onclick={() => (screen = "settings")}><span class="ic set"><Settings /></span>{$_("phoneUi.appSettings")}</button>
 			</div>
 		</div>
 	{:else if screen === "sns" && ownerWho}
@@ -154,6 +159,14 @@
 		<div class="app-screen"><PhoneAlbum {album} chatIds={chatPhone.chats(hostId).map((c) => c.id)} onback={() => (screen = "home")} oncamera={plugins.on("imagegen") ? () => (screen = "camera") : undefined} /></div>
 	{:else if screen === "camera"}
 		<div class="app-screen"><PhoneCamera {album} onback={() => (screen = "home")} onalbum={() => (screen = "photos")} /></div>
+	{:else if screen === "settings"}
+		<header>
+			<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (screen = "home")}><ChevronLeft /></button>
+			<b class="grow">{$_("phoneUi.appSettings")}</b>
+		</header>
+		<div class="scroll settings">
+			<PhoneDefaults onpreset={() => (panel.tab = "context")} />
+		</div>
 	{:else}
 		<header>
 			<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (screen = "home")}><ChevronLeft /></button>
@@ -161,6 +174,7 @@
 				<Avatar name={owner?.name ?? "?"} src={fileSrc(owner?.avatar)} fit={owner?.avatarFit} color={owner?.color ?? undefined} size={28} />
 				<b>{$_("chatPhone.ownerPhone", { values: { name: owner?.name ?? $_("phoneUi.meFallback") } })}</b>
 			</div>
+			<IconButton label={$_("phoneExtra.apiSettingsAria")} size="sm" onclick={() => (apiDialog = true)}><Settings /></IconButton>
 			<IconButton label={$_("chatPhone.addAria")} size="sm" onclick={addMenu}><Plus /></IconButton>
 		</header>
 		<p class="hint">{$_("chatPhone.hint")}</p>
@@ -189,6 +203,9 @@
 	{/if}
 </div>
 
+{#if apiDialog}
+	<PhoneApiDialog onclose={() => (apiDialog = false)} />
+{/if}
 {#if menu}
 	<ContextMenu at={menu.at} items={menu.items} onclose={() => (menu = null)} />
 {/if}
@@ -265,6 +282,19 @@
 	}
 	.internet {
 		background: linear-gradient(135deg, #38bdf8, #2563eb 65%, #1d4ed8);
+	}
+	.set {
+		background: linear-gradient(135deg, #8e8e93, #636366);
+	}
+	.grow {
+		flex: 1;
+	}
+	.settings {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		padding: 0 var(--space-4) var(--space-4);
+		font-size: var(--text-sm);
 	}
 	.app-screen {
 		flex: 1;
