@@ -612,13 +612,6 @@ export const commands = {
 	getCharacterMultiChar: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("get_character_multi_char", { characterId }, options),
 	/**  대화방의 다인봇 스위치: None이면 캐릭터를 따름 */
 	setConversationMultiChar: (conversationId: string, enabled: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_conversation_multi_char", { conversationId, enabled }, options),
-	/**  출연진들의 그림 */
-	listCastMemberImages: (memberIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<CastMemberImage_Serialize[]>("list_cast_member_images", { memberIds }, options),
-	/**  그림 넣기 (감정 이름 = 파일 이름, 같은 감정이면 그림을 바꿈) */
-	addCastMemberImages: (memberId: string, paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<CastMemberImage_Serialize[]>("add_cast_member_images", { memberId, paths }, options),
-	/**  감정 이름 바꾸기 (빈 글 = 기본 그림) */
-	updateCastMemberImage: (id: string, emotion: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMemberImage_Serialize>("update_cast_member_image", { id, emotion }, options),
-	deleteCastMemberImage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_cast_member_image", { id }, options),
 	/**  출연진으로 가져올 수 있는 로어북 항목 (캐릭터 또는 대화방의 로어북) */
 	listCastCandidates: (characterId: string | null, conversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CastCandidate[]>("list_cast_candidates", { characterId, conversationId }, options),
 	/**  로어북 항목들을 출연진으로 가져오기. 원본은 그대로 두거나 끄거나 지운다 */
@@ -1574,31 +1567,6 @@ export type CastCandidate = {
 
 /**  프런트 전달용 출연진 */
 export type CastMember = CastMember_Serialize | CastMember_Deserialize;
-
-/**  프런트 전달용. 경로는 절대 경로 */
-export type CastMemberImage = CastMemberImage_Serialize | CastMemberImage_Deserialize;
-
-/**  프런트 전달용. 경로는 절대 경로 */
-export type CastMemberImage_Deserialize = {
-	id: string,
-	castMemberId: string,
-	emotion: string,
-	path: string,
-	thumbnailPath?: string | null,
-	sortOrder: number,
-	updatedAt: number,
-};
-
-/**  프런트 전달용. 경로는 절대 경로 */
-export type CastMemberImage_Serialize = {
-	id: string,
-	castMemberId: string,
-	emotion: string,
-	path: string,
-	thumbnailPath: string | null,
-	sortOrder: number,
-	updatedAt: number,
-};
 
 /**  출연진 만들기(id 없음)·고치기. 주인은 character_id·conversation_id 중 하나 */
 export type CastMemberInput = CastMemberInput_Serialize | CastMemberInput_Deserialize;
@@ -6363,14 +6331,12 @@ export type RoomCastMember = RoomCastMember_Serialize | RoomCastMember_Deseriali
 export type RoomCastMember_Deserialize = {
 	/**  캐릭터 출연진인데 이 대화방에서 끔 */
 	offHere: boolean,
-	images: CastMemberImage_Deserialize[],
 } & CastMember_Deserialize;
 
 /**  대화방에서 보이는 출연진: 어디서 왔는지와 대화방에서 끈 것인지 */
 export type RoomCastMember_Serialize = {
 	/**  캐릭터 출연진인데 이 대화방에서 끔 */
 	offHere: boolean,
-	images: CastMemberImage_Serialize[],
 } & CastMember_Serialize;
 
 /**  대화방의 다인봇 상태 */

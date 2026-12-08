@@ -1,5 +1,4 @@
-//! 다인봇 출연진 (M46): 캐릭터 또는 대화방이 갖는 등장인물과 그 감정 그림
-use std::path::Path;
+//! 다인봇 출연진 (M46): 캐릭터 또는 대화방이 갖는 등장인물. 감정 그림은 캐릭터 에셋 (M47-4)
 
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
@@ -108,7 +107,6 @@ pub struct RoomCastMember {
     pub member: CastMember,
     /// 캐릭터 출연진인데 이 대화방에서 끔
     pub off_here: bool,
-    pub images: Vec<CastMemberImage>,
 }
 
 /// 대화방의 다인봇 상태
@@ -123,47 +121,6 @@ pub struct RoomCast {
     pub enabled: bool,
     /// 캐릭터 출연진 다음 대화방 출연진
     pub members: Vec<RoomCastMember>,
-}
-
-#[derive(FromRow, Debug, Clone)]
-pub struct CastMemberImageRow {
-    pub id: String,
-    pub cast_member_id: String,
-    /// 감정 이름 (빈 글 = 기본 그림)
-    pub emotion: String,
-    pub file_path: String,
-    pub thumb_path: Option<String>,
-    pub sort_order: i64,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-/// 프런트 전달용. 경로는 절대 경로
-#[derive(Debug, Clone, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct CastMemberImage {
-    pub id: String,
-    pub cast_member_id: String,
-    pub emotion: String,
-    pub path: String,
-    pub thumbnail_path: Option<String>,
-    pub sort_order: i64,
-    pub updated_at: i64,
-}
-
-impl CastMemberImage {
-    pub fn from_row(r: CastMemberImageRow, app_data_dir: &Path) -> Self {
-        let abs = |p: &str| app_data_dir.join(p).to_string_lossy().to_string();
-        Self {
-            path: abs(&r.file_path),
-            thumbnail_path: r.thumb_path.as_deref().map(abs),
-            id: r.id,
-            cast_member_id: r.cast_member_id,
-            emotion: r.emotion,
-            sort_order: r.sort_order,
-            updated_at: r.updated_at,
-        }
-    }
 }
 
 /// 출연진으로 가져올 수 있는 로어북 항목 (M46)

@@ -206,6 +206,8 @@
 		"tabCast": "출연진"
 	},
 	"chatPanel": {
+		"personAll": "모두",
+		"personAria": "사람별로 보기",
 		"appDefault": "앱 기본값",
 		"fromCharDefault": "캐릭터 기본",
 		"fromGlobal": "전역",
@@ -1428,8 +1430,6 @@
 	},
 	"cast": {
 		"emotionDefault": "기본",
-		"emotionAria": "감정 이름",
-		"imagesAdd": "그림 추가",
 		"deleteTitle": "출연진 삭제",
 		"deleteMsg": "{name}과 그 그림을 지움. 되살릴 수 없음",
 		"deleteAria": "{name} 삭제",
@@ -1454,7 +1454,11 @@
 		"keysAddAria": "키워드 추가",
 		"colorField": "색",
 		"imagesField": "감정 그림",
-		"imagesHint": "파일 이름이 감정 이름(smile.png → smile). 비우면 기본 그림",
+		"imagesHint": "대화 캐릭터의 에셋 중 이름이 ‘{name}_감정’·‘{name}-감정’인 것이 이 사람의 감정 그림, ‘{name}’은 기본 그림. 에셋 탭에서 올림",
+		"noAssets": "아직 이 사람의 에셋이 없음",
+		"renameAssetsTitle": "에셋 이름도 바꿀까요?",
+		"renameAssetsMsg": "‘{from}’ 이름이 붙은 에셋 {count}개를 ‘{to}’로 바꿉니다. 바꾸지 않으면 그림이 이어지지 않아요.",
+		"renameAssetsConfirm": "같이 바꾸기",
 		"summaryNoDesc": "설명 없음 (이름만 알림)",
 		"summaryAlways": "설명을 늘 보냄",
 		"summaryByName": "{name}이 나오면 설명을 보냄",

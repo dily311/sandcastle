@@ -1,11 +1,11 @@
-//! 다인봇 출연진 (M46): 캐릭터·대화방 출연진, 그림, 다인봇 스위치
+//! 다인봇 출연진 (M46): 캐릭터·대화방 출연진, 다인봇 스위치. 그림은 캐릭터 에셋 (M47-4)
 use std::path::PathBuf;
 
 use tauri::{AppHandle, State};
 
 use crate::{
     error::{AppError, Result},
-    models::cast::{CastMember, CastMemberImage, CastMemberInput, RoomCast},
+    models::cast::{CastMember, CastMemberInput, RoomCast},
     service::chat::cast,
     state::AppState,
 };
@@ -52,8 +52,8 @@ pub async fn list_room_phone_cast(state: State<'_, AppState>, conversation_id: S
 /// 대화방의 다인봇 상태와 출연진 (캐릭터 출연진 + 대화방 출연진, 그림 포함)
 #[tauri::command]
 #[specta::specta]
-pub async fn get_room_cast(app: AppHandle, state: State<'_, AppState>, conversation_id: String) -> Result<RoomCast> {
-    cast::room_cast(&state.db, &base(&app)?, &conversation_id).await
+pub async fn get_room_cast(state: State<'_, AppState>, conversation_id: String) -> Result<RoomCast> {
+    cast::room_cast(&state.db, &conversation_id).await
 }
 
 /// 출연진 만들기(id 없음)·고치기. 새로 고른 그림은 앱 아바타 폴더로 복사해 둔다
@@ -78,8 +78,8 @@ pub async fn reorder_cast_members(state: State<'_, AppState>, ids: Vec<String>) 
 
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_cast_member(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<()> {
-    cast::delete_member(&state.db, &base(&app)?, &id).await?;
+pub async fn delete_cast_member(state: State<'_, AppState>, id: String) -> Result<()> {
+    cast::delete_member(&state.db, &id).await?;
     // 같이 지운 폰 대화의 공유 기억이 호스트 대화방의 정적 기억 캐시에 남지 않게
     crate::service::memory_graph::static_block::invalidate_all_with_reason(
         crate::service::memory_graph::static_block::StaticMemoryChangeReason::PhoneLinkChanged,
@@ -127,34 +127,6 @@ pub async fn set_conversation_multi_char(state: State<'_, AppState>, conversatio
         return Err(AppError::not_found("대화를 찾을 수 없습니다"));
     }
     Ok(())
-}
-
-/// 출연진들의 그림
-#[tauri::command]
-#[specta::specta]
-pub async fn list_cast_member_images(app: AppHandle, state: State<'_, AppState>, member_ids: Vec<String>) -> Result<Vec<CastMemberImage>> {
-    cast::list_images(&state.db, &base(&app)?, &member_ids).await
-}
-
-/// 그림 넣기 (감정 이름 = 파일 이름, 같은 감정이면 그림을 바꿈)
-#[tauri::command]
-#[specta::specta]
-pub async fn add_cast_member_images(app: AppHandle, state: State<'_, AppState>, member_id: String, paths: Vec<String>) -> Result<Vec<CastMemberImage>> {
-    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-    cast::add_images(&state.db, &base(&app)?, &member_id, &paths).await
-}
-
-/// 감정 이름 바꾸기 (빈 글 = 기본 그림)
-#[tauri::command]
-#[specta::specta]
-pub async fn update_cast_member_image(app: AppHandle, state: State<'_, AppState>, id: String, emotion: String) -> Result<CastMemberImage> {
-    cast::set_image_emotion(&state.db, &base(&app)?, &id, &emotion).await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn delete_cast_member_image(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<()> {
-    cast::delete_image(&state.db, &base(&app)?, &id).await
 }
 
 /// 출연진으로 가져올 수 있는 로어북 항목 (캐릭터 또는 대화방의 로어북)

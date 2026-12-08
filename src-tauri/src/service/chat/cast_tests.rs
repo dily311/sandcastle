@@ -1,5 +1,5 @@
 //! 다인봇 출연진 (M46) — 실제 DB·임시 폴더, 실제 그림 파일
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::*;
 use crate::models::cast::CastMemberInput;
@@ -77,22 +77,6 @@ async fn of_room(e: &Env, name: &str) -> CastMember {
     )
     .await
     .unwrap()
-}
-
-/// 진짜 그림 파일 (webp로 바꿔 저장하므로 디코딩되는 그림이어야 함)
-fn png(dir: &Path, name: &str) -> PathBuf {
-    let p = dir.join(name);
-    image::RgbaImage::new(4, 4).save(&p).unwrap();
-    p
-}
-
-async fn emotions(e: &Env, member: &str) -> Vec<String> {
-    crate::db::cast::get_cast_images(&e.db, &[member.to_string()])
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|r| r.emotion)
-        .collect()
 }
 
 fn names(rows: &[CastMemberRow]) -> Vec<&str> {
@@ -179,7 +163,7 @@ async fn room_cast_is_the_live_union_behind_the_switch() {
     crate::db::cast::set_conversation_multi_char(&e.db, &e.conv, None).await.unwrap();
     assert_eq!(active_cast(&e.db, &e.conv, "c1").await.unwrap().len(), 2);
 
-    let room = room_cast(&e.db, &e.base, &e.conv).await.unwrap();
+    let room = room_cast(&e.db, &e.conv).await.unwrap();
     assert!(room.character_enabled && room.enabled && room.conversation_enabled.is_none());
     assert_eq!(room.members.len(), 4, "화면에는 꺼진 것도 보임");
     assert!(room.members.iter().find(|m| m.member.id == sera.id).unwrap().off_here);
@@ -251,105 +235,76 @@ async fn descriptions_become_world_info_entries() {
     assert_eq!(wi[2].book_id, CAST_BOOK_ID);
 }
 
-#[tokio::test]
-async fn images_take_the_file_name_as_emotion_and_replace_the_same_emotion() {
-    let e = env().await;
-    let m = of_character(&e, "유나").await;
-    let src = e._dir.path();
-    let added = add_images(&e.db, &e.base, &m.id, &[png(src, "smile.png"), png(src, "cry.png")]).await.unwrap();
-    assert_eq!(emotions(&e, &m.id).await, vec!["smile", "cry"]);
-    assert!(Path::new(&added[0].path).exists());
-    assert!(
-        added[0].path.replace('\\', "/").contains(&format!("characters/c1/cast/{}/", m.id)),
-        "{}",
-        added[0].path
-    );
-
-    // 같은 감정이면 그 그림을 바꿈 (id·순서 그대로)
-    let again = add_images(&e.db, &e.base, &m.id, &[png(src, "Smile.png")]).await.unwrap();
-    assert_eq!(again[0].id, added[0].id);
-    assert_eq!(emotions(&e, &m.id).await, vec!["smile", "cry"]);
-
-    set_image_emotion(&e.db, &e.base, &added[1].id, " ").await.unwrap();
-    assert_eq!(emotions(&e, &m.id).await, vec!["smile", ""], "빈 글 = 기본 그림");
-    assert!(set_image_emotion(&e.db, &e.base, &added[1].id, "SMILE").await.is_err(), "같은 감정");
-    assert!(set_image_emotion(&e.db, &e.base, &added[1].id, "a|b").await.is_err(), "형식 문자");
-
-    delete_image(&e.db, &e.base, &added[0].id).await.unwrap();
-    assert!(!Path::new(&added[0].path).exists(), "파일도 지움");
-
-    // 출연진을 지우면 그림 행은 FK로, 폴더는 같이
-    delete_member(&e.db, &e.base, &m.id).await.unwrap();
-    assert!(emotions(&e, &m.id).await.is_empty());
-    assert!(!e.base.join(format!("characters/c1/cast/{}", m.id)).exists());
+/// 출연진 에셋 (M47-4): 키 앞의 이름을 긴 것부터, 대소문자 무시, 이름 뒤가 끝이거나 구분자일 때만
+#[test]
+fn asset_keys_split_by_cast_name() {
+    let names: Vec<String> = ["Aria", "민", "민수", "Yu Na"].iter().map(|s| s.to_string()).collect();
+    let split = |k: &str| split_asset_key(k, &names);
+    assert_eq!(split("민수_smile"), Some((2, "smile".into())), "긴 이름부터");
+    assert_eq!(split("민_cry"), Some((1, "cry".into())));
+    assert_eq!(split("민-cry"), Some((1, "cry".into())), "- 도 구분자");
+    assert_eq!(split("민 . 웃음"), Some((1, "웃음".into())), "구분자 여러 개");
+    assert_eq!(split("민"), Some((1, String::new())), "이름만 = 기본 그림");
+    assert_eq!(split("aria_Joy"), Some((0, "Joy".into())), "대소문자 무시, 감정은 그대로");
+    assert_eq!(split("yu na_smile"), Some((3, "smile".into())), "이름 안 공백");
+    assert_eq!(split("민호_smile"), None, "이름 뒤가 글자면 다른 사람");
+    assert_eq!(split("smile"), None);
+    assert!(is_cast_asset("민수_smile", "Aria", &names[1..]));
+    assert!(!is_cast_asset("Aria_smile", "Aria", &names[1..]), "메인 캐릭터 것");
+    assert!(!is_cast_asset("smile", "Aria", &names[1..]));
 }
 
-/// 대화방을 휴지통에 넣으면 대화방 출연진·그림 폴더도 같이 가고, 되살리면 같이 돌아온다
+/// 대화방을 휴지통에 넣으면 대화방 출연진도 같이 가고, 되살리면 같이 돌아온다
 #[tokio::test]
 async fn conversation_trash_takes_and_restores_room_cast() {
     use crate::service::data::trash::{move_to_trash, restore, TrashKind};
     let e = env().await;
     let m = of_room(&e, "민호").await;
-    let added = add_images(&e.db, &e.base, &m.id, &[png(e._dir.path(), "smile.png")]).await.unwrap();
-    assert!(added[0].path.replace('\\', "/").contains(&format!("characters/cast/{}/{}/", e.conv, m.id)));
     let item = move_to_trash(&e.db, &e.base, TrashKind::Conversation, &e.conv).await.unwrap();
-    assert!(emotions(&e, &m.id).await.is_empty());
-    assert!(!Path::new(&added[0].path).exists(), "폴더가 휴지통으로");
+    assert!(crate::db::cast::get_cast_member(&e.db, &m.id).await.is_err());
     restore(&e.db, &e.base, &item.id).await.unwrap();
-    assert_eq!(emotions(&e, &m.id).await, vec!["smile"]);
-    assert!(Path::new(&added[0].path).exists(), "파일도 돌아옴");
+    assert_eq!(crate::db::cast::get_cast_member(&e.db, &m.id).await.unwrap().name, "민호");
 }
 
-/// 5-F-2-1·5-F-2-3: 출연진이 있을 때만 다인봇 지시, 그림이 있는 감정(기본 그림 빼고)을 사람마다, 메인 캐릭터 감정도
+/// 5-F-2-1·5-F-2-3·M47-4: 출연진이 있을 때만 다인봇 지시, 감정은 메인 캐릭터 에셋 키에서 사람마다 (기본 그림 빼고)
 #[tokio::test]
 async fn multi_char_prompt_lists_emotions_per_person() {
     let e = env().await;
     let none = crate::service::app_prompts::PresetPrompts::default();
-    assert_eq!(multi_char_prompt(&e.db, &[], &[], &none).await, None);
-    let m = of_character(&e, "유나").await;
+    assert_eq!(multi_char_prompt(&[], "Aria", &[], &none), None);
+    of_character(&e, "유나").await;
     let rows = crate::db::cast::list_character_cast(&e.db, "c1").await.unwrap();
-    let plain = multi_char_prompt(&e.db, &rows, &[], &none).await.expect("출연진이 있음");
+    let plain = multi_char_prompt(&rows, "Aria", &[], &none).expect("출연진이 있음");
     assert!(plain.contains("these characters can appear in this story: 유나. "), "{plain}");
     assert!(plain.contains("Besides {{char}}, these"), "메인 감정이 없으면 빈 글: {plain}");
 
-    let src = e._dir.path();
-    let added = add_images(&e.db, &e.base, &m.id, &[png(src, "smile.png"), png(src, "cry.png"), png(src, "base.png")])
-        .await
-        .unwrap();
-    set_image_emotion(&e.db, &e.base, &added[2].id, "").await.unwrap();
-    let p = multi_char_prompt(&e.db, &rows, &["joy".into()], &none).await.unwrap();
+    let keys: Vec<String> = ["유나_smile", "유나-cry", "유나", "joy", "Aria_angry"].iter().map(|s| s.to_string()).collect();
+    let p = multi_char_prompt(&rows, "Aria", &keys, &none).unwrap();
     assert!(p.contains("유나 (emotions: smile, cry)"), "{p}");
-    assert!(p.contains("{{char}} (emotions: joy)"), "{p}");
+    assert!(p.contains("{{char}} (emotions: joy, angry)"), "{p}");
     assert!(p.contains("`Name|emotion: text`"), "{p}");
 }
 
-/// 대화방 분기: 대화방 출연진(그림째)·끈 캐릭터 출연진·스위치가 새 대화방으로 복사되고, 원래 것과 따로 논다
+/// 대화방 분기: 대화방 출연진·끈 캐릭터 출연진·스위치가 새 대화방으로 복사되고, 원래 것과 따로 논다
 #[tokio::test]
 async fn branch_copies_room_cast() {
     let e = env().await;
     let sera = of_character(&e, "세라").await;
     let m = of_room(&e, "민호").await;
-    add_images(&e.db, &e.base, &m.id, &[png(e._dir.path(), "smile.png")]).await.unwrap();
     crate::db::cast::set_cast_off(&e.db, &e.conv, &sera.id, true, 1).await.unwrap();
     crate::db::cast::set_conversation_multi_char(&e.db, &e.conv, Some(true)).await.unwrap();
 
     let b = crate::db::chat_ui::copy_conversation(&e.db, &e.conv, "분기", None).await.unwrap();
-    copy_room_cast(&e.db, &e.base, &e.conv, &b).await.unwrap();
-    let room = room_cast(&e.db, &e.base, &b).await.unwrap();
+    copy_room_cast(&e.db, &e.conv, &b).await.unwrap();
+    let room = room_cast(&e.db, &b).await.unwrap();
     assert_eq!(room.conversation_enabled, Some(true));
     assert!(room.members.iter().find(|x| x.member.id == sera.id).unwrap().off_here);
     let copy = room.members.iter().find(|x| x.member.name == "민호").unwrap();
     assert_ne!(copy.member.id, m.id);
-    assert_eq!(copy.images.len(), 1);
-    assert!(Path::new(&copy.images[0].path).is_file());
-    assert!(copy.images[0]
-        .path
-        .replace('\\', "/")
-        .contains(&format!("characters/cast/{b}/{}/", copy.member.id)));
 
     // 원래 대화방 출연진을 지워도 분기의 것은 남는다
-    delete_member(&e.db, &e.base, &m.id).await.unwrap();
-    assert!(Path::new(&copy.images[0].path).is_file());
+    delete_member(&e.db, &m.id).await.unwrap();
+    assert!(crate::db::cast::get_cast_member(&e.db, &copy.member.id).await.is_ok());
 }
 
 /// 로어북 → 출연진: 캐릭터의 로어북 항목만 후보, 이름 = 제목 → 첫 키워드, 원본은 두기·끄기·지우기
@@ -397,10 +352,4 @@ async fn lorebook_entries_become_cast() {
     assert_eq!(left, 0, "원본 지움");
     assert_eq!(crate::db::cast::list_conversation_cast(&e.db, &e.conv).await.unwrap()[0].name, "x y z");
     assert!(import_from_lorebook(&e.db, None, None, &ids(&["e4"]), CastSourceAction::Keep).await.is_err());
-}
-
-#[test]
-fn folders_refuse_path_characters() {
-    assert_eq!(conversation_dir("a/b"), None);
-    assert_eq!(conversation_dir("v1"), Some(PathBuf::from("characters").join("cast").join("v1")));
 }

@@ -14,10 +14,32 @@
 	import { assetImport } from "./assetImport.svelte";
 	import { library, type CharacterImage } from "./library.svelte";
 	import UtilMacroNote from "./UtilMacroNote.svelte";
+	import { castStore } from "./castStore.svelte";
+	import { splitAssetKey } from "./castLook";
 
-	let { characterId, shownPreset }: { characterId: string; shownPreset: string | null } = $props();
+	let { characterId, shownPreset, convId = null }: { characterId: string; shownPreset: string | null; convId?: string | null } = $props();
 
 	const assets = $derived(library.images[characterId] ?? []);
+
+	// 출연진 에셋 (M47-4): 키가 `출연진이름_감정`이면 그 사람 것. 사람별로 골라 보고, 타일에 이름 표시
+	$effect(() => {
+		if (convId) castStore.ensure(convId, characterId);
+	});
+	const mainName = $derived(library.character(characterId)?.name ?? "");
+	const castNames = $derived((convId ? (castStore.byConv[convId] ?? []) : []).map((m) => m.name));
+	function personOf(a: CharacterImage): string | null {
+		const names = [mainName, ...castNames];
+		const s = splitAssetKey(a.key, names);
+		return s && s.index > 0 ? names[s.index] : null;
+	}
+	const people = $derived(castNames.filter((n) => assets.some((a) => personOf(a) === n)));
+	/** "*" = 모두, "" = 대화 캐릭터, 그 밖 = 출연진 이름 */
+	let person = $state("*");
+	$effect(() => {
+		void characterId;
+		person = "*";
+	});
+	const personAssets = $derived(person === "*" ? assets : assets.filter((a) => (personOf(a) ?? "") === person));
 	// 에셋 폴더/버전: 미선택 시 기본(루트 폴더 ""만 AI 컨텍스트에 전송), 선택 시 해당 폴더만 전송
 	const folders = $derived([...new Set(assets.map((a) => a.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko", { numeric: true })));
 	const version = $derived(library.assetVersion[characterId] ?? null);
@@ -109,7 +131,11 @@
 
 	let assetSort = $state<"order" | "name" | "new">("order");
 	const sortedAssets = $derived(
-		assetSort === "name" ? [...assets].sort((a, b) => a.key.localeCompare(b.key, "ko")) : assetSort === "new" ? [...assets].sort((a, b) => b.createdAt - a.createdAt) : assets,
+		assetSort === "name"
+			? [...personAssets].sort((a, b) => a.key.localeCompare(b.key, "ko"))
+			: assetSort === "new"
+				? [...personAssets].sort((a, b) => b.createdAt - a.createdAt)
+				: personAssets,
 	);
 	const browsedAssets = $derived(browseFolder(sortedAssets, (a) => splitFolderPath(a.folder), assetPath));
 
@@ -202,6 +228,13 @@
 			/>
 		</label>
 	{/if}
+	{#if people.length}
+		<div class="people" role="group" aria-label={$_("chatPanel.personAria")}>
+			{#each [{ v: "*", l: $_("chatPanel.personAll") }, { v: "", l: mainName }, ...people.map((n) => ({ v: n, l: n }))] as o (o.v)}
+				<button type="button" class="chip" class:on={person === o.v} aria-pressed={person === o.v} onclick={() => (person = o.v)}>{o.l}</button>
+			{/each}
+		</div>
+	{/if}
 	<div class="atools">
 		<span class="faint">{$_("chatPanel.assetsCountHint", { values: { count: browsedAssets.directItems.length } })}</span>
 		<IconButton label={$_("chatPanel.sortAria")} size="sm" onclick={assetSortMenu}><ArrowUpDown /></IconButton>
@@ -246,6 +279,7 @@
 							<img src={imageSrc(a, true)} alt="" loading="lazy" />
 							{#if !a.enabled}<EyeOff />{/if}
 						</span>
+						{#if personOf(a)}<span class="who">{personOf(a)}</span>{/if}
 						<span class="key">{a.key}</span>
 					</button>
 				{/each}
@@ -260,6 +294,39 @@
 </div>
 
 <style>
+	.people {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+	}
+	.chip {
+		padding: 2px var(--space-2);
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		background: none;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--text-xs);
+		cursor: pointer;
+	}
+	.chip.on {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+	.who {
+		position: absolute;
+		top: 4px;
+		left: 4px;
+		max-width: calc(100% - 8px);
+		overflow: hidden;
+		padding: 0 4px;
+		border-radius: var(--radius-sm);
+		background: rgb(0 0 0 / 0.6);
+		color: white;
+		font-size: 10px;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 	.panel-body {
 		display: flex;
 		flex-direction: column;
@@ -321,6 +388,7 @@
 		gap: var(--space-2);
 	}
 	.tile {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		padding: 0;

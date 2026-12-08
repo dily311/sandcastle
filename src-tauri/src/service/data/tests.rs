@@ -1081,7 +1081,7 @@ async fn character_pack_conflict_check_and_overwrite() {
 async fn character_pack_carries_cast() {
     use crate::models::cast::CastMemberInput;
     use crate::service::chat::cast;
-    let (dir, base_a, db_a) = app_dir().await;
+    let (_dir, base_a, db_a) = app_dir().await;
     sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', 'Aria', 0, 0)")
         .execute(&db_a)
         .await
@@ -1118,9 +1118,6 @@ async fn character_pack_carries_cast() {
     let yuna = cast::upsert_member(&db_a, mk("유나", Some("c1"), None)).await.unwrap();
     let sera = cast::upsert_member(&db_a, mk("세라", Some("c1"), None)).await.unwrap();
     cast::upsert_member(&db_a, mk("민호", None, Some(&conv.id))).await.unwrap();
-    let img = dir.path().join("smile.png");
-    image::RgbaImage::new(4, 4).save(&img).unwrap();
-    cast::add_images(&db_a, &base_a, &yuna.id, &[img]).await.unwrap();
     db::cast::set_character_multi_char(&db_a, "c1", true).await.unwrap();
     db::cast::set_conversation_multi_char(&db_a, &conv.id, Some(true)).await.unwrap();
     db::cast::set_cast_off(&db_a, &conv.id, &sera.id, true, 1).await.unwrap();
@@ -1136,7 +1133,7 @@ async fn character_pack_carries_cast() {
         .await
         .unwrap();
 
-    let room = cast::room_cast(&db_b, &base_b, &conv_b).await.unwrap();
+    let room = cast::room_cast(&db_b, &conv_b).await.unwrap();
     assert!(room.character_enabled && room.conversation_enabled == Some(true));
     let names: Vec<(&str, bool)> = room.members.iter().map(|m| (m.member.name.as_str(), m.off_here)).collect();
     assert_eq!(names, vec![("유나", false), ("세라", true), ("민호", false)]);
@@ -1146,8 +1143,6 @@ async fn character_pack_carries_cast() {
         (y.member.description.as_str(), y.member.always_active, y.member.keys.clone()),
         ("유나 desc", true, vec!["k".to_string()])
     );
-    assert_eq!(y.images.len(), 1);
-    assert!(Path::new(&y.images[0].path).is_file());
     assert_eq!(
         cast::active_cast(&db_b, &conv_b, &new_id)
             .await

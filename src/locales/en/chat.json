@@ -206,6 +206,8 @@
 		"tabCast": "Cast"
 	},
 	"chatPanel": {
+		"personAll": "All",
+		"personAria": "Filter by person",
 		"appDefault": "App Default",
 		"fromCharDefault": "Character Default",
 		"fromGlobal": "Global",
@@ -1428,8 +1430,6 @@
 	},
 	"cast": {
 		"emotionDefault": "Default",
-		"emotionAria": "Emotion name",
-		"imagesAdd": "Add images",
 		"deleteTitle": "Delete cast member",
 		"deleteMsg": "Deletes {name} and their images. This can't be undone",
 		"deleteAria": "Delete {name}",
@@ -1454,7 +1454,11 @@
 		"keysAddAria": "Add keyword",
 		"colorField": "Color",
 		"imagesField": "Emotion images",
-		"imagesHint": "The file name is the emotion (smile.png → smile). Empty means the default image",
+		"imagesHint": "Assets of the chat character named ‘{name}_emotion’ or ‘{name}-emotion’ are this person's emotion images; ‘{name}’ is the default image. Upload them in the Assets tab",
+		"noAssets": "No assets for this person yet",
+		"renameAssetsTitle": "Rename assets too?",
+		"renameAssetsMsg": "Rename {count} assets named ‘{from}’ to ‘{to}’. Otherwise the images stop matching.",
+		"renameAssetsConfirm": "Rename too",
 		"summaryNoDesc": "No description (name only)",
 		"summaryAlways": "Description always sent",
 		"summaryByName": "Description sent when {name} comes up",

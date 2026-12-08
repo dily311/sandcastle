@@ -450,7 +450,7 @@
 	{:else if panel.tab === "cast"}
 		<div class="panel-body"><ChatCastTab conversationId={conv.id} /></div>
 	{:else if panel.tab === "assets"}
-		<ChatAssetsTab characterId={conv.characterId} {shownPreset} />
+		<ChatAssetsTab characterId={conv.characterId} {shownPreset} convId={conv.id} />
 	{:else if panel.tab === "branches"}
 		<BranchTree {conv} {onopen} />
 	{:else if panel.tab === "toc"}

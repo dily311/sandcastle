@@ -1,11 +1,10 @@
-//! 다인봇 출연진 (M46) — `cast_members`·`cast_member_images`·`conversation_cast_off`
+//! 다인봇 출연진 (M46) — `cast_members`·`conversation_cast_off` (그림은 캐릭터 에셋, M47-4)
 use sqlx::{Error, Executor, Sqlite};
 
-use crate::models::cast::{CastMemberImageRow, CastMemberInput, CastMemberRow};
+use crate::models::cast::{CastMemberInput, CastMemberRow};
 
 const COLS: &str =
     "id, character_id, conversation_id, name, description, avatar, avatar_fit, color, status, always_active, keys, enabled, sort_order, created_at, updated_at";
-const IMG_COLS: &str = "id, cast_member_id, emotion, file_path, thumb_path, sort_order, created_at, updated_at";
 
 pub async fn get_cast_member<'e, E>(executor: E, id: &str) -> Result<CastMemberRow, Error>
 where
@@ -180,95 +179,4 @@ where
         .await?
         .rows_affected()
         > 0)
-}
-
-// ---------------------------------------------------------------------------
-// 그림
-// ---------------------------------------------------------------------------
-
-/// 출연진들의 그림 (출연진 → 순서)
-pub async fn get_cast_images<'e, E>(executor: E, member_ids: &[String]) -> Result<Vec<CastMemberImageRow>, Error>
-where
-    E: Executor<'e, Database = Sqlite>,
-{
-    if member_ids.is_empty() {
-        return Ok(vec![]);
-    }
-    let marks = vec!["?"; member_ids.len()].join(",");
-    let sql = format!("SELECT {IMG_COLS} FROM cast_member_images WHERE cast_member_id IN ({marks}) ORDER BY cast_member_id, sort_order, created_at");
-    let mut q = sqlx::query_as::<_, CastMemberImageRow>(sqlx::AssertSqlSafe(sql));
-    for id in member_ids {
-        q = q.bind(id);
-    }
-    q.fetch_all(executor).await
-}
-
-pub async fn get_cast_image<'e, E>(executor: E, id: &str) -> Result<CastMemberImageRow, Error>
-where
-    E: Executor<'e, Database = Sqlite>,
-{
-    sqlx::query_as::<_, CastMemberImageRow>(sqlx::AssertSqlSafe(format!("SELECT {IMG_COLS} FROM cast_member_images WHERE id = ?")))
-        .bind(id)
-        .fetch_one(executor)
-        .await
-}
-
-/// 넣거나 고친다 (id가 같으면 감정·파일·순서를 바꿈)
-pub async fn upsert_cast_image<'e, E>(executor: E, r: &CastMemberImageRow) -> Result<(), Error>
-where
-    E: Executor<'e, Database = Sqlite>,
-{
-    sqlx::query(
-        "INSERT INTO cast_member_images (id, cast_member_id, emotion, file_path, thumb_path, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET emotion = excluded.emotion, file_path = excluded.file_path, thumb_path = excluded.thumb_path,
-           sort_order = excluded.sort_order, updated_at = excluded.updated_at",
-    )
-    .bind(&r.id)
-    .bind(&r.cast_member_id)
-    .bind(&r.emotion)
-    .bind(&r.file_path)
-    .bind(&r.thumb_path)
-    .bind(r.sort_order)
-    .bind(r.created_at)
-    .bind(r.updated_at)
-    .execute(executor)
-    .await?;
-    Ok(())
-}
-
-pub async fn delete_cast_image<'e, E>(executor: E, id: &str) -> Result<bool, Error>
-where
-    E: Executor<'e, Database = Sqlite>,
-{
-    Ok(sqlx::query("DELETE FROM cast_member_images WHERE id = ?")
-        .bind(id)
-        .execute(executor)
-        .await?
-        .rows_affected()
-        > 0)
-}
-
-/// 같은 출연진에 이 감정 이름(대소문자 무시)이 이미 있나
-pub async fn cast_emotion_exists<'e, E>(executor: E, member_id: &str, emotion: &str, except_id: Option<&str>) -> Result<bool, Error>
-where
-    E: Executor<'e, Database = Sqlite>,
-{
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM cast_member_images WHERE cast_member_id = ? AND emotion = ? COLLATE NOCASE AND id != ?")
-        .bind(member_id)
-        .bind(emotion)
-        .bind(except_id.unwrap_or_default())
-        .fetch_one(executor)
-        .await?;
-    Ok(n > 0)
-}
-
-pub async fn next_cast_image_order<'e, E>(executor: E, member_id: &str) -> Result<i64, Error>
-where
-    E: Executor<'e, Database = Sqlite>,
-{
-    sqlx::query_scalar("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM cast_member_images WHERE cast_member_id = ?")
-        .bind(member_id)
-        .fetch_one(executor)
-        .await
 }

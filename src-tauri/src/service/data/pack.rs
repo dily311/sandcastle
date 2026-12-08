@@ -94,15 +94,6 @@ struct PackCast {
     keys: Vec<String>,
     enabled: bool,
     sort_order: i64,
-    images: Vec<PackCastImage>,
-}
-
-#[derive(Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-struct PackCastImage {
-    emotion: String,
-    sort_order: i64,
-    file: String,
 }
 
 #[derive(Serialize, Deserialize, specta::Type)]
@@ -279,7 +270,7 @@ pub async fn export_pack(
             character_json["statusTemplate"] = serde_json::Value::String(t);
         }
         let multi_char_enabled = db::cast::multi_char_flags(db, "", cid).await?.0;
-        let cast = export_cast(db, app_data_dir, db::cast::list_character_cast(db, cid).await?, &mut files).await?;
+        let cast = export_cast(db::cast::list_character_cast(db, cid).await?, &mut files);
         characters.push(PackCharacter {
             character: character_json,
             avatar_file,
@@ -339,7 +330,7 @@ pub async fn export_pack(
         let messages = db::conversation::get_messages(db, id, i64::MAX, None).await?;
         message_count += messages.len();
         let multi_char_enabled = db::cast::multi_char_flags(db, id, "").await?.1;
-        let cast = export_cast(db, app_data_dir, db::cast::list_conversation_cast(db, id).await?, &mut files).await?;
+        let cast = export_cast(db::cast::list_conversation_cast(db, id).await?, &mut files);
         conversations.push(PackConversation {
             conversation: serde_json::to_value(&conv)?,
             messages: messages.iter().map(serde_json::to_value).collect::<std::result::Result<_, _>>()?,
@@ -764,9 +755,6 @@ async fn import_pack_inner(
 
         if overwriting && !pc.cast.is_empty() {
             for old in db::cast::list_character_cast(&mut *tx, &new_id).await? {
-                if let Some(d) = crate::service::chat::cast::member_dir(&old) {
-                    obsolete_files.push(app_data_dir.join(d));
-                }
                 db::cast::delete_cast_member(&mut *tx, &old.id).await?;
             }
         }
@@ -887,9 +875,6 @@ async fn import_pack_inner(
         }
         if !pc.cast.is_empty() {
             for old in db::cast::list_conversation_cast(&mut *tx, &conv_id).await? {
-                if let Some(d) = crate::service::chat::cast::member_dir(&old) {
-                    obsolete_files.push(app_data_dir.join(d));
-                }
                 db::cast::delete_cast_member(&mut *tx, &old.id).await?;
             }
         }
@@ -926,39 +911,15 @@ async fn import_pack_inner(
     })
 }
 
-/// 출연진과 그 그림·프사를 팩에 (파일은 `files`에 더함)
-async fn export_cast(
-    db: &DbPool,
-    app_data_dir: &Path,
-    rows: Vec<crate::models::cast::CastMemberRow>,
-    files: &mut Vec<(String, PathBuf)>,
-) -> Result<Vec<PackCast>> {
-    let ids: Vec<String> = rows.iter().map(|m| m.id.clone()).collect();
-    let images = db::cast::get_cast_images(db, &ids).await?;
-    Ok(rows
-        .into_iter()
+/// 출연진과 프사를 팩에 (파일은 `files`에 더함). 감정 그림은 캐릭터 에셋으로 같이 간다 (M47-4)
+fn export_cast(rows: Vec<crate::models::cast::CastMemberRow>, files: &mut Vec<(String, PathBuf)>) -> Vec<PackCast> {
+    rows.into_iter()
         .map(|m| {
             let avatar_file = m.avatar.as_deref().map(PathBuf::from).filter(|p| p.is_file()).map(|p| {
                 let name = format!("files/cast/{}/avatar.{}", m.id, ext_of(&p));
                 files.push((name.clone(), p));
                 name
             });
-            let images = images
-                .iter()
-                .filter(|r| r.cast_member_id == m.id)
-                .filter_map(|r| {
-                    let src = app_data_dir.join(&r.file_path);
-                    src.is_file().then(|| {
-                        let name = format!("files/cast/{}/{}.webp", m.id, r.id);
-                        files.push((name.clone(), src));
-                        PackCastImage {
-                            emotion: r.emotion.clone(),
-                            sort_order: r.sort_order,
-                            file: name,
-                        }
-                    })
-                })
-                .collect();
             PackCast {
                 keys: serde_json::from_str(&m.keys).unwrap_or_default(),
                 always_active: m.always_active != 0,
@@ -971,10 +932,9 @@ async fn export_cast(
                 color: m.color,
                 status: m.status,
                 sort_order: m.sort_order,
-                images,
             }
         })
-        .collect())
+        .collect()
 }
 
 /// 팩의 출연진을 주인(캐릭터, 대화방) 아래 새 id로 넣는다. (팩 안 id → 새 id)
@@ -1017,34 +977,6 @@ async fn import_cast(
             enabled: c.enabled,
         };
         db::cast::upsert_cast_member(&mut **tx, &id, &input, c.sort_order, now).await?;
-        let row = db::cast::get_cast_member(&mut **tx, &id).await?;
-        let dir = crate::service::chat::cast::member_dir(&row).ok_or_else(|| AppError::validation("잘못된 출연진 id", None))?;
-        for img in c.images {
-            let src = extract(&img.file)?;
-            let image_id = Uuid::new_v4().to_string();
-            let (file_path, thumb_path) = {
-                let (base, dir, iid) = (app_data_dir.to_path_buf(), dir.clone(), image_id.clone());
-                tokio::task::spawn_blocking(move || crate::service::chat::chat_images::store_image_in(&base, &dir, &iid, &src))
-                    .await
-                    .map_err(|e| AppError::internal(e.to_string()))??
-            };
-            created_files.push(app_data_dir.join(&file_path));
-            created_files.push(app_data_dir.join(&thumb_path));
-            db::cast::upsert_cast_image(
-                &mut **tx,
-                &crate::models::cast::CastMemberImageRow {
-                    id: image_id,
-                    cast_member_id: id.clone(),
-                    emotion: img.emotion,
-                    file_path,
-                    thumb_path: Some(thumb_path),
-                    sort_order: img.sort_order,
-                    created_at: now,
-                    updated_at: now,
-                },
-            )
-            .await?;
-        }
         map.insert(c.id, id);
     }
     Ok(map)

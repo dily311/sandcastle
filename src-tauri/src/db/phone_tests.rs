@@ -111,7 +111,7 @@ async fn hosted_phone_conversation_keeps_its_host() {
 
 #[tokio::test]
 async fn cast_contact_phone_conversation_is_found_and_goes_with_the_member() {
-    let (_d, base, db) = app_db().await;
+    let (_d, _base, db) = app_db().await;
     character(&db, "sera", "Seraphina").await;
     let host = create_conversation(&db, conv("sera", "chat", None, None)).await.unwrap();
     let a = room_cast(&db, &host.id, "Mina").await;
@@ -127,7 +127,7 @@ async fn cast_contact_phone_conversation_is_found_and_goes_with_the_member() {
         .await
         .unwrap();
     assert!(as_char.is_none());
-    crate::service::chat::cast::delete_member(&db, &base, &a.id).await.unwrap();
+    crate::service::chat::cast::delete_member(&db, &a.id).await.unwrap();
     assert_eq!(count(&db, &format!("SELECT COUNT(*) FROM conversations WHERE id = '{}'", p.id)).await, 0);
     assert_eq!(count(&db, &format!("SELECT COUNT(*) FROM conversations WHERE id = '{}'", host.id)).await, 1);
 }
@@ -265,7 +265,7 @@ async fn msg(db: &SqlitePool, conv: &str, id: &str, seq: i64, at: i64) {
 #[tokio::test]
 async fn branching_host_copies_its_phone_up_to_the_branch_time() {
     use crate::service::chat::room_phone::branch_room_phones;
-    let (_d, base, db) = app_db().await;
+    let (_d, _base, db) = app_db().await;
     character(&db, "sera", "Seraphina").await;
     character(&db, "kai", "Kai").await;
     let host = create_conversation(&db, conv("sera", "chat", None, None)).await.unwrap();
@@ -285,7 +285,7 @@ async fn branching_host_copies_its_phone_up_to_the_branch_time() {
     // h2(300)에서 분기
     let new_host = super::chat_ui::copy_conversation(&db, &host.id, "branch", Some("h2")).await.unwrap();
     assert_eq!(get_conversation(&db, &new_host).await.unwrap().host_conversation_id, None);
-    let cast_map = crate::service::chat::cast::copy_room_cast(&db, &base, &host.id, &new_host).await.unwrap();
+    let cast_map = crate::service::chat::cast::copy_room_cast(&db, &host.id, &new_host).await.unwrap();
     assert_eq!(branch_room_phones(&db, &host.id, &new_host, 300, &cast_map).await.unwrap(), 1);
 
     let phones = phone::list_hosted_phone_conversations(&db, &new_host).await.unwrap();

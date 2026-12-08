@@ -261,6 +261,14 @@ pub(super) async fn enrich_context(
     } else {
         loaded_images.resolvable
     };
+    // 출연진 에셋 (M47-4): `출연진이름_감정` 키는 그 사람의 감정 그림이라 메인 캐릭터 `<cg>` 목록에서 뺀다 (다인봇 지시에는 아래에서 감정으로 들어감)
+    let asset_keys: Vec<String> = prompt_images.iter().map(|i| i.key.clone()).collect();
+    let cast_names = super::super::cast::room_cast_names(db, &conv.id, &conv.character_id).await;
+    let char_name = context.char_name.clone().unwrap_or_default();
+    let prompt_images: Vec<_> = prompt_images
+        .into_iter()
+        .filter(|i| !super::super::cast::is_cast_asset(&i.key, &char_name, &cast_names))
+        .collect();
     match image_rules(&prompt_images, preset_prompts) {
         Some(rules) => {
             context.image_prompt = Some(rules);
@@ -284,8 +292,7 @@ pub(super) async fn enrich_context(
     }
     // 다인봇 (5-F-2-1, M46): 다인봇 스위치가 켜졌고 나오는 출연진이 있으면 그 이름들을 알린다 (설명은 월드인포로 이미 들어감)
     // 메인 캐릭터의 감정 = 이 대화에 쓰는 에셋 키 (5-F-2-3, 캐릭터 이미지 기능이 켜졌을 때)
-    let char_emotions: Vec<String> = prompt_images.iter().map(|i| i.key.clone()).collect();
-    super::super::cast::insert_multi_char(db, conv, &char_emotions, preset_prompts, context).await;
+    super::super::cast::insert_multi_char(db, conv, &asset_keys, preset_prompts, context).await;
     // AI 변수 (5-F-4-4): 보이는 변수의 지금 값과 <updateVar> 쓰는 법 (스위치가 켜졌을 때만 — 응답마다 토큰이 늚)
     if let Some(rule) = super::super::vars::prompt_rule(var_defs, base_vars, preset_prompts) {
         context.util_prompts.insert("vars".into(), rule);

@@ -5,9 +5,11 @@
 	import { Avatar, Badge, ColorPicker, Field, IconButton, Input, Switch, TagInput, Textarea } from "$shared/ui";
 	import type { CastMember_Serialize as CastMember } from "$ipc/bindings";
 	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
-	import { fileSrc } from "$shared/ipc/file";
+	import { fileSrc, imageSrc } from "$shared/ipc/file";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
-	import CastImages from "./CastImages.svelte";
+	import { library } from "$features/character/library.svelte";
+	import { splitAssetKey } from "$features/character/castLook";
+	import { castStore } from "$features/character/castStore.svelte";
 	import { castEditor, castSummary, isValidName } from "./cast.svelte";
 
 	interface Props {
@@ -68,6 +70,39 @@
 		await castEditor.remove(draft.id);
 		onchange?.();
 	}
+	// 감정 그림 = 캐릭터 에셋 중 키가 `이름_감정`·`이름-감정`·`이름`인 것 (M47-4). 대화방 출연진은 그 대화방 캐릭터의 에셋
+	const ownerCharId = $derived(member.characterId ?? library.conversation(member.conversationId)?.characterId ?? null);
+	$effect(() => {
+		if (open && ownerCharId && !library.images[ownerCharId]) void library.loadImages(ownerCharId);
+	});
+	function assetsOf(name: string) {
+		const main = library.character(ownerCharId)?.name ?? "";
+		return (library.images[ownerCharId ?? ""] ?? []).filter((a) => splitAssetKey(a.key, [main, name])?.index === 1);
+	}
+	const assets = $derived(assetsOf(draft.name));
+
+	// 이름을 바꾸면 옛 이름이 붙은 에셋 키도 같이 바꿀지 묻는다 (안 바꾸면 그림이 끊김)
+	let nameBefore = "";
+	async function renameAssets() {
+		const before = nameBefore;
+		const after = draft.name.trim();
+		nameBefore = after;
+		if (!before || !after || before === after || !isValidName(after)) return;
+		const old = assetsOf(before);
+		if (!old.length) return;
+		const ok = await confirmAction({
+			title: $_("cast.renameAssetsTitle"),
+			message: $_("cast.renameAssetsMsg", { values: { count: old.length, from: before, to: after } }),
+			confirmLabel: $_("cast.renameAssetsConfirm"),
+		});
+		if (!ok) return;
+		const main = library.character(ownerCharId)?.name ?? "";
+		for (const a of old) {
+			const tail = splitAssetKey(a.key, [main, before])?.tail ?? "";
+			await library.updateImage(a, { key: after + tail });
+		}
+		castStore.forget();
+	}
 	const status = $derived(saving ? $_("cast.statusSaving") : failed ? $_("cast.statusFailed") : !valid ? $_("cast.statusInvalid") : dirty ? $_("cast.statusEditing") : $_("cast.statusSaved"));
 </script>
 
@@ -96,7 +131,7 @@
 					</div>
 				</div>
 				<Field label={$_("cast.nameField")} hint={$_("cast.nameHint")} required>
-					<Input bind:value={draft.name} maxlength={24} invalid={!valid} />
+					<Input bind:value={draft.name} maxlength={24} invalid={!valid} onfocus={() => (nameBefore = draft.name.trim())} onchange={() => void renameAssets()} />
 				</Field>
 			</div>
 			<Field label={$_("cast.descField")} hint={$_("cast.descHint")}>
@@ -109,8 +144,16 @@
 				</Field>
 			{/if}
 			<Field label={$_("cast.colorField")}><ColorPicker bind:value={() => draft.color ?? "", (v) => (draft.color = v || null)} /></Field>
-			<Field label={$_("cast.imagesField")} hint={$_("cast.imagesHint")}>
-				<CastImages memberId={draft.id} />
+			<Field label={$_("cast.imagesField")} hint={$_("cast.imagesHint", { values: { name: draft.name || $_("cast.unnamed") } })}>
+				{#if assets.length}
+					<ul class="assets">
+						{#each assets as a (a.id)}
+							<li title={a.key}><img src={imageSrc(a)} alt={a.key} loading="lazy" /><small>{splitAssetKey(a.key, [library.character(ownerCharId)?.name ?? "", draft.name])?.emotion || $_("cast.emotionDefault")}</small></li>
+						{/each}
+					</ul>
+				{:else}
+					<p class="no-assets">{$_("cast.noAssets")}</p>
+				{/if}
 			</Field>
 			<div class="foot">
 				<span class="status" class:warn={!valid || failed}>{status}</span>
@@ -121,6 +164,40 @@
 </li>
 
 <style>
+	.assets {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.assets li {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 2px;
+		width: 56px;
+	}
+	.assets img {
+		width: 56px;
+		height: 56px;
+		object-fit: cover;
+		border-radius: var(--radius-sm);
+	}
+	.assets small {
+		max-width: 100%;
+		overflow: hidden;
+		color: var(--text-muted);
+		font-size: var(--text-xs);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.no-assets {
+		margin: 0;
+		color: var(--text-faint);
+		font-size: var(--text-xs);
+	}
 	.member {
 		list-style: none;
 		border: 1px solid var(--border);

@@ -105,13 +105,15 @@ pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     ("plugin-setting/schedule", Scope::Shared),      // 스케줄 옵션 (ADR-038)
     ("plugin-setting/sns/feedCount", Scope::Shared), // 폰 SNS 옵션 (ADR-040)
     ("plugin-setting/sns/presetId", Scope::Shared),
-    ("plugin-setting/sns/drawAll", Scope::Device), // 새로고침마다 유료 이미지 생성이므로 기기 전용
-    ("plugin-setting/status", Scope::Device),      // AI 변수 바꾸기는 토큰이 드는 스위치라 기기마다 켠다    // 요금이 나가는 자동 동작은 기기마다 켠다
-    ("plugin-setting/summary", Scope::Device),     // 요약 API는 기기마다
-    ("plugin-setting/memory", Scope::Device),      // 임베딩 API·모델은 기기마다 (벡터 파일도 기기 전용)
+    ("plugin-setting/sns/drawAll", Scope::Device),      // 새로고침마다 유료 이미지 생성이므로 기기 전용
+    ("plugin-setting/sns/apiProfileId", Scope::Device), // 폰 API처럼 기기 전용 (M47-3)
+    ("plugin-setting/sns/model", Scope::Device),
+    ("plugin-setting/status", Scope::Device), // AI 변수 바꾸기는 토큰이 드는 스위치라 기기마다 켠다    // 요금이 나가는 자동 동작은 기기마다 켠다
+    ("plugin-setting/summary", Scope::Device), // 요약 API는 기기마다
+    ("plugin-setting/memory", Scope::Device), // 임베딩 API·모델은 기기마다 (벡터 파일도 기기 전용)
     ("plugin-setting/memoryGraph", Scope::Device), // 기억 그래프 추출 API·자동 스위치는 기기마다 (ADR-042)
-    ("plugin-setting/lint", Scope::Shared),        // 규칙은 취향. 켜기(feature-setting)는 기기마다
-    ("plugin-setting/sync", Scope::Device),        // 폴더 경로·자동 동기화는 기기마다
+    ("plugin-setting/lint", Scope::Shared),   // 규칙은 취향. 켜기(feature-setting)는 기기마다
+    ("plugin-setting/sync", Scope::Device),   // 폴더 경로·자동 동기화는 기기마다
 ];
 
 /// settings.json에 있는 설정 묶음 키 (sys::settings의 STORE_KEY)

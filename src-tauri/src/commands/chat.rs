@@ -248,7 +248,7 @@ pub async fn export_game_session(state: State<'_, AppState>, session_id: String,
 /// 분기 나누기: 이 메시지까지 복사한 새 대화
 #[tauri::command]
 #[specta::specta]
-pub async fn branch_conversation(app: tauri::AppHandle, state: State<'_, AppState>, id: String, message_id: String) -> Result<Conversation> {
+pub async fn branch_conversation(state: State<'_, AppState>, id: String, message_id: String) -> Result<Conversation> {
     let src = conversation::get_conversation(&state.db, &id).await?;
     let msg = chat_ui::get_message(&state.db, &message_id).await?;
     let title = format!("{} · #{} 분기", src.title, msg.seq);
@@ -266,8 +266,7 @@ pub async fn branch_conversation(app: tauri::AppHandle, state: State<'_, AppStat
     // 고급 기억 요약 조각: 분기점까지 덮은 것만, 메시지 id는 seq로 새 대화에 다시 매핑
     crate::service::memory_graph::summarize::copy_for_branch(&state.db, &id, &new_id, msg.seq).await?;
     // 다인봇 대화방 출연진·대화방에서 끈 캐릭터 출연진 (M46)
-    let base = crate::commands::character_image::app_data_dir(&app)?;
-    let cast_map = crate::service::chat::cast::copy_room_cast(&state.db, &base, &id, &new_id).await?;
+    let cast_map = crate::service::chat::cast::copy_room_cast(&state.db, &id, &new_id).await?;
     // 대화방 폰 (폰 개편 2단계): 호스트 대화방이면 딸린 폰도 분기점 시각까지 복제. 폰 대화를 분기하면 같은 대화방에 남는다(copy가 host를 따라감)
     if src.mode != "phone" {
         crate::service::chat::room_phone::branch_room_phones(&state.db, &id, &new_id, msg.created_at, &cast_map).await?;
