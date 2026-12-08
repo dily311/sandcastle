@@ -4,11 +4,13 @@
 //! "패키지"라는 단위가 가리키는 것:
 //!   - DB의 game_projects 및 그 아래 테이블들 (정의 데이터 전체)
 //!   - <app_data>/games/<game_id>/ 아래의 scripts/assets 파일들 (protocol.rs가 game://로 서빙)
+use crate::db;
 use crate::error::AppError;
 use crate::game::package::{self, PackageData};
 use crate::game::runtime::repository::{GameRepository, SqlxGameRepository};
 use crate::game::template;
 use crate::game::validate::{self, Issue};
+use crate::models::game::GameProject;
 use serde::Serialize;
 use sqlx::SqlitePool;
 use std::collections::BTreeMap;
@@ -48,17 +50,17 @@ impl GameManager {
         .await
     }
 
-    /// 이미 로컬에 있는(= DB에 game_projects row가 있는) 게임의 폴더를 확인해서 경로를 돌려준다.
+    /// 이미 로컬에 있는(= DB에 game_projects row가 있는) 게임의 폴더를 확인해서 경로와 프로젝트 행을 돌려준다.
     /// active_archive에 올리는 건 호출하는 쪽(command)이 한다. 남이 만든 .tgame을 처음 가져오는 건
     /// 이 함수가 아니라 import_package.
-    pub async fn load_package(pool: &SqlitePool, games_root: &Path, game_id: &str) -> Result<PathBuf, AppError> {
-        let _ = pool;
+    pub async fn load_package(pool: &SqlitePool, games_root: &Path, game_id: &str) -> Result<(PathBuf, GameProject), AppError> {
+        // DB 행이 없으면 NotFound (폴더만 남은 지운 게임을 열지 않는다).
+        let project = db::game::get_game_project(pool, game_id).await?;
         let dir = games_root.join(game_id);
         if !dir.join("index.html").exists() {
             return Err(AppError::not_found("게임 패키지 파일을 찾을 수 없습니다"));
         }
-        // TODO: db::game::get_game_project로 존재/소유권 확인도 같이 할 것
-        Ok(dir)
+        Ok((dir, project))
     }
 
     /// 에디터에서 정의 데이터(맵/이벤트/씬 등)를 고친 걸 DB에 반영한다.

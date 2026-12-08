@@ -75,7 +75,9 @@ impl GameSystem for EncounterSystem {
             return vec![];
         };
         let Some(game_event) = def.events.get(&entries[idx].event_id) else {
-            return vec![]; // 데이터 정합성 문제 — 조용히 무시 (TODO: 로깅)
+            // 데이터 정합성 문제 — 인카운터는 건너뛰고 경고만 남긴다.
+            eprintln!("[game] 인카운터 항목이 가리키는 이벤트가 없다: {}", entries[idx].event_id);
+            return vec![];
         };
 
         let npc_id = if game_event.requires_npc {

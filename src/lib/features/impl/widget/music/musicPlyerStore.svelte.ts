@@ -452,12 +452,34 @@ class AudioStateStore {
 
 	play = () => {
 		this.#paused = false;
-		this.#audioElement.play().catch((e) => {
-			this.#paused = true;
-			console.warn("[MusicPlayer] Audio playback failed", e);
-			//TODO: 파일 존재여부 확인 로직 필요
-		});
+		this.#audioElement
+			.play()
+			.then(() => (this.#failedInRow = 0))
+			.catch((e) => {
+				this.#paused = true;
+				console.warn("[MusicPlayer] Audio playback failed", e);
+				// 파일이 없거나(지워짐/옮겨짐) 못 여는 형식이면 다음 곡으로 넘어간다.
+				// 자동재생 차단(NotAllowedError) 같은 다른 실패는 건너뛰지 않는다.
+				if (!this.#isSourceError(e)) return;
+				this.#failedInRow++;
+				// 목록 전체가 다 실패하면 무한히 돌지 않게 멈춘다.
+				if (this.#failedInRow >= playlistStore.current.length) {
+					this.#failedInRow = 0;
+					return;
+				}
+				handleNextSong(true);
+			});
 	};
+
+	/** 연속으로 재생에 실패한 곡 수 (다음 곡 건너뛰기가 무한 반복되지 않게) */
+	#failedInRow = 0;
+
+	#isSourceError(e: unknown) {
+		return (
+			(e instanceof DOMException && e.name === "NotSupportedError") ||
+			this.#audioElement.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+		);
+	}
 
 	pause = () => {
 		this.#audioElement.pause();
