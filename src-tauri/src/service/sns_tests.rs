@@ -391,7 +391,30 @@ async fn x_and_threadic_parse_meta_prompts_and_replies() {
     assert!(th_reply_parts.message.contains(">>1 (이름없음):"));
     assert!(th_reply_parts.message.contains(">>2 (이름없음): >>1 세라피나 아님?"));
     assert_eq!(
-        parse_threadic_reply(r#"{"author":"스레주","text":">>2 헐 맞음!"}"#, th_post, "Min"),
-        ("스레주".to_string(), ">>2 헐 맞음!".to_string())
+        parse_threadic_replies(
+            r#"{"comments":[{"author":"스레주","text":">>2 헐 맞음!"},{"author":"이름없음","text":">>3 나도 아까 봄ㅋㅋ"},{"author":"Min","text":">>1 내 이름이면 익명 폴백"}]}"#,
+            th_post,
+            "Min"
+        ),
+        vec![
+            ("스레주".to_string(), ">>2 헐 맞음!".to_string()),
+            ("이름없음".to_string(), ">>3 나도 아까 봄ㅋㅋ".to_string()),
+            ("이름없음".to_string(), ">>1 내 이름이면 익명 폴백".to_string()),
+        ]
+    );
+    assert_eq!(
+        parse_threadic_replies(r#"{"author":"스레주","text":">>2 단일 객체 호환"}"#, th_post, "Min"),
+        vec![("스레주".to_string(), ">>2 단일 객체 호환".to_string())]
+    );
+    assert_eq!(
+        parse_threadic_replies(
+            r#"[{"author":"","text":">>2 배열 형식"},{"author":"스레주","text":">>3 두번째"}]"#,
+            th_post,
+            "Min"
+        ),
+        vec![
+            ("이름없음".to_string(), ">>2 배열 형식".to_string()),
+            ("스레주".to_string(), ">>3 두번째".to_string()),
+        ]
     );
 }

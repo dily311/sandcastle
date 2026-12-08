@@ -712,25 +712,77 @@ pub async fn reply_parts(db: &SqlitePool, post: &SnsPost, owner: &str) -> Result
     })
 }
 
-/// 스레딕 답글 읽기: JSON `{"author","text"}`이면 작성자·본문을, 아니면 일반 글로 읽는다
-pub fn parse_threadic_reply(text: &str, post: &SnsPost, owner: &str) -> (String, String) {
+/// 스레딕 답글·갱신 읽기: `{"comments":[...]}` · `[...]` · `{"author","text"}` · 일반 글 모두 지원 (최대 6개)
+pub fn parse_threadic_replies(text: &str, post: &SnsPost, owner: &str) -> Vec<(String, String)> {
+    const MAX_REPLIES: usize = 6;
     let is_owner_op = post.author_kind == post.owner_kind && post.author_id.as_deref() == Some(post.owner_id.as_str());
-    let fallback_author = if is_owner_op { "이름없음".to_string() } else { "스레주".to_string() };
-    if let Some(tail) = json_tail(text) {
-        if let Some(Ok(c)) = serde_json::Deserializer::from_str(tail).into_iter::<RawComment>().next() {
-            let body = c.text.trim();
-            if !body.is_empty() {
-                let raw_author = c.author.trim();
-                let author = if raw_author.is_empty() || raw_author.eq_ignore_ascii_case(owner.trim()) || (is_owner_op && raw_author == "스레주") {
-                    fallback_author
-                } else {
-                    raw_author.to_string()
-                };
-                return (author, body.to_string());
+    let normalize = |raw_author: &str, raw_body: &str, fallback_op: bool| -> Option<(String, String)> {
+        let body = raw_body.trim();
+        if body.is_empty() {
+            return None;
+        }
+        let fallback = if is_owner_op || !fallback_op {
+            "이름없음".to_string()
+        } else {
+            "스레주".to_string()
+        };
+        let a = raw_author.trim();
+        let author = if a.is_empty() || a.eq_ignore_ascii_case(owner.trim()) || (is_owner_op && a == "스레주") {
+            fallback
+        } else {
+            a.to_string()
+        };
+        Some((author, body.to_string()))
+    };
+
+    // 1) JSON 배열 `[{"author", "text"}, ...]` (`[`가 `{`보다 먼저 올 때 우선 처리)
+    if let Some(i) = text.find('[') {
+        if text.find('{').is_none_or(|o| i < o) {
+            if let Some(Ok(list)) = serde_json::Deserializer::from_str(&text[i..]).into_iter::<Vec<RawComment>>().next() {
+                let out: Vec<_> = list
+                    .into_iter()
+                    .filter_map(|c| normalize(&c.author, &c.text, false))
+                    .take(MAX_REPLIES)
+                    .collect();
+                if !out.is_empty() {
+                    return out;
+                }
             }
         }
     }
-    (fallback_author, clean_reply(text, &post.author_name))
+
+    // 2) JSON 객체 `{"comments": [...]}` 또는 단일 `{"author", "text"}`
+    if let Some(tail) = json_tail(text) {
+        #[derive(Deserialize)]
+        struct MultiRoot {
+            #[serde(default)]
+            comments: Vec<RawComment>,
+            #[serde(default)]
+            replies: Vec<RawComment>,
+        }
+        if let Some(Ok(root)) = serde_json::Deserializer::from_str(tail).into_iter::<MultiRoot>().next() {
+            let list = if !root.comments.is_empty() { root.comments } else { root.replies };
+            if !list.is_empty() {
+                let out: Vec<_> = list
+                    .into_iter()
+                    .filter_map(|c| normalize(&c.author, &c.text, false))
+                    .take(MAX_REPLIES)
+                    .collect();
+                if !out.is_empty() {
+                    return out;
+                }
+            }
+        }
+        if let Some(Ok(c)) = serde_json::Deserializer::from_str(tail).into_iter::<RawComment>().next() {
+            if let Some(one) = normalize(&c.author, &c.text, true) {
+                return vec![one];
+            }
+        }
+    }
+
+    // 3) 일반 글 폴백
+    let body = clean_reply(text, &post.author_name);
+    normalize("", &body, true).into_iter().collect()
 }
 
 /// 답글 다듬기: 따옴표·"이름:" 머리를 떼고 한 덩어리로

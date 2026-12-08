@@ -184,10 +184,11 @@ pub const DEFAULT_SNS_THREADIC: &str = "You write an anonymous thread-style inte
 Format:
 {\"posts\":[{\"board\":\"잡담\",\"title\":\"catchy thread title\",\"author\":\"이름없음\",\"caption\":\"opening >>1 post body\",\"image\":\"\",\"likes\":14,\"minutesAgo\":25,\"comments\":[{\"author\":\"이름없음\",\"text\":\">>1 reply text\"},{\"author\":\"스레주\",\"text\":\">>2 OP follow-up\"}]}]}";
 
-/// 폰 인터넷(스레딕) 레스 답글: {{owner}} = 폰 주인, {{title}} = 스레드 제목
-pub const DEFAULT_SNS_THREADIC_REPLY: &str = "You write the next anonymous reply (res / 레스) in the Threadic-style thread titled \"{{title}}\" below, right after {{owner}}'s last reply.
-- Reply naturally in anonymous board style, referencing the latest reply with >>N when fitting.
-- Output either one JSON object {\"author\":\"스레주 or 이름없음\",\"text\":\"reply text\"} or just the reply text, in the language of the thread. No code fences or explanations.";
+/// 폰 인터넷(스레딕) 레스 답글·갱신: {{owner}} = 폰 주인, {{title}} = 스레드 제목
+pub const DEFAULT_SNS_THREADIC_REPLY: &str = "You write the next 2 to 4 anonymous replies (res / 레스) continuing the Threadic-style thread titled \"{{title}}\" below.
+- Write lively, natural replies in anonymous board style, referencing earlier replies with >>N when fitting (reacting to the latest res, to >>1, or to each other in sequence).
+- Never write a reply as {{owner}}. One or two replies may subtly mirror the speech habits of characters under [Accounts] browsing anonymously when fitting.
+- Output one JSON object and nothing else (no code fences): {\"comments\":[{\"author\":\"스레주 or 이름없음\",\"text\":\">>N reply text\"}]} in the language of the thread.";
 
 /// 폰 인터넷(스레딕) 새 스레드 반응: {{owner}} = 폰 주인
 pub const DEFAULT_SNS_THREADIC_REACT: &str = "{{owner}} just started a new anonymous thread (>>1) on a Threadic-style bulletin board below. Write how anonymous board users react, as one JSON object and nothing else (no code fences): {\"likes\": number of upvotes, \"comments\": [{\"author\": \"이름없음\", \"text\": \">>1 short anonymous reply\"}]}.

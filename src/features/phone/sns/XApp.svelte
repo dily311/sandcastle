@@ -586,6 +586,9 @@
 		display: flex;
 		flex-direction: column;
 	}
+	.scroll > * {
+		flex-shrink: 0;
+	}
 	.none {
 		padding: 44px 24px;
 		text-align: center;

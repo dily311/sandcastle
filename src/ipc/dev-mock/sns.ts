@@ -128,11 +128,19 @@ export const snsHandlers: Record<string, Handler> = {
 		const p = posts.find((x) => x.id === postId);
 		if (!p) throw new Error("게시물 없음");
 		const lastRes = p.comments.length + 1;
-		const c = p.app === "threadic"
-			? comment({ id: null, postId: p.id, authorKind: "extra", authorId: null, authorName: "이름없음", text: `>>${lastRes} 헐 진짜?? 나도 그거 궁금했음ㅋㅋ`, createdAt: null })
-			: comment({ id: null, postId: p.id, authorKind: p.authorKind, authorId: p.authorId ?? null, authorName: p.authorName, text: "고마워요! 다음에 같이 가요 😊", createdAt: null });
+		const now = Date.now();
+		if (p.app === "threadic") {
+			const added = [
+				comment({ id: null, postId: p.id, authorKind: "extra", authorId: null, authorName: "이름없음", text: `>>${lastRes} 헐 진짜?? 나도 그거 궁금했음ㅋㅋ`, createdAt: now }, now),
+				comment({ id: null, postId: p.id, authorKind: "extra", authorId: null, authorName: "스레주", text: `>>${lastRes + 1} 맞음 나도 방금 다시 확인했는데 그대로더라`, createdAt: now + 1 }, now + 1),
+				comment({ id: null, postId: p.id, authorKind: "extra", authorId: null, authorName: "이름없음", text: "오 흥미진진하네 계속 갱신 눌러야지", createdAt: now + 2 }, now + 2),
+			];
+			p.comments.push(...(added as never[]));
+			return added;
+		}
+		const c = comment({ id: null, postId: p.id, authorKind: p.authorKind, authorId: p.authorId ?? null, authorName: p.authorName, text: "고마워요! 다음에 같이 가요 😊", createdAt: now }, now);
 		p.comments.push(c as never);
-		return c;
+		return [c];
 	},
 	sns_react: async ({ postId }) => {
 		await new Promise((r) => setTimeout(r, 500));

@@ -352,7 +352,7 @@ fn resolve_sns_images(app: &AppHandle, parts: &mut feed::SnsParts) {
     }
 }
 
-/// 내 댓글에 게시물 주인이 답글 (5-M-2-5): 내가 댓글을 보낸 뒤 화면이 부른다 — AI 한 번. 새 답글을 돌려준다
+/// 내 댓글에 게시물 주인이 답글(스레딕은 갱신/답글 시 여러 익명 레스 생성): AI 한 번. 새로 저장된 댓글들을 순서대로 돌려준다
 #[tauri::command]
 #[specta::specta]
 pub async fn sns_reply(
@@ -362,7 +362,7 @@ pub async fn sns_reply(
     settings: State<'_, SettingsState<AppSetting>>,
     ai: State<'_, Arc<crate::service::ai::AiService>>,
     post_id: String,
-) -> Result<SnsComment> {
+) -> Result<Vec<SnsComment>> {
     plugins::require(&app, plugins::id::PHONE)?;
     let db = &state.db;
     let post = sns::get_sns_post(db, &post_id).await?;
@@ -387,45 +387,54 @@ pub async fn sns_reply(
     let wi = feed::world_info(db, &post.owner_kind, &post.owner_id, &ids, &sources).await?;
     let prompt = feed::assemble(db, &preset_id(&app), &owner, parts, wi).await?;
     let (text, _) = ask(&app, &settings, &tasks, &ai, "SNS 답글", &post.owner_id, prompt).await?;
-    let (author_kind, author_id, author_name, reply) = if post.app == "threadic" {
-        let (a_name, body) = feed::parse_threadic_reply(&text, &post, &owner);
-        let matched = accounts.iter().find(|a| a.name.trim().eq_ignore_ascii_case(a_name.trim()));
-        (
-            if matched.is_some() { "character".to_string() } else { "extra".to_string() },
-            matched.map(|a| a.id.clone()),
-            matched.map(|a| a.name.clone()).unwrap_or(a_name),
-            body,
-        )
+    let entries: Vec<(String, Option<String>, String, String)> = if post.app == "threadic" {
+        feed::parse_threadic_replies(&text, &post, &owner)
+            .into_iter()
+            .map(|(a_name, body)| {
+                let matched = accounts.iter().find(|a| a.name.trim().eq_ignore_ascii_case(a_name.trim()));
+                (
+                    if matched.is_some() { "character".to_string() } else { "extra".to_string() },
+                    matched.map(|a| a.id.clone()),
+                    matched.map(|a| a.name.clone()).unwrap_or(a_name),
+                    body,
+                )
+            })
+            .collect()
     } else {
-        (
-            post.author_kind.clone(),
-            post.author_id.clone(),
-            post.author_name.clone(),
-            feed::clean_reply(&text, &post.author_name),
-        )
+        let body = feed::clean_reply(&text, &post.author_name);
+        if body.is_empty() {
+            vec![]
+        } else {
+            vec![(post.author_kind.clone(), post.author_id.clone(), post.author_name.clone(), body)]
+        }
     };
-    if reply.is_empty() {
+    if entries.is_empty() {
         return Err(AppError::validation("답글이 비어 있음", None));
     }
-    let id = sns::upsert_sns_comments(
-        db,
-        &SnsCommentInput {
-            id: None,
-            post_id: post.id.clone(),
-            author_kind,
-            author_id,
-            author_name,
-            text: reply,
-            created_at: None,
-        },
-    )
-    .await?;
-    sns::get_sns_post(db, &post.id)
-        .await?
-        .comments
-        .into_iter()
-        .find(|c| c.id == id)
-        .ok_or_else(|| AppError::not_found("답글을 찾을 수 없음"))
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut created_ids = Vec::with_capacity(entries.len());
+    for (i, (author_kind, author_id, author_name, reply)) in entries.into_iter().enumerate() {
+        let id = sns::upsert_sns_comments(
+            db,
+            &SnsCommentInput {
+                id: None,
+                post_id: post.id.clone(),
+                author_kind,
+                author_id,
+                author_name,
+                text: reply,
+                created_at: Some(now + i as i64),
+            },
+        )
+        .await?;
+        created_ids.push(id);
+    }
+    let saved = sns::get_sns_post(db, &post.id).await?.comments;
+    let out: Vec<SnsComment> = created_ids.into_iter().filter_map(|id| saved.iter().find(|c| c.id == id).cloned()).collect();
+    if out.is_empty() {
+        return Err(AppError::not_found("답글을 찾을 수 없음"));
+    }
+    Ok(out)
 }
 
 /// 내 게시물에 연락처 캐릭터들의 반응 (5-M-2-5): 올린 뒤 화면이 부른다 — AI 한 번. 댓글·좋아요가 붙은 게시물을 돌려준다

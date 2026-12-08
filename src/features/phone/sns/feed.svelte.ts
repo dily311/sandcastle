@@ -165,14 +165,14 @@ class SnsFeed {
 	}
 	/** 답글을 기다리는 게시물 id */
 	waiting = $state<Record<string, boolean>>({});
-	/** 내 댓글에 게시물 주인의 답글 (AI 한 번 — 댓글 보내기가 실행 주체) */
+	/** 내 댓글에 게시물 주인의 답글 / 스레딕 갱신 (AI 한 번 — 여러 답글을 받을 수 있음) */
 	async reply(p: SnsPost) {
 		if (this.waiting[p.id]) return;
 		this.waiting[p.id] = true;
 		try {
-			const c = await call(commands.snsReply(p.id), src);
+			const added = await call(commands.snsReply(p.id), src);
 			const cur = this.posts.find((x) => x.id === p.id);
-			if (cur) cur.comments = [...cur.comments, c];
+			if (cur && added.length) cur.comments = [...cur.comments, ...added];
 		} catch {
 			// 알림은 call이 띄움 — 내 댓글은 남아 있다
 		} finally {

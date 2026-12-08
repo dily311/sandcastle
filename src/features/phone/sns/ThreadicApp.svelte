@@ -997,7 +997,11 @@
 		flex-direction: column;
 		gap: 7px;
 	}
+	.thread-scroll > * {
+		flex-shrink: 0;
+	}
 	.res {
+		flex-shrink: 0;
 		border: 1px solid var(--th-line);
 		border-radius: 6px;
 		background: var(--surface);
@@ -1196,6 +1200,9 @@
 		flex-direction: column;
 		gap: 10px;
 		background: var(--surface);
+	}
+	.compose > * {
+		flex-shrink: 0;
 	}
 	.field-group {
 		display: flex;
