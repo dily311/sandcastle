@@ -146,6 +146,8 @@
 			...(plugins.on("lint") ? [{ id: "lint", label: $_("chatView.tabLint"), icon: SpellCheck }] : []),
 			{ id: "branches", label: $_("chatView.tabBranches"), icon: GitBranch },
 			{ id: "assets", label: $_("chatView.tabAssets"), icon: Images },
+			// 다인봇 출연진 (M46)
+			{ id: "cast", label: $_("chatView.tabCast"), icon: Users },
 			...(plugins.on("slash") ? [{ id: "quickreply", label: $_("chatView.tabQuickReply"), icon: Zap }] : []),
 			...(plugins.on("status") ? [{ id: "status", label: $_("chatView.tabStatus"), icon: Variable }] : []),
 			// 일과 (5-O-6-1, ADR-041 ⑥): 스케줄 기능이 켜졌을 때 그 대화 캐릭터의 일과

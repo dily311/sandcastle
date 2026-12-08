@@ -7,6 +7,7 @@
 	import { importPresetPaths } from "$features/settings/presetImport";
 	import ChatAssetsTab from "./ChatAssetsTab.svelte";
 	import ChatTocTab from "./ChatTocTab.svelte";
+	import ChatCastTab from "$features/cast/ChatCastTab.svelte";
 	import NotesPanel from "./NotesPanel.svelte";
 	import BranchTree from "./BranchTree.svelte";
 	import BookPicker from "$features/lorebook/BookPicker.svelte";
@@ -443,6 +444,8 @@
 			{/if}
 			<VariablesPanel {conv} />
 		</div>
+	{:else if panel.tab === "cast"}
+		<div class="panel-body"><ChatCastTab conversationId={conv.id} /></div>
 	{:else if panel.tab === "assets"}
 		<ChatAssetsTab characterId={conv.characterId} {shownPreset} />
 	{:else if panel.tab === "branches"}

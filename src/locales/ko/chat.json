@@ -202,7 +202,8 @@
 		"sidePanelAria": "대화 패널",
 		"silentSaved": "몰래 보냈어요 (응답을 부르지 않음)",
 		"tabSchedule": "일과",
-		"tabPhone": "폰"
+		"tabPhone": "폰",
+		"tabCast": "출연진"
 	},
 	"chatPanel": {
 		"appDefault": "앱 기본값",
@@ -645,7 +646,8 @@
 		"wiHint": "이 캐릭터와 대화할 때 함께 쓰는 책",
 		"noWiBooks": "월드인포 책 없음",
 		"statusTplField": "상태창 틀",
-		"statusTplHint": "HTML. '{{getvar::이름}}'·'{{getglobalvar::이름}}'·'{{char}}'·'{{user}}'가 값으로 바뀜. 있으면 메시지의 상태창 대신 이것을 그림"
+		"statusTplHint": "HTML. '{{getvar::이름}}'·'{{getglobalvar::이름}}'·'{{char}}'·'{{user}}'가 값으로 바뀜. 있으면 메시지의 상태창 대신 이것을 그림",
+		"secCast": "다인봇 출연진"
 	},
 	"charGallery": {
 		"filterAll": "전부 {count}",
@@ -764,9 +766,6 @@
 		"charFallback": "캐릭터"
 	},
 	"lorebook": {
-		"castDefault": "기본",
-		"castEmotionAria": "감정 이름",
-		"castAdd": "그림 추가",
 		"filterAll": "전부 {count}",
 		"filterUsed": "쓰이는 것",
 		"filterUnused": "안 쓰이는 것",
@@ -1426,5 +1425,56 @@
 		"showChunks": "요약 조각 보기 ({count})",
 		"hideChunks": "요약 조각 숨기기",
 		"staleNotice": "원문이 바뀐 조각 {count}개 (그 뒤는 원문으로 보냄)"
+	},
+	"cast": {
+		"emotionDefault": "기본",
+		"emotionAria": "감정 이름",
+		"imagesAdd": "그림 추가",
+		"deleteTitle": "출연진 삭제",
+		"deleteMsg": "'{name}'과 그 그림을 지움. 되살릴 수 없음",
+		"deleteAria": "{name} 삭제",
+		"statusSaving": "저장 중…",
+		"statusFailed": "저장하지 못함",
+		"statusInvalid": "이름을 확인해 주세요",
+		"statusEditing": "고치는 중",
+		"statusSaved": "저장됨",
+		"enableAria": "{name} 켜기",
+		"unnamed": "(이름 없음)",
+		"alwaysBadge": "상시",
+		"avatarPick": "프사 고르기",
+		"avatarClear": "프사 지우기",
+		"nameField": "이름",
+		"nameHint": "AI에게 알리고 말머리(이름: 대사)에 쓰는 이름. | : < > 는 못 씀",
+		"descField": "설명",
+		"descHint": "이 사람의 설정. 다인봇이 켜졌을 때 로어북 항목처럼 들어감",
+		"alwaysLabel": "설명을 늘 보내기",
+		"alwaysDesc": "끄면 키워드가 최근 대화에 나올 때만 보냄",
+		"keysField": "키워드",
+		"keysHint": "비우면 이름이 키워드",
+		"keysAddAria": "키워드 추가",
+		"colorField": "색",
+		"imagesField": "감정 그림",
+		"imagesHint": "파일 이름이 감정 이름(smile.png → smile). 비우면 기본 그림",
+		"summaryNoDesc": "설명 없음 (이름만 알림)",
+		"summaryAlways": "설명을 늘 보냄",
+		"summaryByName": "'{name}'이 나오면 설명을 보냄",
+		"newPlaceholder": "새 출연진 이름",
+		"newAria": "새 출연진 이름",
+		"add": "더하기",
+		"charSwitch": "다인봇 켜기",
+		"charSwitchDesc": "켜면 이 캐릭터의 대화에서 출연진도 말하게 함 (대화방마다 바꿀 수 있음)",
+		"roomSwitchLabel": "이 대화방의 다인봇",
+		"modeFollowOn": "캐릭터 따름 (켜짐)",
+		"modeFollowOff": "캐릭터 따름 (꺼짐)",
+		"modeOn": "켜기",
+		"modeOff": "끄기",
+		"roomOnHint": "켜진 출연진이 대화에 나와요.",
+		"roomOffHint": "다인봇이 꺼져 있어 출연진을 보내지 않아요.",
+		"charCastTitle": "캐릭터 출연진",
+		"charCastEmpty": "캐릭터 편집에서 출연진을 더할 수 있어요.",
+		"offInCharacter": "캐릭터에서 꺼짐",
+		"hereAria": "{name}을 이 대화방에 내보내기",
+		"roomCastTitle": "대화방 출연진",
+		"roomCastHint": "이 대화방에만 나오는 사람. 같은 이름이면 캐릭터 출연진 대신 이쪽을 씀"
 	}
 }

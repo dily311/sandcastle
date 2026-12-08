@@ -3,7 +3,7 @@
 	// 로어북 항목 하나: 접힌 줄(켜기·제목·키워드) + 펼치면 편집. 고치면 잠시 뒤 저절로 저장
 	import { GripVertical, ChevronDown, ChevronRight, Copy, Trash2 } from "@lucide/svelte";
 	import { Badge, Field, IconButton, Input, Switch, TagInput, Textarea } from "$shared/ui";
-	import { CAST_CATEGORY, categoriesOf, entryTitle, isDraft, isValid, lorebook, type Entry } from "./lorebook.svelte";
+	import { categoriesOf, entryTitle, isDraft, isValid, lorebook, type Entry } from "./lorebook.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 
 	interface Props {
@@ -94,8 +94,7 @@
 	</div>
 	{#if open}
 		<div class="body">
-			<!-- '캐릭터' 항목은 대사 이름이 비면 제목이 AI에게 가므로 "보내지 않음" 안내를 뺌 (5-F-2-6) -->
-			<Field label={$_("lorebook.titleField")} hint={draft.category.trim() === CAST_CATEGORY ? undefined : $_("lorebook.titleHint")}>
+			<Field label={$_("lorebook.titleField")} hint={$_("lorebook.titleHint")}>
 				<Input bind:value={draft.comment} placeholder={draft.keys.join(", ") || $_("lorebook.titlePlaceholder")} />
 			</Field>
 			<Field label={$_("lorebook.catField")}>

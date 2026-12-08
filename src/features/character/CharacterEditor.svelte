@@ -16,6 +16,7 @@
 	import { library, type Character, type VarDef } from "./library.svelte";
 	import CharacterPhotos from "./CharacterPhotos.svelte";
 	import VarDefsEditor from "./VarDefsEditor.svelte";
+	import CharacterCast from "$features/cast/CharacterCast.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 
 	let { character }: { character: Character } = $props();
@@ -176,6 +177,7 @@
 		{ id: "prompt", label: $_("charEditor.secPrompt") },
 		{ id: "first", label: $_("charEditor.secFirst") },
 		{ id: "links", label: $_("charEditor.secLinks") },
+		{ id: "cast", label: $_("charEditor.secCast") },
 		...(varsOn ? [{ id: "vars", label: $_("charEditor.secVars") }] : []),
 	]);
 	let body: HTMLDivElement | undefined = $state();
@@ -302,6 +304,13 @@
 					<Field label={$_("charEditor.wiField")} hint={$_("charEditor.wiHint")}>
 						<BookPicker label={$_("charEditor.wiField")} value={worldInfoIds} onchange={(ids) => (worldInfoIds = ids)} />
 					</Field>
+				</div>
+			</section>
+			<!-- 다인봇 출연진 (M46): 바로 저장 -->
+			<section id="ce-cast">
+				<h2>{$_("charEditor.secCast")}</h2>
+				<div class="card">
+					<CharacterCast characterId={character.id} />
 				</div>
 			</section>
 			{#if varsOn}
