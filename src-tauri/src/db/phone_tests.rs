@@ -1,4 +1,4 @@
-//! 대화방 폰 (폰 개편 1단계): host_conversation_id · 커스텀 연락처 · 대화방 폰 연락처
+//! 대화방 폰 (폰 개편 1단계): host_conversation_id · 출연진 연락처(M46) · 대화방 폰 연락처
 use sqlx::SqlitePool;
 
 use super::{
@@ -6,7 +6,10 @@ use super::{
     phone::{self, Who},
 };
 use crate::{
-    models::conversation::{ConversationInput, PhoneCustomContactInput},
+    models::{
+        cast::{CastMember, CastMemberInput},
+        conversation::ConversationInput,
+    },
     service::data::trash::{self, TrashKind},
 };
 
@@ -39,25 +42,38 @@ fn conv(character_id: &str, mode: &str, host: Option<&str>, meta: Option<serde_j
     }
 }
 
-fn custom(host: Option<&str>, name: &str) -> PhoneCustomContactInput {
-    PhoneCustomContactInput {
-        id: None,
-        host_conversation_id: host.map(str::to_string),
-        owner_kind: None,
-        owner_id: None,
-        name: name.into(),
-        description: "barista at the corner cafe".into(),
-        avatar: None,
-        avatar_fit: None,
-        color: None,
-        status: String::new(),
-    }
+/// 대화방 출연진 (대화방 폰의 출연진 연락처)
+async fn room_cast(db: &SqlitePool, host: &str, name: &str) -> CastMember {
+    crate::service::chat::cast::upsert_member(
+        db,
+        CastMemberInput {
+            id: None,
+            character_id: None,
+            conversation_id: Some(host.into()),
+            name: name.into(),
+            description: "barista at the corner cafe".into(),
+            avatar: None,
+            avatar_fit: None,
+            color: None,
+            status: String::new(),
+            always_active: false,
+            keys: vec![],
+            enabled: true,
+        },
+    )
+    .await
+    .unwrap()
 }
 
-const ME: Who<'static> = Who {
-    kind: "persona",
-    id: "default",
-};
+/// 대화방 출연진 이름 (순서대로)
+async fn room_cast_names(db: &SqlitePool, host: &str) -> Vec<(String, String)> {
+    super::cast::list_conversation_cast(db, host)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|m| (m.id, m.name))
+        .collect()
+}
 
 async fn count(db: &SqlitePool, sql: &str) -> i64 {
     sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_string())).fetch_one(db).await.unwrap()
@@ -94,41 +110,15 @@ async fn hosted_phone_conversation_keeps_its_host() {
 }
 
 #[tokio::test]
-async fn custom_contacts_by_host_and_by_owner() {
-    let (_d, _base, db) = app_db().await;
+async fn cast_contact_phone_conversation_is_found_and_goes_with_the_member() {
+    let (_d, base, db) = app_db().await;
     character(&db, "sera", "Seraphina").await;
     let host = create_conversation(&db, conv("sera", "chat", None, None)).await.unwrap();
-    let a = phone::upsert_custom_contact(&db, &custom(Some(&host.id), "Mina"), ME).await.unwrap();
-    let b = phone::upsert_custom_contact(&db, &custom(Some(&host.id), "Joon"), ME).await.unwrap();
-    let g = phone::upsert_custom_contact(&db, &custom(None, "Global"), ME).await.unwrap();
-    assert_eq!((a.sort_order, b.sort_order, g.sort_order), (0, 1, 0));
-    let in_room: Vec<String> = phone::list_custom_contacts_of_host(&db, &host.id)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|c| c.name)
-        .collect();
-    assert_eq!(in_room, vec!["Mina", "Joon"]);
-    let global: Vec<String> = phone::list_custom_contacts_of_owner(&db, ME)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|c| c.name)
-        .collect();
-    assert_eq!(global, vec!["Global"], "대화방 소속은 전역 목록에 섞이지 않음");
-
-    // 고치기: 소속은 그대로
-    let mut edit = custom(None, "Mina Park");
-    edit.id = Some(a.id.clone());
-    edit.status = "on shift".into();
-    let a2 = phone::upsert_custom_contact(&db, &edit, ME).await.unwrap();
-    assert_eq!((a2.name.as_str(), a2.status.as_str()), ("Mina Park", "on shift"));
-    assert_eq!(a2.host_conversation_id.as_deref(), Some(host.id.as_str()));
-
-    // 커스텀 연락처와의 폰 대화: meta.phone.contact로 찾고, 연락처를 지우면 대화도 지워진다
-    let meta = serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": "default" }, "contact": { "kind": "custom", "id": a.id } } });
+    let a = room_cast(&db, &host.id, "Mina").await;
+    // 출연진과의 폰 대화: meta.phone.contact로 찾고, 출연진을 지우면 대화도 지워진다
+    let meta = serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": "default" }, "contact": { "kind": "cast", "id": a.id } } });
     let p = create_conversation(&db, conv("sera", "phone", Some(&host.id), Some(meta))).await.unwrap();
-    let found = phone::find_hosted_phone_conversation(&db, &host.id, Who { kind: "custom", id: &a.id })
+    let found = phone::find_hosted_phone_conversation(&db, &host.id, Who { kind: "cast", id: &a.id })
         .await
         .unwrap();
     assert_eq!(found.as_deref(), Some(p.id.as_str()));
@@ -137,9 +127,9 @@ async fn custom_contacts_by_host_and_by_owner() {
         .await
         .unwrap();
     assert!(as_char.is_none());
-    assert!(phone::delete_custom_contact(&db, &a.id).await.unwrap());
+    crate::service::chat::cast::delete_member(&db, &base, &a.id).await.unwrap();
     assert_eq!(count(&db, &format!("SELECT COUNT(*) FROM conversations WHERE id = '{}'", p.id)).await, 0);
-    assert!(!phone::delete_custom_contact(&db, &a.id).await.unwrap());
+    assert_eq!(count(&db, &format!("SELECT COUNT(*) FROM conversations WHERE id = '{}'", host.id)).await, 1);
 }
 
 #[tokio::test]
@@ -164,13 +154,13 @@ async fn chat_contacts_follow_character_and_host_deletes() {
     assert!(phone::remove_chat_contact(&db, &host.id, "kai").await.unwrap());
     assert!(phone::list_chat_contacts(&db, &host.id).await.unwrap().is_empty());
 
-    // 호스트 대화방을 지우면 소속 폰 대화·커스텀 연락처·대화방 연락처가 같이 지워진다
+    // 호스트 대화방을 지우면 소속 폰 대화·대화방 출연진·대화방 연락처가 같이 지워진다
     phone::add_chat_contact(&db, &host.id, "kai").await.unwrap();
-    phone::upsert_custom_contact(&db, &custom(Some(&host.id), "Mina"), ME).await.unwrap();
+    room_cast(&db, &host.id, "Mina").await;
     create_conversation(&db, conv("kai", "phone", Some(&host.id), None)).await.unwrap();
     sqlx::query("DELETE FROM conversations WHERE id = ?").bind(&host.id).execute(&db).await.unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM conversations").await, 0);
-    assert_eq!(count(&db, "SELECT COUNT(*) FROM phone_custom_contacts").await, 0);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM cast_members").await, 0);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM chat_phone_contacts").await, 0);
 }
 
@@ -181,8 +171,8 @@ async fn trashing_host_takes_and_restores_its_phone() {
     character(&db, "kai", "Kai").await;
     let host = create_conversation(&db, conv("sera", "chat", None, None)).await.unwrap();
     phone::add_chat_contact(&db, &host.id, "kai").await.unwrap();
-    let mina = phone::upsert_custom_contact(&db, &custom(Some(&host.id), "Mina"), ME).await.unwrap();
-    let meta = serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": "default" }, "contact": { "kind": "custom", "id": mina.id } } });
+    let mina = room_cast(&db, &host.id, "Mina").await;
+    let meta = serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": "default" }, "contact": { "kind": "cast", "id": mina.id } } });
     let p1 = create_conversation(&db, conv("kai", "phone", Some(&host.id), None)).await.unwrap();
     let p2 = create_conversation(&db, conv("sera", "phone", Some(&host.id), Some(meta))).await.unwrap();
     sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES ('m1', ?, 1, 'user', 'hi', 1, 1)")
@@ -194,14 +184,14 @@ async fn trashing_host_takes_and_restores_its_phone() {
     let item = trash::move_to_trash(&db, &base, TrashKind::Conversation, &host.id).await.unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM conversations").await, 0);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM messages").await, 0);
-    assert_eq!(count(&db, "SELECT COUNT(*) FROM phone_custom_contacts").await, 0);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM cast_members").await, 0);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM chat_phone_contacts").await, 0);
 
     trash::restore(&db, &base, &item.id).await.unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM conversations").await, 3);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM messages WHERE id = 'm1'").await, 1);
     assert_eq!(phone::list_chat_contacts(&db, &host.id).await.unwrap().len(), 1);
-    assert_eq!(phone::list_custom_contacts_of_host(&db, &host.id).await.unwrap().len(), 1);
+    assert_eq!(room_cast_names(&db, &host.id).await.len(), 1);
     for id in [&p1.id, &p2.id] {
         let c = get_conversation(&db, id).await.unwrap();
         assert_eq!(c.host_conversation_id.as_deref(), Some(host.id.as_str()));
@@ -209,27 +199,28 @@ async fn trashing_host_takes_and_restores_its_phone() {
 }
 
 #[tokio::test]
-async fn custom_contact_is_the_other_side_of_the_prompt() {
+async fn cast_contact_is_the_other_side_of_the_prompt() {
     use crate::service::chat::phone::sides;
-    let (_d, _base, db) = app_db().await;
+    let (_d, base, db) = app_db().await;
     character(&db, "sera", "Seraphina").await;
     let host = create_conversation(&db, conv("sera", "chat", None, None)).await.unwrap();
-    let mina = phone::upsert_custom_contact(&db, &custom(Some(&host.id), "Mina"), ME).await.unwrap();
+    let mina = room_cast(&db, &host.id, "Mina").await;
     let ch = super::conversation::get_character(&db, "sera").await.unwrap();
     let persona = super::conversation::get_persona(&db, "default").await.unwrap();
-    let meta = serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": "default" }, "contact": { "kind": "custom", "id": mina.id } } });
+    let meta = serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": "default" }, "contact": { "kind": "cast", "id": mina.id } } });
     let (me, other, swap) = sides(&db, Some(&meta), &ch, &persona).await.unwrap();
     assert_eq!((me.kind.as_str(), me.id.as_str()), ("persona", "default"));
-    assert_eq!((other.kind.as_str(), other.name.as_str()), ("custom", "Mina"));
+    assert_eq!((other.kind.as_str(), other.name.as_str()), ("cast", "Mina"));
     assert_eq!(other.description, "barista at the corner cafe");
     assert!(other.character_id().is_none(), "캐릭터 이미지 에셋은 쓰지 않음");
-    assert!(swap, "{{char}}를 커스텀 인물로 바꿔야 함");
+    assert!(swap, "{{char}}를 출연진 인물로 바꿔야 함");
     // 캐릭터 연락처(meta.phone 없음)는 그대로
     let (_, other, swap) = sides(&db, None, &ch, &persona).await.unwrap();
     assert_eq!(other.name, "Seraphina");
     assert!(!swap);
     // 지운 연락처면 알기 쉬운 오류
-    phone::delete_custom_contact(&db, &mina.id).await.unwrap();
+    sqlx::query("DELETE FROM cast_members WHERE id = ?").bind(&mina.id).execute(&db).await.unwrap();
+    let _ = &base;
     assert!(sides(&db, Some(&meta), &ch, &persona).await.is_err());
 }
 
@@ -274,15 +265,15 @@ async fn msg(db: &SqlitePool, conv: &str, id: &str, seq: i64, at: i64) {
 #[tokio::test]
 async fn branching_host_copies_its_phone_up_to_the_branch_time() {
     use crate::service::chat::room_phone::branch_room_phones;
-    let (_d, _base, db) = app_db().await;
+    let (_d, base, db) = app_db().await;
     character(&db, "sera", "Seraphina").await;
     character(&db, "kai", "Kai").await;
     let host = create_conversation(&db, conv("sera", "chat", None, None)).await.unwrap();
     msg(&db, &host.id, "h1", 1, 100).await;
     msg(&db, &host.id, "h2", 2, 300).await;
     phone::add_chat_contact(&db, &host.id, "kai").await.unwrap();
-    let mina = phone::upsert_custom_contact(&db, &custom(Some(&host.id), "Mina"), ME).await.unwrap();
-    let meta = serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": "default" }, "contact": { "kind": "custom", "id": mina.id } } });
+    let mina = room_cast(&db, &host.id, "Mina").await;
+    let meta = serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": "default" }, "contact": { "kind": "cast", "id": mina.id } } });
     let with_mina = create_conversation(&db, conv("sera", "phone", Some(&host.id), Some(meta))).await.unwrap();
     msg(&db, &with_mina.id, "m1", 1, 150).await;
     msg(&db, &with_mina.id, "m2", 2, 250).await;
@@ -294,7 +285,8 @@ async fn branching_host_copies_its_phone_up_to_the_branch_time() {
     // h2(300)에서 분기
     let new_host = super::chat_ui::copy_conversation(&db, &host.id, "branch", Some("h2")).await.unwrap();
     assert_eq!(get_conversation(&db, &new_host).await.unwrap().host_conversation_id, None);
-    assert_eq!(branch_room_phones(&db, &host.id, &new_host, 300).await.unwrap(), 1);
+    let cast_map = crate::service::chat::cast::copy_room_cast(&db, &base, &host.id, &new_host).await.unwrap();
+    assert_eq!(branch_room_phones(&db, &host.id, &new_host, 300, &cast_map).await.unwrap(), 1);
 
     let phones = phone::list_hosted_phone_conversations(&db, &new_host).await.unwrap();
     assert_eq!(phones.len(), 1);
@@ -305,21 +297,21 @@ async fn branching_host_copies_its_phone_up_to_the_branch_time() {
         .await
         .unwrap();
     assert_eq!(ids, vec!["m1", "m2"], "분기 시각 이후 문자는 빠짐");
-    // 커스텀 연락처는 새 대화방 소속 새 id로, 폰 대화도 그 id를 가리킴
-    let new_customs = phone::list_custom_contacts_of_host(&db, &new_host).await.unwrap();
+    // 대화방 출연진은 새 대화방 소속 새 id로, 폰 대화도 그 id를 가리킴
+    let new_customs = room_cast_names(&db, &new_host).await;
     assert_eq!(new_customs.len(), 1);
-    assert_ne!(new_customs[0].id, mina.id);
+    assert_ne!(new_customs[0].0, mina.id);
     let contact_id = copied
         .meta
         .as_ref()
         .and_then(|m| m.pointer("/phone/contact/id"))
         .and_then(|v| v.as_str())
         .unwrap();
-    assert_eq!(contact_id, new_customs[0].id);
+    assert_eq!(contact_id, new_customs[0].0);
     assert_eq!(phone::list_chat_contacts(&db, &new_host).await.unwrap().len(), 1);
     // 원래 대화방은 그대로
     assert_eq!(phone::list_hosted_phone_conversations(&db, &host.id).await.unwrap().len(), 2);
-    assert_eq!(phone::list_custom_contacts_of_host(&db, &host.id).await.unwrap()[0].id, mina.id);
+    assert_eq!(room_cast_names(&db, &host.id).await[0].0, mina.id);
 
     // 폰 대화를 분기하면 같은 대화방에 남는다
     let phone_branch = super::chat_ui::copy_conversation(&db, &with_mina.id, "pb", Some("m2")).await.unwrap();
@@ -349,4 +341,61 @@ async fn global_sns_memory_is_only_for_global_phone() {
     assert!(include_global_sns(MemoryScope::PhoneMsg, &g), "전역 폰은 전역 SNS 기억을 씀");
     assert!(!include_global_sns(MemoryScope::PhoneMsg, &r), "대화방 폰은 안 씀");
     assert!(!include_global_sns(MemoryScope::Chat, std::slice::from_ref(&room.id)), "일반 대화는 안 씀");
+}
+
+#[tokio::test]
+async fn room_custom_contacts_become_room_cast_by_944() {
+    // 943까지 돌린 DB에 커스텀 연락처·그 폰 대화·SNS 글을 넣고 944를 돌린다
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let mut m = sqlx::migrate!("src/db/migrations");
+    m.migrations = m.migrations.iter().filter(|m| m.version <= 943).cloned().collect::<Vec<_>>().into();
+    m.run(&pool).await.unwrap();
+    sqlx::query(
+        r#"INSERT INTO conversations (id, title, mode, meta, created_at, updated_at) VALUES
+           ('room', 'r', 'chat', NULL, 0, 0),
+           ('p', 'p', 'phone', '{"phone":{"owner":{"kind":"persona","id":"d"},"contact":{"kind":"custom","id":"mina"}}}', 0, 0)"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO phone_custom_contacts (id, host_conversation_id, name, description, status, created_at) VALUES
+         ('mina', 'room', 'Mina', 'barista', 'busy', 0), ('g', NULL, 'Global', '', '', 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sns_posts (id, app, owner_kind, owner_id, author_kind, author_id, author_name, caption, created_at) VALUES
+         ('s', 'instagram', 'persona', 'd', 'custom', 'mina', 'Mina', 'hi', 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::migrate!("src/db/migrations").run(&pool).await.unwrap();
+
+    let cast: Vec<(String, Option<String>, String, String)> = sqlx::query_as("SELECT id, conversation_id, name, status FROM cast_members")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(cast, vec![("mina".into(), Some("room".into()), "Mina".into(), "busy".into())], "전역 것은 버림");
+    let kind: String = sqlx::query_scalar("SELECT json_extract(meta, '$.phone.contact.kind') FROM conversations WHERE id = 'p'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kind, "cast");
+    let author: String = sqlx::query_scalar("SELECT author_kind FROM sns_posts WHERE id = 's'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(author, "cast");
+    let gone: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'phone_custom_contacts'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(gone, 0);
 }

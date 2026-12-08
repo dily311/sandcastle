@@ -5,7 +5,7 @@ use sqlx::FromRow;
 /// 앱 이름 (같은 저장소를 쓰고 앱별 슬롯·스킨으로 나눈다)
 pub const APPS: &[&str] = &["instagram", "x", "threadic"];
 /// 올린 사람 종류: 캐릭터·페르소나, 또는 AI가 만든 곁다리 계정
-pub const AUTHOR_KINDS: &[&str] = &["character", "persona", "extra", "custom"];
+pub const AUTHOR_KINDS: &[&str] = &["character", "persona", "extra", "cast"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

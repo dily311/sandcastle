@@ -179,23 +179,32 @@ async fn room_feed_is_separate_and_goes_with_its_host() {
         ["room"]
     );
 
-    // 대화방 폰 계정: 대화방 캐릭터 + 더한 캐릭터 + 커스텀 연락처
+    // 대화방 폰 계정: 대화방 캐릭터 + 더한 캐릭터 + 출연진(캐릭터 출연진 중 여기서 끈 것 빼고 + 대화방 출연진)
     crate::db::phone::add_chat_contact(&db, "room", "aria").await.unwrap();
-    sqlx::query("INSERT INTO phone_custom_contacts (id, host_conversation_id, owner_id, name, description, created_at) VALUES ('cafe', 'room', 'min', 'Cafe Owner', 'kind barista', 0)")
+    sqlx::query(
+        "INSERT INTO cast_members (id, character_id, conversation_id, name, description, sort_order, created_at) VALUES
+         ('rina', 'sera', NULL, 'Rina', 'sister', 0, 0),
+         ('off', 'sera', NULL, 'Off Here', '', 1, 0),
+         ('cafe', NULL, 'room', 'Cafe Owner', 'kind barista', 0, 0)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO conversation_cast_off (conversation_id, cast_member_id, created_at) VALUES ('room', 'off', 0)")
         .execute(&db)
         .await
         .unwrap();
     let accs = room_accounts(&db, "room").await.unwrap();
     assert_eq!(
         accs.iter().map(|a| (a.kind.as_str(), a.id.as_str())).collect::<Vec<_>>(),
-        [("character", "sera"), ("character", "aria"), ("custom", "cafe")]
+        [("character", "sera"), ("character", "aria"), ("cast", "rina"), ("cast", "cafe")]
     );
     assert_eq!(room_owner(&db, "room").await.unwrap(), "min");
 
-    // 커스텀 연락처가 쓴 글은 author_kind = custom
+    // 출연진이 쓴 글은 author_kind = cast
     let text = r#"{"posts":[{"author":"Cafe Owner","caption":"new latte","image":"","likes":2,"minutesAgo":5,"comments":[{"author":"Aria","text":"yum"}]}]}"#;
     let items = parse_posts(text, "instagram", "persona", "min", "Min", &accs, 1_000_000).unwrap();
-    assert_eq!((items[0].0.author_kind.as_str(), items[0].0.author_id.as_deref()), ("custom", Some("cafe")));
+    assert_eq!((items[0].0.author_kind.as_str(), items[0].0.author_id.as_deref()), ("cast", Some("cafe")));
     assert_eq!(items[0].1[0].author_kind, "character");
 
     sqlx::query("DELETE FROM conversations WHERE id = 'room'").execute(&db).await.unwrap();

@@ -684,51 +684,6 @@ pub struct PhoneContact {
     pub last_proactive_at: Option<i64>,
 }
 
-/// 캐릭터 카드가 아닌 폰 연락처 (단역·지인 등). 대화방 소속이면 `host_conversation_id`, 전역 폰이면 주인(owner)에 딸린다
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct PhoneCustomContact {
-    pub id: String,
-    pub host_conversation_id: Option<String>,
-    /// "persona" | "character" (전역 폰 주인. 대화방 소속이면 그 대화방의 페르소나)
-    pub owner_kind: String,
-    pub owner_id: String,
-    pub name: String,
-    pub description: String,
-    pub avatar: Option<String>,
-    pub avatar_fit: Option<String>,
-    pub color: Option<String>,
-    pub status: String,
-    pub sort_order: i64,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-/// 커스텀 연락처 만들기·고치기 (id가 없으면 새로 만듦)
-#[derive(Debug, Clone, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct PhoneCustomContactInput {
-    #[serde(default)]
-    pub id: Option<String>,
-    #[serde(default)]
-    pub host_conversation_id: Option<String>,
-    #[serde(default)]
-    pub owner_kind: Option<String>,
-    #[serde(default)]
-    pub owner_id: Option<String>,
-    pub name: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default)]
-    pub avatar: Option<String>,
-    #[serde(default)]
-    pub avatar_fit: Option<String>,
-    #[serde(default)]
-    pub color: Option<String>,
-    #[serde(default)]
-    pub status: String,
-}
-
 /// 대화방 폰에 더한 다른 캐릭터 (호스트 대화방의 캐릭터는 늘 들어 있어 적지 않는다)
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, specta::Type)]
 #[serde(rename_all = "camelCase")]
