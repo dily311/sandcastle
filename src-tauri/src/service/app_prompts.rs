@@ -256,17 +256,6 @@ pub fn peek_summary_line(summary: &str, preset: &PresetPrompts) -> String {
     pick_in(preset, "peekSummaryLine", |p| &p.peek_summary_line, DEFAULT_PEEK_SUMMARY_LINE).replace("{{peek_summary}}", summary)
 }
 
-/// 넘어가기 요약 지시 (5-M-6-1): 이 대화의 맥락 끝에 붙는다. {{switch_to}} = 넘어갈 곳, {{switch_first}} = 요약할 범위의 첫 메시지 앞부분
-pub const DEFAULT_SWITCH_SUMMARY: &str = "[Scene handoff]
-The story is about to move {{switch_to}}. Summarize what happened in the latest part of this conversation (from \"{{switch_first}}\" to the end) in two to four sentences, in the third person and past tense: where they were, what happened, what was said or agreed, and how the scene ended. Write in the same language as the conversation. Output only the summary, with no title or tags.";
-
-/// 넘어가기 요약 한 줄 (5-M-6-1): 도착한 쪽 연결 글 맨 앞. {{handoff_where}} = 떠나온 곳, {{handoff}} = 요약
-pub const DEFAULT_SWITCH_HANDOFF: &str = "[What just happened {{handoff_where}}, right before this] {{handoff}}";
-
-/// AI가 넘어가기 제안 (5-M-6-3): 옵션이 켜졌을 때 응답마다 규칙 끝에. {{switch_to}} = 넘어갈 곳
-pub const DEFAULT_SWITCH_OFFER: &str = "[Moving the scene]
-If at the end of this reply the story naturally moves {{switch_to}} (for example they part ways and promise to text, or agree to meet up), add <switch/> as the very last thing. Use it only at such a turning point, not every reply. Never mention or explain the tag; it becomes a button for the user.";
-
 /// 기억 그래프 구조화 추출 지시 (5-P-9, ADR-042): 반드시 영어 기본값, 사용자가 설정 > 기억 그래프에서 수정 가능
 pub const DEFAULT_MEMORY_GRAPH_EXTRACT: &str = "You are a structured long-term memory extractor for roleplay and chat conversations.
 Rules:
@@ -381,33 +370,6 @@ pub fn memory_graph_recall_header(preset: &PresetPrompts) -> String {
     )
 }
 
-fn switch_to_text(to: &str) -> &'static str {
-    match to {
-        "phone" => "to text messages on the phone",
-        _ => "back to meeting in person (the main story)",
-    }
-}
-
-pub fn switch_offer(to: &str, preset: &PresetPrompts) -> String {
-    pick_in(preset, "switchOffer", |p| &p.switch_offer, DEFAULT_SWITCH_OFFER).replace("{{switch_to}}", switch_to_text(to))
-}
-
-pub fn switch_summary(to: &str, first: &str, preset: &PresetPrompts) -> String {
-    let to = switch_to_text(to);
-    pick_in(preset, "switchSummary", |p| &p.switch_summary, DEFAULT_SWITCH_SUMMARY)
-        .replace("{{switch_to}}", to)
-        .replace("{{switch_first}}", first)
-}
-pub fn switch_handoff(from: &str, text: &str, preset: &PresetPrompts) -> String {
-    let at = match from {
-        "phone" => "on the phone",
-        _ => "in person",
-    };
-    pick_in(preset, "switchHandoff", |p| &p.switch_handoff, DEFAULT_SWITCH_HANDOFF)
-        .replace("{{handoff_where}}", at)
-        .replace("{{handoff}}", text)
-}
-
 /// 연결 글 틀 (from = 상대가 "phone"이면 폰 대화의 글, 아니면 일반 대화의 글)
 pub fn phone_link(from: &str, preset: &PresetPrompts) -> String {
     match from {
@@ -502,9 +464,6 @@ impl PresetPrompts {
         "phoneLinkChat",
         "peekSummary",
         "peekSummaryLine",
-        "switchSummary",
-        "switchHandoff",
-        "switchOffer",
         "gameRules",
         "sceneRules",
         "giveItemRule",
@@ -592,9 +551,6 @@ pub fn defaults() -> AppPrompts {
         phone_link_chat: default_slot(DEFAULT_PHONE_LINK_CHAT),
         peek_summary: default_slot(DEFAULT_PEEK_SUMMARY),
         peek_summary_line: default_slot(DEFAULT_PEEK_SUMMARY_LINE),
-        switch_summary: default_slot(DEFAULT_SWITCH_SUMMARY),
-        switch_handoff: default_slot(DEFAULT_SWITCH_HANDOFF),
-        switch_offer: default_slot(DEFAULT_SWITCH_OFFER),
         memory_graph_extract: default_slot(DEFAULT_MEMORY_GRAPH_EXTRACT),
         memory_graph_static_header: default_slot(DEFAULT_MEMORY_GRAPH_STATIC_HEADER),
         memory_graph_recall_header: default_slot(DEFAULT_MEMORY_GRAPH_RECALL_HEADER),

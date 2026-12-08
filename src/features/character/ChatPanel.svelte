@@ -8,7 +8,6 @@
 	import ChatAssetsTab from "./ChatAssetsTab.svelte";
 	import ChatTocTab from "./ChatTocTab.svelte";
 	import NotesPanel from "./NotesPanel.svelte";
-	import PhoneLinkRow from "./PhoneLinkRow.svelte";
 	import BranchTree from "./BranchTree.svelte";
 	import BookPicker from "$features/lorebook/BookPicker.svelte";
 	import ContextMeter from "./ContextMeter.svelte";
@@ -572,7 +571,6 @@
 						</div>
 					{/if}
 				</div>
-				{#if plugins.on("phone") && conv.mode !== "phone"}<PhoneLinkRow {conv} />{/if}
 			</section>
 			<hr />
 			<section>

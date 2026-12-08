@@ -98,7 +98,6 @@ pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     ("plugin-setting/phone/replyLife", Scope::Shared), // 답장 반응 (ADR-038)
     ("plugin-setting/phone/proactive", Scope::Device), // 선톡은 이 기기에서 돌고 요금이 나감
     ("plugin-setting/phone/proactiveBackground", Scope::Device),
-    ("plugin-setting/phone/switchOffer", Scope::Shared), // AI가 넘어가기 제안 (5-M-6-3) — 이야기 설정
     ("plugin-setting/prompts", Scope::Shared),
     ("plugin-setting/ghost", Scope::Device),      // 대필 API·옵션은 기기마다
     ("plugin-setting/quickReply", Scope::Shared), // 빠른 답장 세트는 내가 쓴 글이라 같이 씀

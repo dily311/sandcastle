@@ -290,13 +290,12 @@ function addMsg(conv: Conv, role: "user" | "assistant", content: string, ago: nu
 	// 다인봇 감정 말머리 (5-F-2-4 확인용)
 	addMsg(b, "assistant", "유나|smile: 안녕하세요! 저는 견습 마법사예요.\n유나|cry: 그런데 길을 잃었어요…\nSeraphina: 걱정 마요, 데려다줄게요.", 299);
 	const c = addConv({ title: "성 앞의 약속", characterId: "aria" }, 1500);
-	// AI가 넘어가기 제안 (5-M-6-3): 응답 끝 <switch/>를 뗀 자리
-	addMsg(c, "assistant", '"기사가 되면 꼭 지켜줄게. 도착하면 문자할게."', 1500, { info: { model: "gemini-3.7-flash", switchOffer: "phone" } });
+	addMsg(c, "assistant", '"기사가 되면 꼭 지켜줄게. 도착하면 문자할게."', 1500, { info: { model: "gemini-3.7-flash" } });
 	// 폰 대화 (Min의 폰)
 	const p = addConv({ title: "Seraphina", characterId: "sera", mode: "phone" }, 8);
 	addMsg(p, "assistant", "눈 떴어요?\n어제 숲에서 쓰러져 있길래 데려왔어요", 10);
 	addMsg(p, "user", "여기 어디예요??", 9);
-	addMsg(p, "assistant", "제 오두막이에요\n조금 더 쉬어요\n일어나면 거실로 나와요", 8, { info: { model: "gemini-3.7-flash", switchOffer: "chat" } });
+	addMsg(p, "assistant", "제 오두막이에요\n조금 더 쉬어요\n일어나면 거실로 나와요", 8, { info: { model: "gemini-3.7-flash" } });
 	// 폰 생활감 (5-A-5): 반응이 붙은 내 말, 30초 뒤 읽고 90초 뒤 오는 답
 	addMsg(p, "user", "고마워요 ㅠㅠ", 3, { reaction: "❤️", reactionAt: now() - 2 * MIN });
 	addMsg(p, "user", "지금 뭐 해요?", 1);
@@ -321,17 +320,6 @@ const conv = (id: string) => {
 	const c = convs.find((c) => c.id === id);
 	if (!c) throw { code: "RESOURCE_NOT_FOUND", category: "NOT_FOUND", message: "대화를 찾을 수 없음", retryable: false };
 	return c;
-};
-type PhoneLink = { on: boolean; id: string | null };
-const linkOf = (c: Conv): PhoneLink => ({ on: false, id: null, ...((c.meta as { phoneLink?: PhoneLink } | null)?.phoneLink ?? {}) });
-/** 대화 meta.phoneLink 바꾸기 (onlyIfPointsTo가 있으면 그 대화를 가리킬 때만) */
-const setLink = (id: string, link: PhoneLink | null, onlyIfPointsTo?: string) => {
-	const c = convs.find((x) => x.id === id);
-	if (!c || (onlyIfPointsTo && linkOf(c).id !== onlyIfPointsTo)) return;
-	const meta: Record<string, unknown> = { ...((c.meta as object) ?? {}) };
-	if (link) meta.phoneLink = link;
-	else delete meta.phoneLink;
-	c.meta = meta as never;
 };
 const msgsOf = (id: string) => messages.filter((m) => m.conversationId === id).sort((a, b) => a.createdAt - b.createdAt);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -702,66 +690,6 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		const m = messages.find((x) => x.id === id);
 		if (m) m.meta = meta as never;
 		return null;
-	},
-	// 폰 ↔ 대화 연결 (5-H-1): service/chat/link.rs 흉내 — meta.phoneLink = { on, id }
-	link_phone_conversation: ({ conversationId, otherId }) => {
-		const a = conv(conversationId);
-		const b = conv(otherId);
-		for (const c of [a, b]) {
-			const old = linkOf(c).id;
-			if (old && old !== a.id && old !== b.id) setLink(old, null, c.id);
-		}
-		setLink(a.id, { on: true, id: b.id });
-		setLink(b.id, { on: true, id: a.id });
-		return view(a);
-	},
-	unlink_phone_conversation: ({ conversationId }) => {
-		const c = conv(conversationId);
-		const l = linkOf(c);
-		if (l.id) setLink(l.id, null, c.id);
-		setLink(c.id, l.on ? { on: true, id: null } : null);
-		return view(c);
-	},
-	set_phone_link_on: ({ conversationId, on }) => {
-		const c = conv(conversationId);
-		const l = linkOf(c);
-		const other = l.id ? convs.find((x) => x.id === l.id) : undefined;
-		if (other && linkOf(other).id === c.id) setLink(other.id, { ...linkOf(other), on: on as boolean });
-		setLink(c.id, { ...l, on: on as boolean });
-		return view(c);
-	},
-	list_phone_link_candidates: ({ conversationId }) => {
-		const me = conv(conversationId);
-		return convs.filter((c) => c.id !== me.id && (c.mode === "phone") !== (me.mode === "phone") && c.characterId === me.characterId).map(view);
-	},
-	get_phone_link_partner: ({ conversationId }) => {
-		const me = conv(conversationId);
-		const l = linkOf(me);
-		const o = l.on && l.id ? convs.find((x) => x.id === l.id) : undefined;
-		return o && linkOf(o).id === me.id ? view(o) : null;
-	},
-	// 넘어가기 요약 (5-M-6-1): 가짜 요약을 이어진 상대 대화 meta에
-	phone_switch_summary: ({ conversationId }) => {
-		const me = conv(conversationId);
-		const l = linkOf(me);
-		const o = l.on && l.id ? convs.find((x) => x.id === l.id) : undefined;
-		if (!o) throw new Error("이어진 대화가 없음");
-		const at = Date.now();
-		const h = { text: "(가짜 요약) 두 사람은 역 앞에서 헤어졌고, 도착하면 연락하기로 했다.", from: me.mode === "phone" ? "phone" : "chat", at };
-		o.meta = { ...((o.meta as object) ?? {}), phoneHandoff: h };
-		me.meta = { ...((me.meta as object) ?? {}), phoneSwitchedAt: at };
-		return h;
-	},
-	set_phone_handoff: ({ conversationId, text }) => {
-		const c = conv(conversationId);
-		const meta: Record<string, unknown> = { ...((c.meta as object) ?? {}) };
-		const h = meta.phoneHandoff as { text: string } | undefined;
-		if (h) {
-			if (String(text).trim()) meta.phoneHandoff = { ...h, text: String(text).trim() };
-			else delete meta.phoneHandoff;
-		}
-		c.meta = meta as never;
-		return view(c);
 	},
 	patch_conversation_meta: ({ id, patch }) => {
 		const c = conv(id);

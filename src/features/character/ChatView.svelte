@@ -14,7 +14,6 @@
 	import { silentSend } from "$app/silentSend.svelte";
 	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, Eye, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, PenLine, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, Undo2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable, Smartphone, ArrowRightLeft, CalendarClock } from "@lucide/svelte";
 	import MoveConvDialog from "./MoveConvDialog.svelte";
-	import { switchSides, takeFirstReply } from "$features/phone/switch.svelte";
 	import { bookmarks, bookmarksOf, type ChatBookmark } from "./bookmarks";
 	import { findTextRange } from "./highlight";
 	import { childrenOf, pathOf } from "./branches";
@@ -102,8 +101,6 @@
 				stick = false;
 				void tick().then(() => jumpTo(p.msg));
 			} else void scrollToEnd(true);
-			// AI 제안으로 넘어왔으면 캐릭터가 먼저 한 번 (5-M-6-4)
-			if (takeFirstReply(s.convId)) void s.send("");
 		});
 	});
 

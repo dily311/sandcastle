@@ -197,12 +197,6 @@
 					<Input type="number" min="1" max="50" value={String(plug.phone.linkBudgetPercent ?? 10)} aria-label={$_("phoneExtra.linkBudgetLabel")} onchange={(e) => save("phone", { linkBudgetPercent: clampInt(e.currentTarget.value, 1, 50, 10) })} />
 				</label>
 			</div>
-			<!-- AI가 넘어가기 제안 (5-M-6-3): 켜면 응답마다 지시 글이 들어감 -->
-			<div class="row-toggle">
-				<span>{$_("phoneSwitch.offerOption")}</span>
-				<Switch checked={!!plug.phone.switchOffer} label={$_("phoneSwitch.offerOption")} hideLabel onchange={(v) => save("phone", { switchOffer: v })} />
-			</div>
-			<p class="hint">{$_("phoneSwitch.offerCost")}</p>
 		</section>
 
 		<section>
@@ -262,9 +256,6 @@
 					<PromptSlotEditor key="phoneLinkChat" desc={$_("phoneExtra.linkChatPromptDesc")} vars={"{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}"} />
 					<PromptSlotEditor key="peekSummary" desc={$_("phoneExtra.peekSummaryPromptDesc")} vars={"<summary>"} />
 					<PromptSlotEditor key="peekSummaryLine" desc={$_("phoneExtra.peekSummaryLineDesc")} vars={"{{peek_summary}}"} />
-					<PromptSlotEditor key="switchOffer" desc={$_("phoneSwitch.offerPromptDesc")} vars={"{{switch_to}} · <switch/>"} />
-					<PromptSlotEditor key="switchSummary" desc={$_("phoneExtra.switchSummaryDesc")} vars={"{{switch_to}} · {{switch_first}}"} />
-					<PromptSlotEditor key="switchHandoff" desc={$_("phoneExtra.switchHandoffDesc")} vars={"{{handoff_where}} · {{handoff}}"} />
 				</div>
 				<div class="prompt-group">
 					<h5>{$_("phoneExtra.snsPromptHeading")}</h5>

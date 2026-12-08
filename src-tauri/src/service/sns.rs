@@ -140,7 +140,7 @@ pub async fn accounts(db: &SqlitePool, owner_kind: &str, owner_id: &str) -> Resu
 
 /// 폰 주인 폰에서 그 캐릭터와의 대화 (페르소나 폰: 대화 캐릭터, 캐릭터 폰: meta.phone의 주인·연락처)
 fn is_owner_chat_with(c: &Conversation, owner_kind: &str, owner_id: &str, character_id: &str) -> bool {
-    if c.mode != "phone" {
+    if c.mode != "phone" || c.host_conversation_id.is_some() {
         return false;
     }
     match phone_meta(c.meta.as_ref()) {
@@ -149,7 +149,7 @@ fn is_owner_chat_with(c: &Conversation, owner_kind: &str, owner_id: &str, charac
     }
 }
 
-/// 넣을 수 있는 대화: 계정마다 폰 대화와 그 대화에 이어진 일반 대화
+/// 넣을 수 있는 대화: 계정마다 폰 주인 폰의 그 캐릭터 대화 (전역 폰은 일반 대화와 이어지지 않는다)
 pub async fn sources(db: &SqlitePool, owner_kind: &str, owner_id: &str, accounts: &[Account]) -> Result<Vec<SnsSource>> {
     let all = get_all_conversations(db).await?;
     let mut out = vec![];
@@ -162,15 +162,6 @@ pub async fn sources(db: &SqlitePool, owner_kind: &str, owner_id: &str, accounts
                 character_id: a.id.clone(),
                 character_name: a.name.clone(),
             });
-            if let Some(chat) = link::partner(db, c).await? {
-                out.push(SnsSource {
-                    conversation_id: chat.id.clone(),
-                    kind: "chat".into(),
-                    title: chat.title.clone(),
-                    character_id: a.id.clone(),
-                    character_name: a.name.clone(),
-                });
-            }
         }
     }
     Ok(out)

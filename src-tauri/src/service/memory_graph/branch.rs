@@ -23,7 +23,7 @@ use crate::error::{AppError, Result};
 use super::{
     node_embed_hash,
     repo::node_snapshot_json,
-    static_block::{self, linked_partner_id, StaticMemoryChangeReason},
+    static_block::{self, linked_ids, StaticMemoryChangeReason},
     BranchCloneReport, ConfidenceLevel, EdgeKind, MemoryFrame, MemoryNode, MemoryScope, MemorySubjectType, MemoryType, NodeLifecycle, NodeOrigin, OutboxOp,
     PromotionState, RevisionActor, RevisionEventKind, SourceRef,
 };
@@ -233,7 +233,7 @@ pub async fn clone_for_branch(
     branch_seq: i64,
     include_linked_shared: bool,
 ) -> Result<BranchCloneReport> {
-    let partner_id = linked_partner_id(db, parent_conv_id).await;
+    let linked = linked_ids(db, parent_conv_id).await;
     let new_conv = crate::db::conversation::get_conversation(db, new_conv_id).await?;
     let new_scope = if new_conv.mode == "phone" { MemoryScope::PhoneMsg } else { MemoryScope::Chat };
 
@@ -310,7 +310,7 @@ pub async fn clone_for_branch(
 
     // 3) 외부 shared 노드 수집:
     //    (a) superseded_by로 참조되는 외부 노드는 다단계(2-hop 이상)까지 BFS로 끝까지 수집해 폐기 노드 부활 방지
-    //    (b) include_linked_shared == true이면 phoneLink 상대 대화의 활성 shared 노드도 분기 시점 기준으로 상한(200) 내 포함
+    //    (b) include_linked_shared == true이면 이어진 대화(대화방 폰 ↔ 호스트)들의 활성 shared 노드도 분기 시점 기준으로 상한(200) 내 포함
     let mut queue: VecDeque<String> = VecDeque::new();
     let mut queued_ext: HashSet<String> = HashSet::new();
     for rec in &selected {
@@ -361,7 +361,7 @@ pub async fn clone_for_branch(
     }
 
     if include_linked_shared {
-        if let Some(pid) = partner_id.as_deref() {
+        for pid in &linked {
             let partner_shared_ids: Vec<String> = sqlx::query_scalar(
                 "SELECT id FROM memory_nodes
                  WHERE conversation_id = ?1

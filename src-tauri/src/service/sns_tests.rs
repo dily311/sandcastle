@@ -69,7 +69,12 @@ async fn prompt_carries_accounts_summaries_and_recent_lines_but_not_hidden_peek_
     let db = pool().await;
     let phone_conv = new_conv(&db, "sera", "phone", "Seraphina").await;
     let chat = new_conv(&db, "sera", "chat", "숲에서 깨어남").await;
-    link::link(&db, &chat, &phone_conv).await.unwrap();
+    // 대화방 폰은 전역 SNS의 출처가 아니다
+    sqlx::query("INSERT INTO conversations (id, title, character_id, persona_id, mode, host_conversation_id, created_at, updated_at) VALUES ('room', 'r', 'sera', 'min', 'phone', ?, 0, 0)")
+        .bind(&chat)
+        .execute(&db)
+        .await
+        .unwrap();
     let aria_phone = new_conv(&db, "aria", "phone", "Aria").await;
     say(&db, &phone_conv, 1, "user", "내일 장 보러 갈래?", None).await;
     say(&db, &phone_conv, 2, "assistant", "좋아요, 약초도 사요", None).await;
@@ -85,7 +90,11 @@ async fn prompt_carries_accounts_summaries_and_recent_lines_but_not_hidden_peek_
     assert_eq!(accounts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Seraphina", "Aria"]);
     let sources = sources(&db, "persona", "min", &accounts).await.unwrap();
     let kinds: Vec<_> = sources.iter().map(|s| (s.conversation_id.as_str(), s.kind.as_str())).collect();
-    assert_eq!(kinds, [(phone_conv.as_str(), "phone"), (chat.as_str(), "chat"), (aria_phone.as_str(), "phone")]);
+    assert_eq!(
+        kinds,
+        [(phone_conv.as_str(), "phone"), (aria_phone.as_str(), "phone")],
+        "전역 폰만 (이어진 일반 대화·대화방 폰 없음)"
+    );
 
     let now = HashMap::from([("sera".to_string(), "picking herbs".to_string())]);
     let (parts, used) = feed_parts(&db, "instagram", "Min", 10, &accounts, &sources, std::slice::from_ref(&aria_phone), &now)
@@ -99,10 +108,10 @@ async fn prompt_carries_accounts_summaries_and_recent_lines_but_not_hidden_peek_
     );
     let text = &parts.message;
     assert!(text.contains("Min: 내일 장 보러 갈래?") && text.contains("Seraphina: 좋아요, 약초도 사요"));
-    assert!(text.contains("Summary: Min woke up in Seraphina's cottage.") && text.contains("*늑대가 운다*"));
+    assert!(!text.contains("Min woke up") && !text.contains("*늑대가 운다*"), "일반 대화는 넣지 않음");
     assert!(!text.contains("비밀 메모") && !text.contains("엿보기 원문"), "숨김·엿보기는 빠짐");
     assert!(!text.contains("검술 연습"), "끈 대화는 읽지 않음");
-    assert_eq!(used.iter().map(|s| s.conversation_id.clone()).collect::<Vec<_>>(), [phone_conv, chat]);
+    assert_eq!(used.iter().map(|s| s.conversation_id.clone()).collect::<Vec<_>>(), [phone_conv]);
 }
 
 #[test]

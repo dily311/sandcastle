@@ -16,14 +16,7 @@ use crate::{
         conversation::{ChatPhoneContact, Conversation, ConversationInput, Message, PhoneContact, PhoneCustomContact, PhoneCustomContactInput},
         settings::AppSetting,
     },
-    service::{
-        app_prompts::PresetPrompts,
-        chat::{
-            chat_manager::ChatManager,
-            link,
-            switch::{self, Handoff},
-        },
-    },
+    service::chat::chat_manager::ChatManager,
     state::AppState,
     sys::{plugins, settings::SettingsState},
     task::{CreateTaskRequest, TaskManager, TaskOwner, TaskType},
@@ -217,87 +210,6 @@ pub async fn phone_generate_profile(
                 .map_err(into_app_error)
         })
         .await
-}
-
-// ---------- 폰 ↔ 대화 연결 (5-H-1, ADR-034 ⓐ) ----------
-
-/// 대화(일반 또는 폰)와 상대 대화를 잇고 "폰과 연결"을 켠다. 고친 대화를 돌려준다
-#[tauri::command]
-#[specta::specta]
-pub async fn link_phone_conversation(app: AppHandle, state: State<'_, AppState>, conversation_id: String, other_id: String) -> Result<Conversation> {
-    plugins::require(&app, plugins::id::PHONE)?;
-    link::link(&state.db, &conversation_id, &other_id).await?;
-    Ok(conversation::get_conversation(&state.db, &conversation_id).await?)
-}
-
-/// 연결을 풀어 두 쪽 모두 처음 상태로
-#[tauri::command]
-#[specta::specta]
-pub async fn unlink_phone_conversation(state: State<'_, AppState>, conversation_id: String) -> Result<Conversation> {
-    link::unlink(&state.db, &conversation_id).await?;
-    Ok(conversation::get_conversation(&state.db, &conversation_id).await?)
-}
-
-/// 대화 옵션 "폰과 연결" 켜기/끄기 (고른 상대는 남김)
-#[tauri::command]
-#[specta::specta]
-pub async fn set_phone_link_on(app: AppHandle, state: State<'_, AppState>, conversation_id: String, on: bool) -> Result<Conversation> {
-    if on {
-        plugins::require(&app, plugins::id::PHONE)?;
-    }
-    link::set_on(&state.db, &conversation_id, on).await?;
-    Ok(conversation::get_conversation(&state.db, &conversation_id).await?)
-}
-
-/// 이을 수 있는 상대 대화 목록
-#[tauri::command]
-#[specta::specta]
-pub async fn list_phone_link_candidates(app: AppHandle, state: State<'_, AppState>, conversation_id: String) -> Result<Vec<Conversation>> {
-    plugins::require(&app, plugins::id::PHONE)?;
-    link::candidates(&state.db, &conversation_id).await
-}
-
-/// 넘어가기 요약 (5-M-6-1, ADR-034 추가 5-M-6): 떠나는 대화(`conversation_id`)에서 그사이 일을 요약해 이어진 상대 대화에 둔다.
-/// 사용자가 넘어가기를 누를 때만 부른다(요금, 작업 하나). 그사이 대화가 없으면 AI를 부르지 않고 null
-#[tauri::command]
-#[specta::specta]
-pub async fn phone_switch_summary(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    tasks: State<'_, Arc<TaskManager>>,
-    settings: State<'_, SettingsState<AppSetting>>,
-    conversation_id: String,
-) -> Result<Option<Handoff>> {
-    plugins::require(&app, plugins::id::PHONE)?;
-    let from = conversation::get_conversation(&state.db, &conversation_id).await?;
-    let to = link::partner(&state.db, &from)
-        .await?
-        .ok_or_else(|| AppError::validation("이어진 대화가 없음", None))?;
-    let preset = PresetPrompts::load(&state.db, from.prompt_preset_id.as_deref().unwrap_or_default()).await;
-    let now = chrono::Utc::now().timestamp_millis();
-    let (app, db, settings, tasks) = (&app, &state.db, &settings, &tasks);
-    switch::summarize(db, &from, &to, &preset, now, |instruction| async move {
-        let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, "phone", "넘어가기 요약", false).owner_ref(&conversation_id);
-        tasks
-            .run_inline(job, |cancel| async move {
-                ChatManager
-                    .quiet_gen(app, db, settings, &conversation_id, &instruction, None, &cancel)
-                    .await
-                    .map(|(text, _, _)| text)
-                    .map_err(into_app_error)
-            })
-            .await
-    })
-    .await
-}
-
-/// 받은 넘어가기 요약 고치기 (빈 글이면 지움). 고친 대화를 돌려준다
-#[tauri::command]
-#[specta::specta]
-pub async fn set_phone_handoff(state: State<'_, AppState>, conversation_id: String, text: String) -> Result<Conversation> {
-    let c = conversation::get_conversation(&state.db, &conversation_id).await?;
-    switch::edit_handoff(&state.db, &c, &text).await?;
-    Ok(conversation::get_conversation(&state.db, &conversation_id).await?)
 }
 
 /// 선톡 다음 확인 (5-A-8). 타이머가 없으면(기능 꺼짐) `next_at`이 None
@@ -642,6 +554,10 @@ pub async fn delete_phone_custom_contact(state: State<'_, AppState>, id: String)
     if !phone::delete_custom_contact(&state.db, &id).await? {
         return Err(AppError::not_found("연락처를 찾을 수 없습니다"));
     }
+    // 지운 폰 대화의 공유 기억이 호스트 대화방의 정적 기억 캐시에 남지 않게
+    crate::service::memory_graph::static_block::invalidate_all_with_reason(
+        crate::service::memory_graph::static_block::StaticMemoryChangeReason::PhoneLinkChanged,
+    );
     Ok(())
 }
 

@@ -981,12 +981,6 @@ pub struct AppPrompts {
     pub peek_summary: PromptSlot,
     /// 연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약)
     pub peek_summary_line: PromptSlot,
-    /// 넘어가기 요약 지시 (5-M-6-1, {{switch_to}}·{{switch_first}})
-    pub switch_summary: PromptSlot,
-    /// 도착한 쪽 연결 글 맨 앞의 넘어가기 요약 한 줄 ({{handoff_where}}·{{handoff}})
-    pub switch_handoff: PromptSlot,
-    /// AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}})
-    pub switch_offer: PromptSlot,
     /// 기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값, {{summary_lang}} = 요약 언어)
     pub memory_graph_extract: PromptSlot,
     /// 기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값)
@@ -1095,8 +1089,6 @@ pub struct PhoneSetting {
     pub proactive: bool,
     /// 앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐
     pub proactive_background: bool,
-    /// AI가 넘어가기 제안 (5-M-6-3): 장면이 폰/만남으로 넘어갈 때 응답 끝 태그 → 말풍선 아래 단추. 기본 꺼짐 (응답마다 지시 토큰)
-    pub switch_offer: bool,
 }
 
 impl Default for PhoneSetting {
@@ -1113,7 +1105,6 @@ impl Default for PhoneSetting {
             reply_life: false,
             proactive: false,
             proactive_background: false,
-            switch_offer: false,
         }
     }
 }

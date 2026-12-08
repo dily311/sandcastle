@@ -37,7 +37,7 @@ use crate::{
 use super::{
     lang_rules, node_embed_hash, node_embed_text, normalized_content_hash, recall,
     repo::{self, CreateNodeInput, ListNodesFilter, ProposeUpdateInput, SupersedeInput},
-    static_block::linked_partner_id,
+    static_block::linked_ids,
     sync_index, ConfidenceLevel, EdgeKind, EmbeddingThresholds, MemoryFrame, MemoryNode, MemoryScope, MemorySubjectType, MemoryType, NodeLifecycle, NodeOrigin,
     PromotionState, ProposalKind, SourceRef,
 };
@@ -1221,8 +1221,8 @@ pub async fn run_extract_batch(
 ) -> Result<(ExtractReport, Value)> {
     let ctx = ctx.clone();
     let batch: Vec<ExtractMessage> = batch.to_vec();
-    // 현재 대화 + phoneLink 상대 shared 노드를 모두 모은 뒤 이번 배치와 관련성이 높은 Top-K(15개)를 선정 (5-P-8 4.1)
-    let partner_id = linked_partner_id(db, &ctx.conversation_id).await;
+    // 현재 대화 + 이어진 대화(대화방 폰 ↔ 호스트)의 shared 노드를 모두 모은 뒤 이번 배치와 관련성이 높은 Top-K(15개)를 선정 (5-P-8 4.1)
+    let linked = linked_ids(db, &ctx.conversation_id).await;
     let all_active = repo::list_nodes(
         db,
         &ListNodesFilter {
@@ -1237,7 +1237,7 @@ pub async fn run_extract_batch(
         .into_iter()
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(ctx.conversation_id.as_str());
-            let in_partner_shared = n.promotion == PromotionState::Shared && partner_id.as_deref().is_some_and(|pid| n.conversation_id.as_deref() == Some(pid));
+            let in_partner_shared = n.promotion == PromotionState::Shared && n.conversation_id.as_ref().is_some_and(|c| linked.contains(c));
             in_self || in_partner_shared
         })
         .collect();
