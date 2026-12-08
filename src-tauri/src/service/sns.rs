@@ -177,12 +177,20 @@ pub async fn feed_world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, 
     if let Some(h) = host {
         let conv = crate::db::conversation::get_conversation(db, h).await?;
         let mut seen: std::collections::HashSet<String> = out.iter().map(|e| e.id.clone()).collect();
-        for mut e in get_all_conv_worldinfo_book_with_entries(db, h, &conv.character_id, owner_id).await? {
+        for e in get_all_conv_worldinfo_book_with_entries(db, h, &conv.character_id, owner_id).await? {
             if seen.insert(e.id.clone()) {
-                if e.category.trim() == crate::service::chat::cast::CAST_CATEGORY {
-                    e.constant = true;
-                }
                 out.push(e);
+            }
+        }
+        // 대화방 출연진 (M46): 계정 캐릭터의 출연진처럼 상시로
+        let members: Vec<_> = crate::db::cast::list_conversation_cast(db, h)
+            .await?
+            .into_iter()
+            .filter(|m| m.enabled != 0)
+            .collect();
+        for e in crate::service::chat::cast::cast_world_info(&members) {
+            if seen.insert(e.id.clone()) {
+                out.push(WorldInfoEntry { constant: true, ..e });
             }
         }
     }
