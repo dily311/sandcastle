@@ -557,5 +557,13 @@
 		.cta {
 			flex-wrap: wrap;
 		}
+		/* 커버가 없을 때의 가운데 맞춤이 세로 배치에서는 제목을 가운데로 밀어 버림 */
+		.profile.no-cover {
+			align-items: stretch;
+		}
+		/* 줄 오른쪽 버튼 셋에 밀려 게임 시각·턴이 잘리지 않게 두 줄까지 */
+		.t small {
+			white-space: normal;
+		}
 	}
 </style>

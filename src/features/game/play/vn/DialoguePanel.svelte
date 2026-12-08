@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
-	import { AudioLines, ChevronLeft, ChevronRight, ChevronsRight, Clock, Copy, DoorOpen, EyeOff, ImagePlus, Languages, LogOut, MapPin, Maximize2, MessageCircle, Minimize2, Pencil, Play, RefreshCw, ScrollText, Search, Send, Square, Volume2, VolumeX } from "@lucide/svelte";
+	import { AudioLines, ChevronLeft, ChevronRight, ChevronsRight, Clock, Copy, DoorOpen, Ellipsis, EyeOff, ImagePlus, Languages, LogOut, MapPin, Maximize2, MessageCircle, Minimize2, Pencil, Play, RefreshCw, ScrollText, Search, Send, Square, Volume2, VolumeX } from "@lucide/svelte";
 	import type { PlayAction } from "../playUtils";
-	import { HtmlView } from "$shared/ui";
+	import { ContextMenu, HtmlView, type MenuItem } from "$shared/ui";
+	import { layout } from "$app/layout.svelte";
 	import { wholeHtmlBlock } from "$shared/html/blocks";
 	import type { Choice, StageLine } from "$features/game/types";
 	import { isNarration } from "../playUtils";
@@ -88,6 +89,70 @@
 	/** 선택지나 입력칸이 뜰 때도 마지막 대사를 대사창 안에 유지해 맥락을 잃지 않게 함 */
 	const showLine = $derived(Boolean(p.line || p.sceneDescription) && (!p.scriptFinished || hasChoices || p.canSendInput));
 
+	// ---- 대사 동작 메뉴: 데스크톱은 대사창 오른쪽 클릭, 휴대폰은 대사창을 길게 누르면 바텀 시트 (⋯ 버튼으로도 열림) ----
+	let menu = $state<{ x: number; y: number; align?: "start" | "end" } | null>(null);
+	const menuItems = $derived<MenuItem[]>([
+		{ label: $_("gameUi.copyLineAria"), icon: Copy, disabled: !showLine, onselect: p.onCopy },
+		{ label: $_("gameUi.editReplyTitle"), icon: Pencil, disabled: !p.canEditMessage || p.editing, onselect: p.onEdit },
+		{ label: $_("gameUi.regenReplyTitle"), icon: RefreshCw, disabled: !p.canEditMessage, onselect: p.onRegenerate },
+		{ label: p.translated ? $_("gameUi.showOrigTitle") : $_("gameUi.translateLineTitle"), icon: Languages, visible: !!p.onTranslate, checked: p.translated, disabled: !showLine || p.translating, onselect: () => p.onTranslate?.() },
+		{ label: p.speaking ? $_("gameUi.stopSpeakTitle") : $_("gameUi.speakLineTitle"), icon: AudioLines, visible: !!p.onSpeak, checked: p.speaking, disabled: !showLine, onselect: () => p.onSpeak?.() },
+		{ label: $_("gameUi.drawSceneTitle"), icon: ImagePlus, visible: !!p.onDraw, disabled: !showLine || p.drawing, onselect: () => p.onDraw?.() },
+		{ label: p.autoAdvance ? $_("gameUi.stopAutoTitle") : $_("gameUi.autoTitle"), icon: p.autoAdvance ? Square : Play, separator: true, onselect: p.onToggleAuto },
+		{ label: $_("gameUi.skipAria"), icon: ChevronsRight, disabled: !p.isReadingScript, onselect: p.onSkip },
+		{ label: $_("gameUi.logAria"), icon: ScrollText, separator: true, onselect: p.onLog },
+		{ label: $_("gameUi.hideUiAria"), icon: EyeOff, onselect: p.onHide },
+		{ label: p.bgmMuted ? $_("gameUi.unmuteTitle") : $_("gameUi.muteTitle"), icon: p.bgmMuted ? VolumeX : Volume2, onselect: p.onToggleMute },
+		// 좁은 화면은 사이드바가 서랍이라 집중 모드가 뜻이 없음
+		{ label: p.focusMode ? $_("gameUi.focusOffTitle") : $_("gameUi.focusOnTitle"), icon: p.focusMode ? Minimize2 : Maximize2, visible: !layout.narrow, checked: p.focusMode, onselect: p.onToggleFocus },
+	]);
+	/** 입력칸·편집칸은 브라우저 기본 메뉴(붙여넣기 등)를 그대로 둔다 */
+	const isField = (t: EventTarget | null) => t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
+	function onContextMenu(e: MouseEvent) {
+		if (isField(e.target)) return;
+		e.preventDefault();
+		// 휴대폰은 보통 길게 누르기 타이머가 먼저 연다. WebView가 타이머 전에 contextmenu를 보내면(누르기가 취소됨) 여기서 연다
+		if (layout.mobile) {
+			if (menu) return;
+			clearPress();
+			longPressed = true;
+		}
+		menu = { x: e.clientX, y: e.clientY };
+	}
+	let pressTimer: ReturnType<typeof setTimeout> | undefined;
+	let pressStart: { x: number; y: number } | null = null;
+	/** 길게 눌러 메뉴를 연 뒤 따라오는 click은 대사 넘기기로 쓰지 않는다 */
+	let longPressed = false;
+	function clearPress() {
+		clearTimeout(pressTimer);
+		pressTimer = undefined;
+		pressStart = null;
+	}
+	function onPressDown(e: PointerEvent) {
+		if (!layout.mobile || isField(e.target)) return;
+		clearPress();
+		longPressed = false;
+		pressStart = { x: e.clientX, y: e.clientY };
+		pressTimer = setTimeout(() => {
+			longPressed = true;
+			menu = { x: e.clientX, y: e.clientY };
+		}, 450);
+	}
+	function onPressMove(e: PointerEvent) {
+		if (pressStart && Math.hypot(e.clientX - pressStart.x, e.clientY - pressStart.y) > 10) clearPress();
+	}
+	function onLineClick() {
+		if (longPressed) {
+			longPressed = false;
+			return;
+		}
+		p.onStageClick();
+	}
+	function openMenuFrom(e: MouseEvent) {
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		menu = { x: r.right, y: r.top - 4, align: "end" };
+	}
+
 	function submit(e: SubmitEvent) {
 		e.preventDefault();
 		p.onSubmitInput();
@@ -126,7 +191,17 @@
 			{/if}
 		</div>
 	{/if}
-	<section class="dialogue" aria-live="polite">
+	<!-- svelte-ignore a11y_no_static_element_interactions (같은 메뉴를 ⋯ 버튼으로도 열 수 있음) -->
+	<section
+		class="dialogue"
+		aria-live="polite"
+		oncontextmenu={onContextMenu}
+		onpointerdown={onPressDown}
+		onpointermove={onPressMove}
+		onpointerup={clearPress}
+		onpointerleave={clearPress}
+		onpointercancel={clearPress}
+	>
 		{#if p.editing}
 			<!-- 메시지 전체를 고침: 한 줄에 하나씩, 대사는 `이름: 내용`, 지문은 이름 없이 -->
 			<div class="edit">
@@ -150,7 +225,7 @@
 			{#if showLine}
 				{#if !narration && p.speakerName}<span class="speaker">{p.speakerName}</span>{/if}
 				{#if htmlCode}<div class="html-line"><HtmlView code={htmlCode} /></div>{/if}
-				<button class="line" type="button" onclick={p.onStageClick} disabled={!p.isReadingScript} title={p.isReadingScript ? $_("gameUi.nextSpaceTitle") : undefined}>
+				<button class="line" type="button" onclick={onLineClick} disabled={!p.isReadingScript} title={p.isReadingScript ? $_("gameUi.nextSpaceTitle") : undefined}>
 					<span class:narration>{htmlCode ? "" : text}</span>
 					{#if p.isReadingScript}<span class="next-mark" aria-hidden="true">▼</span>{/if}
 				</button>
@@ -173,9 +248,9 @@
 							disabled={p.isLoading}
 						/>
 						{#if p.isLoading && p.onCancel}
-							<button class="g-btn primary" type="button" onclick={p.onCancel}><Square />{$_("gameUi.stopBtn")}</button>
+							<button class="g-btn primary send" type="button" aria-label={$_("gameUi.stopBtn")} title={$_("gameUi.stopBtn")} onclick={p.onCancel}><Square /></button>
 						{:else}
-							<button class="g-btn primary" type="submit" disabled={p.isLoading || !p.inputValue.trim()}><Send />{$_("gameUi.sendBtn")}</button>
+							<button class="g-btn primary send" type="submit" aria-label={$_("gameUi.sendBtn")} title={$_("gameUi.sendBtn")} disabled={p.isLoading || !p.inputValue.trim()}><Send /></button>
 						{/if}
 					</form>
 				{:else if !p.choices.length && !p.npcChoices.length}
@@ -199,7 +274,7 @@
 			{/if}
 		{/if}
 
-		{#if p.lineCount > 0 || p.canStopTalk || p.canEndScene}
+		{#if !p.editing}
 			<div class="foot">
 				{#if p.lineCount > 0}
 					<button class="g-icon" aria-label={$_("gameUi.prevLineAria")} title={$_("gameUi.prevLineAria")} onclick={p.onPrevious} disabled={p.isLoading || (p.lineIndex === 0 && !p.scriptFinished)}><ChevronLeft /></button>
@@ -212,42 +287,16 @@
 				<span class="sp"></span>
 				{#if p.canStopTalk}<button class="g-btn stop" type="button" disabled={p.isLoading} onclick={p.onStopTalk}><LogOut />{$_("gameUi.stopTalkBtn")}</button>{/if}
 				{#if p.canEndScene && p.onEndScene}<button class="g-btn stop" type="button" disabled={p.isLoading} onclick={p.onEndScene} title={$_("gameUi.endSceneTitle")}><DoorOpen />{$_("gameUi.endSceneBtn")}</button>{/if}
+				<button class="g-icon" type="button" aria-label={$_("gameUi.dialogueActionsAria")} title={$_("gameUi.dialogueActionsAria")} aria-haspopup="menu" aria-expanded={!!menu} onclick={openMenuFrom}><Ellipsis /></button>
 			</div>
 		{/if}
 	</section>
-	<!-- 대사창 아래 동작 줄 (메시지 도구처럼) -->
-	<div class="actions" role="toolbar" aria-label={$_("gameUi.dialogueActionsAria")}>
-		<button class="act" title={$_("gameUi.copyLineAria")} aria-label={$_("gameUi.copyLineAria")} disabled={!showLine} onclick={p.onCopy}><Copy /></button>
-		<button class="act" title={$_("gameUi.editReplyTitle")} aria-label={$_("gameUi.editMsgAria")} disabled={!p.canEditMessage || p.editing} onclick={p.onEdit}><Pencil /></button>
-		<button class="act" title={$_("gameUi.regenReplyTitle")} aria-label={$_("gameUi.regenAria")} disabled={!p.canEditMessage} onclick={p.onRegenerate}><RefreshCw /></button>
-		{#if p.onTranslate}
-			<button class="act" class:on={p.translated} title={p.translated ? $_("gameUi.showOrigTitle") : $_("gameUi.translateLineTitle")} aria-label={$_("gameUi.translateLineAria")} aria-pressed={p.translated} disabled={!showLine || p.translating} onclick={p.onTranslate}><Languages /></button>
-		{/if}
-		{#if p.onSpeak}
-			<button class="act" class:on={p.speaking} title={p.speaking ? $_("gameUi.stopSpeakTitle") : $_("gameUi.speakLineTitle")} aria-label={$_("gameUi.speakLineAria")} aria-pressed={p.speaking} disabled={!showLine} onclick={p.onSpeak}><AudioLines /></button>
-		{/if}
-		{#if p.onDraw}
-			<button class="act" title={$_("gameUi.drawSceneTitle")} aria-label={$_("gameUi.drawSceneAria")} disabled={!showLine || p.drawing} onclick={p.onDraw}><ImagePlus /></button>
-		{/if}
-		<button class="act" class:on={p.autoAdvance} title={p.autoAdvance ? $_("gameUi.stopAutoTitle") : $_("gameUi.autoTitle")} aria-label={$_("gameUi.autoTitle")} aria-pressed={p.autoAdvance} onclick={p.onToggleAuto}>
-			{#if p.autoAdvance}<Square />{:else}<Play />{/if}
-		</button>
-		<button class="act" title={$_("gameUi.skipTitle")} aria-label={$_("gameUi.skipAria")} disabled={!p.isReadingScript} onclick={p.onSkip}><ChevronsRight /></button>
-		<span class="gap"></span>
-		<button class="act" title={$_("gameUi.logTitle")} aria-label={$_("gameUi.logAria")} onclick={p.onLog}><ScrollText /></button>
-		<button class="act" title={$_("gameUi.hideUiTitle")} aria-label={$_("gameUi.hideUiAria")} onclick={p.onHide}><EyeOff /></button>
-		<button class="act" class:on={p.bgmMuted} title={p.bgmMuted ? $_("gameUi.unmuteTitle") : $_("gameUi.muteTitle")} aria-label={$_("gameUi.soundAria")} aria-pressed={p.bgmMuted} onclick={p.onToggleMute}>
-			{#if p.bgmMuted}<VolumeX />{:else}<Volume2 />{/if}
-		</button>
-		<button class="act" class:on={p.focusMode} title={p.focusMode ? $_("gameUi.focusOffTitle") : $_("gameUi.focusOnTitle")} aria-label={$_("gameUi.focusAria")} aria-pressed={p.focusMode} onclick={p.onToggleFocus}>
-			{#if p.focusMode}<Minimize2 />{:else}<Maximize2 />{/if}
-		</button>
-	</div>
 	</div>
 {/if}
+<ContextMenu at={menu} items={menuItems} label={$_("gameUi.dialogueActionsAria")} sheet onclose={() => (menu = null)} />
 
 <style>
-	/* 대사창 + 아래 동작 줄 */
+	/* 대사창 (+ 위에 뜨는 선택지) */
 	.dock {
 		position: absolute;
 		z-index: calc(var(--z-stage-ui) + 10);
@@ -258,47 +307,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
-	}
-	.actions {
-		display: flex;
-		align-items: center;
-		gap: 2px;
-		padding: 3px 8px;
-		border-radius: 10px;
-		background: color-mix(in oklab, var(--game-panel-bg, rgb(15 23 42 / 0.86)) 90%, transparent);
-		border: 1px solid var(--game-border, rgb(255 255 255 / 0.16));
-		backdrop-filter: blur(8px);
-		box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
-	}
-	.gap {
-		flex: 1;
-	}
-	.act {
-		display: grid;
-		place-items: center;
-		width: 30px;
-		height: 28px;
-		border: none;
-		border-radius: 8px;
-		background: transparent;
-		color: var(--icon-static-white);
-		cursor: pointer;
-	}
-	.act :global(svg) {
-		width: 15px;
-		height: 15px;
-	}
-	.act:hover:not(:disabled) {
-		background: var(--game-surface-hover);
-		color: var(--game-text-main);
-	}
-	.act.on {
-		background: var(--game-accent-soft);
-		color: var(--game-accent-strong);
-	}
-	.act:disabled {
-		opacity: 0.4;
-		cursor: default;
 	}
 	.edit {
 		display: flex;
@@ -344,6 +352,19 @@
 		background: var(--game-dialogue-bg);
 		box-shadow: var(--game-shadow-dialogue);
 		backdrop-filter: blur(14px);
+		/* 길게 누르면 글 고르기·시스템 메뉴 대신 대사 동작 시트가 열리게 */
+		-webkit-touch-callout: none;
+		user-select: none;
+	}
+	.dialogue :is(input, textarea) {
+		user-select: text;
+	}
+	/* 보내기·멈추기는 아이콘만 (좁은 화면에서 글자가 두 줄로 깨지지 않게) */
+	.say .send {
+		flex: none;
+		width: 44px;
+		padding: 0;
+		justify-content: center;
 	}
 	.speaker {
 		position: absolute;
@@ -386,10 +407,6 @@
 		border-bottom: none;
 		border-radius: 0;
 		padding: 18px clamp(18px, 4vw, 48px) 10px;
-	}
-	:global(.vn-player[data-vn-box="bar"]) .actions {
-		padding: 4px clamp(14px, 4vw, 44px) 6px;
-		background: var(--game-dialogue-bg);
 	}
 	:global(.vn-player[data-vn-box="bar"]) .choice-stack {
 		right: clamp(14px, 4vw, 44px);
@@ -647,11 +664,15 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
+		min-width: 0;
 		color: var(--game-text-dim);
 		font-size: 12px;
 		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
 	}
 	.bar {
+		flex: 0 1 90px;
+		min-width: 24px;
 		width: 90px;
 		height: 3px;
 		border-radius: 3px;
@@ -667,8 +688,10 @@
 		flex: 1;
 	}
 	.stop {
+		flex: none;
 		height: 30px;
 		font-size: 13px;
+		white-space: nowrap;
 	}
 	@media (max-width: 620px) {
 		.dialogue {
