@@ -10,7 +10,7 @@ use crate::service::data::trash::{TrashItem, TrashKind};
 use crate::state::AppState;
 use crate::sys::settings::SettingsState;
 use serde_json::json;
-use tauri::{Manager, State};
+use tauri::State;
 
 // =======================================
 // 시스템 기본 페르소나
@@ -586,11 +586,7 @@ pub async fn delete_message(app: tauri::AppHandle, state: State<'_, AppState>, i
     // AI 변수 (5-F-4-4-2): 지운 메시지가 바꾼 몫을 되돌린다
     if let Some(m) = old {
         let conv_id = m.conversation_id.clone();
-        let auto_delete = app
-            .try_state::<crate::sys::settings::SettingsState<crate::models::settings::PluginSetting>>()
-            .and_then(|s| s.0.lock().ok().map(|p| p.memory_graph.auto_delete_on_source_delete))
-            .unwrap_or(false);
-        let _ = crate::service::memory_graph::sources::on_message_deleted(&state.db, &conv_id, &id, auto_delete).await;
+        let _ = crate::service::memory_graph::sources::on_message_deleted(&state.db, &conv_id, &id).await;
         let _ = crate::service::memory_graph::summarize::mark_stale_for_message(&state.db, &conv_id, &id).await;
         // 꼬리 메시지 삭제면 seq 재사용 방지를 위해 timeline_epoch += 1 + 이후 리비전 rolled_back = 1 (5-P-4)
         if max_seq_before == Some(m.seq) {

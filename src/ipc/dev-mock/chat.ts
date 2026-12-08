@@ -157,7 +157,6 @@ let pluginSetting = {
 		localSimpleMode: false,
 		autoExtract: false,
 		autoPromote: false,
-		autoDeleteOnSourceDelete: false,
 		summaryEvery: 10,
 		keepRawMessages: 20,
 		recallQuotes: "important" as "off" | "important" | "all",

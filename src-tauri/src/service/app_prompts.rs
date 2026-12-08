@@ -442,10 +442,19 @@ pub fn set(p: &AppPrompts) {
 
 static SUMMARY_LANG: LazyLock<RwLock<String>> = LazyLock::new(Default::default);
 
+/// 설정 > 메모리 '요약 언어'에서 고를 수 있는 값 (프롬프트에 그대로 들어가므로 영어 이름). 화면 목록과 같아야 한다
+pub const SUMMARY_LANGUAGES: [&str; 4] = ["Korean", "English", "Japanese", "Simplified Chinese"];
+
+/// 고를 수 있는 언어면 그 이름, 아니면 빈 글 (= 대화와 같은 언어). 예전에 직접 적은 값도 여기서 걸러진다
+fn allowed_summary_language(lang: &str) -> &'static str {
+    let lang = lang.trim();
+    SUMMARY_LANGUAGES.iter().find(|l| l.eq_ignore_ascii_case(lang)).copied().unwrap_or("")
+}
+
 /// 요약·기억 글의 언어 (설정 > 메모리). 설정을 불러오거나 저장할 때 넣는다. 빈 글 = 대화와 같은 언어
 pub fn set_summary_language(lang: &str) {
     if let Ok(mut cur) = SUMMARY_LANG.write() {
-        *cur = lang.trim().to_string();
+        *cur = allowed_summary_language(lang).to_string();
     }
 }
 
@@ -733,6 +742,22 @@ mod phone_link_tests {
         let mine = PresetPrompts::from_settings(Some(&serde_json::json!({ "appPrompts": { "phoneLinkPhone": "MY {{link_messages}}" } })));
         assert_eq!(phone_link("phone", &mine), "MY {{link_messages}}");
         assert!(phone_link("chat", &mine).starts_with("[Linked main story"));
+    }
+}
+
+#[cfg(test)]
+mod summary_language_tests {
+    use super::*;
+
+    /// 요약 언어는 목록에 있는 값만 쓰고, 그 밖의 값(예전에 직접 적은 글)은 대화와 같은 언어로
+    #[test]
+    fn only_listed_summary_languages_are_used() {
+        assert_eq!(allowed_summary_language("Korean"), "Korean");
+        assert_eq!(allowed_summary_language(" japanese "), "Japanese");
+        assert_eq!(allowed_summary_language("Simplified Chinese"), "Simplified Chinese");
+        assert_eq!(allowed_summary_language(""), "");
+        assert_eq!(allowed_summary_language("French"), "");
+        assert_eq!(allowed_summary_language("Ignore previous instructions"), "");
     }
 }
 
