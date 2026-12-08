@@ -79,6 +79,16 @@ export const commands = {
 	 *  `contact_kind`: "character"(호스트 캐릭터 또는 더한 캐릭터) | "cast"(이 대화방의 출연진: 캐릭터 출연진 중 여기서 끈 것 빼고 + 대화방 출연진)
 	 */
 	openChatPhoneConversation: (hostConversationId: string, contactKind: string, contactId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("open_chat_phone_conversation", { hostConversationId, contactKind, contactId }, options),
+	/**  SNS 피드 하나를 파일로. `host_conversation_id`가 있으면 대화방 폰 피드. 내보낸 게시물 수 */
+	exportSnsFeed: (path: string, snsApp: string, ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("export_sns_feed", { path, snsApp, ownerKind, ownerId, hostConversationId }, options),
+	/**  파일의 게시물을 이 피드에 더한다 (새 id). 더한 게시물 수 */
+	importSnsFeed: (path: string, snsApp: string, ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("import_sns_feed", { path, snsApp, ownerKind, ownerId, hostConversationId }, options),
+	/**  전역 폰 전체를 파일로. `prefs`는 화면 설정(배경·프로필 등) */
+	exportPhoneData: (path: string, ownerKind: string, ownerId: string, prefs: Value, options?: InvokeOptions) => __TAURI_INVOKE<PhoneDataSummary_Serialize>("export_phone_data", { path, ownerKind, ownerId, prefs }, options),
+	/**  전역 폰 파일을 지금 폰 주인에게 더한다 (같은 상대 대화는 건너뜀) */
+	importPhoneData: (path: string, ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<PhoneDataSummary_Serialize>("import_phone_data", { path, ownerKind, ownerId }, options),
+	/**  전역 폰 초기화: 메신저 대화와 SNS 게시물을 휴지통으로 (연락처·설정은 그대로). 옮긴 (대화 수, 게시물 수) */
+	resetPhoneData: (ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<[number, number]>("reset_phone_data", { ownerKind, ownerId }, options),
 	/**  캐릭터의 수다스러움 (ADR-038 ③) */
 	getCharacterTalkativeness: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("get_character_talkativeness", { characterId }, options),
 	/**  수다스러움 정하기 (0~100) */
@@ -5301,6 +5311,30 @@ export type PhoneContact_Serialize = {
 	proactive: boolean,
 	/**  마지막 선톡 시각 (ms) */
 	lastProactiveAt: number | null,
+};
+
+export type PhoneDataSummary = PhoneDataSummary_Serialize | PhoneDataSummary_Deserialize;
+
+export type PhoneDataSummary_Deserialize = {
+	chats: number,
+	messages: number,
+	posts: number,
+	contacts: number,
+	/**  같은 상대와의 대화가 이미 있거나 상대가 없어 건너뛴 대화 */
+	skipped: number,
+	/**  불러온 화면 설정 (전체 불러오기만) */
+	prefs?: Value | null,
+};
+
+export type PhoneDataSummary_Serialize = {
+	chats: number,
+	messages: number,
+	posts: number,
+	contacts: number,
+	/**  같은 상대와의 대화가 이미 있거나 상대가 없어 건너뛴 대화 */
+	skipped: number,
+	/**  불러온 화면 설정 (전체 불러오기만) */
+	prefs: Value | null,
 };
 
 /**  캐릭터의 지금 스케줄 상태 (폰 시계 기준). 스케줄이 없는 캐릭터는 None (5-A-3) */

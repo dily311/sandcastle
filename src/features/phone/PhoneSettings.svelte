@@ -8,6 +8,7 @@
 	import PromptSlotEditor from "$features/settings/PromptSlotEditor.svelte";
 	import { current, ensureLoaded, save } from "$features/settings/pluginSettingForm.svelte";
 	import PhoneDefaults from "./PhoneDefaults.svelte";
+	import PhoneDataSection from "./PhoneDataSection.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { theme } from "$app/theme.svelte";
@@ -127,6 +128,8 @@
 			<BackgroundPicker label={$_("phoneExtra.wallAria")} value={phone.wallpaper} images={theme.setting.backgrounds ?? []} allowNone={false} onpick={(v) => v && phone.setWallpaper(v)} onupload={uploadWallpaper} />
 		</div>
 	</section>
+
+	<PhoneDataSection />
 
 	{#if plug}
 		<section>

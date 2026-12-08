@@ -49,7 +49,7 @@ fn check_author(kind: &str, id: &Option<String>, name: &str) -> Result<()> {
 }
 
 /// 피드의 주인: 대화방 폰이면 그 대화방의 페르소나(주어진 주인은 무시), 아니면 주어진 주인
-async fn feed_owner(db: &sqlx::SqlitePool, owner_kind: String, owner_id: String, host: Option<&str>) -> Result<(String, String)> {
+pub(crate) async fn feed_owner(db: &sqlx::SqlitePool, owner_kind: String, owner_id: String, host: Option<&str>) -> Result<(String, String)> {
     match host {
         Some(h) => Ok(("persona".into(), feed::room_owner(db, h).await?)),
         None => {

@@ -13,6 +13,7 @@ pub mod import;
 pub mod memory;
 pub mod memory_graph;
 pub mod notify;
+pub mod phone_data;
 pub mod picked_file;
 pub mod plugins;
 pub mod prices;

@@ -4,7 +4,9 @@
 	import { onMount, untrack } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { RefreshCw } from "@lucide/svelte";
-	import { IconButton, Select, Spinner } from "$shared/ui";
+	import { Button, IconButton, Select, Spinner } from "$shared/ui";
+	import { JSON_FILES, pickFiles, saveTo } from "$shared/ipc/dialog";
+	import { toasts } from "$shared/stores/toast.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import type { SnsPreview } from "$ipc/bindings";
 	import { library } from "$features/character/library.svelte";
@@ -44,6 +46,33 @@
 			if (previewToken === token) loading = false;
 		}
 	}
+	// 이 피드 하나 내보내기·불러오기 (M48-11): 게시물·댓글·반응, 그림은 파일째
+	let moving = $state(false);
+	async function exportFeed() {
+		const o = snsFeed.owner;
+		if (!o) return;
+		moving = true;
+		try {
+			const n = await saveTo(`${activeApp}-feed.json`, [JSON_FILES], (path) => call(commands.exportSnsFeed(path, activeApp, o.kind, o.id, o.host ?? null), { source: "sns" }));
+			if (n !== null) toasts.success($_("phoneData.feedExported", { values: { count: n } }));
+		} finally {
+			moving = false;
+		}
+	}
+	async function importFeed() {
+		const o = snsFeed.owner;
+		const [path] = await pickFiles([JSON_FILES], false);
+		if (!o || !path) return;
+		moving = true;
+		try {
+			const n = await call(commands.importSnsFeed(path, activeApp, o.kind, o.id, o.host ?? null), { source: "sns" });
+			toasts.success($_("phoneData.feedImported", { values: { count: n } }));
+			if (snsFeed.app === activeApp) await snsFeed.load(o, activeApp);
+		} finally {
+			moving = false;
+		}
+	}
+
 	// 앱·주인·프리셋이 바뀌면 다시 (AI 호출 없음, untrack으로 내부 상태 읽기/쓰기 루프 차단)
 	$effect(() => {
 		const a = activeApp;
@@ -86,6 +115,16 @@
 	</section>
 
 	<PresetInline {presetId} onsaved={() => void load()} />
+
+	{#if snsFeed.owner}
+		<section>
+			<h4>{$_("phoneData.heading")}</h4>
+			<div class="btns">
+				<Button size="sm" variant="secondary" disabled={moving} onclick={() => void exportFeed()}>{$_("phoneData.feedExport")}</Button>
+				<Button size="sm" variant="secondary" disabled={moving} onclick={() => void importFeed()}>{$_("phoneData.feedImport")}</Button>
+			</div>
+		</section>
+	{/if}
 </div>
 
 <style>
@@ -103,6 +142,11 @@
 	h4 {
 		margin: 0;
 		font-size: var(--text-sm);
+	}
+	.btns {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
 	}
 	.row {
 		display: flex;

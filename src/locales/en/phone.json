@@ -532,5 +532,21 @@
 		"castOffHere": "Turn off in this chat",
 		"deleteChat": "Delete phone chat",
 		"notContact": "Not a contact (same name or turned off)"
+	},
+	"phoneData": {
+		"heading": "Phone data",
+		"hint": "Export saves this phone owner's messenger chats, contact statuses, SNS and wallpaper to one file. Import adds to the current phone (chats with the same contact are skipped). Reset moves messenger chats and SNS posts to the trash (contacts and settings stay).",
+		"export": "Export",
+		"import": "Import",
+		"reset": "Reset",
+		"exported": "Exported {chats} chats and {posts} SNS posts",
+		"imported": "Imported {chats} chats and {posts} SNS posts ({skipped} skipped)",
+		"resetTitle": "Reset phone",
+		"resetMessage": "Move all messenger chats and SNS posts on {name}'s phone to the trash? Contacts and settings stay.",
+		"resetDone": "Moved {chats} chats and {posts} SNS posts to the trash",
+		"feedExport": "Export this feed",
+		"feedImport": "Import feed",
+		"feedExported": "Exported {count} SNS posts",
+		"feedImported": "Imported {count} SNS posts"
 	}
 }

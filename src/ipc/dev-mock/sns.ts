@@ -38,6 +38,13 @@ function comment(c: SnsCommentInput, at = Date.now()): SnsComment {
 const base = (app: string, ownerKind: string, ownerId: string, hostConversationId: string | null = null) => ({ id: null, app, ownerKind, ownerId, imagePath: null, location: "", liked: false, meta: null, hostConversationId });
 
 export const snsHandlers: Record<string, Handler> = {
+	// 폰 데이터 (M48-11): 파일 대화상자가 없으니 개수만
+	export_sns_feed: ({ snsApp, ownerKind, ownerId, hostConversationId }) =>
+		posts.filter((p) => p.app === snsApp && (hostConversationId ? p.hostConversationId === hostConversationId : !p.hostConversationId && p.ownerKind === ownerKind && p.ownerId === ownerId)).length,
+	import_sns_feed: () => 0,
+	export_phone_data: () => ({ chats: 0, messages: 0, posts: posts.length, contacts: 0, skipped: 0, prefs: null }),
+	import_phone_data: () => ({ chats: 0, messages: 0, posts: 0, contacts: 0, skipped: 0, prefs: null }),
+	reset_phone_data: () => [0, 0],
 	// 대화방 폰 피드는 host로만 거른다 (주인은 그 대화방의 페르소나)
 	list_sns_posts: ({ snsApp, ownerKind, ownerId, hostConversationId }) =>
 		posts.filter((p) => p.app === snsApp && (hostConversationId ? p.hostConversationId === hostConversationId : !p.hostConversationId && p.ownerKind === ownerKind && p.ownerId === ownerId)).sort((a, b) => b.createdAt - a.createdAt),

@@ -532,5 +532,21 @@
 		"castOffHere": "이 대화방에서 끄기",
 		"deleteChat": "폰 대화 지우기",
 		"notContact": "연락처에 없음 (같은 이름이 있거나 꺼짐)"
+	},
+	"phoneData": {
+		"heading": "폰 데이터",
+		"hint": "내보내기: 이 폰 주인의 메신저 대화·연락처 상태·SNS·배경을 파일 하나로. 불러오기는 지금 폰에 더해요(같은 상대와의 대화는 건너뜀). 초기화는 메신저 대화와 SNS 글을 휴지통으로 옮겨요(연락처·설정은 그대로).",
+		"export": "내보내기",
+		"import": "불러오기",
+		"reset": "초기화",
+		"exported": "대화 {chats}개, SNS 글 {posts}개를 내보냈어요",
+		"imported": "대화 {chats}개, SNS 글 {posts}개를 불러왔어요 (건너뜀 {skipped})",
+		"resetTitle": "폰 초기화",
+		"resetMessage": "{name}의 폰에서 메신저 대화와 SNS 글을 모두 휴지통으로 옮길까요? 연락처와 설정은 남아요.",
+		"resetDone": "대화 {chats}개, SNS 글 {posts}개를 휴지통으로 옮겼어요",
+		"feedExport": "이 피드 내보내기",
+		"feedImport": "피드 불러오기",
+		"feedExported": "SNS 글 {count}개를 내보냈어요",
+		"feedImported": "SNS 글 {count}개를 불러왔어요"
 	}
 }
