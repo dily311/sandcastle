@@ -319,6 +319,7 @@
 		"profileHint": "요약할 때 AI가 고쳐 씀. 직접 고쳐도 되고, 비우면 원본 설명을 씀",
 		"profileCharacter": "캐릭터",
 		"profilePersona": "페르소나",
+		"profileCast": "출연진 · {name}",
 		"profileEmpty": "비어 있음 — 원본 설명을 씀",
 		"profileSave": "저장",
 		"profileResetBtn": "원본으로",

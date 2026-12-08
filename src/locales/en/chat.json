@@ -319,6 +319,7 @@
 		"profileHint": "The AI rewrites these while summarizing. You can edit them; leave empty to use the original description",
 		"profileCharacter": "Character",
 		"profilePersona": "Persona",
+		"profileCast": "Cast · {name}",
 		"profileEmpty": "Empty — the original description is used",
 		"profileSave": "Save",
 		"profileResetBtn": "Back to original",

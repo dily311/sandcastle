@@ -1199,6 +1199,10 @@ pub fn add_profile_fields(schema: &mut ResponseSchema) {
     if let Some(props) = schema.schema.get_mut("properties").and_then(Value::as_object_mut) {
         props.insert("characterProfile".into(), json!({ "type": ["string", "null"] }));
         props.insert("personaProfile".into(), json!({ "type": ["string", "null"] }));
+        props.insert(
+            "castProfiles".into(),
+            json!({ "type": ["array", "null"], "items": { "type": "object", "properties": { "name": { "type": "string" }, "profile": { "type": "string" } }, "required": ["name", "profile"] } }),
+        );
     }
 }
 

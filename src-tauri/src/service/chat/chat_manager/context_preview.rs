@@ -184,7 +184,17 @@ pub(super) async fn enrich_shared_context(
             .and_then(|s| s.0.lock().ok().map(|p| (p.memory.profile_update, p.memory.profile_replace)))
             .unwrap_or((false, false));
         if on {
-            let saved = crate::service::memory::profile::from_meta(conv.meta.as_ref());
+            let mut saved = crate::service::memory::profile::from_meta(conv.meta.as_ref());
+            if !saved.cast.is_empty() {
+                // 지금 나오는 출연진의 것만 (뺀 사람의 남은 상태는 넣지 않는다)
+                let here: Vec<String> = crate::service::chat::cast::active_cast(db, &conv.id, &conv.character_id)
+                    .await
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|m| m.name.trim().to_string())
+                    .collect();
+                saved.cast.retain(|name, _| here.contains(name));
+            }
             crate::service::memory::profile::apply_to_context(context, &saved, replace, preset_prompts);
         }
     }

@@ -307,7 +307,7 @@ pub fn memory_reference_header(preset: &PresetPrompts) -> String {
 
 /// 대화별 프로필 고쳐 쓰기 (5-P-12). {{char}}·{{user}}는 이름, {{profile_output}}은 부르는 쪽의 출력 형식
 pub const DEFAULT_MEMORY_PROFILE_UPDATE: &str = "[Profile update]
-[Current profiles] below are the profiles of {{char}} and {{user}} as they stand in this conversation. They start as the character description and the persona, and you keep them up to date with the story.
+[Current profiles] below are the profiles of {{char}} and {{user}} (and of each cast member, if any) as they stand in this conversation. They start as the character description, the persona and the cast descriptions, and you keep them up to date with the story.
 - Only when the conversation changes something lasting about a person (appearance, age, status, job, relationships, abilities, belongings, where they live, what they believe), rewrite that person's WHOLE profile with the change applied.
 - Keep everything that did not change as it is, in the same language, structure and style as the current profile. Do not shorten it.
 - Do not add passing events, moods or the plot; those belong in the summary.

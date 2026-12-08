@@ -8,17 +8,21 @@
 
 	let { conv, reloadKey = 0 }: { conv: Conversation; reloadKey?: number } = $props();
 
-	type Saved = { character?: string | null; persona?: string | null; updatedAt?: number | null };
+	type Saved = { character?: string | null; persona?: string | null; cast?: Record<string, string | null> | null; updatedAt?: number | null };
 	const saved = $derived(((conv.meta as { memoryProfile?: Saved } | null)?.memoryProfile ?? null) as Saved | null);
 
 	let open = $state(false);
 	let character = $state("");
 	let persona = $state("");
+	// 다인봇 출연진마다 지금 상태 (M48-10): 요약이 받아 온 사람만 보인다
+	let cast = $state<Record<string, string>>({});
+	const savedCast = $derived(Object.fromEntries(Object.entries(saved?.cast ?? {}).filter(([, v]) => !!v?.trim())) as Record<string, string>);
 	let busy = $state(false);
 
 	function fill() {
 		character = saved?.character ?? "";
 		persona = saved?.persona ?? "";
+		cast = { ...savedCast };
 	}
 	$effect(() => {
 		void saved;
@@ -29,8 +33,9 @@
 		if (open) void library.refresh(conv.id);
 	});
 
-	const dirty = $derived(character.trim() !== (saved?.character ?? "").trim() || persona.trim() !== (saved?.persona ?? "").trim());
-	const hasAny = $derived(!!saved?.character?.trim() || !!saved?.persona?.trim());
+	const castDirty = $derived(Object.keys(savedCast).some((k) => (cast[k] ?? "").trim() !== savedCast[k].trim()));
+	const dirty = $derived(character.trim() !== (saved?.character ?? "").trim() || persona.trim() !== (saved?.persona ?? "").trim() || castDirty);
+	const hasAny = $derived(!!saved?.character?.trim() || !!saved?.persona?.trim() || Object.keys(savedCast).length > 0);
 	const when = $derived(saved?.updatedAt ? new Date(saved.updatedAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "");
 
 	async function save() {
@@ -38,9 +43,11 @@
 		try {
 			const c = character.trim();
 			const p = persona.trim();
-			// 빈 칸은 지운다 (원본 설명을 씀)
+			// 빈 칸은 지운다 (원본 설명을 씀). meta는 json_patch라 null이 그 이름을 지운다
+			const castPatch = Object.fromEntries(Object.keys(savedCast).map((k) => [k, (cast[k] ?? "").trim() || null]));
+			const anyCast = Object.values(castPatch).some((v) => !!v);
 			await library.patchMeta(conv.id, {
-				memoryProfile: c || p ? { character: c || null, persona: p || null, updatedAt: Date.now() } : null,
+				memoryProfile: c || p || anyCast ? { character: c || null, persona: p || null, cast: castPatch, updatedAt: Date.now() } : null,
 			});
 			toasts.success($_("chatPanel.profileSaved"));
 		} finally {
@@ -78,6 +85,12 @@
 		<span>{$_("chatPanel.profilePersona")}</span>
 		<Textarea bind:value={persona} rows={4} placeholder={$_("chatPanel.profileEmpty")} />
 	</label>
+	{#each Object.keys(savedCast) as name (name)}
+		<label class="field">
+			<span>{$_("chatPanel.profileCast", { values: { name } })}</span>
+			<Textarea bind:value={cast[name]} rows={4} placeholder={$_("chatPanel.profileEmpty")} />
+		</label>
+	{/each}
 	<div class="bar">
 		<Button size="sm" variant="primary" disabled={!dirty || busy} onclick={() => void save()}>{$_("chatPanel.profileSave")}</Button>
 		<Button size="sm" disabled={!hasAny || busy} onclick={() => void reset()}>{$_("chatPanel.profileResetBtn")}</Button>
