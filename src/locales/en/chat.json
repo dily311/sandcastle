@@ -121,7 +121,8 @@
 		"viewPhotoAria": "View character image {index}",
 		"removePhotoAria": "Delete character image",
 		"removePhotoTitle": "Delete Image",
-		"removePhotoMsg": "Delete this character image?"
+		"removePhotoMsg": "Delete this character image?",
+		"tabCast": "Cast {count}"
 	},
 	"chatView": {
 		"ownPreset": "Preset ''{name}''",
@@ -1483,6 +1484,11 @@
 		"importKeepHint": "The originals stay on, so the same description may be sent twice.",
 		"importRun": "Import {count}",
 		"importDone": "Imported {count} cast members",
-		"cardImportHint": "This card has a lorebook. You can move its character entries to the multi-character cast."
+		"cardImportHint": "This card has a lorebook. You can move its character entries to the multi-character cast.",
+		"fromCharacter": "Copy from a character",
+		"toCharacter": "Copy as a character",
+		"copiedToCharacter": "Created the character ‘{name}’",
+		"openCharacter": "Open",
+		"copiedToCast": "Copied ‘{name}’ into the cast"
 	}
 }

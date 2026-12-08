@@ -525,6 +525,13 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		characters.push(c);
 		return c;
 	},
+	// 출연진 → 캐릭터 복사 (M48-9)
+	copy_cast_to_character: ({ castMemberId }) => {
+		const m = castLookup.find(castMemberId as string);
+		const c = character(uid("ch"), m?.name ?? "?", (m as { description?: string } | undefined)?.description ?? "");
+		characters.push(c);
+		return c;
+	},
 	toggle_favorite_character: ({ id, isFavorite }) => {
 		const c = characters.find((c) => c.id === id);
 		if (c) c.favorite = isFavorite;

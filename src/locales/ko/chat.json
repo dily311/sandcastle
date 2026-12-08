@@ -121,7 +121,8 @@
 		"viewPhotoAria": "캐릭터 이미지 {index} 크게 보기",
 		"removePhotoAria": "캐릭터 이미지 삭제",
 		"removePhotoTitle": "이미지 삭제",
-		"removePhotoMsg": "이 캐릭터 이미지를 삭제할까요?"
+		"removePhotoMsg": "이 캐릭터 이미지를 삭제할까요?",
+		"tabCast": "출연진 {count}"
 	},
 	"chatView": {
 		"ownPreset": "프리셋 ''{name}''",
@@ -1483,6 +1484,11 @@
 		"importKeepHint": "원본도 켜진 채라 같은 설명이 두 번 들어갈 수 있어요.",
 		"importRun": "{count}개 가져오기",
 		"importDone": "출연진 {count}명을 가져왔어요",
-		"cardImportHint": "카드에 로어북이 있어요. 등장인물 항목을 다인봇 출연진으로 옮길 수 있어요."
+		"cardImportHint": "카드에 로어북이 있어요. 등장인물 항목을 다인봇 출연진으로 옮길 수 있어요.",
+		"fromCharacter": "캐릭터에서 가져오기",
+		"toCharacter": "캐릭터로 복사",
+		"copiedToCharacter": "‘{name}’ 캐릭터를 만들었어요",
+		"openCharacter": "열기",
+		"copiedToCast": "‘{name}’을 출연진으로 복사했어요"
 	}
 }

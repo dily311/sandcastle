@@ -606,6 +606,10 @@ export const commands = {
 	deleteCastMember: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_cast_member", { id }, options),
 	/**  출연진을 지우면 같이 지워질 폰 대화 수 (되돌릴 수 없으므로 확인 창에 보임) */
 	countCastPhoneChats: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("count_cast_phone_chats", { id }, options),
+	/**  출연진을 새 캐릭터로 복사 (M48-9): 그 사람의 에셋도 새 캐릭터의 감정 에셋으로 */
+	copyCastToCharacter: (castMemberId: string, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("copy_cast_to_character", { castMemberId }, options),
+	/**  캐릭터를 다른 캐릭터의 출연진으로 복사 (M48-9): 그 캐릭터의 에셋도 주인 캐릭터의 `이름_키` 에셋으로 */
+	copyCharacterToCast: (characterId: string, ownerCharacterId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize>("copy_character_to_cast", { characterId, ownerCharacterId }, options),
 	/**  캐릭터 출연진을 이 대화방에서만 끄기·다시 켜기 */
 	setRoomCastOff: (conversationId: string, castMemberId: string, off: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_room_cast_off", { conversationId, castMemberId, off }, options),
 	/**  출연진으로 가져올 수 있는 로어북 항목 (캐릭터 또는 대화방의 로어북) */

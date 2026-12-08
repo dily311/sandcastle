@@ -1,11 +1,11 @@
 <script lang="ts">
-	// 대화방 폰에 캐릭터 연락처 더하기: 내 캐릭터 목록에서 고른다
+	// 캐릭터 고르기: 대화방 폰 연락처 더하기, 캐릭터 → 출연진 복사 (M48-9)
 	import { _ } from "svelte-i18n";
 	import { Avatar, Dialog, Input } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { library } from "$features/character/library.svelte";
 
-	let { exclude, onpick, onclose }: { exclude: string[]; onpick: (id: string) => void; onclose: () => void } = $props();
+	let { exclude, onpick, onclose, title }: { exclude: string[]; onpick: (id: string) => void; onclose: () => void; title?: string } = $props();
 
 	let open = $state(true);
 	let q = $state("");
@@ -19,7 +19,7 @@
 	}
 </script>
 
-<Dialog bind:open title={$_("chatPhone.addCharacter")} size="sm" {onclose}>
+<Dialog bind:open title={title ?? $_("chatPhone.addCharacter")} size="sm" {onclose}>
 	<Input bind:value={q} placeholder={$_("chatPhone.searchCharacter")} aria-label={$_("chatPhone.searchCharacter")} />
 	<ul>
 		{#each list as c (c.id)}

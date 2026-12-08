@@ -133,3 +133,17 @@ pub async fn import_cast_from_lorebook(
     let out = cast::import_from_lorebook(&state.db, character_id, conversation_id, &entry_ids, source).await?;
     Ok(out)
 }
+
+/// 출연진을 새 캐릭터로 복사 (M48-9): 그 사람의 에셋도 새 캐릭터의 감정 에셋으로
+#[tauri::command]
+#[specta::specta]
+pub async fn copy_cast_to_character(app: AppHandle, state: State<'_, AppState>, cast_member_id: String) -> Result<crate::models::conversation::Character> {
+    crate::service::chat::cast_copy::cast_to_character(&state.db, &base(&app)?, &cast_member_id).await
+}
+
+/// 캐릭터를 다른 캐릭터의 출연진으로 복사 (M48-9): 그 캐릭터의 에셋도 주인 캐릭터의 `이름_키` 에셋으로
+#[tauri::command]
+#[specta::specta]
+pub async fn copy_character_to_cast(app: AppHandle, state: State<'_, AppState>, character_id: String, owner_character_id: String) -> Result<CastMember> {
+    crate::service::chat::cast_copy::character_to_cast(&state.db, &base(&app)?, &character_id, &owner_character_id).await
+}

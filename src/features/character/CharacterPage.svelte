@@ -24,6 +24,8 @@
 	import ReadView from "./ReadView.svelte";
 	import CharacterEditor from "./CharacterEditor.svelte";
 	import CharacterGallery from "./CharacterGallery.svelte";
+	import CharacterCastTab from "$features/cast/CharacterCastTab.svelte";
+	import type { CastMember_Serialize as CastMember } from "$ipc/bindings";
 	import { library, type Character, type Conversation } from "./library.svelte";
 	import { CONV_SORT_KEYS, CONV_SORT_LABEL, sortConversations, type ConvSortBy } from "./convSort";
 	import { charActions, convActions } from "./actions";
@@ -311,7 +313,21 @@
 		if (charId && !edit && !convId && !library.images[charId]) void library.loadImages(charId);
 	});
 	const recent = $derived(charId ? library.convsOf(charId) : []);
-	let tab: "overview" | "recent" | "bookmarks" | "gallery" | "stats" = $state("overview");
+	let tab: "overview" | "recent" | "bookmarks" | "cast" | "gallery" | "stats" = $state("overview");
+	// 다인봇 출연진 (M48-9): 출연진이 있으면 "출연진" 탭
+	let castMembers = $state<CastMember[]>([]);
+	async function loadCast() {
+		const id = charId;
+		const list = id ? await call(commands.listCharacterCast(id), { source: "cast", silent: true }).catch(() => []) : [];
+		if (id === charId) castMembers = list;
+	}
+	$effect(() => {
+		void charId;
+		void loadCast();
+	});
+	$effect(() => {
+		if (tab === "cast" && !castMembers.length) tab = "overview";
+	});
 	// 채팅 목록 찾기·거르기·정렬
 	let convQuery = $state("");
 	let convFilter = $state("all");
@@ -653,6 +669,7 @@
 					{ value: "overview", label: $_("characterPage.tabOverview") },
 					{ value: "recent", label: $_("characterPage.tabChats", { values: { count: recent.length } }) },
 					{ value: "bookmarks", label: $_("characterPage.tabBookmarks", { values: { count: marks.length } }) },
+					...(castMembers.length ? [{ value: "cast" as const, label: $_("characterPage.tabCast", { values: { count: castMembers.length } }) }] : []),
 					{ value: "gallery", label: $_("characterPage.tabGallery") },
 					{ value: "stats", label: $_("characterPage.tabStats") },
 				]}
@@ -689,6 +706,8 @@
 					{/each}
 				</ul>
 				<ShowMore pager={markPager} total={filteredMarks.length} />
+			{:else if tab === "cast"}
+				<CharacterCastTab characterId={character.id} members={castMembers} onchange={loadCast} />
 			{:else if tab === "gallery"}
 				<CharacterGallery charId={character.id} />
 			{:else if tab === "stats"}

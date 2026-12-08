@@ -353,3 +353,58 @@ async fn lorebook_entries_become_cast() {
     assert_eq!(crate::db::cast::list_conversation_cast(&e.db, &e.conv).await.unwrap()[0].name, "x y z");
     assert!(import_from_lorebook(&e.db, None, None, &ids(&["e4"]), CastSourceAction::Keep).await.is_err());
 }
+
+/// M48-9: 출연진 → 캐릭터, 캐릭터 → 출연진 복사 (에셋 키를 서로 바꿔서)
+#[tokio::test]
+async fn cast_and_character_copy_each_other_with_assets() {
+    use crate::service::chat::{cast_copy, chat_images::add_images_keyed};
+    let e = env().await;
+    let png = e.base.join("p.png");
+    std::fs::create_dir_all(&e.base).unwrap();
+    image::RgbaImage::new(2, 2).save(&png).unwrap();
+    let keyed = |k: &str| (png.clone(), String::new(), Some(k.to_string()));
+    add_images_keyed(&e.db, &e.base, "c1", &[keyed("유나_smile"), keyed("Yuna_cry"), keyed("유나"), keyed("joy")])
+        .await
+        .unwrap();
+    let yuna = upsert_member(
+        &e.db,
+        CastMemberInput {
+            character_id: Some("c1".into()),
+            aliases: vec!["Yuna".into()],
+            ..input("유나")
+        },
+    )
+    .await
+    .unwrap();
+
+    let ch = cast_copy::cast_to_character(&e.db, &e.base, &yuna.id).await.unwrap();
+    assert_eq!(ch.name, "유나");
+    let mut keys: Vec<String> = crate::db::character_image::get_character_images(&e.db, &ch.id, false)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| r.key)
+        .collect();
+    keys.sort();
+    assert_eq!(keys, vec!["cry", "smile", "유나"], "그 사람 것만, 이름을 떼고 (별칭 포함)");
+
+    // 반대로: 새 캐릭터 Mina(에셋 happy) → c1의 출연진, 에셋은 `Mina_happy`
+    sqlx::query("INSERT INTO characters (id, name, description, created_at, updated_at) VALUES ('c2', 'Mina', 'm desc', 0, 0)")
+        .execute(&e.db)
+        .await
+        .unwrap();
+    add_images_keyed(&e.db, &e.base, "c2", &[keyed("happy")]).await.unwrap();
+    let m = cast_copy::character_to_cast(&e.db, &e.base, "c2", "c1").await.unwrap();
+    assert_eq!(
+        (m.name.as_str(), m.description.as_str(), m.character_id.as_deref()),
+        ("Mina", "m desc", Some("c1"))
+    );
+    let c1_keys: Vec<String> = crate::db::character_image::get_character_images(&e.db, "c1", false)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| r.key)
+        .collect();
+    assert!(c1_keys.contains(&"Mina_happy".to_string()));
+    assert!(cast_copy::character_to_cast(&e.db, &e.base, "c1", "c1").await.is_err(), "자기 자신은 안 됨");
+}

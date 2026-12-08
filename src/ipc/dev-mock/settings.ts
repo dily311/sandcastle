@@ -512,6 +512,12 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 		return { ...m };
 	},
 	reorder_cast_members: ({ ids }) => ((ids as string[]).forEach((id, n) => { const m = castMembers.find((x) => x.id === id); if (m) m.sortOrder = n; }), null),
+	copy_character_to_cast: ({ characterId, ownerCharacterId }) => {
+		const src = mockData.characters.find((c) => c.id === characterId);
+		const m = { id: uid("cm"), characterId: ownerCharacterId, conversationId: null, name: src?.name ?? "?", description: src?.description ?? "", avatar: null, avatarFit: null, color: null, status: "", alwaysActive: false, keys: [], aliases: [], enabled: true, sortOrder: castMembers.length, updatedAt: now() };
+		castMembers.push(m);
+		return m;
+	},
 	count_cast_phone_chats: ({ id }) => convs.filter((x) => (x.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact?.id === id).length,
 	delete_cast_member: ({ id }) => {
 		castMembers = castMembers.filter((m) => m.id !== id);
