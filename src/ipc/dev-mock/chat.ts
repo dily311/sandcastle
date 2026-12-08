@@ -2,11 +2,14 @@
 import type {
 	ApiProfiles,
 	Character_Serialize,
+	ChatPhoneContact,
 	ChatTurn_Serialize,
 	ConversationFolder,
 	Conversation_Serialize,
 	Message_Serialize,
 	Persona_Serialize,
+	PhoneCustomContactInput_Deserialize,
+	PhoneCustomContact_Serialize,
 	PromptPresets_Serialize,
 	RegexScript_Serialize,
 } from "../bindings";
@@ -128,6 +131,8 @@ const regex: RegexScript_Serialize[] = [
 
 type Conv = Omit<Conversation_Serialize, "messageCount" | "lastMessageAt">;
 const convs: Conv[] = [];
+const chatPhoneChars: ChatPhoneContact[] = [];
+const customContacts: PhoneCustomContact_Serialize[] = [];
 const messages: Message_Serialize[] = [];
 let pluginSetting = {
 	translate: { apiProfileId: null as string | null, targetLang: "", inputLang: "English", autoTranslate: false },
@@ -514,7 +519,66 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 	create_conversation: ({ input }) => view(addConv({ ...input, meta: input.meta ?? null }, 0)),
 	delete_conversation: ({ id }) => {
 		convs.splice(convs.indexOf(conv(id)), 1);
+		// 대화방 폰은 대화방과 같이 지워진다 (FK CASCADE)
+		for (const h of convs.filter((x) => x.hostConversationId === id)) convs.splice(convs.indexOf(h), 1);
 		return null;
+	},
+	// ---- 대화방 폰 (host_conversation_id) ----
+	list_chat_phone_contacts: ({ hostConversationId }) => chatPhoneChars.filter((c) => c.hostConversationId === hostConversationId),
+	add_chat_phone_contact: ({ hostConversationId, characterId }) => {
+		let c = chatPhoneChars.find((x) => x.hostConversationId === hostConversationId && x.characterId === characterId);
+		if (!c) chatPhoneChars.push((c = { hostConversationId: String(hostConversationId), characterId: String(characterId), status: "", sortOrder: chatPhoneChars.length, createdAt: now() }));
+		return c;
+	},
+	remove_chat_phone_contact: ({ hostConversationId, characterId }) => {
+		const i = chatPhoneChars.findIndex((x) => x.hostConversationId === hostConversationId && x.characterId === characterId);
+		if (i >= 0) chatPhoneChars.splice(i, 1);
+		return null;
+	},
+	set_chat_phone_contact_status: ({ hostConversationId, characterId, status }) => {
+		const c = chatPhoneChars.find((x) => x.hostConversationId === hostConversationId && x.characterId === characterId);
+		if (c) c.status = String(status);
+		return null;
+	},
+	list_phone_custom_contacts: ({ hostConversationId, ownerKind, ownerId }) =>
+		customContacts.filter((c) => (hostConversationId ? c.hostConversationId === hostConversationId : !c.hostConversationId && c.ownerKind === ownerKind && c.ownerId === ownerId)),
+	get_phone_custom_contact: ({ id }) => {
+		const c = customContacts.find((x) => x.id === id);
+		if (!c) throw new Error("연락처를 찾을 수 없습니다");
+		return c;
+	},
+	upsert_phone_custom_contact: ({ input }) => {
+		const i = input as PhoneCustomContactInput_Deserialize;
+		if (!i.name.trim()) throw new Error("이름을 적어 주세요");
+		const host = i.hostConversationId ? conv(i.hostConversationId) : null;
+		const old = i.id ? customContacts.find((x) => x.id === i.id) : undefined;
+		const base = { name: i.name.trim(), description: i.description ?? "", avatar: i.avatar ?? null, avatarFit: i.avatarFit ?? null, color: i.color ?? null, status: (i.status ?? "").trim(), updatedAt: now() };
+		if (old) return Object.assign(old, base);
+		const c: PhoneCustomContact_Serialize = { id: uid("pc"), hostConversationId: i.hostConversationId ?? null, ownerKind: host ? "persona" : (i.ownerKind ?? "persona"), ownerId: host ? host.personaId : (i.ownerId ?? ""), sortOrder: customContacts.length, createdAt: now(), ...base };
+		customContacts.push(c);
+		return c;
+	},
+	delete_phone_custom_contact: ({ id }) => {
+		const i = customContacts.findIndex((x) => x.id === id);
+		if (i < 0) throw new Error("연락처를 찾을 수 없습니다");
+		customContacts.splice(i, 1);
+		for (const c of convs.filter((x) => (x.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact?.id === id)) convs.splice(convs.indexOf(c), 1);
+		return null;
+	},
+	open_chat_phone_conversation: ({ hostConversationId, contactKind, contactId }) => {
+		const host = conv(String(hostConversationId));
+		const custom = contactKind === "custom";
+		const found = convs.find((x) => {
+			if (x.hostConversationId !== hostConversationId) return false;
+			const m = (x.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact;
+			return custom ? m?.kind === "custom" && m.id === contactId : !m && x.characterId === contactId;
+		});
+		if (found) return view(found);
+		const cc = custom ? customContacts.find((x) => x.id === contactId) : null;
+		if (custom && !cc) throw new Error("연락처를 찾을 수 없습니다");
+		const name = cc?.name ?? characters.find((c) => c.id === contactId)?.name ?? "폰";
+		const meta = cc ? { phone: { owner: { kind: "persona", id: host.personaId }, contact: { kind: "custom", id: cc.id } } } : null;
+		return view(addConv({ title: name, characterId: cc ? host.characterId : String(contactId), personaId: host.personaId, mode: "phone", meta, hostConversationId: host.id }, 0));
 	},
 	// 변수 정의 (5-F-4-3): 실제로는 백엔드가 이름 겹침·범위를 확인하고 다듬는다
 	get_character_var_defs: ({ characterId }) => varDefs.get(String(characterId)) ?? [],

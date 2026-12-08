@@ -201,7 +201,8 @@
 		"multiDeleteMenu": "메시지 여러 개 지우기",
 		"sidePanelAria": "대화 패널",
 		"silentSaved": "몰래 보냈어요 (응답을 부르지 않음)",
-		"tabSchedule": "일과"
+		"tabSchedule": "일과",
+		"tabPhone": "폰"
 	},
 	"chatPanel": {
 		"appDefault": "앱 기본값",

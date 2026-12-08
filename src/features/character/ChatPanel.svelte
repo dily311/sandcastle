@@ -48,6 +48,7 @@
 	import SentPromptDialog from "./SentPromptDialog.svelte";
 	import ScheduleCard from "$features/phone/ScheduleCard.svelte";
 	import AppointmentsCard from "./AppointmentsCard.svelte";
+	import ChatPhoneView from "$features/phone/ChatPhoneView.svelte";
 	import { pluginSetting } from "$shared/stores/aiTools.svelte";
 
 	interface Props {
@@ -378,7 +379,10 @@
 </script>
 
 
-	{#if panel.tab === "schedule" && plugins.on("schedule")}
+	{#if panel.tab === "phone" && plugins.on("phone") && conv.mode !== "phone"}
+		<!-- 대화방 폰: 패널을 꽉 채움 (여백 없음) -->
+		<ChatPhoneView {conv} />
+	{:else if panel.tab === "schedule" && plugins.on("schedule")}
 		<!-- 일과 (5-O-6-1): 오늘 일과·지금 상태 (폰 프로필과 같은 카드, 선톡 칸은 폰에서만) -->
 		<div class="panel-body">
 			<section>

@@ -75,6 +75,8 @@ export const commands = {
 	setChatPhoneContactStatus: (hostConversationId: string, characterId: string, status: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_chat_phone_contact_status", { hostConversationId, characterId, status }, options),
 	/**  커스텀 연락처: 대화방을 주면 그 대화방 소속, 아니면 전역 폰 주인(owner)의 것 */
 	listPhoneCustomContacts: (hostConversationId: string | null, ownerKind: string | null, ownerId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PhoneCustomContact_Serialize[]>("list_phone_custom_contacts", { hostConversationId, ownerKind, ownerId }, options),
+	/**  커스텀 연락처 하나 (대화방 폰 창이 상대 이름·그림을 찾을 때) */
+	getPhoneCustomContact: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<PhoneCustomContact_Serialize>("get_phone_custom_contact", { id }, options),
 	/**  커스텀 연락처 만들기(id 없음)·고치기 */
 	upsertPhoneCustomContact: (input: PhoneCustomContactInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PhoneCustomContact_Serialize>("upsert_phone_custom_contact", { input }, options),
 	/**  커스텀 연락처 지우기 (그 연락처와의 폰 대화도 지움) */

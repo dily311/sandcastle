@@ -255,7 +255,8 @@ class PhoneState {
 		if (!o) return [];
 		return library.conversations
 			.filter((c) => {
-				if (c.mode !== "phone") return false;
+				// 대화방 폰(host_conversation_id)은 그 대화방의 폰 탭에서 본다
+				if (c.mode !== "phone" || c.hostConversationId) return false;
 				const m = phoneMeta(c);
 				const mine =
 					o.kind === "character"

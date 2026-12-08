@@ -151,6 +151,8 @@
 			// 일과 (5-O-6-1, ADR-041 ⑥): 스케줄 기능이 켜졌을 때 그 대화 캐릭터의 일과
 			...(plugins.on("schedule") ? [{ id: "schedule", label: $_("chatView.tabSchedule"), icon: CalendarClock }] : []),
 			{ id: "theme", label: $_("chatView.tabTheme"), icon: Palette },
+			// 대화방 폰: 이 대화방의 페르소나가 들고 있는 폰 (폰 기능이 켜졌을 때)
+			...(plugins.on("phone") && conv?.mode !== "phone" ? [{ id: "phone", label: $_("chatView.tabPhone"), icon: Smartphone }] : []),
 		]),
 	);
 

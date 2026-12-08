@@ -500,5 +500,33 @@
 		"empty": "No threads yet. Tap refresh in the address bar to browse active threads.",
 		"deleteTitle": "Delete thread",
 		"deleteMsg": "This thread and all its replies move to the trash."
+	},
+	"chatPhone": {
+		"ownerPhone": "{name}'s phone",
+		"hint": "This phone belongs to this chat. Tap a contact to text them. Deleting or branching the chat takes its phone chats along.",
+		"addAria": "Add contact",
+		"addCharacter": "Add character",
+		"newContact": "New contact",
+		"fromLorebook": "Import from lorebook",
+		"editContact": "Edit contact",
+		"removeContact": "Remove from contacts",
+		"removeCustomTitle": "Delete contact {name}?",
+		"removeCustomBody": "Phone chats with this contact are deleted too.",
+		"noChatYet": "No messages yet",
+		"pickAvatar": "Choose picture",
+		"clearAvatar": "Remove picture",
+		"nameLabel": "Name",
+		"descriptionLabel": "About",
+		"descriptionHint": "The AI reads this when replying as this person. Describe their personality, way of talking and relationship to you.",
+		"statusLabel": "Status message",
+		"importDesc": "Copies the chosen entries into contacts. They are copies, so later lorebook edits don't change the contacts.",
+		"noBooks": "No lorebook is attached to this chat or character.",
+		"noEntries": "No character entries. Try showing all entries.",
+		"showAllEntries": "Show all entries",
+		"alreadyAdded": "Already added",
+		"importBtn": "Import {n}",
+		"imported": "Imported {n} contacts",
+		"searchCharacter": "Search characters",
+		"noCharacters": "No characters to add"
 	}
 }

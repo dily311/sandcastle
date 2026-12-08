@@ -201,7 +201,8 @@
 		"multiDeleteMenu": "Delete Multiple Messages",
 		"sidePanelAria": "Chat panel",
 		"silentSaved": "Sent quietly (no reply requested)",
-		"tabSchedule": "Schedule"
+		"tabSchedule": "Schedule",
+		"tabPhone": "Phone"
 	},
 	"chatPanel": {
 		"appDefault": "App Default",
