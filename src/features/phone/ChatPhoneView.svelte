@@ -22,6 +22,10 @@
 	});
 
 	let room = $state<Conversation | null>(null);
+	// 다른 대화방의 폰 대화가 열린 채 남지 않게 (같은 컴포넌트가 다시 쓰일 때 대비)
+	$effect(() => {
+		if (room && room.hostConversationId !== hostId) room = null;
+	});
 	let editing = $state<PhoneCustomContact | "new" | null>(null);
 	let importing = $state(false);
 	let picking = $state(false);
