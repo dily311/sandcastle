@@ -43,120 +43,88 @@ async fn get(pool: &SqlitePool, id: &str) -> Conversation {
     conv::get_conversation(pool, id).await.unwrap()
 }
 
-/// 이어진 상대 쪽 글 (짝이 없으면 None)
+/// 대화방에 딸린 폰 대화
+async fn hosted(pool: &SqlitePool, character: &str, host: &str) -> String {
+    conv::create_conversation(
+        pool,
+        ConversationInput {
+            host_conversation_id: Some(host.into()),
+            title: "p".into(),
+            character_id: character.into(),
+            persona_id: "default".into(),
+            world_info_ids: vec![],
+            mode: "phone".into(),
+            meta: None,
+            images_enabled: None,
+        },
+    )
+    .await
+    .unwrap()
+    .id
+}
+
+/// 이어진 첫 대화 쪽 글 (이어진 대화가 없으면 None)
 async fn blk(pool: &SqlitePool, c: &Conversation, recent: u32, budget: usize, summary: bool) -> Option<LinkBlock> {
-    let o = partner(pool, c).await.unwrap()?;
+    let o = related(pool, c).await.unwrap().into_iter().next()?;
     block_for(pool, &o, recent, budget, summary, None, &NO_PRESET).await.unwrap()
 }
 
-async fn partner_id(pool: &SqlitePool, id: &str) -> Option<String> {
-    partner(pool, &get(pool, id).await).await.unwrap().map(|c| c.id)
+async fn related_of(pool: &SqlitePool, id: &str) -> Vec<String> {
+    related(pool, &get(pool, id).await).await.unwrap().into_iter().map(|c| c.id).collect()
 }
 
+/// 대화방 폰은 호스트와, 호스트는 딸린 폰들과 저절로 이어진다. 전역 폰은 어디와도 이어지지 않는다
 #[tokio::test]
-async fn link_is_off_by_default_and_both_sides_point_at_each_other() {
+async fn room_phones_and_host_are_linked_automatically() {
     let pool = pool().await;
     let chat = new_conv(&pool, "t", "chat", None).await;
-    let phone = new_conv(&pool, "t", "phone", None).await;
-    assert_eq!(link_of(get(&pool, &chat).await.meta.as_ref()), PhoneLink::default());
-    assert_eq!(partner_id(&pool, &chat).await, None);
+    let other_chat = new_conv(&pool, "t", "chat", None).await;
+    let p1 = hosted(&pool, "t", &chat).await;
+    let p2 = hosted(&pool, "u", &chat).await;
+    let global = new_conv(&pool, "t", "phone", None).await;
 
-    link(&pool, &chat, &phone).await.unwrap();
-    assert_eq!(partner_id(&pool, &chat).await.as_deref(), Some(phone.as_str()));
-    assert_eq!(partner_id(&pool, &phone).await.as_deref(), Some(chat.as_str()));
-}
-
-#[tokio::test]
-async fn option_off_keeps_the_choice_but_mixes_nothing() {
-    let pool = pool().await;
-    let chat = new_conv(&pool, "t", "chat", None).await;
-    let phone = new_conv(&pool, "t", "phone", None).await;
-    link(&pool, &chat, &phone).await.unwrap();
-
-    set_on(&pool, &chat, false).await.unwrap();
-    assert_eq!(partner_id(&pool, &chat).await, None);
-    assert_eq!(partner_id(&pool, &phone).await, None);
-    assert_eq!(link_of(get(&pool, &chat).await.meta.as_ref()).id.as_deref(), Some(phone.as_str()));
-
-    set_on(&pool, &phone, true).await.unwrap();
-    assert_eq!(partner_id(&pool, &chat).await.as_deref(), Some(phone.as_str()));
-}
-
-#[tokio::test]
-async fn unlink_clears_both_sides_and_keeps_other_meta() {
-    let pool = pool().await;
-    let chat = new_conv(&pool, "t", "chat", Some(json!({ "authorNote": "비" }))).await;
-    let phone = new_conv(&pool, "t", "phone", None).await;
-    link(&pool, &chat, &phone).await.unwrap();
-
-    unlink(&pool, &phone).await.unwrap();
-    // 푼 쪽은 옵션만 남고(켜 둔 채 다시 고름), 상대 쪽은 처음 상태
-    assert_eq!(link_of(get(&pool, &phone).await.meta.as_ref()), PhoneLink { on: true, id: None });
-    assert!(get(&pool, &chat).await.meta.unwrap().get(KEY).is_none());
-    assert_eq!(get(&pool, &chat).await.meta.unwrap()["authorNote"], "비");
-    assert_eq!(partner_id(&pool, &phone).await, None);
-    // 꺼진 채로 풀면 아무것도 남지 않음
-    link(&pool, &chat, &phone).await.unwrap();
-    set_on(&pool, &chat, false).await.unwrap();
-    unlink(&pool, &chat).await.unwrap();
-    for id in [&chat, &phone] {
-        assert!(get(&pool, id).await.meta.unwrap().get(KEY).is_none());
-    }
-}
-
-#[tokio::test]
-async fn deleting_one_side_leaves_no_partner() {
-    let pool = pool().await;
-    let chat = new_conv(&pool, "t", "chat", None).await;
-    let phone = new_conv(&pool, "t", "phone", None).await;
-    link(&pool, &chat, &phone).await.unwrap();
-
-    conv::delete_conversation(&pool, &phone).await.unwrap();
-    assert_eq!(partner_id(&pool, &chat).await, None);
-    // 지워진 상대를 가리킨 채로 풀기·끄기도 된다
-    set_on(&pool, &chat, false).await.unwrap();
-    unlink(&pool, &chat).await.unwrap();
-}
-
-#[tokio::test]
-async fn relinking_is_one_to_one() {
-    let pool = pool().await;
-    let chat = new_conv(&pool, "t", "chat", None).await;
-    let phone1 = new_conv(&pool, "t", "phone", None).await;
-    let phone2 = new_conv(&pool, "t", "phone", None).await;
-    link(&pool, &chat, &phone1).await.unwrap();
-    link(&pool, &chat, &phone2).await.unwrap();
-
-    assert_eq!(partner_id(&pool, &chat).await.as_deref(), Some(phone2.as_str()));
-    assert!(get(&pool, &phone1).await.meta.unwrap().get(KEY).is_none());
-}
-
-#[tokio::test]
-async fn only_chat_and_phone_with_the_same_character_can_link() {
-    let pool = pool().await;
-    let chat = new_conv(&pool, "t", "chat", None).await;
-    let chat2 = new_conv(&pool, "t", "chat", None).await;
-    let other_phone = new_conv(&pool, "u", "phone", None).await;
-    // U의 폰이지만 T가 연락처 → 후보
-    let char_phone = new_conv(
-        &pool,
-        "u",
-        "phone",
-        Some(json!({ "phone": { "owner": { "kind": "character", "id": "u" }, "contact": { "kind": "character", "id": "t" } } })),
-    )
-    .await;
-    let own_phone = new_conv(&pool, "t", "phone", None).await;
-
-    assert!(link(&pool, &chat, &chat2).await.is_err());
-    assert!(link(&pool, &chat, &other_phone).await.is_err());
-    let mut ids: Vec<String> = candidates(&pool, &chat).await.unwrap().into_iter().map(|c| c.id).collect();
-    ids.sort();
-    let mut want = vec![char_phone.clone(), own_phone];
+    assert_eq!(related_of(&pool, &p1).await, vec![chat.clone()]);
+    assert_eq!(related_of(&pool, &p2).await, vec![chat.clone()]);
+    let mut from_host = related_of(&pool, &chat).await;
+    from_host.sort();
+    let mut want = vec![p1.clone(), p2.clone()];
     want.sort();
-    assert_eq!(ids, want);
+    assert_eq!(from_host, want);
+    assert!(related_of(&pool, &global).await.is_empty(), "전역 폰은 일반 대화와 나뉜다");
+    assert!(related_of(&pool, &other_chat).await.is_empty(), "다른 대화방의 폰은 섞이지 않는다");
+    assert_eq!(related_ids(&pool, &p1).await, vec![chat.clone()]);
 
-    let back: Vec<String> = candidates(&pool, &char_phone).await.unwrap().into_iter().map(|c| c.id).collect();
-    assert!(back.contains(&chat) && back.contains(&chat2) && !back.contains(&other_phone));
+    // 호스트를 지우면 폰도 지워져 이어진 것이 없다
+    sqlx::query("DELETE FROM conversations WHERE id = ?").bind(&chat).execute(&pool).await.unwrap();
+    assert!(related_ids(&pool, &p1).await.is_empty());
+}
+
+/// 호스트 대화방은 딸린 폰 대화 여러 개의 글을 함께 받는다 (메시지 없는 폰은 건너뜀)
+#[tokio::test]
+async fn host_gets_text_from_every_room_phone() {
+    let pool = pool().await;
+    let chat = new_conv(&pool, "t", "chat", None).await;
+    let p1 = hosted(&pool, "t", &chat).await;
+    let p2 = hosted(&pool, "u", &chat).await;
+    hosted(&pool, "u", &chat).await;
+    say(&pool, &p1, 1, "assistant", "T의 문자", None).await;
+    say(&pool, &p2, 1, "assistant", "U의 문자", None).await;
+    let p = prompt_for(&pool, &get(&pool, &chat).await, 10, 10_000, false, false, &NO_PRESET)
+        .await
+        .unwrap()
+        .unwrap();
+    let text = p.block.unwrap().text;
+    assert!(text.contains("T: T의 문자") && text.contains("U: U의 문자"), "{text}");
+    assert_eq!(text.matches("[Phone clock now: ").count(), 1, "시각 줄은 한 번만: {text}");
+    // 전역 폰은 아무것도 받지 않는다
+    let global = new_conv(&pool, "t", "phone", None).await;
+    say(&pool, &global, 1, "user", "hi", None).await;
+    assert_eq!(
+        prompt_for(&pool, &get(&pool, &global).await, 10, 10_000, false, false, &NO_PRESET)
+            .await
+            .unwrap(),
+        None
+    );
 }
 
 async fn say(pool: &SqlitePool, conv_id: &str, seq: i64, role: &str, content: &str, meta: Option<serde_json::Value>) {
@@ -182,12 +150,11 @@ async fn say(pool: &SqlitePool, conv_id: &str, seq: i64, role: &str, content: &s
 async fn block_carries_recent_messages_both_ways() {
     let pool = pool().await;
     let chat = new_conv(&pool, "t", "chat", None).await;
-    let phone = new_conv(&pool, "t", "phone", None).await;
+    let phone = hosted(&pool, "t", &chat).await;
     say(&pool, &phone, 1, "user", "내일 몇 시?", None).await;
     say(&pool, &phone, 2, "assistant", "내일 7시 역 앞", None).await;
     say(&pool, &phone, 3, "assistant", "안 보이는 메모", Some(json!({ "hidden": true }))).await;
     say(&pool, &chat, 1, "assistant", "*T가 문을 연다*", None).await;
-    link(&pool, &chat, &phone).await.unwrap();
 
     let to_chat = blk(&pool, &get(&pool, &chat).await, 10, 10_000, false).await.unwrap();
     assert_eq!(to_chat.from, "phone");
@@ -198,11 +165,6 @@ async fn block_carries_recent_messages_both_ways() {
     let to_phone = blk(&pool, &get(&pool, &phone).await, 10, 10_000, false).await.unwrap();
     assert_eq!(to_phone.from, "chat");
     assert!(to_phone.text.contains("T: *T가 문을 연다*"), "{}", to_phone.text);
-
-    // 옵션이 꺼지면 아무것도 섞이지 않음
-    set_on(&pool, &chat, false).await.unwrap();
-    assert_eq!(blk(&pool, &get(&pool, &chat).await, 10, 10_000, false).await, None);
-    assert_eq!(blk(&pool, &get(&pool, &phone).await, 10, 10_000, false).await, None);
 }
 
 /// ⓓ: 최근 N개, 예산(토큰) 안에서 최근 것부터 — 넘치면 오래된 것이 빠진다
@@ -210,11 +172,10 @@ async fn block_carries_recent_messages_both_ways() {
 async fn block_keeps_the_newest_within_count_and_budget() {
     let pool = pool().await;
     let chat = new_conv(&pool, "t", "chat", None).await;
-    let phone = new_conv(&pool, "t", "phone", None).await;
+    let phone = hosted(&pool, "t", &chat).await;
     for i in 1..=5 {
         say(&pool, &phone, i, "assistant", &format!("메시지 {i}"), None).await;
     }
-    link(&pool, &chat, &phone).await.unwrap();
     let c = get(&pool, &chat).await;
 
     let two = blk(&pool, &c, 2, 10_000, false).await.unwrap().text;
@@ -244,10 +205,9 @@ async fn block_keeps_the_newest_within_count_and_budget() {
 async fn summary_is_appended_only_when_the_summary_plugin_is_on() {
     let pool = pool().await;
     let chat = new_conv(&pool, "t", "chat", None).await;
-    let phone = new_conv(&pool, "t", "phone", None).await;
+    let phone = hosted(&pool, "t", &chat).await;
     say(&pool, &phone, 1, "assistant", "내일 7시 역 앞", None).await;
     crate::service::summary::save_user(&pool, &phone, "둘은 주말에 만나기로 했다").await.unwrap();
-    link(&pool, &chat, &phone).await.unwrap();
     let c = get(&pool, &chat).await;
 
     let off = blk(&pool, &c, 10, 10_000, false).await.unwrap().text;
@@ -287,8 +247,7 @@ async fn both_sides_share_the_story_clock_when_ai_vars_are_on() {
     let pool = pool().await;
     conv::upsert_character_var_defs(&pool, "t", &[clock_def()]).await.unwrap();
     let chat = new_conv(&pool, "t", "chat", None).await;
-    let phone = new_conv(&pool, "t", "phone", None).await;
-    link(&pool, &chat, &phone).await.unwrap();
+    let phone = hosted(&pool, "t", &chat).await;
 
     let at = |c: Conversation| {
         let pool = pool.clone();
@@ -317,8 +276,7 @@ async fn without_story_clock_the_chat_side_gets_the_phone_clock_line() {
     let pool = pool().await;
     conv::upsert_character_var_defs(&pool, "t", &[clock_def()]).await.unwrap();
     let chat = new_conv(&pool, "t", "chat", None).await;
-    let phone = new_conv(&pool, "t", "phone", None).await;
-    link(&pool, &chat, &phone).await.unwrap();
+    let phone = hosted(&pool, "t", &chat).await;
 
     let c = prompt_for(&pool, &get(&pool, &chat).await, 10, 10_000, false, false, &NO_PRESET)
         .await
@@ -333,10 +291,10 @@ async fn without_story_clock_the_chat_side_gets_the_phone_clock_line() {
         .unwrap()
         .unwrap();
     assert_eq!(p, LinkPrompt { block: None, clock: None });
-    // 짝이 없으면 아무것도 (시각 줄도 없음)
-    set_on(&pool, &chat, false).await.unwrap();
+    // 딸린 폰이 없는 대화방은 아무것도 (시각 줄도 없음)
+    let lone = new_conv(&pool, "t", "chat", None).await;
     assert_eq!(
-        prompt_for(&pool, &get(&pool, &chat).await, 10, 10_000, false, false, &NO_PRESET).await.unwrap(),
+        prompt_for(&pool, &get(&pool, &lone).await, 10, 10_000, false, false, &NO_PRESET).await.unwrap(),
         None
     );
 }
@@ -346,7 +304,7 @@ async fn without_story_clock_the_chat_side_gets_the_phone_clock_line() {
 async fn peek_originals_stay_out_and_only_their_summary_goes() {
     let pool = pool().await;
     let chat = new_conv(&pool, "t", "chat", None).await;
-    let phone = new_conv(&pool, "t", "phone", None).await;
+    let phone = hosted(&pool, "t", &chat).await;
     say(&pool, &phone, 1, "user", "내가 보낸 말", None).await;
     say(&pool, &phone, 2, "assistant", "엿보기 원문 하나", Some(json!({ "info": { "peek": true } }))).await;
     say(
@@ -358,7 +316,6 @@ async fn peek_originals_stay_out_and_only_their_summary_goes() {
         Some(json!({ "info": { "peek": true }, "peekSummary": "They agreed to meet at the station." })),
     )
     .await;
-    link(&pool, &chat, &phone).await.unwrap();
     let c = get(&pool, &chat).await;
 
     let off = blk(&pool, &c, 10, 10_000, false).await.unwrap().text;

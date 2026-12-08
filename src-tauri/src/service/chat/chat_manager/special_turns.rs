@@ -266,8 +266,8 @@ impl ChatManager {
         .await;
         super::context_preview::push_memory_summary(&mut memory_summary, &mut context);
         // 엿보기 요약 (5-H-5, ADR-034 ⓒ): 요약 플러그인이 켜졌고 일반 대화와 이어졌을 때만 — 보낼 곳이 없으면 토큰만 늚
-        let with_summary =
-            crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SUMMARY) && super::super::link::partner(db, &conv).await.ok().flatten().is_some();
+        let with_summary = crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SUMMARY)
+            && !super::super::link::related(db, &conv).await.unwrap_or_default().is_empty();
         // 지시 글은 앱 프롬프트 peekSummary (프리셋 > 전역 > 기본값, 5-H-9)
         let summary_rule = with_summary.then(|| crate::service::app_prompts::peek_summary(&preset_prompts));
         // 엿보기 전용 규칙은 dynamic_rules에 두어 일반 폰 대화의 정적 시스템 앞부분(Breakpoint 1) 캐시를 공유한다

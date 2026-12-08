@@ -232,3 +232,121 @@ async fn custom_contact_is_the_other_side_of_the_prompt() {
     phone::delete_custom_contact(&db, &mina.id).await.unwrap();
     assert!(sides(&db, Some(&meta), &ch, &persona).await.is_err());
 }
+
+#[tokio::test]
+async fn old_manual_link_meta_is_dropped_by_941() {
+    // 940까지 돌린 DB에 옛 meta를 넣고 941을 돌린다
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let mut m = sqlx::migrate!("src/db/migrations");
+    m.migrations = m.migrations.iter().filter(|m| m.version <= 940).cloned().collect::<Vec<_>>().into();
+    m.run(&pool).await.unwrap();
+    sqlx::query(
+        r#"INSERT INTO conversations (id, title, mode, meta, created_at, updated_at) VALUES
+           ('a', 'a', 'chat', '{"phoneLink":{"on":true,"id":"b"},"phoneSwitchedAt":5,"keep":1}', 0, 0),
+           ('b', 'b', 'phone', '{"phoneLink":{"on":true,"id":"a"},"phoneHandoff":{"text":"x","from":"chat","at":1}}', 0, 0),
+           ('c', 'c', 'chat', NULL, 0, 0)"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::migrate!("src/db/migrations").run(&pool).await.unwrap();
+    let metas: Vec<Option<String>> = sqlx::query_scalar("SELECT meta FROM conversations ORDER BY id").fetch_all(&pool).await.unwrap();
+    assert_eq!(metas, vec![Some(r#"{"keep":1}"#.to_string()), Some("{}".to_string()), None]);
+}
+
+async fn msg(db: &SqlitePool, conv: &str, id: &str, seq: i64, at: i64) {
+    sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES (?, ?, ?, 'user', ?, ?, ?)")
+        .bind(id)
+        .bind(conv)
+        .bind(seq)
+        .bind(id)
+        .bind(at)
+        .bind(at)
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn branching_host_copies_its_phone_up_to_the_branch_time() {
+    use crate::service::chat::room_phone::branch_room_phones;
+    let (_d, _base, db) = app_db().await;
+    character(&db, "sera", "Seraphina").await;
+    character(&db, "kai", "Kai").await;
+    let host = create_conversation(&db, conv("sera", "chat", None, None)).await.unwrap();
+    msg(&db, &host.id, "h1", 1, 100).await;
+    msg(&db, &host.id, "h2", 2, 300).await;
+    phone::add_chat_contact(&db, &host.id, "kai").await.unwrap();
+    let mina = phone::upsert_custom_contact(&db, &custom(Some(&host.id), "Mina"), ME).await.unwrap();
+    let meta = serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": "default" }, "contact": { "kind": "custom", "id": mina.id } } });
+    let with_mina = create_conversation(&db, conv("sera", "phone", Some(&host.id), Some(meta))).await.unwrap();
+    msg(&db, &with_mina.id, "m1", 1, 150).await;
+    msg(&db, &with_mina.id, "m2", 2, 250).await;
+    msg(&db, &with_mina.id, "m3", 3, 350).await;
+    // 분기 시각 뒤에만 문자가 있는 폰은 복제하지 않음
+    let later = create_conversation(&db, conv("kai", "phone", Some(&host.id), None)).await.unwrap();
+    msg(&db, &later.id, "k1", 1, 400).await;
+
+    // h2(300)에서 분기
+    let new_host = super::chat_ui::copy_conversation(&db, &host.id, "branch", Some("h2")).await.unwrap();
+    assert_eq!(get_conversation(&db, &new_host).await.unwrap().host_conversation_id, None);
+    assert_eq!(branch_room_phones(&db, &host.id, &new_host, 300).await.unwrap(), 1);
+
+    let phones = phone::list_hosted_phone_conversations(&db, &new_host).await.unwrap();
+    assert_eq!(phones.len(), 1);
+    let copied = get_conversation(&db, &phones[0]).await.unwrap();
+    let ids: Vec<String> = sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id = ? ORDER BY seq")
+        .bind(&copied.id)
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(ids, vec!["m1", "m2"], "분기 시각 이후 문자는 빠짐");
+    // 커스텀 연락처는 새 대화방 소속 새 id로, 폰 대화도 그 id를 가리킴
+    let new_customs = phone::list_custom_contacts_of_host(&db, &new_host).await.unwrap();
+    assert_eq!(new_customs.len(), 1);
+    assert_ne!(new_customs[0].id, mina.id);
+    let contact_id = copied
+        .meta
+        .as_ref()
+        .and_then(|m| m.pointer("/phone/contact/id"))
+        .and_then(|v| v.as_str())
+        .unwrap();
+    assert_eq!(contact_id, new_customs[0].id);
+    assert_eq!(phone::list_chat_contacts(&db, &new_host).await.unwrap().len(), 1);
+    // 원래 대화방은 그대로
+    assert_eq!(phone::list_hosted_phone_conversations(&db, &host.id).await.unwrap().len(), 2);
+    assert_eq!(phone::list_custom_contacts_of_host(&db, &host.id).await.unwrap()[0].id, mina.id);
+
+    // 폰 대화를 분기하면 같은 대화방에 남는다
+    let phone_branch = super::chat_ui::copy_conversation(&db, &with_mina.id, "pb", Some("m2")).await.unwrap();
+    assert_eq!(
+        get_conversation(&db, &phone_branch).await.unwrap().host_conversation_id.as_deref(),
+        Some(host.id.as_str())
+    );
+}
+
+#[tokio::test]
+async fn global_sns_memory_is_only_for_global_phone() {
+    use crate::service::memory_graph::{
+        static_block::{include_global_sns, linked_ids},
+        MemoryScope,
+    };
+    let (_d, _base, db) = app_db().await;
+    character(&db, "sera", "Seraphina").await;
+    let host = create_conversation(&db, conv("sera", "chat", None, None)).await.unwrap();
+    let room = create_conversation(&db, conv("sera", "phone", Some(&host.id), None)).await.unwrap();
+    let global = create_conversation(&db, conv("sera", "phone", None, None)).await.unwrap();
+    let (h, r, g) = (
+        linked_ids(&db, &host.id).await,
+        linked_ids(&db, &room.id).await,
+        linked_ids(&db, &global.id).await,
+    );
+    assert_eq!((h, r.clone(), g.clone()), (vec![room.id.clone()], vec![host.id.clone()], vec![]));
+    assert!(include_global_sns(MemoryScope::PhoneMsg, &g), "전역 폰은 전역 SNS 기억을 씀");
+    assert!(!include_global_sns(MemoryScope::PhoneMsg, &r), "대화방 폰은 안 씀");
+    assert!(!include_global_sns(MemoryScope::Chat, std::slice::from_ref(&room.id)), "일반 대화는 안 씀");
+}

@@ -50,16 +50,14 @@ pub(super) fn push_phone_mode_prompt(conv: &crate::models::conversation::Convers
 }
 
 /// 대화 턴과 컨텍스트 미리보기가 공통으로 주입하는 정적/동적 모드·스케줄·약속 규칙.
-/// - 정적 규칙(`switch_offer`, `phone_extras::rule`) → `system_rules` (앞부분 캐시 유지)
+/// - 정적 규칙(`phone_extras::rule`) → `system_rules` (앞부분 캐시 유지)
 /// - 동적 규칙(`phone_life::rule`, `schedule_edit::rule`, `appointments::ai_rule`) → `dynamic_rules` (대화 뒤 꼬리)
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn apply_preview_turn_rules(
     app: &AppHandle,
     db: &crate::db::conn::DbPool,
     conv: &crate::models::conversation::Conversation,
     me: &Side,
     other: &Side,
-    preset_prompts: &crate::service::app_prompts::PresetPrompts,
     context: &mut ChatContext,
 ) {
     let phone_mode = matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone);
@@ -102,17 +100,6 @@ pub(super) async fn apply_preview_turn_rules(
     )
     .await;
 
-    let switch_offer = crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::PHONE)
-        && app
-            .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
-            .and_then(|s| s.0.lock().ok().map(|g| g.phone.switch_offer))
-            .unwrap_or(false);
-    if switch_offer {
-        context.system_rules.push(crate::service::app_prompts::switch_offer(
-            if phone_mode { "chat" } else { "phone" },
-            preset_prompts,
-        ));
-    }
     if phone_mode {
         let stickers = super::super::phone_extras::sticker_names(app);
         context.system_rules.push(super::super::phone_extras::rule(&other.name, &me.name, &stickers));
@@ -202,36 +189,35 @@ pub(super) async fn enrich_shared_context(
         }
     }
 
-    // 폰 ↔ 대화 연결 (5-H-2, ADR-034): 옵션이 켜진 짝이 있을 때만 상대 대화를 읽는다. 새 AI 호출은 없다
+    // 폰 ↔ 대화 연결 (5-H-2, ADR-034, 폰 개편 2단계): 대화방 폰과 호스트 대화방 사이에서만 상대 대화를 읽는다. 새 AI 호출은 없다
+    // 전역 폰은 이어진 대화가 없다 (prompt_for가 None)
     if let Some(a) = app.filter(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::PHONE)) {
-        if super::super::link::link_of(conv.meta.as_ref()).on {
-            let (recent, percent, ai_vars_setting) = a
-                .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
-                .and_then(|s| s.0.lock().ok().map(|p| (p.phone.link_recent, p.phone.link_budget_percent, p.status.ai_vars)))
-                .unwrap_or((10, 10, false));
-            let ai_vars = ai_vars_setting && crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::STATUS);
-            let limit = match preset_id {
-                Some(id) => PromptManager::load_preset(db, Some(id))
-                    .await
-                    .ok()
-                    .flatten()
-                    .and_then(|p| crate::service::prompt::prompt_manager::context_limit_from(&p.preset)),
-                None => None,
+        let (recent, percent, ai_vars_setting) = a
+            .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+            .and_then(|s| s.0.lock().ok().map(|p| (p.phone.link_recent, p.phone.link_budget_percent, p.status.ai_vars)))
+            .unwrap_or((10, 10, false));
+        let ai_vars = ai_vars_setting && crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::STATUS);
+        let limit = match preset_id {
+            Some(id) => PromptManager::load_preset(db, Some(id))
+                .await
+                .ok()
+                .flatten()
+                .and_then(|p| crate::service::prompt::prompt_manager::context_limit_from(&p.preset)),
+            None => None,
+        }
+        .unwrap_or(DEFAULT_CONTEXT_LIMIT);
+        let budget = limit as usize * percent.min(100) as usize / 100;
+        // 상대 쪽을 읽지 못해도 보내기는 막지 않는다 (연결 글만 빠짐)
+        match super::super::link::prompt_for(db, conv, recent, budget, summary_on, ai_vars, preset_prompts).await {
+            Ok(Some(p)) => {
+                context.phone_link = p.block.map(|b| crate::models::ai_service::PhoneLinkPrompt {
+                    text: b.text,
+                    from: b.from.into(),
+                });
+                context.phone_clock = p.clock;
             }
-            .unwrap_or(DEFAULT_CONTEXT_LIMIT);
-            let budget = limit as usize * percent.min(100) as usize / 100;
-            // 상대 쪽을 읽지 못해도 보내기는 막지 않는다 (연결 글만 빠짐)
-            match super::super::link::prompt_for(db, conv, recent, budget, summary_on, ai_vars, preset_prompts).await {
-                Ok(Some(p)) => {
-                    context.phone_link = p.block.map(|b| crate::models::ai_service::PhoneLinkPrompt {
-                        text: b.text,
-                        from: b.from.into(),
-                    });
-                    context.phone_clock = p.clock;
-                }
-                Ok(None) => {}
-                Err(e) => eprintln!("[phone-link] 연결 글을 만들지 못함: {e}"),
-            }
+            Ok(None) => {}
+            Err(e) => eprintln!("[phone-link] 연결 글을 만들지 못함: {e}"),
         }
     }
 
@@ -673,7 +659,7 @@ async fn compute_context(
 
     let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, preset_id.as_deref().unwrap_or_default()).await;
     if let Some(a) = app {
-        apply_preview_turn_rules(a, db, &conv, &me, &other, &preset_prompts, &mut context).await;
+        apply_preview_turn_rules(a, db, &conv, &me, &other, &mut context).await;
     }
     let var_defs = match app {
         Some(a) => ai_var_defs(a, db, &conv.character_id).await,

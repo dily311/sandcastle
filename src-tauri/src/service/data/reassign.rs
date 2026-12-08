@@ -1,13 +1,12 @@
 //! 대화를 다른 캐릭터로 옮기기 (5-O-3, ADR-041 ③). 주인 없는 대화 다시 잇기(설정 > 데이터)와 대화 메뉴가 같이 쓴다.
 //!
 //! 옮기기만 한다: 대화의 캐릭터를 바꾸고, 지난 메시지의 이름·캐릭터는 그대로(기록으로 남김).
-//! 폴더는 캐릭터마다라 비우고, 폰 ↔ 대화 연결은 "같은 캐릭터" 조건이 깨지므로 푼다(상대 쪽도).
+//! 폴더는 캐릭터마다라 비운다. 대화방에 딸린 폰 대화는 그대로 그 대화방에 남는다.
 use sqlx::SqlitePool;
 
 use crate::{
     db::conversation::{char_exists, get_conversation},
     error::{AppError, Result},
-    service::chat::link,
 };
 
 /// 옮긴 대화 수
@@ -21,9 +20,6 @@ pub async fn move_to_character(db: &SqlitePool, ids: &[String], character_id: &s
         let Ok(conv) = get_conversation(db, id).await else { continue };
         if conv.character_id == character_id {
             continue;
-        }
-        if link::link_of(conv.meta.as_ref()).id.is_some() {
-            link::unlink(db, id).await?;
         }
         n += sqlx::query("UPDATE conversations SET character_id = ?, folder_id = NULL, updated_at = ? WHERE id = ?")
             .bind(character_id)
@@ -75,11 +71,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn moves_character_clears_folder_and_link_keeps_messages() {
+    async fn moves_character_clears_folder_keeps_messages() {
         let db = pool().await;
         let chat = new_conv(&db, "a", "chat").await;
-        let phone = new_conv(&db, "a", "phone").await;
-        link::link(&db, &chat, &phone).await.unwrap();
         sqlx::query("INSERT INTO conversation_folders (id, character_id, name, sort_order, created_at, updated_at) VALUES ('f', 'a', 'F', 0, 0, 0)")
             .execute(&db)
             .await
@@ -108,11 +102,6 @@ mod tests {
         assert_eq!(move_to_character(&db, std::slice::from_ref(&chat), "b").await.unwrap(), 1);
         let c = get_conversation(&db, &chat).await.unwrap();
         assert_eq!((c.character_id.as_str(), c.folder_id), ("b", None));
-        assert!(link::link_of(c.meta.as_ref()).id.is_none());
-        assert!(
-            link::link_of(get_conversation(&db, &phone).await.unwrap().meta.as_ref()).id.is_none(),
-            "상대 쪽 연결도 풀림"
-        );
         let m = conv::get_messages(&db, &chat, 10, None).await.unwrap();
         assert_eq!(
             (m[0].name.as_deref(), m[0].character_id.as_deref()),

@@ -32,8 +32,9 @@ use crate::{
 };
 
 use super::{
-    extract, format_node_line_with_validity, repo, static_block::linked_partner_id, EdgeKind, EmbeddingThresholds, MemoryNode, MemoryScope, NodeLifecycle,
-    NodeOrigin, PromotionState, SourceRef,
+    extract, format_node_line_with_validity, repo,
+    static_block::{include_global_sns, linked_ids},
+    EdgeKind, EmbeddingThresholds, MemoryNode, MemoryScope, NodeLifecycle, NodeOrigin, PromotionState, SourceRef,
 };
 
 pub const DEFAULT_RECALL_BUDGET_TOKENS: usize = 1500;
@@ -601,7 +602,7 @@ pub async fn recall_for_turn_with_options(
             recalled_source_message_ids: HashSet::new(),
         });
     };
-    let partner_id = linked_partner_id(db, conversation_id).await;
+    let linked = linked_ids(db, conversation_id).await;
     let now = Utc::now().timestamp_millis();
     let header_text = app_prompts::memory_graph_recall_header(preset);
 
@@ -678,14 +679,14 @@ pub async fn recall_for_turn_with_options(
     )
     .await?;
 
-    let include_sns = partner_id.is_some() || ctx.scope == MemoryScope::PhoneMsg;
+    let include_sns = include_global_sns(ctx.scope, &linked);
     let candidates: Vec<MemoryNode> = all_nodes
         .into_iter()
         .filter(|n| !exclude_ids.contains(&n.id) && !n.pinned)
         .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now))
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(conversation_id);
-            let in_linked_shared = n.promotion == PromotionState::Shared && partner_id.as_deref().is_some_and(|pid| n.conversation_id.as_deref() == Some(pid));
+            let in_linked_shared = n.promotion == PromotionState::Shared && n.conversation_id.as_ref().is_some_and(|c| linked.contains(c));
             let in_sns = include_sns && n.origin_scope == MemoryScope::PhoneSns;
             in_self || in_linked_shared || in_sns
         })

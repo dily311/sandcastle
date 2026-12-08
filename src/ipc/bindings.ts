@@ -126,14 +126,6 @@ export const commands = {
 	 *  `prompt`가 비어 있으면 앱 프롬프트 `phoneProfile` 슬롯(프리셋 > 전역 > 기본값)을 자동으로 사용한다.
 	 */
 	phoneGenerateProfile: (conversationId: string, prompt: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("phone_generate_profile", { conversationId, prompt }, options),
-	/**  대화(일반 또는 폰)와 상대 대화를 잇고 "폰과 연결"을 켠다. 고친 대화를 돌려준다 */
-	linkPhoneConversation: (conversationId: string, otherId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("link_phone_conversation", { conversationId, otherId }, options),
-	/**  연결을 풀어 두 쪽 모두 처음 상태로 */
-	unlinkPhoneConversation: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("unlink_phone_conversation", { conversationId }, options),
-	/**  대화 옵션 "폰과 연결" 켜기/끄기 (고른 상대는 남김) */
-	setPhoneLinkOn: (conversationId: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_link_on", { conversationId, on }, options),
-	/**  이을 수 있는 상대 대화 목록 */
-	listPhoneLinkCandidates: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize[]>("list_phone_link_candidates", { conversationId }, options),
 	/**  그 캐릭터 × 페르소나의 약속 (시각 순) */
 	listAppointments: (characterId: string, personaId: string, options?: InvokeOptions) => __TAURI_INVOKE<Appointment_Serialize[]>("list_appointments", { characterId, personaId }, options),
 	/**  약속 적기·고치기 */
@@ -161,13 +153,6 @@ export const commands = {
 	snsReply: (postId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsComment_Serialize[]>("sns_reply", { postId }, options),
 	/**  내 게시물에 연락처 캐릭터들의 반응 (5-M-2-5): 올린 뒤 화면이 부른다 — AI 한 번. 댓글·좋아요가 붙은 게시물을 돌려준다 */
 	snsReact: (postId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize>("sns_react", { postId }, options),
-	/**
-	 *  넘어가기 요약 (5-M-6-1, ADR-034 추가 5-M-6): 떠나는 대화(`conversation_id`)에서 그사이 일을 요약해 이어진 상대 대화에 둔다.
-	 *  사용자가 넘어가기를 누를 때만 부른다(요금, 작업 하나). 그사이 대화가 없으면 AI를 부르지 않고 null
-	 */
-	phoneSwitchSummary: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Handoff | null>("phone_switch_summary", { conversationId }, options),
-	/**  받은 넘어가기 요약 고치기 (빈 글이면 지움). 고친 대화를 돌려준다 */
-	setPhoneHandoff: (conversationId: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_handoff", { conversationId, text }, options),
 	/**  이 AI 메시지를 만들 때 실제로 보낸 프롬프트 (없으면 null: 가져온 메시지, 취소된 응답 등) */
 	getMessagePrompt: (messageId: string, options?: InvokeOptions) => __TAURI_INVOKE<PromptMessage_Serialize | null>("get_message_prompt", { messageId }, options),
 	listConversationFolders: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ConversationFolder[]>("list_conversation_folders", { characterId }, options),
@@ -1051,12 +1036,6 @@ export type AppPrompts_Deserialize = {
 	peekSummary?: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
 	peekSummaryLine?: PromptSlot,
-	/**  넘어가기 요약 지시 (5-M-6-1, {{switch_to}}·{{switch_first}}) */
-	switchSummary?: PromptSlot,
-	/**  도착한 쪽 연결 글 맨 앞의 넘어가기 요약 한 줄 ({{handoff_where}}·{{handoff}}) */
-	switchHandoff?: PromptSlot,
-	/**  AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}}) */
-	switchOffer?: PromptSlot,
 	/**  기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값, {{summary_lang}} = 요약 언어) */
 	memoryGraphExtract?: PromptSlot,
 	/**  기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값) */
@@ -1138,12 +1117,6 @@ export type AppPrompts_Serialize = {
 	peekSummary: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
 	peekSummaryLine: PromptSlot,
-	/**  넘어가기 요약 지시 (5-M-6-1, {{switch_to}}·{{switch_first}}) */
-	switchSummary: PromptSlot,
-	/**  도착한 쪽 연결 글 맨 앞의 넘어가기 요약 한 줄 ({{handoff_where}}·{{handoff}}) */
-	switchHandoff: PromptSlot,
-	/**  AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}}) */
-	switchOffer: PromptSlot,
 	/**  기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값, {{summary_lang}} = 요약 언어) */
 	memoryGraphExtract: PromptSlot,
 	/**  기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값) */
@@ -3697,15 +3670,6 @@ export type GraphRecallMeta_Serialize = {
 	tokens: number,
 };
 
-/**  도착한 쪽이 받은 넘어가기 요약 */
-export type Handoff = {
-	text: string,
-	/**  떠나온 쪽: "phone" / "chat" */
-	from: string,
-	/**  넘어온 시각 (ms) */
-	at: number,
-};
-
 /**  홈 화면: 보일 블록과 순서, 인사말, 내 글. 리소스를 쓰지 않는 화면이라 블록은 기본으로 보인다 */
 export type HomeSetting = HomeSetting_Serialize | HomeSetting_Deserialize;
 
@@ -5351,8 +5315,6 @@ export type PhoneSetting_Deserialize = {
 	proactive?: boolean,
 	/**  앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐 */
 	proactiveBackground?: boolean,
-	/**  AI가 넘어가기 제안 (5-M-6-3): 장면이 폰/만남으로 넘어갈 때 응답 끝 태그 → 말풍선 아래 단추. 기본 꺼짐 (응답마다 지시 토큰) */
-	switchOffer?: boolean,
 };
 
 /**  폰 대화의 기본 API·프리셋 (대화에 따로 고르지 않았을 때. 비우면 앱 기본값) */
@@ -5377,8 +5339,6 @@ export type PhoneSetting_Serialize = {
 	proactive: boolean,
 	/**  앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐 */
 	proactiveBackground: boolean,
-	/**  AI가 넘어가기 제안 (5-M-6-3): 장면이 폰/만남으로 넘어갈 때 응답 끝 태그 → 말풍선 아래 단추. 기본 꺼짐 (응답마다 지시 토큰) */
-	switchOffer: boolean,
 };
 
 export type Playlist = Playlist_Serialize | Playlist_Deserialize;

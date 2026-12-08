@@ -652,8 +652,8 @@ pub async fn list_visible_nodes_for_conversation(
     subject_type: Option<MemorySubjectType>,
 ) -> Result<Vec<MemoryNode>> {
     let ctx = super::extract::load_conversation_context(db, conversation_id).await?;
-    let partner_id = static_block::linked_partner_id(db, conversation_id).await;
-    let include_sns = partner_id.is_some() || ctx.scope == MemoryScope::PhoneMsg;
+    let linked = static_block::linked_ids(db, conversation_id).await;
+    let include_sns = static_block::include_global_sns(ctx.scope, &linked);
 
     let all = list_nodes(
         db,
@@ -673,7 +673,7 @@ pub async fn list_visible_nodes_for_conversation(
         .into_iter()
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(conversation_id);
-            let in_partner_shared = n.promotion == PromotionState::Shared && partner_id.as_deref().is_some_and(|pid| n.conversation_id.as_deref() == Some(pid));
+            let in_partner_shared = n.promotion == PromotionState::Shared && n.conversation_id.as_ref().is_some_and(|c| linked.contains(c));
             let in_sns = include_sns && n.origin_scope == MemoryScope::PhoneSns;
             in_self || in_partner_shared || in_sns
         })

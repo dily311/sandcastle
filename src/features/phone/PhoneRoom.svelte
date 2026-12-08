@@ -5,9 +5,7 @@
 	import { ensurePhoneOptions, phoneOptions } from "./phoneOptions.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openChatWindow } from "$app/windows/open";
-	import { switchSides, takeFirstReply } from "./switch.svelte";
-	import SwitchOffer from "./SwitchOffer.svelte";
-	import { Footprints, Palette, Scissors, Bell, BellOff, Pin, Settings, Star } from "@lucide/svelte";
+	import { Palette, Scissors, Bell, BellOff, Pin, Settings, Star } from "@lucide/svelte";
 	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
 	import PhonePlusTray from "./PhonePlusTray.svelte";
 	import PhoneTransferDialog from "./PhoneTransferDialog.svelte";
@@ -325,8 +323,6 @@
 		await session.load();
 		phone.markRead(conv.id);
 		await scrollDown();
-		// AI 제안으로 넘어왔으면 상대가 먼저 한 번 (5-M-6-4)
-		if (takeFirstReply(conv.id)) void nudge();
 	});
 
 	async function scrollDown() {
@@ -723,9 +719,8 @@
 				{ label: novelView ? $_("phoneUi.toMessengerView") : $_("phoneUi.toNovelView"), icon: novelView ? MessageCircle : BookOpen, separator: true, onselect: () => (novelView = !novelView) },
 				{ label: $_("phoneUi.roomThemeMenu"), icon: Palette, onselect: openRoomTheme },
 				{ label: $_("phoneUi.captureMenu"), icon: Scissors, disabled: novelView, onselect: startCapture },
-				// 대화로 이어 가기 (5-M-6-2): 이어진 일반 대화로, 그사이 일을 요약해 건넴
-				{ label: $_("phoneSwitch.toChat"), icon: Footprints, separator: true, onselect: () => void switchSides(conv) },
 				{
+					separator: true,
 					label: $_("phoneUi.moveToChatTab"),
 					icon: ExternalLink,
 					onselect: async () => {
@@ -975,10 +970,6 @@
 							{/each}
 							{#if r.pending && !(r.lines?.length)}
 								<div class="line"><div class="b typing"><TypingIndicator name={ch?.name ?? ""} /></div></div>
-							{/if}
-							{#if r.msg && !r.pending && !capturing && (metaOf(r.msg).info as { switchOffer?: string } | undefined)?.switchOffer}
-								<!-- AI가 제안한 넘어가기 (5-M-6-3) -->
-								<SwitchOffer convId={conv.id} />
 							{/if}
 						{/if}
 					</div>

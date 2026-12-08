@@ -909,7 +909,6 @@ async fn static_snapshot_event_driven_cache_and_invalidation_reasons() {
         recall,
         static_block::{self, StaticMemoryChangeReason},
     };
-    use crate::service::chat::link;
 
     static_block::clear_cache_for_test();
     let db = setup_db().await;
@@ -918,14 +917,13 @@ async fn static_snapshot_event_driven_cache_and_invalidation_reasons() {
         .await
         .unwrap();
 
-    // 폰 대화 생성 및 phoneLink 연결
+    // 대화방 폰 생성 (호스트 conv1과 저절로 이어짐)
     sqlx::query(
-        "INSERT INTO conversations (id, title, character_id, persona_id, mode, created_at, updated_at) VALUES ('phone1', '폰', 'c1', 'p1', 'phone', 1, 1)",
+        "INSERT INTO conversations (id, title, character_id, persona_id, mode, host_conversation_id, created_at, updated_at) VALUES ('phone1', '폰', 'c1', 'p1', 'phone', 'conv1', 1, 1)",
     )
     .execute(&db)
     .await
     .unwrap();
-    link::link(&db, "conv1", "phone1").await.unwrap();
 
     let n_local = repo::create_node(&db, chat_input("conv1", "일회성 잡담 기억")).await.unwrap();
     let mut pinned_in = chat_input("conv1", "민수는 견과류 알레르기가 있다");
@@ -987,8 +985,9 @@ async fn static_snapshot_event_driven_cache_and_invalidation_reasons() {
     let snap4 = static_block::get_or_build_static_snapshot(&db, "conv1").await.unwrap();
     assert!(!snap4.included_ids.contains(&n_pinned_edited.id));
 
-    // phoneLink 해제 -> PhoneLinkChanged 사유 + 연결 shared 제외
-    link::unlink(&db, "conv1").await.unwrap();
+    // 대화방 폰을 지움 -> PhoneLinkChanged 사유 + 연결 shared 제외
+    sqlx::query("DELETE FROM conversations WHERE id = 'phone1'").execute(&db).await.unwrap();
+    static_block::invalidate_conversation_and_partner(&db, Some("conv1"), StaticMemoryChangeReason::PhoneLinkChanged).await;
     assert_eq!(static_block::last_change_reason("conv1"), Some(StaticMemoryChangeReason::PhoneLinkChanged));
     let snap5 = static_block::get_or_build_static_snapshot(&db, "conv1").await.unwrap();
     assert!(snap5.block.is_none(), "핀과 연결 shared가 모두 없어지면 정적 블록 없음");
@@ -1390,7 +1389,6 @@ async fn tail_rollback_bumps_timeline_epoch_and_marks_rolled_back() {
 async fn self_contained_branch_clone_demotes_shared_remaps_sources_and_rewrites_after_json() {
     use super::{branch, RevisionEventKind};
     use crate::db::chat_ui;
-    use crate::service::chat::link;
 
     let db = setup_db().await;
     sqlx::query("UPDATE conversations SET persona_id = 'p1' WHERE id = 'conv1'")
@@ -1398,12 +1396,11 @@ async fn self_contained_branch_clone_demotes_shared_remaps_sources_and_rewrites_
         .await
         .unwrap();
     sqlx::query(
-        "INSERT INTO conversations (id, title, character_id, persona_id, mode, created_at, updated_at) VALUES ('phone1', '폰', 'c1', 'p1', 'phone', 1, 1)",
+        "INSERT INTO conversations (id, title, character_id, persona_id, mode, host_conversation_id, created_at, updated_at) VALUES ('phone1', '폰', 'c1', 'p1', 'phone', 'conv1', 1, 1)",
     )
     .execute(&db)
     .await
     .unwrap();
-    link::link(&db, "conv1", "phone1").await.unwrap();
 
     // conv1에 seq 1..=3까지 먼저 생성
     for seq in 1..=3i64 {
@@ -2122,16 +2119,14 @@ async fn supersede_and_accept_proposal_preserve_shared_and_record_current_seq() 
 async fn branch_clone_handles_multihop_superseded_and_dedupe_collision() {
     use super::branch;
     use crate::db::chat_ui;
-    use crate::service::chat::link;
 
     let db = setup_db().await;
     sqlx::query(
-        "INSERT INTO conversations (id, title, character_id, persona_id, mode, created_at, updated_at) VALUES ('phone_ext', '폰', 'c1', 'p1', 'phone', 1, 1)",
+        "INSERT INTO conversations (id, title, character_id, persona_id, mode, host_conversation_id, created_at, updated_at) VALUES ('phone_ext', '폰', 'c1', 'p1', 'phone', 'conv1', 1, 1)",
     )
     .execute(&db)
     .await
     .unwrap();
-    link::link(&db, "conv1", "phone_ext").await.unwrap();
 
     let now = chrono::Utc::now().timestamp_millis();
     for seq in 1..=3i64 {

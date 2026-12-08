@@ -1,187 +1,69 @@
-//! 폰 ↔ 대화 연결 (5-H-1, ADR-034 ⓐ).
+//! 폰 ↔ 대화 연결 (ADR-034, 폰 개편 2단계): 대화방 폰과 호스트 대화방 사이의 자동 연결.
 //!
-//! - 사용자가 일반 대화 하나와 폰 대화 하나를 직접 잇는다(1:1). 자동으로 짝을 찾지 않는다.
-//! - 두 대화 meta에 같은 모양으로 둔다: `phoneLink = { on: bool, id: 상대 대화 id | null }`.
-//!   meta라서 동기화·백업·휴지통 복원에 그대로 따라간다.
-//! - `on`은 대화 옵션 "폰과 연결"(기본 꺼짐). 끄면 고른 상대는 남기되 상대 대화를 읽지 않는다.
-//! - 상대가 지워졌거나(휴지통 포함 — 행이 없음) 상대가 다른 대화를 가리키면 연결은 없는 것으로 본다.
+//! - 일반 대화방에 딸린 폰 대화(`conversations.host_conversation_id`)는 호스트 대화방과 저절로 이어진다.
+//!   사용자가 고르는 수동 연결(옛 `meta.phoneLink`)은 없다.
+//! - 전역 폰 대화(`host_conversation_id` 없음)는 일반 대화와 이어지지 않는다.
 //! - 프롬프트(5-H-2): 상대 쪽 최근 메시지 원문을 `{{phone_link}}` 자리에만 넣는다(ADR-034 ⓓ·ⓔ). 새 AI 호출은 없다.
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use specta::Type;
+use serde_json::Value;
 use sqlx::SqlitePool;
 
 use crate::{
-    db::conversation::{get_all_conversations, get_character, get_character_var_defs, get_conversation, get_messages, get_persona, resolve_conv_persona},
-    error::{AppError, Result},
+    db::{
+        conversation::{get_character, get_character_var_defs, get_conversation, get_messages, get_persona, resolve_conv_persona},
+        phone::list_hosted_phone_conversations,
+    },
+    error::Result,
     models::conversation::Conversation,
     service::{
         app_prompts::{self, PresetPrompts},
         chat::{
             context_manager::is_hidden,
-            phone::{phone_meta, sides},
+            phone::sides,
             vars::{any_visible, current_vars, story_clock},
         },
         prompt::{prompt_manager::current_phone_datetime, token::count_tokens},
     },
 };
 
-const KEY: &str = "phoneLink";
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
-pub struct PhoneLink {
-    pub on: bool,
-    pub id: Option<String>,
-}
-
-/// meta.phoneLink (없거나 모양이 틀리면 기본 = 꺼짐·상대 없음)
-pub fn link_of(meta: Option<&Value>) -> PhoneLink {
-    meta.and_then(|m| m.get(KEY))
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default()
-}
-
 fn is_phone(c: &Conversation) -> bool {
     c.mode == "phone"
 }
 
-/// 이 폰 대화에 캐릭터가 등장하는가 (주인·연락처·대화 캐릭터)
-fn phone_has_character(phone: &Conversation, character_id: &str) -> bool {
-    if phone.character_id == character_id {
-        return true;
+/// 이 대화와 자동으로 이어진 대화들.
+/// - 대화방 폰(`host_conversation_id`가 있는 폰 대화) → 호스트 대화방 하나
+/// - 일반 대화방 → 거기 딸린 폰 대화들 (최근 것부터)
+/// - 전역 폰 대화 → 없음 (일반 대화와 완전히 나뉜다)
+pub async fn related(db: &SqlitePool, conv: &Conversation) -> Result<Vec<Conversation>> {
+    if is_phone(conv) {
+        let Some(host) = conv.host_conversation_id.as_deref() else {
+            return Ok(vec![]);
+        };
+        return match get_conversation(db, host).await {
+            Ok(h) => Ok(vec![h]),
+            Err(sqlx::Error::RowNotFound) => Ok(vec![]),
+            Err(e) => Err(e.into()),
+        };
     }
-    phone_meta(phone.meta.as_ref())
-        .is_some_and(|m| (m.owner_kind == "character" && m.owner_id == character_id) || (m.contact_kind == "character" && m.contact_id == character_id))
+    if conv.host_conversation_id.is_some() {
+        return Ok(vec![]);
+    }
+    let mut out = vec![];
+    for id in list_hosted_phone_conversations(db, &conv.id).await? {
+        match get_conversation(db, &id).await {
+            Ok(c) if is_phone(&c) => out.push(c),
+            Ok(_) | Err(sqlx::Error::RowNotFound) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(out)
 }
 
-/// 일반 대화 쪽 캐릭터 (폰 대화라면 상대 쪽 일반 대화에서 본다)
-fn check_pair(a: &Conversation, b: &Conversation) -> Result<()> {
-    let (chat, phone) = match (is_phone(a), is_phone(b)) {
-        (false, true) => (a, b),
-        (true, false) => (b, a),
-        _ => return Err(AppError::validation("폰과 연결은 일반 대화와 폰 대화 사이에만 할 수 있음", None)),
+/// 이어진 대화 id들 (`related`의 id만, 읽지 못하면 빈 목록)
+pub async fn related_ids(db: &SqlitePool, conversation_id: &str) -> Vec<String> {
+    let Ok(conv) = get_conversation(db, conversation_id).await else {
+        return vec![];
     };
-    if !phone_has_character(phone, &chat.character_id) {
-        return Err(AppError::validation("이 캐릭터가 등장하지 않는 폰 대화", None));
-    }
-    Ok(())
-}
-
-async fn put(tx: &mut sqlx::SqliteConnection, id: &str, link: Option<&PhoneLink>) -> Result<()> {
-    let patch = json!({ KEY: link });
-    let now = chrono::Utc::now().timestamp_millis();
-    sqlx::query("UPDATE conversations SET meta = json_patch(COALESCE(meta, '{}'), ?), updated_at = ? WHERE id = ?")
-        .bind(patch.to_string())
-        .bind(now)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    Ok(())
-}
-
-/// 상대가 나를 가리킬 때만 그 상대의 연결을 지운다
-async fn drop_back_link(tx: &mut sqlx::SqliteConnection, me: &str, other: Option<&str>) -> Result<()> {
-    let Some(other) = other else { return Ok(()) };
-    if let Ok(o) = get_conversation(&mut *tx, other).await {
-        if link_of(o.meta.as_ref()).id.as_deref() == Some(me) {
-            put(tx, other, None).await?;
-        }
-    }
-    Ok(())
-}
-
-/// 두 대화를 잇고 옵션을 켠다. 두 쪽이 전에 이어 둔 다른 대화와의 연결은 푼다(1:1)
-pub async fn link(db: &SqlitePool, conv_id: &str, other_id: &str) -> Result<()> {
-    let mut tx = db.begin().await?;
-    let a = get_conversation(&mut *tx, conv_id).await?;
-    let b = get_conversation(&mut *tx, other_id).await?;
-    check_pair(&a, &b)?;
-    for (c, new_other) in [(&a, other_id), (&b, conv_id)] {
-        let old = link_of(c.meta.as_ref()).id;
-        if old.as_deref() != Some(new_other) {
-            drop_back_link(&mut tx, &c.id, old.as_deref()).await?;
-        }
-    }
-    put(
-        &mut tx,
-        conv_id,
-        Some(&PhoneLink {
-            on: true,
-            id: Some(other_id.into()),
-        }),
-    )
-    .await?;
-    put(
-        &mut tx,
-        other_id,
-        Some(&PhoneLink {
-            on: true,
-            id: Some(conv_id.into()),
-        }),
-    )
-    .await?;
-    tx.commit().await?;
-    crate::service::memory_graph::static_block::invalidate_all_with_reason(
-        crate::service::memory_graph::static_block::StaticMemoryChangeReason::PhoneLinkChanged,
-    );
-    Ok(())
-}
-
-/// 연결을 푼다. 상대 쪽은 처음 상태로, 내 쪽은 옵션만 남긴다(켜 둔 채 다른 대화를 고를 수 있게)
-pub async fn unlink(db: &SqlitePool, conv_id: &str) -> Result<()> {
-    let mut tx = db.begin().await?;
-    let c = get_conversation(&mut *tx, conv_id).await?;
-    let link = link_of(c.meta.as_ref());
-    drop_back_link(&mut tx, conv_id, link.id.as_deref()).await?;
-    let keep = PhoneLink { on: link.on, id: None };
-    put(&mut tx, conv_id, keep.on.then_some(&keep)).await?;
-    tx.commit().await?;
-    crate::service::memory_graph::static_block::invalidate_all_with_reason(
-        crate::service::memory_graph::static_block::StaticMemoryChangeReason::PhoneLinkChanged,
-    );
-    Ok(())
-}
-
-/// 옵션 "폰과 연결" 켜기/끄기. 고른 상대는 남기고, 이어진 상대 쪽도 같이 바꾼다
-pub async fn set_on(db: &SqlitePool, conv_id: &str, on: bool) -> Result<()> {
-    let mut tx = db.begin().await?;
-    let c = get_conversation(&mut *tx, conv_id).await?;
-    let mut link = link_of(c.meta.as_ref());
-    link.on = on;
-    if let Some(other) = link.id.clone() {
-        if let Ok(o) = get_conversation(&mut *tx, &other).await {
-            let mut back = link_of(o.meta.as_ref());
-            if back.id.as_deref() == Some(conv_id) {
-                back.on = on;
-                put(&mut tx, &other, Some(&back)).await?;
-            }
-        }
-    }
-    put(&mut tx, conv_id, Some(&link)).await?;
-    tx.commit().await?;
-    crate::service::memory_graph::static_block::invalidate_all_with_reason(
-        crate::service::memory_graph::static_block::StaticMemoryChangeReason::PhoneLinkChanged,
-    );
-    Ok(())
-}
-
-/// 이어진 상대 대화. 옵션이 꺼졌으면 상대를 읽지 않는다(Lazy). 상대가 없거나 나를 가리키지 않으면 None
-pub async fn partner(db: &SqlitePool, conv: &Conversation) -> Result<Option<Conversation>> {
-    let link = link_of(conv.meta.as_ref());
-    let (true, Some(other)) = (link.on, link.id) else { return Ok(None) };
-    let o = match get_conversation(db, &other).await {
-        Ok(o) => o,
-        Err(sqlx::Error::RowNotFound) => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    Ok((link_of(o.meta.as_ref()).id.as_deref() == Some(conv.id.as_str()) && check_pair(conv, &o).is_ok()).then_some(o))
-}
-
-/// 고를 수 있는 상대: 일반 대화면 그 캐릭터가 등장하는 폰 대화, 폰 대화면 등장 캐릭터의 일반 대화
-pub async fn candidates(db: &SqlitePool, conv_id: &str) -> Result<Vec<Conversation>> {
-    let me = get_conversation(db, conv_id).await?;
-    let all = get_all_conversations(db).await?;
-    Ok(all.into_iter().filter(|c| c.id != me.id && check_pair(&me, c).is_ok()).collect())
+    related(db, &conv).await.unwrap_or_default().into_iter().map(|c| c.id).collect()
 }
 
 /// `{{phone_link}}` 자리에 들어갈 글과 그 출처(상대가 폰이면 "phone", 일반 대화면 "chat")
@@ -222,8 +104,10 @@ pub struct LinkPrompt {
     pub clock: Option<String>,
 }
 
-/// 보낼 때 섞을 연결 글과 시각 (ADR-034). 옵션이 꺼졌거나 짝이 없으면 상대를 읽지 않고 None.
-/// - 시각(ⓑ): AI 변수가 켜져 있고(`ai_vars`) 일반 대화 캐릭터에 `datetime` 변수가 있으면 일반 대화의 그 값이 두 쪽의 폰 시각.
+/// 보낼 때 섞을 연결 글과 시각 (ADR-034, 폰 개편 2단계). 이어진 대화가 없으면(전역 폰 등) 읽지 않고 None.
+/// - 대화방 폰: 호스트 대화방의 요약·최근 메시지
+/// - 일반 대화방: 딸린 폰 대화들의 요약·최근 메시지 (최근 대화부터 예산 안에서, 메시지가 없는 폰은 건너뜀)
+/// - 시각(ⓑ): AI 변수가 켜져 있고(`ai_vars`) 호스트 대화방 캐릭터에 `datetime` 변수가 있으면 그 값이 두 쪽의 폰 시각.
 ///   아니면 앱 전체 폰 시각을 쓰고, 일반 대화 쪽 연결 글에 그 시각 한 줄을 넣는다
 pub async fn prompt_for(
     db: &SqlitePool,
@@ -234,8 +118,11 @@ pub async fn prompt_for(
     ai_vars: bool,
     preset: &PresetPrompts,
 ) -> Result<Option<LinkPrompt>> {
-    let Some(other) = partner(db, conv).await? else { return Ok(None) };
-    let chat = if is_phone(conv) { &other } else { conv };
+    let others = related(db, conv).await?;
+    if others.is_empty() {
+        return Ok(None);
+    }
+    let chat = if is_phone(conv) { &others[0] } else { conv };
     let clock = match ai_vars {
         true => {
             let defs = get_character_var_defs(db, &chat.character_id).await.unwrap_or_default();
@@ -243,21 +130,31 @@ pub async fn prompt_for(
         }
         false => None,
     };
-    // 이야기 시각을 맞추지 못하면 일반 대화 쪽 글에 지금 폰 시각 ({{link_clock}})
-    let phone_clock = (clock.is_none() && !is_phone(conv)).then(current_phone_datetime);
-    // 넘어가기 요약 (5-M-6-1): 이 대화가 상대 쪽에서 넘어올 때 받은 요약을 연결 글 맨 앞에. 예산을 먼저 쓰고 넘치면 뺀다
-    let from = if is_phone(&other) { "phone" } else { "chat" };
-    let handoff = super::switch::handoff_line(conv.meta.as_ref(), from, preset).filter(|h| count_tokens(h) <= budget);
-    let rest = budget.saturating_sub(handoff.as_deref().map(count_tokens).unwrap_or(0));
-    let block = block_for(db, &other, recent, rest, with_summary, phone_clock.as_deref(), preset).await?;
-    let block = match (handoff, block) {
-        (Some(h), Some(b)) => Some(LinkBlock {
-            text: format!("{h}\n{}", b.text),
-            from: b.from,
-        }),
-        (Some(h), None) => Some(LinkBlock { text: h, from }),
-        (None, b) => b,
-    };
+    // 이야기 시각을 맞추지 못하면 일반 대화 쪽 글에 지금 폰 시각 ({{link_clock}}) — 첫 블록에만
+    let mut phone_clock = (clock.is_none() && !is_phone(conv)).then(current_phone_datetime);
+    let mut rest = budget;
+    let mut texts = vec![];
+    let mut from = "chat";
+    for other in &others {
+        // 메시지 없는 폰 대화는 건너뜀 (시각 줄을 아직 넣지 않았으면 그것만 넣으러 읽는다)
+        if is_phone(other) && other.message_count == 0 && phone_clock.is_none() {
+            continue;
+        }
+        let Some(b) = block_for(db, other, recent, rest, with_summary, phone_clock.as_deref(), preset).await? else {
+            continue;
+        };
+        rest = rest.saturating_sub(count_tokens(&b.text));
+        from = b.from;
+        phone_clock = None;
+        texts.push(b.text);
+        if rest == 0 {
+            break;
+        }
+    }
+    let block = (!texts.is_empty()).then(|| LinkBlock {
+        text: texts.join("\n\n"),
+        from,
+    });
     Ok(Some(LinkPrompt { block, clock }))
 }
 

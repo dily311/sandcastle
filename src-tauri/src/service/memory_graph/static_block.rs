@@ -101,15 +101,15 @@ pub fn invalidate_conversation(conversation_id: Option<&str>, reason: StaticMemo
     }
 }
 
-/// 대화와 연결된 `phoneLink` 상대 대화(있는 경우)만 정밀 무효화한다 (타 캐릭터 캐시 오염 방지, 미적재 상대에도 사유 기록).
+/// 대화와 이어진 대화들(대화방 폰 ↔ 호스트)만 정밀 무효화한다 (타 캐릭터 캐시 오염 방지, 미적재 상대에도 사유 기록).
 pub async fn invalidate_conversation_and_partner(db: &SqlitePool, conversation_id: Option<&str>, reason: StaticMemoryChangeReason) {
     let Some(cid) = conversation_id else {
         invalidate_all_with_reason(reason);
         return;
     };
-    let partner = linked_partner_id(db, cid).await;
+    let linked = linked_ids(db, cid).await;
     let Ok(mut map) = SNAPSHOT_CACHE.lock() else { return };
-    for target in std::iter::once(cid).chain(partner.as_deref()) {
+    for target in std::iter::once(cid).chain(linked.iter().map(String::as_str)) {
         let entry = map.entry(target.to_string()).or_default();
         entry.dirty = true;
         entry.last_reason = Some(reason);
@@ -137,10 +137,16 @@ pub fn clear_cache_for_test() {
     }
 }
 
-/// 대화의 `phoneLink`로 연결된 상대 대화 ID 조회 (ADR-042 결정 1: `phoneLink` 묶음 한정 공유)
-pub async fn linked_partner_id(db: &SqlitePool, conversation_id: &str) -> Option<String> {
-    let conv = crate::db::conversation::get_conversation(db, conversation_id).await.ok()?;
-    link::partner(db, &conv).await.ok().flatten().map(|p| p.id)
+/// 대화와 자동으로 이어진 대화 ID들 (ADR-042 결정 1의 공유 묶음, 폰 개편 2단계):
+/// 대화방 폰 → 호스트 대화방, 일반 대화방 → 딸린 폰 대화들, 전역 폰 → 없음
+pub async fn linked_ids(db: &SqlitePool, conversation_id: &str) -> Vec<String> {
+    link::related_ids(db, conversation_id).await
+}
+
+/// 전역 SNS 기억(`phone.sns`)을 회상에 넣는가: 전역 폰 대화만 (이어진 대화가 없는 폰 대화).
+/// 일반 대화와 대화방 폰에는 섞지 않는다
+pub fn include_global_sns(scope: MemoryScope, linked: &[String]) -> bool {
+    scope == MemoryScope::PhoneMsg && linked.is_empty()
 }
 
 fn sha256_hex(text: &str) -> String {
@@ -215,7 +221,8 @@ pub async fn build_static_snapshot_fresh_with_header(
         });
     };
 
-    let partner_id = linked_partner_id(db, conversation_id).await;
+    let linked = linked_ids(db, conversation_id).await;
+    let include_sns = include_global_sns(ctx.scope, &linked);
     let now = Utc::now().timestamp_millis();
 
     let all_nodes = repo::list_nodes(
@@ -229,17 +236,15 @@ pub async fn build_static_snapshot_fresh_with_header(
     )
     .await?;
 
-    // 소유권·phoneLink 경계 필터 + 이중 시간축(만료 `expires_at_real` 및 사실 유효종료 `valid_until_real` 제외)
+    // 소유권·이어진 대화 경계 필터 + 이중 시간축(만료 `expires_at_real` 및 사실 유효종료 `valid_until_real` 제외)
     let eligible: Vec<MemoryNode> = all_nodes
         .into_iter()
         .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now))
         .filter(|n| n.valid_until_real.is_none_or(|until| until > now))
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(conversation_id);
-            let in_linked_shared = n.promotion == PromotionState::Shared && partner_id.as_deref().is_some_and(|pid| n.conversation_id.as_deref() == Some(pid));
-            let in_sns_shared = n.promotion == PromotionState::Shared
-                && n.origin_scope == MemoryScope::PhoneSns
-                && (partner_id.is_some() || ctx.scope == MemoryScope::PhoneMsg);
+            let in_linked_shared = n.promotion == PromotionState::Shared && n.conversation_id.as_ref().is_some_and(|c| linked.contains(c));
+            let in_sns_shared = n.promotion == PromotionState::Shared && n.origin_scope == MemoryScope::PhoneSns && include_sns;
             in_self || in_linked_shared || in_sns_shared
         })
         .collect();
