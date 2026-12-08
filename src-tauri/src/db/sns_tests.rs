@@ -30,6 +30,7 @@ fn post(owner: &str, caption: &str, at: i64) -> SnsPostInput {
         liked: false,
         meta: None,
         created_at: Some(at),
+        host_conversation_id: None,
     }
 }
 
@@ -54,11 +55,11 @@ async fn posts_are_per_owner_newest_first_with_comments_oldest_first() {
     upsert_sns_comments(&db, &comment(&b, "second", 20)).await.unwrap();
     upsert_sns_comments(&db, &comment(&b, "first", 10)).await.unwrap();
 
-    let list = get_all_sns_posts(&db, "instagram", "persona", "min").await.unwrap();
+    let list = get_all_sns_posts(&db, "instagram", "persona", "min", None).await.unwrap();
     assert_eq!(list.iter().map(|p| p.caption.as_str()).collect::<Vec<_>>(), ["new", "old"]);
     assert_eq!(list[0].comments.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["first", "second"]);
     assert!(list[1].comments.is_empty() && list[1].id == a);
-    assert!(get_all_sns_posts(&db, "x", "persona", "min").await.unwrap().is_empty());
+    assert!(get_all_sns_posts(&db, "x", "persona", "min", None).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -88,10 +89,10 @@ async fn delete_goes_to_trash_with_comments_and_restores() {
 
     let item = trash::move_to_trash(&db, dir.path(), TrashKind::SnsPost, &id).await.unwrap();
     assert_eq!((item.label.as_str(), item.rows), ("숲 속 오두막에서", 2));
-    assert!(get_all_sns_posts(&db, "instagram", "persona", "min").await.unwrap().is_empty());
+    assert!(get_all_sns_posts(&db, "instagram", "persona", "min", None).await.unwrap().is_empty());
 
     trash::restore(&db, dir.path(), &item.id).await.unwrap();
-    let back = get_all_sns_posts(&db, "instagram", "persona", "min").await.unwrap();
+    let back = get_all_sns_posts(&db, "instagram", "persona", "min", None).await.unwrap();
     assert_eq!((back.len(), back[0].comments.len()), (1, 1));
 }
 
@@ -150,4 +151,54 @@ async fn worldinfo_filters_attached_books_and_treats_character_category_as_const
         "대화 기록을 넣지 않으므로 키워드 항목은 켜지지 않고, 안 붙은 로어북은 빠짐: {joined}"
     );
     assert!(joined.contains("[Accounts]\n- Seraphina") && joined.contains("Write the feed now."), "{joined}");
+}
+
+/// 대화방 폰 피드 (2026-12-08 결정): 대화방마다 따로, 전역 피드와 섞이지 않고, 대화방을 지우면 같이 지워진다
+#[tokio::test]
+async fn room_feed_is_separate_and_goes_with_its_host() {
+    let db = pool().await;
+    for sql in [
+        "INSERT INTO characters (id, name, description, created_at, updated_at) VALUES ('sera', 'Seraphina', 'forest guardian', 0, 0), ('aria', 'Aria', 'knight', 0, 0)",
+        "INSERT INTO personas (id, name, created_at, updated_at) VALUES ('min', 'Min', 0, 0)",
+        "INSERT INTO conversations (id, title, character_id, persona_id, created_at, updated_at) VALUES ('room', 't', 'sera', 'min', 0, 0), ('other', 't', 'sera', 'min', 0, 0)",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&db).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    upsert_sns_posts(&db, &post("min", "global", 1)).await.unwrap();
+    let in_room = |caption: &str, host: &str| SnsPostInput {
+        host_conversation_id: Some(host.into()),
+        ..post("min", caption, 2)
+    };
+    upsert_sns_posts(&db, &in_room("room", "room")).await.unwrap();
+    upsert_sns_posts(&db, &in_room("other room", "other")).await.unwrap();
+
+    let caps = |l: Vec<SnsPost>| l.into_iter().map(|p| p.caption).collect::<Vec<_>>();
+    assert_eq!(caps(get_all_sns_posts(&db, "instagram", "persona", "min", None).await.unwrap()), ["global"]);
+    assert_eq!(
+        caps(get_all_sns_posts(&db, "instagram", "persona", "min", Some("room")).await.unwrap()),
+        ["room"]
+    );
+
+    // 대화방 폰 계정: 대화방 캐릭터 + 더한 캐릭터 + 커스텀 연락처
+    crate::db::phone::add_chat_contact(&db, "room", "aria").await.unwrap();
+    sqlx::query("INSERT INTO phone_custom_contacts (id, host_conversation_id, owner_id, name, description, created_at) VALUES ('cafe', 'room', 'min', 'Cafe Owner', 'kind barista', 0)")
+        .execute(&db)
+        .await
+        .unwrap();
+    let accs = room_accounts(&db, "room").await.unwrap();
+    assert_eq!(
+        accs.iter().map(|a| (a.kind.as_str(), a.id.as_str())).collect::<Vec<_>>(),
+        [("character", "sera"), ("character", "aria"), ("custom", "cafe")]
+    );
+    assert_eq!(room_owner(&db, "room").await.unwrap(), "min");
+
+    // 커스텀 연락처가 쓴 글은 author_kind = custom
+    let text = r#"{"posts":[{"author":"Cafe Owner","caption":"new latte","image":"","likes":2,"minutesAgo":5,"comments":[{"author":"Aria","text":"yum"}]}]}"#;
+    let items = parse_posts(text, "instagram", "persona", "min", "Min", &accs, 1_000_000).unwrap();
+    assert_eq!((items[0].0.author_kind.as_str(), items[0].0.author_id.as_deref()), ("custom", Some("cafe")));
+    assert_eq!(items[0].1[0].author_kind, "character");
+
+    sqlx::query("DELETE FROM conversations WHERE id = 'room'").execute(&db).await.unwrap();
+    assert!(get_all_sns_posts(&db, "instagram", "persona", "min", Some("room")).await.unwrap().is_empty());
+    assert_eq!(caps(get_all_sns_posts(&db, "instagram", "persona", "min", None).await.unwrap()), ["global"]);
 }

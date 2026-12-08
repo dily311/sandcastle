@@ -1,8 +1,15 @@
 <script lang="ts">
-	// 대화방 패널의 폰 탭: 이 대화방의 페르소나가 들고 있는 폰.
-	// 연락처 = 대화방 캐릭터 + 더한 캐릭터 + 커스텀 연락처. 연락처를 누르면 그 대화방이 패널을 꽉 채워 열린다
+	// 대화방 패널의 폰 탭: 이 대화방의 페르소나가 들고 있는 폰 (홈 화면 → 메시지·SNS·X·인터넷·사진첩·카메라).
+	// 연락처 = 대화방 캐릭터 + 더한 캐릭터 + 커스텀 연락처. 연락처를 누르면 그 대화방이 패널을 꽉 채워 열린다.
+	// SNS는 대화방마다 따로 피드 (계정 = 이 폰의 연락처, 대화 내용은 넣지 않음)
 	import { _ } from "svelte-i18n";
-	import { BookOpen, Pencil, Plus, Trash2, UserPlus, UserRoundPlus } from "@lucide/svelte";
+	import { Aperture, BookOpen, Camera, ChevronLeft, Globe, Image as ImageIcon, MessageCircle, Pencil, Plus, Trash2, UserPlus, UserRoundPlus } from "@lucide/svelte";
+	import { plugins } from "$shared/stores/plugins.svelte";
+	import SnsApp from "./sns/SnsApp.svelte";
+	import XApp from "./sns/XApp.svelte";
+	import ThreadicApp from "./sns/ThreadicApp.svelte";
+	import PhoneAlbum from "./PhoneAlbum.svelte";
+	import PhoneCamera from "./PhoneCamera.svelte";
 	import { Avatar, Button, ContextMenu, IconButton, type MenuItem } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
@@ -12,7 +19,7 @@
 	import PhoneEntryImportDialog from "./PhoneEntryImportDialog.svelte";
 	import PhoneCharacterPickDialog from "./PhoneCharacterPickDialog.svelte";
 	import { chatPhone, customLook, hostedOwner, type Look, type PhoneCustomContact } from "./chatPhone.svelte";
-	import { lookup } from "./phone.svelte";
+	import { lookup, wallpaperCss } from "./phone.svelte";
 
 	let { conv }: { conv: Conversation } = $props();
 
@@ -22,6 +29,11 @@
 	});
 
 	let room = $state<Conversation | null>(null);
+	/** 폰 화면: 홈 또는 앱 하나 */
+	type Screen = "home" | "messages" | "sns" | "x" | "internet" | "photos" | "camera";
+	let screen = $state<Screen>("home");
+	/** 이 대화방 폰의 사진첩 (전역 폰 사진첩과 섞이지 않게) */
+	const album = $derived(`room:${conv.id}`);
 	// 다른 대화방의 폰 대화가 열린 채 남지 않게 (같은 컴포넌트가 다시 쓰일 때 대비)
 	$effect(() => {
 		if (room && room.hostConversationId !== hostId) room = null;
@@ -32,6 +44,7 @@
 	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[] } | null>(null);
 
 	const owner = $derived(hostedOwner(conv));
+	const ownerWho = $derived(owner ? { kind: "persona" as const, id: owner.id } : null);
 	type Row = { look: Look; removable: "character" | "custom" | null; custom?: PhoneCustomContact };
 	const rows = $derived.by(() => {
 		const out: Row[] = [];
@@ -101,8 +114,37 @@
 		{#key room.id}
 			<PhoneRoom conv={room} embedded onback={() => (room = null)} />
 		{/key}
+	{:else if screen === "home"}
+		<div class="home" style:--wall={wallpaperCss(null)}>
+			<div class="whose">{$_("chatPhone.ownerPhone", { values: { name: owner?.name ?? $_("phoneUi.meFallback") } })}</div>
+			<div class="apps">
+				<button class="app" onclick={() => (screen = "messages")}><span class="ic msg"><MessageCircle /></span>{$_("phoneUi.appMessages")}</button>
+				<button class="app" onclick={() => (screen = "photos")}><span class="ic photos"><ImageIcon /></span>{$_("phoneUi.appPhotos")}</button>
+				{#if plugins.on("imagegen")}<button class="app" onclick={() => (screen = "camera")}><span class="ic camera"><Camera /></span>{$_("phoneUi.appCamera")}</button>{/if}
+				<button class="app" onclick={() => (screen = "sns")}><span class="ic sns"><Aperture /></span>{$_("phoneSns.appName")}</button>
+				<button class="app" onclick={() => (screen = "x")}>
+					<span class="ic x-ic">
+						<svg viewBox="0 0 24 24" aria-hidden="true">
+							<path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+						</svg>
+					</span>{$_("phoneX.appName")}
+				</button>
+				<button class="app" onclick={() => (screen = "internet")}><span class="ic internet"><Globe /></span>{$_("phoneThreadic.appName")}</button>
+			</div>
+		</div>
+	{:else if screen === "sns" && ownerWho}
+		<div class="app-screen"><SnsApp owner={ownerWho} host={conv.id} onback={() => (screen = "home")} /></div>
+	{:else if screen === "x" && ownerWho}
+		<div class="app-screen"><XApp owner={ownerWho} host={conv.id} onback={() => (screen = "home")} /></div>
+	{:else if screen === "internet" && ownerWho}
+		<div class="app-screen"><ThreadicApp owner={ownerWho} host={conv.id} onback={() => (screen = "home")} /></div>
+	{:else if screen === "photos"}
+		<div class="app-screen"><PhoneAlbum {album} chatIds={chatPhone.chats(hostId).map((c) => c.id)} onback={() => (screen = "home")} oncamera={plugins.on("imagegen") ? () => (screen = "camera") : undefined} /></div>
+	{:else if screen === "camera"}
+		<div class="app-screen"><PhoneCamera {album} onback={() => (screen = "home")} onalbum={() => (screen = "photos")} /></div>
 	{:else}
 		<header>
+			<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (screen = "home")}><ChevronLeft /></button>
 			<div class="owner">
 				<Avatar name={owner?.name ?? "?"} src={fileSrc(owner?.avatar)} fit={owner?.avatarFit} color={owner?.color ?? undefined} size={28} />
 				<b>{$_("chatPhone.ownerPhone", { values: { name: owner?.name ?? $_("phoneUi.meFallback") } })}</b>
@@ -149,6 +191,88 @@
 {/if}
 
 <style>
+	.home {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		padding: var(--space-5) var(--space-4);
+		background: linear-gradient(180deg, rgb(0 0 0 / 0.36) 0%, rgb(0 0 0 / 0.16) 55%, rgb(0 0 0 / 0.28) 100%), var(--wall);
+		color: white;
+	}
+	.whose {
+		align-self: center;
+		margin-bottom: var(--space-5);
+		padding: 2px 10px;
+		border-radius: 999px;
+		background: rgb(0 0 0 / 0.25);
+		font-size: 12px;
+	}
+	.apps {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+		gap: 18px 8px;
+	}
+	.app {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 6px;
+		border: none;
+		background: none;
+		color: inherit;
+		font: inherit;
+		font-size: 11.5px;
+		font-weight: 500;
+		text-shadow: 0 1px 4px rgb(0 0 0 / 0.72);
+		cursor: pointer;
+	}
+	.ic {
+		display: grid;
+		place-items: center;
+		width: 52px;
+		height: 52px;
+		border-radius: 15px;
+		color: white;
+		box-shadow: 0 4px 10px rgb(0 0 0 / 0.15);
+	}
+	.ic :global(svg) {
+		width: 26px;
+		height: 26px;
+	}
+	.msg {
+		background: var(--accent);
+	}
+	.photos {
+		background: linear-gradient(135deg, #ffb35c, #ff6b8b 55%, #8f6fe0);
+	}
+	.camera {
+		background: #2c2c2e;
+	}
+	.sns {
+		background: linear-gradient(45deg, #f9ce34, #ee2a7b 50%, #6228d7);
+	}
+	.x-ic {
+		background: #0f1419;
+	}
+	.internet {
+		background: linear-gradient(135deg, #38bdf8, #2563eb 65%, #1d4ed8);
+	}
+	.app-screen {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+		overflow: hidden;
+	}
+	.plain {
+		display: grid;
+		place-items: center;
+		padding: 2px;
+		border: none;
+		background: none;
+		color: inherit;
+		cursor: pointer;
+	}
 	.chat-phone {
 		flex: 1;
 		display: flex;
@@ -164,6 +288,7 @@
 		padding: var(--space-3) var(--space-4) var(--space-2);
 	}
 	.owner {
+		flex: 1;
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);

@@ -13,12 +13,14 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import type { SnsPost } from "$ipc/bindings";
 	import { lookup, type Who } from "../phone.svelte";
+	import { authorLook } from "../chatPhone.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { pluginSetting } from "$shared/stores/aiTools.svelte";
 	import { SNS_APP, snsFeed, type Author } from "./feed.svelte";
 	import SnsPostCard from "./SnsPostCard.svelte";
 
-	let { owner, onback }: { owner: Who; onback: () => void } = $props();
+	// host: 대화방 폰이면 그 대화방 (대화방마다 따로 피드, 주인은 그 대화방의 페르소나)
+	let { owner, onback, host = null }: { owner: Who; onback: () => void; host?: string | null } = $props();
 	const me = $derived.by<Author>(() => ({ kind: owner.kind, id: owner.id, name: lookup(owner)?.name ?? "" }));
 
 	onMount(() => {
@@ -27,8 +29,9 @@
 	$effect(() => {
 		const kind = owner.kind;
 		const id = owner.id;
+		const h = host;
 		untrack(() => {
-			void snsFeed.load({ kind, id }, SNS_APP);
+			void snsFeed.load({ kind, id, host: h }, SNS_APP);
 		});
 	});
 	// 새로고침 때 모두 그리기 (5-M-2-4): 옵션 + 그림 생성·자동 생성 옵션이 켜졌을 때만
@@ -43,7 +46,7 @@
 	let account = $state<Author | null>(null);
 	const sameAuthor = (p: SnsPost, a: Author) => (a.id ? p.authorId === a.id : !p.authorId && p.authorName === a.name);
 	const shown = $derived(account ? snsFeed.posts.filter((p) => sameAuthor(p, account as Author)) : snsFeed.posts);
-	const accountWho = $derived(account?.id && (account.kind === "character" || account.kind === "persona") ? lookup({ kind: account.kind, id: account.id } as Who) : undefined);
+	const accountWho = $derived(account?.id ? authorLook(account.kind, account.id) : undefined);
 
 	// 쓰기·고치기
 	let composing = $state<{ id: string | null; caption: string; location: string; imagePath: string | null; imagePrompt: string; createdAt: number | null; author: Author; likes: number; liked: boolean; saving: boolean } | null>(null);
@@ -87,6 +90,7 @@
 				liked: c.liked,
 				meta: old?.meta ?? null,
 				createdAt: c.createdAt,
+				hostConversationId: host,
 			});
 			composing = null;
 			// 새 게시물이면 연락처들의 반응 (AI 한 번 — 올리기가 실행 주체)

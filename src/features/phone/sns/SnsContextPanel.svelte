@@ -33,7 +33,7 @@
 		loading = true;
 		failed = "";
 		try {
-			const res = await call(commands.snsPreview(a, o.kind, o.id), { source: "sns", silent: true });
+			const res = await call(commands.snsPreview(a, o.kind, o.id, o.host ?? null), { source: "sns", silent: true });
 			if (previewToken !== token) return;
 			preview = res;
 		} catch (e) {

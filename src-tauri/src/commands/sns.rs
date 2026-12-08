@@ -48,23 +48,49 @@ fn check_author(kind: &str, id: &Option<String>, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// 그 앱·폰 주인의 게시물 (새것부터, 댓글 포함)
+/// 피드의 주인: 대화방 폰이면 그 대화방의 페르소나(주어진 주인은 무시), 아니면 주어진 주인
+async fn feed_owner(db: &sqlx::SqlitePool, owner_kind: String, owner_id: String, host: Option<&str>) -> Result<(String, String)> {
+    match host {
+        Some(h) => Ok(("persona".into(), feed::room_owner(db, h).await?)),
+        None => {
+            check_owner(&owner_kind)?;
+            Ok((owner_kind, owner_id))
+        }
+    }
+}
+
+/// 그 앱·폰 주인의 게시물 (새것부터, 댓글 포함). `host_conversation_id`가 있으면 그 대화방 폰의 피드
 #[tauri::command]
 #[specta::specta]
-pub async fn list_sns_posts(app: AppHandle, state: State<'_, AppState>, sns_app: String, owner_kind: String, owner_id: String) -> Result<Vec<SnsPost>> {
+pub async fn list_sns_posts(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    sns_app: String,
+    owner_kind: String,
+    owner_id: String,
+    host_conversation_id: Option<String>,
+) -> Result<Vec<SnsPost>> {
     plugins::require(&app, plugins::id::PHONE)?;
     check_app(&sns_app)?;
-    check_owner(&owner_kind)?;
-    Ok(sns::get_all_sns_posts(&state.db, &sns_app, &owner_kind, &owner_id).await?)
+    let host = host_conversation_id.as_deref();
+    let (owner_kind, owner_id) = feed_owner(&state.db, owner_kind, owner_id, host).await?;
+    Ok(sns::get_all_sns_posts(&state.db, &sns_app, &owner_kind, &owner_id, host).await?)
 }
 
 /// 게시물 쓰기·고치기 (id가 있으면 고침)
 #[tauri::command]
 #[specta::specta]
-pub async fn save_sns_post(app: AppHandle, state: State<'_, AppState>, input: SnsPostInput) -> Result<SnsPost> {
+pub async fn save_sns_post(app: AppHandle, state: State<'_, AppState>, mut input: SnsPostInput) -> Result<SnsPost> {
     plugins::require(&app, plugins::id::PHONE)?;
     check_app(&input.app)?;
-    check_owner(&input.owner_kind)?;
+    let (kind, id) = feed_owner(
+        &state.db,
+        input.owner_kind.clone(),
+        input.owner_id.clone(),
+        input.host_conversation_id.as_deref(),
+    )
+    .await?;
+    (input.owner_kind, input.owner_id) = (kind, id);
     check_author(&input.author_kind, &input.author_id, &input.author_name)?;
     if input.caption.trim().is_empty() && input.image_path.is_none() && input.image_prompt.trim().is_empty() {
         return Err(AppError::validation("글이나 그림이 있어야 합니다", None));
@@ -197,17 +223,18 @@ async fn refresh_prompt(
     sns_app: &str,
     owner_kind: &str,
     owner_id: &str,
+    host: Option<&str>,
 ) -> Result<(String, Vec<feed::Account>, PromptMessage)> {
     let owner = feed::owner_name(db, owner_kind, owner_id).await?;
-    let accounts = feed::accounts(db, owner_kind, owner_id).await?;
+    let accounts = feed::feed_accounts(db, owner_kind, owner_id, host).await?;
     if accounts.is_empty() {
         return Err(AppError::validation("폰 연락처에 캐릭터가 없음 — 연락처를 먼저 더하세요", None));
     }
-    // 지금 하는 일: 스케줄이 켜졌을 때만 (schedule_of가 꺼져 있으면 빈 일과)
+    // 지금 하는 일: 스케줄이 켜졌을 때만 (schedule_of가 꺼져 있으면 빈 일과). 대화방 폰은 일과를 쓰지 않는다
     let mut now = HashMap::new();
     let wm = crate::service::chat::schedule::now_week_minute();
     let now_ms = chrono::Utc::now().timestamp_millis();
-    for a in &accounts {
+    for a in accounts.iter().filter(|a| host.is_none() && a.kind == "character") {
         let sched = crate::service::chat::proactive::schedule_of(app, db, &a.id).await;
         if !sched.slots.is_empty() {
             now.insert(a.id.clone(), sched.status(wm, now_ms).activity);
@@ -218,8 +245,7 @@ async fn refresh_prompt(
         .and_then(|s| s.0.lock().ok().map(|p| p.sns.feed_count))
         .unwrap_or(10);
     let parts = feed::feed_parts(sns_app, &owner, count, &accounts, &now);
-    let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
-    let wi = feed::world_info(db, owner_kind, owner_id, &ids).await?;
+    let wi = feed::feed_world_info(db, owner_kind, owner_id, &accounts, host).await?;
     let prompt = feed::assemble(db, &preset_id(app), &owner, parts, wi).await?;
     Ok((owner, accounts, prompt))
 }
@@ -248,11 +274,19 @@ pub struct SnsPreview {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn sns_preview(app: AppHandle, state: State<'_, AppState>, sns_app: String, owner_kind: String, owner_id: String) -> Result<SnsPreview> {
+pub async fn sns_preview(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    sns_app: String,
+    owner_kind: String,
+    owner_id: String,
+    host_conversation_id: Option<String>,
+) -> Result<SnsPreview> {
     plugins::require(&app, plugins::id::PHONE)?;
     check_app(&sns_app)?;
-    check_owner(&owner_kind)?;
-    let (_, _, prompt) = refresh_prompt(&app, &state.db, &sns_app, &owner_kind, &owner_id).await?;
+    let host = host_conversation_id.as_deref();
+    let (owner_kind, owner_id) = feed_owner(&state.db, owner_kind, owner_id, host).await?;
+    let (_, _, prompt) = refresh_prompt(&app, &state.db, &sns_app, &owner_kind, &owner_id, host).await?;
     let messages: Vec<SnsPromptItem> = prompt
         .messages
         .iter()
@@ -290,14 +324,16 @@ pub async fn sns_refresh(
     sns_app: String,
     owner_kind: String,
     owner_id: String,
+    host_conversation_id: Option<String>,
 ) -> Result<Vec<SnsPost>> {
     plugins::require(&app, plugins::id::PHONE)?;
     check_app(&sns_app)?;
-    check_owner(&owner_kind)?;
     let db = &state.db;
-    let (owner, accounts, prompt) = refresh_prompt(&app, db, &sns_app, &owner_kind, &owner_id).await?;
+    let host = host_conversation_id.as_deref();
+    let (owner_kind, owner_id) = feed_owner(db, owner_kind, owner_id, host).await?;
+    let (owner, accounts, prompt) = refresh_prompt(&app, db, &sns_app, &owner_kind, &owner_id, host).await?;
     let (text, cut) = ask(&app, &settings, &tasks, &ai, "SNS 새로고침", &owner_id, prompt).await?;
-    let items = feed::parse_posts(
+    let mut items = feed::parse_posts(
         &text,
         &sns_app,
         &owner_kind,
@@ -307,6 +343,9 @@ pub async fn sns_refresh(
         chrono::Utc::now().timestamp_millis(),
     )
     .map_err(|e| feed::explain(e, &text, cut))?;
+    for (post, _) in &mut items {
+        post.host_conversation_id = host_conversation_id.clone();
+    }
     feed::save_posts(db, items).await
 }
 
@@ -342,13 +381,14 @@ pub async fn sns_reply(
     let owner = feed::owner_name(db, &post.owner_kind, &post.owner_id).await?;
     let mut parts = feed::reply_parts(db, &post, &owner).await?;
     resolve_sns_images(&app, &mut parts);
-    let accounts = feed::accounts(db, &post.owner_kind, &post.owner_id).await?;
-    let ids: Vec<String> = if post.app == "threadic" {
-        accounts.iter().map(|a| a.id.clone()).collect()
+    let host = post.host_conversation_id.as_deref();
+    let accounts = feed::feed_accounts(db, &post.owner_kind, &post.owner_id, host).await?;
+    let about: Vec<feed::Account> = if post.app == "threadic" {
+        accounts.clone()
     } else {
-        post.author_id.iter().filter(|_| post.author_kind == "character").cloned().collect()
+        accounts.iter().filter(|a| post.author_id.as_deref() == Some(a.id.as_str())).cloned().collect()
     };
-    let wi = feed::world_info(db, &post.owner_kind, &post.owner_id, &ids).await?;
+    let wi = feed::feed_world_info(db, &post.owner_kind, &post.owner_id, &about, host).await?;
     let prompt = feed::assemble(db, &preset_id(&app), &owner, parts, wi).await?;
     let (text, _) = ask(&app, &settings, &tasks, &ai, "SNS 답글", &post.owner_id, prompt).await?;
     let entries: Vec<(String, Option<String>, String, String)> = if post.app == "threadic" {
@@ -357,7 +397,7 @@ pub async fn sns_reply(
             .map(|(a_name, body)| {
                 let matched = accounts.iter().find(|a| a.name.trim().eq_ignore_ascii_case(a_name.trim()));
                 (
-                    if matched.is_some() { "character".to_string() } else { "extra".to_string() },
+                    matched.map(|a| a.kind.clone()).unwrap_or_else(|| "extra".to_string()),
                     matched.map(|a| a.id.clone()),
                     matched.map(|a| a.name.clone()).unwrap_or(a_name),
                     body,
@@ -416,14 +456,14 @@ pub async fn sns_react(
     let db = &state.db;
     let post = sns::get_sns_post(db, &post_id).await?;
     let owner = feed::owner_name(db, &post.owner_kind, &post.owner_id).await?;
-    let accounts = feed::accounts(db, &post.owner_kind, &post.owner_id).await?;
+    let host = post.host_conversation_id.as_deref();
+    let accounts = feed::feed_accounts(db, &post.owner_kind, &post.owner_id, host).await?;
     if accounts.is_empty() {
         return Err(AppError::validation("폰 연락처에 캐릭터가 없음", None));
     }
     let mut parts = feed::react_parts(&post, &owner, &accounts);
     resolve_sns_images(&app, &mut parts);
-    let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
-    let wi = feed::world_info(db, &post.owner_kind, &post.owner_id, &ids).await?;
+    let wi = feed::feed_world_info(db, &post.owner_kind, &post.owner_id, &accounts, host).await?;
     let prompt = feed::assemble(db, &preset_id(&app), &owner, parts, wi).await?;
     let (text, cut) = ask(&app, &settings, &tasks, &ai, "SNS 반응", &post.owner_id, prompt).await?;
     let outcome = feed::parse_react(&text, &post.id, &owner, &accounts, chrono::Utc::now().timestamp_millis()).map_err(|e| feed::explain(e, &text, cut))?;
