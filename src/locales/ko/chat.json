@@ -764,8 +764,6 @@
 		"charFallback": "캐릭터"
 	},
 	"lorebook": {
-		"castNameField": "대사 이름",
-		"castField": "등장인물 그림",
 		"castDefault": "기본",
 		"castEmotionAria": "감정 이름",
 		"castAdd": "그림 추가",

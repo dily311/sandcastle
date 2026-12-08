@@ -96,7 +96,7 @@ async fn delete_goes_to_trash_with_comments_and_restores() {
 }
 
 #[tokio::test]
-async fn worldinfo_filters_attached_books_and_treats_character_category_as_constant() {
+async fn worldinfo_filters_attached_books_and_always_adds_character_cast() {
     let db = pool().await;
     for sql in [
         // 1) 페르소나·캐릭터·연락처 등록
@@ -118,9 +118,9 @@ async fn worldinfo_filters_attached_books_and_treats_character_category_as_const
          ('e3', 'b1', '["용"]', 'Dragons sleep in the north.', 0)"#,
         r#"INSERT INTO worldinfo_entries (id, book_id, keys, content, constant) VALUES
          ('e4', 'b2', '[]', 'Not attached to anyone.', 1)"#,
-        // 4) '캐릭터' 분류 항목 (constant=0이고 키워드가 없어도 상시 포함되어야 함)
-        r#"INSERT INTO worldinfo_entries (id, book_id, keys, content, constant, category) VALUES
-         ('e5', 'b1', '["안나오는키워드"]', 'Seraphina hates rain.', 0, '캐릭터')"#,
+        // 4) 캐릭터 출연진 (M46, 상시가 아니고 키워드가 없어도 상시 포함되어야 함)
+        r#"INSERT INTO cast_members (id, character_id, name, description, keys, created_at) VALUES
+         ('m5', 'sera', 'Rina', 'Rina hates rain.', '["안나오는키워드"]', 1)"#,
     ] {
         sqlx::query(sqlx::AssertSqlSafe(sql))
             .execute(&db)
@@ -133,8 +133,8 @@ async fn worldinfo_filters_attached_books_and_treats_character_category_as_const
     let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
     let wi = world_info(&db, "persona", "min", &ids).await.unwrap();
 
-    assert_eq!(wi.len(), 4, "붙은 로어북(b1)의 켜진 항목만 (e1, e2, e3, e5)");
-    assert!(wi.iter().find(|e| e.id == "e5").unwrap().constant, "캐릭터 분류 항목은 constant=true로 승격");
+    assert_eq!(wi.len(), 4, "붙은 로어북(b1)의 켜진 항목(e1, e2, e3)과 출연진");
+    assert!(wi.iter().find(|e| e.id == "cast:m5").unwrap().constant, "출연진 설명은 constant=true로");
 
     let prompt = assemble(&db, DEFAULT_PRESET, "Min", parts, wi).await.unwrap();
     let all: Vec<&str> = prompt.messages.iter().map(|m| m.content.as_str()).collect();
@@ -142,7 +142,7 @@ async fn worldinfo_filters_attached_books_and_treats_character_category_as_const
 
     assert!(all[0].contains("10 new posts"), "지시가 맨 앞 블록: {joined}");
     assert!(
-        joined.contains("Eldoria is a quiet forest kingdom.") && joined.contains("Seraphina hates rain."),
+        joined.contains("Eldoria is a quiet forest kingdom.") && joined.contains("Rina: Rina hates rain."),
         "{joined}"
     );
     assert!(

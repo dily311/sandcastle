@@ -5,7 +5,6 @@
 	import { Badge, Field, IconButton, Input, Switch, TagInput, Textarea } from "$shared/ui";
 	import { CAST_CATEGORY, categoriesOf, entryTitle, isDraft, isValid, lorebook, type Entry } from "./lorebook.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
-	import CastImages from "./CastImages.svelte";
 
 	interface Props {
 		entry: Entry;
@@ -105,18 +104,6 @@
 					{#each categoriesOf(lorebook.entries[draft.bookId] ?? []) as c (c)}<option value={c}></option>{/each}
 				</datalist>
 			</Field>
-			<!-- 다인봇 등장인물 그림 (5-F-2-5): '캐릭터' 분류이고 저장된 항목일 때 -->
-			{#if draft.category.trim() === CAST_CATEGORY}
-				<!-- 다인봇 대사 이름 (5-F-2-6): AI에게 알리고 말머리에 쓰는 이름. 비우면 제목 → 첫 키워드 -->
-				<Field label={$_("lorebook.castNameField")}>
-					<Input bind:value={draft.castName} placeholder={draft.comment.trim() || draft.keys[0] || ""} maxlength={24} />
-				</Field>
-			{/if}
-			{#if draft.category.trim() === CAST_CATEGORY && !isDraft(draft)}
-				<Field label={$_("lorebook.castField")}>
-					<CastImages entryId={draft.id} />
-				</Field>
-			{/if}
 			<Field label={$_("lorebook.keysField")} hint={$_("lorebook.keysHint")}>
 				<TagInput bind:value={draft.keys} placeholder={$_("lorebook.keysPlaceholder")} label={$_("lorebook.keysAddAria")} />
 			</Field>

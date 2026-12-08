@@ -12,15 +12,21 @@ const wiEntries = [
 	{ id: "we2", bookId: "wb1", comment: "그림자 송곳니", keys: ["늑대", "그림자 송곳니"], secondaryKeys: [], content: "숲을 노리는 늑대 무리.", enabled: true, priority: 90, constant: false },
 	{ id: "we3", bookId: "wb1", comment: "세계 규칙", keys: [], secondaryKeys: [], content: "이 세계에는 마법이 존재함.", enabled: true, priority: 200, constant: true },
 	{ id: "we4", bookId: "wb2", comment: "", keys: ["지하철"], secondaryKeys: [], content: "2호선은 늘 붐빔.", enabled: false, priority: 50, constant: false },
-	// 다인봇 등장인물 (5-F-2-4·5 확인용)
+	// 등장인물 분류 항목 (로어북 → 출연진 가져오기 확인용)
 	{ id: "we5", bookId: "wb1", comment: "유나", keys: ["유나"], secondaryKeys: [], content: "숲의 견습 마법사.", enabled: true, priority: 80, constant: false, category: "캐릭터" },
 ];
 
-/** 등장인물 그림 (worldinfo_entry_images 흉내) */
-let wiImages = [
-	{ id: "wi1", entryId: "we5", emotion: "smile", path: "https://placehold.co/96x96/png?text=smile", thumbnailPath: null as string | null, sortOrder: 0, updatedAt: 0 },
-	{ id: "wi2", entryId: "we5", emotion: "cry", path: "https://placehold.co/96x96/png?text=cry", thumbnailPath: null as string | null, sortOrder: 1, updatedAt: 0 },
+/** 다인봇 출연진 (cast_members·cast_member_images 흉내, M46) */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let castMembers: any[] = [
+	{ id: "cm1", characterId: "sera", conversationId: null, name: "유나", description: "숲의 견습 마법사.", avatar: null, avatarFit: null, color: null, status: "", alwaysActive: false, keys: ["유나"], enabled: true, sortOrder: 0, updatedAt: 0 },
 ];
+let castImages = [
+	{ id: "ci1", castMemberId: "cm1", emotion: "smile", path: "https://placehold.co/96x96/png?text=smile", thumbnailPath: null as string | null, sortOrder: 0, updatedAt: 0 },
+	{ id: "ci2", castMemberId: "cm1", emotion: "cry", path: "https://placehold.co/96x96/png?text=cry", thumbnailPath: null as string | null, sortOrder: 1, updatedAt: 0 },
+];
+const castOff = new Set<string>();
+const multiChar = { character: {} as Record<string, boolean>, conversation: {} as Record<string, boolean | null> };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Args = Record<string, any>;
@@ -481,24 +487,43 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 		else wiEntries.push(e);
 		return { ...e };
 	},
-	list_worldinfo_entry_images: ({ entryIds }) => wiImages.filter((i) => (entryIds as string[]).includes(i.entryId)),
-	add_worldinfo_entry_images: ({ entryId, paths }) =>
+	list_character_cast: ({ characterId }) => castMembers.filter((m) => m.characterId === characterId),
+	get_room_cast: ({ conversationId }) => {
+		const characterId = convs.find((c) => c.id === conversationId)?.characterId ?? "";
+		const ch = multiChar.character[characterId] ?? false;
+		const conv = multiChar.conversation[conversationId as string] ?? null;
+		const members = castMembers
+			.filter((m) => m.characterId === characterId || m.conversationId === conversationId)
+			.map((m) => ({ ...m, offHere: castOff.has(`${conversationId}/${m.id}`), images: castImages.filter((i) => i.castMemberId === m.id) }));
+		return { characterEnabled: ch, conversationEnabled: conv, enabled: conv ?? ch, members };
+	},
+	upsert_cast_member: ({ input }) => {
+		const i = castMembers.findIndex((m) => m.id === input.id);
+		const m = { alwaysActive: false, keys: [], enabled: true, status: "", description: "", avatar: null, avatarFit: null, color: null, ...(i >= 0 ? castMembers[i] : {}), ...input, id: input.id ?? uid("cm"), updatedAt: now() };
+		if (i >= 0) castMembers[i] = m;
+		else castMembers.push({ ...m, sortOrder: castMembers.length });
+		return { ...m };
+	},
+	reorder_cast_members: ({ ids }) => ((ids as string[]).forEach((id, n) => { const m = castMembers.find((x) => x.id === id); if (m) m.sortOrder = n; }), null),
+	delete_cast_member: ({ id }) => ((castMembers = castMembers.filter((m) => m.id !== id)), null),
+	set_room_cast_off: ({ conversationId, castMemberId, off }) => (off ? castOff.add(`${conversationId}/${castMemberId}`) : castOff.delete(`${conversationId}/${castMemberId}`), null),
+	set_character_multi_char: ({ characterId, enabled }) => ((multiChar.character[characterId as string] = enabled as boolean), null),
+	get_character_multi_char: ({ characterId }) => multiChar.character[characterId as string] ?? false,
+	set_conversation_multi_char: ({ conversationId, enabled }) => ((multiChar.conversation[conversationId as string] = (enabled as boolean | null) ?? null), null),
+	list_cast_member_images: ({ memberIds }) => castImages.filter((i) => (memberIds as string[]).includes(i.castMemberId)),
+	add_cast_member_images: ({ memberId, paths }) =>
 		(paths as string[]).map((p, n) => {
 			const emotion = (p.split(/[\\/]/).pop() ?? "").replace(/\.[^.]+$/, "");
-			const img = { id: `wi${Date.now().toString(36)}${n}`, entryId: entryId as string, emotion, path: `https://placehold.co/96x96/png?text=${encodeURIComponent(emotion)}`, thumbnailPath: null, sortOrder: wiImages.length, updatedAt: Date.now() };
-			wiImages = [...wiImages.filter((i) => !(i.entryId === entryId && i.emotion.toLowerCase() === emotion.toLowerCase())), img];
+			const img = { id: `ci${Date.now().toString(36)}${n}`, castMemberId: memberId as string, emotion, path: `https://placehold.co/96x96/png?text=${encodeURIComponent(emotion)}`, thumbnailPath: null, sortOrder: castImages.length, updatedAt: Date.now() };
+			castImages = [...castImages.filter((i) => !(i.castMemberId === memberId && i.emotion.toLowerCase() === emotion.toLowerCase())), img];
 			return img;
 		}),
-	update_worldinfo_entry_image: ({ id, input }) => {
-		const img = wiImages.find((i) => i.id === id)!;
-		img.emotion = (input as { emotion: string }).emotion.trim();
+	update_cast_member_image: ({ id, emotion }) => {
+		const img = castImages.find((i) => i.id === id)!;
+		img.emotion = (emotion as string).trim();
 		return { ...img };
 	},
-	delete_worldinfo_entry_image: ({ id }) => ((wiImages = wiImages.filter((i) => i.id !== id)), null),
-	list_conversation_cast: () =>
-		wiEntries
-			.filter((e) => (e as { category?: string }).category === "캐릭터" && e.enabled)
-			.map((e) => ({ name: e.comment || e.keys[0], images: wiImages.filter((i) => i.entryId === e.id) })),
+	delete_cast_member_image: ({ id }) => ((castImages = castImages.filter((i) => i.id !== id)), null),
 	delete_worldinfo_entry: ({ id }) => {
 		wiEntries.splice(wiEntries.findIndex((e) => e.id === id), 1);
 		return null;

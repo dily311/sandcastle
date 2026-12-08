@@ -31,11 +31,11 @@ export const customLook = (c: PhoneCustomContact): Look => ({
 	description: c.description,
 });
 
-/** 로어북 항목 → 연락처 이름 (다인봇 대사 이름 → 제목 → 첫 키워드) */
-export const entryName = (e: Pick<WorldInfoEntry, "castName" | "comment" | "keys">) => e.castName.trim() || e.comment.trim() || e.keys[0]?.trim() || "";
+/** 로어북 항목 → 연락처 이름 (제목 → 첫 키워드) */
+export const entryName = (e: Pick<WorldInfoEntry, "comment" | "keys">) => e.comment.trim() || e.keys[0]?.trim() || "";
 
-/** 로어북 항목 중 등장인물로 보이는 것: 다인봇 대사 이름이 있거나 캐릭터 분류 */
-export const isPersonEntry = (e: WorldInfoEntry) => !!e.castName.trim() || e.category.trim() === CAST_CATEGORY;
+/** 로어북 항목 중 등장인물로 보이는 것: 캐릭터 분류 */
+export const isPersonEntry = (e: WorldInfoEntry) => e.category.trim() === CAST_CATEGORY;
 
 class ChatPhoneState {
 	/** 지금 보고 있는 대화방 */

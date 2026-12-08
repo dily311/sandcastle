@@ -166,29 +166,40 @@ pub fn feed_parts(app: &str, owner: &str, count: u32, accounts: &[Account], now:
     }
 }
 
-/// 넣을 로어북 항목 (ADR-040 추가 5-M-11, "캐릭터" 분류는 늘): 계정마다 그 캐릭터의 로어북 + 폰 주인(페르소나·캐릭터)의 로어북.
+/// 넣을 로어북 항목 (ADR-040 추가 5-M-11): 계정마다 그 캐릭터의 로어북 + 폰 주인(페르소나·캐릭터)의 로어북.
 /// 대화에 붙인 로어북은 넣지 않는다 (폰 개편 3단계: SNS는 대화와 이어지지 않음).
-/// 켜는 것은 대화와 같은 규칙(상시 항목 + 사용자 메시지·기록에서 키워드)으로 조립기가 한다
+/// 켜는 것은 대화와 같은 규칙(상시 항목 + 사용자 메시지·기록에서 키워드)으로 조립기가 한다.
+/// 그 캐릭터들의 켜진 출연진(M46) 설명은 키워드가 없어도 모두 넣는다 (SNS는 등장인물 정보가 늘 필요) — 상시 항목처럼, 예산 규칙은 그대로
 pub async fn world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, character_ids: &[String]) -> Result<Vec<WorldInfoEntry>> {
     let persona = if owner_kind == "persona" { owner_id } else { "" };
     let mut seen = std::collections::HashSet::new();
     let mut out = vec![];
-    // "캐릭터" 분류 항목은 키워드가 없어도 모두 넣는다 (사용자 요청: SNS는 등장인물 정보가 늘 필요) — 상시 항목처럼, 예산 규칙은 그대로
     let mut add = |entries: Vec<WorldInfoEntry>| {
-        for mut e in entries {
+        for e in entries {
             if seen.insert(e.id.clone()) {
-                if e.category.trim() == crate::service::chat::cast::CAST_CATEGORY {
-                    e.constant = true;
-                }
                 out.push(e);
             }
         }
     };
+    let mut owners: Vec<&str> = vec![];
     if owner_kind == "character" {
         add(get_all_conv_worldinfo_book_with_entries(db, "", owner_id, "").await?);
+        owners.push(owner_id);
     }
     for cid in character_ids {
         add(get_all_conv_worldinfo_book_with_entries(db, "", cid, persona).await?);
+        owners.push(cid);
+    }
+    for cid in owners {
+        let members: Vec<_> = crate::db::cast::list_character_cast(db, cid)
+            .await?
+            .into_iter()
+            .filter(|m| m.enabled != 0)
+            .collect();
+        add(crate::service::chat::cast::cast_world_info(&members)
+            .into_iter()
+            .map(|e| WorldInfoEntry { constant: true, ..e })
+            .collect());
     }
     Ok(out)
 }

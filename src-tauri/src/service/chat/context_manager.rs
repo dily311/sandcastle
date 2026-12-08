@@ -11,13 +11,16 @@ pub struct ContextManager;
 impl ContextManager {
     pub async fn build_context(&self, pool: &DbPool, request: ContextRequest) -> Result<ChatContext> {
         // chat history 불러오기
-        let (character, persona, messages, world_info, conv) = futures::try_join!(
+        let (character, persona, messages, mut world_info, conv) = futures::try_join!(
             get_character(pool, &request.character_id),
             get_persona(pool, &request.persona_id),
             get_messages(pool, &request.conversation_id, request.history_limit, None),
             get_all_conv_worldinfo_book_with_entries(pool, &request.conversation_id, &request.character_id, &request.persona_id),
             get_conversation(pool, &request.conversation_id)
         )?;
+        // 다인봇 출연진 설명 (M46): 스위치가 켜졌을 때 로어북처럼 상시·키워드로
+        let cast = crate::service::chat::cast::active_cast(pool, &request.conversation_id, &request.character_id).await?;
+        world_info.extend(crate::service::chat::cast::cast_world_info(&cast));
         // 이 대화의 변수 ({{getvar::x}}, ADR-029). 전역 변수는 설정에 있어 부르는 쪽이 넣는다 (with_global_vars)
         let variables = conv
             .meta

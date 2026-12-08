@@ -84,15 +84,16 @@ impl ChatManager {
         )
         .await;
         super::context_preview::push_memory_summary(&mut memory_summary, &mut context);
-        if let Some(rule) = super::super::cast::multi_char_prompt(db, &context.world_info, &[], &preset_prompts).await {
+        let cast_members = super::super::cast::active_cast(db, &conv.id, &conv.character_id).await.unwrap_or_default();
+        if let Some(rule) = super::super::cast::multi_char_prompt(db, &cast_members, &[], &preset_prompts).await {
             context.util_prompts.insert("multi_char".into(), rule);
         }
         if let Some(rule) = super::super::vars::prompt_rule(&var_defs, &base_vars, &preset_prompts) {
             context.util_prompts.insert("vars".into(), rule);
         }
         let history: Vec<(String, String)> = context.history.iter().map(|h| (h.role.clone(), h.content.clone())).collect();
-        // 여러 캐릭터 대화: 로어북 '캐릭터' 분류의 등장인물 이름으로도 자른다 (AI가 그 사람 몫을 이어 쓴 것)
-        let cast = super::super::cast::cast_names(&context.world_info);
+        // 여러 캐릭터 대화: 출연진 이름으로도 자른다 (AI가 그 사람 몫을 이어 쓴 것)
+        let cast = super::super::cast::cast_names(&cast_members);
         let samples = super::super::ghost::style_samples(&history);
         let instruction = super::super::ghost::build_instruction(&me.name, &other.name, brief.as_deref(), &samples, cfg, &preset_prompts);
 

@@ -282,10 +282,11 @@ pub(super) async fn enrich_context(
             .util_prompts
             .insert("auto_image".into(), crate::service::app_prompts::auto_image(preset_prompts));
     }
-    // 다인봇 (5-F-2-1, ADR-023): 대화에 걸린 로어북에 '캐릭터' 분류 항목이 있으면 그 이름들을 알린다 (인물 설정은 키워드가 나올 때 월드인포로)
+    // 다인봇 (5-F-2-1, M46): 다인봇 스위치가 켜졌고 나오는 출연진이 있으면 그 이름들을 알린다 (설명은 월드인포로 이미 들어감)
     // 메인 캐릭터의 감정 = 이 대화에 쓰는 에셋 키 (5-F-2-3, 캐릭터 이미지 기능이 켜졌을 때)
     let char_emotions: Vec<String> = prompt_images.iter().map(|i| i.key.clone()).collect();
-    if let Some(rule) = super::super::cast::multi_char_prompt(db, &context.world_info, &char_emotions, preset_prompts).await {
+    let cast = super::super::cast::active_cast(db, &conv.id, &conv.character_id).await.unwrap_or_default();
+    if let Some(rule) = super::super::cast::multi_char_prompt(db, &cast, &char_emotions, preset_prompts).await {
         context.util_prompts.insert("multi_char".into(), rule);
     }
     // AI 변수 (5-F-4-4): 보이는 변수의 지금 값과 <updateVar> 쓰는 법 (스위치가 켜졌을 때만 — 응답마다 토큰이 늚)
@@ -622,9 +623,13 @@ async fn compute_context(
             let messages = crate::db::conversation::get_messages(db, conversation_id, HISTORY_FETCH_LIMIT, None)
                 .await
                 .unwrap_or_default();
-            let world_info = crate::db::conversation::get_all_conv_worldinfo_book_with_entries(db, conversation_id, &conv.character_id, &persona.id)
+            let mut world_info = crate::db::conversation::get_all_conv_worldinfo_book_with_entries(db, conversation_id, &conv.character_id, &persona.id)
                 .await
                 .unwrap_or_default();
+            let cast = crate::service::chat::cast::active_cast(db, conversation_id, &conv.character_id)
+                .await
+                .unwrap_or_default();
+            world_info.extend(crate::service::chat::cast::cast_world_info(&cast));
             let variables = conv.meta.as_ref().and_then(|m| m.get("variables")).cloned().unwrap_or_else(|| json!({}));
             ChatContext {
                 char_name: Some(character.name.clone()),

@@ -1,71 +1,102 @@
-//! 다인봇의 등장인물 (5-F-2, ADR-023): 대화에 걸린 로어북의 '캐릭터' 분류 항목.
-//! 등장인물이 있으면 다인봇 지시(`{{multi_char}}`)를 보내고(5-F-2-1), 대필은 그 이름들에서 자른다(5-D-1).
+//! 다인봇 출연진 (M46, ADR-023): 캐릭터 또는 대화방이 갖는 등장인물.
+//!
+//! 대화방의 출연진 = 그 대화방 캐릭터의 출연진(대화방에서 끈 것 빼고) + 대화방 출연진. 보낼 때마다 다시 모은다(실시간 합집합).
+//! 다인봇 스위치(캐릭터 값, 대화방이 덮어쓸 수 있음)가 켜져 있을 때만
+//! - 다인봇 지시(`{{multi_char}}`)에 켜진 출연진의 이름·감정을 알리고,
+//! - 출연진 설명을 월드인포 항목처럼 넣는다(`always_active`면 늘, 아니면 `keys`가 최근 기록에 나올 때 — 로어북과 같은 규칙·예산),
+//! - 대필은 그 이름들에서 자른다(5-D-1).
 
 use std::path::{Path, PathBuf};
 
 use crate::{
-    db::{conn::DbPool, worldinfo_image as wi_img},
+    db::{cast as db_cast, conn::DbPool},
     error::{AppError, Result},
-    models::worldinfo_image::{WorldinfoEntryImage, WorldinfoEntryImageRow},
+    models::{
+        cast::{CastMember, CastMemberImage, CastMemberImageRow, CastMemberInput, CastMemberRow, RoomCast, RoomCastMember},
+        conversation::WorldInfoEntry,
+    },
     service::chat::chat_images::{key_from_path, remove_image_files, store_image_in},
 };
 
-/// 등장인물로 보는 로어북 분류 (ADR-023)
-pub const CAST_CATEGORY: &str = "캐릭터";
+/// 출연진 설명을 넣는 월드인포 항목의 책 id (진짜 로어북이 아님)
+pub const CAST_BOOK_ID: &str = "cast";
 
-/// 등장인물 (이름, 그 이름의 항목 id들). 켜진 로어북 '캐릭터' 분류 항목의 대사 이름(5-F-2-6) → 제목 → 첫 키워드. 같은 이름은 한 사람
-fn cast_entries(entries: &[crate::models::conversation::WorldInfoEntry]) -> Vec<(String, Vec<String>)> {
-    let mut out: Vec<(String, Vec<String>)> = vec![];
-    for e in entries.iter().filter(|e| e.enabled && e.category.trim() == CAST_CATEGORY) {
-        let name = [e.cast_name.trim(), e.comment.trim(), e.keys.first().map(|k| k.trim()).unwrap_or_default()]
-            .into_iter()
-            .find(|n| !n.is_empty())
-            .unwrap_or_default()
-            .to_string();
-        if name.is_empty() {
-            continue;
-        }
-        match out.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, ids)) => ids.push(e.id.clone()),
-            None => out.push((name, vec![e.id.clone()])),
-        }
-    }
+/// 이름이 같은 출연진은 한 사람: 대화방 출연진이 캐릭터 출연진보다 먼저
+fn dedupe_by_name(mut members: Vec<CastMemberRow>) -> Vec<CastMemberRow> {
+    members.sort_by_key(|m| m.conversation_id.is_none()); // 안정 정렬: 대화방 것 먼저, 각자의 순서는 그대로
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<CastMemberRow> = members.into_iter().filter(|m| seen.insert(m.name.trim().to_lowercase())).collect();
+    // 보여 주는 순서는 캐릭터 출연진 → 대화방 출연진
+    out.sort_by_key(|m| m.conversation_id.is_some());
     out
 }
 
-/// 화면용 등장인물 (5-F-2-4): 이름과 그 사람의 그림들
-#[derive(Debug, Clone, serde::Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct CastMember {
-    pub name: String,
-    pub images: Vec<WorldinfoEntryImage>,
+/// 대화방의 다인봇 스위치 (캐릭터 값, 대화방 덮어쓰기, 실제 값)
+pub async fn flags(db: &DbPool, conversation_id: &str, character_id: &str) -> Result<(bool, Option<bool>, bool)> {
+    let (ch, conv) = db_cast::multi_char_flags(db, conversation_id, character_id).await?;
+    Ok((ch, conv, conv.unwrap_or(ch)))
 }
 
-/// 이 대화의 등장인물과 그림 (대화·캐릭터·페르소나에 걸린 켜진 로어북 — 보낼 때와 같은 범위)
-pub async fn conversation_cast(db: &DbPool, base: &Path, conversation_id: &str) -> Result<Vec<CastMember>> {
-    let conv = crate::db::conversation::get_conversation(db, conversation_id).await?;
-    let persona_id = crate::db::conversation::resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await;
-    let entries = crate::db::conversation::get_all_conv_worldinfo_book_with_entries(db, conversation_id, &conv.character_id, &persona_id).await?;
-    let cast = cast_entries(&entries);
-    let ids: Vec<String> = cast.iter().flat_map(|(_, ids)| ids.clone()).collect();
-    let rows = wi_img::get_all_worldinfo_entry_images(db, &ids).await?;
-    Ok(cast
-        .into_iter()
-        .map(|(name, ids)| CastMember {
-            name,
-            images: rows
-                .iter()
-                .filter(|r| ids.contains(&r.entry_id))
-                .cloned()
-                .map(|r| WorldinfoEntryImage::from_row(r, base))
-                .collect(),
+/// 대화방에 보이는 모든 출연진 (꺼진 것 포함)과 대화방에서 끈 캐릭터 출연진 id
+async fn room_rows(db: &DbPool, conversation_id: &str, character_id: &str) -> Result<(Vec<CastMemberRow>, Vec<String>)> {
+    let mut rows = if character_id.is_empty() {
+        vec![]
+    } else {
+        db_cast::list_character_cast(db, character_id).await?
+    };
+    let off = if conversation_id.is_empty() {
+        vec![]
+    } else {
+        rows.extend(db_cast::list_conversation_cast(db, conversation_id).await?);
+        db_cast::list_cast_off(db, conversation_id).await?
+    };
+    Ok((rows, off))
+}
+
+/// 지금 대화방에 나오는 출연진: 스위치가 꺼졌으면 없음. 켜진 것만, 대화방에서 끈 것 빼고, 같은 이름은 한 번
+pub async fn active_cast(db: &DbPool, conversation_id: &str, character_id: &str) -> Result<Vec<CastMemberRow>> {
+    let (_, _, on) = flags(db, conversation_id, character_id).await?;
+    if !on {
+        return Ok(vec![]);
+    }
+    let (rows, off) = room_rows(db, conversation_id, character_id).await?;
+    Ok(dedupe_by_name(rows.into_iter().filter(|m| m.enabled != 0 && !off.contains(&m.id)).collect()))
+}
+
+/// 출연진 설명을 월드인포 항목으로: 상시면 constant, 아니면 키워드(비었으면 이름)로 켜진다. 설명이 없으면 넣지 않는다
+pub fn cast_world_info(members: &[CastMemberRow]) -> Vec<WorldInfoEntry> {
+    members
+        .iter()
+        .filter(|m| !m.description.trim().is_empty())
+        .map(|m| {
+            let mut keys: Vec<String> = serde_json::from_str::<Vec<String>>(&m.keys)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|k| k.trim().to_string())
+                .filter(|k| !k.is_empty())
+                .collect();
+            if keys.is_empty() {
+                keys.push(m.name.trim().to_string());
+            }
+            WorldInfoEntry {
+                id: format!("{CAST_BOOK_ID}:{}", m.id),
+                book_id: CAST_BOOK_ID.into(),
+                keys,
+                secondary_keys: vec![],
+                content: format!("{}: {}", m.name.trim(), m.description.trim()),
+                enabled: true,
+                priority: 0,
+                constant: m.always_active != 0,
+                comment: m.name.clone(),
+                category: String::new(),
+            }
         })
-        .collect())
+        .collect()
 }
 
-/// 여러 캐릭터 대화의 등장인물 이름 (겹치면 한 번)
-pub fn cast_names(entries: &[crate::models::conversation::WorldInfoEntry]) -> Vec<String> {
-    cast_entries(entries).into_iter().map(|(n, _)| n).collect()
+/// 출연진 이름 (대필이 자르는 곳)
+pub fn cast_names(members: &[CastMemberRow]) -> Vec<String> {
+    members.iter().map(|m| m.name.trim().to_string()).filter(|n| !n.is_empty()).collect()
 }
 
 /// 감정 목록 글: 비었으면 빈 글, 있으면 ` (emotions: smile, cry)`
@@ -76,30 +107,29 @@ pub fn emotions_text(emotions: &[String]) -> String {
     }
 }
 
-/// 다인봇 지시 (프리셋 블록의 `{{multi_char}}` 자리, 5-F-2-1·5-F-2-3). 등장인물이 없으면 None — 지시를 보내지 않는다.
+/// 다인봇 지시 (프리셋 블록의 `{{multi_char}}` 자리, 5-F-2-1·5-F-2-3). 나오는 출연진이 없으면 None — 지시를 보내지 않는다.
 /// 사람마다 그림이 있는 감정 이름을 붙이고(`{{names}}`), 메인 캐릭터는 `char_emotions`(지금 판의 켜진 에셋 키, `{{char_emotions}}`)
 pub async fn multi_char_prompt(
     db: &DbPool,
-    entries: &[crate::models::conversation::WorldInfoEntry],
+    members: &[CastMemberRow],
     char_emotions: &[String],
     preset: &crate::service::app_prompts::PresetPrompts,
 ) -> Option<String> {
-    let cast = cast_entries(entries);
-    if cast.is_empty() {
+    if members.is_empty() {
         return None;
     }
-    let ids: Vec<String> = cast.iter().flat_map(|(_, ids)| ids.clone()).collect();
-    let images = wi_img::get_all_worldinfo_entry_images(db, &ids).await.unwrap_or_default();
-    let names: Vec<String> = cast
+    let ids: Vec<String> = members.iter().map(|m| m.id.clone()).collect();
+    let images = db_cast::get_cast_images(db, &ids).await.unwrap_or_default();
+    let names: Vec<String> = members
         .iter()
-        .map(|(name, ids)| {
+        .map(|m| {
             let mut emotions: Vec<String> = vec![];
-            for r in images.iter().filter(|r| ids.contains(&r.entry_id) && !r.emotion.is_empty()) {
+            for r in images.iter().filter(|r| r.cast_member_id == m.id && !r.emotion.is_empty()) {
                 if !emotions.iter().any(|e| e.eq_ignore_ascii_case(&r.emotion)) {
                     emotions.push(r.emotion.clone());
                 }
             }
-            format!("{name}{}", emotions_text(&emotions))
+            format!("{}{}", m.name.trim(), emotions_text(&emotions))
         })
         .collect();
     Some(crate::service::app_prompts::multi_char(
@@ -109,20 +139,179 @@ pub async fn multi_char_prompt(
     ))
 }
 
+/// 화면용: 대화방의 다인봇 상태와 출연진(꺼진 것·대화방에서 끈 것 포함)·그림
+pub async fn room_cast(db: &DbPool, base: &Path, conversation_id: &str) -> Result<RoomCast> {
+    let conv = crate::db::conversation::get_conversation(db, conversation_id).await?;
+    let (character_enabled, conversation_enabled, enabled) = flags(db, conversation_id, &conv.character_id).await?;
+    let (rows, off) = room_rows(db, conversation_id, &conv.character_id).await?;
+    let ids: Vec<String> = rows.iter().map(|m| m.id.clone()).collect();
+    let images = db_cast::get_cast_images(db, &ids).await?;
+    let members = rows
+        .into_iter()
+        .map(|m| RoomCastMember {
+            off_here: off.contains(&m.id),
+            images: images
+                .iter()
+                .filter(|r| r.cast_member_id == m.id)
+                .cloned()
+                .map(|r| CastMemberImage::from_row(r, base))
+                .collect(),
+            member: CastMember::from(m),
+        })
+        .collect();
+    Ok(RoomCast {
+        character_enabled,
+        conversation_enabled,
+        enabled,
+        members,
+    })
+}
+
 // ---------------------------------------------------------------------------
-// 등장인물 그림 (5-F-2-2): 로어북 '캐릭터' 항목의 감정 이름별 그림
+// 출연진 만들기·고치기·지우기
 // ---------------------------------------------------------------------------
 
-/// 등장인물 그림 폴더 (앱 데이터 폴더 기준). id에 경로 문자가 있으면 None
-pub fn entry_dir(book_id: &str, entry_id: &str) -> Option<PathBuf> {
+/// 출연진 그림 폴더 (앱 데이터 폴더 기준): 캐릭터 것은 캐릭터 폴더 안(캐릭터와 같이 휴지통·팩으로), 대화방 것은 characters/cast/<대화방 id>/.
+/// id에 경로 문자가 있으면 None
+pub fn member_dir(m: &CastMemberRow) -> Option<PathBuf> {
     let safe = |s: &str| !s.is_empty() && !s.contains(['/', '\\', '.']);
-    (safe(book_id) && safe(entry_id)).then(|| PathBuf::from("characters").join("cast").join(book_id).join(entry_id))
+    if !safe(&m.id) {
+        return None;
+    }
+    match (m.character_id.as_deref(), m.conversation_id.as_deref()) {
+        (Some(c), _) if safe(c) => Some(PathBuf::from("characters").join(c).join("cast").join(&m.id)),
+        (None, Some(v)) if safe(v) => Some(conversation_dir(v)?.join(&m.id)),
+        _ => None,
+    }
 }
 
-/// 로어북 하나의 등장인물 그림 폴더
-pub fn book_dir(book_id: &str) -> Option<PathBuf> {
-    (!book_id.is_empty() && !book_id.contains(['/', '\\', '.'])).then(|| PathBuf::from("characters").join("cast").join(book_id))
+/// 대화방 출연진 그림 폴더 (대화방을 지우면 같이 휴지통으로)
+pub fn conversation_dir(conversation_id: &str) -> Option<PathBuf> {
+    (!conversation_id.is_empty() && !conversation_id.contains(['/', '\\', '.'])).then(|| PathBuf::from("characters").join("cast").join(conversation_id))
 }
+
+fn clean_input(input: &mut CastMemberInput) -> Result<()> {
+    input.name = input.name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if input.name.is_empty() {
+        return Err(AppError::validation("이름을 적어 주세요", None));
+    }
+    // 이름은 말머리(`이름|감정:`)에 쓰이므로 형식을 깨는 문자는 못 씀
+    if input.name.chars().any(|c| matches!(c, '|' | ':' | '：' | '<' | '>' | '\n')) {
+        return Err(AppError::validation("이름에는 | : < > 를 쓸 수 없습니다", None));
+    }
+    input.description = input.description.trim().to_string();
+    input.status = input.status.trim().to_string();
+    input.keys = input.keys.iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect();
+    input.character_id = input.character_id.take().filter(|s| !s.is_empty());
+    input.conversation_id = input.conversation_id.take().filter(|s| !s.is_empty());
+    Ok(())
+}
+
+/// 만들기(id 없음)·고치기. 고칠 때 주인은 바꾸지 않는다
+pub async fn upsert_member(db: &DbPool, mut input: CastMemberInput) -> Result<CastMember> {
+    clean_input(&mut input)?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let (id, order) = match input.id.clone().filter(|s| !s.is_empty()) {
+        Some(id) => {
+            let old = db_cast::get_cast_member(db, &id)
+                .await
+                .map_err(|_| AppError::not_found("출연진을 찾을 수 없습니다"))?;
+            input.character_id = old.character_id;
+            input.conversation_id = old.conversation_id;
+            (id, old.sort_order)
+        }
+        None => {
+            if input.character_id.is_some() == input.conversation_id.is_some() {
+                return Err(AppError::validation("출연진은 캐릭터 또는 대화방 하나에 속해야 합니다", None));
+            }
+            let order = db_cast::next_cast_order(db, input.character_id.as_deref(), input.conversation_id.as_deref()).await?;
+            (uuid::Uuid::new_v4().to_string(), order)
+        }
+    };
+    db_cast::upsert_cast_member(db, &id, &input, order, now).await?;
+    Ok(db_cast::get_cast_member(db, &id).await?.into())
+}
+
+/// 주인 안에서 순서 바꾸기 (주어진 id 순서대로)
+pub async fn reorder_members(db: &DbPool, ids: &[String]) -> Result<()> {
+    let mut tx = db.begin().await?;
+    for (i, id) in ids.iter().enumerate() {
+        db_cast::set_cast_order(&mut *tx, id, i as i64).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// 지우기: 행(그림 행은 FK로 같이)과 그림 폴더
+pub async fn delete_member(db: &DbPool, base: &Path, id: &str) -> Result<()> {
+    let row = db_cast::get_cast_member(db, id)
+        .await
+        .map_err(|_| AppError::not_found("출연진을 찾을 수 없습니다"))?;
+    db_cast::delete_cast_member(db, id).await?;
+    if let Some(d) = member_dir(&row) {
+        let _ = std::fs::remove_dir_all(base.join(d));
+    }
+    Ok(())
+}
+
+/// 대화방 분기: 대화방 출연진(그림 파일째)과 대화방에서 끈 캐릭터 출연진을 새 대화방으로 복사
+pub async fn copy_room_cast(db: &DbPool, base: &Path, src: &str, dst: &str) -> Result<()> {
+    let now = chrono::Utc::now().timestamp_millis();
+    for off in db_cast::list_cast_off(db, src).await? {
+        db_cast::set_cast_off(db, dst, &off, true, now).await?;
+    }
+    let members = db_cast::list_conversation_cast(db, src).await?;
+    let ids: Vec<String> = members.iter().map(|m| m.id.clone()).collect();
+    let images = db_cast::get_cast_images(db, &ids).await?;
+    for m in members {
+        let new_id = uuid::Uuid::new_v4().to_string();
+        let input = CastMemberInput {
+            id: None,
+            character_id: None,
+            conversation_id: Some(dst.to_string()),
+            name: m.name.clone(),
+            description: m.description.clone(),
+            avatar: m.avatar.clone(),
+            avatar_fit: m.avatar_fit.clone(),
+            color: m.color.clone(),
+            status: m.status.clone(),
+            always_active: m.always_active != 0,
+            keys: serde_json::from_str(&m.keys).unwrap_or_default(),
+            enabled: m.enabled != 0,
+        };
+        db_cast::upsert_cast_member(db, &new_id, &input, m.sort_order, now).await?;
+        let new_row = db_cast::get_cast_member(db, &new_id).await?;
+        let (Some(from_dir), Some(to_dir)) = (member_dir(&m), member_dir(&new_row)) else {
+            continue;
+        };
+        for img in images.iter().filter(|r| r.cast_member_id == m.id) {
+            let moved = |p: &str| -> Option<String> {
+                let rel = Path::new(p).strip_prefix(&from_dir).ok()?;
+                let to = to_dir.join(rel);
+                std::fs::create_dir_all(base.join(&to).parent()?).ok()?;
+                std::fs::copy(base.join(p), base.join(&to)).ok()?;
+                Some(to.to_string_lossy().replace('\\', "/"))
+            };
+            let Some(file_path) = moved(&img.file_path) else { continue };
+            db_cast::upsert_cast_image(
+                db,
+                &CastMemberImageRow {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    cast_member_id: new_id.clone(),
+                    file_path,
+                    thumb_path: img.thumb_path.as_deref().and_then(moved),
+                    ..img.clone()
+                },
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 출연진 그림: 감정 이름별
+// ---------------------------------------------------------------------------
 
 /// 감정 이름 정리: 빈 글 = 기본 그림. `|`·`:`·태그 문자는 형식(`이름|감정:`)을 깨므로 못 씀
 pub fn normalize_emotion(raw: &str) -> Result<String> {
@@ -136,20 +325,22 @@ pub fn normalize_emotion(raw: &str) -> Result<String> {
     Ok(e)
 }
 
-async fn book_of(db: &DbPool, entry_id: &str) -> Result<String> {
-    sqlx::query_scalar::<_, String>("SELECT book_id FROM worldinfo_entries WHERE id = ?")
-        .bind(entry_id)
-        .fetch_optional(db)
+pub async fn list_images(db: &DbPool, base: &Path, member_ids: &[String]) -> Result<Vec<CastMemberImage>> {
+    Ok(db_cast::get_cast_images(db, member_ids)
         .await?
-        .ok_or_else(|| AppError::not_found("로어북 항목을 찾을 수 없습니다"))
+        .into_iter()
+        .map(|r| CastMemberImage::from_row(r, base))
+        .collect())
 }
 
 /// 그림 넣기: 감정 이름은 파일 이름(SillyTavern 표정 스프라이트처럼 `smile.png` → smile). 같은 감정이 있으면 그 그림을 바꿈
-pub async fn add_entry_images(db: &DbPool, base: &Path, entry_id: &str, paths: &[PathBuf]) -> Result<Vec<WorldinfoEntryImage>> {
-    let book_id = book_of(db, entry_id).await?;
-    let dir = entry_dir(&book_id, entry_id).ok_or_else(|| AppError::validation("잘못된 항목 id", None))?;
-    let mut existing_rows = wi_img::get_all_worldinfo_entry_images(db, &[entry_id.to_string()]).await?;
-    let mut next_order = wi_img::next_worldinfo_entry_image_order(db, entry_id).await?;
+pub async fn add_images(db: &DbPool, base: &Path, member_id: &str, paths: &[PathBuf]) -> Result<Vec<CastMemberImage>> {
+    let member = db_cast::get_cast_member(db, member_id)
+        .await
+        .map_err(|_| AppError::not_found("출연진을 찾을 수 없습니다"))?;
+    let dir = member_dir(&member).ok_or_else(|| AppError::validation("잘못된 출연진 id", None))?;
+    let mut existing_rows = db_cast::get_cast_images(db, &[member_id.to_string()]).await?;
+    let mut next_order = db_cast::next_cast_image_order(db, member_id).await?;
     let mut out = vec![];
     for source in paths {
         let emotion = normalize_emotion(&key_from_path(source)).unwrap_or_default();
@@ -171,9 +362,9 @@ pub async fn add_entry_images(db: &DbPool, base: &Path, entry_id: &str, paths: &
                 o
             }
         };
-        let row = WorldinfoEntryImageRow {
+        let row = CastMemberImageRow {
             id,
-            entry_id: entry_id.to_string(),
+            cast_member_id: member_id.to_string(),
             // 바꿀 때는 원래 감정 이름(대소문자 포함)을 그대로
             emotion: existing.as_ref().map(|r| r.emotion.clone()).unwrap_or(emotion),
             file_path,
@@ -187,75 +378,32 @@ pub async fn add_entry_images(db: &DbPool, base: &Path, entry_id: &str, paths: &
         } else {
             existing_rows.push(row.clone());
         }
-        wi_img::upsert_worldinfo_entry_image(db, &row).await?;
-        out.push(WorldinfoEntryImage::from_row(row, base));
+        db_cast::upsert_cast_image(db, &row).await?;
+        out.push(CastMemberImage::from_row(row, base));
     }
     Ok(out)
 }
 
-/// 감정 이름 바꾸기 (같은 항목에 같은 이름이 있으면 거절)
-pub async fn set_entry_image_emotion(db: &DbPool, base: &Path, id: &str, emotion: &str) -> Result<WorldinfoEntryImage> {
-    let mut row = wi_img::get_worldinfo_entry_image(db, id).await?;
+/// 감정 이름 바꾸기 (같은 출연진에 같은 이름이 있으면 거절)
+pub async fn set_image_emotion(db: &DbPool, base: &Path, id: &str, emotion: &str) -> Result<CastMemberImage> {
+    let mut row = db_cast::get_cast_image(db, id).await?;
     let emotion = normalize_emotion(emotion)?;
-    if wi_img::worldinfo_entry_emotion_exists(db, &row.entry_id, &emotion, Some(id)).await? {
+    if db_cast::cast_emotion_exists(db, &row.cast_member_id, &emotion, Some(id)).await? {
         return Err(AppError::validation(format!("이 인물에 이미 같은 감정이 있습니다: {emotion}"), None));
     }
     row.emotion = emotion;
     row.updated_at = chrono::Utc::now().timestamp_millis();
-    wi_img::upsert_worldinfo_entry_image(db, &row).await?;
-    Ok(WorldinfoEntryImage::from_row(row, base))
+    db_cast::upsert_cast_image(db, &row).await?;
+    Ok(CastMemberImage::from_row(row, base))
 }
 
-pub async fn delete_entry_image(db: &DbPool, base: &Path, id: &str) -> Result<()> {
-    let row = wi_img::get_worldinfo_entry_image(db, id).await?;
-    wi_img::delete_worldinfo_entry_image(db, id).await?;
+pub async fn delete_image(db: &DbPool, base: &Path, id: &str) -> Result<()> {
+    let row = db_cast::get_cast_image(db, id).await?;
+    db_cast::delete_cast_image(db, id).await?;
     remove_image_files(base, &[&row.file_path, row.thumb_path.as_deref().unwrap_or_default()]);
     Ok(())
 }
 
-/// 항목을 지웠을 때 그 그림 폴더 (행은 FK로 같이 지워짐)
-pub fn remove_entry_dir(base: &Path, book_id: &str, entry_id: &str) {
-    if let Some(d) = entry_dir(book_id, entry_id) {
-        let _ = std::fs::remove_dir_all(base.join(d));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cast_names_come_from_enabled_character_entries() {
-        let e = |comment: &str, keys: &[&str], category: &str, enabled: bool| crate::models::conversation::WorldInfoEntry {
-            id: comment.into(),
-            book_id: "b".into(),
-            keys: keys.iter().map(|k| k.to_string()).collect(),
-            secondary_keys: vec![],
-            content: String::new(),
-            enabled,
-            priority: 0,
-            constant: false,
-            comment: comment.into(),
-            category: category.into(),
-            cast_name: String::new(),
-        };
-        let entries = [
-            e("유나", &["유나"], "캐릭터", true),
-            e("", &["세라", "S"], "캐릭터", true),
-            e("유나", &[], "캐릭터", true),
-            e("숲", &["숲"], "장소", true),
-            e("꺼짐", &["꺼짐"], "캐릭터", false),
-        ];
-        assert_eq!(cast_names(&entries), vec!["유나".to_string(), "세라".to_string()]);
-        // 대사 이름이 있으면 그것 (5-F-2-6)
-        let named = crate::models::conversation::WorldInfoEntry {
-            cast_name: "Yuna".into(),
-            ..e("유나", &["유나"], "캐릭터", true)
-        };
-        assert_eq!(cast_names(&[named]), vec!["Yuna".to_string()]);
-    }
-}
-
 #[cfg(test)]
 #[path = "cast_tests.rs"]
-mod storage_tests;
+mod tests;

@@ -1001,7 +1001,6 @@ async fn character_pack_conflict_check_and_overwrite() {
             constant: false,
             comment: "c".into(),
             category: String::new(),
-            cast_name: String::new(),
         },
     )
     .await
@@ -1075,4 +1074,87 @@ async fn character_pack_conflict_check_and_overwrite() {
     assert_eq!(db::conversation::get_all_characters(&db_b).await.unwrap().len(), 1);
     assert_eq!(db::conversation::get_all_worldinfo_books(&db_b).await.unwrap().len(), 1);
     assert_eq!(db::conversation::get_character(&db_b, &orig_id).await.unwrap().description, "v2 desc");
+}
+
+/// M46: 캐릭터 출연진·다인봇 스위치·대화방 출연진·대화방에서 끈 출연진·그림이 팩으로 옮겨진다 (새 id로)
+#[tokio::test]
+async fn character_pack_carries_cast() {
+    use crate::models::cast::CastMemberInput;
+    use crate::service::chat::cast;
+    let (dir, base_a, db_a) = app_dir().await;
+    sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', 'Aria', 0, 0)")
+        .execute(&db_a)
+        .await
+        .unwrap();
+    let conv = db::conversation::create_conversation(
+        &db_a,
+        crate::models::conversation::ConversationInput {
+            host_conversation_id: None,
+            title: "t".into(),
+            character_id: "c1".into(),
+            persona_id: "default".into(),
+            world_info_ids: vec![],
+            mode: "chat".into(),
+            meta: None,
+            images_enabled: None,
+        },
+    )
+    .await
+    .unwrap();
+    let mk = |name: &str, ch: Option<&str>, cv: Option<&str>| CastMemberInput {
+        id: None,
+        character_id: ch.map(str::to_string),
+        conversation_id: cv.map(str::to_string),
+        name: name.into(),
+        description: format!("{name} desc"),
+        avatar: None,
+        avatar_fit: None,
+        color: Some("#f00".into()),
+        status: String::new(),
+        always_active: true,
+        keys: vec!["k".into()],
+        enabled: true,
+    };
+    let yuna = cast::upsert_member(&db_a, mk("유나", Some("c1"), None)).await.unwrap();
+    let sera = cast::upsert_member(&db_a, mk("세라", Some("c1"), None)).await.unwrap();
+    cast::upsert_member(&db_a, mk("민호", None, Some(&conv.id))).await.unwrap();
+    let img = dir.path().join("smile.png");
+    image::RgbaImage::new(4, 4).save(&img).unwrap();
+    cast::add_images(&db_a, &base_a, &yuna.id, &[img]).await.unwrap();
+    db::cast::set_character_multi_char(&db_a, "c1", true).await.unwrap();
+    db::cast::set_conversation_multi_char(&db_a, &conv.id, Some(true)).await.unwrap();
+    db::cast::set_cast_off(&db_a, &conv.id, &sera.id, true, 1).await.unwrap();
+
+    let out = base_a.join("exports/a.scpack");
+    pack::export_pack(&db_a, &base_a, &["c1".to_string()], None, &out).await.unwrap();
+    let (_b, base_b, db_b) = app_dir().await;
+    let imported = pack::import_pack(&db_b, &base_b, &out).await.unwrap();
+    let new_id = imported.characters[0].new_id.clone();
+    let conv_b: String = sqlx::query_scalar("SELECT id FROM conversations WHERE character_id = ?")
+        .bind(&new_id)
+        .fetch_one(&db_b)
+        .await
+        .unwrap();
+
+    let room = cast::room_cast(&db_b, &base_b, &conv_b).await.unwrap();
+    assert!(room.character_enabled && room.conversation_enabled == Some(true));
+    let names: Vec<(&str, bool)> = room.members.iter().map(|m| (m.member.name.as_str(), m.off_here)).collect();
+    assert_eq!(names, vec![("유나", false), ("세라", true), ("민호", false)]);
+    let y = &room.members[0];
+    assert_ne!(y.member.id, yuna.id, "새 id");
+    assert_eq!(
+        (y.member.description.as_str(), y.member.always_active, y.member.keys.clone()),
+        ("유나 desc", true, vec!["k".to_string()])
+    );
+    assert_eq!(y.images.len(), 1);
+    assert!(Path::new(&y.images[0].path).is_file());
+    assert_eq!(
+        cast::active_cast(&db_b, &conv_b, &new_id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["유나", "민호"]
+    );
 }

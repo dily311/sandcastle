@@ -3,6 +3,7 @@ pub mod ai_service;
 mod ai_service_tests;
 pub mod appointment;
 pub mod budget;
+pub mod cast;
 pub mod change_tracking;
 pub mod character_image;
 #[cfg(test)]
@@ -23,4 +24,3 @@ pub mod sns;
 pub mod translation;
 pub mod usage;
 pub mod widget;
-pub mod worldinfo_image;
