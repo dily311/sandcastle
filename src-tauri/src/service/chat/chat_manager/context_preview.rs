@@ -285,10 +285,7 @@ pub(super) async fn enrich_context(
     // 다인봇 (5-F-2-1, M46): 다인봇 스위치가 켜졌고 나오는 출연진이 있으면 그 이름들을 알린다 (설명은 월드인포로 이미 들어감)
     // 메인 캐릭터의 감정 = 이 대화에 쓰는 에셋 키 (5-F-2-3, 캐릭터 이미지 기능이 켜졌을 때)
     let char_emotions: Vec<String> = prompt_images.iter().map(|i| i.key.clone()).collect();
-    let cast = super::super::cast::active_cast(db, &conv.id, &conv.character_id).await.unwrap_or_default();
-    if let Some(rule) = super::super::cast::multi_char_prompt(db, &cast, &char_emotions, preset_prompts).await {
-        context.util_prompts.insert("multi_char".into(), rule);
-    }
+    super::super::cast::insert_multi_char(db, conv, &char_emotions, preset_prompts, context).await;
     // AI 변수 (5-F-4-4): 보이는 변수의 지금 값과 <updateVar> 쓰는 법 (스위치가 켜졌을 때만 — 응답마다 토큰이 늚)
     if let Some(rule) = super::super::vars::prompt_rule(var_defs, base_vars, preset_prompts) {
         context.util_prompts.insert("vars".into(), rule);

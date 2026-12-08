@@ -185,6 +185,32 @@ async fn room_cast_is_the_live_union_behind_the_switch() {
     assert!(room.members.iter().find(|m| m.member.id == sera.id).unwrap().off_here);
 }
 
+/// 폰은 1:1 문자: 캐릭터가 다인봇을 켜 두어도 폰 대화(출연진 연락처 포함)에는 출연진이 없다 (M47-1)
+#[tokio::test]
+async fn phone_conversations_have_no_cast() {
+    let e = env().await;
+    crate::db::cast::set_character_multi_char(&e.db, "c1", true).await.unwrap();
+    let yuna = of_character(&e, "유나").await;
+    let phone = crate::db::conversation::create_conversation(
+        &e.db,
+        crate::models::conversation::ConversationInput {
+            host_conversation_id: Some(e.conv.clone()),
+            title: "유나".into(),
+            character_id: "c1".into(),
+            persona_id: "default".into(),
+            world_info_ids: vec![],
+            mode: "phone".into(),
+            meta: Some(serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": "default" }, "contact": { "kind": "cast", "id": yuna.id } } })),
+            images_enabled: None,
+        },
+    )
+    .await
+    .unwrap()
+    .id;
+    assert!(active_cast(&e.db, &phone, "c1").await.unwrap().is_empty());
+    assert_eq!(active_cast(&e.db, &e.conv, "c1").await.unwrap().len(), 1, "호스트 대화방은 그대로");
+}
+
 #[tokio::test]
 async fn same_name_in_the_room_wins_over_the_character() {
     let e = env().await;

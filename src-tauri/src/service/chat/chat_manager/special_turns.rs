@@ -84,10 +84,9 @@ impl ChatManager {
         )
         .await;
         super::context_preview::push_memory_summary(&mut memory_summary, &mut context);
-        let cast_members = super::super::cast::active_cast(db, &conv.id, &conv.character_id).await.unwrap_or_default();
-        if let Some(rule) = super::super::cast::multi_char_prompt(db, &cast_members, &[], &preset_prompts).await {
-            context.util_prompts.insert("multi_char".into(), rule);
-        }
+        // 다인봇: 보내기와 같은 블록 (메인 캐릭터 감정 포함 — 프롬프트가 같아야 캐시도 맞음)
+        let char_emotions = char_emotion_keys(app, db, settings, &conv, &other).await;
+        let cast_members = super::super::cast::insert_multi_char(db, &conv, &char_emotions, &preset_prompts, &mut context).await;
         if let Some(rule) = super::super::vars::prompt_rule(&var_defs, &base_vars, &preset_prompts) {
             context.util_prompts.insert("vars".into(), rule);
         }

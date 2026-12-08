@@ -53,8 +53,23 @@ async fn room_rows(db: &DbPool, conversation_id: &str, character_id: &str) -> Re
     Ok((rows, off))
 }
 
-/// 지금 대화방에 나오는 출연진: 스위치가 꺼졌으면 없음. 켜진 것만, 대화방에서 끈 것 빼고, 같은 이름은 한 번
+/// 폰 대화인지 (폰은 1:1 문자라 다인봇 지시·출연진 설명을 넣지 않는다 — 상대 설명은 `phone::apply_sides`가 넣음)
+async fn is_phone(db: &DbPool, conversation_id: &str) -> Result<bool> {
+    if conversation_id.is_empty() {
+        return Ok(false);
+    }
+    let mode: Option<String> = sqlx::query_scalar("SELECT mode FROM conversations WHERE id = ?")
+        .bind(conversation_id)
+        .fetch_optional(db)
+        .await?;
+    Ok(mode.as_deref() == Some("phone"))
+}
+
+/// 지금 대화방에 나오는 출연진: 폰 대화이거나 스위치가 꺼졌으면 없음. 켜진 것만, 대화방에서 끈 것 빼고, 같은 이름은 한 번
 pub async fn active_cast(db: &DbPool, conversation_id: &str, character_id: &str) -> Result<Vec<CastMemberRow>> {
+    if is_phone(db, conversation_id).await? {
+        return Ok(vec![]);
+    }
     let (_, _, on) = flags(db, conversation_id, character_id).await?;
     if !on {
         return Ok(vec![]);
@@ -143,6 +158,22 @@ pub async fn multi_char_prompt(
         &emotions_text(char_emotions),
         preset,
     ))
+}
+
+/// 보내기·대필이 함께 쓰는 다인봇 블록: 나오는 출연진이 있으면 `{{multi_char}}` 자리에 이름·감정을 넣는다.
+/// `char_emotions`는 메인 캐릭터의 감정(지금 판의 켜진 에셋 키). 출연진 목록을 돌려준다 (대필이 그 이름에서 자름)
+pub async fn insert_multi_char(
+    db: &DbPool,
+    conv: &crate::models::conversation::Conversation,
+    char_emotions: &[String],
+    preset: &crate::service::app_prompts::PresetPrompts,
+    context: &mut crate::models::ai_service::ChatContext,
+) -> Vec<CastMemberRow> {
+    let cast = active_cast(db, &conv.id, &conv.character_id).await.unwrap_or_default();
+    if let Some(rule) = multi_char_prompt(db, &cast, char_emotions, preset).await {
+        context.util_prompts.insert("multi_char".into(), rule);
+    }
+    cast
 }
 
 /// 화면용: 대화방의 다인봇 상태와 출연진(꺼진 것·대화방에서 끈 것 포함)·그림

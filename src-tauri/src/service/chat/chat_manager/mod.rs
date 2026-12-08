@@ -187,6 +187,27 @@ struct LoadedCharacterImages {
     resolvable: Vec<CharacterImage>,
 }
 
+/// 메인 캐릭터의 감정 = 이 대화에서 AI에게 보내는 에셋 키 (다인봇 지시의 `{{char_emotions}}`, 보내기의 `enrich_context`와 같은 규칙)
+pub(super) async fn char_emotion_keys(
+    app: &AppHandle,
+    db: &crate::db::conn::DbPool,
+    settings: &SettingsState<AppSetting>,
+    conv: &crate::models::conversation::Conversation,
+    other: &crate::service::chat::phone::Side,
+) -> Vec<String> {
+    let Some(cid) = other.character_id() else { return vec![] };
+    if !(conv.images_enabled && images_feature_on(app)) {
+        return vec![];
+    }
+    let Ok(loaded) = load_enabled_images(app, db, cid).await else { return vec![] };
+    let prompt = if settings.0.lock().map(|s| s.cg_group_variants).unwrap_or(false) {
+        crate::service::chat::chat_images::group_variants(loaded.prompt)
+    } else {
+        loaded.prompt
+    };
+    prompt.into_iter().map(|i| i.key).collect()
+}
+
 async fn load_enabled_images(app: &AppHandle, db: &crate::db::conn::DbPool, character_id: &str) -> Result<LoadedCharacterImages> {
     if character_id.is_empty() {
         return Ok(LoadedCharacterImages {
