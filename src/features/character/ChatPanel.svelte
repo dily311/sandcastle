@@ -48,6 +48,7 @@
 	import SentPromptDialog from "./SentPromptDialog.svelte";
 	import ScheduleCard from "$features/phone/ScheduleCard.svelte";
 	import AppointmentsCard from "./AppointmentsCard.svelte";
+	import ChatPhoneView from "$features/phone/ChatPhoneView.svelte";
 	import { pluginSetting } from "$shared/stores/aiTools.svelte";
 
 	interface Props {
@@ -307,6 +308,16 @@
 	
 	/** 상태 탭의 상태창: 가장 최근 메시지의 것 (5-F-4-2) */
 	const selectedPinKeys = $derived(new Set(statusRegexes.filter(isStatusRegex).map((s) => `status:${s.id}`)));
+	// 컨텍스트 탭 안내 (폰 개편 5단계): 대화방 폰 ↔ 대화방은 최근 내용·공유 기억이 서로 들어가고, 전역 폰은 따로 논다
+	const phoneLinkNote = $derived.by(() => {
+		if (!plugins.on("phone")) return "";
+		if (conv.mode === "phone") {
+			const host = conv.hostConversationId ? library.conversation(conv.hostConversationId) : undefined;
+			return host ? $_("chatPanel.phoneNoteHosted", { values: { title: host.title } }) : $_("chatPanel.phoneNoteGlobal");
+		}
+		const n = library.conversations.filter((c) => c.mode === "phone" && c.hostConversationId === conv.id).length;
+		return n ? $_("chatPanel.phoneNoteHost", { values: { n } }) : "";
+	});
 	const statusBlocks = $derived(panel.tab !== "status" ? [] : (status ?? currentStatusBlocks(conv, session.messages, session.display, plugins.on("html"), undefined, selectedPinKeys)));
 
 	async function toggleStatusRegex(s: RegexScript, on: boolean) {
@@ -378,7 +389,10 @@
 </script>
 
 
-	{#if panel.tab === "schedule" && plugins.on("schedule")}
+	{#if panel.tab === "phone" && plugins.on("phone") && conv.mode !== "phone"}
+		<!-- 대화방 폰: 패널을 꽉 채움 (여백 없음) -->
+		<ChatPhoneView {conv} />
+	{:else if panel.tab === "schedule" && plugins.on("schedule")}
 		<!-- 일과 (5-O-6-1): 오늘 일과·지금 상태 (폰 프로필과 같은 카드, 선톡 칸은 폰에서만) -->
 		<div class="panel-body">
 			<section>
@@ -517,6 +531,10 @@
 		</div>
 	{:else if panel.tab === "context"}
 		<div class="panel-body preset-edit">
+			{#if phoneLinkNote}
+				<!-- 폰 개편: 이 대화에 무엇이 같이 들어가는지 (대화방 ↔ 대화방 폰 자동 연결, 전역 폰은 따로) -->
+				<p class="link-note sc-phone-link-note">{phoneLinkNote}</p>
+			{/if}
 			<section>
 				<h4 class="h-row">
 					<span>{$_("chatPanel.contextHeading")}</span>
@@ -682,6 +700,15 @@
 	.preset-edit :global(.row:not(.stacked)) {
 		flex-wrap: wrap;
 		gap: var(--space-2);
+	}
+	.link-note {
+		margin: 0;
+		padding: var(--space-2) var(--space-3);
+		border-radius: var(--radius-sm);
+		background: color-mix(in oklab, var(--accent) 8%, transparent);
+		color: var(--text-muted);
+		font-size: var(--text-sm);
+		line-height: 1.5;
 	}
 	.panel-body {
 		display: flex;

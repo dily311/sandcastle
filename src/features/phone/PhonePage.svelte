@@ -23,6 +23,7 @@
 	import { favorite, lookup, muted, phone, wallpaperCss, type Who } from "./phone.svelte";
 	import { BellOff, Star } from "@lucide/svelte";
 	import PhoneRoom from "./PhoneRoom.svelte";
+	import { hostedContact } from "./chatPhone.svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
 	import { phoneOptions } from "./phoneOptions.svelte";
@@ -80,7 +81,7 @@
 		let off: (() => void) | null = null;
 		let gone = false;
 		void onEvent<{ conversationId: string }>("chat:dialogue:done", ({ conversationId }) => {
-			if (phone.chats.some((c) => c.id === conversationId)) void phone.loadPreviews();
+			if ([...phone.chats, ...phone.hostedChats].some((c) => c.id === conversationId)) void phone.loadPreviews();
 		}).then((u) => (gone ? u() : (off = u)));
 		return () => {
 			gone = true;
@@ -211,11 +212,17 @@
 		return [...chars, ...personas].filter(Boolean);
 	});
 	const pickList = $derived(picker === "contact" ? candidates.filter((w) => !phone.hasContact(w)) : candidates);
+	/** 대화 목록 거르기 (폰 개편 5단계): 전체 · 전역 폰 · 대화방 기록(대화방에 딸린 폰) */
+	let chatFilter = $state<"all" | "global" | "hosted">("all");
+	/** 대화 상대 표시 정보: 대화방 폰은 커스텀 연락처일 수도 있어 따로 찾는다 */
+	const chatLook = (c: Conversation) => (c.hostConversationId ? hostedContact(c) : lookup(phone.contactOf(c)));
+	const hostTitle = (c: Conversation) => (c.hostConversationId ? (library.conversation(c.hostConversationId)?.title ?? "") : "");
 	// 메시지가 있는 방 표시 (previews가 아직 로딩 중이어도 messageCount > 0이면 표시)
 	const chats = $derived(
-		phone.chats
+		[...(chatFilter === "hosted" ? [] : phone.chats), ...(chatFilter === "global" ? [] : phone.hostedChats)]
 			.filter((c) => !!phone.previews[c.id] || c.messageCount > 0)
-			.filter((c) => !q || lookup(phone.contactOf(c))?.name.toLowerCase().includes(q)),
+			.filter((c) => !q || chatLook(c)?.name.toLowerCase().includes(q) || hostTitle(c).toLowerCase().includes(q))
+			.sort((a, b) => favorite(b) - favorite(a) || (phone.previews[b.id]?.at ?? lastAt(b)) - (phone.previews[a.id]?.at ?? lastAt(a))),
 	);
 
 	function go(s: PhoneApp) {
@@ -465,15 +472,23 @@
 				{#if chats.length > 4 || q}
 					<label class="search"><Search /><input bind:value={search} placeholder={$_("phoneUi.searchChatPlaceholder")} aria-label={$_("phoneUi.searchChatPlaceholder")} /></label>
 				{/if}
+				{#if phone.hostedChats.length}
+					<div class="chat-filter" role="radiogroup" aria-label={$_("phoneUi.chatFilterAria")}>
+						{#each [["all", $_("phoneUi.chatFilterAll")], ["global", $_("phoneUi.chatFilterGlobal")], ["hosted", $_("phoneUi.chatFilterHosted")]] as [id, label] (id)}
+							<button type="button" role="radio" aria-checked={chatFilter === id} class:on={chatFilter === id} onclick={() => (chatFilter = id as typeof chatFilter)}>{label}</button>
+						{/each}
+					</div>
+				{/if}
 				<ul class="list">
 					{#each chatPager.take(chats) as c (c.id)}
-						{@const w = lookup(phone.contactOf(c))}
+						{@const w = chatLook(c)}
 						{@const p = phone.previews[c.id]}
+						{@const host = hostTitle(c)}
 						<li>
-							<button onclick={() => w && openChat(w)} oncontextmenu={(e) => roomMenu(e, c)}>
+							<button onclick={() => (c.hostConversationId ? nav.go({ page: "phone", app: "messages", convId: c.id }) : w && openChat(w as Who))} oncontextmenu={(e) => roomMenu(e, c)}>
 								<Avatar name={w?.name ?? "?"} src={fileSrc(w?.avatar)} fit={w?.avatarFit} color={w?.color} size={46} />
 								<span class="main">
-									<span class="row"><strong>{w?.name ?? c.title}</strong>{#if favorite(c)}<Star class="fav" aria-label={$_("phoneUi.favoriteChat")} />{/if}{#if muted(c)}<BellOff class="muted" aria-label={$_("phoneUi.unmuteChat")} />{/if}<span class="time">{when(p?.at ?? lastAt(c))}</span></span>
+									<span class="row"><strong>{w?.name ?? c.title}</strong>{#if c.hostConversationId}<span class="host-badge" title={$_("phoneUi.hostBadgeTitle", { values: { title: host } })}>{host || $_("phoneUi.hostBadgeFallback")}</span>{/if}{#if favorite(c)}<Star class="fav" aria-label={$_("phoneUi.favoriteChat")} />{/if}{#if muted(c)}<BellOff class="muted" aria-label={$_("phoneUi.unmuteChat")} />{/if}<span class="time">{when(p?.at ?? lastAt(c))}</span></span>
 									<span class="row"><span class="last">{p?.text || $_("phoneUi.startChatHint")}</span>{#if p?.unread}<span class="badge">{p.unread}</span>{/if}</span>
 								</span>
 							</button>
@@ -885,6 +900,39 @@
 		justify-content: space-between;
 		align-items: center;
 		gap: 8px;
+	}
+	.host-badge {
+		flex: 0 1 auto;
+		min-width: 0;
+		max-width: 50%;
+		padding: 1px 6px;
+		border-radius: 999px;
+		background: color-mix(in oklab, var(--accent) 14%, transparent);
+		color: var(--accent);
+		font-size: 10.5px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.chat-filter {
+		display: flex;
+		gap: 6px;
+		padding: 0 16px 8px;
+	}
+	.chat-filter button {
+		padding: 3px 10px;
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: 12px;
+		cursor: pointer;
+	}
+	.chat-filter button.on {
+		border-color: var(--accent);
+		background: color-mix(in oklab, var(--accent) 12%, transparent);
+		color: var(--text);
 	}
 	.time {
 		flex: none;

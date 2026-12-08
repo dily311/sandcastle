@@ -47,6 +47,7 @@
 	import type { ChatBookmark } from "$features/character/bookmarks";
 	import { findTextRange } from "$features/character/highlight";
 	import { bubbles, lookup, parsePeek, phone, wallpaperCss, type BubbleLine } from "./phone.svelte";
+	import { hostedContact, hostedOwner } from "./chatPhone.svelte";
 	import PhoneProfile, { type ProfileTarget } from "./PhoneProfile.svelte";
 	import { splitSpeakers } from "./speakers";
 	import TypingIndicator from "$features/character/TypingIndicator.svelte";
@@ -63,15 +64,24 @@
 		onback,
 		session: given,
 		windowed = false,
+		embedded = false,
 		onopenpanel,
-	}: { conv: Conversation; onback: () => void; session?: ChatSession; windowed?: boolean; onopenpanel?: () => void } = $props();
+	}: { conv: Conversation; onback: () => void; session?: ChatSession; windowed?: boolean; embedded?: boolean; onopenpanel?: () => void } = $props();
 
 	// 폰 화면이 만든 세션을 같이 씀 (오른쪽 패널의 목차·컨텍스트도 같은 메시지를 봄)
 	// svelte-ignore state_referenced_locally
 	const session = given ?? new ChatSession(conv.id);
-	// 상대(연락처)와 나(폰 주인)
-	const ch = $derived(lookup(phone.contactOf(conv)));
-	const me = $derived(phone.owner);
+	// 상대(연락처)와 나(폰 주인). 대화방 폰은 전역 폰 주인과 상관없이 그 대화방의 페르소나가 주인
+	const hosted = $derived(!!conv.hostConversationId);
+	const ch = $derived(hosted ? hostedContact(conv) : lookup(phone.contactOf(conv)));
+	const me = $derived(hosted ? hostedOwner(conv) : phone.owner);
+	const ownerWho = $derived(hosted ? (me ? { kind: me.kind, id: me.id } : null) : phone.prefs.owner);
+	const characterPhone = $derived(!hosted && phone.isCharacterPhone);
+	/** 대화방 폰이면 그 대화방 (전역 폰 화면에서 열었을 때 "대화방으로 이동") */
+	const hostConv = $derived(conv.hostConversationId ? library.conversation(conv.hostConversationId) : undefined);
+	function goToHost() {
+		if (hostConv) nav.go({ page: "character", charId: hostConv.characterId, convId: hostConv.id });
+	}
 	// 멀티 프로필 그림: 테마 설정에서 켰으면 답장의 `이름: 대사` 줄을 사람별 말풍선으로
 	const multi = $derived(theme.chat.showMultiCharAvatars);
 	/** 말한 사람의 그림: 대화 상대 → 같은 이름의 캐릭터 카드 → 이름 첫 글자.
@@ -116,7 +126,9 @@
 		await send({ silentOnce: true });
 	}
 	const sendSilentlyOnceRef = () => void sendSilentlyOnce();
-	const unregisterSilent = silentSend.register(sendSilentlyOnceRef);
+	// 대화방 패널 안의 폰(embedded)은 입력칸을 누를 때만 단축키를 가져간다 (대화 입력칸이 먼저)
+	// svelte-ignore state_referenced_locally
+	const unregisterSilent = embedded ? () => {} : silentSend.register(sendSilentlyOnceRef);
 	onDestroy(unregisterSilent);
 	/** 송금 (5-K-2): 금액·메모를 받아 카드 줄을 보냄 (몰래 보내기면 저장만) */
 	let transferOpen = $state(false);
@@ -195,7 +207,7 @@
 	async function captureToGallery() {
 		const png = await shoot();
 		if (!png) return;
-		const o = phone.prefs.owner;
+		const o = ownerWho;
 		await call(commands.savePhoneCapture(conv.id, png, o ? `${o.kind}:${o.id}` : null), { source: "phone" });
 		toasts.success($_("phoneUi.captureSaved"));
 		endCapture();
@@ -282,7 +294,7 @@
 			avatar: ch.avatar,
 			avatarFit: ch.avatarFit,
 			color: ch.color,
-			who: { kind: ch.kind, id: ch.id },
+			who: ch.kind === "custom" ? undefined : { kind: ch.kind, id: ch.id },
 		};
 	}
 
@@ -392,7 +404,7 @@
 		}
 		// 몰래 보내기: 내 말로 저장만 (다음 응답·선톡 때 기록에 들어감)
 		if (opts.silentOnce || silent) {
-			const o = phone.prefs.owner;
+			const o = ownerWho;
 			const saved = await call(
 				commands.appendMessage({
 					conversationId: conv.id,
@@ -426,13 +438,15 @@
 
 	// ---- HTML 블록의 선택지 → 입력칸 / 보내기 / 슬래시(triggerSlash) — 대화 화면과 같은 규칙 ----
 	const queueSlash = slashQueue();
-	$effect(() =>
-		registerComposer(({ action, text }) => {
+	$effect(() => {
+		// 대화방 패널 안의 폰은 HTML 선택지를 가져가지 않는다 (대화 화면의 것)
+		if (embedded) return;
+		return registerComposer(({ action, text }) => {
 			if (action === "slash") return queueSlash(text, session, () => ({ input: draft, setInput: (v) => (draft = v) }));
 			draft = text;
 			if (action === "send" && !session.busy) void send();
-		}),
-	);
+		});
+	});
 	/** 스크립트가 이 대화에서 도는 중 (보내기 자리가 멈추기로) */
 	const scriptRunning = $derived(slashRuns.isRunning(session.convId));
 	/** 내 메시지 없이 답장만 더 받기 */
@@ -503,7 +517,7 @@
 		return () => clearTimeout(id);
 	});
 	/** 답장 반응(폰 옵션)이 켜져 있어 답이 늦게 올 수 있는가 — 그동안 받는 글을 미리 보여주지 않는다 (ADR-038) */
-	const lifeOn = $derived(phoneOptions.replyLife && !!ch?.id);
+	const lifeOn = $derived(phoneOptions.replyLife && !!ch?.id && !hosted);
 	const hiddenReply = (m: Message) => isHiddenReply(m, now);
 	/** 내 말에 붙은 반응 (읽은 뒤에 보임) */
 	const reactionOf = (m: Message | undefined) => {
@@ -609,7 +623,7 @@
 	const roomWallScrimColor = $derived(roomMeta.phoneWallpaperScrimColor || null);
 	let themeOpen = $state(false);
 	function openRoomTheme() {
-		if (windowed) {
+		if (windowed || embedded) {
 			themeOpen = true;
 		} else {
 			panel.tab = "theme";
@@ -747,8 +761,8 @@
 >
 	<div class="room-bar sc-phone-room-bar">
 		<div class="room-title-wrap">
-			{#if !windowed}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
-			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong><ScheduleDot characterId={ch?.id} /></span>
+			{#if !windowed || embedded}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
+			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong>{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}<ScheduleDot characterId={!hosted && ch?.kind === "character" ? ch.id : null} /></span>
 		</div>
 		<span class="bar-btns">
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
@@ -760,7 +774,7 @@
 		{#if session.loading}
 			<p class="hint">{$_("phoneUi.loading")}</p>
 		{:else if !rows.length}
-			<p class="hint">{$_("phoneUi.emptyRoomHint", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } })}{#if phone.isCharacterPhone}<br />{$_("phoneUi.emptyRoomPeekHint")}{/if}</p>
+			<p class="hint">{$_("phoneUi.emptyRoomHint", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } })}{#if characterPhone}<br />{$_("phoneUi.emptyRoomPeekHint")}{/if}</p>
 		{/if}
 		{#if novelView}
 			{#each session.messages.filter((m) => !hiddenReply(m)) as m, idx (m.id)}
@@ -1012,7 +1026,7 @@
 		{#if plugins.on("ghostwrite")}
 			<Ghostwrite bind:this={ghostRef} headless convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
 		{/if}
-		<textarea bind:value={draft} rows="1" readonly={ghost.isRunning(session.convId)} placeholder={impersonating ? $_("phoneUi.impersonatePlaceholder", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } }) : phone.isCharacterPhone ? $_("phoneUi.sendAsPlaceholder", { values: { name: me?.name ?? $_("phoneUi.meFallback") } }) : $_("phoneUi.inputPlaceholder")} aria-label={$_("phoneUi.inputAria")} {onkeydown} onfocus={() => silentSend.register(sendSilentlyOnceRef)}></textarea>
+		<textarea bind:value={draft} rows="1" readonly={ghost.isRunning(session.convId)} placeholder={impersonating ? $_("phoneUi.impersonatePlaceholder", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } }) : characterPhone ? $_("phoneUi.sendAsPlaceholder", { values: { name: me?.name ?? $_("phoneUi.meFallback") } }) : $_("phoneUi.inputPlaceholder")} aria-label={$_("phoneUi.inputAria")} {onkeydown} onfocus={() => silentSend.register(sendSilentlyOnceRef)}></textarea>
 		{#if session.busy || scriptRunning}
 			<!-- 스크립트가 돌면 스크립트째 멈춤 (5-E-20-6-8), 아니면 응답만 -->
 			<button type="button" class="send on" aria-label={scriptRunning ? $_("phoneUi.stopScriptAria") : $_("phoneUi.stopAria")} onclick={() => (scriptRunning ? slashRuns.stop(session.convId, session) : session.cancel())}><Square /></button>
@@ -1079,13 +1093,37 @@
 	onclose={() => (promptView = null)}
 />
 
-{#if windowed}
+{#if windowed || embedded}
 	<Dialog bind:open={themeOpen} title={$_("phoneUi.roomThemeMenu")} size="md">
 		<ThemePanel {conv} inDialog />
 	</Dialog>
 {/if}
 
 <style>
+	.host-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		max-width: 160px;
+		margin-left: 6px;
+		padding: 1px 7px;
+		border: none;
+		border-radius: 999px;
+		background: color-mix(in oklab, var(--accent) 14%, transparent);
+		color: var(--accent);
+		font: inherit;
+		font-size: 11px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		cursor: pointer;
+		vertical-align: middle;
+	}
+	.room-title .host-link :global(svg) {
+		flex: none;
+		width: 11px;
+		height: 11px;
+	}
 	.room {
 		position: relative;
 		flex: 1;

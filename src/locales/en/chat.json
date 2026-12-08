@@ -201,7 +201,8 @@
 		"multiDeleteMenu": "Delete Multiple Messages",
 		"sidePanelAria": "Chat panel",
 		"silentSaved": "Sent quietly (no reply requested)",
-		"tabSchedule": "Schedule"
+		"tabSchedule": "Schedule",
+		"tabPhone": "Phone"
 	},
 	"chatPanel": {
 		"appDefault": "App Default",
@@ -350,7 +351,10 @@
 		"exportHeading": "Export",
 		"deleteConvBtn": "Delete This Chat",
 		"previewPromptAria": "Show prompt to be sent",
-		"lastWiHeading": "Lorebook entries in the last reply"
+		"lastWiHeading": "Lorebook entries in the last reply",
+		"phoneNoteHosted": "This phone chat belongs to the chat \"{title}\". Recent lines and shared memories from that chat are included, and this chat is included there too.",
+		"phoneNoteGlobal": "This is a global phone chat. No chat content is included; it uses only this phone's memories and SNS memories.",
+		"phoneNoteHost": "Recent texts and shared memories from {n} phone chats in this chat are included."
 	},
 	"msgItem": {
 		"drawingToast": "Drawing scene… (this may take a moment)",

@@ -526,15 +526,31 @@ pub async fn list_phone_custom_contacts(
     }
 }
 
+/// 커스텀 연락처 하나 (대화방 폰 창이 상대 이름·그림을 찾을 때)
+#[tauri::command]
+#[specta::specta]
+pub async fn get_phone_custom_contact(state: State<'_, AppState>, id: String) -> Result<PhoneCustomContact> {
+    phone::get_custom_contact(&state.db, &id)
+        .await
+        .map_err(|_| AppError::not_found("연락처를 찾을 수 없습니다"))
+}
+
 /// 커스텀 연락처 만들기(id 없음)·고치기
 #[tauri::command]
 #[specta::specta]
-pub async fn upsert_phone_custom_contact(state: State<'_, AppState>, mut input: PhoneCustomContactInput) -> Result<PhoneCustomContact> {
+pub async fn upsert_phone_custom_contact(app: AppHandle, state: State<'_, AppState>, mut input: PhoneCustomContactInput) -> Result<PhoneCustomContact> {
     input.name = input.name.trim().to_string();
     if input.name.is_empty() {
         return Err(AppError::validation("이름을 적어 주세요", None));
     }
     input.status = input.status.trim().to_string();
+    // 새로 고른 그림은 앱 아바타 폴더로 복사해 둔다 (원본을 옮기거나 지워도 그대로 보이게)
+    if let Some(src) = input.avatar.as_deref().filter(|p| !p.is_empty()) {
+        let dir = crate::commands::character_image::app_data_dir(&app)?.join("characters").join("avatars");
+        if !std::path::Path::new(src).starts_with(&dir) {
+            input.avatar = Some(crate::commands::conversation::copy_avatar(&dir, src, "contact")?);
+        }
+    }
     // 대화방 소속이면 주인은 그 대화방의 페르소나
     let (owner_kind, owner_id) = match input.host_conversation_id.as_deref() {
         Some(h) => {
