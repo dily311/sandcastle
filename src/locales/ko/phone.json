@@ -170,7 +170,14 @@
 		"captureCopyFailed": "캡처를 복사하지 못했어요",
 		"panelPhoneHeading": "폰",
 		"phoneWindowHeading": "폰 별도 창",
-		"phoneWindowHint": "메시지와 연락처 등 폰 전체 화면을 별도 창으로 엽니다."
+		"phoneWindowHint": "메시지와 연락처 등 폰 전체 화면을 별도 창으로 엽니다.",
+		"chatFilterAria": "대화 거르기",
+		"chatFilterAll": "전체",
+		"chatFilterGlobal": "전역",
+		"chatFilterHosted": "대화방 기록",
+		"hostBadgeTitle": "대화방 「{title}」의 폰",
+		"hostBadgeFallback": "대화방",
+		"goToHostChat": "대화방으로 이동"
 	},
 	"phoneExtra": {
 		"advancedSettingsHeading": "상세 설정 · 프롬프트",

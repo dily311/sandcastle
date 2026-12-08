@@ -170,7 +170,14 @@
 		"captureCopyFailed": "Couldn't copy the capture",
 		"panelPhoneHeading": "Phone",
 		"phoneWindowHeading": "Phone window",
-		"phoneWindowHint": "Open the full Phone screen, including messages and contacts, in a separate window."
+		"phoneWindowHint": "Open the full Phone screen, including messages and contacts, in a separate window.",
+		"chatFilterAria": "Filter chats",
+		"chatFilterAll": "All",
+		"chatFilterGlobal": "Global",
+		"chatFilterHosted": "From chats",
+		"hostBadgeTitle": "Phone of chat \"{title}\"",
+		"hostBadgeFallback": "Chat",
+		"goToHostChat": "Go to chat"
 	},
 	"phoneExtra": {
 		"advancedSettingsHeading": "Advanced Settings & Prompts",

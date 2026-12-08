@@ -77,6 +77,11 @@
 	const me = $derived(hosted ? hostedOwner(conv) : phone.owner);
 	const ownerWho = $derived(hosted ? (me ? { kind: me.kind, id: me.id } : null) : phone.prefs.owner);
 	const characterPhone = $derived(!hosted && phone.isCharacterPhone);
+	/** 대화방 폰이면 그 대화방 (전역 폰 화면에서 열었을 때 "대화방으로 이동") */
+	const hostConv = $derived(conv.hostConversationId ? library.conversation(conv.hostConversationId) : undefined);
+	function goToHost() {
+		if (hostConv) nav.go({ page: "character", charId: hostConv.characterId, convId: hostConv.id });
+	}
 	// 멀티 프로필 그림: 테마 설정에서 켰으면 답장의 `이름: 대사` 줄을 사람별 말풍선으로
 	const multi = $derived(theme.chat.showMultiCharAvatars);
 	/** 말한 사람의 그림: 대화 상대 → 같은 이름의 캐릭터 카드 → 이름 첫 글자.
@@ -757,7 +762,7 @@
 	<div class="room-bar sc-phone-room-bar">
 		<div class="room-title-wrap">
 			{#if !windowed || embedded}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
-			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong><ScheduleDot characterId={!hosted && ch?.kind === "character" ? ch.id : null} /></span>
+			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong>{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}<ScheduleDot characterId={!hosted && ch?.kind === "character" ? ch.id : null} /></span>
 		</div>
 		<span class="bar-btns">
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
@@ -1095,6 +1100,30 @@
 {/if}
 
 <style>
+	.host-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		max-width: 160px;
+		margin-left: 6px;
+		padding: 1px 7px;
+		border: none;
+		border-radius: 999px;
+		background: color-mix(in oklab, var(--accent) 14%, transparent);
+		color: var(--accent);
+		font: inherit;
+		font-size: 11px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		cursor: pointer;
+		vertical-align: middle;
+	}
+	.room-title .host-link :global(svg) {
+		flex: none;
+		width: 11px;
+		height: 11px;
+	}
 	.room {
 		position: relative;
 		flex: 1;

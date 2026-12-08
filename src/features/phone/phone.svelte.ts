@@ -267,8 +267,16 @@ class PhoneState {
 			// 즐겨찾기(5-J-6) 먼저, 그다음 최근 순
 			.sort((a, b) => favorite(b) - favorite(a) || (this.previews[b.id]?.at ?? lastAt(b)) - (this.previews[a.id]?.at ?? lastAt(a)));
 	}
+	/** 페르소나 폰 주인의 대화방 폰 대화 (대화방 기록, 폰 개편 5단계): 그 페르소나로 하는 대화방들에 딸린 폰. 최근 순 */
+	get hostedChats(): Conversation[] {
+		const o = this.prefs.owner;
+		if (o?.kind !== "persona") return [];
+		return library.conversations
+			.filter((c) => c.mode === "phone" && !!c.hostConversationId && !!library.conversation(c.hostConversationId) && library.convPersonaId(c) === o.id)
+			.sort((a, b) => (this.previews[b.id]?.at ?? lastAt(b)) - (this.previews[a.id]?.at ?? lastAt(a)));
+	}
 	get unread() {
-		return this.chats.reduce((n, c) => n + (this.previews[c.id]?.unread ?? 0), 0);
+		return [...this.chats, ...this.hostedChats].reduce((n, c) => n + (this.previews[c.id]?.unread ?? 0), 0);
 	}
 
 	// ---- 연락처 ----
@@ -367,7 +375,7 @@ class PhoneState {
 	}
 
 	async loadPreviews() {
-		const chats = this.chats;
+		const chats = [...this.chats, ...this.hostedChats];
 		const entries = await Promise.all(
 			chats.map(async (c) => [c.id, await call(commands.getMessages(c.id, 30, null), { ...src, silent: true }).catch(() => [] as Message[])] as const),
 		);

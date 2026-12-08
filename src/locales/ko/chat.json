@@ -351,7 +351,10 @@
 		"exportHeading": "내보내기",
 		"deleteConvBtn": "이 대화 삭제",
 		"previewPromptAria": "보낼 프롬프트 보기",
-		"lastWiHeading": "마지막 응답에 켜진 로어북"
+		"lastWiHeading": "마지막 응답에 켜진 로어북",
+		"phoneNoteHosted": "대화방 「{title}」에 딸린 폰 대화예요. 대화방의 최근 내용과 공유 기억이 함께 들어가고, 이 대화도 대화방 쪽에 들어가요.",
+		"phoneNoteGlobal": "전역 폰 대화예요. 대화방 내용은 들어가지 않고, 이 폰의 기억과 SNS 기억만 써요.",
+		"phoneNoteHost": "이 대화방에 딸린 폰 대화 {n}개의 최근 문자와 공유 기억이 함께 들어가요."
 	},
 	"msgItem": {
 		"drawingToast": "장면을 그리는 중… (잠시 걸림)",
