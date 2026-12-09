@@ -165,6 +165,14 @@ describe("키보드만으로 (Q6)", () => {
 		await tabTo("textarea");
 		await browser.keys("폰에서 보내는 메시지".split(""));
 		await browser.keys(["Enter"]);
-		await browser.waitUntil(async () => (await replies()).length > 0, { timeout: 30_000, timeoutMsg: "폰 응답이 오지 않음" });
+		// 폰 답장은 엔진이 상대의 바쁨·수다스러움에 따라 늦게 보낸다(답장 반응은 늘 켜짐) — 키보드로 보내 저장됐는지까지만 본다
+		await browser.waitUntil(async () => (await $$(`//div[contains(@class, 'sc-bubble') and contains(., '폰에서 보내는 메시지')]`)).length > 0, {
+			timeout: 30_000,
+			timeoutMsg: "보낸 폰 메시지가 보이지 않음",
+		});
+		await browser.waitUntil(async () => (await browser.execute(() => document.querySelector("textarea")?.value ?? "")) === "", {
+			timeout: 5_000,
+			timeoutMsg: "입력칸이 비지 않음",
+		});
 	});
 });
