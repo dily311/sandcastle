@@ -1152,3 +1152,103 @@ async fn character_pack_carries_cast() {
         vec!["유나", "민호"]
     );
 }
+
+/// M52-3: 대화방 폰은 대화방과 같이 옮겨지고, 불러오면 새 대화방·새 출연진 id를 가리킨다
+#[tokio::test]
+async fn character_pack_carries_room_phones_with_their_room() {
+    use crate::models::conversation::ConversationInput;
+    let (_dir, base_a, db_a) = app_dir().await;
+    sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', 'Aria', 0, 0)")
+        .execute(&db_a)
+        .await
+        .unwrap();
+    let input = |title: &str, mode: &str, host: Option<&str>, meta: Option<serde_json::Value>| ConversationInput {
+        host_conversation_id: host.map(str::to_string),
+        title: title.into(),
+        character_id: "c1".into(),
+        persona_id: "default".into(),
+        world_info_ids: vec![],
+        mode: mode.into(),
+        meta,
+        images_enabled: None,
+    };
+    let room = db::conversation::create_conversation(&db_a, input("방", "chat", None, None)).await.unwrap();
+    let minho = crate::service::chat::cast::upsert_member(
+        &db_a,
+        crate::models::cast::CastMemberInput {
+            id: None,
+            character_id: None,
+            conversation_id: Some(room.id.clone()),
+            name: "민호".into(),
+            description: String::new(),
+            avatar: None,
+            avatar_fit: None,
+            color: None,
+            status: String::new(),
+            always_active: false,
+            keys: vec![],
+            aliases: vec![],
+            enabled: true,
+        },
+    )
+    .await
+    .unwrap();
+    db::conversation::create_conversation(&db_a, input("Aria 폰", "phone", Some(&room.id), None))
+        .await
+        .unwrap();
+    let cast_meta = serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": "default" }, "contact": { "kind": "cast", "id": minho.id } } });
+    db::conversation::create_conversation(&db_a, input("민호 폰", "phone", Some(&room.id), Some(cast_meta)))
+        .await
+        .unwrap();
+    db::conversation::create_conversation(&db_a, input("전역 폰", "phone", None, None))
+        .await
+        .unwrap();
+
+    // 대화방만 골라도 그 폰 대화는 같이 간다 (전역 폰은 안 감)
+    let out = base_a.join("exports/room.scpack");
+    let sum = pack::export_pack(&db_a, &base_a, &["c1".to_string()], Some(std::slice::from_ref(&room.id)), &out)
+        .await
+        .unwrap();
+    assert_eq!(sum.conversation_count, 3);
+
+    let (_b, base_b, db_b) = app_dir().await;
+    let imported = pack::import_pack(&db_b, &base_b, &out).await.unwrap();
+    assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
+    let room_b: String = sqlx::query_scalar("SELECT id FROM conversations WHERE title = '방'")
+        .fetch_one(&db_b)
+        .await
+        .unwrap();
+    let phones: Vec<(String, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT title, host_conversation_id, json_extract(meta, '$.phone.contact.id') FROM conversations WHERE mode = 'phone' ORDER BY title")
+            .fetch_all(&db_b)
+            .await
+            .unwrap();
+    let minho_b: String = sqlx::query_scalar("SELECT id FROM cast_members WHERE name = '민호'")
+        .fetch_one(&db_b)
+        .await
+        .unwrap();
+    assert_ne!(minho_b, minho.id);
+    assert_eq!(
+        phones,
+        vec![
+            ("Aria 폰".to_string(), Some(room_b.clone()), None),
+            ("민호 폰".to_string(), Some(room_b.clone()), Some(minho_b)),
+        ]
+    );
+
+    // 폰 대화만 고르면 대화방이 없어 빠진다
+    let phone_id: String = sqlx::query_scalar("SELECT id FROM conversations WHERE title = 'Aria 폰'")
+        .fetch_one(&db_a)
+        .await
+        .unwrap();
+    let sum = pack::export_pack(
+        &db_a,
+        &base_a,
+        &["c1".to_string()],
+        Some(std::slice::from_ref(&phone_id)),
+        &base_a.join("exports/p.scpack"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sum.conversation_count, 0);
+}

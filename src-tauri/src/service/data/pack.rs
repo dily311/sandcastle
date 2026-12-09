@@ -318,6 +318,22 @@ pub async fn export_pack(
         }
         conv_ids.retain(|id| only.contains(id));
     }
+    // 대화방 폰 (M52-3): 대화방과 같이만 옮긴다 — 고른 대화방의 폰 대화는 더하고, 대화방이 빠진 폰 대화는 뺀다. 대화방이 먼저 오게
+    let hosts: HashMap<String, Option<String>> = sqlx::query_as::<_, (String, Option<String>)>("SELECT id, host_conversation_id FROM conversations")
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .collect();
+    let host_of = |id: &str| hosts.get(id).cloned().flatten();
+    let picked: std::collections::HashSet<String> = conv_ids.iter().cloned().collect();
+    for c in &summaries {
+        let ours = c.character_id.as_ref().is_some_and(|id| character_ids.contains(id));
+        if ours && !picked.contains(&c.id) && host_of(&c.id).is_some_and(|h| picked.contains(&h)) {
+            conv_ids.push(c.id.clone());
+        }
+    }
+    conv_ids.retain(|id| host_of(id).is_none_or(|h| picked.contains(&h)));
+    conv_ids.sort_by_key(|id| host_of(id).is_some());
 
     let mut conversations = vec![];
     let mut message_count = 0;
@@ -817,9 +833,31 @@ async fn import_pack_inner(
         .unwrap_or_else(|_| "default".into());
     let mut conversation_count = 0;
     let mut message_count = 0;
+    // 팩 안 대화 id → 새 id (대화방 폰의 대화방을 잇기, M52-3)
+    let mut conv_map: HashMap<String, String> = HashMap::new();
     for pc in data.conversations {
+        let old_conv_id = pc.conversation["id"].as_str().unwrap_or_default().to_string();
         let mut input: ConversationInput =
             serde_json::from_value(pc.conversation).map_err(|e| AppError::validation(format!("대화 데이터를 읽을 수 없습니다: {e}"), None))?;
+        // 대화방 폰: 대화방을 새 id로, 출연진 상대도 새 id로. 대화방이 팩에 없으면 건너뜀
+        if let Some(old_host) = input.host_conversation_id.take() {
+            let Some(new_host) = conv_map.get(&old_host).cloned() else {
+                warnings.push(format!("대화방이 팩에 없는 폰 대화 '{}'를 건너뜀", input.title));
+                continue;
+            };
+            input.host_conversation_id = Some(new_host);
+        }
+        if let Some(phone) = input.meta.as_mut().and_then(|m| m.get_mut("phone")).and_then(Value::as_object_mut) {
+            if let Some(contact) = phone.get_mut("contact").and_then(Value::as_object_mut) {
+                if contact.get("kind").and_then(Value::as_str) == Some("cast") {
+                    let Some(new) = contact.get("id").and_then(Value::as_str).and_then(|id| cast_map.get(id)).cloned() else {
+                        warnings.push(format!("상대 출연진이 팩에 없는 폰 대화 '{}'를 건너뜀", input.title));
+                        continue;
+                    };
+                    contact.insert("id".into(), Value::String(new));
+                }
+            }
+        }
         let Some(new_char) = char_map.get(&input.character_id).cloned() else {
             warnings.push(format!("캐릭터가 팩에 없는 대화 '{}'를 건너뜀", input.title));
             continue;
@@ -828,12 +866,21 @@ async fn import_pack_inner(
         if !persona_exists(&mut tx, &input.persona_id).await? {
             input.persona_id = default_persona.clone();
         }
+        // 폰 주인 페르소나가 이 기기에 없으면 대화의 페르소나로
+        if let Some(owner) = input.meta.as_mut().and_then(|m| m.pointer_mut("/phone/owner")).and_then(Value::as_object_mut) {
+            let missing = owner.get("kind").and_then(Value::as_str) == Some("persona")
+                && !persona_exists(&mut tx, owner.get("id").and_then(Value::as_str).unwrap_or_default()).await?;
+            if missing {
+                owner.insert("id".into(), Value::String(input.persona_id.clone()));
+            }
+        }
         let dropped = input.world_info_ids.len();
         input.world_info_ids = input.world_info_ids.iter().filter_map(|b| book_map.get(b).cloned()).collect();
         if input.world_info_ids.len() < dropped {
             warnings.push(format!("대화 '{}'에 붙은 로어북 일부는 팩에 없어 빠짐", input.title));
         }
-        let existing_conv_id = if conflict == ImportConflictMode::Overwrite {
+        // 대화방 폰은 늘 새로 (같은 이름의 다른 대화방 폰을 덮지 않게)
+        let existing_conv_id = if conflict == ImportConflictMode::Overwrite && input.host_conversation_id.is_none() {
             sqlx::query_scalar::<_, String>("SELECT id FROM conversations WHERE character_id = ? AND title = ? ORDER BY updated_at DESC LIMIT 1")
                 .bind(&new_char)
                 .bind(&input.title)
@@ -869,7 +916,8 @@ async fn import_pack_inner(
             }
         }
         let owner = (None, Some(conv_id.clone()));
-        import_cast(&mut tx, app_data_dir, owner, pc.cast, &mut |n| extract(n, &mut archive), created_files).await?;
+        cast_map.extend(import_cast(&mut tx, app_data_dir, owner, pc.cast, &mut |n| extract(n, &mut archive), created_files).await?);
+        conv_map.insert(old_conv_id, conv_id.clone());
         for old in pc.cast_off {
             if let Some(new) = cast_map.get(&old) {
                 db::cast::set_cast_off(&mut *tx, &conv_id, new, true, chrono::Utc::now().timestamp_millis()).await?;
