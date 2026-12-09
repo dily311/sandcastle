@@ -973,8 +973,35 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 	},
 };
 
+// localStorage.mockLarge = "1" 이면 큰 서재로 (Q7 UI 반응 시간 재기): 캐릭터 1000 · 대화 2000 · 메시지 2000개짜리 대화 하나
+if (typeof localStorage !== "undefined" && localStorage.getItem("mockLarge") === "1") {
+	for (let i = 0; i < 1000; i++) characters.push(character(`big${i}`, `캐릭터 ${i}`, "설명 ".repeat(40), { tags: [`태그${i % 20}`] }));
+	for (let i = 0; i < 2000; i++) {
+		const c = addConv({ title: `대화 ${i}`, characterId: `big${i % 1000}` }, 60 + i);
+		messages.push({ id: uid("m"), conversationId: c.id, seq: 1, role: "user", name: "Min", content: `대화 ${i}의 첫 말`, characterId: null, meta: null, createdAt: c.createdAt, updatedAt: c.createdAt });
+	}
+	const long = addConv({ title: "긴 대화 (2000)", characterId: "sera", pinned: true }, 1);
+	const start = now() - 3000 * MIN;
+	for (let i = 0; i < 2000; i++) {
+		const t = start + i * MIN;
+		const ai = i % 2 === 1;
+		messages.push({
+			id: uid("m"),
+			conversationId: long.id,
+			seq: i + 1,
+			role: ai ? "assistant" : "user",
+			name: ai ? "Seraphina" : "Min",
+			content: ai ? `*세라피나가 고개를 끄덕인다.* "${i}번째 대답이에요. **숲**은 오늘도 조용해요."` : `${i}번째 말`,
+			characterId: ai ? "sera" : null,
+			meta: (ai ? { info: { model: "gemini-3.7-flash" } } : {}) as Message_Serialize["meta"],
+			createdAt: t,
+			updatedAt: t,
+		});
+	}
+}
+
 /** 설정 화면 가짜 백엔드가 같은 데이터를 쓰도록 */
-export const mockData = { characters, personas, presets, apis, regex, convs, messages, uid, now };
+export const mockData ={ characters, personas, presets, apis, regex, convs, messages, uid, now };
 
 function aiNotesView() {
 	const note = (id: string, kind: string, key: string, text: string, source = "ai") => ({ id, kind, key, text, source, createdAt: 0, updatedAt: 0 });

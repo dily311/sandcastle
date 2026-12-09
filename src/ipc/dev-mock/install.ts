@@ -5,10 +5,15 @@ import { handlers } from "./handlers";
 
 const callbacks = new Map<number, (v: unknown) => void>();
 let nextId = 1;
+const MOCK_LATENCY = (() => {
+	const v = typeof localStorage !== "undefined" ? Number(localStorage.getItem("mockLatency")) : NaN;
+	return Number.isFinite(v) && localStorage.getItem("mockLatency") !== null ? v : 60;
+})();
 
 async function invoke(cmd: string, args: Record<string, unknown> = {}) {
 	const h = handlers[cmd];
-	await new Promise((r) => setTimeout(r, 60)); // 실제 IPC처럼 비동기
+	// 실제 IPC처럼 비동기. localStorage.mockLatency로 바꿈 (Q7 화면 반응 시간을 잴 때는 0 — 실제 IPC는 1ms 안팎)
+	await new Promise((r) => setTimeout(r, MOCK_LATENCY));
 	if (!h) {
 		console.warn(`[dev-mock] 미구현 커맨드: ${cmd}`, args);
 		// 실제 백엔드와 같은 모양의 오류

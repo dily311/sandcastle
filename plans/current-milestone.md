@@ -88,8 +88,8 @@ M28 폰 ↔ 대화 연동(5-H, R1)은 2026-11-29에 끝나 git log에 남겼다.
 **품질** (정식 릴리스 기준 Q3)
 - ~~clippy 경고 205~~ → 1-K-1에서 42(2026-11-29).
 - ~~흔들리는 동기화 시험~~ → 1-K-2에서 시계가 넘어갈 때까지 기다리기로(2026-11-29).
-- 흔들리는 시험 하나 더: `sync_merge_tests::both_continuing_a_chat_makes_a_branch`가 전체 실행 중 한 번 실패(2026-11-29, 혼자 3번·전체 2번은 통과, 실패 메시지는 못 남김). 원인 확인 필요.
-- 흔들리는 시험 또 하나: `service::drive::target::tests::drive_target_round_trip_with_chunks_and_token_refresh`가 전체 실행 중 한 번 실패(2026-11-29, `target.rs:639` assert, 혼자 돌리면 통과). 원인 확인 필요.
+- ~~흔들리는 시험 하나 더: `sync_merge_tests::both_continuing_a_chat_makes_a_branch`가 전체 실행 중 한 번 실패(2026-11-29, 혼자 3번·전체 2번은 통과, 실패 메시지는 못 남김). 원인 확인 필요.~~ → 2026-12-10 원인 고침(Q3).
+- ~~흔들리는 시험 또 하나: `service::drive::target::tests::drive_target_round_trip_with_chunks_and_token_refresh`가 전체 실행 중 한 번 실패(2026-11-29, `target.rs:639` assert, 혼자 돌리면 통과). 원인 확인 필요.~~ → 2026-12-10 원인 고침(Q3).
 
 **5-G 소급 기록에서 남은 확인**
 - 5-G-13 API·모델 따로 저장: ADR-020·028에 바뀐 점을 적어야 하는지.

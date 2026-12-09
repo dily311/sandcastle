@@ -28,10 +28,12 @@ async fn long_conversation_load_and_display() {
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO conversations (id, title, character_id, persona_id, mode, created_at, updated_at) VALUES ('v1', 't', 'c1', NULL, 'chat', 0, 0)")
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO conversations (id, title, character_id, persona_id, mode, created_at, updated_at) VALUES ('v1', 't', 'c1', 'default', 'chat', 0, 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     // 정규식 몇 개 (표시용)
     for (i, find) in ["/\\*\\*(.+?)\\*\\*/g", "/\"([^\"]+)\"/g", "/<status>[\\s\\S]*?<\\/status>/g"]
         .iter()
@@ -95,9 +97,87 @@ async fn long_conversation_load_and_display() {
         shown.iter().map(String::len).sum::<usize>()
     );
 
+    let settings = crate::sys::settings::SettingsState(std::sync::Mutex::new(crate::models::settings::AppSetting::default()));
+    let t = Instant::now();
+    let u = crate::service::chat::chat_manager::compute_context_usage(None, &pool, &settings, "v1")
+        .await
+        .unwrap();
+    println!("[perf] 컨텍스트 사용량 (대화 열 때·보낸 뒤, 메시지 5000개): {}ms, {:?}토큰", ms(t), u.used);
+
     let t = Instant::now();
     let _ = db::conversation::get_messages(&pool, "v1", 1, None).await.unwrap();
     println!("[perf] 마지막 메시지 하나 (사이드바 미리보기): {}ms", ms(t));
+}
+
+/// Q7: 큰 서재 — 캐릭터 1000 · 대화 2000 · 메시지 10만. 앱을 열 때·목록 화면이 부르는 것들
+#[tokio::test]
+#[ignore = "성능 측정 (수동)"]
+async fn large_library_lists() {
+    let (_d, base, pool) = app().await;
+    let t = Instant::now();
+    let mut tx = pool.begin().await.unwrap();
+    for c in 0..1000 {
+        sqlx::query("INSERT INTO characters (id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, 0)")
+            .bind(format!("c{c}"))
+            .bind(format!("캐릭터 {c}"))
+            .bind("설명 ".repeat(200))
+            .bind(c as i64)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    for v in 0..2000 {
+        sqlx::query("INSERT INTO conversations (id, title, character_id, mode, created_at, updated_at) VALUES (?, ?, ?, 'chat', ?, 0)")
+            .bind(format!("v{v}"))
+            .bind(format!("대화 {v}"))
+            .bind(format!("c{}", v % 1000))
+            .bind(v as i64)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        for i in 0..50i64 {
+            let input = MessageInput {
+                conversation_id: format!("v{v}"),
+                seq: i + 1,
+                role: if i % 2 == 0 { "user".into() } else { "assistant".into() },
+                name: None,
+                content: format!("대화 {v}의 {i}번째 말. 바닷가 모래성 이야기가 이어진다."),
+                character_id: Some(format!("c{}", v % 1000)),
+                meta: None,
+            };
+            db::conversation::insert_message_at(&mut *tx, input, v as i64 * 100 + i).await.unwrap();
+        }
+    }
+    tx.commit().await.unwrap();
+    println!("[perf] 캐릭터 1000·대화 2000·메시지 10만 넣기: {}ms", ms(t));
+
+    let t = Instant::now();
+    let chars = db::conversation::get_all_characters(&pool).await.unwrap();
+    println!("[perf] 캐릭터 목록 (앱 열기·캐릭터 화면): {}ms, {}개", ms(t), chars.len());
+
+    let t = Instant::now();
+    let convs = db::conversation::get_all_conversations(&pool).await.unwrap();
+    println!("[perf] 대화 목록 (메시지 수·마지막 시각 포함): {}ms, {}개", ms(t), convs.len());
+
+    let t = Instant::now();
+    let one = db::conversation::get_conversation(&pool, "v1999").await.unwrap();
+    println!("[perf] 대화 하나 새로 (답장 뒤 목록 고치기): {}ms, 메시지 {}개", ms(t), one.message_count);
+
+    let t = Instant::now();
+    let msgs = db::conversation::get_messages(&pool, "v1999", 2000, None).await.unwrap();
+    println!("[perf] 대화 열기 (메시지 10만 중 한 대화): {}ms, {}개", ms(t), msgs.len());
+
+    let t = Instant::now();
+    let hits = db::chat_ui::messages_with_text(&pool, None, "모래성").await.unwrap();
+    println!("[perf] 대화 목록 검색 mes:모래성 (모든 대화): {}ms, {}개", ms(t), hits.len());
+
+    let t = Instant::now();
+    let hits = db::chat_ui::messages_with_text(&pool, Some("c7"), "모래성").await.unwrap();
+    println!("[perf] 대화 목록 검색 mes:모래성 (캐릭터 하나): {}ms, {}개", ms(t), hits.len());
+
+    let t = Instant::now();
+    let o = crate::service::data::overview::data_overview(&pool, &base).await.unwrap();
+    println!("[perf] 데이터 관리 개요: {}ms, 메시지 {}개", ms(t), o.totals.messages);
 }
 
 #[tokio::test]

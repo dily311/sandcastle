@@ -6,10 +6,9 @@
 //!   명시적 변경 이벤트(`pinned`/`shared`/`edited`/`deleted`/`phone_link`) 또는 만료/유효종료 시각 도달 시에만 재계산한다.
 //! - 정적 블록 헤더는 `app_prompts::memory_graph_static_header`에서 읽어 영어로 기본 제공되며 사용자가 수정할 수 있다.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::{LazyLock, Mutex},
-};
+use std::collections::{HashMap, HashSet};
+#[cfg(not(test))]
+use std::sync::{LazyLock, Mutex};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -83,22 +82,42 @@ struct CacheEntry {
     last_reason: Option<StaticMemoryChangeReason>,
 }
 
+#[cfg(not(test))]
 static SNAPSHOT_CACHE: LazyLock<Mutex<HashMap<String, CacheEntry>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+// 시험은 저마다 자기 DB(대부분 같은 이름의 메모리 DB)와 같은 대화 id("conv1")를 쓰고 병렬로 돈다.
+// 캐시를 같이 쓰면 다른 시험이 만든 스냅샷·무효화 사유가 섞여 가끔 실패했다(Q3) — 시험마다(#[tokio::test]는 스레드 하나) 따로 둔다
+#[cfg(test)]
+thread_local! {
+    static SNAPSHOT_CACHE: std::cell::RefCell<HashMap<String, CacheEntry>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// 정적 스냅샷 캐시를 잠깐 빌려 쓴다 (잠금이 깨졌으면 None — 캐시 없이 계속)
+#[cfg(not(test))]
+fn with_cache<R>(f: impl FnOnce(&mut HashMap<String, CacheEntry>) -> R) -> Option<R> {
+    SNAPSHOT_CACHE.lock().ok().map(|mut m| f(&mut m))
+}
+
+#[cfg(test)]
+fn with_cache<R>(f: impl FnOnce(&mut HashMap<String, CacheEntry>) -> R) -> Option<R> {
+    Some(SNAPSHOT_CACHE.with(|m| f(&mut m.borrow_mut())))
+}
 
 /// 명시적 상태 변화 이벤트 발생 시 해당 대화(또는 전체)의 정적 스냅샷을 무효화하고 사유를 기록한다.
 /// 주의: `reinforce_node`·`record_recall_stats`·캔버스 좌표 이동·`source_stale` 해제에서는 절대 호출하지 않는다!
 pub fn invalidate_conversation(conversation_id: Option<&str>, reason: StaticMemoryChangeReason) {
-    let Ok(mut map) = SNAPSHOT_CACHE.lock() else { return };
-    if let Some(cid) = conversation_id {
-        let entry = map.entry(cid.to_string()).or_default();
-        entry.dirty = true;
-        entry.last_reason = Some(reason);
-    } else {
-        for entry in map.values_mut() {
+    with_cache(|map| {
+        if let Some(cid) = conversation_id {
+            let entry = map.entry(cid.to_string()).or_default();
             entry.dirty = true;
             entry.last_reason = Some(reason);
+        } else {
+            for entry in map.values_mut() {
+                entry.dirty = true;
+                entry.last_reason = Some(reason);
+            }
         }
-    }
+    });
 }
 
 /// 대화와 이어진 대화들(대화방 폰 ↔ 호스트)만 정밀 무효화한다 (타 캐릭터 캐시 오염 방지, 미적재 상대에도 사유 기록).
@@ -108,33 +127,33 @@ pub async fn invalidate_conversation_and_partner(db: &SqlitePool, conversation_i
         return;
     };
     let linked = linked_ids(db, cid).await;
-    let Ok(mut map) = SNAPSHOT_CACHE.lock() else { return };
-    for target in std::iter::once(cid).chain(linked.iter().map(String::as_str)) {
-        let entry = map.entry(target.to_string()).or_default();
-        entry.dirty = true;
-        entry.last_reason = Some(reason);
-    }
+    with_cache(|map| {
+        for target in std::iter::once(cid).chain(linked.iter().map(String::as_str)) {
+            let entry = map.entry(target.to_string()).or_default();
+            entry.dirty = true;
+            entry.last_reason = Some(reason);
+        }
+    });
 }
 
 /// 전역 상태 변경(휴지통 복원·SNS 공유 변경·전역 프롬프트 변경 등) 시 캐시된 모든 대화를 무효화한다.
 pub fn invalidate_all_with_reason(reason: StaticMemoryChangeReason) {
-    let Ok(mut map) = SNAPSHOT_CACHE.lock() else { return };
-    for entry in map.values_mut() {
-        entry.dirty = true;
-        entry.last_reason = Some(reason);
-    }
+    with_cache(|map| {
+        for entry in map.values_mut() {
+            entry.dirty = true;
+            entry.last_reason = Some(reason);
+        }
+    });
 }
 
 /// 마지막 기록된 변경 사유 조회 (ContextCacheDiag 표시용)
 pub fn last_change_reason(conversation_id: &str) -> Option<StaticMemoryChangeReason> {
-    SNAPSHOT_CACHE.lock().ok().and_then(|m| m.get(conversation_id).and_then(|e| e.last_reason))
+    with_cache(|m| m.get(conversation_id).and_then(|e| e.last_reason)).flatten()
 }
 
 #[cfg(test)]
 pub fn clear_cache_for_test() {
-    if let Ok(mut map) = SNAPSHOT_CACHE.lock() {
-        map.clear();
-    }
+    with_cache(|map| map.clear());
 }
 
 /// 대화와 자동으로 이어진 대화 ID들 (ADR-042 결정 1의 공유 묶음, 폰 개편 2단계):
@@ -166,25 +185,23 @@ pub async fn get_or_build_static_snapshot_with_preset(db: &SqlitePool, conversat
     let now = Utc::now().timestamp_millis();
 
     // 1) 캐시 적중 확인 (dirty == false && 만료 미도달 && 헤더 미변경)
-    if let Ok(map) = SNAPSHOT_CACHE.lock() {
-        if let Some(entry) = map.get(conversation_id) {
-            if !entry.dirty {
-                if let Some(snap) = &entry.snapshot {
-                    let expired = snap.next_expires_at.is_some_and(|exp| now >= exp);
-                    if !expired && snap.header_text == header_text {
-                        return Ok(snap.clone());
-                    }
-                }
-            }
-        }
+    let cached = with_cache(|map| {
+        let entry = map.get(conversation_id).filter(|e| !e.dirty)?;
+        let snap = entry.snapshot.as_ref()?;
+        let expired = snap.next_expires_at.is_some_and(|exp| now >= exp);
+        (!expired && snap.header_text == header_text).then(|| snap.clone())
+    })
+    .flatten();
+    if let Some(snap) = cached {
+        return Ok(snap);
     }
 
     // 2) 재계산 (dirty이거나, 만료 시각이 지났거나, 헤더 프롬프트가 바뀌었거나, 첫 접근일 때만)
     let snap = build_static_snapshot_fresh_with_header(db, conversation_id, STATIC_TOKEN_BUDGET, &header_text).await?;
-    let reason = SNAPSHOT_CACHE.lock().ok().and_then(|m| m.get(conversation_id).and_then(|e| e.last_reason));
+    let reason = last_change_reason(conversation_id);
     let snap = StaticMemorySnapshot { last_reason: reason, ..snap };
 
-    if let Ok(mut map) = SNAPSHOT_CACHE.lock() {
+    with_cache(|map| {
         map.insert(
             conversation_id.to_string(),
             CacheEntry {
@@ -193,7 +210,7 @@ pub async fn get_or_build_static_snapshot_with_preset(db: &SqlitePool, conversat
                 last_reason: reason,
             },
         );
-    }
+    });
     Ok(snap)
 }
 
