@@ -359,6 +359,8 @@ async function generate(convId: string, onEvent: { onmessage: (m: { chunk: strin
 	let out = "";
 	try {
 		await sleep(400);
+		onEvent.onmessage({ chunk: "" }); // 엔진처럼 생성 시작 신호
+		await sleep(600);
 		// localStorage.mockChunk = "big" 이면 Gemini처럼 큰 덩어리 몇 개로 보낸다 (화면의 나눠 보이기 확인용)
 		const big = (() => {
 			try {

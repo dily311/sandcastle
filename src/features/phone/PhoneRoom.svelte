@@ -542,7 +542,7 @@
 		}, Math.max(500, t - Date.now() + 50));
 		return () => clearTimeout(id);
 	});
-	/** 답장 반응(폰 옵션)이 켜져 있어 답이 늦게 올 수 있는가 — 그동안 받는 글을 미리 보여주지 않는다 (ADR-038) */
+	/** 답이 늦게 올 수 있는 상대인가 (답장 반응은 늘 켜짐) — 다른 창의 받는 중 표시를 띄우지 않는다 (ADR-038) */
 	const lifeOn = $derived(!!ch?.id && !hosted);
 	const hiddenReply = (m: Message) => isHiddenReply(m, now);
 	/** 내 말에 붙은 반응 (읽은 뒤에 보임) */
@@ -604,8 +604,8 @@
 		if (live?.kind === "send") {
 			const now = Date.now();
 			if (live.userText) push({ key: "live-user", at: now, mine: true, lines: bubbles(live.userText, htmlOn) });
-			// 일과가 있는 상대는 답이 늦게 오므로 받는 중인 글을 미리 보여주지 않는다
-			if (lifeOn) return out;
+			// 엔진이 생성을 시작해야 "입력 중" (답을 미루면 신호가 오지 않음)
+			if (!live.started) return out;
 			const parts = speakers(live.text).filter((p) => p.text);
 			if (!parts.length) push({ key: "live-ai", at: now, mine: false, lines: [], pending: true });
 			parts.forEach((p, i) => push({ key: `live-ai-${i}`, at: now, mine: false, lines: bubbles(p.text, htmlOn), speaker: p.speaker, pending: true }));
@@ -872,7 +872,7 @@
 						<div class="novel-body"><p>{session.live.userText}</p></div>
 					</div>
 				{/if}
-				{#if !lifeOn}
+				{#if session.live.started}
 					<div class="novel-block">
 						<div class="who"><b>{ch?.name ?? "AI"}</b><span class="novel-time">{$_("phoneUi.generatingStamp")}</span></div>
 						{#if session.live.text}
@@ -985,7 +985,7 @@
 										{:else if l.kind === "html"}
 											<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
 										{:else if l.kind === "transfer" || l.kind === "sticker"}
-											<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load()} />
+											<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load({ quiet: true })} />
 										{:else}
 											<div class="b sc-bubble">{#if l.rich}{@html sanitizeHtml(l.text)}{:else}{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}{/if}</div>
 										{/if}
@@ -1014,7 +1014,7 @@
 									{:else if l.kind === "html"}
 										<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
 									{:else if l.kind === "transfer" || l.kind === "sticker"}
-										<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load()} />
+										<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load({ quiet: true })} />
 									{:else}
 										<div class="b sc-bubble">{#if l.rich}{@html sanitizeHtml(l.text)}{:else}{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}{/if}</div>
 									{/if}

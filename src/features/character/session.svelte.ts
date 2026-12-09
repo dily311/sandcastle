@@ -60,7 +60,7 @@ function watchDone() {
 			if (!s) open.delete(ref);
 			else if (s.convId === conversationId) {
 				shown = true;
-				if (!s.busy) void s.load().then(() => s.finishExternalReply()).catch(() => {});
+				if (!s.busy) void s.load({ quiet: true }).then(() => s.finishExternalReply()).catch(() => {});
 			}
 		}
 		// 보고 있는 대화의 응답이 끝나면 화면 읽기에 한 번 (5-C-3-5, Q6 ⑤) — 읽씹(빈 메시지)은 알리지 않는다
@@ -75,7 +75,7 @@ function watchDone() {
 	void onEvent<{ conversationId: string }>("chat:chapters", ({ conversationId }) => {
 		for (const ref of open) {
 			const s = ref.deref();
-			if (s && s.convId === conversationId && !s.busy) void s.load().catch(() => {});
+			if (s && s.convId === conversationId && !s.busy) void s.load({ quiet: true }).catch(() => {});
 		}
 	});
 	void onEvent<{ conversationId: string; active: boolean }>("chat:rewriting", ({ conversationId, active }) => {
@@ -96,6 +96,8 @@ export type Live =
 			userText?: string;
 			/** 저장 전 보여줄 첨부 이미지 (미리보기 주소) */
 			userImages?: string[];
+			/** 엔진이 생성을 시작함 (첫 신호를 받음). 그 전에는 "입력 중"을 띄우지 않는다 */
+			started?: boolean;
 	  }
 	| {
 			/** regenerate: 기존 메시지 다시 만들기 */
@@ -155,8 +157,9 @@ export class ChatSession {
 		return this.messages.at(-1);
 	}
 
-	async load() {
-		this.loading = true;
+	/** `quiet`: 화면이 기다리지 않은 응답·챕터처럼 뒤에서 바뀐 것을 받을 때. 목록을 로딩 표시로 바꾸지 않아 스크롤·화면이 그대로다 */
+	async load(opts: { quiet?: boolean } = {}) {
+		if (!opts.quiet) this.loading = true;
 		try {
 			this.messages = await call(commands.getMessages(this.convId, 2000, null), src);
 			// 새로 열었을 때 이미 도는 자동 재생성이 있으면 (다시 열기·다시 시작 뒤에도 표시가 맞게)
@@ -175,6 +178,7 @@ export class ChatSession {
 		this.stopReveal();
 		const ch = new Channel<StreamPayload>();
 		ch.onmessage = (p) => {
+			if (this.live?.kind === "send") this.live.started = true;
 			this.pending += p.chunk;
 			this.reveal();
 		};
@@ -262,7 +266,7 @@ export class ChatSession {
 			}
 		} catch {
 			// 입력은 응답 실패와 상관없이 저장돼 있을 수 있다
-			await this.load().catch(() => {});
+			await this.load({ quiet: true }).catch(() => {});
 		} finally {
 			this.stopReveal();
 			this.live = null;
@@ -284,7 +288,7 @@ export class ChatSession {
 				this.runAfterReply(turn.assistant);
 			}
 		} catch {
-			await this.load().catch(() => {});
+			await this.load({ quiet: true }).catch(() => {});
 		} finally {
 			this.stopReveal();
 			this.live = null;
@@ -323,7 +327,7 @@ export class ChatSession {
 			this.messages.push(...saved);
 		} catch {
 			// 멈췄을 때 받은 데까지 저장됐을 수 있음
-			await this.load().catch(() => {});
+			await this.load({ quiet: true }).catch(() => {});
 		} finally {
 			this.stopReveal();
 			this.live = null;

@@ -133,6 +133,10 @@ impl TaskExecutor for ChatTaskExecutor {
         } else {
             streams().get(&conversation_id).cloned()
         };
+        // 생성을 시작했다는 신호 (빈 조각): 화면은 이걸 받고서야 "입력 중"을 띄운다 (보내자마자·답을 미룰 때는 띄우지 않게)
+        if let Some(c) = &channel {
+            let _ = c.send(StreamPayload { chunk: String::new() });
+        }
 
         // 바로 보이는 선톡만 지금 알림 (미리 쓴 것은 보일 시각에 예약 알림)
         let proactive_now = matches!(job, ChatJob::Proactive { deliver_at: None });

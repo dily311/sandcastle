@@ -676,6 +676,8 @@
 								</div>
 							</div>
 						{/if}
+						<!-- 엔진이 생성을 시작해야 AI 칸·"입력 중"을 띄운다 (보내자마자 뜨지 않게) -->
+						{#if session.live.started}
 						<div class="block ai sc-msg sc-msg-ai sc-msg-live" class:style-bubble={messageStyle === "bubble"} class:style-messenger={messageStyle === "messenger"}>
 							{#if liveCharGutter}
 								<div class="msg-gutter">
@@ -694,6 +696,7 @@
 								</div>
 							</div>
 						</div>
+						{/if}
 					{/if}
 				</article>
 			{/if}
