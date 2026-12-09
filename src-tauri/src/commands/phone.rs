@@ -625,7 +625,7 @@ pub async fn import_sns_feed(
     crate::service::phone_data::import_sns(&state.db, &base, &feed, std::path::Path::new(&path)).await
 }
 
-/// 전역 폰 전체를 파일로. `prefs`는 화면 설정(배경·프로필 등)
+/// 폰 전체(전역 폰 또는 대화방 폰)를 파일로. `prefs`는 화면 설정(배경·프로필 등)
 #[tauri::command]
 #[specta::specta]
 pub async fn export_phone_data(
@@ -634,13 +634,24 @@ pub async fn export_phone_data(
     path: String,
     owner_kind: String,
     owner_id: String,
+    host_conversation_id: Option<String>,
     prefs: serde_json::Value,
 ) -> Result<crate::service::phone_data::PhoneDataSummary> {
     plugins::require(&app, plugins::id::PHONE)?;
-    crate::service::phone_data::export_phone(&state.db, who(&owner_kind, &owner_id)?, prefs, std::path::Path::new(&path)).await
+    let scope = phone_scope(&owner_kind, &owner_id, host_conversation_id.as_deref())?;
+    crate::service::phone_data::export_phone(&state.db, scope, prefs, std::path::Path::new(&path)).await
 }
 
-/// 전역 폰 파일을 지금 폰 주인에게 더한다 (같은 상대 대화는 건너뜀)
+/// 폰 하나: 대화방 id가 있으면 그 대화방 폰, 없으면 주인의 전역 폰
+fn phone_scope<'a>(owner_kind: &'a str, owner_id: &'a str, host: Option<&'a str>) -> Result<crate::service::phone_data::PhoneScope<'a>> {
+    use crate::service::phone_data::PhoneScope;
+    Ok(match host {
+        Some(h) => PhoneScope::Room(h),
+        None => PhoneScope::Global(who(owner_kind, owner_id)?),
+    })
+}
+
+/// 폰 파일을 지금 폰(전역 폰 주인 또는 대화방 폰)에 더한다 (같은 상대 대화는 건너뜀)
 #[tauri::command]
 #[specta::specta]
 pub async fn import_phone_data(
@@ -649,18 +660,27 @@ pub async fn import_phone_data(
     path: String,
     owner_kind: String,
     owner_id: String,
+    host_conversation_id: Option<String>,
 ) -> Result<crate::service::phone_data::PhoneDataSummary> {
     plugins::require(&app, plugins::id::PHONE)?;
     let base = crate::commands::character_image::app_data_dir(&app)?;
-    crate::service::phone_data::import_phone(&state.db, &base, who(&owner_kind, &owner_id)?, std::path::Path::new(&path)).await
+    let scope = phone_scope(&owner_kind, &owner_id, host_conversation_id.as_deref())?;
+    crate::service::phone_data::import_phone(&state.db, &base, scope, std::path::Path::new(&path)).await
 }
 
-/// 전역 폰 초기화: 메신저 대화와 SNS 게시물을 휴지통으로 (연락처·설정은 그대로). 옮긴 (대화 수, 게시물 수)
+/// 폰 초기화: 메신저 대화와 SNS 게시물을 휴지통으로 (연락처·설정은 그대로). 옮긴 (대화 수, 게시물 수)
 #[tauri::command]
 #[specta::specta]
-pub async fn reset_phone_data(app: AppHandle, state: State<'_, AppState>, owner_kind: String, owner_id: String) -> Result<(u32, u32)> {
+pub async fn reset_phone_data(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    owner_kind: String,
+    owner_id: String,
+    host_conversation_id: Option<String>,
+) -> Result<(u32, u32)> {
     plugins::require(&app, plugins::id::PHONE)?;
-    let (chats, posts) = crate::service::phone_data::reset_targets(&state.db, who(&owner_kind, &owner_id)?).await?;
+    let scope = phone_scope(&owner_kind, &owner_id, host_conversation_id.as_deref())?;
+    let (chats, posts) = crate::service::phone_data::reset_targets(&state.db, scope).await?;
     use crate::service::data::trash::TrashKind;
     for id in &chats {
         crate::commands::data::move_to_trash(&app, &state, TrashKind::Conversation, id).await?;

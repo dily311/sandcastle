@@ -83,12 +83,12 @@ export const commands = {
 	exportSnsFeed: (path: string, snsApp: string, ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("export_sns_feed", { path, snsApp, ownerKind, ownerId, hostConversationId }, options),
 	/**  파일의 게시물을 이 피드에 더한다 (새 id). 더한 게시물 수 */
 	importSnsFeed: (path: string, snsApp: string, ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("import_sns_feed", { path, snsApp, ownerKind, ownerId, hostConversationId }, options),
-	/**  전역 폰 전체를 파일로. `prefs`는 화면 설정(배경·프로필 등) */
-	exportPhoneData: (path: string, ownerKind: string, ownerId: string, prefs: Value, options?: InvokeOptions) => __TAURI_INVOKE<PhoneDataSummary_Serialize>("export_phone_data", { path, ownerKind, ownerId, prefs }, options),
-	/**  전역 폰 파일을 지금 폰 주인에게 더한다 (같은 상대 대화는 건너뜀) */
-	importPhoneData: (path: string, ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<PhoneDataSummary_Serialize>("import_phone_data", { path, ownerKind, ownerId }, options),
-	/**  전역 폰 초기화: 메신저 대화와 SNS 게시물을 휴지통으로 (연락처·설정은 그대로). 옮긴 (대화 수, 게시물 수) */
-	resetPhoneData: (ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<[number, number]>("reset_phone_data", { ownerKind, ownerId }, options),
+	/**  폰 전체(전역 폰 또는 대화방 폰)를 파일로. `prefs`는 화면 설정(배경·프로필 등) */
+	exportPhoneData: (path: string, ownerKind: string, ownerId: string, hostConversationId: string | null, prefs: Value, options?: InvokeOptions) => __TAURI_INVOKE<PhoneDataSummary_Serialize>("export_phone_data", { path, ownerKind, ownerId, hostConversationId, prefs }, options),
+	/**  폰 파일을 지금 폰(전역 폰 주인 또는 대화방 폰)에 더한다 (같은 상대 대화는 건너뜀) */
+	importPhoneData: (path: string, ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PhoneDataSummary_Serialize>("import_phone_data", { path, ownerKind, ownerId, hostConversationId }, options),
+	/**  폰 초기화: 메신저 대화와 SNS 게시물을 휴지통으로 (연락처·설정은 그대로). 옮긴 (대화 수, 게시물 수) */
+	resetPhoneData: (ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<[number, number]>("reset_phone_data", { ownerKind, ownerId, hostConversationId }, options),
 	/**  캐릭터의 수다스러움 (ADR-038 ③) */
 	getCharacterTalkativeness: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("get_character_talkativeness", { characterId }, options),
 	/**  수다스러움 정하기 (0~100) */

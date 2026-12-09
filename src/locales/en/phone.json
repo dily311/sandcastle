@@ -539,7 +539,7 @@
 	},
 	"phoneData": {
 		"heading": "Phone data",
-		"hint": "Export saves this phone owner's messenger chats, contact statuses, SNS and wallpaper to one file. Import adds to the current phone (chats with the same contact are skipped). Reset moves messenger chats and SNS posts to the trash (contacts and settings stay).",
+		"hint": "Export saves this phone owner's messenger chats, contact statuses, SNS and wallpaper to one file, including photos attached to messages. Import adds to the current phone (chats with the same contact are skipped). Reset moves messenger chats and SNS posts to the trash (contacts and settings stay).",
 		"export": "Export",
 		"import": "Import",
 		"reset": "Reset",
@@ -548,7 +548,9 @@
 		"resetTitle": "Reset phone",
 		"resetMessage": "Move all messenger chats and SNS posts on {name}'s phone to the trash? Contacts and settings stay.",
 		"resetDone": "Moved {chats} chats and {posts} SNS posts to the trash",
-		"feedExport": "Export this feed",
+		"feedExport": "Export feed",
+		"feedOnly": "SNS feed only",
+		"hintRoom": "Export saves this room phone's messenger chats, SNS and wallpaper to one file, including photos attached to messages. Import adds to this room phone: cast members are matched by name, and chats with the same contact are skipped. Reset moves this room phone's messenger chats and SNS posts to the trash.",
 		"feedImport": "Import feed",
 		"feedExported": "Exported {count} SNS posts",
 		"feedImported": "Imported {count} SNS posts"

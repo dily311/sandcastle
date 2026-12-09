@@ -11,6 +11,7 @@
 	import PhoneAlbum from "./PhoneAlbum.svelte";
 	import PhoneCamera from "./PhoneCamera.svelte";
 	import PhoneDefaults from "./PhoneDefaults.svelte";
+	import PhoneDataSection from "./PhoneDataSection.svelte";
 	import { Avatar, ContextMenu, HelpTip, type MenuItem } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
@@ -215,6 +216,7 @@
 					<BackgroundPicker label={$_("phoneExtra.wallAria")} value={phone.roomWallpaper(hostId)} images={theme.setting.backgrounds ?? []} allowNone={false} onpick={(v) => v && phone.setRoomWallpaper(hostId, v)} onupload={uploadWallpaper} />
 				</div>
 				<PhoneDefaults onpreset={() => (panel.tab = "context")} />
+				<PhoneDataSection host={hostId} />
 			</div>
 		</div>
 	{:else}

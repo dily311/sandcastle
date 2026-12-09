@@ -9,6 +9,7 @@
 	import { current } from "$features/settings/pluginSettingForm.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import PhoneDefaults from "./PhoneDefaults.svelte";
+	import PhoneDataSection from "./PhoneDataSection.svelte";
 	import SnsContextPanel from "./sns/SnsContextPanel.svelte";
 	import type { SnsAppId } from "./sns/feed.svelte";
 	import { panel } from "$app/panel.svelte";
@@ -126,6 +127,7 @@
 			<h4>{$_("phoneExtra.apiHeading")}</h4>
 			<PhoneDefaults onpreset={() => (panel.tab = "context")} />
 		</section>
+		<PhoneDataSection />
 	</div>
 {/if}
 
