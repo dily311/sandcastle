@@ -367,6 +367,69 @@ pub(crate) fn post_chat_sources(preset: Option<&crate::service::prompt::prompt_m
 /// 조립된 프롬프트에서 다음 턴에도 바뀌지 않고 유지되는 앞부분 토큰 수와 중간 주입 여부를 센다.
 /// 다음 요청에도 그대로일 고정 앞부분의 지문. 직전 요청과 비교해 캐시가 이어지는지 본다.
 /// 대화 기록·끼워 넣은 블록 앞까지 해시하고, 보낼 때만 붙는 블록(플러그인·고스트)은 빼서 다시 계산한 프롬프트와 같은 값이 나오게 한다.
+fn fixed_prefix_part_key(m: &crate::models::ai_service::PromptMessageItem) -> String {
+    let Some(src) = m.source.as_ref() else {
+        return "system".to_string();
+    };
+    if src.kind == "preset" {
+        if let Some(name) = src.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            return format!("preset:{name}");
+        }
+    }
+    src.kind.clone()
+}
+
+/// 고정 앞부분의 블록별 지문 (어느 항목이 바뀌어 캐시가 끊겼는지 특정용)
+pub(crate) fn fixed_prefix_part_hashes(prompt: &PromptMessage) -> std::collections::BTreeMap<String, String> {
+    use std::collections::BTreeMap;
+    use std::hash::{Hash, Hasher};
+    let mut acc: BTreeMap<String, std::collections::hash_map::DefaultHasher> = BTreeMap::new();
+    for m in &prompt.messages {
+        let src = m.source.as_ref();
+        if src.is_some_and(|s| s.kind == "world_info" && s.name.as_deref() == Some("dynamic")) {
+            break;
+        }
+        match src.map(|s| s.kind.as_str()) {
+            Some("chat" | "author_note" | "inject" | "user_input" | "recall" | "qr" | "regen_extra" | "dynamic_rules") => break,
+            Some("plugin" | "ghost") => continue,
+            _ => {}
+        }
+        let h = acc.entry(fixed_prefix_part_key(m)).or_default();
+        format!("{:?}", m.role).hash(h);
+        m.content.hash(h);
+    }
+    acc.into_iter().map(|(k, h)| (k, format!("{:016x}", h.finish()))).collect()
+}
+
+pub(crate) fn diff_prefix_parts(
+    before: &std::collections::BTreeMap<String, String>,
+    after: &std::collections::BTreeMap<String, String>,
+) -> Vec<String> {
+    let mut changed = Vec::new();
+    for (k, v) in after {
+        if before.get(k) != Some(v) {
+            changed.push(k.clone());
+        }
+    }
+    for k in before.keys() {
+        if !after.contains_key(k) {
+            changed.push(k.clone());
+        }
+    }
+    changed
+}
+
+fn parse_prefix_part_hashes(meta: &Value) -> Option<std::collections::BTreeMap<String, String>> {
+    let obj = meta.pointer("/info/prefixPartHashes")?.as_object()?;
+    let mut map = std::collections::BTreeMap::new();
+    for (k, v) in obj {
+        if let Some(s) = v.as_str() {
+            map.insert(k.clone(), s.to_string());
+        }
+    }
+    Some(map)
+}
+
 pub(crate) fn fixed_prefix_hash(prompt: &PromptMessage) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -751,36 +814,38 @@ async fn compute_context(
     let (has_volatile_time_macro, has_dynamic_wi_before_chat, has_vars_in_system) = inspect_prefix_volatility(&character, &persona, preset.as_ref(), &context);
 
     let mut built = None;
-    let (used, system, history, history_count, stable_prefix_tokens, history_truncated, mid_chat_injection, prefix_hash) = match PromptManager.build(
-        PromptRequest {
-            context,
-            user_message: draft.to_string(),
-            preset_id: preset_id.clone(),
-            context_limit: DEFAULT_CONTEXT_LIMIT,
-            world_info_ratio: DEFAULT_WORLD_INFO_RATIO,
-            generation_type: GenerationType::Normal,
-        },
-        preset.as_ref(),
-    ) {
-        Ok(prompt) => {
-            let (s, h, c) = count_prompt_usage(&prompt);
-            let truncated = c < raw_chat_count;
-            let post_chat = post_chat_sources(preset.as_ref());
-            let (stable, mid_inj) = compute_prompt_cache_diag(&prompt, truncated, &post_chat);
-            let hash = fixed_prefix_hash(&prompt);
-            built = Some(prompt);
-            (Some(s + h), s, h, c, stable, truncated, mid_inj, Some(hash))
-        }
-        Err(AppError::Validation {
-            code: ErrorCode::AiContextOverflow,
-            details,
-            ..
-        }) => {
-            let fixed = details.as_ref().and_then(|d| d.get("fixedTokens")).and_then(Value::as_u64).unwrap_or(0) as u32;
-            (Some(fixed), fixed, 0, 0, fixed, raw_chat_count > 0, false, None)
-        }
-        Err(e) => return Err(e),
-    };
+    let (used, system, history, history_count, stable_prefix_tokens, history_truncated, mid_chat_injection, prefix_hash, prefix_part_hashes) =
+        match PromptManager.build(
+            PromptRequest {
+                context,
+                user_message: draft.to_string(),
+                preset_id: preset_id.clone(),
+                context_limit: DEFAULT_CONTEXT_LIMIT,
+                world_info_ratio: DEFAULT_WORLD_INFO_RATIO,
+                generation_type: GenerationType::Normal,
+            },
+            preset.as_ref(),
+        ) {
+            Ok(prompt) => {
+                let (s, h, c) = count_prompt_usage(&prompt);
+                let truncated = c < raw_chat_count;
+                let post_chat = post_chat_sources(preset.as_ref());
+                let (stable, mid_inj) = compute_prompt_cache_diag(&prompt, truncated, &post_chat);
+                let hash = fixed_prefix_hash(&prompt);
+                let part_hashes = fixed_prefix_part_hashes(&prompt);
+                built = Some(prompt);
+                (Some(s + h), s, h, c, stable, truncated, mid_inj, Some(hash), Some(part_hashes))
+            }
+            Err(AppError::Validation {
+                code: ErrorCode::AiContextOverflow,
+                details,
+                ..
+            }) => {
+                let fixed = details.as_ref().and_then(|d| d.get("fixedTokens")).and_then(Value::as_u64).unwrap_or(0) as u32;
+                (Some(fixed), fixed, 0, 0, fixed, raw_chat_count > 0, false, None, None)
+            }
+            Err(e) => return Err(e),
+        };
 
     // 보내기 시점에만 도는 플러그인 훅·자동 회상 및 직전 응답의 실제 캐시 적중 정보 조회
     let community_on = app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::COMMUNITY));
@@ -799,6 +864,9 @@ async fn compute_context(
     let mut last_model = None;
     let mut last_response_at = None;
     let mut prefix_changed = false;
+    let mut prefix_changed_parts = vec![];
+    let mut last_miss_changed_parts = vec![];
+    let mut last_miss_gap_ms = None;
     let mut memory_static_changed = false;
     let mut memory_cache_break_reason = None;
     let recent = crate::db::conversation::get_messages(db, conversation_id, 30, None).await.unwrap_or_default();
@@ -829,15 +897,19 @@ async fn compute_context(
     cache_recent.reverse();
     let mut replies = recent.iter().rev().filter(|m| m.role == "assistant" && !is_hidden(m.meta.as_ref()));
     let last_reply = replies.next();
+    let prev_reply = replies.next();
     // 그보다 앞선 응답 중 캐시를 쓴 것이 있었나 (캐싱이 "끊겼다"와 "아직 시작 전"을 가름)
-    let had_earlier_hit = replies.any(|m| {
-        m.meta
-            .as_ref()
-            .and_then(|v| v.pointer("/info/cachedTokens"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-            > 0
-    });
+    let had_earlier_hit = prev_reply
+        .into_iter()
+        .chain(replies)
+        .any(|m| {
+            m.meta
+                .as_ref()
+                .and_then(|v| v.pointer("/info/cachedTokens"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                > 0
+        });
     if let Some(m) = last_reply {
         if let Some(meta) = m.meta.as_ref() {
             last_cached_tokens = meta.pointer("/info/cachedTokens").and_then(Value::as_u64);
@@ -847,6 +919,27 @@ async fn compute_context(
                 (Some(before), Some(now)) => before != now,
                 _ => false,
             };
+            if prefix_changed {
+                if let (Some(before_parts), Some(now_parts)) = (parse_prefix_part_hashes(meta), prefix_part_hashes.as_ref()) {
+                    prefix_changed_parts = diff_prefix_parts(&before_parts, now_parts);
+                }
+            }
+            // 앞에서는 캐시를 썼는데 직전 응답이 미적중이면, 바로 앞 응답과 비교해 어떤 블록/시간 간격 때문에 끊겼는지 찾는다
+            if had_earlier_hit && last_cached_tokens.unwrap_or(0) == 0 {
+                if let Some(prev_meta) = prev_reply.and_then(|p| p.meta.as_ref()) {
+                    if let (Some(prev_parts), Some(last_parts)) = (parse_prefix_part_hashes(prev_meta), parse_prefix_part_hashes(meta)) {
+                        last_miss_changed_parts = diff_prefix_parts(&prev_parts, &last_parts);
+                    }
+                    if let (Some(prev_end), Some(last_start)) = (
+                        prev_meta.pointer("/info/genFinished").and_then(Value::as_i64),
+                        meta.pointer("/info/genStarted").and_then(Value::as_i64),
+                    ) {
+                        if last_start >= prev_end {
+                            last_miss_gap_ms = Some(last_start - prev_end);
+                        }
+                    }
+                }
+            }
             if memory_graph_on {
                 let prev_static = meta.pointer("/info/staticMemoryHash").and_then(Value::as_str);
                 let has_prev_key = meta.pointer("/info/staticMemoryHash").is_some();
@@ -905,6 +998,9 @@ async fn compute_context(
             last_model,
             last_response_at,
             prefix_changed,
+            prefix_changed_parts,
+            last_miss_changed_parts,
+            last_miss_gap_ms,
             had_earlier_hit,
             memory_static_changed,
             memory_cache_break_reason,

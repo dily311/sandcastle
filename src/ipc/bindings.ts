@@ -2148,6 +2148,12 @@ export type ContextCacheDiag_Deserialize = {
 	lastResponseAt?: number | null,
 	/**  직전 요청 뒤 고정 앞부분(설정·캐릭터·월드인포 등)이 바뀌었는지 — 다음 요청은 캐시를 새로 만든다 */
 	prefixChanged: boolean,
+	/**  직전 요청 뒤 바뀐 고정 앞부분 항목 키 목록 (예: "world_info", "character", "preset:② 서술") */
+	prefixChangedParts: string[],
+	/**  직전 응답이 앞선 응답 대비 캐시를 못 썼을 때 바뀐 앞부분 항목 키 목록 */
+	lastMissChangedParts: string[],
+	/**  직전 응답 시작 시각과 바로 앞 응답 완료 시각 사이의 간격 (ms). 캐시 TTL 만료 판별용 */
+	lastMissGapMs?: number | null,
 	/**  직전보다 앞선 응답 중 캐시를 쓴 것이 있었는지 */
 	hadEarlierHit: boolean,
 	/**  기억 그래프 정적 기억 스냅샷이 직전 요청과 달라져 캐시가 갱신되는지 (5-P-3) */
@@ -2180,6 +2186,12 @@ export type ContextCacheDiag_Serialize = {
 	lastResponseAt: number | null,
 	/**  직전 요청 뒤 고정 앞부분(설정·캐릭터·월드인포 등)이 바뀌었는지 — 다음 요청은 캐시를 새로 만든다 */
 	prefixChanged: boolean,
+	/**  직전 요청 뒤 바뀐 고정 앞부분 항목 키 목록 (예: "world_info", "character", "preset:② 서술") */
+	prefixChangedParts: string[],
+	/**  직전 응답이 앞선 응답 대비 캐시를 못 썼을 때 바뀐 앞부분 항목 키 목록 */
+	lastMissChangedParts: string[],
+	/**  직전 응답 시작 시각과 바로 앞 응답 완료 시각 사이의 간격 (ms). 캐시 TTL 만료 판별용 */
+	lastMissGapMs: number | null,
 	/**  직전보다 앞선 응답 중 캐시를 쓴 것이 있었는지 */
 	hadEarlierHit: boolean,
 	/**  기억 그래프 정적 기억 스냅샷이 직전 요청과 달라져 캐시가 갱신되는지 (5-P-3) */

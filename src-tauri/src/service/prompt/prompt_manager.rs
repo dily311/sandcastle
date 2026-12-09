@@ -188,14 +188,31 @@ impl PromptManager {
             (context_limit as usize).saturating_sub(options.max_tokens.unwrap_or(0) as usize)
         };
 
-        let mut fixed = token_if(&rules) + token_if(&dynamic_rules) + token_if(&user_message) + memory_blocks.iter().map(|l| token_if(&l.1)).sum::<usize>();
+        let mut static_fixed = token_if(&rules);
+        let mut seen_chat_slot = false;
+        let mut layout_tokens = 0usize;
         for slot in &layout {
-            fixed += match slot {
+            let t = match slot {
                 Slot::Text { content, .. } => token_if(content),
-                Slot::Section { section, label, .. } => sections.get(*section).map(|v| token_if(&with_label(label.as_deref(), v))).unwrap_or(0),
+                Slot::Section { section, label, .. } => {
+                    if *section == Section::ChatHistory {
+                        seen_chat_slot = true;
+                    }
+                    sections.get(*section).map(|v| token_if(&with_label(label.as_deref(), v))).unwrap_or(0)
+                }
             };
+            layout_tokens += t;
+            if !seen_chat_slot {
+                static_fixed += t;
+            }
         }
-        fixed += in_chat.iter().map(|b| token_if(&b.content)).sum::<usize>();
+        let in_chat_tokens: usize = in_chat.iter().map(|b| token_if(&b.content)).sum();
+        let fixed = token_if(&rules)
+            + token_if(&dynamic_rules)
+            + token_if(&user_message)
+            + memory_blocks.iter().map(|l| token_if(&l.1)).sum::<usize>()
+            + layout_tokens
+            + in_chat_tokens;
 
         if fixed > budget {
             return Err(AppError::Validation {
@@ -209,14 +226,17 @@ impl PromptManager {
         let remaining = budget - fixed;
 
         // ---- 월드인포 (상시 항목은 고정 앞부분에, 키워드/재귀 동적 항목은 캐시 보호를 위해 worldInfoAfter 또는 대화 뒤 동적 꼬리에 배치)
+        // 매 턴 길이가 변하는 요소(dynamic_rules·user_message·memory_blocks·chatHistory 뒤 블록·in_chat)가
+        // 월드인포 예산 경계를 흔들어 상시 월드인포가 들락날락하지 않도록 정적 앞부분 기준으로 예산을 산정한다.
         let ratio = preset
             .and_then(|p| world_info_ratio_from(&p.preset))
             .unwrap_or(request.world_info_ratio)
             .clamp(0.0, 1.0) as f64;
-        let wi_budget = if remaining == usize::MAX {
+        let wi_budget = if budget == usize::MAX {
             usize::MAX
         } else {
-            (remaining as f64 * ratio) as usize
+            let static_remaining = budget.saturating_sub(static_fixed);
+            ((static_remaining as f64 * ratio) as usize).min(remaining)
         };
         let selected_wi = select_world_info(ctx, &user_message, wi_budget, &macros);
         let mut const_wi_texts = Vec::new();

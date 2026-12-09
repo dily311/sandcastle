@@ -636,6 +636,32 @@ mod prefix_hash_tests {
             ]))
         );
     }
+
+    #[test]
+    fn part_hashes_identify_exact_changed_prefix_blocks() {
+        use super::context_preview::{diff_prefix_parts, fixed_prefix_part_hashes};
+        let named = |kind: &str, name: &str, content: &str| PromptMessageItem {
+            role: PromptRole::System,
+            content: content.into(),
+            token: 1,
+            images: vec![],
+            source: Some(PromptSource::named(kind, name)),
+        };
+        let p1 = prompt(vec![
+            named("preset", "① 프레임", "frame v1"),
+            item("world_info", "lore A"),
+            item("character", "세라"),
+            item("chat", "안녕"),
+        ]);
+        let p2 = prompt(vec![
+            named("preset", "① 프레임", "frame v2"),
+            item("world_info", "lore B"),
+            item("character", "세라"),
+            item("chat", "다른 말"),
+        ]);
+        let diff = diff_prefix_parts(&fixed_prefix_part_hashes(&p1), &fixed_prefix_part_hashes(&p2));
+        assert_eq!(diff, vec!["preset:① 프레임".to_string(), "world_info".to_string()]);
+    }
 }
 
 #[cfg(test)]

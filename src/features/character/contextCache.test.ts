@@ -89,6 +89,24 @@ describe("evaluateContextCache — 회색(시작 전) · 초록(쓰는 중) · �
 		const changed = run(makeUsage({}, { lastCachedTokens: 1024, lastModel: "gpt-4o", lastResponseAt: NOW, prefixChanged: true }), "gpt-4o");
 		expect(changed.state).toBe("broken");
 		expect(changed.reasons).toContain("contextMeter.cacheReasonPrefixChanged");
+
+		const detail = run(
+			makeUsage(
+				{},
+				{
+					lastCachedTokens: 1024,
+					lastModel: "gpt-4o",
+					lastResponseAt: NOW,
+					prefixChanged: true,
+					prefixChangedParts: ["world_info", "preset:② 서술"],
+				},
+			),
+			"gpt-4o",
+		);
+		expect(detail.state).toBe("broken");
+		expect(has(detail.reasons, "contextMeter.cacheReasonPrefixChangedDetail")).toBe(true);
+		expect(detail.reasons[0]).toContain("contextMeter.prefixParts.world_info");
+		expect(detail.reasons[0]).toContain("② 서술");
 	});
 
 	it("고정 기억 스냅샷 변경으로 캐시가 깨지면 구체 사유를 표시한다", () => {
@@ -115,6 +133,21 @@ describe("evaluateContextCache — 회색(시작 전) · 초록(쓰는 중) · �
 		const miss = run(makeUsage({}, { lastCachedTokens: 0, lastModel: "gpt-4o", hadEarlierHit: true }), "gpt-4o");
 		expect(miss.state).toBe("broken");
 		expect(miss.reasons).toContain("contextMeter.cacheReasonMissAfterHit");
+
+		const missByPart = run(
+			makeUsage({}, { lastCachedTokens: 0, lastModel: "gpt-4o", hadEarlierHit: true, lastMissChangedParts: ["character"] }),
+			"gpt-4o",
+		);
+		expect(missByPart.state).toBe("broken");
+		expect(has(missByPart.reasons, "contextMeter.cacheReasonMissAfterHitChanged")).toBe(true);
+		expect(missByPart.reasons[0]).toContain("contextMeter.prefixParts.character");
+
+		const missByTtl = run(
+			makeUsage({}, { lastCachedTokens: 0, lastModel: "gpt-4o", hadEarlierHit: true, lastMissGapMs: 7 * 60_000 }),
+			"gpt-4o",
+		);
+		expect(missByTtl.state).toBe("broken");
+		expect(has(missByTtl.reasons, "contextMeter.cacheReasonMissAfterHitExpired")).toBe(true);
 	});
 
 	it("쓰다가 설정 때문에 안 되게 되면(시각 매크로) 빨강, 처음부터면 회색", () => {

@@ -272,7 +272,7 @@ mod special_turns;
 mod tests;
 
 pub use context_preview::{compute_context_usage, preview_prompt};
-pub(crate) use context_preview::{compute_prompt_cache_diag, count_prompt_usage, fixed_prefix_hash, post_chat_sources};
+pub(crate) use context_preview::{compute_prompt_cache_diag, count_prompt_usage, fixed_prefix_hash, fixed_prefix_part_hashes, post_chat_sources};
 use context_preview::{enrich_context, recall_setup, EnrichedContext};
 pub use game_chat::GameChatTarget;
 pub(crate) use game_chat::LAST_GAME_PROMPT;
@@ -1188,8 +1188,9 @@ impl ChatManager {
             "inputTokens": input_tokens,
             "cacheWriteTokens": cache_write_tokens,
             "outputTokens": output_tokens,
-            // 캐시가 이어지는지 다음에 비교할 고정 앞부분 지문
+            // 캐시가 이어지는지 다음에 비교할 고정 앞부분 지문 (전체 + 블록별)
             "prefixHash": prompt.as_ref().map(fixed_prefix_hash),
+            "prefixPartHashes": prompt.as_ref().map(fixed_prefix_part_hashes),
             "staticMemoryHash": memory_static_hash,
             "cancelled": cancelled,
             "pluginPrompt": plugin_prompt,

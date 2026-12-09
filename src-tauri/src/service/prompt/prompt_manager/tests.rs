@@ -738,3 +738,44 @@ fn world_info_after_slot_receives_dynamic_entries_while_before_keeps_constants()
     let dyn_pos = p.messages.iter().position(|m| m.content == "Dynamic dragon lore.").unwrap();
     assert!(const_pos < char_pos && char_pos < chat_pos && chat_pos < dyn_pos);
 }
+
+#[test]
+fn world_info_budget_stays_stable_when_dynamic_rules_or_input_grow() {
+    let lore = "lore ".repeat(180);
+    let mut c1 = ctx();
+    c1.world_info = vec![wi("const_lore", &[], &lore, true, 10)];
+
+    // 기준 정적 토큰 계산 후, 상시 월드인포가 wi_budget(50%) 경계 바로 안쪽에 들어오도록 컨텍스트 한도 설정
+    let base_prompt = PromptManager.build(request(c1.clone(), ""), None).unwrap();
+    let wi_tokens = base_prompt
+        .messages
+        .iter()
+        .find(|m| m.content.starts_with("[World Info]"))
+        .unwrap()
+        .token as u32;
+    let static_tokens = base_prompt.total_tokens() as u32 - wi_tokens;
+    let max_out = ChatOptions::default().max_tokens.unwrap();
+    // static_remaining = wi_tokens * 2 + 20 → wi_budget = wi_tokens + 10 (경계 바로 위)
+    let limit = static_tokens + wi_tokens * 2 + 20 + max_out;
+
+    let mut req1 = request(c1.clone(), "hi");
+    req1.context_limit = limit;
+    req1.world_info_ratio = 0.5;
+
+    let mut c2 = c1;
+    c2.dynamic_rules = vec!["status ".repeat(120)];
+    let mut req2 = request(c2, &"user message ".repeat(40));
+    req2.context_limit = limit;
+    req2.world_info_ratio = 0.5;
+
+    let p1 = PromptManager.build(req1, None).unwrap();
+    let p2 = PromptManager.build(req2, None).unwrap();
+
+    // dynamic_rules·user_message가 늘어도 상시 월드인포가 예산 경계에서 밀리지 않고 앞부분 해시가 동일해야 함
+    assert!(p1.messages.iter().any(|m| m.content.contains("lore")));
+    assert!(p2.messages.iter().any(|m| m.content.contains("lore")));
+    assert_eq!(
+        crate::service::chat::chat_manager::fixed_prefix_hash(&p1),
+        crate::service::chat::chat_manager::fixed_prefix_hash(&p2)
+    );
+}

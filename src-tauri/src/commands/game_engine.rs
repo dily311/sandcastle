@@ -432,6 +432,9 @@ pub async fn game_context_usage(
             // 게임은 마지막으로 보낸 프롬프트만 알아서 시간·앞부분 비교는 하지 않는다
             last_response_at: None,
             prefix_changed: false,
+            prefix_changed_parts: vec![],
+            last_miss_changed_parts: vec![],
+            last_miss_gap_ms: None,
             had_earlier_hit: false,
             memory_static_changed: false,
             memory_cache_break_reason: None,
