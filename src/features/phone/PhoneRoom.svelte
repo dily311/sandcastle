@@ -29,6 +29,8 @@
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Avatar, Button, ContextMenu, Dialog, HtmlView, Textarea, type MenuItem } from "$shared/ui";
 	import { htmlWithBreaks, sanitizeHtml } from "$shared/html/sanitize";
+	import { captureBackdrop } from "./capture";
+	import { userFontEmbedCss } from "$shared/ui/userFont";
 	import { call, commands } from "$shared/ipc/client";
 	import { IMAGE_FILES, pickFiles, saveTo } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
@@ -49,7 +51,7 @@
 	import type { ChatBookmark } from "$features/character/bookmarks";
 	import { findTextRange } from "$features/character/highlight";
 	import { bubbles, lookup, parsePeek, phone, wallpaperCss, type BubbleLine } from "./phone.svelte";
-	import { hostedContact, hostedOwner } from "./chatPhone.svelte";
+	import { chatPhone, hostedContact, hostedOwner } from "./chatPhone.svelte";
 	import PhoneProfile, { type ProfileTarget } from "./PhoneProfile.svelte";
 	import { splitSpeakers } from "./speakers";
 	import TypingIndicator from "$features/character/TypingIndicator.svelte";
@@ -94,8 +96,12 @@
 	const characterPhone = $derived(!hosted && phone.isCharacterPhone);
 	/** 대화방 폰이면 그 대화방 (전역 폰 화면에서 열었을 때 "대화방으로 이동") */
 	const hostConv = $derived(conv.hostConversationId ? library.conversation(conv.hostConversationId) : undefined);
+	/** 대화방으로 가서 오른쪽 패널의 폰 탭에서 이 폰 대화를 연다 */
 	function goToHost() {
-		if (hostConv) nav.go({ page: "character", charId: hostConv.characterId, convId: hostConv.id });
+		if (!hostConv) return;
+		chatPhone.openRequest = { hostId: hostConv.id, roomId: conv.id };
+		nav.go({ page: "character", charId: hostConv.characterId, convId: hostConv.id });
+		panel.show("phone");
 	}
 	// 멀티 프로필 그림: 테마 설정에서 켰으면 답장의 `이름: 대사` 줄을 사람별 말풍선으로
 	const multi = $derived(theme.chat.showMultiCharAvatars);
@@ -191,25 +197,28 @@
 		const old = scroller.getAttribute("style") ?? "";
 		try {
 			const { toPng } = await import("html-to-image");
-			// 배경: 대화방에서 처음 보이는 배경색 (스크롤 영역은 투명)
-			let bg = "";
-			for (let el: HTMLElement | null = scroller; el && !bg; el = el.parentElement) {
-				const c = getComputedStyle(el).backgroundColor;
-				if (c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c)) bg = c;
-			}
+			// 배경: 지금 보이는 그대로 (대화방 배경 그림·어둡게 한 막·배경색). 스크롤 영역은 투명이라 위로 올라가며 찾는다
+			const back = captureBackdrop(scroller);
+			const fontEmbedCSS = await userFontEmbedCss();
 			// 폭은 모바일 폭, 높이는 고른 메시지만 남긴 내용 높이
 			scroller.style.flex = "none";
+			if (back.image) {
+				scroller.style.backgroundImage = back.image;
+				scroller.style.backgroundSize = back.size;
+				scroller.style.backgroundPosition = back.position;
+				scroller.style.backgroundRepeat = back.repeat;
+			}
 			scroller.style.width = "var(--capture-width)";
 			scroller.style.height = "auto";
 			scroller.style.overflow = "visible";
 			await tick();
 			return await toPng(scroller, {
 				pixelRatio: 2,
-				// 웹 글꼴을 그림에 넣으면 큰 한글 글꼴 때문에 수십 초 걸림 → 시스템 글꼴로
-				skipFonts: true,
+				// 기본 웹 글꼴(CDN의 큰 한글 글꼴)을 넣으면 수십 초 걸려 빼고, 사용자가 고른 글꼴(테마)만 넣는다
+				...(fontEmbedCSS ? { fontEmbedCSS } : { skipFonts: true }),
 				width: scroller.offsetWidth,
 				height: scroller.scrollHeight,
-				backgroundColor: bg || "#ffffff",
+				backgroundColor: back.color || "#ffffff",
 			});
 		} finally {
 			scroller.setAttribute("style", old);

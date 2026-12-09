@@ -3,6 +3,7 @@
 	// 연락처 = 대화방 캐릭터 + 더한 캐릭터 + 출연진(M46, "출연진" 탭에서 고침). 연락처를 누르면 그 대화방이 패널을 꽉 채워 열린다.
 	// SNS는 대화방마다 따로 피드 (계정 = 이 폰의 연락처, 대화 내용은 넣지 않음)
 	import { _ } from "svelte-i18n";
+	import { untrack } from "svelte";
 	import { Aperture, BookOpen, Camera, ChevronLeft, Contact, EyeOff, Globe, Image as ImageIcon, MessageCircle, Pencil, Plus, Search, Settings, Trash2, UserPlus, Users } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import SnsApp from "./sns/SnsApp.svelte";
@@ -45,9 +46,29 @@
 	let screen = $state<Screen>("home");
 	/** 이 대화방 폰의 사진첩 (전역 폰 사진첩과 섞이지 않게) */
 	const album = $derived(`room:${conv.id}`);
-	// 다른 대화방의 폰 대화가 열린 채 남지 않게 (같은 컴포넌트가 다시 쓰일 때 대비)
+	// 대화를 바꿨다 돌아오면 그 대화방 폰에서 열어 둔 화면·폰 대화 그대로 (대화방마다 기억)
 	$effect(() => {
-		if (room && room.hostConversationId !== hostId) room = null;
+		const v = chatPhone.views.get(hostId);
+		untrack(() => {
+			screen = (v?.screen as Screen | undefined) ?? "home";
+			const r = v?.roomId ? library.conversation(v.roomId) : undefined;
+			room = r && r.hostConversationId === hostId ? r : null;
+		});
+	});
+	$effect(() => {
+		chatPhone.views.set(hostId, { screen, roomId: room?.id ?? null });
+	});
+	// 전역 폰의 대화방 링크로 왔으면 그 폰 대화를 연다
+	$effect(() => {
+		const req = chatPhone.openRequest;
+		if (!req || req.hostId !== hostId) return;
+		const r = library.conversation(req.roomId);
+		untrack(() => {
+			chatPhone.openRequest = null;
+			if (!r) return;
+			screen = "messages";
+			room = r;
+		});
 	});
 	// 스케줄 상태: 호스트 캐릭터·더한 캐릭터·출연진의 지금 일과를 1분마다
 	$effect(() => {
@@ -409,5 +430,13 @@
 		flex-direction: column;
 		min-height: 0;
 		overflow: hidden;
+	}
+	/* 패널 폭에 맞춘 제목 크기 (전역 폰 화면의 22px은 패널의 다른 칸보다 너무 큼) */
+	.chat-phone :global(.sc-phone-ui .app-bar h2) {
+		font-size: var(--text-md);
+		font-weight: 700;
+	}
+	.chat-phone :global(.sc-phone-room-bar strong) {
+		font-size: var(--text-md);
 	}
 </style>

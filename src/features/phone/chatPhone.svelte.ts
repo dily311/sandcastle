@@ -39,6 +39,10 @@ class ChatPhoneState {
 	loading = $state(false);
 	/** 출연진 id → 출연진 (다른 대화방 폰 창·SNS에서도 이름·그림을 찾도록 모아 둠) */
 	known = $state<Record<string, CastMember>>({});
+	/** 대화방마다 패널 폰에서 마지막으로 연 화면·폰 대화 (대화를 바꿨다 돌아오면 그대로, 앱을 끄면 처음부터) */
+	readonly views = new Map<string, { screen: string; roomId: string | null }>();
+	/** 다른 화면(전역 폰의 대화방 링크)이 "이 대화방 패널 폰에서 이 폰 대화를 열어 줘" */
+	openRequest = $state<{ hostId: string; roomId: string } | null>(null);
 
 	async load(hostId: string) {
 		this.host = hostId;

@@ -63,3 +63,29 @@ export function declarePreviewFonts(fonts: UserFont[]): () => void {
 	styleEl(PREVIEW_ID).textContent = fonts.map((f) => faceCss(f.path)).join("\n");
 	return () => document.getElementById(PREVIEW_ID)?.remove();
 }
+
+/** 그림 캡처(html-to-image)에 넣을 사용자 글꼴 CSS: 고른 글꼴 파일만 data URL로 (없으면 빈 글).
+ *  기본 웹 글꼴은 크고 느려서 넣지 않는다 */
+export async function userFontEmbedCss(): Promise<string> {
+	const css = document.getElementById(STYLE_ID)?.textContent ?? "";
+	if (!css) return "";
+	const out: string[] = [];
+	for (const m of css.matchAll(/@font-face\{[^}]*\}/g)) {
+		const face = m[0];
+		const url = /url\("([^"]+)"\)/.exec(face)?.[1];
+		if (!url) continue;
+		try {
+			const blob = await (await fetch(url)).blob();
+			const data = await new Promise<string>((res, rej) => {
+				const r = new FileReader();
+				r.onload = () => res(String(r.result));
+				r.onerror = () => rej(r.error);
+				r.readAsDataURL(blob);
+			});
+			out.push(face.replace(url, data));
+		} catch {
+			// 못 읽은 글꼴은 빼고 (그 글자는 시스템 글꼴로)
+		}
+	}
+	return out.join("\n");
+}
