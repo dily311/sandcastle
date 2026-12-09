@@ -271,6 +271,23 @@ mod continue_tests {
         assert!(r.get("varChanges").is_none());
     }
 
+    /// AI 메모 (M49): 변수 몫처럼 스와이프마다 — 앞 응답의 메모는 첫 스와이프로, 처음부터 다시는 지운다
+    #[test]
+    fn swipes_keep_memory_notes_per_swipe() {
+        let notes = json!([{ "kind": "goal", "key": "g", "text": "목표" }]);
+        let dropped = json!([{ "key": "x", "text": "", "reason": "limit" }]);
+        let old = msg(json!({ "memoryNotes": notes, "memoryNotesDropped": dropped }));
+        let m = push_swipe(&old, "새 응답", &json!({}), &json!([]));
+        assert!(m.get("memoryNotes").is_none() && m.get("memoryNotesDropped").is_none());
+        assert_eq!(m["swipes"][0]["meta"]["memoryNotes"], notes);
+        assert_eq!(m["swipes"][0]["meta"]["memoryNotesDropped"], dropped);
+        let r = replace_meta(&old, &json!({}), &json!([]));
+        assert!(r.get("memoryNotes").is_none() && r.get("memoryNotesDropped").is_none());
+        // 이어 쓰기는 메모를 그대로 둔다 (새 메모는 저장 뒤 앞 몫 뒤에 더함)
+        let c = continue_meta(&old, "앞 뒤", &json!({}), &[]);
+        assert_eq!(c["memoryNotes"], notes);
+    }
+
     #[test]
     fn continue_join_adds_space_only_after_sentence_end() {
         assert_eq!(join_continue("굳는다.", "세라피나가"), "굳는다. 세라피나가");

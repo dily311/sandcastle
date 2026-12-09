@@ -323,6 +323,8 @@ fn push_swipe(old: &Message, content: &str, info: &Value, images: &Value) -> Val
     let mut m = meta_obj(&old.meta);
     let old_lint = m.remove("lint"); // 새 응답의 linter 결과는 저장한 뒤 따로 넣는다 (원본의 것은 스와이프에 보관)
     let old_vars = m.remove("varChanges"); // AI 변수 몫도 스와이프마다 (5-F-4-4)
+    let old_notes = m.remove("memoryNotes"); // AI 메모도 스와이프마다 (M49)
+    let old_dropped = m.remove("memoryNotesDropped");
     m.remove("rewriteNote");
     let mut swipes = m.get("swipes").and_then(Value::as_array).cloned().unwrap_or_default();
     if swipes.is_empty() {
@@ -338,6 +340,12 @@ fn push_swipe(old: &Message, content: &str, info: &Value, images: &Value) -> Val
         }
         if let Some(v) = old_vars {
             first.insert("varChanges".into(), v);
+        }
+        if let Some(v) = old_notes {
+            first.insert("memoryNotes".into(), v);
+        }
+        if let Some(v) = old_dropped {
+            first.insert("memoryNotesDropped".into(), v);
         }
         swipes.push(json!({ "content": old.content, "meta": first, "createdAt": old.created_at, "updatedAt": old.updated_at }));
     }
@@ -401,6 +409,8 @@ fn replace_meta(old: &Message, info: &Value, images: &Value) -> Value {
     m.remove("lint");
     m.remove("rewriteNote");
     m.remove("varChanges");
+    m.remove("memoryNotes");
+    m.remove("memoryNotesDropped");
     m.insert("info".into(), info.clone());
     m.insert("images".into(), images.clone());
     Value::Object(m)
