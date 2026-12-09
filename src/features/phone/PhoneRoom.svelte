@@ -28,7 +28,7 @@
 	import { ghost } from "$features/ghost/ghost.svelte";
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Avatar, Button, ContextMenu, Dialog, HtmlView, Textarea, type MenuItem } from "$shared/ui";
-	import { sanitizeHtml } from "$shared/html/sanitize";
+	import { htmlWithBreaks, sanitizeHtml } from "$shared/html/sanitize";
 	import { call, commands } from "$shared/ipc/client";
 	import { IMAGE_FILES, pickFiles, saveTo } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
@@ -775,7 +775,7 @@
 	<div class="room-bar sc-phone-room-bar">
 		<div class="room-title-wrap">
 			{#if !windowed || embedded}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
-			<span class="room-title"><strong>{ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : conv.title)}</strong>{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}<ScheduleDot characterId={ch ? scheduleKey(ch.kind, ch.id) : null} /></span>
+			<span class="room-title"><span class="title-row"><strong>{ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : conv.title)}</strong>{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}</span><ScheduleDot characterId={ch ? scheduleKey(ch.kind, ch.id) : null} /></span>
 		</div>
 		<span class="bar-btns">
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
@@ -906,6 +906,8 @@
 									<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.attachedPhotoAlt")} loading="lazy" />
 								{:else if l.kind === "transfer" || l.kind === "sticker"}
 									<PhoneSpecialBubble line={l} msg={r.msg} mine />
+								{:else if l.kind === "html" && l.scripts === false}
+									<div class="b sc-bubble rich">{@html sanitizeHtml(htmlWithBreaks(l.text))}</div>
 								{:else if l.kind === "html"}
 									<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
 								{:else}
@@ -961,6 +963,9 @@
 										{:else if l.kind === "html" && plugins.on("status") && isStatusPin({ kind: "html", code: l.text })}
 											<!-- 상태창은 접고 상태 탭에 가장 최근 것 하나만 (5-F-4-2) -->
 											<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
+										{:else if l.kind === "html" && l.scripts === false}
+											<!-- 코드 블록 밖 HTML (HTML 플러그인): 틀 없이 말풍선 안에 -->
+											<div class="b sc-bubble rich">{@html sanitizeHtml(htmlWithBreaks(l.text))}</div>
 										{:else if l.kind === "html"}
 											<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
 										{:else if l.kind === "transfer" || l.kind === "sticker"}
@@ -987,6 +992,9 @@
 									{:else if l.kind === "html" && plugins.on("status") && isStatusPin({ kind: "html", code: l.text })}
 										<!-- 상태창은 접고 상태 탭에 가장 최근 것 하나만 (5-F-4-2) -->
 										<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
+									{:else if l.kind === "html" && l.scripts === false}
+										<!-- 코드 블록 밖 HTML (HTML 플러그인): 틀 없이 말풍선 안에 -->
+										<div class="b sc-bubble rich">{@html sanitizeHtml(htmlWithBreaks(l.text))}</div>
 									{:else if l.kind === "html"}
 										<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
 									{:else if l.kind === "transfer" || l.kind === "sticker"}
@@ -1127,8 +1135,8 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 3px;
+		flex: none;
 		max-width: 160px;
-		margin-left: 6px;
 		padding: 1px 7px;
 		border: none;
 		border-radius: 999px;
@@ -1199,9 +1207,11 @@
 		border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
 	}
 	.room-title-wrap {
+		flex: 1;
 		display: flex;
 		align-items: center;
 		gap: 10px;
+		min-width: 0;
 	}
 	.room-bar strong {
 		flex: 1;
@@ -1607,11 +1617,27 @@
 		gap: var(--space-2);
 		margin: var(--space-1) 0;
 	}
+	/* 대화 상대 이름 + 대화방 링크 한 줄, 그 아래 지금 하는 일 */
 	.room-title {
+		flex: 1;
 		display: flex;
 		flex-direction: column;
-		align-items: center;
+		align-items: flex-start;
+		gap: 2px;
 		min-width: 0;
+	}
+	.title-row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		max-width: 100%;
+		min-width: 0;
+	}
+	.room-bar .title-row strong {
+		flex: 0 1 auto;
+	}
+	.b.rich {
+		white-space: normal;
 	}
 	/* 말풍선 아래 칩 (5-M-1) */
 	.chips {
