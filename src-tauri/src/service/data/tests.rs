@@ -1252,3 +1252,54 @@ async fn character_pack_carries_room_phones_with_their_room() {
     .unwrap();
     assert_eq!(sum.conversation_count, 0);
 }
+
+/// M52-4: 휴지통에 간 대화방의 출연진 프사는 같이 휴지통으로 가고(되살리면 돌아옴), 분기가 같은 파일을 쓰면 남는다
+#[tokio::test]
+async fn trashed_room_takes_unshared_cast_avatars() {
+    use super::trash::{self, TrashKind};
+    let (_d, base, db) = app_dir().await;
+    sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', 'Aria', 0, 0)")
+        .execute(&db)
+        .await
+        .unwrap();
+    for id in ["r1", "r2"] {
+        sqlx::query("INSERT INTO conversations (id, title, character_id, mode, created_at, updated_at) VALUES (?, '방', 'c1', 'chat', 1, 1)")
+            .bind(id)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let dir = base.join("characters").join("avatars");
+    std::fs::create_dir_all(&dir).unwrap();
+    let only = dir.join("cast-only.png");
+    let shared = dir.join("cast-shared.png");
+    std::fs::write(&only, b"a").unwrap();
+    std::fs::write(&shared, b"b").unwrap();
+    let add = |id: &'static str, conv: &'static str, avatar: PathBuf| {
+        let db = db.clone();
+        async move {
+            sqlx::query("INSERT INTO cast_members (id, conversation_id, name, avatar, created_at) VALUES (?, ?, ?, ?, 1)")
+                .bind(id)
+                .bind(conv)
+                .bind(id)
+                .bind(avatar.to_string_lossy().to_string())
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+    };
+    add("m1", "r1", only.clone()).await;
+    add("m2", "r1", shared.clone()).await;
+    add("m3", "r2", shared.clone()).await; // 분기가 같은 파일을 씀
+
+    let item = trash::move_to_trash(&db, &base, TrashKind::Conversation, "r1").await.unwrap();
+    assert_eq!(item.files, 1);
+    assert!(!only.exists(), "혼자 쓰던 프사는 휴지통으로");
+    assert!(shared.exists(), "다른 대화방이 쓰는 프사는 남음");
+    trash::restore(&db, &base, &item.id).await.unwrap();
+    assert!(only.exists(), "되살리면 돌아옴");
+
+    let item = trash::move_to_trash(&db, &base, TrashKind::Conversation, "r1").await.unwrap();
+    trash::purge(&db, &base, &item.id).await.unwrap();
+    assert!(!only.exists() && shared.exists(), "완전히 지우면 파일도 사라짐");
+}

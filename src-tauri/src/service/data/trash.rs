@@ -317,6 +317,35 @@ fn owned_files(base: &Path, kind: TrashKind, id: &str, row: &Map<String, Value>)
     }
 }
 
+/// 같이 지운 출연진의 프사 (앱이 복사해 둔 `characters/avatars/cast-*`, M52-4). 지운 뒤에 부른다.
+/// 남은 출연진이 같은 파일을 쓰면(대화방 분기는 프사 경로를 그대로 복사함) 그대로 둔다
+async fn cast_avatar_files(db: &SqlitePool, base: &Path, rows: &[SnapRow]) -> Result<Vec<PathBuf>> {
+    let dir = base.join("characters").join("avatars");
+    let mut out: Vec<PathBuf> = vec![];
+    for r in rows.iter().filter(|r| r.table == "cast_members") {
+        let Some(avatar) = r.values.get("avatar").and_then(Value::as_str) else {
+            continue;
+        };
+        let p = Path::new(avatar);
+        if !p.starts_with(&dir) || !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("cast-")) {
+            continue;
+        }
+        let still: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM cast_members WHERE avatar = ?")
+            .bind(avatar)
+            .fetch_one(db)
+            .await?;
+        if still > 0 {
+            continue;
+        }
+        if let Ok(rel) = p.strip_prefix(base) {
+            if !out.iter().any(|o| o == rel) {
+                out.push(rel.to_path_buf());
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn rel(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
@@ -399,7 +428,9 @@ pub async fn move_to_trash(db: &SqlitePool, base: &Path, kind: TrashKind, id: &s
     // 파일은 DB가 바뀐 뒤에 옮긴다. 못 옮긴 파일은 제자리에 둔다(되살리면 그대로 쓰임)
     let mut moved = vec![];
     let trash_dir = PathBuf::from("trash").join(&trash_id);
-    for (i, from) in owned_files(base, kind, id, &root).into_iter().enumerate() {
+    let mut owned = owned_files(base, kind, id, &root);
+    owned.extend(cast_avatar_files(db, base, &snap.rows).await?);
+    for (i, from) in owned.into_iter().enumerate() {
         let src = base.join(&from);
         if !src.exists() {
             continue;
