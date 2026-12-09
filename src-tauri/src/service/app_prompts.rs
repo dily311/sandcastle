@@ -114,7 +114,7 @@ Character: {{char}}
 Description:
 {{description}}
 
-Output only a raw JSON array with no explanation or code fences. Each item is one time block:
+Output only a JSON object {\"slots\": [...]} with no explanation or code fences. Each item of \"slots\" is one time block:
 {\"days\": [numbers 0-6, 0 = Sunday], \"start\": \"HH:MM\", \"end\": \"HH:MM\", \"activity\": \"what {{char}} is doing, short, in the language of the description\", \"busy\": 0-100, \"sleep\": true or false}
 Rules:
 - Cover the whole week including sleep. Weekdays, Saturday and Sunday may differ; give days different blocks when {{char}}'s life calls for it.
@@ -130,7 +130,7 @@ pub const DEFAULT_SCHEDULE_GROUP: &str = "Create realistic, consistent weekly ro
 Characters:
 {{characters}}
 
-Output ONLY a raw JSON array with no explanation or code fences. Each element corresponds to one character:
+Output ONLY a JSON object {\"schedules\": [...]} with no explanation or code fences. Each element of \"schedules\" corresponds to one character:
 [{\"id\": \"exact id from above\", \"name\": \"exact name\", \"slots\": [{\"days\": [0-6, 0=Sunday], \"start\": \"HH:MM\", \"end\": \"HH:MM\", \"activity\": \"short activity in the language of the descriptions\", \"busy\": 0-100, \"sleep\": true or false}]}]
 Rules:
 - Include every listed character.

@@ -330,7 +330,7 @@ pub async fn generate_phone_schedule(
     character_id: String,
 ) -> Result<Vec<crate::service::chat::schedule::ScheduleSlot>> {
     use crate::models::ai_service::{ChatOptions, PromptMessage, PromptMessageItem, PromptRole, PromptSource};
-    use crate::service::ai::AiRequest;
+    use crate::service::ai::StructuredRequest;
     crate::sys::plugins::require(&app, crate::sys::plugins::id::SCHEDULE)?;
     let (name, description) = if let Some(cast_id) = character_id.strip_prefix("cast:") {
         let m = crate::db::cast::get_cast_member(&state.db, cast_id)
@@ -350,11 +350,12 @@ pub async fn generate_phone_schedule(
     }
     let ai = ai.inner().clone();
     let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, crate::sys::plugins::id::SCHEDULE, "일과 만들기", false).owner_ref(&character_id);
-    let text: String = tasks
+    let value: serde_json::Value = tasks
         .run_inline(job, |cancel| async move {
             let prompt = PromptMessage {
                 chat_options: ChatOptions {
                     stream: false,
+                    max_tokens: Some(crate::service::chat::schedule_gen::MAX_TOKENS),
                     ..Default::default()
                 },
                 messages: vec![PromptMessageItem {
@@ -365,20 +366,20 @@ pub async fn generate_phone_schedule(
                     source: Some(PromptSource::of("schedule")),
                 }],
             };
-            ai.generate(
-                AiRequest {
+            ai.generate_structured(
+                StructuredRequest {
                     profile_id: fb.api_profile_id.clone(),
                     model: fb.model.clone(),
                     prompt,
+                    schema: crate::service::chat::schedule_gen::week_schema(),
                 },
                 &cancel,
-                |_| {},
             )
             .await
-            .map(|r| r.content)
+            .map(|r| r.value)
         })
         .await?;
-    crate::service::chat::schedule_gen::parse_week(&text).map_err(|e| AppError::validation(e, None))
+    crate::service::chat::schedule_gen::week_from_value(&value).map_err(|e| AppError::validation(e, None))
 }
 
 /// 다인봇 단체 AI 일과 생성 결과 한 명분
@@ -403,7 +404,7 @@ pub async fn generate_cast_schedules(
     member_ids: Vec<String>,
 ) -> Result<Vec<CastScheduleResult>> {
     use crate::models::ai_service::{ChatOptions, PromptMessage, PromptMessageItem, PromptRole, PromptSource};
-    use crate::service::ai::AiRequest;
+    use crate::service::ai::StructuredRequest;
     crate::sys::plugins::require(&app, crate::sys::plugins::id::SCHEDULE)?;
     if member_ids.is_empty() {
         return Err(AppError::validation("일과를 만들 출연진을 하나 이상 골라 주세요", None));
@@ -433,11 +434,12 @@ pub async fn generate_cast_schedules(
         false,
     )
     .owner_ref(&character_id);
-    let text: String = tasks
+    let value: serde_json::Value = tasks
         .run_inline(job, |cancel| async move {
             let prompt = PromptMessage {
                 chat_options: ChatOptions {
                     stream: false,
+                    max_tokens: Some(crate::service::chat::schedule_gen::MAX_TOKENS),
                     ..Default::default()
                 },
                 messages: vec![PromptMessageItem {
@@ -448,22 +450,22 @@ pub async fn generate_cast_schedules(
                     source: Some(PromptSource::of("schedule")),
                 }],
             };
-            ai.generate(
-                AiRequest {
+            ai.generate_structured(
+                StructuredRequest {
                     profile_id: fb.api_profile_id.clone(),
                     model: fb.model.clone(),
                     prompt,
+                    schema: crate::service::chat::schedule_gen::group_schema(),
                 },
                 &cancel,
-                |_| {},
             )
             .await
-            .map(|r| r.content)
+            .map(|r| r.value)
         })
         .await?;
 
     let pairs: Vec<(String, String)> = members.iter().map(|(id, name, _)| (id.clone(), name.clone())).collect();
-    let parsed = crate::service::chat::schedule_gen::parse_multi_week(&text, &pairs).map_err(|e| AppError::validation(e, None))?;
+    let parsed = crate::service::chat::schedule_gen::group_from_value(&value, &pairs).map_err(|e| AppError::validation(e, None))?;
     let name_map: std::collections::HashMap<&str, &str> = members.iter().map(|(id, name, _)| (id.as_str(), name.as_str())).collect();
 
     let mut out = Vec::new();
