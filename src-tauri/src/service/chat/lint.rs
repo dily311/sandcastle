@@ -964,6 +964,11 @@ fn trim_star_spaces_in_seg(seg: &str) -> String {
     out
 }
 
+/// 한 글자짜리 `*` 묶음 개수 (`**`·`***`는 세지 않음)
+fn single_star_runs(text: &str) -> usize {
+    text.split(|c| c != '*').filter(|run| run.len() == 1).count()
+}
+
 /// 강조 기호 안쪽 공백 제거 (`* 안녕 *` → `*안녕*`, `** 굵게 **` → `**굵게**`)
 fn fix_emphasis_spaces(text: &str, findings: &mut Vec<Finding>) -> String {
     let out = transform_outside_fences(text, |chunk| {
@@ -975,8 +980,9 @@ fn fix_emphasis_spaces(text: &str, findings: &mut Vec<Finding>) -> String {
             };
             let indent_len = body.len() - body.trim_start_matches([' ', '\t']).len();
             let rest = &body[indent_len..];
-            // 줄 머리 목록 기호(`* `, `- `, `+ `)는 보존
-            let list_prefix_len = if rest.starts_with("* ") || rest.starts_with("- ") || rest.starts_with("+ ") {
+            // 줄 머리 목록 기호(`* `, `- `, `+ `)는 보존. 단 `* 안녕 * …`처럼 뒤에 짝 없는 `*`가 있으면 강조의 여는 기호
+            let star_list = rest.starts_with("* ") && single_star_runs(&rest[2..]).is_multiple_of(2);
+            let list_prefix_len = if star_list || rest.starts_with("- ") || rest.starts_with("+ ") {
                 indent_len + 2
             } else {
                 0
