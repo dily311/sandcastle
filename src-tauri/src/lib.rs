@@ -38,8 +38,9 @@ use crate::{
     },
 };
 use commands::{
-    ai_service::*, cast::*, character_image::*, chat::*, community::*, conversation::*, convert::*, data::*, game_engine::*, game_manager::*, ghost::*,
-    import::*, memory::*, memory_graph::*, phone::*, preset::*, proposals::*, quick_reply::*, regex::*, settings::*, slash::*, summary::*, sync::*, task::*,
+    ai_notes::*, ai_service::*, cast::*, character_image::*, chat::*, community::*, conversation::*, convert::*, data::*, game_engine::*, game_manager::*,
+    ghost::*, import::*, memory::*, memory_graph::*, phone::*, preset::*, proposals::*, quick_reply::*, regex::*, settings::*, slash::*, summary::*, sync::*,
+    task::*,
 };
 use task::{TaskEventEmitter, TaskManager};
 
@@ -515,6 +516,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         revert_plugin_postprocess,
         revert_lint,
         get_memory_status,
+        list_ai_notes,
+        edit_ai_note,
+        add_ai_note,
         preview_memory_index,
         run_memory_index,
         search_memory,
@@ -941,6 +945,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         revert_plugin_postprocess,
         revert_lint,
         get_memory_status,
+        list_ai_notes,
+        edit_ai_note,
+        add_ai_note,
         preview_memory_index,
         run_memory_index,
         search_memory,

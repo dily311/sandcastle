@@ -392,6 +392,10 @@ export const chatHandlers: Record<string, (a: Args) => unknown> = {
 	undo_conversation_summary: () => null,
 	summarize_conversation_now: () => ({ text: "- 새 요약", coveredCount: 20, rev: 4, editedByUser: false, hasPrev: true, tokens: 8, updatedAt: Date.now(), failure: null }),
 	get_memory_status: () => ({ chunksCurrent: 12, chunksOther: 0, vectors: 12, fileBytes: 262144 }),
+	// AI 메모 (M49): 미리보기용 고정 목록
+	list_ai_notes: () => aiNotesView(),
+	edit_ai_note: () => aiNotesView(),
+	add_ai_note: () => aiNotesView(),
 	preview_memory_index: () => ({ conversations: 3, chunks: 12, cached: 4, toEmbed: 8, estTokens: 9600, tokenCap: 200000, overCap: false }),
 	run_memory_index: () => ({ conversations: 3, chunks: 12, embedded: 8, cached: 4, tokens: 9600 }),
 	search_memory: ({ request }) => ({
@@ -940,3 +944,11 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 
 /** 설정 화면 가짜 백엔드가 같은 데이터를 쓰도록 */
 export const mockData = { characters, personas, presets, apis, regex, convs, messages, uid, now };
+
+function aiNotesView() {
+	const row = (kind: string, key: string, text: string, inBlock = true) => ({ note: { kind, key, text, messageId: null, manualId: "u1", seq: null, at: 0 }, inBlock });
+	return {
+		notes: [row("goal", "find-sister", "축제가 끝나기 전에 미나의 언니 찾기"), row("rule", "spec-format", "스펙은 번호 목록과 완료 조건으로"), row("turn", "inn-betrayal", "여관 주인이 배신했다. 미나는 마을 사람을 믿지 않는다", false)],
+		dropped: [{ messageId: "m1", seq: 3, note: { kind: "turn", key: "motive", text: "미나가 결심했다", reason: "too_soon" } }],
+	};
+}

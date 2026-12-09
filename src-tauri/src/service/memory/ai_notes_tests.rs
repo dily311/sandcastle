@@ -340,3 +340,24 @@ fn block_caps_goals_and_rules_and_keeps_room_for_turns() {
     assert!(b.ends_with("older notes not shown)"));
     assert!(count_tokens(&b) <= BLOCK_TOKENS + 60);
 }
+
+#[test]
+fn edit_in_meta_changes_top_level_and_current_swipe() {
+    let notes = json!([{ "kind": "goal", "key": "g", "text": "옛 목표" }, { "kind": "turn", "key": "t", "text": "전환" }]);
+    let mut meta = json!({ "memoryNotes": notes, "swipeId": 1, "swipes": [{ "meta": {} }, { "meta": { "memoryNotes": notes } }] });
+    assert!(edit_in_meta(&mut meta, NoteKind::Goal, "g", Some("  새   목표 ")));
+    assert_eq!(meta["memoryNotes"][0]["text"], "새 목표");
+    assert_eq!(meta["swipes"][1]["meta"]["memoryNotes"][0]["text"], "새 목표");
+    assert!(edit_in_meta(&mut meta, NoteKind::Turn, "t", None));
+    assert_eq!(meta["memoryNotes"].as_array().unwrap().len(), 1);
+    assert_eq!(meta["swipes"][1]["meta"]["memoryNotes"].as_array().unwrap().len(), 1);
+    assert!(!edit_in_meta(&mut meta, NoteKind::Rule, "없음", None));
+}
+
+#[test]
+fn new_manual_needs_key_for_goal_and_rule() {
+    assert!(new_manual(NoteKind::Rule, "", "반말", 1).is_err());
+    let m = new_manual(NoteKind::Rule, "Tone Rule", "반말로", 1).unwrap();
+    assert_eq!((m.key.as_str(), m.text.as_str()), ("tone-rule", "반말로"));
+    assert_eq!(new_manual(NoteKind::Turn, "", "사건", 1).unwrap().key, "turn");
+}

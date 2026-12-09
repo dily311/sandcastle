@@ -44,6 +44,7 @@
 	import MemorySearch from "$features/memory/MemorySearch.svelte";
 	import MemoryGraphList from "$features/memory/MemoryGraphList.svelte";
 	import ConversationProfileCard from "$features/memory/ConversationProfileCard.svelte";
+	import AiNotesCard from "$features/memory/AiNotesCard.svelte";
 	import QuickReplyList from "$features/slash/QuickReplyList.svelte";
 	import ThemePanel from "./ThemePanel.svelte";
 	import SentPromptDialog from "./SentPromptDialog.svelte";
@@ -508,6 +509,10 @@
 					<hr />
 					<ConversationProfileCard {conv} reloadKey={storyRuns} />
 				{/if}
+				{#if pluginSetting.value?.memory?.aiNotes && conv.mode !== "phone"}
+					<hr />
+					<AiNotesCard {conv} reloadKey={msgUsageStamp} onopen={(cid, mid) => onopen(cid, mid)} />
+				{/if}
 				<hr />
 				<MemoryGraphList
 					{conv}
@@ -532,6 +537,10 @@
 				{#if pluginSetting.value.memory?.profileUpdate}
 					<hr />
 					<ConversationProfileCard {conv} />
+				{/if}
+				{#if pluginSetting.value.memory?.aiNotes && conv.mode !== "phone"}
+					<hr />
+					<AiNotesCard {conv} reloadKey={msgUsageStamp} onopen={(cid, mid) => onopen(cid, mid)} />
 				{/if}
 			{/if}
 		</div>

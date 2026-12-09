@@ -1,3 +1,4 @@
+pub mod ai_notes;
 pub mod ai_service;
 pub mod cast;
 pub mod character_image;

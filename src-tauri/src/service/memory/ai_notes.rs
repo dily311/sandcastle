@@ -659,6 +659,127 @@ pub fn rule(char_name: &str, user_name: &str, preset: &crate::service::app_promp
     crate::service::app_prompts::memory_notes_rule(char_name, user_name, preset)
 }
 
+// ── 기억 탭 (M49-7): 보기·고치기·지우기·직접 더하기. AI 호출 없음, 플러그인이 꺼져도 열려 있다(데이터 통제권) ──
+
+/// 기억 탭의 메모 한 줄
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AiNoteRow {
+    pub note: LiveNote,
+    /// 지금 [Notes] 블록에 들어가나 (예산 밖이면 false)
+    pub in_block: bool,
+}
+
+/// 걸러져 버린 메모 한 줄
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DroppedRow {
+    pub message_id: String,
+    pub seq: i64,
+    pub note: DroppedNote,
+}
+
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AiNotesView {
+    pub notes: Vec<AiNoteRow>,
+    /// 최근 것부터 최대 30개
+    pub dropped: Vec<DroppedRow>,
+}
+
+/// 기억 탭에 보일 것
+pub async fn view(db: &SqlitePool, conv: &Conversation) -> crate::error::Result<AiNotesView> {
+    let live = collect(db, conv, None).await?;
+    let (picked, _) = pick_for_block(&live);
+    let notes = live
+        .iter()
+        .map(|n| AiNoteRow {
+            note: n.clone(),
+            in_block: picked.iter().any(|p| std::ptr::eq(*p, n)),
+        })
+        .collect();
+    let rows: Vec<(String, i64, Option<String>)> = sqlx::query_as(
+        "SELECT id, seq, meta FROM messages
+         WHERE conversation_id = ? AND meta LIKE '%\"memoryNotesDropped\"%' ORDER BY seq DESC LIMIT 60",
+    )
+    .bind(&conv.id)
+    .fetch_all(db)
+    .await?;
+    let mut dropped = vec![];
+    for (id, seq, meta) in rows {
+        let meta: Option<Value> = meta.and_then(|m| serde_json::from_str(&m).ok());
+        if crate::service::chat::context_manager::is_hidden(meta.as_ref()) {
+            continue;
+        }
+        let list: Vec<DroppedNote> = meta
+            .as_ref()
+            .and_then(|m| m.get(DROPPED_KEY))
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        for note in list.into_iter().rev() {
+            dropped.push(DroppedRow {
+                message_id: id.clone(),
+                seq,
+                note,
+            });
+        }
+    }
+    dropped.truncate(30);
+    Ok(AiNotesView { notes, dropped })
+}
+
+/// 메모 한 줄 고치기(`text` Some)·지우기(None) — 그 메시지의 지금 메모와 지금 스와이프의 메모를 함께
+pub fn edit_in_meta(meta: &mut Value, kind: NoteKind, key: &str, text: Option<&str>) -> bool {
+    let text = text.map(normalize_text);
+    let mut changed = false;
+    let mut edit = |v: &mut Value| {
+        let Some(arr) = v.get_mut(META_KEY).and_then(Value::as_array_mut) else {
+            return;
+        };
+        let mut notes: Vec<Note> = serde_json::from_value(Value::Array(arr.clone())).unwrap_or_default();
+        let before = notes.len();
+        match &text {
+            Some(t) => {
+                for n in notes.iter_mut().filter(|n| !n.done && n.kind == Some(kind) && n.key == key) {
+                    if n.text != *t {
+                        n.text = t.clone();
+                        changed = true;
+                    }
+                }
+            }
+            None => notes.retain(|n| n.done || n.kind != Some(kind) || n.key != key),
+        }
+        changed |= notes.len() != before;
+        *arr = notes.iter().filter_map(|n| serde_json::to_value(n).ok()).collect();
+    };
+    edit(meta);
+    let sid = meta.get("swipeId").and_then(Value::as_u64);
+    if let Some(s) = sid.and_then(|i| meta.get_mut("swipes").and_then(Value::as_array_mut).and_then(|a| a.get_mut(i as usize))) {
+        if let Some(m) = s.get_mut("meta") {
+            edit(m);
+        }
+    }
+    changed
+}
+
+/// 직접 쓴 메모 더하기 (키는 정리, goal·rule은 키가 있어야)
+pub fn new_manual(kind: NoteKind, key: &str, text: &str, now: i64) -> Result<ManualNote, &'static str> {
+    let raw = RawNote {
+        kind: Some(kind.as_str().into()),
+        key: Some(key.into()),
+        text: text.into(),
+        done: false,
+    };
+    let n = normalize(&raw)?;
+    Ok(ManualNote {
+        id: uuid::Uuid::new_v4().to_string(),
+        kind,
+        key: n.key,
+        text: n.text,
+        created_at: now,
+    })
+}
+
 #[cfg(test)]
 #[path = "ai_notes_tests.rs"]
 mod tests;

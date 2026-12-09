@@ -361,6 +361,44 @@
 		"phoneNoteGlobal": "This is a global phone chat. No chat content is included; it uses only this phone's memories and SNS memories.",
 		"phoneNoteHost": "Recent texts and shared memories from {n} phone chats in this chat are included."
 	},
+	"aiNotes": {
+		"heading": "AI notes",
+		"count": "{n}",
+		"offHere": "off in this chat",
+		"hint": "Notes the AI left at turning points, goals and rules while writing replies. Faded lines are over budget and not in the prompt right now. Editing or deleting changes the note on that message",
+		"onHere": "Leave notes in this chat",
+		"empty": "No notes yet",
+		"outOfBlock": "Over budget — not in the prompt right now",
+		"editLabel": "Note text",
+		"save": "Save",
+		"cancel": "Cancel",
+		"edit": "Edit",
+		"delete": "Delete",
+		"goToMessage": "Go to message",
+		"manual": "manual",
+		"kindLabel": "Kind",
+		"keyLabel": "Key",
+		"keyPlaceholder": "key (e.g. find-sister)",
+		"textLabel": "Note",
+		"textPlaceholder": "one-line note",
+		"add": "Add",
+		"dropped": "{n} filtered notes",
+		"kind": {
+			"goal": "Goal",
+			"rule": "Rule",
+			"turn": "Turning point"
+		},
+		"reason": {
+			"limit": "over 2 per reply",
+			"empty": "empty",
+			"bad_kind": "unknown kind",
+			"no_key": "no key",
+			"unknown_key": "closed an unknown key",
+			"repeat": "repeated note",
+			"duplicate": "same note, other key",
+			"too_soon": "turning points too close"
+		}
+	},
 	"msgItem": {
 		"drawingToast": "Drawing scene… (this may take a moment)",
 		"copiedToast": "Copied",
@@ -414,6 +452,8 @@
 		"origLabel": "Original",
 		"transLabel": "{lang} translation",
 		"varChangesTitle": "Variables changed by this reply",
+		"aiNotesTitle": "AI notes left by this reply (opens the Memory tab)",
+		"aiNoteDone": "Closed",
 		"drawingNote": "Drawing scene…",
 		"prevSwipeAria": "Previous swipe",
 		"newSwipeAria": "Generate new swipe",
