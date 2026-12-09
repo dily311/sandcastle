@@ -9,7 +9,7 @@ import { _ } from "svelte-i18n";
 import { lastAt } from "$features/character/library.svelte";
 import { gradientCss, gradientOf } from "$shared/ui/backgrounds";
 import { fileSrc } from "$shared/ipc/file";
-import { splitHtmlBlocks } from "$shared/html/blocks";
+import { splitHtmlBlocks, splitSafeHtml } from "$shared/html/blocks";
 import type { Message_Serialize as Message, PhoneContact } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
 import { onEvent } from "$shared/ipc/events";
@@ -105,14 +105,27 @@ export interface Preview {
 /** 말풍선 한 줄: 글 / 캐릭터 에셋(<cg>, text는 키) / HTML 코드 블록 / 그린 사진(text는 파일 경로) */
 /** transfer: 송금 카드(5-K-2, text = JSON {amount, memo}) */
 /** sticker: 이모티콘(5-K-3, text = "팩/이름") */
-export type BubbleLine = { kind: "text" | "image" | "html" | "photo" | "transfer" | "sticker"; text: string };
+export type BubbleLine = {
+	kind: "text" | "image" | "html" | "photo" | "transfer" | "sticker";
+	text: string;
+	/** html: false면 코드 블록 밖 HTML이라 글쓴이의 JS 없이 / text: true면 줄 안의 태그를 걸러서 그림 (HTML 플러그인) */
+	scripts?: false;
+	rich?: true;
+};
 
-export function bubbles(content: string): BubbleLine[] {
+/** `html`: HTML 플러그인이 켜졌으면 코드 블록 밖 HTML도 그린다 (일반 대화의 safeHtml과 같은 규칙) */
+export function bubbles(content: string, html = false): BubbleLine[] {
 	// ```html``` 블록은 말풍선으로 쪼개지 않고 통째로 하나 (HtmlView로 그림)
-	return splitHtmlBlocks(content).flatMap<BubbleLine>((part) => (part.kind === "html" ? [{ kind: "html", text: part.code }] : textBubbles(part.text)));
+	return splitHtmlBlocks(content).flatMap<BubbleLine>((part) => {
+		if (part.kind === "html") return [{ kind: "html", text: part.code }];
+		if (!html) return textBubbles(part.text, false);
+		return splitSafeHtml(part.text).flatMap<BubbleLine>((p) => (p.kind === "html" ? [{ kind: "html", text: p.code, scripts: false }] : textBubbles(p.text, true)));
+	});
 }
 
-function textBubbles(content: string): BubbleLine[] {
+const INLINE_TAG = /<\/?[a-z][\w-]*\b[^>]*>/i;
+
+function textBubbles(content: string, html: boolean): BubbleLine[] {
 	return content
 		.split(/\n+/)
 		.map((l) => l.trim())
@@ -127,7 +140,9 @@ function textBubbles(content: string): BubbleLine[] {
 			const il = /^<illust>\s*([^<]+?)\s*<\/illust>$/i.exec(l);
 			if (il) return { kind: "photo" as const, text: il[1] };
 			const m = /^<cg>\s*([^<]+?)\s*<\/cg>$/i.exec(l);
-			return m ? { kind: "image" as const, text: m[1] } : { kind: "text" as const, text: l.replace(/<\/?cg>/gi, "") };
+			if (m) return { kind: "image" as const, text: m[1] };
+			const text = l.replace(/<\/?cg>/gi, "");
+			return html && INLINE_TAG.test(text) ? { kind: "text" as const, text, rich: true as const } : { kind: "text" as const, text };
 		});
 }
 

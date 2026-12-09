@@ -28,6 +28,7 @@
 	import { ghost } from "$features/ghost/ghost.svelte";
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Avatar, Button, ContextMenu, Dialog, HtmlView, Textarea, type MenuItem } from "$shared/ui";
+	import { sanitizeHtml } from "$shared/html/sanitize";
 	import { call, commands } from "$shared/ipc/client";
 	import { IMAGE_FILES, pickFiles, saveTo } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
@@ -79,6 +80,8 @@
 	const ch = $derived(hosted ? hostedContact(conv) : lookup(phone.contactOf(conv)));
 	/** 상대가 없는 전역 폰 대화 (M52-5): "알 수 없음"으로 지난 대화만 본다 */
 	const orphan = $derived(!hosted && !ch);
+	/** HTML 플러그인: 코드 블록 밖 HTML도 말풍선에 그림 (일반 대화와 같은 규칙) */
+	const htmlOn = $derived(plugins.on("html"));
 	const me = $derived(hosted ? hostedOwner(conv) : phone.owner);
 	const ownerWho = $derived(hosted ? (me ? { kind: me.kind, id: me.id } : null) : phone.prefs.owner);
 	const characterPhone = $derived(!hosted && phone.isCharacterPhone);
@@ -566,30 +569,30 @@
 			if (m.role === "assistant" && multi) {
 				const parts = speakers(content);
 				parts.forEach((p, i) => {
-					const lines = [...bubbles(p.text), ...(i === parts.length - 1 ? photos : [])];
+					const lines = [...bubbles(p.text, htmlOn), ...(i === parts.length - 1 ? photos : [])];
 					if (lines.length) push({ key: `${m.id}:${i}`, at: msgAt, mine: false, msg: m, lines, speaker: p.speaker, pending });
 				});
 				if (!parts.length && (photos.length || pending)) push({ key: m.id, at: msgAt, mine: false, msg: m, lines: photos, pending });
 				continue;
 			}
-			const lines = [...bubbles(content), ...photos];
+			const lines = [...bubbles(content, htmlOn), ...photos];
 			if (!lines.length && !pending) continue;
 			push({ key: m.id, at: msgAt, mine: m.role === "user", msg: m, lines, pending });
 		}
 		if (live?.kind === "peek") {
 			const now = Date.now();
 			const parts = parsePeek(live.text, me?.name ?? "", ch?.name ?? "");
-			parts.forEach((p, i) => push({ key: `peek-${i}`, at: now, mine: p.mine, lines: bubbles(p.text), pending: true }));
+			parts.forEach((p, i) => push({ key: `peek-${i}`, at: now, mine: p.mine, lines: bubbles(p.text, htmlOn), pending: true }));
 			if (!parts.length) push({ key: "peek-wait", at: now, mine: false, lines: [], pending: true });
 		}
 		if (live?.kind === "send") {
 			const now = Date.now();
-			if (live.userText) push({ key: "live-user", at: now, mine: true, lines: bubbles(live.userText) });
+			if (live.userText) push({ key: "live-user", at: now, mine: true, lines: bubbles(live.userText, htmlOn) });
 			// 일과가 있는 상대는 답이 늦게 오므로 받는 중인 글을 미리 보여주지 않는다
 			if (lifeOn) return out;
 			const parts = speakers(live.text).filter((p) => p.text);
 			if (!parts.length) push({ key: "live-ai", at: now, mine: false, lines: [], pending: true });
-			parts.forEach((p, i) => push({ key: `live-ai-${i}`, at: now, mine: false, lines: bubbles(p.text), speaker: p.speaker, pending: true }));
+			parts.forEach((p, i) => push({ key: `live-ai-${i}`, at: now, mine: false, lines: bubbles(p.text, htmlOn), speaker: p.speaker, pending: true }));
 		}
 		// 다른 창이 이 대화의 응답을 받는 중 (5-I-3). 일과가 있는 상대는 답이 늦게 오므로 보이지 않음
 		if (otherWindowTyping && !lifeOn) push({ key: "remote-typing", at: Date.now(), mine: false, lines: [], pending: true });
@@ -903,8 +906,10 @@
 									<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.attachedPhotoAlt")} loading="lazy" />
 								{:else if l.kind === "transfer" || l.kind === "sticker"}
 									<PhoneSpecialBubble line={l} msg={r.msg} mine />
+								{:else if l.kind === "html"}
+									<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
 								{:else}
-									<div class="b sc-bubble">{l.text}</div>
+									<div class="b sc-bubble">{#if l.rich}{@html sanitizeHtml(l.text)}{:else}{l.text}{/if}</div>
 								{/if}
 							</div>
 						{/each}
@@ -957,11 +962,11 @@
 											<!-- 상태창은 접고 상태 탭에 가장 최근 것 하나만 (5-F-4-2) -->
 											<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
 										{:else if l.kind === "html"}
-											<div class="html-card"><HtmlView code={l.text} /></div>
+											<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
 										{:else if l.kind === "transfer" || l.kind === "sticker"}
 											<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load()} />
 										{:else}
-											<div class="b sc-bubble">{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}</div>
+											<div class="b sc-bubble">{#if l.rich}{@html sanitizeHtml(l.text)}{:else}{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}{/if}</div>
 										{/if}
 										{#if i === (r.lines?.length ?? 0) - 1 && !r.pending}<span class="t">{r.time}</span>{/if}
 									</div>
@@ -983,11 +988,11 @@
 										<!-- 상태창은 접고 상태 탭에 가장 최근 것 하나만 (5-F-4-2) -->
 										<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
 									{:else if l.kind === "html"}
-										<div class="html-card"><HtmlView code={l.text} /></div>
+										<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
 									{:else if l.kind === "transfer" || l.kind === "sticker"}
 										<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load()} />
 									{:else}
-										<div class="b sc-bubble">{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}</div>
+										<div class="b sc-bubble">{#if l.rich}{@html sanitizeHtml(l.text)}{:else}{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}{/if}</div>
 									{/if}
 									{#if i === (r.lines?.length ?? 0) - 1 && !r.pending}<span class="t">{r.time}</span>{/if}
 								</div>

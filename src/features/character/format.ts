@@ -4,7 +4,7 @@
 // - <cg>키</cg> → 캐릭터 에셋 (문단 사이 블록)
 // - ```html … ``` → HTML 블록 (iframe으로 그림, JS 허용, shared/html/blocks.ts)
 // - 코드 블록 밖 HTML 줄(HTML 렌더링 플러그인이 켜졌을 때) → 메시지 안 UI, 안의 글도 마크다운 (renderUiHtml)
-import { splitHtmlBlocks, wholeHtmlBlock } from "$shared/html/blocks";
+import { splitHtmlBlocks, splitSafeHtml, VOID_TAGS, wholeHtmlBlock } from "$shared/html/blocks";
 import { renderMarkdown, SAY } from "$shared/html/markdown";
 
 export { SAY };
@@ -72,7 +72,7 @@ function findPinEnd(text: string, openEnd: number, tag: string): { innerEnd: num
 		if (!isClose && /\bdata-sc-pin\s*=\s*["']?status\b/i.test(attrs)) {
 			return { innerEnd: t.index, fullEnd: t.index, afterEnd: t.index };
 		}
-		if (tName !== tag || VOID.has(tName) || selfClose) continue;
+		if (tName !== tag || VOID_TAGS.has(tName) || selfClose) continue;
 		depth += isClose ? -1 : 1;
 		if (!depth) {
 			const fullEnd = t.index + t[0].length;
@@ -190,42 +190,9 @@ export function toBlocks(content: string, opts: Opts = {}): Block[] {
 	return out;
 }
 
-/** HTML로 여는 태그 (줄 맨 앞에 오면 그 줄부터 HTML 덩어리) */
-const HTML_START = /^<(div|p|table|ul|ol|details|section|article|aside|center|span|img|style|h[1-6]|font|figure|blockquote|pre|hr|br|b|i|a|small|strong|em|u|s|sup|sub)\b/i;
-const VOID = new Set(["br", "hr", "img", "input", "meta", "link", "source", "wbr", "col", "area"]);
-/** 줄의 여닫는 태그 차이 (빈 요소·스스로 닫는 태그는 세지 않음) */
-function depthOf(line: string): number {
-	let d = 0;
-	for (const m of line.matchAll(/<(\/?)([a-z][\w-]*)\b[^>]*?(\/?)>/gi)) {
-		if (VOID.has(m[2].toLowerCase()) || m[3]) continue;
-		d += m[1] ? -1 : 1;
-	}
-	return d;
-}
-
 /** 글과 HTML 덩어리를 나눈다: 태그로 시작하는 줄부터 태그가 모두 닫히는 줄까지가 HTML */
 function safeHtmlBlocks(text: string, opts: Opts): Block[] {
-	const out: Block[] = [];
-	const lines = text.split("\n");
-	let plain: string[] = [];
-	for (let i = 0; i < lines.length; i++) {
-		if (!HTML_START.test(lines[i].trim())) {
-			plain.push(lines[i]);
-			continue;
-		}
-		let depth = 0;
-		const html: string[] = [];
-		for (; i < lines.length; i++) {
-			html.push(lines[i]);
-			depth += depthOf(lines[i]);
-			if (depth <= 0) break;
-		}
-		if (plain.length) out.push(...textBlocks(plain.join("\n"), opts));
-		plain = [];
-		out.push({ kind: "html", code: html.join("\n"), scripts: false });
-	}
-	if (plain.length) out.push(...textBlocks(plain.join("\n"), opts));
-	return out;
+	return splitSafeHtml(text).flatMap<Block>((p) => (p.kind === "html" ? [{ kind: "html", code: p.code, scripts: false }] : textBlocks(p.text, opts)));
 }
 
 /** 글 → 마크다운 블록 (<cg>·<illust>는 따로 떼어 문단 사이에) */
