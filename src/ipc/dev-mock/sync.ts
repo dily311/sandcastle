@@ -13,6 +13,7 @@ const status: SyncStatus = {
 	],
 	openConflicts: 3,
 	pendingRollback: null,
+	encrypted: false,
 };
 const report: MergeReport = {
 	added: 12,
@@ -107,6 +108,10 @@ export const syncHandlers: Record<string, Handler> = {
 	"plugin:dialog|save": (args) => dialog(args, "C:/Users/me/Downloads/sandcastle-sync.scsync"),
 	get_sync_status: () => status,
 	set_device_name: ({ name }) => (status.deviceName = String(name).trim().slice(0, 40) || null),
+	set_sync_passphrase: ({ passphrase }) => {
+		if (passphrase != null && String(passphrase).length < 8) throw { code: "VALIDATION_ERROR", category: "VALIDATION", message: "동기화 비밀번호는 8자 이상이어야 합니다", retryable: false };
+		return (status.encrypted = passphrase != null);
+	},
 	set_sync_peer_excluded: ({ deviceId, excluded }) => {
 		const p = status.peers.find((x) => x.deviceId === deviceId);
 		if (p) p.excluded = Boolean(excluded);

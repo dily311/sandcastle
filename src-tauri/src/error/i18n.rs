@@ -252,6 +252,9 @@ const EXACT_RULES: &[(&str, &str)] = &[
     ("구글 드라이브에 먼저 로그인하세요 (설정 > 동기화)", "errors.detail.syncLoginDriveFirst"),
     ("동기화 폴더를 먼저 고르세요 (설정 > 동기화)", "errors.detail.syncSelectFolderFirst"),
     ("동기화가 이미 진행 중입니다", "errors.detail.syncAlreadyRunning"),
+    (crate::service::data::sync_crypt::ERR_NEEDS_PASSPHRASE, "errors.detail.syncNeedsPassphrase"),
+    (crate::service::data::sync_crypt::ERR_WRONG_PASSPHRASE, "errors.detail.syncWrongPassphrase"),
+    (crate::service::data::sync_crypt::ERR_TOO_SHORT, "errors.detail.syncPassphraseTooShort"),
     ("동기화 묶음이 아님 (manifest.json 없음)", "errors.detail.syncNotBundleNoManifest"),
     ("settings.json 모양이 이상함", "errors.detail.syncInvalidSettingsJson"),
     ("파일 해시가 이상함", "errors.detail.syncBadFileHash"),
@@ -954,11 +957,6 @@ const TEMPLATE_RULES: &[TemplateRule] = &[
         key: "errors.detail.packReadMsgErr",
         segs: &["메시지 데이터를 읽을 수 없습니다: ", ""],
         args: &["err"],
-    },
-    TemplateRule {
-        key: "errors.detail.syncEncryptedUnsupported",
-        segs: &["암호화된 묶음(", ")은 아직 열 수 없음"],
-        args: &["enc"],
     },
     TemplateRule {
         key: "errors.detail.stImportNoDiskSpaceGb",

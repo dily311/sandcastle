@@ -215,6 +215,34 @@
 		const saved = await call(commands.setDeviceName(name), src).catch(() => undefined);
 		if (saved !== undefined && status) status = { ...status, deviceName: saved };
 	}
+	/** 동기화 비밀번호 (sync_crypt): 정하면 다음 동기화부터 올리는 파일을 모두 암호화. 비밀번호는 이 기기 키 저장소에만 */
+	let passphrase = $state("");
+	let passphraseBusy = $state(false);
+	async function savePassphrase() {
+		if (!status || passphrase.length < 8) return;
+		passphraseBusy = true;
+		try {
+			const on = await call(commands.setSyncPassphrase(passphrase), src).catch(() => undefined);
+			if (on !== undefined && status) {
+				status = { ...status, encrypted: on };
+				passphrase = "";
+				toasts.success($_("settings.syncSec.encryptSaved"));
+			}
+		} finally {
+			passphraseBusy = false;
+		}
+	}
+	async function forgetPassphrase() {
+		const ok = await confirmAction({
+			title: $_("settings.syncSec.encryptOffTitle"),
+			message: $_("settings.syncSec.encryptOffMsg"),
+			confirmLabel: $_("settings.syncSec.encryptOffConfirm"),
+			danger: true,
+		});
+		if (!ok) return;
+		const on = await call(commands.setSyncPassphrase(null), src).catch(() => undefined);
+		if (on !== undefined && status) status = { ...status, encrypted: on };
+	}
 	const n = (v: number) => v.toLocaleString();
 	function size(b: number) {
 		return b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))}KB` : `${(b / 1024 / 1024).toFixed(1)}MB`;
@@ -441,6 +469,34 @@
 			{/if}
 		</Group>
 
+		<Group title={$_("settings.syncSec.encryptGroup")} help={$_("settings.syncSec.encryptGroupDesc")}>
+			<Row label={$_("settings.syncSec.encryptRow")} desc={status.encrypted ? $_("settings.syncSec.encryptOnDesc") : $_("settings.syncSec.encryptOffDesc")} stacked>
+				<form
+					class="passphrase"
+					onsubmit={(e) => {
+						e.preventDefault();
+						void savePassphrase();
+					}}
+				>
+					<Input
+						type="password"
+						autocomplete="new-password"
+						bind:value={passphrase}
+						minlength={8}
+						placeholder={status.encrypted ? $_("settings.syncSec.encryptChangePh") : $_("settings.syncSec.encryptSetPh")}
+						aria-label={$_("settings.syncSec.encryptRow")}
+					/>
+					<Button size="sm" variant="primary" type="submit" loading={passphraseBusy} disabled={passphrase.length < 8 || passphraseBusy}>
+						{status.encrypted ? $_("settings.syncSec.encryptChangeBtn") : $_("settings.syncSec.encryptSetBtn")}
+					</Button>
+					{#if status.encrypted}
+						<Button size="sm" variant="ghost" onclick={forgetPassphrase}>{$_("settings.syncSec.encryptOffBtn")}</Button>
+					{/if}
+				</form>
+			</Row>
+			<p class="note"><Info /> {$_("settings.syncSec.encryptNote")}</p>
+		</Group>
+
 		<Group title={$_("settings.syncSec.devicesGroup")}>
 			<Row label={$_("settings.syncSec.thisDevice")}>
 				<Input
@@ -584,6 +640,15 @@
 	}
 	.grow {
 		flex: 1;
+	}
+	.passphrase {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--sp-2, 8px);
+		align-items: center;
+	}
+	.passphrase :global(input) {
+		min-width: 14rem;
 	}
 	.peers {
 		list-style: none;

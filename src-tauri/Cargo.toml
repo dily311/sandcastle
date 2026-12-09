@@ -71,6 +71,8 @@ tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 specta = { version = "=2.0.0-rc.28", features = ["derive", "serde_json"] }
 specta-typescript = "=0.0.15"
 fs4 = "1.1.1"
+chacha20poly1305 = "0.11.0"
+argon2 = "0.6.0"
 
 # Android: keyring v4는 Android 저장소가 없어 Keystore 기반 저장소를 직접 쓴다 (1-C-2, secret_store.rs)
 [target.'cfg(target_os = "android")'.dependencies]

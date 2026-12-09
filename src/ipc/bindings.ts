@@ -483,6 +483,11 @@ export const commands = {
 	setSyncPeerExcluded: (deviceId: string, excluded: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_sync_peer_excluded", { deviceId, excluded }, options),
 	/**  이 기기 이름 바꾸기 (다음 동기화부터 다른 기기 목록에 보임). 빈 글이면 지움 */
 	setDeviceName: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("set_device_name", { name }, options),
+	/**
+	 *  동기화 비밀번호를 정하거나(8자 이상, 다음 동기화부터 올리는 파일을 암호화) 지운다(None — 다시 그대로 올림).
+	 *  비밀번호는 이 기기의 키 저장소에만 두고 동기화하지 않는다 — 다른 기기에도 같은 비밀번호를 넣어야 한다
+	 */
+	setSyncPassphrase: (passphrase: string | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("set_sync_passphrase", { passphrase }, options),
 	/**  동기화 파일 만들기. `path`는 저장 대화상자에서 고른 경로 (.scsync) */
 	exportSyncBundle: (path: string, includeFiles: boolean, options?: InvokeOptions) => __TAURI_INVOKE<SyncBundleInfo_Serialize>("export_sync_bundle", { path, includeFiles }, options),
 	/**  합치기 전에 숫자만 (DB·파일·설정을 바꾸지 않음) */
@@ -7622,6 +7627,8 @@ export type SyncStatus_Deserialize = {
 	openConflicts: number,
 	/**  다음 시작 때 되돌릴 합치기 전 사본 (2-E) */
 	pendingRollback?: string | null,
+	/**  이 기기에 동기화 비밀번호가 있어 올리는 파일을 암호화하는가 (sync_crypt) */
+	encrypted: boolean,
 };
 
 export type SyncStatus_Serialize = {
@@ -7633,6 +7640,8 @@ export type SyncStatus_Serialize = {
 	openConflicts: number,
 	/**  다음 시작 때 되돌릴 합치기 전 사본 (2-E) */
 	pendingRollback: string | null,
+	/**  이 기기에 동기화 비밀번호가 있어 올리는 파일을 암호화하는가 (sync_crypt) */
+	encrypted: boolean,
 };
 
 /**  실패 정보. DB와 프론트 이벤트에 같은 형태로 나간다. */

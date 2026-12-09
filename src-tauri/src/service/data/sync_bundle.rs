@@ -15,8 +15,8 @@
 //! - **경로**: 행과 설정의 글자 안에 든 보낸 기기의 앱 데이터 경로를 `$SANDCASTLE_DATA$`로 바꿔 넣는다. 받는 쪽은 자기
 //!   경로로 되돌린다. Windows ↔ Android 사이에서도 경로가 맞고, 묶음에 보낸 사람의 사용자 이름이 든 경로가 남지 않는다.
 //! - **비밀**: API 키·토큰은 DB·설정에 없으므로 들어가지 않는다(2-B-4 테스트로 고정). 기기 id 파일·휴지통·실행 기록도 넣지 않는다.
-//! - **버전**: 받는 앱보다 스키마가 새 묶음은 열지 않고 업데이트를 안내한다. 암호화(ADR-011 ⑤)는 아직 없어 `encryption`이
-//!   있는 묶음도 열지 않는다.
+//! - **버전**: 받는 앱보다 스키마가 새 묶음은 열지 않고 업데이트를 안내한다.
+//! - **암호화**(ADR-011 ⑤): 묶음 안이 아니라 저장소에 올리고 받을 때 파일째로 한다 (`sync_crypt`).
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -71,9 +71,6 @@ pub struct SyncManifest {
     pub tombstones: u64,
     pub files: u64,
     pub blobs: u64,
-    /// 암호화 방식 (아직 없음 — 2-C 뒤, ADR-011 ⑤)
-    #[serde(default)]
-    pub encryption: Option<String>,
     /// 보낸 기기의 이름 (5-E-16, 없으면 None)
     #[serde(default)]
     pub device_name: Option<String>,
@@ -349,7 +346,6 @@ pub async fn write_bundle(
         tombstones: tombstones.len() as u64,
         files: 0,
         blobs: 0,
-        encryption: None,
         device_name: crate::service::device::name(base),
         acks,
         held,
@@ -453,9 +449,6 @@ pub fn open(path: &Path, local_schema: i64, base: &Path) -> Result<Bundle> {
             local_schema,
             env!("CARGO_PKG_VERSION")
         )));
-    }
-    if let Some(e) = &manifest.encryption {
-        return Err(invalid(format!("암호화된 묶음({e})은 아직 열 수 없음")));
     }
     Ok(Bundle {
         manifest,
@@ -730,8 +723,5 @@ mod tests {
         let mut other = good.clone();
         other["format"] = "sandcastle-backup".into();
         assert!(open(&write("o.scsync", &other, &f("generated/1.png")), 999, base).is_err());
-        let mut enc = good.clone();
-        enc["encryption"] = "aes".into();
-        assert!(open(&write("e.scsync", &enc, &f("generated/1.png")), 999, base).is_err());
     }
 }

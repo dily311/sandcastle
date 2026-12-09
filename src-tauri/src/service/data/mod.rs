@@ -24,6 +24,7 @@ pub mod reassign;
 pub mod settings_scope;
 pub mod sync_bundle;
 pub mod sync_conflicts;
+pub mod sync_crypt;
 pub mod sync_exchange;
 pub mod sync_merge;
 #[cfg(test)]
