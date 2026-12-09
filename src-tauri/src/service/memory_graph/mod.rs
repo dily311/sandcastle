@@ -1,7 +1,7 @@
 //! 구조화 기억 그래프 코어 서비스 (5-P-1, ADR-042).
 //!
 //! - 별도 코어 플러그인 `memory_graph`(기본 꺼짐, `memory`·`summary`와 무종속).
-//! - 그래프 본체는 `app.db`(`145_memory_graph.sql`, 1차 백업 포함·동기화 제외),
+//! - 그래프 본체는 `app.db`(`1004_memory.sql`, 1차 백업 포함·동기화 제외),
 //!   파생 벡터 캐시는 기존 `memory.db`(v2 `vectors.role`·`node_vectors`)와 공용.
 //! - `rev`는 내용·`MemoryType`·`MemorySubjectType`·수명주기·승격·잠금·핀 변경에만 올라가는 의미적 버전이며,
 //!   `reinforce`·회상 통계·캔버스 좌표·`source_stale`은 `rev`를 올리지 않는다.

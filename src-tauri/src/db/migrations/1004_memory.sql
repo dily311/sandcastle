@@ -1,3 +1,23 @@
+-- 대화 요약 (CLAUDE.md 3-D, ADR-016). 메모리 확장(코어 플러그인 summary)이 만드는 "지난 줄거리"로, 사용자의 메모와는 따로다.
+-- 사용자가 고친 글이 들어 있으므로 백업에는 들어가지만, 자동 요약이 쓰는 행이 동기화 충돌을 만들지 않게 동기화하지 않는다(change_tracking::UNSYNCED_TABLES) — 기기마다 따로 요약한다.
+-- 대화를 지우면 같이 지워지고 휴지통 스냅샷(자식 행)에 들어가 되살릴 때 돌아온다.
+CREATE TABLE IF NOT EXISTS conversation_summaries (
+  conversation_id TEXT PRIMARY KEY NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  text TEXT NOT NULL DEFAULT '',
+  -- 요약에 반영된 마지막 보이는 메시지 id와 개수 (id 위치로 다시 계산해 지움·분기에도 스스로 맞춘다)
+  covered_until_id TEXT,
+  covered_count INTEGER NOT NULL DEFAULT 0,
+  -- 쓸 때마다 올라가는 판. 자동 요약은 시작할 때의 판을 기억했다가 같을 때만 저장한다 (그사이 사용자가 고쳤으면 버림)
+  rev INTEGER NOT NULL DEFAULT 0,
+  edited_by_user INTEGER NOT NULL DEFAULT 0,
+  -- 한 단계 전 글 ("되돌리기")
+  prev_text TEXT,
+  tokens INTEGER NOT NULL DEFAULT 0,
+  -- {at, reason, visibleCount}: 자동 요약이 실패했으면 메시지가 더 쌓이기 전에는 다시 시도하지 않는다
+  failure_json TEXT,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+
 -- 구조화 기억 그래프 코어 저장소 (5-P-1, ADR-042).
 -- 110_game_init.sql(game_player_sessions) 뒤에 실행되도록 145번(코어 플러그인 1xx 대역)으로 배치한다.
 -- 1차는 백업(.scbackup)에 포함하되 동기화 제외(change_tracking::UNSYNCED_TABLES).
@@ -233,3 +253,112 @@ CREATE TABLE IF NOT EXISTS memory_extract_cursors (
 
 CREATE INDEX IF NOT EXISTS idx_memory_nodes_subject_type
     ON memory_nodes (character_id, subject_type, lifecycle);
+
+-- 구조화 기억 그래프 Step 4 (5-P-4, ADR-042):
+-- 변경 이력(4컬럼 시간축 + timeline_epoch + rolled_back + baseline_backfill),
+-- 다중 출처 Tombstone, 크로스-DB Outbox 테이블 추가.
+
+-- 1) 기억 노드 변경 이력 (memory_nodes.rev == MAX(memory_node_revisions.rev) 불변식 유지)
+CREATE TABLE IF NOT EXISTS memory_node_revisions (
+  id                  TEXT PRIMARY KEY,
+  node_id             TEXT NOT NULL REFERENCES memory_nodes(id) ON DELETE CASCADE,
+  rev                 INTEGER NOT NULL CHECK(rev >= 0),
+  event_kind          TEXT NOT NULL CHECK(event_kind IN (
+                        'created','edited','superseded','tombstoned','restored',
+                        'promoted','demoted','reverted','cloned_for_branch','baseline_backfill'
+                      )),
+  actor               TEXT NOT NULL CHECK(actor IN ('user','auto','system')),
+  source_scope        TEXT NOT NULL CHECK(source_scope IN ('chat','phone.msg','phone.sns','game')),
+  source_container_id TEXT NOT NULL,
+  timeline_epoch      INTEGER NOT NULL DEFAULT 0 CHECK(timeline_epoch >= 0),
+  rolled_back         INTEGER NOT NULL DEFAULT 0 CHECK(rolled_back IN (0,1)),
+  source_seq          INTEGER CHECK(source_seq IS NULL OR source_seq >= 0),
+  before_json         TEXT,
+  after_json          TEXT NOT NULL,
+  reason              TEXT,
+  created_at          INTEGER NOT NULL,
+  updated_at          INTEGER NOT NULL,
+  CHECK (
+    (source_scope IN ('chat','phone.msg','game') AND length(source_container_id) > 0 AND source_seq IS NOT NULL)
+    OR (source_scope = 'phone.sns' AND source_seq IS NULL)
+  ),
+  UNIQUE (node_id, rev)
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_rev_node
+  ON memory_node_revisions (node_id, rev);
+
+CREATE INDEX IF NOT EXISTS idx_memory_rev_branch
+  ON memory_node_revisions (source_scope, source_container_id, rolled_back, timeline_epoch, source_seq, rev);
+
+
+-- 2) 다중 출처 Tombstone (삭제 시 해당 노드의 모든 memory_node_sources를 복사 보존 — memory_node_sources와 동일한 제약)
+CREATE TABLE IF NOT EXISTS memory_tombstone_sources (
+  id            TEXT PRIMARY KEY NOT NULL CHECK (length(trim(id)) > 0),
+  tombstone_id  TEXT NOT NULL REFERENCES memory_tombstones(id) ON DELETE CASCADE,
+  source_kind   TEXT NOT NULL CHECK (source_kind IN ('message', 'sns_post', 'sns_comment', 'game_journal')),
+  container_id  TEXT NOT NULL DEFAULT '',
+  source_id     TEXT NOT NULL DEFAULT '',
+  source_seq    INTEGER,
+  content_hash  TEXT NOT NULL CHECK (length(trim(content_hash)) > 0),
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL DEFAULT 0,
+  CHECK (
+    (source_kind = 'message'      AND length(container_id) > 0 AND length(source_id) > 0 AND source_seq IS NOT NULL AND source_seq >= 0) OR
+    (source_kind = 'sns_post'     AND container_id = ''        AND length(source_id) > 0 AND source_seq IS NULL) OR
+    (source_kind = 'sns_comment'  AND length(container_id) > 0 AND length(source_id) > 0 AND source_seq IS NULL) OR
+    (source_kind = 'game_journal' AND length(container_id) > 0 AND source_id = ''        AND source_seq IS NOT NULL AND source_seq >= 0)
+  )
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_tomb_src_tomb
+  ON memory_tombstone_sources (tombstone_id);
+
+CREATE INDEX IF NOT EXISTS idx_memory_tomb_src_lookup
+  ON memory_tombstone_sources (source_kind, container_id, source_id);
+
+
+-- 3) 크로스-DB(app.db -> memory.db) 비동기 동기화 Outbox
+CREATE TABLE IF NOT EXISTS memory_vector_outbox (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  node_id      TEXT NOT NULL,
+  op           TEXT NOT NULL CHECK(op IN ('upsert','mark_tombstone','mark_node','delete')),
+  content_hash TEXT,
+  status       TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','failed')),
+  attempts     INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+  last_error   TEXT,
+  created_at   INTEGER NOT NULL,
+  updated_at   INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_outbox_status
+  ON memory_vector_outbox (status, id);
+
+CREATE INDEX IF NOT EXISTS idx_memory_outbox_node
+  ON memory_vector_outbox (node_id);
+
+-- 고급 기억 방식의 조각 요약 (plans/memory-merge-plan.md P2, ADR-042 확장)
+--
+-- - 조각 하나 = 행 하나. `msg_ids`(JSON 배열)는 이 조각이 덮은 메시지 id이며, 프롬프트에서 원문을 뺄 때 이 집합만 쓴다
+--   (seq 범위로 빼지 않는다: 동기화로 끼어든 메시지·숨김을 푼 메시지는 덮이지 않았으므로 원문으로 남는다).
+-- - `rollup`: 이 조각을 처리한 시점의 "최근 조각 몇 개를 뺀 앞쪽 줄거리". 조각마다 두므로 뒤쪽이 무효가 돼도 앞 조각의 롤업은 맞다.
+-- - `stale = 1`: 덮은 메시지가 편집·삭제·숨김됨. 이 조각부터 뒤는 원문 제외에 쓰지 않는다.
+-- - 기억 그래프 테이블과 같이 백업에는 들어가고 동기화는 하지 않는다 (change_tracking::UNSYNCED_TABLES).
+CREATE TABLE IF NOT EXISTS memory_summaries (
+  id TEXT PRIMARY KEY NOT NULL CHECK (length(trim(id)) > 0),
+  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  from_seq INTEGER NOT NULL CHECK (from_seq >= 0),
+  to_seq INTEGER NOT NULL CHECK (to_seq >= from_seq),
+  msg_ids TEXT NOT NULL DEFAULT '[]',
+  text TEXT NOT NULL,
+  rollup TEXT NOT NULL DEFAULT '',
+  tokens INTEGER NOT NULL DEFAULT 0,
+  edited_by_user INTEGER NOT NULL DEFAULT 0 CHECK (edited_by_user IN (0, 1)),
+  prev_rollup TEXT,
+  stale INTEGER NOT NULL DEFAULT 0 CHECK (stale IN (0, 1)),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_summaries_conv
+  ON memory_summaries (conversation_id, from_seq);

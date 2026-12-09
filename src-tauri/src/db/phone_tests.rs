@@ -224,32 +224,6 @@ async fn cast_contact_is_the_other_side_of_the_prompt() {
     let _ = &base;
     assert!(sides(&db, Some(&meta), &ch, &persona).await.is_err());
 }
-
-#[tokio::test]
-async fn old_manual_link_meta_is_dropped_by_941() {
-    // 940까지 돌린 DB에 옛 meta를 넣고 941을 돌린다
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await
-        .unwrap();
-    let mut m = sqlx::migrate!("src/db/migrations");
-    m.migrations = m.migrations.iter().filter(|m| m.version <= 940).cloned().collect::<Vec<_>>().into();
-    m.run(&pool).await.unwrap();
-    sqlx::query(
-        r#"INSERT INTO conversations (id, title, mode, meta, created_at, updated_at) VALUES
-           ('a', 'a', 'chat', '{"phoneLink":{"on":true,"id":"b"},"phoneSwitchedAt":5,"keep":1}', 0, 0),
-           ('b', 'b', 'phone', '{"phoneLink":{"on":true,"id":"a"},"phoneHandoff":{"text":"x","from":"chat","at":1}}', 0, 0),
-           ('c', 'c', 'chat', NULL, 0, 0)"#,
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::migrate!("src/db/migrations").run(&pool).await.unwrap();
-    let metas: Vec<Option<String>> = sqlx::query_scalar("SELECT meta FROM conversations ORDER BY id").fetch_all(&pool).await.unwrap();
-    assert_eq!(metas, vec![Some(r#"{"keep":1}"#.to_string()), Some("{}".to_string()), None]);
-}
-
 async fn msg(db: &SqlitePool, conv: &str, id: &str, seq: i64, at: i64) {
     sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES (?, ?, ?, 'user', ?, ?, ?)")
         .bind(id)
@@ -409,61 +383,4 @@ async fn global_sns_memory_is_only_for_global_phone() {
     assert!(include_global_sns(MemoryScope::PhoneMsg, &g), "전역 폰은 전역 SNS 기억을 씀");
     assert!(!include_global_sns(MemoryScope::PhoneMsg, &r), "대화방 폰은 안 씀");
     assert!(!include_global_sns(MemoryScope::Chat, std::slice::from_ref(&room.id)), "일반 대화는 안 씀");
-}
-
-#[tokio::test]
-async fn room_custom_contacts_become_room_cast_by_944() {
-    // 943까지 돌린 DB에 커스텀 연락처·그 폰 대화·SNS 글을 넣고 944를 돌린다
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await
-        .unwrap();
-    let mut m = sqlx::migrate!("src/db/migrations");
-    m.migrations = m.migrations.iter().filter(|m| m.version <= 943).cloned().collect::<Vec<_>>().into();
-    m.run(&pool).await.unwrap();
-    sqlx::query(
-        r#"INSERT INTO conversations (id, title, mode, meta, created_at, updated_at) VALUES
-           ('room', 'r', 'chat', NULL, 0, 0),
-           ('p', 'p', 'phone', '{"phone":{"owner":{"kind":"persona","id":"d"},"contact":{"kind":"custom","id":"mina"}}}', 0, 0)"#,
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO phone_custom_contacts (id, host_conversation_id, name, description, status, created_at) VALUES
-         ('mina', 'room', 'Mina', 'barista', 'busy', 0), ('g', NULL, 'Global', '', '', 0)",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO sns_posts (id, app, owner_kind, owner_id, author_kind, author_id, author_name, caption, created_at) VALUES
-         ('s', 'instagram', 'persona', 'd', 'custom', 'mina', 'Mina', 'hi', 0)",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::migrate!("src/db/migrations").run(&pool).await.unwrap();
-
-    let cast: Vec<(String, Option<String>, String, String)> = sqlx::query_as("SELECT id, conversation_id, name, status FROM cast_members")
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-    assert_eq!(cast, vec![("mina".into(), Some("room".into()), "Mina".into(), "busy".into())], "전역 것은 버림");
-    let kind: String = sqlx::query_scalar("SELECT json_extract(meta, '$.phone.contact.kind') FROM conversations WHERE id = 'p'")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(kind, "cast");
-    let author: String = sqlx::query_scalar("SELECT author_kind FROM sns_posts WHERE id = 's'")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(author, "cast");
-    let gone: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'phone_custom_contacts'")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(gone, 0);
 }

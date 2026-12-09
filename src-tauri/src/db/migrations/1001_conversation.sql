@@ -101,8 +101,7 @@ CREATE TABLE IF NOT EXISTS worldinfo_entries (
   priority INTEGER DEFAULT 0,
   constant INTEGER DEFAULT 0,
   updated_at INTEGER NOT NULL DEFAULT 0,
-  category TEXT NOT NULL DEFAULT '',
-  cast_name TEXT NOT NULL DEFAULT ''
+  category TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS persona_worldinfo (
@@ -153,7 +152,9 @@ CREATE TABLE IF NOT EXISTS conversations (
   api_profile_id TEXT REFERENCES api_profiles(id) ON DELETE SET NULL,
   created_at INTEGER,
   updated_at INTEGER,
-  read_mode INTEGER NOT NULL DEFAULT 0
+  read_mode INTEGER NOT NULL DEFAULT 0,
+  -- 일반 대화방에 딸린 폰 대화면 그 대화방 id, 전역 폰 대화면 NULL. 호스트를 지우면 같이 지워진다
+  host_conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE
 );
 
 -- ---------------------------------------------------------
@@ -230,6 +231,7 @@ CREATE TABLE IF NOT EXISTS collection_messages (
 -- =========================================================
 CREATE INDEX IF NOT EXISTS idx_conversation_folders_char ON conversation_folders(character_id, sort_order);
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_conversations_host ON conversations(host_conversation_id);
 -- 같은 키는 같은 판 폴더 안에서만 겹치지 않으면 된다 (v1/smile·v2/smile)
 CREATE UNIQUE INDEX IF NOT EXISTS idx_character_images_key ON character_images(character_id, folder, key COLLATE NOCASE);
 
@@ -248,3 +250,44 @@ GROUP BY c.id;
 -- =========================================================
 INSERT OR IGNORE INTO personas (id,name,avatar,description,tags,color,is_system_default,created_at,updated_at) VALUES ("default","user",NULL,NULL,NULL,NULL,0,strftime('%s','now') * 1000,strftime('%s','now') * 1000);
 INSERT OR IGNORE INTO conv_settings (id, default_persona_id, updated_at) VALUES (1, "default", strftime('%s','now') * 1000);
+
+-- =========================================================
+-- 다인봇 출연진 (M46·M48)
+-- =========================================================
+-- - cast_members: 캐릭터(character_id) 또는 대화방(conversation_id) 하나가 갖는 출연진.
+--   대화방의 출연진 = 그 대화방 캐릭터의 출연진(대화방에서 끈 것 빼고) + 대화방 출연진, 보낼 때마다 다시 모은다.
+--   설명은 always_active면 늘, 아니면 keys(JSON 배열)가 최근 기록에 나올 때 월드인포처럼 들어간다.
+--   aliases(JSON 배열): 에셋 키가 다른 말(영어 이름 등)로 적혀 있어도 그 사람의 그림으로 잡는다.
+--   그림은 대화방 캐릭터의 에셋 중 키가 `이름_감정`·`이름-감정`·`이름`인 것 (service/chat/cast.rs `split_asset_key`).
+-- - conversation_cast_off: 대화방에서 끈 캐릭터 출연진. 켜진 출연진이 있으면 다인봇이다.
+
+CREATE TABLE IF NOT EXISTS cast_members (
+  id              TEXT PRIMARY KEY,
+  character_id    TEXT REFERENCES characters(id) ON DELETE CASCADE,
+  conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+  name            TEXT NOT NULL,
+  description     TEXT NOT NULL DEFAULT '',
+  avatar          TEXT,
+  avatar_fit      TEXT,
+  color           TEXT,
+  status          TEXT NOT NULL DEFAULT '',
+  always_active   INTEGER NOT NULL DEFAULT 0,
+  keys            TEXT NOT NULL DEFAULT '[]',
+  enabled         INTEGER NOT NULL DEFAULT 1,
+  sort_order      INTEGER NOT NULL DEFAULT 0,
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL DEFAULT 0,
+  aliases         TEXT NOT NULL DEFAULT '[]',
+  CHECK ((character_id IS NULL) <> (conversation_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_cast_members_character ON cast_members(character_id);
+CREATE INDEX IF NOT EXISTS idx_cast_members_conversation ON cast_members(conversation_id);
+
+CREATE TABLE IF NOT EXISTS conversation_cast_off (
+  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  cast_member_id  TEXT NOT NULL REFERENCES cast_members(id) ON DELETE CASCADE,
+  created_at      INTEGER NOT NULL DEFAULT 0,
+  updated_at      INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (conversation_id, cast_member_id)
+);
+CREATE INDEX IF NOT EXISTS idx_conversation_cast_off_member ON conversation_cast_off(cast_member_id);

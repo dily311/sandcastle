@@ -124,15 +124,18 @@ INSERT OR IGNORE INTO prompt_blocks (id, preset_id, identifier, block_type, name
 ('default-char', 'default', 'charDescription', 'text', 'Character Description', 'system', '', 1, 'relative', NULL, 2, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000),
 ('default-persona', 'default', 'personaDescription', 'text', 'User Persona', 'system', '', 1, 'relative', NULL, 3, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000),
 ('default-examples', 'default', 'dialogueExamples', 'text', 'Example Dialogue', 'system', '', 1, 'relative', NULL, 4, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000),
--- 대화 유틸 지시문(캐릭터 이미지·다인봇·자동 그림·AI 변수·폰 연결)은 이 매크로 자리에만 들어간다. 기능이 꺼져 있으면 빈 글이라 빠짐
+-- 대화 유틸 지시문(캐릭터 이미지·다인봇·자동 그림)은 이 매크로 자리에만 들어간다. 기능이 꺼져 있으면 빈 글이라 빠짐
 ('default-utils', 'default', 'utils', 'text', 'Utility Prompts', 'system',
  '{{img_inprompt}}
 {{multi_char}}
-{{auto_image}}
-{{vars}}
-{{phone_link}}',
+{{auto_image}}',
  1, 'relative', NULL, 5, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000),
 ('default-history', 'default', 'chatHistory', 'text', 'Chat History', 'system', '', 1, 'relative', NULL, 6, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000),
+-- 매 턴 바뀔 수 있는 유틸은 대화 기록 뒤에 (앞부분 프롬프트 캐시를 지킴)
+('default-dynamic-utils', 'default', 'dynamicUtils', 'text', 'Dynamic Context', 'system',
+ '{{vars}}
+{{phone_link}}',
+ 1, 'relative', NULL, 7, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000),
 ('default-post', 'default', 'postHistory', 'text', 'Reminder', 'system',
  '[Continue as {{char}}. Do not write {{user}}''s words or actions. Keep the reply focused on what happens next.]',
- 1, 'relative', NULL, 7, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000);
+ 1, 'relative', NULL, 8, '[]', strftime('%s','now') * 1000, strftime('%s','now') * 1000);
