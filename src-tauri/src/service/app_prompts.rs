@@ -646,6 +646,36 @@ pub fn schedule(char_name: &str, description: &str) -> String {
         .replace("{{description}}", description.trim())
 }
 
+/// 다인봇 단체 AI 한 주 일과 만들기 지시: 세계관(메인 봇)과 선택한 출연진 목록을 함께 보내 서로 일관된 일과를 한 번에 생성한다
+pub fn schedule_group(world_name: &str, world_description: &str, members: &[(String, String, String)]) -> String {
+    let mut chars_block = String::new();
+    for (id, name, desc) in members {
+        chars_block.push_str(&format!("\n- id: \"{id}\", name: \"{name}\"\n"));
+        let d = desc.trim();
+        if !d.is_empty() {
+            chars_block.push_str(&format!("  description: {d}\n"));
+        }
+    }
+    let world_part = if world_description.trim().is_empty() {
+        format!("World / Setting: {world_name}")
+    } else {
+        format!("World / Setting: {world_name}\n{}", world_description.trim())
+    };
+    format!(
+        "Create realistic, consistent weekly routines for every character listed below in the same world. Make their shared work/school/shift times and relationships fit the world and each other.\n\n\
+{world_part}\n\n\
+Characters:{chars_block}\n\
+Output ONLY a raw JSON array with no explanation or code fences. Each element corresponds to one character:\n\
+[{{\"id\": \"exact id from above\", \"name\": \"exact name\", \"slots\": [{{\"days\": [0-6, 0=Sunday], \"start\": \"HH:MM\", \"end\": \"HH:MM\", \"activity\": \"short activity in the language of the descriptions\", \"busy\": 0-100, \"sleep\": true or false}}]}}]\n\
+Rules:\n\
+- Include every listed character.\n\
+- Cover the whole week including sleep for each character. Weekdays and weekends may differ.\n\
+- busy: 80-100 very busy (work, class, training), 50-79 moderately busy, 1-49 free time. Sleeping: \"sleep\": true and busy 0.\n\
+- A block may cross midnight (end earlier than start). Times not covered count as free time. When blocks overlap, the later item wins.\n\
+- 6 to 20 blocks per character."
+    )
+}
+
 pub fn translate(lang: &str) -> String {
     pick(|p| &p.translate, DEFAULT_TRANSLATE).replace("{{lang}}", lang)
 }

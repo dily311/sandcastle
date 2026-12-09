@@ -2,16 +2,7 @@
 //! 사용자가 편집 창에서 누를 때만(작업, `run_by = user`). 결과는 편집 창에 채우고 저장은 사용자가 한다.
 use super::schedule::ScheduleSlot;
 
-/// 응답에서 칸 목록을 읽는다. 코드 울타리·앞뒤 글은 무시하고 첫 `[`부터 마지막 `]`까지.
-/// 칸마다 검사: 요일 0~6(겹치면 하나), 시각 HH:MM, 시작 ≠ 끝, 바쁨 0~100(자는 중이면 0), 하는 일 80자. 틀린 칸은 버리고 64칸까지
-pub fn parse_week(text: &str) -> Result<Vec<ScheduleSlot>, String> {
-    let (Some(a), Some(b)) = (text.find('['), text.rfind(']')) else {
-        return Err("응답에 일과 목록(JSON 배열)이 없음".into());
-    };
-    if b <= a {
-        return Err("응답에 일과 목록(JSON 배열)이 없음".into());
-    }
-    let raw: Vec<serde_json::Value> = serde_json::from_str(&text[a..=b]).map_err(|e| format!("일과 목록을 읽지 못함: {e}"))?;
+fn parse_slots_array(raw: &[serde_json::Value]) -> Vec<ScheduleSlot> {
     let hhmm = |v: Option<&serde_json::Value>| -> Option<String> {
         let s = v?.as_str()?.trim();
         let (h, m) = s.split_once(':')?;
@@ -49,8 +40,116 @@ pub fn parse_week(text: &str) -> Result<Vec<ScheduleSlot>, String> {
             sleep,
         });
     }
+    out
+}
+
+/// 응답에서 칸 목록을 읽는다. 코드 울타리·앞뒤 글은 무시하고 첫 `[`부터 마지막 `]`까지.
+/// 칸마다 검사: 요일 0~6(겹치면 하나), 시각 HH:MM, 시작 ≠ 끝, 바쁨 0~100(자는 중이면 0), 하는 일 80자. 틀린 칸은 버리고 64칸까지
+pub fn parse_week(text: &str) -> Result<Vec<ScheduleSlot>, String> {
+    let (Some(a), Some(b)) = (text.find('['), text.rfind(']')) else {
+        return Err("응답에 일과 목록(JSON 배열)이 없음".into());
+    };
+    if b <= a {
+        return Err("응답에 일과 목록(JSON 배열)이 없음".into());
+    }
+    let raw: Vec<serde_json::Value> = serde_json::from_str(&text[a..=b]).map_err(|e| format!("일과 목록을 읽지 못함: {e}"))?;
+    let out = parse_slots_array(&raw);
     if out.is_empty() {
         return Err("쓸 수 있는 일과 칸이 없음".into());
+    }
+    Ok(out)
+}
+
+/// 다인봇 단체 AI 일과 응답을 파싱한다.
+/// 지원 형식:
+/// 1) JSON 배열: `[{"name": "이름", "slots": [...]}]` (또는 `"id"` 포함)
+/// 2) JSON 객체: `{"이름": [...], ...}` 또는 `{"schedules": [...]}`
+/// 반환값: `(member_id, Vec<ScheduleSlot>)`
+pub fn parse_multi_week(text: &str, members: &[(String, String)]) -> Result<Vec<(String, Vec<ScheduleSlot>)>, String> {
+    let match_member = |id_hint: Option<&str>, name_hint: Option<&str>| -> Option<String> {
+        if let Some(id) = id_hint.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some((mid, _)) = members.iter().find(|(mid, _)| mid == id) {
+                return Some(mid.clone());
+            }
+        }
+        if let Some(name) = name_hint.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some((mid, _)) = members.iter().find(|(_, mname)| mname.trim().eq_ignore_ascii_case(name)) {
+                return Some(mid.clone());
+            }
+        }
+        None
+    };
+
+    // 가장 바깥 JSON({…} 또는 […])을 찾는다
+    let first_obj = text.find('{');
+    let first_arr = text.find('[');
+    let val: serde_json::Value = match (first_obj, first_arr) {
+        (Some(o), Some(a)) if a < o => {
+            let b = text.rfind(']').ok_or_else(|| "응답에 JSON이 없음".to_string())?;
+            serde_json::from_str(&text[a..=b]).map_err(|e| format!("단체 일과 목록을 읽지 못함: {e}"))?
+        }
+        (Some(o), _) => {
+            let b = text.rfind('}').ok_or_else(|| "응답에 JSON이 없음".to_string())?;
+            serde_json::from_str(&text[o..=b]).map_err(|e| format!("단체 일과 목록을 읽지 못함: {e}"))?
+        }
+        (None, Some(a)) => {
+            let b = text.rfind(']').ok_or_else(|| "응답에 JSON이 없음".to_string())?;
+            serde_json::from_str(&text[a..=b]).map_err(|e| format!("단체 일과 목록을 읽지 못함: {e}"))?
+        }
+        (None, None) => return Err("응답에 일과 목록(JSON)이 없음".into()),
+    };
+
+    let mut out: Vec<(String, Vec<ScheduleSlot>)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    let mut push_items = |items: &[serde_json::Value]| {
+        for item in items {
+            let id_hint = item.get("id").and_then(|v| v.as_str());
+            let name_hint = item.get("name").or_else(|| item.get("character")).and_then(|v| v.as_str());
+            let Some(mid) = match_member(id_hint, name_hint) else {
+                continue;
+            };
+            if !seen.insert(mid.clone()) {
+                continue;
+            }
+            let Some(arr) = item.get("slots").or_else(|| item.get("schedule")).and_then(|v| v.as_array()) else {
+                continue;
+            };
+            let slots = parse_slots_array(arr);
+            if !slots.is_empty() {
+                out.push((mid, slots));
+            }
+        }
+    };
+
+    match &val {
+        serde_json::Value::Array(items) => push_items(items),
+        serde_json::Value::Object(map) => {
+            if let Some(arr) = map.get("schedules").or_else(|| map.get("characters")).and_then(|v| v.as_array()) {
+                push_items(arr);
+            } else {
+                for (k, v) in map {
+                    let Some(mid) = match_member(Some(k), Some(k)) else {
+                        continue;
+                    };
+                    if !seen.insert(mid.clone()) {
+                        continue;
+                    }
+                    let Some(arr) = v.as_array() else {
+                        continue;
+                    };
+                    let slots = parse_slots_array(arr);
+                    if !slots.is_empty() {
+                        out.push((mid, slots));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+
+    if out.is_empty() {
+        return Err("쓸 수 있는 단체 일과가 없음".into());
     }
     Ok(out)
 }
@@ -88,5 +187,27 @@ mod tests {
         assert!(parse_week("일과를 만들 수 없어요").is_err());
         assert!(parse_week("[]").is_err());
         assert!(parse_week("[{\"days\":[1]}]").is_err());
+    }
+
+    #[test]
+    fn parses_multi_week_array_and_object_formats() {
+        let members = vec![("m1".into(), "유나".into()), ("m2".into(), "민수".into())];
+        let arr_json = r#"```json
+[
+  {"name":"유나","slots":[{"days":[1,2,3,4,5],"start":"09:00","end":"17:00","activity":"출근","busy":85,"sleep":false}]},
+  {"id":"m2","name":"민수","slots":[{"days":[0,1,2,3,4,5,6],"start":"23:00","end":"07:00","activity":"잠","busy":0,"sleep":true}]}
+]
+```"#;
+        let res = parse_multi_week(arr_json, &members).unwrap();
+        assert_eq!(res.len(), 2);
+        assert_eq!(res[0].0, "m1");
+        assert_eq!(res[1].0, "m2");
+        assert!(res[1].1[0].sleep);
+
+        let obj_json = r#"{"유나":[{"days":[1],"start":"10:00","end":"12:00","activity":"회의","busy":80}]}"#;
+        let res2 = parse_multi_week(obj_json, &members).unwrap();
+        assert_eq!(res2.len(), 1);
+        assert_eq!(res2[0].0, "m1");
+        assert_eq!(res2[0].1[0].activity, "회의");
     }
 }

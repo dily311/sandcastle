@@ -381,6 +381,106 @@ pub async fn generate_phone_schedule(
     crate::service::chat::schedule_gen::parse_week(&text).map_err(|e| AppError::validation(e, None))
 }
 
+/// 다인봇 단체 AI 일과 생성 결과 한 명분
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CastScheduleResult {
+    pub member_id: String,
+    pub name: String,
+    pub slots: Vec<crate::service::chat::schedule::ScheduleSlot>,
+}
+
+/// 다인봇 출연진 단체 AI 일과 만들기: 세계관(메인 봇)과 선택한 출연진 설명을 한 번에 보내 일관된 주간 일과를 생성·저장한다
+#[tauri::command]
+#[specta::specta]
+pub async fn generate_cast_schedules(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tasks: State<'_, Arc<TaskManager>>,
+    settings: State<'_, SettingsState<AppSetting>>,
+    ai: State<'_, Arc<crate::service::ai::AiService>>,
+    character_id: String,
+    member_ids: Vec<String>,
+) -> Result<Vec<CastScheduleResult>> {
+    use crate::models::ai_service::{ChatOptions, PromptMessage, PromptMessageItem, PromptRole, PromptSource};
+    use crate::service::ai::AiRequest;
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::SCHEDULE)?;
+    if member_ids.is_empty() {
+        return Err(AppError::validation("일과를 만들 출연진을 하나 이상 골라 주세요", None));
+    }
+    let world = conversation::get_character(&state.db, &character_id).await?;
+    let mut members: Vec<(String, String, String)> = Vec::new();
+    for id in member_ids.into_iter().take(40) {
+        if let Ok(m) = crate::db::cast::get_cast_member(&state.db, &id).await {
+            members.push((m.id, m.name, m.description));
+        }
+    }
+    if members.is_empty() {
+        return Err(AppError::not_found("선택한 출연진을 찾을 수 없습니다"));
+    }
+    let instruction = crate::service::app_prompts::schedule_group(&world.name, &world.description, &members);
+    let mut fb = crate::service::chat::chat_manager::current_conv_request(&settings).map_err(into_app_error)?;
+    crate::service::chat::chat_manager::phone_defaults(&app, "phone", &mut fb);
+    if fb.api_profile_id.is_empty() {
+        return Err(AppError::validation("API를 먼저 고르세요 (설정 > API 키)", None));
+    }
+    let ai = ai.inner().clone();
+    let job = CreateTaskRequest::inline(
+        TaskType::SlashGen,
+        TaskOwner::Chat,
+        crate::sys::plugins::id::SCHEDULE,
+        "출연진 단체 일과 만들기",
+        false,
+    )
+    .owner_ref(&character_id);
+    let text: String = tasks
+        .run_inline(job, |cancel| async move {
+            let prompt = PromptMessage {
+                chat_options: ChatOptions {
+                    stream: false,
+                    ..Default::default()
+                },
+                messages: vec![PromptMessageItem {
+                    role: PromptRole::User,
+                    content: instruction,
+                    token: 0,
+                    images: vec![],
+                    source: Some(PromptSource::of("schedule")),
+                }],
+            };
+            ai.generate(
+                AiRequest {
+                    profile_id: fb.api_profile_id.clone(),
+                    model: fb.model.clone(),
+                    prompt,
+                },
+                &cancel,
+                |_| {},
+            )
+            .await
+            .map(|r| r.content)
+        })
+        .await?;
+
+    let pairs: Vec<(String, String)> = members.iter().map(|(id, name, _)| (id.clone(), name.clone())).collect();
+    let parsed = crate::service::chat::schedule_gen::parse_multi_week(&text, &pairs).map_err(|e| AppError::validation(e, None))?;
+    let name_map: std::collections::HashMap<&str, &str> = members.iter().map(|(id, name, _)| (id.as_str(), name.as_str())).collect();
+
+    let mut out = Vec::new();
+    for (mid, slots) in parsed {
+        let key = format!("cast:{mid}");
+        let existing = phone::get_phone_schedules(&state.db, &key).await.unwrap_or_default();
+        if existing.is_empty() {
+            phone::upsert_phone_schedules(&state.db, &key, &slots).await?;
+        } else {
+            phone::replace_phone_schedules_keep_prev(&state.db, &key, &slots).await?;
+        }
+        let name = name_map.get(mid.as_str()).copied().unwrap_or("").to_string();
+        out.push(CastScheduleResult { member_id: mid, name, slots });
+    }
+    Ok(out)
+}
+
 /// AI가 고치기 전 일과가 남아 있는가 (5-J-5, 되돌리기 단추)
 #[tauri::command]
 #[specta::specta]

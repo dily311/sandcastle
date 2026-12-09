@@ -4,7 +4,7 @@
 	import { _ } from "svelte-i18n";
 	import { Plus, Sparkles, Trash2 } from "@lucide/svelte";
 	import type { ScheduleSlot } from "$ipc/bindings";
-	import { Button, Dialog, IconButton, Input, Select, Switch } from "$shared/ui";
+	import { Button, Dialog, IconButton, Input, Switch } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
@@ -37,44 +37,8 @@
 	});
 
 	const WEEK = [1, 2, 3, 4, 5, 6, 0];
-	const ALL = [0, 1, 2, 3, 4, 5, 6];
 	const WEEKDAYS = [1, 2, 3, 4, 5];
-	const WEEKEND = [0, 6];
 
-	/** 기본 틀 (ADR-036 ②) — 하는 일은 지금 언어로 넣고, 그 뒤로는 사용자의 글 */
-	const templates = $derived<Record<string, Draft[]>>({
-		student: [
-			{ days: ALL, start: "00:00", end: "07:00", activity: $_("phoneSchedule.tpl.sleep"), busy: 0, sleep: true },
-			{ days: WEEKDAYS, start: "09:00", end: "15:00", activity: $_("phoneSchedule.tpl.class"), busy: 85, sleep: false },
-			{ days: WEEKDAYS, start: "12:00", end: "13:00", activity: $_("phoneSchedule.tpl.lunch"), busy: 30, sleep: false },
-			{ days: WEEKDAYS, start: "16:00", end: "18:00", activity: $_("phoneSchedule.tpl.club"), busy: 60, sleep: false },
-			{ days: ALL, start: "20:00", end: "22:00", activity: $_("phoneSchedule.tpl.homework"), busy: 50, sleep: false },
-		],
-		worker: [
-			{ days: ALL, start: "23:30", end: "07:00", activity: $_("phoneSchedule.tpl.sleep"), busy: 0, sleep: true },
-			{ days: WEEKDAYS, start: "08:00", end: "09:00", activity: $_("phoneSchedule.tpl.commute"), busy: 40, sleep: false },
-			{ days: WEEKDAYS, start: "09:00", end: "18:00", activity: $_("phoneSchedule.tpl.work"), busy: 85, sleep: false },
-			{ days: WEEKDAYS, start: "12:00", end: "13:00", activity: $_("phoneSchedule.tpl.lunch"), busy: 30, sleep: false },
-			{ days: WEEKEND, start: "10:00", end: "12:00", activity: $_("phoneSchedule.tpl.errands"), busy: 55, sleep: false },
-		],
-		night: [
-			{ days: ALL, start: "05:00", end: "13:00", activity: $_("phoneSchedule.tpl.sleep"), busy: 0, sleep: true },
-			{ days: ALL, start: "20:00", end: "02:00", activity: $_("phoneSchedule.tpl.nightWork"), busy: 80, sleep: false },
-			{ days: ALL, start: "15:00", end: "17:00", activity: $_("phoneSchedule.tpl.gym"), busy: 60, sleep: false },
-		],
-	});
-	const templateOptions = $derived([
-		{ value: "", label: $_("phoneSchedule.templatePick") },
-		{ value: "student", label: $_("phoneSchedule.tpl.student") },
-		{ value: "worker", label: $_("phoneSchedule.tpl.worker") },
-		{ value: "night", label: $_("phoneSchedule.tpl.nightOwl") },
-	]);
-
-	async function useTemplate(key: string) {
-		if (!key) return;
-		if (slots.length && !(await confirmAction({ title: $_("phoneSchedule.templateTitle"), message: $_("phoneSchedule.templateReplace"), confirmLabel: $_("phoneSchedule.templateUse") }))) return;
-		slots = templates[key].map((s) => ({ ...s, days: [...s.days] }));
-	}
 	function add() {
 		slots = [...slots, { days: [...WEEKDAYS], start: "09:00", end: "10:00", activity: "", busy: 50, sleep: false }];
 	}
@@ -100,7 +64,6 @@
 <Dialog bind:open title={subjectName ? $_("phoneSchedule.editTitleOf", { values: { name: subjectName } }) : $_("phoneSchedule.editTitle")} size="lg">
 	<div class="editor">
 		<div class="top">
-			<Select value="" options={templateOptions} aria-label={$_("phoneSchedule.templatePick")} onchange={(e) => void useTemplate(e.currentTarget.value)} />
 			<Button size="sm" variant="secondary" onclick={add}>{#snippet icon()}<Plus />{/snippet}{$_("phoneSchedule.addSlot")}</Button>
 			<Button size="sm" variant="secondary" loading={making} onclick={makeWithAi}>{#snippet icon()}<Sparkles />{/snippet}{$_("phoneSchedule.aiMake")}</Button>
 		</div>

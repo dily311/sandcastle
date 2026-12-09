@@ -1,9 +1,10 @@
 <script lang="ts">
 	// 캐릭터 페이지 "출연진" 탭 (M48-9, M50-6): 캐릭터 목록 같은 카드, 컨텍스트 메뉴(편집·온오프·캐릭터로 전환·삭제), 추가/가져오기
 	import { _ } from "svelte-i18n";
-	import { BookOpen, Calendar, Ellipsis, Pencil, Plus, Power, Trash2, UserPlus, UserRoundPlus } from "@lucide/svelte";
+	import { BookOpen, Calendar, Ellipsis, Pencil, Plus, Power, Sparkles, Trash2, UserPlus, UserRoundPlus } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import ScheduleEditor from "$features/phone/ScheduleEditor.svelte";
+	import CastScheduleBatchDialog from "$features/phone/CastScheduleBatchDialog.svelte";
 	import { phoneSchedule, scheduleKey } from "$features/phone/schedule.svelte";
 	import type { CastMember_Serialize as CastMember } from "$ipc/bindings";
 	import { Avatar, Badge, Button, ContextMenu, Dialog, IconButton, ItemCard, SplitButton, type MenuItem } from "$shared/ui";
@@ -31,6 +32,12 @@
 	/** 일과 편집 창에 연 출연진 */
 	let scheduleTarget = $state<CastMember | null>(null);
 	let scheduleOpen = $state(false);
+	let batchScheduleOpen = $state(false);
+	const batchMembers = $derived(
+		members
+			.filter((m) => m.enabled)
+			.map((m) => ({ id: m.id, name: m.name, avatar: m.avatar, fit: castFit(m.avatarFit), color: m.color })),
+	);
 	let cardMenu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; label: string } | null>(null);
 
 	$effect(() => {
@@ -122,6 +129,11 @@
 
 <div class="cast-tab">
 	<div class="bar">
+		{#if plugins.on("schedule") && batchMembers.length > 0}
+			<Button size="sm" variant="secondary" onclick={() => (batchScheduleOpen = true)}>
+				{#snippet icon()}<Sparkles />{/snippet}{$_("phoneSchedule.batchBtn")}
+			</Button>
+		{/if}
 		<SplitButton
 			size="sm"
 			label={$_("cast.add")}
@@ -193,6 +205,9 @@
 		subjectName={scheduleTarget.name}
 		onsaved={() => void phoneSchedule.refresh([sKey])}
 	/>
+{/if}
+{#if plugins.on("schedule") && batchMembers.length > 0}
+	<CastScheduleBatchDialog bind:open={batchScheduleOpen} {characterId} members={batchMembers} />
 {/if}
 
 <style>

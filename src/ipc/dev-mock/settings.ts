@@ -400,6 +400,16 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 		{ days: [6], start: "10:00", end: "15:00", activity: "마을 장터", busy: 55, sleep: false },
 		{ days: [0], start: "11:00", end: "14:00", activity: "호숫가 산책", busy: 20, sleep: false },
 	],
+	generate_cast_schedules: ({ memberIds }) => {
+		const sample: ScheduleSlot[] = [
+			{ days: [0, 1, 2, 3, 4, 5, 6], start: "23:30", end: "07:00", activity: "잠", busy: 0, sleep: true },
+			{ days: [1, 2, 3, 4, 5], start: "09:00", end: "18:00", activity: "일과", busy: 80, sleep: false },
+		];
+		return (memberIds as string[]).map((id) => {
+			schedules[`cast:${id}`] = sample;
+			return { memberId: id, name: id, slots: sample };
+		});
+	},
 	set_phone_schedule: ({ characterId, slots }) => {
 		schedules[characterId as string] = slots as ScheduleSlot[];
 		return null;

@@ -113,6 +113,8 @@ export const commands = {
 	 *  저장하지 않고 칸 목록을 돌려준다 — 편집 창이 채우고 사용자가 저장
 	 */
 	generatePhoneSchedule: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ScheduleSlot_Serialize[]>("generate_phone_schedule", { characterId }, options),
+	/**  다인봇 출연진 단체 AI 일과 만들기 */
+	generateCastSchedules: (characterId: string, memberIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<CastScheduleResult[]>("generate_cast_schedules", { characterId, memberIds }, options),
 	/**  AI가 고치기 전 일과가 남아 있는가 (5-J-5, 되돌리기 단추) */
 	phoneScheduleHasPrev: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("phone_schedule_has_prev", { characterId }, options),
 	/**  AI가 고치기 전 일과로 되돌리기 */
@@ -5582,6 +5584,11 @@ export type PhoneDataSummary_Serialize = {
 };
 
 /**  캐릭터의 지금 스케줄 상태 (폰 시계 기준). 스케줄이 없는 캐릭터는 None (5-A-3) */
+export type CastScheduleResult = {
+	memberId: string;
+	name: string;
+	slots: ScheduleSlot_Serialize[];
+};
 export type PhoneScheduleStatus = PhoneScheduleStatus_Serialize | PhoneScheduleStatus_Deserialize;
 
 /**  캐릭터의 지금 스케줄 상태 (폰 시계 기준). 스케줄이 없는 캐릭터는 None (5-A-3) */

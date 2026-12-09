@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
-	import { FileSearch, PictureInPicture2, ChevronDown, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Trash2, UserCog, X } from "@lucide/svelte";
+	import { FileSearch, PictureInPicture2, ChevronDown, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Sparkles, Trash2, UserCog, X } from "@lucide/svelte";
 	import { Avatar, Button, ChipPicker, Dialog, HelpTip, IconButton, ProfilePicker, SearchSelect, Switch, type ProfileOption } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { castStore } from "./castStore.svelte";
@@ -53,6 +53,7 @@
 	import SentPromptDialog from "./SentPromptDialog.svelte";
 	import ScheduleCard from "$features/phone/ScheduleCard.svelte";
 	import ScheduleDot from "$features/phone/ScheduleDot.svelte";
+	import CastScheduleBatchDialog from "$features/phone/CastScheduleBatchDialog.svelte";
 	import AppointmentsCard from "./AppointmentsCard.svelte";
 	import ChatPhoneView from "$features/phone/ChatPhoneView.svelte";
 	import { pluginSetting } from "$shared/stores/aiTools.svelte";
@@ -395,17 +396,19 @@
 		}
 	});
 	const activeScheduleCast = $derived.by(() => {
-		const out: { key: string; name: string; avatar: string | null; fit: ReturnType<typeof castFit>; color: string | null }[] = [];
+		const out: { id: string; key: string; name: string; avatar: string | null; fit: ReturnType<typeof castFit>; color: string | null }[] = [];
 		for (const m of castStore.byConv[conv.id] ?? []) {
 			if (!m.enabled || m.offHere) continue;
 			const key = scheduleKey("cast", m.id);
 			if (!key) continue;
-			out.push({ key, name: m.name, avatar: m.avatar, fit: castFit(m.avatarFit), color: m.color });
+			out.push({ id: m.id, key, name: m.name, avatar: m.avatar, fit: castFit(m.avatarFit), color: m.color });
 		}
 		return out;
 	});
 	const isMultiSchedule = $derived(activeScheduleCast.length > 0);
 	let openScheduleKey = $state<string | null>(null);
+	let batchScheduleOpen = $state(false);
+	let scheduleReloadSeq = $state(0);
 	$effect(() => {
 		void conv.id;
 		openScheduleKey = null;
@@ -429,6 +432,11 @@
 		<!-- 일과 (5-O-6-1): 다인봇이면 출연진 캐릭터 리스트(메인 봇은 세계관 설명이므로 제외), 단일 캐릭터면 기존 카드 -->
 		<div class="panel-body">
 			{#if isMultiSchedule}
+				<div class="sched-batch-bar">
+					<Button size="sm" variant="secondary" block onclick={() => (batchScheduleOpen = true)}>
+						{#snippet icon()}<Sparkles />{/snippet}{$_("phoneSchedule.batchBtn")}
+					</Button>
+				</div>
 				<ul class="sched-list" aria-label={$_("phoneSchedule.personPickAria")}>
 					{#each activeScheduleCast as p (p.key)}
 						{@const expanded = openScheduleKey === p.key}
@@ -448,13 +456,21 @@
 							</button>
 							{#if expanded}
 								<div class="sched-item-body">
-									<ScheduleCard characterId={p.key} subjectName={p.name} />
+									{#key scheduleReloadSeq}
+										<ScheduleCard characterId={p.key} subjectName={p.name} />
+									{/key}
 									<AppointmentsCard characterId={p.key} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
 								</div>
 							{/if}
 						</li>
 					{/each}
 				</ul>
+				<CastScheduleBatchDialog
+					bind:open={batchScheduleOpen}
+					characterId={conv.characterId}
+					members={activeScheduleCast}
+					ondone={() => (scheduleReloadSeq += 1)}
+				/>
 			{:else}
 				<section>
 					<h4>{$_("phoneUi.scheduleOf", { values: { name: library.character(conv.characterId)?.name ?? "" } })}</h4>
@@ -970,6 +986,9 @@
 		font-size: var(--text-xs);
 		font-weight: 600;
 		color: var(--text-muted);
+	}
+	.sched-batch-bar {
+		display: flex;
 	}
 	.sched-list {
 		display: flex;
