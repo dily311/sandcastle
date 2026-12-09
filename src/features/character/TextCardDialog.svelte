@@ -14,11 +14,12 @@
 	import { dropPaths, isImageAvif } from "$app/drop.svelte";
 	import { library } from "./library.svelte";
 	import { CARD_DESIGNS, CARD_FONTS, CARD_IMG_RATIO, CARD_SIZES, CARD_STYLES, blobBase64, cardBlob, palette, renderCard, maskText, type CardMask, type CardAlign, type CardDesign, type CardFont, type CardImgRatio, type CardStyle } from "./textCard";
+	import type { CardBlock } from "./selectionText";
 	import IconButton from "$/shared/ui/IconButton.svelte";
 	import Slider from "$/shared/ui/Slider.svelte";
 
 	interface Props {
-		card: { text: string; speaker?: string; time?: number } | null;
+		card: { text: string; blocks?: CardBlock[]; speaker?: string; time?: number } | null;
 		charId?: string;
 		convId?: string;
 		onclose: () => void;
@@ -64,7 +65,8 @@
 	});
 
 	// 고른 옵션은 이번 실행 동안 기억 (다음 카드도 같은 모양으로)
-	const opts = $state({ imgRatio: "1:1" as CardImgRatio, design: "none" as CardDesign, style: "theme" as CardStyle, txtShadow: false, font: "app" as CardFont, bold: 500, align: "start" as CardAlign, lineSpacing: "", paragraphSpacing: "0.8", size: "0", background: null as string | null, backgroundOverlay: false, speaker: true, time: false });
+	const opts = $state({ imgRatio: "1:1" as CardImgRatio, design: "none" as CardDesign, style: "theme" as CardStyle, txtShadow: false, font: "app" as CardFont, bold: 500, align: "start" as CardAlign, lineSpacing: "", paragraphSpacing: "0.8", size: "0", background: null as string | null, backgroundOverlay: false, includeImages: true, speaker: true, time: false });
+	const hasInlineImages = $derived(!!card?.blocks?.some((b) => b.kind === "image"));
 	const defaultLineSpacing = $derived(opts.design === "letter" ? 1.9 : 1.6);
 	// 숨길 말·대체어 (5-E-11): 카드 글에만 적용, 이 기기에 기억 (욕설·금지어 목록은 매번 다시 쓰기 번거로움)
 	const MASK_KEY = "sc.card.mask";
@@ -103,8 +105,11 @@
 
 	$effect(() => {
 		if (!card) return;
+		const maskRule = { hide: mask.hide, replace: mask.replace };
 		const input = {
-			text: maskText(card.text, { hide: mask.hide, replace: mask.replace }),
+			text: maskText(card.text, maskRule),
+			blocks: card.blocks?.map((b) => (b.kind === "text" ? { kind: "text" as const, text: maskText(b.text, maskRule) } : b)),
+			includeImages: opts.includeImages,
 			speaker: opts.speaker ? card.speaker : undefined,
 			caption: opts.time && card.time ? stamp(card.time) : undefined,
 			imgRatio: opts.imgRatio,
@@ -222,6 +227,9 @@
 			</label>
 			<label class="field"><span>{$_("textCard.hideWordsLabel")}</span><Textarea bind:value={mask.hide} rows={1} autosize maxRows={4} placeholder={$_("textCard.hideWordsPlaceholder")} aria-label={$_("textCard.hideWordsLabel")} /></label>
 			<label class="field"><span>{$_("textCard.replaceWordsLabel")}</span><Textarea bind:value={mask.replace} rows={1} autosize maxRows={4} placeholder={$_("textCard.replaceWordsPlaceholder")} aria-label={$_("textCard.replaceWordsLabel")} /></label>
+			{#if hasInlineImages}
+				<div class="toggle"><span>{$_("textCard.includeImagesLabel")}</span><Switch checked={opts.includeImages} label={$_("textCard.includeImagesLabel")} hideLabel onchange={(v) => (opts.includeImages = v)} /></div>
+			{/if}
 			{#if card?.speaker}
 				<div class="toggle"><span>{$_("textCard.showSpeakerLabel")}</span><Switch checked={opts.speaker} label={$_("textCard.showSpeakerLabel")} hideLabel onchange={(v) => (opts.speaker = v)} /></div>
 			{/if}

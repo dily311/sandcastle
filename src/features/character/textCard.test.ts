@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { maskText } from "./textCard";
-import { extractRangeText } from "./selectionText";
+import { extractRangeBlocks, extractRangeText } from "./selectionText";
+import { NOT_BODY } from "./highlight";
 
 describe("maskText (5-E-11)", () => {
 	it("숨길 말은 같은 길이의 ●로, 대체어는 바꿔서", () => {
@@ -14,7 +15,7 @@ describe("maskText (5-E-11)", () => {
 	});
 });
 
-describe("extractRangeText (북마크·텍스트 카드 줄바꿈 보존)", () => {
+describe("extractRangeText / extractRangeBlocks (북마크·텍스트 카드 줄바꿈 및 이미지 에셋 보존)", () => {
 	it("<br>과 여러 <p>/<div> 블록을 선택할 때 줄바꿈이 보존된다", () => {
 		const host = document.createElement("div");
 		host.id = "msg-1";
@@ -24,6 +25,25 @@ describe("extractRangeText (북마크·텍스트 카드 줄바꿈 보존)", () =
 			const range = document.createRange();
 			range.selectNodeContents(host);
 			expect(extractRangeText(host, range, () => false)).toBe("첫째 줄\n둘째 줄\n셋째 줄\n넷째 줄");
+		} finally {
+			host.remove();
+		}
+	});
+
+	it("선택 범위에 포함된 <cg> 이미지 에셋이 텍스트 순서대로 추출되고 figcaption은 제외된다", () => {
+		const host = document.createElement("div");
+		host.id = "msg-2";
+		host.innerHTML = `<div class="md"><p>위 문단</p></div><figure class="cg sc-cg"><img src="https://example.com/smile.png" alt="smile" /><figcaption>smile</figcaption></figure><div class="md"><p>아래 문단</p></div>`;
+		document.body.appendChild(host);
+		try {
+			const range = document.createRange();
+			range.selectNodeContents(host);
+			const blocks = extractRangeBlocks(host, range, (el) => !!el?.closest(NOT_BODY));
+			expect(blocks).toEqual([
+				{ kind: "text", text: "위 문단" },
+				{ kind: "image", src: "https://example.com/smile.png", alt: "smile" },
+				{ kind: "text", text: "아래 문단" },
+			]);
 		} finally {
 			host.remove();
 		}

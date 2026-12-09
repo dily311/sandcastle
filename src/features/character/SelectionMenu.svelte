@@ -1,6 +1,8 @@
 <script lang="ts" module>
+	import type { CardBlock } from "./selectionText";
 	export interface CardInput {
 		text: string;
+		blocks?: CardBlock[];
 		speaker?: string;
 		time?: number;
 	}
@@ -13,7 +15,7 @@
 	import { Bookmark, IdCard } from "@lucide/svelte";
 	import { _ } from "svelte-i18n";
 	import { bookmarks } from "./bookmarks";
-	import { extractRangeText } from "./selectionText";
+	import { extractRangeBlocks } from "./selectionText";
 	import type { Conversation } from "./library.svelte";
 	import { metaOf, type ChatSession } from "./session.svelte";
 
@@ -30,11 +32,11 @@
 	}
 	let { scroller, conv, session, characterName, disabled = false, oncard }: Props = $props();
 
-	let bar = $state<{ x: number; y: number; text: string; messageId: string } | null>(null);
+	let bar = $state<{ x: number; y: number; text: string; blocks: CardBlock[]; messageId: string } | null>(null);
 	/** 본문이 아닌 곳 — 칠할 때(highlight.ts)와 같은 목록 */
 	const inMeta = (n: Element | null) => !!n?.closest(NOT_BODY);
 	/** 고른 글 중 한 메시지 본문에 든 부분. 끝까지 끌어 도구 줄·다음 칸까지 넘어가도 본문만 잘라 쓴다 */
-	function pickedText(): { text: string; messageId: string; rect: DOMRect } | null {
+	function pickedText(): { text: string; blocks: CardBlock[]; messageId: string; rect: DOMRect } | null {
 		const sel = window.getSelection();
 		if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
 		const el = (n: Node | null) => (n instanceof Element ? n : (n?.parentElement ?? null));
@@ -42,8 +44,12 @@
 		const block = el(sel.anchorNode)?.closest<HTMLElement>("[id^=msg-]") ?? el(sel.focusNode)?.closest<HTMLElement>("[id^=msg-]");
 		if (!block || !scroller?.contains(block)) return null;
 		const range = sel.getRangeAt(0);
-		const text = extractRangeText(block, range, inMeta);
-		return text ? { text, messageId: block.id.slice(4), rect: range.getBoundingClientRect() } : null;
+		const blocks = extractRangeBlocks(block, range, inMeta);
+		const text = blocks
+			.filter((b): b is { kind: "text"; text: string } => b.kind === "text")
+			.map((b) => b.text)
+			.join("\n");
+		return blocks.length ? { text, blocks, messageId: block.id.slice(4), rect: range.getBoundingClientRect() } : null;
 	}
 
 	const coarse = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
@@ -61,7 +67,7 @@
 		const x = Math.min(Math.max(p.rect.left + p.rect.width / 2, 72), window.innerWidth - 72);
 		const above = p.rect.top > 56;
 		const y = above ? p.rect.top - 8 : p.rect.bottom + 8;
-		bar = { x, y: above ? y : y, text: p.text, messageId: p.messageId };
+		bar = { x, y: above ? y : y, text: p.text, blocks: p.blocks, messageId: p.messageId };
 	}
 
 	function scheduleShow(delay: number) {
@@ -123,12 +129,12 @@
 	function cardSelection() {
 		const m = bar;
 		bar = null;
-		if (m) oncard({ ...speakerOf(m.messageId), text: m.text });
+		if (m) oncard({ ...speakerOf(m.messageId), text: m.text, blocks: m.blocks });
 	}
 	async function bookmarkSelection() {
 		const m = bar;
 		bar = null;
-		if (!m || !conv) return;
+		if (!m || !conv || !m.text) return;
 		const msg = session?.messages.find((x) => x.id === m.messageId);
 		await bookmarks.add(conv, m.messageId, m.text, msg ? (metaOf(msg).swipeId ?? 0) : 0);
 		window.getSelection()?.removeAllRanges();
@@ -144,9 +150,11 @@
 		aria-label={$_("textCard.selToolbarAria")}
 		style={docked ? undefined : `left: ${bar.x}px; top: ${bar.y}px;`}
 	>
-		<button type="button" onmousedown={(e) => e.preventDefault()} onclick={() => void bookmarkSelection()}>
-			<Bookmark size={13} /><span>{$_("textCard.selBookmark")}</span>
-		</button>
+		{#if bar.text}
+			<button type="button" onmousedown={(e) => e.preventDefault()} onclick={() => void bookmarkSelection()}>
+				<Bookmark size={13} /><span>{$_("textCard.selBookmark")}</span>
+			</button>
+		{/if}
 		<button type="button" onmousedown={(e) => e.preventDefault()} onclick={cardSelection}>
 			<IdCard size={13} /><span>{$_("textCard.selCard")}</span>
 		</button>

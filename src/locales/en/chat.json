@@ -1001,6 +1001,7 @@
 		"replaceWordsPlaceholder": "original=replacement (one per line)",
 		"showSpeakerLabel": "Show Speaker Name",
 		"showTimeLabel": "Show Timestamp",
+		"includeImagesLabel": "Include Image Assets",
 		"design_none": "None",
 		"design_footnote": "Footnote",
 		"design_bubble": "Speech Bubble",

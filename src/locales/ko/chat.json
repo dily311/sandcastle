@@ -1001,6 +1001,7 @@
 		"replaceWordsPlaceholder": "원래=바꿀 말 (한 줄에 하나)",
 		"showSpeakerLabel": "이름 넣기",
 		"showTimeLabel": "답변 시간 표시",
+		"includeImagesLabel": "이미지 에셋 포함",
 		"design_none": "없음",
 		"design_footnote": "각주",
 		"design_bubble": "말풍선",

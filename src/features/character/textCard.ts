@@ -6,6 +6,7 @@ import { Lexer, type Token, type Tokens } from "marked";
 import { drawCover, fillGradient, gradientOf } from "$shared/ui/backgrounds";
 import { fontFamilyOf } from "$shared/ui/userFont";
 import { fileSrc } from "$shared/ipc/file";
+import type { CardBlock } from "./selectionText";
 
 const tr = (key: string) => get(_)(key);
 
@@ -62,6 +63,10 @@ export interface CardColors {
 
 export interface CardInput {
 	text: string;
+	/** 발췌한 본문 블록(텍스트·이미지 에셋 순서 보존) */
+	blocks?: CardBlock[];
+	/** 발췌 범위에 포함된 이미지 에셋을 카드에 함께 그릴지 (기본 true) */
+	includeImages?: boolean;
 	/** 말한 사람 (넣지 않으면 없음) */
 	speaker?: string;
 	/** 작은 글씨 (답변 시간 등) */
@@ -408,11 +413,15 @@ function drawRichLine(ctx: CanvasRenderingContext2D, line: RichLine, x: number, 
 }
 
 const imageCache = new Map<string, Promise<HTMLImageElement | null>>();
+function resolveImageUrl(pathOrUrl: string): string | null {
+	if (/^(https?:|asset:|data:|blob:|\/)/i.test(pathOrUrl)) return pathOrUrl;
+	return fileSrc(pathOrUrl);
+}
 function loadImage(path: string): Promise<HTMLImageElement | null> {
 	let p = imageCache.get(path);
 	if (!p) {
 		p = new Promise((resolve) => {
-			const src = fileSrc(path);
+			const src = resolveImageUrl(path);
 			if (!src) return resolve(null);
 			const img = new Image();
 			img.crossOrigin = "anonymous";
@@ -423,6 +432,47 @@ function loadImage(path: string): Promise<HTMLImageElement | null> {
 		imageCache.set(path, p);
 	}
 	return p;
+}
+
+type FlowItem =
+	| { kind: "line"; line: RichLine }
+	| { kind: "image"; img: HTMLImageElement; w: number; h: number; gapAfter: number };
+
+function drawFlow(
+	ctx: CanvasRenderingContext2D,
+	items: FlowItem[],
+	startY: number,
+	left: number,
+	right: number,
+	anchorX: number,
+	lh: number,
+	paragraphGap: number,
+	size: number,
+	bold: number,
+	family: string,
+	align: CanvasTextAlign,
+	fg: string,
+	accent: string,
+): number {
+	let y = startY;
+	for (const item of items) {
+		if (item.kind === "line") {
+			y += lh;
+			drawRichLine(ctx, item.line, anchorX, y - (lh - size) / 2, size, bold, family, align, fg, accent);
+			if (item.line.paragraphAfter) y += paragraphGap;
+		} else {
+			const imgX = Math.round((left + right - item.w) / 2);
+			ctx.save();
+			ctx.shadowBlur = 0;
+			ctx.shadowColor = "transparent";
+			roundRect(ctx, imgX, y, item.w, item.h, 16);
+			ctx.clip();
+			ctx.drawImage(item.img, imgX, y, item.w, item.h);
+			ctx.restore();
+			y += item.h + item.gapAfter;
+		}
+	}
+	return y;
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -486,25 +536,60 @@ export async function renderCard(input: CardInput): Promise<HTMLCanvasElement> {
 			break;
 	}
 
+	// 발췌 블록(텍스트 + 이미지 에셋) 준비
+	const rawBlocks: CardBlock[] = input.blocks?.length ? input.blocks : text ? [{ kind: "text", text }] : [];
+	const loadedBlocks = await Promise.all(
+		rawBlocks.map(async (b) => {
+			if (b.kind === "text") {
+				const t = b.text.trim().slice(0, 2000);
+				return t ? ({ kind: "text" as const, lines: markdownLines(t) }) : null;
+			}
+			if (input.includeImages === false) return null;
+			const img = await loadImage(b.src);
+			if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+			return { kind: "image" as const, img };
+		}),
+	);
+	const parsedBlocks = loadedBlocks.filter((b): b is NonNullable<typeof b> => b !== null);
+	const imgCount = parsedBlocks.filter((b) => b.kind === "image").length;
+	const baseImgMaxH = imgCount > 0 ? Math.round((H * (imgCount === 1 ? 0.44 : 0.56)) / imgCount) : 0;
+
 	let size = input.size > 0 ? input.size : auto;
+	let imgScale = 1;
 	let lh = 0;
 	let paragraphGap = 0;
 	let bodyH = 0;
-	const parsedLines = markdownLines(text);
-	let lines: RichLine[] = [];
+	let flow: FlowItem[] = [];
 	let speakerH = 0;
 	let panelH = 0;
 	for (;;) {
 		lh = Math.round(size * (input.lineSpacing ?? (design === "letter" ? 1.9 : 1.6)));
 		paragraphGap = Math.round(size * (input.paragraphSpacing ?? 0.8));
 		measure.font = `${bold} ${size}px ${family}`;
-		lines = wrapMarkdown(measure, parsedLines, textW, size, bold, family);
+		flow = [];
+		const imgMaxH = Math.max(120, Math.round(baseImgMaxH * imgScale));
+		const imgGap = Math.max(16, paragraphGap);
+		for (let bi = 0; bi < parsedBlocks.length; bi++) {
+			const blk = parsedBlocks[bi];
+			const isLast = bi === parsedBlocks.length - 1;
+			if (blk.kind === "text") {
+				const wrapped = wrapMarkdown(measure, blk.lines, textW, size, bold, family);
+				if (wrapped.length && !isLast) wrapped[wrapped.length - 1].paragraphAfter = true;
+				for (const line of wrapped) flow.push({ kind: "line", line });
+			} else {
+				const ratio = Math.min(textW / blk.img.naturalWidth, imgMaxH / blk.img.naturalHeight);
+				const w = Math.max(1, Math.round(blk.img.naturalWidth * ratio));
+				const h = Math.max(1, Math.round(blk.img.naturalHeight * ratio));
+				flow.push({ kind: "image", img: blk.img, w, h, gapAfter: isLast ? 0 : imgGap });
+			}
+		}
 		speakerH = input.speaker ? Math.round(size * 1.5) : 0;
-		bodyH = lines.reduce((height, line) => height + lh + (line.paragraphAfter ? paragraphGap : 0), 0);
+		bodyH = flow.reduce((height, item) => height + (item.kind === "line" ? lh + (item.line.paragraphAfter ? paragraphGap : 0) : item.h + item.gapAfter), 0);
 		panelH = pad * 2 + bodyH + speakerH + captionH + (design === "footnote" ? 30 : 0);
 		const need = panelH + inset * 2 + tailH + (design === "bubble" && input.speaker ? speakerH : 0);
-		if (need <= H || size <= 18) break;
-		size -= 2;
+		if (need <= H || (size <= 18 && (imgCount === 0 || imgScale <= 0.45))) break;
+		if (size > 18) size -= 2;
+		if (imgCount > 0 && imgScale > 0.45) imgScale *= 0.9;
 	}
 	const canvas = document.createElement("canvas");
 	canvas.width = W;
@@ -547,11 +632,7 @@ export async function renderCard(input: CardInput): Promise<HTMLCanvasElement> {
 			y += speakerH;
 		}
 		ctx.fillStyle = fg;
-		for (const line of lines) {
-			y += lh;
-			drawRichLine(ctx, line, nx, y - (lh - size) / 2, size, bold, family, align, fg, input.colors?.accent || c.accent);
-			if (line.paragraphAfter) y += paragraphGap;
-		}
+		y = drawFlow(ctx, flow, y, pad, W - pad, nx, lh, paragraphGap, size, bold, family, align, fg, input.colors?.accent || c.accent);
 		if (input.caption) {
 			ctx.font = `400 28px ${family}`;
 			ctx.fillStyle = hasBg ? "rgba(255,255,255,0.8)" : c.muted;
@@ -580,11 +661,7 @@ export async function renderCard(input: CardInput): Promise<HTMLCanvasElement> {
 		}
 		ctx.shadowColor = "rgba(0,0,0,0.8)";
 		ctx.shadowBlur = 8;
-		for (const line of lines) {
-			y += lh;
-			drawRichLine(ctx, line, sx, y - (lh - size) / 2, size, bold, family, align, input.colors?.text || "#ffffff", input.colors?.accent || c.accent);
-			if (line.paragraphAfter) y += paragraphGap;
-		}
+		y = drawFlow(ctx, flow, y, pad, W - pad, sx, lh, paragraphGap, size, bold, family, align, input.colors?.text || "#ffffff", input.colors?.accent || c.accent);
 		ctx.shadowBlur = 0;
 		if (input.caption) {
 			ctx.fillStyle = "rgba(255,255,255,0.7)";
@@ -660,11 +737,7 @@ export async function renderCard(input: CardInput): Promise<HTMLCanvasElement> {
 		y += speakerH;
 	}
 	ctx.fillStyle = c.text;
-	for (const line of lines) {
-		y += lh;
-		drawRichLine(ctx, line, tx, y - (lh - size) / 2, size, bold, family, align, c.text, input.colors?.accent || c.accent);
-		if (line.paragraphAfter) y += paragraphGap;
-	}
+	y = drawFlow(ctx, flow, y, px + pad, px + pw - pad, tx, lh, paragraphGap, size, bold, family, align, c.text, input.colors?.accent || c.accent);
 	// 편지·미니멀: 이름은 글 아래 서명처럼
 	if (input.speaker && (design === "letter" || design === "minimal")) {
 		y += Math.round(size * 1.3);
