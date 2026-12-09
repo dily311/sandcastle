@@ -154,6 +154,23 @@ pub async fn set_character_cover(app: tauri::AppHandle, state: State<'_, AppStat
     Ok(conversation::get_character(&state.db, &id).await?)
 }
 
+/// 대화 커버 그림 (M50-7): 캐릭터 페이지 채팅 카드에 보임. 고른 그림을 캐릭터 커버 폴더로 복사해 `meta.cover`에. 없으면 지움
+#[tauri::command]
+#[specta::specta]
+pub async fn set_conversation_cover(app: tauri::AppHandle, state: State<'_, AppState>, id: String, path: Option<String>) -> Result<Conversation> {
+    // 복제한 대화가 같은 파일을 가리킬 수 있어 예전 파일은 지우지 않는다
+    conversation::get_conversation(&state.db, &id)
+        .await
+        .map_err(|_| AppError::not_found(format!("대화를 찾을 수 없습니다: {id}")))?;
+    let dir = crate::commands::character_image::app_data_dir(&app)?.join("characters").join("covers");
+    let cover = match path {
+        Some(src) => Some(copy_avatar(&dir, &src, "conv-cover")?),
+        None => None,
+    };
+    crate::db::chat_ui::patch_conversation_meta(&state.db, &id, &json!({ "cover": cover })).await?;
+    Ok(conversation::get_conversation(&state.db, &id).await?)
+}
+
 /// 커버에서 보일 세로 위치 (0 위 ~ 100 아래)
 #[tauri::command]
 #[specta::specta]

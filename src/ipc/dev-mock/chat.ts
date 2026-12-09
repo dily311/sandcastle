@@ -759,6 +759,14 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		if (m) m.meta = meta as never;
 		return null;
 	},
+	set_conversation_cover: ({ id, path }) => {
+		const c = conv(id);
+		const meta: Record<string, unknown> = { ...((c.meta as object) ?? {}) };
+		if (path) meta.cover = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 10"><rect width="16" height="10" fill="#7fb7a4"/></svg>');
+		else delete meta.cover;
+		c.meta = meta as never;
+		return c;
+	},
 	patch_conversation_meta: ({ id, patch }) => {
 		const c = conv(id);
 		const meta: Record<string, unknown> = { ...((c.meta as object) ?? {}) };

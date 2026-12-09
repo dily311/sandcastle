@@ -5,7 +5,7 @@
 	import { jobs, SKIPPED } from "$shared/stores/jobs.svelte";
 	import { lastAt } from "$features/character/library.svelte";
 	import { trashHint, trashedToast } from "$shared/trash";
-	import { Camera, Copy, ImagePlus, Move, Pin, PinOff, X as XIcon, ChevronRight, Download, Ellipsis, Gamepad2, MessageSquarePlus, Pencil, Plus, Star, StarOff, Trash2, Upload, UserRound, Users } from "@lucide/svelte";
+	import { Camera, Copy, ImagePlus, LayoutGrid, List, Move, Pin, PinOff, X as XIcon, ChevronRight, Download, Ellipsis, Gamepad2, MessageSquarePlus, Pencil, Plus, Star, StarOff, Trash2, Upload, UserRound, Users } from "@lucide/svelte";
 	import type { GameProject_Serialize as GameProject } from "$ipc/bindings";
 	import { Avatar, Badge, Button, ContextMenu, ItemCard, ListToolbar, SelectBar, SplitButton, Dialog, EmptyState, IconButton, Segmented, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
@@ -328,6 +328,25 @@
 	$effect(() => {
 		if (tab === "cast" && !castMembers.length) tab = "overview";
 	});
+	// 채팅 목록 보기: 목록 ↔ 카드 (M50-7, 이 기기에 기억)
+	const CONV_VIEW_KEY = "sc.characterPage.convView";
+	let convView = $state<"list" | "cards">(localStorage.getItem(CONV_VIEW_KEY) === "cards" ? "cards" : "list");
+	function toggleConvView() {
+		convView = convView === "cards" ? "list" : "cards";
+		localStorage.setItem(CONV_VIEW_KEY, convView);
+	}
+	const convCover = (c: Conversation) => {
+		const v = (c.meta as { cover?: unknown } | null)?.cover;
+		return typeof v === "string" && v ? v : null;
+	};
+	async function setConvCover(c: Conversation, remove = false) {
+		let path: string | null = null;
+		if (!remove) {
+			[path] = await pickFiles([IMAGE_FILES], false);
+			if (!path) return;
+		}
+		await library.setCover(c.id, path);
+	}
 	// 채팅 목록 찾기·거르기·정렬
 	let convQuery = $state("");
 	let convFilter = $state("all");
@@ -536,7 +555,9 @@
 						if (d) open(c.characterId, d.id);
 					},
 				},
-				{ label: $_("characterPage.exportMenu"), icon: Download, onselect: () => convActions.exportMenu(c) },
+				{ label: convCover(c) ? $_("characterPage.changeConvCover") : $_("characterPage.addConvCover"), icon: ImagePlus, separator: true, onselect: () => void setConvCover(c) },
+				...(convCover(c) ? [{ label: $_("characterPage.removeConvCover"), icon: XIcon, onselect: () => void setConvCover(c, true) }] : []),
+				{ label: $_("characterPage.exportMenu"), icon: Download, separator: true, onselect: () => convActions.exportMenu(c) },
 				{ label: $_("common.delete"), icon: Trash2, danger: true, separator: true, onselect: () => convActions.remove(c) },
 			],
 		};
@@ -731,9 +752,39 @@
 			{:else}
 				{#if recent.length}
 					<div class="sub-toolbar">
-						<ListToolbar bind:query={convQuery} bind:filter={convFilter} bind:sort={convSort} placeholder={$_("characterPage.convSearchPlaceholder")} filters={CONV_FILTERS} sorts={CONV_SORTS} />
+						<ListToolbar bind:query={convQuery} bind:filter={convFilter} bind:sort={convSort} placeholder={$_("characterPage.convSearchPlaceholder")} filters={CONV_FILTERS} sorts={CONV_SORTS}>
+							<IconButton size="sm" label={convView === "cards" ? $_("characterPage.viewList") : $_("characterPage.viewCards")} active={convView === "cards"} onclick={toggleConvView}>
+								{#if convView === "cards"}<LayoutGrid />{:else}<List />{/if}
+							</IconButton>
+						</ListToolbar>
 					</div>
 				{/if}
+				{#if convView === "cards" && filteredRecent.length}
+					<!-- 카드 보기 (M50-7): 대화 커버(없으면 캐릭터 커버·아바타) -->
+					<div class="conv-grid">
+						{#each convPager.take(filteredRecent) as c (c.id)}
+							{@const cover = convCover(c)}
+							<ItemCard
+								title={c.title}
+								meta={$_("characterPage.lastActiveMeta", { values: { when: relative(lastAt(c)), count: c.messageCount } })}
+								image={fileSrc(cover) ?? fileSrc(character.cover) ?? fileSrc(character.avatar)}
+								imagePosition={!cover && character.cover ? `center ${character.coverY ?? 50}%` : undefined}
+								onclick={() => open(character.id, c.id)}
+								oncontextmenu={(e) => openConvMenu(e, c)}
+							>
+								{#snippet fallback()}
+									<Avatar name={character.name} color={character.color} size={48} />
+								{/snippet}
+								{#snippet titleAfter()}
+									{#if c.pinned}<Pin size={13} />{/if}
+								{/snippet}
+								{#snippet menu()}
+									<IconButton size="sm" label={$_("characterPage.itemMenuAria", { values: { title: c.title } })} onclick={(e) => openConvMenu(e, c)}><Ellipsis /></IconButton>
+								{/snippet}
+							</ItemCard>
+						{/each}
+					</div>
+				{:else}
 				<ul class="recent">
 					{#each convPager.take(filteredRecent) as c (c.id)}
 						<li class="recent-row" oncontextmenu={(e) => openConvMenu(e, c)}>
@@ -749,6 +800,7 @@
 						<li class="none">{recent.length ? $_("characterPage.noResults") : $_("characterPage.noConvsYet")}</li>
 					{/each}
 				</ul>
+				{/if}
 				<ShowMore pager={convPager} total={filteredRecent.length} />
 			{/if}
 		</div>
@@ -1061,6 +1113,12 @@
 	.intro {
 		margin-top: var(--space-5);
 		line-height: 1.8;
+	}
+	.conv-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(220px, 45%), 1fr));
+		gap: var(--space-3);
+		margin-top: var(--space-3);
 	}
 	.recent {
 		list-style: none;

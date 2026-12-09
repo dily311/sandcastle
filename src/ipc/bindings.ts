@@ -564,6 +564,8 @@ export const commands = {
 	setCharacterCover: (id: string, path: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("set_character_cover", { id, path }, options),
 	/**  커버에서 보일 세로 위치 (0 위 ~ 100 아래) */
 	setCharacterCoverPosition: (id: string, y: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_character_cover_position", { id, y }, options),
+	/**  대화 커버 그림 (M50-7): 캐릭터 페이지 채팅 카드에 보임. 고른 그림을 캐릭터 커버 폴더로 복사해 `meta.cover`에. 없으면 지움 */
+	setConversationCover: (id: string, path: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_conversation_cover", { id, path }, options),
 	/**
 	 *  캐릭터 페이지 다중 프로필 이미지 추가 (5-Q-2). 고른 이미지를 `characters/<id>/photos/`에 복사해 붙인다.
 	 *  대표 아바타가 비어 있으면 첫 번째 추가 이미지를 대표 아바타로도 설정한다.

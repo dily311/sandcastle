@@ -240,6 +240,13 @@ class Library {
 		return conv;
 	}
 
+	/** 대화 커버 그림 (M50-7): 경로를 주면 복사해 붙이고, null이면 지움 */
+	async setCover(id: string, path: string | null) {
+		const conv = await call(commands.setConversationCover(id, path), src);
+		this.put(conv);
+		return conv;
+	}
+
 	async patchMeta(id: string, patch: Record<string, unknown>) {
 		const conv = await call(commands.patchConversationMeta(id, patch as never), src);
 		this.put(conv);
