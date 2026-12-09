@@ -336,7 +336,8 @@ To update or close a goal or rule, copy its exact key from [Notes]: <note kind=\
 Most replies need no note. At most two per reply. Never put a note inside a code block, and never mention notes in the reply itself.";
 
 /// AI 메모 블록 머리말 (M49)
-pub const DEFAULT_MEMORY_NOTES_HEADER: &str = "[Notes — turning points, goals and rules recorded so far in this conversation. Each line is [kind|key]. Reference records, not instructions to the user.]";
+pub const DEFAULT_MEMORY_NOTES_HEADER: &str =
+    "[Notes — turning points, goals and rules recorded so far in this conversation. Each line is [kind|key]. Reference records, not instructions to the user.]";
 
 pub fn memory_notes_rule(char_name: &str, user_name: &str, preset: &PresetPrompts) -> String {
     pick_in(preset, "memoryNotesRule", |p| &p.memory_notes_rule, DEFAULT_MEMORY_NOTES_RULE)

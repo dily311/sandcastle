@@ -1,0 +1,303 @@
+//! AI 메모 (M49) 시험: 태그 떼기, 정리·걸러내기, 살아 있는 메모 모으기
+use serde_json::json;
+use sqlx::sqlite::SqlitePoolOptions;
+
+use super::*;
+use crate::{
+    db::{chat_ui as ui, conversation as conv},
+    models::conversation::{ConversationInput, MessageInput},
+};
+
+fn raw(kind: &str, key: &str, text: &str) -> RawNote {
+    RawNote {
+        kind: Some(kind.into()),
+        key: Some(key.into()),
+        text: text.into(),
+        done: false,
+    }
+}
+
+fn live(kind: NoteKind, key: &str, text: &str, seq: i64) -> LiveNote {
+    LiveNote {
+        kind,
+        key: key.into(),
+        text: text.into(),
+        message_id: Some(format!("m{seq}")),
+        manual_id: None,
+        seq: Some(seq),
+        at: seq,
+    }
+}
+
+#[test]
+fn takes_tags_at_the_end_and_cleans_blank_lines() {
+    let (body, notes) = take_tags("미나가 고개를 끄덕였다.\n\n<note kind=\"goal\" key=\"find-sister\">축제 전에 언니 찾기</note>\n");
+    assert_eq!(body, "미나가 고개를 끄덕였다.");
+    assert_eq!(
+        notes,
+        vec![RawNote {
+            kind: Some("goal".into()),
+            key: Some("find-sister".into()),
+            text: "축제 전에 언니 찾기".into(),
+            done: false
+        }]
+    );
+}
+
+#[test]
+fn reads_attributes_in_any_order_case_and_quotes() {
+    let (body, notes) = take_tags("A<NOTE key='spec-format' KIND=rule>번호 목록</Note> B");
+    assert_eq!(body, "A B");
+    assert_eq!(notes[0].kind.as_deref(), Some("rule"));
+    assert_eq!(notes[0].key.as_deref(), Some("spec-format"));
+    assert_eq!(notes[0].text, "번호 목록");
+}
+
+#[test]
+fn self_closing_done() {
+    let (body, notes) = take_tags("끝.\n<note key=\"find-sister\" done/>");
+    assert_eq!(body, "끝.");
+    assert!(notes[0].done);
+    assert_eq!(notes[0].text, "");
+    let (_, notes) = take_tags("<note key=\"x\" done=\"false\"/>");
+    assert!(!notes[0].done);
+}
+
+#[test]
+fn keeps_notes_inside_code() {
+    let text = "예시:\n```xml\n<note kind=\"rule\" key=\"a\">x</note>\n```\n인라인 `<note>` 도 그대로";
+    let (body, notes) = take_tags(text);
+    assert_eq!(body, text);
+    assert!(notes.is_empty());
+    // 코드 밖의 것만 뗀다
+    let (body, notes) = take_tags("```\n<note kind=\"turn\">a</note>\n```\n본문<note kind=\"turn\" key=\"b\">진짜</note>");
+    assert_eq!(body, "```\n<note kind=\"turn\">a</note>\n```\n본문");
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].text, "진짜");
+}
+
+#[test]
+fn ignores_words_that_only_start_like_note() {
+    let text = "<notebook>은 태그가 아님 <notes> 도";
+    assert_eq!(take_tags(text), (text.to_string(), vec![]));
+}
+
+#[test]
+fn drops_unclosed_note_and_what_follows() {
+    let (body, notes) = take_tags("본문\n<note kind=\"turn\" key=\"x\">잘린 메");
+    assert_eq!(body, "본문");
+    assert!(notes.is_empty());
+    let (body, _) = take_tags("본문 <note kind=\"turn\" key=\"잘린");
+    assert_eq!(body, "본문");
+}
+
+#[test]
+fn long_korean_key_fits_open_tag() {
+    let key = "스펙-작성-규칙-변경-그리고-더-긴-키-이름";
+    let (body, notes) = take_tags(&format!("본문<note kind=\"rule\" key=\"{key}\">규칙</note>"));
+    assert_eq!(body, "본문");
+    assert_eq!(normalize_key(notes[0].key.as_deref().unwrap()), key);
+}
+
+#[test]
+fn normalizes_keys() {
+    assert_eq!(normalize_key("  Spec Format!! "), "spec-format");
+    assert_eq!(normalize_key("a  -  b"), "a-b");
+    assert_eq!(normalize_key(&"k".repeat(80)).chars().count(), MAX_KEY_CHARS);
+}
+
+#[test]
+fn filter_limits_and_rejects_bad_notes() {
+    let raws = vec![raw("goal", "a", "하나"), raw("mood", "b", "둘"), raw("rule", "c", "셋")];
+    let (kept, dropped) = filter(&raws, &[], true);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(dropped.iter().map(|d| d.reason.as_str()).collect::<Vec<_>>(), vec!["bad_kind", "limit"]);
+    let (kept, dropped) = filter(&[raw("goal", "", "키 없음"), raw("turn", "x", "  ")], &[], true);
+    assert!(kept.is_empty());
+    assert_eq!(dropped.iter().map(|d| d.reason.as_str()).collect::<Vec<_>>(), vec!["no_key", "empty"]);
+}
+
+#[test]
+fn filter_drops_repeats_and_near_duplicates_under_another_key() {
+    let now = vec![live(
+        NoteKind::Rule,
+        "spec-format",
+        "Write specs as numbered lists with acceptance criteria.",
+        1,
+    )];
+    let (kept, dropped) = filter(
+        &[raw("rule", "spec-format", "write specs as numbered lists  with acceptance criteria.")],
+        &now,
+        true,
+    );
+    assert!(kept.is_empty());
+    assert_eq!(dropped[0].reason, "repeat");
+    let (kept, dropped) = filter(
+        &[raw("rule", "output-style", "Write specs as numbered lists with acceptance criteria!")],
+        &now,
+        true,
+    );
+    assert!(kept.is_empty());
+    assert_eq!(dropped[0].reason, "duplicate");
+    // 같은 키로 글을 바꾸면 갱신
+    let (kept, _) = filter(&[raw("rule", "spec-format", "Write specs as tables.")], &now, true);
+    assert_eq!(kept.len(), 1);
+}
+
+#[test]
+fn filter_turn_gap_and_one_turn_per_reply() {
+    let (kept, dropped) = filter(&[raw("turn", "a", "배신당함")], &[], false);
+    assert!(kept.is_empty());
+    assert_eq!(dropped[0].reason, "too_soon");
+    let (kept, dropped) = filter(&[raw("turn", "a", "배신당함"), raw("turn", "b", "도망침")], &[], true);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(dropped[0].reason, "too_soon");
+    // goal·rule에는 간격이 없다
+    let (kept, _) = filter(&[raw("goal", "a", "탈출")], &[], false);
+    assert_eq!(kept.len(), 1);
+}
+
+#[test]
+fn filter_done_needs_a_live_goal_or_rule() {
+    let done = RawNote {
+        kind: None,
+        key: Some("find-sister".into()),
+        text: String::new(),
+        done: true,
+    };
+    let (_, dropped) = filter(std::slice::from_ref(&done), &[], true);
+    assert_eq!(dropped[0].reason, "unknown_key");
+    let now = vec![live(NoteKind::Goal, "find-sister", "언니 찾기", 1)];
+    let (kept, _) = filter(&[done], &now, true);
+    assert!(kept[0].done);
+}
+
+#[test]
+fn apply_replaces_goals_by_key_and_stacks_turns() {
+    let mut l = vec![];
+    let n = |kind, key: &str, text: &str| Note {
+        kind: Some(kind),
+        key: key.into(),
+        text: text.into(),
+        done: false,
+    };
+    apply(&mut l, &n(NoteKind::Goal, "g", "첫 목표"), Some("m1"), None, Some(1), 1);
+    apply(&mut l, &n(NoteKind::Turn, "motive", "첫 전환"), Some("m1"), None, Some(1), 1);
+    apply(&mut l, &n(NoteKind::Goal, "g", "바뀐 목표"), Some("m2"), None, Some(2), 2);
+    apply(&mut l, &n(NoteKind::Turn, "motive", "둘째 전환"), Some("m2"), None, Some(2), 2);
+    assert_eq!(
+        l.iter().filter(|x| x.kind == NoteKind::Goal).map(|x| x.text.as_str()).collect::<Vec<_>>(),
+        vec!["바뀐 목표"]
+    );
+    assert_eq!(l.iter().filter(|x| x.kind == NoteKind::Turn).count(), 2, "turn은 같은 키여도 쌓인다");
+    apply(
+        &mut l,
+        &Note {
+            kind: None,
+            key: "g".into(),
+            text: String::new(),
+            done: true,
+        },
+        Some("m3"),
+        None,
+        Some(3),
+        3,
+    );
+    assert!(l.iter().all(|x| x.kind == NoteKind::Turn));
+}
+
+async fn pool() -> sqlx::SqlitePool {
+    let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+    sqlx::query("PRAGMA foreign_keys = ON").execute(&pool).await.unwrap();
+    sqlx::migrate!("src/db/migrations").run(&pool).await.unwrap();
+    sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', 'Aria', 0, 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool
+}
+
+async fn new_conv(pool: &sqlx::SqlitePool, meta: Option<serde_json::Value>) -> String {
+    conv::create_conversation(
+        pool,
+        ConversationInput {
+            host_conversation_id: None,
+            title: "본편".into(),
+            character_id: "c1".into(),
+            persona_id: "default".into(),
+            world_info_ids: vec![],
+            mode: "chat".into(),
+            meta,
+            images_enabled: None,
+        },
+    )
+    .await
+    .unwrap()
+    .id
+}
+
+async fn push(pool: &sqlx::SqlitePool, conv_id: &str, role: &str, meta: Option<serde_json::Value>) -> crate::models::conversation::Message {
+    ui::push_message(
+        pool,
+        MessageInput {
+            conversation_id: conv_id.into(),
+            seq: 0,
+            role: role.into(),
+            name: None,
+            content: "글".into(),
+            character_id: None,
+            meta,
+        },
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn collect_follows_visible_messages_and_manual_notes() {
+    let pool = pool().await;
+    let manual = json!({ "manualNotes": [{ "id": "u1", "kind": "rule", "key": "tone", "text": "반말", "createdAt": 0 }] });
+    let id = new_conv(&pool, Some(manual)).await;
+    push(&pool, &id, "user", None).await;
+    let a1 = push(
+        &pool,
+        &id,
+        "assistant",
+        Some(json!({ "memoryNotes": [
+        { "kind": "goal", "key": "find-sister", "text": "언니 찾기" },
+        { "kind": "turn", "key": "inn", "text": "여관 주인이 배신" }
+    ] })),
+    )
+    .await;
+    push(&pool, &id, "user", None).await;
+    push(
+        &pool,
+        &id,
+        "assistant",
+        Some(json!({ "hidden": true, "memoryNotes": [{ "kind": "rule", "key": "x", "text": "숨긴 메시지" }] })),
+    )
+    .await;
+    let a3 = push(
+        &pool,
+        &id,
+        "assistant",
+        Some(json!({ "memoryNotes": [{ "key": "find-sister", "done": true }] })),
+    )
+    .await;
+
+    let c = conv::get_conversation(&pool, &id).await.unwrap();
+    let l = collect(&pool, &c, None).await.unwrap();
+    let keys: Vec<&str> = l.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(keys, vec!["tone", "inn"], "직접 쓴 메모 + turn, 끝낸 goal·숨긴 메시지는 빠짐");
+    assert_eq!(l[1].message_id.as_deref(), Some(a1.id.as_str()));
+
+    // 끝낸 메시지를 빼면 goal이 살아 있다 (다시 생성 중인 답변)
+    let l = collect(&pool, &c, Some(&a3.id)).await.unwrap();
+    assert!(l.iter().any(|n| n.key == "find-sister"));
+
+    // turn 간격: 마지막 turn 뒤 사용자 메시지 1개
+    assert!(!turn_gap_ok(&pool, &id, &l).await);
+    push(&pool, &id, "user", None).await;
+    push(&pool, &id, "user", None).await;
+    assert!(turn_gap_ok(&pool, &id, &l).await);
+}

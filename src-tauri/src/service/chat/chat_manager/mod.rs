@@ -552,6 +552,8 @@ impl ChatManager {
                 .and_then(|s| s.0.lock().ok().map(|g| g.schedule.ai_appointments))
                 .unwrap_or(false))
         .then(|| super::appointments::ai_rule(&other.name, &me.name, now_ms()));
+        // AI 메모 (M49): 메모리 플러그인 + 설정 + 일반 대화일 때만 규칙을 주고 태그를 뗀다
+        let notes_on = crate::service::memory::ai_notes::enabled(app, &conv);
         let life = super::phone_life::load(
             !room_phone && (reply_life || matches!(kind, TurnKind::Proactive { .. } | TurnKind::DelayedReply)),
             db,
@@ -1058,6 +1060,12 @@ impl ChatManager {
         } else {
             (content, vec![])
         };
+        // AI 메모 태그 (M49): 켜졌을 때만 떼고, 응답을 저장한 뒤 걸러서 meta에
+        let (content, note_tags) = if notes_on {
+            crate::service::memory::ai_notes::take_tags(&content)
+        } else {
+            (content, vec![])
+        };
         // 송금 받기·돌려주기 태그 (5-K-2): 폰 대화에서만
         let (content, transfer_action) = if phone_mode {
             super::phone_extras::take_tags(&content)
@@ -1281,8 +1289,42 @@ impl ChatManager {
             }
             Some(serde_json::to_value(&all).unwrap_or(Value::Array(vec![])))
         };
-        if auto_image_prompt.is_some() || lint_meta.is_some() || var_meta.is_some() {
+        // AI 메모 (M49): 이 답변 앞까지 살아 있는 메모로 걸러서 지금 스와이프에. 이어 쓰기는 앞 몫 뒤에 더한다
+        let notes_meta = if note_tags.is_empty() {
+            None
+        } else {
+            use crate::service::memory::ai_notes;
+            let mut live = ai_notes::collect(db, &conv, Some(&assistant.id)).await.unwrap_or_default();
+            let mut all = match &continue_of {
+                Some(old) if target.is_none() => ai_notes::notes_of(old.meta.as_ref()),
+                _ => vec![],
+            };
+            for n in &all {
+                ai_notes::apply(&mut live, n, Some(&assistant.id), None, Some(assistant.seq), assistant.created_at);
+            }
+            let gap_ok = ai_notes::turn_gap_ok(db, conversation_id, &live).await;
+            let (kept, dropped) = ai_notes::filter(&note_tags, &live, gap_ok);
+            all.extend(kept);
+            Some((
+                serde_json::to_value(&all).unwrap_or(Value::Array(vec![])),
+                serde_json::to_value(&dropped).unwrap_or(Value::Array(vec![])),
+            ))
+        };
+        if auto_image_prompt.is_some() || lint_meta.is_some() || var_meta.is_some() || notes_meta.is_some() {
             let mut meta = assistant.meta.clone().filter(Value::is_object).unwrap_or_else(|| json!({}));
+            if let Some((notes, dropped)) = notes_meta {
+                use crate::service::memory::ai_notes::{DROPPED_KEY, META_KEY};
+                let sid = meta.get("swipeId").and_then(Value::as_u64);
+                if let Some(e) = sid.and_then(|i| meta.get_mut("swipes").and_then(Value::as_array_mut).and_then(|a| a.get_mut(i as usize))) {
+                    if !e["meta"].is_object() {
+                        e["meta"] = json!({});
+                    }
+                    e["meta"][META_KEY] = notes.clone();
+                    e["meta"][DROPPED_KEY] = dropped.clone();
+                }
+                meta[META_KEY] = notes;
+                meta[DROPPED_KEY] = dropped;
+            }
             if let Some(v) = var_meta {
                 let sid = meta.get("swipeId").and_then(Value::as_u64);
                 if let Some(e) = sid.and_then(|i| meta.get_mut("swipes").and_then(Value::as_array_mut).and_then(|a| a.get_mut(i as usize))) {
