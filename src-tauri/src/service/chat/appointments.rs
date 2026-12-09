@@ -67,12 +67,7 @@ pub async fn rule_for(db: &SqlitePool, character_id: &str, persona_id: &str, cha
 }
 
 /// 대화 캐릭터 + 활성 출연진 × 페르소나의 약속 규칙
-pub async fn rule_for_participants(
-    db: &SqlitePool,
-    participants: &[(String, String)],
-    persona_id: &str,
-    user_name: &str,
-) -> Option<String> {
+pub async fn rule_for_participants(db: &SqlitePool, participants: &[(String, String)], persona_id: &str, user_name: &str) -> Option<String> {
     if participants.len() == 1 {
         let (key, name) = &participants[0];
         return rule_for(db, key, persona_id, name, user_name).await;
@@ -237,9 +232,7 @@ mod tests {
         assert!(ai_rule("Sera", "Min", 1_800_000_000_000).contains("<appointment at="));
 
         // 다인봇 who 속성 파싱
-        let (body, multi) = take_tags_with_who(
-            "알겠어! <appointment who=\"민수\" at=\"2026-12-02 18:30\">카페 만나기</appointment>",
-        );
+        let (body, multi) = take_tags_with_who("알겠어! <appointment who=\"민수\" at=\"2026-12-02 18:30\">카페 만나기</appointment>");
         assert_eq!(body, "알겠어!");
         assert_eq!(multi.len(), 1);
         assert_eq!(multi[0].0.as_deref(), Some("민수"));

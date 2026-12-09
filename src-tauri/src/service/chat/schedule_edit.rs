@@ -184,7 +184,11 @@ pub fn take_tags_multi(text: &str) -> (String, Vec<TaggedEdit>) {
         t.replace_range(a..close + "</schedule-week>".len(), "");
         let who = attr(&open_tag, "who").filter(|s| !s.is_empty());
         if let Ok(week) = super::schedule_gen::parse_week(&inner) {
-            edits.push(TaggedEdit { who, now: None, week: Some(week) });
+            edits.push(TaggedEdit {
+                who,
+                now: None,
+                week: Some(week),
+            });
         }
     }
     (t.trim().to_string(), edits)

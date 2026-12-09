@@ -914,8 +914,7 @@ fn trim_star_spaces_in_seg(seg: &str) -> String {
             }
             if stars == 1 || stars == 2 {
                 // `2 * 3 * 4` 같은 수식은 건드리지 않음
-                let prev_digit = i > 0 && chars[i - 1].is_ascii_digit()
-                    || (i >= 2 && chars[i - 1] == ' ' && chars[i - 2].is_ascii_digit());
+                let prev_digit = i > 0 && chars[i - 1].is_ascii_digit() || (i >= 2 && chars[i - 1] == ' ' && chars[i - 2].is_ascii_digit());
                 if !prev_digit {
                     let mut k = i + stars;
                     let mut found = None;
@@ -1466,14 +1465,8 @@ mod stuck_tests {
             banned_words: words.iter().map(|w| w.to_string()).collect(),
             ..Default::default()
         };
-        assert!(
-            run("He said hello", "나", &s(&["ai"], LintMode::Fix)).findings.is_empty(),
-            "said에 걸리지 않음"
-        );
-        assert_eq!(
-            run("The AI replied. ai!", "나", &s(&["ai"], LintMode::Fix)).findings[0].text,
-            "금지어: ai ×2"
-        );
+        assert!(run("He said hello", "나", &s(&["ai"], LintMode::Fix)).findings.is_empty(), "said에 걸리지 않음");
+        assert_eq!(run("The AI replied. ai!", "나", &s(&["ai"], LintMode::Fix)).findings[0].text, "금지어: ai ×2");
         let o = run(
             "알량한 그의 알량한을 본 사슴",
             "나",

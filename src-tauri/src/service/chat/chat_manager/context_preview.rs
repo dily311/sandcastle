@@ -88,7 +88,11 @@ impl TurnScheduleState {
             .iter()
             .find(|(_, name, aliases)| name.trim().eq_ignore_ascii_case(q) || aliases.iter().any(|a| a.trim().eq_ignore_ascii_case(q)))
             .map(|(k, _, _)| k.as_str());
-        if self.is_multi { found } else { found.or(Some(fallback)) }
+        if self.is_multi {
+            found
+        } else {
+            found.or(Some(fallback))
+        }
     }
 }
 
@@ -170,18 +174,17 @@ pub(super) async fn load_turn_schedule_state(
         None
     };
 
-    let appointment_rule = (other_key.is_some()
-        && me.kind == "persona"
-        && crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SCHEDULE)
-        && ai_appointments_opt)
-        .then(|| {
-            if !is_multi {
-                super::super::appointments::ai_rule(&other.name, &me.name, now)
-            } else {
-                let names: Vec<String> = all_people.iter().map(|(_, n, _)| n.clone()).collect();
-                super::super::appointments::ai_rule_multi(&names, &me.name, now)
-            }
-        });
+    let appointment_rule =
+        (other_key.is_some() && me.kind == "persona" && crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SCHEDULE) && ai_appointments_opt).then(
+            || {
+                if !is_multi {
+                    super::super::appointments::ai_rule(&other.name, &me.name, now)
+                } else {
+                    let names: Vec<String> = all_people.iter().map(|(_, n, _)| n.clone()).collect();
+                    super::super::appointments::ai_rule_multi(&names, &me.name, now)
+                }
+            },
+        );
 
     TurnScheduleState {
         life_sched,

@@ -494,8 +494,16 @@ fn image_rules_auto_inject_when_missing_and_follow_img_inprompt_when_placed() {
     let s_plain: Vec<_> = shape(&p).into_iter().map(|(_, c)| c).collect();
     assert_eq!(s_plain.iter().filter(|x| x.contains("[이미지]")).count(), 1, "{s_plain:?}");
     assert!(s_plain.contains(&"[이미지] Aria: 키 smile, cry".to_string()), "{s_plain:?}");
-    let char_idx = p.messages.iter().position(|m| m.source.as_ref().map(|s| s.kind.as_str()) == Some("character")).unwrap();
-    let img_idx = p.messages.iter().position(|m| m.source.as_ref().map(|s| s.kind.as_str()) == Some("chat_images")).unwrap();
+    let char_idx = p
+        .messages
+        .iter()
+        .position(|m| m.source.as_ref().map(|s| s.kind.as_str()) == Some("character"))
+        .unwrap();
+    let img_idx = p
+        .messages
+        .iter()
+        .position(|m| m.source.as_ref().map(|s| s.kind.as_str()) == Some("chat_images"))
+        .unwrap();
     assert_eq!(img_idx, char_idx + 1, "캐릭터 설명 바로 뒤에 주입되어야 함");
     let all_plain: String = s_plain.join("\n");
     assert!(!all_plain.contains("[변수]") && !all_plain.contains("[여럿]"), "{all_plain}");
