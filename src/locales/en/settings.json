@@ -1908,8 +1908,6 @@
 			"promptRecallHeaderDesc": "Header prepended to the dynamic recalled memory block.",
 			"summaryEvery": "Summary size (messages)",
 			"summaryEveryDesc": "Once this many confirmed messages pile up, they are summarized into one chunk and memories are extracted (4–50).",
-			"keepRaw": "Keep raw (recent messages)",
-			"keepRawDesc": "Even if summarized, this many recent messages stay in the prompt verbatim.",
 			"recallQuotes": "Recall source quotes",
 			"recallQuotesDesc": "Attach the original line a recalled memory came from.",
 			"quotesOff": "Off",

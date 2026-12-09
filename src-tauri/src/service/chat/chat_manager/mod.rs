@@ -668,6 +668,8 @@ impl ChatManager {
             context
                 .dynamic_rules
                 .push(crate::service::memory::ai_notes::rule(&other.name, &me.name, &preset_prompts));
+            // 저장할 때 뗀 메모 태그를 대화 기록의 답변에 다시 붙인다 (모델이 메모 쓰는 모습을 보고 따라 하게)
+            crate::service::memory::ai_notes::attach_to_history(db, &conv.id, &mut context.history).await;
         }
 
         // 이번에 보낼 사용자 입력: 새로 쓴 것, 또는 (다시 생성일 때) 기록의 마지막 사용자 메시지

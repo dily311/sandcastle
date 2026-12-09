@@ -2675,7 +2675,7 @@ export type DroppedNote_Deserialize = {
 	kind?: string | null,
 	key?: string,
 	text?: string,
-	/**  limit · empty · bad_kind · no_key · no_kind · not_english · unknown_key · pinned · repeat · repeat_event · one_turn */
+	/**  limit · empty · bad_kind · no_key · no_kind · not_english · unknown_key · repeat · repeat_event · one_turn */
 	reason: string,
 };
 
@@ -2684,7 +2684,7 @@ export type DroppedNote_Serialize = {
 	kind: string | null,
 	key: string,
 	text: string,
-	/**  limit · empty · bad_kind · no_key · no_kind · not_english · unknown_key · pinned · repeat · repeat_event · one_turn */
+	/**  limit · empty · bad_kind · no_key · no_kind · not_english · unknown_key · repeat · repeat_event · one_turn */
 	reason: string,
 };
 
@@ -4499,8 +4499,6 @@ export type MemoryGraphSetting_Deserialize = {
 	localEmbed?: LocalEmbedConfig_Deserialize,
 	/**  요약 주기 N: 확정됐고 요약 안 된 메시지가 이만큼 쌓이면 자동 요약·추출 (4..=50, 기본 10) */
 	summaryEvery?: number,
-	/**  요약됐어도 프롬프트에 원문으로 남기는 최근 메시지 수 K (기본 20) */
-	keepRawMessages?: number,
 	/**  회상 노드에 근거 원문 인용을 붙이는 범위 */
 	recallQuotes?: RecallQuoteMode,
 };
@@ -4527,8 +4525,6 @@ export type MemoryGraphSetting_Serialize = {
 	localEmbed: LocalEmbedConfig_Serialize,
 	/**  요약 주기 N: 확정됐고 요약 안 된 메시지가 이만큼 쌓이면 자동 요약·추출 (4..=50, 기본 10) */
 	summaryEvery: number,
-	/**  요약됐어도 프롬프트에 원문으로 남기는 최근 메시지 수 K (기본 20) */
-	keepRawMessages: number,
 	/**  회상 노드에 근거 원문 인용을 붙이는 범위 */
 	recallQuotes: RecallQuoteMode,
 };
@@ -7277,7 +7273,6 @@ export type SummaryStatus_Deserialize = {
 	/**  다음 자동 요약까지 남은 메시지 수 (0이면 다음 응답 뒤) */
 	untilNext: number,
 	summaryEvery: number,
-	keepRaw: number,
 	auto: boolean,
 	staleFrom?: string | null,
 	chunks: SummaryChunk_Deserialize[],
@@ -7294,7 +7289,6 @@ export type SummaryStatus_Serialize = {
 	/**  다음 자동 요약까지 남은 메시지 수 (0이면 다음 응답 뒤) */
 	untilNext: number,
 	summaryEvery: number,
-	keepRaw: number,
 	auto: boolean,
 	staleFrom: string | null,
 	chunks: SummaryChunk_Serialize[],

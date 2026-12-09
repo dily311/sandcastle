@@ -130,6 +130,17 @@ impl EndReason {
             _ => Self::Other,
         }
     }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Abandoned => "abandoned",
+            Self::Merged => "merged",
+            Self::Superseded => "superseded",
+            Self::Other => "other",
+        }
+    }
 }
 
 /// 메모 하나. AI 메시지 meta `memoryNotes`와 대화 meta `manualNotes`의 항목. `done`이 있으면 그 식별자를 끝내는 기록(글 없음)
@@ -612,6 +623,64 @@ pub async fn push_block(
         }
         None => vec![],
     }
+}
+
+/// 메모를 답변 끝 태그 모양으로 (대화 기록에 다시 붙일 때)
+pub fn tag(n: &Note) -> String {
+    match n.done {
+        Some(r) => {
+            let into = n.into.as_ref().map(|k| format!(" into=\"{k}\"")).unwrap_or_default();
+            format!("<note kind=\"{}\" key=\"{}\" done=\"{}\"{into}/>", n.kind.as_str(), n.key, r.as_str())
+        }
+        None => format!("<note kind=\"{}\" key=\"{}\">{}</note>", n.kind.as_str(), n.key, n.text),
+    }
+}
+
+/// 대화 기록의 AI 답변 끝에 그 답변이 남긴 메모 태그를 붙인다 (`notes`: 메시지 id → 메모).
+/// 마지막 항목이 AI 답변이면(이어 쓰기) 건드리지 않는다 — 이어 쓸 글 뒤에 태그가 오면 안 되므로
+pub fn attach(history: &mut [crate::models::ai_service::HistoryItem], notes: &std::collections::HashMap<String, Vec<Note>>) {
+    let last = history.len().checked_sub(1);
+    for (i, h) in history.iter_mut().enumerate() {
+        if crate::models::ai_service::PromptRole::from_history(&h.role) != crate::models::ai_service::PromptRole::Assistant || Some(i) == last {
+            continue;
+        }
+        let Some(list) = h.message_id.as_ref().and_then(|id| notes.get(id)).filter(|l| !l.is_empty()) else {
+            continue;
+        };
+        let tags: Vec<String> = list.iter().map(tag).collect();
+        h.content = format!(
+            "{}
+
+{}",
+            h.content.trim_end(),
+            tags.join(
+                "
+"
+            )
+        );
+    }
+}
+
+/// 프롬프트로 보낼 대화 기록에 메모 태그를 다시 붙인다 (저장한 글은 그대로). 규칙을 넣을 때만 부른다.
+/// 태그는 저장할 때 떼어 내므로, 그냥 두면 모델이 메모 없는 답변만 보고 따라 해서 규칙을 무시하게 된다.
+/// 메시지마다 붙는 글이 매 턴 같아서 앞부분 캐시는 깨지지 않는다
+pub async fn attach_to_history(db: &SqlitePool, conversation_id: &str, history: &mut [crate::models::ai_service::HistoryItem]) {
+    let rows: Vec<(String, Option<String>)> = match sqlx::query_as("SELECT id, meta FROM messages WHERE conversation_id = ? AND meta LIKE '%\"memoryNotes\"%'")
+        .bind(conversation_id)
+        .fetch_all(db)
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("[ai_notes] 대화 기록에 메모를 붙이지 못함: {e}");
+            return;
+        }
+    };
+    let notes: std::collections::HashMap<String, Vec<Note>> = rows
+        .into_iter()
+        .map(|(id, meta)| (id, notes_of(meta.and_then(|m| serde_json::from_str(&m).ok()).as_ref())))
+        .collect();
+    attach(history, &notes);
 }
 
 /// 메모를 남기는 규칙 (보내기·다시 생성·이어 쓰기·미리보기에서만, 대필·/gen에는 넣지 않음)

@@ -165,9 +165,11 @@ fn history_is_trimmed_from_oldest() {
     let p = PromptManager.build(req, None).unwrap();
     let s = shape(&p);
     let hist_msgs: Vec<_> = s.iter().filter(|(_, c)| c.starts_with("message number")).collect();
-    assert_eq!(hist_msgs.len(), 3);
-    assert_eq!(hist_msgs[0].1, "message number 47");
-    assert_eq!(hist_msgs[2].1, "message number 49");
+    // 오래된 것부터 잘리고, 단위로 자르므로 예산(3개)보다 덜 채울 수 있다
+    assert!((1..=3).contains(&hist_msgs.len()), "{hist_msgs:?}");
+    assert_eq!(hist_msgs.last().unwrap().1, "message number 49");
+    let first: usize = hist_msgs[0].1.trim_start_matches("message number ").parse().unwrap();
+    assert_eq!(first, 50 - hist_msgs.len(), "최근 것이 이어서 남는다");
     assert_eq!(s.last().unwrap().1, "latest");
 }
 
@@ -773,4 +775,20 @@ fn world_info_budget_stays_stable_when_dynamic_rules_or_input_grow() {
         crate::service::chat::chat_manager::fixed_prefix_hash(&p1),
         crate::service::chat::chat_manager::fixed_prefix_hash(&p2)
     );
+}
+
+#[test]
+fn history_trim_cuts_in_steps_so_the_start_stays_put() {
+    // 다 들어가면 자르지 않는다
+    assert_eq!(history_keep_from(&[10, 10, 10], 30, 25), 0);
+    // 메시지 10토큰씩, 예산 100, 자르는 단위 25: 한 턴에 2개씩 늘어도 시작은 단위가 찰 때까지 그대로다
+    let starts: Vec<usize> = (11..=20).map(|n| history_keep_from(&vec![10; n], 100, 25)).collect();
+    for (i, &k) in starts.iter().enumerate() {
+        let n = 11 + i;
+        assert!((n - k) * 10 <= 100, "예산 안 ({n}개 중 {k}부터)");
+    }
+    let changes = starts.windows(2).filter(|w| w[0] != w[1]).count();
+    assert!(changes <= 4, "한 줄씩 밀리지 않는다: {starts:?}");
+    // 크게 자르면 아무것도 안 남을 때는 최소로
+    assert_eq!(history_keep_from(&[10, 90], 90, 1000), 1);
 }

@@ -292,16 +292,6 @@
 							onchange={(e) => save("memoryGraph", { summaryEvery: Math.max(4, Math.min(50, Math.floor(Number(e.currentTarget.value)) || 10)) })}
 						/>
 					</Row>
-					<Row label={$_("settings.memoryGraphSec.keepRaw")} desc={$_("settings.memoryGraphSec.keepRawDesc")}>
-						<Input
-							type="number"
-							min="0"
-							max="200"
-							value={String(mg.keepRawMessages)}
-							aria-label={$_("settings.memoryGraphSec.keepRaw")}
-							onchange={(e) => save("memoryGraph", { keepRawMessages: Math.max(0, Math.min(200, Math.floor(Number(e.currentTarget.value)) || 0)) })}
-						/>
-					</Row>
 					<Row label={$_("settings.memoryGraphSec.recallQuotes")} desc={$_("settings.memoryGraphSec.recallQuotesDesc")}>
 						<Select
 							value={mg.recallQuotes}

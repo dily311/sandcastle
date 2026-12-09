@@ -810,8 +810,6 @@ pub struct MemoryGraphSetting {
     pub local_embed: crate::adapter::local_embed::LocalEmbedConfig,
     /// 요약 주기 N: 확정됐고 요약 안 된 메시지가 이만큼 쌓이면 자동 요약·추출 (4..=50, 기본 10)
     pub summary_every: u32,
-    /// 요약됐어도 프롬프트에 원문으로 남기는 최근 메시지 수 K (기본 20)
-    pub keep_raw_messages: u32,
     /// 회상 노드에 근거 원문 인용을 붙이는 범위
     pub recall_quotes: RecallQuoteMode,
 }
@@ -847,7 +845,6 @@ impl Default for MemoryGraphSetting {
             embedding_mode: crate::adapter::local_embed::EmbeddingMode::default(),
             local_embed: crate::adapter::local_embed::LocalEmbedConfig::default(),
             summary_every: 10,
-            keep_raw_messages: 20,
             recall_quotes: RecallQuoteMode::Important,
         }
     }

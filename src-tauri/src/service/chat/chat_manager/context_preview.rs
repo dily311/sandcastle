@@ -775,6 +775,7 @@ async fn compute_context(
             context
                 .dynamic_rules
                 .push(crate::service::memory::ai_notes::rule(&other.name, &me.name, &preset_prompts));
+            crate::service::memory::ai_notes::attach_to_history(db, &conv.id, &mut context.history).await;
         }
     }
     let var_defs = match app {
@@ -1018,8 +1019,9 @@ async fn compute_context(
     Ok((usage, built))
 }
 
-/// 고급 기억 (plans/memory-merge-plan.md P4): 유효 요약 조각이 덮은 원문을 history에서 빼고 줄거리 블록을 돌려준다.
-/// 회상 창이 줄어든 history 기준이 되도록 `recall_setup` 전에 부르고, 블록은 `push_memory_summary`로 정적 블록 뒤에 넣는다
+/// 요약이 덮은 원문을 history에서 뺀다 (간단: 대화 요약이 덮은 데까지, 고급: 유효 요약 조각이 덮은 메시지 모두).
+/// 요약이 새로 돌 때만 빠지는 범위가 바뀌므로 그 사이 턴에는 대화 기록의 시작이 그대로다(프롬프트 캐시 유지).
+/// 회상 창이 줄어든 history 기준이 되도록 `recall_setup` 전에 부른다. 고급 방식의 줄거리 블록을 돌려주고, `push_memory_summary`로 정적 블록 뒤에 넣는다
 pub(super) async fn apply_memory_summary(
     app: Option<&AppHandle>,
     db: &crate::db::conn::DbPool,
@@ -1028,14 +1030,13 @@ pub(super) async fn apply_memory_summary(
     context: &mut ChatContext,
 ) -> Option<crate::service::memory_graph::summarize::SummaryApplied> {
     let a = app?;
+    if crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::SUMMARY) {
+        crate::service::summary::exclude_covered(db, &conv.id, &mut context.history).await;
+    }
     if !crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY_GRAPH) {
         return None;
     }
-    let keep_k = a
-        .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
-        .and_then(|s| s.0.lock().ok().map(|p| p.memory_graph.keep_raw_messages))
-        .unwrap_or(20) as usize;
-    crate::service::memory_graph::summarize::apply_to_context(db, &conv.id, keep_k, preset_prompts, context).await
+    crate::service::memory_graph::summarize::apply_to_context(db, &conv.id, preset_prompts, context).await
 }
 
 /// 줄거리 블록을 기억 블록 끝(정적 기억 블록 뒤, 대화 기록 바로 앞)에 넣는다

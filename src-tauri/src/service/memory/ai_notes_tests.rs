@@ -442,3 +442,34 @@ async fn enabled_only_for_regular_chats_with_both_switches() {
     phone.mode = "phone".into();
     assert!(!enabled_with(true, true, &phone), "폰 대화");
 }
+
+#[test]
+fn notes_go_back_onto_history_replies_except_a_continued_last_one() {
+    use crate::models::ai_service::HistoryItem;
+    let item = |role: &str, id: &str| HistoryItem {
+        role: role.into(),
+        content: format!("{id} text"),
+        message_id: Some(id.into()),
+        ..Default::default()
+    };
+    let mut h = vec![item("user", "u1"), item("assistant", "a1"), item("user", "u2"), item("assistant", "a2")];
+    let mut closed = note(NoteKind::Goal, "find-sister", "", 2);
+    closed.done = Some(EndReason::Merged);
+    closed.into = Some("rescue".into());
+    let notes: std::collections::HashMap<String, Vec<Note>> = [
+        ("a1".to_string(), vec![note(NoteKind::Turn, "inn", "The innkeeper sold them out.", 1), closed]),
+        ("a2".to_string(), vec![note(NoteKind::Goal, "g", "Goal.", 3)]),
+    ]
+    .into();
+    attach(&mut h, &notes);
+    assert_eq!(
+        h[1].content,
+        "a1 text\n\n<note kind=\"turn\" key=\"inn\">The innkeeper sold them out.</note>\n<note kind=\"goal\" key=\"find-sister\" done=\"merged\" into=\"rescue\"/>"
+    );
+    assert_eq!(h[3].content, "a2 text", "이어 쓸 마지막 답변에는 붙이지 않는다");
+    assert_eq!(h[0].content, "u1 text");
+    // 붙인 태그는 같은 스캐너로 다시 읽힌다
+    let (clean, back) = take_tags(&h[1].content);
+    assert_eq!(clean, "a1 text");
+    assert_eq!(back.len(), 2);
+}

@@ -327,13 +327,13 @@ pub fn memory_profile_header(preset: &PresetPrompts) -> String {
 
 /// AI 메모 남기기 (M49): 답변 끝에 `<note>`를 붙이는 규칙. {{char}}·{{user}}는 이름. 대화 뒤 꼬리(dynamic_rules)에 들어간다
 pub const DEFAULT_MEMORY_NOTES_RULE: &str = "[Note-taking]
-[Notes] lists what has already been recorded. Never record anything that is already there.
-Only at a real turning point, add at the very end of your reply, always written in English whatever language the reply is in:
-<note kind=\"turn\" key=\"event-key\">one line</note> for a new event that shifts the story or the relationship between {{char}} and {{user}}, or changes {{char}}'s motive or resolve. The key names the event; an event already in [Notes] must not be recorded again.
-<note kind=\"goal\" key=\"short-key\">one line</note> for a goal now being pursued (a story goal or a task goal).
-<note kind=\"rule\" key=\"short-key\">one line</note> for a standing rule or way of working agreed from now on.
-A note is identified by kind and key together. To update a goal or rule, copy its exact kind and key from [Notes] with the new text. To close one: <note kind=\"goal\" key=\"that-key\" done=\"completed\"/>, where done is completed, failed, abandoned, merged (add into=\"other-key\") or superseded.
-Keys are short lowercase English words joined by hyphens. Most replies need no note. At most two per reply. Never put a note inside a code block, and never mention notes in the reply itself.";
+Keep a short running log for this conversation by adding note tags at the very end of your reply, after the story text. Notes are hidden from {{user}} and are always written in English, whatever language the reply is in.
+Add a note in this reply when any of these happens:
+- There is no goal in [Notes] yet (or no [Notes] at all), or the current goal has changed: <note kind=\"goal\" key=\"short-key\">what is being pursued now</note>
+- Something new shifts the story or the relationship between {{char}} and {{user}} (a reveal, a promise, a betrayal, a new person or place that matters, a change in {{char}}'s motive or resolve): <note kind=\"turn\" key=\"event-key\">what happened</note>
+- {{user}} and {{char}} settle a lasting rule or way of doing things: <note kind=\"rule\" key=\"short-key\">the rule</note>
+- A goal or rule in [Notes] is finished or dropped: <note kind=\"goal\" key=\"its-key\" done=\"completed\"/> (done is completed, failed, abandoned, superseded, or merged with into=\"other-key\")
+A note is identified by kind and key together. To update one, reuse its exact kind and key from [Notes] with the new text; an event already in [Notes] is not recorded again. Keys are short lowercase English words joined by hyphens. Each note is one line. Use up to two notes per reply, and none when nothing above happened. Never put a note inside a code block, and never mention notes in the story text.";
 
 /// AI 메모 블록 틀 (M49): `{{notes}}` 자리에 `- [kind|key] text` 줄들
 pub const DEFAULT_MEMORY_NOTES_BLOCK: &str = "[Notes]

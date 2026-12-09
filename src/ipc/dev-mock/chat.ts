@@ -162,7 +162,6 @@ let pluginSetting = {
 		autoExtract: false,
 		autoPromote: false,
 		summaryEvery: 10,
-		keepRawMessages: 20,
 		recallQuotes: "important" as "off" | "important" | "all",
 		thresholds: {
 			absFloor: null as number | null,

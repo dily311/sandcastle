@@ -622,6 +622,36 @@ pub async fn copy_for_branch(db: &SqlitePool, from: &str, to: &str) -> Result<()
 }
 
 /// 보낼 때 프롬프트에 넣을 요약 블록과 쓴 요약의 기록 (없거나 비었으면 None)
+/// history에서 요약이 덮은 데까지(`covered_until_id`와 그 앞)의 원문을 뺀다. 그 메시지가 history에 없으면(지웠거나 가져온 범위 밖) 그대로.
+/// 메시지 id가 없는 항목(끼워 넣은 블록)은 남긴다. 뺀 수를 돌려준다
+pub fn exclude_until(history: &mut Vec<crate::models::ai_service::HistoryItem>, covered_until_id: &str) -> usize {
+    let Some(end) = history.iter().position(|h| h.message_id.as_deref() == Some(covered_until_id)) else {
+        return 0;
+    };
+    let before = history.len();
+    let mut i = 0usize;
+    history.retain(|h| {
+        let drop = i <= end && h.message_id.is_some();
+        i += 1;
+        !drop
+    });
+    before - history.len()
+}
+
+/// 이 대화의 요약이 덮은 원문을 history에서 뺀다 (요약이 없으면 그대로)
+pub async fn exclude_covered(db: &SqlitePool, conversation_id: &str, history: &mut Vec<crate::models::ai_service::HistoryItem>) -> usize {
+    let Some(id) = get(db, conversation_id)
+        .await
+        .ok()
+        .flatten()
+        .filter(|r| !r.text.trim().is_empty())
+        .and_then(|r| r.covered_until_id)
+    else {
+        return 0;
+    };
+    exclude_until(history, &id)
+}
+
 pub async fn block_for(db: &SqlitePool, conversation_id: &str) -> Option<(String, SummaryUse)> {
     let r = get(db, conversation_id).await.ok().flatten().filter(|r| !r.text.trim().is_empty())?;
     let block = format_block(&r.text);

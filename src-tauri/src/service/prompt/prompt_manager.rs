@@ -103,6 +103,35 @@ pub const DEFAULT_CONTEXT_LIMIT: u32 = 8192;
 pub const DEFAULT_WORLD_INFO_RATIO: f32 = 0.5;
 /// 프롬프트를 만들 때 DB에서 읽어 올 최근 메시지 수 상한. 실제로 들어가는 양은 토큰 예산이 정한다.
 pub const HISTORY_FETCH_LIMIT: i64 = 500;
+/// 대화 기록이 예산을 넘을 때 자르는 단위: 예산의 1/이만큼 (한 줄씩 밀어내지 않고 크게 한 번에 잘라 대화 기록의 시작을 오래 그대로 둔다)
+const HISTORY_TRIM_STEPS: usize = 8;
+
+/// 예산 안에 남길 대화 기록의 시작 자리 (`tokens`: 오래된 것부터 메시지별 토큰).
+/// 맞추려면 앞에서 최소 `c_min`개를 빼야 할 때, 맨 앞부터 센 누적 토큰이 `step`의 배수를 처음 넘는 자리에서 자른다.
+/// 그 자리는 앞쪽 메시지가 그대로인 한 턴마다 같아서, 새 메시지가 `step`만큼 쌓일 때까지 시작이 바뀌지 않는다(프롬프트 캐시 유지).
+/// 대가로 예산보다 최대 `step`만큼 덜 채운다
+pub(crate) fn history_keep_from(tokens: &[usize], budget: usize, step: usize) -> usize {
+    let total: usize = tokens.iter().sum();
+    if total <= budget {
+        return 0;
+    }
+    let mut cum = Vec::with_capacity(tokens.len() + 1);
+    cum.push(0usize);
+    for t in tokens {
+        cum.push(cum.last().copied().unwrap_or(0) + t);
+    }
+    let n = tokens.len();
+    let c_min = (0..=n).find(|&c| total - cum[c] <= budget).unwrap_or(n);
+    let step = step.max(1);
+    let target = cum[c_min].div_ceil(step) * step;
+    let c = (c_min..=n).find(|&c| cum[c] >= target).unwrap_or(n);
+    // 크게 자르면 하나도 안 남는데 최소로 자르면 남는다면 최소로
+    if c == n && c_min < n {
+        c_min
+    } else {
+        c
+    }
+}
 
 /// DB에서 불러온 프리셋 + 블록
 #[derive(Debug, Clone)]
@@ -322,21 +351,26 @@ impl PromptManager {
 
         // ---- 대화 기록 (최근부터)
         let history_budget = remaining.saturating_sub(wi_used);
-        let mut used = 0usize;
-        let mut history: Vec<Line> = vec![];
-        for item in ctx.history.iter().rev() {
-            if item.content.trim().is_empty() && item.images.is_empty() {
-                continue;
-            }
-            let t = count_message_tokens(&item.content);
-            if used.saturating_add(t) > history_budget {
-                break;
-            }
-            used += t;
-            let source = item.source.clone().or_else(|| Some(PromptSource::of("chat")));
-            history.push((PromptRole::from_history(&item.role), item.content.clone(), item.images.clone(), source));
-        }
-        history.reverse();
+        let items: Vec<_> = ctx
+            .history
+            .iter()
+            .filter(|item| !(item.content.trim().is_empty() && item.images.is_empty()))
+            .collect();
+        let tokens: Vec<usize> = items.iter().map(|item| count_message_tokens(&item.content)).collect();
+        // 자르는 단위는 매 턴 같은 값(전체 예산)에서 — 매 턴 바뀌는 남은 예산으로 정하면 자르는 자리가 흔들린다
+        let step = if budget == usize::MAX {
+            usize::MAX
+        } else {
+            (budget / HISTORY_TRIM_STEPS).max(1)
+        };
+        let keep_from = history_keep_from(&tokens, history_budget, step);
+        let mut history: Vec<Line> = items[keep_from..]
+            .iter()
+            .map(|item| {
+                let source = item.source.clone().or_else(|| Some(PromptSource::of("chat")));
+                (PromptRole::from_history(&item.role), item.content.clone(), item.images.clone(), source)
+            })
+            .collect();
         // Quiet(/gen) 지시는 월드인포 키워드 스캔·토큰 예산에는 포함하되, postHistory 등 모든 프리셋 블록 뒤 맨 끝에 둔다
         let quiet_tail = if request.generation_type == GenerationType::Quiet {
             (!user_message.is_empty() || !ctx.user_images.is_empty())

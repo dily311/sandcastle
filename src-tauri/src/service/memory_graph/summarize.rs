@@ -80,7 +80,6 @@ pub struct SummaryStatus {
     /// 다음 자동 요약까지 남은 메시지 수 (0이면 다음 응답 뒤)
     pub until_next: u32,
     pub summary_every: u32,
-    pub keep_raw: u32,
     pub auto: bool,
     pub stale_from: Option<String>,
     pub chunks: Vec<SummaryChunk>,
@@ -177,18 +176,11 @@ pub fn split_at_extract_cursor(mut chunk: Vec<ExtractMessage>, extract_cursor: i
     (chunk, true)
 }
 
-/// history에서 덮인 원문을 뺀다. 마지막 `keep_k`개의 원문(메시지 id가 있는 항목)은 덮였어도 남긴다. 뺀 수를 돌려준다
-pub fn exclude_summarized(history: &mut Vec<HistoryItem>, covered: &HashSet<String>, keep_k: usize) -> usize {
-    let raw_total = history.iter().filter(|h| h.message_id.is_some()).count();
-    let protect_from = raw_total.saturating_sub(keep_k);
-    let mut raw_index = 0usize;
+/// history에서 요약이 덮은 원문을 모두 뺀다. 뺀 수를 돌려준다.
+/// 요약이 새로 돌 때만 빠지는 범위가 바뀌므로 그 사이 턴에는 대화 기록의 시작이 그대로다(프롬프트 캐시 유지)
+pub fn exclude_summarized(history: &mut Vec<HistoryItem>, covered: &HashSet<String>) -> usize {
     let before = history.len();
-    history.retain(|h| {
-        let Some(id) = h.message_id.as_deref() else { return true };
-        let idx = raw_index;
-        raw_index += 1;
-        idx >= protect_from || !covered.contains(id)
-    });
+    history.retain(|h| h.message_id.as_deref().is_none_or(|id| !covered.contains(id)));
     before - history.len()
 }
 
@@ -413,20 +405,14 @@ pub async fn copy_for_branch(db: &SqlitePool, from: &str, to: &str, branch_seq: 
 
 /// 덮인 원문을 history에서 빼고 줄거리 블록을 만든다 (블록은 부르는 쪽이 `system_rules` 끝에 넣는다).
 /// `recall_setup` 전에 불러야 회상 창(window)이 줄어든 history 기준이 된다
-pub async fn apply_to_context(
-    db: &SqlitePool,
-    conversation_id: &str,
-    keep_k: usize,
-    preset: &PresetPrompts,
-    context: &mut ChatContext,
-) -> Option<SummaryApplied> {
+pub async fn apply_to_context(db: &SqlitePool, conversation_id: &str, preset: &PresetPrompts, context: &mut ChatContext) -> Option<SummaryApplied> {
     let rows = list_chunks(db, conversation_id).await.ok()?;
     let prefix = valid_prefix(&rows);
     if prefix.is_empty() {
         return None;
     }
     let covered = covered_ids(prefix);
-    let excluded = exclude_summarized(&mut context.history, &covered, keep_k);
+    let excluded = exclude_summarized(&mut context.history, &covered);
     if excluded == 0 {
         return None;
     }
@@ -476,7 +462,6 @@ pub async fn status(db: &SqlitePool, conversation_id: &str, cfg: &MemoryGraphSet
         pending: pending as u32,
         until_next: every.saturating_sub(pending) as u32,
         summary_every: every as u32,
-        keep_raw: cfg.keep_raw_messages,
         auto: cfg.auto_extract,
         stale_from: chunks.get(prefix.len()).map(|c| c.id.clone()),
         chunks,
@@ -810,7 +795,7 @@ mod tests {
     }
 
     #[test]
-    fn exclude_keeps_last_k_and_uncovered() {
+    fn exclude_drops_every_covered_message_and_keeps_the_rest() {
         let mut h = hist(&["m1", "m2", "m3", "x4", "m5", "m6"]);
         // 원문이 아닌 블록(메시지 id 없음)은 그대로
         h.insert(
@@ -822,11 +807,11 @@ mod tests {
             },
         );
         let covered: HashSet<String> = ["m1", "m2", "m3", "m5", "m6"].iter().map(|s| s.to_string()).collect();
-        let removed = exclude_summarized(&mut h, &covered, 2);
-        assert_eq!(removed, 3);
+        let removed = exclude_summarized(&mut h, &covered);
+        assert_eq!(removed, 5);
         let left: Vec<String> = h.iter().map(|x| x.content.clone()).collect();
-        // x4는 덮이지 않았으므로(동기화로 끼어든 메시지 등) 남고, 마지막 2개는 덮였어도 남는다
-        assert_eq!(left, vec!["note", "x4", "m5", "m6"]);
+        // x4는 덮이지 않았으므로(동기화로 끼어든 메시지 등) 남는다
+        assert_eq!(left, vec!["note", "x4"]);
     }
 
     #[test]
@@ -933,16 +918,16 @@ mod tests {
             history: hist(&ids.iter().map(String::as_str).collect::<Vec<_>>()),
             ..Default::default()
         };
-        let applied = apply_to_context(&pool, "conv1", 6, &PresetPrompts::default(), &mut ctx).await.unwrap();
-        // m1~m6 제외 (m7·m8은 마지막 6개 안이라 남음)
-        assert_eq!(applied.excluded, 6);
-        assert_eq!(ctx.history.first().unwrap().content, "m7");
+        let applied = apply_to_context(&pool, "conv1", &PresetPrompts::default(), &mut ctx).await.unwrap();
+        // 덮인 m1~m8은 모두 빠진다
+        assert_eq!(applied.excluded, 8);
+        assert_eq!(ctx.history.first().unwrap().content, "m9");
         assert!(applied.block.unwrap().contains("early part"));
         // 조각이 없으면 아무것도 하지 않음
         let mut ctx2 = ChatContext {
             history: hist(&["b1"]),
             ..Default::default()
         };
-        assert!(apply_to_context(&pool, "conv2", 0, &PresetPrompts::default(), &mut ctx2).await.is_none());
+        assert!(apply_to_context(&pool, "conv2", &PresetPrompts::default(), &mut ctx2).await.is_none());
     }
 }

@@ -1908,8 +1908,6 @@
 			"promptRecallHeaderDesc": "매 턴 동적으로 회상된 기억 블록의 머리글.",
 			"summaryEvery": "요약 단위 (메시지 수)",
 			"summaryEveryDesc": "확정된 메시지가 이만큼 쌓이면 한 조각으로 요약하고 기억을 추출합니다 (4–50).",
-			"keepRaw": "원문 유지 (최근 메시지 수)",
-			"keepRawDesc": "요약된 메시지라도 최근 이만큼은 원문 그대로 프롬프트에 넣습니다.",
 			"recallQuotes": "회상 근거 원문",
 			"recallQuotesDesc": "떠올린 기억 아래에 근거가 된 원문 한 줄을 붙입니다.",
 			"quotesOff": "끄기",

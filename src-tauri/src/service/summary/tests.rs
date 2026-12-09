@@ -393,3 +393,20 @@ async fn summary_input_passes_the_prompt_regex() {
         .unwrap();
     assert!(stored.starts_with("사건 0 "), "저장된 글은 그대로");
 }
+
+#[test]
+fn exclude_until_drops_covered_messages_only() {
+    use crate::models::ai_service::HistoryItem;
+    let item = |id: Option<&str>| HistoryItem {
+        role: "user".into(),
+        content: id.unwrap_or("block").into(),
+        message_id: id.map(str::to_string),
+        ..Default::default()
+    };
+    let mut h = vec![item(Some("m1")), item(None), item(Some("m2")), item(Some("m3"))];
+    assert_eq!(exclude_until(&mut h, "m2"), 2);
+    let left: Vec<&str> = h.iter().map(|x| x.content.as_str()).collect();
+    assert_eq!(left, vec!["block", "m3"]);
+    // 덮은 메시지가 history에 없으면 그대로
+    assert_eq!(exclude_until(&mut h, "gone"), 0);
+}
