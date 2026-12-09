@@ -71,34 +71,6 @@ Usually use neither. The user never sees these tags.",
     )
 }
 
-/// 다인봇용 일과 규칙 (편집 태그 포함): 일과가 있는 참가자만 넣는다
-pub fn rule_multi(entries: &[ParticipantSchedule]) -> Option<String> {
-    if entries.is_empty() {
-        return None;
-    }
-    let lines: Vec<String> = entries
-        .iter()
-        .map(|e| {
-            format!(
-                "- {}: weekly routine: {}. Right now: {} (busy {}/100).",
-                e.name,
-                format_week(&e.slots),
-                format_doing(&e.status),
-                e.status.busy
-            )
-        })
-        .collect();
-    Some(format!(
-        "[Schedules]\n{}\n\
-If this conversation changes what a character does today (they make plans, cancel something, get sick, go out), add at the very end: \
-<schedule-now who=\"Name\" until=\"HH:MM\" busy=\"0-100\">what they are doing</schedule-now> (until = when it ends, phone clock; busy 0 with sleeping).\n\
-Only if a character's life itself changes for the long term (new job, moving, a new school term), add instead \
-<schedule-week who=\"Name\">[{{\"days\":[0-6],\"start\":\"HH:MM\",\"end\":\"HH:MM\",\"activity\":\"…\",\"busy\":0-100,\"sleep\":false}}, …]</schedule-week> with the whole new weekly routine.\n\
-You may include multiple tags for different characters. Usually use none. The user never sees these tags.",
-        lines.join("\n")
-    ))
-}
-
 /// 편집 옵션이 꺼져 있을 때의 읽기 전용 현재 일과 요약 (일과가 있는 참가자만)
 pub fn status_only_rule(entries: &[ParticipantSchedule]) -> Option<String> {
     if entries.is_empty() {

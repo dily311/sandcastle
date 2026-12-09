@@ -166,23 +166,10 @@ pub(super) async fn load_turn_schedule_state(
         .and_then(|s| s.0.lock().ok().map(|g| (g.schedule.ai_edit, g.schedule.ai_appointments)))
         .unwrap_or((false, false));
 
-    let can_schedule = other_key.is_some() && !participants.is_empty();
+    // 일과는 폰 대화에만: 채팅방은 이야기 속 시간이 금방 흘러 지금 시각의 일과가 맞지 않는다 (다인봇은 채팅방 전용이라 여기 오지 않음)
+    let can_schedule = phone_mode && other_key.is_some() && !participants.is_empty();
     let schedule_edit_enabled = can_schedule && ai_edit_opt;
-    let schedule_rule = if schedule_edit_enabled {
-        if !is_multi {
-            Some(super::super::schedule_edit::rule(
-                &other.name,
-                &life_sched.slots,
-                &life_sched.status(schedule_wm, now),
-            ))
-        } else {
-            super::super::schedule_edit::rule_multi(&participants)
-        }
-    } else if can_schedule && !phone_mode {
-        super::super::schedule_edit::status_only_rule(&participants)
-    } else {
-        None
-    };
+    let schedule_rule = schedule_edit_enabled.then(|| super::super::schedule_edit::rule(&other.name, &life_sched.slots, &life_sched.status(schedule_wm, now)));
 
     let appointment_rule =
         (other_key.is_some() && me.kind == "persona" && crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SCHEDULE) && ai_appointments_opt).then(
