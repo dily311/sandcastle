@@ -1581,6 +1581,7 @@
 			"sortStatus": "Sort: {by} ({dir})",
 			"sortAria": "Sort",
 			"emptyFolder": "Empty",
+			"moreHits": "+{count} more",
 			"noSearchResults": "No results",
 			"noConvs": "No conversations",
 			"folderMenuAria": "Folder menu",

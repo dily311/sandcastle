@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { MessageHit } from "$ipc/bindings";
 	import { _ } from "svelte-i18n";
 	import { chatImport } from "./chatImport.svelte";
 	import { ArrowDownUp, ChevronDown, Folder, FolderOpen, FolderPlus, PanelLeft, Pencil, Plus, Search, Trash2, Upload } from "@lucide/svelte";
@@ -10,7 +11,7 @@
 	import { call, commands } from "$shared/ipc/client";
 	import { library, type Conversation } from "./library.svelte";
 
-	let { charId, convId, onopen, oncreate, onclose }: { charId: string; convId: string; onopen: (id: string) => void; oncreate: () => void, onclose: () => void } = $props();
+	let { charId, convId, onopen, oncreate, onclose }: { charId: string; convId: string; onopen: (id: string, msgId?: string) => void; oncreate: () => void, onclose: () => void } = $props();
 
 	$effect(() => {
 		void library.loadFolders(charId);
@@ -55,16 +56,22 @@
 			/* 무시 */
 		}
 	});
+	/** 대화마다 보여 줄 걸린 메시지 수 */
+	const HITS_SHOWN = 3;
 	// "mes:글"이면 제목이 아니라 메시지 내용으로 (백엔드에서 찾음, 입력이 멈춘 뒤)
 	const mesQuery = $derived(/^mes:/i.test(query.trim()) ? query.trim().slice(4).trim() : null);
-	let mesHits = $state<Map<string, number> | null>(null);
+	/** 대화 id → 걸린 메시지들 (오래된 것부터) */
+	let mesHits = $state<Map<string, MessageHit[]> | null>(null);
 	$effect(() => {
 		const t = mesQuery;
 		const cid = charId;
 		if (!t) return void (mesHits = null);
 		const timer = setTimeout(async () => {
 			const r = await call(commands.findConversationsByMessage(cid, t), { source: "chat", silent: true }).catch(() => []);
-			if (mesQuery === t) mesHits = new Map(r);
+			if (mesQuery !== t) return;
+			const m = new Map<string, MessageHit[]>();
+			for (const h of r) m.set(h.conversationId, [...(m.get(h.conversationId) ?? []), h]);
+			mesHits = m;
 		}, 250);
 		return () => clearTimeout(timer);
 	});
@@ -150,6 +157,19 @@
 	});
 </script>
 
+<!-- mes: 검색에 걸린 메시지 (누르면 그 메시지로) -->
+{#snippet hits(id: string)}
+	{@const list = mesQuery ? (mesHits?.get(id) ?? []) : []}
+	{#if list.length}
+		<ul class="hits">
+			{#each list.slice(0, HITS_SHOWN) as h (h.messageId)}
+				<li><button type="button" onclick={() => onopen(id, h.messageId)}>{h.snippet}</button></li>
+			{/each}
+			{#if list.length > HITS_SHOWN}<li class="more">{$_("settings.panels.moreHits", { values: { count: list.length - HITS_SHOWN } })}</li>{/if}
+		</ul>
+	{/if}
+{/snippet}
+
 {#snippet folderInput()}
 	<!-- svelte-ignore a11y_autofocus -->
 	<input
@@ -214,7 +234,7 @@
 			{#if !collapsed[f.id]}
 				<div class="in-folder">
 					{#each items as c (c.id)}
-						<ConvCard conv={c} compact selected={c.id === convId} onopen={() => onopen(c.id)} />
+						<ConvCard conv={c} compact selected={c.id === convId} onopen={() => onopen(c.id)} />{@render hits(c.id)}
 					{:else}
 						<p class="empty-folder">{$_("settings.panels.emptyFolder")}</p>
 					{/each}
@@ -223,7 +243,7 @@
 		{/each}
 		<div class="loose" class:drop={dropTarget === "loose"} {...dnd(null, "loose")}>
 			{#each convPager.take(loose) as c (c.id)}
-				<ConvCard conv={c} compact selected={c.id === convId} onopen={() => onopen(c.id)} />
+				<ConvCard conv={c} compact selected={c.id === convId} onopen={() => onopen(c.id)} />{@render hits(c.id)}
 			{/each}
 			<ShowMore pager={convPager} total={loose.length} />
 		</div>
@@ -347,5 +367,38 @@
 		text-align: center;
 		color: var(--text-faint);
 		font-size: var(--text-sm);
+	}
+	.hits {
+		list-style: none;
+		margin: 2px 0 6px 12px;
+		padding: 0 0 0 8px;
+		border-left: 2px solid color-mix(in oklab, var(--accent) 40%, transparent);
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.hits button {
+		width: 100%;
+		padding: 3px 6px;
+		border: none;
+		border-radius: var(--radius-sm, 6px);
+		background: none;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--text-xs);
+		text-align: left;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+	.hits button:hover {
+		background: var(--surface-hover, color-mix(in oklab, var(--text) 8%, transparent));
+		color: var(--text);
+	}
+	.hits .more {
+		padding: 0 6px;
+		font-size: var(--text-xs);
+		color: var(--text-faint);
 	}
 </style>

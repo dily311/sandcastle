@@ -1581,6 +1581,7 @@
 			"sortStatus": "정렬: {by} ({dir})",
 			"sortAria": "정렬",
 			"emptyFolder": "비어 있음",
+			"moreHits": "외 {count}개",
 			"noSearchResults": "검색 결과 없음",
 			"noConvs": "대화 없음",
 			"folderMenuAria": "폴더 메뉴",

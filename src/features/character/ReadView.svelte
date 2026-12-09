@@ -32,7 +32,7 @@
 	import { varsAt } from "$features/status/history";
 	import { call, commands } from "$shared/ipc/client";
 
-	let { charId, convId, onopen }: { charId: string; convId: string; onopen: (id: string) => void } = $props();
+	let { charId, convId, onopen }: { charId: string; convId: string; onopen: (id: string, msgId?: string) => void } = $props();
 
 	const conv = $derived(library.conversation(convId));
 	const character = $derived(library.character(charId));
@@ -275,7 +275,7 @@
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (목록 버튼으로도 닫힘) -->
 		<div class="list-scrim" transition:fade={{ duration: 150 }} onclick={() => (mobileList = false)}></div>
 		<div class="list-drawer" transition:fly={{ x: -320, duration: 200 }}>
-			<ConvSidebar {charId} {convId} onopen={(id) => { mobileList = false; onopen(id); }} oncreate={async () => { mobileList = false; onopen((await library.createConversation(charId)).id); }} onclose={toggleList} />
+			<ConvSidebar {charId} {convId} onopen={(id, m) => { mobileList = false; onopen(id, m); }} oncreate={async () => { mobileList = false; onopen((await library.createConversation(charId)).id); }} onclose={toggleList} />
 		</div>
 	{:else if listShown}
 		<ConvSidebar {charId} {convId} {onopen} oncreate={async () => onopen((await library.createConversation(charId)).id)} onclose={toggleList} />

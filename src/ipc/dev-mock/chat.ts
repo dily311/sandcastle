@@ -634,14 +634,13 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 	},
 	find_conversations_by_message: ({ characterId, text }) => {
 		const t = String(text).toLowerCase();
-		const hits = new Map<string, number>();
-		for (const m of messages) {
-			if (!m.content.toLowerCase().includes(t)) continue;
-			const c = convs.find((x) => x.id === m.conversationId);
-			if (!c || (characterId && c.characterId !== characterId)) continue;
-			hits.set(c.id, (hits.get(c.id) ?? 0) + 1);
-		}
-		return [...hits];
+		return messages
+			.filter((m) => m.content.toLowerCase().includes(t))
+			.filter((m) => {
+				const c = convs.find((x) => x.id === m.conversationId);
+				return !!c && (!characterId || c.characterId === characterId);
+			})
+			.map((m) => ({ conversationId: m.conversationId, messageId: m.id, snippet: m.content.replace(/\s+/g, " ").slice(0, 60) }));
 	},
 	set_conversation_read_mode: ({ id, on }) => ((conv(id).readMode = on), null),
 	move_conversation: ({ id, folderId }) => ((conv(id).folderId = folderId), null),

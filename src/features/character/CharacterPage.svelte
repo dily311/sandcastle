@@ -44,8 +44,8 @@
 		if (!library.loaded) void library.load();
 	});
 
-	function open(cid: string, conv?: string) {
-		nav.go(conv ? { page: "character", charId: cid, convId: conv } : { page: "character", charId: cid });
+	function open(cid: string, conv?: string, msgId?: string) {
+		nav.go(conv ? { page: "character", charId: cid, convId: conv, ...(msgId ? { msgId } : {}) } : { page: "character", charId: cid });
 	}
 
 	// ---- 목록: 찾기 · 거르기 · 정렬 · 여러 개 삭제 (이미지·게임·로어북 목록과 같은 도구) ----
@@ -617,9 +617,9 @@
 {:else if charId && convId}
 	<!-- 읽기 모드로 둔 대화는 읽기 화면 (5-E-6-2, ADR-031) -->
 	{#if library.conversation(convId)?.readMode}
-		<ReadView {charId} {convId} onopen={(id) => open(charId, id)} />
+		<ReadView {charId} {convId} onopen={(id, m) => open(charId, id, m)} />
 	{:else}
-		<ChatView {charId} {convId} {msgId} onopen={(id) => open(charId, id)} />
+		<ChatView {charId} {convId} {msgId} onopen={(id, m) => open(charId, id, m)} />
 	{/if}
 {:else if charId && character && edit}
 	{#key character.id}

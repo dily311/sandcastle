@@ -149,20 +149,63 @@ fn stats_from(conversations: i64, rows: &[(String, i64)], tz_offset_min: i64) ->
     s
 }
 
-/// 글이 든 메시지가 있는 대화 (대화 목록 검색 `mes:`, 5-E-8). 대소문자 무시, 대화마다 맞은 메시지 수. 캐릭터를 주면 그 캐릭터의 대화만
-pub async fn conversations_with_text<'e, E>(executor: E, character_id: Option<&str>, text: &str) -> Result<Vec<(String, i64)>, Error>
+/// 대화 목록 검색 `mes:글`에 걸린 메시지 하나 (`snippet`: 걸린 곳 앞뒤 조금)
+#[derive(Debug, Clone, PartialEq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageHit {
+    pub conversation_id: String,
+    pub message_id: String,
+    pub snippet: String,
+}
+
+/// 한 번에 돌려줄 걸린 메시지 수 상한 (대화 목록 옆에 보일 만큼)
+const MESSAGE_HIT_LIMIT: i64 = 500;
+
+/// 글이 든 메시지 (대문자·소문자 무시). 대화별로 오래된 것부터
+pub async fn messages_with_text<'e, E>(executor: E, character_id: Option<&str>, text: &str) -> Result<Vec<MessageHit>, Error>
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    sqlx::query_as(
-        "SELECT m.conversation_id, COUNT(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT m.conversation_id, m.id, m.content FROM messages m JOIN conversations c ON c.id = m.conversation_id
          WHERE instr(lower(m.content), lower(?1)) > 0 AND (?2 IS NULL OR c.character_id = ?2)
-         GROUP BY m.conversation_id",
+         ORDER BY m.conversation_id, m.seq LIMIT ?3",
     )
     .bind(text)
     .bind(character_id)
+    .bind(MESSAGE_HIT_LIMIT)
     .fetch_all(executor)
-    .await
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(conversation_id, message_id, content)| MessageHit {
+            conversation_id,
+            message_id,
+            snippet: snippet(&content, text),
+        })
+        .collect())
+}
+
+/// 걸린 곳 앞 20자·뒤 40자 (줄바꿈은 빈칸으로, 잘린 쪽에 …)
+fn snippet(content: &str, text: &str) -> String {
+    let chars: Vec<char> = content.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
+    let lower: Vec<char> = chars.iter().flat_map(|c| c.to_lowercase()).collect();
+    let needle: Vec<char> = text.chars().flat_map(|c| c.to_lowercase()).collect();
+    // 소문자로 바꿔도 글자 수가 같을 때만 자리를 맞춘다 (아니면 앞에서부터)
+    let at = if lower.len() == chars.len() && !needle.is_empty() {
+        lower.windows(needle.len()).position(|w| w == needle.as_slice()).unwrap_or(0)
+    } else {
+        0
+    };
+    let start = at.saturating_sub(20);
+    let end = (at + needle.len() + 40).min(chars.len());
+    let body: String = chars[start..end].iter().collect();
+    format!(
+        "{}{}{}",
+        if start > 0 { "…" } else { "" },
+        body.trim(),
+        if end < chars.len() { "…" } else { "" }
+    )
 }
 
 /// 읽기 모드 (5-E-6)
@@ -363,7 +406,7 @@ mod search_tests {
     }
 
     #[tokio::test]
-    async fn finds_conversations_whose_messages_contain_the_text() {
+    async fn finds_messages_that_contain_the_text() {
         let dir = tempfile::tempdir().unwrap();
         let db = crate::db::conn::init_pool(dir.path().to_path_buf()).await.unwrap();
         for sql in [
@@ -375,10 +418,20 @@ mod search_tests {
         ] {
             sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&db).await.unwrap();
         }
-        let mut hits = super::conversations_with_text(&db, Some("a"), "WOLF").await.unwrap();
-        hits.sort();
-        assert_eq!(hits, vec![("c1".to_string(), 2)]);
-        assert_eq!(super::conversations_with_text(&db, None, "wolf").await.unwrap().len(), 2);
-        assert!(super::conversations_with_text(&db, Some("a"), "없는 말").await.unwrap().is_empty());
+        let hits = super::messages_with_text(&db, Some("a"), "WOLF").await.unwrap();
+        let ids: Vec<_> = hits.iter().map(|h| (h.conversation_id.as_str(), h.message_id.as_str())).collect();
+        assert_eq!(ids, vec![("c1", "m1"), ("c1", "m2")]);
+        assert_eq!(hits[0].snippet, "숲에서 Wolf를 봤다");
+        assert_eq!(super::messages_with_text(&db, None, "wolf").await.unwrap().len(), 3);
+        assert!(super::messages_with_text(&db, Some("a"), "없는 말").await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn snippet_keeps_a_window_around_the_match() {
+        let long = format!("{}늑대가 나타났다{}", "가".repeat(30), "나".repeat(60));
+        let s = super::snippet(&long, "늑대");
+        assert!(s.starts_with('…') && s.ends_with('…'), "{s}");
+        assert!(s.contains("늑대가 나타났다"), "{s}");
+        assert_eq!(super::snippet("줄\nbreak wolf", "WOLF"), "줄 break wolf");
     }
 }

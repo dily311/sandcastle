@@ -58,7 +58,7 @@
 	import { convActions } from "./actions";
 	import { nav } from "$/app/nav.svelte";
 
-	let { charId, convId, msgId, onopen }: { charId: string; convId: string; /** 열면 이 메시지로 (찾기 결과) */ msgId?: string; onopen: (id: string) => void } = $props();
+	let { charId, convId, msgId, onopen }: { charId: string; convId: string; /** 열면 이 메시지로 (찾기 결과) */ msgId?: string; onopen: (id: string, msgId?: string) => void } = $props();
 
 	const conv = $derived(library.conversation(convId));
 	// "최근 본" 정렬용: 대화를 열 때마다 (이 기기에만)
@@ -604,7 +604,7 @@
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (목록 버튼으로도 닫힘) -->
 		<div class="list-scrim" transition:fade={{ duration: 150 }} onclick={() => (mobileList = false)}></div>
 		<div class="list-drawer" transition:fly={{ x: -320, duration: 200 }}>
-			<ConvSidebar {charId} {convId} onopen={(id) => { mobileList = false; onopen(id); }} oncreate={async () => { mobileList = false; onopen((await library.createConversation(charId)).id); }} onclose={toggleList} />
+			<ConvSidebar {charId} {convId} onopen={(id, m) => { mobileList = false; onopen(id, m); }} oncreate={async () => { mobileList = false; onopen((await library.createConversation(charId)).id); }} onclose={toggleList} />
 		</div>
 	{:else if listShown}
 		<ConvSidebar {charId} {convId} {onopen} oncreate={async () => onopen((await library.createConversation(charId)).id)} onclose={toggleList} />

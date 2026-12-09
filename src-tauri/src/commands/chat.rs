@@ -149,15 +149,15 @@ pub async fn get_character_stats(state: State<'_, AppState>, character_id: Strin
     Ok(chat_ui::character_stats(&state.db, &character_id, tz_offset_min).await?)
 }
 
-/// 대화 목록 검색 `mes:글` — 그 글이 든 메시지가 있는 대화 id와 맞은 메시지 수 (빈 글이면 없음)
+/// 대화 목록 검색 `mes:글` — 그 글이 든 메시지들 (대화 id·메시지 id·앞뒤 조금, 빈 글이면 없음)
 #[tauri::command]
 #[specta::specta]
-pub async fn find_conversations_by_message(state: State<'_, AppState>, character_id: Option<String>, text: String) -> Result<Vec<(String, i64)>> {
+pub async fn find_conversations_by_message(state: State<'_, AppState>, character_id: Option<String>, text: String) -> Result<Vec<chat_ui::MessageHit>> {
     let t = text.trim();
     if t.is_empty() {
         return Ok(vec![]);
     }
-    Ok(chat_ui::conversations_with_text(&state.db, character_id.as_deref(), t).await?)
+    Ok(chat_ui::messages_with_text(&state.db, character_id.as_deref(), t).await?)
 }
 
 /// 읽기 모드 켜기/끄기 (켜면 보내는 줄을 숨김)

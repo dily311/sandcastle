@@ -173,8 +173,8 @@ export const commands = {
 	setConversationPinned: (id: string, pinned: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_conversation_pinned", { id, pinned }, options),
 	/**  읽기 모드 켜기/끄기 (켜면 보내는 줄을 숨김) */
 	setConversationReadMode: (id: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_conversation_read_mode", { id, on }, options),
-	/**  대화 목록 검색 `mes:글` — 그 글이 든 메시지가 있는 대화 id와 맞은 메시지 수 (빈 글이면 없음) */
-	findConversationsByMessage: (characterId: string | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<([string, number])[]>("find_conversations_by_message", { characterId, text }, options),
+	/**  대화 목록 검색 `mes:글` — 그 글이 든 메시지들 (대화 id·메시지 id·앞뒤 조금, 빈 글이면 없음) */
+	findConversationsByMessage: (characterId: string | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<MessageHit[]>("find_conversations_by_message", { characterId, text }, options),
 	/**  캐릭터 통계 (캐릭터 페이지 통계 탭, 5-E-12). 누르기 전에는 읽지 않는다 */
 	getCharacterStats: (characterId: string, tzOffsetMin: number, options?: InvokeOptions) => __TAURI_INVOKE<CharacterStats_Serialize>("get_character_stats", { characterId, tzOffsetMin }, options),
 	/**  폴더로 옮기기. `folder_id`가 null이면 폴더 밖으로 */
@@ -4907,6 +4907,13 @@ export type MergedDevice_Serialize = {
 };
 
 export type Message = Message_Serialize | Message_Deserialize;
+
+/**  대화 목록 검색 `mes:글`에 걸린 메시지 하나 (`snippet`: 걸린 곳 앞뒤 조금) */
+export type MessageHit = {
+	conversationId: string,
+	messageId: string,
+	snippet: string,
+};
 
 export type MessageInput = MessageInput_Serialize | MessageInput_Deserialize;
 
