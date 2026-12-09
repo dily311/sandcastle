@@ -1118,6 +1118,8 @@ pub struct StoryRequest {
     pub fold: Option<String>,
     /// 대화별 프로필 고쳐 쓰기 (5-P-12). 켜졌을 때만
     pub profile: Option<crate::service::memory::profile::ProfileRequest>,
+    /// 챕터 자동 나누기 지시 (M53). 켜졌을 때만
+    pub chapters: Option<String>,
 }
 
 /// 요약 요청을 프롬프트에 붙인다: 시스템 지시 뒤에 요약 지시, 대화 앞에 [Story so far]·[Fold into story so far]
@@ -1128,6 +1130,10 @@ pub fn attach_story_request(prompt: &mut PromptMessage, story: &StoryRequest, pr
         if let Some(p) = &story.profile {
             sys.content.push_str("\n\n");
             sys.content.push_str(&p.instruction);
+        }
+        if let Some(ch) = &story.chapters {
+            sys.content.push_str("\n\n");
+            sys.content.push_str(ch);
         }
     }
     if let Some(user) = prompt.messages.iter_mut().rev().find(|m| m.role == PromptRole::User) {
@@ -1273,6 +1279,9 @@ pub async fn run_extract_batch(
         if st.profile.is_some() {
             add_profile_fields(&mut schema);
             prompt.chat_options.max_tokens = Some(3000 + crate::service::memory::profile::EXTRA_OUTPUT_TOKENS);
+        }
+        if st.chapters.is_some() {
+            crate::service::memory::chapters::add_schema_field(&mut schema);
         }
     }
     let model = model.map(str::to_string);

@@ -780,6 +780,8 @@ pub struct MemorySetting {
     pub profile_replace: bool,
     /// AI 메모 (M49): 답변을 쓰는 AI가 전환점·목표·규칙에서만 `<note>`를 남긴다. 추가 호출 없음, 기본 꺼짐. 일반 대화만
     pub ai_notes: bool,
+    /// 챕터 자동 나누기 (M53): 요약할 때 같은 호출에서 장면이 바뀐 곳과 챕터 제목을 받아 메시지에 붙임. 기본 꺼짐
+    pub auto_chapters: bool,
 }
 
 impl Default for MemorySetting {
@@ -803,6 +805,7 @@ impl Default for MemorySetting {
             profile_update: false,
             profile_replace: false,
             ai_notes: false,
+            auto_chapters: false,
         }
     }
 }
@@ -1049,6 +1052,8 @@ pub struct AppPrompts {
     pub memory_profile_update: PromptSlot,
     /// 대화별 프로필 블록 머리말 (5-P-12, 영어 기본값)
     pub memory_profile_header: PromptSlot,
+    /// 챕터 자동 나누기 지시 (M53, 영어 기본값, {{chapter_output}} = 출력 형식)
+    pub memory_chapters: PromptSlot,
     /// AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름)
     pub memory_notes_rule: PromptSlot,
     /// AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄)

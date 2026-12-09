@@ -433,10 +433,13 @@ impl Drop for RunGuard<'_> {
     }
 }
 
+/// 챕터를 받을 때 늘릴 출력 토큰 (M53)
+const CHAPTER_OUTPUT_TOKENS: u32 = 200;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum RunOutcome {
-    /// 요약함 (몇 개 메시지까지)
-    Updated(u32),
+    /// 요약함 (몇 개 메시지까지, 새로 붙인 챕터 수)
+    Updated(u32, usize),
     /// 아직 요약할 만큼 쌓이지 않음 / 실패 뒤 대기 중 / 이미 도는 중
     NotDue,
     /// 그사이 사용자가 고치거나 지워서 결과를 버림
@@ -491,16 +494,25 @@ pub async fn run_once(c: &RunCtx<'_>, auto: bool) -> Result<RunOutcome> {
     let vis = visible(&msgs);
     // 요약 입력도 대화와 같게 프롬프트용 정규식을 거친다 (3-D-1). 깊이는 대화 끝에서 센 메시지 수
     let total = vis.len();
+    // 챕터 자동 나누기 (M53): 켜졌으면 줄마다 [#N]을 붙여 AI가 가리킬 수 있게
+    let chapters_req = crate::service::memory::chapters::request(c.prompts, crate::service::memory::chapters::OutputFormat::Tags);
     let lines = vis[plan.start..plan.end]
         .iter()
         .enumerate()
-        .map(|(i, m)| match (c.regex, crate::models::regex::RegexPlacement::for_role(&m.role)) {
-            (Some(rx), Some(place)) => {
-                let depth = total - (plan.start + i);
-                let content = rx.apply(&m.content, place, &[crate::models::regex::RegexTarget::Prompt], Some(depth));
-                chunker::line_of(&MemMsg { content, ..(*m).clone() })
+        .map(|(i, m)| {
+            let line = match (c.regex, crate::models::regex::RegexPlacement::for_role(&m.role)) {
+                (Some(rx), Some(place)) => {
+                    let depth = total - (plan.start + i);
+                    let content = rx.apply(&m.content, place, &[crate::models::regex::RegexTarget::Prompt], Some(depth));
+                    chunker::line_of(&MemMsg { content, ..(*m).clone() })
+                }
+                _ => chunker::line_of(m),
+            };
+            if chapters_req.is_some() {
+                format!("[#{}] {line}", i + 1)
+            } else {
+                line
             }
-            _ => chunker::line_of(m),
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -531,6 +543,9 @@ pub async fn run_once(c: &RunCtx<'_>, auto: bool) -> Result<RunOutcome> {
     if let Some(p) = &profile_req {
         attach_profile_request(&mut prompt, p);
     }
+    if let Some(ch) = &chapters_req {
+        attach_chapters_request(&mut prompt, ch);
+    }
     let job = CreateTaskRequest::inline(TaskType::MemorySummary, TaskOwner::System, FEATURE, "대화 요약", auto);
     let res = c
         .tasks
@@ -549,11 +564,16 @@ pub async fn run_once(c: &RunCtx<'_>, auto: bool) -> Result<RunOutcome> {
         visible_count: plan.visible_count as u32,
     };
     let mut got_profiles = crate::service::memory::profile::Profiles::default();
+    let mut got_chapters = vec![];
     let text = match res {
         Ok(r) => {
             let (rest, got) = crate::service::memory::profile::take_tags(&r.content);
             if profile_req.is_some() {
                 got_profiles = got;
+            }
+            let (rest, marks) = crate::service::memory::chapters::take_tags(&rest);
+            if chapters_req.is_some() {
+                got_chapters = marks;
             }
             sanitize(&rest)
         }
@@ -574,10 +594,24 @@ pub async fn run_once(c: &RunCtx<'_>, auto: bool) -> Result<RunOutcome> {
     let last = vis[plan.end - 1].id.clone();
     if save_rolled(c.db, c.conversation_id, expected_rev, &text, &last, plan.end as u32).await? {
         crate::service::memory::profile::save(c.db, c.conversation_id, &got_profiles).await?;
-        Ok(RunOutcome::Updated(plan.end as u32))
+        let batch = &vis[plan.start..plan.end];
+        let marks = crate::service::memory::chapters::resolve(&got_chapters, |at| {
+            usize::try_from(at - 1).ok().and_then(|i| batch.get(i)).map(|m| m.id.as_str())
+        });
+        let chapters = crate::service::memory::chapters::apply(c.db, c.conversation_id, &marks).await.unwrap_or(0);
+        Ok(RunOutcome::Updated(plan.end as u32, chapters))
     } else {
         Ok(RunOutcome::Discarded)
     }
+}
+
+/// 챕터 나누기 지시를 시스템 끝에 붙이고 출력 몫을 조금 늘린다 (M53)
+pub fn attach_chapters_request(prompt: &mut PromptMessage, instruction: &str) {
+    if let Some(sys) = prompt.messages.iter_mut().find(|m| m.role == PromptRole::System) {
+        sys.content.push_str("\n\n");
+        sys.content.push_str(instruction);
+    }
+    prompt.chat_options.max_tokens = prompt.chat_options.max_tokens.map(|t| t + CHAPTER_OUTPUT_TOKENS);
 }
 
 /// 프로필 고쳐 쓰기 지시를 시스템 끝에, 지금 프로필을 사용자 글 맨 앞에 붙이고 출력 몫을 늘린다

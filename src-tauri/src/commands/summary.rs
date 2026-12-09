@@ -84,7 +84,8 @@ pub async fn summarize_conversation_now(
         regex: regex.as_ref(),
     };
     match summary::run_once(&ctx, false).await? {
-        RunOutcome::Updated(_) => {
+        RunOutcome::Updated(_, chapters) => {
+            crate::service::memory::chapters::notify(&app, &conversation_id, chapters);
             let info = summary::get(&state.db, &conversation_id)
                 .await?
                 .map(|r| r.info())

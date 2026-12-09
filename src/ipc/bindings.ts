@@ -1135,6 +1135,8 @@ export type AppPrompts_Deserialize = {
 	memoryProfileUpdate?: PromptSlot,
 	/**  대화별 프로필 블록 머리말 (5-P-12, 영어 기본값) */
 	memoryProfileHeader?: PromptSlot,
+	/**  챕터 자동 나누기 지시 (M53, 영어 기본값, {{chapter_output}} = 출력 형식) */
+	memoryChapters?: PromptSlot,
 	/**  AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름) */
 	memoryNotesRule?: PromptSlot,
 	/**  AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄) */
@@ -1228,6 +1230,8 @@ export type AppPrompts_Serialize = {
 	memoryProfileUpdate: PromptSlot,
 	/**  대화별 프로필 블록 머리말 (5-P-12, 영어 기본값) */
 	memoryProfileHeader: PromptSlot,
+	/**  챕터 자동 나누기 지시 (M53, 영어 기본값, {{chapter_output}} = 출력 형식) */
+	memoryChapters: PromptSlot,
 	/**  AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름) */
 	memoryNotesRule: PromptSlot,
 	/**  AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄) */
@@ -4812,6 +4816,8 @@ export type MemorySetting_Deserialize = {
 	profileReplace?: boolean,
 	/**  AI 메모 (M49): 답변을 쓰는 AI가 전환점·목표·규칙에서만 `<note>`를 남긴다. 추가 호출 없음, 기본 꺼짐. 일반 대화만 */
 	aiNotes?: boolean,
+	/**  챕터 자동 나누기 (M53): 요약할 때 같은 호출에서 장면이 바뀐 곳과 챕터 제목을 받아 메시지에 붙임. 기본 꺼짐 */
+	autoChapters?: boolean,
 };
 
 /**  메모리 플러그인 공통·임베딩 검색 설정. API 프로필·모델·방식은 기기마다 다르므로 통째로 기기 전용 */
@@ -4851,6 +4857,8 @@ export type MemorySetting_Serialize = {
 	profileReplace: boolean,
 	/**  AI 메모 (M49): 답변을 쓰는 AI가 전환점·목표·규칙에서만 `<note>`를 남긴다. 추가 호출 없음, 기본 꺼짐. 일반 대화만 */
 	aiNotes: boolean,
+	/**  챕터 자동 나누기 (M53): 요약할 때 같은 호출에서 장면이 바뀐 곳과 챕터 제목을 받아 메시지에 붙임. 기본 꺼짐 */
+	autoChapters: boolean,
 };
 
 export type MemoryStatus = {
@@ -7303,6 +7311,8 @@ export type SummaryRunReport = {
 	/**  요약 칸이 비어 조각을 저장하지 못한 수 (원문은 그대로 남음) */
 	summaryMissing: number,
 	cancelled: boolean,
+	/**  새로 붙인 챕터 수 (M53) */
+	chaptersAdded: number,
 };
 
 /**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `memory` + 방식 `Simple` */

@@ -352,6 +352,17 @@ pub fn memory_profile_header(preset: &PresetPrompts) -> String {
     pick_in(preset, "memoryProfileHeader", |p| &p.memory_profile_header, DEFAULT_MEMORY_PROFILE_HEADER)
 }
 
+/// 챕터 자동 나누기 (M53). {{chapter_output}}은 부르는 쪽의 출력 형식
+pub const DEFAULT_MEMORY_CHAPTERS: &str = "[Chapters]
+Also mark where a new chapter of the story begins in the new conversation: a clear change of scene or place, a time skip, or the start of a new arc.
+- Do not mark small shifts inside one scene. Most batches have no new chapter; a few have one.
+- Give each chapter a short title (2 to 6 words) in the language of the conversation, like a chapter heading in a novel.
+{{chapter_output}}";
+
+pub fn memory_chapters(preset: &PresetPrompts) -> String {
+    pick_in(preset, "memoryChapters", |p| &p.memory_chapters, DEFAULT_MEMORY_CHAPTERS)
+}
+
 /// AI 메모 남기기 (M49): 답변 끝에 `<note>`를 붙이는 규칙. {{char}}·{{user}}는 이름. 대화 뒤 꼬리(dynamic_rules)에 들어간다
 pub const DEFAULT_MEMORY_NOTES_RULE: &str = "[Note-taking]
 Keep a short running log for this conversation by adding note tags at the very end of your reply, after the story text. Notes are hidden from {{user}} and are always written in English, whatever language the reply is in.
@@ -560,6 +571,7 @@ impl PresetPrompts {
         "memoryReferenceHeader",
         "memoryProfileUpdate",
         "memoryProfileHeader",
+        "memoryChapters",
         "memoryNotesRule",
         "memoryNotesBlock",
     ];
@@ -648,6 +660,7 @@ pub fn defaults() -> AppPrompts {
         memory_reference_header: default_slot(DEFAULT_MEMORY_REFERENCE_HEADER),
         memory_profile_update: default_slot(DEFAULT_MEMORY_PROFILE_UPDATE),
         memory_profile_header: default_slot(DEFAULT_MEMORY_PROFILE_HEADER),
+        memory_chapters: default_slot(DEFAULT_MEMORY_CHAPTERS),
         memory_notes_rule: default_slot(DEFAULT_MEMORY_NOTES_RULE),
         memory_notes_block: default_slot(DEFAULT_MEMORY_NOTES_BLOCK),
         give_item_rule: default_slot(DEFAULT_GIVE_ITEM_RULE),

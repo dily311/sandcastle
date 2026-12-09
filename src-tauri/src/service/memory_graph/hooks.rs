@@ -145,6 +145,7 @@ pub fn after_response(app: &AppHandle, conv: &Conversation, fallback_api_profile
         let (limit, preset_prompts) = crate::service::summary::hooks::preset_of(&state.db, &preset).await;
         let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::System, extract::FEATURE, "고급 기억 자동 요약·추출", true).owner_ref(&conv_id);
         let run_id = conv_id.clone();
+        let notify_app = app.clone();
         let res = tasks
             .run_inline(job, |cancel| async move {
                 let rc = summarize::RunCtx {
@@ -159,7 +160,10 @@ pub fn after_response(app: &AppHandle, conv: &Conversation, fallback_api_profile
                     preset: &preset_prompts,
                     context_limit: limit,
                 };
-                summarize::run_all(&rc, &run_id, every, MAX_CHUNKS_PER_RUN, &cancel, |_| {}).await
+                summarize::run_all(&rc, &run_id, every, MAX_CHUNKS_PER_RUN, &cancel, |r| {
+                    crate::service::memory::chapters::notify(&notify_app, &run_id, r.chapters_added as usize)
+                })
+                .await
             })
             .await;
         match res {

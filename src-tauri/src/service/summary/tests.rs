@@ -181,7 +181,7 @@ async fn auto_summary_runs_only_when_due_as_one_auto_task_and_rolls_forward() {
     );
 
     add_msgs(&e.db, "c", 6, 40).await;
-    let RunOutcome::Updated(n) = run_once(&ctx(&e, "c", 4000), true).await.unwrap() else {
+    let RunOutcome::Updated(n, _) = run_once(&ctx(&e, "c", 4000), true).await.unwrap() else {
         panic!("요약해야 함")
     };
     assert_eq!(e.srv.requests().len(), 1);
@@ -210,7 +210,7 @@ async fn auto_summary_runs_only_when_due_as_one_auto_task_and_rolls_forward() {
     assert_eq!(e.srv.requests().len(), 1);
     // 더 쌓이면 이어서 (기존 요약이 입력으로 들어가고 한 단계 전 글이 남음)
     add_msgs(&e.db, "c", 40, 80).await;
-    assert!(matches!(run_once(&ctx(&e, "c", 4000), true).await.unwrap(), RunOutcome::Updated(_)));
+    assert!(matches!(run_once(&ctx(&e, "c", 4000), true).await.unwrap(), RunOutcome::Updated(..)));
     let user = e.srv.last().json()["messages"].as_array().unwrap().last().unwrap()["content"]
         .as_str()
         .unwrap()
@@ -232,7 +232,7 @@ async fn failure_is_not_retried_until_more_messages_pile_up_and_budget_blocks_be
     assert_eq!(run_once(&ctx(&e, "c", 4000), true).await.unwrap(), RunOutcome::NotDue);
     assert_eq!(e.srv.requests().len(), 1);
     add_msgs(&e.db, "c", 40, 52).await;
-    assert!(matches!(run_once(&ctx(&e, "c", 4000), true).await.unwrap(), RunOutcome::Updated(_)));
+    assert!(matches!(run_once(&ctx(&e, "c", 4000), true).await.unwrap(), RunOutcome::Updated(..)));
     assert!(get(&e.db, "c").await.unwrap().unwrap().failure.is_none(), "성공하면 실패 기록을 지움");
 
     // 예산 한도: 자동은 항상 막힘, 공급자를 부르지 않음
@@ -271,7 +271,7 @@ async fn user_edits_win_over_a_run_in_flight_and_survive_as_the_base() {
     );
     assert_eq!(get(&e.db, "c").await.unwrap().unwrap().text, "- 내가 쓴 줄");
     // 다음 요약은 고친 글을 바탕으로 하고 "그대로 보존" 지시가 붙는다
-    assert!(matches!(run_once(&ctx(&e, "c", 4000), true).await.unwrap(), RunOutcome::Updated(_)));
+    assert!(matches!(run_once(&ctx(&e, "c", 4000), true).await.unwrap(), RunOutcome::Updated(..)));
     let sent = e.srv.last().json();
     let all = sent["messages"]
         .as_array()
@@ -298,7 +298,7 @@ async fn now_button_needs_something_to_summarize_and_is_a_user_task() {
     assert!(run_once(&ctx(&e, "c", 4000), false).await.is_err(), "최근 6개를 남기면 요약할 것이 없음");
     assert!(e.srv.requests().is_empty());
     add_msgs(&e.db, "c", 5, 20).await;
-    assert!(matches!(run_once(&ctx(&e, "c", 200_000), false).await.unwrap(), RunOutcome::Updated(14)));
+    assert!(matches!(run_once(&ctx(&e, "c", 200_000), false).await.unwrap(), RunOutcome::Updated(14, _)));
     assert_eq!(count_tasks(&e.db).await, vec![("memory_summary".to_string(), "user".to_string())]);
     // 같은 대화에서 동시에 두 번은 안 돈다
     let g = e.guards.take("c").unwrap();
@@ -381,7 +381,7 @@ async fn summary_input_passes_the_prompt_regex() {
     );
     let mut c = ctx(&e, "c", 4000);
     c.regex = Some(&rx);
-    assert!(matches!(run_once(&c, false).await.unwrap(), RunOutcome::Updated(_)));
+    assert!(matches!(run_once(&c, false).await.unwrap(), RunOutcome::Updated(..)));
     let user = e.srv.last().json()["messages"].as_array().unwrap().last().unwrap()["content"]
         .as_str()
         .unwrap()

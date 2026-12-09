@@ -104,6 +104,8 @@ pub struct SummaryRunReport {
     /// 요약 칸이 비어 조각을 저장하지 못한 수 (원문은 그대로 남음)
     pub summary_missing: u32,
     pub cancelled: bool,
+    /// 새로 붙인 챕터 수 (M53)
+    pub chapters_added: u32,
 }
 
 /// 프롬프트에 적용한 결과 (응답 meta `memorySummary`)
@@ -509,7 +511,12 @@ async fn summarize_only(
         } else {
             ctx.character_name.as_str()
         };
-        user.push_str(&format!("{speaker}: {}\n", m.content));
+        // 챕터를 받을 때는 AI가 가리킬 수 있게 seq를 붙인다 (추출 요청과 같은 꼴)
+        if story.chapters.is_some() {
+            user.push_str(&format!("(seq:{}) {speaker}: {}\n", m.seq, m.content));
+        } else {
+            user.push_str(&format!("{speaker}: {}\n", m.content));
+        }
     }
     let mut prompt = PromptMessage {
         messages: vec![
@@ -554,6 +561,9 @@ async fn summarize_only(
         schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
     };
     extract::add_story_fields(&mut schema);
+    if story.chapters.is_some() {
+        crate::service::memory::chapters::add_schema_field(&mut schema);
+    }
     if story.profile.is_some() {
         extract::add_profile_fields(&mut schema);
         prompt.chat_options.max_tokens = prompt.chat_options.max_tokens.map(|t| t + crate::service::memory::profile::EXTRA_OUTPUT_TOKENS);
@@ -608,6 +618,7 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
             crate::service::memory::profile::OutputFormat::Json,
         )
         .await,
+        chapters: crate::service::memory::chapters::request(rc.preset, crate::service::memory::chapters::OutputFormat::Json),
     };
 
     let mut report = SummaryRunReport::default();
@@ -672,6 +683,11 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
             if story.profile.is_some() {
                 crate::service::memory::profile::save(rc.db, conversation_id, &crate::service::memory::profile::from_json(&value)).await?;
             }
+            if story.chapters.is_some() {
+                let got = crate::service::memory::chapters::from_json(&value);
+                let marks = crate::service::memory::chapters::resolve(&got, |at| chunk.iter().find(|m| m.seq == at).map(|m| m.id.as_str()));
+                report.chapters_added = crate::service::memory::chapters::apply(rc.db, conversation_id, &marks).await.unwrap_or(0) as u32;
+            }
             report.chunks_saved = 1;
             report.messages_covered = chunk.len() as u32;
         }
@@ -702,6 +718,7 @@ pub async fn run_all(
         total.messages_covered += r.messages_covered;
         total.memories_created += r.memories_created;
         total.summary_missing += r.summary_missing;
+        total.chapters_added += r.chapters_added;
         progress(&total);
         // 요약 칸이 비면 같은 조각을 계속 부르지 않는다 (자동 재시도 없음)
         if r.summary_missing > 0 {

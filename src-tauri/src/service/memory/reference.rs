@@ -25,6 +25,8 @@ pub struct ReferenceOptions {
     pub world_info: bool,
     /// 대화별 프로필 고쳐 쓰기 (5-P-12). 켜면 캐릭터·페르소나는 참고 자료 대신 [Current profiles]로 간다
     pub profile: bool,
+    /// 챕터 자동 나누기 (M53)
+    pub chapters: bool,
 }
 
 impl ReferenceOptions {
@@ -34,6 +36,7 @@ impl ReferenceOptions {
             persona: cfg.summary_send_persona,
             world_info: cfg.summary_send_world_info,
             profile: cfg.profile_update,
+            chapters: cfg.auto_chapters,
         }
     }
     fn any(&self) -> bool {

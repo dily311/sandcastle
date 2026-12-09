@@ -71,6 +71,13 @@ function watchDone() {
 		}
 		void library.refresh(conversationId);
 	});
+	// 요약이 챕터를 붙였으면 (M53) 기다리는 응답이 없을 때 다시 불러온다
+	void onEvent<{ conversationId: string }>("chat:chapters", ({ conversationId }) => {
+		for (const ref of open) {
+			const s = ref.deref();
+			if (s && s.convId === conversationId && !s.busy) void s.load().catch(() => {});
+		}
+	});
 	void onEvent<{ conversationId: string; active: boolean }>("chat:rewriting", ({ conversationId, active }) => {
 		for (const ref of open) {
 			const s = ref.deref();

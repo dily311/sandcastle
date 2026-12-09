@@ -397,6 +397,7 @@ pub async fn run_memory_summary(
                 context_limit: limit,
             };
             summarize::run_all(&rc, &conversation_id, 1, usize::MAX, &cancel, |r| {
+                crate::service::memory::chapters::notify(&app2, &conversation_id, r.chapters_added as usize);
                 let _ = app2.emit(
                     "memory_summary::progress",
                     SummaryProgress {

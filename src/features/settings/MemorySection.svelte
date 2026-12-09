@@ -227,6 +227,16 @@
 				</Fold>
 			{/if}
 		</Group>
+		<Group title={$_("settings.memorySec.chaptersGroup")} help={$_("settings.memorySec.chaptersLead")}>
+			<Row label={$_("settings.memorySec.chaptersOn")} desc={$_("settings.memorySec.chaptersOnDesc")} nowrap>
+				<Switch checked={cur.memory.autoChapters} label={$_("settings.memorySec.chaptersOn")} hideLabel onchange={(v) => save("memory", { autoChapters: v })} />
+			</Row>
+			{#if cur.memory.autoChapters}
+				<Fold summary={$_("settings.memorySec.promptsFold")}>
+					<PromptSlotEditor key="memoryChapters" desc={$_("settings.memorySec.chaptersPromptDesc")} vars={"{{chapter_output}}"} />
+				</Fold>
+			{/if}
+		</Group>
 		<Group title={$_("settings.memorySec.notesGroup")} help={$_("settings.memorySec.notesLead")}>
 			<Row label={$_("settings.memorySec.notesOn")} desc={$_("settings.memorySec.notesOnDesc")} nowrap>
 				<Switch checked={cur.memory.aiNotes} label={$_("settings.memorySec.notesOn")} hideLabel onchange={(v) => save("memory", { aiNotes: v })} />
