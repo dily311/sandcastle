@@ -10,6 +10,7 @@ pub mod ai_notes;
 pub mod chunker;
 pub mod index;
 pub mod maintain;
+pub mod note_scanner;
 pub mod profile;
 pub mod recall;
 pub mod reference;

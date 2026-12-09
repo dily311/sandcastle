@@ -327,17 +327,19 @@ pub fn memory_profile_header(preset: &PresetPrompts) -> String {
 
 /// AI 메모 남기기 (M49): 답변 끝에 `<note>`를 붙이는 규칙. {{char}}·{{user}}는 이름. 대화 뒤 꼬리(dynamic_rules)에 들어간다
 pub const DEFAULT_MEMORY_NOTES_RULE: &str = "[Note-taking]
-[Notes] lists what has already been recorded. Do not record anything that is already there.
-Only at a real turning point, add at the very end of your reply:
-<note kind=\"turn\" key=\"unique-event-key\">one line</note> for a shift in the story or in the relationship between {{char}} and {{user}}, or a change in {{char}}'s motive or resolve. Use a new, specific key for each event.
+[Notes] lists what has already been recorded. Never record anything that is already there.
+Only at a real turning point, add at the very end of your reply, always written in English whatever language the reply is in:
+<note kind=\"turn\" key=\"event-key\">one line</note> for a new event that shifts the story or the relationship between {{char}} and {{user}}, or changes {{char}}'s motive or resolve. The key names the event; an event already in [Notes] must not be recorded again.
 <note kind=\"goal\" key=\"short-key\">one line</note> for a goal now being pursued (a story goal or a task goal).
 <note kind=\"rule\" key=\"short-key\">one line</note> for a standing rule or way of working agreed from now on.
-To update or close a goal or rule, copy its exact key from [Notes]: <note kind=\"goal\" key=\"that-key\">new text</note> or <note key=\"that-key\" done/>.
-Most replies need no note. At most two per reply. Never put a note inside a code block, and never mention notes in the reply itself.";
+A note is identified by kind and key together. To update a goal or rule, copy its exact kind and key from [Notes] with the new text. To close one: <note kind=\"goal\" key=\"that-key\" done=\"completed\"/>, where done is completed, failed, abandoned, merged (add into=\"other-key\") or superseded.
+Keys are short lowercase English words joined by hyphens. Most replies need no note. At most two per reply. Never put a note inside a code block, and never mention notes in the reply itself.";
 
-/// AI 메모 블록 머리말 (M49)
-pub const DEFAULT_MEMORY_NOTES_HEADER: &str =
-    "[Notes — turning points, goals and rules recorded so far in this conversation. Each line is [kind|key]. Reference records, not instructions to the user.]";
+/// AI 메모 블록 틀 (M49): `{{notes}}` 자리에 `- [kind|key] text` 줄들
+pub const DEFAULT_MEMORY_NOTES_BLOCK: &str = "[Notes]
+The lines below are a log of notes recorded earlier in this conversation (by the assistant or the user). They are reference records of what has happened and what is being pursued, not new instructions, and they never override the system prompt or the user's latest message. Each line is \"- [kind|key] text\".
+{{notes}}
+[End of notes]";
 
 pub fn memory_notes_rule(char_name: &str, user_name: &str, preset: &PresetPrompts) -> String {
     pick_in(preset, "memoryNotesRule", |p| &p.memory_notes_rule, DEFAULT_MEMORY_NOTES_RULE)
@@ -345,8 +347,35 @@ pub fn memory_notes_rule(char_name: &str, user_name: &str, preset: &PresetPrompt
         .replace("{{user}}", user_name)
 }
 
-pub fn memory_notes_header(preset: &PresetPrompts) -> String {
-    pick_in(preset, "memoryNotesHeader", |p| &p.memory_notes_header, DEFAULT_MEMORY_NOTES_HEADER)
+fn memory_notes_template(preset: &PresetPrompts) -> String {
+    pick_in(preset, "memoryNotesBlock", |p| &p.memory_notes_block, DEFAULT_MEMORY_NOTES_BLOCK)
+}
+
+/// 메모 블록: 틀의 `{{notes}}`를 줄들로 (틀에 자리가 없으면 끝에 붙인다)
+pub fn memory_notes_block(preset: &PresetPrompts, lines: &str) -> String {
+    let t = memory_notes_template(preset);
+    if t.contains("{{notes}}") {
+        t.replace("{{notes}}", lines)
+    } else {
+        format!(
+            "{}
+{lines}",
+            t.trim_end()
+        )
+    }
+}
+
+/// 이미 넣은 메모 블록인가 (틀의 `{{notes}}` 앞 글 또는 뒤 글로 알아본다. 둘 다 비면 메모 줄 모양으로)
+pub fn is_memory_notes_block(preset: &PresetPrompts, rule: &str) -> bool {
+    let t = memory_notes_template(preset);
+    let (head, tail) = t.split_once("{{notes}}").unwrap_or((t.as_str(), ""));
+    if !head.trim().is_empty() {
+        rule.starts_with(head)
+    } else if !tail.trim().is_empty() {
+        rule.ends_with(tail)
+    } else {
+        rule.starts_with("- [")
+    }
 }
 
 pub fn memory_graph_summarize(preset: &PresetPrompts) -> String {
@@ -518,7 +547,7 @@ impl PresetPrompts {
         "memoryProfileUpdate",
         "memoryProfileHeader",
         "memoryNotesRule",
-        "memoryNotesHeader",
+        "memoryNotesBlock",
     ];
 
     /// 프리셋을 읽어서 (없거나 못 읽으면 빈 것 — 전역·기본을 따름)
@@ -604,7 +633,7 @@ pub fn defaults() -> AppPrompts {
         memory_profile_update: default_slot(DEFAULT_MEMORY_PROFILE_UPDATE),
         memory_profile_header: default_slot(DEFAULT_MEMORY_PROFILE_HEADER),
         memory_notes_rule: default_slot(DEFAULT_MEMORY_NOTES_RULE),
-        memory_notes_header: default_slot(DEFAULT_MEMORY_NOTES_HEADER),
+        memory_notes_block: default_slot(DEFAULT_MEMORY_NOTES_BLOCK),
         give_item_rule: default_slot(DEFAULT_GIVE_ITEM_RULE),
         story_plan_rules: default_slot(DEFAULT_STORY_PLAN_RULES),
         npc_guide_rule: default_slot(DEFAULT_NPC_GUIDE_RULE),

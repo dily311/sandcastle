@@ -1,4 +1,6 @@
-//! AI 메모 (M49) 시험: 태그 떼기, 정리·걸러내기, 살아 있는 메모 모으기
+//! AI 메모 (M49) 시험: 정리·걸러내기, 살아 있는 메모 모으기, 블록 순서·예산, 고치기·고정·분기 (태그 읽기는 `note_scanner` 시험)
+use std::collections::HashSet;
+
 use serde_json::json;
 use sqlx::sqlite::SqlitePoolOptions;
 
@@ -6,6 +8,7 @@ use super::*;
 use crate::{
     db::{chat_ui as ui, conversation as conv},
     models::conversation::{ConversationInput, MessageInput},
+    service::app_prompts::PresetPrompts,
 };
 
 fn raw(kind: &str, key: &str, text: &str) -> RawNote {
@@ -13,197 +16,300 @@ fn raw(kind: &str, key: &str, text: &str) -> RawNote {
         kind: Some(kind.into()),
         key: Some(key.into()),
         text: text.into(),
-        done: false,
+        ..RawNote::default()
+    }
+}
+
+fn done(kind: Option<&str>, key: &str, reason: &str) -> RawNote {
+    RawNote {
+        kind: kind.map(str::to_string),
+        key: Some(key.into()),
+        done: Some(reason.into()),
+        ..RawNote::default()
+    }
+}
+
+fn note(kind: NoteKind, key: &str, text: &str, at: i64) -> Note {
+    Note {
+        id: format!("{}-{key}-{at}", kind.as_str()),
+        kind,
+        key: key.into(),
+        text: text.into(),
+        source: NoteSource::Ai,
+        created_at: at,
+        updated_at: at,
+        done: None,
+        into: None,
+        anchor_seq: None,
+        edited: false,
     }
 }
 
 fn live(kind: NoteKind, key: &str, text: &str, seq: i64) -> LiveNote {
     LiveNote {
-        kind,
-        key: key.into(),
-        text: text.into(),
+        note: note(kind, key, text, seq),
         message_id: Some(format!("m{seq}")),
-        manual_id: None,
         seq: Some(seq),
-        at: seq,
+        order: None,
+        pinned: false,
     }
 }
 
-#[test]
-fn takes_tags_at_the_end_and_cleans_blank_lines() {
-    let (body, notes) = take_tags("미나가 고개를 끄덕였다.\n\n<note kind=\"goal\" key=\"find-sister\">축제 전에 언니 찾기</note>\n");
-    assert_eq!(body, "미나가 고개를 끄덕였다.");
-    assert_eq!(
-        notes,
-        vec![RawNote {
-            kind: Some("goal".into()),
-            key: Some("find-sister".into()),
-            text: "축제 전에 언니 찾기".into(),
-            done: false
-        }]
-    );
+fn book_of(notes: &[LiveNote]) -> Notebook {
+    Notebook {
+        live: notes.to_vec(),
+        ended: vec![],
+    }
+}
+
+fn none() -> HashSet<String> {
+    HashSet::new()
 }
 
 #[test]
-fn reads_attributes_in_any_order_case_and_quotes() {
-    let (body, notes) = take_tags("A<NOTE key='spec-format' KIND=rule>번호 목록</Note> B");
-    assert_eq!(body, "A B");
-    assert_eq!(notes[0].kind.as_deref(), Some("rule"));
-    assert_eq!(notes[0].key.as_deref(), Some("spec-format"));
-    assert_eq!(notes[0].text, "번호 목록");
+fn normalizes_keys_to_ascii() {
+    assert_eq!(normalize_key("  Find Sister!! "), "find-sister");
+    assert_eq!(normalize_key("spec_format--v2"), "spec-format-v2");
+    assert_eq!(normalize_key("언니-찾기"), "");
+    assert_eq!(normalize_key(&"a".repeat(80)).len(), MAX_KEY_CHARS);
 }
 
 #[test]
-fn self_closing_done() {
-    let (body, notes) = take_tags("끝.\n<note key=\"find-sister\" done/>");
-    assert_eq!(body, "끝.");
-    assert!(notes[0].done);
-    assert_eq!(notes[0].text, "");
-    let (_, notes) = take_tags("<note key=\"x\" done=\"false\"/>");
-    assert!(!notes[0].done);
-}
-
-#[test]
-fn keeps_notes_inside_code() {
-    let text = "예시:\n```xml\n<note kind=\"rule\" key=\"a\">x</note>\n```\n인라인 `<note>` 도 그대로";
-    let (body, notes) = take_tags(text);
-    assert_eq!(body, text);
-    assert!(notes.is_empty());
-    // 코드 밖의 것만 뗀다
-    let (body, notes) = take_tags("```\n<note kind=\"turn\">a</note>\n```\n본문<note kind=\"turn\" key=\"b\">진짜</note>");
-    assert_eq!(body, "```\n<note kind=\"turn\">a</note>\n```\n본문");
-    assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].text, "진짜");
-}
-
-#[test]
-fn ignores_words_that_only_start_like_note() {
-    let text = "<notebook>은 태그가 아님 <notes> 도";
-    assert_eq!(take_tags(text), (text.to_string(), vec![]));
-}
-
-#[test]
-fn drops_unclosed_note_and_what_follows() {
-    let (body, notes) = take_tags("본문\n<note kind=\"turn\" key=\"x\">잘린 메");
-    assert_eq!(body, "본문");
-    assert!(notes.is_empty());
-    let (body, _) = take_tags("본문 <note kind=\"turn\" key=\"잘린");
-    assert_eq!(body, "본문");
-}
-
-#[test]
-fn long_korean_key_fits_open_tag() {
-    let key = "스펙-작성-규칙-변경-그리고-더-긴-키-이름";
-    let (body, notes) = take_tags(&format!("본문<note kind=\"rule\" key=\"{key}\">규칙</note>"));
-    assert_eq!(body, "본문");
-    assert_eq!(normalize_key(notes[0].key.as_deref().unwrap()), key);
-}
-
-#[test]
-fn normalizes_keys() {
-    assert_eq!(normalize_key("  Spec Format!! "), "spec-format");
-    assert_eq!(normalize_key("a  -  b"), "a-b");
-    assert_eq!(normalize_key(&"k".repeat(80)).chars().count(), MAX_KEY_CHARS);
-}
-
-#[test]
-fn filter_limits_and_rejects_bad_notes() {
-    let raws = vec![raw("goal", "a", "하나"), raw("mood", "b", "둘"), raw("rule", "c", "셋")];
-    let (kept, dropped) = filter(&raws, &[], true);
-    assert_eq!(kept.len(), 1);
-    assert_eq!(dropped.iter().map(|d| d.reason.as_str()).collect::<Vec<_>>(), vec!["bad_kind", "limit"]);
-    let (kept, dropped) = filter(&[raw("goal", "", "키 없음"), raw("turn", "x", "  ")], &[], true);
+fn english_only_but_names_are_fine() {
+    assert!(is_english("Mina wants to find her sister."));
+    assert!(is_english("민지 trusts the innkeeper no more."));
+    assert!(!is_english("미나는 언니를 찾고 싶어 한다."));
+    let (kept, dropped) = filter(&[raw("goal", "g", "언니를 찾는다")], &Notebook::default(), &none(), 1);
     assert!(kept.is_empty());
-    assert_eq!(dropped.iter().map(|d| d.reason.as_str()).collect::<Vec<_>>(), vec!["no_key", "empty"]);
+    assert_eq!(dropped[0].reason, "not_english");
 }
 
 #[test]
-fn filter_drops_repeats_and_near_duplicates_under_another_key() {
-    let now = vec![live(
-        NoteKind::Rule,
-        "spec-format",
-        "Write specs as numbered lists with acceptance criteria.",
-        1,
-    )];
-    let (kept, dropped) = filter(
-        &[raw("rule", "spec-format", "write specs as numbered lists  with acceptance criteria.")],
-        &now,
-        true,
-    );
-    assert!(kept.is_empty());
-    assert_eq!(dropped[0].reason, "repeat");
-    let (kept, dropped) = filter(
-        &[raw("rule", "output-style", "Write specs as numbered lists with acceptance criteria!")],
-        &now,
-        true,
-    );
-    assert!(kept.is_empty());
-    assert_eq!(dropped[0].reason, "duplicate");
-    // 같은 키로 글을 바꾸면 갱신
-    let (kept, _) = filter(&[raw("rule", "spec-format", "Write specs as tables.")], &now, true);
-    assert_eq!(kept.len(), 1);
+fn filter_gives_ids_times_and_limits() {
+    let raws = vec![
+        raw("goal", "find-sister", "Find the sister."),
+        raw("rule", "tone", "Speak casually."),
+        raw("rule", "extra", "Third note."),
+    ];
+    let (kept, dropped) = filter(&raws, &Notebook::default(), &none(), 42);
+    assert_eq!(kept.len(), 2);
+    assert!(kept.iter().all(|n| !n.id.is_empty() && n.created_at == 42 && n.source == NoteSource::Ai));
+    assert_ne!(kept[0].id, kept[1].id);
+    assert_eq!(dropped[0].reason, "limit");
+    let (_, d) = filter(&[raw("plan", "k", "x"), raw("goal", "", "no key")], &Notebook::default(), &none(), 1);
+    assert_eq!(d.iter().map(|d| d.reason.as_str()).collect::<Vec<_>>(), vec!["bad_kind", "no_key"]);
 }
 
 #[test]
-fn filter_turn_gap_and_one_turn_per_reply() {
-    let (kept, dropped) = filter(&[raw("turn", "a", "배신당함")], &[], false);
-    assert!(kept.is_empty());
-    assert_eq!(dropped[0].reason, "too_soon");
-    let (kept, dropped) = filter(&[raw("turn", "a", "배신당함"), raw("turn", "b", "도망침")], &[], true);
-    assert_eq!(kept.len(), 1);
-    assert_eq!(dropped[0].reason, "too_soon");
-    // goal·rule에는 간격이 없다
-    let (kept, _) = filter(&[raw("goal", "a", "탈출")], &[], false);
-    assert_eq!(kept.len(), 1);
+fn kind_and_key_together_are_the_identity() {
+    let b = book_of(&[live(NoteKind::Goal, "tone", "Keep a calm tone in the story.", 1)]);
+    // 같은 키라도 rule은 다른 메모
+    let (kept, _) = filter(&[raw("rule", "tone", "Keep a calm tone in the story.")], &b, &none(), 2);
+    assert_eq!(kept.len(), 1, "다른 종류는 반복이 아님");
+    let (_, d) = filter(&[raw("goal", "tone", "keep a calm  tone in the story.")], &b, &none(), 2);
+    assert_eq!(d[0].reason, "repeat");
+    // done의 kind가 없으면 그 키가 하나뿐일 때만
+    let (kept, _) = filter(&[done(None, "tone", "completed")], &b, &none(), 2);
+    assert_eq!(kept[0].kind, NoteKind::Goal);
+    let two = book_of(&[live(NoteKind::Goal, "tone", "a b c", 1), live(NoteKind::Rule, "tone", "d e f", 2)]);
+    let (_, d) = filter(&[done(None, "tone", "")], &two, &none(), 3);
+    assert_eq!(d[0].reason, "no_kind");
+    let (_, d) = filter(&[done(Some("rule"), "missing", "")], &two, &none(), 3);
+    assert_eq!(d[0].reason, "unknown_key");
 }
 
 #[test]
-fn filter_done_needs_a_live_goal_or_rule() {
-    let done = RawNote {
-        kind: None,
-        key: Some("find-sister".into()),
-        text: String::new(),
-        done: true,
+fn done_records_reason_and_into() {
+    let b = book_of(&[
+        live(NoteKind::Goal, "find-sister", "Find the sister.", 1),
+        live(NoteKind::Goal, "rescue", "Rescue everyone.", 2),
+    ]);
+    let (kept, _) = filter(&[done(Some("goal"), "find-sister", "merged")], &b, &none(), 3);
+    assert_eq!(kept[0].done, Some(EndReason::Merged));
+    let r = RawNote {
+        into: Some("Rescue".into()),
+        ..done(Some("goal"), "find-sister", "merged")
     };
-    let (_, dropped) = filter(std::slice::from_ref(&done), &[], true);
-    assert_eq!(dropped[0].reason, "unknown_key");
-    let now = vec![live(NoteKind::Goal, "find-sister", "언니 찾기", 1)];
-    let (kept, _) = filter(&[done], &now, true);
-    assert!(kept[0].done);
+    let (kept, _) = filter(&[r], &b, &none(), 3);
+    assert_eq!(kept[0].into.as_deref(), Some("rescue"));
+    let mut book = b.clone();
+    book.apply(&kept[0], Some("m3"), Some(3), None, &none());
+    assert_eq!(book.live.len(), 1);
+    assert_eq!(book.ended[0].reason, EndReason::Merged);
+    assert_eq!(book.ended[0].note.text, "Find the sister.");
+    assert_eq!(EndReason::parse(""), EndReason::Completed);
+    assert_eq!(EndReason::parse("whatever"), EndReason::Other);
 }
 
 #[test]
-fn apply_replaces_goals_by_key_and_stacks_turns() {
-    let mut l = vec![];
-    let n = |kind, key: &str, text: &str| Note {
-        kind: Some(kind),
-        key: key.into(),
-        text: text.into(),
-        done: false,
-    };
-    apply(&mut l, &n(NoteKind::Goal, "g", "첫 목표"), Some("m1"), None, Some(1), 1);
-    apply(&mut l, &n(NoteKind::Turn, "motive", "첫 전환"), Some("m1"), None, Some(1), 1);
-    apply(&mut l, &n(NoteKind::Goal, "g", "바뀐 목표"), Some("m2"), None, Some(2), 2);
-    apply(&mut l, &n(NoteKind::Turn, "motive", "둘째 전환"), Some("m2"), None, Some(2), 2);
+fn turns_are_limited_by_event_not_by_message_gap() {
+    let b = book_of(&[live(NoteKind::Turn, "inn-betrayal", "The innkeeper sold them out.", 1)]);
+    let (_, d) = filter(&[raw("turn", "inn-betrayal", "The innkeeper betrayed them again.")], &b, &none(), 2);
+    assert_eq!(d[0].reason, "repeat_event");
+    let (kept, d) = filter(
+        &[raw("turn", "storm", "A storm hit the harbor."), raw("turn", "fire", "The inn burned down.")],
+        &b,
+        &none(),
+        2,
+    );
+    assert_eq!(kept.len(), 1);
+    assert_eq!(d[0].reason, "one_turn");
+    // 키를 빠뜨린 turn은 글에서 키를 만든다
+    let (kept, _) = filter(&[raw("turn", "", "Mina left the village at dawn.")], &Notebook::default(), &none(), 1);
+    assert_eq!(kept[0].key, "mina-left-the-village-at");
+}
+
+#[test]
+fn similar_notes_are_kept_not_dropped() {
+    let b = book_of(&[live(NoteKind::Goal, "find-sister", "Mina must find her missing sister.", 1)]);
+    let (kept, dropped) = filter(&[raw("goal", "search-sister", "Mina must find her lost sister.")], &b, &none(), 2);
+    assert_eq!(kept.len(), 1);
+    assert!(dropped.is_empty());
+    assert!(similarity("Mina must find her missing sister.", "Mina must find her lost sister.") >= SIMILAR);
+    assert!(similarity("Find the sister.", "Write specs as numbered lists.") < SIMILAR);
+}
+
+#[test]
+fn pinned_identity_cannot_be_closed_by_ai() {
+    let b = book_of(&[live(NoteKind::Goal, "find-sister", "Find the sister.", 1)]);
+    let pins: HashSet<String> = ["goal:find-sister".to_string()].into();
+    let (kept, d) = filter(&[done(Some("goal"), "find-sister", "completed")], &b, &pins, 2);
+    assert!(kept.is_empty());
+    assert_eq!(d[0].reason, "pinned");
+    // 같은 식별자를 새로 쓰면 고정이 이어진다
+    let mut book = Notebook::default();
+    book.apply(&note(NoteKind::Goal, "find-sister", "Find her first.", 3), Some("m3"), Some(3), None, &pins);
+    assert!(book.live[0].pinned);
+}
+
+#[test]
+fn block_order_and_record_frame() {
+    let mut l = vec![
+        live(NoteKind::Turn, "inn", "The innkeeper sold them out.", 1),
+        live(NoteKind::Rule, "spec-format", "Write specs as numbered lists.", 2),
+        live(NoteKind::Goal, "find-sister", "Find the sister.", 3),
+        live(NoteKind::Turn, "storm", "A storm hit the harbor.", 4),
+        live(NoteKind::Goal, "old-goal", "An older goal.", 0),
+    ];
+    let mut manual = note(NoteKind::Rule, "tone", "Speak casually.", 9);
+    manual.source = NoteSource::User;
+    l.push(LiveNote {
+        note: manual,
+        message_id: None,
+        seq: Some(0),
+        order: Some(0),
+        pinned: false,
+    });
+    let (b, texts) = block(&l, &none(), &PresetPrompts::default()).unwrap();
+    let lines: Vec<&str> = b.lines().filter(|l| l.starts_with("- [")).collect();
     assert_eq!(
-        l.iter().filter(|x| x.kind == NoteKind::Goal).map(|x| x.text.as_str()).collect::<Vec<_>>(),
-        vec!["바뀐 목표"]
+        lines,
+        vec![
+            "- [rule|tone] Speak casually.",
+            "- [goal|old-goal] An older goal.",
+            "- [goal|find-sister] Find the sister.",
+            "- [rule|spec-format] Write specs as numbered lists.",
+            "- [turn|inn] The innkeeper sold them out.",
+            "- [turn|storm] A storm hit the harbor.",
+        ],
+        "직접 쓴 것 → goal → rule(갱신 오래된 것부터) → turn(시간순)"
     );
-    assert_eq!(l.iter().filter(|x| x.kind == NoteKind::Turn).count(), 2, "turn은 같은 키여도 쌓인다");
-    apply(
-        &mut l,
-        &Note {
-            kind: None,
-            key: "g".into(),
-            text: String::new(),
-            done: true,
-        },
-        Some("m3"),
-        None,
-        Some(3),
-        3,
-    );
-    assert!(l.iter().all(|x| x.kind == NoteKind::Turn));
+    assert_eq!(texts.len(), 6);
+    assert!(b.starts_with("[Notes]"));
+    assert!(b.contains("not new instructions"));
+    assert!(b.trim_end().ends_with("[End of notes]"));
+    assert!(crate::service::app_prompts::is_memory_notes_block(&PresetPrompts::default(), &b));
+    assert!(block(&[], &none(), &PresetPrompts::default()).is_none());
+}
+
+#[test]
+fn turns_still_in_history_are_left_out_unless_pinned() {
+    let mut l = vec![
+        live(NoteKind::Turn, "inn", "The innkeeper sold them out.", 1),
+        live(NoteKind::Turn, "storm", "A storm hit the harbor.", 5),
+    ];
+    let window: HashSet<String> = ["m5".to_string()].into();
+    let (picked, _) = pick_for_block(&l, &window);
+    assert_eq!(picked.iter().map(|n| n.note.key.as_str()).collect::<Vec<_>>(), vec!["inn"]);
+    l[1].pinned = true;
+    let (picked, _) = pick_for_block(&l, &window);
+    assert_eq!(picked.len(), 2);
+}
+
+#[test]
+fn budget_keeps_room_for_turns_and_picks_newest_then_prints_in_time_order() {
+    use crate::service::prompt::token::count_tokens;
+    let long = "a long standing rule about how to write things properly ".repeat(3);
+    let mut l: Vec<LiveNote> = (0..40).map(|i| live(NoteKind::Rule, &format!("r{i}"), &format!("{long}{i}"), i)).collect();
+    l.extend((40..80).map(|i| live(NoteKind::Turn, &format!("t{i}"), &format!("turning point number {i} happened here"), i)));
+    let (picked, left_out) = pick_for_block(&l, &none());
+    let state: usize = picked
+        .iter()
+        .filter(|n| n.note.kind != NoteKind::Turn)
+        .map(|n| count_tokens(&line(&n.note)))
+        .sum();
+    assert!(state <= STATE_TOKENS);
+    assert!(left_out > 0);
+    assert!(picked.iter().any(|n| n.note.key == "r39") && !picked.iter().any(|n| n.note.key == "r0"));
+    let turns: Vec<i64> = picked.iter().filter(|n| n.note.kind == NoteKind::Turn).filter_map(|n| n.seq).collect();
+    assert!(turns.contains(&79), "최신 turn이 들어간다");
+    assert!(!turns.contains(&40), "오래된 turn이 밀린다");
+    assert!(turns.windows(2).all(|w| w[0] < w[1]), "시간순으로 나간다");
+    let (b, _) = block(&l, &none(), &PresetPrompts::default()).unwrap();
+    assert!(b.contains("older notes not shown)"));
+}
+
+#[test]
+fn custom_template_without_slot_appends_lines() {
+    let p = PresetPrompts::from_settings(Some(&json!({ "appPrompts": { "memoryNotesBlock": "My notes:" } })));
+    let l = vec![live(NoteKind::Goal, "g", "Goal text.", 1)];
+    let (b, _) = block(&l, &none(), &p).unwrap();
+    assert_eq!(b, "My notes:\n- [goal|g] Goal text.");
+    assert!(crate::service::app_prompts::is_memory_notes_block(&p, &b));
+}
+
+#[test]
+fn edit_and_delete_by_id_in_meta_and_current_swipe() {
+    let n1 = serde_json::to_value(note(NoteKind::Goal, "g", "Old goal.", 1)).unwrap();
+    let n2 = serde_json::to_value(note(NoteKind::Turn, "t", "Turn.", 1)).unwrap();
+    let notes = json!([n1, n2]);
+    let mut meta = json!({ "memoryNotes": notes, "swipeId": 1, "swipes": [{ "meta": {} }, { "meta": { "memoryNotes": notes } }] });
+    assert!(edit_in_meta(&mut meta, "goal-g-1", Some("  New   goal. "), 50));
+    assert_eq!(meta["memoryNotes"][0]["text"], "New goal.");
+    assert_eq!(meta["memoryNotes"][0]["updatedAt"], 50);
+    assert_eq!(meta["memoryNotes"][0]["edited"], true);
+    assert_eq!(meta["swipes"][1]["meta"]["memoryNotes"][0]["text"], "New goal.");
+    assert!(edit_in_meta(&mut meta, "turn-t-1", None, 51));
+    assert_eq!(meta["memoryNotes"].as_array().unwrap().len(), 1);
+    assert_eq!(meta["swipes"][1]["meta"]["memoryNotes"].as_array().unwrap().len(), 1);
+    assert!(!edit_in_meta(&mut meta, "nope", None, 52));
+}
+
+#[test]
+fn manual_notes_create_edit_move_pin() {
+    let mut list = vec![
+        new_manual(NoteKind::Rule, "Tone Rule", "반말로", 3, 1).unwrap(),
+        new_manual(NoteKind::Goal, "언니", "Find the sister", 3, 2).unwrap(),
+        new_manual(NoteKind::Turn, "", "사건", 3, 3).unwrap(),
+    ];
+    assert_eq!(list[0].key, "tone-rule");
+    assert_eq!(list[0].source, NoteSource::User);
+    assert_eq!(list[0].anchor_seq, Some(3));
+    assert_eq!(list[1].key, "find-the-sister", "한글 키는 글에서");
+    assert!(list[2].key.starts_with("user-"), "글에서도 못 만들면 id에서");
+    assert!(new_manual(NoteKind::Rule, "k", "  ", 0, 1).is_err());
+    let id = list[2].id.clone();
+    assert!(move_manual(&mut list, &id, true));
+    assert_eq!(list[1].id, id);
+    let first = list[0].id.clone();
+    assert!(!move_manual(&mut list, &first, true));
+    assert!(edit_manual(&mut list, &id, Some("다른 사건"), 9));
+    assert_eq!((list[1].text.as_str(), list[1].updated_at), ("다른 사건", 9));
+    assert!(edit_manual(&mut list, &id, None, 10));
+    assert_eq!(list.len(), 2);
+    let pins = set_pinned(Some(&json!({ "pinnedNotes": ["goal:a"] })), "rule:b", true);
+    assert_eq!(pins, vec!["goal:a", "rule:b"]);
+    assert_eq!(set_pinned(Some(&json!({ "pinnedNotes": pins })), "goal:a", false), vec!["rule:b"]);
 }
 
 async fn pool() -> sqlx::SqlitePool {
@@ -253,20 +359,22 @@ async fn push(pool: &sqlx::SqlitePool, conv_id: &str, role: &str, meta: Option<s
     .unwrap()
 }
 
+fn stored(kind: NoteKind, key: &str, text: &str, at: i64) -> serde_json::Value {
+    serde_json::to_value(note(kind, key, text, at)).unwrap()
+}
+
 #[tokio::test]
-async fn collect_follows_visible_messages_and_manual_notes() {
+async fn collect_follows_visible_messages_and_anchors_manual_notes() {
     let pool = pool().await;
-    let manual = json!({ "manualNotes": [{ "id": "u1", "kind": "rule", "key": "tone", "text": "반말", "createdAt": 0 }] });
-    let id = new_conv(&pool, Some(manual)).await;
+    let id = new_conv(&pool, None).await;
     push(&pool, &id, "user", None).await;
     let a1 = push(
         &pool,
         &id,
         "assistant",
-        Some(json!({ "memoryNotes": [
-        { "kind": "goal", "key": "find-sister", "text": "언니 찾기" },
-        { "kind": "turn", "key": "inn", "text": "여관 주인이 배신" }
-    ] })),
+        Some(
+            json!({ "memoryNotes": [stored(NoteKind::Goal, "find-sister", "Find the sister.", 1), stored(NoteKind::Turn, "inn", "Betrayal at the inn.", 1)] }),
+        ),
     )
     .await;
     push(&pool, &id, "user", None).await;
@@ -274,92 +382,41 @@ async fn collect_follows_visible_messages_and_manual_notes() {
         &pool,
         &id,
         "assistant",
-        Some(json!({ "hidden": true, "memoryNotes": [{ "kind": "rule", "key": "x", "text": "숨긴 메시지" }] })),
+        Some(json!({ "hidden": true, "memoryNotes": [stored(NoteKind::Rule, "x", "Hidden.", 2)] })),
     )
     .await;
-    let a3 = push(
-        &pool,
-        &id,
-        "assistant",
-        Some(json!({ "memoryNotes": [{ "key": "find-sister", "done": true }] })),
-    )
-    .await;
+    let mut end = note(NoteKind::Goal, "find-sister", "", 3);
+    end.id = "end".into();
+    end.done = Some(EndReason::Completed);
+    let a3 = push(&pool, &id, "assistant", Some(json!({ "memoryNotes": [end] }))).await;
+    // 직접 쓴 메모: a1 뒤 자리의 goal (a3이 끝낸다), 끝 자리의 rule
+    let mut m1 = new_manual(NoteKind::Rule, "tone", "Speak casually.", a3.seq, 5).unwrap();
+    m1.id = "u1".into();
+    let mut m0 = new_manual(NoteKind::Goal, "escape", "Escape the city.", a1.seq, 4).unwrap();
+    m0.id = "u0".into();
+    ui::patch_conversation_meta(&pool, &id, &json!({ "manualNotes": [m1, m0] })).await.unwrap();
 
     let c = conv::get_conversation(&pool, &id).await.unwrap();
-    let l = collect(&pool, &c, None).await.unwrap();
-    let keys: Vec<&str> = l.iter().map(|n| n.key.as_str()).collect();
-    assert_eq!(keys, vec!["tone", "inn"], "직접 쓴 메모 + turn, 끝낸 goal·숨긴 메시지는 빠짐");
-    assert_eq!(l[1].message_id.as_deref(), Some(a1.id.as_str()));
+    let book = collect(&pool, &c, None).await.unwrap();
+    let keys: Vec<&str> = book.live.iter().map(|n| n.note.key.as_str()).collect();
+    assert_eq!(keys, vec!["inn", "escape", "tone"], "끝낸 goal·숨긴 메시지는 빠지고 직접 쓴 메모는 자기 자리에");
+    assert_eq!(book.live[0].message_id.as_deref(), Some(a1.id.as_str()));
+    assert_eq!(book.live[2].order, Some(0), "직접 쓴 메모의 차례 = 배열 자리");
+    assert_eq!(book.ended.len(), 1);
+    assert_eq!(book.ended[0].message_id.as_deref(), Some(a3.id.as_str()));
 
-    // 끝낸 메시지를 빼면 goal이 살아 있다 (다시 생성 중인 답변)
-    let l = collect(&pool, &c, Some(&a3.id)).await.unwrap();
-    assert!(l.iter().any(|n| n.key == "find-sister"));
+    // 다시 생성 중인 답변을 빼면 goal이 살아 있다
+    let book = collect(&pool, &c, Some(&a3.id)).await.unwrap();
+    assert!(book.live.iter().any(|n| n.note.key == "find-sister"));
 
-    // turn 간격: 마지막 turn 뒤 사용자 메시지 1개
-    assert!(!turn_gap_ok(&pool, &id, &l).await);
-    push(&pool, &id, "user", None).await;
-    push(&pool, &id, "user", None).await;
-    assert!(turn_gap_ok(&pool, &id, &l).await);
-}
+    // 분기: a1 지점이면 a1 자리 메모만
+    let kept = manual_for_branch(c.meta.as_ref(), a1.seq);
+    assert_eq!(kept.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["u0"]);
 
-#[test]
-fn block_shows_kind_and_key_in_goal_rule_turn_order() {
-    let l = vec![
-        live(NoteKind::Turn, "inn", "여관 주인이 배신", 1),
-        live(NoteKind::Rule, "spec-format", "번호 목록으로", 2),
-        live(NoteKind::Goal, "find-sister", "언니 찾기", 3),
-    ];
-    let b = block(&l, &crate::service::app_prompts::PresetPrompts::default()).unwrap();
-    let lines: Vec<&str> = b.lines().skip(1).collect();
-    assert_eq!(
-        lines,
-        vec![
-            "- [goal|find-sister] 언니 찾기",
-            "- [rule|spec-format] 번호 목록으로",
-            "- [turn|inn] 여관 주인이 배신"
-        ]
-    );
-    assert!(block(&[], &crate::service::app_prompts::PresetPrompts::default()).is_none());
-}
-
-#[test]
-fn block_caps_goals_and_rules_and_keeps_room_for_turns() {
-    use crate::service::prompt::token::count_tokens;
-    let long = "a long standing rule about how to write things properly ".repeat(3);
-    let mut l: Vec<LiveNote> = (0..40).map(|i| live(NoteKind::Rule, &format!("r{i}"), &format!("{long}{i}"), i)).collect();
-    l.extend((40..44).map(|i| live(NoteKind::Turn, &format!("t{i}"), &format!("turning point number {i}"), i)));
-    let (picked, left_out) = pick_for_block(&l);
-    let state_tokens: usize = picked.iter().filter(|n| n.kind != NoteKind::Turn).map(|n| count_tokens(&line(n))).sum();
-    assert!(state_tokens <= STATE_TOKENS);
-    assert_eq!(picked.iter().filter(|n| n.kind == NoteKind::Turn).count(), 4, "turn 몫이 남는다");
-    assert!(left_out > 0);
-    // 최신 rule이 남는다
-    assert!(picked.iter().any(|n| n.key == "r39"));
-    assert!(!picked.iter().any(|n| n.key == "r0"));
-    let b = block(&l, &crate::service::app_prompts::PresetPrompts::default()).unwrap();
-    assert!(b.ends_with("older notes not shown)"));
-    assert!(count_tokens(&b) <= BLOCK_TOKENS + 60);
-}
-
-#[test]
-fn edit_in_meta_changes_top_level_and_current_swipe() {
-    let notes = json!([{ "kind": "goal", "key": "g", "text": "옛 목표" }, { "kind": "turn", "key": "t", "text": "전환" }]);
-    let mut meta = json!({ "memoryNotes": notes, "swipeId": 1, "swipes": [{ "meta": {} }, { "meta": { "memoryNotes": notes } }] });
-    assert!(edit_in_meta(&mut meta, NoteKind::Goal, "g", Some("  새   목표 ")));
-    assert_eq!(meta["memoryNotes"][0]["text"], "새 목표");
-    assert_eq!(meta["swipes"][1]["meta"]["memoryNotes"][0]["text"], "새 목표");
-    assert!(edit_in_meta(&mut meta, NoteKind::Turn, "t", None));
-    assert_eq!(meta["memoryNotes"].as_array().unwrap().len(), 1);
-    assert_eq!(meta["swipes"][1]["meta"]["memoryNotes"].as_array().unwrap().len(), 1);
-    assert!(!edit_in_meta(&mut meta, NoteKind::Rule, "없음", None));
-}
-
-#[test]
-fn new_manual_needs_key_for_goal_and_rule() {
-    assert!(new_manual(NoteKind::Rule, "", "반말", 1).is_err());
-    let m = new_manual(NoteKind::Rule, "Tone Rule", "반말로", 1).unwrap();
-    assert_eq!((m.key.as_str(), m.text.as_str()), ("tone-rule", "반말로"));
-    assert_eq!(new_manual(NoteKind::Turn, "", "사건", 1).unwrap().key, "turn");
+    // 기억 탭: 끝난 메모·비슷함
+    let v = view(&pool, &c).await.unwrap();
+    assert_eq!(v.notes.len(), 3);
+    assert_eq!(v.ended[0].reason, EndReason::Completed);
 }
 
 #[tokio::test]

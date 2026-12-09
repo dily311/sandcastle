@@ -371,10 +371,14 @@ export const commands = {
 	/**  상태 보기: 플러그인이 꺼져 있어도 부를 수 있다(지우기 화면용). 파일이 없으면 만들지 않는다 */
 	getMemoryStatus: (options?: InvokeOptions) => __TAURI_INVOKE<MemoryStatus>("get_memory_status", undefined, options),
 	listAiNotes: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<AiNotesView_Serialize>("list_ai_notes", { conversationId }, options),
-	/**  메모 고치기(`text`)·지우기(`text` 없음). AI가 남긴 것은 `message_id`, 직접 쓴 것은 `manual_id` */
-	editAiNote: (conversationId: string, messageId: string | null, manualId: string | null, kind: NoteKind, key: string, text: string | null, options?: InvokeOptions) => __TAURI_INVOKE<AiNotesView_Serialize>("edit_ai_note", { conversationId, messageId, manualId, kind, key, text }, options),
-	/**  직접 쓴 메모 더하기 */
+	/**  메모 고치기(`text`)·지우기(`text` 없음), id로. 직접 쓴 것은 대화 meta, AI가 남긴 것은 그 메시지 meta */
+	editAiNote: (conversationId: string, noteId: string, text: string | null, options?: InvokeOptions) => __TAURI_INVOKE<AiNotesView_Serialize>("edit_ai_note", { conversationId, noteId, text }, options),
+	/**  직접 쓴 메모 더하기. 지금 마지막 메시지 뒤 자리(분기는 이 자리로 자른다), 목록 끝 차례 */
 	addAiNote: (conversationId: string, kind: NoteKind, key: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<AiNotesView_Serialize>("add_ai_note", { conversationId, kind, key, text }, options),
+	/**  고정 켜기·끄기. 고정은 메모 하나가 아니라 그 식별자(`kind:key`)에 걸린다(AI가 같은 키를 새로 써도 이어짐) */
+	pinAiNote: (conversationId: string, noteId: string, pinned: boolean, options?: InvokeOptions) => __TAURI_INVOKE<AiNotesView_Serialize>("pin_ai_note", { conversationId, noteId, pinned }, options),
+	/**  직접 쓴 메모 차례 바꾸기 (블록에 들어가는 차례) */
+	moveAiNote: (conversationId: string, noteId: string, up: boolean, options?: InvokeOptions) => __TAURI_INVOKE<AiNotesView_Serialize>("move_ai_note", { conversationId, noteId, up }, options),
 	/**  색인 미리보기: 요금 없음 (공급자를 부르지 않음) */
 	previewMemoryIndex: (scope: MemoryScope_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<IndexPreview>("preview_memory_index", { scope }, options),
 	/**  색인 실행: 사용자가 미리보기를 보고 누른 것만. 상한을 넘는 계획은 `allow_over_cap`(두 번째 확인)이 있어야 돈다 */
@@ -917,28 +921,36 @@ export type AiNoteRow = AiNoteRow_Serialize | AiNoteRow_Deserialize;
 
 /**  기억 탭의 메모 한 줄 */
 export type AiNoteRow_Deserialize = {
-	note: LiveNote_Deserialize,
-	/**  지금 [Notes] 블록에 들어가나 (예산 밖이면 false) */
+	live: LiveNote_Deserialize,
+	/**  지금 [Notes] 블록에 들어가나 (예산 밖이거나 대화 기록에 원문이 있으면 false) */
 	inBlock: boolean,
+	/**  같은 종류의 비슷한 메모 id (버리지 않고 알려만 준다) */
+	similarTo?: string | null,
 };
 
 /**  기억 탭의 메모 한 줄 */
 export type AiNoteRow_Serialize = {
-	note: LiveNote_Serialize,
-	/**  지금 [Notes] 블록에 들어가나 (예산 밖이면 false) */
+	live: LiveNote_Serialize,
+	/**  지금 [Notes] 블록에 들어가나 (예산 밖이거나 대화 기록에 원문이 있으면 false) */
 	inBlock: boolean,
+	/**  같은 종류의 비슷한 메모 id (버리지 않고 알려만 준다) */
+	similarTo: string | null,
 };
 
 export type AiNotesView = AiNotesView_Serialize | AiNotesView_Deserialize;
 
 export type AiNotesView_Deserialize = {
 	notes: AiNoteRow_Deserialize[],
+	/**  끝난 목표·규칙 (최근 것부터 최대 30개) */
+	ended: EndedNote_Deserialize[],
 	/**  최근 것부터 최대 30개 */
 	dropped: DroppedRow_Deserialize[],
 };
 
 export type AiNotesView_Serialize = {
 	notes: AiNoteRow_Serialize[],
+	/**  끝난 목표·규칙 (최근 것부터 최대 30개) */
+	ended: EndedNote_Serialize[],
 	/**  최근 것부터 최대 30개 */
 	dropped: DroppedRow_Serialize[],
 };
@@ -1112,8 +1124,8 @@ export type AppPrompts_Deserialize = {
 	memoryProfileHeader?: PromptSlot,
 	/**  AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름) */
 	memoryNotesRule?: PromptSlot,
-	/**  AI 메모 블록 머리말 (M49, 영어 기본값) */
-	memoryNotesHeader?: PromptSlot,
+	/**  AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄) */
+	memoryNotesBlock?: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule?: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
@@ -1201,8 +1213,8 @@ export type AppPrompts_Serialize = {
 	memoryProfileHeader: PromptSlot,
 	/**  AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름) */
 	memoryNotesRule: PromptSlot,
-	/**  AI 메모 블록 머리말 (M49, 영어 기본값) */
-	memoryNotesHeader: PromptSlot,
+	/**  AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄) */
+	memoryNotesBlock: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
@@ -2651,7 +2663,7 @@ export type DroppedNote_Deserialize = {
 	kind?: string | null,
 	key?: string,
 	text?: string,
-	/**  limit · empty · bad_kind · no_key · unknown_key · repeat · duplicate · too_soon */
+	/**  limit · empty · bad_kind · no_key · no_kind · not_english · unknown_key · pinned · repeat · repeat_event · one_turn */
 	reason: string,
 };
 
@@ -2660,7 +2672,7 @@ export type DroppedNote_Serialize = {
 	kind: string | null,
 	key: string,
 	text: string,
-	/**  limit · empty · bad_kind · no_key · unknown_key · repeat · duplicate · too_soon */
+	/**  limit · empty · bad_kind · no_key · no_kind · not_english · unknown_key · pinned · repeat · repeat_event · one_turn */
 	reason: string,
 };
 
@@ -2751,6 +2763,38 @@ export type EmbeddingThresholds = {
 	relatedMin: number | null,
 	/**  Tombstone 의미 차단 최소 유사도 (거짓 양성 방지를 위해 보수적으로 높게 유지) */
 	tombstoneBlockMin: number | null,
+};
+
+/**  목표·규칙이 끝난 이유 */
+export type EndReason = "completed" | "failed" | "abandoned" | 
+/**  다른 메모에 흡수됨 (`into`) */
+"merged" | 
+/**  새 방식으로 바뀜 */
+"superseded" | "other";
+
+/**  끝난 목표·규칙 (기억 탭에서 사유와 함께 보기용, 프롬프트에는 안 넣음) */
+export type EndedNote = EndedNote_Serialize | EndedNote_Deserialize;
+
+/**  끝난 목표·규칙 (기억 탭에서 사유와 함께 보기용, 프롬프트에는 안 넣음) */
+export type EndedNote_Deserialize = {
+	/**  끝나기 직전 모습 */
+	note: Note_Deserialize,
+	reason: EndReason,
+	into?: string | null,
+	/**  끝낸 메시지 */
+	messageId?: string | null,
+	endedAt: number,
+};
+
+/**  끝난 목표·규칙 (기억 탭에서 사유와 함께 보기용, 프롬프트에는 안 넣음) */
+export type EndedNote_Serialize = {
+	/**  끝나기 직전 모습 */
+	note: Note_Serialize,
+	reason: EndReason,
+	into: string | null,
+	/**  끝낸 메시지 */
+	messageId: string | null,
+	endedAt: number,
 };
 
 export type ErrorCategory = "ARCHIVE" | "NOT_FOUND" | "VALIDATION" | "DATABASE" | "AI_PROVIDER" | "IO" | "WINDOW" | "GAME" | "INTERNAL";
@@ -4113,35 +4157,31 @@ export type LintSetting_Serialize = {
 	maxChars: number,
 };
 
-/**  지금 살아 있는 메모 (프롬프트·걸러내기·화면이 쓴다) */
+/**  지금 살아 있는 메모 한 개와 그 자리 */
 export type LiveNote = LiveNote_Serialize | LiveNote_Deserialize;
 
-/**  지금 살아 있는 메모 (프롬프트·걸러내기·화면이 쓴다) */
+/**  지금 살아 있는 메모 한 개와 그 자리 */
 export type LiveNote_Deserialize = {
-	kind: NoteKind,
-	key: string,
-	text: string,
+	note: Note_Deserialize,
 	/**  남긴 메시지 (직접 쓴 메모는 None) */
 	messageId?: string | null,
-	/**  직접 쓴 메모의 id */
-	manualId?: string | null,
-	/**  남긴 메시지의 seq (직접 쓴 메모는 None) */
+	/**  남긴 메시지의 seq (직접 쓴 메모는 `anchorSeq`) */
 	seq?: number | null,
-	at: number,
+	/**  직접 쓴 메모의 차례 (`manualNotes` 배열 자리) */
+	order?: number | null,
+	pinned: boolean,
 };
 
-/**  지금 살아 있는 메모 (프롬프트·걸러내기·화면이 쓴다) */
+/**  지금 살아 있는 메모 한 개와 그 자리 */
 export type LiveNote_Serialize = {
-	kind: NoteKind,
-	key: string,
-	text: string,
+	note: Note_Serialize,
 	/**  남긴 메시지 (직접 쓴 메모는 None) */
 	messageId: string | null,
-	/**  직접 쓴 메모의 id */
-	manualId: string | null,
-	/**  남긴 메시지의 seq (직접 쓴 메모는 None) */
+	/**  남긴 메시지의 seq (직접 쓴 메모는 `anchorSeq`) */
 	seq: number | null,
-	at: number,
+	/**  직접 쓴 메모의 차례 (`manualNotes` 배열 자리) */
+	order: number | null,
+	pinned: boolean,
 };
 
 /**  온디바이스 로컬 모델 정밀도/양자화 포맷 (`Fp16`은 EmbeddingGemma NaN 방지 정책으로 금지) */
@@ -5037,13 +5077,54 @@ export type NodeLifecycle = "active" | "superseded" | "tombstoned";
 
 export type NodeOrigin = "auto" | "user";
 
+/**  메모 하나. AI 메시지 meta `memoryNotes`와 대화 meta `manualNotes`의 항목. `done`이 있으면 그 식별자를 끝내는 기록(글 없음) */
+export type Note = Note_Serialize | Note_Deserialize;
+
 export type NoteKind = 
 /**  이야기·관계의 전환점, 동기·결심의 변화 (사건이라 쌓인다) */
 "turn" | 
-/**  지금 쫓는 목표 (상태라 같은 키는 대신한다) */
+/**  지금 쫓는 목표 (상태라 같은 식별자는 대신한다) */
 "goal" | 
-/**  앞으로 지킬 방식·규칙 (상태라 같은 키는 대신한다) */
+/**  앞으로 지킬 방식·규칙 (상태라 같은 식별자는 대신한다) */
 "rule";
+
+export type NoteSource = "ai" | "user";
+
+/**  메모 하나. AI 메시지 meta `memoryNotes`와 대화 meta `manualNotes`의 항목. `done`이 있으면 그 식별자를 끝내는 기록(글 없음) */
+export type Note_Deserialize = {
+	id: string,
+	kind: NoteKind,
+	key: string,
+	text?: string,
+	source: NoteSource,
+	createdAt: number,
+	updatedAt: number,
+	done?: EndReason | null,
+	/**  흡수한 메모의 키 (`done = merged`) */
+	into?: string | null,
+	/**  직접 쓴 메모: 쓸 때 마지막 메시지의 seq (그 메시지 뒤에 끼우고, 분기는 이것으로 자른다) */
+	anchorSeq?: number | null,
+	/**  사용자가 고쳤나 */
+	edited?: boolean,
+};
+
+/**  메모 하나. AI 메시지 meta `memoryNotes`와 대화 meta `manualNotes`의 항목. `done`이 있으면 그 식별자를 끝내는 기록(글 없음) */
+export type Note_Serialize = {
+	id: string,
+	kind: NoteKind,
+	key: string,
+	text: string,
+	source: NoteSource,
+	createdAt: number,
+	updatedAt: number,
+	done?: EndReason,
+	/**  흡수한 메모의 키 (`done = merged`) */
+	into?: string,
+	/**  직접 쓴 메모: 쓸 때 마지막 메시지의 seq (그 메시지 뒤에 끼우고, 분기는 이것으로 자른다) */
+	anchorSeq?: number,
+	/**  사용자가 고쳤나 */
+	edited?: boolean,
+};
 
 /**  알림 종류별 켬/끔 (5-C-5). 기본은 모두 켬 (전에 하던 그대로) */
 export type NotifyKinds = NotifyKinds_Serialize | NotifyKinds_Deserialize;

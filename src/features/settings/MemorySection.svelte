@@ -234,7 +234,7 @@
 			{#if cur.memory.aiNotes}
 				<Fold summary={$_("settings.memorySec.promptsFold")}>
 					<PromptSlotEditor key="memoryNotesRule" desc={$_("settings.memorySec.notesRuleDesc")} vars={"{{char}} · {{user}}"} />
-					<PromptSlotEditor key="memoryNotesHeader" desc={$_("settings.memorySec.notesHeaderDesc")} />
+					<PromptSlotEditor key="memoryNotesBlock" desc={$_("settings.memorySec.notesBlockDesc")} />
 				</Fold>
 			{/if}
 		</Group>

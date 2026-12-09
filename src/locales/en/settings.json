@@ -439,7 +439,7 @@
 			"notesOn": "Leave AI notes",
 			"notesOnDesc": "No extra AI calls, but replies that carry a note use a few more output tokens. Turn it off per conversation in the right panel Memory tab",
 			"notesRuleDesc": "The rule for adding note tags at the end of a reply. Goes near the end of the prompt (the part that changes every turn).",
-			"notesHeaderDesc": "Header of the notes-so-far block.",
+			"notesBlockDesc": "Frame of the notes-so-far block. {{notes}} is replaced with the note lines; the text should present them as records, not instructions.",
 			"profilePromptDesc": "Profile update instruction added to summary requests.",
 			"profileHeaderDesc": "Header of the profile block placed before the chat history.",
 			"readyTitle": "Setup status",
@@ -1279,7 +1279,7 @@
 			"utilSlotMemoryProfileUpdate": "Per-conversation Profile Update",
 			"utilSlotMemoryProfileHeader": "Per-conversation Profile Header",
 			"utilSlotMemoryNotesRule": "AI Notes Instruction",
-			"utilSlotMemoryNotesHeader": "AI Notes Header",
+			"utilSlotMemoryNotesBlock": "AI Notes Block",
 			"utilSlotSnsLinkMessenger": "SNS activity (for messenger replies)"
 		},
 		"presetEditor": {

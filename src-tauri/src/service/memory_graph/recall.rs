@@ -570,6 +570,7 @@ pub async fn recall_for_turn(
         budget_tokens,
         &NO_PRESET,
         None,
+        &[],
     )
     .await
 }
@@ -589,7 +590,14 @@ pub async fn recall_for_turn_with_options(
     budget_tokens: usize,
     preset: &PresetPrompts,
     reuse_hits: Option<&[GraphRecallHit]>,
+    skip_similar: &[String],
 ) -> Result<GraphRecallOutcome> {
+    // AI 메모 블록(M49)에 이미 든 내용과 비슷한 노드는 빼서 같은 것을 두 번 넣지 않는다 (추가 호출 없음)
+    let dup_of_notes = |n: &MemoryNode| {
+        skip_similar
+            .iter()
+            .any(|t| crate::service::memory::ai_notes::similarity(&n.content, t) >= crate::service::memory::ai_notes::SIMILAR)
+    };
     let Ok(ctx) = extract::load_conversation_context(db, conversation_id).await else {
         return Ok(GraphRecallOutcome {
             block: None,
@@ -612,7 +620,7 @@ pub async fn recall_for_turn_with_options(
         let active_nodes = repo::filter_verified_active_nodes(db, &ids).await?;
         let active_filtered: Vec<MemoryNode> = active_nodes
             .into_iter()
-            .filter(|n| !exclude_ids.contains(&n.id) && !n.pinned)
+            .filter(|n| !exclude_ids.contains(&n.id) && !n.pinned && !dup_of_notes(n))
             .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now))
             .filter(|n| n.character_id == ctx.character_id && n.persona_id == ctx.persona_id)
             .collect();
@@ -682,7 +690,7 @@ pub async fn recall_for_turn_with_options(
     let include_sns = include_global_sns(ctx.scope, &linked);
     let candidates: Vec<MemoryNode> = all_nodes
         .into_iter()
-        .filter(|n| !exclude_ids.contains(&n.id) && !n.pinned)
+        .filter(|n| !exclude_ids.contains(&n.id) && !n.pinned && !dup_of_notes(n))
         .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now))
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(conversation_id);

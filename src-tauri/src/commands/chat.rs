@@ -256,7 +256,12 @@ pub async fn branch_conversation(state: State<'_, AppState>, id: String, message
     // 나머지가 중간에 실패하면 반쪽짜리 분기가 남지 않게 새 대화를 지운다 (딸린 폰·출연진·SNS는 FK CASCADE로 같이, M47-5)
     let copied: Result<()> = async {
         // 어디서 갈라졌는지 기억 (부모 대화로 돌아가기·분기 경로 표시용)
-        let branch = serde_json::json!({ "branch": { "parentId": id, "messageId": message_id, "seq": msg.seq } });
+        // 직접 쓴 AI 메모(M49)는 분기 지점까지 쓴 것만 (뒤에 쓴 메모가 미래 정보를 가져오지 않게)
+        let manual = crate::service::memory::ai_notes::manual_for_branch(src.meta.as_ref(), msg.seq);
+        let branch = serde_json::json!({
+            "branch": { "parentId": id, "messageId": message_id, "seq": msg.seq },
+            crate::service::memory::ai_notes::MANUAL_KEY: manual,
+        });
         chat_ui::patch_conversation_meta(&state.db, &new_id, &branch).await?;
         // 요약은 메시지 id가 아니라 개수(위치)로 옮긴다 — 분기 대화는 id가 새로 붙으므로
         crate::service::summary::copy_for_branch(&state.db, &id, &new_id).await?;

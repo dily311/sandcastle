@@ -125,7 +125,7 @@
 	/** AI 메모 (M49) — 메모리 플러그인과 "AI 메모"가 켜졌을 때만 보인다. 누르면 기억 탭 */
 	const aiNotes = $derived(
 		plugins.on("memory") && pluginSetting.value?.memory?.aiNotes
-			? (((msg.meta as { memoryNotes?: { kind?: string | null; key: string; text?: string; done?: boolean }[] } | null)?.memoryNotes) ?? [])
+			? (((msg.meta as { memoryNotes?: { id: string; kind: string; key: string; text?: string; done?: string | null }[] } | null)?.memoryNotes) ?? [])
 			: [],
 	);
 	const blocks = $derived(toBlocks(text, { safeHtml: plugins.on("html"), speakers: multi, avatarOf: speakerAvatar }));
@@ -525,7 +525,7 @@
 		{#if aiNotes.length && !live}
 			<!-- AI 메모 (M49): 이 응답(스와이프)이 남긴 메모 -->
 			<button class="ai-notes sc-ai-notes" title={$_("msgItem.aiNotesTitle")} onclick={(e) => { e.stopPropagation(); panel.show("memory"); }}>
-				{#each aiNotes as n, i (i)}<span><b>{n.done ? $_("msgItem.aiNoteDone") : $_(`aiNotes.kind.${n.kind ?? "goal"}`)}</b> {n.done ? n.key : n.text}</span>{/each}
+				{#each aiNotes as n, i (n.id ?? i)}<span><b>{n.done ? $_("msgItem.aiNoteDone", { values: { reason: $_(`aiNotes.end.${n.done}`) } }) : $_(`aiNotes.kind.${n.kind}`)}</b> {n.done ? `${n.kind}:${n.key}` : n.text}</span>{/each}
 			</button>
 		{/if}
 	{/if}

@@ -40,7 +40,7 @@
 		{ key: "memoryProfileUpdate", label: $_("settings.more3.utilSlotMemoryProfileUpdate"), vars: "{{char}} · {{user}} · {{profile_output}}" },
 		{ key: "memoryProfileHeader", label: $_("settings.more3.utilSlotMemoryProfileHeader"), vars: "" },
 		{ key: "memoryNotesRule", label: $_("settings.more3.utilSlotMemoryNotesRule"), vars: "{{char}} · {{user}} · <note>" },
-		{ key: "memoryNotesHeader", label: $_("settings.more3.utilSlotMemoryNotesHeader"), vars: "" },
+		{ key: "memoryNotesBlock", label: $_("settings.more3.utilSlotMemoryNotesBlock"), vars: "{{notes}}" },
 	]);
 
 	let defaults = $state<AppPrompts | null>(null);

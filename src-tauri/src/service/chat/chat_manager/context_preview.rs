@@ -243,16 +243,10 @@ pub(super) async fn enrich_shared_context(
         }
     }
 
-    // AI 메모 (M49): 지금까지의 메모를 대화 뒤 꼬리에 (새 메모가 생겨도 앞부분 캐시가 깨지지 않게)
+    // AI 메모 (M49): 지금까지의 메모를 대화 뒤 꼬리에 (새 메모가 생겨도 앞부분 캐시가 깨지지 않게). 원문이 대화 기록에 있는 사건은 뺀다
     if app.is_some_and(|a| crate::service::memory::ai_notes::enabled(a, conv)) {
-        match crate::service::memory::ai_notes::collect(db, conv, None).await {
-            Ok(live) => {
-                if let Some(block) = crate::service::memory::ai_notes::block(&live, preset_prompts) {
-                    context.dynamic_rules.push(block);
-                }
-            }
-            Err(e) => eprintln!("[ai-notes] 메모를 읽지 못함: {e}"),
-        }
+        let window: std::collections::HashSet<String> = context.history.iter().filter_map(|h| h.message_id.clone()).collect();
+        crate::service::memory::ai_notes::push_block(db, conv, None, &window, preset_prompts, &mut context.dynamic_rules).await;
     }
 
     push_phone_mode_prompt(conv, fallback, context);

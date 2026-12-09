@@ -1012,8 +1012,8 @@ pub struct AppPrompts {
     pub memory_profile_header: PromptSlot,
     /// AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름)
     pub memory_notes_rule: PromptSlot,
-    /// AI 메모 블록 머리말 (M49, 영어 기본값)
-    pub memory_notes_header: PromptSlot,
+    /// AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄)
+    pub memory_notes_block: PromptSlot,
     /// 게임 AI 아이템 지급 규칙 (영어 기본값)
     pub give_item_rule: PromptSlot,
     /// 게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값)

@@ -751,10 +751,21 @@ impl ChatManager {
         .await?;
         let summary_use = summary_use.and_then(|u| serde_json::to_value(&u).ok());
         context_preview::push_memory_summary(&mut memory_summary, &mut context);
-        // AI 메모 (M49): 다시 만드는 답변이 남긴 메모는 블록에서 뺀다
-        if let (true, Some(t)) = (notes_on, &target) {
-            crate::service::memory::ai_notes::rebuild_block_without(db, &conv, &t.id, &preset_prompts, &mut context.dynamic_rules).await;
-        }
+        // AI 메모 (M49): 다시 만드는 답변이 남긴 메모는 블록에서 빼고 다시 넣는다. 블록에 든 글은 그래프 회상이 같은 내용을 빼는 데 쓴다
+        let note_texts: Vec<String> = if notes_on {
+            let window: std::collections::HashSet<String> = context.history.iter().filter_map(|h| h.message_id.clone()).collect();
+            crate::service::memory::ai_notes::push_block(
+                db,
+                &conv,
+                target.as_ref().map(|t| t.id.as_str()),
+                &window,
+                &preset_prompts,
+                &mut context.dynamic_rules,
+            )
+            .await
+        } else {
+            vec![]
+        };
 
         // 커뮤니티 플러그인의 프롬프트 블록 (6-D-5). prompt.modify 플러그인이 돌고 있을 때만 화면에 묻고, 늦으면 없이 보낸다
         let plugin_prompt = if crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::COMMUNITY) {
@@ -862,6 +873,7 @@ impl ChatManager {
                     crate::service::memory_graph::recall::DEFAULT_RECALL_BUDGET_TOKENS,
                     &preset_prompts,
                     reuse_graph_hits.as_deref(),
+                    &note_texts,
                 )
                 .await
                 {
@@ -988,8 +1000,8 @@ impl ChatManager {
         let gen_started = now_ms();
         let mut received = String::new();
         let streaming = channel.is_some();
-        // AI 메모 태그 (M49)는 받는 동안에도 보이지 않게 (최종 글은 완성된 응답을 파싱한 것)
-        let mut note_filter = notes_on.then(|| crate::game::stream_filter::StreamTagFilter::only(&["note"]));
+        // AI 메모 태그 (M49)는 받는 동안에도 보이지 않게. 최종 후처리와 같은 스캐너라 숨긴 것 = 뗄 것
+        let mut note_filter = notes_on.then(crate::service::memory::note_scanner::NoteScanner::new);
         let outcome = {
             let mut sink = |delta: &str| {
                 received.push_str(delta);
@@ -1067,6 +1079,13 @@ impl ChatManager {
             Err(e) => return Err(e),
         };
 
+        // AI 메모 태그 (M49): 사용자 정규식보다 먼저 원문에서 뗀다(스트리밍과 같은 스캐너). 사용자가 멈춘 답변의 메모는 남기지 않는다
+        let (raw, note_tags) = if notes_on {
+            let (c, tags) = crate::service::memory::ai_notes::take_tags(&raw);
+            (c, if cancelled { vec![] } else { tags })
+        } else {
+            (raw, vec![])
+        };
         let result = regex.apply(&raw, RegexPlacement::AiOutput, &[RegexTarget::Stored], Some(0));
         // <image> 그림 프롬프트는 본문에서 빼서 meta에 (자동 생성이 꺼져 있어도 태그는 지운다)
         let (result, auto_image_prompt) = take_image_tag(&result);
@@ -1090,12 +1109,6 @@ impl ChatManager {
         // 약속 태그 (5-O-6-3): 옵션이 켜졌을 때만 떼고, 응답을 저장한 뒤 약속으로
         let (content, new_appointments) = if appointment_rule.is_some() {
             super::appointments::take_tags(&content)
-        } else {
-            (content, vec![])
-        };
-        // AI 메모 태그 (M49): 켜졌을 때만 떼고, 응답을 저장한 뒤 걸러서 meta에
-        let (content, note_tags) = if notes_on {
-            crate::service::memory::ai_notes::take_tags(&content)
         } else {
             (content, vec![])
         };
@@ -1322,21 +1335,21 @@ impl ChatManager {
             }
             Some(serde_json::to_value(&all).unwrap_or(Value::Array(vec![])))
         };
-        // AI 메모 (M49): 이 답변 앞까지 살아 있는 메모로 걸러서 지금 스와이프에. 이어 쓰기는 앞 몫 뒤에 더한다
+        // AI 메모 (M49): 이 답변 앞까지의 메모로 걸러서 지금 스와이프에. 이어 쓰기는 앞 몫 뒤에 더한다
         let notes_meta = if note_tags.is_empty() {
             None
         } else {
             use crate::service::memory::ai_notes;
-            let mut live = ai_notes::collect(db, &conv, Some(&assistant.id)).await.unwrap_or_default();
+            let pins = ai_notes::pins_of(conv.meta.as_ref());
+            let mut book = ai_notes::collect(db, &conv, Some(&assistant.id)).await.unwrap_or_default();
             let mut all = match &continue_of {
                 Some(old) if target.is_none() => ai_notes::notes_of(old.meta.as_ref()),
                 _ => vec![],
             };
             for n in &all {
-                ai_notes::apply(&mut live, n, Some(&assistant.id), None, Some(assistant.seq), assistant.created_at);
+                book.apply(n, Some(&assistant.id), Some(assistant.seq), None, &pins);
             }
-            let gap_ok = ai_notes::turn_gap_ok(db, conversation_id, &live).await;
-            let (kept, dropped) = ai_notes::filter(&note_tags, &live, gap_ok);
+            let (kept, dropped) = ai_notes::filter(&note_tags, &book, &pins, now_ms());
             all.extend(kept);
             Some((
                 serde_json::to_value(&all).unwrap_or(Value::Array(vec![])),
