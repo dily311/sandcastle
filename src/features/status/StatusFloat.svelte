@@ -200,6 +200,9 @@
 	.head :global(.rot) {
 		transform: rotate(-90deg);
 	}
+	.head :global(button:focus-visible) {
+		outline-offset: -2px;
+	}
 	.body {
 		flex: 1;
 		overflow: auto;

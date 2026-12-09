@@ -186,7 +186,7 @@
 		gap: var(--space-4);
 		max-height: 56vh;
 		overflow-y: auto;
-		padding-right: 2px;
+		padding: var(--space-1);
 	}
 	.group {
 		display: flex;

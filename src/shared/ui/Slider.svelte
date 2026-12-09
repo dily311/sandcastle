@@ -163,7 +163,7 @@
 	}
 	input[type="range"]:focus-visible {
 		outline: 2px solid var(--focus-ring);
-		outline-offset: 4px;
+		outline-offset: 2px;
 	}
 	.hint {
 		font-size: var(--text-xs);

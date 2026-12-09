@@ -1154,6 +1154,9 @@
 		text-align: left;
 		cursor: pointer;
 	}
+	.row-main:focus-visible {
+		outline-offset: -2px;
+	}
 	.row-main span {
 		flex: 1;
 		min-width: 0;

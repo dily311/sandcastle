@@ -37,7 +37,7 @@
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import SidePanel from "$app/SidePanel.svelte";
 	import { panel } from "$app/panel.svelte";
-	import { Bookmark, CalendarClock, Database, GitBranch, Gauge, Images, ListTree, Palette, SlidersHorizontal, SpellCheck, Zap } from "@lucide/svelte";
+	import { Bookmark, CalendarClock, Database, GitBranch, Gauge, Images, ListTree, Palette, SlidersHorizontal, Zap } from "@lucide/svelte";
 	import { ChatSession } from "$features/character/session.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openPhoneWindow } from "$app/windows/open";
@@ -138,7 +138,6 @@
 						{ id: "toc", label: $_("chatView.tabToc"), icon: ListTree },
 						{ id: "bookmarks", label: $_("chatView.tabBookmarks"), icon: Bookmark },
 						...(plugins.on("memory") ? [{ id: "memory", label: $_("chatView.tabMemory"), icon: Database }] : []),
-						...(plugins.on("lint") ? [{ id: "lint", label: $_("chatView.tabLint"), icon: SpellCheck }] : []),
 						{ id: "branches", label: $_("chatView.tabBranches"), icon: GitBranch },
 						{ id: "assets", label: $_("chatView.tabAssets"), icon: Images },
 						...(plugins.on("slash") ? [{ id: "quickreply", label: $_("chatView.tabQuickReply"), icon: Zap }] : []),

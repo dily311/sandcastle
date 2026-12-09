@@ -2,8 +2,7 @@
 	// 메시지 linter 규칙 (3-B, ADR-014) + 자동 재생성 (Q2-A 통합, 기기 전용 유료 옵션)
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import type { LintMode } from "$ipc/bindings";
-	import { Input, Select, Switch, TagInput } from "$shared/ui";
+	import { Input, Switch, TagInput } from "$shared/ui";
 	import Section from "./Section.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
@@ -12,13 +11,6 @@
 	onMount(ensureLoaded);
 	const cur = $derived(current());
 
-	const MODES = $derived<{ value: LintMode; label: string }[]>([
-		{ value: "off", label: $_("settings.lintSec.modeOff") },
-		{ value: "report", label: $_("settings.lintSec.modeReport") },
-		{ value: "fix", label: $_("settings.lintSec.modeFix") },
-	]);
-	const REPORT_ONLY = $derived(MODES.filter((m) => m.value !== "fix"));
-	const num = (v: string) => Math.max(0, Math.min(100000, Math.floor(Number(v)) || 0));
 	const clampAttempts = (v: string) => Math.max(1, Math.min(3, Math.floor(Number(v)) || 1));
 
 	// linter 금지어 목록
@@ -45,37 +37,44 @@
 <Section title={$_("settings.lintSec.title")} lead={$_("settings.lintSec.lead")}>
 	{#if cur}
 		<Group>
-			<Row label={$_("settings.lintSec.unclosed")} desc={$_("settings.lintSec.unclosedDesc")}>
-				<Select value={cur.lint.unclosed} options={MODES} onchange={(e) => save("lint", { unclosed: e.currentTarget.value as LintMode })} />
+			<Row label={$_("settings.lintSec.unclosed")} desc={$_("settings.lintSec.unclosedDesc")} nowrap>
+				<Switch checked={cur.lint.unclosed === "fix"} label={$_("settings.lintSec.unclosed")} hideLabel onchange={(v) => save("lint", { unclosed: v ? "fix" : "off" })} />
 			</Row>
-			<Row label={$_("settings.lintSec.repeat")} desc={$_("settings.lintSec.repeatDesc")}>
-				<Select value={cur.lint.repeat} options={MODES} onchange={(e) => save("lint", { repeat: e.currentTarget.value as LintMode })} />
+			<Row label={$_("settings.lintSec.repeat")} desc={$_("settings.lintSec.repeatDesc")} nowrap>
+				<Switch checked={cur.lint.repeat === "fix"} label={$_("settings.lintSec.repeat")} hideLabel onchange={(v) => save("lint", { repeat: v ? "fix" : "off" })} />
 			</Row>
-			<Row label={$_("settings.lintSec.stuck")} desc={$_("settings.lintSec.stuckDesc")}>
-				<Select value={cur.lint.stuck} options={MODES} onchange={(e) => save("lint", { stuck: e.currentTarget.value as LintMode })} />
+			<Row label={$_("settings.lintSec.stuck")} desc={$_("settings.lintSec.stuckDesc")} nowrap>
+				<Switch checked={cur.lint.stuck === "fix"} label={$_("settings.lintSec.stuck")} hideLabel onchange={(v) => save("lint", { stuck: v ? "fix" : "off" })} />
 			</Row>
-			<Row label={$_("settings.lintSec.impersonate")} desc={$_("settings.lintSec.impersonateDesc")}>
-				<Select value={cur.lint.impersonate} options={MODES} onchange={(e) => save("lint", { impersonate: e.currentTarget.value as LintMode })} />
+			<Row label={$_("settings.lintSec.impersonate")} desc={$_("settings.lintSec.impersonateDesc")} nowrap>
+				<Switch checked={cur.lint.impersonate === "fix"} label={$_("settings.lintSec.impersonate")} hideLabel onchange={(v) => save("lint", { impersonate: v ? "fix" : "off" })} />
 			</Row>
-			<Row label={$_("settings.lintSec.banned")} desc={$_("settings.lintSec.bannedDesc")}>
-				<Select value={cur.lint.banned} options={MODES} onchange={(e) => save("lint", { banned: e.currentTarget.value as LintMode })} />
+			<Row label={$_("settings.lintSec.banned")} desc={$_("settings.lintSec.bannedDesc")} nowrap>
+				<Switch checked={cur.lint.banned === "fix"} label={$_("settings.lintSec.banned")} hideLabel onchange={(v) => save("lint", { banned: v ? "fix" : "off" })} />
 			</Row>
-			{#if cur.lint.banned !== "off"}
+			{#if cur.lint.banned === "fix"}
 				<Row label={$_("settings.lintSec.bannedList")} desc={$_("settings.lintSec.bannedListDesc")} stacked>
 					<TagInput bind:value={bannedWords} placeholder={$_("settings.lintSec.bannedPlaceholder")} label={$_("settings.lintSec.bannedList")} />
 				</Row>
 			{/if}
-			<Row label={$_("settings.lintSec.length")} desc={$_("settings.lintSec.lengthDesc")}>
-				<Select value={cur.lint.length} options={REPORT_ONLY} onchange={(e) => save("lint", { length: e.currentTarget.value as LintMode })} />
+		</Group>
+
+		<Group title={$_("settings.lintSec.formatGroup")}>
+			<Row label={$_("settings.lintSec.straightQuotes")} desc={$_("settings.lintSec.straightQuotesDesc")} nowrap>
+				<Switch checked={!!cur.lint.straightQuotes} label={$_("settings.lintSec.straightQuotes")} hideLabel onchange={(v) => save("lint", { straightQuotes: v })} />
 			</Row>
-			{#if cur.lint.length !== "off"}
-				<Row label={$_("settings.lintSec.minMaxChars")} desc={$_("settings.lintSec.minMaxDesc")}>
-					<div class="pair">
-						<Input type="number" min="0" value={String(cur.lint.minChars)} onchange={(e) => save("lint", { minChars: num(e.currentTarget.value) })} />
-						<Input type="number" min="0" value={String(cur.lint.maxChars)} onchange={(e) => save("lint", { maxChars: num(e.currentTarget.value) })} />
-					</div>
-				</Row>
-			{/if}
+			<Row label={$_("settings.lintSec.normalizeEllipsis")} desc={$_("settings.lintSec.normalizeEllipsisDesc")} nowrap>
+				<Switch checked={!!cur.lint.normalizeEllipsis} label={$_("settings.lintSec.normalizeEllipsis")} hideLabel onchange={(v) => save("lint", { normalizeEllipsis: v })} />
+			</Row>
+			<Row label={$_("settings.lintSec.normalizeMarkdown")} desc={$_("settings.lintSec.normalizeMarkdownDesc")} nowrap>
+				<Switch checked={!!cur.lint.normalizeMarkdown} label={$_("settings.lintSec.normalizeMarkdown")} hideLabel onchange={(v) => save("lint", { normalizeMarkdown: v })} />
+			</Row>
+			<Row label={$_("settings.lintSec.trimEmphasisSpaces")} desc={$_("settings.lintSec.trimEmphasisSpacesDesc")} nowrap>
+				<Switch checked={!!cur.lint.trimEmphasisSpaces} label={$_("settings.lintSec.trimEmphasisSpaces")} hideLabel onchange={(v) => save("lint", { trimEmphasisSpaces: v })} />
+			</Row>
+			<Row label={$_("settings.lintSec.normalizeWhitespace")} desc={$_("settings.lintSec.normalizeWhitespaceDesc")} nowrap>
+				<Switch checked={!!cur.lint.normalizeWhitespace} label={$_("settings.lintSec.normalizeWhitespace")} hideLabel onchange={(v) => save("lint", { normalizeWhitespace: v })} />
+			</Row>
 		</Group>
 
 		<Group title={$_("settings.rewriteSec.title")}>
@@ -101,10 +100,3 @@
 		</Group>
 	{/if}
 </Section>
-
-<style>
-	.pair {
-		display: flex;
-		gap: var(--space-2);
-	}
-</style>

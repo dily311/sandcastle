@@ -38,20 +38,13 @@
 		{#if note?.status === "failed"}<p class="line warn">{$_("chatExtra.lintNote.rewriteFailed", { values: { reason: REASON[note.detail?.reason ?? ""] ?? note.detail?.reason ?? "" } })}</p>{/if}
 	</div>
 {/if}
-{#if lint}
+{#if fixed}
 	<div class="lint">
-		{#if fixed}
-			<p class="line">
-				{showOriginal ? $_("chatExtra.lintNote.original") : $_("chatExtra.lintNote.fixedByLinter")} ·
-				<button class="link" onclick={() => (showOriginal = !showOriginal)}>{showOriginal ? $_("chatExtra.lintNote.showFixed") : $_("chatExtra.lintNote.showOriginal")}</button> ·
-				<button class="link" disabled={busy} onclick={revert}>{$_("chatExtra.lintNote.revert")}</button>
-			</p>
-		{/if}
-		<ul class="notes">
-			{#each lint.findings as f, i (i)}
-				<li class:warn={f.level === "warn"}>{f.text}{f.fixed ? $_("chatExtra.lintNote.fixedSuffix") : ""}</li>
-			{/each}
-		</ul>
+		<p class="line">
+			{showOriginal ? $_("chatExtra.lintNote.original") : $_("chatExtra.lintNote.fixedByLinter")} ·
+			<button class="link" onclick={() => (showOriginal = !showOriginal)}>{showOriginal ? $_("chatExtra.lintNote.showFixed") : $_("chatExtra.lintNote.showOriginal")}</button> ·
+			<button class="link" disabled={busy} onclick={revert}>{$_("chatExtra.lintNote.revert")}</button>
+		</p>
 	</div>
 {/if}
 
@@ -78,12 +71,5 @@
 	.link:disabled {
 		opacity: 0.5;
 		cursor: default;
-	}
-	.notes {
-		margin: var(--space-1) 0 0;
-		padding-left: var(--space-4);
-	}
-	.notes li.warn {
-		color: var(--warning);
 	}
 </style>

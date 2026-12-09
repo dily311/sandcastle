@@ -117,7 +117,7 @@
 		display: flex;
 		gap: var(--space-2);
 		overflow-x: auto;
-		padding-bottom: 4px;
+		padding: var(--space-1);
 	}
 	.pack {
 		flex: none;

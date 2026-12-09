@@ -526,6 +526,9 @@
 		background: var(--surface-hover);
 		color: var(--text);
 	}
+	.ptab:focus-visible {
+		outline-offset: -2px;
+	}
 	.ptab.on {
 		background: var(--accent-soft);
 		color: var(--accent-text);
@@ -552,6 +555,9 @@
 	.win button:hover {
 		background: var(--surface-hover);
 		color: var(--text);
+	}
+	.win button:focus-visible {
+		outline-offset: -2px;
 	}
 	.win .close:hover {
 		background: var(--danger);

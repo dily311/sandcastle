@@ -877,25 +877,40 @@ pub struct LintSetting {
     /// 금지어
     pub banned: LintMode,
     pub banned_words: Vec<String>,
-    /// 글자 수 범위 (표시만)
+    /// 글자 수 범위 (레거시 필드 — 미사용)
     pub length: LintMode,
     /// 0 = 제한 없음
     pub min_chars: u32,
     pub max_chars: u32,
+    /// 변형 따옴표(“ ” ‶ ″ ‘ ’ ′ 등)를 직선 따옴표(" ')로 통일
+    pub straight_quotes: bool,
+    /// 말줄임표(... / …… 등)를 …로 통일
+    pub normalize_ellipsis: bool,
+    /// 마크다운 기호 통일 (__→**, _→*, 목록 * / + → -, 구분선 → ---, ##제목 → ## 제목)
+    pub normalize_markdown: bool,
+    /// 강조 기호 안쪽 공백 제거 (* 안녕 * → *안녕*, ** 굵게 ** → **굵게**)
+    pub trim_emphasis_spaces: bool,
+    /// 줄 끝 공백 제거 및 3줄 이상 연속 빈 줄 축소
+    pub normalize_whitespace: bool,
 }
 
 impl Default for LintSetting {
     fn default() -> Self {
         Self {
-            unclosed: LintMode::Report,
-            repeat: LintMode::Report,
-            stuck: LintMode::Report,
-            impersonate: LintMode::Report,
+            unclosed: LintMode::Fix,
+            repeat: LintMode::Fix,
+            stuck: LintMode::Fix,
+            impersonate: LintMode::Fix,
             banned: LintMode::Off,
             banned_words: vec![],
             length: LintMode::Off,
             min_chars: 0,
             max_chars: 0,
+            straight_quotes: false,
+            normalize_ellipsis: false,
+            normalize_markdown: false,
+            trim_emphasis_spaces: false,
+            normalize_whitespace: false,
         }
     }
 }

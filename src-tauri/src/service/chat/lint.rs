@@ -623,17 +623,412 @@ fn check_stuck(text: &str, mode: LintMode, hit_limit: bool, findings: &mut Vec<F
     fixed.then_some(out)
 }
 
-fn check_length(text: &str, s: &LintSetting, findings: &mut Vec<Finding>) {
-    let n = text.chars().count() as u32;
-    if s.min_chars > 0 && n < s.min_chars {
-        findings.push(finding("length", "info", format!("글이 짧음: {n}자 (최소 {}자)", s.min_chars), false));
+// ---------------------------------------------------------------------------
+// 문장부호·마크다운·공백 정규화 (Obsidian Linter 스타일, 보호 구간 제외)
+// ---------------------------------------------------------------------------
+
+/// HTML·앱 태그(`<div class="...">`, `<br/>`, `</b>`, `<cg>` 등)의 바이트 길이
+fn html_tag_len(s: &str) -> Option<usize> {
+    let rest = s.strip_prefix('<')?;
+    let end = rest.find('>')?;
+    if end == 0 || end > 300 || rest[..end].contains('<') {
+        return None;
     }
-    if s.max_chars > 0 && n > s.max_chars {
-        findings.push(finding("length", "info", format!("글이 김: {n}자 (최대 {}자)", s.max_chars), false));
+    let inner = &rest[..end];
+    let body = inner.strip_prefix('/').unwrap_or(inner);
+    if !body.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+        return None;
     }
+    Some(end + 2)
 }
 
-/// 응답 글을 검사하고 고칠 규칙은 고친다. `user_name`은 내 이름(페르소나)
+/// `http://` 또는 `https://` URL의 바이트 길이
+fn url_len(s: &str) -> Option<usize> {
+    if !(s.starts_with("http://") || s.starts_with("https://")) {
+        return None;
+    }
+    let end = s
+        .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '>' | '"' | '\''))
+        .unwrap_or(s.len());
+    (end > 8).then_some(end)
+}
+
+/// 코드 펜스(```) 바깥 영역에만 `f`를 적용한다 (펜스 블록은 원문 그대로 보존)
+fn transform_outside_fences(text: &str, mut f: impl FnMut(&str) -> String) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut buf = String::new();
+    let mut in_fence = false;
+    for line in text.split_inclusive('\n') {
+        if line.trim_start().starts_with("```") {
+            if !in_fence && !buf.is_empty() {
+                out.push_str(&f(&buf));
+                buf.clear();
+            }
+            in_fence = !in_fence;
+            out.push_str(line);
+        } else if in_fence {
+            out.push_str(line);
+        } else {
+            buf.push_str(line);
+        }
+    }
+    if !buf.is_empty() {
+        out.push_str(&f(&buf));
+    }
+    out
+}
+
+/// 한 줄 안에서 인라인 코드(`` `...` ``)·HTML 태그(`<...>`)·URL 바깥의 일반 텍스트 조각에만 `f`를 적용한다
+fn transform_inline_plain(line: &str, mut f: impl FnMut(&str) -> String) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut plain_start = 0;
+    let mut i = 0;
+    while i < line.len() {
+        let rest = &line[i..];
+        let protected = if rest.starts_with('`') {
+            rest[1..].find('`').map(|rel| rel + 2)
+        } else if rest.starts_with('<') {
+            html_tag_len(rest)
+        } else if rest.starts_with("http://") || rest.starts_with("https://") {
+            url_len(rest)
+        } else {
+            None
+        };
+        if let Some(len) = protected {
+            if plain_start < i {
+                out.push_str(&f(&line[plain_start..i]));
+            }
+            out.push_str(&line[i..i + len]);
+            i += len;
+            plain_start = i;
+        } else {
+            let ch = rest.chars().next().expect("남은 글이 있음");
+            i += ch.len_utf8();
+        }
+    }
+    if plain_start < line.len() {
+        out.push_str(&f(&line[plain_start..]));
+    }
+    out
+}
+
+fn map_plain_lines(text: &str, mut f: impl FnMut(&str) -> String) -> String {
+    transform_outside_fences(text, |chunk| {
+        let mut out = String::with_capacity(chunk.len());
+        for line in chunk.split_inclusive('\n') {
+            let (body, nl) = match line.strip_suffix('\n') {
+                Some(b) => (b, "\n"),
+                None => (line, ""),
+            };
+            out.push_str(&transform_inline_plain(body, &mut f));
+            out.push_str(nl);
+        }
+        out
+    })
+}
+
+/// 변형 따옴표(“ ” „ ‟ ‶ ″ ＂ / ‘ ’ ‚ ‛ ′ ‵ ＇)를 직선 따옴표(" ')로 통일
+fn fix_straight_quotes(text: &str, findings: &mut Vec<Finding>) -> String {
+    let out = map_plain_lines(text, |seg| {
+        let mut s = String::with_capacity(seg.len());
+        for ch in seg.chars() {
+            match ch {
+                '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{201F}' | '\u{2033}' | '\u{2036}' | '\u{FF02}' => s.push('"'),
+                '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' | '\u{2032}' | '\u{2035}' | '\u{FF07}' => s.push('\''),
+                _ => s.push(ch),
+            }
+        }
+        s
+    });
+    if out != text {
+        findings.push(finding("straightQuotes", "info", "따옴표를 직선 따옴표로 통일함", true));
+    }
+    out
+}
+
+/// 말줄임표(... / .... / ……)를 …로 통일
+fn fix_ellipsis(text: &str, findings: &mut Vec<Finding>) -> String {
+    let out = map_plain_lines(text, |seg| {
+        let chars: Vec<char> = seg.chars().collect();
+        let mut s = String::with_capacity(seg.len());
+        let mut i = 0;
+        while i < chars.len() {
+            if chars[i] == '.' {
+                let mut j = i + 1;
+                while j < chars.len() && chars[j] == '.' {
+                    j += 1;
+                }
+                if j - i >= 3 {
+                    s.push('…');
+                } else {
+                    for &c in &chars[i..j] {
+                        s.push(c);
+                    }
+                }
+                i = j;
+            } else if chars[i] == '…' {
+                let mut j = i + 1;
+                while j < chars.len() && chars[j] == '…' {
+                    j += 1;
+                }
+                s.push('…');
+                i = j;
+            } else {
+                s.push(chars[i]);
+                i += 1;
+            }
+        }
+        s
+    });
+    if out != text {
+        findings.push(finding("normalizeEllipsis", "info", "말줄임표를 …로 통일함", true));
+    }
+    out
+}
+
+/// 단어 경계의 `__굵게__` → `**굵게**`, `_기울임_` → `*기울임*` (snake_case는 건드리지 않음)
+fn normalize_underscore_emphasis(seg: &str) -> String {
+    let chars: Vec<char> = seg.chars().collect();
+    let n = chars.len();
+    let mut out = String::with_capacity(seg.len());
+    let mut i = 0;
+    while i < n {
+        if chars[i] == '_' {
+            let dbl = i + 1 < n && chars[i + 1] == '_';
+            let width = if dbl { 2 } else { 1 };
+            let prev_ok = i == 0 || (!chars[i - 1].is_alphanumeric() && chars[i - 1] != '_');
+            let next_ok = i + width < n && !chars[i + width].is_whitespace() && chars[i + width] != '_';
+            if prev_ok && next_ok {
+                let mut k = i + width;
+                let mut found = None;
+                while k + width <= n {
+                    let is_delim = if dbl {
+                        chars[k] == '_' && chars[k + 1] == '_'
+                    } else {
+                        chars[k] == '_' && (k + 1 == n || chars[k + 1] != '_')
+                    };
+                    if is_delim {
+                        let before_ok = !chars[k - 1].is_whitespace() && chars[k - 1] != '_';
+                        let after_ok = k + width == n || (!chars[k + width].is_alphanumeric() && chars[k + width] != '_');
+                        if before_ok && after_ok && k > i + width {
+                            found = Some(k);
+                            break;
+                        }
+                    }
+                    k += 1;
+                }
+                if let Some(end) = found {
+                    if dbl {
+                        out.push_str("**");
+                    } else {
+                        out.push('*');
+                    }
+                    for &c in &chars[i + width..end] {
+                        out.push(c);
+                    }
+                    if dbl {
+                        out.push_str("**");
+                    } else {
+                        out.push('*');
+                    }
+                    i = end + width;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// 단독 구분선(`***`, `* * *`, `___`, `_ _ _`) 판별
+fn is_alt_hr(trimmed: &str) -> bool {
+    let mut star = 0usize;
+    let mut under = 0usize;
+    for ch in trimmed.chars() {
+        match ch {
+            '*' => star += 1,
+            '_' => under += 1,
+            ' ' | '\t' => {}
+            _ => return false,
+        }
+    }
+    (star >= 3 && under == 0) || (under >= 3 && star == 0)
+}
+
+/// 마크다운 기호 통일 (`__`→`**`, `_`→`*`, 목록 `* `/`+ `→`- `, 구분선→`---`, `##제목`→`## 제목`)
+fn fix_markdown(text: &str, findings: &mut Vec<Finding>) -> String {
+    let out = transform_outside_fences(text, |chunk| {
+        let mut out = String::with_capacity(chunk.len());
+        for line in chunk.split_inclusive('\n') {
+            let (body, nl) = match line.strip_suffix('\n') {
+                Some(b) => (b, "\n"),
+                None => (line, ""),
+            };
+            let trimmed = body.trim();
+            if is_alt_hr(trimmed) {
+                out.push_str("---");
+                out.push_str(nl);
+                continue;
+            }
+            let indent_len = body.len() - body.trim_start_matches([' ', '\t']).len();
+            let indent = &body[..indent_len];
+            let rest = &body[indent_len..];
+            let (prefix, content_part) = if let Some(after) = rest.strip_prefix("* ").or_else(|| rest.strip_prefix("+ ")) {
+                (format!("{indent}- "), after)
+            } else if rest.starts_with("##") {
+                let hashes = rest.bytes().take_while(|&b| b == b'#').count();
+                let after = &rest[hashes..];
+                if (2..=6).contains(&hashes) && !after.is_empty() && !after.starts_with(' ') && !after.starts_with('\t') {
+                    (format!("{indent}{} ", &rest[..hashes]), after)
+                } else {
+                    (indent.to_string(), rest)
+                }
+            } else {
+                (indent.to_string(), rest)
+            };
+            out.push_str(&prefix);
+            out.push_str(&transform_inline_plain(content_part, normalize_underscore_emphasis));
+            out.push_str(nl);
+        }
+        out
+    });
+    if out != text {
+        findings.push(finding("normalizeMarkdown", "info", "마크다운 문법을 통일함", true));
+    }
+    out
+}
+
+/// 한 조각 안의 `* 내용 *` → `*내용*`, `** 내용 **` → `**내용**`
+fn trim_star_spaces_in_seg(seg: &str) -> String {
+    let chars: Vec<char> = seg.chars().collect();
+    let n = chars.len();
+    let mut out = String::with_capacity(seg.len());
+    let mut i = 0;
+    while i < n {
+        if chars[i] == '*' {
+            let mut stars = 0;
+            while i + stars < n && chars[i + stars] == '*' {
+                stars += 1;
+            }
+            if stars == 1 || stars == 2 {
+                // `2 * 3 * 4` 같은 수식은 건드리지 않음
+                let prev_digit = i > 0 && chars[i - 1].is_ascii_digit()
+                    || (i >= 2 && chars[i - 1] == ' ' && chars[i - 2].is_ascii_digit());
+                if !prev_digit {
+                    let mut k = i + stars;
+                    let mut found = None;
+                    while k + stars <= n {
+                        if chars[k] == '*' {
+                            let mut close_stars = 0;
+                            while k + close_stars < n && chars[k + close_stars] == '*' {
+                                close_stars += 1;
+                            }
+                            if close_stars == stars {
+                                found = Some(k);
+                                break;
+                            }
+                            k += close_stars;
+                            continue;
+                        }
+                        k += 1;
+                    }
+                    if let Some(end) = found {
+                        let inner: String = chars[i + stars..end].iter().collect();
+                        let trimmed = inner.trim_matches([' ', '\t']);
+                        let after_digit = (end + stars < n && chars[end + stars].is_ascii_digit())
+                            || (end + stars + 1 < n && chars[end + stars] == ' ' && chars[end + stars + 1].is_ascii_digit());
+                        if !trimmed.is_empty() && trimmed.len() < inner.len() && !after_digit {
+                            for _ in 0..stars {
+                                out.push('*');
+                            }
+                            out.push_str(trimmed);
+                            for _ in 0..stars {
+                                out.push('*');
+                            }
+                            i = end + stars;
+                            continue;
+                        }
+                    }
+                }
+            }
+            for _ in 0..stars {
+                out.push('*');
+            }
+            i += stars;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// 강조 기호 안쪽 공백 제거 (`* 안녕 *` → `*안녕*`, `** 굵게 **` → `**굵게**`)
+fn fix_emphasis_spaces(text: &str, findings: &mut Vec<Finding>) -> String {
+    let out = transform_outside_fences(text, |chunk| {
+        let mut out = String::with_capacity(chunk.len());
+        for line in chunk.split_inclusive('\n') {
+            let (body, nl) = match line.strip_suffix('\n') {
+                Some(b) => (b, "\n"),
+                None => (line, ""),
+            };
+            let indent_len = body.len() - body.trim_start_matches([' ', '\t']).len();
+            let rest = &body[indent_len..];
+            // 줄 머리 목록 기호(`* `, `- `, `+ `)는 보존
+            let list_prefix_len = if rest.starts_with("* ") || rest.starts_with("- ") || rest.starts_with("+ ") {
+                indent_len + 2
+            } else {
+                0
+            };
+            out.push_str(&body[..list_prefix_len]);
+            out.push_str(&transform_inline_plain(&body[list_prefix_len..], trim_star_spaces_in_seg));
+            out.push_str(nl);
+        }
+        out
+    });
+    if out != text {
+        findings.push(finding("trimEmphasisSpaces", "info", "강조 기호 안쪽 공백을 제거함", true));
+    }
+    out
+}
+
+/// 줄 끝 공백 제거 및 3줄 이상 연속 빈 줄을 빈 줄 1개(\n\n)로 축소
+fn fix_whitespace(text: &str, findings: &mut Vec<Finding>) -> String {
+    let out = transform_outside_fences(text, |chunk| {
+        let mut trimmed_lines = String::with_capacity(chunk.len());
+        for line in chunk.split_inclusive('\n') {
+            match line.strip_suffix('\n') {
+                Some(b) => {
+                    trimmed_lines.push_str(b.trim_end_matches([' ', '\t']));
+                    trimmed_lines.push('\n');
+                }
+                None => trimmed_lines.push_str(line.trim_end_matches([' ', '\t'])),
+            }
+        }
+        let mut collapsed = String::with_capacity(trimmed_lines.len());
+        let mut nl_run = 0usize;
+        for ch in trimmed_lines.chars() {
+            if ch == '\n' {
+                nl_run += 1;
+                if nl_run <= 2 {
+                    collapsed.push('\n');
+                }
+            } else {
+                nl_run = 0;
+                collapsed.push(ch);
+            }
+        }
+        collapsed
+    });
+    if out != text {
+        findings.push(finding("normalizeWhitespace", "info", "줄 끝 공백과 연속 빈 줄을 정리함", true));
+    }
+    out
+}
+
+/// 응답 글을 검사하고 켜진 규칙(LintMode::Fix)은 고친다. `user_name`은 내 이름(페르소나)
 /// 자동 재생성의 금지어 검사 (메시지 linter와 목록·규칙이 따로다). 걸린 것이 있으면 `rewriteBanned` 결과 하나 (글은 고치지 않음)
 pub fn rewrite_banned_finding(text: &str, words: &[String]) -> Option<Finding> {
     let mut found = vec![];
@@ -676,33 +1071,47 @@ pub fn run(text: &str, user_name: &str, s: &LintSetting) -> LintOutcome {
 pub fn run_with(text: &str, user_name: &str, s: &LintSetting, hit_limit: bool) -> LintOutcome {
     let mut findings = vec![];
     let mut content = text.to_string();
-    // 글이 바뀌는 규칙을 먼저(길이는 마지막), 닫기는 다른 고침이 끝난 뒤에 (잘라 낸 글 기준으로 닫아야 하므로)
-    if s.impersonate != LintMode::Off {
+    // 글이 바뀌는 규칙을 먼저, 닫기는 다른 고침이 끝난 뒤에 (잘라 낸 글 기준으로 닫아야 하므로).
+    // 표시만(Report) 모드는 제거되어 Fix일 때만 동작한다.
+    if s.impersonate == LintMode::Fix {
         if let Some(c) = check_impersonate(&content, user_name, s.impersonate, &mut findings) {
             content = c;
         }
     }
-    if s.stuck != LintMode::Off {
+    if s.stuck == LintMode::Fix {
         if let Some(c) = check_stuck(&content, s.stuck, hit_limit, &mut findings) {
             content = c;
         }
     }
-    if s.repeat != LintMode::Off {
+    if s.repeat == LintMode::Fix {
         if let Some(c) = check_repeat(&content, s.repeat, &mut findings) {
             content = c;
         }
     }
-    if s.banned != LintMode::Off {
+    if s.banned == LintMode::Fix {
         if let Some(c) = check_banned(&content, &s.banned_words, s.banned, &mut findings) {
             content = c;
         }
     }
-    if s.unclosed != LintMode::Off {
+    // 문장부호·마크다운·공백 정규화 (unclosed 닫기보다 먼저 수행)
+    if s.straight_quotes {
+        content = fix_straight_quotes(&content, &mut findings);
+    }
+    if s.normalize_ellipsis {
+        content = fix_ellipsis(&content, &mut findings);
+    }
+    if s.normalize_markdown {
+        content = fix_markdown(&content, &mut findings);
+    }
+    if s.trim_emphasis_spaces {
+        content = fix_emphasis_spaces(&content, &mut findings);
+    }
+    if s.normalize_whitespace {
+        content = fix_whitespace(&content, &mut findings);
+    }
+    if s.unclosed == LintMode::Fix {
         let tail = check_unclosed(&content, s.unclosed, &mut findings);
         content.push_str(&tail);
-    }
-    if s.length != LintMode::Off {
-        check_length(&content, s, &mut findings);
     }
     LintOutcome { content, findings }
 }
@@ -729,9 +1138,9 @@ pub fn apply_to_response(app: &tauri::AppHandle, text: &str, user_name: &str, hi
     (outcome.content, meta)
 }
 
-/// meta.lint: `original`은 고쳤을 때만. 화면은 `content`가 지금 글과 같을 때만 보여 준다(그 뒤 고쳤으면 숨김)
+/// meta.lint: 실제로 글을 고쳤을 때만 남긴다. 화면은 `content`가 지금 글과 같을 때만 되돌리기를 보여 준다(그 뒤 고쳤으면 숨김)
 pub fn meta_of(original: &str, o: &LintOutcome) -> Option<serde_json::Value> {
-    if o.findings.is_empty() {
+    if !o.changed(original) {
         return None;
     }
     let fixed_rules: Vec<&str> = {
@@ -740,7 +1149,7 @@ pub fn meta_of(original: &str, o: &LintOutcome) -> Option<serde_json::Value> {
         v
     };
     Some(serde_json::json!({
-        "original": o.changed(original).then_some(original),
+        "original": Some(original),
         "content": o.content,
         "findings": o.findings,
         "fixedRules": fixed_rules,
@@ -836,14 +1245,14 @@ mod tests {
     }
 
     #[test]
-    fn unclosed_markup_is_reported_or_closed() {
+    fn unclosed_markup_is_closed_when_enabled_and_ignored_when_report() {
         let s = only(|s| s.unclosed = LintMode::Report);
         let o = run("<div><b>굵게 \"말하다 *웃음 **강조", "나", &s);
-        assert_eq!(rules(&o).len(), 4, "{:?}", o.findings);
-        assert!(o.findings.iter().all(|f| !f.fixed) && o.content == "<div><b>굵게 \"말하다 *웃음 **강조");
+        assert!(o.findings.is_empty() && o.content == "<div><b>굵게 \"말하다 *웃음 **강조");
 
         let s = only(|s| s.unclosed = LintMode::Fix);
         let o = run("<div><b>굵게 \"말하다 *웃음 **강조", "나", &s);
+        assert_eq!(rules(&o).len(), 4, "{:?}", o.findings);
         assert!(o.findings.iter().all(|f| f.fixed));
         assert_eq!(o.content, "<div><b>굵게 \"말하다 *웃음 **강조</b></div>***\"", "{}", o.content);
         // 고친 글을 다시 검사하면 깨끗하다
@@ -869,7 +1278,7 @@ mod tests {
         let p = "같은 문장이 그대로 두 번 나오는 긴 문단입니다.";
         let t = format!("{p}\n\n다른 이야기.\n\n{p}");
         let o = run(&t, "나", &only(|s| s.repeat = LintMode::Report));
-        assert_eq!((o.findings.len(), o.content.as_str()), (1, t.as_str()));
+        assert_eq!((o.findings.len(), o.content.as_str()), (0, t.as_str()));
         let o = run(&t, "나", &only(|s| s.repeat = LintMode::Fix));
         assert_eq!(o.content, format!("{p}\n\n다른 이야기."));
         // 짧은 문단("네.")은 반복해도 센다 하지 않음
@@ -880,9 +1289,9 @@ mod tests {
     fn impersonation_is_cut_from_that_line() {
         let t = "민지가 웃었다.\n\n**나**: 그래, 가자.\n민지: 좋아.";
         let o = run(t, "나", &only(|s| s.impersonate = LintMode::Report));
-        assert_eq!((o.findings.len(), o.content.as_str()), (1, t));
-        assert!(o.findings[0].text.contains("3번째"));
+        assert_eq!((o.findings.len(), o.content.as_str()), (0, t));
         let o = run(t, "나", &only(|s| s.impersonate = LintMode::Fix));
+        assert!(o.findings[0].text.contains("3번째"));
         assert_eq!(o.content, "민지가 웃었다.");
         // 첫 줄부터면 비게 되므로 고치지 않음
         let o = run("나: 안녕", "나", &only(|s| s.impersonate = LintMode::Fix));
@@ -901,31 +1310,19 @@ mod tests {
             })
         };
         let o = run("저는 ai라서 Ai처럼, 죄송합니다.", "나", &s(LintMode::Report));
+        assert!(o.findings.is_empty());
+        let o = run("저는 ai라서 Ai처럼, 죄송합니다.", "나", &s(LintMode::Fix));
         assert_eq!(o.findings.len(), 1);
         assert!(
             o.findings[0].text.contains("AI ×2") && o.findings[0].text.contains("죄송 ×1"),
             "{}",
             o.findings[0].text
         );
-        let o = run("저는 ai라서 Ai처럼, 죄송합니다.", "나", &s(LintMode::Fix));
         assert_eq!(o.content, "저는 라서 처럼, 합니다.");
         // 전부 지워지면 고치지 않음
         let o = run("죄송", "나", &s(LintMode::Fix));
         assert_eq!((o.content.as_str(), o.findings[0].fixed), ("죄송", false));
-    }
-
-    #[test]
-    fn length_is_reported_only_and_off_by_default() {
-        let s = only(|s| {
-            s.length = LintMode::Fix; // 고칠 수 없는 규칙이라 표시만
-            s.min_chars = 5;
-            s.max_chars = 10;
-        });
-        assert_eq!(run("가나", "나", &s).findings.len(), 1);
-        assert_eq!(run("가나다라마바사아자차카", "나", &s).findings.len(), 1);
-        let o = run("가나다라마바", "나", &s);
-        assert!(o.findings.is_empty());
-        assert!(run("가", "나", &LintSetting::default()).findings.is_empty(), "기본값은 길이 규칙 꺼짐");
+        assert!(meta_of("죄송", &o).is_none());
     }
 
     #[test]
@@ -1009,7 +1406,7 @@ mod stuck_tests {
         }
     }
     fn stuck(text: &str) -> Vec<Finding> {
-        run(text, "나", &only_stuck(LintMode::Report)).findings
+        run(text, "나", &only_stuck(LintMode::Fix)).findings
     }
 
     #[test]
@@ -1045,7 +1442,7 @@ mod stuck_tests {
         assert!(o.findings[0].fixed);
         let o = run(&"하나둘셋넷".repeat(12), "나", &only_stuck(LintMode::Fix));
         assert_eq!(o.content, "하나둘셋넷하나둘셋넷");
-        // 표시만이면 글은 그대로
+        // 표시만(레거시)이면 동작하지 않음
         let t = "그래서 ".repeat(10);
         assert_eq!(run(&t, "나", &only_stuck(LintMode::Report)).content, t);
     }
@@ -1053,8 +1450,8 @@ mod stuck_tests {
     #[test]
     fn a_response_cut_at_the_limit_is_judged_a_little_stricter() {
         let t = "그래서 ".repeat(6);
-        assert!(run_with(&t, "나", &only_stuck(LintMode::Report), false).findings.is_empty());
-        assert_eq!(run_with(&t, "나", &only_stuck(LintMode::Report), true).findings.len(), 1);
+        assert!(run_with(&t, "나", &only_stuck(LintMode::Fix), false).findings.is_empty());
+        assert_eq!(run_with(&t, "나", &only_stuck(LintMode::Fix), true).findings.len(), 1);
     }
 
     #[test]
@@ -1070,21 +1467,98 @@ mod stuck_tests {
             ..Default::default()
         };
         assert!(
-            run("He said hello", "나", &s(&["ai"], LintMode::Report)).findings.is_empty(),
+            run("He said hello", "나", &s(&["ai"], LintMode::Fix)).findings.is_empty(),
             "said에 걸리지 않음"
         );
         assert_eq!(
-            run("The AI replied. ai!", "나", &s(&["ai"], LintMode::Report)).findings[0].text,
+            run("The AI replied. ai!", "나", &s(&["ai"], LintMode::Fix)).findings[0].text,
             "금지어: ai ×2"
         );
         let o = run(
             "알량한 그의 알량한을 본 사슴",
             "나",
-            &s(&["알량한", "헤드라이트 사슴", "알량한"], LintMode::Report),
+            &s(&["알량한", "헤드라이트 사슴", "알량한"], LintMode::Fix),
         );
         assert_eq!(o.findings[0].detail.as_deref(), Some("알량한"), "걸린 단어만, 중복 없이 나열: {:?}", o.findings);
         let o = run("알량한 척하는 사슴", "나", &s(&["알량한", "사슴"], LintMode::Fix));
         assert_eq!(o.content, " 척하는 ");
         assert_eq!(o.findings[0].detail.as_deref(), Some("알량한\u{1f}사슴"));
+    }
+}
+
+#[cfg(test)]
+mod normalize_tests {
+    use super::*;
+
+    fn only_norm(f: impl Fn(&mut LintSetting)) -> LintSetting {
+        let mut s = LintSetting {
+            unclosed: LintMode::Off,
+            repeat: LintMode::Off,
+            stuck: LintMode::Off,
+            impersonate: LintMode::Off,
+            banned: LintMode::Off,
+            length: LintMode::Off,
+            ..Default::default()
+        };
+        f(&mut s);
+        s
+    }
+
+    #[test]
+    fn straight_quotes_converts_variants_and_preserves_protected_zones() {
+        let s = only_norm(|s| s.straight_quotes = true);
+        let input = "‶안녕″ ‘세상’ “테스트”\n`‶코드″` <div class=\"a\" data-q=\"“x”\">본문</div>\n```\n‶펜스″\n```";
+        let o = run(input, "나", &s);
+        assert_eq!(
+            o.content,
+            "\"안녕\" '세상' \"테스트\"\n`‶코드″` <div class=\"a\" data-q=\"“x”\">본문</div>\n```\n‶펜스″\n```"
+        );
+        assert_eq!(o.findings.len(), 1);
+        assert_eq!(o.findings[0].rule, "straightQuotes");
+    }
+
+    #[test]
+    fn straight_quotes_runs_before_unclosed_so_unclosed_quote_closes_cleanly() {
+        let s = only_norm(|s| {
+            s.straight_quotes = true;
+            s.unclosed = LintMode::Fix;
+        });
+        let o = run("‶안녕", "나", &s);
+        assert_eq!(o.content, "\"안녕\"");
+    }
+
+    #[test]
+    fn ellipsis_normalizes_dots_and_repeated_ellipsis_outside_urls_and_code() {
+        let s = only_norm(|s| s.normalize_ellipsis = true);
+        let input = "글쎄... 정말...... …… .. `a...b` https://example.com/a...b";
+        let o = run(input, "나", &s);
+        assert_eq!(o.content, "글쎄… 정말… … .. `a...b` https://example.com/a...b");
+    }
+
+    #[test]
+    fn markdown_normalization_unifies_syntax_without_breaking_identifiers_or_hashtags() {
+        let s = only_norm(|s| s.normalize_markdown = true);
+        let input = "##제목\n#해시태그\n* 항목1\n  + 항목2\n***\n__굵게__ _기울임_ snake_case_var `foo_bar`";
+        let o = run(input, "나", &s);
+        assert_eq!(
+            o.content,
+            "## 제목\n#해시태그\n- 항목1\n  - 항목2\n---\n**굵게** *기울임* snake_case_var `foo_bar`"
+        );
+    }
+
+    #[test]
+    fn emphasis_spaces_trims_inner_padding_but_keeps_lists_and_math() {
+        let s = only_norm(|s| s.trim_emphasis_spaces = true);
+        let input = "* 안녕 * 그리고 ** 굵게 **\n* 목록 항목\n2 * 3 * 4";
+        let o = run(input, "나", &s);
+        assert_eq!(o.content, "*안녕* 그리고 **굵게**\n* 목록 항목\n2 * 3 * 4");
+    }
+
+    #[test]
+    fn whitespace_trims_trailing_spaces_and_collapses_blank_lines_outside_fences() {
+        let s = only_norm(|s| s.normalize_whitespace = true);
+        let input = "첫 줄   \n\n\n\n둘째 줄\t\n```\n코드   \n\n\n끝\n```";
+        let o = run(input, "나", &s);
+        assert_eq!(o.content, "첫 줄\n\n둘째 줄\n```\n코드   \n\n\n끝\n```");
     }
 }

@@ -37,7 +37,6 @@
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { library, type Conversation } from "./library.svelte";
 	import { metaOf, type ChatSession } from "./session.svelte";
-	import { lintOf } from "./lint";
 	import MemoryIndex from "$features/memory/MemoryIndex.svelte";
 	import SummaryPanel from "$features/memory/SummaryPanel.svelte";
 	import MemorySummaryCard from "$features/memory/MemorySummaryCard.svelte";
@@ -74,14 +73,9 @@
 	}
 	let { conv, session, chapters, onjump, oncard, onopen, me, draft, reading = null, status }: Props = $props();
 
-	// ---- 메시지 linter: 마지막 응답에서 걸린 규칙 (3-B-5) ----
 	const memoText = $derived.by(() => {
 		const m = (conv.meta as { memory?: string } | null)?.memory ?? "";
 		return m === "off" ? "" : m;
-	});
-	const lastLint = $derived.by(() => {
-		const last = [...session.messages].reverse().find((m) => m.role === "assistant");
-		return last ? lintOf(last) : null;
 	});
 
 	// ---- 대화 설정: API → 프리셋 → 페르소나 ----
@@ -481,24 +475,6 @@
 				<ChatTocTab {conv} {session} {chapters} {reading} {onjump} />
 			{/if}
 		</div>
-	{:else if panel.tab === "lint"}
-		<div class="panel-body">
-			{#if plugins.on("lint")}
-				<section>
-					<h4>{$_("chatPanel.lintHeading")} <span class="faint">{$_("chatPanel.lintSub")}</span></h4>
-					{#if lastLint}
-						<p class="faint">{$_("chatPanel.lintLastHits")}</p>
-						<ul class="lint-hits">
-							{#each lastLint.findings as f, i (i)}
-								<li class:warn={f.level === "warn"}>{f.text}{f.fixed ? $_("chatPanel.lintFixed") : ""}</li>
-							{/each}
-						</ul>
-					{:else}
-						<p class="faint">{$_("chatPanel.lintNoHits")}</p>
-					{/if}
-				</section>
-			{/if}
-		</div>
 	{:else if panel.tab === "memory"}
 		<div class="panel-body">
 			{#if !plugins.on("memory")}
@@ -692,7 +668,8 @@
 		align-items: center;
 		gap: 2px;
 		min-width: 0;
-		overflow: hidden;
+		overflow: clip;
+		overflow-clip-margin: 6px;
 	}
 	.with-btn > :global(:first-child) {
 		flex: 1;
@@ -731,15 +708,6 @@
 	.mem-actions {
 		margin: var(--space-2) 0;
 	}
-	.lint-hits {
-		margin: var(--space-1) 0 0;
-		padding-left: var(--space-4);
-		font-size: var(--text-xs);
-		color: var(--text-muted);
-	}
-	.lint-hits li.warn {
-		color: var(--warning);
-	}
 	section {
 		display: flex;
 		flex-direction: column;
@@ -777,6 +745,9 @@
 		cursor: pointer;
 		list-style: none;
 		user-select: none;
+	}
+	.rx-scope:focus-visible {
+		outline-offset: -2px;
 	}
 	.rx-scope::-webkit-details-marker {
 		display: none;

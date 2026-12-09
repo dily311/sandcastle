@@ -191,6 +191,10 @@
 		background: none;
 		cursor: pointer;
 	}
+	.photo-thumb:focus-visible {
+		outline-offset: -2px;
+		border-radius: var(--radius-md);
+	}
 	.photo-thumb img {
 		width: 100%;
 		height: 100%;

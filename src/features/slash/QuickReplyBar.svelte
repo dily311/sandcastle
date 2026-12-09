@@ -190,6 +190,9 @@
 	.chip:hover:not(:disabled) {
 		border-color: var(--accent);
 	}
+	.list .chip:focus-visible {
+		outline-offset: -2px;
+	}
 	.chip:disabled {
 		opacity: 0.5;
 		cursor: default;

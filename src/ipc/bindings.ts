@@ -4149,6 +4149,16 @@ export type LintSetting_Deserialize = {
 	/**  0 = 제한 없음 */
 	minChars?: number,
 	maxChars?: number,
+	/**  변형 따옴표(“ ” ‶ ″ ‘ ’ ′ 등)를 직선 따옴표(" ')로 통일 */
+	straightQuotes?: boolean,
+	/**  말줄임표(... / …… 등)를 …로 통일 */
+	normalizeEllipsis?: boolean,
+	/**  마크다운 기호 통일 (__→**, _→*, 목록 * / + → -, 구분선 → ---, ##제목 → ## 제목) */
+	normalizeMarkdown?: boolean,
+	/**  강조 기호 안쪽 공백 제거 (* 안녕 * → *안녕*, ** 굵게 ** → **굵게**) */
+	trimEmphasisSpaces?: boolean,
+	/**  줄 끝 공백 제거 및 3줄 이상 연속 빈 줄 축소 */
+	normalizeWhitespace?: boolean,
 };
 
 /**  메시지 linter 규칙 (요금 없이 앱 안에서 도는 것만 — 3-B-2). 글자 수 규칙은 표시만 할 수 있다 */
@@ -4169,6 +4179,16 @@ export type LintSetting_Serialize = {
 	/**  0 = 제한 없음 */
 	minChars: number,
 	maxChars: number,
+	/**  변형 따옴표(“ ” ‶ ″ ‘ ’ ′ 등)를 직선 따옴표(" ')로 통일 */
+	straightQuotes: boolean,
+	/**  말줄임표(... / …… 등)를 …로 통일 */
+	normalizeEllipsis: boolean,
+	/**  마크다운 기호 통일 (__→**, _→*, 목록 * / + → -, 구분선 → ---, ##제목 → ## 제목) */
+	normalizeMarkdown: boolean,
+	/**  강조 기호 안쪽 공백 제거 (* 안녕 * → *안녕*, ** 굵게 ** → **굵게**) */
+	trimEmphasisSpaces: boolean,
+	/**  줄 끝 공백 제거 및 3줄 이상 연속 빈 줄 축소 */
+	normalizeWhitespace: boolean,
 };
 
 /**  지금 살아 있는 메모 한 개와 그 자리 */

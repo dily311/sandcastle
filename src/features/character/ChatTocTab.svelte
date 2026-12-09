@@ -227,6 +227,9 @@
 		background: var(--surface-hover);
 		color: var(--text);
 	}
+	.toc button:focus-visible {
+		outline-offset: -2px;
+	}
 	.toc li.current > .chapter,
 	.toc li.current > :global(.chapter) {
 		color: var(--accent-text);

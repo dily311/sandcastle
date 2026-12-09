@@ -262,7 +262,7 @@
 		flex-direction: column;
 		gap: var(--space-2);
 		overflow: auto;
-		padding: 0 var(--space-3) var(--space-3);
+		padding: var(--space-1) var(--space-3) var(--space-3);
 	}
 	.folder {
 		display: flex;

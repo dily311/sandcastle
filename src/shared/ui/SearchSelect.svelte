@@ -365,6 +365,9 @@
 		text-align: left;
 		cursor: pointer;
 	}
+	.opt:focus-visible {
+		outline-offset: -2px;
+	}
 	.opt:hover:not(:disabled) {
 		background: var(--surface-hover);
 	}

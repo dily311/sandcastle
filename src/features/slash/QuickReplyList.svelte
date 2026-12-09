@@ -362,6 +362,9 @@
 	.qr-head:hover {
 		background: var(--surface-hover);
 	}
+	.qr-head:focus-visible {
+		outline-offset: -2px;
+	}
 	.qr-head :global(.caret) {
 		flex: none;
 		width: 14px;

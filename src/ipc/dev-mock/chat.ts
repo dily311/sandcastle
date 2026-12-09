@@ -180,7 +180,7 @@ let pluginSetting = {
 	},
 	rewrite: { enabled: false, maxAttempts: 1, banned: true, bannedWords: [] as string[], stuck: true },
 	ghost: { apiProfileId: null as string | null, length: "medium", guide: "", sendWithoutDraft: false },
-	lint: { unclosed: "report", repeat: "report", stuck: "report", impersonate: "report", banned: "off", bannedWords: [] as string[], length: "off", minChars: 0, maxChars: 0 },
+	lint: { unclosed: "fix", repeat: "fix", stuck: "fix", impersonate: "fix", banned: "off", bannedWords: [] as string[], length: "off", minChars: 0, maxChars: 0, straightQuotes: false, normalizeEllipsis: false, normalizeMarkdown: false, trimEmphasisSpaces: false, normalizeWhitespace: false },
 	status: { aiVars: false },
 	schedule: { aiEdit: false, aiAppointments: false },
 	sns: { feedCount: 10, drawAll: false, presetId: null as string | null, apiProfileId: null as string | null, model: "" },

@@ -57,6 +57,7 @@
 	.tabs {
 		display: flex;
 		gap: 4px;
+		padding: var(--space-1);
 		overflow-x: auto;
 		flex: none;
 	}
@@ -99,6 +100,7 @@
 		grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
 		align-content: start;
 		gap: var(--space-2);
+		padding: var(--space-1);
 		overflow-y: auto;
 	}
 	.st {

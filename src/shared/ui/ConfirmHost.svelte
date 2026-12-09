@@ -71,6 +71,7 @@
 		flex-direction: column;
 		gap: var(--space-1);
 		max-height: 50vh;
+		padding: var(--space-1);
 		overflow-y: auto;
 	}
 	.choices :global(button) {

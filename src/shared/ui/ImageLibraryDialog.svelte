@@ -276,7 +276,7 @@
 		gap: var(--space-2);
 		max-height: 55vh;
 		overflow-y: auto;
-		padding: 2px;
+		padding: var(--space-1);
 	}
 	.modal-item {
 		position: relative;
@@ -298,6 +298,9 @@
 		background: var(--bg-sunken);
 		overflow: hidden;
 		cursor: pointer;
+	}
+	.modal-thumb:focus-visible {
+		outline-offset: -2px;
 	}
 	.modal-thumb img {
 		width: 100%;

@@ -787,7 +787,7 @@
 	}
 	/* 스크롤은 목록(ul)이, 좌우 여백도 ul이 가진다 */
 	.lists ul {
-		padding: 0 var(--space-2);
+		padding: var(--space-1) var(--space-2) 0;
 		overflow-y: auto;
 	}
 	.lists ul.tree {
@@ -1093,6 +1093,7 @@
 		height: 34px;
 		padding: 0 var(--space-2);
 		border: none;
+		outline-offset: -2px;
 		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--text);

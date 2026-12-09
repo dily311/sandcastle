@@ -121,6 +121,7 @@
 		flex-direction: column;
 		gap: var(--space-3);
 		max-height: 50vh;
+		padding: var(--space-1);
 		overflow: auto;
 	}
 	h4 {

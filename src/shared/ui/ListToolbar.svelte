@@ -335,7 +335,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);
-		padding-top: var(--space-4);
+		padding: var(--space-4) var(--space-1) var(--space-1);
 		overflow-y: auto;
 	}
 	.fs-sec {

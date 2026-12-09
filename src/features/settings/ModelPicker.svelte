@@ -579,6 +579,9 @@
 	.opt:hover {
 		background: var(--bg-sunken);
 	}
+	.opt:focus-visible {
+		outline-offset: -2px;
+	}
 	.opt.active {
 		font-weight: 500;
 	}

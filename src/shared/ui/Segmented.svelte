@@ -72,6 +72,9 @@
 	button:hover {
 		color: var(--text);
 	}
+	button:focus-visible {
+		outline-offset: -2px;
+	}
 	.selected {
 		background: var(--surface);
 		color: var(--text);

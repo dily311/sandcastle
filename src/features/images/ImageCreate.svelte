@@ -276,6 +276,7 @@
 	.thumbs {
 		display: flex;
 		gap: var(--space-2);
+		padding: var(--space-1);
 		overflow-x: auto;
 	}
 	.thumb {

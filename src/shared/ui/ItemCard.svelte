@@ -189,6 +189,9 @@
 		flex-shrink: 0;
 		margin: -4px -6px -4px 0;
 	}
+	.menu :global(button:focus-visible) {
+		outline-offset: -2px;
+	}
 	.desc {
 		display: -webkit-box;
 		-webkit-line-clamp: 2;
@@ -223,5 +226,8 @@
 		width: 100%;
 		text-align: left;
 		font: inherit;
+	}
+	.footer > :global(button:focus-visible) {
+		outline-offset: -2px;
 	}
 </style>

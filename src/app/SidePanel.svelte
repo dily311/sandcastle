@@ -176,6 +176,9 @@
 		color: var(--text);
 		font-weight: 600;
 	}
+	.stabs button:focus-visible {
+		outline-offset: -2px;
+	}
 	.sheet .panel {
 		border-left: none;
 		overflow: auto;
@@ -280,6 +283,9 @@
 	.dtab:hover {
 		background: var(--surface-hover);
 		color: var(--text);
+	}
+	.dtab:focus-visible {
+		outline-offset: -2px;
 	}
 	.dtab.on {
 		background: var(--accent-soft);
