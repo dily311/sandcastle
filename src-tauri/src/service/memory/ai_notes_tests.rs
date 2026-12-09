@@ -361,3 +361,23 @@ fn new_manual_needs_key_for_goal_and_rule() {
     assert_eq!((m.key.as_str(), m.text.as_str()), ("tone-rule", "반말로"));
     assert_eq!(new_manual(NoteKind::Turn, "", "사건", 1).unwrap().key, "turn");
 }
+
+#[tokio::test]
+async fn enabled_only_for_regular_chats_with_both_switches() {
+    let pool = pool().await;
+    let on = conv::get_conversation(&pool, &new_conv(&pool, None).await).await.unwrap();
+    assert!(enabled_with(true, true, &on));
+    assert!(!enabled_with(false, true, &on), "메모리 플러그인 꺼짐");
+    assert!(!enabled_with(true, false, &on), "AI 메모 설정 꺼짐");
+    let off_here = conv::get_conversation(&pool, &new_conv(&pool, Some(json!({ "memoryNotesOff": true }))).await)
+        .await
+        .unwrap();
+    assert!(!enabled_with(true, true, &off_here), "이 대화만 끔");
+    let mem_off = conv::get_conversation(&pool, &new_conv(&pool, Some(json!({ "memoryOff": true }))).await)
+        .await
+        .unwrap();
+    assert!(!enabled_with(true, true, &mem_off), "메모리 제외 대화");
+    let mut phone = conv::get_conversation(&pool, &on.id).await.unwrap();
+    phone.mode = "phone".into();
+    assert!(!enabled_with(true, true, &phone), "폰 대화");
+}
