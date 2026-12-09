@@ -122,6 +122,23 @@ Rules:
 - A block may cross midnight (end earlier than start). Times not covered count as free time. When blocks overlap, the later item wins.
 - 8 to 30 blocks.";
 
+/// 다인봇 출연진 단체 AI 한 주 일과 만들기 지시 ({{world}} = 세계관, {{characters}} = 출연진 목록)
+pub const DEFAULT_SCHEDULE_GROUP: &str = "Create realistic, consistent weekly routines for every character listed below in the same world. Make their shared work/school/shift times and relationships fit the world and each other.
+
+{{world}}
+
+Characters:
+{{characters}}
+
+Output ONLY a raw JSON array with no explanation or code fences. Each element corresponds to one character:
+[{\"id\": \"exact id from above\", \"name\": \"exact name\", \"slots\": [{\"days\": [0-6, 0=Sunday], \"start\": \"HH:MM\", \"end\": \"HH:MM\", \"activity\": \"short activity in the language of the descriptions\", \"busy\": 0-100, \"sleep\": true or false}]}]
+Rules:
+- Include every listed character.
+- Cover the whole week including sleep for each character. Weekdays and weekends may differ.
+- busy: 80-100 very busy (work, class, training), 50-79 moderately busy, 1-49 free time. Sleeping: \"sleep\": true and busy 0.
+- A block may cross midnight (end earlier than start). Times not covered count as free time. When blocks overlap, the later item wins.
+- 6 to 20 blocks per character.";
+
 /// 폰 SNS 피드 새로고침 (5-M-2-2, ADR-040): {{owner}} = 폰 주인, {{count}} = 게시물 수. 계정은 앱이 뒤에 붙인다
 pub const DEFAULT_SNS_INSTAGRAM: &str = "You write the Instagram feed that {{owner}} sees in this story right now: {{count}} new posts, as one JSON object and nothing else (no code fences).
 - Most posts come from the accounts under [Accounts], in each one's own voice, reflecting their personality, and what they are doing now in this world. Add a few posts from other accounts that fit the world (friends, shops, strangers, local news) with made-up names.
@@ -605,6 +622,7 @@ pub fn defaults() -> AppPrompts {
         sns_threadic_reply: default_slot(DEFAULT_SNS_THREADIC_REPLY),
         sns_threadic_react: default_slot(DEFAULT_SNS_THREADIC_REACT),
         schedule: default_slot(DEFAULT_SCHEDULE),
+        schedule_group: default_slot(DEFAULT_SCHEDULE_GROUP),
         phone_link_phone: default_slot(DEFAULT_PHONE_LINK_PHONE),
         sns_link_messenger: default_slot(DEFAULT_SNS_LINK_MESSENGER),
         sns_link_feed: default_slot(DEFAULT_SNS_LINK_FEED),
@@ -650,7 +668,7 @@ pub fn schedule(char_name: &str, description: &str) -> String {
 pub fn schedule_group(world_name: &str, world_description: &str, members: &[(String, String, String)]) -> String {
     let mut chars_block = String::new();
     for (id, name, desc) in members {
-        chars_block.push_str(&format!("\n- id: \"{id}\", name: \"{name}\"\n"));
+        chars_block.push_str(&format!("- id: \"{id}\", name: \"{name}\"\n"));
         let d = desc.trim();
         if !d.is_empty() {
             chars_block.push_str(&format!("  description: {d}\n"));
@@ -661,19 +679,9 @@ pub fn schedule_group(world_name: &str, world_description: &str, members: &[(Str
     } else {
         format!("World / Setting: {world_name}\n{}", world_description.trim())
     };
-    format!(
-        "Create realistic, consistent weekly routines for every character listed below in the same world. Make their shared work/school/shift times and relationships fit the world and each other.\n\n\
-{world_part}\n\n\
-Characters:{chars_block}\n\
-Output ONLY a raw JSON array with no explanation or code fences. Each element corresponds to one character:\n\
-[{{\"id\": \"exact id from above\", \"name\": \"exact name\", \"slots\": [{{\"days\": [0-6, 0=Sunday], \"start\": \"HH:MM\", \"end\": \"HH:MM\", \"activity\": \"short activity in the language of the descriptions\", \"busy\": 0-100, \"sleep\": true or false}}]}}]\n\
-Rules:\n\
-- Include every listed character.\n\
-- Cover the whole week including sleep for each character. Weekdays and weekends may differ.\n\
-- busy: 80-100 very busy (work, class, training), 50-79 moderately busy, 1-49 free time. Sleeping: \"sleep\": true and busy 0.\n\
-- A block may cross midnight (end earlier than start). Times not covered count as free time. When blocks overlap, the later item wins.\n\
-- 6 to 20 blocks per character."
-    )
+    pick(|p| &p.schedule_group, DEFAULT_SCHEDULE_GROUP)
+        .replace("{{world}}", &world_part)
+        .replace("{{characters}}", chars_block.trim_end())
 }
 
 pub fn translate(lang: &str) -> String {

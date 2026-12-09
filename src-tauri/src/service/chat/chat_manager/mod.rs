@@ -536,17 +536,15 @@ impl ChatManager {
             .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
             .and_then(|s| s.0.lock().ok().map(|g| g.phone.reply_life))
             .unwrap_or(false);
-        // 대화방 폰(호스트 대화방에 딸린 폰)은 아직 생활감·스케줄·선톡을 쓰지 않는다 (폰 개편 뒤 따로)
-        let room_phone = conv.host_conversation_id.is_some();
         let is_phone_conv = matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone);
-        let turn_sched = context_preview::load_turn_schedule_state(app, db, &conv, &me, &other, is_phone_conv, room_phone).await;
+        let turn_sched = context_preview::load_turn_schedule_state(app, db, &conv, &me, &other, is_phone_conv).await;
         let schedule_wm = turn_sched.schedule_wm;
         let schedule_rule = turn_sched.schedule_rule.clone();
         let appointment_rule = turn_sched.appointment_rule.clone();
         // AI 메모 (M49): 메모리 플러그인 + 설정 + 일반 대화일 때만 규칙을 주고 태그를 뗀다
         let notes_on = crate::service::memory::ai_notes::enabled(app, &conv);
         let life = super::phone_life::load(
-            !room_phone && (reply_life || matches!(kind, TurnKind::Proactive { .. } | TurnKind::DelayedReply)),
+            reply_life || matches!(kind, TurnKind::Proactive { .. } | TurnKind::DelayedReply),
             db,
             is_phone_conv,
             (&me.kind, &me.id),
@@ -1256,8 +1254,9 @@ impl ChatManager {
             eprintln!("[phone] 송금 상태를 바꾸지 못함: {err}");
         }
         // AI가 정한 약속 (5-O-6-3): 실패해도 응답은 그대로
+        let default_sched_key = turn_sched.other_key.as_deref().unwrap_or(&other.id);
         for (who, at, title) in &new_appointments {
-            let Some(target_key) = turn_sched.resolve_person_key(who.as_deref(), &other.id) else {
+            let Some(target_key) = turn_sched.resolve_person_key(who.as_deref(), default_sched_key) else {
                 continue;
             };
             let input = crate::models::appointment::AppointmentInput {
@@ -1280,9 +1279,9 @@ impl ChatManager {
                 continue;
             }
             let fallback_key = if turn_sched.is_multi {
-                turn_sched.participants.first().map(|p| p.key.as_str()).unwrap_or(&other.id)
+                turn_sched.participants.first().map(|p| p.key.as_str()).unwrap_or(default_sched_key)
             } else {
-                &other.id
+                default_sched_key
             };
             let Some(target_key) = super::schedule_edit::resolve_target_key(e.who.as_deref(), &turn_sched.participants, fallback_key) else {
                 continue;

@@ -993,6 +993,8 @@ pub struct AppPrompts {
     pub sns_threadic_react: PromptSlot,
     /// AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명)
     pub schedule: PromptSlot,
+    /// 다인봇 출연진 단체 AI 한 주 일과 만들기 ({{world}} = 세계관 설명, {{characters}} = 출연진 목록)
+    pub schedule_group: PromptSlot,
     /// 폰 ↔ 대화 연결 (5-H-8): 일반 대화가 받는 연결된 폰 대화의 글 틀. 프리셋 블록의 {{phone_link}} 자리에
     /// ({{link_me}}·{{link_them}} = 폰 쪽 두 사람, {{link_summary}}·{{link_messages}}·{{link_last}}·{{link_clock}})
     pub phone_link_phone: PromptSlot,

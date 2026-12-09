@@ -27,5 +27,8 @@
 		<Group title={$_("settings.scheduleSec.promptGroup")}>
 			<PromptSlotEditor key="schedule" desc={$_("settings.scheduleSec.promptDesc")} vars={"{{char}} · {{description}}"} />
 		</Group>
+		<Group title={$_("settings.scheduleSec.groupPromptGroup")}>
+			<PromptSlotEditor key="scheduleGroup" desc={$_("settings.scheduleSec.groupPromptDesc")} vars={"{{world}} · {{characters}}"} />
+		</Group>
 	{/if}
 </Section>

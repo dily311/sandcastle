@@ -233,16 +233,17 @@ pub async fn try_defer(app: &AppHandle, conversation_id: &str, text: &str, attac
     if !matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {
         return Ok(None);
     }
-    // 대화방 폰은 아직 생활감을 쓰지 않는다
-    if conv.read_mode || conv.host_conversation_id.is_some() {
+    if conv.read_mode {
         return Ok(None);
     }
 
     let (me, other) = ChatManager::phone_sides_for_conv(db, &conv).await?;
-    if other.kind != "character" {
-        return Ok(None);
-    }
-    let sched = proactive::schedule_of(app, db, &other.id).await;
+    let sched_key = match other.kind.as_str() {
+        "character" => other.id.clone(),
+        "cast" => format!("cast:{}", other.id),
+        _ => return Ok(None),
+    };
+    let sched = proactive::schedule_of(app, db, &sched_key).await;
     let Some(life) = phone_life::load(true, db, true, (&me.kind, &me.id), (&other.kind, &other.id), sched, 0).await else {
         return Ok(None);
     };

@@ -3,6 +3,7 @@
 	import { _ } from "svelte-i18n";
 	import { BookOpen, Calendar, Ellipsis, Pencil, Plus, Power, Sparkles, Trash2, UserPlus, UserRoundPlus } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
+	import ScheduleDot from "$features/phone/ScheduleDot.svelte";
 	import ScheduleEditor from "$features/phone/ScheduleEditor.svelte";
 	import CastScheduleBatchDialog from "$features/phone/CastScheduleBatchDialog.svelte";
 	import { phoneSchedule, scheduleKey } from "$features/phone/schedule.svelte";
@@ -42,6 +43,12 @@
 
 	$effect(() => {
 		if (!library.images[characterId]) void library.loadImages(characterId);
+	});
+	$effect(() => {
+		if (!plugins.on("schedule")) return;
+		const keys = members.map((m) => scheduleKey("cast", m.id)).filter((k): k is string => !!k);
+		if (!keys.length) return;
+		return phoneSchedule.track(keys);
 	});
 	/** 이 사람의 그림 (주인 캐릭터 에셋 중 `이름_감정`, 별칭 포함) */
 	function assetsOf(m: CastMember) {
@@ -169,6 +176,7 @@
 				{#snippet badges()}
 					{#if !m.enabled}<Badge>{$_("cast.offBadge")}</Badge>{/if}
 					{#if pics.length}<Badge>{$_("cast.picsBadge", { values: { count: pics.length } })}</Badge>{/if}
+					<ScheduleDot characterId={scheduleKey("cast", m.id)} compact />
 				{/snippet}
 			</ItemCard>
 		{/each}

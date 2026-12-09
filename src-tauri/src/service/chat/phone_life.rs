@@ -50,10 +50,14 @@ pub async fn load(
     sched: schedule::CharSchedule,
     ahead_minutes: u32,
 ) -> Option<PhoneLife> {
-    if !enabled || !phone_mode || contact.0 != "character" {
+    if !enabled || !phone_mode || (contact.0 != "character" && contact.0 != "cast") {
         return None;
     }
-    let talkativeness = crate::db::phone::get_character_talkativeness(db, contact.1).await.unwrap_or(50);
+    let talkativeness = if contact.0 == "character" {
+        crate::db::phone::get_character_talkativeness(db, contact.1).await.unwrap_or(50)
+    } else {
+        50
+    };
     let wm = (schedule::now_week_minute() + ahead_minutes) % (7 * 24 * 60);
     Some(PhoneLife {
         owner_kind: owner.0.into(),
