@@ -1,6 +1,6 @@
 //! AI 메모 (M49, `plans/m49-plan.md`): 답변을 쓰는 AI가 전환점·목표·규칙에서만 짧은 영어 메모를 같이 남긴다.
 //!
-//! - 켜짐: 메모리 플러그인 + `MemorySetting.ai_notes`(기본 꺼짐) + 일반 대화 + 대화 meta `memoryNotesOff`·`memoryOff`가 아님.
+//! - 켜짐: 메모리 플러그인 + `MemorySetting.ai_notes`(기본 꺼짐) + 일반 대화 + 대화 meta `memoryOff`가 아님 (대화마다 따로 끄기는 없음, 전역 설정을 따름).
 //!   간단·고급 방식 모두에서. 추가 AI 호출은 없다(이미 사용자가 누른 답변 호출에 태그가 붙을 뿐).
 //! - 태그: `<note kind="turn|goal|rule" key="…">one line</note>`, 끝내기 `<note kind="goal" key="…" done="completed"/>`.
 //!   읽기는 `note_scanner`(스트리밍과 같은 상태 머신). 식별자는 `kind:key`.
@@ -31,8 +31,6 @@ pub const DROPPED_KEY: &str = "memoryNotesDropped";
 pub const MANUAL_KEY: &str = "manualNotes";
 /// 대화 meta: 고정한 메모의 식별자(`kind:key`)
 pub const PINNED_KEY: &str = "pinnedNotes";
-/// 대화 meta: 이 대화만 AI 메모 끄기
-pub const OFF_KEY: &str = "memoryNotesOff";
 
 fn meta_flag(meta: Option<&Value>, key: &str) -> bool {
     meta.and_then(|m| m.get(key)).and_then(Value::as_bool).unwrap_or(false)
@@ -44,7 +42,6 @@ pub fn enabled_with(plugin_on: bool, setting_on: bool, conv: &Conversation) -> b
         && setting_on
         && ConversationMode::parse_or_default(&conv.mode) == ConversationMode::Chat
         && conv.host_conversation_id.is_none()
-        && !meta_flag(conv.meta.as_ref(), OFF_KEY)
         && !meta_flag(conv.meta.as_ref(), "memoryOff")
 }
 

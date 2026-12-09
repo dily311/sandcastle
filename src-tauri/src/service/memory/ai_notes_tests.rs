@@ -430,10 +430,6 @@ async fn enabled_only_for_regular_chats_with_both_switches() {
     assert!(enabled_with(true, true, &on));
     assert!(!enabled_with(false, true, &on), "메모리 플러그인 꺼짐");
     assert!(!enabled_with(true, false, &on), "AI 메모 설정 꺼짐");
-    let off_here = conv::get_conversation(&pool, &new_conv(&pool, Some(json!({ "memoryNotesOff": true }))).await)
-        .await
-        .unwrap();
-    assert!(!enabled_with(true, true, &off_here), "이 대화만 끔");
     let mem_off = conv::get_conversation(&pool, &new_conv(&pool, Some(json!({ "memoryOff": true }))).await)
         .await
         .unwrap();

@@ -369,9 +369,7 @@
 	"aiNotes": {
 		"heading": "AI notes",
 		"count": "{n}",
-		"offHere": "off in this chat",
 		"hint": "English notes the AI left at turning points, goals and rules while writing replies. Faded cards are over budget or their source is still in the chat history, so they are not in the prompt right now. Pinning only gathers notes at the top so they are easy to find",
-		"onHere": "Leave notes in this chat",
 		"empty": "No notes yet",
 		"outOfBlock": "Over budget or its source is still in the chat history, so it is not in the prompt right now",
 		"editLabel": "Note text",

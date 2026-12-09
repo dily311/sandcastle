@@ -28,7 +28,9 @@ import type { Snippet } from "svelte";
 		padding: var(--space-4) 0;
 		container-type: inline-size;
 		container-name: settings-row;
-		overflow: hidden;
+		/* 넘치는 건 자르되, 오른쪽 끝 스위치·버튼의 포커스 테두리는 잘리지 않게 (M50-8) */
+		overflow: clip;
+		overflow-clip-margin: 6px;
 	}
 	.row + :global(.row) {
 		border-top: 1px solid var(--border);

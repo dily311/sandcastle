@@ -2,7 +2,8 @@
 	// 대화별 프로필 (5-P-12): 요약할 때 AI가 고쳐 쓴 캐릭터·페르소나의 "지금 상태". 대화 meta.memoryProfile에 있다.
 	// 사용자가 고치거나 비워(원본 설명으로) 되돌릴 수 있다. 펼칠 때 다시 읽는다 (자동 요약이 뒤에서 바꿀 수 있음)
 	import { _ } from "svelte-i18n";
-	import { Button, Textarea } from "$shared/ui";
+	import { ChevronRight } from "@lucide/svelte";
+	import { Button, HelpTip, Textarea } from "$shared/ui";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { library, type Conversation } from "$features/character/library.svelte";
 
@@ -65,18 +66,24 @@
 	}
 </script>
 
-<details
-	class="profile"
-	bind:open
-	ontoggle={() => {
-		if (open) void library.refresh(conv.id);
-	}}
->
-	<summary>
-		<span>{$_("chatPanel.profileHeading")}</span>
-		<small>{hasAny ? $_("chatPanel.profileUpdated", { values: { when } }) : $_("chatPanel.profileOriginal")}</small>
-	</summary>
-	<p class="note">{$_("chatPanel.profileHint")}</p>
+<!-- 머리는 AI 메모 카드와 같은 모양 (M50-8): 접기 · 제목 · 상태 · 도움말 -->
+<section class="profile">
+	<div class="head">
+		<button
+			class="fold"
+			aria-expanded={open}
+			onclick={() => {
+				open = !open;
+				if (open) void library.refresh(conv.id);
+			}}
+		>
+			<ChevronRight class="chev" />
+			<span class="title">{$_("chatPanel.profileHeading")}</span>
+			<span class="count">{hasAny ? $_("chatPanel.profileUpdated", { values: { when } }) : $_("chatPanel.profileOriginal")}</span>
+		</button>
+		<HelpTip text={$_("chatPanel.profileHint")} />
+	</div>
+	{#if open}
 	<label class="field">
 		<span>{$_("chatPanel.profileCharacter")}</span>
 		<Textarea bind:value={character} rows={5} placeholder={$_("chatPanel.profileEmpty")} />
@@ -95,41 +102,52 @@
 		<Button size="sm" variant="primary" disabled={!dirty || busy} onclick={() => void save()}>{$_("chatPanel.profileSave")}</Button>
 		<Button size="sm" disabled={!hasAny || busy} onclick={() => void reset()}>{$_("chatPanel.profileResetBtn")}</Button>
 	</div>
-</details>
+	{/if}
+</section>
 
 <style>
-	.profile summary {
-		cursor: pointer;
-		display: flex;
-		gap: var(--space-2);
-		align-items: baseline;
-		font-size: var(--text-sm);
-		list-style: none;
-	}
-	.profile summary::-webkit-details-marker {
-		display: none;
-	}
-	.profile summary::before {
-		content: "▸";
-		color: var(--text-faint);
-		transition: transform 0.15s;
-	}
-	.profile[open] > summary::before {
-		transform: rotate(90deg);
-	}
-	.profile summary small {
-		color: var(--text-muted);
-		font-size: var(--text-xs);
-	}
-	.profile[open] {
+	.profile {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-3);
 	}
-	.note {
-		margin: 0;
+	.head {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		min-height: 32px;
+	}
+	.fold {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+		padding: 0;
+		border: none;
+		background: none;
+		color: var(--text);
+		font: inherit;
+		font-size: var(--text-sm);
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.fold :global(.chev) {
+		flex: none;
+		width: 14px;
+		height: 14px;
+		color: var(--text-faint);
+		transition: transform var(--duration-fast) var(--ease);
+	}
+	.fold[aria-expanded="true"] :global(.chev) {
+		transform: rotate(90deg);
+	}
+	.count {
+		overflow: hidden;
 		font-size: var(--text-xs);
+		font-weight: 400;
 		color: var(--text-muted);
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.field {
 		display: flex;

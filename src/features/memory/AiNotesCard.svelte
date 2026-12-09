@@ -2,11 +2,11 @@
 	// AI 메모 (M49): 답변을 쓰는 AI가 남긴 전환점·목표·규칙과 직접 쓴 메모를 카드로. 메시지 meta.memoryNotes와 대화 meta.manualNotes를 모아 보여준다.
 	// 고치기·지우기·고정·순서는 메모 id로. 고정은 찾기 쉽게 위로 모으는 표시일 뿐(종류+키에 걸려 같은 키를 다시 써도 이어짐). AI 호출 없음.
 	import { _ } from "svelte-i18n";
-	import { ArrowDown, ArrowUp, Check, CornerDownRight, Pencil, Pin, PinOff, Plus, Trash2, X } from "@lucide/svelte";
+	import { ArrowDown, ArrowUp, Check, ChevronRight, CornerDownRight, Pencil, Pin, PinOff, Plus, Trash2, X } from "@lucide/svelte";
 	import type { AiNoteRow_Serialize, AiNotesView_Serialize, NoteKind } from "$ipc/bindings";
-	import { Badge, Button, Dialog, Field, IconButton, Input, Select, Switch, Textarea } from "$shared/ui";
+	import { Badge, Button, Dialog, Field, HelpTip, IconButton, Input, Select, Textarea } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
-	import { library, type Conversation } from "$features/character/library.svelte";
+	import type { Conversation } from "$features/character/library.svelte";
 
 	let {
 		conv,
@@ -15,7 +15,7 @@
 	}: { conv: Conversation; reloadKey?: string | number; onopen?: (conversationId: string, messageId: string) => void } = $props();
 
 	const src = { source: "memory" };
-	let open = $state(false);
+	let open = $state(true);
 	let view = $state<AiNotesView_Serialize | null>(null);
 	let busy = $state(false);
 	let editing = $state<string | null>(null);
@@ -25,7 +25,6 @@
 	let addKey = $state("");
 	let addText = $state("");
 
-	const off = $derived(!!(conv.meta as { memoryNotesOff?: boolean } | null)?.memoryNotesOff);
 	const KINDS: NoteKind[] = ["goal", "rule", "turn"];
 	const kindOptions = $derived(KINDS.map((k) => ({ value: k, label: $_(`aiNotes.kind.${k}`) })));
 	const rows = $derived(view?.notes ?? []);
@@ -72,9 +71,6 @@
 		if (!addText.trim()) return;
 		await run(commands.addAiNote(conv.id, addKind, addKey, addText));
 		adding = false;
-	}
-	async function setOff(on: boolean) {
-		await library.patchMeta(conv.id, { memoryNotesOff: on ? null : true });
 	}
 </script>
 
@@ -123,28 +119,27 @@
 {/snippet}
 
 {#snippet section(title: string, list: AiNoteRow_Serialize[], movable: boolean)}
-	<section>
-		<h4>{title} <small>{list.length}</small></h4>
+	<div class="group">
+		<h5>{title}<small>{list.length}</small></h5>
 		<ul class="cards">
 			{#each list as r, i (r.live.note.id)}{@render card(r, i, list, movable)}{/each}
 		</ul>
-	</section>
+	</div>
 {/snippet}
 
-<details class="notes" bind:open>
-	<summary>
-		<span>{$_("aiNotes.heading")}</span>
-		<small>{off ? $_("aiNotes.offHere") : view ? $_("aiNotes.count", { values: { n: rows.length } }) : ""}</small>
-	</summary>
-	<p class="hint">{$_("aiNotes.hint")}</p>
-	<div class="bar">
-		<label class="row">
-			<Switch checked={!off} label={$_("aiNotes.onHere")} hideLabel onchange={(v) => void setOff(v)} />
-			<span>{$_("aiNotes.onHere")}</span>
-		</label>
-		<Button size="sm" onclick={openAdd}><Plus size={14} />{$_("aiNotes.addOpen")}</Button>
+<!-- 머리: 접기 · 제목 · 개수 · 도움말 · 추가 (M50-8: 대화마다 끄기 없음, 전역 설정을 따름) -->
+<section class="notes">
+	<div class="head">
+		<button class="fold" aria-expanded={open} onclick={() => (open = !open)}>
+			<ChevronRight class="chev" />
+			<span class="title">{$_("aiNotes.heading")}</span>
+			{#if view}<span class="count">{$_("aiNotes.count", { values: { n: rows.length } })}</span>{/if}
+		</button>
+		<HelpTip text={$_("aiNotes.hint")} />
+		<span class="grow"></span>
+		<Button size="sm" variant="secondary" onclick={openAdd}>{#snippet icon()}<Plus />{/snippet}{$_("aiNotes.addOpen")}</Button>
 	</div>
-
+	{#if open}
 	{#if pinned.length}{@render section($_("aiNotes.pinned"), pinned, false)}{/if}
 	{#if manual.length}{@render section($_("aiNotes.manual"), manual, true)}{/if}
 	{#each groups as g (g.kind)}
@@ -198,7 +193,8 @@
 			</ul>
 		</details>
 	{/if}
-</details>
+	{/if}
+</section>
 
 <Dialog bind:open={adding} title={$_("aiNotes.addTitle")} description={$_("aiNotes.addDesc")} size="sm">
 	<form
@@ -226,60 +222,67 @@
 </Dialog>
 
 <style>
-	.notes summary {
-		cursor: pointer;
-		display: flex;
-		gap: var(--space-2);
-		align-items: baseline;
-		font-size: var(--text-sm);
-		list-style: none;
-	}
-	.notes summary::-webkit-details-marker {
-		display: none;
-	}
-	.notes > summary::before {
-		content: "▸";
-		color: var(--text-faint);
-		transition: transform 0.15s;
-	}
-	.notes[open] > summary::before {
-		transform: rotate(90deg);
-	}
-	.notes summary small {
-		color: var(--text-muted);
-		font-size: var(--text-xs);
-	}
-	.notes[open] {
+	.notes {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
+	}
+	.head {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		min-height: 32px;
+	}
+	.fold {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: 0;
+		border: none;
+		background: none;
+		color: var(--text);
+		font: inherit;
+		font-size: var(--text-sm);
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.fold :global(.chev) {
+		width: 14px;
+		height: 14px;
+		color: var(--text-faint);
+		transition: transform var(--duration-fast) var(--ease);
+	}
+	.fold[aria-expanded="true"] :global(.chev) {
+		transform: rotate(90deg);
+	}
+	.count {
+		font-size: var(--text-xs);
+		font-weight: 400;
+		color: var(--text-muted);
+	}
+	.grow {
+		flex: 1;
 	}
 	.hint {
 		margin: 0;
 		font-size: var(--text-xs);
 		color: var(--text-muted);
 	}
-	.bar {
+	.group {
 		display: flex;
-		justify-content: space-between;
-		align-items: center;
+		flex-direction: column;
 		gap: var(--space-2);
-		flex-wrap: wrap;
 	}
-	.row {
+	h5 {
 		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		font-size: var(--text-xs);
-		color: var(--text-muted);
-	}
-	h4 {
-		margin: 0 0 var(--space-2);
+		align-items: baseline;
+		gap: var(--space-1);
+		margin: 0;
 		font-size: var(--text-xs);
 		font-weight: 600;
 		color: var(--text-muted);
 	}
-	h4 small {
+	h5 small {
 		font-weight: 400;
 		color: var(--text-faint);
 	}
@@ -325,7 +328,7 @@
 	}
 	.card-head {
 		display: flex;
-		align-items: flex-start;
+		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-1);
 	}
@@ -359,6 +362,8 @@
 	}
 	.acts {
 		display: flex;
+		align-items: center;
+		gap: 2px;
 		flex-shrink: 0;
 	}
 	.sub summary {
