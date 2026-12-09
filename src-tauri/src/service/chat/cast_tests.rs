@@ -296,7 +296,7 @@ async fn branch_copies_room_cast() {
     crate::db::cast::set_cast_off(&e.db, &e.conv, &sera.id, true, 1).await.unwrap();
 
     let b = crate::db::chat_ui::copy_conversation(&e.db, &e.conv, "분기", None).await.unwrap();
-    copy_room_cast(&e.db, &e.conv, &b).await.unwrap();
+    copy_room_cast(&mut *e.db.acquire().await.unwrap(), &e.conv, &b).await.unwrap();
     let room = room_cast(&e.db, &b).await.unwrap();
     assert!(room.members.iter().find(|x| x.member.id == sera.id).unwrap().off_here);
     let copy = room.members.iter().find(|x| x.member.name == "민호").unwrap();

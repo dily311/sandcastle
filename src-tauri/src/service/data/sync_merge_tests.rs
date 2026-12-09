@@ -235,6 +235,83 @@ async fn both_continuing_a_chat_makes_a_branch() {
     assert_eq!(r.branches, 0, "{r:?}");
 }
 
+/// M52-2: 대화방 폰 대화의 분기는 같은 대화방에 남고, 다인봇 대화방의 분기는 대화방 출연진·끈 목록을 가져간다
+#[tokio::test]
+async fn auto_branch_keeps_room_phone_host_and_copies_room_cast() {
+    let (a, b) = paired().await;
+    exec(
+        &a,
+        "INSERT INTO cast_members (id, conversation_id, name, created_at) VALUES ('cm', 'v1', '유나', 1)",
+    )
+    .await;
+    exec(
+        &a,
+        "INSERT INTO cast_members (id, character_id, name, created_at) VALUES ('cc', 'c1', '민수', 1)",
+    )
+    .await;
+    exec(
+        &a,
+        "INSERT INTO conversation_cast_off (conversation_id, cast_member_id, created_at) VALUES ('v1', 'cc', 1)",
+    )
+    .await;
+    exec(
+        &a,
+        "INSERT INTO conversations (id, title, character_id, mode, host_conversation_id, created_at, updated_at) VALUES ('ph', '폰', 'c1', 'phone', 'v1', 1, 0)",
+    )
+    .await;
+    exec(
+        &a,
+        "INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES ('p1', 'ph', 1, 'user', '뭐 해', 1, 0)",
+    )
+    .await;
+    send(&a, &b).await;
+    send(&b, &a).await;
+    // 두 기기가 대화방과 그 폰 대화를 각자 이어 씀
+    for (d, who) in [(&a, "A"), (&b, "B")] {
+        exec(
+            d,
+            &format!(
+                "INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES ('v{who}', 'v1', 3, 'user', '{who}', 1, 0)"
+            ),
+        )
+        .await;
+        exec(
+            d,
+            &format!(
+                "INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES ('p{who}', 'ph', 2, 'user', '{who}', 1, 0)"
+            ),
+        )
+        .await;
+    }
+
+    let r = send(&b, &a).await;
+    assert_eq!(r.branches, 2, "{r:?}");
+    let phone_branch: Option<String> =
+        sqlx::query_scalar("SELECT host_conversation_id FROM conversations WHERE json_extract(meta, '$.branch.parentId') = 'ph'")
+            .fetch_one(&a.db)
+            .await
+            .unwrap();
+    assert_eq!(phone_branch.as_deref(), Some("v1"), "폰 대화의 분기는 같은 대화방에");
+    let room_branch: String = sqlx::query_scalar("SELECT id FROM conversations WHERE json_extract(meta, '$.branch.parentId') = 'v1'")
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+    let cast: Vec<(String, String)> = sqlx::query_as("SELECT id, name FROM cast_members WHERE conversation_id = ?")
+        .bind(&room_branch)
+        .fetch_all(&a.db)
+        .await
+        .unwrap();
+    assert_eq!(cast.len(), 1);
+    assert_eq!(cast[0].1, "유나");
+    assert_ne!(cast[0].0, "cm", "새 id로 복사");
+    let off: Vec<String> = sqlx::query_scalar("SELECT cast_member_id FROM conversation_cast_off WHERE conversation_id = ?")
+        .bind(&room_branch)
+        .fetch_all(&a.db)
+        .await
+        .unwrap();
+    assert_eq!(off, vec!["cc".to_string()], "대화방에서 끈 캐릭터 출연진도");
+}
+
 #[tokio::test]
 async fn refuses_newer_schema_own_bundle_and_replays_and_dry_run_changes_nothing() {
     let (a, b) = (dev("dev-a").await, dev("dev-b").await);

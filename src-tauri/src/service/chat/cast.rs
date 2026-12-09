@@ -342,11 +342,7 @@ pub async fn delete_member(db: &DbPool, id: &str) -> Result<()> {
 
 /// 대화방 분기: 대화방 출연진과 대화방에서 끈 캐릭터 출연진을 새 대화방으로 복사.
 /// 돌려주는 값은 (옛 id → 새 id): 딸린 폰 대화의 상대를 새 출연진으로 바꿀 때 쓴다
-pub async fn copy_room_cast<'c, E>(db: E, src: &str, dst: &str) -> Result<std::collections::HashMap<String, String>>
-where
-    E: sqlx::Acquire<'c, Database = sqlx::Sqlite>,
-{
-    let mut conn = db.acquire().await?;
+pub async fn copy_room_cast(conn: &mut sqlx::SqliteConnection, src: &str, dst: &str) -> Result<std::collections::HashMap<String, String>> {
     let mut map = std::collections::HashMap::new();
     let now = chrono::Utc::now().timestamp_millis();
     for off in db_cast::list_cast_off(&mut *conn, src).await? {

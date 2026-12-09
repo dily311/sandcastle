@@ -505,14 +505,16 @@ async fn branch_prepass(conn: &mut SqliteConnection, ctx: &mut Ctx<'_>, src: &mu
     Ok(branch_of)
 }
 
-/// 분기 대화 만들기: 겹치기 전까지의 이 기기 메시지를 복사한 새 대화. 새 대화 id
+/// 분기 대화 만들기: 겹치기 전까지의 이 기기 메시지를 복사한 새 대화. 새 대화 id.
+/// 대화방 폰 대화면 같은 대화방에 남고(`host_conversation_id`), 다인봇 대화방이면 대화방 출연진·끈 캐릭터 출연진도 복사한다(M52-2).
+/// 대화방 폰·SNS 글은 그 자체가 따로 동기화되는 행이라 원래 대화방에 그대로 둔다
 async fn make_branch(conn: &mut SqliteConnection, ctx: &Ctx<'_>, conv: &str, from_seq: i64) -> Result<String> {
     let id = uuid::Uuid::new_v4().to_string();
     let branch = serde_json::json!({ "parentId": conv, "seq": from_seq - 1, "fromDevice": ctx.device }).to_string();
     sqlx::query(
-        "INSERT INTO conversations (id,title,character_id,persona_id,prompt_preset_id,world_info_ids,mode,meta,pinned,images_enabled,folder_id,api_profile_id,created_at,updated_at)
+        "INSERT INTO conversations (id,title,character_id,persona_id,prompt_preset_id,world_info_ids,mode,meta,pinned,images_enabled,folder_id,api_profile_id,host_conversation_id,created_at,updated_at)
          SELECT ?, COALESCE(title, '') || ' · 다른 기기', character_id,persona_id,prompt_preset_id,world_info_ids,mode,
-                json_set(COALESCE(meta, '{}'), '$.branch', json(?)), 0, images_enabled,folder_id,api_profile_id, ?, ?
+                json_set(COALESCE(meta, '{}'), '$.branch', json(?)), 0, images_enabled,folder_id,api_profile_id,host_conversation_id, ?, ?
          FROM conversations WHERE id = ?",
     )
     .bind(&id)
@@ -535,6 +537,7 @@ async fn make_branch(conn: &mut SqliteConnection, ctx: &Ctx<'_>, conv: &str, fro
     .bind(from_seq)
     .execute(&mut *conn)
     .await?;
+    crate::service::chat::cast::copy_room_cast(&mut *conn, conv, &id).await?;
     Ok(id)
 }
 

@@ -286,7 +286,9 @@ async fn branching_host_copies_its_phone_up_to_the_branch_time() {
     // h2(300)에서 분기
     let new_host = super::chat_ui::copy_conversation(&db, &host.id, "branch", Some("h2")).await.unwrap();
     assert_eq!(get_conversation(&db, &new_host).await.unwrap().host_conversation_id, None);
-    let cast_map = crate::service::chat::cast::copy_room_cast(&db, &host.id, &new_host).await.unwrap();
+    let cast_map = crate::service::chat::cast::copy_room_cast(&mut *db.acquire().await.unwrap(), &host.id, &new_host)
+        .await
+        .unwrap();
     assert_eq!(branch_room_phones(&db, &host.id, &new_host, 300, &cast_map).await.unwrap(), 1);
 
     let phones = phone::list_hosted_phone_conversations(&db, &new_host).await.unwrap();
@@ -362,7 +364,9 @@ async fn branching_host_copies_its_sns_up_to_the_branch_time() {
     }
 
     let new_host = super::chat_ui::copy_conversation(&db, &host.id, "branch", Some("h1")).await.unwrap();
-    let cast_map = crate::service::chat::cast::copy_room_cast(&db, &host.id, &new_host).await.unwrap();
+    let cast_map = crate::service::chat::cast::copy_room_cast(&mut *db.acquire().await.unwrap(), &host.id, &new_host)
+        .await
+        .unwrap();
     assert_eq!(branch_room_sns(&db, &host.id, &new_host, 300, &cast_map).await.unwrap(), 2);
 
     let posts: Vec<(String, String, Option<String>, i64, i64)> =
