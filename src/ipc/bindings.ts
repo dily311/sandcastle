@@ -4595,6 +4595,8 @@ export type MemorySetting_Deserialize = {
 	profileUpdate?: boolean,
 	/**  대화별 프로필을 원본 설명 자리에 바꿔 넣을지 (끄면 대화 기록 바로 앞 블록 — 캐시 유지) */
 	profileReplace?: boolean,
+	/**  AI 메모 (M49): 답변을 쓰는 AI가 전환점·목표·규칙에서만 `<note>`를 남긴다. 추가 호출 없음, 기본 꺼짐. 일반 대화만 */
+	aiNotes?: boolean,
 };
 
 /**  메모리 플러그인 공통·임베딩 검색 설정. API 프로필·모델·방식은 기기마다 다르므로 통째로 기기 전용 */
@@ -4632,6 +4634,8 @@ export type MemorySetting_Serialize = {
 	profileUpdate: boolean,
 	/**  대화별 프로필을 원본 설명 자리에 바꿔 넣을지 (끄면 대화 기록 바로 앞 블록 — 캐시 유지) */
 	profileReplace: boolean,
+	/**  AI 메모 (M49): 답변을 쓰는 AI가 전환점·목표·규칙에서만 `<note>`를 남긴다. 추가 호출 없음, 기본 꺼짐. 일반 대화만 */
+	aiNotes: boolean,
 };
 
 export type MemoryStatus = {

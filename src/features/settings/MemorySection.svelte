@@ -227,6 +227,11 @@
 				</Fold>
 			{/if}
 		</Group>
+		<Group title={$_("settings.memorySec.notesGroup")} help={$_("settings.memorySec.notesLead")}>
+			<Row label={$_("settings.memorySec.notesOn")} desc={$_("settings.memorySec.notesOnDesc")} nowrap>
+				<Switch checked={cur.memory.aiNotes} label={$_("settings.memorySec.notesOn")} hideLabel onchange={(v) => save("memory", { aiNotes: v })} />
+			</Row>
+		</Group>
 		{#if usesEmbedding}
 			<div id="mem-embed" class="anchor">
 				<Group title={$_("settings.memorySec.sharedEmbedGroup")}>
