@@ -79,6 +79,11 @@ export const commands = {
 	 *  `contact_kind`: "character"(호스트 캐릭터 또는 더한 캐릭터) | "cast"(이 대화방의 출연진: 캐릭터 출연진 중 여기서 끈 것 빼고 + 대화방 출연진)
 	 */
 	openChatPhoneConversation: (hostConversationId: string, contactKind: string, contactId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("open_chat_phone_conversation", { hostConversationId, contactKind, contactId }, options),
+	/**
+	 *  대화방 폰 연락처의 선톡 스위치 (M52-1, 기본 꺼짐). 스위치는 그 폰 대화의 `meta.phone.proactive`.
+	 *  켤 때 폰 대화가 없으면 만든다(선톡은 그 대화로 온다). 끄면 아직 보이지 않은 미리 쓴 선톡도 지운다. 바뀐 폰 대화(끌 때 대화가 없으면 None)
+	 */
+	setChatPhoneProactive: (hostConversationId: string, contactKind: string, contactId: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize | null>("set_chat_phone_proactive", { hostConversationId, contactKind, contactId, enabled }, options),
 	/**  SNS 피드 하나를 파일로. `host_conversation_id`가 있으면 대화방 폰 피드. 내보낸 게시물 수 */
 	exportSnsFeed: (path: string, snsApp: string, ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("export_sns_feed", { path, snsApp, ownerKind, ownerId, hostConversationId }, options),
 	/**  파일의 게시물을 이 피드에 더한다 (새 id). 더한 게시물 수 */

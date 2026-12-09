@@ -581,6 +581,24 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		const meta = cc ? { phone: { owner: { kind: "persona", id: host.personaId }, contact: { kind: "cast", id: cc.id } } } : null;
 		return view(addConv({ title: name, characterId: cc ? host.characterId : String(contactId), personaId: host.personaId, mode: "phone", meta, hostConversationId: host.id }, 0));
 	},
+	// 대화방 폰 선톡 스위치 (M52-1): 켜면 폰 대화를 만들고 meta.phone.proactive
+	set_chat_phone_proactive: (args) => {
+		const { hostConversationId, contactKind, contactId, enabled } = args;
+		const custom = contactKind === "cast";
+		let found = convs.find((x) => {
+			if (x.hostConversationId !== hostConversationId) return false;
+			const m = (x.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact;
+			return custom ? m?.kind === "cast" && m.id === contactId : m?.kind !== "cast" && x.characterId === contactId;
+		});
+		if (!found && !enabled) return null;
+		if (!found) {
+			const opened = chatHandlers.open_chat_phone_conversation(args) as { id: string };
+			found = conv(opened.id);
+		}
+		const meta = (found.meta ?? {}) as { phone?: Record<string, unknown> };
+		found.meta = { ...meta, phone: { ...(meta.phone ?? {}), proactive: !!enabled } };
+		return view(found);
+	},
 	// 변수 정의 (5-F-4-3): 실제로는 백엔드가 이름 겹침·범위를 확인하고 다듬는다
 	get_character_var_defs: ({ characterId }) => varDefs.get(String(characterId)) ?? [],
 	set_character_var_defs: ({ characterId, defs }) => {

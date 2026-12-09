@@ -394,6 +394,63 @@ async fn proactive_candidates_counts_and_conversations() {
 }
 
 #[tokio::test]
+async fn hosted_phone_proactive_candidates_and_cast_counts() {
+    use crate::db::phone;
+    let pool = pool().await;
+    let host = new_conv(&pool).await;
+    let room_phone = |meta: Option<serde_json::Value>| ConversationInput {
+        host_conversation_id: Some(host.clone()),
+        title: "폰".into(),
+        character_id: "c1".into(),
+        persona_id: "default".into(),
+        world_info_ids: vec![],
+        mode: "phone".into(),
+        meta,
+        images_enabled: None,
+    };
+    let char_conv = conv::create_conversation(&pool, room_phone(None)).await.unwrap().id;
+    let cast_meta = serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": "default" }, "contact": { "kind": "cast", "id": "m1" } } });
+    let cast_conv = conv::create_conversation(&pool, room_phone(Some(cast_meta))).await.unwrap().id;
+    assert!(phone::get_hosted_proactive(&pool).await.unwrap().is_empty(), "기본 꺼짐");
+
+    for id in [&char_conv, &cast_conv] {
+        ui::patch_conversation_meta(&pool, id, &serde_json::json!({ "phone": { "proactive": true } }))
+            .await
+            .unwrap();
+    }
+    ui::patch_conversation_meta(&pool, &cast_conv, &serde_json::json!({ "phone": { "lastProactiveAt": 99 } }))
+        .await
+        .unwrap();
+    let mut rows = phone::get_hosted_proactive(&pool).await.unwrap();
+    rows.sort_by(|a, b| a.contact_kind.cmp(&b.contact_kind));
+    let got: Vec<_> = rows
+        .iter()
+        .map(|r| (r.contact_kind.as_str(), r.contact_id.as_str(), r.talkativeness, r.last_proactive_at))
+        .collect();
+    assert_eq!(got, vec![("cast", "m1", 50, Some(99)), ("character", "c1", 50, None)]);
+    // 주인·상대 meta는 그대로 (json_patch는 깊이 합침)
+    assert_eq!(rows[0].conversation_id, cast_conv);
+
+    // 하루 수: 출연진은 cast:<id>, 캐릭터는 캐릭터 id로 따로 센다
+    let mut pro = msg(&cast_conv, "assistant", "뭐 해?");
+    pro.meta = Some(serde_json::json!({ "info": { "proactive": true } }));
+    ui::push_message(&pool, pro).await.unwrap();
+    let mut pro = msg(&char_conv, "assistant", "안녕");
+    pro.meta = Some(serde_json::json!({ "info": { "proactive": true } }));
+    ui::push_message(&pool, pro).await.unwrap();
+    let mut counts = phone::get_proactive_counts_since(&pool, 0, i64::MAX).await.unwrap();
+    counts.sort();
+    assert_eq!(counts, vec![("c1".to_string(), 1), ("cast:m1".to_string(), 1)]);
+    assert!(phone::get_hosted_proactive(&pool).await.unwrap().iter().all(|r| r.unanswered));
+
+    // 끄면 빠짐
+    ui::patch_conversation_meta(&pool, &cast_conv, &serde_json::json!({ "phone": { "proactive": false } }))
+        .await
+        .unwrap();
+    assert_eq!(phone::get_hosted_proactive(&pool).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn character_update_saves_notes_links_and_defaults() {
     let pool = pool().await;
     sqlx::query("INSERT INTO worldinfo_books (id, name, created_at, updated_at) VALUES ('b1', 'b1', 0, 0)")

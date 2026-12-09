@@ -52,6 +52,7 @@
 	import ThemePanel from "./ThemePanel.svelte";
 	import SentPromptDialog from "./SentPromptDialog.svelte";
 	import ScheduleCard from "$features/phone/ScheduleCard.svelte";
+	import { chatPhone } from "$features/phone/chatPhone.svelte";
 	import ScheduleDot from "$features/phone/ScheduleDot.svelte";
 	import CastScheduleBatchDialog from "$features/phone/CastScheduleBatchDialog.svelte";
 	import AppointmentsCard from "./AppointmentsCard.svelte";
@@ -457,7 +458,11 @@
 							{#if expanded}
 								<div class="sched-item-body">
 									{#key scheduleReloadSeq}
-										<ScheduleCard characterId={p.key} subjectName={p.name} />
+										<ScheduleCard
+											characterId={p.key}
+											subjectName={p.name}
+											proactive={conv.mode !== "phone" && chatPhone.proactive(conv.id, "cast", p.id)}
+											onproactive={conv.mode !== "phone" && plugins.on("phone") ? (on) => void chatPhone.setProactive(conv.id, "cast", p.id, on) : undefined} />
 									{/key}
 									<AppointmentsCard characterId={p.key} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
 								</div>
@@ -474,7 +479,11 @@
 			{:else}
 				<section>
 					<h4>{$_("phoneUi.scheduleOf", { values: { name: library.character(conv.characterId)?.name ?? "" } })}</h4>
-					<ScheduleCard characterId={conv.characterId} subjectName={library.character(conv.characterId)?.name ?? ""} />
+					<ScheduleCard
+						characterId={conv.characterId}
+						subjectName={library.character(conv.characterId)?.name ?? ""}
+						proactive={conv.mode !== "phone" && chatPhone.proactive(conv.id, "character", conv.characterId)}
+						onproactive={conv.mode !== "phone" && plugins.on("phone") ? (on) => void chatPhone.setProactive(conv.id, "character", conv.characterId, on) : undefined} />
 				</section>
 				<!-- 약속 (5-O-6-2) -->
 				<AppointmentsCard characterId={conv.characterId} personaId={library.convPersonaId(conv)} conversationId={conv.id} />

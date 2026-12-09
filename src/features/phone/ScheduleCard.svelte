@@ -19,7 +19,15 @@
 		subjectName = "",
 		who = null,
 		proactive = false,
-	}: { characterId: string; subjectName?: string; who?: Who | null; proactive?: boolean } = $props();
+		onproactive,
+	}: {
+		characterId: string;
+		subjectName?: string;
+		who?: Who | null;
+		proactive?: boolean;
+		/** 대화방 폰(M52-1): 주인이 늘 대화방의 페르소나라 전역 폰 연락처 대신 이것으로 켜고 끈다 */
+		onproactive?: (on: boolean) => void;
+	} = $props();
 	let editing = $state(false);
 
 	let slots = $state<ScheduleSlot[]>([]);
@@ -42,7 +50,7 @@
 	}
 
 	// 선톡 (5-A-8, ADR-038): 폰 옵션 "선톡"이 켜져 있고 페르소나 폰의 연락처일 때 (일과는 없어도 됨). 다음 확인 시각과 "이번은 건너뛰기"
-	const canProactive = $derived(!!who && phone.prefs.owner?.kind === "persona" && phoneOptions.proactive);
+	const canProactive = $derived(phoneOptions.proactive && (!!onproactive || (!!who && phone.prefs.owner?.kind === "persona")));
 	let check = $state<ProactiveCheck | null>(null);
 	$effect(() => {
 		if (!canProactive || !proactive) return;
@@ -103,9 +111,9 @@
 		<Button size="sm" variant="ghost" onclick={() => (editing = true)}>{#snippet icon()}<Pencil />{/snippet}{$_("phoneSchedule.editBtn")}</Button>
 		{#if hasPrev}<Button size="sm" variant="ghost" onclick={restorePrev}>{#snippet icon()}<Undo2 />{/snippet}{$_("phoneSchedule.restorePrev")}</Button>{/if}
 		{/if}
-		{#if canProactive && who}
+		{#if canProactive}
 			<div class="pro">
-				<Switch checked={proactive} label={$_("phoneSchedule.proactive")} onchange={(v) => void phone.setProactive(who, v)} />
+				<Switch checked={proactive} label={$_("phoneSchedule.proactive")} onchange={(v) => (onproactive ? onproactive(v) : who && void phone.setProactive(who, v))} />
 				{#if proactive && check?.nextAt}
 					<span class="next" class:skip={check.skip}>{$_("phoneSchedule.nextCheck", { values: { time: clock(check.nextAt) } })}</span>
 					<Button size="sm" variant="ghost" aria-pressed={check.skip} onclick={toggleSkip}>

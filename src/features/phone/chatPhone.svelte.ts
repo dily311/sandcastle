@@ -68,6 +68,24 @@ class ChatPhoneState {
 		return library.conversations.filter((c) => c.mode === "phone" && c.hostConversationId === hostId);
 	}
 
+	/** 대화방 폰에서 이 상대(캐릭터 또는 출연진)와의 폰 대화 */
+	chatWith(hostId: string, kind: "character" | "cast", id: string): Conversation | undefined {
+		return this.chats(hostId).find((c) => {
+			const contact = (c.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact;
+			return kind === "cast" ? contact?.kind === "cast" && contact.id === id : c.characterId === id && contact?.kind !== "cast";
+		});
+	}
+	/** 선톡 스위치 (M52-1): 그 폰 대화의 meta.phone.proactive */
+	proactive(hostId: string, kind: "character" | "cast", id: string): boolean {
+		const c = this.chatWith(hostId, kind, id);
+		return !!(c?.meta as { phone?: { proactive?: boolean } } | null)?.phone?.proactive;
+	}
+	/** 켜면 폰 대화가 없을 때 만든다(선톡은 그 대화로 옴). 끄면 미리 쓴 선톡도 지운다 */
+	async setProactive(hostId: string, kind: "character" | "cast", id: string, on: boolean) {
+		const c = await call(commands.setChatPhoneProactive(hostId, kind, id, on), src);
+		if (c) await library.refresh(c.id);
+	}
+
 	async addCharacter(hostId: string, characterId: string) {
 		const c = await call(commands.addChatPhoneContact(hostId, characterId), src);
 		if (this.host === hostId && !this.characters.some((x) => x.characterId === characterId)) this.characters = [...this.characters, c];

@@ -703,6 +703,40 @@ pub async fn open_chat_phone_conversation(
     .await?)
 }
 
+/// 대화방 폰 연락처의 선톡 스위치 (M52-1, 기본 꺼짐). 스위치는 그 폰 대화의 `meta.phone.proactive`.
+/// 켤 때 폰 대화가 없으면 만든다(선톡은 그 대화로 온다). 끄면 아직 보이지 않은 미리 쓴 선톡도 지운다. 바뀐 폰 대화(끌 때 대화가 없으면 None)
+#[tauri::command]
+#[specta::specta]
+pub async fn set_chat_phone_proactive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    host_conversation_id: String,
+    contact_kind: String,
+    contact_id: String,
+    enabled: bool,
+) -> Result<Option<Conversation>> {
+    plugins::require(&app, plugins::id::PHONE)?;
+    let id = if enabled {
+        open_chat_phone_conversation(app.clone(), state.clone(), host_conversation_id, contact_kind, contact_id)
+            .await?
+            .id
+    } else {
+        let contact = Who {
+            kind: &contact_kind,
+            id: &contact_id,
+        };
+        match phone::find_hosted_phone_conversation(&state.db, &host_conversation_id, contact).await? {
+            Some(id) => id,
+            None => return Ok(None),
+        }
+    };
+    crate::db::chat_ui::patch_conversation_meta(&state.db, &id, &serde_json::json!({ "phone": { "proactive": enabled } })).await?;
+    if !enabled {
+        crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::Conversation(&id)).await;
+    }
+    Ok(Some(conversation::get_conversation(&state.db, &id).await?))
+}
+
 // ---- 폰 데이터 내보내기·불러오기·초기화 (M48-11) ----
 
 /// SNS 피드 하나를 파일로. `host_conversation_id`가 있으면 대화방 폰 피드. 내보낸 게시물 수

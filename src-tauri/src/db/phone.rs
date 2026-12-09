@@ -169,14 +169,49 @@ pub async fn set_last_proactive_at(pool: &SqlitePool, owner: Who<'_>, contact: W
     Ok(())
 }
 
-/// [since, until) 사이에 보이는(보일) 선톡 메시지 수를 캐릭터별로 (하루 상한). 미리 쓴 선톡은 보일 시각(`deliverAt`)의 날에 센다
+/// 선톡을 켠 대화방 폰 대화 (M52-1): 스위치와 마지막 선톡 시각은 그 폰 대화의 `meta.phone.proactive`·`meta.phone.lastProactiveAt`
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct HostedProactiveRow {
+    pub conversation_id: String,
+    /// character | cast
+    pub contact_kind: String,
+    pub contact_id: String,
+    /// 상대 캐릭터의 수다스러움 (출연진은 50)
+    pub talkativeness: i64,
+    pub last_proactive_at: Option<i64>,
+    /// 마지막 메시지가 답을 받지 못한 선톡인가
+    pub unanswered: bool,
+}
+
+pub async fn get_hosted_proactive(pool: &SqlitePool) -> Result<Vec<HostedProactiveRow>, Error> {
+    sqlx::query_as(
+        "SELECT c.id AS conversation_id,
+                COALESCE(json_extract(c.meta, '$.phone.contact.kind'), 'character') AS contact_kind,
+                COALESCE(json_extract(c.meta, '$.phone.contact.id'), c.character_id) AS contact_id,
+                CASE WHEN json_extract(c.meta, '$.phone.contact.kind') = 'cast' THEN 50 ELSE COALESCE(ch.talkativeness, 50) END AS talkativeness,
+                json_extract(c.meta, '$.phone.lastProactiveAt') AS last_proactive_at,
+                COALESCE((SELECT m.role = 'assistant' AND json_extract(m.meta, '$.info.proactive') = 1
+                          FROM messages m WHERE m.conversation_id = c.id ORDER BY m.seq DESC LIMIT 1), 0) AS unanswered
+         FROM conversations c LEFT JOIN characters ch ON ch.id = c.character_id
+         WHERE c.mode = 'phone' AND c.host_conversation_id IS NOT NULL AND c.read_mode = 0
+           AND json_extract(c.meta, '$.phone.proactive') = 1
+           AND COALESCE(json_extract(c.meta, '$.phone.contact.kind'), 'character') IN ('character', 'cast')",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// [since, until) 사이에 보이는(보일) 선톡 메시지 수를 상대별로 (하루 상한). 미리 쓴 선톡은 보일 시각(`deliverAt`)의 날에 센다.
+/// 열쇠는 일과 열쇠와 같다: 캐릭터는 캐릭터 id, 대화방 폰 출연진은 `cast:<id>`
 pub async fn get_proactive_counts_since(pool: &SqlitePool, since: i64, until: i64) -> Result<Vec<(String, i64)>, Error> {
     sqlx::query_as(
-        "SELECT c.character_id, COUNT(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
+        "SELECT CASE WHEN json_extract(c.meta, '$.phone.contact.kind') = 'cast' THEN 'cast:' || json_extract(c.meta, '$.phone.contact.id')
+                     ELSE c.character_id END AS k, COUNT(*)
+         FROM messages m JOIN conversations c ON c.id = m.conversation_id
          WHERE m.role = 'assistant' AND COALESCE(json_extract(m.meta, '$.info.deliverAt'), m.created_at) >= ?
            AND COALESCE(json_extract(m.meta, '$.info.deliverAt'), m.created_at) < ?
            AND json_extract(m.meta, '$.info.proactive') = 1 AND c.character_id IS NOT NULL
-         GROUP BY c.character_id",
+         GROUP BY k",
     )
     .bind(since)
     .bind(until)
