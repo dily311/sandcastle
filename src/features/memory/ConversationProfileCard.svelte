@@ -1,6 +1,7 @@
 <script lang="ts">
 	// 대화별 프로필 (5-P-12): 요약할 때 AI가 고쳐 쓴 캐릭터·페르소나의 "지금 상태". 대화 meta.memoryProfile에 있다.
 	// 사용자가 고치거나 비워(원본 설명으로) 되돌릴 수 있다. 펼칠 때 다시 읽는다 (자동 요약이 뒤에서 바꿀 수 있음)
+	import { untrack } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { ChevronRight } from "@lucide/svelte";
 	import { Button, HelpTip, Textarea } from "$shared/ui";
@@ -24,14 +25,17 @@
 	const castNames = $derived([...new Set([...Object.keys(roomCast), ...Object.keys(savedCast)])]);
 	async function loadCast() {
 		const r = await call(commands.getRoomCast(conv.id), { source: "profile", silent: true }).catch(() => null);
-		roomCast = r?.enabled ? Object.fromEntries(r.members.filter((m) => m.enabled && !m.offHere && m.name.trim()).map((m) => [m.name.trim(), m.description])) : {};
+		const next: Record<string, string> = r?.enabled ? Object.fromEntries(r.members.filter((m) => m.enabled && !m.offHere && m.name.trim()).map((m) => [m.name.trim(), m.description])) : {};
+		// 입력칸이 그려지기 전에 글을 채워 둔다 (bind:value에 undefined가 가면 안 됨)
+		for (const n of Object.keys(next)) cast[n] ??= "";
+		roomCast = next;
 	}
 	let busy = $state(false);
 
 	function fill() {
 		character = saved?.character ?? "";
 		persona = saved?.persona ?? "";
-		cast = { ...Object.fromEntries(Object.keys(roomCast).map((n) => [n, ""])), ...savedCast };
+		cast = { ...Object.fromEntries(Object.keys(untrack(() => roomCast)).map((n) => [n, ""])), ...savedCast };
 	}
 	$effect(() => {
 		void saved;
