@@ -352,6 +352,8 @@
 		"noSchedule": "No schedule — replies right away",
 		"editBtn": "Edit schedule",
 		"editTitle": "Schedule",
+		"editTitleOf": "{name}'s schedule",
+		"personPickAria": "Choose character schedule",
 		"templatePick": "Start from a template…",
 		"templateTitle": "Template",
 		"templateReplace": "Replace the current schedule with this template?",

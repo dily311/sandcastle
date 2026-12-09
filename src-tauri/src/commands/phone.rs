@@ -332,8 +332,16 @@ pub async fn generate_phone_schedule(
     use crate::models::ai_service::{ChatOptions, PromptMessage, PromptMessageItem, PromptRole, PromptSource};
     use crate::service::ai::AiRequest;
     crate::sys::plugins::require(&app, crate::sys::plugins::id::SCHEDULE)?;
-    let ch = conversation::get_character(&state.db, &character_id).await?;
-    let instruction = crate::service::app_prompts::schedule(&ch.name, &ch.description);
+    let (name, description) = if let Some(cast_id) = character_id.strip_prefix("cast:") {
+        let m = crate::db::cast::get_cast_member(&state.db, cast_id)
+            .await
+            .map_err(|_| AppError::not_found("출연진을 찾을 수 없습니다"))?;
+        (m.name, m.description)
+    } else {
+        let ch = conversation::get_character(&state.db, &character_id).await?;
+        (ch.name, ch.description)
+    };
+    let instruction = crate::service::app_prompts::schedule(&name, &description);
     // API: 폰 기본 → 앱 기본 (ADR-038 ④)
     let mut fb = crate::service::chat::chat_manager::current_conv_request(&settings).map_err(into_app_error)?;
     crate::service::chat::chat_manager::phone_defaults(&app, "phone", &mut fb);

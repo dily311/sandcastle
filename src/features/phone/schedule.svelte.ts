@@ -5,6 +5,13 @@ import { call, commands } from "$shared/ipc/client";
 
 const REFRESH_MS = 60_000;
 
+/** 캐릭터 또는 다인봇 출연진의 스케줄 키 (`character` → id, `cast` → `cast:<id>`) */
+export function scheduleKey(kind: "character" | "cast" | "persona", id: string): string | null {
+	if (kind === "character") return id;
+	if (kind === "cast") return `cast:${id}`;
+	return null;
+}
+
 class PhoneSchedule {
 	/** 캐릭터 id → 지금 상태 (스케줄이 없으면 null, 아직 모르면 없음) */
 	statuses = $state<Record<string, ScheduleStatus | null>>({});

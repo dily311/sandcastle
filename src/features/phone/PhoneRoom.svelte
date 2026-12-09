@@ -1,6 +1,6 @@
 <script lang="ts">
 	import ScheduleDot from "./ScheduleDot.svelte";
-	import { phoneSchedule } from "./schedule.svelte";
+	import { phoneSchedule, scheduleKey } from "./schedule.svelte";
 	import { remoteTyping } from "./typing.svelte";
 	import { ensurePhoneOptions, phoneOptions } from "./phoneOptions.svelte";
 	import { layout } from "$app/layout.svelte";
@@ -770,7 +770,7 @@
 	<div class="room-bar sc-phone-room-bar">
 		<div class="room-title-wrap">
 			{#if !windowed || embedded}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
-			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong>{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}<ScheduleDot characterId={!hosted && ch?.kind === "character" ? ch.id : null} /></span>
+			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong>{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}<ScheduleDot characterId={ch ? scheduleKey(ch.kind, ch.id) : null} /></span>
 		</div>
 		<span class="bar-btns">
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>

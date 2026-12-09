@@ -370,6 +370,18 @@ where
             enabled: m.enabled != 0,
         };
         db_cast::upsert_cast_member(&mut *conn, &new_id, &input, m.sort_order, now).await?;
+        // 대화방 출연진의 일과가 있으면 새 id로 복사
+        let old_key = format!("cast:{}", m.id);
+        let new_key = format!("cast:{new_id}");
+        sqlx::query(
+            "INSERT OR IGNORE INTO phone_schedules (character_id, slots_json, updated_at, override_json, prev_slots_json)
+             SELECT ?, slots_json, ?, override_json, prev_slots_json FROM phone_schedules WHERE character_id = ?",
+        )
+        .bind(&new_key)
+        .bind(now)
+        .bind(&old_key)
+        .execute(&mut *conn)
+        .await?;
         map.insert(m.id, new_id);
     }
     Ok(map)

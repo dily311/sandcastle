@@ -19,6 +19,7 @@
 	import { library, type Conversation } from "$features/character/library.svelte";
 	import { lookup, phone, type Who } from "./phone.svelte";
 	import ScheduleCard from "./ScheduleCard.svelte";
+	import { scheduleKey } from "./schedule.svelte";
 
 	let {
 		room,
@@ -86,10 +87,15 @@
 	{@const who = focus ? lookup(focus) : null}
 	<div class="panel-body">
 		{#if focus && who}
-			<section>
-				<h4>{$_("phoneUi.scheduleOf", { values: { name: who.name } })}</h4>
-				<ScheduleCard characterId={focus.id} who={focus} proactive={phone.contacts.find((c) => c.contactKind === focus.kind && c.contactId === focus.id)?.proactive ?? false} />
-			</section>
+			{@const sKey = scheduleKey(focus.kind, focus.id)}
+			{#if sKey}
+				<section>
+					<h4>{$_("phoneUi.scheduleOf", { values: { name: who.name } })}</h4>
+					<ScheduleCard characterId={sKey} subjectName={who.name} who={focus} proactive={phone.contacts.find((c) => c.contactKind === focus.kind && c.contactId === focus.id)?.proactive ?? false} />
+				</section>
+			{:else}
+				<p class="hint">{$_("phoneUi.scheduleNoFocus")}</p>
+			{/if}
 		{:else}
 			<p class="hint">{$_("phoneUi.scheduleNoFocus")}</p>
 		{/if}

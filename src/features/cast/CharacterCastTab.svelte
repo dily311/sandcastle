@@ -1,7 +1,10 @@
 <script lang="ts">
 	// 캐릭터 페이지 "출연진" 탭 (M48-9, M50-6): 캐릭터 목록 같은 카드, 컨텍스트 메뉴(편집·온오프·캐릭터로 전환·삭제), 추가/가져오기
 	import { _ } from "svelte-i18n";
-	import { BookOpen, Ellipsis, Pencil, Plus, Power, Trash2, UserPlus, UserRoundPlus } from "@lucide/svelte";
+	import { BookOpen, Calendar, Ellipsis, Pencil, Plus, Power, Trash2, UserPlus, UserRoundPlus } from "@lucide/svelte";
+	import { plugins } from "$shared/stores/plugins.svelte";
+	import ScheduleEditor from "$features/phone/ScheduleEditor.svelte";
+	import { phoneSchedule, scheduleKey } from "$features/phone/schedule.svelte";
 	import type { CastMember_Serialize as CastMember } from "$ipc/bindings";
 	import { Avatar, Badge, Button, ContextMenu, Dialog, IconButton, ItemCard, SplitButton, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
@@ -25,6 +28,9 @@
 	/** 편집 창에 연 출연진 id */
 	let editing = $state<string | null>(null);
 	const edited = $derived(editing ? members.find((m) => m.id === editing) : undefined);
+	/** 일과 편집 창에 연 출연진 */
+	let scheduleTarget = $state<CastMember | null>(null);
+	let scheduleOpen = $state(false);
 	let cardMenu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; label: string } | null>(null);
 
 	$effect(() => {
@@ -94,6 +100,18 @@
 			label: $_("cast.itemMenuAria", { values: { name: m.name } }),
 			items: [
 				{ label: $_("common.edit"), icon: Pencil, onselect: () => (editing = m.id) },
+				...(plugins.on("schedule")
+					? [
+							{
+								label: $_("phoneSchedule.editBtn"),
+								icon: Calendar,
+								onselect: () => {
+									scheduleTarget = m;
+									scheduleOpen = true;
+								},
+							},
+						]
+					: []),
 				{ label: m.enabled ? $_("cast.turnOff") : $_("cast.turnOn"), icon: Power, disabled: busy === m.id, onselect: () => void toggleEnabled(m) },
 				{ label: $_("cast.toCharacter"), icon: UserRoundPlus, disabled: busy === m.id, onselect: () => void toCharacter(m) },
 				{ label: $_("common.delete"), icon: Trash2, danger: true, separator: true, onselect: () => void removeMember(m) },
@@ -166,6 +184,16 @@
 {/if}
 
 <CastImportDialog bind:open={importing} owner={{ characterId }} ondone={onchange} />
+
+{#if plugins.on("schedule") && scheduleTarget}
+	{@const sKey = scheduleKey("cast", scheduleTarget.id)!}
+	<ScheduleEditor
+		bind:open={scheduleOpen}
+		characterId={sKey}
+		subjectName={scheduleTarget.name}
+		onsaved={() => void phoneSchedule.refresh([sKey])}
+	/>
+{/if}
 
 <style>
 	.cast-tab {

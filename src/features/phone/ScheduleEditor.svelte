@@ -10,7 +10,7 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { bandOf } from "./scheduleView";
 
-	let { open = $bindable(false), characterId, onsaved }: { open?: boolean; characterId: string; onsaved?: (slots: ScheduleSlot[]) => void } = $props();
+	let { open = $bindable(false), characterId, subjectName = "", onsaved }: { open?: boolean; characterId: string; subjectName?: string; onsaved?: (slots: ScheduleSlot[]) => void } = $props();
 
 	type Draft = { days: number[]; start: string; end: string; activity: string; busy: number; sleep: boolean };
 	let slots = $state<Draft[]>([]);
@@ -97,7 +97,7 @@
 	}
 </script>
 
-<Dialog bind:open title={$_("phoneSchedule.editTitle")} size="lg">
+<Dialog bind:open title={subjectName ? $_("phoneSchedule.editTitleOf", { values: { name: subjectName } }) : $_("phoneSchedule.editTitle")} size="lg">
 	<div class="editor">
 		<div class="top">
 			<Select value="" options={templateOptions} aria-label={$_("phoneSchedule.templatePick")} onchange={(e) => void useTemplate(e.currentTarget.value)} />

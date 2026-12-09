@@ -16,15 +16,17 @@
 
 	let {
 		characterId,
+		subjectName = "",
 		who = null,
 		proactive = false,
-	}: { characterId: string; who?: Who | null; proactive?: boolean } = $props();
+	}: { characterId: string; subjectName?: string; who?: Who | null; proactive?: boolean } = $props();
 	let editing = $state(false);
 
 	let slots = $state<ScheduleSlot[]>([]);
 	$effect(() => {
 		if (!plugins.on("schedule")) return;
 		const id = characterId;
+		void phoneSchedule.refresh([id]);
 		void call(commands.getPhoneSchedule(id), { source: "phone", silent: true })
 			.then((s) => (slots = s))
 			.catch(() => (slots = []));
@@ -69,6 +71,7 @@
 	<ScheduleEditor
 		bind:open={editing}
 		{characterId}
+		{subjectName}
 		onsaved={(s) => {
 			slots = s;
 			void phoneSchedule.refresh([characterId]);

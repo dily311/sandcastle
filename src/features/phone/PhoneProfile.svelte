@@ -24,6 +24,7 @@
 	import { phone, type PhoneProfileData, type Who } from "./phone.svelte";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
+	import { scheduleKey } from "./schedule.svelte";
 	import { gradientCss, gradientOf } from "$shared/ui/backgrounds";
 	import { theme } from "$app/theme.svelte";
 
@@ -290,8 +291,11 @@
 			{displayStatus || $_("phoneProfileUi.emptyStatusPrompt")}
 		</button>
 		<!-- 지금 상태 (색 원) — 일과·먼저 연락은 오른쪽 패널 "일과" 탭으로 (5-M-3) -->
-		{#if target.who?.kind === "character"}
-			<div class="kk-now"><ScheduleDot characterId={target.who.id} /></div>
+		{#if target.who}
+			{@const sKey = scheduleKey(target.who.kind, target.who.id)}
+			{#if sKey}
+				<div class="kk-now"><ScheduleDot characterId={sKey} /></div>
+			{/if}
 		{/if}
 	</section>
 

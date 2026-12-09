@@ -51,6 +51,129 @@ pub(super) fn push_phone_mode_prompt(conv: &crate::models::conversation::Convers
     }
 }
 
+/// 대화 참가자(메인 캐릭터 + 활성 출연진)의 일과·약속 규칙 상태
+pub(super) struct TurnScheduleState {
+    pub life_sched: super::super::schedule::CharSchedule,
+    pub participants: Vec<super::super::schedule_edit::ParticipantSchedule>,
+    pub all_people: Vec<(String, String, Vec<String>)>,
+    pub schedule_wm: u32,
+    pub schedule_edit_enabled: bool,
+    pub schedule_rule: Option<String>,
+    pub appointment_rule: Option<String>,
+}
+
+impl TurnScheduleState {
+    /// 이름·별칭으로 참가자(메인 캐릭터 또는 활성 출연진)의 스케줄/약속 키를 찾는다. 없으면 메인 캐릭터 키
+    pub fn resolve_person_key<'a>(&'a self, who: Option<&str>, fallback: &'a str) -> &'a str {
+        let Some(q) = who.map(str::trim).filter(|s| !s.is_empty()) else {
+            return fallback;
+        };
+        self.all_people
+            .iter()
+            .find(|(_, name, aliases)| name.trim().eq_ignore_ascii_case(q) || aliases.iter().any(|a| a.trim().eq_ignore_ascii_case(q)))
+            .map(|(k, _, _)| k.as_str())
+            .unwrap_or(fallback)
+    }
+}
+
+pub(super) async fn load_turn_schedule_state(
+    app: &AppHandle,
+    db: &crate::db::conn::DbPool,
+    conv: &crate::models::conversation::Conversation,
+    me: &Side,
+    other: &Side,
+    phone_mode: bool,
+    room_phone: bool,
+) -> TurnScheduleState {
+    let life_sched = if other.kind == "character" && !room_phone {
+        super::super::proactive::schedule_of(app, db, &other.id).await
+    } else {
+        super::super::schedule::CharSchedule::default()
+    };
+    let cast = if !phone_mode && !room_phone && other.kind == "character" {
+        super::super::cast::active_cast(db, &conv.id, &conv.character_id).await.unwrap_or_default()
+    } else {
+        vec![]
+    };
+    let schedule_wm = super::super::schedule::now_week_minute();
+    let now = now_ms();
+
+    let mut all_people = vec![(other.id.clone(), other.name.clone(), vec![])];
+    let mut participants = Vec::new();
+    if !life_sched.slots.is_empty() {
+        participants.push(super::super::schedule_edit::ParticipantSchedule {
+            key: other.id.clone(),
+            name: other.name.clone(),
+            aliases: vec![],
+            slots: life_sched.slots.clone(),
+            status: life_sched.status(schedule_wm, now),
+        });
+    }
+    for m in &cast {
+        let key = format!("cast:{}", m.id);
+        let name = m.name.trim().to_string();
+        let aliases = super::super::cast::asset_names(m);
+        all_people.push((key.clone(), name.clone(), aliases.clone()));
+        let sched = super::super::proactive::schedule_of(app, db, &key).await;
+        if !sched.slots.is_empty() {
+            participants.push(super::super::schedule_edit::ParticipantSchedule {
+                key,
+                name,
+                aliases,
+                slots: sched.slots.clone(),
+                status: sched.status(schedule_wm, now),
+            });
+        }
+    }
+
+    let (ai_edit_opt, ai_appointments_opt) = app
+        .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+        .and_then(|s| s.0.lock().ok().map(|g| (g.schedule.ai_edit, g.schedule.ai_appointments)))
+        .unwrap_or((false, false));
+
+    let can_schedule = other.kind == "character" && !room_phone && !participants.is_empty();
+    let schedule_edit_enabled = can_schedule && ai_edit_opt;
+    let schedule_rule = if schedule_edit_enabled {
+        if cast.is_empty() {
+            Some(super::super::schedule_edit::rule(
+                &other.name,
+                &life_sched.slots,
+                &life_sched.status(schedule_wm, now),
+            ))
+        } else {
+            super::super::schedule_edit::rule_multi(&participants)
+        }
+    } else if can_schedule && !phone_mode {
+        super::super::schedule_edit::status_only_rule(&participants)
+    } else {
+        None
+    };
+
+    let appointment_rule = (other.kind == "character"
+        && !room_phone
+        && me.kind == "persona"
+        && crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SCHEDULE)
+        && ai_appointments_opt)
+        .then(|| {
+            if cast.is_empty() {
+                super::super::appointments::ai_rule(&other.name, &me.name, now)
+            } else {
+                let names: Vec<String> = all_people.iter().map(|(_, n, _)| n.clone()).collect();
+                super::super::appointments::ai_rule_multi(&names, &me.name, now)
+            }
+        });
+
+    TurnScheduleState {
+        life_sched,
+        participants,
+        all_people,
+        schedule_wm,
+        schedule_edit_enabled,
+        schedule_rule,
+        appointment_rule,
+    }
+}
+
 /// 대화 턴과 컨텍스트 미리보기가 공통으로 주입하는 정적/동적 모드·스케줄·약속 규칙.
 /// - 정적 규칙(`phone_extras::rule`) → `system_rules` (앞부분 캐시 유지)
 /// - 동적 규칙(`phone_life::rule`, `schedule_edit::rule`, `appointments::ai_rule`) → `dynamic_rules` (대화 뒤 꼬리)
@@ -69,35 +192,14 @@ pub(super) async fn apply_preview_turn_rules(
         .unwrap_or(false);
     // 대화방 폰은 아직 생활감·스케줄을 쓰지 않는다 (보내기와 같게)
     let room_phone = conv.host_conversation_id.is_some();
-    let life_sched = if other.kind == "character" && !room_phone {
-        super::super::proactive::schedule_of(app, db, &other.id).await
-    } else {
-        super::super::schedule::CharSchedule::default()
-    };
-    let schedule_edit = other.kind == "character"
-        && !life_sched.slots.is_empty()
-        && app
-            .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
-            .and_then(|s| s.0.lock().ok().map(|g| g.schedule.ai_edit))
-            .unwrap_or(false);
-    let schedule_wm = super::super::schedule::now_week_minute();
-    let schedule_rule = schedule_edit.then(|| super::super::schedule_edit::rule(&other.name, &life_sched.slots, &life_sched.status(schedule_wm, now_ms())));
-    let appointment_rule = (other.kind == "character"
-        && !room_phone
-        && me.kind == "persona"
-        && crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SCHEDULE)
-        && app
-            .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
-            .and_then(|s| s.0.lock().ok().map(|g| g.schedule.ai_appointments))
-            .unwrap_or(false))
-    .then(|| super::super::appointments::ai_rule(&other.name, &me.name, now_ms()));
+    let turn_sched = load_turn_schedule_state(app, db, conv, me, other, phone_mode, room_phone).await;
     let life = super::super::phone_life::load(
         reply_life && !room_phone,
         db,
         phone_mode,
         (&me.kind, &me.id),
         (&other.kind, &other.id),
-        life_sched,
+        turn_sched.life_sched,
         0,
     )
     .await;
@@ -109,10 +211,10 @@ pub(super) async fn apply_preview_turn_rules(
     if let Some(l) = &life {
         context.dynamic_rules.push(super::super::phone_life::rule(l, &other.name, &me.name));
     }
-    if let Some(r) = &schedule_rule {
+    if let Some(r) = &turn_sched.schedule_rule {
         context.dynamic_rules.push(r.clone());
     }
-    if let Some(r) = &appointment_rule {
+    if let Some(r) = &turn_sched.appointment_rule {
         context.dynamic_rules.push(r.clone());
     }
 }
@@ -143,7 +245,13 @@ pub(super) async fn enrich_shared_context(
     if app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::SCHEDULE)) {
         let persona_id = resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await;
         let (char_name, user_name) = (context.char_name.clone().unwrap_or_default(), context.user_name.clone().unwrap_or_default());
-        if let Some(rule) = super::super::appointments::rule_for(db, &conv.character_id, &persona_id, &char_name, &user_name).await {
+        let mut participants = vec![(conv.character_id.clone(), char_name)];
+        if let Ok(cast) = super::super::cast::active_cast(db, &conv.id, &conv.character_id).await {
+            for m in cast {
+                participants.push((format!("cast:{}", m.id), m.name.trim().to_string()));
+            }
+        }
+        if let Some(rule) = super::super::appointments::rule_for_participants(db, &participants, &persona_id, &user_name).await {
             context.dynamic_rules.push(rule);
         }
     }

@@ -538,39 +538,20 @@ impl ChatManager {
             .unwrap_or(false);
         // 대화방 폰(호스트 대화방에 딸린 폰)은 아직 생활감·스케줄·선톡을 쓰지 않는다 (폰 개편 뒤 따로)
         let room_phone = conv.host_conversation_id.is_some();
-        let life_sched = if other.kind == "character" && !room_phone {
-            super::proactive::schedule_of(app, db, &other.id).await
-        } else {
-            super::schedule::CharSchedule::default()
-        };
-        // 대화 중 AI가 일과를 고침 (5-J-5, ADR-038 ⑤): 스케줄 기능 + 옵션 + 일과가 있는 캐릭터 (대화 종류와 상관없음)
-        let schedule_edit = other.kind == "character"
-            && !life_sched.slots.is_empty()
-            && app
-                .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
-                .and_then(|s| s.0.lock().ok().map(|g| g.schedule.ai_edit))
-                .unwrap_or(false);
-        let schedule_wm = super::schedule::now_week_minute();
-        let schedule_rule = schedule_edit.then(|| super::schedule_edit::rule(&other.name, &life_sched.slots, &life_sched.status(schedule_wm, now_ms())));
-        // AI가 약속을 기록 (5-O-6-3, ADR-041 ⑥): 스케줄 기능 + 옵션 + 캐릭터와 페르소나 사이
-        let appointment_rule = (other.kind == "character"
-            && !room_phone
-            && me.kind == "persona"
-            && crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SCHEDULE)
-            && app
-                .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
-                .and_then(|s| s.0.lock().ok().map(|g| g.schedule.ai_appointments))
-                .unwrap_or(false))
-        .then(|| super::appointments::ai_rule(&other.name, &me.name, now_ms()));
+        let is_phone_conv = matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone);
+        let turn_sched = context_preview::load_turn_schedule_state(app, db, &conv, &me, &other, is_phone_conv, room_phone).await;
+        let schedule_wm = turn_sched.schedule_wm;
+        let schedule_rule = turn_sched.schedule_rule.clone();
+        let appointment_rule = turn_sched.appointment_rule.clone();
         // AI 메모 (M49): 메모리 플러그인 + 설정 + 일반 대화일 때만 규칙을 주고 태그를 뗀다
         let notes_on = crate::service::memory::ai_notes::enabled(app, &conv);
         let life = super::phone_life::load(
             !room_phone && (reply_life || matches!(kind, TurnKind::Proactive { .. } | TurnKind::DelayedReply)),
             db,
-            matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone),
+            is_phone_conv,
             (&me.kind, &me.id),
             (&other.kind, &other.id),
-            life_sched,
+            turn_sched.life_sched.clone(),
             ahead_minutes,
         )
         .await;
@@ -1087,16 +1068,15 @@ impl ChatManager {
         let auto_image_prompt = auto_image_prompt.filter(|_| auto_image);
         let (content, used_images) = sanitize_cg_tags(&result, &images);
         // 폰 생활감 태그 (5-A-5): 읽씹·반응·호감 변화. 새 응답(보내기·답 받기)에서만 지연을 건다
-        // 일과 고치기 태그 (5-J-5): 옵션이 켜졌을 때만 떼고 적용
-        let (content, schedule_edits) = if schedule_rule.is_some() {
-            let (c, e) = super::schedule_edit::take_tags(&content);
-            (c, Some(e))
+        // 일과 고치기 태그 (5-J-5): 옵션이 켜졌을 때만 떼고 적용 (다인봇은 여러 사람 태그 지원)
+        let (content, schedule_edits) = if turn_sched.schedule_edit_enabled {
+            super::schedule_edit::take_tags_multi(&content)
         } else {
-            (content, None)
+            (content, vec![])
         };
         // 약속 태그 (5-O-6-3): 옵션이 켜졌을 때만 떼고, 응답을 저장한 뒤 약속으로
         let (content, new_appointments) = if appointment_rule.is_some() {
-            super::appointments::take_tags(&content)
+            super::appointments::take_tags_with_who(&content)
         } else {
             (content, vec![])
         };
@@ -1204,10 +1184,17 @@ impl ChatManager {
                 info["seenOnly"] = json!(true);
             }
         }
-        if let Some(e) = schedule_edits.as_ref().filter(|e| e.now.is_some() || e.week.is_some()) {
+        if !schedule_edits.is_empty() {
+            let first_now = schedule_edits.iter().find_map(|e| {
+                e.now.as_ref().map(|(a, _, u)| match &e.who {
+                    Some(w) => format!("{w}: {a} ~{u}"),
+                    None => format!("{a} ~{u}"),
+                })
+            });
+            let any_week = schedule_edits.iter().any(|e| e.week.is_some());
             info["scheduleEdit"] = json!({
-                "now": e.now.as_ref().map(|(a, _, u)| format!("{a} ~{u}")),
-                "week": e.week.is_some(),
+                "now": first_now,
+                "week": any_week,
             });
         }
         if proactive {
@@ -1269,10 +1256,11 @@ impl ChatManager {
             eprintln!("[phone] 송금 상태를 바꾸지 못함: {err}");
         }
         // AI가 정한 약속 (5-O-6-3): 실패해도 응답은 그대로
-        for (at, title) in &new_appointments {
+        for (who, at, title) in &new_appointments {
+            let target_key = turn_sched.resolve_person_key(who.as_deref(), &other.id).to_string();
             let input = crate::models::appointment::AppointmentInput {
                 id: None,
-                character_id: other.id.clone(),
+                character_id: target_key,
                 persona_id: me.id.clone(),
                 at: *at,
                 title: title.clone(),
@@ -1284,17 +1272,20 @@ impl ChatManager {
                 eprintln!("[schedule] 약속을 적지 못함: {err}");
             }
         }
-        // AI 일과 고치기 (5-J-5): 오늘 잠깐 바꾸기, 주간 일과(이전 일과 보관). 실패해도 응답은 그대로
-        if let Some(e) = &schedule_edits {
+        // AI 일과 고치기 (5-J-5): 오늘 잠깐 바꾸기, 주간 일과(이전 일과 보관). 다인봇은 who로 대상 지정
+        for e in &schedule_edits {
+            let Some(target_key) = super::schedule_edit::resolve_target_key(e.who.as_deref(), &turn_sched.participants, &other.id) else {
+                continue;
+            };
             if let Some((activity, busy, until)) = &e.now {
                 if let Some(o) = super::schedule_edit::override_of(activity, *busy, until, schedule_wm, now_ms()) {
-                    if let Err(err) = crate::db::phone::set_phone_schedule_override(db, &other.id, Some(&o)).await {
+                    if let Err(err) = crate::db::phone::set_phone_schedule_override(db, target_key, Some(&o)).await {
                         eprintln!("[schedule] 오늘 일과를 바꾸지 못함: {err}");
                     }
                 }
             }
             if let Some(week) = &e.week {
-                if let Err(err) = crate::db::phone::replace_phone_schedules_keep_prev(db, &other.id, week).await {
+                if let Err(err) = crate::db::phone::replace_phone_schedules_keep_prev(db, target_key, week).await {
                     eprintln!("[schedule] 주간 일과를 바꾸지 못함: {err}");
                 }
             }

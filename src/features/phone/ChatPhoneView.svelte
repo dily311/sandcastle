@@ -25,6 +25,8 @@
 	import { call, commands } from "$shared/ipc/client";
 	import { chatPhone, castLook, hostedOwner, type CastMember, type Look } from "./chatPhone.svelte";
 	import { lookup, phone, wallpaperCss } from "./phone.svelte";
+	import ScheduleDot from "./ScheduleDot.svelte";
+	import { phoneSchedule, scheduleKey } from "./schedule.svelte";
 	import "./phoneUi.css";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
 	import { theme } from "$app/theme.svelte";
@@ -46,6 +48,13 @@
 	// 다른 대화방의 폰 대화가 열린 채 남지 않게 (같은 컴포넌트가 다시 쓰일 때 대비)
 	$effect(() => {
 		if (room && room.hostConversationId !== hostId) room = null;
+	});
+	// 스케줄 상태: 호스트 캐릭터·더한 캐릭터·출연진의 지금 일과를 1분마다
+	$effect(() => {
+		if (!plugins.on("schedule")) return;
+		const keys = rows.map((r) => scheduleKey(r.look.kind, r.look.id)).filter((k): k is string => !!k);
+		if (!keys.length) return;
+		return phoneSchedule.track(keys);
 	});
 	let importing = $state(false);
 	let picking = $state(false);
@@ -243,7 +252,7 @@
 							<li>
 								<button onclick={() => void openRow(r)} oncontextmenu={(e) => rowMenu(e, r)}>
 									<Avatar name={r.look.name} src={fileSrc(r.look.avatar)} fit={r.look.avatarFit} color={r.look.color ?? undefined} size={42} />
-									<span class="main"><strong>{r.look.name}</strong>{#if sub}<span class="last">{sub}</span>{/if}</span>
+									<span class="main"><strong>{r.look.name}</strong><ScheduleDot characterId={scheduleKey(r.look.kind, r.look.id)} compact />{#if sub}<span class="last">{sub}</span>{/if}</span>
 								</button>
 							</li>
 						{:else}

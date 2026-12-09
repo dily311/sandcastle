@@ -352,6 +352,8 @@
 		"noSchedule": "일과가 없음 — 바쁨 없이 바로 답함",
 		"editBtn": "일과 고치기",
 		"editTitle": "일과",
+		"editTitleOf": "{name}의 일과",
+		"personPickAria": "일과를 볼 인물 고르기",
 		"templatePick": "기본 틀로 시작…",
 		"templateTitle": "기본 틀",
 		"templateReplace": "지금 일과를 이 틀로 바꿀까요?",

@@ -1,8 +1,12 @@
 <script lang="ts">
 	// 출연진 한 명 (M46): 접힌 줄(켜기·프사·이름·요약) + 펼치면 편집. 고치면 잠시 뒤 저절로 저장 (로어북 항목과 같은 방식)
 	import { _ } from "svelte-i18n";
-	import { ChevronDown, ChevronRight, ImagePlus, Trash2 } from "@lucide/svelte";
-	import { Avatar, AvatarEditorDialog, Badge, ColorPicker, Field, IconButton, Input, Switch, TagInput, Textarea } from "$shared/ui";
+	import { Calendar, ChevronDown, ChevronRight, ImagePlus, Trash2 } from "@lucide/svelte";
+	import { Avatar, AvatarEditorDialog, Badge, Button, ColorPicker, Field, IconButton, Input, Switch, TagInput, Textarea } from "$shared/ui";
+	import { plugins } from "$shared/stores/plugins.svelte";
+	import ScheduleDot from "$features/phone/ScheduleDot.svelte";
+	import ScheduleEditor from "$features/phone/ScheduleEditor.svelte";
+	import { phoneSchedule, scheduleKey } from "$features/phone/schedule.svelte";
 	import type { CastMember_Serialize as CastMember } from "$ipc/bindings";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
@@ -66,6 +70,13 @@
 	}
 	// 공통 아바타 편집기 (M48-8): 고르기·올리기·지우기·위치·확대. 저장은 자동 저장이 한다
 	let avatarOpen = $state(false);
+	let scheduleOpen = $state(false);
+	const schedKey = $derived(scheduleKey("cast", draft.id)!);
+	$effect(() => {
+		if (open && plugins.on("schedule")) {
+			void phoneSchedule.refresh([schedKey]);
+		}
+	});
 	const fit = $derived(castFit(draft.avatarFit));
 	function saveAvatar(r: { path: string | null; fit: AvatarFit | null }) {
 		draft.avatar = r.path;
@@ -160,6 +171,22 @@
 				<TagInput bind:value={draft.aliases} placeholder="Yuna" label={$_("cast.aliasesAddAria")} />
 			</Field>
 			<Field label={$_("cast.colorField")}><ColorPicker bind:value={() => draft.color ?? "", (v) => (draft.color = v || null)} /></Field>
+			{#if plugins.on("schedule")}
+				<Field label={$_("phoneSchedule.editTitle")}>
+					<div class="sched-row">
+						<ScheduleDot characterId={schedKey} />
+						<Button size="sm" variant="secondary" onclick={() => (scheduleOpen = true)}>
+							{#snippet icon()}<Calendar />{/snippet}{$_("phoneSchedule.editBtn")}
+						</Button>
+					</div>
+				</Field>
+				<ScheduleEditor
+					bind:open={scheduleOpen}
+					characterId={schedKey}
+					subjectName={draft.name}
+					onsaved={() => void phoneSchedule.refresh([schedKey])}
+				/>
+			{/if}
 			<Field label={$_("cast.imagesField")} hint={$_("cast.imagesHint", { values: { name: draft.name || $_("cast.unnamed") } })}>
 				{#if assets.length}
 					<ul class="assets">
@@ -327,5 +354,11 @@
 	}
 	.status.warn {
 		color: var(--warning, #c98a1b);
+	}
+	.sched-row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		flex-wrap: wrap;
 	}
 </style>

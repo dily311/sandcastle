@@ -2,7 +2,11 @@
 	import { _ } from "svelte-i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { FileSearch, PictureInPicture2, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Trash2, UserCog, X } from "@lucide/svelte";
-	import { Button, ChipPicker, Dialog, HelpTip, IconButton, ProfilePicker, SearchSelect, Switch, type ProfileOption } from "$shared/ui";
+	import { Avatar, Button, ChipPicker, Dialog, HelpTip, IconButton, ProfilePicker, SearchSelect, Switch, type ProfileOption } from "$shared/ui";
+	import { fileSrc } from "$shared/ipc/file";
+	import { castStore } from "./castStore.svelte";
+	import { castFit } from "$features/cast/cast.svelte";
+	import { phoneSchedule, scheduleKey } from "$features/phone/schedule.svelte";
 	import { bookmarks, bookmarksOf, onCurrentSwipe, type ChatBookmark } from "./bookmarks";
 	import { importPresetPaths } from "$features/settings/presetImport";
 	import ChatAssetsTab from "./ChatAssetsTab.svelte";
@@ -382,6 +386,44 @@
 		const m = msgById.get(b.messageId);
 		return !m || onCurrentSwipe(b, metaOf(m).swipeId ?? 0);
 	};
+
+	// 다인봇 일과 탭: 메인 캐릭터 + 활성 출연진 목록과 선택된 대상
+	$effect(() => {
+		if (panel.tab === "schedule" && plugins.on("schedule")) {
+			castStore.ensure(conv.id, conv.characterId);
+		}
+	});
+	const schedulePeople = $derived.by(() => {
+		const main = library.character(conv.characterId);
+		const out: { key: string; name: string; avatar: string | null; fit: ReturnType<typeof castFit>; color: string | null }[] = [
+			{
+				key: conv.characterId,
+				name: main?.name ?? "",
+				avatar: main?.avatar ?? null,
+				fit: main?.avatarFit ?? null,
+				color: main?.color ?? null,
+			},
+		];
+		for (const m of castStore.byConv[conv.id] ?? []) {
+			if (!m.enabled || m.offHere) continue;
+			const key = scheduleKey("cast", m.id);
+			if (!key) continue;
+			out.push({ key, name: m.name, avatar: m.avatar, fit: castFit(m.avatarFit), color: m.color });
+		}
+		return out;
+	});
+	let scheduleTargetKey = $state<string | null>(null);
+	$effect(() => {
+		void conv.id;
+		scheduleTargetKey = conv.characterId;
+	});
+	const activeSchedulePerson = $derived(schedulePeople.find((p) => p.key === scheduleTargetKey) ?? schedulePeople[0]);
+	$effect(() => {
+		if (panel.tab !== "schedule" || !plugins.on("schedule")) return;
+		const keys = schedulePeople.map((p) => p.key).filter(Boolean);
+		if (!keys.length) return;
+		return phoneSchedule.track(keys);
+	});
 </script>
 
 
@@ -392,14 +434,33 @@
 			<ChatPhoneView {conv} />
 		{/key}
 	{:else if panel.tab === "schedule" && plugins.on("schedule")}
-		<!-- 일과 (5-O-6-1): 오늘 일과·지금 상태 (폰 프로필과 같은 카드, 선톡 칸은 폰에서만) -->
+		<!-- 일과 (5-O-6-1): 오늘 일과·지금 상태 (다인봇이면 출연진별 전환 지원) -->
 		<div class="panel-body">
+			{#if schedulePeople.length > 1}
+				<div class="sched-people" role="tablist" aria-label={$_("phoneSchedule.personPickAria")}>
+					{#each schedulePeople as p (p.key)}
+						{@const st = phoneSchedule.statuses[p.key]}
+						<button
+							type="button"
+							role="tab"
+							class="sched-person"
+							class:on={activeSchedulePerson.key === p.key}
+							aria-selected={activeSchedulePerson.key === p.key}
+							onclick={() => (scheduleTargetKey = p.key)}
+						>
+							<Avatar name={p.name} src={fileSrc(p.avatar)} fit={p.fit} color={p.color} size={22} />
+							<span class="sched-person-name">{p.name}</span>
+							{#if st}<i class="sched-dot" data-band={st.band} aria-hidden="true"></i>{/if}
+						</button>
+					{/each}
+				</div>
+			{/if}
 			<section>
-				<h4>{$_("phoneUi.scheduleOf", { values: { name: library.character(conv.characterId)?.name ?? "" } })}</h4>
-				<ScheduleCard characterId={conv.characterId} />
+				<h4>{$_("phoneUi.scheduleOf", { values: { name: activeSchedulePerson.name } })}</h4>
+				<ScheduleCard characterId={activeSchedulePerson.key} subjectName={activeSchedulePerson.name} />
 			</section>
 			<!-- 약속 (5-O-6-2) -->
-			<AppointmentsCard characterId={conv.characterId} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
+			<AppointmentsCard characterId={activeSchedulePerson.key} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
 		</div>
 	{:else if panel.tab === "theme"}
 		<ThemePanel {conv} />
@@ -907,5 +968,56 @@
 		font-size: var(--text-xs);
 		font-weight: 600;
 		color: var(--text-muted);
+	}
+	.sched-people {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+	}
+	.sched-person {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		max-width: 100%;
+		padding: 3px 8px 3px 4px;
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--text-xs);
+		cursor: pointer;
+	}
+	.sched-person:hover {
+		border-color: var(--border-strong);
+		color: var(--text);
+	}
+	.sched-person.on {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+		color: var(--text);
+		font-weight: 600;
+	}
+	.sched-person-name {
+		max-width: 9em;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.sched-dot {
+		flex: none;
+		width: 7px;
+		height: 7px;
+		border-radius: 999px;
+		background: var(--text-faint);
+	}
+	.sched-dot[data-band="busy"] {
+		background: var(--danger);
+	}
+	.sched-dot[data-band="medium"] {
+		background: var(--warning);
+	}
+	.sched-dot[data-band="free"] {
+		background: var(--success);
 	}
 </style>

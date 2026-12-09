@@ -41,10 +41,51 @@ pub fn rule(list: &[Appointment], now: i64, char_name: &str, user_name: &str) ->
     Some(s)
 }
 
+/// 다인봇용 약속 규칙: (캐릭터/출연진 이름, 약속 목록)들을 모아 한 덩어리로 (없으면 None)
+pub fn rule_multi(groups: &[(String, Vec<Appointment>)], now: i64, user_name: &str) -> Option<String> {
+    let mut lines = Vec::new();
+    for (name, list) in groups {
+        for a in upcoming(list, now) {
+            let past = if a.at < now { " (already time)" } else { "" };
+            lines.push(format!("\n- [{name}] {} — {}{past}", when(a.at), a.title.trim()));
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let mut s = format!("[Appointments with {user_name} — they remember these. Now: {}]", when(now));
+    for line in lines {
+        s.push_str(&line);
+    }
+    Some(s)
+}
+
 /// 대화 캐릭터 × 페르소나의 약속 규칙
 pub async fn rule_for(db: &SqlitePool, character_id: &str, persona_id: &str, char_name: &str, user_name: &str) -> Option<String> {
     let list = get_all_appointments(db, character_id, persona_id).await.ok()?;
     rule(&list, chrono::Utc::now().timestamp_millis(), char_name, user_name)
+}
+
+/// 대화 캐릭터 + 활성 출연진 × 페르소나의 약속 규칙
+pub async fn rule_for_participants(
+    db: &SqlitePool,
+    participants: &[(String, String)],
+    persona_id: &str,
+    user_name: &str,
+) -> Option<String> {
+    if participants.len() == 1 {
+        let (key, name) = &participants[0];
+        return rule_for(db, key, persona_id, name, user_name).await;
+    }
+    let mut groups = Vec::new();
+    for (key, name) in participants {
+        if let Ok(list) = get_all_appointments(db, key, persona_id).await {
+            if !list.is_empty() {
+                groups.push((name.clone(), list));
+            }
+        }
+    }
+    rule_multi(&groups, chrono::Utc::now().timestamp_millis(), user_name)
 }
 
 /// AI가 약속을 기록하는 지시 (5-O-6-3): 옵션이 켜졌을 때 응답 규칙 끝에. 상대적인 날("내일")을 풀 수 있게 지금 시각을 같이
@@ -55,8 +96,28 @@ pub fn ai_rule(char_name: &str, user_name: &str, now: i64) -> String {
     )
 }
 
-/// 응답에서 약속 태그를 뗀다 (본문, [(시각 ms, 내용)]). 시각을 읽지 못한 태그는 버린다
-pub fn take_tags(text: &str) -> (String, Vec<(i64, String)>) {
+/// 다인봇용 약속 기록 지시: `who="Name"` 속성으로 대상 캐릭터/출연진을 지정
+pub fn ai_rule_multi(names: &[String], user_name: &str, now: i64) -> String {
+    format!(
+        "[Recording appointments]\nIf in this reply any character ({}) and {user_name} clearly agree to meet or do something at a specific time, add at the very end: <appointment who=\"Name\" at=\"YYYY-MM-DD HH:MM\">short description</appointment>. Now is {}; resolve words like \"tomorrow\" from it. Only for a clear agreement. Never mention the tag.",
+        names.join(", "),
+        when(now)
+    )
+}
+
+fn attr_ci(head: &str, name: &str) -> Option<String> {
+    let lower = head.to_ascii_lowercase();
+    let needle = format!("{name}=");
+    let pos = lower.find(&needle)?;
+    let rest = head[pos + needle.len()..].trim_start();
+    let quote = rest.chars().next().filter(|&c| c == '"' || c == '\'')?;
+    let inner = &rest[quote.len_utf8()..];
+    let end = inner.find(quote)?;
+    Some(inner[..end].trim().to_string())
+}
+
+/// 응답에서 약속 태그를 뗀다 (본문, [(대상 이름 Option, 시각 ms, 내용)]). 시각을 읽지 못한 태그는 버린다
+pub fn take_tags_with_who(text: &str) -> (String, Vec<(Option<String>, i64, String)>) {
     const OPEN: &str = "<appointment";
     const CLOSE: &str = "</appointment>";
     let mut out = String::with_capacity(text.len());
@@ -77,24 +138,14 @@ pub fn take_tags(text: &str) -> (String, Vec<(i64, String)>) {
             Some(j) if j > gt => (&after[gt + 1..j], &after[j + CLOSE.len()..]),
             _ => (&after[gt + 1..], ""),
         };
-        let at = head
-            .split("at=")
-            .nth(1)
-            .map(|v| {
-                v.trim()
-                    .trim_start_matches(['"', '\''])
-                    .split(['"', '\''])
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .to_string()
-            })
+        let who = attr_ci(head, "who").filter(|s| !s.is_empty());
+        let at = attr_ci(head, "at")
             .and_then(|v| chrono::NaiveDateTime::parse_from_str(&v, "%Y-%m-%d %H:%M").ok())
             .and_then(|t| chrono::TimeZone::from_local_datetime(&chrono::Local, &t).single())
             .map(|t| t.timestamp_millis());
         let title = body.trim();
         if let (Some(at), false) = (at, title.is_empty()) {
-            found.push((at, title.to_string()));
+            found.push((who, at, title.to_string()));
         }
         rest = next;
     }
@@ -102,6 +153,12 @@ pub fn take_tags(text: &str) -> (String, Vec<(i64, String)>) {
         return (text.to_string(), found);
     }
     (out.trim_end().to_string(), found)
+}
+
+/// 응답에서 약속 태그를 뗀다 (본문, [(시각 ms, 내용)]). 시각을 읽지 못한 태그는 버린다
+pub fn take_tags(text: &str) -> (String, Vec<(i64, String)>) {
+    let (body, found) = take_tags_with_who(text);
+    (body, found.into_iter().map(|(_, at, title)| (at, title)).collect())
 }
 
 #[cfg(test)]
@@ -178,5 +235,15 @@ mod tests {
         assert_eq!(take_tags("응 <APPOINTMENT at='언젠가'>뭔가</APPOINTMENT>"), ("응".to_string(), vec![]));
         assert_eq!(take_tags("태그 없음"), ("태그 없음".to_string(), vec![]));
         assert!(ai_rule("Sera", "Min", 1_800_000_000_000).contains("<appointment at="));
+
+        // 다인봇 who 속성 파싱
+        let (body, multi) = take_tags_with_who(
+            "알겠어! <appointment who=\"민수\" at=\"2026-12-02 18:30\">카페 만나기</appointment>",
+        );
+        assert_eq!(body, "알겠어!");
+        assert_eq!(multi.len(), 1);
+        assert_eq!(multi[0].0.as_deref(), Some("민수"));
+        assert_eq!(multi[0].2, "카페 만나기");
+        assert!(ai_rule_multi(&["세라".into(), "민수".into()], "민", 1_800_000_000_000).contains("who=\"Name\""));
     }
 }
