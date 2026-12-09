@@ -5,7 +5,8 @@
 	import CommandPalette from "./CommandPalette.svelte";
 	import { checkOnStart } from "./updateCheck";
 	import { watchAutoSync } from "./autoSync.svelte";
-	import { onMount } from "svelte";
+	import { onMount, untrack } from "svelte";
+	import { lockedPersonaToFollow } from "./personaFollow";
 	import { ConfirmHost, ImageViewerHost, installImageZoom, Toasts } from "$shared/ui";
 	import { library } from "$features/character/library.svelte";
 	import CharacterPage from "$features/character/CharacterPage.svelte";
@@ -37,6 +38,7 @@
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { phone } from "$features/phone/phone.svelte";
 	import { _ } from "svelte-i18n";
+	import { toasts } from "$shared/stores/toast.svelte";
 
 	let ready = $state(false);
 	function setSplashMsg(key: "preparing" | "loadingTheme" | "loadingSettings" | "loadingLibrary") {
@@ -69,6 +71,21 @@
 		const route = nav.current as { page: string; convId?: string };
 		const inChat = route.page === "character" && !!route.convId;
 		document.documentElement.toggleAttribute("data-bg-scrim", layout.desktop && !inChat);
+	});
+
+	// 페르소나를 잠근(자물쇠) 대화로 가면 전역 페르소나도 그 페르소나로 (M52-6). 대화를 옮길 때만 —
+	// 그 대화 안에서 사이드바로 고른 전역 페르소나는 되돌리지 않는다
+	let followedConv: string | null = null;
+	$effect(() => {
+		const convId = (nav.current as { convId?: string }).convId ?? null;
+		if (!library.loaded) return;
+		untrack(() => {
+			if (convId === followedConv) return;
+			followedConv = convId;
+			const id = lockedPersonaToFollow(convId ? library.conversation(convId) : undefined, library.defaultPersonaId, (p) => !!library.persona(p));
+			if (!id) return;
+			void library.setDefaultPersona(id).then(() => toasts.info($_("settings.chrome.followedPersona", { values: { name: library.persona(id)?.name ?? "" } })));
+		});
 	});
 
 	// 모바일: 화면 왼쪽 끝에서 오른쪽으로 쓸면 서랍 열기

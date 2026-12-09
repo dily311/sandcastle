@@ -1375,6 +1375,7 @@
 			"exportEllipsis": "내보내기…",
 			"switchedPersona": "{name}(으)로 바꿈{locked}",
 			"switchedPersonaLocked": " · 이 대화는 ''{locked}''(으)로 고정됨",
+			"followedPersona": "이 대화에 고정된 {name}(으)로 바꿈",
 			"newPersonaTitle": "새 페르소나",
 			"newPersonaMsg": "대화에서 내가 될 인물",
 			"expandForks": "갈래 펼치기",

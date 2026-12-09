@@ -1375,6 +1375,7 @@
 			"exportEllipsis": "Export…",
 			"switchedPersona": "Switched to {name}{locked}",
 			"switchedPersonaLocked": " · This chat is locked to ''{locked}''",
+			"followedPersona": "Switched to {name}, locked to this chat",
 			"newPersonaTitle": "New Persona",
 			"newPersonaMsg": "Who you play as in conversations",
 			"expandForks": "Expand branches",
