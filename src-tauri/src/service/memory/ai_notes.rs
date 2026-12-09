@@ -5,7 +5,7 @@
 //! - 태그: `<note kind="turn|goal|rule" key="…">one line</note>`, 끝내기 `<note kind="goal" key="…" done="completed"/>`.
 //!   읽기는 `note_scanner`(스트리밍과 같은 상태 머신). 식별자는 `kind:key`.
 //! - 저장: AI가 남긴 것은 그 AI 메시지의 meta `memoryNotes`(스와이프마다 따로), 직접 쓴 것은 대화 meta `manualNotes`(`anchorSeq` 자리).
-//!   고정은 대화 meta `pinnedNotes`(식별자 목록). 버린 것은 메시지 meta `memoryNotesDropped`에 이유와.
+//!   고정은 대화 meta `pinnedNotes`(식별자 목록, 기억 탭에서 위로 올리는 표시일 뿐 프롬프트·거르기와 무관). 버린 것은 메시지 meta `memoryNotesDropped`에 이유와.
 //! - 살아 있는 메모: `goal`·`rule`은 식별자별 최신(끝나면 `ended`로), `turn`은 사건이라 쌓인다(같은 사건은 거름).
 use std::collections::HashSet;
 
@@ -177,7 +177,7 @@ pub struct DroppedNote {
     pub key: String,
     #[serde(default)]
     pub text: String,
-    /// limit · empty · bad_kind · no_key · no_kind · not_english · unknown_key · pinned · repeat · repeat_event · one_turn
+    /// limit · empty · bad_kind · no_key · no_kind · not_english · unknown_key · repeat · repeat_event · one_turn
     pub reason: String,
 }
 
@@ -384,7 +384,7 @@ impl Notebook {
 }
 
 /// 새 답변의 메모 거르기. `book` = 이 답변 앞까지의 메모. 받은 것은 id·시각을 붙인 저장용
-pub fn filter(raws: &[RawNote], book: &Notebook, pins: &HashSet<String>, now: i64) -> (Vec<Note>, Vec<DroppedNote>) {
+pub fn filter(raws: &[RawNote], book: &Notebook, now: i64) -> (Vec<Note>, Vec<DroppedNote>) {
     let mut kept: Vec<Note> = vec![];
     let mut dropped = vec![];
     let mut seen = book.clone();
@@ -424,10 +424,6 @@ pub fn filter(raws: &[RawNote], book: &Notebook, pins: &HashSet<String>, now: i6
                 dropped.push(drop("unknown_key"));
                 continue;
             }
-            if pins.contains(&id) {
-                dropped.push(drop("pinned"));
-                continue;
-            }
         } else if kind == NoteKind::Turn {
             if seen.has(&id) {
                 dropped.push(drop("repeat_event"));
@@ -458,7 +454,7 @@ pub fn filter(raws: &[RawNote], book: &Notebook, pins: &HashSet<String>, now: i6
             anchor_seq: None,
             edited: false,
         };
-        seen.apply(&note, None, None, None, pins);
+        seen.apply(&note, None, None, None, &HashSet::new());
         kept.push(note);
     }
     (kept, dropped)
@@ -533,12 +529,13 @@ fn line(n: &Note) -> String {
 }
 
 /// 블록에 넣을 메모 고르기.
-/// - 원문이 아직 프롬프트 대화 기록(`window`)에 있는 `turn`은 뺀다 (고정 제외 — 같은 사건을 두 번 넣지 않게).
-/// - 예산은 고정 → 직접 쓴 것(정한 차례) → `goal`·`rule`(최근 갱신부터, 450까지) → `turn`(최신부터, 남은 600까지) 차례로 쓴다.
+/// - 원문이 아직 프롬프트 대화 기록(`window`)에 있는 `turn`은 뺀다 (같은 사건을 두 번 넣지 않게).
+/// - 고정은 기억 탭에서 찾기 쉽게 하는 표시일 뿐 여기에는 영향이 없다.
+/// - 예산은 직접 쓴 것(정한 차례) → `goal`·`rule`(최근 갱신부터, 450까지) → `turn`(최신부터, 남은 600까지) 차례로 쓴다.
 /// - 내보내는 차례: 직접 쓴 것(정한 차례) → goal → rule(각각 갱신이 오래된 것부터) → turn(시간순).
 pub fn pick_for_block<'a>(live: &'a [LiveNote], window: &HashSet<String>) -> (Vec<&'a LiveNote>, usize) {
     use crate::service::prompt::token::count_tokens;
-    let in_window = |n: &LiveNote| n.note.kind == NoteKind::Turn && !n.pinned && n.message_id.as_ref().is_some_and(|m| window.contains(m));
+    let in_window = |n: &LiveNote| n.note.kind == NoteKind::Turn && n.message_id.as_ref().is_some_and(|m| window.contains(m));
     let mut used = 0;
     let mut picked: Vec<&LiveNote> = vec![];
     let mut left_out = 0;
@@ -558,16 +555,13 @@ pub fn pick_for_block<'a>(live: &'a [LiveNote], window: &HashSet<String>) -> (Ve
         v.sort_by_key(|n| std::cmp::Reverse((n.note.updated_at, n.seq)));
         v
     };
-    for n in live.iter().filter(|n| n.pinned) {
+    for n in manual.into_iter().filter(|n| !in_window(n)) {
         take(n, BLOCK_TOKENS, &mut picked);
     }
-    for n in manual.into_iter().filter(|n| !n.pinned && !in_window(n)) {
-        take(n, BLOCK_TOKENS, &mut picked);
-    }
-    for n in ai(&|n| !n.pinned && n.note.kind != NoteKind::Turn) {
+    for n in ai(&|n| n.note.kind != NoteKind::Turn) {
         take(n, STATE_TOKENS, &mut picked);
     }
-    for n in ai(&|n| !n.pinned && n.note.kind == NoteKind::Turn) {
+    for n in ai(&|n| n.note.kind == NoteKind::Turn) {
         if in_window(n) {
             continue;
         }
@@ -600,7 +594,7 @@ pub fn block(live: &[LiveNote], window: &HashSet<String>, preset: &crate::servic
     Some((crate::service::app_prompts::memory_notes_block(preset, &lines.join("\n")), texts))
 }
 
-/// 블록을 `dynamic_rules`에 넣는다(이미 있으면 갈아 끼움). 다시 생성은 바꿀 답변(`exclude`)의 메모를 뺀다.
+/// 블록을 `dynamic_rules`에 넣는다 (`enrich_shared_context` 한 곳에서만 부른다). 다시 생성은 바꿀 답변(`exclude`)의 메모를 뺀다.
 /// 돌려주는 것 = 블록에 든 메모 글 (그래프 회상이 같은 내용을 빼는 데 씀)
 pub async fn push_block(
     db: &SqlitePool,
@@ -610,7 +604,6 @@ pub async fn push_block(
     preset: &crate::service::app_prompts::PresetPrompts,
     dynamic_rules: &mut Vec<String>,
 ) -> Vec<String> {
-    dynamic_rules.retain(|r| !crate::service::app_prompts::is_memory_notes_block(preset, r));
     let Ok(book) = collect(db, conv, exclude).await else { return vec![] };
     match block(&book.live, window, preset) {
         Some((b, texts)) => {
@@ -764,9 +757,12 @@ pub fn edit_manual(list: &mut Vec<Note>, note_id: &str, text: Option<&str>, now:
 }
 
 /// 직접 쓴 메모 차례 바꾸기 (한 칸 위·아래)
-pub fn move_manual(list: &mut [Note], note_id: &str, up: bool) -> bool {
+pub fn move_manual(list: &mut [Note], note_id: &str, up: bool, pins: &HashSet<String>) -> bool {
     let Some(i) = list.iter().position(|m| m.id == note_id) else { return false };
-    let j = if up { i.checked_sub(1) } else { (i + 1 < list.len()).then_some(i + 1) };
+    // 기억 탭은 고정한 것을 따로 위에 모아 보이므로, 같은 칸(고정 여부가 같은 것)의 이웃과 바꾼다
+    let pinned = pins.contains(&list[i].ident());
+    let same = |j: &usize| pins.contains(&list[*j].ident()) == pinned;
+    let j = if up { (0..i).rev().find(same) } else { (i + 1..list.len()).find(same) };
     match j {
         Some(j) => {
             list.swap(i, j);

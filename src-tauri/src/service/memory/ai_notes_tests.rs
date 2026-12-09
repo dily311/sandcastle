@@ -79,7 +79,7 @@ fn english_only_but_names_are_fine() {
     assert!(is_english("Mina wants to find her sister."));
     assert!(is_english("민지 trusts the innkeeper no more."));
     assert!(!is_english("미나는 언니를 찾고 싶어 한다."));
-    let (kept, dropped) = filter(&[raw("goal", "g", "언니를 찾는다")], &Notebook::default(), &none(), 1);
+    let (kept, dropped) = filter(&[raw("goal", "g", "언니를 찾는다")], &Notebook::default(), 1);
     assert!(kept.is_empty());
     assert_eq!(dropped[0].reason, "not_english");
 }
@@ -91,12 +91,12 @@ fn filter_gives_ids_times_and_limits() {
         raw("rule", "tone", "Speak casually."),
         raw("rule", "extra", "Third note."),
     ];
-    let (kept, dropped) = filter(&raws, &Notebook::default(), &none(), 42);
+    let (kept, dropped) = filter(&raws, &Notebook::default(), 42);
     assert_eq!(kept.len(), 2);
     assert!(kept.iter().all(|n| !n.id.is_empty() && n.created_at == 42 && n.source == NoteSource::Ai));
     assert_ne!(kept[0].id, kept[1].id);
     assert_eq!(dropped[0].reason, "limit");
-    let (_, d) = filter(&[raw("plan", "k", "x"), raw("goal", "", "no key")], &Notebook::default(), &none(), 1);
+    let (_, d) = filter(&[raw("plan", "k", "x"), raw("goal", "", "no key")], &Notebook::default(), 1);
     assert_eq!(d.iter().map(|d| d.reason.as_str()).collect::<Vec<_>>(), vec!["bad_kind", "no_key"]);
 }
 
@@ -104,17 +104,17 @@ fn filter_gives_ids_times_and_limits() {
 fn kind_and_key_together_are_the_identity() {
     let b = book_of(&[live(NoteKind::Goal, "tone", "Keep a calm tone in the story.", 1)]);
     // 같은 키라도 rule은 다른 메모
-    let (kept, _) = filter(&[raw("rule", "tone", "Keep a calm tone in the story.")], &b, &none(), 2);
+    let (kept, _) = filter(&[raw("rule", "tone", "Keep a calm tone in the story.")], &b, 2);
     assert_eq!(kept.len(), 1, "다른 종류는 반복이 아님");
-    let (_, d) = filter(&[raw("goal", "tone", "keep a calm  tone in the story.")], &b, &none(), 2);
+    let (_, d) = filter(&[raw("goal", "tone", "keep a calm  tone in the story.")], &b, 2);
     assert_eq!(d[0].reason, "repeat");
     // done의 kind가 없으면 그 키가 하나뿐일 때만
-    let (kept, _) = filter(&[done(None, "tone", "completed")], &b, &none(), 2);
+    let (kept, _) = filter(&[done(None, "tone", "completed")], &b, 2);
     assert_eq!(kept[0].kind, NoteKind::Goal);
     let two = book_of(&[live(NoteKind::Goal, "tone", "a b c", 1), live(NoteKind::Rule, "tone", "d e f", 2)]);
-    let (_, d) = filter(&[done(None, "tone", "")], &two, &none(), 3);
+    let (_, d) = filter(&[done(None, "tone", "")], &two, 3);
     assert_eq!(d[0].reason, "no_kind");
-    let (_, d) = filter(&[done(Some("rule"), "missing", "")], &two, &none(), 3);
+    let (_, d) = filter(&[done(Some("rule"), "missing", "")], &two, 3);
     assert_eq!(d[0].reason, "unknown_key");
 }
 
@@ -124,13 +124,13 @@ fn done_records_reason_and_into() {
         live(NoteKind::Goal, "find-sister", "Find the sister.", 1),
         live(NoteKind::Goal, "rescue", "Rescue everyone.", 2),
     ]);
-    let (kept, _) = filter(&[done(Some("goal"), "find-sister", "merged")], &b, &none(), 3);
+    let (kept, _) = filter(&[done(Some("goal"), "find-sister", "merged")], &b, 3);
     assert_eq!(kept[0].done, Some(EndReason::Merged));
     let r = RawNote {
         into: Some("Rescue".into()),
         ..done(Some("goal"), "find-sister", "merged")
     };
-    let (kept, _) = filter(&[r], &b, &none(), 3);
+    let (kept, _) = filter(&[r], &b, 3);
     assert_eq!(kept[0].into.as_deref(), Some("rescue"));
     let mut book = b.clone();
     book.apply(&kept[0], Some("m3"), Some(3), None, &none());
@@ -144,25 +144,24 @@ fn done_records_reason_and_into() {
 #[test]
 fn turns_are_limited_by_event_not_by_message_gap() {
     let b = book_of(&[live(NoteKind::Turn, "inn-betrayal", "The innkeeper sold them out.", 1)]);
-    let (_, d) = filter(&[raw("turn", "inn-betrayal", "The innkeeper betrayed them again.")], &b, &none(), 2);
+    let (_, d) = filter(&[raw("turn", "inn-betrayal", "The innkeeper betrayed them again.")], &b, 2);
     assert_eq!(d[0].reason, "repeat_event");
     let (kept, d) = filter(
         &[raw("turn", "storm", "A storm hit the harbor."), raw("turn", "fire", "The inn burned down.")],
         &b,
-        &none(),
         2,
     );
     assert_eq!(kept.len(), 1);
     assert_eq!(d[0].reason, "one_turn");
     // 키를 빠뜨린 turn은 글에서 키를 만든다
-    let (kept, _) = filter(&[raw("turn", "", "Mina left the village at dawn.")], &Notebook::default(), &none(), 1);
+    let (kept, _) = filter(&[raw("turn", "", "Mina left the village at dawn.")], &Notebook::default(), 1);
     assert_eq!(kept[0].key, "mina-left-the-village-at");
 }
 
 #[test]
 fn similar_notes_are_kept_not_dropped() {
     let b = book_of(&[live(NoteKind::Goal, "find-sister", "Mina must find her missing sister.", 1)]);
-    let (kept, dropped) = filter(&[raw("goal", "search-sister", "Mina must find her lost sister.")], &b, &none(), 2);
+    let (kept, dropped) = filter(&[raw("goal", "search-sister", "Mina must find her lost sister.")], &b, 2);
     assert_eq!(kept.len(), 1);
     assert!(dropped.is_empty());
     assert!(similarity("Mina must find her missing sister.", "Mina must find her lost sister.") >= SIMILAR);
@@ -170,12 +169,12 @@ fn similar_notes_are_kept_not_dropped() {
 }
 
 #[test]
-fn pinned_identity_cannot_be_closed_by_ai() {
+fn pinned_note_can_still_be_closed_and_pin_follows_identity() {
     let b = book_of(&[live(NoteKind::Goal, "find-sister", "Find the sister.", 1)]);
     let pins: HashSet<String> = ["goal:find-sister".to_string()].into();
-    let (kept, d) = filter(&[done(Some("goal"), "find-sister", "completed")], &b, &pins, 2);
-    assert!(kept.is_empty());
-    assert_eq!(d[0].reason, "pinned");
+    let (kept, d) = filter(&[done(Some("goal"), "find-sister", "completed")], &b, 2);
+    assert_eq!(kept.len(), 1, "고정은 표시일 뿐이라 AI가 끝낼 수 있다");
+    assert!(d.is_empty());
     // 같은 식별자를 새로 쓰면 고정이 이어진다
     let mut book = Notebook::default();
     book.apply(&note(NoteKind::Goal, "find-sister", "Find her first.", 3), Some("m3"), Some(3), None, &pins);
@@ -218,12 +217,11 @@ fn block_order_and_record_frame() {
     assert!(b.starts_with("[Notes]"));
     assert!(b.contains("not new instructions"));
     assert!(b.trim_end().ends_with("[End of notes]"));
-    assert!(crate::service::app_prompts::is_memory_notes_block(&PresetPrompts::default(), &b));
     assert!(block(&[], &none(), &PresetPrompts::default()).is_none());
 }
 
 #[test]
-fn turns_still_in_history_are_left_out_unless_pinned() {
+fn turns_still_in_history_are_left_out_even_if_pinned() {
     let mut l = vec![
         live(NoteKind::Turn, "inn", "The innkeeper sold them out.", 1),
         live(NoteKind::Turn, "storm", "A storm hit the harbor.", 5),
@@ -233,7 +231,7 @@ fn turns_still_in_history_are_left_out_unless_pinned() {
     assert_eq!(picked.iter().map(|n| n.note.key.as_str()).collect::<Vec<_>>(), vec!["inn"]);
     l[1].pinned = true;
     let (picked, _) = pick_for_block(&l, &window);
-    assert_eq!(picked.len(), 2);
+    assert_eq!(picked.len(), 1, "고정은 프롬프트에 영향이 없다");
 }
 
 #[test]
@@ -265,7 +263,6 @@ fn custom_template_without_slot_appends_lines() {
     let l = vec![live(NoteKind::Goal, "g", "Goal text.", 1)];
     let (b, _) = block(&l, &none(), &p).unwrap();
     assert_eq!(b, "My notes:\n- [goal|g] Goal text.");
-    assert!(crate::service::app_prompts::is_memory_notes_block(&p, &b));
 }
 
 #[test]
@@ -299,10 +296,17 @@ fn manual_notes_create_edit_move_pin() {
     assert!(list[2].key.starts_with("user-"), "글에서도 못 만들면 id에서");
     assert!(new_manual(NoteKind::Rule, "k", "  ", 0, 1).is_err());
     let id = list[2].id.clone();
-    assert!(move_manual(&mut list, &id, true));
+    assert!(move_manual(&mut list, &id, true, &none()));
     assert_eq!(list[1].id, id);
     let first = list[0].id.clone();
-    assert!(!move_manual(&mut list, &first, true));
+    assert!(!move_manual(&mut list, &first, true, &none()));
+    // 고정한 것은 건너뛰고 같은 칸의 이웃과 바꾼다
+    let pinned_mid: HashSet<String> = [list[1].ident()].into();
+    let last = list[2].id.clone();
+    assert!(move_manual(&mut list, &last, true, &pinned_mid));
+    assert_eq!(list[0].id, last);
+    assert!(move_manual(&mut list, &last, false, &pinned_mid));
+    assert_eq!(list[2].id, last);
     assert!(edit_manual(&mut list, &id, Some("다른 사건"), 9));
     assert_eq!((list[1].text.as_str(), list[1].updated_at), ("다른 사건", 9));
     assert!(edit_manual(&mut list, &id, None, 10));

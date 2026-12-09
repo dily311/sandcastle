@@ -80,6 +80,7 @@ impl ChatManager {
             &preset_prompts,
             &var_defs,
             &base_vars,
+            None,
             &mut context,
         )
         .await;
@@ -261,6 +262,7 @@ impl ChatManager {
             &preset_prompts,
             &var_defs,
             &base_vars,
+            None,
             &mut context,
         )
         .await;
@@ -454,6 +456,7 @@ pub(super) async fn quiet_prompt(
         &preset_prompts,
         &var_defs,
         &base_vars,
+        None,
         &mut context,
     )
     .await;

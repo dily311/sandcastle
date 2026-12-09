@@ -28,6 +28,8 @@ pub(super) struct EnrichedContext {
     pub(super) summary_use: Option<crate::service::summary::SummaryUse>,
     pub(super) memory_static_hash: Option<String>,
     pub(super) memory_static_ids: std::collections::HashSet<String>,
+    /// 메모 블록에 든 메모 글 (그래프 회상이 같은 내용을 빼는 데 씀)
+    pub(super) note_texts: Vec<String>,
 }
 
 /// 텍스트 안에 캐시를 깨뜨리는 변동 매크로(고정되지 않은 실시간 시각·변수)가 들어 있는가
@@ -127,8 +129,14 @@ pub(super) async fn enrich_shared_context(
     preset_prompts: &crate::service::app_prompts::PresetPrompts,
     var_defs: &[crate::models::conversation::VarDef],
     base_vars: &Map<String, Value>,
+    notes_exclude: Option<&str>,
     context: &mut ChatContext,
-) -> (Option<crate::service::summary::SummaryUse>, Option<String>, std::collections::HashSet<String>) {
+) -> (
+    Option<crate::service::summary::SummaryUse>,
+    Option<String>,
+    std::collections::HashSet<String>,
+    Vec<String>,
+) {
     // 대화별 메모·작가 노트 (오른쪽 패널)
     crate::service::chat::notes::apply(context, conv.meta.as_ref());
     // 약속 (5-O-6-2, ADR-041 ⑥): 현재 시각(`Now:`)이 매 분 바뀌므로 캐시 보호를 위해 `dynamic_rules`에 넣는다
@@ -244,13 +252,16 @@ pub(super) async fn enrich_shared_context(
     }
 
     // AI 메모 (M49): 지금까지의 메모를 대화 뒤 꼬리에 (새 메모가 생겨도 앞부분 캐시가 깨지지 않게). 원문이 대화 기록에 있는 사건은 뺀다
-    if app.is_some_and(|a| crate::service::memory::ai_notes::enabled(a, conv)) {
+    // 블록을 넣는 곳은 여기 하나뿐이다. 다시 만드는 답변이 남긴 메모는 `notes_exclude`로 뺀다
+    let note_texts = if app.is_some_and(|a| crate::service::memory::ai_notes::enabled(a, conv)) {
         let window: std::collections::HashSet<String> = context.history.iter().filter_map(|h| h.message_id.clone()).collect();
-        crate::service::memory::ai_notes::push_block(db, conv, None, &window, preset_prompts, &mut context.dynamic_rules).await;
-    }
+        crate::service::memory::ai_notes::push_block(db, conv, notes_exclude, &window, preset_prompts, &mut context.dynamic_rules).await
+    } else {
+        vec![]
+    };
 
     push_phone_mode_prompt(conv, fallback, context);
-    (summary_use, memory_static_hash, memory_static_ids)
+    (summary_use, memory_static_hash, memory_static_ids, note_texts)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -265,10 +276,11 @@ pub(super) async fn enrich_context(
     preset_prompts: &crate::service::app_prompts::PresetPrompts,
     var_defs: &[crate::models::conversation::VarDef],
     base_vars: &Map<String, Value>,
+    notes_exclude: Option<&str>,
     context: &mut ChatContext,
 ) -> Result<EnrichedContext> {
-    let (summary_use, memory_static_hash, memory_static_ids) =
-        enrich_shared_context(app, db, conv, fallback, preset_id, preset_prompts, var_defs, base_vars, context).await;
+    let (summary_use, memory_static_hash, memory_static_ids, note_texts) =
+        enrich_shared_context(app, db, conv, fallback, preset_id, preset_prompts, var_defs, base_vars, notes_exclude, context).await;
 
     let images_on = conv.images_enabled && app.is_some_and(images_feature_on);
     let loaded_images = match (app, other.character_id()) {
@@ -332,6 +344,7 @@ pub(super) async fn enrich_context(
         summary_use,
         memory_static_hash,
         memory_static_ids,
+        note_texts,
     })
 }
 
@@ -401,10 +414,7 @@ pub(crate) fn fixed_prefix_part_hashes(prompt: &PromptMessage) -> std::collectio
     acc.into_iter().map(|(k, h)| (k, format!("{:016x}", h.finish()))).collect()
 }
 
-pub(crate) fn diff_prefix_parts(
-    before: &std::collections::BTreeMap<String, String>,
-    after: &std::collections::BTreeMap<String, String>,
-) -> Vec<String> {
+pub(crate) fn diff_prefix_parts(before: &std::collections::BTreeMap<String, String>, after: &std::collections::BTreeMap<String, String>) -> Vec<String> {
     let mut changed = Vec::new();
     for (k, v) in after {
         if before.get(k) != Some(v) {
@@ -788,6 +798,7 @@ async fn compute_context(
         &preset_prompts,
         &var_defs,
         &base_vars,
+        None,
         &mut context,
     )
     .await
@@ -899,17 +910,14 @@ async fn compute_context(
     let last_reply = replies.next();
     let prev_reply = replies.next();
     // 그보다 앞선 응답 중 캐시를 쓴 것이 있었나 (캐싱이 "끊겼다"와 "아직 시작 전"을 가름)
-    let had_earlier_hit = prev_reply
-        .into_iter()
-        .chain(replies)
-        .any(|m| {
-            m.meta
-                .as_ref()
-                .and_then(|v| v.pointer("/info/cachedTokens"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-                > 0
-        });
+    let had_earlier_hit = prev_reply.into_iter().chain(replies).any(|m| {
+        m.meta
+            .as_ref()
+            .and_then(|v| v.pointer("/info/cachedTokens"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            > 0
+    });
     if let Some(m) = last_reply {
         if let Some(meta) = m.meta.as_ref() {
             last_cached_tokens = meta.pointer("/info/cachedTokens").and_then(Value::as_u64);

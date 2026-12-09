@@ -365,19 +365,6 @@ pub fn memory_notes_block(preset: &PresetPrompts, lines: &str) -> String {
     }
 }
 
-/// 이미 넣은 메모 블록인가 (틀의 `{{notes}}` 앞 글 또는 뒤 글로 알아본다. 둘 다 비면 메모 줄 모양으로)
-pub fn is_memory_notes_block(preset: &PresetPrompts, rule: &str) -> bool {
-    let t = memory_notes_template(preset);
-    let (head, tail) = t.split_once("{{notes}}").unwrap_or((t.as_str(), ""));
-    if !head.trim().is_empty() {
-        rule.starts_with(head)
-    } else if !tail.trim().is_empty() {
-        rule.ends_with(tail)
-    } else {
-        rule.starts_with("- [")
-    }
-}
-
 pub fn memory_graph_summarize(preset: &PresetPrompts) -> String {
     fill_summary_lang(&pick_in(
         preset,

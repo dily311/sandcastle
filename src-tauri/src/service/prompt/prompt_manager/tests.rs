@@ -747,12 +747,7 @@ fn world_info_budget_stays_stable_when_dynamic_rules_or_input_grow() {
 
     // 기준 정적 토큰 계산 후, 상시 월드인포가 wi_budget(50%) 경계 바로 안쪽에 들어오도록 컨텍스트 한도 설정
     let base_prompt = PromptManager.build(request(c1.clone(), ""), None).unwrap();
-    let wi_tokens = base_prompt
-        .messages
-        .iter()
-        .find(|m| m.content.starts_with("[World Info]"))
-        .unwrap()
-        .token as u32;
+    let wi_tokens = base_prompt.messages.iter().find(|m| m.content.starts_with("[World Info]")).unwrap().token as u32;
     let static_tokens = base_prompt.total_tokens() as u32 - wi_tokens;
     let max_out = ChatOptions::default().max_tokens.unwrap();
     // static_remaining = wi_tokens * 2 + 20 → wi_budget = wi_tokens + 10 (경계 바로 위)

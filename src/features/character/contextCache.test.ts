@@ -28,6 +28,8 @@ function makeUsage(overrides: Partial<ContextUsage> = {}, diagOverrides: Partial
 					lastModel: null,
 					lastResponseAt: null,
 					prefixChanged: false,
+					prefixChangedParts: [],
+					lastMissChangedParts: [],
 					hadEarlierHit: false,
 					memoryStaticChanged: false,
 					memoryCacheBreakReason: null,

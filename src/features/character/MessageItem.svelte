@@ -5,8 +5,7 @@
 	import { castStore } from "./castStore.svelte";
 	import { ArrowLeftRight, Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, Languages, Pencil, RefreshCw, Square, Trash2, UserRound, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
-	import { drawMessage, generatedImagesOf, pluginSetting, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
-	import { panel } from "$app/panel.svelte";
+	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Badge, Button, ContextMenu, IconButton, ProviderIcon, Textarea, type MenuItem, Avatar } from "$shared/ui";
 	import { onCurrentSwipe, type ChatBookmark } from "./bookmarks";
 	import { findTextRange, paintBookmarks } from "./highlight";
@@ -122,12 +121,6 @@
 	const speakerAvatar = $derived(multi && conv ? castStore.avatarOf(conv.id, conv.characterId) : undefined);
 	/** AI가 바꾼 변수 (5-F-4-4) — 상태창·변수 플러그인이 켜졌을 때만 보인다 */
 	const varChanges = $derived(plugins.on("status") ? (((msg.meta as { varChanges?: { key: string; from: string | null; to: string }[] } | null)?.varChanges) ?? []) : []);
-	/** AI 메모 (M49) — 메모리 플러그인과 "AI 메모"가 켜졌을 때만 보인다. 누르면 기억 탭 */
-	const aiNotes = $derived(
-		plugins.on("memory") && pluginSetting.value?.memory?.aiNotes
-			? (((msg.meta as { memoryNotes?: { id: string; kind: string; key: string; text?: string; done?: string | null }[] } | null)?.memoryNotes) ?? [])
-			: [],
-	);
 	const blocks = $derived(toBlocks(text, { safeHtml: plugins.on("html"), speakers: multi, avatarOf: speakerAvatar }));
 	const swipes = $derived(meta.swipes?.length ?? 0);
 	const swipeId = $derived(meta.swipeId ?? 0);
@@ -522,12 +515,6 @@
 				{#each varChanges as c (c.key)}<span><b>{c.key}</b> {c.from ?? ""}→{c.to}</span>{/each}
 			</p>
 		{/if}
-		{#if aiNotes.length && !live}
-			<!-- AI 메모 (M49): 이 응답(스와이프)이 남긴 메모 -->
-			<button class="ai-notes sc-ai-notes" title={$_("msgItem.aiNotesTitle")} onclick={(e) => { e.stopPropagation(); panel.show("memory"); }}>
-				{#each aiNotes as n, i (n.id ?? i)}<span><b>{n.done ? $_("msgItem.aiNoteDone", { values: { reason: $_(`aiNotes.end.${n.done}`) } }) : $_(`aiNotes.kind.${n.kind}`)}</b> {n.done ? `${n.kind}:${n.key}` : n.text}</span>{/each}
-			</button>
-		{/if}
 	{/if}
 	<!-- AI에게 숨긴 메시지: 접기·펼치기는 본문(한 줄 미리보기) 아래 -->
 	{#if (meta.hidden || open === false) && !live && !editing}
@@ -570,25 +557,6 @@
 	}
 	.var-changes b {
 		font-weight: 600;
-	}
-	.ai-notes {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 2px var(--space-3);
-		margin: var(--space-1) 0 0;
-		padding: 0;
-		border: 0;
-		background: none;
-		text-align: start;
-		cursor: pointer;
-		color: var(--text-muted);
-		font-size: var(--text-xs);
-	}
-	.ai-notes b {
-		font-weight: 600;
-	}
-	.ai-notes:hover {
-		color: var(--text);
 	}
 	.ghost {
 		display: inline-flex;

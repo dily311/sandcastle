@@ -735,6 +735,7 @@ impl ChatManager {
             summary_use,
             memory_static_hash,
             memory_static_ids,
+            note_texts,
         } = enrich_context(
             Some(app),
             db,
@@ -746,27 +747,12 @@ impl ChatManager {
             &preset_prompts,
             &var_defs,
             &base_vars,
+            target.as_ref().map(|t| t.id.as_str()),
             &mut context,
         )
         .await?;
         let summary_use = summary_use.and_then(|u| serde_json::to_value(&u).ok());
         context_preview::push_memory_summary(&mut memory_summary, &mut context);
-        // AI 메모 (M49): 다시 만드는 답변이 남긴 메모는 블록에서 빼고 다시 넣는다. 블록에 든 글은 그래프 회상이 같은 내용을 빼는 데 쓴다
-        let note_texts: Vec<String> = if notes_on {
-            let window: std::collections::HashSet<String> = context.history.iter().filter_map(|h| h.message_id.clone()).collect();
-            crate::service::memory::ai_notes::push_block(
-                db,
-                &conv,
-                target.as_ref().map(|t| t.id.as_str()),
-                &window,
-                &preset_prompts,
-                &mut context.dynamic_rules,
-            )
-            .await
-        } else {
-            vec![]
-        };
-
         // 커뮤니티 플러그인의 프롬프트 블록 (6-D-5). prompt.modify 플러그인이 돌고 있을 때만 화면에 묻고, 늦으면 없이 보낸다
         let plugin_prompt = if crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::COMMUNITY) {
             use crate::service::community::prompt_hook;
@@ -1350,7 +1336,7 @@ impl ChatManager {
             for n in &all {
                 book.apply(n, Some(&assistant.id), Some(assistant.seq), None, &pins);
             }
-            let (kept, dropped) = ai_notes::filter(&note_tags, &book, &pins, now_ms());
+            let (kept, dropped) = ai_notes::filter(&note_tags, &book, now_ms());
             all.extend(kept);
             Some((
                 serde_json::to_value(&all).unwrap_or(Value::Array(vec![])),

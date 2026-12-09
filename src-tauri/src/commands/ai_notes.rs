@@ -104,7 +104,7 @@ pub async fn pin_ai_note(state: State<'_, AppState>, conversation_id: String, no
 pub async fn move_ai_note(state: State<'_, AppState>, conversation_id: String, note_id: String, up: bool) -> Result<AiNotesView> {
     let conv = conv_of(&state, &conversation_id).await?;
     let mut list = ai_notes::manual_of(conv.meta.as_ref());
-    if ai_notes::move_manual(&mut list, &note_id, up) {
+    if ai_notes::move_manual(&mut list, &note_id, up, &ai_notes::pins_of(conv.meta.as_ref())) {
         save_manual(&state, &conversation_id, &list).await?;
     }
     let conv = conv_of(&state, &conversation_id).await?;

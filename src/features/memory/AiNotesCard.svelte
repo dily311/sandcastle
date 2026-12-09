@@ -1,10 +1,10 @@
 <script lang="ts">
-	// AI 메모 (M49): 답변을 쓰는 AI가 남긴 전환점·목표·규칙과 직접 쓴 메모. 메시지 meta.memoryNotes와 대화 meta.manualNotes를 모아 보여준다.
-	// 고치기·지우기·고정·순서는 메모 id로. 고정은 종류+키에 걸려 AI가 같은 키를 다시 써도 이어진다. AI 호출 없음.
+	// AI 메모 (M49): 답변을 쓰는 AI가 남긴 전환점·목표·규칙과 직접 쓴 메모를 카드로. 메시지 meta.memoryNotes와 대화 meta.manualNotes를 모아 보여준다.
+	// 고치기·지우기·고정·순서는 메모 id로. 고정은 찾기 쉽게 위로 모으는 표시일 뿐(종류+키에 걸려 같은 키를 다시 써도 이어짐). AI 호출 없음.
 	import { _ } from "svelte-i18n";
-	import { ArrowDown, ArrowUp, Check, CornerDownRight, Pencil, Pin, PinOff, Trash2, X } from "@lucide/svelte";
+	import { ArrowDown, ArrowUp, Check, CornerDownRight, Pencil, Pin, PinOff, Plus, Trash2, X } from "@lucide/svelte";
 	import type { AiNoteRow_Serialize, AiNotesView_Serialize, NoteKind } from "$ipc/bindings";
-	import { Button, IconButton, Input, Select, Switch } from "$shared/ui";
+	import { Badge, Button, Dialog, Field, IconButton, Input, Select, Switch, Textarea } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { library, type Conversation } from "$features/character/library.svelte";
 
@@ -20,6 +20,7 @@
 	let busy = $state(false);
 	let editing = $state<string | null>(null);
 	let editText = $state("");
+	let adding = $state(false);
 	let addKind = $state<NoteKind>("goal");
 	let addKey = $state("");
 	let addText = $state("");
@@ -28,10 +29,16 @@
 	const KINDS: NoteKind[] = ["goal", "rule", "turn"];
 	const kindOptions = $derived(KINDS.map((k) => ({ value: k, label: $_(`aiNotes.kind.${k}`) })));
 	const rows = $derived(view?.notes ?? []);
-	// 직접 쓴 메모는 정한 차례로 먼저, AI 메모는 종류별로 (프롬프트 블록과 같은 차례)
-	const manual = $derived(rows.filter((r) => r.live.order !== null).sort((a, b) => (a.live.order ?? 0) - (b.live.order ?? 0)));
-	const groups = $derived(KINDS.map((k) => ({ kind: k, rows: rows.filter((r) => r.live.order === null && r.live.note.kind === k) })).filter((g) => g.rows.length));
-	const count = $derived(rows.length);
+	// 고정한 것은 맨 위에 따로. 나머지는 직접 쓴 것(정한 차례) → AI 메모 종류별 (프롬프트 블록과 같은 차례)
+	const pinned = $derived(rows.filter((r) => r.live.pinned));
+	const manual = $derived(
+		rows.filter((r) => !r.live.pinned && r.live.order !== null).sort((a, b) => (a.live.order ?? 0) - (b.live.order ?? 0)),
+	);
+	const groups = $derived(
+		KINDS.map((k) => ({ kind: k, rows: rows.filter((r) => !r.live.pinned && r.live.order === null && r.live.note.kind === k) })).filter(
+			(g) => g.rows.length,
+		),
+	);
 	const textOf = (id: string | null) => rows.find((r) => r.live.note.id === id)?.live.note.text ?? "";
 
 	async function run(p: Promise<AiNotesView_Serialize>) {
@@ -55,108 +62,115 @@
 	const edit = (r: AiNoteRow_Serialize, text: string | null) => run(commands.editAiNote(conv.id, r.live.note.id, text));
 	const pin = (r: AiNoteRow_Serialize) => run(commands.pinAiNote(conv.id, r.live.note.id, !r.live.pinned));
 	const move = (r: AiNoteRow_Serialize, up: boolean) => run(commands.moveAiNote(conv.id, r.live.note.id, up));
-	async function add() {
-		await run(commands.addAiNote(conv.id, addKind, addKey, addText));
+	function openAdd() {
+		addKind = "goal";
 		addKey = "";
 		addText = "";
+		adding = true;
+	}
+	async function add() {
+		if (!addText.trim()) return;
+		await run(commands.addAiNote(conv.id, addKind, addKey, addText));
+		adding = false;
 	}
 	async function setOff(on: boolean) {
 		await library.patchMeta(conv.id, { memoryNotesOff: on ? null : true });
 	}
 </script>
 
-{#snippet item(r: AiNoteRow_Serialize, i: number, list: AiNoteRow_Serialize[])}
+{#snippet card(r: AiNoteRow_Serialize, i: number, list: AiNoteRow_Serialize[], movable: boolean)}
 	{@const n = r.live.note}
-	<li class:out={!r.inBlock} title={r.inBlock ? undefined : $_("aiNotes.outOfBlock")}>
-		{#if editing === n.id}
-			<Input bind:value={editText} class="grow" aria-label={$_("aiNotes.editLabel")} />
-			<IconButton size="sm" label={$_("aiNotes.save")} disabled={busy || !editText.trim()} onclick={() => void edit(r, editText)}><Check /></IconButton>
-			<IconButton size="sm" label={$_("aiNotes.cancel")} onclick={() => (editing = null)}><X /></IconButton>
-		{:else}
-			<div class="body">
-				<span class="text">{n.text}</span>
-				<small class="meta">
-					<code>{n.kind}:{n.key}</code>{" · "}{n.source === "user" ? $_("aiNotes.manual") : $_("aiNotes.ai")}{#if n.edited}{" · "}{$_("aiNotes.edited")}{/if}
-					{#if r.live.pinned}<span class="badge">{$_("aiNotes.pinned")}</span>{/if}
-					{#if r.similarTo}<span class="badge warn" title={`${$_("aiNotes.similarTitle")}\n— ${textOf(r.similarTo)}`}>{$_("aiNotes.similar")}</span>{/if}
-				</small>
+	<li class="note-card kind-{n.kind}" class:pinned={r.live.pinned} class:out={!r.inBlock}>
+		<div class="card-head">
+			<div class="badges">
+				<Badge tone={n.kind === "goal" ? "accent" : n.kind === "rule" ? "info" : "neutral"}>{$_(`aiNotes.kind.${n.kind}`)}</Badge>
+				<Badge>{n.source === "user" ? $_("aiNotes.manual") : $_("aiNotes.ai")}</Badge>
+				{#if n.edited}<Badge>{$_("aiNotes.edited")}</Badge>{/if}
+				{#if r.similarTo}
+					<span title={`${$_("aiNotes.similarTitle")}\n— ${textOf(r.similarTo)}`}><Badge tone="warning">{$_("aiNotes.similar")}</Badge></span>
+				{/if}
+				{#if !r.inBlock}<span title={$_("aiNotes.outOfBlock")}><Badge>{$_("aiNotes.outBadge")}</Badge></span>{/if}
 			</div>
-			<span class="acts">
-				{#if r.live.order !== null}
-					<IconButton size="sm" label={$_("aiNotes.moveUp")} disabled={busy || i === 0} onclick={() => void move(r, true)}><ArrowUp /></IconButton>
-					<IconButton size="sm" label={$_("aiNotes.moveDown")} disabled={busy || i === list.length - 1} onclick={() => void move(r, false)}><ArrowDown /></IconButton>
-				{/if}
-				{#if r.live.messageId && onopen}
-					<IconButton size="sm" label={$_("aiNotes.goToMessage")} onclick={() => onopen(conv.id, r.live.messageId!)}><CornerDownRight /></IconButton>
-				{/if}
-				<IconButton size="sm" label={r.live.pinned ? $_("aiNotes.unpin") : $_("aiNotes.pin")} disabled={busy} onclick={() => void pin(r)}>
-					{#if r.live.pinned}<PinOff />{:else}<Pin />{/if}
-				</IconButton>
-				<IconButton size="sm" label={$_("aiNotes.edit")} onclick={() => ((editing = n.id), (editText = n.text))}><Pencil /></IconButton>
-				<IconButton size="sm" label={$_("aiNotes.delete")} disabled={busy} onclick={() => void edit(r, null)}><Trash2 /></IconButton>
-			</span>
+			<IconButton size="sm" label={r.live.pinned ? $_("aiNotes.unpin") : $_("aiNotes.pin")} active={r.live.pinned} disabled={busy} onclick={() => void pin(r)}>
+				{#if r.live.pinned}<PinOff />{:else}<Pin />{/if}
+			</IconButton>
+		</div>
+		{#if editing === n.id}
+			<Textarea bind:value={editText} autosize rows={2} aria-label={$_("aiNotes.editLabel")} />
+		{:else}
+			<p class="text">{n.text}</p>
 		{/if}
+		<div class="card-foot">
+			<code class="ident">{n.kind}:{n.key}</code>
+			<span class="acts">
+				{#if editing === n.id}
+					<IconButton size="sm" label={$_("aiNotes.save")} disabled={busy || !editText.trim()} onclick={() => void edit(r, editText)}><Check /></IconButton>
+					<IconButton size="sm" label={$_("aiNotes.cancel")} onclick={() => (editing = null)}><X /></IconButton>
+				{:else}
+					{#if movable}
+						<IconButton size="sm" label={$_("aiNotes.moveUp")} disabled={busy || i === 0} onclick={() => void move(r, true)}><ArrowUp /></IconButton>
+						<IconButton size="sm" label={$_("aiNotes.moveDown")} disabled={busy || i === list.length - 1} onclick={() => void move(r, false)}><ArrowDown /></IconButton>
+					{/if}
+					{#if r.live.messageId && onopen}
+						<IconButton size="sm" label={$_("aiNotes.goToMessage")} onclick={() => onopen(conv.id, r.live.messageId!)}><CornerDownRight /></IconButton>
+					{/if}
+					<IconButton size="sm" label={$_("aiNotes.edit")} onclick={() => ((editing = n.id), (editText = n.text))}><Pencil /></IconButton>
+					<IconButton size="sm" label={$_("aiNotes.delete")} disabled={busy} onclick={() => void edit(r, null)}><Trash2 /></IconButton>
+				{/if}
+			</span>
+		</div>
 	</li>
+{/snippet}
+
+{#snippet section(title: string, list: AiNoteRow_Serialize[], movable: boolean)}
+	<section>
+		<h4>{title} <small>{list.length}</small></h4>
+		<ul class="cards">
+			{#each list as r, i (r.live.note.id)}{@render card(r, i, list, movable)}{/each}
+		</ul>
+	</section>
 {/snippet}
 
 <details class="notes" bind:open>
 	<summary>
 		<span>{$_("aiNotes.heading")}</span>
-		<small>{off ? $_("aiNotes.offHere") : view ? $_("aiNotes.count", { values: { n: count } }) : ""}</small>
+		<small>{off ? $_("aiNotes.offHere") : view ? $_("aiNotes.count", { values: { n: rows.length } }) : ""}</small>
 	</summary>
 	<p class="hint">{$_("aiNotes.hint")}</p>
-	<label class="row">
-		<span>{$_("aiNotes.onHere")}</span>
-		<Switch checked={!off} label={$_("aiNotes.onHere")} hideLabel onchange={(v) => void setOff(v)} />
-	</label>
+	<div class="bar">
+		<label class="row">
+			<Switch checked={!off} label={$_("aiNotes.onHere")} hideLabel onchange={(v) => void setOff(v)} />
+			<span>{$_("aiNotes.onHere")}</span>
+		</label>
+		<Button size="sm" onclick={openAdd}><Plus size={14} />{$_("aiNotes.addOpen")}</Button>
+	</div>
 
-	{#if manual.length}
-		<section>
-			<h4>{$_("aiNotes.manual")}</h4>
-			<ul>
-				{#each manual as r, i (r.live.note.id)}{@render item(r, i, manual)}{/each}
-			</ul>
-		</section>
-	{/if}
+	{#if pinned.length}{@render section($_("aiNotes.pinned"), pinned, false)}{/if}
+	{#if manual.length}{@render section($_("aiNotes.manual"), manual, true)}{/if}
 	{#each groups as g (g.kind)}
-		<section>
-			<h4>{$_(`aiNotes.kind.${g.kind}`)}</h4>
-			<ul>
-				{#each g.rows as r, i (r.live.note.id)}{@render item(r, i, g.rows)}{/each}
-			</ul>
-		</section>
+		{@render section($_(`aiNotes.kind.${g.kind}`), g.rows, false)}
 	{:else}
-		{#if view && !manual.length}<p class="hint">{$_("aiNotes.empty")}</p>{/if}
+		{#if view && !manual.length && !pinned.length}<p class="hint">{$_("aiNotes.empty")}</p>{/if}
 	{/each}
-
-	<form
-		class="add"
-		onsubmit={(e) => {
-			e.preventDefault();
-			void add();
-		}}
-	>
-		<Select bind:value={addKind} options={kindOptions} aria-label={$_("aiNotes.kindLabel")} />
-		<Input bind:value={addKey} placeholder={$_("aiNotes.keyPlaceholder")} aria-label={$_("aiNotes.keyLabel")} />
-		<Input bind:value={addText} class="grow" placeholder={$_("aiNotes.textPlaceholder")} aria-label={$_("aiNotes.textLabel")} />
-		<Button size="sm" type="submit" disabled={busy || !addText.trim()}>{$_("aiNotes.add")}</Button>
-	</form>
 
 	{#if view?.ended.length}
 		<details class="sub">
 			<summary>{$_("aiNotes.ended", { values: { n: view.ended.length } })}</summary>
-			<ul>
+			<ul class="cards">
 				{#each view.ended as e (e.note.id)}
-					<li>
-						<div class="body">
-							<span class="text">{e.note.text}</span>
-							<small class="meta"
-								>{$_(`aiNotes.end.${e.reason}`)}{#if e.into}{" "}{$_("aiNotes.endedInto", { values: { key: e.into } })}{/if}{" · "}<code>{e.note.kind}:{e.note.key}</code></small
-							>
+					<li class="note-card faded">
+						<div class="badges">
+							<Badge>{$_(`aiNotes.kind.${e.note.kind}`)}</Badge>
+							<Badge tone={e.reason === "completed" ? "success" : e.reason === "failed" ? "danger" : "neutral"}>{$_(`aiNotes.end.${e.reason}`)}</Badge>
+							{#if e.into}<Badge>{$_("aiNotes.endedInto", { values: { key: e.into } })}</Badge>{/if}
 						</div>
-						{#if e.messageId && onopen}
-							<IconButton size="sm" label={$_("aiNotes.goToMessage")} onclick={() => onopen(conv.id, e.messageId!)}><CornerDownRight /></IconButton>
-						{/if}
+						<p class="text">{e.note.text}</p>
+						<div class="card-foot">
+							<code class="ident">{e.note.kind}:{e.note.key}</code>
+							{#if e.messageId && onopen}
+								<IconButton size="sm" label={$_("aiNotes.goToMessage")} onclick={() => onopen(conv.id, e.messageId!)}><CornerDownRight /></IconButton>
+							{/if}
+						</div>
 					</li>
 				{/each}
 			</ul>
@@ -166,22 +180,50 @@
 	{#if view?.dropped.length}
 		<details class="sub">
 			<summary>{$_("aiNotes.dropped", { values: { n: view.dropped.length } })}</summary>
-			<ul>
+			<ul class="cards">
 				{#each view.dropped as d, i (`${d.messageId}:${i}`)}
-					<li>
-						<div class="body">
-							<span class="text">{d.note.text || "—"}</span>
-							<small class="meta">{$_(`aiNotes.reason.${d.note.reason}`, { default: d.note.reason })}{" · "}<code>{d.note.kind ?? "?"}:{d.note.key}</code></small>
+					<li class="note-card faded">
+						<div class="badges">
+							<Badge tone="warning">{$_(`aiNotes.reason.${d.note.reason}`, { default: d.note.reason })}</Badge>
 						</div>
-						{#if onopen}
-							<IconButton size="sm" label={$_("aiNotes.goToMessage")} onclick={() => onopen(conv.id, d.messageId)}><CornerDownRight /></IconButton>
-						{/if}
+						<p class="text">{d.note.text || "—"}</p>
+						<div class="card-foot">
+							<code class="ident">{d.note.kind ?? "?"}:{d.note.key}</code>
+							{#if onopen}
+								<IconButton size="sm" label={$_("aiNotes.goToMessage")} onclick={() => onopen(conv.id, d.messageId)}><CornerDownRight /></IconButton>
+							{/if}
+						</div>
 					</li>
 				{/each}
 			</ul>
 		</details>
 	{/if}
 </details>
+
+<Dialog bind:open={adding} title={$_("aiNotes.addTitle")} description={$_("aiNotes.addDesc")} size="sm">
+	<form
+		id="ai-note-add"
+		class="add"
+		onsubmit={(e) => {
+			e.preventDefault();
+			void add();
+		}}
+	>
+		<Field label={$_("aiNotes.kindLabel")} for="ai-note-kind">
+			<Select id="ai-note-kind" bind:value={addKind} options={kindOptions} />
+		</Field>
+		<Field label={$_("aiNotes.keyLabel")} for="ai-note-key" hint={$_("aiNotes.keyHint")}>
+			<Input id="ai-note-key" bind:value={addKey} placeholder={$_("aiNotes.keyPlaceholder")} />
+		</Field>
+		<Field label={$_("aiNotes.textLabel")} for="ai-note-text">
+			<Textarea id="ai-note-text" bind:value={addText} autosize rows={3} placeholder={$_("aiNotes.textPlaceholder")} />
+		</Field>
+	</form>
+	{#snippet footer()}
+		<Button variant="ghost" onclick={() => (adding = false)}>{$_("aiNotes.cancel")}</Button>
+		<Button variant="primary" type="submit" form="ai-note-add" disabled={!addText.trim()} loading={busy}>{$_("aiNotes.add")}</Button>
+	{/snippet}
+</Dialog>
 
 <style>
 	.notes summary {
@@ -210,96 +252,124 @@
 	.notes[open] {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--space-3);
 	}
 	.hint {
 		margin: 0;
 		font-size: var(--text-xs);
 		color: var(--text-muted);
 	}
-	.row {
+	.bar {
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
+		gap: var(--space-2);
+		flex-wrap: wrap;
+	}
+	.row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
 		font-size: var(--text-xs);
 		color: var(--text-muted);
 	}
 	h4 {
-		margin: 0 0 var(--space-1);
+		margin: 0 0 var(--space-2);
 		font-size: var(--text-xs);
 		font-weight: 600;
 		color: var(--text-muted);
 	}
-	ul {
+	h4 small {
+		font-weight: 400;
+		color: var(--text-faint);
+	}
+	.cards {
 		margin: 0;
 		padding: 0;
 		list-style: none;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+		gap: var(--space-2);
+	}
+	.note-card {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-1);
+		min-width: 0;
+		padding: var(--space-2) var(--space-3);
+		border-radius: var(--radius-md);
+		border: 1px solid var(--border);
+		border-left: 3px solid var(--border-strong);
+		background: var(--surface);
+		box-shadow: var(--shadow-sm);
+		font-size: var(--text-sm);
 	}
-	li {
+	.note-card.kind-goal {
+		border-left-color: var(--accent);
+	}
+	.note-card.kind-rule {
+		border-left-color: var(--info);
+	}
+	.note-card.pinned {
+		background: var(--accent-soft);
+	}
+	.note-card.out {
+		opacity: 0.6;
+	}
+	.note-card.faded {
+		box-shadow: none;
+		border-left-width: 1px;
+		background: var(--bg-sunken);
+		color: var(--text-muted);
+		font-size: var(--text-xs);
+	}
+	.card-head {
 		display: flex;
 		align-items: flex-start;
-		gap: var(--space-2);
-		font-size: var(--text-sm);
-		min-width: 0;
+		justify-content: space-between;
+		gap: var(--space-1);
 	}
-	li.out {
-		opacity: 0.5;
-	}
-	.body {
-		flex: 1;
-		min-width: 0;
+	.badges {
 		display: flex;
-		flex-direction: column;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+		min-width: 0;
 	}
 	.text {
+		margin: 0;
 		overflow-wrap: anywhere;
+		white-space: pre-wrap;
 	}
-	.meta {
+	.card-foot {
+		margin-top: auto;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+		padding-top: var(--space-1);
+		border-top: 1px solid var(--border);
+	}
+	.ident {
+		min-width: 0;
 		font-size: var(--text-xs);
 		color: var(--text-faint);
-		overflow-wrap: anywhere;
-	}
-	code {
-		font-size: inherit;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.acts {
 		display: flex;
 		flex-shrink: 0;
 	}
+	.sub summary {
+		cursor: pointer;
+		font-size: var(--text-xs);
+		color: var(--text-muted);
+		margin-bottom: var(--space-2);
+	}
 	.add {
 		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-1);
-		align-items: center;
-	}
-	.add :global(.grow),
-	li :global(.grow) {
-		flex: 1;
-		min-width: 8rem;
-	}
-	.badge {
-		margin-left: var(--space-1);
-		padding: 0 var(--space-1);
-		border-radius: var(--radius-sm);
-		background: var(--surface-2);
-		color: var(--text-muted);
-	}
-	.badge.warn {
-		background: var(--warning-soft);
-		color: var(--warning);
-	}
-	.sub summary {
-		font-size: var(--text-xs);
-		color: var(--text-muted);
-	}
-	.sub ul {
-		margin-top: var(--space-1);
-	}
-	.sub li {
-		font-size: var(--text-xs);
-		color: var(--text-muted);
+		flex-direction: column;
+		gap: var(--space-3);
 	}
 </style>
