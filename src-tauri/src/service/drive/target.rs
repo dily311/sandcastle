@@ -596,6 +596,7 @@ mod tests {
 
     #[tokio::test]
     async fn drive_target_round_trip_with_chunks_and_token_refresh() {
+        let _lock = auth::TEST_LOCK.lock().await;
         let (base, state) = fake::start().await;
         auth::set_refresh_for_test("rt-1");
         let client = Client {
@@ -662,6 +663,7 @@ mod tests {
     #[tokio::test]
     async fn sync_run_over_fake_drive() {
         use crate::service::data::sync_run;
+        let _lock = auth::TEST_LOCK.lock().await;
         let (base, _state) = fake::start().await;
         auth::set_refresh_for_test("rt-1");
         let client = Client {

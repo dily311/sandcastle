@@ -62,6 +62,21 @@ fn copy_entry_limited<R: Read>(entry: R, out: &Path, name: &str, max_bytes: u64)
     Ok(written)
 }
 
+/// 시스템 임시 폴더의 임시 파일. Windows에서는 백신이 방금 지운 임시 파일을 잡고 있으면 만들기가 잠깐
+/// "액세스가 거부되었습니다"(os error 5)로 실패할 수 있어 몇 번 다시 해 본다 (동기화 중 가끔 실패하던 원인)
+pub fn temp_file() -> std::io::Result<tempfile::NamedTempFile> {
+    let mut wait = 10;
+    loop {
+        match tempfile::NamedTempFile::new() {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && wait <= 160 => {
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                wait *= 2;
+            }
+            r => return r,
+        }
+    }
+}
+
 pub fn zip_err(e: impl std::fmt::Display) -> AppError {
     AppError::archive(ErrorCode::ArchiveInvalid, e.to_string())
 }

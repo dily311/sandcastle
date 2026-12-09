@@ -302,6 +302,11 @@ pub async fn disconnect(http: &reqwest::Client, ep: &Endpoints) -> Result<()> {
     Ok(())
 }
 
+/// 토큰 캐시(`ACCESS`)와 keyring의 refresh token은 전역이라, 이것을 쓰는 시험은 이 잠금을 잡고 하나씩 돈다
+/// (병렬로 돌면 다른 시험이 캐시를 비워 토큰 요청 횟수가 달라짐)
+#[cfg(test)]
+pub(crate) static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[cfg(test)]
 pub(crate) fn set_refresh_for_test(v: &str) {
     SecretStore::set(REFRESH_KEY, v).unwrap();
@@ -323,6 +328,7 @@ mod tests {
 
     #[test]
     fn android_token_is_used_until_it_expires_then_asks_again() {
+        let _lock = TEST_LOCK.blocking_lock();
         set_refresh_for_test("x");
         let _ = SecretStore::delete(REFRESH_KEY);
         assert!(use_android_token("").is_err());

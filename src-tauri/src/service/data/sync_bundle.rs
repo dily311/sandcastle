@@ -292,7 +292,7 @@ pub async fn write_bundle(
             crate::db::schema::quote(&t)
         );
         let mut stream = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql)).bind(since).fetch(&mut *conn);
-        let mut out = std::io::BufWriter::new(tempfile::NamedTempFile::new()?);
+        let mut out = std::io::BufWriter::new(archive::temp_file()?);
         let mut count = 0u64;
         while let Some(r) = futures::TryStreamExt::try_next(&mut stream).await? {
             let mut v: Value = serde_json::from_str(&r).map_err(|e| AppError::internal(format!("{t} 행을 읽지 못함: {e}")))?;
@@ -487,7 +487,7 @@ impl Bundle {
     /// 한 테이블의 행을 나눠서 읽는 읽개 (메모리가 행 수에 비례하지 않게, 1-F-3). 묶음 안의 파일을 임시 파일로 풀어 한 줄씩 읽는다
     pub fn row_reader(&mut self, table: &str) -> Result<RowReader> {
         let empty = !self.manifest.tables.contains_key(table);
-        let mut tmp = tempfile::NamedTempFile::new()?;
+        let mut tmp = archive::temp_file()?;
         if !empty {
             let mut entry = self
                 .archive
