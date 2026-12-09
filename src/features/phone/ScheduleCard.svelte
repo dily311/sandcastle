@@ -88,7 +88,6 @@
 {#if plugins.on("schedule") || canProactive}
 	<section class="sched-card sc-phone-schedule-card" aria-label={$_("phoneSchedule.cardAria")}>
 		{#if plugins.on("schedule")}
-		<div class="now"><ScheduleDot {characterId} /></div>
 		{#if slots.length}
 			<div class="week" role="tablist" aria-label={$_("phoneSchedule.dayPick")}>
 				{#each WEEK as d (d)}
@@ -130,17 +129,12 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
-		width: min(100%, 320px);
-		margin: var(--space-2) auto 0;
 		padding: var(--space-3);
 		border-radius: var(--radius-lg);
 		background: color-mix(in oklab, var(--surface) 80%, transparent);
 		text-align: left;
 	}
-	.now {
-		display: flex;
-		justify-content: center;
-	}
+
 	ul {
 		display: flex;
 		flex-direction: column;
@@ -201,8 +195,6 @@
 	}
 	.what {
 		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.none {
 		margin: 0;
