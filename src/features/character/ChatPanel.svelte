@@ -538,30 +538,24 @@
 		<BranchTree {conv} {onopen} />
 	{:else if panel.tab === "toc"}
 		<div class="toc-wrap">
-			<div class="toc-bar">
-				<span class="toc-title">{showBookmarks ? $_("chatView.tabBookmarks") : $_("chatView.tabToc")}</span>
-				<IconButton label={$_("chatView.tabBookmarks")} size="sm" active={showBookmarks} onclick={() => (showBookmarks = !showBookmarks)}>
-					<Bookmark />
-				</IconButton>
-			</div>
-			{#if showBookmarks}
-				<ol class="marks">
-					{#each [...marks].reverse() as b (b.id)}
-						<li class:dim={!onShownSwipe(b)}>
-							<button class="mark" onclick={() => onjump(b.messageId, b)} title={onShownSwipe(b) ? $_("chatPanel.jumpToTextTitle") : $_("chatPanel.jumpOtherSwipeTitle")} disabled={!msgNo.has(b.messageId)}>
-								<span class="mtext">{b.text}</span>
-								<span class="mmeta">{msgNo.has(b.messageId) ? `#${msgNo.get(b.messageId)}` : $_("chatPanel.deletedMsg")}{swipeLabel(b) ? ` · ${swipeLabel(b)}` : ""} · {new Date(b.createdAt).toLocaleDateString()}</span>
-							</button>
-							{#if oncard}<IconButton label={$_("chatPanel.makeCardAria")} size="sm" onclick={() => oncard(b)}><IdCard /></IconButton>{/if}
-							<IconButton label={$_("chatPanel.removeMarkAria")} size="sm" onclick={() => bookmarks.remove(conv, b.id)}><X /></IconButton>
-						</li>
-					{:else}
-						<li class="none"><Bookmark /><br />{$_("chatPanel.noMarksHint")}</li>
-					{/each}
-				</ol>
-			{:else}
-				<ChatTocTab {conv} {session} {chapters} {reading} {onjump} />
-			{/if}
+			<ChatTocTab {conv} {session} {chapters} {reading} {onjump} bind:showBookmarks>
+				{#snippet bookmarksView()}
+					<ol class="marks">
+						{#each [...marks].reverse() as b (b.id)}
+							<li class:dim={!onShownSwipe(b)}>
+								<button class="mark" onclick={() => onjump(b.messageId, b)} title={onShownSwipe(b) ? $_("chatPanel.jumpToTextTitle") : $_("chatPanel.jumpOtherSwipeTitle")} disabled={!msgNo.has(b.messageId)}>
+									<span class="mtext">{b.text}</span>
+									<span class="mmeta">{msgNo.has(b.messageId) ? `#${msgNo.get(b.messageId)}` : $_("chatPanel.deletedMsg")}{swipeLabel(b) ? ` · ${swipeLabel(b)}` : ""} · {new Date(b.createdAt).toLocaleDateString()}</span>
+								</button>
+								{#if oncard}<IconButton label={$_("chatPanel.makeCardAria")} size="sm" onclick={() => oncard(b)}><IdCard /></IconButton>{/if}
+								<IconButton label={$_("chatPanel.removeMarkAria")} size="sm" onclick={() => bookmarks.remove(conv, b.id)}><X /></IconButton>
+							</li>
+						{:else}
+							<li class="none"><Bookmark /><br />{$_("chatPanel.noMarksHint")}</li>
+						{/each}
+					</ol>
+				{/snippet}
+			</ChatTocTab>
 		</div>
 	{:else if panel.tab === "memory"}
 		<div class="panel-body">
@@ -982,19 +976,6 @@
 		flex-direction: column;
 		min-height: 0;
 		height: 100%;
-	}
-	.toc-bar {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: var(--space-2) var(--space-3);
-		border-bottom: 1px solid var(--border);
-		flex: none;
-	}
-	.toc-title {
-		font-size: var(--text-xs);
-		font-weight: 600;
-		color: var(--text-muted);
 	}
 	.sched-batch-bar {
 		display: flex;

@@ -1,5 +1,7 @@
 <script lang="ts">
 	// 대화 오른쪽 패널 > 목차 탭 (감사 A-01: ChatPanel.svelte에서 책임 분리)
+	import type { Snippet } from "svelte";
+	import { tick } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { Bookmark, ChevronDown, ChevronsDownUp, ChevronsUpDown, Pencil, Search, X } from "@lucide/svelte";
 	import { ContextMenu, IconButton, Input, type MenuItem } from "$shared/ui";
@@ -15,13 +17,32 @@
 		chapters,
 		reading = null,
 		onjump,
+		showBookmarks = $bindable(false),
+		bookmarksView,
 	}: {
 		conv: Conversation;
 		session: ChatSession;
 		chapters: Record<string, number>;
 		reading?: string | null;
 		onjump: (messageId: string, mark?: ChatBookmark) => void;
+		/** 북마크 목록을 보는 중 (머리줄의 북마크 아이콘) */
+		showBookmarks?: boolean;
+		/** 북마크 목록 (대화 패널이 그림) */
+		bookmarksView?: Snippet;
 	} = $props();
+
+	/** 검색 칸 (머리줄의 돋보기로 열고 닫음, 닫으면 검색어도 비움) */
+	let searchOpen = $state(false);
+	let searchBox = $state<HTMLDivElement>();
+	async function toggleSearch() {
+		showBookmarks = false;
+		searchOpen = !searchOpen;
+		if (!searchOpen) tocQuery = "";
+		else {
+			await tick();
+			searchBox?.querySelector("input")?.focus();
+		}
+	}
 
 	const marks = $derived(bookmarksOf(conv));
 	const msgNo = $derived(new Map(session.messages.map((m, i) => [m.id, i + 1])));
@@ -119,20 +140,35 @@
 	}
 </script>
 
-<div class="toc-search">
-	<Input bind:value={tocQuery} placeholder={$_("chatPanel.tocSearchPlaceholder")} aria-label={$_("chatPanel.tocSearchAria")}>
-		{#snippet leading()}<Search />{/snippet}
-	</Input>
-	{#if hasChapters}
+<div class="toc-bar">
+	<span class="toc-title">{showBookmarks ? $_("chatView.tabBookmarks") : $_("chatView.tabToc")}</span>
+	<span class="tools">
+		<IconButton label={$_("chatPanel.tocSearchAria")} size="sm" active={searchOpen && !showBookmarks} onclick={() => void toggleSearch()}><Search /></IconButton>
 		{#if folded.size}
-			<IconButton label={$_("chatPanel.expandAllAria")} size="sm" onclick={() => (folded = new Set())}><ChevronsUpDown /></IconButton>
+			<IconButton label={$_("chatPanel.expandAllAria")} size="sm" disabled={showBookmarks || !hasChapters} onclick={() => (folded = new Set())}><ChevronsUpDown /></IconButton>
 		{:else}
-			<IconButton label={$_("chatPanel.collapseAllAria")} size="sm" onclick={() => (folded = new Set(toc.filter((t) => t.kind === "chapter").map((t) => t.id)))}>
+			<IconButton
+				label={$_("chatPanel.collapseAllAria")}
+				size="sm"
+				disabled={showBookmarks || !hasChapters}
+				onclick={() => (folded = new Set(toc.filter((t) => t.kind === "chapter").map((t) => t.id)))}
+			>
 				<ChevronsDownUp />
 			</IconButton>
 		{/if}
-	{/if}
+		<IconButton label={$_("chatView.tabBookmarks")} size="sm" active={showBookmarks} onclick={() => (showBookmarks = !showBookmarks)}><Bookmark /></IconButton>
+	</span>
 </div>
+{#if showBookmarks}
+	{@render bookmarksView?.()}
+{:else}
+{#if searchOpen}
+	<div class="toc-search" bind:this={searchBox}>
+		<Input bind:value={tocQuery} placeholder={$_("chatPanel.tocSearchPlaceholder")} aria-label={$_("chatPanel.tocSearchAria")}>
+			{#snippet leading()}<Search />{/snippet}
+		</Input>
+	</div>
+{/if}
 <ol class="toc" bind:this={tocList}>
 	{#each tocShown as t (t.kind + t.id)}
 		{@const cur = t.kind === "msg" ? t.id === reading : t.id === readingChapter}
@@ -164,9 +200,28 @@
 		<li class="none">{tocQuery ? $_("chatPanel.tocNoMatch") : $_("chatPanel.tocEmpty")}</li>
 	{/each}
 </ol>
+{/if}
 <ContextMenu at={tocMenuAt} items={tocMenuItems} label={$_("chatPanel.tocMenuAria")} onclose={() => (tocMenuAt = null)} />
 
 <style>
+	.toc-bar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: var(--space-2) var(--space-3);
+		border-bottom: 1px solid var(--border);
+		flex: none;
+	}
+	.toc-title {
+		font-size: var(--text-xs);
+		font-weight: 600;
+		color: var(--text-muted);
+	}
+	.tools {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+	}
 	.toc-search {
 		padding: var(--space-3) var(--space-3) var(--space-2);
 	}
@@ -242,6 +297,13 @@
 	.toc .chapter {
 		display: flex;
 		align-items: center;
+	}
+	/* 스크롤해도 지금 챕터 제목이 위에 붙어 따라온다 (뒤 챕터가 앞 것을 덮음) */
+	.toc li.chapter {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		background: var(--bg);
 	}
 	.toc .chapter .fold {
 		flex: 0 0 auto;
