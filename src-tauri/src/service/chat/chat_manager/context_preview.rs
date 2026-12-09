@@ -243,6 +243,18 @@ pub(super) async fn enrich_shared_context(
         }
     }
 
+    // AI 메모 (M49): 지금까지의 메모를 대화 뒤 꼬리에 (새 메모가 생겨도 앞부분 캐시가 깨지지 않게)
+    if app.is_some_and(|a| crate::service::memory::ai_notes::enabled(a, conv)) {
+        match crate::service::memory::ai_notes::collect(db, conv, None).await {
+            Ok(live) => {
+                if let Some(block) = crate::service::memory::ai_notes::block(&live, preset_prompts) {
+                    context.dynamic_rules.push(block);
+                }
+            }
+            Err(e) => eprintln!("[ai-notes] 메모를 읽지 못함: {e}"),
+        }
+    }
+
     push_phone_mode_prompt(conv, fallback, context);
     (summary_use, memory_static_hash, memory_static_ids)
 }
@@ -691,6 +703,12 @@ async fn compute_context(
     let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, preset_id.as_deref().unwrap_or_default()).await;
     if let Some(a) = app {
         apply_preview_turn_rules(a, db, &conv, &me, &other, &mut context).await;
+        // AI 메모 규칙 (M49): 보내기와 같게
+        if crate::service::memory::ai_notes::enabled(a, &conv) {
+            context
+                .dynamic_rules
+                .push(crate::service::memory::ai_notes::rule(&other.name, &me.name, &preset_prompts));
+        }
     }
     let var_defs = match app {
         Some(a) => ai_var_defs(a, db, &conv.character_id).await,

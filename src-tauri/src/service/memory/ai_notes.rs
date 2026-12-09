@@ -570,6 +570,95 @@ pub async fn turn_gap_ok(db: &SqlitePool, conversation_id: &str, live: &[LiveNot
     count >= MIN_TURN_GAP
 }
 
+/// `[Notes]` 블록 전체 토큰 상한
+pub const BLOCK_TOKENS: usize = 600;
+/// 그중 `goal`·`rule` 상한 (나머지 최소 150은 `turn` 몫)
+pub const STATE_TOKENS: usize = 450;
+
+fn line(n: &LiveNote) -> String {
+    format!("- [{}|{}] {}", n.kind.as_str(), n.key, n.text)
+}
+
+/// 프롬프트에 넣을 메모 고르기: `goal`·`rule`은 최신부터 450토큰까지, `turn`은 남은 예산에 최신부터. 화면이 "블록 밖" 표시에 쓴다
+pub fn pick_for_block(live: &[LiveNote]) -> (Vec<&LiveNote>, usize) {
+    use crate::service::prompt::token::count_tokens;
+    let mut used = 0;
+    let mut states: Vec<&LiveNote> = vec![];
+    let mut left_out = 0;
+    for n in live.iter().rev().filter(|n| n.kind != NoteKind::Turn) {
+        let t = count_tokens(&line(n));
+        if used + t > STATE_TOKENS {
+            left_out += 1;
+            continue;
+        }
+        used += t;
+        states.push(n);
+    }
+    let mut turns: Vec<&LiveNote> = vec![];
+    for n in live.iter().rev().filter(|n| n.kind == NoteKind::Turn) {
+        let t = count_tokens(&line(n));
+        if used + t > BLOCK_TOKENS {
+            left_out += 1;
+            continue;
+        }
+        used += t;
+        turns.push(n);
+    }
+    // 블록 안에서는 goal → rule → turn, 각각 오래된 것부터
+    let order = |k: NoteKind| match k {
+        NoteKind::Goal => 0,
+        NoteKind::Rule => 1,
+        NoteKind::Turn => 2,
+    };
+    let mut picked: Vec<&LiveNote> = states.into_iter().chain(turns).collect();
+    picked.sort_by_key(|n| (order(n.kind), n.seq.unwrap_or(i64::MAX), n.at));
+    (picked, left_out)
+}
+
+/// `[Notes]` 블록 (메모가 없으면 None)
+pub fn block(live: &[LiveNote], preset: &crate::service::app_prompts::PresetPrompts) -> Option<String> {
+    let (picked, left_out) = pick_for_block(live);
+    if picked.is_empty() {
+        return None;
+    }
+    let mut out = crate::service::app_prompts::memory_notes_header(preset);
+    for n in picked {
+        out.push('\n');
+        out.push_str(&line(n));
+    }
+    if left_out > 0 {
+        out.push_str(&format!("\n(+{left_out} older notes not shown)"));
+    }
+    Some(out)
+}
+
+/// 다시 생성: 바꿀 답변의 메모를 뺀 블록으로 갈아 끼운다 (`enrich_shared_context`는 대상 메시지를 모른다)
+pub async fn rebuild_block_without(
+    db: &SqlitePool,
+    conv: &Conversation,
+    exclude: &str,
+    preset: &crate::service::app_prompts::PresetPrompts,
+    dynamic_rules: &mut Vec<String>,
+) {
+    let header = crate::service::app_prompts::memory_notes_header(preset);
+    let Ok(live) = collect(db, conv, Some(exclude)).await else { return };
+    let new_block = block(&live, preset);
+    match dynamic_rules.iter().position(|r| r.starts_with(&header)) {
+        Some(i) => match new_block {
+            Some(b) => dynamic_rules[i] = b,
+            None => {
+                dynamic_rules.remove(i);
+            }
+        },
+        None => dynamic_rules.extend(new_block),
+    }
+}
+
+/// 메모를 남기는 규칙 (보내기·다시 생성·이어 쓰기·미리보기에서만, 대필·/gen에는 넣지 않음)
+pub fn rule(char_name: &str, user_name: &str, preset: &crate::service::app_prompts::PresetPrompts) -> String {
+    crate::service::app_prompts::memory_notes_rule(char_name, user_name, preset)
+}
+
 #[cfg(test)]
 #[path = "ai_notes_tests.rs"]
 mod tests;

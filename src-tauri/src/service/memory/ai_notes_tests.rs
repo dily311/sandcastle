@@ -301,3 +301,42 @@ async fn collect_follows_visible_messages_and_manual_notes() {
     push(&pool, &id, "user", None).await;
     assert!(turn_gap_ok(&pool, &id, &l).await);
 }
+
+#[test]
+fn block_shows_kind_and_key_in_goal_rule_turn_order() {
+    let l = vec![
+        live(NoteKind::Turn, "inn", "여관 주인이 배신", 1),
+        live(NoteKind::Rule, "spec-format", "번호 목록으로", 2),
+        live(NoteKind::Goal, "find-sister", "언니 찾기", 3),
+    ];
+    let b = block(&l, &crate::service::app_prompts::PresetPrompts::default()).unwrap();
+    let lines: Vec<&str> = b.lines().skip(1).collect();
+    assert_eq!(
+        lines,
+        vec![
+            "- [goal|find-sister] 언니 찾기",
+            "- [rule|spec-format] 번호 목록으로",
+            "- [turn|inn] 여관 주인이 배신"
+        ]
+    );
+    assert!(block(&[], &crate::service::app_prompts::PresetPrompts::default()).is_none());
+}
+
+#[test]
+fn block_caps_goals_and_rules_and_keeps_room_for_turns() {
+    use crate::service::prompt::token::count_tokens;
+    let long = "a long standing rule about how to write things properly ".repeat(3);
+    let mut l: Vec<LiveNote> = (0..40).map(|i| live(NoteKind::Rule, &format!("r{i}"), &format!("{long}{i}"), i)).collect();
+    l.extend((40..44).map(|i| live(NoteKind::Turn, &format!("t{i}"), &format!("turning point number {i}"), i)));
+    let (picked, left_out) = pick_for_block(&l);
+    let state_tokens: usize = picked.iter().filter(|n| n.kind != NoteKind::Turn).map(|n| count_tokens(&line(n))).sum();
+    assert!(state_tokens <= STATE_TOKENS);
+    assert_eq!(picked.iter().filter(|n| n.kind == NoteKind::Turn).count(), 4, "turn 몫이 남는다");
+    assert!(left_out > 0);
+    // 최신 rule이 남는다
+    assert!(picked.iter().any(|n| n.key == "r39"));
+    assert!(!picked.iter().any(|n| n.key == "r0"));
+    let b = block(&l, &crate::service::app_prompts::PresetPrompts::default()).unwrap();
+    assert!(b.ends_with("older notes not shown)"));
+    assert!(count_tokens(&b) <= BLOCK_TOKENS + 60);
+}

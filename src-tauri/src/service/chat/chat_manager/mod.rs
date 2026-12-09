@@ -664,6 +664,11 @@ impl ChatManager {
         if let Some(r) = &appointment_rule {
             context.dynamic_rules.push(r.clone());
         }
+        if notes_on {
+            context
+                .dynamic_rules
+                .push(crate::service::memory::ai_notes::rule(&other.name, &me.name, &preset_prompts));
+        }
 
         // 이번에 보낼 사용자 입력: 새로 쓴 것, 또는 (다시 생성일 때) 기록의 마지막 사용자 메시지
         let (input, already_stored, generation_type) = match (&kind, &target) {
@@ -746,6 +751,10 @@ impl ChatManager {
         .await?;
         let summary_use = summary_use.and_then(|u| serde_json::to_value(&u).ok());
         context_preview::push_memory_summary(&mut memory_summary, &mut context);
+        // AI 메모 (M49): 다시 만드는 답변이 남긴 메모는 블록에서 뺀다
+        if let (true, Some(t)) = (notes_on, &target) {
+            crate::service::memory::ai_notes::rebuild_block_without(db, &conv, &t.id, &preset_prompts, &mut context.dynamic_rules).await;
+        }
 
         // 커뮤니티 플러그인의 프롬프트 블록 (6-D-5). prompt.modify 플러그인이 돌고 있을 때만 화면에 묻고, 늦으면 없이 보낸다
         let plugin_prompt = if crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::COMMUNITY) {
