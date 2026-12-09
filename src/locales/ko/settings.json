@@ -438,6 +438,8 @@
 			"notesLead": "답변을 쓰는 AI가 이야기의 전환점·목표·작업 방식이 생길 때만 짧은 메모를 같이 남기고, 다음 답변부터 참고함. 일반 대화만",
 			"notesOn": "AI 메모 남기기",
 			"notesOnDesc": "추가 AI 호출은 없지만 메모를 쓰는 답변은 출력 토큰이 조금 늘어남. 대화마다 오른쪽 패널 메모리 탭에서 끌 수 있음",
+			"notesRuleDesc": "답변 끝에 메모 태그를 붙이는 규칙. 대화 뒤쪽(매 턴 바뀌는 자리)에 들어감.",
+			"notesHeaderDesc": "지금까지의 메모 블록 머리말.",
 			"profilePromptDesc": "요약 요청에 붙는 프로필 고쳐 쓰기 지시.",
 			"profileHeaderDesc": "대화 기록 앞에 넣는 프로필 블록의 머리말.",
 			"readyTitle": "준비 상태",
@@ -1276,6 +1278,8 @@
 			"utilSlotMemoryReferenceHeader": "요약 참고 자료 머리말",
 			"utilSlotMemoryProfileUpdate": "대화별 프로필 고쳐 쓰기",
 			"utilSlotMemoryProfileHeader": "대화별 프로필 머리말",
+			"utilSlotMemoryNotesRule": "AI 메모 남기기 지시",
+			"utilSlotMemoryNotesHeader": "AI 메모 머리말",
 			"utilSlotSnsLinkMessenger": "SNS 활동 (메신저 답장이 받는 것)"
 		},
 		"presetEditor": {

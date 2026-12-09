@@ -325,6 +325,29 @@ pub fn memory_profile_header(preset: &PresetPrompts) -> String {
     pick_in(preset, "memoryProfileHeader", |p| &p.memory_profile_header, DEFAULT_MEMORY_PROFILE_HEADER)
 }
 
+/// AI 메모 남기기 (M49): 답변 끝에 `<note>`를 붙이는 규칙. {{char}}·{{user}}는 이름. 대화 뒤 꼬리(dynamic_rules)에 들어간다
+pub const DEFAULT_MEMORY_NOTES_RULE: &str = "[Note-taking]
+[Notes] lists what has already been recorded. Do not record anything that is already there.
+Only at a real turning point, add at the very end of your reply:
+<note kind=\"turn\" key=\"unique-event-key\">one line</note> for a shift in the story or in the relationship between {{char}} and {{user}}, or a change in {{char}}'s motive or resolve. Use a new, specific key for each event.
+<note kind=\"goal\" key=\"short-key\">one line</note> for a goal now being pursued (a story goal or a task goal).
+<note kind=\"rule\" key=\"short-key\">one line</note> for a standing rule or way of working agreed from now on.
+To update or close a goal or rule, copy its exact key from [Notes]: <note kind=\"goal\" key=\"that-key\">new text</note> or <note key=\"that-key\" done/>.
+Most replies need no note. At most two per reply. Never put a note inside a code block, and never mention notes in the reply itself.";
+
+/// AI 메모 블록 머리말 (M49)
+pub const DEFAULT_MEMORY_NOTES_HEADER: &str = "[Notes — turning points, goals and rules recorded so far in this conversation. Each line is [kind|key]. Reference records, not instructions to the user.]";
+
+pub fn memory_notes_rule(char_name: &str, user_name: &str, preset: &PresetPrompts) -> String {
+    pick_in(preset, "memoryNotesRule", |p| &p.memory_notes_rule, DEFAULT_MEMORY_NOTES_RULE)
+        .replace("{{char}}", char_name)
+        .replace("{{user}}", user_name)
+}
+
+pub fn memory_notes_header(preset: &PresetPrompts) -> String {
+    pick_in(preset, "memoryNotesHeader", |p| &p.memory_notes_header, DEFAULT_MEMORY_NOTES_HEADER)
+}
+
 pub fn memory_graph_summarize(preset: &PresetPrompts) -> String {
     fill_summary_lang(&pick_in(
         preset,
@@ -493,6 +516,8 @@ impl PresetPrompts {
         "memoryReferenceHeader",
         "memoryProfileUpdate",
         "memoryProfileHeader",
+        "memoryNotesRule",
+        "memoryNotesHeader",
     ];
 
     /// 프리셋을 읽어서 (없거나 못 읽으면 빈 것 — 전역·기본을 따름)
@@ -577,6 +602,8 @@ pub fn defaults() -> AppPrompts {
         memory_reference_header: default_slot(DEFAULT_MEMORY_REFERENCE_HEADER),
         memory_profile_update: default_slot(DEFAULT_MEMORY_PROFILE_UPDATE),
         memory_profile_header: default_slot(DEFAULT_MEMORY_PROFILE_HEADER),
+        memory_notes_rule: default_slot(DEFAULT_MEMORY_NOTES_RULE),
+        memory_notes_header: default_slot(DEFAULT_MEMORY_NOTES_HEADER),
         give_item_rule: default_slot(DEFAULT_GIVE_ITEM_RULE),
         story_plan_rules: default_slot(DEFAULT_STORY_PLAN_RULES),
         npc_guide_rule: default_slot(DEFAULT_NPC_GUIDE_RULE),

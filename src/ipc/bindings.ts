@@ -1074,6 +1074,10 @@ export type AppPrompts_Deserialize = {
 	memoryProfileUpdate?: PromptSlot,
 	/**  대화별 프로필 블록 머리말 (5-P-12, 영어 기본값) */
 	memoryProfileHeader?: PromptSlot,
+	/**  AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름) */
+	memoryNotesRule?: PromptSlot,
+	/**  AI 메모 블록 머리말 (M49, 영어 기본값) */
+	memoryNotesHeader?: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule?: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
@@ -1159,6 +1163,10 @@ export type AppPrompts_Serialize = {
 	memoryProfileUpdate: PromptSlot,
 	/**  대화별 프로필 블록 머리말 (5-P-12, 영어 기본값) */
 	memoryProfileHeader: PromptSlot,
+	/**  AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름) */
+	memoryNotesRule: PromptSlot,
+	/**  AI 메모 블록 머리말 (M49, 영어 기본값) */
+	memoryNotesHeader: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */

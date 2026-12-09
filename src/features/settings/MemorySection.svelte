@@ -231,6 +231,12 @@
 			<Row label={$_("settings.memorySec.notesOn")} desc={$_("settings.memorySec.notesOnDesc")} nowrap>
 				<Switch checked={cur.memory.aiNotes} label={$_("settings.memorySec.notesOn")} hideLabel onchange={(v) => save("memory", { aiNotes: v })} />
 			</Row>
+			{#if cur.memory.aiNotes}
+				<Fold summary={$_("settings.memorySec.promptsFold")}>
+					<PromptSlotEditor key="memoryNotesRule" desc={$_("settings.memorySec.notesRuleDesc")} vars={"{{char}} · {{user}}"} />
+					<PromptSlotEditor key="memoryNotesHeader" desc={$_("settings.memorySec.notesHeaderDesc")} />
+				</Fold>
+			{/if}
 		</Group>
 		{#if usesEmbedding}
 			<div id="mem-embed" class="anchor">
