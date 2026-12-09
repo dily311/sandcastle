@@ -5,6 +5,7 @@
 	import { ChevronRight } from "@lucide/svelte";
 	import { Button, HelpTip, Textarea } from "$shared/ui";
 	import { toasts } from "$shared/stores/toast.svelte";
+	import { call, commands } from "$shared/ipc/client";
 	import { library, type Conversation } from "$features/character/library.svelte";
 
 	let { conv, reloadKey = 0 }: { conv: Conversation; reloadKey?: number } = $props();
@@ -15,15 +16,22 @@
 	let open = $state(false);
 	let character = $state("");
 	let persona = $state("");
-	// 다인봇 출연진마다 지금 상태 (M48-10): 요약이 받아 온 사람만 보인다
+	// 다인봇 출연진마다 지금 상태 (M48-10): 지금 나오는 출연진 모두 + 요약이 받아 온 사람. 비우면 원본 설명
 	let cast = $state<Record<string, string>>({});
 	const savedCast = $derived(Object.fromEntries(Object.entries(saved?.cast ?? {}).filter(([, v]) => !!v?.trim())) as Record<string, string>);
+	/** 지금 대화방에 나오는 출연진 이름 → 원본 설명 */
+	let roomCast = $state<Record<string, string>>({});
+	const castNames = $derived([...new Set([...Object.keys(roomCast), ...Object.keys(savedCast)])]);
+	async function loadCast() {
+		const r = await call(commands.getRoomCast(conv.id), { source: "profile", silent: true }).catch(() => null);
+		roomCast = r?.enabled ? Object.fromEntries(r.members.filter((m) => m.enabled && !m.offHere && m.name.trim()).map((m) => [m.name.trim(), m.description])) : {};
+	}
 	let busy = $state(false);
 
 	function fill() {
 		character = saved?.character ?? "";
 		persona = saved?.persona ?? "";
-		cast = { ...savedCast };
+		cast = { ...Object.fromEntries(Object.keys(roomCast).map((n) => [n, ""])), ...savedCast };
 	}
 	$effect(() => {
 		void saved;
@@ -33,8 +41,12 @@
 		void reloadKey;
 		if (open) void library.refresh(conv.id);
 	});
+	$effect(() => {
+		void conv.id;
+		if (open) void loadCast();
+	});
 
-	const castDirty = $derived(Object.keys(savedCast).some((k) => (cast[k] ?? "").trim() !== savedCast[k].trim()));
+	const castDirty = $derived(castNames.some((k) => (cast[k] ?? "").trim() !== (savedCast[k] ?? "").trim()));
 	const dirty = $derived(character.trim() !== (saved?.character ?? "").trim() || persona.trim() !== (saved?.persona ?? "").trim() || castDirty);
 	const hasAny = $derived(!!saved?.character?.trim() || !!saved?.persona?.trim() || Object.keys(savedCast).length > 0);
 	const when = $derived(saved?.updatedAt ? new Date(saved.updatedAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "");
@@ -45,7 +57,7 @@
 			const c = character.trim();
 			const p = persona.trim();
 			// 빈 칸은 지운다 (원본 설명을 씀). meta는 json_patch라 null이 그 이름을 지운다
-			const castPatch = Object.fromEntries(Object.keys(savedCast).map((k) => [k, (cast[k] ?? "").trim() || null]));
+			const castPatch = Object.fromEntries(castNames.map((k) => [k, (cast[k] ?? "").trim() || null]));
 			const anyCast = Object.values(castPatch).some((v) => !!v);
 			await library.patchMeta(conv.id, {
 				memoryProfile: c || p || anyCast ? { character: c || null, persona: p || null, cast: castPatch, updatedAt: Date.now() } : null,
@@ -92,10 +104,10 @@
 		<span>{$_("chatPanel.profilePersona")}</span>
 		<Textarea bind:value={persona} rows={4} placeholder={$_("chatPanel.profileEmpty")} />
 	</label>
-	{#each Object.keys(savedCast) as name (name)}
+	{#each castNames as name (name)}
 		<label class="field">
 			<span>{$_("chatPanel.profileCast", { values: { name } })}</span>
-			<Textarea bind:value={cast[name]} rows={4} placeholder={$_("chatPanel.profileEmpty")} />
+			<Textarea bind:value={cast[name]} rows={4} placeholder={roomCast[name]?.trim() || $_("chatPanel.profileEmpty")} />
 		</label>
 	{/each}
 	<div class="bar">

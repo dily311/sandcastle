@@ -498,7 +498,7 @@ pub fn build_extraction_prompt_with_preset(
         ],
         chat_options: ChatOptions {
             temperature: Some(0.2),
-            max_tokens: Some(1500),
+            max_tokens: Some(crate::service::memory::reference::output_tokens()),
             stream: false,
             ..Default::default()
         },
@@ -1275,10 +1275,10 @@ pub async fn run_extract_batch(
         attach_story_request(&mut prompt, st, preset);
         add_story_fields(&mut schema);
         // 요약·롤업·인용까지 한 번에 받으므로 출력 몫을 늘린다
-        prompt.chat_options.max_tokens = Some(3000);
+        prompt.chat_options.max_tokens = Some(crate::service::memory::reference::output_tokens());
         if st.profile.is_some() {
             add_profile_fields(&mut schema);
-            prompt.chat_options.max_tokens = Some(3000 + crate::service::memory::profile::EXTRA_OUTPUT_TOKENS);
+            prompt.chat_options.max_tokens = Some(crate::service::memory::reference::output_tokens() + crate::service::memory::profile::EXTRA_OUTPUT_TOKENS);
         }
         if st.chapters.is_some() {
             crate::service::memory::chapters::add_schema_field(&mut schema);

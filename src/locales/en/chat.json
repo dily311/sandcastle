@@ -367,7 +367,7 @@
 		"phoneNoteHost": "Recent texts and shared memories from {n} phone chats in this chat are included."
 	},
 	"aiNotes": {
-		"heading": "AI notes",
+		"heading": "Short-term memory",
 		"count": "{n}",
 		"hint": "English notes the AI left at turning points, goals and rules while writing replies. Faded cards are over budget or their source is still in the chat history, so they are not in the prompt right now. Pinning only gathers notes at the top so they are easy to find",
 		"empty": "No notes yet",
@@ -532,8 +532,8 @@
 		"inChat": "included in chat",
 		"totalTokens": "total {count}",
 		"memorySkipped": "Memory recall skipped: {reason}",
-		"memoryGraphRecalledLabel": "Recalled from memory graph:",
-		"memoryGraphSkipped": "Memory graph recall skipped: {reason}",
+		"memoryGraphRecalledLabel": "Recalled from long-term memory:",
+		"memoryGraphSkipped": "Long-term memory recall skipped: {reason}",
 		"overLimitNote": "Context limit exceeded. Increase context size or reduce max response tokens.",
 		"nearLimitNote": "Near limit: older messages will be trimmed. Keep key details in Memo.",
 		"basisLast": "Based on last sent prompt",
@@ -1105,7 +1105,7 @@
 		"memNoHits": "No matches found (chats must be indexed first).",
 		"memUntitled": "(Untitled)",
 		"memStale": "Stale",
-		"mgHeading": "Memory Graph",
+		"mgHeading": "Long-term Memory",
 		"mgAddBtn": "Add Manual",
 		"mgAddPlaceholder": "Enter a concise fact, promise, or relationship (1-2 sentences)",
 		"mgKeywordsPlaceholder": "Keywords (comma-separated)",
@@ -1492,6 +1492,10 @@
 	"memoryStory": {
 		"status": "Organized {done}/{total} · {next} until next",
 		"autoOff": "Auto off",
+		"rollupEdit": "Edit story so far",
+		"rollupDone": "Done editing",
+		"chunksHeading": "{count} summary chunks",
+		"running": "Building memories…",
 		"progress": "{chunks} chunks saved · {messages} messages done",
 		"makeBtn": "Build memory",
 		"nowBtn": "Organize now",
@@ -1511,8 +1515,6 @@
 		"stale": "Source changed",
 		"resummarize": "Redo",
 		"moreAria": "More",
-		"showChunks": "Show summary chunks ({count})",
-		"hideChunks": "Hide summary chunks",
 		"staleNotice": "{count} chunks have edited sources (sent as raw text from there)"
 	},
 	"cast": {

@@ -152,7 +152,7 @@ let pluginSetting = {
 	},
 	quickReply: { sets: [] as unknown[] },
 	phone: { apiProfileId: null as string | null, presetId: null as string | null },
-	memory: { mode: "simple" as "simple" | "advanced", apiProfileId: null as string | null, model: "", dimensions: null as number | null, tokenCap: 200000, docPrefix: "", queryPrefix: "", autoRecall: false, recallTokens: 1500, recallTopK: 4, recallScope: "character", summaryLanguage: "", summarySendCharacter: false, summarySendPersona: false, summarySendWorldInfo: false, profileUpdate: false, profileReplace: false, aiNotes: false, autoChapters: false },
+	memory: { mode: "simple" as "simple" | "advanced", apiProfileId: null as string | null, model: "", dimensions: null as number | null, tokenCap: 200000, docPrefix: "", queryPrefix: "", autoRecall: false, recallTokens: 1500, recallTopK: 4, recallScope: "character", summaryLanguage: "", summarySendCharacter: false, summarySendPersona: false, summarySendWorldInfo: false, profileUpdate: false, profileReplace: false, aiNotes: false, autoChapters: false, summaryOutputTokens: 3000 },
 	summary: { apiProfileId: null as string | null },
 	memoryGraph: {
 		apiProfileId: null as string | null,

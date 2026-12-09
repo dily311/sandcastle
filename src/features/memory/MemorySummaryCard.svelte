@@ -4,7 +4,7 @@
 	// 줄거리(롤업)는 접어 두고, 조각 목록·처음부터 다시는 ⋯ 메뉴로.
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Ellipsis, ListOrdered, RotateCcw, Sparkles } from "@lucide/svelte";
+	import { Check, Ellipsis, Pencil, RotateCcw, Sparkles } from "@lucide/svelte";
 	import type { SummaryChunk_Serialize, SummaryStatus_Serialize } from "$ipc/bindings";
 	import { Badge, Button, ContextMenu, IconButton, Textarea, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
@@ -12,6 +12,7 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import type { Conversation } from "$features/character/library.svelte";
+	import { RunningTask } from "./runningTask.svelte";
 
 	let { conv, onopen, onchanged }: { conv: Conversation; onopen?: (conversationId: string, messageId: string) => void; onchanged?: () => void } = $props();
 
@@ -21,7 +22,8 @@
 	let progress = $state<{ chunks: number; messages: number } | null>(null);
 	let rollup = $state("");
 	let rollupBefore = "";
-	let showChunks = $state(false);
+	/** 줄거리 고치는 중 (연필을 눌러야 입력칸) */
+	let editing = $state(false);
 	let menu = $state<{ x: number; y: number; align?: "start" | "end" } | null>(null);
 
 	/** 유효 조각 (처음부터 이어지는 non-stale) */
@@ -43,16 +45,32 @@
 		rollupBefore = last ? last.rollup.trim() || last.text : "";
 		rollup = rollupBefore;
 	}
+	// 탭을 바꿨다 돌아오거나 자동 실행이어도 진행 중인지 보이게 (끝나면 다시 읽고 기억 목록도 새로)
+	const task = new RunningTask("memory_graph", () => conv.id, () => {
+		progress = null;
+		void load();
+		onchanged?.();
+	});
+	const running = $derived(busy || task.running);
 	onMount(() => {
 		let off: (() => void) | undefined;
 		void onEvent<{ conversationId: string; chunksSaved: number; messagesCovered: number }>("memory_summary::progress", (p) => {
-			if (p.conversationId === conv.id) progress = { chunks: p.chunksSaved, messages: p.messagesCovered };
+			if (p.conversationId !== conv.id) return;
+			progress = { chunks: p.chunksSaved, messages: p.messagesCovered };
+			// 조각마다 저장되므로 그때그때 기억 목록·줄거리를 새로 (중간에 끊겨도 저장된 것은 다 보이게)
+			void load();
+			onchanged?.();
 		}).then((u) => (off = u));
-		return () => off?.();
+		return () => {
+			off?.();
+			task.close();
+		};
 	});
 	$effect(() => {
 		void conv.id;
+		progress = null;
 		void load();
+		void task.check();
 	});
 
 	/** 미리보기로 메시지·조각·예상 토큰을 보여주고 확인을 받은 뒤 실행 */
@@ -98,6 +116,7 @@
 		await run();
 	}
 	async function saveRollup() {
+		editing = false;
 		if (!last || rollup.trim() === rollupBefore.trim()) return;
 		await call(commands.saveMemoryRollup(conv.id, rollup), src);
 		await load();
@@ -112,8 +131,7 @@
 		menu = { x: r.right, y: r.bottom + 4, align: "end" };
 	}
 	const menuItems = $derived<MenuItem[]>([
-		{ label: showChunks ? $_("memoryStory.hideChunks") : $_("memoryStory.showChunks", { values: { count: st?.chunks.length ?? 0 } }), icon: ListOrdered, onselect: () => (showChunks = !showChunks) },
-		{ label: $_("memoryStory.remakeBtn"), icon: RotateCcw, danger: true, separator: true, disabled: busy, onselect: () => void remake() },
+		{ label: $_("memoryStory.remakeBtn"), icon: RotateCcw, danger: true, disabled: running, onselect: () => void remake() },
 	]);
 </script>
 
@@ -123,7 +141,7 @@
 			<span class="stat">{$_("memoryStory.status", { values: { done: st.summarized, total: st.total, next: st.untilNext } })}</span>
 			{#if !st.auto}<Badge>{$_("memoryStory.autoOff")}</Badge>{/if}
 			<span class="grow"></span>
-			<Button size="sm" loading={busy} disabled={st.chunks.length > 0 && st.pending === 0} onclick={run}>
+			<Button size="sm" loading={running} disabled={running || (st.chunks.length > 0 && st.pending === 0)} onclick={run}>
 				{#snippet icon()}<Sparkles size={14} />{/snippet}
 				{st.chunks.length === 0 ? $_("memoryStory.makeBtn") : $_("memoryStory.nowBtn")}
 			</Button>
@@ -131,12 +149,13 @@
 				<IconButton size="sm" label={$_("memoryStory.moreAria")} onclick={openMenu}><Ellipsis size={16} /></IconButton>
 			{/if}
 		</div>
-		{#if progress}<p class="note">{$_("memoryStory.progress", { values: { chunks: progress.chunks, messages: progress.messages } })}</p>{/if}
+		{#if progress}<p class="note">{$_("memoryStory.progress", { values: { chunks: progress.chunks, messages: progress.messages } })}</p>
+		{:else if running}<p class="note">{$_("memoryStory.running")}</p>{/if}
 
 		{#if firstStale}
 			<div class="warn">
 				<span>{$_("memoryStory.staleNotice", { values: { count: staleCount } })}</span>
-				<Button size="sm" variant="ghost" disabled={busy} onclick={() => resummarizeFrom(firstStale)}>{$_("memoryStory.resummarize")}</Button>
+				<Button size="sm" variant="ghost" disabled={running} onclick={() => resummarizeFrom(firstStale)}>{$_("memoryStory.resummarize")}</Button>
 			</div>
 		{/if}
 
@@ -146,38 +165,48 @@
 					<span class="lbl">{$_("memoryStory.rollupLabel")}</span>
 					<span class="preview">{last.rollup.trim() || last.text}</span>
 				</summary>
-				<Textarea
-					id="mem-rollup-{conv.id}"
-					aria-label={$_("memoryStory.rollupLabel")}
-					bind:value={rollup}
-					autosize
-					rows={3}
-					maxRows={12}
-					placeholder={$_("memoryStory.rollupPlaceholder")}
-					onblur={saveRollup}
-				/>
-				{#if last.prevRollup != null}
-					<div class="bar"><Button size="sm" variant="ghost" onclick={undoRollup}>{$_("memoryStory.undoBtn")}</Button></div>
+				<div class="rollup-head">
+					<span class="grow"></span>
+					{#if last.prevRollup != null}<Button size="sm" variant="ghost" onclick={undoRollup}>{$_("memoryStory.undoBtn")}</Button>{/if}
+					{#if editing}
+						<IconButton size="sm" label={$_("memoryStory.rollupDone")} onclick={() => (editing = false)}><Check size={16} /></IconButton>
+					{:else}
+						<IconButton size="sm" label={$_("memoryStory.rollupEdit")} onclick={() => (editing = true)}><Pencil size={14} /></IconButton>
+					{/if}
+				</div>
+				{#if editing}
+					<Textarea
+						id="mem-rollup-{conv.id}"
+						aria-label={$_("memoryStory.rollupLabel")}
+						bind:value={rollup}
+						autosize
+						rows={3}
+						maxRows={12}
+						placeholder={$_("memoryStory.rollupPlaceholder")}
+						onblur={saveRollup}
+					/>
+				{:else}
+					<p class="rollup-text">{last.rollup.trim() || last.text}</p>
+				{/if}
+				{#if st.chunks.length}
+					<p class="sub">{$_("memoryStory.chunksHeading", { values: { count: st.chunks.length } })}</p>
+					<ol class="chunks">
+						{#each st.chunks as c (c.id)}
+							<li class:stale={c.stale}>
+								<div class="row">
+									{#if onopen && c.msgIds[0]}
+										<button type="button" class="range" onclick={() => onopen(conv.id, c.msgIds[0])}>#{c.fromSeq}–{c.toSeq}</button>
+									{:else}
+										<span class="range">#{c.fromSeq}–{c.toSeq}</span>
+									{/if}
+									{#if c.stale}<Badge tone="warning">{$_("memoryStory.stale")}</Badge>{/if}
+								</div>
+								<p>{c.text}</p>
+							</li>
+						{/each}
+					</ol>
 				{/if}
 			</details>
-		{/if}
-
-		{#if showChunks && st.chunks.length}
-			<ol class="chunks">
-				{#each st.chunks as c (c.id)}
-					<li class:stale={c.stale}>
-						<div class="row">
-							{#if onopen && c.msgIds[0]}
-								<button type="button" class="range" onclick={() => onopen(conv.id, c.msgIds[0])}>#{c.fromSeq}–{c.toSeq}</button>
-							{:else}
-								<span class="range">#{c.fromSeq}–{c.toSeq}</span>
-							{/if}
-							{#if c.stale}<Badge tone="warning">{$_("memoryStory.stale")}</Badge>{/if}
-						</div>
-						<p>{c.text}</p>
-					</li>
-				{/each}
-			</ol>
 		{/if}
 	</section>
 	<ContextMenu at={menu} items={menuItems} onclose={() => (menu = null)} />
@@ -190,8 +219,7 @@
 		gap: var(--space-2);
 	}
 	.head,
-	.warn,
-	.bar {
+	.warn {
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
@@ -243,8 +271,22 @@
 	.rollup[open] .preview {
 		display: none;
 	}
-	.rollup :global(textarea) {
+	.rollup-head {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
 		margin-top: var(--space-1);
+	}
+	.rollup-text {
+		margin: 0;
+		font-size: var(--text-sm);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.sub {
+		margin: var(--space-3) 0 var(--space-1);
+		font-size: var(--text-xs);
+		color: var(--text-muted);
 	}
 	.chunks {
 		list-style: none;

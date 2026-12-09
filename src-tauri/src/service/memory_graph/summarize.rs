@@ -537,7 +537,7 @@ async fn summarize_only(
         ],
         chat_options: ChatOptions {
             temperature: Some(0.2),
-            max_tokens: Some(1200),
+            max_tokens: Some(crate::service::memory::reference::output_tokens()),
             stream: false,
             ..Default::default()
         },

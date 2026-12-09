@@ -27,6 +27,21 @@ pub struct ReferenceOptions {
     pub profile: bool,
     /// 챕터 자동 나누기 (M53)
     pub chapters: bool,
+    /// 요약·기억 추출 호출의 출력 토큰 상한 (0이면 기본)
+    pub output_tokens: u32,
+}
+
+/// 요약·기억 추출 출력 토큰 상한 기본값과 범위
+pub const DEFAULT_OUTPUT_TOKENS: u32 = 3000;
+pub const MIN_OUTPUT_TOKENS: u32 = 500;
+pub const MAX_OUTPUT_TOKENS: u32 = 32_000;
+
+/// 요약·기억 추출 호출 한 번의 출력 토큰 상한 (설정, 범위 안으로)
+pub fn output_tokens() -> u32 {
+    match options().output_tokens {
+        0 => DEFAULT_OUTPUT_TOKENS,
+        t => t.clamp(MIN_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS),
+    }
 }
 
 impl ReferenceOptions {
@@ -37,6 +52,7 @@ impl ReferenceOptions {
             world_info: cfg.summary_send_world_info,
             profile: cfg.profile_update,
             chapters: cfg.auto_chapters,
+            output_tokens: cfg.summary_output_tokens,
         }
     }
     fn any(&self) -> bool {

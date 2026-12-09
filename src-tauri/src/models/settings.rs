@@ -782,6 +782,8 @@ pub struct MemorySetting {
     pub ai_notes: bool,
     /// 챕터 자동 나누기 (M53): 요약할 때 같은 호출에서 장면이 바뀐 곳과 챕터 제목을 받아 메시지에 붙임. 기본 꺼짐
     pub auto_chapters: bool,
+    /// 요약·기억 추출 호출 한 번의 출력 토큰 상한 (길면 잘려서 사용자가 늘릴 수 있게). 대화별 프로필을 받으면 그만큼 더한다
+    pub summary_output_tokens: u32,
 }
 
 impl Default for MemorySetting {
@@ -806,6 +808,7 @@ impl Default for MemorySetting {
             profile_replace: false,
             ai_notes: false,
             auto_chapters: false,
+            summary_output_tokens: crate::service::memory::reference::DEFAULT_OUTPUT_TOKENS,
         }
     }
 }

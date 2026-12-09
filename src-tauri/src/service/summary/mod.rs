@@ -32,7 +32,7 @@ pub mod hooks;
 mod tests;
 
 pub const FEATURE: &str = "summary";
-/// 응답 몫(요약 글의 최대 토큰)
+/// 요약 글의 목표 길이 (지시의 {max}). 실제 출력 상한은 설정 `summary_output_tokens`
 pub const MAX_OUTPUT_TOKENS: u32 = 600;
 /// 한 번 부를 때 넣는 새 대화의 최대 토큰 (처음 켠 긴 대화·가져온 대화는 이만큼씩 끊어 오래된 것부터)
 pub const RUN_INPUT_CAP: usize = 12_000;
@@ -348,7 +348,8 @@ pub fn build_prompt(prev: &str, edited: bool, new_lines: &str, reference: Option
     };
     PromptMessage {
         chat_options: ChatOptions {
-            max_tokens: Some(MAX_OUTPUT_TOKENS),
+            // {max}는 요약 글의 목표 길이, 실제 상한은 설정 (프로필·챕터까지 받으면 길어져 잘리지 않게)
+            max_tokens: Some(crate::service::memory::reference::output_tokens().max(MAX_OUTPUT_TOKENS)),
             stream: false,
             temperature: Some(0.3),
             ..ChatOptions::default()
@@ -546,7 +547,7 @@ pub async fn run_once(c: &RunCtx<'_>, auto: bool) -> Result<RunOutcome> {
     if let Some(ch) = &chapters_req {
         attach_chapters_request(&mut prompt, ch);
     }
-    let job = CreateTaskRequest::inline(TaskType::MemorySummary, TaskOwner::System, FEATURE, "대화 요약", auto);
+    let job = CreateTaskRequest::inline(TaskType::MemorySummary, TaskOwner::System, FEATURE, "대화 요약", auto).owner_ref(c.conversation_id);
     let res = c
         .tasks
         .run_inline(job, |_| async {

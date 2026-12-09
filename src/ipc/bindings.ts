@@ -4818,6 +4818,8 @@ export type MemorySetting_Deserialize = {
 	aiNotes?: boolean,
 	/**  챕터 자동 나누기 (M53): 요약할 때 같은 호출에서 장면이 바뀐 곳과 챕터 제목을 받아 메시지에 붙임. 기본 꺼짐 */
 	autoChapters?: boolean,
+	/**  요약·기억 추출 호출 한 번의 출력 토큰 상한 (길면 잘려서 사용자가 늘릴 수 있게). 대화별 프로필을 받으면 그만큼 더한다 */
+	summaryOutputTokens?: number,
 };
 
 /**  메모리 플러그인 공통·임베딩 검색 설정. API 프로필·모델·방식은 기기마다 다르므로 통째로 기기 전용 */
@@ -4859,6 +4861,8 @@ export type MemorySetting_Serialize = {
 	aiNotes: boolean,
 	/**  챕터 자동 나누기 (M53): 요약할 때 같은 호출에서 장면이 바뀐 곳과 챕터 제목을 받아 메시지에 붙임. 기본 꺼짐 */
 	autoChapters: boolean,
+	/**  요약·기억 추출 호출 한 번의 출력 토큰 상한 (길면 잘려서 사용자가 늘릴 수 있게). 대화별 프로필을 받으면 그만큼 더한다 */
+	summaryOutputTokens: number,
 };
 
 export type MemoryStatus = {

@@ -367,7 +367,7 @@
 		"phoneNoteHost": "이 대화방에 딸린 폰 대화 {n}개의 최근 문자와 공유 기억이 함께 들어가요."
 	},
 	"aiNotes": {
-		"heading": "AI 메모",
+		"heading": "단기기억",
 		"count": "{n}개",
 		"hint": "답변을 쓰는 AI가 전환점·목표·규칙에서 남긴 영어 메모. 흐린 카드는 예산을 넘었거나 원문이 아직 대화 기록에 있어 지금 프롬프트에 들어가지 않는 것. 고정은 찾기 쉽게 맨 위로 모으는 표시일 뿐",
 		"empty": "아직 메모가 없음",
@@ -532,8 +532,8 @@
 		"inChat": "대화에 포함",
 		"totalTokens": "합계 {count}",
 		"memorySkipped": "메모리 회상 건너뜀: {reason}",
-		"memoryGraphRecalledLabel": "기억 그래프에서 떠올림:",
-		"memoryGraphSkipped": "기억 그래프 회상 건너뜀: {reason}",
+		"memoryGraphRecalledLabel": "장기기억에서 떠올림:",
+		"memoryGraphSkipped": "장기기억 회상 건너뜀: {reason}",
 		"overLimitNote": "컨텍스트 한도를 넘음. 컨텍스트 크기를 늘리거나 응답 길이를 줄여 주세요",
 		"nearLimitNote": "한도에 가까우면 오래된 메시지부터 빠짐. 메모에 꼭 남길 내용을 적어 두면 좋음",
 		"basisLast": "마지막으로 보낸 프롬프트 기준",
@@ -1105,7 +1105,7 @@
 		"memNoHits": "찾은 것 없음 (색인한 대화가 있어야 찾을 수 있음)",
 		"memUntitled": "(제목 없음)",
 		"memStale": "오래됨",
-		"mgHeading": "기억 그래프",
+		"mgHeading": "장기기억",
 		"mgAddBtn": "수동 추가",
 		"mgAddPlaceholder": "기억할 사실·약속·관계를 한두 문장으로 입력",
 		"mgKeywordsPlaceholder": "키워드 (쉼표 구분)",
@@ -1492,6 +1492,10 @@
 	"memoryStory": {
 		"status": "정리됨 {done}/{total} · 다음까지 {next}개",
 		"autoOff": "자동 꺼짐",
+		"rollupEdit": "줄거리 고치기",
+		"rollupDone": "고치기 끝",
+		"chunksHeading": "요약 조각 {count}개",
+		"running": "기억을 만드는 중…",
 		"progress": "조각 {chunks}개 저장 · 메시지 {messages}개 처리",
 		"makeBtn": "기억 만들기",
 		"nowBtn": "지금 정리",
@@ -1511,8 +1515,6 @@
 		"stale": "원문 바뀜",
 		"resummarize": "다시 정리",
 		"moreAria": "더 보기",
-		"showChunks": "요약 조각 보기 ({count})",
-		"hideChunks": "요약 조각 숨기기",
 		"staleNotice": "원문이 바뀐 조각 {count}개 (그 뒤는 원문으로 보냄)"
 	},
 	"cast": {

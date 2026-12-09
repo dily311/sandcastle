@@ -174,6 +174,17 @@
 					onchange={(e) => save("memory", { summaryLanguage: e.currentTarget.value })}
 				/>
 			</Row>
+			<Row label={$_("settings.memorySec.outputTokens")} desc={$_("settings.memorySec.outputTokensDesc")}>
+				<Input
+					type="number"
+					min="500"
+					max="32000"
+					step="500"
+					value={String(cur.memory.summaryOutputTokens)}
+					aria-label={$_("settings.memorySec.outputTokens")}
+					onchange={(e) => save("memory", { summaryOutputTokens: Math.max(500, Math.min(32000, Math.floor(Number(e.currentTarget.value)) || 3000)) })}
+				/>
+			</Row>
 		</Group>
 		{#if hasGraph && readiness}
 			{@const items = [

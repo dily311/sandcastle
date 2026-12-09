@@ -196,7 +196,7 @@ async fn auto_summary_runs_only_when_due_as_one_auto_task_and_rolls_forward() {
         user.starts_with("[기존 요약]\n(없음)") && user.contains("사건 0 ") && !user.contains("사건 39 "),
         "오래된 것부터, 창 안은 제외"
     );
-    assert_eq!(sent["max_tokens"], MAX_OUTPUT_TOKENS);
+    assert_eq!(sent["max_tokens"], crate::service::memory::reference::DEFAULT_OUTPUT_TOKENS);
     let r = get(&e.db, "c").await.unwrap().unwrap();
     assert_eq!(
         (r.covered_count, r.rev, r.text.as_str(), r.edited_by_user),
