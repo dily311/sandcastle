@@ -236,6 +236,123 @@ fn validate_node(schema: &Value, v: &Value, path: &str, out: &mut Vec<String>) {
 }
 
 // ---------------------------------------------------------------------------
+// 고치기 (싼 모델이 형식을 조금 틀려도 받아서 쓴다)
+// ---------------------------------------------------------------------------
+
+/// 값을 스키마에 맞게 고친다: 스키마에 없는 항목은 빼고, 형이 틀린 항목은 null(허용될 때) 또는 빼고,
+/// 배열에서 맞지 않는 항목은 버리고 개수 상한에서 자르며, 빠진 필수 칸은 null·빈 배열로 채울 수 있으면 채운다. 통째로 `{ "type": …, "properties": { 값들 } }`처럼
+/// 스키마 꼴로 감싸 보냈으면 벗겨 낸다. 고친 뒤에도 맞지 않을 수 있으니 부르는 쪽이 다시 검사한다.
+pub fn repair(schema: &Value, value: Value) -> Value {
+    let value = unwrap_schema_echo(schema, value);
+    repair_node(schema, value).unwrap_or(Value::Null)
+}
+
+/// 모델이 값을 스키마 꼴로 감싸 보낸 경우: 최상위에 `properties`(객체)가 있고 스키마의 칸 이름이 그 안에만 있으면 벗긴다
+fn unwrap_schema_echo(schema: &Value, value: Value) -> Value {
+    let Some(props) = schema.get("properties").and_then(Value::as_object) else {
+        return value;
+    };
+    let inner = match &value {
+        Value::Object(map) if !props.contains_key("properties") && !props.keys().any(|k| map.contains_key(k)) => {
+            map.get("properties").filter(|p| p.is_object()).cloned()
+        }
+        _ => None,
+    };
+    match inner {
+        Some(inner) if inner.as_object().is_some_and(|m| props.keys().any(|k| m.contains_key(k))) => inner,
+        _ => value,
+    }
+}
+
+fn allows_null(schema: &Value) -> bool {
+    type_names(schema).is_some_and(|n| n.iter().any(|t| t == "null"))
+}
+
+/// 고친 값. 이 자리에 둘 수 없으면 None
+fn repair_node(schema: &Value, v: Value) -> Option<Value> {
+    if let Some(alts) = schema.get("anyOf").and_then(Value::as_array) {
+        if alts.iter().any(|a| validate(a, &v).is_empty()) {
+            return Some(v);
+        }
+        return alts.iter().find_map(|a| repair_node(a, v.clone()).filter(|r| validate(a, r).is_empty()));
+    }
+    if let Some(names) = type_names(schema) {
+        if !names.iter().any(|n| matches_type(n, &v)) {
+            // 숫자를 글로 보낸 정도는 바로잡는다
+            if let Value::String(s) = &v {
+                if names.iter().any(|n| n == "integer") {
+                    if let Ok(i) = s.trim().parse::<i64>() {
+                        return Some(Value::from(i));
+                    }
+                }
+                if names.iter().any(|n| n == "number") {
+                    if let Ok(f) = s.trim().parse::<f64>() {
+                        return serde_json::Number::from_f64(f).map(Value::Number);
+                    }
+                }
+            }
+            return None;
+        }
+    }
+    if let Some(options) = schema.get("enum").and_then(Value::as_array) {
+        if !options.contains(&v) {
+            return None;
+        }
+    }
+    match v {
+        Value::Object(map) => {
+            let props = schema.get("properties").and_then(Value::as_object);
+            let closed = schema.get("additionalProperties") == Some(&Value::Bool(false));
+            let mut out = serde_json::Map::new();
+            for (k, child) in map {
+                match props.and_then(|p| p.get(&k)) {
+                    Some(child_schema) => match repair_node(child_schema, child) {
+                        Some(c) => {
+                            out.insert(k, c);
+                        }
+                        None if allows_null(child_schema) => {
+                            out.insert(k, Value::Null);
+                        }
+                        None => {}
+                    },
+                    None if closed => {}
+                    None => {
+                        out.insert(k, child);
+                    }
+                }
+            }
+            // 빠진 필수 칸: null이나 빈 배열로 둘 수 있으면 채운다 (아니면 그대로 빠진 채 — 검사에서 걸림)
+            for r in schema.get("required").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                if out.contains_key(r) {
+                    continue;
+                }
+                let Some(child_schema) = props.and_then(|p| p.get(r)) else { continue };
+                if allows_null(child_schema) {
+                    out.insert(r.to_string(), Value::Null);
+                } else if type_names(child_schema).is_some_and(|n| n.iter().any(|t| t == "array")) {
+                    out.insert(r.to_string(), Value::Array(vec![]));
+                }
+            }
+            Some(Value::Object(out))
+        }
+        Value::Array(items) => {
+            let mut out: Vec<Value> = match schema.get("items") {
+                Some(item_schema) => items
+                    .into_iter()
+                    .filter_map(|i| repair_node(item_schema, i).filter(|r| validate(item_schema, r).is_empty()))
+                    .collect(),
+                None => items,
+            };
+            if let Some(n) = schema.get("maxItems").and_then(Value::as_u64) {
+                out.truncate(n as usize);
+            }
+            Some(Value::Array(out))
+        }
+        other => Some(other),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 공급자별 변환
 // ---------------------------------------------------------------------------
 

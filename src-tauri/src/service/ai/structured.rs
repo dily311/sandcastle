@@ -1,12 +1,13 @@
 //! 구조화 출력의 앱 쪽 로직 (CLAUDE.md 3-A-3, ADR-013): 네이티브를 못 쓸 때의 대체 지시문, 결과 검증, 잘림 판정.
 //!
 //! 공급자가 스키마를 지켰다고 믿지 않는다 — 네이티브든 대체든 결과는 늘 `parse_output`이 JSON으로 읽고 스키마로 검사한다.
+//! 스키마에 조금 안 맞으면(없는 칸, 틀린 형, enum 밖 값) 고쳐서 받는다 — 요약에 싼 모델을 쓰면 형식을 자주 틀린다.
 //! 실패해도 자동으로 다시 부르지 않는다(이미 쓴 토큰은 청구된다). 호출한 쪽이 `AiStructuredOutputInvalid`의 details를 보고 정한다.
 use serde_json::{json, Value};
 
 use crate::{
     adapter::{
-        schema::{extract_json, validate},
+        schema::{extract_json, repair, validate},
         ResponseSchema, StopKind,
     },
     error::{AppError, ErrorCode, Result},
@@ -37,6 +38,12 @@ pub fn parse_output(raw: &str, stop: StopKind, rs: &ResponseSchema, native: bool
             let p = validate(&rs.schema, &v);
             if p.is_empty() {
                 return Ok(v);
+            }
+            // 싼 모델은 형식을 조금씩 틀린다: 끝까지 온 JSON이면 스키마에 맞게 고쳐 보고, 고친 것이 맞으면 받는다
+            let fixed = repair(&rs.schema, v);
+            if stop != StopKind::MaxTokens && validate(&rs.schema, &fixed).is_empty() {
+                eprintln!("[structured] '{}' 응답을 스키마에 맞게 고쳐 받음: {}", rs.name, p.join("; "));
+                return Ok(fixed);
             }
             p
         }
@@ -85,13 +92,26 @@ mod tests {
         let ok = parse_output("물론이죠!\n```json\n{\"mood\": \"happy\", \"score\": 3}\n```", StopKind::End, &rs(), false).unwrap();
         assert_eq!(ok, json!({ "mood": "happy", "score": 3 }));
 
-        let e = parse_output("{\"mood\": \"angry\", \"extra\": 1}", StopKind::End, &rs(), true).unwrap_err();
+        // 형식을 조금 틀리면 고쳐서 받는다: 없는 칸은 빼고, enum 밖 값은 빼고, 글로 온 숫자는 숫자로
+        let fixed = parse_output("{\"mood\": \"happy\", \"score\": \"4\", \"extra\": 1}", StopKind::End, &rs(), true).unwrap();
+        assert_eq!(fixed, json!({ "mood": "happy", "score": 4 }));
+        // 형이 틀린 선택 칸은 빼고 받는다
+        assert_eq!(
+            parse_output("{\"mood\": \"sad\", \"score\": [1]}", StopKind::End, &rs(), false).unwrap(),
+            json!({ "mood": "sad" })
+        );
+        // 스키마 꼴로 감싸 보낸 것도 벗긴다
+        let wrapped = parse_output("{\"type\": \"object\", \"properties\": {\"mood\": \"sad\"}}", StopKind::End, &rs(), false).unwrap();
+        assert_eq!(wrapped, json!({ "mood": "sad" }));
+
+        // 고쳐도 필수 칸을 채울 수 없으면 받지 않는다
+        let e = parse_output("{\"mood\": \"angry\", \"note\": \"[1, 2]\"}", StopKind::End, &rs(), true).unwrap_err();
         let r = e.to_response();
         assert_eq!(r.code, ErrorCode::AiStructuredOutputInvalid);
         assert!(!r.retryable, "자동으로 다시 부르지 않음");
         let d = r.details.unwrap();
         assert_eq!(d["native"], true);
-        assert!(d["problems"].as_array().unwrap().len() >= 2 && d["raw"].as_str().unwrap().contains("angry"));
+        assert!(d["raw"].as_str().unwrap().contains("[1, 2]"));
 
         let e = parse_output("JSON이 아님", StopKind::End, &rs(), false).unwrap_err().to_response();
         assert_eq!(e.code, ErrorCode::AiStructuredOutputInvalid);
