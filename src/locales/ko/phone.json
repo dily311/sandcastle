@@ -87,6 +87,8 @@
 		"emptyRoomHint": "{name}에게 첫 메시지를 보내보세요.",
 		"emptyRoomPeekHint": "또는 눈 버튼으로 두 사람 대화를 엿보세요.",
 		"partnerFallback": "상대",
+		"unknownContact": "알 수 없음",
+		"orphanReadOnly": "대화 상대가 없어 지난 대화만 볼 수 있어요.",
 		"meFallback": "나",
 		"viewProfileTitle": "{name} 개인 페이지 보기",
 		"editMsgAria": "메시지 편집",

@@ -270,7 +270,8 @@ class PhoneState {
 					o.kind === "character"
 						? m?.owner.kind === "character" && m.owner.id === o.id
 						: !m && (c.personaId === o.id || (!c.personaId && library.convPersonaId(c) === o.id));
-				return mine && !!lookup(this.contactOf(c));
+				// 상대가 없는 대화(캐릭터·페르소나가 지워짐)도 보인다 — "알 수 없음"으로 대화만 (M52-5)
+				return mine;
 			})
 			// 즐겨찾기(5-J-6) 먼저, 그다음 최근 순
 			.sort((a, b) => favorite(b) - favorite(a) || (this.previews[b.id]?.at ?? lastAt(b)) - (this.previews[a.id]?.at ?? lastAt(a)));

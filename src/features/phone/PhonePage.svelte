@@ -492,10 +492,10 @@
 						{@const p = phone.previews[c.id]}
 						{@const host = hostTitle(c)}
 						<li>
-							<button onclick={() => (c.hostConversationId ? nav.go({ page: "phone", app: "messages", convId: c.id }) : w && openChat(w as Who))} oncontextmenu={(e) => roomMenu(e, c)}>
+							<button onclick={() => (c.hostConversationId || !w ? nav.go({ page: "phone", app: "messages", convId: c.id }) : openChat(w as Who))} oncontextmenu={(e) => roomMenu(e, c)}>
 								<Avatar name={w?.name ?? "?"} src={fileSrc(w?.avatar)} fit={w?.avatarFit} color={w?.color} size={46} />
 								<span class="main">
-									<span class="row"><strong>{w?.name ?? c.title}</strong>{#if c.hostConversationId}<span class="host-badge" title={$_("phoneUi.hostBadgeTitle", { values: { title: host } })}>{host || $_("phoneUi.hostBadgeFallback")}</span>{/if}{#if favorite(c)}<Star class="fav" aria-label={$_("phoneUi.favoriteChat")} />{/if}{#if muted(c)}<BellOff class="muted" aria-label={$_("phoneUi.unmuteChat")} />{/if}<span class="time">{when(p?.at ?? lastAt(c))}</span></span>
+									<span class="row"><strong>{w?.name ?? (c.hostConversationId ? c.title : $_("phoneUi.unknownContact"))}</strong>{#if c.hostConversationId}<span class="host-badge" title={$_("phoneUi.hostBadgeTitle", { values: { title: host } })}>{host || $_("phoneUi.hostBadgeFallback")}</span>{/if}{#if favorite(c)}<Star class="fav" aria-label={$_("phoneUi.favoriteChat")} />{/if}{#if muted(c)}<BellOff class="muted" aria-label={$_("phoneUi.unmuteChat")} />{/if}<span class="time">{when(p?.at ?? lastAt(c))}</span></span>
 									<span class="row"><span class="last">{p?.text || $_("phoneUi.startChatHint")}</span>{#if p?.unread}<span class="badge">{p.unread}</span>{/if}</span>
 								</span>
 							</button>

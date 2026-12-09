@@ -87,6 +87,8 @@
 		"emptyRoomHint": "Send your first message to {name}.",
 		"emptyRoomPeekHint": "Or use the eye icon to peek at their conversation.",
 		"partnerFallback": "Contact",
+		"unknownContact": "Unknown",
+		"orphanReadOnly": "This contact no longer exists, so you can only read past messages.",
 		"meFallback": "Me",
 		"viewProfileTitle": "View {name}'s profile",
 		"editMsgAria": "Edit message",

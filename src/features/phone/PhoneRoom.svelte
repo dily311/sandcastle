@@ -77,6 +77,8 @@
 	// 상대(연락처)와 나(폰 주인). 대화방 폰은 전역 폰 주인과 상관없이 그 대화방의 페르소나가 주인
 	const hosted = $derived(!!conv.hostConversationId);
 	const ch = $derived(hosted ? hostedContact(conv) : lookup(phone.contactOf(conv)));
+	/** 상대가 없는 전역 폰 대화 (M52-5): "알 수 없음"으로 지난 대화만 본다 */
+	const orphan = $derived(!hosted && !ch);
 	const me = $derived(hosted ? hostedOwner(conv) : phone.owner);
 	const ownerWho = $derived(hosted ? (me ? { kind: me.kind, id: me.id } : null) : phone.prefs.owner);
 	const characterPhone = $derived(!hosted && phone.isCharacterPhone);
@@ -90,7 +92,7 @@
 	/** 말한 사람의 그림: 대화 상대 → 같은 이름의 캐릭터 카드 → 이름 첫 글자.
 	 *  폰은 정해진 프로필 그림을 쓴다 — `이름|감정` 말머리의 감정 그림은 쓰지 않음 (5-F-2-8) */
 	function speakerLook(name: string | undefined) {
-		if (!name || name === ch?.name) return { name: ch?.name ?? "?", avatar: ch?.avatar ?? null, avatarFit: ch?.avatarFit ?? null, color: ch?.color };
+		if (!name || name === ch?.name) return { name: ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : "?"), avatar: ch?.avatar ?? null, avatarFit: ch?.avatarFit ?? null, color: ch?.color };
 		const c = library.characterByName(name);
 		return { name, avatar: c?.avatar ?? null, avatarFit: c?.avatarFit ?? null, color: undefined };
 	}
@@ -770,7 +772,7 @@
 	<div class="room-bar sc-phone-room-bar">
 		<div class="room-title-wrap">
 			{#if !windowed || embedded}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
-			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong>{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}<ScheduleDot characterId={ch ? scheduleKey(ch.kind, ch.id) : null} /></span>
+			<span class="room-title"><strong>{ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : conv.title)}</strong>{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}<ScheduleDot characterId={ch ? scheduleKey(ch.kind, ch.id) : null} /></span>
 		</div>
 		<span class="bar-btns">
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
@@ -1022,6 +1024,9 @@
 			<button type="button" onclick={() => (sendMode = "normal")}>{$_("common.cancel")}</button>
 		</div>
 	{/if}
+	{#if orphan}
+		<p class="orphan-note" role="note">{$_("phoneUi.orphanReadOnly")}</p>
+	{:else}
 	<form
 		hidden={capturing}
 		class="input sc-phone-input"
@@ -1042,6 +1047,7 @@
 			<button class="send" class:on={!!draft.trim() || pendingImages.length > 0} aria-label={$_("phoneUi.sendAria")} disabled={!draft.trim() && !pendingImages.length}><Send /></button>
 		{/if}
 	</form>
+	{/if}
 	{#if capturing}
 		<PhoneCaptureBar
 			{pickedCount}
@@ -1638,5 +1644,13 @@
 		display: flex;
 		align-items: center;
 		gap: 2px;
+	}
+	.orphan-note {
+		margin: 0;
+		padding: var(--space-3);
+		border-top: 1px solid var(--border);
+		color: var(--text-muted);
+		font-size: var(--text-sm);
+		text-align: center;
 	}
 </style>
