@@ -13,7 +13,6 @@
 	import { browseFolder, matchesAssetVersion, splitFolderPath } from "$shared/utils/assetFolders";
 	import { assetImport } from "./assetImport.svelte";
 	import { library, type CharacterImage } from "./library.svelte";
-	import UtilMacroNote from "./UtilMacroNote.svelte";
 	import { castStore } from "./castStore.svelte";
 	import { splitAssetKey } from "./castLook";
 
@@ -207,9 +206,7 @@
 </script>
 
 <div class="panel-body">
-	{#if plugins.on("chat.images")}
-		<UtilMacroNote presetId={shownPreset} macro="img_inprompt" />
-	{:else}
+	{#if !plugins.on("chat.images")}
 		<p class="faint">{$_("chatPanel.assetsDisabledHint")}</p>
 	{/if}
 	{#if assetImport.busy}<p class="abusy" role="status"><Spinner />{assetImport.busy}</p>{/if}

@@ -474,21 +474,32 @@ fn reasoning_effort_comes_from_the_preset_and_auto_means_unset() {
 }
 
 #[test]
-fn image_rules_go_where_the_preset_puts_img_inprompt() {
+fn image_rules_auto_inject_when_missing_and_follow_img_inprompt_when_placed() {
     let mut c = ctx();
     c.image_prompt = Some("[이미지] {{char}}: 키 {{img_keys}}".into());
     c.image_keys = Some("smile, cry".into());
     c.util_prompts.insert("vars".into(), "[변수] {{char}} hp 3".into());
     c.util_prompts.insert("multi_char".into(), "[여럿]".into());
-    // 자리를 정하지 않으면 들어가지 않는다 (ADR-030 추가 — 앱이 끝에 붙이지 않음)
+    // 프리셋에 {{img_inprompt}}/{{img_keys}}가 없으면 캐릭터 에셋 프롬프트는 charDescription 바로 뒤에 자동 주입된다
     let plain = preset(
-        vec![block("main", "system", "You are {{char}}.", 0), block("chatHistory", "user", "", 1)],
+        vec![
+            block("main", "system", "You are {{char}}.", 0),
+            block("charDescription", "system", "", 1),
+            block("personaDescription", "system", "", 2),
+            block("chatHistory", "user", "", 3),
+        ],
         json!({}),
     );
     let p = PromptManager.build(request(c.clone(), "hi"), Some(&plain)).unwrap();
-    let all: String = shape(&p).into_iter().map(|(_, c)| c).collect();
-    assert!(!all.contains("[이미지]") && !all.contains("[변수]") && !all.contains("[여럿]"), "{all}");
-    // {{img_inprompt}}가 있으면 그 블록 안에서만 (사용자가 앞뒤에 덧붙인 말과 함께), {{img_keys}}도 프리셋에서 쓸 수 있다
+    let s_plain: Vec<_> = shape(&p).into_iter().map(|(_, c)| c).collect();
+    assert_eq!(s_plain.iter().filter(|x| x.contains("[이미지]")).count(), 1, "{s_plain:?}");
+    assert!(s_plain.contains(&"[이미지] Aria: 키 smile, cry".to_string()), "{s_plain:?}");
+    let char_idx = p.messages.iter().position(|m| m.source.as_ref().map(|s| s.kind.as_str()) == Some("character")).unwrap();
+    let img_idx = p.messages.iter().position(|m| m.source.as_ref().map(|s| s.kind.as_str()) == Some("chat_images")).unwrap();
+    assert_eq!(img_idx, char_idx + 1, "캐릭터 설명 바로 뒤에 주입되어야 함");
+    let all_plain: String = s_plain.join("\n");
+    assert!(!all_plain.contains("[변수]") && !all_plain.contains("[여럿]"), "{all_plain}");
+    // {{img_inprompt}}가 있으면 그 블록 안에서만 중복 없이 들어가고, {{img_keys}}도 프리셋에서 쓸 수 있다
     let placed = preset(
         vec![
             block("main", "system", "You are {{char}}.", 0),

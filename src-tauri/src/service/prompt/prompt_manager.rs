@@ -191,9 +191,15 @@ impl PromptManager {
         }
 
         // ---- 고정 내용
-        // 유틸 지시문(이미지·자동 그림·다인봇·변수)은 프리셋 블록의 매크로 자리에만 — 앱이 끝에 붙이지 않는다 (ADR-030 추가)
+        // 유틸 지시문(자동 그림·다인봇·변수)은 프리셋 블록의 매크로 자리에만 — 단, 캐릭터 에셋(chat_images)은
+        // 프리셋에 {{img_inprompt}}/{{img_keys}} 자리가 없을 때 캐릭터 설명(charDescription) 바로 뒤에 자동 주입한다.
         let rules = macros.apply(ctx.system_rules.join("\n").trim());
         let dynamic_rules = macros.apply(ctx.dynamic_rules.join("\n\n").trim());
+        let mut auto_chat_images = if !uses_image_macro(ctx, preset, request.generation_type) {
+            macros.value("img_inprompt").filter(|s| !s.trim().is_empty()).map(str::to_string)
+        } else {
+            None
+        };
         let sections = SectionValues {
             char_description: ctx.character_info.as_deref().map(|s| macros.apply(s)),
             persona_description: Some(macros.apply(&ctx.persona_info)),
@@ -217,7 +223,8 @@ impl PromptManager {
             (context_limit as usize).saturating_sub(options.max_tokens.unwrap_or(0) as usize)
         };
 
-        let mut static_fixed = token_if(&rules);
+        let auto_chat_images_tokens = auto_chat_images.as_deref().map(token_if).unwrap_or(0);
+        let mut static_fixed = token_if(&rules) + auto_chat_images_tokens;
         let mut seen_chat_slot = false;
         let mut layout_tokens = 0usize;
         for slot in &layout {
@@ -237,6 +244,7 @@ impl PromptManager {
         }
         let in_chat_tokens: usize = in_chat.iter().map(|b| token_if(&b.content)).sum();
         let fixed = token_if(&rules)
+            + auto_chat_images_tokens
             + token_if(&dynamic_rules)
             + token_if(&user_message)
             + memory_blocks.iter().map(|l| token_if(&l.1)).sum::<usize>()
@@ -450,6 +458,10 @@ impl PromptManager {
                     section: Section::ChatHistory, ..
                 } => {
                     if !history_placed {
+                        // charDescription 슬롯이 없는 프리셋이면 대화 기록 바로 앞에 자동 주입
+                        if let Some(img_rule) = auto_chat_images.take() {
+                            out.push((PromptRole::System, img_rule, vec![], Some(PromptSource::of("chat_images"))));
+                        }
                         out.extend(memory_blocks.iter().cloned());
                         out.extend(interleave_in_chat(std::mem::take(&mut history), &in_chat, std::mem::take(&mut tail_dynamic)));
                         history_placed = true;
@@ -458,6 +470,11 @@ impl PromptManager {
                 Slot::Section { section, role, label } => {
                     if let Some(v) = sections.get(section) {
                         out.push((role, with_label(label.as_deref(), v), vec![], Some(section.source())));
+                    }
+                    if section == Section::CharDescription {
+                        if let Some(img_rule) = auto_chat_images.take() {
+                            out.push((PromptRole::System, img_rule, vec![], Some(PromptSource::of("chat_images"))));
+                        }
                     }
                 }
             }
@@ -600,6 +617,33 @@ fn default_layout(macros: &Macros, main_override: Option<&str>) -> Vec<Slot> {
 
 /// 글 블록 하나. `{{phone_link}}` 자리가 있으면 그 글은 블록 바로 뒤에 따로 된 메시지로 둔다
 /// (출처를 "폰"/"대화"로 보이고, 블록의 나머지와 섞이지 않게 — 5-H-2)
+fn contains_image_macro(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("{{img_inprompt}}") || lower.contains("{{img_keys}}")
+}
+
+/// 프리셋·캐릭터·규칙 어딘가에 `{{img_inprompt}}` 또는 `{{img_keys}}` 자리가 이미 놓여 있는지
+fn uses_image_macro(ctx: &ChatContext, preset: Option<&LoadedPreset>, generation_type: GenerationType) -> bool {
+    if let Some(p) = preset.filter(|p| !p.blocks.is_empty()) {
+        for b in p.blocks.iter().filter(|b| b.enabled && trigger_matches(&b.triggers_json, generation_type)) {
+            let raw = match ctx.main_prompt.as_deref() {
+                Some(o) if b.identifier.eq_ignore_ascii_case("main") => o,
+                _ => b.content.as_str(),
+            };
+            if contains_image_macro(raw) {
+                return true;
+            }
+        }
+    } else if ctx.main_prompt.as_deref().is_some_and(contains_image_macro) {
+        return true;
+    }
+    ctx.system_rules.iter().any(|r| contains_image_macro(r))
+        || ctx.dynamic_rules.iter().any(|r| contains_image_macro(r))
+        || ctx.character_info.as_deref().is_some_and(contains_image_macro)
+        || contains_image_macro(&ctx.persona_info)
+        || ctx.example_dialogue.as_deref().is_some_and(contains_image_macro)
+}
+
 fn text_slots(role: PromptRole, raw: &str, name: &str, macros: &Macros) -> Vec<Slot> {
     let preset = || PromptSource::named("preset", name);
     let Some(at) = raw.to_ascii_lowercase().find(PHONE_LINK_MACRO) else {
@@ -1014,6 +1058,10 @@ impl Macros {
             extra,
             phone_link: ctx.phone_link.clone(),
         }
+    }
+
+    fn value(&self, key: &str) -> Option<&str> {
+        self.values.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str())
     }
 
     fn apply(&self, text: &str) -> String {

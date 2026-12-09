@@ -28,6 +28,7 @@
 		preset: $_("chatExtra.sources.preset"),
 		world_info: $_("chatExtra.sources.world_info"),
 		system_rules: $_("chatExtra.sources.system_rules"),
+		chat_images: $_("chatExtra.sources.chat_images"),
 		dynamic_rules: $_("chatExtra.sources.dynamic_rules"),
 		character: $_("chatExtra.sources.character"),
 		persona: $_("chatExtra.sources.persona"),

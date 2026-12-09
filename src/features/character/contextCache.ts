@@ -139,6 +139,7 @@ const KNOWN_PREFIX_PARTS = new Set([
   "preset",
   "world_info",
   "system_rules",
+  "chat_images",
   "character",
   "persona",
   "examples",
