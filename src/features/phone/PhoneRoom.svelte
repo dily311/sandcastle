@@ -82,6 +82,13 @@
 	const orphan = $derived(!hosted && !ch);
 	/** HTML 플러그인: 코드 블록 밖 HTML도 말풍선에 그림 (일반 대화와 같은 규칙) */
 	const htmlOn = $derived(plugins.on("html"));
+	/** 상대의 지금 일과 (방 제목 아래 줄). 대화방 안의 폰은 그 화면이 연락처 전체를 받으므로,
+	 *  전역 폰 화면·따로 연 창에서 연 방만 (대화방 폰 상대는 전역 연락처에 없어 따로 받아야 함) */
+	const partnerKey = $derived(ch ? scheduleKey(ch.kind, ch.id) : null);
+	$effect(() => {
+		if (embedded || !partnerKey || !plugins.on("schedule")) return;
+		return phoneSchedule.track([partnerKey]);
+	});
 	const me = $derived(hosted ? hostedOwner(conv) : phone.owner);
 	const ownerWho = $derived(hosted ? (me ? { kind: me.kind, id: me.id } : null) : phone.prefs.owner);
 	const characterPhone = $derived(!hosted && phone.isCharacterPhone);
@@ -775,7 +782,7 @@
 	<div class="room-bar sc-phone-room-bar">
 		<div class="room-title-wrap">
 			{#if !windowed || embedded}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
-			<span class="room-title"><span class="title-row"><strong>{ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : conv.title)}</strong>{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}</span><ScheduleDot characterId={ch ? scheduleKey(ch.kind, ch.id) : null} /></span>
+			<span class="room-title"><span class="title-row"><strong>{ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : conv.title)}</strong>{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}</span><ScheduleDot characterId={partnerKey} /></span>
 		</div>
 		<span class="bar-btns">
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
