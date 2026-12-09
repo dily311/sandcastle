@@ -623,6 +623,12 @@ impl ChatManager {
         if phone_mode {
             let stickers = super::phone_extras::sticker_names(app);
             context.system_rules.push(super::phone_extras::rule(&other.name, &me.name, &stickers));
+            // 지금 폰 시각 (매 분 바뀜 → 대화 뒤 꼬리). 미리 쓰는 선톡은 위에서 보일 시각으로 옮겨 둠
+            let clock = context
+                .phone_clock
+                .clone()
+                .unwrap_or_else(crate::service::prompt::prompt_manager::current_phone_datetime);
+            context.dynamic_rules.push(super::phone_extras::clock_rule(&clock, &other.name, &me.name));
         }
         // 시간·일과·상태에 따라 매 턴/매 분 변하는 규칙은 프롬프트 앞부분 캐시를 깨지 않도록 dynamic_rules(대화 뒤 꼬리)에 넣는다
         match &life {
@@ -639,6 +645,10 @@ impl ChatManager {
         }
         if let Some(r) = &schedule_rule {
             context.dynamic_rules.push(r.clone());
+        }
+        // 생활감이 꺼진 폰 대화도 스케줄 기능이 켜졌으면 지금 하는 일을 안다
+        if let Some(r) = turn_sched.phone_status_rule(phone_mode, life.is_some()) {
+            context.dynamic_rules.push(r);
         }
         if let Some(r) = &appointment_rule {
             context.dynamic_rules.push(r.clone());

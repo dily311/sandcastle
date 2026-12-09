@@ -1080,6 +1080,8 @@ export type AppPrompts_Deserialize = {
 	ghost?: PromptSlot,
 	/**  폰 메신저 프로필 AI 꾸미기 지시문 ({{char}} = 캐릭터 이름) */
 	phoneProfile?: PromptSlot,
+	/**  폰 대화가 매 턴 받는 지금 폰 시각 ({{now}} = "YYYY-MM-DD (요일) HH:MM", {{char}}·{{user}}) */
+	phoneClock?: PromptSlot,
 	/**  폰 SNS 피드 새로고침 지시 — 인스타그램 (5-M-2-2, {{owner}}·{{count}}) */
 	snsInstagram?: PromptSlot,
 	/**  폰 SNS 답글 지시 — 인스타그램 (5-M-2-5, {{author}}·{{owner}}) */
@@ -1171,6 +1173,8 @@ export type AppPrompts_Serialize = {
 	ghost: PromptSlot,
 	/**  폰 메신저 프로필 AI 꾸미기 지시문 ({{char}} = 캐릭터 이름) */
 	phoneProfile: PromptSlot,
+	/**  폰 대화가 매 턴 받는 지금 폰 시각 ({{now}} = "YYYY-MM-DD (요일) HH:MM", {{char}}·{{user}}) */
+	phoneClock: PromptSlot,
 	/**  폰 SNS 피드 새로고침 지시 — 인스타그램 (5-M-2-2, {{owner}}·{{count}}) */
 	snsInstagram: PromptSlot,
 	/**  폰 SNS 답글 지시 — 인스타그램 (5-M-2-5, {{author}}·{{owner}}) */

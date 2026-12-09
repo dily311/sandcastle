@@ -20,6 +20,22 @@ pub fn rule(char_name: &str, user_name: &str, stickers: &[String]) -> String {
     s
 }
 
+/// 폰 시각 규칙 (매 턴): `clock`은 "YYYY-MM-DD HH:MM" (폰 설정의 시계, 미리 쓰는 선톡은 보일 시각)
+pub fn clock_rule(clock: &str, char_name: &str, user_name: &str) -> String {
+    crate::service::app_prompts::phone_clock(&clock_text(clock), char_name, user_name)
+}
+
+/// "YYYY-MM-DD HH:MM" → "YYYY-MM-DD (Thu) HH:MM" (날짜를 못 읽으면 그대로)
+fn clock_text(clock: &str) -> String {
+    let Some((date, time)) = clock.trim().split_once(' ') else {
+        return clock.trim().to_string();
+    };
+    match chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d") {
+        Ok(d) => format!("{date} ({}) {time}", d.format("%a")),
+        Err(_) => clock.trim().to_string(),
+    }
+}
+
 /// AI가 송금을 받거나 돌려줌
 #[derive(Debug, Default, PartialEq, Clone, Copy)]
 pub enum TransferAction {
@@ -163,6 +179,15 @@ pub async fn apply_action(db: &crate::db::conn::DbPool, conversation_id: &str, a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clock_rule_names_the_weekday_and_both_sides() {
+        let r = clock_rule("2026-12-10 09:30", "세라", "민");
+        assert!(r.contains("2026-12-10 (Thu) 09:30"), "{r}");
+        assert!(r.contains("세라") && r.contains("민"), "{r}");
+        // 날짜를 못 읽으면 그대로
+        assert!(clock_rule("어느 날 밤", "세라", "민").contains("어느 날 밤"));
+    }
 
     #[test]
     fn takes_accept_or_return() {

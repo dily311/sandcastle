@@ -259,6 +259,10 @@
 				<h5>{$_("phoneExtra.profilePromptHeading")}</h5>
 				<PromptSlotEditor key="phoneProfile" desc={$_("phoneExtra.profilePromptDesc")} vars={$_("phoneExtra.charNameVar")} />
 			</div>
+			<div class="prompt-group">
+				<h5>{$_("phoneExtra.clockPromptHeading")}</h5>
+				<PromptSlotEditor key="phoneClock" desc={$_("phoneExtra.clockPromptDesc")} vars={"{{now}} · {{char}} · {{user}}"} />
+			</div>
 			{#if plug}
 				<div class="prompt-group">
 					<h5>{$_("phoneExtra.linkPromptsHeading")}</h5>

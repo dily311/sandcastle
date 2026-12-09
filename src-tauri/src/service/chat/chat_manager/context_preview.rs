@@ -96,6 +96,16 @@ impl TurnScheduleState {
     }
 }
 
+impl TurnScheduleState {
+    /// 폰 대화에서 생활감 규칙도 일과 고치기 규칙도 없을 때 지금 하는 일만 (스케줄 기능이 켜졌으면 생활감 옵션과 상관없이)
+    pub(super) fn phone_status_rule(&self, phone_mode: bool, has_life: bool) -> Option<String> {
+        if !phone_mode || has_life || self.schedule_rule.is_some() {
+            return None;
+        }
+        super::super::schedule_edit::status_only_rule(&self.participants)
+    }
+}
+
 pub(super) async fn load_turn_schedule_state(
     app: &AppHandle,
     db: &crate::db::conn::DbPool,
@@ -222,7 +232,7 @@ pub(super) async fn apply_preview_turn_rules(
         phone_mode,
         (&me.kind, &me.id),
         (&other.kind, &other.id),
-        turn_sched.life_sched,
+        turn_sched.life_sched.clone(),
         0,
     )
     .await;
@@ -230,9 +240,19 @@ pub(super) async fn apply_preview_turn_rules(
     if phone_mode {
         let stickers = super::super::phone_extras::sticker_names(app);
         context.system_rules.push(super::super::phone_extras::rule(&other.name, &me.name, &stickers));
+        let clock = context
+            .phone_clock
+            .clone()
+            .unwrap_or_else(crate::service::prompt::prompt_manager::current_phone_datetime);
+        context
+            .dynamic_rules
+            .push(super::super::phone_extras::clock_rule(&clock, &other.name, &me.name));
     }
     if let Some(l) = &life {
         context.dynamic_rules.push(super::super::phone_life::rule(l, &other.name, &me.name));
+    }
+    if let Some(r) = turn_sched.phone_status_rule(phone_mode, life.is_some()) {
+        context.dynamic_rules.push(r);
     }
     if let Some(r) = &turn_sched.schedule_rule {
         context.dynamic_rules.push(r.clone());
@@ -1251,4 +1271,46 @@ pub(super) async fn recall_setup(
         reuse,
         last_assistant,
     })
+}
+
+#[cfg(test)]
+mod phone_status_tests {
+    use super::super::super::schedule::{Band, CharSchedule, ScheduleStatus};
+    use super::super::super::schedule_edit::ParticipantSchedule;
+    use super::TurnScheduleState;
+
+    fn state(schedule_rule: Option<String>) -> TurnScheduleState {
+        TurnScheduleState {
+            life_sched: CharSchedule::default(),
+            participants: vec![ParticipantSchedule {
+                key: "c1".into(),
+                name: "세라".into(),
+                aliases: vec![],
+                slots: vec![],
+                status: ScheduleStatus {
+                    activity: "수업".into(),
+                    busy: 70,
+                    sleep: false,
+                    band: Band::Busy,
+                },
+            }],
+            all_people: vec![],
+            other_key: Some("c1".into()),
+            is_multi: false,
+            schedule_wm: 0,
+            schedule_edit_enabled: false,
+            schedule_rule,
+            appointment_rule: None,
+        }
+    }
+
+    #[test]
+    fn phone_gets_schedule_status_without_reply_life() {
+        let r = state(None).phone_status_rule(true, false).expect("status");
+        assert!(r.contains("세라") && r.contains("수업"), "{r}");
+        // 생활감 규칙이나 일과 고치기 규칙이 이미 지금 상태를 주면, 일반 대화면 넣지 않음
+        assert!(state(None).phone_status_rule(true, true).is_none());
+        assert!(state(Some("edit".into())).phone_status_rule(true, false).is_none());
+        assert!(state(None).phone_status_rule(false, false).is_none());
+    }
 }

@@ -244,6 +244,16 @@ pub fn sns_threadic_react(owner: &str) -> String {
     pick(|p| &p.sns_threadic_react, DEFAULT_SNS_THREADIC_REACT).replace("{{owner}}", owner)
 }
 
+/// 폰 대화의 지금 시각 (폰 설정의 시계를 따름). 매 분 바뀌므로 대화 뒤 꼬리(dynamic_rules)에 들어간다
+pub const DEFAULT_PHONE_CLOCK: &str = "[Phone clock] It is now {{now}} for {{char}} and {{user}}. Keep greetings, meals, sleep, work or school, and plans consistent with this time of day and day of the week.";
+
+pub fn phone_clock(now: &str, char_name: &str, user_name: &str) -> String {
+    pick(|p| &p.phone_clock, DEFAULT_PHONE_CLOCK)
+        .replace("{{now}}", now)
+        .replace("{{char}}", char_name)
+        .replace("{{user}}", user_name)
+}
+
 /// 폰 ↔ 대화 연결 (5-H-8, ADR-034): 일반 대화가 받는 연결된 폰 대화의 글.
 /// 자리표시가 들어 있는데 모두 빈 줄은 빠진다 (요약이 없으면 요약 줄, 메시지가 없으면 마지막 시각 줄 등)
 pub const DEFAULT_PHONE_LINK_PHONE: &str =
@@ -624,6 +634,7 @@ pub fn defaults() -> AppPrompts {
         schedule: default_slot(DEFAULT_SCHEDULE),
         schedule_group: default_slot(DEFAULT_SCHEDULE_GROUP),
         phone_link_phone: default_slot(DEFAULT_PHONE_LINK_PHONE),
+        phone_clock: default_slot(DEFAULT_PHONE_CLOCK),
         sns_link_messenger: default_slot(DEFAULT_SNS_LINK_MESSENGER),
         sns_link_feed: default_slot(DEFAULT_SNS_LINK_FEED),
         phone_link_chat: default_slot(DEFAULT_PHONE_LINK_CHAT),

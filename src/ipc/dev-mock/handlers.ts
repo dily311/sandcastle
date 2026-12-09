@@ -223,6 +223,7 @@ const base: Record<string, Handler> = {
 			multiChar: d("[여러 캐릭터]\n등장인물: {{names}}"),
 			vars: d("[변수]\n{{var_list}}"),
 			ghost: d("[Ghostwrite request]\nWrite what {{user}} says next in {{user}}'s voice (do not write {{char}}). Length: {{length}}."),
+			phoneClock: d("[Phone clock] It is now {{now}} for {{char}} and {{user}}. Keep greetings, meals, sleep, work or school, and plans consistent with this time of day and day of the week."),
 			phoneProfile: d("지금까지의 대화와 캐릭터 설정을 바탕으로 '{{char}}'의 카카오톡 스타일 메신저 프로필 꾸미기 정보를 JSON으로만 생성해줘."),
 			phoneLinkPhone: d("[Linked phone chat — {{link_me}} and {{link_them}}]\n[Summary of earlier events there] {{link_summary}}\n{{link_messages}}\n[Last message: {{link_last}}]\n[Phone clock now: {{link_clock}}]"),
 			phoneLinkChat: d("[Linked main story — {{link_me}} and {{link_them}}]\n[Summary of earlier events there] {{link_summary}}\n{{link_messages}}\n[Last message: {{link_last}}]"),
