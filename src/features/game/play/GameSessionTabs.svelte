@@ -2,12 +2,12 @@
 	import { _ } from "svelte-i18n";
 	// 게임 패널의 공통 탭 (대화·폰과 같은 자리): 대화 설정 / 컨텍스트·프리셋 / 분기
 	// 게임은 대화방 대신 '세션(플레이 기록)' 단위라서 설정·분기도 세션에 붙는다.
-	import { Bookmark, BookmarkPlus, CornerDownRight, Download, GitBranch, MessageSquare, Pencil, Play, Plus, Trash2, UserCog } from "@lucide/svelte";
+	import { Bookmark, BookmarkPlus, CornerDownRight, GitBranch, MessageSquare, Pencil, Play, Plus, Trash2, UserCog } from "@lucide/svelte";
 	import type { ContextUsage, GamePlayerSessions_Serialize as Session, GameSave_Serialize as Save, GameSessionOptions_Serialize as Options, ModelPriceInfo, TurnPoint } from "$ipc/bindings";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { gameStore } from "../runtime/gameStore.svelte";
 	import { games } from "../game.svelte";
-	import { Button, IconButton, Select, ProfilePicker, type ProfileOption } from "$shared/ui";
+	import { Button, ExportSplit, IconButton, Select, ProfilePicker, type ProfileOption } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
 	import { panel } from "$app/panel.svelte";
 	import { call, commands } from "$shared/ipc/client";
@@ -123,8 +123,10 @@
 	}
 
 	let exporting = $state(false);
+	const gameFormats = $derived([{ id: "jsonl" as const, label: `${$_("gameUi.stChatFile")} (.jsonl)`, desc: $_("uiPolish.exportJsonlDesc") }]);
 	let copyingToChat = $state(false);
 	async function exportSessionJsonl() {
+		if (exporting) return;
 		const title = `${gameStore.project?.title ?? "game"} - ${runtimeStore.currentScene?.name ?? $_("gameUi.startScene")}`;
 		exporting = true;
 		let started = false;
@@ -326,7 +328,8 @@
 		<section>
 			<h4>{$_("chatPanel.exportHeading")}</h4>
 			<div class="export-acts">
-				<Button size="sm" loading={exporting} onclick={exportSessionJsonl}>{#snippet icon()}<Download />{/snippet}{$_("gameUi.stChatFile")} (.jsonl)</Button>
+				<!-- 대화 패널과 같은 내보내기 버튼 (M50-5) -->
+				<div class:busy={exporting}><ExportSplit formats={gameFormats} storageKey="sc.export.game" onexport={() => void exportSessionJsonl()} /></div>
 				<Button size="sm" variant="ghost" loading={copyingToChat} onclick={copySessionToChat}>{#snippet icon()}<MessageSquare />{/snippet}{$_("gameUi.copyToCharBook")}</Button>
 			</div>
 		</section>
@@ -420,6 +423,10 @@
 	.with-btn > :global(:first-child) {
 		flex: 1;
 		min-width: 0;
+	}
+	.busy {
+		opacity: 0.6;
+		pointer-events: none;
 	}
 	.export-acts {
 		display: flex;

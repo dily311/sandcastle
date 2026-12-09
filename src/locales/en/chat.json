@@ -1509,6 +1509,8 @@
 		"staleNotice": "{count} chunks have edited sources (sent as raw text from there)"
 	},
 	"cast": {
+		"offBadge": "Off",
+		"picsBadge": "{count} pictures",
 		"emotionDefault": "Default",
 		"deleteTitle": "Delete cast member",
 		"deleteMsg": "Deletes {name}. This can't be undone",

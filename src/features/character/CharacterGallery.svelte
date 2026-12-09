@@ -18,7 +18,8 @@
 
 	let { charId }: { charId: string } = $props();
 
-	let sub = $state<"assets" | "photos" | "generated">("assets");
+	// 캐릭터 이미지가 먼저 (M50-6)
+	let sub = $state<"assets" | "photos" | "generated">("photos");
 	let photosView: ReturnType<typeof CharacterPhotos> | undefined = $state();
 	const character = $derived(library.character(charId));
 	const photoCount = $derived.by(() => {
@@ -233,8 +234,8 @@
 			label={$_("charGallery.kindAria")}
 			bind:value={sub}
 			options={[
-				{ value: "assets", label: $_("charGallery.tabAssets", { values: { count: assets.length } }) },
 				{ value: "photos", label: $_("charGallery.tabPhotos", { values: { count: photoCount } }) },
+				{ value: "assets", label: $_("charGallery.tabAssets", { values: { count: assets.length } }) },
 				{ value: "generated", label: $_("charGallery.tabGenerated", { values: { count: charGenImages.length } }) },
 			]}
 		/>

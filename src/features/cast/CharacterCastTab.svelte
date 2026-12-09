@@ -1,23 +1,27 @@
 <script lang="ts">
-	// 캐릭터 페이지 "출연진" 탭 (M48-9): 다인봇 출연진의 그림(프사·에셋)과 출연진 ↔ 캐릭터 복사
+	// 캐릭터 페이지 "출연진" 탭 (M48-9, M50-6): 캐릭터 목록 같은 카드, 편집 창(그림·캐릭터로 복사), 캐릭터 → 출연진 가져오기
 	import { _ } from "svelte-i18n";
-	import { UserPlus, UserRoundPlus } from "@lucide/svelte";
+	import { Pencil, UserPlus, UserRoundPlus } from "@lucide/svelte";
 	import type { CastMember_Serialize as CastMember } from "$ipc/bindings";
-	import { Avatar, Button, IconButton } from "$shared/ui";
+	import { Avatar, Badge, Button, Dialog, IconButton, ItemCard } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
-	import { fileSrc, imageSrc } from "$shared/ipc/file";
+	import { fileSrc } from "$shared/ipc/file";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { nav } from "$app/nav.svelte";
 	import { library } from "$features/character/library.svelte";
 	import { namesOf, splitPerson } from "$features/character/castLook";
 	import { castStore } from "$features/character/castStore.svelte";
 	import PhoneCharacterPickDialog from "$features/phone/PhoneCharacterPickDialog.svelte";
+	import CastMemberItem from "./CastMemberItem.svelte";
 	import { castFit } from "./cast.svelte";
 
 	let { characterId, members, onchange }: { characterId: string; members: CastMember[]; onchange: () => void } = $props();
 	const src = { source: "cast" };
 	let picking = $state(false);
 	let busy = $state<string | null>(null);
+	/** 편집 창에 연 출연진 id */
+	let editing = $state<string | null>(null);
+	const edited = $derived(editing ? members.find((m) => m.id === editing) : undefined);
 
 	$effect(() => {
 		if (!library.images[characterId]) void library.loadImages(characterId);
@@ -50,26 +54,46 @@
 	<div class="bar">
 		<Button size="sm" variant="secondary" onclick={() => (picking = true)}>{#snippet icon()}<UserPlus />{/snippet}{$_("cast.fromCharacter")}</Button>
 	</div>
-	<ul class="cards">
+	<!-- 캐릭터 목록과 같은 카드 (M50-6): 누르거나 연필을 누르면 편집 -->
+	<div class="grid">
 		{#each members as m (m.id)}
 			{@const pics = assetsOf(m)}
-			<li class:off={!m.enabled}>
-				<div class="head">
-					<Avatar name={m.name} src={fileSrc(m.avatar)} fit={castFit(m.avatarFit)} color={m.color} size={48} />
-					<span class="who"><b>{m.name}</b><small>{m.description || $_("cast.summaryNoDesc")}</small></span>
+			{@const fit = castFit(m.avatarFit)}
+			<ItemCard
+				title={m.name}
+				desc={m.description || null}
+				image={fileSrc(m.avatar)}
+				ratio="3 / 4"
+				imagePosition={m.avatar && fit ? `${fit.x ?? 50}% ${fit.y ?? 50}%` : undefined}
+				onclick={() => (editing = m.id)}
+			>
+				{#snippet fallback()}
+					<Avatar name={m.name} color={m.color} size={64} />
+				{/snippet}
+				{#snippet menu()}
+					<IconButton size="sm" label={$_("common.edit")} onclick={() => (editing = m.id)}><Pencil /></IconButton>
 					<IconButton size="sm" label={$_("cast.toCharacter")} disabled={busy === m.id} onclick={() => void toCharacter(m)}><UserRoundPlus /></IconButton>
-				</div>
-				{#if pics.length}
-					<div class="pics">
-						{#each pics as a (a.id)}
-							<figure title={a.key}><img src={imageSrc(a)} alt={a.key} loading="lazy" /><figcaption>{splitPerson(a.key, [[library.character(characterId)?.name ?? ""], namesOf(m)])?.emotion || $_("cast.emotionDefault")}</figcaption></figure>
-						{/each}
-					</div>
-				{/if}
-			</li>
+				{/snippet}
+				{#snippet badges()}
+					{#if !m.enabled}<Badge>{$_("cast.offBadge")}</Badge>{/if}
+					{#if pics.length}<Badge>{$_("cast.picsBadge", { values: { count: pics.length } })}</Badge>{/if}
+				{/snippet}
+			</ItemCard>
 		{/each}
-	</ul>
+	</div>
 </div>
+
+{#if edited}
+	<Dialog open title={edited.name} size="lg" onclose={() => (editing = null)}>
+		<ul class="edit-one">
+			<CastMemberItem member={edited} open ontoggle={() => (editing = null)} {onchange} />
+		</ul>
+		{#snippet footer()}
+			<Button variant="secondary" disabled={busy === edited.id} onclick={() => void toCharacter(edited)}>{#snippet icon()}<UserRoundPlus />{/snippet}{$_("cast.toCharacter")}</Button>
+			<Button onclick={() => (editing = null)}>{$_("common.close")}</Button>
+		{/snippet}
+	</Dialog>
+{/if}
 
 {#if picking}
 	<PhoneCharacterPickDialog title={$_("cast.fromCharacter")} exclude={[characterId]} onpick={(id) => void fromCharacter(id)} onclose={() => (picking = false)} />
@@ -85,69 +109,14 @@
 		display: flex;
 		justify-content: flex-end;
 	}
-	.cards {
+	.grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(min(180px, 45%), 1fr));
 		gap: var(--space-3);
+	}
+	.edit-one {
 		margin: 0;
 		padding: 0;
 		list-style: none;
-	}
-	.cards li {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		padding: var(--space-3);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
-		background: var(--surface);
-	}
-	.cards li.off {
-		opacity: 0.6;
-	}
-	.head {
-		display: flex;
-		align-items: center;
-		gap: var(--space-3);
-	}
-	.who {
-		display: flex;
-		flex: 1;
-		flex-direction: column;
-		min-width: 0;
-	}
-	.who small {
-		overflow: hidden;
-		color: var(--text-muted);
-		font-size: var(--text-xs);
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.pics {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2);
-	}
-	figure {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 2px;
-		width: 64px;
-		margin: 0;
-	}
-	figure img {
-		width: 64px;
-		height: 64px;
-		border-radius: var(--radius-sm);
-		object-fit: cover;
-	}
-	figcaption {
-		max-width: 100%;
-		overflow: hidden;
-		color: var(--text-muted);
-		font-size: var(--text-xs);
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 </style>

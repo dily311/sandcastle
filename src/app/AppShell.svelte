@@ -51,9 +51,9 @@
 		setTimeout(() => el.remove(), 200);
 	}
 
-	// 게임 플레이 화면(공통)과 모바일 폰 화면은 몰입을 위해 앱 타이틀바를 숨김
+	// 게임 플레이 화면은 집중 모드(사이드바 숨김)일 때만(M50-4, 모바일은 늘), 모바일 폰 화면은 몰입을 위해 앱 타이틀바를 숨김
 	const hideTitlebar = $derived(
-		(nav.current.page === "game" && !!nav.current.sessionId) ||
+		(nav.current.page === "game" && !!nav.current.sessionId && (layout.mobile || !layout.sidebar)) ||
 			(layout.mobile && nav.current.page === "phone"),
 	);
 
