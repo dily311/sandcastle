@@ -979,11 +979,19 @@ impl ChatManager {
         let gen_started = now_ms();
         let mut received = String::new();
         let streaming = channel.is_some();
+        // AI 메모 태그 (M49)는 받는 동안에도 보이지 않게 (최종 글은 완성된 응답을 파싱한 것)
+        let mut note_filter = notes_on.then(|| crate::game::stream_filter::StreamTagFilter::only(&["note"]));
         let outcome = {
             let mut sink = |delta: &str| {
                 received.push_str(delta);
                 if let Some(ch) = &channel {
-                    let _ = ch.send(StreamPayload { chunk: delta.to_string() });
+                    let chunk = match note_filter.as_mut() {
+                        Some(f) => f.push(delta),
+                        None => delta.to_string(),
+                    };
+                    if !chunk.is_empty() {
+                        let _ = ch.send(StreamPayload { chunk });
+                    }
                 }
             };
             self.generate_with(
@@ -1002,6 +1010,12 @@ impl ChatManager {
             )
             .await
         };
+        if let (Some(f), Some(ch)) = (note_filter.as_mut(), &channel) {
+            let rest = f.finish();
+            if !rest.is_empty() {
+                let _ = ch.send(StreamPayload { chunk: rest });
+            }
+        }
         #[allow(clippy::type_complexity)]
         let (raw, model, finish_reason, cached_tokens, output_tokens, prompt, cancelled, input_tokens, cache_write_tokens): (
             String,
