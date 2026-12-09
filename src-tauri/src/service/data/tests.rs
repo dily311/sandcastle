@@ -1,4 +1,4 @@
-//! 데이터 관리 왕복 테스트 (실제 SQLite 파일 + SillyTavern 샘플)
+//! 데이터 관리 왕복 테스트 (실제 SQLite 파일 + 코드로 만든 SillyTavern 모양 파일)
 use std::path::{Path, PathBuf};
 
 use super::{backup, overview, pack};
@@ -7,31 +7,22 @@ use crate::{
     models::regex::{RegexPlacement, RegexScope, RegexScriptInput, RegexTarget},
     service::{
         chat::chat_images::add_images,
-        import::sillytavern::{import_file, SillyTavernImport},
+        import::sillytavern::{fixtures, import_file, SillyTavernImport},
     },
 };
 
-fn sample(rel: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sillyTavern").join(rel)
-}
-
-fn chat_sample() -> PathBuf {
-    std::fs::read_dir(sample("chats/Seraphina"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .find(|p| p.extension().is_some_and(|e| e == "jsonl"))
-        .unwrap()
+/// 가져올 SillyTavern 모양 파일들 (앱 데이터 폴더 밖의 임시 폴더, 시험이 끝날 때까지 남김)
+fn st_files() -> fixtures::Files {
+    fixtures::write_files(&tempfile::tempdir().unwrap().keep())
 }
 
 /// 앱 데이터 폴더 하나에 Seraphina(카드 + 이미지 3장 + 정규식) + 채팅을 채운다. (캐릭터 id 반환)
 async fn populate(db: &DbPool, base: &Path) -> String {
-    let SillyTavernImport::Character { character, .. } = import_file(db, base, &sample("character/default_Seraphina.png"), None).await.unwrap() else {
+    let st = st_files();
+    let SillyTavernImport::Character { character, .. } = import_file(db, base, &st.card, None).await.unwrap() else {
         panic!()
     };
-    let sprites: Vec<PathBuf> = ["joy", "anger", "neutral"]
-        .iter()
-        .map(|n| sample(&format!("character/Seraphina/{n}.png")))
-        .collect();
+    let sprites: Vec<PathBuf> = st.sprites[..3].to_vec();
     add_images(db, base, &character.id, &sprites).await.unwrap();
     db::regex::upsert_regex_script(
         db,
@@ -57,7 +48,7 @@ async fn populate(db: &DbPool, base: &Path) -> String {
     )
     .await
     .unwrap();
-    import_file(db, base, &chat_sample(), None).await.unwrap();
+    import_file(db, base, &st.chat, None).await.unwrap();
     character.id
 }
 
@@ -70,9 +61,6 @@ async fn app_dir() -> (tempfile::TempDir, PathBuf, DbPool) {
 
 #[tokio::test]
 async fn overview_groups_chats_by_character() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let (_d, base, db) = app_dir().await;
     let cid = populate(&db, &base).await;
 
@@ -107,9 +95,6 @@ async fn overview_groups_chats_by_character() {
 
 #[tokio::test]
 async fn character_pack_round_trip_merges_with_new_ids() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let (_a, base_a, db_a) = app_dir().await;
     let old_id = populate(&db_a, &base_a).await;
     let fit = crate::models::conversation::AvatarFit { x: 30.0, y: 20.0, zoom: 1.5 };
@@ -189,9 +174,6 @@ async fn character_pack_round_trip_merges_with_new_ids() {
 
 #[tokio::test]
 async fn pack_rejects_conversations_of_other_characters() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let (_a, base, db) = app_dir().await;
     let cid = populate(&db, &base).await;
     let err = pack::export_pack(&db, &base, &[cid], Some(&["nope".to_string()]), &base.join("x.scpack"))
@@ -203,9 +185,6 @@ async fn pack_rejects_conversations_of_other_characters() {
 
 #[tokio::test]
 async fn full_backup_restores_into_another_app_dir() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let (_a, base_a, db_a) = app_dir().await;
     let cid = populate(&db_a, &base_a).await;
     // 갤러리 그림(+정보), 올린 배경, 테마 배경을 가리키는 설정, 커버 경로 (1-B-1)
@@ -298,9 +277,6 @@ async fn full_backup_restores_into_another_app_dir() {
 
 #[tokio::test]
 async fn check_reports_integrity_and_only_unreferenced_files() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let (_d, base, db) = app_dir().await;
     populate(&db, &base).await;
     let clean = super::check::check_data(&db, &base).await.unwrap();
@@ -405,9 +381,6 @@ async fn restore_rejects_path_traversal_and_cleans_staging() {
 /// 다른 기기의 앱 데이터 폴더 어디에도 키 값이 없어야 한다 (가짜 키를 넣고 산출물 전체 — zip은 각 항목을 풀어서 — 에서 찾는다)
 #[tokio::test]
 async fn keys_never_leak_into_backup_pack_sync_or_app_data() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     use crate::{
         models::ai_service::ApiProfilesInput,
         service::secret_store::{api_key_name, SecretStore},
@@ -526,9 +499,6 @@ async fn count(db: &DbPool, sql: &str) -> i64 {
 
 #[tokio::test]
 async fn trash_character_round_trip() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     use super::trash::{self, TrashKind};
     let (_d, base, db) = app_dir().await;
     let cid = populate(&db, &base).await;
@@ -589,9 +559,6 @@ async fn trash_character_round_trip() {
 
 #[tokio::test]
 async fn trash_conversation_keeps_messages_and_purge_is_final() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     use super::trash::{self, TrashKind};
     let (_d, base, db) = app_dir().await;
     populate(&db, &base).await;
@@ -652,14 +619,11 @@ async fn trash_restore_refuses_when_parent_is_gone_and_expires() {
 /// 지연 트랜잭션은 SQLite가 기다리지 않고 BUSY로 거절한다. BEGIN IMMEDIATE면 앞 것이 끝날 때까지 기다린다
 #[tokio::test]
 async fn overlapping_trash_moves_wait_instead_of_failing_busy() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     use super::trash::{self, TrashKind};
     let (_d, base, db) = app_dir().await;
     let mut ids = vec![];
     for _ in 0..6 {
-        let SillyTavernImport::Character { character, .. } = import_file(&db, &base, &sample("character/default_Seraphina.png"), None).await.unwrap() else {
+        let SillyTavernImport::Character { character, .. } = import_file(&db, &base, &st_files().card, None).await.unwrap() else {
             panic!()
         };
         ids.push(character.id);

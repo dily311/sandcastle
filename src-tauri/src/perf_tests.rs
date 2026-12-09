@@ -103,13 +103,10 @@ async fn long_conversation_load_and_display() {
 #[tokio::test]
 #[ignore = "성능 측정 (수동)"]
 async fn gallery_listing() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let (_d, base, _pool) = app().await;
     let dir = base.join("generated");
     std::fs::create_dir_all(&dir).unwrap();
-    let png = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sillyTavern/character/Seraphina/joy.png")).unwrap();
+    let png = crate::service::import::sillytavern::fixtures::plain_png();
     for i in 0..3000 {
         std::fs::write(dir.join(format!("img-{i:04}.png")), &png).unwrap();
         std::fs::write(

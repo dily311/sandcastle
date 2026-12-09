@@ -21,6 +21,9 @@ pub mod quick_reply;
 pub mod regex;
 pub mod worldinfo;
 
+#[cfg(test)]
+pub(crate) mod fixtures;
+
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},

@@ -181,12 +181,10 @@ fn detect_kinds() {
 }
 
 // =======================================
-// 실제 SillyTavern 배포 파일 (tests/sillyTavern)
+// SillyTavern 모양 파일 (fixtures.rs가 코드로 만듦)
 // =======================================
 
-fn st_sample(rel: &str) -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sillyTavern").join(rel)
-}
+use super::fixtures;
 
 async fn import_seraphina(db: &DbPool, dir: &Path) -> (Character, String) {
     let SillyTavernImport::Character {
@@ -195,7 +193,7 @@ async fn import_seraphina(db: &DbPool, dir: &Path) -> (Character, String) {
         regex_count,
         warnings,
         ..
-    } = import_file(db, dir, &st_sample("character/default_Seraphina.png"), None).await.unwrap()
+    } = import_file(db, dir, &fixtures::write_files(&dir.join("st")).card, None).await.unwrap()
     else {
         panic!("캐릭터여야 함")
     };
@@ -206,9 +204,6 @@ async fn import_seraphina(db: &DbPool, dir: &Path) -> (Character, String) {
 
 #[tokio::test]
 async fn st_seraphina_card() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let db = pool().await;
     let dir = tempfile::tempdir().unwrap();
     let (character, book_id) = import_seraphina(&db, dir.path()).await;
@@ -226,9 +221,6 @@ async fn st_seraphina_card() {
 
 #[tokio::test]
 async fn st_default_preset() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let db = pool().await;
     let dir = tempfile::tempdir().unwrap();
     let SillyTavernImport::Preset {
@@ -237,13 +229,15 @@ async fn st_default_preset() {
         block_count,
         warnings,
         ..
-    } = import_file(&db, dir.path(), &st_sample("presets/Default.json"), None).await.unwrap()
+    } = import_file(&db, dir.path(), &fixtures::write_files(&dir.path().join("st")).preset, None)
+        .await
+        .unwrap()
     else {
         panic!("프리셋이어야 함")
     };
     assert_eq!(name, "Default");
-    assert_eq!(block_count, 12);
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(block_count, 7);
+    assert!(warnings.is_empty(), "{warnings:?}");
 
     let preset = db::ai_service::get_prompt_preset(&db, &preset_id).await.unwrap();
     let settings = preset.settings_json.unwrap();
@@ -257,13 +251,13 @@ async fn st_default_preset() {
 /// Seraphina + Default 프리셋으로 조립한 프롬프트가 ST와 같은 순서인지
 #[tokio::test]
 async fn st_seraphina_prompt_matches_sillytavern_order() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let db = pool().await;
     let dir = tempfile::tempdir().unwrap();
     let (character, book_id) = import_seraphina(&db, dir.path()).await;
-    let SillyTavernImport::Preset { preset_id, .. } = import_file(&db, dir.path(), &st_sample("presets/Default.json"), None).await.unwrap() else {
+    let SillyTavernImport::Preset { preset_id, .. } = import_file(&db, dir.path(), &fixtures::write_files(&dir.path().join("st")).preset, None)
+        .await
+        .unwrap()
+    else {
         panic!()
     };
     let preset = PromptManager::load_preset(&db, Some(&preset_id)).await.unwrap().unwrap();
@@ -296,13 +290,18 @@ async fn st_seraphina_prompt_matches_sillytavern_order() {
         )
         .unwrap();
 
-    // main → worldInfoBefore → personaDescription → charDescription → chatHistory (빈 블록은 빠짐)
+    // main → personaDescription → charDescription → worldInfoAfter → chatHistory (빈 블록은 빠짐).
+    // 키워드로 켜진 월드인포는 앞부분 캐시를 지키려고 worldInfoBefore가 아니라 worldInfoAfter 자리에 들어간다
     let m = &p.messages;
-    assert_eq!(m.len(), 6, "{:#?}", m.iter().map(|x| &x.content[..x.content.len().min(40)]).collect::<Vec<_>>());
+    assert_eq!(m.len(), 6);
     assert_eq!(m[0].content, "Write Seraphina's next reply in a fictional chat between Seraphina and Min.");
-    assert!(m[1].content.starts_with("Min: \"What is Eldoria?\""), "로어북 매크로 치환 + 'forest' 키워드");
-    assert_eq!(m[2].content, "A lost traveler.");
-    assert!(m[3].content.starts_with("[Seraphina's Personality="));
+    assert_eq!(m[1].content, "A lost traveler.");
+    assert!(m[2].content.starts_with("[Seraphina's Personality="));
+    assert!(
+        m[3].content.starts_with("Min: \"What is Eldoria?\""),
+        "로어북 매크로 치환 + 'forest' 키워드: {:?}",
+        m[3].content
+    );
     assert_eq!((m[4].role, m[5].role), (PromptRole::Assistant, PromptRole::User));
     assert!(m[..4].iter().all(|x| x.role == PromptRole::System));
 
@@ -315,22 +314,16 @@ async fn st_seraphina_prompt_matches_sillytavern_order() {
 /// ST 표정 스프라이트 폴더 → 채팅 이미지 (파일 이름 = 키)
 #[tokio::test]
 async fn st_expression_sprites_become_chat_images() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     use crate::service::chat::chat_images::{add_images, image_rules, sanitize_cg_tags};
 
     let db = pool().await;
     let dir = tempfile::tempdir().unwrap();
     let (character, _) = import_seraphina(&db, dir.path()).await;
 
-    let mut sprites: Vec<_> = std::fs::read_dir(st_sample("character/Seraphina"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
+    let mut sprites = fixtures::write_files(&dir.path().join("st")).sprites;
     sprites.sort();
     let added = add_images(&db, dir.path(), &character.id, &sprites).await.unwrap();
-    assert_eq!(added.len(), 28);
+    assert_eq!(added.len(), 5);
     let keys: Vec<_> = added.iter().map(|i| i.key.as_str()).collect();
     assert!(keys.contains(&"joy") && keys.contains(&"anger") && keys.contains(&"neutral"));
     assert!(added.iter().all(|i| std::path::Path::new(&i.path).is_file()));
@@ -344,32 +337,23 @@ async fn st_expression_sprites_become_chat_images() {
 
 #[tokio::test]
 async fn st_persona_avatar_is_not_a_card() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let db = pool().await;
     let dir = tempfile::tempdir().unwrap();
-    let err = import_file(&db, dir.path(), &st_sample("persona/user-default.png"), None)
+    let err = import_file(&db, dir.path(), &fixtures::write_files(&dir.path().join("st")).persona, None)
         .await
         .err()
         .expect("데이터 없는 PNG는 거부");
     assert!(err.to_response().message.contains("캐릭터 카드 데이터"));
 }
 
+/// 시험마다 새 임시 폴더에 쓴 채팅 파일 (폴더는 시험이 끝날 때까지 남김)
 fn st_chat_sample() -> std::path::PathBuf {
-    let dir = st_sample("chats/Seraphina");
-    std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .find(|p| p.extension().is_some_and(|e| e == "jsonl"))
-        .expect("채팅 샘플")
+    let dir = tempfile::tempdir().unwrap().keep();
+    fixtures::write_files(&dir).chat
 }
 
 #[tokio::test]
 async fn st_chat_attaches_to_character_by_name() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let db = pool().await;
     let dir = tempfile::tempdir().unwrap();
     let (character, _) = import_seraphina(&db, dir.path()).await;
@@ -419,7 +403,10 @@ async fn st_chat_attaches_to_character_by_name() {
             crate::models::ai_service::ContextRequest {
                 conversation_id: conversation.id.clone(),
                 character_id: character.id.clone(),
-                persona_id: conversation.persona_id.clone(),
+                // 빈 값 = 전역 페르소나를 따름 (앱이 보낼 때 고름) → 시험에서는 기본 페르소나
+                persona_id: Some(conversation.persona_id.clone())
+                    .filter(|p| !p.is_empty())
+                    .unwrap_or_else(|| "default".into()),
                 history_limit: 100,
             },
         )
@@ -432,9 +419,6 @@ async fn st_chat_attaches_to_character_by_name() {
 
 #[tokio::test]
 async fn st_chat_needs_a_character() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let db = pool().await;
     let dir = tempfile::tempdir().unwrap();
     // 캐릭터가 없으면 화자 목록과 함께 거부
@@ -471,9 +455,6 @@ async fn st_chat_needs_a_character() {
 
 #[tokio::test]
 async fn st_data_zip_imports_everything_and_links_by_file_name() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     use std::io::Write;
     let db = pool().await;
     let app = tempfile::tempdir().unwrap();
@@ -490,7 +471,7 @@ async fn st_data_zip_imports_everything_and_links_by_file_name() {
     ] {
         std::fs::create_dir_all(u.join(d)).unwrap();
     }
-    std::fs::copy(st_sample("character/default_Seraphina.png"), u.join("characters/default_Seraphina.png")).unwrap();
+    std::fs::write(u.join("characters/default_Seraphina.png"), fixtures::card_png()).unwrap();
     write(
         &u.join("characters"),
         "kai.json",
@@ -504,9 +485,9 @@ async fn st_data_zip_imports_everything_and_links_by_file_name() {
         "Moon.json",
         json!({ "entries": { "0": { "key": ["달"], "content": "달이 붉다" } } }).to_string().as_bytes(),
     );
-    std::fs::copy(st_sample("presets/Default.json"), u.join("OpenAI Settings/Default.json")).unwrap();
+    std::fs::write(u.join("OpenAI Settings/Default.json"), fixtures::preset_json().to_string()).unwrap();
     write(&u.join("TextGen Settings"), "Sampler.json", b"{}");
-    std::fs::copy(st_sample("persona/user-default.png"), u.join("User Avatars/user-default.png")).unwrap();
+    std::fs::write(u.join("User Avatars/user-default.png"), fixtures::plain_png()).unwrap();
     write(&u.join("groups"), "g.json", b"{}");
     write(
         u,
@@ -710,9 +691,6 @@ fn st_zip_unpacks_only_what_it_imports_and_skips_oversized() {
 
 #[tokio::test]
 async fn st_data_export_round_trips_through_our_own_import() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let db = pool().await;
     let dir = tempfile::tempdir().unwrap();
     let (sera, _) = import_seraphina(&db, dir.path()).await;
@@ -764,11 +742,10 @@ async fn st_data_export_round_trips_through_our_own_import() {
 
 /// 샘플 채팅으로 분기 파일 만들기: 헤더에 main_chat, 앞 메시지 n개는 같고 마지막 하나만 다름
 fn branch_of_sample(parent: &str, n: usize) -> Vec<u8> {
-    let text = std::fs::read_to_string(st_chat_sample()).unwrap();
-    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
-    let mut header: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let mut lines = fixtures::chat_lines().into_iter();
+    let mut header = lines.next().unwrap();
     header["chat_metadata"]["main_chat"] = json!(parent);
-    let msgs: Vec<serde_json::Value> = lines.map(|l| serde_json::from_str(l).unwrap()).collect();
+    let msgs: Vec<serde_json::Value> = lines.collect();
     let mut out = vec![header.to_string()];
     out.extend(msgs.iter().take(n).map(|m| m.to_string()));
     let mut other = msgs[n].clone();
@@ -779,9 +756,6 @@ fn branch_of_sample(parent: &str, n: usize) -> Vec<u8> {
 
 #[tokio::test]
 async fn st_data_links_branches_and_keeps_chats_without_a_card() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let db = pool().await;
     let app = tempfile::tempdir().unwrap();
     let src = tempfile::tempdir().unwrap();
@@ -789,7 +763,7 @@ async fn st_data_links_branches_and_keeps_chats_without_a_card() {
     for d in ["characters", "chats/default_Seraphina", "chats/Ghost"] {
         std::fs::create_dir_all(u.join(d)).unwrap();
     }
-    std::fs::copy(st_sample("character/default_Seraphina.png"), u.join("characters/default_Seraphina.png")).unwrap();
+    std::fs::write(u.join("characters/default_Seraphina.png"), fixtures::card_png()).unwrap();
     std::fs::copy(st_chat_sample(), u.join("chats/default_Seraphina/main.jsonl")).unwrap();
     write(&u.join("chats/default_Seraphina"), "Branch #2.jsonl", &branch_of_sample("main", 2));
     write(&u.join("chats/default_Seraphina"), "Branch #9.jsonl", &branch_of_sample("없는 채팅", 2));
@@ -857,12 +831,9 @@ async fn exported_card_carries_its_character_regex() {
 
 #[tokio::test]
 async fn st_preset_round_trips_blocks_settings_and_regex() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let db = pool().await;
     let dir = tempfile::tempdir().unwrap();
-    let mut original: serde_json::Value = serde_json::from_slice(&std::fs::read(st_sample("presets/Default.json")).unwrap()).unwrap();
+    let mut original = fixtures::preset_json();
     original["extensions"]["regex_scripts"] = json!([{ "scriptName": "프리셋 정규식", "findRegex": "/a/g", "replaceString": "b", "placement": [1] }]);
     let path = write(dir.path(), "Default.json", original.to_string().as_bytes());
     let SillyTavernImport::Preset { preset_id, .. } = import_file(&db, dir.path(), &path, None).await.unwrap() else {
