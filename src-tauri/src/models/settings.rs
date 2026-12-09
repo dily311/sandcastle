@@ -578,13 +578,36 @@ impl Default for SnsSetting {
 }
 
 /// 스케줄 플러그인 옵션
-#[derive(Debug, Serialize, Deserialize, Clone, Default, specta::Type)]
+#[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ScheduleSetting {
     /// 대화 중 AI가 일과를 고침 (ADR-038 ⑤): 오늘 잠깐 바꾸기, 생활이 바뀌면 주간 일과. 기본 꺼짐
     pub ai_edit: bool,
     /// 대화 중 AI가 약속을 기록 (5-O-6-3, ADR-041 ⑥): 약속을 정하면 응답 끝 태그. 기본 꺼짐 (응답마다 지시 토큰)
     pub ai_appointments: bool,
+    /// AI 일과 만들기(혼자·출연진 단체)의 출력 한도 토큰. 단체 일과는 길어서 기본 20000
+    pub gen_max_tokens: u32,
+}
+
+impl ScheduleSetting {
+    pub const DEFAULT_GEN_MAX_TOKENS: u32 = 20_000;
+    pub const MIN_GEN_MAX_TOKENS: u32 = 1_000;
+    pub const MAX_GEN_MAX_TOKENS: u32 = 128_000;
+
+    /// 저장된 값을 허용 범위로 자른 출력 한도
+    pub fn gen_max_tokens(&self) -> u32 {
+        self.gen_max_tokens.clamp(Self::MIN_GEN_MAX_TOKENS, Self::MAX_GEN_MAX_TOKENS)
+    }
+}
+
+impl Default for ScheduleSetting {
+    fn default() -> Self {
+        Self {
+            ai_edit: false,
+            ai_appointments: false,
+            gen_max_tokens: Self::DEFAULT_GEN_MAX_TOKENS,
+        }
+    }
 }
 
 /// 상태창·변수 플러그인 설정

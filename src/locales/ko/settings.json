@@ -1878,7 +1878,9 @@
 			"groupPromptGroup": "다인봇 단체 일과 만들기 프롬프트",
 			"groupPromptDesc": "다인봇의 AI 단체 생성에서 씁니다. 세계관 설명과 선택한 출연진 목록을 한 번에 보냅니다.",
 			"aiAppointments": "대화 중 AI가 약속을 기록",
-			"aiAppointmentsDesc": "약속을 정하면 일과 탭의 약속에 적습니다. 켜면 응답마다 지시 글만큼 토큰이 늘어요."
+			"aiAppointmentsDesc": "약속을 정하면 일과 탭의 약속에 적습니다. 켜면 응답마다 지시 글만큼 토큰이 늘어요.",
+			"genMaxTokens": "AI 일과 만들기 출력 토큰",
+			"genMaxTokensDesc": "친구 프로필의 AI로 만들기와 다인봇 단체 일과 만들기가 받을 수 있는 최대 토큰입니다. 단체 일과가 잘리면 늘리세요. ({min}~{max}, 받은 만큼만 요금이 듭니다)"
 		},
 		"memoryGraphSec": {
 			"title": "기억 그래프",

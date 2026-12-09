@@ -1878,7 +1878,9 @@
 			"groupPromptGroup": "Multi-character group schedule prompt",
 			"groupPromptDesc": "Used by AI group generate in multi-character chats and cast tabs. Sends the world setting and selected cast members together.",
 			"aiAppointments": "AI records appointments during chat",
-			"aiAppointmentsDesc": "When plans are agreed, they're added to Appointments in the Schedule tab. Every reply uses a few more tokens while this is on."
+			"aiAppointmentsDesc": "When plans are agreed, they're added to Appointments in the Schedule tab. Every reply uses a few more tokens while this is on.",
+			"genMaxTokens": "AI routine output tokens",
+			"genMaxTokensDesc": "The most tokens AI routine generation (a friend's profile and multi-bot group routines) may return. Raise it if group routines get cut off. ({min}–{max}; you pay only for what is returned)"
 		},
 		"memoryGraphSec": {
 			"title": "Memory Graph",

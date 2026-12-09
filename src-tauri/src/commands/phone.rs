@@ -317,6 +317,23 @@ pub async fn open_chat_window(app: AppHandle, state: State<'_, AppState>, conver
     }
 }
 
+/// AI 일과 만들기의 출력 한도: 설정 > 스케줄 값(기본 20000)을 모델 목록에 적힌 그 모델의 최대 출력으로 자른다
+async fn schedule_max_tokens(app: &AppHandle, ai: &crate::service::ai::AiService, profile_id: &str, model: Option<&str>) -> u32 {
+    use tauri::Manager;
+    let want = app
+        .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
+        .and_then(|s| s.0.lock().ok().map(|g| g.schedule.gen_max_tokens()))
+        .unwrap_or(crate::models::settings::ScheduleSetting::DEFAULT_GEN_MAX_TOKENS);
+    let model = match model.filter(|m| !m.is_empty()) {
+        Some(m) => m.to_string(),
+        None => ai.load_profile(profile_id).await.map(|p| p.model).unwrap_or_default(),
+    };
+    match crate::adapter::catalog::meta(&model).and_then(|m| m.max_output_tokens) {
+        Some(cap) => want.min(u32::try_from(cap).unwrap_or(u32::MAX)),
+        None => want,
+    }
+}
+
 /// AI로 한 주 일과 만들기 (5-J-4, ADR-038 ④). 캐릭터 이름·설명과 프롬프트만 보낸다. 사용자가 누른 것(`run_by = user`).
 /// 저장하지 않고 칸 목록을 돌려준다 — 편집 창이 채우고 사용자가 저장
 #[tauri::command]
@@ -349,13 +366,14 @@ pub async fn generate_phone_schedule(
         return Err(AppError::validation("API를 먼저 고르세요 (설정 > API 키)", None));
     }
     let ai = ai.inner().clone();
+    let max_tokens = schedule_max_tokens(&app, &ai, &fb.api_profile_id, fb.model.as_deref()).await;
     let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, crate::sys::plugins::id::SCHEDULE, "일과 만들기", false).owner_ref(&character_id);
     let value: serde_json::Value = tasks
         .run_inline(job, |cancel| async move {
             let prompt = PromptMessage {
                 chat_options: ChatOptions {
                     stream: false,
-                    max_tokens: Some(crate::service::chat::schedule_gen::MAX_TOKENS),
+                    max_tokens: Some(max_tokens),
                     ..Default::default()
                 },
                 messages: vec![PromptMessageItem {
@@ -426,6 +444,7 @@ pub async fn generate_cast_schedules(
         return Err(AppError::validation("API를 먼저 고르세요 (설정 > API 키)", None));
     }
     let ai = ai.inner().clone();
+    let max_tokens = schedule_max_tokens(&app, &ai, &fb.api_profile_id, fb.model.as_deref()).await;
     let job = CreateTaskRequest::inline(
         TaskType::SlashGen,
         TaskOwner::Chat,
@@ -439,7 +458,7 @@ pub async fn generate_cast_schedules(
             let prompt = PromptMessage {
                 chat_options: ChatOptions {
                     stream: false,
-                    max_tokens: Some(crate::service::chat::schedule_gen::MAX_TOKENS),
+                    max_tokens: Some(max_tokens),
                     ..Default::default()
                 },
                 messages: vec![PromptMessageItem {

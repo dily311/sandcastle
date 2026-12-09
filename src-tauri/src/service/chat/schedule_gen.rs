@@ -63,9 +63,6 @@ pub fn parse_week(text: &str) -> Result<Vec<ScheduleSlot>, String> {
     Ok(out)
 }
 
-/// 한 사람 몫 출력 한도. 1024(기본)에서는 한 주 칸 목록이 잘려 JSON이 깨졌다 — 단체도 같은 값 (사용자 결정 2026-12-09)
-pub const MAX_TOKENS: u32 = 8000;
-
 /// 칸 하나의 스키마. 타입만 묶고 값 범위는 `parse_slots_array`가 본다(틀린 칸만 버리고 나머지는 쓴다)
 fn slot_schema() -> Value {
     json!({
