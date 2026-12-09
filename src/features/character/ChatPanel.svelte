@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
-	import { FileSearch, PictureInPicture2, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Trash2, UserCog, X } from "@lucide/svelte";
+	import { FileSearch, PictureInPicture2, ChevronDown, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Trash2, UserCog, X } from "@lucide/svelte";
 	import { Avatar, Button, ChipPicker, Dialog, HelpTip, IconButton, ProfilePicker, SearchSelect, Switch, type ProfileOption } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { castStore } from "./castStore.svelte";
@@ -52,6 +52,7 @@
 	import ThemePanel from "./ThemePanel.svelte";
 	import SentPromptDialog from "./SentPromptDialog.svelte";
 	import ScheduleCard from "$features/phone/ScheduleCard.svelte";
+	import ScheduleDot from "$features/phone/ScheduleDot.svelte";
 	import AppointmentsCard from "./AppointmentsCard.svelte";
 	import ChatPhoneView from "$features/phone/ChatPhoneView.svelte";
 	import { pluginSetting } from "$shared/stores/aiTools.svelte";
@@ -387,23 +388,14 @@
 		return !m || onCurrentSwipe(b, metaOf(m).swipeId ?? 0);
 	};
 
-	// 다인봇 일과 탭: 메인 캐릭터 + 활성 출연진 목록과 선택된 대상
+	// 다인봇 일과 탭: 활성 출연진이 있으면 출연진만(메인 봇은 세계관 카드이므로 제외), 없으면 메인 캐릭터
 	$effect(() => {
 		if (panel.tab === "schedule" && plugins.on("schedule")) {
 			castStore.ensure(conv.id, conv.characterId);
 		}
 	});
-	const schedulePeople = $derived.by(() => {
-		const main = library.character(conv.characterId);
-		const out: { key: string; name: string; avatar: string | null; fit: ReturnType<typeof castFit>; color: string | null }[] = [
-			{
-				key: conv.characterId,
-				name: main?.name ?? "",
-				avatar: main?.avatar ?? null,
-				fit: main?.avatarFit ?? null,
-				color: main?.color ?? null,
-			},
-		];
+	const activeScheduleCast = $derived.by(() => {
+		const out: { key: string; name: string; avatar: string | null; fit: ReturnType<typeof castFit>; color: string | null }[] = [];
 		for (const m of castStore.byConv[conv.id] ?? []) {
 			if (!m.enabled || m.offHere) continue;
 			const key = scheduleKey("cast", m.id);
@@ -412,15 +404,15 @@
 		}
 		return out;
 	});
-	let scheduleTargetKey = $state<string | null>(null);
+	const isMultiSchedule = $derived(activeScheduleCast.length > 0);
+	let openScheduleKey = $state<string | null>(null);
 	$effect(() => {
 		void conv.id;
-		scheduleTargetKey = conv.characterId;
+		openScheduleKey = null;
 	});
-	const activeSchedulePerson = $derived(schedulePeople.find((p) => p.key === scheduleTargetKey) ?? schedulePeople[0]);
 	$effect(() => {
 		if (panel.tab !== "schedule" || !plugins.on("schedule")) return;
-		const keys = schedulePeople.map((p) => p.key).filter(Boolean);
+		const keys = isMultiSchedule ? activeScheduleCast.map((p) => p.key) : [conv.characterId].filter(Boolean);
 		if (!keys.length) return;
 		return phoneSchedule.track(keys);
 	});
@@ -434,33 +426,43 @@
 			<ChatPhoneView {conv} />
 		{/key}
 	{:else if panel.tab === "schedule" && plugins.on("schedule")}
-		<!-- 일과 (5-O-6-1): 오늘 일과·지금 상태 (다인봇이면 출연진별 전환 지원) -->
+		<!-- 일과 (5-O-6-1): 다인봇이면 출연진 캐릭터 리스트(메인 봇은 세계관 설명이므로 제외), 단일 캐릭터면 기존 카드 -->
 		<div class="panel-body">
-			{#if schedulePeople.length > 1}
-				<div class="sched-people" role="tablist" aria-label={$_("phoneSchedule.personPickAria")}>
-					{#each schedulePeople as p (p.key)}
-						{@const st = phoneSchedule.statuses[p.key]}
-						<button
-							type="button"
-							role="tab"
-							class="sched-person"
-							class:on={activeSchedulePerson.key === p.key}
-							aria-selected={activeSchedulePerson.key === p.key}
-							onclick={() => (scheduleTargetKey = p.key)}
-						>
-							<Avatar name={p.name} src={fileSrc(p.avatar)} fit={p.fit} color={p.color} size={22} />
-							<span class="sched-person-name">{p.name}</span>
-							{#if st}<i class="sched-dot" data-band={st.band} aria-hidden="true"></i>{/if}
-						</button>
+			{#if isMultiSchedule}
+				<ul class="sched-list" aria-label={$_("phoneSchedule.personPickAria")}>
+					{#each activeScheduleCast as p (p.key)}
+						{@const expanded = openScheduleKey === p.key}
+						<li class="sched-item" class:open={expanded}>
+							<button
+								type="button"
+								class="sched-item-head"
+								aria-expanded={expanded}
+								onclick={() => (openScheduleKey = expanded ? null : p.key)}
+							>
+								{#if expanded}<ChevronDown />{:else}<ChevronRight />{/if}
+								<Avatar name={p.name} src={fileSrc(p.avatar)} fit={p.fit} color={p.color} size={32} />
+								<span class="sched-item-info">
+									<strong class="sched-item-name">{p.name}</strong>
+									<ScheduleDot characterId={p.key} compact />
+								</span>
+							</button>
+							{#if expanded}
+								<div class="sched-item-body">
+									<ScheduleCard characterId={p.key} subjectName={p.name} />
+									<AppointmentsCard characterId={p.key} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
+								</div>
+							{/if}
+						</li>
 					{/each}
-				</div>
+				</ul>
+			{:else}
+				<section>
+					<h4>{$_("phoneUi.scheduleOf", { values: { name: library.character(conv.characterId)?.name ?? "" } })}</h4>
+					<ScheduleCard characterId={conv.characterId} subjectName={library.character(conv.characterId)?.name ?? ""} />
+				</section>
+				<!-- 약속 (5-O-6-2) -->
+				<AppointmentsCard characterId={conv.characterId} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
 			{/if}
-			<section>
-				<h4>{$_("phoneUi.scheduleOf", { values: { name: activeSchedulePerson.name } })}</h4>
-				<ScheduleCard characterId={activeSchedulePerson.key} subjectName={activeSchedulePerson.name} />
-			</section>
-			<!-- 약속 (5-O-6-2) -->
-			<AppointmentsCard characterId={activeSchedulePerson.key} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
 		</div>
 	{:else if panel.tab === "theme"}
 		<ThemePanel {conv} />
@@ -969,55 +971,64 @@
 		font-weight: 600;
 		color: var(--text-muted);
 	}
-	.sched-people {
+	.sched-list {
 		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-1);
+		flex-direction: column;
+		gap: var(--space-2);
+		margin: 0;
+		padding: 0;
+		list-style: none;
 	}
-	.sched-person {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		max-width: 100%;
-		padding: 3px 8px 3px 4px;
+	.sched-item {
 		border: 1px solid var(--border);
-		border-radius: 999px;
+		border-radius: var(--radius-md);
 		background: var(--surface);
-		color: var(--text-muted);
+	}
+	.sched-item.open {
+		border-color: var(--border-strong);
+	}
+	.sched-item-head {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		width: 100%;
+		padding: var(--space-2) var(--space-3);
+		border: none;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: inherit;
 		font: inherit;
-		font-size: var(--text-xs);
+		text-align: left;
 		cursor: pointer;
 	}
-	.sched-person:hover {
-		border-color: var(--border-strong);
-		color: var(--text);
+	.sched-item-head:hover {
+		background: var(--surface-hover);
 	}
-	.sched-person.on {
-		border-color: var(--accent);
-		background: var(--accent-soft);
-		color: var(--text);
+	.sched-item-head > :global(svg) {
+		flex: none;
+		width: 15px;
+		height: 15px;
+		color: var(--text-muted);
+	}
+	.sched-item-info {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+		flex: 1;
+	}
+	.sched-item-name {
+		font-size: var(--text-sm);
 		font-weight: 600;
-	}
-	.sched-person-name {
-		max-width: 9em;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.sched-dot {
-		flex: none;
-		width: 7px;
-		height: 7px;
-		border-radius: 999px;
-		background: var(--text-faint);
-	}
-	.sched-dot[data-band="busy"] {
-		background: var(--danger);
-	}
-	.sched-dot[data-band="medium"] {
-		background: var(--warning);
-	}
-	.sched-dot[data-band="free"] {
-		background: var(--success);
+	.sched-item-body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		padding: var(--space-2) var(--space-3) var(--space-3);
+		border-top: 1px solid var(--border);
 	}
 </style>

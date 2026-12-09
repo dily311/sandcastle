@@ -1257,10 +1257,12 @@ impl ChatManager {
         }
         // AI가 정한 약속 (5-O-6-3): 실패해도 응답은 그대로
         for (who, at, title) in &new_appointments {
-            let target_key = turn_sched.resolve_person_key(who.as_deref(), &other.id).to_string();
+            let Some(target_key) = turn_sched.resolve_person_key(who.as_deref(), &other.id) else {
+                continue;
+            };
             let input = crate::models::appointment::AppointmentInput {
                 id: None,
-                character_id: target_key,
+                character_id: target_key.to_string(),
                 persona_id: me.id.clone(),
                 at: *at,
                 title: title.clone(),
@@ -1274,7 +1276,15 @@ impl ChatManager {
         }
         // AI 일과 고치기 (5-J-5): 오늘 잠깐 바꾸기, 주간 일과(이전 일과 보관). 다인봇은 who로 대상 지정
         for e in &schedule_edits {
-            let Some(target_key) = super::schedule_edit::resolve_target_key(e.who.as_deref(), &turn_sched.participants, &other.id) else {
+            if turn_sched.is_multi && e.who.is_none() && turn_sched.participants.len() != 1 {
+                continue;
+            }
+            let fallback_key = if turn_sched.is_multi {
+                turn_sched.participants.first().map(|p| p.key.as_str()).unwrap_or(&other.id)
+            } else {
+                &other.id
+            };
+            let Some(target_key) = super::schedule_edit::resolve_target_key(e.who.as_deref(), &turn_sched.participants, fallback_key) else {
                 continue;
             };
             if let Some((activity, busy, until)) = &e.now {

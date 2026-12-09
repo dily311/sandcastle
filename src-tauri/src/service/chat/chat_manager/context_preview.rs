@@ -51,11 +51,12 @@ pub(super) fn push_phone_mode_prompt(conv: &crate::models::conversation::Convers
     }
 }
 
-/// 대화 참가자(메인 캐릭터 + 활성 출연진)의 일과·약속 규칙 상태
+/// 대화 참가자(단일 캐릭터 또는 다인봇 활성 출연진)의 일과·약속 규칙 상태
 pub(super) struct TurnScheduleState {
     pub life_sched: super::super::schedule::CharSchedule,
     pub participants: Vec<super::super::schedule_edit::ParticipantSchedule>,
     pub all_people: Vec<(String, String, Vec<String>)>,
+    pub is_multi: bool,
     pub schedule_wm: u32,
     pub schedule_edit_enabled: bool,
     pub schedule_rule: Option<String>,
@@ -63,16 +64,22 @@ pub(super) struct TurnScheduleState {
 }
 
 impl TurnScheduleState {
-    /// 이름·별칭으로 참가자(메인 캐릭터 또는 활성 출연진)의 스케줄/약속 키를 찾는다. 없으면 메인 캐릭터 키
-    pub fn resolve_person_key<'a>(&'a self, who: Option<&str>, fallback: &'a str) -> &'a str {
+    /// 이름·별칭으로 참가자의 스케줄/약속 키를 찾는다.
+    /// 다인봇에서는 메인 봇이 세계관 카드이므로 일치하는 출연진이 없을 때 메인 봇으로 떨어지지 않는다.
+    pub fn resolve_person_key<'a>(&'a self, who: Option<&str>, fallback: &'a str) -> Option<&'a str> {
         let Some(q) = who.map(str::trim).filter(|s| !s.is_empty()) else {
-            return fallback;
+            return if self.is_multi {
+                (self.all_people.len() == 1).then(|| self.all_people[0].0.as_str())
+            } else {
+                Some(fallback)
+            };
         };
-        self.all_people
+        let found = self
+            .all_people
             .iter()
             .find(|(_, name, aliases)| name.trim().eq_ignore_ascii_case(q) || aliases.iter().any(|a| a.trim().eq_ignore_ascii_case(q)))
-            .map(|(k, _, _)| k.as_str())
-            .unwrap_or(fallback)
+            .map(|(k, _, _)| k.as_str());
+        if self.is_multi { found } else { found.or(Some(fallback)) }
     }
 }
 
@@ -95,33 +102,39 @@ pub(super) async fn load_turn_schedule_state(
     } else {
         vec![]
     };
+    let is_multi = !cast.is_empty();
     let schedule_wm = super::super::schedule::now_week_minute();
     let now = now_ms();
 
-    let mut all_people = vec![(other.id.clone(), other.name.clone(), vec![])];
+    let mut all_people = Vec::new();
     let mut participants = Vec::new();
-    if !life_sched.slots.is_empty() {
-        participants.push(super::super::schedule_edit::ParticipantSchedule {
-            key: other.id.clone(),
-            name: other.name.clone(),
-            aliases: vec![],
-            slots: life_sched.slots.clone(),
-            status: life_sched.status(schedule_wm, now),
-        });
-    }
-    for m in &cast {
-        let key = format!("cast:{}", m.id);
-        let name = m.name.trim().to_string();
-        let aliases = super::super::cast::asset_names(m);
-        all_people.push((key.clone(), name.clone(), aliases.clone()));
-        let sched = super::super::proactive::schedule_of(app, db, &key).await;
-        if !sched.slots.is_empty() {
+    if is_multi {
+        // 다인봇에서는 메인 봇이 세계관 설명이므로 활성 출연진만 일과·약속 대상으로 포함한다
+        for m in &cast {
+            let key = format!("cast:{}", m.id);
+            let name = m.name.trim().to_string();
+            let aliases = super::super::cast::asset_names(m);
+            all_people.push((key.clone(), name.clone(), aliases.clone()));
+            let sched = super::super::proactive::schedule_of(app, db, &key).await;
+            if !sched.slots.is_empty() {
+                participants.push(super::super::schedule_edit::ParticipantSchedule {
+                    key,
+                    name,
+                    aliases,
+                    slots: sched.slots.clone(),
+                    status: sched.status(schedule_wm, now),
+                });
+            }
+        }
+    } else {
+        all_people.push((other.id.clone(), other.name.clone(), vec![]));
+        if !life_sched.slots.is_empty() {
             participants.push(super::super::schedule_edit::ParticipantSchedule {
-                key,
-                name,
-                aliases,
-                slots: sched.slots.clone(),
-                status: sched.status(schedule_wm, now),
+                key: other.id.clone(),
+                name: other.name.clone(),
+                aliases: vec![],
+                slots: life_sched.slots.clone(),
+                status: life_sched.status(schedule_wm, now),
             });
         }
     }
@@ -134,7 +147,7 @@ pub(super) async fn load_turn_schedule_state(
     let can_schedule = other.kind == "character" && !room_phone && !participants.is_empty();
     let schedule_edit_enabled = can_schedule && ai_edit_opt;
     let schedule_rule = if schedule_edit_enabled {
-        if cast.is_empty() {
+        if !is_multi {
             Some(super::super::schedule_edit::rule(
                 &other.name,
                 &life_sched.slots,
@@ -155,7 +168,7 @@ pub(super) async fn load_turn_schedule_state(
         && crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::SCHEDULE)
         && ai_appointments_opt)
         .then(|| {
-            if cast.is_empty() {
+            if !is_multi {
                 super::super::appointments::ai_rule(&other.name, &me.name, now)
             } else {
                 let names: Vec<String> = all_people.iter().map(|(_, n, _)| n.clone()).collect();
@@ -167,6 +180,7 @@ pub(super) async fn load_turn_schedule_state(
         life_sched,
         participants,
         all_people,
+        is_multi,
         schedule_wm,
         schedule_edit_enabled,
         schedule_rule,
@@ -245,12 +259,12 @@ pub(super) async fn enrich_shared_context(
     if app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::SCHEDULE)) {
         let persona_id = resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await;
         let (char_name, user_name) = (context.char_name.clone().unwrap_or_default(), context.user_name.clone().unwrap_or_default());
-        let mut participants = vec![(conv.character_id.clone(), char_name)];
-        if let Ok(cast) = super::super::cast::active_cast(db, &conv.id, &conv.character_id).await {
-            for m in cast {
-                participants.push((format!("cast:{}", m.id), m.name.trim().to_string()));
-            }
-        }
+        let cast = super::super::cast::active_cast(db, &conv.id, &conv.character_id).await.unwrap_or_default();
+        let participants: Vec<(String, String)> = if cast.is_empty() {
+            vec![(conv.character_id.clone(), char_name)]
+        } else {
+            cast.into_iter().map(|m| (format!("cast:{}", m.id), m.name.trim().to_string())).collect()
+        };
         if let Some(rule) = super::super::appointments::rule_for_participants(db, &participants, &persona_id, &user_name).await {
             context.dynamic_rules.push(rule);
         }
