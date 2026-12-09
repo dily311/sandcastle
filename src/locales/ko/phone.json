@@ -387,7 +387,6 @@
 		"bgPending": "예약됨 {time} · {name}",
 		"bgLabelDesktop": "창을 닫아도 선톡 받기",
 		"bgCostDesktop": "창을 닫으면 트레이에 남아 선톡을 계속 확인하고, 보낼 때마다 응답 하나의 요금이 듭니다. 끝내려면 트레이 아이콘의 종료.",
-		"replyLife": "답장 반응 (늦게 오는 답·읽음·읽씹·이모지)",
 		"proactiveOption": "선톡",
 		"proactiveCost": "선톡은 친구 프로필에서 「먼저 연락」을 켠 캐릭터만, 보낼 때마다 응답 하나의 요금이 듭니다.",
 		"talkativeness": "수다스러움",

@@ -165,13 +165,9 @@
 		</section>
 
 		{#if !compact}
-		<!-- 답장 반응·선톡 (ADR-038 ②): 폰 옵션, 스케줄 기능 없이도 돈다 -->
+		<!-- 선톡 (ADR-038 ②): 폰 옵션, 스케줄 기능 없이도 돈다. 답장 반응(늦게 오는 답·읽음·읽씹·이모지)은 늘 켜짐 -->
 		<section>
 			<h4>{$_("phoneSchedule.bgHeading")}</h4>
-			<div class="row-toggle">
-				<span>{$_("phoneSchedule.replyLife")}</span>
-				<Switch checked={!!plug.phone.replyLife} label={$_("phoneSchedule.replyLife")} hideLabel onchange={(v) => save("phone", { replyLife: v })} />
-			</div>
 			<div class="row-toggle">
 				<span>{$_("phoneSchedule.proactiveOption")}</span>
 				<Switch checked={!!plug.phone.proactive} label={$_("phoneSchedule.proactiveOption")} hideLabel onchange={(v) => save("phone", { proactive: v })} />

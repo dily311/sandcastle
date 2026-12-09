@@ -221,21 +221,8 @@ pub(super) async fn apply_preview_turn_rules(
     context: &mut ChatContext,
 ) {
     let phone_mode = matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone);
-    let reply_life = app
-        .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
-        .and_then(|s| s.0.lock().ok().map(|g| g.phone.reply_life))
-        .unwrap_or(false);
     let turn_sched = load_turn_schedule_state(app, db, conv, me, other, phone_mode).await;
-    let life = super::super::phone_life::load(
-        reply_life,
-        db,
-        phone_mode,
-        (&me.kind, &me.id),
-        (&other.kind, &other.id),
-        turn_sched.life_sched.clone(),
-        0,
-    )
-    .await;
+    let life = super::super::phone_life::load(db, phone_mode, (&me.kind, &me.id), (&other.kind, &other.id), turn_sched.life_sched.clone(), 0).await;
 
     if phone_mode {
         let stickers = super::super::phone_extras::sticker_names(app);

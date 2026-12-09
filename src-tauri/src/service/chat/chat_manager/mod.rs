@@ -531,11 +531,7 @@ impl ChatManager {
             TurnKind::Proactive { deliver_at: Some(at) } => ((at - now_ms()) / 60_000).max(0) as u32,
             _ => 0,
         };
-        // 답장 반응은 폰 옵션, 선톡 차례는 언제나 (선톡 규칙에 지금 상태가 필요). 일과는 스케줄 기능이 켜져 있을 때만 (ADR-038)
-        let reply_life = app
-            .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
-            .and_then(|s| s.0.lock().ok().map(|g| g.phone.reply_life))
-            .unwrap_or(false);
+        // 답장 반응은 늘 켜짐 (일과가 있을 때 지금 상태로 늦게·읽씹·이모지). 일과는 스케줄 기능이 켜져 있을 때만 (ADR-038)
         let is_phone_conv = matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone);
         let turn_sched = context_preview::load_turn_schedule_state(app, db, &conv, &me, &other, is_phone_conv).await;
         let schedule_wm = turn_sched.schedule_wm;
@@ -544,7 +540,6 @@ impl ChatManager {
         // AI 메모 (M49): 메모리 플러그인 + 설정 + 일반 대화일 때만 규칙을 주고 태그를 뗀다
         let notes_on = crate::service::memory::ai_notes::enabled(app, &conv);
         let life = super::phone_life::load(
-            reply_life || matches!(kind, TurnKind::Proactive { .. } | TurnKind::DelayedReply),
             db,
             is_phone_conv,
             (&me.kind, &me.id),

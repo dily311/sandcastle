@@ -95,7 +95,6 @@ pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     ("plugin-setting/phone/customTime", Scope::Shared),
     ("plugin-setting/phone/linkRecent", Scope::Shared), // 폰 ↔ 대화 연결 (5-H-2)
     ("plugin-setting/phone/linkBudgetPercent", Scope::Shared),
-    ("plugin-setting/phone/replyLife", Scope::Shared), // 답장 반응 (ADR-038)
     ("plugin-setting/phone/proactive", Scope::Device), // 선톡은 이 기기에서 돌고 요금이 나감
     ("plugin-setting/phone/proactiveBackground", Scope::Device),
     ("plugin-setting/phone/snsLink", Scope::Shared), // SNS ↔ 메신저 기억 나누기 (M48-12)

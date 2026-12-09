@@ -5666,8 +5666,6 @@ export type PhoneSetting_Deserialize = {
 	linkRecent?: number,
 	/**  폰 ↔ 대화 연결: 그 메시지들이 쓸 수 있는 프리셋 컨텍스트의 몫(%) — 넘치면 오래된 것부터 뺌 */
 	linkBudgetPercent?: number,
-	/**  답장 반응 (ADR-038 ②): 늦게 오는 답·읽음 "1"·읽씹·이모지 반응. 기본 꺼짐 */
-	replyLife?: boolean,
 	/**  선톡 (ADR-038 ②): 연락처마다 "먼저 연락"을 켠 캐릭터가 먼저 말을 검. 기본 꺼짐 (보낼 때마다 요금) */
 	proactive?: boolean,
 	/**  앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐 */
@@ -5692,8 +5690,6 @@ export type PhoneSetting_Serialize = {
 	linkRecent: number,
 	/**  폰 ↔ 대화 연결: 그 메시지들이 쓸 수 있는 프리셋 컨텍스트의 몫(%) — 넘치면 오래된 것부터 뺌 */
 	linkBudgetPercent: number,
-	/**  답장 반응 (ADR-038 ②): 늦게 오는 답·읽음 "1"·읽씹·이모지 반응. 기본 꺼짐 */
-	replyLife: boolean,
 	/**  선톡 (ADR-038 ②): 연락처마다 "먼저 연락"을 켠 캐릭터가 먼저 말을 검. 기본 꺼짐 (보낼 때마다 요금) */
 	proactive: boolean,
 	/**  앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐 */

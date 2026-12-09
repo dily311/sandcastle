@@ -28,7 +28,7 @@ use crate::{
     error::AppError,
     models::{
         conversation::{ChatTurn, ConversationMode},
-        settings::{AppSetting, PluginSetting},
+        settings::AppSetting,
     },
     service::chat::{
         chat_manager::ChatManager,
@@ -208,7 +208,7 @@ pub fn restore_all(app: &AppHandle) {
     });
 }
 
-/// `chat_send` 진입점: 폰 답장 반응(`reply_life`)이 켜져 있고 지연이 필요한 대화라면
+/// `chat_send` 진입점: 폰 답장 반응(늘 켜짐) — 지연이 필요한 대화라면 (자는 중·회색이면 깨는 시각까지)
 /// 사용자 메시지만 즉시 저장하고 엔진 지연 타이머를 예약한 뒤 `ChatTurn { assistant: None, delayed_until: Some(...) }`을 돌려준다.
 /// 지연 대상이 아니면 `Ok(None)`을 돌려 평소대로 즉시 생성 경로를 탄다.
 pub async fn try_defer(app: &AppHandle, conversation_id: &str, text: &str, attachments: &[String], ghost: bool) -> Result<Option<ChatTurn>, AppError> {
@@ -217,13 +217,6 @@ pub async fn try_defer(app: &AppHandle, conversation_id: &str, text: &str, attac
         return Ok(None);
     }
     if !plugins::is_enabled(app, plugins::id::PHONE) {
-        return Ok(None);
-    }
-    let reply_life = app
-        .try_state::<SettingsState<PluginSetting>>()
-        .and_then(|s| s.0.lock().ok().map(|g| g.phone.reply_life))
-        .unwrap_or(false);
-    if !reply_life {
         return Ok(None);
     }
     let state = app.state::<AppState>();
@@ -244,7 +237,7 @@ pub async fn try_defer(app: &AppHandle, conversation_id: &str, text: &str, attac
         _ => return Ok(None),
     };
     let sched = proactive::schedule_of(app, db, &sched_key).await;
-    let Some(life) = phone_life::load(true, db, true, (&me.kind, &me.id), (&other.kind, &other.id), sched, 0).await else {
+    let Some(life) = phone_life::load(db, true, (&me.kind, &me.id), (&other.kind, &other.id), sched, 0).await else {
         return Ok(None);
     };
 

@@ -39,10 +39,9 @@ impl PhoneLife {
 }
 
 /// 이 대화에 생활감을 쓰는가. (주인 종류, id) · (상대 종류, id)는 phone_sides의 두 쪽.
-/// `enabled`: 답장 반응 옵션(또는 선톡 차례). `slots`: 스케줄 기능이 켜져 있을 때의 일과(없으면 늘 한가함 — ADR-038 ②)
+/// 답장 반응은 늘 켜짐 (폰 대화이고 상대가 캐릭터·출연진이면). `slots`: 스케줄 기능이 켜져 있을 때의 일과(없으면 늘 한가함 — ADR-038 ②)
 /// `ahead_minutes`: 미리 쓰는 선톡이면 보일 때까지 남은 분 (그 시각의 일과로)
 pub async fn load(
-    enabled: bool,
     db: &DbPool,
     phone_mode: bool,
     owner: (&str, &str),
@@ -50,7 +49,7 @@ pub async fn load(
     sched: schedule::CharSchedule,
     ahead_minutes: u32,
 ) -> Option<PhoneLife> {
-    if !enabled || !phone_mode || (contact.0 != "character" && contact.0 != "cast") {
+    if !phone_mode || (contact.0 != "character" && contact.0 != "cast") {
         return None;
     }
     let talkativeness = if contact.0 == "character" {

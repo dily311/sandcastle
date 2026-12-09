@@ -543,7 +543,7 @@
 		return () => clearTimeout(id);
 	});
 	/** 답장 반응(폰 옵션)이 켜져 있어 답이 늦게 올 수 있는가 — 그동안 받는 글을 미리 보여주지 않는다 (ADR-038) */
-	const lifeOn = $derived(phoneOptions.replyLife && !!ch?.id && !hosted);
+	const lifeOn = $derived(!!ch?.id && !hosted);
 	const hiddenReply = (m: Message) => isHiddenReply(m, now);
 	/** 내 말에 붙은 반응 (읽은 뒤에 보임) */
 	const reactionOf = (m: Message | undefined) => {

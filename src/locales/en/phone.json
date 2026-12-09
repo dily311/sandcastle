@@ -387,7 +387,6 @@
 		"bgPending": "Scheduled {time} · {name}",
 		"bgLabelDesktop": "Get texts after closing the window",
 		"bgCostDesktop": "Closing the window keeps the app in the tray to keep checking; each text costs one reply. Quit from the tray icon.",
-		"replyLife": "Reply behavior (late replies, read marks, read-no-reply, emoji)",
 		"proactiveOption": "Proactive texts",
 		"proactiveCost": "Only characters with 'Texts first' on in their profile; each text costs one reply.",
 		"talkativeness": "Talkativeness",
