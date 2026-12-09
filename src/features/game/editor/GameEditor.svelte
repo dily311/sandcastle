@@ -338,14 +338,6 @@
 		height: 100%;
 		min-height: 0;
 	}
-	.top {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		padding: var(--space-2) var(--space-4) var(--space-2) var(--space-2);
-		border-bottom: 1px solid var(--border);
-		background: var(--bg);
-	}
 	.dirty {
 		font-size: var(--text-sm);
 		color: var(--accent-text);
@@ -453,7 +445,7 @@
 		color: var(--text);
 	}
 	.side button.on {
-		background: var(--surface-active);
+		background: var(--accent-soft);
 		color: var(--text);
 		font-weight: 600;
 	}
@@ -485,16 +477,21 @@
 		flex-direction: column;
 		gap: var(--space-4);
 		padding: var(--space-5);
-		border-radius: var(--radius-lg);
-		background: var(--bg-sunken);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
 	}
 
 	.bottom {
 		display: flex;
-		justify-content: space-between;
+		flex-direction: column;
+		gap: var(--space-2);
 		margin-top: auto;
-		padding-top: var(--space-2);
+		padding-top: var(--space-3);
 		border-top: 1px solid var(--border);
+	}
+	.bottom :global(.btn) {
+		width: 100%;
 	}
 
 	@media (max-width: 860px) {
@@ -515,6 +512,7 @@
 		}
 		/* 저장은 탭 줄 오른쪽 끝에 붙여 둔다: 탭을 옆으로 넘기지 않아도 늘 보이게 */
 		.side .bottom {
+			flex-direction: row;
 			position: sticky;
 			right: calc(-1 * var(--space-2));
 			z-index: 1;
@@ -525,6 +523,9 @@
 			gap: var(--space-2);
 			background: var(--bg);
 			box-shadow: -12px 0 12px -8px var(--bg);
+		}
+		.side .bottom :global(.btn) {
+			width: auto;
 		}
 		.side .bottom kbd {
 			display: none;

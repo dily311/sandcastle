@@ -1573,9 +1573,13 @@
 		"importDone": "Imported {count} cast members",
 		"cardImportHint": "This card has a lorebook. You can move its character entries to the multi-character cast.",
 		"fromCharacter": "Copy from a character",
-		"toCharacter": "Copy as a character",
+		"toCharacter": "Convert to character",
 		"copiedToCharacter": "Created the character ‘{name}’",
 		"openCharacter": "Open",
-		"copiedToCast": "Copied ‘{name}’ into the cast"
+		"copiedToCast": "Copied ‘{name}’ into the cast",
+		"turnOn": "Turn on",
+		"turnOff": "Turn off",
+		"itemMenuAria": "{name} menu",
+		"addTitle": "Add cast member"
 	}
 }

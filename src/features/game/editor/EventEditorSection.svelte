@@ -228,21 +228,17 @@
 					></textarea>
 				</div>
 
-				<div class="field-row-split">
-					<div class="field">
-						<label for="event_seconds">{$_("gameEditor.cooldownLabel")}</label>
-						<input id="event_seconds" type="number" bind:value={activeEvent.cooldownSeconds} min="0" />
-					</div>
-					<div class="field checkbox-field">
-						<label class="checkbox-label">
-							<input type="checkbox" bind:checked={activeEvent.requiresNpc} />
-							<span>{$_("gameEditor.requiresNpcLabel")}</span>
-						</label>
-					</div>
+				<div class="field">
+					<label for="event_seconds">{$_("gameEditor.cooldownLabel")}</label>
+					<input id="event_seconds" type="number" bind:value={activeEvent.cooldownSeconds} min="0" />
 				</div>
 
-				{#if activeEvent.triggerType === "manual"}
-					<div class="field checkbox-field">
+				<div class="toggle-strip">
+					<label class="checkbox-label">
+						<input type="checkbox" bind:checked={activeEvent.requiresNpc} />
+						<span>{$_("gameEditor.requiresNpcLabel")}</span>
+					</label>
+					{#if activeEvent.triggerType === "manual"}
 						<label class="checkbox-label">
 							<input
 								type="checkbox"
@@ -250,8 +246,8 @@
 								onchange={(e) => (activeEvent!.configJson = { ...(activeEvent!.configJson as Record<string, unknown>), planUsable: e.currentTarget.checked })} />
 							<span>{$_("gameEditor.planUsableLabel")}</span>
 						</label>
-					</div>
-				{/if}
+					{/if}
+				</div>
 
 				<div class="field">
 					<label for="event_setting">{$_("gameEditor.advancedConfigLabel")}</label>
@@ -585,17 +581,22 @@
 		font-family: monospace;
 		font-size: 0.85rem;
 	}
-	.checkbox-field {
+	.toggle-strip {
 		display: flex;
-		align-items: flex-end;
-		padding-bottom: 0.4rem;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-3) var(--space-5);
+		padding: var(--space-3) var(--space-4);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		background: var(--surface);
 	}
 	.checkbox-label {
-		display: flex;
+		display: inline-flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: var(--space-2);
 		cursor: pointer;
-		font-size: 0.9rem;
+		font-size: var(--text-sm);
 		color: var(--text);
 	}
 	.no-selection {
@@ -626,122 +627,127 @@
 	.effect-section {
 		display: flex;
 		flex-direction: column;
-		gap: 0.55rem;
-		padding: 0.85rem;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
+		gap: var(--space-3);
+		padding: var(--space-3);
+		border: none;
+		border-radius: var(--radius-sm);
 		background: var(--surface-2);
 	}
 	.effect-section-title {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 0.6rem;
+		flex-wrap: wrap;
+		gap: var(--space-2);
 	}
 	.effect-section-title strong,
 	.effect-section > strong {
 		color: var(--text);
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
+		font-weight: 600;
 	}
 	.effect-section-title > div {
 		display: flex;
-		gap: 0.35rem;
+		align-items: center;
+		gap: var(--space-2);
 	}
 	.small-action {
-		padding: 0.35rem 0.55rem;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-sm);
-		background: var(--surface);
-		color: var(--text-muted);
-		font: inherit;
-		font-size: 0.72rem;
-		cursor: pointer;
-	}
-	.small-action:hover {
-		color: var(--accent);
-		border-color: var(--accent);
-	}
-	.effect-row {
-		display: grid;
-		grid-template-columns: 68px minmax(120px, 1fr) minmax(100px, 0.7fr) 28px;
-		gap: 0.45rem;
+		display: inline-flex;
 		align-items: center;
-	}
-	.effect-row input,
-	.effect-row select,
-	.effect-routing input,
-	.effect-routing select,
-	.relation-row input,
-	.relation-add select {
-		min-width: 0;
-		width: 100%;
-		box-sizing: border-box;
-		padding: 0.52rem 0.6rem;
+		height: var(--control-sm);
+		padding: 0 var(--space-2);
 		border: 1px solid var(--border-strong);
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-xs);
 		background: var(--surface);
 		color: var(--text);
 		font: inherit;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
+		font-weight: 500;
+		white-space: nowrap;
+		cursor: pointer;
+		transition:
+			background var(--duration-fast) var(--ease),
+			border-color var(--duration-fast) var(--ease),
+			color var(--duration-fast) var(--ease);
+	}
+	.small-action:hover:not(:disabled) {
+		background: var(--surface-hover);
+		border-color: var(--accent);
+		color: var(--accent-text);
+	}
+	.small-action:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
+	}
+	.effect-row {
+		display: grid;
+		grid-template-columns: 56px minmax(120px, 1fr) minmax(90px, 0.7fr) 28px;
+		gap: var(--space-2);
+		align-items: center;
 	}
 	.effect-kind {
 		color: var(--text-muted);
-		font-size: 0.72rem;
+		font-size: var(--text-xs);
+		font-weight: 600;
 	}
 	.row-remove {
+		display: grid;
+		place-items: center;
+		width: 28px;
+		height: 28px;
 		border: 0;
+		border-radius: var(--radius-xs);
 		background: transparent;
-		color: var(--text-muted);
-		font-size: 1.15rem;
+		color: var(--text-faint);
+		font-size: 1rem;
 		cursor: pointer;
+		transition:
+			background var(--duration-fast) var(--ease),
+			color var(--duration-fast) var(--ease);
 	}
 	.row-remove:hover {
+		background: var(--danger-soft);
 		color: var(--danger);
 	}
 	.effect-empty {
 		margin: 0;
-		padding: 0.5rem 0;
+		padding: var(--space-2) 0;
 		color: var(--text-faint);
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
+		text-align: center;
 	}
 	.effect-routing {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 0.65rem;
+		gap: var(--space-3);
 	}
 	.effect-routing label,
 	.relation-row label {
 		display: flex;
 		flex-direction: column;
-		gap: 0.3rem;
+		gap: 6px;
 		color: var(--text-muted);
-		font-size: 0.72rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 	}
 	.relation-add {
 		display: flex;
 		align-items: center;
-		gap: 0.35rem;
+		gap: var(--space-2);
+	}
+	.relation-add select {
+		width: auto;
+		min-width: 140px;
+		min-height: var(--control-sm);
+		padding: 0 var(--space-2);
 	}
 	.relation-row {
 		display: grid;
-		grid-template-columns: minmax(130px, 1fr) repeat(3, minmax(75px, 0.6fr)) 24px;
+		grid-template-columns: minmax(130px, 1fr) repeat(3, minmax(75px, 0.6fr)) 28px;
 		align-items: end;
-		gap: 0.55rem;
-		padding: 0.45rem 0;
+		gap: var(--space-2);
+		padding: var(--space-2) 0 0;
 		border-top: 1px solid var(--border);
-	}
-	.relation-row > select {
-		width: 100%;
-		min-width: 0;
-		box-sizing: border-box;
-		padding: 0.52rem 0.6rem;
-		border: 1px solid var(--border-strong);
-		border-radius: var(--radius-sm);
-		background: var(--surface);
-		color: var(--text);
-		font: inherit;
-		font-size: 0.8rem;
 	}
 	@media (max-width: 700px) {
 		.effect-row {

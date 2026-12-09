@@ -1112,12 +1112,12 @@
 	}
 	.who {
 		display: flex;
-		align-items: center;
+		align-items: baseline;
 		gap: var(--space-2);
 		min-height: 28px;
 		font-size: var(--text-xs);
 		color: var(--text-muted);
-		line-height: 1;
+		line-height: 1.4;
 	}
 	.no,
 	.stamp {

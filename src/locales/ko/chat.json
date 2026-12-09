@@ -1573,9 +1573,13 @@
 		"importDone": "출연진 {count}명을 가져왔어요",
 		"cardImportHint": "카드에 로어북이 있어요. 등장인물 항목을 다인봇 출연진으로 옮길 수 있어요.",
 		"fromCharacter": "캐릭터에서 가져오기",
-		"toCharacter": "캐릭터로 복사",
+		"toCharacter": "캐릭터로 전환",
 		"copiedToCharacter": "‘{name}’ 캐릭터를 만들었어요",
 		"openCharacter": "열기",
-		"copiedToCast": "‘{name}’을 출연진으로 복사했어요"
+		"copiedToCast": "‘{name}’을 출연진으로 복사했어요",
+		"turnOn": "켜기",
+		"turnOff": "끄기",
+		"itemMenuAria": "{name} 메뉴",
+		"addTitle": "출연진 추가"
 	}
 }

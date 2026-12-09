@@ -1,27 +1,31 @@
 <script lang="ts">
-	// 캐릭터 페이지 "출연진" 탭 (M48-9, M50-6): 캐릭터 목록 같은 카드, 편집 창(그림·캐릭터로 복사), 캐릭터 → 출연진 가져오기
+	// 캐릭터 페이지 "출연진" 탭 (M48-9, M50-6): 캐릭터 목록 같은 카드, 컨텍스트 메뉴(편집·온오프·캐릭터로 전환·삭제), 추가/가져오기
 	import { _ } from "svelte-i18n";
-	import { Pencil, UserPlus, UserRoundPlus } from "@lucide/svelte";
+	import { BookOpen, Ellipsis, Pencil, Plus, Power, Trash2, UserPlus, UserRoundPlus } from "@lucide/svelte";
 	import type { CastMember_Serialize as CastMember } from "$ipc/bindings";
-	import { Avatar, Badge, Button, Dialog, IconButton, ItemCard } from "$shared/ui";
+	import { Avatar, Badge, Button, ContextMenu, Dialog, IconButton, ItemCard, SplitButton, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { fileSrc } from "$shared/ipc/file";
+	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { nav } from "$app/nav.svelte";
 	import { library } from "$features/character/library.svelte";
 	import { namesOf, splitPerson } from "$features/character/castLook";
 	import { castStore } from "$features/character/castStore.svelte";
 	import PhoneCharacterPickDialog from "$features/phone/PhoneCharacterPickDialog.svelte";
+	import CastImportDialog from "./CastImportDialog.svelte";
 	import CastMemberItem from "./CastMemberItem.svelte";
-	import { castFit } from "./cast.svelte";
+	import { castEditor, castFit, isValidName } from "./cast.svelte";
 
 	let { characterId, members, onchange }: { characterId: string; members: CastMember[]; onchange: () => void } = $props();
 	const src = { source: "cast" };
 	let picking = $state(false);
+	let importing = $state(false);
 	let busy = $state<string | null>(null);
 	/** 편집 창에 연 출연진 id */
 	let editing = $state<string | null>(null);
 	const edited = $derived(editing ? members.find((m) => m.id === editing) : undefined);
+	let cardMenu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; label: string } | null>(null);
 
 	$effect(() => {
 		if (!library.images[characterId]) void library.loadImages(characterId);
@@ -30,6 +34,39 @@
 	function assetsOf(m: CastMember) {
 		const people = [[library.character(characterId)?.name ?? ""], namesOf(m)];
 		return (library.images[characterId] ?? []).filter((a) => a.enabled && splitPerson(a.key, people)?.index === 1);
+	}
+	async function addMember() {
+		const raw = await promptText({
+			title: $_("cast.addTitle"),
+			input: { value: "", placeholder: $_("cast.newPlaceholder") },
+			confirmLabel: $_("cast.add"),
+		});
+		const name = raw?.trim() ?? "";
+		if (!name) return;
+		if (!isValidName(name)) {
+			toasts.error($_("cast.statusInvalid"));
+			return;
+		}
+		const m = await castEditor.create({ characterId }, name);
+		onchange();
+		editing = m.id;
+	}
+	async function toggleEnabled(m: CastMember) {
+		busy = m.id;
+		try {
+			await castEditor.save({ ...m, enabled: !m.enabled });
+			onchange();
+		} finally {
+			busy = null;
+		}
+	}
+	async function removeMember(m: CastMember) {
+		const n = await castEditor.phoneChats(m.id);
+		const msg = n ? $_("cast.deletePhoneChats", { values: { name: m.name, count: n } }) : $_("cast.deleteMsg", { values: { name: m.name } });
+		if (!(await confirmAction({ title: $_("cast.deleteTitle"), message: msg, confirmLabel: $_("common.delete"), danger: true }))) return;
+		if (editing === m.id) editing = null;
+		await castEditor.remove(m.id);
+		onchange();
 	}
 	async function toCharacter(m: CastMember) {
 		busy = m.id;
@@ -48,13 +85,38 @@
 		onchange();
 		toasts.success($_("cast.copiedToCast", { values: { name: m.name } }));
 	}
+	function openMenu(e: MouseEvent, m: CastMember) {
+		e.preventDefault();
+		e.stopPropagation();
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		cardMenu = {
+			at: e.type === "contextmenu" ? { x: e.clientX, y: e.clientY } : { x: r.right, y: r.bottom + 4, align: "end" },
+			label: $_("cast.itemMenuAria", { values: { name: m.name } }),
+			items: [
+				{ label: $_("common.edit"), icon: Pencil, onselect: () => (editing = m.id) },
+				{ label: m.enabled ? $_("cast.turnOff") : $_("cast.turnOn"), icon: Power, disabled: busy === m.id, onselect: () => void toggleEnabled(m) },
+				{ label: $_("cast.toCharacter"), icon: UserRoundPlus, disabled: busy === m.id, onselect: () => void toCharacter(m) },
+				{ label: $_("common.delete"), icon: Trash2, danger: true, separator: true, onselect: () => void removeMember(m) },
+			],
+		};
+	}
 </script>
 
 <div class="cast-tab">
 	<div class="bar">
-		<Button size="sm" variant="secondary" onclick={() => (picking = true)}>{#snippet icon()}<UserPlus />{/snippet}{$_("cast.fromCharacter")}</Button>
+		<SplitButton
+			size="sm"
+			label={$_("cast.add")}
+			icon={Plus}
+			onclick={() => void addMember()}
+			menuLabel={$_("common.import")}
+			items={[
+				{ label: $_("cast.fromCharacter"), icon: UserPlus, onselect: () => (picking = true) },
+				{ label: $_("cast.importOpen"), icon: BookOpen, onselect: () => (importing = true) },
+			]}
+		/>
 	</div>
-	<!-- 캐릭터 목록과 같은 카드 (M50-6): 누르거나 연필을 누르면 편집 -->
+	<!-- 캐릭터 목록과 같은 카드 (M50-6): 누르면 편집, … 또는 우클릭으로 컨텍스트 메뉴(모바일은 바텀시트) -->
 	<div class="grid">
 		{#each members as m (m.id)}
 			{@const pics = assetsOf(m)}
@@ -66,13 +128,13 @@
 				ratio="3 / 4"
 				imagePosition={m.avatar && fit ? `${fit.x ?? 50}% ${fit.y ?? 50}%` : undefined}
 				onclick={() => (editing = m.id)}
+				oncontextmenu={(e) => openMenu(e, m)}
 			>
 				{#snippet fallback()}
 					<Avatar name={m.name} color={m.color} size={64} />
 				{/snippet}
 				{#snippet menu()}
-					<IconButton size="sm" label={$_("common.edit")} onclick={() => (editing = m.id)}><Pencil /></IconButton>
-					<IconButton size="sm" label={$_("cast.toCharacter")} disabled={busy === m.id} onclick={() => void toCharacter(m)}><UserRoundPlus /></IconButton>
+					<IconButton size="sm" label={$_("cast.itemMenuAria", { values: { name: m.name } })} onclick={(e) => openMenu(e, m)}><Ellipsis /></IconButton>
 				{/snippet}
 				{#snippet badges()}
 					{#if !m.enabled}<Badge>{$_("cast.offBadge")}</Badge>{/if}
@@ -82,6 +144,10 @@
 		{/each}
 	</div>
 </div>
+
+{#if cardMenu}
+	<ContextMenu at={cardMenu.at} items={cardMenu.items} label={cardMenu.label} sheet onclose={() => (cardMenu = null)} />
+{/if}
 
 {#if edited}
 	<Dialog open title={edited.name} size="lg" onclose={() => (editing = null)}>
@@ -99,15 +165,20 @@
 	<PhoneCharacterPickDialog title={$_("cast.fromCharacter")} exclude={[characterId]} onpick={(id) => void fromCharacter(id)} onclose={() => (picking = false)} />
 {/if}
 
+<CastImportDialog bind:open={importing} owner={{ characterId }} ondone={onchange} />
+
 <style>
 	.cast-tab {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
+		margin-top: var(--space-3);
 	}
 	.bar {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: flex-end;
+		gap: var(--space-2);
 	}
 	.grid {
 		display: grid;

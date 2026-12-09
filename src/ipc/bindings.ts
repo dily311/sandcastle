@@ -4144,7 +4144,7 @@ export type LintSetting_Deserialize = {
 	/**  금지어 */
 	banned?: LintMode,
 	bannedWords?: string[],
-	/**  글자 수 범위 (표시만) */
+	/**  글자 수 범위 (레거시 필드 — 미사용) */
 	length?: LintMode,
 	/**  0 = 제한 없음 */
 	minChars?: number,
@@ -4174,7 +4174,7 @@ export type LintSetting_Serialize = {
 	/**  금지어 */
 	banned: LintMode,
 	bannedWords: string[],
-	/**  글자 수 범위 (표시만) */
+	/**  글자 수 범위 (레거시 필드 — 미사용) */
 	length: LintMode,
 	/**  0 = 제한 없음 */
 	minChars: number,

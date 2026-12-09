@@ -618,11 +618,15 @@
 	.gh {
 		position: sticky;
 		top: 0;
-		z-index: 1;
+		z-index: 2;
 		display: flex;
 		align-items: center;
 		gap: 2px;
+		padding: 2px 0;
 		background: var(--bg);
+	}
+	.gh :global(button:focus-visible) {
+		outline-offset: -2px;
 	}
 	.nav-badge {
 		margin-left: auto;
@@ -787,7 +791,7 @@
 	}
 	/* 스크롤은 목록(ul)이, 좌우 여백도 ul이 가진다 */
 	.lists ul {
-		padding: var(--space-1) var(--space-2) 0;
+		padding: 0 var(--space-2);
 		overflow-y: auto;
 	}
 	.lists ul.tree {
@@ -939,6 +943,9 @@
 		font-size: var(--text-sm);
 		text-align: left;
 		cursor: pointer;
+	}
+	.open:focus-visible {
+		outline-offset: -2px;
 	}
 	.row:hover .open,
 	.row.on .open {

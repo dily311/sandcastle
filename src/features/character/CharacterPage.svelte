@@ -7,7 +7,7 @@
 	import { trashHint, trashedToast } from "$shared/trash";
 	import { Camera, Copy, ImagePlus, LayoutGrid, List, Move, Pin, PinOff, X as XIcon, ChevronRight, Download, Ellipsis, Gamepad2, MessageSquarePlus, Pencil, Plus, Star, StarOff, Trash2, Upload, UserRound, Users } from "@lucide/svelte";
 	import type { GameProject_Serialize as GameProject } from "$ipc/bindings";
-	import { Avatar, Badge, Button, ContextMenu, ItemCard, ListToolbar, SelectBar, SplitButton, Dialog, EmptyState, IconButton, Segmented, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
+	import { Avatar, Badge, Button, ContextMenu, ItemCard, ListToolbar, SelectBar, SplitButton, Dialog, EmptyState, IconButton, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { titlebarMenu } from "$app/titlebarMenu.svelte";
@@ -18,6 +18,7 @@
 	import { IMAGE_FILES, PACK_FILES, ST_FILES, pickFiles, pickSavePath } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
 	import { confirmWithCheckbox, promptText } from "$shared/stores/confirm.svelte";
+	import { imageViewer } from "$shared/stores/imageViewer.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { absolute, relative } from "$shared/time";
 	import ChatView from "./ChatView.svelte";
@@ -454,6 +455,7 @@
 		if (!c) return [];
 		return [
 			{ label: $_("characterPage.editMenu"), icon: Pencil, onselect: () => nav.go({ page: "character", charId: c.id, edit: true }) },
+			{ label: $_("characterPage.changeAvatarAria"), icon: Camera, onselect: () => changeAvatar(c.id) },
 			{ label: c.favorite ? $_("characterPage.unfavMenu") : $_("characterPage.favMenu"), icon: c.favorite ? StarOff : Star, onselect: () => toggleFavorite(c) },
 			{ label: $_("characterPage.copyToPersonaMenu"), icon: UserRound, separator: true, onselect: () => toPersona(c) },
 			{ label: $_("characterPage.addToGameMenu"), icon: Gamepad2, onselect: () => openGamePick(c) },
@@ -476,6 +478,7 @@
 		];
 		return [
 			{ label: $_("characterPage.editMenu"), icon: Pencil, onselect: () => nav.go({ page: "character", charId: c.id, edit: true }) },
+			{ label: $_("characterPage.changeAvatarAria"), icon: Camera, onselect: () => changeAvatar(c.id) },
 			{ label: c.favorite ? $_("characterPage.unfavMenu") : $_("characterPage.favMenu"), icon: c.favorite ? StarOff : Star, onselect: () => toggleFavorite(c) },
 			...coverItems,
 			{ label: $_("characterPage.copyToPersonaMenu"), icon: UserRound, separator: true, onselect: () => toPersona(c) },
@@ -599,6 +602,14 @@
 	function deleteJob(id: string, name: string) {
 		return jobs.add(name, () => call(commands.deleteCharacter(id), { source: "character" }), { group: $_("characterPage.deleteJobGroup") });
 	}
+	const tabItems = $derived([
+		{ value: "overview" as const, label: $_("characterPage.tabOverview") },
+		{ value: "recent" as const, label: $_("characterPage.tabChats", { values: { count: recent.length } }) },
+		{ value: "bookmarks" as const, label: $_("characterPage.tabBookmarks", { values: { count: marks.length } }) },
+		{ value: "cast" as const, label: $_("characterPage.tabCast", { values: { count: castMembers.length } }) },
+		{ value: "gallery" as const, label: $_("characterPage.tabGallery") },
+		{ value: "stats" as const, label: $_("characterPage.tabStats") },
+	]);
 </script>
 
 {#if !library.loaded}
@@ -646,20 +657,26 @@
 			{/if}
 		</div>
 		<header class="profile" class:no-cover={!character.cover}>
-			<button class="portrait" title={$_("characterPage.changeAvatarAria")} aria-label={$_("characterPage.changeAvatarAria")} onclick={() => changeAvatar(character.id)}>
-				<Avatar name={character.name} src={fileSrc(character.avatar)} fit={character.avatarFit} color={character.color} size={96} />
-				<span class="cam" aria-hidden="true"><Camera /></span>
-			</button>
-			<div class="ident">
-				<h1>{character.name}</h1>
-			</div>
-			<div class="cta">
-				<Button variant="primary" loading={starting} onclick={() => (recent[0] ? open(character.id, recent[0].id) : newConversation(character.id))}>
-					{#snippet icon()}<MessageSquarePlus />{/snippet}
-					{recent.length ? $_("characterPage.continueChat") : $_("characterPage.startChat")}
-				</Button>
-				<div class="sub">
-					{#if recent.length}<Button size="sm" variant="ghost" disabled={starting} onclick={() => newConversation(character.id)}>{$_("characterPage.newConvMenu")}</Button>{/if}
+			{#if fileSrc(character.avatar)}
+				<button
+					type="button"
+					class="portrait zoomable"
+					aria-label={$_("msgItem.viewAvatarAria", { values: { name: character.name } })}
+					onclick={() => {
+						const src = fileSrc(character.avatar);
+						if (src) imageViewer.open({ src, name: character.name });
+					}}
+				>
+					<Avatar name={character.name} src={fileSrc(character.avatar)} fit={character.avatarFit} color={character.color} size={96} shape="rect" />
+				</button>
+			{:else}
+				<div class="portrait">
+					<Avatar name={character.name} src={null} fit={character.avatarFit} color={character.color} size={96} shape="rect" />
+				</div>
+			{/if}
+			<div class="profile-info">
+				<div class="ident">
+					<h1>{character.name}</h1>
 					{#if !layout.narrow}
 						<IconButton
 							label={$_("characterPage.moreAria")}
@@ -669,6 +686,15 @@
 								more = { x: r.right, y: r.bottom + 4, align: "end" };
 							}}><Ellipsis /></IconButton
 						>
+					{/if}
+				</div>
+				<div class="cta">
+					<Button variant="primary" loading={starting} onclick={() => (recent[0] ? open(character.id, recent[0].id) : newConversation(character.id))}>
+						{#snippet icon()}<MessageSquarePlus />{/snippet}
+						{recent.length ? $_("characterPage.continueChat") : $_("characterPage.startChat")}
+					</Button>
+					{#if recent.length}
+						<Button size="sm" variant="ghost" disabled={starting} onclick={() => newConversation(character.id)}>{$_("characterPage.newConvMenu")}</Button>
 					{/if}
 				</div>
 			</div>
@@ -682,19 +708,32 @@
 			</ul>
 		</Dialog>
 
-		<div class="tabs">
-			<Segmented
-				label={$_("characterPage.tabsAria")}
-				bind:value={tab}
-				options={[
-					{ value: "overview", label: $_("characterPage.tabOverview") },
-					{ value: "recent", label: $_("characterPage.tabChats", { values: { count: recent.length } }) },
-					{ value: "bookmarks", label: $_("characterPage.tabBookmarks", { values: { count: marks.length } }) },
-					...(castMembers.length ? [{ value: "cast" as const, label: $_("characterPage.tabCast", { values: { count: castMembers.length } }) }] : []),
-					{ value: "gallery", label: $_("characterPage.tabGallery") },
-					{ value: "stats", label: $_("characterPage.tabStats") },
-				]}
-			/>
+		<div
+			class="tabs"
+			role="tablist"
+			aria-label={$_("characterPage.tabsAria")}
+			tabindex="-1"
+			onkeydown={(e) => {
+				if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+				e.preventDefault();
+				const i = tabItems.findIndex((o) => o.value === tab);
+				const next = tabItems[(i + (e.key === "ArrowRight" ? 1 : tabItems.length - 1)) % tabItems.length];
+				tab = next.value;
+			}}
+		>
+			{#each tabItems as item (item.value)}
+				<button
+					type="button"
+					role="tab"
+					class="tab-btn"
+					class:on={tab === item.value}
+					aria-selected={tab === item.value}
+					tabindex={tab === item.value ? 0 : -1}
+					onclick={() => (tab = item.value)}
+				>
+					{item.label}
+				</button>
+			{/each}
 		</div>
 
 		<div class="body">
@@ -768,6 +807,7 @@
 								title={c.title}
 								meta={$_("characterPage.lastActiveMeta", { values: { when: relative(lastAt(c)), count: c.messageCount } })}
 								image={fileSrc(cover) ?? fileSrc(character.cover) ?? fileSrc(character.avatar)}
+								ratio="3 / 4"
 								imagePosition={!cover && character.cover ? `center ${character.coverY ?? 50}%` : undefined}
 								onclick={() => open(character.id, c.id)}
 								oncontextmenu={(e) => openConvMenu(e, c)}
@@ -980,30 +1020,18 @@
 	}
 	.portrait {
 		position: relative;
+		display: inline-flex;
 		padding: 0;
 		border: none;
 		background: none;
-		cursor: pointer;
-		border-radius: var(--radius-lg);
+		border-radius: 0;
 	}
-	.portrait .cam {
-		position: absolute;
-		inset: 4px;
-		display: grid;
-		place-items: center;
-		border-radius: var(--radius-lg);
-		background: rgb(0 0 0 / 0.4);
-		color: #fff;
-		opacity: 0;
-		transition: opacity var(--duration-fast) var(--ease);
-	}
-	.portrait:hover .cam,
-	.portrait:focus-visible .cam {
-		opacity: 1;
+	.portrait.zoomable {
+		cursor: zoom-in;
 	}
 	.profile {
 		display: grid;
-		grid-template-columns: auto minmax(0, 1fr) auto;
+		grid-template-columns: auto minmax(0, 1fr);
 		gap: var(--space-4);
 		align-items: end;
 		max-width: var(--page-medium);
@@ -1012,38 +1040,36 @@
 	}
 	.profile.no-cover {
 		margin-top: var(--space-2);
-		align-items: center;
 	}
-	.profile.no-cover .ident,
-	.profile.no-cover .cta {
+	.profile.no-cover .profile-info {
 		margin-top: 0;
 	}
 	.portrait :global(.avatar) {
-		border-radius: var(--radius-lg) !important;
-		border: 4px solid var(--bg);
-		box-shadow: var(--shadow-md);
+		border-radius: 0 !important;
+		border: 1px solid var(--border);
+		box-shadow: none;
 		overflow: hidden;
 	}
-
-	.ident,
-	.cta {
+	.profile-info {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--space-3);
+		min-width: 0;
 		margin-top: 56px;
+		padding-bottom: var(--space-1);
 	}
 	.ident {
-		padding-bottom: var(--space-1);
-	}
-	.ident p {
-		font-size: var(--text-sm);
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		max-width: 100%;
 	}
 	.cta {
 		display: flex;
 		align-items: center;
+		flex-wrap: wrap;
 		gap: var(--space-1);
-		padding-bottom: var(--space-1);
-	}
-	.sub {
-		display: flex;
-		align-items: center;
 	}
 	.stats {
 		display: grid;
@@ -1100,10 +1126,46 @@
 		font-weight: 500;
 	}
 	.tabs {
+		display: flex;
+		align-items: center;
+		gap: var(--space-5);
 		max-width: var(--page-medium);
 		margin: var(--space-5) auto 0;
-		padding: 0 var(--space-6) var(--space-3);
-		border-bottom: 1px solid var(--border);
+		padding: 0 var(--space-6);
+		box-shadow: inset 0 -1px 0 var(--border);
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+	.tabs::-webkit-scrollbar {
+		display: none;
+	}
+	.tab-btn {
+		flex: none;
+		white-space: nowrap;
+		padding: var(--space-2) 0 var(--space-3);
+		border: none;
+		border-bottom: 2px solid transparent;
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--text-sm);
+		font-weight: 500;
+		cursor: pointer;
+		transition:
+			color var(--duration-fast) var(--ease),
+			border-color var(--duration-fast) var(--ease);
+	}
+	.tab-btn:hover {
+		color: var(--text);
+	}
+	.tab-btn.on {
+		color: var(--text);
+		font-weight: 600;
+		border-bottom-color: var(--text);
+	}
+	.tab-btn:focus-visible {
+		outline-offset: -2px;
+		border-radius: var(--radius-xs);
 	}
 	.body {
 		max-width: var(--page-medium);
@@ -1261,16 +1323,22 @@
 			margin-top: var(--space-4);
 			align-items: flex-start;
 		}
-		.ident {
+		.profile-info {
 			width: 100%;
 			margin-top: 0;
 			padding-bottom: 0;
 		}
+		.ident {
+			width: 100%;
+		}
 		.cta {
 			width: 100%;
-			flex-wrap: wrap;
-			margin-top: 0;
-			padding-bottom: 0;
+		}
+		.tabs {
+			padding: 0 var(--space-4);
+		}
+		.body {
+			padding: 0 var(--space-4) var(--space-10);
 		}
 	}
 </style>

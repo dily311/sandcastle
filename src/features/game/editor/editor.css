@@ -31,16 +31,16 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-2);
-	padding: var(--space-2) var(--space-3);
-	border-bottom: none;
-	background: transparent;
+	padding: var(--space-3);
+	border-bottom: 1px solid var(--border);
+	background: var(--bg);
 }
 .ge .game-editor .list-search {
 	display: flex;
 	align-items: center;
 	gap: var(--space-2);
 	height: var(--control-md);
-	margin: var(--space-3) var(--space-3) var(--space-1);
+	margin: var(--space-3) var(--space-3) var(--space-2);
 	padding: 0 var(--space-3);
 	border: 1px solid var(--border-strong);
 	border-radius: var(--radius-sm);
@@ -67,7 +67,7 @@
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
-	padding: 0 var(--space-2) var(--space-3);
+	padding: var(--space-2);
 }
 .ge .game-editor .list-item {
 	display: flex;
@@ -80,6 +80,7 @@
 	background: transparent;
 	color: var(--text);
 	cursor: pointer;
+	transition: background var(--duration-fast) var(--ease);
 }
 .ge .game-editor .list-item:hover {
 	background: var(--surface-hover);
@@ -87,8 +88,20 @@
 }
 .ge .game-editor .list-item.active {
 	border-color: transparent;
-	background: var(--surface-active);
-	box-shadow: inset 3px 0 0 var(--accent);
+	background: var(--accent-soft);
+	box-shadow: none;
+}
+.ge .game-editor .list-item .icon-del {
+	opacity: 0.45;
+	transition:
+		opacity var(--duration-fast) var(--ease),
+		background var(--duration-fast) var(--ease),
+		color var(--duration-fast) var(--ease);
+}
+.ge .game-editor .list-item:hover .icon-del,
+.ge .game-editor .list-item:focus-within .icon-del,
+.ge .game-editor .list-item.active .icon-del {
+	opacity: 1;
 }
 .ge .game-editor .item-info {
 	display: flex;
@@ -203,14 +216,16 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-3);
-	margin: 0 0 var(--space-4);
-	padding: 0;
-	border: none;
+	max-width: 820px;
+	margin: 0 0 var(--space-5);
+	padding: 0 0 var(--space-3);
+	border-bottom: 1px solid var(--border);
 }
 .ge .game-editor .detail-header h3 {
 	margin: 0;
 	color: var(--text);
-	font-size: var(--text-xl);
+	font-size: var(--text-lg);
+	font-weight: 700;
 }
 
 /* ---- 필드 ---- */
@@ -218,7 +233,7 @@
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-4);
-	max-width: 860px;
+	max-width: 820px;
 }
 .ge .game-editor .field {
 	display: flex;
@@ -226,10 +241,10 @@
 	gap: 6px;
 	min-width: 0;
 }
-.ge .game-editor .field > label,
+.ge .game-editor .field > label:not(.checkbox-label):not(.check),
 .ge .game-editor .field-label {
-	color: var(--text);
-	font-size: var(--text-sm);
+	color: var(--text-muted);
+	font-size: var(--text-xs);
 	font-weight: 600;
 }
 .ge .game-editor .field-hint,
@@ -237,14 +252,20 @@
 	color: var(--text-muted);
 	font-size: var(--text-xs);
 }
-/* 공용 Input(.input 안의 input)은 바깥 상자가 테두리를 그리므로 뺀다 (테두리가 두 겹으로 보이던 것) */
-.ge .game-editor .field input:not(.input > input),
+/* 공용 Input(.input 안의 input)과 체크박스는 제외 */
+.ge .game-editor .field input:not(.input > input):not([type="checkbox"]),
 .ge .game-editor .field select,
 .ge .game-editor .field textarea,
-.ge .game-editor .asset-fields input,
+.ge .game-editor .asset-fields input:not([type="checkbox"]),
 .ge .game-editor .asset-fields select,
-.ge .game-editor .choice-fields input,
-.ge .game-editor .choice-fields select {
+.ge .game-editor .choice-fields input:not([type="checkbox"]),
+.ge .game-editor .choice-fields select,
+.ge .game-editor .effect-row input:not([type="checkbox"]),
+.ge .game-editor .effect-row select,
+.ge .game-editor .effect-routing select,
+.ge .game-editor .relation-row input:not([type="checkbox"]),
+.ge .game-editor .relation-row select,
+.ge .game-editor .relation-add select {
 	width: 100%;
 	min-height: var(--control-md);
 	padding: 6px var(--space-3);
@@ -253,24 +274,30 @@
 	background: var(--surface);
 	color: var(--text);
 	font: inherit;
-	font-size: var(--text-md);
+	font-size: var(--text-sm);
 	box-sizing: border-box;
 	transition:
 		border-color var(--duration-fast) var(--ease),
 		box-shadow var(--duration-fast) var(--ease);
 }
 .ge .game-editor .field textarea {
-	min-height: 72px;
+	min-height: 76px;
 	line-height: var(--leading);
 	resize: vertical;
 }
-.ge .game-editor .field input:not(.input > input):focus,
+.ge .game-editor .field input:not(.input > input):not([type="checkbox"]):focus,
 .ge .game-editor .field select:focus,
 .ge .game-editor .field textarea:focus,
-.ge .game-editor .asset-fields input:focus,
+.ge .game-editor .asset-fields input:not([type="checkbox"]):focus,
 .ge .game-editor .asset-fields select:focus,
-.ge .game-editor .choice-fields input:focus,
-.ge .game-editor .choice-fields select:focus {
+.ge .game-editor .choice-fields input:not([type="checkbox"]):focus,
+.ge .game-editor .choice-fields select:focus,
+.ge .game-editor .effect-row input:not([type="checkbox"]):focus,
+.ge .game-editor .effect-row select:focus,
+.ge .game-editor .effect-routing select:focus,
+.ge .game-editor .relation-row input:not([type="checkbox"]):focus,
+.ge .game-editor .relation-row select:focus,
+.ge .game-editor .relation-add select:focus {
 	outline: none;
 	border-color: var(--accent);
 	box-shadow: 0 0 0 3px var(--focus-ring);
@@ -284,14 +311,21 @@
 .ge .game-editor .code-font,
 .ge .game-editor textarea.code-font {
 	font-family: var(--font-mono);
-	font-size: var(--text-sm);
+	font-size: var(--text-xs);
 }
 .ge .game-editor .field-row,
 .ge .game-editor .field-row-split,
 .ge .game-editor .asset-field-row {
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+	grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
 	gap: var(--space-3);
+	align-items: start;
+}
+.ge .game-editor .checkbox-field {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	min-height: var(--control-md);
 }
 .ge .game-editor .checkbox-label,
 .ge .game-editor .check {
@@ -300,33 +334,56 @@
 	gap: var(--space-2);
 	color: var(--text);
 	font-size: var(--text-sm);
+	font-weight: 500;
+	cursor: pointer;
+	user-select: none;
 }
+.ge .game-editor .field input[type="checkbox"],
 .ge .game-editor input[type="checkbox"] {
+	flex: none;
 	width: 16px;
-	min-height: 0;
 	height: 16px;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
 	accent-color: var(--accent);
+	cursor: pointer;
 }
 
 /* ---- 묶음(아코디언) ---- */
 .ge .game-editor details.accordion,
 .ge .game-editor details.editor-accordion {
-	border: none;
-	border-radius: var(--radius-lg);
-	background: var(--bg-sunken);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-md);
+	background: var(--surface);
 	overflow: hidden;
 }
 .ge .game-editor details.accordion > summary,
 .ge .game-editor details.editor-accordion > summary {
 	display: flex;
-	align-items: baseline;
+	align-items: center;
+	justify-content: space-between;
 	gap: var(--space-2);
 	padding: var(--space-3) var(--space-4);
 	background: transparent;
 	color: var(--text);
+	font-size: var(--text-sm);
 	font-weight: 600;
 	cursor: pointer;
 	list-style: none;
+	transition: background var(--duration-fast) var(--ease);
+}
+.ge .game-editor details.accordion > summary:hover,
+.ge .game-editor details.editor-accordion > summary:hover {
+	background: var(--surface-hover);
+}
+.ge .game-editor details.accordion > summary:focus-visible,
+.ge .game-editor details.editor-accordion > summary:focus-visible {
+	outline-offset: -2px;
+}
+.ge .game-editor details.accordion[open] > summary,
+.ge .game-editor details.editor-accordion[open] > summary {
+	border-bottom: 1px solid var(--border);
 }
 .ge .game-editor details > summary::-webkit-details-marker {
 	display: none;
@@ -340,23 +397,27 @@
 .ge .game-editor .editor-accordion-content {
 	display: flex;
 	flex-direction: column;
-	gap: var(--space-4);
-	padding: 0 var(--space-4) var(--space-4);
+	gap: var(--space-3);
+	padding: var(--space-4);
 	border: none;
 	background: transparent;
 }
 
-/* ---- 카드형 항목 (선택지·에셋·효과) ---- */
+/* ---- 카드형 항목 (선택지·에셋) ---- */
 .ge .game-editor .choice-card,
 .ge .game-editor .character-asset-card,
 .ge .game-editor .background-asset-card,
 .ge .game-editor .location-interactable-card,
 .ge .game-editor .hierarchy-card,
-.ge .game-editor .asset-card,
-.ge .game-editor .effect-row {
+.ge .game-editor .asset-card {
 	border: 1px solid var(--border);
 	border-radius: var(--radius-md);
 	background: var(--surface);
+}
+.ge .game-editor .effect-row {
+	border: none;
+	border-radius: 0;
+	background: transparent;
 }
 .ge .game-editor .badge {
 	display: inline-flex;

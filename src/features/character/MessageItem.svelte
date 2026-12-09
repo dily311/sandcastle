@@ -406,23 +406,25 @@
 				<Avatar name={speakerLabel} src={avatar} fit={avatarFit} shape={avatarShape === "none" ? "circle" : avatarShape} frameSrc={avatarFrameSrc} size={avatarShape === "rect" || avatarShape === "custom" ? 30 : 24} />
 			{/if}
 		{/if}
-		{#if !sideGutter}<span class="no sc-msg-no">#{no}</span>{/if}<b class="sc-msg-name">{speakerLabel}</b>
-		{#if meta.hidden}<Badge><EyeOff /> {$_("msgItem.hiddenBadge")}</Badge>{/if}
-		{#if (msg.meta as { ghost?: boolean } | null)?.ghost}<span class="ghost" role="img" aria-label={$_("msgItem.ghostLabel")} title={$_("msgItem.ghostLabel")}><PenLine size={12} /></span>{/if}
-		{#if live}
-			<span class="stamp">{$_("msgItem.creatingStamp")}</span>
-		{:else if isAi && isLast && session.rewriting}
-			<span class="stamp">{$_("msgItem.rewritingStamp")}</span>
-		{:else}
-			<span class="stamp">
-				{#if theme.chat.showTimestamps}<time datetime={new Date(msg.createdAt).toISOString()} title={absolute(msg.createdAt)}>{relative(msg.createdAt)}</time>{/if}
-				{#if isAi}<ProviderIcon {model} size={12} />{/if}
-				{#if isAi && model && theme.chat.showModelName}<span class="model-name" title={model}>{model}</span>{/if}
-				{#if theme.chat.showTokens && tokenCount > 0}<span class="token-count" title={tokenExact ? $_("msgItem.tokensExactTitle") : $_("msgItem.tokensEstTitle")}>{tokenExact ? "" : "~"}{tokenCount.toLocaleString()} tok</span>{/if}
-				{#if meta.info?.cancelled}<span class="model">{$_("msgItem.stoppedStamp")}</span>{/if}
-				{#if isAi && truncated}<button type="button" class="cut" title={$_("msgItem.cutTitle")} onclick={() => nav.go({ page: "settings", tab: "preset" })}>{$_("msgItem.cutLabel")}</button>{/if}
-			</span>
-		{/if}
+		<div class="who-meta">
+			{#if !sideGutter}<span class="no sc-msg-no">#{no}</span>{/if}<b class="sc-msg-name">{speakerLabel}</b>
+			{#if meta.hidden}<Badge><EyeOff /> {$_("msgItem.hiddenBadge")}</Badge>{/if}
+			{#if (msg.meta as { ghost?: boolean } | null)?.ghost}<span class="ghost" role="img" aria-label={$_("msgItem.ghostLabel")} title={$_("msgItem.ghostLabel")}><PenLine size={12} /></span>{/if}
+			{#if live}
+				<span class="stamp">{$_("msgItem.creatingStamp")}</span>
+			{:else if isAi && isLast && session.rewriting}
+				<span class="stamp">{$_("msgItem.rewritingStamp")}</span>
+			{:else}
+				<span class="stamp">
+					{#if theme.chat.showTimestamps}<time datetime={new Date(msg.createdAt).toISOString()} title={absolute(msg.createdAt)}>{relative(msg.createdAt)}</time>{/if}
+					{#if isAi}<ProviderIcon {model} size={12} />{/if}
+					{#if isAi && model && theme.chat.showModelName}<span class="model-name" title={model}>{model}</span>{/if}
+					{#if theme.chat.showTokens && tokenCount > 0}<span class="token-count" title={tokenExact ? $_("msgItem.tokensExactTitle") : $_("msgItem.tokensEstTitle")}>{tokenExact ? "" : "~"}{tokenCount.toLocaleString()} tok</span>{/if}
+					{#if meta.info?.cancelled}<span class="model">{$_("msgItem.stoppedStamp")}</span>{/if}
+					{#if isAi && truncated}<button type="button" class="cut" title={$_("msgItem.cutTitle")} onclick={() => nav.go({ page: "settings", tab: "preset" })}>{$_("msgItem.cutLabel")}</button>{/if}
+				</span>
+			{/if}
+		</div>
 		{#if !editing && !live && !selecting}
 			<div class="actions sc-msg-actions" role="toolbar" aria-label={$_("msgItem.actionsAria", { values: { no } })}>
 				{#if readonly}
@@ -677,7 +679,14 @@
 		min-height: 28px;
 		font-size: var(--text-xs);
 		color: var(--text-muted);
-		line-height: 1;
+		line-height: 1.4;
+	}
+	.who-meta {
+		display: inline-flex;
+		align-items: baseline;
+		flex-wrap: wrap;
+		gap: 4px var(--space-2);
+		min-width: 0;
 	}
 	.avatar-btn {
 		display: inline-flex;
@@ -701,10 +710,13 @@
 	}
 	.stamp {
 		display: inline-flex;
-		align-items: center;
+		align-items: baseline;
 		flex-wrap: wrap;
 		gap: 4px 6px;
 		color: var(--text-faint);
+	}
+	.stamp :global(svg) {
+		align-self: center;
 	}
 	.model-name {
 		max-width: 180px;
