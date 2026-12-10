@@ -544,7 +544,7 @@
 						{#each [...marks].reverse() as b (b.id)}
 							<li class:dim={!onShownSwipe(b)}>
 								<button class="mark" onclick={() => onjump(b.messageId, b)} title={onShownSwipe(b) ? $_("chatPanel.jumpToTextTitle") : $_("chatPanel.jumpOtherSwipeTitle")} disabled={!msgNo.has(b.messageId)}>
-									<span class="mtext">{b.text}</span>
+									<span class="mtext" style:border-left-color={b.color ? `var(--mark-${b.color})` : undefined}>{b.text}</span>
 									<span class="mmeta">{msgNo.has(b.messageId) ? `#${msgNo.get(b.messageId)}` : $_("chatPanel.deletedMsg")}{swipeLabel(b) ? ` · ${swipeLabel(b)}` : ""} · {new Date(b.createdAt).toLocaleDateString()}</span>
 								</button>
 								{#if oncard}<IconButton label={$_("chatPanel.makeCardAria")} size="sm" onclick={() => oncard(b)}><IdCard /></IconButton>{/if}

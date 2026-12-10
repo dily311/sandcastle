@@ -20,6 +20,8 @@
 		value?: string;
 		/** 하위 메뉴 (한 단계). 있으면 눌러서(마우스는 올려서) 옆에 펼침 — onselect는 쓰지 않음 */
 		children?: MenuItem[];
+		/** 아래 줄(footer) 단추를 아이콘 대신 이 색의 동그란 견본으로 (형광펜 색 고르기) */
+		swatch?: string;
 		onselect?: () => void;
 	}
 </script>
@@ -241,7 +243,7 @@
 						onclick={() => {
 							f.onselect?.();
 							onclose();
-						}}>{#if f.icon}<f.icon />{/if}</button>
+						}}>{#if f.swatch}<span class="dot" style:background={f.swatch}></span>{:else if f.icon}<f.icon />{/if}</button>
 				{/each}
 			</div>
 		{/if}
@@ -262,6 +264,19 @@
 	}
 	.foot-btn.on {
 		color: var(--accent);
+	}
+	.foot-btn.swatch {
+		width: 30px;
+	}
+	.dot {
+		width: 16px;
+		height: 16px;
+		border-radius: 50%;
+		box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text) 18%, transparent);
+	}
+	.foot-btn.swatch.on .dot {
+		outline: 2px solid var(--text);
+		outline-offset: 2px;
 	}
 	.ctx-portal {
 		position: fixed;

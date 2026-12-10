@@ -22,7 +22,7 @@
 	import { cgVariants, pickVariants } from "./cgVariants";
 	import ChatPanel from "./ChatPanel.svelte";
 	import ConvSidebar from "./ConvSidebar.svelte";
-	import { findTextRange } from "./highlight";
+	import { findTextRange, type MarkColor } from "./highlight";
 	import { library } from "./library.svelte";
 	import MessageItem from "./MessageItem.svelte";
 	import SelectionMenu, { type CardInput } from "./SelectionMenu.svelte";
@@ -253,6 +253,9 @@
 		for (const b of bookmarksOf(conv)) map.set(b.messageId, [...(map.get(b.messageId) ?? []), b]);
 		return map;
 	});
+	async function colorMark(b: ChatBookmark, color: MarkColor) {
+		if (conv) await bookmarks.setColor(conv, b.id, color);
+	}
 	async function removeMark(b: ChatBookmark) {
 		if (conv) await bookmarks.remove(conv, b.id);
 	}
@@ -308,7 +311,7 @@
 						{@const i = start + j}
 						{@const ch = metaOf(m).chapter}
 						{#if ch}<h2 class="chapter sc-chapter" id="chapter-{m.id}"><span>{$_("chatExtra.readView.chapterNo", { values: { no: chapters[m.id] } })}</span>{ch}</h2>{/if}
-						<MessageItem readonly msg={m} no={i + 1} avatar={avatarOf(m)} avatarFit={ownerOf(m)?.avatarFit} {session} images={pickVariants(imageVariants, m.id)} isLast={i === session.messages.length - 1} onbranch={branch} onprompt={noop} marks={marksByMsg.get(m.id)} oncard={cardFromMark} onmarkremove={removeMark} pinnedKeys={selectedPinKeys} />
+						<MessageItem readonly msg={m} no={i + 1} avatar={avatarOf(m)} avatarFit={ownerOf(m)?.avatarFit} {session} images={pickVariants(imageVariants, m.id)} isLast={i === session.messages.length - 1} onbranch={branch} onprompt={noop} marks={marksByMsg.get(m.id)} oncard={cardFromMark} onmarkremove={removeMark} onmarkcolor={colorMark} pinnedKeys={selectedPinKeys} />
 					{/each}
 				</article>
 			{/if}

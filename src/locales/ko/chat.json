@@ -489,6 +489,14 @@
 		"switchPersonaMenu": "말한 페르소나 전환",
 		"personaSwitchedToast": "화자를 \"{name}\" 페르소나로 바꿨습니다",
 		"markMenuAria": "북마크 메뉴",
+		"markColor": {
+			"accent": "강조색",
+			"yellow": "노랑",
+			"green": "초록",
+			"blue": "파랑",
+			"pink": "분홍",
+			"purple": "보라"
+		},
 		"msgMenuAria": "메시지 {no} 메뉴",
 		"insertIllust": "그림 넣기",
 		"viewAvatarAria": "{name} 프로필 그림 크게 보기",

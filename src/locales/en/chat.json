@@ -489,6 +489,14 @@
 		"switchPersonaMenu": "Switch speaker persona",
 		"personaSwitchedToast": "Switched speaker to \"{name}\"",
 		"markMenuAria": "Bookmark menu",
+		"markColor": {
+			"accent": "Accent",
+			"yellow": "Yellow",
+			"green": "Green",
+			"blue": "Blue",
+			"pink": "Pink",
+			"purple": "Purple"
+		},
 		"msgMenuAria": "Message {no} menu",
 		"insertIllust": "Insert image",
 		"viewAvatarAria": "View {name}'s avatar",

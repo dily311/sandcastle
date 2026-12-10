@@ -111,6 +111,34 @@ a:hover {
 	background-color: color-mix(in oklab, var(--accent) 38%, transparent);
 	color: inherit;
 }
+/* 형광펜 색 (북마크를 눌러 고름). 견본 점도 같은 변수를 쓴다 */
+:root {
+	--mark-yellow: #f5d90a;
+	--mark-green: #46c26b;
+	--mark-blue: #3e9bf0;
+	--mark-pink: #f06ba8;
+	--mark-purple: #9b7cf0;
+}
+::highlight(bookmark-yellow) {
+	background-color: color-mix(in oklab, var(--mark-yellow) 45%, transparent);
+	color: inherit;
+}
+::highlight(bookmark-green) {
+	background-color: color-mix(in oklab, var(--mark-green) 38%, transparent);
+	color: inherit;
+}
+::highlight(bookmark-blue) {
+	background-color: color-mix(in oklab, var(--mark-blue) 38%, transparent);
+	color: inherit;
+}
+::highlight(bookmark-pink) {
+	background-color: color-mix(in oklab, var(--mark-pink) 38%, transparent);
+	color: inherit;
+}
+::highlight(bookmark-purple) {
+	background-color: color-mix(in oklab, var(--mark-purple) 38%, transparent);
+	color: inherit;
+}
 
 /* 다크모드에서 이미지 밝기 낮추기 */
 @media (prefers-color-scheme: dark) {

@@ -8,7 +8,7 @@
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Badge, Button, ContextMenu, IconButton, ProviderIcon, Textarea, type MenuItem, Avatar } from "$shared/ui";
 	import { onCurrentSwipe, type ChatBookmark } from "./bookmarks";
-	import { findTextRange, paintBookmarks } from "./highlight";
+	import { findTextRange, paintBookmarks, MARK_COLORS, type MarkColor } from "./highlight";
 	import { absolute, relative } from "$shared/time";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
@@ -52,12 +52,14 @@
 		oncard?: (mark: ChatBookmark) => void;
 		/** 형광펜 칠한 글을 눌러 지움 */
 		onmarkremove?: (b: ChatBookmark) => void;
+		/** 형광펜 칠한 글의 색 바꾸기 */
+		onmarkcolor?: (b: ChatBookmark, color: MarkColor) => void;
 		/** 읽기 화면 (5-E-6-2, ADR-031): 복사·접기·여기서 분기·있는 번역 보기·이미 만든 음성만 — 고치기·생성·새 번역·그리기 없음 */
 		readonly?: boolean;
 		/** 본문에서 숨길 상태창 정규식 출처 키 집합 (없으면 모든 상태창 표시를 숨김) */
 		pinnedKeys?: ReadonlySet<string>;
 	}
-	let { msg, no, avatar, avatarFit = null, session, images, isLast, onbranch, onprompt, selecting = false, selected = false, onselect, marks = [], oncard, onmarkremove, readonly = false, pinnedKeys }: Props = $props();
+	let { msg, no, avatar, avatarFit = null, session, images, isLast, onbranch, onprompt, selecting = false, selected = false, onselect, marks = [], oncard, onmarkremove, onmarkcolor, readonly = false, pinnedKeys }: Props = $props();
 	/** 소리 내어 읽기: 읽기 화면은 이미 만든 음성만 (새로 만들지 않음) */
 	const say = () => speak(msg, translation && !showOriginal ? translation.text : msg.content, false, readonly);
 
@@ -215,7 +217,7 @@
 		const list = marks.filter((b) => onCurrentSwipe(b, swipeId));
 		const root = el;
 		painted = root && !folded && !editing && list.length ? list.flatMap((b) => { const range = findTextRange(root, b.text); return range ? [{ b, range }] : []; }) : [];
-		paintBookmarks(msg.id, painted.map((p) => p.range));
+		paintBookmarks(msg.id, painted.map((p) => ({ range: p.range, color: p.b.color })));
 		return () => {
 			painted = [];
 			paintBookmarks(msg.id, []);
@@ -252,6 +254,18 @@
 					{ label: $_("msgItem.makeCardMenu"), icon: IdCard, onselect: () => oncard?.(markMenuAt!.b) },
 					{ label: $_("msgItem.deleteMarkMenu"), icon: BookmarkX, danger: true, onselect: () => onmarkremove?.(markMenuAt!.b) },
 				]
+			: [],
+	);
+	/** 형광펜 색 견본 줄 (북마크 메뉴 아래) */
+	const markColorItems = $derived<MenuItem[]>(
+		markMenuAt && onmarkcolor
+			? MARK_COLORS.map((c) => ({
+					id: c,
+					label: $_(`msgItem.markColor.${c}`),
+					swatch: c === "accent" ? "var(--accent)" : `var(--mark-${c})`,
+					checked: (markMenuAt!.b.color ?? "accent") === c,
+					onselect: () => onmarkcolor(markMenuAt!.b, c),
+				}))
 			: [],
 	);
 
@@ -545,7 +559,7 @@
 	</div>
 	</div>
 </div>
-<ContextMenu at={markMenuAt} items={markMenuItems} label={$_("msgItem.markMenuAria")} onclose={() => (markMenuAt = null)} />
+<ContextMenu at={markMenuAt} items={markMenuItems} footer={markColorItems} label={$_("msgItem.markMenuAria")} onclose={() => (markMenuAt = null)} />
 <ContextMenu at={menuAt} items={menuItems} label={$_("msgItem.msgMenuAria", { values: { no } })} sheet onclose={() => (menuAt = null)} />
 
 <style>

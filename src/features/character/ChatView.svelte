@@ -15,7 +15,7 @@
 	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, Eye, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, PenLine, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, Undo2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable, Smartphone, ArrowRightLeft, CalendarClock } from "@lucide/svelte";
 	import MoveConvDialog from "./MoveConvDialog.svelte";
 	import { bookmarks, bookmarksOf, type ChatBookmark } from "./bookmarks";
-	import { findTextRange } from "./highlight";
+	import { findTextRange, type MarkColor } from "./highlight";
 	import { childrenOf, pathOf } from "./branches";
 	import SidePanel from "$app/SidePanel.svelte";
 	import { layout } from "$app/layout.svelte";
@@ -482,6 +482,9 @@
 	}
 
 	// ---- 북마크 삭제 (본문의 형광펜을 눌러서) ----
+	async function colorMark(b: ChatBookmark, color: MarkColor) {
+		if (conv) await bookmarks.setColor(conv, b.id, color);
+	}
 	async function removeMark(b: ChatBookmark) {
 		if (conv) await bookmarks.remove(conv, b.id);
 	}
@@ -649,7 +652,7 @@
 							<!-- svelte-ignore a11y_no_noninteractive_element_interactions (오른쪽 클릭·꾹 누르기로 이름 바꾸기, 키보드는 메시지 동작의 챕터 버튼) -->
 							<h2 class="chapter sc-chapter" id="chapter-{m.id}" title={$_("chatView.chapterTitle")} oncontextmenu={(e) => { e.preventDefault(); void renameChapter(m); }} onpointerdown={(e) => pressStart(e, m)} onpointerup={pressEnd} onpointerleave={pressEnd}><span>{$_("chatView.chapterNum", { values: { num: chapters[m.id] } })}</span>{ch}</h2>
 						{/if}
-						<MessageItem msg={m} no={i + 1} avatar={avatarOf(m)} avatarFit={ownerOf(m)?.avatarFit} {session} images={pickVariants(imageVariants, m.id)} isLast={i === session.messages.length - 1} onbranch={branch} onprompt={showPrompt} {selecting} selected={picked.has(m.id)} onselect={pick} marks={marksByMsg.get(m.id)} oncard={cardFromMark} onmarkremove={removeMark} pinnedKeys={selectedPinKeys} />
+						<MessageItem msg={m} no={i + 1} avatar={avatarOf(m)} avatarFit={ownerOf(m)?.avatarFit} {session} images={pickVariants(imageVariants, m.id)} isLast={i === session.messages.length - 1} onbranch={branch} onprompt={showPrompt} {selecting} selected={picked.has(m.id)} onselect={pick} marks={marksByMsg.get(m.id)} oncard={cardFromMark} onmarkremove={removeMark} onmarkcolor={colorMark} pinnedKeys={selectedPinKeys} />
 					{/each}
 
 					{#if session.live?.kind === "send"}
