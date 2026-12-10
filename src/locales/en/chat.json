@@ -1520,6 +1520,9 @@
 		"add": "Add appointment"
 	},
 	"memoryStory": {
+		"translateBtn": "Show translation",
+		"showOriginal": "Show original",
+		"translating": "Translating…",
 		"relationsOpen": "Relationship map",
 		"relationsTitle": "Relationship Snapshots",
 		"relationsDesc": "Step through how the characters saw each other, summary chunk by chunk.",

@@ -1520,6 +1520,9 @@
 		"add": "약속 추가하기"
 	},
 	"memoryStory": {
+		"translateBtn": "번역해서 보기",
+		"showOriginal": "원문 보기",
+		"translating": "번역하는 중…",
 		"relationsOpen": "관계도 보기",
 		"relationsTitle": "관계도 스냅샷",
 		"relationsDesc": "요약 단위마다 인물들이 서로를 어떻게 여겼는지 넘겨 봅니다.",

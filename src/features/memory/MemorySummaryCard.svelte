@@ -4,7 +4,7 @@
 	// 줄거리(롤업)는 접어 두고, 조각 목록·처음부터 다시는 ⋯ 메뉴로.
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Check, Ellipsis, Network, Pencil, RotateCcw, Sparkles } from "@lucide/svelte";
+	import { Check, Ellipsis, Languages, Network, Pencil, RotateCcw, Sparkles } from "@lucide/svelte";
 	import type { SummaryChunk_Serialize, SummaryStatus_Serialize } from "$ipc/bindings";
 	import { Badge, Button, ContextMenu, IconButton, Textarea, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
@@ -14,6 +14,8 @@
 	import type { Conversation } from "$features/character/library.svelte";
 	import { RunningTask } from "./runningTask.svelte";
 	import RelationMapDialog from "./RelationMapDialog.svelte";
+	import { plugins } from "$shared/stores/plugins.svelte";
+	import { cachedTranslations, translateText } from "$shared/stores/aiTools.svelte";
 
 	let { conv, onopen, onchanged }: { conv: Conversation; onopen?: (conversationId: string, messageId: string) => void; onchanged?: () => void } = $props();
 
@@ -30,6 +32,31 @@
 	let relOpen = $state(false);
 	let relStart = $state<string | null>(null);
 	const hasRelations = $derived(!!st?.chunks.some((c) => c.relations?.length));
+	// ---- 번역해서 보기 (M65): 줄거리·조각 글을 내 언어로. 번역 기능이 켜졌을 때만, 누를 때만 요금 (이미 번역한 문장은 캐시에서) ----
+	let showTr = $state(false);
+	let trBusy = $state(false);
+	let tr = $state<Record<string, string>>({});
+	const shownText = (t: string) => (showTr && tr[t]) || t;
+	async function toggleTranslate() {
+		if (showTr) {
+			showTr = false;
+			return;
+		}
+		const texts = [...new Set([last ? last.rollup.trim() || last.text : "", ...(st?.chunks.map((c) => c.text) ?? [])].filter((t) => t.trim()))];
+		tr = { ...tr, ...(await cachedTranslations(texts)) };
+		showTr = true;
+		trBusy = true;
+		try {
+			for (const t of texts) {
+				if (!showTr) break;
+				if (!tr[t]) tr[t] = await translateText(t);
+			}
+		} catch {
+			/* 토스트는 call이 띄움 — 번역된 것까지만 보임 */
+		} finally {
+			trBusy = false;
+		}
+	}
 	function openRelations(id: string | null) {
 		relStart = id;
 		relOpen = true;
@@ -173,11 +200,14 @@
 			<details class="rollup">
 				<summary>
 					<span class="lbl">{$_("memoryStory.rollupLabel")}</span>
-					<span class="preview">{last.rollup.trim() || last.text}</span>
+					<span class="preview">{shownText(last.rollup.trim() || last.text)}</span>
 				</summary>
 				<div class="rollup-head">
 					<span class="grow"></span>
 					{#if last.prevRollup != null}<Button size="sm" variant="ghost" onclick={undoRollup}>{$_("memoryStory.undoBtn")}</Button>{/if}
+					{#if plugins.on("translate") && !editing}
+						<IconButton size="sm" label={showTr ? $_("memoryStory.showOriginal") : $_("memoryStory.translateBtn")} aria-pressed={showTr} disabled={trBusy && !showTr} onclick={toggleTranslate}><Languages size={14} /></IconButton>
+					{/if}
 					{#if editing}
 						<IconButton size="sm" label={$_("memoryStory.rollupDone")} onclick={() => (editing = false)}><Check size={16} /></IconButton>
 					{:else}
@@ -196,7 +226,8 @@
 						onblur={saveRollup}
 					/>
 				{:else}
-					<p class="rollup-text">{last.rollup.trim() || last.text}</p>
+					<p class="rollup-text">{shownText(last.rollup.trim() || last.text)}</p>
+					{#if showTr && trBusy}<p class="note">{$_("memoryStory.translating")}</p>{/if}
 				{/if}
 				{#if st.chunks.length}
 					<p class="sub">{$_("memoryStory.chunksHeading", { values: { count: st.chunks.length } })}</p>
@@ -215,7 +246,7 @@
 										<IconButton size="sm" label={$_("memoryStory.relationsOpen")} onclick={() => openRelations(c.id)}><Network size={14} /></IconButton>
 									{/if}
 								</div>
-								<p>{c.text}</p>
+								<p>{shownText(c.text)}</p>
 							</li>
 						{/each}
 					</ol>
