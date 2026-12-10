@@ -664,6 +664,27 @@
 		"msgMeta": "{count} msgs · {when}",
 		"emptyState": "No branches yet. Use 'Branch from Here' on any message to explore alternate storylines."
 	},
+	"varFlow": {
+		"open": "Variable flow stats",
+		"title": "Variable flow",
+		"desc": "How variables changed by the AI moved through the story.",
+		"empty": "No variables have been changed by the AI yet. Turn on 'AI reads and changes variables' in the variables panel to record them.",
+		"activity": "Variable changes per message",
+		"activityAria": "Number of variable changes per message",
+		"activityTitle": "#{no} · {count} changed",
+		"varsAria": "Variables",
+		"changes": "{count} changes",
+		"statStart": "Start",
+		"statNow": "Now",
+		"statChanges": "Changes",
+		"statRange": "Range",
+		"statDelta": "Start → now",
+		"chartAria": "Flow of {key}",
+		"colMsg": "Message",
+		"colFrom": "Before",
+		"colTo": "After",
+		"note": "Values you edit by hand are not recorded, so they don't appear here. Click a number to jump to that message."
+	},
 	"varsPanel": {
 		"saveGlobalErr": "Could not load settings to save global variables",
 		"thisConv": "This Chat",

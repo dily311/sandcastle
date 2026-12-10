@@ -6,7 +6,8 @@
 	import { presetOf } from "./presetMacros.svelte";
 	import { Plus, Trash2 } from "@lucide/svelte";
 	import { Button, Dialog, HelpTip, IconButton, Input, Switch } from "$shared/ui";
-	import { ListPlus, SlidersHorizontal } from "@lucide/svelte";
+	import { ChartLine, ListPlus, SlidersHorizontal } from "@lucide/svelte";
+	import VarFlowDialog from "$features/status/VarFlowDialog.svelte";
 	import VarDefsEditor from "./VarDefsEditor.svelte";
 	import type { VarDef } from "./library.svelte";
 	import { coerceVar, varRows, varTitle, type VarRow } from "$features/status/vars";
@@ -17,7 +18,14 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { onMount } from "svelte";
 
-	let { conv }: { conv: Conversation } = $props();
+	interface Props {
+		conv: Conversation;
+		/** 변수 흐름 통계(M58)에 쓰는 이 대화의 메시지 */
+		messages?: readonly { id?: string; meta?: unknown }[];
+		onjump?: (messageId: string) => void;
+	}
+	let { conv, messages = [], onjump }: Props = $props();
+	let flowOpen = $state(false);
 	// 전역 변수는 플러그인 설정에 있다 — 탭을 열 때 읽는다 (아직 안 읽었으면)
 	onMount(() => {
 		if (!pluginSetting.value) void pluginSetting.load();
@@ -140,6 +148,9 @@
 				{#if g.id === "conv" && conv.characterId}
 					<IconButton label={$_("varsPanel.charDefsAria")} size="sm" onclick={() => openDefs()}><SlidersHorizontal /></IconButton>
 				{/if}
+				{#if g.id === "conv"}
+					<IconButton label={$_("varFlow.open")} size="sm" onclick={() => (flowOpen = true)}><ChartLine /></IconButton>
+				{/if}
 			</h4>
 			{#if g.rows.length}
 				<ul>
@@ -184,6 +195,8 @@
 		</section>
 	{/each}
 </div>
+
+<VarFlowDialog bind:open={flowOpen} {messages} {onjump} />
 
 <Dialog bind:open={defsOpen} title={$_("varsPanel.charDefsAria")} size="lg">
 	<VarDefsEditor bind:defs={draftDefs} />

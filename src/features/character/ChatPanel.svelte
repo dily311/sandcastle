@@ -528,7 +528,7 @@
 					/>
 				</section>
 			{/if}
-			<VariablesPanel {conv} />
+			<VariablesPanel {conv} messages={session.messages} onjump={(id) => onjump(id)} />
 		</div>
 	{:else if panel.tab === "cast"}
 		<div class="panel-body"><ChatCastTab conversationId={conv.id} /></div>

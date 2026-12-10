@@ -664,6 +664,27 @@
 		"msgMeta": "메시지 {count}개 · {when}",
 		"emptyState": "아직 갈래 없음. 메시지 위 도구의 '여기서 분기 나누기'로 다른 전개를 따로 이어 갈 수 있음"
 	},
+	"varFlow": {
+		"open": "변수 흐름 통계",
+		"title": "변수 흐름",
+		"desc": "이야기가 지나며 AI가 바꾼 변수의 흐름입니다.",
+		"empty": "아직 AI가 바꾼 변수가 없습니다. 변수 패널에서 'AI가 변수를 읽고 바꾸기'를 켜면 기록됩니다.",
+		"activity": "메시지마다 바뀐 변수",
+		"activityAria": "메시지마다 바뀐 변수 수",
+		"activityTitle": "#{no} · {count}개 바뀜",
+		"varsAria": "변수 목록",
+		"changes": "{count}번 바뀜",
+		"statStart": "처음",
+		"statNow": "지금",
+		"statChanges": "바뀐 횟수",
+		"statRange": "범위",
+		"statDelta": "처음 → 지금",
+		"chartAria": "{key} 값의 흐름",
+		"colMsg": "메시지",
+		"colFrom": "전",
+		"colTo": "후",
+		"note": "직접 고친 값은 기록되지 않아 흐름에 나오지 않습니다. 번호를 누르면 그 메시지로 갑니다."
+	},
 	"varsPanel": {
 		"saveGlobalErr": "설정을 읽지 못해 전역 변수를 저장하지 않음",
 		"thisConv": "이 대화",

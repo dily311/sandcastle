@@ -289,7 +289,9 @@ function addMsg(conv: Conv, role: "user" | "assistant", content: string, ago: nu
 	const b = addConv({ title: "Branch #1", characterId: "sera", folderId: "f1" }, 300);
 	addMsg(b, "user", "안녕", 300);
 	const f = addConv({ title: "늑대 무리 습격", characterId: "sera", meta: { sillytavern: {} } }, 4000);
-	for (let i = 0; i < 6; i++) addMsg(f, i % 2 ? "user" : "assistant", `${i + 1}번째 메시지`, 4000 - i);
+	// 변수 흐름 통계(M58) 확인용: AI가 바꾼 변수
+	const hpFlow = [[{ key: "체력", from: "100", to: "80" }, { key: "기분", from: null, to: "긴장" }], null, [{ key: "체력", from: "80", to: "45" }], null, [{ key: "체력", from: "45", to: "70" }, { key: "기분", from: "긴장", to: "안도" }], null];
+	for (let i = 0; i < 6; i++) addMsg(f, i % 2 ? "user" : "assistant", `${i + 1}번째 메시지`, 4000 - i, hpFlow[i] ? { varChanges: hpFlow[i] } : {});
 	// 다인봇 감정 말머리 (5-F-2-4 확인용)
 	addMsg(b, "assistant", "유나|smile: 안녕하세요! 저는 견습 마법사예요.\n유나|cry: 그런데 길을 잃었어요…\nSeraphina: 걱정 마요, 데려다줄게요.", 299);
 	const c = addConv({ title: "성 앞의 약속", characterId: "aria" }, 1500);
