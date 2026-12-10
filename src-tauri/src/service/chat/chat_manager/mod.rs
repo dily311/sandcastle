@@ -624,6 +624,10 @@ impl ChatManager {
                 .clone()
                 .unwrap_or_else(crate::service::prompt::prompt_manager::current_phone_datetime);
             context.dynamic_rules.push(super::phone_extras::clock_rule(&clock, &other.name, &me.name));
+            // 메신저 보낸 시각 (M61): 켜져 있으면 기록마다 [MM-DD HH:MM]
+            if let Some(rule) = super::phone_times::stamp_history(app, db, &mut context.history, &preset_prompts).await {
+                context.system_rules.push(rule);
+            }
         }
         // 시간·일과·상태에 따라 매 턴/매 분 변하는 규칙은 프롬프트 앞부분 캐시를 깨지 않도록 dynamic_rules(대화 뒤 꼬리)에 넣는다
         match &life {
@@ -1085,6 +1089,12 @@ impl ChatManager {
         };
         // 송금 받기·돌려주기 태그 (5-K-2): 폰 대화에서만
         let (content, transfer_action) = if phone_mode {
+            // 기록의 시각 머리를 AI가 따라 썼으면 뗀다 (M61)
+            let content = if super::phone_times::enabled(app) {
+                super::phone_times::strip_echo(&content)
+            } else {
+                content
+            };
             super::phone_extras::take_tags(&content)
         } else {
             (content, super::phone_extras::TransferAction::None)

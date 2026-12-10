@@ -207,6 +207,11 @@
 				<span>{$_("phoneExtra.snsLinkLabel")} <HelpTip text={$_("phoneExtra.snsLinkHint")} /></span>
 				<Switch checked={!!plug.phone.snsLink} label={$_("phoneExtra.snsLinkLabel")} hideLabel onchange={(v) => save("phone", { snsLink: v })} />
 			</div>
+			<!-- 메신저 보낸 시각 (M61): 기본 꺼짐, 폰 시계를 고정하면 붙이지 않음 -->
+			<div class="row-toggle">
+				<span>{$_("phoneExtra.messageTimesLabel")} <HelpTip text={$_("phoneExtra.messageTimesHint")} /></span>
+				<Switch checked={!!plug.phone.messageTimes} label={$_("phoneExtra.messageTimesLabel")} hideLabel onchange={(v) => save("phone", { messageTimes: v })} />
+			</div>
 		</section>
 
 		{/if}
@@ -268,6 +273,7 @@
 					<PromptSlotEditor key="peekSummaryLine" desc={$_("phoneExtra.peekSummaryLineDesc")} vars={"{{peek_summary}}"} />
 					<PromptSlotEditor key="snsLinkMessenger" desc={$_("phoneExtra.snsLinkMessengerDesc")} vars={"{{link_me}} · {{link_them}}"} />
 					<PromptSlotEditor key="snsLinkFeed" desc={$_("phoneExtra.snsLinkFeedDesc")} vars={"{{owner}}"} />
+					<PromptSlotEditor key="phoneMessageTimes" desc={$_("phoneExtra.messageTimesPromptDesc")} />
 				</div>
 				<div class="prompt-group">
 					<h5>{$_("phoneExtra.snsPromptHeading")}</h5>

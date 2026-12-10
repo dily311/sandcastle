@@ -1325,7 +1325,8 @@
 			"utilSlotMemoryRelations": "관계도 스냅샷 지시",
 			"utilSlotMemoryNotesRule": "단기기억 남기기 지시",
 			"utilSlotMemoryNotesBlock": "단기기억 블록",
-			"utilSlotSnsLinkMessenger": "SNS 활동 (메신저 답장 시 참조)"
+			"utilSlotSnsLinkMessenger": "SNS 활동 (메신저 답장 시 참조)",
+			"utilSlotPhoneMessageTimes": "메신저 보낸 시각 안내"
 		},
 		"presetEditor": {
 			"markerCharDesc": "캐릭터 설명",

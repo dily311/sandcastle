@@ -1122,6 +1122,8 @@ export type AppPrompts_Deserialize = {
 	snsLinkMessenger?: PromptSlot,
 	/**  SNS ↔ 메신저 (M48-12): SNS 새로고침이 받는 계정별 최근 메신저 대화 머리말 ({{owner}}) */
 	snsLinkFeed?: PromptSlot,
+	/**  메신저 보낸 시각 (M61): 기록의 메시지 앞에 붙은 [MM-DD HH:MM] 시각을 알려 주는 지시 (영어 기본값) */
+	phoneMessageTimes?: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary?: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
@@ -1219,6 +1221,8 @@ export type AppPrompts_Serialize = {
 	snsLinkMessenger: PromptSlot,
 	/**  SNS ↔ 메신저 (M48-12): SNS 새로고침이 받는 계정별 최근 메신저 대화 머리말 ({{owner}}) */
 	snsLinkFeed: PromptSlot,
+	/**  메신저 보낸 시각 (M61): 기록의 메시지 앞에 붙은 [MM-DD HH:MM] 시각을 알려 주는 지시 (영어 기본값) */
+	phoneMessageTimes: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
@@ -5698,6 +5702,8 @@ export type PhoneSetting_Deserialize = {
 	proactiveBackground?: boolean,
 	/**  SNS ↔ 메신저 기억 나누기 (M48-12): 메신저 답장에 상대의 최근 SNS 활동, SNS 새로고침에 계정별 최근 메신저 대화. 기본 꺼짐 (보내는 글이 늘어남) */
 	snsLink?: boolean,
+	/**  메신저 보낸 시각 (M61): 폰 대화 기록의 메시지마다 보낸 시각을 붙여 AI에게. 기본 꺼짐 (폰 시계를 고정하면 붙이지 않음) */
+	messageTimes?: boolean,
 };
 
 /**  폰 대화의 기본 API·프리셋 (대화에 따로 고르지 않았을 때. 비우면 앱 기본값) */
@@ -5722,6 +5728,8 @@ export type PhoneSetting_Serialize = {
 	proactiveBackground: boolean,
 	/**  SNS ↔ 메신저 기억 나누기 (M48-12): 메신저 답장에 상대의 최근 SNS 활동, SNS 새로고침에 계정별 최근 메신저 대화. 기본 꺼짐 (보내는 글이 늘어남) */
 	snsLink: boolean,
+	/**  메신저 보낸 시각 (M61): 폰 대화 기록의 메시지마다 보낸 시각을 붙여 AI에게. 기본 꺼짐 (폰 시계를 고정하면 붙이지 않음) */
+	messageTimes: boolean,
 };
 
 export type Playlist = Playlist_Serialize | Playlist_Deserialize;

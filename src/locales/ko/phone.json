@@ -301,6 +301,9 @@
 		"snsThreadicReactDesc": "내가 새 스레드를 세웠을 때 익명 이용자들이 반응할 때의 지시 (세울 때마다 AI 1회)",
 		"snsLinkLabel": "SNS ↔ 메신저 기억 나누기",
 		"snsLinkHint": "메신저 답장 시 상대의 최근 SNS 글·서로 단 댓글을, SNS 새로고침 시 계정별 최근 메신저 대화를 함께 보내요. AI 호출 횟수는 늘지 않지만 전송 분량이 늘어나요.",
+		"messageTimesLabel": "메신저 보낸 시각 알려 주기",
+		"messageTimesHint": "AI에게 보내는 메신저 기록의 메시지마다 보낸 시각([12-10 14:32])을 붙여요. 답이 늦었는지, 날이 바뀌었는지를 AI가 알 수 있어요. 폰 날짜·시간을 직접 정해 두면 실제 시각과 어긋나서 붙이지 않아요.",
+		"messageTimesPromptDesc": "메신저 기록에 시각이 붙었다고 알려 주는 지시",
 		"snsLinkMessengerDesc": "메신저 답장 시 전달되는 상대의 최근 SNS 활동 머리말",
 		"snsLinkFeedDesc": "SNS 새로고침 시 전달되는 계정별 최근 메신저 대화 머리말"
 	},

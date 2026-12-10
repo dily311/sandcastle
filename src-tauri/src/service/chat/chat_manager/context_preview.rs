@@ -903,6 +903,12 @@ async fn compute_context(
     let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, preset_id.as_deref().unwrap_or_default()).await;
     if let Some(a) = app {
         apply_preview_turn_rules(a, db, &conv, &me, &other, &mut context).await;
+        // 메신저 보낸 시각 (M61): 보내기와 같게
+        if matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {
+            if let Some(rule) = super::super::phone_times::stamp_history(a, db, &mut context.history, &preset_prompts).await {
+                context.system_rules.push(rule);
+            }
+        }
         // AI 메모 규칙 (M49): 보내기와 같게
         if crate::service::memory::ai_notes::enabled(a, &conv) {
             context

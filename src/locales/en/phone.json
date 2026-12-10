@@ -301,6 +301,9 @@
 		"snsThreadicReactDesc": "Instruction for anonymous replies to a new Threadic thread you created (one AI call per thread)",
 		"snsLinkLabel": "Share memory between SNS and messenger",
 		"snsLinkHint": "Messenger replies get the contact's recent SNS posts and comments between you two; SNS refresh gets each account's recent messenger chat. No extra AI calls, but more text is sent.",
+		"messageTimesLabel": "Send message times",
+		"messageTimesHint": "Adds the time each message was sent ([12-10 14:32]) to the messenger history sent to the AI, so it can tell a late reply or a new day. Not added when you set a custom phone date/time, since it would not match the story clock.",
+		"messageTimesPromptDesc": "Instruction telling the AI that messenger history carries send times",
 		"snsLinkMessengerDesc": "Header for the contact's recent SNS activity in messenger replies",
 		"snsLinkFeedDesc": "Header for each account's recent messenger chat in SNS refresh"
 	},

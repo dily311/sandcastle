@@ -471,6 +471,13 @@ pub fn sns_link_messenger(me: &str, them: &str, preset: &PresetPrompts) -> Strin
         .replace("{{link_them}}", them)
 }
 
+/// 메신저 보낸 시각 (M61)
+pub const DEFAULT_PHONE_MESSAGE_TIMES: &str = "[Each message in this chat history starts with the time it was sent, like [12-10 14:32]. Use it to notice how much time has passed (a late reply, a new day, a message in the middle of the night) and react naturally. Never write such a time stamp in your own reply.]";
+
+pub fn phone_message_times(preset: &PresetPrompts) -> String {
+    pick_in(preset, "phoneMessageTimes", |p| &p.phone_message_times, DEFAULT_PHONE_MESSAGE_TIMES)
+}
+
 pub fn sns_link_feed(owner: &str) -> String {
     pick(|p| &p.sns_link_feed, DEFAULT_SNS_LINK_FEED).replace("{{owner}}", owner)
 }
@@ -567,6 +574,7 @@ impl PresetPrompts {
         "phoneProfile",
         "phoneLinkPhone",
         "snsLinkMessenger",
+        "phoneMessageTimes",
         "phoneLinkChat",
         "peekSummary",
         "peekSummaryLine",
@@ -661,6 +669,7 @@ pub fn defaults() -> AppPrompts {
         phone_link_phone: default_slot(DEFAULT_PHONE_LINK_PHONE),
         phone_clock: default_slot(DEFAULT_PHONE_CLOCK),
         sns_link_messenger: default_slot(DEFAULT_SNS_LINK_MESSENGER),
+        phone_message_times: default_slot(DEFAULT_PHONE_MESSAGE_TIMES),
         sns_link_feed: default_slot(DEFAULT_SNS_LINK_FEED),
         phone_link_chat: default_slot(DEFAULT_PHONE_LINK_CHAT),
         peek_summary: default_slot(DEFAULT_PEEK_SUMMARY),
