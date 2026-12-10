@@ -5,13 +5,14 @@
 	import RichText from "$features/character/RichText.svelte";
 	import type { Block } from "$features/character/format";
 
-	let { blocks }: { blocks: Block[] } = $props();
+	/** bare: HTML 상태창을 틀 없이 (띄운 창, M62) */
+	let { blocks, bare = false }: { blocks: Block[]; bare?: boolean } = $props();
 </script>
 
 <div class="status-window sc-status-window">
 	{#if blocks.length}
 		{#each blocks as b, i (i)}
-			<div class="one sc-status-item"><RichText blocks={[b]} /></div>
+			<div class="one sc-status-item"><RichText blocks={[b]} bareHtml={bare} /></div>
 		{/each}
 	{:else}
 		<p class="empty">{$_("statusUi.emptyHint")}</p>

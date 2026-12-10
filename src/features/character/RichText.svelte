@@ -10,7 +10,8 @@
 	import { _ } from "svelte-i18n";
 
 	/** collapsePins: 상태창 블록을 본문에서 숨기고 고정 자리로 보낸다 (Set이면 선택된 출처만 숨김) */
-	let { blocks, images = {}, collapsePins = false }: { blocks: Block[]; images?: Record<string, string>; collapsePins?: boolean | ReadonlySet<string> } = $props();
+	/** bareHtml: ```html 블록을 머리줄·테두리 없이 (띄운 상태창, M62) */
+	let { blocks, images = {}, collapsePins = false, bareHtml = false }: { blocks: Block[]; images?: Record<string, string>; collapsePins?: boolean | ReadonlySet<string>; bareHtml?: boolean } = $props();
 	const isCollapsedPin = (b: Block) => !!collapsePins && isStatusPin(b) && (collapsePins === true || collapsePins.has(pinKey(b)));
 
 	const escAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -45,7 +46,7 @@
 		<!-- 코드 블록 밖 HTML: 안의 글도 마크다운으로, 허용 목록으로 거른 뒤 UI로 바로 그린다 (JS 없음) -->
 		<div class="ui-html md sc-md sc-ui-html">{@html renderUiHtmlWithCg(b.code)}</div>
 	{:else if b.kind === "html"}
-		<HtmlView code={b.code} />
+		<HtmlView code={b.code} bare={bareHtml} />
 	{:else if b.kind === "think"}
 		<!-- linter가 접은 추론 (M59) -->
 		<details class="think sc-think"><summary>{$_("msgItem.reasoningFold")}</summary><div class="md sc-md">{@html b.html}</div></details>

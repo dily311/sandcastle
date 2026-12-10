@@ -153,7 +153,7 @@
 			<IconButton label={$_("statusUi.dockToPanel")} size="sm" onclick={() => statusView.set({ floating: false })}><PanelRightClose /></IconButton>
 		</div>
 		{#if !col}
-			<div class="body"><StatusWindow blocks={win.blocks} /></div>
+			<div class="body"><StatusWindow blocks={win.blocks} bare /></div>
 		{/if}
 	</div>
 {/each}
