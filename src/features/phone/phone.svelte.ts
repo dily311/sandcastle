@@ -81,6 +81,10 @@ function loadPrefs(): Prefs {
 }
 
 /** 페르소나나 캐릭터 하나의 표시 정보 */
+/** 다인봇 태그가 붙은 캐릭터인지 (세계관 설정용이라 연락처에 표시하지 않음) */
+export const isMultiBotChar = (c: { tags: string[] } | null | undefined): boolean =>
+	!!c?.tags.some((t) => t.trim().includes("다인봇") || /^(multi[- ]?char|group)$/i.test(t.trim())); // i18n-ignore: 사용자 캐릭터 카드 태그 매칭
+
 export function lookup(w: Who | null | undefined) {
 	if (!w) return undefined;
 	const x = w.kind === "persona" ? library.persona(w.id) : library.character(w.id);

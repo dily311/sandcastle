@@ -4,13 +4,14 @@
 	import { Avatar, Dialog, Input } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { library } from "$features/character/library.svelte";
+	import { isMultiBotChar } from "./phone.svelte";
 
 	let { exclude, onpick, onclose, title }: { exclude: string[]; onpick: (id: string) => void; onclose: () => void; title?: string } = $props();
 
 	let open = $state(true);
 	let q = $state("");
 	const list = $derived(
-		library.characters.filter((c) => !exclude.includes(c.id) && (!q.trim() || c.name.toLowerCase().includes(q.trim().toLowerCase()))),
+		library.characters.filter((c) => !exclude.includes(c.id) && !isMultiBotChar(c) && (!q.trim() || c.name.toLowerCase().includes(q.trim().toLowerCase()))),
 	);
 	function pick(id: string) {
 		onpick(id);

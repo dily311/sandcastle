@@ -2,7 +2,7 @@
 	import { _ } from "svelte-i18n";
 	import { onMount } from "svelte";
 	import { AlertTriangle, ImagePlus, X, ChevronRight, Download, Ellipsis, Gamepad2, MessageSquare, Pencil, Play, Plus, Trash2, Users } from "@lucide/svelte";
-	import { Avatar, Badge, Button, ContextMenu, EmptyState, IconButton, ListToolbar, Segmented, Spinner, type MenuItem } from "$shared/ui";
+	import { Avatar, Badge, Button, ContextMenu, EmptyState, IconButton, ListToolbar, Spinner, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { GAME_FILES, IMAGE_FILES, pickFiles, saveIntoPicked, saveTo } from "$shared/ipc/dialog";
 	import { layout } from "$app/layout.svelte";
@@ -182,7 +182,8 @@
 
 	let more = $state<{ x: number; y: number; align?: "start" | "end" } | null>(null);
 	const moreItems = $derived<MenuItem[]>([
-		{ label: layout.desktop ? $_("gameUi.exportDownload") : $_("gameUi.exportBtn"), icon: Download, onselect: exportGame },
+		{ label: $_("gameUi.editBtn"), icon: Pencil, onselect: () => nav.go({ page: "game", gameId, edit: true }) },
+		{ label: layout.desktop ? $_("gameUi.exportDownload") : $_("gameUi.exportBtn"), icon: Download, separator: true, onselect: exportGame },
 		{ label: $_("gameUi.copyToCharBook"), icon: Users, onselect: () => void copyToChat(null) },
 		{ label: $_("common.delete"), icon: Trash2, danger: true, separator: true, onselect: removeGame },
 	]);
@@ -202,6 +203,11 @@
 		if (games.opened) games.opened = { ...games.opened, diagnostics: issues };
 		toasts.success(issues.length ? $_("gameUi.issuesFound", { values: { count: issues.length } }) : $_("gameUi.noIssues"));
 	}
+	const tabItems = $derived([
+		{ value: "sessions" as const, label: $_("gameUi.tabSessions", { values: { count: games.sessions.length } }) },
+		{ value: "characters" as const, label: $_("gameUi.tabCharacters", { values: { count: view.characters?.length ?? 0 } }) },
+		{ value: "check" as const, label: $_("gameUi.tabCheck", { values: { count: game?.diagnostics.length ?? 0 } }) },
+	]);
 </script>
 
 {#if loading}
@@ -212,69 +218,101 @@
 	</EmptyState>
 {:else}
 	<div class="detail">
-		<div class="banner" class:has-cover={!!cover} class:no-cover={!cover} style:background-image={cover ? `url("${cover}")` : undefined}>
-			<div class="cover-tools" class:on={!cover}>
-				<Button size="sm" variant="secondary" onclick={() => changeCover()}>{#snippet icon()}<ImagePlus />{/snippet}{cover ? $_("gameUi.changeCover") : $_("gameUi.addCover")}</Button>
-				{#if game.project.coverImage}<Button size="sm" variant="secondary" onclick={() => changeCover(true)}>{#snippet icon()}<X />{/snippet}{$_("gameUi.removeCover")}</Button>{/if}
-			</div>
+		<div
+			class="banner"
+			class:has-cover={!!cover}
+			class:no-cover={!cover}
+			class:mobile-empty={!cover && layout.narrow}
+			style:background-image={cover ? `url("${cover}")` : undefined}
+		>
+			{#if !layout.narrow}
+				<div class="cover-tools" class:on={!cover}>
+					<Button size="sm" variant="secondary" onclick={() => changeCover()}>{#snippet icon()}<ImagePlus />{/snippet}{cover ? $_("gameUi.changeCover") : $_("gameUi.addCover")}</Button>
+					{#if game.project.coverImage}<Button size="sm" variant="secondary" onclick={() => changeCover(true)}>{#snippet icon()}<X />{/snippet}{$_("gameUi.removeCover")}</Button>{/if}
+				</div>
+			{/if}
 		</div>
 		<header class="profile" class:no-cover={!cover}>
-			<div class="ident">
-				<h1>{game.project.title}</h1>
-				<p class="faint">{template?.name ?? game.project.templateId} · v{game.project.version}</p>
-			</div>
-			<div class="cta">
-				<Button variant="primary" loading={starting} onclick={() => (games.sessions[0] ? resume(games.sessions[0]) : startNew())}>
-					{#snippet icon()}<Play />{/snippet}{games.sessions.length ? $_("gameUi.continuePlay") : $_("gameUi.startPlay")}
-				</Button>
-				{#if games.sessions.length}<Button variant="ghost" disabled={starting} onclick={startNew}>{#snippet icon()}<Plus />{/snippet}{$_("gameUi.newPlay")}</Button>{/if}
-				<Button onclick={() => nav.go({ page: "game", gameId, edit: true })}>{#snippet icon()}<Pencil />{/snippet}{$_("gameUi.editBtn")}</Button>
-				<IconButton
-					label={$_("gameUi.moreAria")}
-					onclick={(e) => {
-						const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-						more = { x: r.right, y: r.bottom + 4, align: "end" };
-					}}><Ellipsis /></IconButton
-				>
+			<div class="profile-info">
+				<div class="ident">
+					<h1>{game.project.title}</h1>
+				</div>
+				<p class="meta">{template?.name ?? game.project.templateId} · v{game.project.version}</p>
+				<div class="cta">
+					<Button variant="primary" loading={starting} onclick={() => (games.sessions[0] ? resume(games.sessions[0]) : startNew())}>
+						{#snippet icon()}<Play />{/snippet}{games.sessions.length ? $_("gameUi.continuePlay") : $_("gameUi.startPlay")}
+					</Button>
+					{#if games.sessions.length}<Button size="sm" variant="ghost" disabled={starting} onclick={startNew}>{#snippet icon()}<Plus />{/snippet}{$_("gameUi.newPlay")}</Button>{/if}
+					<IconButton
+						label={$_("gameUi.moreAria")}
+						size="sm"
+						onclick={(e) => {
+							const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+							more = { x: r.right, y: r.bottom + 4, align: "end" };
+						}}><Ellipsis /></IconButton
+					>
+				</div>
 			</div>
 		</header>
 		<ContextMenu at={more} items={moreItems} label={$_("gameUi.menuAria")} onclose={() => (more = null)} />
 
-		<div class="body">
-			{#if game.project.description}<p class="intro">{game.project.description}</p>{/if}
-			{#if errors.length}
-				<button class="alert" onclick={() => (tab = "check")}><AlertTriangle />{$_("gameUi.errorBanner", { values: { count: errors.length } })}<ChevronRight /></button>
-			{/if}
-
-			<div class="tabs">
-				<Segmented
-					label={$_("gameUi.tabsAria")}
-					bind:value={tab}
-					options={[
-						{ value: "sessions", label: $_("gameUi.tabSessions", { values: { count: games.sessions.length } }) },
-						{ value: "characters", label: $_("gameUi.tabCharacters", { values: { count: view.characters?.length ?? 0 } }) },
-						{ value: "check", label: $_("gameUi.tabCheck", { values: { count: game.diagnostics.length } }) },
-					]}
-				/>
+		{#if game.project.description || errors.length}
+			<div class="lead">
+				{#if game.project.description}<p class="intro">{game.project.description}</p>{/if}
+				{#if errors.length}
+					<button class="alert" onclick={() => (tab = "check")}><AlertTriangle />{$_("gameUi.errorBanner", { values: { count: errors.length } })}<ChevronRight /></button>
+				{/if}
 			</div>
+		{/if}
 
+		<div
+			class="tabs"
+			role="tablist"
+			aria-label={$_("gameUi.tabsAria")}
+			tabindex="-1"
+			onkeydown={(e) => {
+				if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+				e.preventDefault();
+				const i = tabItems.findIndex((o) => o.value === tab);
+				const next = tabItems[(i + (e.key === "ArrowRight" ? 1 : tabItems.length - 1)) % tabItems.length];
+				tab = next.value;
+			}}
+		>
+			{#each tabItems as item (item.value)}
+				<button
+					type="button"
+					role="tab"
+					class="tab-btn"
+					class:on={tab === item.value}
+					aria-selected={tab === item.value}
+					tabindex={tab === item.value ? 0 : -1}
+					onclick={() => (tab = item.value)}
+				>
+					{item.label}
+				</button>
+			{/each}
+		</div>
+
+		<div class="body">
 			{#if tab === "sessions"}
 				{#if games.sessions.length}
 					<div class="sub-toolbar">
 						<ListToolbar bind:query={sessionQuery} bind:sort={sessionSort} placeholder={$_("gameUi.searchScenePlaceholder")} sorts={SESSION_SORTS} />
 					</div>
 				{/if}
-				<ul class="list">
+				<ul class="recent">
 					{#each filteredSessions as s, i (s.id)}
-						<li>
-							<button class="row" onclick={() => resume(s)} disabled={starting}>
+						<li class="recent-row">
+							<button class="row-main" onclick={() => resume(s)} disabled={starting}>
 								<span class="num">{filteredSessions.length - i}</span>
 								<span class="t"><b>{sceneName(s.currentSceneId)}</b><small title={absolute(s.updatedAt)}>{$_("gameUi.sessionMeta", { values: { clock: clock(s.gameTime), turns: s.headSeq, when: relative(s.updatedAt) } })}{s.parentSessionId ? $_("gameUi.branchSuffix") : ""}</small></span>
 								<ChevronRight />
 							</button>
-							<IconButton label={$_("gameUi.copyToChatAria")} size="sm" disabled={copying} onclick={() => void copyToChat(s)}><MessageSquare /></IconButton>
-							<IconButton label={$_("gameUi.exportJsonlAria")} size="sm" onclick={() => exportSession(s)}><Download /></IconButton>
-							<IconButton label={$_("gameUi.deleteSessionTitle")} size="sm" variant="danger" onclick={() => removeSession(s)}><Trash2 /></IconButton>
+							<div class="row-acts">
+								<IconButton label={$_("gameUi.copyToChatAria")} size="sm" disabled={copying} onclick={() => void copyToChat(s)}><MessageSquare /></IconButton>
+								<IconButton label={$_("gameUi.exportJsonlAria")} size="sm" onclick={() => exportSession(s)}><Download /></IconButton>
+								<IconButton label={$_("gameUi.deleteSessionTitle")} size="sm" variant="danger" onclick={() => removeSession(s)}><Trash2 /></IconButton>
+							</div>
 						</li>
 					{:else}
 						<li class="none">{games.sessions.length ? $_("gameUi.noResults") : $_("gameUi.noSessions")} {#if !games.sessions.length}· <button class="link" onclick={startNew}>{$_("gameUi.startPlay")}</button>{/if}</li>
@@ -286,14 +324,16 @@
 						<ListToolbar bind:query={charQuery} bind:sort={charSort} placeholder={$_("gameUi.searchCharPlaceholder")} sorts={CHAR_SORTS} />
 					</div>
 				{/if}
-				<ul class="list">
+				<ul class="recent">
 					{#each filteredCharacters as c (c.id)}
-						<li>
-							<div class="row static">
+						<li class="recent-row">
+							<div class="row-main static">
 								<Avatar name={c.name} src={gameAssetUrl(gameId, c.avatar)} size={36} />
 								<span class="t"><b>{c.name}</b><small>{(c.description ?? "").split("\n")[0] || $_("gameUi.noDesc")}</small></span>
 							</div>
-							<Button size="sm" variant="ghost" onclick={() => copyToCharacter(c.id, c.name)}>{#snippet icon()}<Users />{/snippet}{$_("gameUi.copyToCharBtn")}</Button>
+							<div class="row-acts">
+								<Button size="sm" variant="ghost" onclick={() => copyToCharacter(c.id, c.name)}>{#snippet icon()}<Users />{/snippet}{$_("gameUi.copyToCharBtn")}</Button>
+							</div>
 						</li>
 					{:else}
 						<li class="none">{(view.characters?.length ?? 0) ? $_("gameUi.noResults") : $_("gameUi.noChars")}</li>
@@ -364,65 +404,65 @@
 	.banner.no-cover .cover-tools {
 		position: static;
 	}
+	.banner.mobile-empty {
+		display: none;
+	}
 	.profile {
-		position: relative;
-		display: flex;
-		align-items: flex-end;
-		justify-content: space-between;
-		gap: var(--space-4);
 		max-width: var(--page-medium);
-		margin: -40px auto 0;
+		margin: var(--space-5) auto 0;
 		padding: 0 var(--space-6);
 	}
 	.profile.no-cover {
 		margin-top: var(--space-2);
-		align-items: center;
 	}
-	.profile.no-cover .ident {
-		padding: 0;
-		background: transparent;
-		box-shadow: none;
-	}
-	.sub-toolbar {
+	.profile-info {
 		display: flex;
-		justify-content: flex-end;
-		margin-bottom: var(--space-3);
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--space-2);
+		min-width: 0;
 	}
 	.ident {
-		padding: var(--space-3) var(--space-4);
-		border-radius: var(--radius-lg);
-		background: var(--bg);
-		box-shadow: var(--shadow-sm);
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		max-width: 100%;
 	}
 	.ident h1 {
 		font-size: var(--text-2xl);
+		overflow-wrap: anywhere;
 	}
-	@media (max-width: 720px) {
-		.ident h1 {
-			font-size: var(--text-lg);
-		}
+	.meta {
+		margin: 0;
+		color: var(--text-muted);
+		font-size: var(--text-sm);
 	}
 	.cta {
 		display: flex;
-		gap: var(--space-2);
 		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+		margin-top: var(--space-1);
 	}
-	.body {
+	.lead {
 		max-width: var(--page-medium);
-		margin: 0 auto;
-		padding: var(--space-5) var(--space-6) var(--space-10);
+		margin: var(--space-4) auto 0;
+		padding: 0 var(--space-6);
 	}
 	.intro {
-		margin-bottom: var(--space-4);
+		margin: 0 0 var(--space-3);
 		white-space: pre-wrap;
 		color: var(--text-muted);
+		line-height: 1.7;
+	}
+	.intro:last-child {
+		margin-bottom: 0;
 	}
 	.alert {
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
 		width: 100%;
-		margin-bottom: var(--space-4);
 		padding: var(--space-3) var(--space-4);
 		border: 1px solid var(--danger);
 		border-radius: var(--radius-md);
@@ -442,53 +482,115 @@
 		color: var(--text-faint);
 	}
 	.tabs {
-		margin-bottom: var(--space-3);
+		display: flex;
+		align-items: center;
+		gap: var(--space-5);
+		max-width: var(--page-medium);
+		margin: var(--space-5) auto 0;
+		padding: 0 var(--space-6);
+		box-shadow: inset 0 -1px 0 var(--border);
+		overflow-x: auto;
+		scrollbar-width: none;
 	}
-	.list,
+	.tabs::-webkit-scrollbar {
+		display: none;
+	}
+	.tab-btn {
+		flex: none;
+		white-space: nowrap;
+		padding: var(--space-2) 0 var(--space-3);
+		border: none;
+		border-bottom: 2px solid transparent;
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--text-sm);
+		font-weight: 500;
+		cursor: pointer;
+		transition:
+			color var(--duration-fast) var(--ease),
+			border-color var(--duration-fast) var(--ease);
+	}
+	.tab-btn:hover {
+		color: var(--text);
+	}
+	.tab-btn.on {
+		color: var(--text);
+		font-weight: 600;
+		border-bottom-color: var(--text);
+	}
+	.tab-btn:focus-visible {
+		outline-offset: -2px;
+		border-radius: var(--radius-xs);
+	}
+	.body {
+		max-width: var(--page-medium);
+		margin: 0 auto;
+		padding: 0 var(--space-6) var(--space-10);
+	}
+	.sub-toolbar {
+		display: flex;
+		justify-content: flex-end;
+		margin-top: var(--space-3);
+	}
+	.recent,
 	.issues {
 		list-style: none;
-		margin: 0;
+		margin: var(--space-3) 0 0;
 		padding: 0;
 		border: 1px solid var(--border);
 		border-radius: var(--radius-lg);
 		background: var(--surface);
 		overflow: hidden;
 	}
-	.list li {
+	.recent-row {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-1);
 		padding-right: var(--space-2);
+		transition: background var(--duration-fast) var(--ease);
 	}
-	.list li + li,
+	.recent-row:hover {
+		background: var(--surface-hover);
+	}
+	.recent li + li,
 	.issues li + li {
 		border-top: 1px solid var(--border);
 	}
-	.row {
+	.row-main {
 		flex: 1;
 		min-width: 0;
 		display: flex;
 		align-items: center;
 		gap: var(--space-3);
-		padding: var(--space-3);
+		padding: var(--space-3) var(--space-4);
 		border: none;
-		border-radius: var(--radius-sm);
 		background: none;
 		color: var(--text);
 		font: inherit;
 		text-align: left;
 		cursor: pointer;
 	}
-	.row.static {
+	.row-main.static {
 		cursor: default;
 	}
-	.row:not(.static):hover {
-		background: var(--surface-hover);
+	.row-main:focus-visible {
+		outline-offset: -2px;
 	}
-	.row > :global(svg) {
+	.row-main > :global(svg) {
 		width: 16px;
 		height: 16px;
+		flex: none;
 		color: var(--text-faint);
+	}
+	.row-main:not(.static):hover b {
+		color: var(--accent-text);
+	}
+	.row-acts {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		flex: none;
 	}
 	.num {
 		width: 28px;
@@ -506,9 +608,11 @@
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
+		gap: 2px;
 	}
 	.t small {
-		color: var(--text-muted);
+		color: var(--text-faint);
+		font-size: var(--text-xs);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -516,6 +620,7 @@
 	.none {
 		justify-content: center;
 		padding: var(--space-6);
+		text-align: center;
 		color: var(--text-faint);
 	}
 	.link {
@@ -527,11 +632,14 @@
 		font: inherit;
 		cursor: pointer;
 	}
+	.link:hover {
+		text-decoration: underline;
+	}
 	.check-head {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		margin-bottom: var(--space-2);
+		margin-top: var(--space-4);
 		font-size: var(--text-sm);
 	}
 	.issues li {
@@ -541,25 +649,21 @@
 		padding: var(--space-3);
 		font-size: var(--text-sm);
 	}
-	/* 좁은 화면: 제목이 한 줄에 잘리지 않게 버튼 줄은 아래로 내리고, 긴 제목은 줄바꿈 */
-	.ident h1 {
-		overflow-wrap: anywhere;
-	}
 	@media (max-width: 900px) {
 		.profile {
-			flex-direction: column;
-			align-items: stretch;
 			padding: 0 var(--space-4);
 		}
-		.ident {
-			min-width: 0;
-		}
-		.cta {
-			flex-wrap: wrap;
-		}
-		/* 커버가 없을 때의 가운데 맞춤이 세로 배치에서는 제목을 가운데로 밀어 버림 */
 		.profile.no-cover {
-			align-items: stretch;
+			margin-top: var(--space-4);
+		}
+		.lead {
+			padding: 0 var(--space-4);
+		}
+		.tabs {
+			padding: 0 var(--space-4);
+		}
+		.body {
+			padding: 0 var(--space-4) var(--space-10);
 		}
 		/* 줄 오른쪽 버튼 셋에 밀려 게임 시각·턴이 잘리지 않게 두 줄까지 */
 		.t small {

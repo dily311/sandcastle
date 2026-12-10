@@ -22,7 +22,7 @@
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { onMount, tick } from "svelte";
-	import { BookOpen, ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, EyeOff, FileSearch, ImagePlus, Languages, Menu, MessageCircle, MessageCirclePlus, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserRoundPen, Volume2, X } from "@lucide/svelte";
+	import { ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, EyeOff, FileSearch, ImagePlus, Languages, Menu, MessageCirclePlus, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserRoundPen, Volume2, X } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import Ghostwrite from "$features/ghost/Ghostwrite.svelte";
 	import { ghost } from "$features/ghost/ghost.svelte";
@@ -284,8 +284,6 @@
 	/** 인라인 편집 중인 메시지 id와 초안 */
 	let editingId = $state<string | null>(null);
 	let editDraft = $state("");
-	/** 소설 화면 UI 모드 (페이지 이동 없이 UI만 소설형으로 전환) */
-	let novelView = $state(false);
 	/** 이미지 카드 다이얼로그 */
 	let card = $state<CardInput | null>(null);
 	/** 보낸 컨텍스트 보기 다이얼로그 */
@@ -748,7 +746,7 @@
 		if (capturing || !layout.mobile) return;
 		const target = e.target as Element;
 		if (target.closest("button, a, input, textarea, [contenteditable]")) return;
-		if (!novelView && !target.closest(".b, .photo, .sc-phone-sticker, .sticker-missing, .sc-phone-transfer, .html-card")) return;
+		if (!target.closest(".b, .photo, .sc-phone-sticker, .sticker-missing, .sc-phone-transfer, .html-card")) return;
 		bubbleMenu(e, r);
 	}
 	function roomMenu(e: MouseEvent) {
@@ -759,9 +757,8 @@
 				{ label: $_("phoneUi.nudgeMenu"), icon: MessageCirclePlus, disabled: session.busy, onselect: nudge },
 				{ label: $_("phoneUi.peekMenu"), icon: Eye, disabled: session.busy, onselect: peek },
 				{ label: $_("phoneUi.regenLastMenu"), icon: RefreshCw, disabled: session.busy || !lastAi || session.last?.id !== lastAi.id, onselect: again },
-				{ label: novelView ? $_("phoneUi.toMessengerView") : $_("phoneUi.toNovelView"), icon: novelView ? MessageCircle : BookOpen, separator: true, onselect: () => (novelView = !novelView) },
-				{ label: $_("phoneUi.roomThemeMenu"), icon: Palette, onselect: openRoomTheme },
-				{ label: $_("phoneUi.captureMenu"), icon: Scissors, disabled: novelView, onselect: startCapture },
+				{ label: $_("phoneUi.roomThemeMenu"), icon: Palette, separator: true, onselect: openRoomTheme },
+				{ label: $_("phoneUi.captureMenu"), icon: Scissors, onselect: startCapture },
 				{
 					separator: true,
 					label: $_("phoneUi.moveToChatTab"),
@@ -799,91 +796,12 @@
 	</div>
 
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-	<div class="msgs sc-phone-msgs" class:novel={novelView} class:capture-mode={capturing} class:shooting class:anon={shooting && anon} bind:this={scroller} onclickcapture={pickFrom}>
+	<div class="msgs sc-phone-msgs" class:capture-mode={capturing} class:shooting class:anon={shooting && anon} bind:this={scroller} onclickcapture={pickFrom}>
 		{#if session.loading}
 			<p class="hint">{$_("phoneUi.loading")}</p>
 		{:else if !rows.length}
 			<p class="hint">{$_("phoneUi.emptyRoomHint", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } })}{#if characterPhone}<br />{$_("phoneUi.emptyRoomPeekHint")}{/if}</p>
 		{/if}
-		{#if novelView}
-			{#each session.messages.filter((m) => !hiddenReply(m)) as m, idx (m.id)}
-				{@const mine = m.role === "user"}
-				{@const tr = plugins.on("translate") ? translationOf(m) : null}
-				{@const rawText = session.live?.kind === "regenerate" && session.live.targetId === m.id ? session.live.text : tr && !originals[m.id] ? tr.text : (session.display[m.id] ?? m.content)}
-				{@const who = mine ? { name: me?.name ?? $_("phoneUi.meFallback"), avatar: me?.avatar ?? null, avatarFit: me?.avatarFit ?? null, color: me?.color } : speakerLook(m.name ?? undefined)}
-				{@const attachments = Array.isArray((m.meta as { attachments?: unknown } | null)?.attachments) ? (m.meta as { attachments: string[] }).attachments : []}
-				{@const genPhotos = plugins.on("imagegen") ? generatedImagesOf(m) : []}
-				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-				<div
-					id="msg-{m.id}"
-					class="novel-block"
-					class:novel-user={mine}
-					onclick={(e) => tapBubble(e, { key: m.id, kind: "msg", mine, msg: m })}
-					oncontextmenu={(e) => bubbleMenu(e, { key: m.id, kind: "msg", mine, msg: m })}
-				>
-					<div class="who">
-						{#if !mine}
-							<button type="button" class="av-btn" title={$_("phoneUi.viewProfileTitle", { values: { name: who.name } })} onclick={() => openProfilePage(m.name ?? undefined)}>
-								<Avatar name={who.name} src={fileSrc(who.avatar)} fit={who.avatarFit} color={who.color} size={24} />
-							</button>
-						{:else}
-							<Avatar name={who.name} src={fileSrc(who.avatar)} fit={who.avatarFit} color={who.color} size={24} />
-						{/if}
-						<span class="novel-no">#{idx + 1}</span>
-						<b>{m.name ?? who.name}</b>
-						<span class="novel-time">{hm(m.createdAt)}</span>
-					</div>
-					{#if editingId === m.id}
-						<div class="inline-edit">
-							<Textarea
-								bind:value={editDraft}
-								autosize
-								maxRows={12}
-								aria-label={$_("phoneUi.editMsgAria")}
-								onkeydown={(e) => {
-									if (e.key === "Escape") cancelEdit();
-									if ((e.ctrlKey || e.metaKey) && e.key === "Enter") void saveEdit(m);
-								}}
-							/>
-							<div class="inline-edit-btns">
-								<Button size="sm" variant="ghost" onclick={cancelEdit}>{$_("common.cancel")}</Button>
-								<Button size="sm" variant="primary" onclick={() => saveEdit(m)}>{$_("common.save")}</Button>
-							</div>
-						</div>
-					{:else if folded[m.id]}
-						<button type="button" class="b folded-b" onclick={() => (folded[m.id] = false)}>{$_("phoneUi.foldedMsg")}</button>
-					{:else}
-						{#if attachments.length}
-							<div class="novel-photos">{#each attachments as p, k (p + k)}<img class="photo" src={fileSrc(p)} alt={$_("phoneUi.attachedPhotoAlt")} loading="lazy" />{/each}</div>
-						{/if}
-						<div class="novel-body">
-							<RichText blocks={toBlocks(rawText, { safeHtml: plugins.on("html") })} {images} />
-						</div>
-						{#if genPhotos.length}
-							<div class="novel-photos">{#each genPhotos as g (g.path)}<img class="photo" src={fileSrc(g.path)} alt={$_("phoneUi.drawnPhotoAlt")} loading="lazy" />{/each}</div>
-						{/if}
-					{/if}
-				</div>
-			{/each}
-			{#if session.live?.kind === "send"}
-				{#if session.live.userText}
-					<div class="novel-block novel-user">
-						<div class="who"><b>{me?.name ?? $_("phoneUi.meFallback")}</b><span class="novel-time">{$_("phoneUi.sendingStamp")}</span></div>
-						<div class="novel-body"><p>{session.live.userText}</p></div>
-					</div>
-				{/if}
-				{#if session.live.started}
-					<div class="novel-block">
-						<div class="who"><b>{ch?.name ?? "AI"}</b><span class="novel-time">{$_("phoneUi.generatingStamp")}</span></div>
-						{#if session.live.text}
-							<div class="novel-body"><RichText blocks={toBlocks(session.live.text, { safeHtml: plugins.on("html") })} {images} /></div>
-						{:else}
-							<TypingIndicator name={ch?.name ?? ""} />
-						{/if}
-					</div>
-				{/if}
-			{/if}
-		{:else}
 		{#each rows as r (r.key)}
 			{#if r.kind === "date"}
 				<div class="date">{r.date}</div>
@@ -1029,7 +947,6 @@
 				</div>
 			{/if}
 		{/each}
-		{/if}
 	</div>
 
 	{#if pendingImages.length}
@@ -1210,9 +1127,6 @@
 	.room.has-wall .input {
 		background: color-mix(in oklab, var(--surface-solid, var(--surface)) 86%, transparent);
 		backdrop-filter: blur(10px);
-	}
-	.room.has-wall .msgs.novel {
-		background: transparent;
 	}
 	.room-bar {
 		display: flex;
@@ -1592,46 +1506,6 @@
 		display: flex;
 		justify-content: flex-end;
 		gap: var(--space-1);
-	}
-	.msgs.novel {
-		background: var(--bg);
-		color: var(--text);
-		padding: var(--space-4) var(--space-4) var(--space-6);
-		gap: var(--space-3);
-	}
-	.novel-block {
-		padding: var(--space-2) var(--space-3);
-		border-radius: var(--radius-md);
-		background: var(--surface);
-		border: 1px solid var(--border);
-	}
-	.novel-block.novel-user {
-		border-left: 3px solid var(--accent);
-		background: var(--accent-soft);
-	}
-	.novel-block .who {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		margin-bottom: var(--space-1);
-		font-size: var(--text-xs);
-		color: var(--text-muted);
-	}
-	.novel-no,
-	.novel-time {
-		color: var(--text-faint);
-		font-variant-numeric: tabular-nums;
-	}
-	.novel-body {
-		font-size: var(--text-sm);
-		line-height: 1.7;
-		color: var(--text);
-	}
-	.novel-photos {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2);
-		margin: var(--space-1) 0;
 	}
 	/* 대화 상대 이름 + 대화방 링크 한 줄, 그 아래 지금 하는 일 */
 	.room-title {

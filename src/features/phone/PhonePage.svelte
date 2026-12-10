@@ -22,7 +22,7 @@
 	import { promptText } from "$shared/stores/confirm.svelte";
 	import { nav, type PhoneApp } from "$app/nav.svelte";
 	import { library, type Conversation } from "$features/character/library.svelte";
-	import { favorite, lookup, muted, phone, wallpaperCss, type Who } from "./phone.svelte";
+	import { favorite, isMultiBotChar, lookup, muted, phone, wallpaperCss, type Who } from "./phone.svelte";
 	import { BellOff, Star } from "@lucide/svelte";
 	import PhoneRoom from "./PhoneRoom.svelte";
 	import { hostedContact } from "./chatPhone.svelte";
@@ -38,7 +38,7 @@
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import SidePanel from "$app/SidePanel.svelte";
 	import { panel } from "$app/panel.svelte";
-	import { Bookmark, CalendarClock, Database, GitBranch, Gauge, Images, ListTree, Palette, SlidersHorizontal, Zap } from "@lucide/svelte";
+	import { CalendarClock, Database, GitBranch, Gauge, Images, ListTree, Palette, SlidersHorizontal, Zap } from "@lucide/svelte";
 	import { ChatSession } from "$features/character/session.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openPhoneWindow } from "$app/windows/open";
@@ -95,9 +95,7 @@
 	});
 	// 다인봇 태그가 붙은 캐릭터는 로어북에서 등장인물(항목)을 불러와 친구 목록에 표시
 	const multiBotChars = $derived(
-		library.characters.filter(
-			(c) => c.tags.some((t) => t.trim().includes("다인봇") || /^(multi[- ]?char|group)$/i.test(t.trim())) && c.worldInfoIds.length > 0, // i18n-ignore: 사용자 캐릭터 카드 태그 매칭
-		),
+		library.characters.filter((c) => isMultiBotChar(c) && c.worldInfoIds.length > 0),
 	);
 	$effect(() => {
 		if (!ready || (screen !== "messages" && screen !== "contacts")) return;
@@ -137,7 +135,6 @@
 			...(room
 				? [
 						{ id: "toc", label: $_("chatView.tabToc"), icon: ListTree },
-						{ id: "bookmarks", label: $_("chatView.tabBookmarks"), icon: Bookmark },
 						...(plugins.on("memory") ? [{ id: "memory", label: $_("chatView.tabMemory"), icon: Database }] : []),
 						{ id: "branches", label: $_("chatView.tabBranches"), icon: GitBranch },
 						{ id: "assets", label: $_("chatView.tabAssets"), icon: Images },
@@ -206,12 +203,18 @@
 	const contacts = $derived(
 		phone.contacts
 			.map((c) => ({ c, who: lookup({ kind: c.contactKind as Who["kind"], id: c.contactId }) }))
-			.filter((x) => x.who && (!q || x.who.name.toLowerCase().includes(q))),
+			.filter((x) => {
+				if (!x.who) return false;
+				if (x.c.contactKind === "character" && isMultiBotChar(library.character(x.c.contactId))) return false;
+				return !q || x.who.name.toLowerCase().includes(q);
+			}),
 	);
-	/** 고를 수 있는 상대: 페르소나 폰은 캐릭터만, 캐릭터 폰은 다른 캐릭터와 내 페르소나 */
+	/** 고를 수 있는 상대: 페르소나 폰은 캐릭터만(다인봇 제외), 캐릭터 폰은 다른 캐릭터와 내 페르소나 */
 	const candidates = $derived.by(() => {
 		const o = phone.prefs.owner;
-		const chars = library.characters.filter((c) => !(o?.kind === "character" && o.id === c.id)).map((c) => lookup({ kind: "character", id: c.id })!);
+		const chars = library.characters
+			.filter((c) => !(o?.kind === "character" && o.id === c.id) && !isMultiBotChar(c))
+			.map((c) => lookup({ kind: "character", id: c.id })!);
 		const personas = o?.kind === "character" ? library.personas.map((p) => lookup({ kind: "persona", id: p.id })!) : [];
 		return [...chars, ...personas].filter(Boolean);
 	});
@@ -571,7 +574,7 @@
 		<div class="sc-phone-ui">
 			<div class="app-bar">
 				<button class="plain" aria-label={$_("phoneExtra.backAria")} onclick={() => go("home")}><ChevronLeft /></button>
-				<h2>{$_("phoneUi.appSettings")}</h2>
+				<h2 class="grow">{$_("phoneUi.appSettings")}</h2>
 			</div>
 			<div class="settings">
 				<div class="settings-body">

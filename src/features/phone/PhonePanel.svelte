@@ -44,7 +44,7 @@
 		draft?: { get: () => string; set: (v: string) => void };
 		onopenphonewindow?: () => void;
 	} = $props();
-	const shared = new Set(["settings", "context", "toc", "bookmarks", "memory", "branches", "assets", "quickreply", "status", "theme"]);
+	const shared = new Set(["settings", "context", "toc", "memory", "branches", "assets", "quickreply", "status", "theme"]);
 	const chapters = $derived.by(() => {
 		const out: Record<string, number> = {};
 		let n = 0;

@@ -26,7 +26,7 @@
 	import { panel } from "$app/panel.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { chatPhone, castLook, hostedOwner, type CastMember, type Look } from "./chatPhone.svelte";
-	import { lookup, phone, wallpaperCss } from "./phone.svelte";
+	import { isMultiBotChar, lookup, phone, wallpaperCss } from "./phone.svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { phoneSchedule, scheduleKey } from "./schedule.svelte";
 	import "./phoneUi.css";
@@ -95,7 +95,9 @@
 			seen.add(c.id);
 			out.push({ look: { ...c, kind: "character" }, removable });
 		};
-		add(conv.characterId, null);
+		// 다인봇(출연진이 있거나 다인봇 태그가 있는 호스트 봇)은 세계관 설정이므로 연락처에 표시하지 않는다
+		const isMultiBot = chatPhone.cast.length > 0 || isMultiBotChar(library.character(conv.characterId));
+		if (!isMultiBot) add(conv.characterId, null);
 		for (const c of chatPhone.characters) add(c.characterId, "character");
 		for (const c of chatPhone.cast) out.push({ look: castLook(c), removable: "cast", cast: c });
 		const shown = new Set(chatPhone.cast.map((c) => c.id));

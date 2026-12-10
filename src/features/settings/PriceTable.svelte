@@ -1,13 +1,12 @@
 <script lang="ts">
 	// 단가표 (CLAUDE.md 1-A-3, ADR-007): 모델별 단가를 사용자가 적는다. 앱은 가격을 넣어 두지 않는다(가격은 바뀐다).
 	// 사용량 × 단가 = "추정" 금액. 실행 기록 화면이 열려 있을 때만 불러온다
-	import { onMount } from "svelte";
+	import { onDestroy, onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { Plus, Trash2 } from "@lucide/svelte";
 	import type { ModelPrice } from "$ipc/bindings";
 	import { Button, IconButton, Input } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
-	import { toasts } from "$shared/stores/toast.svelte";
 
 	interface Props {
 		/** 사용 기록에 나온 모델 (아직 단가가 없으면 빈 줄로 보여줌) */
@@ -41,8 +40,26 @@
 		for (const m of models) if (m && !drafts[m]) out.push(empty(m));
 		return out.sort((a, b) => Number(b.saved) - Number(a.saved) || a.model.localeCompare(b.model));
 	});
+	const timers = new Map<string, ReturnType<typeof setTimeout>>();
+	onDestroy(() => {
+		for (const t of timers.values()) clearTimeout(t);
+		timers.clear();
+	});
 	function field(r: Row, key: keyof Omit<Row, "model" | "saved">, v: string) {
-		drafts[r.model] = { ...(drafts[r.model] ?? r), [key]: v };
+		const next = { ...(drafts[r.model] ?? r), [key]: v };
+		drafts[r.model] = next;
+		scheduleSave(r.model);
+	}
+	function scheduleSave(model: string) {
+		const prev = timers.get(model);
+		if (prev) clearTimeout(prev);
+		timers.set(
+			model,
+			setTimeout(() => {
+				timers.delete(model);
+				void flushSave(model);
+			}, 700),
+		);
 	}
 	function dirty(r: Row) {
 		const p = saved.find((x) => x.model === r.model);
@@ -50,13 +67,36 @@
 		const o = toRow(p);
 		return o.currency !== r.currency || o.input !== r.input || o.output !== r.output;
 	}
+	async function flushSave(model: string) {
+		const prev = timers.get(model);
+		if (prev) {
+			clearTimeout(prev);
+			timers.delete(model);
+		}
+		const r = drafts[model];
+		if (!r || !dirty(r)) return;
+		await save(r);
+	}
 	async function save(r: Row) {
-		await call(commands.upsertModelPrice({ model: r.model, currency: r.currency, inputPerMtok: num(r.input), outputPerMtok: num(r.output), per1kChars: num(r.chars), perImage: num(r.image) }), src);
-		toasts.success($_("settings.priceTable.savedToast"));
-		await load();
+		const payload = { model: r.model, currency: r.currency, inputPerMtok: num(r.input), outputPerMtok: num(r.output), per1kChars: num(r.chars), perImage: num(r.image) };
+		const upserted = await call(commands.upsertModelPrice(payload), src);
+		const idx = saved.findIndex((x) => x.model === r.model);
+		if (upserted) {
+			if (idx >= 0) saved[idx] = upserted;
+			else saved = [...saved, upserted];
+			if (drafts[r.model] === r) drafts[r.model] = toRow(upserted);
+		} else {
+			if (idx >= 0) saved = saved.filter((x) => x.model !== r.model);
+			if (drafts[r.model] === r) delete drafts[r.model];
+		}
 		onchanged?.();
 	}
 	async function remove(r: Row) {
+		const prev = timers.get(r.model);
+		if (prev) {
+			clearTimeout(prev);
+			timers.delete(r.model);
+		}
 		if (r.saved) await call(commands.deleteModelPrice(r.model), src);
 		await load();
 		onchanged?.();
@@ -81,11 +121,10 @@
 	{#each rows as r (r.model)}
 		<div class="row" role="row">
 			<code class="model" title={r.model}>{r.model}</code>
-			<Input class="cur" value={r.currency} maxlength={4} aria-label={$_("settings.priceTable.currencyAria")} oninput={(e) => field(r, "currency", e.currentTarget.value)} />
-			<Input type="number" min="0" step="any" value={r.input} aria-label={$_("settings.priceTable.inputAria")} oninput={(e) => field(r, "input", e.currentTarget.value)} />
-			<Input type="number" min="0" step="any" value={r.output} aria-label={$_("settings.priceTable.outputAria")} oninput={(e) => field(r, "output", e.currentTarget.value)} />
+			<Input class="cur" value={r.currency} maxlength={4} aria-label={$_("settings.priceTable.currencyAria")} oninput={(e) => field(r, "currency", e.currentTarget.value)} onblur={() => void flushSave(r.model)} />
+			<Input type="number" min="0" step="any" value={r.input} aria-label={$_("settings.priceTable.inputAria")} oninput={(e) => field(r, "input", e.currentTarget.value)} onblur={() => void flushSave(r.model)} />
+			<Input type="number" min="0" step="any" value={r.output} aria-label={$_("settings.priceTable.outputAria")} oninput={(e) => field(r, "output", e.currentTarget.value)} onblur={() => void flushSave(r.model)} />
 			<span class="acts">
-				<Button size="sm" variant="primary" disabled={!dirty(r)} onclick={() => save(r)}>{$_("common.save")}</Button>
 				{#if r.saved || drafts[r.model]}<IconButton label={$_("settings.priceTable.deleteAria")} size="sm" onclick={() => remove(r)}><Trash2 /></IconButton>{/if}
 			</span>
 		</div>
@@ -119,7 +158,7 @@
 	.head,
 	.row {
 		display: grid;
-		grid-template-columns: minmax(120px, 1.4fr) 56px repeat(2, minmax(84px, 1fr)) auto;
+		grid-template-columns: minmax(120px, 1.4fr) 56px repeat(2, minmax(84px, 1fr)) 32px;
 		align-items: center;
 		gap: var(--space-2);
 		min-width: 440px;

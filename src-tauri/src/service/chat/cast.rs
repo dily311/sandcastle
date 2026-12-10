@@ -67,10 +67,10 @@ pub async fn active_cast(db: &DbPool, conversation_id: &str, character_id: &str)
     Ok(dedupe_by_name(rows.into_iter().filter(|m| m.enabled != 0 && !off.contains(&m.id)).collect()))
 }
 
-/// 대화방 폰의 출연진 연락처: 켜진 것만, 대화방에서 끈 것 빼고, 같은 이름은 한 번
+/// 대화방 폰의 출연진 연락처: 켜진 것만, 대화방에서 끈 것 빼고 (이름이 같아도 다른 출연진이면 모두 표시)
 pub async fn phone_cast(db: &DbPool, conversation_id: &str, character_id: &str) -> Result<Vec<CastMemberRow>> {
     let (rows, off) = room_rows(db, conversation_id, character_id).await?;
-    Ok(dedupe_by_name(rows.into_iter().filter(|m| m.enabled != 0 && !off.contains(&m.id)).collect()))
+    Ok(rows.into_iter().filter(|m| m.enabled != 0 && !off.contains(&m.id)).collect())
 }
 
 /// 출연진 설명을 월드인포 항목으로: 상시면 constant, 아니면 키워드(비었으면 이름)로 켜진다. 설명이 없으면 넣지 않는다

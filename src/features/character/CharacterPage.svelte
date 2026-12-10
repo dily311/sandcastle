@@ -5,7 +5,7 @@
 	import { jobs, SKIPPED } from "$shared/stores/jobs.svelte";
 	import { lastAt } from "$features/character/library.svelte";
 	import { trashHint, trashedToast } from "$shared/trash";
-	import { Camera, Copy, ImagePlus, LayoutGrid, List, Move, Pin, PinOff, X as XIcon, ChevronRight, Download, Ellipsis, Gamepad2, MessageSquarePlus, Pencil, Plus, Star, StarOff, Trash2, Upload, UserRound, Users } from "@lucide/svelte";
+	import { Camera, Copy, Folder, FolderTree, ImagePlus, LayoutGrid, List, Move, Pin, PinOff, X as XIcon, ChevronRight, Download, Ellipsis, Gamepad2, MessageSquarePlus, Pencil, Plus, Star, StarOff, Trash2, Upload, UserRound, Users } from "@lucide/svelte";
 	import type { GameProject_Serialize as GameProject } from "$ipc/bindings";
 	import { Avatar, Badge, Button, ContextMenu, ItemCard, ListToolbar, SelectBar, SplitButton, Dialog, EmptyState, IconButton, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
@@ -108,6 +108,8 @@
 		void convQuery;
 		void convFilter;
 		void convSort;
+		void convFolderId;
+		void convFolderMode;
 		convPager.reset();
 	});
 	$effect(() => {
@@ -348,11 +350,20 @@
 		}
 		await library.setCover(c.id, path);
 	}
-	// 채팅 목록 찾기·거르기·정렬
+	// 채팅 목록 찾기·거르기·정렬·폴더 구분
 	let convQuery = $state("");
 	let convFilter = $state("all");
 	let convSort = $state<ConvSortBy>("recent");
+	let convFolderMode = $state<"folder" | "flat">("folder");
+	let convFolderId = $state<string | null>(null);
+	$effect(() => {
+		void charId;
+		convFolderId = null;
+	});
 	const convFolders = $derived(charId ? library.foldersOf(charId) : []);
+	const convFolderMap = $derived(new Map(convFolders.map((f) => [f.id, f.name])));
+	const useConvFolderTree = $derived(convFolderMode === "folder" && convFolders.length > 0 && !convQuery.trim() && convFilter === "all");
+	const activeConvFolder = $derived(convFolderId ? convFolders.find((f) => f.id === convFolderId) ?? null : null);
 	const CONV_FILTERS = $derived([
 		{ value: "all", label: $_("characterPage.filterAll", { values: { count: recent.length } }) },
 		{ value: "pinned", label: $_("characterPage.convFilterPinned") },
@@ -375,6 +386,16 @@
 			convSort !== "name",
 		);
 	});
+	const convFolderCards = $derived.by(() =>
+		convFolders.map((f) => {
+			const items = filteredRecent.filter((c) => c.folderId === f.id);
+			const thumb = items.map((c) => convCover(c)).find(Boolean) ?? null;
+			return { folder: f, count: items.length, thumb };
+		}),
+	);
+	const visibleRecent = $derived(
+		useConvFolderTree ? filteredRecent.filter((c) => (convFolderId ? c.folderId === convFolderId : !c.folderId)) : filteredRecent,
+	);
 	// 북마크 탭: 이 캐릭터의 대화마다 남긴 북마크 (대화 meta, 새로 읽지 않음)
 	const marks = $derived(recent.flatMap((c) => bookmarksOf(c).map((b) => ({ ...b, conv: c }))).sort((a, b) => b.createdAt - a.createdAt));
 	let markQuery = $state("");
@@ -606,10 +627,13 @@
 		{ value: "overview" as const, label: $_("characterPage.tabOverview") },
 		{ value: "recent" as const, label: $_("characterPage.tabChats", { values: { count: recent.length } }) },
 		{ value: "bookmarks" as const, label: $_("characterPage.tabBookmarks", { values: { count: marks.length } }) },
-		{ value: "cast" as const, label: $_("characterPage.tabCast", { values: { count: castMembers.length } }) },
+		...(castMembers.length > 0 ? [{ value: "cast" as const, label: $_("characterPage.tabCast", { values: { count: castMembers.length } }) }] : []),
 		{ value: "gallery" as const, label: $_("characterPage.tabGallery") },
 		{ value: "stats" as const, label: $_("characterPage.tabStats") },
 	]);
+	$effect(() => {
+		if (tab === "cast" && castMembers.length === 0) tab = "overview";
+	});
 </script>
 
 {#if !library.loaded}
@@ -677,6 +701,15 @@
 			<div class="profile-info">
 				<div class="ident">
 					<h1>{character.name}</h1>
+				</div>
+				<div class="cta">
+					<Button variant="primary" loading={starting} onclick={() => (recent[0] ? open(character.id, recent[0].id) : newConversation(character.id))}>
+						{#snippet icon()}<MessageSquarePlus />{/snippet}
+						{recent.length ? $_("characterPage.continueChat") : $_("characterPage.startChat")}
+					</Button>
+					{#if recent.length}
+						<Button size="sm" variant="ghost" disabled={starting} onclick={() => newConversation(character.id)}>{$_("characterPage.newConvMenu")}</Button>
+					{/if}
 					{#if !layout.narrow}
 						<IconButton
 							label={$_("characterPage.moreAria")}
@@ -686,15 +719,6 @@
 								more = { x: r.right, y: r.bottom + 4, align: "end" };
 							}}><Ellipsis /></IconButton
 						>
-					{/if}
-				</div>
-				<div class="cta">
-					<Button variant="primary" loading={starting} onclick={() => (recent[0] ? open(character.id, recent[0].id) : newConversation(character.id))}>
-						{#snippet icon()}<MessageSquarePlus />{/snippet}
-						{recent.length ? $_("characterPage.continueChat") : $_("characterPage.startChat")}
-					</Button>
-					{#if recent.length}
-						<Button size="sm" variant="ghost" disabled={starting} onclick={() => newConversation(character.id)}>{$_("characterPage.newConvMenu")}</Button>
 					{/if}
 				</div>
 			</div>
@@ -783,7 +807,14 @@
 					</dl>
 					<div class="week" role="img" aria-label={$_("characterPage.weekAria", { values: { summary: DAYS.map((d, i) => `${d} ${stats?.weekdays[i] ?? 0}`).join(", ") } })}>
 						{#each stats.weekdays as n, i (i)}
-							<div class="day"><span class="bar" style:height="{(n / max) * 100}%" title={$_("characterPage.weekBarTitle", { values: { day: DAYS[i], count: n } })}></span><small>{DAYS[i]}</small></div>
+							<div class="day">
+								<div class="bar-track">
+									<span class="bar" style:height="{(n / max) * 100}%" title={$_("characterPage.weekBarTitle", { values: { day: DAYS[i], count: n } })}>
+										<span class="bar-val">{n}</span>
+									</span>
+								</div>
+								<small>{DAYS[i]}</small>
+							</div>
 						{/each}
 					</div>
 					<p class="faint-note">{$_("characterPage.statNote")}</p>
@@ -792,17 +823,53 @@
 				{#if recent.length}
 					<div class="sub-toolbar">
 						<ListToolbar bind:query={convQuery} bind:filter={convFilter} bind:sort={convSort} placeholder={$_("characterPage.convSearchPlaceholder")} filters={CONV_FILTERS} sorts={CONV_SORTS}>
+							{#if convFolders.length}
+								<IconButton size="sm" label={convFolderMode === "folder" ? $_("imagesPage.viewAll") : $_("imagesPage.viewFolders")} active={convFolderMode === "folder"} onclick={() => (convFolderMode = convFolderMode === "folder" ? "flat" : "folder")}>
+									{#if convFolderMode === "folder"}<FolderTree />{:else}<LayoutGrid />{/if}
+								</IconButton>
+							{/if}
 							<IconButton size="sm" label={convView === "cards" ? $_("characterPage.viewList") : $_("characterPage.viewCards")} active={convView === "cards"} onclick={toggleConvView}>
 								{#if convView === "cards"}<LayoutGrid />{:else}<List />{/if}
 							</IconButton>
 						</ListToolbar>
 					</div>
 				{/if}
-				{#if convView === "cards" && filteredRecent.length}
+				{#if useConvFolderTree}
+					<div class="folder-toolbar">
+						<nav class="crumb-nav" aria-label={$_("imagesPage.viewFolders")}>
+							<button class="crumb-btn" class:cur={!convFolderId} onclick={() => (convFolderId = null)}>{$_("charGallery.defaultFolderOption")}</button>
+							{#if activeConvFolder}
+								<ChevronRight class="crumb-sep" />
+								<button class="crumb-btn cur" onclick={() => (convFolderId = activeConvFolder.id)}>{activeConvFolder.name}</button>
+							{/if}
+						</nav>
+					</div>
+					{#if !convFolderId && convFolderCards.length}
+						<div class="folder-grid">
+							{#each convFolderCards as item (item.folder.id)}
+								<button class="folder-card" onclick={() => (convFolderId = item.folder.id)}>
+									<div class="folder-thumb">
+										{#if item.thumb && fileSrc(item.thumb)}
+											<img src={fileSrc(item.thumb)} alt="" loading="lazy" />
+										{:else}
+											<Folder />
+										{/if}
+									</div>
+									<div class="folder-meta">
+										<b title={item.folder.name}><Folder />{item.folder.name}</b>
+										<small>{item.count}</small>
+									</div>
+								</button>
+							{/each}
+						</div>
+					{/if}
+				{/if}
+				{#if convView === "cards" && visibleRecent.length}
 					<!-- 카드 보기 (M50-7): 대화 커버(없으면 캐릭터 커버·아바타) -->
 					<div class="conv-grid">
-						{#each convPager.take(filteredRecent) as c (c.id)}
+						{#each convPager.take(visibleRecent) as c (c.id)}
 							{@const cover = convCover(c)}
+							{@const folder = c.folderId && !useConvFolderTree ? convFolderMap.get(c.folderId) : undefined}
 							<ItemCard
 								title={c.title}
 								meta={$_("characterPage.lastActiveMeta", { values: { when: relative(lastAt(c)), count: c.messageCount } })}
@@ -818,18 +885,25 @@
 								{#snippet titleAfter()}
 									{#if c.pinned}<Pin size={13} />{/if}
 								{/snippet}
+								{#snippet badges()}
+									{#if folder}<Badge>{folder}</Badge>{/if}
+								{/snippet}
 								{#snippet menu()}
 									<IconButton size="sm" label={$_("characterPage.itemMenuAria", { values: { title: c.title } })} onclick={(e) => openConvMenu(e, c)}><Ellipsis /></IconButton>
 								{/snippet}
 							</ItemCard>
 						{/each}
 					</div>
-				{:else}
+				{:else if visibleRecent.length || !(useConvFolderTree && !convFolderId && convFolderCards.length)}
 				<ul class="recent">
-					{#each convPager.take(filteredRecent) as c (c.id)}
+					{#each convPager.take(visibleRecent) as c (c.id)}
+						{@const folder = c.folderId && !useConvFolderTree ? convFolderMap.get(c.folderId) : undefined}
 						<li class="recent-row" oncontextmenu={(e) => openConvMenu(e, c)}>
 							<button class="row-main" onclick={() => open(character.id, c.id)}>
-								<span><b>{c.title}</b><small title={absolute(lastAt(c))}>{$_("characterPage.lastActiveMeta", { values: { when: relative(lastAt(c)), count: c.messageCount } })}</small></span>
+								<span>
+									<span class="row-title"><b>{c.title}</b>{#if c.pinned}<Pin size={13} />{/if}{#if folder}<Badge>{folder}</Badge>{/if}</span>
+									<small title={absolute(lastAt(c))}>{$_("characterPage.lastActiveMeta", { values: { when: relative(lastAt(c)), count: c.messageCount } })}</small>
+								</span>
 								<ChevronRight />
 							</button>
 							<div class="row-acts">
@@ -841,7 +915,7 @@
 					{/each}
 				</ul>
 				{/if}
-				<ShowMore pager={convPager} total={filteredRecent.length} />
+				<ShowMore pager={convPager} total={visibleRecent.length} />
 			{/if}
 		</div>
 	</div>
@@ -1024,7 +1098,7 @@
 		padding: 0;
 		border: none;
 		background: none;
-		border-radius: 0;
+		border-radius: var(--radius-md);
 	}
 	.portrait.zoomable {
 		cursor: zoom-in;
@@ -1041,11 +1115,9 @@
 	.profile.no-cover {
 		margin-top: var(--space-2);
 	}
-	.profile.no-cover .profile-info {
-		margin-top: 0;
-	}
+
 	.portrait :global(.avatar) {
-		border-radius: 0 !important;
+		border-radius: var(--radius-md);
 		border: 1px solid var(--border);
 		box-shadow: none;
 		overflow: hidden;
@@ -1095,7 +1167,8 @@
 		display: grid;
 		grid-template-columns: repeat(7, 1fr);
 		gap: var(--space-2);
-		height: 140px;
+		height: 160px;
+		padding-top: 22px;
 		margin-top: var(--space-5);
 	}
 	.day {
@@ -1106,11 +1179,31 @@
 		gap: var(--space-1);
 		min-height: 0;
 	}
+	.bar-track {
+		flex: 1;
+		width: 100%;
+		min-height: 0;
+		display: flex;
+		align-items: flex-end;
+		justify-content: center;
+	}
 	.bar {
+		position: relative;
 		width: 60%;
 		min-height: 2px;
 		border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 		background: var(--accent);
+	}
+	.bar-val {
+		position: absolute;
+		bottom: 100%;
+		left: 50%;
+		transform: translateX(-50%);
+		margin-bottom: 4px;
+		color: var(--text-muted);
+		font-size: var(--text-xs);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
 	}
 	.day small,
 	.faint-note {
@@ -1176,11 +1269,117 @@
 		margin-top: var(--space-5);
 		line-height: 1.8;
 	}
-	.conv-grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(min(220px, 45%), 1fr));
+	.folder-toolbar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
 		gap: var(--space-3);
 		margin-top: var(--space-3);
+	}
+	.crumb-nav {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		flex-wrap: wrap;
+		min-width: 0;
+	}
+	.crumb-nav :global(.crumb-sep) {
+		width: 14px;
+		height: 14px;
+		color: var(--text-faint);
+	}
+	.crumb-btn {
+		border: none;
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--text-sm);
+		padding: 2px 6px;
+		border-radius: var(--radius-sm);
+		cursor: pointer;
+	}
+	.crumb-btn:hover {
+		background: var(--bg-sunken);
+		color: var(--text);
+	}
+	.crumb-btn.cur {
+		color: var(--text);
+		font-weight: 600;
+	}
+	.folder-grid {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: var(--space-3);
+		margin-top: var(--space-3);
+	}
+	.folder-card {
+		display: flex;
+		flex-direction: column;
+		padding: 0;
+		text-align: left;
+		font: inherit;
+		color: inherit;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		overflow: hidden;
+		cursor: pointer;
+		transition: border-color 0.15s ease;
+	}
+	.folder-card:hover {
+		border-color: var(--accent);
+	}
+	.folder-thumb {
+		aspect-ratio: 16 / 10;
+		background: var(--bg-sunken);
+		display: grid;
+		place-items: center;
+		overflow: hidden;
+		color: var(--text-faint);
+	}
+	.folder-thumb img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
+	}
+	.folder-meta {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: var(--space-2) var(--space-3);
+		min-width: 0;
+	}
+	.folder-meta b {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: var(--text-sm);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.folder-meta b :global(svg) {
+		width: 15px;
+		height: 15px;
+		flex: none;
+		color: var(--accent);
+	}
+	.folder-meta small {
+		font-size: var(--text-xs);
+		color: var(--text-faint);
+	}
+	.conv-grid {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: var(--space-3);
+		margin-top: var(--space-3);
+	}
+	@media (max-width: 720px) {
+		.folder-grid,
+		.conv-grid {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
 	}
 	.recent {
 		list-style: none;
@@ -1219,12 +1418,23 @@
 	.row-main:focus-visible {
 		outline-offset: -2px;
 	}
-	.row-main span {
+	.row-main > span {
 		flex: 1;
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
+	}
+	.row-title {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+	}
+	.row-title b {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.recent small {
 		color: var(--text-faint);
@@ -1312,21 +1522,14 @@
 		.head {
 			justify-content: flex-end;
 		}
-		.profile {
-			display: flex;
-			flex-direction: column;
-			align-items: flex-start;
-			gap: var(--space-3);
-			padding: 0 var(--space-4);
-		}
+
 		.profile.no-cover {
 			margin-top: var(--space-4);
 			align-items: flex-start;
 		}
 		.profile-info {
 			width: 100%;
-			margin-top: 0;
-			padding-bottom: 0;
+			margin-top: auto;
 		}
 		.ident {
 			width: 100%;
