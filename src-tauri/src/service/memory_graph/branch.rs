@@ -57,6 +57,7 @@ struct ReconstructedNode {
     valid_from_story: Option<String>,
     valid_until_story: Option<String>,
     expires_at_real: Option<i64>,
+    event_status: Option<super::EventStatus>,
     decay: f64,
     pinned: bool,
     locked: bool,
@@ -134,6 +135,7 @@ fn parse_reconstructed_from_after_json(old_id: &str, after_json: &str, is_extern
         valid_from_story: v.get("validFromStory").and_then(Value::as_str).map(String::from),
         valid_until_story: v.get("validUntilStory").and_then(Value::as_str).map(String::from),
         expires_at_real: v.get("expiresAtReal").and_then(Value::as_i64),
+        event_status: v.get("eventStatus").and_then(Value::as_str).and_then(super::EventStatus::parse),
         decay: v.get("decay").and_then(Value::as_f64).unwrap_or(0.03),
         pinned: parse_bool_or_int(v.get("pinned")),
         locked: parse_bool_or_int(v.get("locked")),
@@ -165,6 +167,7 @@ fn reconstructed_from_node(node: &MemoryNode, is_external_shared: bool) -> Recon
         valid_from_story: node.valid_from_story.clone(),
         valid_until_story: node.valid_until_story.clone(),
         expires_at_real: node.expires_at_real,
+        event_status: node.event_status,
         decay: node.decay,
         pinned: node.pinned,
         locked: node.locked,
@@ -433,7 +436,7 @@ pub async fn clone_for_branch(
                importance, confidence_level, confidence, reinforce_count,
                valid_from_real, valid_until_real, valid_from_story, valid_until_story, expires_at_real, decay,
                pinned, locked, origin, rev, prev_content,
-               created_at, updated_at, last_recalled_at, recall_count, canvas_x, canvas_y, origin_node_id
+               created_at, updated_at, last_recalled_at, recall_count, canvas_x, canvas_y, origin_node_id, event_status
              ) VALUES (
                ?, ?, ?, ?, NULL,
                ?, ?, ?,
@@ -442,7 +445,7 @@ pub async fn clone_for_branch(
                ?, ?, ?, 0,
                ?, ?, ?, ?, ?, ?,
                ?, ?, ?, 0, ?,
-               ?, ?, NULL, 0, NULL, NULL, ?
+               ?, ?, NULL, 0, NULL, NULL, ?, ?
              )",
         )
         .bind(&new_id)
@@ -475,6 +478,7 @@ pub async fn clone_for_branch(
         .bind(now)
         .bind(now)
         .bind(&rec.old_id)
+        .bind(rec.event_status.map(super::EventStatus::as_str))
         .execute(&mut *tx)
         .await?;
 
@@ -556,6 +560,7 @@ pub async fn clone_for_branch(
             valid_from_story: rec.valid_from_story.clone(),
             valid_until_story: rec.valid_until_story.clone(),
             expires_at_real: rec.expires_at_real,
+            event_status: rec.event_status,
             decay: rec.decay,
             pinned: rec.pinned,
             locked: rec.locked,

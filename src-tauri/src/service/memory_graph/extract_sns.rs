@@ -303,6 +303,7 @@ pub async fn extract_sns_batch(db: &SqlitePool, character_id: &str, persona_id: 
             valid_from_story: None,
             valid_until_story: None,
             expires_at_real: None,
+            event_status: None,
             decay: 0.05,
             pinned: false,
             locked: false,

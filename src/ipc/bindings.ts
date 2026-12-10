@@ -2795,6 +2795,8 @@ export type EditMemoryNodeRequest_Deserialize = {
 	validUntilReal?: number | null,
 	validFromStory?: string | null,
 	validUntilStory?: string | null,
+	/**  진행 중·끝남 (M71, `update_validity`일 때 함께) */
+	eventStatus?: EventStatus | null,
 };
 
 export type EditMemoryNodeRequest_Serialize = {
@@ -2811,6 +2813,8 @@ export type EditMemoryNodeRequest_Serialize = {
 	validUntilReal: number | null,
 	validFromStory: string | null,
 	validUntilStory: string | null,
+	/**  진행 중·끝남 (M71, `update_validity`일 때 함께) */
+	eventStatus: EventStatus | null,
 };
 
 /**  고친 메시지: 화면에 다시 그릴 줄 */
@@ -2880,6 +2884,9 @@ export type EndedNote_Serialize = {
 export type ErrorCategory = "ARCHIVE" | "NOT_FOUND" | "VALIDATION" | "DATABASE" | "AI_PROVIDER" | "IO" | "WINDOW" | "GAME" | "INTERNAL";
 
 export type ErrorCode = "INTERNAL_ERROR" | "RESOURCE_NOT_FOUND" | "INVALID_INPUT" | "DATABASE_ERROR" | "DATABASE_LOCKED" | "AI_PROVIDER_ERROR" | "AI_PROVIDER_RATE_LIMIT" | "AI_PROVIDER_AUTH_FAILED" | "AI_PROVIDER_MODEL_NOT_FOUND" | "AI_PROVIDER_TIMEOUT" | "AI_PROVIDER_CONNECTION_FAILED" | "AI_REQUEST_CANCELLED" | "AI_CONTEXT_OVERFLOW" | "AI_FEATURE_UNSUPPORTED" | "AI_STRUCTURED_OUTPUT_INVALID" | "AI_OUTPUT_TRUNCATED" | "TASK_INVALID_TRANSITION" | "TASK_EXECUTOR_MISSING" | "TASK_CANCELLED" | "TASK_INTERRUPTED" | "BUDGET_EXCEEDED" | "GAME_INVALID_STATE" | "GAME_SCENE_NOT_FOUND" | "GAME_EVENT_FAILED" | "GAME_DATA_INVALID" | "GAME_NOT_OPENED" | "GAME_NO_SESSION" | "GAME_SESSION_CHANGED" | "GAME_ACTION_BLOCKED" | "ARCHIVE_INVALID" | "ARCHIVE_CORRUPTED" | "ARCHIVE_UNSAFE_PATH" | "IO_ERROR" | "WINDOW_ERROR";
+
+/**  기억의 진행 상태 (M71): 사건·약속 등이 아직 진행 중인가, 끝났는가 */
+export type EventStatus = "ongoing" | "done";
 
 export type FeatureSetting = {
 	feature: { [key in string]: boolean },
@@ -4350,6 +4357,8 @@ export type ManualMemoryNodeInput_Deserialize = {
 	validUntilReal?: number | null,
 	validFromStory?: string | null,
 	validUntilStory?: string | null,
+	/**  진행 중·끝남 (M71) */
+	eventStatus?: EventStatus | null,
 };
 
 export type ManualMemoryNodeInput_Serialize = {
@@ -4366,6 +4375,8 @@ export type ManualMemoryNodeInput_Serialize = {
 	validUntilReal: number | null,
 	validFromStory: string | null,
 	validUntilStory: string | null,
+	/**  진행 중·끝남 (M71) */
+	eventStatus: EventStatus | null,
 };
 
 /**  시메지 행동별 가중치(빈도) */
@@ -4696,6 +4707,8 @@ export type MemoryNode_Deserialize = {
 	validFromStory?: string | null,
 	validUntilStory?: string | null,
 	expiresAtReal?: number | null,
+	/**  진행 중·끝남 (M71, 없으면 상태 없음) */
+	eventStatus?: EventStatus | null,
 	decay: number | null,
 	pinned: boolean,
 	locked: boolean,
@@ -4739,6 +4752,8 @@ export type MemoryNode_Serialize = {
 	validFromStory: string | null,
 	validUntilStory: string | null,
 	expiresAtReal: number | null,
+	/**  진행 중·끝남 (M71, 없으면 상태 없음) */
+	eventStatus: EventStatus | null,
 	decay: number | null,
 	pinned: boolean,
 	locked: boolean,

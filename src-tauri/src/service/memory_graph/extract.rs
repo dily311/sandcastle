@@ -311,6 +311,14 @@ pub fn select_relevant_existing_nodes(all_nodes: &[MemoryNode], batch: &[Extract
     chosen_indices.into_iter().map(|i| all_nodes[i].clone()).collect()
 }
 
+/// 진행 상태 스키마 설명 (M71)
+const STATUS_HINT: &str = "For events, situations, plans and promises: \"ongoing\" while still in progress or not yet resolved, \"done\" once finished or resolved. null for timeless facts, preferences and relationships.";
+
+/// 응답의 `status` (M71): "ongoing" | "done"
+fn parse_event_status(item: &Value) -> Option<super::EventStatus> {
+    item.get("status").and_then(Value::as_str).and_then(super::EventStatus::parse)
+}
+
 /// 구조화 JSON 스키마 (영어 설명 + 이중 시간축 `validFromReal`/`validUntilReal`/`validFromStory`/`validUntilStory` 지원)
 pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
     if local_simple_mode {
@@ -337,6 +345,7 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
                                 "validFromStory": { "type": ["string", "null"] },
                                 "validUntilStory": { "type": ["string", "null"] },
                                 "expiresAtReal": { "type": ["integer", "null"] },
+                                "status": { "type": ["string", "null"], "enum": ["ongoing", "done", null], "description": STATUS_HINT },
                                 "sourceMsgIds": { "type": "array", "items": { "type": "string" } },
                                 "quote": { "type": ["string", "null"] },
                                 "quoteMsgId": { "type": ["string", "null"] }
@@ -377,6 +386,7 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
                                 "validFromStory": { "type": ["string", "null"] },
                                 "validUntilStory": { "type": ["string", "null"] },
                                 "expiresAtReal": { "type": ["integer", "null"] },
+                                "status": { "type": ["string", "null"], "enum": ["ongoing", "done", null], "description": STATUS_HINT },
                                 "sourceMsgIds": { "type": "array", "items": { "type": "string" } },
                                 "quote": { "type": ["string", "null"] },
                                 "quoteMsgId": { "type": ["string", "null"] }
@@ -448,13 +458,19 @@ pub fn build_extraction_prompt_with_preset(
                 (None, Some(u)) => format!(" | validUntilStory={u}"),
                 (None, None) => String::new(),
             };
+            let status_tag = n.event_status.map(|st| format!(" | status={}", st.as_str())).unwrap_or_default();
+            let noted = chrono::DateTime::from_timestamp_millis(n.valid_from_real.unwrap_or(n.created_at))
+                .map(|t| format!(" | notedAt={}", t.format("%Y-%m-%d %H:%M")))
+                .unwrap_or_default();
             user.push_str(&format!(
-                "- id={} | frame={} | type={} | subjectType={}{} | content={}\n",
+                "- id={} | frame={} | type={} | subjectType={}{}{}{} | content={}\n",
                 n.id,
                 n.frame.as_str(),
                 n.node_type.as_str(),
                 n.subject_type.as_str(),
                 valid_tag,
+                status_tag,
+                noted,
                 n.content
             ));
         }
@@ -703,6 +719,7 @@ async fn apply_extraction_value_with_nodes(
                         valid_from_story: parse_opt_str(item, "validFromStory"),
                         valid_until_story: parse_opt_str(item, "validUntilStory"),
                         expires_at_real: item.get("expiresAtReal").and_then(Value::as_i64),
+                        event_status: parse_event_status(item).or(target.event_status),
                         decay: target.decay,
                         pinned: target.pinned,
                         locked: false,
@@ -810,6 +827,7 @@ async fn apply_extraction_value_with_nodes(
                         valid_from_story: parse_opt_str(item, "validFromStory"),
                         valid_until_story: parse_opt_str(item, "validUntilStory"),
                         expires_at_real: item.get("expiresAtReal").and_then(Value::as_i64),
+                        event_status: parse_event_status(item),
                         decay: 0.0,
                         pinned: false,
                         locked: false,

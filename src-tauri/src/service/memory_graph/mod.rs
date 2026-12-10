@@ -518,6 +518,31 @@ impl SourceRef {
     }
 }
 
+/// 기억의 진행 상태 (M71): 사건·약속 등이 아직 진행 중인가, 끝났는가
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum EventStatus {
+    Ongoing,
+    Done,
+}
+
+impl EventStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ongoing => "ongoing",
+            Self::Done => "done",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "ongoing" => Some(Self::Ongoing),
+            "done" => Some(Self::Done),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryNode {
@@ -549,6 +574,8 @@ pub struct MemoryNode {
     pub valid_from_story: Option<String>,
     pub valid_until_story: Option<String>,
     pub expires_at_real: Option<i64>,
+    /// 진행 중·끝남 (M71, 없으면 상태 없음)
+    pub event_status: Option<EventStatus>,
     pub decay: f64,
     pub pinned: bool,
     pub locked: bool,
@@ -829,6 +856,29 @@ pub fn format_node_line_with_validity(node: &MemoryNode, now_ms: i64) -> String 
         (None, Some(until)) => Some(format!("until {until}")),
         (None, None) => None,
     };
+
+    // 진행 상태가 있으면 (M71): [Ongoing: since …] / [Done: … ~ …] — 이야기 시각이 없으면 실제 날짜
+    if let Some(status) = node.event_status {
+        let ended = ended_real || node.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty());
+        let date = |ms: Option<i64>| ms.and_then(chrono::DateTime::from_timestamp_millis).map(|t| t.format("%Y-%m-%d").to_string());
+        let story = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+        let from = story(node.valid_from_story.as_deref()).or_else(|| date(node.valid_from_real.or(Some(node.created_at))));
+        let until = story(node.valid_until_story.as_deref()).or_else(|| date(node.valid_until_real));
+        let tag = if status == EventStatus::Done || ended {
+            match (from, until) {
+                (Some(f), Some(u)) if f != u => format!("Done: {f} ~ {u}"),
+                (Some(f), _) => format!("Done: {f}"),
+                (None, Some(u)) => format!("Done: until {u}"),
+                (None, None) => "Done".to_string(),
+            }
+        } else {
+            match from {
+                Some(f) => format!("Ongoing: since {f}"),
+                None => "Ongoing".to_string(),
+            }
+        };
+        return format!("- [{tag}] {body}\n");
+    }
 
     match (ended_real, story_span) {
         (true, Some(span)) => format!("- [Past fact: {span}] {body}\n"),

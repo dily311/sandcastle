@@ -299,12 +299,13 @@ Rules:
    - Set `validFromReal` (Unix ms) / `validFromStory` (story time label) to when the fact became true.
    - If a fact has ALREADY ended or describes a past period (e.g. \"used to work at X until 2023\", \"yesterday's temporary rain\"), set `validUntilReal` or `validUntilStory`.
    - Set `expiresAtReal` (Unix ms) only for short-lived schedules or reminders that expire automatically.
-9. Set `sourceMsgIds` to the exact `[id]` tags of the messages that support each memory.
-10. If an existing memory already states the same fact, return `action: \"reinforce\"` with its exact `targetId` instead of creating a duplicate.
-11. If an existing memory is updated or contradicted by newer information, return `action: \"update\"` with its exact `targetId`, `updateKind` (\"updates\" or \"contradicts\"), and optional `subjectType` (omit or null to keep existing).
-12. `targetId` MUST come verbatim from `[Existing Memories]`. Never invent or alter an ID.
-13. Never re-extract a fact listed under `[User-Deleted Memories]` unless a genuine new state change or follow-up event occurred.
-14. For each memory, set `quote` to the single most telling line copied EXACTLY, character for character, from one message (at most 150 characters, no added quotation marks or paraphrase) and `quoteMsgId` to that message's `[id]`. If no line supports it word for word, set both to null.";
+9. Track progress with `status` for events, situations, plans and promises: \"ongoing\" while it is still happening or unresolved (a journey underway, a fight not yet over, an illness, a plan not yet carried out), \"done\" once it has finished or been resolved. Always set `validFromStory`/`validFromReal` to when it started (use storyNow/realNow from [Clock] if the conversation gives no other time). When an existing memory marked status=ongoing has now finished, return `action: \"update\"` with its `targetId`, `status: \"done\"`, and `validUntilStory`/`validUntilReal` set to when it ended. Leave `status` null for timeless facts, preferences and relationships.
+10. Set `sourceMsgIds` to the exact `[id]` tags of the messages that support each memory.
+11. If an existing memory already states the same fact, return `action: \"reinforce\"` with its exact `targetId` instead of creating a duplicate.
+12. If an existing memory is updated or contradicted by newer information, return `action: \"update\"` with its exact `targetId`, `updateKind` (\"updates\" or \"contradicts\"), and optional `subjectType` (omit or null to keep existing).
+13. `targetId` MUST come verbatim from `[Existing Memories]`. Never invent or alter an ID.
+14. Never re-extract a fact listed under `[User-Deleted Memories]` unless a genuine new state change or follow-up event occurred.
+15. For each memory, set `quote` to the single most telling line copied EXACTLY, character for character, from one message (at most 150 characters, no added quotation marks or paraphrase) and `quoteMsgId` to that message's `[id]`. If no line supports it word for word, set both to null.";
 
 /// 기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9)
 pub const DEFAULT_MEMORY_GRAPH_STATIC_HEADER: &str =

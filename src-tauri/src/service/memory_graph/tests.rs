@@ -70,6 +70,7 @@ fn chat_input(conv: &str, content: &str) -> CreateNodeInput {
         valid_from_story: Some("1일차".into()),
         valid_until_story: None,
         expires_at_real: None,
+        event_status: None,
         decay: 0.0,
         pinned: false,
         locked: false,
@@ -104,6 +105,7 @@ fn game_input(session_id: &str, dedupe: &str, content: &str, seq: i64) -> Create
         valid_from_story: None,
         valid_until_story: None,
         expires_at_real: None,
+        event_status: None,
         decay: 0.0,
         pinned: false,
         locked: false,
@@ -3194,4 +3196,29 @@ async fn hosted_phone_with_other_character_gets_host_shared_memory() {
     // 전역 폰 대화(conv2)는 이어진 대화가 없어 그대로 따로
     let global = static_block::get_or_build_static_snapshot(&db, "conv2").await.unwrap();
     assert!(!global.included_ids.contains(&shared.id));
+}
+
+#[tokio::test]
+async fn event_status_is_stored_and_shown_with_time() {
+    let db = setup_db().await;
+    let mut input = chat_input("conv1", "유나와 민수가 북쪽 성으로 여행 중");
+    input.node_type = MemoryType::Event;
+    input.event_status = Some(super::EventStatus::Ongoing);
+    let n = repo::create_node(&db, input).await.unwrap();
+    assert_eq!(n.event_status, Some(super::EventStatus::Ongoing));
+    let line = super::format_node_line_with_validity(&n, 5000);
+    assert_eq!(line, "- [Ongoing: since 1일차] 유나와 민수가 북쪽 성으로 여행 중\n");
+
+    let mut done = n.clone();
+    done.event_status = Some(super::EventStatus::Done);
+    done.valid_until_story = Some("3일차".into());
+    assert_eq!(
+        super::format_node_line_with_validity(&done, 5000),
+        "- [Done: 1일차 ~ 3일차] 유나와 민수가 북쪽 성으로 여행 중\n"
+    );
+
+    // 상태 없는 기억은 그대로
+    let plain = repo::create_node(&db, chat_input("conv1", "유나는 커피를 좋아한다")).await.unwrap();
+    assert_eq!(plain.event_status, None);
+    assert_eq!(super::format_node_line_with_validity(&plain, 5000), "- [from 1일차] 유나는 커피를 좋아한다\n");
 }

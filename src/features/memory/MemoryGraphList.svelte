@@ -16,6 +16,7 @@
 		MemoryNodeRevision,
 		MemoryProposal,
 		MemorySubjectType,
+		EventStatus,
 		MemoryType,
 		NodeLifecycle,
 		PromotionState,
@@ -81,6 +82,7 @@
 	let editKeywords = $state("");
 	let editValidFromStory = $state("");
 	let editValidUntilStory = $state("");
+	let editEventStatus = $state<EventStatus | "">("");
 
 	// 리비전 이력 드로어 상태
 	let historyNodeId = $state<string | null>(null);
@@ -205,6 +207,7 @@
 		editKeywords = n.keywords.join(", ");
 		editValidFromStory = n.validFromStory ?? "";
 		editValidUntilStory = n.validUntilStory ?? "";
+		editEventStatus = n.eventStatus ?? "";
 	}
 
 	async function saveEdit(n: MemoryNode) {
@@ -225,6 +228,7 @@
 				validUntilReal: n.validUntilReal,
 				validFromStory: editValidFromStory.trim() || null,
 				validUntilStory: editValidUntilStory.trim() || null,
+				eventStatus: editEventStatus || null,
 			}),
 			src,
 		);
@@ -472,6 +476,12 @@
 		{ value: "promise", label: $_("extraTools.mgTypePromise") },
 		{ value: "summary", label: $_("extraTools.mgTypeSummary") },
 	]);
+	const statusOptions = $derived([
+		{ value: "", label: $_("extraTools.mgStatusNone") },
+		{ value: "ongoing", label: $_("extraTools.mgStatusOngoing") },
+		{ value: "done", label: $_("extraTools.mgStatusDone") },
+	]);
+
 	const subjectOptions = $derived([
 		{ value: "person", label: $_("extraTools.mgSubjectPerson") },
 		{ value: "event", label: $_("extraTools.mgSubjectEvent") },
@@ -614,6 +624,11 @@
 				<li class="mg-card" class:pinned={n.pinned} class:highlighted={highlightedId === n.id} data-node-id={n.id}>
 					<div class="mg-badges">
 						<Badge>{typeLabel(n.type)}</Badge>
+						{#if n.eventStatus}
+							<Badge tone={n.eventStatus === "ongoing" ? "info" : "success"}>
+								{n.eventStatus === "ongoing" ? $_("extraTools.mgStatusOngoing") : $_("extraTools.mgStatusDone")}
+							</Badge>
+						{/if}
 						<Badge tone={n.promotion === "shared" ? "accent" : n.promotion === "candidate" ? "warning" : "neutral"}>
 							{promoLabel(n.promotion)}
 						</Badge>
@@ -657,6 +672,12 @@
 									aria-label={$_("extraTools.mgValidUntilPlaceholder")}
 								/>
 							</div>
+							<Select
+								value={editEventStatus}
+								options={statusOptions}
+								aria-label={$_("extraTools.mgStatusAria")}
+								onchange={(e) => (editEventStatus = e.currentTarget.value as EventStatus | "")}
+							/>
 							<div class="mg-actions">
 								<Button size="sm" variant="ghost" onclick={() => (editingId = null)}>{$_("extraTools.mgCancelBtn")}</Button>
 								<Button size="sm" disabled={!editContent.trim()} onclick={() => saveEdit(n)}>{$_("extraTools.mgSaveBtn")}</Button>

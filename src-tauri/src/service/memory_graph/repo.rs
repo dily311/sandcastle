@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::error::{AppError, ErrorCode, Result};
 
+use super::EventStatus;
 use super::{
     node_embed_hash, normalized_content_hash, state,
     static_block::{self, StaticMemoryChangeReason},
@@ -71,6 +72,8 @@ pub struct CreateNodeInput {
     pub valid_from_story: Option<String>,
     pub valid_until_story: Option<String>,
     pub expires_at_real: Option<i64>,
+    /// 진행 중·끝남 (M71)
+    pub event_status: Option<EventStatus>,
     pub decay: f64,
     pub pinned: bool,
     pub locked: bool,
@@ -105,6 +108,8 @@ pub struct EditNodeInput {
     pub valid_until_real: Option<i64>,
     pub valid_from_story: Option<String>,
     pub valid_until_story: Option<String>,
+    /// `update_validity`일 때 함께 갱신 (M71)
+    pub event_status: Option<EventStatus>,
 }
 
 #[derive(Debug, Clone)]
@@ -276,6 +281,7 @@ fn row_to_node(r: &sqlx::sqlite::SqliteRow, source_refs: Vec<SourceRef>) -> Resu
         valid_from_story: r.try_get("valid_from_story")?,
         valid_until_story: r.try_get("valid_until_story")?,
         expires_at_real: r.try_get("expires_at_real")?,
+        event_status: r.try_get::<Option<String>, _>("event_status")?.as_deref().and_then(EventStatus::parse),
         decay: r.try_get("decay")?,
         pinned: r.try_get::<i64, _>("pinned")? != 0,
         locked: r.try_get::<i64, _>("locked")? != 0,
@@ -333,6 +339,7 @@ pub fn node_snapshot_json(n: &MemoryNode) -> String {
         "validFromStory": n.valid_from_story,
         "validUntilStory": n.valid_until_story,
         "expiresAtReal": n.expires_at_real,
+        "eventStatus": n.event_status.map(EventStatus::as_str),
         "decay": n.decay,
         "pinned": n.pinned,
         "locked": n.locked,
@@ -512,7 +519,7 @@ async fn insert_node_tx_with_id(tx: &mut Transaction<'_, Sqlite>, explicit_id: O
            importance, confidence_level, confidence, reinforce_count,
            valid_from_real, valid_until_real, valid_from_story, valid_until_story, expires_at_real, decay,
            pinned, locked, origin, rev, prev_content,
-           created_at, updated_at, last_recalled_at, recall_count, canvas_x, canvas_y, origin_node_id
+           created_at, updated_at, last_recalled_at, recall_count, canvas_x, canvas_y, origin_node_id, event_status
          ) VALUES (
            ?, ?, ?, ?, ?,
            ?, ?, ?,
@@ -521,7 +528,7 @@ async fn insert_node_tx_with_id(tx: &mut Transaction<'_, Sqlite>, explicit_id: O
            ?, ?, ?, 0,
            ?, ?, ?, ?, ?, ?,
            ?, ?, ?, 0, NULL,
-           ?, ?, NULL, 0, NULL, NULL, NULL
+           ?, ?, NULL, 0, NULL, NULL, NULL, ?
          )",
     )
     .bind(&id)
@@ -552,6 +559,7 @@ async fn insert_node_tx_with_id(tx: &mut Transaction<'_, Sqlite>, explicit_id: O
     .bind(input.origin.as_str())
     .bind(now)
     .bind(now)
+    .bind(input.event_status.map(EventStatus::as_str))
     .execute(&mut **tx)
     .await?;
 
@@ -768,6 +776,7 @@ pub async fn edit_node(db: &SqlitePool, input: EditNodeInput) -> Result<MemoryNo
             cur.valid_until_story.clone(),
         )
     };
+    let next_event_status = if input.update_validity { input.event_status } else { cur.event_status };
 
     let r = sqlx::query(
         "UPDATE memory_nodes
@@ -783,6 +792,7 @@ pub async fn edit_node(db: &SqlitePool, input: EditNodeInput) -> Result<MemoryNo
              valid_until_real = ?,
              valid_from_story = ?,
              valid_until_story = ?,
+             event_status = ?,
              pinned = ?,
              locked = ?,
              rev = rev + 1,
@@ -798,6 +808,7 @@ pub async fn edit_node(db: &SqlitePool, input: EditNodeInput) -> Result<MemoryNo
     .bind(v_until_real)
     .bind(&v_from_story)
     .bind(&v_until_story)
+    .bind(next_event_status.map(EventStatus::as_str))
     .bind(i64::from(pinned))
     .bind(i64::from(locked))
     .bind(now)
@@ -1160,6 +1171,7 @@ pub async fn accept_proposal(db: &SqlitePool, proposal_id: &str) -> Result<(Memo
         valid_from_story: None,
         valid_until_story: None,
         expires_at_real: target.expires_at_real,
+        event_status: target.event_status,
         decay: target.decay,
         pinned: target.pinned,
         locked: target.locked,

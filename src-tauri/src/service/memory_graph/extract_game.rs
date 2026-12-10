@@ -250,6 +250,7 @@ pub async fn sync_game_session_memories(db: &SqlitePool, session_id: &str, chara
             valid_from_story: Some(format!("t={game_time}")),
             valid_until_story: None,
             expires_at_real: None,
+            event_status: None,
             decay: 0.01,
             pinned: false,
             locked: false,

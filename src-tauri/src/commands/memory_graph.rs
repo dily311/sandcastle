@@ -19,8 +19,8 @@ use crate::{
             extract,
             repo::{self, CreateNodeInput, EditNodeInput},
             summarize::{self, SummaryChunk, SummaryPreview, SummaryRunReport, SummaryStatus},
-            sync_index, ConfidenceLevel, MemoryFrame, MemoryNode, MemoryProposal, MemorySubjectType, MemoryType, NodeLifecycle, NodeOrigin, PromotionState,
-            RestoreConflictPolicy, TombstoneReason,
+            sync_index, ConfidenceLevel, EventStatus, MemoryFrame, MemoryNode, MemoryProposal, MemorySubjectType, MemoryType, NodeLifecycle, NodeOrigin,
+            PromotionState, RestoreConflictPolicy, TombstoneReason,
         },
     },
     state::AppState,
@@ -50,6 +50,9 @@ pub struct ManualMemoryNodeInput {
     pub valid_from_story: Option<String>,
     #[serde(default)]
     pub valid_until_story: Option<String>,
+    /// 진행 중·끝남 (M71)
+    #[serde(default)]
+    pub event_status: Option<EventStatus>,
 }
 
 #[derive(Debug, Clone, Deserialize, specta::Type)]
@@ -75,6 +78,9 @@ pub struct EditMemoryNodeRequest {
     pub valid_from_story: Option<String>,
     #[serde(default)]
     pub valid_until_story: Option<String>,
+    /// 진행 중·끝남 (M71, `update_validity`일 때 함께)
+    #[serde(default)]
+    pub event_status: Option<EventStatus>,
 }
 
 #[tauri::command]
@@ -129,6 +135,7 @@ pub async fn create_memory_graph_node(state: State<'_, AppState>, input: ManualM
             valid_from_story: input.valid_from_story.filter(|s| !s.trim().is_empty()),
             valid_until_story: input.valid_until_story.filter(|s| !s.trim().is_empty()),
             expires_at_real: None,
+            event_status: input.event_status,
             decay: 0.0,
             pinned: input.pinned,
             locked: input.locked,
@@ -157,6 +164,7 @@ pub async fn edit_memory_graph_node(state: State<'_, AppState>, store: State<'_,
             valid_until_real: request.valid_until_real,
             valid_from_story: request.valid_from_story.filter(|s| !s.trim().is_empty()),
             valid_until_story: request.valid_until_story.filter(|s| !s.trim().is_empty()),
+            event_status: request.event_status,
         },
     )
     .await?;
