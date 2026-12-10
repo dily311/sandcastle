@@ -250,6 +250,8 @@ export function evaluateContextCache({
         values: { prefix: fmt(prefix) },
       }),
     );
+  if (diag?.hasDynamicWiBeforeChat)
+    notes.push(t("contextMeter.cacheNoteDynamicWi"));
   if (diag?.hasVarsInSystem)
     notes.push(t("contextMeter.cacheNoteVarsInSystem"));
 

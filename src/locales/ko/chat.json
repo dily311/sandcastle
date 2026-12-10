@@ -620,6 +620,7 @@
 		"cacheReasonBelowMin": "고정 프롬프트 길이({prefix} 토큰)가 이 모델의 최소 캐싱 기준({min} 토큰)보다 짧습니다.",
 		"cacheReasonZeroHit": "직전 응답에서 캐시된 토큰이 0개로 보고되었습니다 (서버 미지원 또는 유휴 시간 경과로 캐시 만료).",
 		"cacheReasonCompatUnknown": "OpenAI 호환 서버·프록시는 공급자마다 자동 캐싱 지원 여부가 다릅니다.",
+		"cacheNoteDynamicWi": "참고: 대화 기록 앞에 키워드 월드인포가 있어 발동 키워드가 바뀌는 턴에는 캐시가 갱신됩니다.",
 		"cacheNoteVarsInSystem": "참고: 상단 프롬프트에 변수가 포함되어 변수 값이 바뀌는 턴에는 캐시가 갱신됩니다.",
 		"cacheNoteHistoryTruncated": "참고: 컨텍스트 한도로 대화 기록은 매 턴 밀리지만, 상단 고정 프롬프트({prefix} 토큰)는 캐싱됩니다.",
 		"recall": {

@@ -838,28 +838,3 @@ fn same_world_info_entries_come_out_in_the_same_order_whatever_order_they_load_i
     assert!(pos("Jewel lore.") < pos("Kingdom lore."));
     assert!(pos("Pirate lore.") < pos("Harbor lore.") && pos("Harbor lore.") < pos("Sea lore."));
 }
-
-#[test]
-fn keyword_world_info_never_goes_before_chat_even_if_the_after_slot_does() {
-    // SillyTavern 기본처럼 worldInfoAfter가 chatHistory 앞에 있어도 키워드 항목은 대화 뒤로
-    let mut c = ctx();
-    c.world_info = vec![
-        wi("c1", &[], "Constant lore.", true, 1),
-        wi("d1", &["dragon"], "Dynamic dragon lore.", false, 1),
-    ];
-    let pr = preset(
-        vec![
-            block("main", "system", "Main.", 0),
-            block("worldInfoBefore", "system", "", 1),
-            block("charDescription", "system", "", 2),
-            block("worldInfoAfter", "system", "", 3),
-            block("chatHistory", "user", "", 4),
-        ],
-        json!({}),
-    );
-    let p = PromptManager.build(request(c, "I see a dragon"), Some(&pr)).unwrap();
-    let const_pos = p.messages.iter().position(|m| m.content == "Constant lore.").unwrap();
-    let chat_pos = p.messages.iter().position(|m| m.content == "I see a dragon").unwrap();
-    let dyn_pos = p.messages.iter().position(|m| m.content.contains("Dynamic dragon lore.")).unwrap();
-    assert!(const_pos < chat_pos && chat_pos < dyn_pos);
-}

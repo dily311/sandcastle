@@ -290,21 +290,20 @@ async fn st_seraphina_prompt_matches_sillytavern_order() {
         )
         .unwrap();
 
-    // main → personaDescription → charDescription → chatHistory (빈 블록은 빠짐).
-    // 키워드로 켜진 월드인포는 ST 기본처럼 worldInfoAfter가 대화 앞에 있어도 앞부분 캐시를 지키려고 대화 뒤에 들어간다
+    // main → personaDescription → charDescription → worldInfoAfter → chatHistory (빈 블록은 빠짐).
+    // 키워드로 켜진 월드인포는 앞부분 캐시를 지키려고 worldInfoBefore가 아니라 worldInfoAfter 자리에 들어간다
     let m = &p.messages;
     assert_eq!(m.len(), 6);
     assert_eq!(m[0].content, "Write Seraphina's next reply in a fictional chat between Seraphina and Min.");
     assert_eq!(m[1].content, "A lost traveler.");
     assert!(m[2].content.starts_with("[Seraphina's Personality="));
-    assert!(m[..3].iter().all(|x| x.role == PromptRole::System));
-    assert_eq!((m[3].role, m[4].role), (PromptRole::Assistant, PromptRole::User));
-    assert_eq!(m[5].role, PromptRole::System);
     assert!(
-        m[5].content.contains("Min: \"What is Eldoria?\""),
+        m[3].content.starts_with("Min: \"What is Eldoria?\""),
         "로어북 매크로 치환 + 'forest' 키워드: {:?}",
-        m[5].content
+        m[3].content
     );
+    assert_eq!((m[4].role, m[5].role), (PromptRole::Assistant, PromptRole::User));
+    assert!(m[..4].iter().all(|x| x.role == PromptRole::System));
 
     assert_eq!(p.chat_options.max_tokens, Some(300));
     assert_eq!(p.chat_options.temperature, Some(1.0));

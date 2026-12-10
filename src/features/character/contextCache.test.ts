@@ -22,6 +22,7 @@ function makeUsage(overrides: Partial<ContextUsage> = {}, diagOverrides: Partial
 					historyTruncated: false,
 					midChatInjection: false,
 					hasVolatileTimeMacro: false,
+					hasDynamicWiBeforeChat: false,
 					hasVarsInSystem: false,
 					lastCachedTokens: null,
 					lastModel: null,

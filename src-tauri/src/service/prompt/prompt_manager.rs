@@ -317,11 +317,11 @@ impl PromptManager {
             )
         });
         let wi_before_is_after_chat = matches!((wi_before_idx, chat_idx), (Some(w), Some(c)) if w > c);
-        // 동적(키워드·재귀) 월드인포 배치 — 대화 앞에는 절대 두지 않는다 (켜지고 꺼질 때마다 그 뒤 캐시가 깨지므로):
-        // 1) 프리셋의 worldInfoAfter 슬롯이 chatHistory 뒤에 있으면 그 자리에
+        // 동적 월드인포 배치:
+        // 1) 프리셋에 worldInfoAfter 슬롯이 있으면 그 자리에 (대화 앞이든 뒤든 프리셋이 정한 대로)
         // 2) worldInfo/worldInfoBefore 자체가 chatHistory 뒤에 있으면 그 자리에 합쳐서
-        // 3) 그 외(기본 배치·SillyTavern 기본처럼 worldInfoAfter가 chatHistory 앞)에는 대화 뒤 동적 꼬리에 (슬롯 머리글은 유지)
-        let dyn_wi_in_after_slot = matches!((wi_after_idx, chat_idx), (Some(w), Some(c)) if w > c);
+        // 3) 그 외(기본 배치·worldInfoBefore가 chatHistory 앞)에는 앞부분 캐시 보호를 위해 대화 뒤 동적 꼬리에
+        let dyn_wi_in_after_slot = wi_after_idx.is_some();
         let dyn_wi_merged_into_before = !dyn_wi_in_after_slot && wi_before_is_after_chat;
         let dyn_wi_in_tail = !dyn_wi_in_after_slot && !dyn_wi_merged_into_before;
         if dyn_wi_merged_into_before {

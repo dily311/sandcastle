@@ -425,6 +425,7 @@ pub async fn game_context_usage(
             history_truncated: false,
             mid_chat_injection,
             has_volatile_time_macro: false,
+            has_dynamic_wi_before_chat: false,
             has_vars_in_system: false,
             last_cached_tokens: e.cached_tokens,
             last_model: Some(e.model.clone()).filter(|m| !m.is_empty()),
