@@ -85,7 +85,7 @@
 	const owner = $derived(hostedOwner(conv));
 	const ownerWho = $derived(owner ? { kind: "persona" as const, id: owner.id } : null);
 	/** `chat`: 연락처에 없는 출연진과의 폰 대화 (같은 이름의 대화방 출연진에 가려졌거나 꺼짐, M48-6) — 열기·지우기만 */
-	type Row = { look: Look; removable: "character" | "cast" | "chat" | null; cast?: CastMember; chat?: Conversation };
+	type Row = { look: Look; removable: "character" | "cast" | "chat" | null; cast?: CastMember; chat?: Conversation; group?: boolean };
 	const rows = $derived.by(() => {
 		const out: Row[] = [];
 		const seen = new Set<string>();
@@ -98,6 +98,12 @@
 		// 다인봇(출연진이 있거나 다인봇 태그가 있는 호스트 봇)은 세계관 설정이므로 연락처에 표시하지 않는다
 		const isMultiBot = chatPhone.cast.length > 0 || isMultiBotChar(library.character(conv.characterId));
 		if (!isMultiBot) add(conv.characterId, null);
+		// 단체 채팅방 (M67): 다인봇 호스트와의 폰 대화 = 출연진 모두가 말하는 방 (호스트 자신은 연락처로 두지 않음)
+		const host = chatPhone.cast.length > 0 ? lookup({ kind: "character", id: conv.characterId }) : undefined;
+		if (host) {
+			seen.add(host.id);
+			out.push({ look: { ...host, kind: "character", name: $_("phoneUi.groupChatName", { values: { name: host.name } }) }, removable: null, group: true });
+		}
 		for (const c of chatPhone.characters) add(c.characterId, "character");
 		for (const c of chatPhone.cast) out.push({ look: castLook(c), removable: "cast", cast: c });
 		const shown = new Set(chatPhone.cast.map((c) => c.id));
@@ -279,7 +285,7 @@
 							<li>
 								<button onclick={() => void openRow(r)} oncontextmenu={(e) => rowMenu(e, r)}>
 									<Avatar name={r.look.name} src={fileSrc(r.look.avatar)} fit={r.look.avatarFit} color={r.look.color ?? undefined} size={42} />
-									<span class="main"><strong>{r.look.name}</strong><ScheduleDot characterId={scheduleKey(r.look.kind, r.look.id)} compact />{#if sub}<span class="last">{sub}</span>{/if}</span>
+									<span class="main"><strong>{r.look.name}</strong>{#if r.group}<span class="last">{$_("phoneUi.groupChatSub", { values: { count: chatPhone.cast.length } })}</span>{:else}<ScheduleDot characterId={scheduleKey(r.look.kind, r.look.id)} compact />{#if sub}<span class="last">{sub}</span>{/if}{/if}</span>
 								</button>
 							</li>
 						{:else}

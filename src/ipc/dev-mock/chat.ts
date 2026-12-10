@@ -131,7 +131,10 @@ type Conv = Omit<Conversation_Serialize, "messageCount" | "lastMessageAt">;
 const convs: Conv[] = [];
 const chatPhoneChars: ChatPhoneContact[] = [];
 /** 대화방 폰의 출연진 연락처 찾기 (출연진 데이터는 settings.ts에 있어 그쪽이 채운다) */
-export const castLookup = { find: (_id: string): { id: string; name: string } | undefined => undefined };
+export const castLookup = {
+	find: (_id: string): { id: string; name: string } | undefined => undefined,
+	hasCast: (_characterId: string): boolean => false,
+};
 const messages: Message_Serialize[] = [];
 let pluginSetting = {
 	translate: { apiProfileId: null as string | null, targetLang: "", inputLang: "English", autoTranslate: false },
@@ -356,7 +359,10 @@ async function generate(convId: string, onEvent: { onmessage: (m: { chunk: strin
 	const state = { cancelled: false };
 	running.set(convId, state);
 	const c = convs.find((c) => c.id === convId);
-	const pool = c?.mode === "phone" ? PHONE_REPLIES : REPLIES;
+	// 다인봇 호스트와의 폰 대화는 `이름: 대사` 줄로 (M67 단체 채팅 확인용)
+	const castContact = (c?.meta as { phone?: { contact?: { kind?: string } } } | null)?.phone?.contact?.kind === "cast";
+	const group = c?.mode === "phone" && !castContact && castLookup.hasCast(c.characterId);
+	const pool = c?.mode === "phone" ? (group ? PHONE_GROUP_REPLIES : PHONE_REPLIES) : REPLIES;
 	const text = pool[Math.floor(Math.random() * pool.length)];
 	let out = "";
 	try {

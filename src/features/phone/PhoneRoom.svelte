@@ -22,7 +22,7 @@
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { onMount, tick } from "svelte";
-	import { ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, EyeOff, FileSearch, ImagePlus, Languages, Menu, MessageCirclePlus, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserRoundPen, Volume2, X } from "@lucide/svelte";
+	import { ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, EyeOff, FileSearch, ImagePlus, Languages, Menu, MessageCirclePlus, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserRoundPen, Users, Volume2, X } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import Ghostwrite from "$features/ghost/Ghostwrite.svelte";
 	import { ghost } from "$features/ghost/ghost.svelte";
@@ -38,6 +38,7 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { theme } from "$app/theme.svelte";
+	import { castStore } from "$features/character/castStore.svelte";
 	import { nav } from "$app/nav.svelte";
 	import { library, type Conversation } from "$features/character/library.svelte";
 	import { ChatSession, metaOf, type Message } from "$features/character/session.svelte";
@@ -103,12 +104,20 @@
 		nav.go({ page: "character", charId: hostConv.characterId, convId: hostConv.id });
 		panel.show("phone");
 	}
-	// 멀티 프로필 그림: 테마 설정에서 켰으면 답장의 `이름: 대사` 줄을 사람별 말풍선으로
-	const multi = $derived(theme.chat.showMultiCharAvatars);
+	// 단체 대화 (5-E-19-1, M67): 대화 상대가 출연진이 켜진 다인봇이면 AI가 `이름: 대사` 줄로 답하므로 사람별 말풍선으로.
+	// 출연진 한 사람과의 1:1(대화방 폰의 출연진 연락처)은 단체가 아님. 테마의 "멀티 프로필 그림"을 켜도 나눔
+	$effect(() => {
+		if (ch?.kind === "character") castStore.ensure(conv.id, ch.id);
+	});
+	const roomCast = $derived(ch?.kind === "character" ? (castStore.byConv[conv.id] ?? []).filter((m) => m.enabled && !m.offHere) : []);
+	const group = $derived(roomCast.length > 0);
+	const multi = $derived(group || theme.chat.showMultiCharAvatars);
 	/** 말한 사람의 그림: 대화 상대 → 같은 이름의 캐릭터 카드 → 이름 첫 글자.
 	 *  폰은 정해진 프로필 그림을 쓴다 — `이름|감정` 말머리의 감정 그림은 쓰지 않음 (5-F-2-8) */
 	function speakerLook(name: string | undefined) {
 		if (!name || name === ch?.name) return { name: ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : "?"), avatar: ch?.avatar ?? null, avatarFit: ch?.avatarFit ?? null, color: ch?.color };
+		const m = roomCast.find((x) => x.name === name || x.aliases.includes(name));
+		if (m?.avatar) return { name, avatar: m.avatar, avatarFit: (m.avatarFit as NonNullable<typeof ch>["avatarFit"]) ?? null, color: undefined };
 		const c = library.characterByName(name);
 		return { name, avatar: c?.avatar ?? null, avatarFit: c?.avatarFit ?? null, color: undefined };
 	}
@@ -788,7 +797,7 @@
 	<div class="room-bar sc-phone-room-bar">
 		<div class="room-title-wrap">
 			{#if !windowed || embedded}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
-			<span class="room-title"><span class="title-row"><strong>{ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : conv.title)}</strong>{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}</span><ScheduleDot characterId={partnerKey} /></span>
+			<span class="room-title"><span class="title-row"><strong>{ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : conv.title)}</strong>{#if group}<Users class="group" aria-label={$_("phoneUi.groupChatAria", { values: { count: roomCast.length + 1 } })} />{/if}{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}</span><ScheduleDot characterId={partnerKey} /></span>
 		</div>
 		<span class="bar-btns">
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>

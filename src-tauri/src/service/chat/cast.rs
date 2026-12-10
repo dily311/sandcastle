@@ -231,6 +231,10 @@ pub async fn insert_multi_char(
     context: &mut crate::models::ai_service::ChatContext,
 ) -> Vec<CastMemberRow> {
     let cast = active_cast(db, &conv.id, &conv.character_id).await.unwrap_or_default();
+    // 대화방 폰에서 출연진 한 사람과의 1:1은 단체 대화가 아니다 (M67) — 다인봇 지시는 호스트와의 단체 채팅방에만
+    if crate::service::chat::phone::phone_meta(conv.meta.as_ref()).is_some_and(|m| m.contact_kind == "cast") {
+        return cast;
+    }
     let char_name = context.char_name.clone().unwrap_or_default();
     if let Some(rule) = multi_char_prompt(&cast, &char_name, asset_keys, preset) {
         context.util_prompts.insert("multi_char".into(), rule);

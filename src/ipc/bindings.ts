@@ -4172,13 +4172,6 @@ export type LineKind = "narration" | "dialogue" |
 /**  텍스트 없이 연출만 있는 줄 */
 "direction";
 
-/**  응답 본문에 섞여 나온 추론(`<think>`·`<thinking>`·`<reasoning>`, 여는 태그 없이 앞에서 `</think>`로 끝나는 글) 처리 (M59) */
-export type ReasoningLint = "off" | 
-/**  지운다 */
-"remove" | 
-/**  `<think>…</think>`로 감싸 화면에서 접어 보인다 (AI에는 보내지 않음) */
-"fold";
-
 /**  linter 규칙 하나의 동작 */
 export type LintMode = "off" | 
 /**  표시만: 글은 그대로 두고 메시지 아래에 알림 */
@@ -6428,6 +6421,13 @@ export type QuotaLine = {
 	value: string,
 };
 
+/**  응답 본문에 섞여 나온 추론(`<think>`·`<thinking>`·`<reasoning>`, 여는 태그 없이 앞에서 `</think>`로 끝나는 글) 처리 (M59) */
+export type ReasoningLint = "off" | 
+/**  지운다 */
+"remove" | 
+/**  `<think>…</think>`로 감싸 화면에서 접어 보인다 (AI에는 보내지 않음) */
+"fold";
+
 /**  응답 meta.info.memoryRecall에 남기는 기록 (chunk 글은 저장하지 않는다) */
 export type RecallMeta = RecallMeta_Serialize | RecallMeta_Deserialize;
 
@@ -6566,6 +6566,15 @@ export type RegexTarget =
 "prompt" | 
 /**  화면 표시에서만 바꿈 */
 "display";
+
+/**  관계 선 하나 (`from` → `to`) */
+export type Relation = {
+	from: string,
+	to: string,
+	label: string,
+	/**  positive / negative / neutral / mixed */
+	tone: string,
+};
 
 export type RemoveAssetReport = {
 	deleted: boolean,
@@ -7264,15 +7273,6 @@ export type SummaryApplied = {
 	/**  줄거리 블록에 쓴 조각 수 */
 	chunks: number,
 	tokens: number,
-};
-
-/**  관계 선 하나 (`from` → `to`) */
-export type Relation = {
-	from: string,
-	to: string,
-	label: string,
-	/**  positive / negative / neutral / mixed */
-	tone: string,
 };
 
 export type SummaryChunk = SummaryChunk_Serialize | SummaryChunk_Deserialize;

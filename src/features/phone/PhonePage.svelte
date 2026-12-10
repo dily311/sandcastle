@@ -452,7 +452,11 @@
 						{/each}
 					</ul>
 					{#each multiBotGroups as g (g.ch.id)}
-						<p class="section">{$_("phoneUi.multiBotSection", { values: { name: g.ch.name, count: g.entries.length } })}</p>
+						<p class="section multi-head">
+							<span>{$_("phoneUi.multiBotSection", { values: { name: g.ch.name, count: g.entries.length } })}</span>
+							<!-- 단체 채팅방 (M67): 다인봇 호스트와의 폰 대화 = 등장인물 모두가 말하는 방 -->
+							<button class="link" onclick={() => void openChat({ kind: "character", id: g.ch.id })}>{$_("phoneUi.groupChatBtn")}</button>
+						</p>
 						<ul class="list inline-list">
 							{#each g.entries as entry (entry.id)}
 								<li>
@@ -849,5 +853,11 @@
 	}
 	.list :global(.fav) {
 		color: var(--warning);
+	}
+	.multi-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
 	}
 </style>
