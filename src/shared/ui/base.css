@@ -140,6 +140,32 @@ a:hover {
 	color: inherit;
 }
 
+/* 각주 (M56, shared/html/footnotes.ts): 본문의 위첨자 번호와 메시지 끝 목록 */
+.fn-ref {
+	margin-inline: 1px;
+	padding: 0 3px;
+	border-radius: var(--radius-xs);
+	background: color-mix(in oklab, var(--accent) 14%, transparent);
+	color: var(--accent);
+	font-size: 0.72em;
+	font-weight: 600;
+	cursor: help;
+}
+ol.footnotes {
+	margin: var(--space-3) 0 0;
+	padding: var(--space-2) 0 0 1.6em;
+	border-top: 1px solid var(--border);
+	color: var(--text-muted);
+	font-size: var(--text-sm);
+}
+ol.footnotes li::marker {
+	color: var(--accent);
+	font-weight: 600;
+}
+ol.footnotes li > p {
+	margin: 0;
+}
+
 /* 다크모드에서 이미지 밝기 낮추기 */
 @media (prefers-color-scheme: dark) {
   .cg img {

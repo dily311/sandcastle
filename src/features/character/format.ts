@@ -4,8 +4,10 @@
 // - <cg>키</cg> → 캐릭터 에셋 (문단 사이 블록)
 // - ```html … ``` → HTML 블록 (iframe으로 그림, JS 허용, shared/html/blocks.ts)
 // - 코드 블록 밖 HTML 줄(HTML 렌더링 플러그인이 켜졌을 때) → 메시지 안 UI, 안의 글도 마크다운 (renderUiHtml)
+// - 각주 `[^1]`·`[^1]: 글` → 위첨자 번호와 메시지 끝 각주 목록 (M56, shared/html/footnotes.ts)
 import { splitHtmlBlocks, splitSafeHtml, VOID_TAGS, wholeHtmlBlock } from "$shared/html/blocks";
 import { renderMarkdown, SAY } from "$shared/html/markdown";
+import { extractFootnotes, paintFootnoteRefs } from "$shared/html/footnotes";
 
 export { SAY };
 
@@ -146,6 +148,18 @@ function plainToBlocks(text: string, opts: Opts): Block[] {
  * 상태창 요소(data-sc-pin="status...")는 safeHtml 여부·안쪽 코드블록 여부와 무관하게 온전히 상태창 블록으로 분리한다.
  */
 export function toBlocks(content: string, opts: Opts = {}): Block[] {
+	if (opts.rawHtml && hasRawHtml(content)) return blocksOf(content, opts);
+	const { text, notes } = extractFootnotes(content);
+	if (!notes.length) return blocksOf(content, opts);
+	const out = blocksOf(text, opts).map((b): Block =>
+		b.kind === "md" ? { ...b, html: paintFootnoteRefs(b.html, notes) } : b.kind === "html" ? { ...b, code: paintFootnoteRefs(b.code, notes) } : b,
+	);
+	const items = notes.map((n) => `<li title="[^${n.id}]">${renderMarkdown(n.text, { allowHtml: opts.safeHtml })}</li>`).join("");
+	out.push({ kind: "md", html: `<ol class="footnotes">${items}</ol>` });
+	return out;
+}
+
+function blocksOf(content: string, opts: Opts): Block[] {
 	if (opts.rawHtml && hasRawHtml(content)) {
 		// 글 전체를 한 문서로 (마크다운 줄은 HTML 안에서 의미가 없어 그대로 둠)
 		return [{ kind: "html", code: content.replace(/```html\s*\n?|```/gi, "").replace(/\n/g, "<br>\n").replace(/(<br>\n)+(?=<\/?(div|p|ul|ol|li|table|tr|h\d)\b)/gi, "\n") }];
