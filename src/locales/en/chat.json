@@ -638,6 +638,8 @@
 		},
 		"storyLine": "Story so far {tokens}",
 		"storyExcluded": "({count} summarized messages left out)",
+		"unsummarizedDropped": "{count} messages not yet summarized were left out by the context budget (neither text nor summary is sent).",
+		"unsummarizedOpen": "Summarize now",
 		"openQuoteAria": "Go to the source message"
 	},
 	"notesPanel": {

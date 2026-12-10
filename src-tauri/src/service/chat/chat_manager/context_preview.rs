@@ -813,6 +813,7 @@ async fn compute_context(
         return Ok((
             crate::commands::chat::ContextUsage {
                 used: None,
+                unsummarized_dropped: 0,
                 system: 0,
                 history: 0,
                 history_count: 0,
@@ -975,6 +976,7 @@ async fn compute_context(
         .count() as u32;
     let (has_volatile_time_macro, has_dynamic_wi_before_chat, has_vars_in_system) = inspect_prefix_volatility(&character, &persona, preset.as_ref(), &context);
 
+    let history_summarized = context.history_summarized;
     let mut built = None;
     let (used, system, history, history_count, stable_prefix_tokens, history_truncated, mid_chat_injection, prefix_hash, prefix_part_hashes) =
         match PromptManager.build(
@@ -1130,8 +1132,15 @@ async fn compute_context(
         }
     }
 
+    // 요약이 켜졌는데 예산 때문에 빠진 메시지 = 아직 요약 안 돼 원문도 요약도 들어가지 않는 메시지 (M79)
+    let unsummarized_dropped = if history_summarized {
+        raw_chat_count.saturating_sub(history_count)
+    } else {
+        0
+    };
     let usage = crate::commands::chat::ContextUsage {
         used,
+        unsummarized_dropped,
         system,
         history,
         history_count,
@@ -1182,10 +1191,12 @@ pub(super) async fn apply_memory_summary(
     let a = app?;
     if crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::SUMMARY) {
         crate::service::summary::exclude_covered(db, &conv.id, &mut context.history).await;
+        context.history_summarized = true;
     }
     if !crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::MEMORY_GRAPH) {
         return None;
     }
+    context.history_summarized = true;
     crate::service::memory_graph::summarize::apply_to_context(db, &conv.id, preset_prompts, context).await
 }
 

@@ -23,6 +23,7 @@ fn ctx() -> ChatContext {
         history: vec![],
         extra_data: Value::Null,
         memory_blocks: vec![],
+        history_summarized: false,
     }
 }
 
@@ -837,4 +838,33 @@ fn same_world_info_entries_come_out_in_the_same_order_whatever_order_they_load_i
     let pos = |s: &str| all.find(s).unwrap();
     assert!(pos("Jewel lore.") < pos("Kingdom lore."));
     assert!(pos("Pirate lore.") < pos("Harbor lore.") && pos("Harbor lore.") < pos("Sea lore."));
+}
+
+#[test]
+fn summarized_chats_cut_only_what_does_not_fit() {
+    // 요약이 켜져 있으면 잘리는 건 아직 요약 안 된 메시지라 크게 자르지 않는다 (M79)
+    let build = |summarized: bool| {
+        let mut c = ctx();
+        c.history = (0..60)
+            .map(|i| {
+                hist(
+                    if i % 2 == 0 { "user" } else { "assistant" },
+                    &format!("message number {i} with some words in it"),
+                )
+            })
+            .collect();
+        c.history_summarized = summarized;
+        let mut r = request(c, "hi");
+        r.context_limit = ChatOptions::default().max_tokens.unwrap() + 500;
+        PromptManager
+            .build(r, None)
+            .unwrap()
+            .messages
+            .iter()
+            .filter(|m| m.content.starts_with("message number"))
+            .count()
+    };
+    let (big_steps, minimal) = (build(false), build(true));
+    assert!(minimal < 60, "예산을 넘어 잘림");
+    assert!(minimal > big_steps, "요약이 켜져 있으면 더 많이 남김: {minimal} vs {big_steps}");
 }

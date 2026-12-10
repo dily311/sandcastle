@@ -951,7 +951,14 @@ pub fn format_node_line_with_validity(node: &MemoryNode, clock: &MemoryClock) ->
     let body = node.content.trim();
     let ended = clock.ended(node);
     let label = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
-    let date = |ms: Option<i64>| ms.and_then(chrono::DateTime::from_timestamp_millis).map(|t| t.format("%Y-%m-%d").to_string());
+    // 현실 날짜는 현실 일정(frame=real)과 턴이 없는 SNS 기억에만 (M79). 이야기 기억에 기록 날짜를 붙이면
+    // 모델이 오늘 날짜와 비교해 지난 일을 모두 "어제"로 여긴다 — 턴 정보가 없으면 시각 표시를 하지 않는다
+    let real_time = node.frame == MemoryFrame::Real || node.origin_scope == MemoryScope::PhoneSns;
+    let date = |ms: Option<i64>| {
+        ms.filter(|_| real_time)
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|t| t.format("%Y-%m-%d").to_string())
+    };
     let ago = |seq: Option<i64>| {
         seq.and_then(|s| clock.turns_since(node, s)).map(|d| match d {
             0 => "just now".to_string(),

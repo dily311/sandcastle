@@ -16,7 +16,8 @@
 		draftTokens = 0,
 		onopenhit,
 		onopennode,
-	}: {
+		onopenmemory,
+		}: {
 		usage: ContextUsage | null;
 		basis?: "current" | "last";
 		model?: string | null;
@@ -30,6 +31,8 @@
 		onopenhit?: (conversationId: string, messageId: string) => void;
 		/** 회상한 기억 그래프 노드로 점프 (5-P-10) */
 		onopennode?: (nodeId: string) => void;
+		/** 메모리 탭 열기 (요약 안 된 대화가 빠졌을 때 요약하러 가기, M79) */
+		onopenmemory?: () => void;
 	} = $props();
 
 	const n = (v: number) => v.toLocaleString();
@@ -179,8 +182,15 @@
 			<!-- 고급 기억: 요약돼 history에서 뺀 원문 (plans/memory-merge-plan.md P4) -->
 			<p class="faint small plugins">{$_("contextMeter.storyLine", { values: { tokens: n(usage.memorySummary.tokens) } })} <small>{$_("contextMeter.storyExcluded", { values: { count: usage.memorySummary.excluded } })}</small></p>
 		{/if}
+		{#if usage.unsummarizedDropped > 0}
+		<!-- 요약이 켜졌는데 예산 때문에 요약 안 된 대화가 빠짐: 원문도 요약도 들어가지 않는다 (M79) -->
+		<p class="small plugins warn">
+			{$_("contextMeter.unsummarizedDropped", { values: { count: usage.unsummarizedDropped } })}
+			{#if onopenmemory}<button type="button" class="hit" onclick={() => onopenmemory()}>{$_("contextMeter.unsummarizedOpen")}</button>{/if}
+		</p>
+		{/if}
 		{#if usage.memoryGraphRecall}
-			<!-- 기억 그래프 동적 회상 (5-P-3) -->
+		<!-- 기억 그래프 동적 회상 (5-P-3) -->
 			{#if usage.memoryGraphRecall.status === "used"}
 				<p class="faint small plugins">
 					{$_("contextMeter.memoryGraphRecalledLabel")}

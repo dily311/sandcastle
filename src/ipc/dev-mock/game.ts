@@ -243,6 +243,7 @@ export const gameHandlers: Record<string, (a: Args) => unknown> = {
 		system: 1400,
 		history: 700,
 		historyCount: 9,
+		unsummarizedDropped: 0,
 		limit: 16384,
 		reserved: 1024,
 		presetId: "default",

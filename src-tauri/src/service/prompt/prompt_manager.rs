@@ -365,9 +365,12 @@ impl PromptManager {
             .filter(|item| !(item.content.trim().is_empty() && item.images.is_empty()))
             .collect();
         let tokens: Vec<usize> = items.iter().map(|item| count_message_tokens(&item.content)).collect();
-        // 자르는 단위는 매 턴 같은 값(전체 예산)에서 — 매 턴 바뀌는 남은 예산으로 정하면 자르는 자리가 흔들린다
+        // 자르는 단위는 매 턴 같은 값(전체 예산)에서 — 매 턴 바뀌는 남은 예산으로 정하면 자르는 자리가 흔들린다.
+        // 요약이 켜져 있으면 잘리는 건 아직 요약 안 된 메시지라 캐시보다 내용을 지킨다: 꼭 필요한 만큼만 (M79)
         let step = if budget == usize::MAX {
             usize::MAX
+        } else if ctx.history_summarized {
+            1
         } else {
             (budget / HISTORY_TRIM_STEPS).max(1)
         };

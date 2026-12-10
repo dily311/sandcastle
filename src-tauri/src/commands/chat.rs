@@ -420,6 +420,8 @@ pub struct ContextUsage {
     pub summary: Option<crate::service::summary::SummaryUse>,
     /// 고급 기억: 요약돼 history에서 뺀 원문 수와 줄거리 블록 토큰
     pub memory_summary: Option<crate::service::memory_graph::summarize::SummaryApplied>,
+    /// 요약이 켜졌는데 컨텍스트 예산 때문에 빠진, 아직 요약 안 된 메시지 수 (M79). 0이면 빠진 것 없음
+    pub unsummarized_dropped: u32,
     /// 프롬프트 캐싱 진단 정보
     pub cache: Option<ContextCacheDiag>,
 }

@@ -41,6 +41,7 @@ function makeUsage(overrides: Partial<ContextUsage> = {}, diagOverrides: Partial
 		system: 1200,
 		history: 600,
 		historyCount: 4,
+		unsummarizedDropped: 0,
 		limit: 32768,
 		reserved: 1024,
 		presetId: "default",

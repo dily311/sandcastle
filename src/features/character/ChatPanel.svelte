@@ -610,7 +610,7 @@
 					<!-- 보낼 프롬프트 미리보기 (5-O-1): 입력칸 글까지 넣어 조립, AI 호출 없음 -->
 					<IconButton size="sm" label={$_("chatPanel.previewPromptAria")} onclick={() => void openPreview()}><FileSearch /></IconButton>
 				</h4>
-				<ContextMeter {usage} model={activeModel} apiFormat={effectiveApi?.formatType ?? null} baseUrl={effectiveApi?.baseUrl ?? null} price={modelPrice} {draftTokens} onopenhit={(id, messageId) => onopen(id, messageId)} onopennode={jumpToMemoryNode} />
+				<ContextMeter {usage} model={activeModel} apiFormat={effectiveApi?.formatType ?? null} baseUrl={effectiveApi?.baseUrl ?? null} price={modelPrice} {draftTokens} onopenhit={(id, messageId) => onopen(id, messageId)} onopennode={jumpToMemoryNode} onopenmemory={() => (panel.tab = "memory")} />
 			</section>
 			<section>
 				<h4>{$_("chatPanel.presetHeading")} <span class="faint">{conv.promptPresetId ? $_("chatPanel.presetConvPicked") : $_("chatPanel.presetDefaultPicked")}</span></h4>

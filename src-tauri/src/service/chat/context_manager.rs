@@ -64,6 +64,7 @@ impl ContextManager {
             phone_link: None,
             phone_clock: None,
             memory_blocks: vec![],
+            history_summarized: false,
             system_rules: vec![],
             dynamic_rules: vec![],
             char_name: Some(character.name.clone()),

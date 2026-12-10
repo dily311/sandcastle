@@ -492,6 +492,7 @@ pub fn build_context(
         phone_link: None,
         phone_clock: None,
         memory_blocks: vec![],
+        history_summarized: false,
     };
     let message = format!("Checkpoint: {}. Write a new plan JSON based on the information above.", reason_label(reason));
     (context, message)

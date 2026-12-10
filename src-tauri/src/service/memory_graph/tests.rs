@@ -3589,3 +3589,22 @@ async fn room_phone_recalls_any_host_memory_by_context() {
     let snap = super::static_block::get_or_build_static_snapshot(&db, "rp").await.unwrap();
     assert!(!snap.included_ids.contains(&host.id), "고정 안 한 기억은 늘 넣지 않음");
 }
+
+#[tokio::test]
+async fn story_memories_never_show_real_dates() {
+    // 턴 정보 없는 이야기 기억에 기록 날짜를 붙이면 모델이 오늘과 비교해 "어제 일"로 여긴다 (M79)
+    let db = setup_db().await;
+    let mut input = chat_input("conv1", "유나와 민수가 북쪽 성으로 여행 중");
+    input.event_status = Some(super::EventStatus::Ongoing);
+    input.valid_from_story = None;
+    let mut n = repo::create_node(&db, input).await.unwrap();
+    n.valid_from_seq = None;
+    n.valid_from_real = Some(1_765_000_000_000);
+    assert_eq!(
+        super::format_node_line_with_validity(&n, &super::MemoryClock::at(5000)),
+        "- [Ongoing] 유나와 민수가 북쪽 성으로 여행 중\n"
+    );
+    // 현실 일정은 날짜 그대로
+    n.frame = MemoryFrame::Real;
+    assert!(super::format_node_line_with_validity(&n, &super::MemoryClock::at(5000)).starts_with("- [Ongoing: since 20"));
+}

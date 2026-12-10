@@ -638,6 +638,8 @@
 		},
 		"storyLine": "줄거리 {tokens}",
 		"storyExcluded": "(요약된 원문 {count}개는 빼고 보냄)",
+		"unsummarizedDropped": "요약이 아직 안 된 대화 {count}개가 컨텍스트 예산 때문에 빠졌어요 (원문도 요약도 안 들어감).",
+		"unsummarizedOpen": "요약하러 가기",
 		"openQuoteAria": "근거 원문 메시지로 이동"
 	},
 	"notesPanel": {

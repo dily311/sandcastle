@@ -2310,6 +2310,8 @@ export type ContextUsage_Deserialize = {
 	summary?: SummaryUse | null,
 	/**  고급 기억: 요약돼 history에서 뺀 원문 수와 줄거리 블록 토큰 */
 	memorySummary?: SummaryApplied | null,
+	/**  요약이 켜졌는데 컨텍스트 예산 때문에 빠진, 아직 요약 안 된 메시지 수 (M79). 0이면 빠진 것 없음 */
+	unsummarizedDropped: number,
 	/**  프롬프트 캐싱 진단 정보 */
 	cache?: ContextCacheDiag_Deserialize | null,
 };
@@ -2344,6 +2346,8 @@ export type ContextUsage_Serialize = {
 	summary: SummaryUse | null,
 	/**  고급 기억: 요약돼 history에서 뺀 원문 수와 줄거리 블록 토큰 */
 	memorySummary: SummaryApplied | null,
+	/**  요약이 켜졌는데 컨텍스트 예산 때문에 빠진, 아직 요약 안 된 메시지 수 (M79). 0이면 빠진 것 없음 */
+	unsummarizedDropped: number,
 	/**  프롬프트 캐싱 진단 정보 */
 	cache: ContextCacheDiag_Serialize | null,
 };

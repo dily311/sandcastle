@@ -415,6 +415,7 @@ async fn converse(
         phone_link: None,
         phone_clock: None,
         memory_blocks: vec![],
+        history_summarized: false,
         char_name: Some(snap.character_name.clone()),
         user_name: Some(persona.name.clone()),
         system_rules: match &mode {

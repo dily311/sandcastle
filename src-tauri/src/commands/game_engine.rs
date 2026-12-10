@@ -443,6 +443,7 @@ pub async fn game_context_usage(
     });
     Ok(crate::commands::chat::ContextUsage {
         used: prompt.map(|_| system + history),
+        unsummarized_dropped: 0,
         system,
         history,
         history_count,
