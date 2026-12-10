@@ -185,8 +185,8 @@ describe("흐름·변수 (5-E-20-6-2)", () => {
 	});
 	it("반복 상한에 걸리면 오류로 멈춘다", async () => {
 		const { env: e } = env({ maxLoop: 5 });
-		await expect(runScript("/while left=1 right=1 {: /echo 또 :}", e)).rejects.toThrow("5바퀴");
-		await expect(runScript("/times 6 {: /echo 또 :}", e)).rejects.toThrow("5바퀴");
+		await expect(runScript("/while left=1 right=1 {: /echo 또 :}", e)).rejects.toThrow("5회");
+		await expect(runScript("/times 6 {: /echo 또 :}", e)).rejects.toThrow("5회");
 	});
 });
 
