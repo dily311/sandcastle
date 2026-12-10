@@ -447,13 +447,14 @@
 			void send();
 		}
 	}
-	let plusMenu = $state<{ x: number; y: number } | null>(null);
+	let plusMenu = $state<{ x: number; y: number; above: boolean } | null>(null);
 	let qrShowAll = $state(false);
 	let ghostRef = $state<ReturnType<typeof Ghostwrite> | undefined>();
 	const messageStyle = $derived(theme.chat.messageStyle ?? "document");
 	function openPlus(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		plusMenu = { x: r.left, y: r.top - 8 - 200 };
+		// 메뉴 실제 높이로 버튼 바로 위에 (항목 수가 달라도, 모바일에서 잘리지 않게 — M64)
+		plusMenu = { x: r.left, y: r.top - 8, above: true };
 	}
 
 	// ---- HTML 블록의 선택지 → 입력칸 / 보내기 / 슬래시(triggerSlash) ----
