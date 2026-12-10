@@ -1404,6 +1404,10 @@ impl ChatManager {
                 .map_err(AppError::from)?;
             assistant = chat_ui::get_message(db, &assistant.id).await.map_err(AppError::from)?;
         }
+        // 단기 → 장기 (M74): 끝난 목표·밀려난 전환점을 장기기억으로 (AI 호출 없음)
+        if !note_tags.is_empty() {
+            crate::service::memory::ai_notes::move_to_memory(app, db, conversation_id).await;
+        }
 
         let _ = app.emit(
             EVENT_DIALOGUE_DONE,

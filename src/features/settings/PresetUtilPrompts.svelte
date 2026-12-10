@@ -47,6 +47,7 @@
 		{ key: "memoryRelations", label: $_("settings.more3.utilSlotMemoryRelations"), vars: "{{relations_prev}} · {{relations_output}}" },
 		{ key: "memoryNotesRule", label: $_("settings.more3.utilSlotMemoryNotesRule"), vars: "{{char}} · {{user}} · <note>" },
 		{ key: "memoryNotesBlock", label: $_("settings.more3.utilSlotMemoryNotesBlock"), vars: "{{notes}}" },
+		{ key: "memoryNotesLinked", label: $_("settings.more3.utilSlotMemoryNotesLinked"), vars: "{{source}} · {{notes}}" },
 	]);
 
 	let defaults = $state<AppPrompts | null>(null);

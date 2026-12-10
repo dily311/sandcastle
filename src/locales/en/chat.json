@@ -369,7 +369,7 @@
 	"aiNotes": {
 		"heading": "Short-term memory",
 		"count": "{n}",
-		"hint": "English notes the AI left at turning points, goals and rules while writing replies. Faded cards are over budget or their source is still in the chat history, so they are not in the prompt right now. Pinning only gathers notes at the top so they are easy to find",
+		"hint": "Current goals and rules plus recent turning points. The replying AI writes them (regular chats and global phone chats), and they also go into room phone chats and SNS refreshes. Finished goals and older turning points move into long-term memory. Faded cards are not in the prompt right now.",
 		"empty": "No notes yet",
 		"outOfBlock": "Over budget or its source is still in the chat history, so it is not in the prompt right now",
 		"editLabel": "Note text",
@@ -419,12 +419,14 @@
 		"similarTitle": "Another note of the same kind looks similar. Delete or edit one if they overlap (nothing is removed automatically)",
 		"ended": "{n} closed notes",
 		"endedInto": "→ {key}",
+		"inLongTerm": "Kept in long-term",
 		"end": {
 			"completed": "completed",
 			"failed": "failed",
 			"abandoned": "abandoned",
 			"merged": "merged",
 			"superseded": "superseded",
+			"moved": "Moved to long-term",
 			"other": "closed"
 		}
 	},
@@ -1136,6 +1138,7 @@
 		"memUntitled": "(Untitled)",
 		"memStale": "Stale",
 		"mgHeading": "Long-term Memory",
+		"mgHint": "Settled facts, relationships, preferences and finished events. The ones that fit the chat are recalled for the AI. What is going on right now is short-term memory's job.",
 		"mgAddBtn": "Add Manual",
 		"mgAddPlaceholder": "Enter a concise fact, promise, or relationship (1-2 sentences)",
 		"mgKeywordsPlaceholder": "Keywords (comma-separated)",

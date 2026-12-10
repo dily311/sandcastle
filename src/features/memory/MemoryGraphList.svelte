@@ -21,7 +21,7 @@
 		NodeLifecycle,
 		PromotionState,
 	} from "$ipc/bindings";
-	import { Badge, Button, ContextMenu, IconButton, Input, Select, Textarea, type MenuItem } from "$shared/ui";
+	import { Badge, Button, ContextMenu, HelpTip, IconButton, Input, Select, Textarea, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
@@ -511,6 +511,7 @@
 	<div class="mg-head">
 		<h4>{$_("extraTools.mgHeading")}</h4>
 		<span class="mg-count">{filteredNodes.length}</span>
+		<HelpTip text={$_("extraTools.mgHint")} />
 		<span class="grow"></span>
 		{#if onsearch}
 			<IconButton size="sm" label={$_("extraTools.mgSearchBtn")} onclick={onsearch}><Search size={16} /></IconButton>

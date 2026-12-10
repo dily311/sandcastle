@@ -392,6 +392,9 @@ pub(super) async fn enrich_shared_context(
     let note_texts = if app.is_some_and(|a| crate::service::memory::ai_notes::enabled(a, conv)) {
         let window: std::collections::HashSet<String> = context.history.iter().filter_map(|h| h.message_id.clone()).collect();
         crate::service::memory::ai_notes::push_block(db, conv, notes_exclude, &window, preset_prompts, &mut context.dynamic_rules).await
+    } else if let Some(a) = app.filter(|_| conv.host_conversation_id.is_some()) {
+        // 대화방 폰 (M74): 호스트 대화방의 단기기억을 받는다
+        crate::service::memory::ai_notes::push_host_block(a, db, conv, preset_prompts, &mut context.dynamic_rules).await
     } else {
         vec![]
     };

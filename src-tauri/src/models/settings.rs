@@ -1092,6 +1092,8 @@ pub struct AppPrompts {
     pub memory_notes_rule: PromptSlot,
     /// AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄)
     pub memory_notes_block: PromptSlot,
+    /// 이어진 곳의 단기기억 블록 (M74): 대화방 폰은 호스트 대화방의, SNS는 계정마다 그 사람과의 메신저 대화의 단기기억 ({{source}}·{{notes}}, 영어 기본값)
+    pub memory_notes_linked: PromptSlot,
     /// 게임 AI 아이템 지급 규칙 (영어 기본값)
     pub give_item_rule: PromptSlot,
     /// 게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값)

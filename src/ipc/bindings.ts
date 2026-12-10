@@ -1165,6 +1165,8 @@ export type AppPrompts_Deserialize = {
 	memoryNotesRule?: PromptSlot,
 	/**  AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄) */
 	memoryNotesBlock?: PromptSlot,
+	/**  이어진 곳의 단기기억 블록 (M74): 대화방 폰은 호스트 대화방의, SNS는 계정마다 그 사람과의 메신저 대화의 단기기억 ({{source}}·{{notes}}, 영어 기본값) */
+	memoryNotesLinked?: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule?: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
@@ -1270,6 +1272,8 @@ export type AppPrompts_Serialize = {
 	memoryNotesRule: PromptSlot,
 	/**  AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄) */
 	memoryNotesBlock: PromptSlot,
+	/**  이어진 곳의 단기기억 블록 (M74): 대화방 폰은 호스트 대화방의, SNS는 계정마다 그 사람과의 메신저 대화의 단기기억 ({{source}}·{{notes}}, 영어 기본값) */
+	memoryNotesLinked: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
@@ -2858,7 +2862,9 @@ export type EndReason = "completed" | "failed" | "abandoned" |
 /**  다른 메모에 흡수됨 (`into`) */
 "merged" | 
 /**  새 방식으로 바뀜 */
-"superseded" | "other";
+"superseded" | 
+/**  장기기억으로 옮김 (M74, 밀려난 전환점) */
+"moved" | "other";
 
 /**  끝난 목표·규칙 (기억 탭에서 사유와 함께 보기용, 프롬프트에는 안 넣음) */
 export type EndedNote = EndedNote_Serialize | EndedNote_Deserialize;
@@ -2872,6 +2878,8 @@ export type EndedNote_Deserialize = {
 	/**  끝낸 메시지 */
 	messageId?: string | null,
 	endedAt: number,
+	/**  장기기억으로 옮겼으면 그 노드 (M74) */
+	memoryNodeId?: string | null,
 };
 
 /**  끝난 목표·규칙 (기억 탭에서 사유와 함께 보기용, 프롬프트에는 안 넣음) */
@@ -2883,6 +2891,8 @@ export type EndedNote_Serialize = {
 	/**  끝낸 메시지 */
 	messageId: string | null,
 	endedAt: number,
+	/**  장기기억으로 옮겼으면 그 노드 (M74) */
+	memoryNodeId: string | null,
 };
 
 export type ErrorCategory = "ARCHIVE" | "NOT_FOUND" | "VALIDATION" | "DATABASE" | "AI_PROVIDER" | "IO" | "WINDOW" | "GAME" | "INTERNAL";

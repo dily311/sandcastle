@@ -99,7 +99,7 @@ pub async fn messenger_block(db: &SqlitePool, conv: &Conversation, me: &str, the
 }
 
 /// 계정 하나와 폰 주인의 메신저 대화 id
-async fn chat_with(db: &SqlitePool, owner: Who<'_>, host: Option<&str>, account: &Account) -> Option<String> {
+pub(crate) async fn chat_with(db: &SqlitePool, owner: Who<'_>, host: Option<&str>, account: &Account) -> Option<String> {
     match host {
         Some(h) => db::phone::find_hosted_phone_conversation(
             db,

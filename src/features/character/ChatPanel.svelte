@@ -567,7 +567,7 @@
 					<hr />
 					<ConversationProfileCard {conv} reloadKey={storyRuns} />
 				{/if}
-				{#if pluginSetting.value?.memory?.aiNotes && conv.mode !== "phone"}
+				{#if pluginSetting.value?.memory?.aiNotes && !(conv.mode === "phone" && conv.hostConversationId)}
 					<hr />
 					<AiNotesCard {conv} reloadKey={msgUsageStamp} onopen={(cid, mid) => onopen(cid, mid)} />
 				{/if}
@@ -596,7 +596,7 @@
 					<hr />
 					<ConversationProfileCard {conv} />
 				{/if}
-				{#if pluginSetting.value.memory?.aiNotes && conv.mode !== "phone"}
+				{#if pluginSetting.value.memory?.aiNotes && !(conv.mode === "phone" && conv.hostConversationId)}
 					<hr />
 					<AiNotesCard {conv} reloadKey={msgUsageStamp} onopen={(cid, mid) => onopen(cid, mid)} />
 				{/if}

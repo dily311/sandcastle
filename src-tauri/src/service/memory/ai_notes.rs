@@ -7,6 +7,9 @@
 //! - 저장: AI가 남긴 것은 그 AI 메시지의 meta `memoryNotes`(스와이프마다 따로), 직접 쓴 것은 대화 meta `manualNotes`(`anchorSeq` 자리).
 //!   고정은 대화 meta `pinnedNotes`(식별자 목록, 기억 탭에서 위로 올리는 표시일 뿐 프롬프트·거르기와 무관). 버린 것은 메시지 meta `memoryNotesDropped`에 이유와.
 //! - 살아 있는 메모: `goal`·`rule`은 식별자별 최신(끝나면 `ended`로), `turn`은 사건이라 쌓인다(같은 사건은 거름).
+//! - 단기 → 장기 (M74): 끝난 목표와 최근 `KEEP_TURNS`개 밖으로 밀려난 전환점은 장기기억(기억 그래프)의 끝난 사건으로 옮긴다(AI 호출 없음).
+//!   옮긴 것은 대화 meta `notesToMemory`(메모 id → 노드 id). 옮긴 전환점은 블록에서 빠진다.
+//! - 어디서 (M74): 일반 대화와 전역 폰 대화가 직접 만든다. 대화방 폰은 호스트 대화방의 것을, SNS 새로고침은 계정마다 그 사람과의 메신저 대화의 것을 받는다.
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
@@ -40,12 +43,21 @@ fn meta_flag(meta: Option<&Value>, key: &str) -> bool {
 pub fn enabled_with(plugin_on: bool, setting_on: bool, conv: &Conversation) -> bool {
     plugin_on
         && setting_on
-        && ConversationMode::parse_or_default(&conv.mode) == ConversationMode::Chat
+        && matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Chat | ConversationMode::Phone)
         && conv.host_conversation_id.is_none()
         && !meta_flag(conv.meta.as_ref(), "memoryOff")
 }
 
-/// 이 대화에서 AI 메모를 쓰나
+/// 메모리 플러그인과 AI 메모 설정이 켜졌나 (대화와 상관없이)
+pub fn setting_on(app: &AppHandle) -> bool {
+    plugins::is_enabled(app, plugins::id::MEMORY)
+        && app
+            .try_state::<SettingsState<PluginSetting>>()
+            .and_then(|s| s.0.lock().ok().map(|p| p.memory.ai_notes))
+            .unwrap_or(false)
+}
+
+/// 이 대화에서 AI 메모를 쓰나 (일반 대화·전역 폰 대화)
 pub fn enabled(app: &AppHandle, conv: &Conversation) -> bool {
     let setting_on = app
         .try_state::<SettingsState<PluginSetting>>()
@@ -113,6 +125,8 @@ pub enum EndReason {
     Merged,
     /// 새 방식으로 바뀜
     Superseded,
+    /// 장기기억으로 옮김 (M74, 밀려난 전환점)
+    Moved,
     Other,
 }
 
@@ -135,6 +149,7 @@ impl EndReason {
             Self::Abandoned => "abandoned",
             Self::Merged => "merged",
             Self::Superseded => "superseded",
+            Self::Moved => "moved",
             Self::Other => "other",
         }
     }
@@ -337,6 +352,9 @@ pub struct EndedNote {
     /// 끝낸 메시지
     pub message_id: Option<String>,
     pub ended_at: i64,
+    /// 장기기억으로 옮겼으면 그 노드 (M74)
+    #[serde(default)]
+    pub memory_node_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -358,6 +376,7 @@ impl Notebook {
                     into: note.into.clone(),
                     message_id: message_id.map(str::to_string),
                     ended_at: note.updated_at,
+                    memory_node_id: None,
                 });
             }
             return;
@@ -524,7 +543,216 @@ pub async fn collect(db: &SqlitePool, conv: &Conversation, exclude: Option<&str>
     for (i, m) in manual {
         book.apply(&m, None, m.anchor_seq, Some(i), &pins);
     }
+    mark_moved(&mut book, &moved_of(conv.meta.as_ref()));
     Ok(book)
+}
+
+/// 대화 meta: 장기기억으로 옮긴 메모 (메모 id → 장기기억 노드 id, M74)
+pub const MOVED_KEY: &str = "notesToMemory";
+/// 블록에 남겨 두는 최근 전환점 수 — 넘치는 오래된 것은 장기기억으로 옮긴다 (M74)
+pub const KEEP_TURNS: usize = 8;
+
+pub fn moved_of(meta: Option<&Value>) -> std::collections::HashMap<String, String> {
+    meta.and_then(|m| m.get(MOVED_KEY))
+        .and_then(Value::as_object)
+        .map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect())
+        .unwrap_or_default()
+}
+
+/// 옮긴 전환점은 살아 있는 메모에서 빼 `ended`(moved)로, 옮긴 목표는 끝난 기록에 노드를 단다
+fn mark_moved(book: &mut Notebook, moved: &std::collections::HashMap<String, String>) {
+    if moved.is_empty() {
+        return;
+    }
+    let mut kept = Vec::with_capacity(book.live.len());
+    for n in std::mem::take(&mut book.live) {
+        match moved.get(&n.note.id) {
+            Some(node) if n.note.kind == NoteKind::Turn => book.ended.push(EndedNote {
+                ended_at: n.note.updated_at,
+                note: n.note,
+                reason: EndReason::Moved,
+                into: None,
+                message_id: n.message_id,
+                memory_node_id: Some(node.clone()),
+            }),
+            _ => kept.push(n),
+        }
+    }
+    book.live = kept;
+    for e in &mut book.ended {
+        if e.memory_node_id.is_none() {
+            e.memory_node_id = moved.get(&e.note.id).cloned();
+        }
+    }
+}
+
+/// 장기기억으로 옮길 메모 (M74): 끝난(이룸·실패·포기) 목표, 그리고 AI가 남긴 전환점 중 최근 `KEEP_TURNS`개 밖의 오래된 것.
+/// 돌려주는 것 = (메모, 시작 시각, 끝 시각, 덧붙일 말)
+pub fn to_move(book: &Notebook) -> Vec<(Note, i64, i64, Option<&'static str>)> {
+    let mut out = vec![];
+    for e in &book.ended {
+        if e.note.kind != NoteKind::Goal || e.memory_node_id.is_some() || e.note.text.trim().is_empty() {
+            continue;
+        }
+        let tail = match e.reason {
+            EndReason::Completed => None,
+            EndReason::Failed => Some("(failed)"),
+            EndReason::Abandoned => Some("(abandoned)"),
+            _ => continue,
+        };
+        out.push((e.note.clone(), e.note.created_at, e.ended_at, tail));
+    }
+    let mut turns: Vec<&LiveNote> = book.live.iter().filter(|n| n.note.kind == NoteKind::Turn && n.order.is_none()).collect();
+    turns.sort_by_key(|n| (n.seq.unwrap_or(i64::MAX), n.note.created_at));
+    let over = turns.len().saturating_sub(KEEP_TURNS);
+    for n in turns.into_iter().take(over) {
+        out.push((n.note.clone(), n.note.created_at, n.note.created_at, None));
+    }
+    out
+}
+
+/// 끝난 목표·밀려난 전환점을 장기기억의 끝난 사건으로 옮긴다 (M74, 답변을 저장한 뒤. 기억 그래프 플러그인이 켜졌을 때만, AI 호출 없음)
+pub async fn move_to_memory(app: &AppHandle, db: &SqlitePool, conversation_id: &str) {
+    if !plugins::is_enabled(app, plugins::id::MEMORY_GRAPH) {
+        return;
+    }
+    let Ok(conv) = crate::db::conversation::get_conversation(db, conversation_id).await else {
+        return;
+    };
+    if !enabled(app, &conv) {
+        return;
+    }
+    let Ok(book) = collect(db, &conv, None).await else { return };
+    let todo = to_move(&book);
+    if todo.is_empty() {
+        return;
+    }
+    let Ok(ctx) = crate::service::memory_graph::extract::load_conversation_context(db, conversation_id).await else {
+        return;
+    };
+    let mut moved = serde_json::Map::new();
+    for (note, from, until, tail) in todo {
+        let content = match tail {
+            Some(t) => format!("{} {t}", note.text.trim()),
+            None => note.text.trim().to_string(),
+        };
+        let input = crate::service::memory_graph::repo::CreateNodeInput {
+            character_id: ctx.character_id.clone(),
+            persona_id: ctx.persona_id.clone(),
+            conversation_id: Some(ctx.conversation_id.clone()),
+            game_session_id: None,
+            origin_scope: ctx.scope,
+            frame: crate::service::memory_graph::MemoryFrame::Story,
+            dedupe_key: None,
+            promotion: crate::service::memory_graph::PromotionState::Local,
+            node_type: crate::service::memory_graph::MemoryType::Event,
+            subject_type: crate::service::memory_graph::MemorySubjectType::Event,
+            content,
+            keywords: vec![],
+            source_refs: vec![],
+            created_source_seq: None,
+            importance: if note.kind == NoteKind::Goal { 0.7 } else { 0.6 },
+            confidence_level: crate::service::memory_graph::ConfidenceLevel::Explicit,
+            valid_from_real: Some(from),
+            valid_until_real: Some(until.max(from)),
+            valid_from_story: None,
+            valid_until_story: None,
+            expires_at_real: None,
+            event_status: Some(crate::service::memory_graph::EventStatus::Done),
+            decay: 0.0,
+            pinned: false,
+            locked: false,
+            origin: crate::service::memory_graph::NodeOrigin::Auto,
+        };
+        match crate::service::memory_graph::repo::create_node(db, input).await {
+            Ok(node) => {
+                moved.insert(note.id.clone(), Value::String(node.id));
+            }
+            Err(e) => eprintln!("[ai_notes] 장기기억으로 옮기지 못함: {e}"),
+        }
+    }
+    if !moved.is_empty() {
+        let _ = crate::db::chat_ui::patch_conversation_meta(db, conversation_id, &serde_json::json!({ MOVED_KEY: moved })).await;
+    }
+}
+
+/// 이 대화의 지금 단기기억 줄 (블록 예산 그대로)
+pub async fn live_lines(db: &SqlitePool, conv: &Conversation) -> Vec<String> {
+    let Ok(book) = collect(db, conv, None).await else { return vec![] };
+    let (picked, _) = pick_for_block(&book.live, &HashSet::new());
+    picked.iter().map(|n| line(&n.note)).collect()
+}
+
+/// 대화방 폰 (M74): 호스트 대화방의 단기기억을 받는다 (호스트가 단기기억을 쓰는 대화일 때만)
+pub async fn push_host_block(
+    app: &AppHandle,
+    db: &SqlitePool,
+    conv: &Conversation,
+    preset: &crate::service::app_prompts::PresetPrompts,
+    dynamic_rules: &mut Vec<String>,
+) -> Vec<String> {
+    let Some(host_id) = conv.host_conversation_id.as_deref() else { return vec![] };
+    let Ok(host) = crate::db::conversation::get_conversation(db, host_id).await else {
+        return vec![];
+    };
+    if !enabled(app, &host) {
+        return vec![];
+    }
+    let Ok(book) = collect(db, &host, None).await else { return vec![] };
+    let (picked, _) = pick_for_block(&book.live, &HashSet::new());
+    if picked.is_empty() {
+        return vec![];
+    }
+    let lines: Vec<String> = picked.iter().map(|n| line(&n.note)).collect();
+    dynamic_rules.push(crate::service::app_prompts::memory_notes_linked(preset, "the main chat", &lines.join("\n")));
+    picked.iter().map(|n| n.note.text.clone()).collect()
+}
+
+/// SNS 새로고침 (M74): 계정마다 폰 주인과의 메신저 대화의 단기기억 (없으면 None)
+pub async fn sns_digest(
+    app: &AppHandle,
+    db: &SqlitePool,
+    owner: crate::db::phone::Who<'_>,
+    host: Option<&str>,
+    accounts: &[crate::service::sns::Account],
+    preset: &crate::service::app_prompts::PresetPrompts,
+) -> Option<String> {
+    if !setting_on(app) {
+        return None;
+    }
+    let mut parts = vec![];
+    // 대화방 피드는 그 대화방의 단기기억 하나
+    if let Some(h) = host {
+        if let Ok(conv) = crate::db::conversation::get_conversation(db, h).await {
+            if enabled(app, &conv) {
+                let lines = live_lines(db, &conv).await;
+                if !lines.is_empty() {
+                    parts.push(lines.join("\n"));
+                }
+            }
+        }
+    }
+    for a in accounts {
+        let Some(conv_id) = crate::service::sns_link::chat_with(db, owner, host, a).await else {
+            continue;
+        };
+        let Ok(conv) = crate::db::conversation::get_conversation(db, &conv_id).await else {
+            continue;
+        };
+        if !enabled(app, &conv) {
+            continue;
+        }
+        let lines = live_lines(db, &conv).await;
+        if !lines.is_empty() {
+            parts.push(format!("<notes with=\"{}\">\n{}\n</notes>", a.name, lines.join("\n")));
+        }
+    }
+    let source = if host.is_some() {
+        "the main chat and these messenger chats"
+    } else {
+        "these messenger chats"
+    };
+    (!parts.is_empty()).then(|| crate::service::app_prompts::memory_notes_linked(preset, source, &parts.join("\n")))
 }
 
 /// `[Notes]` 블록 전체 토큰 상한

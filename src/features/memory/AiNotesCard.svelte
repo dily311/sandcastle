@@ -170,8 +170,9 @@
 					<li class="note-card faded">
 						<div class="badges">
 							<Badge>{$_(`aiNotes.kind.${e.note.kind}`)}</Badge>
-							<Badge tone={e.reason === "completed" ? "success" : e.reason === "failed" ? "danger" : "neutral"}>{$_(`aiNotes.end.${e.reason}`)}</Badge>
+							<Badge tone={e.reason === "completed" ? "success" : e.reason === "failed" ? "danger" : e.reason === "moved" ? "info" : "neutral"}>{$_(`aiNotes.end.${e.reason}`)}</Badge>
 							{#if e.into}<Badge>{$_("aiNotes.endedInto", { values: { key: e.into } })}</Badge>{/if}
+							{#if e.memoryNodeId && e.reason !== "moved"}<Badge tone="info">{$_("aiNotes.inLongTerm")}</Badge>{/if}
 						</div>
 						<p class="text">{memoryTranslate.text(e.note.text)}</p>
 						<div class="card-foot">

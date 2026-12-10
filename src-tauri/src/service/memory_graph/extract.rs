@@ -1341,6 +1341,31 @@ pub async fn run_extract_batch(
         preset,
     );
     let mut prompt = prompt;
+    // 단기기억 (M74): 따로 다루는 지금 목표·규칙·전환점 — 장기기억이 같은 것을 다시 만들지 않게
+    if let Ok(conv) = crate::db::conversation::get_conversation(db, &ctx.conversation_id).await {
+        let lines = crate::service::memory::ai_notes::live_lines(db, &conv).await;
+        if !lines.is_empty() {
+            if let Some(user) = prompt.messages.iter_mut().rev().find(|m| m.role == PromptRole::User) {
+                let block = format!(
+                    "
+[Short-term Notes]
+{}
+",
+                    lines.join(
+                        "
+"
+                    )
+                );
+                match user.content.find(
+                    "
+[Conversation",
+                ) {
+                    Some(pos) => user.content.insert_str(pos, &block),
+                    None => user.content.push_str(&block),
+                }
+            }
+        }
+    }
     let mut schema = extraction_schema(cfg.local_simple_mode);
     if let Some(r) = crate::service::memory::reference::build(db, &ctx.conversation_id, &ctx.character_id, &ctx.persona_id, &scan_text(&batch), preset).await {
         insert_reference(&mut prompt, &r);

@@ -260,6 +260,20 @@ async fn refresh_prompt(
             );
         }
     }
+    // 단기기억 (M74): 계정마다 메신저 대화의, 대화방 피드면 그 대화방의 지금 목표·규칙·전환점 (AI 호출 없음)
+    let who = crate::db::phone::Who {
+        kind: owner_kind,
+        id: owner_id,
+    };
+    let preset_prompts = crate::service::summary::hooks::preset_of(db, &preset_id(app)).await.1;
+    if let Some(notes) = crate::service::memory::ai_notes::sns_digest(app, db, who, host, &accounts, &preset_prompts).await {
+        parts.message = format!(
+            "{notes}
+
+{}",
+            parts.message
+        );
+    }
     let wi = feed::feed_world_info(db, owner_kind, owner_id, &accounts, host).await?;
     let prompt = feed::assemble(db, &preset_id(app), &owner, parts, wi).await?;
     Ok((owner, accounts, prompt))

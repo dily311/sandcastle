@@ -424,7 +424,7 @@ async fn collect_follows_visible_messages_and_anchors_manual_notes() {
 }
 
 #[tokio::test]
-async fn enabled_only_for_regular_chats_with_both_switches() {
+async fn enabled_for_chats_and_global_phone_with_both_switches() {
     let pool = pool().await;
     let on = conv::get_conversation(&pool, &new_conv(&pool, None).await).await.unwrap();
     assert!(enabled_with(true, true, &on));
@@ -436,7 +436,41 @@ async fn enabled_only_for_regular_chats_with_both_switches() {
     assert!(!enabled_with(true, true, &mem_off), "메모리 제외 대화");
     let mut phone = conv::get_conversation(&pool, &on.id).await.unwrap();
     phone.mode = "phone".into();
-    assert!(!enabled_with(true, true, &phone), "폰 대화");
+    assert!(enabled_with(true, true, &phone), "전역 폰 대화도 직접 만든다 (M74)");
+    phone.host_conversation_id = Some(on.id.clone());
+    assert!(!enabled_with(true, true, &phone), "대화방 폰은 호스트의 것을 받기만");
+}
+
+#[test]
+fn ended_goals_and_old_turns_move_to_memory_and_leave_the_block() {
+    let mut turns: Vec<LiveNote> = (1..=(KEEP_TURNS as i64 + 2))
+        .map(|i| live(NoteKind::Turn, &format!("t{i}"), &format!("turn {i}"), i))
+        .collect();
+    turns.push(live(NoteKind::Goal, "escape", "Escape the castle", 1));
+    let mut book = book_of(&turns);
+    // 목표가 이뤄짐
+    let mut done = note(NoteKind::Goal, "escape", "", 50);
+    done.done = Some(EndReason::Completed);
+    book.apply(&done, Some("m50"), Some(50), None, &Default::default());
+    let todo = to_move(&book);
+    let ids: Vec<&str> = todo.iter().map(|(n, ..)| n.key.as_str()).collect();
+    assert_eq!(ids, vec!["escape", "t1", "t2"], "끝난 목표 + 최근 KEEP_TURNS개 밖의 오래된 전환점");
+    let (goal, from, until, tail) = &todo[0];
+    assert_eq!((goal.created_at, *from, *until, *tail), (1, 1, 50, None));
+
+    // 옮긴 뒤: 전환점은 블록에서 빠지고 끝난 기록(moved)에, 목표 기록엔 노드가 붙는다
+    let moved: std::collections::HashMap<String, String> = todo.iter().map(|(n, ..)| (n.id.clone(), format!("node-{}", n.key))).collect();
+    mark_moved(&mut book, &moved);
+    assert_eq!(book.live.iter().filter(|n| n.note.kind == NoteKind::Turn).count(), KEEP_TURNS);
+    assert!(book
+        .ended
+        .iter()
+        .any(|e| e.reason == EndReason::Moved && e.memory_node_id.as_deref() == Some("node-t1")));
+    assert!(book
+        .ended
+        .iter()
+        .any(|e| e.note.key == "escape" && e.memory_node_id.as_deref() == Some("node-escape")));
+    assert!(to_move(&book).is_empty(), "두 번 옮기지 않음");
 }
 
 #[test]
