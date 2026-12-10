@@ -53,6 +53,11 @@ pub struct ManualMemoryNodeInput {
     /// 진행 중·끝남 (M71)
     #[serde(default)]
     pub event_status: Option<EventStatus>,
+    /// 턴 기준 시작·끝 (M75)
+    #[serde(default)]
+    pub valid_from_seq: Option<i64>,
+    #[serde(default)]
+    pub valid_until_seq: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize, specta::Type)]
@@ -81,6 +86,13 @@ pub struct EditMemoryNodeRequest {
     /// 진행 중·끝남 (M71, `update_validity`일 때 함께)
     #[serde(default)]
     pub event_status: Option<EventStatus>,
+    /// 턴 기준 시작·끝·만료 (M75, `update_validity`일 때 함께)
+    #[serde(default)]
+    pub valid_from_seq: Option<i64>,
+    #[serde(default)]
+    pub valid_until_seq: Option<i64>,
+    #[serde(default)]
+    pub expires_at_seq: Option<i64>,
 }
 
 #[tauri::command]
@@ -130,11 +142,19 @@ pub async fn create_memory_graph_node(state: State<'_, AppState>, input: ManualM
             created_source_seq: latest_seq,
             importance: input.importance,
             confidence_level: ConfidenceLevel::User,
-            valid_from_real: input.valid_from_real.or_else(|| Some(chrono::Utc::now().timestamp_millis())),
+            // 현실 일정(frame=real)만 현실 시각, 이야기 기억은 지금 턴부터 (M75)
+            valid_from_real: if input.frame == MemoryFrame::Real {
+                input.valid_from_real.or_else(|| Some(chrono::Utc::now().timestamp_millis()))
+            } else {
+                input.valid_from_real
+            },
             valid_until_real: input.valid_until_real,
             valid_from_story: input.valid_from_story.filter(|s| !s.trim().is_empty()),
             valid_until_story: input.valid_until_story.filter(|s| !s.trim().is_empty()),
             expires_at_real: None,
+            valid_from_seq: input.valid_from_seq.or(latest_seq),
+            valid_until_seq: input.valid_until_seq,
+            expires_at_seq: None,
             event_status: input.event_status,
             decay: 0.0,
             pinned: input.pinned,
@@ -165,6 +185,9 @@ pub async fn edit_memory_graph_node(state: State<'_, AppState>, store: State<'_,
             valid_from_story: request.valid_from_story.filter(|s| !s.trim().is_empty()),
             valid_until_story: request.valid_until_story.filter(|s| !s.trim().is_empty()),
             event_status: request.event_status,
+            valid_from_seq: request.valid_from_seq,
+            valid_until_seq: request.valid_until_seq,
+            expires_at_seq: request.expires_at_seq,
         },
     )
     .await?;

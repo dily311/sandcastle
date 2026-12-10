@@ -34,7 +34,7 @@ use crate::{
 use super::{
     extract, format_node_line_with_validity, repo,
     static_block::{include_global_sns, linked_ids},
-    EdgeKind, EmbeddingThresholds, MemoryNode, MemoryScope, NodeLifecycle, NodeOrigin, PromotionState, SourceRef,
+    EdgeKind, EmbeddingThresholds, MemoryClock, MemoryNode, MemoryScope, NodeLifecycle, NodeOrigin, PromotionState, SourceRef,
 };
 
 pub const DEFAULT_RECALL_BUDGET_TOKENS: usize = 1500;
@@ -183,12 +183,9 @@ fn text_jaccard(a: &str, b: &str) -> f32 {
     }
 }
 
-fn compute_salience(node: &MemoryNode, now_ms: i64) -> f32 {
-    // 시스템 기록 수정 시각(updated_at)이 아니라 사실 유효 시작 시각(valid_from_real) 우선으로 신선도 감쇠를 계산한다
-    let fact_ref_ts = node.valid_from_real.unwrap_or(node.created_at);
-    let age_days = ((now_ms - fact_ref_ts).max(0) as f64) / 86_400_000.0;
-    let decay_rate = if node.decay > 0.0 { node.decay } else { 0.03 };
-    let recency_decay = (-decay_rate * age_days).exp() as f32;
+fn compute_salience(node: &MemoryNode, clock: &MemoryClock) -> f32 {
+    // 신선도 (M75): 이야기 기억은 시작 턴부터 지난 턴 수로, 현실 일정·SNS는 지난 날 수로 — 쉬었다 와도 깎이지 않는다
+    let recency_decay = clock.recency(node) as f32;
     let recall_freq = ((node.recall_count + node.reinforce_count) as f32 / 10.0).min(1.0);
     let user_origin = if node.origin == NodeOrigin::User { 1.0 } else { 0.0 };
     (node.importance as f32) * 0.35 + (node.confidence as f32) * 0.25 + recency_decay * 0.20 + recall_freq * 0.10 + user_origin * 0.10
@@ -229,6 +226,7 @@ pub fn rank_and_select(
     now_ms: i64,
 ) -> GraphRecallOutcome {
     let header_text = app_prompts::memory_graph_recall_header(&NO_PRESET);
+    let clock = MemoryClock::at(now_ms);
     rank_and_select_with_header(
         query,
         candidates,
@@ -238,7 +236,7 @@ pub fn rank_and_select(
         thresholds,
         top_k,
         budget_tokens,
-        now_ms,
+        &clock,
         &header_text,
     )
 }
@@ -253,7 +251,7 @@ pub fn rank_and_select_with_header(
     thresholds: &EmbeddingThresholds,
     top_k: usize,
     budget_tokens: usize,
-    now_ms: i64,
+    clock: &MemoryClock,
     header_text: &str,
 ) -> GraphRecallOutcome {
     if candidates.is_empty() || query.trim().is_empty() {
@@ -271,21 +269,13 @@ pub fn rank_and_select_with_header(
 
     let asks_past = query_asks_about_past(query);
 
-    // 이중 시간축 필터: 만료(`expires_at_real <= now`)는 항상 제외,
-    // 유효기간이 끝난 과거 사실(`valid_until_real <= now` 또는 `valid_until_story` 설정)은 과거 질의에서만 허용
+    // 시간 필터 (M75): 만료(끝 턴·만료 시각이 지남)는 항상 제외,
+    // 끝난 과거 사실(끝 턴이 지금 턴 이하, 현실 일정은 끝 시각이 지남)은 과거 질의에서만 허용
     let active_candidates: Vec<&MemoryNode> = candidates
         .iter()
         .filter(|n| n.lifecycle == NodeLifecycle::Active)
-        .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now_ms))
-        .filter(|n| {
-            let ended_real = n.valid_until_real.is_some_and(|u| u <= now_ms);
-            let ended_story = n.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty());
-            if ended_real || ended_story {
-                asks_past
-            } else {
-                true
-            }
-        })
+        .filter(|n| !clock.expired(n))
+        .filter(|n| !clock.ended(n) || asks_past)
         .collect();
 
     if active_candidates.is_empty() {
@@ -325,8 +315,7 @@ pub fn rank_and_select_with_header(
                 kw
             };
             let n = active_candidates[idx];
-            let is_past = n.valid_until_real.is_some_and(|u| u <= now_ms) || n.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty());
-            if is_past {
+            if clock.ended(n) {
                 has_past_passer = true;
             }
             gate_passers.push((idx, cos, kw, base_rel));
@@ -336,10 +325,7 @@ pub fn rank_and_select_with_header(
     // 과거 사실 질의(`asks_past`)에서 유효 종료된 과거 사실이 직접 일치하면
     // 주제 키워드만 겹치는 현재 사실이 함께 딸려 나오지 않도록 과거 사실의 관련성을 우선한다 (Temporal Precision).
     if asks_past && has_past_passer {
-        gate_passers.retain(|&(idx, _, _, _)| {
-            let n = active_candidates[idx];
-            n.valid_until_real.is_some_and(|u| u <= now_ms) || n.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty())
-        });
+        gate_passers.retain(|&(idx, _, _, _)| clock.ended(active_candidates[idx]));
     }
 
     if gate_passers.is_empty() {
@@ -407,9 +393,9 @@ pub fn rank_and_select_with_header(
         .map(|(idx, cos, kw, rel)| {
             let node = active_candidates[idx].clone();
             let norm_rel = if best_rel > 0.0 { (rel / best_rel).clamp(0.0, 1.0) } else { rel };
-            let salience = compute_salience(&node, now_ms);
+            let salience = compute_salience(&node, clock);
             // 과거 질의에서는 종료된 과거 사실에 약간의 보너스를, 현재 질의에서는 현재 사실 우선
-            let is_past = node.valid_until_real.is_some_and(|u| u <= now_ms) || node.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty());
+            let is_past = clock.ended(&node);
             let temporal_bonus = if asks_past && is_past { 0.08 } else { 0.0 };
             let final_score = norm_rel * 0.70 + salience * 0.30 + temporal_bonus;
             ScoredCandidate {
@@ -492,7 +478,7 @@ pub fn rank_and_select_with_header(
             }
         }
         let chosen = remaining.remove(best_i);
-        let line = format_node_line_with_validity(&chosen.node, now_ms);
+        let line = format_node_line_with_validity(&chosen.node, clock);
         let t = count_tokens(&line);
         if !selected.is_empty() && used_tokens + t > budget_tokens {
             break;
@@ -618,10 +604,11 @@ pub async fn recall_for_turn_with_options(
     if let Some(prev_hits) = reuse_hits {
         let ids: Vec<String> = prev_hits.iter().map(|h| h.node_id.clone()).collect();
         let active_nodes = repo::filter_verified_active_nodes(db, &ids).await?;
+        let clock = MemoryClock::load(db, &active_nodes, now).await;
         let active_filtered: Vec<MemoryNode> = active_nodes
             .into_iter()
             .filter(|n| !exclude_ids.contains(&n.id) && !n.pinned && !dup_of_notes(n))
-            .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now))
+            .filter(|n| !clock.expired(n))
             .filter(|n| {
                 (n.character_id == ctx.character_id && n.persona_id == ctx.persona_id)
                     || (n.promotion == PromotionState::Shared && n.conversation_id.as_ref().is_some_and(|c| linked.contains(c)))
@@ -646,7 +633,7 @@ pub async fn recall_for_turn_with_options(
         let mut hits = Vec::new();
         let mut used_nodes = Vec::new();
         for n in &active_filtered {
-            let line = format_node_line_with_validity(n, now);
+            let line = format_node_line_with_validity(n, &clock);
             let t = count_tokens(&line);
             if !hits.is_empty() && used_tokens + t > budget_tokens {
                 break;
@@ -692,10 +679,11 @@ pub async fn recall_for_turn_with_options(
     .await?;
 
     let include_sns = include_global_sns(ctx.scope, &linked);
+    let clock = MemoryClock::load(db, &all_nodes, now).await;
     let candidates: Vec<MemoryNode> = all_nodes
         .into_iter()
         .filter(|n| !exclude_ids.contains(&n.id) && !n.pinned && !dup_of_notes(n))
-        .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now))
+        .filter(|n| !clock.expired(n))
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(conversation_id);
             let in_linked_shared = n.promotion == PromotionState::Shared && n.conversation_id.as_ref().is_some_and(|c| linked.contains(c));
@@ -778,7 +766,7 @@ pub async fn recall_for_turn_with_options(
         thresholds,
         top_k,
         budget_tokens,
-        now,
+        &clock,
         &header_text,
     );
 

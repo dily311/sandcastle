@@ -355,6 +355,11 @@ pub struct EndedNote {
     /// 장기기억으로 옮겼으면 그 노드 (M74)
     #[serde(default)]
     pub memory_node_id: Option<String>,
+    /// 시작·끝 턴 (M75): 메모가 처음 남은 메시지와 끝낸 메시지의 seq
+    #[serde(default)]
+    pub start_seq: Option<i64>,
+    #[serde(default)]
+    pub end_seq: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -377,6 +382,8 @@ impl Notebook {
                     message_id: message_id.map(str::to_string),
                     ended_at: note.updated_at,
                     memory_node_id: None,
+                    start_seq: old.seq,
+                    end_seq: seq,
                 });
             }
             return;
@@ -569,6 +576,8 @@ fn mark_moved(book: &mut Notebook, moved: &std::collections::HashMap<String, Str
         match moved.get(&n.note.id) {
             Some(node) if n.note.kind == NoteKind::Turn => book.ended.push(EndedNote {
                 ended_at: n.note.updated_at,
+                start_seq: n.seq,
+                end_seq: n.seq,
                 note: n.note,
                 reason: EndReason::Moved,
                 into: None,
@@ -587,8 +596,10 @@ fn mark_moved(book: &mut Notebook, moved: &std::collections::HashMap<String, Str
 }
 
 /// 장기기억으로 옮길 메모 (M74): 끝난(이룸·실패·포기) 목표, 그리고 AI가 남긴 전환점 중 최근 `KEEP_TURNS`개 밖의 오래된 것.
-/// 돌려주는 것 = (메모, 시작 시각, 끝 시각, 덧붙일 말)
-pub fn to_move(book: &Notebook) -> Vec<(Note, i64, i64, Option<&'static str>)> {
+/// 돌려주는 것 = (메모, 시작 턴, 끝 턴, 덧붙일 말) — 턴은 메모를 남긴·끝낸 메시지의 seq (M75)
+pub type MoveItem = (Note, Option<i64>, Option<i64>, Option<&'static str>);
+
+pub fn to_move(book: &Notebook) -> Vec<MoveItem> {
     let mut out = vec![];
     for e in &book.ended {
         if e.note.kind != NoteKind::Goal || e.memory_node_id.is_some() || e.note.text.trim().is_empty() {
@@ -600,13 +611,13 @@ pub fn to_move(book: &Notebook) -> Vec<(Note, i64, i64, Option<&'static str>)> {
             EndReason::Abandoned => Some("(abandoned)"),
             _ => continue,
         };
-        out.push((e.note.clone(), e.note.created_at, e.ended_at, tail));
+        out.push((e.note.clone(), e.start_seq.or(e.note.anchor_seq), e.end_seq, tail));
     }
     let mut turns: Vec<&LiveNote> = book.live.iter().filter(|n| n.note.kind == NoteKind::Turn && n.order.is_none()).collect();
     turns.sort_by_key(|n| (n.seq.unwrap_or(i64::MAX), n.note.created_at));
     let over = turns.len().saturating_sub(KEEP_TURNS);
     for n in turns.into_iter().take(over) {
-        out.push((n.note.clone(), n.note.created_at, n.note.created_at, None));
+        out.push((n.note.clone(), n.seq, n.seq, None));
     }
     out
 }
@@ -653,11 +664,17 @@ pub async fn move_to_memory(app: &AppHandle, db: &SqlitePool, conversation_id: &
             created_source_seq: None,
             importance: if note.kind == NoteKind::Goal { 0.7 } else { 0.6 },
             confidence_level: crate::service::memory_graph::ConfidenceLevel::Explicit,
-            valid_from_real: Some(from),
-            valid_until_real: Some(until.max(from)),
+            valid_from_real: None,
+            valid_until_real: None,
             valid_from_story: None,
             valid_until_story: None,
             expires_at_real: None,
+            valid_from_seq: from,
+            valid_until_seq: match (from, until) {
+                (Some(f), Some(u)) => Some(u.max(f)),
+                (f, u) => u.or(f),
+            },
+            expires_at_seq: None,
             event_status: Some(crate::service::memory_graph::EventStatus::Done),
             decay: 0.0,
             pinned: false,

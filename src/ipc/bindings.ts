@@ -2805,6 +2805,10 @@ export type EditMemoryNodeRequest_Deserialize = {
 	validUntilStory?: string | null,
 	/**  진행 중·끝남 (M71, `update_validity`일 때 함께) */
 	eventStatus?: EventStatus | null,
+	/**  턴 기준 시작·끝·만료 (M75, `update_validity`일 때 함께) */
+	validFromSeq?: number | null,
+	validUntilSeq?: number | null,
+	expiresAtSeq?: number | null,
 };
 
 export type EditMemoryNodeRequest_Serialize = {
@@ -2823,6 +2827,10 @@ export type EditMemoryNodeRequest_Serialize = {
 	validUntilStory: string | null,
 	/**  진행 중·끝남 (M71, `update_validity`일 때 함께) */
 	eventStatus: EventStatus | null,
+	/**  턴 기준 시작·끝·만료 (M75, `update_validity`일 때 함께) */
+	validFromSeq: number | null,
+	validUntilSeq: number | null,
+	expiresAtSeq: number | null,
 };
 
 /**  고친 메시지: 화면에 다시 그릴 줄 */
@@ -2880,6 +2888,9 @@ export type EndedNote_Deserialize = {
 	endedAt: number,
 	/**  장기기억으로 옮겼으면 그 노드 (M74) */
 	memoryNodeId?: string | null,
+	/**  시작·끝 턴 (M75): 메모가 처음 남은 메시지와 끝낸 메시지의 seq */
+	startSeq?: number | null,
+	endSeq?: number | null,
 };
 
 /**  끝난 목표·규칙 (기억 탭에서 사유와 함께 보기용, 프롬프트에는 안 넣음) */
@@ -2893,6 +2904,9 @@ export type EndedNote_Serialize = {
 	endedAt: number,
 	/**  장기기억으로 옮겼으면 그 노드 (M74) */
 	memoryNodeId: string | null,
+	/**  시작·끝 턴 (M75): 메모가 처음 남은 메시지와 끝낸 메시지의 seq */
+	startSeq: number | null,
+	endSeq: number | null,
 };
 
 export type ErrorCategory = "ARCHIVE" | "NOT_FOUND" | "VALIDATION" | "DATABASE" | "AI_PROVIDER" | "IO" | "WINDOW" | "GAME" | "INTERNAL";
@@ -4373,6 +4387,9 @@ export type ManualMemoryNodeInput_Deserialize = {
 	validUntilStory?: string | null,
 	/**  진행 중·끝남 (M71) */
 	eventStatus?: EventStatus | null,
+	/**  턴 기준 시작·끝 (M75) */
+	validFromSeq?: number | null,
+	validUntilSeq?: number | null,
 };
 
 export type ManualMemoryNodeInput_Serialize = {
@@ -4391,6 +4408,9 @@ export type ManualMemoryNodeInput_Serialize = {
 	validUntilStory: string | null,
 	/**  진행 중·끝남 (M71) */
 	eventStatus: EventStatus | null,
+	/**  턴 기준 시작·끝 (M75) */
+	validFromSeq: number | null,
+	validUntilSeq: number | null,
 };
 
 /**  시메지 행동별 가중치(빈도) */
@@ -4725,6 +4745,10 @@ export type MemoryNode_Deserialize = {
 	validFromStory?: string | null,
 	validUntilStory?: string | null,
 	expiresAtReal?: number | null,
+	/**  턴 기준 시작·끝·만료 (M75): 기억이 속한 대화의 메시지 seq (게임은 세션 진행 seq). 이야기 기억의 시간은 이것으로 잰다 */
+	validFromSeq?: number | null,
+	validUntilSeq?: number | null,
+	expiresAtSeq?: number | null,
 	/**  진행 중·끝남 (M71, 없으면 상태 없음) */
 	eventStatus?: EventStatus | null,
 	decay: number | null,
@@ -4770,6 +4794,10 @@ export type MemoryNode_Serialize = {
 	validFromStory: string | null,
 	validUntilStory: string | null,
 	expiresAtReal: number | null,
+	/**  턴 기준 시작·끝·만료 (M75): 기억이 속한 대화의 메시지 seq (게임은 세션 진행 seq). 이야기 기억의 시간은 이것으로 잰다 */
+	validFromSeq: number | null,
+	validUntilSeq: number | null,
+	expiresAtSeq: number | null,
 	/**  진행 중·끝남 (M71, 없으면 상태 없음) */
 	eventStatus: EventStatus | null,
 	decay: number | null,

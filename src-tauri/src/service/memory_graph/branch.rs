@@ -57,6 +57,9 @@ struct ReconstructedNode {
     valid_from_story: Option<String>,
     valid_until_story: Option<String>,
     expires_at_real: Option<i64>,
+    valid_from_seq: Option<i64>,
+    valid_until_seq: Option<i64>,
+    expires_at_seq: Option<i64>,
     event_status: Option<super::EventStatus>,
     decay: f64,
     pinned: bool,
@@ -135,6 +138,9 @@ fn parse_reconstructed_from_after_json(old_id: &str, after_json: &str, is_extern
         valid_from_story: v.get("validFromStory").and_then(Value::as_str).map(String::from),
         valid_until_story: v.get("validUntilStory").and_then(Value::as_str).map(String::from),
         expires_at_real: v.get("expiresAtReal").and_then(Value::as_i64),
+        valid_from_seq: v.get("validFromSeq").and_then(Value::as_i64),
+        valid_until_seq: v.get("validUntilSeq").and_then(Value::as_i64),
+        expires_at_seq: v.get("expiresAtSeq").and_then(Value::as_i64),
         event_status: v.get("eventStatus").and_then(Value::as_str).and_then(super::EventStatus::parse),
         decay: v.get("decay").and_then(Value::as_f64).unwrap_or(0.03),
         pinned: parse_bool_or_int(v.get("pinned")),
@@ -167,6 +173,9 @@ fn reconstructed_from_node(node: &MemoryNode, is_external_shared: bool) -> Recon
         valid_from_story: node.valid_from_story.clone(),
         valid_until_story: node.valid_until_story.clone(),
         expires_at_real: node.expires_at_real,
+        valid_from_seq: node.valid_from_seq,
+        valid_until_seq: node.valid_until_seq,
+        expires_at_seq: node.expires_at_seq,
         event_status: node.event_status,
         decay: node.decay,
         pinned: node.pinned,
@@ -426,6 +435,13 @@ pub async fn clone_for_branch(
         };
         let kw_json = serde_json::to_string(&rec.keywords).unwrap_or_else(|_| "[]".into());
         let created_seq = rec.created_source_seq.map(|s| s.min(branch_seq)).or(Some(branch_seq));
+        // 턴 기준 (M75): 분기 지점 뒤에 끝난 사건은 분기에선 아직 진행 중
+        let from_seq = rec.valid_from_seq.map(|s| s.min(branch_seq));
+        let until_seq = rec.valid_until_seq.filter(|s| *s <= branch_seq);
+        let event_status = match rec.event_status {
+            Some(super::EventStatus::Done) if rec.valid_until_seq.is_some() && until_seq.is_none() => Some(super::EventStatus::Ongoing),
+            st => st,
+        };
 
         sqlx::query(
             "INSERT INTO memory_nodes (
@@ -436,7 +452,8 @@ pub async fn clone_for_branch(
                importance, confidence_level, confidence, reinforce_count,
                valid_from_real, valid_until_real, valid_from_story, valid_until_story, expires_at_real, decay,
                pinned, locked, origin, rev, prev_content,
-               created_at, updated_at, last_recalled_at, recall_count, canvas_x, canvas_y, origin_node_id, event_status
+               created_at, updated_at, last_recalled_at, recall_count, canvas_x, canvas_y, origin_node_id, event_status,
+               valid_from_seq, valid_until_seq, expires_at_seq
              ) VALUES (
                ?, ?, ?, ?, NULL,
                ?, ?, ?,
@@ -445,7 +462,8 @@ pub async fn clone_for_branch(
                ?, ?, ?, 0,
                ?, ?, ?, ?, ?, ?,
                ?, ?, ?, 0, ?,
-               ?, ?, NULL, 0, NULL, NULL, ?, ?
+               ?, ?, NULL, 0, NULL, NULL, ?, ?,
+               ?, ?, ?
              )",
         )
         .bind(&new_id)
@@ -478,7 +496,10 @@ pub async fn clone_for_branch(
         .bind(now)
         .bind(now)
         .bind(&rec.old_id)
-        .bind(rec.event_status.map(super::EventStatus::as_str))
+        .bind(event_status.map(super::EventStatus::as_str))
+        .bind(from_seq)
+        .bind(until_seq)
+        .bind(rec.expires_at_seq)
         .execute(&mut *tx)
         .await?;
 
@@ -560,7 +581,10 @@ pub async fn clone_for_branch(
             valid_from_story: rec.valid_from_story.clone(),
             valid_until_story: rec.valid_until_story.clone(),
             expires_at_real: rec.expires_at_real,
-            event_status: rec.event_status,
+            valid_from_seq: from_seq,
+            valid_until_seq: until_seq,
+            expires_at_seq: rec.expires_at_seq,
+            event_status,
             decay: rec.decay,
             pinned: rec.pinned,
             locked: rec.locked,

@@ -455,8 +455,8 @@ fn ended_goals_and_old_turns_move_to_memory_and_leave_the_block() {
     let todo = to_move(&book);
     let ids: Vec<&str> = todo.iter().map(|(n, ..)| n.key.as_str()).collect();
     assert_eq!(ids, vec!["escape", "t1", "t2"], "끝난 목표 + 최근 KEEP_TURNS개 밖의 오래된 전환점");
-    let (goal, from, until, tail) = &todo[0];
-    assert_eq!((goal.created_at, *from, *until, *tail), (1, 1, 50, None));
+    let (_, from, until, tail) = &todo[0];
+    assert_eq!((*from, *until, *tail), (Some(1), Some(50), None), "시작·끝 턴 (M75)");
 
     // 옮긴 뒤: 전환점은 블록에서 빠지고 끝난 기록(moved)에, 목표 기록엔 노드가 붙는다
     let moved: std::collections::HashMap<String, String> = todo.iter().map(|(n, ..)| (n.id.clone(), format!("node-{}", n.key))).collect();

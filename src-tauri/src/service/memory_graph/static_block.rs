@@ -24,7 +24,7 @@ use crate::{
     },
 };
 
-use super::{extract, format_node_line_with_validity, repo, MemoryNode, MemoryScope, NodeLifecycle, PromotionState};
+use super::{extract, format_node_line_with_validity, repo, MemoryClock, MemoryNode, MemoryScope, NodeLifecycle, PromotionState};
 
 /// 정적 기억 블록 토큰 상한 (프롬프트 앞부분 고정 구간)
 pub const STATIC_TOKEN_BUDGET: usize = 800;
@@ -71,6 +71,8 @@ pub struct StaticMemorySnapshot {
     pub last_reason: Option<StaticMemoryChangeReason>,
     /// 포함된 노드들의 `expires_at_real`/`valid_until_real` 중 가장 빠른 만료 시각 (Unix ms)
     pub next_expires_at: Option<i64>,
+    /// 이 대화에서 포함된 노드가 만료·끝나는 가장 이른 턴 (M75, 그 턴에 닿으면 다시 만든다)
+    pub next_expires_seq: Option<i64>,
     /// 스냅샷 생성 당시 사용된 헤더 문자열 (사용자가 설정에서 헤더 프롬프트를 바꾸면 즉시 재계산)
     pub header_text: String,
 }
@@ -192,6 +194,20 @@ pub async fn get_or_build_static_snapshot_with_preset(db: &SqlitePool, conversat
         (!expired && snap.header_text == header_text).then(|| snap.clone())
     })
     .flatten();
+    // 턴으로 만료되는 기억이 있으면 지금 턴을 확인 (M75)
+    let cached = match cached {
+        Some(snap) if snap.next_expires_seq.is_some() => {
+            let head: Option<i64> = sqlx::query_scalar("SELECT MAX(seq) FROM messages WHERE conversation_id = ?")
+                .bind(conversation_id)
+                .fetch_one(db)
+                .await
+                .ok()
+                .flatten();
+            let reached = matches!((head, snap.next_expires_seq), (Some(h), Some(e)) if h >= e);
+            (!reached).then_some(snap)
+        }
+        other => other,
+    };
     if let Some(snap) = cached {
         return Ok(snap);
     }
@@ -234,6 +250,7 @@ pub async fn build_static_snapshot_fresh_with_header(
             tokens: 0,
             last_reason: None,
             next_expires_at: None,
+            next_expires_seq: None,
             header_text: header_text.to_string(),
         });
     };
@@ -254,11 +271,14 @@ pub async fn build_static_snapshot_fresh_with_header(
     )
     .await?;
 
-    // 소유권·이어진 대화 경계 필터 + 이중 시간축(만료 `expires_at_real` 및 사실 유효종료 `valid_until_real` 제외)
+    // 소유권·이어진 대화 경계 필터 + 시간(M75: 만료·끝난 기억 제외 — 이야기 기억은 턴, 현실 일정은 시각)
+    let clock = MemoryClock::load(db, &all_nodes, now).await;
+    // 정적 블록 줄은 매 턴 바뀌지 않게 "N턴 전" 없이 쓴다 (프롬프트 캐시 앞부분 유지)
+    let line_clock = MemoryClock::at(now);
     let eligible: Vec<MemoryNode> = all_nodes
         .into_iter()
-        .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now))
-        .filter(|n| n.valid_until_real.is_none_or(|until| until > now))
+        .filter(|n| !clock.expired(n))
+        .filter(|n| !clock.ended(n))
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(conversation_id);
             let in_linked_shared = n.promotion == PromotionState::Shared && n.conversation_id.as_ref().is_some_and(|c| linked.contains(c));
@@ -283,6 +303,7 @@ pub async fn build_static_snapshot_fresh_with_header(
             tokens: 0,
             last_reason: None,
             next_expires_at: None,
+            next_expires_seq: None,
             header_text: header_text.to_string(),
         });
     }
@@ -292,9 +313,10 @@ pub async fn build_static_snapshot_fresh_with_header(
     let mut used = count_tokens(&header);
     let mut included = HashSet::new();
     let mut next_expires_at: Option<i64> = None;
+    let mut next_expires_seq: Option<i64> = None;
 
     for n in tier0.into_iter().chain(tier1.into_iter()) {
-        let line = format_node_line_with_validity(n, now);
+        let line = format_node_line_with_validity(n, &line_clock);
         let t = count_tokens(&line);
         if !included.is_empty() && used + t > budget_tokens {
             break;
@@ -307,6 +329,14 @@ pub async fn build_static_snapshot_fresh_with_header(
                 next_expires_at = Some(next_expires_at.map_or(cand_exp, |cur| cur.min(cand_exp)));
             }
         }
+        if n.conversation_id.as_deref() == Some(conversation_id) {
+            let head = clock.head(n).unwrap_or(0);
+            for cand in [n.expires_at_seq, n.valid_until_seq].into_iter().flatten() {
+                if cand > head {
+                    next_expires_seq = Some(next_expires_seq.map_or(cand, |cur| cur.min(cand)));
+                }
+            }
+        }
     }
 
     if included.is_empty() {
@@ -317,6 +347,7 @@ pub async fn build_static_snapshot_fresh_with_header(
             tokens: 0,
             last_reason: None,
             next_expires_at: None,
+            next_expires_seq: None,
             header_text: header_text.to_string(),
         });
     }
@@ -329,6 +360,7 @@ pub async fn build_static_snapshot_fresh_with_header(
         tokens: used as u32,
         last_reason: None,
         next_expires_at,
+        next_expires_seq,
         header_text: header_text.to_string(),
     })
 }

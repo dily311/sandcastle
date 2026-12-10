@@ -108,6 +108,8 @@
 		if (from && until) return `${from} ~ ${until}`;
 		if (until) return `~ ${until}`;
 		if (from) return from;
+		// 턴 (M75)
+		if (node.validUntilSeq != null) return `#${node.validFromSeq ?? "?"} ~ #${node.validUntilSeq}`;
 		return null;
 	});
 

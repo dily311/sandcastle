@@ -574,6 +574,10 @@ pub struct MemoryNode {
     pub valid_from_story: Option<String>,
     pub valid_until_story: Option<String>,
     pub expires_at_real: Option<i64>,
+    /// 턴 기준 시작·끝·만료 (M75): 기억이 속한 대화의 메시지 seq (게임은 세션 진행 seq). 이야기 기억의 시간은 이것으로 잰다
+    pub valid_from_seq: Option<i64>,
+    pub valid_until_seq: Option<i64>,
+    pub expires_at_seq: Option<i64>,
     /// 진행 중·끝남 (M71, 없으면 상태 없음)
     pub event_status: Option<EventStatus>,
     pub decay: f64,
@@ -842,28 +846,129 @@ pub fn node_embed_hash(content: &str, keywords: &[String]) -> String {
     normalized_content_hash(&node_embed_text(content, keywords))
 }
 
-/// 사실의 유효 시간(`valid_from`/`valid_until`)이 존재하면 프롬프트 주입 줄에 시간 맥락을 덧붙인다.
-/// 시스템 기록 시간(`created_at`/`updated_at`)과 사실 유효 시간을 혼동하지 않도록 과거/기간 사실을 명시한다.
-pub fn format_node_line_with_validity(node: &MemoryNode, now_ms: i64) -> String {
-    let body = node.content.trim();
-    let ended_real = node.valid_until_real.is_some_and(|u| u <= now_ms);
-    let story_span = match (
-        node.valid_from_story.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        node.valid_until_story.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-    ) {
-        (Some(from), Some(until)) => Some(format!("{from} ~ {until}")),
-        (Some(from), None) => Some(format!("from {from}")),
-        (None, Some(until)) => Some(format!("until {until}")),
-        (None, None) => None,
-    };
+/// 기억의 시간을 재는 시계 (M75): 이야기 기억은 그 기억이 속한 대화(게임은 세션)의 지금 턴(seq)으로,
+/// 현실 일정(frame = real)과 턴이 없는 기억(SNS)은 현실 시각으로 잰다.
+#[derive(Debug, Clone, Default)]
+pub struct MemoryClock {
+    pub now_ms: i64,
+    heads: std::collections::HashMap<String, i64>,
+}
 
-    // 진행 상태가 있으면 (M71): [Ongoing: since …] / [Done: … ~ …] — 이야기 시각이 없으면 실제 날짜
+/// 턴 하나가 지날 때마다 줄어드는 신선도 비율 (약 170턴에 절반)
+pub const TURN_DECAY: f64 = 0.004;
+/// 현실 하루마다 줄어드는 신선도 비율 (현실 일정·SNS)
+pub const DAY_DECAY: f64 = 0.03;
+
+impl MemoryClock {
+    pub fn at(now_ms: i64) -> Self {
+        Self {
+            now_ms,
+            heads: Default::default(),
+        }
+    }
+
+    pub fn with_head(mut self, container_id: &str, seq: i64) -> Self {
+        self.heads.insert(container_id.to_string(), seq);
+        self
+    }
+
+    /// 기억들이 속한 대화·게임 세션의 지금 턴을 한 번에 읽는다
+    pub async fn load(db: &sqlx::SqlitePool, nodes: &[MemoryNode], now_ms: i64) -> Self {
+        let mut clock = Self::at(now_ms);
+        let mut convs: Vec<&str> = nodes.iter().filter_map(|n| n.conversation_id.as_deref()).collect();
+        convs.sort_unstable();
+        convs.dedup();
+        for chunk in convs.chunks(400) {
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new("SELECT conversation_id, MAX(seq) FROM messages WHERE conversation_id IN (");
+            let mut sep = qb.separated(", ");
+            for c in chunk {
+                sep.push_bind(*c);
+            }
+            sep.push_unseparated(") GROUP BY conversation_id");
+            if let Ok(rows) = qb.build_query_as::<(String, i64)>().fetch_all(db).await {
+                clock.heads.extend(rows);
+            }
+        }
+        let mut games: Vec<&str> = nodes
+            .iter()
+            .filter(|n| n.conversation_id.is_none())
+            .filter_map(|n| n.game_session_id.as_deref())
+            .collect();
+        games.sort_unstable();
+        games.dedup();
+        for g in games {
+            if let Ok(Some(h)) = sqlx::query_scalar::<_, i64>("SELECT head_seq FROM game_player_sessions WHERE id = ?")
+                .bind(g)
+                .fetch_optional(db)
+                .await
+            {
+                clock.heads.insert(g.to_string(), h);
+            }
+        }
+        clock
+    }
+
+    /// 이 기억이 속한 곳의 지금 턴
+    pub fn head(&self, n: &MemoryNode) -> Option<i64> {
+        n.conversation_id
+            .as_deref()
+            .or(n.game_session_id.as_deref())
+            .and_then(|c| self.heads.get(c).copied())
+    }
+
+    /// 만료됐나 (턴 또는 현실 시각)
+    pub fn expired(&self, n: &MemoryNode) -> bool {
+        n.expires_at_seq.is_some_and(|e| self.head(n).is_some_and(|h| e <= h)) || n.expires_at_real.is_some_and(|e| e <= self.now_ms)
+    }
+
+    /// 이미 끝난 과거 사실인가 — 끝 턴(또는 현실 일정의 끝 시각)이 지났을 때만. 이야기 시각 라벨은 판단에 쓰지 않는다
+    pub fn ended(&self, n: &MemoryNode) -> bool {
+        n.valid_until_seq.is_some_and(|u| self.head(n).is_none_or(|h| u <= h)) || n.valid_until_real.is_some_and(|u| u <= self.now_ms)
+    }
+
+    /// 지금 턴 - 그 턴 (지금 턴을 모르면 None)
+    pub fn turns_since(&self, n: &MemoryNode, seq: i64) -> Option<i64> {
+        self.head(n).map(|h| (h - seq).max(0))
+    }
+
+    /// 신선도 (1 → 0): 이야기 기억은 시작 턴부터 지난 턴 수로, 현실 일정·턴이 없는 기억은 지난 날 수로
+    pub fn recency(&self, n: &MemoryNode) -> f64 {
+        if n.frame == MemoryFrame::Story {
+            if let Some(turns) = n.valid_from_seq.or(n.created_source_seq).and_then(|s| self.turns_since(n, s)) {
+                return (-TURN_DECAY * turns as f64).exp();
+            }
+        }
+        let since = n.valid_from_real.unwrap_or(n.created_at);
+        let days = ((self.now_ms - since).max(0) as f64) / 86_400_000.0;
+        let rate = if n.decay > 0.0 { n.decay } else { DAY_DECAY };
+        (-rate * days).exp()
+    }
+}
+
+/// 사실의 유효 시간이 있으면 프롬프트 주입 줄에 시간 맥락을 덧붙인다 (M75: 이야기 기억은 "N턴 전", 현실 일정은 날짜).
+/// 시스템 기록 시간(`created_at`/`updated_at`)과 사실 유효 시간을 혼동하지 않도록 과거/기간 사실을 명시한다.
+pub fn format_node_line_with_validity(node: &MemoryNode, clock: &MemoryClock) -> String {
+    let body = node.content.trim();
+    let ended = clock.ended(node);
+    let label = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let date = |ms: Option<i64>| ms.and_then(chrono::DateTime::from_timestamp_millis).map(|t| t.format("%Y-%m-%d").to_string());
+    let ago = |seq: Option<i64>| {
+        seq.and_then(|s| clock.turns_since(node, s)).map(|d| match d {
+            0 => "just now".to_string(),
+            1 => "1 turn ago".to_string(),
+            d => format!("{d} turns ago"),
+        })
+    };
+    // 시작·끝 표시: 이야기 시각 라벨 > 턴 > 현실 날짜
+    let from = label(node.valid_from_story.as_deref())
+        .or_else(|| ago(node.valid_from_seq))
+        .or_else(|| date(node.valid_from_real));
+    let until = label(node.valid_until_story.as_deref())
+        .or_else(|| ago(node.valid_until_seq))
+        .or_else(|| date(node.valid_until_real));
+
+    // 진행 상태가 있으면 (M71): [Ongoing: since …] / [Done: … ~ …]
     if let Some(status) = node.event_status {
-        let ended = ended_real || node.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty());
-        let date = |ms: Option<i64>| ms.and_then(chrono::DateTime::from_timestamp_millis).map(|t| t.format("%Y-%m-%d").to_string());
-        let story = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
-        let from = story(node.valid_from_story.as_deref()).or_else(|| date(node.valid_from_real.or(Some(node.created_at))));
-        let until = story(node.valid_until_story.as_deref()).or_else(|| date(node.valid_until_real));
         let tag = if status == EventStatus::Done || ended {
             match (from, until) {
                 (Some(f), Some(u)) if f != u => format!("Done: {f} ~ {u}"),
@@ -880,13 +985,19 @@ pub fn format_node_line_with_validity(node: &MemoryNode, now_ms: i64) -> String 
         return format!("- [{tag}] {body}\n");
     }
 
-    match (ended_real, story_span) {
-        (true, Some(span)) => format!("- [Past fact: {span}] {body}\n"),
-        (true, None) => format!("- [Past fact] {body}\n"),
-        (false, Some(span)) if node.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty()) => {
-            format!("- [Past fact: {span}] {body}\n")
-        }
-        (false, Some(span)) => format!("- [{span}] {body}\n"),
-        (false, None) => format!("- {body}\n"),
+    if ended {
+        return match (from, until) {
+            (Some(f), Some(u)) if f != u => format!("- [Past fact: {f} ~ {u}] {body}\n"),
+            (_, Some(u)) => format!("- [Past fact: until {u}] {body}\n"),
+            (Some(f), None) => format!("- [Past fact: from {f}] {body}\n"),
+            (None, None) => format!("- [Past fact] {body}\n"),
+        };
+    }
+    // 아직 유효한 사실: 이야기 시각 라벨이 있을 때만 붙인다
+    match (label(node.valid_from_story.as_deref()), label(node.valid_until_story.as_deref())) {
+        (Some(f), Some(u)) => format!("- [{f} ~ {u}] {body}\n"),
+        (Some(f), None) => format!("- [from {f}] {body}\n"),
+        (None, Some(u)) => format!("- [until {u}] {body}\n"),
+        (None, None) => format!("- {body}\n"),
     }
 }

@@ -215,7 +215,6 @@ pub async fn sync_game_session_memories(db: &SqlitePool, session_id: &str, chara
         let seq: i64 = r.try_get("seq")?;
         let raw_payload: Option<String> = r.try_get("payload_json")?;
         let game_time: i64 = r.try_get("game_time")?;
-        let created_at: i64 = r.try_get("created_at")?;
         max_seq = max_seq.max(seq);
         report.scanned_events += 1;
 
@@ -245,11 +244,14 @@ pub async fn sync_game_session_memories(db: &SqlitePool, session_id: &str, chara
             created_source_seq: Some(seq),
             importance: fact.importance,
             confidence_level: ConfidenceLevel::Explicit,
-            valid_from_real: Some(if created_at > 0 { created_at } else { Utc::now().timestamp_millis() }),
+            valid_from_real: None,
             valid_until_real: None,
             valid_from_story: Some(format!("t={game_time}")),
             valid_until_story: None,
             expires_at_real: None,
+            valid_from_seq: Some(seq),
+            valid_until_seq: None,
+            expires_at_seq: None,
             event_status: None,
             decay: 0.01,
             pinned: false,
@@ -416,7 +418,8 @@ pub async fn clone_game_session_for_fork(db: &SqlitePool, parent_session_id: &st
                importance, confidence_level, confidence, reinforce_count,
                valid_from_real, valid_until_real, valid_from_story, valid_until_story, expires_at_real, decay,
                pinned, locked, origin, rev, prev_content,
-               created_at, updated_at, last_recalled_at, recall_count, canvas_x, canvas_y, origin_node_id
+               created_at, updated_at, last_recalled_at, recall_count, canvas_x, canvas_y, origin_node_id,
+               event_status, valid_from_seq, valid_until_seq, expires_at_seq
              ) VALUES (
                ?, ?, ?, NULL, ?,
                'game', ?, ?,
@@ -425,7 +428,8 @@ pub async fn clone_game_session_for_fork(db: &SqlitePool, parent_session_id: &st
                ?, ?, ?, 0,
                ?, ?, ?, ?, ?, ?,
                ?, ?, ?, 0, NULL,
-               ?, ?, NULL, 0, NULL, NULL, ?
+               ?, ?, NULL, 0, NULL, NULL, ?,
+               ?, ?, ?, ?
              )",
         )
         .bind(new_id)
@@ -456,6 +460,10 @@ pub async fn clone_game_session_for_fork(db: &SqlitePool, parent_session_id: &st
         .bind(now)
         .bind(now)
         .bind(&orig.id)
+        .bind(orig.event_status.map(super::EventStatus::as_str))
+        .bind(orig.valid_from_seq.map(|s| s.min(to_seq)))
+        .bind(orig.valid_until_seq.filter(|s| *s <= to_seq))
+        .bind(orig.expires_at_seq)
         .execute(&mut *tx)
         .await?;
 

@@ -50,6 +50,10 @@ const SUBJECT_TYPE_HINT: &str = "One of: person, event, item, place, group, conc
 pub const MAX_CONTENT_CHARS: usize = 300;
 pub const MAX_BATCH_MSGS: usize = 30;
 pub const CANDIDATE_NODE_LIMIT: usize = 15;
+/// 진행 중인 사건은 따로 몇 자리를 늘 챙긴다 (M75): 단어가 조금 달라도 새 카드를 만들지 않고 이어 갱신하도록
+pub const CANDIDATE_ONGOING_SLOTS: usize = 8;
+/// 추출에 보이는(= targetId로 쓸 수 있는) 기존 기억 최대 수
+pub const CANDIDATE_TOTAL_LIMIT: usize = CANDIDATE_NODE_LIMIT + CANDIDATE_ONGOING_SLOTS;
 pub const CANDIDATE_RELEVANT_SLOTS: usize = 10;
 pub const TOMBSTONE_HINT_LIMIT: usize = 5;
 
@@ -272,7 +276,19 @@ pub async fn select_extractable_messages(
 
 /// 이번 추출 배치와 가장 관련성이 높은 기존 기억 Top-K를 선정한다 (5-P-8 4.1):
 /// - 관련성(키워드/어휘 점수) 상위 10개 + 가장 최근 생성/수정된 5개를 중복 없이 합쳐 최대 `CANDIDATE_NODE_LIMIT`(15개) 반환.
+/// - 진행 중(`ongoing`)인 사건은 관련성과 상관없이 최근 갱신순 `CANDIDATE_ONGOING_SLOTS`개를 먼저 넣는다 (M75).
 pub fn select_relevant_existing_nodes(all_nodes: &[MemoryNode], batch: &[ExtractMessage], limit: usize) -> Vec<MemoryNode> {
+    let mut ongoing: Vec<&MemoryNode> = all_nodes.iter().filter(|n| n.event_status == Some(super::EventStatus::Ongoing)).collect();
+    ongoing.sort_by_key(|n| std::cmp::Reverse(n.updated_at.max(n.created_at)));
+    ongoing.truncate(CANDIDATE_ONGOING_SLOTS);
+    let ongoing_ids: HashSet<&str> = ongoing.iter().map(|n| n.id.as_str()).collect();
+    let rest: Vec<MemoryNode> = all_nodes.iter().filter(|n| !ongoing_ids.contains(n.id.as_str())).cloned().collect();
+    let mut out: Vec<MemoryNode> = ongoing.into_iter().cloned().collect();
+    out.extend(select_relevant_rest(&rest, batch, limit));
+    out
+}
+
+fn select_relevant_rest(all_nodes: &[MemoryNode], batch: &[ExtractMessage], limit: usize) -> Vec<MemoryNode> {
     if all_nodes.len() <= limit {
         return all_nodes.to_vec();
     }
@@ -317,6 +333,14 @@ pub const TRANSLATE_EXTRA_OUTPUT_TOKENS: u32 = 2048;
 /// 진행 상태 스키마 설명 (M71)
 const STATUS_HINT: &str = "For events, situations, plans and promises: \"ongoing\" while still in progress or not yet resolved, \"done\" once finished or resolved. null for timeless facts, preferences and relationships.";
 
+/// 턴 기준 시간 스키마 설명 (M75)
+const SEQ_FROM_HINT: &str = "seq of the message where the fact became true or the event started (defaults to the first supporting message)";
+const SEQ_UNTIL_HINT: &str = "seq of the message where the fact stopped being true or the event ended; null while it still holds";
+const EXPIRES_HINT: &str = "For short-lived states or reminders: how many more turns it stays relevant (e.g. 30). null if it does not expire";
+const CONTINUES_HINT: &str =
+    "If this item is a later stage or the end of an event listed under [Ongoing Events], that event's id (the item then rewrites that memory). null otherwise";
+const DATE_HINT: &str = "frame=real only: ISO date YYYY-MM-DD or YYYY-MM-DDTHH:MM (local time). null otherwise";
+
 /// 응답의 `status` (M71): "ongoing" | "done"
 fn parse_event_status(item: &Value) -> Option<super::EventStatus> {
     item.get("status").and_then(Value::as_str).and_then(super::EventStatus::parse)
@@ -343,12 +367,16 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
                                 "keywords": { "type": "array", "items": { "type": "string" } },
                                 "importance": { "type": "number", "minimum": 0, "maximum": 1 },
                                 "confidenceLevel": { "type": "string", "enum": ["explicit", "implied", "inferred"] },
-                                "validFromReal": { "type": ["integer", "null"] },
-                                "validUntilReal": { "type": ["integer", "null"] },
+                                "validFromSeq": { "type": ["integer", "null"], "description": SEQ_FROM_HINT },
+                                "validUntilSeq": { "type": ["integer", "null"], "description": SEQ_UNTIL_HINT },
+                                "expiresInTurns": { "type": ["integer", "null"], "description": EXPIRES_HINT },
                                 "validFromStory": { "type": ["string", "null"] },
                                 "validUntilStory": { "type": ["string", "null"] },
-                                "expiresAtReal": { "type": ["integer", "null"] },
+                                "validFromDate": { "type": ["string", "null"], "description": DATE_HINT },
+                                "validUntilDate": { "type": ["string", "null"], "description": DATE_HINT },
+                                "expiresOnDate": { "type": ["string", "null"], "description": DATE_HINT },
                                 "status": { "type": ["string", "null"], "enum": ["ongoing", "done", null], "description": STATUS_HINT },
+                                "continuesId": { "type": ["string", "null"], "description": CONTINUES_HINT },
                                 "sourceMsgIds": { "type": "array", "items": { "type": "string" } },
                                 "quote": { "type": ["string", "null"] },
                                 "quoteMsgId": { "type": ["string", "null"] }
@@ -384,11 +412,14 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
                                 "keywords": { "type": "array", "items": { "type": "string" } },
                                 "importance": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
                                 "confidenceLevel": { "type": ["string", "null"], "enum": ["explicit", "implied", "inferred", null] },
-                                "validFromReal": { "type": ["integer", "null"] },
-                                "validUntilReal": { "type": ["integer", "null"] },
+                                "validFromSeq": { "type": ["integer", "null"], "description": SEQ_FROM_HINT },
+                                "validUntilSeq": { "type": ["integer", "null"], "description": SEQ_UNTIL_HINT },
+                                "expiresInTurns": { "type": ["integer", "null"], "description": EXPIRES_HINT },
                                 "validFromStory": { "type": ["string", "null"] },
                                 "validUntilStory": { "type": ["string", "null"] },
-                                "expiresAtReal": { "type": ["integer", "null"] },
+                                "validFromDate": { "type": ["string", "null"], "description": DATE_HINT },
+                                "validUntilDate": { "type": ["string", "null"], "description": DATE_HINT },
+                                "expiresOnDate": { "type": ["string", "null"], "description": DATE_HINT },
                                 "status": { "type": ["string", "null"], "enum": ["ongoing", "done", null], "description": STATUS_HINT },
                                 "sourceMsgIds": { "type": "array", "items": { "type": "string" } },
                                 "quote": { "type": ["string", "null"] },
@@ -442,19 +473,34 @@ pub fn build_extraction_prompt_with_preset(
 ) -> PromptMessage {
     let mut sys = app_prompts::memory_graph_extract(preset);
     if local_simple_mode {
-        sys.push_str("\nOutput JSON strictly matching the simple mode schema with an \"items\" array only.");
+        sys.push_str("\nOutput JSON strictly matching the simple mode schema with an \"items\" array only. When an item continues or ends an event under [Ongoing Events], set `continuesId` to its id and write the whole event as it stands now instead of a new memory.");
     }
 
+    // 지금 턴 (M75): 이번 배치의 마지막 메시지 seq
+    let current_seq = messages.last().map_or(0, |m| m.seq);
     let mut user = format!(
-        "[Clock]\n- Real time (realNow): {real_now_iso}\n- Story time (storyNow): {}\n- Character: {} / User persona: {}\n",
+        "[Clock]\n- Current turn (currentSeq): {current_seq}\n- Story time (storyNow): {}\n- Real time (realNow, for frame=real only): {real_now_iso}\n- Character: {} / User persona: {}\n",
         story_now.unwrap_or("unspecified"),
         ctx.character_name,
         ctx.persona_name
     );
 
-    if !existing_nodes.is_empty() && !local_simple_mode {
+    if local_simple_mode {
+        // 로컬 단순 모드 (M75): 진행 중인 사건만 짧게 보여 주고 continuesId로 이어 갱신하게 한다
+        let ongoing: Vec<&MemoryNode> = existing_nodes
+            .iter()
+            .filter(|n| n.event_status == Some(super::EventStatus::Ongoing))
+            .take(CANDIDATE_ONGOING_SLOTS)
+            .collect();
+        if !ongoing.is_empty() {
+            user.push_str("\n[Ongoing Events (continuesId candidates)]\n");
+            for n in ongoing {
+                user.push_str(&format!("- id={}{} | content={}\n", n.id, turn_tags(n), n.content));
+            }
+        }
+    } else if !existing_nodes.is_empty() {
         user.push_str("\n[Existing Memories (valid targetId candidates)]\n");
-        for n in existing_nodes.iter().take(CANDIDATE_NODE_LIMIT) {
+        for n in existing_nodes.iter().take(CANDIDATE_TOTAL_LIMIT) {
             let valid_tag = match (n.valid_from_story.as_deref(), n.valid_until_story.as_deref()) {
                 (Some(f), Some(u)) => format!(" | validStory={f}..{u}"),
                 (Some(f), None) => format!(" | validFromStory={f}"),
@@ -462,9 +508,6 @@ pub fn build_extraction_prompt_with_preset(
                 (None, None) => String::new(),
             };
             let status_tag = n.event_status.map(|st| format!(" | status={}", st.as_str())).unwrap_or_default();
-            let noted = chrono::DateTime::from_timestamp_millis(n.valid_from_real.unwrap_or(n.created_at))
-                .map(|t| format!(" | notedAt={}", t.format("%Y-%m-%d %H:%M")))
-                .unwrap_or_default();
             user.push_str(&format!(
                 "- id={} | frame={} | type={} | subjectType={}{}{}{} | content={}\n",
                 n.id,
@@ -473,7 +516,7 @@ pub fn build_extraction_prompt_with_preset(
                 n.subject_type.as_str(),
                 valid_tag,
                 status_tag,
-                noted,
+                turn_tags(n),
                 n.content
             ));
         }
@@ -522,6 +565,43 @@ pub fn build_extraction_prompt_with_preset(
             ..Default::default()
         },
     }
+}
+
+/// 기존 기억의 턴 정보 (M75): 시작·끝 턴, 마지막으로 언급된 턴. 현실 일정은 날짜
+fn turn_tags(n: &MemoryNode) -> String {
+    let mut s = String::new();
+    if let Some(f) = n.valid_from_seq.or(n.created_source_seq) {
+        s.push_str(&format!(" | startSeq={f}"));
+    }
+    if let Some(u) = n.valid_until_seq {
+        s.push_str(&format!(" | endSeq={u}"));
+    }
+    let last = n
+        .source_refs
+        .iter()
+        .filter_map(|r| match r {
+            SourceRef::Message { seq, .. } | SourceRef::GameJournal { seq, .. } => Some(*seq),
+            _ => None,
+        })
+        .max();
+    if let Some(l) = last.filter(|l| Some(*l) != n.valid_from_seq) {
+        s.push_str(&format!(" | lastSeenSeq={l}"));
+    }
+    if n.frame == MemoryFrame::Real {
+        let date = |ms: Option<i64>| ms.and_then(chrono::DateTime::from_timestamp_millis).map(|t| t.format("%Y-%m-%d").to_string());
+        if let Some(d) = date(n.valid_from_real) {
+            s.push_str(&format!(" | fromDate={d}"));
+        }
+        if let Some(d) = date(n.valid_until_real) {
+            s.push_str(&format!(" | untilDate={d}"));
+        }
+        if let Some(d) = date(n.expires_at_real) {
+            s.push_str(&format!(" | expiresOn={d}"));
+        }
+    } else if let Some(e) = n.expires_at_seq {
+        s.push_str(&format!(" | expiresSeq={e}"));
+    }
+    s
 }
 
 /// 선택적 임베딩 매칭 컨텍스트 (로컬 단순 모드 규칙 reinforce · 보수적 tombstone 의미 차단 · 생성 노드 벡터 즉시 저장용)
@@ -573,7 +653,8 @@ async fn apply_extraction_value_with_nodes(
 
     let msg_map: HashMap<&str, &ExtractMessage> = batch.iter().map(|m| (m.id.as_str(), m)).collect();
     let batch_content: HashMap<&str, &str> = batch.iter().map(|m| (m.id.as_str(), m.content.as_str())).collect();
-    let allowed_targets: HashMap<&str, &MemoryNode> = existing_nodes.iter().take(CANDIDATE_NODE_LIMIT).map(|n| (n.id.as_str(), n)).collect();
+    let allowed_targets: HashMap<&str, &MemoryNode> = existing_nodes.iter().take(CANDIDATE_TOTAL_LIMIT).map(|n| (n.id.as_str(), n)).collect();
+    let batch_last_seq = batch.last().map_or(0, |m| m.seq);
 
     // 활성 tombstone 해시 세트 (1차 해시 차단)
     let tomb_hashes: HashSet<String> = sqlx::query_scalar::<_, String>(
@@ -597,7 +678,26 @@ async fn apply_extraction_value_with_nodes(
             .into_iter()
             .map(|mut item| {
                 if let Some(obj) = item.as_object_mut() {
-                    obj.insert("action".into(), json!("create"));
+                    // 진행 중인 사건을 잇는 항목은 그 사건을 갱신 (M75)
+                    let continues = obj
+                        .get("continuesId")
+                        .and_then(Value::as_str)
+                        .filter(|id| {
+                            existing_nodes
+                                .iter()
+                                .any(|n| n.id == *id && n.event_status == Some(super::EventStatus::Ongoing))
+                        })
+                        .map(str::to_string);
+                    match continues {
+                        Some(id) => {
+                            obj.insert("action".into(), json!("update"));
+                            obj.insert("targetId".into(), json!(id));
+                            obj.insert("updateKind".into(), json!("updates"));
+                        }
+                        None => {
+                            obj.insert("action".into(), json!("create"));
+                        }
+                    }
                 }
                 item
             })
@@ -694,12 +794,44 @@ async fn apply_extraction_value_with_nodes(
                     } else {
                         report.rejected_invalid_items += 1;
                     }
+                } else if kind == ProposalKind::Updates && is_event_like(&target, item) {
+                    // 같은 사건의 진행 (M75): 새 카드를 만들지 않고 그 카드를 제자리에서 고친다 — 시작 턴·근거·통계는 남는다
+                    let status = parse_event_status(item).or(target.event_status).or(Some(super::EventStatus::Ongoing));
+                    let times = parse_item_times(item, target.frame, created_seq, batch_last_seq, status);
+                    let input = repo::ProgressNodeInput {
+                        node_id: target.id.clone(),
+                        expected_rev: target.rev,
+                        content,
+                        node_type: item.get("type").and_then(Value::as_str).and_then(MemoryType::parse),
+                        subject_type: parsed_subject,
+                        keywords,
+                        importance: item.get("importance").and_then(Value::as_f64),
+                        confidence_level: conf,
+                        event_status: status,
+                        valid_from_seq: times.from_seq,
+                        valid_until_seq: times.until_seq,
+                        expires_at_seq: times.expires_seq,
+                        valid_from_story: parse_opt_str(item, "validFromStory"),
+                        valid_until_story: parse_opt_str(item, "validUntilStory"),
+                        source_refs,
+                        source_seq: Some(batch_last_seq),
+                    };
+                    if let Ok(updated) = repo::progress_node(db, input).await {
+                        record_confirmed_memory(&mut report, &updated.content);
+                        super::quotes::store_from_item(db, &updated.id, item, &batch_content).await;
+                        created_or_updated_nodes.push(updated.clone());
+                        current_targets.insert(updated.id.clone(), updated);
+                        report.updated += 1;
+                    } else {
+                        report.rejected_invalid_items += 1;
+                    }
                 } else {
                     let frame = item.get("frame").and_then(Value::as_str).and_then(MemoryFrame::parse).unwrap_or(target.frame);
                     let node_type = item.get("type").and_then(Value::as_str).and_then(MemoryType::parse).unwrap_or(target.node_type);
                     let subject_type = parsed_subject.unwrap_or(target.subject_type);
                     let importance = item.get("importance").and_then(Value::as_f64).unwrap_or(target.importance).clamp(0.0, 1.0);
-                    let (v_from_real, v_until_real) = parse_valid_real_window(item);
+                    let status = parse_event_status(item).or(target.event_status);
+                    let times = parse_item_times(item, frame, created_seq, batch_last_seq, status);
                     let new_node = CreateNodeInput {
                         character_id: ctx.character_id.clone(),
                         persona_id: ctx.persona_id.clone(),
@@ -717,12 +849,15 @@ async fn apply_extraction_value_with_nodes(
                         created_source_seq: created_seq,
                         importance,
                         confidence_level: conf,
-                        valid_from_real: v_from_real,
-                        valid_until_real: v_until_real,
+                        valid_from_real: times.from_real,
+                        valid_until_real: times.until_real,
                         valid_from_story: parse_opt_str(item, "validFromStory"),
                         valid_until_story: parse_opt_str(item, "validUntilStory"),
-                        expires_at_real: item.get("expiresAtReal").and_then(Value::as_i64),
-                        event_status: parse_event_status(item).or(target.event_status),
+                        expires_at_real: times.expires_real,
+                        valid_from_seq: times.from_seq,
+                        valid_until_seq: times.until_seq,
+                        expires_at_seq: times.expires_seq,
+                        event_status: status,
                         decay: target.decay,
                         pinned: target.pinned,
                         locked: false,
@@ -735,8 +870,10 @@ async fn apply_extraction_value_with_nodes(
                             expected_rev: target.rev,
                             edge_kind: kind,
                             new_node,
-                            valid_until_real: Some(Utc::now().timestamp_millis()),
+                            // 옛 사실은 새 사실이 시작된 턴에 끝난다 (현실 일정만 현실 시각)
+                            valid_until_real: (target.frame == MemoryFrame::Real).then(|| Utc::now().timestamp_millis()),
                             valid_until_story: None,
+                            valid_until_seq: created_seq.or(Some(batch_last_seq)),
                             by_user: false,
                         },
                     )
@@ -805,7 +942,8 @@ async fn apply_extraction_value_with_nodes(
                     }
                 }
 
-                let (v_from_real, v_until_real) = parse_valid_real_window(item);
+                let status = parse_event_status(item);
+                let times = parse_item_times(item, frame, created_seq, batch_last_seq, status);
                 let created = repo::create_node(
                     db,
                     CreateNodeInput {
@@ -825,12 +963,15 @@ async fn apply_extraction_value_with_nodes(
                         created_source_seq: created_seq,
                         importance,
                         confidence_level: conf,
-                        valid_from_real: v_from_real,
-                        valid_until_real: v_until_real,
+                        valid_from_real: times.from_real,
+                        valid_until_real: times.until_real,
                         valid_from_story: parse_opt_str(item, "validFromStory"),
                         valid_until_story: parse_opt_str(item, "validUntilStory"),
-                        expires_at_real: item.get("expiresAtReal").and_then(Value::as_i64),
-                        event_status: parse_event_status(item),
+                        expires_at_real: times.expires_real,
+                        valid_from_seq: times.from_seq,
+                        valid_until_seq: times.until_seq,
+                        expires_at_seq: times.expires_seq,
+                        event_status: status,
                         decay: 0.0,
                         pinned: false,
                         locked: false,
@@ -875,6 +1016,13 @@ async fn apply_extraction_value_with_nodes(
     Ok((report, created_or_updated_nodes))
 }
 
+/// 진행을 제자리에서 고칠 사건인가 (M75): 진행 상태가 있거나 사건·약속인 기억
+fn is_event_like(target: &MemoryNode, item: &Value) -> bool {
+    target.event_status.is_some()
+        || matches!(target.node_type, MemoryType::Event | MemoryType::Promise)
+        || (parse_event_status(item).is_some() && target.node_type != MemoryType::Fact)
+}
+
 fn parse_opt_str(item: &Value, key: &str) -> Option<String> {
     item.get(key)
         .and_then(Value::as_str)
@@ -883,17 +1031,59 @@ fn parse_opt_str(item: &Value, key: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn parse_valid_real_window(item: &Value) -> (Option<i64>, Option<i64>) {
-    let from = item
-        .get("validFromReal")
-        .and_then(Value::as_i64)
-        .or_else(|| Some(Utc::now().timestamp_millis()));
-    let until = item.get("validUntilReal").and_then(Value::as_i64);
-    // LLM이 잘못된 역전 시각(until < from)을 출력하면 from을 until에 맞춰 안전 보정
-    match (from, until) {
-        (Some(f), Some(u)) if u < f => (Some(u), Some(u)),
-        pair => pair,
+/// 추출 응답의 시간 (M75): 이야기 기억은 턴(seq), 현실 일정(frame=real)만 현실 시각
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ItemTimes {
+    pub from_seq: Option<i64>,
+    pub until_seq: Option<i64>,
+    pub expires_seq: Option<i64>,
+    pub from_real: Option<i64>,
+    pub until_real: Option<i64>,
+    pub expires_real: Option<i64>,
+}
+
+/// ISO 날짜(`YYYY-MM-DD` 또는 `YYYY-MM-DDTHH:MM[:SS]`, 현지 시각)를 Unix ms로
+fn parse_local_date(s: &str) -> Option<i64> {
+    use chrono::{Local, NaiveDate, NaiveDateTime, TimeZone};
+    let s = s.trim();
+    let naive = ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M"]
+        .iter()
+        .find_map(|f| NaiveDateTime::parse_from_str(s, f).ok())
+        .or_else(|| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok().and_then(|d| d.and_hms_opt(0, 0, 0)))?;
+    Local.from_local_datetime(&naive).earliest().map(|t| t.timestamp_millis())
+}
+
+/// `first_seq`: 근거 메시지 중 가장 이른 seq, `last_seq`: 이번 배치의 마지막 seq(= 지금 턴)
+pub fn parse_item_times(item: &Value, frame: MemoryFrame, first_seq: Option<i64>, last_seq: i64, status: Option<super::EventStatus>) -> ItemTimes {
+    let seq = |k: &str| item.get(k).and_then(Value::as_i64).filter(|s| *s >= 0);
+    let from_seq = seq("validFromSeq").map(|s| s.min(last_seq)).or(first_seq);
+    let mut until_seq = seq("validUntilSeq").map(|s| s.min(last_seq));
+    if until_seq.is_none() && status == Some(super::EventStatus::Done) {
+        until_seq = Some(last_seq);
     }
+    // 역전(until < from)은 from에 맞춘다
+    let until_seq = match (from_seq, until_seq) {
+        (Some(f), Some(u)) if u < f => Some(f),
+        (_, u) => u,
+    };
+    let expires_seq = item.get("expiresInTurns").and_then(Value::as_i64).filter(|n| *n > 0).map(|n| last_seq + n);
+    let mut t = ItemTimes {
+        from_seq,
+        until_seq,
+        expires_seq,
+        ..Default::default()
+    };
+    if frame == MemoryFrame::Real {
+        let date = |k: &str| item.get(k).and_then(Value::as_str).and_then(parse_local_date);
+        let from = date("validFromDate").or_else(|| Some(Utc::now().timestamp_millis()));
+        let until = date("validUntilDate");
+        (t.from_real, t.until_real) = match (from, until) {
+            (Some(f), Some(u)) if u < f => (Some(u), Some(u)),
+            pair => pair,
+        };
+        t.expires_real = date("expiresOnDate");
+    }
+    t
 }
 
 fn valid_content(item: &Value) -> Option<String> {

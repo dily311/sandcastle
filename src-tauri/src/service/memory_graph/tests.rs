@@ -1,3 +1,6 @@
+use super::extract;
+use crate::models::settings::MemoryGraphSetting;
+use serde_json::json;
 use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
 
 use super::{
@@ -70,6 +73,9 @@ fn chat_input(conv: &str, content: &str) -> CreateNodeInput {
         valid_from_story: Some("1일차".into()),
         valid_until_story: None,
         expires_at_real: None,
+        valid_from_seq: None,
+        valid_until_seq: None,
+        expires_at_seq: None,
         event_status: None,
         decay: 0.0,
         pinned: false,
@@ -105,6 +111,9 @@ fn game_input(session_id: &str, dedupe: &str, content: &str, seq: i64) -> Create
         valid_from_story: None,
         valid_until_story: None,
         expires_at_real: None,
+        valid_from_seq: None,
+        valid_until_seq: None,
+        expires_at_seq: None,
         event_status: None,
         decay: 0.0,
         pinned: false,
@@ -370,6 +379,7 @@ async fn superseded_restore_preserves_state_and_tombstone_redelete_works() {
             new_node: chat_input("conv1", "새 사실"),
             valid_until_real: Some(2000),
             valid_until_story: Some("2일차".into()),
+            valid_until_seq: None,
             by_user: false,
         },
     )
@@ -2046,6 +2056,7 @@ async fn supersede_and_accept_proposal_preserve_shared_and_record_current_seq() 
             new_node: next_in,
             valid_until_real: None,
             valid_until_story: None,
+            valid_until_seq: None,
             by_user: false,
         },
     )
@@ -2155,6 +2166,7 @@ async fn branch_clone_handles_multihop_superseded_and_dedupe_collision() {
             new_node: e2_in,
             valid_until_real: None,
             valid_until_story: None,
+            valid_until_seq: None,
             by_user: false,
         },
     )
@@ -2257,6 +2269,7 @@ async fn restore_deleted_superseded_target_and_reactivate_dedupe_safety() {
             new_node: chat_input("conv1", "대체본 B"),
             valid_until_real: None,
             valid_until_story: None,
+            valid_until_seq: None,
             by_user: true,
         },
     )
@@ -2287,6 +2300,7 @@ async fn restore_deleted_superseded_target_and_reactivate_dedupe_safety() {
             new_node: d2_in,
             valid_until_real: None,
             valid_until_story: None,
+            valid_until_seq: None,
             by_user: true,
         },
     )
@@ -2355,10 +2369,11 @@ async fn extraction_top_k_candidates_english_prompt_and_model_override() {
         &PresetPrompts::default(),
     );
     assert!(
-        p_default.messages[0].content.contains("Precision over recall") && p_default.messages[0].content.contains("validUntilReal"),
+        p_default.messages[0].content.contains("Precision over recall") && p_default.messages[0].content.contains("validUntilSeq"),
         "기본 추출 프롬프트는 영어여야 하며 정밀도 우선·이중 시간축 지시를 포함해야 함"
     );
     assert!(p_default.messages[1].content.contains("[Clock]") && p_default.messages[1].content.contains("[Conversation]"));
+    assert!(p_default.messages[1].content.contains("currentSeq): 1"), "지금 턴 (M75)");
 
     let p_custom = extract::build_extraction_prompt_with_preset(&ctx, &batch, &picked, &[], "2026-12-02T00:00:00Z", None, false, &custom_preset);
     assert_eq!(p_custom.messages[0].content, "CUSTOM ENGLISH EXTRACTOR PROMPT");
@@ -3206,21 +3221,24 @@ async fn event_status_is_stored_and_shown_with_time() {
     input.event_status = Some(super::EventStatus::Ongoing);
     let n = repo::create_node(&db, input).await.unwrap();
     assert_eq!(n.event_status, Some(super::EventStatus::Ongoing));
-    let line = super::format_node_line_with_validity(&n, 5000);
+    let line = super::format_node_line_with_validity(&n, &super::MemoryClock::at(5000));
     assert_eq!(line, "- [Ongoing: since 1일차] 유나와 민수가 북쪽 성으로 여행 중\n");
 
     let mut done = n.clone();
     done.event_status = Some(super::EventStatus::Done);
     done.valid_until_story = Some("3일차".into());
     assert_eq!(
-        super::format_node_line_with_validity(&done, 5000),
+        super::format_node_line_with_validity(&done, &super::MemoryClock::at(5000)),
         "- [Done: 1일차 ~ 3일차] 유나와 민수가 북쪽 성으로 여행 중\n"
     );
 
     // 상태 없는 기억은 그대로
     let plain = repo::create_node(&db, chat_input("conv1", "유나는 커피를 좋아한다")).await.unwrap();
     assert_eq!(plain.event_status, None);
-    assert_eq!(super::format_node_line_with_validity(&plain, 5000), "- [from 1일차] 유나는 커피를 좋아한다\n");
+    assert_eq!(
+        super::format_node_line_with_validity(&plain, &super::MemoryClock::at(5000)),
+        "- [from 1일차] 유나는 커피를 좋아한다\n"
+    );
 }
 
 #[tokio::test]
@@ -3242,4 +3260,254 @@ async fn summary_translation_fields_and_cache() {
         .await
         .unwrap();
     assert_eq!(got, vec![Some("유나는 커피를 좋아한다".to_string()), None]);
+}
+
+fn turn_msg(id: &str, seq: i64, content: &str) -> extract::ExtractMessage {
+    extract::ExtractMessage {
+        id: id.into(),
+        seq,
+        role: "user".into(),
+        name: "민수".into(),
+        content: content.into(),
+        content_hash: format!("h-{id}"),
+    }
+}
+
+#[tokio::test]
+async fn ongoing_event_progresses_in_place_and_keeps_start_and_sources() {
+    let db = setup_db().await;
+    let ctx = extract::load_conversation_context(&db, "conv1").await.unwrap();
+    let cfg = MemoryGraphSetting::default();
+    // 12턴: 여행을 계획함 (진행 중)
+    let start = vec![turn_msg("m12", 12, "우리 북쪽 성으로 여행 가자")];
+    extract::apply_extraction_value(
+        &db,
+        &ctx,
+        &start,
+        &[],
+        &json!({ "actions": [{ "action": "create", "frame": "story", "type": "event", "content": "유나와 민수가 북쪽 성 여행을 계획함", "importance": 0.7, "confidenceLevel": "explicit", "status": "ongoing", "sourceMsgIds": ["m12"] }] }),
+        &cfg,
+        None,
+    )
+    .await
+    .unwrap();
+    let ev = repo::list_nodes(
+        &db,
+        &ListNodesFilter {
+            character_id: "c1".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .pop()
+    .unwrap();
+    assert_eq!(
+        (ev.valid_from_seq, ev.valid_until_seq, ev.event_status),
+        (Some(12), None, Some(super::EventStatus::Ongoing))
+    );
+
+    // 20턴: 기차로 출발 → 같은 카드를 고침
+    let go = vec![turn_msg("m20", 20, "기차 탔어")];
+    let r = extract::apply_extraction_value(
+        &db,
+        &ctx,
+        &go,
+        std::slice::from_ref(&ev),
+        &json!({ "actions": [{ "action": "update", "targetId": ev.id, "updateKind": "updates", "content": "유나와 민수가 북쪽 성으로 가는 기차를 탐", "confidenceLevel": "explicit", "status": "ongoing", "sourceMsgIds": ["m20"] }] }),
+        &cfg,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.updated, 1);
+    let moving = repo::get_node(&db, &ev.id).await.unwrap().unwrap();
+    assert_eq!(moving.lifecycle, NodeLifecycle::Active, "새 카드가 아니라 같은 카드");
+    assert_eq!(moving.content, "유나와 민수가 북쪽 성으로 가는 기차를 탐");
+    assert_eq!(moving.valid_from_seq, Some(12), "시작 턴 유지");
+    assert_eq!(moving.source_refs.len(), 2, "근거가 쌓임");
+    assert_eq!(moving.prev_content.as_deref(), Some("유나와 민수가 북쪽 성 여행을 계획함"));
+
+    // 31턴: 도착해 끝남 (끝 턴을 안 적으면 이번 턴)
+    let arrive = vec![turn_msg("m31", 31, "드디어 도착!")];
+    extract::apply_extraction_value(
+        &db,
+        &ctx,
+        &arrive,
+        std::slice::from_ref(&moving),
+        &json!({ "actions": [{ "action": "update", "targetId": ev.id, "updateKind": "updates", "content": "유나와 민수가 기차로 북쪽 성에 도착해 여행을 마침", "confidenceLevel": "explicit", "status": "done", "sourceMsgIds": ["m31"] }] }),
+        &cfg,
+        None,
+    )
+    .await
+    .unwrap();
+    let done = repo::get_node(&db, &ev.id).await.unwrap().unwrap();
+    assert_eq!(
+        (done.event_status, done.valid_from_seq, done.valid_until_seq),
+        (Some(super::EventStatus::Done), Some(12), Some(31))
+    );
+    let all = repo::list_nodes(
+        &db,
+        &ListNodesFilter {
+            character_id: "c1".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(all.len(), 1, "카드는 하나뿐");
+    let revs = repo::list_revisions(&db, &ev.id).await.unwrap();
+    assert_eq!(
+        revs.iter().filter(|r| r.reason.as_deref() == Some("progress")).count(),
+        2,
+        "진행 두 번이 변경 이력에"
+    );
+}
+
+#[tokio::test]
+async fn local_simple_mode_continues_an_ongoing_event() {
+    let db = setup_db().await;
+    let ctx = extract::load_conversation_context(&db, "conv1").await.unwrap();
+    let cfg = MemoryGraphSetting {
+        local_simple_mode: true,
+        ..Default::default()
+    };
+    let mut inp = chat_input("conv1", "유나가 감기에 걸림");
+    inp.node_type = MemoryType::Event;
+    inp.event_status = Some(super::EventStatus::Ongoing);
+    inp.valid_from_seq = Some(1);
+    let ev = repo::create_node(&db, inp).await.unwrap();
+    let batch = vec![turn_msg("m9", 9, "이제 다 나았어")];
+    let r = extract::apply_extraction_value(
+        &db,
+        &ctx,
+        &batch,
+        std::slice::from_ref(&ev),
+        &json!({ "items": [{ "frame": "story", "type": "event", "content": "유나가 감기에 걸렸다가 나음", "importance": 0.5, "confidenceLevel": "explicit", "status": "done", "continuesId": ev.id, "sourceMsgIds": ["m9"] }] }),
+        &cfg,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!((r.updated, r.created), (1, 0));
+    let n = repo::get_node(&db, &ev.id).await.unwrap().unwrap();
+    assert_eq!((n.event_status, n.valid_until_seq), (Some(super::EventStatus::Done), Some(9)));
+}
+
+#[tokio::test]
+async fn ongoing_events_always_reach_the_extraction_candidates() {
+    let db = setup_db().await;
+    let mut all = vec![];
+    for i in 0..30 {
+        all.push(repo::create_node(&db, chat_input("conv1", &format!("잡다한 사실 {i}"))).await.unwrap());
+    }
+    let mut ev = chat_input("conv1", "왕국과 제국의 전쟁");
+    ev.node_type = MemoryType::Event;
+    ev.event_status = Some(super::EventStatus::Ongoing);
+    let ev = repo::create_node(&db, ev).await.unwrap();
+    // 가장 오래되고 이번 말과 단어도 안 겹치게
+    sqlx::query("UPDATE memory_nodes SET created_at = 0, updated_at = 0 WHERE id = ?")
+        .bind(&ev.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    all.insert(0, repo::get_node(&db, &ev.id).await.unwrap().unwrap());
+    let batch = vec![turn_msg("m1", 1, "성벽이 무너졌다")];
+    let picked = extract::select_relevant_existing_nodes(&all, &batch, extract::CANDIDATE_NODE_LIMIT);
+    assert!(picked.iter().any(|n| n.id == ev.id), "진행 중인 사건은 늘 후보에");
+    assert!(picked.len() <= extract::CANDIDATE_TOTAL_LIMIT);
+}
+
+#[test]
+fn clock_measures_story_memories_in_turns() {
+    let mut n = MemoryNode {
+        id: "n".into(),
+        character_id: "c1".into(),
+        persona_id: "p1".into(),
+        conversation_id: Some("conv1".into()),
+        game_session_id: None,
+        origin_scope: MemoryScope::Chat,
+        frame: MemoryFrame::Story,
+        dedupe_key: None,
+        lifecycle: NodeLifecycle::Active,
+        superseded_by: None,
+        promotion: PromotionState::Local,
+        source_stale: false,
+        node_type: MemoryType::Event,
+        subject_type: MemorySubjectType::Event,
+        content: "축제 준비".into(),
+        keywords: vec![],
+        source_refs: vec![],
+        created_source_seq: Some(10),
+        importance: 0.5,
+        confidence_level: ConfidenceLevel::Explicit,
+        confidence: 0.85,
+        reinforce_count: 0,
+        valid_from_real: None,
+        valid_until_real: None,
+        valid_from_story: None,
+        valid_until_story: Some("다음 주 금요일".into()),
+        expires_at_real: None,
+        valid_from_seq: Some(10),
+        valid_until_seq: None,
+        expires_at_seq: Some(50),
+        event_status: None,
+        decay: 0.0,
+        pinned: false,
+        locked: false,
+        origin: NodeOrigin::Auto,
+        rev: 0,
+        prev_content: None,
+        created_at: 0,
+        updated_at: 0,
+        last_recalled_at: None,
+        recall_count: 0,
+        canvas_x: None,
+        canvas_y: None,
+        origin_node_id: None,
+    };
+    let day = 86_400_000;
+    // 며칠을 쉬어도 턴이 그대로면 신선도도 그대로
+    let early = super::MemoryClock::at(day).with_head("conv1", 20);
+    let later = super::MemoryClock::at(day * 30).with_head("conv1", 20);
+    assert_eq!(early.recency(&n), later.recency(&n));
+    assert!(
+        super::MemoryClock::at(day).with_head("conv1", 300).recency(&n) < early.recency(&n),
+        "턴이 지나면 줄어듦"
+    );
+    // 이야기 시각 라벨만으로는 끝난 사실이 아님
+    assert!(!early.ended(&n));
+    // 만료 턴
+    assert!(!early.expired(&n));
+    assert!(super::MemoryClock::at(day).with_head("conv1", 50).expired(&n));
+    // 끝 턴
+    n.valid_until_seq = Some(18);
+    n.event_status = Some(super::EventStatus::Done);
+    assert!(early.ended(&n));
+    assert_eq!(
+        super::format_node_line_with_validity(&n, &early),
+        "- [Done: 10 turns ago ~ 다음 주 금요일] 축제 준비\n"
+    );
+    n.valid_until_story = None;
+    assert_eq!(
+        super::format_node_line_with_validity(&n, &early),
+        "- [Done: 10 turns ago ~ 2 turns ago] 축제 준비\n"
+    );
+}
+
+#[test]
+fn item_times_use_turns_and_dates_only_for_real_frame() {
+    let item = json!({ "validFromSeq": 4, "expiresInTurns": 30, "validFromDate": "2026-12-01" });
+    let t = extract::parse_item_times(&item, MemoryFrame::Story, Some(3), 9, None);
+    assert_eq!((t.from_seq, t.until_seq, t.expires_seq, t.from_real), (Some(4), None, Some(39), None));
+    let done = extract::parse_item_times(&json!({}), MemoryFrame::Story, Some(3), 9, Some(super::EventStatus::Done));
+    assert_eq!((done.from_seq, done.until_seq), (Some(3), Some(9)), "끝났는데 끝 턴이 없으면 이번 턴");
+    let real = extract::parse_item_times(
+        &json!({ "validFromDate": "2026-12-01", "expiresOnDate": "2026-12-24T18:00" }),
+        MemoryFrame::Real,
+        Some(3),
+        9,
+        None,
+    );
+    assert!(real.from_real.is_some() && real.expires_real.is_some_and(|e| e > real.from_real.unwrap()));
 }

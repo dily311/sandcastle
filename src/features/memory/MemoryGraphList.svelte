@@ -229,6 +229,9 @@
 				validFromStory: editValidFromStory.trim() || null,
 				validUntilStory: editValidUntilStory.trim() || null,
 				eventStatus: editEventStatus || null,
+				validFromSeq: n.validFromSeq,
+				validUntilSeq: n.validUntilSeq,
+				expiresAtSeq: n.expiresAtSeq,
 			}),
 			src,
 		);
@@ -402,6 +405,10 @@
 		const sf = n.validFromStory?.trim();
 		const su = n.validUntilStory?.trim();
 		if (sf || su) return `${sf || "?"} ~ ${su || $_("extraTools.mgValidPresent")}`;
+		// 이야기 기억은 턴(메시지 번호), 현실 일정은 날짜 (M75)
+		if (n.validUntilSeq != null || (n.validFromSeq != null && n.eventStatus)) {
+			return `#${n.validFromSeq ?? "?"} ~ ${n.validUntilSeq != null ? `#${n.validUntilSeq}` : $_("extraTools.mgValidPresent")}`;
+		}
 		if (n.validUntilReal) return `${fmtDate(n.validFromReal) || "?"} ~ ${fmtDate(n.validUntilReal)}`;
 		return null;
 	}
