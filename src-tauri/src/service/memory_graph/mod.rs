@@ -961,9 +961,10 @@ pub fn format_node_line_with_validity(node: &MemoryNode, clock: &MemoryClock) ->
     };
     let ago = |seq: Option<i64>| {
         seq.and_then(|s| clock.turns_since(node, s)).map(|d| match d {
-            0 => "just now".to_string(),
-            1 => "1 turn ago".to_string(),
-            d => format!("{d} turns ago"),
+            // 메시지 순서이지 날짜 경과가 아님을 분명히 (M80): "turns ago"는 모델이 날짜 흐름("어제")으로 읽곤 했다
+            0 => "the latest message".to_string(),
+            1 => "1 message earlier".to_string(),
+            d => format!("{d} messages earlier"),
         })
     };
     // 시작·끝 표시: 이야기 시각 라벨 > 턴 > 현실 날짜

@@ -3466,12 +3466,12 @@ fn clock_measures_story_memories_in_turns() {
     assert!(early.ended(&n));
     assert_eq!(
         super::format_node_line_with_validity(&n, &early),
-        "- [Done: 10 turns ago ~ 다음 주 금요일] 축제 준비\n"
+        "- [Done: 10 messages earlier ~ 다음 주 금요일] 축제 준비\n"
     );
     n.valid_until_story = None;
     assert_eq!(
         super::format_node_line_with_validity(&n, &early),
-        "- [Done: 10 turns ago ~ 2 turns ago] 축제 준비\n"
+        "- [Done: 10 messages earlier ~ 2 messages earlier] 축제 준비\n"
     );
 }
 
@@ -3607,4 +3607,13 @@ async fn story_memories_never_show_real_dates() {
     // 현실 일정은 날짜 그대로
     n.frame = MemoryFrame::Real;
     assert!(super::format_node_line_with_validity(&n, &super::MemoryClock::at(5000)).starts_with("- [Ongoing: since 20"));
+}
+
+#[test]
+fn memory_text_does_not_suggest_days_passed() {
+    // 시간 흐름이 안 적혀 있으면 모델이 지난 일을 "어제"로 여기는 습관을 막는다 (M80)
+    let summarize = crate::service::app_prompts::DEFAULT_MEMORY_GRAPH_SUMMARIZE;
+    assert!(summarize.contains("Never invent elapsed time"));
+    assert!(crate::service::app_prompts::DEFAULT_MEMORY_GRAPH_RECALL_HEADER.contains("do not assume they happened yesterday"));
+    assert!(crate::service::app_prompts::DEFAULT_MEMORY_GRAPH_STORY_HEADER.contains("do not assume they happened yesterday"));
 }
