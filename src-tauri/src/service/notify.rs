@@ -10,6 +10,8 @@ use crate::sys::settings::SettingsState;
 pub const DEFAULT_TITLE: &str = "샌드캐슬";
 pub const DEFAULT_TITLE_EN: &str = "Sandcastle";
 pub const PLAY_SOUND_EVENT: &str = "notify:play-sound";
+/// 알림을 눌렀을 때 프런트가 갈 곳을 받는 이벤트 (M73, Windows)
+pub const OPEN_EVENT: &str = "notify:open";
 const PREVIEW_MAX_CHARS: usize = 120;
 
 /// 프런트에 커스텀 알림음 재생을 요청하는 이벤트 페이로드
@@ -18,6 +20,41 @@ const PREVIEW_MAX_CHARS: usize = 120;
 pub struct NotifySoundPayload {
     pub path: String,
     pub volume: f32,
+}
+
+/// 알림을 누르면 열 곳 (M73): 대화(일반·폰) 또는 게임. 둘 다 없으면 앱만 앞으로
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NotifyOpen {
+    pub conv_id: Option<String>,
+    pub game: bool,
+}
+
+impl NotifyOpen {
+    pub fn conversation(id: &str) -> Self {
+        Self {
+            conv_id: Some(id.to_string()),
+            game: false,
+        }
+    }
+
+    pub fn game() -> Self {
+        Self { conv_id: None, game: true }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.conv_id.is_none() && !self.game
+    }
+
+    /// 알림 번호: 대화마다 하나(새 메시지가 앞 알림을 바꿈), 그 밖에는 제목마다 (Android)
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    fn notification_id(&self, title: &str) -> i32 {
+        match (&self.conv_id, self.game) {
+            (Some(c), _) => proactive_notification_id(c),
+            (None, true) => proactive_notification_id("game"),
+            (None, false) => proactive_notification_id(title),
+        }
+    }
 }
 
 /// OS 토스트로 넘길 최종 제목·본문·아이콘 (일코모드 ON/OFF 판별 결과)
@@ -387,7 +424,7 @@ fn notify_reply(app: &AppHandle, conv_id: &str, char_name: &str, fallback_body: 
         return;
     }
     let resolved = resolve_notification(&cfg, &lang, &target_loc, &body_loc, true, avatar_path, message_text);
-    if let Err(e) = dispatch_resolved(app, &cfg, &resolved) {
+    if let Err(e) = dispatch_resolved(app, &cfg, &resolved, &NotifyOpen::conversation(conv_id)) {
         eprintln!("[notify] 알림을 띄우지 못함: {e}");
     }
 }
@@ -404,47 +441,41 @@ pub fn proactive_notification_id(message_id: &str) -> i32 {
 }
 
 /// 미리 쓴 선톡의 예약 알림 (5-A-6-4, Android). 앱이 닫혀 있어도 그 시각에 OS가 띄운다(유휴 중 허용, 정확한 알람 권한은 쓰지 않아 늦을 수 있음).
-/// 일코모드 OFF면 캐릭터 이름·메시지 미리보기, ON이면 사용자 커스텀 제목·본문으로 예약한다.
-pub fn schedule_proactive(app: &AppHandle, char_name: &str, avatar_path: Option<&str>, message_text: Option<&str>, message_id: &str, at_ms: i64) {
+/// 일코모드 OFF면 캐릭터 그림·이름·메시지 미리보기, ON이면 사용자 커스텀 제목·본문으로 예약한다. 누르면 그 대화로 (M73)
+pub fn schedule_proactive(
+    app: &AppHandle,
+    conv_id: &str,
+    char_name: &str,
+    avatar_path: Option<&str>,
+    message_text: Option<&str>,
+    message_id: &str,
+    at_ms: i64,
+) {
     let (cfg_opt, lang) = read_cfg_and_lang(app);
     let Some(cfg) = cfg_opt.filter(|c| c.enabled && c.kinds.reply) else { return };
     let (target, fallback_body) = localize_pair(char_name, &format!("{char_name}에게서 메시지가 옴"), &lang);
     let resolved = resolve_notification(&cfg, &lang, &target, &fallback_body, true, avatar_path, message_text);
     #[cfg(target_os = "android")]
     {
-        use tauri_plugin_notification::{NotificationExt, Schedule};
-        let Ok(date) = time::OffsetDateTime::from_unix_timestamp(at_ms / 1000) else {
-            return;
-        };
-        let mut b = app
-            .notification()
-            .builder()
-            .id(proactive_notification_id(message_id))
-            .title(resolved.title)
-            .body(resolved.body)
-            .schedule(Schedule::At {
-                date,
-                repeating: false,
-                allow_while_idle: true,
-            });
-        if let Some(icon) = resolved.icon {
-            b = b.icon(icon);
-        }
-        let r = b.show();
-        if let Err(e) = r {
+        let silent = matches!(cfg.sound_mode, NotifySoundMode::Mute);
+        let open = NotifyOpen::conversation(conv_id);
+        if let Err(e) = android::run(
+            app,
+            "schedule",
+            android::payload(proactive_notification_id(message_id), &resolved, silent, &open, Some(at_ms)),
+        ) {
             eprintln!("[notify] 선톡 알림을 예약하지 못함: {e}");
         }
     }
     #[cfg(not(target_os = "android"))]
-    let _ = (resolved, message_id, at_ms);
+    let _ = (resolved, conv_id, message_id, at_ms);
 }
 
 /// 예약한 선톡 알림 지우기 (5-A-6-5)
 pub fn cancel_proactive(app: &AppHandle, message_id: &str) {
     #[cfg(target_os = "android")]
     {
-        use tauri_plugin_notification::NotificationExt;
-        let _ = app.notification().cancel(vec![proactive_notification_id(message_id)]);
+        let _ = android::run(app, "cancel", serde_json::json!({ "id": proactive_notification_id(message_id) }));
     }
     #[cfg(not(target_os = "android"))]
     let _ = (app, message_id);
@@ -484,7 +515,12 @@ fn notify_kind_with_target(app: &AppHandle, kind: NotifyKind, target_name: &str,
         return;
     }
     let resolved = resolve_notification(&cfg, &lang, &target_loc, &body_loc, false, None, None);
-    if let Err(e) = dispatch_resolved(app, &cfg, &resolved) {
+    let open = if target == Some(ReplyTarget::GamePlay) {
+        NotifyOpen::game()
+    } else {
+        NotifyOpen::default()
+    };
+    if let Err(e) = dispatch_resolved(app, &cfg, &resolved, &open) {
         eprintln!("[notify] 알림을 띄우지 못함: {e}");
     }
 }
@@ -520,13 +556,13 @@ pub fn system_notify(app: &AppHandle, kind: NotifyKind, target_name: &str, body:
         return;
     }
     let resolved = resolve_notification(&cfg, &lang, &target_loc, &body_loc, false, None, None);
-    if let Err(e) = dispatch_resolved(app, &cfg, &resolved) {
+    if let Err(e) = dispatch_resolved(app, &cfg, &resolved, &NotifyOpen::default()) {
         eprintln!("[notify] 시스템 알림을 띄우지 못함: {e}");
     }
 }
 
 /// 실제 알림 표시 + 커스텀 사운드 재생
-fn dispatch_resolved(app: &AppHandle, cfg: &DoneNotify, resolved: &ResolvedNotification) -> Result<(), String> {
+fn dispatch_resolved(app: &AppHandle, cfg: &DoneNotify, resolved: &ResolvedNotification, open: &NotifyOpen) -> Result<(), String> {
     // 커스텀 사운드 파일이 실제로 존재하면 OS 토스트는 무음으로 띄우고 앱에서 오디오 재생
     let custom_sound = match cfg.sound_mode {
         NotifySoundMode::Custom => cfg
@@ -544,7 +580,7 @@ fn dispatch_resolved(app: &AppHandle, cfg: &DoneNotify, resolved: &ResolvedNotif
         NotifySoundMode::Default => false,
     };
 
-    show_os_notification(app, &resolved.title, &resolved.body, resolved.icon.as_deref(), resolved.circle_icon, os_silent)?;
+    show_os_notification(app, resolved, os_silent, open)?;
 
     if let Some(path) = custom_sound {
         let volume = cfg.sound_volume.clamp(0.0, 1.0);
@@ -554,7 +590,7 @@ fn dispatch_resolved(app: &AppHandle, cfg: &DoneNotify, resolved: &ResolvedNotif
 }
 
 #[cfg(target_os = "windows")]
-fn show_os_notification(app: &AppHandle, title: &str, body: &str, icon: Option<&str>, circle_icon: bool, silent: bool) -> Result<(), String> {
+fn show_os_notification(app: &AppHandle, resolved: &ResolvedNotification, silent: bool, open: &NotifyOpen) -> Result<(), String> {
     use std::path::Path;
     use tauri_winrt_notification::{Duration, IconCrop, Sound, Toast};
 
@@ -565,10 +601,12 @@ fn show_os_notification(app: &AppHandle, title: &str, body: &str, icon: Option<&
         Toast::POWERSHELL_APP_ID.to_string()
     };
 
-    let title = title.to_string();
-    let body = body.to_string();
-    let icon = icon.map(|p| p.strip_prefix(r"\\?\").unwrap_or(p).to_string());
+    let title = resolved.title.clone();
+    let body = resolved.body.clone();
+    let circle_icon = resolved.circle_icon;
+    let icon = resolved.icon.as_deref().map(|p| p.strip_prefix(r"\\?\").unwrap_or(p).to_string());
     let app_for_click = app.clone();
+    let open = open.clone();
 
     let send = move |aumid: &str| -> tauri_winrt_notification::Result<()> {
         let mut toast = Toast::new(aumid)
@@ -581,11 +619,16 @@ fn show_os_notification(app: &AppHandle, title: &str, body: &str, icon: Option<&
             toast = toast.icon(Path::new(icon_path), crop, "");
         }
         let click_handle = app_for_click.clone();
+        let click_open = open.clone();
         toast = toast.on_activated(move |_| {
             if let Some(w) = click_handle.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();
                 let _ = w.set_focus();
+            }
+            // 누른 알림의 대화·게임으로 (M73)
+            if !click_open.is_empty() {
+                let _ = click_handle.emit_to("main", OPEN_EVENT, click_open.clone());
             }
             Ok(())
         });
@@ -645,17 +688,87 @@ fn ensure_windows_aumid(aumid: &str, display_name: &str) -> bool {
     })
 }
 
-#[cfg(not(target_os = "windows"))]
-fn show_os_notification(app: &AppHandle, title: &str, body: &str, icon: Option<&str>, _circle_icon: bool, silent: bool) -> Result<(), String> {
+/// Android (M73): 기본 알림 플러그인은 그림을 앱 리소스 이름으로만 받아 캐릭터 그림 파일을 못 쓴다 —
+/// 앱의 Kotlin 플러그인(`notify/NotifyPlugin.kt`)이 그림 파일을 큰 아이콘(동그랗게)으로 붙이고, 누르면 그 대화로 가게 한다
+#[cfg(target_os = "android")]
+fn show_os_notification(app: &AppHandle, resolved: &ResolvedNotification, silent: bool, open: &NotifyOpen) -> Result<(), String> {
+    android::run(
+        app,
+        "show",
+        android::payload(open.notification_id(&resolved.title), resolved, silent, open, None),
+    )
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "android")))]
+fn show_os_notification(app: &AppHandle, resolved: &ResolvedNotification, silent: bool, _open: &NotifyOpen) -> Result<(), String> {
     use tauri_plugin_notification::NotificationExt;
-    let mut b = app.notification().builder().title(title.to_string()).body(body.to_string());
-    if let Some(icon) = icon {
-        b = b.icon(icon.to_string());
+    let mut b = app.notification().builder().title(resolved.title.clone()).body(resolved.body.clone());
+    if let Some(icon) = &resolved.icon {
+        b = b.icon(icon.clone());
     }
     if silent {
         b = b.silent();
     }
     b.show().map_err(|e| e.to_string())
+}
+
+/// 앱 안의 Android 알림 플러그인 (M73, Kotlin `com.dilly311.sandcastle.notify.NotifyPlugin`)
+#[cfg(target_os = "android")]
+pub mod android {
+    use serde::Serialize;
+    use tauri::{
+        plugin::{Builder, PluginHandle, TauriPlugin},
+        AppHandle, Manager, Wry,
+    };
+
+    use super::{NotifyOpen, ResolvedNotification};
+
+    struct Handle(PluginHandle<Wry>);
+
+    pub fn plugin() -> TauriPlugin<Wry> {
+        Builder::<Wry>::new("sc-notify")
+            .setup(|app, api| {
+                let h = api.register_android_plugin("com.dilly311.sandcastle.notify", "NotifyPlugin")?;
+                app.manage(Handle(h));
+                Ok(())
+            })
+            .build()
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Payload {
+        id: i32,
+        title: String,
+        body: String,
+        icon: Option<String>,
+        circle: bool,
+        silent: bool,
+        conv_id: Option<String>,
+        game: bool,
+        at: Option<i64>,
+    }
+
+    pub fn payload(id: i32, r: &ResolvedNotification, silent: bool, open: &NotifyOpen, at: Option<i64>) -> Payload {
+        Payload {
+            id,
+            title: r.title.clone(),
+            body: r.body.clone(),
+            icon: r.icon.clone(),
+            circle: r.circle_icon,
+            silent,
+            conv_id: open.conv_id.clone(),
+            game: open.game,
+            at,
+        }
+    }
+
+    pub fn run(app: &AppHandle, command: &str, payload: impl Serialize) -> Result<(), String> {
+        let h = app.try_state::<Handle>().ok_or_else(|| "알림 플러그인이 없음".to_string())?;
+        h.0.run_mobile_plugin::<serde_json::Value>(command, payload)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
 }
 
 /// 알림을 켤 때 (Android는 사용자에게 권한을 묻는다). 허락됐으면 true
@@ -696,7 +809,7 @@ pub async fn test_notify(app: AppHandle) -> crate::error::Result<()> {
         (default_who.to_string(), None)
     };
     let resolved = resolve_notification(&cfg, &lang, &who, fallback_body, true, avatar.as_deref(), Some(sample_msg));
-    dispatch_resolved(&app, &cfg, &resolved).map_err(crate::error::AppError::internal)
+    dispatch_resolved(&app, &cfg, &resolved, &NotifyOpen::default()).map_err(crate::error::AppError::internal)
 }
 
 #[cfg(test)]

@@ -224,7 +224,15 @@ impl TaskExecutor for ChatTaskExecutor {
                 } else if proactive_later {
                     // 보일 시각에 OS 예약 알림 (5-A-6-4, Android)
                     if let Some(at) = assistant.meta.as_ref().and_then(|m| m.pointer("/info/deliverAt")).and_then(|v| v.as_i64()) {
-                        crate::service::notify::schedule_proactive(&self.app, name, avatar.as_deref(), Some(&assistant.content), &assistant.id, at);
+                        crate::service::notify::schedule_proactive(
+                            &self.app,
+                            &conversation_id,
+                            name,
+                            avatar.as_deref(),
+                            Some(&assistant.content),
+                            &assistant.id,
+                            at,
+                        );
                     }
                 } else {
                     crate::service::notify::reply_done(&self.app, &conversation_id, name, avatar.as_deref(), Some(&assistant.content));

@@ -5295,6 +5295,21 @@ export type NotifyKinds_Serialize = {
 	sync: boolean,
 };
 
+/**  알림을 누르면 열 곳 (M73): 대화(일반·폰) 또는 게임. 둘 다 없으면 앱만 앞으로 */
+export type NotifyOpen = NotifyOpen_Serialize | NotifyOpen_Deserialize;
+
+/**  알림을 누르면 열 곳 (M73): 대화(일반·폰) 또는 게임. 둘 다 없으면 앱만 앞으로 */
+export type NotifyOpen_Deserialize = {
+	convId?: string | null,
+	game: boolean,
+};
+
+/**  알림을 누르면 열 곳 (M73): 대화(일반·폰) 또는 게임. 둘 다 없으면 앱만 앞으로 */
+export type NotifyOpen_Serialize = {
+	convId: string | null,
+	game: boolean,
+};
+
 /**  알림 소리 방식 */
 export type NotifySoundMode = 
 /**  OS 기본 알림음 */

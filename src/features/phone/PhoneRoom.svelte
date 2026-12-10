@@ -51,7 +51,7 @@
 	import type { ChatBookmark } from "$features/character/bookmarks";
 	import { findTextRange } from "$features/character/highlight";
 	import { bubbles, lookup, parsePeek, phone, wallpaperCss, type BubbleLine } from "./phone.svelte";
-	import { chatPhone, groupCandidates, groupMembers, groupWithOwner, hostedOwner, memberLook, roomLook, setGroupMembers, type Look } from "./chatPhone.svelte";
+	import { groupCandidates, groupMembers, groupWithOwner, hostedOwner, memberLook, roomLook, setGroupMembers, type Look } from "./chatPhone.svelte";
 	import PhoneGroupDialog from "./PhoneGroupDialog.svelte";
 	import PhoneProfile, { type ProfileTarget } from "./PhoneProfile.svelte";
 	import { splitSpeakers } from "./speakers";
@@ -62,6 +62,7 @@
 	import { registerComposer } from "$shared/html/bridge";
 	import { isStatusPin } from "$features/status/pin";
 	import { panel } from "$app/panel.svelte";
+	import { openConversation } from "$app/openConversation";
 
 	// windowed: 대화방 창(5-I-3) — 뒤로 단추 대신 창 단추
 	let {
@@ -104,10 +105,7 @@
 	const hostConv = $derived(conv.hostConversationId ? library.conversation(conv.hostConversationId) : undefined);
 	/** 대화방으로 가서 오른쪽 패널의 폰 탭에서 이 폰 대화를 연다 */
 	function goToHost() {
-		if (!hostConv) return;
-		chatPhone.openRequest = { hostId: hostConv.id, roomId: conv.id };
-		nav.go({ page: "character", charId: hostConv.characterId, convId: hostConv.id });
-		panel.show("phone");
+		if (hostConv) openConversation(conv);
 	}
 	// 단체 채팅방(M68)은 AI가 `이름: 메시지` 줄로 답하므로 늘 사람별 말풍선으로. 테마의 "멀티 프로필 그림"을 켜도 나눔
 	const multi = $derived(!!group || theme.chat.showMultiCharAvatars);

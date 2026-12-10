@@ -33,6 +33,7 @@
 	import HomePage from "$features/home/HomePage.svelte";
 	import { watchTaskErrors } from "$shared/stores/taskLog";
 	import { watchNotifySound } from "./notifySound";
+	import { watchNotifyOpen } from "./notifyOpen";
 	import { watchSyncProgress } from "./syncProgress.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
@@ -229,6 +230,7 @@
 		void recoverInterruptedChats();
 		watchTaskErrors();
 		watchNotifySound();
+		watchNotifyOpen();
 		watchSyncProgress();
 		// 자동 동기화: 동기화 플러그인·자동 동기화·폴더가 모두 있을 때만 타이머 (기본 꺼짐)
 		watchAutoSync();

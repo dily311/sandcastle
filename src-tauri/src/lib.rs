@@ -53,6 +53,11 @@ pub fn run() {
         // Android content:// 파일 열기·저장 (service/picked_file.rs)
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_store::Builder::new().build());
+    // 캐릭터 그림 알림·누르면 그 대화로 (M73)
+    #[cfg(target_os = "android")]
+    {
+        builder = builder.plugin(service::notify::android::plugin());
+    }
 
     // 데스크탑에서만 실행될 기능 등록
     #[cfg(desktop)]
@@ -312,6 +317,7 @@ fn with_event_types(b: tauri_specta::Builder<tauri::Wry>) -> tauri_specta::Build
         .typ::<service::community::prompt_hook::PromptHookRequest>()
         // 커스텀 알림음 재생 이벤트 (notify:play-sound)
         .typ::<service::notify::NotifySoundPayload>()
+        .typ::<service::notify::NotifyOpen>()
         .typ::<models::widget::WidgetMascotNotifyPayload>()
         // 타임스탬프(밀리초)·개수는 2^53 안이라 number로 충분
         .dangerously_cast_bigints_to_number()
