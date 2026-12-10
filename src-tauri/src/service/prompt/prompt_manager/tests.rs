@@ -811,3 +811,55 @@ fn history_trim_cuts_in_steps_so_the_start_stays_put() {
     // 크게 자르면 아무것도 안 남을 때는 최소로
     assert_eq!(history_keep_from(&[10, 90], 90, 1000), 1);
 }
+
+#[test]
+fn same_world_info_entries_come_out_in_the_same_order_whatever_order_they_load_in() {
+    let entries = vec![
+        wi("b", &["sea"], "Sea lore.", false, 0),
+        wi("a", &["sea"], "Harbor lore.", false, 0),
+        wi("k", &[], "Kingdom lore.", true, 0),
+        wi("j", &[], "Jewel lore.", true, 0),
+        wi("p", &["sea"], "Pirate lore.", false, 5),
+    ];
+    let build = |list: Vec<WorldInfoEntry>| {
+        let mut c = ctx();
+        c.world_info = list;
+        PromptManager.build(request(c, "to the sea"), None).unwrap()
+    };
+    let mut reversed = entries.clone();
+    reversed.reverse();
+    let p1 = build(entries);
+    let p2 = build(reversed);
+    let texts = |p: &PromptMessage| p.messages.iter().map(|m| m.content.clone()).collect::<Vec<_>>();
+    assert_eq!(texts(&p1), texts(&p2), "불러온 순서가 달라도 같은 프롬프트");
+    let all = texts(&p1).join("\n");
+    // 상시(id 순) → 키워드: 우선순위 높은 것 → 같은 우선순위는 id 순
+    let pos = |s: &str| all.find(s).unwrap();
+    assert!(pos("Jewel lore.") < pos("Kingdom lore."));
+    assert!(pos("Pirate lore.") < pos("Harbor lore.") && pos("Harbor lore.") < pos("Sea lore."));
+}
+
+#[test]
+fn keyword_world_info_never_goes_before_chat_even_if_the_after_slot_does() {
+    // SillyTavern 기본처럼 worldInfoAfter가 chatHistory 앞에 있어도 키워드 항목은 대화 뒤로
+    let mut c = ctx();
+    c.world_info = vec![
+        wi("c1", &[], "Constant lore.", true, 1),
+        wi("d1", &["dragon"], "Dynamic dragon lore.", false, 1),
+    ];
+    let pr = preset(
+        vec![
+            block("main", "system", "Main.", 0),
+            block("worldInfoBefore", "system", "", 1),
+            block("charDescription", "system", "", 2),
+            block("worldInfoAfter", "system", "", 3),
+            block("chatHistory", "user", "", 4),
+        ],
+        json!({}),
+    );
+    let p = PromptManager.build(request(c, "I see a dragon"), Some(&pr)).unwrap();
+    let const_pos = p.messages.iter().position(|m| m.content == "Constant lore.").unwrap();
+    let chat_pos = p.messages.iter().position(|m| m.content == "I see a dragon").unwrap();
+    let dyn_pos = p.messages.iter().position(|m| m.content.contains("Dynamic dragon lore.")).unwrap();
+    assert!(const_pos < chat_pos && chat_pos < dyn_pos);
+}

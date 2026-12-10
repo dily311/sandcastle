@@ -845,8 +845,9 @@ where
             SELECT book_id FROM character_worldinfo WHERE character_id = ?
             UNION
             SELECT book_id FROM persona_worldinfo WHERE persona_id = ?
-        )
-        "#,
+            )
+            ORDER BY book_id, priority DESC, id
+            "#,
     )
     .bind(conversation_id)
     .bind(character_id)

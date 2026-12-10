@@ -2211,8 +2211,6 @@ export type ContextCacheDiag_Deserialize = {
 	midChatInjection: boolean,
 	/**  상단 고정 구간에 실시간 시각 매크로({{phone_time}}, {{phone_datetime}})가 들어 있는지 */
 	hasVolatileTimeMacro: boolean,
-	/**  대화 기록 앞에 키워드 발동형(비상시) 월드인포가 배치되어 있는지 */
-	hasDynamicWiBeforeChat: boolean,
 	/**  상단 고정 구간에 AI 변수({{vars}} / {{getvar::}})가 들어 있는지 */
 	hasVarsInSystem: boolean,
 	/**  직전 AI 응답에서 공급자가 알려준 프롬프트 캐시 적중 토큰 수 */
@@ -2249,8 +2247,6 @@ export type ContextCacheDiag_Serialize = {
 	midChatInjection: boolean,
 	/**  상단 고정 구간에 실시간 시각 매크로({{phone_time}}, {{phone_datetime}})가 들어 있는지 */
 	hasVolatileTimeMacro: boolean,
-	/**  대화 기록 앞에 키워드 발동형(비상시) 월드인포가 배치되어 있는지 */
-	hasDynamicWiBeforeChat: boolean,
 	/**  상단 고정 구간에 AI 변수({{vars}} / {{getvar::}})가 들어 있는지 */
 	hasVarsInSystem: boolean,
 	/**  직전 AI 응답에서 공급자가 알려준 프롬프트 캐시 적중 토큰 수 */

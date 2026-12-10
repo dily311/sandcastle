@@ -620,7 +620,6 @@
 		"cacheReasonBelowMin": "Stable prompt prefix ({prefix} tokens) is shorter than this model's minimum cache threshold ({min} tokens).",
 		"cacheReasonZeroHit": "The last reply reported 0 cached tokens (unsupported by server or cache TTL expired).",
 		"cacheReasonCompatUnknown": "Automatic caching support varies across OpenAI-compatible servers and proxies.",
-		"cacheNoteDynamicWi": "Note: Keyword World Info before chat history refreshes the cache on turns when triggered entries change.",
 		"cacheNoteVarsInSystem": "Note: Variables in the system prompt refresh the cache on turns when variable values change.",
 		"cacheNoteHistoryTruncated": "Note: Chat history shifts at the context limit, while the static system prefix ({prefix} tokens) remains cacheable.",
 		"recall": {

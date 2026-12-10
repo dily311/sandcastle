@@ -665,7 +665,7 @@ fn inspect_prefix_volatility(
     persona: &crate::models::conversation::Persona,
     preset: Option<&crate::service::prompt::prompt_manager::LoadedPreset>,
     context: &ChatContext,
-) -> (bool, bool, bool) {
+) -> (bool, bool) {
     let clock_fixed = crate::service::prompt::prompt_manager::is_phone_clock_fixed();
     let has_time = |s: &str| {
         let l = s.to_ascii_lowercase();
@@ -688,10 +688,8 @@ fn inspect_prefix_volatility(
         prefix_texts.push(s);
     }
 
-    // 동적(키워드·재귀) 월드인포는 worldInfoAfter가 명시적으로 chatHistory 앞에 있을 때만 앞부분에 들어간다.
-    // 기본 배치·default 프리셋처럼 worldInfoBefore만 있으면 PromptManager가 동적 항목을 자동으로 대화 뒤 동적 꼬리에 배치한다.
+    // 동적(키워드·재귀) 월드인포는 PromptManager가 늘 대화 뒤에 두므로 앞부분에는 상시 항목만 들어간다
     let mut const_wi_before_chat = true;
-    let mut dynamic_wi_before_chat = false;
     let mut vars_slot_in_prefix = false;
 
     if let Some(p) = preset.filter(|p| !p.blocks.is_empty()) {
@@ -720,23 +718,17 @@ fn inspect_prefix_volatility(
             (Some(w), Some(c)) => w < c,
             (Some(_), None) => true,
         };
-        dynamic_wi_before_chat = match (wi_after_idx, ch_idx) {
-            (Some(w), Some(c)) => w < c,
-            (Some(_), None) => true,
-            (None, _) => false,
-        };
     }
 
-    let has_dynamic_wi_before_chat = dynamic_wi_before_chat && context.world_info.iter().any(|e| e.enabled && !e.constant && !e.content.trim().is_empty());
     for e in context.world_info.iter().filter(|e| e.enabled) {
-        if (e.constant && const_wi_before_chat) || (!e.constant && dynamic_wi_before_chat) {
+        if e.constant && const_wi_before_chat {
             prefix_texts.push(e.content.as_str());
         }
     }
 
     let has_volatile_time_macro = !clock_fixed && prefix_texts.iter().any(|s| has_time(s));
     let has_vars_in_system = vars_slot_in_prefix || prefix_texts.iter().any(|s| has_var(s));
-    (has_volatile_time_macro, has_dynamic_wi_before_chat, has_vars_in_system)
+    (has_volatile_time_macro, has_vars_in_system)
 }
 
 /// 지금 대화·설정 상태로 컨텍스트 사용량을 계산한다 (외부 호출·저장 부작용 없음).
@@ -973,7 +965,7 @@ async fn compute_context(
         .iter()
         .filter(|h| h.source.is_none() && (!h.content.trim().is_empty() || !h.images.is_empty()))
         .count() as u32;
-    let (has_volatile_time_macro, has_dynamic_wi_before_chat, has_vars_in_system) = inspect_prefix_volatility(&character, &persona, preset.as_ref(), &context);
+    let (has_volatile_time_macro, has_vars_in_system) = inspect_prefix_volatility(&character, &persona, preset.as_ref(), &context);
 
     let mut built = None;
     let (used, system, history, history_count, stable_prefix_tokens, history_truncated, mid_chat_injection, prefix_hash, prefix_part_hashes) =
@@ -1151,7 +1143,6 @@ async fn compute_context(
             history_truncated,
             mid_chat_injection,
             has_volatile_time_macro,
-            has_dynamic_wi_before_chat,
             has_vars_in_system,
             last_cached_tokens,
             last_model,

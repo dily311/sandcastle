@@ -257,7 +257,6 @@ export const gameHandlers: Record<string, (a: Args) => unknown> = {
 			historyTruncated: false,
 			midChatInjection: false,
 			hasVolatileTimeMacro: false,
-			hasDynamicWiBeforeChat: false,
 			hasVarsInSystem: false,
 			lastCachedTokens: 1400,
 			lastModel: "gemini-2.5-flash",
