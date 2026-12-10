@@ -363,6 +363,18 @@ pub fn memory_chapters(preset: &PresetPrompts) -> String {
     pick_in(preset, "memoryChapters", |p| &p.memory_chapters, DEFAULT_MEMORY_CHAPTERS)
 }
 
+/// 관계도 스냅샷 (M60). {{relations_prev}}는 직전 관계도, {{relations_output}}은 출력 형식
+pub const DEFAULT_MEMORY_RELATIONS: &str = "[Relationship map]
+Also give the relationship map between the characters as it stands at the end of the new conversation.
+- Start from the previous map: keep what still holds, change what the new conversation changed, add new relationships, drop people who no longer matter.
+- Only the main characters and {{user}}'s character, at most 16 lines. One line per direction: A -> B is how A sees or treats B.
+{{relations_prev}}
+{{relations_output}}";
+
+pub fn memory_relations(preset: &PresetPrompts) -> String {
+    pick_in(preset, "memoryRelations", |p| &p.memory_relations, DEFAULT_MEMORY_RELATIONS)
+}
+
 /// AI 메모 남기기 (M49): 답변 끝에 `<note>`를 붙이는 규칙. {{char}}·{{user}}는 이름. 대화 뒤 꼬리(dynamic_rules)에 들어간다
 pub const DEFAULT_MEMORY_NOTES_RULE: &str = "[Note-taking]
 Keep a short running log for this conversation by adding note tags at the very end of your reply, after the story text. Notes are hidden from {{user}} and are always written in English, whatever language the reply is in.
@@ -572,6 +584,7 @@ impl PresetPrompts {
         "memoryProfileUpdate",
         "memoryProfileHeader",
         "memoryChapters",
+        "memoryRelations",
         "memoryNotesRule",
         "memoryNotesBlock",
     ];
@@ -661,6 +674,7 @@ pub fn defaults() -> AppPrompts {
         memory_profile_update: default_slot(DEFAULT_MEMORY_PROFILE_UPDATE),
         memory_profile_header: default_slot(DEFAULT_MEMORY_PROFILE_HEADER),
         memory_chapters: default_slot(DEFAULT_MEMORY_CHAPTERS),
+        memory_relations: default_slot(DEFAULT_MEMORY_RELATIONS),
         memory_notes_rule: default_slot(DEFAULT_MEMORY_NOTES_RULE),
         memory_notes_block: default_slot(DEFAULT_MEMORY_NOTES_BLOCK),
         give_item_rule: default_slot(DEFAULT_GIVE_ITEM_RULE),

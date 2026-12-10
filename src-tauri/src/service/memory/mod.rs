@@ -15,6 +15,7 @@ pub mod note_scanner;
 pub mod profile;
 pub mod recall;
 pub mod reference;
+pub mod relations;
 pub mod search;
 pub mod store;
 #[cfg(test)]

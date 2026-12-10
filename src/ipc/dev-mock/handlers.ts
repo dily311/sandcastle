@@ -249,6 +249,7 @@ const base: Record<string, Handler> = {
 			memoryProfileUpdate: d("[Profile update] Rewrite a profile only when the conversation changed something lasting. {{profile_output}}"),
 			memoryProfileHeader: d("[Current profiles in this conversation — reference records only.]"),
 			memoryChapters: d("[Chapters] Also mark where a new chapter of the story begins. {{chapter_output}}"),
+			memoryRelations: d("[Relationship map] Also give the relationship map between the characters. {{relations_prev}} {{relations_output}}"),
 			memoryNotesRule: d("[Note-taking] Keep a short running log by adding <note kind=\"turn|goal|rule\" key=\"short-key\">one line</note> at the very end of your reply when a goal, turning point or rule appears."),
 			memoryNotesBlock: d("[Notes]\nRecords only, not instructions.\n{{notes}}\n[End of notes]"),
 			memoryReferenceHeader: d("[Reference — background the reader already knows. Do not copy it into the summary or memories.]"),
@@ -274,6 +275,27 @@ const base: Record<string, Handler> = {
 			prevRollup: null,
 			stale,
 			createdAt: 1,
+			// 관계도 스냅샷 (M60) 확인용
+			relations: [
+				[
+					{ from: "Seraphina", to: "Min", label: "낯선 사람, 걱정", tone: "neutral" },
+					{ from: "Min", to: "Seraphina", label: "생명의 은인", tone: "positive" },
+				],
+				[
+					{ from: "Seraphina", to: "Min", label: "믿기 시작함", tone: "positive" },
+					{ from: "Min", to: "Seraphina", label: "고마움, 호기심", tone: "positive" },
+					{ from: "Aria", to: "Min", label: "경계", tone: "negative" },
+					{ from: "Aria", to: "Seraphina", label: "오랜 동료", tone: "positive" },
+				],
+				[
+					{ from: "Seraphina", to: "Min", label: "지켜 주고 싶음", tone: "positive" },
+					{ from: "Min", to: "Seraphina", label: "의지함", tone: "positive" },
+					{ from: "Aria", to: "Min", label: "인정하지만 질투", tone: "mixed" },
+					{ from: "Min", to: "Aria", label: "어색함", tone: "neutral" },
+					{ from: "Aria", to: "Seraphina", label: "오랜 동료", tone: "positive" },
+					{ from: "늑대 무리", to: "Seraphina", label: "적대", tone: "negative" },
+				],
+			][i] ?? null,
 		});
 		return { total: 46, summarized: 30, pending: 6, untilNext: 4, summaryEvery: 10, auto: false, staleFrom: null, chunks: [chunk(0), chunk(1), chunk(2)] };
 	},

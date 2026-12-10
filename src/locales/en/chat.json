@@ -1520,6 +1520,23 @@
 		"add": "Add appointment"
 	},
 	"memoryStory": {
+		"relationsOpen": "Relationship map",
+		"relationsTitle": "Relationship Snapshots",
+		"relationsDesc": "Step through how the characters saw each other, summary chunk by chunk.",
+		"relationsEmpty": "No summary has a relationship map yet.",
+		"relationsPrev": "Previous chunk",
+		"relationsNext": "Next chunk",
+		"relationsLegend": "Relationship tone",
+		"relationsGraphAria": "Map of {count} relationships",
+		"relationNew": "New",
+		"relationChanged": "Changed",
+		"relationsGone": "Gone",
+		"tone": {
+			"positive": "Positive",
+			"negative": "Negative",
+			"mixed": "Mixed",
+			"neutral": "Neutral"
+		},
 		"status": "Organized {done}/{total} · {next} until next",
 		"autoOff": "Auto off",
 		"rollupEdit": "Edit story so far",

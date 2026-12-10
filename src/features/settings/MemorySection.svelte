@@ -248,6 +248,18 @@
 				</Fold>
 			{/if}
 		</Group>
+		{#if hasGraph}
+			<Group title={$_("settings.memorySec.relationsGroup")} help={$_("settings.memorySec.relationsLead")}>
+				<Row label={$_("settings.memorySec.relationsOn")} desc={$_("settings.memorySec.relationsOnDesc")} nowrap>
+					<Switch checked={cur.memory.relationSnapshots} label={$_("settings.memorySec.relationsOn")} hideLabel onchange={(v) => save("memory", { relationSnapshots: v })} />
+				</Row>
+				{#if cur.memory.relationSnapshots}
+					<Fold summary={$_("settings.memorySec.promptsFold")}>
+						<PromptSlotEditor key="memoryRelations" desc={$_("settings.memorySec.relationsPromptDesc")} vars={"{{relations_prev}} · {{relations_output}}"} />
+					</Fold>
+				{/if}
+			</Group>
+		{/if}
 		<Group title={$_("settings.memorySec.notesGroup")} help={$_("settings.memorySec.notesLead")}>
 			<Row label={$_("settings.memorySec.notesOn")} desc={$_("settings.memorySec.notesOnDesc")} nowrap>
 				<Switch checked={cur.memory.aiNotes} label={$_("settings.memorySec.notesOn")} hideLabel onchange={(v) => save("memory", { aiNotes: v })} />

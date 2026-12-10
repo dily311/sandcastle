@@ -1520,6 +1520,23 @@
 		"add": "약속 추가하기"
 	},
 	"memoryStory": {
+		"relationsOpen": "관계도 보기",
+		"relationsTitle": "관계도 스냅샷",
+		"relationsDesc": "요약 단위마다 인물들이 서로를 어떻게 여겼는지 넘겨 봅니다.",
+		"relationsEmpty": "아직 관계도가 담긴 요약이 없습니다.",
+		"relationsPrev": "이전 단위",
+		"relationsNext": "다음 단위",
+		"relationsLegend": "관계 결",
+		"relationsGraphAria": "관계 {count}개 그림",
+		"relationNew": "새로",
+		"relationChanged": "바뀜",
+		"relationsGone": "사라진 관계",
+		"tone": {
+			"positive": "좋음",
+			"negative": "나쁨",
+			"mixed": "엇갈림",
+			"neutral": "중립"
+		},
 		"status": "정리됨 {done}/{total} · 다음까지 {next}개",
 		"autoOff": "자동 꺼짐",
 		"rollupEdit": "줄거리 고치기",

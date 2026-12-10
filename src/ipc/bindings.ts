@@ -1144,6 +1144,8 @@ export type AppPrompts_Deserialize = {
 	memoryProfileHeader?: PromptSlot,
 	/**  챕터 자동 나누기 지시 (M53, 영어 기본값, {{chapter_output}} = 출력 형식) */
 	memoryChapters?: PromptSlot,
+	/**  관계도 스냅샷 지시 (M60, 영어 기본값, {{relations_prev}} = 직전 관계도, {{relations_output}} = 출력 형식) */
+	memoryRelations?: PromptSlot,
 	/**  AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름) */
 	memoryNotesRule?: PromptSlot,
 	/**  AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄) */
@@ -1239,6 +1241,8 @@ export type AppPrompts_Serialize = {
 	memoryProfileHeader: PromptSlot,
 	/**  챕터 자동 나누기 지시 (M53, 영어 기본값, {{chapter_output}} = 출력 형식) */
 	memoryChapters: PromptSlot,
+	/**  관계도 스냅샷 지시 (M60, 영어 기본값, {{relations_prev}} = 직전 관계도, {{relations_output}} = 출력 형식) */
+	memoryRelations: PromptSlot,
 	/**  AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름) */
 	memoryNotesRule: PromptSlot,
 	/**  AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄) */
@@ -4836,6 +4840,8 @@ export type MemorySetting_Deserialize = {
 	aiNotes?: boolean,
 	/**  챕터 자동 나누기 (M53): 요약할 때 같은 호출에서 장면이 바뀐 곳과 챕터 제목을 받아 메시지에 붙임. 기본 꺼짐 */
 	autoChapters?: boolean,
+	/**  관계도 스냅샷 (M60): 고급 기억의 조각 요약과 같은 호출에서 그 시점의 인물 관계도를 받아 조각에 붙임. 기본 꺼짐 */
+	relationSnapshots?: boolean,
 	/**  요약·기억 추출 호출 한 번의 출력 토큰 상한 (길면 잘려서 사용자가 늘릴 수 있게). 대화별 프로필을 받으면 그만큼 더한다 */
 	summaryOutputTokens?: number,
 };
@@ -4879,6 +4885,8 @@ export type MemorySetting_Serialize = {
 	aiNotes: boolean,
 	/**  챕터 자동 나누기 (M53): 요약할 때 같은 호출에서 장면이 바뀐 곳과 챕터 제목을 받아 메시지에 붙임. 기본 꺼짐 */
 	autoChapters: boolean,
+	/**  관계도 스냅샷 (M60): 고급 기억의 조각 요약과 같은 호출에서 그 시점의 인물 관계도를 받아 조각에 붙임. 기본 꺼짐 */
+	relationSnapshots: boolean,
 	/**  요약·기억 추출 호출 한 번의 출력 토큰 상한 (길면 잘려서 사용자가 늘릴 수 있게). 대화별 프로필을 받으면 그만큼 더한다 */
 	summaryOutputTokens: number,
 };
@@ -7250,6 +7258,15 @@ export type SummaryApplied = {
 	tokens: number,
 };
 
+/**  관계 선 하나 (`from` → `to`) */
+export type Relation = {
+	from: string,
+	to: string,
+	label: string,
+	/**  positive / negative / neutral / mixed */
+	tone: string,
+};
+
 export type SummaryChunk = SummaryChunk_Serialize | SummaryChunk_Deserialize;
 
 export type SummaryChunk_Deserialize = {
@@ -7265,6 +7282,8 @@ export type SummaryChunk_Deserialize = {
 	prevRollup?: string | null,
 	stale: boolean,
 	createdAt: number,
+	/**  이 조각 끝 시점의 관계도 (M60). 받지 않았으면 None */
+	relations?: Relation[] | null,
 };
 
 export type SummaryChunk_Serialize = {
@@ -7280,6 +7299,8 @@ export type SummaryChunk_Serialize = {
 	prevRollup: string | null,
 	stale: boolean,
 	createdAt: number,
+	/**  이 조각 끝 시점의 관계도 (M60). 받지 않았으면 None */
+	relations: Relation[] | null,
 };
 
 export type SummaryFailure = {

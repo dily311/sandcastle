@@ -27,6 +27,8 @@ pub struct ReferenceOptions {
     pub profile: bool,
     /// 챕터 자동 나누기 (M53)
     pub chapters: bool,
+    /// 관계도 스냅샷 (M60)
+    pub relations: bool,
     /// 요약·기억 추출 호출의 출력 토큰 상한 (0이면 기본)
     pub output_tokens: u32,
 }
@@ -52,6 +54,7 @@ impl ReferenceOptions {
             world_info: cfg.summary_send_world_info,
             profile: cfg.profile_update,
             chapters: cfg.auto_chapters,
+            relations: cfg.relation_snapshots,
             output_tokens: cfg.summary_output_tokens,
         }
     }

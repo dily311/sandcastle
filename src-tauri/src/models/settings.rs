@@ -782,6 +782,8 @@ pub struct MemorySetting {
     pub ai_notes: bool,
     /// 챕터 자동 나누기 (M53): 요약할 때 같은 호출에서 장면이 바뀐 곳과 챕터 제목을 받아 메시지에 붙임. 기본 꺼짐
     pub auto_chapters: bool,
+    /// 관계도 스냅샷 (M60): 고급 기억의 조각 요약과 같은 호출에서 그 시점의 인물 관계도를 받아 조각에 붙임. 기본 꺼짐
+    pub relation_snapshots: bool,
     /// 요약·기억 추출 호출 한 번의 출력 토큰 상한 (길면 잘려서 사용자가 늘릴 수 있게). 대화별 프로필을 받으면 그만큼 더한다
     pub summary_output_tokens: u32,
 }
@@ -808,6 +810,7 @@ impl Default for MemorySetting {
             profile_replace: false,
             ai_notes: false,
             auto_chapters: false,
+            relation_snapshots: false,
             summary_output_tokens: crate::service::memory::reference::DEFAULT_OUTPUT_TOKENS,
         }
     }
@@ -1072,6 +1075,8 @@ pub struct AppPrompts {
     pub memory_profile_header: PromptSlot,
     /// 챕터 자동 나누기 지시 (M53, 영어 기본값, {{chapter_output}} = 출력 형식)
     pub memory_chapters: PromptSlot,
+    /// 관계도 스냅샷 지시 (M60, 영어 기본값, {{relations_prev}} = 직전 관계도, {{relations_output}} = 출력 형식)
+    pub memory_relations: PromptSlot,
     /// AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름)
     pub memory_notes_rule: PromptSlot,
     /// AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄)

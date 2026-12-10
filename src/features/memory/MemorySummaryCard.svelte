@@ -4,7 +4,7 @@
 	// 줄거리(롤업)는 접어 두고, 조각 목록·처음부터 다시는 ⋯ 메뉴로.
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Check, Ellipsis, Pencil, RotateCcw, Sparkles } from "@lucide/svelte";
+	import { Check, Ellipsis, Network, Pencil, RotateCcw, Sparkles } from "@lucide/svelte";
 	import type { SummaryChunk_Serialize, SummaryStatus_Serialize } from "$ipc/bindings";
 	import { Badge, Button, ContextMenu, IconButton, Textarea, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
@@ -13,6 +13,7 @@
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import type { Conversation } from "$features/character/library.svelte";
 	import { RunningTask } from "./runningTask.svelte";
+	import RelationMapDialog from "./RelationMapDialog.svelte";
 
 	let { conv, onopen, onchanged }: { conv: Conversation; onopen?: (conversationId: string, messageId: string) => void; onchanged?: () => void } = $props();
 
@@ -25,6 +26,14 @@
 	/** 줄거리 고치는 중 (연필을 눌러야 입력칸) */
 	let editing = $state(false);
 	let menu = $state<{ x: number; y: number; align?: "start" | "end" } | null>(null);
+	/** 관계도 스냅샷 창 (M60) — 연 조각 id */
+	let relOpen = $state(false);
+	let relStart = $state<string | null>(null);
+	const hasRelations = $derived(!!st?.chunks.some((c) => c.relations?.length));
+	function openRelations(id: string | null) {
+		relStart = id;
+		relOpen = true;
+	}
 
 	/** 유효 조각 (처음부터 이어지는 non-stale) */
 	const valid = $derived.by(() => {
@@ -131,6 +140,7 @@
 		menu = { x: r.right, y: r.bottom + 4, align: "end" };
 	}
 	const menuItems = $derived<MenuItem[]>([
+		...(hasRelations ? [{ label: $_("memoryStory.relationsOpen"), icon: Network, onselect: () => openRelations(null) }] : []),
 		{ label: $_("memoryStory.remakeBtn"), icon: RotateCcw, danger: true, disabled: running, onselect: () => void remake() },
 	]);
 </script>
@@ -200,6 +210,10 @@
 										<span class="range">#{c.fromSeq}–{c.toSeq}</span>
 									{/if}
 									{#if c.stale}<Badge tone="warning">{$_("memoryStory.stale")}</Badge>{/if}
+									{#if c.relations?.length}
+										<span class="grow"></span>
+										<IconButton size="sm" label={$_("memoryStory.relationsOpen")} onclick={() => openRelations(c.id)}><Network size={14} /></IconButton>
+									{/if}
 								</div>
 								<p>{c.text}</p>
 							</li>
@@ -210,6 +224,7 @@
 		{/if}
 	</section>
 	<ContextMenu at={menu} items={menuItems} onclose={() => (menu = null)} />
+	<RelationMapDialog bind:open={relOpen} chunks={st.chunks.filter((c) => !c.stale)} startId={relStart} onopen={onopen ? (mid) => onopen(conv.id, mid) : undefined} />
 {/if}
 
 <style>

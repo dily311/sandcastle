@@ -65,6 +65,8 @@ pub struct SummaryChunk {
     pub prev_rollup: Option<String>,
     pub stale: bool,
     pub created_at: i64,
+    /// 이 조각 끝 시점의 관계도 (M60). 받지 않았으면 None
+    pub relations: Option<Vec<crate::service::memory::relations::Relation>>,
 }
 
 /// 기억 탭 상태 카드
@@ -235,6 +237,9 @@ fn row_to_chunk(r: &sqlx::sqlite::SqliteRow) -> Result<SummaryChunk> {
         prev_rollup: r.try_get("prev_rollup")?,
         stale: r.try_get::<i64, _>("stale")? != 0,
         created_at: r.try_get("created_at")?,
+        relations: r
+            .try_get::<Option<String>, _>("relations")?
+            .map(|raw| crate::service::memory::relations::parse_stored(Some(&raw))),
     })
 }
 
@@ -271,6 +276,16 @@ async fn insert_chunk(db: &SqlitePool, conversation_id: &str, chunk: &[ExtractMe
     .await?;
     let row = sqlx::query("SELECT * FROM memory_summaries WHERE id = ?").bind(&id).fetch_one(db).await?;
     row_to_chunk(&row)
+}
+
+/// 조각에 관계도 스냅샷을 붙인다 (M60)
+async fn save_relations(db: &SqlitePool, chunk_id: &str, relations: &[crate::service::memory::relations::Relation]) -> Result<()> {
+    sqlx::query("UPDATE memory_summaries SET relations = ? WHERE id = ?")
+        .bind(serde_json::to_string(relations).unwrap_or_else(|_| "[]".into()))
+        .bind(chunk_id)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 /// 이 메시지를 덮은 조각을 stale로 (편집·삭제·숨김). 바뀐 조각 수
@@ -564,6 +579,13 @@ async fn summarize_only(
     if story.chapters.is_some() {
         crate::service::memory::chapters::add_schema_field(&mut schema);
     }
+    if story.relations.is_some() {
+        crate::service::memory::relations::add_schema_field(&mut schema);
+        prompt.chat_options.max_tokens = prompt
+            .chat_options
+            .max_tokens
+            .map(|t| t + crate::service::memory::relations::EXTRA_OUTPUT_TOKENS);
+    }
     if story.profile.is_some() {
         extract::add_profile_fields(&mut schema);
         prompt.chat_options.max_tokens = prompt.chat_options.max_tokens.map(|t| t + crate::service::memory::profile::EXTRA_OUTPUT_TOKENS);
@@ -619,6 +641,8 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
         )
         .await,
         chapters: crate::service::memory::chapters::request(rc.preset, crate::service::memory::chapters::OutputFormat::Json),
+        // 직전 조각의 관계도를 이어 받는다 (없으면 그 앞의 가장 가까운 것)
+        relations: crate::service::memory::relations::request(rc.preset, prefix.iter().rev().find_map(|c| c.relations.as_deref()).unwrap_or_default()),
     };
 
     let mut report = SummaryRunReport::default();
@@ -679,7 +703,12 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
                 }),
                 None => story.prev_rollup.clone(),
             };
-            insert_chunk(rc.db, conversation_id, &chunk, &text, &rollup).await?;
+            let saved = insert_chunk(rc.db, conversation_id, &chunk, &text, &rollup).await?;
+            if story.relations.is_some() {
+                if let Some(rel) = crate::service::memory::relations::from_json(&value) {
+                    save_relations(rc.db, &saved.id, &rel).await?;
+                }
+            }
             if story.profile.is_some() {
                 crate::service::memory::profile::save(rc.db, conversation_id, &crate::service::memory::profile::from_json(&value)).await?;
             }
@@ -762,6 +791,7 @@ mod tests {
             prev_rollup: None,
             stale,
             created_at: 0,
+            relations: None,
         }
     }
 
