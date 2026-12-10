@@ -13,7 +13,7 @@ use crate::{
     error::{AppError, Result},
     models::{
         ai_service::StreamPayload,
-        conversation::{ChatPhoneContact, Conversation, ConversationInput, Message, PhoneContact},
+        conversation::{ChatPhoneContact, Conversation, ConversationInput, Message, PhoneContact, PhoneGroupMember},
         settings::AppSetting,
     },
     service::chat::chat_manager::ChatManager,
@@ -610,6 +610,142 @@ async fn host_conversation(state: &AppState, host_conversation_id: &str) -> Resu
         return Err(AppError::validation("폰 대화에는 대화방 폰을 둘 수 없습니다", None));
     }
     Ok(host)
+}
+
+/// 단체 채팅방 멤버 고르기 확인 (M68): 같은 사람은 한 번, 폰 주인은 빼고, 둘 이상.
+/// 전역 폰은 캐릭터만, 대화방 폰은 그 대화방의 캐릭터 연락처와 출연진만
+async fn check_group_members(
+    state: &AppState,
+    host: Option<&Conversation>,
+    owner: (&str, &str),
+    members: Vec<PhoneGroupMember>,
+) -> Result<Vec<PhoneGroupMember>> {
+    let mut out: Vec<PhoneGroupMember> = Vec::new();
+    for m in members {
+        if (m.kind.as_str(), m.id.as_str()) == owner || out.contains(&m) {
+            continue;
+        }
+        match (m.kind.as_str(), host) {
+            ("character", None) => {
+                conversation::get_character(&state.db, &m.id)
+                    .await
+                    .map_err(|_| AppError::not_found("캐릭터를 찾을 수 없습니다"))?;
+            }
+            ("character", Some(h)) => {
+                let in_room = m.id == h.character_id || phone::list_chat_contacts(&state.db, &h.id).await?.iter().any(|c| c.character_id == m.id);
+                if !in_room {
+                    return Err(AppError::validation("이 대화방 폰의 연락처가 아닙니다", None));
+                }
+            }
+            ("cast", Some(h)) => {
+                let known = crate::service::chat::cast::phone_cast(&state.db, &h.id, &h.character_id)
+                    .await?
+                    .iter()
+                    .any(|c| c.id == m.id);
+                if !known {
+                    return Err(AppError::validation("이 대화방 폰의 연락처가 아닙니다", None));
+                }
+            }
+            _ => return Err(AppError::validation(format!("단체 채팅방에 넣을 수 없는 종류: {}", m.kind), None)),
+        }
+        out.push(m);
+    }
+    if out.len() < 2 {
+        return Err(AppError::validation("단체 채팅방에는 두 명 이상을 초대하세요", None));
+    }
+    Ok(out)
+}
+
+/// 폰 단체 채팅방 만들기 (M68). `host_conversation_id`가 있으면 그 대화방 폰(주인 = 대화방의 페르소나), 없으면 전역 폰의 주인.
+/// 제목이 비면 멤버 이름. 대화의 캐릭터는 첫 캐릭터 멤버(없으면 대화방의 캐릭터)
+#[tauri::command]
+#[specta::specta]
+pub async fn create_phone_group(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    owner_kind: String,
+    owner_id: String,
+    host_conversation_id: Option<String>,
+    title: String,
+    members: Vec<PhoneGroupMember>,
+) -> Result<Conversation> {
+    plugins::require(&app, plugins::id::PHONE)?;
+    let host = match host_conversation_id.as_deref() {
+        Some(id) => Some(host_conversation(&state, id).await?),
+        None => None,
+    };
+    let (owner_kind, owner_id, persona_id) = match &host {
+        Some(h) => {
+            let p = conversation::resolve_conv_persona(&state.db, &h.persona_id, &h.character_id).await;
+            ("persona".to_string(), p, h.persona_id.clone())
+        }
+        None => {
+            who(&owner_kind, &owner_id)?;
+            let persona_id = if owner_kind == "persona" {
+                owner_id.clone()
+            } else {
+                conversation::resolve_conv_persona(&state.db, "", &owner_id).await
+            };
+            (owner_kind, owner_id, persona_id)
+        }
+    };
+    let members = check_group_members(&state, host.as_ref(), (&owner_kind, &owner_id), members).await?;
+    let character_id = members
+        .iter()
+        .find(|m| m.kind == "character")
+        .map(|m| m.id.clone())
+        .or_else(|| host.as_ref().map(|h| h.character_id.clone()))
+        .ok_or_else(|| AppError::validation("캐릭터 멤버가 필요합니다", None))?;
+    let pairs: Vec<(String, String)> = members.iter().map(|m| (m.kind.clone(), m.id.clone())).collect();
+    let title = match title.trim() {
+        "" => crate::service::chat::phone::group_side(&state.db, &pairs).await?.name,
+        t => t.to_string(),
+    };
+    let meta = serde_json::json!({ "phone": {
+        "owner": { "kind": owner_kind, "id": owner_id },
+        "contact": { "kind": "group", "id": uuid::Uuid::new_v4().to_string() },
+        "group": { "members": members },
+    } });
+    Ok(conversation::create_conversation(
+        &state.db,
+        ConversationInput {
+            host_conversation_id: host.as_ref().map(|h| h.id.clone()),
+            title,
+            character_id,
+            persona_id,
+            world_info_ids: host.as_ref().map(|h| h.world_info_ids.clone()).unwrap_or_default(),
+            mode: "phone".into(),
+            meta: Some(meta),
+            images_enabled: host.as_ref().map(|h| h.images_enabled),
+        },
+    )
+    .await?)
+}
+
+/// 단체 채팅방 멤버 바꾸기 (M68): 초대·내보내기를 한 번에 (새 멤버 목록)
+#[tauri::command]
+#[specta::specta]
+pub async fn set_phone_group_members(state: State<'_, AppState>, conversation_id: String, members: Vec<PhoneGroupMember>) -> Result<Conversation> {
+    let conv = conversation::get_conversation(&state.db, &conversation_id)
+        .await
+        .map_err(|_| AppError::not_found("대화를 찾을 수 없습니다"))?;
+    let owner = crate::service::chat::phone::phone_meta(conv.meta.as_ref())
+        .filter(|_| crate::service::chat::phone::group_members(conv.meta.as_ref()).is_some())
+        .ok_or_else(|| AppError::validation("단체 채팅방이 아닙니다", None))?;
+    let host = match conv.host_conversation_id.as_deref() {
+        Some(id) => Some(host_conversation(&state, id).await?),
+        None => None,
+    };
+    let members = check_group_members(&state, host.as_ref(), (&owner.owner_kind, &owner.owner_id), members).await?;
+    let mut meta = conv.meta.clone().unwrap_or_else(|| serde_json::json!({}));
+    meta["phone"]["group"]["members"] = serde_json::to_value(&members).map_err(|e| AppError::validation(e.to_string(), None))?;
+    sqlx::query("UPDATE conversations SET meta = ?, updated_at = ? WHERE id = ?")
+        .bind(meta.to_string())
+        .bind(chrono::Utc::now().timestamp_millis())
+        .bind(&conversation_id)
+        .execute(&state.db)
+        .await?;
+    Ok(conversation::get_conversation(&state.db, &conversation_id).await?)
 }
 
 /// 대화방 폰에 더한 다른 캐릭터 (호스트 대화방의 캐릭터는 목록에 없어도 늘 연락처)

@@ -80,6 +80,13 @@ export const commands = {
 	 */
 	openChatPhoneConversation: (hostConversationId: string, contactKind: string, contactId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("open_chat_phone_conversation", { hostConversationId, contactKind, contactId }, options),
 	/**
+	 *  폰 단체 채팅방 만들기 (M68). `host_conversation_id`가 있으면 그 대화방 폰(주인 = 대화방의 페르소나), 없으면 전역 폰의 주인.
+	 *  제목이 비면 멤버 이름. 대화의 캐릭터는 첫 캐릭터 멤버(없으면 대화방의 캐릭터)
+	 */
+	createPhoneGroup: (ownerKind: string, ownerId: string, hostConversationId: string | null, title: string, members: PhoneGroupMember[], options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("create_phone_group", { ownerKind, ownerId, hostConversationId, title, members }, options),
+	/**  단체 채팅방 멤버 바꾸기 (M68): 초대·내보내기를 한 번에 (새 멤버 목록) */
+	setPhoneGroupMembers: (conversationId: string, members: PhoneGroupMember[], options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_group_members", { conversationId, members }, options),
+	/**
 	 *  대화방 폰 연락처의 선톡 스위치 (M52-1, 기본 꺼짐). 스위치는 그 폰 대화의 `meta.phone.proactive`.
 	 *  켤 때 폰 대화가 없으면 만든다(선톡은 그 대화로 온다). 끄면 아직 보이지 않은 미리 쓴 선톡도 지운다. 바뀐 폰 대화(끌 때 대화가 없으면 None)
 	 */
@@ -1124,6 +1131,8 @@ export type AppPrompts_Deserialize = {
 	snsLinkFeed?: PromptSlot,
 	/**  메신저 보낸 시각 (M61): 기록의 메시지 앞에 붙은 [MM-DD HH:MM] 시각을 알려 주는 지시 (영어 기본값) */
 	phoneMessageTimes?: PromptSlot,
+	/**  폰 단체 채팅방 (M68): 멤버 여럿이 `이름: 메시지` 줄로 답하게 하는 지시 ({{names}}·{{user}}, 영어 기본값) */
+	phoneGroupChat?: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary?: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
@@ -1223,6 +1232,8 @@ export type AppPrompts_Serialize = {
 	snsLinkFeed: PromptSlot,
 	/**  메신저 보낸 시각 (M61): 기록의 메시지 앞에 붙은 [MM-DD HH:MM] 시각을 알려 주는 지시 (영어 기본값) */
 	phoneMessageTimes: PromptSlot,
+	/**  폰 단체 채팅방 (M68): 멤버 여럿이 `이름: 메시지` 줄로 답하게 하는 지시 ({{names}}·{{user}}, 영어 기본값) */
+	phoneGroupChat: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
@@ -5653,6 +5664,12 @@ export type PhoneDataSummary_Serialize = {
 	skipped: number,
 	/**  불러온 화면 설정 (전체 불러오기만) */
 	prefs: Value | null,
+};
+
+/**  폰 단체 채팅방의 멤버 (M68): "character"(캐릭터) | "cast"(대화방 폰의 출연진) */
+export type PhoneGroupMember = {
+	kind: string,
+	id: string,
 };
 
 /**  캐릭터의 지금 스케줄 상태 (폰 시계 기준). 스케줄이 없는 캐릭터는 None (5-A-3) */

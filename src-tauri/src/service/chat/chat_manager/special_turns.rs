@@ -66,6 +66,7 @@ impl ChatManager {
         if matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {
             let stickers = super::super::phone_extras::sticker_names(app);
             context.system_rules.push(super::super::phone_extras::rule(&other.name, &me.name, &stickers));
+            context.system_rules.extend(phone_sides::group_rule(&me, &other, &preset_prompts));
         }
         let var_defs = ai_var_defs(app, db, &conv.character_id).await;
         let base_vars = super::super::vars::current_vars(conv.meta.as_ref());
@@ -229,6 +230,9 @@ impl ChatManager {
             .or(character.default_prompt_preset_id.clone().filter(|s| !s.is_empty()))
             .unwrap_or_else(|| fallback.preset_id.clone());
         let (me, other, _) = phone_sides::sides(db, conv.meta.as_ref(), &character, &persona).await?;
+        if other.kind == "group" {
+            return Err(AppError::validation("단체 채팅방은 엿볼 수 없습니다", None).into());
+        }
 
         let mut context = ContextManager
             .build_context(

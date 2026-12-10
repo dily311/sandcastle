@@ -5,14 +5,14 @@ import { castFit } from "$features/cast/cast.svelte";
 import type { AvatarFit, CastMember_Serialize as CastMember, ChatPhoneContact } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
 import { library, type Conversation } from "$features/character/library.svelte";
-import { lookup } from "./phone.svelte";
+import { isMultiBotChar, lookup, phone } from "./phone.svelte";
 
 export type { CastMember };
 const src = { source: "phone" };
 
-/** 폰 화면에 보일 사람 하나 (페르소나·캐릭터·출연진) */
+/** 폰 화면에 보일 사람 하나 (페르소나·캐릭터·출연진), 또는 단체 채팅방(M68) 하나 */
 export interface Look {
-	kind: "persona" | "character" | "cast";
+	kind: "persona" | "character" | "cast" | "group";
 	id: string;
 	name: string;
 	avatar: string | null;
@@ -76,7 +76,7 @@ class ChatPhoneState {
 	chatWith(hostId: string, kind: "character" | "cast", id: string): Conversation | undefined {
 		return this.chats(hostId).find((c) => {
 			const contact = (c.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact;
-			return kind === "cast" ? contact?.kind === "cast" && contact.id === id : c.characterId === id && contact?.kind !== "cast";
+			return kind === "cast" ? contact?.kind === "cast" && contact.id === id : c.characterId === id && !contact?.kind;
 		});
 	}
 	/** 선톡 스위치 (M52-1): 그 폰 대화의 meta.phone.proactive */
@@ -158,4 +158,90 @@ export function authorLook(kind: string, id: string | null | undefined): Look | 
 	if (kind !== "character" && kind !== "persona") return undefined;
 	const w = lookup({ kind, id });
 	return w ? { ...w, kind } : undefined;
+}
+
+// ---- 단체 채팅방 (M68): 방을 만들고 친구(캐릭터·대화방 폰의 출연진)를 초대한다 ----
+
+/** 단체 채팅방 멤버 */
+export interface GroupMember {
+	kind: "character" | "cast";
+	id: string;
+}
+
+/** 대화가 단체 채팅방이면 멤버, 아니면 null (meta.phone.contact.kind === "group") */
+export function groupMembers(c: Conversation | null | undefined): GroupMember[] | null {
+	const p = (c?.meta as { phone?: { contact?: { kind?: string }; group?: { members?: GroupMember[] } } } | null)?.phone;
+	if (p?.contact?.kind !== "group") return null;
+	return (p.group?.members ?? []).filter((m) => (m.kind === "character" || m.kind === "cast") && !!m.id);
+}
+
+/** 멤버 한 사람의 표시 정보 (지워졌으면 undefined) */
+export function memberLook(m: GroupMember): Look | undefined {
+	if (m.kind === "cast") {
+		const c = chatPhone.known[m.id];
+		if (!c) void chatPhone.ensureCast(m.id);
+		return c ? castLook(c) : undefined;
+	}
+	const w = lookup({ kind: "character", id: m.id });
+	return w ? { ...w, kind: "character" } : undefined;
+}
+
+/** 단체 채팅방의 표시 정보: 이름은 방 제목, 설명은 멤버 이름 */
+export function groupLook(c: Conversation, members: GroupMember[]): Look {
+	const names = members.map((m) => memberLook(m)?.name).filter(Boolean);
+	return { kind: "group", id: c.id, name: c.title, avatar: null, avatarFit: null, color: null, description: names.join(", ") };
+}
+
+/** 폰 대화의 상대 표시: 단체 채팅방 → 대화방 폰 → 전역 폰 */
+export function roomLook(c: Conversation): Look | undefined {
+	const g = groupMembers(c);
+	if (g) return groupLook(c, g);
+	if (c.hostConversationId) return hostedContact(c);
+	const w = lookup(phone.contactOf(c));
+	return w ? { ...w } : undefined;
+}
+
+/** 초대할 수 있는 사람: 전역 폰은 캐릭터 친구(다인봇 제외), 대화방 폰은 그 대화방의 캐릭터 연락처와 출연진 */
+export async function groupCandidates(hostId: string | null): Promise<Look[]> {
+	if (!hostId) {
+		return phone.contacts
+			.filter((c) => c.contactKind === "character" && !isMultiBotChar(library.character(c.contactId)))
+			.map((c) => lookup({ kind: "character", id: c.contactId }))
+			.filter((w) => !!w)
+			.map((w) => ({ ...w, kind: "character" as const }));
+	}
+	const [chars, cast] = await Promise.all([
+		call(commands.listChatPhoneContacts(hostId), { ...src, silent: true }).catch(() => [] as ChatPhoneContact[]),
+		call(commands.listRoomPhoneCast(hostId), { ...src, silent: true }).catch(() => [] as CastMember[]),
+	]);
+	for (const c of cast) chatPhone.known[c.id] = c;
+	const out: Look[] = [];
+	const seen = new Set<string>();
+	const add = (id: string) => {
+		const w = lookup({ kind: "character", id });
+		if (!w || seen.has(id)) return;
+		seen.add(id);
+		out.push({ ...w, kind: "character" });
+	};
+	const hostChar = library.conversation(hostId)?.characterId;
+	if (hostChar && !cast.length && !isMultiBotChar(library.character(hostChar))) add(hostChar);
+	for (const c of chars) add(c.characterId);
+	for (const c of cast) out.push(castLook(c));
+	return out;
+}
+
+/** 단체 채팅방 만들기. `hostId`가 있으면 그 대화방 폰(주인은 대화방의 페르소나), 없으면 전역 폰 주인 */
+export async function createGroup(hostId: string | null, title: string, members: GroupMember[]): Promise<Conversation | null> {
+	const o = hostId ? { kind: "persona", id: "" } : phone.prefs.owner;
+	if (!o) return null;
+	const conv = await call(commands.createPhoneGroup(o.kind, o.id, hostId, title, members), src);
+	library.put(conv);
+	return conv;
+}
+
+/** 단체 채팅방 멤버 바꾸기 (초대·내보내기) */
+export async function setGroupMembers(convId: string, members: GroupMember[]): Promise<Conversation> {
+	const conv = await call(commands.setPhoneGroupMembers(convId, members), src);
+	library.put(conv);
+	return conv;
 }

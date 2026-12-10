@@ -272,7 +272,8 @@ class PhoneState {
 	/** 이 대화의 상대 (연락처) */
 	contactOf(c: Conversation): Who | null {
 		const m = phoneMeta(c);
-		if (m) return m.contact;
+		// 단체 채팅방(M68)은 한 사람이 아님 — `roomLook`으로 본다
+		if (m) return (m.contact.kind as string) === "group" ? null : m.contact;
 		return c.characterId ? { kind: "character", id: c.characterId } : null;
 	}
 
@@ -288,7 +289,9 @@ class PhoneState {
 				const mine =
 					o.kind === "character"
 						? m?.owner.kind === "character" && m.owner.id === o.id
-						: !m && (c.personaId === o.id || (!c.personaId && library.convPersonaId(c) === o.id));
+						: m
+							? m.owner.kind === "persona" && m.owner.id === o.id && (m.contact.kind as string) === "group"
+							: c.personaId === o.id || (!c.personaId && library.convPersonaId(c) === o.id);
 				// 상대가 없는 대화(캐릭터·페르소나가 지워짐)도 보인다 — "알 수 없음"으로 대화만 (M52-5)
 				return mine;
 			})

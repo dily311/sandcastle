@@ -22,7 +22,7 @@
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { onMount, tick } from "svelte";
-	import { ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, EyeOff, FileSearch, ImagePlus, Languages, Menu, MessageCirclePlus, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserRoundPen, Users, Volume2, X } from "@lucide/svelte";
+	import { ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, EyeOff, FileSearch, ImagePlus, Languages, Menu, MessageCirclePlus, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserPlus, UserRoundPen, Users, Volume2, X } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import Ghostwrite from "$features/ghost/Ghostwrite.svelte";
 	import { ghost } from "$features/ghost/ghost.svelte";
@@ -38,7 +38,6 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { theme } from "$app/theme.svelte";
-	import { castStore } from "$features/character/castStore.svelte";
 	import { nav } from "$app/nav.svelte";
 	import { library, type Conversation } from "$features/character/library.svelte";
 	import { ChatSession, metaOf, type Message } from "$features/character/session.svelte";
@@ -52,7 +51,8 @@
 	import type { ChatBookmark } from "$features/character/bookmarks";
 	import { findTextRange } from "$features/character/highlight";
 	import { bubbles, lookup, parsePeek, phone, wallpaperCss, type BubbleLine } from "./phone.svelte";
-	import { chatPhone, hostedContact, hostedOwner } from "./chatPhone.svelte";
+	import { chatPhone, groupCandidates, groupMembers, hostedOwner, memberLook, roomLook, setGroupMembers, type Look } from "./chatPhone.svelte";
+	import PhoneGroupDialog from "./PhoneGroupDialog.svelte";
 	import PhoneProfile, { type ProfileTarget } from "./PhoneProfile.svelte";
 	import { splitSpeakers } from "./speakers";
 	import TypingIndicator from "$features/character/TypingIndicator.svelte";
@@ -80,7 +80,10 @@
 	const session = given ?? new ChatSession(conv.id);
 	// 상대(연락처)와 나(폰 주인). 대화방 폰은 전역 폰 주인과 상관없이 그 대화방의 페르소나가 주인
 	const hosted = $derived(!!conv.hostConversationId);
-	const ch = $derived(hosted ? hostedContact(conv) : lookup(phone.contactOf(conv)));
+	/** 단체 채팅방(M68)이면 멤버 */
+	const group = $derived(groupMembers(library.conversation(conv.id) ?? conv));
+	const memberLooks = $derived((group ?? []).map(memberLook).filter((x) => !!x));
+	const ch = $derived(roomLook(library.conversation(conv.id) ?? conv));
 	/** 상대가 없는 전역 폰 대화 (M52-5): "알 수 없음"으로 지난 대화만 본다 */
 	const orphan = $derived(!hosted && !ch);
 	/** HTML 플러그인: 코드 블록 밖 HTML도 말풍선에 그림 (일반 대화와 같은 규칙) */
@@ -104,26 +107,25 @@
 		nav.go({ page: "character", charId: hostConv.characterId, convId: hostConv.id });
 		panel.show("phone");
 	}
-	// 단체 대화 (5-E-19-1, M67): 대화 상대가 출연진이 켜진 다인봇이면 AI가 `이름: 대사` 줄로 답하므로 사람별 말풍선으로.
-	// 출연진 한 사람과의 1:1(대화방 폰의 출연진 연락처)은 단체가 아님. 테마의 "멀티 프로필 그림"을 켜도 나눔
-	$effect(() => {
-		if (ch?.kind === "character") castStore.ensure(conv.id, ch.id);
-	});
-	const roomCast = $derived(ch?.kind === "character" ? (castStore.byConv[conv.id] ?? []).filter((m) => m.enabled && !m.offHere) : []);
-	const group = $derived(roomCast.length > 0);
-	const multi = $derived(group || theme.chat.showMultiCharAvatars);
+	// 단체 채팅방(M68)은 AI가 `이름: 메시지` 줄로 답하므로 늘 사람별 말풍선으로. 테마의 "멀티 프로필 그림"을 켜도 나눔
+	const multi = $derived(!!group || theme.chat.showMultiCharAvatars);
+	/** 멤버 초대·내보내기 (M68) */
+	let groupEdit = $state<Look[] | null>(null);
+	async function openGroupEdit() {
+		groupEdit = await groupCandidates(conv.hostConversationId ?? null);
+	}
 	/** 말한 사람의 그림: 대화 상대 → 같은 이름의 캐릭터 카드 → 이름 첫 글자.
 	 *  폰은 정해진 프로필 그림을 쓴다 — `이름|감정` 말머리의 감정 그림은 쓰지 않음 (5-F-2-8) */
 	function speakerLook(name: string | undefined) {
 		if (!name || name === ch?.name) return { name: ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : "?"), avatar: ch?.avatar ?? null, avatarFit: ch?.avatarFit ?? null, color: ch?.color };
-		const m = roomCast.find((x) => x.name === name || x.aliases.includes(name));
-		if (m?.avatar) return { name, avatar: m.avatar, avatarFit: (m.avatarFit as NonNullable<typeof ch>["avatarFit"]) ?? null, color: undefined };
+		const m = memberLooks.find((x) => x.name === name);
+		if (m) return { name, avatar: m.avatar, avatarFit: m.avatarFit, color: m.color ?? undefined };
 		const c = library.characterByName(name);
 		return { name, avatar: c?.avatar ?? null, avatarFit: c?.avatarFit ?? null, color: undefined };
 	}
 	/** 답장 한 개 → 말한 사람별 묶음 (단체 대화가 아니면 대화 상대 하나) */
 	function speakers(text: string): { speaker?: string; text: string }[] {
-		return multi ? splitSpeakers(text, ch?.name ?? "") : [{ text }];
+		return multi ? splitSpeakers(text, (group ? memberLooks[0]?.name : ch?.name) ?? "") : [{ text }];
 	}
 	const imgChar = $derived(ch?.kind === "character" ? ch.id : null);
 	const imageVariants = $derived(
@@ -300,6 +302,18 @@
 	/** 인스타그램 스타일 캐릭터 개인 페이지 (아바타 클릭 시 폰 내부에서 열림) */
 	let profileTarget = $state<ProfileTarget | null>(null);
 	function openProfilePage(speakerName?: string) {
+		const member = speakerName ? memberLooks.find((x) => x.name === speakerName) : undefined;
+		if (member) {
+			profileTarget = {
+				key: `${member.kind}:${member.id}`,
+				name: member.name,
+				avatar: member.avatar,
+				avatarFit: member.avatarFit,
+				color: member.color,
+				who: member.kind === "character" ? { kind: "character", id: member.id } : undefined,
+			};
+			return;
+		}
 		if (speakerName && speakerName !== ch?.name) {
 			const c = library.characters.find((x) => x.name === speakerName);
 			if (c) {
@@ -320,7 +334,7 @@
 			};
 			return;
 		}
-		if (!ch) return;
+		if (!ch || ch.kind === "group") return;
 		profileTarget = {
 			key: `${ch.kind}:${ch.id}`,
 			name: ch.name,
@@ -550,7 +564,7 @@
 		return () => clearTimeout(id);
 	});
 	/** 답이 늦게 올 수 있는 상대인가 (답장 반응은 늘 켜짐) — 다른 창의 받는 중 표시를 띄우지 않는다 (ADR-038) */
-	const lifeOn = $derived(!!ch?.id && !hosted);
+	const lifeOn = $derived(!!ch?.id && !hosted && !group);
 	const hiddenReply = (m: Message) => isHiddenReply(m, now);
 	/** 내 말에 붙은 반응 (읽은 뒤에 보임) */
 	const reactionOf = (m: Message | undefined) => {
@@ -764,7 +778,8 @@
 			at: { x: r.right, y: r.bottom + 4, align: "end" },
 			items: [
 				{ label: $_("phoneUi.nudgeMenu"), icon: MessageCirclePlus, disabled: session.busy, onselect: nudge },
-				{ label: $_("phoneUi.peekMenu"), icon: Eye, disabled: session.busy, onselect: peek },
+				{ label: $_("phoneUi.groupInviteMenu"), icon: UserPlus, visible: !!group, onselect: () => void openGroupEdit() },
+				{ label: $_("phoneUi.peekMenu"), icon: Eye, visible: !group, disabled: session.busy, onselect: peek },
 				{ label: $_("phoneUi.regenLastMenu"), icon: RefreshCw, disabled: session.busy || !lastAi || session.last?.id !== lastAi.id, onselect: again },
 				{ label: $_("phoneUi.roomThemeMenu"), icon: Palette, separator: true, onselect: openRoomTheme },
 				{ label: $_("phoneUi.captureMenu"), icon: Scissors, onselect: startCapture },
@@ -797,7 +812,7 @@
 	<div class="room-bar sc-phone-room-bar">
 		<div class="room-title-wrap">
 			{#if !windowed || embedded}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
-			<span class="room-title"><span class="title-row"><strong>{ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : conv.title)}</strong>{#if group}<Users class="group" aria-label={$_("phoneUi.groupChatAria", { values: { count: roomCast.length + 1 } })} />{/if}{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}</span><ScheduleDot characterId={partnerKey} /></span>
+			<span class="room-title"><span class="title-row"><strong>{ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : conv.title)}</strong>{#if group}<button class="group-count" title={$_("phoneUi.groupInviteMenu")} aria-label={$_("phoneUi.groupChatAria", { values: { count: memberLooks.length + 1 } })} onclick={() => void openGroupEdit()}><Users />{memberLooks.length + 1}</button>{/if}{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}</span><ScheduleDot characterId={partnerKey} /></span>
 		</div>
 		<span class="bar-btns">
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
@@ -1068,11 +1083,32 @@
 	</Dialog>
 {/if}
 
+{#if groupEdit && group}
+	<PhoneGroupDialog editing candidates={groupEdit} initial={group} onsave={(_t, members) => setGroupMembers(conv.id, members)} onclose={() => (groupEdit = null)} />
+{/if}
 {#if apiDialog}
 	<PhoneApiDialog onclose={() => (apiDialog = false)} />
 {/if}
 
 <style>
+	/* 단체 채팅방 인원 (M68) — 누르면 초대·내보내기 */
+	.group-count {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		flex: none;
+		padding: 0 4px;
+		border: none;
+		background: none;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: 12px;
+		cursor: pointer;
+	}
+	.group-count :global(svg) {
+		width: 14px;
+		height: 14px;
+	}
 	.host-link {
 		display: inline-flex;
 		align-items: center;

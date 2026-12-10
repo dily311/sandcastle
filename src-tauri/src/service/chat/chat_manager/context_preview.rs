@@ -263,7 +263,10 @@ pub(super) async fn enrich_shared_context(
         let persona_id = resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await;
         let (char_name, user_name) = (context.char_name.clone().unwrap_or_default(), context.user_name.clone().unwrap_or_default());
         let participants: Vec<(String, String)> = if matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {
-            if let Some(m) = super::super::phone::phone_meta(conv.meta.as_ref()).filter(|m| m.contact_kind == "cast") {
+            if super::super::phone::group_members(conv.meta.as_ref()).is_some() {
+                // 단체 채팅방 (M68): 약속은 1:1 대화에서만
+                vec![]
+            } else if let Some(m) = super::super::phone::phone_meta(conv.meta.as_ref()).filter(|m| m.contact_kind == "cast") {
                 vec![(format!("cast:{}", m.contact_id), char_name)]
             } else {
                 vec![(conv.character_id.clone(), char_name)]
@@ -903,6 +906,9 @@ async fn compute_context(
     let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, preset_id.as_deref().unwrap_or_default()).await;
     if let Some(a) = app {
         apply_preview_turn_rules(a, db, &conv, &me, &other, &mut context).await;
+        if matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {
+            context.system_rules.extend(phone_sides::group_rule(&me, &other, &preset_prompts));
+        }
         // 메신저 보낸 시각 (M61): 보내기와 같게
         if matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {
             if let Some(rule) = super::super::phone_times::stamp_history(a, db, &mut context.history, &preset_prompts).await {

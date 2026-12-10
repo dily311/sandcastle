@@ -25,7 +25,9 @@
 	import { favorite, isMultiBotChar, lookup, muted, phone, wallpaperCss, type Who } from "./phone.svelte";
 	import { BellOff, Star } from "@lucide/svelte";
 	import PhoneRoom from "./PhoneRoom.svelte";
-	import { hostedContact } from "./chatPhone.svelte";
+	import { createGroup, groupCandidates, groupMembers, memberLook, roomLook, type Look } from "./chatPhone.svelte";
+	import GroupAvatar from "./GroupAvatar.svelte";
+	import PhoneGroupDialog from "./PhoneGroupDialog.svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
 	import { phoneOptions } from "./phoneOptions.svelte";
@@ -60,6 +62,15 @@
 	let messengerTab = $state<"friends" | "chats">("friends");
 	/** 메신저 머리 톱니: 폰 API 창 (M47-3) */
 	let apiDialog = $state(false);
+	/** 단체 채팅방 만들기 (M68): 초대할 수 있는 친구 */
+	let groupNew = $state<Look[] | null>(null);
+	async function openGroupNew() {
+		groupNew = await groupCandidates(null);
+	}
+	async function saveGroup(title: string, members: { kind: "character" | "cast"; id: string }[]) {
+		const conv = await createGroup(null, title, members);
+		if (conv) nav.go({ page: "phone", app: "messages", convId: conv.id });
+	}
 	/** 친구 목록에서 캐릭터 클릭 시 열리는 상세 페이지(카카오톡 스타일 프로필) */
 	let viewingProfile = $state<{ target: ProfileTarget; chatWho: Who } | null>(null);
 
@@ -221,8 +232,8 @@
 	const pickList = $derived(picker === "contact" ? candidates.filter((w) => !phone.hasContact(w)) : candidates);
 	/** 대화 목록 거르기 (폰 개편 5단계): 전체 · 전역 폰 · 대화방 기록(대화방에 딸린 폰) */
 	let chatFilter = $state<"all" | "global" | "hosted">("all");
-	/** 대화 상대 표시 정보: 대화방 폰은 커스텀 연락처일 수도 있어 따로 찾는다 */
-	const chatLook = (c: Conversation) => (c.hostConversationId ? hostedContact(c) : lookup(phone.contactOf(c)));
+	/** 대화 상대 표시 정보: 단체 채팅방·대화방 폰(커스텀 연락처일 수도)·전역 폰 */
+	const chatLook = (c: Conversation) => roomLook(c);
 	const hostTitle = (c: Conversation) => (c.hostConversationId ? (library.conversation(c.hostConversationId)?.title ?? "") : "");
 	// 메시지가 있는 방 표시 (previews가 아직 로딩 중이어도 messageCount > 0이면 표시)
 	const chats = $derived(
@@ -452,11 +463,7 @@
 						{/each}
 					</ul>
 					{#each multiBotGroups as g (g.ch.id)}
-						<p class="section multi-head">
-							<span>{$_("phoneUi.multiBotSection", { values: { name: g.ch.name, count: g.entries.length } })}</span>
-							<!-- 단체 채팅방 (M67): 다인봇 호스트와의 폰 대화 = 등장인물 모두가 말하는 방 -->
-							<button class="link" onclick={() => void openChat({ kind: "character", id: g.ch.id })}>{$_("phoneUi.groupChatBtn")}</button>
-						</p>
+						<p class="section">{$_("phoneUi.multiBotSection", { values: { name: g.ch.name, count: g.entries.length } })}</p>
 						<ul class="list inline-list">
 							{#each g.entries as entry (entry.id)}
 								<li>
@@ -485,7 +492,7 @@
 			{:else}
 				<div class="app-bar">
 					<h2>{$_("phoneUi.chatsTitle")}</h2>
-					<span class="bar-icons"><button class="plain" aria-label={$_("phoneExtra.apiSettingsAria")} onclick={() => (apiDialog = true)}><Settings /></button><button class="plain" aria-label={$_("phoneUi.newChat")} onclick={() => (picker = "chat")}><Plus /></button></span>
+					<span class="bar-icons"><button class="plain" aria-label={$_("phoneExtra.apiSettingsAria")} onclick={() => (apiDialog = true)}><Settings /></button><button class="plain" aria-label={$_("phoneUi.groupNewTitle")} title={$_("phoneUi.groupNewTitle")} onclick={() => void openGroupNew()}><Users /></button><button class="plain" aria-label={$_("phoneUi.newChat")} onclick={() => (picker = "chat")}><Plus /></button></span>
 				</div>
 				{#if chats.length > 4 || q}
 					<label class="search"><Search /><input bind:value={search} placeholder={$_("phoneUi.searchChatPlaceholder")} aria-label={$_("phoneUi.searchChatPlaceholder")} /></label>
@@ -503,8 +510,12 @@
 						{@const p = phone.previews[c.id]}
 						{@const host = hostTitle(c)}
 						<li>
-							<button onclick={() => (c.hostConversationId || !w ? nav.go({ page: "phone", app: "messages", convId: c.id }) : openChat(w as Who))} oncontextmenu={(e) => roomMenu(e, c)}>
-								<Avatar name={w?.name ?? "?"} src={fileSrc(w?.avatar)} fit={w?.avatarFit} color={w?.color} size={46} />
+							<button onclick={() => (c.hostConversationId || !w || w.kind === "group" ? nav.go({ page: "phone", app: "messages", convId: c.id }) : openChat(w as Who))} oncontextmenu={(e) => roomMenu(e, c)}>
+								{#if w?.kind === "group"}
+									<GroupAvatar members={(groupMembers(c) ?? []).map(memberLook).filter((x) => !!x)} size={46} />
+								{:else}
+									<Avatar name={w?.name ?? "?"} src={fileSrc(w?.avatar)} fit={w?.avatarFit} color={w?.color} size={46} />
+								{/if}
 								<span class="main">
 									<span class="row"><strong>{w?.name ?? (c.hostConversationId ? c.title : $_("phoneUi.unknownContact"))}</strong>{#if c.hostConversationId}<span class="host-badge" title={$_("phoneUi.hostBadgeTitle", { values: { title: host } })}>{host || $_("phoneUi.hostBadgeFallback")}</span>{/if}{#if favorite(c)}<Star class="fav" aria-label={$_("phoneUi.favoriteChat")} />{/if}{#if muted(c)}<BellOff class="muted" aria-label={$_("phoneUi.unmuteChat")} />{/if}<span class="time">{when(p?.at ?? lastAt(c))}</span></span>
 									<span class="row"><span class="last">{p?.text || $_("phoneUi.startChatHint")}</span>{#if p?.unread}<span class="badge">{p.unread}</span>{/if}</span>
@@ -601,6 +612,9 @@
 	<ContextMenu at={menu.at} items={menu.items} label={$_("phoneUi.contactMenuAria")} onclose={() => (menu = null)} />
 {/if}
 
+{#if groupNew}
+	<PhoneGroupDialog candidates={groupNew} onsave={saveGroup} onclose={() => (groupNew = null)} />
+{/if}
 {#if apiDialog}
 	<PhoneApiDialog onclose={() => (apiDialog = false)} />
 {/if}
@@ -853,11 +867,5 @@
 	}
 	.list :global(.fav) {
 		color: var(--warning);
-	}
-	.multi-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
 	}
 </style>

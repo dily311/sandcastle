@@ -6,7 +6,7 @@ import { call, commands } from "$shared/ipc/client";
 const REFRESH_MS = 60_000;
 
 /** 캐릭터 또는 다인봇 출연진의 스케줄 키 (`character` → id, `cast` → `cast:<id>`) */
-export function scheduleKey(kind: "character" | "cast" | "persona", id: string): string | null {
+export function scheduleKey(kind: string, id: string): string | null {
 	if (kind === "character") return id;
 	if (kind === "cast") return `cast:${id}`;
 	return null;

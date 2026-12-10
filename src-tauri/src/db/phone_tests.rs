@@ -224,6 +224,36 @@ async fn cast_contact_is_the_other_side_of_the_prompt() {
     let _ = &base;
     assert!(sides(&db, Some(&meta), &ch, &persona).await.is_err());
 }
+#[tokio::test]
+async fn group_room_sides_are_all_members() {
+    use crate::service::chat::phone::{group_members, group_rule, sides};
+    let (_d, _base, db) = app_db().await;
+    character(&db, "sera", "Seraphina").await;
+    character(&db, "aria", "Aria").await;
+    let host = create_conversation(&db, conv("sera", "chat", None, None)).await.unwrap();
+    let mina = room_cast(&db, &host.id, "Mina").await;
+    let ch = super::conversation::get_character(&db, "sera").await.unwrap();
+    let persona = super::conversation::get_persona(&db, "default").await.unwrap();
+    let meta = serde_json::json!({ "phone": {
+        "owner": { "kind": "persona", "id": "default" },
+        "contact": { "kind": "group", "id": "g1" },
+        "group": { "members": [{ "kind": "character", "id": "aria" }, { "kind": "cast", "id": mina.id }, { "kind": "character", "id": "gone" }] },
+    } });
+    assert_eq!(group_members(Some(&meta)).unwrap().len(), 3);
+    let (me, other, swap) = sides(&db, Some(&meta), &ch, &persona).await.unwrap();
+    assert_eq!(me.kind, "persona");
+    assert_eq!((other.kind.as_str(), other.name.as_str()), ("group", "Aria, Mina"), "지워진 멤버는 건너뜀");
+    assert!(other.description.contains("Mina: barista at the corner cafe"));
+    assert!(swap);
+    let preset = crate::service::app_prompts::PresetPrompts::default();
+    let rule = group_rule(&me, &other, &preset).unwrap();
+    assert!(rule.contains("Aria, Mina") && !rule.contains("{{"));
+    // 1:1 폰 대화는 단체가 아님
+    assert!(group_members(None).is_none());
+    let (me, other, _) = sides(&db, None, &ch, &persona).await.unwrap();
+    assert!(group_rule(&me, &other, &preset).is_none());
+}
+
 async fn msg(db: &SqlitePool, conv: &str, id: &str, seq: i64, at: i64) {
     sqlx::query("INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES (?, ?, ?, 'user', ?, ?, ?)")
         .bind(id)

@@ -25,7 +25,9 @@
 	import { castStore } from "$features/character/castStore.svelte";
 	import { panel } from "$app/panel.svelte";
 	import { call, commands } from "$shared/ipc/client";
-	import { chatPhone, castLook, hostedOwner, type CastMember, type Look } from "./chatPhone.svelte";
+	import { chatPhone, castLook, createGroup, groupCandidates, groupLook, groupMembers, hostedOwner, memberLook, type CastMember, type GroupMember, type Look } from "./chatPhone.svelte";
+	import GroupAvatar from "./GroupAvatar.svelte";
+	import PhoneGroupDialog from "./PhoneGroupDialog.svelte";
 	import { isMultiBotChar, lookup, phone, wallpaperCss } from "./phone.svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { phoneSchedule, scheduleKey } from "./schedule.svelte";
@@ -80,12 +82,21 @@
 	});
 	let importing = $state(false);
 	let picking = $state(false);
+	/** 단체 채팅방 만들기 (M68): 이 대화방 폰의 캐릭터 연락처·출연진을 초대 */
+	let groupNew = $state<Look[] | null>(null);
+	async function openGroupNew() {
+		groupNew = await groupCandidates(hostId);
+	}
+	async function saveGroup(title: string, members: GroupMember[]) {
+		const c = await createGroup(hostId, title, members);
+		if (c) room = c;
+	}
 	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[] } | null>(null);
 
 	const owner = $derived(hostedOwner(conv));
 	const ownerWho = $derived(owner ? { kind: "persona" as const, id: owner.id } : null);
 	/** `chat`: 연락처에 없는 출연진과의 폰 대화 (같은 이름의 대화방 출연진에 가려졌거나 꺼짐, M48-6) — 열기·지우기만 */
-	type Row = { look: Look; removable: "character" | "cast" | "chat" | null; cast?: CastMember; chat?: Conversation; group?: boolean };
+	type Row = { look: Look; removable: "character" | "cast" | "chat" | null; cast?: CastMember; chat?: Conversation };
 	const rows = $derived.by(() => {
 		const out: Row[] = [];
 		const seen = new Set<string>();
@@ -98,12 +109,6 @@
 		// 다인봇(출연진이 있거나 다인봇 태그가 있는 호스트 봇)은 세계관 설정이므로 연락처에 표시하지 않는다
 		const isMultiBot = chatPhone.cast.length > 0 || isMultiBotChar(library.character(conv.characterId));
 		if (!isMultiBot) add(conv.characterId, null);
-		// 단체 채팅방 (M67): 다인봇 호스트와의 폰 대화 = 출연진 모두가 말하는 방 (호스트 자신은 연락처로 두지 않음)
-		const host = chatPhone.cast.length > 0 ? lookup({ kind: "character", id: conv.characterId }) : undefined;
-		if (host) {
-			seen.add(host.id);
-			out.push({ look: { ...host, kind: "character", name: $_("phoneUi.groupChatName", { values: { name: host.name } }) }, removable: null, group: true });
-		}
 		for (const c of chatPhone.characters) add(c.characterId, "character");
 		for (const c of chatPhone.cast) out.push({ look: castLook(c), removable: "cast", cast: c });
 		const shown = new Set(chatPhone.cast.map((c) => c.id));
@@ -131,7 +136,7 @@
 			room = r.chat;
 			return;
 		}
-		if (r.look.kind === "persona") return;
+		if (r.look.kind !== "character" && r.look.kind !== "cast") return;
 		room = await chatPhone.open(hostId, r.look.kind, r.look.id);
 	}
 
@@ -188,7 +193,10 @@
 	const chatRows = $derived(
 		chatPhone
 			.chats(hostId)
-			.map((c) => ({ c, look: rows.find((r) => r.chat?.id === c.id || chatOf(r.look)?.id === c.id)?.look }))
+			.map((c) => {
+				const g = groupMembers(c);
+				return { c, look: g ? groupLook(c, g) : rows.find((r) => r.chat?.id === c.id || chatOf(r.look)?.id === c.id)?.look };
+			})
 			.sort((a, b) => (phone.previews[b.c.id]?.at ?? lastAt(b.c)) - (phone.previews[a.c.id]?.at ?? lastAt(a.c))),
 	);
 	const unread = $derived(chatPhone.chats(hostId).reduce((n, c) => n + (phone.previews[c.id]?.unread ?? 0), 0));
@@ -285,7 +293,7 @@
 							<li>
 								<button onclick={() => void openRow(r)} oncontextmenu={(e) => rowMenu(e, r)}>
 									<Avatar name={r.look.name} src={fileSrc(r.look.avatar)} fit={r.look.avatarFit} color={r.look.color ?? undefined} size={42} />
-									<span class="main"><strong>{r.look.name}</strong>{#if r.group}<span class="last">{$_("phoneUi.groupChatSub", { values: { count: chatPhone.cast.length } })}</span>{:else}<ScheduleDot characterId={scheduleKey(r.look.kind, r.look.id)} compact />{#if sub}<span class="last">{sub}</span>{/if}{/if}</span>
+									<span class="main"><strong>{r.look.name}</strong><ScheduleDot characterId={scheduleKey(r.look.kind, r.look.id)} compact />{#if sub}<span class="last">{sub}</span>{/if}</span>
 								</button>
 							</li>
 						{:else}
@@ -300,13 +308,18 @@
 				<div class="app-bar">
 					<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (screen = "home")}><ChevronLeft /></button>
 					<h2 class="grow">{$_("phoneUi.chatsTitle")}</h2>
+					<button class="plain" aria-label={$_("phoneUi.groupNewTitle")} title={$_("phoneUi.groupNewTitle")} onclick={() => void openGroupNew()}><Users /></button>
 				</div>
 				<ul class="list">
 					{#each chatRows as { c, look } (c.id)}
 						{@const p = phone.previews[c.id]}
 						<li>
 							<button onclick={() => (room = c)}>
-								<Avatar name={look?.name ?? c.title} src={fileSrc(look?.avatar)} fit={look?.avatarFit} color={look?.color ?? undefined} size={46} />
+								{#if look?.kind === "group"}
+									<GroupAvatar members={(groupMembers(c) ?? []).map(memberLook).filter((x) => !!x)} size={46} />
+								{:else}
+									<Avatar name={look?.name ?? c.title} src={fileSrc(look?.avatar)} fit={look?.avatarFit} color={look?.color ?? undefined} size={46} />
+								{/if}
 								<span class="main">
 									<span class="row"><strong>{look?.name ?? c.title}</strong><span class="time">{when(p?.at ?? lastAt(c))}</span></span>
 									<span class="row"><span class="last">{p?.text || $_("phoneUi.startChatHint")}</span>{#if p?.unread}<span class="badge">{p.unread}</span>{/if}</span>
@@ -333,6 +346,9 @@
 {/if}
 {#if importing}
 	<CastImportDialog bind:open={importing} owner={{ conversationId: conv.id }} ondone={() => void chatPhone.load(hostId)} />
+{/if}
+{#if groupNew}
+	<PhoneGroupDialog candidates={groupNew} onsave={saveGroup} onclose={() => (groupNew = null)} />
 {/if}
 {#if picking}
 	<PhoneCharacterPickDialog exclude={rows.filter((r) => r.look.kind === "character").map((r) => r.look.id)} onpick={(id) => void chatPhone.addCharacter(hostId, id)} onclose={() => (picking = false)} />

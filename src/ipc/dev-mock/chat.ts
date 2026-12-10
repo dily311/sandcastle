@@ -131,10 +131,7 @@ type Conv = Omit<Conversation_Serialize, "messageCount" | "lastMessageAt">;
 const convs: Conv[] = [];
 const chatPhoneChars: ChatPhoneContact[] = [];
 /** 대화방 폰의 출연진 연락처 찾기 (출연진 데이터는 settings.ts에 있어 그쪽이 채운다) */
-export const castLookup = {
-	find: (_id: string): { id: string; name: string } | undefined => undefined,
-	hasCast: (_characterId: string): boolean => false,
-};
+export const castLookup = { find: (_id: string): { id: string; name: string } | undefined => undefined };
 const messages: Message_Serialize[] = [];
 let pluginSetting = {
 	translate: { apiProfileId: null as string | null, targetLang: "", inputLang: "English", autoTranslate: false },
@@ -351,18 +348,29 @@ let quickReplySets = [
 const mockPrompts: Record<string, unknown> = {};
 const failedOnce = new Set<string>();
 
-const PHONE_GROUP_REPLIES = ["Seraphina: 눈 떴어요?\n어제 숲에서 쓰러져 있길래 데려왔어요\n카이: 나도 같이 옮겼거든?\nSeraphina: 네, 카이도요 ㅎㅎ"];
 const PHONE_REPLIES = ["눈 떴어요?\n어제 숲에서 쓰러져 있길래 데려왔어요", "괜찮아요 ㅎㅎ\n천천히 쉬어요", "지금 오두막이에요\n올 때 빵 좀 사다 줄래요?"];
+
+function memberName(m: { kind: string; id: string }) {
+	return m.kind === "cast" ? (castLookup.find(m.id)?.name ?? "?") : (characters.find((x) => x.id === m.id)?.name ?? "?");
+}
+/** 단체 채팅방이면 멤버 이름 */
+function groupNames(c: Conv | undefined): string[] | null {
+	const p = (c?.meta as { phone?: { contact?: { kind?: string }; group?: { members?: { kind: string; id: string }[] } } } | null)?.phone;
+	return p?.contact?.kind === "group" ? (p.group?.members ?? []).map(memberName) : null;
+}
 
 async function generate(convId: string, onEvent: { onmessage: (m: { chunk: string }) => void }) {
 	if (running.has(convId)) throw { code: "INVALID_INPUT", category: "VALIDATION", message: "이미 응답을 만드는 중", retryable: false };
 	const state = { cancelled: false };
 	running.set(convId, state);
 	const c = convs.find((c) => c.id === convId);
-	// 다인봇 호스트와의 폰 대화는 `이름: 대사` 줄로 (M67 단체 채팅 확인용)
-	const castContact = (c?.meta as { phone?: { contact?: { kind?: string } } } | null)?.phone?.contact?.kind === "cast";
-	const group = c?.mode === "phone" && !castContact && castLookup.hasCast(c.characterId);
-	const pool = c?.mode === "phone" ? (group ? PHONE_GROUP_REPLIES : PHONE_REPLIES) : REPLIES;
+	// 단체 채팅방 (M68): 멤버들이 `이름: 메시지` 줄로
+	const names = groupNames(c);
+	const pool = names
+		? [`${names[0]}: 다들 모였네?\n${names[1] ?? names[0]}: 응 나 왔어\n${names[0]}: ㅋㅋ 반가워`]
+		: c?.mode === "phone"
+			? PHONE_REPLIES
+			: REPLIES;
 	const text = pool[Math.floor(Math.random() * pool.length)];
 	let out = "";
 	try {
@@ -575,6 +583,25 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		const c = chatPhoneChars.find((x) => x.hostConversationId === hostConversationId && x.characterId === characterId);
 		if (c) c.status = String(status);
 		return null;
+	},
+	// 폰 단체 채팅방 (M68)
+	create_phone_group: ({ ownerKind, ownerId, hostConversationId, title, members }) => {
+		const list = members as { kind: string; id: string }[];
+		if (list.length < 2) throw new Error("단체 채팅방에는 두 명 이상을 초대하세요");
+		const host = hostConversationId ? conv(String(hostConversationId)) : null;
+		const owner = host ? { kind: "persona", id: host.personaId } : { kind: String(ownerKind), id: String(ownerId) };
+		const meta = { phone: { owner, contact: { kind: "group", id: uid("g") }, group: { members: list } } };
+		const charId = list.find((m) => m.kind === "character")?.id ?? host?.characterId ?? "";
+		const name = String(title).trim() || list.map((m) => memberName(m)).join(", ");
+		return view(addConv({ title: name, characterId: charId, personaId: owner.kind === "persona" ? owner.id : "min", mode: "phone", meta, hostConversationId: host?.id ?? null }, 0));
+	},
+	set_phone_group_members: ({ conversationId, members }) => {
+		const c = conv(String(conversationId));
+		if ((members as unknown[]).length < 2) throw new Error("단체 채팅방에는 두 명 이상을 초대하세요");
+		const meta = structuredClone((c.meta ?? {}) as { phone: { group: { members: unknown } } });
+		meta.phone.group.members = members;
+		c.meta = meta as never;
+		return view(c);
 	},
 	open_chat_phone_conversation: ({ hostConversationId, contactKind, contactId }) => {
 		const host = conv(String(hostConversationId));

@@ -23,7 +23,6 @@ let castMembers: any[] = [
 ];
 const castOff = new Set<string>();
 castLookup.find = (id) => castMembers.find((m) => m.id === id);
-castLookup.hasCast = (characterId) => castMembers.some((m) => m.characterId === characterId && m.enabled !== false);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Args = Record<string, any>;

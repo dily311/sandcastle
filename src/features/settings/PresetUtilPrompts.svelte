@@ -23,6 +23,7 @@
 		{ key: "phoneProfile", label: $_("settings.more3.utilSlotPhoneProfile"), vars: "{{char}}" },
 		{ key: "snsLinkMessenger", label: $_("settings.more3.utilSlotSnsLinkMessenger"), vars: "{{link_me}} · {{link_them}}" },
 		{ key: "phoneMessageTimes", label: $_("settings.more3.utilSlotPhoneMessageTimes"), vars: "" },
+		{ key: "phoneGroupChat", label: $_("settings.more3.utilSlotPhoneGroupChat"), vars: "{{names}} · {{user}}" },
 		{ key: "phoneLinkPhone", label: $_("settings.more3.utilSlotPhoneLinkPhone"), vars: "{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}" },
 		{ key: "phoneLinkChat", label: $_("settings.more3.utilSlotPhoneLinkChat"), vars: "{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}" },
 		{ key: "peekSummary", label: $_("settings.more3.utilSlotPeekSummary"), vars: "<summary>" },

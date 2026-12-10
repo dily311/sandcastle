@@ -478,6 +478,15 @@ pub fn phone_message_times(preset: &PresetPrompts) -> String {
     pick_in(preset, "phoneMessageTimes", |p| &p.phone_message_times, DEFAULT_PHONE_MESSAGE_TIMES)
 }
 
+/// 폰 단체 채팅방 (M68): {{names}} = 멤버 이름(쉼표), {{user}} = 폰 주인
+pub const DEFAULT_PHONE_GROUP_CHAT: &str = "[This is a group chat room in a messenger app. The members besides {{user}} are: {{names}}. Reply only as these members, never as {{user}}. Start every message line with the speaker's name and a colon, like `Name: message`. One or several members may reply in a natural order, and not everyone has to speak every turn. Members may talk to each other as well as to {{user}}, each in their own voice and personality. Keep each message short, like real texting.]";
+
+pub fn phone_group_chat(names: &str, user: &str, preset: &PresetPrompts) -> String {
+    pick_in(preset, "phoneGroupChat", |p| &p.phone_group_chat, DEFAULT_PHONE_GROUP_CHAT)
+        .replace("{{names}}", names)
+        .replace("{{user}}", user)
+}
+
 pub fn sns_link_feed(owner: &str) -> String {
     pick(|p| &p.sns_link_feed, DEFAULT_SNS_LINK_FEED).replace("{{owner}}", owner)
 }
@@ -575,6 +584,7 @@ impl PresetPrompts {
         "phoneLinkPhone",
         "snsLinkMessenger",
         "phoneMessageTimes",
+        "phoneGroupChat",
         "phoneLinkChat",
         "peekSummary",
         "peekSummaryLine",
@@ -670,6 +680,7 @@ pub fn defaults() -> AppPrompts {
         phone_clock: default_slot(DEFAULT_PHONE_CLOCK),
         sns_link_messenger: default_slot(DEFAULT_SNS_LINK_MESSENGER),
         phone_message_times: default_slot(DEFAULT_PHONE_MESSAGE_TIMES),
+        phone_group_chat: default_slot(DEFAULT_PHONE_GROUP_CHAT),
         sns_link_feed: default_slot(DEFAULT_SNS_LINK_FEED),
         phone_link_chat: default_slot(DEFAULT_PHONE_LINK_CHAT),
         peek_summary: default_slot(DEFAULT_PEEK_SUMMARY),

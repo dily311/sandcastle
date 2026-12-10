@@ -219,14 +219,14 @@
 	padding: 0;
 	overflow: visible;
 }
-.sc-phone-ui .inline-list .avatar {
+.sc-phone-ui .inline-list .avatar:not(.group-av .avatar) {
 	flex: 0 0 42px;
 	width: 42px !important;
 	height: 42px !important;
 	padding: 0;
 	margin: 0;
 }
-.sc-phone-ui:has(.kakao-tabs) .list:not(.inline-list) .avatar {
+.sc-phone-ui:has(.kakao-tabs) .list:not(.inline-list) .avatar:not(.group-av .avatar) {
 	flex: 0 0 46px;
 	width: 46px !important;
 	height: 46px !important;

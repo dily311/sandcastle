@@ -665,6 +665,13 @@ pub struct ChatTurn {
     pub delayed_until: Option<i64>,
 }
 
+/// 폰 단체 채팅방의 멤버 (M68): "character"(캐릭터) | "cast"(대화방 폰의 출연진)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct PhoneGroupMember {
+    pub kind: String,
+    pub id: String,
+}
+
 /// 폰 연락처. 주인(폰 주인)과 연락처가 각각 페르소나 또는 캐릭터
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, specta::Type)]
 #[serde(rename_all = "camelCase")]

@@ -150,7 +150,8 @@ class Library {
 	}
 
 	// ---- 대화 ----
-	private put(conv: Conversation) {
+	/** 받은 대화를 목록에 넣거나 바꿔 끼움 */
+	put(conv: Conversation) {
 		const i = this.conversations.findIndex((c) => c.id === conv.id);
 		if (i >= 0) this.conversations[i] = conv;
 		else this.conversations.unshift(conv);
