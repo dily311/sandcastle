@@ -139,6 +139,8 @@ export const commands = {
 	phoneGenerateProfile: (conversationId: string, prompt: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("phone_generate_profile", { conversationId, prompt }, options),
 	/**  그 캐릭터 × 페르소나의 약속 (시각 순) */
 	listAppointments: (characterId: string, personaId: string, options?: InvokeOptions) => __TAURI_INVOKE<Appointment_Serialize[]>("list_appointments", { characterId, personaId }, options),
+	/**  폰 일정 앱 (M57): 폰 주인(페르소나·캐릭터)의 모든 약속 (시각 순) */
+	listOwnerAppointments: (ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<Appointment_Serialize[]>("list_owner_appointments", { ownerKind, ownerId }, options),
 	/**  약속 적기·고치기 */
 	saveAppointment: (input: AppointmentInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Appointment_Serialize>("save_appointment", { input }, options),
 	/**  약속 지우기 (화면에서 확인) */

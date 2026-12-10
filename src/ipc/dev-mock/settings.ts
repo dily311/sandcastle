@@ -119,10 +119,14 @@ let proactiveSkip = false;
 // 약속 (5-O-6-2)
 const appointments: Record<string, unknown>[] = [
 	{ id: "ap1", characterId: "sera", personaId: "min", at: Date.now() + 26 * 3600_000, title: "역 앞에서 만나 약초 시장 가기", status: "planned", source: "user", conversationId: null, createdAt: 0, updatedAt: 0 },
+	{ id: "ap2", characterId: "aria", personaId: "min", at: Date.now() + 3 * 24 * 3600_000, title: "성문 앞에서 기사 서임식 보기", status: "planned", source: "ai", conversationId: null, createdAt: 0, updatedAt: 0 },
+	{ id: "ap3", characterId: "sera", personaId: "min", at: Date.now() - 2 * 24 * 3600_000, title: "숲 산책", status: "done", source: "user", conversationId: null, createdAt: 0, updatedAt: 0 },
 ];
 
 export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 	list_appointments: ({ characterId, personaId }) => appointments.filter((x) => x.characterId === characterId && x.personaId === personaId).sort((x, y) => (x.at as number) - (y.at as number)),
+	list_owner_appointments: ({ ownerKind, ownerId }) =>
+		appointments.filter((x) => (ownerKind === "character" ? x.characterId : x.personaId) === ownerId).sort((x, y) => (x.at as number) - (y.at as number)),
 	save_appointment: ({ input }) => {
 		const i = input as Record<string, unknown>;
 		const old = i.id ? appointments.find((x) => x.id === i.id) : undefined;

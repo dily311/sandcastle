@@ -19,6 +19,7 @@
 		"appMessages": "메시지",
 		"appContacts": "연락처",
 		"appPhotos": "사진",
+		"appCalendar": "일정",
 		"appCamera": "카메라",
 		"appSettings": "설정",
 		"backAria": "뒤로",
@@ -181,6 +182,17 @@
 		"hostBadgeFallback": "대화방",
 		"goToHostChat": "대화방으로 이동",
 		"openWindow": "새 창으로 열기"
+	},
+	"phoneCalendar": {
+		"title": "일정",
+		"today": "오늘",
+		"prevMonth": "이전 달",
+		"nextMonth": "다음 달",
+		"countAria": "약속 {count}개",
+		"emptyDay": "이날은 약속이 없습니다.",
+		"upcoming": "다가오는 약속",
+		"emptyUpcoming": "다가오는 약속이 없습니다.",
+		"hint": "약속은 대화의 약속 칸이나 AI 기록으로 추가됩니다."
 	},
 	"phoneExtra": {
 		"advancedSettingsHeading": "상세 설정 · 프롬프트",

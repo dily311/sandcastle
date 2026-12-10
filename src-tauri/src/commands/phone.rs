@@ -558,6 +558,19 @@ pub async fn list_appointments(
     Ok(crate::db::appointment::get_all_appointments(&state.db, &character_id, &persona_id).await?)
 }
 
+/// 폰 일정 앱 (M57): 폰 주인(페르소나·캐릭터)의 모든 약속 (시각 순)
+#[tauri::command]
+#[specta::specta]
+pub async fn list_owner_appointments(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    owner_kind: String,
+    owner_id: String,
+) -> Result<Vec<crate::models::appointment::Appointment>> {
+    plugins::require(&app, plugins::id::SCHEDULE)?;
+    Ok(crate::db::appointment::get_owner_appointments(&state.db, &owner_kind, &owner_id).await?)
+}
+
 /// 약속 적기·고치기
 #[tauri::command]
 #[specta::specta]

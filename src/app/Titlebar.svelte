@@ -210,6 +210,7 @@
 					contacts: $_("settings.chrome.phoneContacts"),
 					photos: $_("settings.chrome.phonePhotos"),
 					camera: $_("settings.chrome.phoneCamera"),
+					calendar: $_("settings.chrome.phoneCalendar"),
 					sns: $_("settings.chrome.phoneSns"),
 					x: $_("settings.chrome.phoneX"),
 					internet: $_("settings.chrome.phoneInternet"),

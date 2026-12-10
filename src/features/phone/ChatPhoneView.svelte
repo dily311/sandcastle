@@ -4,13 +4,14 @@
 	// SNS는 대화방마다 따로 피드 (계정 = 이 폰의 연락처, 대화 내용은 넣지 않음)
 	import { _ } from "svelte-i18n";
 	import { untrack } from "svelte";
-	import { Aperture, BookOpen, Camera, ChevronLeft, Contact, EyeOff, Globe, Image as ImageIcon, MessageCircle, Pencil, Plus, Search, Settings, Trash2, UserPlus, Users } from "@lucide/svelte";
+	import { Aperture, BookOpen, CalendarDays, Camera, ChevronLeft, Contact, EyeOff, Globe, Image as ImageIcon, MessageCircle, Pencil, Plus, Search, Settings, Trash2, UserPlus, Users } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import SnsApp from "./sns/SnsApp.svelte";
 	import XApp from "./sns/XApp.svelte";
 	import ThreadicApp from "./sns/ThreadicApp.svelte";
 	import PhoneAlbum from "./PhoneAlbum.svelte";
 	import PhoneCamera from "./PhoneCamera.svelte";
+	import PhoneCalendar from "./PhoneCalendar.svelte";
 	import PhoneDefaults from "./PhoneDefaults.svelte";
 	import PhoneDataSection from "./PhoneDataSection.svelte";
 	import { Avatar, ContextMenu, HelpTip, type MenuItem } from "$shared/ui";
@@ -42,7 +43,7 @@
 
 	let room = $state<Conversation | null>(null);
 	/** 폰 화면: 홈 또는 앱 하나 */
-	type Screen = "home" | "messages" | "contacts" | "sns" | "x" | "internet" | "photos" | "camera" | "settings";
+	type Screen = "home" | "messages" | "contacts" | "sns" | "x" | "internet" | "photos" | "camera" | "calendar" | "settings";
 	let screen = $state<Screen>("home");
 	/** 이 대화방 폰의 사진첩 (전역 폰 사진첩과 섞이지 않게) */
 	const album = $derived(`room:${conv.id}`);
@@ -211,6 +212,7 @@
 				<button class="app" onclick={() => (screen = "messages")}><span class="ic msg"><MessageCircle /></span>{$_("phoneUi.appMessages")}</button>
 				<button class="app" onclick={() => (screen = "contacts")}><span class="ic contact"><Contact /></span>{$_("phoneUi.appContacts")}</button>
 				<button class="app" onclick={() => (screen = "photos")}><span class="ic photos"><ImageIcon /></span>{$_("phoneUi.appPhotos")}</button>
+				{#if plugins.on("schedule")}<button class="app" onclick={() => (screen = "calendar")}><span class="ic calendar"><CalendarDays /></span>{$_("phoneUi.appCalendar")}</button>{/if}
 				{#if plugins.on("imagegen")}<button class="app" onclick={() => (screen = "camera")}><span class="ic camera"><Camera /></span>{$_("phoneUi.appCamera")}</button>{/if}
 				<button class="app" onclick={() => (screen = "sns")}><span class="ic sns"><Aperture /></span>{$_("phoneSns.appName")}</button>
 				<button class="app" onclick={() => (screen = "x")}>
@@ -232,6 +234,8 @@
 		<div class="app-screen"><ThreadicApp owner={ownerWho} host={conv.id} onback={() => (screen = "home")} /></div>
 	{:else if screen === "photos"}
 		<div class="app-screen"><PhoneAlbum {album} chatIds={chatPhone.chats(hostId).map((c) => c.id)} onback={() => (screen = "home")} oncamera={plugins.on("imagegen") ? () => (screen = "camera") : undefined} /></div>
+	{:else if screen === "calendar" && ownerWho}
+		<div class="app-screen"><PhoneCalendar owner={ownerWho} onback={() => (screen = "home")} /></div>
 	{:else if screen === "camera"}
 		<div class="app-screen"><PhoneCamera {album} onback={() => (screen = "home")} onalbum={() => (screen = "photos")} /></div>
 	{:else if screen === "settings"}
@@ -383,6 +387,9 @@
 	}
 	.camera {
 		background: #2c2c2e;
+	}
+	.calendar {
+		background: linear-gradient(160deg, #ff8a7a, #e5484d 60%, #c22f3a);
 	}
 	.sns {
 		background: linear-gradient(45deg, #f9ce34, #ee2a7b 50%, #6228d7);

@@ -19,6 +19,7 @@
 		"appMessages": "Messages",
 		"appContacts": "Contacts",
 		"appPhotos": "Photos",
+		"appCalendar": "Calendar",
 		"appCamera": "Camera",
 		"appSettings": "Settings",
 		"backAria": "Back",
@@ -181,6 +182,17 @@
 		"hostBadgeFallback": "Chat",
 		"goToHostChat": "Go to chat",
 		"openWindow": "Open in new window"
+	},
+	"phoneCalendar": {
+		"title": "Calendar",
+		"today": "Today",
+		"prevMonth": "Previous month",
+		"nextMonth": "Next month",
+		"countAria": "{count} appointments",
+		"emptyDay": "No appointments on this day.",
+		"upcoming": "Upcoming",
+		"emptyUpcoming": "No upcoming appointments.",
+		"hint": "Appointments are added from a chat's appointment section or recorded by the AI."
 	},
 	"phoneExtra": {
 		"advancedSettingsHeading": "Advanced Settings & Prompts",

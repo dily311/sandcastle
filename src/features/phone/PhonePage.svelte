@@ -4,7 +4,8 @@
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { lastAt } from "$features/character/library.svelte";
 	import { onMount } from "svelte";
-	import { Aperture, Camera, Globe, Image as ImageIcon } from "@lucide/svelte";
+	import { Aperture, CalendarDays, Camera, Globe, Image as ImageIcon } from "@lucide/svelte";
+	import PhoneCalendar from "./PhoneCalendar.svelte";
 	import SnsApp from "./sns/SnsApp.svelte";
 	import XApp from "./sns/XApp.svelte";
 	import ThreadicApp from "./sns/ThreadicApp.svelte";
@@ -330,6 +331,7 @@
 					</button>
 					<button class="app" onclick={() => go("contacts")}><span class="ic contact"><Contact /></span>{$_("phoneUi.appContacts")}</button>
 					<button class="app" onclick={() => go("photos")}><span class="ic photos"><ImageIcon /></span>{$_("phoneUi.appPhotos")}</button>
+					{#if plugins.on("schedule")}<button class="app" onclick={() => go("calendar")}><span class="ic calendar"><CalendarDays /></span>{$_("phoneUi.appCalendar")}</button>{/if}
 					{#if plugins.on("imagegen")}<button class="app" onclick={() => go("camera")}><span class="ic camera"><Camera /></span>{$_("phoneUi.appCamera")}</button>{/if}
 					<button class="app" onclick={() => go("sns")}><span class="ic sns"><Aperture /></span>{$_("phoneSns.appName")}</button>
 					<button class="app" onclick={() => go("x")}>
@@ -357,6 +359,8 @@
 			<XApp owner={phone.prefs.owner ?? { kind: owner.kind, id: owner.id }} onback={() => go("home")} />
 		{:else if screen === "internet"}
 			<ThreadicApp owner={phone.prefs.owner ?? { kind: owner.kind, id: owner.id }} onback={() => go("home")} />
+		{:else if screen === "calendar"}
+			<PhoneCalendar owner={phone.prefs.owner ?? { kind: owner.kind, id: owner.id }} onback={() => go("home")} />
 		{:else if screen === "camera"}
 			<PhoneCamera album={albumKey} onback={() => go("home")} onalbum={() => go("photos")} />
 		{:else if screen === "room" && room}
@@ -774,6 +778,9 @@
 	}
 	.camera {
 		background: #2c2c2e;
+	}
+	.calendar {
+		background: linear-gradient(160deg, #ff8a7a, #e5484d 60%, #c22f3a);
 	}
 	.sns {
 		background: linear-gradient(45deg, #f9ce34, #ee2a7b 50%, #6228d7);

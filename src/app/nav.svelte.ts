@@ -1,5 +1,5 @@
 // 앱 전체 화면 이동 기록 (타이틀바 앞으로/뒤로, Alt+←/→, 마우스 옆 버튼)
-export type PhoneApp = "home" | "messages" | "contacts" | "photos" | "camera" | "settings" | "sns" | "x" | "internet";
+export type PhoneApp = "home" | "messages" | "contacts" | "photos" | "camera" | "calendar" | "settings" | "sns" | "x" | "internet";
 
 export type Route =
 	| { page: "home" }
