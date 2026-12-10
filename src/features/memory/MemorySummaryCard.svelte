@@ -15,7 +15,7 @@
 	import { RunningTask } from "./runningTask.svelte";
 	import RelationMapDialog from "./RelationMapDialog.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
-	import { cachedTranslations, translateText } from "$shared/stores/aiTools.svelte";
+	import { memoryTranslate } from "./memoryTranslate.svelte";
 
 	let { conv, onopen, onchanged }: { conv: Conversation; onopen?: (conversationId: string, messageId: string) => void; onchanged?: () => void } = $props();
 
@@ -33,30 +33,13 @@
 	let relStart = $state<string | null>(null);
 	const hasRelations = $derived(!!st?.chunks.some((c) => c.relations?.length));
 	// ---- 번역해서 보기 (M65): 줄거리·조각 글을 내 언어로. 번역 기능이 켜졌을 때만, 누를 때만 요금 (이미 번역한 문장은 캐시에서) ----
-	let showTr = $state(false);
-	let trBusy = $state(false);
-	let tr = $state<Record<string, string>>({});
-	const shownText = (t: string) => (showTr && tr[t]) || t;
-	async function toggleTranslate() {
-		if (showTr) {
-			showTr = false;
-			return;
-		}
-		const texts = [...new Set([last ? last.rollup.trim() || last.text : "", ...(st?.chunks.map((c) => c.text) ?? [])].filter((t) => t.trim()))];
-		tr = { ...tr, ...(await cachedTranslations(texts)) };
-		showTr = true;
-		trBusy = true;
-		try {
-			for (const t of texts) {
-				if (!showTr) break;
-				if (!tr[t]) tr[t] = await translateText(t);
-			}
-		} catch {
-			/* 토스트는 call이 띄움 — 번역된 것까지만 보임 */
-		} finally {
-			trBusy = false;
-		}
-	}
+	//   (메모리 탭 공용 스위치 — 장기기억·단기기억 카드와 함께. 번역은 뒤에서 끝까지, 스위치는 보기만 바꿈)
+	const shownText = (t: string) => memoryTranslate.text(t);
+	onMount(() => memoryTranslate.register(() => [last ? last.rollup.trim() || last.text : "", ...(st?.chunks.map((c) => c.text) ?? [])]));
+	$effect(() => {
+		void st;
+		memoryTranslate.refresh();
+	});
 	function openRelations(id: string | null) {
 		relStart = id;
 		relOpen = true;
@@ -206,7 +189,7 @@
 					<span class="grow"></span>
 					{#if last.prevRollup != null}<Button size="sm" variant="ghost" onclick={undoRollup}>{$_("memoryStory.undoBtn")}</Button>{/if}
 					{#if plugins.on("translate") && !editing}
-						<IconButton size="sm" label={showTr ? $_("memoryStory.showOriginal") : $_("memoryStory.translateBtn")} aria-pressed={showTr} disabled={trBusy && !showTr} onclick={toggleTranslate}><Languages size={14} /></IconButton>
+						<IconButton size="sm" label={memoryTranslate.show ? $_("memoryStory.showOriginal") : $_("memoryStory.translateBtn")} active={memoryTranslate.show} aria-pressed={memoryTranslate.show} onclick={() => memoryTranslate.toggle()}><Languages size={14} /></IconButton>
 					{/if}
 					{#if editing}
 						<IconButton size="sm" label={$_("memoryStory.rollupDone")} onclick={() => (editing = false)}><Check size={16} /></IconButton>
@@ -227,7 +210,7 @@
 					/>
 				{:else}
 					<p class="rollup-text">{shownText(last.rollup.trim() || last.text)}</p>
-					{#if showTr && trBusy}<p class="note">{$_("memoryStory.translating")}</p>{/if}
+					{#if memoryTranslate.show && memoryTranslate.busy}<p class="note">{$_("memoryStory.translating")}</p>{/if}
 				{/if}
 				{#if st.chunks.length}
 					<p class="sub">{$_("memoryStory.chunksHeading", { values: { count: st.chunks.length } })}</p>

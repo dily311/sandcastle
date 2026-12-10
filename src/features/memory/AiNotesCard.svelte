@@ -2,11 +2,14 @@
 	// AI 메모 (M49): 답변을 쓰는 AI가 남긴 전환점·목표·규칙과 직접 쓴 메모를 카드로. 메시지 meta.memoryNotes와 대화 meta.manualNotes를 모아 보여준다.
 	// 고치기·지우기·고정·순서는 메모 id로. 고정은 찾기 쉽게 위로 모으는 표시일 뿐(종류+키에 걸려 같은 키를 다시 써도 이어짐). AI 호출 없음.
 	import { _ } from "svelte-i18n";
-	import { ArrowDown, ArrowUp, Check, ChevronRight, CornerDownRight, Pencil, Pin, PinOff, Plus, Trash2, X } from "@lucide/svelte";
+	import { onMount } from "svelte";
+	import { ArrowDown, ArrowUp, Check, ChevronRight, CornerDownRight, Languages, Pencil, Pin, PinOff, Plus, Trash2, X } from "@lucide/svelte";
 	import type { AiNoteRow_Serialize, AiNotesView_Serialize, NoteKind } from "$ipc/bindings";
 	import { Badge, Button, Dialog, Field, HelpTip, IconButton, Input, Select, Textarea } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import type { Conversation } from "$features/character/library.svelte";
+	import { memoryTranslate } from "./memoryTranslate.svelte";
+	import { plugins } from "$shared/stores/plugins.svelte";
 
 	let {
 		conv,
@@ -28,6 +31,14 @@
 	const KINDS: NoteKind[] = ["goal", "rule", "turn"];
 	const kindOptions = $derived(KINDS.map((k) => ({ value: k, label: $_(`aiNotes.kind.${k}`) })));
 	const rows = $derived(view?.notes ?? []);
+	// 번역해서 보기 (M66): 메모리 탭 공용 스위치
+	onMount(() =>
+		memoryTranslate.register(() => [...rows.map((r) => r.live.note.text), ...(view?.ended ?? []).map((e) => e.note.text), ...(view?.dropped ?? []).map((d) => d.note.text ?? "")]),
+	);
+	$effect(() => {
+		void view;
+		memoryTranslate.refresh();
+	});
 	// 고정한 것은 맨 위에 따로. 나머지는 직접 쓴 것(정한 차례) → AI 메모 종류별 (프롬프트 블록과 같은 차례)
 	const pinned = $derived(rows.filter((r) => r.live.pinned));
 	const manual = $derived(
@@ -94,7 +105,7 @@
 		{#if editing === n.id}
 			<Textarea bind:value={editText} autosize rows={2} aria-label={$_("aiNotes.editLabel")} />
 		{:else}
-			<p class="text">{n.text}</p>
+			<p class="text">{memoryTranslate.text(n.text)}</p>
 		{/if}
 		<div class="card-foot">
 			<code class="ident">{n.kind}:{n.key}</code>
@@ -137,6 +148,9 @@
 		</button>
 		<HelpTip text={$_("aiNotes.hint")} />
 		<span class="grow"></span>
+		{#if plugins.on("translate")}
+			<IconButton size="sm" label={memoryTranslate.show ? $_("memoryStory.showOriginal") : $_("memoryStory.translateBtn")} active={memoryTranslate.show} aria-pressed={memoryTranslate.show} onclick={() => memoryTranslate.toggle()}><Languages /></IconButton>
+		{/if}
 		<Button size="sm" variant="secondary" onclick={openAdd}>{#snippet icon()}<Plus />{/snippet}{$_("aiNotes.addOpen")}</Button>
 	</div>
 	{#if open}
@@ -159,7 +173,7 @@
 							<Badge tone={e.reason === "completed" ? "success" : e.reason === "failed" ? "danger" : "neutral"}>{$_(`aiNotes.end.${e.reason}`)}</Badge>
 							{#if e.into}<Badge>{$_("aiNotes.endedInto", { values: { key: e.into } })}</Badge>{/if}
 						</div>
-						<p class="text">{e.note.text}</p>
+						<p class="text">{memoryTranslate.text(e.note.text)}</p>
 						<div class="card-foot">
 							<code class="ident">{e.note.kind}:{e.note.key}</code>
 							{#if e.messageId && onopen}
@@ -181,7 +195,7 @@
 						<div class="badges">
 							<Badge tone="warning">{$_(`aiNotes.reason.${d.note.reason}`, { default: d.note.reason })}</Badge>
 						</div>
-						<p class="text">{d.note.text || "—"}</p>
+						<p class="text">{d.note.text ? memoryTranslate.text(d.note.text) : "—"}</p>
 						<div class="card-foot">
 							<code class="ident">{d.note.kind ?? "?"}:{d.note.key}</code>
 							{#if onopen}

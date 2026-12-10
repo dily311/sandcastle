@@ -1,12 +1,15 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
+	import { onMount } from "svelte";
 	// 기억 그래프 목록 뷰 (5-P-2, 5-P-10, ADR-042):
 	// - 현재 대화 + phoneLink 상대 shared + SNS 기억 조회, 출처 배지 표시
 	// - 이중 시간축(사실 유효 시간 validFromStory/validUntilStory vs 시스템 기록 시간 createdAt/updatedAt) 구분 표시·편집
 	// - 변경 이력(memory_node_revisions) 조회 및 과거 리비전 복원, 대체된(superseded) 노드 재활성화
 	// - ContextMeter 회상 히트 클릭 시 해당 노드로 스크롤·강조 점프
-	import { ArrowUpRight, Check, Columns3, Ellipsis, History, Lock, LockOpen, Pencil, Pin, PinOff, ListFilter, Plus, RotateCcw, Search, Link2, Unlink2, Trash2, Undo2, X } from "@lucide/svelte";
+	import { ArrowUpRight, Check, Columns3, Ellipsis, History, Languages, Lock, LockOpen, Pencil, Pin, PinOff, ListFilter, Plus, RotateCcw, Search, Link2, Unlink2, Trash2, Undo2, X } from "@lucide/svelte";
 	import MemoryBoard from "./MemoryBoard.svelte";
+	import { memoryTranslate } from "./memoryTranslate.svelte";
+	import { plugins } from "$shared/stores/plugins.svelte";
 	import type {
 		MemoryFrame,
 		MemoryNode,
@@ -85,6 +88,12 @@
 	let loadingHistory = $state(false);
 
 	const filteredNodes = $derived(staleOnly ? nodes.filter((n) => n.sourceStale) : nodes);
+	// 번역해서 보기 (M66): 메모리 탭 공용 스위치
+	onMount(() => memoryTranslate.register(() => filteredNodes.map((n) => n.content)));
+	$effect(() => {
+		void filteredNodes;
+		memoryTranslate.refresh();
+	});
 
 	const proposalsByTarget = $derived.by(() => {
 		const map = new Map<string, MemoryProposal[]>();
@@ -496,6 +505,9 @@
 		{#if onsearch}
 			<IconButton size="sm" label={$_("extraTools.mgSearchBtn")} onclick={onsearch}><Search size={16} /></IconButton>
 		{/if}
+		{#if plugins.on("translate")}
+			<IconButton size="sm" label={memoryTranslate.show ? $_("memoryStory.showOriginal") : $_("memoryStory.translateBtn")} active={memoryTranslate.show} aria-pressed={memoryTranslate.show} onclick={() => memoryTranslate.toggle()}><Languages size={16} /></IconButton>
+		{/if}
 		<IconButton size="sm" label={$_("extraTools.mgFilterBtn")} active={filtersOpen || filtered} onclick={() => (filtersOpen = !filtersOpen)}><ListFilter size={16} /></IconButton>
 		<IconButton size="sm" label={$_("extraTools.mgBoardBtn")} onclick={() => (boardOpen = true)}><Columns3 size={16} /></IconButton>
 		<IconButton size="sm" label={$_("extraTools.mgAddBtn")} active={adding} onclick={() => (adding = !adding)}><Plus size={16} /></IconButton>
@@ -651,7 +663,7 @@
 							</div>
 						</div>
 					{:else}
-						<p class="mg-content">{n.content}</p>
+						<p class="mg-content">{memoryTranslate.text(n.content)}</p>
 						<div class="mg-time-row">
 							<span>{metaOf(n)}</span>
 							{#if validSpan}
