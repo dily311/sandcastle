@@ -907,7 +907,9 @@ async fn compute_context(
     if let Some(a) = app {
         apply_preview_turn_rules(a, db, &conv, &me, &other, &mut context).await;
         if matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {
-            context.system_rules.extend(phone_sides::group_rule(&me, &other, &preset_prompts));
+            context
+                .system_rules
+                .extend(phone_sides::group_rule(conv.meta.as_ref(), &me, &other, &preset_prompts));
         }
         // 메신저 보낸 시각 (M61): 보내기와 같게
         if matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {

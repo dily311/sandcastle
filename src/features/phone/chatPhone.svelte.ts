@@ -162,9 +162,9 @@ export function authorLook(kind: string, id: string | null | undefined): Look | 
 
 // ---- 단체 채팅방 (M68): 방을 만들고 친구(캐릭터·대화방 폰의 출연진)를 초대한다 ----
 
-/** 단체 채팅방 멤버 */
+/** 단체 채팅방 멤버 (캐릭터 폰이면 페르소나도) */
 export interface GroupMember {
-	kind: "character" | "cast";
+	kind: "character" | "cast" | "persona";
 	id: string;
 }
 
@@ -172,7 +172,12 @@ export interface GroupMember {
 export function groupMembers(c: Conversation | null | undefined): GroupMember[] | null {
 	const p = (c?.meta as { phone?: { contact?: { kind?: string }; group?: { members?: GroupMember[] } } } | null)?.phone;
 	if (p?.contact?.kind !== "group") return null;
-	return (p.group?.members ?? []).filter((m) => (m.kind === "character" || m.kind === "cast") && !!m.id);
+	return (p.group?.members ?? []).filter((m) => (m.kind === "character" || m.kind === "cast" || m.kind === "persona") && !!m.id);
+}
+
+/** 단체 채팅방에 나(폰 주인)도 있는가 (M69). 빼면 멤버끼리 대화하고 나는 지켜보기만 */
+export function groupWithOwner(c: Conversation | null | undefined): boolean {
+	return (c?.meta as { phone?: { group?: { withOwner?: boolean } } } | null)?.phone?.group?.withOwner !== false;
 }
 
 /** 멤버 한 사람의 표시 정보 (지워졌으면 undefined) */
@@ -182,8 +187,8 @@ export function memberLook(m: GroupMember): Look | undefined {
 		if (!c) void chatPhone.ensureCast(m.id);
 		return c ? castLook(c) : undefined;
 	}
-	const w = lookup({ kind: "character", id: m.id });
-	return w ? { ...w, kind: "character" } : undefined;
+	const w = lookup({ kind: m.kind, id: m.id });
+	return w ? { ...w } : undefined;
 }
 
 /** 단체 채팅방의 표시 정보: 이름은 방 제목, 설명은 멤버 이름 */
@@ -201,14 +206,13 @@ export function roomLook(c: Conversation): Look | undefined {
 	return w ? { ...w } : undefined;
 }
 
-/** 초대할 수 있는 사람: 전역 폰은 캐릭터 친구(다인봇 제외), 대화방 폰은 그 대화방의 캐릭터 연락처와 출연진 */
+/** 채팅방에 부를 수 있는 사람: 전역 폰은 캐릭터(다인봇 제외, 캐릭터 폰이면 다른 캐릭터와 페르소나), 대화방 폰은 그 대화방의 캐릭터 연락처와 출연진 */
 export async function groupCandidates(hostId: string | null): Promise<Look[]> {
 	if (!hostId) {
-		return phone.contacts
-			.filter((c) => c.contactKind === "character" && !isMultiBotChar(library.character(c.contactId)))
-			.map((c) => lookup({ kind: "character", id: c.contactId }))
-			.filter((w) => !!w)
-			.map((w) => ({ ...w, kind: "character" as const }));
+		const o = phone.prefs.owner;
+		const chars = library.characters.filter((c) => !(o?.kind === "character" && o.id === c.id) && !isMultiBotChar(c)).map((c) => lookup({ kind: "character", id: c.id }));
+		const personas = o?.kind === "character" ? library.personas.map((p) => lookup({ kind: "persona", id: p.id })) : [];
+		return [...chars, ...personas].filter((w) => !!w).map((w) => ({ ...w }));
 	}
 	const [chars, cast] = await Promise.all([
 		call(commands.listChatPhoneContacts(hostId), { ...src, silent: true }).catch(() => [] as ChatPhoneContact[]),
@@ -231,17 +235,17 @@ export async function groupCandidates(hostId: string | null): Promise<Look[]> {
 }
 
 /** 단체 채팅방 만들기. `hostId`가 있으면 그 대화방 폰(주인은 대화방의 페르소나), 없으면 전역 폰 주인 */
-export async function createGroup(hostId: string | null, title: string, members: GroupMember[]): Promise<Conversation | null> {
+export async function createGroup(hostId: string | null, title: string, members: GroupMember[], withOwner = true): Promise<Conversation | null> {
 	const o = hostId ? { kind: "persona", id: "" } : phone.prefs.owner;
 	if (!o) return null;
-	const conv = await call(commands.createPhoneGroup(o.kind, o.id, hostId, title, members), src);
+	const conv = await call(commands.createPhoneGroup(o.kind, o.id, hostId, title, members, withOwner), src);
 	library.put(conv);
 	return conv;
 }
 
 /** 단체 채팅방 멤버 바꾸기 (초대·내보내기) */
-export async function setGroupMembers(convId: string, members: GroupMember[]): Promise<Conversation> {
-	const conv = await call(commands.setPhoneGroupMembers(convId, members), src);
+export async function setGroupMembers(convId: string, members: GroupMember[], withOwner: boolean): Promise<Conversation> {
+	const conv = await call(commands.setPhoneGroupMembers(convId, members, withOwner), src);
 	library.put(conv);
 	return conv;
 }

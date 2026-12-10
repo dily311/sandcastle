@@ -66,7 +66,9 @@ impl ChatManager {
         if matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {
             let stickers = super::super::phone_extras::sticker_names(app);
             context.system_rules.push(super::super::phone_extras::rule(&other.name, &me.name, &stickers));
-            context.system_rules.extend(phone_sides::group_rule(&me, &other, &preset_prompts));
+            context
+                .system_rules
+                .extend(phone_sides::group_rule(conv.meta.as_ref(), &me, &other, &preset_prompts));
         }
         let var_defs = ai_var_defs(app, db, &conv.character_id).await;
         let base_vars = super::super::vars::current_vars(conv.meta.as_ref());

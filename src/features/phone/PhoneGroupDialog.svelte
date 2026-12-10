@@ -1,5 +1,6 @@
 <script lang="ts">
-	// 단체 채팅방 만들기·초대 (M68): 방 이름(만들 때)과 초대할 친구를 고른다. 둘 이상이어야 방이 됨
+	// 채팅방 추가·초대 (M68·M69): 나와 대화 상대를 고른다.
+	// 나 + 한 사람 = 1:1 대화, 그 밖에는 단체 채팅방. 나를 빼면 멤버끼리 대화하고 나는 지켜보기만 (둘 이상 필요)
 	import { _ } from "svelte-i18n";
 	import { Avatar, Button, Dialog, Input } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
@@ -8,16 +9,21 @@
 
 	let {
 		candidates,
+		me,
 		initial = [],
+		initialWithOwner = true,
 		editing = false,
 		onsave,
 		onclose,
 	}: {
 		candidates: Look[];
+		/** 폰 주인 (빼면 지켜보기 방) */
+		me: Look | null | undefined;
 		initial?: GroupMember[];
-		/** 이미 있는 방의 멤버 바꾸기 (이름 칸 없음) */
+		initialWithOwner?: boolean;
+		/** 이미 있는 단체 채팅방의 멤버 바꾸기 (이름 칸 없음, 늘 단체) */
 		editing?: boolean;
-		onsave: (title: string, members: GroupMember[]) => Promise<unknown> | unknown;
+		onsave: (title: string, members: GroupMember[], withOwner: boolean) => Promise<unknown> | unknown;
 		onclose: () => void;
 	} = $props();
 
@@ -27,9 +33,14 @@
 	let busy = $state(false);
 	// svelte-ignore state_referenced_locally
 	let picked = $state<string[]>(initial.map((m) => `${m.kind}:${m.id}`));
-	const people = $derived(candidates.filter((c) => c.kind === "character" || c.kind === "cast"));
+	// svelte-ignore state_referenced_locally
+	let withMe = $state(initialWithOwner);
+	const people = $derived(candidates.filter((c) => c.kind !== "group"));
 	const shown = $derived(q.trim() ? people.filter((c) => c.name.toLowerCase().includes(q.trim().toLowerCase())) : people);
 	const key = (c: Look) => `${c.kind}:${c.id}`;
+	/** 1:1 대화가 되는가 (만들 때만) */
+	const single = $derived(!editing && withMe && picked.length === 1);
+	const ok = $derived(single || picked.length >= 2);
 	function toggle(c: Look) {
 		const k = key(c);
 		picked = picked.includes(k) ? picked.filter((x) => x !== k) : [...picked, k];
@@ -41,7 +52,7 @@
 			.map((c) => ({ kind: c.kind as GroupMember["kind"], id: c.id }));
 		busy = true;
 		try {
-			await onsave(title.trim(), members);
+			await onsave(title.trim(), members, withMe);
 			open = false;
 			onclose();
 		} finally {
@@ -51,14 +62,23 @@
 </script>
 
 <Dialog bind:open title={editing ? $_("phoneUi.groupEditTitle") : $_("phoneUi.groupNewTitle")} size="sm" {onclose}>
-	{#if !editing}
+	{#if !editing && !single && picked.length >= 2}
 		<Input bind:value={title} placeholder={$_("phoneUi.groupNamePlaceholder")} aria-label={$_("phoneUi.groupNameAria")} />
 	{/if}
 	{#if people.length > 6}
 		<Input bind:value={q} placeholder={$_("phoneUi.searchFriendPlaceholder")} aria-label={$_("phoneUi.searchFriendAria")} />
 	{/if}
-	<p class="count">{$_("phoneUi.groupPicked", { values: { count: picked.length } })}</p>
+	<p class="count">{withMe ? $_("phoneUi.groupPicked", { values: { count: picked.length } }) : $_("phoneUi.groupWatchHint")}</p>
 	<ul>
+		{#if me}
+			<li class="me">
+				<button type="button" role="checkbox" aria-checked={withMe} class:on={withMe} onclick={() => (withMe = !withMe)}>
+					<Avatar name={me.name} src={fileSrc(me.avatar)} fit={me.avatarFit ?? undefined} color={me.color ?? undefined} size={32} />
+					<span class="name">{me.name} <small>{$_("phoneUi.groupMe")}</small></span>
+					<span class="tick">{#if withMe}<Check />{/if}</span>
+				</button>
+			</li>
+		{/if}
 		{#each shown as c (key(c))}
 			{@const on = picked.includes(key(c))}
 			<li>
@@ -74,7 +94,7 @@
 	</ul>
 	{#snippet footer()}
 		<Button onclick={() => ((open = false), onclose())}>{$_("common.cancel")}</Button>
-		<Button variant="primary" disabled={picked.length < 2 || busy} onclick={() => void save()}>{editing ? $_("common.save") : $_("phoneUi.groupCreate")}</Button>
+		<Button variant="primary" disabled={!ok || busy} onclick={() => void save()}>{editing ? $_("common.save") : single ? $_("phoneUi.groupStart") : $_("phoneUi.groupCreate")}</Button>
 	{/snippet}
 </Dialog>
 
@@ -92,6 +112,14 @@
 		padding: 0;
 		list-style: none;
 		overflow: auto;
+	}
+	.me {
+		margin-bottom: var(--space-1);
+		padding-bottom: var(--space-1);
+		border-bottom: 1px solid var(--border);
+	}
+	small {
+		color: var(--text-muted);
 	}
 	button {
 		display: flex;

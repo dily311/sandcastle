@@ -87,8 +87,13 @@
 	async function openGroupNew() {
 		groupNew = await groupCandidates(hostId);
 	}
-	async function saveGroup(title: string, members: GroupMember[]) {
-		const c = await createGroup(hostId, title, members);
+	async function saveGroup(title: string, members: GroupMember[], withOwner: boolean) {
+		const m = members[0];
+		if (withOwner && members.length === 1 && m.kind !== "persona") {
+			room = await chatPhone.open(hostId, m.kind, m.id);
+			return;
+		}
+		const c = await createGroup(hostId, title, members, withOwner);
 		if (c) room = c;
 	}
 	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[] } | null>(null);
@@ -308,7 +313,7 @@
 				<div class="app-bar">
 					<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (screen = "home")}><ChevronLeft /></button>
 					<h2 class="grow">{$_("phoneUi.chatsTitle")}</h2>
-					<button class="plain" aria-label={$_("phoneUi.groupNewTitle")} title={$_("phoneUi.groupNewTitle")} onclick={() => void openGroupNew()}><Users /></button>
+					<button class="plain" aria-label={$_("phoneUi.groupNewTitle")} title={$_("phoneUi.groupNewTitle")} onclick={() => void openGroupNew()}><Plus /></button>
 				</div>
 				<ul class="list">
 					{#each chatRows as { c, look } (c.id)}
@@ -348,7 +353,7 @@
 	<CastImportDialog bind:open={importing} owner={{ conversationId: conv.id }} ondone={() => void chatPhone.load(hostId)} />
 {/if}
 {#if groupNew}
-	<PhoneGroupDialog candidates={groupNew} onsave={saveGroup} onclose={() => (groupNew = null)} />
+	<PhoneGroupDialog candidates={groupNew} me={owner} onsave={saveGroup} onclose={() => (groupNew = null)} />
 {/if}
 {#if picking}
 	<PhoneCharacterPickDialog exclude={rows.filter((r) => r.look.kind === "character").map((r) => r.look.id)} onpick={(id) => void chatPhone.addCharacter(hostId, id)} onclose={() => (picking = false)} />

@@ -233,6 +233,7 @@ const base: Record<string, Handler> = {
 			snsReply: d("You are {{author}} on Instagram. {{owner}} just left the last comment on your post below."),
 			snsLinkMessenger: d("[Recent SNS activity of {{link_them}} and {{link_me}} on this phone — reference only.]"),
 			snsLinkFeed: d("[Recent private messages between {{owner}} and these accounts — reference only.]"),
+			phoneGroupWatch: d("[Group chat between {{names}}. {{user}} only reads along. Start every line with `Name: message`.]"),
 			phoneGroupChat: d("[This is a group chat room. Members besides {{user}}: {{names}}. Start every line with `Name: message`.]"),
 			phoneMessageTimes: d("[Each message in this chat history starts with the time it was sent, like [12-10 14:32]. Never write such a time stamp in your own reply.]"),
 			snsReact: d("{{owner}} just posted the Instagram post below. Write how people react, as one JSON object."),

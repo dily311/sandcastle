@@ -246,12 +246,17 @@ async fn group_room_sides_are_all_members() {
     assert!(other.description.contains("Mina: barista at the corner cafe"));
     assert!(swap);
     let preset = crate::service::app_prompts::PresetPrompts::default();
-    let rule = group_rule(&me, &other, &preset).unwrap();
+    let rule = group_rule(Some(&meta), &me, &other, &preset).unwrap();
     assert!(rule.contains("Aria, Mina") && !rule.contains("{{"));
+    // 나를 뺀 방은 멤버끼리 대화하는 지시
+    let mut watch = meta.clone();
+    watch["phone"]["group"]["withOwner"] = serde_json::json!(false);
+    let w = group_rule(Some(&watch), &me, &other, &preset).unwrap();
+    assert!(w != rule && w.contains("only reads along"));
     // 1:1 폰 대화는 단체가 아님
     assert!(group_members(None).is_none());
     let (me, other, _) = sides(&db, None, &ch, &persona).await.unwrap();
-    assert!(group_rule(&me, &other, &preset).is_none());
+    assert!(group_rule(None, &me, &other, &preset).is_none());
 }
 
 async fn msg(db: &SqlitePool, conv: &str, id: &str, seq: i64, at: i64) {

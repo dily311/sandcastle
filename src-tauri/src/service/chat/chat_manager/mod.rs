@@ -618,7 +618,9 @@ impl ChatManager {
         if phone_mode {
             let stickers = super::phone_extras::sticker_names(app);
             context.system_rules.push(super::phone_extras::rule(&other.name, &me.name, &stickers));
-            context.system_rules.extend(phone_sides::group_rule(&me, &other, &preset_prompts));
+            context
+                .system_rules
+                .extend(phone_sides::group_rule(conv.meta.as_ref(), &me, &other, &preset_prompts));
             // 지금 폰 시각 (매 분 바뀜 → 대화 뒤 꼬리). 미리 쓰는 선톡은 위에서 보일 시각으로 옮겨 둠
             let clock = context
                 .phone_clock

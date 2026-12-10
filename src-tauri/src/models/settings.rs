@@ -1057,6 +1057,8 @@ pub struct AppPrompts {
     pub phone_message_times: PromptSlot,
     /// 폰 단체 채팅방 (M68): 멤버 여럿이 `이름: 메시지` 줄로 답하게 하는 지시 ({{names}}·{{user}}, 영어 기본값)
     pub phone_group_chat: PromptSlot,
+    /// 폰 단체 채팅방에서 나를 뺐을 때 (M69): 멤버끼리 대화하고 나는 읽기만 ({{names}}·{{user}}, 영어 기본값)
+    pub phone_group_watch: PromptSlot,
     /// 엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만
     pub peek_summary: PromptSlot,
     /// 연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약)

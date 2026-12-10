@@ -83,9 +83,9 @@ export const commands = {
 	 *  폰 단체 채팅방 만들기 (M68). `host_conversation_id`가 있으면 그 대화방 폰(주인 = 대화방의 페르소나), 없으면 전역 폰의 주인.
 	 *  제목이 비면 멤버 이름. 대화의 캐릭터는 첫 캐릭터 멤버(없으면 대화방의 캐릭터)
 	 */
-	createPhoneGroup: (ownerKind: string, ownerId: string, hostConversationId: string | null, title: string, members: PhoneGroupMember[], options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("create_phone_group", { ownerKind, ownerId, hostConversationId, title, members }, options),
-	/**  단체 채팅방 멤버 바꾸기 (M68): 초대·내보내기를 한 번에 (새 멤버 목록) */
-	setPhoneGroupMembers: (conversationId: string, members: PhoneGroupMember[], options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_group_members", { conversationId, members }, options),
+	createPhoneGroup: (ownerKind: string, ownerId: string, hostConversationId: string | null, title: string, members: PhoneGroupMember[], withOwner: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("create_phone_group", { ownerKind, ownerId, hostConversationId, title, members, withOwner }, options),
+	/**  단체 채팅방 멤버 바꾸기 (M68): 초대·내보내기를 한 번에 (새 멤버 목록). `with_owner`: 나(폰 주인)도 방에 있는가 (M69) */
+	setPhoneGroupMembers: (conversationId: string, members: PhoneGroupMember[], withOwner: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_group_members", { conversationId, members, withOwner }, options),
 	/**
 	 *  대화방 폰 연락처의 선톡 스위치 (M52-1, 기본 꺼짐). 스위치는 그 폰 대화의 `meta.phone.proactive`.
 	 *  켤 때 폰 대화가 없으면 만든다(선톡은 그 대화로 온다). 끄면 아직 보이지 않은 미리 쓴 선톡도 지운다. 바뀐 폰 대화(끌 때 대화가 없으면 None)
@@ -1133,6 +1133,8 @@ export type AppPrompts_Deserialize = {
 	phoneMessageTimes?: PromptSlot,
 	/**  폰 단체 채팅방 (M68): 멤버 여럿이 `이름: 메시지` 줄로 답하게 하는 지시 ({{names}}·{{user}}, 영어 기본값) */
 	phoneGroupChat?: PromptSlot,
+	/**  폰 단체 채팅방에서 나를 뺐을 때 (M69): 멤버끼리 대화하고 나는 읽기만 ({{names}}·{{user}}, 영어 기본값) */
+	phoneGroupWatch?: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary?: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
@@ -1234,6 +1236,8 @@ export type AppPrompts_Serialize = {
 	phoneMessageTimes: PromptSlot,
 	/**  폰 단체 채팅방 (M68): 멤버 여럿이 `이름: 메시지` 줄로 답하게 하는 지시 ({{names}}·{{user}}, 영어 기본값) */
 	phoneGroupChat: PromptSlot,
+	/**  폰 단체 채팅방에서 나를 뺐을 때 (M69): 멤버끼리 대화하고 나는 읽기만 ({{names}}·{{user}}, 영어 기본값) */
+	phoneGroupWatch: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */

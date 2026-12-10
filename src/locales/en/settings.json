@@ -1327,7 +1327,8 @@
 			"utilSlotMemoryNotesBlock": "AI Notes Block",
 			"utilSlotSnsLinkMessenger": "SNS activity (for messenger replies)",
 			"utilSlotPhoneMessageTimes": "Messenger send times",
-			"utilSlotPhoneGroupChat": "Phone group chat rule"
+			"utilSlotPhoneGroupChat": "Phone group chat rule",
+			"utilSlotPhoneGroupWatch": "Phone group chat rule (without me)"
 		},
 		"presetEditor": {
 			"markerCharDesc": "Character Description",

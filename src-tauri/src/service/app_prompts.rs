@@ -487,6 +487,15 @@ pub fn phone_group_chat(names: &str, user: &str, preset: &PresetPrompts) -> Stri
         .replace("{{user}}", user)
 }
 
+/// 폰 단체 채팅방, 나를 뺀 방 (M69): 멤버끼리 대화하고 폰 주인은 읽기만
+pub const DEFAULT_PHONE_GROUP_WATCH: &str = "[This is a group chat room in a messenger app between {{names}}. {{user}} is not a member of this room and only reads along, so never address {{user}} or write for {{user}}. Continue the members' conversation naturally from where it left off. Start every message line with the speaker's name and a colon, like `Name: message`. Several members may talk in turn, each in their own voice and personality. Keep each message short, like real texting.]";
+
+pub fn phone_group_watch(names: &str, user: &str, preset: &PresetPrompts) -> String {
+    pick_in(preset, "phoneGroupWatch", |p| &p.phone_group_watch, DEFAULT_PHONE_GROUP_WATCH)
+        .replace("{{names}}", names)
+        .replace("{{user}}", user)
+}
+
 pub fn sns_link_feed(owner: &str) -> String {
     pick(|p| &p.sns_link_feed, DEFAULT_SNS_LINK_FEED).replace("{{owner}}", owner)
 }
@@ -585,6 +594,7 @@ impl PresetPrompts {
         "snsLinkMessenger",
         "phoneMessageTimes",
         "phoneGroupChat",
+        "phoneGroupWatch",
         "phoneLinkChat",
         "peekSummary",
         "peekSummaryLine",
@@ -681,6 +691,7 @@ pub fn defaults() -> AppPrompts {
         sns_link_messenger: default_slot(DEFAULT_SNS_LINK_MESSENGER),
         phone_message_times: default_slot(DEFAULT_PHONE_MESSAGE_TIMES),
         phone_group_chat: default_slot(DEFAULT_PHONE_GROUP_CHAT),
+        phone_group_watch: default_slot(DEFAULT_PHONE_GROUP_WATCH),
         sns_link_feed: default_slot(DEFAULT_SNS_LINK_FEED),
         phone_link_chat: default_slot(DEFAULT_PHONE_LINK_CHAT),
         peek_summary: default_slot(DEFAULT_PEEK_SUMMARY),

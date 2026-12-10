@@ -631,6 +631,12 @@ async fn check_group_members(
                     .await
                     .map_err(|_| AppError::not_found("캐릭터를 찾을 수 없습니다"))?;
             }
+            // 캐릭터 폰의 단체방엔 페르소나도 멤버로 (M69)
+            ("persona", None) => {
+                conversation::get_persona(&state.db, &m.id)
+                    .await
+                    .map_err(|_| AppError::not_found("페르소나를 찾을 수 없습니다"))?;
+            }
             ("character", Some(h)) => {
                 let in_room = m.id == h.character_id || phone::list_chat_contacts(&state.db, &h.id).await?.iter().any(|c| c.character_id == m.id);
                 if !in_room {
@@ -668,6 +674,7 @@ pub async fn create_phone_group(
     host_conversation_id: Option<String>,
     title: String,
     members: Vec<PhoneGroupMember>,
+    with_owner: bool,
 ) -> Result<Conversation> {
     plugins::require(&app, plugins::id::PHONE)?;
     let host = match host_conversation_id.as_deref() {
@@ -704,7 +711,7 @@ pub async fn create_phone_group(
     let meta = serde_json::json!({ "phone": {
         "owner": { "kind": owner_kind, "id": owner_id },
         "contact": { "kind": "group", "id": uuid::Uuid::new_v4().to_string() },
-        "group": { "members": members },
+        "group": { "members": members, "withOwner": with_owner },
     } });
     Ok(conversation::create_conversation(
         &state.db,
@@ -722,10 +729,15 @@ pub async fn create_phone_group(
     .await?)
 }
 
-/// 단체 채팅방 멤버 바꾸기 (M68): 초대·내보내기를 한 번에 (새 멤버 목록)
+/// 단체 채팅방 멤버 바꾸기 (M68): 초대·내보내기를 한 번에 (새 멤버 목록). `with_owner`: 나(폰 주인)도 방에 있는가 (M69)
 #[tauri::command]
 #[specta::specta]
-pub async fn set_phone_group_members(state: State<'_, AppState>, conversation_id: String, members: Vec<PhoneGroupMember>) -> Result<Conversation> {
+pub async fn set_phone_group_members(
+    state: State<'_, AppState>,
+    conversation_id: String,
+    members: Vec<PhoneGroupMember>,
+    with_owner: bool,
+) -> Result<Conversation> {
     let conv = conversation::get_conversation(&state.db, &conversation_id)
         .await
         .map_err(|_| AppError::not_found("대화를 찾을 수 없습니다"))?;
@@ -739,6 +751,7 @@ pub async fn set_phone_group_members(state: State<'_, AppState>, conversation_id
     let members = check_group_members(&state, host.as_ref(), (&owner.owner_kind, &owner.owner_id), members).await?;
     let mut meta = conv.meta.clone().unwrap_or_else(|| serde_json::json!({}));
     meta["phone"]["group"]["members"] = serde_json::to_value(&members).map_err(|e| AppError::validation(e.to_string(), None))?;
+    meta["phone"]["group"]["withOwner"] = serde_json::json!(with_owner);
     sqlx::query("UPDATE conversations SET meta = ?, updated_at = ? WHERE id = ?")
         .bind(meta.to_string())
         .bind(chrono::Utc::now().timestamp_millis())

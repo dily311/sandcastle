@@ -51,7 +51,7 @@
 	import type { ChatBookmark } from "$features/character/bookmarks";
 	import { findTextRange } from "$features/character/highlight";
 	import { bubbles, lookup, parsePeek, phone, wallpaperCss, type BubbleLine } from "./phone.svelte";
-	import { chatPhone, groupCandidates, groupMembers, hostedOwner, memberLook, roomLook, setGroupMembers, type Look } from "./chatPhone.svelte";
+	import { chatPhone, groupCandidates, groupMembers, groupWithOwner, hostedOwner, memberLook, roomLook, setGroupMembers, type Look } from "./chatPhone.svelte";
 	import PhoneGroupDialog from "./PhoneGroupDialog.svelte";
 	import PhoneProfile, { type ProfileTarget } from "./PhoneProfile.svelte";
 	import { splitSpeakers } from "./speakers";
@@ -83,6 +83,8 @@
 	/** 단체 채팅방(M68)이면 멤버 */
 	const group = $derived(groupMembers(library.conversation(conv.id) ?? conv));
 	const memberLooks = $derived((group ?? []).map(memberLook).filter((x) => !!x));
+	/** 나를 뺀 단체 채팅방 (M69): 멤버끼리 대화하고 나는 지켜보기만 — 입력칸 대신 "이어 보기" */
+	const watching = $derived(!!group && !groupWithOwner(library.conversation(conv.id) ?? conv));
 	const ch = $derived(roomLook(library.conversation(conv.id) ?? conv));
 	/** 상대가 없는 전역 폰 대화 (M52-5): "알 수 없음"으로 지난 대화만 본다 */
 	const orphan = $derived(!hosted && !ch);
@@ -812,7 +814,7 @@
 	<div class="room-bar sc-phone-room-bar">
 		<div class="room-title-wrap">
 			{#if !windowed || embedded}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
-			<span class="room-title"><span class="title-row"><strong>{ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : conv.title)}</strong>{#if group}<button class="group-count" title={$_("phoneUi.groupInviteMenu")} aria-label={$_("phoneUi.groupChatAria", { values: { count: memberLooks.length + 1 } })} onclick={() => void openGroupEdit()}><Users />{memberLooks.length + 1}</button>{/if}{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}</span><ScheduleDot characterId={partnerKey} /></span>
+			<span class="room-title"><span class="title-row"><strong>{ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : conv.title)}</strong>{#if group}<button class="group-count" title={$_("phoneUi.groupInviteMenu")} aria-label={$_("phoneUi.groupChatAria", { values: { count: memberLooks.length + (watching ? 0 : 1) } })} onclick={() => void openGroupEdit()}><Users />{memberLooks.length + (watching ? 0 : 1)}</button>{/if}{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}</span><ScheduleDot characterId={partnerKey} /></span>
 		</div>
 		<span class="bar-btns">
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
@@ -997,8 +999,18 @@
 	{#if orphan}
 		<p class="orphan-note" role="note">{$_("phoneUi.orphanReadOnly")}</p>
 	{:else}
+	{#if watching && !capturing}
+		<div class="watch-bar">
+			<span>{$_("phoneUi.watchBanner")}</span>
+			{#if session.busy}
+				<button type="button" class="send on" aria-label={$_("phoneUi.stopAria")} onclick={() => session.cancel()}><Square /></button>
+			{:else}
+				<button type="button" class="watch-go" onclick={() => void nudge()}>{$_("phoneUi.watchContinue")}</button>
+			{/if}
+		</div>
+	{/if}
 	<form
-		hidden={capturing}
+		hidden={capturing || watching}
 		class="input sc-phone-input"
 		onsubmit={(e) => {
 			e.preventDefault();
@@ -1084,13 +1096,39 @@
 {/if}
 
 {#if groupEdit && group}
-	<PhoneGroupDialog editing candidates={groupEdit} initial={group} onsave={(_t, members) => setGroupMembers(conv.id, members)} onclose={() => (groupEdit = null)} />
+	<PhoneGroupDialog editing candidates={groupEdit} me={me} initial={group} initialWithOwner={!watching} onsave={(_t, members, withOwner) => setGroupMembers(conv.id, members, withOwner)} onclose={() => (groupEdit = null)} />
 {/if}
 {#if apiDialog}
 	<PhoneApiDialog onclose={() => (apiDialog = false)} />
 {/if}
 
 <style>
+	/* 나를 뺀 단체 채팅방 (M69): 입력칸 대신 */
+	.watch-bar {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 12px;
+		border-top: 1px solid var(--border);
+		background: var(--surface-2);
+		color: var(--text-muted);
+		font-size: 12px;
+	}
+	.watch-bar span {
+		flex: 1;
+		min-width: 0;
+	}
+	.watch-go {
+		flex: none;
+		padding: 6px 12px;
+		border: none;
+		border-radius: 999px;
+		background: var(--accent);
+		color: var(--accent-contrast, #fff);
+		font: inherit;
+		font-size: 13px;
+		cursor: pointer;
+	}
 	/* 단체 채팅방 인원 (M68) — 누르면 초대·내보내기 */
 	.group-count {
 		display: inline-flex;

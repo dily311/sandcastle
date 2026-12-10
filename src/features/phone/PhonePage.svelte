@@ -25,7 +25,7 @@
 	import { favorite, isMultiBotChar, lookup, muted, phone, wallpaperCss, type Who } from "./phone.svelte";
 	import { BellOff, Star } from "@lucide/svelte";
 	import PhoneRoom from "./PhoneRoom.svelte";
-	import { createGroup, groupCandidates, groupMembers, memberLook, roomLook, type Look } from "./chatPhone.svelte";
+	import { createGroup, groupCandidates, groupMembers, memberLook, roomLook, type GroupMember, type Look } from "./chatPhone.svelte";
 	import GroupAvatar from "./GroupAvatar.svelte";
 	import PhoneGroupDialog from "./PhoneGroupDialog.svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
@@ -56,19 +56,20 @@
 	const screen = $derived<Screen>(convId && room ? "room" : (app ?? "home"));
 	let ready = $state(false);
 	/** 연락처 추가·새 채팅 고르기 */
-	let picker = $state<null | "contact" | "chat">(null);
+	let picker = $state<null | "contact">(null);
 	let search = $state("");
 	/** 메신저(대화) 앱 안의 카카오톡식 탭: 열면 친구 목록이 먼저 표시됨 */
 	let messengerTab = $state<"friends" | "chats">("friends");
 	/** 메신저 머리 톱니: 폰 API 창 (M47-3) */
 	let apiDialog = $state(false);
-	/** 단체 채팅방 만들기 (M68): 초대할 수 있는 친구 */
+	/** 채팅방 추가 (M68·M69): 나 + 한 사람이면 1:1, 아니면 단체 채팅방 */
 	let groupNew = $state<Look[] | null>(null);
 	async function openGroupNew() {
 		groupNew = await groupCandidates(null);
 	}
-	async function saveGroup(title: string, members: { kind: "character" | "cast"; id: string }[]) {
-		const conv = await createGroup(null, title, members);
+	async function saveGroup(title: string, members: GroupMember[], withOwner: boolean) {
+		if (withOwner && members.length === 1 && members[0].kind !== "cast") return openChat({ kind: members[0].kind, id: members[0].id });
+		const conv = await createGroup(null, title, members, withOwner);
 		if (conv) nav.go({ page: "phone", app: "messages", convId: conv.id });
 	}
 	/** 친구 목록에서 캐릭터 클릭 시 열리는 상세 페이지(카카오톡 스타일 프로필) */
@@ -229,7 +230,7 @@
 		const personas = o?.kind === "character" ? library.personas.map((p) => lookup({ kind: "persona", id: p.id })!) : [];
 		return [...chars, ...personas].filter(Boolean);
 	});
-	const pickList = $derived(picker === "contact" ? candidates.filter((w) => !phone.hasContact(w)) : candidates);
+	const pickList = $derived(candidates.filter((w) => !phone.hasContact(w)));
 	/** 대화 목록 거르기 (폰 개편 5단계): 전체 · 전역 폰 · 대화방 기록(대화방에 딸린 폰) */
 	let chatFilter = $state<"all" | "global" | "hosted">("all");
 	/** 대화 상대 표시 정보: 단체 채팅방·대화방 폰(커스텀 연락처일 수도)·전역 폰 */
@@ -396,18 +397,18 @@
 		<div class="sc-phone-ui">
 			<div class="app-bar">
 				<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (picker = null)}><ChevronLeft /></button>
-				<h2 class="grow">{picker === "contact" ? $_("phoneUi.addContact") : $_("phoneUi.newChat")}</h2>
+				<h2 class="grow">{$_("phoneUi.addContact")}</h2>
 			</div>
 			<ul class="list">
 				{#each pickList as w (`${w.kind}:${w.id}`)}
 					<li>
-						<button onclick={() => (picker === "contact" ? phone.addContact(w).then(() => (picker = null)) : openChat(w))}>
+						<button onclick={() => phone.addContact(w).then(() => (picker = null))}>
 							<Avatar name={w.name} src={fileSrc(w.avatar)} fit={w.avatarFit} color={w.color} size={40} />
 							<span class="main"><strong>{w.name}</strong>{#if phone.isCharacterPhone}<span class="last">{kindLabel(w.kind)}</span>{/if}</span>
 						</button>
 					</li>
 				{:else}
-					<li class="none">{picker === "contact" ? $_("phoneUi.noMoreContacts") : $_("phoneUi.noChars")}</li>
+					<li class="none">{$_("phoneUi.noMoreContacts")}</li>
 				{/each}
 			</ul>
 		</div>
@@ -492,7 +493,7 @@
 			{:else}
 				<div class="app-bar">
 					<h2>{$_("phoneUi.chatsTitle")}</h2>
-					<span class="bar-icons"><button class="plain" aria-label={$_("phoneExtra.apiSettingsAria")} onclick={() => (apiDialog = true)}><Settings /></button><button class="plain" aria-label={$_("phoneUi.groupNewTitle")} title={$_("phoneUi.groupNewTitle")} onclick={() => void openGroupNew()}><Users /></button><button class="plain" aria-label={$_("phoneUi.newChat")} onclick={() => (picker = "chat")}><Plus /></button></span>
+					<span class="bar-icons"><button class="plain" aria-label={$_("phoneExtra.apiSettingsAria")} onclick={() => (apiDialog = true)}><Settings /></button><button class="plain" aria-label={$_("phoneUi.groupNewTitle")} title={$_("phoneUi.groupNewTitle")} onclick={() => void openGroupNew()}><Plus /></button></span>
 				</div>
 				{#if chats.length > 4 || q}
 					<label class="search"><Search /><input bind:value={search} placeholder={$_("phoneUi.searchChatPlaceholder")} aria-label={$_("phoneUi.searchChatPlaceholder")} /></label>
@@ -525,7 +526,7 @@
 					{:else}
 						<li class="none">
 							{$_("phoneUi.noChats")}<br />
-							<button class="link" onclick={() => (picker = "chat")}>{$_("phoneUi.startNewChatBtn")}</button>
+							<button class="link" onclick={() => void openGroupNew()}>{$_("phoneUi.startNewChatBtn")}</button>
 						</li>
 					{/each}
 				</ul>
@@ -613,7 +614,7 @@
 {/if}
 
 {#if groupNew}
-	<PhoneGroupDialog candidates={groupNew} onsave={saveGroup} onclose={() => (groupNew = null)} />
+	<PhoneGroupDialog candidates={groupNew} me={owner} onsave={saveGroup} onclose={() => (groupNew = null)} />
 {/if}
 {#if apiDialog}
 	<PhoneApiDialog onclose={() => (apiDialog = false)} />

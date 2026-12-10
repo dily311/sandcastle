@@ -351,7 +351,7 @@ const failedOnce = new Set<string>();
 const PHONE_REPLIES = ["눈 떴어요?\n어제 숲에서 쓰러져 있길래 데려왔어요", "괜찮아요 ㅎㅎ\n천천히 쉬어요", "지금 오두막이에요\n올 때 빵 좀 사다 줄래요?"];
 
 function memberName(m: { kind: string; id: string }) {
-	return m.kind === "cast" ? (castLookup.find(m.id)?.name ?? "?") : (characters.find((x) => x.id === m.id)?.name ?? "?");
+	return m.kind === "cast" ? (castLookup.find(m.id)?.name ?? "?") : (characters.find((x) => x.id === m.id)?.name ?? personas.find((x) => x.id === m.id)?.name ?? "?");
 }
 /** 단체 채팅방이면 멤버 이름 */
 function groupNames(c: Conv | undefined): string[] | null {
@@ -585,21 +585,22 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		return null;
 	},
 	// 폰 단체 채팅방 (M68)
-	create_phone_group: ({ ownerKind, ownerId, hostConversationId, title, members }) => {
+	create_phone_group: ({ ownerKind, ownerId, hostConversationId, title, members, withOwner }) => {
 		const list = members as { kind: string; id: string }[];
 		if (list.length < 2) throw new Error("단체 채팅방에는 두 명 이상을 초대하세요");
 		const host = hostConversationId ? conv(String(hostConversationId)) : null;
 		const owner = host ? { kind: "persona", id: host.personaId } : { kind: String(ownerKind), id: String(ownerId) };
-		const meta = { phone: { owner, contact: { kind: "group", id: uid("g") }, group: { members: list } } };
+		const meta = { phone: { owner, contact: { kind: "group", id: uid("g") }, group: { members: list, withOwner: withOwner !== false } } };
 		const charId = list.find((m) => m.kind === "character")?.id ?? host?.characterId ?? "";
 		const name = String(title).trim() || list.map((m) => memberName(m)).join(", ");
 		return view(addConv({ title: name, characterId: charId, personaId: owner.kind === "persona" ? owner.id : "min", mode: "phone", meta, hostConversationId: host?.id ?? null }, 0));
 	},
-	set_phone_group_members: ({ conversationId, members }) => {
+	set_phone_group_members: ({ conversationId, members, withOwner }) => {
 		const c = conv(String(conversationId));
 		if ((members as unknown[]).length < 2) throw new Error("단체 채팅방에는 두 명 이상을 초대하세요");
-		const meta = structuredClone((c.meta ?? {}) as { phone: { group: { members: unknown } } });
+		const meta = structuredClone((c.meta ?? {}) as { phone: { group: { members: unknown; withOwner?: boolean } } });
 		meta.phone.group.members = members;
+		meta.phone.group.withOwner = withOwner !== false;
 		c.meta = meta as never;
 		return view(c);
 	},

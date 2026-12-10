@@ -124,6 +124,11 @@ pub fn group_members(meta: Option<&Value>) -> Option<Vec<(String, String)>> {
     )
 }
 
+/// 단체 채팅방에 폰 주인(나)도 있는가 (M69, 없으면 기본 있음). 빼면 멤버끼리 대화하고 나는 읽기만
+pub fn group_with_owner(meta: Option<&Value>) -> bool {
+    meta.and_then(|m| m.get("phone")?.get("group")?.get("withOwner")?.as_bool()).unwrap_or(true)
+}
+
 /// 단체 채팅방의 상대 쪽: 이름은 멤버 이름을 쉼표로, 설명은 멤버마다 `이름: 설명`. 지워진 멤버는 건너뜀
 pub async fn group_side(db: &DbPool, members: &[(String, String)]) -> Result<Side, AppError> {
     let mut names = Vec::new();
@@ -149,9 +154,16 @@ pub async fn group_side(db: &DbPool, members: &[(String, String)]) -> Result<Sid
     })
 }
 
-/// 단체 채팅방 지시 (상대가 단체일 때만)
-pub fn group_rule(me: &Side, other: &Side, preset: &crate::service::app_prompts::PresetPrompts) -> Option<String> {
-    (other.kind == "group").then(|| crate::service::app_prompts::phone_group_chat(&other.name, &me.name, preset))
+/// 단체 채팅방 지시 (상대가 단체일 때만). 나를 뺀 방이면 멤버끼리 대화하는 지시
+pub fn group_rule(meta: Option<&Value>, me: &Side, other: &Side, preset: &crate::service::app_prompts::PresetPrompts) -> Option<String> {
+    if other.kind != "group" {
+        return None;
+    }
+    Some(if group_with_owner(meta) {
+        crate::service::app_prompts::phone_group_chat(&other.name, &me.name, preset)
+    } else {
+        crate::service::app_prompts::phone_group_watch(&other.name, &me.name, preset)
+    })
 }
 
 /// (나, 상대, 바꿔 넣기). 캐릭터 폰이면 주인 캐릭터와 연락처, 출연진 연락처면 페르소나와 그 인물, 아니면 페르소나와 캐릭터.
