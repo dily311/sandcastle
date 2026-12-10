@@ -497,6 +497,19 @@ pub fn phone_group_watch(names: &str, user: &str, preset: &PresetPrompts) -> Str
         .replace("{{user}}", user)
 }
 
+/// 메모리 요약과 번역을 한 번에 (M72): 같은 응답에 번역 칸도 채우게
+pub const DEFAULT_MEMORY_SUMMARY_TRANSLATE: &str = "Also translate your outputs into {{lang}} in this same response: put the {{lang}} version of `summary` in `summaryTranslated` and of `rollup` in `rollupTranslated` (null when `rollup` is null), and for every memory you create or update, put the {{lang}} version of its `content` in `contentTranslated`. Keep `summary`, `rollup` and `content` exactly as you would write them without this request. Translate faithfully and naturally, keeping names as written in the conversation.";
+
+pub fn memory_summary_translate(lang: &str, preset: &PresetPrompts) -> String {
+    pick_in(
+        preset,
+        "memorySummaryTranslate",
+        |p| &p.memory_summary_translate,
+        DEFAULT_MEMORY_SUMMARY_TRANSLATE,
+    )
+    .replace("{{lang}}", lang)
+}
+
 pub fn sns_link_feed(owner: &str) -> String {
     pick(|p| &p.sns_link_feed, DEFAULT_SNS_LINK_FEED).replace("{{owner}}", owner)
 }
@@ -596,6 +609,7 @@ impl PresetPrompts {
         "phoneMessageTimes",
         "phoneGroupChat",
         "phoneGroupWatch",
+        "memorySummaryTranslate",
         "phoneLinkChat",
         "peekSummary",
         "peekSummaryLine",
@@ -693,6 +707,7 @@ pub fn defaults() -> AppPrompts {
         phone_message_times: default_slot(DEFAULT_PHONE_MESSAGE_TIMES),
         phone_group_chat: default_slot(DEFAULT_PHONE_GROUP_CHAT),
         phone_group_watch: default_slot(DEFAULT_PHONE_GROUP_WATCH),
+        memory_summary_translate: default_slot(DEFAULT_MEMORY_SUMMARY_TRANSLATE),
         sns_link_feed: default_slot(DEFAULT_SNS_LINK_FEED),
         phone_link_chat: default_slot(DEFAULT_PHONE_LINK_CHAT),
         peek_summary: default_slot(DEFAULT_PEEK_SUMMARY),

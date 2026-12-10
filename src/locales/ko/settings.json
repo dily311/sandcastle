@@ -1328,7 +1328,8 @@
 			"utilSlotSnsLinkMessenger": "SNS 활동 (메신저 답장 시 참조)",
 			"utilSlotPhoneMessageTimes": "메신저 보낸 시각 안내",
 			"utilSlotPhoneGroupChat": "폰 단체 채팅방 지시",
-			"utilSlotPhoneGroupWatch": "폰 단체 채팅방 지시 (나를 뺀 방)"
+			"utilSlotPhoneGroupWatch": "폰 단체 채팅방 지시 (나를 뺀 방)",
+			"utilSlotMemorySummaryTranslate": "메모리 요약과 함께 번역 받기 지시"
 		},
 		"presetEditor": {
 			"markerCharDesc": "캐릭터 설명",
@@ -1965,6 +1966,8 @@
 			"summaryEveryDesc": "확정된 메시지가 이만큼 쌓이면 한 조각으로 요약하고 기억을 추출합니다 (4–50).",
 			"recallQuotes": "회상 근거 원문",
 			"recallQuotesDesc": "떠올린 기억 아래에 근거가 된 원문 한 줄을 붙입니다.",
+			"translateSummary": "요약하면서 번역도 받기",
+			"translateSummaryDesc": "기억을 만들 때 같은 응답에 번역도 함께 받아 두어, 메모리 탭의 번역 보기가 따로 번역하지 않고 바로 보입니다. 출력이 길어져 요금이 조금 늡니다.",
 			"quotesOff": "끄기",
 			"quotesImportant": "중요한 기억만",
 			"quotesAll": "모두",

@@ -311,6 +311,9 @@ pub fn select_relevant_existing_nodes(all_nodes: &[MemoryNode], batch: &[Extract
     chosen_indices.into_iter().map(|i| all_nodes[i].clone()).collect()
 }
 
+/// 번역도 함께 받을 때 늘리는 출력 몫 (M72)
+pub const TRANSLATE_EXTRA_OUTPUT_TOKENS: u32 = 2048;
+
 /// 진행 상태 스키마 설명 (M71)
 const STATUS_HINT: &str = "For events, situations, plans and promises: \"ongoing\" while still in progress or not yet resolved, \"done\" once finished or resolved. null for timeless facts, preferences and relationships.";
 
@@ -1140,6 +1143,8 @@ pub struct StoryRequest {
     pub chapters: Option<String>,
     /// 관계도 스냅샷 지시 (M60). 켜졌을 때만
     pub relations: Option<String>,
+    /// 번역도 함께 받을 언어 (M72). 켜졌을 때만
+    pub translate_to: Option<String>,
 }
 
 /// 요약 요청을 프롬프트에 붙인다: 시스템 지시 뒤에 요약 지시, 대화 앞에 [Story so far]·[Fold into story so far]
@@ -1158,6 +1163,10 @@ pub fn attach_story_request(prompt: &mut PromptMessage, story: &StoryRequest, pr
         if let Some(r) = &story.relations {
             sys.content.push_str("\n\n");
             sys.content.push_str(r);
+        }
+        if let Some(lang) = &story.translate_to {
+            sys.content.push_str("\n\n");
+            sys.content.push_str(&app_prompts::memory_summary_translate(lang, preset));
         }
     }
     if let Some(user) = prompt.messages.iter_mut().rev().find(|m| m.role == PromptRole::User) {
@@ -1221,6 +1230,46 @@ pub fn add_story_fields(schema: &mut ResponseSchema) {
     if let Some(props) = schema.schema.get_mut("properties").and_then(Value::as_object_mut) {
         props.insert("summary".into(), json!({ "type": ["string", "null"] }));
         props.insert("rollup".into(), json!({ "type": ["string", "null"] }));
+    }
+}
+
+/// 스키마에 번역 칸을 더한다 (M72): 요약·롤업, 그리고 기억 목록(`actions`/`items`)의 각 항목에 `contentTranslated`
+pub fn add_translate_fields(schema: &mut ResponseSchema) {
+    let Some(props) = schema.schema.get_mut("properties").and_then(Value::as_object_mut) else {
+        return;
+    };
+    props.insert("summaryTranslated".into(), json!({ "type": ["string", "null"] }));
+    props.insert("rollupTranslated".into(), json!({ "type": ["string", "null"] }));
+    for list in ["actions", "items"] {
+        if let Some(item_props) = props
+            .get_mut(list)
+            .and_then(|l| l.get_mut("items"))
+            .and_then(|i| i.get_mut("properties"))
+            .and_then(Value::as_object_mut)
+        {
+            item_props.insert("contentTranslated".into(), json!({ "type": ["string", "null"] }));
+        }
+    }
+}
+
+/// 같은 응답으로 받은 기억 줄 번역을 번역 캐시에 넣는다 (M72): 저장된 기억과 내용이 같은 항목만
+pub async fn save_content_translations(db: &SqlitePool, value: &Value, nodes: &[MemoryNode], lang: &str) {
+    for list in ["actions", "items"] {
+        let Some(arr) = value.get(list).and_then(Value::as_array) else {
+            continue;
+        };
+        for item in arr {
+            let (Some(content), Some(tr)) = (
+                item.get("content").and_then(Value::as_str).map(str::trim),
+                item.get("contentTranslated").and_then(Value::as_str).map(str::trim),
+            ) else {
+                continue;
+            };
+            if tr.is_empty() || !nodes.iter().any(|n| n.content.trim() == content) {
+                continue;
+            }
+            let _ = crate::db::translation::put_translation(db, content, lang, tr).await;
+        }
     }
 }
 
@@ -1315,6 +1364,10 @@ pub async fn run_extract_batch(
                 .max_tokens
                 .map(|t| t + crate::service::memory::relations::EXTRA_OUTPUT_TOKENS);
         }
+        if st.translate_to.is_some() {
+            add_translate_fields(&mut schema);
+            prompt.chat_options.max_tokens = prompt.chat_options.max_tokens.map(|t| t + TRANSLATE_EXTRA_OUTPUT_TOKENS);
+        }
     }
     let model = model.map(str::to_string);
 
@@ -1333,6 +1386,9 @@ pub async fn run_extract_batch(
     let semantic = maybe_build_semantic_context(db, store, ai, mem_cfg, &ctx, &existing_nodes, &structured.value, cfg.local_simple_mode, cancel).await;
 
     let (report, persisted_nodes) = apply_extraction_value_with_nodes(db, &ctx, &batch, &existing_nodes, &structured.value, cfg, semantic.as_ref()).await?;
+    if let Some(lang) = story.and_then(|s| s.translate_to.as_deref()) {
+        save_content_translations(db, &structured.value, &persisted_nodes, lang).await;
+    }
 
     // 이미 계산한 후보 임베딩 벡터를 즉시 memory.db.node_vectors에 저장해 이중 호출 방지 (5-P-7 2.2)
     if let Some(sem) = semantic.as_ref() {

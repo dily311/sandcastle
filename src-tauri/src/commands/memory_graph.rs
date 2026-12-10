@@ -403,6 +403,7 @@ pub async fn run_memory_summary(
                 story_now: setup.story_now.as_deref(),
                 preset: &preset_prompts,
                 context_limit: limit,
+                translate_to: summarize::translate_target(&app2, &setup.mg_cfg),
             };
             summarize::run_all(&rc, &conversation_id, 1, usize::MAX, &cancel, |r| {
                 crate::service::memory::chapters::notify(&app2, &conversation_id, r.chapters_added as usize);

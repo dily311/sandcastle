@@ -163,6 +163,7 @@ let pluginSetting = {
 		autoPromote: false,
 		summaryEvery: 10,
 		recallQuotes: "important" as "off" | "important" | "all",
+		translateSummary: false,
 		thresholds: {
 			absFloor: null as number | null,
 			localReinforceMin: null as number | null,

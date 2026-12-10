@@ -1328,7 +1328,8 @@
 			"utilSlotSnsLinkMessenger": "SNS activity (for messenger replies)",
 			"utilSlotPhoneMessageTimes": "Messenger send times",
 			"utilSlotPhoneGroupChat": "Phone group chat rule",
-			"utilSlotPhoneGroupWatch": "Phone group chat rule (without me)"
+			"utilSlotPhoneGroupWatch": "Phone group chat rule (without me)",
+			"utilSlotMemorySummaryTranslate": "Translate along with memory summary"
 		},
 		"presetEditor": {
 			"markerCharDesc": "Character Description",
@@ -1965,6 +1966,8 @@
 			"summaryEveryDesc": "Once this many confirmed messages pile up, they are summarized into one chunk and memories are extracted (4–50).",
 			"recallQuotes": "Recall source quotes",
 			"recallQuotesDesc": "Attach the original line a recalled memory came from.",
+			"translateSummary": "Translate while summarizing",
+			"translateSummaryDesc": "Get translations in the same response when memories are made, so the memory tab's translated view shows them without a separate call. Longer output costs a little more.",
 			"quotesOff": "Off",
 			"quotesImportant": "Important only",
 			"quotesAll": "All",
