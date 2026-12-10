@@ -622,7 +622,10 @@ pub async fn recall_for_turn_with_options(
             .into_iter()
             .filter(|n| !exclude_ids.contains(&n.id) && !n.pinned && !dup_of_notes(n))
             .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now))
-            .filter(|n| n.character_id == ctx.character_id && n.persona_id == ctx.persona_id)
+            .filter(|n| {
+                (n.character_id == ctx.character_id && n.persona_id == ctx.persona_id)
+                    || (n.promotion == PromotionState::Shared && n.conversation_id.as_ref().is_some_and(|c| linked.contains(c)))
+            })
             .collect();
         if active_filtered.is_empty() {
             return Ok(GraphRecallOutcome {
@@ -676,7 +679,7 @@ pub async fn recall_for_turn_with_options(
         });
     }
 
-    let all_nodes = repo::list_nodes(
+    let all_nodes = repo::list_nodes_with_linked_shared(
         db,
         &repo::ListNodesFilter {
             character_id: ctx.character_id.clone(),
@@ -684,6 +687,7 @@ pub async fn recall_for_turn_with_options(
             lifecycle: Some(NodeLifecycle::Active),
             ..Default::default()
         },
+        &linked,
     )
     .await?;
 

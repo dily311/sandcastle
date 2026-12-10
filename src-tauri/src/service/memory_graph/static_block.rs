@@ -242,7 +242,7 @@ pub async fn build_static_snapshot_fresh_with_header(
     let include_sns = include_global_sns(ctx.scope, &linked);
     let now = Utc::now().timestamp_millis();
 
-    let all_nodes = repo::list_nodes(
+    let all_nodes = repo::list_nodes_with_linked_shared(
         db,
         &repo::ListNodesFilter {
             character_id: ctx.character_id.clone(),
@@ -250,6 +250,7 @@ pub async fn build_static_snapshot_fresh_with_header(
             lifecycle: Some(NodeLifecycle::Active),
             ..Default::default()
         },
+        &linked,
     )
     .await?;
 

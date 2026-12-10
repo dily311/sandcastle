@@ -3159,3 +3159,39 @@ tall
 "
     );
 }
+
+/// M70: 대화방 폰 대화의 상대가 호스트와 다른 캐릭터여도(더한 캐릭터·단체 채팅방) 호스트 대화방의 공유 기억이 들어간다
+#[tokio::test]
+async fn hosted_phone_with_other_character_gets_host_shared_memory() {
+    use super::static_block;
+
+    static_block::clear_cache_for_test();
+    let db = setup_db().await;
+    sqlx::query("UPDATE conversations SET persona_id = 'p1' WHERE id = 'conv1'")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c2', '아리아', 1, 1)")
+        .execute(&db)
+        .await
+        .unwrap();
+    // 호스트(conv1, 캐릭터 c1)에 딸린 폰 대화인데 상대 캐릭터는 c2
+    sqlx::query(
+        "INSERT INTO conversations (id, title, character_id, persona_id, mode, host_conversation_id, created_at, updated_at) VALUES ('phone2', '폰', 'c2', 'p1', 'phone', 'conv1', 1, 1)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let host = repo::create_node(&db, chat_input("conv1", "민수는 다음 주에 이사한다")).await.unwrap();
+    let shared = repo::set_promotion(&db, &host.id, host.rev, PromotionState::Shared, true).await.unwrap();
+    let local = repo::create_node(&db, chat_input("conv1", "호스트에만 남는 잡담")).await.unwrap();
+
+    let snap = static_block::get_or_build_static_snapshot(&db, "phone2").await.unwrap();
+    assert!(snap.included_ids.contains(&shared.id), "호스트의 공유 기억이 다른 캐릭터 폰 대화에도");
+    assert!(!snap.included_ids.contains(&local.id), "공유 아닌 기억은 빼고");
+    let visible = repo::list_visible_nodes_for_conversation(&db, "phone2", None, None, None, None).await.unwrap();
+    assert!(visible.iter().any(|n| n.id == shared.id));
+    // 전역 폰 대화(conv2)는 이어진 대화가 없어 그대로 따로
+    let global = static_block::get_or_build_static_snapshot(&db, "conv2").await.unwrap();
+    assert!(!global.included_ids.contains(&shared.id));
+}

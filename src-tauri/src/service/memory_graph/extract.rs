@@ -1239,7 +1239,7 @@ pub async fn run_extract_batch(
     let batch: Vec<ExtractMessage> = batch.to_vec();
     // 현재 대화 + 이어진 대화(대화방 폰 ↔ 호스트)의 shared 노드를 모두 모은 뒤 이번 배치와 관련성이 높은 Top-K(15개)를 선정 (5-P-8 4.1)
     let linked = linked_ids(db, &ctx.conversation_id).await;
-    let all_active = repo::list_nodes(
+    let all_active = repo::list_nodes_with_linked_shared(
         db,
         &ListNodesFilter {
             character_id: ctx.character_id.clone(),
@@ -1247,6 +1247,7 @@ pub async fn run_extract_batch(
             lifecycle: Some(NodeLifecycle::Active),
             ..Default::default()
         },
+        &linked,
     )
     .await?;
     let scoped_active: Vec<MemoryNode> = all_active

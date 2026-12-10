@@ -639,6 +639,52 @@ pub async fn list_nodes(db: &SqlitePool, filter: &ListNodesFilter) -> Result<Vec
     Ok(out)
 }
 
+/// `list_nodes` + 이어진 대화(대화방 폰 ↔ 호스트)의 공유(shared) 노드 (M70).
+/// 이어진 대화의 캐릭터가 달라도 들어온다 — 대화방 폰의 다른 캐릭터·출연진·단체 채팅방도 호스트 대화방의 공유 기억을 안다.
+/// 필터의 lifecycle·promotion·frame·subject_type은 이어진 쪽에도 같이 적용 (캐릭터·페르소나·대화 필터는 빼고)
+pub async fn list_nodes_with_linked_shared(db: &SqlitePool, filter: &ListNodesFilter, linked: &[String]) -> Result<Vec<MemoryNode>> {
+    let mut out = list_nodes(db, filter).await?;
+    if linked.is_empty() || filter.promotion.is_some_and(|p| p != PromotionState::Shared) {
+        return Ok(out);
+    }
+    let have: HashSet<String> = out.iter().map(|n| n.id.clone()).collect();
+    let mut tx = db.begin().await?;
+    let mut qb = sqlx::QueryBuilder::<Sqlite>::new("SELECT * FROM memory_nodes WHERE promotion = 'shared' AND conversation_id IN (");
+    let mut sep = qb.separated(", ");
+    for id in linked {
+        sep.push_bind(id);
+    }
+    qb.push(")");
+    if let Some(l) = filter.lifecycle {
+        qb.push(" AND lifecycle = ").push_bind(l.as_str());
+    }
+    if let Some(f) = filter.frame {
+        qb.push(" AND frame = ").push_bind(f.as_str());
+    }
+    if let Some(s) = filter.subject_type {
+        qb.push(" AND subject_type = ").push_bind(s.as_str());
+    }
+    qb.push(" ORDER BY created_at ASC, id ASC");
+    let rows = qb.build().fetch_all(&mut *tx).await?;
+    let ids: Vec<String> = rows
+        .iter()
+        .filter_map(|r| r.try_get::<String, _>("id").ok())
+        .filter(|id| !have.contains(id))
+        .collect();
+    let mut sources_map = load_sources_batch(&mut tx, &ids).await?;
+    for r in rows {
+        let id: String = r.try_get("id")?;
+        if have.contains(&id) {
+            continue;
+        }
+        let sources = sources_map.remove(&id).unwrap_or_default();
+        out.push(row_to_node(&r, sources)?);
+    }
+    tx.commit().await?;
+    out.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+    Ok(out)
+}
+
 /// 대화에서 사용자가 볼 수 있는 모든 기억 노드 조회 (5-P-9):
 /// - 현재 대화 소속 노드 전체
 /// - `phoneLink` 상대 대화의 `shared` 노드
@@ -655,7 +701,7 @@ pub async fn list_visible_nodes_for_conversation(
     let linked = static_block::linked_ids(db, conversation_id).await;
     let include_sns = static_block::include_global_sns(ctx.scope, &linked);
 
-    let all = list_nodes(
+    let all = list_nodes_with_linked_shared(
         db,
         &ListNodesFilter {
             character_id: ctx.character_id,
@@ -666,6 +712,7 @@ pub async fn list_visible_nodes_for_conversation(
             subject_type,
             ..Default::default()
         },
+        &linked,
     )
     .await?;
 
