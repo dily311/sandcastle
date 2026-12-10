@@ -3,7 +3,7 @@
 	import { onMount } from "svelte";
 	import { ArrowUp, Camera, Plus, Trash2 } from "@lucide/svelte";
 	import type { CharacterInput_Deserialize as CharacterInput } from "$ipc/bindings";
-	import { Avatar, AvatarEditorDialog, Button, ColorPicker, Field, IconButton, Input, Select, TagInput, Textarea } from "$shared/ui";
+	import { Avatar, AvatarEditorDialog, Button, ColorPicker, Field, IconButton, Input, ProfilePicker, SearchSelect, TagInput, Textarea, type ProfileOption } from "$shared/ui";
 	import type { AvatarFit } from "$ipc/bindings";
 	import { call, commands } from "$shared/ipc/client";
 	import { fileSrc } from "$shared/ipc/file";
@@ -36,6 +36,12 @@
 	let systemPrompt = $state(c0.systemPromptOverride ?? "");
 	let personaId = $state(c0.defaultPersonaId ?? "");
 	let presetId = $state(c0.defaultPromptPresetId ?? "");
+	// 기본 페르소나·프리셋 고르기 (M63): 대화 설정 탭과 같은 모양 — 페르소나는 아바타 목록, 프리셋은 검색 고르기
+	const personaOptions = $derived<ProfileOption[]>([
+		{ id: "", name: $_("charEditor.appDefault"), display: null },
+		...library.personas.map((p) => ({ id: p.id, name: p.name, display: p.alias, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })),
+	]);
+	const presetOptions = $derived([{ value: "", label: $_("charEditor.appDefault") }, ...library.presets.map((p) => ({ value: p.id, label: p.name }))]);
 	let worldInfoIds = $state<string[]>([...c0.worldInfoIds]);
 	let tagInput: ReturnType<typeof TagInput> | undefined = $state();
 
@@ -293,10 +299,10 @@
 				<div class="card">
 					<div class="two">
 						<Field label={$_("charEditor.defaultPersonaField")} hint={$_("charEditor.defaultPersonaHint")}>
-							<Select bind:value={personaId} options={[{ value: "", label: $_("charEditor.appDefault") }, ...library.personas.map((p) => ({ value: p.id, label: p.name }))]} />
+							<ProfilePicker label={$_("charEditor.defaultPersonaField")} options={personaOptions} value={personaId} onchange={(id) => (personaId = id)} />
 						</Field>
 						<Field label={$_("charEditor.defaultPresetField")} hint={$_("charEditor.defaultPersonaHint")}>
-							<Select bind:value={presetId} options={[{ value: "", label: $_("charEditor.appDefault") }, ...library.presets.map((p) => ({ value: p.id, label: p.name }))]} />
+							<SearchSelect value={presetId} options={presetOptions} label={$_("charEditor.defaultPresetField")} onchange={(v) => (presetId = v)} />
 						</Field>
 					</div>
 					<Field label={$_("charEditor.wiField")} hint={$_("charEditor.wiHint")}>
