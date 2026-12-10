@@ -398,7 +398,12 @@
 			"trimEmphasisSpaces": "강조 안쪽 공백 제거",
 			"trimEmphasisSpacesDesc": "* 안녕 * → *안녕*, ** 굵게 ** → **굵게** 처럼 깨진 강조 정리",
 			"normalizeWhitespace": "공백 · 빈 줄 정리",
-			"normalizeWhitespaceDesc": "줄 끝 불필요한 공백 제거 및 3줄 이상 연속 빈 줄을 1개로 축소"
+			"normalizeWhitespaceDesc": "줄 끝 불필요한 공백 제거 및 3줄 이상 연속 빈 줄을 1개로 축소",
+			"reasoning": "추론 정리",
+			"reasoningDesc": "응답 본문에 섞여 나온 추론(think 태그 등)을 지우거나 접어 둡니다. 접은 추론은 화면에서만 보이고 AI에게는 보내지 않습니다.",
+			"reasoningOff": "그대로",
+			"reasoningRemove": "지우기",
+			"reasoningFold": "접기"
 		},
 		"memorySec": {
 			"unifiedTitle": "메모리",

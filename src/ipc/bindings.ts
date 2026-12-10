@@ -4164,6 +4164,13 @@ export type LineKind = "narration" | "dialogue" |
 /**  텍스트 없이 연출만 있는 줄 */
 "direction";
 
+/**  응답 본문에 섞여 나온 추론(`<think>`·`<thinking>`·`<reasoning>`, 여는 태그 없이 앞에서 `</think>`로 끝나는 글) 처리 (M59) */
+export type ReasoningLint = "off" | 
+/**  지운다 */
+"remove" | 
+/**  `<think>…</think>`로 감싸 화면에서 접어 보인다 (AI에는 보내지 않음) */
+"fold";
+
 /**  linter 규칙 하나의 동작 */
 export type LintMode = "off" | 
 /**  표시만: 글은 그대로 두고 메시지 아래에 알림 */
@@ -4202,6 +4209,8 @@ export type LintSetting_Deserialize = {
 	trimEmphasisSpaces?: boolean,
 	/**  줄 끝 공백 제거 및 3줄 이상 연속 빈 줄 축소 */
 	normalizeWhitespace?: boolean,
+	/**  본문에 섞인 추론 (M59): 끔 / 지우기 / 접기 */
+	reasoning?: ReasoningLint,
 };
 
 /**  메시지 linter 규칙 (요금 없이 앱 안에서 도는 것만 — 3-B-2). 글자 수 규칙은 표시만 할 수 있다 */
@@ -4232,6 +4241,8 @@ export type LintSetting_Serialize = {
 	trimEmphasisSpaces: boolean,
 	/**  줄 끝 공백 제거 및 3줄 이상 연속 빈 줄 축소 */
 	normalizeWhitespace: boolean,
+	/**  본문에 섞인 추론 (M59): 끔 / 지우기 / 접기 */
+	reasoning: ReasoningLint,
 };
 
 /**  지금 살아 있는 메모 한 개와 그 자리 */

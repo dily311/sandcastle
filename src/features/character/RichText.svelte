@@ -7,6 +7,7 @@
 	import type { Block } from "./format";
 	import { isStatusPin, pinKey } from "$features/status/pin";
 	import { panel } from "$app/panel.svelte";
+	import { _ } from "svelte-i18n";
 
 	/** collapsePins: 상태창 블록을 본문에서 숨기고 고정 자리로 보낸다 (Set이면 선택된 출처만 숨김) */
 	let { blocks, images = {}, collapsePins = false }: { blocks: Block[]; images?: Record<string, string>; collapsePins?: boolean | ReadonlySet<string> } = $props();
@@ -45,6 +46,9 @@
 		<div class="ui-html md sc-md sc-ui-html">{@html renderUiHtmlWithCg(b.code)}</div>
 	{:else if b.kind === "html"}
 		<HtmlView code={b.code} />
+	{:else if b.kind === "think"}
+		<!-- linter가 접은 추론 (M59) -->
+		<details class="think sc-think"><summary>{$_("msgItem.reasoningFold")}</summary><div class="md sc-md">{@html b.html}</div></details>
 	{:else if b.kind === "illust"}
 		<!-- 사용자 삽화 (5-O-4) -->
 		<figure class="illust sc-illust"><img src={illustSrc(b.path)} alt="" loading="lazy" /></figure>
@@ -57,6 +61,22 @@
 {/each}
 
 <style>
+	.think {
+		margin: 0 0 0.6em;
+		padding: var(--space-1) var(--space-3);
+		border-left: 2px solid var(--border);
+		color: var(--text-muted);
+		font-size: var(--text-sm);
+	}
+	.think summary {
+		cursor: pointer;
+		color: var(--text-faint);
+		font-size: var(--text-xs);
+		user-select: none;
+	}
+	.think[open] summary {
+		margin-bottom: var(--space-1);
+	}
 	.pin-ref {
 		display: inline-block;
 		margin: 2px 0;

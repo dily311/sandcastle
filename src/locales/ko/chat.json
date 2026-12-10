@@ -489,6 +489,7 @@
 		"switchPersonaMenu": "말한 페르소나 전환",
 		"personaSwitchedToast": "화자를 \"{name}\" 페르소나로 바꿨습니다",
 		"markMenuAria": "북마크 메뉴",
+		"reasoningFold": "추론",
 		"markColor": {
 			"accent": "강조색",
 			"yellow": "노랑",

@@ -15,6 +15,8 @@ export type Block =
 	/** 마크다운을 그린 HTML (이미 거름) */
 	| { kind: "md"; html: string }
 	| { kind: "cg"; key: string }
+	/** linter가 접어 둔 추론 (M59): `<think>…</think>` — 화면에서 접어 보이고 AI에는 보내지 않음 */
+	| { kind: "think"; html: string }
 	/** 사용자 삽화 (5-O-4): 본문의 `<illust>경로</illust>` — 화면에서만, AI에는 보내지 않음 */
 	| { kind: "illust"; path: string }
 	| {
@@ -149,6 +151,19 @@ function plainToBlocks(text: string, opts: Opts): Block[] {
  */
 export function toBlocks(content: string, opts: Opts = {}): Block[] {
 	if (opts.rawHtml && hasRawHtml(content)) return blocksOf(content, opts);
+	// linter가 접은 추론 (M59): 닫힌 <think>…</think>만 접어 보임
+	if (THINK.test(content)) {
+		return content.split(THINK).flatMap((part, i): Block[] =>
+			i % 2 === 1 ? (part.trim() ? [{ kind: "think", html: renderMarkdown(part.trim()) }] : []) : part.trim() ? noteBlocks(part, opts) : [],
+		);
+	}
+	return noteBlocks(content, opts);
+}
+
+const THINK = /<think>([\s\S]*?)<\/think>/i;
+
+/** 각주를 모아 끝에 붙인다 (M56) */
+function noteBlocks(content: string, opts: Opts): Block[] {
 	const { text, notes } = extractFootnotes(content);
 	if (!notes.length) return blocksOf(content, opts);
 	const out = blocksOf(text, opts).map((b): Block =>

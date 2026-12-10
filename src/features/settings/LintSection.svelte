@@ -2,7 +2,7 @@
 	// 메시지 linter 규칙 (3-B, ADR-014) + 자동 재생성 (Q2-A 통합, 기기 전용 유료 옵션)
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Input, Switch, TagInput } from "$shared/ui";
+	import { Input, Select, Switch, TagInput } from "$shared/ui";
 	import Section from "./Section.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
@@ -51,6 +51,18 @@
 			</Row>
 			<Row label={$_("settings.lintSec.banned")} desc={$_("settings.lintSec.bannedDesc")} nowrap>
 				<Switch checked={cur.lint.banned === "fix"} label={$_("settings.lintSec.banned")} hideLabel onchange={(v) => save("lint", { banned: v ? "fix" : "off" })} />
+			</Row>
+			<Row label={$_("settings.lintSec.reasoning")} desc={$_("settings.lintSec.reasoningDesc")}>
+				<Select
+					value={cur.lint.reasoning ?? "off"}
+					aria-label={$_("settings.lintSec.reasoning")}
+					options={[
+						{ value: "off", label: $_("settings.lintSec.reasoningOff") },
+						{ value: "remove", label: $_("settings.lintSec.reasoningRemove") },
+						{ value: "fold", label: $_("settings.lintSec.reasoningFold") },
+					]}
+					onchange={(e) => save("lint", { reasoning: e.currentTarget.value as "off" | "remove" | "fold" })}
+				/>
 			</Row>
 			{#if cur.lint.banned === "fix"}
 				<Row label={$_("settings.lintSec.bannedList")} desc={$_("settings.lintSec.bannedListDesc")} stacked>

@@ -112,3 +112,14 @@ describe("preview·이름 바꾸기", () => {
 		expect(fillNames("{{user}}", {})).toBe("{{user}}");
 	});
 });
+
+describe("접은 추론 (M59)", () => {
+	it("닫힌 <think>는 접는 블록, 나머지는 그대로", () => {
+		const b = toBlocks("<think>\n**생각**\n</think>\n\n본문");
+		expect(b[0]).toEqual({ kind: "think", html: expect.stringContaining("<strong>생각</strong>") });
+		expect(b[1]).toMatchObject({ kind: "md", html: expect.stringContaining("본문") });
+	});
+	it("닫히지 않은 <think>는 접지 않음", () => {
+		expect(toBlocks("<think>생각").some((x) => x.kind === "think")).toBe(false);
+	});
+});

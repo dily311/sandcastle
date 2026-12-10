@@ -398,7 +398,12 @@
 			"trimEmphasisSpaces": "Trim Emphasis Padding",
 			"trimEmphasisSpacesDesc": "Fixes broken emphasis spacing like * hello * → *hello* and ** bold ** → **bold**.",
 			"normalizeWhitespace": "Clean Whitespace & Blank Lines",
-			"normalizeWhitespaceDesc": "Removes trailing line spaces and collapses 3+ consecutive blank lines into one."
+			"normalizeWhitespaceDesc": "Removes trailing line spaces and collapses 3+ consecutive blank lines into one.",
+			"reasoning": "Reasoning cleanup",
+			"reasoningDesc": "Removes or folds reasoning that leaked into the reply (think tags, etc.). Folded reasoning is shown only on screen and not sent to the AI.",
+			"reasoningOff": "Leave as is",
+			"reasoningRemove": "Remove",
+			"reasoningFold": "Fold"
 		},
 		"memorySec": {
 			"unifiedTitle": "Memory",

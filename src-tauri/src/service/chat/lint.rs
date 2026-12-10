@@ -7,7 +7,7 @@
 //! 코드 블록(```) 안은 검사하지 않는다 — 코드의 `*`·`"`·`<`는 글이 아니므로.
 use serde::{Deserialize, Serialize};
 
-use crate::models::settings::{LintMode, LintSetting};
+use crate::models::settings::{LintMode, LintSetting, ReasoningLint};
 
 /// 검사 결과 한 건
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -1068,6 +1068,144 @@ pub fn with_finding(meta: Option<serde_json::Value>, content: &str, finding: Fin
     meta
 }
 
+// ---------------------------------------------------------------------------
+// 본문에 섞인 추론 (M59): `<think>`·`<thinking>`·`<reasoning>` 덩어리, 여는 태그 없이 앞에서 `</think>`로 끝나는 글
+// ---------------------------------------------------------------------------
+
+const REASONING_TAGS: &[&str] = &["thinking", "think", "reasoning"];
+
+/// 코드 펜스(```) 안의 바이트 범위
+fn fence_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut out = vec![];
+    let mut open: Option<usize> = None;
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        if line.trim_start().starts_with("```") {
+            match open.take() {
+                Some(s) => out.push((s, at + line.len())),
+                None => open = Some(at),
+            }
+        }
+        at += line.len();
+    }
+    if let Some(s) = open {
+        out.push((s, text.len()));
+    }
+    out
+}
+
+/// `at`에서 시작하는 여는 태그(`<think>`·`<think …>`)의 (이름, 끝 위치)
+fn reasoning_open_at(lower: &str, at: usize) -> Option<(&'static str, usize)> {
+    let rest = &lower[at..];
+    for tag in REASONING_TAGS {
+        let Some(after) = rest.strip_prefix('<').and_then(|r| r.strip_prefix(tag)) else {
+            continue;
+        };
+        let next = after.chars().next()?;
+        if next == '>' || next.is_whitespace() {
+            let close = after.find('>')?;
+            return Some((tag, at + 1 + tag.len() + close + 1));
+        }
+    }
+    None
+}
+
+/// 추론 덩어리들: (덩어리 시작, 끝, 안쪽 시작, 안쪽 끝). 닫히지 않은 여는 태그는 보지 않는다
+fn reasoning_spans(text: &str) -> Vec<(usize, usize, usize, usize)> {
+    let lower = text.to_ascii_lowercase();
+    if !REASONING_TAGS
+        .iter()
+        .any(|t| lower.contains(&format!("</{t}>")) || lower.contains(&format!("<{t}")))
+    {
+        return vec![];
+    }
+    let fences = fence_ranges(text);
+    let in_fence = |i: usize| fences.iter().any(|&(a, b)| i >= a && i < b);
+    let mut spans = vec![];
+    let mut pos = 0;
+    // 여는 태그 없이 앞에서 닫는 태그로 끝나는 추론 (일부 모델은 여는 태그를 빼고 보냄)
+    let first_open = (0..lower.len()).find(|&i| lower.as_bytes()[i] == b'<' && !in_fence(i) && reasoning_open_at(&lower, i).is_some());
+    for tag in REASONING_TAGS {
+        let close = format!("</{tag}>");
+        if let Some(c) = lower.find(&close) {
+            if !in_fence(c) && first_open.is_none_or(|o| c < o) && !text[..c].trim().is_empty() {
+                spans.push((0, c + close.len(), 0, c));
+                pos = c + close.len();
+                break;
+            }
+        }
+    }
+    while let Some(rel) = lower[pos..].find('<') {
+        let i = pos + rel;
+        if in_fence(i) {
+            pos = i + 1;
+            continue;
+        }
+        let Some((tag, inner_start)) = reasoning_open_at(&lower, i) else {
+            pos = i + 1;
+            continue;
+        };
+        let close = format!("</{tag}>");
+        let Some(c) = lower[inner_start..].find(&close).map(|c| inner_start + c) else {
+            break;
+        };
+        spans.push((i, c + close.len(), inner_start, c));
+        pos = c + close.len();
+    }
+    spans
+}
+
+/// 추론을 지우거나(`Remove`) `<think>…</think>`로 감싸(`Fold`) 화면에서 접히게 한다.
+/// 지우면 아무것도 남지 않는 응답은 그대로 둔다
+fn fix_reasoning(text: &str, mode: ReasoningLint, findings: &mut Vec<Finding>) -> String {
+    if mode == ReasoningLint::Off {
+        return text.to_string();
+    }
+    let spans = reasoning_spans(text);
+    if spans.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for &(start, end, inner_start, inner_end) in &spans {
+        out.push_str(&text[at..start]);
+        let mut next = end;
+        if mode == ReasoningLint::Fold {
+            let inner = text[inner_start..inner_end].trim();
+            if !inner.is_empty() {
+                if !out.is_empty() && !out.ends_with("\n\n") {
+                    out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
+                }
+                out.push_str("<think>\n");
+                out.push_str(inner);
+                out.push_str("\n</think>\n\n");
+            }
+        }
+        // 덩어리 뒤의 빈 줄은 같이 뗀다
+        while let Some(c) = text[next..].chars().next().filter(|c| c.is_whitespace()) {
+            next += c.len_utf8();
+        }
+        at = next;
+    }
+    out.push_str(&text[at..]);
+    let out = out.trim().to_string();
+    let n = spans.len();
+    if mode == ReasoningLint::Remove && out.is_empty() {
+        findings.push(finding("reasoning", "warn", "응답이 추론뿐이라 지우지 않음", false));
+        return text.to_string();
+    }
+    if out == text {
+        return out;
+    }
+    let msg = if mode == ReasoningLint::Remove {
+        format!("추론 {n}곳을 지움")
+    } else {
+        format!("추론 {n}곳을 접음")
+    };
+    findings.push(finding("reasoning", "info", msg, true));
+    out
+}
+
 pub fn run(text: &str, user_name: &str, s: &LintSetting) -> LintOutcome {
     run_with(text, user_name, s, false)
 }
@@ -1078,6 +1216,8 @@ pub fn run_with(text: &str, user_name: &str, s: &LintSetting, hit_limit: bool) -
     let mut content = text.to_string();
     // 글이 바뀌는 규칙을 먼저, 닫기는 다른 고침이 끝난 뒤에 (잘라 낸 글 기준으로 닫아야 하므로).
     // 표시만(Report) 모드는 제거되어 Fix일 때만 동작한다.
+    // 추론은 맨 먼저 (추론 속 글이 다른 규칙에 걸리지 않게)
+    content = fix_reasoning(&content, s.reasoning, &mut findings);
     if s.impersonate == LintMode::Fix {
         if let Some(c) = check_impersonate(&content, user_name, s.impersonate, &mut findings) {
             content = c;
@@ -1233,6 +1373,38 @@ mod tests {
     }
     fn rules(o: &LintOutcome) -> Vec<&str> {
         o.findings.iter().map(|f| f.rule.as_str()).collect()
+    }
+
+    #[test]
+    fn reasoning_is_removed_or_folded() {
+        let t = "<think>\n사용자는 인사를 했다. 답해야 한다.\n</think>\n\n\"안녕!\" *손을 흔든다.*";
+        let off = run(t, "나", &only(|_| {}));
+        assert_eq!(off.content, t);
+        let o = run(t, "나", &only(|s| s.reasoning = ReasoningLint::Remove));
+        assert_eq!(o.content, "\"안녕!\" *손을 흔든다.*");
+        assert_eq!(rules(&o), vec!["reasoning"]);
+        let o = run(t, "나", &only(|s| s.reasoning = ReasoningLint::Fold));
+        assert_eq!(o.content, t, "이미 접힌 모양이면 그대로");
+        assert!(o.findings.is_empty());
+        // 다른 태그 이름·대소문자는 <think>로 맞춘다
+        let o = run("앞 글\n<Thinking>생각</Thinking>\n뒤 글", "나", &only(|s| s.reasoning = ReasoningLint::Fold));
+        assert_eq!(o.content, "앞 글\n\n<think>\n생각\n</think>\n\n뒤 글");
+    }
+
+    #[test]
+    fn reasoning_without_open_tag_and_edge_cases() {
+        let s = only(|s| s.reasoning = ReasoningLint::Remove);
+        assert_eq!(run("생각 중...\n</think>\n본문", "나", &s).content, "본문");
+        // 코드 블록 안·닫히지 않은 태그는 그대로
+        let t = "```\n<think>코드</think>\n```\n<think>닫히지 않음";
+        assert_eq!(run(t, "나", &s).content, t);
+        // 추론뿐이면 지우지 않음
+        let o = run("<think>생각만</think>", "나", &s);
+        assert_eq!((o.content.as_str(), o.findings[0].fixed), ("<think>생각만</think>", false));
+        // 여러 덩어리
+        assert_eq!(run("<think>a</think>가<reasoning>b</reasoning>나", "나", &s).content, "가나");
+        // <thinker> 같은 다른 태그는 아님
+        assert_eq!(run("<thinker>x</thinker>", "나", &s).content, "<thinker>x</thinker>");
     }
 
     #[test]

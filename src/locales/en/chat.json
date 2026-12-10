@@ -489,6 +489,7 @@
 		"switchPersonaMenu": "Switch speaker persona",
 		"personaSwitchedToast": "Switched speaker to \"{name}\"",
 		"markMenuAria": "Bookmark menu",
+		"reasoningFold": "Reasoning",
 		"markColor": {
 			"accent": "Accent",
 			"yellow": "Yellow",

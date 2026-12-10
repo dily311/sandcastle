@@ -891,6 +891,18 @@ pub enum LintMode {
     Fix,
 }
 
+/// 응답 본문에 섞여 나온 추론(`<think>`·`<thinking>`·`<reasoning>`, 여는 태그 없이 앞에서 `</think>`로 끝나는 글) 처리 (M59)
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasoningLint {
+    #[default]
+    Off,
+    /// 지운다
+    Remove,
+    /// `<think>…</think>`로 감싸 화면에서 접어 보인다 (AI에는 보내지 않음)
+    Fold,
+}
+
 /// 메시지 linter 규칙 (요금 없이 앱 안에서 도는 것만 — 3-B-2). 글자 수 규칙은 표시만 할 수 있다
 #[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
@@ -921,6 +933,8 @@ pub struct LintSetting {
     pub trim_emphasis_spaces: bool,
     /// 줄 끝 공백 제거 및 3줄 이상 연속 빈 줄 축소
     pub normalize_whitespace: bool,
+    /// 본문에 섞인 추론 (M59): 끔 / 지우기 / 접기
+    pub reasoning: ReasoningLint,
 }
 
 impl Default for LintSetting {
@@ -940,6 +954,7 @@ impl Default for LintSetting {
             normalize_markdown: false,
             trim_emphasis_spaces: false,
             normalize_whitespace: false,
+            reasoning: ReasoningLint::Off,
         }
     }
 }
