@@ -644,7 +644,7 @@ async fn memory_graph_trash_and_cross_edge_restore() {
     use super::trash::{self, TrashKind};
     use crate::service::memory_graph::{
         repo::{self, CreateNodeInput, SupersedeInput},
-        ConfidenceLevel, EdgeKind, MemoryFrame, MemoryScope, MemorySubjectType, MemoryType, NodeOrigin, PromotionState, ProposalKind, SourceRef,
+        ConfidenceLevel, EdgeKind, MemoryFrame, MemoryScope, MemorySubjectType, MemoryType, NodeOrigin, ProposalKind, SourceRef,
     };
 
     let (_d, base, db) = app_dir().await;
@@ -724,7 +724,7 @@ async fn memory_graph_trash_and_cross_edge_restore() {
 
     // convB의 외부 shared 노드 n_ext와 convA의 n_new 사이에 교차 엣지 연결
     let n_ext = repo::create_node(&db, mk("convB", MemoryScope::PhoneMsg, "외부 공유 기억")).await.unwrap();
-    let n_ext = repo::set_promotion(&db, &n_ext.id, n_ext.rev, PromotionState::Shared, true).await.unwrap();
+    let n_ext = repo::set_flags(&db, &n_ext.id, n_ext.rev, Some(true), None).await.unwrap();
     let cross_edge = repo::upsert_edge(&db, &n_new.id, &n_ext.id, EdgeKind::UserLinked, 1.0, NodeOrigin::User)
         .await
         .unwrap();

@@ -382,7 +382,7 @@ pub struct ContextCacheDiag {
     pub had_earlier_hit: bool,
     /// 기억 그래프 정적 기억 스냅샷이 직전 요청과 달라져 캐시가 갱신되는지 (5-P-3)
     pub memory_static_changed: bool,
-    /// 정적 기억 변경 사유 (pinned_changed | shared_promoted | shared_demoted | node_edited | node_deleted | phone_link_changed | snapshot_changed)
+    /// 정적 기억 변경 사유 (pinned_changed | node_edited | node_deleted | phone_link_changed | snapshot_changed)
     pub memory_cache_break_reason: Option<String>,
     /// 최근 AI 응답들의 캐시 기록 (오래된 것부터, 최대 10개)
     pub recent: Vec<CacheTurn>,

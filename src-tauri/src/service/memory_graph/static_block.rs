@@ -1,6 +1,6 @@
 //! 이벤트 기반 정적 기억 블록 스냅샷 & 프롬프트 캐시 보호 (5-P-3, 5-P-8, 5-P-9, ADR-042).
 //!
-//! - 정적 기억 블록(Tier 0 `pinned` + Tier 1 `shared` 핵심)은 매 턴 `salience`로 재정렬하지 않는다.
+//! - 정적 기억 블록(고정한 기억, M76부터 공유 단계 없음)은 매 턴 `salience`로 재정렬하지 않는다.
 //! - 정렬을 `(tier, created_at ASC, id ASC)`로 고정해 새 노드가 붙어도 앞부분 바이트(Prefix Cache)가 유지된다.
 //! - `recall_count`·`reinforce_count` 증가나 단순 시간 경과로는 스냅샷을 무효화하지 않으며,
 //!   명시적 변경 이벤트(`pinned`/`shared`/`edited`/`deleted`/`phone_link`) 또는 만료/유효종료 시각 도달 시에만 재계산한다.
@@ -24,7 +24,7 @@ use crate::{
     },
 };
 
-use super::{extract, format_node_line_with_validity, repo, MemoryClock, MemoryNode, MemoryScope, NodeLifecycle, PromotionState};
+use super::{extract, format_node_line_with_validity, repo, MemoryClock, MemoryNode, MemoryScope, NodeLifecycle};
 
 /// 정적 기억 블록 토큰 상한 (프롬프트 앞부분 고정 구간)
 pub const STATIC_TOKEN_BUDGET: usize = 800;
@@ -33,8 +33,6 @@ pub const STATIC_TOKEN_BUDGET: usize = 800;
 #[serde(rename_all = "snake_case")]
 pub enum StaticMemoryChangeReason {
     PinnedChanged,
-    SharedPromoted,
-    SharedDemoted,
     NodeEdited,
     NodeReclassified,
     NodeDeleted,
@@ -46,8 +44,6 @@ impl StaticMemoryChangeReason {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::PinnedChanged => "pinned_changed",
-            Self::SharedPromoted => "shared_promoted",
-            Self::SharedDemoted => "shared_demoted",
             Self::NodeEdited => "node_edited",
             Self::NodeReclassified => "node_reclassified",
             Self::NodeDeleted => "node_deleted",
@@ -259,7 +255,7 @@ pub async fn build_static_snapshot_fresh_with_header(
     let include_sns = include_global_sns(ctx.scope, &linked);
     let now = Utc::now().timestamp_millis();
 
-    let all_nodes = repo::list_nodes_with_linked_shared(
+    let all_nodes = repo::list_nodes_with_linked(
         db,
         &repo::ListNodesFilter {
             character_id: ctx.character_id.clone(),
@@ -281,8 +277,9 @@ pub async fn build_static_snapshot_fresh_with_header(
         .filter(|n| !clock.ended(n))
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(conversation_id);
-            let in_linked_shared = n.promotion == PromotionState::Shared && n.conversation_id.as_ref().is_some_and(|c| linked.contains(c));
-            let in_sns_shared = n.promotion == PromotionState::Shared && n.origin_scope == MemoryScope::PhoneSns && include_sns;
+            // 정적 블록은 고정한 기억만 (M76): 이어진 대화·SNS의 고정 기억도
+            let in_linked_shared = n.pinned && n.conversation_id.as_ref().is_some_and(|c| linked.contains(c));
+            let in_sns_shared = n.pinned && n.origin_scope == MemoryScope::PhoneSns && include_sns;
             in_self || in_linked_shared || in_sns_shared
         })
         .collect();
@@ -291,11 +288,7 @@ pub async fn build_static_snapshot_fresh_with_header(
     let mut tier0: Vec<&MemoryNode> = eligible.iter().filter(|n| n.pinned).collect();
     tier0.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
 
-    // Tier 1: promotion = shared && !pinned (created_at ASC, id ASC — append-only prefix 유지!)
-    let mut tier1: Vec<&MemoryNode> = eligible.iter().filter(|n| !n.pinned && n.promotion == PromotionState::Shared).collect();
-    tier1.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
-
-    if tier0.is_empty() && tier1.is_empty() {
+    if tier0.is_empty() {
         return Ok(StaticMemorySnapshot {
             block: None,
             hash: None,
@@ -315,7 +308,7 @@ pub async fn build_static_snapshot_fresh_with_header(
     let mut next_expires_at: Option<i64> = None;
     let mut next_expires_seq: Option<i64> = None;
 
-    for n in tier0.into_iter().chain(tier1.into_iter()) {
+    for n in tier0 {
         let line = format_node_line_with_validity(n, &line_clock);
         let t = count_tokens(&line);
         if !included.is_empty() && used + t > budget_tokens {

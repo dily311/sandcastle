@@ -322,7 +322,7 @@ pub async fn clone_for_branch(
 
     // 3) 외부 shared 노드 수집:
     //    (a) superseded_by로 참조되는 외부 노드는 다단계(2-hop 이상)까지 BFS로 끝까지 수집해 폐기 노드 부활 방지
-    //    (b) include_linked_shared == true이면 이어진 대화(대화방 폰 ↔ 호스트)들의 활성 shared 노드도 분기 시점 기준으로 상한(200) 내 포함
+    //    (b) include_linked_shared == true이면 이어진 대화(대화방 폰 ↔ 호스트)들의 활성 노드도(M76: 공유 단계 없음) 분기 시점 기준으로 상한(200) 내 포함
     let mut queue: VecDeque<String> = VecDeque::new();
     let mut queued_ext: HashSet<String> = HashSet::new();
     for rec in &selected {
@@ -378,7 +378,6 @@ pub async fn clone_for_branch(
                 "SELECT id FROM memory_nodes
                  WHERE conversation_id = ?1
                    AND lifecycle = 'active'
-                   AND promotion = 'shared'
                  ORDER BY pinned DESC, importance DESC, created_at ASC
                  LIMIT ?2",
             )

@@ -365,11 +365,6 @@ const base: Record<string, Handler> = {
 		if (n && locked != null) n.locked = locked;
 		return n ?? null;
 	},
-	set_memory_graph_promotion: ({ nodeId, promotion }) => {
-		const n = mgNodes.find((x) => x.id === nodeId);
-		if (n) Object.assign(n, { promotion, updatedAt: Date.now() });
-		return n ?? null;
-	},
 	clear_memory_graph_stale: () => null,
 	tombstone_memory_graph_node: ({ nodeId }) => {
 		const n = mgNodes.find((x) => x.id === nodeId);

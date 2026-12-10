@@ -830,8 +830,6 @@ pub struct MemoryGraphSetting {
     pub confirm_tail: u32,
     /// 백그라운드 자동 추출 스위치 (기본 꺼짐)
     pub auto_extract: bool,
-    /// 중요 기억 자동 승격 스위치 (기본 꺼짐 — 기본은 사용자 승인 대기 candidate)
-    pub auto_promote: bool,
     /// 모델·언어별 임베딩 임계값 프로필
     pub thresholds: crate::service::memory_graph::EmbeddingThresholds,
     /// 임베딩·추출 실행 모드 (로컬만 / 외부 API만 / 로컬 임베딩+외부 추출, 5-P-6)
@@ -874,7 +872,6 @@ impl Default for MemoryGraphSetting {
             local_simple_mode: false,
             confirm_tail: 4,
             auto_extract: false,
-            auto_promote: false,
             thresholds: crate::service::memory_graph::EmbeddingThresholds::default(),
             embedding_mode: crate::adapter::local_embed::EmbeddingMode::default(),
             local_embed: crate::adapter::local_embed::LocalEmbedConfig::default(),

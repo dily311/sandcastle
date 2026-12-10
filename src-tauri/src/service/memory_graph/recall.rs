@@ -34,11 +34,37 @@ use crate::{
 use super::{
     extract, format_node_line_with_validity, repo,
     static_block::{include_global_sns, linked_ids},
-    EdgeKind, EmbeddingThresholds, MemoryClock, MemoryNode, MemoryScope, NodeLifecycle, NodeOrigin, PromotionState, SourceRef,
+    EdgeKind, EmbeddingThresholds, MemoryClock, MemoryNode, MemoryScope, NodeLifecycle, NodeOrigin, SourceRef,
 };
 
 pub const DEFAULT_RECALL_BUDGET_TOKENS: usize = 1500;
 pub const DEFAULT_TOP_K: usize = 5;
+/// 맥락 회상 (M76): 월드인포 키워드처럼 입력만이 아니라 최근 메시지 몇 개(AI 답 포함)를 훑는다
+pub const CONTEXT_SCAN_MESSAGES: usize = 4;
+const CONTEXT_INPUT_CHARS: usize = 600;
+const CONTEXT_MESSAGE_CHARS: usize = 400;
+
+/// 회상 질의: 이번 입력 + 최근 메시지들(오래된 → 최근, 각각 끝부분). 훑을 글이 전혀 없으면 None
+pub fn context_query(input: &str, recent: &[&str]) -> Option<String> {
+    let input: String = input.trim().chars().take(CONTEXT_INPUT_CHARS).collect();
+    let mut parts: Vec<String> = recent
+        .iter()
+        .map(|t| crate::service::memory::chunker::clean(t))
+        .filter(|t| !t.is_empty() && t.trim() != input)
+        .map(|t| {
+            let n = t.chars().count();
+            t.chars().skip(n.saturating_sub(CONTEXT_MESSAGE_CHARS)).collect::<String>()
+        })
+        .collect();
+    if !input.is_empty() {
+        parts.push(input);
+    }
+    let text = parts.join(
+        "
+",
+    );
+    (text.chars().filter(|c| !c.is_whitespace()).count() > 0).then_some(text)
+}
 const Z_SCORE_MIN_SAMPLES: usize = 20;
 const Z_MIN: f64 = 1.25;
 const RELATIVE_MARGIN_LARGE: f32 = 0.15;
@@ -610,8 +636,7 @@ pub async fn recall_for_turn_with_options(
             .filter(|n| !exclude_ids.contains(&n.id) && !n.pinned && !dup_of_notes(n))
             .filter(|n| !clock.expired(n))
             .filter(|n| {
-                (n.character_id == ctx.character_id && n.persona_id == ctx.persona_id)
-                    || (n.promotion == PromotionState::Shared && n.conversation_id.as_ref().is_some_and(|c| linked.contains(c)))
+                (n.character_id == ctx.character_id && n.persona_id == ctx.persona_id) || n.conversation_id.as_ref().is_some_and(|c| linked.contains(c))
             })
             .collect();
         if active_filtered.is_empty() {
@@ -666,7 +691,7 @@ pub async fn recall_for_turn_with_options(
         });
     }
 
-    let all_nodes = repo::list_nodes_with_linked_shared(
+    let all_nodes = repo::list_nodes_with_linked(
         db,
         &repo::ListNodesFilter {
             character_id: ctx.character_id.clone(),
@@ -686,7 +711,8 @@ pub async fn recall_for_turn_with_options(
         .filter(|n| !clock.expired(n))
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(conversation_id);
-            let in_linked_shared = n.promotion == PromotionState::Shared && n.conversation_id.as_ref().is_some_and(|c| linked.contains(c));
+            // 이어진 대화(대화방 폰 ↔ 호스트)의 기억도 맥락에 맞으면 떠올린다 (M76)
+            let in_linked_shared = n.conversation_id.as_ref().is_some_and(|c| linked.contains(c));
             let in_sns = include_sns && n.origin_scope == MemoryScope::PhoneSns;
             in_self || in_linked_shared || in_sns
         })

@@ -360,9 +360,6 @@
 					<Row label={$_("settings.memoryGraphSec.localSimple")} desc={$_("settings.memoryGraphSec.localSimpleDesc")} nowrap>
 						<Switch checked={mg.localSimpleMode} label={$_("settings.memoryGraphSec.localSimple")} hideLabel onchange={(v) => save("memoryGraph", { localSimpleMode: v })} />
 					</Row>
-					<Row label={$_("settings.memoryGraphSec.autoPromote")} desc={$_("settings.memoryGraphSec.autoPromoteDesc")} nowrap>
-						<Switch checked={mg.autoPromote} label={$_("settings.memoryGraphSec.autoPromote")} hideLabel onchange={(v) => save("memoryGraph", { autoPromote: v })} />
-					</Row>
 					<Row label={$_("settings.memoryGraphSec.rebuild")} desc={$_("settings.memoryGraphSec.rebuildDesc")} nowrap>
 						<Button size="sm" loading={rebuilding} onclick={rebuildIndex}>{$_("settings.memoryGraphSec.rebuildBtn")}</Button>
 					</Row>

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { MemoryNode, PromotionState } from "$ipc/bindings";
-import { adjacentColumn, groupByPromotion, isPromotionTransitionAllowed } from "./boardLayout";
+import type { MemoryNode, MemorySubjectType } from "$ipc/bindings";
+import { adjacentColumn, groupBySubject } from "./boardLayout";
 
-function makeNode(id: string, promotion: PromotionState, extra: Partial<MemoryNode> = {}): MemoryNode {
+function makeNode(id: string, subjectType: MemorySubjectType, extra: Partial<MemoryNode> = {}): MemoryNode {
 	return {
 		id,
 		characterId: "c1",
@@ -14,10 +14,10 @@ function makeNode(id: string, promotion: PromotionState, extra: Partial<MemoryNo
 		dedupeKey: null,
 		lifecycle: "active",
 		supersededBy: null,
-		promotion,
+		promotion: "local",
 		sourceStale: false,
 		type: "fact",
-		subjectType: "unknown",
+		subjectType,
 		content: `기억 ${id}`,
 		keywords: [],
 		sourceRefs: [],
@@ -49,32 +49,24 @@ function makeNode(id: string, promotion: PromotionState, extra: Partial<MemoryNo
 }
 
 describe("기억 보드 (칸반)", () => {
-	it("승격 상태별 열로 나누고 지운 기억은 뺀다. 고정한 것 먼저, 그다음 최근 것 먼저", () => {
-		const cols = groupByPromotion([
-			makeNode("old", "local", { updatedAt: 1 }),
-			makeNode("new", "local", { updatedAt: 5 }),
-			makeNode("pin", "local", { updatedAt: 0, pinned: true }),
-			makeNode("gone", "local", { lifecycle: "tombstoned" }),
-			makeNode("s", "shared"),
+	it("무엇에 대한 기억인지별 열로 나누고 지운 기억은 뺀다. 고정한 것 먼저, 그다음 최근 것 먼저", () => {
+		const cols = groupBySubject([
+			makeNode("old", "person", { updatedAt: 1 }),
+			makeNode("new", "person", { updatedAt: 5 }),
+			makeNode("pin", "person", { updatedAt: 0, pinned: true }),
+			makeNode("gone", "person", { lifecycle: "tombstoned" }),
+			makeNode("sword", "item"),
 		]);
-		expect(cols.local.map((n) => n.id)).toEqual(["pin", "new", "old"]);
-		expect(cols.shared.map((n) => n.id)).toEqual(["s"]);
-		expect(cols.candidate).toEqual([]);
-		expect(cols.demoted).toEqual([]);
+		expect(cols.person.map((n) => n.id)).toEqual(["pin", "new", "old"]);
+		expect(cols.item.map((n) => n.id)).toEqual(["sword"]);
+		expect(cols.event).toEqual([]);
+		expect(cols.unknown).toEqual([]);
 	});
 
-	it("공유·강등에서 후보로 바로 옮기는 것은 막는다", () => {
-		expect(isPromotionTransitionAllowed("local", "candidate")).toBe(true);
-		expect(isPromotionTransitionAllowed("shared", "candidate")).toBe(false);
-		expect(isPromotionTransitionAllowed("demoted", "candidate")).toBe(false);
-		expect(isPromotionTransitionAllowed("candidate", "shared")).toBe(true);
-	});
-
-	it("키보드 옆 열 이동은 막힌 열을 건너뛴다", () => {
-		expect(adjacentColumn("local", -1)).toBe("candidate");
-		expect(adjacentColumn("shared", 1)).toBe("local");
-		expect(adjacentColumn("demoted", -1)).toBe("local");
-		expect(adjacentColumn("shared", -1)).toBeNull();
-		expect(adjacentColumn("demoted", 1)).toBeNull();
+	it("키보드 옆 열 이동은 끝에서 멈춘다", () => {
+		expect(adjacentColumn("person", 1)).toBe("event");
+		expect(adjacentColumn("event", -1)).toBe("person");
+		expect(adjacentColumn("person", -1)).toBeNull();
+		expect(adjacentColumn("unknown", 1)).toBeNull();
 	});
 });

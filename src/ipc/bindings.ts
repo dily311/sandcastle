@@ -414,13 +414,12 @@ export const commands = {
 	undoConversationSummary: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryInfo_Serialize | null>("undo_conversation_summary", { conversationId }, options),
 	/**  지금 요약: 사용자가 누른 것(`run_by = user`). 창과 상관없이 최근 몇 개만 원문으로 남기고 요약한다. 요약할 것이 없으면 오류 */
 	summarizeConversationNow: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryInfo_Serialize>("summarize_conversation_now", { conversationId }, options),
-	listMemoryGraphNodes: (conversationId: string, lifecycle: NodeLifecycle | null, promotion: PromotionState | null, frame: MemoryFrame | null, subjectType: MemorySubjectType | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize[]>("list_memory_graph_nodes", { conversationId, lifecycle, promotion, frame, subjectType }, options),
+	listMemoryGraphNodes: (conversationId: string, lifecycle: NodeLifecycle | null, frame: MemoryFrame | null, subjectType: MemorySubjectType | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize[]>("list_memory_graph_nodes", { conversationId, lifecycle, frame, subjectType }, options),
 	listMemoryGraphProposals: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal_Serialize[]>("list_memory_graph_proposals", { conversationId }, options),
 	createMemoryGraphNode: (input: ManualMemoryNodeInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("create_memory_graph_node", { input }, options),
 	editMemoryGraphNode: (request: EditMemoryNodeRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("edit_memory_graph_node", { request }, options),
 	undoMemoryGraphNode: (nodeId: string, expectedRev: number, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("undo_memory_graph_node", { nodeId, expectedRev }, options),
 	setMemoryGraphFlags: (nodeId: string, expectedRev: number, pinned: boolean | null, locked: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("set_memory_graph_flags", { nodeId, expectedRev, pinned, locked }, options),
-	setMemoryGraphPromotion: (nodeId: string, expectedRev: number, promotion: PromotionState, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("set_memory_graph_promotion", { nodeId, expectedRev, promotion }, options),
 	clearMemoryGraphStale: (nodeId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("clear_memory_graph_stale", { nodeId }, options),
 	tombstoneMemoryGraphNode: (nodeId: string, expectedRev: number, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("tombstone_memory_graph_node", { nodeId, expectedRev }, options),
 	restoreMemoryGraphNode: (nodeId: string, expectedRev: number, replaceExisting: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("restore_memory_graph_node", { nodeId, expectedRev, replaceExisting }, options),
@@ -2234,7 +2233,7 @@ export type ContextCacheDiag_Deserialize = {
 	hadEarlierHit: boolean,
 	/**  기억 그래프 정적 기억 스냅샷이 직전 요청과 달라져 캐시가 갱신되는지 (5-P-3) */
 	memoryStaticChanged: boolean,
-	/**  정적 기억 변경 사유 (pinned_changed | shared_promoted | shared_demoted | node_edited | node_deleted | phone_link_changed | snapshot_changed) */
+	/**  정적 기억 변경 사유 (pinned_changed | node_edited | node_deleted | phone_link_changed | snapshot_changed) */
 	memoryCacheBreakReason?: string | null,
 	/**  최근 AI 응답들의 캐시 기록 (오래된 것부터, 최대 10개) */
 	recent: CacheTurn_Deserialize[],
@@ -2272,7 +2271,7 @@ export type ContextCacheDiag_Serialize = {
 	hadEarlierHit: boolean,
 	/**  기억 그래프 정적 기억 스냅샷이 직전 요청과 달라져 캐시가 갱신되는지 (5-P-3) */
 	memoryStaticChanged: boolean,
-	/**  정적 기억 변경 사유 (pinned_changed | shared_promoted | shared_demoted | node_edited | node_deleted | phone_link_changed | snapshot_changed) */
+	/**  정적 기억 변경 사유 (pinned_changed | node_edited | node_deleted | phone_link_changed | snapshot_changed) */
 	memoryCacheBreakReason: string | null,
 	/**  최근 AI 응답들의 캐시 기록 (오래된 것부터, 최대 10개) */
 	recent: CacheTurn_Serialize[],
@@ -4626,8 +4625,6 @@ export type MemoryGraphSetting_Deserialize = {
 	confirmTail?: number,
 	/**  백그라운드 자동 추출 스위치 (기본 꺼짐) */
 	autoExtract?: boolean,
-	/**  중요 기억 자동 승격 스위치 (기본 꺼짐 — 기본은 사용자 승인 대기 candidate) */
-	autoPromote?: boolean,
 	/**  모델·언어별 임베딩 임계값 프로필 */
 	thresholds?: EmbeddingThresholds,
 	/**  임베딩·추출 실행 모드 (로컬만 / 외부 API만 / 로컬 임베딩+외부 추출, 5-P-6) */
@@ -4654,8 +4651,6 @@ export type MemoryGraphSetting_Serialize = {
 	confirmTail: number,
 	/**  백그라운드 자동 추출 스위치 (기본 꺼짐) */
 	autoExtract: boolean,
-	/**  중요 기억 자동 승격 스위치 (기본 꺼짐 — 기본은 사용자 승인 대기 candidate) */
-	autoPromote: boolean,
 	/**  모델·언어별 임베딩 임계값 프로필 */
 	thresholds: EmbeddingThresholds,
 	/**  임베딩·추출 실행 모드 (로컬만 / 외부 API만 / 로컬 임베딩+외부 추출, 5-P-6) */

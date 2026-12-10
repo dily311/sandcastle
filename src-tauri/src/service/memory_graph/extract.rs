@@ -84,7 +84,6 @@ pub struct ExtractReport {
     pub rejected_hallucinated_targets: u32,
     pub rejected_invalid_items: u32,
     pub blocked_by_tombstone: u32,
-    pub promoted_candidates: u32,
     pub confirmed_memories: Vec<String>,
     pub cursor_seq: i64,
     pub status: String,
@@ -987,20 +986,6 @@ async fn apply_extraction_value_with_nodes(
                 if let Some(rel_id) = related_node_id {
                     let _ = repo::upsert_edge(db, &created.id, &rel_id, EdgeKind::Related, 0.7, NodeOrigin::Auto).await;
                 }
-
-                // 승격 게이트 (5장): 기본값은 사용자 승인 대기(candidate), auto_promote=true일 때만 바로 shared
-                let qualifies = (importance >= 0.7 && conf.score() >= 0.7)
-                    || (matches!(node_type, MemoryType::Promise | MemoryType::Relationship | MemoryType::Preference) && conf.score() >= 0.7);
-                if qualifies {
-                    let target_promo = if cfg.auto_promote {
-                        PromotionState::Shared
-                    } else {
-                        PromotionState::Candidate
-                    };
-                    if repo::set_promotion(db, &created.id, created.rev, target_promo, false).await.is_ok() {
-                        report.promoted_candidates += 1;
-                    }
-                }
             }
             _ => {
                 report.rejected_invalid_items += 1;
@@ -1496,7 +1481,7 @@ pub async fn run_extract_batch(
     let batch: Vec<ExtractMessage> = batch.to_vec();
     // 현재 대화 + 이어진 대화(대화방 폰 ↔ 호스트)의 shared 노드를 모두 모은 뒤 이번 배치와 관련성이 높은 Top-K(15개)를 선정 (5-P-8 4.1)
     let linked = linked_ids(db, &ctx.conversation_id).await;
-    let all_active = repo::list_nodes_with_linked_shared(
+    let all_active = repo::list_nodes_with_linked(
         db,
         &ListNodesFilter {
             character_id: ctx.character_id.clone(),
@@ -1511,8 +1496,8 @@ pub async fn run_extract_batch(
         .into_iter()
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(ctx.conversation_id.as_str());
-            let in_partner_shared = n.promotion == PromotionState::Shared && n.conversation_id.as_ref().is_some_and(|c| linked.contains(c));
-            in_self || in_partner_shared
+            let in_linked = n.conversation_id.as_ref().is_some_and(|c| linked.contains(c));
+            in_self || in_linked
         })
         .collect();
     let existing_nodes = select_relevant_existing_nodes(&scoped_active, &batch, CANDIDATE_NODE_LIMIT);

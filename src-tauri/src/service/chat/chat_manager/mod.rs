@@ -761,7 +761,7 @@ impl ChatManager {
         // regex는 위에서 미리 불러왔음 (사용자 메시지 저장과 프롬프트 적용에 공용)
 
         // 기억 그래프 동적 회상 (5-P-3, 5-P-7, 5-P-9, ADR-042):
-        // - 공용 build_query(직전 AI 답의 끝부분) + 공용 질의 임베딩 캐시(embed_query_for_turn) + 사용자 임계값(mg_cfg.thresholds)을 연결한다.
+        // - recall::context_query(입력 + 최근 메시지 4개, 월드인포 키워드처럼) + 공용 질의 임베딩 캐시(embed_query_for_turn) + 사용자 임계값(mg_cfg.thresholds)을 연결한다.
         // - 재생성(Regenerate) 시 이전 회상 hits를 재사용해 중복 임베딩·recall_count 중복 증가를 막는다.
         // - 정적 기억 앞부분(Prefix Cache)을 깨지 않도록 현재 입력 직전 user 역할 턴으로 주입한다.
         let mut graph_used_tokens = 0usize;
@@ -774,12 +774,6 @@ impl ChatManager {
                     regex.apply(&stored, RegexPlacement::UserInput, &[RegexTarget::Prompt], Some(0))
                 }
             };
-            let last_assistant_raw: Option<String> = context
-                .history
-                .iter()
-                .rev()
-                .find(|h| h.role == "assistant" && h.source.is_none())
-                .map(|h| h.content.clone());
 
             // 재생성/스와이프 시 이전 응답의 memoryGraphRecall.hits 재사용
             let reuse_graph_hits: Option<Vec<crate::service::memory_graph::recall::GraphRecallHit>> = match (&kind, &target) {
@@ -796,7 +790,20 @@ impl ChatManager {
                 .and_then(|s| s.0.lock().ok().map(|p| (p.memory_graph.clone(), p.memory.clone())))
                 .unwrap_or_default();
 
-            let built_query = crate::service::memory::recall::build_query(&query_input, last_assistant_raw.as_deref());
+            // 맥락 회상 (M76): 입력 + 최근 메시지 몇 개(AI 답 포함)를 훑어 거기 나온 말에 맞는 기억을 떠올린다
+            let recent: Vec<&str> = {
+                let mut r: Vec<&str> = context
+                    .history
+                    .iter()
+                    .rev()
+                    .filter(|h| h.source.is_none() && (h.role == "user" || h.role == "assistant"))
+                    .take(crate::service::memory_graph::recall::CONTEXT_SCAN_MESSAGES)
+                    .map(|h| h.content.as_str())
+                    .collect();
+                r.reverse();
+                r
+            };
+            let built_query = crate::service::memory_graph::recall::context_query(&query_input, &recent);
             if reuse_graph_hits.is_none() && built_query.is_none() {
                 serde_json::to_value(&crate::service::memory_graph::recall::GraphRecallMeta {
                     status: "skipped".into(),

@@ -160,7 +160,6 @@ let pluginSetting = {
 		confirmTail: 4,
 		localSimpleMode: false,
 		autoExtract: false,
-		autoPromote: false,
 		summaryEvery: 10,
 		recallQuotes: "important" as "off" | "important" | "all",
 		translateSummary: false,

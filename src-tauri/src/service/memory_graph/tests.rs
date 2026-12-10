@@ -139,11 +139,6 @@ fn pure_state_machine_invariants() {
     assert_eq!(restored.lifecycle, NodeLifecycle::Superseded);
     assert_eq!(restored.superseded_by.as_deref(), Some("n2"));
 
-    // Demoted blocks automatic candidate & automatic shared promotion, allows manual shared
-    assert!(state::transition_mark_candidate(PromotionState::Demoted).is_err());
-    assert!(state::transition_promote_shared(PromotionState::Demoted, false).is_err());
-    assert_eq!(state::transition_promote_shared(PromotionState::Demoted, true).unwrap(), PromotionState::Shared);
-
     // Proposal target_rev CAS
     assert!(state::transition_accept_proposal(ProposalStatus::Pending, 1, 2, NodeLifecycle::Active).is_err());
     assert!(state::transition_accept_proposal(ProposalStatus::Pending, 1, 1, NodeLifecycle::Superseded).is_err());
@@ -624,7 +619,6 @@ async fn extract_4actions_hallucination_guard_and_tombstone_polarity_guard() {
     assert_eq!(report.updated, 1);
     assert_eq!(report.blocked_by_tombstone, 1, "동일 의미 패러프레이즈만 차단");
     assert_eq!(report.created, 1, "상태 변화('죽었다') 후속 사건은 거짓 양성으로 차단되지 않고 생성");
-    assert_eq!(report.promoted_candidates, 1, "중요도 0.9 + explicit(0.85) -> candidate 승격");
     assert_eq!(report.cursor_seq, 6);
 
     // 잠긴 노드 rev는 reinforce 후에도 여전히 0이므로 대기 중인 제안이 깨지지 않음
@@ -938,7 +932,7 @@ async fn static_snapshot_event_driven_cache_and_invalidation_reasons() {
     let n_pinned = repo::create_node(&db, pinned_in).await.unwrap();
 
     let n_phone = repo::create_node(&db, chat_input("phone1", "토요일 5시 홍대 달빛 카페 약속")).await.unwrap();
-    let n_phone_shared = repo::set_promotion(&db, &n_phone.id, n_phone.rev, PromotionState::Shared, true).await.unwrap();
+    let n_phone_shared = repo::set_flags(&db, &n_phone.id, n_phone.rev, Some(true), None).await.unwrap();
 
     let snap1 = static_block::get_or_build_static_snapshot(&db, "conv1").await.unwrap();
     let block1 = snap1.block.as_deref().unwrap();
@@ -1258,7 +1252,7 @@ async fn revisions_invariant_backfill_and_revert_history() {
     let n2 = repo::set_flags(&db, &n1.id, n1.rev, Some(true), None).await.unwrap();
     assert_eq!(n2.rev, 2);
 
-    let n3 = repo::set_promotion(&db, &n2.id, n2.rev, PromotionState::Shared, true).await.unwrap();
+    let n3 = repo::set_flags(&db, &n2.id, n2.rev, Some(true), None).await.unwrap();
     assert_eq!(n3.rev, 3);
 
     // reinforce는 rev를 올리지 않으며 새 revision을 추가하지 않는다!
@@ -1281,7 +1275,7 @@ async fn revisions_invariant_backfill_and_revert_history() {
     assert_eq!(revs.last().unwrap().rev, n3_reinf.rev, "memory_nodes.rev == MAX(revision.rev) 불변식");
     assert_eq!(revs[0].event_kind, RevisionEventKind::Created);
     assert_eq!(revs[1].event_kind, RevisionEventKind::Edited);
-    assert_eq!(revs[3].event_kind, RevisionEventKind::Promoted);
+    assert_eq!(revs[3].event_kind, RevisionEventKind::Edited, "고정도 변경 이력에");
 
     // rev 0으로 되돌리기 -> rev = 4, event_kind = reverted
     let n4 = repo::revert_to_revision(&db, &n3.id, n3_reinf.rev, 0).await.unwrap();
@@ -1427,7 +1421,7 @@ async fn self_contained_branch_clone_demotes_shared_remaps_sources_and_rewrites_
     ext_in.origin_scope = MemoryScope::PhoneMsg;
     ext_in.created_source_seq = Some(1);
     let n_ext = repo::create_node(&db, ext_in).await.unwrap();
-    let n_ext = repo::set_promotion(&db, &n_ext.id, n_ext.rev, PromotionState::Shared, true).await.unwrap();
+    let n_ext = repo::set_flags(&db, &n_ext.id, n_ext.rev, Some(true), None).await.unwrap();
 
     // seq 2 시점 노드 n_a 생성 + shared 승격 + seq 3 시점 수동 편집
     let mut a_in = chat_input("conv1", "초기 카페 약속");
@@ -1447,7 +1441,7 @@ async fn self_contained_branch_clone_demotes_shared_remaps_sources_and_rewrites_
         },
     ];
     let n_a = repo::create_node(&db, a_in).await.unwrap();
-    let n_a = repo::set_promotion(&db, &n_a.id, n_a.rev, PromotionState::Shared, true).await.unwrap();
+    let n_a = repo::set_flags(&db, &n_a.id, n_a.rev, Some(true), None).await.unwrap();
     let n_a = repo::edit_node(
         &db,
         EditNodeInput {
@@ -2043,11 +2037,11 @@ async fn supersede_and_accept_proposal_preserve_shared_and_record_current_seq() 
     let mut base_in = chat_input("conv1", "토요일 3시에 카페에서 만난다");
     base_in.created_source_seq = Some(2);
     let n1 = repo::create_node(&db, base_in).await.unwrap();
-    let n1 = repo::set_promotion(&db, &n1.id, n1.rev, PromotionState::Shared, true).await.unwrap();
+    let n1 = repo::set_flags(&db, &n1.id, n1.rev, Some(true), None).await.unwrap();
 
     let mut next_in = chat_input("conv1", "토요일 5시에 카페에서 만난다");
     next_in.created_source_seq = Some(4);
-    let (_old, n2, _) = repo::supersede_node(
+    let (_old, _n2, _) = repo::supersede_node(
         &db,
         SupersedeInput {
             target_node_id: n1.id.clone(),
@@ -2062,18 +2056,13 @@ async fn supersede_and_accept_proposal_preserve_shared_and_record_current_seq() 
     )
     .await
     .unwrap();
-    assert_eq!(
-        n2.promotion,
-        PromotionState::Shared,
-        "supersede 후 새 노드는 기존 shared 승격 상태를 유지해야 함"
-    );
 
     // 2) 잠긴 shared 노드(seq=2 생성)에 seq=10 변경 제안 -> 수락 시 shared 승계 + created_source_seq=10 기록 (5-P-8 3.1, 3.2)
     let mut locked_in = chat_input("conv1", "민수는 서울 강남에 산다");
     locked_in.created_source_seq = Some(2);
     locked_in.locked = true;
     let locked = repo::create_node(&db, locked_in).await.unwrap();
-    let locked = repo::set_promotion(&db, &locked.id, locked.rev, PromotionState::Shared, true).await.unwrap();
+    let locked = repo::set_flags(&db, &locked.id, locked.rev, Some(true), None).await.unwrap();
 
     let prop = repo::propose_update(
         &db,
@@ -2096,7 +2085,6 @@ async fn supersede_and_accept_proposal_preserve_shared_and_record_current_seq() 
     .unwrap();
 
     let (_p, _old_l, accepted, _edge) = repo::accept_proposal(&db, &prop.id).await.unwrap();
-    assert_eq!(accepted.promotion, PromotionState::Shared, "제안 수락 후에도 shared 승격이 유지되어야 함");
     assert_eq!(accepted.created_source_seq, Some(10), "제안 수락 새 노드의 시점은 과거 2가 아니라 10이어야 함");
 
     // 중간 지점(seq=5) 분기 시 미래(seq=10) 수락 노드가 유입되면 안 됨!
@@ -2153,7 +2141,7 @@ async fn branch_clone_handles_multihop_superseded_and_dedupe_collision() {
     let mut e1_in = chat_input("phone_ext", "외부 1차 상태");
     e1_in.origin_scope = MemoryScope::PhoneMsg;
     let e1 = repo::create_node(&db, e1_in).await.unwrap();
-    let e1 = repo::set_promotion(&db, &e1.id, e1.rev, PromotionState::Shared, true).await.unwrap();
+    let e1 = repo::set_flags(&db, &e1.id, e1.rev, Some(true), None).await.unwrap();
 
     let mut e2_in = chat_input("phone_ext", "외부 2차 최신 상태");
     e2_in.origin_scope = MemoryScope::PhoneMsg;
@@ -2206,7 +2194,7 @@ async fn branch_clone_handles_multihop_superseded_and_dedupe_collision() {
     ext_dup.origin_scope = MemoryScope::PhoneMsg;
     ext_dup.dedupe_key = Some("pref:coffee".into());
     let ext_dup = repo::create_node(&db, ext_dup).await.unwrap();
-    let _ = repo::set_promotion(&db, &ext_dup.id, ext_dup.rev, PromotionState::Shared, true).await.unwrap();
+    let _ = repo::set_flags(&db, &ext_dup.id, ext_dup.rev, Some(true), None).await.unwrap();
 
     // 외부 노드의 리비전 시각을 분기 시점 이전으로 맞춤 (실제 시계 테스트)
     sqlx::query("UPDATE memory_node_revisions SET created_at = ? WHERE source_container_id = 'phone_ext'")
@@ -2219,9 +2207,7 @@ async fn branch_clone_handles_multihop_superseded_and_dedupe_collision() {
     let mut ext_future = chat_input("phone_ext", "미래에 생긴 폰 공유 기억");
     ext_future.origin_scope = MemoryScope::PhoneMsg;
     let ext_future = repo::create_node(&db, ext_future).await.unwrap();
-    let ext_future = repo::set_promotion(&db, &ext_future.id, ext_future.rev, PromotionState::Shared, true)
-        .await
-        .unwrap();
+    let ext_future = repo::set_flags(&db, &ext_future.id, ext_future.rev, Some(true), None).await.unwrap();
     sqlx::query("UPDATE memory_node_revisions SET created_at = ? WHERE node_id = ?")
         .bind(now + 60_000)
         .bind(&ext_future.id)
@@ -2485,24 +2471,18 @@ async fn anti_contamination_five_metrics_evaluation_suite() {
     leak_char.character_id = "c2".into();
     leak_char.keywords = vec!["알레르기".into(), "땅콩".into()];
     let leak_char = repo::create_node(&db, leak_char).await.unwrap();
-    let leak_char = repo::set_promotion(&db, &leak_char.id, leak_char.rev, PromotionState::Shared, true)
-        .await
-        .unwrap();
+    let leak_char = repo::set_flags(&db, &leak_char.id, leak_char.rev, Some(true), None).await.unwrap();
 
     let mut leak_persona = chat_input("conv_other_persona", "다른 페르소나 p2의 커피 취향 에스프레소");
     leak_persona.persona_id = "p2".into();
     leak_persona.keywords = vec!["커피".into(), "에스프레소".into()];
     let leak_persona = repo::create_node(&db, leak_persona).await.unwrap();
-    let leak_persona = repo::set_promotion(&db, &leak_persona.id, leak_persona.rev, PromotionState::Shared, true)
-        .await
-        .unwrap();
+    let leak_persona = repo::set_flags(&db, &leak_persona.id, leak_persona.rev, Some(true), None).await.unwrap();
 
     let mut leak_unlinked = chat_input("conv_unlinked", "비연결 대화의 공유 커피 약속");
     leak_unlinked.keywords = vec!["커피".into(), "약속".into()];
     let leak_unlinked = repo::create_node(&db, leak_unlinked).await.unwrap();
-    let leak_unlinked = repo::set_promotion(&db, &leak_unlinked.id, leak_unlinked.rev, PromotionState::Shared, true)
-        .await
-        .unwrap();
+    let leak_unlinked = repo::set_flags(&db, &leak_unlinked.id, leak_unlinked.rev, Some(true), None).await.unwrap();
 
     // 2) 모순 & 정정 (Contradiction & Correction): 35턴 다중 배치 증분 추출 시뮬레이션
     for seq in 1..=35i64 {
@@ -3200,13 +3180,13 @@ async fn hosted_phone_with_other_character_gets_host_shared_memory() {
     .await
     .unwrap();
     let host = repo::create_node(&db, chat_input("conv1", "민수는 다음 주에 이사한다")).await.unwrap();
-    let shared = repo::set_promotion(&db, &host.id, host.rev, PromotionState::Shared, true).await.unwrap();
+    let shared = repo::set_flags(&db, &host.id, host.rev, Some(true), None).await.unwrap();
     let local = repo::create_node(&db, chat_input("conv1", "호스트에만 남는 잡담")).await.unwrap();
 
     let snap = static_block::get_or_build_static_snapshot(&db, "phone2").await.unwrap();
     assert!(snap.included_ids.contains(&shared.id), "호스트의 공유 기억이 다른 캐릭터 폰 대화에도");
     assert!(!snap.included_ids.contains(&local.id), "공유 아닌 기억은 빼고");
-    let visible = repo::list_visible_nodes_for_conversation(&db, "phone2", None, None, None, None).await.unwrap();
+    let visible = repo::list_visible_nodes_for_conversation(&db, "phone2", None, None, None).await.unwrap();
     assert!(visible.iter().any(|n| n.id == shared.id));
     // 전역 폰 대화(conv2)는 이어진 대화가 없어 그대로 따로
     let global = static_block::get_or_build_static_snapshot(&db, "conv2").await.unwrap();
@@ -3510,4 +3490,102 @@ fn item_times_use_turns_and_dates_only_for_real_frame() {
         None,
     );
     assert!(real.from_real.is_some() && real.expires_real.is_some_and(|e| e > real.from_real.unwrap()));
+}
+
+#[tokio::test]
+async fn remake_purges_auto_memories_from_the_redone_part_only() {
+    let db = setup_db().await;
+    let mut early = chat_input("conv1", "초반 자동 기억");
+    early.created_source_seq = Some(2);
+    early.valid_from_seq = Some(2);
+    let early = repo::create_node(&db, early).await.unwrap();
+    let mut late = chat_input("conv1", "후반 자동 기억");
+    late.created_source_seq = Some(20);
+    late.valid_from_seq = Some(20);
+    let late = repo::create_node(&db, late).await.unwrap();
+    let mut mine = chat_input("conv1", "직접 쓴 기억");
+    mine.origin = NodeOrigin::User;
+    mine.created_source_seq = Some(25);
+    let mine = repo::create_node(&db, mine).await.unwrap();
+    let mut pinned = chat_input("conv1", "고정한 자동 기억");
+    pinned.pinned = true;
+    pinned.created_source_seq = Some(30);
+    let pinned = repo::create_node(&db, pinned).await.unwrap();
+    // 후반 기억이 초반 기억을 대체했다면 초반 기억은 다시 지금 사실로
+    let (_o, newer, _) = repo::supersede_node(
+        &db,
+        SupersedeInput {
+            target_node_id: early.id.clone(),
+            expected_rev: early.rev,
+            edge_kind: ProposalKind::Updates,
+            new_node: {
+                let mut n = chat_input("conv1", "초반 기억의 새 내용");
+                n.created_source_seq = Some(21);
+                n.valid_from_seq = Some(21);
+                n
+            },
+            valid_until_real: None,
+            valid_until_story: None,
+            valid_until_seq: Some(21),
+            by_user: false,
+        },
+    )
+    .await
+    .unwrap();
+
+    let gone = repo::purge_auto_nodes(&db, "conv1", Some(10)).await.unwrap();
+    assert!(gone.contains(&late.id) && gone.contains(&newer.id));
+    assert_eq!(gone.len(), 2, "직접 쓴 것·고정한 것·앞 구간은 남음");
+    assert!(repo::get_node(&db, &mine.id).await.unwrap().is_some());
+    assert!(repo::get_node(&db, &pinned.id).await.unwrap().is_some());
+    let back = repo::get_node(&db, &early.id).await.unwrap().unwrap();
+    assert_eq!((back.lifecycle, back.superseded_by, back.valid_until_seq), (NodeLifecycle::Active, None, None));
+
+    // 처음부터: 자동 기억 전부
+    let all = repo::purge_auto_nodes(&db, "conv1", None).await.unwrap();
+    assert_eq!(all, vec![early.id.clone()]);
+}
+
+#[test]
+fn context_query_scans_recent_messages_like_world_info() {
+    use super::recall::context_query;
+    // 입력이 짧아도 최근 메시지(AI 답 포함)를 훑는다
+    let q = context_query("응", &["지난번 등대 이야기 기억나?", "등대지기 할아버지 말이지?"]).unwrap();
+    assert!(q.contains("등대지기") && q.ends_with("응"));
+    // 입력이 없어도(이어 쓰기) 최근 메시지로
+    assert!(context_query("", &["검을 뽑았다"]).is_some_and(|q| q == "검을 뽑았다"));
+    assert!(context_query("  ", &[]).is_none());
+}
+
+#[tokio::test]
+async fn room_phone_recalls_any_host_memory_by_context() {
+    let db = setup_db().await;
+    sqlx::query("INSERT INTO conversations (id, title, character_id, persona_id, mode, host_conversation_id, created_at, updated_at) VALUES ('rp', '폰', 'c1', 'p1', 'phone', 'conv1', 1, 1)")
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut host = chat_input("conv1", "유나는 등대지기 할아버지에게 편지를 받았다");
+    host.keywords = vec!["등대지기".into()];
+    let host = repo::create_node(&db, host).await.unwrap();
+    assert_eq!(host.promotion, PromotionState::Local, "공유 단계 없이");
+    let out = super::recall::recall_for_turn(
+        &db,
+        None,
+        None,
+        None,
+        "rp",
+        "등대지기 할아버지 편지 어떻게 됐어?",
+        &Default::default(),
+        &EmbeddingThresholds::default(),
+        5,
+        1500,
+    )
+    .await
+    .unwrap();
+    assert!(
+        out.meta.hits.iter().any(|h| h.node_id == host.id),
+        "대화방 폰도 맥락에 맞으면 호스트 기억을 떠올림"
+    );
+    let snap = super::static_block::get_or_build_static_snapshot(&db, "rp").await.unwrap();
+    assert!(!snap.included_ids.contains(&host.id), "고정 안 한 기억은 늘 넣지 않음");
 }

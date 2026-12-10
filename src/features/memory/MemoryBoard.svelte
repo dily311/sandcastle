@@ -1,16 +1,16 @@
 <script lang="ts">
-	// 기억 보드 (칸반): 승격 상태(공유 · 승격 후보 · 로컬 · 강등됨)별 열에 기억 카드를 쌓는다.
-	// 카드를 다른 열로 끌어 놓거나(데스크톱) 카드의 '옮기기' 목록으로(터치) 승격·강등. 막힌 전이(공유/강등 → 후보)는 미리 막는다.
+	// 기억 보드 (칸반): 무엇에 대한 기억인지(인물 · 사건 · 아이템 · 장소 · 단체 · 개념 · 기타)별 열에 기억 카드를 쌓는다.
+	// 카드를 다른 열로 끌어 놓거나(데스크톱) 카드의 '옮기기' 목록으로(터치) 다시 분류한다.
 	// 잠긴 기억에 온 수정 제안은 대상 카드 바로 아래에 붙는다
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { Check, RefreshCw, X } from "@lucide/svelte";
-	import type { MemoryNode, MemoryProposal, MemorySubjectType, PromotionState } from "$ipc/bindings";
+	import type { MemoryNode, MemoryProposal, MemorySubjectType } from "$ipc/bindings";
 	import { Badge, Button, IconButton } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import MemoryNodeCard from "./MemoryNodeCard.svelte";
-	import { BOARD_COLUMNS, groupByPromotion, isPromotionTransitionAllowed } from "./boardLayout";
+	import { BOARD_COLUMNS, groupBySubject } from "./boardLayout";
 
 	let {
 		conversationId,
@@ -32,18 +32,18 @@
 	let nodes = $state<MemoryNode[]>([]);
 	let rebuilding = $state(false);
 	let dragging = $state<MemoryNode | null>(null);
-	let dropTarget = $state<PromotionState | null>(null);
+	let dropTarget = $state<MemorySubjectType | null>(null);
 
-	const columns = $derived(groupByPromotion(nodes));
+	const columns = $derived(groupBySubject(nodes));
 	const proposalsByTarget = $derived.by(() => {
 		const m = new Map<string, MemoryProposal[]>();
 		for (const p of proposals) m.set(p.targetNodeId, [...(m.get(p.targetNodeId) ?? []), p]);
 		return m;
 	});
 
-	/** 목록 필터와 상관없이 이 대화의 활성·대체 기억 전부와 연결된 상대의 공유 기억 */
+	/** 목록 필터와 상관없이 이 대화와 이어진 대화(대화방 폰 ↔ 호스트)의 기억 전부 */
 	async function load() {
-		nodes = await call(commands.listMemoryGraphNodes(conversationId, null, null, null, null), { ...src, silent: true }).catch(() => [] as MemoryNode[]);
+		nodes = await call(commands.listMemoryGraphNodes(conversationId, null, null, null), { ...src, silent: true }).catch(() => [] as MemoryNode[]);
 	}
 	async function refreshBoth() {
 		await Promise.all([load(), onchanged()]);
@@ -60,14 +60,10 @@
 		return () => prevFocus?.focus();
 	});
 
-	async function move(node: MemoryNode, to: PromotionState) {
-		if (to === node.promotion) return;
-		if (!isPromotionTransitionAllowed(node.promotion, to)) {
-			toasts.info($_("extraTools.mgBoardForbidden"));
-			return;
-		}
-		await call(commands.setMemoryGraphPromotion(node.id, node.rev, to), src);
-		await refreshBoth();
+	/** 다른 열로 = 다시 분류. 잠금은 그대로 (편집은 기본으로 잠그므로 지금 값을 넘김) */
+	async function move(node: MemoryNode, to: MemorySubjectType) {
+		if (to === node.subjectType) return;
+		await saveEdit(node, node.content, node.keywords, to);
 	}
 
 	function onDragStart(node: MemoryNode, e: DragEvent) {
@@ -81,18 +77,18 @@
 		dragging = null;
 		dropTarget = null;
 	}
-	function onDragOver(col: PromotionState, e: DragEvent) {
-		if (!dragging || !isPromotionTransitionAllowed(dragging.promotion, col)) return;
+	function onDragOver(col: MemorySubjectType, e: DragEvent) {
+		if (!dragging) return;
 		e.preventDefault();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
 		dropTarget = col;
 	}
-	function onDragLeave(col: PromotionState, e: DragEvent) {
+	function onDragLeave(col: MemorySubjectType, e: DragEvent) {
 		const next = e.relatedTarget as Node | null;
 		if (next && (e.currentTarget as HTMLElement).contains(next)) return;
 		if (dropTarget === col) dropTarget = null;
 	}
-	async function onDrop(col: PromotionState, e: DragEvent) {
+	async function onDrop(col: MemorySubjectType, e: DragEvent) {
 		e.preventDefault();
 		const node = dragging;
 		onDragEnd();
@@ -109,7 +105,7 @@
 				subjectType,
 				keywords,
 				pinned: null,
-				locked: null,
+				locked: node.locked,
 				updateValidity: false,
 				validFromReal: null,
 				validUntilReal: null,
@@ -151,15 +147,6 @@
 		}
 	}
 
-	function promoLabel(state: PromotionState): string {
-		const map: Record<PromotionState, string> = {
-			shared: $_("extraTools.mgPromoShared"),
-			candidate: $_("extraTools.mgPromoCandidate"),
-			local: $_("extraTools.mgPromoLocal"),
-			demoted: $_("extraTools.mgPromoDemoted"),
-		};
-		return map[state];
-	}
 	function proposalKindLabel(kind: MemoryProposal["kind"]): string {
 		return kind === "contradicts" ? $_("extraTools.mgProposalKindContradicts") : $_("extraTools.mgProposalKindUpdates");
 	}
@@ -225,19 +212,17 @@
 	<div class="board">
 		{#each BOARD_COLUMNS as col (col)}
 			{@const items = columns[col]}
-			{@const blocked = dragging !== null && !isPromotionTransitionAllowed(dragging.promotion, col)}
 			<section
 				class="column"
 				data-col={col}
-				class:drop={dropTarget === col && dragging?.promotion !== col}
-				class:blocked
-				aria-label={promoLabel(col)}
+				class:drop={dropTarget === col && dragging?.subjectType !== col}
+				aria-label={subjectLabel(col)}
 				ondragover={(e) => onDragOver(col, e)}
 				ondragleave={(e) => onDragLeave(col, e)}
 				ondrop={(e) => onDrop(col, e)}
 			>
 				<header class="col-head">
-					<span class="col-title">{promoLabel(col)}</span>
+					<span class="col-title">{subjectLabel(col)}</span>
 					<span class="col-count">{items.length}</span>
 				</header>
 				<div class="col-body">
@@ -246,13 +231,12 @@
 							<MemoryNodeCard
 								{node}
 								{conversationId}
-								{promoLabel}
 								ondragstart={(e) => onDragStart(node, e)}
 								ondragend={onDragEnd}
 								onsaveedit={(content, keywords, subjectType) => saveEdit(node, content, keywords, subjectType)}
 								ontogglepin={() => togglePin(node)}
 								ontogglelock={() => toggleLock(node)}
-								onpromote={(t) => move(node, t)}
+								onmove={(t) => move(node, t)}
 								ondelete={() => deleteNode(node)}
 								onopen={(cid, mid) => {
 									onclose();
@@ -355,18 +339,9 @@
 		scroll-snap-align: start;
 		transition: border-color var(--duration-fast) var(--ease), background var(--duration-fast) var(--ease), opacity var(--duration-fast) var(--ease);
 	}
-	.column[data-col="shared"] {
-		border-top: 3px solid var(--accent);
-	}
-	.column[data-col="candidate"] {
-		border-top: 3px solid var(--warning);
-	}
 	.column.drop {
 		border-color: var(--accent);
 		background: var(--accent-soft);
-	}
-	.column.blocked {
-		opacity: 0.5;
 	}
 	.col-head {
 		display: flex;

@@ -6,7 +6,7 @@
 	// - 이중 시간축(사실 유효 시간 validFromStory/validUntilStory vs 시스템 기록 시간 createdAt/updatedAt) 구분 표시·편집
 	// - 변경 이력(memory_node_revisions) 조회 및 과거 리비전 복원, 대체된(superseded) 노드 재활성화
 	// - ContextMeter 회상 히트 클릭 시 해당 노드로 스크롤·강조 점프
-	import { ArrowUpRight, Check, Columns3, Ellipsis, History, Languages, Lock, LockOpen, Pencil, Pin, PinOff, ListFilter, Plus, RotateCcw, Search, Link2, Unlink2, Trash2, Undo2, X } from "@lucide/svelte";
+	import { ArrowUpRight, Check, Columns3, Ellipsis, History, Languages, Lock, LockOpen, Pencil, Pin, PinOff, ListFilter, Plus, RotateCcw, Search, Trash2, Undo2, X } from "@lucide/svelte";
 	import MemoryBoard from "./MemoryBoard.svelte";
 	import { memoryTranslate } from "./memoryTranslate.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
@@ -19,8 +19,7 @@
 		EventStatus,
 		MemoryType,
 		NodeLifecycle,
-		PromotionState,
-	} from "$ipc/bindings";
+		} from "$ipc/bindings";
 	import { Badge, Button, ContextMenu, HelpTip, IconButton, Input, Select, Textarea, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { toasts } from "$shared/stores/toast.svelte";
@@ -59,10 +58,9 @@
 	let lifecycleFilter = $state<NodeLifecycle>("active");
 	let frameFilter = $state<"" | MemoryFrame>("");
 	let subjectFilter = $state<"" | MemorySubjectType>("");
-	let promoFilter = $state<"" | PromotionState>("");
 	let staleOnly = $state(false);
 	/** 기본값이 아닌 필터가 하나라도 있으면 필터 단추를 켜진 모양으로 */
-	const filtered = $derived(lifecycleFilter !== "active" || frameFilter !== "" || subjectFilter !== "" || promoFilter !== "" || staleOnly);
+	const filtered = $derived(lifecycleFilter !== "active" || frameFilter !== "" || subjectFilter !== "" || staleOnly);
 
 	// 수동 추가 폼: 기본은 내용 한 칸, 종류·키워드·기간은 '더 정하기'로 펼침
 	let adding = $state(false);
@@ -112,7 +110,7 @@
 		try {
 			const [list, propsList] = await Promise.all([
 				call(
-					commands.listMemoryGraphNodes(conv.id, lifecycleFilter, promoFilter || null, frameFilter || null, subjectFilter || null),
+					commands.listMemoryGraphNodes(conv.id, lifecycleFilter, frameFilter || null, subjectFilter || null),
 					{ ...src, silent: true },
 				).catch(() => [] as MemoryNode[]),
 				call(commands.listMemoryGraphProposals(conv.id), { ...src, silent: true }).catch(() => [] as MemoryProposal[]),
@@ -135,7 +133,6 @@
 		void lifecycleFilter;
 		void frameFilter;
 		void subjectFilter;
-		void promoFilter;
 		void load();
 	});
 
@@ -146,7 +143,6 @@
 		if (lifecycleFilter !== "active") lifecycleFilter = "active";
 		if (frameFilter !== "") frameFilter = "";
 		if (subjectFilter !== "") subjectFilter = "";
-		if (promoFilter !== "") promoFilter = "";
 		if (staleOnly) staleOnly = false;
 		highlightedId = target;
 		const timer = setTimeout(() => {
@@ -254,10 +250,6 @@
 		await reloadAfterChange();
 	}
 
-	async function setPromotion(n: MemoryNode, target: PromotionState) {
-		await call(commands.setMemoryGraphPromotion(n.id, n.rev, target), src);
-		await reloadAfterChange();
-	}
 
 	async function dismissStale(n: MemoryNode) {
 		await call(commands.clearMemoryGraphStale(n.id), src);
@@ -371,14 +363,6 @@
 			{ label: $_("extraTools.mgHistoryAria"), icon: History, onselect: () => void toggleHistory(n) },
 			{ label: $_("extraTools.mgUndoAria"), icon: Undo2, visible: !!n.prevContent, onselect: () => void undoEdit(n) },
 			{ label: $_("extraTools.mgReactivateBtn"), icon: RotateCcw, visible: superseded, separator: true, onselect: () => void reactivateNode(n) },
-			{ label: $_("extraTools.mgPromoteShared"), icon: Link2, visible: !superseded && n.promotion !== "shared", separator: true, onselect: () => void setPromotion(n, "shared") },
-			{
-				label: $_("extraTools.mgDemote"),
-				icon: Unlink2,
-				visible: !superseded && (n.promotion === "shared" || n.promotion === "candidate"),
-				separator: n.promotion === "shared",
-				onselect: () => void setPromotion(n, "demoted"),
-			},
 			{ label: $_("extraTools.mgDeleteAria"), icon: Trash2, danger: true, separator: true, onselect: () => void removeNode(n) },
 		];
 	});
@@ -435,22 +419,13 @@
 		return map[c];
 	};
 
-	const promoLabel = (p: PromotionState) => {
-		const map: Record<PromotionState, string> = {
-			local: $_("extraTools.mgPromoLocal"),
-			candidate: $_("extraTools.mgPromoCandidate"),
-			shared: $_("extraTools.mgPromoShared"),
-			demoted: $_("extraTools.mgPromoDemoted"),
-		};
-		return map[p];
-	};
 
 	const proposalKindLabel = (kind: MemoryProposal["kind"]) =>
 		kind === "contradicts" ? $_("extraTools.mgProposalKindContradicts") : $_("extraTools.mgProposalKindUpdates");
 
 	const originBadgeOf = (n: MemoryNode): string | null => {
 		if (n.originScope === "phone.sns") return $_("extraTools.mgOriginSns");
-		if (n.conversationId && n.conversationId !== conv.id) return $_("extraTools.mgOriginPartnerShared");
+		if (n.conversationId && n.conversationId !== conv.id) return $_("extraTools.mgOriginLinked");
 		return null;
 	};
 
@@ -463,13 +438,6 @@
 		{ value: "", label: $_("extraTools.mgAll") },
 		{ value: "story", label: $_("extraTools.mgFrameStory") },
 		{ value: "real", label: $_("extraTools.mgFrameReal") },
-	]);
-	const promoOptions = $derived([
-		{ value: "", label: $_("extraTools.mgAll") },
-		{ value: "local", label: $_("extraTools.mgPromoLocal") },
-		{ value: "candidate", label: $_("extraTools.mgPromoCandidate") },
-		{ value: "shared", label: $_("extraTools.mgPromoShared") },
-		{ value: "demoted", label: $_("extraTools.mgPromoDemoted") },
 	]);
 	const newFrameOptions = $derived([
 		{ value: "story", label: $_("extraTools.mgFrameStory") },
@@ -608,12 +576,6 @@
 				aria-label={$_("extraTools.mgFilterSubjectAria")}
 				onchange={(e) => (subjectFilter = e.currentTarget.value as "" | MemorySubjectType)}
 			/>
-			<Select
-				value={promoFilter}
-				options={promoOptions}
-				aria-label={$_("extraTools.mgFilterPromoAria")}
-				onchange={(e) => (promoFilter = e.currentTarget.value as "" | PromotionState)}
-			/>
 		</div>
 		<label class="mg-check">
 			<input type="checkbox" bind:checked={staleOnly} />
@@ -637,9 +599,7 @@
 								{n.eventStatus === "ongoing" ? $_("extraTools.mgStatusOngoing") : $_("extraTools.mgStatusDone")}
 							</Badge>
 						{/if}
-						<Badge tone={n.promotion === "shared" ? "accent" : n.promotion === "candidate" ? "warning" : "neutral"}>
-							{promoLabel(n.promotion)}
-						</Badge>
+						<Badge>{subjectLabel(n.subjectType)}</Badge>
 						{#if originBadge}
 							<Badge tone="accent">{originBadge}</Badge>
 						{/if}

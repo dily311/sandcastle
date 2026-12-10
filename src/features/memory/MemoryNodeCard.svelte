@@ -1,33 +1,31 @@
 <script lang="ts">
-	// 기억 보드(칸반) 카드: 열 사이로 끌어 옮기거나(데스크톱) '옮기기' 목록으로 옮긴다(터치). ←/→ 키로 옆 열
+	// 기억 보드(칸반) 카드: 열(인물·사건·아이템…) 사이로 끌어 옮기거나(데스크톱) '옮기기' 목록으로 다시 분류한다(터치). ←/→ 키로 옆 열
 	import { _ } from "svelte-i18n";
 	import { ArrowUpRight, Check, Lock, LockOpen, Pencil, Pin, Trash2, X } from "@lucide/svelte";
-	import type { MemoryNode, MemorySubjectType, MemoryType, PromotionState } from "$ipc/bindings";
+	import type { MemoryNode, MemorySubjectType, MemoryType } from "$ipc/bindings";
 	import { Badge, Button, IconButton, Input, Select, Textarea } from "$shared/ui";
-	import { adjacentColumn, BOARD_COLUMNS, isPromotionTransitionAllowed } from "./boardLayout";
+	import { adjacentColumn } from "./boardLayout";
 
 	let {
 		node,
 		conversationId,
-		promoLabel,
 		ondragstart,
 		ondragend,
 		onsaveedit,
 		ontogglepin,
 		ontogglelock,
-		onpromote,
+		onmove,
 		ondelete,
 		onopen,
 	}: {
 		node: MemoryNode;
 		conversationId?: string;
-		promoLabel: (state: PromotionState) => string;
 		ondragstart: (e: DragEvent) => void;
 		ondragend: () => void;
 		onsaveedit: (content: string, keywords: string[], subjectType: MemorySubjectType) => Promise<void>;
 		ontogglepin: () => void;
 		ontogglelock: () => void;
-		onpromote: (target: PromotionState) => void;
+		onmove: (target: MemorySubjectType) => void;
 		ondelete: () => void;
 		onopen: (conversationId: string, messageId: string) => void;
 	} = $props();
@@ -67,19 +65,6 @@
 		return map[node.type];
 	});
 
-	const subjectLabel = $derived.by(() => {
-		const map: Record<MemorySubjectType, string> = {
-			person: $_("extraTools.mgSubjectPerson"),
-			event: $_("extraTools.mgSubjectEvent"),
-			item: $_("extraTools.mgSubjectItem"),
-			place: $_("extraTools.mgSubjectPlace"),
-			group: $_("extraTools.mgSubjectGroup"),
-			concept: $_("extraTools.mgSubjectConcept"),
-			unknown: $_("extraTools.mgSubjectUnknown"),
-		};
-		return map[node.subjectType];
-	});
-
 	const subjectOptions = $derived([
 		{ value: "person", label: $_("extraTools.mgSubjectPerson") },
 		{ value: "event", label: $_("extraTools.mgSubjectEvent") },
@@ -90,14 +75,11 @@
 		{ value: "unknown", label: $_("extraTools.mgSubjectUnknown") },
 	]);
 
-	const moveOptions = $derived(
-		BOARD_COLUMNS.map((st) => ({ value: st, label: promoLabel(st), disabled: !isPromotionTransitionAllowed(node.promotion, st) })),
-	);
 
 	const originBadge = $derived.by(() => {
 		if (node.originScope === "phone.sns") return $_("extraTools.mgOriginSns");
 		if (conversationId && node.conversationId && node.conversationId !== conversationId) {
-			return $_("extraTools.mgOriginPartnerShared");
+			return $_("extraTools.mgOriginLinked");
 		}
 		return null;
 	});
@@ -123,9 +105,9 @@
 		if (editing) return;
 		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLButtonElement) return;
 		if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-			const to = adjacentColumn(node.promotion, e.key === "ArrowLeft" ? -1 : 1);
+			const to = adjacentColumn(node.subjectType, e.key === "ArrowLeft" ? -1 : 1);
 			e.preventDefault();
-			if (to) onpromote(to);
+			if (to) onmove(to);
 		} else if (e.key === "Enter") {
 			e.preventDefault();
 			beginEdit();
@@ -146,9 +128,6 @@
 <article
 	class="mg-card"
 	class:pinned={node.pinned}
-	class:shared={node.promotion === "shared"}
-	class:candidate={node.promotion === "candidate"}
-	class:demoted={node.promotion === "demoted"}
 	class:superseded={node.lifecycle === "superseded"}
 	aria-label={node.content.slice(0, 60)}
 	tabindex="0"
@@ -164,7 +143,6 @@
 		<div class="badges">
 			<Badge>{node.frame === "real" ? $_("extraTools.mgFrameReal") : $_("extraTools.mgFrameStory")}</Badge>
 			<Badge>{typeLabel}</Badge>
-			<Badge>{subjectLabel}</Badge>
 			{#if originBadge}<Badge tone="accent">{originBadge}</Badge>{/if}
 			{#if node.sourceStale}<Badge tone="warning">{$_("extraTools.mgStaleBadge")}</Badge>{/if}
 		</div>
@@ -225,12 +203,12 @@
 			{/if}
 			<Select
 				class="move"
-				value={node.promotion}
-				options={moveOptions}
+				value={node.subjectType}
+				options={subjectOptions}
 				aria-label={$_("extraTools.mgBoardMoveAria")}
 				onchange={(e) => {
-					const to = e.currentTarget.value as PromotionState;
-					if (to !== node.promotion) onpromote(to);
+					const to = e.currentTarget.value as MemorySubjectType;
+					if (to !== node.subjectType) onmove(to);
 				}}
 			/>
 		</div>
@@ -259,14 +237,6 @@
 	.mg-card.pinned {
 		border-top: 3px solid var(--accent);
 	}
-	.mg-card.shared {
-		background: var(--accent-soft);
-	}
-	.mg-card.candidate {
-		border-style: dashed;
-		border-color: var(--warning);
-	}
-	.mg-card.demoted,
 	.mg-card.superseded {
 		opacity: 0.72;
 	}

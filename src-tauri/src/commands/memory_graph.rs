@@ -101,12 +101,11 @@ pub async fn list_memory_graph_nodes(
     state: State<'_, AppState>,
     conversation_id: String,
     lifecycle: Option<NodeLifecycle>,
-    promotion: Option<PromotionState>,
     frame: Option<MemoryFrame>,
     subject_type: Option<MemorySubjectType>,
 ) -> Result<Vec<MemoryNode>> {
-    // 현재 대화 로컬 + phoneLink 상대 shared + (폰/연결 활성 시) phone.sns 노드까지 함께 노출 (5-P-9 3.5)
-    repo::list_visible_nodes_for_conversation(&state.db, &conversation_id, lifecycle, promotion, frame, subject_type).await
+    // 현재 대화 + 이어진 대화(대화방 폰 ↔ 호스트) + (전역 폰이면) phone.sns 노드 (M76)
+    repo::list_visible_nodes_for_conversation(&state.db, &conversation_id, lifecycle, frame, subject_type).await
 }
 
 #[tauri::command]
@@ -213,12 +212,6 @@ pub async fn set_memory_graph_flags(
     locked: Option<bool>,
 ) -> Result<MemoryNode> {
     repo::set_flags(&state.db, &node_id, expected_rev, pinned, locked).await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn set_memory_graph_promotion(state: State<'_, AppState>, node_id: String, expected_rev: i64, promotion: PromotionState) -> Result<MemoryNode> {
-    repo::set_promotion(&state.db, &node_id, expected_rev, promotion, true).await
 }
 
 #[tauri::command]
@@ -450,7 +443,31 @@ pub async fn run_memory_summary(
 #[tauri::command]
 #[specta::specta]
 pub async fn reset_memory_summary(state: State<'_, AppState>, conversation_id: String, from_id: Option<String>) -> Result<u32> {
-    Ok(summarize::delete_from(&state.db, &conversation_id, from_id.as_deref()).await? as u32)
+    let db = &state.db;
+    let from_seq: Option<i64> = match from_id.as_deref() {
+        Some(id) => {
+            sqlx::query_scalar("SELECT from_seq FROM memory_summaries WHERE id = ? AND conversation_id = ?")
+                .bind(id)
+                .bind(&conversation_id)
+                .fetch_optional(db)
+                .await?
+        }
+        None => None,
+    };
+    let n = summarize::delete_from(db, &conversation_id, from_id.as_deref()).await? as u32;
+    // 다시 만들 구간의 자동 기억도 지우고 추출 커서를 되돌려 같은 구간에서 새로 뽑게 한다 (M76)
+    let purged = repo::purge_auto_nodes(db, &conversation_id, from_seq).await?;
+    if let Ok(ctx) = extract::load_conversation_context(db, &conversation_id).await {
+        let back = from_seq.map_or(0, |s| (s - 1).max(0));
+        if repo::get_cursor(db, ctx.scope, &conversation_id)
+            .await?
+            .is_some_and(|c| c.last_extracted_seq > back)
+        {
+            repo::advance_cursor(db, ctx.scope, &conversation_id, back, None).await?;
+        }
+    }
+    crate::service::memory::ai_notes::forget_moved(db, &conversation_id, &purged).await;
+    Ok(n)
 }
 
 /// 줄거리(롤업) 직접 고치기

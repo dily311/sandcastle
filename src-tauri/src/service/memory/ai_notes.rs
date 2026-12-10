@@ -693,6 +693,30 @@ pub async fn move_to_memory(app: &AppHandle, db: &SqlitePool, conversation_id: &
     }
 }
 
+/// 지운 장기기억으로 옮겼던 메모는 옮김 기록을 지운다 — 다음 답변 뒤 다시 옮긴다 (M76)
+pub async fn forget_moved(db: &SqlitePool, conversation_id: &str, removed: &[String]) {
+    if removed.is_empty() {
+        return;
+    }
+    let Ok(conv) = crate::db::conversation::get_conversation(db, conversation_id).await else {
+        return;
+    };
+    let moved = moved_of(conv.meta.as_ref());
+    if !moved.values().any(|n| removed.contains(n)) {
+        return;
+    }
+    let kept: serde_json::Map<String, Value> = moved
+        .into_iter()
+        .filter(|(_, n)| !removed.contains(n))
+        .map(|(k, v)| (k, Value::String(v)))
+        .collect();
+    // json_patch는 합치므로 통째로 지운 뒤 남은 것을 다시 넣는다
+    let _ = crate::db::chat_ui::patch_conversation_meta(db, conversation_id, &serde_json::json!({ MOVED_KEY: null })).await;
+    if !kept.is_empty() {
+        let _ = crate::db::chat_ui::patch_conversation_meta(db, conversation_id, &serde_json::json!({ MOVED_KEY: kept })).await;
+    }
+}
+
 /// 이 대화의 지금 단기기억 줄 (블록 예산 그대로)
 pub async fn live_lines(db: &SqlitePool, conv: &Conversation) -> Vec<String> {
     let Ok(book) = collect(db, conv, None).await else { return vec![] };
