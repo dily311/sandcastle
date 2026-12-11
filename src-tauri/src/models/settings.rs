@@ -846,6 +846,8 @@ pub struct MemoryGraphSetting {
     pub translate_summary: bool,
     /// 요약된 뒤에도 원문으로 남길 최근 메시지 수 (M81, 0..=40, 기본 8). 요약이 막 돈 직후에도 직전 장면의 말투·감정선이 원문으로 남는다
     pub keep_raw_messages: u32,
+    /// 줄거리 블록 아래에 지금 유효한 장소·물건 기억을 '지금 상태'로 붙이기 (M86, 기본 꺼짐)
+    pub state_snapshot: bool,
 }
 
 /// 회상 근거 원문 인용 (plans/memory-merge-plan.md P7)
@@ -885,6 +887,7 @@ impl Default for MemoryGraphSetting {
             recall_quotes: RecallQuoteMode::Important,
             translate_summary: false,
             keep_raw_messages: 8,
+            state_snapshot: false,
         }
     }
 }
@@ -1082,6 +1085,8 @@ pub struct AppPrompts {
     pub memory_graph_summarize: PromptSlot,
     /// 고급 기억 줄거리 블록 헤더 (영어 기본값)
     pub memory_graph_story_header: PromptSlot,
+    /// 고급 기억 '지금 상태'(장소·물건) 머리말 (M86, 영어 기본값)
+    pub memory_graph_state_header: PromptSlot,
     /// 요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값)
     pub memory_reference_header: PromptSlot,
     /// 프로필을 고쳐 써야 하는지만 묻는 지시 (M82, 영어 기본값, 조각 요약 호출에 붙음)

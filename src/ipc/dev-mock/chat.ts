@@ -164,6 +164,7 @@ let pluginSetting = {
 		recallQuotes: "important" as "off" | "important" | "all",
 		translateSummary: false,
 		keepRawMessages: 8,
+		stateSnapshot: false,
 		thresholds: {
 			absFloor: null as number | null,
 			localReinforceMin: null as number | null,

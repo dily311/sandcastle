@@ -137,6 +137,27 @@ pub enum MemorySubjectType {
 impl MemorySubjectType {
     pub const ALL: [Self; 7] = [Self::Person, Self::Event, Self::Item, Self::Place, Self::Group, Self::Concept, Self::Unknown];
 
+    /// 신선도가 깎이는 빠르기 배수 (M86). 사람·장소·집단·개념은 오래 가고, 물건은 중간, 사건은 기본
+    pub const fn decay_factor(self) -> f64 {
+        match self {
+            Self::Person | Self::Place | Self::Group | Self::Concept => 0.5,
+            Self::Item => 0.75,
+            Self::Event | Self::Unknown => 1.0,
+        }
+    }
+
+    /// 기억 줄 앞에 붙는 주제 표시 (M86, 사건·모름은 없음)
+    pub const fn line_tag(self) -> Option<&'static str> {
+        match self {
+            Self::Person => Some("person"),
+            Self::Place => Some("place"),
+            Self::Item => Some("item"),
+            Self::Group => Some("group"),
+            Self::Concept => Some("concept"),
+            Self::Event | Self::Unknown => None,
+        }
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Person => "person",
@@ -935,12 +956,12 @@ impl MemoryClock {
     pub fn recency(&self, n: &MemoryNode) -> f64 {
         if n.frame == MemoryFrame::Story {
             if let Some(turns) = n.valid_from_seq.or(n.created_source_seq).and_then(|s| self.turns_since(n, s)) {
-                return (-TURN_DECAY * turns as f64).exp();
+                return (-TURN_DECAY * n.subject_type.decay_factor() * turns as f64).exp();
             }
         }
         let since = n.valid_from_real.unwrap_or(n.created_at);
         let days = ((self.now_ms - since).max(0) as f64) / 86_400_000.0;
-        let rate = if n.decay > 0.0 { n.decay } else { DAY_DECAY };
+        let rate = if n.decay > 0.0 { n.decay } else { DAY_DECAY * n.subject_type.decay_factor() };
         (-rate * days).exp()
     }
 }
@@ -948,7 +969,12 @@ impl MemoryClock {
 /// 사실의 유효 시간이 있으면 프롬프트 주입 줄에 시간 맥락을 덧붙인다 (M75: 이야기 기억은 "N턴 전", 현실 일정은 날짜).
 /// 시스템 기록 시간(`created_at`/`updated_at`)과 사실 유효 시간을 혼동하지 않도록 과거/기간 사실을 명시한다.
 pub fn format_node_line_with_validity(node: &MemoryNode, clock: &MemoryClock) -> String {
-    let body = node.content.trim();
+    // 주제 표시 (M86): 사람·장소·물건 등이 무엇에 대한 기억인지 모델이 바로 알게
+    let body_owned = match node.subject_type.line_tag() {
+        Some(tag) => format!("({tag}) {}", node.content.trim()),
+        None => node.content.trim().to_string(),
+    };
+    let body = body_owned.as_str();
     let ended = clock.ended(node);
     let label = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
     // 현실 날짜는 현실 일정(frame=real)과 턴이 없는 SNS 기억에만 (M79). 이야기 기억에 기록 날짜를 붙이면

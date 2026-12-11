@@ -3617,3 +3617,49 @@ fn memory_text_does_not_suggest_days_passed() {
     assert!(crate::service::app_prompts::DEFAULT_MEMORY_GRAPH_RECALL_HEADER.contains("do not assume they happened yesterday"));
     assert!(crate::service::app_prompts::DEFAULT_MEMORY_GRAPH_STORY_HEADER.contains("do not assume they happened yesterday"));
 }
+
+#[tokio::test]
+async fn subject_type_tags_lines_slows_decay_and_builds_state_block() {
+    // 주제 종류 활용 (M86): 줄 앞 표시, 종류별 신선도, 장소·물건 '지금 상태'
+    let db = setup_db().await;
+    let mut place = repo::create_node(&db, chat_input("conv1", "유나의 오두막은 숲 가장자리에 있다")).await.unwrap();
+    place.subject_type = MemorySubjectType::Place;
+    place.valid_from_seq = None;
+    place.valid_from_story = None;
+    let clock = super::MemoryClock::at(5000);
+    assert_eq!(
+        super::format_node_line_with_validity(&place, &clock),
+        "- (place) 유나의 오두막은 숲 가장자리에 있다\n"
+    );
+    let mut event = place.clone();
+    event.subject_type = MemorySubjectType::Event;
+    assert_eq!(super::format_node_line_with_validity(&event, &clock), "- 유나의 오두막은 숲 가장자리에 있다\n");
+
+    // 같은 날짜만큼 지나도 장소는 사건보다 덜 깎인다
+    let mut a = place.clone();
+    a.frame = MemoryFrame::Real;
+    a.decay = 0.0;
+    a.valid_from_real = Some(0);
+    let later = super::MemoryClock::at(30 * 86_400_000);
+    let mut b = a.clone();
+    b.subject_type = MemorySubjectType::Event;
+    assert!(later.recency(&a) > later.recency(&b));
+
+    // 지금 상태: 장소·물건만, 끝난 것·핀은 빼고, 장소 먼저
+    let mut item = place.clone();
+    item.id = "item1".into();
+    item.subject_type = MemorySubjectType::Item;
+    item.content = "민수는 은 열쇠를 갖고 있다".into();
+    let mut gone = item.clone();
+    gone.id = "gone".into();
+    gone.valid_until_seq = Some(3);
+    let mut pinned = item.clone();
+    pinned.id = "pin".into();
+    pinned.pinned = true;
+    let block = crate::service::memory_graph::summarize::state_block("[State]", &[item, event, gone, pinned, place]).unwrap();
+    assert_eq!(
+        block,
+        "[State]\n- (place) 유나의 오두막은 숲 가장자리에 있다\n- (item) 민수는 은 열쇠를 갖고 있다"
+    );
+    assert!(crate::service::memory_graph::summarize::state_block("[State]", &[]).is_none());
+}

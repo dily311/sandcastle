@@ -245,6 +245,38 @@ pub fn story_block(header: &str, prefix: &[SummaryChunk], excluded_ids: &HashSet
     Some((out, (recent.len() - from) as u32 + u32::from(!rollup.is_empty())))
 }
 
+/// '지금 상태' 블록에 넣을 최대 기억 수 (M86)
+pub const STATE_MAX_NODES: usize = 12;
+
+/// 지금 유효한 장소·물건 기억으로 '지금 상태' 블록을 만든다 (M86). 핀은 이미 정적 블록에 있으니 빼고, 끝난 것도 뺀다.
+/// 가장 최근에 생긴 것부터 고르되 줄 순서는 (장소 → 물건, 생긴 순)으로 고정 — 기억이 바뀔 때만 블록이 바뀐다
+pub fn state_block(header: &str, nodes: &[super::MemoryNode]) -> Option<String> {
+    use super::MemorySubjectType as T;
+    let mut picked: Vec<&super::MemoryNode> = nodes
+        .iter()
+        .filter(|n| matches!(n.subject_type, T::Place | T::Item))
+        .filter(|n| !n.pinned && n.valid_until_seq.is_none() && n.valid_until_real.is_none())
+        .filter(|n| n.event_status != Some(super::EventStatus::Done))
+        .collect();
+    let when = |n: &super::MemoryNode| (n.created_source_seq.unwrap_or(0), n.created_at);
+    picked.sort_by(|a, b| when(b).cmp(&when(a)).then_with(|| a.id.cmp(&b.id)));
+    picked.truncate(STATE_MAX_NODES);
+    if picked.is_empty() {
+        return None;
+    }
+    picked.sort_by(|a, b| {
+        (a.subject_type != T::Place)
+            .cmp(&(b.subject_type != T::Place))
+            .then_with(|| when(a).cmp(&when(b)))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let mut out = format!("{}\n", header.trim());
+    for n in picked {
+        out.push_str(&format!("- ({}) {}\n", n.subject_type.as_str(), n.content.trim()));
+    }
+    Some(out.trim_end().to_string())
+}
+
 /// 모델이 낸 요약 글 정리 (빈 글이면 None)
 pub fn clean_text(v: Option<&Value>, max_chars: usize) -> Option<String> {
     let t = v?.as_str()?.trim();
@@ -536,6 +568,7 @@ pub async fn apply_to_context(
     conversation_id: &str,
     preset: &PresetPrompts,
     keep_raw: usize,
+    state_snapshot: bool,
     context: &mut ChatContext,
 ) -> Option<SummaryApplied> {
     let rows = list_chunks(db, conversation_id).await.ok()?;
@@ -551,7 +584,16 @@ pub async fn apply_to_context(
     // 원문이 빠진 메시지: 이번에 뺀 것 + 애초에 history 밖(가져온 한도 밖)이던 덮인 메시지
     let still: HashSet<String> = context.history.iter().filter_map(|h| h.message_id.clone()).collect();
     let excluded_ids: HashSet<String> = covered.iter().filter(|id| !still.contains(*id)).cloned().collect();
-    let (block, chunks) = story_block(&app_prompts::memory_graph_story_header(preset), prefix, &excluded_ids)?;
+    let (mut block, chunks) = story_block(&app_prompts::memory_graph_story_header(preset), prefix, &excluded_ids)?;
+    if state_snapshot {
+        let nodes = super::repo::list_visible_nodes_for_conversation(db, conversation_id, Some(super::NodeLifecycle::Active), None, None)
+            .await
+            .unwrap_or_default();
+        if let Some(s) = state_block(&app_prompts::memory_graph_state_header(preset), &nodes) {
+            block.push_str("\n\n");
+            block.push_str(&s);
+        }
+    }
     Some(SummaryApplied {
         excluded: excluded as u32,
         chunks,
@@ -1249,7 +1291,7 @@ mod tests {
             history: hist(&ids.iter().map(String::as_str).collect::<Vec<_>>()),
             ..Default::default()
         };
-        let applied = apply_to_context(&pool, "conv1", &PresetPrompts::default(), 0, &mut ctx).await.unwrap();
+        let applied = apply_to_context(&pool, "conv1", &PresetPrompts::default(), 0, false, &mut ctx).await.unwrap();
         // 덮인 m1~m8은 모두 빠진다
         assert_eq!(applied.excluded, 8);
         assert_eq!(ctx.history.first().unwrap().content, "m9");
@@ -1259,13 +1301,13 @@ mod tests {
             history: hist(&["b1"]),
             ..Default::default()
         };
-        assert!(apply_to_context(&pool, "conv2", &PresetPrompts::default(), 0, &mut ctx2).await.is_none());
+        assert!(apply_to_context(&pool, "conv2", &PresetPrompts::default(), 0, false, &mut ctx2).await.is_none());
         // 최근 원문 남기기 (M81): 덮인 m1~m8 중 마지막 3개(m6~m8)는 원문으로, 조각 요약도 그대로 들어감
         let mut ctx3 = ChatContext {
             history: hist(&ids.iter().map(String::as_str).collect::<Vec<_>>()),
             ..Default::default()
         };
-        let kept = apply_to_context(&pool, "conv1", &PresetPrompts::default(), 3, &mut ctx3).await.unwrap();
+        let kept = apply_to_context(&pool, "conv1", &PresetPrompts::default(), 3, false, &mut ctx3).await.unwrap();
         assert_eq!(kept.excluded, 5);
         assert_eq!(ctx3.history.first().unwrap().content, "m6");
         assert!(kept.block.unwrap().contains("early part"));
@@ -1274,6 +1316,8 @@ mod tests {
             history: hist(&ids.iter().map(String::as_str).collect::<Vec<_>>()),
             ..Default::default()
         };
-        assert!(apply_to_context(&pool, "conv1", &PresetPrompts::default(), 20, &mut ctx4).await.is_none());
+        assert!(apply_to_context(&pool, "conv1", &PresetPrompts::default(), 20, false, &mut ctx4)
+            .await
+            .is_none());
     }
 }

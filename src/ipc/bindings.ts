@@ -1154,6 +1154,8 @@ export type AppPrompts_Deserialize = {
 	memoryGraphSummarize?: PromptSlot,
 	/**  고급 기억 줄거리 블록 헤더 (영어 기본값) */
 	memoryGraphStoryHeader?: PromptSlot,
+	/**  고급 기억 '지금 상태'(장소·물건) 머리말 (M86, 영어 기본값) */
+	memoryGraphStateHeader?: PromptSlot,
 	/**  요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값) */
 	memoryReferenceHeader?: PromptSlot,
 	/**  프로필을 고쳐 써야 하는지만 묻는 지시 (M82, 영어 기본값, 조각 요약 호출에 붙음) */
@@ -1263,6 +1265,8 @@ export type AppPrompts_Serialize = {
 	memoryGraphSummarize: PromptSlot,
 	/**  고급 기억 줄거리 블록 헤더 (영어 기본값) */
 	memoryGraphStoryHeader: PromptSlot,
+	/**  고급 기억 '지금 상태'(장소·물건) 머리말 (M86, 영어 기본값) */
+	memoryGraphStateHeader: PromptSlot,
 	/**  요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값) */
 	memoryReferenceHeader: PromptSlot,
 	/**  프로필을 고쳐 써야 하는지만 묻는 지시 (M82, 영어 기본값, 조각 요약 호출에 붙음) */
@@ -4659,6 +4663,8 @@ export type MemoryGraphSetting_Deserialize = {
 	translateSummary?: boolean,
 	/**  요약된 뒤에도 원문으로 남길 최근 메시지 수 (M81, 0..=40, 기본 8). 요약이 막 돈 직후에도 직전 장면의 말투·감정선이 원문으로 남는다 */
 	keepRawMessages?: number,
+	/**  줄거리 블록 아래에 지금 유효한 장소·물건 기억을 '지금 상태'로 붙이기 (M86, 기본 꺼짐) */
+	stateSnapshot?: boolean,
 };
 
 /**  구조화 기억 그래프 설정 (5-P, ADR-042). API·자동 추출 스위치는 기기 전용. */
@@ -4687,6 +4693,8 @@ export type MemoryGraphSetting_Serialize = {
 	translateSummary: boolean,
 	/**  요약된 뒤에도 원문으로 남길 최근 메시지 수 (M81, 0..=40, 기본 8). 요약이 막 돈 직후에도 직전 장면의 말투·감정선이 원문으로 남는다 */
 	keepRawMessages: number,
+	/**  줄거리 블록 아래에 지금 유효한 장소·물건 기억을 '지금 상태'로 붙이기 (M86, 기본 꺼짐) */
+	stateSnapshot: boolean,
 };
 
 /**  메모리 플러그인 동작 방식: 간단(대화 요약) / 고급(기억 그래프 + 조각 요약 + 뜻 검색) */

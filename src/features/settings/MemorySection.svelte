@@ -327,6 +327,9 @@
 							onchange={(e) => save("memoryGraph", { summaryEvery: Math.max(4, Math.min(50, Math.floor(Number(e.currentTarget.value)) || 10)) })}
 							/>
 							</Row>
+							<Row label={$_("settings.memoryGraphSec.stateSnapshot")} desc={$_("settings.memoryGraphSec.stateSnapshotDesc")} nowrap>
+								<Switch checked={mg.stateSnapshot} label={$_("settings.memoryGraphSec.stateSnapshot")} hideLabel onchange={(v) => save("memoryGraph", { stateSnapshot: v })} />
+							</Row>
 							<Row label={$_("settings.memoryGraphSec.keepRaw")} desc={$_("settings.memoryGraphSec.keepRawDesc")}>
 								<Input
 									type="number"
@@ -434,6 +437,7 @@
 					<PromptSlotEditor key="memoryGraphRecallHeader" desc={$_("settings.memoryGraphSec.promptRecallHeaderDesc")} />
 					<PromptSlotEditor key="memoryGraphSummarize" desc={$_("settings.memoryGraphSec.promptSummarizeDesc")} vars={"{{summary_lang}}"} />
 					<PromptSlotEditor key="memoryGraphStoryHeader" desc={$_("settings.memoryGraphSec.promptStoryHeaderDesc")} />
+					<PromptSlotEditor key="memoryGraphStateHeader" desc={$_("settings.memoryGraphSec.promptStateHeaderDesc")} />
 				</Fold>
 			</Group>
 		{:else if activeSub === "summary"}

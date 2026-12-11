@@ -1319,6 +1319,7 @@
 			"previewUserName": "User",
 			"utilSlotMemoryGraphSummarize": "Advanced Memory Chunk Summary",
 			"utilSlotMemoryGraphStoryHeader": "Advanced Memory Story Header",
+			"utilSlotMemoryGraphStateHeader": "Advanced Memory Current State Header",
 			"utilSlotMemoryReferenceHeader": "Summary Reference Header",
 			"utilSlotMemoryProfileUpdate": "Per-conversation Profile Update",
 			"utilSlotMemoryProfileCheck": "Profile Change Check",
@@ -1967,6 +1968,8 @@
 			"summaryEveryDesc": "Once this many confirmed messages pile up, they are summarized into one chunk and memories are extracted (4–50).",
 			"keepRaw": "Recent messages kept as text after summarizing",
 			"keepRawDesc": "Even right after a summary runs, this many recent messages are sent as their original text instead of the summary, so the tone and mood of the last scene carry on (0–40; 0 drops every summarized message).",
+			"stateSnapshot": "Add current state below the story",
+			"stateSnapshotDesc": "Sends the place and item memories that still hold (up to the 12 most recent) as 'Current state' below the story block. It helps the model remember where everyone is and what they have, but uses more tokens.",
 			"recallQuotes": "Recall source quotes",
 			"recallQuotesDesc": "Attach the original line a recalled memory came from.",
 			"translateSummary": "Translate while summarizing",
@@ -1975,6 +1978,7 @@
 			"quotesImportant": "Important only",
 			"quotesAll": "All",
 			"promptSummarizeDesc": "Instructions for summarizing a chunk and updating the story rollup.",
+			"promptStateHeaderDesc": "Header of the 'Current state' (places and items) block below the story.",
 			"promptStoryHeaderDesc": "Header of the story block placed in the prompt."
 		}
 	},

@@ -40,6 +40,7 @@
 		{ key: "memoryGraphRecallHeader", label: $_("settings.more3.utilSlotMemoryGraphRecallHeader"), vars: "" },
 		{ key: "memoryGraphSummarize", label: $_("settings.more3.utilSlotMemoryGraphSummarize"), vars: "JSON schema" },
 		{ key: "memoryGraphStoryHeader", label: $_("settings.more3.utilSlotMemoryGraphStoryHeader"), vars: "" },
+		{ key: "memoryGraphStateHeader", label: $_("settings.more3.utilSlotMemoryGraphStateHeader"), vars: "" },
 		{ key: "memoryReferenceHeader", label: $_("settings.more3.utilSlotMemoryReferenceHeader"), vars: "" },
 		{ key: "memoryProfileCheck", label: $_("settings.more3.utilSlotMemoryProfileCheck"), vars: "{{char}} · {{user}}" },
 		{ key: "memoryProfileUpdate", label: $_("settings.more3.utilSlotMemoryProfileUpdate"), vars: "{{char}} · {{user}} · {{profile_output}}" },

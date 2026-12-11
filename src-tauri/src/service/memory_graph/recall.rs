@@ -34,7 +34,7 @@ use crate::{
 use super::{
     extract, format_node_line_with_validity, repo,
     static_block::{include_global_sns, linked_ids},
-    EdgeKind, EmbeddingThresholds, MemoryClock, MemoryNode, MemoryScope, NodeLifecycle, NodeOrigin, SourceRef,
+    EdgeKind, EmbeddingThresholds, MemoryClock, MemoryNode, MemoryScope, MemorySubjectType, NodeLifecycle, NodeOrigin, SourceRef,
 };
 
 pub const DEFAULT_RECALL_BUDGET_TOKENS: usize = 1500;
@@ -70,6 +70,8 @@ const Z_MIN: f64 = 1.25;
 const RELATIVE_MARGIN_LARGE: f32 = 0.15;
 const RELATIVE_MARGIN_SMALL: f32 = 0.25;
 const MMR_LAMBDA: f32 = 0.75;
+/// 이미 고른 것과 주제 종류가 같으면 더하는 중복도 (M86) — 같은 장소·물건 기억만 줄줄이 나오지 않게
+const SAME_SUBJECT_REDUNDANCY: f32 = 0.15;
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -494,7 +496,15 @@ pub fn rank_and_select_with_header(
                         (Some(a), Some(b)) if a.len() == b.len() => dot(a, b).clamp(0.0, 1.0),
                         _ => 0.0,
                     };
-                    vsim.max(text_jaccard(&cand.node.content, &sel.node.content))
+                    let same_subject = cand.node.subject_type != MemorySubjectType::Unknown
+                        && cand.node.subject_type != MemorySubjectType::Event
+                        && cand.node.subject_type == sel.node.subject_type;
+                    let base = vsim.max(text_jaccard(&cand.node.content, &sel.node.content));
+                    if same_subject {
+                        (base + SAME_SUBJECT_REDUNDANCY).min(1.0)
+                    } else {
+                        base
+                    }
                 })
                 .fold(0.0_f32, f32::max);
             let mmr = MMR_LAMBDA * cand.final_score - (1.0 - MMR_LAMBDA) * max_red;
