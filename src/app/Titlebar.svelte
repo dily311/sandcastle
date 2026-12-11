@@ -161,8 +161,9 @@
 	/** 좁은 화면(대화 외 화면)은 마지막 이름만 보이므로, 추가 동작이 있는 화면에서 상위 경로 이동도 함께 제공 */
 	const crumbMenu = $derived.by((): MenuItem[] => (layout.narrow ? title.slice(0, -1).flatMap((t) => (t.to ? [{ label: t.label, icon: ChevronLeft, onselect: () => nav.go(t.to!) }] : [])) : []));
 	const fullMenu = $derived.by((): MenuItem[] => {
-		if (conv) return menuItems;
 		const extra = titlebarMenu.items;
+		// 대화: 대화 화면이 등록한 항목(대화 목록 열기 등, M97-11)을 맨 위에
+		if (conv) return extra.length && menuItems.length ? [...extra, { ...menuItems[0], separator: true }, ...menuItems.slice(1)] : menuItems;
 		if (!extra.length) return [];
 		if (!crumbMenu.length) return extra;
 		return [...crumbMenu, { ...extra[0], separator: true }, ...extra.slice(1)];

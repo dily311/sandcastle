@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+	import { titlebarMenu } from "$app/titlebarMenu.svelte";
 	import { _ } from "svelte-i18n";
 	import { isSlash, runSlash, slashQueue } from "$features/slash/commands";
 	import QuickReplyBar from "$features/slash/QuickReplyBar.svelte";
@@ -168,6 +169,8 @@
 	// 휴대폰: 목록은 겹쳐 여는 서랍, 기본 닫힘 (기억하지 않음)
 	let mobileList = $state(false);
 	const listShown = $derived(layout.narrow ? mobileList : showList);
+	// 대화 목록 열기·닫기는 제목 표시줄 ⋯ 메뉴에 (입력창 + 메뉴에서 옮김, M97-11)
+	$effect(() => titlebarMenu.register(() => [{ label: listShown ? $_("chatView.closeListAria") : $_("chatView.openListAria"), icon: PanelLeft, onselect: toggleList }]));
 	function toggleList() {
 		if (layout.narrow) return void (mobileList = !mobileList);
 		showList = !showList;
@@ -782,8 +785,7 @@
 					disabled: session?.last?.role !== "assistant",
 					onselect: () => session?.regenerate(true),
 				},
-				{ label: listShown ? $_("chatView.closeListAria") : $_("chatView.openListAria"), icon: PanelLeft, separator: true, onselect: toggleList },
-				{ label: $_("chatView.multiDeleteMenu"), icon: ListChecks, disabled: !session?.messages.length, onselect: startSelect },
+				{ label: $_("chatView.multiDeleteMenu"), icon: ListChecks, separator: true, disabled: !session?.messages.length, onselect: startSelect },
 				...(plugins.on("slash") && quickReplies.barHidden
 					? [
 							{ label: $_("extraTools.qrShowAllAria"), icon: Zap, separator: true, onselect: () => (qrShowAll = !qrShowAll) },
