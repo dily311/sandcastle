@@ -2,15 +2,13 @@
 	import { _ } from "svelte-i18n";
 	// 폰 내부에서는 화면·주인·배경·시각만 설정하고, 상세 옵션과 프롬프트는 설정 > 폰에서 관리한다.
 	import { onMount } from "svelte";
-	import { Button, HelpTip, Input, ProfilePicker, Segmented, Select, Switch, Textarea, type ProfileOption } from "$shared/ui";
+	import { Button, HelpTip, Input, ProfilePicker, Segmented, Select, Switch, type ProfileOption } from "$shared/ui";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
 	import { library } from "$features/character/library.svelte";
 	import PromptSlotEditor from "$features/settings/PromptSlotEditor.svelte";
 	import { current, ensureLoaded, save } from "$features/settings/pluginSettingForm.svelte";
 	import PhoneDefaults from "./PhoneDefaults.svelte";
 	import PhoneDataSection from "./PhoneDataSection.svelte";
-	import { appSetting } from "$shared/stores/appSetting.svelte";
-	import { toasts } from "$shared/stores/toast.svelte";
 	import { theme } from "$app/theme.svelte";
 	import { pickFiles } from "$shared/ipc/dialog";
 	import { dropPaths, isImageAvif } from "$app/drop.svelte";
@@ -50,18 +48,8 @@
 	const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 	const charName = (id: string | null | undefined) => library.characters.find((c) => c.id === id)?.name ?? "";
 
-	let phonePrompt = $state("");
-	onMount(async () => {
-		ensureLoaded();
-		await appSetting.load();
-		phonePrompt = appSetting.value?.phoneModePrompt ?? "";
-	});
-	const s = $derived(appSetting.value);
+	onMount(ensureLoaded);
 	const plug = $derived(current());
-	async function savePrompt() {
-		await appSetting.update({ phoneModePrompt: phonePrompt });
-		toasts.success($_("phoneExtra.savedToast"));
-	}
 
 	// 폰 주인: 페르소나(내 폰)와 캐릭터(그 캐릭터의 폰)를 한 목록에서
 	const ownerOptions = $derived<ProfileOption[]>([
@@ -245,17 +233,10 @@
 
 		<section class="prompts">
 			<h4>{$_("phoneExtra.promptsHeading")}</h4>
-			{#if s}
-				<div class="prompt-group">
-					<h5>{$_("phoneExtra.modePromptHeading")}</h5>
-					<p class="hint">{$_("phoneExtra.modePromptHint")}</p>
-					<Textarea bind:value={phonePrompt} autosize maxRows={14} rows={5} mono aria-label={$_("phoneExtra.modePromptHeading")} />
-					<div class="end">
-						<Button size="sm" variant="ghost" disabled={phonePrompt === s.phoneModePrompt} onclick={() => (phonePrompt = s.phoneModePrompt)}>{$_("phoneExtra.revertBtn")}</Button>
-						<Button size="sm" variant="primary" disabled={phonePrompt === s.phoneModePrompt} onclick={savePrompt}>{$_("common.save")}</Button>
-					</div>
-				</div>
-			{/if}
+			<div class="prompt-group">
+				<h5>{$_("phoneExtra.modePromptHeading")}</h5>
+				<PromptSlotEditor key="phoneMode" desc={$_("phoneExtra.modePromptHint")} vars={"{{char}} · {{user}} · {{phone_date}} · {{phone_time}} · {{phone_datetime}}"} />
+			</div>
 			<div class="prompt-group">
 				<h5>{$_("phoneExtra.profilePromptHeading")}</h5>
 				<PromptSlotEditor key="phoneProfile" desc={$_("phoneExtra.profilePromptDesc")} vars={$_("phoneExtra.charNameVar")} />
@@ -342,11 +323,6 @@
 	}
 	.hint.warn {
 		color: var(--warning);
-	}
-	.end {
-		display: flex;
-		justify-content: flex-end;
-		gap: var(--space-2);
 	}
 	.row-toggle {
 		display: flex;

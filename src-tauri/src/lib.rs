@@ -141,15 +141,20 @@ pub fn run() {
 
         // 3. 앱 설정 로드
         let settings_handle = app.handle().clone();
-        let app_setting = sys::settings::load::<AppSetting>(&settings_handle);
+        let mut app_setting = sys::settings::load::<AppSetting>(&settings_handle);
         service::notify::init_on_startup(&settings_handle);
         // AI 호출 기록 스위치 (5-E-20-6-7)
         service::ai::call_log::set_enabled(app_setting.ai_call_log);
         service::prompt::prompt_manager::set_world_info_config(app_setting.world_info.scan_depth, app_setting.world_info.max_recursion_depth);
-        app.manage(SettingsState(Mutex::new(app_setting)));
         app.manage(SettingsState(Mutex::new(sys::settings::load::<ThemeSetting>(&settings_handle))));
         let mut features = sys::settings::load::<FeatureSetting>(&settings_handle);
         let mut plugin_setting = sys::settings::load::<models::settings::PluginSetting>(&settings_handle);
+        if plugin_setting.prompts.phone_mode.import_phone_mode(&app_setting.phone_mode_prompt) && sys::settings::save(&settings_handle, &plugin_setting).is_ok()
+        {
+            app_setting.phone_mode_prompt = models::settings::DEFAULT_PHONE_MODE_PROMPT.into();
+            let _ = sys::settings::save(&settings_handle, &app_setting);
+        }
+        app.manage(SettingsState(Mutex::new(app_setting)));
         // 옛 summary·memory_graph 플러그인 키를 통합 memory 플러그인 + mode로 정리
         let (feat_changed, plugin_changed) = sys::plugins::normalize(&mut features, &mut plugin_setting);
         if feat_changed {

@@ -20,9 +20,9 @@ pub struct AppSetting {
     pub selected_persona_id: String,
     // "이어하기" UX용. 실제 게임 실행 컨텍스트는 여전히 AppState.active_archive가 기준.
     pub last_played_game_id: Option<String>,
-    /// phone 모드 대화에만 붙는 기본 시스템 프롬프트 ({{char}}/{{user}} 사용 가능, 비우면 붙이지 않음)
-    /// - 기존 저장값에 이 필드가 없어도 설정 전체가 초기화되지 않도록 serde default 필수
+    /// 이전 폰 설정에서 AppPrompts.phone_mode로 옮길 값
     #[serde(default = "default_phone_mode_prompt", deserialize_with = "read_phone_mode_prompt")]
+    #[specta(type = String)]
     pub phone_mode_prompt: String,
     /// 홈 화면 (사용자 꾸미기)
     #[serde(default)]
@@ -1072,6 +1072,8 @@ pub struct AppPrompts {
     pub vars: PromptSlot,
     /// 대필 기본 지시문 ({{user}} = 내 이름, {{char}} = 상대 이름, {{length}} = 길이)
     pub ghost: PromptSlot,
+    /// 폰 메신저의 기본 대화 방식
+    pub phone_mode: PromptSlot,
     /// 폰 메신저 프로필 AI 꾸미기 지시문 ({{char}} = 캐릭터 이름)
     pub phone_profile: PromptSlot,
     /// 폰 대화가 매 턴 받는 지금 폰 시각 ({{now}} = "YYYY-MM-DD (요일) HH:MM", {{char}}·{{user}})
@@ -1179,6 +1181,20 @@ pub struct PromptSlot {
 }
 
 impl PromptSlot {
+    /// 이전 설정의 빈 문자열도 '지시 없음'이라는 사용자 선택이다.
+    pub fn import_phone_mode(&mut self, text: &str) -> bool {
+        if text == DEFAULT_PHONE_MODE_PROMPT || !self.items.is_empty() {
+            return false;
+        }
+        self.selected = "mine".into();
+        self.items.push(PromptVariant {
+            id: self.selected.clone(),
+            name: "내 프롬프트".into(),
+            text: text.into(),
+        });
+        true
+    }
+
     /// 고른 프롬프트의 글 (기본값을 쓰면 None)
     pub fn chosen(&self) -> Option<&str> {
         if self.selected.is_empty() {
@@ -1441,6 +1457,18 @@ mod tests {
         assert!(defaults.proactive);
         assert!(!defaults.proactive_background);
         assert!(!serde_json::from_str::<PhoneSetting>(r#"{"proactive":false}"#).unwrap().proactive);
+    }
+
+    #[test]
+    fn phone_mode_import_preserves_empty_and_custom_text_once() {
+        for text in ["", "custom"] {
+            let mut slot = PromptSlot::default();
+            assert!(!slot.import_phone_mode(DEFAULT_PHONE_MODE_PROMPT));
+            assert!(slot.import_phone_mode(text));
+            assert!(!slot.import_phone_mode("second"));
+            assert_eq!(slot.items[0].text, text);
+            assert_eq!(slot.selected, slot.items[0].id);
+        }
     }
 
     #[test]

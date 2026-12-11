@@ -247,6 +247,21 @@ pub fn sns_threadic_react(owner: &str) -> String {
 /// 폰 대화의 지금 시각 (폰 설정의 시계를 따름). 매 분 바뀌므로 대화 뒤 꼬리(dynamic_rules)에 들어간다
 pub const DEFAULT_PHONE_CLOCK: &str = "[Phone clock] It is now {{now}} for {{char}} and {{user}}. Keep greetings, meals, sleep, work or school, and plans consistent with this time of day and day of the week.";
 
+pub fn phone_mode() -> String {
+    // 폰 모드만 선택한 글이 비어 있으면 지시를 생략한다.
+    OVERRIDES
+        .read()
+        .ok()
+        .and_then(|p| {
+            let slot = &p.phone_mode;
+            slot.items
+                .iter()
+                .find(|v| !slot.selected.is_empty() && v.id == slot.selected)
+                .map(|v| v.text.clone())
+        })
+        .unwrap_or_else(|| crate::models::settings::DEFAULT_PHONE_MODE_PROMPT.into())
+}
+
 pub fn phone_clock(now: &str, char_name: &str, user_name: &str) -> String {
     pick(|p| &p.phone_clock, DEFAULT_PHONE_CLOCK)
         .replace("{{now}}", now)
@@ -753,6 +768,7 @@ pub fn defaults() -> AppPrompts {
         vars: default_slot(DEFAULT_VARS),
         ghost: default_slot(DEFAULT_GHOST),
         phone_profile: default_slot(DEFAULT_PHONE_PROFILE),
+        phone_mode: default_slot(crate::models::settings::DEFAULT_PHONE_MODE_PROMPT),
         sns_instagram: default_slot(DEFAULT_SNS_INSTAGRAM),
         sns_reply: default_slot(DEFAULT_SNS_REPLY),
         sns_react: default_slot(DEFAULT_SNS_REACT),

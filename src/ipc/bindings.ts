@@ -1106,6 +1106,8 @@ export type AppPrompts_Deserialize = {
 	vars?: PromptSlot,
 	/**  대필 기본 지시문 ({{user}} = 내 이름, {{char}} = 상대 이름, {{length}} = 길이) */
 	ghost?: PromptSlot,
+	/**  폰 메신저의 기본 대화 방식 */
+	phoneMode?: PromptSlot,
 	/**  폰 메신저 프로필 AI 꾸미기 지시문 ({{char}} = 캐릭터 이름) */
 	phoneProfile?: PromptSlot,
 	/**  폰 대화가 매 턴 받는 지금 폰 시각 ({{now}} = "YYYY-MM-DD (요일) HH:MM", {{char}}·{{user}}) */
@@ -1221,6 +1223,8 @@ export type AppPrompts_Serialize = {
 	vars: PromptSlot,
 	/**  대필 기본 지시문 ({{user}} = 내 이름, {{char}} = 상대 이름, {{length}} = 길이) */
 	ghost: PromptSlot,
+	/**  폰 메신저의 기본 대화 방식 */
+	phoneMode: PromptSlot,
 	/**  폰 메신저 프로필 AI 꾸미기 지시문 ({{char}} = 캐릭터 이름) */
 	phoneProfile: PromptSlot,
 	/**  폰 대화가 매 턴 받는 지금 폰 시각 ({{now}} = "YYYY-MM-DD (요일) HH:MM", {{char}}·{{user}}) */
@@ -1329,10 +1333,7 @@ export type AppSetting_Deserialize = {
 	selectedCharacterId?: string | null,
 	selectedPersonaId: string,
 	lastPlayedGameId?: string | null,
-	/**
-	 *  phone 모드 대화에만 붙는 기본 시스템 프롬프트 ({{char}}/{{user}} 사용 가능, 비우면 붙이지 않음)
-	 *  - 기존 저장값에 이 필드가 없어도 설정 전체가 초기화되지 않도록 serde default 필수
-	 */
+	/**  이전 폰 설정에서 AppPrompts.phone_mode로 옮길 값 */
 	phoneModePrompt?: string,
 	/**  홈 화면 (사용자 꾸미기) */
 	home?: HomeSetting_Deserialize,
@@ -1375,10 +1376,7 @@ export type AppSetting_Serialize = {
 	selectedCharacterId: string | null,
 	selectedPersonaId: string,
 	lastPlayedGameId: string | null,
-	/**
-	 *  phone 모드 대화에만 붙는 기본 시스템 프롬프트 ({{char}}/{{user}} 사용 가능, 비우면 붙이지 않음)
-	 *  - 기존 저장값에 이 필드가 없어도 설정 전체가 초기화되지 않도록 serde default 필수
-	 */
+	/**  이전 폰 설정에서 AppPrompts.phone_mode로 옮길 값 */
 	phoneModePrompt: string,
 	/**  홈 화면 (사용자 꾸미기) */
 	home: HomeSetting_Serialize,
@@ -5870,7 +5868,7 @@ export type PhoneSetting_Deserialize = {
 	linkRecent?: number,
 	/**  폰 ↔ 대화 연결: 그 메시지들이 쓸 수 있는 프리셋 컨텍스트의 몫(%) — 넘치면 오래된 것부터 뺌 */
 	linkBudgetPercent?: number,
-	/**  선톡 (ADR-038 ②): 연락처마다 "먼저 연락"을 켠 캐릭터가 먼저 말을 검. 기본 꺼짐 (보낼 때마다 요금) */
+	/**  선톡은 기본 켜짐. 개별 상대의 "먼저 연락"은 별도로 켜야 한다. */
 	proactive?: boolean,
 	/**  앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐 */
 	proactiveBackground?: boolean,
@@ -5898,7 +5896,7 @@ export type PhoneSetting_Serialize = {
 	linkRecent: number,
 	/**  폰 ↔ 대화 연결: 그 메시지들이 쓸 수 있는 프리셋 컨텍스트의 몫(%) — 넘치면 오래된 것부터 뺌 */
 	linkBudgetPercent: number,
-	/**  선톡 (ADR-038 ②): 연락처마다 "먼저 연락"을 켠 캐릭터가 먼저 말을 검. 기본 꺼짐 (보낼 때마다 요금) */
+	/**  선톡은 기본 켜짐. 개별 상대의 "먼저 연락"은 별도로 켜야 한다. */
 	proactive: boolean,
 	/**  앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐 */
 	proactiveBackground: boolean,

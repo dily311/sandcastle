@@ -162,7 +162,7 @@ pub fn current_conv_request(state: &SettingsState<AppSetting>) -> Result<ChatReq
         // 전역 모델 (5-E-29-3). 폰은 phone_defaults가 폰 설정의 것으로 바꾼다
         model: guard.selected_model.clone().filter(|m| !m.trim().is_empty()),
         preset_id: guard.selected_preset.clone(),
-        phone_mode_prompt: guard.phone_mode_prompt.clone(),
+        phone_mode_prompt: crate::service::app_prompts::phone_mode(),
         reasoning_effort: guard.reasoning_effort.clone(),
     })
 }
