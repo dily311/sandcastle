@@ -4,7 +4,7 @@
 	// 줄거리(롤업)는 펼쳐 두고(접을 수 있음), 조각 목록·처음부터 다시는 ⋯ 메뉴로. 자동 요약이 실패하면 그 이유를 보인다 (M84).
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Check, Ellipsis, Languages, Network, Pencil, Plus, RotateCcw, Sparkles } from "@lucide/svelte";
+	import { Check, Columns3, Ellipsis, Languages, Network, Pencil, Plus, RotateCcw, Sparkles } from "@lucide/svelte";
 	import type { SummaryChunk_Serialize, SummaryStatus_Serialize } from "$ipc/bindings";
 	import { Badge, Button, ContextMenu, IconButton, Textarea, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
@@ -22,12 +22,15 @@
 		onopen,
 		onchanged,
 		onaddnote,
+		onopenboard,
 	}: {
 		conv: Conversation;
 		onopen?: (conversationId: string, messageId: string) => void;
 		onchanged?: () => void;
 		/** 단기기억 메모 추가 (단기기억이 켜졌을 때만, 맨 위 버튼 묶음에) */
 		onaddnote?: () => void;
+		/** 기억 보드 열기 (M95) */
+		onopenboard?: () => void;
 	} = $props();
 
 	const src = { source: "memory_graph" };
@@ -54,6 +57,28 @@
 	function openRelations(id: string | null) {
 		relStart = id;
 		relOpen = true;
+	}
+	/** 관계도 보기: 없으면 마지막 조각으로 만들지 물어보고 만든다 (M95, 누를 때만 요금) */
+	let makingRelations = $state(false);
+	async function relationsButton() {
+		if (hasRelations) return openRelations(null);
+		const lastChunk = valid.at(-1);
+		if (!lastChunk || makingRelations) return;
+		const ok = await confirmAction({
+			title: $_("memoryStory.relationsMakeTitle"),
+			message: $_("memoryStory.relationsMakeMsg", { values: { from: lastChunk.fromSeq, to: lastChunk.toSeq } }),
+			confirmLabel: $_("memoryStory.relationsMakeBtn"),
+		});
+		if (!ok) return;
+		makingRelations = true;
+		try {
+			await call(commands.generateMemoryRelations(conv.id), src);
+			await load();
+			if (st?.chunks.some((c) => c.relations?.length)) openRelations(null);
+			else toasts.info($_("memoryStory.relationsMakeEmpty"));
+		} finally {
+			makingRelations = false;
+		}
 	}
 
 	/** 유효 조각 (처음부터 이어지는 non-stale) */
@@ -199,17 +224,28 @@
 
 {#if st}
 	<section class="story">
-		<!-- 맨 위 버튼 묶음 (M94): 지금 정리 · 관계도 보기 · 메모 추가 -->
+		<!-- 맨 위 버튼 묶음 (M94·M95): 지금 정리 · 관계도 보기 · 기억 보드 · 메모 추가 -->
 		<div class="head top">
 			<div class="btn-group" role="group" aria-label={$_("memoryStory.actionsAria")}>
 				<Button size="sm" variant="secondary" loading={running} disabled={running || (st.chunks.length > 0 && st.pending === 0)} onclick={run}>
 					{#snippet icon()}<Sparkles size={14} />{/snippet}
 					{st.chunks.length === 0 ? $_("memoryStory.makeBtn") : $_("memoryStory.nowBtn")}
 				</Button>
-				{#if hasRelations}
-					<Button size="sm" variant="secondary" onclick={() => openRelations(null)}>
-						{#snippet icon()}<Network size={14} />{/snippet}
-						{$_("memoryStory.relationsOpen")}
+				<Button
+					size="sm"
+					variant="secondary"
+					loading={makingRelations}
+					disabled={makingRelations || (!hasRelations && !last)}
+					title={!hasRelations && !last ? $_("memoryStory.relationsNeedSummary") : undefined}
+					onclick={relationsButton}
+				>
+					{#snippet icon()}<Network size={14} />{/snippet}
+					{$_("memoryStory.relationsOpen")}
+				</Button>
+				{#if onopenboard}
+					<Button size="sm" variant="secondary" onclick={onopenboard}>
+						{#snippet icon()}<Columns3 size={14} />{/snippet}
+						{$_("memoryStory.boardOpen")}
 					</Button>
 				{/if}
 				{#if onaddnote}

@@ -180,10 +180,10 @@
 <svelte:window onkeydown={onKeydown} />
 
 <div use:portal bind:this={dialogEl} class="rb-backdrop sc-relation-board" role="dialog" aria-modal="true" aria-label={$_("memoryStory.relationsTitle")}>
-	<header class="rb-bar">
-		<div class="bar-left">
-			<h3>{$_("memoryStory.relationsTitle")}</h3>
-			<span class="hint">{$_("memoryStory.relationsBoardHint")}</span>
+	<header class="rb-bar" data-tauri-drag-region>
+		<div class="bar-left" data-tauri-drag-region>
+			<h3 data-tauri-drag-region>{$_("memoryStory.relationsTitle")}</h3>
+			<span class="hint" data-tauri-drag-region>{$_("memoryStory.relationsBoardHint")}</span>
 		</div>
 		<IconButton size="sm" label={$_("memoryStory.relationsClose")} onclick={onclose}><X /></IconButton>
 	</header>

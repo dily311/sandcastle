@@ -414,7 +414,7 @@ export const commands = {
 	undoConversationSummary: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryInfo_Serialize | null>("undo_conversation_summary", { conversationId }, options),
 	/**  지금 요약: 사용자가 누른 것(`run_by = user`). 창과 상관없이 최근 몇 개만 원문으로 남기고 요약한다. 요약할 것이 없으면 오류 */
 	summarizeConversationNow: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryInfo_Serialize>("summarize_conversation_now", { conversationId }, options),
-	listMemoryGraphNodes: (conversationId: string, lifecycle: NodeLifecycle | null, frame: MemoryFrame | null, subjectType: MemorySubjectType | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize[]>("list_memory_graph_nodes", { conversationId, lifecycle, frame, subjectType }, options),
+	listMemoryGraphNodes: (conversationId: string, lifecycle: NodeLifecycle | null, subjectType: MemorySubjectType | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize[]>("list_memory_graph_nodes", { conversationId, lifecycle, subjectType }, options),
 	listMemoryGraphProposals: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal_Serialize[]>("list_memory_graph_proposals", { conversationId }, options),
 	createMemoryGraphNode: (input: ManualMemoryNodeInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("create_memory_graph_node", { input }, options),
 	editMemoryGraphNode: (request: EditMemoryNodeRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("edit_memory_graph_node", { request }, options),
@@ -443,6 +443,8 @@ export const commands = {
 	resummarizeMemoryChunk: (conversationId: string, chunkId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize | null>("resummarize_memory_chunk", { conversationId, chunkId }, options),
 	/**  줄거리(롤업)만 접힌 조각들의 지금 글로 다시 쓰기 (M90, 누를 때만 요금) */
 	rewriteMemoryRollup: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize>("rewrite_memory_rollup", { conversationId }, options),
+	/**  마지막 요약 조각의 관계도를 지금 받기 (M95, 누를 때만 요금) */
+	generateMemoryRelations: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize>("generate_memory_relations", { conversationId }, options),
 	/**  줄거리 고친 것 되돌리기 (한 단계) */
 	undoMemoryRollup: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize | null>("undo_memory_rollup", { conversationId }, options),
 	/**  특정 기억 노드의 변경 이력(`memory_node_revisions`) 조회 (5-P-4) */
@@ -4402,7 +4404,6 @@ export type ManualMemoryNodeInput = ManualMemoryNodeInput_Serialize | ManualMemo
 
 export type ManualMemoryNodeInput_Deserialize = {
 	conversationId: string,
-	frame: MemoryFrame,
 	type: MemoryType,
 	subjectType?: MemorySubjectType | null,
 	content: string,
@@ -4423,7 +4424,6 @@ export type ManualMemoryNodeInput_Deserialize = {
 
 export type ManualMemoryNodeInput_Serialize = {
 	conversationId: string,
-	frame: MemoryFrame,
 	type: MemoryType,
 	subjectType: MemorySubjectType | null,
 	content: string,

@@ -533,6 +533,31 @@ pub async fn resummarize_chunk(rc: &RunCtx<'_>, conversation_id: &str, chunk_id:
     Ok(Some(saved))
 }
 
+/// 마지막 조각의 관계도를 지금 받는다 (M95). 관계도가 하나도 없을 때 사용자가 눌러서만 (요금, 자동 재시도 없음).
+/// 관계도 켜짐 설정과 상관없이 부를 수 있고, 앞 조각에 관계도가 있으면 그것을 이어 받는다
+pub async fn generate_relations(rc: &RunCtx<'_>, conversation_id: &str, cancel: &CancellationToken) -> Result<SummaryChunk> {
+    let rows = list_chunks(rc.db, conversation_id).await?;
+    let prefix = valid_prefix(&rows);
+    let last = prefix
+        .last()
+        .ok_or_else(|| AppError::validation("관계도를 만들 요약이 없음 (먼저 기억을 만드세요)", None))?;
+    let prev = prefix[..prefix.len() - 1].iter().rev().find_map(|c| c.relations.as_deref()).unwrap_or_default();
+    let ctx = extract::load_conversation_context(rc.db, conversation_id).await?;
+    let visible = extract::load_visible_messages(rc.db, conversation_id).await?;
+    let ids: HashSet<&str> = last.msg_ids.iter().map(String::as_str).collect();
+    let msgs: Vec<ExtractMessage> = visible.iter().filter(|m| ids.contains(m.id.as_str())).cloned().collect();
+    if msgs.is_empty() {
+        return Err(AppError::validation("마지막 요약의 메시지를 찾을 수 없음 (다시 정리하세요)", None));
+    }
+    let msgs = apply_prompt_regex(rc.regex, &visible, msgs);
+    update_relations(rc, &ctx, &msgs, prev, &last.id, cancel).await?;
+    let row = sqlx::query("SELECT * FROM memory_summaries WHERE id = ?")
+        .bind(&last.id)
+        .fetch_one(rc.db)
+        .await?;
+    row_to_chunk(&row)
+}
+
 /// 줄거리(롤업)만 접힌 조각들의 지금 글로 다시 쓴다 (M90). 이전 롤업은 되돌리기용으로 남긴다. 사용자가 누를 때만 (요금)
 pub async fn rewrite_rollup(rc: &RunCtx<'_>, conversation_id: &str, cancel: &CancellationToken) -> Result<SummaryChunk> {
     let rows = list_chunks(rc.db, conversation_id).await?;
@@ -699,7 +724,7 @@ pub async fn apply_to_context(
     let excluded_ids: HashSet<String> = covered.iter().filter(|id| !still.contains(*id)).cloned().collect();
     let (mut block, chunks) = story_block(&app_prompts::memory_graph_story_header(preset), prefix, &excluded_ids, opts.story_max_tokens)?;
     if opts.state_snapshot {
-        let nodes = super::repo::list_visible_nodes_for_conversation(db, conversation_id, Some(super::NodeLifecycle::Active), None, None)
+        let nodes = super::repo::list_visible_nodes_for_conversation(db, conversation_id, Some(super::NodeLifecycle::Active), None)
             .await
             .unwrap_or_default();
         if let Some(s) = state_block(&app_prompts::memory_graph_state_header(preset), &nodes) {

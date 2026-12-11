@@ -1,5 +1,5 @@
 <script lang="ts">
-	// 기억 보드(칸반) 카드: 열(인물·사건·아이템…) 사이로 끌어 옮기거나(데스크톱) '옮기기' 목록으로 다시 분류한다(터치). ←/→ 키로 옆 열
+	// 기억 보드(칸반) 카드: 열(인물·사건·아이템…) 사이로 끌어 옮기거나 ←/→ 키로 옆 열, 고치기에서 종류를 바꿔 다시 분류한다
 	import { _ } from "svelte-i18n";
 	import { ArrowUpRight, Check, Lock, LockOpen, Pencil, Pin, Trash2, X } from "@lucide/svelte";
 	import type { MemoryNode, MemorySubjectType, MemoryType } from "$ipc/bindings";
@@ -141,7 +141,6 @@
 >
 	<div class="card-head">
 		<div class="badges">
-			<Badge>{node.frame === "real" ? $_("extraTools.mgFrameReal") : $_("extraTools.mgFrameStory")}</Badge>
 			<Badge>{typeLabel}</Badge>
 			{#if originBadge}<Badge tone="accent">{originBadge}</Badge>{/if}
 			{#if node.sourceStale}<Badge tone="warning">{$_("extraTools.mgStaleBadge")}</Badge>{/if}
@@ -201,16 +200,6 @@
 			{:else}
 				<span class="meta-dim">{$_("extraTools.mgRevLabel", { values: { rev: node.rev } })}</span>
 			{/if}
-			<Select
-				class="move"
-				value={node.subjectType}
-				options={subjectOptions}
-				aria-label={$_("extraTools.mgBoardMoveAria")}
-				onchange={(e) => {
-					const to = e.currentTarget.value as MemorySubjectType;
-					if (to !== node.subjectType) onmove(to);
-				}}
-			/>
 		</div>
 	{/if}
 </article>
@@ -310,10 +299,6 @@
 	.meta-dim {
 		color: var(--text-faint);
 		font-size: var(--text-xs);
-	}
-	.card-foot :global(.move) {
-		width: auto;
-		max-width: 9rem;
 	}
 	.edit-box {
 		display: flex;

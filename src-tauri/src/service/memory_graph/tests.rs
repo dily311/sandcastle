@@ -3186,7 +3186,7 @@ async fn hosted_phone_with_other_character_gets_host_shared_memory() {
     let snap = static_block::get_or_build_static_snapshot(&db, "phone2").await.unwrap();
     assert!(snap.included_ids.contains(&shared.id), "호스트의 공유 기억이 다른 캐릭터 폰 대화에도");
     assert!(!snap.included_ids.contains(&local.id), "공유 아닌 기억은 빼고");
-    let visible = repo::list_visible_nodes_for_conversation(&db, "phone2", None, None, None).await.unwrap();
+    let visible = repo::list_visible_nodes_for_conversation(&db, "phone2", None, None).await.unwrap();
     assert!(visible.iter().any(|n| n.id == shared.id));
     // 전역 폰 대화(conv2)는 이어진 대화가 없어 그대로 따로
     let global = static_block::get_or_build_static_snapshot(&db, "conv2").await.unwrap();

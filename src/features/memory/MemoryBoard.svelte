@@ -1,7 +1,7 @@
 <script lang="ts">
 	// 기억 보드 (칸반): 무엇에 대한 기억인지(인물 · 사건 · 아이템 · 장소 · 단체 · 개념 · 기타)별 열에 기억 카드를 쌓는다.
 	// 카드를 다른 열로 끌어 놓거나(데스크톱) 카드의 '옮기기' 목록으로(터치) 다시 분류한다.
-	// 잠긴 기억에 온 수정 제안은 대상 카드 바로 아래에 붙는다
+	// 잠긴 기억에 온 수정 제안은 대상 카드 바로 아래에 붙는다. 머리줄을 잡으면 창 제목줄처럼 창을 옮긴다 (M95)
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { BookPlus, Check, RefreshCw, X } from "@lucide/svelte";
@@ -9,6 +9,7 @@
 	import { Badge, Button, IconButton, Select } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { toasts } from "$shared/stores/toast.svelte";
+	import { library } from "$features/character/library.svelte";
 	import MemoryNodeCard from "./MemoryNodeCard.svelte";
 	import { BOARD_COLUMNS, entityLoreContent, groupByEntity, groupBySubject, type MemoryEntity } from "./boardLayout";
 
@@ -44,10 +45,13 @@
 	let books = $state<WorldInfoBook[]>([]);
 	let bookId = $state("");
 	let promoting = $state(false);
+	/** 로어북 목록은 이 대화 캐릭터와 이어진 것만 (M95) */
 	async function openEntities() {
 		view = "entities";
 		if (books.length) return;
-		books = await call(commands.getAllWorldinfoBooks(), { ...src, silent: true }).catch(() => [] as WorldInfoBook[]);
+		const linked = new Set(library.character(library.conversation(conversationId)?.characterId)?.worldInfoIds ?? []);
+		const all = await call(commands.getAllWorldinfoBooks(), { ...src, silent: true }).catch(() => [] as WorldInfoBook[]);
+		books = all.filter((b) => linked.has(b.id));
 		bookId = books[0]?.id ?? "";
 	}
 	async function promote(e: MemoryEntity) {
@@ -82,7 +86,7 @@
 
 	/** 목록 필터와 상관없이 이 대화와 이어진 대화(대화방 폰 ↔ 호스트)의 기억 전부 */
 	async function load() {
-		nodes = await call(commands.listMemoryGraphNodes(conversationId, null, null, null), { ...src, silent: true }).catch(() => [] as MemoryNode[]);
+		nodes = await call(commands.listMemoryGraphNodes(conversationId, null, null), { ...src, silent: true }).catch(() => [] as MemoryNode[]);
 	}
 	async function refreshBoth() {
 		await Promise.all([load(), onchanged()]);
@@ -234,10 +238,10 @@
 <svelte:window onkeydown={onKeydown} />
 
 <div use:portal bind:this={dialogEl} class="board-backdrop" role="dialog" aria-modal="true" aria-label={$_("extraTools.mgBoardTitle")}>
-	<header class="board-bar">
-		<div class="bar-left">
-			<h3>{$_("extraTools.mgBoardTitle")}</h3>
-			<span class="hint">{$_("extraTools.mgBoardHint")}</span>
+	<header class="board-bar" data-tauri-drag-region>
+		<div class="bar-left" data-tauri-drag-region>
+			<h3 data-tauri-drag-region>{$_("extraTools.mgBoardTitle")}</h3>
+			<span class="hint" data-tauri-drag-region>{$_("extraTools.mgBoardHint")}</span>
 		</div>
 		<div class="bar-right">
 			<div class="view-switch" role="group" aria-label={$_("extraTools.mgViewAria")}>
@@ -273,9 +277,26 @@
 							<h4>{entity.name}</h4>
 							<Badge>{subjectLabel(entity.subject)}</Badge>
 						</header>
-						<ul class="entity-facts">
-							{#each entity.nodes as n (n.id)}<li>{n.content}</li>{/each}
-						</ul>
+						<!-- 항목에서도 바로 고치기·고정·잠금·지우기 (M95) -->
+						<div class="entity-facts">
+							{#each entity.nodes as n (n.id)}
+								<MemoryNodeCard
+									node={n}
+									{conversationId}
+									ondragstart={() => {}}
+									ondragend={() => {}}
+									onsaveedit={(content, keywords, subjectType) => saveEdit(n, content, keywords, subjectType)}
+									ontogglepin={() => togglePin(n)}
+									ontogglelock={() => toggleLock(n)}
+									onmove={(t) => move(n, t)}
+									ondelete={() => deleteNode(n)}
+									onopen={(cid, mid) => {
+										onclose();
+										onopen(cid, mid);
+									}}
+								/>
+							{/each}
+						</div>
 						<div class="entity-promote">
 							{#if books.length}
 								<Select value={bookId} options={books.map((b) => ({ value: b.id, label: b.name }))} aria-label={$_("extraTools.mgEntityBookAria")} onchange={(ev) => (bookId = ev.currentTarget.value)} />
@@ -471,12 +492,9 @@
 		margin: 0;
 	}
 	.entity-facts {
-		margin: 0;
-		padding-left: var(--space-5);
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-1);
-		line-height: 1.5;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+		gap: var(--space-2);
 	}
 	.entity-promote {
 		display: flex;

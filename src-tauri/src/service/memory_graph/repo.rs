@@ -755,7 +755,6 @@ pub async fn list_visible_nodes_for_conversation(
     db: &SqlitePool,
     conversation_id: &str,
     lifecycle: Option<NodeLifecycle>,
-    frame: Option<MemoryFrame>,
     subject_type: Option<MemorySubjectType>,
 ) -> Result<Vec<MemoryNode>> {
     let ctx = super::extract::load_conversation_context(db, conversation_id).await?;
@@ -768,7 +767,6 @@ pub async fn list_visible_nodes_for_conversation(
             character_id: ctx.character_id,
             persona_id: Some(ctx.persona_id),
             lifecycle,
-            frame,
             subject_type,
             ..Default::default()
         },

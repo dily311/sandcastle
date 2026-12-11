@@ -11,7 +11,6 @@
 	import { memoryTranslate } from "./memoryTranslate.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import type {
-		MemoryFrame,
 		MemoryNode,
 		MemoryNodeRevision,
 		MemoryProposal,
@@ -52,20 +51,22 @@
 	let loading = $state(false);
 	let filtersOpen = $state(false);
 	let boardOpen = $state(false);
+	/** 메모리 탭 맨 위 버튼 묶음에서 기억 보드 열기 (M95) */
+	export function openBoard() {
+		boardOpen = true;
+	}
 	let highlightedId = $state<string | null>(null);
 
 	// 필터 상태
 	let lifecycleFilter = $state<NodeLifecycle>("active");
-	let frameFilter = $state<"" | MemoryFrame>("");
 	let subjectFilter = $state<"" | MemorySubjectType>("");
 	let staleOnly = $state(false);
 	/** 기본값이 아닌 필터가 하나라도 있으면 필터 단추를 켜진 모양으로 */
-	const filtered = $derived(lifecycleFilter !== "active" || frameFilter !== "" || subjectFilter !== "" || staleOnly);
+	const filtered = $derived(lifecycleFilter !== "active" || subjectFilter !== "" || staleOnly);
 
 	// 수동 추가 폼: 기본은 내용 한 칸, 종류·키워드·기간은 '더 정하기'로 펼침
 	let adding = $state(false);
 	let addMoreOpen = $state(false);
-	let newFrame = $state<MemoryFrame>("story");
 	let newType = $state<MemoryType>("fact");
 	let newSubjectType = $state<MemorySubjectType>("unknown");
 	let newContent = $state("");
@@ -110,7 +111,7 @@
 		try {
 			const [list, propsList] = await Promise.all([
 				call(
-					commands.listMemoryGraphNodes(conv.id, lifecycleFilter, frameFilter || null, subjectFilter || null),
+					commands.listMemoryGraphNodes(conv.id, lifecycleFilter, subjectFilter || null),
 					{ ...src, silent: true },
 				).catch(() => [] as MemoryNode[]),
 				call(commands.listMemoryGraphProposals(conv.id), { ...src, silent: true }).catch(() => [] as MemoryProposal[]),
@@ -131,7 +132,6 @@
 		void conv.id;
 		void reloadKey;
 		void lifecycleFilter;
-		void frameFilter;
 		void subjectFilter;
 		void load();
 	});
@@ -141,7 +141,6 @@
 		const target = focusNodeId;
 		if (!target) return;
 		if (lifecycleFilter !== "active") lifecycleFilter = "active";
-		if (frameFilter !== "") frameFilter = "";
 		if (subjectFilter !== "") subjectFilter = "";
 		if (staleOnly) staleOnly = false;
 		highlightedId = target;
@@ -171,7 +170,6 @@
 		await call(
 			commands.createMemoryGraphNode({
 				conversationId: conv.id,
-				frame: newFrame,
 				type: newType,
 				subjectType: newSubjectType,
 				content: text,
@@ -367,9 +365,9 @@
 		];
 	});
 
-	/** 배지 대신 카드 아래 흐린 글씨로 보이는 부가 정보 (극중·현실 · 대상 · 확신 · 반복) */
+	/** 배지 대신 카드 아래 흐린 글씨로 보이는 부가 정보 (대상 · 확신 · 반복) */
 	function metaOf(n: MemoryNode): string {
-		const parts = [n.frame === "real" ? $_("extraTools.mgFrameReal") : $_("extraTools.mgFrameStory")];
+		const parts: string[] = [];
 		if (n.subjectType !== "unknown") parts.push(subjectLabel(n.subjectType));
 		parts.push(confLabel(n.confidenceLevel));
 		if (n.reinforceCount > 0) parts.push($_("extraTools.mgReinforceBadge", { values: { count: n.reinforceCount } }));
@@ -433,15 +431,6 @@
 		{ value: "active", label: $_("extraTools.mgLifecycleActive") },
 		{ value: "superseded", label: $_("extraTools.mgLifecycleSuperseded") },
 		{ value: "tombstoned", label: $_("extraTools.mgLifecycleTombstoned") },
-	]);
-	const frameOptions = $derived([
-		{ value: "", label: $_("extraTools.mgAll") },
-		{ value: "story", label: $_("extraTools.mgFrameStory") },
-		{ value: "real", label: $_("extraTools.mgFrameReal") },
-	]);
-	const newFrameOptions = $derived([
-		{ value: "story", label: $_("extraTools.mgFrameStory") },
-		{ value: "real", label: $_("extraTools.mgFrameReal") },
 	]);
 	const newTypeOptions = $derived([
 		{ value: "fact", label: $_("extraTools.mgTypeFact") },
@@ -512,12 +501,6 @@
 				<div class="mg-more-body">
 					<div class="mg-row">
 						<Select
-							value={newFrame}
-							options={newFrameOptions}
-							aria-label={$_("extraTools.mgFilterFrameAria")}
-							onchange={(e) => (newFrame = e.currentTarget.value as MemoryFrame)}
-						/>
-						<Select
 							value={newType}
 							options={newTypeOptions}
 							aria-label={$_("extraTools.mgFilterTypeAria")}
@@ -563,12 +546,6 @@
 				options={lifecycleOptions}
 				aria-label={$_("extraTools.mgFilterLifecycleAria")}
 				onchange={(e) => (lifecycleFilter = e.currentTarget.value as NodeLifecycle)}
-			/>
-			<Select
-				value={frameFilter}
-				options={frameOptions}
-				aria-label={$_("extraTools.mgFilterFrameAria")}
-				onchange={(e) => (frameFilter = e.currentTarget.value as "" | MemoryFrame)}
 			/>
 			<Select
 				value={subjectFilter}

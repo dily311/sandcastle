@@ -32,7 +32,6 @@ use crate::{
 #[serde(rename_all = "camelCase")]
 pub struct ManualMemoryNodeInput {
     pub conversation_id: String,
-    pub frame: MemoryFrame,
     #[serde(rename = "type")]
     pub node_type: MemoryType,
     #[serde(default)]
@@ -101,11 +100,10 @@ pub async fn list_memory_graph_nodes(
     state: State<'_, AppState>,
     conversation_id: String,
     lifecycle: Option<NodeLifecycle>,
-    frame: Option<MemoryFrame>,
     subject_type: Option<MemorySubjectType>,
 ) -> Result<Vec<MemoryNode>> {
     // 현재 대화 + 이어진 대화(대화방 폰 ↔ 호스트) + (전역 폰이면) phone.sns 노드 (M76)
-    repo::list_visible_nodes_for_conversation(&state.db, &conversation_id, lifecycle, frame, subject_type).await
+    repo::list_visible_nodes_for_conversation(&state.db, &conversation_id, lifecycle, subject_type).await
 }
 
 #[tauri::command]
@@ -130,7 +128,8 @@ pub async fn create_memory_graph_node(state: State<'_, AppState>, input: ManualM
             conversation_id: Some(ctx.conversation_id),
             game_session_id: None,
             origin_scope: ctx.scope,
-            frame: input.frame,
+            // 직접 적는 기억은 이야기 기억 (현실 일정은 AI가 대화에서 골라 현실 시각을 붙임)
+            frame: MemoryFrame::Story,
             dedupe_key: None,
             promotion: PromotionState::Local,
             node_type: input.node_type,
@@ -141,12 +140,7 @@ pub async fn create_memory_graph_node(state: State<'_, AppState>, input: ManualM
             created_source_seq: latest_seq,
             importance: input.importance,
             confidence_level: ConfidenceLevel::User,
-            // 현실 일정(frame=real)만 현실 시각, 이야기 기억은 지금 턴부터 (M75)
-            valid_from_real: if input.frame == MemoryFrame::Real {
-                input.valid_from_real.or_else(|| Some(chrono::Utc::now().timestamp_millis()))
-            } else {
-                input.valid_from_real
-            },
+            valid_from_real: input.valid_from_real,
             valid_until_real: input.valid_until_real,
             valid_from_story: input.valid_from_story.filter(|s| !s.trim().is_empty()),
             valid_until_story: input.valid_until_story.filter(|s| !s.trim().is_empty()),
@@ -580,6 +574,51 @@ pub async fn rewrite_memory_rollup(
                 regex: regex.as_ref(),
             };
             summarize::rewrite_rollup(&rc, &conversation_id, &cancel).await
+        })
+        .await
+}
+
+/// 마지막 요약 조각의 관계도를 지금 받기 (M95, 누를 때만 요금)
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+#[specta::specta]
+pub async fn generate_memory_relations(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ai: State<'_, Arc<AiService>>,
+    tasks: State<'_, Arc<TaskManager>>,
+    store: State<'_, Arc<MemoryStore>>,
+    app_settings: State<'_, SettingsState<AppSetting>>,
+    plugin_settings: State<'_, SettingsState<PluginSetting>>,
+    conversation_id: String,
+) -> Result<SummaryChunk> {
+    plugins::require(&app, plugins::id::MEMORY_GRAPH)?;
+    let conv = crate::db::conversation::get_conversation(&state.db, &conversation_id).await?;
+    let setup = summary_setup(&conv, &app_settings, &plugin_settings)?;
+    if setup.profile_id.trim().is_empty() {
+        return Err(AppError::validation("기억을 만들 API를 먼저 고르세요 (대화 설정 또는 설정 > API 키)", None));
+    }
+    let (limit, preset_prompts) = crate::service::summary::hooks::preset_of(&state.db, &setup.preset_id).await;
+    let regex = crate::service::chat::regex_processor::RegexProcessor::for_conversation(&state.db, &conversation_id, Some(&setup.preset_id))
+        .await
+        .ok();
+    let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, extract::FEATURE, "관계도 만들기", false).owner_ref(&conversation_id);
+    tasks
+        .run_inline(job, |cancel| async move {
+            let rc = summarize::RunCtx {
+                db: &state.db,
+                store: &store,
+                ai: &ai,
+                profile_id: &setup.profile_id,
+                model: setup.model.as_deref(),
+                cfg: &setup.mg_cfg,
+                mem_cfg: &setup.mem_cfg,
+                story_now: setup.story_now.as_deref(),
+                preset: &preset_prompts,
+                context_limit: limit,
+                regex: regex.as_ref(),
+            };
+            summarize::generate_relations(&rc, &conversation_id, &cancel).await
         })
         .await
 }

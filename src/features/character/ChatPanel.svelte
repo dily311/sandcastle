@@ -167,6 +167,8 @@
 	let memSearchOpen = $state(false);
 	/** 메모리 탭 맨 위 '메모 추가' 버튼이 여는 단기기억 카드 (M94) */
 	let aiNotesCard = $state<ReturnType<typeof AiNotesCard> | null>(null);
+	/** 메모리 탭 맨 위 '기억 보드' 버튼이 여는 장기기억 목록 (M95) */
+	let memoryGraphList = $state<ReturnType<typeof MemoryGraphList> | null>(null);
 	const notesOn = $derived(!!pluginSetting.value?.memory?.aiNotes && !(conv.mode === "phone" && conv.hostConversationId));
 	let focusedMemoryNodeId = $state<string | null>(null);
 	function jumpToMemoryNode(nodeId: string) {
@@ -570,6 +572,7 @@
 					onopen={(cid, mid) => onopen(cid, mid)}
 					onchanged={() => (storyRuns++, mgVersion++)}
 					onaddnote={notesOn ? () => aiNotesCard?.openAdd() : undefined}
+					onopenboard={() => memoryGraphList?.openBoard()}
 				/>
 				{#if pluginSetting.value?.memory?.profileUpdate}
 					<hr />
@@ -581,6 +584,7 @@
 				{/if}
 				<hr />
 				<MemoryGraphList
+					bind:this={memoryGraphList}
 					{conv}
 					focusNodeId={focusedMemoryNodeId}
 					reloadKey={storyRuns}

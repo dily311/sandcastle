@@ -314,6 +314,7 @@ const base: Record<string, Handler> = {
 	save_memory_chunk_text: () => null,
 	resummarize_memory_chunk: () => null,
 	rewrite_memory_rollup: () => null,
+	generate_memory_relations: () => null,
 	undo_memory_rollup: () => null,
 	create_memory_graph_node: (a) => {
 		const inp = (a.input ?? {}) as Record<string, unknown>;
@@ -325,7 +326,7 @@ const base: Record<string, Handler> = {
 			conversationId: String(inp.conversationId ?? ""),
 			gameSessionId: null,
 			originScope: "chat",
-			frame: String(inp.frame ?? "story"),
+			frame: "story",
 			dedupeKey: null,
 			lifecycle: "active",
 			supersededBy: null,
