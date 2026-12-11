@@ -1,7 +1,7 @@
 <script lang="ts">
 	// 고급 기억 머리줄 (plans/memory-merge-plan.md P6): 오른쪽 패널 기억 탭 맨 위.
 	// 버튼 하나("기억 만들기" / "지금 정리")가 조각 요약과 기억 추출을 한 번에 한다. 요금이 드는 실행은 미리보기 확인 뒤에만.
-	// 줄거리(롤업)는 접어 두고, 조각 목록·처음부터 다시는 ⋯ 메뉴로.
+	// 줄거리(롤업)는 펼쳐 두고(접을 수 있음), 조각 목록·처음부터 다시는 ⋯ 메뉴로. 자동 요약이 실패하면 그 이유를 보인다 (M84).
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { Check, Ellipsis, Languages, Network, Pencil, RotateCcw, Sparkles } from "@lucide/svelte";
@@ -172,15 +172,21 @@
 		{#if progress}<p class="note">{$_("memoryStory.progress", { values: { chunks: progress.chunks, messages: progress.messages } })}</p>
 		{:else if running}<p class="note">{$_("memoryStory.running")}</p>{/if}
 
+		{#if st.autoFailure && !running}
+			<div class="warn" role="alert">
+				<span>{st.autoFailure.reason ? $_("memoryStory.autoFailed", { values: { reason: st.autoFailure.reason } }) : $_("memoryStory.autoFailedEmpty")} {$_("memoryStory.autoFailedRetry", { values: { count: st.autoFailure.retryAfter } })}</span>
+			</div>
+		{/if}
+
 		{#if firstStale}
-			<div class="warn">
+		<div class="warn">
 				<span>{$_("memoryStory.staleNotice", { values: { count: staleCount } })}</span>
 				<Button size="sm" variant="ghost" disabled={running} onclick={() => resummarizeFrom(firstStale)}>{$_("memoryStory.resummarize")}</Button>
 			</div>
 		{/if}
 
 		{#if last}
-			<details class="rollup">
+			<details class="rollup" open>
 				<summary>
 					<span class="lbl">{$_("memoryStory.rollupLabel")}</span>
 					<span class="preview">{shownText(last.rollup.trim() || last.text)}</span>

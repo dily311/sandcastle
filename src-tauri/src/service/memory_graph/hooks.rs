@@ -28,8 +28,24 @@ use crate::{
 const MAX_CHUNKS_PER_RUN: usize = 3;
 
 static IN_FLIGHT: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
-/// 실패한 대화 → 실패 때의 미처리 메시지 수 (N개가 더 쌓일 때까지 다시 시도하지 않음)
-static FAILED_AT: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// 실패한 대화 → (실패 때의 미처리 메시지 수, 이유). N개가 더 쌓일 때까지 다시 시도하지 않고, 이유는 메모리 탭에 보인다 (M84)
+static FAILED_AT: LazyLock<Mutex<HashMap<String, (usize, String)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 이 대화의 마지막 자동 요약 실패 (메모리 탭 표시용)
+pub fn last_failure(conversation_id: &str, pending: usize, every: usize) -> Option<summarize::AutoFailure> {
+    let (at, reason) = FAILED_AT.lock().ok()?.get(conversation_id).cloned()?;
+    Some(summarize::AutoFailure {
+        reason,
+        retry_after: (at + every).saturating_sub(pending) as u32,
+    })
+}
+
+/// 직접 실행이 성공하면 실패 표시를 지운다
+pub fn clear_failure(conversation_id: &str) {
+    if let Ok(mut m) = FAILED_AT.lock() {
+        m.remove(conversation_id);
+    }
+}
 
 struct Guard(String);
 impl Drop for Guard {
@@ -137,7 +153,7 @@ pub fn after_response(app: &AppHandle, conv: &Conversation, fallback_api_profile
         if pending < every {
             return;
         }
-        let failed = FAILED_AT.lock().ok().and_then(|m| m.get(&conv_id).copied());
+        let failed = FAILED_AT.lock().ok().and_then(|m| m.get(&conv_id).map(|f| f.0));
         if !retry_allowed(failed, pending, every) {
             return;
         }
@@ -171,18 +187,19 @@ pub fn after_response(app: &AppHandle, conv: &Conversation, fallback_api_profile
                 .await
             })
             .await;
-        match res {
-            Ok(r) if r.summary_missing == 0 => {
-                if let Ok(mut m) = FAILED_AT.lock() {
-                    m.remove(&conv_id);
-                }
+        let reason = match &res {
+            Ok(r) if r.summary_missing == 0 => None,
+            Ok(_) => Some(String::new()),
+            Err(e) => {
+                eprintln!("[memory_graph] 자동 요약·추출 실패: {e}");
+                Some(e.to_string())
             }
-            other => {
-                if let Err(e) = &other {
-                    eprintln!("[memory_graph] 자동 요약·추출 실패: {e}");
-                }
+        };
+        match reason {
+            None => clear_failure(&conv_id),
+            Some(reason) => {
                 if let Ok(mut m) = FAILED_AT.lock() {
-                    m.insert(conv_id.clone(), pending);
+                    m.insert(conv_id.clone(), (pending, reason));
                 }
             }
         }

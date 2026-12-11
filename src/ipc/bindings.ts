@@ -1454,6 +1454,14 @@ export type AudioAssetsInput_Serialize = {
 	transcript: string | null,
 } & GameAssetsInput_Serialize;
 
+/**  자동 요약 실패 (M84) */
+export type AutoFailure = {
+	/**  오류 글. 비었으면 모델이 요약 칸을 비워 보낸 것 */
+	reason: string,
+	/**  자동으로 다시 시도하기까지 더 쌓여야 할 메시지 수 */
+	retryAfter: number,
+};
+
 /**
  *  지금 위치에서 갈 수 있는 곳 하나. available=false면 막혀 있다 (조건이 안 맞거나 씬이 진행 중).
  *  막힌 이유(조건)는 알려주지 않는다 — 문이 잠겨 있다는 것까지만 보인다.
@@ -7504,6 +7512,8 @@ export type SummaryStatus_Deserialize = {
 	auto: boolean,
 	staleFrom?: string | null,
 	chunks: SummaryChunk_Deserialize[],
+	/**  마지막 자동 요약이 실패했으면 그 이유 (M84, 앱을 끄면 사라짐) */
+	autoFailure?: AutoFailure | null,
 };
 
 /**  기억 탭 상태 카드 */
@@ -7520,6 +7530,8 @@ export type SummaryStatus_Serialize = {
 	auto: boolean,
 	staleFrom: string | null,
 	chunks: SummaryChunk_Serialize[],
+	/**  마지막 자동 요약이 실패했으면 그 이유 (M84, 앱을 끄면 사라짐) */
+	autoFailure: AutoFailure | null,
 };
 
 /**  응답 meta.info.summary와 컨텍스트 탭: 이 응답을 만들 때 쓴 요약 */

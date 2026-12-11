@@ -1563,6 +1563,9 @@
 		"undoBtn": "편집 되돌리기",
 		"stale": "원문 바뀜",
 		"resummarize": "다시 정리",
+		"autoFailed": "자동 요약이 실패했어요: {reason}",
+		"autoFailedEmpty": "자동 요약이 실패했어요: 모델이 요약을 비워 보냈어요.",
+		"autoFailedRetry": "메시지가 {count}개 더 쌓이면 다시 시도해요. 바로 하려면 '지금 정리'를 누르세요.",
 		"moreAria": "더 보기",
 		"staleNotice": "원문이 바뀐 조각 {count}개 (해당 지점 이후는 원문 그대로 전송)"
 	},

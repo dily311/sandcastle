@@ -87,6 +87,18 @@ pub struct SummaryStatus {
     pub auto: bool,
     pub stale_from: Option<String>,
     pub chunks: Vec<SummaryChunk>,
+    /// 마지막 자동 요약이 실패했으면 그 이유 (M84, 앱을 끄면 사라짐)
+    pub auto_failure: Option<AutoFailure>,
+}
+
+/// 자동 요약 실패 (M84)
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoFailure {
+    /// 오류 글. 비었으면 모델이 요약 칸을 비워 보낸 것
+    pub reason: String,
+    /// 자동으로 다시 시도하기까지 더 쌓여야 할 메시지 수
+    pub retry_after: u32,
 }
 
 /// 실행 전 미리보기 (요금이 드는 초기 처리 확인용)
@@ -551,6 +563,7 @@ pub async fn status(db: &SqlitePool, conversation_id: &str, cfg: &MemoryGraphSet
         auto: cfg.auto_extract,
         stale_from: chunks.get(prefix.len()).map(|c| c.id.clone()),
         chunks,
+        auto_failure: None,
     })
 }
 

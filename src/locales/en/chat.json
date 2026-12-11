@@ -1563,6 +1563,9 @@
 		"undoBtn": "Undo edit",
 		"stale": "Source changed",
 		"resummarize": "Redo",
+		"autoFailed": "Auto summary failed: {reason}",
+		"autoFailedEmpty": "Auto summary failed: the model sent back an empty summary.",
+		"autoFailedRetry": "It tries again after {count} more messages. Press 'Organize now' to do it right away.",
 		"moreAria": "More",
 		"staleNotice": "{count} chunks have edited sources (sent as raw text from there)"
 	},

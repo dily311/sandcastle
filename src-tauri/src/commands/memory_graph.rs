@@ -356,7 +356,9 @@ pub async fn get_memory_summary_status(
         .lock()
         .map(|s| s.memory_graph.clone())
         .map_err(|_| AppError::internal("settings lock poisoned"))?;
-    summarize::status(&state.db, &conversation_id, &cfg).await
+    let mut st = summarize::status(&state.db, &conversation_id, &cfg).await?;
+    st.auto_failure = crate::service::memory_graph::hooks::last_failure(&conversation_id, st.pending as usize, cfg.summary_every());
+    Ok(st)
 }
 
 /// 기억 만들기 미리보기: 처리할 메시지·조각 수와 예상 토큰 (AI 호출 없음)
@@ -409,6 +411,7 @@ pub async fn run_memory_summary(
         .ok();
     let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, extract::FEATURE, "기억 만들기 (요약·추출)", false).owner_ref(&conversation_id);
     let app2 = app.clone();
+    let conv_key = conversation_id.clone();
     let report = tasks
         .run_inline(job, |cancel| async move {
             let rc = summarize::RunCtx {
@@ -439,6 +442,9 @@ pub async fn run_memory_summary(
             .await
         })
         .await?;
+    if report.summary_missing == 0 {
+        crate::service::memory_graph::hooks::clear_failure(&conv_key);
+    }
     crate::service::notify::task_done(&app, "기억", "기억 만들기가 끝남");
     Ok(report)
 }

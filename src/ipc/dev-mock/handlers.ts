@@ -303,7 +303,7 @@ const base: Record<string, Handler> = {
 				],
 			][i] ?? null,
 		});
-		return { total: 46, summarized: 30, pending: 6, untilNext: 4, summaryEvery: 10, auto: false, staleFrom: null, chunks: [chunk(0), chunk(1), chunk(2)] };
+		return { total: 46, summarized: 30, pending: 6, untilNext: 4, summaryEvery: 10, auto: false, staleFrom: null, chunks: [chunk(0), chunk(1), chunk(2)], autoFailure: null };
 	},
 	preview_memory_summary: () => ({ messages: 6, chunks: 1, estTokens: 2400 }),
 	run_memory_summary: () => ({ chunksSaved: 1, messagesCovered: 6, memoriesCreated: 2, summaryMissing: 0, cancelled: false }),
