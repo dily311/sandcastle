@@ -412,10 +412,13 @@ class PhoneState {
 
 	async loadPreviews(only?: Conversation[]) {
 		const chats = only ?? [...this.chats, ...this.hostedChats];
-		const entries = await Promise.all(
-			chats.map(async (c) => [c.id, await call(commands.getMessages(c.id, 30, null), { ...src, silent: true }).catch(() => [] as Message[])] as const),
+		await Promise.all(
+			chats.map(async (c) => {
+				const msgs = await call(commands.getMessages(c.id, 30, null), { ...src, silent: true }).catch(() => [] as Message[]);
+				// 느린 대화 하나가 남아 있어도 먼저 끝난 방의 미리보기와 목록은 바로 갱신한다.
+				this.setPreview(c.id, msgs);
+			}),
 		);
-		for (const [id, msgs] of entries) this.setPreview(id, msgs);
 	}
 	setPreview(convId: string, all: Message[]) {
 		// 늦게 오는 답·읽씹은 보일 때까지 목록에도 없다 (5-A-5)

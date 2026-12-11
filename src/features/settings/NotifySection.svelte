@@ -87,7 +87,7 @@
 			</Row>
 		</Group>
 
-		<Group title={$_("settings.notifySec.osGroup")} help={$_("settings.notifySec.osGroupDesc")}>
+		<Group title={$_("settings.notifySec.osGroup")}>
 			<Row label={$_("settings.notifySec.notifyDisguise")} desc={$_("settings.notifySec.notifyDisguiseDesc")} nowrap>
 				<Switch checked={notify.disguiseMode} label={$_("settings.notifySec.notifyDisguise")} hideLabel onchange={(v) => setNotify({ disguiseMode: v })} />
 			</Row>

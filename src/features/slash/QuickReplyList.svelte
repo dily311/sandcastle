@@ -215,35 +215,41 @@
 	{:else if !groups.length}
 		<p class="none">{$_("extraTools.qrNoMatches")}</p>
 	{/if}
-	{#each scopeSections as sec (sec.scope)}
-		<div class="scope-sec">
-			<span class="scope-title">{sec.title}</span>
-			{#each sec.groups as g (g.set.id)}
-				{@const sort = sorterFor(g.set)}
-				<details class="qr-group" class:off={!g.on} open>
-					<summary class="qr-head">
-						<ChevronRight class="caret" />
-						<b>{g.set.name || $_("extraTools.qrUnnamedSet")}</b>
-						<small>{g.buttons.length}</small>
-						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-						{#if !picker}
+	{#if picker}
+		<div class="picker-pills">
+			{#each scopeSections as sec (sec.scope)}
+				{#each sec.groups as g (g.set.id)}
+					{#each g.buttons as b (b.q.id)}
+						{@const busy = running || session.busy || (!!conv && slashRuns.isRunning(conv.id))}
+						<button type="button" class="pick-item" title={b.q.label.trim() || $_("extraTools.qrUnnamedButton")} disabled={busy} onclick={() => press(b)}>{b.q.label.trim() || $_("extraTools.qrUnnamedButton")}</button>
+					{/each}
+				{/each}
+			{/each}
+		</div>
+	{:else}
+		{#each scopeSections as sec (sec.scope)}
+			<div class="scope-sec">
+				<span class="scope-title">{sec.title}</span>
+				{#each sec.groups as g (g.set.id)}
+					{@const sort = sorterFor(g.set)}
+					<details class="qr-group" class:off={!g.on} open>
+						<summary class="qr-head">
+							<ChevronRight class="caret" />
+							<b>{g.set.name || $_("extraTools.qrUnnamedSet")}</b>
+							<small>{g.buttons.length}</small>
+							<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 							<span class="head-sw" onclick={(e) => e.stopPropagation()}>
 								<IconButton size="sm" label={$_("extraTools.qrExportSetAria", { values: { name: g.set.name || $_("extraTools.qrUnnamedSet") } })} onclick={() => exportSet(g.set)}><Upload /></IconButton>
 								<Switch checked={g.on} label={$_("extraTools.qrToggleSetAria", { values: { name: g.set.name } })} hideLabel onchange={(checked) => conv && void toggleForConv(g.set.id, checked)} />
 							</span>
-						{/if}
-					</summary>
-					{#if g.on}
-						<ul class="qr-items" class:picker-items={picker}>
-							{#each g.buttons as b, i (b.q.id)}
-								{@const busy = running || session.busy || (!!conv && slashRuns.isRunning(conv.id))}
-								{@const sortProps = picker ? {} : sort.item(i)}
-								<li {...sortProps} class:dragging={sort.from === i} class:over={sort.over === i && sort.from !== i}>
-									{#if picker}
-										<button type="button" class="pick-item" disabled={busy} onclick={() => press(b)}>{b.q.label.trim() || $_("extraTools.qrUnnamedButton")}</button>
-									{:else}
+						</summary>
+						{#if g.on}
+							<ul class="qr-items">
+								{#each g.buttons as b, i (b.q.id)}
+									{@const busy = running || session.busy || (!!conv && slashRuns.isRunning(conv.id))}
+									<li {...sort.item(i)} class:dragging={sort.from === i} class:over={sort.over === i && sort.from !== i}>
 										{#if canReorder}
-											<span class="grip" aria-hidden="true" title={$_("extraTools.qrDragHint")} {...sort.handle(i)}><GripVertical /></span>
+										<span class="grip" aria-hidden="true" title={$_("extraTools.qrDragHint")} {...sort.handle(i)}><GripVertical /></span>
 										{/if}
 										<div class="info" title={b.q.message}>
 											<span class="label">{b.q.label.trim() || b.q.message.slice(0, 16)}</span>
@@ -253,21 +259,21 @@
 											<IconButton size="sm" label={$_("extraTools.qrEditItemAria", { values: { name: b.q.label || $_("extraTools.qrToolbarAria") } })} onclick={() => startEdit(g.set, b.q)}><Pencil /></IconButton>
 											<IconButton size="sm" variant="danger" label={$_("extraTools.qrDeleteItemAria", { values: { name: b.q.label || $_("extraTools.qrToolbarAria") } })} onclick={() => removeItem(g.set, b.q)}><Trash2 /></IconButton>
 											<IconButton size="sm" variant="soft" label={$_("extraTools.qrRunItemAria", { values: { name: b.q.label || $_("extraTools.qrToolbarAria") } })} disabled={busy} onclick={() => press(b)}><Play /></IconButton>
-										</div>
-									{/if}
-								</li>
-							{/each}
-							{#if canReorder && !picker}
-								<li class="add-row">
-									<Button size="sm" variant="ghost" onclick={() => startAddItem(g.set)}>{#snippet icon()}<Plus />{/snippet}{$_("extraTools.qrAddButtonBtn")}</Button>
-								</li>
-							{/if}
-						</ul>
-					{/if}
-				</details>
-			{/each}
-		</div>
-	{/each}
+									</div>
+									</li>
+								{/each}
+								{#if canReorder}
+									<li class="add-row">
+										<Button size="sm" variant="ghost" onclick={() => startAddItem(g.set)}>{#snippet icon()}<Plus />{/snippet}{$_("extraTools.qrAddButtonBtn")}</Button>
+									</li>
+								{/if}
+							</ul>
+						{/if}
+					</details>
+				{/each}
+			</div>
+		{/each}
+	{/if}
 </div>
 
 <Dialog bind:open={editOpen} title={$_("extraTools.qrEditTitle")} size="sm">
@@ -291,6 +297,12 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
+	}
+	.picker-pills {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
 	}
 	.qr-top {
 		display: flex;
@@ -439,27 +451,34 @@
 	.qr-items li.add-row {
 		padding: 2px;
 	}
-	.picker-items li {
-		padding: 0;
-	}
 	.pick-item {
-		width: 100%;
+		flex: 0 1 auto;
 		min-width: 0;
-		padding: var(--space-2) var(--space-3);
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: transparent;
+		max-width: min(100%, 14em);
+		padding: 4px 12px;
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		background: var(--surface);
 		color: var(--text);
 		font: inherit;
+		font-size: var(--text-sm);
 		text-align: left;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 		cursor: pointer;
 	}
-	.pick-item:hover:not(:disabled),
-	.pick-item:focus-visible {
+	.pick-item:hover:not(:disabled) {
+		border-color: var(--accent);
 		background: var(--surface-hover);
+	}
+	.pick-item:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
 	}
 	.pick-item:disabled {
 		color: var(--text-faint);
+		opacity: 0.5;
 		cursor: default;
 	}
 	.qr-items li.dragging {

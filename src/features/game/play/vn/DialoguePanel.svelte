@@ -515,7 +515,6 @@
 		background: color-mix(in oklab, var(--game-panel-bg, rgb(18 22 30 / 0.88)) 90%, transparent);
 		backdrop-filter: blur(14px);
 		-webkit-backdrop-filter: blur(14px);
-		box-shadow: 0 6px 20px rgb(0 0 0 / 0.34);
 		color: var(--game-text-primary, #f4f6fa);
 		font: inherit;
 		font-size: 14.5px;

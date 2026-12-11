@@ -515,10 +515,6 @@
 				<h2>{$_("phoneUi.appContacts")}</h2>
 				<span class="bar-icons"><button class="plain" aria-label={$_("phoneUi.addContact")} onclick={() => (picker = "contact")}><Plus /></button></span>
 			</div>
-			<div class="sc-phone-message-me-card" style="display:flex; flex-direction:row; align-items:center; gap:12px; padding:4px 18px 10px">
-				<Avatar name={owner.name} src={fileSrc(owner.avatar)} fit={owner.avatarFit} color={owner.color} size={52} />
-				<div style="display:flex; flex:1; flex-direction:column"><strong>{owner.name}</strong><span>{$_("phoneUi.myProfile")}{phone.isCharacterPhone ? $_("phoneUi.charSuffix") : ""}</span></div>
-			</div>
 			{#if phone.contacts.length > 6}
 				<label class="search"><Search /><input bind:value={search} placeholder={$_("phoneUi.searchNamePlaceholder")} aria-label={$_("phoneUi.searchContactsAria")} /></label>
 			{/if}

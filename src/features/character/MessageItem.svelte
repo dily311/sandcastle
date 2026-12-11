@@ -164,6 +164,17 @@
 		const name = img.path.split(/[\\/]/).pop() || img.path;
 		await session.edit(msg, `${msg.content.trimEnd()}\n\n<illust>${name}</illust>`);
 	}
+	async function removeIllust(path: string) {
+		let removed = false;
+		const content = msg.content.replace(/<illust>\s*([^<]+?)\s*<\/illust>/gi, (tag, rawPath: string) => {
+			if (!removed && rawPath.trim() === path) {
+				removed = true;
+				return "";
+			}
+			return tag;
+		});
+		if (removed) await session.edit(msg, content.replace(/\n{3,}/g, "\n\n").trimEnd());
+	}
 	// 터치 화면: 메시지를 누르면 도구 줄을 보이고, 다른 곳을 누르면 숨김
 	let tapped = $state(false);
 	let el: HTMLDivElement | undefined = $state();
@@ -332,14 +343,15 @@
 	);
 
 	// 오른쪽 클릭: 도구 줄의 동작을 전부 메뉴로 (긴 메시지에서 위로 올라가지 않고 쓰게)
-	let menuAt = $state<{ x: number; y: number; align?: "start" | "end" } | null>(null);
+	let menuAt = $state<{ x: number; y: number; align?: "start" | "end"; illustPath?: string } | null>(null);
 	function openMenu(e: MouseEvent) {
 		if (selecting || editing || live) return;
 		if ((e.target as Element).closest("button, a, input, textarea")) return;
 		// 글을 고른 채면 고른 글 메뉴(ChatView)가 뜬다
 		if (window.getSelection()?.toString().trim()) return;
 		e.preventDefault();
-		menuAt = { x: e.clientX, y: e.clientY };
+		const illust = (e.target as Element).closest<HTMLElement>(".sc-illust[data-illust-path]");
+		menuAt = { x: e.clientX, y: e.clientY, illustPath: illust?.dataset.illustPath };
 	}
 	const menuItems = $derived.by<MenuItem[]>(() => {
 		const sayItem: MenuItem = readonly
@@ -364,6 +376,7 @@
 			{ label: meta.chapter ? $_("msgItem.removeChapter") : $_("msgItem.startChapterTitle"), icon: meta.chapter ? BookmarkX : Bookmark, onselect: chapter },
 			{ label: meta.hidden ? $_("msgItem.showToAi") : $_("msgItem.hideFromAi"), icon: meta.hidden ? Eye : EyeOff, onselect: () => session.setHidden(msg, !meta.hidden) },
 		];
+		if (menuAt?.illustPath) out.splice(3, 0, { label: $_("msgItem.deleteIllustMenu"), icon: Trash2, danger: true, onselect: () => void removeIllust(menuAt!.illustPath!) });
 		if (isAi && isLast) {
 			const swipeList = meta.swipes ?? [];
 			const swipeChildren: MenuItem[] = [

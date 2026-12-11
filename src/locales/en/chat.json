@@ -511,7 +511,8 @@
 		"viewAvatarAria": "View {name}'s avatar",
 		"tokensExactTitle": "Reported output tokens",
 		"tokensEstTitle": "Estimated tokens",
-		"addIllustMenu": "Add illustration"
+		"addIllustMenu": "Add illustration",
+		"deleteIllustMenu": "Delete illustration"
 	},
 	"convCard": {
 		"rename": "Rename",

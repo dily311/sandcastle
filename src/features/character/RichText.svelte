@@ -52,7 +52,7 @@
 		<details class="think sc-think"><summary>{$_("msgItem.reasoningFold")}</summary><div class="md sc-md">{@html b.html}</div></details>
 	{:else if b.kind === "illust"}
 		<!-- 사용자 삽화 (5-O-4) -->
-		<figure class="illust sc-illust"><img src={illustSrc(b.path)} alt="" loading="lazy" /></figure>
+		<figure class="illust sc-illust" data-illust-path={b.path}><img src={illustSrc(b.path)} alt="" loading="lazy" /></figure>
 	{:else if b.kind === "cg"}
 		{@const src = lookupCg(images, b.key)}
 		{#if src}

@@ -160,7 +160,6 @@
 			"posBottomLeft": "Bottom left",
 			"posBottomRight": "Bottom right",
 			"osGroup": "System notifications",
-			"osGroupDesc": "Only when the app is in the background. Shows character avatar and message preview by default.",
 			"change": "Change",
 			"choose": "Choose",
 			"remove": "Remove",

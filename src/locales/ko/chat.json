@@ -511,7 +511,8 @@
 		"viewAvatarAria": "{name} 프로필 그림 크게 보기",
 		"tokensExactTitle": "응답 출력 토큰 수",
 		"tokensEstTitle": "추정 토큰 수",
-		"addIllustMenu": "일러 추가"
+		"addIllustMenu": "일러 추가",
+		"deleteIllustMenu": "일러 삭제"
 	},
 	"convCard": {
 		"rename": "이름 바꾸기",
