@@ -51,7 +51,7 @@
 	import type { ChatBookmark } from "$features/character/bookmarks";
 	import { findTextRange } from "$features/character/highlight";
 	import { bubbles, lookup, parsePeek, phone, wallpaperCss, type BubbleLine } from "./phone.svelte";
-	import { deleteRoom, groupCandidates, groupMembers, groupWithOwner, hostedOwner, leaveRoom, memberLook, roomLook, setGroupMembers, type GroupMember, type Look } from "./chatPhone.svelte";
+	import { chatPhone, deleteRoom, groupCandidates, groupMembers, groupWithOwner, hostedOwner, leaveRoom, memberLook, roomLook, setGroupMembers, type GroupMember, type Look } from "./chatPhone.svelte";
 	import PhoneGroupDialog from "./PhoneGroupDialog.svelte";
 	import PhoneProfile, { type ProfileTarget } from "./PhoneProfile.svelte";
 	import { splitSpeakers } from "./speakers";
@@ -777,12 +777,27 @@
 		if (!target.closest(".b, .photo, .sc-phone-sticker, .sticker-missing, .sc-phone-transfer, .html-card")) return;
 		bubbleMenu(e, r);
 	}
+	function proactiveMenu(): MenuItem[] {
+		if (!phoneOptions.proactive || group || !ch || (ch.kind !== "character" && ch.kind !== "cast")) return [];
+		const { kind, id } = ch;
+		const host = conv.hostConversationId;
+		const label = $_("phoneSchedule.proactive");
+		if (host) {
+			const checked = chatPhone.proactive(host, kind, id);
+			return [{ label, checked, onselect: () => chatPhone.setProactive(host, kind, id, !checked) }];
+		}
+		const contact = phone.contacts.find((c) => c.contactKind === kind && c.contactId === id);
+		if (kind !== "character" || phone.prefs.owner?.kind !== "persona" || !contact) return [];
+		const checked = contact.proactive;
+		return [{ label, checked, onselect: () => phone.setProactive({ kind, id }, !checked) }];
+	}
 	function roomMenu(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		menu = {
 			at: { x: r.right, y: r.bottom + 4, align: "end" },
 			items: [
 				{ label: $_("phoneUi.nudgeMenu"), icon: MessageCirclePlus, disabled: session.busy, onselect: nudge },
+				...proactiveMenu(),
 				{ label: $_("phoneUi.groupInviteMenu"), icon: UserPlus, visible: !!roomMembers, onselect: () => void openGroupEdit() },
 				{ label: $_("phoneUi.peekMenu"), icon: Eye, visible: !group, disabled: session.busy, onselect: peek },
 				{ label: $_("phoneUi.regenLastMenu"), icon: RefreshCw, disabled: session.busy || !lastAi || session.last?.id !== lastAi.id, onselect: again },

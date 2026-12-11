@@ -435,7 +435,7 @@
 		"bgLabelDesktop": "Get texts after closing the window",
 		"bgCostDesktop": "Closing the window keeps the app in the tray to keep checking; each text costs one reply. Quit from the tray icon.",
 		"proactiveOption": "Proactive texts",
-		"proactiveCost": "Only characters with 'Texts first' on in their profile; each text costs one reply.",
+		"proactiveCost": "Turn on 'Texts first' in a direct chat menu or a friend's profile. Each proactive text costs one reply.",
 		"talkativeness": "Talkativeness",
 		"aiMake": "Make with AI",
 		"aiMakeCost": "Each AI generation costs one reply.",

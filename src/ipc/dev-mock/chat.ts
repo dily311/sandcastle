@@ -151,7 +151,7 @@ let pluginSetting = {
 		autoGenerate: false,
 	},
 	quickReply: { sets: [] as unknown[] },
-	phone: { apiProfileId: null as string | null, presetId: null as string | null },
+	phone: { apiProfileId: null as string | null, presetId: null as string | null, proactive: true, proactiveBackground: false },
 	memory: { mode: "simple" as "simple" | "advanced", apiProfileId: null as string | null, model: "", dimensions: null as number | null, tokenCap: 200000, docPrefix: "", queryPrefix: "", autoRecall: false, recallTokens: 1500, recallTopK: 4, recallScope: "character", summaryLanguage: "", summarySendCharacter: false, summarySendPersona: false, summarySendWorldInfo: false, profileUpdate: false, profileReplace: false, aiNotes: false, autoChapters: false, relationSnapshots: false, summaryOutputTokens: 3000 },
 	summary: { apiProfileId: null as string | null },
 	memoryGraph: {

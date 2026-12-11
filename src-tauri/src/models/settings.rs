@@ -1239,7 +1239,7 @@ pub struct PhoneSetting {
     pub link_recent: u32,
     /// 폰 ↔ 대화 연결: 그 메시지들이 쓸 수 있는 프리셋 컨텍스트의 몫(%) — 넘치면 오래된 것부터 뺌
     pub link_budget_percent: u32,
-    /// 선톡 (ADR-038 ②): 연락처마다 "먼저 연락"을 켠 캐릭터가 먼저 말을 검. 기본 꺼짐 (보낼 때마다 요금)
+    /// 선톡은 기본 켜짐. 개별 상대의 "먼저 연락"은 별도로 켜야 한다.
     pub proactive: bool,
     /// 앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐
     pub proactive_background: bool,
@@ -1272,7 +1272,7 @@ impl Default for PhoneSetting {
             custom_time: String::new(),
             link_recent: 10,
             link_budget_percent: 10,
-            proactive: false,
+            proactive: true,
             proactive_background: false,
             sns_link: false,
             ai_invite: false,
@@ -1434,6 +1434,14 @@ impl SettingsDomain for PluginSetting {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proactive_requires_contact_opt_in_and_respects_saved_off() {
+        let defaults: PhoneSetting = serde_json::from_str("{}").unwrap();
+        assert!(defaults.proactive);
+        assert!(!defaults.proactive_background);
+        assert!(!serde_json::from_str::<PhoneSetting>(r#"{"proactive":false}"#).unwrap().proactive);
+    }
 
     #[test]
     fn upgrade_only_the_original_phone_prompt() {
