@@ -334,7 +334,6 @@
 				<div class="app-bar">
 					<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (screen = "home")}><ChevronLeft /></button>
 					<h2 class="grow">{$_("phoneUi.chatsTitle")}</h2>
-					<button class="plain" aria-label={$_("phoneUi.messengerSettings")} title={$_("phoneUi.messengerSettings")} onclick={() => (settingsOpen = true)}><Settings /></button>
 					<button class="plain" aria-label={$_("phoneUi.groupNewTitle")} title={$_("phoneUi.groupNewTitle")} onclick={() => void openGroupNew()}><Plus /></button>
 				</div>
 				<ul class="list">
@@ -362,6 +361,7 @@
 				<nav class="kakao-tabs" aria-label={$_("phoneUi.messengerTabsAria")}>
 					<button type="button" class:on={tab === "friends"} onclick={() => ((tab = "friends"), (search = ""))}><Users /><span>{$_("phoneUi.friendsTitle")}</span></button>
 					<button type="button" class:on={tab === "chats"} onclick={() => ((tab = "chats"), (search = ""))}><span class="tab-ic"><MessageCircle />{#if unread}<i>{unread}</i>{/if}</span><span>{$_("phoneUi.chatsTitle")}</span></button>
+					<button type="button" aria-label={$_("phoneUi.messengerSettings")} aria-haspopup="dialog" onclick={() => (settingsOpen = true)}><Settings /><span>{$_("phoneUi.appSettings")}</span></button>
 				</nav>
 			{/if}
 		</div>
