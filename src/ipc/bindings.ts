@@ -2314,6 +2314,8 @@ export type ContextUsage_Deserialize = {
 	used?: number | null,
 	/**  그중 시스템(규칙·캐릭터·프리셋·월드인포·노트 등) */
 	system: number,
+	/**  시스템 토큰을 출처별로 나눈 것 (M97-13) */
+	systemParts: SystemParts,
 	/**  그중 대화 기록 */
 	history: number,
 	/**  대화 기록에 들어간 메시지 수 */
@@ -2350,6 +2352,8 @@ export type ContextUsage_Serialize = {
 	used: number | null,
 	/**  그중 시스템(규칙·캐릭터·프리셋·월드인포·노트 등) */
 	system: number,
+	/**  시스템 토큰을 출처별로 나눈 것 (M97-13) */
+	systemParts: SystemParts,
 	/**  그중 대화 기록 */
 	history: number,
 	/**  대화 기록에 들어간 메시지 수 */
@@ -7828,6 +7832,16 @@ export type SyncStatus_Serialize = {
 	pendingRollback: string | null,
 	/**  이 기기에 동기화 비밀번호가 있어 올리는 파일을 암호화하는가 (sync_crypt) */
 	encrypted: boolean,
+};
+
+/**  시스템 토큰 출처별 나눔 (M97-13). 세 값의 합 = `ContextUsage::system` */
+export type SystemParts = {
+	/**  월드인포(로어북·출연진 설명) */
+	worldInfo: number,
+	/**  기본 프롬프트: 프리셋 블록·캐릭터·페르소나·예시 대화·작가 노트 등 */
+	base: number,
+	/**  기능 규칙(폰·메모·요약 등 코어 플러그인이 넣는 규칙)과 커뮤니티 플러그인 블록 */
+	plugins: number,
 };
 
 /**  실패 정보. DB와 프론트 이벤트에 같은 형태로 나간다. */

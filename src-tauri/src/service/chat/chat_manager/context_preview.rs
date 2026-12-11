@@ -2,12 +2,15 @@
 use super::*;
 
 /// 조립된 프롬프트를 시스템(규칙·캐릭터·프리셋·월드인포·노트 등)과 실제 대화 기록으로 나눠 센다.
-pub(crate) fn count_prompt_usage(p: &PromptMessage) -> (u32, u32, u32) {
+/// 시스템은 출처별(월드인포·기본·기능 규칙과 플러그인)로도 나눈다 (M97-13)
+pub(crate) fn count_prompt_parts(p: &PromptMessage) -> (u32, u32, u32, crate::commands::chat::SystemParts) {
     use crate::models::ai_service::PromptRole;
     let (mut system, mut history, mut history_count) = (0u32, 0u32, 0u32);
+    let mut parts = crate::commands::chat::SystemParts::default();
     for m in &p.messages {
         let t = m.token.max(0) as u32;
-        let is_chat = match m.source.as_ref().map(|s| s.kind.as_str()) {
+        let kind = m.source.as_ref().map(|s| s.kind.as_str());
+        let is_chat = match kind {
             Some("chat" | "user_input" | "recall" | "memory_graph") => true,
             Some(_) => false,
             None => m.role != PromptRole::System,
@@ -15,11 +18,16 @@ pub(crate) fn count_prompt_usage(p: &PromptMessage) -> (u32, u32, u32) {
         if is_chat {
             history += t;
             history_count += 1;
-        } else {
-            system += t;
+            continue;
+        }
+        system += t;
+        match kind {
+            Some("world_info") => parts.world_info += t,
+            Some("system_rules" | "dynamic_rules" | "plugin" | "ghost") => parts.plugins += t,
+            _ => parts.base += t,
         }
     }
-    (system, history, history_count)
+    (system, history, history_count, parts)
 }
 
 pub(super) struct EnrichedContext {
@@ -815,6 +823,7 @@ async fn compute_context(
                 used: None,
                 unsummarized_dropped: 0,
                 system: 0,
+                system_parts: Default::default(),
                 history: 0,
                 history_count: 0,
                 limit,
@@ -978,6 +987,7 @@ async fn compute_context(
 
     let history_summarized = context.history_summarized;
     let mut built = None;
+    let mut system_parts = crate::commands::chat::SystemParts::default();
     let (used, system, history, history_count, stable_prefix_tokens, history_truncated, mid_chat_injection, prefix_hash, prefix_part_hashes) =
         match PromptManager.build(
             PromptRequest {
@@ -991,7 +1001,8 @@ async fn compute_context(
             preset.as_ref(),
         ) {
             Ok(prompt) => {
-                let (s, h, c) = count_prompt_usage(&prompt);
+                let (s, h, c, parts) = count_prompt_parts(&prompt);
+                system_parts = parts;
                 let truncated = c < raw_chat_count;
                 let post_chat = post_chat_sources(preset.as_ref());
                 let (stable, mid_inj) = compute_prompt_cache_diag(&prompt, truncated, &post_chat);
@@ -1006,6 +1017,8 @@ async fn compute_context(
                 ..
             }) => {
                 let fixed = details.as_ref().and_then(|d| d.get("fixedTokens")).and_then(Value::as_u64).unwrap_or(0) as u32;
+                // 넘쳐서 조립 못 함: 나눔은 모르니 모두 기본으로
+                system_parts.base = fixed;
                 (Some(fixed), fixed, 0, 0, fixed, raw_chat_count > 0, false, None, None)
             }
             Err(e) => return Err(e),
@@ -1142,6 +1155,7 @@ async fn compute_context(
         used,
         unsummarized_dropped,
         system,
+        system_parts,
         history,
         history_count,
         limit,

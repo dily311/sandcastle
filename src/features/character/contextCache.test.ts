@@ -39,6 +39,7 @@ function makeUsage(overrides: Partial<ContextUsage> = {}, diagOverrides: Partial
 	return {
 		used: 1800,
 		system: 1200,
+		systemParts: { worldInfo: 0, base: 1200, plugins: 0 },
 		history: 600,
 		historyCount: 4,
 		unsummarizedDropped: 0,

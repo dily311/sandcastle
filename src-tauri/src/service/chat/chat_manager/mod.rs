@@ -272,7 +272,7 @@ mod special_turns;
 mod tests;
 
 pub use context_preview::{compute_context_usage, preview_prompt};
-pub(crate) use context_preview::{compute_prompt_cache_diag, count_prompt_usage, fixed_prefix_hash, fixed_prefix_part_hashes, post_chat_sources};
+pub(crate) use context_preview::{compute_prompt_cache_diag, count_prompt_parts, fixed_prefix_hash, fixed_prefix_part_hashes, post_chat_sources};
 use context_preview::{enrich_context, recall_setup, EnrichedContext};
 pub use game_chat::GameChatTarget;
 pub(crate) use game_chat::LAST_GAME_PROMPT;

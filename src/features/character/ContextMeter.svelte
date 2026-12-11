@@ -168,6 +168,14 @@
 		</div>
 		<ul class="legend">
 			<li><span class="dot system"></span>{$_("contextMeter.legendSystem", { values: { count: n(usage.system) } })}</li>
+			{#if usage.system && (usage.systemParts.worldInfo || usage.systemParts.plugins)}
+				<!-- 설정·캐릭터를 출처별로 (M97-13) -->
+				<li class="parts">
+					<span>{$_("contextMeter.partBase", { values: { count: n(usage.systemParts.base) } })}</span>
+					{#if usage.systemParts.worldInfo}<span>{$_("contextMeter.partWorldInfo", { values: { count: n(usage.systemParts.worldInfo) } })}</span>{/if}
+					{#if usage.systemParts.plugins}<span>{$_("contextMeter.partPlugins", { values: { count: n(usage.systemParts.plugins) } })}</span>{/if}
+				</li>
+			{/if}
 			<li><span class="dot history"></span>{$_("contextMeter.legendHistory", { values: { count: n(usage.history) } })} <small>{$_("contextMeter.legendMsgs", { values: { count: usage.historyCount } })}</small></li>
 			{#if usage.reserved}<li><span class="dot reserved"></span>{$_("contextMeter.legendReserved", { values: { count: n(usage.reserved) } })}</li>{/if}
 		</ul>
@@ -387,6 +395,18 @@
 		gap: 2px var(--space-3);
 		font-size: var(--text-xs);
 		color: var(--text-muted);
+	}
+	/* 설정·캐릭터 바로 아래 한 줄을 다 차지하는 출처별 나눔 */
+	.legend li.parts {
+		flex-basis: 100%;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 1px;
+		padding-left: 13px;
+		color: var(--text-faint);
+	}
+	.parts span::before {
+		content: "└ ";
 	}
 	.legend li {
 		display: flex;

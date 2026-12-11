@@ -388,6 +388,18 @@ pub struct ContextCacheDiag {
     pub recent: Vec<CacheTurn>,
 }
 
+/// 시스템 토큰 출처별 나눔 (M97-13). 세 값의 합 = `ContextUsage::system`
+#[derive(serde::Serialize, specta::Type, Default, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemParts {
+    /// 월드인포(로어북·출연진 설명)
+    pub world_info: u32,
+    /// 기본 프롬프트: 프리셋 블록·캐릭터·페르소나·예시 대화·작가 노트 등
+    pub base: u32,
+    /// 기능 규칙(폰·메모·요약 등 코어 플러그인이 넣는 규칙)과 커뮤니티 플러그인 블록
+    pub plugins: u32,
+}
+
 /// 컨텍스트 사용량 (오른쪽 패널). 대화 화면은 지금 상태로 계산하고, 게임은 마지막 프롬프트 기준
 #[derive(serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -396,6 +408,8 @@ pub struct ContextUsage {
     pub used: Option<u32>,
     /// 그중 시스템(규칙·캐릭터·프리셋·월드인포·노트 등)
     pub system: u32,
+    /// 시스템 토큰을 출처별로 나눈 것 (M97-13)
+    pub system_parts: SystemParts,
     /// 그중 대화 기록
     pub history: u32,
     /// 대화 기록에 들어간 메시지 수

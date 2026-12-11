@@ -589,6 +589,23 @@ mod prefix_hash_tests {
     }
 
     #[test]
+    fn system_tokens_split_by_source() {
+        use super::context_preview::count_prompt_parts;
+        let p = prompt(vec![
+            item("preset", "규칙"),
+            item("character", "세라"),
+            item("world_info", "로어"),
+            item("world_info", "출연진"),
+            item("system_rules", "폰 규칙"),
+            item("plugin", "커뮤니티"),
+            item("chat", "안녕"),
+        ]);
+        let (system, history, count, parts) = count_prompt_parts(&p);
+        assert_eq!((system, history, count), (6, 1, 1));
+        assert_eq!((parts.base, parts.world_info, parts.plugins), (2, 2, 2));
+    }
+
+    #[test]
     fn hashes_only_the_fixed_part_before_chat() {
         let base = fixed_prefix_hash(&prompt(vec![item("preset", "규칙"), item("character", "세라"), item("chat", "안녕")]));
         // 대화 기록이 늘어도, 보낼 때만 붙는 플러그인 블록이 있어도 같음

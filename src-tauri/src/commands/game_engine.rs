@@ -395,7 +395,7 @@ pub async fn game_context_usage(
     session_id: String,
 ) -> Result<crate::commands::chat::ContextUsage, AppError> {
     use crate::service::{
-        chat::chat_manager::{compute_prompt_cache_diag, count_prompt_usage, current_conv_request, post_chat_sources, LAST_GAME_PROMPT},
+        chat::chat_manager::{compute_prompt_cache_diag, count_prompt_parts, current_conv_request, post_chat_sources, LAST_GAME_PROMPT},
         prompt::prompt_manager::{chat_options_from, context_limit_from, PromptManager, DEFAULT_CONTEXT_LIMIT as CONTEXT_LIMIT},
     };
     let (api_id, preset) = crate::db::game::get_game_session_options(&state.db, &session_id).await?;
@@ -416,7 +416,7 @@ pub async fn game_context_usage(
     let reserved = loaded.as_ref().and_then(|p| chat_options_from(&p.preset).max_tokens).unwrap_or(0);
     let last_entry = LAST_GAME_PROMPT.lock().ok().and_then(|m| m.get(&session_id).cloned());
     let prompt = last_entry.as_ref().map(|e| &e.prompt);
-    let (system, history, history_count) = prompt.map_or((0, 0, 0), count_prompt_usage);
+    let (system, history, history_count, system_parts) = prompt.map_or((0, 0, 0, Default::default()), count_prompt_parts);
     let post_chat = post_chat_sources(loaded.as_ref());
     let cache = last_entry.as_ref().map(|e| {
         let (stable_prefix_tokens, mid_chat_injection) = compute_prompt_cache_diag(&e.prompt, false, &post_chat);
@@ -445,6 +445,7 @@ pub async fn game_context_usage(
         used: prompt.map(|_| system + history),
         unsummarized_dropped: 0,
         system,
+        system_parts,
         history,
         history_count,
         limit,

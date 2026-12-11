@@ -764,6 +764,7 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		return {
 			used: 640 + history,
 			system: 640,
+			systemParts: { worldInfo: 180, base: 380, plugins: 80 },
 			history,
 			historyCount: msgs.length,
 			unsummarizedDropped: 0,
