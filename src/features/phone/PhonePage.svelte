@@ -340,7 +340,6 @@
 		{:else if screen === "home"}
 			<div class="home">
 				<div class="clock"><b>{clock}</b><span>{dateLabel}</span>{#if phone.isCharacterPhone}<em class="whose">{$_("phoneUi.ownerPhoneLabel", { values: { name: owner.name } })}</em>{/if}</div>
-				<!-- 메시지·연락처·설정은 아래 독에만 (실제 폰처럼, M96-2) -->
 				<div class="apps">
 					<button class="app" aria-label={$_("phoneUi.appMessages")} onclick={() => go("messages")}><span class="ic msg"><MessageCircle />{#if phone.unread}<i>{phone.unread}</i>{/if}</span>{$_("phoneUi.appMessages")}</button>
 					<button class="app" aria-label={$_("phoneUi.appContacts")} onclick={() => go("contacts")}><span class="ic contact"><Contact /></span>{$_("phoneUi.appContacts")}</button>

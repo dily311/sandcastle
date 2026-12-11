@@ -4,7 +4,6 @@
 	import { _ } from "svelte-i18n";
 	import { BookOpen, Calendar, Ellipsis, Pencil, Plus, Power, Sparkles, Trash2, UserPlus, UserRoundPlus } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
-	import ScheduleDot from "$features/phone/ScheduleDot.svelte";
 	import ScheduleEditor from "$features/phone/ScheduleEditor.svelte";
 	import CastScheduleBatchDialog from "$features/phone/CastScheduleBatchDialog.svelte";
 	import { phoneSchedule, scheduleKey } from "$features/phone/schedule.svelte";
@@ -16,7 +15,6 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { nav } from "$app/nav.svelte";
 	import { library } from "$features/character/library.svelte";
-	import { namesOf, splitPerson } from "$features/character/castLook";
 	import { castStore } from "$features/character/castStore.svelte";
 	import PhoneCharacterPickDialog from "$features/phone/PhoneCharacterPickDialog.svelte";
 	import CastImportDialog from "./CastImportDialog.svelte";
@@ -42,20 +40,6 @@
 	);
 	let cardMenu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; label: string } | null>(null);
 
-	$effect(() => {
-		if (!library.images[characterId]) void library.loadImages(characterId);
-	});
-	$effect(() => {
-		if (!plugins.on("schedule")) return;
-		const keys = members.map((m) => scheduleKey("cast", m.id)).filter((k): k is string => !!k);
-		if (!keys.length) return;
-		return phoneSchedule.track(keys);
-	});
-	/** 이 사람의 그림 (주인 캐릭터 에셋 중 `이름_감정`, 별칭 포함) */
-	function assetsOf(m: CastMember) {
-		const people = [[library.character(characterId)?.name ?? ""], namesOf(m)];
-		return (library.images[characterId] ?? []).filter((a) => a.enabled && splitPerson(a.key, people)?.index === 1);
-	}
 	async function addMember() {
 		const raw = await promptText({
 			title: $_("cast.addTitle"),
@@ -157,7 +141,6 @@
 	<!-- 캐릭터 목록과 같은 카드 (M50-6): 누르면 편집, … 또는 우클릭으로 컨텍스트 메뉴(모바일은 바텀시트) -->
 	<div class="grid">
 		{#each members as m (m.id)}
-			{@const pics = assetsOf(m)}
 			{@const fit = castFit(m.avatarFit)}
 			<ItemCard
 				title={m.name}

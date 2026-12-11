@@ -1217,7 +1217,7 @@
 		"mgBoardRebuildDone": "{count}개 기억의 검색 데이터를 다시 만들도록 등록했습니다",
 		"mgBoardGhostTitle": "수정 제안",
 		"mgBoardEmpty": "비어 있음",
-		"mgBoardAllEmpty": "아직 장기기억이 없음. 메모리 탭의 \"지금 정리\"로 대화를 정리하면 여기에 종류별로 모임",
+		"mgBoardAllEmpty": "아직 장기기억이 없음. 메모리 탭의 \"지금 요약\"으로 대화를 정리하면 여기에 종류별로 모임",
 		"mgBoardDropHere": "여기에 놓기",
 		"mgFilterTypeAria": "기억 종류",
 		"mgRevLabel": "{rev}번째 버전",
@@ -1594,13 +1594,12 @@
 		"chunkEditStaleHint": "고쳐 저장하면 이 조각을 다시 요약에 씁니다.",
 		"autoFailed": "자동 요약이 실패했어요: {reason}",
 		"autoFailedEmpty": "자동 요약이 실패했어요: 모델이 요약을 비워 보냈어요.",
-		"autoFailedRetry": "메시지가 {count}개 더 쌓이면 다시 시도해요. 바로 하려면 '지금 요약'를 누르세요.",
+		"autoFailedRetry": "메시지가 {count}개 더 쌓이면 다시 시도해요. 바로 하려면 '지금 요약'을 누르세요.",
 		"moreAria": "더 보기",
 		"staleNotice": "원문이 바뀐 조각 {count}개 (해당 지점 이후는 원문 그대로 전송)"
 	},
 	"cast": {
 		"offBadge": "꺼짐",
-		"picsBadge": "그림 {count}",
 		"emotionDefault": "기본",
 		"deleteTitle": "출연진 삭제",
 		"deleteMsg": "{name}을(를) 지움. 되살릴 수 없음",
