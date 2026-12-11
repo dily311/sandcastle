@@ -1,6 +1,8 @@
-//! 관계도 스냅샷 (M60): 고급 기억의 조각 요약과 같은 호출에서, 그 조각 끝 시점의 인물 관계도를 받아 조각에 붙인다.
+//! 관계도 스냅샷 (M60): 고급 기억의 조각 끝 시점의 인물 관계도를 받아 조각에 붙인다.
 //!
-//! - 켜기: 메모리 설정 `relation_snapshots` (기본 꺼짐). 따로 부르지 않으므로 추가 요금은 그 호출의 출력 몇백 토큰뿐.
+//! - 켜기: 메모리 설정 `relation_snapshots` (기본 꺼짐).
+//! - 두 단계 (M91): 조각 요약 호출에서는 관계가 바뀌었는지(`relationsChanged`)만 받고, true일 때만 관계도를 따로 부른다.
+//!   관계가 그대로인 조각에는 관계도를 붙이지 않는다 (가장 가까운 앞 조각의 것이 지금 관계도).
 //! - 이어 받기: 직전 조각의 관계도를 지시에 넣어, 모델이 바뀐 것만 고쳐 관계도 전체를 다시 돌려준다.
 //! - 받기: 구조화 결과 `relations: [{from, to, label, tone}]` — `from`이 `to`를 어떻게 여기는지.
 //! - 저장: `memory_summaries.relations` (JSON). 기억 탭에서 조각마다 관계도를 넘겨 본다.
@@ -33,20 +35,39 @@ pub fn enabled() -> bool {
     super::reference::options().relations
 }
 
-/// 켜졌으면 시스템 지시 끝에 붙일 글 (직전 관계도를 넣어 이어 받는다)
-pub fn request(preset: &PresetPrompts, prev: &[Relation]) -> Option<String> {
-    enabled().then(|| instruction(preset, prev))
-}
+/// 조각 요약 결과에서 관계가 바뀌었는지 읽는 칸 (M91)
+pub const CHANGED_FIELD: &str = "relationsChanged";
 
-pub fn instruction(preset: &PresetPrompts, prev: &[Relation]) -> String {
-    let prev_text = if prev.is_empty() {
+fn prev_text(prev: &[Relation]) -> String {
+    if prev.is_empty() {
         "Previous relationship map: (none yet)".to_string()
     } else {
         let lines: Vec<String> = prev.iter().map(|r| format!("- {} -> {}: {} ({})", r.from, r.to, r.label, r.tone)).collect();
         format!("Previous relationship map:\n{}", lines.join("\n"))
-    };
+    }
+}
+
+/// 켜졌으면 조각 요약 호출에 붙일 '관계가 바뀌었는지' 지시 (M91, 직전 관계도를 넣어 비교하게)
+pub fn check_request(preset: &PresetPrompts, prev: &[Relation]) -> Option<String> {
+    enabled().then(|| app_prompts::memory_relations_check(preset).replace("{{relations_prev}}", &prev_text(prev)))
+}
+
+/// 조각 요약 결과가 관계가 바뀌었다고 했는지
+pub fn changed_in(value: &Value) -> bool {
+    value.get(CHANGED_FIELD).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// 스키마에 '관계가 바뀌었는지' 칸을 더한다 (M91)
+pub fn add_check_field(schema: &mut crate::adapter::ResponseSchema) {
+    if let Some(props) = schema.schema.get_mut("properties").and_then(Value::as_object_mut) {
+        props.insert(CHANGED_FIELD.into(), json!({ "type": "boolean" }));
+    }
+}
+
+/// 관계도를 따로 받을 때의 시스템 지시 (직전 관계도를 넣어 이어 받는다)
+pub fn instruction(preset: &PresetPrompts, prev: &[Relation]) -> String {
     app_prompts::memory_relations(preset)
-        .replace("{{relations_prev}}", &prev_text)
+        .replace("{{relations_prev}}", &prev_text(prev))
         .replace("{{relations_output}}", OUTPUT_JSON)
 }
 
@@ -125,6 +146,29 @@ pub fn add_schema_field(schema: &mut crate::adapter::ResponseSchema) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_asks_only_for_a_flag_and_shows_the_previous_map() {
+        assert!(changed_in(&json!({ "relationsChanged": true })));
+        assert!(!changed_in(&json!({ "relationsChanged": false })));
+        assert!(!changed_in(&json!({})));
+        let mut schema = crate::adapter::ResponseSchema {
+            name: "x".into(),
+            description: None,
+            schema: json!({ "type": "object", "properties": {} }),
+        };
+        add_check_field(&mut schema);
+        assert_eq!(schema.schema["properties"][CHANGED_FIELD]["type"], "boolean");
+        assert!(schema.schema["properties"].get("relations").is_none());
+        let prev = vec![Relation {
+            from: "A".into(),
+            to: "B".into(),
+            label: "trusts".into(),
+            tone: "positive".into(),
+        }];
+        let text = app_prompts::memory_relations_check(&app_prompts::NO_PRESET).replace("{{relations_prev}}", &prev_text(&prev));
+        assert!(text.contains("- A -> B: trusts (positive)") && text.contains("relationsChanged"));
+    }
 
     #[test]
     fn reads_relations_and_drops_bad_ones() {

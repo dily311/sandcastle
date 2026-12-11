@@ -378,11 +378,20 @@ pub fn memory_chapters(preset: &PresetPrompts) -> String {
 
 /// 관계도 스냅샷 (M60). {{relations_prev}}는 직전 관계도, {{relations_output}}은 출력 형식
 pub const DEFAULT_MEMORY_RELATIONS: &str = "[Relationship map]
-Also give the relationship map between the characters as it stands at the end of the new conversation.
+Give the relationship map between the characters as it stands at the end of the conversation below.
 - Start from the previous map: keep what still holds, change what the new conversation changed, add new relationships, drop people who no longer matter.
 - Only the main characters and {{user}}'s character, at most 16 lines. One line per direction: A -> B is how A sees or treats B.
 {{relations_prev}}
 {{relations_output}}";
+
+/// 관계가 바뀌었는지만 묻는 지시 (M91). 조각 요약 호출에 붙고, true면 관계도를 따로 부른다
+pub const DEFAULT_MEMORY_RELATIONS_CHECK: &str = "[Relationship check]
+{{relations_prev}}
+Set `relationsChanged` to true only if the conversation above changes how the main characters and the user's character see or treat each other compared with the previous map (a new relationship, a shift in feeling or trust, someone who no longer matters), or if there is no previous map yet and their relationships are clear enough to record. Otherwise set it to false.";
+
+pub fn memory_relations_check(preset: &PresetPrompts) -> String {
+    pick_in(preset, "memoryRelationsCheck", |p| &p.memory_relations_check, DEFAULT_MEMORY_RELATIONS_CHECK)
+}
 
 pub fn memory_relations(preset: &PresetPrompts) -> String {
     pick_in(preset, "memoryRelations", |p| &p.memory_relations, DEFAULT_MEMORY_RELATIONS)
@@ -683,6 +692,7 @@ impl PresetPrompts {
         "memoryProfileUpdate",
         "memoryProfileHeader",
         "memoryChapters",
+        "memoryRelationsCheck",
         "memoryRelations",
         "memoryNotesRule",
         "memoryNotesBlock",
@@ -781,6 +791,7 @@ pub fn defaults() -> AppPrompts {
         memory_profile_update: default_slot(DEFAULT_MEMORY_PROFILE_UPDATE),
         memory_profile_header: default_slot(DEFAULT_MEMORY_PROFILE_HEADER),
         memory_chapters: default_slot(DEFAULT_MEMORY_CHAPTERS),
+        memory_relations_check: default_slot(DEFAULT_MEMORY_RELATIONS_CHECK),
         memory_relations: default_slot(DEFAULT_MEMORY_RELATIONS),
         memory_notes_rule: default_slot(DEFAULT_MEMORY_NOTES_RULE),
         memory_notes_block: default_slot(DEFAULT_MEMORY_NOTES_BLOCK),

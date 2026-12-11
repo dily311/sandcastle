@@ -505,7 +505,7 @@ pub async fn resummarize_chunk(rc: &RunCtx<'_>, conversation_id: &str, chunk_id:
         fold: None,
         profile_check: None,
         chapters: None,
-        relations: None,
+        relations_check: None,
         translate_to: rc.translate_to.clone(),
     };
     let value = summarize_only(rc, &ctx, &msgs, &story, cancel).await?;
@@ -845,6 +845,63 @@ fn conversation_lines(ctx: &ConversationContext, chunk: &[ExtractMessage], with_
     out
 }
 
+/// 조각 요약이 관계가 바뀌었다고 했을 때만 부르는 관계도 받기 (M91). 받은 관계도를 이 조각에 붙인다
+async fn update_relations(
+    rc: &RunCtx<'_>,
+    ctx: &ConversationContext,
+    chunk: &[ExtractMessage],
+    prev: &[crate::service::memory::relations::Relation],
+    chunk_id: &str,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    let prompt = PromptMessage {
+        messages: vec![
+            PromptMessageItem {
+                role: PromptRole::System,
+                token: 0,
+                content: crate::service::memory::relations::instruction(rc.preset, prev),
+                images: vec![],
+                source: None,
+            },
+            PromptMessageItem {
+                role: PromptRole::User,
+                token: 0,
+                content: format!("[Conversation]\n{}", conversation_lines(ctx, chunk, false)),
+                images: vec![],
+                source: None,
+            },
+        ],
+        chat_options: ChatOptions {
+            temperature: Some(0.2),
+            max_tokens: Some(crate::service::memory::relations::EXTRA_OUTPUT_TOKENS * 2),
+            stream: false,
+            ..Default::default()
+        },
+    };
+    let mut schema = ResponseSchema {
+        name: "memory_relations".into(),
+        description: Some("Relationship map between the characters at the end of the conversation".into()),
+        schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+    };
+    crate::service::memory::relations::add_schema_field(&mut schema);
+    let res = rc
+        .ai
+        .generate_structured(
+            StructuredRequest {
+                profile_id: rc.profile_id.to_string(),
+                prompt,
+                schema,
+                model: rc.model.map(str::to_string),
+            },
+            cancel,
+        )
+        .await?;
+    if let Some(rel) = crate::service::memory::relations::from_json(&res.value) {
+        save_relations(rc.db, chunk_id, &rel).await?;
+    }
+    Ok(())
+}
+
 /// 조각 요약이 프로필을 고쳐 써야 한다고 했을 때만 부르는 프로필 고쳐 쓰기 (M82). 바꾼 것이 있으면 true
 async fn update_profiles(
     rc: &RunCtx<'_>,
@@ -969,12 +1026,8 @@ async fn summarize_only(
     if story.chapters.is_some() {
         crate::service::memory::chapters::add_schema_field(&mut schema);
     }
-    if story.relations.is_some() {
-        crate::service::memory::relations::add_schema_field(&mut schema);
-        prompt.chat_options.max_tokens = prompt
-            .chat_options
-            .max_tokens
-            .map(|t| t + crate::service::memory::relations::EXTRA_OUTPUT_TOKENS);
+    if story.relations_check.is_some() {
+        crate::service::memory::relations::add_check_field(&mut schema);
     }
     if story.profile_check.is_some() {
         extract::add_profile_check_field(&mut schema);
@@ -1033,6 +1086,8 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
     }
     let chunk = apply_prompt_regex(rc.regex, &visible, chunk);
 
+    // 직전 조각의 관계도를 이어 받는다 (없으면 그 앞의 가장 가까운 것)
+    let prev_relations = prefix.iter().rev().find_map(|c| c.relations.as_deref()).unwrap_or_default();
     // 새 조각이 RECENT_CHUNKS번째를 넘으면 가장 오래된 최근 조각을 롤업으로 접는다
     let n = prefix.len();
     let story = StoryRequest {
@@ -1040,8 +1095,7 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
         fold: (n >= RECENT_CHUNKS).then(|| prefix[n - RECENT_CHUNKS].text.clone()),
         profile_check: crate::service::memory::profile::check_instruction(&ctx.character_name, &ctx.persona_name, rc.preset),
         chapters: crate::service::memory::chapters::request(rc.preset, crate::service::memory::chapters::OutputFormat::Json),
-        // 직전 조각의 관계도를 이어 받는다 (없으면 그 앞의 가장 가까운 것)
-        relations: crate::service::memory::relations::request(rc.preset, prefix.iter().rev().find_map(|c| c.relations.as_deref()).unwrap_or_default()),
+        relations_check: crate::service::memory::relations::check_request(rc.preset, prev_relations),
         translate_to: rc.translate_to.clone(),
     };
 
@@ -1107,9 +1161,10 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
             if let Some(lang) = &story.translate_to {
                 save_story_translations(rc.db, &value, &saved, story.fold.is_some(), lang).await;
             }
-            if story.relations.is_some() {
-                if let Some(rel) = crate::service::memory::relations::from_json(&value) {
-                    save_relations(rc.db, &saved.id, &rel).await?;
+            // 관계도는 바뀌었다고 했을 때만 따로 받는다 (M91). 실패해도 조각은 남고 자동으로 다시 시도하지 않는다
+            if story.relations_check.is_some() && crate::service::memory::relations::changed_in(&value) {
+                if let Err(e) = update_relations(rc, &ctx, &chunk, prev_relations, &saved.id, cancel).await {
+                    eprintln!("[memory_graph] 관계도 받기 실패: {e}");
                 }
             }
             // 프로필은 고쳐 써야 한다고 했을 때만 따로 고쳐 쓴다 (M82). 실패해도 조각은 남기고 자동으로 다시 시도하지 않는다

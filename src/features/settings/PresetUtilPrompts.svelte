@@ -47,6 +47,7 @@
 		{ key: "memoryProfileUpdate", label: $_("settings.more3.utilSlotMemoryProfileUpdate"), vars: "{{char}} · {{user}} · {{profile_output}}" },
 		{ key: "memoryProfileHeader", label: $_("settings.more3.utilSlotMemoryProfileHeader"), vars: "" },
 		{ key: "memoryChapters", label: $_("settings.more3.utilSlotMemoryChapters"), vars: "{{chapter_output}}" },
+		{ key: "memoryRelationsCheck", label: $_("settings.more3.utilSlotMemoryRelationsCheck"), vars: "{{relations_prev}}" },
 		{ key: "memoryRelations", label: $_("settings.more3.utilSlotMemoryRelations"), vars: "{{relations_prev}} · {{relations_output}}" },
 		{ key: "memoryNotesRule", label: $_("settings.more3.utilSlotMemoryNotesRule"), vars: "{{char}} · {{user}} · <note>" },
 		{ key: "memoryNotesBlock", label: $_("settings.more3.utilSlotMemoryNotesBlock"), vars: "{{notes}}" },

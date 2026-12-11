@@ -1172,6 +1172,8 @@ export type AppPrompts_Deserialize = {
 	memoryChapters?: PromptSlot,
 	/**  관계도 스냅샷 지시 (M60, 영어 기본값, {{relations_prev}} = 직전 관계도, {{relations_output}} = 출력 형식) */
 	memoryRelations?: PromptSlot,
+	/**  관계가 바뀌었는지만 묻는 지시 (M91, 영어 기본값, {{relations_prev}}) */
+	memoryRelationsCheck?: PromptSlot,
 	/**  AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름) */
 	memoryNotesRule?: PromptSlot,
 	/**  AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄) */
@@ -1285,6 +1287,8 @@ export type AppPrompts_Serialize = {
 	memoryChapters: PromptSlot,
 	/**  관계도 스냅샷 지시 (M60, 영어 기본값, {{relations_prev}} = 직전 관계도, {{relations_output}} = 출력 형식) */
 	memoryRelations: PromptSlot,
+	/**  관계가 바뀌었는지만 묻는 지시 (M91, 영어 기본값, {{relations_prev}}) */
+	memoryRelationsCheck: PromptSlot,
 	/**  AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름) */
 	memoryNotesRule: PromptSlot,
 	/**  AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄) */

@@ -1316,8 +1316,8 @@ pub struct StoryRequest {
     pub profile_check: Option<String>,
     /// 챕터 자동 나누기 지시 (M53). 켜졌을 때만
     pub chapters: Option<String>,
-    /// 관계도 스냅샷 지시 (M60). 켜졌을 때만
-    pub relations: Option<String>,
+    /// 관계가 바뀌었는지만 묻는 지시 (M91). 켜졌을 때만 — 관계도 자체는 true일 때 따로 부른다
+    pub relations_check: Option<String>,
     /// 번역도 함께 받을 언어 (M72). 켜졌을 때만
     pub translate_to: Option<String>,
 }
@@ -1335,7 +1335,7 @@ pub fn attach_story_request(prompt: &mut PromptMessage, story: &StoryRequest, pr
             sys.content.push_str("\n\n");
             sys.content.push_str(ch);
         }
-        if let Some(r) = &story.relations {
+        if let Some(r) = &story.relations_check {
             sys.content.push_str("\n\n");
             sys.content.push_str(r);
         }
@@ -1560,12 +1560,8 @@ pub async fn run_extract_batch(
         if st.chapters.is_some() {
             crate::service::memory::chapters::add_schema_field(&mut schema);
         }
-        if st.relations.is_some() {
-            crate::service::memory::relations::add_schema_field(&mut schema);
-            prompt.chat_options.max_tokens = prompt
-                .chat_options
-                .max_tokens
-                .map(|t| t + crate::service::memory::relations::EXTRA_OUTPUT_TOKENS);
+        if st.relations_check.is_some() {
+            crate::service::memory::relations::add_check_field(&mut schema);
         }
         if st.translate_to.is_some() {
             add_translate_fields(&mut schema);

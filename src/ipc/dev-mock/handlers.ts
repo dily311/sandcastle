@@ -254,6 +254,7 @@ const base: Record<string, Handler> = {
 			memoryProfileUpdate: d("[Profile update] Rewrite a profile only when the conversation changed something lasting. {{profile_output}}"),
 			memoryProfileHeader: d("[Current profiles in this conversation — reference records only.]"),
 			memoryChapters: d("[Chapters] Also mark where a new chapter of the story begins. {{chapter_output}}"),
+			memoryRelationsCheck: d("[Relationship check] {{relations_prev}} Set `relationsChanged` to true only if relationships changed."),
 			memoryRelations: d("[Relationship map] Also give the relationship map between the characters. {{relations_prev}} {{relations_output}}"),
 			memoryNotesRule: d("[Note-taking] Keep a short running log by adding <note kind=\"turn|goal|rule\" key=\"short-key\">one line</note> at the very end of your reply when a goal, turning point or rule appears."),
 			memoryNotesLinked: d("[Notes from {{source}}]\n{{notes}}\n[End of notes]"),

@@ -257,6 +257,7 @@
 				</Row>
 				{#if cur.memory.relationSnapshots}
 					<Fold summary={$_("settings.memorySec.promptsFold")}>
+						<PromptSlotEditor key="memoryRelationsCheck" desc={$_("settings.memorySec.relationsCheckDesc")} vars={"{{relations_prev}}"} />
 						<PromptSlotEditor key="memoryRelations" desc={$_("settings.memorySec.relationsPromptDesc")} vars={"{{relations_prev}} · {{relations_output}}"} />
 					</Fold>
 				{/if}

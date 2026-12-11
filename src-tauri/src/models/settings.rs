@@ -1101,6 +1101,8 @@ pub struct AppPrompts {
     pub memory_chapters: PromptSlot,
     /// 관계도 스냅샷 지시 (M60, 영어 기본값, {{relations_prev}} = 직전 관계도, {{relations_output}} = 출력 형식)
     pub memory_relations: PromptSlot,
+    /// 관계가 바뀌었는지만 묻는 지시 (M91, 영어 기본값, {{relations_prev}})
+    pub memory_relations_check: PromptSlot,
     /// AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름)
     pub memory_notes_rule: PromptSlot,
     /// AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄)
