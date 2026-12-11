@@ -1345,6 +1345,8 @@ export type AppSetting_Deserialize = {
 	typing?: TypingIndicator_Deserialize,
 	/**  로어북(월드인포) 스캔 깊이·재귀 최대 깊이 설정 */
 	worldInfo?: WorldInfoSetting_Deserialize,
+	/**  텍스트 카드 사용자 프레임 (카드 프레임 플러그인): 사용자가 쓴 HTML·CSS. 화면이 정화해 SVG 그림으로만 그린다 */
+	cardFrames?: CardFrame_Deserialize[],
 };
 
 export type AppSetting_Serialize = {
@@ -1387,6 +1389,8 @@ export type AppSetting_Serialize = {
 	typing: TypingIndicator_Serialize,
 	/**  로어북(월드인포) 스캔 깊이·재귀 최대 깊이 설정 */
 	worldInfo: WorldInfoSetting_Serialize,
+	/**  텍스트 카드 사용자 프레임 (카드 프레임 플러그인): 사용자가 쓴 HTML·CSS. 화면이 정화해 SVG 그림으로만 그린다 */
+	cardFrames: CardFrame_Serialize[],
 };
 
 export type Appointment = Appointment_Serialize | Appointment_Deserialize;
@@ -1711,6 +1715,25 @@ export type Capabilities_Serialize = {
 	location: boolean,
 	/**  시간/날씨 개념을 쓰는가. 빠져 있으면 켜진 것으로 본다. */
 	time: boolean,
+};
+
+/**  텍스트 카드 사용자 프레임 하나. `html`의 `{{text}}`·`{{speaker}}`·`{{caption}}` 자리에 카드 글이 들어간다 */
+export type CardFrame = CardFrame_Serialize | CardFrame_Deserialize;
+
+/**  텍스트 카드 사용자 프레임 하나. `html`의 `{{text}}`·`{{speaker}}`·`{{caption}}` 자리에 카드 글이 들어간다 */
+export type CardFrame_Deserialize = {
+	id?: string,
+	name?: string,
+	html?: string,
+	css?: string,
+};
+
+/**  텍스트 카드 사용자 프레임 하나. `html`의 `{{text}}`·`{{speaker}}`·`{{caption}}` 자리에 카드 글이 들어간다 */
+export type CardFrame_Serialize = {
+	id: string,
+	name: string,
+	html: string,
+	css: string,
 };
 
 /**  출연진으로 가져올 수 있는 로어북 항목 (M46) */

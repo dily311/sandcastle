@@ -1985,6 +1985,30 @@
 			"promptRollupRewriteDesc": "Instruction for 'Rewrite story only' in the memory tab. Writes the story again from the folded chunk summaries.",
 			"promptStateHeaderDesc": "Header of the 'Current state' (places and items) block below the story.",
 			"promptStoryHeaderDesc": "Header of the story block placed in the prompt."
+		},
+		"cardFrames": {
+			"group": "Card frames",
+			"help": "Build your own text image card frames with HTML and CSS. Pick them from the design list in the card window.",
+			"empty": "No frames yet",
+			"emptyDesc": "Press Add to start from the basic frame.",
+			"add": "Add frame",
+			"addTitle": "New card frame",
+			"editTitle": "Edit card frame",
+			"nameLabel": "Name",
+			"namePlaceholder": "e.g. Round bubble",
+			"placeholders": "Placeholders (# shows only when set, ^ only when empty)",
+			"vars": "CSS variables (colors, font and size picked in the card window)",
+			"classes": "Classes (.card is the whole 1080px-wide card)",
+			"safety": "For safety, scripts, event attributes, links and forms are removed, and outside addresses (url(https…), @import) are not loaded. Images must use data: URLs. The app font may show as a system font; pick an uploaded font to embed it.",
+			"reset": "Reset to basic frame",
+			"editAria": "Edit {name}",
+			"deleteAria": "Delete {name}",
+			"deleteTitle": "Delete card frame",
+			"deleteMsg": "Delete the “{name}” frame?",
+			"tooMany": "You can make up to {n} frames",
+			"sampleText": "I want to go to the **beach** today.\nThe sound of the waves calms me down.",
+			"sampleSpeaker": "Aria",
+			"sampleCaption": "Dec 11, 2026, 11:48 PM"
 		}
 	},
 	"corePlugins": {
@@ -2065,6 +2089,10 @@
 			"schedule": {
 				"name": "Schedule",
 				"desc": "A weekly routine per character (what they are doing, how busy). Made by AI; when on, proactive texts and reply speed follow how busy they are. Each AI generation costs one reply"
+			},
+			"cardframe": {
+				"name": "Card frames",
+				"desc": "Build your own text image card frames with HTML and CSS. Manage them in Settings → Chat"
 			}
 		}
 	}

@@ -7,6 +7,8 @@ import { drawCover, fillGradient, gradientOf } from "$shared/ui/backgrounds";
 import { fontFamilyOf } from "$shared/ui/userFont";
 import { fileSrc } from "$shared/ipc/file";
 import type { CardBlock } from "./selectionText";
+import { renderMarkdown } from "$shared/html/markdown";
+import { buildFrameSvg, svgDataUrl, type CardFrame } from "./cardFrame";
 
 const tr = (key: string) => get(_)(key);
 
@@ -93,6 +95,8 @@ export interface CardInput {
 	background: string | null;
 	/** 이미지·그라데이션 배경 위에 어두운 가림막 */
 	backgroundOverlay?: boolean;
+	/** 사용자 프레임 (카드 프레임 플러그인). 있으면 디자인 대신 이 HTML·CSS로 그린다 */
+	frame?: Pick<CardFrame, "html" | "css"> | null;
 }
 
 const W = 1080;
@@ -492,8 +496,139 @@ function withAlpha(hex: string, a: number) {
 	return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
 }
 
+function cardHeight(ratio: CardImgRatio): number {
+	switch (ratio) {
+		case "3:4":
+			return Math.round((W * 4) / 3);
+		case "5:4":
+			return Math.round((W * 4) / 5);
+		case "9:16":
+			return Math.round((W * 16) / 9);
+		default:
+			return W;
+	}
+}
+
+/** 불러온 그림 → data: 주소 (SVG 그림 안에서는 바깥 주소를 못 불러오므로) */
+function imageDataUrl(img: HTMLImageElement, maxSide = 1080): string | null {
+	try {
+		const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+		const cv = document.createElement("canvas");
+		cv.width = Math.max(1, Math.round(img.naturalWidth * k));
+		cv.height = Math.max(1, Math.round(img.naturalHeight * k));
+		cv.getContext("2d")!.drawImage(img, 0, 0, cv.width, cv.height);
+		return cv.toDataURL("image/png");
+	} catch {
+		return null;
+	}
+}
+
+const fontDataCache = new Map<string, Promise<string>>();
+/** 올린 글꼴을 SVG 그림 안에서 쓰도록 data: 주소 @font-face로 (못 읽으면 빈 글 → 시스템 글꼴) */
+function userFontFace(path: string): Promise<string> {
+	let p = fontDataCache.get(path);
+	if (!p) {
+		p = (async () => {
+			const src = fileSrc(path);
+			if (!src) return "";
+			const blob = await (await fetch(src)).blob();
+			const data = await new Promise<string>((res, rej) => {
+				const r = new FileReader();
+				r.onload = () => res(String(r.result));
+				r.onerror = () => rej(r.error);
+				r.readAsDataURL(blob);
+			});
+			// 글꼴 파일의 MIME이 비어 있어도 data:font/로 읽히게
+			const fixed = data.replace(/^data:[^;,]*/, "data:font/ttf");
+			return `@font-face{font-family:"${fontFamilyOf(path)}";src:url("${fixed}")}`;
+		})().catch(() => "");
+		fontDataCache.set(path, p);
+	}
+	return p;
+}
+
+/** 사용자 프레임으로 그린 캔버스: 바탕(색·그라데이션·그림)은 캔버스에, 그 위에 프레임을 SVG 그림으로 얹는다 */
+async function renderFrameCard(input: CardInput, frame: Pick<CardFrame, "html" | "css">): Promise<HTMLCanvasElement> {
+	const c: CardColors = { ...palette(input.style), ...Object.fromEntries(Object.entries(input.colors ?? {}).filter(([, v]) => v)) };
+	const H = cardHeight(input.imgRatio);
+	const text = input.text.trim().slice(0, 2000);
+	const gradient = gradientOf(input.background);
+	const bgImage = !gradient && input.background ? await loadImage(input.background) : null;
+	const hasBg = !!(gradient || bgImage);
+
+	// 본문: 글은 마크다운 → HTML(태그는 글자로), 그림 블록은 data: 주소 <img>
+	const rawBlocks: CardBlock[] = input.blocks?.length ? input.blocks : text ? [{ kind: "text", text }] : [];
+	const parts = await Promise.all(
+		rawBlocks.map(async (b) => {
+			if (b.kind === "text") {
+				const t = b.text.trim().slice(0, 2000);
+				return t ? renderMarkdown(t) : "";
+			}
+			if (input.includeImages === false) return "";
+			const img = await loadImage(b.src);
+			const data = img?.naturalWidth ? imageDataUrl(img) : null;
+			return data ? `<img src="${data}" alt="">` : "";
+		}),
+	);
+	const length = rawBlocks.reduce((n, b) => n + (b.kind === "text" ? b.text.length : 0), 0);
+	const size = input.size > 0 ? input.size : length > 600 ? 34 : length > 250 ? 40 : 48;
+	const fontCss = input.font.startsWith("user:") ? await userFontFace(input.font.slice(5)) : "";
+	const svg = buildFrameSvg({
+		frame,
+		width: W,
+		height: H,
+		values: { text: parts.join(""), speaker: input.speaker, caption: input.caption },
+		vars: {
+			bg: c.bg,
+			text: c.text,
+			muted: c.muted,
+			accent: c.accent,
+			font: fontFamily(input.font),
+			size,
+			bold: input.bold,
+			lineHeight: input.lineSpacing ?? 1.6,
+			paragraph: input.paragraphSpacing ?? 0.8,
+			align: input.align === "start" ? "left" : input.align,
+			shadow: !!input.txtShadow,
+		},
+		fontCss,
+		classes: [hasBg ? "has-bg" : "", `ratio-${input.imgRatio.replace(":", "-")}`],
+	});
+
+	const canvas = document.createElement("canvas");
+	canvas.width = W;
+	canvas.height = H;
+	const ctx = canvas.getContext("2d")!;
+	if (gradient) fillGradient(ctx, gradient, W, H);
+	else if (bgImage) drawCover(ctx, bgImage, W, H);
+	else {
+		ctx.fillStyle = c.bg;
+		ctx.fillRect(0, 0, W, H);
+	}
+	if (input.backgroundOverlay && hasBg) {
+		ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
+		ctx.fillRect(0, 0, W, H);
+	}
+	const img = await new Promise<HTMLImageElement | null>((resolve) => {
+		const el = new Image();
+		el.onload = () => resolve(el);
+		el.onerror = () => resolve(null);
+		el.src = svgDataUrl(svg);
+	});
+	if (img) ctx.drawImage(img, 0, 0, W, H);
+	else {
+		// 그림으로 못 읽은 프레임 (닫히지 않은 태그 등): 카드 위에 알림만
+		ctx.fillStyle = c.text;
+		ctx.font = `600 36px ${fontFamily("app")}`;
+		ctx.textAlign = "center";
+		ctx.fillText(tr("textCard.frameRenderFailed"), W / 2, H / 2);
+	}
+	return canvas;
+}
+
 /** 카드를 그린 캔버스 */
 export async function renderCard(input: CardInput): Promise<HTMLCanvasElement> {
+	if (input.frame) return renderFrameCard(input, input.frame);
 	const c: CardColors = { ...palette(input.style), ...Object.fromEntries(Object.entries(input.colors ?? {}).filter(([, v]) => v)) };
 	const family = fontFamily(input.font);
 	if (input.font.startsWith("user:") && typeof document !== "undefined" && document.fonts?.load) {
@@ -520,21 +655,7 @@ export async function renderCard(input: CardInput): Promise<HTMLCanvasElement> {
 	const measure = document.createElement("canvas").getContext("2d")!;
 
 	// 3:4 세로 카드로 고정: 글이 넘치면 글자를 줄여 맞춘다
-	let H = W;
-	switch (input.imgRatio) {
-		default:
-		case "1:1":
-			break;
-		case "3:4":
-			H = Math.round((W * 4) / 3);
-			break;
-		case "5:4":
-			H = Math.round((W * 4) / 5);
-			break;
-		case "9:16":
-			H = Math.round((W * 16) / 9);
-			break;
-	}
+	const H = cardHeight(input.imgRatio);
 
 	// 발췌 블록(텍스트 + 이미지 에셋) 준비
 	const rawBlocks: CardBlock[] = input.blocks?.length ? input.blocks : text ? [{ kind: "text", text }] : [];

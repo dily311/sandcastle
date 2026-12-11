@@ -1063,7 +1063,10 @@
 		"size_40": "보통",
 		"size_48": "크게",
 		"size_60": "아주 크게",
-		"blobErr": "이미지를 만들 수 없음"
+		"blobErr": "이미지를 만들 수 없음",
+		"frameOption": "프레임: {name}",
+		"frameUnnamed": "이름 없는 프레임",
+		"frameRenderFailed": "프레임을 그릴 수 없어요 (HTML·CSS를 확인해 주세요)"
 	},
 	"extraTools": {
 		"imgPresetSetting": "설정의 프리셋",

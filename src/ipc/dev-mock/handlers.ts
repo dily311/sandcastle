@@ -33,6 +33,7 @@ const db = {
 		aiCallLog: false,
 		typing: { style: "blink", text: "", image: null },
 		worldInfo: { scanDepth: 2, maxRecursionDepth: 0 },
+		cardFrames: [],
 		home: { startOnHome: false, greeting: "", blocks: ["continue", "quick", "favorites", "games"], css: "" },
 	} satisfies AppSetting_Serialize as AppSetting_Serialize,
 	themeSetting: {

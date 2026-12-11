@@ -49,6 +49,8 @@ pub mod id {
     pub const STATUS: &str = "status";
     /// 캐릭터 일과 (스케줄, ADR-038 ①). 선톡·답장 반응은 폰 옵션이고 이 기능에 기대지 않는다
     pub const SCHEDULE: &str = "schedule";
+    /// 텍스트 카드 사용자 프레임: 사용자가 쓴 HTML·CSS로 카드 틀을 만든다 (화면 전용, AI 호출 없음)
+    pub const CARD_FRAME: &str = "cardframe";
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -174,6 +176,14 @@ const CATALOG: &[Def] = &[
         desktop_only: false,
     },
     // 캐릭터 일과 (ADR-038 ①). AI 일과 만들기는 누를 때만 요금
+    // 사용자 HTML·CSS를 그리므로 기본 꺼짐 (정화한 뒤 SVG 그림으로만 그려 스크립트·외부 주소는 못 씀)
+    Def {
+        id: id::CARD_FRAME,
+        name: "카드 프레임",
+        description: "텍스트 이미지 카드의 틀을 HTML·CSS로 직접 만들기 (설정 → 대화에서 관리)",
+        default_enabled: false,
+        desktop_only: false,
+    },
     Def {
         id: id::SCHEDULE,
         name: "스케줄",

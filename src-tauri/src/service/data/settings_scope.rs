@@ -44,6 +44,7 @@ pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     ("app-setting/typing", Scope::SharedPath), // 타이핑 표시는 취향 (그림은 앱 데이터 themes/typing/)
     ("app-setting/worldInfo/scanDepth", Scope::Shared),
     ("app-setting/worldInfo/maxRecursionDepth", Scope::Shared),
+    ("app-setting/cardFrames", Scope::Shared), // 카드 프레임은 취향 (HTML·CSS 글만, 그림은 data: 주소로 안에 듦)
     // ---- theme-setting ----
     ("theme-setting/mode", Scope::Shared),
     ("theme-setting/selectTheme", Scope::Shared),

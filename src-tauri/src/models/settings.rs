@@ -54,6 +54,30 @@ pub struct AppSetting {
     /// 로어북(월드인포) 스캔 깊이·재귀 최대 깊이 설정
     #[serde(default)]
     pub world_info: WorldInfoSetting,
+    /// 텍스트 카드 사용자 프레임 (카드 프레임 플러그인): 사용자가 쓴 HTML·CSS. 화면이 정화해 SVG 그림으로만 그린다
+    #[serde(default)]
+    pub card_frames: Vec<CardFrame>,
+}
+
+/// 텍스트 카드 사용자 프레임 하나. `html`의 `{{text}}`·`{{speaker}}`·`{{caption}}` 자리에 카드 글이 들어간다
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CardFrame {
+    pub id: String,
+    pub name: String,
+    pub html: String,
+    pub css: String,
+}
+
+impl Default for CardFrame {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            html: "{{text}}".into(),
+            css: String::new(),
+        }
+    }
 }
 
 /// 로어북(월드인포) 스캔 설정
@@ -273,6 +297,7 @@ impl Default for AppSetting {
             ai_call_log: false,
             typing: TypingIndicator::default(),
             world_info: WorldInfoSetting::default(),
+            card_frames: Vec::new(),
         }
     }
 }
@@ -1394,6 +1419,21 @@ mod tests {
         // 타이핑 표시가 없던 설정 → 예전 모양 (5-E-17-1)
         assert_eq!(s.typing.style, TypingStyle::Blink);
         assert_eq!(s.typing.text, "");
+        // 카드 프레임이 없던 설정 → 빈 목록
+        assert!(s.card_frames.is_empty());
+    }
+
+    #[test]
+    fn card_frames_read_partial_values() {
+        let s: AppSetting = serde_json::from_value(serde_json::json!({
+            "language": "ko", "selectedPreset": "p", "sendOnEnter": true, "selectedApiProfile": null,
+            "selectedCharacterId": null, "selectedPersonaId": "me", "lastPlayedGameId": null,
+            "cardFrames": [{ "id": "f1", "name": "틀", "css": ".card{color:red}" }]
+        }))
+        .unwrap();
+        assert_eq!(s.card_frames.len(), 1);
+        assert_eq!(s.card_frames[0].html, "{{text}}");
+        assert_eq!(s.card_frames[0].css, ".card{color:red}");
     }
 
     #[test]
