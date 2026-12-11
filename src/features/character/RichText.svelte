@@ -1,6 +1,8 @@
 <script lang="ts">
 	// 메시지·캐릭터 개요 공통 본문 (format.ts의 블록을 그린다, 5-E-27 GFM)
 	import { HtmlView } from "$shared/ui";
+	import { appSetting } from "$shared/stores/appSetting.svelte";
+	import { mediaPlaceholder, renderMedia } from "$shared/html/media";
 	import { renderUiHtml } from "$shared/html/markdown";
 	import { lookupCg } from "./cgVariants";
 	import { illustSrc } from "$shared/ipc/file";
@@ -14,6 +16,7 @@
 	let { blocks, images = {}, collapsePins = false, bareHtml = false }: { blocks: Block[]; images?: Record<string, string>; collapsePins?: boolean | ReadonlySet<string>; bareHtml?: boolean } = $props();
 	const isCollapsedPin = (b: Block) => !!collapsePins && isStatusPin(b) && (collapsePins === true || collapsePins.has(pinKey(b)));
 
+	const mediaAllowed = $derived(appSetting.value?.allowExternalMedia ?? false);
 	const escAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 	/** 코드 블록 밖 HTML(`<div>…<cg>키</cg>…</div>`) 안에 들어간 `<cg>` 태그도 에셋 그림으로 치환한다 */
 	function renderUiHtmlWithCg(code: string): string {
@@ -41,18 +44,24 @@
 		<!-- <button type="button" class="pin-ref sc-status-pin-ref" title="가장 최근 상태창은 상태 탭(또는 띄운 창·채팅방 위)에" onclick={() => panel.show("status")}>상태창</button> -->
 	{:else if b.kind === "md"}
 		<!-- 마크다운을 그려 허용 목록으로 거른 HTML (shared/html/markdown.ts) -->
-		<div class="md sc-md">{@html b.html}</div>
+		<div class="md sc-md">{@html renderMedia(b.html, mediaAllowed)}</div>
 	{:else if b.kind === "html" && b.scripts === false}
 		<!-- 코드 블록 밖 HTML: 안의 글도 마크다운으로, 허용 목록으로 거른 뒤 UI로 바로 그린다 (JS 없음) -->
-		<div class="ui-html md sc-md sc-ui-html">{@html renderUiHtmlWithCg(b.code)}</div>
+		<div class="ui-html md sc-md sc-ui-html">{@html renderMedia(renderUiHtmlWithCg(b.code), mediaAllowed)}</div>
 	{:else if b.kind === "html"}
 		<HtmlView code={b.code} bare={bareHtml} />
 	{:else if b.kind === "think"}
 		<!-- linter가 접은 추론 (M59) -->
-		<details class="think sc-think"><summary>{$_("msgItem.reasoningFold")}</summary><div class="md sc-md">{@html b.html}</div></details>
+		<details class="think sc-think"><summary>{$_("msgItem.reasoningFold")}</summary><div class="md sc-md">{@html renderMedia(b.html, mediaAllowed)}</div></details>
 	{:else if b.kind === "illust"}
 		<!-- 사용자 삽화 (5-O-4) -->
-		<figure class="illust sc-illust" data-illust-path={b.path}><img src={illustSrc(b.path)} alt="" loading="lazy" /></figure>
+		<figure class="illust sc-illust" data-illust-path={b.path}>
+			{#if /^https?:/i.test(b.path)}
+				{@html renderMedia(mediaPlaceholder("img", b.path)?.outerHTML ?? "", mediaAllowed)}
+			{:else}
+				<img src={illustSrc(b.path)} alt="" loading="lazy" />
+			{/if}
+		</figure>
 	{:else if b.kind === "cg"}
 		{@const src = lookupCg(images, b.key)}
 		{#if src}

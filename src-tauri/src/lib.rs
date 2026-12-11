@@ -231,7 +231,14 @@ pub fn run() {
     });
 
     // AI 답변의 HTML 코드 블록 (iframe, sys/html_view.rs)
-    builder = builder.register_uri_scheme_protocol("htmlview", |_app, req| sys::html_view::handle(req));
+    builder = builder.register_uri_scheme_protocol("htmlview", |ctx, req| {
+        let allow_media = ctx
+            .app_handle()
+            .try_state::<SettingsState<AppSetting>>()
+            .and_then(|s| s.0.lock().ok().map(|v| v.allow_external_media))
+            .unwrap_or(false);
+        sys::html_view::handle(req, allow_media)
+    });
 
     // 커뮤니티 플러그인 코드 (iframe, service/community/runtime.rs). 도는 플러그인의 것만, 코어 플러그인이 켜져 있을 때만
     builder = builder.register_uri_scheme_protocol("plugin", |ctx, req| {

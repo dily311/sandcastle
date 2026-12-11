@@ -26,6 +26,7 @@ pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     ("app-setting/language", Scope::Device), // 화면 언어는 기기마다 고름 (ADR-032)
     ("app-setting/selectedPreset", Scope::Shared),
     ("app-setting/sendOnEnter", Scope::Device), // 키보드가 있는 PC와 폰이 다름
+    ("app-setting/allowExternalMedia", Scope::Device),
     ("app-setting/selectedApiProfile", Scope::Device),
     ("app-setting/selectedModel", Scope::Device),       // 전역 API에 딸린 모델이라 API와 같이 기기 전용
     ("app-setting/reasoningEffort", Scope::Device),     // 받는 강도가 모델마다 달라 모델과 같이

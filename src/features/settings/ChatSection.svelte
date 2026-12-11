@@ -81,6 +81,9 @@
 			<Row label={$_("settings.chatSec.sendOnEnter")} desc={$_("settings.chatSec.sendOnEnterDesc")} nowrap>
 				<Switch checked={s.sendOnEnter} label={$_("settings.chatSec.sendOnEnter")} hideLabel onchange={(v) => appSetting.update({ sendOnEnter: v })} />
 			</Row>
+			<Row label={$_("settings.chatSec.allowExternalMedia")} desc={$_("settings.chatSec.allowExternalMediaDesc")} nowrap>
+				<Switch checked={s.allowExternalMedia} label={$_("settings.chatSec.allowExternalMedia")} hideLabel onchange={(v) => appSetting.update({ allowExternalMedia: v })} />
+			</Row>
 		</Group>
 
 		<Group title={$_("settings.themeSec.chatDisplayGroup")}>

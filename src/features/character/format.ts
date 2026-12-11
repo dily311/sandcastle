@@ -41,7 +41,7 @@ interface Opts {
 
 /** 코드 블록 밖에 HTML 태그가 있는가 (캐릭터 소개처럼 HTML로 쓴 글) */
 export function hasRawHtml(content: string): boolean {
-	return splitHtmlBlocks(content).some((p) => p.kind === "text" && /<(div|p|br|span|img|table|style|h\d|ul|ol|center|font|a|b|i|details)\b[^>]*>/i.test(p.text.replace(CG, "")));
+	return splitHtmlBlocks(content).some((p) => p.kind === "text" && /<(div|p|br|span|img|video|audio|table|style|h\d|ul|ol|center|font|a|b|i|details)\b[^>]*>/i.test(p.text.replace(CG, "")));
 }
 
 const PIN_END_MARKER = "<!--/sc-pin-->";

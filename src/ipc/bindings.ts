@@ -1322,6 +1322,7 @@ export type AppSetting_Deserialize = {
 	language: string,
 	selectedPreset: string,
 	sendOnEnter: boolean,
+	allowExternalMedia?: boolean,
 	selectedApiProfile?: string | null,
 	/**
 	 *  전역 모델 (5-E-29-3, ADR-028 갱신): 자물쇠를 풀어 둔 대화가 전역 API에서 쓸 모델. None = API 프로필의 기본 모델.
@@ -1365,6 +1366,7 @@ export type AppSetting_Serialize = {
 	language: string,
 	selectedPreset: string,
 	sendOnEnter: boolean,
+	allowExternalMedia: boolean,
 	selectedApiProfile: string | null,
 	/**
 	 *  전역 모델 (5-E-29-3, ADR-028 갱신): 자물쇠를 풀어 둔 대화가 전역 API에서 쓸 모델. None = API 프로필의 기본 모델.

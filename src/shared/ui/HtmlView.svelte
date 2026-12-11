@@ -6,6 +6,7 @@
 	import { ChevronDown, Code, Eye, RotateCw } from "@lucide/svelte";
 	import { _ } from "svelte-i18n";
 	import { call, commands } from "$shared/ipc/client";
+	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { theme } from "$app/theme.svelte";
 	import { currentThemeCss } from "$shared/html/theme";
@@ -27,18 +28,29 @@
 	let frame: HTMLIFrameElement | undefined = $state();
 
 	/** HTML 렌더링 코어 플러그인이 꺼져 있으면 코드만 보여준다 */
+	const mediaAllowed = $derived(appSetting.value?.allowExternalMedia ?? false);
 	const enabled = $derived(plugins.on("html"));
 	$effect(() => {
 		const c = code;
+		void mediaAllowed;
+		src = null;
 		failed = false;
 		if (!enabled) return;
 		// 지금 테마 색을 문서에 넣는다. 테마(모드·강조색 등)가 바뀌면 다시 등록해 새 색으로
 		void theme.dark;
 		void JSON.stringify(theme.setting);
 		const css = currentThemeCss(theme.dark);
+		let active = true;
 		void call(commands.registerHtmlView(c, css, scripts), { source: "html", silent: true })
-			.then((url) => (src = url))
-			.catch(() => (failed = true));
+			.then((url) => {
+				if (active) src = url;
+				else if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+			})
+			.catch(() => { if (active) failed = true; });
+		return () => {
+			active = false;
+			if (src?.startsWith("blob:")) URL.revokeObjectURL(src);
+		};
 	});
 
 	function onMessage(e: MessageEvent) {

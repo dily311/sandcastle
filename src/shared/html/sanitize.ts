@@ -1,8 +1,10 @@
 // 코드 블록 밖 HTML을 메시지 안에 바로 그릴 때 거르는 허용 목록 (ADR-004 추가, 2026-11-22).
-// - DOMParser로 읽는다: 읽기만 하고 스크립트는 돌지 않는다
+// - 비활성 template에서 읽어 외부 리소스를 요청하지 않는다
 // - 허용한 태그·속성만 남긴다. 스크립트·스타일 시트·iframe·폼은 내용째 버리고, 모르는 태그는 껍데기만 벗긴다
 // - 링크는 앱 창을 다른 곳으로 보내지 않도록 글자(span)로 바꾼다. 그림은 https·data 그림만
 // - ```html 코드 블록은 여기를 거치지 않는다 (iframe에서 JS까지 허용, HtmlView)
+
+import { mediaPlaceholder } from "./media";
 
 const ALLOWED = new Set([
 	"details", "summary", "div", "span", "p", "br", "hr", "b", "i", "u", "s", "del", "ins", "kbd", "strong", "em", "small", "big", "mark", "sup", "sub",
@@ -29,9 +31,17 @@ export interface SanitizeOpts {
 	extraAttrs?: readonly string[];
 }
 
-function cleanNode(node: Element, doc: Document, allowed: Set<string>, attrs: Set<string>) {
+function cleanNode(node: Element | DocumentFragment, doc: Document, allowed: Set<string>, attrs: Set<string>) {
 	for (const child of [...node.children]) {
 		const tag = child.tagName.toLowerCase();
+		if (tag === "img" || tag === "audio" || tag === "video") {
+			const src = child.getAttribute("src") ?? child.querySelector("source[src]")?.getAttribute("src") ?? "";
+			const marker = mediaPlaceholder(tag, src, child.getAttribute("alt") ?? child.getAttribute("title") ?? "");
+			if (marker) {
+				child.replaceWith(marker);
+				continue;
+			}
+		}
 		if (DROP.has(tag)) {
 			child.remove();
 			continue;
@@ -55,7 +65,7 @@ function cleanNode(node: Element, doc: Document, allowed: Set<string>, attrs: Se
 			const name = attr.name.toLowerCase();
 			if (!attrs.has(name)) child.removeAttribute(attr.name);
 			else if (name === "style") child.setAttribute("style", cleanStyle(attr.value));
-			else if (name === "src" && !(tag === "img" && /^(https:|data:image\/)/i.test(attr.value.trim()))) child.removeAttribute(attr.name);
+			else if (name === "src" && !(tag === "img" && /^data:image\//i.test(attr.value.trim()))) child.removeAttribute(attr.name);
 		}
 		if (tag === "img") child.setAttribute("loading", "lazy");
 	}
@@ -63,11 +73,12 @@ function cleanNode(node: Element, doc: Document, allowed: Set<string>, attrs: Se
 
 /** 허용 목록으로 거른 HTML 문자열 */
 export function sanitizeHtml(html: string, opts: SanitizeOpts = {}): string {
-	const doc = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
+	const tpl = document.createElement("template");
+	tpl.innerHTML = html;
 	const allowed = opts.extraTags?.length ? new Set([...ALLOWED, ...opts.extraTags.filter((t) => !DROP.has(t) && t !== "a")]) : ALLOWED;
 	const attrs = opts.extraAttrs?.length ? new Set([...ATTRS, ...opts.extraAttrs.filter((a) => !/^on/i.test(a) && a !== "href")]) : ATTRS;
-	cleanNode(doc.body, doc, allowed, attrs);
-	return doc.body.innerHTML;
+	cleanNode(tpl.content, tpl.content.ownerDocument, allowed, attrs);
+	return tpl.innerHTML;
 }
 
 /** 글의 줄바꿈을 화면에서도 줄바꿈으로 (블록 태그 앞뒤는 빼서 빈 줄이 생기지 않게) */

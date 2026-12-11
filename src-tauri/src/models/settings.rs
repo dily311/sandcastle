@@ -8,6 +8,8 @@ pub struct AppSetting {
     pub language: String,
     pub selected_preset: String,
     pub send_on_enter: bool,
+    #[serde(default)]
+    pub allow_external_media: bool,
     pub selected_api_profile: Option<String>,
     /// 전역 모델 (5-E-29-3, ADR-028 갱신): 자물쇠를 풀어 둔 대화가 전역 API에서 쓸 모델. None = API 프로필의 기본 모델.
     /// 전역 API를 바꾸면 화면이 비운다 (모델은 API에 딸린 이름)
@@ -301,6 +303,7 @@ impl Default for AppSetting {
             language: String::new(),
             selected_preset: "default".into(),
             send_on_enter: false,
+            allow_external_media: false,
             selected_api_profile: None,
             selected_model: None,
             reasoning_effort: None,

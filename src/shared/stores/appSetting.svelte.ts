@@ -46,7 +46,8 @@ class AppSettingStore {
 	}
 
 	async update(patch: Partial<AppSetting>) {
-		if (this.value) this.value = { ...this.value, ...patch };
+		// 미디어 프레임은 백엔드가 권한을 반영한 뒤에만 연다.
+		if (this.value && patch.allowExternalMedia === undefined) this.value = { ...this.value, ...patch };
 		this.value = await call(commands.updateAppSetting(patch), { source: "settings" });
 	}
 

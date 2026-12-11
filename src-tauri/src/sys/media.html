@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; overflow: hidden; }
+  img, video, audio { display: block; max-width: 100%; max-height: 900px; margin: auto; }
+</style>
+<body>
+<script nonce="__NONCE__">
+  const params = new URLSearchParams(location.hash.slice(1));
+  const kind = params.get("kind");
+  const url = new URL(params.get("src"));
+  if (["img", "audio", "video"].includes(kind) && url.protocol === "https:" && !url.username && !url.password) {
+    const media = document.createElement(kind);
+    if (kind === "img") media.alt = params.get("alt") || "";
+    else {
+      media.controls = true;
+      media.preload = "metadata";
+    }
+    media.src = url.href;
+    document.body.append(media);
+    new ResizeObserver(() => {
+      parent.postMessage({ type: "sc-media-height", h: media.offsetHeight }, "*");
+    }).observe(media);
+  }
+</script>

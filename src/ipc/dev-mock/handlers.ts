@@ -17,6 +17,7 @@ const db = {
 		language: "ko",
 		selectedPreset: "default",
 		sendOnEnter: true,
+		allowExternalMedia: false,
 		selectedApiProfile: "gemini",
 		selectedModel: null,
 		reasoningEffort: null,
@@ -71,7 +72,9 @@ const base: Record<string, Handler> = {
 		const doc = /<html|<!doctype/i.test(h) ? h : `<!doctype html><meta charset="utf-8">${themeStyle}<body style="margin:0;padding:8px">${h}</body>`;
 		const report = `<script>(()=>{const s=()=>parent.postMessage({type:"sc-html-height",h:Math.ceil(document.body?document.body.getBoundingClientRect().bottom+parseFloat(getComputedStyle(document.body).marginBottom||"0"):document.documentElement.scrollHeight)},"*");new ResizeObserver(s).observe(document.documentElement);addEventListener("load",s);s();setTimeout(s,300);setTimeout(s,1000)})()<\/script>`;
 		const helper = `<script>(()=>{const post=(a,t)=>parent.postMessage({type:"sc-action",action:a,text:String(t??"").slice(0,a==="slash"?20000:4000)},"*");const slash=t=>(post("slash",t),Promise.resolve(""));window.sandcastle=Object.freeze({fill:t=>post("fill",t),send:t=>post("send",t),choose:t=>post("send",t),slash});window.triggerSlash=slash;addEventListener("click",e=>{const el=e.target&&e.target.closest?e.target.closest("[data-sc-send],[data-sc-choice],[data-sc-fill]"):null;if(!el)return;e.preventDefault();const s=el.getAttribute("data-sc-send")??el.getAttribute("data-sc-choice");if(s!==null)post("send",s||el.textContent.trim());else post("fill",el.getAttribute("data-sc-fill")||el.textContent.trim())},true)})();<\/script>`;
-		return URL.createObjectURL(new Blob([helper + doc + report], { type: "text/html" }));
+		const media = db.appSetting.allowExternalMedia ? "data: blob: https:" : "data: blob:";
+		const policy = `<meta http-equiv="Content-Security-Policy" content="img-src ${media}; media-src ${media}"><meta name="referrer" content="no-referrer">`;
+		return URL.createObjectURL(new Blob([policy + helper + doc + report], { type: "text/html" }));
 	},
 	is_backend_ready: () => true,
 	get_app_setting: () => db.appSetting,

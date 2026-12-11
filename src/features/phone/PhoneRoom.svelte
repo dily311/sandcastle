@@ -28,6 +28,7 @@
 	import { ghost } from "$features/ghost/ghost.svelte";
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Avatar, Button, ContextMenu, Dialog, HtmlView, Textarea, type MenuItem } from "$shared/ui";
+	import { renderMedia } from "$shared/html/media";
 	import { htmlWithBreaks, sanitizeHtml } from "$shared/html/sanitize";
 	import { captureBackdrop, selectCaptureRange } from "./capture";
 	import { userFontEmbedCss } from "$shared/ui/userFont";
@@ -172,6 +173,8 @@
 	let picked = $state.raw<ReadonlySet<string>>(new Set());
 	let anon = $state(false);
 	let shooting = $state(false);
+	const mediaAllowed = $derived(appSetting.value?.allowExternalMedia ?? false);
+	const renderBubble = (text: string) => renderMedia(sanitizeHtml(text), mediaAllowed);
 	const pickedCount = $derived(picked.size);
 	function startCapture() {
 		tray = "closed";
@@ -906,11 +909,11 @@
 								{:else if l.kind === "transfer" || l.kind === "sticker" || l.kind === "invite"}
 									<PhoneSpecialBubble line={l} msg={r.msg} mine />
 								{:else if l.kind === "html" && l.scripts === false}
-									<div class="b sc-bubble rich">{@html sanitizeHtml(htmlWithBreaks(l.text))}</div>
+									<div class="b sc-bubble rich">{@html renderBubble(htmlWithBreaks(l.text))}</div>
 								{:else if l.kind === "html"}
 									<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
 								{:else}
-									<div class="b sc-bubble">{#if l.rich}{@html sanitizeHtml(l.text)}{:else}{l.text}{/if}</div>
+									<div class="b sc-bubble">{#if l.rich}{@html renderBubble(l.text)}{:else}{l.text}{/if}</div>
 								{/if}
 							</div>
 						{/each}
@@ -964,13 +967,13 @@
 											<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
 										{:else if l.kind === "html" && l.scripts === false}
 											<!-- 코드 블록 밖 HTML (HTML 플러그인): 틀 없이 말풍선 안에 -->
-											<div class="b sc-bubble rich">{@html sanitizeHtml(htmlWithBreaks(l.text))}</div>
+											<div class="b sc-bubble rich">{@html renderBubble(htmlWithBreaks(l.text))}</div>
 										{:else if l.kind === "html"}
 											<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
 										{:else if l.kind === "transfer" || l.kind === "sticker" || l.kind === "invite"}
 											<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load({ quiet: true })} />
 										{:else}
-											<div class="b sc-bubble">{#if l.rich}{@html sanitizeHtml(l.text)}{:else}{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}{/if}</div>
+											<div class="b sc-bubble">{#if l.rich}{@html renderBubble(l.text)}{:else}{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}{/if}</div>
 										{/if}
 										{#if i === (r.lines?.length ?? 0) - 1 && !r.pending}<span class="t">{r.time}</span>{/if}
 									</div>
@@ -993,13 +996,13 @@
 										<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
 									{:else if l.kind === "html" && l.scripts === false}
 										<!-- 코드 블록 밖 HTML (HTML 플러그인): 틀 없이 말풍선 안에 -->
-										<div class="b sc-bubble rich">{@html sanitizeHtml(htmlWithBreaks(l.text))}</div>
+										<div class="b sc-bubble rich">{@html renderBubble(htmlWithBreaks(l.text))}</div>
 									{:else if l.kind === "html"}
 										<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
 									{:else if l.kind === "transfer" || l.kind === "sticker" || l.kind === "invite"}
 										<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load({ quiet: true })} />
 									{:else}
-										<div class="b sc-bubble">{#if l.rich}{@html sanitizeHtml(l.text)}{:else}{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}{/if}</div>
+										<div class="b sc-bubble">{#if l.rich}{@html renderBubble(l.text)}{:else}{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}{/if}</div>
 									{/if}
 									{#if i === (r.lines?.length ?? 0) - 1 && !r.pending}<span class="t">{r.time}</span>{/if}
 								</div>

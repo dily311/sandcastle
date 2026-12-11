@@ -8,7 +8,7 @@
 //! - 화면은 iframe에 `sandbox="allow-scripts"`만 준다 (allow-same-origin 없음 → 불투명 origin).
 //!   앱 창의 DOM·저장소·Tauri IPC에 닿지 못한다.
 //! - CSP의 connect-src 'none'으로 fetch/XHR/WebSocket을 막는다 (IPC 요청도 여기서 막힌다). form 전송·하위 프레임도 막는다.
-//! - 외부 https 이미지·글꼴·스타일·스크립트(CDN 라이브러리)는 허용한다. AI가 흔히 CDN을 쓰기 때문이다.
+//! - HTTPS 이미지·오디오·비디오는 기기 설정으로 허용한다. 글꼴·스타일·스크립트의 CDN 정책은 별도다.
 //! - 높이: 문서 끝에 작은 스크립트를 붙여 parent에 {type:"sc-html-height", h}를 postMessage 한다.
 //!
 //! 테마: 화면이 지금 테마의 색을 CSS 변수(:root{--bg;--text;--accent…})로 넘기면 문서 맨 앞에 넣는다.
@@ -27,15 +27,12 @@ const MAX_ENTRIES: usize = 300;
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_THEME_BYTES: usize = 8 * 1024;
 
-const CSP: &str = "default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; \
-img-src data: blob: https:; font-src data: https:; media-src data: blob: https:; connect-src 'none'; \
-form-action 'none'; frame-src 'none'; base-uri 'none'";
-
-/// 스크립트 없이 그리는 HTML(5-E-9, 코드 블록 밖 HTML): 앱이 붙인 스크립트(높이·편의 함수)만 이 nonce로 돌고,
-/// 글쓴이의 `<script>`·`onclick`·`javascript:`는 CSP가 막는다
-fn csp_no_scripts(nonce: &str) -> String {
+/// nonce가 있으면 앱에서 붙인 스크립트만 실행한다. 미디어 정책은 양쪽에 똑같이 적용한다.
+fn content_policy(nonce: Option<&str>, allow_media: bool) -> String {
+    let scripts = nonce.map_or_else(|| "'unsafe-inline' https:".into(), |n| format!("'nonce-{n}'"));
+    let media = if allow_media { "data: blob: https:" } else { "data: blob:" };
     format!(
-        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline' https:; img-src data: blob: https:; font-src data: https:; media-src data: blob: https:; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'"
+        "default-src 'none'; script-src {scripts}; style-src 'unsafe-inline' https:; img-src {media}; font-src data: https:; media-src {media}; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'"
     )
 }
 
@@ -151,16 +148,22 @@ fn document_with(html: &str, theme: &str, nonce: Option<&str>) -> String {
     doc
 }
 
-pub fn handle(req: Request<Vec<u8>>) -> Response<Vec<u8>> {
+pub fn handle(req: Request<Vec<u8>>, allow_media: bool) -> Response<Vec<u8>> {
     let id = req.uri().path().trim_start_matches('/').to_string();
     let html = STORE.lock().unwrap_or_else(|e| e.into_inner()).map.get(&id).cloned();
-    let mut csp = CSP.to_string();
+    let mut csp = content_policy(None, allow_media);
     let (status, body) = match html {
         Some((h, theme, true)) => (StatusCode::OK, document(&h, &theme)),
         Some((h, theme, false)) => {
             let nonce = uuid::Uuid::new_v4().simple().to_string();
-            csp = csp_no_scripts(&nonce);
+            csp = content_policy(Some(&nonce), allow_media);
             (StatusCode::OK, document_with(&h, &theme, Some(&nonce)))
+        }
+        // 일반 본문에는 앱의 CSP를 유지하고, 외부 미디어 하나만 별도 프레임에 표시한다.
+        None if id == "media" && allow_media => {
+            let nonce = uuid::Uuid::new_v4().simple().to_string();
+            csp = format!("default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src https:; media-src https:; base-uri 'none'; form-action 'none'");
+            (StatusCode::OK, include_str!("media.html").replace("__NONCE__", &nonce))
         }
         None => {
             let prefers_ko = req
@@ -182,6 +185,7 @@ pub fn handle(req: Request<Vec<u8>>) -> Response<Vec<u8>> {
         .header("Content-Security-Policy", csp)
         .header("X-Content-Type-Options", "nosniff")
         .header("Cache-Control", "no-store")
+        .header("Referrer-Policy", "no-referrer")
         .body(body.into_bytes())
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
@@ -222,7 +226,7 @@ mod tests {
         assert_ne!(url, register("<b onclick=\"x()\">hi</b><script>alert(1)</script>", None).unwrap());
         let id = url.rsplit('/').next().unwrap().to_string();
         let req = Request::builder().uri(format!("http://htmlview.localhost/{id}")).body(Vec::new()).unwrap();
-        let res = handle(req);
+        let res = handle(req, false);
         let csp = res.headers().get("Content-Security-Policy").unwrap().to_str().unwrap().to_string();
         let body = String::from_utf8(res.into_body()).unwrap();
         let nonce = csp.split("'nonce-").nth(1).unwrap().split('\'').next().unwrap();
@@ -231,6 +235,30 @@ mod tests {
         // 앱의 높이·편의 스크립트에만 nonce, 글쓴이의 <script>에는 없다
         assert_eq!(body.matches(&format!("<script nonce=\"{nonce}\">")).count(), 2);
         assert!(body.contains("<script>alert(1)</script>"));
+    }
+
+    #[test]
+    fn media_permission_is_checked_on_every_request() {
+        for scripts in [true, false] {
+            let url = register_with("hello", None, scripts).unwrap();
+            let id = url.rsplit('/').next().unwrap();
+            for allow in [false, true, false] {
+                let req = Request::builder().uri(format!("/{id}")).body(Vec::new()).unwrap();
+                let res = handle(req, allow);
+                let csp = res.headers()["Content-Security-Policy"].to_str().unwrap();
+                for directive in ["img-src", "media-src"] {
+                    let policy = csp.split("; ").find(|s| s.starts_with(directive)).unwrap();
+                    assert_eq!(policy.contains("https:"), allow);
+                }
+                assert!(csp.contains("connect-src 'none'"));
+            }
+        }
+        let media = || Request::builder().uri("/media").body(Vec::new()).unwrap();
+        assert_eq!(handle(media(), false).status(), StatusCode::NOT_FOUND);
+        let res = handle(media(), true);
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()["Referrer-Policy"], "no-referrer");
+        assert!(!String::from_utf8(res.into_body()).unwrap().contains("__NONCE__"));
     }
 
     #[test]

@@ -1,8 +1,10 @@
 // 브라우저 개발 모드(pnpm dev, Tauri 없이)용 가짜 백엔드.
 // 진짜 @tauri-apps/api가 부르는 window.__TAURI_INTERNALS__를 흉내 낸다 → 생성된 바인딩·Channel·convertFileSrc가 그대로 동작.
 // main.ts가 개발 모드이고 Tauri가 아닐 때만 불러온다 (빌드에는 들어가지 않음).
+import mediaHtml from "../../../src-tauri/src/sys/media.html?raw";
 import { handlers } from "./handlers";
 
+const mediaUrl = URL.createObjectURL(new Blob([mediaHtml], { type: "text/html" }));
 const callbacks = new Map<number, (v: unknown) => void>();
 let nextId = 1;
 const MOCK_LATENCY = (() => {
@@ -33,7 +35,8 @@ async function invoke(cmd: string, args: Record<string, unknown> = {}) {
 	unregisterCallback(id: number) {
 		callbacks.delete(id);
 	},
-	convertFileSrc(path: string) {
+	convertFileSrc(path: string, protocol?: string) {
+		if (protocol === "htmlview" && path === "media") return mediaUrl;
 		return path;
 	},
 	// 위젯 페이지(widget.html)는 "widget" 창처럼

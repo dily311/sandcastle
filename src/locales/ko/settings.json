@@ -124,6 +124,8 @@
 			"lead": "대화 화면과 새 대화에 쓰는 설정",
 			"sendOnEnter": "Enter로 보내기",
 			"sendOnEnterDesc": "끄면 Ctrl+Enter로 보냄. Shift+Enter는 항상 줄바꿈",
+			"allowExternalMedia": "외부 미디어 허용",
+			"allowExternalMediaDesc": "대화에서 HTTPS 이미지·오디오·동영상을 불러옵니다. 외부 서버에 IP 주소와 요청 시점이 전달될 수 있어요. 이 기기에만 적용됩니다.",
 			"typingGroup": "타이핑 표시",
 			"typingStyle": "모양",
 			"styleBlink": "깜빡이는 점",

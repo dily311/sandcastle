@@ -87,6 +87,7 @@ export function frameBodyHtml(html: string, v: FrameValues): string {
 	const clean = sanitizeHtml(fillFrame(html, v), { extraTags: FRAME_TAGS, extraAttrs: FRAME_ATTRS });
 	// 그림은 data: 주소만 (바깥 주소로 나가는 요청이 없게)
 	const doc = new DOMParser().parseFromString(`<body>${clean}</body>`, "text/html");
+	for (const marker of doc.body.querySelectorAll("[data-sc-media]")) marker.replaceWith(marker.textContent ?? "");
 	for (const img of doc.body.querySelectorAll("img")) {
 		if (!/^data:image\//i.test(img.getAttribute("src")?.trim() ?? "")) img.removeAttribute("src");
 		img.removeAttribute("loading");
