@@ -15,7 +15,6 @@
 	import { Avatar, ContextMenu, Spinner, type MenuItem } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { call, commands } from "$shared/ipc/client";
-	import { onEvent } from "$shared/ipc/events";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { convActions } from "$features/character/actions";
 	import { Download, Variable } from "@lucide/svelte";
@@ -87,24 +86,7 @@
 		}
 		prevApp = curApp;
 	});
-	$effect(() => {
-		if (ready && (screen === "messages" || screen === "home")) {
-			void phone.loadPreviews();
-		}
-	});
-	// 선톡·지연 답장처럼 화면이 기다리지 않은 응답이 저장되면 목록·안 읽음 수를 새로 (5-A-8, ADR-036 추가)
-	$effect(() => {
-		if (!ready) return;
-		let off: (() => void) | null = null;
-		let gone = false;
-		void onEvent<{ conversationId: string }>("chat:dialogue:done", ({ conversationId }) => {
-			if ([...phone.chats, ...phone.hostedChats].some((c) => c.id === conversationId)) void phone.loadPreviews();
-		}).then((u) => (gone ? u() : (off = u)));
-		return () => {
-			gone = true;
-			off?.();
-		};
-	});
+	// 초기 미리보기와 수신 이벤트는 phone.init()에서 한 번만 처리한다.
 	// 다인봇 태그가 붙은 캐릭터는 로어북에서 등장인물(항목)을 불러와 친구 목록에 표시
 	const multiBotChars = $derived(
 		library.characters.filter((c) => isMultiBotChar(c) && c.worldInfoIds.length > 0),

@@ -92,6 +92,7 @@
 		session = s;
 		shownFrom = -1;
 		void s.load().then(() => {
+			if (session !== s) return;
 			// 불러온 뒤에는 시작을 고정 (새 메시지가 와도 위쪽이 사라지지 않게)
 			shownFrom = Math.max(0, s.messages.length - PAGE);
 			const p = pendingJump;
@@ -128,11 +129,11 @@
 	// 화면용 글 (표시용 정규식·{{char}}/{{user}} 이름). 메시지가 바뀔 때마다
 	$effect(() => {
 		const s = session;
-		if (!s) return;
-		void s.messages.map((m) => m.content);
+		if (!s || s.loading) return;
 		// 정규식은 대화 → 캐릭터 기본 → 앱 설정 프리셋에 딸리기도 해서, 셋 중 무엇이 바뀌어도 다시 만든다
 		const key = `${conv?.personaId}:${conv?.promptPresetId}:${character?.defaultPromptPresetId}:${appSetting.value?.selectedPreset}:${regexVersion.n}`;
-		if (!s.busy) void s.refreshDisplay(key);
+		// 상태창은 화면 밖의 이전 메시지에서도 찾는다. 나머지는 그릴 범위만 변환.
+		if (!s.busy) void s.refreshDisplay(key, statusBlockOn ? 0 : start);
 	});
 
 	// 오른쪽 패널 탭은 타이틀바에 그려진다

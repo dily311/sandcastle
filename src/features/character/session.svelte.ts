@@ -140,13 +140,22 @@ export class ChatSession {
 	}
 
 	/** 메시지가 바뀌면 화면용 글을 다시 받음 (화면의 $effect에서 부름) */
-	async refreshDisplay(key = "") {
-		const list = this.messages;
+	async refreshDisplay(key = "", start = 0) {
+		// 표시 정규식의 깊이는 마지막 메시지부터 세므로 앞쪽을 건너뛰어도 같다.
+		const list = this.messages.slice(start);
 		const sig = key + "#" + list.map((m) => `${m.id}:${m.updatedAt}:${m.content.length}`).join("|");
 		if (sig === this.displaySig) return;
 		this.displaySig = sig;
+		if (!list.length) {
+			this.display = {};
+			return;
+		}
 		const out = await call(commands.displayMessages(this.convId, list.map((m) => ({ role: m.role, content: m.content }))), { ...src, silent: true }).catch(() => null);
-		if (!out || sig !== this.displaySig) return;
+		if (sig !== this.displaySig) return;
+		if (!out) {
+			this.displaySig = "";
+			return;
+		}
 		this.display = Object.fromEntries(list.map((m, i) => [m.id, out[i]]));
 	}
 
@@ -161,9 +170,11 @@ export class ChatSession {
 	async load(opts: { quiet?: boolean } = {}) {
 		if (!opts.quiet) this.loading = true;
 		try {
-			this.messages = await call(commands.getMessages(this.convId, 2000, null), src);
-			// 새로 열었을 때 이미 도는 자동 재생성이 있으면 (다시 열기·다시 시작 뒤에도 표시가 맞게)
-			const tasks = await call(commands.listActiveTasks(), { ...src, silent: true }).catch(() => []);
+			const [messages, tasks] = await Promise.all([
+				call(commands.getMessages(this.convId, 2000, null), src),
+				call(commands.listActiveTasks(), { ...src, silent: true }).catch(() => []),
+			]);
+			this.messages = messages;
 			this.rewriting = tasks.some((t) => t.feature === "rewrite" && t.ownerRef === this.convId);
 		} finally {
 			this.loading = false;

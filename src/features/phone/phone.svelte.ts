@@ -221,7 +221,7 @@ class PhoneState {
 			await library.refresh(convId).catch(() => {});
 			const conv = library.conversation(convId);
 			if (conv?.mode === "phone") {
-				await this.loadPreviews();
+				await this.loadPreviews([conv]);
 			}
 		});
 	}
