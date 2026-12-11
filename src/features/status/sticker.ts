@@ -23,7 +23,7 @@ export function stickerKeyOf(b: Block): string {
 	return b.kind === "html" && isStatusPin(b) ? pinKey(b) : TEMPLATE_KEY;
 }
 
-/** 출처마다 스티커 하나 (나온 순서대로). 아직 상태창이 없으면 빈 스티커 하나 — 눌러서 안내를 볼 수 있게 */
+/** 상태창 출처마다 스티커 하나 (나온 순서대로). 표시할 상태창이 없으면 스티커도 없다. */
 export function stickerGroups(blocks: readonly Block[]): StickerGroup[] {
 	const byKey = new Map<string, Block[]>();
 	for (const b of blocks) {
@@ -31,7 +31,7 @@ export function stickerGroups(blocks: readonly Block[]): StickerGroup[] {
 		if (!byKey.has(k)) byKey.set(k, []);
 		byKey.get(k)!.push(b);
 	}
-	if (!byKey.size) return [{ key: "status", blocks: [] }];
+	if (!byKey.size) return [];
 	return [...byKey.entries()].map(([key, blocks]) => ({ key, blocks }));
 }
 

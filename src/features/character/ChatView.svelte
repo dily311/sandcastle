@@ -21,7 +21,6 @@
 	import SidePanel from "$app/SidePanel.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { currentStatusBlocks } from "$features/status/current";
-	import { statusView } from "$features/status/statusView.svelte";
 	import StatusStickers from "$features/status/StatusStickers.svelte";
 	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
 	import { drops, extOf, isImage, storeFile } from "$app/drop.svelte";
@@ -630,7 +629,7 @@
 		{/if}
 
 		<!-- 상태창 스티커 (사용자 요청): 데스크톱·좁은 화면 모두 끌어 옮기는 스티커, 누르면 펼침 -->
-		{#if statusBlockOn && conv && statusView.stickers}
+		{#if statusBlockOn && conv}
 			<StatusStickers blocks={statusBlocks} ownerId={conv.characterId} names={statusNames} />
 		{/if}
 		<!-- svelte-ignore a11y_no_static_element_interactions (글 고르기 끝 감지) -->

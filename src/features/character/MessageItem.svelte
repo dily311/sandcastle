@@ -190,15 +190,14 @@
 		if (!plugins.on("tts") || editing || live || !el) return false;
 		const q = (e.target as Element).closest("q");
 		if (!q || q.closest("button, a")) return false;
+		// 이미 만들어 둔 대사만 재생한다. 아직 없으면 클릭 동작을 붙이지 않는다.
+		if (!q.classList.contains("voice-ready")) return false;
 		if (window.getSelection()?.toString()) return false; // 글을 고르는 중
 		const i = quotesOf(el).indexOf(q as HTMLElement);
 		const line = q.textContent?.trim();
 		if (i < 0 || !line) return false;
 		e.stopPropagation();
-		void hasSpeech(line).then((ready) => {
-			if (ready) void speak({ id: quoteKey(i), content: line }, line, false, true);
-			else if (!readonly) toasts.info($_("msgItem.voiceNotReadyToast"));
-		});
+		void speak({ id: quoteKey(i), content: line }, line, false, true);
 		return true;
 	}
 	// 소리 내어 읽기: 이 메시지의 따옴표 대사를 모두 음성으로 만든다 (재생하지 않음 — 만든 뒤 대사를 눌러 듣는다)
@@ -214,7 +213,7 @@
 			voiceBusy = false;
 		}
 	}
-	// 이미 음성이 만들어진 대사에는 작은 스피커 아이콘을 다다 ({@html}을 다시 그리면 다시 단다)
+	// 이미 음성이 만들어진 대사만 재생 가능하게 표시한다 ({@html}을 다시 그리면 다시 확인)
 	$effect(() => {
 		void blocks;
 		void folded;
@@ -222,20 +221,17 @@
 		const root = el;
 		if (!root || !plugins.on("tts") || editing || live) return;
 		let alive = true;
-		const added: HTMLElement[] = [];
+		const readyQuotes: HTMLElement[] = [];
 		void Promise.all(
 			quotesOf(root).map(async (q) => {
-				if (!(await hasSpeech(q.textContent ?? "")) || !alive || q.querySelector(":scope > .voice-ic")) return;
-				const ic = document.createElement("span");
-				ic.className = "voice-ic";
-				ic.setAttribute("aria-hidden", "true");
-				q.appendChild(ic);
-				added.push(ic);
+				if (!(await hasSpeech(q.textContent ?? "")) || !alive) return;
+				q.classList.add("voice-ready");
+				readyQuotes.push(q);
 			}),
 		);
 		return () => {
 			alive = false;
-			for (const ic of added) ic.remove();
+			for (const q of readyQuotes) q.classList.remove("voice-ready");
 		};
 	});
 	// 읽고 있는 대사 표시 ({@html}을 다시 그리면 다시 칠함)
@@ -869,27 +865,20 @@
 	.msg-body {
 		display: contents;
 	}
-	/* 대사 눌러 듣기: 누를 수 있는 대사임을 보이고, 읽는 중인 대사는 밑줄로 */
+	/* 만들어 둔 대사만 누를 수 있고, 호버하면 점선 밑줄로 표시 */
 	.tts-quotes :global(q) {
-		cursor: pointer;
 		border-radius: var(--radius-sm);
-		transition: background-color 0.15s;
+	}
+	.tts-quotes :global(q.voice-ready) {
+		cursor: pointer;
+		transition: background-color 0.15s, text-decoration-color 0.15s;
 	}
 	@media (hover: hover) {
-		.tts-quotes :global(q:hover) {
+		.tts-quotes :global(q.voice-ready:hover) {
 			background: var(--surface-2);
+			text-decoration: underline dotted var(--accent);
+			text-underline-offset: 3px;
 		}
-	}
-	.tts-quotes :global(.voice-ic) {
-		display: inline-block;
-		width: 0.9em;
-		height: 0.9em;
-		margin-left: 0.25em;
-		vertical-align: -0.1em;
-		background: var(--accent);
-		opacity: 0.75;
-		-webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 5 6 9H2v6h4l5 4V5z'/%3E%3Cpath d='M15.5 8.5a5 5 0 0 1 0 7'/%3E%3Cpath d='M19 5a9 9 0 0 1 0 14'/%3E%3C/svg%3E") center / contain no-repeat;
-		mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 5 6 9H2v6h4l5 4V5z'/%3E%3Cpath d='M15.5 8.5a5 5 0 0 1 0 7'/%3E%3Cpath d='M19 5a9 9 0 0 1 0 14'/%3E%3C/svg%3E") center / contain no-repeat;
 	}
 	.tts-quotes :global(q.speaking) {
 		background: var(--surface-2);

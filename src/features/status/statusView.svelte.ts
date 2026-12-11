@@ -13,8 +13,6 @@ export interface CardSize {
 }
 
 interface Saved {
-	/** 상태창을 패널 대신 채팅 화면 위 스티커로 (데스크톱·Android 같게) */
-	stickers: boolean;
 	/** 스티커 자리 (stickerId 키) */
 	pos: Record<string, Pos>;
 	/** 펼쳐 둔 스티커 (stickerId 키) */
@@ -25,7 +23,7 @@ interface Saved {
 	looks: Record<string, StickerLook>;
 }
 
-const DEFAULTS: Saved = { stickers: false, pos: {}, open: {}, size: {}, looks: {} };
+const DEFAULTS: Saved = { pos: {}, open: {}, size: {}, looks: {} };
 
 function load(): Saved {
 	try {
@@ -33,7 +31,6 @@ function load(): Saved {
 		const raw = localStorage.getItem(KEY);
 		const parsed = raw ? (JSON.parse(raw) as Partial<Saved>) : {};
 		return {
-			stickers: !!parsed.stickers,
 			pos: parsed.pos ?? {},
 			open: parsed.open ?? {},
 			size: parsed.size ?? {},
@@ -47,12 +44,6 @@ function load(): Saved {
 class StatusView {
 	#s = $state<Saved>(load());
 
-	get stickers() {
-		return this.#s.stickers;
-	}
-	setStickers(on: boolean) {
-		this.#save({ stickers: on });
-	}
 	pos(id: string): Pos | null {
 		return this.#s.pos[id] ?? null;
 	}

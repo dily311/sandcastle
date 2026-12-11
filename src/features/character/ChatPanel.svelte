@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
-	import { FileSearch, Palette, CalendarRange, ChevronDown, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Sparkles, Trash2, UserCog, X } from "@lucide/svelte";
-	import { Avatar, Badge, Button, ChipPicker, Dialog, HelpTip, IconButton, ProfilePicker, SearchSelect, Switch, type ProfileOption } from "$shared/ui";
+	import { FileSearch, Palette, CalendarRange, ChevronDown, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Search, Sparkles, Trash2, UserCog, X } from "@lucide/svelte";
+	import { Avatar, Badge, Button, Dialog, HelpTip, IconButton, ProfilePicker, SearchSelect, Switch, type ProfileOption } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { castStore } from "./castStore.svelte";
 	import { castFit } from "$features/cast/cast.svelte";
@@ -19,7 +19,6 @@
 	import ModelPicker from "$features/settings/ModelPicker.svelte";
 	import OptionLock from "./OptionLock.svelte";
 	import VariablesPanel from "./VariablesPanel.svelte";
-	import StatusWindow from "$features/status/StatusWindow.svelte";
 	import StickerEditDialog from "$features/status/StickerEditDialog.svelte";
 	import StickerFace from "$features/status/StickerFace.svelte";
 	import { stickerGroups, stickerId, stickerLabel } from "$features/status/sticker";
@@ -338,7 +337,31 @@
 			label: stickerLabel(g.key, statusNames, { status: $_("statusUi.winSingle"), template: $_("statusUi.templateName") }),
 		})),
 	);
+	const statusRows = $derived([
+		...statusStickers
+			.filter((st) => !statusRegexes.some((s) => isStatusRegex(s) && st.id === stickerId(conv.characterId, `status:${s.id}`)))
+			.map((st) => ({ ...st, regex: null as RegexScript | null })),
+		...statusRegexes.filter(isStatusRegex).map((s) => ({
+			id: stickerId(conv.characterId, `status:${s.id}`),
+			label: s.name,
+			regex: s,
+		})),
+	]);
+	let statusRegexAddOpen = $state(false);
+	let statusRegexQuery = $state("");
+	const availableStatusRegexes = $derived(
+		statusRegexes.filter((s) => !isStatusRegex(s) && s.name.toLocaleLowerCase().includes(statusRegexQuery.trim().toLocaleLowerCase())),
+	);
 	let editingSticker = $state<{ id: string; label: string } | null>(null);
+	function toggleStatusRegexAdd() {
+		statusRegexAddOpen = !statusRegexAddOpen;
+		statusRegexQuery = "";
+	}
+	function addStatusRegex(s: RegexScript) {
+		void toggleStatusRegex(s, true);
+		statusRegexAddOpen = false;
+		statusRegexQuery = "";
+	}
 
 	async function toggleStatusRegex(s: RegexScript, on: boolean) {
 		const plain = JSON.parse(JSON.stringify(s)) as RegexScript;
@@ -348,13 +371,6 @@
 		const saved = await call(commands.upsertRegexScript({ ...plain, extraJson }), { source: "regex" });
 		regexVersion.bump();
 		scripts = scripts.map((x) => (x.id === s.id ? saved : x));
-	}
-	/** 고른 목록으로 맞춘다 (달라진 것만 저장) */
-	async function setStatusRegexes(ids: string[]) {
-		for (const s of statusRegexes) {
-			const on = ids.includes(s.id);
-			if (on !== isStatusRegex(s)) await toggleStatusRegex(s, on);
-		}
 	}
 	async function toggleScript(s: RegexScript, enabled: boolean) {
 		const saved = await call(commands.upsertRegexScript({ ...s, enabled }), { source: "regex" });
@@ -554,40 +570,48 @@
 	{:else if panel.tab === "status" && plugins.on("status")}
 		<div class="panel-body">
 			<section class="status-pin">
-				<div class="status-head">
-					<Switch checked={statusView.stickers} label={$_("chatPanel.statusAsSticker")} onchange={(v) => statusView.setStickers(v)} />
+				<div class="status-title">
+					<h4>{$_("chatPanel.statusRegexHeading")}</h4>
+					<IconButton
+						label={$_("ui.chipAdd", { values: { label: $_("chatPanel.statusRegexHeading") } })}
+						size="sm"
+						disabled={!statusRegexAddOpen && !statusRegexes.some((s) => !isStatusRegex(s))}
+						onclick={toggleStatusRegexAdd}
+					><Plus /></IconButton>
 				</div>
-				{#if statusView.stickers}
-					<p class="faint sticker-hint">{$_("chatPanel.statusStickerHint")}</p>
-				{:else}
-					<StatusWindow blocks={statusBlocks} />
+				{#if statusRegexAddOpen}
+					<div class="status-regex-picker">
+						<div class="status-regex-search">
+							<Search aria-hidden="true" />
+							<input bind:value={statusRegexQuery} type="search" placeholder={$_("common.search")} aria-label={$_("common.search")} />
+						</div>
+						<div class="status-regex-options">
+							{#each availableStatusRegexes as s (s.id)}
+								<button type="button" onclick={() => addStatusRegex(s)}>{s.name}</button>
+							{:else}
+								<p>{$_("common.noResults")}</p>
+							{/each}
+						</div>
+					</div>
 				{/if}
-				<!-- 상태창마다 스티커 모양 (사용자 요청): 이모지·그림 -->
 				<ul class="sticker-list" aria-label={$_("chatPanel.statusStickerHeading")}>
-					{#each statusStickers as st (st.id)}
+					{#each statusRows as row (row.id)}
 						<li>
-							<StickerFace look={statusView.look(st.id)} size={32} />
-							<span class="sticker-name">{st.label}</span>
-							<IconButton label={$_("statusUi.stickerEdit")} size="sm" onclick={() => (editingSticker = st)}><Palette /></IconButton>
+							<StickerFace look={statusView.look(row.id)} size={32} />
+							<span class="sticker-name">{row.label}</span>
+							<IconButton label={$_("statusUi.stickerEdit")} size="sm" onclick={() => (editingSticker = row)}><Palette /></IconButton>
+							{#if row.regex}
+								<IconButton label={$_("ui.chipRemove", { values: { label: row.label } })} size="sm" onclick={() => void toggleStatusRegex(row.regex!, false)}><X /></IconButton>
+							{/if}
 						</li>
+					{:else}
+						<li class="none">{$_("chatPanel.statusNoWindowHint")}</li>
 					{/each}
 				</ul>
 				{#if editingSticker}
 					<StickerEditDialog open id={editingSticker.id} label={editingSticker.label} onclose={() => (editingSticker = null)} />
 				{/if}
 			</section>
-			{#if statusRegexes.length}
-				<!-- 상태창 정규식 (5-F-5-3, 사용자 요청): 로어북 고르기처럼 고른 것만 칩으로, '+'로 더 넣기 -->
-				<section class="status-regex">
-					<h4>{$_("chatPanel.statusRegexHeading")}</h4>
-					<ChipPicker
-						label={$_("chatPanel.statusRegexHeading")}
-						options={statusRegexes.map((s) => ({ id: s.id, label: s.name }))}
-						value={statusRegexes.filter(isStatusRegex).map((s) => s.id)}
-						onchange={(ids) => void setStatusRegexes(ids)}
-					/>
-				</section>
-			{/if}
 			<VariablesPanel {conv} messages={session.messages} onjump={(id) => onjump(id)} />
 		</div>
 	{:else if panel.tab === "cast"}
@@ -800,15 +824,86 @@
 		color: var(--text-faint);
 	}
 	.status-pin {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
 		padding-bottom: var(--space-3);
 		border-bottom: 1px solid var(--border);
 	}
-	.sticker-hint {
+	.status-pin h4 {
 		margin: 0;
-		font-size: var(--text-xs);
+		font-size: var(--text-sm);
+	}
+	.status-title {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+	}
+	.status-regex-picker {
+		position: absolute;
+		top: 36px;
+		right: 0;
+		z-index: var(--z-popover);
+		width: min(340px, 100%);
+		padding: var(--space-2);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		box-shadow: var(--shadow-lg);
+	}
+	.status-regex-search {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: 0 var(--space-2);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		color: var(--text-muted);
+	}
+	.status-regex-search :global(svg) {
+		flex: none;
+		width: 16px;
+		height: 16px;
+	}
+	.status-regex-search input {
+		width: 100%;
+		min-width: 0;
+		padding: var(--space-2) 0;
+		border: 0;
+		outline: 0;
+		background: transparent;
+		color: var(--text);
+		font: inherit;
+	}
+	.status-regex-options {
+		max-height: min(280px, 40vh);
+		margin-top: var(--space-1);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	.status-regex-options button {
+		display: block;
+		width: 100%;
+		padding: var(--space-2);
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--text);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.status-regex-options button:hover,
+	.status-regex-options button:focus-visible {
+		background: var(--surface-hover);
+	}
+	.status-regex-options p {
+		margin: 0;
+		padding: var(--space-2);
+		color: var(--text-muted);
+		font-size: var(--text-sm);
 	}
 	.sticker-list {
 		display: flex;
@@ -831,12 +926,6 @@
 		font-size: var(--text-sm);
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-	.status-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
 	}
 	.with-btn {
 		display: flex;
