@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { avatarColor } from "$shared/ui/avatarColor";
 	import { chatImport } from "./chatImport.svelte";
 	import { runWithStProgress } from "$app/syncProgress.svelte";
 	import { _ } from "svelte-i18n";
@@ -880,6 +881,7 @@
 								image={fileSrc(cover) ?? fileSrc(character.cover) ?? fileSrc(character.avatar)}
 								ratio="3 / 4"
 								imagePosition={!cover && character.cover ? `center ${character.coverY ?? 50}%` : undefined}
+								tint={avatarColor(character.name, character.color)}
 								onclick={() => open(character.id, c.id)}
 								oncontextmenu={(e) => openConvMenu(e, c)}
 							>
@@ -960,13 +962,14 @@
 						image={cardImg}
 						ratio="3 / 4"
 						imagePosition={imgPos}
+						tint={avatarColor(ch.name, ch.color)}
 						{selecting}
 						{selected}
 						onclick={() => (selecting ? pickChar(ch.id) : open(ch.id))}
 						oncontextmenu={(e) => openCardMenu(e, ch)}
 					>
 						{#snippet fallback()}
-							<Avatar name={ch.name} color={ch.color} size={64} />
+							<Avatar name={ch.name} color={ch.color} size={80} />
 						{/snippet}
 						{#snippet titleAfter()}
 							{#if ch.favorite}<Star size={13} fill="currentColor" />{/if}

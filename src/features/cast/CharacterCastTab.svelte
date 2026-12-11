@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { avatarColor } from "$shared/ui/avatarColor";
 	// 캐릭터 페이지 "출연진" 탭 (M48-9, M50-6): 캐릭터 목록 같은 카드, 컨텍스트 메뉴(편집·온오프·캐릭터로 전환·삭제), 추가/가져오기
 	import { _ } from "svelte-i18n";
 	import { BookOpen, Calendar, Ellipsis, Pencil, Plus, Power, Sparkles, Trash2, UserPlus, UserRoundPlus } from "@lucide/svelte";
@@ -164,11 +165,12 @@
 				image={fileSrc(m.avatar)}
 				ratio="3 / 4"
 				imagePosition={m.avatar && fit ? `${fit.x ?? 50}% ${fit.y ?? 50}%` : undefined}
+				tint={avatarColor(m.name, m.color)}
 				onclick={() => (editing = m.id)}
 				oncontextmenu={(e) => openMenu(e, m)}
 			>
 				{#snippet fallback()}
-					<Avatar name={m.name} color={m.color} size={64} />
+					<Avatar name={m.name} color={m.color} size={80} />
 				{/snippet}
 				{#snippet menu()}
 					<IconButton size="sm" label={$_("cast.itemMenuAria", { values: { name: m.name } })} onclick={(e) => openMenu(e, m)}><Ellipsis /></IconButton>

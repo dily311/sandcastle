@@ -14,6 +14,8 @@
 		ratio?: string;
 		/** 그림 위치 (커버 위치 조절 값) */
 		imagePosition?: string;
+		/** 그림이 없을 때 그림 칸을 물들일 색 (캐릭터 색 등) */
+		tint?: string | null;
 		/** 그림이 없을 때 (아바타·아이콘) */
 		fallback?: Snippet;
 		/** 이름 바로 옆 표시 (예: 즐겨찾기 별) */
@@ -31,7 +33,7 @@
 		onclick: () => void;
 		oncontextmenu?: (e: MouseEvent) => void;
 	}
-	let { title, desc, meta, image, ratio = "16 / 10", imagePosition, fallback, titleAfter, badges, footer, menu, selecting = false, selected = false, locked = false, onclick, oncontextmenu }: Props = $props();
+	let { title, desc, meta, image, ratio = "16 / 10", imagePosition, tint, fallback, titleAfter, badges, footer, menu, selecting = false, selected = false, locked = false, onclick, oncontextmenu }: Props = $props();
 
 	function onkeydown(e: KeyboardEvent) {
 		if (e.target !== e.currentTarget) return;
@@ -46,7 +48,7 @@
 
 <!-- 카드 전체가 버튼 역할. 안쪽에 다른 버튼(메뉴·이어서)이 있어 button 대신 role 사용 -->
 <div class="card" class:selected class:locked={selecting && locked} role="button" tabindex="0" aria-pressed={selecting ? selected : undefined} aria-label={title} {onclick} {onkeydown} {oncontextmenu}>
-	<div class="media" style:aspect-ratio={ratio}>
+	<div class="media" class:tinted={!image && !!tint} style:aspect-ratio={ratio} style:--tint={tint}>
 		{#if image}
 			<img src={image} alt="" loading="lazy" style:object-position={imagePosition} />
 		{:else if fallback}
@@ -116,6 +118,12 @@
 		background: linear-gradient(135deg, var(--accent-soft-hover), var(--bg-sunken));
 		color: var(--text-muted);
 		overflow: hidden;
+	}
+	/* 그림 없는 카드: 빈 회색 대신 그 캐릭터 색으로 (M96-5) */
+	.media.tinted {
+		background:
+			radial-gradient(circle at 50% 45%, color-mix(in oklab, var(--tint) 38%, transparent), transparent 70%),
+			linear-gradient(160deg, color-mix(in oklab, var(--tint) 22%, var(--surface)), color-mix(in oklab, var(--tint) 8%, var(--bg-sunken)));
 	}
 	.media img {
 		width: 100%;
