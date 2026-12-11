@@ -140,6 +140,28 @@
 		await call(commands.saveMemoryRollup(conv.id, rollup), src);
 		await load();
 	}
+	// ---- 조각 하나 고치기·다시 정리 (M85) ----
+	let chunkEdit = $state<{ id: string; text: string } | null>(null);
+	let chunkBusy = $state<string | null>(null);
+	async function saveChunk() {
+		const e = chunkEdit;
+		chunkEdit = null;
+		if (!e) return;
+		const before = st?.chunks.find((c) => c.id === e.id)?.text ?? "";
+		if (!e.text.trim() || e.text.trim() === before.trim()) return;
+		await call(commands.saveMemoryChunkText(conv.id, e.id, e.text), src);
+		await load();
+	}
+	async function resummarizeOne(c: SummaryChunk_Serialize) {
+		chunkBusy = c.id;
+		try {
+			await call(commands.resummarizeMemoryChunk(conv.id, c.id), src);
+		} finally {
+			chunkBusy = null;
+			await load();
+			onchanged?.();
+		}
+	}
 	async function undoRollup() {
 		await call(commands.undoMemoryRollup(conv.id), src);
 		await load();
@@ -230,12 +252,25 @@
 										<span class="range">#{c.fromSeq}–{c.toSeq}</span>
 									{/if}
 									{#if c.stale}<Badge tone="warning">{$_("memoryStory.stale")}</Badge>{/if}
+									<span class="grow"></span>
+									{#if c.stale}
+										<Button size="sm" variant="ghost" loading={chunkBusy === c.id} disabled={running || !!chunkBusy} onclick={() => resummarizeOne(c)}>{$_("memoryStory.resummarizeOne")}</Button>
+									{/if}
 									{#if c.relations?.length}
-										<span class="grow"></span>
 										<IconButton size="sm" label={$_("memoryStory.relationsOpen")} onclick={() => openRelations(c.id)}><Network size={14} /></IconButton>
 									{/if}
-								</div>
-								<p>{shownText(c.text)}</p>
+									{#if chunkEdit?.id === c.id}
+										<IconButton size="sm" label={$_("memoryStory.rollupDone")} onclick={saveChunk}><Check size={16} /></IconButton>
+									{:else}
+										<IconButton size="sm" label={$_("memoryStory.chunkEdit")} disabled={!!chunkBusy} onclick={() => (chunkEdit = { id: c.id, text: c.text })}><Pencil size={14} /></IconButton>
+									{/if}
+									</div>
+									{#if chunkEdit?.id === c.id}
+										<Textarea id="mem-chunk-{c.id}" aria-label={$_("memoryStory.chunkEdit")} bind:value={chunkEdit.text} autosize rows={2} maxRows={10} onblur={saveChunk} />
+										{#if c.stale}<p class="note">{$_("memoryStory.chunkEditStaleHint")}</p>{/if}
+									{:else}
+										<p>{shownText(c.text)}</p>
+									{/if}
 							</li>
 						{/each}
 					</ol>
@@ -346,10 +381,13 @@
 	}
 	.row {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-1) var(--space-2);
 	}
 	.range {
+		flex-shrink: 0;
+		white-space: nowrap;
 		font-size: var(--text-xs);
 		color: var(--text-muted);
 		background: none;

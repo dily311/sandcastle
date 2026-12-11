@@ -383,6 +383,81 @@ pub async fn save_rollup(db: &SqlitePool, conversation_id: &str, text: &str) -> 
     row_to_chunk(&row)
 }
 
+/// 사용자가 조각 요약 글을 고침 (M85). 원문이 바뀐(stale) 조각이면 고친 글을 맞다고 보고 다시 유효로 돌린다
+pub async fn save_chunk_text(db: &SqlitePool, conversation_id: &str, chunk_id: &str, text: &str) -> Result<SummaryChunk> {
+    let text: String = text.trim().chars().take(MAX_SUMMARY_CHARS).collect();
+    if text.is_empty() {
+        return Err(AppError::validation("조각 요약이 비었음", None));
+    }
+    let res = sqlx::query("UPDATE memory_summaries SET text = ?, stale = 0, edited_by_user = 1, updated_at = ? WHERE id = ? AND conversation_id = ?")
+        .bind(&text)
+        .bind(now_ms())
+        .bind(chunk_id)
+        .bind(conversation_id)
+        .execute(db)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::not_found("요약 조각을 찾을 수 없음"));
+    }
+    let row = sqlx::query("SELECT * FROM memory_summaries WHERE id = ?").bind(chunk_id).fetch_one(db).await?;
+    row_to_chunk(&row)
+}
+
+/// 원문이 바뀐 조각 하나만 다시 요약한다 (M85). 뒤 조각은 그대로 두고, 남은 메시지로 범위를 고친다.
+/// 덮던 메시지가 다 사라졌으면 조각을 지운다. 롤업·챕터·관계도는 다시 쓰지 않는다 (요약 글만). 사용자가 누를 때만 (요금)
+pub async fn resummarize_chunk(rc: &RunCtx<'_>, conversation_id: &str, chunk_id: &str, cancel: &CancellationToken) -> Result<Option<SummaryChunk>> {
+    let rows = list_chunks(rc.db, conversation_id).await?;
+    let idx = rows
+        .iter()
+        .position(|c| c.id == chunk_id)
+        .ok_or_else(|| AppError::not_found("요약 조각을 찾을 수 없음"))?;
+    let target = &rows[idx];
+    let ctx = extract::load_conversation_context(rc.db, conversation_id).await?;
+    let visible = extract::load_visible_messages(rc.db, conversation_id).await?;
+    let ids: HashSet<&str> = target.msg_ids.iter().map(String::as_str).collect();
+    let msgs: Vec<ExtractMessage> = visible.iter().filter(|m| ids.contains(m.id.as_str())).cloned().collect();
+    if msgs.is_empty() {
+        sqlx::query("DELETE FROM memory_summaries WHERE id = ?").bind(chunk_id).execute(rc.db).await?;
+        return Ok(None);
+    }
+    let msgs = apply_prompt_regex(rc.regex, &visible, msgs);
+    let story = StoryRequest {
+        prev_rollup: idx.checked_sub(1).map(|i| rows[i].rollup.clone()).unwrap_or_default(),
+        fold: None,
+        profile_check: None,
+        chapters: None,
+        relations: None,
+        translate_to: rc.translate_to.clone(),
+    };
+    let value = summarize_only(rc, &ctx, &msgs, &story, cancel).await?;
+    let text = clean_text(value.get("summary"), MAX_SUMMARY_CHARS).ok_or_else(|| AppError::internal("모델이 요약을 비워 보냄"))?;
+    let (Some(first), Some(last)) = (msgs.first(), msgs.last()) else {
+        return Ok(None);
+    };
+    let new_ids: Vec<&str> = msgs.iter().map(|m| m.id.as_str()).collect();
+    sqlx::query(
+        "UPDATE memory_summaries SET text = ?, from_seq = ?, to_seq = ?, msg_ids = ?, tokens = ?, stale = 0, edited_by_user = 0, updated_at = ? WHERE id = ?",
+    )
+    .bind(&text)
+    .bind(first.seq)
+    .bind(last.seq)
+    .bind(serde_json::to_string(&new_ids).unwrap_or_else(|_| "[]".into()))
+    .bind((count_tokens(&text) + count_tokens(&target.rollup)) as i64)
+    .bind(now_ms())
+    .bind(chunk_id)
+    .execute(rc.db)
+    .await?;
+    let row = sqlx::query("SELECT * FROM memory_summaries WHERE id = ?")
+        .bind(chunk_id)
+        .fetch_one(rc.db)
+        .await?;
+    let saved = row_to_chunk(&row)?;
+    if let Some(lang) = &story.translate_to {
+        save_story_translations(rc.db, &value, &saved, false, lang).await;
+    }
+    Ok(Some(saved))
+}
+
 /// 롤업 고친 것 되돌리기 (한 단계)
 pub async fn undo_rollup(db: &SqlitePool, conversation_id: &str) -> Result<Option<SummaryChunk>> {
     let rows = list_chunks(db, conversation_id).await?;
@@ -1123,6 +1198,26 @@ mod tests {
         let rows = list_chunks(&pool, "conv1").await.unwrap();
         assert_eq!(delete_from(&pool, "conv1", Some(&rows[1].id)).await.unwrap(), 1);
         assert_eq!(list_chunks(&pool, "conv1").await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn editing_a_stale_chunk_puts_it_back_without_touching_later_ones() {
+        let pool = db().await;
+        let c = convo(12);
+        insert_chunk(&pool, "conv1", &c[0..4], "a", "").await.unwrap();
+        insert_chunk(&pool, "conv1", &c[4..8], "b", "").await.unwrap();
+        insert_chunk(&pool, "conv1", &c[8..12], "c", "R").await.unwrap();
+        mark_stale_for_message(&pool, "conv1", "m6").await.unwrap();
+        let rows = list_chunks(&pool, "conv1").await.unwrap();
+        assert_eq!(valid_prefix(&rows).len(), 1);
+        let saved = save_chunk_text(&pool, "conv1", &rows[1].id, "  b fixed  ").await.unwrap();
+        assert_eq!(saved.text, "b fixed");
+        assert!(!saved.stale);
+        let rows = list_chunks(&pool, "conv1").await.unwrap();
+        assert_eq!(valid_prefix(&rows).len(), 3);
+        assert_eq!(rows[2].text, "c");
+        assert!(save_chunk_text(&pool, "conv1", &rows[0].id, "   ").await.is_err());
+        assert!(save_chunk_text(&pool, "conv2", &rows[0].id, "x").await.is_err());
     }
 
     #[tokio::test]

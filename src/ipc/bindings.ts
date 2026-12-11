@@ -437,6 +437,10 @@ export const commands = {
 	resetMemorySummary: (conversationId: string, fromId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("reset_memory_summary", { conversationId, fromId }, options),
 	/**  줄거리(롤업) 직접 고치기 */
 	saveMemoryRollup: (conversationId: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize>("save_memory_rollup", { conversationId, text }, options),
+	/**  조각 요약 글 직접 고치기 (M85, 원문이 바뀐 조각이면 다시 유효로) */
+	saveMemoryChunkText: (conversationId: string, chunkId: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize>("save_memory_chunk_text", { conversationId, chunkId, text }, options),
+	/**  원문이 바뀐 조각 하나만 다시 요약 (M85, 뒤 조각은 그대로). 덮던 메시지가 다 사라졌으면 조각을 지우고 None */
+	resummarizeMemoryChunk: (conversationId: string, chunkId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize | null>("resummarize_memory_chunk", { conversationId, chunkId }, options),
 	/**  줄거리 고친 것 되돌리기 (한 단계) */
 	undoMemoryRollup: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize | null>("undo_memory_rollup", { conversationId }, options),
 	/**  특정 기억 노드의 변경 이력(`memory_node_revisions`) 조회 (5-P-4) */

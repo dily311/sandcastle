@@ -487,6 +487,61 @@ pub async fn save_memory_rollup(state: State<'_, AppState>, conversation_id: Str
     summarize::save_rollup(&state.db, &conversation_id, &text).await
 }
 
+/// 조각 요약 글 직접 고치기 (M85, 원문이 바뀐 조각이면 다시 유효로)
+#[tauri::command]
+#[specta::specta]
+pub async fn save_memory_chunk_text(state: State<'_, AppState>, conversation_id: String, chunk_id: String, text: String) -> Result<SummaryChunk> {
+    summarize::save_chunk_text(&state.db, &conversation_id, &chunk_id, &text).await
+}
+
+/// 원문이 바뀐 조각 하나만 다시 요약 (M85, 뒤 조각은 그대로). 덮던 메시지가 다 사라졌으면 조각을 지우고 None
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+#[specta::specta]
+pub async fn resummarize_memory_chunk(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ai: State<'_, Arc<AiService>>,
+    tasks: State<'_, Arc<TaskManager>>,
+    store: State<'_, Arc<MemoryStore>>,
+    app_settings: State<'_, SettingsState<AppSetting>>,
+    plugin_settings: State<'_, SettingsState<PluginSetting>>,
+    conversation_id: String,
+    chunk_id: String,
+) -> Result<Option<SummaryChunk>> {
+    plugins::require(&app, plugins::id::MEMORY_GRAPH)?;
+    let conv = crate::db::conversation::get_conversation(&state.db, &conversation_id).await?;
+    let setup = summary_setup(&conv, &app_settings, &plugin_settings)?;
+    if setup.profile_id.trim().is_empty() {
+        return Err(AppError::validation("기억을 만들 API를 먼저 고르세요 (대화 설정 또는 설정 > API 키)", None));
+    }
+    let (limit, preset_prompts) = crate::service::summary::hooks::preset_of(&state.db, &setup.preset_id).await;
+    let regex = crate::service::chat::regex_processor::RegexProcessor::for_conversation(&state.db, &conversation_id, Some(&setup.preset_id))
+        .await
+        .ok();
+    let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, extract::FEATURE, "조각 다시 요약", false).owner_ref(&conversation_id);
+    let app2 = app.clone();
+    tasks
+        .run_inline(job, |cancel| async move {
+            let rc = summarize::RunCtx {
+                db: &state.db,
+                store: &store,
+                ai: &ai,
+                profile_id: &setup.profile_id,
+                model: setup.model.as_deref(),
+                cfg: &setup.mg_cfg,
+                mem_cfg: &setup.mem_cfg,
+                story_now: setup.story_now.as_deref(),
+                preset: &preset_prompts,
+                context_limit: limit,
+                translate_to: summarize::translate_target(&app2, &setup.mg_cfg),
+                regex: regex.as_ref(),
+            };
+            summarize::resummarize_chunk(&rc, &conversation_id, &chunk_id, &cancel).await
+        })
+        .await
+}
+
 /// 줄거리 고친 것 되돌리기 (한 단계)
 #[tauri::command]
 #[specta::specta]
