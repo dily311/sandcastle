@@ -618,7 +618,7 @@ pub async fn generate_relations(rc: &RunCtx<'_>, conversation_id: &str, cancel: 
     }
 
     // 요약이 없는 대화는 최근 확정 메시지에서 바로 관계도를 만든다. 최근 40개·컨텍스트 예산 안으로 제한한다.
-    let confirmed = &visible[..extract::confirmed_len(&visible, rc.mem_cfg.confirm_tail)];
+    let confirmed = &visible[..extract::confirmed_len(&visible, rc.cfg.confirm_tail)];
     let mut msgs: Vec<ExtractMessage> = confirmed.iter().rev().take(CHUNK_MAX_MSGS).cloned().collect();
     msgs.reverse();
     let cap = chunk_cap_tokens(rc.context_limit);
