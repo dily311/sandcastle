@@ -442,54 +442,54 @@
 		{#if !editing && !live && !selecting}
 			<div class="actions sc-msg-actions" role="toolbar" aria-label={$_("msgItem.actionsAria", { values: { no } })}>
 				{#if readonly}
-					{#if !layout.narrow}<IconButton label={$_("msgItem.branchReadMenu")} size="sm" onclick={() => onbranch(msg)}><GitBranch /></IconButton>{/if}
-					<IconButton label={$_("msgItem.copyMenu")} size="sm" onclick={copy}><Copy /></IconButton>
-					<IconButton label={folded ? $_("msgItem.expand") : $_("msgItem.collapseVisual")} size="sm" onclick={toggleFold}>
+					{#if !layout.narrow}<IconButton label={$_("msgItem.branchReadMenu")} size="xs" onclick={() => onbranch(msg)}><GitBranch /></IconButton>{/if}
+					<IconButton label={$_("msgItem.copyMenu")} size="xs" onclick={copy}><Copy /></IconButton>
+					<IconButton label={folded ? $_("msgItem.expand") : $_("msgItem.collapseVisual")} size="xs" onclick={toggleFold}>
 						{#if folded}<ChevronsUpDown />{:else}<ChevronsDownUp />{/if}
 					</IconButton>
 					{#if layout.narrow}
-						<IconButton label={$_("msgItem.moreAria")} size="sm" onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); menuAt = { x: r.right, y: r.bottom + 4, align: "end" }; }}><Ellipsis /></IconButton>
+						<IconButton label={$_("msgItem.moreAria")} size="xs" onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); menuAt = { x: r.right, y: r.bottom + 4, align: "end" }; }}><Ellipsis /></IconButton>
 					{:else if plugins.on("tts")}
-						<IconButton label={speech.messageId === msg.id ? $_("msgItem.stopSpeak") : $_("msgItem.playAudio")} size="sm" disabled={speech.loading && speech.messageId === msg.id} onclick={say}>
+						<IconButton label={speech.messageId === msg.id ? $_("msgItem.stopSpeak") : $_("msgItem.playAudio")} size="xs" disabled={speech.loading && speech.messageId === msg.id} onclick={say}>
 							{#if speech.messageId === msg.id}<Square />{:else}<Volume2 />{/if}
 						</IconButton>
 					{/if}
 				{:else}
-				{#if !layout.narrow}<IconButton label={$_("msgItem.branchHere")} size="sm" onclick={() => onbranch(msg)}><GitBranch /></IconButton>{/if}
-				<IconButton label={$_("msgItem.copyMenu")} size="sm" onclick={copy}><Copy /></IconButton>
-				<IconButton label={$_("msgItem.editMenu")} size="sm" onclick={startEdit}><Pencil /></IconButton>
-				<IconButton label={folded ? $_("msgItem.expand") : $_("msgItem.collapseVisual")} size="sm" onclick={toggleFold}>
+				{#if !layout.narrow}<IconButton label={$_("msgItem.branchHere")} size="xs" onclick={() => onbranch(msg)}><GitBranch /></IconButton>{/if}
+				<IconButton label={$_("msgItem.copyMenu")} size="xs" onclick={copy}><Copy /></IconButton>
+				<IconButton label={$_("msgItem.editMenu")} size="xs" onclick={startEdit}><Pencil /></IconButton>
+				<IconButton label={folded ? $_("msgItem.expand") : $_("msgItem.collapseVisual")} size="xs" onclick={toggleFold}>
 					{#if folded}<ChevronsUpDown />{:else}<ChevronsDownUp />{/if}
 				</IconButton>
 				<!-- 좁은 화면: 나머지 동작은 메뉴로 (버튼이 많으면 화면 밖으로 나감) -->
 				{#if layout.narrow}
-					<IconButton label={$_("msgItem.moreAria")} size="sm" onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); menuAt = { x: r.right, y: r.bottom + 4, align: "end" }; }}><Ellipsis /></IconButton>
+					<IconButton label={$_("msgItem.moreAria")} size="xs" onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); menuAt = { x: r.right, y: r.bottom + 4, align: "end" }; }}><Ellipsis /></IconButton>
 				{:else}
-				<IconButton label={meta.chapter ? $_("msgItem.removeChapter") : $_("msgItem.startChapterTitle")} size="sm" onclick={chapter}>
+				<IconButton label={meta.chapter ? $_("msgItem.removeChapter") : $_("msgItem.startChapterTitle")} size="xs" onclick={chapter}>
 					{#if meta.chapter}<BookmarkX />{:else}<Bookmark />{/if}
 				</IconButton>
-				<IconButton label={meta.hidden ? $_("msgItem.showToAi") : $_("msgItem.hideFromAi")} size="sm" onclick={() => session.setHidden(msg, !meta.hidden)}>
+				<IconButton label={meta.hidden ? $_("msgItem.showToAi") : $_("msgItem.hideFromAi")} size="xs" onclick={() => session.setHidden(msg, !meta.hidden)}>
 					{#if meta.hidden}<Eye />{:else}<EyeOff />{/if}
 				</IconButton>
 				{#if isAi && isLast}
-					<IconButton label={$_("msgItem.regenFresh")} size="sm" disabled={session.busy} onclick={() => session.regenerate(false)}><RefreshCw /></IconButton>
-					<IconButton label={$_("msgItem.regenWithTitle")} size="sm" disabled={session.busy} onclick={regenerateWith}><Sparkles /></IconButton>
+					<IconButton label={$_("msgItem.regenFresh")} size="xs" disabled={session.busy} onclick={() => session.regenerate(false)}><RefreshCw /></IconButton>
+					<IconButton label={$_("msgItem.regenWithTitle")} size="xs" disabled={session.busy} onclick={regenerateWith}><Sparkles /></IconButton>
 				{/if}
 				{#if isAi}
-					<IconButton label={$_("msgItem.viewPrompt")} size="sm" onclick={() => onprompt(msg)}><FileSearch /></IconButton>
+					<IconButton label={$_("msgItem.viewPrompt")} size="xs" onclick={() => onprompt(msg)}><FileSearch /></IconButton>
 				{/if}
 				{#if plugins.on("translate")}
-					<IconButton label={translation ? (showOriginal ? $_("msgItem.showTrans") : $_("msgItem.showOrig")) : $_("msgItem.translateMenu")} size="sm" disabled={toolBusy === "translate"} onclick={translate}><Languages /></IconButton>
+					<IconButton label={translation ? (showOriginal ? $_("msgItem.showTrans") : $_("msgItem.showOrig")) : $_("msgItem.translateMenu")} size="xs" disabled={toolBusy === "translate"} onclick={translate}><Languages /></IconButton>
 				{/if}
 				{#if plugins.on("tts")}
-					<IconButton label={speech.messageId === msg.id ? $_("msgItem.stopSpeak") : $_("msgItem.readAloud")} size="sm" disabled={speech.loading && speech.messageId === msg.id} onclick={say}>
+					<IconButton label={speech.messageId === msg.id ? $_("msgItem.stopSpeak") : $_("msgItem.readAloud")} size="xs" disabled={speech.loading && speech.messageId === msg.id} onclick={say}>
 						{#if speech.messageId === msg.id}<Square />{:else}<Volume2 />{/if}
 					</IconButton>
 				{/if}
 				{#if plugins.on("imagegen") && isAi}
-					<IconButton label={$_("msgItem.drawScene")} size="sm" disabled={toolBusy === "draw"} onclick={draw}><ImagePlus /></IconButton>
+					<IconButton label={$_("msgItem.drawScene")} size="xs" disabled={toolBusy === "draw"} onclick={draw}><ImagePlus /></IconButton>
 				{/if}
-				<IconButton label={$_("common.delete")} size="sm" onclick={remove}><Trash2 /></IconButton>
+				<IconButton label={$_("common.delete")} size="xs" onclick={remove}><Trash2 /></IconButton>
 				{/if}
 				{/if}
 			</div>
