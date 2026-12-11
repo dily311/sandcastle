@@ -381,7 +381,7 @@
 		},
 		"cardAria": "일과와 수다스러움",
 		"noSchedule": "일과가 없음 — 바쁨 없이 바로 답함",
-		"editBtn": "일과 고치기",
+		"editBtn": "일과 수정",
 		"editTitle": "일과",
 		"editTitleOf": "{name}의 일과",
 		"personPickAria": "일과를 볼 인물 고르기",
@@ -423,7 +423,7 @@
 		"aiMakeTitle": "AI로 일과 만들기",
 		"dayPick": "요일 고르기",
 		"dayEmpty": "이 날은 일과가 없어 한가함",
-		"restorePrev": "AI가 고치기 전 일과로"
+		"restorePrev": "AI가 수정 전 일과로"
 	},
 	"phoneSns": {
 		"feedCount": "새로고침당 게시물 수",
@@ -445,7 +445,7 @@
 		"commentAria": "댓글",
 		"commentSend": "댓글 보내기",
 		"newTitle": "새 게시물",
-		"editTitle": "게시물 고치기",
+		"editTitle": "게시물 수정",
 		"publish": "올리기",
 		"addPhoto": "사진 고르기",
 		"removePhoto": "사진 빼기",
@@ -513,7 +513,7 @@
 		"searchPlaceholder": "제목·내용·판 검색…",
 		"newBtn": "스레드 세우기",
 		"newTitle": "새 스레드 세우기",
-		"editTitle": "스레드 고치기",
+		"editTitle": "스레드 수정",
 		"boardLabel": "판(게시판)",
 		"boardPlaceholder": "판 이름 (예: 잡담)",
 		"titleLabel": "스레드 제목",
@@ -552,7 +552,7 @@
 		"noChatYet": "아직 대화 없음",
 		"searchCharacter": "캐릭터 찾기",
 		"noCharacters": "추가할 캐릭터가 없어요",
-		"editCast": "출연진 고치기",
+		"editCast": "출연진 수정",
 		"castOffHere": "이 대화방에서 끄기",
 		"deleteChat": "폰 대화 지우기",
 		"notContact": "연락처에 없음 (이름 중복 또는 비활성화됨)"

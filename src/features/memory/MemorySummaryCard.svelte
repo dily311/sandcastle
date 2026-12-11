@@ -281,7 +281,7 @@
 		{/if}
 
 		{#if last}
-			<details class="rollup" open>
+			<details class="rollup">
 				<summary>
 					<span class="lbl">{$_("memoryStory.rollupLabel")}</span>
 					<span class="preview">{shownText(last.rollup.trim() || last.text)}</span>

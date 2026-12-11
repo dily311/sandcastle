@@ -342,6 +342,8 @@
 				<div class="clock"><b>{clock}</b><span>{dateLabel}</span>{#if phone.isCharacterPhone}<em class="whose">{$_("phoneUi.ownerPhoneLabel", { values: { name: owner.name } })}</em>{/if}</div>
 				<!-- 메시지·연락처·설정은 아래 독에만 (실제 폰처럼, M96-2) -->
 				<div class="apps">
+					<button class="app" aria-label={$_("phoneUi.appMessages")} onclick={() => go("messages")}><span class="ic msg"><MessageCircle />{#if phone.unread}<i>{phone.unread}</i>{/if}</span>{$_("phoneUi.appMessages")}</button>
+					<button class="app" aria-label={$_("phoneUi.appContacts")} onclick={() => go("contacts")}><span class="ic contact"><Contact /></span>{$_("phoneUi.appContacts")}</button>
 					<button class="app" onclick={() => go("photos")}><span class="ic photos"><ImageIcon /></span>{$_("phoneUi.appPhotos")}</button>
 					{#if plugins.on("schedule")}<button class="app" onclick={() => go("calendar")}><span class="ic calendar"><CalendarDays /></span>{$_("phoneUi.appCalendar")}</button>{/if}
 					{#if plugins.on("imagegen")}<button class="app" onclick={() => go("camera")}><span class="ic camera"><Camera /></span>{$_("phoneUi.appCamera")}</button>{/if}
@@ -354,10 +356,6 @@
 						</span>{$_("phoneX.appName")}
 					</button>
 					<button class="app" onclick={() => go("internet")}><span class="ic internet"><Globe /></span>{$_("phoneThreadic.appName")}</button>
-				</div>
-				<div class="dock">
-					<button class="app" aria-label={$_("phoneUi.appMessages")} onclick={() => go("messages")}><span class="ic msg"><MessageCircle />{#if phone.unread}<i>{phone.unread}</i>{/if}</span>{$_("phoneUi.appMessages")}</button>
-					<button class="app" aria-label={$_("phoneUi.appContacts")} onclick={() => go("contacts")}><span class="ic contact"><Contact /></span>{$_("phoneUi.appContacts")}</button>
 					<button class="app" aria-label={$_("phoneUi.appSettings")} onclick={() => go("settings")}><span class="ic set"><Settings /></span>{$_("phoneUi.appSettings")}</button>
 				</div>
 			</div>
@@ -809,16 +807,7 @@
 	.internet {
 		background: linear-gradient(135deg, #38bdf8, #2563eb 65%, #1d4ed8);
 	}
-	.dock {
-		margin-top: auto;
-		display: flex;
-		justify-content: space-around;
-		padding: 12px;
-		border-radius: 30px;
-		background: rgb(255 255 255 / 0.25);
-		backdrop-filter: blur(12px);
-	}
-
+	
 	/* ---- 설정 앱 ---- */
 	.settings {
 		flex: 1;

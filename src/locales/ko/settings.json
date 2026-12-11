@@ -1273,7 +1273,7 @@
 			"utilBadgePreset": "프리셋",
 			"utilPromptAria": "{label} 프롬프트",
 			"utilClearAria": "비우기 ({from} 값을 따름)",
-			"utilCopyAria": "{from} 값을 복사해 고치기",
+			"utilCopyAria": "{from} 값을 복사해 수정",
 			"utilSlotChatImages": "캐릭터 에셋",
 			"utilSlotAutoImage": "이미지 자동 생성",
 			"utilSlotMultiChar": "다인봇",

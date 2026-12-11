@@ -177,8 +177,6 @@
 				{/snippet}
 				{#snippet badges()}
 					{#if !m.enabled}<Badge>{$_("cast.offBadge")}</Badge>{/if}
-					{#if pics.length}<Badge>{$_("cast.picsBadge", { values: { count: pics.length } })}</Badge>{/if}
-					<ScheduleDot characterId={scheduleKey("cast", m.id)} compact />
 				{/snippet}
 			</ItemCard>
 		{/each}

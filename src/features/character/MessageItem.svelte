@@ -777,16 +777,7 @@
 			pointer-events: auto;
 		}
 	}
-	.user {
-		border-left: 3px solid var(--accent);
-		border-radius: 0 var(--radius-md) var(--radius-md) 0;
-		background: var(--accent-soft);
-	}
-	@media (hover: hover) and (pointer: fine) {
-		.user:hover {
-			background: var(--accent-soft-hover);
-		}
-	}
+
 	.hidden {
 		opacity: 0.6;
 		outline: 1px dashed var(--border-strong);
