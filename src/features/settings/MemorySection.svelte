@@ -352,16 +352,6 @@
 							onchange={(e) => save("memoryGraph", { recallQuotes: e.currentTarget.value as "off" | "important" | "all" })}
 						/>
 					</Row>
-					{#if plugins.on("translate")}
-						<Row label={$_("settings.memoryGraphSec.translateSummary")} desc={$_("settings.memoryGraphSec.translateSummaryDesc")} nowrap>
-							<Switch
-								checked={mg.translateSummary}
-								label={$_("settings.memoryGraphSec.translateSummary")}
-								hideLabel
-								onchange={(v) => save("memoryGraph", { translateSummary: v })}
-							/>
-						</Row>
-					{/if}
 					<Row label={$_("settings.memoryGraphSec.confirmTail")} desc={$_("settings.memoryGraphSec.confirmTailDesc")}>
 						<Input
 							type="number"

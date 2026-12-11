@@ -3221,27 +3221,6 @@ async fn event_status_is_stored_and_shown_with_time() {
     );
 }
 
-#[tokio::test]
-async fn summary_translation_fields_and_cache() {
-    let db = setup_db().await;
-    let mut schema = super::extract::extraction_schema(false);
-    super::extract::add_translate_fields(&mut schema);
-    let props = &schema.schema["properties"];
-    assert!(props.get("summaryTranslated").is_some() && props.get("rollupTranslated").is_some());
-    assert!(props["actions"]["items"]["properties"].get("contentTranslated").is_some());
-
-    let n = repo::create_node(&db, chat_input("conv1", "Yuna likes coffee")).await.unwrap();
-    let value = serde_json::json!({ "actions": [
-        { "action": "create", "content": "Yuna likes coffee", "contentTranslated": "유나는 커피를 좋아한다" },
-        { "action": "create", "content": "Not saved", "contentTranslated": "저장 안 됨" }
-    ]});
-    super::extract::save_content_translations(&db, &value, &[n], "한국어").await;
-    let got = crate::db::translation::get_translations_batch(&db, &["Yuna likes coffee".into(), "Not saved".into()], "한국어")
-        .await
-        .unwrap();
-    assert_eq!(got, vec![Some("유나는 커피를 좋아한다".to_string()), None]);
-}
-
 fn turn_msg(id: &str, seq: i64, content: &str) -> extract::ExtractMessage {
     extract::ExtractMessage {
         id: id.into(),

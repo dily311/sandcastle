@@ -1140,8 +1140,6 @@ export type AppPrompts_Deserialize = {
 	phoneGroupChat?: PromptSlot,
 	/**  폰 단체 채팅방에서 나를 뺐을 때 (M69): 멤버끼리 대화하고 나는 읽기만 ({{names}}·{{user}}, 영어 기본값) */
 	phoneGroupWatch?: PromptSlot,
-	/**  메모리 요약과 번역을 한 번에 (M72): 요약·줄거리·기억 줄의 번역 칸 지시 ({{lang}}, 영어 기본값) */
-	memorySummaryTranslate?: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary?: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
@@ -1255,8 +1253,6 @@ export type AppPrompts_Serialize = {
 	phoneGroupChat: PromptSlot,
 	/**  폰 단체 채팅방에서 나를 뺐을 때 (M69): 멤버끼리 대화하고 나는 읽기만 ({{names}}·{{user}}, 영어 기본값) */
 	phoneGroupWatch: PromptSlot,
-	/**  메모리 요약과 번역을 한 번에 (M72): 요약·줄거리·기억 줄의 번역 칸 지시 ({{lang}}, 영어 기본값) */
-	memorySummaryTranslate: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
@@ -4669,8 +4665,6 @@ export type MemoryGraphSetting_Deserialize = {
 	summaryEvery?: number,
 	/**  회상 노드에 근거 원문 인용을 붙이는 범위 */
 	recallQuotes?: RecallQuoteMode,
-	/**  요약하면서 번역도 같은 응답으로 받기 (M72, 기본 꺼짐 — 번역 플러그인이 켜졌을 때만, 번역 캐시에 넣어 메모리 탭 번역 보기가 바로 보임) */
-	translateSummary?: boolean,
 	/**  요약된 뒤에도 원문으로 남길 최근 메시지 수 (M81, 0..=40, 기본 8). 요약이 막 돈 직후에도 직전 장면의 말투·감정선이 원문으로 남는다 */
 	keepRawMessages?: number,
 	/**  줄거리 블록 아래에 지금 유효한 장소·물건 기억을 '지금 상태'로 붙이기 (M86, 기본 꺼짐) */
@@ -4699,8 +4693,6 @@ export type MemoryGraphSetting_Serialize = {
 	summaryEvery: number,
 	/**  회상 노드에 근거 원문 인용을 붙이는 범위 */
 	recallQuotes: RecallQuoteMode,
-	/**  요약하면서 번역도 같은 응답으로 받기 (M72, 기본 꺼짐 — 번역 플러그인이 켜졌을 때만, 번역 캐시에 넣어 메모리 탭 번역 보기가 바로 보임) */
-	translateSummary: boolean,
 	/**  요약된 뒤에도 원문으로 남길 최근 메시지 수 (M81, 0..=40, 기본 8). 요약이 막 돈 직후에도 직전 장면의 말투·감정선이 원문으로 남는다 */
 	keepRawMessages: number,
 	/**  줄거리 블록 아래에 지금 유효한 장소·물건 기억을 '지금 상태'로 붙이기 (M86, 기본 꺼짐) */

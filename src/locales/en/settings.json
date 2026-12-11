@@ -1335,8 +1335,7 @@
 			"utilSlotSnsLinkMessenger": "SNS activity (for messenger replies)",
 			"utilSlotPhoneMessageTimes": "Messenger send times",
 			"utilSlotPhoneGroupChat": "Phone group chat rule",
-			"utilSlotPhoneGroupWatch": "Phone group chat rule (without me)",
-			"utilSlotMemorySummaryTranslate": "Translate along with memory summary"
+			"utilSlotPhoneGroupWatch": "Phone group chat rule (without me)"
 		},
 		"presetEditor": {
 			"markerCharDesc": "Character Description",
@@ -1975,8 +1974,6 @@
 			"stateSnapshotDesc": "Sends the place and item memories that still hold (up to the 12 most recent) as 'Current state' below the story block. It helps the model remember where everyone is and what they have, but uses more tokens.",
 			"recallQuotes": "Recall source quotes",
 			"recallQuotesDesc": "Attach the original line a recalled memory came from.",
-			"translateSummary": "Translate while summarizing",
-			"translateSummaryDesc": "Get translations in the same response when memories are made, so the memory tab's translated view shows them without a separate call. Longer output costs a little more.",
 			"quotesOff": "Off",
 			"quotesImportant": "Important only",
 			"quotesAll": "All",

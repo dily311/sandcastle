@@ -506,7 +506,6 @@ pub async fn resummarize_chunk(rc: &RunCtx<'_>, conversation_id: &str, chunk_id:
         profile_check: None,
         chapters: None,
         relations_check: None,
-        translate_to: rc.translate_to.clone(),
     };
     let value = summarize_only(rc, &ctx, &msgs, &story, cancel).await?;
     let text = clean_text(value.get("summary"), MAX_SUMMARY_CHARS).ok_or_else(|| AppError::internal("모델이 요약을 비워 보냄"))?;
@@ -531,9 +530,6 @@ pub async fn resummarize_chunk(rc: &RunCtx<'_>, conversation_id: &str, chunk_id:
         .fetch_one(rc.db)
         .await?;
     let saved = row_to_chunk(&row)?;
-    if let Some(lang) = &story.translate_to {
-        save_story_translations(rc.db, &value, &saved, false, lang).await;
-    }
     Ok(Some(saved))
 }
 
@@ -735,8 +731,6 @@ pub struct RunCtx<'a> {
     pub preset: &'a PresetPrompts,
     /// 프리셋 컨텍스트 한도 (조각 크기)
     pub context_limit: usize,
-    /// 번역도 함께 받을 언어 (M72, `translate_target`)
-    pub translate_to: Option<String>,
     /// 요약·추출 입력에도 대화와 같은 프롬프트용 정규식을 거친다 (M83, 간단 요약과 같음)
     pub regex: Option<&'a crate::service::chat::regex_processor::RegexProcessor>,
 }
@@ -759,23 +753,6 @@ fn apply_prompt_regex(
             m
         })
         .collect()
-}
-
-/// 요약하면서 함께 번역할 언어 (M72): 기억 설정의 스위치와 번역 플러그인이 모두 켜졌고, 번역 언어가 영어가 아닐 때만
-pub fn translate_target(app: &tauri::AppHandle, cfg: &MemoryGraphSetting) -> Option<String> {
-    use tauri::Manager;
-    if !cfg.translate_summary || !crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::TRANSLATE) {
-        return None;
-    }
-    let app_lang = app
-        .try_state::<crate::sys::settings::SettingsState<crate::models::settings::AppSetting>>()
-        .and_then(|s| s.0.lock().ok().map(|a| a.language.clone()))
-        .unwrap_or_default();
-    let lang = app
-        .try_state::<crate::sys::settings::SettingsState<crate::models::settings::PluginSetting>>()
-        .and_then(|s| s.0.lock().ok().map(|p| p.translate.effective_target_lang(&app_lang)))?;
-    let l = lang.trim().to_lowercase();
-    (!l.is_empty() && !l.starts_with("english") && !l.starts_with("en") && l != "영어").then_some(lang)
 }
 
 /// 지금 상태 (조각·남은 메시지)
@@ -1032,10 +1009,6 @@ async fn summarize_only(
     if story.profile_check.is_some() {
         extract::add_profile_check_field(&mut schema);
     }
-    if story.translate_to.is_some() {
-        extract::add_translate_fields(&mut schema);
-        prompt.chat_options.max_tokens = prompt.chat_options.max_tokens.map(|t| t + extract::TRANSLATE_EXTRA_OUTPUT_TOKENS);
-    }
     let res = rc
         .ai
         .generate_structured(
@@ -1049,19 +1022,6 @@ async fn summarize_only(
         )
         .await?;
     Ok(res.value)
-}
-
-/// 같은 응답으로 받은 요약·롤업 번역을 번역 캐시에 넣는다 (M72). 롤업은 이번에 새로 쓴 것만
-async fn save_story_translations(db: &SqlitePool, value: &Value, saved: &SummaryChunk, rollup_written: bool, lang: &str) {
-    let pick = |k: &str| value.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-    if let Some(tr) = pick("summaryTranslated") {
-        let _ = crate::db::translation::put_translation(db, saved.text.trim(), lang, tr).await;
-    }
-    if rollup_written && pick("rollup").is_some() {
-        if let Some(tr) = pick("rollupTranslated") {
-            let _ = crate::db::translation::put_translation(db, saved.rollup.trim(), lang, tr).await;
-        }
-    }
 }
 
 /// 조각 하나를 처리한다. 처리할 조각이 없으면 None
@@ -1096,7 +1056,6 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
         profile_check: crate::service::memory::profile::check_instruction(&ctx.character_name, &ctx.persona_name, rc.preset),
         chapters: crate::service::memory::chapters::request(rc.preset, crate::service::memory::chapters::OutputFormat::Json),
         relations_check: crate::service::memory::relations::check_request(rc.preset, prev_relations),
-        translate_to: rc.translate_to.clone(),
     };
 
     let mut report = SummaryRunReport::default();
@@ -1158,9 +1117,6 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
                 None => story.prev_rollup.clone(),
             };
             let saved = insert_chunk(rc.db, conversation_id, &chunk, &text, &rollup).await?;
-            if let Some(lang) = &story.translate_to {
-                save_story_translations(rc.db, &value, &saved, story.fold.is_some(), lang).await;
-            }
             // 관계도는 바뀌었다고 했을 때만 따로 받는다 (M91). 실패해도 조각은 남고 자동으로 다시 시도하지 않는다
             if story.relations_check.is_some() && crate::service::memory::relations::changed_in(&value) {
                 if let Err(e) = update_relations(rc, &ctx, &chunk, prev_relations, &saved.id, cancel).await {

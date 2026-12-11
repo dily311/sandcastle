@@ -178,7 +178,6 @@ pub fn after_response(app: &AppHandle, conv: &Conversation, fallback_api_profile
                     story_now: story_now.as_deref(),
                     preset: &preset_prompts,
                     context_limit: limit,
-                    translate_to: summarize::translate_target(&notify_app, &mg_cfg),
                     regex: regex.as_ref(),
                 };
                 summarize::run_all(&rc, &run_id, every, MAX_CHUNKS_PER_RUN, &cancel, |r| {

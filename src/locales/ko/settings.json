@@ -1335,8 +1335,7 @@
 			"utilSlotSnsLinkMessenger": "SNS 활동 (메신저 답장 시 참조)",
 			"utilSlotPhoneMessageTimes": "메신저 보낸 시각 안내",
 			"utilSlotPhoneGroupChat": "폰 단체 채팅방 지시",
-			"utilSlotPhoneGroupWatch": "폰 단체 채팅방 지시 (나를 뺀 방)",
-			"utilSlotMemorySummaryTranslate": "메모리 요약과 함께 번역 받기 지시"
+			"utilSlotPhoneGroupWatch": "폰 단체 채팅방 지시 (나를 뺀 방)"
 		},
 		"presetEditor": {
 			"markerCharDesc": "캐릭터 설명",
@@ -1975,8 +1974,6 @@
 			"stateSnapshotDesc": "지금 유효한 장소·물건 기억(최근 것 최대 12개)을 줄거리 블록 아래에 '지금 상태'로 함께 보냅니다. 어디에 있고 무엇을 가졌는지 잊지 않게 돕지만 토큰이 늘어납니다.",
 			"recallQuotes": "회상 근거 원문",
 			"recallQuotesDesc": "떠올린 기억 아래에 근거가 된 원문 한 줄을 붙입니다.",
-			"translateSummary": "요약하면서 번역도 받기",
-			"translateSummaryDesc": "기억을 만들 때 같은 응답에 번역도 함께 받아 두어, 메모리 탭의 번역 보기가 따로 번역하지 않고 바로 보입니다. 출력이 길어져 요금이 조금 늡니다.",
 			"quotesOff": "끄기",
 			"quotesImportant": "중요한 기억만",
 			"quotesAll": "모두",

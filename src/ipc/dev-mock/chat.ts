@@ -162,7 +162,6 @@ let pluginSetting = {
 		autoExtract: false,
 		summaryEvery: 10,
 		recallQuotes: "important" as "off" | "important" | "all",
-		translateSummary: false,
 		keepRawMessages: 8,
 		stateSnapshot: false,
 		thresholds: {

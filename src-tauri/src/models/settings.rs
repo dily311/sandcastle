@@ -842,8 +842,6 @@ pub struct MemoryGraphSetting {
     pub summary_every: u32,
     /// 회상 노드에 근거 원문 인용을 붙이는 범위
     pub recall_quotes: RecallQuoteMode,
-    /// 요약하면서 번역도 같은 응답으로 받기 (M72, 기본 꺼짐 — 번역 플러그인이 켜졌을 때만, 번역 캐시에 넣어 메모리 탭 번역 보기가 바로 보임)
-    pub translate_summary: bool,
     /// 요약된 뒤에도 원문으로 남길 최근 메시지 수 (M81, 0..=40, 기본 8). 요약이 막 돈 직후에도 직전 장면의 말투·감정선이 원문으로 남는다
     pub keep_raw_messages: u32,
     /// 줄거리 블록 아래에 지금 유효한 장소·물건 기억을 '지금 상태'로 붙이기 (M86, 기본 꺼짐)
@@ -885,7 +883,6 @@ impl Default for MemoryGraphSetting {
             local_embed: crate::adapter::local_embed::LocalEmbedConfig::default(),
             summary_every: 10,
             recall_quotes: RecallQuoteMode::Important,
-            translate_summary: false,
             keep_raw_messages: 8,
             state_snapshot: false,
         }
@@ -1069,8 +1066,6 @@ pub struct AppPrompts {
     pub phone_group_chat: PromptSlot,
     /// 폰 단체 채팅방에서 나를 뺐을 때 (M69): 멤버끼리 대화하고 나는 읽기만 ({{names}}·{{user}}, 영어 기본값)
     pub phone_group_watch: PromptSlot,
-    /// 메모리 요약과 번역을 한 번에 (M72): 요약·줄거리·기억 줄의 번역 칸 지시 ({{lang}}, 영어 기본값)
-    pub memory_summary_translate: PromptSlot,
     /// 엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만
     pub peek_summary: PromptSlot,
     /// 연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약)

@@ -425,7 +425,6 @@ pub async fn run_memory_summary(
                 story_now: setup.story_now.as_deref(),
                 preset: &preset_prompts,
                 context_limit: limit,
-                translate_to: summarize::translate_target(&app2, &setup.mg_cfg),
                 regex: regex.as_ref(),
             };
             summarize::run_all(&rc, &conversation_id, 1, usize::MAX, &cancel, |r| {
@@ -520,7 +519,6 @@ pub async fn resummarize_memory_chunk(
         .await
         .ok();
     let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, extract::FEATURE, "조각 다시 요약", false).owner_ref(&conversation_id);
-    let app2 = app.clone();
     tasks
         .run_inline(job, |cancel| async move {
             let rc = summarize::RunCtx {
@@ -534,7 +532,6 @@ pub async fn resummarize_memory_chunk(
                 story_now: setup.story_now.as_deref(),
                 preset: &preset_prompts,
                 context_limit: limit,
-                translate_to: summarize::translate_target(&app2, &setup.mg_cfg),
                 regex: regex.as_ref(),
             };
             summarize::resummarize_chunk(&rc, &conversation_id, &chunk_id, &cancel).await
@@ -567,7 +564,6 @@ pub async fn rewrite_memory_rollup(
         .await
         .ok();
     let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, extract::FEATURE, "줄거리 다시 쓰기", false).owner_ref(&conversation_id);
-    let app2 = app.clone();
     tasks
         .run_inline(job, |cancel| async move {
             let rc = summarize::RunCtx {
@@ -581,7 +577,6 @@ pub async fn rewrite_memory_rollup(
                 story_now: setup.story_now.as_deref(),
                 preset: &preset_prompts,
                 context_limit: limit,
-                translate_to: summarize::translate_target(&app2, &setup.mg_cfg),
                 regex: regex.as_ref(),
             };
             summarize::rewrite_rollup(&rc, &conversation_id, &cancel).await
