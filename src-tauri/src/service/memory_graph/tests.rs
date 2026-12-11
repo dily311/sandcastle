@@ -3663,3 +3663,45 @@ async fn subject_type_tags_lines_slows_decay_and_builds_state_block() {
     );
     assert!(crate::service::memory_graph::summarize::state_block("[State]", &[]).is_none());
 }
+
+#[tokio::test]
+async fn recall_lifts_memories_of_the_kind_named_in_the_scene() {
+    // 장면에 장소 이름이 직접 나오면 다른 장소 기억이 같은 점수의 인물 기억보다 먼저 (M88)
+    use super::recall;
+    use std::collections::HashMap;
+    let db = setup_db().await;
+    let now = chrono::Utc::now().timestamp_millis();
+    let mk = |content: &str, kw: &str, subject: MemorySubjectType| {
+        let mut i = chat_input("conv1", content);
+        i.keywords = vec![kw.to_string()];
+        i.subject_type = subject;
+        i
+    };
+    let a = repo::create_node(&db, mk("오두막은 숲 가장자리에 있다", "오두막", MemorySubjectType::Place))
+        .await
+        .unwrap();
+    let b = repo::create_node(&db, mk("호수는 마을 북쪽에 있다", "호수", MemorySubjectType::Place))
+        .await
+        .unwrap();
+    let c = repo::create_node(&db, mk("민수는 친절하다", "민수", MemorySubjectType::Person)).await.unwrap();
+    let mut vecs = HashMap::new();
+    vecs.insert(a.id.clone(), vec![0.7_f32, 0.714_f32]);
+    vecs.insert(b.id.clone(), vec![0.65_f32, 0.76_f32]);
+    vecs.insert(c.id.clone(), vec![0.65_f32, 0.76_f32]);
+    let q = vec![1.0_f32, 0.0_f32];
+    let out = recall::rank_and_select(
+        "오두막 앞에서 쉬자",
+        &[c.clone(), b.clone(), a.clone()],
+        &vecs,
+        Some(&q),
+        &[],
+        &EmbeddingThresholds::default(),
+        5,
+        1500,
+        now,
+    );
+    let ids: Vec<&str> = out.meta.hits.iter().map(|h| h.node_id.as_str()).collect();
+    let (pb, pc) = (ids.iter().position(|i| *i == b.id).unwrap(), ids.iter().position(|i| *i == c.id).unwrap());
+    assert_eq!(ids[0], a.id);
+    assert!(pb < pc, "{ids:?}");
+}

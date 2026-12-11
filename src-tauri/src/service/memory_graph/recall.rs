@@ -72,6 +72,10 @@ const RELATIVE_MARGIN_SMALL: f32 = 0.25;
 const MMR_LAMBDA: f32 = 0.75;
 /// 이미 고른 것과 주제 종류가 같으면 더하는 중복도 (M86) — 같은 장소·물건 기억만 줄줄이 나오지 않게
 const SAME_SUBJECT_REDUNDANCY: f32 = 0.15;
+/// 장면에 이름이 직접 나온 것으로 볼 키워드 일치 점수 (M88)
+const SCENE_KEYWORD_MIN: f32 = 0.45;
+/// 장면에 나온 종류(인물·장소 등)와 같은 종류인 기억에 더하는 점수 (M88)
+const SCENE_SUBJECT_BONUS: f32 = 0.08;
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -416,6 +420,13 @@ pub fn rank_and_select_with_header(
     }
 
     // 3단계: 게이트 통과 후보 안에서만 salience로 순위 조정
+    // 장면에 이름이 직접 나온(키워드 강한 일치) 기억의 종류는 지금 장면의 종류로 보고 같은 종류에 조금 더한다 (M88)
+    let scene_subjects: HashSet<MemorySubjectType> = filtered
+        .iter()
+        .filter(|&&(_, _, kw, _)| kw >= SCENE_KEYWORD_MIN)
+        .map(|&(idx, ..)| active_candidates[idx].subject_type)
+        .filter(|t| !matches!(t, MemorySubjectType::Event | MemorySubjectType::Unknown))
+        .collect();
     let mut scored: Vec<ScoredCandidate> = filtered
         .into_iter()
         .map(|(idx, cos, kw, rel)| {
@@ -425,7 +436,12 @@ pub fn rank_and_select_with_header(
             // 과거 질의에서는 종료된 과거 사실에 약간의 보너스를, 현재 질의에서는 현재 사실 우선
             let is_past = clock.ended(&node);
             let temporal_bonus = if asks_past && is_past { 0.08 } else { 0.0 };
-            let final_score = norm_rel * 0.70 + salience * 0.30 + temporal_bonus;
+            let scene_bonus = if scene_subjects.contains(&node.subject_type) {
+                SCENE_SUBJECT_BONUS
+            } else {
+                0.0
+            };
+            let final_score = norm_rel * 0.70 + salience * 0.30 + temporal_bonus + scene_bonus;
             ScoredCandidate {
                 node,
                 cosine_sim: cos,
