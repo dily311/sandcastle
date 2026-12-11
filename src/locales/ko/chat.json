@@ -1217,6 +1217,7 @@
 		"mgBoardRebuildDone": "{count}개 기억의 검색 데이터를 다시 만들도록 등록했습니다",
 		"mgBoardGhostTitle": "수정 제안",
 		"mgBoardEmpty": "비어 있음",
+		"mgBoardAllEmpty": "아직 장기기억이 없음. 메모리 탭의 \"지금 정리\"로 대화를 정리하면 여기에 종류별로 모임",
 		"mgBoardDropHere": "여기에 놓기",
 		"mgFilterTypeAria": "기억 종류",
 		"mgRevLabel": "{rev}번째 버전",

@@ -1217,6 +1217,7 @@
 		"mgBoardRebuildDone": "Queued {count} memories to rebuild search data",
 		"mgBoardGhostTitle": "Proposed update",
 		"mgBoardEmpty": "Empty",
+		"mgBoardAllEmpty": "No long-term memories yet. Use \"Organize now\" in the Memory tab and they will gather here by kind.",
 		"mgBoardDropHere": "Drop here",
 		"mgFilterTypeAria": "Memory type",
 		"mgRevLabel": "Version {rev}",

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { titlebarHidden } from "./chrome";
 	import { edgeOf, swipeOf } from "./gesture";
 	import { announcer } from "$shared/stores/announce.svelte";
 	import { shortcuts } from "./shortcuts.svelte";
@@ -54,11 +55,7 @@
 		setTimeout(() => el.remove(), 200);
 	}
 
-	// 게임 플레이 화면은 집중 모드(사이드바 숨김)일 때만(M50-4, 모바일은 늘), 모바일 폰 화면은 몰입을 위해 앱 타이틀바를 숨김
-	const hideTitlebar = $derived(
-		(nav.current.page === "game" && !!nav.current.sessionId && (layout.mobile || !layout.sidebar)) ||
-			(layout.mobile && nav.current.page === "phone"),
-	);
+	const hideTitlebar = $derived(titlebarHidden());
 
 	// 모바일: 다른 화면으로 가면 서랍과 패널 시트를 닫고 숨긴 헤더를 복구
 	$effect(() => {

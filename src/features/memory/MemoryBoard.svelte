@@ -31,6 +31,8 @@
 
 	let dialogEl = $state<HTMLDivElement | null>(null);
 	let nodes = $state<MemoryNode[]>([]);
+	/** 처음 불러오기 전에는 "기억 없음" 안내를 띄우지 않음 */
+	let loaded = $state(false);
 	let rebuilding = $state(false);
 	let dragging = $state<MemoryNode | null>(null);
 	let dropTarget = $state<MemorySubjectType | null>(null);
@@ -87,6 +89,7 @@
 	/** 목록 필터와 상관없이 이 대화와 이어진 대화(대화방 폰 ↔ 호스트)의 기억 전부 */
 	async function load() {
 		nodes = await call(commands.listMemoryGraphNodes(conversationId, null, null), { ...src, silent: true }).catch(() => [] as MemoryNode[]);
+		loaded = true;
 	}
 	async function refreshBoth() {
 		await Promise.all([load(), onchanged()]);
@@ -313,6 +316,9 @@
 				{/if}
 			{/if}
 		</div>
+	{:else if loaded && nodes.length === 0}
+		<!-- 기억이 하나도 없으면 빈 칸 다섯 줄 대신 안내 하나 (M96-6) -->
+		<p class="board-empty">{$_("extraTools.mgBoardAllEmpty")}</p>
 	{:else}
 	<div class="board">
 		{#each BOARD_COLUMNS as col (col)}
@@ -610,5 +616,13 @@
 		display: flex;
 		justify-content: flex-end;
 		gap: var(--space-2);
+	}
+	.board-empty {
+		flex: 1;
+		display: grid;
+		place-items: center;
+		padding: var(--space-6);
+		color: var(--text-muted);
+		text-align: center;
 	}
 </style>
