@@ -5,7 +5,7 @@
 	import { _ } from "svelte-i18n";
 	import { Copy, X } from "@lucide/svelte";
 	import type { AppPrompts_Serialize as AppPrompts, PromptSlot } from "$ipc/bindings";
-	import { Badge, IconButton, Textarea } from "$shared/ui";
+	import { Badge, IconButton, Select, Textarea } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { current, ensureLoaded } from "./pluginSettingForm.svelte";
 
@@ -66,6 +66,16 @@
 		if (chosen) return { text: chosen, from: $_("settings.more3.utilFromGlobal") };
 		return { text: defaults?.[key]?.items[0]?.text ?? "", from: $_("settings.more3.utilFromDefault") };
 	}
+	/** 설정 > 앱 프롬프트에서 이 슬롯에 추가해 둔 글들 (기본값 포함). 골라서 바로 이 프리셋 글로 넣음 (M97-14) */
+	function variants(key: keyof AppPrompts): { value: string; label: string }[] {
+		const slot = (current()?.prompts as AppPrompts | undefined)?.[key] as PromptSlot | undefined;
+		return (slot?.items ?? []).filter((v) => v.text.trim()).map((v) => ({ value: v.id, label: v.name || v.id }));
+	}
+	function pick(key: keyof AppPrompts, id: string) {
+		const slot = (current()?.prompts as AppPrompts | undefined)?.[key] as PromptSlot | undefined;
+		const text = slot?.items.find((v) => v.id === id)?.text;
+		if (text) set(key, text);
+	}
 	function set(key: string, text: string) {
 		const next = { ...value };
 		if (text.trim()) next[key] = text;
@@ -78,6 +88,7 @@
 	{#each SLOTS as s (s.key)}
 		{@const own = !!value[s.key]?.trim()}
 		{@const fb = fallback(s.key)}
+		{@const vs = variants(s.key)}
 		<details class="slot sc-preset-util">
 			<summary>
 				<span class="nm">{s.label}</span>
@@ -88,6 +99,19 @@
 				<div class="tools">
 					<code>{s.vars}</code>
 					<span class="sp"></span>
+					{#if vs.length > 1}
+						<Select
+							class="pick"
+							value=""
+							options={vs}
+							placeholder={$_("settings.more3.utilPickPlaceholder")}
+							aria-label={$_("settings.more3.utilPickAria", { values: { label: s.label } })}
+							onchange={(e) => {
+								pick(s.key, e.currentTarget.value);
+								e.currentTarget.value = "";
+							}}
+						/>
+					{/if}
 					{#if own}
 						<IconButton label={$_("settings.more3.utilClearAria", { values: { from: fb.from } })} size="sm" onclick={() => set(s.key, "")}><X /></IconButton>
 					{:else}
@@ -140,5 +164,9 @@
 	}
 	.sp {
 		flex: 1;
+	}
+	.tools :global(.pick) {
+		width: auto;
+		max-width: 200px;
 	}
 </style>

@@ -1274,6 +1274,8 @@
 			"utilPromptAria": "{label} prompt",
 			"utilClearAria": "Clear (inherit {from})",
 			"utilCopyAria": "Copy {from} value to edit",
+			"utilPickPlaceholder": "Pick from App Prompts",
+			"utilPickAria": "{label}: pick one of the texts added in Settings > App Prompts for this preset",
 			"utilSlotChatImages": "Character Assets",
 			"utilSlotAutoImage": "Auto Image Generation",
 			"utilSlotMultiChar": "Multi-character",

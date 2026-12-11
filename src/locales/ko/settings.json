@@ -1274,6 +1274,8 @@
 			"utilPromptAria": "{label} 프롬프트",
 			"utilClearAria": "비우기 ({from} 값을 따름)",
 			"utilCopyAria": "{from} 값을 복사해 수정",
+			"utilPickPlaceholder": "앱 프롬프트에서 골라 넣기",
+			"utilPickAria": "{label}: 설정 > 앱 프롬프트에 추가한 글 중 골라 이 프리셋에 넣기",
 			"utilSlotChatImages": "캐릭터 에셋",
 			"utilSlotAutoImage": "이미지 자동 생성",
 			"utilSlotMultiChar": "다인봇",
