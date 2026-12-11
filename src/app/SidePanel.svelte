@@ -6,6 +6,7 @@
 	import { X } from "@lucide/svelte";
 	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
 	import IconButton from "$shared/ui/IconButton.svelte";
+	import { overflowFade } from "$shared/ui/overflowFade";
 	import { layout } from "./layout.svelte";
 	import { nav } from "./nav.svelte";
 	import { panel } from "./panel.svelte";
@@ -54,7 +55,7 @@
 	<div class="sheet-scrim" transition:fade={{ duration: 150 }} onclick={() => panel.toggle()}></div>
 	<div class="sheet" transition:fly={{ x: 400, duration: 220 }}>
 		<header class="sheet-head">
-			<div class="stabs" role="tablist" aria-label={label} onwheel={wheelTabs}>
+			<div class="stabs" role="tablist" aria-label={label} onwheel={wheelTabs} use:overflowFade>
 				{#each panel.allTabs as t (t.id)}
 					<!-- 탭이 많아 다 안 보이므로 고른 탭만 이름을 쓰고 나머지는 아이콘만 -->
 					<button role="tab" class:on={panel.tab === t.id} aria-selected={panel.tab === t.id} aria-label={t.label} title={t.label} onclick={() => (panel.tab = t.id)} use:showWhenOn={panel.tab === t.id} {...panel.tabDrag(t.id)}>
@@ -89,7 +90,7 @@
 	<aside class="panel sc-side-panel" aria-label={label}>
 		{#if showInlineTabs}
 			<header class="desktop-head">
-				<div class="dtabs" role="tablist" aria-label={label} onwheel={wheelTabs}>
+				<div class="dtabs" role="tablist" aria-label={label} onwheel={wheelTabs} use:overflowFade>
 					{#each panel.allTabs as t (t.id)}
 						<button role="tab" class="dtab" class:on={panel.tab === t.id} aria-selected={panel.tab === t.id} aria-label={t.label} title={t.label} onclick={() => (panel.tab = t.id)} {...panel.tabDrag(t.id)}>
 							<t.icon />

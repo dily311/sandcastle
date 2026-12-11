@@ -184,3 +184,35 @@ ol.footnotes li > p {
 		transform: rotate(360deg);
 	}
 }
+
+/* 가로로 넘치는 줄의 가려진 쪽 끝 흐림 (overflowFade.ts, M96-1) */
+[data-more="right"] {
+	mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+}
+[data-more="left"] {
+	mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+}
+[data-more="both"] {
+	mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+}
+.sc-more-edge {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 18px;
+	align-self: stretch;
+	padding: 0;
+	border: none;
+	background: transparent;
+	color: var(--text-muted);
+	cursor: pointer;
+}
+.sc-more-edge[hidden] {
+	display: none;
+}
+.sc-more-edge:hover {
+	color: var(--text);
+}
+.mobile .sc-more-edge {
+	width: 28px;
+}

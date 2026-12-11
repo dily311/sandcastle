@@ -7,6 +7,7 @@
 	import { admin } from "$features/community/admin.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { toasts } from "$shared/stores/toast.svelte";
+	import { overflowFade } from "$shared/ui/overflowFade";
 	import { convActions } from "$features/character/actions";
 	import { library } from "$features/character/library.svelte";
 	import { games } from "$features/game/game.svelte";
@@ -245,6 +246,13 @@
 		}
 	});
 	// 탭이 많아 넘치면 휠로 옆으로 넘김
+	/** 고른 탭이 탭 줄 밖에 있으면 보이게 옆으로 넘김 (M96-1) */
+	function showWhenOn(node: HTMLElement, on: boolean) {
+		const reveal = (v: boolean) => v && node.scrollIntoView({ block: "nearest", inline: "nearest" });
+		reveal(on);
+		return { update: reveal };
+	}
+
 	function wheelTabs(e: WheelEvent) {
 		const el = e.currentTarget as HTMLElement;
 		if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
@@ -320,7 +328,7 @@
 	{#if !layout.narrow}
 	<div class="right-zone" class:panel={panelShown}>
 		{#if panelShown}
-			<div class="ptabs" role="tablist" aria-label={$_("settings.chrome.rightPanelAria")} onwheel={wheelTabs}>
+			<div class="ptabs" role="tablist" aria-label={$_("settings.chrome.rightPanelAria")} onwheel={wheelTabs} use:overflowFade>
 				{#each panel.allTabs as t (t.id)}
 					<button
 						role="tab"
@@ -330,6 +338,7 @@
 						aria-label={t.label}
 						title={$_("settings.chrome.dragTabTitle", { values: { label: t.label } })}
 						onclick={() => (panel.tab = t.id)}
+						use:showWhenOn={panel.tab === t.id}
 						{...panel.tabDrag(t.id)}
 					>
 						<t.icon />

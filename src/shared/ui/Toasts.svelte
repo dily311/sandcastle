@@ -3,10 +3,13 @@
 	import { _ } from "svelte-i18n";
 	import { toasts } from "$shared/stores/toast.svelte";
 
+	/** top: 좁은 화면(휴대폰)에서는 위에 띄워 아래 입력창·탐색 막대를 가리지 않게 (M96-1) */
+	let { top = false }: { top?: boolean } = $props();
+
 	const icons = { info: Info, success: CircleCheck, warning: TriangleAlert, error: CircleAlert };
 </script>
 
-<div class="stack" aria-live="polite" aria-relevant="additions">
+<div class="stack" class:top aria-live="polite" aria-relevant="additions">
 	{#each toasts.items as t (t.id)}
 		{@const Icon = icons[t.tone]}
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -71,6 +74,23 @@
 		gap: var(--space-2);
 		width: min(380px, calc(100vw - 32px));
 		pointer-events: none;
+	}
+	.stack.top {
+		/* 머리줄(휴대폰 52px) 바로 아래. Toasts는 .app 밖이라 --titlebar-height가 휴대폰 값을 못 받음 */
+		top: calc(var(--safe-top, 0px) + 60px);
+		bottom: auto;
+		left: 0;
+		right: 0;
+		margin: 0 auto;
+	}
+	.stack.top .toast {
+		animation-name: in-top;
+	}
+	@keyframes in-top {
+		from {
+			opacity: 0;
+			transform: translateY(-6px);
+		}
 	}
 	.toast {
 		display: flex;
