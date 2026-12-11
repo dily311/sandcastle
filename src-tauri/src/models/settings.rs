@@ -22,7 +22,7 @@ pub struct AppSetting {
     pub last_played_game_id: Option<String>,
     /// phone 모드 대화에만 붙는 기본 시스템 프롬프트 ({{char}}/{{user}} 사용 가능, 비우면 붙이지 않음)
     /// - 기존 저장값에 이 필드가 없어도 설정 전체가 초기화되지 않도록 serde default 필수
-    #[serde(default = "default_phone_mode_prompt")]
+    #[serde(default = "default_phone_mode_prompt", deserialize_with = "read_phone_mode_prompt")]
     pub phone_mode_prompt: String,
     /// 홈 화면 (사용자 꾸미기)
     #[serde(default)]
@@ -171,10 +171,22 @@ impl Default for HomeSetting {
 }
 
 pub const DEFAULT_PHONE_MODE_PROMPT: &str = "[Phone messenger chat]
+Write what {{char}} would actually type in this chat. Match the language, familiarity, rhythm and punctuation of the conversation with {{user}}. Let the relationship and recent messages shape the reply.
+Respond to the latest exchange without recapping it. A short reaction, a practical detail or a follow-up can be enough. Use slang, emoji and pauses only when they fit the speaker. Do not end every reply with a question.
+The participants are texting remotely. Rely only on what the speaker could know. Do not assume you can see the other person's face, actions or surroundings.
+Each nonempty line is a separate message bubble. Keep one thought together and split only when the speaker would tap Send again. Never add narration, stage directions, timestamps or quotation marks around a message.
+In a direct chat, omit speaker labels. Follow any separate group, speaker or special message format instructions for this room.";
+
+const OLD_PHONE_MODE_PROMPT: &str = "[Phone messenger chat]
 {{char}} and {{user}} are apart right now, chatting through a smartphone messenger.
 - {{char}} replies briefly and naturally, like real messenger messages, in the language of the conversation.
 - No descriptions of actions or expressions and no narration, only the message text that would actually be sent.
 - To send several messages, separate them with line breaks.";
+
+fn read_phone_mode_prompt<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let text = String::deserialize(d)?;
+    Ok(if text == OLD_PHONE_MODE_PROMPT { default_phone_mode_prompt() } else { text })
+}
 
 fn default_phone_mode_prompt() -> String {
     DEFAULT_PHONE_MODE_PROMPT.to_string()
@@ -1422,6 +1434,16 @@ impl SettingsDomain for PluginSetting {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upgrade_only_the_original_phone_prompt() {
+        for (saved, expected) in [(OLD_PHONE_MODE_PROMPT, DEFAULT_PHONE_MODE_PROMPT), ("", ""), ("custom", "custom")] {
+            let mut json = serde_json::to_value(AppSetting::default()).unwrap();
+            json["phoneModePrompt"] = saved.into();
+            let setting: AppSetting = serde_json::from_value(json).unwrap();
+            assert_eq!(setting.phone_mode_prompt, expected);
+        }
+    }
 
     #[test]
     fn old_app_setting_without_phone_prompt_keeps_other_fields() {
