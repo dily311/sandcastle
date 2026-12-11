@@ -89,7 +89,7 @@
 	},
 	"home": {
 		"greetingDefault": "안녕하세요, {user}",
-		"customize": "꾸미기",
+		"customize": "홈 꾸미기",
 		"customizeTitle": "홈 꾸미기",
 		"continue": "이어하기",
 		"quick": "빠른 실행",

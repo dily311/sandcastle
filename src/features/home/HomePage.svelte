@@ -4,10 +4,10 @@
 	// AI를 부르지 않는다 (보여주기만). 설정은 앱 설정의 home에 저장
 	import { lastAt } from "$features/character/library.svelte";
 	import { _, locale } from "svelte-i18n";
-	import { ArrowDown, ArrowUp, BookOpen, Check, Gamepad2, GripVertical, Images, MessageSquarePlus, Pencil, Smartphone, Star, UserRound, Users } from "@lucide/svelte";
+	import { ArrowDown, ArrowUp, BookOpen, Check, Gamepad2, GripVertical, Images, MessageSquarePlus, Settings2, Smartphone, Star, UserRound, Users } from "@lucide/svelte";
 	import { Sortable, moveItem } from "$shared/dnd/sortable.svelte";
 	import type { HomeSetting_Serialize as HomeSetting } from "$ipc/bindings";
-	import { Avatar, Button, EmptyState, Input, Switch, Textarea } from "$shared/ui";
+	import { Avatar, Button, EmptyState, IconButton, Input, Switch, Textarea } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
 	import { fileSrc } from "$shared/ipc/file";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
@@ -95,7 +95,7 @@
 		</div>
 		{#if !editing}
 			<div class="editBtn">
-				<Button size="sm" variant="secondary" onclick={startEdit}>{#snippet icon()}<Pencil />{/snippet}{$_("home.customize")}</Button>
+				<IconButton label={$_("home.customize")} onclick={startEdit}><Settings2 /></IconButton>
 			</div>
 		{/if}
 	</header>

@@ -45,8 +45,8 @@ describe("스모크", () => {
 				browser.execute(() => {
 					try {
 						localStorage.setItem("sc.locale", "ko");
-						// 앱은 마지막 화면을 기억한다 — 앞 스펙이 어디서 끝났든 캐릭터 화면에서 시작
-						localStorage.removeItem("sandcastle.lastRoute");
+						// 앱은 마지막 화면을 기억한다(없으면 홈) — 앞 스펙이 어디서 끝났든 캐릭터 화면에서 시작
+						localStorage.setItem("sandcastle.lastRoute", JSON.stringify({ page: "character" }));
 						return true;
 					} catch {
 						return false;

@@ -89,7 +89,7 @@
 	},
 	"home": {
 		"greetingDefault": "Hello, {user}",
-		"customize": "Customize",
+		"customize": "Customize home",
 		"customizeTitle": "Customize Home",
 		"continue": "Continue",
 		"quick": "Quick Actions",

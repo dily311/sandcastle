@@ -104,7 +104,7 @@ describe("키보드만으로 (Q6)", () => {
 		// 앱은 마지막 화면을 기억한다 — 다음 스펙(smoke)이 캐릭터 화면에서 시작하게 돌려 둔다
 		await shortcut("2").catch(() => {});
 		await onPage("character").catch(() => {});
-		await browser.execute(() => localStorage.removeItem("sandcastle.lastRoute")).catch(() => {});
+		await browser.execute(() => localStorage.setItem("sandcastle.lastRoute", JSON.stringify({ page: "character" }))).catch(() => {});
 		if (profileId) await invoke("delete_api_profile", { id: profileId });
 		// 가져온 캐릭터(와 대화)를 치워 다음 스펙(smoke)이 새 캐릭터에서 시작하게
 		if (characterId) await invoke("delete_character", { id: characterId });

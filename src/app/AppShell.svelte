@@ -209,10 +209,10 @@
 		await library.load().catch((e) => logs.error("app", String(e)));
 		// 새 버전 확인: 설정을 켰을 때만 (기본 꺼짐, 1-E-2)
 		checkOnStart(appSetting.value?.checkUpdatesOnStart ?? false);
-		// 첫 화면: 홈부터 보기를 켰으면 홈, 아니면 마지막으로 보던 화면 (5-E-5)
+		// 첫 화면: 홈부터 보기를 켰으면 홈, 아니면 마지막으로 보던 화면 (5-E-5). 처음 설치해 마지막 화면이 없으면 안내가 있는 홈 (M97-10)
 		if (nav.current.page === "character" && !nav.canBack) {
-			const last = appSetting.value?.home?.startOnHome ? { page: "home" as const } : lastRoute();
-			if (last) void nav.replace(last);
+			const last = appSetting.value?.home?.startOnHome ? { page: "home" as const } : (lastRoute() ?? { page: "home" as const });
+			void nav.replace(last);
 		}
 		ready = true;
 		dismissSplash();
