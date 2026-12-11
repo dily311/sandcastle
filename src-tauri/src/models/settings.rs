@@ -1087,6 +1087,8 @@ pub struct AppPrompts {
     pub memory_graph_story_header: PromptSlot,
     /// 고급 기억 '지금 상태'(장소·물건) 머리말 (M86, 영어 기본값)
     pub memory_graph_state_header: PromptSlot,
+    /// 고급 기억 줄거리(롤업)만 다시 쓰기 지시 (M90, 영어 기본값, {{summary_lang}})
+    pub memory_graph_rollup_rewrite: PromptSlot,
     /// 요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값)
     pub memory_reference_header: PromptSlot,
     /// 프로필을 고쳐 써야 하는지만 묻는 지시 (M82, 영어 기본값, 조각 요약 호출에 붙음)

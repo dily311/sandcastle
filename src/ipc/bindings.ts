@@ -441,6 +441,8 @@ export const commands = {
 	saveMemoryChunkText: (conversationId: string, chunkId: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize>("save_memory_chunk_text", { conversationId, chunkId, text }, options),
 	/**  원문이 바뀐 조각 하나만 다시 요약 (M85, 뒤 조각은 그대로). 덮던 메시지가 다 사라졌으면 조각을 지우고 None */
 	resummarizeMemoryChunk: (conversationId: string, chunkId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize | null>("resummarize_memory_chunk", { conversationId, chunkId }, options),
+	/**  줄거리(롤업)만 접힌 조각들의 지금 글로 다시 쓰기 (M90, 누를 때만 요금) */
+	rewriteMemoryRollup: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize>("rewrite_memory_rollup", { conversationId }, options),
 	/**  줄거리 고친 것 되돌리기 (한 단계) */
 	undoMemoryRollup: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize | null>("undo_memory_rollup", { conversationId }, options),
 	/**  특정 기억 노드의 변경 이력(`memory_node_revisions`) 조회 (5-P-4) */
@@ -1156,6 +1158,8 @@ export type AppPrompts_Deserialize = {
 	memoryGraphStoryHeader?: PromptSlot,
 	/**  고급 기억 '지금 상태'(장소·물건) 머리말 (M86, 영어 기본값) */
 	memoryGraphStateHeader?: PromptSlot,
+	/**  고급 기억 줄거리(롤업)만 다시 쓰기 지시 (M90, 영어 기본값, {{summary_lang}}) */
+	memoryGraphRollupRewrite?: PromptSlot,
 	/**  요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값) */
 	memoryReferenceHeader?: PromptSlot,
 	/**  프로필을 고쳐 써야 하는지만 묻는 지시 (M82, 영어 기본값, 조각 요약 호출에 붙음) */
@@ -1267,6 +1271,8 @@ export type AppPrompts_Serialize = {
 	memoryGraphStoryHeader: PromptSlot,
 	/**  고급 기억 '지금 상태'(장소·물건) 머리말 (M86, 영어 기본값) */
 	memoryGraphStateHeader: PromptSlot,
+	/**  고급 기억 줄거리(롤업)만 다시 쓰기 지시 (M90, 영어 기본값, {{summary_lang}}) */
+	memoryGraphRollupRewrite: PromptSlot,
 	/**  요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값) */
 	memoryReferenceHeader: PromptSlot,
 	/**  프로필을 고쳐 써야 하는지만 묻는 지시 (M82, 영어 기본값, 조각 요약 호출에 붙음) */
@@ -7414,6 +7420,10 @@ export type SummaryChunk_Deserialize = {
 	prevRollup?: string | null,
 	stale: boolean,
 	createdAt: number,
+	/**  조각을 마지막으로 바꾼 시각 (M90) */
+	updatedAt: number,
+	/**  롤업을 쓴 시각 (M90, 롤업이 낡았는지 보는 데 씀) */
+	rollupAt: number,
 	/**  이 조각 끝 시점의 관계도 (M60). 받지 않았으면 None */
 	relations?: Relation[] | null,
 };
@@ -7431,6 +7441,10 @@ export type SummaryChunk_Serialize = {
 	prevRollup: string | null,
 	stale: boolean,
 	createdAt: number,
+	/**  조각을 마지막으로 바꾼 시각 (M90) */
+	updatedAt: number,
+	/**  롤업을 쓴 시각 (M90, 롤업이 낡았는지 보는 데 씀) */
+	rollupAt: number,
 	/**  이 조각 끝 시점의 관계도 (M60). 받지 않았으면 None */
 	relations: Relation[] | null,
 };
@@ -7526,6 +7540,8 @@ export type SummaryStatus_Deserialize = {
 	chunks: SummaryChunk_Deserialize[],
 	/**  마지막 자동 요약이 실패했으면 그 이유 (M84, 앱을 끄면 사라짐) */
 	autoFailure?: AutoFailure | null,
+	/**  줄거리(롤업)에 접힌 조각이 롤업을 쓴 뒤에 바뀜 — 줄거리만 다시 쓰기를 권함 (M90) */
+	rollupOutdated: boolean,
 };
 
 /**  기억 탭 상태 카드 */
@@ -7544,6 +7560,8 @@ export type SummaryStatus_Serialize = {
 	chunks: SummaryChunk_Serialize[],
 	/**  마지막 자동 요약이 실패했으면 그 이유 (M84, 앱을 끄면 사라짐) */
 	autoFailure: AutoFailure | null,
+	/**  줄거리(롤업)에 접힌 조각이 롤업을 쓴 뒤에 바뀜 — 줄거리만 다시 쓰기를 권함 (M90) */
+	rollupOutdated: boolean,
 };
 
 /**  응답 meta.info.summary와 컨텍스트 탭: 이 응답을 만들 때 쓴 요약 */

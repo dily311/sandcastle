@@ -438,6 +438,7 @@
 					<PromptSlotEditor key="memoryGraphSummarize" desc={$_("settings.memoryGraphSec.promptSummarizeDesc")} vars={"{{summary_lang}}"} />
 					<PromptSlotEditor key="memoryGraphStoryHeader" desc={$_("settings.memoryGraphSec.promptStoryHeaderDesc")} />
 					<PromptSlotEditor key="memoryGraphStateHeader" desc={$_("settings.memoryGraphSec.promptStateHeaderDesc")} />
+					<PromptSlotEditor key="memoryGraphRollupRewrite" desc={$_("settings.memoryGraphSec.promptRollupRewriteDesc")} vars={"{{summary_lang}}"} />
 				</Fold>
 			</Group>
 		{:else if activeSub === "summary"}

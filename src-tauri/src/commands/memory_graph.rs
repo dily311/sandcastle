@@ -542,6 +542,53 @@ pub async fn resummarize_memory_chunk(
         .await
 }
 
+/// 줄거리(롤업)만 접힌 조각들의 지금 글로 다시 쓰기 (M90, 누를 때만 요금)
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+#[specta::specta]
+pub async fn rewrite_memory_rollup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ai: State<'_, Arc<AiService>>,
+    tasks: State<'_, Arc<TaskManager>>,
+    store: State<'_, Arc<MemoryStore>>,
+    app_settings: State<'_, SettingsState<AppSetting>>,
+    plugin_settings: State<'_, SettingsState<PluginSetting>>,
+    conversation_id: String,
+) -> Result<SummaryChunk> {
+    plugins::require(&app, plugins::id::MEMORY_GRAPH)?;
+    let conv = crate::db::conversation::get_conversation(&state.db, &conversation_id).await?;
+    let setup = summary_setup(&conv, &app_settings, &plugin_settings)?;
+    if setup.profile_id.trim().is_empty() {
+        return Err(AppError::validation("기억을 만들 API를 먼저 고르세요 (대화 설정 또는 설정 > API 키)", None));
+    }
+    let (limit, preset_prompts) = crate::service::summary::hooks::preset_of(&state.db, &setup.preset_id).await;
+    let regex = crate::service::chat::regex_processor::RegexProcessor::for_conversation(&state.db, &conversation_id, Some(&setup.preset_id))
+        .await
+        .ok();
+    let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, extract::FEATURE, "줄거리 다시 쓰기", false).owner_ref(&conversation_id);
+    let app2 = app.clone();
+    tasks
+        .run_inline(job, |cancel| async move {
+            let rc = summarize::RunCtx {
+                db: &state.db,
+                store: &store,
+                ai: &ai,
+                profile_id: &setup.profile_id,
+                model: setup.model.as_deref(),
+                cfg: &setup.mg_cfg,
+                mem_cfg: &setup.mem_cfg,
+                story_now: setup.story_now.as_deref(),
+                preset: &preset_prompts,
+                context_limit: limit,
+                translate_to: summarize::translate_target(&app2, &setup.mg_cfg),
+                regex: regex.as_ref(),
+            };
+            summarize::rewrite_rollup(&rc, &conversation_id, &cancel).await
+        })
+        .await
+}
+
 /// 줄거리 고친 것 되돌리기 (한 단계)
 #[tauri::command]
 #[specta::specta]

@@ -1320,6 +1320,7 @@
 			"utilSlotMemoryGraphSummarize": "Advanced Memory Chunk Summary",
 			"utilSlotMemoryGraphStoryHeader": "Advanced Memory Story Header",
 			"utilSlotMemoryGraphStateHeader": "Advanced Memory Current State Header",
+			"utilSlotMemoryGraphRollupRewrite": "Advanced Memory Story Rewrite",
 			"utilSlotMemoryReferenceHeader": "Summary Reference Header",
 			"utilSlotMemoryProfileUpdate": "Per-conversation Profile Update",
 			"utilSlotMemoryProfileCheck": "Profile Change Check",
@@ -1978,6 +1979,7 @@
 			"quotesImportant": "Important only",
 			"quotesAll": "All",
 			"promptSummarizeDesc": "Instructions for summarizing a chunk and updating the story rollup.",
+			"promptRollupRewriteDesc": "Instruction for 'Rewrite story only' in the memory tab. Writes the story again from the folded chunk summaries.",
 			"promptStateHeaderDesc": "Header of the 'Current state' (places and items) block below the story.",
 			"promptStoryHeaderDesc": "Header of the story block placed in the prompt."
 		}

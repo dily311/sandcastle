@@ -1572,6 +1572,8 @@
 		"undoBtn": "편집 되돌리기",
 		"stale": "원문 바뀜",
 		"resummarize": "다시 정리",
+		"rollupOutdated": "줄거리에 접힌 조각이 그 뒤에 바뀌어, 줄거리에 예전 내용이 남아 있을 수 있어요.",
+		"rollupRewrite": "줄거리만 다시 쓰기",
 		"resummarizeOne": "이 조각만 다시 정리",
 		"chunkEdit": "조각 요약 고치기",
 		"chunkEditStaleHint": "고쳐 저장하면 이 조각을 다시 요약에 씁니다.",

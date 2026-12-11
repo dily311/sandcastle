@@ -162,6 +162,16 @@
 			onchanged?.();
 		}
 	}
+	let rewriting = $state(false);
+	async function rewriteRollup() {
+		rewriting = true;
+		try {
+			await call(commands.rewriteMemoryRollup(conv.id), src);
+		} finally {
+			rewriting = false;
+			await load();
+		}
+	}
 	async function undoRollup() {
 		await call(commands.undoMemoryRollup(conv.id), src);
 		await load();
@@ -225,6 +235,12 @@
 						<IconButton size="sm" label={$_("memoryStory.rollupEdit")} onclick={() => (editing = true)}><Pencil size={14} /></IconButton>
 					{/if}
 				</div>
+				{#if st.rollupOutdated && !editing}
+					<div class="warn">
+						<span>{$_("memoryStory.rollupOutdated")}</span>
+						<Button size="sm" variant="ghost" loading={rewriting} disabled={running || rewriting} onclick={rewriteRollup}>{$_("memoryStory.rollupRewrite")}</Button>
+					</div>
+				{/if}
 				{#if editing}
 					<Textarea
 						id="mem-rollup-{conv.id}"

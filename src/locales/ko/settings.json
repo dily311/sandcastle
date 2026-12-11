@@ -1320,6 +1320,7 @@
 			"utilSlotMemoryGraphSummarize": "고급 기억 조각 요약·줄거리",
 			"utilSlotMemoryGraphStoryHeader": "고급 기억 줄거리 헤더",
 			"utilSlotMemoryGraphStateHeader": "고급 기억 지금 상태 머리말",
+			"utilSlotMemoryGraphRollupRewrite": "고급 기억 줄거리 다시 쓰기",
 			"utilSlotMemoryReferenceHeader": "요약 참고 자료 머리말",
 			"utilSlotMemoryProfileUpdate": "대화별 프로필 고쳐 쓰기",
 			"utilSlotMemoryProfileCheck": "프로필 고쳐 쓸지 확인",
@@ -1978,6 +1979,7 @@
 			"quotesImportant": "중요한 기억만",
 			"quotesAll": "모두",
 			"promptSummarizeDesc": "대화 조각 요약과 줄거리(롤업) 갱신 지시.",
+			"promptRollupRewriteDesc": "메모리 탭 '줄거리만 다시 쓰기'에 쓰는 지시. 접힌 조각 요약들로 줄거리를 새로 씁니다.",
 			"promptStateHeaderDesc": "줄거리 아래 '지금 상태'(장소·물건) 블록 머리말.",
 			"promptStoryHeaderDesc": "프롬프트에 넣는 줄거리 블록의 머리말."
 		}

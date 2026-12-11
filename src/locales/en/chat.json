@@ -1572,6 +1572,8 @@
 		"undoBtn": "Undo edit",
 		"stale": "Source changed",
 		"resummarize": "Redo",
+		"rollupOutdated": "A chunk folded into the story changed afterwards, so the story may still hold the old version.",
+		"rollupRewrite": "Rewrite story only",
 		"resummarizeOne": "Redo this chunk",
 		"chunkEdit": "Edit chunk summary",
 		"chunkEditStaleHint": "Saving your edit puts this chunk back into use.",

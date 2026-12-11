@@ -98,6 +98,10 @@ pub struct SummaryChunk {
     pub prev_rollup: Option<String>,
     pub stale: bool,
     pub created_at: i64,
+    /// 조각을 마지막으로 바꾼 시각 (M90)
+    pub updated_at: i64,
+    /// 롤업을 쓴 시각 (M90, 롤업이 낡았는지 보는 데 씀)
+    pub rollup_at: i64,
     /// 이 조각 끝 시점의 관계도 (M60). 받지 않았으면 None
     pub relations: Option<Vec<crate::service::memory::relations::Relation>>,
 }
@@ -120,6 +124,8 @@ pub struct SummaryStatus {
     pub chunks: Vec<SummaryChunk>,
     /// 마지막 자동 요약이 실패했으면 그 이유 (M84, 앱을 끄면 사라짐)
     pub auto_failure: Option<AutoFailure>,
+    /// 줄거리(롤업)에 접힌 조각이 롤업을 쓴 뒤에 바뀜 — 줄거리만 다시 쓰기를 권함 (M90)
+    pub rollup_outdated: bool,
 }
 
 /// 자동 요약 실패 (M84)
@@ -180,6 +186,13 @@ fn now_ms() -> i64 {
 pub fn valid_prefix(rows: &[SummaryChunk]) -> &[SummaryChunk] {
     let n = rows.iter().take_while(|r| !r.stale).count();
     &rows[..n]
+}
+
+/// 마지막 롤업에 접힌 조각(최근 조각 앞) 중 롤업을 쓴 뒤에 바뀐 것이 있는가 (M90)
+pub fn rollup_outdated(prefix: &[SummaryChunk]) -> bool {
+    let Some(last) = prefix.last() else { return false };
+    let folded = prefix.len().saturating_sub(RECENT_CHUNKS);
+    prefix[..folded].iter().any(|c| c.updated_at > last.rollup_at)
 }
 
 /// 유효 조각이 덮은 메시지 id
@@ -334,6 +347,8 @@ fn row_to_chunk(r: &sqlx::sqlite::SqliteRow) -> Result<SummaryChunk> {
         prev_rollup: r.try_get("prev_rollup")?,
         stale: r.try_get::<i64, _>("stale")? != 0,
         created_at: r.try_get("created_at")?,
+        updated_at: r.try_get("updated_at")?,
+        rollup_at: r.try_get("rollup_at")?,
         relations: r
             .try_get::<Option<String>, _>("relations")?
             .map(|raw| crate::service::memory::relations::parse_stored(Some(&raw))),
@@ -356,8 +371,8 @@ async fn insert_chunk(db: &SqlitePool, conversation_id: &str, chunk: &[ExtractMe
     let id = Uuid::new_v4().to_string();
     let now = now_ms();
     sqlx::query(
-        "INSERT INTO memory_summaries (id, conversation_id, from_seq, to_seq, msg_ids, text, rollup, tokens, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO memory_summaries (id, conversation_id, from_seq, to_seq, msg_ids, text, rollup, tokens, created_at, updated_at, rollup_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(conversation_id)
@@ -367,6 +382,7 @@ async fn insert_chunk(db: &SqlitePool, conversation_id: &str, chunk: &[ExtractMe
     .bind(text)
     .bind(rollup)
     .bind((count_tokens(text) + count_tokens(rollup)) as i64)
+    .bind(now)
     .bind(now)
     .bind(now)
     .execute(db)
@@ -436,7 +452,7 @@ pub async fn save_rollup(db: &SqlitePool, conversation_id: &str, text: &str) -> 
         .last()
         .ok_or_else(|| AppError::validation("고칠 줄거리가 없음 (먼저 기억을 만드세요)", None))?;
     let text: String = text.trim().chars().take(MAX_ROLLUP_CHARS).collect();
-    sqlx::query("UPDATE memory_summaries SET prev_rollup = rollup, rollup = ?, edited_by_user = 1, updated_at = ? WHERE id = ?")
+    sqlx::query("UPDATE memory_summaries SET prev_rollup = rollup, rollup = ?, edited_by_user = 1, rollup_at = ? WHERE id = ?")
         .bind(&text)
         .bind(now_ms())
         .bind(&last.id)
@@ -521,13 +537,83 @@ pub async fn resummarize_chunk(rc: &RunCtx<'_>, conversation_id: &str, chunk_id:
     Ok(Some(saved))
 }
 
+/// 줄거리(롤업)만 접힌 조각들의 지금 글로 다시 쓴다 (M90). 이전 롤업은 되돌리기용으로 남긴다. 사용자가 누를 때만 (요금)
+pub async fn rewrite_rollup(rc: &RunCtx<'_>, conversation_id: &str, cancel: &CancellationToken) -> Result<SummaryChunk> {
+    let rows = list_chunks(rc.db, conversation_id).await?;
+    let prefix = valid_prefix(&rows);
+    let last = prefix
+        .last()
+        .ok_or_else(|| AppError::validation("다시 쓸 줄거리가 없음 (먼저 기억을 만드세요)", None))?;
+    let folded = &prefix[..prefix.len().saturating_sub(RECENT_CHUNKS)];
+    if folded.is_empty() {
+        return Err(AppError::validation("줄거리에 접힌 조각이 아직 없음", None));
+    }
+    let mut user = String::from("[Earlier parts]\n");
+    for c in folded {
+        user.push_str(&format!("- {}\n", c.text.trim()));
+    }
+    let prompt = PromptMessage {
+        messages: vec![
+            PromptMessageItem {
+                role: PromptRole::System,
+                token: 0,
+                content: app_prompts::memory_graph_rollup_rewrite(rc.preset),
+                images: vec![],
+                source: None,
+            },
+            PromptMessageItem {
+                role: PromptRole::User,
+                token: 0,
+                content: user,
+                images: vec![],
+                source: None,
+            },
+        ],
+        chat_options: ChatOptions {
+            temperature: Some(0.2),
+            max_tokens: Some(crate::service::memory::reference::output_tokens()),
+            stream: false,
+            ..Default::default()
+        },
+    };
+    let schema = ResponseSchema {
+        name: "memory_story_rollup".into(),
+        description: Some("Rewrite the story so far from the earlier parts".into()),
+        schema: json!({ "type": "object", "properties": { "rollup": { "type": ["string", "null"] } }, "additionalProperties": false }),
+    };
+    let res = rc
+        .ai
+        .generate_structured(
+            StructuredRequest {
+                profile_id: rc.profile_id.to_string(),
+                prompt,
+                schema,
+                model: rc.model.map(str::to_string),
+            },
+            cancel,
+        )
+        .await?;
+    let text = clean_text(res.value.get("rollup"), MAX_ROLLUP_CHARS).ok_or_else(|| AppError::internal("모델이 줄거리를 비워 보냄"))?;
+    sqlx::query("UPDATE memory_summaries SET prev_rollup = rollup, rollup = ?, edited_by_user = 0, rollup_at = ? WHERE id = ?")
+        .bind(&text)
+        .bind(now_ms())
+        .bind(&last.id)
+        .execute(rc.db)
+        .await?;
+    let row = sqlx::query("SELECT * FROM memory_summaries WHERE id = ?")
+        .bind(&last.id)
+        .fetch_one(rc.db)
+        .await?;
+    row_to_chunk(&row)
+}
+
 /// 롤업 고친 것 되돌리기 (한 단계)
 pub async fn undo_rollup(db: &SqlitePool, conversation_id: &str) -> Result<Option<SummaryChunk>> {
     let rows = list_chunks(db, conversation_id).await?;
     let Some(last) = valid_prefix(&rows).last().filter(|c| c.prev_rollup.is_some()) else {
         return Ok(None);
     };
-    sqlx::query("UPDATE memory_summaries SET rollup = prev_rollup, prev_rollup = NULL, edited_by_user = 0, updated_at = ? WHERE id = ?")
+    sqlx::query("UPDATE memory_summaries SET rollup = prev_rollup, prev_rollup = NULL, edited_by_user = 0, rollup_at = ? WHERE id = ?")
         .bind(now_ms())
         .bind(&last.id)
         .execute(db)
@@ -569,8 +655,8 @@ pub async fn copy_for_branch(db: &SqlitePool, from: &str, to: &str, branch_seq: 
         }
         let now = now_ms();
         sqlx::query(
-            "INSERT INTO memory_summaries (id, conversation_id, from_seq, to_seq, msg_ids, text, rollup, tokens, edited_by_user, prev_rollup, stale, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)",
+                        "INSERT INTO memory_summaries (id, conversation_id, from_seq, to_seq, msg_ids, text, rollup, tokens, edited_by_user, prev_rollup, stale, created_at, updated_at, rollup_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?)",
         )
         .bind(Uuid::new_v4().to_string())
         .bind(to)
@@ -580,10 +666,11 @@ pub async fn copy_for_branch(db: &SqlitePool, from: &str, to: &str, branch_seq: 
         .bind(&c.text)
         .bind(&c.rollup)
         .bind(c.tokens as i64)
-        .bind(i64::from(c.edited_by_user))
-        .bind(now)
-        .bind(now)
-        .execute(db)
+                .bind(i64::from(c.edited_by_user))
+                .bind(now)
+                .bind(now)
+                .bind(now)
+                .execute(db)
         .await?;
         copied += 1;
     }
@@ -709,6 +796,7 @@ pub async fn status(db: &SqlitePool, conversation_id: &str, cfg: &MemoryGraphSet
         summary_every: every as u32,
         auto: cfg.auto_extract,
         stale_from: chunks.get(prefix.len()).map(|c| c.id.clone()),
+        rollup_outdated: rollup_outdated(prefix),
         chunks,
         auto_failure: None,
     })
@@ -1112,6 +1200,8 @@ mod tests {
             prev_rollup: None,
             stale,
             created_at: 0,
+            updated_at: 0,
+            rollup_at: 0,
             relations: None,
         }
     }
@@ -1278,6 +1368,25 @@ mod tests {
         let rows = list_chunks(&pool, "conv1").await.unwrap();
         assert_eq!(delete_from(&pool, "conv1", Some(&rows[1].id)).await.unwrap(), 1);
         assert_eq!(list_chunks(&pool, "conv1").await.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn rollup_is_outdated_when_a_folded_chunk_changes_later() {
+        let mut rows: Vec<SummaryChunk> = (0..5).map(|i| chunk(i * 2 + 1, i * 2 + 2, false)).collect();
+        for r in &mut rows {
+            r.updated_at = 10;
+            r.rollup_at = 10;
+        }
+        assert!(!rollup_outdated(&rows));
+        // 최근 조각(뒤 3개)이 바뀐 건 롤업과 상관없음
+        rows[3].updated_at = 20;
+        assert!(!rollup_outdated(&rows));
+        // 접힌 조각(앞 2개)이 롤업 뒤에 바뀌면 낡음
+        rows[1].updated_at = 20;
+        assert!(rollup_outdated(&rows));
+        rows[4].rollup_at = 30;
+        assert!(!rollup_outdated(&rows));
+        assert!(!rollup_outdated(&rows[..3]));
     }
 
     #[tokio::test]
