@@ -4,9 +4,11 @@
 		"noMatch": "No matching settings",
 		"groups": {
 			"app": "App",
-			"ai": "AI",
-			"plugins": "Plugins",
-			"manage": "Management",
+			"connect": "AI Connection",
+			"chat": "Chat",
+			"tools": "AI Tools",
+			"screen": "Screens",
+			"data": "Data",
 			"community": "Community Plugins"
 		},
 		"tabs": {

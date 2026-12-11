@@ -86,13 +86,13 @@
 					}))
 			: [],
 	);
+	// 묶음은 코어 플러그인 화면(PluginsSection)의 묶음과 같은 기준 — 켜는 곳과 고치는 곳을 같은 이름으로 찾게 (M96-3)
 	const allGroups = $derived<{ id: string; title: string; items: Item[] }[]>([
 		{
 			id: "app",
 			title: $_("settings.groups.app"),
 			items: [
 				{ id: "general", label: $_("settings.tabs.general"), icon: Settings2, keywords: $_("settings.extra.tabKeywords.general"), view: GeneralSection },
-				{ id: "chat", label: $_("settings.tabs.chat"), icon: MessagesSquare, keywords: $_("settings.extra.tabKeywords.chat"), view: ChatSection },
 				{ id: "theme", label: $_("settings.tabs.theme"), icon: Palette, keywords: $_("settings.extra.tabKeywords.theme"), view: ThemeSection },
 				{ id: "shortcut", label: $_("settings.tabs.shortcut"), icon: Keyboard, keywords: $_("settings.extra.tabKeywords.shortcut"), view: ShortcutSection },
 				{ id: "plugins", label: $_("settings.tabs.plugins"), icon: Blocks, keywords: $_("settings.extra.tabKeywords.plugins"), view: PluginsSection, last: true },
@@ -100,39 +100,52 @@
 			],
 		},
 		{
-			id: "plugins",
-			title: $_("settings.groups.plugins"),
+			id: "connect",
+			title: $_("settings.groups.connect"),
 			items: [
-				{ id: "game", label: $_("settings.tabs.game"), icon: Gamepad2, keywords: $_("settings.extra.tabKeywords.game"), view: GameSection, plugin: "game" },
+				{ id: "api", label: $_("settings.tabs.api"), icon: KeyRound, keywords: $_("settings.extra.tabKeywords.api"), view: ApiSection },
+				{ id: "preset", label: $_("settings.tabs.preset"), icon: SlidersHorizontal, keywords: $_("settings.extra.tabKeywords.preset"), view: PresetSection },
+				{ id: "budget", label: $_("settings.tabs.budget"), icon: Wallet, keywords: $_("settings.extra.tabKeywords.budget"), view: BudgetSection },
+				{ id: "activity", label: $_("settings.tabs.activity"), icon: Activity, keywords: $_("settings.extra.tabKeywords.activity"), view: ActivitySection },
+			],
+		},
+		{
+			id: "chat",
+			title: $_("settings.groups.chat"),
+			items: [
+				{ id: "chat", label: $_("settings.tabs.chat"), icon: MessagesSquare, keywords: $_("settings.extra.tabKeywords.chat"), view: ChatSection },
+				{ id: "lorebook", label: $_("settings.tabs.lorebook"), icon: BookOpen, keywords: $_("settings.extra.tabKeywords.lorebook"), view: LorebookSection },
+				{ id: "regex", label: $_("settings.tabs.regex"), icon: Regex, keywords: $_("settings.extra.tabKeywords.regex"), view: RegexSection, plugin: "regex" },
 				{ id: "cg", label: $_("settings.tabs.cg"), icon: Images, keywords: $_("settings.extra.tabKeywords.cg"), view: CgSection, plugin: "chat.images" },
-				{ id: "phone", label: $_("settings.tabs.phone"), icon: Smartphone, keywords: $_("settings.extra.tabKeywords.phone"), view: PhoneSection, plugin: "phone" },
-				{ id: "translate", label: $_("settings.tabs.translate"), icon: Languages, keywords: $_("settings.extra.tabKeywords.translate"), view: TranslateSection, plugin: "translate" },
 				{ id: "lint", label: $_("settings.tabs.lint"), icon: ListChecks, keywords: `${$_("settings.extra.tabKeywords.lint")} ${$_("settings.extra.tabKeywords.rewrite")}`, view: LintSection, plugin: "lint" },
+			],
+		},
+		{
+			id: "tools",
+			title: $_("settings.groups.tools"),
+			items: [
 				{ id: "memory", label: $_("settings.tabs.memoryAll"), icon: MemoryStick, keywords: `${$_("settings.extra.tabKeywords.memory")} ${$_("settings.extra.tabKeywords.memoryGraph")} ${$_("settings.extra.tabKeywords.summary")}`, view: MemorySection, props: { initialSub: edit }, plugin: "memory" },
-				{ id: "ghostwrite", label: $_("settings.tabs.ghostwrite"), icon: PenLine, keywords: $_("settings.extra.tabKeywords.ghostwrite"), view: GhostSection, plugin: "ghostwrite" },
-				{ id: "schedule", label: $_("settings.tabs.schedule"), icon: CalendarClock, keywords: $_("settings.extra.tabKeywords.schedule"), view: ScheduleSection, plugin: "schedule" },
-				{ id: "quickreply", label: $_("settings.tabs.quickreply"), icon: Zap, keywords: $_("settings.extra.tabKeywords.quickreply"), view: QuickReplySection, plugin: "slash" },
+				{ id: "translate", label: $_("settings.tabs.translate"), icon: Languages, keywords: $_("settings.extra.tabKeywords.translate"), view: TranslateSection, plugin: "translate" },
 				{ id: "tts", label: $_("settings.tabs.tts"), icon: AudioLines, keywords: $_("settings.extra.tabKeywords.tts"), view: TtsSection, plugin: "tts" },
 				{ id: "imagegen", label: $_("settings.tabs.imagegen"), icon: ImagePlus, keywords: $_("settings.extra.tabKeywords.imagegen"), view: ImageGenSection, plugin: "imagegen" },
+				{ id: "ghostwrite", label: $_("settings.tabs.ghostwrite"), icon: PenLine, keywords: $_("settings.extra.tabKeywords.ghostwrite"), view: GhostSection, plugin: "ghostwrite" },
+				{ id: "quickreply", label: $_("settings.tabs.quickreply"), icon: Zap, keywords: $_("settings.extra.tabKeywords.quickreply"), view: QuickReplySection, plugin: "slash" },
+			],
+		},
+		{
+			id: "screen",
+			title: $_("settings.groups.screen"),
+			items: [
+				{ id: "phone", label: $_("settings.tabs.phone"), icon: Smartphone, keywords: $_("settings.extra.tabKeywords.phone"), view: PhoneSection, plugin: "phone" },
+				{ id: "schedule", label: $_("settings.tabs.schedule"), icon: CalendarClock, keywords: $_("settings.extra.tabKeywords.schedule"), view: ScheduleSection, plugin: "schedule" },
+				{ id: "game", label: $_("settings.tabs.game"), icon: Gamepad2, keywords: $_("settings.extra.tabKeywords.game"), view: GameSection, plugin: "game" },
 				{ id: "widget", label: $_("settings.tabs.widget"), icon: Music, keywords: $_("settings.extra.tabKeywords.widget"), view: WidgetSection, plugin: "widget" },
 			],
 		},
 		{
-			id: "ai",
-			title: $_("settings.groups.ai"),
+			id: "data",
+			title: $_("settings.groups.data"),
 			items: [
-				{ id: "api", label: $_("settings.tabs.api"), icon: KeyRound, keywords: $_("settings.extra.tabKeywords.api"), view: ApiSection },
-				{ id: "preset", label: $_("settings.tabs.preset"), icon: SlidersHorizontal, keywords: $_("settings.extra.tabKeywords.preset"), view: PresetSection },
-				{ id: "lorebook", label: $_("settings.tabs.lorebook"), icon: BookOpen, keywords: $_("settings.extra.tabKeywords.lorebook"), view: LorebookSection },
-				{ id: "regex", label: $_("settings.tabs.regex"), icon: Regex, keywords: $_("settings.extra.tabKeywords.regex"), view: RegexSection, plugin: "regex" },
-			],
-		},
-		{
-			id: "manage",
-			title: $_("settings.groups.manage"),
-			items: [
-				{ id: "activity", label: $_("settings.tabs.activity"), icon: Activity, keywords: $_("settings.extra.tabKeywords.activity"), view: ActivitySection },
-				{ id: "budget", label: $_("settings.tabs.budget"), icon: Wallet, keywords: $_("settings.extra.tabKeywords.budget"), view: BudgetSection },
 				{ id: "data", label: $_("settings.tabs.data"), icon: Database, keywords: $_("settings.extra.tabKeywords.data"), view: DataSection },
 				{ id: "sync", label: $_("settings.tabs.sync"), icon: ArrowLeftRight, keywords: $_("settings.extra.tabKeywords.sync"), view: SyncSection, plugin: "sync" },
 				{ id: "log", label: $_("settings.tabs.log"), icon: ScrollText, keywords: $_("settings.extra.tabKeywords.log"), view: LogSection },
@@ -141,7 +154,7 @@
 		{ id: "community", title: $_("settings.groups.community"), items: communityItems },
 	]);
 	/** 그룹 순서 */
-	const ORDER = ["app", "ai", "plugins", "manage", "community"];
+	const ORDER = ["app", "connect", "chat", "tools", "screen", "data", "community"];
 	/** 꺼진 코어 플러그인의 설정 탭은 숨긴다 */
 	const groups = $derived([...allGroups].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id)).map((g) => ({ ...g, items: [...g.items.filter((i) => !i.last), ...g.items.filter((i) => i.last)].filter((i) => !i.plugin || (Array.isArray(i.plugin) ? i.plugin.some((p) => plugins.on(p)) : plugins.on(i.plugin))) })).filter((g) => g.items.length));
 	const all = $derived(groups.flatMap((g) => g.items));

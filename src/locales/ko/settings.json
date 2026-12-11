@@ -4,9 +4,11 @@
 		"noMatch": "맞는 설정 없음",
 		"groups": {
 			"app": "앱",
-			"ai": "AI",
-			"plugins": "플러그인",
-			"manage": "관리",
+			"connect": "AI 연결",
+			"chat": "대화",
+			"tools": "AI 도구",
+			"screen": "화면",
+			"data": "데이터",
 			"community": "커뮤니티 플러그인"
 		},
 		"tabs": {
