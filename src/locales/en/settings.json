@@ -532,7 +532,7 @@
 		},
 		"ttsSec": {
 			"title": "Text-to-Speech",
-			"lead": "Read AI replies aloud using ElevenLabs or an OpenAI-compatible speech API.",
+			"lead": "Read AI replies aloud using ElevenLabs or an OpenAI-compatible speech API. Tap a quoted line (\"…\") in a message to hear just that line.",
 			"api": "Speech API",
 			"apiDesc": "Create an 'ElevenLabs (Speech)' connection in API Keys first.",
 			"model": "Model",
@@ -540,7 +540,7 @@
 			"voiceSelect": "Select Voice",
 			"speed": "Speed",
 			"dialogueOnly": "Dialogue Only",
-			"dialogueOnlyDesc": "Skip *narration* text.",
+			"dialogueOnlyDesc": "Read only quoted lines (\"…\"), skipping narration.",
 			"autoRead": "Auto-read new replies",
 			"sample": "Test Voice",
 			"preview": "Preview"
