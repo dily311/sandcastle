@@ -1060,7 +1060,10 @@
 		"size_40": "Medium",
 		"size_48": "Large",
 		"size_60": "Extra Large",
-		"blobErr": "Could not create image"
+		"blobErr": "Could not create image",
+		"frameOption": "Frame: {name}",
+		"frameUnnamed": "Untitled frame",
+		"frameRenderFailed": "Couldn't draw this frame (check its HTML and CSS)"
 	},
 	"extraTools": {
 		"imgPresetSetting": "Settings Preset",

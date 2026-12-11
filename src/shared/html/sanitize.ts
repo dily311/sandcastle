@@ -22,14 +22,21 @@ function cleanStyle(style: string): string {
 		.join("; ");
 }
 
-function cleanNode(node: Element, doc: Document) {
+export interface SanitizeOpts {
+	/** 허용 목록에 더할 태그 (카드 프레임의 header·section 등 배치용 태그) */
+	extraTags?: readonly string[];
+	/** 허용 목록에 더할 속성 (카드 프레임의 id 등) */
+	extraAttrs?: readonly string[];
+}
+
+function cleanNode(node: Element, doc: Document, allowed: Set<string>, attrs: Set<string>) {
 	for (const child of [...node.children]) {
 		const tag = child.tagName.toLowerCase();
 		if (DROP.has(tag)) {
 			child.remove();
 			continue;
 		}
-		cleanNode(child, doc);
+		cleanNode(child, doc, allowed, attrs);
 		if (tag === "a") {
 			// 링크는 글자로 (앱 창이 그 주소로 넘어가지 않게). 주소는 툴팁으로
 			const span = doc.createElement("span");
@@ -40,13 +47,13 @@ function cleanNode(node: Element, doc: Document) {
 			child.replaceWith(span);
 			continue;
 		}
-		if (!ALLOWED.has(tag)) {
+		if (!allowed.has(tag)) {
 			child.replaceWith(...child.childNodes);
 			continue;
 		}
 		for (const attr of [...child.attributes]) {
 			const name = attr.name.toLowerCase();
-			if (!ATTRS.has(name)) child.removeAttribute(attr.name);
+			if (!attrs.has(name)) child.removeAttribute(attr.name);
 			else if (name === "style") child.setAttribute("style", cleanStyle(attr.value));
 			else if (name === "src" && !(tag === "img" && /^(https:|data:image\/)/i.test(attr.value.trim()))) child.removeAttribute(attr.name);
 		}
@@ -55,9 +62,11 @@ function cleanNode(node: Element, doc: Document) {
 }
 
 /** 허용 목록으로 거른 HTML 문자열 */
-export function sanitizeHtml(html: string): string {
+export function sanitizeHtml(html: string, opts: SanitizeOpts = {}): string {
 	const doc = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
-	cleanNode(doc.body, doc);
+	const allowed = opts.extraTags?.length ? new Set([...ALLOWED, ...opts.extraTags.filter((t) => !DROP.has(t) && t !== "a")]) : ALLOWED;
+	const attrs = opts.extraAttrs?.length ? new Set([...ATTRS, ...opts.extraAttrs.filter((a) => !/^on/i.test(a) && a !== "href")]) : ATTRS;
+	cleanNode(doc.body, doc, allowed, attrs);
 	return doc.body.innerHTML;
 }
 

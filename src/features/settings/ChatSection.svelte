@@ -14,6 +14,7 @@
 	import Row from "./Row.svelte";
 	import ModelPicker from "./ModelPicker.svelte";
 	import PromptSlotEditor from "./PromptSlotEditor.svelte";
+	import CardFramesGroup from "./CardFramesGroup.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import TypingIndicator from "$features/character/TypingIndicator.svelte";
 	import type { AvatarFrameShape, MessageStyle, TypingIndicator_Serialize as TypingSetting, TypingStyle } from "$ipc/bindings";
@@ -211,6 +212,10 @@
 			<Group title={$_("settings.chatSec.varsGroup")}>
 				<PromptSlotEditor key="vars" desc={$_("settings.more.varsPromptDesc")} vars={"{{var_list}} · {{vars}}"} />
 			</Group>
+		{/if}
+
+		{#if plugins.on("cardframe")}
+			<CardFramesGroup />
 		{/if}
 	{/if}
 </Section>

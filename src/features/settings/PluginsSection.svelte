@@ -19,7 +19,7 @@
 
 	const GROUPS = $derived<{ title: string; ids: PluginId[] }[]>([
 		{ title: $_("corePlugins.groups.screen"), ids: ["phone", "schedule", "game", "widget"] },
-		{ title: $_("corePlugins.groups.chat"), ids: ["chat.images", "html", "regex", "lint", "status"] },
+		{ title: $_("corePlugins.groups.chat"), ids: ["chat.images", "html", "regex", "lint", "status", "cardframe"] },
 		{ title: $_("corePlugins.groups.ai"), ids: ["translate", "tts", "imagegen", "memory", "ghostwrite", "slash"] },
 		{ title: $_("corePlugins.groups.data"), ids: ["sync"] },
 	]);

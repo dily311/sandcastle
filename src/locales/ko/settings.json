@@ -2003,6 +2003,30 @@
 			"promptRollupRewriteDesc": "메모리 탭 '줄거리만 다시 쓰기'에 쓰는 지시. 접힌 조각 요약들로 줄거리를 새로 씁니다.",
 			"promptStateHeaderDesc": "줄거리 아래 '지금 상태'(장소·물건) 블록 머리말.",
 			"promptStoryHeaderDesc": "프롬프트에 넣는 줄거리 블록의 머리말."
+		},
+		"cardFrames": {
+			"group": "카드 프레임",
+			"help": "텍스트 이미지 카드의 틀을 HTML·CSS로 직접 만들어요. 카드 창의 디자인 목록에서 고를 수 있어요.",
+			"empty": "아직 프레임이 없어요",
+			"emptyDesc": "추가를 눌러 기본 틀에서 시작해 보세요.",
+			"add": "프레임 추가",
+			"addTitle": "새 카드 프레임",
+			"editTitle": "카드 프레임 편집",
+			"nameLabel": "이름",
+			"namePlaceholder": "예: 둥근 말풍선",
+			"placeholders": "자리표시자 (#는 값이 있을 때만, ^는 없을 때만 보임)",
+			"vars": "CSS 변수 (카드 창에서 고른 색·글꼴·크기)",
+			"classes": "클래스 (.card가 카드 전체 1080px 폭)",
+			"safety": "안전을 위해 스크립트·이벤트 속성·링크·폼은 지워지고, 바깥 주소(url(https…)·@import)는 불러오지 않아요. 그림은 data: 주소만 쓸 수 있어요. 앱 기본 글꼴 대신 시스템 글꼴로 보일 수 있으니 올린 글꼴을 고르면 그대로 들어가요.",
+			"reset": "기본 틀로 되돌리기",
+			"editAria": "{name} 편집",
+			"deleteAria": "{name} 삭제",
+			"deleteTitle": "카드 프레임 삭제",
+			"deleteMsg": "“{name}” 프레임을 지울까요?",
+			"tooMany": "프레임은 {n}개까지 만들 수 있어요",
+			"sampleText": "오늘은 **바닷가**에 가고 싶어.\n파도 소리를 들으면 마음이 편해지거든.",
+			"sampleSpeaker": "아리아",
+			"sampleCaption": "2026년 12월 11일 오후 11:48"
 		}
 	},
 	"corePlugins": {
@@ -2083,6 +2107,10 @@
 			"schedule": {
 				"name": "스케줄",
 				"desc": "캐릭터마다 한 주 일과(지금 하는 일·바쁨). AI로 만들고, 켜 두면 선톡·답장 빠르기가 바쁨을 따름. AI로 만들 때마다 응답 하나의 요금이 듦"
+			},
+			"cardframe": {
+				"name": "카드 프레임",
+				"desc": "텍스트 이미지 카드의 틀을 HTML·CSS로 직접 만들기. 설정 → 대화에서 추가·편집·삭제"
 			}
 		}
 	}

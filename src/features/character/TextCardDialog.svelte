@@ -13,6 +13,9 @@
 	import { theme } from "$app/theme.svelte";
 	import { dropPaths, isImageAvif } from "$app/drop.svelte";
 	import { library } from "./library.svelte";
+	import { appSetting } from "$shared/stores/appSetting.svelte";
+	import { plugins } from "$shared/stores/plugins.svelte";
+	import { FRAME_PREFIX } from "./cardFrame";
 	import { CARD_DESIGNS, CARD_FONTS, CARD_IMG_RATIO, CARD_SIZES, CARD_STYLES, blobBase64, cardBlob, palette, renderCard, maskText, type CardMask, type CardAlign, type CardDesign, type CardFont, type CardImgRatio, type CardStyle } from "./textCard";
 	import type { CardBlock } from "./selectionText";
 	import IconButton from "$/shared/ui/IconButton.svelte";
@@ -32,7 +35,15 @@
 		if (!card || !uploadedFonts.length) return;
 		return declarePreviewFonts(uploadedFonts);
 	});
-	const designOptions = $derived(CARD_DESIGNS.map((d) => ({ value: d.value, label: $_(`textCard.design_${d.value}`, { default: d.label }) })));
+	// 사용자 프레임 (카드 프레임 플러그인, 설정 → 대화에서 관리): 디자인 목록 뒤에 `frame:<id>`로
+	$effect(() => {
+		if (card) void appSetting.load();
+	});
+	const frames = $derived(plugins.on("cardframe") ? (appSetting.value?.cardFrames ?? []) : []);
+	const designOptions = $derived([
+		...CARD_DESIGNS.map((d) => ({ value: d.value as string, label: $_(`textCard.design_${d.value}`, { default: d.label }) })),
+		...frames.map((f) => ({ value: `${FRAME_PREFIX}${f.id}`, label: $_("textCard.frameOption", { values: { name: f.name || $_("textCard.frameUnnamed") } }) })),
+	]);
 	const styleOptions = $derived(CARD_STYLES.map((s) => ({ value: s.value, label: $_(`textCard.style_${s.value}`, { default: s.label }) })));
 	const fontOptions = $derived([
 		...CARD_FONTS.map((f) => ({ value: f.value, label: $_(`textCard.font_${f.value}`, { default: f.label }) })),
@@ -65,7 +76,12 @@
 	});
 
 	// 고른 옵션은 이번 실행 동안 기억 (다음 카드도 같은 모양으로)
-	const opts = $state({ imgRatio: "1:1" as CardImgRatio, design: "none" as CardDesign, style: "theme" as CardStyle, txtShadow: false, font: "app" as CardFont, bold: 500, align: "start" as CardAlign, lineSpacing: "", paragraphSpacing: "0.8", size: "0", background: null as string | null, backgroundOverlay: false, includeImages: true, speaker: true, time: false });
+	const opts = $state({ imgRatio: "1:1" as CardImgRatio, design: "none" as CardDesign | `frame:${string}`, style: "theme" as CardStyle, txtShadow: false, font: "app" as CardFont, bold: 500, align: "start" as CardAlign, lineSpacing: "", paragraphSpacing: "0.8", size: "0", background: null as string | null, backgroundOverlay: false, includeImages: true, speaker: true, time: false });
+	const frame = $derived(opts.design.startsWith(FRAME_PREFIX) ? (frames.find((f) => `${FRAME_PREFIX}${f.id}` === opts.design) ?? null) : null);
+	// 고른 프레임이 지워졌거나 플러그인이 꺼지면 기본 디자인으로
+	$effect(() => {
+		if (opts.design.startsWith(FRAME_PREFIX) && appSetting.value && !frame) opts.design = "none";
+	});
 	const hasInlineImages = $derived(!!card?.blocks?.some((b) => b.kind === "image"));
 	const defaultLineSpacing = $derived(opts.design === "letter" ? 1.9 : 1.6);
 	// 숨길 말·대체어 (5-E-11): 카드 글에만 적용, 이 기기에 기억 (욕설·금지어 목록은 매번 다시 쓰기 번거로움)
@@ -113,7 +129,8 @@
 			speaker: opts.speaker ? card.speaker : undefined,
 			caption: opts.time && card.time ? stamp(card.time) : undefined,
 			imgRatio: opts.imgRatio,
-			design: opts.design,
+			design: (frame ? "none" : opts.design) as CardDesign,
+			frame: frame ? { html: frame.html, css: frame.css } : null,
 			style: opts.style,
 			colors: { bg: colors.bg, text: colors.text, accent: colors.accent },
 			txtShadow: opts.txtShadow,
