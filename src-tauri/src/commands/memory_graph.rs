@@ -404,6 +404,9 @@ pub async fn run_memory_summary(
         return Err(AppError::validation("기억을 만들 API를 먼저 고르세요 (대화 설정 또는 설정 > API 키)", None));
     }
     let (limit, preset_prompts) = crate::service::summary::hooks::preset_of(&state.db, &setup.preset_id).await;
+    let regex = crate::service::chat::regex_processor::RegexProcessor::for_conversation(&state.db, &conversation_id, Some(&setup.preset_id))
+        .await
+        .ok();
     let job = CreateTaskRequest::inline(TaskType::SlashGen, TaskOwner::Chat, extract::FEATURE, "기억 만들기 (요약·추출)", false).owner_ref(&conversation_id);
     let app2 = app.clone();
     let report = tasks
@@ -420,6 +423,7 @@ pub async fn run_memory_summary(
                 preset: &preset_prompts,
                 context_limit: limit,
                 translate_to: summarize::translate_target(&app2, &setup.mg_cfg),
+                regex: regex.as_ref(),
             };
             summarize::run_all(&rc, &conversation_id, 1, usize::MAX, &cancel, |r| {
                 crate::service::memory::chapters::notify(&app2, &conversation_id, r.chapters_added as usize);

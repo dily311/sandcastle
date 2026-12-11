@@ -47,6 +47,8 @@ pub const CHUNK_MAX_TOKENS: usize = 12_000;
 /// 저장하는 요약·롤업 글자 상한 (모델이 지시보다 길게 써도 프롬프트가 불어나지 않게)
 const MAX_SUMMARY_CHARS: usize = 1_500;
 const MAX_ROLLUP_CHARS: usize = 3_000;
+/// 줄거리 블록 최대 토큰 (M83). 넘으면 오래된 최근 조각부터 뺀다 — 조각 글만으로 정해지므로 턴마다 같은 블록(캐시 유지)
+pub const STORY_MAX_TOKENS: usize = 4_000;
 /// 조각마다 붙는 프롬프트·출력 몫 (미리보기 예상 토큰)
 const PER_CHUNK_OVERHEAD: usize = 2_500;
 
@@ -210,15 +212,25 @@ pub fn story_block(header: &str, prefix: &[SummaryChunk], excluded_ids: &HashSet
     if rollup.is_empty() && recent.is_empty() {
         return None;
     }
-    let mut out = format!("{}\n", header.trim());
-    if !rollup.is_empty() {
-        out.push_str(rollup);
-        out.push('\n');
+    let build = |recent: &[&SummaryChunk]| {
+        let mut out = format!("{}\n", header.trim());
+        if !rollup.is_empty() {
+            out.push_str(rollup);
+            out.push('\n');
+        }
+        for c in recent {
+            out.push_str(&format!("- {}\n", c.text.trim()));
+        }
+        out.trim_end().to_string()
+    };
+    // 너무 길면 오래된 최근 조각부터 뺀다 (가장 최근 조각 하나는 남김)
+    let mut from = 0;
+    let mut out = build(&recent);
+    while from + 1 < recent.len() && count_tokens(&out) > STORY_MAX_TOKENS {
+        from += 1;
+        out = build(&recent[from..]);
     }
-    for c in &recent {
-        out.push_str(&format!("- {}\n", c.text.trim()));
-    }
-    Some((out.trim_end().to_string(), recent.len() as u32 + u32::from(!rollup.is_empty())))
+    Some((out, (recent.len() - from) as u32 + u32::from(!rollup.is_empty())))
 }
 
 /// 모델이 낸 요약 글 정리 (빈 글이면 None)
@@ -479,6 +491,28 @@ pub struct RunCtx<'a> {
     pub context_limit: usize,
     /// 번역도 함께 받을 언어 (M72, `translate_target`)
     pub translate_to: Option<String>,
+    /// 요약·추출 입력에도 대화와 같은 프롬프트용 정규식을 거친다 (M83, 간단 요약과 같음)
+    pub regex: Option<&'a crate::service::chat::regex_processor::RegexProcessor>,
+}
+
+/// 조각 원문에 프롬프트용 정규식을 건다. 깊이는 대화 끝에서 센 메시지 수 (간단 요약 `run_once`와 같음)
+fn apply_prompt_regex(
+    rx: Option<&crate::service::chat::regex_processor::RegexProcessor>,
+    visible: &[ExtractMessage],
+    chunk: Vec<ExtractMessage>,
+) -> Vec<ExtractMessage> {
+    let Some(rx) = rx else { return chunk };
+    let total = visible.len();
+    chunk
+        .into_iter()
+        .map(|mut m| {
+            if let Some(place) = crate::models::regex::RegexPlacement::for_role(&m.role) {
+                let at = visible.iter().position(|v| v.id == m.id).unwrap_or(total);
+                m.content = rx.apply(&m.content, place, &[crate::models::regex::RegexTarget::Prompt], Some(total.saturating_sub(at)));
+            }
+            m
+        })
+        .collect()
 }
 
 /// 요약하면서 함께 번역할 언어 (M72): 기억 설정의 스위치와 번역 플러그인이 모두 켜졌고, 번역 언어가 영어가 아닐 때만
@@ -749,6 +783,7 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
     if chunk.is_empty() {
         return Ok(None);
     }
+    let chunk = apply_prompt_regex(rc.regex, &visible, chunk);
 
     // 새 조각이 RECENT_CHUNKS번째를 넘으면 가장 오래된 최근 조각을 롤업으로 접는다
     let n = prefix.len();
@@ -998,6 +1033,21 @@ mod tests {
         assert!(b.contains("summary 3-4") && b.contains("summary 5-6") && !b.contains("summary 7-8") && !b.contains("summary 1-2"));
         assert_eq!(n, 3);
         assert!(story_block("[H]", &rows[..1], &HashSet::new()).is_none());
+    }
+
+    #[test]
+    fn long_story_block_drops_older_recent_chunks_first() {
+        let mut rows = vec![chunk(1, 2, false), chunk(3, 4, false), chunk(5, 6, false)];
+        rows[0].text = "가".repeat(STORY_MAX_TOKENS * 2);
+        rows[1].text = "older but short".into();
+        let excluded: HashSet<String> = (1..=6).map(|i| format!("m{i}")).collect();
+        let (b, n) = story_block("[H]", &rows, &excluded).unwrap();
+        assert!(!b.contains("가가가") && b.contains("older but short") && b.contains("summary 5-6"));
+        assert_eq!(n, 2);
+        // 가장 최근 조각 하나는 길어도 남김
+        rows[2].text = "나".repeat(STORY_MAX_TOKENS * 2);
+        let (b, n) = story_block("[H]", &rows, &excluded).unwrap();
+        assert!(b.contains("나나나") && n == 1);
     }
 
     #[test]
