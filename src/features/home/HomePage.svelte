@@ -34,8 +34,9 @@
 	});
 
 	const home = $derived<HomeSetting>({ ...FALLBACK, ...((appSetting.value?.home as HomeSetting | undefined) ?? {}) });
-	const me = $derived(library.persona(appSetting.value?.selectedPersonaId) ?? library.persona("default") ?? library.personas[0]);
-	const greeting = $derived(fillNames(home.greeting.trim() || $_("home.greetingDefault"), { user: me?.name ?? "User" }));
+	// 사이드바 아래 기본 프로필과 같은 기준 (M96-2)
+	const me = $derived(library.persona(library.defaultPersonaId || "default") ?? library.personas[0]);
+	const greeting = $derived(home.greeting.trim() ? fillNames(home.greeting.trim(), { user: me?.name ?? "User" }) : $_("home.greetingDefault", { values: { user: me?.name ?? "User" } }));
 	const today = $derived(new Date().toLocaleDateString(($locale ?? "ko").startsWith("en") ? "en-US" : "ko-KR", { month: "long", day: "numeric", weekday: "long" }));
 
 	const recent = $derived(
@@ -104,7 +105,7 @@
 	{#if editing}
 		<section class="card edit">
 			<h2>{$_("home.customizeTitle")}</h2>
-			<label class="field"><span>{$_("settings.chrome.homeGreetingLabel")} <small>{$_("settings.chrome.homeGreetingHint")}</small></span><Input bind:value={draft.greeting} placeholder={$_("home.greetingDefault")} /></label>
+			<label class="field"><span>{$_("settings.chrome.homeGreetingLabel")} <small>{$_("settings.chrome.homeGreetingHint")}</small></span><Input bind:value={draft.greeting} placeholder={$_("home.greetingDefault", { values: { user: "{{user}}" } })} /></label>
 			<div class="field">
 				<span>{$_("settings.chrome.homeBlocksLabel")}</span>
 				<ul class="blocks">

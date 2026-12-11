@@ -475,7 +475,6 @@
 		const c = character;
 		if (!c) return [];
 		return [
-			{ label: $_("characterPage.editMenu"), icon: Pencil, onselect: () => nav.go({ page: "character", charId: c.id, edit: true }) },
 			{ label: $_("characterPage.changeAvatarAria"), icon: Camera, onselect: () => changeAvatar(c.id) },
 			{ label: c.favorite ? $_("characterPage.unfavMenu") : $_("characterPage.favMenu"), icon: c.favorite ? StarOff : Star, onselect: () => toggleFavorite(c) },
 			{ label: $_("characterPage.copyToPersonaMenu"), icon: UserRound, separator: true, onselect: () => toPersona(c) },
@@ -711,6 +710,11 @@
 						<Button size="sm" variant="ghost" disabled={starting} onclick={() => newConversation(character.id)}>{$_("characterPage.newConvMenu")}</Button>
 					{/if}
 					{#if !layout.narrow}
+						<!-- 가장 자주 쓰는 편집은 ⋯ 밖에 (M96-2) -->
+						<Button size="sm" variant="ghost" onclick={() => nav.go({ page: "character", charId: character.id, edit: true })}>
+							{#snippet icon()}<Pencil />{/snippet}
+							{$_("characterPage.editMenu")}
+						</Button>
 						<IconButton
 							label={$_("characterPage.moreAria")}
 							size="sm"

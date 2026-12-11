@@ -88,7 +88,7 @@
 		"close": "닫기"
 	},
 	"home": {
-		"greetingDefault": "안녕하세요, '{{user}}'",
+		"greetingDefault": "안녕하세요, {user}",
 		"customize": "꾸미기",
 		"customizeTitle": "홈 꾸미기",
 		"continue": "이어하기",

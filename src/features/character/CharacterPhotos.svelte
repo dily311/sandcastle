@@ -87,10 +87,13 @@
 				<h2>{$_("characterPage.photosTitle")}</h2>
 				{#if photos.length}<span class="count">{photos.length}</span>{/if}
 			</div>
-			<Button size="sm" variant="secondary" loading={busy} onclick={addPhotos}>
-				{#snippet icon()}<Plus />{/snippet}
-				{$_("characterPage.addPhotos")}
-			</Button>
+			<!-- 비어 있으면 아래 추가 칸 하나로 충분 — 그림이 쌓여 칸이 멀어질 때만 머리에도 (M96-2) -->
+			{#if photos.length}
+				<Button size="sm" variant="secondary" loading={busy} onclick={addPhotos}>
+					{#snippet icon()}<Plus />{/snippet}
+					{$_("characterPage.addPhotos")}
+				</Button>
+			{/if}
 		</div>
 	{/if}
 

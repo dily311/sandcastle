@@ -32,7 +32,6 @@
 <div class="slider" class:unset>
 	<div class="top">
 		<label for={id}>{label}</label>
-		{#if !unset && format(num) !== String(num)}<span class="val">{format(num)}</span>{/if}
 		<input
 			class="exact"
 			type="number"
@@ -66,6 +65,7 @@
 		{max}
 		{step}
 		value={num}
+		aria-valuetext={format(num)}
 		style:--pct="{pct}%"
 		oninput={(e) => (value = e.currentTarget.value)}
 		onchange={(e) => oncommit?.(e.currentTarget.value)}
@@ -86,20 +86,12 @@
 	}
 	label {
 		flex: 1;
+		min-width: 0;
 		font-size: var(--text-sm);
 		color: var(--text-muted);
 	}
-	.val {
-		font-size: var(--text-sm);
-		font-variant-numeric: tabular-nums;
-		color: var(--text);
-		opacity: 0;
-	}
-	.unset .val {
-		color: var(--text-faint);
-	}
 	.exact {
-		width: 118px;
+		width: 96px;
 		height: 26px;
 		padding: 0 6px;
 		border: 1px solid var(--border-strong);

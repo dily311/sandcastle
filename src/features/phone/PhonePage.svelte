@@ -340,11 +340,8 @@
 		{:else if screen === "home"}
 			<div class="home">
 				<div class="clock"><b>{clock}</b><span>{dateLabel}</span>{#if phone.isCharacterPhone}<em class="whose">{$_("phoneUi.ownerPhoneLabel", { values: { name: owner.name } })}</em>{/if}</div>
+				<!-- 메시지·연락처·설정은 아래 독에만 (실제 폰처럼, M96-2) -->
 				<div class="apps">
-					<button class="app" onclick={() => go("messages")}>
-						<span class="ic msg"><MessageCircle />{#if phone.unread}<i>{phone.unread}</i>{/if}</span>{$_("phoneUi.appMessages")}
-					</button>
-					<button class="app" onclick={() => go("contacts")}><span class="ic contact"><Contact /></span>{$_("phoneUi.appContacts")}</button>
 					<button class="app" onclick={() => go("photos")}><span class="ic photos"><ImageIcon /></span>{$_("phoneUi.appPhotos")}</button>
 					{#if plugins.on("schedule")}<button class="app" onclick={() => go("calendar")}><span class="ic calendar"><CalendarDays /></span>{$_("phoneUi.appCalendar")}</button>{/if}
 					{#if plugins.on("imagegen")}<button class="app" onclick={() => go("camera")}><span class="ic camera"><Camera /></span>{$_("phoneUi.appCamera")}</button>{/if}
@@ -357,7 +354,6 @@
 						</span>{$_("phoneX.appName")}
 					</button>
 					<button class="app" onclick={() => go("internet")}><span class="ic internet"><Globe /></span>{$_("phoneThreadic.appName")}</button>
-					<button class="app" onclick={() => go("settings")}><span class="ic set"><Settings /></span>{$_("phoneUi.appSettings")}</button>
 				</div>
 				<div class="dock">
 					<button class="app" aria-label={$_("phoneUi.appMessages")} onclick={() => go("messages")}><span class="ic msg"><MessageCircle />{#if phone.unread}<i>{phone.unread}</i>{/if}</span>{$_("phoneUi.appMessages")}</button>
