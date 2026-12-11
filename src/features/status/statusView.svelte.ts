@@ -1,52 +1,43 @@
-// 상태창 고정 자리의 화면 상태 (5-F-4-2, ADR-029) — 이 기기에만(localStorage), 동기화하지 않는다.
-// 데이터(변수·메시지)와 섞지 않는다: 여기에는 "어디에 어떻게 보이나"만.
-const KEY = "sc.status.view";
+// 상태창을 어디에 어떻게 보이나 (5-F-4-2, ADR-029 → 스티커, 사용자 요청) — 이 기기에만(localStorage), 동기화하지 않는다.
+// 데이터(변수·메시지)와 섞지 않는다: 여기에는 "어디에 어떻게 보이나"와 스티커 모양만.
+// 스티커 그림은 앱 갤러리에 올린 이 기기의 파일 경로라 같이 이 기기에만 둔다.
+import type { Pos, StickerLook } from "./sticker";
 
-export interface FloatRect {
-	x: number;
-	y: number;
+const KEY = "sc.status.sticker";
+/** 예전 띄운 창·채팅방 위 줄 설정 (스티커로 바뀌며 지움) */
+const OLD_KEY = "sc.status.view";
+
+export interface CardSize {
 	w: number;
 	h: number;
 }
 
 interface Saved {
-	/** 데스크톱: 패널 대신 떠 있는 창에 */
-	floating: boolean;
-	/** 여러 상태창을 별개의 팝업창으로 각각 띄울지 */
-	separateWindows: boolean;
-	rect: FloatRect | null;
-	/** 별도 창 모드에서 창별 위치·크기 (인덱스 키) */
-	rects: Record<string, FloatRect>;
-	/** 떠 있는 창을 접었나 */
-	collapsed: boolean;
-	/** 별도 창 모드에서 창별 접힘 상태 */
-	collapsedMap: Record<string, boolean>;
-	/** 채팅방 위 줄을 접었나 (떠 있는 창과 따로) */
-	topCollapsed: boolean;
-	/** 좁은 화면·Android: 채팅방 위에 늘 보이기 (사용자 요청, ADR-029 ⑤) */
-	aboveChat: boolean;
+	/** 상태창을 패널 대신 채팅 화면 위 스티커로 (데스크톱·Android 같게) */
+	stickers: boolean;
+	/** 스티커 자리 (stickerId 키) */
+	pos: Record<string, Pos>;
+	/** 펼쳐 둔 스티커 (stickerId 키) */
+	open: Record<string, boolean>;
+	/** 펼친 카드 크기 (데스크톱에서 모서리로 바꾼 것, stickerId 키) */
+	size: Record<string, CardSize>;
+	/** 스티커 모양 (stickerId 키). 없으면 기본 이모지 */
+	looks: Record<string, StickerLook>;
 }
 
-const DEFAULTS: Saved = {
-	floating: false,
-	separateWindows: false,
-	rect: null,
-	rects: {},
-	collapsed: false,
-	collapsedMap: {},
-	topCollapsed: false,
-	aboveChat: false,
-};
+const DEFAULTS: Saved = { stickers: false, pos: {}, open: {}, size: {}, looks: {} };
 
 function load(): Saved {
 	try {
+		localStorage.removeItem(OLD_KEY);
 		const raw = localStorage.getItem(KEY);
 		const parsed = raw ? (JSON.parse(raw) as Partial<Saved>) : {};
 		return {
-			...DEFAULTS,
-			...parsed,
-			rects: parsed.rects ?? {},
-			collapsedMap: parsed.collapsedMap ?? {},
+			stickers: !!parsed.stickers,
+			pos: parsed.pos ?? {},
+			open: parsed.open ?? {},
+			size: parsed.size ?? {},
+			looks: parsed.looks ?? {},
 		};
 	} catch {
 		return { ...DEFAULTS };
@@ -56,37 +47,44 @@ function load(): Saved {
 class StatusView {
 	#s = $state<Saved>(load());
 
-	get floating() {
-		return this.#s.floating;
+	get stickers() {
+		return this.#s.stickers;
 	}
-	get separateWindows() {
-		return this.#s.separateWindows;
+	setStickers(on: boolean) {
+		this.#save({ stickers: on });
 	}
-	get rect() {
-		return this.#s.rect;
+	pos(id: string): Pos | null {
+		return this.#s.pos[id] ?? null;
 	}
-	get collapsed() {
-		return this.#s.collapsed;
+	setPos(id: string, p: Pos) {
+		this.#save({ pos: { ...this.#s.pos, [id]: p } });
 	}
-	get topCollapsed() {
-		return this.#s.topCollapsed;
+	isOpen(id: string): boolean {
+		return !!this.#s.open[id];
 	}
-	get aboveChat() {
-		return this.#s.aboveChat;
+	setOpen(id: string, open: boolean) {
+		const next = { ...this.#s.open };
+		if (open) next[id] = true;
+		else delete next[id];
+		this.#save({ open: next });
 	}
-	getRect(key: string): FloatRect | null {
-		return this.#s.rects[key] ?? null;
+	size(id: string): CardSize | null {
+		return this.#s.size[id] ?? null;
 	}
-	setRect(key: string, rect: FloatRect) {
-		this.set({ rects: { ...this.#s.rects, [key]: rect } });
+	setSize(id: string, size: CardSize) {
+		this.#save({ size: { ...this.#s.size, [id]: size } });
 	}
-	isCollapsed(key: string): boolean {
-		return !!this.#s.collapsedMap[key];
+	look(id: string): StickerLook | null {
+		return this.#s.looks[id] ?? null;
 	}
-	setCollapsed(key: string, collapsed: boolean) {
-		this.set({ collapsedMap: { ...this.#s.collapsedMap, [key]: collapsed } });
+	/** null = 기본 모양으로 */
+	setLook(id: string, look: StickerLook | null) {
+		const next = { ...this.#s.looks };
+		if (look) next[id] = look;
+		else delete next[id];
+		this.#save({ looks: next });
 	}
-	set(patch: Partial<Saved>) {
+	#save(patch: Partial<Saved>) {
 		this.#s = { ...this.#s, ...patch };
 		try {
 			localStorage.setItem(KEY, JSON.stringify(this.#s));

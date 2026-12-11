@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
-	import { FileSearch, PictureInPicture2, CalendarRange, ChevronDown, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Sparkles, Trash2, UserCog, X } from "@lucide/svelte";
+	import { FileSearch, Palette, CalendarRange, ChevronDown, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Sparkles, Trash2, UserCog, X } from "@lucide/svelte";
 	import { Avatar, Badge, Button, ChipPicker, Dialog, HelpTip, IconButton, ProfilePicker, SearchSelect, Switch, type ProfileOption } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { castStore } from "./castStore.svelte";
@@ -20,6 +20,9 @@
 	import OptionLock from "./OptionLock.svelte";
 	import VariablesPanel from "./VariablesPanel.svelte";
 	import StatusWindow from "$features/status/StatusWindow.svelte";
+	import StickerEditDialog from "$features/status/StickerEditDialog.svelte";
+	import StickerFace from "$features/status/StickerFace.svelte";
+	import { stickerGroups, stickerId, stickerLabel } from "$features/status/sticker";
 	import type { Block } from "./format";
 	import { currentStatusBlocks } from "$features/status/current";
 	import { statusView } from "$features/status/statusView.svelte";
@@ -327,6 +330,15 @@
 		return n ? $_("chatPanel.phoneNoteHost", { values: { n } }) : "";
 	});
 	const statusBlocks = $derived(panel.tab !== "status" ? [] : (status ?? currentStatusBlocks(conv, session.messages, session.display, plugins.on("html"), undefined, selectedPinKeys)));
+	// 상태창 스티커 (사용자 요청): 상태창마다 하나, 모양은 캐릭터마다 따로
+	const statusNames = $derived(Object.fromEntries(statusRegexes.map((s) => [`status:${s.id}`, s.name])));
+	const statusStickers = $derived(
+		stickerGroups(statusBlocks).map((g) => ({
+			id: stickerId(conv.characterId, g.key),
+			label: stickerLabel(g.key, statusNames, { status: $_("statusUi.winSingle"), template: $_("statusUi.templateName") }),
+		})),
+	);
+	let editingSticker = $state<{ id: string; label: string } | null>(null);
 
 	async function toggleStatusRegex(s: RegexScript, on: boolean) {
 		const plain = JSON.parse(JSON.stringify(s)) as RegexScript;
@@ -542,22 +554,26 @@
 	{:else if panel.tab === "status" && plugins.on("status")}
 		<div class="panel-body">
 			<section class="status-pin">
-				{#if !layout.narrow && statusView.floating}
-					<div class="status-head">
-						<span class="faint">{$_("chatPanel.statusFloatingHint")}</span>
-						<Button size="sm" variant="ghost" onclick={() => statusView.set({ floating: false })}>{$_("chatPanel.statusToPanel")}</Button>
-					</div>
-					<Switch checked={statusView.separateWindows} label={$_("chatPanel.statusSeparateMulti")} onchange={(v) => statusView.set({ separateWindows: v })} />
+				<div class="status-head">
+					<Switch checked={statusView.stickers} label={$_("chatPanel.statusAsSticker")} onchange={(v) => statusView.setStickers(v)} />
+				</div>
+				{#if statusView.stickers}
+					<p class="faint sticker-hint">{$_("chatPanel.statusStickerHint")}</p>
 				{:else}
-					<div class="status-head">
-						{#if layout.narrow}
-							<Switch checked={statusView.aboveChat} label={$_("chatPanel.statusAboveChat")} onchange={(v) => statusView.set({ aboveChat: v })} />
-						{:else}
-							<Switch checked={statusView.separateWindows} label={$_("chatPanel.statusSeparate")} onchange={(v) => statusView.set({ separateWindows: v })} />
-							<IconButton label={$_("chatPanel.statusFloatAria")} size="sm" onclick={() => statusView.set({ floating: true, collapsed: false })}><PictureInPicture2 /></IconButton>
-						{/if}
-					</div>
 					<StatusWindow blocks={statusBlocks} />
+				{/if}
+				<!-- 상태창마다 스티커 모양 (사용자 요청): 이모지·그림 -->
+				<ul class="sticker-list" aria-label={$_("chatPanel.statusStickerHeading")}>
+					{#each statusStickers as st (st.id)}
+						<li>
+							<StickerFace look={statusView.look(st.id)} size={32} />
+							<span class="sticker-name">{st.label}</span>
+							<IconButton label={$_("statusUi.stickerEdit")} size="sm" onclick={() => (editingSticker = st)}><Palette /></IconButton>
+						</li>
+					{/each}
+				</ul>
+				{#if editingSticker}
+					<StickerEditDialog open id={editingSticker.id} label={editingSticker.label} onclose={() => (editingSticker = null)} />
 				{/if}
 			</section>
 			{#if statusRegexes.length}
@@ -789,6 +805,32 @@
 		gap: var(--space-2);
 		padding-bottom: var(--space-3);
 		border-bottom: 1px solid var(--border);
+	}
+	.sticker-hint {
+		margin: 0;
+		font-size: var(--text-xs);
+	}
+	.sticker-list {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.sticker-list li {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+	}
+	.sticker-name {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		font-size: var(--text-sm);
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.status-head {
 		display: flex;

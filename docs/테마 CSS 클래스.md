@@ -52,8 +52,9 @@
 | `sc-status-pin-ref` | 메시지에서 접은 상태창 자리(`data-sc-pin="status"`, 누르면 상태 탭) |
 | `sc-status-window` | 고정 자리의 상태창 목록 |
 | `sc-status-item` | 그 안의 상태창 하나 (출처마다 가장 최근 것) |
-| `sc-status-float` | 데스크톱에서 띄운 상태창 창 |
-| `sc-status-top` | 좁은 화면에서 채팅방 위에 늘 보이는 상태창 줄 |
+| `sc-status-sticker` | 채팅 화면에 띄운 상태창 스티커 (끌어서 옮김, 누르면 펼침) |
+| `sc-status-sticker-face` | 스티커 그림·이모지 |
+| `sc-status-sticker-card` | 스티커를 눌러 펼친 상태창 카드 |
 | `sc-variables` | 상태 탭의 변수 목록 |
 | `sc-var-changes` | 메시지 아래 AI가 바꾼 변수 줄 ("hp 100→90") |
 | `sc-var-defs` | 캐릭터 편집의 변수 정의 목록 |
