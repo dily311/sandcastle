@@ -1084,6 +1084,8 @@ pub struct AppPrompts {
     pub memory_graph_story_header: PromptSlot,
     /// 요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값)
     pub memory_reference_header: PromptSlot,
+    /// 프로필을 고쳐 써야 하는지만 묻는 지시 (M82, 영어 기본값, 조각 요약 호출에 붙음)
+    pub memory_profile_check: PromptSlot,
     /// 대화별 프로필 고쳐 쓰기 지시 (5-P-12, 영어 기본값, {{profile_output}} = 출력 형식)
     pub memory_profile_update: PromptSlot,
     /// 대화별 프로필 블록 머리말 (5-P-12, 영어 기본값)

@@ -232,6 +232,7 @@
 					<Switch checked={cur.memory.profileReplace} label={$_("settings.memorySec.profileReplace")} hideLabel onchange={(v) => save("memory", { profileReplace: v })} />
 				</Row>
 				<Fold summary={$_("settings.memorySec.promptsFold")}>
+					<PromptSlotEditor key="memoryProfileCheck" desc={$_("settings.memorySec.profileCheckDesc")} vars={"{{char}} · {{user}}"} />
 					<PromptSlotEditor key="memoryProfileUpdate" desc={$_("settings.memorySec.profilePromptDesc")} vars={"{{char}} · {{user}} · {{profile_output}}"} />
 					{#if !cur.memory.profileReplace}
 						<PromptSlotEditor key="memoryProfileHeader" desc={$_("settings.memorySec.profileHeaderDesc")} />

@@ -1152,6 +1152,8 @@ export type AppPrompts_Deserialize = {
 	memoryGraphStoryHeader?: PromptSlot,
 	/**  요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값) */
 	memoryReferenceHeader?: PromptSlot,
+	/**  프로필을 고쳐 써야 하는지만 묻는 지시 (M82, 영어 기본값, 조각 요약 호출에 붙음) */
+	memoryProfileCheck?: PromptSlot,
 	/**  대화별 프로필 고쳐 쓰기 지시 (5-P-12, 영어 기본값, {{profile_output}} = 출력 형식) */
 	memoryProfileUpdate?: PromptSlot,
 	/**  대화별 프로필 블록 머리말 (5-P-12, 영어 기본값) */
@@ -1259,6 +1261,8 @@ export type AppPrompts_Serialize = {
 	memoryGraphStoryHeader: PromptSlot,
 	/**  요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값) */
 	memoryReferenceHeader: PromptSlot,
+	/**  프로필을 고쳐 써야 하는지만 묻는 지시 (M82, 영어 기본값, 조각 요약 호출에 붙음) */
+	memoryProfileCheck: PromptSlot,
 	/**  대화별 프로필 고쳐 쓰기 지시 (5-P-12, 영어 기본값, {{profile_output}} = 출력 형식) */
 	memoryProfileUpdate: PromptSlot,
 	/**  대화별 프로필 블록 머리말 (5-P-12, 영어 기본값) */
@@ -7460,6 +7464,8 @@ export type SummaryRunReport = {
 	cancelled: boolean,
 	/**  새로 붙인 챕터 수 (M53) */
 	chaptersAdded: number,
+	/**  프로필을 따로 고쳐 쓴 수 (M82) */
+	profilesUpdated: number,
 };
 
 /**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `memory` + 방식 `Simple` */

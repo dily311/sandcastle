@@ -1,8 +1,9 @@
 //! 대화별 프로필 (5-P-12): 이야기가 바꾼 캐릭터·페르소나의 "지금 상태"를 대화마다 남긴다.
 //!
 //! - 저장: 대화 meta `memoryProfile = { character, persona, cast: { 이름: 글 }, updatedAt }`. 원본 설명은 그대로 두고, 비우면 원본으로 돌아간다.
-//! - 갱신: 따로 부르지 않는다. 요약(간단)·조각 요약(고급) 요청에 지시와 [Current profiles]를 붙여 같은 호출에서 받는다.
-//!   간단 요약은 글이라 `<character_profile>` 태그로, 고급은 구조화 결과의 `characterProfile`·`personaProfile`로.
+//! - 갱신: 간단 요약은 요약 요청에 지시와 [Current profiles]를 붙여 같은 호출에서 `<character_profile>` 태그로 받는다.
+//!   고급(조각 요약)은 같은 호출에서 `profileChanged`(고쳐 써야 하는지)만 받고, true일 때만 프로필 고쳐 쓰기를 따로 불러
+//!   `characterProfile`·`personaProfile`로 받는다 (M82 — 한 호출에 일을 몰아넣지 않게).
 //! - 다인봇(M48-10): 나오는 출연진마다 지금 상태도 같은 호출에서 받는다(`<cast_profile name>`·`castProfiles`). 다인봇 캐릭터 설명(세계관)은 그대로.
 //! - 넣기: 기본은 대화 기록 바로 앞 블록(앞부분 캐시 유지). 설정에서 원본 설명 자리에 바꿔 넣을 수도 있다.
 use serde_json::{json, Value};
@@ -86,6 +87,24 @@ pub enum OutputFormat {
 pub struct ProfileRequest {
     pub instruction: String,
     pub current: String,
+}
+
+/// 조각 요약 결과에서 프로필을 고쳐 써야 하는지 읽는 칸 (M82)
+pub const CHANGED_FIELD: &str = "profileChanged";
+
+/// 프로필 고쳐 쓰기가 켜졌으면 조각 요약 호출에 붙일 '고쳐 써야 하는지' 지시 (M82).
+/// 고급 기억은 한 호출에 프로필 전체를 다시 쓰게 하지 않고 이 값만 받아, true일 때만 고쳐 쓰기를 따로 부른다
+pub fn check_instruction(char_name: &str, user_name: &str, preset: &PresetPrompts) -> Option<String> {
+    super::reference::options().profile.then(|| {
+        app_prompts::memory_profile_check(preset)
+            .replace("{{char}}", char_name)
+            .replace("{{user}}", user_name)
+    })
+}
+
+/// 조각 요약 결과가 프로필을 고쳐 써야 한다고 했는지
+pub fn changed_in(value: &Value) -> bool {
+    value.get(CHANGED_FIELD).and_then(Value::as_bool).unwrap_or(false)
 }
 
 /// 프로필 고쳐 쓰기가 켜졌으면 요청을 만든다. 지금 프로필 = 이 대화에 남은 것, 없으면 원본 설명

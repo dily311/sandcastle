@@ -1312,8 +1312,8 @@ pub struct StoryRequest {
     pub prev_rollup: String,
     /// 이번에 롤업으로 접어 넣을 조각 요약 (없으면 롤업을 다시 쓰지 않는다)
     pub fold: Option<String>,
-    /// 대화별 프로필 고쳐 쓰기 (5-P-12). 켜졌을 때만
-    pub profile: Option<crate::service::memory::profile::ProfileRequest>,
+    /// 프로필을 고쳐 써야 하는지만 묻는 지시 (M82). 켜졌을 때만 — 고쳐 쓰기 자체는 true일 때 따로 부른다
+    pub profile_check: Option<String>,
     /// 챕터 자동 나누기 지시 (M53). 켜졌을 때만
     pub chapters: Option<String>,
     /// 관계도 스냅샷 지시 (M60). 켜졌을 때만
@@ -1327,9 +1327,9 @@ pub fn attach_story_request(prompt: &mut PromptMessage, story: &StoryRequest, pr
     if let Some(sys) = prompt.messages.iter_mut().find(|m| m.role == PromptRole::System) {
         sys.content.push_str("\n\n");
         sys.content.push_str(&app_prompts::memory_graph_summarize(preset));
-        if let Some(p) = &story.profile {
+        if let Some(p) = &story.profile_check {
             sys.content.push_str("\n\n");
-            sys.content.push_str(&p.instruction);
+            sys.content.push_str(p);
         }
         if let Some(ch) = &story.chapters {
             sys.content.push_str("\n\n");
@@ -1351,9 +1351,6 @@ pub fn attach_story_request(prompt: &mut PromptMessage, story: &StoryRequest, pr
         }
         if let Some(f) = story.fold.as_deref().filter(|f| !f.trim().is_empty()) {
             pre.push_str(&format!("\n[Fold into story so far]\n{}\n", f.trim()));
-        }
-        if let Some(p) = &story.profile {
-            pre.push_str(&format!("\n{}\n", p.current));
         }
         if let Some(pos) = user.content.find("\n[Conversation]\n") {
             user.content.insert_str(pos, &pre);
@@ -1445,6 +1442,13 @@ pub async fn save_content_translations(db: &SqlitePool, value: &Value, nodes: &[
             }
             let _ = crate::db::translation::put_translation(db, content, lang, tr).await;
         }
+    }
+}
+
+/// 스키마에 '프로필을 고쳐 써야 하는지' 칸을 더한다 (M82)
+pub fn add_profile_check_field(schema: &mut ResponseSchema) {
+    if let Some(props) = schema.schema.get_mut("properties").and_then(Value::as_object_mut) {
+        props.insert(crate::service::memory::profile::CHANGED_FIELD.into(), json!({ "type": "boolean" }));
     }
 }
 
@@ -1550,9 +1554,8 @@ pub async fn run_extract_batch(
         add_story_fields(&mut schema);
         // 요약·롤업·인용까지 한 번에 받으므로 출력 몫을 늘린다
         prompt.chat_options.max_tokens = Some(crate::service::memory::reference::output_tokens());
-        if st.profile.is_some() {
-            add_profile_fields(&mut schema);
-            prompt.chat_options.max_tokens = Some(crate::service::memory::reference::output_tokens() + crate::service::memory::profile::EXTRA_OUTPUT_TOKENS);
+        if st.profile_check.is_some() {
+            add_profile_check_field(&mut schema);
         }
         if st.chapters.is_some() {
             crate::service::memory::chapters::add_schema_field(&mut schema);

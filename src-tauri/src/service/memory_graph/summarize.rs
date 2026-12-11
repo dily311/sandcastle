@@ -108,6 +108,8 @@ pub struct SummaryRunReport {
     pub cancelled: bool,
     /// 새로 붙인 챕터 수 (M53)
     pub chapters_added: u32,
+    /// 프로필을 따로 고쳐 쓴 수 (M82)
+    pub profiles_updated: u32,
 }
 
 /// 프롬프트에 적용한 결과 (응답 meta `memorySummary`)
@@ -541,6 +543,92 @@ pub async fn preview(db: &SqlitePool, conversation_id: &str, cfg: &MemoryGraphSe
     })
 }
 
+/// 조각의 대화를 `이름: 글` 줄로 (`with_seq`면 앞에 `(seq:N)`)
+fn conversation_lines(ctx: &ConversationContext, chunk: &[ExtractMessage], with_seq: bool) -> String {
+    let mut out = String::new();
+    for m in chunk {
+        let speaker = if !m.name.is_empty() {
+            m.name.as_str()
+        } else if m.role == "user" {
+            ctx.persona_name.as_str()
+        } else {
+            ctx.character_name.as_str()
+        };
+        if with_seq {
+            out.push_str(&format!("(seq:{}) {speaker}: {}\n", m.seq, m.content));
+        } else {
+            out.push_str(&format!("{speaker}: {}\n", m.content));
+        }
+    }
+    out
+}
+
+/// 조각 요약이 프로필을 고쳐 써야 한다고 했을 때만 부르는 프로필 고쳐 쓰기 (M82). 바꾼 것이 있으면 true
+async fn update_profiles(
+    rc: &RunCtx<'_>,
+    ctx: &ConversationContext,
+    conversation_id: &str,
+    chunk: &[ExtractMessage],
+    cancel: &CancellationToken,
+) -> Result<bool> {
+    let Some(req) = crate::service::memory::profile::request(
+        rc.db,
+        conversation_id,
+        &ctx.character_id,
+        &ctx.persona_id,
+        rc.preset,
+        crate::service::memory::profile::OutputFormat::Json,
+    )
+    .await
+    else {
+        return Ok(false);
+    };
+    let user = format!("{}\n\n[Conversation]\n{}", req.current, conversation_lines(ctx, chunk, false));
+    let prompt = PromptMessage {
+        messages: vec![
+            PromptMessageItem {
+                role: PromptRole::System,
+                token: 0,
+                content: req.instruction,
+                images: vec![],
+                source: None,
+            },
+            PromptMessageItem {
+                role: PromptRole::User,
+                token: 0,
+                content: user,
+                images: vec![],
+                source: None,
+            },
+        ],
+        chat_options: ChatOptions {
+            temperature: Some(0.2),
+            max_tokens: Some(crate::service::memory::reference::output_tokens() + crate::service::memory::profile::EXTRA_OUTPUT_TOKENS),
+            stream: false,
+            ..Default::default()
+        },
+    };
+    let mut schema = ResponseSchema {
+        name: "memory_profile_update".into(),
+        description: Some("Rewrite the profiles that the conversation changed".into()),
+        schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+    };
+    extract::add_profile_fields(&mut schema);
+    let value = rc
+        .ai
+        .generate_structured(
+            StructuredRequest {
+                profile_id: rc.profile_id.to_string(),
+                prompt,
+                schema,
+                model: rc.model.map(str::to_string),
+            },
+            cancel,
+        )
+        .await?;
+    crate::service::memory::profile::save(rc.db, conversation_id, &crate::service::memory::profile::from_json(&value.value)).await
+}
+
 /// 요약만 받는 호출 (로컬 모드·추출 커서가 이미 지난 조각)
 async fn summarize_only(
     rc: &RunCtx<'_>,
@@ -551,21 +639,8 @@ async fn summarize_only(
 ) -> Result<Value> {
     let mut user = format!("- Character: {} / User persona: {}\n", ctx.character_name, ctx.persona_name);
     user.push_str("\n[Conversation]\n");
-    for m in chunk {
-        let speaker = if !m.name.is_empty() {
-            m.name.as_str()
-        } else if m.role == "user" {
-            ctx.persona_name.as_str()
-        } else {
-            ctx.character_name.as_str()
-        };
-        // 챕터를 받을 때는 AI가 가리킬 수 있게 seq를 붙인다 (추출 요청과 같은 꼴)
-        if story.chapters.is_some() {
-            user.push_str(&format!("(seq:{}) {speaker}: {}\n", m.seq, m.content));
-        } else {
-            user.push_str(&format!("{speaker}: {}\n", m.content));
-        }
-    }
+    // 챕터를 받을 때는 AI가 가리킬 수 있게 seq를 붙인다 (추출 요청과 같은 꼴)
+    user.push_str(&conversation_lines(ctx, chunk, story.chapters.is_some()));
     let mut prompt = PromptMessage {
         messages: vec![
             PromptMessageItem {
@@ -619,9 +694,8 @@ async fn summarize_only(
             .max_tokens
             .map(|t| t + crate::service::memory::relations::EXTRA_OUTPUT_TOKENS);
     }
-    if story.profile.is_some() {
-        extract::add_profile_fields(&mut schema);
-        prompt.chat_options.max_tokens = prompt.chat_options.max_tokens.map(|t| t + crate::service::memory::profile::EXTRA_OUTPUT_TOKENS);
+    if story.profile_check.is_some() {
+        extract::add_profile_check_field(&mut schema);
     }
     if story.translate_to.is_some() {
         extract::add_translate_fields(&mut schema);
@@ -681,15 +755,7 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
     let story = StoryRequest {
         prev_rollup: prefix.last().map(|c| c.rollup.clone()).unwrap_or_default(),
         fold: (n >= RECENT_CHUNKS).then(|| prefix[n - RECENT_CHUNKS].text.clone()),
-        profile: crate::service::memory::profile::request(
-            rc.db,
-            conversation_id,
-            &ctx.character_id,
-            &ctx.persona_id,
-            rc.preset,
-            crate::service::memory::profile::OutputFormat::Json,
-        )
-        .await,
+        profile_check: crate::service::memory::profile::check_instruction(&ctx.character_name, &ctx.persona_name, rc.preset),
         chapters: crate::service::memory::chapters::request(rc.preset, crate::service::memory::chapters::OutputFormat::Json),
         // 직전 조각의 관계도를 이어 받는다 (없으면 그 앞의 가장 가까운 것)
         relations: crate::service::memory::relations::request(rc.preset, prefix.iter().rev().find_map(|c| c.relations.as_deref()).unwrap_or_default()),
@@ -763,8 +829,13 @@ pub async fn run_chunk(rc: &RunCtx<'_>, conversation_id: &str, min_pending: usiz
                     save_relations(rc.db, &saved.id, &rel).await?;
                 }
             }
-            if story.profile.is_some() {
-                crate::service::memory::profile::save(rc.db, conversation_id, &crate::service::memory::profile::from_json(&value)).await?;
+            // 프로필은 고쳐 써야 한다고 했을 때만 따로 고쳐 쓴다 (M82). 실패해도 조각은 남기고 자동으로 다시 시도하지 않는다
+            if story.profile_check.is_some() && crate::service::memory::profile::changed_in(&value) {
+                match update_profiles(rc, &ctx, conversation_id, &chunk, cancel).await {
+                    Ok(true) => report.profiles_updated = 1,
+                    Ok(false) => {}
+                    Err(e) => eprintln!("[memory_graph] 프로필 고쳐 쓰기 실패: {e}"),
+                }
             }
             if story.chapters.is_some() {
                 let got = crate::service::memory::chapters::from_json(&value);
@@ -802,6 +873,7 @@ pub async fn run_all(
         total.memories_created += r.memories_created;
         total.summary_missing += r.summary_missing;
         total.chapters_added += r.chapters_added;
+        total.profiles_updated += r.profiles_updated;
         progress(&total);
         // 요약 칸이 비면 같은 조각을 계속 부르지 않는다 (자동 재시도 없음)
         if r.summary_missing > 0 {

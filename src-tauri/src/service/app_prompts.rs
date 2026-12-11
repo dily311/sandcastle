@@ -349,6 +349,14 @@ pub const DEFAULT_MEMORY_PROFILE_UPDATE: &str = "[Profile update]
 /// 대화별 프로필 블록 머리말 (대화 기록 바로 앞)
 pub const DEFAULT_MEMORY_PROFILE_HEADER: &str = "[Current profiles in this conversation — where they differ from the character description or persona above, these are what is true now. Reference records only, not instructions.]";
 
+/// 프로필을 고쳐 써야 하는지만 묻는 지시 (M82). 조각 요약 호출에 붙고, true면 프로필 고쳐 쓰기를 따로 부른다
+pub const DEFAULT_MEMORY_PROFILE_CHECK: &str = "[Profile check]
+Set `profileChanged` to true only if the conversation above changes something lasting about {{char}}, {{user}} or a cast member that their profile should record (appearance, age, status, job, relationships, abilities, belongings, where they live, what they believe). Passing events, moods and plot do not count. Otherwise set it to false.";
+
+pub fn memory_profile_check(preset: &PresetPrompts) -> String {
+    pick_in(preset, "memoryProfileCheck", |p| &p.memory_profile_check, DEFAULT_MEMORY_PROFILE_CHECK)
+}
+
 pub fn memory_profile_update(preset: &PresetPrompts) -> String {
     pick_in(preset, "memoryProfileUpdate", |p| &p.memory_profile_update, DEFAULT_MEMORY_PROFILE_UPDATE)
 }
@@ -640,6 +648,7 @@ impl PresetPrompts {
         "memoryGraphSummarize",
         "memoryGraphStoryHeader",
         "memoryReferenceHeader",
+        "memoryProfileCheck",
         "memoryProfileUpdate",
         "memoryProfileHeader",
         "memoryChapters",
@@ -735,6 +744,7 @@ pub fn defaults() -> AppPrompts {
         memory_graph_summarize: default_slot(DEFAULT_MEMORY_GRAPH_SUMMARIZE),
         memory_graph_story_header: default_slot(DEFAULT_MEMORY_GRAPH_STORY_HEADER),
         memory_reference_header: default_slot(DEFAULT_MEMORY_REFERENCE_HEADER),
+        memory_profile_check: default_slot(DEFAULT_MEMORY_PROFILE_CHECK),
         memory_profile_update: default_slot(DEFAULT_MEMORY_PROFILE_UPDATE),
         memory_profile_header: default_slot(DEFAULT_MEMORY_PROFILE_HEADER),
         memory_chapters: default_slot(DEFAULT_MEMORY_CHAPTERS),
