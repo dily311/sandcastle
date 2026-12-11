@@ -20,7 +20,8 @@
 	import type { AvatarFit } from "$ipc/bindings";
 	import TypingIndicator from "./TypingIndicator.svelte";
 	import { metaOf, type ChatSession, type Message } from "./session.svelte";
-	import { fileSrc } from "$shared/ipc/file";
+	import { fileSrc, initGeneratedDir } from "$shared/ipc/file";
+	import ImageLibraryDialog from "$shared/ui/ImageLibraryDialog.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { layout } from "$app/layout.svelte";
@@ -155,13 +156,23 @@
 	const preview = $derived(text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120));
 
 	let editing = $state(false);
-	/** 사용자 삽화 넣기 (5-O-4): 그림을 갤러리로 가져와 메시지 끝에 `<illust>`로 붙임 (화면에서만, AI에는 보내지 않음) */
-	async function addIllust() {
+	let illustOpen = $state(false);
+	async function uploadIllust() {
 		const [path] = (await pickFiles([IMAGE_FILES], false)) ?? [];
+		await addIllust(path);
+	}
+	async function addIllust(path?: string | null) {
 		if (!path) return;
-		const [img] = await call(commands.importGalleryImages([path]), { source: "chat" });
-		if (!img?.path) return;
-		const name = img.path.split(/[\\/]/).pop() || img.path;
+		// 보관함에는 에셋과 아바타도 있다. generated 밖의 파일만 복사해 파일명으로 참조한다.
+		const dir = await initGeneratedDir();
+		const parts = path.split(/[\\/]/);
+		let name = parts.pop();
+		if (!dir || parts.join("/") !== dir.replaceAll("\\", "/")) {
+			const [img] = await call(commands.importGalleryImages([path]), { source: "chat" });
+			name = img?.path.split(/[\\/]/).pop();
+		}
+		if (!name) return;
+		illustOpen = false;
 		await session.edit(msg, `${msg.content.trimEnd()}\n\n<illust>${name}</illust>`);
 	}
 	async function removeIllust(path: string) {
@@ -370,7 +381,7 @@
 		const out: MenuItem[] = [
 			{ label: $_("msgItem.copyMenu"), icon: Copy, onselect: copy },
 			{ label: $_("msgItem.editMenu"), icon: Pencil, onselect: startEdit },
-			{ label: $_("msgItem.addIllustMenu"), icon: ImageUp, onselect: addIllust },
+			{ label: $_("msgItem.addIllustMenu"), icon: ImageUp, onselect: () => (illustOpen = true) },
 			{ label: folded ? $_("msgItem.expand") : $_("msgItem.collapse"), icon: folded ? ChevronsUpDown : ChevronsDownUp, onselect: toggleFold },
 			{ label: $_("msgItem.branchHere"), icon: GitBranch, separator: true, onselect: () => onbranch(msg) },
 			{ label: meta.chapter ? $_("msgItem.removeChapter") : $_("msgItem.startChapterTitle"), icon: meta.chapter ? BookmarkX : Bookmark, onselect: chapter },
@@ -637,6 +648,9 @@
 	</div>
 </div>
 <ContextMenu at={markMenuAt} items={markMenuItems} footer={markColorItems} label={$_("msgItem.markMenuAria")} onclose={() => (markMenuAt = null)} />
+{#if illustOpen}
+	<ImageLibraryDialog open value={null} title={$_("msgItem.addIllustMenu")} onpick={addIllust} onupload={uploadIllust} onclose={() => (illustOpen = false)} />
+{/if}
 <ContextMenu at={menuAt} items={menuItems} label={$_("msgItem.msgMenuAria", { values: { no } })} sheet onclose={() => (menuAt = null)} />
 
 <style>
