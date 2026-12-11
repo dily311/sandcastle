@@ -29,7 +29,7 @@
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Avatar, Button, ContextMenu, Dialog, HtmlView, Textarea, type MenuItem } from "$shared/ui";
 	import { htmlWithBreaks, sanitizeHtml } from "$shared/html/sanitize";
-	import { captureBackdrop } from "./capture";
+	import { captureBackdrop, selectCaptureRange } from "./capture";
 	import { userFontEmbedCss } from "$shared/ui/userFont";
 	import { call, commands } from "$shared/ipc/client";
 	import { IMAGE_FILES, pickFiles, saveTo } from "$shared/ipc/dialog";
@@ -190,10 +190,9 @@
 		e.preventDefault();
 		e.stopPropagation();
 		const id = (e.target as Element).closest<HTMLElement>(".line[data-capture-id]")?.dataset.captureId;
-		if (!id || shooting) return;
-		const next = new Set(picked);
-		if (!next.delete(id)) next.add(id);
-		picked = next;
+		if (!id || shooting || !scroller) return;
+		const order = Array.from(scroller.querySelectorAll<HTMLElement>(".line[data-capture-id]"), (line) => line.dataset.captureId!);
+		picked = selectCaptureRange(order, picked, id);
 	}
 	function endCapture() {
 		capturing = false;

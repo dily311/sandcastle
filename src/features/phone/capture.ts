@@ -3,6 +3,16 @@
 
 export type Backdrop = { color: string; image: string; size: string; position: string; repeat: string };
 
+/** 하나를 찍으면 시작점, 두 번째 탭은 양 끝을 포함한 범위, 다음 탭은 새 시작점이다. */
+export function selectCaptureRange(ordered: readonly string[], picked: ReadonlySet<string>, id: string): Set<string> {
+	const end = ordered.indexOf(id);
+	if (end < 0) return new Set();
+	const start = picked.size === 1 ? ordered.indexOf([...picked][0]) : -1;
+	if (start < 0) return new Set([id]);
+	if (start === end) return new Set();
+	return new Set(ordered.slice(Math.min(start, end), Math.max(start, end) + 1));
+}
+
 const clear = (c: string) => !c || c === "transparent" || /rgba\([^)]*,\s*0\)$/.test(c);
 
 export function captureBackdrop(start: HTMLElement): Backdrop {
