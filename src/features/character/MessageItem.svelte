@@ -3,7 +3,7 @@
 	import { nav } from "$app/nav.svelte";
 	import { library } from "./library.svelte";
 	import { castStore } from "./castStore.svelte";
-	import { ArrowLeftRight, Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, Languages, Pencil, RefreshCw, Square, Trash2, UserRound, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
+	import { ArrowLeftRight, Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, ImageUp, Languages, Pencil, RefreshCw, Square, Trash2, UserRound, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Badge, Button, ContextMenu, IconButton, ProviderIcon, Textarea, type MenuItem, Avatar } from "$shared/ui";
@@ -154,17 +154,14 @@
 	const preview = $derived(text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120));
 
 	let editing = $state(false);
-	/** 고치는 중 커서 자리에 사용자 삽화 넣기 (5-O-4): 그림을 갤러리로 가져와 그 경로로 */
-	async function insertIllust() {
+	/** 사용자 삽화 넣기 (5-O-4): 그림을 갤러리로 가져와 메시지 끝에 `<illust>`로 붙임 (화면에서만, AI에는 보내지 않음) */
+	async function addIllust() {
 		const [path] = (await pickFiles([IMAGE_FILES], false)) ?? [];
 		if (!path) return;
 		const [img] = await call(commands.importGalleryImages([path]), { source: "chat" });
 		if (!img?.path) return;
-		const ta = el?.querySelector<HTMLTextAreaElement>(".edit textarea");
-		const at = ta ? ta.selectionStart : draft.length;
 		const name = img.path.split(/[\\/]/).pop() || img.path;
-		const tag = `\n<illust>${name}</illust>\n`;
-		draft = draft.slice(0, at) + tag + draft.slice(at);
+		await session.edit(msg, `${msg.content.trimEnd()}\n\n<illust>${name}</illust>`);
 	}
 	// 터치 화면: 메시지를 누르면 도구 줄을 보이고, 다른 곳을 누르면 숨김
 	let tapped = $state(false);
@@ -294,6 +291,7 @@
 		const out: MenuItem[] = [
 			{ label: $_("msgItem.copyMenu"), icon: Copy, onselect: copy },
 			{ label: $_("msgItem.editMenu"), icon: Pencil, onselect: startEdit },
+			{ label: $_("msgItem.addIllustMenu"), icon: ImageUp, onselect: addIllust },
 			{ label: folded ? $_("msgItem.expand") : $_("msgItem.collapse"), icon: folded ? ChevronsUpDown : ChevronsDownUp, onselect: toggleFold },
 			{ label: $_("msgItem.branchHere"), icon: GitBranch, separator: true, onselect: () => onbranch(msg) },
 			{ label: meta.chapter ? $_("msgItem.removeChapter") : $_("msgItem.startChapterTitle"), icon: meta.chapter ? BookmarkX : Bookmark, onselect: chapter },
@@ -503,9 +501,6 @@
 		<div class="edit">
 			<Textarea bind:value={draft} autosize maxRows={20} aria-label={$_("msgItem.editAria")} />
 			<div class="edit-btns">
-				<!-- 사용자 삽화 (5-O-4): 커서 자리에 <illust>, AI에는 보내지 않음 -->
-				<Button size="sm" variant="ghost" onclick={insertIllust}>{#snippet icon()}<ImagePlus />{/snippet}{$_("msgItem.insertIllust")}</Button>
-				<span class="grow"></span>
 				<Button size="sm" variant="ghost" onclick={() => (editing = false)}>{$_("common.cancel")}</Button>
 				<Button size="sm" variant="primary" onclick={saveEdit}>{$_("common.save")}</Button>
 			</div>
@@ -1134,8 +1129,5 @@
 		border-color: color-mix(in oklab, var(--text) 16%, transparent);
 		backdrop-filter: blur(10px);
 		-webkit-backdrop-filter: blur(10px);
-	}
-	.grow {
-		flex: 1;
 	}
 </style>

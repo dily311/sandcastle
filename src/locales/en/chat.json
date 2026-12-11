@@ -504,10 +504,10 @@
 			"purple": "Purple"
 		},
 		"msgMenuAria": "Message {no} menu",
-		"insertIllust": "Insert image",
 		"viewAvatarAria": "View {name}'s avatar",
 		"tokensExactTitle": "Reported output tokens",
-		"tokensEstTitle": "Estimated tokens"
+		"tokensEstTitle": "Estimated tokens",
+		"addIllustMenu": "Add illustration"
 	},
 	"convCard": {
 		"rename": "Rename",

@@ -1,10 +1,11 @@
 <script lang="ts">
-	// 단가표 (CLAUDE.md 1-A-3, ADR-007): 모델별 단가를 사용자가 적는다. 앱은 가격을 넣어 두지 않는다(가격은 바뀐다).
-	// 사용량 × 단가 = "추정" 금액. 실행 기록 화면이 열려 있을 때만 불러온다
+	// 단가표 (CLAUDE.md 1-A-3, ADR-007): 모델별 단가를 사용자가 적는다. 적은 값이 앱의 기본 단가(default_prices.json)보다 먼저다.
+	// 사용량 × 단가 = "추정" 금액. 실행 기록 화면이 열려 있을 때만 불러온다.
+	// 예산이 달러라 통화는 늘 `$`(고칠 수 없음). 적지 않은 칸에는 앱의 기본 단가를 흐리게 보여 준다
 	import { onDestroy, onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { Plus, Trash2 } from "@lucide/svelte";
-	import type { ModelPrice } from "$ipc/bindings";
+	import type { ModelPrice, ModelPriceInfo } from "$ipc/bindings";
 	import { Button, IconButton, Input } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 
@@ -16,7 +17,8 @@
 	let { models, onchanged }: Props = $props();
 	const src = { source: "pricing" };
 
-	type Row = { model: string; currency: string; input: string; output: string; chars: string; image: string; saved: boolean };
+	type Row = { model: string; input: string; output: string; chars: string; image: string; saved: boolean };
+	const CURRENCY = "$";
 	let saved = $state<ModelPrice[]>([]);
 	let drafts = $state<Record<string, Row>>({});
 	let newModel = $state("");
@@ -24,15 +26,31 @@
 	const str = (v: number | null | undefined) => (v == null ? "" : String(v));
 	const num = (v: string) => (v.trim() === "" || Number.isNaN(Number(v)) ? null : Number(v));
 	function toRow(p: ModelPrice): Row {
-		return { model: p.model, currency: p.currency, input: str(p.inputPerMtok), output: str(p.outputPerMtok), chars: str(p.per1kChars), image: str(p.perImage), saved: true };
+		return { model: p.model, input: str(p.inputPerMtok), output: str(p.outputPerMtok), chars: str(p.per1kChars), image: str(p.perImage), saved: true };
 	}
-	const empty = (model: string): Row => ({ model, currency: saved[0]?.currency ?? "$", input: "", output: "", chars: "", image: "", saved: false });
+	const empty = (model: string): Row => ({ model, input: "", output: "", chars: "", image: "", saved: false });
 
 	async function load() {
 		saved = await call(commands.listModelPrices(), { ...src, silent: true }).catch(() => []);
 		drafts = Object.fromEntries(saved.map((p) => [p.model, toRow(p)]));
 	}
 	onMount(load);
+
+	// 앱의 기본 단가 (빈 칸의 placeholder). 모델마다 한 번만 묻는다
+	let builtin = $state<Record<string, ModelPriceInfo | null>>({});
+	$effect(() => {
+		for (const r of rows) {
+			if (r.model in builtin) continue;
+			builtin[r.model] = null;
+			void call(commands.getModelPrice(r.model), { ...src, silent: true })
+				.then((p) => (builtin[r.model] = p?.builtin ? p : null))
+				.catch(() => {});
+		}
+	});
+	const hint = (model: string, key: "input" | "output") => {
+		const p = builtin[model];
+		return p ? String(p[key]) : "";
+	};
 
 	// 저장된 단가 + 사용 기록에만 있는 모델
 	const rows = $derived.by(() => {
@@ -65,7 +83,7 @@
 		const p = saved.find((x) => x.model === r.model);
 		if (!p) return [r.input, r.output].some((v) => v.trim() !== "");
 		const o = toRow(p);
-		return o.currency !== r.currency || o.input !== r.input || o.output !== r.output;
+		return o.input !== r.input || o.output !== r.output;
 	}
 	async function flushSave(model: string) {
 		const prev = timers.get(model);
@@ -78,17 +96,13 @@
 		await save(r);
 	}
 	async function save(r: Row) {
-		const payload = { model: r.model, currency: r.currency, inputPerMtok: num(r.input), outputPerMtok: num(r.output), per1kChars: num(r.chars), perImage: num(r.image) };
-		const upserted = await call(commands.upsertModelPrice(payload), src);
-		const idx = saved.findIndex((x) => x.model === r.model);
-		if (upserted) {
-			if (idx >= 0) saved[idx] = upserted;
-			else saved = [...saved, upserted];
-			if (drafts[r.model] === r) drafts[r.model] = toRow(upserted);
-		} else {
-			if (idx >= 0) saved = saved.filter((x) => x.model !== r.model);
-			if (drafts[r.model] === r) delete drafts[r.model];
-		}
+		const payload = { model: r.model, currency: CURRENCY, inputPerMtok: num(r.input), outputPerMtok: num(r.output), per1kChars: num(r.chars), perImage: num(r.image) };
+		await call(commands.upsertModelPrice(payload), src);
+		// 저장은 아무것도 돌려주지 않으므로 다시 읽어 맞춘다. 그새 고친 칸(drafts)은 그대로 둠 — 저장한 값이 칸에서 사라지지 않게
+		saved = await call(commands.listModelPrices(), { ...src, silent: true }).catch(() => saved);
+		const stored = saved.find((x) => x.model === r.model);
+		const cur = drafts[r.model];
+		if (stored && cur && !dirty(cur)) drafts[r.model] = toRow(stored);
 		onchanged?.();
 	}
 	async function remove(r: Row) {
@@ -121,9 +135,9 @@
 	{#each rows as r (r.model)}
 		<div class="row" role="row">
 			<code class="model" title={r.model}>{r.model}</code>
-			<Input class="cur" value={r.currency} maxlength={4} aria-label={$_("settings.priceTable.currencyAria")} oninput={(e) => field(r, "currency", e.currentTarget.value)} onblur={() => void flushSave(r.model)} />
-			<Input type="number" min="0" step="any" value={r.input} aria-label={$_("settings.priceTable.inputAria")} oninput={(e) => field(r, "input", e.currentTarget.value)} onblur={() => void flushSave(r.model)} />
-			<Input type="number" min="0" step="any" value={r.output} aria-label={$_("settings.priceTable.outputAria")} oninput={(e) => field(r, "output", e.currentTarget.value)} onblur={() => void flushSave(r.model)} />
+			<span class="cur">{CURRENCY}</span>
+			<Input type="number" min="0" step="any" value={r.input} placeholder={hint(r.model, "input")} aria-label={$_("settings.priceTable.inputAria")} oninput={(e) => field(r, "input", e.currentTarget.value)} onblur={() => void flushSave(r.model)} />
+			<Input type="number" min="0" step="any" value={r.output} placeholder={hint(r.model, "output")} aria-label={$_("settings.priceTable.outputAria")} oninput={(e) => field(r, "output", e.currentTarget.value)} onblur={() => void flushSave(r.model)} />
 			<span class="acts">
 				{#if r.saved || drafts[r.model]}<IconButton label={$_("settings.priceTable.deleteAria")} size="sm" onclick={() => remove(r)}><Trash2 /></IconButton>{/if}
 			</span>
@@ -166,6 +180,11 @@
 	.head {
 		color: var(--text-faint);
 		font-size: var(--text-xs);
+	}
+	.cur {
+		color: var(--text-muted);
+		font-size: var(--text-sm);
+		text-align: center;
 	}
 	.model {
 		overflow: hidden;

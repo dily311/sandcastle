@@ -5,7 +5,6 @@
 	import { Avatar, Button, Input, Select, Switch } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { pickFiles } from "$shared/ipc/dialog";
-	import { layout } from "$app/layout.svelte";
 	import { theme } from "$app/theme.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { call, commands } from "$shared/ipc/client";
@@ -17,9 +16,8 @@
 	import PromptSlotEditor from "./PromptSlotEditor.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import TypingIndicator from "$features/character/TypingIndicator.svelte";
-	import type { AvatarFrameShape, DoneNotify_Serialize as NotifySetting, MessageStyle, NotifySoundMode, TypingIndicator_Serialize as TypingSetting, TypingStyle } from "$ipc/bindings";
+	import type { AvatarFrameShape, MessageStyle, TypingIndicator_Serialize as TypingSetting, TypingStyle } from "$ipc/bindings";
 	import ProfilePicker, { type ProfileOption } from "$/shared/ui/ProfilePicker.svelte";
-	import { playNotifySound } from "$app/notifySound";
 
 	let defaultPersona = $state<string>("");
 
@@ -35,53 +33,6 @@
 	const selectedApi = $derived(library.apis.find((a) => a.id === (s?.selectedApiProfile ?? "")));
 	const presetOptions = $derived(library.presets.map((p) => ({ value: p.id, label: p.name })));
 	const personaOptions = $derived<ProfileOption[]>(library.personas.map((p) => ({ id: p.id, name: p.name, display: p.alias, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })));
-
-	// 끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐, 5-Q-1 일코모드): 일코모드 켜짐일 때만 제목·본문·아이콘 커스텀
-	const notify = $derived<NotifySetting>({
-		enabled: s?.doneNotify?.enabled ?? true,
-		initializedOn: s?.doneNotify?.initializedOn ?? true,
-		disguiseMode: s?.doneNotify?.disguiseMode ?? false,
-		title: s?.doneNotify?.title ?? "",
-		disguiseBody: s?.doneNotify?.disguiseBody ?? "",
-		icon: s?.doneNotify?.icon ?? null,
-		soundMode: s?.doneNotify?.soundMode ?? "default",
-		soundPath: s?.doneNotify?.soundPath ?? null,
-		soundVolume: s?.doneNotify?.soundVolume ?? 0.8,
-		kinds: s?.doneNotify?.kinds ?? { reply: true, task: true, failure: true, sync: true },
-		quiet: s?.doneNotify?.quiet ?? { enabled: false, start: "23:00", end: "07:00" },
-	});
-	// 종류별 켬/끔 (5-C-5)
-	const notifyKinds = $derived<{ key: keyof NotifySetting["kinds"]; label: string }[]>([
-		{ key: "reply", label: $_("settings.chatSec.notifyKindReply") },
-		{ key: "task", label: $_("settings.chatSec.notifyKindTask") },
-		{ key: "failure", label: $_("settings.chatSec.notifyKindFailure") },
-		{ key: "sync", label: $_("settings.chatSec.notifyKindSync") },
-	]);
-	const notifySoundModes = $derived<{ value: NotifySoundMode; label: string }[]>([
-		{ value: "default", label: $_("settings.chatSec.soundDefault") },
-		{ value: "mute", label: $_("settings.chatSec.soundMute") },
-		{ value: "custom", label: $_("settings.chatSec.soundCustom") },
-	]);
-	const soundFileName = $derived(notify.soundPath ? (notify.soundPath.split(/[\\/]/).pop() ?? notify.soundPath) : null);
-	const setNotify = (patch: Partial<NotifySetting>) => appSetting.update({ doneNotify: { ...notify, initializedOn: true, ...patch } });
-	async function toggleNotify(on: boolean) {
-		if (on) void call(commands.requestNotifyPermission(), { source: "settings", silent: true }).catch(() => false);
-		await setNotify({ enabled: on, initializedOn: true });
-	}
-	async function pickIcon() {
-		const [p] = await pickFiles([{ name: $_("settings.more.imgFilter"), extensions: ["png", "jpg", "jpeg", "ico"] }], false);
-		if (p) await setNotify({ icon: p });
-	}
-	async function pickNotifySound() {
-		const [p] = await pickFiles([{ name: $_("settings.more.audioFilter"), extensions: ["mp3", "wav", "ogg", "m4a", "flac", "webm", "opus"] }], false);
-		if (p) appSetting.value = await call(commands.setNotifySound(p), { source: "settings" });
-	}
-	async function clearNotifySound() {
-		appSetting.value = await call(commands.setNotifySound(null), { source: "settings" });
-	}
-	async function sendTestNotify() {
-		await call(commands.testNotify(), { source: "settings" });
-	}
 
 	// 타이핑 표시 (5-E-17-1)
 	const typing = $derived<TypingSetting>({ style: s?.typing?.style ?? "blink", text: s?.typing?.text ?? "", image: s?.typing?.image ?? null });
@@ -217,89 +168,6 @@
 			</Row>
 		</Group>
 
-		<Group title={$_("settings.chatSec.notifyGroup")}>
-			<Row label={$_("settings.chatSec.notifyEnabled")} desc={$_("settings.chatSec.notifyEnabledDesc")} nowrap>
-				<Switch checked={notify.enabled} label={$_("settings.chatSec.notifyEnabled")} hideLabel onchange={(v) => void toggleNotify(v)} />
-			</Row>
-			{#if notify.enabled}
-				<Row label={$_("settings.chatSec.notifyDisguise")} desc={$_("settings.chatSec.notifyDisguiseDesc")} nowrap>
-					<Switch checked={notify.disguiseMode} label={$_("settings.chatSec.notifyDisguise")} hideLabel onchange={(v) => setNotify({ disguiseMode: v })} />
-				</Row>
-				{#if notify.disguiseMode}
-					<Row label={$_("settings.chatSec.notifyTitle")}>
-						<Input value={notify.title} placeholder={$_("settings.chatSec.notifyTitlePlaceholder")} maxlength={80} aria-label={$_("settings.chatSec.notifyTitle")} onchange={(e) => setNotify({ title: e.currentTarget.value })} />
-					</Row>
-					<Row label={$_("settings.chatSec.notifyBody")}>
-						<Input value={notify.disguiseBody} placeholder={$_("settings.chatSec.notifyBodyPlaceholder")} maxlength={160} aria-label={$_("settings.chatSec.notifyBody")} onchange={(e) => setNotify({ disguiseBody: e.currentTarget.value })} />
-					</Row>
-					{#if !layout.mobile}
-						<Row label={$_("settings.chatSec.notifyIcon")}>
-							<div class="icon-row">
-								{#if notify.icon}<img src={fileSrc(notify.icon)} alt={$_("settings.chatSec.notifyIcon")} />{/if}
-								<Button size="sm" onclick={pickIcon}>{$_("settings.chatSec.pickImage")}</Button>
-								{#if notify.icon}<Button size="sm" variant="ghost" onclick={() => setNotify({ icon: null })}>{$_("settings.chatSec.resetDefault")}</Button>{/if}
-							</div>
-						</Row>
-					{/if}
-				{/if}
-				<Row label={$_("settings.chatSec.notifySound")}>
-					<Select
-						value={notify.soundMode}
-						options={notifySoundModes}
-						aria-label={$_("settings.chatSec.notifySound")}
-						onchange={(e) => setNotify({ soundMode: e.currentTarget.value as NotifySoundMode })}
-					/>
-				</Row>
-				{#if notify.soundMode === "custom"}
-					<Row label={$_("settings.chatSec.soundFile")}>
-						<div class="sound-row">
-							{#if soundFileName}<span class="sound-name" title={soundFileName}>{soundFileName}</span>{/if}
-							<Button size="sm" variant="secondary" onclick={pickNotifySound}>{notify.soundPath ? $_("settings.chatSec.change") : $_("settings.chatSec.choose")}</Button>
-							{#if notify.soundPath}
-								<Button size="sm" variant="ghost" onclick={() => notify.soundPath && playNotifySound(notify.soundPath, notify.soundVolume)}>{$_("settings.chatSec.preview")}</Button>
-								<Button size="sm" variant="ghost" onclick={clearNotifySound}>{$_("settings.chatSec.remove")}</Button>
-							{/if}
-						</div>
-					</Row>
-					<Row label={$_("settings.chatSec.soundVolume")}>
-						<div class="volume-row">
-							<input
-								type="range"
-								min="0"
-								max="1"
-								step="0.05"
-								value={notify.soundVolume ?? 0.8}
-								aria-label={$_("settings.chatSec.soundVolume")}
-								onchange={(e) => setNotify({ soundVolume: Number(e.currentTarget.value) })}
-							/>
-							<span class="volume-val">{Math.round((notify.soundVolume ?? 0.8) * 100)}%</span>
-						</div>
-					</Row>
-				{/if}
-				<!-- 무엇을 알릴지 (5-C-5): 앱이 앞에 있으면 알리지 않는 것은 그대로 -->
-				{#each notifyKinds as k (k.key)}
-					<Row label={k.label} nowrap>
-						<Switch checked={notify.kinds[k.key]} label={k.label} hideLabel onchange={(v) => setNotify({ kinds: { ...notify.kinds, [k.key]: v } })} />
-					</Row>
-				{/each}
-				<Row label={$_("settings.chatSec.quietHours")} desc={$_("settings.chatSec.quietHoursDesc")} nowrap>
-					<Switch checked={notify.quiet.enabled} label={$_("settings.chatSec.quietHours")} hideLabel onchange={(v) => setNotify({ quiet: { ...notify.quiet, enabled: v } })} />
-				</Row>
-				{#if notify.quiet.enabled}
-					<Row label={$_("settings.chatSec.quietFrom")}>
-						<div class="quiet-times">
-							<Input type="time" value={notify.quiet.start} aria-label={$_("settings.chatSec.quietFrom")} onchange={(e) => setNotify({ quiet: { ...notify.quiet, start: e.currentTarget.value || "23:00" } })} />
-							<span aria-hidden="true">~</span>
-							<Input type="time" value={notify.quiet.end} aria-label={$_("settings.chatSec.quietTo")} onchange={(e) => setNotify({ quiet: { ...notify.quiet, end: e.currentTarget.value || "07:00" } })} />
-						</div>
-					</Row>
-				{/if}
-				<Row label={$_("settings.chatSec.test")}>
-					<Button size="sm" variant="secondary" onclick={sendTestNotify}>{$_("settings.chatSec.testNotify")}</Button>
-				</Row>
-			{/if}
-		</Group>
-
 		<Group title={$_("settings.chatSec.defaultsGroup")}>
 			<Row label="API" desc={$_("settings.chatSec.apiDesc")}>
 				<Select
@@ -377,50 +245,5 @@
 	.typing-preview {
 		flex-shrink: 0;
 		white-space: nowrap;
-	}
-	.icon-row {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
-	.icon-row img {
-		width: 28px;
-		height: 28px;
-		border-radius: var(--radius-sm);
-		object-fit: cover;
-	}
-	.sound-row {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: var(--space-2);
-	}
-	.sound-name {
-		max-width: 180px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-xs);
-		color: var(--text-muted);
-	}
-	.volume-row {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
-	.volume-row input[type="range"] {
-		width: 140px;
-		accent-color: var(--accent);
-	}
-	.volume-val {
-		min-width: 36px;
-		font-size: var(--text-xs);
-		color: var(--text-muted);
-		text-align: right;
-	}
-	.quiet-times {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
 	}
 </style>

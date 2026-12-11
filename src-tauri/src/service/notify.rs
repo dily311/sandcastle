@@ -417,7 +417,7 @@ fn notify_reply(app: &AppHandle, conv_id: &str, char_name: &str, fallback_body: 
             body: body_loc.clone(),
         },
     );
-    let Some(cfg) = cfg_opt.filter(|c| c.enabled) else {
+    let Some(cfg) = cfg_opt else {
         return;
     };
     if app_in_front(app) || viewing_reply_target(ReplyTarget::Conversation(conv_id)) || !allowed(&cfg, NotifyKind::Reply, now_minutes(), false) {
@@ -452,7 +452,7 @@ pub fn schedule_proactive(
     at_ms: i64,
 ) {
     let (cfg_opt, lang) = read_cfg_and_lang(app);
-    let Some(cfg) = cfg_opt.filter(|c| c.enabled && c.kinds.reply) else { return };
+    let Some(cfg) = cfg_opt.filter(|c| c.kinds.reply) else { return };
     let (target, fallback_body) = localize_pair(char_name, &format!("{char_name}에게서 메시지가 옴"), &lang);
     let resolved = resolve_notification(&cfg, &lang, &target, &fallback_body, true, avatar_path, message_text);
     #[cfg(target_os = "android")]
@@ -507,7 +507,7 @@ fn notify_kind_with_target(app: &AppHandle, kind: NotifyKind, target_name: &str,
             body: body_loc.clone(),
         },
     );
-    let Some(cfg) = cfg_opt.filter(|c| c.enabled) else {
+    let Some(cfg) = cfg_opt else {
         return;
     };
     let focused_target = target.is_some_and(viewing_reply_target);
@@ -863,8 +863,6 @@ mod tests {
     #[test]
     fn default_sound_settings_are_sensible() {
         let c = DoneNotify::default();
-        assert!(c.enabled);
-        assert!(c.initialized_on);
         assert_eq!(c.sound_mode, NotifySoundMode::Default);
         assert!(c.sound_path.is_none());
         assert!((c.sound_volume - 0.8).abs() < f32::EPSILON);
