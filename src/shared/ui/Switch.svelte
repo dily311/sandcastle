@@ -75,6 +75,18 @@
 		cursor: pointer;
 		transition: background var(--duration) var(--ease);
 	}
+	/* 손가락: 보이는 크기는 그대로, 누르는 범위만 --touch-target까지 (M96-4) */
+	@media (pointer: coarse) {
+		.switch::after {
+			content: "";
+			position: absolute;
+			left: 50%;
+			top: 50%;
+			width: max(100%, var(--touch-target));
+			height: max(100%, var(--touch-target));
+			transform: translate(-50%, -50%);
+		}
+	}
 	.switch.on {
 		background: var(--accent);
 	}

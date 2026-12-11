@@ -726,9 +726,12 @@
 		width: 16px;
 		height: 16px;
 	}
-	.item:hover {
-		background: var(--surface-hover);
-		color: var(--text);
+	/* 손가락 기기는 누른 자리에 hover가 남아 서랍을 열면 맨 위 줄이 고른 것처럼 보임 — 마우스에서만 (M96-4) */
+	@media (hover: hover) {
+		.item:hover {
+			background: var(--surface-hover);
+			color: var(--text);
+		}
 	}
 	.item.on {
 		background: var(--accent-soft);
@@ -920,9 +923,13 @@
 		align-items: center;
 		border-radius: var(--radius-sm);
 	}
-	.row:hover,
 	.row:focus-within {
 		background: var(--surface-hover);
+	}
+	@media (hover: hover) {
+		.row:hover {
+			background: var(--surface-hover);
+		}
 	}
 	.row.on {
 		background: var(--surface-active);
@@ -1132,5 +1139,12 @@
 	.pop-foot :global(svg) {
 		width: 15px;
 		height: 15px;
+	}
+	/* 손가락: 메뉴·대화 줄을 누르기 쉽게 (M96-4) */
+	@media (pointer: coarse) {
+		.item,
+		.open {
+			height: var(--touch-target);
+		}
 	}
 </style>
