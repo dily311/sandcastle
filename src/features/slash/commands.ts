@@ -431,7 +431,7 @@ export function slashQueue(max = 20): (text: string, session: ChatSession, opts:
 	};
 }
 
-/** 입력이 슬래시 커맨드인가 (`/`로 시작, `//`·`/ ` 같은 글은 아님) */
+/** 일반 채팅·폰·빠른 답장 공통. /:세트.버튼도 /run과 같은 명령이다. */
 export function isSlash(text: string): boolean {
-	return /^\/[A-Za-z]/.test(text.trimStart());
+	return /^\/(?:[A-Za-z]|:[^\s|])/.test(text.trimStart());
 }

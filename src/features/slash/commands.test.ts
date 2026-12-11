@@ -34,7 +34,7 @@ vi.mock("./quickReply.svelte", () => ({
 }));
 vi.mock("$shared/stores/plugins.svelte", () => ({ plugins: { on: () => false } }));
 
-const { quickReplySource, slashEnv } = await import("./commands");
+const { isSlash, quickReplySource, runSlash, slashEnv } = await import("./commands");
 const { runScript } = await import("./script");
 const removeMany = vi.fn(async () => 0);
 const msgs = [
@@ -53,6 +53,17 @@ beforeEach(() => {
 });
 
 describe("슬래시 커맨드 앱 연결", () => {
+	it("입력창에서 빠른 답장 단축 호출과 파이프를 실행한다", async () => {
+		const source = '  /:"지.시.인사" | /setinput 완료';
+		expect(isSlash(source)).toBe(true);
+		expect(isSlash("/:지.시.인사")).toBe(true);
+		expect(isSlash("/echo 안녕")).toBe(true);
+		for (const text of ["//글", "/ 글", "/:", "일반 /echo"]) expect(isSlash(text)).toBe(false);
+		const setInput = vi.fn();
+		await runSlash(source, session, { setInput });
+		expect(setInput).toHaveBeenCalledWith("완료");
+		expect(sendFn).not.toHaveBeenCalled();
+	});
 	it("AI 호출이 설정의 상한을 넘으면 오류로 멈춘다 (넘은 커맨드는 부르지 않음)", async () => {
 		const env = slashEnv(session);
 		await expect(runScript("/gen 하나 | /gen 둘 | /gen 셋", env)).rejects.toThrow("상한(2번)을 넘어 /gen");
