@@ -18,6 +18,10 @@ export function postMeta(p: SnsPost): Record<string, unknown> {
 /** 피드 주인: 전역 폰 주인, 또는 대화방 폰(host = 그 대화방, 주인은 그 대화방의 페르소나) */
 export type FeedOwner = Who & { host?: string | null };
 
+function feedKey(app: string, kind: string, id: string, host?: string | null) {
+	return JSON.stringify(host ? [app, "room", host] : [app, kind, id]);
+}
+
 /** 올린 사람 (캐릭터·페르소나·커스텀 연락처 또는 곁다리) */
 export type Author = { kind: string; id: string | null; name: string };
 
@@ -36,7 +40,12 @@ class SnsFeed {
 
 	async load(owner: FeedOwner, app: SnsAppId = "instagram") {
 		const host = owner.host ?? null;
-		const nextKey = `${app}:${owner.kind}:${owner.id}:${host ?? ""}`;
+		const nextKey = feedKey(app, owner.kind, owner.id, host);
+		untrack(() => {
+			if (this.activeKey !== nextKey || this.owner?.id !== owner.id || this.owner.kind !== owner.kind) {
+				this.owner = { kind: owner.kind, id: owner.id, host };
+			}
+		});
 		// 같은 (앱, 주인) 조회가 이미 진행 중이면 중복 DB 요청을 막는다
 		if (this.inFlightKey === nextKey) return;
 		const changed = this.activeKey !== nextKey;
@@ -47,10 +56,7 @@ class SnsFeed {
 		untrack(() => {
 			if (changed) {
 				this.app = app;
-				this.owner = { kind: owner.kind, id: owner.id, host };
 				this.posts = [];
-			} else if (!this.owner) {
-				this.owner = { kind: owner.kind, id: owner.id, host };
 			}
 			this.loading = true;
 		});
@@ -59,8 +65,10 @@ class SnsFeed {
 			if (this.loadToken !== token) return;
 			this.posts = posts;
 		} finally {
-			if (this.inFlightKey === nextKey) this.inFlightKey = "";
-			if (this.loadToken === token) this.loading = false;
+			if (this.loadToken === token) {
+				this.inFlightKey = "";
+				this.loading = false;
+			}
 		}
 	}
 
@@ -69,19 +77,26 @@ class SnsFeed {
 		const o = this.owner;
 		const app = this.app;
 		if (!o || this.refreshing) return;
+		const key = this.activeKey;
 		const token = ++this.refreshToken;
 		this.refreshing = true;
 		let fresh: SnsPost[] = [];
 		try {
 			const posts = await call(commands.snsRefresh(app, o.kind, o.id, o.host ?? null), src);
-			if (this.refreshToken !== token || this.owner !== o || this.app !== app) return;
+			if (this.refreshToken !== token || this.activeKey !== key) return;
 			fresh = posts;
-			this.posts = [...posts, ...this.posts];
+			// 생성 도중 떠났다가 돌아오면 조회 결과가 생성 전이거나 이미 새 글을 포함할 수 있다.
+			const ids = new Set(posts.map((p) => p.id));
+			this.posts = [...posts, ...this.posts.filter((p) => !ids.has(p.id))];
+			if (this.loading) {
+				this.inFlightKey = "";
+				await this.load(this.owner ?? o, app);
+			}
 		} finally {
 			if (this.refreshToken === token) this.refreshing = false;
 		}
 		// 하나가 실패하면 나머지는 그리지 않는다 (자동 재시도 없음)
-		if (drawAll) for (const p of fresh) if (p.imagePrompt.trim() && !(await this.draw(p))) break;
+		if (drawAll) for (const p of fresh) if (this.activeKey !== key || (p.imagePrompt.trim() && !(await this.draw(p)))) break;
 	}
 
 	/** 그림 설명으로 그 게시물 그림 한 장 (그림 생성, 이미지 요금 1회). 폰 주인 사진첩에도 남는다 */
@@ -102,6 +117,7 @@ class SnsFeed {
 	}
 
 	private put(p: SnsPost) {
+		if (feedKey(p.app, p.ownerKind, p.ownerId, p.hostConversationId) !== this.activeKey) return;
 		const i = this.posts.findIndex((x) => x.id === p.id);
 		if (i >= 0) this.posts[i] = p;
 		else this.posts = [p, ...this.posts];

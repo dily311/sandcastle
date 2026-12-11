@@ -169,8 +169,14 @@ async fn room_feed_is_separate_and_goes_with_its_host() {
         host_conversation_id: Some(host.into()),
         ..post("min", caption, 2)
     };
-    upsert_sns_posts(&db, &in_room("room", "room")).await.unwrap();
+    let room_post = upsert_sns_posts(&db, &in_room("room", "room")).await.unwrap();
+    upsert_sns_comments(&db, &comment(&room_post, "still here", 3)).await.unwrap();
     upsert_sns_posts(&db, &in_room("other room", "other")).await.unwrap();
+    let reopened = get_all_sns_posts(&db, "instagram", "persona", "new", Some("room")).await.unwrap();
+    assert_eq!(reopened.len(), 1);
+    assert_eq!(reopened[0].id, room_post);
+    assert_eq!(reopened[0].comments[0].text, "still here");
+    assert!(get_all_sns_posts(&db, "instagram", "persona", "new", None).await.unwrap().is_empty());
 
     let caps = |l: Vec<SnsPost>| l.into_iter().map(|p| p.caption).collect::<Vec<_>>();
     assert_eq!(caps(get_all_sns_posts(&db, "instagram", "persona", "min", None).await.unwrap()), ["global"]);

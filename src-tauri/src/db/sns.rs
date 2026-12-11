@@ -17,7 +17,9 @@ fn now() -> i64 {
 /// 그 앱·폰 주인의 게시물 (새것부터, 댓글은 오래된 것부터 붙여서).
 /// `host`가 있으면 그 대화방 폰의 피드, 없으면 전역 폰 피드 (둘은 섞이지 않는다)
 pub async fn get_all_sns_posts(db: &SqlitePool, app: &str, owner_kind: &str, owner_id: &str, host: Option<&str>) -> Result<Vec<SnsPost>, Error> {
-    let sql = format!("SELECT {POST_COLUMNS} FROM sns_posts WHERE app = ? AND owner_kind = ? AND owner_id = ? AND host_conversation_id IS ? ORDER BY created_at DESC, rowid DESC");
+    // 대화방 폰은 대화방에 귀속된다. 기본 페르소나가 달라져도 생성 당시의 글과 댓글을 함께 읽는다.
+    let scope = "p.app = ?1 AND p.host_conversation_id IS ?4 AND (?4 IS NOT NULL OR (p.owner_kind = ?2 AND p.owner_id = ?3))";
+    let sql = format!("SELECT {POST_COLUMNS} FROM sns_posts p WHERE {scope} ORDER BY p.created_at DESC, p.rowid DESC");
     let mut posts: Vec<SnsPost> = sqlx::query_as::<_, SnsPostRow>(sqlx::AssertSqlSafe(sql))
         .bind(app)
         .bind(owner_kind)
@@ -29,7 +31,7 @@ pub async fn get_all_sns_posts(db: &SqlitePool, app: &str, owner_kind: &str, own
         .map(Into::into)
         .collect();
     let sql = format!(
-        "SELECT c.{} FROM sns_comments c JOIN sns_posts p ON p.id = c.post_id WHERE p.app = ? AND p.owner_kind = ? AND p.owner_id = ? AND p.host_conversation_id IS ? ORDER BY c.created_at, c.rowid",
+        "SELECT c.{} FROM sns_comments c JOIN sns_posts p ON p.id = c.post_id WHERE {scope} ORDER BY c.created_at, c.rowid",
         COMMENT_COLUMNS.replace(", ", ", c.")
     );
     let comments: Vec<SnsComment> = sqlx::query_as::<_, SnsCommentRow>(sqlx::AssertSqlSafe(sql))
