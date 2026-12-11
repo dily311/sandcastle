@@ -25,8 +25,8 @@
 
 <div class="capture-bar sc-phone-capture-bar">
 	<span>{$_("phoneUi.capturePicked", { values: { n: pickedCount } })}</span>
-	<label class="anon"><input type="checkbox" bind:checked={anon} />{$_("phoneUi.captureAnon")}</label>
-	<Button size="sm" variant="ghost" onclick={oncancel}>{$_("common.cancel")}</Button>
+	<label class="anon"><input type="checkbox" disabled={shooting} bind:checked={anon} />{$_("phoneUi.captureAnon")}</label>
+	<Button size="sm" variant="ghost" disabled={shooting} onclick={oncancel}>{$_("common.cancel")}</Button>
 	<IconButton size="sm" label={$_("phoneUi.captureToGallery")} disabled={!pickedCount || shooting} onclick={ontogallery}><Images /></IconButton>
 	<IconButton size="sm" label={$_("phoneUi.captureDownload")} disabled={!pickedCount || shooting} onclick={ondownload}><Download /></IconButton>
 	<IconButton size="sm" label={$_("phoneUi.captureCopy")} disabled={!pickedCount || shooting} onclick={oncopy}><Copy /></IconButton>

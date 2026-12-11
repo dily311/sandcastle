@@ -169,75 +169,87 @@
 	let transferOpen = $state(false);
 	// 캡처 (5-K-4, ADR-039 ④): 메시지를 골라 한 장의 PNG로 갤러리(폰 사진첩)에. 이름·프로필 숨기기 선택
 	let capturing = $state(false);
-	let picked = $state<Record<string, boolean>>({});
+	let picked = $state.raw<ReadonlySet<string>>(new Set());
 	let anon = $state(false);
 	let shooting = $state(false);
-	const pickedCount = $derived(Object.values(picked).filter(Boolean).length);
+	const pickedCount = $derived(picked.size);
 	function startCapture() {
 		tray = "closed";
 		editingId = null;
 		capturing = true;
-		picked = {};
+		picked = new Set();
+	}
+	// 같은 메시지도 화자와 줄마다 별개의 말풍선이다. 접힌 표시 줄은 -1로 구분한다.
+	function captureAttrs(r: Row, index = -1) {
+		if (!capturing || !r.msg || r.pending) return {};
+		const id = JSON.stringify([r.key, index]);
+		return { "data-capture-id": id, "data-picked": picked.has(id) ? "true" : undefined };
 	}
 	function pickFrom(e: MouseEvent) {
 		if (!capturing) return;
-		const g = (e.target as Element).closest<HTMLElement>("[id^='msg-']");
-		if (!g) return;
 		e.preventDefault();
 		e.stopPropagation();
-		const id = g.id.slice(4);
-		picked = { ...picked, [id]: !picked[id] };
+		const id = (e.target as Element).closest<HTMLElement>(".line[data-capture-id]")?.dataset.captureId;
+		if (!id || shooting) return;
+		const next = new Set(picked);
+		if (!next.delete(id)) next.add(id);
+		picked = next;
 	}
 	function endCapture() {
 		capturing = false;
-		picked = {};
+		picked = new Set();
 		anon = false;
 	}
-	/** 고른 메시지를 PNG(data URL)로 (5-K-4·5-M-5): 모바일 폭(`--capture-width`), 고른 메시지가 걸친 날짜 줄도 함께 */
+	/** 고른 말풍선을 PNG(data URL)로 (5-K-4·5-M-5): 모바일 폭(`--capture-width`), 고른 말풍선이 걸친 날짜 줄도 함께 */
 	async function shoot(): Promise<string | null> {
-		if (!scroller || !pickedCount) return null;
+		const root = scroller;
+		if (!root || !pickedCount || shooting) return null;
+		const scrollTop = root.scrollTop;
 		shooting = true;
 		await tick();
 		// 날짜 줄: 고른 메시지 앞의 가장 가까운 것만 남김
 		const kept: Element[] = [];
 		let lastDate: Element | null = null;
-		for (const el of scroller.querySelectorAll(".date, [id^='msg-']")) {
+		for (const el of root.querySelectorAll(":scope > .date, .line[data-picked]")) {
 			if (el.classList.contains("date")) lastDate = el;
-			else if (el.classList.contains("picked") && lastDate && !kept.includes(lastDate)) {
+			else if (lastDate && !kept.includes(lastDate)) {
 				lastDate.classList.add("keep-date");
 				kept.push(lastDate);
 			}
 		}
-		const old = scroller.getAttribute("style") ?? "";
+		const old = root.getAttribute("style") ?? "";
 		try {
 			const { toPng } = await import("html-to-image");
 			// 배경: 지금 보이는 그대로 (대화방 배경 그림·어둡게 한 막·배경색). 스크롤 영역은 투명이라 위로 올라가며 찾는다
-			const back = captureBackdrop(scroller);
+			const back = captureBackdrop(root);
 			const fontEmbedCSS = await userFontEmbedCss();
 			// 폭은 모바일 폭, 높이는 고른 메시지만 남긴 내용 높이
-			scroller.style.flex = "none";
+			root.style.flex = "none";
 			if (back.image) {
-				scroller.style.backgroundImage = back.image;
-				scroller.style.backgroundSize = back.size;
-				scroller.style.backgroundPosition = back.position;
-				scroller.style.backgroundRepeat = back.repeat;
+				root.style.backgroundImage = back.image;
+				root.style.backgroundSize = back.size;
+				root.style.backgroundPosition = back.position;
+				root.style.backgroundRepeat = back.repeat;
 			}
-			scroller.style.width = "var(--capture-width)";
-			scroller.style.height = "auto";
-			scroller.style.overflow = "visible";
+			root.style.width = "var(--capture-width)";
+			root.style.height = "auto";
+			root.style.overflow = "visible";
 			await tick();
-			return await toPng(scroller, {
+			return await toPng(root, {
 				pixelRatio: 2,
+				filter: (node) => !(node instanceof HTMLElement && getComputedStyle(node).display === "none"),
 				// 기본 웹 글꼴(CDN의 큰 한글 글꼴)을 넣으면 수십 초 걸려 빼고, 사용자가 고른 글꼴(테마)만 넣는다
 				...(fontEmbedCSS ? { fontEmbedCSS } : { skipFonts: true }),
-				width: scroller.offsetWidth,
-				height: scroller.scrollHeight,
+				width: root.offsetWidth,
+				height: root.scrollHeight,
 				backgroundColor: back.color || "#ffffff",
 			});
 		} finally {
-			scroller.setAttribute("style", old);
+			root.setAttribute("style", old);
 			for (const d of kept) d.classList.remove("keep-date");
 			shooting = false;
+			await tick();
+			root.scrollTop = scrollTop;
 		}
 	}
 	const captureName = () => `capture_${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "")}.png`;
@@ -861,7 +873,7 @@
 				<div class="date">{r.date}</div>
 			{:else if r.mine}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="me sc-bubble-group sc-bubble-me" class:cont={r.cont} class:picked={!!(r.msg && picked[r.msg.id])} role="group" onclick={(e) => tapBubble(e, r)} oncontextmenu={(e) => bubbleMenu(e, r)}>
+				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="me sc-bubble-group sc-bubble-me" class:cont={r.cont} role="group" onclick={(e) => tapBubble(e, r)} oncontextmenu={(e) => bubbleMenu(e, r)}>
 					{#if r.msg && editingId === r.msg.id}
 						<div class="inline-edit bubble-edit">
 							<Textarea
@@ -880,13 +892,13 @@
 							</div>
 						</div>
 					{:else if r.msg && folded[r.msg.id]}
-						<div class="line">
+						<div class="line" {...captureAttrs(r)}>
 							<span class="t">{r.pending ? "" : r.time}</span>
 							<button type="button" class="b folded-b" onclick={() => r.msg && (folded[r.msg.id] = false)}>{$_("phoneUi.foldedMsg")}</button>
 						</div>
 					{:else}
 						{#each r.lines ?? [] as l, i (i)}
-							<div class="line">
+							<div class="line" {...captureAttrs(r, i)}>
 								{#if i === (r.lines?.length ?? 0) - 1}
 									<span class="t">{#if unreadMine === r.key}<span class="read">1</span>{/if}{r.pending ? "" : r.time}</span>
 								{/if}
@@ -914,7 +926,7 @@
 				</div>
 			{:else}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="them sc-bubble-group sc-bubble-them" class:cont={r.cont} class:picked={!!(r.msg && picked[r.msg.id])} role="group" onclick={(e) => tapBubble(e, r)} oncontextmenu={(e) => bubbleMenu(e, r)}>
+				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="them sc-bubble-group sc-bubble-them" class:cont={r.cont} role="group" onclick={(e) => tapBubble(e, r)} oncontextmenu={(e) => bubbleMenu(e, r)}>
 					{#if !r.cont}{@const who = speakerLook(r.speaker)}<button type="button" class="av-btn" title={$_("phoneUi.viewProfileTitle", { values: { name: who.name } })} onclick={() => openProfilePage(r.speaker)}><Avatar name={who.name} src={fileSrc(who.avatar)} fit={who.avatarFit} color={who.color} size={36} /></button>{:else}<span class="pad"></span>{/if}
 					<div class="stack">
 						{#if !r.cont}<span class="name sc-bubble-name">{speakerLook(r.speaker).name}</span>{/if}
@@ -936,14 +948,14 @@
 								</div>
 							</div>
 						{:else if r.msg && metaOf(r.msg).hidden}
-							<div class="line">
+							<div class="line" {...captureAttrs(r)}>
 								<button type="button" class="b folded-b" onclick={() => r.msg && (hidden[r.msg.id] = !hidden[r.msg.id])}>{$_("phoneUi.hiddenMsg")}</button>
 								{#if !r.pending}<span class="t">{r.time}</span>{/if}
 							</div>
 							
 							{#if !!hidden[r.msg.id]}
 								{#each r.lines ?? [] as l, i (i)}
-									<div class="line">
+									<div class="line" {...captureAttrs(r, i)}>
 										{#if l.kind === "image" && lookupCg(images, l.text)}
 											<img class="photo" src={lookupCg(images, l.text)} alt={l.text} loading="lazy" />
 										{:else if l.kind === "photo"}
@@ -966,13 +978,13 @@
 								{/each}
 							{/if}
 						{:else if r.msg && folded[r.msg.id]}
-							<div class="line">
+							<div class="line" {...captureAttrs(r)}>
 								<button type="button" class="b folded-b" onclick={() => r.msg && (folded[r.msg.id] = false)}>{$_("phoneUi.foldedMsg")}</button>
 								{#if !r.pending}<span class="t">{r.time}</span>{/if}
 							</div>
 						{:else}
 							{#each r.lines ?? [] as l, i (i)}
-								<div class="line">
+								<div class="line" {...captureAttrs(r, i)}>
 									{#if l.kind === "image" && lookupCg(images, l.text)}
 										<img class="photo" src={lookupCg(images, l.text)} alt={l.text} loading="lazy" />
 									{:else if l.kind === "photo"}
@@ -1563,21 +1575,22 @@
 		height: 18px;
 	}
 	/* 캡처 (5-K-4): 고르는 동안 고른 것 표시, 찍을 때는 고른 것만 */
-	.capture-mode [id^="msg-"] {
+	.capture-mode .line[data-capture-id] {
 		cursor: pointer;
 		border-radius: var(--radius-md);
 	}
-	.capture-mode [id^="msg-"].picked {
+	.capture-mode .line[data-capture-id] > :global(*) {
+		pointer-events: none;
+	}
+	.capture-mode:not(.shooting) .line[data-picked] {
 		background: var(--accent-soft);
 		outline: 2px solid var(--accent);
 	}
-	.shooting [id^="msg-"]:not(.picked),
+	.shooting .line:not([data-picked]),
+	.shooting .sc-bubble-group:not(:has(.line[data-picked])),
+	.shooting .line:not([data-picked]) + .chips,
 	.shooting .date:not(.keep-date) {
 		display: none;
-	}
-	.shooting [id^="msg-"].picked {
-		background: transparent;
-		outline: none;
 	}
 	.anon .av-btn,
 	.anon .name {
