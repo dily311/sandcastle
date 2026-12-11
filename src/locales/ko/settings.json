@@ -151,7 +151,7 @@
 			"title": "알림",
 			"lead": "앱 안에 뜨는 알림과, 앱이 가려져 있을 때 띄우는 OS 알림",
 			"toastGroup": "앱 안 알림",
-			"toastPosition": "뜨는 자리",
+			"toastPosition": "표시 위치",
 			"toastPositionDesc": "아래쪽은 입력창을, 오른쪽 위는 패널을 가릴 수 있음",
 			"posTopCenter": "위 가운데",
 			"posTopLeft": "위 왼쪽",

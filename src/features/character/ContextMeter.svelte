@@ -34,7 +34,9 @@
 		/** 메모리 탭 열기 (요약 안 된 대화가 빠졌을 때 요약하러 가기, M79) */
 		onopenmemory?: () => void;
 	} = $props();
-
+	const hasSystemParts = $derived(
+		Boolean(usage?.system && (usage.systemParts.worldInfo || usage.systemParts.plugins)),
+	);
 	const n = (v: number) => v.toLocaleString();
 	function fmtUsd(v: number): string {
 		if (v <= 0) return "$0";
@@ -162,19 +164,29 @@
 			<b class={tone}>{n(total)}</b><span>/ {usage.limit ? $_("contextMeter.tokensUnit", { values: { count: n(usage.limit) } }) : $_("contextMeter.unlimited")}</span><em>{Math.round(ratio * 100)}%</em>
 		</div>
 		<div class="bar" role="img" aria-label={$_("contextMeter.barAria", { values: { system: usage.system, history: usage.history, reserved: usage.reserved, limit: usage.limit } })}>
-			<i class="system" style:width={pct(usage.system)}></i>
+			{#if hasSystemParts}
+				{#if usage.systemParts.base}<i class="part-base" style:width={pct(usage.systemParts.base)}></i>{/if}
+				{#if usage.systemParts.worldInfo}<i class="part-world" style:width={pct(usage.systemParts.worldInfo)}></i>{/if}
+				{#if usage.systemParts.plugins}<i class="part-plugins" style:width={pct(usage.systemParts.plugins)}></i>{/if}
+			{:else}
+				<i class="system" style:width={pct(usage.system)}></i>
+			{/if}
 			<i class="history" style:width={pct(usage.history)}></i>
 			<i class="reserved" style:width={pct(usage.reserved)}></i>
 		</div>
 		<ul class="legend">
-			<li><span class="dot system"></span>{$_("contextMeter.legendSystem", { values: { count: n(usage.system) } })}</li>
-			{#if usage.system && (usage.systemParts.worldInfo || usage.systemParts.plugins)}
-				<!-- 설정·캐릭터를 출처별로 (M97-13) -->
-				<li class="parts">
-					<span>{$_("contextMeter.partBase", { values: { count: n(usage.systemParts.base) } })}</span>
-					{#if usage.systemParts.worldInfo}<span>{$_("contextMeter.partWorldInfo", { values: { count: n(usage.systemParts.worldInfo) } })}</span>{/if}
-					{#if usage.systemParts.plugins}<span>{$_("contextMeter.partPlugins", { values: { count: n(usage.systemParts.plugins) } })}</span>{/if}
-				</li>
+			{#if hasSystemParts}
+				{#if usage.systemParts.base}
+					<li><span class="dot part-base"></span>{$_("contextMeter.partBase", { values: { count: n(usage.systemParts.base) } })}</li>
+				{/if}
+				{#if usage.systemParts.worldInfo}
+					<li><span class="dot part-world"></span>{$_("contextMeter.partWorldInfo", { values: { count: n(usage.systemParts.worldInfo) } })}</li>
+				{/if}
+				{#if usage.systemParts.plugins}
+					<li><span class="dot part-plugins"></span>{$_("contextMeter.partPlugins", { values: { count: n(usage.systemParts.plugins) } })}</li>
+				{/if}
+			{:else}
+				<li><span class="dot system"></span>{$_("contextMeter.legendSystem", { values: { count: n(usage.system) } })}</li>
 			{/if}
 			<li><span class="dot history"></span>{$_("contextMeter.legendHistory", { values: { count: n(usage.history) } })} <small>{$_("contextMeter.legendMsgs", { values: { count: usage.historyCount } })}</small></li>
 			{#if usage.reserved}<li><span class="dot reserved"></span>{$_("contextMeter.legendReserved", { values: { count: n(usage.reserved) } })}</li>{/if}
@@ -380,6 +392,21 @@
 	.system {
 		background: color-mix(in oklab, var(--accent) 55%, var(--text-faint));
 	}
+	.part-base {
+		background: color-mix(in oklab, var(--accent) 55%, var(--text-faint));
+	}
+	.part-world {
+		background: var(--info, #3b82f6);
+	}
+	.part-plugins {
+		background: var(--warning, #c98a1b);
+	}
+	.history {
+		background: var(--accent);
+	}
+	.reserved {
+		background: repeating-linear-gradient(135deg, var(--border-strong) 0 3px, transparent 3px 6px);
+	}
 	.history {
 		background: var(--accent);
 	}
@@ -396,18 +423,6 @@
 		font-size: var(--text-xs);
 		color: var(--text-muted);
 	}
-	/* 설정·캐릭터 바로 아래 한 줄을 다 차지하는 출처별 나눔 */
-	.legend li.parts {
-		flex-basis: 100%;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 1px;
-		padding-left: 13px;
-		color: var(--text-faint);
-	}
-	.parts span::before {
-		content: "└ ";
-	}
 	.legend li {
 		display: flex;
 		align-items: center;
@@ -417,6 +432,24 @@
 		width: 8px;
 		height: 8px;
 		border-radius: 2px;
+	}
+	.dot.system {
+		background: color-mix(in oklab, var(--accent) 55%, var(--text-faint));
+	}
+	.dot.part-base {
+		background: color-mix(in oklab, var(--accent) 65%, var(--text-faint));
+	}
+	.dot.part-world {
+		background: var(--info);
+	}
+	.dot.part-plugins {
+		background: var(--warning);
+	}
+	.dot.history {
+		background: var(--accent);
+	}
+	.dot.reserved {
+		background: repeating-linear-gradient(135deg, var(--border-strong) 0 3px, transparent 3px 6px);
 	}
 	.note {
 		margin: 0;

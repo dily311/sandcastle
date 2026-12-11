@@ -1348,7 +1348,7 @@ export type AppSetting_Deserialize = {
 	cgGroupVariants?: boolean,
 	/**  앱이 가려져 있을 때 띄우는 알림 (5-E-17·18, 늘 켜짐, 기기 전용) */
 	doneNotify?: DoneNotify_Deserialize,
-	/**  앱 안 알림(토스트)이 뜨는 자리 (기본 위 가운데, 기기 전용 — 화면 크기마다 다름) */
+	/**  앱 안 알림(토스트)의 표시 위치 (기본 위 가운데, 기기 전용 — 화면 크기마다 다름) */
 	toastPosition?: ToastPosition,
 	/**  AI 호출마다 보낸 프롬프트·받은 글을 이 기기에 남김 (5-E-20-6-7, 기본 꺼짐 — 프롬프트 전체가 디스크에 남음) */
 	aiCallLog?: boolean,
@@ -1394,7 +1394,7 @@ export type AppSetting_Serialize = {
 	cgGroupVariants: boolean,
 	/**  앱이 가려져 있을 때 띄우는 알림 (5-E-17·18, 늘 켜짐, 기기 전용) */
 	doneNotify: DoneNotify_Serialize,
-	/**  앱 안 알림(토스트)이 뜨는 자리 (기본 위 가운데, 기기 전용 — 화면 크기마다 다름) */
+	/**  앱 안 알림(토스트)의 표시 위치 (기본 위 가운데, 기기 전용 — 화면 크기마다 다름) */
 	toastPosition: ToastPosition,
 	/**  AI 호출마다 보낸 프롬프트·받은 글을 이 기기에 남김 (5-E-20-6-7, 기본 꺼짐 — 프롬프트 전체가 디스크에 남음) */
 	aiCallLog: boolean,

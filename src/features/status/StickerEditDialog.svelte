@@ -9,6 +9,7 @@
 	import StickerFace from "./StickerFace.svelte";
 	import { cleanEmoji, type StickerLook } from "./sticker";
 	import { statusView } from "./statusView.svelte";
+	import { untrack } from "svelte";
 
 	interface Props {
 		open: boolean;
@@ -26,8 +27,10 @@
 	let uploading = $state(false);
 	$effect(() => {
 		if (!open) return;
-		draft = statusView.look(id);
-		emoji = draft?.kind === "emoji" ? draft.text : "";
+		untrack(() => {
+			draft = statusView.look(id);
+			emoji = draft?.kind === "emoji" ? draft.text : "";
+		});
 	});
 
 	function onEmoji() {

@@ -2,9 +2,7 @@
 	// 상태창 스티커 (사용자 요청, 띄운 창·채팅방 위 줄을 대신함): 상태창마다 스티커 하나 — 끌어서 아무 데나 옮기고,
 	// 누르면 상태창 카드가 스티커 옆에 펼쳐지고 다시 누르면 접힌다. 데스크톱·Android 똑같이.
 	// 자리·펼침·카드 크기·모양은 캐릭터마다 상태창마다 이 기기에 저장 (statusView)
-	import { PanelRightClose, Palette, X } from "@lucide/svelte";
 	import { _ } from "$lib/utils/i18n";
-	import { IconButton } from "$shared/ui";
 	import { layout } from "$app/layout.svelte";
 	import type { Block } from "$features/character/format";
 	import StatusWindow from "./StatusWindow.svelte";
@@ -180,13 +178,7 @@
 			style:max-height="{box.maxH}px"
 			onpointerdown={() => (front = s.id)}
 		>
-			<div class="head">
-				<b>{s.label}</b>
-				<IconButton label={$_("statusUi.stickerEdit")} size="sm" onclick={() => (editing = s)}><Palette /></IconButton>
-				<IconButton label={$_("statusUi.dockToPanel")} size="sm" onclick={() => statusView.setStickers(false)}><PanelRightClose /></IconButton>
-				<IconButton label={$_("statusUi.collapse")} size="sm" onclick={() => statusView.setOpen(s.id, false)}><X /></IconButton>
-			</div>
-			<div class="body"><StatusWindow blocks={s.blocks} /></div>
+			<div class="body"><StatusWindow blocks={s.blocks} bare /></div>
 		</div>
 	{/if}
 {/each}
@@ -250,22 +242,6 @@
 	}
 	.card.front {
 		z-index: calc(var(--z-popover) + 1);
-	}
-	.head {
-		display: flex;
-		align-items: center;
-		gap: 2px;
-		padding: 2px 4px 2px var(--space-3);
-		border-bottom: 1px solid var(--border);
-		background: var(--surface-2);
-		font-size: var(--text-sm);
-	}
-	.head b {
-		flex: 1;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.body {
 		flex: 1;

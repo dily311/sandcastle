@@ -45,7 +45,7 @@ pub struct AppSetting {
     /// 앱이 가려져 있을 때 띄우는 알림 (5-E-17·18, 늘 켜짐, 기기 전용)
     #[serde(default)]
     pub done_notify: DoneNotify,
-    /// 앱 안 알림(토스트)이 뜨는 자리 (기본 위 가운데, 기기 전용 — 화면 크기마다 다름)
+    /// 앱 안 알림(토스트)의 표시 위치 (기본 위 가운데, 기기 전용 — 화면 크기마다 다름)
     #[serde(default)]
     pub toast_position: ToastPosition,
     /// AI 호출마다 보낸 프롬프트·받은 글을 이 기기에 남김 (5-E-20-6-7, 기본 꺼짐 — 프롬프트 전체가 디스크에 남음)

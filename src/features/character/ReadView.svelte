@@ -4,7 +4,7 @@
 	import { tick } from "svelte";
 	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
 	import { _ } from "svelte-i18n";
-	import { Bookmark, GitBranch, ListTree, Palette, Pen, Scroll, Variable } from "@lucide/svelte";
+	import { Bookmark, GitBranch, ListTree, Palette, PanelLeft, Pen, Scroll, Variable } from "@lucide/svelte";
 	import SidePanel from "$app/SidePanel.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { panel } from "$app/panel.svelte";
@@ -15,7 +15,6 @@
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
 	import { EmptyState, IconButton, Spinner } from "$shared/ui";
 	import { currentStatusBlocks } from "$features/status/current";
-	import { statusView } from "$features/status/statusView.svelte";
 	import StatusStickers from "$features/status/StatusStickers.svelte";
 	import { bookmarks, bookmarksOf, type ChatBookmark } from "./bookmarks";
 	import { cgVariants, pickVariants } from "./cgVariants";
@@ -30,6 +29,7 @@
 	import { anchorIn, getReadPos, messageAtMiddle, scrollToPos, setReadPos } from "./readPos";
 	import { varsAt } from "$features/status/history";
 	import { call, commands } from "$shared/ipc/client";
+	import { titlebarMenu } from "$/app/titlebarMenu.svelte";
 
 	let { charId, convId, onopen }: { charId: string; convId: string; onopen: (id: string, msgId?: string) => void } = $props();
 
@@ -116,6 +116,7 @@
 			/* 무시 */
 		}
 	}
+	$effect(() => titlebarMenu.register(() => [{ label: listShown ? $_("chatView.closeListAria") : $_("chatView.openListAria"), icon: PanelLeft, onselect: toggleList }]));
 
 	// ---- 지금 읽는 메시지 (5-E-6-1): 화면 가운데 줄에 걸린 것. 상태창·목차가 따라감 ----
 	let reading = $state<string | null>(null);
@@ -286,13 +287,7 @@
 	{/if}
 
 	<section class="reader">
-		<header class="bar" class:listing={listShown}>
-			<IconButton label={listShown ? $_("chatExtra.readView.closeList") : $_("chatExtra.readView.openList")} size="sm" active={listShown} onclick={toggleList}><Scroll /></IconButton>
-			<IconButton label={$_("chatExtra.readView.toChatMode")} size="sm" onclick={() => conv && library.setReadMode(conv.id, false)}><Pen /></IconButton>
-		</header>
-
-		<!-- 상태창 스티커 (사용자 요청): 데스크톱·좁은 화면 모두 끌어 옮기는 스티커, 누르면 펼침 -->
-		{#if statusOn && conv && statusView.stickers}
+		{#if statusOn && conv}
 			<StatusStickers blocks={statusBlocks} ownerId={conv.characterId} names={statusNames} />
 		{/if}
 		<div class="scroll sc-chat-scroll" bind:this={scroller} {onscroll}>
@@ -351,26 +346,6 @@
 		min-width: 0;
 		min-height: 0;
 		background: var(--surface);
-	}
-	.bar {
-		position: absolute;
-		z-index: var(--z-float);
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		width: 100%;
-		padding: var(--space-2) var(--space-3) 0;
-	}
-	.bar :global(.icon-btn) {
-		opacity: 0;
-		transition: opacity var(--duration-fast) var(--ease);
-		background: var(--surface);
-	}
-	.bar:hover :global(.icon-btn),
-	.bar :global(.icon-btn:focus-visible),
-	.bar.listing :global(.icon-btn) {
-		opacity: 1;
 	}
 	.list-scrim {
 		position: fixed;
@@ -468,12 +443,6 @@
 	:global(:root[data-bg-image]) .scroll {
 		position: relative;
 		z-index: 1;
-	}
-	:global(:root[data-bg-image]) .bar :global(.icon-btn) {
-		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 52%, transparent);
-		border: 1px solid color-mix(in oklab, var(--text) 14%, transparent);
-		backdrop-filter: blur(10px);
-		-webkit-backdrop-filter: blur(10px);
 	}
 	:global(:root[data-bg-image]) .earlier {
 		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 62%, transparent);
