@@ -130,15 +130,41 @@ export async function speak(m: { id: string; content: string }, text = m.content
 	}
 }
 
+// 이미 만든 음성이 있는 글 (대사에 아이콘을 달기 위함). 만들어질 때마다 voiceVersion이 오른다
+const voiceReady = new Set<string>();
+let voiceVer = $state(0);
+export const voices = {
+	get version(): number {
+		return voiceVer;
+	},
+};
+
+/** 이 글의 음성이 이미 만들어져 있는가 (만들지 않고 캐시만 본다) */
+export async function hasSpeech(text: string): Promise<boolean> {
+	const t = text.trim();
+	if (!t) return false;
+	if (voiceReady.has(t)) return true;
+	try {
+		await call(commands.speakText(t, false, true), { ...src, silent: true });
+		voiceReady.add(t);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /**
  * 글들을 음성으로 미리 만들어 둔다 (재생하지 않음, 같은 글·설정이면 캐시라 요금 없음).
  * 돌려주는 값: 만든 개수 (일부가 실패하면 그만큼 빠짐)
  */
 export async function generateSpeech(texts: string[]): Promise<number> {
+	// (함수 아래에서 만든 글은 voiceReady에 넣는다)
 	let done = 0;
 	for (const t of new Set(texts.map((x) => x.trim()).filter(Boolean))) {
 		try {
 			await call(commands.speakText(t, false, false), src);
+			voiceReady.add(t);
+			voiceVer++;
 			done++;
 		} catch {
 			// 하나가 실패해도 나머지는 계속 (알림은 call이 띄움)

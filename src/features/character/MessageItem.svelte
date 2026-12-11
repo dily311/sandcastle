@@ -5,7 +5,7 @@
 	import { castStore } from "./castStore.svelte";
 	import { ArrowLeftRight, Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, ImageUp, Languages, Pencil, RefreshCw, Square, Trash2, UserRound, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
-	import { drawMessage, generatedImagesOf, generateSpeech, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
+	import { drawMessage, generatedImagesOf, generateSpeech, hasSpeech, speak, speech, voices, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Badge, Button, ContextMenu, IconButton, ProviderIcon, Textarea, type MenuItem, Avatar } from "$shared/ui";
 	import { onCurrentSwipe, type ChatBookmark } from "./bookmarks";
 	import { findTextRange, paintBookmarks, MARK_COLORS, type MarkColor } from "./highlight";
@@ -211,6 +211,30 @@
 			voiceBusy = false;
 		}
 	}
+	// 이미 음성이 만들어진 대사에는 작은 스피커 아이콘을 다다 ({@html}을 다시 그리면 다시 단다)
+	$effect(() => {
+		void blocks;
+		void folded;
+		void voices.version;
+		const root = el;
+		if (!root || !plugins.on("tts") || editing || live) return;
+		let alive = true;
+		const added: HTMLElement[] = [];
+		void Promise.all(
+			quotesOf(root).map(async (q) => {
+				if (!(await hasSpeech(q.textContent ?? "")) || !alive || q.querySelector(":scope > .voice-ic")) return;
+				const ic = document.createElement("span");
+				ic.className = "voice-ic";
+				ic.setAttribute("aria-hidden", "true");
+				q.appendChild(ic);
+				added.push(ic);
+			}),
+		);
+		return () => {
+			alive = false;
+			for (const ic of added) ic.remove();
+		};
+	});
 	// 읽고 있는 대사 표시 ({@html}을 다시 그리면 다시 칠함)
 	$effect(() => {
 		void blocks;
@@ -852,6 +876,17 @@
 		.tts-quotes :global(q:hover) {
 			background: var(--surface-2);
 		}
+	}
+	.tts-quotes :global(.voice-ic) {
+		display: inline-block;
+		width: 0.9em;
+		height: 0.9em;
+		margin-left: 0.25em;
+		vertical-align: -0.1em;
+		background: var(--accent);
+		opacity: 0.75;
+		-webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 5 6 9H2v6h4l5 4V5z'/%3E%3Cpath d='M15.5 8.5a5 5 0 0 1 0 7'/%3E%3Cpath d='M19 5a9 9 0 0 1 0 14'/%3E%3C/svg%3E") center / contain no-repeat;
+		mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 5 6 9H2v6h4l5 4V5z'/%3E%3Cpath d='M15.5 8.5a5 5 0 0 1 0 7'/%3E%3Cpath d='M19 5a9 9 0 0 1 0 14'/%3E%3C/svg%3E") center / contain no-repeat;
 	}
 	.tts-quotes :global(q.speaking) {
 		background: var(--surface-2);
