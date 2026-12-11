@@ -62,6 +62,16 @@ const run = (usage: ContextUsage | null, model: string | null) => evaluateContex
 const has = (reasons: string[], key: string) => reasons.some((r) => r.startsWith(key));
 
 describe("evaluateContextCache — 회색(시작 전) · 초록(쓰는 중) · 빨강(끊김)", () => {
+	it.each(["argon", "carbon", "neon", "hydrogen"])("Vertex Gemini 4 %s는 전체 입력이 아니라 공통 앞부분 4096부터", (variant) => {
+		const model = `models/gemini-4-${variant}`;
+		const usage = { apiFormat: "vertexai", used: 8000 };
+		const short = run(makeUsage(usage, { stablePrefixTokens: 4095 }), model);
+		expect(has(short.reasons, "contextMeter.cacheReasonBelowMin")).toBe(true);
+		const eligible = run(makeUsage(usage, { stablePrefixTokens: 4096 }), model);
+		expect(has(eligible.reasons, "contextMeter.cacheReasonEligible")).toBe(true);
+		expect(eligible.state).toBe("idle");
+		expect(run(makeUsage(usage, { stablePrefixTokens: 4096, lastCachedTokens: 4096 }), model).state).toBe("active");
+	});
 	it("프롬프트·모델이 없으면 회색", () => {
 		expect(run(null, "gpt-4o").state).toBe("idle");
 		expect(run(makeUsage({ used: null }), "gpt-4o").reasons).toContain("contextMeter.cacheReasonNoPrompt");

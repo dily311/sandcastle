@@ -78,6 +78,8 @@ function resolvePolicy(
     const verMatch = /^gemini-(\d+(?:\.\d+)?)/.exec(bare);
     if (verMatch) {
       const ver = Number.parseFloat(verMatch[1]);
+      // Gemini 4는 공통 접두사 4,096토큰부터 암시적 캐싱만 지원한다.
+      if (ver >= 4 && ver < 5) return { kind: "auto", minTokens: 4096 };
       if (ver >= 2.5) {
         return {
           kind: "auto",
