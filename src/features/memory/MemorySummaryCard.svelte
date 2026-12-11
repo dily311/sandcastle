@@ -13,7 +13,7 @@
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import type { Conversation } from "$features/character/library.svelte";
 	import { RunningTask } from "./runningTask.svelte";
-	import RelationMapDialog from "./RelationMapDialog.svelte";
+	import RelationBoard from "./RelationBoard.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { memoryTranslate } from "./memoryTranslate.svelte";
 
@@ -295,7 +295,15 @@
 		{/if}
 	</section>
 	<ContextMenu at={menu} items={menuItems} onclose={() => (menu = null)} />
-	<RelationMapDialog bind:open={relOpen} chunks={st.chunks.filter((c) => !c.stale)} startId={relStart} onopen={onopen ? (mid) => onopen(conv.id, mid) : undefined} />
+	{#if relOpen}
+		<RelationBoard
+			{conv}
+			chunks={st.chunks.filter((c) => !c.stale)}
+			startId={relStart}
+			onopen={onopen ? (mid) => ((relOpen = false), onopen(conv.id, mid)) : undefined}
+			onclose={() => (relOpen = false)}
+		/>
+	{/if}
 {/if}
 
 <style>
