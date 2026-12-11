@@ -401,6 +401,58 @@ async fn save_relations(db: &SqlitePool, chunk_id: &str, relations: &[crate::ser
     Ok(())
 }
 
+async fn save_relations_without_summary(
+    db: &SqlitePool,
+    conversation_id: &str,
+    from_seq: i64,
+    to_seq: i64,
+    relations: &[crate::service::memory::relations::Relation],
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO memory_relations_without_summary (conversation_id, from_seq, to_seq, relations, created_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(conversation_id) DO UPDATE SET from_seq = excluded.from_seq, to_seq = excluded.to_seq,
+           relations = excluded.relations, created_at = excluded.created_at",
+    )
+    .bind(conversation_id)
+    .bind(from_seq)
+    .bind(to_seq)
+    .bind(serde_json::to_string(relations).unwrap_or_else(|_| "[]".into()))
+    .bind(now_ms())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+async fn relations_without_summary(db: &SqlitePool, conversation_id: &str) -> Result<Option<SummaryChunk>> {
+    let row = sqlx::query("SELECT from_seq, to_seq, relations, created_at FROM memory_relations_without_summary WHERE conversation_id = ?")
+        .bind(conversation_id)
+        .fetch_optional(db)
+        .await?;
+    let Some(row) = row else { return Ok(None) };
+    let from_seq: i64 = row.try_get("from_seq")?;
+    let to_seq: i64 = row.try_get("to_seq")?;
+    let relations: String = row.try_get("relations")?;
+    let created_at: i64 = row.try_get("created_at")?;
+    Ok(Some(SummaryChunk {
+        id: format!("relations-only:{conversation_id}"),
+        conversation_id: conversation_id.to_string(),
+        from_seq,
+        to_seq,
+        msg_ids: vec![],
+        text: String::new(),
+        rollup: String::new(),
+        tokens: 0,
+        edited_by_user: false,
+        prev_rollup: None,
+        stale: false,
+        created_at,
+        updated_at: created_at,
+        rollup_at: created_at,
+        relations: Some(crate::service::memory::relations::parse_stored(Some(&relations))),
+    }))
+}
+
 /// 이 메시지를 덮은 조각을 stale로 (편집·삭제·숨김). 바뀐 조각 수
 pub async fn mark_stale_for_message(db: &SqlitePool, conversation_id: &str, message_id: &str) -> Result<u64> {
     let res = sqlx::query(
@@ -413,12 +465,21 @@ pub async fn mark_stale_for_message(db: &SqlitePool, conversation_id: &str, mess
     .bind(message_id)
     .execute(db)
     .await?;
+    sqlx::query("DELETE FROM memory_relations_without_summary WHERE conversation_id = ?")
+        .bind(conversation_id)
+        .execute(db)
+        .await?;
     Ok(res.rows_affected())
 }
 
 /// 꼬리 삭제로 seq가 다시 쓰일 수 있을 때: `new_max_seq` 뒤를 덮은 조각을 지운다
 pub async fn on_tail_rollback(db: &SqlitePool, conversation_id: &str, new_max_seq: i64) -> Result<u64> {
     let res = sqlx::query("DELETE FROM memory_summaries WHERE conversation_id = ? AND to_seq > ?")
+        .bind(conversation_id)
+        .bind(new_max_seq)
+        .execute(db)
+        .await?;
+    sqlx::query("DELETE FROM memory_relations_without_summary WHERE conversation_id = ? AND to_seq > ?")
         .bind(conversation_id)
         .bind(new_max_seq)
         .execute(db)
@@ -538,24 +599,44 @@ pub async fn resummarize_chunk(rc: &RunCtx<'_>, conversation_id: &str, chunk_id:
 pub async fn generate_relations(rc: &RunCtx<'_>, conversation_id: &str, cancel: &CancellationToken) -> Result<SummaryChunk> {
     let rows = list_chunks(rc.db, conversation_id).await?;
     let prefix = valid_prefix(&rows);
-    let last = prefix
-        .last()
-        .ok_or_else(|| AppError::validation("관계도를 만들 요약이 없음 (먼저 기억을 만드세요)", None))?;
-    let prev = prefix[..prefix.len() - 1].iter().rev().find_map(|c| c.relations.as_deref()).unwrap_or_default();
     let ctx = extract::load_conversation_context(rc.db, conversation_id).await?;
     let visible = extract::load_visible_messages(rc.db, conversation_id).await?;
-    let ids: HashSet<&str> = last.msg_ids.iter().map(String::as_str).collect();
-    let msgs: Vec<ExtractMessage> = visible.iter().filter(|m| ids.contains(m.id.as_str())).cloned().collect();
-    if msgs.is_empty() {
-        return Err(AppError::validation("마지막 요약의 메시지를 찾을 수 없음 (다시 정리하세요)", None));
+    if let Some(last) = prefix.last() {
+        let prev = prefix[..prefix.len() - 1].iter().rev().find_map(|c| c.relations.as_deref()).unwrap_or_default();
+        let ids: HashSet<&str> = last.msg_ids.iter().map(String::as_str).collect();
+        let msgs: Vec<ExtractMessage> = visible.iter().filter(|m| ids.contains(m.id.as_str())).cloned().collect();
+        if msgs.is_empty() {
+            return Err(AppError::validation("마지막 요약의 메시지를 찾을 수 없음 (다시 정리하세요)", None));
+        }
+        let msgs = apply_prompt_regex(rc.regex, &visible, msgs);
+        update_relations(rc, &ctx, &msgs, prev, &last.id, cancel).await?;
+        let row = sqlx::query("SELECT * FROM memory_summaries WHERE id = ?")
+            .bind(&last.id)
+            .fetch_one(rc.db)
+            .await?;
+        return row_to_chunk(&row);
     }
+
+    // 요약이 없는 대화는 최근 확정 메시지에서 바로 관계도를 만든다. 최근 40개·컨텍스트 예산 안으로 제한한다.
+    let confirmed = &visible[..extract::confirmed_len(&visible, rc.mem_cfg.confirm_tail)];
+    let mut msgs: Vec<ExtractMessage> = confirmed.iter().rev().take(CHUNK_MAX_MSGS).cloned().collect();
+    msgs.reverse();
+    let cap = chunk_cap_tokens(rc.context_limit);
+    while msgs.len() > 1 && msgs.iter().map(|m| count_tokens(&m.content) + 8).sum::<usize>() > cap {
+        msgs.remove(0);
+    }
+    let (Some(first), Some(last)) = (msgs.first(), msgs.last()) else {
+        return Err(AppError::validation("관계도를 만들 대화가 없음", None));
+    };
+    let from_seq = first.seq;
+    let to_seq = last.seq;
     let msgs = apply_prompt_regex(rc.regex, &visible, msgs);
-    update_relations(rc, &ctx, &msgs, prev, &last.id, cancel).await?;
-    let row = sqlx::query("SELECT * FROM memory_summaries WHERE id = ?")
-        .bind(&last.id)
-        .fetch_one(rc.db)
-        .await?;
-    row_to_chunk(&row)
+    let relations = request_relations(rc, &ctx, &msgs, &[], cancel)
+        .await?
+        .ok_or_else(|| AppError::validation("관계도를 받지 못했어요", None))?;
+    save_relations_without_summary(rc.db, conversation_id, from_seq, to_seq, &relations).await?;
+    let snapshot = relations_without_summary(rc.db, conversation_id).await?;
+    snapshot.ok_or_else(|| AppError::internal("관계도 스냅샷을 저장하지 못함"))
 }
 
 /// 줄거리(롤업)만 접힌 조각들의 지금 글로 다시 쓴다 (M90). 이전 롤업은 되돌리기용으로 남긴다. 사용자가 누를 때만 (요금)
@@ -784,12 +865,19 @@ fn apply_prompt_regex(
 pub async fn status(db: &SqlitePool, conversation_id: &str, cfg: &MemoryGraphSetting) -> Result<SummaryStatus> {
     let visible = extract::load_visible_messages(db, conversation_id).await?;
     let confirmed = &visible[..extract::confirmed_len(&visible, cfg.confirm_tail)];
-    let chunks = list_chunks(db, conversation_id).await?;
+    let mut chunks = list_chunks(db, conversation_id).await?;
     let prefix = valid_prefix(&chunks);
     let boundary = prefix.last().map_or(0, |c| c.to_seq);
     let covered = covered_ids(prefix);
     let pending = pending_count(confirmed, boundary);
     let every = cfg.summary_every();
+    let stale_from = chunks.get(prefix.len()).map(|c| c.id.clone());
+    let rollup_outdated = rollup_outdated(prefix);
+    if let (Some(latest_confirmed), Some(relations)) = (confirmed.last(), relations_without_summary(db, conversation_id).await?) {
+        if latest_confirmed.seq == relations.to_seq {
+            chunks.push(relations);
+        }
+    }
     Ok(SummaryStatus {
         total: visible.len() as u32,
         summarized: visible.iter().filter(|m| covered.contains(&m.id)).count() as u32,
@@ -797,8 +885,8 @@ pub async fn status(db: &SqlitePool, conversation_id: &str, cfg: &MemoryGraphSet
         until_next: every.saturating_sub(pending) as u32,
         summary_every: every as u32,
         auto: cfg.auto_extract,
-        stale_from: chunks.get(prefix.len()).map(|c| c.id.clone()),
-        rollup_outdated: rollup_outdated(prefix),
+        stale_from,
+        rollup_outdated,
         chunks,
         auto_failure: None,
     })
@@ -848,14 +936,13 @@ fn conversation_lines(ctx: &ConversationContext, chunk: &[ExtractMessage], with_
 }
 
 /// 조각 요약이 관계가 바뀌었다고 했을 때만 부르는 관계도 받기 (M91). 받은 관계도를 이 조각에 붙인다
-async fn update_relations(
+async fn request_relations(
     rc: &RunCtx<'_>,
     ctx: &ConversationContext,
     chunk: &[ExtractMessage],
     prev: &[crate::service::memory::relations::Relation],
-    chunk_id: &str,
     cancel: &CancellationToken,
-) -> Result<()> {
+) -> Result<Option<Vec<crate::service::memory::relations::Relation>>> {
     let prompt = PromptMessage {
         messages: vec![
             PromptMessageItem {
@@ -898,7 +985,18 @@ async fn update_relations(
             cancel,
         )
         .await?;
-    if let Some(rel) = crate::service::memory::relations::from_json(&res.value) {
+    Ok(crate::service::memory::relations::from_json(&res.value))
+}
+
+async fn update_relations(
+    rc: &RunCtx<'_>,
+    ctx: &ConversationContext,
+    chunk: &[ExtractMessage],
+    prev: &[crate::service::memory::relations::Relation],
+    chunk_id: &str,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    if let Some(rel) = request_relations(rc, ctx, chunk, prev, cancel).await? {
         save_relations(rc.db, chunk_id, &rel).await?;
     }
     Ok(())

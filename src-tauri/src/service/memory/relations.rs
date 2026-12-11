@@ -5,7 +5,7 @@
 //!   관계가 그대로인 조각에는 관계도를 붙이지 않는다 (가장 가까운 앞 조각의 것이 지금 관계도).
 //! - 이어 받기: 직전 조각의 관계도를 지시에 넣어, 모델이 바뀐 것만 고쳐 관계도 전체를 다시 돌려준다.
 //! - 받기: 구조화 결과 `relations: [{from, to, label, tone}]` — `from`이 `to`를 어떻게 여기는지.
-//! - 저장: `memory_summaries.relations` (JSON). 기억 탭에서 조각마다 관계도를 넘겨 본다.
+//! - 저장: `memory_summaries.relations` (JSON). 요약이 없으면 `memory_relations_without_summary`에 저장한다.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 

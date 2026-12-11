@@ -30,6 +30,10 @@
 	/** 이 대화에서 스크립트가 도는 중 (5-E-20-6-8) */
 	const scriptRunning = $derived(!!conv && slashRuns.isRunning(conv.id));
 	let running = $state(false);
+	let allEl: HTMLDivElement | undefined = $state();
+	function closeAllOnOutside(e: MouseEvent) {
+		if (showAll && allEl && !allEl.contains(e.target as Node)) showAll = false;
+	}
 	let menu = $state<{ x: number; y: number } | null>(null);
 	// 모바일 꾹 누르기: 데스크톱 우클릭과 같은 메뉴를 바텀 시트로 열기
 	let pressTimer: ReturnType<typeof setTimeout> | undefined;
@@ -93,9 +97,11 @@
 	]);
 </script>
 
+<svelte:window onclick={closeAllOnOutside} />
+
 {#if showAll}
-	<div class="all" role="dialog" aria-label={$_("extraTools.qrShowAllAria")} tabindex="-1" onkeydown={(e) => e.key === "Escape" && (showAll = false)}>
-		<QuickReplyList {session} {conv} {getDraft} {setDraft} enabledOnly onran={() => (showAll = false)} />
+	<div bind:this={allEl} class="all" role="dialog" aria-label={$_("extraTools.qrShowAllAria")} tabindex="-1" onkeydown={(e) => e.key === "Escape" && (showAll = false)}>
+		<QuickReplyList {session} {conv} {getDraft} {setDraft} enabledOnly picker onran={() => (showAll = false)} />
 	</div>
 {/if}
 {#if inScope.length && (!quickReplies.barHidden || scriptRunning)}

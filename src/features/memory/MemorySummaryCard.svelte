@@ -46,10 +46,11 @@
 	let relOpen = $state(false);
 	let relStart = $state<string | null>(null);
 	const hasRelations = $derived(!!st?.chunks.some((c) => c.relations?.length));
+	const summaryChunks = $derived((st?.chunks ?? []).filter((c) => !c.id.startsWith("relations-only:")));
 	// ---- 번역해서 보기 (M65): 줄거리·조각 글을 내 언어로. 번역 기능이 켜졌을 때만, 누를 때만 요금 (이미 번역한 문장은 캐시에서) ----
 	//   (메모리 탭 공용 스위치 — 장기기억·단기기억 카드와 함께. 번역은 뒤에서 끝까지, 스위치는 보기만 바꿈)
 	const shownText = (t: string) => memoryTranslate.text(t);
-	onMount(() => memoryTranslate.register(() => [last ? last.rollup.trim() || last.text : "", ...(st?.chunks.map((c) => c.text) ?? [])]));
+	onMount(() => memoryTranslate.register(() => [last ? last.rollup.trim() || last.text : "", ...summaryChunks.map((c) => c.text)]));
 	$effect(() => {
 		void st;
 		memoryTranslate.refresh();
@@ -63,10 +64,12 @@
 	async function relationsButton() {
 		if (hasRelations) return openRelations(null);
 		const lastChunk = valid.at(-1);
-		if (!lastChunk || makingRelations) return;
+		if (makingRelations || (!lastChunk && !st?.total)) return;
 		const ok = await confirmAction({
 			title: $_("memoryStory.relationsMakeTitle"),
-			message: $_("memoryStory.relationsMakeMsg", { values: { from: lastChunk.fromSeq, to: lastChunk.toSeq } }),
+			message: lastChunk
+				? $_("memoryStory.relationsMakeMsg", { values: { from: lastChunk.fromSeq, to: lastChunk.toSeq } })
+				: $_("memoryStory.relationsMakeNoSummaryMsg"),
 			confirmLabel: $_("memoryStory.relationsMakeBtn"),
 		});
 		if (!ok) return;
@@ -84,15 +87,15 @@
 	/** 유효 조각 (처음부터 이어지는 non-stale) */
 	const valid = $derived.by(() => {
 		const out: SummaryChunk_Serialize[] = [];
-		for (const c of st?.chunks ?? []) {
+		for (const c of summaryChunks) {
 			if (c.stale) break;
 			out.push(c);
 		}
 		return out;
 	});
 	const last = $derived(valid.at(-1) ?? null);
-	const staleCount = $derived(st?.chunks.filter((c) => c.stale).length ?? 0);
-	const firstStale = $derived(st?.chunks.find((c) => c.stale) ?? null);
+	const staleCount = $derived(summaryChunks.filter((c) => c.stale).length);
+	const firstStale = $derived(summaryChunks.find((c) => c.stale) ?? null);
 
 	async function load() {
 		st = await call(commands.getMemorySummaryStatus(conv.id), { ...src, silent: true }).catch(() => null);
@@ -136,7 +139,7 @@
 			toasts.info($_("memoryStory.nothingToDo"));
 			return;
 		}
-		const first = !st?.chunks.length;
+		const first = !summaryChunks.length;
 		const ok = await confirmAction({
 			title: first ? $_("memoryStory.makeTitle") : $_("memoryStory.nowTitle"),
 			message: $_("memoryStory.previewMsg", { values: { messages: pv.messages, chunks: pv.chunks, tokens: pv.estTokens.toLocaleString() } }),
@@ -227,16 +230,16 @@
 		<!-- 맨 위 버튼 묶음 (M94·M95): 지금 정리 · 관계도 보기 · 기억 보드 · 메모 추가 -->
 		<div class="head top">
 			<div class="btn-group" role="group" aria-label={$_("memoryStory.actionsAria")}>
-				<Button size="sm" variant="secondary" loading={running} disabled={running || (st.chunks.length > 0 && st.pending === 0)} onclick={run}>
+				<Button size="sm" variant="secondary" loading={running} disabled={running || (summaryChunks.length > 0 && st.pending === 0)} onclick={run}>
 					{#snippet icon()}<Sparkles size={14} />{/snippet}
-					{st.chunks.length === 0 ? $_("memoryStory.makeBtn") : $_("memoryStory.nowBtn")}
+					{summaryChunks.length === 0 ? $_("memoryStory.makeBtn") : $_("memoryStory.nowBtn")}
 				</Button>
 				<Button
 					size="sm"
 					variant="secondary"
 					loading={makingRelations}
-					disabled={makingRelations || (!hasRelations && !last)}
-					title={!hasRelations && !last ? $_("memoryStory.relationsNeedSummary") : undefined}
+					disabled={makingRelations || (!hasRelations && !last && !st.total)}
+					title={!hasRelations && !last && !st.total ? $_("memoryStory.relationsNeedSummary") : undefined}
 					onclick={relationsButton}
 				>
 					{#snippet icon()}<Network size={14} />{/snippet}
@@ -260,7 +263,7 @@
 			<span class="stat">{$_("memoryStory.status", { values: { done: st.summarized, total: st.total, next: st.untilNext } })}</span>
 			{#if !st.auto}<Badge>{$_("memoryStory.autoOff")}</Badge>{/if}
 			<span class="grow"></span>
-			{#if st.chunks.length}
+			{#if summaryChunks.length}
 				<IconButton size="sm" label={$_("memoryStory.moreAria")} onclick={openMenu}><Ellipsis size={16} /></IconButton>
 			{/if}
 		</div>
@@ -319,10 +322,10 @@
 					<p class="rollup-text">{shownText(last.rollup.trim() || last.text)}</p>
 					{#if memoryTranslate.show && memoryTranslate.busy}<p class="note">{$_("memoryStory.translating")}</p>{/if}
 				{/if}
-				{#if st.chunks.length}
-					<p class="sub">{$_("memoryStory.chunksHeading", { values: { count: st.chunks.length } })}</p>
+				{#if summaryChunks.length}
+					<p class="sub">{$_("memoryStory.chunksHeading", { values: { count: summaryChunks.length } })}</p>
 					<ol class="chunks">
-						{#each st.chunks as c (c.id)}
+						{#each summaryChunks as c (c.id)}
 							<li class:stale={c.stale}>
 								<div class="row">
 									{#if onopen && c.msgIds[0]}

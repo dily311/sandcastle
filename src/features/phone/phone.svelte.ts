@@ -237,7 +237,9 @@ class PhoneState {
 			this.prefs.owner = id ? { kind: "persona", id } : null;
 			this.save();
 		}
-		await Promise.all([this.loadContacts(), this.loadPreviews()]);
+		await this.loadContacts();
+		// 목록은 대화 정보만으로 바로 그릴 수 있다. 미리보기 메시지를 모두 읽을 때까지 진입을 막지 않는다.
+		void this.loadPreviews();
 	}
 
 	get owner() {
