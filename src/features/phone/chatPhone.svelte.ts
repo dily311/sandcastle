@@ -4,6 +4,9 @@
 import { castFit } from "$features/cast/cast.svelte";
 import type { AvatarFit, CastMember_Serialize as CastMember, ChatPhoneContact } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
+import { get } from "svelte/store";
+import { _ } from "svelte-i18n";
+import { confirmAction } from "$shared/stores/confirm.svelte";
 import { library, type Conversation } from "$features/character/library.svelte";
 import { isMultiBotChar, lookup, phone } from "./phone.svelte";
 
@@ -248,4 +251,24 @@ export async function setGroupMembers(convId: string, members: GroupMember[], wi
 	const conv = await call(commands.setPhoneGroupMembers(convId, members, withOwner), src);
 	library.put(conv);
 	return conv;
+}
+
+/** 채팅방 나가기: 나(폰 주인)만 빠지고 남은 멤버끼리 대화한다 (지켜보기 방, M69). 둘 이상 남을 때만 */
+export async function leaveRoom(c: Conversation): Promise<boolean> {
+	const members = groupMembers(c);
+	if (!members || members.length < 2) return false;
+	const t = get(_);
+	const ok = await confirmAction({ title: t("phoneUi.leaveRoomTitle"), message: t("phoneUi.leaveRoomBody"), confirmLabel: t("phoneUi.leaveRoomMenu") });
+	if (!ok) return false;
+	await setGroupMembers(c.id, members, false);
+	return true;
+}
+
+/** 채팅방 지우기 (휴지통으로). 지웠으면 true */
+export async function deleteRoom(c: Conversation): Promise<boolean> {
+	const t = get(_);
+	const ok = await confirmAction({ title: t("phoneUi.deleteRoomTitle", { values: { title: c.title } }), message: t("phoneUi.deleteRoomBody"), confirmLabel: t("common.delete"), danger: true });
+	if (!ok) return false;
+	await library.remove(c.id);
+	return !library.conversation(c.id);
 }

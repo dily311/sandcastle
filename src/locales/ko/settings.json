@@ -1355,7 +1355,8 @@
 			"utilSlotSnsLinkMessenger": "SNS 활동 (메신저 답장 시 참조)",
 			"utilSlotPhoneMessageTimes": "메신저 보낸 시각 안내",
 			"utilSlotPhoneGroupChat": "폰 단체 채팅방 지시",
-			"utilSlotPhoneGroupWatch": "폰 단체 채팅방 지시 (나를 뺀 방)"
+			"utilSlotPhoneGroupWatch": "폰 단체 채팅방 지시 (나를 뺀 방)",
+			"utilSlotPhoneInvite": "폰 채팅방 초대 지시"
 		},
 		"presetEditor": {
 			"markerCharDesc": "캐릭터 설명",

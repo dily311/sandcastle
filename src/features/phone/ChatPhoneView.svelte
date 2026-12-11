@@ -14,7 +14,8 @@
 	import PhoneCalendar from "./PhoneCalendar.svelte";
 	import PhoneDefaults from "./PhoneDefaults.svelte";
 	import PhoneDataSection from "./PhoneDataSection.svelte";
-	import { Avatar, ContextMenu, HelpTip, type MenuItem } from "$shared/ui";
+	import PhoneApiDialog from "./PhoneApiDialog.svelte";
+	import { Avatar, ContextMenu, type MenuItem } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { library, lastAt, type Conversation } from "$features/character/library.svelte";
@@ -25,11 +26,10 @@
 	import { castStore } from "$features/character/castStore.svelte";
 	import { panel } from "$app/panel.svelte";
 	import { call, commands } from "$shared/ipc/client";
-	import { chatPhone, castLook, createGroup, groupCandidates, groupLook, groupMembers, hostedOwner, memberLook, type CastMember, type GroupMember, type Look } from "./chatPhone.svelte";
+	import { chatPhone, castLook, createGroup, deleteRoom, groupCandidates, groupLook, groupMembers, hostedOwner, memberLook, type CastMember, type GroupMember, type Look } from "./chatPhone.svelte";
 	import GroupAvatar from "./GroupAvatar.svelte";
 	import PhoneGroupDialog from "./PhoneGroupDialog.svelte";
 	import { isMultiBotChar, lookup, phone, wallpaperCss } from "./phone.svelte";
-	import ScheduleDot from "./ScheduleDot.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
 	import "./phoneUi.css";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
@@ -84,6 +84,8 @@
 		return phoneSchedule.track(keys);
 	});
 	let importing = $state(false);
+	/** 메신저 설정 (새 대화방 기본 배경화면·이모티콘, 폰 API) */
+	let settingsOpen = $state(false);
 	let picking = $state(false);
 	/** 단체 채팅방 만들기 (M68): 이 대화방 폰의 캐릭터 연락처·출연진을 초대 */
 	let groupNew = $state<Look[] | null>(null);
@@ -131,6 +133,13 @@
 		return out;
 	});
 
+	/** 목록에 보일 상태메시지 (설정한 것만. 캐릭터 설명·일과는 보이지 않음) */
+	function statusOf(r: Row): string {
+		if (r.cast) return r.cast.status.trim();
+		if (r.look.kind === "character") return chatPhone.characters.find((c) => c.characterId === r.look.id)?.status.trim() ?? "";
+		return "";
+	}
+
 	/** 연락처와의 대화방 (있으면): 미리보기·최근 순 정렬용 */
 	function chatOf(l: Look): Conversation | undefined {
 		return chatPhone.chats(hostId).find((c) => {
@@ -175,6 +184,12 @@
 			items.push({ label: $_("chatPhone.removeContact"), icon: Trash2, danger: true, onselect: () => void remove(r) });
 		}
 		menu = { at: { x: e.clientX, y: e.clientY }, items };
+	}
+
+	/** 채팅 목록 메뉴 (오른쪽 클릭·꾹 누르기): 채팅방 지우기 */
+	function chatMenu(e: MouseEvent, c: Conversation) {
+		e.preventDefault();
+		menu = { at: { x: e.clientX, y: e.clientY }, items: [{ label: $_("phoneUi.deleteRoomMenu"), icon: Trash2, danger: true, onselect: () => void deleteRoom(c) }] };
 	}
 
 	async function remove(r: Row) {
@@ -283,13 +298,16 @@
 			{#if screen === "contacts" || tab === "friends"}
 				<div class="app-bar">
 					<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (screen = "home")}><ChevronLeft /></button>
-					<h2 class="title">{screen === "contacts" ? $_("phoneUi.appContacts") : $_("phoneUi.friendsTitle")}<HelpTip text={$_("chatPhone.hint")} /></h2>
+					<h2 class="title">{screen === "contacts" ? $_("phoneUi.appContacts") : $_("phoneUi.friendsTitle")}</h2>
 					<span class="bar-icons"><button class="plain" aria-label={$_("chatPhone.addAria")} onclick={addMenu}><Plus /></button></span>
 				</div>
-				<div class="sc-phone-message-me-card">
-					<Avatar name={owner?.name ?? "?"} src={fileSrc(owner?.avatar)} fit={owner?.avatarFit} color={owner?.color ?? undefined} size={52} />
-					<div><strong>{owner?.name ?? $_("phoneUi.meFallback")}</strong><span>{$_("phoneUi.myProfile")}</span></div>
-				</div>
+				<!-- 내 프로필 카드는 메신저 친구 탭에만 (연락처 앱엔 페르소나 정보 없음) -->
+				{#if screen !== "contacts"}
+					<div class="sc-phone-message-me-card">
+						<Avatar name={owner?.name ?? "?"} src={fileSrc(owner?.avatar)} fit={owner?.avatarFit} color={owner?.color ?? undefined} size={52} />
+						<div><strong>{owner?.name ?? $_("phoneUi.meFallback")}</strong><span>{$_("phoneUi.myProfile")}</span></div>
+					</div>
+				{/if}
 				{#if rows.length > 6}
 					<label class="search"><Search /><input bind:value={search} placeholder={$_("phoneUi.searchFriendPlaceholder")} aria-label={$_("phoneUi.searchFriendAria")} /></label>
 				{/if}
@@ -297,11 +315,11 @@
 					<p class="section">{$_("phoneUi.friendsCount", { values: { count: shownRows.length } })}</p>
 					<ul class="list inline-list">
 						{#each shownRows as r (`${r.look.kind}:${r.look.id}`)}
-							{@const sub = r.chat ? $_("chatPhone.notContact") : r.cast?.status || (r.look.kind === "cast" ? r.look.description : "")}
+							{@const sub = statusOf(r)}
 							<li>
 								<button onclick={() => void openRow(r)} oncontextmenu={(e) => rowMenu(e, r)}>
 									<Avatar name={r.look.name} src={fileSrc(r.look.avatar)} fit={r.look.avatarFit} color={r.look.color ?? undefined} size={42} />
-									<span class="main"><strong>{r.look.name}</strong><ScheduleDot characterId={phoneSchedule.keyIn(r.look.kind, r.look.id, conv.id)} compact />{#if sub}<span class="last">{sub}</span>{/if}</span>
+									<span class="main"><strong>{r.look.name}</strong>{#if sub}<span class="last">{sub}</span>{/if}</span>
 								</button>
 							</li>
 						{:else}
@@ -316,13 +334,14 @@
 				<div class="app-bar">
 					<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (screen = "home")}><ChevronLeft /></button>
 					<h2 class="grow">{$_("phoneUi.chatsTitle")}</h2>
+					<button class="plain" aria-label={$_("phoneUi.messengerSettings")} title={$_("phoneUi.messengerSettings")} onclick={() => (settingsOpen = true)}><Settings /></button>
 					<button class="plain" aria-label={$_("phoneUi.groupNewTitle")} title={$_("phoneUi.groupNewTitle")} onclick={() => void openGroupNew()}><Plus /></button>
 				</div>
 				<ul class="list">
 					{#each chatRows as { c, look } (c.id)}
 						{@const p = phone.previews[c.id]}
 						<li>
-							<button onclick={() => (room = c)}>
+							<button onclick={() => (room = c)} oncontextmenu={(e) => chatMenu(e, c)}>
 								{#if look?.kind === "group"}
 									<GroupAvatar members={(groupMembers(c) ?? []).map(memberLook).filter((x) => !!x)} size={46} />
 								{:else}
@@ -357,6 +376,9 @@
 {/if}
 {#if groupNew}
 	<PhoneGroupDialog candidates={groupNew} me={owner} onsave={saveGroup} onclose={() => (groupNew = null)} />
+{/if}
+{#if settingsOpen}
+	<PhoneApiDialog owner={owner ? { key: `persona:${owner.id}`, name: owner.name } : null} onclose={() => (settingsOpen = false)} />
 {/if}
 {#if picking}
 	<PhoneCharacterPickDialog exclude={rows.filter((r) => r.look.kind === "character").map((r) => r.look.id)} onpick={(id) => void chatPhone.addCharacter(hostId, id)} onclose={() => (picking = false)} />

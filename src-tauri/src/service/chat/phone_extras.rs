@@ -111,8 +111,16 @@ pub fn sticker_entry(key: &str, description: Option<&str>) -> String {
     }
 }
 
-/// AI가 보낼 수 있는 이모티콘 ("팩/이름 — 설명", 40개까지): 갤러리에서 `sticker:<팩>` 태그가 붙은 그림
-pub fn sticker_names(app: &tauri::AppHandle) -> Vec<String> {
+/// 대화방에서 쓸 이모티콘 팩 (meta.phoneStickerPacks). 없으면 None = 모든 팩
+pub fn room_sticker_packs(meta: Option<&serde_json::Value>) -> Option<Vec<String>> {
+    let list = meta?.get("phoneStickerPacks")?.as_array()?;
+    Some(list.iter().filter_map(|v| v.as_str().map(|s| s.trim().to_string())).collect())
+}
+
+/// AI가 보낼 수 있는 이모티콘 ("팩/이름 — 설명", 40개까지): 갤러리에서 `sticker:<팩>` 태그가 붙은 그림.
+/// 대화방에서 팩을 골라 두었으면(`meta.phoneStickerPacks`) 그 팩만
+pub fn sticker_names(app: &tauri::AppHandle, meta: Option<&serde_json::Value>) -> Vec<String> {
+    let packs = room_sticker_packs(meta);
     use tauri::Manager;
     let Ok(dir) = app.path().app_data_dir() else { return vec![] };
     let mut out: Vec<String> = crate::service::plugins::list_images(&dir.join("generated"))
@@ -121,6 +129,7 @@ pub fn sticker_names(app: &tauri::AppHandle) -> Vec<String> {
             g.tags
                 .iter()
                 .filter_map(|t| t.strip_prefix(STICKER_TAG))
+                .filter(|pack| packs.as_ref().is_none_or(|ps| ps.iter().any(|p| p == pack.trim())))
                 .map(|pack| sticker_entry(&sticker_key(pack, g.name.as_deref(), &g.path), g.description.as_deref()))
                 .collect::<Vec<_>>()
         })
@@ -129,6 +138,36 @@ pub fn sticker_names(app: &tauri::AppHandle) -> Vec<String> {
     out.dedup();
     out.truncate(40);
     out
+}
+
+/// 새 폰 대화방 meta에 기본값(배경화면·이모티콘 팩)을 넣는다. 이미 있는 칸은 그대로
+pub fn fill_room_defaults(meta: &mut Option<serde_json::Value>, d: &crate::models::settings::PhoneRoomDefaults) {
+    if d.wallpaper.is_none() && d.sticker_packs.is_none() {
+        return;
+    }
+    let m = meta.get_or_insert_with(|| serde_json::json!({}));
+    let Some(o) = m.as_object_mut() else { return };
+    if let Some(w) = d.wallpaper.as_deref().map(str::trim).filter(|w| !w.is_empty()) {
+        o.entry("phoneWallpaper").or_insert_with(|| serde_json::json!(w));
+    }
+    if let Some(packs) = &d.sticker_packs {
+        o.entry("phoneStickerPacks").or_insert_with(|| serde_json::json!(packs));
+    }
+}
+
+/// 폰 주인(`kind`, `id`)의 새 대화방 기본값을 meta에 넣는다 (메신저 설정)
+pub fn apply_room_defaults(app: &tauri::AppHandle, owner_kind: &str, owner_id: &str, meta: &mut Option<serde_json::Value>) {
+    use tauri::Manager;
+    let d = app
+        .try_state::<crate::sys::settings::SettingsState<crate::models::settings::PluginSetting>>()
+        .and_then(|s| {
+            s.0.lock()
+                .ok()
+                .and_then(|p| p.phone.room_defaults.get(&format!("{owner_kind}:{owner_id}")).cloned())
+        });
+    if let Some(d) = d {
+        fill_room_defaults(meta, &d);
+    }
 }
 
 /// 송금 상태 바꾸기: 대기인 송금 카드만 (받기·돌려주기는 한 번)
@@ -219,5 +258,27 @@ mod tests {
         assert_eq!(sticker_key(" 곰 ", Some(""), "a/b/화남.gif"), "곰/화남");
         assert_eq!(sticker_entry("곰/안녕", Some(" 손 흔들며 인사 ")), "곰/안녕 — 손 흔들며 인사");
         assert_eq!(sticker_entry("곰/안녕", Some("")), "곰/안녕");
+        assert_eq!(room_sticker_packs(None), None);
+        let d = crate::models::settings::PhoneRoomDefaults {
+            wallpaper: Some("preset:dusk".into()),
+            sticker_packs: Some(vec!["곰".into()]),
+        };
+        let mut meta = None;
+        fill_room_defaults(&mut meta, &d);
+        assert_eq!(meta, Some(serde_json::json!({ "phoneWallpaper": "preset:dusk", "phoneStickerPacks": ["곰"] })));
+        let mut meta = Some(serde_json::json!({ "phoneWallpaper": "sea", "phone": {} }));
+        fill_room_defaults(&mut meta, &d);
+        assert_eq!(
+            meta,
+            Some(serde_json::json!({ "phoneWallpaper": "sea", "phone": {}, "phoneStickerPacks": ["곰"] }))
+        );
+        let mut meta = None;
+        fill_room_defaults(&mut meta, &Default::default());
+        assert_eq!(meta, None);
+        assert_eq!(room_sticker_packs(Some(&serde_json::json!({}))), None);
+        assert_eq!(
+            room_sticker_packs(Some(&serde_json::json!({ "phoneStickerPacks": [" 곰 ", 3] }))),
+            Some(vec!["곰".to_string()])
+        );
     }
 }

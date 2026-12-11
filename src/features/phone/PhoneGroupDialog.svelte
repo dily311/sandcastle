@@ -1,6 +1,6 @@
 <script lang="ts">
-	// 채팅방 추가·초대 (M68·M69): 나와 대화 상대를 고른다.
-	// 나 + 한 사람 = 1:1 대화, 그 밖에는 단체 채팅방. 나를 빼면 멤버끼리 대화하고 나는 지켜보기만 (둘 이상 필요)
+	// 채팅방 추가·초대 (M68·M69): 나와 대화 상대를 고른다. 개인·단체 채팅방은 같은 방 (멤버 수만 다름).
+	// 새로 만들 때 나 + 한 사람 = 1:1 대화. 나를 빼면 멤버끼리 대화하고 나는 지켜보기만 (둘 이상 필요)
 	import { _ } from "svelte-i18n";
 	import { Avatar, Button, Dialog, Input } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
@@ -21,7 +21,7 @@
 		me: Look | null | undefined;
 		initial?: GroupMember[];
 		initialWithOwner?: boolean;
-		/** 이미 있는 단체 채팅방의 멤버 바꾸기 (이름 칸 없음, 늘 단체) */
+		/** 이미 있는 채팅방(개인·단체)의 멤버 바꾸기 (이름 칸 없음) */
 		editing?: boolean;
 		onsave: (title: string, members: GroupMember[], withOwner: boolean) => Promise<unknown> | unknown;
 		onclose: () => void;
@@ -40,7 +40,7 @@
 	const key = (c: Look) => `${c.kind}:${c.id}`;
 	/** 1:1 대화가 되는가 (만들 때만) */
 	const single = $derived(!editing && withMe && picked.length === 1);
-	const ok = $derived(single || picked.length >= 2);
+	const ok = $derived(withMe ? picked.length >= 1 : picked.length >= 2);
 	function toggle(c: Look) {
 		const k = key(c);
 		picked = picked.includes(k) ? picked.filter((x) => x !== k) : [...picked, k];

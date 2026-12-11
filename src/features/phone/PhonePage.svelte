@@ -25,7 +25,7 @@
 	import { favorite, isMultiBotChar, lookup, muted, phone, wallpaperCss, type Who } from "./phone.svelte";
 	import { BellOff, Star } from "@lucide/svelte";
 	import PhoneRoom from "./PhoneRoom.svelte";
-	import { createGroup, groupCandidates, groupMembers, memberLook, roomLook, type GroupMember, type Look } from "./chatPhone.svelte";
+	import { createGroup, deleteRoom, groupCandidates, groupMembers, memberLook, roomLook, type GroupMember, type Look } from "./chatPhone.svelte";
 	import GroupAvatar from "./GroupAvatar.svelte";
 	import PhoneGroupDialog from "./PhoneGroupDialog.svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
@@ -302,6 +302,7 @@
 					},
 				},
 				{ label: $_("phoneUi.exportStMenu"), icon: Download, onselect: () => void convActions.exportAs(c, "jsonl") },
+				{ label: $_("phoneUi.deleteRoomMenu"), icon: Trash2, danger: true, separator: true, onselect: () => void deleteRoom(c) },
 			],
 		};
 	}
@@ -412,7 +413,7 @@
 					<button class="plain" aria-label={$_("phoneExtra.backAria")} onclick={() => go("home")}><ChevronLeft /></button>
 					<h2>{$_("phoneUi.friendsTitle")}</h2>
 					<span class="bar-icons">
-						<button class="plain" aria-label={$_("phoneExtra.apiSettingsAria")} onclick={() => (apiDialog = true)}><Settings /></button>
+						<button class="plain" aria-label={$_("phoneUi.messengerSettings")} title={$_("phoneUi.messengerSettings")} onclick={() => (apiDialog = true)}><Settings /></button>
 						<button class="plain" aria-label={$_("phoneUi.addContact")} onclick={() => (picker = "contact")}><Plus /></button>
 					</span>
 				</div>
@@ -486,7 +487,7 @@
 			{:else}
 				<div class="app-bar">
 					<h2>{$_("phoneUi.chatsTitle")}</h2>
-					<span class="bar-icons"><button class="plain" aria-label={$_("phoneExtra.apiSettingsAria")} onclick={() => (apiDialog = true)}><Settings /></button><button class="plain" aria-label={$_("phoneUi.groupNewTitle")} title={$_("phoneUi.groupNewTitle")} onclick={() => void openGroupNew()}><Plus /></button></span>
+					<span class="bar-icons"><button class="plain" aria-label={$_("phoneUi.messengerSettings")} title={$_("phoneUi.messengerSettings")} onclick={() => (apiDialog = true)}><Settings /></button><button class="plain" aria-label={$_("phoneUi.groupNewTitle")} title={$_("phoneUi.groupNewTitle")} onclick={() => void openGroupNew()}><Plus /></button></span>
 				</div>
 				{#if chats.length > 4 || q}
 					<label class="search"><Search /><input bind:value={search} placeholder={$_("phoneUi.searchChatPlaceholder")} aria-label={$_("phoneUi.searchChatPlaceholder")} /></label>
@@ -610,7 +611,7 @@
 	<PhoneGroupDialog candidates={groupNew} me={owner} onsave={saveGroup} onclose={() => (groupNew = null)} />
 {/if}
 {#if apiDialog}
-	<PhoneApiDialog onclose={() => (apiDialog = false)} />
+	<PhoneApiDialog owner={phone.owner ? { key: `${phone.owner.kind}:${phone.owner.id}`, name: phone.owner.name } : null} onclose={() => (apiDialog = false)} />
 {/if}
 
 <style>

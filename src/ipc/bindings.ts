@@ -84,7 +84,10 @@ export const commands = {
 	 *  제목이 비면 멤버 이름. 대화의 캐릭터는 첫 캐릭터 멤버(없으면 대화방의 캐릭터)
 	 */
 	createPhoneGroup: (ownerKind: string, ownerId: string, hostConversationId: string | null, title: string, members: PhoneGroupMember[], withOwner: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("create_phone_group", { ownerKind, ownerId, hostConversationId, title, members, withOwner }, options),
-	/**  단체 채팅방 멤버 바꾸기 (M68): 초대·내보내기를 한 번에 (새 멤버 목록). `with_owner`: 나(폰 주인)도 방에 있는가 (M69) */
+	/**
+	 *  채팅방 멤버 바꾸기 (M68): 초대·내보내기를 한 번에 (새 멤버 목록). `with_owner`: 나(폰 주인)도 방에 있는가 (M69).
+	 *  개인 채팅방도 같은 방으로 다룬다: 개인 채팅방에 초대하면 그 방이 그대로 여러 명 방이 되고 기록이 이어진다
+	 */
 	setPhoneGroupMembers: (conversationId: string, members: PhoneGroupMember[], withOwner: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_group_members", { conversationId, members, withOwner }, options),
 	/**
 	 *  대화방 폰 연락처의 선톡 스위치 (M52-1, 기본 꺼짐). 스위치는 그 폰 대화의 `meta.phone.proactive`.
@@ -1144,6 +1147,8 @@ export type AppPrompts_Deserialize = {
 	phoneGroupChat?: PromptSlot,
 	/**  폰 단체 채팅방에서 나를 뺐을 때 (M69): 멤버끼리 대화하고 나는 읽기만 ({{names}}·{{user}}, 영어 기본값) */
 	phoneGroupWatch?: PromptSlot,
+	/**  폰 채팅방 초대 (AI가 초대): `<invite>이름</invite>` 줄로 다른 사람을 부르게 하는 지시 ({{char}}·{{names}}, 영어 기본값) */
+	phoneInvite?: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary?: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
@@ -1257,6 +1262,8 @@ export type AppPrompts_Serialize = {
 	phoneGroupChat: PromptSlot,
 	/**  폰 단체 채팅방에서 나를 뺐을 때 (M69): 멤버끼리 대화하고 나는 읽기만 ({{names}}·{{user}}, 영어 기본값) */
 	phoneGroupWatch: PromptSlot,
+	/**  폰 채팅방 초대 (AI가 초대): `<invite>이름</invite>` 줄로 다른 사람을 부르게 하는 지시 ({{char}}·{{names}}, 영어 기본값) */
+	phoneInvite: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
@@ -5785,6 +5792,25 @@ export type PhoneGroupMember = {
 	id: string,
 };
 
+/**  새 폰 대화방에 처음 넣을 값. 이미 있는 대화방은 바뀌지 않는다 */
+export type PhoneRoomDefaults = PhoneRoomDefaults_Serialize | PhoneRoomDefaults_Deserialize;
+
+/**  새 폰 대화방에 처음 넣을 값. 이미 있는 대화방은 바뀌지 않는다 */
+export type PhoneRoomDefaults_Deserialize = {
+	/**  배경화면 (대화방 meta.phoneWallpaper와 같은 값. 비우면 없음) */
+	wallpaper?: string | null,
+	/**  쓸 이모티콘 팩 이름 (대화방 meta.phoneStickerPacks. None이면 모든 팩) */
+	stickerPacks?: string[] | null,
+};
+
+/**  새 폰 대화방에 처음 넣을 값. 이미 있는 대화방은 바뀌지 않는다 */
+export type PhoneRoomDefaults_Serialize = {
+	/**  배경화면 (대화방 meta.phoneWallpaper와 같은 값. 비우면 없음) */
+	wallpaper: string | null,
+	/**  쓸 이모티콘 팩 이름 (대화방 meta.phoneStickerPacks. None이면 모든 팩) */
+	stickerPacks: string[] | null,
+};
+
 /**  캐릭터의 지금 스케줄 상태 (폰 시계 기준). 스케줄이 없는 캐릭터는 None (5-A-3) */
 export type PhoneScheduleStatus = PhoneScheduleStatus_Serialize | PhoneScheduleStatus_Deserialize;
 
@@ -5825,8 +5851,10 @@ export type PhoneSetting_Deserialize = {
 	proactiveBackground?: boolean,
 	/**  SNS ↔ 메신저 기억 나누기 (M48-12): 메신저 답장에 상대의 최근 SNS 활동, SNS 새로고침에 계정별 최근 메신저 대화. 기본 꺼짐 (보내는 글이 늘어남) */
 	snsLink?: boolean,
-	/**  메신저 보낸 시각 (M61): 폰 대화 기록의 메시지마다 보낸 시각을 붙여 AI에게. 기본 꺼짐 (폰 시계를 고정하면 붙이지 않음) */
-	messageTimes?: boolean,
+	/**  AI가 채팅방에 초대 (`<invite>이름</invite>`): 캐릭터·폰 주인(나간 방)을 부를 수 있음. 기본 꺼짐 */
+	aiInvite?: boolean,
+	/**  메신저 설정: 새 대화방의 기본 배경화면·이모티콘 (폰 주인마다, 키는 "persona:<id>" / "character:<id>") */
+	roomDefaults?: { [key in string]: PhoneRoomDefaults_Deserialize },
 };
 
 /**  폰 대화의 기본 API·프리셋 (대화에 따로 고르지 않았을 때. 비우면 앱 기본값) */
@@ -5851,8 +5879,10 @@ export type PhoneSetting_Serialize = {
 	proactiveBackground: boolean,
 	/**  SNS ↔ 메신저 기억 나누기 (M48-12): 메신저 답장에 상대의 최근 SNS 활동, SNS 새로고침에 계정별 최근 메신저 대화. 기본 꺼짐 (보내는 글이 늘어남) */
 	snsLink: boolean,
-	/**  메신저 보낸 시각 (M61): 폰 대화 기록의 메시지마다 보낸 시각을 붙여 AI에게. 기본 꺼짐 (폰 시계를 고정하면 붙이지 않음) */
-	messageTimes: boolean,
+	/**  AI가 채팅방에 초대 (`<invite>이름</invite>`): 캐릭터·폰 주인(나간 방)을 부를 수 있음. 기본 꺼짐 */
+	aiInvite: boolean,
+	/**  메신저 설정: 새 대화방의 기본 배경화면·이모티콘 (폰 주인마다, 키는 "persona:<id>" / "character:<id>") */
+	roomDefaults: { [key in string]: PhoneRoomDefaults_Serialize },
 };
 
 export type Playlist = Playlist_Serialize | Playlist_Deserialize;

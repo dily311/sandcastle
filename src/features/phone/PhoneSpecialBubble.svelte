@@ -1,7 +1,7 @@
 <script lang="ts">
-	// 폰 말풍선의 특별한 줄 (5-K, ADR-039): 송금 카드, 이모티콘
+	// 폰 말풍선의 특별한 줄 (5-K, ADR-039): 송금 카드, 이모티콘, 채팅방 초대 알림
 	import { _, locale } from "svelte-i18n";
-	import { Banknote } from "@lucide/svelte";
+	import { Banknote, UserPlus } from "@lucide/svelte";
 	import type { Message } from "$ipc/bindings";
 	import { call, commands } from "$shared/ipc/client";
 	import type { BubbleLine } from "./phone.svelte";
@@ -33,7 +33,9 @@
 	}
 </script>
 
-{#if line.kind === "sticker"}
+{#if line.kind === "invite"}
+	<span class="invite sc-phone-invite"><UserPlus aria-hidden="true" />{$_("phoneUi.invitedLine", { values: { name: line.text } })}</span>
+{:else if line.kind === "sticker"}
 	{@const p = stickers.pathOf(line.text)}
 	{#if p}<img class="sticker sc-phone-sticker" src={fileSrc(p)} alt={line.text} title={line.text} loading="lazy" />{:else}<span class="sticker-missing">{$_("phoneUi.stickerMissing", { values: { name: line.text } })}</span>{/if}
 {:else if t}
@@ -56,6 +58,20 @@
 {/if}
 
 <style>
+	.invite {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 3px 10px;
+		border-radius: 999px;
+		background: color-mix(in oklab, var(--text) 8%, transparent);
+		color: var(--text-muted);
+		font-size: var(--text-xs);
+	}
+	.invite :global(svg) {
+		width: 12px;
+		height: 12px;
+	}
 	.sticker {
 		width: 120px;
 		height: 120px;

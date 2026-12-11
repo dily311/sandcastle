@@ -535,7 +535,7 @@ pub fn sns_link_messenger(me: &str, them: &str, preset: &PresetPrompts) -> Strin
 }
 
 /// 메신저 보낸 시각 (M61)
-pub const DEFAULT_PHONE_MESSAGE_TIMES: &str = "[Each message in this chat history starts with the time it was sent, like [12-10 14:32]. Use it to notice how much time has passed (a late reply, a new day, a message in the middle of the night) and react naturally. Never write such a time stamp in your own reply.]";
+pub const DEFAULT_PHONE_MESSAGE_TIMES: &str = "[Each message in this chat history starts with the time it was sent, like [14:32]. Where the date changes, a date line like [2026년 12월 11일 금요일] comes first. Use them to notice how much time has passed (a late reply, a new day, a message in the middle of the night) and react naturally. Never write such a time stamp or date line in your own reply.]";
 
 pub fn phone_message_times(preset: &PresetPrompts) -> String {
     pick_in(preset, "phoneMessageTimes", |p| &p.phone_message_times, DEFAULT_PHONE_MESSAGE_TIMES)
@@ -548,6 +548,15 @@ pub fn phone_group_chat(names: &str, user: &str, preset: &PresetPrompts) -> Stri
     pick_in(preset, "phoneGroupChat", |p| &p.phone_group_chat, DEFAULT_PHONE_GROUP_CHAT)
         .replace("{{names}}", names)
         .replace("{{user}}", user)
+}
+
+/// 폰 채팅방 초대 (AI가 초대): {{char}} = 답하는 쪽(단체면 멤버 이름), {{names}} = 지금 초대할 수 있는 사람
+pub const DEFAULT_PHONE_INVITE: &str = "[Inviting: when the story really calls for it, {{char}} may invite someone into this chat room by writing `<invite>Name</invite>` as its own message line (in a group chat, as that speaker's line, like `Speaker: <invite>Name</invite>`). People who can be invited: {{names}}. Use the exact name, invite rarely, and only someone who is not already in the room. The invited person can talk from the next reply on.]";
+
+pub fn phone_invite(char_name: &str, names: &str, preset: &PresetPrompts) -> String {
+    pick_in(preset, "phoneInvite", |p| &p.phone_invite, DEFAULT_PHONE_INVITE)
+        .replace("{{char}}", char_name)
+        .replace("{{names}}", names)
 }
 
 /// 폰 단체 채팅방, 나를 뺀 방 (M69): 멤버끼리 대화하고 폰 주인은 읽기만
@@ -658,6 +667,7 @@ impl PresetPrompts {
         "phoneMessageTimes",
         "phoneGroupChat",
         "phoneGroupWatch",
+        "phoneInvite",
         "phoneLinkChat",
         "peekSummary",
         "peekSummaryLine",
@@ -760,6 +770,7 @@ pub fn defaults() -> AppPrompts {
         phone_message_times: default_slot(DEFAULT_PHONE_MESSAGE_TIMES),
         phone_group_chat: default_slot(DEFAULT_PHONE_GROUP_CHAT),
         phone_group_watch: default_slot(DEFAULT_PHONE_GROUP_WATCH),
+        phone_invite: default_slot(DEFAULT_PHONE_INVITE),
         sns_link_feed: default_slot(DEFAULT_SNS_LINK_FEED),
         phone_link_chat: default_slot(DEFAULT_PHONE_LINK_CHAT),
         peek_summary: default_slot(DEFAULT_PEEK_SUMMARY),

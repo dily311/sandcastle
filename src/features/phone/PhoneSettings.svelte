@@ -207,10 +207,10 @@
 				<span>{$_("phoneExtra.snsLinkLabel")} <HelpTip text={$_("phoneExtra.snsLinkHint")} /></span>
 				<Switch checked={!!plug.phone.snsLink} label={$_("phoneExtra.snsLinkLabel")} hideLabel onchange={(v) => save("phone", { snsLink: v })} />
 			</div>
-			<!-- 메신저 보낸 시각 (M61): 기본 꺼짐, 폰 시계를 고정하면 붙이지 않음 -->
+			<!-- AI가 채팅방에 초대: 기본 꺼짐 -->
 			<div class="row-toggle">
-				<span>{$_("phoneExtra.messageTimesLabel")} <HelpTip text={$_("phoneExtra.messageTimesHint")} /></span>
-				<Switch checked={!!plug.phone.messageTimes} label={$_("phoneExtra.messageTimesLabel")} hideLabel onchange={(v) => save("phone", { messageTimes: v })} />
+				<span>{$_("phoneExtra.aiInviteLabel")} <HelpTip text={$_("phoneExtra.aiInviteHint")} /></span>
+				<Switch checked={!!plug.phone.aiInvite} label={$_("phoneExtra.aiInviteLabel")} hideLabel onchange={(v) => save("phone", { aiInvite: v })} />
 			</div>
 		</section>
 
@@ -274,6 +274,7 @@
 					<PromptSlotEditor key="snsLinkMessenger" desc={$_("phoneExtra.snsLinkMessengerDesc")} vars={"{{link_me}} · {{link_them}}"} />
 					<PromptSlotEditor key="snsLinkFeed" desc={$_("phoneExtra.snsLinkFeedDesc")} vars={"{{owner}}"} />
 					<PromptSlotEditor key="phoneMessageTimes" desc={$_("phoneExtra.messageTimesPromptDesc")} />
+					<PromptSlotEditor key="phoneInvite" desc={$_("phoneExtra.invitePromptDesc")} vars={"{{char}} · {{names}} · <invite>"} />
 				</div>
 				<div class="prompt-group">
 					<h5>{$_("phoneExtra.snsPromptHeading")}</h5>

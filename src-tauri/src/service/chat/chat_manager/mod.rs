@@ -616,19 +616,25 @@ impl ChatManager {
         // 폰 메신저 부가 기능 규칙 (5-K, ADR-039): 송금·이모티콘. 폰 대화에서만 (정적 규칙 → system_rules)
         let phone_mode = matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone);
         if phone_mode {
-            let stickers = super::phone_extras::sticker_names(app);
+            let stickers = super::phone_extras::sticker_names(app, conv.meta.as_ref());
             context.system_rules.push(super::phone_extras::rule(&other.name, &me.name, &stickers));
             context
                 .system_rules
                 .extend(phone_sides::group_rule(conv.meta.as_ref(), &me, &other, &preset_prompts));
+            // AI가 채팅방에 초대 (기본 꺼짐): 부를 수 있는 사람이 있을 때만
+            if super::phone_room::ai_invite_enabled(app) {
+                context
+                    .system_rules
+                    .extend(super::phone_room::invite_rule(db, &conv, &other.name, &preset_prompts).await);
+            }
             // 지금 폰 시각 (매 분 바뀜 → 대화 뒤 꼬리). 미리 쓰는 선톡은 위에서 보일 시각으로 옮겨 둠
             let clock = context
                 .phone_clock
                 .clone()
                 .unwrap_or_else(crate::service::prompt::prompt_manager::current_phone_datetime);
             context.dynamic_rules.push(super::phone_extras::clock_rule(&clock, &other.name, &me.name));
-            // 메신저 보낸 시각 (M61): 켜져 있으면 기록마다 [MM-DD HH:MM]
-            if let Some(rule) = super::phone_times::stamp_history(app, db, &mut context.history, &preset_prompts).await {
+            // 메신저 보낸 시각 (M61): 기록마다 [HH:MM], 날짜가 바뀌면 날짜 줄 (폰 시계를 고정하면 없음)
+            if let Some(rule) = super::phone_times::stamp_history(db, &mut context.history, &preset_prompts).await {
                 context.system_rules.push(rule);
             }
         }
@@ -1100,7 +1106,7 @@ impl ChatManager {
         // 송금 받기·돌려주기 태그 (5-K-2): 폰 대화에서만
         let (content, transfer_action) = if phone_mode {
             // 기록의 시각 머리를 AI가 따라 썼으면 뗀다 (M61)
-            let content = if super::phone_times::enabled(app) {
+            let content = if super::phone_times::enabled() {
                 super::phone_times::strip_echo(&content)
             } else {
                 content
@@ -1109,6 +1115,13 @@ impl ChatManager {
         } else {
             (content, super::phone_extras::TransferAction::None)
         };
+        // AI가 채팅방에 초대 (기본 꺼짐): `<invite>이름</invite>`은 본문에 두고(화면은 "초대했어요" 줄) 멤버만 늘린다
+        if phone_mode && super::phone_room::ai_invite_enabled(app) {
+            let names = super::phone_room::invite_names(&content);
+            if let Err(e) = super::phone_room::apply_invites(db, &conv, &names).await {
+                eprintln!("[phone-invite] 채팅방 초대 실패: {e}");
+            }
+        }
         // 선톡은 답이 아니라서 지연·읽음·반응이 없다 (태그는 떼기만)
         let delayed_reply = matches!(kind, TurnKind::DelayedReply);
         let new_reply = target.is_none() && continue_of.is_none() && !proactive;
