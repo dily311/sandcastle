@@ -15,7 +15,14 @@
 		conv,
 		reloadKey = "",
 		onopen,
-	}: { conv: Conversation; reloadKey?: string | number; onopen?: (conversationId: string, messageId: string) => void } = $props();
+		hideAdd = false,
+	}: {
+		conv: Conversation;
+		reloadKey?: string | number;
+		onopen?: (conversationId: string, messageId: string) => void;
+		/** 메모 추가 버튼을 메모리 탭 맨 위 버튼 묶음에 둘 때 (M94) */
+		hideAdd?: boolean;
+	} = $props();
 
 	const src = { source: "memory" };
 	let open = $state(true);
@@ -72,7 +79,7 @@
 	const edit = (r: AiNoteRow_Serialize, text: string | null) => run(commands.editAiNote(conv.id, r.live.note.id, text));
 	const pin = (r: AiNoteRow_Serialize) => run(commands.pinAiNote(conv.id, r.live.note.id, !r.live.pinned));
 	const move = (r: AiNoteRow_Serialize, up: boolean) => run(commands.moveAiNote(conv.id, r.live.note.id, up));
-	function openAdd() {
+	export function openAdd() {
 		addKind = "goal";
 		addKey = "";
 		addText = "";
@@ -151,7 +158,7 @@
 		{#if plugins.on("translate")}
 			<IconButton size="sm" label={memoryTranslate.show ? $_("memoryStory.showOriginal") : $_("memoryStory.translateBtn")} active={memoryTranslate.show} aria-pressed={memoryTranslate.show} onclick={() => memoryTranslate.toggle()}><Languages /></IconButton>
 		{/if}
-		<Button size="sm" variant="secondary" onclick={openAdd}>{#snippet icon()}<Plus />{/snippet}{$_("aiNotes.addOpen")}</Button>
+		{#if !hideAdd}<Button size="sm" variant="secondary" onclick={openAdd}>{#snippet icon()}<Plus />{/snippet}{$_("aiNotes.addOpen")}</Button>{/if}
 	</div>
 	{#if open}
 	{#if pinned.length}{@render section($_("aiNotes.pinned"), pinned, false)}{/if}

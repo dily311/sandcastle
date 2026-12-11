@@ -4,7 +4,7 @@
 	// 줄거리(롤업)는 펼쳐 두고(접을 수 있음), 조각 목록·처음부터 다시는 ⋯ 메뉴로. 자동 요약이 실패하면 그 이유를 보인다 (M84).
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Check, Ellipsis, Languages, Network, Pencil, RotateCcw, Sparkles } from "@lucide/svelte";
+	import { Check, Ellipsis, Languages, Network, Pencil, Plus, RotateCcw, Sparkles } from "@lucide/svelte";
 	import type { SummaryChunk_Serialize, SummaryStatus_Serialize } from "$ipc/bindings";
 	import { Badge, Button, ContextMenu, IconButton, Textarea, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
@@ -17,7 +17,18 @@
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { memoryTranslate } from "./memoryTranslate.svelte";
 
-	let { conv, onopen, onchanged }: { conv: Conversation; onopen?: (conversationId: string, messageId: string) => void; onchanged?: () => void } = $props();
+	let {
+		conv,
+		onopen,
+		onchanged,
+		onaddnote,
+	}: {
+		conv: Conversation;
+		onopen?: (conversationId: string, messageId: string) => void;
+		onchanged?: () => void;
+		/** 단기기억 메모 추가 (단기기억이 켜졌을 때만, 맨 위 버튼 묶음에) */
+		onaddnote?: () => void;
+	} = $props();
 
 	const src = { source: "memory_graph" };
 	let st = $state<SummaryStatus_Serialize | null>(null);
@@ -182,21 +193,37 @@
 		menu = { x: r.right, y: r.bottom + 4, align: "end" };
 	}
 	const menuItems = $derived<MenuItem[]>([
-		...(hasRelations ? [{ label: $_("memoryStory.relationsOpen"), icon: Network, onselect: () => openRelations(null) }] : []),
 		{ label: $_("memoryStory.remakeBtn"), icon: RotateCcw, danger: true, disabled: running, onselect: () => void remake() },
 	]);
 </script>
 
 {#if st}
 	<section class="story">
+		<!-- 맨 위 버튼 묶음 (M94): 지금 정리 · 관계도 보기 · 메모 추가 -->
+		<div class="head top">
+			<div class="btn-group" role="group" aria-label={$_("memoryStory.actionsAria")}>
+				<Button size="sm" variant="secondary" loading={running} disabled={running || (st.chunks.length > 0 && st.pending === 0)} onclick={run}>
+					{#snippet icon()}<Sparkles size={14} />{/snippet}
+					{st.chunks.length === 0 ? $_("memoryStory.makeBtn") : $_("memoryStory.nowBtn")}
+				</Button>
+				{#if hasRelations}
+					<Button size="sm" variant="secondary" onclick={() => openRelations(null)}>
+						{#snippet icon()}<Network size={14} />{/snippet}
+						{$_("memoryStory.relationsOpen")}
+					</Button>
+				{/if}
+				{#if onaddnote}
+					<Button size="sm" variant="secondary" onclick={onaddnote}>
+						{#snippet icon()}<Plus size={14} />{/snippet}
+						{$_("aiNotes.addOpen")}
+					</Button>
+				{/if}
+			</div>
+		</div>
 		<div class="head">
 			<span class="stat">{$_("memoryStory.status", { values: { done: st.summarized, total: st.total, next: st.untilNext } })}</span>
 			{#if !st.auto}<Badge>{$_("memoryStory.autoOff")}</Badge>{/if}
 			<span class="grow"></span>
-			<Button size="sm" loading={running} disabled={running || (st.chunks.length > 0 && st.pending === 0)} onclick={run}>
-				{#snippet icon()}<Sparkles size={14} />{/snippet}
-				{st.chunks.length === 0 ? $_("memoryStory.makeBtn") : $_("memoryStory.nowBtn")}
-			</Button>
 			{#if st.chunks.length}
 				<IconButton size="sm" label={$_("memoryStory.moreAria")} onclick={openMenu}><Ellipsis size={16} /></IconButton>
 			{/if}
@@ -321,6 +348,50 @@
 	}
 	.grow {
 		flex: 1;
+	}
+	/* 붙은 버튼 묶음: 가운데 모서리는 각지게, 테두리는 겹쳐 한 줄로 */
+	.head.top {
+		flex-wrap: nowrap;
+		container-type: inline-size;
+	}
+	/* 좁은 패널에서도 한 줄: 남은 너비를 나눠 쓰고 글은 말줄임 */
+	.btn-group {
+		display: flex;
+		flex: 1;
+		min-width: 0;
+	}
+	.btn-group > :global(.btn) {
+		flex: 1 1 0;
+		min-width: 0;
+		padding-inline: var(--space-2);
+	}
+	/* 좁으면 아이콘을 빼고 글만 */
+	@container (max-width: 340px) {
+		.btn-group > :global(.btn) {
+			padding-inline: var(--space-1);
+		}
+		.btn-group > :global(.btn .icon) {
+			display: none;
+		}
+	}
+	.btn-group > :global(.btn .label) {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.btn-group > :global(.btn:not(:first-child)) {
+		border-top-left-radius: 0;
+		border-bottom-left-radius: 0;
+		margin-left: -1px;
+	}
+	.btn-group > :global(.btn:not(:last-child)) {
+		border-top-right-radius: 0;
+		border-bottom-right-radius: 0;
+	}
+	.btn-group > :global(.btn:hover),
+	.btn-group > :global(.btn:focus-visible) {
+		position: relative;
+		z-index: 1;
 	}
 	.stat,
 	.note {

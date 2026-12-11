@@ -2,13 +2,16 @@
 	// 인물 관계도 보드 (M93): 드라마 인물 관계도처럼 가운데 주인공, 둘레에 인물, 화살표마다 "어떻게 생각하는지" 한 줄.
 	// 요약 조각마다 받은 관계도 스냅샷을 위쪽 단계 버튼으로 넘겨 보고, 옆 목록에서 사람마다 상대를 어떻게 여기는지 한 줄씩 본다.
 	// 인물을 누르면 그 사람과 이어진 관계만 밝게. 결은 색과 선 모양 둘 다로 (좋음 실선, 나쁨 긴 점선, 엇갈림 점·선, 중립 점선)
+	// 프사는 출연진 그림이 먼저 (M94). 휠·두 손가락으로 확대, 끌어서 옮기기, 모서리 버튼으로 확대·축소·맞춤
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { ChevronLeft, ChevronRight, X } from "@lucide/svelte";
-	import type { Relation, SummaryChunk_Serialize } from "$ipc/bindings";
-	import { Badge, IconButton } from "$shared/ui";
+	import { ChevronLeft, ChevronRight, Maximize, Minus, Plus, X } from "@lucide/svelte";
+	import type { AvatarFit, Relation, SummaryChunk_Serialize } from "$ipc/bindings";
+	import { Avatar, Badge, IconButton } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { library, type Conversation } from "$features/character/library.svelte";
+	import { castStore } from "$features/character/castStore.svelte";
+	import { castFit } from "$features/cast/cast.svelte";
 	import { boardLayout, byPerson, centerName, dropped, nodeOrder, type Tone } from "./relationMap";
 
 	interface Props {
@@ -53,15 +56,104 @@
 		focus = focus === name ? null : name;
 	}
 
-	// 이름으로 그림 찾기: 이 대화의 캐릭터·페르소나, 그다음 같은 이름의 캐릭터
+	// 이름으로 그림 찾기: 이 대화의 출연진(이름·다른 이름) → 대화 캐릭터·페르소나 → 같은 이름의 캐릭터
+	onMount(() => castStore.ensure(conv.id));
+	const cast = $derived(castStore.byConv[conv.id] ?? []);
 	const convChar = $derived(library.character(conv.characterId));
 	const convPersona = $derived(library.persona(library.convPersonaId(conv)));
-	function avatarOf(name: string): { src: string | null; color: string | null } {
+	const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+	function avatarOf(name: string): { src: string | null; color: string | null; fit: AvatarFit | null } {
+		const m = cast.find((x) => x.avatar && (same(x.name, name) || x.aliases.some((a) => same(a, name))));
+		if (m) return { src: fileSrc(m.avatar), color: m.color || null, fit: castFit(m.avatarFit) };
 		const c = convChar?.name === name ? convChar : convPersona?.name === name ? convPersona : library.characterByName(name);
-		return { src: fileSrc(c?.avatar ?? null), color: c?.color || null };
+		return { src: fileSrc(c?.avatar ?? null), color: c?.color || null, fit: c?.avatarFit ?? null };
 	}
-	const hue = (name: string) => [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 17);
-	const initial = (s: string) => (Array.from(s.trim())[0] ?? "?").toUpperCase();
+
+	// ---- 확대·옮기기 (M94): 그림 좌표(viewBox) 위의 이동 tx·ty와 배율 k ----
+	const MIN_K = 0.5;
+	const MAX_K = 4;
+	let k = $state(1);
+	let tx = $state(0);
+	let ty = $state(0);
+	let svgEl = $state<SVGSVGElement | null>(null);
+	/** 화면 좌표 → 그림 좌표 */
+	function toBoard(clientX: number, clientY: number): { x: number; y: number } {
+		const m = svgEl?.getScreenCTM();
+		if (!m) return { x: SIZE.w / 2, y: SIZE.h / 2 };
+		const p = new DOMPoint(clientX, clientY).matrixTransform(m.inverse());
+		return { x: p.x, y: p.y };
+	}
+	/** 그림 좌표 p를 제자리에 둔 채 배율을 바꿈 */
+	function zoomAt(p: { x: number; y: number }, next: number) {
+		const k2 = Math.min(MAX_K, Math.max(MIN_K, next));
+		tx = p.x - (p.x - tx) * (k2 / k);
+		ty = p.y - (p.y - ty) * (k2 / k);
+		k = k2;
+	}
+	const zoomBy = (f: number) => zoomAt({ x: SIZE.w / 2, y: SIZE.h / 2 }, k * f);
+	function resetView() {
+		k = 1;
+		tx = 0;
+		ty = 0;
+	}
+	function onWheel(e: WheelEvent) {
+		e.preventDefault();
+		zoomAt(toBoard(e.clientX, e.clientY), k * Math.exp(-e.deltaY * 0.0015));
+	}
+	// 끌기·두 손가락 확대. 손가락이 조금이라도 움직였으면 인물 누르기로 치지 않음
+	const pointers = new Map<number, { x: number; y: number }>();
+	let pinch: { dist: number; k: number } | null = null;
+	let dragged = false;
+	function onPointerDown(e: PointerEvent) {
+		if (e.button !== 0) return;
+		pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+		if (pointers.size === 1) dragged = false;
+		if (pointers.size === 2) {
+			const [a, b] = [...pointers.values()];
+			pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, k };
+		}
+		window.addEventListener("pointermove", onPointerMove);
+		window.addEventListener("pointerup", onPointerUp);
+		window.addEventListener("pointercancel", onPointerUp);
+	}
+	function onPointerMove(e: PointerEvent) {
+		const last = pointers.get(e.pointerId);
+		if (!last) return;
+		const now = { x: e.clientX, y: e.clientY };
+		pointers.set(e.pointerId, now);
+		if (pointers.size >= 2 && pinch) {
+			const [a, b] = [...pointers.values()];
+			const mid = toBoard((a.x + b.x) / 2, (a.y + b.y) / 2);
+			zoomAt(mid, pinch.k * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.dist));
+			dragged = true;
+			return;
+		}
+		const p0 = toBoard(last.x, last.y);
+		const p1 = toBoard(now.x, now.y);
+		if (Math.hypot(now.x - last.x, now.y - last.y) > 0) {
+			tx += p1.x - p0.x;
+			ty += p1.y - p0.y;
+		}
+		if (Math.hypot(e.movementX, e.movementY) > 0) dragged = dragged || pointers.size === 1;
+	}
+	function onPointerUp(e: PointerEvent) {
+		pointers.delete(e.pointerId);
+		if (pointers.size < 2) pinch = null;
+		if (pointers.size === 0) {
+			window.removeEventListener("pointermove", onPointerMove);
+			window.removeEventListener("pointerup", onPointerUp);
+			window.removeEventListener("pointercancel", onPointerUp);
+		}
+	}
+	onMount(() => () => {
+		window.removeEventListener("pointermove", onPointerMove);
+		window.removeEventListener("pointerup", onPointerUp);
+		window.removeEventListener("pointercancel", onPointerUp);
+	});
+	function clickNode(name: string) {
+		if (dragged) return;
+		toggleFocus(name);
+	}
 
 	let dialogEl = $state<HTMLDivElement | null>(null);
 	onMount(() => {
@@ -75,6 +167,9 @@
 			else onclose();
 		} else if (e.key === "ArrowLeft" && idx > 0) idx--;
 		else if (e.key === "ArrowRight" && idx < snaps.length - 1) idx++;
+		else if (e.key === "+" || e.key === "=") zoomBy(1.25);
+		else if (e.key === "-") zoomBy(0.8);
+		else if (e.key === "0") resetView();
 	}
 	function portal(node: HTMLElement) {
 		document.body.appendChild(node);
@@ -115,15 +210,30 @@
 
 		<div class="rb-body">
 			<div class="canvas">
-				<svg class="graph" viewBox="0 0 {SIZE.w} {SIZE.h}" role="img" aria-label={$_("memoryStory.relationsGraphAria", { values: { count: rels.length } })}>
+				<div class="zoom-bar" role="group" aria-label={$_("memoryStory.relationsZoomAria")}>
+					<IconButton size="sm" label={$_("memoryStory.relationsZoomIn")} disabled={k >= MAX_K} onclick={() => zoomBy(1.25)}><Plus size={16} /></IconButton>
+					<span class="zoom-pct">{Math.round(k * 100)}%</span>
+					<IconButton size="sm" label={$_("memoryStory.relationsZoomOut")} disabled={k <= MIN_K} onclick={() => zoomBy(0.8)}><Minus size={16} /></IconButton>
+					<IconButton size="sm" label={$_("memoryStory.relationsZoomReset")} onclick={resetView}><Maximize size={16} /></IconButton>
+				</div>
+				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+				<svg
+					bind:this={svgEl}
+					class="graph"
+					viewBox="0 0 {SIZE.w} {SIZE.h}"
+					role="img"
+					aria-label={$_("memoryStory.relationsGraphAria", { values: { count: rels.length } })}
+					onwheel={onWheel}
+					onpointerdown={onPointerDown}
+				>
 					<defs>
 						{#each TONES as t (t)}
 							<marker id="rb-arrow-{t}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
 								<path class="head t-{t}" d="M0,1 L9,5 L0,9 z" />
 							</marker>
 						{/each}
-						<clipPath id="rb-clip" clipPathUnits="objectBoundingBox"><circle cx="0.5" cy="0.5" r="0.5" /></clipPath>
 					</defs>
+					<g transform="translate({tx} {ty}) scale({k})">
 					{#each map.edges as e, i (i)}
 						<path class="edge t-{tone(e.rel.tone)}" class:fresh={e.change !== "same"} class:dim={!lit(e.rel)} d={e.d} marker-end="url(#rb-arrow-{tone(e.rel.tone)})" />
 					{/each}
@@ -138,16 +248,13 @@
 							tabindex="0"
 							aria-pressed={focus === n.name}
 							aria-label={n.name}
-							onclick={() => toggleFocus(n.name)}
+							onclick={() => clickNode(n.name)}
 							onkeydown={(ev) => (ev.key === "Enter" || ev.key === " ") && (ev.preventDefault(), toggleFocus(n.name))}
 						>
 							<circle class="ring" cx={n.x} cy={n.y} r={SIZE.r + 4} />
-							<circle cx={n.x} cy={n.y} r={SIZE.r} style:fill={av.color ?? `oklch(0.72 0.09 ${hue(n.name)})`} />
-							{#if av.src}
-								<image href={av.src} x={n.x - SIZE.r} y={n.y - SIZE.r} width={SIZE.r * 2} height={SIZE.r * 2} preserveAspectRatio="xMidYMid slice" clip-path="url(#rb-clip)" />
-							{:else}
-								<text class="init" x={n.x} y={n.y} text-anchor="middle" dominant-baseline="central">{initial(n.name)}</text>
-							{/if}
+							<foreignObject x={n.x - SIZE.r} y={n.y - SIZE.r} width={SIZE.r * 2} height={SIZE.r * 2}>
+								<div class="node-av"><Avatar name={n.name} src={av.src} color={av.color} fit={av.fit} size={SIZE.r * 2} /></div>
+							</foreignObject>
 							<text class="name" x={n.x} y={n.y + SIZE.r + 22} text-anchor="middle">{n.name}</text>
 						</g>
 					{/each}
@@ -158,6 +265,7 @@
 							</div>
 						</foreignObject>
 					{/each}
+					</g>
 				</svg>
 			</div>
 
@@ -167,7 +275,7 @@
 						{@const av = avatarOf(p.name)}
 						<li class:on={focus === p.name} class:dim={!!focus && focus !== p.name}>
 							<button type="button" class="who" aria-pressed={focus === p.name} onclick={() => toggleFocus(p.name)}>
-								{#if av.src}<img src={av.src} alt="" />{:else}<span class="dot" style:background={av.color ?? `oklch(0.72 0.09 ${hue(p.name)})`}>{initial(p.name)}</span>{/if}
+								<Avatar name={p.name} src={av.src} color={av.color} fit={av.fit} size={26} />
 								<span class="pname">{p.name}</span>
 							</button>
 							<ul class="lines">
@@ -316,11 +424,38 @@
 		background: var(--bg-sunken);
 		border-radius: var(--radius-md);
 		overflow: hidden;
+		position: relative;
+	}
+	.zoom-bar {
+		position: absolute;
+		top: var(--space-2);
+		right: var(--space-2);
+		z-index: 1;
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		padding: 2px;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+	}
+	.zoom-pct {
+		min-width: 3.2em;
+		text-align: center;
+		font-size: var(--text-xs);
+		color: var(--text-muted);
+		font-variant-numeric: tabular-nums;
 	}
 	.graph {
 		width: 100%;
 		height: 100%;
 		max-height: 100%;
+		cursor: grab;
+		touch-action: none;
+		user-select: none;
+	}
+	.graph:active {
+		cursor: grabbing;
 	}
 	.edge {
 		fill: none;
@@ -386,10 +521,13 @@
 		stroke: var(--accent);
 		stroke-width: 5;
 	}
-	.node .init {
-		font-size: 30px;
-		font-weight: 700;
-		fill: #fff;
+	.node foreignObject {
+		pointer-events: none;
+	}
+	.node-av {
+		width: 100%;
+		height: 100%;
+		display: flex;
 	}
 	.node .name {
 		font-size: 19px;
@@ -480,22 +618,6 @@
 		color: var(--text);
 		cursor: pointer;
 		font: inherit;
-	}
-	.who img,
-	.dot {
-		width: 26px;
-		height: 26px;
-		border-radius: 50%;
-		object-fit: cover;
-		flex-shrink: 0;
-	}
-	.dot {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		color: #fff;
-		font-size: 12px;
-		font-weight: 700;
 	}
 	.pname {
 		font-weight: 700;

@@ -165,6 +165,9 @@
 	/** 기억 만들기가 끝날 때마다 올림 (기억 목록 다시 읽기) */
 	let storyRuns = $state(0);
 	let memSearchOpen = $state(false);
+	/** 메모리 탭 맨 위 '메모 추가' 버튼이 여는 단기기억 카드 (M94) */
+	let aiNotesCard = $state<ReturnType<typeof AiNotesCard> | null>(null);
+	const notesOn = $derived(!!pluginSetting.value?.memory?.aiNotes && !(conv.mode === "phone" && conv.hostConversationId));
 	let focusedMemoryNodeId = $state<string | null>(null);
 	function jumpToMemoryNode(nodeId: string) {
 		focusedMemoryNodeId = nodeId;
@@ -562,14 +565,19 @@
 			{#if !plugins.on("memory")}
 				<p class="faint">{$_("chatPanel.memoryDisabledHint")}</p>
 			{:else if pluginSetting.value?.memory?.mode === "advanced"}
-				<MemorySummaryCard {conv} onopen={(cid, mid) => onopen(cid, mid)} onchanged={() => (storyRuns++, mgVersion++)} />
+				<MemorySummaryCard
+					{conv}
+					onopen={(cid, mid) => onopen(cid, mid)}
+					onchanged={() => (storyRuns++, mgVersion++)}
+					onaddnote={notesOn ? () => aiNotesCard?.openAdd() : undefined}
+				/>
 				{#if pluginSetting.value?.memory?.profileUpdate}
 					<hr />
 					<ConversationProfileCard {conv} reloadKey={storyRuns} />
 				{/if}
-				{#if pluginSetting.value?.memory?.aiNotes && !(conv.mode === "phone" && conv.hostConversationId)}
+				{#if notesOn}
 					<hr />
-					<AiNotesCard {conv} reloadKey={msgUsageStamp} onopen={(cid, mid) => onopen(cid, mid)} />
+					<AiNotesCard bind:this={aiNotesCard} {conv} reloadKey={msgUsageStamp} onopen={(cid, mid) => onopen(cid, mid)} hideAdd />
 				{/if}
 				<hr />
 				<MemoryGraphList
