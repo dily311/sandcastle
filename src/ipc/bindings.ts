@@ -1337,8 +1337,10 @@ export type AppSetting_Deserialize = {
 	trashRetentionDays?: number | null,
 	/**  대화 CG: `이름.png`·`이름-1.png`…을 키 `이름` 하나로 묶고 보일 때 그중 하나를 무작위로 (5-E-25, 기본 꺼짐) */
 	cgGroupVariants?: boolean,
-	/**  응답이 끝났는데 앱이 가려져 있으면 알림 (5-E-17·18, 기본 꺼짐, 기기 전용) */
+	/**  앱이 가려져 있을 때 띄우는 알림 (5-E-17·18, 늘 켜짐, 기기 전용) */
 	doneNotify?: DoneNotify_Deserialize,
+	/**  앱 안 알림(토스트)이 뜨는 자리 (기본 위 가운데, 기기 전용 — 화면 크기마다 다름) */
+	toastPosition?: ToastPosition,
 	/**  AI 호출마다 보낸 프롬프트·받은 글을 이 기기에 남김 (5-E-20-6-7, 기본 꺼짐 — 프롬프트 전체가 디스크에 남음) */
 	aiCallLog?: boolean,
 	/**  응답을 기다릴 때 보이는 타이핑 표시 (5-E-17-1) */
@@ -1379,8 +1381,10 @@ export type AppSetting_Serialize = {
 	trashRetentionDays: number | null,
 	/**  대화 CG: `이름.png`·`이름-1.png`…을 키 `이름` 하나로 묶고 보일 때 그중 하나를 무작위로 (5-E-25, 기본 꺼짐) */
 	cgGroupVariants: boolean,
-	/**  응답이 끝났는데 앱이 가려져 있으면 알림 (5-E-17·18, 기본 꺼짐, 기기 전용) */
+	/**  앱이 가려져 있을 때 띄우는 알림 (5-E-17·18, 늘 켜짐, 기기 전용) */
 	doneNotify: DoneNotify_Serialize,
+	/**  앱 안 알림(토스트)이 뜨는 자리 (기본 위 가운데, 기기 전용 — 화면 크기마다 다름) */
+	toastPosition: ToastPosition,
 	/**  AI 호출마다 보낸 프롬프트·받은 글을 이 기기에 남김 (5-E-20-6-7, 기본 꺼짐 — 프롬프트 전체가 디스크에 남음) */
 	aiCallLog: boolean,
 	/**  응답을 기다릴 때 보이는 타이핑 표시 (5-E-17-1) */
@@ -2711,14 +2715,11 @@ export type DisplayItem = {
 	content: string,
 };
 
-/**  끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐, 5-Q-1 일코모드) */
+/**  알림 (5-E-17·18, 5-Q-1 일코모드). 늘 켜져 있고 종류별 켬/끔·조용한 시간으로만 줄인다 */
 export type DoneNotify = DoneNotify_Serialize | DoneNotify_Deserialize;
 
-/**  끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐, 5-Q-1 일코모드) */
+/**  알림 (5-E-17·18, 5-Q-1 일코모드). 늘 켜져 있고 종류별 켬/끔·조용한 시간으로만 줄인다 */
 export type DoneNotify_Deserialize = {
-	enabled?: boolean,
-	/**  예전 기본값(false)에서 기본 켜짐으로 한 번 올렸는지 (사용자가 직접 끄면 true가 유지되어 다시 켜지지 않음) */
-	initializedOn?: boolean,
 	/**  일코모드 (5-Q-1): 켜면 캐릭터 아바타·메시지 대신 사용자 커스텀 제목·본문·아이콘을 띄움. 꺼지면 캐릭터 아바타·메시지 표시 */
 	disguiseMode?: boolean,
 	/**  일코모드 알림 제목 (비면 앱 이름, `{{char}}` = 캐릭터/대상 이름) */
@@ -2739,11 +2740,8 @@ export type DoneNotify_Deserialize = {
 	quiet?: QuietHours_Deserialize,
 };
 
-/**  끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐, 5-Q-1 일코모드) */
+/**  알림 (5-E-17·18, 5-Q-1 일코모드). 늘 켜져 있고 종류별 켬/끔·조용한 시간으로만 줄인다 */
 export type DoneNotify_Serialize = {
-	enabled: boolean,
-	/**  예전 기본값(false)에서 기본 켜짐으로 한 번 올렸는지 (사용자가 직접 끄면 true가 유지되어 다시 켜지지 않음) */
-	initializedOn: boolean,
 	/**  일코모드 (5-Q-1): 켜면 캐릭터 아바타·메시지 대신 사용자 커스텀 제목·본문·아이콘을 띄움. 꺼지면 캐릭터 아바타·메시지 표시 */
 	disguiseMode: boolean,
 	/**  일코모드 알림 제목 (비면 앱 이름, `{{char}}` = 캐릭터/대상 이름) */
@@ -8236,6 +8234,9 @@ export type ThemeSetting_Serialize = {
 	/**  대화 화면 표시 설정 (시각·프로필 그림·멀티 프로필 그림·아바타 프레임) */
 	chat: ThemeChatSetting_Serialize,
 };
+
+/**  토스트 자리. 위 가운데가 기본 — 아래는 입력창·탐색 막대를, 오른쪽 위는 패널을 가릴 수 있음 (M96-1, M97-9) */
+export type ToastPosition = "top-center" | "top-left" | "top-right" | "bottom-center" | "bottom-left" | "bottom-right";
 
 export type TranscriptEntry = TranscriptEntry_Serialize | TranscriptEntry_Deserialize;
 

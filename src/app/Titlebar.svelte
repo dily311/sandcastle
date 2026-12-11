@@ -39,6 +39,7 @@
 		data: $_("settings.tabs.data"),
 		log: $_("settings.tabs.log"),
 		plugins: $_("settings.tabs.plugins"),
+		notify: $_("settings.tabs.notify"),
 		translate: $_("settings.tabs.translate"),
 		tts: $_("settings.tabs.tts"),
 		imagegen: $_("settings.tabs.imagegen"),

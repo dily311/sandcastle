@@ -2,7 +2,7 @@
 	import { layout } from "$app/layout.svelte";
 	import { _ } from "svelte-i18n";
 	import type { Component } from "svelte";
-	import { Activity, ArrowLeftRight, BookOpen, Gamepad2, Images, AudioLines, Blocks, Database, ImagePlus, Keyboard, KeyRound, Languages, ListChecks, MemoryStick, PenLine, CalendarClock, Wallet, Zap, MessagesSquare, Music, Palette, Puzzle, Regex, ScrollText, Search, Settings2, SlidersHorizontal, Smartphone } from "@lucide/svelte";
+	import { Activity, Bell, ArrowLeftRight, BookOpen, Gamepad2, Images, AudioLines, Blocks, Database, ImagePlus, Keyboard, KeyRound, Languages, ListChecks, MemoryStick, PenLine, CalendarClock, Wallet, Zap, MessagesSquare, Music, Palette, Puzzle, Regex, ScrollText, Search, Settings2, SlidersHorizontal, Smartphone } from "@lucide/svelte";
 	import { Badge, Input } from "$shared/ui";
 	import { nav, type SettingsTab } from "$app/nav.svelte";
 	import { logs } from "$shared/stores/log.svelte";
@@ -30,6 +30,7 @@
 	import OrphanChatsPage from "./OrphanChatsPage.svelte";
 	import ApiEditor from "./ApiEditor.svelte";
 	import ChatSection from "./ChatSection.svelte";
+	import NotifySection from "./NotifySection.svelte";
 	import PhoneSection from "./PhoneSection.svelte";
 	import PluginsSection from "./PluginsSection.svelte";
 	import TranslateSection from "./TranslateSection.svelte";
@@ -94,6 +95,7 @@
 			items: [
 				{ id: "general", label: $_("settings.tabs.general"), icon: Settings2, keywords: $_("settings.extra.tabKeywords.general"), view: GeneralSection },
 				{ id: "theme", label: $_("settings.tabs.theme"), icon: Palette, keywords: $_("settings.extra.tabKeywords.theme"), view: ThemeSection },
+				{ id: "notify", label: $_("settings.tabs.notify"), icon: Bell, keywords: $_("settings.extra.tabKeywords.notify"), view: NotifySection },
 				{ id: "shortcut", label: $_("settings.tabs.shortcut"), icon: Keyboard, keywords: $_("settings.extra.tabKeywords.shortcut"), view: ShortcutSection },
 				{ id: "plugins", label: $_("settings.tabs.plugins"), icon: Blocks, keywords: $_("settings.extra.tabKeywords.plugins"), view: PluginsSection, last: true },
 				{ id: "community", label: $_("settings.tabs.community"), icon: Puzzle, keywords: $_("settings.extra.tabKeywords.community"), view: CommunitySection, last: true },
