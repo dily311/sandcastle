@@ -2,13 +2,13 @@
 	import { avatarColor } from "$shared/ui/avatarColor";
 	// 캐릭터 페이지 "출연진" 탭 (M48-9, M50-6): 캐릭터 목록 같은 카드, 컨텍스트 메뉴(편집·온오프·캐릭터로 전환·삭제), 추가/가져오기
 	import { _ } from "svelte-i18n";
-	import { BookOpen, Calendar, Ellipsis, Pencil, Plus, Power, Sparkles, Trash2, UserPlus, UserRoundPlus } from "@lucide/svelte";
+	import { BookOpen, Calendar, Camera, Ellipsis, Pencil, Plus, Power, Sparkles, Trash2, UserPlus, UserRoundPlus } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import ScheduleEditor from "$features/phone/ScheduleEditor.svelte";
 	import CastScheduleBatchDialog from "$features/phone/CastScheduleBatchDialog.svelte";
 	import { phoneSchedule, scheduleKey } from "$features/phone/schedule.svelte";
-	import type { CastMember_Serialize as CastMember } from "$ipc/bindings";
-	import { Avatar, Badge, Button, ContextMenu, Dialog, IconButton, ItemCard, SplitButton, type MenuItem } from "$shared/ui";
+	import type { AvatarFit, CastMember_Serialize as CastMember } from "$ipc/bindings";
+	import { Avatar, AvatarEditorDialog, Badge, Button, ContextMenu, Dialog, IconButton, ItemCard, SplitButton, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { fileSrc } from "$shared/ipc/file";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
@@ -38,6 +38,17 @@
 			.filter((m) => m.enabled)
 			.map((m) => ({ id: m.id, name: m.name, avatar: m.avatar, fit: castFit(m.avatarFit), color: m.color })),
 	);
+	/** 프사 바꾸기 창에 연 출연진 (카드 메뉴, M97-15) */
+	let avatarTarget = $state<CastMember | null>(null);
+	const assetTabs = $derived([{ id: "assets", label: $_("charEditor.assetsTab"), images: (library.images[characterId] ?? []).map((a) => ({ path: a.path, label: a.key })) }]);
+	async function changeAvatar(m: CastMember) {
+		if (!library.images[characterId]) void library.loadImages(characterId);
+		avatarTarget = m;
+	}
+	async function saveAvatar(m: CastMember, r: { path: string | null; fit: AvatarFit | null }) {
+		await castEditor.save({ ...$state.snapshot(m), avatar: r.path, avatarFit: r.fit ? JSON.stringify(r.fit) : null } as CastMember);
+		onchange();
+	}
 	let cardMenu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; label: string } | null>(null);
 
 	async function addMember() {
@@ -99,6 +110,7 @@
 			label: $_("cast.itemMenuAria", { values: { name: m.name } }),
 			items: [
 				{ label: $_("common.edit"), icon: Pencil, onselect: () => (editing = m.id) },
+				{ label: $_("cast.avatarChange"), icon: Camera, onselect: () => void changeAvatar(m) },
 				...(plugins.on("schedule")
 					? [
 							{
@@ -165,6 +177,11 @@
 		{/each}
 	</div>
 </div>
+
+{#if avatarTarget}
+	{@const m = avatarTarget}
+	<AvatarEditorDialog open name={m.name} path={m.avatar} color={m.color} fit={castFit(m.avatarFit)} extraTabs={assetTabs} onclose={() => (avatarTarget = null)} onsave={(r) => saveAvatar(m, r)} />
+{/if}
 
 {#if cardMenu}
 	<ContextMenu at={cardMenu.at} items={cardMenu.items} label={cardMenu.label} sheet onclose={() => (cardMenu = null)} />

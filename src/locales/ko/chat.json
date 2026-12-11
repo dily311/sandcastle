@@ -1617,6 +1617,7 @@
 		"unnamed": "(이름 없음)",
 		"alwaysBadge": "상시",
 		"avatarPick": "프사 고르기",
+		"avatarChange": "프사 바꾸기",
 		"nameField": "이름",
 		"nameHint": "AI에게 알리고 말머리(이름: 대사)에 쓰는 이름. | : < > 는 못 씀",
 		"descField": "설명",

@@ -1617,6 +1617,7 @@
 		"unnamed": "(No name)",
 		"alwaysBadge": "Always",
 		"avatarPick": "Choose avatar",
+		"avatarChange": "Change avatar",
 		"nameField": "Name",
 		"nameHint": "Told to the AI and used as the speaker label (Name: line). Can't contain | : < >",
 		"descField": "Description",
