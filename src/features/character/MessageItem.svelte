@@ -169,6 +169,7 @@
 	function tap(e: MouseEvent) {
 		if (selecting) return onselect?.(msg, !selected);
 		if (markClick(e)) return;
+		if (quoteClick(e)) return;
 		if (!layout.touch || editing) return;
 		if ((e.target as Element).closest("button, a, input, textarea")) return;
 		if (window.getSelection()?.toString()) return;
@@ -179,6 +180,33 @@
 		const off = (e: PointerEvent) => !el?.contains(e.target as Node) && (tapped = false);
 		window.addEventListener("pointerdown", off);
 		return () => window.removeEventListener("pointerdown", off);
+	});
+	// 대사 눌러 듣기: 본문의 따옴표 대사(<q>)를 누르면 그 대사만 읽는다 (같은 대사를 다시 누르면 멈춤).
+	// 누를 때만 만들고(읽기 화면은 이미 만든 음성만), 음성 키는 `메시지#q순번`이라 메시지 전체 읽기와 따로 논다
+	const quoteKey = (i: number) => `${msg.id}#q${i}`;
+	const quotesOf = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>(".sc-msg-body q"));
+	function quoteClick(e: MouseEvent): boolean {
+		if (!plugins.on("tts") || editing || live || !el) return false;
+		const q = (e.target as Element).closest("q");
+		if (!q || q.closest("button, a")) return false;
+		if (window.getSelection()?.toString()) return false; // 글을 고르는 중
+		const i = quotesOf(el).indexOf(q as HTMLElement);
+		const line = q.textContent?.trim();
+		if (i < 0 || !line) return false;
+		e.stopPropagation();
+		void speak({ id: quoteKey(i), content: line }, line, false, readonly);
+		return true;
+	}
+	// 읽고 있는 대사 표시 ({@html}을 다시 그리면 다시 칠함)
+	$effect(() => {
+		void blocks;
+		void folded;
+		const id = speech.messageId;
+		const root = el;
+		if (!root || !id?.startsWith(`${msg.id}#q`)) return;
+		const q = quotesOf(root)[Number(id.slice(msg.id.length + 2))];
+		q?.classList.add("speaking");
+		return () => q?.classList.remove("speaking");
 	});
 	let draft = $state("");
 	function startEdit() {
@@ -516,7 +544,9 @@
 		{#if translation && !live}<p class="tr-note">{showOriginal ? $_("msgItem.origLabel") : $_("msgItem.transLabel", { values: { lang: translation.lang } })} · <button class="link" onclick={() => (showOriginal = !showOriginal)}>{showOriginal ? $_("msgItem.showTrans") : $_("msgItem.showOrig")}</button></p>{/if}
 		{#if blocks.length}
 			<!-- 상태창 고정은 AI 메시지만 (고정 자리도 AI 메시지에서 찾음, 5-F-4-2) -->
-			<RichText {blocks} {images} collapsePins={plugins.on("status") && msg.role === "assistant" ? (pinnedKeys ?? true) : false} />
+			<div class="msg-body sc-msg-body" class:tts-quotes={plugins.on("tts") && !live}>
+				<RichText {blocks} {images} collapsePins={plugins.on("status") && msg.role === "assistant" ? (pinnedKeys ?? true) : false} />
+			</div>
 		{:else if live}
 			<div class="typing"><TypingIndicator name={msg.name ?? ""} /></div>
 		{/if}
@@ -791,6 +821,26 @@
 		flex-direction: column;
 		gap: var(--space-2);
 		margin-top: var(--space-1);
+	}
+	/* 본문 감싸개: 배치에는 끼지 않음 (대사 눌러 듣기·테마 클래스용) */
+	.msg-body {
+		display: contents;
+	}
+	/* 대사 눌러 듣기: 누를 수 있는 대사임을 보이고, 읽는 중인 대사는 밑줄로 */
+	.tts-quotes :global(q) {
+		cursor: pointer;
+		border-radius: var(--radius-sm);
+		transition: background-color 0.15s;
+	}
+	@media (hover: hover) {
+		.tts-quotes :global(q:hover) {
+			background: var(--surface-2);
+		}
+	}
+	.tts-quotes :global(q.speaking) {
+		background: var(--surface-2);
+		text-decoration: underline dotted var(--accent);
+		text-underline-offset: 3px;
 	}
 	.typing {
 		padding: var(--space-2) 0;

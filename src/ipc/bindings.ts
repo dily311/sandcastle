@@ -8390,7 +8390,7 @@ export type TtsSetting_Deserialize = {
 	speed?: number | null,
 	/**  새 AI 답변을 자동으로 읽기 */
 	autoRead?: boolean,
-	/**  *지문*은 빼고 대사만 읽기 */
+	/**  따옴표 대사("…"·“…”)만 읽기 — 화면의 `<q>` 강조와 같은 규칙 */
 	dialogueOnly?: boolean,
 };
 
@@ -8405,7 +8405,7 @@ export type TtsSetting_Serialize = {
 	speed: number | null,
 	/**  새 AI 답변을 자동으로 읽기 */
 	autoRead: boolean,
-	/**  *지문*은 빼고 대사만 읽기 */
+	/**  따옴표 대사("…"·“…”)만 읽기 — 화면의 `<q>` 강조와 같은 규칙 */
 	dialogueOnly: boolean,
 };
 

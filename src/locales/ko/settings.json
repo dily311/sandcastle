@@ -549,7 +549,7 @@
 		},
 		"ttsSec": {
 			"title": "음성 읽기",
-			"lead": "AI 답변을 소리 내어 읽음. ElevenLabs 또는 OpenAI 호환 음성 API",
+			"lead": "AI 답변을 소리 내어 읽음. ElevenLabs 또는 OpenAI 호환 음성 API. 메시지의 따옴표 대사(\"…\")를 누르면 그 대사만 들을 수 있음",
 			"api": "음성 API",
 			"apiDesc": "API 키 화면에서 'ElevenLabs (음성)' 연결을 만들어 고름",
 			"model": "모델",
@@ -557,7 +557,7 @@
 			"voiceSelect": "목소리 선택",
 			"speed": "속도",
 			"dialogueOnly": "대사만 읽기",
-			"dialogueOnlyDesc": "*지문*은 건너뜀",
+			"dialogueOnlyDesc": "따옴표 대사(\"…\")만 읽고 지문은 건너뜀",
 			"autoRead": "새 답변 자동 읽기",
 			"sample": "들어 보기",
 			"preview": "미리 듣기"

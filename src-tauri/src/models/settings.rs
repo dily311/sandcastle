@@ -1299,7 +1299,7 @@ pub struct TtsSetting {
     pub speed: f32,
     /// 새 AI 답변을 자동으로 읽기
     pub auto_read: bool,
-    /// *지문*은 빼고 대사만 읽기
+    /// 따옴표 대사("…"·“…”)만 읽기 — 화면의 `<q>` 강조와 같은 규칙
     pub dialogue_only: bool,
 }
 
