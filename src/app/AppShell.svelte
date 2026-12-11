@@ -291,7 +291,7 @@
 </div>
 <DropLayer />
 <ExportPicker />
-<Toasts top={layout.narrow} />
+<Toasts narrow={layout.narrow} />
 <ConfirmHost />
 <ImageViewerHost />
 <PluginHost enabled={plugins.on("community")} />

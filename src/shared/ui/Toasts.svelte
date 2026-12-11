@@ -3,13 +3,16 @@
 	import { _ } from "svelte-i18n";
 	import { toasts } from "$shared/stores/toast.svelte";
 
-	/** top: 좁은 화면(휴대폰)에서는 위에 띄워 아래 입력창·탐색 막대를 가리지 않게 (M96-1) */
-	let { top = false }: { top?: boolean } = $props();
+	/**
+	 * 알림은 늘 머리줄 아래 가운데 — 아래에 두면 입력창·전송 단추·탐색 막대를, 오른쪽 위는 패널을 가림 (M96-1, M97-9).
+	 * narrow: 휴대폰 머리줄(52px)이 더 높음
+	 */
+	let { narrow = false }: { narrow?: boolean } = $props();
 
 	const icons = { info: Info, success: CircleCheck, warning: TriangleAlert, error: CircleAlert };
 </script>
 
-<div class="stack" class:top aria-live="polite" aria-relevant="additions">
+<div class="stack" class:narrow aria-live="polite" aria-relevant="additions">
 	{#each toasts.items as t (t.id)}
 		{@const Icon = icons[t.tone]}
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -65,9 +68,11 @@
 <style>
 	.stack {
 		position: fixed;
-		right: var(--space-4);
-		/* 휴대폰: 하단 탐색 막대 위로 */
-		bottom: calc(var(--space-4) + var(--safe-bottom));
+		/* 데스크톱 머리줄(36px) 바로 아래. Toasts는 .app 밖이라 --titlebar-height가 휴대폰 값을 못 받아 따로 둠 */
+		top: calc(var(--safe-top, 0px) + 44px);
+		left: 0;
+		right: 0;
+		margin: 0 auto;
 		z-index: var(--z-toast);
 		display: flex;
 		flex-direction: column;
@@ -75,16 +80,8 @@
 		width: min(380px, calc(100vw - 32px));
 		pointer-events: none;
 	}
-	.stack.top {
-		/* 머리줄(휴대폰 52px) 바로 아래. Toasts는 .app 밖이라 --titlebar-height가 휴대폰 값을 못 받음 */
+	.stack.narrow {
 		top: calc(var(--safe-top, 0px) + 60px);
-		bottom: auto;
-		left: 0;
-		right: 0;
-		margin: 0 auto;
-	}
-	.stack.top .toast {
-		animation-name: in-top;
 	}
 	@keyframes in-top {
 		from {
@@ -102,16 +99,10 @@
 		background: var(--surface-solid, var(--surface));
 		box-shadow: var(--shadow-lg);
 		pointer-events: auto;
-		animation: in var(--duration) var(--ease);
+		animation: in-top var(--duration) var(--ease);
 	}
 	.toast.clickable {
 		cursor: pointer;
-	}
-	@keyframes in {
-		from {
-			opacity: 0;
-			transform: translateY(6px);
-		}
 	}
 	.toast :global(.ic) {
 		width: 18px;
