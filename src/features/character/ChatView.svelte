@@ -22,8 +22,7 @@
 	import { layout } from "$app/layout.svelte";
 	import { currentStatusBlocks } from "$features/status/current";
 	import { statusView } from "$features/status/statusView.svelte";
-	import StatusFloat from "$features/status/StatusFloat.svelte";
-	import StatusTop from "$features/status/StatusTop.svelte";
+	import StatusStickers from "$features/status/StatusStickers.svelte";
 	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
 	import { drops, extOf, isImage, storeFile } from "$app/drop.svelte";
 	import { Button, type MenuItem } from "$shared/ui";
@@ -194,6 +193,8 @@
 			.then((r) => (_statusScripts = r))
 			.catch(() => (_statusScripts = []));
 	});
+	/** 정규식 출처 → 이름 (스티커 이름) */
+	const statusNames = $derived(Object.fromEntries(_statusScripts.map((s) => [`status:${s.id}`, s.name])));
 	const _isStatusRegex = (s: import("$ipc/bindings").RegexScript_Serialize) =>
 		!!(s.extraJson as { statusWindow?: boolean } | null)?.statusWindow;
 	const activePresetId = $derived(conv?.promptPresetId || character?.defaultPromptPresetId || appSetting.value?.selectedPreset || null);
@@ -628,12 +629,9 @@
 			</div>
 		{/if}
 
-		<!-- 상태창 고정 자리 (5-F-4-2): 좁은 화면은 옵션으로 채팅방 위, 데스크톱은 띄운 창 -->
-		{#if statusBlockOn && layout.narrow && statusView.aboveChat}
-			<StatusTop blocks={statusBlocks} />
-		{/if}
-		{#if statusBlockOn && !layout.narrow && statusView.floating}
-			<StatusFloat blocks={statusBlocks} />
+		<!-- 상태창 스티커 (사용자 요청): 데스크톱·좁은 화면 모두 끌어 옮기는 스티커, 누르면 펼침 -->
+		{#if statusBlockOn && conv && statusView.stickers}
+			<StatusStickers blocks={statusBlocks} ownerId={conv.characterId} names={statusNames} />
 		{/if}
 		<!-- svelte-ignore a11y_no_static_element_interactions (글 고르기 끝 감지) -->
 		<div class="scroll sc-chat-scroll" bind:this={scroller} {onscroll}>

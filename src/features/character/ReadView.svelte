@@ -16,8 +16,7 @@
 	import { EmptyState, IconButton, Spinner } from "$shared/ui";
 	import { currentStatusBlocks } from "$features/status/current";
 	import { statusView } from "$features/status/statusView.svelte";
-	import StatusFloat from "$features/status/StatusFloat.svelte";
-	import StatusTop from "$features/status/StatusTop.svelte";
+	import StatusStickers from "$features/status/StatusStickers.svelte";
 	import { bookmarks, bookmarksOf, type ChatBookmark } from "./bookmarks";
 	import { cgVariants, pickVariants } from "./cgVariants";
 	import ChatPanel from "./ChatPanel.svelte";
@@ -141,6 +140,8 @@
 			.then((r) => (_statusScripts = r))
 			.catch(() => (_statusScripts = []));
 	});
+	/** 정규식 출처 → 이름 (스티커 이름) */
+	const statusNames = $derived(Object.fromEntries(_statusScripts.map((s) => [`status:${s.id}`, s.name])));
 	const _isStatusRegex = (s: import("$ipc/bindings").RegexScript_Serialize) =>
 		!!(s.extraJson as { statusWindow?: boolean } | null)?.statusWindow;
 	const activePresetId = $derived(conv?.promptPresetId || character?.defaultPromptPresetId || appSetting.value?.selectedPreset || null);
@@ -290,11 +291,9 @@
 			<IconButton label={$_("chatExtra.readView.toChatMode")} size="sm" onclick={() => conv && library.setReadMode(conv.id, false)}><Pen /></IconButton>
 		</header>
 
-		{#if statusOn && layout.narrow && statusView.aboveChat}
-			<StatusTop blocks={statusBlocks} />
-		{/if}
-		{#if statusOn && !layout.narrow && statusView.floating}
-			<StatusFloat blocks={statusBlocks} />
+		<!-- 상태창 스티커 (사용자 요청): 데스크톱·좁은 화면 모두 끌어 옮기는 스티커, 누르면 펼침 -->
+		{#if statusOn && conv && statusView.stickers}
+			<StatusStickers blocks={statusBlocks} ownerId={conv.characterId} names={statusNames} />
 		{/if}
 		<div class="scroll sc-chat-scroll" bind:this={scroller} {onscroll}>
 			{#if !session || session.loading}
