@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MemoryNode, MemorySubjectType } from "$ipc/bindings";
-import { adjacentColumn, groupBySubject } from "./boardLayout";
+import { adjacentColumn, entityLoreContent, groupByEntity, groupBySubject } from "./boardLayout";
 
 function makeNode(id: string, subjectType: MemorySubjectType, extra: Partial<MemoryNode> = {}): MemoryNode {
 	return {
@@ -68,5 +68,32 @@ describe("기억 보드 (칸반)", () => {
 		expect(adjacentColumn("event", -1)).toBe("person");
 		expect(adjacentColumn("person", -1)).toBeNull();
 		expect(adjacentColumn("unknown", 1)).toBeNull();
+	});
+});
+
+describe("groupByEntity (M87)", () => {
+	it("groups memories that share a keyword, skipping deleted ones and one-offs", () => {
+		const nodes = [
+			makeNode("a", "place", { keywords: ["오두막", "숲"], content: "오두막은 숲 가장자리에 있다", createdAt: 2 }),
+			makeNode("b", "event", { keywords: [" 오두막 "], content: "오두막에서 불을 피웠다", createdAt: 1 }),
+			makeNode("c", "item", { keywords: ["열쇠"], content: "은 열쇠" }),
+			makeNode("d", "place", { keywords: ["오두막"], lifecycle: "tombstoned" }),
+		];
+		const out = groupByEntity(nodes);
+		expect(out.map((e) => e.name)).toEqual(["오두막"]);
+		expect(out[0].subject).toBe("place");
+		expect(out[0].nodes.map((n) => n.id)).toEqual(["b", "a"]);
+		expect(entityLoreContent(out[0])).toBe("- 오두막에서 불을 피웠다\n- 오두막은 숲 가장자리에 있다");
+	});
+	it("matches keywords case-insensitively and orders by size", () => {
+		const nodes = [
+			makeNode("a", "person", { keywords: ["Mina", "Rain"] }),
+			makeNode("b", "person", { keywords: ["mina", "rain"] }),
+			makeNode("c", "event", { keywords: ["MINA"] }),
+		];
+		expect(groupByEntity(nodes).map((e) => [e.name, e.nodes.length])).toEqual([
+			["Mina", 3],
+			["Rain", 2],
+		]);
 	});
 });

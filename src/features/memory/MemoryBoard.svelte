@@ -4,13 +4,13 @@
 	// 잠긴 기억에 온 수정 제안은 대상 카드 바로 아래에 붙는다
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Check, RefreshCw, X } from "@lucide/svelte";
-	import type { MemoryNode, MemoryProposal, MemorySubjectType } from "$ipc/bindings";
-	import { Badge, Button, IconButton } from "$shared/ui";
+	import { BookPlus, Check, RefreshCw, X } from "@lucide/svelte";
+	import type { MemoryNode, MemoryProposal, MemorySubjectType, WorldInfoBook } from "$ipc/bindings";
+	import { Badge, Button, IconButton, Select } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import MemoryNodeCard from "./MemoryNodeCard.svelte";
-	import { BOARD_COLUMNS, groupBySubject } from "./boardLayout";
+	import { BOARD_COLUMNS, entityLoreContent, groupByEntity, groupBySubject, type MemoryEntity } from "./boardLayout";
 
 	let {
 		conversationId,
@@ -35,6 +35,45 @@
 	let dropTarget = $state<MemorySubjectType | null>(null);
 
 	const columns = $derived(groupBySubject(nodes));
+
+	// ---- 항목(위키) 보기 (M87): 같은 키워드를 가진 기억을 한 항목으로, 로어북 항목으로 옮기기 ----
+	let view = $state<"columns" | "entities">("columns");
+	const entities = $derived(groupByEntity(nodes));
+	let entityName = $state<string | null>(null);
+	const entity = $derived(entities.find((e) => e.name === entityName) ?? entities[0] ?? null);
+	let books = $state<WorldInfoBook[]>([]);
+	let bookId = $state("");
+	let promoting = $state(false);
+	async function openEntities() {
+		view = "entities";
+		if (books.length) return;
+		books = await call(commands.getAllWorldinfoBooks(), { ...src, silent: true }).catch(() => [] as WorldInfoBook[]);
+		bookId = books[0]?.id ?? "";
+	}
+	async function promote(e: MemoryEntity) {
+		if (!bookId || promoting) return;
+		promoting = true;
+		try {
+			await call(
+				commands.upsertWorldinfoEntry({
+					id: null,
+					bookId,
+					keys: [e.name],
+					secondaryKeys: [],
+					content: entityLoreContent(e),
+					enabled: true,
+					priority: 100,
+					constant: false,
+					comment: e.name,
+					category: "",
+				}),
+				src,
+			);
+			toasts.success($_("extraTools.mgEntityPromoted", { values: { name: e.name, book: books.find((b) => b.id === bookId)?.name ?? "" } }));
+		} finally {
+			promoting = false;
+		}
+	}
 	const proposalsByTarget = $derived.by(() => {
 		const m = new Map<string, MemoryProposal[]>();
 		for (const p of proposals) m.set(p.targetNodeId, [...(m.get(p.targetNodeId) ?? []), p]);
@@ -201,6 +240,10 @@
 			<span class="hint">{$_("extraTools.mgBoardHint")}</span>
 		</div>
 		<div class="bar-right">
+			<div class="view-switch" role="group" aria-label={$_("extraTools.mgViewAria")}>
+				<Button size="sm" variant={view === "columns" ? "secondary" : "ghost"} aria-pressed={view === "columns"} onclick={() => (view = "columns")}>{$_("extraTools.mgViewColumns")}</Button>
+				<Button size="sm" variant={view === "entities" ? "secondary" : "ghost"} aria-pressed={view === "entities"} onclick={openEntities}>{$_("extraTools.mgViewEntities")}</Button>
+			</div>
 			<Button size="sm" variant="ghost" loading={rebuilding} onclick={rebuildIndex}>
 				{#snippet icon()}<RefreshCw size={14} />{/snippet}
 				{$_("extraTools.mgBoardRebuildBtn")}
@@ -209,6 +252,47 @@
 		</div>
 	</header>
 
+	{#if view === "entities"}
+		<div class="entities">
+			{#if entities.length === 0}
+				<p class="empty">{$_("extraTools.mgEntityEmpty")}</p>
+			{:else}
+				<ul class="entity-list" aria-label={$_("extraTools.mgViewEntities")}>
+					{#each entities as e (e.name)}
+						<li>
+							<button type="button" class="entity-item" class:on={entity?.name === e.name} aria-current={entity?.name === e.name} onclick={() => (entityName = e.name)}>
+								<span class="entity-name">{e.name}</span>
+								<span class="entity-meta">{subjectLabel(e.subject)} · {e.nodes.length}</span>
+							</button>
+						</li>
+					{/each}
+				</ul>
+				{#if entity}
+					<section class="entity-page" aria-label={entity.name}>
+						<header class="entity-head">
+							<h4>{entity.name}</h4>
+							<Badge>{subjectLabel(entity.subject)}</Badge>
+						</header>
+						<ul class="entity-facts">
+							{#each entity.nodes as n (n.id)}<li>{n.content}</li>{/each}
+						</ul>
+						<div class="entity-promote">
+							{#if books.length}
+								<Select value={bookId} options={books.map((b) => ({ value: b.id, label: b.name }))} aria-label={$_("extraTools.mgEntityBookAria")} onchange={(ev) => (bookId = ev.currentTarget.value)} />
+								<Button size="sm" loading={promoting} disabled={!bookId} onclick={() => entity && promote(entity)}>
+									{#snippet icon()}<BookPlus size={14} />{/snippet}
+									{$_("extraTools.mgEntityPromote")}
+								</Button>
+							{:else}
+								<p class="empty">{$_("extraTools.mgEntityNoBooks")}</p>
+							{/if}
+						</div>
+						<p class="hint">{$_("extraTools.mgEntityPromoteHint")}</p>
+					</section>
+				{/if}
+			{/if}
+		</div>
+	{:else}
 	<div class="board">
 		{#each BOARD_COLUMNS as col (col)}
 			{@const items = columns[col]}
@@ -271,6 +355,7 @@
 			</section>
 		{/each}
 	</div>
+	{/if}
 </div>
 
 <style>
@@ -316,6 +401,101 @@
 		align-items: center;
 		gap: var(--space-1);
 		flex-shrink: 0;
+	}
+	.view-switch {
+		display: flex;
+		gap: var(--space-1);
+	}
+	.entities {
+		flex: 1;
+		min-height: 0;
+		display: grid;
+		grid-template-columns: minmax(12rem, 18rem) 1fr;
+		gap: var(--space-3);
+		padding: var(--space-3);
+	}
+	.entity-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+	.entity-item {
+		width: 100%;
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid transparent;
+		border-radius: var(--radius-md);
+		background: none;
+		color: var(--text);
+		text-align: left;
+		cursor: pointer;
+	}
+	.entity-item:hover {
+		background: var(--surface-hover);
+	}
+	.entity-item.on {
+		border-color: var(--border-strong);
+		background: var(--surface-active);
+	}
+	.entity-name {
+		font-weight: 600;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.entity-meta {
+		flex-shrink: 0;
+		font-size: var(--text-xs);
+		color: var(--text-muted);
+	}
+	.entity-page {
+		min-width: 0;
+		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+	.entity-head {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+	.entity-head h4 {
+		margin: 0;
+	}
+	.entity-facts {
+		margin: 0;
+		padding-left: var(--space-5);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		line-height: 1.5;
+	}
+	.entity-promote {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+	}
+	.empty {
+		color: var(--text-muted);
+		margin: 0;
+	}
+	@media (max-width: 640px) {
+		.entities {
+			grid-template-columns: 1fr;
+			grid-template-rows: auto 1fr;
+		}
+		.entity-list {
+			max-height: 30vh;
+		}
 	}
 	.board {
 		flex: 1;
