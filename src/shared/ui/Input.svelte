@@ -40,7 +40,7 @@
 	}
 	.input:focus-within {
 		border-color: var(--accent);
-		box-shadow: 0 0 0 3px var(--focus-ring);
+		box-shadow: 0 0 0 3px var(--focus-glow);
 	}
 	.invalid,
 	.invalid:focus-within {

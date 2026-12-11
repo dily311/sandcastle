@@ -427,12 +427,16 @@
 		font-weight: 500;
 		color: var(--text-muted);
 		white-space: nowrap;
+		/* 경로가 길면 앞 조각부터 줄어들고 넘친 것은 잘라 냄 (M97-5) */
+		overflow: hidden;
 	}
 	.title span {
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
 	.crumb {
+		min-width: 0;
+		flex-shrink: 1;
 		max-width: 360px;
 		padding: 2px 6px;
 		margin: 0 -6px;
@@ -453,7 +457,9 @@
 		background: var(--surface-hover);
 	}
 	.rename {
-		width: 260px;
+		/* 좁은 창에서도 넘치지 않게 (M97-5) */
+		width: min(260px, 100%);
+		min-width: 80px;
 		height: 24px;
 		padding: 0 6px;
 		border: 1px solid var(--accent);
@@ -473,6 +479,7 @@
 		font-weight: 600;
 	}
 	.sep {
+		flex: none;
 		color: var(--text-faint);
 	}
 	.history :global(.icon-btn) {

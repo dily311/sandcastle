@@ -200,10 +200,11 @@
 </div>
 
 <style>
+	/* 홈이 스스로 스크롤 (바깥 .content는 스크롤하지 않음). 스크롤바는 화면 끝에, 내용은 가운데 page-wide 폭 (M97-1) */
 	.home {
-		max-width: var(--page-wide);
-		margin: 0 auto;
-		padding: var(--space-6) var(--space-8) var(--space-10);
+		height: 100%;
+		overflow-y: auto;
+		padding: var(--space-6) max(var(--space-8), calc((100% - var(--page-wide)) / 2)) var(--space-10);
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-6);

@@ -14,6 +14,8 @@
 		picked = [];
 		checkOption = req?.checkbox?.checked ?? false;
 	});
+	/** 입력 칸이 비면 확인을 끔 — 눌러도 아무 일 없이 무시되던 것 (M97-6) */
+	const blocked = $derived(!!req?.input && !value.trim());
 	function ok() {
 		if (!req) return;
 		if (req.checkbox) {
@@ -60,7 +62,7 @@
 				{#each req.actions as a (a.id)}
 					<Button variant={a.variant ?? "secondary"} onclick={() => confirmStore.close({ action: a.id, checked: checkOption })}>{a.label}</Button>
 				{/each}
-			{:else if !req.choices || req.multiple}<Button variant={req.danger ? "danger" : "primary"} onclick={ok}>{req.confirmLabel ?? $_("common.confirm")}</Button>{/if}
+			{:else if !req.choices || req.multiple}<Button variant={req.danger ? "danger" : "primary"} disabled={blocked} onclick={ok}>{req.confirmLabel ?? $_("common.confirm")}</Button>{/if}
 		{/snippet}
 	</Dialog>
 {/if}

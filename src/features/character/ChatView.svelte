@@ -1140,7 +1140,10 @@
 		max-width: var(--page-narrow);
 		width: 100%;
 		margin: 0 auto;
-		max-height: 400px;
+		/* 숨김 애니메이션용 상한. 첨부 줄 + 빠른 답장 + 긴 글이 이보다 크면 대화 위로 넘치지 않고 입력창 안에서 스크롤 (M97-8) */
+		max-height: min(60dvh, 560px);
+		overflow-y: auto;
+		overscroll-behavior: contain;
 		transition: max-height 180ms ease, opacity 150ms ease, padding 180ms ease, border-color 150ms ease;
 	}
 	.composer.chrome-hidden {

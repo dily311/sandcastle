@@ -166,15 +166,13 @@ ol.footnotes li > p {
 	margin: 0;
 }
 
-/* 다크모드에서 이미지 밝기 낮추기 */
-@media (prefers-color-scheme: dark) {
-  .cg img {
-    filter: brightness(0.85);
-    transition: filter 0.2s ease;
-  }
-  .cg img:hover {
+/* 다크 테마에서 이미지 밝기 낮추기 — OS 설정이 아니라 앱 테마를 따름 (M97-3) */
+:root[data-theme="dark"] .cg img {
+	filter: brightness(0.85);
+	transition: filter 0.2s ease;
+}
+:root[data-theme="dark"] .cg img:hover {
 	filter: brightness(1);
-  }
 }
 
 /* 부팅 스피너 (index.html). 인라인 <style>을 두면 Tauri가 CSP style-src에 해시를 넣어 'unsafe-inline'이 무시되고,

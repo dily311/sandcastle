@@ -65,7 +65,7 @@
 <style>
 	.dialog {
 		width: min(calc(100vw - 32px), 480px);
-		max-height: min(calc(100vh - 48px), 760px);
+		max-height: min(calc(100dvh - 48px), 760px);
 		padding: 0;
 		/* 스크롤은 본문(.body) 하나만: 창 자체가 테두리 몇 px 때문에 또 스크롤되지 않게 */
 		overflow: hidden;
@@ -100,7 +100,7 @@
 	.panel {
 		display: flex;
 		flex-direction: column;
-		max-height: min(calc(100vh - 50px), 758px);
+		max-height: min(calc(100dvh - 50px), 758px);
 	}
 	header {
 		display: flex;
