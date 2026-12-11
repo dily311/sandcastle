@@ -238,6 +238,22 @@ pub async fn speak_text(
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// 글마다 이미 만든 음성이 있는지 (만들지 않고 캐시만 봄, 없어도 오류가 아님 — 대사 아이콘 표시용)
+#[tauri::command]
+#[specta::specta]
+pub async fn has_cached_speech(
+    app: AppHandle,
+    plugin: State<'_, SettingsState<PluginSetting>>,
+    settings: State<'_, SettingsState<AppSetting>>,
+    texts: Vec<String>,
+) -> Result<Vec<bool>> {
+    require(&app, id::TTS)?;
+    let p = read(&plugin)?.tts;
+    let cache = app.path().app_cache_dir().map_err(|e| AppError::io(e.to_string()))?;
+    let fallback = fallback_profile(&read(&settings)?, None);
+    Ok(texts.iter().map(|t| tools::cached_speech(&p, &fallback, t, &cache).is_some()).collect())
+}
+
 // ---------------------------------------------------------
 // 이미지 생성
 // ---------------------------------------------------------

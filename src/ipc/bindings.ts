@@ -809,6 +809,8 @@ export const commands = {
 	getCachedTranslations: (texts: string[], to: string | null, options?: InvokeOptions) => __TAURI_INVOKE<(string | null)[]>("get_cached_translations", { texts, to }, options),
 	/**  글을 음성 파일(mp3)로 만들고 경로를 돌려준다 (같은 글·설정이면 캐시). cached_only면 캐시만 (읽기 화면) */
 	speakText: (text: string, auto: boolean | null, cachedOnly: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("speak_text", { text, auto, cachedOnly }, options),
+	/**  글마다 이미 만든 음성이 있는지 (만들지 않고 캐시만 봄, 없어도 오류가 아님 — 대사 아이콘 표시용) */
+	hasCachedSpeech: (texts: string[], options?: InvokeOptions) => __TAURI_INVOKE<boolean[]>("has_cached_speech", { texts }, options),
 	/**  메시지 장면을 그림으로. meta.generatedImages에 {path, prompt}를 쌓는다 */
 	generateMessageImage: (messageId: string, options?: InvokeOptions) => __TAURI_INVOKE<Message_Serialize>("generate_message_image", { messageId }, options),
 	/**

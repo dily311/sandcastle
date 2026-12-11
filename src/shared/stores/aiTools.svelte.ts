@@ -145,9 +145,9 @@ export async function hasSpeech(text: string): Promise<boolean> {
 	if (!t) return false;
 	if (voiceReady.has(t)) return true;
 	try {
-		await call(commands.speakText(t, false, true), { ...src, silent: true });
-		voiceReady.add(t);
-		return true;
+		const [ok] = await call(commands.hasCachedSpeech([t]), { ...src, silent: true });
+		if (ok) voiceReady.add(t);
+		return !!ok;
 	} catch {
 		return false;
 	}

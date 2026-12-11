@@ -195,7 +195,10 @@
 		const line = q.textContent?.trim();
 		if (i < 0 || !line) return false;
 		e.stopPropagation();
-		void speak({ id: quoteKey(i), content: line }, line, false, true).then((ok) => ok === false && toasts.info($_("msgItem.voiceNotReadyToast")));
+		void hasSpeech(line).then((ready) => {
+			if (ready) void speak({ id: quoteKey(i), content: line }, line, false, true);
+			else if (!readonly) toasts.info($_("msgItem.voiceNotReadyToast"));
+		});
 		return true;
 	}
 	// 소리 내어 읽기: 이 메시지의 따옴표 대사를 모두 음성으로 만든다 (재생하지 않음 — 만든 뒤 대사를 눌러 듣는다)
