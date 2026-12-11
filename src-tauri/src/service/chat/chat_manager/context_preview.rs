@@ -1197,7 +1197,13 @@ pub(super) async fn apply_memory_summary(
         return None;
     }
     context.history_summarized = true;
-    crate::service::memory_graph::summarize::apply_to_context(db, &conv.id, preset_prompts, context).await
+    let keep_raw = {
+        use tauri::Manager;
+        a.try_state::<crate::sys::settings::SettingsState<crate::models::settings::PluginSetting>>()
+            .and_then(|s| s.0.lock().ok().map(|p| p.memory_graph.keep_raw()))
+            .unwrap_or(8)
+    };
+    crate::service::memory_graph::summarize::apply_to_context(db, &conv.id, preset_prompts, keep_raw, context).await
 }
 
 /// 줄거리 블록을 기억 블록 끝(정적 기억 블록 뒤, 대화 기록 바로 앞)에 넣는다

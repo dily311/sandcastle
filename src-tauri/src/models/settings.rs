@@ -844,6 +844,8 @@ pub struct MemoryGraphSetting {
     pub recall_quotes: RecallQuoteMode,
     /// 요약하면서 번역도 같은 응답으로 받기 (M72, 기본 꺼짐 — 번역 플러그인이 켜졌을 때만, 번역 캐시에 넣어 메모리 탭 번역 보기가 바로 보임)
     pub translate_summary: bool,
+    /// 요약된 뒤에도 원문으로 남길 최근 메시지 수 (M81, 0..=40, 기본 8). 요약이 막 돈 직후에도 직전 장면의 말투·감정선이 원문으로 남는다
+    pub keep_raw_messages: u32,
 }
 
 /// 회상 근거 원문 인용 (plans/memory-merge-plan.md P7)
@@ -862,6 +864,10 @@ impl MemoryGraphSetting {
     pub fn summary_every(&self) -> usize {
         self.summary_every.clamp(4, 50) as usize
     }
+    /// 요약돼도 원문으로 남길 최근 메시지 수 (범위 밖 저장값 방어)
+    pub fn keep_raw(&self) -> usize {
+        self.keep_raw_messages.min(40) as usize
+    }
 }
 
 impl Default for MemoryGraphSetting {
@@ -878,6 +884,7 @@ impl Default for MemoryGraphSetting {
             summary_every: 10,
             recall_quotes: RecallQuoteMode::Important,
             translate_summary: false,
+            keep_raw_messages: 8,
         }
     }
 }

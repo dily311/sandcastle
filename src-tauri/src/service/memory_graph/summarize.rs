@@ -140,6 +140,14 @@ pub fn covered_ids(prefix: &[SummaryChunk]) -> HashSet<String> {
     prefix.iter().flat_map(|r| r.msg_ids.iter().cloned()).collect()
 }
 
+/// 원문에서 뺄 메시지 id: 유효 조각이 덮은 것 중 마지막 `keep_raw`개는 원문으로 남긴다 (M81).
+/// 조각 끝에서 세므로 새 조각이 생길 때만 바뀐다 — 그 사이 턴에는 대화 기록의 시작이 그대로(프롬프트 캐시 유지)
+pub fn exclusion_ids(prefix: &[SummaryChunk], keep_raw: usize) -> HashSet<String> {
+    let ordered: Vec<&String> = prefix.iter().flat_map(|r| r.msg_ids.iter()).collect();
+    let cut = ordered.len().saturating_sub(keep_raw);
+    ordered[..cut].iter().map(|s| (*s).clone()).collect()
+}
+
 /// 다음 조각에 넣을 메시지 (`confirmed`는 확정된 보이는 메시지, seq 오름차순).
 /// 유효 조각의 끝(`boundary_seq`) 뒤에서 시작해 토큰·개수 상한까지 담고, user로 끝나면서 뒤에 assistant가 오면 그 user는 다음 조각으로 미룬다.
 pub fn plan_chunk(confirmed: &[ExtractMessage], boundary_seq: i64, cap_tokens: usize, cap_msgs: usize) -> Vec<ExtractMessage> {
@@ -422,13 +430,19 @@ pub async fn copy_for_branch(db: &SqlitePool, from: &str, to: &str, branch_seq: 
 
 /// 덮인 원문을 history에서 빼고 줄거리 블록을 만든다 (블록은 부르는 쪽이 `system_rules` 끝에 넣는다).
 /// `recall_setup` 전에 불러야 회상 창(window)이 줄어든 history 기준이 된다
-pub async fn apply_to_context(db: &SqlitePool, conversation_id: &str, preset: &PresetPrompts, context: &mut ChatContext) -> Option<SummaryApplied> {
+pub async fn apply_to_context(
+    db: &SqlitePool,
+    conversation_id: &str,
+    preset: &PresetPrompts,
+    keep_raw: usize,
+    context: &mut ChatContext,
+) -> Option<SummaryApplied> {
     let rows = list_chunks(db, conversation_id).await.ok()?;
     let prefix = valid_prefix(&rows);
     if prefix.is_empty() {
         return None;
     }
-    let covered = covered_ids(prefix);
+    let covered = exclusion_ids(prefix, keep_raw);
     let excluded = exclude_summarized(&mut context.history, &covered);
     if excluded == 0 {
         return None;
@@ -1005,7 +1019,7 @@ mod tests {
             history: hist(&ids.iter().map(String::as_str).collect::<Vec<_>>()),
             ..Default::default()
         };
-        let applied = apply_to_context(&pool, "conv1", &PresetPrompts::default(), &mut ctx).await.unwrap();
+        let applied = apply_to_context(&pool, "conv1", &PresetPrompts::default(), 0, &mut ctx).await.unwrap();
         // 덮인 m1~m8은 모두 빠진다
         assert_eq!(applied.excluded, 8);
         assert_eq!(ctx.history.first().unwrap().content, "m9");
@@ -1015,6 +1029,21 @@ mod tests {
             history: hist(&["b1"]),
             ..Default::default()
         };
-        assert!(apply_to_context(&pool, "conv2", &PresetPrompts::default(), &mut ctx2).await.is_none());
+        assert!(apply_to_context(&pool, "conv2", &PresetPrompts::default(), 0, &mut ctx2).await.is_none());
+        // 최근 원문 남기기 (M81): 덮인 m1~m8 중 마지막 3개(m6~m8)는 원문으로, 조각 요약도 그대로 들어감
+        let mut ctx3 = ChatContext {
+            history: hist(&ids.iter().map(String::as_str).collect::<Vec<_>>()),
+            ..Default::default()
+        };
+        let kept = apply_to_context(&pool, "conv1", &PresetPrompts::default(), 3, &mut ctx3).await.unwrap();
+        assert_eq!(kept.excluded, 5);
+        assert_eq!(ctx3.history.first().unwrap().content, "m6");
+        assert!(kept.block.unwrap().contains("early part"));
+        // 남길 수가 덮인 것보다 많으면 아무것도 빼지 않음
+        let mut ctx4 = ChatContext {
+            history: hist(&ids.iter().map(String::as_str).collect::<Vec<_>>()),
+            ..Default::default()
+        };
+        assert!(apply_to_context(&pool, "conv1", &PresetPrompts::default(), 20, &mut ctx4).await.is_none());
     }
 }

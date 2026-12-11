@@ -1963,6 +1963,8 @@
 			"promptRecallHeaderDesc": "Header prepended to the dynamic recalled memory block.",
 			"summaryEvery": "Summary size (messages)",
 			"summaryEveryDesc": "Once this many confirmed messages pile up, they are summarized into one chunk and memories are extracted (4–50).",
+			"keepRaw": "Recent messages kept as text after summarizing",
+			"keepRawDesc": "Even right after a summary runs, this many recent messages are sent as their original text instead of the summary, so the tone and mood of the last scene carry on (0–40; 0 drops every summarized message).",
 			"recallQuotes": "Recall source quotes",
 			"recallQuotesDesc": "Attach the original line a recalled memory came from.",
 			"translateSummary": "Translate while summarizing",

@@ -4641,6 +4641,8 @@ export type MemoryGraphSetting_Deserialize = {
 	recallQuotes?: RecallQuoteMode,
 	/**  요약하면서 번역도 같은 응답으로 받기 (M72, 기본 꺼짐 — 번역 플러그인이 켜졌을 때만, 번역 캐시에 넣어 메모리 탭 번역 보기가 바로 보임) */
 	translateSummary?: boolean,
+	/**  요약된 뒤에도 원문으로 남길 최근 메시지 수 (M81, 0..=40, 기본 8). 요약이 막 돈 직후에도 직전 장면의 말투·감정선이 원문으로 남는다 */
+	keepRawMessages?: number,
 };
 
 /**  구조화 기억 그래프 설정 (5-P, ADR-042). API·자동 추출 스위치는 기기 전용. */
@@ -4667,6 +4669,8 @@ export type MemoryGraphSetting_Serialize = {
 	recallQuotes: RecallQuoteMode,
 	/**  요약하면서 번역도 같은 응답으로 받기 (M72, 기본 꺼짐 — 번역 플러그인이 켜졌을 때만, 번역 캐시에 넣어 메모리 탭 번역 보기가 바로 보임) */
 	translateSummary: boolean,
+	/**  요약된 뒤에도 원문으로 남길 최근 메시지 수 (M81, 0..=40, 기본 8). 요약이 막 돈 직후에도 직전 장면의 말투·감정선이 원문으로 남는다 */
+	keepRawMessages: number,
 };
 
 /**  메모리 플러그인 동작 방식: 간단(대화 요약) / 고급(기억 그래프 + 조각 요약 + 뜻 검색) */
