@@ -12,8 +12,8 @@ describe("상태창 스티커", () => {
 		expect(groups[1].blocks).toHaveLength(2);
 	});
 
-	it("상태창이 아직 없어도 빈 스티커 하나 (눌러서 안내를 보게)", () => {
-		expect(stickerGroups([])).toEqual([{ key: "status", blocks: [] }]);
+	it("상태창이 없으면 빈 스티커도 만들지 않는다", () => {
+		expect(stickerGroups([])).toEqual([]);
 	});
 
 	it("저장 키는 캐릭터마다 따로", () => {

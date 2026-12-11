@@ -425,6 +425,7 @@
 		const text = draft.trim();
 		const imgs = [...pendingImages];
 		if ((!text && !imgs.length) || session.busy) return;
+		if (slashRuns.isRunning(session.convId)) return;
 		draft = "";
 		pendingImages = [];
 		tray = "closed";

@@ -45,11 +45,13 @@
 		shownFrom = -1;
 		restoring = true;
 		void s.load().then(async () => {
+			if (session !== s) return;
 			// 읽던 자리가 있으면 그 메시지까지 그려 그 자리로, 없으면 맨 끝 (5-E-6-2-3)
 			const pos = getReadPos(id);
 			const at = pos ? s.messages.findIndex((m) => m.id === pos.messageId) : -1;
 			shownFrom = Math.max(0, Math.min(at >= 0 ? at - 5 : Infinity, s.messages.length - PAGE));
 			await tick();
+			if (session !== s) return;
 			if (scroller && !(pos && at >= 0 && scrollToPos(scroller, pos))) scroller.scrollTop = scroller.scrollHeight;
 			restoring = false;
 			trackReading();

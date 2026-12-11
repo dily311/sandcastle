@@ -332,6 +332,9 @@
 	let draft = $state("");
 	/** 다음 메시지에 붙일 이미지 (보낼 때 디스크에 저장) */
 	let pending = $state<{ file: File; url: string }[]>([]);
+	onDestroy(() => {
+		for (const p of pending) URL.revokeObjectURL(p.url);
+	});
 	const MAX_ATTACH = 6;
 	function attach(files: File[]) {
 		const imgs = files.filter(isImage).slice(0, Math.max(0, MAX_ATTACH - pending.length));
@@ -351,7 +354,8 @@
 	let sending = $state(false);
 	let fileInput: HTMLInputElement | undefined = $state();
 	async function send() {
-		if (!session || session.busy || sending) return;
+		const target = session;
+		if (!target || target.busy || sending || slashRuns.isRunning(target.convId)) return;
 		// 빈 입력도 보낼 수 있다: 사용자 메시지 없이 AI가 새 메시지로 답함 (이어 쓰기는 + 메뉴의 "이어서 응답 받기", 5-E-26)
 		const text = draft;
 		const items = pending;
@@ -359,7 +363,12 @@
 		if (plugins.on("slash") && !items.length && isSlash(text)) {
 			draft = "";
 			stick = true;
-			await runSlash(text, session, { input: "", setInput: (v) => (draft = v) });
+			await runSlash(text, target, {
+				input: "",
+				setInput: (v) => {
+					if (session === target) draft = v;
+				},
+			});
 			return;
 		}
 		sending = true;
@@ -370,17 +379,23 @@
 			sending = false;
 			return; // 토스트는 call이 띄움. 입력과 첨부는 그대로 둠
 		}
+		sending = false;
+		// 첨부를 저장하는 사이 다른 방으로 이동하거나 내용을 고쳤으면 새 입력을 지우거나 보내지 않는다.
+		if (session !== target || draft !== text || pending !== items || target.busy) return;
 		draft = "";
 		pending = [];
-		sending = false;
 		stick = true;
-		await session.send(text, paths, items.map((p) => p.url), ghost.takeUsed(session.convId));
-		for (const p of items) URL.revokeObjectURL(p.url);
+		try {
+			await target.send(text, paths, items.map((p) => p.url), ghost.takeUsed(target.convId));
+		} finally {
+			for (const p of items) URL.revokeObjectURL(p.url);
+		}
 	}
 
 	/** 몰래 보내기 (5-L-3): 응답 없이 내 말로 저장만. 다음 응답 때 기록에 들어감 (요금 없음) */
 	async function sendSilent() {
-		if (!session || session.busy || sending) return;
+		const target = session;
+		if (!target || target.busy || sending || slashRuns.isRunning(target.convId)) return;
 		const text = draft.trim();
 		const items = pending;
 		if (!text && !items.length) return;
@@ -394,12 +409,16 @@
 			sending = false;
 			return;
 		}
+		if (session !== target || draft.trim() !== text || pending !== items || target.busy) {
+			sending = false;
+			return;
+		}
 		const persona = library.persona(library.convPersonaId(conv));
 		try {
 			const saved = await call(
 				commands.appendMessage({
-					conversationId: convId,
-					seq: (session.last?.seq ?? 0) + 1,
+					conversationId: target.convId,
+					seq: (target.last?.seq ?? 0) + 1,
 					role: "user",
 					name: persona?.name ?? null,
 					content: text,
@@ -412,15 +431,17 @@
 				}),
 				{ source: "chat" },
 			);
-			draft = "";
-			pending = [];
-			stick = true;
-			session.messages = [...session.messages, saved];
-			await library.refresh(convId);
+			if (session === target) {
+				if (draft.trim() === text) draft = "";
+				stick = true;
+				target.messages = [...target.messages, saved];
+			}
+			pending = pending.filter((p) => !items.includes(p));
+			for (const p of items) URL.revokeObjectURL(p.url);
+			await library.refresh(target.convId);
 			toasts.success($_("chatView.silentSaved"));
 		} finally {
 			sending = false;
-			for (const p of items) URL.revokeObjectURL(p.url);
 		}
 	}
 	const sendSilentRef = () => void sendSilent();

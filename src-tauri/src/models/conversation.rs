@@ -215,7 +215,7 @@ pub struct Character {
     #[serde(default)]
     pub cover: Option<String>,
     /// 커버에서 보일 세로 위치 % (0 위 ~ 100 아래)
-    #[serde(default = "half")]
+    #[serde(default)]
     pub cover_y: f64,
     /// 프로필 그림 확대·위치 (없으면 가운데·확대 없음)
     pub avatar_fit: Option<AvatarFit>,
@@ -516,7 +516,7 @@ pub enum ConversationMode {
     /// 일반 대화
     #[default]
     Chat,
-    /// 폰 메신저 대화: AppSetting.phone_mode_prompt가 붙는다
+    /// 폰 메신저 대화: AppPrompts.phone_mode가 붙는다
     Phone,
 }
 
@@ -700,8 +700,4 @@ pub struct ChatPhoneContact {
     pub status: String,
     pub sort_order: i64,
     pub created_at: i64,
-}
-
-fn half() -> f64 {
-    50.0
 }

@@ -71,6 +71,11 @@ function indexRange(arg: string, count: number): number[] {
 /** 이 대화에서 스크립트 실행 환경. flush: 바뀐 변수 저장 (실행이 끝나면 부름) */
 export function slashEnv(session: ChatSession, opts: SlashOpts = {}): ScriptEnv & { flush: () => Promise<void>; answers: Record<string, string> } {
 	const convId = session.convId;
+	let input = opts.input ?? "";
+	function setInput(value: string) {
+		input = value;
+		opts.setInput?.(value);
+	}
 	const conv = () => library.conversation(convId);
 	const charName = () => library.character(conv()?.characterId)?.name ?? "";
 	const userName = () => library.persona(library.convPersonaId(conv()))?.name ?? "";
@@ -190,11 +195,7 @@ export function slashEnv(session: ChatSession, opts: SlashOpts = {}): ScriptEnv 
 		impersonate: async ({ unnamed }, ) => {
 			if (!plugins.on("ghostwrite")) throw new ScriptError(tr("slash.ghostPluginOff"));
 			ai("impersonate");
-			let draft = opts.input ?? "";
-			const out = await ghost.run(convId, text(unnamed) || null, () => draft, (v) => {
-				draft = v;
-				opts.setInput?.(v);
-			});
+			const out = await ghost.run(convId, text(unnamed) || null, () => input, setInput);
 			return out ?? "";
 		},
 		// AI에게 보내지 않는 메모 메시지 (SillyTavern /comment)
@@ -217,7 +218,7 @@ export function slashEnv(session: ChatSession, opts: SlashOpts = {}): ScriptEnv 
 		},
 		// 입력칸
 		setinput: ({ unnamed }) => {
-			opts.setInput?.(text(unnamed));
+			setInput(text(unnamed));
 		},
 		// 대화 설정: 이름을 주면 바꾸고, 안 주면 지금 것의 이름
 		persona: async ({ unnamed }, ) => {
@@ -354,7 +355,7 @@ export function slashEnv(session: ChatSession, opts: SlashOpts = {}): ScriptEnv 
 				case "newline":
 					return "\n";
 				case "input":
-					return opts.input ?? "";
+					return input;
 				// 1:1 대화에서는 캐릭터 이름 (단체 대화가 없음)
 				case "groupnotmuted":
 				case "charifnotgroup":
@@ -390,11 +391,13 @@ export async function runSlash(source: string, session: ChatSession, opts: Slash
 	if (session.busy) return void toasts.error(tr("slash.busyError"));
 	const convId = session.convId;
 	if (slashRuns.isRunning(convId)) return void toasts.error(tr("slash.alreadyRunningError"));
-	if (!quickReplies.loaded) await quickReplies.load().catch(() => {});
 	let at = "";
 	const env = { ...slashEnv(session, opts), stopped: () => slashRuns.stopped(convId), trace: (name: string) => (at = name) };
 	slashRuns.start(convId);
 	try {
+		// 첫 조회를 기다리는 동안 같은 방에서 두 번째 스크립트가 시작되지 않게 한다.
+		if (!quickReplies.loaded) await quickReplies.load().catch(() => {});
+		if (session.busy) return void toasts.error(tr("slash.busyError"));
 		const r = await runScript(source, env);
 		if (r.stopped) toasts.info(tr("slash.stoppedToast"));
 	} catch (e) {

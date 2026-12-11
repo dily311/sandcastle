@@ -30,7 +30,7 @@ vi.mock("$features/character/library.svelte", () => ({
 }));
 const toggleSet = vi.fn(async (_id: string, _on: boolean) => {});
 vi.mock("./quickReply.svelte", () => ({
-	quickReplies: { loaded: true, load: vi.fn(), toggle: (id: string, on: boolean) => toggleSet(id, on), sets: [{ id: "s1", name: "지.시", enabled: true, items: [{ label: "인사", message: "/echo 안녕" }] }] },
+	quickReplies: { loaded: true, load: vi.fn(async () => {}), toggle: (id: string, on: boolean) => toggleSet(id, on), sets: [{ id: "s1", name: "지.시", enabled: true, items: [{ label: "인사", message: "/echo 안녕" }] }] },
 }));
 vi.mock("$shared/stores/plugins.svelte", () => ({ plugins: { on: () => false } }));
 
@@ -53,15 +53,27 @@ beforeEach(() => {
 });
 
 describe("슬래시 커맨드 앱 연결", () => {
+	it("첫 목록 조회 중 같은 방의 중복 실행을 막는다", async () => {
+		const { quickReplies } = await import("./quickReply.svelte");
+		quickReplies.loaded = false;
+		const setInput = vi.fn();
+		try {
+			await Promise.all([runSlash("/setinput 첫째", session, { setInput }), runSlash("/setinput 둘째", session, { setInput })]);
+			expect(setInput).toHaveBeenCalledTimes(1);
+			expect(setInput).toHaveBeenCalledWith("첫째");
+		} finally {
+			quickReplies.loaded = true;
+		}
+	});
 	it("입력창에서 빠른 답장 단축 호출과 파이프를 실행한다", async () => {
-		const source = '  /:"지.시.인사" | /setinput 완료';
+		const source = '  /:"지.시.인사" | /setinput 실행 | /setinput {{input}} 완료';
 		expect(isSlash(source)).toBe(true);
 		expect(isSlash("/:지.시.인사")).toBe(true);
 		expect(isSlash("/echo 안녕")).toBe(true);
 		for (const text of ["//글", "/ 글", "/:", "일반 /echo"]) expect(isSlash(text)).toBe(false);
 		const setInput = vi.fn();
 		await runSlash(source, session, { setInput });
-		expect(setInput).toHaveBeenCalledWith("완료");
+		expect(setInput).toHaveBeenLastCalledWith("실행 완료");
 		expect(sendFn).not.toHaveBeenCalled();
 	});
 	it("AI 호출이 설정의 상한을 넘으면 오류로 멈춘다 (넘은 커맨드는 부르지 않음)", async () => {
