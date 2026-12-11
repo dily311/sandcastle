@@ -5,7 +5,7 @@
 	import { castStore } from "./castStore.svelte";
 	import { ArrowLeftRight, Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, ImageUp, Languages, Pencil, RefreshCw, Square, Trash2, UserRound, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
-	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
+	import { drawMessage, generatedImagesOf, generateSpeech, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Badge, Button, ContextMenu, IconButton, ProviderIcon, Textarea, type MenuItem, Avatar } from "$shared/ui";
 	import { onCurrentSwipe, type ChatBookmark } from "./bookmarks";
 	import { findTextRange, paintBookmarks, MARK_COLORS, type MarkColor } from "./highlight";
@@ -60,8 +60,9 @@
 		pinnedKeys?: ReadonlySet<string>;
 	}
 	let { msg, no, avatar, avatarFit = null, session, images, isLast, onbranch, onprompt, selecting = false, selected = false, onselect, marks = [], oncard, onmarkremove, onmarkcolor, readonly = false, pinnedKeys }: Props = $props();
-	/** 소리 내어 읽기: 읽기 화면은 이미 만든 음성만 (새로 만들지 않음) */
-	const say = () => speak(msg, translation && !showOriginal ? translation.text : msg.content, false, readonly);
+	/** 소리 내어 읽기: 채팅에서는 본문의 따옴표 대사를 음성으로 만들어 둔다(재생은 대사를 눌러서). 읽기 화면은 이미 만든 음성 전체를 재생 */
+	const say = () => (readonly ? speak(msg, translation && !showOriginal ? translation.text : msg.content, false, true) : void makeVoices());
+	let voiceBusy = $state(false);
 
 	const meta = $derived(metaOf(msg));
 	const isAi = $derived(msg.role === "assistant");
@@ -194,8 +195,21 @@
 		const line = q.textContent?.trim();
 		if (i < 0 || !line) return false;
 		e.stopPropagation();
-		void speak({ id: quoteKey(i), content: line }, line, false, readonly);
+		void speak({ id: quoteKey(i), content: line }, line, false, true).then((ok) => ok === false && toasts.info($_("msgItem.voiceNotReadyToast")));
 		return true;
+	}
+	// 소리 내어 읽기: 이 메시지의 따옴표 대사를 모두 음성으로 만든다 (재생하지 않음 — 만든 뒤 대사를 눌러 듣는다)
+	async function makeVoices() {
+		if (voiceBusy || !el) return;
+		const lines = quotesOf(el).map((q) => q.textContent?.trim() ?? "").filter(Boolean);
+		if (!lines.length) return void toasts.info($_("msgItem.noQuotesToast"));
+		voiceBusy = true;
+		try {
+			const n = await generateSpeech(lines);
+			if (n > 0) toasts.show({ tone: "success", message: $_("msgItem.voiceMadeToast", { values: { count: n } }), log: false });
+		} finally {
+			voiceBusy = false;
+		}
 	}
 	// 읽고 있는 대사 표시 ({@html}을 다시 그리면 다시 칠함)
 	$effect(() => {
@@ -305,7 +319,9 @@
 		menuAt = { x: e.clientX, y: e.clientY };
 	}
 	const menuItems = $derived.by<MenuItem[]>(() => {
-		const sayItem: MenuItem = { label: speech.messageId === msg.id ? $_("msgItem.stopSpeak") : readonly ? $_("msgItem.playAudio") : $_("msgItem.readAloud"), icon: speech.messageId === msg.id ? Square : Volume2, onselect: say };
+		const sayItem: MenuItem = readonly
+			? { label: speech.messageId === msg.id ? $_("msgItem.stopSpeak") : $_("msgItem.playAudio"), icon: speech.messageId === msg.id ? Square : Volume2, onselect: say }
+			: { label: voiceBusy ? $_("msgItem.makingVoice") : $_("msgItem.readAloud"), icon: Volume2, disabled: voiceBusy, onselect: say };
 		if (readonly) {
 			const ro: MenuItem[] = [
 				{ label: $_("msgItem.copyMenu"), icon: Copy, onselect: copy },
@@ -508,8 +524,8 @@
 					<IconButton label={translation ? (showOriginal ? $_("msgItem.showTrans") : $_("msgItem.showOrig")) : $_("msgItem.translateMenu")} size="xs" disabled={toolBusy === "translate"} onclick={translate}><Languages /></IconButton>
 				{/if}
 				{#if plugins.on("tts")}
-					<IconButton label={speech.messageId === msg.id ? $_("msgItem.stopSpeak") : $_("msgItem.readAloud")} size="xs" disabled={speech.loading && speech.messageId === msg.id} onclick={say}>
-						{#if speech.messageId === msg.id}<Square />{:else}<Volume2 />{/if}
+					<IconButton label={voiceBusy ? $_("msgItem.makingVoice") : $_("msgItem.readAloud")} size="xs" disabled={voiceBusy} onclick={say}>
+						<Volume2 />
 					</IconButton>
 				{/if}
 				{#if plugins.on("imagegen") && isAi}

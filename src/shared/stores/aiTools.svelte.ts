@@ -109,22 +109,42 @@ export function stopSpeaking() {
 
 /** auto: 자동 읽기 설정으로 부른 것 */
 /** cachedOnly: 이미 만든 음성만 (읽기 화면 — 새로 만들지 않음) */
-export async function speak(m: { id: string; content: string }, text = m.content, auto = false, cachedOnly = false) {
-	if (speechState.status !== "idle" && speechState.messageId === m.id) return stopSpeaking();
+export async function speak(m: { id: string; content: string }, text = m.content, auto = false, cachedOnly = false): Promise<boolean | undefined> {
+	if (speechState.status !== "idle" && speechState.messageId === m.id) return void stopSpeaking();
 	stopSpeaking();
 	const token = ++speechToken;
 	speechState = { status: "loading", messageId: m.id, token };
 	try {
-		const path = await call(commands.speakText(text, auto, cachedOnly), src);
+		// 만든 음성만 틀 때는 없어도 오류 알림을 띄우지 않는다 (부른 쪽이 안내)
+		const path = await call(commands.speakText(text, auto, cachedOnly), cachedOnly ? { ...src, silent: true } : src);
 		if (speechToken !== token) return; // 기다리는 동안 다른 걸 눌렀거나 멈췄음
 		const audio = new Audio(fileSrc(path) ?? "");
 		audio.onended = () => speechToken === token && stopSpeaking();
 		audio.onerror = () => speechToken === token && stopSpeaking();
 		speechState = { status: "playing", messageId: m.id, token, audio };
 		await audio.play();
+		return true;
 	} catch {
 		if (speechToken === token) stopSpeaking();
+		return false;
 	}
+}
+
+/**
+ * 글들을 음성으로 미리 만들어 둔다 (재생하지 않음, 같은 글·설정이면 캐시라 요금 없음).
+ * 돌려주는 값: 만든 개수 (일부가 실패하면 그만큼 빠짐)
+ */
+export async function generateSpeech(texts: string[]): Promise<number> {
+	let done = 0;
+	for (const t of new Set(texts.map((x) => x.trim()).filter(Boolean))) {
+		try {
+			await call(commands.speakText(t, false, false), src);
+			done++;
+		} catch {
+			// 하나가 실패해도 나머지는 계속 (알림은 call이 띄움)
+		}
+	}
+	return done;
 }
 
 /**
