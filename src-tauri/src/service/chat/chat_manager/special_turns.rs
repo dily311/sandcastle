@@ -73,7 +73,7 @@ impl ChatManager {
         let var_defs = ai_var_defs(app, db, &conv.character_id).await;
         let base_vars = super::super::vars::current_vars(conv.meta.as_ref());
         // 고급 기억: 보내기와 같은 원문 제외·줄거리 블록
-        let mut memory_summary = super::context_preview::apply_memory_summary(Some(app), db, &conv, &preset_prompts, &mut context).await;
+        let mut memory_summary = super::context_preview::apply_memory_summary(Some(app), db, &conv, &preset_id, &preset_prompts, &mut context).await;
         let _ = super::context_preview::enrich_shared_context(
             Some(app),
             db,
@@ -258,7 +258,7 @@ impl ChatManager {
         context.system_rules.push(super::super::phone_extras::rule(&other.name, &me.name, &stickers));
         let var_defs = ai_var_defs(app, db, &conv.character_id).await;
         let base_vars = super::super::vars::current_vars(conv.meta.as_ref());
-        let mut memory_summary = super::context_preview::apply_memory_summary(Some(app), db, &conv, &preset_prompts, &mut context).await;
+        let mut memory_summary = super::context_preview::apply_memory_summary(Some(app), db, &conv, &preset_id, &preset_prompts, &mut context).await;
         let _ = super::context_preview::enrich_shared_context(
             Some(app),
             db,
@@ -452,7 +452,7 @@ pub(super) async fn quiet_prompt(
     };
     let base_vars = super::super::vars::current_vars(conv.meta.as_ref());
     // 고급 기억: 보내기와 같은 원문 제외·줄거리 블록
-    let mut memory_summary = super::context_preview::apply_memory_summary(app, db, conv, &preset_prompts, &mut context).await;
+    let mut memory_summary = super::context_preview::apply_memory_summary(app, db, conv, &preset_id, &preset_prompts, &mut context).await;
     let _ = super::context_preview::enrich_shared_context(
         app,
         db,

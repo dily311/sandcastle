@@ -49,6 +49,37 @@ const MAX_SUMMARY_CHARS: usize = 1_500;
 const MAX_ROLLUP_CHARS: usize = 3_000;
 /// 줄거리 블록 최대 토큰 (M83). 넘으면 오래된 최근 조각부터 뺀다 — 조각 글만으로 정해지므로 턴마다 같은 블록(캐시 유지)
 pub const STORY_MAX_TOKENS: usize = 4_000;
+/// 작은 컨텍스트에서도 줄거리 블록에 남길 최소 토큰 (M89)
+pub const STORY_MIN_TOKENS: usize = 800;
+
+/// 프리셋 컨텍스트 크기에 맞춘 줄거리 블록 상한 (M89): 한도의 1/6, 800..=4000. 0(무제한)이면 4000
+pub fn story_cap(context_limit: usize) -> usize {
+    if context_limit == 0 {
+        return STORY_MAX_TOKENS;
+    }
+    (context_limit / 6).clamp(STORY_MIN_TOKENS, STORY_MAX_TOKENS)
+}
+
+/// 프롬프트에 요약을 적용할 때의 설정
+#[derive(Debug, Clone)]
+pub struct ApplyOptions {
+    /// 요약돼도 원문으로 남길 최근 메시지 수 (M81)
+    pub keep_raw: usize,
+    /// '지금 상태' 블록 붙이기 (M86)
+    pub state_snapshot: bool,
+    /// 줄거리 블록 상한 (M89, `story_cap`)
+    pub story_max_tokens: usize,
+}
+
+impl Default for ApplyOptions {
+    fn default() -> Self {
+        Self {
+            keep_raw: 0,
+            state_snapshot: false,
+            story_max_tokens: STORY_MAX_TOKENS,
+        }
+    }
+}
 /// 조각마다 붙는 프롬프트·출력 몫 (미리보기 예상 토큰)
 const PER_CHUNK_OVERHEAD: usize = 2_500;
 
@@ -213,7 +244,7 @@ pub fn exclude_summarized(history: &mut Vec<HistoryItem>, covered: &HashSet<Stri
 }
 
 /// 줄거리 블록: 마지막 유효 조각의 롤업 + 원문이 빠진 최근 조각 요약 (최대 RECENT_CHUNKS개)
-pub fn story_block(header: &str, prefix: &[SummaryChunk], excluded_ids: &HashSet<String>) -> Option<(String, u32)> {
+pub fn story_block(header: &str, prefix: &[SummaryChunk], excluded_ids: &HashSet<String>, max_tokens: usize) -> Option<(String, u32)> {
     let last = prefix.last()?;
     let start = prefix.len().saturating_sub(RECENT_CHUNKS);
     let recent: Vec<&SummaryChunk> = prefix[start..]
@@ -238,7 +269,7 @@ pub fn story_block(header: &str, prefix: &[SummaryChunk], excluded_ids: &HashSet
     // 너무 길면 오래된 최근 조각부터 뺀다 (가장 최근 조각 하나는 남김)
     let mut from = 0;
     let mut out = build(&recent);
-    while from + 1 < recent.len() && count_tokens(&out) > STORY_MAX_TOKENS {
+    while from + 1 < recent.len() && count_tokens(&out) > max_tokens {
         from += 1;
         out = build(&recent[from..]);
     }
@@ -567,8 +598,7 @@ pub async fn apply_to_context(
     db: &SqlitePool,
     conversation_id: &str,
     preset: &PresetPrompts,
-    keep_raw: usize,
-    state_snapshot: bool,
+    opts: &ApplyOptions,
     context: &mut ChatContext,
 ) -> Option<SummaryApplied> {
     let rows = list_chunks(db, conversation_id).await.ok()?;
@@ -576,7 +606,7 @@ pub async fn apply_to_context(
     if prefix.is_empty() {
         return None;
     }
-    let covered = exclusion_ids(prefix, keep_raw);
+    let covered = exclusion_ids(prefix, opts.keep_raw);
     let excluded = exclude_summarized(&mut context.history, &covered);
     if excluded == 0 {
         return None;
@@ -584,8 +614,8 @@ pub async fn apply_to_context(
     // 원문이 빠진 메시지: 이번에 뺀 것 + 애초에 history 밖(가져온 한도 밖)이던 덮인 메시지
     let still: HashSet<String> = context.history.iter().filter_map(|h| h.message_id.clone()).collect();
     let excluded_ids: HashSet<String> = covered.iter().filter(|id| !still.contains(*id)).cloned().collect();
-    let (mut block, chunks) = story_block(&app_prompts::memory_graph_story_header(preset), prefix, &excluded_ids)?;
-    if state_snapshot {
+    let (mut block, chunks) = story_block(&app_prompts::memory_graph_story_header(preset), prefix, &excluded_ids, opts.story_max_tokens)?;
+    if opts.state_snapshot {
         let nodes = super::repo::list_visible_nodes_for_conversation(db, conversation_id, Some(super::NodeLifecycle::Active), None, None)
             .await
             .unwrap_or_default();
@@ -1157,12 +1187,12 @@ mod tests {
         let mut rows = vec![chunk(1, 2, false), chunk(3, 4, false), chunk(5, 6, false), chunk(7, 8, false)];
         rows[3].rollup = "Long ago.".into();
         let excluded: HashSet<String> = ["m3", "m4", "m5"].iter().map(|s| s.to_string()).collect();
-        let (b, n) = story_block("[H]", &rows, &excluded).unwrap();
+        let (b, n) = story_block("[H]", &rows, &excluded, STORY_MAX_TOKENS).unwrap();
         assert!(b.starts_with("[H]\nLong ago."));
         // 최근 3개(3-4, 5-6, 7-8) 중 원문이 빠진 것만
         assert!(b.contains("summary 3-4") && b.contains("summary 5-6") && !b.contains("summary 7-8") && !b.contains("summary 1-2"));
         assert_eq!(n, 3);
-        assert!(story_block("[H]", &rows[..1], &HashSet::new()).is_none());
+        assert!(story_block("[H]", &rows[..1], &HashSet::new(), STORY_MAX_TOKENS).is_none());
     }
 
     #[test]
@@ -1171,13 +1201,21 @@ mod tests {
         rows[0].text = "가".repeat(STORY_MAX_TOKENS * 2);
         rows[1].text = "older but short".into();
         let excluded: HashSet<String> = (1..=6).map(|i| format!("m{i}")).collect();
-        let (b, n) = story_block("[H]", &rows, &excluded).unwrap();
+        let (b, n) = story_block("[H]", &rows, &excluded, STORY_MAX_TOKENS).unwrap();
         assert!(!b.contains("가가가") && b.contains("older but short") && b.contains("summary 5-6"));
         assert_eq!(n, 2);
         // 가장 최근 조각 하나는 길어도 남김
         rows[2].text = "나".repeat(STORY_MAX_TOKENS * 2);
-        let (b, n) = story_block("[H]", &rows, &excluded).unwrap();
+        let (b, n) = story_block("[H]", &rows, &excluded, STORY_MAX_TOKENS).unwrap();
         assert!(b.contains("나나나") && n == 1);
+    }
+
+    #[test]
+    fn story_cap_follows_context_size() {
+        assert_eq!(story_cap(0), STORY_MAX_TOKENS);
+        assert_eq!(story_cap(8_000), 1_333);
+        assert_eq!(story_cap(2_000), STORY_MIN_TOKENS);
+        assert_eq!(story_cap(200_000), STORY_MAX_TOKENS);
     }
 
     #[test]
@@ -1291,7 +1329,18 @@ mod tests {
             history: hist(&ids.iter().map(String::as_str).collect::<Vec<_>>()),
             ..Default::default()
         };
-        let applied = apply_to_context(&pool, "conv1", &PresetPrompts::default(), 0, false, &mut ctx).await.unwrap();
+        let applied = apply_to_context(
+            &pool,
+            "conv1",
+            &PresetPrompts::default(),
+            &ApplyOptions {
+                keep_raw: 0,
+                ..Default::default()
+            },
+            &mut ctx,
+        )
+        .await
+        .unwrap();
         // 덮인 m1~m8은 모두 빠진다
         assert_eq!(applied.excluded, 8);
         assert_eq!(ctx.history.first().unwrap().content, "m9");
@@ -1301,13 +1350,35 @@ mod tests {
             history: hist(&["b1"]),
             ..Default::default()
         };
-        assert!(apply_to_context(&pool, "conv2", &PresetPrompts::default(), 0, false, &mut ctx2).await.is_none());
+        assert!(apply_to_context(
+            &pool,
+            "conv2",
+            &PresetPrompts::default(),
+            &ApplyOptions {
+                keep_raw: 0,
+                ..Default::default()
+            },
+            &mut ctx2
+        )
+        .await
+        .is_none());
         // 최근 원문 남기기 (M81): 덮인 m1~m8 중 마지막 3개(m6~m8)는 원문으로, 조각 요약도 그대로 들어감
         let mut ctx3 = ChatContext {
             history: hist(&ids.iter().map(String::as_str).collect::<Vec<_>>()),
             ..Default::default()
         };
-        let kept = apply_to_context(&pool, "conv1", &PresetPrompts::default(), 3, false, &mut ctx3).await.unwrap();
+        let kept = apply_to_context(
+            &pool,
+            "conv1",
+            &PresetPrompts::default(),
+            &ApplyOptions {
+                keep_raw: 3,
+                ..Default::default()
+            },
+            &mut ctx3,
+        )
+        .await
+        .unwrap();
         assert_eq!(kept.excluded, 5);
         assert_eq!(ctx3.history.first().unwrap().content, "m6");
         assert!(kept.block.unwrap().contains("early part"));
@@ -1316,8 +1387,17 @@ mod tests {
             history: hist(&ids.iter().map(String::as_str).collect::<Vec<_>>()),
             ..Default::default()
         };
-        assert!(apply_to_context(&pool, "conv1", &PresetPrompts::default(), 20, false, &mut ctx4)
-            .await
-            .is_none());
+        assert!(apply_to_context(
+            &pool,
+            "conv1",
+            &PresetPrompts::default(),
+            &ApplyOptions {
+                keep_raw: 20,
+                ..Default::default()
+            },
+            &mut ctx4
+        )
+        .await
+        .is_none());
     }
 }

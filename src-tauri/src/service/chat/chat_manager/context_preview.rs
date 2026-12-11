@@ -934,7 +934,7 @@ async fn compute_context(
         None => vec![],
     };
     let base_vars = super::super::vars::current_vars(conv.meta.as_ref());
-    let mut memory_summary = apply_memory_summary(app, db, &conv, &preset_prompts, &mut context).await;
+    let mut memory_summary = apply_memory_summary(app, db, &conv, preset_id.as_deref().unwrap_or_default(), &preset_prompts, &mut context).await;
     let EnrichedContext {
         summary_use,
         memory_static_hash,
@@ -1185,6 +1185,7 @@ pub(super) async fn apply_memory_summary(
     app: Option<&AppHandle>,
     db: &crate::db::conn::DbPool,
     conv: &crate::models::conversation::Conversation,
+    preset_id: &str,
     preset_prompts: &crate::service::app_prompts::PresetPrompts,
     context: &mut ChatContext,
 ) -> Option<crate::service::memory_graph::summarize::SummaryApplied> {
@@ -1203,7 +1204,14 @@ pub(super) async fn apply_memory_summary(
             .and_then(|s| s.0.lock().ok().map(|p| (p.memory_graph.keep_raw(), p.memory_graph.state_snapshot)))
             .unwrap_or((8, false))
     };
-    crate::service::memory_graph::summarize::apply_to_context(db, &conv.id, preset_prompts, keep_raw, state_snapshot, context).await
+    // 줄거리 블록 상한은 프리셋 컨텍스트 크기에 맞춘다 (M89)
+    let (limit, _) = crate::service::summary::hooks::preset_of(db, preset_id).await;
+    let opts = crate::service::memory_graph::summarize::ApplyOptions {
+        keep_raw,
+        state_snapshot,
+        story_max_tokens: crate::service::memory_graph::summarize::story_cap(limit),
+    };
+    crate::service::memory_graph::summarize::apply_to_context(db, &conv.id, preset_prompts, &opts, context).await
 }
 
 /// 줄거리 블록을 기억 블록 끝(정적 기억 블록 뒤, 대화 기록 바로 앞)에 넣는다
