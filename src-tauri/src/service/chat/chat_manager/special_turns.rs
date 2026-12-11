@@ -64,7 +64,7 @@ impl ChatManager {
         }
         let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, &preset_id).await;
         if matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {
-            let stickers = super::super::phone_extras::sticker_names(app);
+            let stickers = super::super::phone_extras::sticker_names(app, conv.meta.as_ref());
             context.system_rules.push(super::super::phone_extras::rule(&other.name, &me.name, &stickers));
             context
                 .system_rules
@@ -254,7 +254,7 @@ impl ChatManager {
             item.content = strip_cg_tags(&item.content);
         }
         let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, &preset_id).await;
-        let stickers = super::super::phone_extras::sticker_names(app);
+        let stickers = super::super::phone_extras::sticker_names(app, conv.meta.as_ref());
         context.system_rules.push(super::super::phone_extras::rule(&other.name, &me.name, &stickers));
         let var_defs = ai_var_defs(app, db, &conv.character_id).await;
         let base_vars = super::super::vars::current_vars(conv.meta.as_ref());

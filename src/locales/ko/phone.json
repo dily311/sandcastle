@@ -1,5 +1,17 @@
 {
 	"phoneUi": {
+		"invitedLine": "{name}님을 초대했어요",
+		"leaveRoomMenu": "채팅방 나가기",
+		"leaveRoomTitle": "채팅방에서 나갈까요?",
+		"leaveRoomBody": "나는 빠지고 남은 사람들끼리 대화해요. 대화는 계속 볼 수 있고, 대화 상대 초대·내보내기에서 다시 들어갈 수 있어요.",
+		"deleteRoomMenu": "채팅방 지우기",
+		"deleteRoomTitle": "\"{title}\" 채팅방을 지울까요?",
+		"deleteRoomBody": "채팅방과 대화 기록이 휴지통으로 가요.",
+		"stickerAllPacks": "모든 이모티콘 팩 쓰기",
+		"stickerNoPack": "고른 팩이 없어요",
+		"roomDefaultsHeading": "{name}의 새 대화방 기본값",
+		"roomDefaultsHint": "새 대화방을 열 때 처음 넣을 배경화면과 이모티콘이에요. 이미 있는 대화방은 그대로예요 (대화방마다 바꾸기: ≡ > 배경화면 · 테마).",
+		"messengerSettings": "메신저 설정",
 		"panelInfo": "폰 정보",
 		"yesterday": "어제",
 		"editStatusMenu": "상태 메시지 바꾸기",
@@ -207,6 +219,9 @@
 		"hint": "약속은 대화의 약속 칸이나 AI 기록으로 추가됩니다."
 	},
 	"phoneExtra": {
+		"aiInviteLabel": "AI가 채팅방에 초대",
+		"aiInviteHint": "대화 상대가 이야기에 맞을 때 다른 캐릭터(대화방 폰은 출연진)나 채팅방에서 나간 나를 초대할 수 있어요. 초대받은 사람은 다음 답부터 말해요. AI 호출은 늘지 않아요.",
+		"invitePromptDesc": "AI가 <invite>이름</invite> 줄로 사람을 채팅방에 부르게 하는 지시",
 		"advancedSettingsHeading": "상세 설정 · 프롬프트",
 		"advancedSettingsHint": "답장 반응·선톡, 대화 연결, SNS 및 프롬프트 설정은 앱 설정 > 폰에서 통합 관리합니다.",
 		"openAppSettingsBtn": "앱 설정 > 폰 열기",
@@ -313,8 +328,6 @@
 		"snsThreadicReactDesc": "내가 새 스레드를 세웠을 때 익명 이용자들이 반응할 때의 지시 (세울 때마다 AI 1회)",
 		"snsLinkLabel": "SNS ↔ 메신저 기억 나누기",
 		"snsLinkHint": "메신저 답장 시 상대의 최근 SNS 글·서로 단 댓글을, SNS 새로고침 시 계정별 최근 메신저 대화를 함께 보내요. AI 호출 횟수는 늘지 않지만 전송 분량이 늘어나요.",
-		"messageTimesLabel": "메신저 보낸 시각 알려 주기",
-		"messageTimesHint": "AI에게 보내는 메신저 기록의 메시지마다 보낸 시각([12-10 14:32])을 붙여요. 답이 늦었는지, 날이 바뀌었는지를 AI가 알 수 있어요. 폰 날짜·시간을 직접 정해 두면 실제 시각과 어긋나서 붙이지 않아요.",
 		"messageTimesPromptDesc": "메신저 기록에 시각이 붙었다고 알려 주는 지시",
 		"snsLinkMessengerDesc": "메신저 답장 시 전달되는 상대의 최근 SNS 활동 머리말",
 		"snsLinkFeedDesc": "SNS 새로고침 시 전달되는 계정별 최근 메신저 대화 머리말"
@@ -548,7 +561,6 @@
 	},
 	"chatPhone": {
 		"ownerPhone": "{name}의 폰",
-		"hint": "이 대화방에 딸린 폰이에요. 연락처는 캐릭터와 이 대화방의 출연진이에요. 연락처를 누르면 문자를 주고받을 수 있고, 대화방을 지우거나 분기하면 폰 대화도 같이 따라가요.",
 		"addAria": "연락처 추가하기",
 		"addCharacter": "캐릭터 추가하기",
 		"fromLorebook": "로어북에서 가져오기",
@@ -561,8 +573,7 @@
 		"noCharacters": "추가할 캐릭터가 없어요",
 		"editCast": "출연진 수정",
 		"castOffHere": "이 대화방에서 끄기",
-		"deleteChat": "폰 대화 지우기",
-		"notContact": "연락처에 없음 (이름 중복 또는 비활성화됨)"
+		"deleteChat": "폰 대화 지우기"
 	},
 	"phoneData": {
 		"heading": "폰 데이터",

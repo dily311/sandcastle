@@ -49,7 +49,7 @@ pub async fn get_conversation(state: State<'_, AppState>, id: String) -> Result<
 
 #[tauri::command]
 #[specta::specta]
-pub async fn create_conversation(state: State<'_, AppState>, mut input: ConversationInput) -> Result<Conversation> {
+pub async fn create_conversation(app: tauri::AppHandle, state: State<'_, AppState>, mut input: ConversationInput) -> Result<Conversation> {
     // 모드: 비우면 chat, 그 외에는 chat / phone만 허용
     input.mode = if input.mode.trim().is_empty() {
         ConversationMode::Chat.to_string()
@@ -67,6 +67,12 @@ pub async fn create_conversation(state: State<'_, AppState>, mut input: Conversa
         return Err(AppError::validation("존재하지 않는 캐릭터입니다", Some(json!({"data": &input.character_id}))));
     }
 
+    // 전역 폰의 새 대화방: 폰 주인의 메신저 기본값 (배경화면·이모티콘)
+    if input.mode == ConversationMode::Phone.to_string() && input.host_conversation_id.is_none() {
+        let owner = crate::service::chat::phone::phone_meta(input.meta.as_ref()).map(|m| (m.owner_kind, m.owner_id));
+        let (kind, id) = owner.unwrap_or_else(|| ("persona".into(), input.persona_id.clone()));
+        crate::service::chat::phone_extras::apply_room_defaults(&app, &kind, &id, &mut input.meta);
+    }
     let conversation = conversation::create_conversation(&state.db, input).await?;
     Ok(conversation)
 }

@@ -623,13 +623,14 @@ async fn host_conversation(state: &AppState, host_conversation_id: &str) -> Resu
     Ok(host)
 }
 
-/// 단체 채팅방 멤버 고르기 확인 (M68): 같은 사람은 한 번, 폰 주인은 빼고, 둘 이상.
+/// 채팅방 멤버 고르기 확인 (M68): 같은 사람은 한 번, 폰 주인은 빼고, 나도 있으면 한 명 이상(나를 빼면 둘 이상).
 /// 전역 폰은 캐릭터만, 대화방 폰은 그 대화방의 캐릭터 연락처와 출연진만
 async fn check_group_members(
     state: &AppState,
     host: Option<&Conversation>,
     owner: (&str, &str),
     members: Vec<PhoneGroupMember>,
+    with_owner: bool,
 ) -> Result<Vec<PhoneGroupMember>> {
     let mut out: Vec<PhoneGroupMember> = Vec::new();
     for m in members {
@@ -667,8 +668,8 @@ async fn check_group_members(
         }
         out.push(m);
     }
-    if out.len() < 2 {
-        return Err(AppError::validation("단체 채팅방에는 두 명 이상을 초대하세요", None));
+    if out.is_empty() || (!with_owner && out.len() < 2) {
+        return Err(AppError::validation("채팅방에 대화할 사람을 초대하세요 (나를 빼면 두 명 이상)", None));
     }
     Ok(out)
 }
@@ -708,7 +709,7 @@ pub async fn create_phone_group(
             (owner_kind, owner_id, persona_id)
         }
     };
-    let members = check_group_members(&state, host.as_ref(), (&owner_kind, &owner_id), members).await?;
+    let members = check_group_members(&state, host.as_ref(), (&owner_kind, &owner_id), members, with_owner).await?;
     let character_id = members
         .iter()
         .find(|m| m.kind == "character")
@@ -720,11 +721,12 @@ pub async fn create_phone_group(
         "" => crate::service::chat::phone::group_side(&state.db, &pairs).await?.name,
         t => t.to_string(),
     };
-    let meta = serde_json::json!({ "phone": {
+    let mut meta = Some(serde_json::json!({ "phone": {
         "owner": { "kind": owner_kind, "id": owner_id },
         "contact": { "kind": "group", "id": uuid::Uuid::new_v4().to_string() },
         "group": { "members": members, "withOwner": with_owner },
-    } });
+    } }));
+    crate::service::chat::phone_extras::apply_room_defaults(&app, &owner_kind, &owner_id, &mut meta);
     Ok(conversation::create_conversation(
         &state.db,
         ConversationInput {
@@ -734,14 +736,15 @@ pub async fn create_phone_group(
             persona_id,
             world_info_ids: host.as_ref().map(|h| h.world_info_ids.clone()).unwrap_or_default(),
             mode: "phone".into(),
-            meta: Some(meta),
+            meta,
             images_enabled: host.as_ref().map(|h| h.images_enabled),
         },
     )
     .await?)
 }
 
-/// 단체 채팅방 멤버 바꾸기 (M68): 초대·내보내기를 한 번에 (새 멤버 목록). `with_owner`: 나(폰 주인)도 방에 있는가 (M69)
+/// 채팅방 멤버 바꾸기 (M68): 초대·내보내기를 한 번에 (새 멤버 목록). `with_owner`: 나(폰 주인)도 방에 있는가 (M69).
+/// 개인 채팅방도 같은 방으로 다룬다: 개인 채팅방에 초대하면 그 방이 그대로 여러 명 방이 되고 기록이 이어진다
 #[tauri::command]
 #[specta::specta]
 pub async fn set_phone_group_members(
@@ -753,23 +756,16 @@ pub async fn set_phone_group_members(
     let conv = conversation::get_conversation(&state.db, &conversation_id)
         .await
         .map_err(|_| AppError::not_found("대화를 찾을 수 없습니다"))?;
-    let owner = crate::service::chat::phone::phone_meta(conv.meta.as_ref())
-        .filter(|_| crate::service::chat::phone::group_members(conv.meta.as_ref()).is_some())
-        .ok_or_else(|| AppError::validation("단체 채팅방이 아닙니다", None))?;
+    if conv.mode != "phone" || conv.read_mode {
+        return Err(AppError::validation("폰 채팅방이 아닙니다", None));
+    }
+    let (owner_kind, owner_id) = crate::service::chat::phone_room::owner_of(&state.db, &conv).await;
     let host = match conv.host_conversation_id.as_deref() {
         Some(id) => Some(host_conversation(&state, id).await?),
         None => None,
     };
-    let members = check_group_members(&state, host.as_ref(), (&owner.owner_kind, &owner.owner_id), members).await?;
-    let mut meta = conv.meta.clone().unwrap_or_else(|| serde_json::json!({}));
-    meta["phone"]["group"]["members"] = serde_json::to_value(&members).map_err(|e| AppError::validation(e.to_string(), None))?;
-    meta["phone"]["group"]["withOwner"] = serde_json::json!(with_owner);
-    sqlx::query("UPDATE conversations SET meta = ?, updated_at = ? WHERE id = ?")
-        .bind(meta.to_string())
-        .bind(chrono::Utc::now().timestamp_millis())
-        .bind(&conversation_id)
-        .execute(&state.db)
-        .await?;
+    let members = check_group_members(&state, host.as_ref(), (&owner_kind, &owner_id), members, with_owner).await?;
+    crate::service::chat::phone_room::save_members(&state.db, &conv, (&owner_kind, &owner_id), &members, with_owner).await?;
     Ok(conversation::get_conversation(&state.db, &conversation_id).await?)
 }
 
@@ -861,6 +857,9 @@ pub async fn open_chat_phone_conversation(
             .map_err(|_| AppError::not_found("캐릭터를 찾을 수 없습니다"))?;
         (ch.name, contact_id.clone(), None)
     };
+    let mut meta = meta;
+    let persona = conversation::resolve_conv_persona(&state.db, &host.persona_id, &host.character_id).await;
+    crate::service::chat::phone_extras::apply_room_defaults(&app, "persona", &persona, &mut meta);
     Ok(conversation::create_conversation(
         &state.db,
         ConversationInput {

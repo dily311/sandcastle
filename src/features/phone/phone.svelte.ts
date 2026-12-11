@@ -109,8 +109,9 @@ export interface Preview {
 /** 말풍선 한 줄: 글 / 캐릭터 에셋(<cg>, text는 키) / HTML 코드 블록 / 그린 사진(text는 파일 경로) */
 /** transfer: 송금 카드(5-K-2, text = JSON {amount, memo}) */
 /** sticker: 이모티콘(5-K-3, text = "팩/이름") */
+/** invite: AI가 채팅방에 사람을 부름 (text = 부른 이름, `<invite>이름</invite>`) */
 export type BubbleLine = {
-	kind: "text" | "image" | "html" | "photo" | "transfer" | "sticker";
+	kind: "text" | "image" | "html" | "photo" | "transfer" | "sticker" | "invite";
 	text: string;
 	/** html: false면 코드 블록 밖 HTML이라 글쓴이의 JS 없이 / text: true면 줄 안의 태그를 걸러서 그림 (HTML 플러그인) */
 	scripts?: false;
@@ -140,6 +141,8 @@ function textBubbles(content: string, html: boolean): BubbleLine[] {
 			// title="뜻"이 붙을 수 있음 (5-L-1)
 			const st = /^<sticker(?:\s+title="[^"]*")?>\s*([^<]+?)\s*<\/sticker>$/i.exec(l);
 			if (st) return { kind: "sticker" as const, text: st[1] };
+			const inv = /^<invite>\s*([^<]+?)\s*<\/invite>$/i.exec(l);
+			if (inv) return { kind: "invite" as const, text: inv[1] };
 			// 사용자 삽화 (5-O-4): 한 줄짜리는 사진 말풍선으로
 			const il = /^<illust>\s*([^<]+?)\s*<\/illust>$/i.exec(l);
 			if (il) return { kind: "photo" as const, text: il[1] };
@@ -424,7 +427,7 @@ class PhoneState {
 		const read = this.prefs.lastRead[convId] ?? 0;
 		const lastLine = bubbles(last.content).at(-1);
 		this.previews[convId] = {
-			text: lastLine ? (lastLine.kind === "image" ? get(_)("phoneStore.photoPreview") : lastLine.kind === "transfer" ? get(_)("phoneUi.transferPreview") : lastLine.kind === "sticker" ? get(_)("phoneUi.stickerPreview") : lastLine.text) : "",
+			text: lastLine ? (lastLine.kind === "image" ? get(_)("phoneStore.photoPreview") : lastLine.kind === "transfer" ? get(_)("phoneUi.transferPreview") : lastLine.kind === "sticker" ? get(_)("phoneUi.stickerPreview") : lastLine.kind === "invite" ? get(_)("phoneUi.invitedLine", { values: { name: lastLine.text } }) : lastLine.text) : "",
 			at: arrivedAt(last),
 			role: last.role,
 			unread: msgs.filter((m) => m.role === "assistant" && arrivedAt(m) > read).reduce((n, m) => n + Math.max(1, bubbles(m.content).length), 0),

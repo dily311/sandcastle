@@ -1,5 +1,17 @@
 {
 	"phoneUi": {
+		"invitedLine": "Invited {name}",
+		"leaveRoomMenu": "Leave chat room",
+		"leaveRoomTitle": "Leave this chat room?",
+		"leaveRoomBody": "You leave and the others keep talking among themselves. You can still read along, and rejoin from Invite or remove members.",
+		"deleteRoomMenu": "Delete chat room",
+		"deleteRoomTitle": "Delete \"{title}\"?",
+		"deleteRoomBody": "The room and its messages move to the trash.",
+		"stickerAllPacks": "Use all emoticon packs",
+		"stickerNoPack": "No packs chosen",
+		"roomDefaultsHeading": "Defaults for {name}'s new chats",
+		"roomDefaultsHint": "The wallpaper and emoticons a new chat room starts with. Existing rooms stay as they are (change one room: ≡ > Wallpaper & Theme).",
+		"messengerSettings": "Messenger settings",
 		"panelInfo": "Phone Info",
 		"yesterday": "Yesterday",
 		"editStatusMenu": "Edit Status Message",
@@ -207,6 +219,9 @@
 		"hint": "Appointments are added from a chat's appointment section or recorded by the AI."
 	},
 	"phoneExtra": {
+		"aiInviteLabel": "Let AI invite people to chat rooms",
+		"aiInviteHint": "When the story fits, the people you are texting can invite another character (the chat's cast on a chat phone) or bring you back into a room you left. Invited people talk from the next reply on. No extra AI calls.",
+		"invitePromptDesc": "Instruction letting the AI invite someone with an <invite>Name</invite> line",
 		"advancedSettingsHeading": "Advanced Settings & Prompts",
 		"advancedSettingsHint": "Reply behavior, proactive texts, chat linking, SNS, and prompt templates are managed in App Settings > Phone.",
 		"openAppSettingsBtn": "Open App Settings > Phone",
@@ -313,8 +328,6 @@
 		"snsThreadicReactDesc": "Instruction for anonymous replies to a new Threadic thread you created (one AI call per thread)",
 		"snsLinkLabel": "Share memory between SNS and messenger",
 		"snsLinkHint": "Messenger replies get the contact's recent SNS posts and comments between you two; SNS refresh gets each account's recent messenger chat. No extra AI calls, but more text is sent.",
-		"messageTimesLabel": "Send message times",
-		"messageTimesHint": "Adds the time each message was sent ([12-10 14:32]) to the messenger history sent to the AI, so it can tell a late reply or a new day. Not added when you set a custom phone date/time, since it would not match the story clock.",
 		"messageTimesPromptDesc": "Instruction telling the AI that messenger history carries send times",
 		"snsLinkMessengerDesc": "Header for the contact's recent SNS activity in messenger replies",
 		"snsLinkFeedDesc": "Header for each account's recent messenger chat in SNS refresh"
@@ -548,7 +561,6 @@
 	},
 	"chatPhone": {
 		"ownerPhone": "{name}'s phone",
-		"hint": "This phone belongs to this chat. Its contacts are characters and this chat's cast. Tap a contact to text them. Deleting or branching the chat takes its phone chats along.",
 		"addAria": "Add contact",
 		"addCharacter": "Add character",
 		"fromLorebook": "Import from lorebook",
@@ -561,8 +573,7 @@
 		"noCharacters": "No characters to add",
 		"editCast": "Edit cast",
 		"castOffHere": "Turn off in this chat",
-		"deleteChat": "Delete phone chat",
-		"notContact": "Not a contact (same name or turned off)"
+		"deleteChat": "Delete phone chat"
 	},
 	"phoneData": {
 		"heading": "Phone data",

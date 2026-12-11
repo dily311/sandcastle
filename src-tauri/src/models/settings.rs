@@ -1066,6 +1066,8 @@ pub struct AppPrompts {
     pub phone_group_chat: PromptSlot,
     /// 폰 단체 채팅방에서 나를 뺐을 때 (M69): 멤버끼리 대화하고 나는 읽기만 ({{names}}·{{user}}, 영어 기본값)
     pub phone_group_watch: PromptSlot,
+    /// 폰 채팅방 초대 (AI가 초대): `<invite>이름</invite>` 줄로 다른 사람을 부르게 하는 지시 ({{char}}·{{names}}, 영어 기본값)
+    pub phone_invite: PromptSlot,
     /// 엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만
     pub peek_summary: PromptSlot,
     /// 연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약)
@@ -1196,8 +1198,20 @@ pub struct PhoneSetting {
     pub proactive_background: bool,
     /// SNS ↔ 메신저 기억 나누기 (M48-12): 메신저 답장에 상대의 최근 SNS 활동, SNS 새로고침에 계정별 최근 메신저 대화. 기본 꺼짐 (보내는 글이 늘어남)
     pub sns_link: bool,
-    /// 메신저 보낸 시각 (M61): 폰 대화 기록의 메시지마다 보낸 시각을 붙여 AI에게. 기본 꺼짐 (폰 시계를 고정하면 붙이지 않음)
-    pub message_times: bool,
+    /// AI가 채팅방에 초대 (`<invite>이름</invite>`): 캐릭터·폰 주인(나간 방)을 부를 수 있음. 기본 꺼짐
+    pub ai_invite: bool,
+    /// 메신저 설정: 새 대화방의 기본 배경화면·이모티콘 (폰 주인마다, 키는 "persona:<id>" / "character:<id>")
+    pub room_defaults: HashMap<String, PhoneRoomDefaults>,
+}
+
+/// 새 폰 대화방에 처음 넣을 값. 이미 있는 대화방은 바뀌지 않는다
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PhoneRoomDefaults {
+    /// 배경화면 (대화방 meta.phoneWallpaper와 같은 값. 비우면 없음)
+    pub wallpaper: Option<String>,
+    /// 쓸 이모티콘 팩 이름 (대화방 meta.phoneStickerPacks. None이면 모든 팩)
+    pub sticker_packs: Option<Vec<String>>,
 }
 
 impl Default for PhoneSetting {
@@ -1214,7 +1228,8 @@ impl Default for PhoneSetting {
             proactive: false,
             proactive_background: false,
             sns_link: false,
-            message_times: false,
+            ai_invite: false,
+            room_defaults: HashMap::new(),
         }
     }
 }

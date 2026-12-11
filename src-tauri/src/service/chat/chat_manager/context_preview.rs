@@ -224,7 +224,7 @@ pub(super) async fn apply_preview_turn_rules(
     let life = super::super::phone_life::load(db, phone_mode, (&me.kind, &me.id), (&other.kind, &other.id), turn_sched.life_sched.clone(), 0).await;
 
     if phone_mode {
-        let stickers = super::super::phone_extras::sticker_names(app);
+        let stickers = super::super::phone_extras::sticker_names(app, conv.meta.as_ref());
         context.system_rules.push(super::super::phone_extras::rule(&other.name, &me.name, &stickers));
         let clock = context
             .phone_clock
@@ -927,10 +927,15 @@ async fn compute_context(
             context
                 .system_rules
                 .extend(phone_sides::group_rule(conv.meta.as_ref(), &me, &other, &preset_prompts));
+            if super::super::phone_room::ai_invite_enabled(a) {
+                context
+                    .system_rules
+                    .extend(super::super::phone_room::invite_rule(db, &conv, &other.name, &preset_prompts).await);
+            }
         }
         // 메신저 보낸 시각 (M61): 보내기와 같게
         if matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {
-            if let Some(rule) = super::super::phone_times::stamp_history(a, db, &mut context.history, &preset_prompts).await {
+            if let Some(rule) = super::super::phone_times::stamp_history(db, &mut context.history, &preset_prompts).await {
                 context.system_rules.push(rule);
             }
         }

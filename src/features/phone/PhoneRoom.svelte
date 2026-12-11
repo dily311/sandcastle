@@ -22,7 +22,7 @@
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { onMount, tick } from "svelte";
-	import { ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, EyeOff, FileSearch, ImagePlus, Languages, Menu, MessageCirclePlus, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserPlus, UserRoundPen, Users, Volume2, X } from "@lucide/svelte";
+	import { ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, EyeOff, FileSearch, ImagePlus, Languages, LogOut, Menu, MessageCirclePlus, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserPlus, UserRoundPen, Users, Volume2, X } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import Ghostwrite from "$features/ghost/Ghostwrite.svelte";
 	import { ghost } from "$features/ghost/ghost.svelte";
@@ -51,7 +51,7 @@
 	import type { ChatBookmark } from "$features/character/bookmarks";
 	import { findTextRange } from "$features/character/highlight";
 	import { bubbles, lookup, parsePeek, phone, wallpaperCss, type BubbleLine } from "./phone.svelte";
-	import { groupCandidates, groupMembers, groupWithOwner, hostedOwner, memberLook, roomLook, setGroupMembers, type Look } from "./chatPhone.svelte";
+	import { deleteRoom, groupCandidates, groupMembers, groupWithOwner, hostedOwner, leaveRoom, memberLook, roomLook, setGroupMembers, type GroupMember, type Look } from "./chatPhone.svelte";
 	import PhoneGroupDialog from "./PhoneGroupDialog.svelte";
 	import PhoneProfile, { type ProfileTarget } from "./PhoneProfile.svelte";
 	import { splitSpeakers } from "./speakers";
@@ -110,6 +110,8 @@
 	}
 	// 단체 채팅방(M68)은 AI가 `이름: 메시지` 줄로 답하므로 늘 사람별 말풍선으로. 테마의 "멀티 프로필 그림"을 켜도 나눔
 	const multi = $derived(!!group || theme.chat.showMultiCharAvatars);
+	/** 이 방의 멤버 (나 빼고): 단체 채팅방은 멤버 목록, 개인 채팅방은 상대 한 사람. 개인 채팅방에 초대하면 그 방이 그대로 여러 명 방이 됨 */
+	const roomMembers = $derived<GroupMember[] | null>(group ?? (ch && ch.kind !== "group" ? [{ kind: ch.kind, id: ch.id }] : null));
 	/** 멤버 초대·내보내기 (M68) */
 	let groupEdit = $state<Look[] | null>(null);
 	async function openGroupEdit() {
@@ -663,6 +665,8 @@
 			phoneWallpaper?: string | null;
 			phoneWallpaperOpacity?: number | null;
 			phoneWallpaperScrimColor?: string | null;
+			/** 이 대화방에서 쓸 이모티콘 팩 (없으면 모든 팩) */
+			phoneStickerPacks?: string[] | null;
 		},
 	);
 	const roomWallpaper = $derived(roomMeta.phoneWallpaper ?? null);
@@ -683,7 +687,7 @@
 			{ id: "mute", label: roomMeta.chatMuted ? $_("phoneUi.unmuteChat") : $_("phoneUi.muteChat"), icon: roomMeta.chatMuted ? BellOff : Bell, checked: !!roomMeta.chatMuted, onselect: () => void library.patchMeta(conv.id, { chatMuted: roomMeta.chatMuted ? null : true }) },
 			{ id: "fav", label: roomMeta.chatFavorite ? $_("phoneUi.unfavoriteChat") : $_("phoneUi.favoriteChat"), icon: Star, checked: !!roomMeta.chatFavorite, onselect: () => void library.patchMeta(conv.id, { chatFavorite: roomMeta.chatFavorite ? null : true }) },
 			// 설정(톱니)은 API 설정 하나로 (M48-2). 오른쪽 패널은 패널 아이콘
-			{ id: "api", label: $_("phoneExtra.apiSettingsAria"), icon: Settings, onselect: () => (apiDialog = true) },
+			{ id: "api", label: $_("phoneUi.messengerSettings"), icon: Settings, onselect: () => (apiDialog = true) },
 			...(onopenpanel ? [{ id: "panel", label: panel.open ? $_("settings.chrome.closeRightPanel") : $_("settings.chrome.openRightPanel"), icon: PanelRight, checked: panel.open, onselect: onopenpanel }] : []),
 			{ id: "window", label: $_("phoneUi.openWindow"), icon: AppWindow, visible: !windowed, onselect: () => void openChatWindow(conv.id, ch?.name ?? conv.title) },
 			{ id: "pin", label: pinned ? $_("phoneUi.unpinWindow") : $_("phoneUi.pinWindow"), icon: Pin, checked: pinned, visible: windowed, onselect: () => void togglePin() },
@@ -779,11 +783,20 @@
 			at: { x: r.right, y: r.bottom + 4, align: "end" },
 			items: [
 				{ label: $_("phoneUi.nudgeMenu"), icon: MessageCirclePlus, disabled: session.busy, onselect: nudge },
-				{ label: $_("phoneUi.groupInviteMenu"), icon: UserPlus, visible: !!group, onselect: () => void openGroupEdit() },
+				{ label: $_("phoneUi.groupInviteMenu"), icon: UserPlus, visible: !!roomMembers, onselect: () => void openGroupEdit() },
 				{ label: $_("phoneUi.peekMenu"), icon: Eye, visible: !group, disabled: session.busy, onselect: peek },
 				{ label: $_("phoneUi.regenLastMenu"), icon: RefreshCw, disabled: session.busy || !lastAi || session.last?.id !== lastAi.id, onselect: again },
 				{ label: $_("phoneUi.roomThemeMenu"), icon: Palette, separator: true, onselect: openRoomTheme },
 				{ label: $_("phoneUi.captureMenu"), icon: Scissors, onselect: startCapture },
+				{ label: $_("phoneUi.leaveRoomMenu"), icon: LogOut, separator: true, visible: !!group && !watching && group.length >= 2, onselect: () => void leaveRoom(library.conversation(conv.id) ?? conv) },
+				{
+					label: $_("phoneUi.deleteRoomMenu"),
+					icon: Trash2,
+					danger: true,
+					onselect: async () => {
+						if (await deleteRoom(library.conversation(conv.id) ?? conv)) onback();
+					},
+				},
 				{
 					separator: true,
 					label: $_("phoneUi.moveToChatTab"),
@@ -863,7 +876,7 @@
 								{/if}
 								{#if l.kind === "photo"}
 									<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.attachedPhotoAlt")} loading="lazy" />
-								{:else if l.kind === "transfer" || l.kind === "sticker"}
+								{:else if l.kind === "transfer" || l.kind === "sticker" || l.kind === "invite"}
 									<PhoneSpecialBubble line={l} msg={r.msg} mine />
 								{:else if l.kind === "html" && l.scripts === false}
 									<div class="b sc-bubble rich">{@html sanitizeHtml(htmlWithBreaks(l.text))}</div>
@@ -927,7 +940,7 @@
 											<div class="b sc-bubble rich">{@html sanitizeHtml(htmlWithBreaks(l.text))}</div>
 										{:else if l.kind === "html"}
 											<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
-										{:else if l.kind === "transfer" || l.kind === "sticker"}
+										{:else if l.kind === "transfer" || l.kind === "sticker" || l.kind === "invite"}
 											<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load({ quiet: true })} />
 										{:else}
 											<div class="b sc-bubble">{#if l.rich}{@html sanitizeHtml(l.text)}{:else}{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}{/if}</div>
@@ -956,7 +969,7 @@
 										<div class="b sc-bubble rich">{@html sanitizeHtml(htmlWithBreaks(l.text))}</div>
 									{:else if l.kind === "html"}
 										<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
-									{:else if l.kind === "transfer" || l.kind === "sticker"}
+									{:else if l.kind === "transfer" || l.kind === "sticker" || l.kind === "invite"}
 										<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load({ quiet: true })} />
 									{:else}
 										<div class="b sc-bubble">{#if l.rich}{@html sanitizeHtml(l.text)}{:else}{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}{/if}</div>
@@ -1043,7 +1056,7 @@
 	{#if trayOpen}
 		<div class="tray-pane">
 			{#if stickerOpen}
-				<StickerPicker onpick={(k) => void sendSticker(k)} />
+				<StickerPicker packs={roomMeta.phoneStickerPacks ?? null} onpick={(k) => void sendSticker(k)} />
 			{:else if qrOpen}
 				<div class="tray-qr sc-phone-quick-reply">
 					<QuickReplyList {session} conv={library.conversation(conv.id) ?? conv} getDraft={() => draft} setDraft={(v) => (draft = v)} enabledOnly onran={() => (tray = "closed")} />
@@ -1094,11 +1107,11 @@
 	</Dialog>
 {/if}
 
-{#if groupEdit && group}
-	<PhoneGroupDialog editing candidates={groupEdit} me={me} initial={group} initialWithOwner={!watching} onsave={(_t, members, withOwner) => setGroupMembers(conv.id, members, withOwner)} onclose={() => (groupEdit = null)} />
+{#if groupEdit && roomMembers}
+	<PhoneGroupDialog editing candidates={groupEdit} me={me} initial={roomMembers} initialWithOwner={!watching} onsave={(_t, members, withOwner) => setGroupMembers(conv.id, members, withOwner)} onclose={() => (groupEdit = null)} />
 {/if}
 {#if apiDialog}
-	<PhoneApiDialog onclose={() => (apiDialog = false)} />
+	<PhoneApiDialog owner={ownerWho && me ? { key: `${ownerWho.kind}:${ownerWho.id}`, name: me.name } : null} onclose={() => (apiDialog = false)} />
 {/if}
 
 <style>
@@ -1142,9 +1155,11 @@
 		font-size: 12px;
 		cursor: pointer;
 	}
-	.group-count :global(svg) {
-		width: 14px;
-		height: 14px;
+	/* .room-bar svg(22px)보다 앞서도록 .room-title까지 */
+	.room-title .group-count :global(svg) {
+		flex: none;
+		width: 13px;
+		height: 13px;
 	}
 	.host-link {
 		display: inline-flex;

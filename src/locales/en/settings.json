@@ -1339,7 +1339,8 @@
 			"utilSlotSnsLinkMessenger": "SNS activity (for messenger replies)",
 			"utilSlotPhoneMessageTimes": "Messenger send times",
 			"utilSlotPhoneGroupChat": "Phone group chat rule",
-			"utilSlotPhoneGroupWatch": "Phone group chat rule (without me)"
+			"utilSlotPhoneGroupWatch": "Phone group chat rule (without me)",
+			"utilSlotPhoneInvite": "Phone chat room invite rule"
 		},
 		"presetEditor": {
 			"markerCharDesc": "Character Description",

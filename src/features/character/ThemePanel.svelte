@@ -14,6 +14,7 @@
 	import { BUILTIN_THEMES, defaultColors, withLegacy, type ColorMap } from "$shared/ui/themes";
 	import ScrimColorPicker from "$features/settings/ScrimColorPicker.svelte";
 	import ThemeCard from "$features/settings/ThemeCard.svelte";
+	import StickerPackChoice from "$features/phone/StickerPackChoice.svelte";
 
 	let { conv, inDialog = false }: { conv?: Conversation; inDialog?: boolean } = $props();
 
@@ -24,6 +25,7 @@
 			phoneWallpaper?: string | null;
 			phoneWallpaperOpacity?: number | null;
 			phoneWallpaperScrimColor?: string | null;
+			phoneStickerPacks?: string[] | null;
 		},
 	);
 	const roomWallpaper = $derived(roomMeta.phoneWallpaper ?? null);
@@ -194,6 +196,13 @@
 					/>
 				</div>
 			{/if}
+		</section>
+
+		<section>
+			<h4>
+				<span>{$_("phoneUi.stickerPacks")}</span>
+			</h4>
+			<StickerPackChoice value={roomMeta.phoneStickerPacks ?? null} onchange={(p) => liveConv && void library.patchMeta(liveConv.id, { phoneStickerPacks: p })} />
 		</section>
 
 		<section>

@@ -9,10 +9,12 @@
 	import { stickers, type Sticker } from "./stickers.svelte";
 	import { stickerManager } from "./stickerManager.svelte";
 
-	let { onpick }: { onpick: (s: Sticker) => void } = $props();
+	/** `packs`: 이 대화방에서 쓸 팩만 (null이면 모든 팩) */
+	let { onpick, packs = null }: { onpick: (s: Sticker) => void; packs?: string[] | null } = $props();
 	let pack = $state<string | null>(null);
 	onMount(() => void stickers.load());
-	const current = $derived(pack ?? stickers.packs[0]?.name ?? null);
+	const shownPacks = $derived(packs ? stickers.packs.filter((p) => packs.includes(p.name)) : stickers.packs);
+	const current = $derived(pack && shownPacks.some((p) => p.name === pack) ? pack : (shownPacks[0]?.name ?? null));
 	const items = $derived(stickers.list.filter((s) => s.pack === current));
 	// 메신저·대화방 창에는 설정 화면이 없어 관리 단추를 두지 않음
 	const canManage = !currentWindowKind();
@@ -25,7 +27,7 @@
 
 <div class="picker sc-phone-stickers">
 	<div class="tabs" role="tablist" aria-label={$_("phoneUi.stickerPacks")}>
-		{#each stickers.packs as p (p.name)}
+		{#each shownPacks as p (p.name)}
 			<button type="button" role="tab" aria-selected={current === p.name} aria-label={p.name} title={p.name} class:on={current === p.name} onclick={() => (pack = p.name)}>
 				{#if p.cover}<img src={fileSrc(p.cover)} alt="" />{:else}{p.name}{/if}
 			</button>
