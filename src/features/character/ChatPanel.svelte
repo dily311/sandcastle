@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
-	import { FileSearch, PictureInPicture2, ChevronDown, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Sparkles, Trash2, UserCog, X } from "@lucide/svelte";
-	import { Avatar, Button, ChipPicker, Dialog, HelpTip, IconButton, ProfilePicker, SearchSelect, Switch, type ProfileOption } from "$shared/ui";
+	import { FileSearch, PictureInPicture2, CalendarRange, ChevronDown, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Sparkles, Trash2, UserCog, X } from "@lucide/svelte";
+	import { Avatar, Badge, Button, ChipPicker, Dialog, HelpTip, IconButton, ProfilePicker, SearchSelect, Switch, type ProfileOption } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { castStore } from "./castStore.svelte";
 	import { castFit } from "$features/cast/cast.svelte";
-	import { phoneSchedule, scheduleKey } from "$features/phone/schedule.svelte";
+	import { overrideKey, phoneSchedule, scheduleKey } from "$features/phone/schedule.svelte";
 	import { bookmarks, bookmarksOf, onCurrentSwipe, type ChatBookmark } from "./bookmarks";
 	import { importPresetPaths } from "$features/settings/presetImport";
 	import ChatAssetsTab from "./ChatAssetsTab.svelte";
@@ -399,18 +399,44 @@
 	$effect(() => {
 		if (panel.tab === "schedule" && plugins.on("schedule")) {
 			castStore.ensure(conv.id, conv.characterId);
+			void phoneSchedule.loadOverrides(conv.id);
 		}
 	});
 	const activeScheduleCast = $derived.by(() => {
-		const out: { id: string; key: string; name: string; avatar: string | null; fit: ReturnType<typeof castFit>; color: string | null }[] = [];
+		const out: { id: string; key: string; base: string; shared: boolean; name: string; avatar: string | null; fit: ReturnType<typeof castFit>; color: string | null }[] = [];
 		for (const m of castStore.byConv[conv.id] ?? []) {
 			if (!m.enabled || m.offHere) continue;
-			const key = scheduleKey("cast", m.id);
-			if (!key) continue;
-			out.push({ id: m.id, key, name: m.name, avatar: m.avatar, fit: castFit(m.avatarFit), color: m.color });
+			const base = scheduleKey("cast", m.id);
+			if (!base) continue;
+			// 캐릭터 출연진은 이 대화방 몫 일과가 있으면 그것 (M97-12). 대화방 출연진은 원래 이 대화방 것
+			const key = m.characterId ? (phoneSchedule.keyIn("cast", m.id, conv.id) ?? base) : base;
+			out.push({ id: m.id, key, base, shared: !!m.characterId, name: m.name, avatar: m.avatar, fit: castFit(m.avatarFit), color: m.color });
 		}
 		return out;
 	});
+	/** 이 대화만의 일과 만들기: 공통 일과를 복사해 시작 (M97-12) */
+	async function forkSchedule(p: { base: string }) {
+		const own = overrideKey(p.base, conv.id);
+		const slots = await call(commands.getPhoneSchedule(p.base), { source: "phone" });
+		if (slots.length) await call(commands.setPhoneSchedule(own, slots), { source: "phone" });
+		phoneSchedule.markOverride(conv.id, own, true);
+		await phoneSchedule.refresh([own]);
+		scheduleReloadSeq += 1;
+	}
+	/** 이 대화만의 일과를 지우고 공통 일과로 */
+	async function unforkSchedule(p: { base: string; name: string }) {
+		const ok = await confirmAction({
+			title: $_("phoneSchedule.unforkTitle"),
+			message: $_("phoneSchedule.unforkMsg", { values: { name: p.name } }),
+			confirmLabel: $_("phoneSchedule.unforkConfirm"),
+		});
+		if (!ok) return;
+		const own = overrideKey(p.base, conv.id);
+		await call(commands.setPhoneSchedule(own, []), { source: "phone" });
+		phoneSchedule.markOverride(conv.id, own, false);
+		await phoneSchedule.refresh([p.base]);
+		scheduleReloadSeq += 1;
+	}
 	const isMultiSchedule = $derived(activeScheduleCast.length > 0);
 	let openScheduleKey = $state<string | null>(null);
 	let batchScheduleOpen = $state(false);
@@ -444,14 +470,14 @@
 					</Button>
 				</div>
 				<ul class="sched-list" aria-label={$_("phoneSchedule.personPickAria")}>
-					{#each activeScheduleCast as p (p.key)}
-						{@const expanded = openScheduleKey === p.key}
+					{#each activeScheduleCast as p (p.id)}
+						{@const expanded = openScheduleKey === p.id}
 						<li class="sched-item" class:open={expanded}>
 							<button
 								type="button"
 								class="sched-item-head"
 								aria-expanded={expanded}
-								onclick={() => (openScheduleKey = expanded ? null : p.key)}
+								onclick={() => (openScheduleKey = expanded ? null : p.id)}
 							>
 								{#if expanded}<ChevronDown />{:else}<ChevronRight />{/if}
 								<Avatar name={p.name} src={fileSrc(p.avatar)} fit={p.fit} color={p.color} size={32} />
@@ -462,6 +488,18 @@
 							</button>
 							{#if expanded}
 								<div class="sched-item-body">
+									{#if p.shared}
+										<!-- 캐릭터 출연진: 공통 일과 / 이 대화만의 일과 (M97-12) -->
+										<div class="sched-scope">
+											{#if p.key !== p.base}
+												<Badge tone="accent">{$_("phoneSchedule.ownBadge")}</Badge>
+												<Button size="sm" variant="ghost" onclick={() => void unforkSchedule(p)}>{$_("phoneSchedule.unforkBtn")}</Button>
+											{:else}
+												<Badge>{$_("phoneSchedule.sharedBadge")}</Badge>
+												<Button size="sm" variant="ghost" onclick={() => void forkSchedule(p)}>{#snippet icon()}<CalendarRange />{/snippet}{$_("phoneSchedule.forkBtn")}</Button>
+											{/if}
+										</div>
+									{/if}
 									{#key scheduleReloadSeq}
 										<ScheduleCard
 											characterId={p.key}
@@ -469,7 +507,7 @@
 											proactive={conv.mode !== "phone" && chatPhone.proactive(conv.id, "cast", p.id)}
 											onproactive={conv.mode !== "phone" && plugins.on("phone") ? (on) => void chatPhone.setProactive(conv.id, "cast", p.id, on) : undefined} />
 									{/key}
-									<AppointmentsCard characterId={p.key} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
+									<AppointmentsCard characterId={p.base} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
 								</div>
 							{/if}
 						</li>
@@ -478,6 +516,7 @@
 				<CastScheduleBatchDialog
 					bind:open={batchScheduleOpen}
 					characterId={conv.characterId}
+					hostConversationId={conv.id}
 					members={activeScheduleCast}
 					ondone={() => (scheduleReloadSeq += 1)}
 				/>
@@ -1044,6 +1083,12 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.sched-scope {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
 	}
 	.sched-item-body {
 		display: flex;

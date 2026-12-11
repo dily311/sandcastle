@@ -126,9 +126,11 @@ export const commands = {
 	 */
 	generatePhoneSchedule: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ScheduleSlot_Serialize[]>("generate_phone_schedule", { characterId }, options),
 	/**  다인봇 출연진 단체 AI 일과 만들기: 세계관(메인 봇)과 선택한 출연진 설명을 한 번에 보내 일관된 주간 일과를 생성·저장한다 */
-	generateCastSchedules: (characterId: string, memberIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<CastScheduleResult_Serialize[]>("generate_cast_schedules", { characterId, memberIds }, options),
+	generateCastSchedules: (characterId: string, memberIds: string[], hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CastScheduleResult_Serialize[]>("generate_cast_schedules", { characterId, memberIds, hostConversationId }, options),
 	/**  AI가 고치기 전 일과가 남아 있는가 (5-J-5, 되돌리기 단추) */
 	phoneScheduleHasPrev: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("phone_schedule_has_prev", { characterId }, options),
+	/**  이 대화방 몫 일과가 있는 출연진 열쇠들 (`cast:<id>@<대화방 id>`, M97-12) */
+	phoneScheduleOverrides: (hostConversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("phone_schedule_overrides", { hostConversationId }, options),
 	/**  AI가 고치기 전 일과로 되돌리기 */
 	restorePhoneSchedule: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("restore_phone_schedule", { characterId }, options),
 	/**  송금 카드 받기·돌려주기 (5-K-2). status: "accepted" | "returned". 대기 중이었으면 true */

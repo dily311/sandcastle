@@ -359,6 +359,13 @@
 		"photoPreview": "사진"
 	},
 	"phoneSchedule": {
+		"sharedBadge": "모든 대화 공통",
+		"ownBadge": "이 대화만의 일과",
+		"forkBtn": "이 대화만 따로",
+		"unforkBtn": "공통 일과로 되돌리기",
+		"unforkTitle": "공통 일과로 되돌리기",
+		"unforkMsg": "이 대화에서 따로 쓰던 {name}의 일과를 지우고, 모든 대화가 함께 쓰는 공통 일과로 돌아갑니다.",
+		"unforkConfirm": "되돌리기",
 		"sleeping": "자는 중",
 		"free": "한가함",
 		"band": {

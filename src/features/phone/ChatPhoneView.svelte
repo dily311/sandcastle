@@ -30,7 +30,7 @@
 	import PhoneGroupDialog from "./PhoneGroupDialog.svelte";
 	import { isMultiBotChar, lookup, phone, wallpaperCss } from "./phone.svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
-	import { phoneSchedule, scheduleKey } from "./schedule.svelte";
+	import { phoneSchedule } from "./schedule.svelte";
 	import "./phoneUi.css";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
 	import { theme } from "$app/theme.svelte";
@@ -73,10 +73,13 @@
 			room = r;
 		});
 	});
-	// 스케줄 상태: 호스트 캐릭터·더한 캐릭터·출연진의 지금 일과를 1분마다
+	// 스케줄 상태: 호스트 캐릭터·더한 캐릭터·출연진의 지금 일과를 1분마다 (출연진은 이 대화방 몫이 있으면 그것, M97-12)
+	$effect(() => {
+		if (plugins.on("schedule")) void phoneSchedule.loadOverrides(conv.id);
+	});
 	$effect(() => {
 		if (!plugins.on("schedule")) return;
-		const keys = rows.map((r) => scheduleKey(r.look.kind, r.look.id)).filter((k): k is string => !!k);
+		const keys = rows.map((r) => phoneSchedule.keyIn(r.look.kind, r.look.id, conv.id)).filter((k): k is string => !!k);
 		if (!keys.length) return;
 		return phoneSchedule.track(keys);
 	});
@@ -298,7 +301,7 @@
 							<li>
 								<button onclick={() => void openRow(r)} oncontextmenu={(e) => rowMenu(e, r)}>
 									<Avatar name={r.look.name} src={fileSrc(r.look.avatar)} fit={r.look.avatarFit} color={r.look.color ?? undefined} size={42} />
-									<span class="main"><strong>{r.look.name}</strong><ScheduleDot characterId={scheduleKey(r.look.kind, r.look.id)} compact />{#if sub}<span class="last">{sub}</span>{/if}</span>
+									<span class="main"><strong>{r.look.name}</strong><ScheduleDot characterId={phoneSchedule.keyIn(r.look.kind, r.look.id, conv.id)} compact />{#if sub}<span class="last">{sub}</span>{/if}</span>
 								</button>
 							</li>
 						{:else}

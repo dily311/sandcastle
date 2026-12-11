@@ -1,6 +1,6 @@
 <script lang="ts">
 	import ScheduleDot from "./ScheduleDot.svelte";
-	import { phoneSchedule, scheduleKey } from "./schedule.svelte";
+	import { phoneSchedule } from "./schedule.svelte";
 	import { remoteTyping } from "./typing.svelte";
 	import { ensurePhoneOptions, phoneOptions } from "./phoneOptions.svelte";
 	import { layout } from "$app/layout.svelte";
@@ -93,7 +93,8 @@
 	const htmlOn = $derived(plugins.on("html"));
 	/** 상대의 지금 일과 (방 제목 아래 줄). 대화방 안의 폰은 그 화면이 연락처 전체를 받으므로,
 	 *  전역 폰 화면·따로 연 창에서 연 방만 (대화방 폰 상대는 전역 연락처에 없어 따로 받아야 함) */
-	const partnerKey = $derived(ch ? scheduleKey(ch.kind, ch.id) : null);
+	// 대화방 폰의 출연진은 그 대화방 몫 일과가 있으면 그것 (M97-12)
+	const partnerKey = $derived(ch ? phoneSchedule.keyIn(ch.kind, ch.id, conv.hostConversationId) : null);
 	$effect(() => {
 		if (embedded || !partnerKey || !plugins.on("schedule")) return;
 		return phoneSchedule.track([partnerKey]);

@@ -16,29 +16,35 @@
 		avatar: string | null;
 		fit: AvatarFit | null;
 		color: string | null;
+		/** 일과 열쇠 (대화 안이면 그 대화방 몫일 수 있음, M97-12). 없으면 공통 */
+		key?: string;
 	}
 
 	let {
 		open = $bindable(false),
 		characterId,
+		hostConversationId = null,
 		members,
 		ondone,
 	}: {
 		open?: boolean;
 		characterId: string;
+		/** 대화에서 열면 그 대화방: 대화방 몫 일과가 있는 사람은 그것을 새로 만듦 */
+		hostConversationId?: string | null;
 		members: BatchCastPerson[];
 		ondone?: () => void;
 	} = $props();
 
 	let selected = $state<Set<string>>(new Set());
+	const keyOf = (m: BatchCastPerson) => m.key ?? scheduleKey("cast", m.id)!;
 	let running = $state(false);
 
 	// 창이 열릴 때 출연진들의 현재 스케줄 상태를 불러오고, 일정이 없는 인물이 있으면 그들부터, 모두 있으면 전체 선택
 	$effect(() => {
 		if (!open) return;
-		const keys = members.map((m) => scheduleKey("cast", m.id)).filter((k): k is string => !!k);
+		const keys = members.map(keyOf);
 		void phoneSchedule.refresh(keys).then(() => {
-			const empty = members.filter((m) => !phoneSchedule.statuses[scheduleKey("cast", m.id)!]);
+			const empty = members.filter((m) => !phoneSchedule.statuses[keyOf(m)]);
 			selected = new Set((empty.length ? empty : members).map((m) => m.id));
 		});
 	});
@@ -53,7 +59,7 @@
 		selected = new Set(members.map((m) => m.id));
 	}
 	function selectEmpty() {
-		selected = new Set(members.filter((m) => !phoneSchedule.statuses[scheduleKey("cast", m.id)!]).map((m) => m.id));
+		selected = new Set(members.filter((m) => !phoneSchedule.statuses[keyOf(m)]).map((m) => m.id));
 	}
 
 	async function run() {
@@ -61,8 +67,8 @@
 		if (!ids.length) return;
 		running = true;
 		try {
-			const res = await call(commands.generateCastSchedules(characterId, ids), { source: "phone" });
-			const keys = res.map((r) => scheduleKey("cast", r.memberId)).filter((k): k is string => !!k);
+			const res = await call(commands.generateCastSchedules(characterId, ids, hostConversationId), { source: "phone" });
+			const keys = res.flatMap((r) => members.filter((m) => m.id === r.memberId).map(keyOf));
 			if (keys.length) await phoneSchedule.refresh(keys);
 			toasts.success($_("phoneSchedule.batchDone", { values: { count: res.length } }));
 			ondone?.();
@@ -82,7 +88,7 @@
 		</div>
 		<ul class="list">
 			{#each members as m (m.id)}
-				{@const sKey = scheduleKey("cast", m.id)!}
+				{@const sKey = keyOf(m)}
 				{@const hasSched = !!phoneSchedule.statuses[sKey]}
 				<li>
 					<label class="row">

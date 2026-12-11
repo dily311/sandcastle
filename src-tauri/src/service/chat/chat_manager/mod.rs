@@ -1308,9 +1308,14 @@ impl ChatManager {
             } else {
                 default_sched_key
             };
-            let Some(target_key) = super::schedule_edit::resolve_target_key(e.who.as_deref(), &turn_sched.participants, fallback_key) else {
+            let Some(person_key) = super::schedule_edit::resolve_target_key(e.who.as_deref(), &turn_sched.participants, fallback_key) else {
                 continue;
             };
+            // 이 대화방 몫 일과가 있으면 그것을 고친다 (M97-12)
+            let target_key = crate::db::phone::schedule_key_in(db, person_key, Some(&turn_sched.host))
+                .await
+                .unwrap_or_else(|_| person_key.to_string());
+            let target_key = target_key.as_str();
             if let Some((activity, busy, until)) = &e.now {
                 if let Some(o) = super::schedule_edit::override_of(activity, *busy, until, schedule_wm, now_ms()) {
                     if let Err(err) = crate::db::phone::set_phone_schedule_override(db, target_key, Some(&o)).await {

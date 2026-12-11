@@ -12,9 +12,33 @@ export function scheduleKey(kind: string, id: string): string | null {
 	return null;
 }
 
+/** 대화별 일과 열쇠 (M97-12): 캐릭터 출연진의 그 대화방 몫은 `cast:<id>@<대화방 id>` */
+export function overrideKey(key: string, host: string): string {
+	return `${key}@${host}`;
+}
+
 class PhoneSchedule {
 	/** 캐릭터 id → 지금 상태 (스케줄이 없으면 null, 아직 모르면 없음) */
 	statuses = $state<Record<string, ScheduleStatus | null>>({});
+	/** 대화방 id → 그 대화방 몫 일과가 있는 열쇠들 (M97-12) */
+	overrides = $state<Record<string, string[]>>({});
+
+	async loadOverrides(host: string) {
+		const keys = await call(commands.phoneScheduleOverrides(host), { source: "phone", silent: true }).catch(() => null);
+		if (keys) this.overrides = { ...this.overrides, [host]: keys };
+	}
+	/** 이 대화방에서 읽고 쓸 열쇠: 출연진에게 대화방 몫이 있으면 그것, 없으면 공통 */
+	keyIn(kind: string, id: string, host: string | null | undefined): string | null {
+		const key = scheduleKey(kind, id);
+		if (!key || kind !== "cast" || !host) return key;
+		const own = overrideKey(key, host);
+		return this.overrides[host]?.includes(own) ? own : key;
+	}
+	/** 대화방 몫을 켜고 끄기 (화면 표시만 — 저장은 부르는 쪽) */
+	markOverride(host: string, key: string, on: boolean) {
+		const cur = (this.overrides[host] ?? []).filter((k) => k !== key);
+		this.overrides = { ...this.overrides, [host]: on ? [...cur, key] : cur };
+	}
 
 	async refresh(ids: string[]) {
 		if (!ids.length) return;

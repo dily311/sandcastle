@@ -340,7 +340,7 @@ pub async fn delete_member(db: &DbPool, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// 대화방 분기: 대화방 출연진과 대화방에서 끈 캐릭터 출연진을 새 대화방으로 복사.
+/// 대화방 분기: 대화방 출연진과 대화방에서 끈 캐릭터 출연진, 대화방 몫 일과를 새 대화방으로 복사.
 /// 돌려주는 값은 (옛 id → 새 id): 딸린 폰 대화의 상대를 새 출연진으로 바꿀 때 쓴다
 pub async fn copy_room_cast(conn: &mut sqlx::SqliteConnection, src: &str, dst: &str) -> Result<std::collections::HashMap<String, String>> {
     let mut map = std::collections::HashMap::new();
@@ -380,6 +380,20 @@ pub async fn copy_room_cast(conn: &mut sqlx::SqliteConnection, src: &str, dst: &
         .await?;
         map.insert(m.id, new_id);
     }
+    // 캐릭터 출연진의 이 대화방 몫 일과(`cast:<id>@<대화방>`, M97-12)도 새 대화방 몫으로
+    let (src_tail, dst_tail) = (format!("@{src}"), format!("@{dst}"));
+    sqlx::query(
+        "INSERT OR IGNORE INTO phone_schedules (character_id, slots_json, updated_at, override_json, prev_slots_json)
+         SELECT substr(character_id, 1, length(character_id) - length(?)) || ?, slots_json, ?, override_json, prev_slots_json
+         FROM phone_schedules WHERE character_id LIKE 'cast:%' AND substr(character_id, -length(?)) = ?",
+    )
+    .bind(&src_tail)
+    .bind(&dst_tail)
+    .bind(now)
+    .bind(&src_tail)
+    .bind(&src_tail)
+    .execute(&mut *conn)
+    .await?;
     Ok(map)
 }
 

@@ -73,6 +73,8 @@ pub(super) struct TurnScheduleState {
     pub participants: Vec<super::super::schedule_edit::ParticipantSchedule>,
     pub all_people: Vec<(String, String, Vec<String>)>,
     pub other_key: Option<String>,
+    /// 대화별 일과(M97-12)를 찾을 대화방: 폰 대화면 딸린 대화방, 아니면 이 대화
+    pub host: String,
     pub is_multi: bool,
     pub schedule_wm: u32,
     pub schedule_edit_enabled: bool,
@@ -123,8 +125,9 @@ pub(super) async fn load_turn_schedule_state(
     phone_mode: bool,
 ) -> TurnScheduleState {
     let other_key = side_schedule_key(other);
+    let host = conv.host_conversation_id.clone().unwrap_or_else(|| conv.id.clone());
     let life_sched = match other_key.as_deref() {
-        Some(key) => super::super::proactive::schedule_of(app, db, key).await,
+        Some(key) => super::super::proactive::schedule_in(app, db, key, Some(&host)).await,
         None => super::super::schedule::CharSchedule::default(),
     };
     let cast = if !phone_mode && other.kind == "character" {
@@ -145,7 +148,7 @@ pub(super) async fn load_turn_schedule_state(
             let name = m.name.trim().to_string();
             let aliases = super::super::cast::asset_names(m);
             all_people.push((key.clone(), name.clone(), aliases.clone()));
-            let sched = super::super::proactive::schedule_of(app, db, &key).await;
+            let sched = super::super::proactive::schedule_in(app, db, &key, Some(&host)).await;
             if !sched.slots.is_empty() {
                 participants.push(super::super::schedule_edit::ParticipantSchedule {
                     key,
@@ -196,6 +199,7 @@ pub(super) async fn load_turn_schedule_state(
         participants,
         all_people,
         other_key,
+        host,
         is_multi,
         schedule_wm,
         schedule_edit_enabled,
@@ -1326,6 +1330,7 @@ mod phone_status_tests {
             }],
             all_people: vec![],
             other_key: Some("c1".into()),
+            host: "conv".into(),
             is_multi: false,
             schedule_wm: 0,
             schedule_edit_enabled: false,

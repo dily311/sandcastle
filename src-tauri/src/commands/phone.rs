@@ -349,7 +349,8 @@ pub async fn generate_phone_schedule(
     use crate::models::ai_service::{ChatOptions, PromptMessage, PromptMessageItem, PromptRole, PromptSource};
     use crate::service::ai::StructuredRequest;
     crate::sys::plugins::require(&app, crate::sys::plugins::id::SCHEDULE)?;
-    let (name, description) = if let Some(cast_id) = character_id.strip_prefix("cast:") {
+    // 대화방 몫 열쇠(`cast:<id>@<대화방>`, M97-12)도 같은 사람
+    let (name, description) = if let Some(cast_id) = phone::schedule_base_key(&character_id).strip_prefix("cast:") {
         let m = crate::db::cast::get_cast_member(&state.db, cast_id)
             .await
             .map_err(|_| AppError::not_found("출연진을 찾을 수 없습니다"))?;
@@ -412,6 +413,7 @@ pub struct CastScheduleResult {
 /// 다인봇 출연진 단체 AI 일과 만들기: 세계관(메인 봇)과 선택한 출연진 설명을 한 번에 보내 일관된 주간 일과를 생성·저장한다
 #[tauri::command]
 #[specta::specta]
+#[allow(clippy::too_many_arguments)]
 pub async fn generate_cast_schedules(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -420,6 +422,7 @@ pub async fn generate_cast_schedules(
     ai: State<'_, Arc<crate::service::ai::AiService>>,
     character_id: String,
     member_ids: Vec<String>,
+    host_conversation_id: Option<String>,
 ) -> Result<Vec<CastScheduleResult>> {
     use crate::models::ai_service::{ChatOptions, PromptMessage, PromptMessageItem, PromptRole, PromptSource};
     use crate::service::ai::StructuredRequest;
@@ -489,7 +492,8 @@ pub async fn generate_cast_schedules(
 
     let mut out = Vec::new();
     for (mid, slots) in parsed {
-        let key = format!("cast:{mid}");
+        // 대화에서 만들면 그 대화방 몫 일과가 있는 사람은 그것에 (M97-12)
+        let key = phone::schedule_key_in(&state.db, &format!("cast:{mid}"), host_conversation_id.as_deref()).await?;
         let existing = phone::get_phone_schedules(&state.db, &key).await.unwrap_or_default();
         if existing.is_empty() {
             phone::upsert_phone_schedules(&state.db, &key, &slots).await?;
@@ -500,6 +504,13 @@ pub async fn generate_cast_schedules(
         out.push(CastScheduleResult { member_id: mid, name, slots });
     }
     Ok(out)
+}
+
+/// 이 대화방 몫 일과가 있는 출연진 열쇠들 (`cast:<id>@<대화방 id>`, M97-12)
+#[tauri::command]
+#[specta::specta]
+pub async fn phone_schedule_overrides(state: State<'_, AppState>, host_conversation_id: String) -> Result<Vec<String>> {
+    Ok(phone::list_schedule_overrides(&state.db, &host_conversation_id).await?)
 }
 
 /// AI가 고치기 전 일과가 남아 있는가 (5-J-5, 되돌리기 단추)

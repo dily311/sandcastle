@@ -359,6 +359,13 @@
 		"photoPreview": "Photo"
 	},
 	"phoneSchedule": {
+		"sharedBadge": "Shared by all chats",
+		"ownBadge": "This chat only",
+		"forkBtn": "Separate for this chat",
+		"unforkBtn": "Back to shared schedule",
+		"unforkTitle": "Back to shared schedule",
+		"unforkMsg": "Delete {name}'s schedule used only in this chat and go back to the shared schedule all chats use.",
+		"unforkConfirm": "Revert",
 		"sleeping": "Sleeping",
 		"free": "Free",
 		"band": {

@@ -48,6 +48,11 @@ pub async fn schedule_of(app: &AppHandle, db: &crate::db::conn::DbPool, characte
         over: phone::get_phone_schedule_override(db, character_id).await.ok().flatten(),
     }
 }
+/// 대화방(`host`)에서 본 일과: 그 대화방 몫(M97-12)이 있으면 그것, 없으면 공통
+pub async fn schedule_in(app: &AppHandle, db: &crate::db::conn::DbPool, key: &str, host: Option<&str>) -> schedule::CharSchedule {
+    let key = phone::schedule_key_in(db, key, host).await.unwrap_or_else(|_| key.to_string());
+    schedule_of(app, db, &key).await
+}
 pub const CHECK_MINUTES: u32 = 15;
 const MIN_GAP_MS: i64 = 2 * 3600 * 1000;
 const PER_CHARACTER_DAILY: i64 = 3;
@@ -364,6 +369,8 @@ struct Link {
     unanswered: bool,
     /// 일과·하루 수 열쇠: 캐릭터 id 또는 `cast:<출연진 id>`
     key: String,
+    /// 일과를 읽을 대화방 (대화방 폰만, M97-12)
+    host: Option<String>,
     talkativeness: i64,
     last_at: Option<i64>,
     mark: Mark,
@@ -386,6 +393,7 @@ async fn links(db: &crate::db::conn::DbPool) -> Result<Vec<Link>, AppError> {
             conv_id,
             unanswered,
             key: l.contact_id.clone(),
+            host: None,
             talkativeness: l.talkativeness,
             last_at: l.last_proactive_at,
             mark: Mark::Global {
@@ -404,6 +412,7 @@ async fn links(db: &crate::db::conn::DbPool) -> Result<Vec<Link>, AppError> {
             conv_id: h.conversation_id,
             unanswered: h.unanswered,
             key,
+            host: Some(h.host_conversation_id),
             talkativeness: h.talkativeness,
             last_at: h.last_proactive_at,
             mark: Mark::Hosted,
@@ -554,7 +563,7 @@ async fn plan_on_leave(app: &AppHandle) -> Result<(), AppError> {
         if super::chat_task::active_task_of(app, &l.conv_id).await?.is_some() {
             continue;
         }
-        let sc = schedule_of(app, db, &l.key).await;
+        let sc = schedule_in(app, db, &l.key, l.host.as_deref()).await;
         let plan = PlanLink {
             slots: sc.slots,
             over: sc.over,
@@ -628,7 +637,7 @@ async fn check(app: &AppHandle, window: u32) -> Result<(), AppError> {
     cands.sort_by(|a, b| a.0.total_cmp(&b.0));
 
     for (_, roll, l) in cands {
-        let st = schedule_of(app, db, &l.key).await.status(wm, now);
+        let st = schedule_in(app, db, &l.key, l.host.as_deref()).await.status(wm, now);
         let c = Candidate {
             rate: schedule::proactive_rate(st.busy, st.sleep, l.talkativeness.clamp(0, 100) as u8),
             last_at: l.last_at,

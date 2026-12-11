@@ -419,3 +419,70 @@ async fn global_sns_memory_is_only_for_global_phone() {
     assert!(!include_global_sns(MemoryScope::PhoneMsg, &r), "대화방 폰은 안 씀");
     assert!(!include_global_sns(MemoryScope::Chat, std::slice::from_ref(&room.id)), "일반 대화는 안 씀");
 }
+
+/// 대화별 일과 (M97-12): 캐릭터 출연진은 대화방 몫이 있으면 그것, 없으면 공통. 분기하면 따라가고 대화방·출연진을 지우면 같이 지워진다
+#[tokio::test]
+async fn cast_schedule_can_differ_per_conversation() {
+    use crate::service::chat::schedule::ScheduleSlot;
+    let (_dir, _base, db) = app_db().await;
+    character(&db, "sera", "Sera").await;
+    let host = create_conversation(&db, conv("sera", "chat", None, None)).await.unwrap();
+    let other = create_conversation(&db, conv("sera", "chat", None, None)).await.unwrap();
+    let yuna = crate::service::chat::cast::upsert_member(
+        &db,
+        CastMemberInput {
+            id: None,
+            character_id: Some("sera".into()),
+            conversation_id: None,
+            name: "Yuna".into(),
+            description: String::new(),
+            avatar: None,
+            avatar_fit: None,
+            color: None,
+            status: String::new(),
+            always_active: false,
+            keys: vec![],
+            aliases: vec![],
+            enabled: true,
+        },
+    )
+    .await
+    .unwrap();
+    let slot = |activity: &str| ScheduleSlot {
+        days: vec![1],
+        start: "09:00".into(),
+        end: "18:00".into(),
+        activity: activity.into(),
+        busy: 50,
+        sleep: false,
+    };
+    let base = format!("cast:{}", yuna.id);
+    phone::upsert_phone_schedules(&db, &base, &[slot("공통")]).await.unwrap();
+    // 대화방 몫이 없으면 공통
+    assert_eq!(phone::schedule_key_in(&db, &base, Some(&host.id)).await.unwrap(), base);
+    let own = phone::schedule_override_key(&base, &host.id);
+    phone::upsert_phone_schedules(&db, &own, &[slot("이 대화")]).await.unwrap();
+    assert_eq!(phone::schedule_key_in(&db, &base, Some(&host.id)).await.unwrap(), own);
+    assert_eq!(phone::schedule_key_in(&db, &base, Some(&other.id)).await.unwrap(), base, "다른 대화는 공통");
+    assert_eq!(phone::schedule_key_in(&db, &base, None).await.unwrap(), base);
+    assert_eq!(phone::schedule_base_key(&own), base);
+    assert_eq!(phone::list_schedule_overrides(&db, &host.id).await.unwrap(), vec![own.clone()]);
+    assert!(phone::list_schedule_overrides(&db, &other.id).await.unwrap().is_empty());
+
+    // 분기하면 새 대화방 몫으로 복사
+    let new_host = super::chat_ui::copy_conversation(&db, &host.id, "branch", None).await.unwrap();
+    crate::service::chat::cast::copy_room_cast(&mut db.acquire().await.unwrap(), &host.id, &new_host)
+        .await
+        .unwrap();
+    let copied = phone::schedule_override_key(&base, &new_host);
+    assert_eq!(phone::get_phone_schedules(&db, &copied).await.unwrap(), vec![slot("이 대화")]);
+
+    // 대화방을 지우면 그 몫만 지워짐
+    super::conversation::delete_conversation(&db, &host.id).await.unwrap();
+    assert!(phone::get_phone_schedules(&db, &own).await.unwrap().is_empty());
+    assert_eq!(phone::get_phone_schedules(&db, &base).await.unwrap(), vec![slot("공통")]);
+    // 출연진을 지우면 공통과 남은 대화방 몫 모두
+    crate::service::chat::cast::delete_member(&db, &yuna.id).await.unwrap();
+    assert!(phone::get_phone_schedules(&db, &copied).await.unwrap().is_empty());
+    assert!(phone::get_phone_schedules(&db, &base).await.unwrap().is_empty());
+}

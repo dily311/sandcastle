@@ -236,7 +236,7 @@ pub async fn try_defer(app: &AppHandle, conversation_id: &str, text: &str, attac
         "cast" => format!("cast:{}", other.id),
         _ => return Ok(None),
     };
-    let sched = proactive::schedule_of(app, db, &sched_key).await;
+    let sched = proactive::schedule_in(app, db, &sched_key, conv.host_conversation_id.as_deref()).await;
     let Some(life) = phone_life::load(db, true, (&me.kind, &me.id), (&other.kind, &other.id), sched, 0).await else {
         return Ok(None);
     };

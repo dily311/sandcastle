@@ -93,6 +93,42 @@ pub async fn set_proactive(pool: &SqlitePool, owner: Who<'_>, contact: Who<'_>, 
     Ok(r.rows_affected() > 0)
 }
 
+/// 대화별 일과 (M97-12): 캐릭터 출연진(`cast:<id>`)의 그 대화방 몫은 `cast:<id>@<대화방 id>` 열쇠의 행. 없으면 공통 일과를 쓴다
+pub fn schedule_override_key(key: &str, host: &str) -> String {
+    format!("{key}@{host}")
+}
+
+/// 열쇠에서 대화방 몫 표시(`@대화방 id`)를 뗀 공통 열쇠
+pub fn schedule_base_key(key: &str) -> &str {
+    key.split_once('@').map_or(key, |(base, _)| base)
+}
+
+/// 일과를 읽고 쓸 열쇠: 대화방(`host`) 몫이 있으면 그것, 없으면 공통 열쇠. 출연진만 대화방 몫을 둔다
+pub async fn schedule_key_in(pool: &SqlitePool, key: &str, host: Option<&str>) -> Result<String, Error> {
+    let Some(host) = host.filter(|h| !h.is_empty()) else {
+        return Ok(key.to_string());
+    };
+    if !key.starts_with("cast:") || key.contains('@') {
+        return Ok(key.to_string());
+    }
+    let own = schedule_override_key(key, host);
+    let hit: Option<i64> = sqlx::query_scalar("SELECT 1 FROM phone_schedules WHERE character_id = ?")
+        .bind(&own)
+        .fetch_optional(pool)
+        .await?;
+    Ok(if hit.is_some() { own } else { key.to_string() })
+}
+
+/// 이 대화방 몫 일과가 있는 열쇠들 (`cast:<id>@<host>`)
+pub async fn list_schedule_overrides(pool: &SqlitePool, host: &str) -> Result<Vec<String>, Error> {
+    let tail = format!("@{host}");
+    sqlx::query_scalar("SELECT character_id FROM phone_schedules WHERE character_id LIKE 'cast:%' AND substr(character_id, -length(?)) = ?")
+        .bind(&tail)
+        .bind(&tail)
+        .fetch_all(pool)
+        .await
+}
+
 /// 캐릭터의 스케줄 칸 (없으면 빈 목록)
 pub async fn get_phone_schedules(pool: &SqlitePool, character_id: &str) -> Result<Vec<crate::service::chat::schedule::ScheduleSlot>, Error> {
     let raw: Option<String> = sqlx::query_scalar("SELECT slots_json FROM phone_schedules WHERE character_id = ?")
@@ -173,6 +209,8 @@ pub async fn set_last_proactive_at(pool: &SqlitePool, owner: Who<'_>, contact: W
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct HostedProactiveRow {
     pub conversation_id: String,
+    /// 이 폰 대화가 딸린 대화방 (대화별 일과를 찾을 때, M97-12)
+    pub host_conversation_id: String,
     /// character | cast
     pub contact_kind: String,
     pub contact_id: String,
@@ -185,7 +223,7 @@ pub struct HostedProactiveRow {
 
 pub async fn get_hosted_proactive(pool: &SqlitePool) -> Result<Vec<HostedProactiveRow>, Error> {
     sqlx::query_as(
-        "SELECT c.id AS conversation_id,
+        "SELECT c.id AS conversation_id, c.host_conversation_id AS host_conversation_id,
                 COALESCE(json_extract(c.meta, '$.phone.contact.kind'), 'character') AS contact_kind,
                 COALESCE(json_extract(c.meta, '$.phone.contact.id'), c.character_id) AS contact_id,
                 CASE WHEN json_extract(c.meta, '$.phone.contact.kind') = 'cast' THEN 50 ELSE COALESCE(ch.talkativeness, 50) END AS talkativeness,
