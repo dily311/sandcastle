@@ -290,7 +290,7 @@
 
 	<section class="reader">
 		{#if statusOn && conv}
-			<StatusStickers blocks={statusBlocks} ownerId={conv.characterId} names={statusNames} />
+			<StatusStickers selected={selectedPinKeys} blocks={statusBlocks} ownerId={conv.characterId} names={statusNames} />
 		{/if}
 		<div class="scroll sc-chat-scroll" bind:this={scroller} {onscroll}>
 			{#if !session || session.loading}

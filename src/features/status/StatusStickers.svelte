@@ -13,12 +13,13 @@
 
 	interface Props {
 		blocks: Block[];
+		selected: ReadonlySet<string>;
 		/** 스티커 주인 (캐릭터 id): 같은 상태창이라도 캐릭터마다 따로 */
 		ownerId: string;
 		/** 정규식 출처(status:<id>) → 정규식 이름 */
 		names?: Record<string, string>;
 	}
-	let { blocks, ownerId, names = {} }: Props = $props();
+	let { blocks, selected, ownerId, names = {} }: Props = $props();
 
 	/** 이만큼 움직이면 누른 게 아니라 끈 것 */
 	const DRAG_SLOP = 6;
@@ -30,7 +31,7 @@
 	let vh = $state(typeof window !== "undefined" ? window.innerHeight : 800);
 
 	const stickers = $derived(
-		stickerGroups(blocks).map((g, index) => ({
+		stickerGroups(blocks, selected).map((g, index) => ({
 			...g,
 			index,
 			id: stickerId(ownerId, g.key),

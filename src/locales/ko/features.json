@@ -353,7 +353,7 @@
 		"winSingle": "상태",
 		"collapse": "접기",
 		"dockToPanel": "사이드 패널에 고정",
-		"emptyHint": "상태창 정규식을 선택하면 가장 최근 결과가 여기에 표시됩니다",
+		"emptyHint": "아직 표시할 결과가 없습니다. 이 상태창이 대화에 나오면 여기에 표시됩니다.",
 		"templateName": "상태창 틀",
 		"stickerEdit": "스티커 바꾸기",
 		"stickerEditTitle": "스티커 바꾸기 · {name}",

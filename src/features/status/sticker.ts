@@ -23,15 +23,18 @@ export function stickerKeyOf(b: Block): string {
 	return b.kind === "html" && isStatusPin(b) ? pinKey(b) : TEMPLATE_KEY;
 }
 
-/** 상태창 출처마다 스티커 하나 (나온 순서대로). 표시할 상태창이 없으면 스티커도 없다. */
-export function stickerGroups(blocks: readonly Block[]): StickerGroup[] {
+/** 고정한 출처는 결과가 없어도 선택 순서를 지킨다. 틀이 있으면 항상 맨 앞이다. */
+export function stickerGroups(blocks: readonly Block[], selected?: ReadonlySet<string>): StickerGroup[] {
 	const byKey = new Map<string, Block[]>();
+	if (selected?.size) {
+		if (blocks.some((b) => stickerKeyOf(b) === TEMPLATE_KEY)) byKey.set(TEMPLATE_KEY, []);
+		for (const key of selected) byKey.set(key, []);
+	}
 	for (const b of blocks) {
 		const k = stickerKeyOf(b);
 		if (!byKey.has(k)) byKey.set(k, []);
 		byKey.get(k)!.push(b);
 	}
-	if (!byKey.size) return [];
 	return [...byKey.entries()].map(([key, blocks]) => ({ key, blocks }));
 }
 

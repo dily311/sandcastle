@@ -353,7 +353,7 @@
 		"winSingle": "Status",
 		"collapse": "Collapse",
 		"dockToPanel": "Dock to side panel",
-		"emptyHint": "Select a status window regex to display its latest output here",
+		"emptyHint": "No result yet. This status window will update when it appears in the conversation.",
 		"templateName": "Status template",
 		"stickerEdit": "Change sticker",
 		"stickerEditTitle": "Change sticker · {name}",

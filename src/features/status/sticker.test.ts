@@ -16,6 +16,15 @@ describe("상태창 스티커", () => {
 		expect(stickerGroups([])).toEqual([]);
 	});
 
+	it("고정한 출처는 결과가 없어도 자리를 유지하고 결과가 생겨도 중복되지 않는다", () => {
+		const selected = new Set(["status:r2", "status:r1"]);
+		expect(stickerGroups([], selected)).toEqual([{ key: "status:r2", blocks: [] }, { key: "status:r1", blocks: [] }]);
+		const block = pinned("status:r1", "HP");
+		expect(stickerGroups([block], selected)[1]).toEqual({ key: "status:r1", blocks: [block] });
+		selected.delete("status:r2");
+		expect(stickerGroups([], selected)).toEqual([{ key: "status:r1", blocks: [] }]);
+	});
+
 	it("저장 키는 캐릭터마다 따로", () => {
 		expect(stickerId("c1", "status")).not.toBe(stickerId("c2", "status"));
 	});

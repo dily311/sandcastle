@@ -652,7 +652,7 @@
 
 		<!-- 상태창 스티커 (사용자 요청): 데스크톱·좁은 화면 모두 끌어 옮기는 스티커, 누르면 펼침 -->
 		{#if statusBlockOn && conv}
-			<StatusStickers blocks={statusBlocks} ownerId={conv.characterId} names={statusNames} />
+			<StatusStickers selected={selectedPinKeys} blocks={statusBlocks} ownerId={conv.characterId} names={statusNames} />
 		{/if}
 		<!-- svelte-ignore a11y_no_static_element_interactions (글 고르기 끝 감지) -->
 		<div class="scroll sc-chat-scroll" bind:this={scroller} {onscroll}>
