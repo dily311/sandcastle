@@ -5684,6 +5684,46 @@ export type PanicEntry_Serialize = {
 	location: string | null,
 };
 
+/**  종류와 세기 한 쌍 (캐릭터별 값이 기본값을 덮는다) */
+export type ParticleChoice = ParticleChoice_Serialize | ParticleChoice_Deserialize;
+
+/**  종류와 세기 한 쌍 (캐릭터별 값이 기본값을 덮는다) */
+export type ParticleChoice_Deserialize = {
+	kind?: ParticleKind,
+	intensity?: ParticleIntensity,
+};
+
+/**  종류와 세기 한 쌍 (캐릭터별 값이 기본값을 덮는다) */
+export type ParticleChoice_Serialize = {
+	kind: ParticleKind,
+	intensity: ParticleIntensity,
+};
+
+/**  파티클 세기 */
+export type ParticleIntensity = "light" | "normal" | "heavy";
+
+/**  파티클 종류 (`season`은 날짜만 보고 화면이 고른다 — 실제 날씨는 쓰지 않음) */
+export type ParticleKind = "off" | "season" | "rain" | "snow" | "petals" | "leaves" | "fireflies" | "meteors";
+
+/**  파티클 설정. 기본은 꺼짐 */
+export type ParticleSetting = ParticleSetting_Serialize | ParticleSetting_Deserialize;
+
+/**  파티클 설정. 기본은 꺼짐 */
+export type ParticleSetting_Deserialize = {
+	/**  모든 캐릭터의 기본값 */
+	default?: ParticleChoice_Deserialize,
+	/**  캐릭터 id별로 따로 고른 값 */
+	byCharacter?: { [key in string]: ParticleChoice_Deserialize },
+};
+
+/**  파티클 설정. 기본은 꺼짐 */
+export type ParticleSetting_Serialize = {
+	/**  모든 캐릭터의 기본값 */
+	default: ParticleChoice_Serialize,
+	/**  캐릭터 id별로 따로 고른 값 */
+	byCharacter: { [key in string]: ParticleChoice_Serialize },
+};
+
 /**  아직 보이지 않은 미리 쓴 선톡 (5-A-6-6): 화면의 "예약됨" */
 export type PendingProactive = PendingProactive_Serialize | PendingProactive_Deserialize;
 
@@ -8925,42 +8965,4 @@ export type WorldInfoSetting_Serialize = {
 	scanDepth: number,
 	/**  발동된 월드인포 항목의 내용에서 추가 키워드를 재귀 탐색할 최대 깊이 (0 = 재귀 없음, 1~10) */
 	maxRecursionDepth: number,
-};
-
-/**  파티클 종류 (`season`은 날짜만 보고 화면이 고른다 — 실제 날씨는 쓰지 않음) */
-export type ParticleKind = "off" | "season" | "rain" | "snow" | "petals" | "leaves" | "fireflies" | "meteors";
-
-/**  파티클 세기 */
-export type ParticleIntensity = "light" | "normal" | "heavy";
-
-export type ParticleChoice = ParticleChoice_Serialize | ParticleChoice_Deserialize;
-
-/**  종류와 세기 한 쌍 (캐릭터별 값이 기본값을 덮는다) */
-export type ParticleChoice_Deserialize = {
-	kind?: ParticleKind,
-	intensity?: ParticleIntensity,
-};
-
-/**  종류와 세기 한 쌍 (캐릭터별 값이 기본값을 덮는다) */
-export type ParticleChoice_Serialize = {
-	kind: ParticleKind,
-	intensity: ParticleIntensity,
-};
-
-export type ParticleSetting = ParticleSetting_Serialize | ParticleSetting_Deserialize;
-
-/**  파티클 설정. 기본은 꺼짐 */
-export type ParticleSetting_Deserialize = {
-	/**  모든 캐릭터의 기본값 */
-	default?: ParticleChoice_Deserialize,
-	/**  캐릭터 id별로 따로 고른 값 */
-	byCharacter?: { [key in string]: ParticleChoice_Deserialize },
-};
-
-/**  파티클 설정. 기본은 꺼짐 */
-export type ParticleSetting_Serialize = {
-	/**  모든 캐릭터의 기본값 */
-	default: ParticleChoice_Serialize,
-	/**  캐릭터 id별로 따로 고른 값 */
-	byCharacter: { [key in string]: ParticleChoice_Serialize },
 };
