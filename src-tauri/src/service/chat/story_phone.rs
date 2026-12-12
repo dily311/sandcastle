@@ -71,7 +71,7 @@ fn resolve<'a>(contacts: &'a [Invitee], name: Option<&str>, primary: &str) -> Op
 }
 
 fn private(room: &Conversation) -> bool {
-    room.read_mode || room.meta.as_ref().is_some_and(|m| m["memoryPrivate"] == true || m["memoryOff"] == true)
+    room.read_mode || room.meta.as_ref().is_some_and(|m| m["memoryOff"] == true)
 }
 
 /// Check every destination before creating a room. Unresolved/blocked texts remain in the story.
@@ -80,15 +80,7 @@ pub(super) async fn address(db: &mut SqliteConnection, host: &Conversation, pers
         return Ok(vec![]);
     }
     let current = conversation::get_conversation(&mut *db, &host.id).await?;
-    if current.mode != "chat"
-        || current.persona_id != host.persona_id
-        || current.character_id != host.character_id
-        || private(&current)
-        || sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM timeline_policy_pending WHERE id=?)")
-            .bind(&host.id)
-            .fetch_one(&mut *db)
-            .await?
-    {
+    if current.mode != "chat" || current.persona_id != host.persona_id || current.character_id != host.character_id || private(&current) {
         return Ok(vec![]);
     }
     let people = contacts(db, &current).await?;

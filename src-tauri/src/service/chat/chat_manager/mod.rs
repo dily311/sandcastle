@@ -838,7 +838,12 @@ impl ChatManager {
         // A transition is a normal host turn with no synthetic user message. Do not
         // immediately bounce back into the messenger or replay a previously delivered text.
         let previous = target.as_ref().or(continue_of.as_ref()).and_then(|m| m.meta.as_ref());
-        let meeting_turn = meeting.is_some() || target.is_some() && previous.is_some_and(|m| m.pointer("/info/meeting").is_some());
+        // The phone room the user met from. A regenerated meeting reply keeps the same source.
+        let meeting_from = meeting.as_ref().map(|(from, _)| from.clone()).or_else(|| {
+            target.as_ref()?;
+            previous?.pointer("/info/meeting").and_then(Value::as_str).map(str::to_owned)
+        });
+        let meeting_turn = meeting_from.is_some();
         let already_sent = previous.is_some_and(|m| m.get("phoneDeliveries").is_some());
         let scene = scene.filter(|_| !voice_call && !proactive && !meeting_turn && !already_sent);
         if let Some(mode) = &scene {
@@ -1085,8 +1090,24 @@ impl ChatManager {
             });
         }
 
-        if meeting_turn {
-            super::scene::apply_meeting(&mut context, &preset_prompts);
+        if let Some(from) = &meeting_from {
+            // Always carry the exchange from the room they met from, whatever the link settings are.
+            let exchange = match get_conversation(db, from).await {
+                Ok(room) if room.host_conversation_id.as_deref() == Some(conversation_id) => super::link::block_for(
+                    db,
+                    &room,
+                    super::scene::MEETING_RECENT,
+                    super::scene::MEETING_BUDGET,
+                    false,
+                    None,
+                    &preset_prompts,
+                )
+                .await
+                .ok()
+                .flatten(),
+                _ => None,
+            };
+            super::scene::apply_meeting(&mut context, exchange.map(|b| b.text), &preset_prompts);
         }
 
         // 새 입력은 위에서 이미 저장됨 — 프롬프트용 정규식만 적용한다
@@ -1341,8 +1362,8 @@ impl ChatManager {
                 info["sceneSuggestion"] = json!({"action": "meet", "conversationId": destination});
             }
         }
-        if meeting_turn {
-            info["meeting"] = json!(true);
+        if let Some(from) = &meeting_from {
+            info["meeting"] = json!(from);
         }
         if voice_call {
             info["voiceCall"] = json!(true);

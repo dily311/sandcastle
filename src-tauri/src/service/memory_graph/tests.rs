@@ -3736,28 +3736,7 @@ async fn timeline_knowledge_cut_is_half_open_and_private() {
     assert_eq!(intervals(first.id).await, vec![(2, None)]);
     let second = timeline::fork(&db, "phone1", Some("m-five"), "second").await.unwrap();
     assert_eq!(intervals(second.host_conversation_id.unwrap()).await, vec![(2, Some(3)), (3, None)]);
-    sqlx::query("UPDATE conversations SET meta=json_set(meta,'$.memoryPrivate',json('true')) WHERE id='phone1'")
-        .execute(&db)
-        .await
-        .unwrap();
-    assert!(!timeline::policy_pending(&db, "phone1").await.unwrap());
-    assert!(link::related_ids(&db, "phone1").await.is_empty());
-    sqlx::query("UPDATE timeline_policies SET private_rooms='[]' WHERE id='conv1'")
-        .execute(&db)
-        .await
-        .unwrap();
-    assert!(timeline::policy_pending(&db, "phone1").await.unwrap());
-    sqlx::query("UPDATE conversations SET meta=json_remove(meta,'$.memoryPrivate') WHERE id='phone1'")
-        .execute(&db)
-        .await
-        .unwrap();
     assert_eq!(link::related_ids(&db, "phone1").await, vec!["conv1"]);
-    sqlx::query("UPDATE conversation_timelines SET policy_version='later' WHERE id='conv1'")
-        .execute(&db)
-        .await
-        .unwrap();
-    assert!(timeline::policy_pending(&db, "phone1").await.unwrap());
-    assert!(link::related_ids(&db, "phone1").await.is_empty());
     sqlx::query("UPDATE messages SET content='changed' WHERE id='m-five'")
         .execute(&db)
         .await

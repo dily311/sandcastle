@@ -19,7 +19,7 @@ function tray(ongift?: () => void) {
 	render(PhonePlusTray, {
 		convId: "room", busy: false, impersonating: false, silent: false, draft: "",
 		onclose, onopensticker, ongift, onpickimages: noop, ontoggleimpersonate: noop,
-		onnudge: noop, onopentransfer: noop, ontogglesilent: noop, onopenqr: noop,
+		onopentransfer: noop, ontogglesilent: noop, onopenqr: noop,
 		onghostpress: noop, onghostundo: noop, onpeek: noop,
 	});
 	return { onclose, onopensticker };

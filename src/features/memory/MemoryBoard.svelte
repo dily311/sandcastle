@@ -42,7 +42,6 @@
 	const contexts = $derived(library.conversations.filter(c => c.id === root || c.hostConversationId === root));
 	let selected = $state("");
 	const target = $derived(contexts.find(c => c.id === selected)?.id ?? conversationId);
-	let pending = $state(false);
 	let loadVersion = 0;
 	const columns = $derived(groupBySubject(nodes));
 
@@ -96,13 +95,9 @@
 	/** 목록 필터와 상관없이 이 대화와 이어진 대화(대화방 폰 ↔ 호스트)의 기억 전부 */
 	async function load() {
 		const version = ++loadVersion;
-		const [next, status] = await Promise.all([
-			call(commands.listMemoryGraphNodes(target, null, null), { ...src, silent: true }).catch(() => [] as MemoryNode[]),
-			call(commands.timelinePhone(target, null), { ...src, silent: true }).catch(() => null),
-		]);
+		const next = await call(commands.listMemoryGraphNodes(target, null, null), { ...src, silent: true }).catch(() => [] as MemoryNode[]);
 		if (version !== loadVersion) return;
 		nodes = next;
-		pending = (status as { policyPending?: boolean } | null)?.policyPending === true;
 		loaded = true;
 	}
 	async function refreshBoth() {
@@ -279,7 +274,6 @@
 			<IconButton size="sm" label={$_("extraTools.mgBoardCloseAria")} onclick={onclose}><X /></IconButton>
 		</div>
 	</header>
-	{#if pending}<p class="hint" role="status">{$_("storyTimeline.pending")}</p>{/if}
 
 	{#if view === "entities"}
 		<div class="entities">

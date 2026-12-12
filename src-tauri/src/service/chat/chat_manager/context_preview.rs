@@ -368,7 +368,7 @@ pub(super) async fn enrich_shared_context(
             })
             .unwrap_or((10, 10, false, false));
         // SNS ↔ 메신저 (M48-12): 폰 대화면 상대의 최근 SNS 활동을 대화 기록 바로 앞에 (AI 호출 없음)
-        if sns_link && !crate::service::timeline::policy_pending(db, &conv.id).await.unwrap_or(true) {
+        if sns_link {
             let me = context.user_name.clone().unwrap_or_default();
             let them = context.char_name.clone().unwrap_or_default();
             if let Some(block) = crate::service::sns_link::messenger_block(db, conv, &me, &them, preset_prompts).await {
@@ -492,7 +492,7 @@ pub(super) async fn enrich_context(
     }
 
     let scene = if app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::PHONE)) {
-        super::super::scene::Mode::for_room(db, conv).await
+        super::super::scene::Mode::for_room(conv)
     } else {
         None
     };

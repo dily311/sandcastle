@@ -704,7 +704,7 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 	},
 	export_game_session: () => 0,
 	copy_game_to_character: () => ({ character: characters[0], bookId: "b", conversation: null }),
-	timeline_phone: ({ active }) => ({ active: !!active, policyPending: false }),
+	timeline_phone: ({ active }) => ({ active: !!active }),
 	timeline_transition: () => null,
 	branch_conversation: ({ id, messageId }) => {
 		const src = conv(id);

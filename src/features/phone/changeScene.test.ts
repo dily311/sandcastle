@@ -75,7 +75,7 @@ function showOffer(action: string, from = phone, to = host) {
 
 it("AI 제안을 눌러도 직접 확정하기 전에는 이동하지 않는다", async () => {
 	const session = showOffer("meet");
-	await fireEvent.click(screen.getByRole("button", { name: /만나서 이어가기/ }));
+	await fireEvent.click(screen.getByRole("button", { name: /AI 제안/ }));
 	const button = await screen.findByRole("button", { name: "장면 전환" });
 	expect(mocks.phone.meetRequest).toBeNull();
 	expect(mocks.open).not.toHaveBeenCalled();
@@ -93,11 +93,13 @@ it("제안을 닫으면 응답을 요청하지 않는다", async () => {
 	expect(mocks.open).not.toHaveBeenCalled();
 });
 
-it("일반 대화 복귀 제안은 화면만 연다", async () => {
+it("함께 있다는 제안도 같은 대화 전환 확인을 거친다", async () => {
 	showOffer("back");
-	await fireEvent.click(screen.getByRole("button", { name: /일반 대화로 돌아가기/ }));
-	expect(mocks.open).toHaveBeenCalledWith(host);
-	expect(mocks.phone.meetRequest).toBeNull();
+	await fireEvent.click(screen.getByRole("button", { name: /AI 제안/ }));
+	expect(mocks.open).not.toHaveBeenCalled();
+	await fireEvent.click(await screen.findByRole("button", { name: "장면 전환" }));
+	await waitFor(() => expect(mocks.open).toHaveBeenCalledWith(host));
+	expect(mocks.phone.meetRequest).toEqual({ hostId: host.id, phoneId: phone.id });
 });
 
 it("제안 방향이 맞지 않으면 표시하지 않는다", () => {

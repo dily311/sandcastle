@@ -1,7 +1,7 @@
 <script lang="ts">
 	// 폰 대화방 하단 '+' 액션 트레이 (감사 A-01: PhoneRoom.svelte에서 책임 분리)
 	import { _ } from "svelte-i18n";
-	import { Banknote, Eye, EyeOff, Gift, ImagePlus, MessageCirclePlus, PenLine, Smile, Square, Undo2, UserRoundPen, Zap } from "@lucide/svelte";
+	import { Banknote, Eye, EyeOff, Gift, ImagePlus, PenLine, Smile, Square, Undo2, UserRoundPen, Zap } from "@lucide/svelte";
 	import { ghost } from "$features/ghost/ghost.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { phone } from "./phone.svelte";
@@ -14,7 +14,6 @@
 		draft,
 		onpickimages,
 		ontoggleimpersonate,
-		onnudge,
 		onopensticker,
 		ongift,
 		onopentransfer,
@@ -32,7 +31,6 @@
 		draft: string;
 		onpickimages: () => void;
 		ontoggleimpersonate: () => void;
-		onnudge: () => void;
 		onopensticker: () => void;
 		ongift?: () => void;
 		onopentransfer: () => void;
@@ -46,10 +44,6 @@
 </script>
 
 <div class="plus-tray" role="menu" aria-label={$_("finalPolish.phoneTrayAria")}>
-	<button type="button" class="tray-btn" disabled={busy} onclick={() => (onclose(), onnudge())}>
-		<span class="tray-ic nudge"><MessageCirclePlus /></span>
-		<span>{$_("finalPolish.phoneNudge")}</span>
-	</button>
 	<button type="button" class="tray-btn" disabled={busy} onclick={onopensticker}>
 		<span class="tray-ic sticker-ic"><Smile /></span>
 		<span>{$_("phoneUi.trayStickers")}</span>
@@ -157,9 +151,6 @@
 	}
 	.tray-ic.imp {
 		background: #ff9500;
-	}
-	.tray-ic.nudge {
-		background: var(--accent);
 	}
 	.tray-ic.peek-ic {
 		background: #5856d6;

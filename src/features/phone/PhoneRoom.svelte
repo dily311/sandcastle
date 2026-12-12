@@ -5,7 +5,7 @@
 	import PhoneCall from "./PhoneCall.svelte";
 	import CallTranscript from "./CallTranscript.svelte";
 	import { callMeta, callRecords, callDuration, type CallRecord, type CallTimes } from "./callHistory";
-	import { Phone, PhoneIncoming, PhoneOutgoing } from "@lucide/svelte";
+	import { Phone, PhoneIncoming, PhoneOutgoing, Search, ChevronUp, ChevronDown } from "@lucide/svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
 	import { remoteTyping } from "./typing.svelte";
@@ -29,7 +29,7 @@
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { onMount, tick } from "svelte";
-	import { ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, EyeOff, FileSearch, ImagePlus, Languages, LogOut, Menu, MessageCirclePlus, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserPlus, UserRoundPen, Users, Volume2, X } from "@lucide/svelte";
+	import { ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, EyeOff, FileSearch, ImagePlus, Languages, LogOut, Menu, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserPlus, UserRoundPen, Users, Volume2, X } from "@lucide/svelte";
 	import { pluginSetting } from "$shared/stores/aiTools.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import Ghostwrite from "$features/ghost/Ghostwrite.svelte";
@@ -846,7 +846,7 @@
 	async function refreshMemories() {
 		proposals = await call(commands.listMemoryGraphProposals(conv.id), { source: "memory_graph" });
 	}
-	let route = $state<{ active: boolean; policyPending: boolean } | null>(null);
+	let route = $state<{ active: boolean } | null>(null);
 	async function routeStatus(room: string, active: boolean | null) {
 		const value = await call(commands.timelinePhone(room, active), { source: "phone" });
 		if (room === conv.id) route = value as typeof route;
@@ -856,47 +856,60 @@
 		route = null;
 		if (conv.hostConversationId) void routeStatus(conv.id, null);
 	});
-	async function meetInPerson() {
-		if (hostConv && await changeScene(conv, hostConv)) session.dismissSceneOffer();
-	}
-	function proactiveMenu(): MenuItem[] {
-		if (!phoneOptions.proactive || group || !ch || (ch.kind !== "character" && ch.kind !== "cast")) return [];
+	/** 먼저 연락 스위치 (꺼짐 기본). 헤더의 종 아이콘으로 켜고 끈다 */
+	const proactive = $derived.by(() => {
+		if (!phoneOptions.proactive || group || !ch || (ch.kind !== "character" && ch.kind !== "cast")) return null;
 		const { kind, id } = ch;
 		const host = conv.hostConversationId;
-		const label = $_("phoneSchedule.proactive");
 		if (host) {
 			const checked = chatPhone.proactive(host, kind, id);
-			return [
-				{ label, checked, onselect: async () => { await chatPhone.setProactive(host, kind, id, !checked); await routeStatus(conv.id, null); } },
-				{ label: route?.active ? $_("storyTimeline.pause") : $_("storyTimeline.receive"), visible: checked && route !== null, onselect: () => routeStatus(conv.id, !route?.active) },
-			];
+			return { checked, toggle: async () => { await chatPhone.setProactive(host, kind, id, !checked); await routeStatus(conv.id, null); } };
 		}
 		const contact = phone.contacts.find((c) => c.contactKind === kind && c.contactId === id);
-		if (kind !== "character" || phone.prefs.owner?.kind !== "persona" || !contact) return [];
+		if (kind !== "character" || phone.prefs.owner?.kind !== "persona" || !contact) return null;
 		const checked = contact.proactive;
-		return [{ label, checked, onselect: () => phone.setProactive({ kind, id }, !checked) }];
+		return { checked, toggle: () => phone.setProactive({ kind, id }, !checked) };
+	});
+	/** 대화 전환: 폰에서 만나 일반 대화로 넘어간다 (최근 폰 대화가 함께 넘어감) */
+	async function switchScene() {
+		if (hostConv && await changeScene(conv, hostConv)) session.dismissSceneOffer();
 	}
+
+	// ---- 방 안 찾기 ----
+	let searching = $state(false);
+	let query = $state("");
+	let hitAt = $state(0);
+	let searchInput = $state<HTMLInputElement | null>(null);
+	const hits = $derived.by(() => {
+		const q = query.trim().toLowerCase();
+		if (!q) return [] as string[];
+		return session.messages.filter((m) => !hiddenReply(m) && m.content.toLowerCase().includes(q)).map((m) => m.id);
+	});
+	function openSearch() {
+		searching = !searching;
+		if (searching) void tick().then(() => searchInput?.focus());
+		else query = "";
+	}
+	/** 최근 것부터 차례로 (Enter = 다음, Shift+Enter = 이전) */
+	function showHit(step: number) {
+		const n = hits.length;
+		if (!n) return;
+		hitAt = hitAt < 0 ? (step > 0 ? 0 : n - 1) : (hitAt + step + n) % n;
+		const id = hits[n - 1 - hitAt];
+		void jumpTo(id, { messageId: id, text: query.trim() } as ChatBookmark);
+	}
+	$effect(() => {
+		void hits;
+		hitAt = -1;
+	});
 	function roomMenu(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		menu = {
 			at: { x: r.right, y: r.bottom + 4, align: "end" },
 			items: [
-				{ label: $_("phoneUi.nudgeMenu"), icon: MessageCirclePlus, disabled: session.busy, onselect: nudge },
-				...proactiveMenu(),
+				{ label: route?.active ? $_("storyTimeline.pause") : $_("storyTimeline.receive"), visible: !!conv.hostConversationId && !!proactive?.checked && route !== null, onselect: () => routeStatus(conv.id, !route?.active) },
 				{ label: $_("storyTimeline.memories"), visible: plugins.on("memory") && pluginSetting.value?.memory?.mode === "advanced" && !watching, onselect: async () => { await refreshMemories(); memories = true; } },
-				{
-					label: $_("sceneSwitch.menu"), icon: ArrowRightLeft, visible: !!hostConv,
-					children: [
-						{ label: $_("sceneSwitch.meet"), disabled: session.busy, onselect: meetInPerson },
-						{ label: $_("sceneSwitch.back"), onselect: goToHost },
-					],
-				},
-				{ label: $_("storyTimeline.private"), visible: !!hostConv, checked: !!(conv.meta as { memoryPrivate?: boolean } | null)?.memoryPrivate,
-					onselect: async () => {
-						const room = conv.id;
-						await library.patchMeta(room, { memoryPrivate: !(conv.meta as { memoryPrivate?: boolean } | null)?.memoryPrivate });
-						await routeStatus(room, null);
-					} },
+				{ label: $_("sceneSwitch.menu"), icon: ArrowRightLeft, visible: !!hostConv, disabled: session.busy, onselect: switchScene },
 				{ label: $_("phoneUi.groupInviteMenu"), icon: UserPlus, visible: !!roomMembers, onselect: () => void openGroupEdit() },
 				{ label: $_("phoneUi.peekMenu"), icon: Eye, visible: !group, disabled: session.busy, onselect: peek },
 				{ label: $_("phoneUi.regenLastMenu"), icon: RefreshCw, disabled: session.busy || !lastAi || session.last?.id !== lastAi.id, onselect: again },
@@ -957,14 +970,32 @@
 			{#if !windowed || embedded}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
 			<span class="room-title"><span class="title-row"><strong>{ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : conv.title)}</strong>{#if group}<button class="group-count" title={$_("phoneUi.groupInviteMenu")} aria-label={$_("phoneUi.groupChatAria", { values: { count: memberLooks.length + (watching ? 0 : 1) } })} onclick={() => void openGroupEdit()}><Users />{memberLooks.length + (watching ? 0 : 1)}</button>{/if}{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}</span><ScheduleDot characterId={partnerKey} /></span>
 		</div>
-		{#if route?.policyPending}<small role="status">{$_("storyTimeline.pending")}</small>{/if}
 		<span class="bar-btns">
+			{#if !capturing}
+				<button class="plain" class:on={searching} aria-label={$_("phoneUi.searchAria")} title={$_("phoneUi.searchAria")} aria-pressed={searching} onclick={openSearch}><Search /></button>
+			{/if}
+			{#if proactive && !capturing}
+				<button class="plain" class:on={proactive.checked} aria-label={$_("phoneSchedule.proactive")} title={$_("phoneSchedule.proactive")} aria-pressed={proactive.checked} onclick={() => void proactive?.toggle()}>{#if proactive.checked}<Bell />{:else}<BellOff />{/if}</button>
+			{/if}
 			{#if ch && !group && !capturing}
 				<button class="plain" disabled={!!incoming.ringing || session.busy || session.loading || slashRuns.isRunning(conv.id)} aria-label={$_("phoneCall.title")} title={$_("phoneCall.title")} onclick={() => (inCall = true)}><Phone /></button>
 			{/if}
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
 		</span>
 	</div>
+	{#if searching}
+		<div class="room-search" role="search">
+			<input bind:this={searchInput} bind:value={query} placeholder={$_("phoneUi.searchPlaceholder")} aria-label={$_("phoneUi.searchAria")}
+				onkeydown={(e) => {
+					if (e.key === "Enter") { e.preventDefault(); showHit(e.shiftKey ? -1 : 1); }
+					else if (e.key === "Escape") openSearch();
+				}} />
+			<span class="count">{query.trim() ? `${hitAt < 0 ? 0 : hitAt + 1}/${hits.length}` : ""}</span>
+			<button class="plain" aria-label={$_("phoneUi.searchPrev")} disabled={!hits.length} onclick={() => showHit(-1)}><ChevronUp /></button>
+			<button class="plain" aria-label={$_("phoneUi.searchNext")} disabled={!hits.length} onclick={() => showHit(1)}><ChevronDown /></button>
+			<button class="plain" aria-label={$_("phoneUi.searchClose")} onclick={openSearch}><X /></button>
+		</div>
+	{/if}
 
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="msgs sc-phone-msgs" class:capture-mode={capturing} class:shooting class:anon={shooting && anon} bind:this={scroller} onclickcapture={pickFrom}>
@@ -1154,7 +1185,7 @@
 			{/each}
 		</div>
 	{/if}
-	{#if hostConv && !capturing && !watching && !group && !route?.policyPending}
+	{#if hostConv && !capturing && !watching && !group}
 		<SceneSuggestion {conv} {session} />
 	{/if}
 	{#if silent}
@@ -1198,7 +1229,9 @@
 			<!-- 스크립트가 돌면 스크립트째 멈춤 (5-E-20-6-8), 아니면 응답만 -->
 			<button type="button" class="send on" aria-label={scriptRunning ? $_("phoneUi.stopScriptAria") : $_("phoneUi.stopAria")} onclick={() => (scriptRunning ? slashRuns.stop(session.convId, session) : session.cancel())}><Square /></button>
 		{:else}
-			<button class="send" class:on={!!draft.trim() || pendingImages.length > 0} aria-label={$_("phoneUi.sendAria")} disabled={!draft.trim() && !pendingImages.length}><Send /></button>
+			{@const empty = !draft.trim() && !pendingImages.length}
+			<!-- 빈 입력으로 누르면 답장 더 받기 (내 메시지 없이) -->
+			<button type={empty ? "button" : "submit"} class="send" class:on={!empty} aria-label={empty ? $_("phoneUi.nudgeMenu") : $_("phoneUi.sendAria")} title={empty ? $_("phoneUi.nudgeMenu") : undefined} disabled={session.loading || (empty && impersonating)} onclick={() => { if (empty) void nudge(); }}><Send /></button>
 		{/if}
 	</form>
 	{/if}
@@ -1231,7 +1264,6 @@
 					{draft}
 					onpickimages={pickImages}
 					ontoggleimpersonate={() => (sendMode = impersonating ? "normal" : "impersonating")}
-					onnudge={() => void nudge()}
 					onopensticker={() => (tray = "sticker")}
 					onopentransfer={() => (transferOpen = true)}
 					ontogglesilent={() => (sendMode = silent ? "normal" : "silent")}
@@ -1435,6 +1467,68 @@
 	.room-bar :global(svg) {
 		width: 22px;
 		height: 22px;
+	}
+	.bar-btns {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		flex: none;
+	}
+	.bar-btns .plain {
+		width: 30px;
+		height: 30px;
+		border-radius: 8px;
+		color: var(--text-muted);
+	}
+	.bar-btns .plain:hover,
+	.bar-btns .plain.on {
+		background: color-mix(in oklab, var(--text) 8%, transparent);
+		color: var(--text);
+	}
+	.bar-btns .plain:disabled {
+		opacity: 0.4;
+		cursor: default;
+	}
+	.room-bar .bar-btns :global(svg) {
+		width: 18px;
+		height: 18px;
+	}
+	.room-search {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		padding: 6px 12px;
+		border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+	}
+	.room-search input {
+		flex: 1;
+		min-width: 0;
+		padding: 5px 10px;
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--text);
+		font: inherit;
+		font-size: 13px;
+	}
+	.room-search .count {
+		min-width: 36px;
+		text-align: center;
+		color: var(--text-faint);
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+	}
+	.room-search .plain {
+		width: 26px;
+		height: 26px;
+		color: var(--text-muted);
+	}
+	.room-search .plain:disabled {
+		opacity: 0.4;
+	}
+	.room-search :global(svg) {
+		width: 16px;
+		height: 16px;
 	}
 	.plain {
 		display: grid;
@@ -1836,11 +1930,6 @@
 	.chip :global(svg) {
 		width: 12px;
 		height: 12px;
-	}
-	.bar-btns {
-		display: flex;
-		align-items: center;
-		gap: 2px;
 	}
 	.orphan-note {
 		margin: 0;

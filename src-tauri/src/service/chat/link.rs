@@ -33,11 +33,8 @@ fn is_phone(c: &Conversation) -> bool {
 /// - 같은 이야기와 페르소나에서 동일한 상대에게 공개할 수 있는 방만 연결한다.
 /// - 전역 폰 대화 → 없음 (일반 대화와 완전히 나뉜다)
 pub async fn related(db: &SqlitePool, conv: &Conversation) -> Result<Vec<Conversation>> {
-    let eligible = |c: &Conversation| {
-        c.meta.as_ref().and_then(|m| m.get("memoryPrivate")).and_then(Value::as_bool) != Some(true)
-            && crate::service::memory::is_eligible(c.meta.as_ref().map(Value::to_string).as_deref())
-    };
-    if !eligible(conv) || crate::service::timeline::policy_pending(db, &conv.id).await? {
+    let eligible = |c: &Conversation| crate::service::memory::is_eligible(c.meta.as_ref().map(Value::to_string).as_deref());
+    if !eligible(conv) {
         return Ok(vec![]);
     }
     let root = if is_phone(conv) {

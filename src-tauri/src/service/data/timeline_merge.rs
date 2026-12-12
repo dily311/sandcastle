@@ -109,7 +109,6 @@ impl Forks {
             "conversations"
                 | "conversation_timelines"
                 | "timeline_events"
-                | "timeline_policies"
                 | "messages"
                 | "message_bookmarks"
                 | "sns_posts"
@@ -152,19 +151,6 @@ impl Forks {
             if let Some((first, _)) = self.cuts.get(&original) {
                 row.insert("parent_timeline_id".into(), original.into());
                 row.insert("fork_event_seq".into(), (first - 1).into());
-            }
-        } else if table == "timeline_policies" {
-            if let Some(mut rooms) = row
-                .get("private_rooms")
-                .and_then(Value::as_str)
-                .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
-            {
-                for room in &mut rooms {
-                    if let Some(mapped) = self.ids.get(room) {
-                        *room = mapped.clone();
-                    }
-                }
-                row.insert("private_rooms".into(), serde_json::json!(rooms).to_string().into());
             }
         } else if table == "conversations" {
             let title = format!("{} · 다른 기기", row.get("title").and_then(Value::as_str).unwrap_or_default());

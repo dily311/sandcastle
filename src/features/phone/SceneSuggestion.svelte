@@ -3,7 +3,7 @@
 	import { ArrowRightLeft, X } from "@lucide/svelte";
 	import { library, type Conversation } from "$features/character/library.svelte";
 	import type { ChatSession } from "$features/character/session.svelte";
-	import { changeScene, returnToChat } from "./changeScene";
+	import { changeScene } from "./changeScene";
 
 	let { conv, session }: { conv: Conversation; session: ChatSession } = $props();
 	let running = $state(false);
@@ -23,8 +23,7 @@
 		const source = session;
 		running = true;
 		try {
-			if (current.action === "back") returnToChat(current.to);
-			else if (!await changeScene(conv, current.to)) return;
+			if (!await changeScene(conv, current.to)) return;
 			source.dismissSceneOffer();
 		} finally {
 			running = false;
@@ -37,7 +36,7 @@
 		<button class="accept" disabled={running} onclick={accept}>
 			<ArrowRightLeft size={15} />
 			<span>{$_("sceneSwitch.suggest")}</span>
-			<strong>{$_(`sceneSwitch.${suggestion.action}`)}</strong>
+			<strong>{$_("sceneSwitch.menu")}</strong>
 		</button>
 		<button aria-label={$_("sceneSwitch.dismiss")} title={$_("sceneSwitch.dismiss")} disabled={running} onclick={() => session.dismissSceneOffer()}><X size={16} /></button>
 	</div>

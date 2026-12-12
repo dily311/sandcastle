@@ -1,12 +1,8 @@
 //! Scene controls are not user inputs. Only a character's actual outbound text may leave the story.
 use crate::{
     models::conversation::Conversation,
-    service::{
-        app_prompts::{self, PresetPrompts},
-        timeline,
-    },
+    service::app_prompts::{self, PresetPrompts},
 };
-use sqlx::SqlitePool;
 
 const MEET: &str = "[[scene:meet]]";
 const BACK: &str = "[[scene:back]]";
@@ -19,10 +15,8 @@ pub(super) enum Mode {
 }
 
 impl Mode {
-    pub(super) async fn for_room(db: &SqlitePool, room: &Conversation) -> Option<Self> {
-        if room.meta.as_ref().is_some_and(|m| m["memoryPrivate"] == true || m["memoryOff"] == true)
-            || timeline::policy_pending(db, &room.id).await.unwrap_or(true)
-        {
+    pub(super) fn for_room(room: &Conversation) -> Option<Self> {
+        if room.meta.as_ref().is_some_and(|m| m["memoryOff"] == true) {
             return None;
         }
         match room.mode.as_str() {
@@ -40,16 +34,16 @@ impl Mode {
     }
 }
 
-/// Preserve the linked exchange even when a custom preset has no phone_link slot.
-/// The block has already been filtered by the memory policy and contact identity.
-pub(super) fn apply_meeting(context: &mut crate::models::ai_service::ChatContext, preset: &PresetPrompts) {
-    if let Some(link) = context.phone_link.take() {
-        let text = link
-            .text
-            .lines()
-            .filter(|line| !line.starts_with("[장면 전환] "))
-            .collect::<Vec<_>>()
-            .join("\n");
+/// Messages from the phone room carried into the first in-person reply.
+pub(super) const MEETING_RECENT: u32 = 12;
+pub(super) const MEETING_BUDGET: usize = 2000;
+
+/// Put the exchange the user just left into the prompt, even when a custom preset has no
+/// phone_link slot. The other linked phones stay out so the scene follows this conversation.
+pub(super) fn apply_meeting(context: &mut crate::models::ai_service::ChatContext, exchange: Option<String>, preset: &PresetPrompts) {
+    let general = context.phone_link.take().map(|l| l.text);
+    if let Some(text) = exchange.or(general) {
+        let text = text.lines().filter(|line| !line.starts_with("[장면 전환] ")).collect::<Vec<_>>().join("\n");
         if !text.trim().is_empty() {
             context.memory_blocks.push(("phone_link".into(), text));
         }

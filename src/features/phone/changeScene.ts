@@ -20,7 +20,7 @@ export async function changeScene(from: Conversation, to: Conversation): Promise
 	}
 	const tr = get(_);
 	const ok = await confirmAction({
-		title: tr("sceneSwitch.meet"),
+		title: tr("sceneSwitch.menu"),
 		message: tr("sceneSwitch.meetConfirm"),
 		confirmLabel: tr("sceneSwitch.confirm"),
 	});

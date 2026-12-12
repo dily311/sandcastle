@@ -232,8 +232,8 @@ pub async fn fork(db: &SqlitePool, room: &str, at: Option<&str>, op: &str) -> Re
  .bind(&dest).bind(title).bind(now()).bind(now()).bind(new_host).bind(old).execute(&mut *tx).await?;
         if old == &root && !global {
             sqlx::query(
-                "INSERT INTO conversation_timelines(id,parent_timeline_id,fork_event_seq,head_event_seq,policy_version)
- SELECT ?,id,?,?,policy_version FROM conversation_timelines WHERE id=?",
+                "INSERT INTO conversation_timelines(id,parent_timeline_id,fork_event_seq,head_event_seq)
+ SELECT ?,id,?,? FROM conversation_timelines WHERE id=?",
             )
             .bind(&child)
             .bind(cut)
@@ -379,15 +379,6 @@ pub async fn fork(db: &SqlitePool, room: &str, at: Option<&str>, op: &str) -> Re
         .await?;
     }
     if !global {
-        sqlx::query(
-            "INSERT INTO timeline_policies(id,version,private_rooms)
-            SELECT ?1,version,(SELECT json_group_array(room) FROM timeline_private_rooms WHERE timeline_id=?1)
-            FROM timeline_policies WHERE id=?2 AND NOT EXISTS(SELECT 1 FROM timeline_policy_pending WHERE id=?2)",
-        )
-        .bind(&child)
-        .bind(&root)
-        .execute(&mut *tx)
-        .await?;
         crate::service::memory::knowledge::copy(&mut tx, &root, &child, cut, &ids).await?;
     }
     sqlx::query("DELETE FROM timeline_guards WHERE id='fork'").execute(&mut *tx).await?;
@@ -408,15 +399,6 @@ pub fn actor(room: &Conversation) -> Option<String> {
         };
     }
     (!room.character_id.is_empty()).then(|| room.character_id.clone())
-}
-
-pub async fn policy_pending(db: &SqlitePool, room: &str) -> Result<bool> {
-    Ok(
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM timeline_channels c JOIN timeline_policy_pending p ON p.id=c.timeline_id WHERE c.room=?)")
-            .bind(room)
-            .fetch_one(db)
-            .await?,
-    )
 }
 
 pub async fn scene(db: &SqlitePool, room: &str, others: &[Conversation]) -> Result<Option<String>> {
@@ -476,7 +458,7 @@ pub async fn route_status(db: &SqlitePool, room: &str) -> Result<Value> {
         .bind(room)
         .fetch_one(db)
         .await?;
-    Ok(json!({"active":active,"policyPending":policy_pending(db,room).await?}))
+    Ok(json!({ "active": active }))
 }
 
 pub async fn validate_route(db: &SqlitePool, room: &str, invite: bool) -> Result<()> {
