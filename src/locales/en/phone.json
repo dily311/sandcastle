@@ -1,4 +1,13 @@
 {
+	"characterStickers": {
+		"title": "Character stickers",
+		"desc": "Choose which packs {name} can use in this room. Gifts are added to their packs and recorded in chat. You keep your own packs.",
+		"gift": "Give",
+		"done": "Gift sent",
+		"sent": "🎁 I gifted you the “{pack}” sticker pack.",
+		"follow": "Use shared room packs",
+		"empty": "Add a pack in Settings → Phone → Stickers first."
+	},
 	"phoneCall": {
 		"title": "Voice call",
 		"end": "End call",

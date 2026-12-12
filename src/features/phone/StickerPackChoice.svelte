@@ -1,5 +1,5 @@
 <script lang="ts">
-	// 대화방에서 쓸 이모티콘 팩 고르기: 모든 팩(null) 또는 고른 팩만 (내 이모티콘 고르기와 AI가 보내는 이모티콘 둘 다)
+	// 대화방에서 쓸 이모티콘 팩 고르기: 모든 팩(null) 또는 고른 팩만 (캐릭터에게 별도 지정한 팩이 없으면 함께 사용)
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { ChipPicker, Switch } from "$shared/ui";

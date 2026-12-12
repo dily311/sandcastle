@@ -13,7 +13,8 @@ pub fn rule(char_name: &str, user_name: &str, stickers: &[String]) -> String {
     );
     if !stickers.is_empty() {
         s.push_str(&format!(
-            "\nEmoticons appear on their own line as <sticker>name</sticker> (a title attribute, if any, says what it means). {char_name} may send one of these (exact name, without the meaning) when it fits: {}.",
+            "\nEmoticons appear on their own line as <sticker>name</sticker> (a title attribute, if any, says what it means). {char_name} can use these packs. When a sticker fits the mood, send a separate line with the exact pack/name, e.g. <sticker>{}</sticker>. Do not include the description or invent other names. Available stickers: {}.",
+            stickers[0].split(" — ").next().unwrap_or_default(),
             stickers.join(", ")
         ));
     }
@@ -117,27 +118,52 @@ pub fn room_sticker_packs(meta: Option<&serde_json::Value>) -> Option<Vec<String
     Some(list.iter().filter_map(|v| v.as_str().map(|s| s.trim().to_string())).collect())
 }
 
+/// 캐릭터에게 따로 지정하지 않았으면 기존의 방 공통 팩을 따른다. 빈 목록은 사용 안 함.
+fn character_packs(meta: Option<&serde_json::Value>) -> Option<Vec<String>> {
+    match meta.and_then(|m| m.get("phoneCharacterStickerPacks")).and_then(|p| p.as_array()) {
+        Some(list) => Some(list.iter().filter_map(|v| v.as_str().map(|s| s.trim().to_owned())).collect()),
+        None => room_sticker_packs(meta),
+    }
+}
+
+/// 한 팩이 40개 이상이어도 다른 팩이 빠지지 않도록 번갈아 뽑는다.
+fn select_stickers(mut by_pack: std::collections::BTreeMap<String, Vec<String>>, packs: Option<&[String]>) -> Vec<String> {
+    let mut groups = Vec::new();
+    let order = packs.map_or_else(|| by_pack.keys().cloned().collect::<Vec<_>>(), |v| v.to_vec());
+    for pack in order {
+        if let Some(mut entries) = by_pack.remove(&pack) {
+            entries.sort();
+            entries.dedup();
+            groups.push(entries.into_iter());
+        }
+    }
+    let mut out = Vec::new();
+    while out.len() < 40 {
+        let before = out.len();
+        out.extend(groups.iter_mut().filter_map(Iterator::next).take(40 - before));
+        if out.len() == before {
+            break;
+        }
+    }
+    out
+}
+
 /// AI가 보낼 수 있는 이모티콘 ("팩/이름 — 설명", 40개까지): 갤러리에서 `sticker:<팩>` 태그가 붙은 그림.
-/// 대화방에서 팩을 골라 두었으면(`meta.phoneStickerPacks`) 그 팩만
 pub fn sticker_names(app: &tauri::AppHandle, meta: Option<&serde_json::Value>) -> Vec<String> {
-    let packs = room_sticker_packs(meta);
+    let packs = character_packs(meta);
+    if packs.as_ref().is_some_and(Vec::is_empty) {
+        return vec![];
+    }
     use tauri::Manager;
     let Ok(dir) = app.path().app_data_dir() else { return vec![] };
-    let mut out: Vec<String> = crate::service::plugins::list_images(&dir.join("generated"))
-        .iter()
-        .flat_map(|g| {
-            g.tags
-                .iter()
-                .filter_map(|t| t.strip_prefix(STICKER_TAG))
-                .filter(|pack| packs.as_ref().is_none_or(|ps| ps.iter().any(|p| p == pack.trim())))
-                .map(|pack| sticker_entry(&sticker_key(pack, g.name.as_deref(), &g.path), g.description.as_deref()))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    out.sort();
-    out.dedup();
-    out.truncate(40);
-    out
+    let mut by_pack = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for g in crate::service::plugins::list_images(&dir.join("generated")) {
+        for pack in g.tags.iter().filter_map(|t| t.strip_prefix(STICKER_TAG)).map(str::trim) {
+            let key = sticker_key(pack, g.name.as_deref(), &g.path);
+            by_pack.entry(pack.to_owned()).or_default().push(sticker_entry(&key, g.description.as_deref()));
+        }
+    }
+    select_stickers(by_pack, packs.as_deref())
 }
 
 /// 새 폰 대화방 meta에 기본값(배경화면·이모티콘 팩)을 넣는다. 이미 있는 칸은 그대로
@@ -218,6 +244,25 @@ pub async fn apply_action(db: &crate::db::conn::DbPool, conversation_id: &str, a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn character_sticker_preferences_are_independent_and_balanced() {
+        let mut meta = serde_json::json!({"phoneStickerPacks": ["common"]});
+        assert_eq!(character_packs(Some(&meta)).unwrap(), ["common"]);
+        meta["phoneCharacterStickerPacks"] = serde_json::json!([]);
+        assert!(character_packs(Some(&meta)).unwrap().is_empty());
+        meta["phoneCharacterStickerPacks"] = serde_json::json!(["gift", "large"]);
+        let groups = std::collections::BTreeMap::from([
+            ("large".into(), (0..50).map(|i| format!("large/{i}")).collect()),
+            ("gift".into(), vec!["gift/happy — smile".into()]),
+            ("common".into(), vec!["common/a".into()]),
+        ]);
+        let entries = select_stickers(groups, character_packs(Some(&meta)).as_deref());
+        assert_eq!(entries.len(), 40);
+        assert!(!entries.iter().any(|s| s.starts_with("common/")));
+        assert!(rule("A", "B", &entries).contains("<sticker>gift/happy</sticker>"));
+        assert_eq!(room_sticker_packs(Some(&meta)).unwrap(), ["common"]);
+    }
 
     #[test]
     fn clock_rule_names_the_weekday_and_both_sides() {

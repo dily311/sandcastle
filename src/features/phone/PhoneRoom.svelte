@@ -1,4 +1,6 @@
 <script lang="ts">
+	import CharacterStickers from "./CharacterStickers.svelte";
+	import { Gift } from "@lucide/svelte";
 	import PhoneCall from "./PhoneCall.svelte";
 	import { Phone } from "@lucide/svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
@@ -79,6 +81,7 @@
 	}: { conv: Conversation; onback: () => void; session?: ChatSession; windowed?: boolean; embedded?: boolean; onopenpanel?: () => void } = $props();
 	/** 방 머리 톱니: 폰 API 창 (M47-3) */
 	let statusPreview = $state<BubbleLine | null>(null);
+	let gifting = $state(false);
 	let inCall = $state(false);
 	let apiDialog = $state(false);
 
@@ -818,6 +821,7 @@
 			items: [
 				{ label: $_("phoneUi.nudgeMenu"), icon: MessageCirclePlus, disabled: session.busy, onselect: nudge },
 				...proactiveMenu(),
+				{ label: $_("characterStickers.title"), icon: Gift, visible: !!ch && !group, disabled: session.busy || session.loading, onselect: () => (gifting = true) },
 				{ label: $_("phoneUi.groupInviteMenu"), icon: UserPlus, visible: !!roomMembers, onselect: () => void openGroupEdit() },
 				{ label: $_("phoneUi.peekMenu"), icon: Eye, visible: !group, disabled: session.busy, onselect: peek },
 				{ label: $_("phoneUi.regenLastMenu"), icon: RefreshCw, disabled: session.busy || !lastAi || session.last?.id !== lastAi.id, onselect: again },
@@ -1122,6 +1126,10 @@
 		</div>
 	{/if}
 </div>
+{/if}
+
+{#if gifting && ch}
+	<CharacterStickers {session} name={ch.name} sender={me ? { name: me.name, kind: me.kind, id: me.id } : null} onclose={() => { gifting = false; phone.setPreview(conv.id, session.messages); }} />
 {/if}
 
 {#if inCall && ch}
