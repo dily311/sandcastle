@@ -102,10 +102,9 @@ pub(super) async fn address(db: &mut SqliteConnection, host: &Conversation, pers
             kind: &sender.kind,
             id: &sender.id,
         };
-        let room = if let Some(id) = phone::find_hosted_phone_conversation(&mut *db, &host.id, contact).await? {
+        let room = if let Some(id) = phone::find_hosted_phone_conversation(&mut *db, &host.id, persona, contact).await? {
             let room = conversation::get_conversation(&mut *db, &id).await?;
             if private(&room)
-                || room.persona_id != host.persona_id
                 || (sender.kind == "cast" && super::phone::phone_meta(room.meta.as_ref()).is_none_or(|p| p.owner_kind != "persona" || p.owner_id != persona))
             {
                 return Ok(vec![]);
@@ -136,7 +135,7 @@ pub(super) async fn address(db: &mut SqliteConnection, host: &Conversation, pers
                     ConversationInput {
                         title: sender.name.clone(),
                         character_id,
-                        persona_id: host.persona_id.clone(),
+                        persona_id: persona.to_owned(),
                         host_conversation_id: Some(host.id.clone()),
                         mode: "phone".into(),
                         meta,

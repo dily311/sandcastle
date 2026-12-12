@@ -172,6 +172,7 @@
 		"partnerFallback": "Contact",
 		"unknownContact": "Unknown",
 		"orphanReadOnly": "This contact no longer exists, so you can only read past messages.",
+		"otherPersonaReadOnly": "This is {name}'s phone history. It belongs to a different persona, so you can only read past messages.",
 		"meFallback": "Me",
 		"viewProfileTitle": "View {name}'s profile",
 		"editMsgAria": "Edit message",

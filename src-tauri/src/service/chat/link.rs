@@ -50,6 +50,11 @@ pub async fn related(db: &SqlitePool, conv: &Conversation) -> Result<Vec<Convers
     if actor.is_none() {
         return Ok(out);
     }
+    // 페르소나를 비워 둔 방은 기본 페르소나를 따른다
+    let default = crate::db::conversation::get_system_default_persona(db)
+        .await
+        .unwrap_or_else(|_| "default".into());
+    let persona = |c: &Conversation| if c.persona_id.is_empty() { default.clone() } else { c.persona_id.clone() };
     let mut rooms = list_hosted_phone_conversations(db, root).await?;
     if is_phone(conv) {
         rooms.insert(0, root.to_owned());
@@ -63,7 +68,7 @@ pub async fn related(db: &SqlitePool, conv: &Conversation) -> Result<Vec<Convers
             Err(sqlx::Error::RowNotFound) => continue,
             Err(e) => return Err(e.into()),
         };
-        if eligible(&other) && actor == crate::service::timeline::actor(&other) && other.persona_id == conv.persona_id {
+        if eligible(&other) && actor == crate::service::timeline::actor(&other) && persona(&other) == persona(conv) {
             out.push(other)
         }
     }

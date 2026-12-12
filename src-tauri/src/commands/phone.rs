@@ -708,7 +708,7 @@ pub async fn create_phone_group(
     let (owner_kind, owner_id, persona_id) = match &host {
         Some(h) => {
             let p = conversation::resolve_conv_persona(&state.db, &h.persona_id, &h.character_id).await;
-            ("persona".to_string(), p, h.persona_id.clone())
+            ("persona".to_string(), p.clone(), p)
         }
         None => {
             who(&owner_kind, &owner_id)?;
@@ -842,7 +842,9 @@ pub async fn open_chat_phone_conversation(
     // 두 번 빨리 눌러도 폰 대화가 둘 생기지 않게 찾기·만들기를 한 번에 하나씩 (M47-6)
     static OPEN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _open = OPEN.lock().await;
-    if let Some(id) = phone::find_hosted_phone_conversation(&state.db, &host_conversation_id, contact).await? {
+    // 방은 그 대화방의 지금 페르소나 몫 (다른 페르소나로 바꾸면 새 방)
+    let persona = conversation::resolve_conv_persona(&state.db, &host.persona_id, &host.character_id).await;
+    if let Some(id) = phone::find_hosted_phone_conversation(&state.db, &host_conversation_id, &persona, contact).await? {
         return Ok(conversation::get_conversation(&state.db, &id).await?);
     }
     let (title, character_id, meta) = if contact_kind == "cast" {
@@ -851,7 +853,6 @@ pub async fn open_chat_phone_conversation(
             .into_iter()
             .find(|m| m.id == contact_id)
             .ok_or_else(|| AppError::validation("이 대화방 폰의 연락처가 아닙니다", None))?;
-        let persona = conversation::resolve_conv_persona(&state.db, &host.persona_id, &host.character_id).await;
         let meta = serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": persona }, "contact": { "kind": "cast", "id": c.id } } });
         (c.name, host.character_id.clone(), Some(meta))
     } else {
@@ -869,11 +870,10 @@ pub async fn open_chat_phone_conversation(
         (ch.name, contact_id.clone(), None)
     };
     let mut meta = meta;
-    let persona = conversation::resolve_conv_persona(&state.db, &host.persona_id, &host.character_id).await;
     crate::service::chat::phone_extras::apply_room_defaults(&app, "persona", &persona, &mut meta);
     // An incoming story text may have opened the same room while loading defaults.
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
-    if let Some(id) = phone::find_hosted_phone_conversation(&mut *tx, &host_conversation_id, contact).await? {
+    if let Some(id) = phone::find_hosted_phone_conversation(&mut *tx, &host_conversation_id, &persona, contact).await? {
         return Ok(conversation::get_conversation(&mut *tx, &id).await?);
     }
     let room = conversation::create_conversation(
@@ -882,7 +882,7 @@ pub async fn open_chat_phone_conversation(
             host_conversation_id: Some(host_conversation_id.clone()),
             title,
             character_id,
-            persona_id: host.persona_id.clone(),
+            persona_id: persona,
             world_info_ids: host.world_info_ids.clone(),
             mode: "phone".into(),
             meta,
@@ -916,7 +916,9 @@ pub async fn set_chat_phone_proactive(
             kind: &contact_kind,
             id: &contact_id,
         };
-        match phone::find_hosted_phone_conversation(&state.db, &host_conversation_id, contact).await? {
+        let host = host_conversation(&state, &host_conversation_id).await?;
+        let persona = conversation::resolve_conv_persona(&state.db, &host.persona_id, &host.character_id).await;
+        match phone::find_hosted_phone_conversation(&state.db, &host_conversation_id, &persona, contact).await? {
             Some(id) => id,
             None => return Ok(None),
         }

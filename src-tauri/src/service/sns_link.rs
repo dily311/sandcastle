@@ -104,6 +104,7 @@ pub(crate) async fn chat_with(db: &SqlitePool, owner: Who<'_>, host: Option<&str
         Some(h) => db::phone::find_hosted_phone_conversation(
             db,
             h,
+            owner.id,
             Who {
                 kind: &account.kind,
                 id: &account.id,

@@ -408,20 +408,29 @@ pub async fn set_chat_contact_status(pool: &SqlitePool, host_conversation_id: &s
 pub async fn find_hosted_phone_conversation<'e>(
     pool: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
     host_conversation_id: &str,
+    persona_id: &str,
     contact: Who<'_>,
 ) -> Result<Option<String>, Error> {
     // 캐릭터 연락처: 전역 페르소나 폰처럼 대화의 character_id가 상대 (meta.phone 없음)
     // 출연진 연락처: meta.phone.contact = {kind: "cast", id}
+    // 페르소나마다 따로: 그 페르소나의 방, 없으면 페르소나를 저장하지 않은 예전 방 (쓰는 사람을 따라감)
     let sql = if contact.kind == "cast" {
         "SELECT id FROM conversations WHERE mode = 'phone' AND host_conversation_id = ?
          AND json_extract(meta, '$.phone.contact.kind') = 'cast' AND json_extract(meta, '$.phone.contact.id') = ?
-         ORDER BY created_at LIMIT 1"
+         AND IFNULL(persona_id, '') IN ('', ?)
+         ORDER BY IFNULL(persona_id, '') = '', created_at LIMIT 1"
     } else {
         "SELECT id FROM conversations WHERE mode = 'phone' AND host_conversation_id = ?
          AND character_id = ? AND json_extract(meta, '$.phone.contact') IS NULL
-         ORDER BY created_at LIMIT 1"
+         AND IFNULL(persona_id, '') IN ('', ?)
+         ORDER BY IFNULL(persona_id, '') = '', created_at LIMIT 1"
     };
-    sqlx::query_scalar(sql).bind(host_conversation_id).bind(contact.id).fetch_optional(pool).await
+    sqlx::query_scalar(sql)
+        .bind(host_conversation_id)
+        .bind(contact.id)
+        .bind(persona_id)
+        .fetch_optional(pool)
+        .await
 }
 
 /// 대화방에 딸린 폰 대화 id (최근 것부터)

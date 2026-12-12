@@ -630,7 +630,10 @@ async fn import_room(db: &SqlitePool, host: &str, file: &PhoneFile, map: &mut Ha
             continue;
         };
         let kind = if chat.contact_kind == "cast" { "cast" } else { "character" };
-        if db::phone::find_hosted_phone_conversation(db, host, Who { kind, id: &contact }).await?.is_some() {
+        if db::phone::find_hosted_phone_conversation(db, host, &persona, Who { kind, id: &contact })
+            .await?
+            .is_some()
+        {
             sum.skipped += 1;
             continue;
         }
@@ -640,7 +643,7 @@ async fn import_room(db: &SqlitePool, host: &str, file: &PhoneFile, map: &mut Ha
         }
         let mut input = read_chat(chat, map)?;
         input.host_conversation_id = Some(host.into());
-        input.persona_id = hc.persona_id.clone();
+        input.persona_id = persona.clone();
         input.world_info_ids = hc.world_info_ids.clone();
         if kind == "cast" {
             input.character_id = hc.character_id.clone();

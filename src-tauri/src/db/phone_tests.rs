@@ -93,13 +93,14 @@ async fn hosted_phone_conversation_keeps_its_host() {
     assert_eq!(read.host_conversation_id.as_deref(), Some(host.id.as_str()));
     assert_eq!(phone::list_hosted_phone_conversations(&db, &host.id).await.unwrap(), vec![p.id.clone()]);
     // 캐릭터 연락처는 character_id로 찾는다
-    let found = phone::find_hosted_phone_conversation(&db, &host.id, Who { kind: "character", id: "sera" })
+    let found = phone::find_hosted_phone_conversation(&db, &host.id, "default", Who { kind: "character", id: "sera" })
         .await
         .unwrap();
     assert_eq!(found.as_deref(), Some(p.id.as_str()));
     let none = phone::find_hosted_phone_conversation(
         &db,
         &host.id,
+        "default",
         Who {
             kind: "character",
             id: "other",
@@ -119,12 +120,12 @@ async fn cast_contact_phone_conversation_is_found_and_goes_with_the_member() {
     // 출연진과의 폰 대화: meta.phone.contact로 찾고, 출연진을 지우면 대화도 지워진다
     let meta = serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": "default" }, "contact": { "kind": "cast", "id": a.id } } });
     let p = create_conversation(&db, conv("sera", "phone", Some(&host.id), Some(meta))).await.unwrap();
-    let found = phone::find_hosted_phone_conversation(&db, &host.id, Who { kind: "cast", id: &a.id })
+    let found = phone::find_hosted_phone_conversation(&db, &host.id, "default", Who { kind: "cast", id: &a.id })
         .await
         .unwrap();
     assert_eq!(found.as_deref(), Some(p.id.as_str()));
     // 같은 대화방의 호스트 캐릭터 폰 대화로 잘못 잡히지 않음
-    let as_char = phone::find_hosted_phone_conversation(&db, &host.id, Who { kind: "character", id: "sera" })
+    let as_char = phone::find_hosted_phone_conversation(&db, &host.id, "default", Who { kind: "character", id: "sera" })
         .await
         .unwrap();
     assert!(as_char.is_none());
@@ -550,4 +551,24 @@ async fn timeline_global_phone_fork_keeps_branch_without_joining_a_host() {
         .await
         .unwrap();
     assert_eq!(counts, (1, 0));
+}
+
+#[tokio::test]
+async fn hosted_phone_conversation_belongs_to_one_persona() {
+    let (_d, _base, db) = app_db().await;
+    character(&db, "sera", "Seraphina").await;
+    let host = create_conversation(&db, conv("sera", "chat", None, None)).await.unwrap();
+    let sera = || Who { kind: "character", id: "sera" };
+    // 페르소나를 저장하지 않은 예전 방은 누가 써도 그 방
+    let legacy = create_conversation(&db, conv("sera", "phone", Some(&host.id), None)).await.unwrap();
+    let found = phone::find_hosted_phone_conversation(&db, &host.id, "default", sera()).await.unwrap();
+    assert_eq!(found.as_deref(), Some(legacy.id.as_str()));
+    // 그 페르소나의 방이 있으면 그 방이 먼저이고, 다른 페르소나에게는 보이지 않는다
+    let mut input = conv("sera", "phone", Some(&host.id), None);
+    input.persona_id = "default".into();
+    let mine = create_conversation(&db, input).await.unwrap();
+    let found = phone::find_hosted_phone_conversation(&db, &host.id, "default", sera()).await.unwrap();
+    assert_eq!(found.as_deref(), Some(mine.id.as_str()));
+    let other = phone::find_hosted_phone_conversation(&db, &host.id, "jun", sera()).await.unwrap();
+    assert_eq!(other.as_deref(), Some(legacy.id.as_str()));
 }

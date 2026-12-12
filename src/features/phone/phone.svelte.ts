@@ -305,12 +305,13 @@ class PhoneState {
 			// 즐겨찾기(5-J-6) 먼저, 그다음 최근 순
 			.sort((a, b) => favorite(b) - favorite(a) || (this.previews[b.id]?.at ?? lastAt(b)) - (this.previews[a.id]?.at ?? lastAt(a)));
 	}
-	/** 페르소나 폰 주인의 대화방 폰 대화 (대화방 기록, 폰 개편 5단계): 그 페르소나로 하는 대화방들에 딸린 폰. 최근 순 */
+	/** 페르소나 폰 주인의 대화방 폰 대화 (대화방 기록, 폰 개편 5단계): 그 페르소나의 방과 페르소나를 저장하지 않은 예전 방
+	 *  (쓰는 사람을 따르므로 어느 폰 주인에게나 보인다). 최근 순 */
 	get hostedChats(): Conversation[] {
 		const o = this.prefs.owner;
 		if (o?.kind !== "persona") return [];
 		return library.conversations
-			.filter((c) => c.mode === "phone" && !!c.hostConversationId && !!library.conversation(c.hostConversationId) && library.convPersonaId(c) === o.id)
+			.filter((c) => c.mode === "phone" && !!c.hostConversationId && !!library.conversation(c.hostConversationId) && (!c.personaId || c.personaId === o.id))
 			.sort((a, b) => (this.previews[b.id]?.at ?? lastAt(b)) - (this.previews[a.id]?.at ?? lastAt(a)));
 	}
 	get unread() {

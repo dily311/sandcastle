@@ -77,12 +77,16 @@ class ChatPhoneState {
 		return library.conversations.filter((c) => c.mode === "phone" && c.hostConversationId === hostId);
 	}
 
-	/** 대화방 폰에서 이 상대(캐릭터 또는 출연진)와의 폰 대화 */
+	/** 대화방 폰에서 이 상대(캐릭터 또는 출연진)와의 폰 대화: 그 대화방의 지금 페르소나 방, 없으면 페르소나를 저장하지 않은 예전 방 */
 	chatWith(hostId: string, kind: "character" | "cast", id: string): Conversation | undefined {
-		return this.chats(hostId).find((c) => {
+		const host = library.conversation(hostId);
+		const persona = host ? library.convPersonaId(host) : null;
+		const rooms = this.chats(hostId).filter((c) => {
 			const contact = (c.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact;
-			return kind === "cast" ? contact?.kind === "cast" && contact.id === id : c.characterId === id && !contact?.kind;
+			const same = kind === "cast" ? contact?.kind === "cast" && contact.id === id : c.characterId === id && !contact?.kind;
+			return same && (!c.personaId || c.personaId === persona);
 		});
+		return rooms.find((c) => !!c.personaId) ?? rooms[0];
 	}
 	/** 선톡 스위치 (M52-1): 그 폰 대화의 meta.phone.proactive */
 	proactive(hostId: string, kind: "character" | "cast", id: string): boolean {

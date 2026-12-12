@@ -118,7 +118,7 @@
 	const htmlOn = $derived(plugins.on("html"));
 
 	$effect(() => {
-		if (embedded || windowed || !ch || group || session.loading || session.busy || inCall || !incoming.accepted) return;
+		if (embedded || windowed || !ch || group || foreign || session.loading || session.busy || inCall || !incoming.accepted) return;
 		const id = incoming.take(conv.id);
 		if (!id) return;
 		incomingId = id;
@@ -135,6 +135,19 @@
 		return phoneSchedule.track([partnerKey]);
 	});
 	const me = $derived(hosted ? hostedOwner(conv) : phone.owner);
+	/** 이 방을 보는 나: 대화방 안 폰이면 그 대화방의 지금 페르소나, 전역 폰이면 폰 주인 페르소나 */
+	const viewer = $derived.by(() => {
+		if (!hosted) return null;
+		const o = phone.prefs.owner;
+		if (!embedded && o?.kind === "persona") return o.id;
+		const host = library.conversation(conv.hostConversationId ?? "");
+		return host ? library.convPersonaId(host) : null;
+	});
+	/** 다른 페르소나가 쓴 대화방 폰 기록: 그 페르소나는 상대처럼 보이고 지난 대화만 본다 */
+	const foreign = $derived.by(() => {
+		const p = (library.conversation(conv.id) ?? conv).personaId;
+		return !!p && !!viewer && p !== viewer;
+	});
 	const ownerWho = $derived(hosted ? (me ? { kind: me.kind, id: me.id } : null) : phone.prefs.owner);
 	const characterPhone = $derived(!hosted && phone.isCharacterPhone);
 	/** 대화방 폰이면 그 대화방 (전역 폰 화면에서 열었을 때 "대화방으로 이동") */
@@ -158,6 +171,7 @@
 	/** 말한 사람의 그림: 대화 상대 → 같은 이름의 캐릭터 카드 → 이름 첫 글자.
 	 *  폰은 정해진 프로필 그림을 쓴다 — `이름|감정` 말머리의 감정 그림은 쓰지 않음 (5-F-2-8) */
 	function speakerLook(name: string | undefined) {
+		if (foreign && me && name === me.name) return { name: me.name, avatar: me.avatar, avatarFit: me.avatarFit, color: me.color ?? undefined };
 		if (!name || name === ch?.name) return { name: ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : "?"), avatar: ch?.avatar ?? null, avatarFit: ch?.avatarFit ?? null, color: ch?.color };
 		const m = memberLooks.find((x) => x.name === name);
 		if (m) return { name, avatar: m.avatar, avatarFit: m.avatarFit, color: m.color ?? undefined };
@@ -356,6 +370,10 @@
 	/** 인스타그램 스타일 캐릭터 개인 페이지 (아바타 클릭 시 폰 내부에서 열림) */
 	let profileTarget = $state<ProfileTarget | null>(null);
 	function openProfilePage(speakerName?: string) {
+		if (foreign && me && speakerName === me.name) {
+			profileTarget = { key: `persona:${me.id}`, name: me.name, avatar: me.avatar, avatarFit: me.avatarFit, color: me.color, who: { kind: "persona", id: me.id } };
+			return;
+		}
 		const member = speakerName ? memberLooks.find((x) => x.name === speakerName) : undefined;
 		if (member) {
 			profileTarget = {
@@ -688,7 +706,8 @@
 			}
 			const lines = [...bubbles(content, htmlOn), ...photos];
 			if (!lines.length && !pending) continue;
-			push({ key: m.id, at: msgAt, mine: m.role === "user", msg: m, lines, pending });
+			const theirs = foreign && m.role === "user";
+			push({ key: m.id, at: msgAt, mine: m.role === "user" && !foreign, msg: m, lines, pending, speaker: theirs ? me?.name : undefined });
 		}
 		if (live?.kind === "peek") {
 			const now = Date.now();
@@ -974,10 +993,10 @@
 			{#if !capturing}
 				<button class="plain" class:on={searching} aria-label={$_("phoneUi.searchAria")} title={$_("phoneUi.searchAria")} aria-pressed={searching} onclick={openSearch}><Search /></button>
 			{/if}
-			{#if proactive && !capturing}
+			{#if proactive && !capturing && !foreign}
 				<button class="plain" class:on={proactive.checked} aria-label={$_("phoneSchedule.proactive")} title={$_("phoneSchedule.proactive")} aria-pressed={proactive.checked} onclick={() => void proactive?.toggle()}>{#if proactive.checked}<Bell />{:else}<BellOff />{/if}</button>
 			{/if}
-			{#if ch && !group && !capturing}
+			{#if ch && !group && !capturing && !foreign}
 				<button class="plain" disabled={!!incoming.ringing || session.busy || session.loading || slashRuns.isRunning(conv.id)} aria-label={$_("phoneCall.title")} title={$_("phoneCall.title")} onclick={() => (inCall = true)}><Phone /></button>
 			{/if}
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
@@ -1199,8 +1218,8 @@
 			<button type="button" onclick={() => (sendMode = "normal")}>{$_("common.cancel")}</button>
 		</div>
 	{/if}
-	{#if orphan}
-		<p class="orphan-note" role="note">{$_("phoneUi.orphanReadOnly")}</p>
+	{#if orphan || foreign}
+		<p class="orphan-note" role="note">{orphan ? $_("phoneUi.orphanReadOnly") : $_("phoneUi.otherPersonaReadOnly", { values: { name: me?.name ?? "" } })}</p>
 	{:else}
 	{#if watching && !capturing}
 		<div class="watch-bar">

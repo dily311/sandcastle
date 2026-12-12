@@ -73,7 +73,9 @@ pub(crate) async fn meeting_reply(db: &mut SqliteConnection, from: &str, host: &
     let valid: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM conversations p JOIN conversations h ON h.id=p.host_conversation_id
          JOIN timeline_channels c ON c.room=p.id AND c.timeline_id=h.id
-         WHERE p.id=? AND h.id=? AND p.mode='phone' AND h.mode='chat' AND p.persona_id IS h.persona_id)",
+         WHERE p.id=? AND h.id=? AND p.mode='phone' AND h.mode='chat'
+         AND COALESCE(NULLIF(p.persona_id,''),(SELECT default_persona_id FROM conv_settings WHERE id=1))
+          IS COALESCE(NULLIF(h.persona_id,''),(SELECT default_persona_id FROM conv_settings WHERE id=1)))",
     )
     .bind(from)
     .bind(host)
