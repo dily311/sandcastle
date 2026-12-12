@@ -21,7 +21,7 @@
 	<h5>{$_("phoneExtra.messagesPart")}</h5>
 	<label class="field"
 		><span>API <small>{$_("phoneExtra.apiRoomPriority")}</small></span>
-		<Select value={plug.phone.apiProfileId ?? ""} options={chatApiOptions($_("phoneExtra.appDefaultApi"))} onchange={(e) => save("phone", { apiProfileId: orNull(e.currentTarget.value) })} />
+		<Select value={plug.phone.apiProfileId ?? ""} options={chatApiOptions($_("phoneExtra.appDefaultApi"))} onchange={(e) => save("phone", { apiProfileId: orNull(e.currentTarget.value), model: "" })} />
 	</label>
 	{#if plug.phone.apiProfileId}
 		<label class="field"
@@ -39,7 +39,7 @@
 	<h5>{$_("phoneExtra.snsPart")}</h5>
 	<label class="field"
 		><span>API</span>
-		<Select value={plug.sns.apiProfileId ?? ""} options={chatApiOptions($_("phoneExtra.snsSameApi"))} onchange={(e) => save("sns", { apiProfileId: orNull(e.currentTarget.value) })} />
+		<Select value={plug.sns.apiProfileId ?? ""} options={chatApiOptions($_("phoneExtra.snsSameApi"))} onchange={(e) => save("sns", { apiProfileId: orNull(e.currentTarget.value), model: "" })} />
 	</label>
 	{#if plug.sns.apiProfileId}
 		<label class="field"

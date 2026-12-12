@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isChatProfile } from "$features/settings/providers";
 	import { _ } from "svelte-i18n";
 	// 게임 패널의 공통 탭 (대화·폰과 같은 자리): 대화 설정 / 컨텍스트·프리셋 / 분기
 	// 게임은 대화방 대신 '세션(플레이 기록)' 단위라서 설정·분기도 세션에 붙는다.
@@ -51,7 +52,7 @@
 		const fallback = screenForSession(null, games.game(gameId)?.templateId, gameCaps).id;
 		void sessionScreen.set(sessionId, id === fallback ? null : id);
 	}
-	const apiOptions = $derived([{ value: DEFAULT, label: $_("gamePlayExtra.appDefault") }, ...library.apis.map((a) => ({ value: a.id, label: `${a.name} · ${a.model}` }))]);
+	const apiOptions = $derived([{ value: DEFAULT, label: $_("gamePlayExtra.appDefault") }, ...library.apis.filter(isChatProfile).map((a) => ({ value: a.id, label: `${a.name} · ${a.model}` }))]);
 	const presetOptions = $derived([{ value: DEFAULT, label: $_("gamePlayExtra.appDefault") }, ...library.presets.map((p) => ({ value: p.id, label: p.name }))]);
 	const personaOptions = $derived<ProfileOption[]>(library.personas.map((p) => ({ id: p.id, name: p.name, display: p.alias, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })));
 	async function setOption(p: Partial<{ apiProfileId: string; promptPresetId: string; playerId: string }>, model?: string | null) {
@@ -68,7 +69,7 @@
 	const lockedModel = $derived(!!options?.model);
 	const lockedPreset = $derived(!!options?.promptPresetId);
 	// 이 플레이가 쓰는 API 프로필 (정한 것, 없으면 앱 기본값) — 모델 고르기가 그 프로필의 목록을 보여준다
-	const effectiveApi = $derived(library.apis.find((a) => a.id === (options?.apiProfileId || appSetting.value?.selectedApiProfile || "")));
+	const effectiveApi = $derived(library.apis.find((a) => isChatProfile(a) && a.id === (options?.apiProfileId || appSetting.value?.selectedApiProfile || "")));
 	// 백엔드 game_model과 같은 규칙: 앱 기본 API를 따라가거나 같은 API를 정했으면 앱에서 고른 모델
 	const followsAppModel = $derived(!lockedApi || options?.apiProfileId === appSetting.value?.selectedApiProfile);
 	const shownModel = $derived(options?.model || (followsAppModel ? appSetting.value?.selectedModel : null) || null);

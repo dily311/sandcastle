@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isChatProfile } from "$features/settings/providers";
 	import { _ } from "svelte-i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { FileSearch, Palette, CalendarRange, ChevronDown, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Search, Sparkles, Trash2, UserCog, X } from "@lucide/svelte";
@@ -89,7 +90,7 @@
 
 	// ---- 대화 설정: API → 프리셋 → 페르소나 ----
 	const DEFAULT = "";
-	const apiOptions = $derived([{ value: DEFAULT, label: $_("chatPanel.appDefault") }, ...library.apis.map((a) => ({ value: a.id, label: a.model ? `${a.name} · ${a.model}` : `${a.name} (${a.provider})` }))]);
+	const apiOptions = $derived([{ value: DEFAULT, label: $_("chatPanel.appDefault") }, ...library.apis.filter(isChatProfile).map((a) => ({ value: a.id, label: a.model ? `${a.name} · ${a.model}` : `${a.name} (${a.provider})` }))]);
 	const presetOptions = $derived([{ value: DEFAULT, label: $_("chatPanel.appDefault") }, ...library.presets.map((p) => ({ value: p.id, label: p.name }))]);
 	function setOption(p: { apiProfileId?: string; promptPresetId?: string; personaId?: string; model?: string | null }) {
 		void library.setOptions(conv.id, {
@@ -101,7 +102,7 @@
 		});
 	}
 	// 이 대화가 쓰는 API 프로필 (대화에 정한 것, 없으면 앱 기본값) — 모델 고르기가 그 프로필의 목록을 보여준다
-	const effectiveApi = $derived(library.apis.find((a) => a.id === (conv.apiProfileId || appSetting.value?.selectedApiProfile || "")));
+	const effectiveApi = $derived(library.apis.find((a) => isChatProfile(a) && a.id === (conv.apiProfileId || appSetting.value?.selectedApiProfile || "")));
 	/** 지금 쓰는 모델: 모델이 잠긴 대화는 대화의 것, 풀린 대화는 전역 모델 (API와 독립 저장) */
 	const shownModel = $derived(conv.model || appSetting.value?.selectedModel || null);
 	/** 지금 쓰는 추론 강도: 모델과 함께 잠근 대화는 대화의 것, 풀린 대화는 전역 */

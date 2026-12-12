@@ -1,4 +1,5 @@
 // 플러그인 설정 탭(번역·음성·이미지·폰)이 함께 쓰는 도우미: 지금 값 + 한 부분만 고쳐 저장
+import { isChatProfile } from "./providers";
 import { get } from "svelte/store";
 import { _ } from "svelte-i18n";
 import type { PluginSetting } from "$ipc/bindings";
@@ -31,7 +32,7 @@ export function apiOptions(firstLabel = get(_)("settings.extra.selectedAppApi"),
 
 /** 채팅에 쓸 수 있는 API (음성·이미지 전용 연결은 뺌) */
 export function chatApiOptions(firstLabel = get(_)("settings.extra.selectedAppApi")) {
-	const list = library.apis.filter((a) => a.formatType !== "elevenlabs" && a.formatType !== "novelai");
+	const list = library.apis.filter(isChatProfile);
 	return [{ value: "", label: firstLabel }, ...list.map((a) => ({ value: a.id, label: `${a.name} · ${a.model}` }))];
 }
 

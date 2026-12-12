@@ -62,7 +62,6 @@
 		props?: Record<string, unknown>;
 		/** 그룹의 맨 아래에 둠 (이 그룹에 항목이 늘어도 늘 마지막) */
 		last?: boolean;
-		/** 이 코어 플러그인이 꺼져 있으면 탭을 숨김 */
 		/** 이 코어 플러그인(여럿이면 하나라도)이 꺼져 있으면 탭을 숨김 */
 		plugin?: PluginId | PluginId[];
 	}
@@ -93,64 +92,64 @@
 			id: "app",
 			title: $_("settings.groups.app"),
 			items: [
-				{ id: "general", label: $_("settings.tabs.general"), icon: Settings2, keywords: $_("settings.extra.tabKeywords.general"), view: GeneralSection },
-				{ id: "theme", label: $_("settings.tabs.theme"), icon: Palette, keywords: $_("settings.extra.tabKeywords.theme"), view: ThemeSection },
-				{ id: "notify", label: $_("settings.tabs.notify"), icon: Bell, keywords: $_("settings.extra.tabKeywords.notify"), view: NotifySection },
-				{ id: "shortcut", label: $_("settings.tabs.shortcut"), icon: Keyboard, keywords: $_("settings.extra.tabKeywords.shortcut"), view: ShortcutSection },
-				{ id: "plugins", label: $_("settings.tabs.plugins"), icon: Blocks, keywords: $_("settings.extra.tabKeywords.plugins"), view: PluginsSection, last: true },
-				{ id: "community", label: $_("settings.tabs.community"), icon: Puzzle, keywords: $_("settings.extra.tabKeywords.community"), view: CommunitySection, last: true },
+				{ id: "general", label: $_("settings.tabs.general"), icon: Settings2, keywords: $_("settings.tabKeywords.general"), view: GeneralSection },
+				{ id: "theme", label: $_("settings.tabs.theme"), icon: Palette, keywords: $_("settings.tabKeywords.theme"), view: ThemeSection },
+				{ id: "notify", label: $_("settings.tabs.notify"), icon: Bell, keywords: $_("settings.tabKeywords.notify"), view: NotifySection },
+				{ id: "shortcut", label: $_("settings.tabs.shortcut"), icon: Keyboard, keywords: $_("settings.tabKeywords.shortcut"), view: ShortcutSection },
+				{ id: "plugins", label: $_("settings.tabs.plugins"), icon: Blocks, keywords: $_("settings.tabKeywords.plugins"), view: PluginsSection, last: true },
+				{ id: "community", label: $_("settings.tabs.community"), icon: Puzzle, keywords: $_("settings.tabKeywords.community"), view: CommunitySection, last: true },
 			],
 		},
 		{
 			id: "connect",
 			title: $_("settings.groups.connect"),
 			items: [
-				{ id: "api", label: $_("settings.tabs.api"), icon: KeyRound, keywords: $_("settings.extra.tabKeywords.api"), view: ApiSection },
-				{ id: "preset", label: $_("settings.tabs.preset"), icon: SlidersHorizontal, keywords: $_("settings.extra.tabKeywords.preset"), view: PresetSection },
-				{ id: "budget", label: $_("settings.tabs.budget"), icon: Wallet, keywords: $_("settings.extra.tabKeywords.budget"), view: BudgetSection },
-				{ id: "activity", label: $_("settings.tabs.activity"), icon: Activity, keywords: $_("settings.extra.tabKeywords.activity"), view: ActivitySection },
+				{ id: "api", label: $_("settings.tabs.api"), icon: KeyRound, keywords: $_("settings.tabKeywords.api"), view: ApiSection },
+				{ id: "preset", label: $_("settings.tabs.preset"), icon: SlidersHorizontal, keywords: $_("settings.tabKeywords.preset"), view: PresetSection },
+				{ id: "budget", label: $_("settings.tabs.budget"), icon: Wallet, keywords: $_("settings.tabKeywords.budget"), view: BudgetSection },
+				{ id: "activity", label: $_("settings.tabs.activity"), icon: Activity, keywords: $_("settings.tabKeywords.activity"), view: ActivitySection },
 			],
 		},
 		{
 			id: "chat",
 			title: $_("settings.groups.chat"),
 			items: [
-				{ id: "chat", label: $_("settings.tabs.chat"), icon: MessagesSquare, keywords: $_("settings.extra.tabKeywords.chat"), view: ChatSection },
-				{ id: "lorebook", label: $_("settings.tabs.lorebook"), icon: BookOpen, keywords: $_("settings.extra.tabKeywords.lorebook"), view: LorebookSection },
-				{ id: "regex", label: $_("settings.tabs.regex"), icon: Regex, keywords: $_("settings.extra.tabKeywords.regex"), view: RegexSection, plugin: "regex" },
-				{ id: "cg", label: $_("settings.tabs.cg"), icon: Images, keywords: $_("settings.extra.tabKeywords.cg"), view: CgSection, plugin: "chat.images" },
-				{ id: "lint", label: $_("settings.tabs.lint"), icon: ListChecks, keywords: `${$_("settings.extra.tabKeywords.lint")} ${$_("settings.extra.tabKeywords.rewrite")}`, view: LintSection, plugin: "lint" },
+				{ id: "chat", label: $_("settings.tabs.chat"), icon: MessagesSquare, keywords: $_("settings.tabKeywords.chat"), view: ChatSection },
+				{ id: "lorebook", label: $_("settings.tabs.lorebook"), icon: BookOpen, keywords: $_("settings.tabKeywords.lorebook"), view: LorebookSection },
+				{ id: "regex", label: $_("settings.tabs.regex"), icon: Regex, keywords: $_("settings.tabKeywords.regex"), view: RegexSection, plugin: "regex" },
+				{ id: "cg", label: $_("settings.tabs.cg"), icon: Images, keywords: $_("settings.tabKeywords.cg"), view: CgSection, plugin: "chat.images" },
+				{ id: "lint", label: $_("settings.tabs.lint"), icon: ListChecks, keywords: `${$_("settings.tabKeywords.lint")} ${$_("settings.tabKeywords.rewrite")}`, view: LintSection, plugin: "lint" },
 			],
 		},
 		{
 			id: "tools",
 			title: $_("settings.groups.tools"),
 			items: [
-				{ id: "memory", label: $_("settings.tabs.memoryAll"), icon: MemoryStick, keywords: `${$_("settings.extra.tabKeywords.memory")} ${$_("settings.extra.tabKeywords.memoryGraph")} ${$_("settings.extra.tabKeywords.summary")}`, view: MemorySection, props: { initialSub: edit }, plugin: "memory" },
-				{ id: "translate", label: $_("settings.tabs.translate"), icon: Languages, keywords: $_("settings.extra.tabKeywords.translate"), view: TranslateSection, plugin: "translate" },
-				{ id: "tts", label: $_("settings.tabs.tts"), icon: AudioLines, keywords: $_("settings.extra.tabKeywords.tts"), view: TtsSection, plugin: "tts" },
-				{ id: "imagegen", label: $_("settings.tabs.imagegen"), icon: ImagePlus, keywords: $_("settings.extra.tabKeywords.imagegen"), view: ImageGenSection, plugin: "imagegen" },
-				{ id: "ghostwrite", label: $_("settings.tabs.ghostwrite"), icon: PenLine, keywords: $_("settings.extra.tabKeywords.ghostwrite"), view: GhostSection, plugin: "ghostwrite" },
-				{ id: "quickreply", label: $_("settings.tabs.quickreply"), icon: Zap, keywords: $_("settings.extra.tabKeywords.quickreply"), view: QuickReplySection, plugin: "slash" },
+				{ id: "memory", label: $_("settings.tabs.memoryAll"), icon: MemoryStick, keywords: `${$_("settings.tabKeywords.memory")} ${$_("settings.tabKeywords.memoryGraph")} ${$_("settings.tabKeywords.summary")}`, view: MemorySection, props: { initialSub: edit }, plugin: "memory" },
+				{ id: "translate", label: $_("settings.tabs.translate"), icon: Languages, keywords: $_("settings.tabKeywords.translate"), view: TranslateSection, plugin: "translate" },
+				{ id: "tts", label: $_("settings.tabs.tts"), icon: AudioLines, keywords: $_("settings.tabKeywords.tts"), view: TtsSection, plugin: "tts" },
+				{ id: "imagegen", label: $_("settings.tabs.imagegen"), icon: ImagePlus, keywords: $_("settings.tabKeywords.imagegen"), view: ImageGenSection, plugin: "imagegen" },
+				{ id: "ghostwrite", label: $_("settings.tabs.ghostwrite"), icon: PenLine, keywords: $_("settings.tabKeywords.ghostwrite"), view: GhostSection, plugin: "ghostwrite" },
+				{ id: "quickreply", label: $_("settings.tabs.quickreply"), icon: Zap, keywords: $_("settings.tabKeywords.quickreply"), view: QuickReplySection, plugin: "slash" },
 			],
 		},
 		{
 			id: "screen",
 			title: $_("settings.groups.screen"),
 			items: [
-				{ id: "phone", label: $_("settings.tabs.phone"), icon: Smartphone, keywords: $_("settings.extra.tabKeywords.phone"), view: PhoneSection, plugin: "phone" },
-				{ id: "schedule", label: $_("settings.tabs.schedule"), icon: CalendarClock, keywords: $_("settings.extra.tabKeywords.schedule"), view: ScheduleSection, plugin: "schedule" },
-				{ id: "game", label: $_("settings.tabs.game"), icon: Gamepad2, keywords: $_("settings.extra.tabKeywords.game"), view: GameSection, plugin: "game" },
-				{ id: "widget", label: $_("settings.tabs.widget"), icon: Music, keywords: $_("settings.extra.tabKeywords.widget"), view: WidgetSection, plugin: "widget" },
+				{ id: "phone", label: $_("settings.tabs.phone"), icon: Smartphone, keywords: $_("settings.tabKeywords.phone"), view: PhoneSection, plugin: "phone" },
+				{ id: "schedule", label: $_("settings.tabs.schedule"), icon: CalendarClock, keywords: $_("settings.tabKeywords.schedule"), view: ScheduleSection, plugin: "schedule" },
+				{ id: "game", label: $_("settings.tabs.game"), icon: Gamepad2, keywords: $_("settings.tabKeywords.game"), view: GameSection, plugin: "game" },
+				{ id: "widget", label: $_("settings.tabs.widget"), icon: Music, keywords: $_("settings.tabKeywords.widget"), view: WidgetSection, plugin: "widget" },
 			],
 		},
 		{
 			id: "data",
 			title: $_("settings.groups.data"),
 			items: [
-				{ id: "data", label: $_("settings.tabs.data"), icon: Database, keywords: $_("settings.extra.tabKeywords.data"), view: DataSection },
-				{ id: "sync", label: $_("settings.tabs.sync"), icon: ArrowLeftRight, keywords: $_("settings.extra.tabKeywords.sync"), view: SyncSection, plugin: "sync" },
-				{ id: "log", label: $_("settings.tabs.log"), icon: ScrollText, keywords: $_("settings.extra.tabKeywords.log"), view: LogSection },
+				{ id: "data", label: $_("settings.tabs.data"), icon: Database, keywords: $_("settings.tabKeywords.data"), view: DataSection },
+				{ id: "sync", label: $_("settings.tabs.sync"), icon: ArrowLeftRight, keywords: $_("settings.tabKeywords.sync"), view: SyncSection, plugin: "sync" },
+				{ id: "log", label: $_("settings.tabs.log"), icon: ScrollText, keywords: $_("settings.tabKeywords.log"), view: LogSection },
 			],
 		},
 		{ id: "community", title: $_("settings.groups.community"), items: communityItems },
@@ -162,9 +161,9 @@
 	const all = $derived(groups.flatMap((g) => g.items));
 
 	let query = $state("");
-	const q = $derived(query.trim().toLowerCase());
+	const q = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
 	const shown = $derived(
-		q ? groups.map((g) => ({ ...g, items: g.items.filter((i) => `${i.label} ${i.keywords}`.toLowerCase().includes(q)) })).filter((g) => g.items.length) : groups,
+		q.length ? groups.map((g) => ({ ...g, items: g.items.filter((i) => q.every((word) => `${i.label} ${i.keywords}`.toLowerCase().includes(word))) })).filter((g) => g.items.length) : groups,
 	);
 	const current = $derived(all.find((i) => i.id === tab) ?? all[0]);
 	const currentId = $derived(current.id);

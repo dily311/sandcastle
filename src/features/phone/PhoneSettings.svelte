@@ -5,6 +5,7 @@
 	import { Button, HelpTip, Input, ProfilePicker, Segmented, Select, Switch, type ProfileOption } from "$shared/ui";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
 	import { library } from "$features/character/library.svelte";
+	import Fold from "$features/settings/Fold.svelte";
 	import PromptSlotEditor from "$features/settings/PromptSlotEditor.svelte";
 	import { current, ensureLoaded, save } from "$features/settings/pluginSettingForm.svelte";
 	import PhoneDefaults from "./PhoneDefaults.svelte";
@@ -233,48 +234,45 @@
 
 		<section class="prompts">
 			<h4>{$_("phoneExtra.promptsHeading")}</h4>
-			<div class="prompt-group">
-				<h5>{$_("phoneExtra.modePromptHeading")}</h5>
+			<Fold summary={$_("phoneExtra.modePromptHeading")}>
 				<PromptSlotEditor key="phoneMode" desc={$_("phoneExtra.modePromptHint")} vars={"{{char}} · {{user}} · {{phone_date}} · {{phone_time}} · {{phone_datetime}}"} />
-			</div>
-			<div class="prompt-group">
-				<h5>{$_("phoneExtra.profilePromptHeading")}</h5>
+			</Fold>
+			<Fold summary={$_("phoneExtra.profilePromptHeading")}>
 				<PromptSlotEditor key="phoneProfile" desc={$_("phoneExtra.profilePromptDesc")} vars={$_("phoneExtra.charNameVar")} />
-			</div>
-			<div class="prompt-group">
-				<h5>{$_("phoneExtra.clockPromptHeading")}</h5>
+			</Fold>
+			<Fold summary={$_("phoneExtra.clockPromptHeading")}>
 				<PromptSlotEditor key="phoneClock" desc={$_("phoneExtra.clockPromptDesc")} vars={"{{now}} · {{char}} · {{user}}"} />
-			</div>
+			</Fold>
 			{#if plug}
-				<div class="prompt-group">
-					<h5>{$_("phoneExtra.linkPromptsHeading")}</h5>
+				<Fold summary={$_("phoneExtra.linkPromptsHeading")}>
 					<PromptSlotEditor key="phoneLinkPhone" desc={$_("phoneExtra.linkPhonePromptDesc")} vars={"{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}"} />
 					<PromptSlotEditor key="phoneLinkChat" desc={$_("phoneExtra.linkChatPromptDesc")} vars={"{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}"} />
 					<PromptSlotEditor key="peekSummary" desc={$_("phoneExtra.peekSummaryPromptDesc")} vars={"<summary>"} />
 					<PromptSlotEditor key="peekSummaryLine" desc={$_("phoneExtra.peekSummaryLineDesc")} vars={"{{peek_summary}}"} />
-					<PromptSlotEditor key="snsLinkMessenger" desc={$_("phoneExtra.snsLinkMessengerDesc")} vars={"{{link_me}} · {{link_them}}"} />
-					<PromptSlotEditor key="snsLinkFeed" desc={$_("phoneExtra.snsLinkFeedDesc")} vars={"{{owner}}"} />
+					{#if plug.phone.snsLink}
+						<PromptSlotEditor key="snsLinkMessenger" desc={$_("phoneExtra.snsLinkMessengerDesc")} vars={"{{link_me}} · {{link_them}}"} />
+						<PromptSlotEditor key="snsLinkFeed" desc={$_("phoneExtra.snsLinkFeedDesc")} vars={"{{owner}}"} />
+					{/if}
 					<PromptSlotEditor key="phoneMessageTimes" desc={$_("phoneExtra.messageTimesPromptDesc")} />
-					<PromptSlotEditor key="phoneInvite" desc={$_("phoneExtra.invitePromptDesc")} vars={"{{char}} · {{names}} · <invite>"} />
-				</div>
-				<div class="prompt-group">
-					<h5>{$_("phoneExtra.snsPromptHeading")}</h5>
+					{#if plug.phone.aiInvite}
+						<PromptSlotEditor key="phoneInvite" desc={$_("phoneExtra.invitePromptDesc")} vars={"{{char}} · {{names}} · <invite>"} />
+					{/if}
+				</Fold>
+				<Fold summary={$_("phoneExtra.snsPromptHeading")}>
 					<PromptSlotEditor key="snsInstagram" desc={$_("phoneExtra.snsPromptDesc")} vars={"{{owner}} · {{count}}"} />
 					<PromptSlotEditor key="snsReply" desc={$_("phoneExtra.snsReplyDesc")} vars={"{{author}} · {{owner}}"} />
 					<PromptSlotEditor key="snsReact" desc={$_("phoneExtra.snsReactDesc")} vars={"{{owner}}"} />
-				</div>
-				<div class="prompt-group">
-					<h5>{$_("phoneExtra.snsXPromptHeading")}</h5>
+				</Fold>
+				<Fold summary={$_("phoneExtra.snsXPromptHeading")}>
 					<PromptSlotEditor key="snsX" desc={$_("phoneExtra.snsXPromptDesc")} vars={"{{owner}} · {{count}}"} />
 					<PromptSlotEditor key="snsXReply" desc={$_("phoneExtra.snsXReplyDesc")} vars={"{{author}} · {{owner}}"} />
 					<PromptSlotEditor key="snsXReact" desc={$_("phoneExtra.snsXReactDesc")} vars={"{{owner}}"} />
-				</div>
-				<div class="prompt-group">
-					<h5>{$_("phoneExtra.snsThreadicPromptHeading")}</h5>
+				</Fold>
+				<Fold summary={$_("phoneExtra.snsThreadicPromptHeading")}>
 					<PromptSlotEditor key="snsThreadic" desc={$_("phoneExtra.snsThreadicPromptDesc")} vars={"{{owner}} · {{count}}"} />
 					<PromptSlotEditor key="snsThreadicReply" desc={$_("phoneExtra.snsThreadicReplyDesc")} vars={"{{owner}} · {{title}}"} />
 					<PromptSlotEditor key="snsThreadicReact" desc={$_("phoneExtra.snsThreadicReactDesc")} vars={"{{owner}}"} />
-				</div>
+				</Fold>
 			{/if}
 		</section>
 	{/if}
@@ -295,16 +293,7 @@
 		margin: 0;
 		font-size: var(--text-sm);
 	}
-	h5 {
-		margin: 0;
-		font-size: var(--text-sm);
-	}
-	.prompt-group {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		padding-top: var(--space-2);
-	}
+
 	.field {
 		display: flex;
 		flex-direction: column;

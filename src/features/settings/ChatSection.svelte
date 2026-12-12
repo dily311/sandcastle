@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isChatProfile } from "$features/settings/providers";
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { Upload } from "@lucide/svelte";
@@ -10,6 +11,7 @@
 	import { call, commands } from "$shared/ipc/client";
 	import { library } from "$features/character/library.svelte";
 	import Section from "./Section.svelte";
+	import Fold from "./Fold.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 	import ModelPicker from "./ModelPicker.svelte";
@@ -30,8 +32,8 @@
 	});
 
 	const s = $derived(appSetting.value);
-	const apiOptions = $derived([{ value: "", label: $_("settings.chatSec.notSelected") }, ...library.apis.map((a) => ({ value: a.id, label: a.model ? `${a.name} · ${a.model}` : `${a.name} (${a.provider})` }))]);
-	const selectedApi = $derived(library.apis.find((a) => a.id === (s?.selectedApiProfile ?? "")));
+	const apiOptions = $derived([{ value: "", label: $_("settings.chatSec.notSelected") }, ...library.apis.filter(isChatProfile).map((a) => ({ value: a.id, label: a.model ? `${a.name} · ${a.model}` : `${a.name} (${a.provider})` }))]);
+	const selectedApi = $derived(library.apis.find((a) => isChatProfile(a) && a.id === (s?.selectedApiProfile ?? "")));
 	const presetOptions = $derived(library.presets.map((p) => ({ value: p.id, label: p.name })));
 	const personaOptions = $derived<ProfileOption[]>(library.personas.map((p) => ({ id: p.id, name: p.name, display: p.alias, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })));
 
@@ -107,48 +109,50 @@
 			<Row label={$_("settings.themeSec.showAvatars")} desc={$_("settings.themeSec.showAvatarsDesc")} nowrap>
 				<Switch checked={theme.setting.chat?.showAvatars ?? true} label={$_("settings.themeSec.showAvatars")} hideLabel onchange={(v) => theme.updateChat({ showAvatars: v })} />
 			</Row>
-			<Row label={$_("settings.themeSec.charFrame")} desc={$_("settings.themeSec.charFrameDesc")}>
-				<div class="frame-ctrl">
-					{#if (theme.setting.chat?.charAvatarFrame ?? "circle") !== "none"}
-						<Avatar
-							name="C"
-							size={28}
-							shape={(theme.setting.chat?.charAvatarFrame ?? "circle") as Exclude<AvatarFrameShape, "none">}
-							frameSrc={theme.setting.chat?.charAvatarFrame === "custom" ? fileSrc(theme.setting.chat?.charAvatarFrameImage) : null}
+			{#if theme.setting.chat?.showAvatars ?? true}
+				<Row label={$_("settings.themeSec.charFrame")} desc={$_("settings.themeSec.charFrameDesc")}>
+					<div class="frame-ctrl">
+						{#if (theme.setting.chat?.charAvatarFrame ?? "circle") !== "none"}
+							<Avatar
+								name="C"
+								size={28}
+								shape={(theme.setting.chat?.charAvatarFrame ?? "circle") as Exclude<AvatarFrameShape, "none">}
+								frameSrc={theme.setting.chat?.charAvatarFrame === "custom" ? fileSrc(theme.setting.chat?.charAvatarFrameImage) : null}
+							/>
+						{/if}
+						<Select
+							value={theme.setting.chat?.charAvatarFrame ?? "circle"}
+							options={FRAME_OPTIONS}
+							aria-label={$_("settings.themeSec.charFrame")}
+							onchange={(e) => theme.updateChat({ charAvatarFrame: e.currentTarget.value as AvatarFrameShape })}
 						/>
-					{/if}
-					<Select
-						value={theme.setting.chat?.charAvatarFrame ?? "circle"}
-						options={FRAME_OPTIONS}
-						aria-label={$_("settings.themeSec.charFrame")}
-						onchange={(e) => theme.updateChat({ charAvatarFrame: e.currentTarget.value as AvatarFrameShape })}
-					/>
-					{#if theme.setting.chat?.charAvatarFrame === "custom"}
-						<Button size="sm" variant="secondary" onclick={() => uploadFrame("char")}>{#snippet icon()}<Upload />{/snippet}{theme.setting.chat?.charAvatarFrameImage ? $_("settings.themeSec.changeFrame") : $_("settings.themeSec.uploadFrame")}</Button>
-					{/if}
-				</div>
-			</Row>
-			<Row label={$_("settings.themeSec.userFrame")} desc={$_("settings.themeSec.userFrameDesc")}>
-				<div class="frame-ctrl">
-					{#if (theme.setting.chat?.userAvatarFrame ?? "circle") !== "none"}
-						<Avatar
-							name="U"
-							size={28}
-							shape={(theme.setting.chat?.userAvatarFrame ?? "circle") as Exclude<AvatarFrameShape, "none">}
-							frameSrc={theme.setting.chat?.userAvatarFrame === "custom" ? fileSrc(theme.setting.chat?.userAvatarFrameImage) : null}
+						{#if theme.setting.chat?.charAvatarFrame === "custom"}
+							<Button size="sm" variant="secondary" onclick={() => uploadFrame("char")}>{#snippet icon()}<Upload />{/snippet}{theme.setting.chat?.charAvatarFrameImage ? $_("settings.themeSec.changeFrame") : $_("settings.themeSec.uploadFrame")}</Button>
+						{/if}
+					</div>
+				</Row>
+				<Row label={$_("settings.themeSec.userFrame")} desc={$_("settings.themeSec.userFrameDesc")}>
+					<div class="frame-ctrl">
+						{#if (theme.setting.chat?.userAvatarFrame ?? "circle") !== "none"}
+							<Avatar
+								name="U"
+								size={28}
+								shape={(theme.setting.chat?.userAvatarFrame ?? "circle") as Exclude<AvatarFrameShape, "none">}
+								frameSrc={theme.setting.chat?.userAvatarFrame === "custom" ? fileSrc(theme.setting.chat?.userAvatarFrameImage) : null}
+							/>
+						{/if}
+						<Select
+							value={theme.setting.chat?.userAvatarFrame ?? "circle"}
+							options={FRAME_OPTIONS}
+							aria-label={$_("settings.themeSec.userFrame")}
+							onchange={(e) => theme.updateChat({ userAvatarFrame: e.currentTarget.value as AvatarFrameShape })}
 						/>
-					{/if}
-					<Select
-						value={theme.setting.chat?.userAvatarFrame ?? "circle"}
-						options={FRAME_OPTIONS}
-						aria-label={$_("settings.themeSec.userFrame")}
-						onchange={(e) => theme.updateChat({ userAvatarFrame: e.currentTarget.value as AvatarFrameShape })}
-					/>
-					{#if theme.setting.chat?.userAvatarFrame === "custom"}
-						<Button size="sm" variant="secondary" onclick={() => uploadFrame("user")}>{#snippet icon()}<Upload />{/snippet}{theme.setting.chat?.userAvatarFrameImage ? $_("settings.themeSec.changeFrame") : $_("settings.themeSec.uploadFrame")}</Button>
-					{/if}
-				</div>
-			</Row>
+						{#if theme.setting.chat?.userAvatarFrame === "custom"}
+							<Button size="sm" variant="secondary" onclick={() => uploadFrame("user")}>{#snippet icon()}<Upload />{/snippet}{theme.setting.chat?.userAvatarFrameImage ? $_("settings.themeSec.changeFrame") : $_("settings.themeSec.uploadFrame")}</Button>
+						{/if}
+					</div>
+				</Row>
+			{/if}
 			<Row label={$_("settings.themeSec.multiCharAvatars")} desc={$_("settings.themeSec.multiCharAvatarsDesc")} nowrap>
 				<Switch checked={theme.setting.chat?.showMultiCharAvatars ?? false} label={$_("settings.themeSec.multiCharAvatars")} hideLabel onchange={(v) => theme.updateChat({ showMultiCharAvatars: v })} />
 			</Row>
@@ -207,15 +211,16 @@
 			</Row>
 		</Group>
 
-		<Group title={$_("settings.chatSec.multiCharGroup")}>
-			<PromptSlotEditor key="multiChar" desc={$_("settings.more.multiCharPromptDesc")} vars={"{{names}} · {{char_emotions}} · {{multi_char}}"} />
+		<Group>
+			<Fold summary={$_("settings.chatSec.multiCharGroup")}>
+				<PromptSlotEditor key="multiChar" desc={$_("settings.more.multiCharPromptDesc")} vars={"{{names}} · {{char_emotions}} · {{multi_char}}"} />
+			</Fold>
+			{#if plugins.on("status")}
+				<Fold summary={$_("settings.chatSec.varsGroup")}>
+					<PromptSlotEditor key="vars" desc={$_("settings.more.varsPromptDesc")} vars={"{{var_list}} · {{vars}}"} />
+				</Fold>
+			{/if}
 		</Group>
-
-		{#if plugins.on("status")}
-			<Group title={$_("settings.chatSec.varsGroup")}>
-				<PromptSlotEditor key="vars" desc={$_("settings.more.varsPromptDesc")} vars={"{{var_list}} · {{vars}}"} />
-			</Group>
-		{/if}
 
 		{#if plugins.on("cardframe")}
 			<CardFramesGroup />

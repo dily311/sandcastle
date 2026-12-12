@@ -189,7 +189,7 @@
 				testModel = firstModel(provider) || null;
 				if (saFile) savedEmail = saFile.email;
 				// 첫 연결이면 기본값으로
-				if (!appSetting.value?.selectedApiProfile) await appSetting.update({ selectedApiProfile: created.id });
+				if (!isPluginProvider && !appSetting.value?.selectedApiProfile) await appSetting.update({ selectedApiProfile: created.id });
 			}
 			key = "";
 			saFile = null;
