@@ -28,6 +28,8 @@ function makeUsage(overrides: Partial<ContextUsage> = {}, diagOverrides: Partial
 					lastModel: null,
 					lastResponseAt: null,
 					prefixChanged: false,
+					prefixChangedParts: [],
+					lastMissChangedParts: [],
 					hadEarlierHit: false,
 					memoryStaticChanged: false,
 					memoryCacheBreakReason: null,
@@ -37,8 +39,10 @@ function makeUsage(overrides: Partial<ContextUsage> = {}, diagOverrides: Partial
 	return {
 		used: 1800,
 		system: 1200,
+		systemParts: { worldInfo: 0, base: 1200, plugins: 0 },
 		history: 600,
 		historyCount: 4,
+		unsummarizedDropped: 0,
 		limit: 32768,
 		reserved: 1024,
 		presetId: "default",
@@ -58,6 +62,16 @@ const run = (usage: ContextUsage | null, model: string | null) => evaluateContex
 const has = (reasons: string[], key: string) => reasons.some((r) => r.startsWith(key));
 
 describe("evaluateContextCache — 회색(시작 전) · 초록(쓰는 중) · 빨강(끊김)", () => {
+	it.each(["argon", "carbon", "neon", "hydrogen"])("Vertex Gemini 4 %s는 전체 입력이 아니라 공통 앞부분 4096부터", (variant) => {
+		const model = `models/gemini-4-${variant}`;
+		const usage = { apiFormat: "vertexai", used: 8000 };
+		const short = run(makeUsage(usage, { stablePrefixTokens: 4095 }), model);
+		expect(has(short.reasons, "contextMeter.cacheReasonBelowMin")).toBe(true);
+		const eligible = run(makeUsage(usage, { stablePrefixTokens: 4096 }), model);
+		expect(has(eligible.reasons, "contextMeter.cacheReasonEligible")).toBe(true);
+		expect(eligible.state).toBe("idle");
+		expect(run(makeUsage(usage, { stablePrefixTokens: 4096, lastCachedTokens: 4096 }), model).state).toBe("active");
+	});
 	it("프롬프트·모델이 없으면 회색", () => {
 		expect(run(null, "gpt-4o").state).toBe("idle");
 		expect(run(makeUsage({ used: null }), "gpt-4o").reasons).toContain("contextMeter.cacheReasonNoPrompt");
@@ -89,6 +103,24 @@ describe("evaluateContextCache — 회색(시작 전) · 초록(쓰는 중) · �
 		const changed = run(makeUsage({}, { lastCachedTokens: 1024, lastModel: "gpt-4o", lastResponseAt: NOW, prefixChanged: true }), "gpt-4o");
 		expect(changed.state).toBe("broken");
 		expect(changed.reasons).toContain("contextMeter.cacheReasonPrefixChanged");
+
+		const detail = run(
+			makeUsage(
+				{},
+				{
+					lastCachedTokens: 1024,
+					lastModel: "gpt-4o",
+					lastResponseAt: NOW,
+					prefixChanged: true,
+					prefixChangedParts: ["world_info", "preset:② 서술"],
+				},
+			),
+			"gpt-4o",
+		);
+		expect(detail.state).toBe("broken");
+		expect(has(detail.reasons, "contextMeter.cacheReasonPrefixChangedDetail")).toBe(true);
+		expect(detail.reasons[0]).toContain("contextMeter.prefixParts.world_info");
+		expect(detail.reasons[0]).toContain("② 서술");
 	});
 
 	it("고정 기억 스냅샷 변경으로 캐시가 깨지면 구체 사유를 표시한다", () => {
@@ -115,6 +147,21 @@ describe("evaluateContextCache — 회색(시작 전) · 초록(쓰는 중) · �
 		const miss = run(makeUsage({}, { lastCachedTokens: 0, lastModel: "gpt-4o", hadEarlierHit: true }), "gpt-4o");
 		expect(miss.state).toBe("broken");
 		expect(miss.reasons).toContain("contextMeter.cacheReasonMissAfterHit");
+
+		const missByPart = run(
+			makeUsage({}, { lastCachedTokens: 0, lastModel: "gpt-4o", hadEarlierHit: true, lastMissChangedParts: ["character"] }),
+			"gpt-4o",
+		);
+		expect(missByPart.state).toBe("broken");
+		expect(has(missByPart.reasons, "contextMeter.cacheReasonMissAfterHitChanged")).toBe(true);
+		expect(missByPart.reasons[0]).toContain("contextMeter.prefixParts.character");
+
+		const missByTtl = run(
+			makeUsage({}, { lastCachedTokens: 0, lastModel: "gpt-4o", hadEarlierHit: true, lastMissGapMs: 7 * 60_000 }),
+			"gpt-4o",
+		);
+		expect(missByTtl.state).toBe("broken");
+		expect(has(missByTtl.reasons, "contextMeter.cacheReasonMissAfterHitExpired")).toBe(true);
 	});
 
 	it("쓰다가 설정 때문에 안 되게 되면(시각 매크로) 빨강, 처음부터면 회색", () => {

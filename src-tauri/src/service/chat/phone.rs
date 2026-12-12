@@ -3,7 +3,11 @@
 //! - 페르소나 폰(기본): 나 = 페르소나, 상대(AI) = 캐릭터 — 일반 대화와 같음
 //! - 캐릭터 폰: 대화 meta.phone = { owner: {kind:"character", id}, contact: {kind, id} }
 //!   나 = 주인 캐릭터, 상대(AI) = 연락처(다른 캐릭터나 페르소나)
+//! - 출연진 연락처(대화방 폰): meta.phone = { owner: {kind:"persona", id}, contact: {kind:"cast", id} }
+//!   상대(AI) = `cast_members`의 인물 (캐릭터 카드 아님). 대화의 character_id는 호스트 대화방의 캐릭터
 //! - 엿보기: 두 사람 몫을 AI가 모두 "이름: 메시지" 줄로 쓰고, 여기서 말풍선으로 나눈다
+//! - 단체 채팅방 (M68): meta.phone = { owner, contact: {kind:"group", id}, group: { members: [{kind:"character"|"cast", id}] } }
+//!   상대(AI) = 멤버 모두 (`group_side`). 답장은 `이름: 메시지` 줄로 — 화면이 사람별 말풍선으로 나눈다
 use serde_json::Value;
 
 use crate::{
@@ -51,6 +55,16 @@ impl Side {
             main_prompt: None,
         }
     }
+    pub fn cast(c: &crate::models::cast::CastMemberRow) -> Self {
+        Self {
+            kind: "cast".into(),
+            id: c.id.clone(),
+            name: c.name.clone(),
+            description: c.description.clone(),
+            example_dialogue: None,
+            main_prompt: None,
+        }
+    }
     /// 캐릭터면 id (메시지의 character_id, 이미지 에셋용)
     pub fn character_id(&self) -> Option<&str> {
         (self.kind == "character").then_some(self.id.as_str())
@@ -87,17 +101,93 @@ async fn load_side(db: &DbPool, kind: &str, id: &str) -> Result<Side, AppError> 
             .await
             .map(|p| Side::persona(&p))
             .map_err(|_| AppError::validation("연락처 페르소나가 지워짐", None)),
+        "cast" => crate::db::cast::get_cast_member(db, id)
+            .await
+            .map(|c| Side::cast(&c))
+            .map_err(|_| AppError::validation("출연진 연락처가 지워짐", None)),
         _ => Err(AppError::validation(format!("알 수 없는 종류: {kind}"), None)),
     }
 }
 
-/// (나, 상대). 캐릭터 폰이면 주인 캐릭터와 연락처, 아니면 페르소나와 캐릭터
+/// 단체 채팅방의 멤버 (종류, id). 단체 채팅방이 아니면 None
+pub fn group_members(meta: Option<&Value>) -> Option<Vec<(String, String)>> {
+    let p = meta?.get("phone")?;
+    if p.get("contact")?.get("kind")?.as_str()? != "group" {
+        return None;
+    }
+    let list = p.get("group").and_then(|g| g.get("members")).and_then(Value::as_array);
+    Some(
+        list.into_iter()
+            .flatten()
+            .filter_map(|m| Some((m.get("kind")?.as_str()?.to_string(), m.get("id")?.as_str()?.to_string())))
+            .collect(),
+    )
+}
+
+/// 단체 채팅방에 폰 주인(나)도 있는가 (M69, 없으면 기본 있음). 빼면 멤버끼리 대화하고 나는 읽기만
+pub fn group_with_owner(meta: Option<&Value>) -> bool {
+    meta.and_then(|m| m.get("phone")?.get("group")?.get("withOwner")?.as_bool()).unwrap_or(true)
+}
+
+/// 단체 채팅방의 상대 쪽: 이름은 멤버 이름을 쉼표로, 설명은 멤버마다 `이름: 설명`. 지워진 멤버는 건너뜀
+pub async fn group_side(db: &DbPool, members: &[(String, String)]) -> Result<Side, AppError> {
+    let mut names = Vec::new();
+    let mut descriptions = Vec::new();
+    for (kind, id) in members {
+        let Ok(s) = load_side(db, kind, id).await else { continue };
+        let name = s.name.trim().to_string();
+        if !s.description.trim().is_empty() {
+            descriptions.push(format!("{name}: {}", s.description.trim()));
+        }
+        names.push(name);
+    }
+    if names.is_empty() {
+        return Err(AppError::validation("단체 채팅방에 멤버가 없습니다", None));
+    }
+    Ok(Side {
+        kind: "group".into(),
+        id: String::new(),
+        name: names.join(", "),
+        description: descriptions.join("\n\n"),
+        example_dialogue: None,
+        main_prompt: None,
+    })
+}
+
+/// 단체 채팅방 지시 (상대가 단체일 때만). 나를 뺀 방이면 멤버끼리 대화하는 지시
+pub fn group_rule(meta: Option<&Value>, me: &Side, other: &Side, preset: &crate::service::app_prompts::PresetPrompts) -> Option<String> {
+    if other.kind != "group" {
+        return None;
+    }
+    Some(if group_with_owner(meta) {
+        crate::service::app_prompts::phone_group_chat(&other.name, &me.name, preset)
+    } else {
+        crate::service::app_prompts::phone_group_watch(&other.name, &me.name, preset)
+    })
+}
+
+/// (나, 상대, 바꿔 넣기). 캐릭터 폰이면 주인 캐릭터와 연락처, 출연진 연락처면 페르소나와 그 인물, 아니면 페르소나와 캐릭터.
+/// 세 번째 값이 true면 컨텍스트의 {{char}}/{{user}}·설명을 두 쪽으로 바꿔야 한다 (`apply_sides`)
 pub async fn sides(db: &DbPool, meta: Option<&Value>, character: &Character, persona: &Persona) -> Result<(Side, Side, bool), AppError> {
+    if let Some(members) = group_members(meta) {
+        let m = phone_meta(meta).ok_or_else(|| AppError::validation("단체 채팅방 정보가 깨짐", None))?;
+        let me = if m.owner_kind == "persona" && m.owner_id == persona.id {
+            Side::persona(persona)
+        } else {
+            load_side(db, &m.owner_kind, &m.owner_id).await?
+        };
+        return Ok((me, group_side(db, &members).await?, true));
+    }
     match phone_meta(meta) {
         Some(m) if m.owner_kind == "character" => {
             let me = load_side(db, &m.owner_kind, &m.owner_id).await?;
             let other = load_side(db, &m.contact_kind, &m.contact_id).await?;
             Ok((me, other, true))
+        }
+        // 대화방 폰의 출연진 연락처: 나는 대화의 페르소나 그대로
+        Some(m) if m.contact_kind == "cast" => {
+            let other = load_side(db, &m.contact_kind, &m.contact_id).await?;
+            Ok((Side::persona(persona), other, true))
         }
         _ => Ok((Side::persona(persona), Side::character(character), false)),
     }

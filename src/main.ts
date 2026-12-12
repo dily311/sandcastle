@@ -7,6 +7,7 @@ import WindowShell from "$app/windows/WindowShell.svelte";
 import { currentWindowKind } from "$app/windows/windowKind";
 import { bootstrapWidgetFeatures } from "$lib/features/widgetFeatures.svelte";
 import { appSetting } from "$shared/stores/appSetting.svelte";
+import { resizeMedia } from "$shared/html/media";
 import { logs } from "$shared/stores/log.svelte";
 import { layout } from "$app/layout.svelte";
 import { watchSystemInsets } from "$app/systemInsets";
@@ -56,6 +57,7 @@ async function boot() {
 	await Promise.all([initI18n(), waitForBackend(), initGeneratedDir()]);
 
 	void appSetting.load();
+	window.addEventListener("message", resizeMedia);
 	watchSystemInsets();
 	const target = document.getElementById("app")!;
 	// 메신저·대화방 창 (5-I, ADR-037): 같은 index.html, 메인 셸 대신 가벼운 창 화면

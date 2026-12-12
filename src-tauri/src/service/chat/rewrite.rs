@@ -261,7 +261,7 @@ pub async fn finish_exhausted(db: &SqlitePool, message_id: &str, cfg: &RewriteSe
         let s = swipes[best].clone();
         let content = s.get("content").and_then(Value::as_str).unwrap_or_default().to_string();
         meta["swipeId"] = json!(best);
-        for key in ["info", "images", "lint", "varChanges"] {
+        for key in ["info", "images", "lint", "varChanges", "memoryNotes", "memoryNotesDropped"] {
             match s.pointer(&format!("/meta/{key}")) {
                 Some(v) => meta[key] = v.clone(),
                 None => {

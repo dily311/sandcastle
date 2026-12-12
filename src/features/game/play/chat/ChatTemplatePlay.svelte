@@ -224,7 +224,8 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
-		padding: var(--space-4);
+		/* 위쪽은 오른쪽 위에 떠 있는 뒤로·패널 버튼(GamePage .play-chrome)만큼 비워 첫 메시지를 가리지 않게 */
+		padding: calc(var(--space-4) + 44px) var(--space-4) var(--space-4);
 	}
 	.log p {
 		margin: 0;

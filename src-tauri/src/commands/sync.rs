@@ -11,7 +11,10 @@ use crate::{
     error::{AppError, Result},
     models::settings::{AppSetting, FeatureSetting, PluginSetting, SettingsDomain, ThemeSetting},
     service::{
-        data::sync_exchange::{self, SyncApplied, SyncBundleInfo, SyncPreview},
+        data::{
+            sync_crypt::{self, CryptTarget},
+            sync_exchange::{self, SyncApplied, SyncBundleInfo, SyncPreview},
+        },
         device,
     },
     state::AppState,
@@ -53,6 +56,8 @@ pub struct SyncStatus {
     pub open_conflicts: i64,
     /// 다음 시작 때 되돌릴 합치기 전 사본 (2-E)
     pub pending_rollback: Option<String>,
+    /// 이 기기에 동기화 비밀번호가 있어 올리는 파일을 암호화하는가 (sync_crypt)
+    pub encrypted: bool,
 }
 
 fn lock_err() -> AppError {
@@ -125,7 +130,21 @@ pub async fn get_sync_status(app: AppHandle, state: State<'_, AppState>) -> Resu
         peers,
         open_conflicts,
         pending_rollback: crate::service::data::sync_conflicts::pending_rollback(&app_data_dir(&app)?),
+        encrypted: sync_crypt::is_set(),
     })
+}
+
+/// 동기화 비밀번호를 정하거나(8자 이상, 다음 동기화부터 올리는 파일을 암호화) 지운다(None — 다시 그대로 올림).
+/// 비밀번호는 이 기기의 키 저장소에만 두고 동기화하지 않는다 — 다른 기기에도 같은 비밀번호를 넣어야 한다
+#[tauri::command]
+#[specta::specta]
+pub fn set_sync_passphrase(app: AppHandle, passphrase: Option<String>) -> Result<bool> {
+    require(&app, id::SYNC)?;
+    match passphrase {
+        Some(p) => sync_crypt::save(&p)?,
+        None => sync_crypt::forget()?,
+    }
+    Ok(sync_crypt::is_set())
 }
 
 /// 이 기기 이름 바꾸기 (다음 동기화부터 다른 기기 목록에 보임). 빈 글이면 지움
@@ -298,12 +317,14 @@ pub async fn sync_now(
     let http = state.http_client.clone();
     let result = tasks
         .run_inline(job, |_| async {
+            // 동기화 비밀번호가 있으면 올리는 파일을 모두 암호화한다 (sync_crypt)
+            let crypt = sync_crypt::load().await?;
             if drive {
                 let client = drive_client()?;
-                let target = crate::service::drive::target::DriveTarget::new(http, client, Default::default());
+                let target = CryptTarget::new(crate::service::drive::target::DriveTarget::new(http, client, Default::default()), crypt);
                 sync_run::run_with_progress(&state.db, &base, &mut settings, &me.id, &target, &progress).await
             } else {
-                let target = FolderTarget::new(std::path::Path::new(&folder))?;
+                let target = CryptTarget::new(FolderTarget::new(std::path::Path::new(&folder))?, crypt);
                 sync_run::run_with_progress(&state.db, &base, &mut settings, &me.id, &target, &progress).await
             }
         })

@@ -30,6 +30,12 @@
 	/** 이 대화에서 스크립트가 도는 중 (5-E-20-6-8) */
 	const scriptRunning = $derived(!!conv && slashRuns.isRunning(conv.id));
 	let running = $state(false);
+	let allEl: HTMLDivElement | undefined = $state();
+	let allToggleEl: HTMLButtonElement | undefined = $state();
+	function closeAllOnOutside(e: PointerEvent) {
+		const target = e.target as Node;
+		if (showAll && allEl && !allEl.contains(target) && !allToggleEl?.contains(target)) showAll = false;
+	}
 	let menu = $state<{ x: number; y: number } | null>(null);
 	// 모바일 꾹 누르기: 데스크톱 우클릭과 같은 메뉴를 바텀 시트로 열기
 	let pressTimer: ReturnType<typeof setTimeout> | undefined;
@@ -93,9 +99,12 @@
 	]);
 </script>
 
+<!-- 열기 버튼의 click과 전역 바깥 클릭 감지가 같은 이벤트에서 겹치지 않도록 pointerdown에서 닫는다. -->
+<svelte:window onpointerdown={closeAllOnOutside} />
+
 {#if showAll}
-	<div class="all" role="dialog" aria-label={$_("extraTools.qrShowAllAria")} tabindex="-1" onkeydown={(e) => e.key === "Escape" && (showAll = false)}>
-		<QuickReplyList {session} {conv} {getDraft} {setDraft} enabledOnly onran={() => (showAll = false)} />
+	<div bind:this={allEl} class="all" role="dialog" aria-label={$_("extraTools.qrShowAllAria")} tabindex="-1" onkeydown={(e) => e.key === "Escape" && (showAll = false)}>
+		<QuickReplyList {session} {conv} {getDraft} {setDraft} enabledOnly picker onran={() => (showAll = false)} />
 	</div>
 {/if}
 {#if inScope.length && (!quickReplies.barHidden || scriptRunning)}
@@ -109,7 +118,7 @@
 					<button type="button" class="chip" disabled={running || session.busy || scriptRunning} title={b.q.message} onclick={() => press(b)}>{b.q.label.trim() || b.q.message.slice(0, 16)}</button>
 				{/each}
 				{#if buttons.length > MAX_CHIPS || showAll}
-					<button type="button" class="chip more" aria-expanded={showAll} onclick={() => (showAll = !showAll)}>{showAll ? $_("common.close") : $_("extraTools.qrShowAllBtn", { values: { count: buttons.length } })}</button>
+					<button bind:this={allToggleEl} type="button" class="chip more" aria-expanded={showAll} onclick={() => (showAll = !showAll)}>{showAll ? $_("common.close") : $_("extraTools.qrShowAllBtn", { values: { count: buttons.length } })}</button>
 				{/if}
 			{/if}
 		</div>
@@ -189,6 +198,9 @@
 	}
 	.chip:hover:not(:disabled) {
 		border-color: var(--accent);
+	}
+	.list .chip:focus-visible {
+		outline-offset: -2px;
 	}
 	.chip:disabled {
 		opacity: 0.5;

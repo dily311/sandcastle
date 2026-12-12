@@ -100,7 +100,8 @@ pub async fn translate(ai: &AiService, setting: &TranslateSetting, fallback_prof
 // 음성
 // =========================================================
 
-/// 읽을 글만 남긴다: 코드 블록·태그·마크다운 기호를 빼고, dialogue_only면 *지문*도 뺀다
+/// 읽을 글만 남긴다: 코드 블록·태그·마크다운 기호를 빼고,
+/// dialogue_only면 화면에서 `<q>`로 강조하는 따옴표 대사(`"…"`·`“…”`, 한 줄 안)만 남긴다
 pub fn speakable(text: &str, dialogue_only: bool) -> String {
     let mut s = text.to_string();
     // ``` 코드 블록
@@ -120,20 +121,28 @@ pub fn speakable(text: &str, dialogue_only: bool) -> String {
         }
     }
     if dialogue_only {
-        let mut kept = String::new();
-        let mut in_action = false;
-        for c in out.chars() {
-            if c == '*' {
-                in_action = !in_action;
-                continue;
-            }
-            if !in_action {
-                kept.push(c);
-            }
-        }
-        out = kept;
+        out = quoted_lines(&out).join(" ");
     }
     out.replace(['*', '_', '#', '`'], "").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// 따옴표 대사의 속 글 — 화면의 `<q>` 강조(`shared/html/markdown.ts`의 SPEECH: `"[^"\n]+"|“[^”\n]+”`)와 같은 규칙
+fn quoted_lines(text: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some((i, open)) = rest.char_indices().find(|&(_, c)| c == '"' || c == '“') {
+        let close = if open == '"' { '"' } else { '”' };
+        let body = &rest[i + open.len_utf8()..];
+        match body.find([close, '\n']) {
+            Some(j) if j > 0 && body[j..].starts_with(close) => {
+                found.push(&body[..j]);
+                rest = &body[j + close.len_utf8()..];
+            }
+            // 닫히지 않았거나 빈 따옴표: 여는 기호만 건너뛰고 다시 찾음 (정규식의 다음 위치부터 찾기와 같음)
+            _ => rest = body,
+        }
+    }
+    found
 }
 
 fn cache_name(text: &str, setting: &TtsSetting, profile: &str) -> String {
@@ -913,7 +922,18 @@ mod tests {
     fn speakable_strips_markup() {
         let t = "*웃으며* \"안녕\" <emotion::미나>happy</emotion>\n```html\n<b>x</b>\n```\n끝";
         assert_eq!(speakable(t, false), "웃으며 \"안녕\" happy 끝");
-        assert_eq!(speakable(t, true), "\"안녕\" happy 끝");
+        assert_eq!(speakable(t, true), "안녕");
+    }
+
+    #[test]
+    fn dialogue_only_reads_quoted_lines() {
+        // 지문(따옴표 밖)은 *표시*가 없어도 빠지고, 곧은·굽은 따옴표 둘 다
+        let t = "그녀가 웃었다. \"안녕, *정말* 반가워\" 그리고 “또 봐” 하고 손을 흔들었다.";
+        assert_eq!(speakable(t, true), "안녕, 정말 반가워 또 봐");
+        // 줄을 넘거나 닫히지 않은 따옴표는 대사가 아님 (화면의 <q>와 같음)
+        assert_eq!(speakable("\"열고\n닫음\" 끝", true), "");
+        assert_eq!(speakable("\"닫지 않음", true), "");
+        assert_eq!(speakable("따옴표 없음", true), "");
     }
 
     #[test]

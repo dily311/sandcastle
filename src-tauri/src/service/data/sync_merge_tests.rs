@@ -236,6 +236,101 @@ async fn both_continuing_a_chat_makes_a_branch() {
 }
 
 #[tokio::test]
+async fn timeline_sync_waits_for_delivery() {
+    let (a, b) = paired().await;
+    exec(&a, "INSERT INTO messages(id,conversation_id,seq,role,content,meta,created_at,updated_at) VALUES('waiting','v1',3,'assistant','later',json_object('info',json_object('deliverAt',9000000000000)),1,0)").await;
+    send(&a, &b).await;
+    assert!(!state(&b).await.contains_key("msg:waiting"));
+    exec(&a, "UPDATE messages SET meta=NULL WHERE id='waiting'").await;
+    exec(&a, "UPDATE timeline_pending SET due=1 WHERE message_id='waiting'").await;
+    send(&a, &b).await;
+    assert_eq!(state(&a).await, state(&b).await);
+    let seq: i64 = sqlx::query_scalar("SELECT seq FROM timeline_events WHERE id='message:waiting'")
+        .fetch_one(&b.db)
+        .await
+        .unwrap();
+    assert_eq!(seq, 3);
+}
+
+/// M124: 수신 기기의 대화와 폰, 출연진·끈 목록을 하나의 분기로 복제한다.
+#[tokio::test]
+async fn auto_branch_keeps_remote_phone_and_chat_in_one_new_timeline() {
+    let (a, b) = paired().await;
+    exec(
+        &a,
+        "INSERT INTO cast_members (id, conversation_id, name, created_at) VALUES ('cm', 'v1', '유나', 1)",
+    )
+    .await;
+    exec(
+        &a,
+        "INSERT INTO cast_members (id, character_id, name, created_at) VALUES ('cc', 'c1', '민수', 1)",
+    )
+    .await;
+    exec(
+        &a,
+        "INSERT INTO conversation_cast_off (conversation_id, cast_member_id, created_at) VALUES ('v1', 'cc', 1)",
+    )
+    .await;
+    exec(
+        &a,
+        "INSERT INTO conversations (id, title, character_id, mode, host_conversation_id, created_at, updated_at) VALUES ('ph', '폰', 'c1', 'phone', 'v1', 1, 0)",
+    )
+    .await;
+    exec(
+        &a,
+        "INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES ('p1', 'ph', 1, 'user', '뭐 해', 1, 0)",
+    )
+    .await;
+    send(&a, &b).await;
+    send(&b, &a).await;
+    // 두 기기가 대화방과 그 폰 대화를 각자 이어 씀
+    for (d, who) in [(&a, "A"), (&b, "B")] {
+        exec(
+            d,
+            &format!(
+                "INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES ('v{who}', 'v1', 3, 'user', '{who}', 1, 0)"
+            ),
+        )
+        .await;
+        exec(
+            d,
+            &format!(
+                "INSERT INTO messages (id, conversation_id, seq, role, content, created_at, updated_at) VALUES ('p{who}', 'ph', 2, 'user', '{who}', 1, 0)"
+            ),
+        )
+        .await;
+    }
+
+    let r = send(&b, &a).await;
+    assert_eq!(r.branches, 1, "{r:?}");
+    let phone_branch: Option<String> =
+        sqlx::query_scalar("SELECT host_conversation_id FROM conversations WHERE json_extract(meta, '$.branch.parentId') = 'ph'")
+            .fetch_one(&a.db)
+            .await
+            .unwrap();
+
+    let room_branch: String = sqlx::query_scalar("SELECT id FROM conversations WHERE json_extract(meta, '$.branch.parentId') = 'v1'")
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+    assert_eq!(phone_branch.as_deref(), Some(room_branch.as_str()), "수신한 폰은 새 분기와 연결");
+    let cast: Vec<(String, String)> = sqlx::query_as("SELECT id, name FROM cast_members WHERE conversation_id = ?")
+        .bind(&room_branch)
+        .fetch_all(&a.db)
+        .await
+        .unwrap();
+    assert_eq!(cast.len(), 1);
+    assert_eq!(cast[0].1, "유나");
+    assert_ne!(cast[0].0, "cm", "새 id로 복사");
+    let off: Vec<String> = sqlx::query_scalar("SELECT cast_member_id FROM conversation_cast_off WHERE conversation_id = ?")
+        .bind(&room_branch)
+        .fetch_all(&a.db)
+        .await
+        .unwrap();
+    assert_eq!(off, vec!["cc".to_string()], "대화방에서 끈 캐릭터 출연진도");
+}
+
+#[tokio::test]
 async fn refuses_newer_schema_own_bundle_and_replays_and_dry_run_changes_nothing() {
     let (a, b) = (dev("dev-a").await, dev("dev-b").await);
     seed(&a).await;

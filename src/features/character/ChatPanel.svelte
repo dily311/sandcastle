@@ -1,21 +1,28 @@
 <script lang="ts">
+	import { isChatProfile } from "$features/settings/providers";
 	import { _ } from "svelte-i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
-	import { FileSearch, PictureInPicture2, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Trash2, UserCog, X } from "@lucide/svelte";
-	import { Button, ChipPicker, Dialog, IconButton, ProfilePicker, SearchSelect, Switch, type ProfileOption } from "$shared/ui";
+	import { FileSearch, Palette, CalendarRange, ChevronDown, ChevronRight, GripVertical, Bookmark, IdCard, Pencil, Plus, Search, Sparkles, Trash2, UserCog, X } from "@lucide/svelte";
+	import { Avatar, Badge, Button, Dialog, HelpTip, IconButton, ProfilePicker, SearchSelect, Switch, type ProfileOption } from "$shared/ui";
+	import { fileSrc } from "$shared/ipc/file";
+	import { castStore } from "./castStore.svelte";
+	import { castFit } from "$features/cast/cast.svelte";
+	import { overrideKey, phoneSchedule, scheduleKey } from "$features/phone/schedule.svelte";
 	import { bookmarks, bookmarksOf, onCurrentSwipe, type ChatBookmark } from "./bookmarks";
 	import { importPresetPaths } from "$features/settings/presetImport";
 	import ChatAssetsTab from "./ChatAssetsTab.svelte";
 	import ChatTocTab from "./ChatTocTab.svelte";
+	import ChatCastTab from "$features/cast/ChatCastTab.svelte";
 	import NotesPanel from "./NotesPanel.svelte";
-	import PhoneLinkRow from "./PhoneLinkRow.svelte";
 	import BranchTree from "./BranchTree.svelte";
 	import BookPicker from "$features/lorebook/BookPicker.svelte";
 	import ContextMeter from "./ContextMeter.svelte";
 	import ModelPicker from "$features/settings/ModelPicker.svelte";
 	import OptionLock from "./OptionLock.svelte";
 	import VariablesPanel from "./VariablesPanel.svelte";
-	import StatusWindow from "$features/status/StatusWindow.svelte";
+	import StickerEditDialog from "$features/status/StickerEditDialog.svelte";
+	import StickerFace from "$features/status/StickerFace.svelte";
+	import { stickerGroups, stickerId, stickerLabel } from "$features/status/sticker";
 	import type { Block } from "./format";
 	import { currentStatusBlocks } from "$features/status/current";
 	import { statusView } from "$features/status/statusView.svelte";
@@ -37,18 +44,22 @@
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { library, type Conversation } from "./library.svelte";
 	import { metaOf, type ChatSession } from "./session.svelte";
-	import { lintOf } from "./lint";
 	import MemoryIndex from "$features/memory/MemoryIndex.svelte";
 	import SummaryPanel from "$features/memory/SummaryPanel.svelte";
 	import MemorySummaryCard from "$features/memory/MemorySummaryCard.svelte";
 	import MemorySearch from "$features/memory/MemorySearch.svelte";
 	import MemoryGraphList from "$features/memory/MemoryGraphList.svelte";
 	import ConversationProfileCard from "$features/memory/ConversationProfileCard.svelte";
+	import AiNotesCard from "$features/memory/AiNotesCard.svelte";
 	import QuickReplyList from "$features/slash/QuickReplyList.svelte";
 	import ThemePanel from "./ThemePanel.svelte";
 	import SentPromptDialog from "./SentPromptDialog.svelte";
 	import ScheduleCard from "$features/phone/ScheduleCard.svelte";
+	import { chatPhone } from "$features/phone/chatPhone.svelte";
+	import ScheduleDot from "$features/phone/ScheduleDot.svelte";
+	import CastScheduleBatchDialog from "$features/phone/CastScheduleBatchDialog.svelte";
 	import AppointmentsCard from "./AppointmentsCard.svelte";
+	import ChatPhoneView from "$features/phone/ChatPhoneView.svelte";
 	import { pluginSetting } from "$shared/stores/aiTools.svelte";
 
 	interface Props {
@@ -72,19 +83,14 @@
 	}
 	let { conv, session, chapters, onjump, oncard, onopen, me, draft, reading = null, status }: Props = $props();
 
-	// ---- 메시지 linter: 마지막 응답에서 걸린 규칙 (3-B-5) ----
 	const memoText = $derived.by(() => {
 		const m = (conv.meta as { memory?: string } | null)?.memory ?? "";
 		return m === "off" ? "" : m;
 	});
-	const lastLint = $derived.by(() => {
-		const last = [...session.messages].reverse().find((m) => m.role === "assistant");
-		return last ? lintOf(last) : null;
-	});
 
 	// ---- 대화 설정: API → 프리셋 → 페르소나 ----
 	const DEFAULT = "";
-	const apiOptions = $derived([{ value: DEFAULT, label: $_("chatPanel.appDefault") }, ...library.apis.map((a) => ({ value: a.id, label: a.model ? `${a.name} · ${a.model}` : `${a.name} (${a.provider})` }))]);
+	const apiOptions = $derived([{ value: DEFAULT, label: $_("chatPanel.appDefault") }, ...library.apis.filter(isChatProfile).map((a) => ({ value: a.id, label: a.model ? `${a.name} · ${a.model}` : `${a.name} (${a.provider})` }))]);
 	const presetOptions = $derived([{ value: DEFAULT, label: $_("chatPanel.appDefault") }, ...library.presets.map((p) => ({ value: p.id, label: p.name }))]);
 	function setOption(p: { apiProfileId?: string; promptPresetId?: string; personaId?: string; model?: string | null }) {
 		void library.setOptions(conv.id, {
@@ -96,7 +102,7 @@
 		});
 	}
 	// 이 대화가 쓰는 API 프로필 (대화에 정한 것, 없으면 앱 기본값) — 모델 고르기가 그 프로필의 목록을 보여준다
-	const effectiveApi = $derived(library.apis.find((a) => a.id === (conv.apiProfileId || appSetting.value?.selectedApiProfile || "")));
+	const effectiveApi = $derived(library.apis.find((a) => isChatProfile(a) && a.id === (conv.apiProfileId || appSetting.value?.selectedApiProfile || "")));
 	/** 지금 쓰는 모델: 모델이 잠긴 대화는 대화의 것, 풀린 대화는 전역 모델 (API와 독립 저장) */
 	const shownModel = $derived(conv.model || appSetting.value?.selectedModel || null);
 	/** 지금 쓰는 추론 강도: 모델과 함께 잠근 대화는 대화의 것, 풀린 대화는 전역 */
@@ -162,6 +168,11 @@
 	/** 기억 만들기가 끝날 때마다 올림 (기억 목록 다시 읽기) */
 	let storyRuns = $state(0);
 	let memSearchOpen = $state(false);
+	/** 메모리 탭 맨 위 '메모 추가' 버튼이 여는 단기기억 카드 (M94) */
+	let aiNotesCard = $state<ReturnType<typeof AiNotesCard> | null>(null);
+	/** 메모리 탭 맨 위 '기억 보드' 버튼이 여는 장기기억 목록 (M95) */
+	let memoryGraphList = $state<ReturnType<typeof MemoryGraphList> | null>(null);
+	const notesOn = $derived(!!pluginSetting.value?.memory?.aiNotes && !(conv.mode === "phone" && conv.hostConversationId));
 	let focusedMemoryNodeId = $state<string | null>(null);
 	function jumpToMemoryNode(nodeId: string) {
 		focusedMemoryNodeId = nodeId;
@@ -308,7 +319,50 @@
 	
 	/** 상태 탭의 상태창: 가장 최근 메시지의 것 (5-F-4-2) */
 	const selectedPinKeys = $derived(new Set(statusRegexes.filter(isStatusRegex).map((s) => `status:${s.id}`)));
+	// 컨텍스트 탭 안내 (폰 개편 5단계): 대화방 폰 ↔ 대화방은 최근 내용·공유 기억이 서로 들어가고, 전역 폰은 따로 논다
+	const phoneLinkNote = $derived.by(() => {
+		if (!plugins.on("phone")) return "";
+		if (conv.mode === "phone") {
+			const host = conv.hostConversationId ? library.conversation(conv.hostConversationId) : undefined;
+			return host ? $_("chatPanel.phoneNoteHosted", { values: { title: host.title } }) : $_("chatPanel.phoneNoteGlobal");
+		}
+		const n = library.conversations.filter((c) => c.mode === "phone" && c.hostConversationId === conv.id).length;
+		return n ? $_("chatPanel.phoneNoteHost", { values: { n } }) : "";
+	});
 	const statusBlocks = $derived(panel.tab !== "status" ? [] : (status ?? currentStatusBlocks(conv, session.messages, session.display, plugins.on("html"), undefined, selectedPinKeys)));
+	// 상태창 스티커 (사용자 요청): 상태창마다 하나, 모양은 캐릭터마다 따로
+	const statusNames = $derived(Object.fromEntries(statusRegexes.map((s) => [`status:${s.id}`, s.name])));
+	const statusStickers = $derived(
+		stickerGroups(statusBlocks).map((g) => ({
+			id: stickerId(conv.characterId, g.key),
+			label: stickerLabel(g.key, statusNames, { status: $_("statusUi.winSingle"), template: $_("statusUi.templateName") }),
+		})),
+	);
+	const statusRows = $derived([
+		...statusStickers
+			.filter((st) => !statusRegexes.some((s) => isStatusRegex(s) && st.id === stickerId(conv.characterId, `status:${s.id}`)))
+			.map((st) => ({ ...st, regex: null as RegexScript | null })),
+		...statusRegexes.filter(isStatusRegex).map((s) => ({
+			id: stickerId(conv.characterId, `status:${s.id}`),
+			label: s.name,
+			regex: s,
+		})),
+	]);
+	let statusRegexAddOpen = $state(false);
+	let statusRegexQuery = $state("");
+	const availableStatusRegexes = $derived(
+		statusRegexes.filter((s) => !isStatusRegex(s) && s.name.toLocaleLowerCase().includes(statusRegexQuery.trim().toLocaleLowerCase())),
+	);
+	let editingSticker = $state<{ id: string; label: string } | null>(null);
+	function toggleStatusRegexAdd() {
+		statusRegexAddOpen = !statusRegexAddOpen;
+		statusRegexQuery = "";
+	}
+	function addStatusRegex(s: RegexScript) {
+		void toggleStatusRegex(s, true);
+		statusRegexAddOpen = false;
+		statusRegexQuery = "";
+	}
 
 	async function toggleStatusRegex(s: RegexScript, on: boolean) {
 		const plain = JSON.parse(JSON.stringify(s)) as RegexScript;
@@ -318,13 +372,6 @@
 		const saved = await call(commands.upsertRegexScript({ ...plain, extraJson }), { source: "regex" });
 		regexVersion.bump();
 		scripts = scripts.map((x) => (x.id === s.id ? saved : x));
-	}
-	/** 고른 목록으로 맞춘다 (달라진 것만 저장) */
-	async function setStatusRegexes(ids: string[]) {
-		for (const s of statusRegexes) {
-			const on = ids.includes(s.id);
-			if (on !== isStatusRegex(s)) await toggleStatusRegex(s, on);
-		}
 	}
 	async function toggleScript(s: RegexScript, enabled: boolean) {
 		const saved = await call(commands.upsertRegexScript({ ...s, enabled }), { source: "regex" });
@@ -376,18 +423,144 @@
 		const m = msgById.get(b.messageId);
 		return !m || onCurrentSwipe(b, metaOf(m).swipeId ?? 0);
 	};
+
+	// 다인봇 일과 탭: 활성 출연진이 있으면 출연진만(메인 봇은 세계관 카드이므로 제외), 없으면 메인 캐릭터
+	$effect(() => {
+		if (panel.tab === "schedule" && plugins.on("schedule")) {
+			castStore.ensure(conv.id, conv.characterId);
+			void phoneSchedule.loadOverrides(conv.id);
+		}
+	});
+	const activeScheduleCast = $derived.by(() => {
+		const out: { id: string; key: string; base: string; shared: boolean; name: string; avatar: string | null; fit: ReturnType<typeof castFit>; color: string | null }[] = [];
+		for (const m of castStore.byConv[conv.id] ?? []) {
+			if (!m.enabled || m.offHere) continue;
+			const base = scheduleKey("cast", m.id);
+			if (!base) continue;
+			// 캐릭터 출연진은 이 대화방 몫 일과가 있으면 그것 (M97-12). 대화방 출연진은 원래 이 대화방 것
+			const key = m.characterId ? (phoneSchedule.keyIn("cast", m.id, conv.id) ?? base) : base;
+			out.push({ id: m.id, key, base, shared: !!m.characterId, name: m.name, avatar: m.avatar, fit: castFit(m.avatarFit), color: m.color });
+		}
+		return out;
+	});
+	/** 이 대화만의 일과 만들기: 공통 일과를 복사해 시작 (M97-12) */
+	async function forkSchedule(p: { base: string }) {
+		const own = overrideKey(p.base, conv.id);
+		const slots = await call(commands.getPhoneSchedule(p.base), { source: "phone" });
+		if (slots.length) await call(commands.setPhoneSchedule(own, slots), { source: "phone" });
+		phoneSchedule.markOverride(conv.id, own, true);
+		await phoneSchedule.refresh([own]);
+		scheduleReloadSeq += 1;
+	}
+	/** 이 대화만의 일과를 지우고 공통 일과로 */
+	async function unforkSchedule(p: { base: string; name: string }) {
+		const ok = await confirmAction({
+			title: $_("phoneSchedule.unforkTitle"),
+			message: $_("phoneSchedule.unforkMsg", { values: { name: p.name } }),
+			confirmLabel: $_("phoneSchedule.unforkConfirm"),
+		});
+		if (!ok) return;
+		const own = overrideKey(p.base, conv.id);
+		await call(commands.setPhoneSchedule(own, []), { source: "phone" });
+		phoneSchedule.markOverride(conv.id, own, false);
+		await phoneSchedule.refresh([p.base]);
+		scheduleReloadSeq += 1;
+	}
+	const isMultiSchedule = $derived(activeScheduleCast.length > 0);
+	let openScheduleKey = $state<string | null>(null);
+	let batchScheduleOpen = $state(false);
+	let scheduleReloadSeq = $state(0);
+	$effect(() => {
+		void conv.id;
+		openScheduleKey = null;
+	});
+	$effect(() => {
+		if (panel.tab !== "schedule" || !plugins.on("schedule")) return;
+		const keys = isMultiSchedule ? activeScheduleCast.map((p) => p.key) : [conv.characterId].filter(Boolean);
+		if (!keys.length) return;
+		return phoneSchedule.track(keys);
+	});
 </script>
 
 
-	{#if panel.tab === "schedule" && plugins.on("schedule")}
-		<!-- 일과 (5-O-6-1): 오늘 일과·지금 상태 (폰 프로필과 같은 카드, 선톡 칸은 폰에서만) -->
+	{#if panel.tab === "phone" && plugins.on("phone") && conv.mode !== "phone"}
+		<!-- 대화방 폰: 패널을 꽉 채움 (여백 없음) -->
+		<!-- 대화방을 옮기면 폰도 그 대화방 것으로 새로 (열어 둔 폰 대화방이 남지 않게) -->
+		{#key conv.id}
+			<ChatPhoneView {conv} />
+		{/key}
+	{:else if panel.tab === "schedule" && plugins.on("schedule")}
+		<!-- 일과 (5-O-6-1): 다인봇이면 출연진 캐릭터 리스트(메인 봇은 세계관 설명이므로 제외), 단일 캐릭터면 기존 카드 -->
 		<div class="panel-body">
-			<section>
-				<h4>{$_("phoneUi.scheduleOf", { values: { name: library.character(conv.characterId)?.name ?? "" } })}</h4>
-				<ScheduleCard characterId={conv.characterId} />
-			</section>
-			<!-- 약속 (5-O-6-2) -->
-			<AppointmentsCard characterId={conv.characterId} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
+			{#if isMultiSchedule}
+				<div class="sched-batch-bar">
+					<Button size="sm" variant="secondary" block onclick={() => (batchScheduleOpen = true)}>
+						{#snippet icon()}<Sparkles />{/snippet}{$_("phoneSchedule.batchBtn")}
+					</Button>
+				</div>
+				<ul class="sched-list" aria-label={$_("phoneSchedule.personPickAria")}>
+					{#each activeScheduleCast as p (p.id)}
+						{@const expanded = openScheduleKey === p.id}
+						<li class="sched-item" class:open={expanded}>
+							<button
+								type="button"
+								class="sched-item-head"
+								aria-expanded={expanded}
+								onclick={() => (openScheduleKey = expanded ? null : p.id)}
+							>
+								{#if expanded}<ChevronDown />{:else}<ChevronRight />{/if}
+								<Avatar name={p.name} src={fileSrc(p.avatar)} fit={p.fit} color={p.color} size={32} />
+								<span class="sched-item-info">
+									<strong class="sched-item-name">{p.name}</strong>
+									<ScheduleDot characterId={p.key} compact />
+								</span>
+							</button>
+							{#if expanded}
+								<div class="sched-item-body">
+									{#if p.shared}
+										<!-- 캐릭터 출연진: 공통 일과 / 이 대화만의 일과 (M97-12) -->
+										<div class="sched-scope">
+											{#if p.key !== p.base}
+												<Badge tone="accent">{$_("phoneSchedule.ownBadge")}</Badge>
+												<Button size="sm" variant="ghost" onclick={() => void unforkSchedule(p)}>{$_("phoneSchedule.unforkBtn")}</Button>
+											{:else}
+												<Badge>{$_("phoneSchedule.sharedBadge")}</Badge>
+												<Button size="sm" variant="ghost" onclick={() => void forkSchedule(p)}>{#snippet icon()}<CalendarRange />{/snippet}{$_("phoneSchedule.forkBtn")}</Button>
+											{/if}
+										</div>
+									{/if}
+									{#key scheduleReloadSeq}
+										<ScheduleCard
+											characterId={p.key}
+											subjectName={p.name}
+											proactive={conv.mode !== "phone" && chatPhone.proactive(conv.id, "cast", p.id)}
+											onproactive={conv.mode !== "phone" && plugins.on("phone") ? (on) => void chatPhone.setProactive(conv.id, "cast", p.id, on) : undefined} />
+									{/key}
+									<AppointmentsCard characterId={p.base} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
+								</div>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+				<CastScheduleBatchDialog
+					bind:open={batchScheduleOpen}
+					characterId={conv.characterId}
+					hostConversationId={conv.id}
+					members={activeScheduleCast}
+					ondone={() => (scheduleReloadSeq += 1)}
+				/>
+			{:else}
+				<section>
+					<h4>{$_("phoneUi.scheduleOf", { values: { name: library.character(conv.characterId)?.name ?? "" } })}</h4>
+					<ScheduleCard
+						characterId={conv.characterId}
+						subjectName={library.character(conv.characterId)?.name ?? ""}
+						proactive={conv.mode !== "phone" && chatPhone.proactive(conv.id, "character", conv.characterId)}
+						onproactive={conv.mode !== "phone" && plugins.on("phone") ? (on) => void chatPhone.setProactive(conv.id, "character", conv.characterId, on) : undefined} />
+				</section>
+				<!-- 약속 (5-O-6-2) -->
+				<AppointmentsCard characterId={conv.characterId} personaId={library.convPersonaId(conv)} conversationId={conv.id} />
+			{/if}
 		</div>
 	{:else if panel.tab === "theme"}
 		<ThemePanel {conv} />
@@ -398,99 +571,100 @@
 	{:else if panel.tab === "status" && plugins.on("status")}
 		<div class="panel-body">
 			<section class="status-pin">
-				{#if !layout.narrow && statusView.floating}
-					<div class="status-head">
-						<span class="faint">{$_("chatPanel.statusFloatingHint")}</span>
-						<Button size="sm" variant="ghost" onclick={() => statusView.set({ floating: false })}>{$_("chatPanel.statusToPanel")}</Button>
+				<div class="status-title">
+					<h4>{$_("chatPanel.statusRegexHeading")}</h4>
+					<IconButton
+						label={$_("ui.chipAdd", { values: { label: $_("chatPanel.statusRegexHeading") } })}
+						size="sm"
+						disabled={!statusRegexAddOpen && !statusRegexes.some((s) => !isStatusRegex(s))}
+						onclick={toggleStatusRegexAdd}
+					><Plus /></IconButton>
+				</div>
+				{#if statusRegexAddOpen}
+					<div class="status-regex-picker">
+						<div class="status-regex-search">
+							<Search aria-hidden="true" />
+							<input bind:value={statusRegexQuery} type="search" placeholder={$_("common.search")} aria-label={$_("common.search")} />
+						</div>
+						<div class="status-regex-options">
+							{#each availableStatusRegexes as s (s.id)}
+								<button type="button" onclick={() => addStatusRegex(s)}>{s.name}</button>
+							{:else}
+								<p>{$_("common.noResults")}</p>
+							{/each}
+						</div>
 					</div>
-					<Switch checked={statusView.separateWindows} label={$_("chatPanel.statusSeparateMulti")} onchange={(v) => statusView.set({ separateWindows: v })} />
-				{:else}
-					<div class="status-head">
-						{#if layout.narrow}
-							<Switch checked={statusView.aboveChat} label={$_("chatPanel.statusAboveChat")} onchange={(v) => statusView.set({ aboveChat: v })} />
-						{:else}
-							<Switch checked={statusView.separateWindows} label={$_("chatPanel.statusSeparate")} onchange={(v) => statusView.set({ separateWindows: v })} />
-							<IconButton label={$_("chatPanel.statusFloatAria")} size="sm" onclick={() => statusView.set({ floating: true, collapsed: false })}><PictureInPicture2 /></IconButton>
-						{/if}
-					</div>
-					<StatusWindow blocks={statusBlocks} />
+				{/if}
+				<ul class="sticker-list" aria-label={$_("chatPanel.statusStickerHeading")}>
+					{#each statusRows as row (row.id)}
+						<li>
+							<StickerFace look={statusView.look(row.id)} size={32} />
+							<span class="sticker-name">{row.label}</span>
+							<IconButton label={$_("statusUi.stickerEdit")} size="sm" onclick={() => (editingSticker = row)}><Palette /></IconButton>
+							{#if row.regex}
+								<IconButton label={$_("ui.chipRemove", { values: { label: row.label } })} size="sm" onclick={() => void toggleStatusRegex(row.regex!, false)}><X /></IconButton>
+							{/if}
+						</li>
+					{:else}
+						<li class="none">{$_("chatPanel.statusNoWindowHint")}</li>
+					{/each}
+				</ul>
+				{#if editingSticker}
+					<StickerEditDialog open id={editingSticker.id} label={editingSticker.label} onclose={() => (editingSticker = null)} />
 				{/if}
 			</section>
-			{#if statusRegexes.length}
-				<!-- 상태창 정규식 (5-F-5-3, 사용자 요청): 로어북 고르기처럼 고른 것만 칩으로, '+'로 더 넣기 -->
-				<section class="status-regex">
-					<h4>{$_("chatPanel.statusRegexHeading")}</h4>
-					<ChipPicker
-						label={$_("chatPanel.statusRegexHeading")}
-						options={statusRegexes.map((s) => ({ id: s.id, label: s.name }))}
-						value={statusRegexes.filter(isStatusRegex).map((s) => s.id)}
-						onchange={(ids) => void setStatusRegexes(ids)}
-					/>
-				</section>
-			{/if}
-			<VariablesPanel {conv} />
+			<VariablesPanel {conv} messages={session.messages} onjump={(id) => onjump(id)} />
 		</div>
+	{:else if panel.tab === "cast"}
+		<div class="panel-body"><ChatCastTab conversationId={conv.id} /></div>
 	{:else if panel.tab === "assets"}
-		<ChatAssetsTab characterId={conv.characterId} {shownPreset} />
+		<ChatAssetsTab characterId={conv.characterId} {shownPreset} convId={conv.id} />
 	{:else if panel.tab === "branches"}
 		<BranchTree {conv} {onopen} />
 	{:else if panel.tab === "toc"}
 		<div class="toc-wrap">
-			<div class="toc-bar">
-				<span class="toc-title">{showBookmarks ? $_("chatView.tabBookmarks") : $_("chatView.tabToc")}</span>
-				<IconButton label={$_("chatView.tabBookmarks")} size="sm" active={showBookmarks} onclick={() => (showBookmarks = !showBookmarks)}>
-					<Bookmark />
-				</IconButton>
-			</div>
-			{#if showBookmarks}
-				<ol class="marks">
-					{#each [...marks].reverse() as b (b.id)}
-						<li class:dim={!onShownSwipe(b)}>
-							<button class="mark" onclick={() => onjump(b.messageId, b)} title={onShownSwipe(b) ? $_("chatPanel.jumpToTextTitle") : $_("chatPanel.jumpOtherSwipeTitle")} disabled={!msgNo.has(b.messageId)}>
-								<span class="mtext">{b.text}</span>
-								<span class="mmeta">{msgNo.has(b.messageId) ? `#${msgNo.get(b.messageId)}` : $_("chatPanel.deletedMsg")}{swipeLabel(b) ? ` · ${swipeLabel(b)}` : ""} · {new Date(b.createdAt).toLocaleDateString()}</span>
-							</button>
-							{#if oncard}<IconButton label={$_("chatPanel.makeCardAria")} size="sm" onclick={() => oncard(b)}><IdCard /></IconButton>{/if}
-							<IconButton label={$_("chatPanel.removeMarkAria")} size="sm" onclick={() => bookmarks.remove(conv, b.id)}><X /></IconButton>
-						</li>
-					{:else}
-						<li class="none"><Bookmark /><br />{$_("chatPanel.noMarksHint")}</li>
-					{/each}
-				</ol>
-			{:else}
-				<ChatTocTab {conv} {session} {chapters} {reading} {onjump} />
-			{/if}
-		</div>
-	{:else if panel.tab === "lint"}
-		<div class="panel-body">
-			{#if plugins.on("lint")}
-				<section>
-					<h4>{$_("chatPanel.lintHeading")} <span class="faint">{$_("chatPanel.lintSub")}</span></h4>
-					{#if lastLint}
-						<p class="faint">{$_("chatPanel.lintLastHits")}</p>
-						<ul class="lint-hits">
-							{#each lastLint.findings as f, i (i)}
-								<li class:warn={f.level === "warn"}>{f.text}{f.fixed ? $_("chatPanel.lintFixed") : ""}</li>
-							{/each}
-						</ul>
-					{:else}
-						<p class="faint">{$_("chatPanel.lintNoHits")}</p>
-					{/if}
-				</section>
-			{/if}
+			<ChatTocTab {conv} {session} {chapters} {reading} {onjump} bind:showBookmarks>
+				{#snippet bookmarksView()}
+					<ol class="marks">
+						{#each [...marks].reverse() as b (b.id)}
+							<li class:dim={!onShownSwipe(b)}>
+								<button class="mark" onclick={() => onjump(b.messageId, b)} title={onShownSwipe(b) ? $_("chatPanel.jumpToTextTitle") : $_("chatPanel.jumpOtherSwipeTitle")} disabled={!msgNo.has(b.messageId)}>
+									<span class="mtext" style:border-left-color={b.color ? `var(--mark-${b.color})` : undefined}>{b.text}</span>
+									<span class="mmeta">{msgNo.has(b.messageId) ? `#${msgNo.get(b.messageId)}` : $_("chatPanel.deletedMsg")}{swipeLabel(b) ? ` · ${swipeLabel(b)}` : ""} · {new Date(b.createdAt).toLocaleDateString()}</span>
+								</button>
+								{#if oncard}<IconButton label={$_("chatPanel.makeCardAria")} size="sm" onclick={() => oncard(b)}><IdCard /></IconButton>{/if}
+								<IconButton label={$_("chatPanel.removeMarkAria")} size="sm" onclick={() => bookmarks.remove(conv, b.id)}><X /></IconButton>
+							</li>
+						{:else}
+							<li class="none"><Bookmark /><br />{$_("chatPanel.noMarksHint")}</li>
+						{/each}
+					</ol>
+				{/snippet}
+			</ChatTocTab>
 		</div>
 	{:else if panel.tab === "memory"}
 		<div class="panel-body">
 			{#if !plugins.on("memory")}
 				<p class="faint">{$_("chatPanel.memoryDisabledHint")}</p>
 			{:else if pluginSetting.value?.memory?.mode === "advanced"}
-				<MemorySummaryCard {conv} onopen={(cid, mid) => onopen(cid, mid)} onchanged={() => (storyRuns++, mgVersion++)} />
+				<MemorySummaryCard
+					{conv}
+					onopen={(cid, mid) => onopen(cid, mid)}
+					onchanged={() => (storyRuns++, mgVersion++)}
+					onaddnote={notesOn ? () => aiNotesCard?.openAdd() : undefined}
+					onopenboard={() => memoryGraphList?.openBoard()}
+				/>
 				{#if pluginSetting.value?.memory?.profileUpdate}
 					<hr />
 					<ConversationProfileCard {conv} reloadKey={storyRuns} />
 				{/if}
+				{#if notesOn}
+					<hr />
+					<AiNotesCard bind:this={aiNotesCard} {conv} reloadKey={msgUsageStamp} onopen={(cid, mid) => onopen(cid, mid)} hideAdd />
+				{/if}
 				<hr />
 				<MemoryGraphList
+					bind:this={memoryGraphList}
 					{conv}
 					focusNodeId={focusedMemoryNodeId}
 					reloadKey={storyRuns}
@@ -514,17 +688,21 @@
 					<hr />
 					<ConversationProfileCard {conv} />
 				{/if}
+				{#if pluginSetting.value.memory?.aiNotes && !(conv.mode === "phone" && conv.hostConversationId)}
+					<hr />
+					<AiNotesCard {conv} reloadKey={msgUsageStamp} onopen={(cid, mid) => onopen(cid, mid)} />
+				{/if}
 			{/if}
 		</div>
 	{:else if panel.tab === "context"}
 		<div class="panel-body preset-edit">
 			<section>
 				<h4 class="h-row">
-					<span>{$_("chatPanel.contextHeading")}</span>
+					<span>{$_("chatPanel.contextHeading")}{#if phoneLinkNote}<HelpTip text={phoneLinkNote} />{/if}</span>
 					<!-- 보낼 프롬프트 미리보기 (5-O-1): 입력칸 글까지 넣어 조립, AI 호출 없음 -->
 					<IconButton size="sm" label={$_("chatPanel.previewPromptAria")} onclick={() => void openPreview()}><FileSearch /></IconButton>
 				</h4>
-				<ContextMeter {usage} model={activeModel} apiFormat={effectiveApi?.formatType ?? null} baseUrl={effectiveApi?.baseUrl ?? null} price={modelPrice} {draftTokens} onopenhit={(id, messageId) => onopen(id, messageId)} onopennode={jumpToMemoryNode} />
+				<ContextMeter {usage} model={activeModel} apiFormat={effectiveApi?.formatType ?? null} baseUrl={effectiveApi?.baseUrl ?? null} price={modelPrice} {draftTokens} onopenhit={(id, messageId) => onopen(id, messageId)} onopennode={jumpToMemoryNode} onopenmemory={() => (panel.tab = "memory")} />
 			</section>
 			<section>
 				<h4>{$_("chatPanel.presetHeading")} <span class="faint">{conv.promptPresetId ? $_("chatPanel.presetConvPicked") : $_("chatPanel.presetDefaultPicked")}</span></h4>
@@ -572,7 +750,6 @@
 						</div>
 					{/if}
 				</div>
-				{#if plugins.on("phone") && conv.mode !== "phone"}<PhoneLinkRow {conv} />{/if}
 			</section>
 			<hr />
 			<section>
@@ -648,24 +825,116 @@
 		color: var(--text-faint);
 	}
 	.status-pin {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
 		padding-bottom: var(--space-3);
 		border-bottom: 1px solid var(--border);
 	}
-	.status-head {
+	.status-pin h4 {
+		margin: 0;
+		font-size: var(--text-sm);
+	}
+	.status-title {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-2);
+	}
+	.status-regex-picker {
+		position: absolute;
+		top: 36px;
+		right: 0;
+		z-index: var(--z-popover);
+		width: min(340px, 100%);
+		padding: var(--space-2);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		box-shadow: var(--shadow-lg);
+	}
+	.status-regex-search {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: 0 var(--space-2);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		color: var(--text-muted);
+	}
+	.status-regex-search :global(svg) {
+		flex: none;
+		width: 16px;
+		height: 16px;
+	}
+	.status-regex-search input {
+		width: 100%;
+		min-width: 0;
+		padding: var(--space-2) 0;
+		border: 0;
+		outline: 0;
+		background: transparent;
+		color: var(--text);
+		font: inherit;
+	}
+	.status-regex-options {
+		max-height: min(280px, 40vh);
+		margin-top: var(--space-1);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	.status-regex-options button {
+		display: block;
+		width: 100%;
+		padding: var(--space-2);
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--text);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.status-regex-options button:hover,
+	.status-regex-options button:focus-visible {
+		background: var(--surface-hover);
+	}
+	.status-regex-options p {
+		margin: 0;
+		padding: var(--space-2);
+		color: var(--text-muted);
+		font-size: var(--text-sm);
+	}
+	.sticker-list {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.sticker-list li {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+	}
+	.sticker-name {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		font-size: var(--text-sm);
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.with-btn {
 		display: flex;
 		align-items: center;
 		gap: 2px;
 		min-width: 0;
-		overflow: hidden;
+		overflow: clip;
+		overflow-clip-margin: 6px;
 	}
 	.with-btn > :global(:first-child) {
 		flex: 1;
@@ -685,6 +954,15 @@
 		flex-wrap: wrap;
 		gap: var(--space-2);
 	}
+	.link-note {
+		margin: 0;
+		padding: var(--space-2) var(--space-3);
+		border-radius: var(--radius-sm);
+		background: color-mix(in oklab, var(--accent) 8%, transparent);
+		color: var(--text-muted);
+		font-size: var(--text-sm);
+		line-height: 1.5;
+	}
 	.panel-body {
 		display: flex;
 		flex-direction: column;
@@ -694,15 +972,6 @@
 	}
 	.mem-actions {
 		margin: var(--space-2) 0;
-	}
-	.lint-hits {
-		margin: var(--space-1) 0 0;
-		padding-left: var(--space-4);
-		font-size: var(--text-xs);
-		color: var(--text-muted);
-	}
-	.lint-hits li.warn {
-		color: var(--warning);
 	}
 	section {
 		display: flex;
@@ -741,6 +1010,9 @@
 		cursor: pointer;
 		list-style: none;
 		user-select: none;
+	}
+	.rx-scope:focus-visible {
+		outline-offset: -2px;
 	}
 	.rx-scope::-webkit-details-marker {
 		display: none;
@@ -888,17 +1160,73 @@
 		min-height: 0;
 		height: 100%;
 	}
-	.toc-bar {
+	.sched-batch-bar {
+		display: flex;
+	}
+	.sched-list {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.sched-item {
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+	}
+	.sched-item.open {
+		border-color: var(--border-strong);
+	}
+	.sched-item-head {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		width: 100%;
+		padding: var(--space-2) var(--space-3);
+		border: none;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.sched-item-head:hover {
+		background: var(--surface-hover);
+	}
+	.sched-item-head > :global(svg) {
+		flex: none;
+		width: 15px;
+		height: 15px;
+		color: var(--text-muted);
+	}
+	.sched-item-info {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+		flex: 1;
+	}
+	.sched-item-name {
+		font-size: var(--text-sm);
+		font-weight: 600;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.sched-scope {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		padding: var(--space-2) var(--space-3);
-		border-bottom: 1px solid var(--border);
-		flex: none;
+		gap: var(--space-2);
 	}
-	.toc-title {
-		font-size: var(--text-xs);
-		font-weight: 600;
-		color: var(--text-muted);
+	.sched-item-body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		padding: var(--space-2) var(--space-3) var(--space-3);
+		border-top: 1px solid var(--border);
 	}
 </style>

@@ -86,7 +86,6 @@ pub struct GameDefinition {
     /// 키 매칭/예산 배분은 PromptManager가 한다 — 여기선 후보만 들고 있는다.
     /// ⚠ 북/엔트리는 게임 정의가 아니라 전역 테이블(worldinfo_*)이라 export 때 따로 챙겨야 한다.
     pub character_world_info: HashMap<String, Vec<WorldInfoEntry>>,
-    // TODO: game_assets, game_character_worldinfo — export 완전판 만들 때 필요해지면 추가
 }
 
 impl GameDefinition {
@@ -164,8 +163,8 @@ impl GameDefinition {
     }
 
     /// choice_id만으로 찾는다. (scene, choice)를 같이 준다.
-    /// ⚠ 선택지의 표시 조건(choice.condition)은 여기서 평가하지 않는다 — 프론트가 보여줄 때/
-    ///   엔진이 받아들일 때 따로 확인해야 한다 (TODO).
+    /// 선택지의 표시 조건(choice.condition)은 여기서 평가하지 않는다 — GameRuntime::choice_available이
+    /// Choose 커맨드를 받을 때와 RenderState.available_choices를 만들 때 확인한다.
     pub fn find_choice(&self, choice_id: &str) -> Option<(&GameScene, &crate::models::game::GameChoiceRow)> {
         for scene in &self.scenes {
             if let Some(choice) = scene.choices.as_ref().and_then(|cs| cs.iter().find(|c| c.id == choice_id)) {

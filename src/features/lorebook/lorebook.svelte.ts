@@ -131,7 +131,7 @@ class Lorebook {
 	// ---- 항목 ----
 	/** 아직 저장하지 않은 새 항목 (키워드를 넣으면 저장됨) */
 	addDraft(bookId: string): Entry {
-		const e: Entry = { id: `${DRAFT}${Date.now().toString(36)}`, bookId, keys: [], secondaryKeys: [], content: "", enabled: true, priority: 100, constant: false, comment: "", category: "", castName: "" };
+		const e: Entry = { id: `${DRAFT}${Date.now().toString(36)}`, bookId, keys: [], secondaryKeys: [], content: "", enabled: true, priority: 100, constant: false, comment: "", category: "" };
 		this.entries[bookId] = [e, ...(this.entries[bookId] ?? [])];
 		return e;
 	}
@@ -221,7 +221,7 @@ export const lorebook = new Lorebook();
 
 /** 기본 분류 (5-F-1, ADR-023). 사용자가 더 만든 분류는 항목들에서 모은다 */
 export const DEFAULT_CATEGORIES = ["캐릭터", "장소", "아이템", "이벤트", "세계"]; // i18n-ignore: DB·다인봇 규약 분류 값
-/** 다인봇 등장인물로 보는 분류 (백엔드 cast.rs CAST_CATEGORY와 같음, ADR-023) */
+/** 등장인물 분류 (로어북 → 다인봇 출연진 가져오기에서 미리 고르는 항목, M46) */
 export const CAST_CATEGORY = DEFAULT_CATEGORIES[0];
 /** 기본 분류 + 이 항목들에서 쓰는 분류 (기본이 앞, 나머지는 가나다순) */
 export function categoriesOf(entries: { category: string }[]): string[] {

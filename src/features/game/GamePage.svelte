@@ -155,4 +155,15 @@
 		background: var(--accent-soft);
 		color: var(--accent-text);
 	}
+	/* 손가락: 누르기 쉬운 크기로 */
+	@media (pointer: coarse) {
+		.play-btn {
+			width: 38px;
+			height: 38px;
+		}
+		.play-btn :global(svg) {
+			width: 18px;
+			height: 18px;
+		}
+	}
 </style>

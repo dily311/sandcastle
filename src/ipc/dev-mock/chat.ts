@@ -2,6 +2,7 @@
 import type {
 	ApiProfiles,
 	Character_Serialize,
+	ChatPhoneContact,
 	ChatTurn_Serialize,
 	ConversationFolder,
 	Conversation_Serialize,
@@ -128,6 +129,9 @@ const regex: RegexScript_Serialize[] = [
 
 type Conv = Omit<Conversation_Serialize, "messageCount" | "lastMessageAt">;
 const convs: Conv[] = [];
+const chatPhoneChars: ChatPhoneContact[] = [];
+/** 대화방 폰의 출연진 연락처 찾기 (출연진 데이터는 settings.ts에 있어 그쪽이 채운다) */
+export const castLookup = { find: (_id: string): { id: string; name: string } | undefined => undefined };
 const messages: Message_Serialize[] = [];
 let pluginSetting = {
 	translate: { apiProfileId: null as string | null, targetLang: "", inputLang: "English", autoTranslate: false },
@@ -147,8 +151,8 @@ let pluginSetting = {
 		autoGenerate: false,
 	},
 	quickReply: { sets: [] as unknown[] },
-	phone: { apiProfileId: null as string | null, presetId: null as string | null },
-	memory: { mode: "simple" as "simple" | "advanced", apiProfileId: null as string | null, model: "", dimensions: null as number | null, tokenCap: 200000, docPrefix: "", queryPrefix: "", autoRecall: false, recallTokens: 1500, recallTopK: 4, recallScope: "character", summaryLanguage: "", summarySendCharacter: false, summarySendPersona: false, summarySendWorldInfo: false, profileUpdate: false, profileReplace: false },
+	phone: { apiProfileId: null as string | null, presetId: null as string | null, proactive: true, proactiveBackground: false },
+	memory: { mode: "simple" as "simple" | "advanced", apiProfileId: null as string | null, model: "", dimensions: null as number | null, tokenCap: 200000, docPrefix: "", queryPrefix: "", autoRecall: false, recallTokens: 1500, recallTopK: 4, recallScope: "character", summaryLanguage: "", summarySendCharacter: false, summarySendPersona: false, summarySendWorldInfo: false, profileUpdate: false, profileReplace: false, aiNotes: false, autoChapters: false, relationSnapshots: false, summaryOutputTokens: 3000 },
 	summary: { apiProfileId: null as string | null },
 	memoryGraph: {
 		apiProfileId: null as string | null,
@@ -156,11 +160,10 @@ let pluginSetting = {
 		confirmTail: 4,
 		localSimpleMode: false,
 		autoExtract: false,
-		autoPromote: false,
-		autoDeleteOnSourceDelete: false,
 		summaryEvery: 10,
-		keepRawMessages: 20,
 		recallQuotes: "important" as "off" | "important" | "all",
+		keepRawMessages: 8,
+		stateSnapshot: false,
 		thresholds: {
 			absFloor: null as number | null,
 			localReinforceMin: null as number | null,
@@ -178,10 +181,10 @@ let pluginSetting = {
 	},
 	rewrite: { enabled: false, maxAttempts: 1, banned: true, bannedWords: [] as string[], stuck: true },
 	ghost: { apiProfileId: null as string | null, length: "medium", guide: "", sendWithoutDraft: false },
-	lint: { unclosed: "report", repeat: "report", stuck: "report", impersonate: "report", banned: "off", bannedWords: [] as string[], length: "off", minChars: 0, maxChars: 0 },
+	lint: { unclosed: "fix", repeat: "fix", stuck: "fix", impersonate: "fix", banned: "off", bannedWords: [] as string[], length: "off", minChars: 0, maxChars: 0, straightQuotes: false, normalizeEllipsis: false, normalizeMarkdown: false, trimEmphasisSpaces: false, normalizeWhitespace: false, reasoning: "off" },
 	status: { aiVars: false },
-	schedule: { aiEdit: false, aiAppointments: false },
-	sns: { feedCount: 10, drawAll: false, presetId: null as string | null },
+	schedule: { aiEdit: false, aiAppointments: false, genMaxTokens: 20000 },
+	sns: { feedCount: 10, drawAll: false, presetId: null as string | null, apiProfileId: null as string | null, model: "" },
 	prompts: {},
 	sync: { folder: null as string | null, auto: false, intervalMinutes: 30, target: "folder", driveEmail: null as string | null, wifiOnly: true },
 };
@@ -244,6 +247,7 @@ function addConv(c: Partial<Conv> & { title: string; characterId: string }, ago:
 		apiProfileId: null,
 		model: null,
 		...c,
+		hostConversationId: c.hostConversationId ?? null,
 	};
 	convs.push(conv);
 	return conv;
@@ -286,17 +290,18 @@ function addMsg(conv: Conv, role: "user" | "assistant", content: string, ago: nu
 	const b = addConv({ title: "Branch #1", characterId: "sera", folderId: "f1" }, 300);
 	addMsg(b, "user", "안녕", 300);
 	const f = addConv({ title: "늑대 무리 습격", characterId: "sera", meta: { sillytavern: {} } }, 4000);
-	for (let i = 0; i < 6; i++) addMsg(f, i % 2 ? "user" : "assistant", `${i + 1}번째 메시지`, 4000 - i);
+	// 변수 흐름 통계(M58) 확인용: AI가 바꾼 변수
+	const hpFlow = [[{ key: "체력", from: "100", to: "80" }, { key: "기분", from: null, to: "긴장" }], null, [{ key: "체력", from: "80", to: "45" }], null, [{ key: "체력", from: "45", to: "70" }, { key: "기분", from: "긴장", to: "안도" }], null];
+	for (let i = 0; i < 6; i++) addMsg(f, i % 2 ? "user" : "assistant", `${i + 1}번째 메시지`, 4000 - i, hpFlow[i] ? { varChanges: hpFlow[i] } : {});
 	// 다인봇 감정 말머리 (5-F-2-4 확인용)
 	addMsg(b, "assistant", "유나|smile: 안녕하세요! 저는 견습 마법사예요.\n유나|cry: 그런데 길을 잃었어요…\nSeraphina: 걱정 마요, 데려다줄게요.", 299);
 	const c = addConv({ title: "성 앞의 약속", characterId: "aria" }, 1500);
-	// AI가 넘어가기 제안 (5-M-6-3): 응답 끝 <switch/>를 뗀 자리
-	addMsg(c, "assistant", '"기사가 되면 꼭 지켜줄게. 도착하면 문자할게."', 1500, { info: { model: "gemini-3.7-flash", switchOffer: "phone" } });
+	addMsg(c, "assistant", '"기사가 되면 꼭 지켜줄게. 도착하면 문자할게."', 1500, { info: { model: "gemini-3.7-flash" } });
 	// 폰 대화 (Min의 폰)
 	const p = addConv({ title: "Seraphina", characterId: "sera", mode: "phone" }, 8);
 	addMsg(p, "assistant", "눈 떴어요?\n어제 숲에서 쓰러져 있길래 데려왔어요", 10);
 	addMsg(p, "user", "여기 어디예요??", 9);
-	addMsg(p, "assistant", "제 오두막이에요\n조금 더 쉬어요\n일어나면 거실로 나와요", 8, { info: { model: "gemini-3.7-flash", switchOffer: "chat" } });
+	addMsg(p, "assistant", "제 오두막이에요\n조금 더 쉬어요\n일어나면 거실로 나와요", 8, { info: { model: "gemini-3.7-flash" } });
 	// 폰 생활감 (5-A-5): 반응이 붙은 내 말, 30초 뒤 읽고 90초 뒤 오는 답
 	addMsg(p, "user", "고마워요 ㅠㅠ", 3, { reaction: "❤️", reactionAt: now() - 2 * MIN });
 	addMsg(p, "user", "지금 뭐 해요?", 1);
@@ -322,17 +327,6 @@ const conv = (id: string) => {
 	if (!c) throw { code: "RESOURCE_NOT_FOUND", category: "NOT_FOUND", message: "대화를 찾을 수 없음", retryable: false };
 	return c;
 };
-type PhoneLink = { on: boolean; id: string | null };
-const linkOf = (c: Conv): PhoneLink => ({ on: false, id: null, ...((c.meta as { phoneLink?: PhoneLink } | null)?.phoneLink ?? {}) });
-/** 대화 meta.phoneLink 바꾸기 (onlyIfPointsTo가 있으면 그 대화를 가리킬 때만) */
-const setLink = (id: string, link: PhoneLink | null, onlyIfPointsTo?: string) => {
-	const c = convs.find((x) => x.id === id);
-	if (!c || (onlyIfPointsTo && linkOf(c).id !== onlyIfPointsTo)) return;
-	const meta: Record<string, unknown> = { ...((c.meta as object) ?? {}) };
-	if (link) meta.phoneLink = link;
-	else delete meta.phoneLink;
-	c.meta = meta as never;
-};
 const msgsOf = (id: string) => messages.filter((m) => m.conversationId === id).sort((a, b) => a.createdAt - b.createdAt);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -355,19 +349,35 @@ let quickReplySets = [
 const mockPrompts: Record<string, unknown> = {};
 const failedOnce = new Set<string>();
 
-const PHONE_GROUP_REPLIES = ["Seraphina: 눈 떴어요?\n어제 숲에서 쓰러져 있길래 데려왔어요\n카이: 나도 같이 옮겼거든?\nSeraphina: 네, 카이도요 ㅎㅎ"];
 const PHONE_REPLIES = ["눈 떴어요?\n어제 숲에서 쓰러져 있길래 데려왔어요", "괜찮아요 ㅎㅎ\n천천히 쉬어요", "지금 오두막이에요\n올 때 빵 좀 사다 줄래요?"];
+
+function memberName(m: { kind: string; id: string }) {
+	return m.kind === "cast" ? (castLookup.find(m.id)?.name ?? "?") : (characters.find((x) => x.id === m.id)?.name ?? personas.find((x) => x.id === m.id)?.name ?? "?");
+}
+/** 단체 채팅방이면 멤버 이름 */
+function groupNames(c: Conv | undefined): string[] | null {
+	const p = (c?.meta as { phone?: { contact?: { kind?: string }; group?: { members?: { kind: string; id: string }[] } } } | null)?.phone;
+	return p?.contact?.kind === "group" ? (p.group?.members ?? []).map(memberName) : null;
+}
 
 async function generate(convId: string, onEvent: { onmessage: (m: { chunk: string }) => void }) {
 	if (running.has(convId)) throw { code: "INVALID_INPUT", category: "VALIDATION", message: "이미 응답을 만드는 중", retryable: false };
 	const state = { cancelled: false };
 	running.set(convId, state);
 	const c = convs.find((c) => c.id === convId);
-	const pool = c?.mode === "phone" ? PHONE_REPLIES : REPLIES;
+	// 단체 채팅방 (M68): 멤버들이 `이름: 메시지` 줄로
+	const names = groupNames(c);
+	const pool = names
+		? [`${names[0]}: 다들 모였네?\n${names[1] ?? names[0]}: 응 나 왔어\n${names[0]}: ㅋㅋ 반가워`]
+		: c?.mode === "phone"
+			? PHONE_REPLIES
+			: REPLIES;
 	const text = pool[Math.floor(Math.random() * pool.length)];
 	let out = "";
 	try {
 		await sleep(400);
+		onEvent.onmessage({ chunk: "" }); // 엔진처럼 생성 시작 신호
+		await sleep(600);
 		// localStorage.mockChunk = "big" 이면 Gemini처럼 큰 덩어리 몇 개로 보낸다 (화면의 나눠 보이기 확인용)
 		const big = (() => {
 			try {
@@ -400,6 +410,12 @@ export const chatHandlers: Record<string, (a: Args) => unknown> = {
 	undo_conversation_summary: () => null,
 	summarize_conversation_now: () => ({ text: "- 새 요약", coveredCount: 20, rev: 4, editedByUser: false, hasPrev: true, tokens: 8, updatedAt: Date.now(), failure: null }),
 	get_memory_status: () => ({ chunksCurrent: 12, chunksOther: 0, vectors: 12, fileBytes: 262144 }),
+	// AI 메모 (M49): 미리보기용 고정 목록
+	list_ai_notes: () => aiNotesView(),
+	edit_ai_note: () => aiNotesView(),
+	add_ai_note: () => aiNotesView(),
+	pin_ai_note: () => aiNotesView(),
+	move_ai_note: () => aiNotesView(),
 	preview_memory_index: () => ({ conversations: 3, chunks: 12, cached: 4, toEmbed: 8, estTokens: 9600, tokenCap: 200000, overCap: false }),
 	run_memory_index: () => ({ conversations: 3, chunks: 12, embedded: 8, cached: 4, tokens: 9600 }),
 	search_memory: ({ request }) => ({
@@ -510,11 +526,33 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		regex[i] = { ...regex[i], ...input, updatedAt: now() };
 		return regex[i];
 	},
-	list_character_images: () => [],
+	// 출연진 에셋 확인용 (M47-4): Seraphina 에셋 중 `유나_감정`은 출연진 유나의 그림
+	list_character_images: ({ characterId }) =>
+		characterId !== "sera"
+			? []
+			: ["joy", "유나_smile", "유나-cry", "유나"].map((key, i) => ({
+					id: `img${i}`,
+					characterId: "sera",
+					key,
+					path: `https://placehold.co/96x96/png?text=${encodeURIComponent(key)}`,
+					thumbnailPath: null,
+					enabled: true,
+					sortOrder: i,
+					createdAt: i,
+					updatedAt: i,
+					folder: "",
+				})),
 	get_character_asset_version: () => null,
 	set_character_asset_version: () => null,
 	create_character: ({ input }) => {
 		const c = character(uid("ch"), input.name, input.description ?? "");
+		characters.push(c);
+		return c;
+	},
+	// 출연진 → 캐릭터 복사 (M48-9)
+	copy_cast_to_character: ({ castMemberId }) => {
+		const m = castLookup.find(castMemberId as string);
+		const c = character(uid("ch"), m?.name ?? "?", (m as { description?: string } | undefined)?.description ?? "");
 		characters.push(c);
 		return c;
 	},
@@ -526,7 +564,79 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 	create_conversation: ({ input }) => view(addConv({ ...input, meta: input.meta ?? null }, 0)),
 	delete_conversation: ({ id }) => {
 		convs.splice(convs.indexOf(conv(id)), 1);
+		// 대화방 폰은 대화방과 같이 지워진다 (FK CASCADE)
+		for (const h of convs.filter((x) => x.hostConversationId === id)) convs.splice(convs.indexOf(h), 1);
 		return null;
+	},
+	// ---- 대화방 폰 (host_conversation_id) ----
+	list_chat_phone_contacts: ({ hostConversationId }) => chatPhoneChars.filter((c) => c.hostConversationId === hostConversationId),
+	add_chat_phone_contact: ({ hostConversationId, characterId }) => {
+		let c = chatPhoneChars.find((x) => x.hostConversationId === hostConversationId && x.characterId === characterId);
+		if (!c) chatPhoneChars.push((c = { hostConversationId: String(hostConversationId), characterId: String(characterId), status: "", sortOrder: chatPhoneChars.length, createdAt: now() }));
+		return c;
+	},
+	remove_chat_phone_contact: ({ hostConversationId, characterId }) => {
+		const i = chatPhoneChars.findIndex((x) => x.hostConversationId === hostConversationId && x.characterId === characterId);
+		if (i >= 0) chatPhoneChars.splice(i, 1);
+		return null;
+	},
+	set_chat_phone_contact_status: ({ hostConversationId, characterId, status }) => {
+		const c = chatPhoneChars.find((x) => x.hostConversationId === hostConversationId && x.characterId === characterId);
+		if (c) c.status = String(status);
+		return null;
+	},
+	// 폰 단체 채팅방 (M68)
+	create_phone_group: ({ ownerKind, ownerId, hostConversationId, title, members, withOwner }) => {
+		const list = members as { kind: string; id: string }[];
+		if (list.length < 2) throw new Error("단체 채팅방에는 두 명 이상을 초대하세요");
+		const host = hostConversationId ? conv(String(hostConversationId)) : null;
+		const owner = host ? { kind: "persona", id: host.personaId } : { kind: String(ownerKind), id: String(ownerId) };
+		const meta = { phone: { owner, contact: { kind: "group", id: uid("g") }, group: { members: list, withOwner: withOwner !== false } } };
+		const charId = list.find((m) => m.kind === "character")?.id ?? host?.characterId ?? "";
+		const name = String(title).trim() || list.map((m) => memberName(m)).join(", ");
+		return view(addConv({ title: name, characterId: charId, personaId: owner.kind === "persona" ? owner.id : "min", mode: "phone", meta, hostConversationId: host?.id ?? null }, 0));
+	},
+	set_phone_group_members: ({ conversationId, members, withOwner }) => {
+		const c = conv(String(conversationId));
+		if ((members as unknown[]).length < 2) throw new Error("단체 채팅방에는 두 명 이상을 초대하세요");
+		const meta = structuredClone((c.meta ?? {}) as { phone: { group: { members: unknown; withOwner?: boolean } } });
+		meta.phone.group.members = members;
+		meta.phone.group.withOwner = withOwner !== false;
+		c.meta = meta as never;
+		return view(c);
+	},
+	open_chat_phone_conversation: ({ hostConversationId, contactKind, contactId }) => {
+		const host = conv(String(hostConversationId));
+		const custom = contactKind === "cast";
+		const found = convs.find((x) => {
+			if (x.hostConversationId !== hostConversationId) return false;
+			const m = (x.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact;
+			return custom ? m?.kind === "cast" && m.id === contactId : !m && x.characterId === contactId;
+		});
+		if (found) return view(found);
+		const cc = custom ? castLookup.find(String(contactId)) : null;
+		if (custom && !cc) throw new Error("연락처를 찾을 수 없습니다");
+		const name = cc?.name ?? characters.find((c) => c.id === contactId)?.name ?? "폰";
+		const meta = cc ? { phone: { owner: { kind: "persona", id: host.personaId }, contact: { kind: "cast", id: cc.id } } } : null;
+		return view(addConv({ title: name, characterId: cc ? host.characterId : String(contactId), personaId: host.personaId, mode: "phone", meta, hostConversationId: host.id }, 0));
+	},
+	// 대화방 폰 선톡 스위치 (M52-1): 켜면 폰 대화를 만들고 meta.phone.proactive
+	set_chat_phone_proactive: (args) => {
+		const { hostConversationId, contactKind, contactId, enabled } = args;
+		const custom = contactKind === "cast";
+		let found = convs.find((x) => {
+			if (x.hostConversationId !== hostConversationId) return false;
+			const m = (x.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact;
+			return custom ? m?.kind === "cast" && m.id === contactId : m?.kind !== "cast" && x.characterId === contactId;
+		});
+		if (!found && !enabled) return null;
+		if (!found) {
+			const opened = chatHandlers.open_chat_phone_conversation(args) as { id: string };
+			found = conv(opened.id);
+		}
+		const meta = (found.meta ?? {}) as { phone?: Record<string, unknown> };
+		found.meta = { ...meta, phone: { ...(meta.phone ?? {}), proactive: !!enabled } };
+		return view(found);
 	},
 	// 변수 정의 (5-F-4-3): 실제로는 백엔드가 이름 겹침·범위를 확인하고 다듬는다
 	get_character_var_defs: ({ characterId }) => varDefs.get(String(characterId)) ?? [],
@@ -563,14 +673,13 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 	},
 	find_conversations_by_message: ({ characterId, text }) => {
 		const t = String(text).toLowerCase();
-		const hits = new Map<string, number>();
-		for (const m of messages) {
-			if (!m.content.toLowerCase().includes(t)) continue;
-			const c = convs.find((x) => x.id === m.conversationId);
-			if (!c || (characterId && c.characterId !== characterId)) continue;
-			hits.set(c.id, (hits.get(c.id) ?? 0) + 1);
-		}
-		return [...hits];
+		return messages
+			.filter((m) => m.content.toLowerCase().includes(t))
+			.filter((m) => {
+				const c = convs.find((x) => x.id === m.conversationId);
+				return !!c && (!characterId || c.characterId === characterId);
+			})
+			.map((m) => ({ conversationId: m.conversationId, messageId: m.id, snippet: m.content.replace(/\s+/g, " ").slice(0, 60) }));
 	},
 	set_conversation_read_mode: ({ id, on }) => ((conv(id).readMode = on), null),
 	move_conversation: ({ id, folderId }) => ((conv(id).folderId = folderId), null),
@@ -595,6 +704,8 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 	},
 	export_game_session: () => 0,
 	copy_game_to_character: () => ({ character: characters[0], bookId: "b", conversation: null }),
+	timeline_phone: ({ active }) => ({ active: !!active }),
+	timeline_transition: () => null,
 	branch_conversation: ({ id, messageId }) => {
 		const src = conv(id);
 		const list = msgsOf(id);
@@ -655,8 +766,10 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		return {
 			used: 640 + history,
 			system: 640,
+			systemParts: { worldInfo: 180, base: 380, plugins: 80 },
 			history,
 			historyCount: msgs.length,
+			unsummarizedDropped: 0,
 			limit: 8192,
 			reserved: 1024,
 			presetId,
@@ -684,6 +797,9 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 				lastModel: "gemini-3.7-flash",
 				lastResponseAt: null,
 				prefixChanged: false,
+				prefixChangedParts: [],
+				lastMissChangedParts: [],
+				lastMissGapMs: null,
 				hadEarlierHit: false,
 				memoryStaticChanged: false,
 				memoryCacheBreakReason: null,
@@ -703,65 +819,13 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 		if (m) m.meta = meta as never;
 		return null;
 	},
-	// 폰 ↔ 대화 연결 (5-H-1): service/chat/link.rs 흉내 — meta.phoneLink = { on, id }
-	link_phone_conversation: ({ conversationId, otherId }) => {
-		const a = conv(conversationId);
-		const b = conv(otherId);
-		for (const c of [a, b]) {
-			const old = linkOf(c).id;
-			if (old && old !== a.id && old !== b.id) setLink(old, null, c.id);
-		}
-		setLink(a.id, { on: true, id: b.id });
-		setLink(b.id, { on: true, id: a.id });
-		return view(a);
-	},
-	unlink_phone_conversation: ({ conversationId }) => {
-		const c = conv(conversationId);
-		const l = linkOf(c);
-		if (l.id) setLink(l.id, null, c.id);
-		setLink(c.id, l.on ? { on: true, id: null } : null);
-		return view(c);
-	},
-	set_phone_link_on: ({ conversationId, on }) => {
-		const c = conv(conversationId);
-		const l = linkOf(c);
-		const other = l.id ? convs.find((x) => x.id === l.id) : undefined;
-		if (other && linkOf(other).id === c.id) setLink(other.id, { ...linkOf(other), on: on as boolean });
-		setLink(c.id, { ...l, on: on as boolean });
-		return view(c);
-	},
-	list_phone_link_candidates: ({ conversationId }) => {
-		const me = conv(conversationId);
-		return convs.filter((c) => c.id !== me.id && (c.mode === "phone") !== (me.mode === "phone") && c.characterId === me.characterId).map(view);
-	},
-	get_phone_link_partner: ({ conversationId }) => {
-		const me = conv(conversationId);
-		const l = linkOf(me);
-		const o = l.on && l.id ? convs.find((x) => x.id === l.id) : undefined;
-		return o && linkOf(o).id === me.id ? view(o) : null;
-	},
-	// 넘어가기 요약 (5-M-6-1): 가짜 요약을 이어진 상대 대화 meta에
-	phone_switch_summary: ({ conversationId }) => {
-		const me = conv(conversationId);
-		const l = linkOf(me);
-		const o = l.on && l.id ? convs.find((x) => x.id === l.id) : undefined;
-		if (!o) throw new Error("이어진 대화가 없음");
-		const at = Date.now();
-		const h = { text: "(가짜 요약) 두 사람은 역 앞에서 헤어졌고, 도착하면 연락하기로 했다.", from: me.mode === "phone" ? "phone" : "chat", at };
-		o.meta = { ...((o.meta as object) ?? {}), phoneHandoff: h };
-		me.meta = { ...((me.meta as object) ?? {}), phoneSwitchedAt: at };
-		return h;
-	},
-	set_phone_handoff: ({ conversationId, text }) => {
-		const c = conv(conversationId);
+	set_conversation_cover: ({ id, path }) => {
+		const c = conv(id);
 		const meta: Record<string, unknown> = { ...((c.meta as object) ?? {}) };
-		const h = meta.phoneHandoff as { text: string } | undefined;
-		if (h) {
-			if (String(text).trim()) meta.phoneHandoff = { ...h, text: String(text).trim() };
-			else delete meta.phoneHandoff;
-		}
+		if (path) meta.cover = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 10"><rect width="16" height="10" fill="#7fb7a4"/></svg>');
+		else delete meta.cover;
 		c.meta = meta as never;
-		return view(c);
+		return c;
 	},
 	patch_conversation_meta: ({ id, patch }) => {
 		const c = conv(id);
@@ -950,5 +1014,51 @@ AI: 그때 이야기를 다시 해 볼까요?`, stale: false },
 	},
 };
 
+// localStorage.mockLarge = "1" 이면 큰 서재로 (Q7 UI 반응 시간 재기): 캐릭터 1000 · 대화 2000 · 메시지 2000개짜리 대화 하나
+if (typeof localStorage !== "undefined" && localStorage.getItem("mockLarge") === "1") {
+	for (let i = 0; i < 1000; i++) characters.push(character(`big${i}`, `캐릭터 ${i}`, "설명 ".repeat(40), { tags: [`태그${i % 20}`] }));
+	for (let i = 0; i < 2000; i++) {
+		const c = addConv({ title: `대화 ${i}`, characterId: `big${i % 1000}` }, 60 + i);
+		messages.push({ id: uid("m"), conversationId: c.id, seq: 1, role: "user", name: "Min", content: `대화 ${i}의 첫 말`, characterId: null, meta: null, createdAt: c.createdAt, updatedAt: c.createdAt });
+	}
+	const long = addConv({ title: "긴 대화 (2000)", characterId: "sera", pinned: true }, 1);
+	const start = now() - 3000 * MIN;
+	for (let i = 0; i < 2000; i++) {
+		const t = start + i * MIN;
+		const ai = i % 2 === 1;
+		messages.push({
+			id: uid("m"),
+			conversationId: long.id,
+			seq: i + 1,
+			role: ai ? "assistant" : "user",
+			name: ai ? "Seraphina" : "Min",
+			content: ai ? `*세라피나가 고개를 끄덕인다.* "${i}번째 대답이에요. **숲**은 오늘도 조용해요."` : `${i}번째 말`,
+			characterId: ai ? "sera" : null,
+			meta: (ai ? { info: { model: "gemini-3.7-flash" } } : {}) as Message_Serialize["meta"],
+			createdAt: t,
+			updatedAt: t,
+		});
+	}
+}
+
 /** 설정 화면 가짜 백엔드가 같은 데이터를 쓰도록 */
-export const mockData = { characters, personas, presets, apis, regex, convs, messages, uid, now };
+export const mockData ={ characters, personas, presets, apis, regex, convs, messages, uid, now };
+
+function aiNotesView() {
+	const note = (id: string, kind: string, key: string, text: string, source = "ai") => ({ id, kind, key, text, source, createdAt: 0, updatedAt: 0 });
+	const row = (n: ReturnType<typeof note>, o: { inBlock?: boolean; pinned?: boolean; order?: number | null; similarTo?: string | null } = {}) => ({
+		live: { note: n, messageId: n.source === "ai" ? "m1" : null, seq: 1, order: o.order ?? null, pinned: o.pinned ?? false },
+		inBlock: o.inBlock ?? true,
+		similarTo: o.similarTo ?? null,
+	});
+	return {
+		notes: [
+			row(note("u1", "rule", "tone", "Speak casually with the user.", "user"), { order: 0 }),
+			row(note("n1", "goal", "find-sister", "Find Mina's sister before the festival ends."), { pinned: true }),
+			row(note("n2", "goal", "search-sister", "Mina must find her lost sister."), { similarTo: "n1" }),
+			row(note("n3", "turn", "inn-betrayal", "The innkeeper sold them out; Mina no longer trusts locals."), { inBlock: false }),
+		],
+		ended: [{ note: note("n0", "goal", "escape-city", "Escape the city."), reason: "merged", into: "find-sister", messageId: "m1", endedAt: 0 }],
+		dropped: [{ messageId: "m1", seq: 3, note: { kind: "turn", key: "inn-betrayal", text: "The innkeeper betrayed them again.", reason: "repeat_event" } }],
+	};
+}

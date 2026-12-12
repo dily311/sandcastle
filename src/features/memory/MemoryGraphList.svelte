@@ -1,23 +1,25 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
+	import { onMount } from "svelte";
 	// 기억 그래프 목록 뷰 (5-P-2, 5-P-10, ADR-042):
 	// - 현재 대화 + phoneLink 상대 shared + SNS 기억 조회, 출처 배지 표시
 	// - 이중 시간축(사실 유효 시간 validFromStory/validUntilStory vs 시스템 기록 시간 createdAt/updatedAt) 구분 표시·편집
 	// - 변경 이력(memory_node_revisions) 조회 및 과거 리비전 복원, 대체된(superseded) 노드 재활성화
 	// - ContextMeter 회상 히트 클릭 시 해당 노드로 스크롤·강조 점프
-	import { ArrowUpRight, Check, Columns3, History, Lock, LockOpen, Pencil, Pin, ListFilter, Plus, RotateCcw, Search, Trash2, X } from "@lucide/svelte";
+	import { ArrowUpRight, Check, Columns3, Ellipsis, History, Languages, Lock, LockOpen, Pencil, Pin, PinOff, ListFilter, Plus, RotateCcw, Search, Trash2, Undo2, X } from "@lucide/svelte";
 	import MemoryBoard from "./MemoryBoard.svelte";
+	import { memoryTranslate } from "./memoryTranslate.svelte";
+	import { plugins } from "$shared/stores/plugins.svelte";
 	import type {
-		MemoryFrame,
 		MemoryNode,
 		MemoryNodeRevision,
 		MemoryProposal,
 		MemorySubjectType,
+		EventStatus,
 		MemoryType,
 		NodeLifecycle,
-		PromotionState,
-	} from "$ipc/bindings";
-	import { Badge, Button, IconButton, Input, Select, Textarea } from "$shared/ui";
+		} from "$ipc/bindings";
+	import { Badge, Button, ContextMenu, HelpTip, IconButton, Input, Select, Textarea, type MenuItem } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
@@ -49,20 +51,22 @@
 	let loading = $state(false);
 	let filtersOpen = $state(false);
 	let boardOpen = $state(false);
+	/** 메모리 탭 맨 위 버튼 묶음에서 기억 보드 열기 (M95) */
+	export function openBoard() {
+		boardOpen = true;
+	}
 	let highlightedId = $state<string | null>(null);
 
 	// 필터 상태
 	let lifecycleFilter = $state<NodeLifecycle>("active");
-	let frameFilter = $state<"" | MemoryFrame>("");
 	let subjectFilter = $state<"" | MemorySubjectType>("");
-	let promoFilter = $state<"" | PromotionState>("");
 	let staleOnly = $state(false);
 	/** 기본값이 아닌 필터가 하나라도 있으면 필터 단추를 켜진 모양으로 */
-	const filtered = $derived(lifecycleFilter !== "active" || frameFilter !== "" || subjectFilter !== "" || promoFilter !== "" || staleOnly);
+	const filtered = $derived(lifecycleFilter !== "active" || subjectFilter !== "" || staleOnly);
 
-	// 수동 추가 폼
+	// 수동 추가 폼: 기본은 내용 한 칸, 종류·키워드·기간은 '더 정하기'로 펼침
 	let adding = $state(false);
-	let newFrame = $state<MemoryFrame>("story");
+	let addMoreOpen = $state(false);
 	let newType = $state<MemoryType>("fact");
 	let newSubjectType = $state<MemorySubjectType>("unknown");
 	let newContent = $state("");
@@ -77,6 +81,7 @@
 	let editKeywords = $state("");
 	let editValidFromStory = $state("");
 	let editValidUntilStory = $state("");
+	let editEventStatus = $state<EventStatus | "">("");
 
 	// 리비전 이력 드로어 상태
 	let historyNodeId = $state<string | null>(null);
@@ -84,6 +89,12 @@
 	let loadingHistory = $state(false);
 
 	const filteredNodes = $derived(staleOnly ? nodes.filter((n) => n.sourceStale) : nodes);
+	// 번역해서 보기 (M66): 메모리 탭 공용 스위치
+	onMount(() => memoryTranslate.register(() => filteredNodes.map((n) => n.content)));
+	$effect(() => {
+		void filteredNodes;
+		memoryTranslate.refresh();
+	});
 
 	const proposalsByTarget = $derived.by(() => {
 		const map = new Map<string, MemoryProposal[]>();
@@ -100,7 +111,7 @@
 		try {
 			const [list, propsList] = await Promise.all([
 				call(
-					commands.listMemoryGraphNodes(conv.id, lifecycleFilter, promoFilter || null, frameFilter || null, subjectFilter || null),
+					commands.listMemoryGraphNodes(conv.id, lifecycleFilter, subjectFilter || null),
 					{ ...src, silent: true },
 				).catch(() => [] as MemoryNode[]),
 				call(commands.listMemoryGraphProposals(conv.id), { ...src, silent: true }).catch(() => [] as MemoryProposal[]),
@@ -121,9 +132,7 @@
 		void conv.id;
 		void reloadKey;
 		void lifecycleFilter;
-		void frameFilter;
 		void subjectFilter;
-		void promoFilter;
 		void load();
 	});
 
@@ -132,9 +141,7 @@
 		const target = focusNodeId;
 		if (!target) return;
 		if (lifecycleFilter !== "active") lifecycleFilter = "active";
-		if (frameFilter !== "") frameFilter = "";
 		if (subjectFilter !== "") subjectFilter = "";
-		if (promoFilter !== "") promoFilter = "";
 		if (staleOnly) staleOnly = false;
 		highlightedId = target;
 		const timer = setTimeout(() => {
@@ -163,7 +170,6 @@
 		await call(
 			commands.createMemoryGraphNode({
 				conversationId: conv.id,
-				frame: newFrame,
 				type: newType,
 				subjectType: newSubjectType,
 				content: text,
@@ -184,6 +190,7 @@
 		newValidFromStory = "";
 		newValidUntilStory = "";
 		adding = false;
+		addMoreOpen = false;
 		await reloadAfterChange();
 	}
 
@@ -194,6 +201,7 @@
 		editKeywords = n.keywords.join(", ");
 		editValidFromStory = n.validFromStory ?? "";
 		editValidUntilStory = n.validUntilStory ?? "";
+		editEventStatus = n.eventStatus ?? "";
 	}
 
 	async function saveEdit(n: MemoryNode) {
@@ -214,6 +222,10 @@
 				validUntilReal: n.validUntilReal,
 				validFromStory: editValidFromStory.trim() || null,
 				validUntilStory: editValidUntilStory.trim() || null,
+				eventStatus: editEventStatus || null,
+				validFromSeq: n.validFromSeq,
+				validUntilSeq: n.validUntilSeq,
+				expiresAtSeq: n.expiresAtSeq,
 			}),
 			src,
 		);
@@ -236,10 +248,6 @@
 		await reloadAfterChange();
 	}
 
-	async function setPromotion(n: MemoryNode, target: PromotionState) {
-		await call(commands.setMemoryGraphPromotion(n.id, n.rev, target), src);
-		await reloadAfterChange();
-	}
 
 	async function dismissStale(n: MemoryNode) {
 		await call(commands.clearMemoryGraphStale(n.id), src);
@@ -336,6 +344,36 @@
 		await reloadAfterChange();
 	}
 
+	// 카드 '더 보기' 메뉴: 자주 안 쓰는 동작 (잠금·공유·이력·되돌리기·삭제)
+	let menu = $state<{ x: number; y: number; align?: "start" | "end" } | null>(null);
+	let menuNode = $state<MemoryNode | null>(null);
+	function openMenu(n: MemoryNode, e: MouseEvent) {
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		menuNode = n;
+		menu = { x: r.right, y: r.bottom + 4, align: "end" };
+	}
+	const menuItems = $derived.by<MenuItem[]>(() => {
+		const n = menuNode;
+		if (!n) return [];
+		const superseded = n.lifecycle === "superseded";
+		return [
+			{ label: n.locked ? $_("extraTools.mgUnlockAria") : $_("extraTools.mgLockAria"), icon: n.locked ? LockOpen : Lock, onselect: () => void toggleLock(n) },
+			{ label: $_("extraTools.mgHistoryAria"), icon: History, onselect: () => void toggleHistory(n) },
+			{ label: $_("extraTools.mgUndoAria"), icon: Undo2, visible: !!n.prevContent, onselect: () => void undoEdit(n) },
+			{ label: $_("extraTools.mgReactivateBtn"), icon: RotateCcw, visible: superseded, separator: true, onselect: () => void reactivateNode(n) },
+			{ label: $_("extraTools.mgDeleteAria"), icon: Trash2, danger: true, separator: true, onselect: () => void removeNode(n) },
+		];
+	});
+
+	/** 배지 대신 카드 아래 흐린 글씨로 보이는 부가 정보 (대상 · 확신 · 반복) */
+	function metaOf(n: MemoryNode): string {
+		const parts: string[] = [];
+		if (n.subjectType !== "unknown") parts.push(subjectLabel(n.subjectType));
+		parts.push(confLabel(n.confidenceLevel));
+		if (n.reinforceCount > 0) parts.push($_("extraTools.mgReinforceBadge", { values: { count: n.reinforceCount } }));
+		return parts.join(" · ");
+	}
+
 	function fmtDate(ms: number | null | undefined): string {
 		if (!ms) return "";
 		try {
@@ -349,6 +387,10 @@
 		const sf = n.validFromStory?.trim();
 		const su = n.validUntilStory?.trim();
 		if (sf || su) return `${sf || "?"} ~ ${su || $_("extraTools.mgValidPresent")}`;
+		// 이야기 기억은 턴(메시지 번호), 현실 일정은 날짜 (M75)
+		if (n.validUntilSeq != null || (n.validFromSeq != null && n.eventStatus)) {
+			return `#${n.validFromSeq ?? "?"} ~ ${n.validUntilSeq != null ? `#${n.validUntilSeq}` : $_("extraTools.mgValidPresent")}`;
+		}
 		if (n.validUntilReal) return `${fmtDate(n.validFromReal) || "?"} ~ ${fmtDate(n.validUntilReal)}`;
 		return null;
 	}
@@ -375,22 +417,13 @@
 		return map[c];
 	};
 
-	const promoLabel = (p: PromotionState) => {
-		const map: Record<PromotionState, string> = {
-			local: $_("extraTools.mgPromoLocal"),
-			candidate: $_("extraTools.mgPromoCandidate"),
-			shared: $_("extraTools.mgPromoShared"),
-			demoted: $_("extraTools.mgPromoDemoted"),
-		};
-		return map[p];
-	};
 
 	const proposalKindLabel = (kind: MemoryProposal["kind"]) =>
 		kind === "contradicts" ? $_("extraTools.mgProposalKindContradicts") : $_("extraTools.mgProposalKindUpdates");
 
 	const originBadgeOf = (n: MemoryNode): string | null => {
 		if (n.originScope === "phone.sns") return $_("extraTools.mgOriginSns");
-		if (n.conversationId && n.conversationId !== conv.id) return $_("extraTools.mgOriginPartnerShared");
+		if (n.conversationId && n.conversationId !== conv.id) return $_("extraTools.mgOriginLinked");
 		return null;
 	};
 
@@ -398,22 +431,6 @@
 		{ value: "active", label: $_("extraTools.mgLifecycleActive") },
 		{ value: "superseded", label: $_("extraTools.mgLifecycleSuperseded") },
 		{ value: "tombstoned", label: $_("extraTools.mgLifecycleTombstoned") },
-	]);
-	const frameOptions = $derived([
-		{ value: "", label: $_("extraTools.mgAll") },
-		{ value: "story", label: $_("extraTools.mgFrameStory") },
-		{ value: "real", label: $_("extraTools.mgFrameReal") },
-	]);
-	const promoOptions = $derived([
-		{ value: "", label: $_("extraTools.mgAll") },
-		{ value: "local", label: $_("extraTools.mgPromoLocal") },
-		{ value: "candidate", label: $_("extraTools.mgPromoCandidate") },
-		{ value: "shared", label: $_("extraTools.mgPromoShared") },
-		{ value: "demoted", label: $_("extraTools.mgPromoDemoted") },
-	]);
-	const newFrameOptions = $derived([
-		{ value: "story", label: $_("extraTools.mgFrameStory") },
-		{ value: "real", label: $_("extraTools.mgFrameReal") },
 	]);
 	const newTypeOptions = $derived([
 		{ value: "fact", label: $_("extraTools.mgTypeFact") },
@@ -423,6 +440,12 @@
 		{ value: "promise", label: $_("extraTools.mgTypePromise") },
 		{ value: "summary", label: $_("extraTools.mgTypeSummary") },
 	]);
+	const statusOptions = $derived([
+		{ value: "", label: $_("extraTools.mgStatusNone") },
+		{ value: "ongoing", label: $_("extraTools.mgStatusOngoing") },
+		{ value: "done", label: $_("extraTools.mgStatusDone") },
+	]);
+
 	const subjectOptions = $derived([
 		{ value: "person", label: $_("extraTools.mgSubjectPerson") },
 		{ value: "event", label: $_("extraTools.mgSubjectEvent") },
@@ -452,9 +475,13 @@
 	<div class="mg-head">
 		<h4>{$_("extraTools.mgHeading")}</h4>
 		<span class="mg-count">{filteredNodes.length}</span>
+		<HelpTip text={$_("extraTools.mgHint")} />
 		<span class="grow"></span>
 		{#if onsearch}
 			<IconButton size="sm" label={$_("extraTools.mgSearchBtn")} onclick={onsearch}><Search size={16} /></IconButton>
+		{/if}
+		{#if plugins.on("translate")}
+			<IconButton size="sm" label={memoryTranslate.show ? $_("memoryStory.showOriginal") : $_("memoryStory.translateBtn")} active={memoryTranslate.show} aria-pressed={memoryTranslate.show} onclick={() => memoryTranslate.toggle()}><Languages size={16} /></IconButton>
 		{/if}
 		<IconButton size="sm" label={$_("extraTools.mgFilterBtn")} active={filtersOpen || filtered} onclick={() => (filtersOpen = !filtersOpen)}><ListFilter size={16} /></IconButton>
 		<IconButton size="sm" label={$_("extraTools.mgBoardBtn")} onclick={() => (boardOpen = true)}><Columns3 size={16} /></IconButton>
@@ -463,49 +490,48 @@
 
 	{#if adding}
 		<div class="mg-form">
-			<div class="mg-row">
-				<Select
-					value={newFrame}
-					options={newFrameOptions}
-					aria-label={$_("extraTools.mgFilterFrameAria")}
-					onchange={(e) => (newFrame = e.currentTarget.value as MemoryFrame)}
-				/>
-				<Select
-					value={newType}
-					options={newTypeOptions}
-					aria-label={$_("extraTools.mgFilterTypeAria")}
-					onchange={(e) => (newType = e.currentTarget.value as MemoryType)}
-				/>
-				<Select
-					value={newSubjectType}
-					options={subjectOptions}
-					aria-label={$_("extraTools.mgFilterSubjectAria")}
-					onchange={(e) => (newSubjectType = e.currentTarget.value as MemorySubjectType)}
-				/>
-			</div>
 			<Textarea
 				bind:value={newContent}
 				rows={2}
 				placeholder={$_("extraTools.mgAddPlaceholder")}
 				aria-label={$_("extraTools.mgAddPlaceholder")}
 			/>
-			<Input
-				bind:value={newKeywords}
-				placeholder={$_("extraTools.mgKeywordsPlaceholder")}
-				aria-label={$_("extraTools.mgKeywordsPlaceholder")}
-			/>
-			<div class="mg-row">
-				<Input
-					bind:value={newValidFromStory}
-					placeholder={$_("extraTools.mgValidFromPlaceholder")}
-					aria-label={$_("extraTools.mgValidFromPlaceholder")}
-				/>
-				<Input
-					bind:value={newValidUntilStory}
-					placeholder={$_("extraTools.mgValidUntilPlaceholder")}
-					aria-label={$_("extraTools.mgValidUntilPlaceholder")}
-				/>
-			</div>
+			<details class="mg-more" bind:open={addMoreOpen}>
+				<summary>{$_("extraTools.mgAddMore")}</summary>
+				<div class="mg-more-body">
+					<div class="mg-row">
+						<Select
+							value={newType}
+							options={newTypeOptions}
+							aria-label={$_("extraTools.mgFilterTypeAria")}
+							onchange={(e) => (newType = e.currentTarget.value as MemoryType)}
+						/>
+						<Select
+							value={newSubjectType}
+							options={subjectOptions}
+							aria-label={$_("extraTools.mgFilterSubjectAria")}
+							onchange={(e) => (newSubjectType = e.currentTarget.value as MemorySubjectType)}
+						/>
+					</div>
+					<Input
+						bind:value={newKeywords}
+						placeholder={$_("extraTools.mgKeywordsPlaceholder")}
+						aria-label={$_("extraTools.mgKeywordsPlaceholder")}
+					/>
+					<div class="mg-row">
+						<Input
+							bind:value={newValidFromStory}
+							placeholder={$_("extraTools.mgValidFromPlaceholder")}
+							aria-label={$_("extraTools.mgValidFromPlaceholder")}
+						/>
+						<Input
+							bind:value={newValidUntilStory}
+							placeholder={$_("extraTools.mgValidUntilPlaceholder")}
+							aria-label={$_("extraTools.mgValidUntilPlaceholder")}
+						/>
+					</div>
+				</div>
+			</details>
 			<div class="mg-actions">
 				<Button size="sm" variant="ghost" onclick={() => (adding = false)}>{$_("extraTools.mgCancelBtn")}</Button>
 				<Button size="sm" disabled={!newContent.trim()} onclick={createManual}>{$_("extraTools.mgSaveBtn")}</Button>
@@ -522,22 +548,10 @@
 				onchange={(e) => (lifecycleFilter = e.currentTarget.value as NodeLifecycle)}
 			/>
 			<Select
-				value={frameFilter}
-				options={frameOptions}
-				aria-label={$_("extraTools.mgFilterFrameAria")}
-				onchange={(e) => (frameFilter = e.currentTarget.value as "" | MemoryFrame)}
-			/>
-			<Select
 				value={subjectFilter}
 				options={subjectFilterOptions}
 				aria-label={$_("extraTools.mgFilterSubjectAria")}
 				onchange={(e) => (subjectFilter = e.currentTarget.value as "" | MemorySubjectType)}
-			/>
-			<Select
-				value={promoFilter}
-				options={promoOptions}
-				aria-label={$_("extraTools.mgFilterPromoAria")}
-				onchange={(e) => (promoFilter = e.currentTarget.value as "" | PromotionState)}
 			/>
 		</div>
 		<label class="mg-check">
@@ -556,18 +570,18 @@
 				{@const validSpan = validitySpanOf(n)}
 				<li class="mg-card" class:pinned={n.pinned} class:highlighted={highlightedId === n.id} data-node-id={n.id}>
 					<div class="mg-badges">
-						<Badge>{n.frame === "real" ? $_("extraTools.mgFrameReal") : $_("extraTools.mgFrameStory")}</Badge>
 						<Badge>{typeLabel(n.type)}</Badge>
+						{#if n.eventStatus}
+							<Badge tone={n.eventStatus === "ongoing" ? "info" : "success"}>
+								{n.eventStatus === "ongoing" ? $_("extraTools.mgStatusOngoing") : $_("extraTools.mgStatusDone")}
+							</Badge>
+						{/if}
 						<Badge>{subjectLabel(n.subjectType)}</Badge>
-						<Badge>{confLabel(n.confidenceLevel)}</Badge>
-						<Badge tone={n.promotion === "shared" ? "accent" : n.promotion === "candidate" ? "warning" : "neutral"}>
-							{promoLabel(n.promotion)}
-						</Badge>
 						{#if originBadge}
 							<Badge tone="accent">{originBadge}</Badge>
 						{/if}
-						{#if n.reinforceCount > 0}
-							<Badge>{$_("extraTools.mgReinforceBadge", { values: { count: n.reinforceCount } })}</Badge>
+						{#if n.locked}
+							<span class="mg-flag" title={$_("extraTools.mgLockAria")}><Lock size={12} /></span>
 						{/if}
 						{#if n.sourceStale}
 							<Badge tone="warning">{$_("extraTools.mgStaleBadge")}</Badge>
@@ -603,14 +617,21 @@
 									aria-label={$_("extraTools.mgValidUntilPlaceholder")}
 								/>
 							</div>
+							<Select
+								value={editEventStatus}
+								options={statusOptions}
+								aria-label={$_("extraTools.mgStatusAria")}
+								onchange={(e) => (editEventStatus = e.currentTarget.value as EventStatus | "")}
+							/>
 							<div class="mg-actions">
 								<Button size="sm" variant="ghost" onclick={() => (editingId = null)}>{$_("extraTools.mgCancelBtn")}</Button>
 								<Button size="sm" disabled={!editContent.trim()} onclick={() => saveEdit(n)}>{$_("extraTools.mgSaveBtn")}</Button>
 							</div>
 						</div>
 					{:else}
-						<p class="mg-content">{n.content}</p>
+						<p class="mg-content">{memoryTranslate.text(n.content)}</p>
 						<div class="mg-time-row">
+							<span>{metaOf(n)}</span>
 							{#if validSpan}
 								<span>{$_("extraTools.mgValidSpan", { values: { span: validSpan } })}</span>
 							{/if}
@@ -632,42 +653,15 @@
 
 					<div class="mg-toolbar">
 						{#if n.lifecycle !== "tombstoned"}
-							<IconButton size="sm" label={$_("extraTools.mgPinAria")} onclick={() => togglePin(n)}>
-								<Pin size={14} />
-							</IconButton>
-							<IconButton size="sm" label={$_("extraTools.mgLockAria")} onclick={() => toggleLock(n)}>
-								{#if n.locked}<Lock size={14} />{:else}<LockOpen size={14} />{/if}
+							<IconButton size="sm" label={n.pinned ? $_("extraTools.mgUnpinAria") : $_("extraTools.mgPinAria")} active={n.pinned} onclick={() => togglePin(n)}>
+								{#if n.pinned}<PinOff size={14} />{:else}<Pin size={14} />{/if}
 							</IconButton>
 							<IconButton size="sm" label={$_("extraTools.mgEditAria")} onclick={() => beginEdit(n)}>
 								<Pencil size={14} />
 							</IconButton>
-							<IconButton size="sm" label={$_("extraTools.mgHistoryAria")} onclick={() => toggleHistory(n)}>
-								<History size={14} />
-							</IconButton>
-							{#if n.prevContent}
-								<IconButton size="sm" label={$_("extraTools.mgUndoAria")} onclick={() => undoEdit(n)}>
-									<RotateCcw size={14} />
-								</IconButton>
-							{/if}
 							<span class="grow"></span>
-							{#if n.lifecycle === "superseded"}
-								<button type="button" class="mg-link-btn" onclick={() => reactivateNode(n)}>
-									{$_("extraTools.mgReactivateBtn")}
-								</button>
-							{:else}
-								{#if n.promotion !== "shared"}
-									<button type="button" class="mg-link-btn" onclick={() => setPromotion(n, "shared")}>
-										{$_("extraTools.mgPromoteShared")}
-									</button>
-								{/if}
-								{#if n.promotion === "shared" || n.promotion === "candidate"}
-									<button type="button" class="mg-link-btn" onclick={() => setPromotion(n, "demoted")}>
-										{$_("extraTools.mgDemote")}
-									</button>
-								{/if}
-							{/if}
-							<IconButton size="sm" variant="danger" label={$_("extraTools.mgDeleteAria")} onclick={() => removeNode(n)}>
-								<Trash2 size={14} />
+							<IconButton size="sm" label={$_("extraTools.mgMoreAria")} onclick={(e: MouseEvent) => openMenu(n, e)}>
+								<Ellipsis size={14} />
 							</IconButton>
 						{:else}
 							<span class="grow"></span>
@@ -728,6 +722,15 @@
 		</ul>
 	{/if}
 </section>
+
+<ContextMenu
+	at={menu}
+	items={menuItems}
+	onclose={() => {
+		menu = null;
+		menuNode = null;
+	}}
+/>
 
 {#if boardOpen}
 	<MemoryBoard
@@ -865,6 +868,23 @@
 		align-items: center;
 		gap: var(--space-1);
 		flex-wrap: wrap;
+	}
+	.mg-flag {
+		display: inline-flex;
+		align-items: center;
+		color: var(--text-faint);
+	}
+	.mg-more summary {
+		cursor: pointer;
+		font-size: var(--text-xs);
+		color: var(--text-muted);
+		user-select: none;
+	}
+	.mg-more-body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		padding-top: var(--space-1);
 	}
 	.mg-link-btn {
 		border: none;

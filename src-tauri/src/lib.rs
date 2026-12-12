@@ -5,18 +5,6 @@ use std::{
 use tauri::Manager;
 #[cfg(test)]
 mod perf_tests;
-/// SillyTavern 실제 파일(`tests/sillyTavern` — 사용자 데이터라 git에 넣지 않음)을 쓰는 시험의 확인.
-/// 폴더가 없으면(CI·새로 받은 저장소) 그 시험은 건너뛴다
-#[cfg(test)]
-pub(crate) mod test_fixtures {
-    pub fn present() -> bool {
-        let ok = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sillyTavern").is_dir();
-        if !ok {
-            eprintln!("[test] tests/sillyTavern 없음 — SillyTavern 실제 파일 시험을 건너뜀");
-        }
-        ok
-    }
-}
 pub mod state;
 use state::LaunchMode;
 mod adapter;
@@ -38,8 +26,9 @@ use crate::{
     },
 };
 use commands::{
-    ai_service::*, character_image::*, chat::*, community::*, conversation::*, convert::*, data::*, game_engine::*, game_manager::*, ghost::*, import::*,
-    memory::*, memory_graph::*, phone::*, preset::*, proposals::*, quick_reply::*, regex::*, settings::*, slash::*, summary::*, sync::*, task::*,
+    ai_notes::*, ai_service::*, cast::*, character_image::*, chat::*, community::*, conversation::*, convert::*, data::*, game_engine::*, game_manager::*,
+    ghost::*, import::*, memory::*, memory_graph::*, phone::*, preset::*, proposals::*, quick_reply::*, regex::*, settings::*, slash::*, summary::*, sync::*,
+    task::*,
 };
 use task::{TaskEventEmitter, TaskManager};
 
@@ -64,6 +53,11 @@ pub fn run() {
         // Android content:// 파일 열기·저장 (service/picked_file.rs)
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_store::Builder::new().build());
+    // 캐릭터 그림 알림·누르면 그 대화로 (M73)
+    #[cfg(target_os = "android")]
+    {
+        builder = builder.plugin(service::notify::android::plugin());
+    }
 
     // 데스크탑에서만 실행될 기능 등록
     #[cfg(desktop)]
@@ -148,20 +142,19 @@ pub fn run() {
         // 3. 앱 설정 로드
         let settings_handle = app.handle().clone();
         let mut app_setting = sys::settings::load::<AppSetting>(&settings_handle);
-        // 알림은 기본 켜짐으로 통일 (1-J-5: 예전 기본값 false로 저장된 기기도 최초 한 번 켜 둠)
-        if !app_setting.done_notify.initialized_on {
-            app_setting.done_notify.enabled = true;
-            app_setting.done_notify.initialized_on = true;
-            let _ = sys::settings::save(&settings_handle, &app_setting);
-        }
         service::notify::init_on_startup(&settings_handle);
         // AI 호출 기록 스위치 (5-E-20-6-7)
         service::ai::call_log::set_enabled(app_setting.ai_call_log);
         service::prompt::prompt_manager::set_world_info_config(app_setting.world_info.scan_depth, app_setting.world_info.max_recursion_depth);
-        app.manage(SettingsState(Mutex::new(app_setting)));
         app.manage(SettingsState(Mutex::new(sys::settings::load::<ThemeSetting>(&settings_handle))));
         let mut features = sys::settings::load::<FeatureSetting>(&settings_handle);
         let mut plugin_setting = sys::settings::load::<models::settings::PluginSetting>(&settings_handle);
+        if plugin_setting.prompts.phone_mode.import_phone_mode(&app_setting.phone_mode_prompt) && sys::settings::save(&settings_handle, &plugin_setting).is_ok()
+        {
+            app_setting.phone_mode_prompt = models::settings::DEFAULT_PHONE_MODE_PROMPT.into();
+            let _ = sys::settings::save(&settings_handle, &app_setting);
+        }
+        app.manage(SettingsState(Mutex::new(app_setting)));
         // 옛 summary·memory_graph 플러그인 키를 통합 memory 플러그인 + mode로 정리
         let (feat_changed, plugin_changed) = sys::plugins::normalize(&mut features, &mut plugin_setting);
         if feat_changed {
@@ -238,7 +231,14 @@ pub fn run() {
     });
 
     // AI 답변의 HTML 코드 블록 (iframe, sys/html_view.rs)
-    builder = builder.register_uri_scheme_protocol("htmlview", |_app, req| sys::html_view::handle(req));
+    builder = builder.register_uri_scheme_protocol("htmlview", |ctx, req| {
+        let allow_media = ctx
+            .app_handle()
+            .try_state::<SettingsState<AppSetting>>()
+            .and_then(|s| s.0.lock().ok().map(|v| v.allow_external_media))
+            .unwrap_or(false);
+        sys::html_view::handle(req, allow_media)
+    });
 
     // 커뮤니티 플러그인 코드 (iframe, service/community/runtime.rs). 도는 플러그인의 것만, 코어 플러그인이 켜져 있을 때만
     builder = builder.register_uri_scheme_protocol("plugin", |ctx, req| {
@@ -323,6 +323,7 @@ fn with_event_types(b: tauri_specta::Builder<tauri::Wry>) -> tauri_specta::Build
         .typ::<service::community::prompt_hook::PromptHookRequest>()
         // 커스텀 알림음 재생 이벤트 (notify:play-sound)
         .typ::<service::notify::NotifySoundPayload>()
+        .typ::<service::notify::NotifyOpen>()
         .typ::<models::widget::WidgetMascotNotifyPayload>()
         // 타임스탬프(밀리초)·개수는 2^53 안이라 number로 충분
         .dangerously_cast_bigints_to_number()
@@ -366,6 +367,19 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         add_phone_contact,
         remove_phone_contact,
         set_phone_contact_status,
+        list_chat_phone_contacts,
+        add_chat_phone_contact,
+        remove_chat_phone_contact,
+        set_chat_phone_contact_status,
+        open_chat_phone_conversation,
+        create_phone_group,
+        set_phone_group_members,
+        set_chat_phone_proactive,
+        export_sns_feed,
+        import_sns_feed,
+        export_phone_data,
+        import_phone_data,
+        reset_phone_data,
         get_character_talkativeness,
         set_character_talkativeness,
         set_phone_contact_proactive,
@@ -378,18 +392,17 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         open_phone_window,
         open_chat_window,
         generate_phone_schedule,
+        generate_cast_schedules,
         phone_schedule_has_prev,
+        phone_schedule_overrides,
         restore_phone_schedule,
         set_phone_transfer_status,
         save_phone_capture,
         set_phone_schedule,
         phone_peek,
         phone_generate_profile,
-        link_phone_conversation,
-        unlink_phone_conversation,
-        set_phone_link_on,
-        list_phone_link_candidates,
         list_appointments,
+        list_owner_appointments,
         save_appointment,
         delete_appointment,
         commands::sns::list_sns_posts,
@@ -398,13 +411,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::sns::set_sns_post_liked,
         commands::sns::save_sns_comment,
         commands::sns::delete_sns_comment,
-        commands::sns::list_sns_sources,
         commands::sns::sns_refresh,
         commands::sns::sns_preview,
         commands::sns::sns_reply,
         commands::sns::sns_react,
-        phone_switch_summary,
-        set_phone_handoff,
         get_message_prompt,
         list_conversation_folders,
         create_conversation_folder,
@@ -421,6 +431,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         copy_conversation_as_chat,
         export_game_session,
         branch_conversation,
+        timeline_transition,
+        timeline_phone,
         patch_conversation_meta,
         delete_messages,
         store_dropped_file,
@@ -512,6 +524,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         revert_plugin_postprocess,
         revert_lint,
         get_memory_status,
+        list_ai_notes,
+        edit_ai_note,
+        add_ai_note,
+        pin_ai_note,
+        move_ai_note,
         preview_memory_index,
         run_memory_index,
         search_memory,
@@ -527,7 +544,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         edit_memory_graph_node,
         undo_memory_graph_node,
         set_memory_graph_flags,
-        set_memory_graph_promotion,
         clear_memory_graph_stale,
         tombstone_memory_graph_node,
         restore_memory_graph_node,
@@ -539,6 +555,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         run_memory_summary,
         reset_memory_summary,
         save_memory_rollup,
+        save_memory_chunk_text,
+        resummarize_memory_chunk,
+        rewrite_memory_rollup,
+        generate_memory_relations,
         undo_memory_rollup,
         list_memory_graph_revisions,
         revert_memory_graph_node,
@@ -563,6 +583,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         get_sync_status,
         set_sync_peer_excluded,
         set_device_name,
+        set_sync_passphrase,
         export_sync_bundle,
         preview_sync_bundle,
         apply_sync_bundle,
@@ -614,6 +635,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         set_character_avatar,
         set_character_cover,
         set_character_cover_position,
+        set_conversation_cover,
         add_character_profile_images,
         remove_character_profile_image,
         set_character_avatar_from_profile_image,
@@ -637,11 +659,19 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         get_worldinfo_entries,
         upsert_worldinfo_entry,
         delete_worldinfo_entry,
-        list_worldinfo_entry_images,
-        list_conversation_cast,
-        add_worldinfo_entry_images,
-        update_worldinfo_entry_image,
-        delete_worldinfo_entry_image,
+        list_character_cast,
+        get_room_cast,
+        get_cast_member,
+        list_room_phone_cast,
+        upsert_cast_member,
+        reorder_cast_members,
+        delete_cast_member,
+        count_cast_phone_chats,
+        copy_cast_to_character,
+        copy_character_to_cast,
+        set_room_cast_off,
+        list_cast_candidates,
+        import_cast_from_lorebook,
         update_worldinfo_book,
         worldinfo_entry_counts,
         set_conversation_worldinfo,
@@ -694,6 +724,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::plugins::translate_message,
         commands::plugins::get_cached_translations,
         commands::plugins::speak_text,
+        commands::plugins::has_cached_speech,
         commands::plugins::generate_message_image,
         commands::plugins::generate_auto_image,
         commands::plugins::list_tts_voices,
@@ -781,6 +812,19 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         add_phone_contact,
         remove_phone_contact,
         set_phone_contact_status,
+        list_chat_phone_contacts,
+        add_chat_phone_contact,
+        remove_chat_phone_contact,
+        set_chat_phone_contact_status,
+        open_chat_phone_conversation,
+        create_phone_group,
+        set_phone_group_members,
+        set_chat_phone_proactive,
+        export_sns_feed,
+        import_sns_feed,
+        export_phone_data,
+        import_phone_data,
+        reset_phone_data,
         get_character_talkativeness,
         set_character_talkativeness,
         set_phone_contact_proactive,
@@ -793,18 +837,17 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         open_phone_window,
         open_chat_window,
         generate_phone_schedule,
+        generate_cast_schedules,
         phone_schedule_has_prev,
+        phone_schedule_overrides,
         restore_phone_schedule,
         set_phone_transfer_status,
         save_phone_capture,
         set_phone_schedule,
         phone_peek,
         phone_generate_profile,
-        link_phone_conversation,
-        unlink_phone_conversation,
-        set_phone_link_on,
-        list_phone_link_candidates,
         list_appointments,
+        list_owner_appointments,
         save_appointment,
         delete_appointment,
         commands::sns::list_sns_posts,
@@ -813,13 +856,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::sns::set_sns_post_liked,
         commands::sns::save_sns_comment,
         commands::sns::delete_sns_comment,
-        commands::sns::list_sns_sources,
         commands::sns::sns_refresh,
         commands::sns::sns_preview,
         commands::sns::sns_reply,
         commands::sns::sns_react,
-        phone_switch_summary,
-        set_phone_handoff,
         get_message_prompt,
         list_conversation_folders,
         create_conversation_folder,
@@ -836,6 +876,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         copy_conversation_as_chat,
         export_game_session,
         branch_conversation,
+        timeline_transition,
+        timeline_phone,
         patch_conversation_meta,
         delete_messages,
         store_dropped_file,
@@ -927,6 +969,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         revert_plugin_postprocess,
         revert_lint,
         get_memory_status,
+        list_ai_notes,
+        edit_ai_note,
+        add_ai_note,
+        pin_ai_note,
+        move_ai_note,
         preview_memory_index,
         run_memory_index,
         search_memory,
@@ -942,7 +989,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         edit_memory_graph_node,
         undo_memory_graph_node,
         set_memory_graph_flags,
-        set_memory_graph_promotion,
         clear_memory_graph_stale,
         tombstone_memory_graph_node,
         restore_memory_graph_node,
@@ -954,6 +1000,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         run_memory_summary,
         reset_memory_summary,
         save_memory_rollup,
+        save_memory_chunk_text,
+        resummarize_memory_chunk,
+        rewrite_memory_rollup,
+        generate_memory_relations,
         undo_memory_rollup,
         list_memory_graph_revisions,
         revert_memory_graph_node,
@@ -978,6 +1028,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         get_sync_status,
         set_sync_peer_excluded,
         set_device_name,
+        set_sync_passphrase,
         export_sync_bundle,
         preview_sync_bundle,
         apply_sync_bundle,
@@ -1029,6 +1080,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         set_character_avatar,
         set_character_cover,
         set_character_cover_position,
+        set_conversation_cover,
         add_character_profile_images,
         remove_character_profile_image,
         set_character_avatar_from_profile_image,
@@ -1052,11 +1104,19 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         get_worldinfo_entries,
         upsert_worldinfo_entry,
         delete_worldinfo_entry,
-        list_worldinfo_entry_images,
-        list_conversation_cast,
-        add_worldinfo_entry_images,
-        update_worldinfo_entry_image,
-        delete_worldinfo_entry_image,
+        list_character_cast,
+        get_room_cast,
+        get_cast_member,
+        list_room_phone_cast,
+        upsert_cast_member,
+        reorder_cast_members,
+        delete_cast_member,
+        count_cast_phone_chats,
+        copy_cast_to_character,
+        copy_character_to_cast,
+        set_room_cast_off,
+        list_cast_candidates,
+        import_cast_from_lorebook,
         update_worldinfo_book,
         worldinfo_entry_counts,
         set_conversation_worldinfo,
@@ -1109,6 +1169,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::plugins::translate_message,
         commands::plugins::get_cached_translations,
         commands::plugins::speak_text,
+        commands::plugins::has_cached_speech,
         commands::plugins::generate_message_image,
         commands::plugins::generate_auto_image,
         commands::plugins::list_tts_voices,

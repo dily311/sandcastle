@@ -6,12 +6,17 @@
 //! - `search`: 질의 임베딩 + 쪽 단위 내적 검색
 //!
 //! 유료 호출(색인·질의 임베딩)은 부르는 커맨드가 TaskManager 작업(`TaskType::Embedding`, feature `memory`) 안에서 한다.
+pub mod ai_notes;
+pub mod chapters;
 pub mod chunker;
 pub mod index;
+pub mod knowledge;
 pub mod maintain;
+pub mod note_scanner;
 pub mod profile;
 pub mod recall;
 pub mod reference;
+pub mod relations;
 pub mod search;
 pub mod store;
 #[cfg(test)]
@@ -67,8 +72,20 @@ pub fn check_config(cfg: &MemorySetting) -> Result<String> {
 
 /// 캐릭터 폰 엿보기(`meta.phone`)는 색인·검색·회상하지 않는다
 pub fn is_eligible(meta: Option<&str>) -> bool {
-    let m: Value = meta.and_then(|r| serde_json::from_str(r).ok()).unwrap_or(Value::Null);
-    m.get("phone").is_none()
+    let Some(raw) = meta else { return true };
+    let Ok(m) = serde_json::from_str::<Value>(raw) else { return false };
+    if m.get("memoryOff") == Some(&Value::Bool(true)) {
+        return false;
+    }
+    match m.get("phone") {
+        None | Some(Value::Null | Value::Bool(false)) => true,
+        Some(Value::Object(p)) if !p.contains_key("owner") && !p.contains_key("contact") => {
+            p.is_empty() || p.contains_key("proactive") || p.contains_key("lastProactiveAt")
+        }
+        _ => super::chat::phone::phone_meta(Some(&m)).is_some_and(|p| {
+            p.owner_kind == "persona" && matches!(p.contact_kind.as_str(), "character" | "cast" | "group") && super::chat::phone::group_with_owner(Some(&m))
+        }),
+    }
 }
 
 /// 색인할 수 있는 대화: 캐릭터 폰 엿보기(`meta.phone`)는 제외
@@ -110,7 +127,12 @@ pub async fn load_messages(db: &SqlitePool, conversation_id: &str) -> Result<Vec
             let hidden = meta
                 .as_deref()
                 .and_then(|r| serde_json::from_str::<Value>(r).ok())
-                .and_then(|m| m.get("hidden").and_then(Value::as_bool))
+                .map(|m| {
+                    m.get("hidden").and_then(Value::as_bool) == Some(true)
+                        || m.get("seenOnly").and_then(Value::as_bool) == Some(true)
+                        || super::chat::link::is_peek(Some(&m))
+                        || super::chat::phone_life::pending_delivery(Some(&m), chrono::Utc::now().timestamp_millis())
+                })
                 .unwrap_or(false);
             MemMsg {
                 id,

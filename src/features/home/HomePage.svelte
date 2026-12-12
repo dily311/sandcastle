@@ -4,10 +4,10 @@
 	// AI를 부르지 않는다 (보여주기만). 설정은 앱 설정의 home에 저장
 	import { lastAt } from "$features/character/library.svelte";
 	import { _, locale } from "svelte-i18n";
-	import { ArrowDown, ArrowUp, BookOpen, Check, Gamepad2, GripVertical, Images, MessageSquarePlus, Pencil, Smartphone, Star, UserRound, Users } from "@lucide/svelte";
+	import { ArrowDown, ArrowUp, BookOpen, Check, Gamepad2, GripVertical, Images, MessageSquarePlus, Settings2, Smartphone, Star, UserRound, Users } from "@lucide/svelte";
 	import { Sortable, moveItem } from "$shared/dnd/sortable.svelte";
 	import type { HomeSetting_Serialize as HomeSetting } from "$ipc/bindings";
-	import { Avatar, Button, EmptyState, Input, Switch, Textarea } from "$shared/ui";
+	import { Avatar, Button, EmptyState, IconButton, Input, Switch, Textarea } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
 	import { fileSrc } from "$shared/ipc/file";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
@@ -34,8 +34,9 @@
 	});
 
 	const home = $derived<HomeSetting>({ ...FALLBACK, ...((appSetting.value?.home as HomeSetting | undefined) ?? {}) });
-	const me = $derived(library.persona(appSetting.value?.selectedPersonaId) ?? library.persona("default") ?? library.personas[0]);
-	const greeting = $derived(fillNames(home.greeting.trim() || $_("home.greetingDefault"), { user: me?.name ?? "User" }));
+	// 사이드바 아래 기본 프로필과 같은 기준 (M96-2)
+	const me = $derived(library.persona(library.defaultPersonaId || "default") ?? library.personas[0]);
+	const greeting = $derived(home.greeting.trim() ? fillNames(home.greeting.trim(), { user: me?.name ?? "User" }) : $_("home.greetingDefault", { values: { user: me?.name ?? "User" } }));
 	const today = $derived(new Date().toLocaleDateString(($locale ?? "ko").startsWith("en") ? "en-US" : "ko-KR", { month: "long", day: "numeric", weekday: "long" }));
 
 	const recent = $derived(
@@ -94,7 +95,7 @@
 		</div>
 		{#if !editing}
 			<div class="editBtn">
-				<Button size="sm" variant="secondary" onclick={startEdit}>{#snippet icon()}<Pencil />{/snippet}{$_("home.customize")}</Button>
+				<IconButton label={$_("home.customize")} onclick={startEdit}><Settings2 /></IconButton>
 			</div>
 		{/if}
 	</header>
@@ -104,7 +105,7 @@
 	{#if editing}
 		<section class="card edit">
 			<h2>{$_("home.customizeTitle")}</h2>
-			<label class="field"><span>{$_("settings.chrome.homeGreetingLabel")} <small>{$_("settings.chrome.homeGreetingHint")}</small></span><Input bind:value={draft.greeting} placeholder={$_("home.greetingDefault")} /></label>
+			<label class="field"><span>{$_("settings.chrome.homeGreetingLabel")} <small>{$_("settings.chrome.homeGreetingHint")}</small></span><Input bind:value={draft.greeting} placeholder={$_("home.greetingDefault", { values: { user: "{{user}}" } })} /></label>
 			<div class="field">
 				<span>{$_("settings.chrome.homeBlocksLabel")}</span>
 				<ul class="blocks">
@@ -199,10 +200,11 @@
 </div>
 
 <style>
+	/* 홈이 스스로 스크롤 (바깥 .content는 스크롤하지 않음). 스크롤바는 화면 끝에, 내용은 가운데 page-wide 폭 (M97-1) */
 	.home {
-		max-width: var(--page-wide);
-		margin: 0 auto;
-		padding: var(--space-6) var(--space-8) var(--space-10);
+		height: 100%;
+		overflow-y: auto;
+		padding: var(--space-6) max(var(--space-8), calc((100% - var(--page-wide)) / 2)) var(--space-10);
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-6);

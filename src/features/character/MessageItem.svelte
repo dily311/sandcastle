@@ -1,14 +1,15 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import { nav } from "$app/nav.svelte";
+	import { openConversation } from "$app/openConversation";
 	import { library } from "./library.svelte";
 	import { castStore } from "./castStore.svelte";
-	import { ArrowLeftRight, Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, Languages, Pencil, RefreshCw, Square, Trash2, UserRound, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
+	import { ArrowLeftRight, Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, ImageUp, Languages, Pencil, RefreshCw, Square, Trash2, UserRound, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
-	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
+	import { drawMessage, generatedImagesOf, generateSpeech, hasSpeech, speak, speech, voices, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Badge, Button, ContextMenu, IconButton, ProviderIcon, Textarea, type MenuItem, Avatar } from "$shared/ui";
 	import { onCurrentSwipe, type ChatBookmark } from "./bookmarks";
-	import { findTextRange, paintBookmarks } from "./highlight";
+	import { findTextRange, paintBookmarks, MARK_COLORS, type MarkColor } from "./highlight";
 	import { absolute, relative } from "$shared/time";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
@@ -20,13 +21,13 @@
 	import type { AvatarFit } from "$ipc/bindings";
 	import TypingIndicator from "./TypingIndicator.svelte";
 	import { metaOf, type ChatSession, type Message } from "./session.svelte";
-	import { fileSrc } from "$shared/ipc/file";
+	import { fileSrc, initGeneratedDir } from "$shared/ipc/file";
+	import ImageLibraryDialog from "$shared/ui/ImageLibraryDialog.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { layout } from "$app/layout.svelte";
 	import PluginProcessNote from "$features/community/PluginProcessNote.svelte";
 	import LintNote from "./LintNote.svelte";
-	import SwitchOffer from "$features/phone/SwitchOffer.svelte";
 	import { lintOf } from "./lint";
 	import { pluginProcessOf } from "$features/community/postprocess";
 
@@ -53,16 +54,25 @@
 		oncard?: (mark: ChatBookmark) => void;
 		/** 형광펜 칠한 글을 눌러 지움 */
 		onmarkremove?: (b: ChatBookmark) => void;
+		/** 형광펜 칠한 글의 색 바꾸기 */
+		onmarkcolor?: (b: ChatBookmark, color: MarkColor) => void;
 		/** 읽기 화면 (5-E-6-2, ADR-031): 복사·접기·여기서 분기·있는 번역 보기·이미 만든 음성만 — 고치기·생성·새 번역·그리기 없음 */
 		readonly?: boolean;
 		/** 본문에서 숨길 상태창 정규식 출처 키 집합 (없으면 모든 상태창 표시를 숨김) */
 		pinnedKeys?: ReadonlySet<string>;
 	}
-	let { msg, no, avatar, avatarFit = null, session, images, isLast, onbranch, onprompt, selecting = false, selected = false, onselect, marks = [], oncard, onmarkremove, readonly = false, pinnedKeys }: Props = $props();
-	/** 소리 내어 읽기: 읽기 화면은 이미 만든 음성만 (새로 만들지 않음) */
-	const say = () => speak(msg, translation && !showOriginal ? translation.text : msg.content, false, readonly);
+	let { msg, no, avatar, avatarFit = null, session, images, isLast, onbranch, onprompt, selecting = false, selected = false, onselect, marks = [], oncard, onmarkremove, onmarkcolor, readonly = false, pinnedKeys }: Props = $props();
+	/** 소리 내어 읽기: 채팅에서는 본문의 따옴표 대사를 음성으로 만들어 둔다(재생은 대사를 눌러서). 읽기 화면은 이미 만든 음성 전체를 재생 */
+	const say = () => (readonly ? speak(msg, translation && !showOriginal ? translation.text : msg.content, false, true) : void makeVoices());
+	let voiceBusy = $state(false);
 
 	const meta = $derived(metaOf(msg));
+	/** 이 응답에서 인물이 실제로 보내 연결된 폰에 들어간 문자 (M127) */
+	const deliveries = $derived(((msg.meta as { phoneDeliveries?: { conversationId: string; messageId: string; name: string }[] } | null)?.phoneDeliveries ?? []));
+	function openDelivery(id: string) {
+		const room = library.conversation(id);
+		if (room) openConversation(room);
+	}
 	const isAi = $derived(msg.role === "assistant");
 	const avatarShape = $derived(isAi ? theme.chat.charAvatarFrame : theme.chat.userAvatarFrame);
 	const avatarFrameSrc = $derived(
@@ -153,17 +163,35 @@
 	const preview = $derived(text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120));
 
 	let editing = $state(false);
-	/** 고치는 중 커서 자리에 사용자 삽화 넣기 (5-O-4): 그림을 갤러리로 가져와 그 경로로 */
-	async function insertIllust() {
+	let illustOpen = $state(false);
+	async function uploadIllust() {
 		const [path] = (await pickFiles([IMAGE_FILES], false)) ?? [];
+		await addIllust(path);
+	}
+	async function addIllust(path?: string | null) {
 		if (!path) return;
-		const [img] = await call(commands.importGalleryImages([path]), { source: "chat" });
-		if (!img?.path) return;
-		const ta = el?.querySelector<HTMLTextAreaElement>(".edit textarea");
-		const at = ta ? ta.selectionStart : draft.length;
-		const name = img.path.split(/[\\/]/).pop() || img.path;
-		const tag = `\n<illust>${name}</illust>\n`;
-		draft = draft.slice(0, at) + tag + draft.slice(at);
+		// 보관함에는 에셋과 아바타도 있다. generated 밖의 파일만 복사해 파일명으로 참조한다.
+		const dir = await initGeneratedDir();
+		const parts = path.split(/[\\/]/);
+		let name = parts.pop();
+		if (!dir || parts.join("/") !== dir.replaceAll("\\", "/")) {
+			const [img] = await call(commands.importGalleryImages([path]), { source: "chat" });
+			name = img?.path.split(/[\\/]/).pop();
+		}
+		if (!name) return;
+		illustOpen = false;
+		await session.edit(msg, `${msg.content.trimEnd()}\n\n<illust>${name}</illust>`);
+	}
+	async function removeIllust(path: string) {
+		let removed = false;
+		const content = msg.content.replace(/<illust>\s*([^<]+?)\s*<\/illust>/gi, (tag, rawPath: string) => {
+			if (!removed && rawPath.trim() === path) {
+				removed = true;
+				return "";
+			}
+			return tag;
+		});
+		if (removed) await session.edit(msg, content.replace(/\n{3,}/g, "\n\n").trimEnd());
 	}
 	// 터치 화면: 메시지를 누르면 도구 줄을 보이고, 다른 곳을 누르면 숨김
 	let tapped = $state(false);
@@ -171,6 +199,7 @@
 	function tap(e: MouseEvent) {
 		if (selecting) return onselect?.(msg, !selected);
 		if (markClick(e)) return;
+		if (quoteClick(e)) return;
 		if (!layout.touch || editing) return;
 		if ((e.target as Element).closest("button, a, input, textarea")) return;
 		if (window.getSelection()?.toString()) return;
@@ -181,6 +210,69 @@
 		const off = (e: PointerEvent) => !el?.contains(e.target as Node) && (tapped = false);
 		window.addEventListener("pointerdown", off);
 		return () => window.removeEventListener("pointerdown", off);
+	});
+	// 대사 눌러 듣기: 본문의 따옴표 대사(<q>)를 누르면 그 대사만 읽는다 (같은 대사를 다시 누르면 멈춤).
+	// 누를 때만 만들고(읽기 화면은 이미 만든 음성만), 음성 키는 `메시지#q순번`이라 메시지 전체 읽기와 따로 논다
+	const quoteKey = (i: number) => `${msg.id}#q${i}`;
+	const quotesOf = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>(".sc-msg-body q"));
+	function quoteClick(e: MouseEvent): boolean {
+		if (!plugins.on("tts") || editing || live || !el) return false;
+		const q = (e.target as Element).closest("q");
+		if (!q || q.closest("button, a")) return false;
+		// 이미 만들어 둔 대사만 재생한다. 아직 없으면 클릭 동작을 붙이지 않는다.
+		if (!q.classList.contains("voice-ready")) return false;
+		if (window.getSelection()?.toString()) return false; // 글을 고르는 중
+		const i = quotesOf(el).indexOf(q as HTMLElement);
+		const line = q.textContent?.trim();
+		if (i < 0 || !line) return false;
+		e.stopPropagation();
+		void speak({ id: quoteKey(i), content: line }, line, false, true);
+		return true;
+	}
+	// 소리 내어 읽기: 이 메시지의 따옴표 대사를 모두 음성으로 만든다 (재생하지 않음 — 만든 뒤 대사를 눌러 듣는다)
+	async function makeVoices() {
+		if (voiceBusy || !el) return;
+		const lines = quotesOf(el).map((q) => q.textContent?.trim() ?? "").filter(Boolean);
+		if (!lines.length) return void toasts.info($_("msgItem.noQuotesToast"));
+		voiceBusy = true;
+		try {
+			const n = await generateSpeech(lines);
+			if (n > 0) toasts.show({ tone: "success", message: $_("msgItem.voiceMadeToast", { values: { count: n } }), log: false });
+		} finally {
+			voiceBusy = false;
+		}
+	}
+	// 이미 음성이 만들어진 대사만 재생 가능하게 표시한다 ({@html}을 다시 그리면 다시 확인)
+	$effect(() => {
+		void blocks;
+		void folded;
+		void voices.version;
+		const root = el;
+		if (!root || !plugins.on("tts") || editing || live) return;
+		let alive = true;
+		const readyQuotes: HTMLElement[] = [];
+		void Promise.all(
+			quotesOf(root).map(async (q) => {
+				if (!(await hasSpeech(q.textContent ?? "")) || !alive) return;
+				q.classList.add("voice-ready");
+				readyQuotes.push(q);
+			}),
+		);
+		return () => {
+			alive = false;
+			for (const q of readyQuotes) q.classList.remove("voice-ready");
+		};
+	});
+	// 읽고 있는 대사 표시 ({@html}을 다시 그리면 다시 칠함)
+	$effect(() => {
+		void blocks;
+		void folded;
+		const id = speech.messageId;
+		const root = el;
+		if (!root || !id?.startsWith(`${msg.id}#q`)) return;
+		const q = quotesOf(root)[Number(id.slice(msg.id.length + 2))];
+		q?.classList.add("speaking");
+		return () => q?.classList.remove("speaking");
 	});
 	let draft = $state("");
 	function startEdit() {
@@ -216,7 +308,7 @@
 		const list = marks.filter((b) => onCurrentSwipe(b, swipeId));
 		const root = el;
 		painted = root && !folded && !editing && list.length ? list.flatMap((b) => { const range = findTextRange(root, b.text); return range ? [{ b, range }] : []; }) : [];
-		paintBookmarks(msg.id, painted.map((p) => p.range));
+		paintBookmarks(msg.id, painted.map((p) => ({ range: p.range, color: p.b.color })));
 		return () => {
 			painted = [];
 			paintBookmarks(msg.id, []);
@@ -255,19 +347,34 @@
 				]
 			: [],
 	);
+	/** 형광펜 색 견본 줄 (북마크 메뉴 아래) */
+	const markColorItems = $derived<MenuItem[]>(
+		markMenuAt && onmarkcolor
+			? MARK_COLORS.map((c) => ({
+					id: c,
+					label: $_(`msgItem.markColor.${c}`),
+					swatch: c === "accent" ? "var(--accent)" : `var(--mark-${c})`,
+					checked: (markMenuAt!.b.color ?? "accent") === c,
+					onselect: () => onmarkcolor(markMenuAt!.b, c),
+				}))
+			: [],
+	);
 
 	// 오른쪽 클릭: 도구 줄의 동작을 전부 메뉴로 (긴 메시지에서 위로 올라가지 않고 쓰게)
-	let menuAt = $state<{ x: number; y: number; align?: "start" | "end" } | null>(null);
+	let menuAt = $state<{ x: number; y: number; align?: "start" | "end"; illustPath?: string } | null>(null);
 	function openMenu(e: MouseEvent) {
 		if (selecting || editing || live) return;
 		if ((e.target as Element).closest("button, a, input, textarea")) return;
 		// 글을 고른 채면 고른 글 메뉴(ChatView)가 뜬다
 		if (window.getSelection()?.toString().trim()) return;
 		e.preventDefault();
-		menuAt = { x: e.clientX, y: e.clientY };
+		const illust = (e.target as Element).closest<HTMLElement>(".sc-illust[data-illust-path]");
+		menuAt = { x: e.clientX, y: e.clientY, illustPath: illust?.dataset.illustPath };
 	}
 	const menuItems = $derived.by<MenuItem[]>(() => {
-		const sayItem: MenuItem = { label: speech.messageId === msg.id ? $_("msgItem.stopSpeak") : readonly ? $_("msgItem.playAudio") : $_("msgItem.readAloud"), icon: speech.messageId === msg.id ? Square : Volume2, onselect: say };
+		const sayItem: MenuItem = readonly
+			? { label: speech.messageId === msg.id ? $_("msgItem.stopSpeak") : $_("msgItem.playAudio"), icon: speech.messageId === msg.id ? Square : Volume2, onselect: say }
+			: { label: voiceBusy ? $_("msgItem.makingVoice") : $_("msgItem.readAloud"), icon: Volume2, disabled: voiceBusy, onselect: say };
 		if (readonly) {
 			const ro: MenuItem[] = [
 				{ label: $_("msgItem.copyMenu"), icon: Copy, onselect: copy },
@@ -281,11 +388,13 @@
 		const out: MenuItem[] = [
 			{ label: $_("msgItem.copyMenu"), icon: Copy, onselect: copy },
 			{ label: $_("msgItem.editMenu"), icon: Pencil, onselect: startEdit },
+			{ label: $_("msgItem.addIllustMenu"), icon: ImageUp, onselect: () => (illustOpen = true) },
 			{ label: folded ? $_("msgItem.expand") : $_("msgItem.collapse"), icon: folded ? ChevronsUpDown : ChevronsDownUp, onselect: toggleFold },
 			{ label: $_("msgItem.branchHere"), icon: GitBranch, separator: true, onselect: () => onbranch(msg) },
 			{ label: meta.chapter ? $_("msgItem.removeChapter") : $_("msgItem.startChapterTitle"), icon: meta.chapter ? BookmarkX : Bookmark, onselect: chapter },
 			{ label: meta.hidden ? $_("msgItem.showToAi") : $_("msgItem.hideFromAi"), icon: meta.hidden ? Eye : EyeOff, onselect: () => session.setHidden(msg, !meta.hidden) },
 		];
+		if (menuAt?.illustPath) out.splice(3, 0, { label: $_("msgItem.deleteIllustMenu"), icon: Trash2, danger: true, onselect: () => void removeIllust(menuAt!.illustPath!) });
 		if (isAi && isLast) {
 			const swipeList = meta.swipes ?? [];
 			const swipeChildren: MenuItem[] = [
@@ -407,74 +516,76 @@
 				<Avatar name={speakerLabel} src={avatar} fit={avatarFit} shape={avatarShape === "none" ? "circle" : avatarShape} frameSrc={avatarFrameSrc} size={avatarShape === "rect" || avatarShape === "custom" ? 30 : 24} />
 			{/if}
 		{/if}
-		{#if !sideGutter}<span class="no sc-msg-no">#{no}</span>{/if}<b class="sc-msg-name">{speakerLabel}</b>
-		{#if meta.hidden}<Badge><EyeOff /> {$_("msgItem.hiddenBadge")}</Badge>{/if}
-		{#if (msg.meta as { ghost?: boolean } | null)?.ghost}<span class="ghost" role="img" aria-label={$_("msgItem.ghostLabel")} title={$_("msgItem.ghostLabel")}><PenLine size={12} /></span>{/if}
-		{#if live}
-			<span class="stamp">{$_("msgItem.creatingStamp")}</span>
-		{:else if isAi && isLast && session.rewriting}
-			<span class="stamp">{$_("msgItem.rewritingStamp")}</span>
-		{:else}
-			<span class="stamp">
-				{#if theme.chat.showTimestamps}<time datetime={new Date(msg.createdAt).toISOString()} title={absolute(msg.createdAt)}>{relative(msg.createdAt)}</time>{/if}
-				{#if isAi}<ProviderIcon {model} size={12} />{/if}
-				{#if isAi && model && theme.chat.showModelName}<span class="model-name" title={model}>{model}</span>{/if}
-				{#if theme.chat.showTokens && tokenCount > 0}<span class="token-count" title={tokenExact ? $_("msgItem.tokensExactTitle") : $_("msgItem.tokensEstTitle")}>{tokenExact ? "" : "~"}{tokenCount.toLocaleString()} tok</span>{/if}
-				{#if meta.info?.cancelled}<span class="model">{$_("msgItem.stoppedStamp")}</span>{/if}
-				{#if isAi && truncated}<button type="button" class="cut" title={$_("msgItem.cutTitle")} onclick={() => nav.go({ page: "settings", tab: "preset" })}>{$_("msgItem.cutLabel")}</button>{/if}
-			</span>
-		{/if}
+		<div class="who-meta">
+			{#if !sideGutter}<span class="no sc-msg-no">#{no}</span>{/if}<b class="sc-msg-name">{speakerLabel}</b>
+			{#if meta.hidden}<Badge><EyeOff /> {$_("msgItem.hiddenBadge")}</Badge>{/if}
+			{#if (msg.meta as { ghost?: boolean } | null)?.ghost}<span class="ghost" role="img" aria-label={$_("msgItem.ghostLabel")} title={$_("msgItem.ghostLabel")}><PenLine size={12} /></span>{/if}
+			{#if live}
+				<span class="stamp">{$_("msgItem.creatingStamp")}</span>
+			{:else if isAi && isLast && session.rewriting}
+				<span class="stamp">{$_("msgItem.rewritingStamp")}</span>
+			{:else}
+				<span class="stamp">
+					{#if theme.chat.showTimestamps}<time datetime={new Date(msg.createdAt).toISOString()} title={absolute(msg.createdAt)}>{relative(msg.createdAt)}</time>{/if}
+					{#if isAi}<ProviderIcon {model} size={12} />{/if}
+					{#if isAi && model && theme.chat.showModelName}<span class="model-name" title={model}>{model}</span>{/if}
+					{#if theme.chat.showTokens && tokenCount > 0}<span class="token-count" title={tokenExact ? $_("msgItem.tokensExactTitle") : $_("msgItem.tokensEstTitle")}>{tokenExact ? "" : "~"}{tokenCount.toLocaleString()} tok</span>{/if}
+					{#if meta.info?.cancelled}<span class="model">{$_("msgItem.stoppedStamp")}</span>{/if}
+					{#if isAi && truncated}<button type="button" class="cut" title={$_("msgItem.cutTitle")} onclick={() => nav.go({ page: "settings", tab: "preset" })}>{$_("msgItem.cutLabel")}</button>{/if}
+				</span>
+			{/if}
+		</div>
 		{#if !editing && !live && !selecting}
 			<div class="actions sc-msg-actions" role="toolbar" aria-label={$_("msgItem.actionsAria", { values: { no } })}>
 				{#if readonly}
-					{#if !layout.narrow}<IconButton label={$_("msgItem.branchReadMenu")} size="sm" onclick={() => onbranch(msg)}><GitBranch /></IconButton>{/if}
-					<IconButton label={$_("msgItem.copyMenu")} size="sm" onclick={copy}><Copy /></IconButton>
-					<IconButton label={folded ? $_("msgItem.expand") : $_("msgItem.collapseVisual")} size="sm" onclick={toggleFold}>
+					{#if !layout.narrow}<IconButton label={$_("msgItem.branchReadMenu")} size="xs" onclick={() => onbranch(msg)}><GitBranch /></IconButton>{/if}
+					<IconButton label={$_("msgItem.copyMenu")} size="xs" onclick={copy}><Copy /></IconButton>
+					<IconButton label={folded ? $_("msgItem.expand") : $_("msgItem.collapseVisual")} size="xs" onclick={toggleFold}>
 						{#if folded}<ChevronsUpDown />{:else}<ChevronsDownUp />{/if}
 					</IconButton>
 					{#if layout.narrow}
-						<IconButton label={$_("msgItem.moreAria")} size="sm" onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); menuAt = { x: r.right, y: r.bottom + 4, align: "end" }; }}><Ellipsis /></IconButton>
+						<IconButton label={$_("msgItem.moreAria")} size="xs" onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); menuAt = { x: r.right, y: r.bottom + 4, align: "end" }; }}><Ellipsis /></IconButton>
 					{:else if plugins.on("tts")}
-						<IconButton label={speech.messageId === msg.id ? $_("msgItem.stopSpeak") : $_("msgItem.playAudio")} size="sm" disabled={speech.loading && speech.messageId === msg.id} onclick={say}>
+						<IconButton label={speech.messageId === msg.id ? $_("msgItem.stopSpeak") : $_("msgItem.playAudio")} size="xs" disabled={speech.loading && speech.messageId === msg.id} onclick={say}>
 							{#if speech.messageId === msg.id}<Square />{:else}<Volume2 />{/if}
 						</IconButton>
 					{/if}
 				{:else}
-				{#if !layout.narrow}<IconButton label={$_("msgItem.branchHere")} size="sm" onclick={() => onbranch(msg)}><GitBranch /></IconButton>{/if}
-				<IconButton label={$_("msgItem.copyMenu")} size="sm" onclick={copy}><Copy /></IconButton>
-				<IconButton label={$_("msgItem.editMenu")} size="sm" onclick={startEdit}><Pencil /></IconButton>
-				<IconButton label={folded ? $_("msgItem.expand") : $_("msgItem.collapseVisual")} size="sm" onclick={toggleFold}>
+				{#if !layout.narrow}<IconButton label={$_("msgItem.branchHere")} size="xs" onclick={() => onbranch(msg)}><GitBranch /></IconButton>{/if}
+				<IconButton label={$_("msgItem.copyMenu")} size="xs" onclick={copy}><Copy /></IconButton>
+				<IconButton label={$_("msgItem.editMenu")} size="xs" onclick={startEdit}><Pencil /></IconButton>
+				<IconButton label={folded ? $_("msgItem.expand") : $_("msgItem.collapseVisual")} size="xs" onclick={toggleFold}>
 					{#if folded}<ChevronsUpDown />{:else}<ChevronsDownUp />{/if}
 				</IconButton>
 				<!-- 좁은 화면: 나머지 동작은 메뉴로 (버튼이 많으면 화면 밖으로 나감) -->
 				{#if layout.narrow}
-					<IconButton label={$_("msgItem.moreAria")} size="sm" onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); menuAt = { x: r.right, y: r.bottom + 4, align: "end" }; }}><Ellipsis /></IconButton>
+					<IconButton label={$_("msgItem.moreAria")} size="xs" onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); menuAt = { x: r.right, y: r.bottom + 4, align: "end" }; }}><Ellipsis /></IconButton>
 				{:else}
-				<IconButton label={meta.chapter ? $_("msgItem.removeChapter") : $_("msgItem.startChapterTitle")} size="sm" onclick={chapter}>
+				<IconButton label={meta.chapter ? $_("msgItem.removeChapter") : $_("msgItem.startChapterTitle")} size="xs" onclick={chapter}>
 					{#if meta.chapter}<BookmarkX />{:else}<Bookmark />{/if}
 				</IconButton>
-				<IconButton label={meta.hidden ? $_("msgItem.showToAi") : $_("msgItem.hideFromAi")} size="sm" onclick={() => session.setHidden(msg, !meta.hidden)}>
+				<IconButton label={meta.hidden ? $_("msgItem.showToAi") : $_("msgItem.hideFromAi")} size="xs" onclick={() => session.setHidden(msg, !meta.hidden)}>
 					{#if meta.hidden}<Eye />{:else}<EyeOff />{/if}
 				</IconButton>
 				{#if isAi && isLast}
-					<IconButton label={$_("msgItem.regenFresh")} size="sm" disabled={session.busy} onclick={() => session.regenerate(false)}><RefreshCw /></IconButton>
-					<IconButton label={$_("msgItem.regenWithTitle")} size="sm" disabled={session.busy} onclick={regenerateWith}><Sparkles /></IconButton>
+					<IconButton label={$_("msgItem.regenFresh")} size="xs" disabled={session.busy} onclick={() => session.regenerate(false)}><RefreshCw /></IconButton>
+					<IconButton label={$_("msgItem.regenWithTitle")} size="xs" disabled={session.busy} onclick={regenerateWith}><Sparkles /></IconButton>
 				{/if}
 				{#if isAi}
-					<IconButton label={$_("msgItem.viewPrompt")} size="sm" onclick={() => onprompt(msg)}><FileSearch /></IconButton>
+					<IconButton label={$_("msgItem.viewPrompt")} size="xs" onclick={() => onprompt(msg)}><FileSearch /></IconButton>
 				{/if}
 				{#if plugins.on("translate")}
-					<IconButton label={translation ? (showOriginal ? $_("msgItem.showTrans") : $_("msgItem.showOrig")) : $_("msgItem.translateMenu")} size="sm" disabled={toolBusy === "translate"} onclick={translate}><Languages /></IconButton>
+					<IconButton label={translation ? (showOriginal ? $_("msgItem.showTrans") : $_("msgItem.showOrig")) : $_("msgItem.translateMenu")} size="xs" disabled={toolBusy === "translate"} onclick={translate}><Languages /></IconButton>
 				{/if}
 				{#if plugins.on("tts")}
-					<IconButton label={speech.messageId === msg.id ? $_("msgItem.stopSpeak") : $_("msgItem.readAloud")} size="sm" disabled={speech.loading && speech.messageId === msg.id} onclick={say}>
-						{#if speech.messageId === msg.id}<Square />{:else}<Volume2 />{/if}
+					<IconButton label={voiceBusy ? $_("msgItem.makingVoice") : $_("msgItem.readAloud")} size="xs" disabled={voiceBusy} onclick={say}>
+						<Volume2 />
 					</IconButton>
 				{/if}
 				{#if plugins.on("imagegen") && isAi}
-					<IconButton label={$_("msgItem.drawScene")} size="sm" disabled={toolBusy === "draw"} onclick={draw}><ImagePlus /></IconButton>
+					<IconButton label={$_("msgItem.drawScene")} size="xs" disabled={toolBusy === "draw"} onclick={draw}><ImagePlus /></IconButton>
 				{/if}
-				<IconButton label={$_("common.delete")} size="sm" onclick={remove}><Trash2 /></IconButton>
+				<IconButton label={$_("common.delete")} size="xs" onclick={remove}><Trash2 /></IconButton>
 				{/if}
 				{/if}
 			</div>
@@ -488,9 +599,6 @@
 		<div class="edit">
 			<Textarea bind:value={draft} autosize maxRows={20} aria-label={$_("msgItem.editAria")} />
 			<div class="edit-btns">
-				<!-- 사용자 삽화 (5-O-4): 커서 자리에 <illust>, AI에는 보내지 않음 -->
-				<Button size="sm" variant="ghost" onclick={insertIllust}>{#snippet icon()}<ImagePlus />{/snippet}{$_("msgItem.insertIllust")}</Button>
-				<span class="grow"></span>
 				<Button size="sm" variant="ghost" onclick={() => (editing = false)}>{$_("common.cancel")}</Button>
 				<Button size="sm" variant="primary" onclick={saveEdit}>{$_("common.save")}</Button>
 			</div>
@@ -506,13 +614,11 @@
 		{#if translation && !live}<p class="tr-note">{showOriginal ? $_("msgItem.origLabel") : $_("msgItem.transLabel", { values: { lang: translation.lang } })} · <button class="link" onclick={() => (showOriginal = !showOriginal)}>{showOriginal ? $_("msgItem.showTrans") : $_("msgItem.showOrig")}</button></p>{/if}
 		{#if blocks.length}
 			<!-- 상태창 고정은 AI 메시지만 (고정 자리도 AI 메시지에서 찾음, 5-F-4-2) -->
-			<RichText {blocks} {images} collapsePins={plugins.on("status") && msg.role === "assistant" ? (pinnedKeys ?? true) : false} />
+			<div class="msg-body sc-msg-body" class:tts-quotes={plugins.on("tts") && !live}>
+				<RichText {blocks} {images} collapsePins={plugins.on("status") && msg.role === "assistant" ? (pinnedKeys ?? true) : false} />
+			</div>
 		{:else if live}
 			<div class="typing"><TypingIndicator name={msg.name ?? ""} /></div>
-		{/if}
-		{#if isAi && !live && !readonly && plugins.on("phone") && (meta.info as { switchOffer?: string } | undefined)?.switchOffer}
-			<!-- AI가 제안한 넘어가기 (5-M-6-3) -->
-			<SwitchOffer convId={msg.conversationId} />
 		{/if}
 		{#if varChanges.length && !live}
 			<!-- AI가 바꾼 변수 (5-F-4-4): 이 응답(스와이프)이 바꾼 몫. 다시 만들면 되돌린다 -->
@@ -520,6 +626,11 @@
 				{#each varChanges as c (c.key)}<span><b>{c.key}</b> {c.from ?? ""}→{c.to}</span>{/each}
 			</p>
 		{/if}
+	{/if}
+	{#if deliveries.length && !live && !editing}
+		<p class="tr-note">
+			{#each deliveries as d (d.messageId)}<button class="link" onclick={() => openDelivery(d.conversationId)}>📱 {$_("msgItem.smsSent", { values: { name: d.name } })}</button> {/each}
+		</p>
 	{/if}
 	<!-- AI에게 숨긴 메시지: 접기·펼치기는 본문(한 줄 미리보기) 아래 -->
 	{#if (meta.hidden || open === false) && !live && !editing}
@@ -548,7 +659,10 @@
 	</div>
 	</div>
 </div>
-<ContextMenu at={markMenuAt} items={markMenuItems} label={$_("msgItem.markMenuAria")} onclose={() => (markMenuAt = null)} />
+<ContextMenu at={markMenuAt} items={markMenuItems} footer={markColorItems} label={$_("msgItem.markMenuAria")} onclose={() => (markMenuAt = null)} />
+{#if illustOpen}
+	<ImageLibraryDialog open value={null} title={$_("msgItem.addIllustMenu")} onpick={addIllust} onupload={uploadIllust} onclose={() => (illustOpen = false)} />
+{/if}
 <ContextMenu at={menuAt} items={menuItems} label={$_("msgItem.msgMenuAria", { values: { no } })} sheet onclose={() => (menuAt = null)} />
 
 <style>
@@ -682,7 +796,14 @@
 		min-height: 28px;
 		font-size: var(--text-xs);
 		color: var(--text-muted);
-		line-height: 1;
+		line-height: 1.4;
+	}
+	.who-meta {
+		display: inline-flex;
+		align-items: baseline;
+		flex-wrap: wrap;
+		gap: 4px var(--space-2);
+		min-width: 0;
 	}
 	.avatar-btn {
 		display: inline-flex;
@@ -706,10 +827,13 @@
 	}
 	.stamp {
 		display: inline-flex;
-		align-items: center;
+		align-items: baseline;
 		flex-wrap: wrap;
 		gap: 4px 6px;
 		color: var(--text-faint);
+	}
+	.stamp :global(svg) {
+		align-self: center;
 	}
 	.model-name {
 		max-width: 180px;
@@ -756,16 +880,7 @@
 			pointer-events: auto;
 		}
 	}
-	.user {
-		border-left: 3px solid var(--accent);
-		border-radius: 0 var(--radius-md) var(--radius-md) 0;
-		background: var(--accent-soft);
-	}
-	@media (hover: hover) and (pointer: fine) {
-		.user:hover {
-			background: var(--accent-soft-hover);
-		}
-	}
+
 	.hidden {
 		opacity: 0.6;
 		outline: 1px dashed var(--border-strong);
@@ -784,6 +899,30 @@
 		flex-direction: column;
 		gap: var(--space-2);
 		margin-top: var(--space-1);
+	}
+	/* 본문 감싸개: 배치에는 끼지 않음 (대사 눌러 듣기·테마 클래스용) */
+	.msg-body {
+		display: contents;
+	}
+	/* 만들어 둔 대사만 누를 수 있고, 호버하면 점선 밑줄로 표시 */
+	.tts-quotes :global(q) {
+		border-radius: var(--radius-sm);
+	}
+	.tts-quotes :global(q.voice-ready) {
+		cursor: pointer;
+		transition: background-color 0.15s, text-decoration-color 0.15s;
+	}
+	@media (hover: hover) {
+		.tts-quotes :global(q.voice-ready:hover) {
+			background: var(--surface-2);
+			text-decoration: underline dotted var(--accent);
+			text-underline-offset: 3px;
+		}
+	}
+	.tts-quotes :global(q.speaking) {
+		background: var(--surface-2);
+		text-decoration: underline dotted var(--accent);
+		text-underline-offset: 3px;
 	}
 	.typing {
 		padding: var(--space-2) 0;
@@ -1122,8 +1261,5 @@
 		border-color: color-mix(in oklab, var(--text) 16%, transparent);
 		backdrop-filter: blur(10px);
 		-webkit-backdrop-filter: blur(10px);
-	}
-	.grow {
-		flex: 1;
 	}
 </style>

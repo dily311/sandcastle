@@ -1,3 +1,4 @@
+import { operation } from "$app/operation";
 import { announce } from "$shared/stores/announce.svelte";
 import { get } from "svelte/store";
 import { _ } from "svelte-i18n";
@@ -8,6 +9,8 @@ import type { Message_Serialize, StreamPayload } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
 import { onEvent } from "$shared/ipc/events";
 import { library } from "./library.svelte";
+import { plugins } from "$shared/stores/plugins.svelte";
+import { renderInlineScripts, type InlineContext } from "$features/slash/inline";
 import { afterReply } from "$shared/stores/aiTools.svelte";
 
 export type Message = Message_Serialize;
@@ -18,6 +21,10 @@ export interface Swipe {
 	createdAt?: number;
 	updatedAt?: number;
 }
+interface SceneOffer {
+	action: "meet" | "back";
+	conversationId: string;
+}
 export interface MessageMeta {
 	sender?: { type?: string; name?: string; id?: string };
 	info?: {
@@ -26,6 +33,7 @@ export interface MessageMeta {
 		presetId?: string;
 		genStarted?: number;
 		genFinished?: number;
+		sceneSuggestion?: SceneOffer;
 		cancelled?: boolean;
 		outputTokens?: number | null;
 		tokens?: number | null;
@@ -60,7 +68,7 @@ function watchDone() {
 			if (!s) open.delete(ref);
 			else if (s.convId === conversationId) {
 				shown = true;
-				if (!s.busy) void s.load().then(() => s.finishExternalReply()).catch(() => {});
+				if (!s.busy) void s.load({ quiet: true }).then(() => s.finishExternalReply()).catch(() => {});
 			}
 		}
 		// 보고 있는 대화의 응답이 끝나면 화면 읽기에 한 번 (5-C-3-5, Q6 ⑤) — 읽씹(빈 메시지)은 알리지 않는다
@@ -70,6 +78,13 @@ function watchDone() {
 			announce(get(_)("a11y.replyArrived", { values: { name } }));
 		}
 		void library.refresh(conversationId);
+	});
+	// 요약이 챕터를 붙였으면 (M53) 기다리는 응답이 없을 때 다시 불러온다
+	void onEvent<{ conversationId: string }>("chat:chapters", ({ conversationId }) => {
+		for (const ref of open) {
+			const s = ref.deref();
+			if (s && s.convId === conversationId && !s.busy) void s.load({ quiet: true }).catch(() => {});
+		}
 	});
 	void onEvent<{ conversationId: string; active: boolean }>("chat:rewriting", ({ conversationId, active }) => {
 		for (const ref of open) {
@@ -84,11 +99,14 @@ export type Live =
 	| {
 			/** send: 새 응답 */
 			kind: "send";
+			voiceCall?: boolean;
 			text: string;
 			/** 저장 전 보여줄 내 입력 */
 			userText?: string;
 			/** 저장 전 보여줄 첨부 이미지 (미리보기 주소) */
 			userImages?: string[];
+			/** 엔진이 생성을 시작함 (첫 신호를 받음). 그 전에는 "입력 중"을 띄우지 않는다 */
+			started?: boolean;
 	  }
 	| {
 			/** regenerate: 기존 메시지 다시 만들기 */
@@ -121,6 +139,18 @@ export class ChatSession {
 	rewriting = $state(false);
 	/** 후처리를 이미 돌린 응답 (id:스와이프) — 자동 재생성이 끝나 다시 불러와도 한 번만 */
 	private afterDone = new Set<string>();
+	// A historical reply loaded from a fork or a reopened room must not prompt again.
+	private suggestedReply = $state<{ id: string; generation?: number; content: string } | null>(null);
+	get sceneOffer() {
+		const m = this.last;
+		if (!m || m.role !== "assistant" || this.suggestedReply?.id !== m.id || this.suggestedReply.content !== m.content) return;
+		const { info, hidden } = metaOf(m);
+		if (hidden || !info || info.genFinished !== this.suggestedReply.generation) return;
+		return info.sceneSuggestion;
+	}
+	dismissSceneOffer() {
+		this.suggestedReply = null;
+	}
 	/** 화면용 글 (표시용 정규식을 거치고 {{char}}·{{user}}를 이름으로). 없으면 원문을 보임 */
 	display = $state<Record<string, string>>({});
 	private displaySig = "";
@@ -131,13 +161,36 @@ export class ChatSession {
 	}
 
 	/** 메시지가 바뀌면 화면용 글을 다시 받음 (화면의 $effect에서 부름) */
-	async refreshDisplay(key = "") {
-		const list = this.messages;
-		const sig = key + "#" + list.map((m) => `${m.id}:${m.updatedAt}:${m.content.length}`).join("|");
+	async refreshDisplay(key = "", start = 0) {
+		// 표시 정규식의 깊이는 마지막 메시지부터 세므로 앞쪽을 건너뛰어도 같다.
+		const list = this.messages.slice(start);
+		const scripts = plugins.on("slash");
+		const conv = scripts ? library.conversation(this.convId) : undefined;
+		const context: InlineContext | undefined = conv ? {
+			char: library.character(conv.characterId)?.name,
+			user: library.persona(library.convPersonaId(conv))?.name,
+			variables: (conv.meta as { variables?: Record<string, unknown> } | null)?.variables,
+		} : undefined;
+		const sig = key + "#" + (scripts ? JSON.stringify(context) : "") + "#" + list.map((m) => `${m.id}:${m.updatedAt}:${m.content.length}`).join("|");
 		if (sig === this.displaySig) return;
 		this.displaySig = sig;
+		if (!list.length) {
+			this.display = {};
+			return;
+		}
 		const out = await call(commands.displayMessages(this.convId, list.map((m) => ({ role: m.role, content: m.content }))), { ...src, silent: true }).catch(() => null);
-		if (!out || sig !== this.displaySig) return;
+		if (sig !== this.displaySig) return;
+		if (!out) {
+			this.displaySig = "";
+			return;
+		}
+		if (scripts) {
+			for (const [i, text] of out.entries()) {
+				if (!text.includes("<%")) continue;
+				out[i] = await renderInlineScripts(text, context);
+				if (sig !== this.displaySig) return;
+			}
+		}
 		this.display = Object.fromEntries(list.map((m, i) => [m.id, out[i]]));
 	}
 
@@ -148,12 +201,15 @@ export class ChatSession {
 		return this.messages.at(-1);
 	}
 
-	async load() {
-		this.loading = true;
+	/** `quiet`: 화면이 기다리지 않은 응답·챕터처럼 뒤에서 바뀐 것을 받을 때. 목록을 로딩 표시로 바꾸지 않아 스크롤·화면이 그대로다 */
+	async load(opts: { quiet?: boolean } = {}) {
+		if (!opts.quiet) this.loading = true;
 		try {
-			this.messages = await call(commands.getMessages(this.convId, 2000, null), src);
-			// 새로 열었을 때 이미 도는 자동 재생성이 있으면 (다시 열기·다시 시작 뒤에도 표시가 맞게)
-			const tasks = await call(commands.listActiveTasks(), { ...src, silent: true }).catch(() => []);
+			const [messages, tasks] = await Promise.all([
+				call(commands.getMessages(this.convId, 2000, null), src),
+				call(commands.listActiveTasks(), { ...src, silent: true }).catch(() => []),
+			]);
+			this.messages = messages;
 			this.rewriting = tasks.some((t) => t.feature === "rewrite" && t.ownerRef === this.convId);
 		} finally {
 			this.loading = false;
@@ -168,6 +224,7 @@ export class ChatSession {
 		this.stopReveal();
 		const ch = new Channel<StreamPayload>();
 		ch.onmessage = (p) => {
+			if (this.live?.kind === "send") this.live.started = true;
 			this.pending += p.chunk;
 			this.reveal();
 		};
@@ -215,6 +272,8 @@ export class ChatSession {
 	private runAfterReply(m: Message) {
 		const info = (m.meta as { info?: { rewritePending?: unknown; seenOnly?: boolean } } | null)?.info;
 		if (info?.rewritePending || info?.seenOnly || !m.content.trim()) return;
+		const generated = metaOf(m).info;
+		this.suggestedReply = generated?.sceneSuggestion ? { id: m.id, generation: generated.genFinished, content: m.content } : null;
 		this.afterDone.add(`${m.id}:${(m.meta as { swipeId?: number } | null)?.swipeId ?? 0}`);
 		void afterReply(m, (x) => this.replace(x)).then((x) => x !== m && this.replace(x));
 	}
@@ -242,24 +301,49 @@ export class ChatSession {
 
 	/** 보내기. 빈 입력(첨부도 없음)이면 사용자 메시지 없이 새 AI 메시지 (이어 쓰기는 continueLast, 5-E-26).
 	 * attachments: 디스크에 저장된 이미지 경로 */
-	async send(text: string, attachments: string[] = [], previews: string[] = [], ghost = false, _mode: "chat" | "phone" = "chat") {
+	async send(text: string, attachments: string[] = [], previews: string[] = [], ghost = false, mode: "chat" | "phone" | { callId: string } = "chat", onSpoken?: (text: string) => void) {
 		if (this.busy) return;
-		this.live = { kind: "send", text: "", userText: text.trim() || undefined, userImages: previews.length ? previews : undefined };
+		this.live = { kind: "send", voiceCall: typeof mode === "object", text: "", userText: text.trim() || undefined, userImages: previews.length ? previews : undefined };
 		try {
-			const turn = await call(commands.chatSend(this.convId, text, attachments, ghost, this.channel()), src);
+			const callId = typeof mode === "object" ? mode.callId : null;
+			const turn = await operation(["send", this.convId, text, attachments, ghost, callId], key =>
+				call(commands.chatSend(this.convId, text, attachments, ghost, callId, key, this.channel()), src));
 			await this.drain();
-			if (turn.user) this.messages.push(turn.user);
+			if (turn.user) this.replace(turn.user);
+			if (turn.assistant) {
+				this.replace(turn.assistant);
+				this.runAfterReply(turn.assistant);
+				onSpoken?.(turn.assistant.content);
+			}
+		} catch {
+			// 입력은 응답 실패와 상관없이 저장돼 있을 수 있다
+			await this.load({ quiet: true }).catch(() => {});
+		} finally {
+			this.stopReveal();
+			this.live = null;
+			void library.refresh(this.convId);
+		}
+	}
+
+	/** 연결된 폰에서 만나서 이어가기 (M127): 전환을 기록하고 이 대화의 다음 장면을 AI가 쓴다. 같은 요청 키로 다시 부르면 첫 결과를 돌려준다 */
+	async meet(from: string) {
+		if (this.busy) return;
+		this.live = { kind: "send", text: "" };
+		try {
+			const turn = await operation(["meet", from, this.convId], key =>
+				call(commands.timelineTransition(from, this.convId, key, this.channel()), src));
+			await this.drain();
 			if (turn.assistant) {
 				this.replace(turn.assistant);
 				this.runAfterReply(turn.assistant);
 			}
 		} catch {
-			// 입력은 응답 실패와 상관없이 저장돼 있을 수 있다
-			await this.load().catch(() => {});
+			await this.load({ quiet: true }).catch(() => {});
 		} finally {
 			this.stopReveal();
 			this.live = null;
 			void library.refresh(this.convId);
+			void library.refresh(from);
 		}
 	}
 
@@ -277,7 +361,7 @@ export class ChatSession {
 				this.runAfterReply(turn.assistant);
 			}
 		} catch {
-			await this.load().catch(() => {});
+			await this.load({ quiet: true }).catch(() => {});
 		} finally {
 			this.stopReveal();
 			this.live = null;
@@ -316,7 +400,7 @@ export class ChatSession {
 			this.messages.push(...saved);
 		} catch {
 			// 멈췄을 때 받은 데까지 저장됐을 수 있음
-			await this.load().catch(() => {});
+			await this.load({ quiet: true }).catch(() => {});
 		} finally {
 			this.stopReveal();
 			this.live = null;
@@ -342,6 +426,10 @@ export class ChatSession {
 		const merged: MessageMeta = { ...meta, ...(s.meta ?? {}), swipes, swipeId: index };
 		// AI가 바꾼 변수 몫은 스와이프마다 (5-F-4-4-2): 고른 스와이프에 없으면 지운다 — 백엔드가 앞 몫을 되돌리고 새 몫을 적용
 		if (!(s.meta as { varChanges?: unknown } | undefined)?.varChanges) delete (merged as { varChanges?: unknown }).varChanges;
+		// AI 메모도 스와이프마다 (M49)
+		for (const k of ["memoryNotes", "memoryNotesDropped"] as const) {
+			if (!(s.meta as Record<string, unknown> | undefined)?.[k]) delete (merged as Record<string, unknown>)[k];
+		}
 		await this.save(m, s.content, merged);
 		const varsOf = (x: MessageMeta) => JSON.stringify((x as { varChanges?: unknown }).varChanges ?? null);
 		if (varsOf(meta) !== varsOf(merged)) void library.refresh(this.convId); // 대화 변수가 바뀌었으니 상태 탭도

@@ -78,6 +78,8 @@ function resolvePolicy(
     const verMatch = /^gemini-(\d+(?:\.\d+)?)/.exec(bare);
     if (verMatch) {
       const ver = Number.parseFloat(verMatch[1]);
+      // Gemini 4는 공통 접두사 4,096토큰부터 암시적 캐싱만 지원한다.
+      if (ver >= 4 && ver < 5) return { kind: "auto", minTokens: 4096 };
       if (ver >= 2.5) {
         return {
           kind: "auto",
@@ -133,6 +135,37 @@ function resolvePolicy(
 
   // 5. 그 외 OpenAI 호환 서버 / 프록시
   return { kind: "compatible" };
+}
+
+const KNOWN_PREFIX_PARTS = new Set([
+  "preset",
+  "world_info",
+  "system_rules",
+  "chat_images",
+  "character",
+  "persona",
+  "examples",
+  "summary",
+  "memory_graph",
+  "memory_profile",
+  "memory",
+  "sns_link",
+  "system",
+]);
+
+function formatPrefixParts(parts: readonly string[], t: TranslateFn): string {
+  return parts
+    .map((part) => {
+      if (part.startsWith("preset:")) {
+        const name = part.slice("preset:".length).trim();
+        const base = t("contextMeter.prefixParts.preset");
+        return name ? `${base}(${name})` : base;
+      }
+      return KNOWN_PREFIX_PARTS.has(part)
+        ? t(`contextMeter.prefixParts.${part}`)
+        : part;
+    })
+    .join(", ");
 }
 
 export function evaluateContextCache({
@@ -243,8 +276,27 @@ export function evaluateContextCache({
 
   // 쓰던 캐시가 끊겼나: 직전 응답이 못 씀 / 시간이 지남 / 고정 앞부분이 바뀜 / 이제 캐시가 안 되는 설정
   const broken: string[] = [];
-  if (!hit)
-    broken.push(t("contextMeter.cacheReasonMissAfterHit"), ...modelBlockers);
+  if (!hit) {
+    const missParts = diag?.lastMissChangedParts ?? [];
+    const missGapMs = diag?.lastMissGapMs ?? null;
+    if (missParts.length) {
+      broken.push(
+        t("contextMeter.cacheReasonMissAfterHitChanged", {
+          values: { parts: formatPrefixParts(missParts, t) },
+        }),
+        ...modelBlockers,
+      );
+    } else if (missGapMs != null && missGapMs > CACHE_TTL_MS) {
+      broken.push(
+        t("contextMeter.cacheReasonMissAfterHitExpired", {
+          values: { min: Math.max(1, Math.round(missGapMs / 60_000)) },
+        }),
+        ...modelBlockers,
+      );
+    } else {
+      broken.push(t("contextMeter.cacheReasonMissAfterHit"), ...modelBlockers);
+    }
+  }
   const lastAt = diag?.lastResponseAt ?? null;
   if (hit && lastAt != null && now - lastAt > CACHE_TTL_MS)
     broken.push(
@@ -261,7 +313,16 @@ export function evaluateContextCache({
       }),
     );
   } else if (diag?.prefixChanged) {
-    broken.push(t("contextMeter.cacheReasonPrefixChanged"));
+    const changedParts = diag.prefixChangedParts ?? [];
+    if (changedParts.length) {
+      broken.push(
+        t("contextMeter.cacheReasonPrefixChangedDetail", {
+          values: { parts: formatPrefixParts(changedParts, t) },
+        }),
+      );
+    } else {
+      broken.push(t("contextMeter.cacheReasonPrefixChanged"));
+    }
   }
   broken.push(...blockers);
   if (broken.length)

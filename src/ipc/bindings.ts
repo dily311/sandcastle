@@ -57,7 +57,7 @@ export const commands = {
 	 *  생성은 작업(ChatStream)으로 돌아서 다른 대화로 옮겨 가도 계속되고, 앱이 꺼지면 다시 시도할 수 있다.
 	 *  응답 조각은 `on_event`로 흐르고, 저장된 메시지는 반환값으로 온다.
 	 */
-	chatSend: (conversationId: string, text: string, attachments: string[], ghost: boolean, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<ChatTurn_Serialize>("chat_send", { conversationId, text, attachments, ghost, onEvent }, options),
+	chatSend: (conversationId: string, text: string, attachments: string[], ghost: boolean, voiceCallId: string | null, operationId: string, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<ChatTurn_Serialize>("chat_send", { conversationId, text, attachments, ghost, voiceCallId, operationId, onEvent }, options),
 	/**  마지막 AI 메시지 다시 만들기. `swipe`면 스와이프로 쌓고, 아니면 스와이프를 버리고 바꾼다. `extra`는 이번 생성에만 붙이는 지시. */
 	chatRegenerate: (conversationId: string, swipe: boolean, extra: string | null, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<ChatTurn_Serialize>("chat_regenerate", { conversationId, swipe, extra, onEvent }, options),
 	/**  마지막 AI 메시지에 이어 쓰기 ("이어서 응답 받기", 5-E-26). 빈 보내기(chat_send "")는 새 AI 메시지를 만든다 */
@@ -68,6 +68,42 @@ export const commands = {
 	addPhoneContact: (ownerKind: string, ownerId: string, contactKind: string, contactId: string, options?: InvokeOptions) => __TAURI_INVOKE<PhoneContact_Serialize>("add_phone_contact", { ownerKind, ownerId, contactKind, contactId }, options),
 	removePhoneContact: (ownerKind: string, ownerId: string, contactKind: string, contactId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_phone_contact", { ownerKind, ownerId, contactKind, contactId }, options),
 	setPhoneContactStatus: (ownerKind: string, ownerId: string, contactKind: string, contactId: string, status: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_contact_status", { ownerKind, ownerId, contactKind, contactId, status }, options),
+	/**  대화방 폰에 더한 다른 캐릭터 (호스트 대화방의 캐릭터는 목록에 없어도 늘 연락처) */
+	listChatPhoneContacts: (hostConversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<ChatPhoneContact[]>("list_chat_phone_contacts", { hostConversationId }, options),
+	addChatPhoneContact: (hostConversationId: string, characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ChatPhoneContact>("add_chat_phone_contact", { hostConversationId, characterId }, options),
+	removeChatPhoneContact: (hostConversationId: string, characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_chat_phone_contact", { hostConversationId, characterId }, options),
+	setChatPhoneContactStatus: (hostConversationId: string, characterId: string, status: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_chat_phone_contact_status", { hostConversationId, characterId, status }, options),
+	/**
+	 *  대화방 폰에서 연락처와의 폰 대화 열기: 있으면 그것, 없으면 만든다.
+	 *  새 폰 대화는 호스트 대화방의 페르소나·로어북·이미지 설정을 따르고 `host_conversation_id`가 호스트를 가리킨다.
+	 *  `contact_kind`: "character"(호스트 캐릭터 또는 더한 캐릭터) | "cast"(이 대화방의 출연진: 캐릭터 출연진 중 여기서 끈 것 빼고 + 대화방 출연진)
+	 */
+	openChatPhoneConversation: (hostConversationId: string, contactKind: string, contactId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("open_chat_phone_conversation", { hostConversationId, contactKind, contactId }, options),
+	/**
+	 *  폰 단체 채팅방 만들기 (M68). `host_conversation_id`가 있으면 그 대화방 폰(주인 = 대화방의 페르소나), 없으면 전역 폰의 주인.
+	 *  제목이 비면 멤버 이름. 대화의 캐릭터는 첫 캐릭터 멤버(없으면 대화방의 캐릭터)
+	 */
+	createPhoneGroup: (ownerKind: string, ownerId: string, hostConversationId: string | null, title: string, members: PhoneGroupMember[], withOwner: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("create_phone_group", { ownerKind, ownerId, hostConversationId, title, members, withOwner }, options),
+	/**
+	 *  채팅방 멤버 바꾸기 (M68): 초대·내보내기를 한 번에 (새 멤버 목록). `with_owner`: 나(폰 주인)도 방에 있는가 (M69).
+	 *  개인 채팅방도 같은 방으로 다룬다: 개인 채팅방에 초대하면 그 방이 그대로 여러 명 방이 되고 기록이 이어진다
+	 */
+	setPhoneGroupMembers: (conversationId: string, members: PhoneGroupMember[], withOwner: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_group_members", { conversationId, members, withOwner }, options),
+	/**
+	 *  대화방 폰 연락처의 선톡 스위치 (M52-1, 기본 꺼짐). 스위치는 그 폰 대화의 `meta.phone.proactive`.
+	 *  켤 때 폰 대화가 없으면 만든다(선톡은 그 대화로 온다). 끄면 아직 보이지 않은 미리 쓴 선톡도 지운다. 바뀐 폰 대화(끌 때 대화가 없으면 None)
+	 */
+	setChatPhoneProactive: (hostConversationId: string, contactKind: string, contactId: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize | null>("set_chat_phone_proactive", { hostConversationId, contactKind, contactId, enabled }, options),
+	/**  SNS 피드 하나를 파일로. `host_conversation_id`가 있으면 대화방 폰 피드. 내보낸 게시물 수 */
+	exportSnsFeed: (path: string, snsApp: string, ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("export_sns_feed", { path, snsApp, ownerKind, ownerId, hostConversationId }, options),
+	/**  파일의 게시물을 이 피드에 더한다 (새 id). 더한 게시물 수 */
+	importSnsFeed: (path: string, snsApp: string, ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("import_sns_feed", { path, snsApp, ownerKind, ownerId, hostConversationId }, options),
+	/**  폰 전체(전역 폰 또는 대화방 폰)를 파일로. `prefs`는 화면 설정(배경·프로필 등) */
+	exportPhoneData: (path: string, ownerKind: string, ownerId: string, hostConversationId: string | null, prefs: Value, options?: InvokeOptions) => __TAURI_INVOKE<PhoneDataSummary_Serialize>("export_phone_data", { path, ownerKind, ownerId, hostConversationId, prefs }, options),
+	/**  폰 파일을 지금 폰(전역 폰 주인 또는 대화방 폰)에 더한다 (같은 상대 대화는 건너뜀) */
+	importPhoneData: (path: string, ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PhoneDataSummary_Serialize>("import_phone_data", { path, ownerKind, ownerId, hostConversationId }, options),
+	/**  폰 초기화: 메신저 대화와 SNS 게시물을 휴지통으로 (연락처·설정은 그대로). 옮긴 (대화 수, 게시물 수) */
+	resetPhoneData: (ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<[number, number]>("reset_phone_data", { ownerKind, ownerId, hostConversationId }, options),
 	/**  캐릭터의 수다스러움 (ADR-038 ③) */
 	getCharacterTalkativeness: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("get_character_talkativeness", { characterId }, options),
 	/**  수다스러움 정하기 (0~100) */
@@ -92,8 +128,12 @@ export const commands = {
 	 *  저장하지 않고 칸 목록을 돌려준다 — 편집 창이 채우고 사용자가 저장
 	 */
 	generatePhoneSchedule: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ScheduleSlot_Serialize[]>("generate_phone_schedule", { characterId }, options),
+	/**  다인봇 출연진 단체 AI 일과 만들기: 세계관(메인 봇)과 선택한 출연진 설명을 한 번에 보내 일관된 주간 일과를 생성·저장한다 */
+	generateCastSchedules: (characterId: string, memberIds: string[], hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CastScheduleResult_Serialize[]>("generate_cast_schedules", { characterId, memberIds, hostConversationId }, options),
 	/**  AI가 고치기 전 일과가 남아 있는가 (5-J-5, 되돌리기 단추) */
 	phoneScheduleHasPrev: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("phone_schedule_has_prev", { characterId }, options),
+	/**  이 대화방 몫 일과가 있는 출연진 열쇠들 (`cast:<id>@<대화방 id>`, M97-12) */
+	phoneScheduleOverrides: (hostConversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("phone_schedule_overrides", { hostConversationId }, options),
 	/**  AI가 고치기 전 일과로 되돌리기 */
 	restorePhoneSchedule: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("restore_phone_schedule", { characterId }, options),
 	/**  송금 카드 받기·돌려주기 (5-K-2). status: "accepted" | "returned". 대기 중이었으면 true */
@@ -104,24 +144,21 @@ export const commands = {
 	setPhoneSchedule: (characterId: string, slots: ScheduleSlot_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_phone_schedule", { characterId, slots }, options),
 	/**  엿보기: 캐릭터 폰의 대화를 AI가 두 사람 몫 모두 이어서 씀. 새로 저장된 메시지들을 돌려준다 */
 	phonePeek: (conversationId: string, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<Message_Serialize[]>("phone_peek", { conversationId, onEvent }, options),
-	/**  폰 캐릭터 개인 페이지(SNS 프로필·상태 메시지·게시물)를 대화 맥락을 바탕으로 AI가 생성한다 */
+	/**
+	 *  폰 캐릭터 개인 페이지(SNS 프로필·상태 메시지·게시물)를 대화 맥락을 바탕으로 AI가 생성한다.
+	 *  `prompt`가 비어 있으면 앱 프롬프트 `phoneProfile` 슬롯(프리셋 > 전역 > 기본값)을 자동으로 사용한다.
+	 */
 	phoneGenerateProfile: (conversationId: string, prompt: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("phone_generate_profile", { conversationId, prompt }, options),
-	/**  대화(일반 또는 폰)와 상대 대화를 잇고 "폰과 연결"을 켠다. 고친 대화를 돌려준다 */
-	linkPhoneConversation: (conversationId: string, otherId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("link_phone_conversation", { conversationId, otherId }, options),
-	/**  연결을 풀어 두 쪽 모두 처음 상태로 */
-	unlinkPhoneConversation: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("unlink_phone_conversation", { conversationId }, options),
-	/**  대화 옵션 "폰과 연결" 켜기/끄기 (고른 상대는 남김) */
-	setPhoneLinkOn: (conversationId: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_link_on", { conversationId, on }, options),
-	/**  이을 수 있는 상대 대화 목록 */
-	listPhoneLinkCandidates: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize[]>("list_phone_link_candidates", { conversationId }, options),
 	/**  그 캐릭터 × 페르소나의 약속 (시각 순) */
 	listAppointments: (characterId: string, personaId: string, options?: InvokeOptions) => __TAURI_INVOKE<Appointment_Serialize[]>("list_appointments", { characterId, personaId }, options),
+	/**  폰 일정 앱 (M57): 폰 주인(페르소나·캐릭터)의 모든 약속 (시각 순) */
+	listOwnerAppointments: (ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<Appointment_Serialize[]>("list_owner_appointments", { ownerKind, ownerId }, options),
 	/**  약속 적기·고치기 */
 	saveAppointment: (input: AppointmentInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Appointment_Serialize>("save_appointment", { input }, options),
 	/**  약속 지우기 (화면에서 확인) */
 	deleteAppointment: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("delete_appointment", { id }, options),
-	/**  그 앱·폰 주인의 게시물 (새것부터, 댓글 포함) */
-	listSnsPosts: (snsApp: string, ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize[]>("list_sns_posts", { snsApp, ownerKind, ownerId }, options),
+	/**  그 앱·폰 주인의 게시물 (새것부터, 댓글 포함). `host_conversation_id`가 있으면 그 대화방 폰의 피드 */
+	listSnsPosts: (snsApp: string, ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize[]>("list_sns_posts", { snsApp, ownerKind, ownerId, hostConversationId }, options),
 	/**  게시물 쓰기·고치기 (id가 있으면 고침) */
 	saveSnsPost: (input: SnsPostInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize>("save_sns_post", { input }, options),
 	/**  게시물 지우기 → 휴지통 (댓글도 같이, 되살릴 수 있음) */
@@ -132,22 +169,13 @@ export const commands = {
 	saveSnsComment: (input: SnsCommentInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SnsComment_Serialize>("save_sns_comment", { input }, options),
 	/**  댓글 지우기 (화면에서 확인을 받음) */
 	deleteSnsComment: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("delete_sns_comment", { id }, options),
-	/**  새로고침에 넣을 수 있는 대화 (화면의 칩, AI 호출 없음) */
-	listSnsSources: (ownerKind: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsSource[]>("list_sns_sources", { ownerKind, ownerId }, options),
-	/**  피드 새로고침 (5-M-2-2, ADR-040): AI 한 번(작업 `sns`, 사용자 실행)으로 게시물 N개. `exclude` = 끈 대화 id */
-	snsRefresh: (snsApp: string, ownerKind: string, ownerId: string, exclude: string[], options?: InvokeOptions) => __TAURI_INVOKE<SnsRefresh_Serialize>("sns_refresh", { snsApp, ownerKind, ownerId, exclude }, options),
-	snsPreview: (ownerKind: string, ownerId: string, exclude: string[], options?: InvokeOptions) => __TAURI_INVOKE<SnsPreview_Serialize>("sns_preview", { ownerKind, ownerId, exclude }, options),
-	/**  내 댓글에 게시물 주인이 답글 (5-M-2-5): 내가 댓글을 보낸 뒤 화면이 부른다 — AI 한 번. 새 답글을 돌려준다 */
-	snsReply: (postId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsComment_Serialize>("sns_reply", { postId }, options),
+	/**  피드 새로고침 (5-M-2-2, ADR-040): AI 한 번(작업 `sns`, 사용자 실행)으로 게시물 N개. 새 게시물(새것부터)을 돌려준다 */
+	snsRefresh: (snsApp: string, ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize[]>("sns_refresh", { snsApp, ownerKind, ownerId, hostConversationId }, options),
+	snsPreview: (snsApp: string, ownerKind: string, ownerId: string, hostConversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SnsPreview_Serialize>("sns_preview", { snsApp, ownerKind, ownerId, hostConversationId }, options),
+	/**  내 댓글에 게시물 주인이 답글(스레딕은 갱신/답글 시 여러 익명 레스 생성): AI 한 번. 새로 저장된 댓글들을 순서대로 돌려준다 */
+	snsReply: (postId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsComment_Serialize[]>("sns_reply", { postId }, options),
 	/**  내 게시물에 연락처 캐릭터들의 반응 (5-M-2-5): 올린 뒤 화면이 부른다 — AI 한 번. 댓글·좋아요가 붙은 게시물을 돌려준다 */
 	snsReact: (postId: string, options?: InvokeOptions) => __TAURI_INVOKE<SnsPost_Serialize>("sns_react", { postId }, options),
-	/**
-	 *  넘어가기 요약 (5-M-6-1, ADR-034 추가 5-M-6): 떠나는 대화(`conversation_id`)에서 그사이 일을 요약해 이어진 상대 대화에 둔다.
-	 *  사용자가 넘어가기를 누를 때만 부른다(요금, 작업 하나). 그사이 대화가 없으면 AI를 부르지 않고 null
-	 */
-	phoneSwitchSummary: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Handoff | null>("phone_switch_summary", { conversationId }, options),
-	/**  받은 넘어가기 요약 고치기 (빈 글이면 지움). 고친 대화를 돌려준다 */
-	setPhoneHandoff: (conversationId: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_phone_handoff", { conversationId, text }, options),
 	/**  이 AI 메시지를 만들 때 실제로 보낸 프롬프트 (없으면 null: 가져온 메시지, 취소된 응답 등) */
 	getMessagePrompt: (messageId: string, options?: InvokeOptions) => __TAURI_INVOKE<PromptMessage_Serialize | null>("get_message_prompt", { messageId }, options),
 	listConversationFolders: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<ConversationFolder[]>("list_conversation_folders", { characterId }, options),
@@ -159,8 +187,8 @@ export const commands = {
 	setConversationPinned: (id: string, pinned: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_conversation_pinned", { id, pinned }, options),
 	/**  읽기 모드 켜기/끄기 (켜면 보내는 줄을 숨김) */
 	setConversationReadMode: (id: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_conversation_read_mode", { id, on }, options),
-	/**  대화 목록 검색 `mes:글` — 그 글이 든 메시지가 있는 대화 id와 맞은 메시지 수 (빈 글이면 없음) */
-	findConversationsByMessage: (characterId: string | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<([string, number])[]>("find_conversations_by_message", { characterId, text }, options),
+	/**  대화 목록 검색 `mes:글` — 그 글이 든 메시지들 (대화 id·메시지 id·앞뒤 조금, 빈 글이면 없음) */
+	findConversationsByMessage: (characterId: string | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<MessageHit[]>("find_conversations_by_message", { characterId, text }, options),
 	/**  캐릭터 통계 (캐릭터 페이지 통계 탭, 5-E-12). 누르기 전에는 읽지 않는다 */
 	getCharacterStats: (characterId: string, tzOffsetMin: number, options?: InvokeOptions) => __TAURI_INVOKE<CharacterStats_Serialize>("get_character_stats", { characterId, tzOffsetMin }, options),
 	/**  폴더로 옮기기. `folder_id`가 null이면 폴더 밖으로 */
@@ -174,7 +202,9 @@ export const commands = {
 	/**  게임 플레이 기록을 SillyTavern 채팅(.jsonl)으로 (5-E-20-3). 연출 태그는 걷고 선택지는 줄로. 메시지 수를 돌려준다 */
 	exportGameSession: (sessionId: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("export_game_session", { sessionId, path }, options),
 	/**  분기 나누기: 이 메시지까지 복사한 새 대화 */
-	branchConversation: (id: string, messageId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("branch_conversation", { id, messageId }, options),
+	branchConversation: (id: string, messageId: string, operationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("branch_conversation", { id, messageId, operationId }, options),
+	timelineTransition: (from: string, to: string, operationId: string, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<ChatTurn_Serialize>("timeline_transition", { from, to, operationId, onEvent }, options),
+	timelinePhone: (room: string, active: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<Value>("timeline_phone", { room, active }, options),
 	/**  대화 meta에 키를 합친다 (작가 노트, 메모 등). 값이 null이면 그 키를 지움 */
 	patchConversationMeta: (id: string, patch: Value, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("patch_conversation_meta", { id, patch }, options),
 	/**  메시지 여러 개 한 번에 지우기. 지운 개수를 돌려준다 */
@@ -363,6 +393,15 @@ export const commands = {
 	revertLint: (messageId: string, options?: InvokeOptions) => __TAURI_INVOKE<Message_Serialize>("revert_lint", { messageId }, options),
 	/**  상태 보기: 플러그인이 꺼져 있어도 부를 수 있다(지우기 화면용). 파일이 없으면 만들지 않는다 */
 	getMemoryStatus: (options?: InvokeOptions) => __TAURI_INVOKE<MemoryStatus>("get_memory_status", undefined, options),
+	listAiNotes: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<AiNotesView_Serialize>("list_ai_notes", { conversationId }, options),
+	/**  메모 고치기(`text`)·지우기(`text` 없음), id로. 직접 쓴 것은 대화 meta, AI가 남긴 것은 그 메시지 meta */
+	editAiNote: (conversationId: string, noteId: string, text: string | null, options?: InvokeOptions) => __TAURI_INVOKE<AiNotesView_Serialize>("edit_ai_note", { conversationId, noteId, text }, options),
+	/**  직접 쓴 메모 더하기. 지금 마지막 메시지 뒤 자리(분기는 이 자리로 자른다), 목록 끝 차례 */
+	addAiNote: (conversationId: string, kind: NoteKind, key: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<AiNotesView_Serialize>("add_ai_note", { conversationId, kind, key, text }, options),
+	/**  고정 켜기·끄기. 고정은 메모 하나가 아니라 그 식별자(`kind:key`)에 걸린다(AI가 같은 키를 새로 써도 이어짐) */
+	pinAiNote: (conversationId: string, noteId: string, pinned: boolean, options?: InvokeOptions) => __TAURI_INVOKE<AiNotesView_Serialize>("pin_ai_note", { conversationId, noteId, pinned }, options),
+	/**  직접 쓴 메모 차례 바꾸기 (블록에 들어가는 차례) */
+	moveAiNote: (conversationId: string, noteId: string, up: boolean, options?: InvokeOptions) => __TAURI_INVOKE<AiNotesView_Serialize>("move_ai_note", { conversationId, noteId, up }, options),
 	/**  색인 미리보기: 요금 없음 (공급자를 부르지 않음) */
 	previewMemoryIndex: (scope: MemoryScope_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<IndexPreview>("preview_memory_index", { scope }, options),
 	/**  색인 실행: 사용자가 미리보기를 보고 누른 것만. 상한을 넘는 계획은 `allow_over_cap`(두 번째 확인)이 있어야 돈다 */
@@ -382,13 +421,12 @@ export const commands = {
 	undoConversationSummary: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryInfo_Serialize | null>("undo_conversation_summary", { conversationId }, options),
 	/**  지금 요약: 사용자가 누른 것(`run_by = user`). 창과 상관없이 최근 몇 개만 원문으로 남기고 요약한다. 요약할 것이 없으면 오류 */
 	summarizeConversationNow: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryInfo_Serialize>("summarize_conversation_now", { conversationId }, options),
-	listMemoryGraphNodes: (conversationId: string, lifecycle: NodeLifecycle | null, promotion: PromotionState | null, frame: MemoryFrame | null, subjectType: MemorySubjectType | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize[]>("list_memory_graph_nodes", { conversationId, lifecycle, promotion, frame, subjectType }, options),
+	listMemoryGraphNodes: (conversationId: string, lifecycle: NodeLifecycle | null, subjectType: MemorySubjectType | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize[]>("list_memory_graph_nodes", { conversationId, lifecycle, subjectType }, options),
 	listMemoryGraphProposals: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryProposal_Serialize[]>("list_memory_graph_proposals", { conversationId }, options),
 	createMemoryGraphNode: (input: ManualMemoryNodeInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("create_memory_graph_node", { input }, options),
 	editMemoryGraphNode: (request: EditMemoryNodeRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("edit_memory_graph_node", { request }, options),
 	undoMemoryGraphNode: (nodeId: string, expectedRev: number, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("undo_memory_graph_node", { nodeId, expectedRev }, options),
 	setMemoryGraphFlags: (nodeId: string, expectedRev: number, pinned: boolean | null, locked: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("set_memory_graph_flags", { nodeId, expectedRev, pinned, locked }, options),
-	setMemoryGraphPromotion: (nodeId: string, expectedRev: number, promotion: PromotionState, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("set_memory_graph_promotion", { nodeId, expectedRev, promotion }, options),
 	clearMemoryGraphStale: (nodeId: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("clear_memory_graph_stale", { nodeId }, options),
 	tombstoneMemoryGraphNode: (nodeId: string, expectedRev: number, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("tombstone_memory_graph_node", { nodeId, expectedRev }, options),
 	restoreMemoryGraphNode: (nodeId: string, expectedRev: number, replaceExisting: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MemoryNode_Serialize>("restore_memory_graph_node", { nodeId, expectedRev, replaceExisting }, options),
@@ -406,6 +444,14 @@ export const commands = {
 	resetMemorySummary: (conversationId: string, fromId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("reset_memory_summary", { conversationId, fromId }, options),
 	/**  줄거리(롤업) 직접 고치기 */
 	saveMemoryRollup: (conversationId: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize>("save_memory_rollup", { conversationId, text }, options),
+	/**  조각 요약 글 직접 고치기 (M85, 원문이 바뀐 조각이면 다시 유효로) */
+	saveMemoryChunkText: (conversationId: string, chunkId: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize>("save_memory_chunk_text", { conversationId, chunkId, text }, options),
+	/**  원문이 바뀐 조각 하나만 다시 요약 (M85, 뒤 조각은 그대로). 덮던 메시지가 다 사라졌으면 조각을 지우고 None */
+	resummarizeMemoryChunk: (conversationId: string, chunkId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize | null>("resummarize_memory_chunk", { conversationId, chunkId }, options),
+	/**  줄거리(롤업)만 접힌 조각들의 지금 글로 다시 쓰기 (M90, 누를 때만 요금) */
+	rewriteMemoryRollup: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize>("rewrite_memory_rollup", { conversationId }, options),
+	/**  마지막 요약 조각의 관계도를 지금 받기 (M95, 누를 때만 요금) */
+	generateMemoryRelations: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize>("generate_memory_relations", { conversationId }, options),
 	/**  줄거리 고친 것 되돌리기 (한 단계) */
 	undoMemoryRollup: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<SummaryChunk_Serialize | null>("undo_memory_rollup", { conversationId }, options),
 	/**  특정 기억 노드의 변경 이력(`memory_node_revisions`) 조회 (5-P-4) */
@@ -460,6 +506,11 @@ export const commands = {
 	setSyncPeerExcluded: (deviceId: string, excluded: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_sync_peer_excluded", { deviceId, excluded }, options),
 	/**  이 기기 이름 바꾸기 (다음 동기화부터 다른 기기 목록에 보임). 빈 글이면 지움 */
 	setDeviceName: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("set_device_name", { name }, options),
+	/**
+	 *  동기화 비밀번호를 정하거나(8자 이상, 다음 동기화부터 올리는 파일을 암호화) 지운다(None — 다시 그대로 올림).
+	 *  비밀번호는 이 기기의 키 저장소에만 두고 동기화하지 않는다 — 다른 기기에도 같은 비밀번호를 넣어야 한다
+	 */
+	setSyncPassphrase: (passphrase: string | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("set_sync_passphrase", { passphrase }, options),
 	/**  동기화 파일 만들기. `path`는 저장 대화상자에서 고른 경로 (.scsync) */
 	exportSyncBundle: (path: string, includeFiles: boolean, options?: InvokeOptions) => __TAURI_INVOKE<SyncBundleInfo_Serialize>("export_sync_bundle", { path, includeFiles }, options),
 	/**  합치기 전에 숫자만 (DB·파일·설정을 바꾸지 않음) */
@@ -548,6 +599,8 @@ export const commands = {
 	setCharacterCover: (id: string, path: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("set_character_cover", { id, path }, options),
 	/**  커버에서 보일 세로 위치 (0 위 ~ 100 아래) */
 	setCharacterCoverPosition: (id: string, y: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_character_cover_position", { id, y }, options),
+	/**  대화 커버 그림 (M50-7): 캐릭터 페이지 채팅 카드에 보임. 고른 그림을 캐릭터 커버 폴더로 복사해 `meta.cover`에. 없으면 지움 */
+	setConversationCover: (id: string, path: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("set_conversation_cover", { id, path }, options),
 	/**
 	 *  캐릭터 페이지 다중 프로필 이미지 추가 (5-Q-2). 고른 이미지를 `characters/<id>/photos/`에 복사해 붙인다.
 	 *  대표 아바타가 비어 있으면 첫 번째 추가 이미지를 대표 아바타로도 설정한다.
@@ -594,15 +647,31 @@ export const commands = {
 	getWorldinfoEntries: (bookId: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldInfoEntry[]>("get_worldinfo_entries", { bookId }, options),
 	upsertWorldinfoEntry: (input: WorldInfoEntryInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldInfoEntry>("upsert_worldinfo_entry", { input }, options),
 	deleteWorldinfoEntry: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_worldinfo_entry", { id }, options),
-	/**  로어북 항목들의 등장인물 그림 */
-	listWorldinfoEntryImages: (entryIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<WorldinfoEntryImage_Serialize[]>("list_worldinfo_entry_images", { entryIds }, options),
-	/**  이 대화의 등장인물과 그림 (5-F-2-4) — 화면이 `이름|감정` 말머리에 그림을 붙일 때 */
-	listConversationCast: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize[]>("list_conversation_cast", { conversationId }, options),
-	/**  그림 넣기 (감정 이름 = 파일 이름, 같은 감정이면 그림을 바꿈) */
-	addWorldinfoEntryImages: (entryId: string, paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<WorldinfoEntryImage_Serialize[]>("add_worldinfo_entry_images", { entryId, paths }, options),
-	/**  감정 이름 바꾸기 (빈 글 = 기본 그림) */
-	updateWorldinfoEntryImage: (id: string, input: WorldinfoEntryImageInput, options?: InvokeOptions) => __TAURI_INVOKE<WorldinfoEntryImage_Serialize>("update_worldinfo_entry_image", { id, input }, options),
-	deleteWorldinfoEntryImage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_worldinfo_entry_image", { id }, options),
+	/**  캐릭터의 출연진 (꺼진 것 포함) */
+	listCharacterCast: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize[]>("list_character_cast", { characterId }, options),
+	/**  대화방의 다인봇 상태와 출연진 (캐릭터 출연진 + 대화방 출연진, 그림 포함) */
+	getRoomCast: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<RoomCast_Serialize>("get_room_cast", { conversationId }, options),
+	/**  출연진 하나 (대화방 폰 창·SNS가 상대 이름·그림을 찾을 때) */
+	getCastMember: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize>("get_cast_member", { id }, options),
+	/**  대화방 폰의 출연진 연락처: 다인봇 스위치와 상관없이 켜진 것, 대화방에서 끈 것 빼고, 같은 이름은 한 번 */
+	listRoomPhoneCast: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize[]>("list_room_phone_cast", { conversationId }, options),
+	/**  출연진 만들기(id 없음)·고치기. 새로 고른 그림은 앱 아바타 폴더로 복사해 둔다 */
+	upsertCastMember: (input: CastMemberInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize>("upsert_cast_member", { input }, options),
+	/**  같은 주인 안에서 순서 바꾸기 */
+	reorderCastMembers: (ids: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("reorder_cast_members", { ids }, options),
+	deleteCastMember: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_cast_member", { id }, options),
+	/**  출연진을 지우면 같이 지워질 폰 대화 수 (되돌릴 수 없으므로 확인 창에 보임) */
+	countCastPhoneChats: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("count_cast_phone_chats", { id }, options),
+	/**  출연진을 새 캐릭터로 복사 (M48-9): 그 사람의 에셋도 새 캐릭터의 감정 에셋으로 */
+	copyCastToCharacter: (castMemberId: string, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("copy_cast_to_character", { castMemberId }, options),
+	/**  캐릭터를 다른 캐릭터의 출연진으로 복사 (M48-9): 그 캐릭터의 에셋도 주인 캐릭터의 `이름_키` 에셋으로 */
+	copyCharacterToCast: (characterId: string, ownerCharacterId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize>("copy_character_to_cast", { characterId, ownerCharacterId }, options),
+	/**  캐릭터 출연진을 이 대화방에서만 끄기·다시 켜기 */
+	setRoomCastOff: (conversationId: string, castMemberId: string, off: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_room_cast_off", { conversationId, castMemberId, off }, options),
+	/**  출연진으로 가져올 수 있는 로어북 항목 (캐릭터 또는 대화방의 로어북) */
+	listCastCandidates: (characterId: string | null, conversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CastCandidate[]>("list_cast_candidates", { characterId, conversationId }, options),
+	/**  로어북 항목들을 출연진으로 가져오기. 원본은 그대로 두거나 끄거나 지운다 */
+	importCastFromLorebook: (characterId: string | null, conversationId: string | null, entryIds: string[], source: CastSourceAction, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize[]>("import_cast_from_lorebook", { characterId, conversationId, entryIds, source }, options),
 	/**  책 이름·설명 바꾸기 */
 	updateWorldinfoBook: (id: string, input: WorldInfoBookInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_worldinfo_book", { id, input }, options),
 	/**  책마다 항목 수 (목록 화면) */
@@ -742,6 +811,8 @@ export const commands = {
 	getCachedTranslations: (texts: string[], to: string | null, options?: InvokeOptions) => __TAURI_INVOKE<(string | null)[]>("get_cached_translations", { texts, to }, options),
 	/**  글을 음성 파일(mp3)로 만들고 경로를 돌려준다 (같은 글·설정이면 캐시). cached_only면 캐시만 (읽기 화면) */
 	speakText: (text: string, auto: boolean | null, cachedOnly: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("speak_text", { text, auto, cachedOnly }, options),
+	/**  글마다 이미 만든 음성이 있는지 (만들지 않고 캐시만 봄, 없어도 오류가 아님 — 대사 아이콘 표시용) */
+	hasCachedSpeech: (texts: string[], options?: InvokeOptions) => __TAURI_INVOKE<boolean[]>("has_cached_speech", { texts }, options),
 	/**  메시지 장면을 그림으로. meta.generatedImages에 {path, prompt}를 쌓는다 */
 	generateMessageImage: (messageId: string, options?: InvokeOptions) => __TAURI_INVOKE<Message_Serialize>("generate_message_image", { messageId }, options),
 	/**
@@ -884,6 +955,45 @@ export type AiCallLog_Serialize = {
 	createdAt: number,
 };
 
+/**  기억 탭의 메모 한 줄 */
+export type AiNoteRow = AiNoteRow_Serialize | AiNoteRow_Deserialize;
+
+/**  기억 탭의 메모 한 줄 */
+export type AiNoteRow_Deserialize = {
+	live: LiveNote_Deserialize,
+	/**  지금 [Notes] 블록에 들어가나 (예산 밖이거나 대화 기록에 원문이 있으면 false) */
+	inBlock: boolean,
+	/**  같은 종류의 비슷한 메모 id (버리지 않고 알려만 준다) */
+	similarTo?: string | null,
+};
+
+/**  기억 탭의 메모 한 줄 */
+export type AiNoteRow_Serialize = {
+	live: LiveNote_Serialize,
+	/**  지금 [Notes] 블록에 들어가나 (예산 밖이거나 대화 기록에 원문이 있으면 false) */
+	inBlock: boolean,
+	/**  같은 종류의 비슷한 메모 id (버리지 않고 알려만 준다) */
+	similarTo: string | null,
+};
+
+export type AiNotesView = AiNotesView_Serialize | AiNotesView_Deserialize;
+
+export type AiNotesView_Deserialize = {
+	notes: AiNoteRow_Deserialize[],
+	/**  끝난 목표·규칙 (최근 것부터 최대 30개) */
+	ended: EndedNote_Deserialize[],
+	/**  최근 것부터 최대 30개 */
+	dropped: DroppedRow_Deserialize[],
+};
+
+export type AiNotesView_Serialize = {
+	notes: AiNoteRow_Serialize[],
+	/**  끝난 목표·규칙 (최근 것부터 최대 30개) */
+	ended: EndedNote_Serialize[],
+	/**  최근 것부터 최대 30개 */
+	dropped: DroppedRow_Serialize[],
+};
+
 /**  동명 페르소나가 사용된 (캐릭터, 페르소나 이름) 항목 */
 export type AmbiguousCharacterPersona = AmbiguousCharacterPersona_Serialize | AmbiguousCharacterPersona_Deserialize;
 
@@ -998,16 +1108,34 @@ export type AppPrompts_Deserialize = {
 	vars?: PromptSlot,
 	/**  대필 기본 지시문 ({{user}} = 내 이름, {{char}} = 상대 이름, {{length}} = 길이) */
 	ghost?: PromptSlot,
+	/**  폰 메신저의 기본 대화 방식 */
+	phoneMode?: PromptSlot,
 	/**  폰 메신저 프로필 AI 꾸미기 지시문 ({{char}} = 캐릭터 이름) */
 	phoneProfile?: PromptSlot,
-	/**  폰 SNS 피드 새로고침 지시 (5-M-2-2, {{owner}}·{{count}}) */
+	/**  폰 대화가 매 턴 받는 지금 폰 시각 ({{now}} = "YYYY-MM-DD (요일) HH:MM", {{char}}·{{user}}) */
+	phoneClock?: PromptSlot,
+	/**  폰 SNS 피드 새로고침 지시 — 인스타그램 (5-M-2-2, {{owner}}·{{count}}) */
 	snsInstagram?: PromptSlot,
-	/**  폰 SNS 답글 지시 (5-M-2-5, {{author}}·{{owner}}) */
+	/**  폰 SNS 답글 지시 — 인스타그램 (5-M-2-5, {{author}}·{{owner}}) */
 	snsReply?: PromptSlot,
-	/**  폰 SNS 반응 지시 (5-M-2-5, {{owner}}) */
+	/**  폰 SNS 반응 지시 — 인스타그램 (5-M-2-5, {{owner}}) */
 	snsReact?: PromptSlot,
+	/**  폰 SNS 피드 새로고침 지시 — X(구 트위터) ({{owner}}·{{count}}) */
+	snsX?: PromptSlot,
+	/**  폰 SNS 답글 지시 — X ({{author}}·{{owner}}) */
+	snsXReply?: PromptSlot,
+	/**  폰 SNS 반응 지시 — X ({{owner}}) */
+	snsXReact?: PromptSlot,
+	/**  폰 인터넷(스레딕) 스레드 새로고침 지시 ({{owner}}·{{count}}) */
+	snsThreadic?: PromptSlot,
+	/**  폰 인터넷(스레딕) 레스 답글 지시 ({{owner}}·{{title}}) */
+	snsThreadicReply?: PromptSlot,
+	/**  폰 인터넷(스레딕) 새 스레드 반응 지시 ({{owner}}) */
+	snsThreadicReact?: PromptSlot,
 	/**  AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명) */
 	schedule?: PromptSlot,
+	/**  다인봇 출연진 단체 AI 한 주 일과 만들기 ({{world}} = 세계관 설명, {{characters}} = 출연진 목록) */
+	scheduleGroup?: PromptSlot,
 	/**
 	 *  폰 ↔ 대화 연결 (5-H-8): 일반 대화가 받는 연결된 폰 대화의 글 틀. 프리셋 블록의 {{phone_link}} 자리에
 	 *  ({{link_me}}·{{link_them}} = 폰 쪽 두 사람, {{link_summary}}·{{link_messages}}·{{link_last}}·{{link_clock}})
@@ -1015,16 +1143,28 @@ export type AppPrompts_Deserialize = {
 	phoneLinkPhone?: PromptSlot,
 	/**  폰 ↔ 대화 연결 (5-H-8): 폰 대화가 받는 연결된 일반 대화의 글 틀 (같은 자리표시, {{link_clock}}은 비어 있음) */
 	phoneLinkChat?: PromptSlot,
+	/**  SNS ↔ 메신저 (M48-12): 메신저 답장이 받는 그 상대의 최근 SNS 활동 머리말 ({{link_me}}·{{link_them}}) */
+	snsLinkMessenger?: PromptSlot,
+	/**  SNS ↔ 메신저 (M48-12): SNS 새로고침이 받는 계정별 최근 메신저 대화 머리말 ({{owner}}) */
+	snsLinkFeed?: PromptSlot,
+	/**  메신저 보낸 시각 (M61): 기록의 메시지 앞에 붙은 [MM-DD HH:MM] 시각을 알려 주는 지시 (영어 기본값) */
+	phoneMessageTimes?: PromptSlot,
+	/**  폰 단체 채팅방 (M68): 멤버 여럿이 `이름: 메시지` 줄로 답하게 하는 지시 ({{names}}·{{user}}, 영어 기본값) */
+	phoneGroupChat?: PromptSlot,
+	/**  폰 단체 채팅방에서 나를 뺐을 때 (M69): 멤버끼리 대화하고 나는 읽기만 ({{names}}·{{user}}, 영어 기본값) */
+	phoneGroupWatch?: PromptSlot,
+	/**  폰 채팅방 초대 (AI가 초대): `<invite>이름</invite>` 줄로 다른 사람을 부르게 하는 지시 ({{char}}·{{names}}, 영어 기본값) */
+	phoneInvite?: PromptSlot,
+	/**  대화방 폰의 만나기 제안 지시 (M127, `[[scene:meet]]`, 영어 기본값) */
+	phoneSceneMeet?: PromptSlot,
+	/**  일반 대화의 문자를 연결된 폰으로 보내는 지시 (M127, `<sms from>`·`[[scene:text]]`, 영어 기본값) */
+	phoneStoryTexts?: PromptSlot,
+	/**  폰에서 만나서 이어갈 때 일반 대화 첫 응답 지시 (M127, 영어 기본값) */
+	phoneMeeting?: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary?: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
 	peekSummaryLine?: PromptSlot,
-	/**  넘어가기 요약 지시 (5-M-6-1, {{switch_to}}·{{switch_first}}) */
-	switchSummary?: PromptSlot,
-	/**  도착한 쪽 연결 글 맨 앞의 넘어가기 요약 한 줄 ({{handoff_where}}·{{handoff}}) */
-	switchHandoff?: PromptSlot,
-	/**  AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}}) */
-	switchOffer?: PromptSlot,
 	/**  기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값, {{summary_lang}} = 요약 언어) */
 	memoryGraphExtract?: PromptSlot,
 	/**  기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값) */
@@ -1035,12 +1175,30 @@ export type AppPrompts_Deserialize = {
 	memoryGraphSummarize?: PromptSlot,
 	/**  고급 기억 줄거리 블록 헤더 (영어 기본값) */
 	memoryGraphStoryHeader?: PromptSlot,
+	/**  고급 기억 '지금 상태'(장소·물건) 머리말 (M86, 영어 기본값) */
+	memoryGraphStateHeader?: PromptSlot,
+	/**  고급 기억 줄거리(롤업)만 다시 쓰기 지시 (M90, 영어 기본값, {{summary_lang}}) */
+	memoryGraphRollupRewrite?: PromptSlot,
 	/**  요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값) */
 	memoryReferenceHeader?: PromptSlot,
+	/**  프로필을 고쳐 써야 하는지만 묻는 지시 (M82, 영어 기본값, 조각 요약 호출에 붙음) */
+	memoryProfileCheck?: PromptSlot,
 	/**  대화별 프로필 고쳐 쓰기 지시 (5-P-12, 영어 기본값, {{profile_output}} = 출력 형식) */
 	memoryProfileUpdate?: PromptSlot,
 	/**  대화별 프로필 블록 머리말 (5-P-12, 영어 기본값) */
 	memoryProfileHeader?: PromptSlot,
+	/**  챕터 자동 나누기 지시 (M53, 영어 기본값, {{chapter_output}} = 출력 형식) */
+	memoryChapters?: PromptSlot,
+	/**  관계도 스냅샷 지시 (M60, 영어 기본값, {{relations_prev}} = 직전 관계도, {{relations_output}} = 출력 형식) */
+	memoryRelations?: PromptSlot,
+	/**  관계가 바뀌었는지만 묻는 지시 (M91, 영어 기본값, {{relations_prev}}) */
+	memoryRelationsCheck?: PromptSlot,
+	/**  AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름) */
+	memoryNotesRule?: PromptSlot,
+	/**  AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄) */
+	memoryNotesBlock?: PromptSlot,
+	/**  이어진 곳의 단기기억 블록 (M74): 대화방 폰은 호스트 대화방의, SNS는 계정마다 그 사람과의 메신저 대화의 단기기억 ({{source}}·{{notes}}, 영어 기본값) */
+	memoryNotesLinked?: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule?: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
@@ -1073,16 +1231,34 @@ export type AppPrompts_Serialize = {
 	vars: PromptSlot,
 	/**  대필 기본 지시문 ({{user}} = 내 이름, {{char}} = 상대 이름, {{length}} = 길이) */
 	ghost: PromptSlot,
+	/**  폰 메신저의 기본 대화 방식 */
+	phoneMode: PromptSlot,
 	/**  폰 메신저 프로필 AI 꾸미기 지시문 ({{char}} = 캐릭터 이름) */
 	phoneProfile: PromptSlot,
-	/**  폰 SNS 피드 새로고침 지시 (5-M-2-2, {{owner}}·{{count}}) */
+	/**  폰 대화가 매 턴 받는 지금 폰 시각 ({{now}} = "YYYY-MM-DD (요일) HH:MM", {{char}}·{{user}}) */
+	phoneClock: PromptSlot,
+	/**  폰 SNS 피드 새로고침 지시 — 인스타그램 (5-M-2-2, {{owner}}·{{count}}) */
 	snsInstagram: PromptSlot,
-	/**  폰 SNS 답글 지시 (5-M-2-5, {{author}}·{{owner}}) */
+	/**  폰 SNS 답글 지시 — 인스타그램 (5-M-2-5, {{author}}·{{owner}}) */
 	snsReply: PromptSlot,
-	/**  폰 SNS 반응 지시 (5-M-2-5, {{owner}}) */
+	/**  폰 SNS 반응 지시 — 인스타그램 (5-M-2-5, {{owner}}) */
 	snsReact: PromptSlot,
+	/**  폰 SNS 피드 새로고침 지시 — X(구 트위터) ({{owner}}·{{count}}) */
+	snsX: PromptSlot,
+	/**  폰 SNS 답글 지시 — X ({{author}}·{{owner}}) */
+	snsXReply: PromptSlot,
+	/**  폰 SNS 반응 지시 — X ({{owner}}) */
+	snsXReact: PromptSlot,
+	/**  폰 인터넷(스레딕) 스레드 새로고침 지시 ({{owner}}·{{count}}) */
+	snsThreadic: PromptSlot,
+	/**  폰 인터넷(스레딕) 레스 답글 지시 ({{owner}}·{{title}}) */
+	snsThreadicReply: PromptSlot,
+	/**  폰 인터넷(스레딕) 새 스레드 반응 지시 ({{owner}}) */
+	snsThreadicReact: PromptSlot,
 	/**  AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명) */
 	schedule: PromptSlot,
+	/**  다인봇 출연진 단체 AI 한 주 일과 만들기 ({{world}} = 세계관 설명, {{characters}} = 출연진 목록) */
+	scheduleGroup: PromptSlot,
 	/**
 	 *  폰 ↔ 대화 연결 (5-H-8): 일반 대화가 받는 연결된 폰 대화의 글 틀. 프리셋 블록의 {{phone_link}} 자리에
 	 *  ({{link_me}}·{{link_them}} = 폰 쪽 두 사람, {{link_summary}}·{{link_messages}}·{{link_last}}·{{link_clock}})
@@ -1090,16 +1266,28 @@ export type AppPrompts_Serialize = {
 	phoneLinkPhone: PromptSlot,
 	/**  폰 ↔ 대화 연결 (5-H-8): 폰 대화가 받는 연결된 일반 대화의 글 틀 (같은 자리표시, {{link_clock}}은 비어 있음) */
 	phoneLinkChat: PromptSlot,
+	/**  SNS ↔ 메신저 (M48-12): 메신저 답장이 받는 그 상대의 최근 SNS 활동 머리말 ({{link_me}}·{{link_them}}) */
+	snsLinkMessenger: PromptSlot,
+	/**  SNS ↔ 메신저 (M48-12): SNS 새로고침이 받는 계정별 최근 메신저 대화 머리말 ({{owner}}) */
+	snsLinkFeed: PromptSlot,
+	/**  메신저 보낸 시각 (M61): 기록의 메시지 앞에 붙은 [MM-DD HH:MM] 시각을 알려 주는 지시 (영어 기본값) */
+	phoneMessageTimes: PromptSlot,
+	/**  폰 단체 채팅방 (M68): 멤버 여럿이 `이름: 메시지` 줄로 답하게 하는 지시 ({{names}}·{{user}}, 영어 기본값) */
+	phoneGroupChat: PromptSlot,
+	/**  폰 단체 채팅방에서 나를 뺐을 때 (M69): 멤버끼리 대화하고 나는 읽기만 ({{names}}·{{user}}, 영어 기본값) */
+	phoneGroupWatch: PromptSlot,
+	/**  폰 채팅방 초대 (AI가 초대): `<invite>이름</invite>` 줄로 다른 사람을 부르게 하는 지시 ({{char}}·{{names}}, 영어 기본값) */
+	phoneInvite: PromptSlot,
+	/**  대화방 폰의 만나기 제안 지시 (M127, `[[scene:meet]]`, 영어 기본값) */
+	phoneSceneMeet: PromptSlot,
+	/**  일반 대화의 문자를 연결된 폰으로 보내는 지시 (M127, `<sms from>`·`[[scene:text]]`, 영어 기본값) */
+	phoneStoryTexts: PromptSlot,
+	/**  폰에서 만나서 이어갈 때 일반 대화 첫 응답 지시 (M127, 영어 기본값) */
+	phoneMeeting: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
 	peekSummaryLine: PromptSlot,
-	/**  넘어가기 요약 지시 (5-M-6-1, {{switch_to}}·{{switch_first}}) */
-	switchSummary: PromptSlot,
-	/**  도착한 쪽 연결 글 맨 앞의 넘어가기 요약 한 줄 ({{handoff_where}}·{{handoff}}) */
-	switchHandoff: PromptSlot,
-	/**  AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}}) */
-	switchOffer: PromptSlot,
 	/**  기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값, {{summary_lang}} = 요약 언어) */
 	memoryGraphExtract: PromptSlot,
 	/**  기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값) */
@@ -1110,12 +1298,30 @@ export type AppPrompts_Serialize = {
 	memoryGraphSummarize: PromptSlot,
 	/**  고급 기억 줄거리 블록 헤더 (영어 기본값) */
 	memoryGraphStoryHeader: PromptSlot,
+	/**  고급 기억 '지금 상태'(장소·물건) 머리말 (M86, 영어 기본값) */
+	memoryGraphStateHeader: PromptSlot,
+	/**  고급 기억 줄거리(롤업)만 다시 쓰기 지시 (M90, 영어 기본값, {{summary_lang}}) */
+	memoryGraphRollupRewrite: PromptSlot,
 	/**  요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값) */
 	memoryReferenceHeader: PromptSlot,
+	/**  프로필을 고쳐 써야 하는지만 묻는 지시 (M82, 영어 기본값, 조각 요약 호출에 붙음) */
+	memoryProfileCheck: PromptSlot,
 	/**  대화별 프로필 고쳐 쓰기 지시 (5-P-12, 영어 기본값, {{profile_output}} = 출력 형식) */
 	memoryProfileUpdate: PromptSlot,
 	/**  대화별 프로필 블록 머리말 (5-P-12, 영어 기본값) */
 	memoryProfileHeader: PromptSlot,
+	/**  챕터 자동 나누기 지시 (M53, 영어 기본값, {{chapter_output}} = 출력 형식) */
+	memoryChapters: PromptSlot,
+	/**  관계도 스냅샷 지시 (M60, 영어 기본값, {{relations_prev}} = 직전 관계도, {{relations_output}} = 출력 형식) */
+	memoryRelations: PromptSlot,
+	/**  관계가 바뀌었는지만 묻는 지시 (M91, 영어 기본값, {{relations_prev}}) */
+	memoryRelationsCheck: PromptSlot,
+	/**  AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름) */
+	memoryNotesRule: PromptSlot,
+	/**  AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄) */
+	memoryNotesBlock: PromptSlot,
+	/**  이어진 곳의 단기기억 블록 (M74): 대화방 폰은 호스트 대화방의, SNS는 계정마다 그 사람과의 메신저 대화의 단기기억 ({{source}}·{{notes}}, 영어 기본값) */
+	memoryNotesLinked: PromptSlot,
 	/**  게임 AI 아이템 지급 규칙 (영어 기본값) */
 	giveItemRule: PromptSlot,
 	/**  게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값) */
@@ -1130,6 +1336,7 @@ export type AppSetting_Deserialize = {
 	language: string,
 	selectedPreset: string,
 	sendOnEnter: boolean,
+	allowExternalMedia?: boolean,
 	selectedApiProfile?: string | null,
 	/**
 	 *  전역 모델 (5-E-29-3, ADR-028 갱신): 자물쇠를 풀어 둔 대화가 전역 API에서 쓸 모델. None = API 프로필의 기본 모델.
@@ -1141,10 +1348,7 @@ export type AppSetting_Deserialize = {
 	selectedCharacterId?: string | null,
 	selectedPersonaId: string,
 	lastPlayedGameId?: string | null,
-	/**
-	 *  phone 모드 대화에만 붙는 기본 시스템 프롬프트 ({{char}}/{{user}} 사용 가능, 비우면 붙이지 않음)
-	 *  - 기존 저장값에 이 필드가 없어도 설정 전체가 초기화되지 않도록 serde default 필수
-	 */
+	/**  이전 폰 설정에서 AppPrompts.phone_mode로 옮길 값 */
 	phoneModePrompt?: string,
 	/**  홈 화면 (사용자 꾸미기) */
 	home?: HomeSetting_Deserialize,
@@ -1158,20 +1362,27 @@ export type AppSetting_Deserialize = {
 	trashRetentionDays?: number | null,
 	/**  대화 CG: `이름.png`·`이름-1.png`…을 키 `이름` 하나로 묶고 보일 때 그중 하나를 무작위로 (5-E-25, 기본 꺼짐) */
 	cgGroupVariants?: boolean,
-	/**  응답이 끝났는데 앱이 가려져 있으면 알림 (5-E-17·18, 기본 꺼짐, 기기 전용) */
+	/**  앱이 가려져 있을 때 띄우는 알림 (5-E-17·18, 늘 켜짐, 기기 전용) */
 	doneNotify?: DoneNotify_Deserialize,
+	/**  앱 안 알림(토스트)의 표시 위치 (기본 위 가운데, 기기 전용 — 화면 크기마다 다름) */
+	toastPosition?: ToastPosition,
 	/**  AI 호출마다 보낸 프롬프트·받은 글을 이 기기에 남김 (5-E-20-6-7, 기본 꺼짐 — 프롬프트 전체가 디스크에 남음) */
 	aiCallLog?: boolean,
 	/**  응답을 기다릴 때 보이는 타이핑 표시 (5-E-17-1) */
 	typing?: TypingIndicator_Deserialize,
 	/**  로어북(월드인포) 스캔 깊이·재귀 최대 깊이 설정 */
 	worldInfo?: WorldInfoSetting_Deserialize,
+	/**  텍스트 카드 사용자 프레임 (카드 프레임 플러그인): 사용자가 쓴 HTML·CSS. 화면이 정화해 SVG 그림으로만 그린다 */
+	cardFrames?: CardFrame_Deserialize[],
+	/**  파티클 연출 (파티클 플러그인): 채팅 화면 맨 뒤에 깔리는 비·눈 같은 꾸밈 */
+	particles?: ParticleSetting_Deserialize,
 };
 
 export type AppSetting_Serialize = {
 	language: string,
 	selectedPreset: string,
 	sendOnEnter: boolean,
+	allowExternalMedia: boolean,
 	selectedApiProfile: string | null,
 	/**
 	 *  전역 모델 (5-E-29-3, ADR-028 갱신): 자물쇠를 풀어 둔 대화가 전역 API에서 쓸 모델. None = API 프로필의 기본 모델.
@@ -1183,10 +1394,7 @@ export type AppSetting_Serialize = {
 	selectedCharacterId: string | null,
 	selectedPersonaId: string,
 	lastPlayedGameId: string | null,
-	/**
-	 *  phone 모드 대화에만 붙는 기본 시스템 프롬프트 ({{char}}/{{user}} 사용 가능, 비우면 붙이지 않음)
-	 *  - 기존 저장값에 이 필드가 없어도 설정 전체가 초기화되지 않도록 serde default 필수
-	 */
+	/**  이전 폰 설정에서 AppPrompts.phone_mode로 옮길 값 */
 	phoneModePrompt: string,
 	/**  홈 화면 (사용자 꾸미기) */
 	home: HomeSetting_Serialize,
@@ -1200,14 +1408,20 @@ export type AppSetting_Serialize = {
 	trashRetentionDays: number | null,
 	/**  대화 CG: `이름.png`·`이름-1.png`…을 키 `이름` 하나로 묶고 보일 때 그중 하나를 무작위로 (5-E-25, 기본 꺼짐) */
 	cgGroupVariants: boolean,
-	/**  응답이 끝났는데 앱이 가려져 있으면 알림 (5-E-17·18, 기본 꺼짐, 기기 전용) */
+	/**  앱이 가려져 있을 때 띄우는 알림 (5-E-17·18, 늘 켜짐, 기기 전용) */
 	doneNotify: DoneNotify_Serialize,
+	/**  앱 안 알림(토스트)의 표시 위치 (기본 위 가운데, 기기 전용 — 화면 크기마다 다름) */
+	toastPosition: ToastPosition,
 	/**  AI 호출마다 보낸 프롬프트·받은 글을 이 기기에 남김 (5-E-20-6-7, 기본 꺼짐 — 프롬프트 전체가 디스크에 남음) */
 	aiCallLog: boolean,
 	/**  응답을 기다릴 때 보이는 타이핑 표시 (5-E-17-1) */
 	typing: TypingIndicator_Serialize,
 	/**  로어북(월드인포) 스캔 깊이·재귀 최대 깊이 설정 */
 	worldInfo: WorldInfoSetting_Serialize,
+	/**  텍스트 카드 사용자 프레임 (카드 프레임 플러그인): 사용자가 쓴 HTML·CSS. 화면이 정화해 SVG 그림으로만 그린다 */
+	cardFrames: CardFrame_Serialize[],
+	/**  파티클 연출 (파티클 플러그인): 채팅 화면 맨 뒤에 깔리는 비·눈 같은 꾸밈 */
+	particles: ParticleSetting_Serialize,
 };
 
 export type Appointment = Appointment_Serialize | Appointment_Deserialize;
@@ -1292,6 +1506,14 @@ export type AudioAssetsInput_Serialize = {
 	gameCharacterId: string | null,
 	transcript: string | null,
 } & GameAssetsInput_Serialize;
+
+/**  자동 요약 실패 (M84) */
+export type AutoFailure = {
+	/**  오류 글. 비었으면 모델이 요약 칸을 비워 보낸 것 */
+	reason: string,
+	/**  자동으로 다시 시도하기까지 더 쌓여야 할 메시지 수 */
+	retryAfter: number,
+};
 
 /**
  *  지금 위치에서 갈 수 있는 곳 하나. available=false면 막혀 있다 (조건이 안 맞거나 씬이 진행 중).
@@ -1526,20 +1748,150 @@ export type Capabilities_Serialize = {
 	time: boolean,
 };
 
-/**  화면용 등장인물 (5-F-2-4): 이름과 그 사람의 그림들 */
+/**  텍스트 카드 사용자 프레임 하나. `html`의 `{{text}}`·`{{speaker}}`·`{{caption}}` 자리에 카드 글이 들어간다 */
+export type CardFrame = CardFrame_Serialize | CardFrame_Deserialize;
+
+/**  텍스트 카드 사용자 프레임 하나. `html`의 `{{text}}`·`{{speaker}}`·`{{caption}}` 자리에 카드 글이 들어간다 */
+export type CardFrame_Deserialize = {
+	id?: string,
+	name?: string,
+	html?: string,
+	css?: string,
+};
+
+/**  텍스트 카드 사용자 프레임 하나. `html`의 `{{text}}`·`{{speaker}}`·`{{caption}}` 자리에 카드 글이 들어간다 */
+export type CardFrame_Serialize = {
+	id: string,
+	name: string,
+	html: string,
+	css: string,
+};
+
+/**  출연진으로 가져올 수 있는 로어북 항목 (M46) */
+export type CastCandidate = {
+	id: string,
+	bookId: string,
+	bookName: string,
+	/**  출연진이 될 이름 (제목 → 첫 키워드) */
+	name: string,
+	category: string,
+	keys: string[],
+	content: string,
+	constant: boolean,
+	enabled: boolean,
+};
+
+/**  프런트 전달용 출연진 */
 export type CastMember = CastMember_Serialize | CastMember_Deserialize;
 
-/**  화면용 등장인물 (5-F-2-4): 이름과 그 사람의 그림들 */
-export type CastMember_Deserialize = {
+/**  출연진 만들기(id 없음)·고치기. 주인은 character_id·conversation_id 중 하나 */
+export type CastMemberInput = CastMemberInput_Serialize | CastMemberInput_Deserialize;
+
+/**  출연진 만들기(id 없음)·고치기. 주인은 character_id·conversation_id 중 하나 */
+export type CastMemberInput_Deserialize = {
+	id?: string | null,
+	characterId?: string | null,
+	conversationId?: string | null,
 	name: string,
-	images: WorldinfoEntryImage_Deserialize[],
+	description?: string,
+	avatar?: string | null,
+	avatarFit?: string | null,
+	color?: string | null,
+	status?: string,
+	alwaysActive?: boolean,
+	keys?: string[],
+	aliases?: string[],
+	enabled?: boolean,
 };
 
-/**  화면용 등장인물 (5-F-2-4): 이름과 그 사람의 그림들 */
-export type CastMember_Serialize = {
+/**  출연진 만들기(id 없음)·고치기. 주인은 character_id·conversation_id 중 하나 */
+export type CastMemberInput_Serialize = {
+	id: string | null,
+	characterId: string | null,
+	conversationId: string | null,
 	name: string,
-	images: WorldinfoEntryImage_Serialize[],
+	description: string,
+	avatar: string | null,
+	avatarFit: string | null,
+	color: string | null,
+	status: string,
+	alwaysActive: boolean,
+	keys: string[],
+	aliases: string[],
+	enabled: boolean,
 };
+
+/**  프런트 전달용 출연진 */
+export type CastMember_Deserialize = {
+	id: string,
+	/**  캐릭터 출연진이면 그 캐릭터 */
+	characterId?: string | null,
+	/**  대화방 출연진이면 그 대화방 */
+	conversationId?: string | null,
+	name: string,
+	description: string,
+	avatar?: string | null,
+	avatarFit?: string | null,
+	color?: string | null,
+	status: string,
+	/**  설명을 늘 보냄 (아니면 키워드가 나올 때만) */
+	alwaysActive: boolean,
+	keys: string[],
+	/**  에셋 키에서 이 사람으로 볼 다른 이름 (영어 이름 등, M48-4) */
+	aliases: string[],
+	enabled: boolean,
+	sortOrder: number,
+	updatedAt: number,
+};
+
+/**  프런트 전달용 출연진 */
+export type CastMember_Serialize = {
+	id: string,
+	/**  캐릭터 출연진이면 그 캐릭터 */
+	characterId: string | null,
+	/**  대화방 출연진이면 그 대화방 */
+	conversationId: string | null,
+	name: string,
+	description: string,
+	avatar: string | null,
+	avatarFit: string | null,
+	color: string | null,
+	status: string,
+	/**  설명을 늘 보냄 (아니면 키워드가 나올 때만) */
+	alwaysActive: boolean,
+	keys: string[],
+	/**  에셋 키에서 이 사람으로 볼 다른 이름 (영어 이름 등, M48-4) */
+	aliases: string[],
+	enabled: boolean,
+	sortOrder: number,
+	updatedAt: number,
+};
+
+/**  다인봇 단체 AI 일과 생성 결과 한 명분 */
+export type CastScheduleResult = CastScheduleResult_Serialize | CastScheduleResult_Deserialize;
+
+/**  다인봇 단체 AI 일과 생성 결과 한 명분 */
+export type CastScheduleResult_Deserialize = {
+	memberId: string,
+	name: string,
+	slots: ScheduleSlot_Deserialize[],
+};
+
+/**  다인봇 단체 AI 일과 생성 결과 한 명분 */
+export type CastScheduleResult_Serialize = {
+	memberId: string,
+	name: string,
+	slots: ScheduleSlot_Serialize[],
+};
+
+/**  가져온 뒤 원본 로어북 항목을 어떻게 할지 */
+export type CastSourceAction = 
+/**  그대로 둠 (설명이 두 번 들어갈 수 있음) */
+"keep" | 
+/**  끔 */
+"disable" | 
+/**  지움 */
+"delete";
 
 export type CgAssetsInput = CgAssetsInput_Serialize | CgAssetsInput_Deserialize;
 
@@ -1878,6 +2230,15 @@ export type ChatOptions_Serialize = {
 	reasoningEffort: string | null,
 };
 
+/**  대화방 폰에 더한 다른 캐릭터 (호스트 대화방의 캐릭터는 늘 들어 있어 적지 않는다) */
+export type ChatPhoneContact = {
+	hostConversationId: string,
+	characterId: string,
+	status: string,
+	sortOrder: number,
+	createdAt: number,
+};
+
 /**  한 번의 대화 차례 결과 */
 export type ChatTurn = ChatTurn_Serialize | ChatTurn_Deserialize;
 
@@ -1946,11 +2307,17 @@ export type ContextCacheDiag_Deserialize = {
 	lastResponseAt?: number | null,
 	/**  직전 요청 뒤 고정 앞부분(설정·캐릭터·월드인포 등)이 바뀌었는지 — 다음 요청은 캐시를 새로 만든다 */
 	prefixChanged: boolean,
+	/**  직전 요청 뒤 바뀐 고정 앞부분 항목 키 목록 (예: "world_info", "character", "preset:② 서술") */
+	prefixChangedParts: string[],
+	/**  직전 응답이 앞선 응답 대비 캐시를 못 썼을 때 바뀐 앞부분 항목 키 목록 */
+	lastMissChangedParts: string[],
+	/**  직전 응답 시작 시각과 바로 앞 응답 완료 시각 사이의 간격 (ms). 캐시 TTL 만료 판별용 */
+	lastMissGapMs?: number | null,
 	/**  직전보다 앞선 응답 중 캐시를 쓴 것이 있었는지 */
 	hadEarlierHit: boolean,
 	/**  기억 그래프 정적 기억 스냅샷이 직전 요청과 달라져 캐시가 갱신되는지 (5-P-3) */
 	memoryStaticChanged: boolean,
-	/**  정적 기억 변경 사유 (pinned_changed | shared_promoted | shared_demoted | node_edited | node_deleted | phone_link_changed | snapshot_changed) */
+	/**  정적 기억 변경 사유 (pinned_changed | node_edited | node_deleted | phone_link_changed | snapshot_changed) */
 	memoryCacheBreakReason?: string | null,
 	/**  최근 AI 응답들의 캐시 기록 (오래된 것부터, 최대 10개) */
 	recent: CacheTurn_Deserialize[],
@@ -1978,11 +2345,17 @@ export type ContextCacheDiag_Serialize = {
 	lastResponseAt: number | null,
 	/**  직전 요청 뒤 고정 앞부분(설정·캐릭터·월드인포 등)이 바뀌었는지 — 다음 요청은 캐시를 새로 만든다 */
 	prefixChanged: boolean,
+	/**  직전 요청 뒤 바뀐 고정 앞부분 항목 키 목록 (예: "world_info", "character", "preset:② 서술") */
+	prefixChangedParts: string[],
+	/**  직전 응답이 앞선 응답 대비 캐시를 못 썼을 때 바뀐 앞부분 항목 키 목록 */
+	lastMissChangedParts: string[],
+	/**  직전 응답 시작 시각과 바로 앞 응답 완료 시각 사이의 간격 (ms). 캐시 TTL 만료 판별용 */
+	lastMissGapMs: number | null,
 	/**  직전보다 앞선 응답 중 캐시를 쓴 것이 있었는지 */
 	hadEarlierHit: boolean,
 	/**  기억 그래프 정적 기억 스냅샷이 직전 요청과 달라져 캐시가 갱신되는지 (5-P-3) */
 	memoryStaticChanged: boolean,
-	/**  정적 기억 변경 사유 (pinned_changed | shared_promoted | shared_demoted | node_edited | node_deleted | phone_link_changed | snapshot_changed) */
+	/**  정적 기억 변경 사유 (pinned_changed | node_edited | node_deleted | phone_link_changed | snapshot_changed) */
 	memoryCacheBreakReason: string | null,
 	/**  최근 AI 응답들의 캐시 기록 (오래된 것부터, 최대 10개) */
 	recent: CacheTurn_Serialize[],
@@ -1997,6 +2370,8 @@ export type ContextUsage_Deserialize = {
 	used?: number | null,
 	/**  그중 시스템(규칙·캐릭터·프리셋·월드인포·노트 등) */
 	system: number,
+	/**  시스템 토큰을 출처별로 나눈 것 (M97-13) */
+	systemParts: SystemParts,
 	/**  그중 대화 기록 */
 	history: number,
 	/**  대화 기록에 들어간 메시지 수 */
@@ -2021,6 +2396,8 @@ export type ContextUsage_Deserialize = {
 	summary?: SummaryUse | null,
 	/**  고급 기억: 요약돼 history에서 뺀 원문 수와 줄거리 블록 토큰 */
 	memorySummary?: SummaryApplied | null,
+	/**  요약이 켜졌는데 컨텍스트 예산 때문에 빠진, 아직 요약 안 된 메시지 수 (M79). 0이면 빠진 것 없음 */
+	unsummarizedDropped: number,
 	/**  프롬프트 캐싱 진단 정보 */
 	cache?: ContextCacheDiag_Deserialize | null,
 };
@@ -2031,6 +2408,8 @@ export type ContextUsage_Serialize = {
 	used: number | null,
 	/**  그중 시스템(규칙·캐릭터·프리셋·월드인포·노트 등) */
 	system: number,
+	/**  시스템 토큰을 출처별로 나눈 것 (M97-13) */
+	systemParts: SystemParts,
 	/**  그중 대화 기록 */
 	history: number,
 	/**  대화 기록에 들어간 메시지 수 */
@@ -2055,6 +2434,8 @@ export type ContextUsage_Serialize = {
 	summary: SummaryUse | null,
 	/**  고급 기억: 요약돼 history에서 뺀 원문 수와 줄거리 블록 토큰 */
 	memorySummary: SummaryApplied | null,
+	/**  요약이 켜졌는데 컨텍스트 예산 때문에 빠진, 아직 요약 안 된 메시지 수 (M79). 0이면 빠진 것 없음 */
+	unsummarizedDropped: number,
 	/**  프롬프트 캐싱 진단 정보 */
 	cache: ContextCacheDiag_Serialize | null,
 };
@@ -2108,6 +2489,8 @@ export type ConversationInput_Deserialize = {
 	meta?: Value | null,
 	/**  생략하면 켜짐 */
 	imagesEnabled?: boolean | null,
+	/**  일반 대화방에 딸린 폰 대화로 만들 때 그 대화방 id (생략하면 전역) */
+	hostConversationId?: string | null,
 };
 
 export type ConversationInput_Serialize = {
@@ -2119,6 +2502,8 @@ export type ConversationInput_Serialize = {
 	meta: Value | null,
 	/**  생략하면 켜짐 */
 	imagesEnabled: boolean | null,
+	/**  일반 대화방에 딸린 폰 대화로 만들 때 그 대화방 id (생략하면 전역) */
+	hostConversationId: string | null,
 };
 
 /**  대화별 설정 (오른쪽 패널). None이면 앱 설정의 선택값을 쓴다. */
@@ -2198,6 +2583,8 @@ export type Conversation_Deserialize = {
 	lastMessageAt?: number | null,
 	/**  읽기 모드: 보내는 줄을 숨김 (5-E-6) */
 	readMode: boolean,
+	/**  일반 대화방에 딸린 폰 대화면 그 대화방 id. 전역 폰 대화와 일반 대화는 None */
+	hostConversationId?: string | null,
 };
 
 export type Conversation_Serialize = {
@@ -2228,6 +2615,8 @@ export type Conversation_Serialize = {
 	lastMessageAt: number | null,
 	/**  읽기 모드: 보내는 줄을 숨김 (5-E-6) */
 	readMode: boolean,
+	/**  일반 대화방에 딸린 폰 대화면 그 대화방 id. 전역 폰 대화와 일반 대화는 None */
+	hostConversationId: string | null,
 };
 
 export type CorePlugin = {
@@ -2376,14 +2765,11 @@ export type DisplayItem = {
 	content: string,
 };
 
-/**  끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐, 5-Q-1 일코모드) */
+/**  알림 (5-E-17·18, 5-Q-1 일코모드). 늘 켜져 있고 종류별 켬/끔·조용한 시간으로만 줄인다 */
 export type DoneNotify = DoneNotify_Serialize | DoneNotify_Deserialize;
 
-/**  끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐, 5-Q-1 일코모드) */
+/**  알림 (5-E-17·18, 5-Q-1 일코모드). 늘 켜져 있고 종류별 켬/끔·조용한 시간으로만 줄인다 */
 export type DoneNotify_Deserialize = {
-	enabled?: boolean,
-	/**  예전 기본값(false)에서 기본 켜짐으로 한 번 올렸는지 (사용자가 직접 끄면 true가 유지되어 다시 켜지지 않음) */
-	initializedOn?: boolean,
 	/**  일코모드 (5-Q-1): 켜면 캐릭터 아바타·메시지 대신 사용자 커스텀 제목·본문·아이콘을 띄움. 꺼지면 캐릭터 아바타·메시지 표시 */
 	disguiseMode?: boolean,
 	/**  일코모드 알림 제목 (비면 앱 이름, `{{char}}` = 캐릭터/대상 이름) */
@@ -2404,11 +2790,8 @@ export type DoneNotify_Deserialize = {
 	quiet?: QuietHours_Deserialize,
 };
 
-/**  끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐, 5-Q-1 일코모드) */
+/**  알림 (5-E-17·18, 5-Q-1 일코모드). 늘 켜져 있고 종류별 켬/끔·조용한 시간으로만 줄인다 */
 export type DoneNotify_Serialize = {
-	enabled: boolean,
-	/**  예전 기본값(false)에서 기본 켜짐으로 한 번 올렸는지 (사용자가 직접 끄면 true가 유지되어 다시 켜지지 않음) */
-	initializedOn: boolean,
 	/**  일코모드 (5-Q-1): 켜면 캐릭터 아바타·메시지 대신 사용자 커스텀 제목·본문·아이콘을 띄움. 꺼지면 캐릭터 아바타·메시지 표시 */
 	disguiseMode: boolean,
 	/**  일코모드 알림 제목 (비면 앱 이름, `{{char}}` = 캐릭터/대상 이름) */
@@ -2445,6 +2828,44 @@ export type DriveStatus_Serialize = {
 	email: string | null,
 };
 
+/**  걸러져 버린 메모 (meta `memoryNotesDropped`) */
+export type DroppedNote = DroppedNote_Serialize | DroppedNote_Deserialize;
+
+/**  걸러져 버린 메모 (meta `memoryNotesDropped`) */
+export type DroppedNote_Deserialize = {
+	kind?: string | null,
+	key?: string,
+	text?: string,
+	/**  limit · empty · bad_kind · no_key · no_kind · not_english · unknown_key · repeat · repeat_event · one_turn */
+	reason: string,
+};
+
+/**  걸러져 버린 메모 (meta `memoryNotesDropped`) */
+export type DroppedNote_Serialize = {
+	kind: string | null,
+	key: string,
+	text: string,
+	/**  limit · empty · bad_kind · no_key · no_kind · not_english · unknown_key · repeat · repeat_event · one_turn */
+	reason: string,
+};
+
+/**  걸러져 버린 메모 한 줄 */
+export type DroppedRow = DroppedRow_Serialize | DroppedRow_Deserialize;
+
+/**  걸러져 버린 메모 한 줄 */
+export type DroppedRow_Deserialize = {
+	messageId: string,
+	seq: number,
+	note: DroppedNote_Deserialize,
+};
+
+/**  걸러져 버린 메모 한 줄 */
+export type DroppedRow_Serialize = {
+	messageId: string,
+	seq: number,
+	note: DroppedNote_Serialize,
+};
+
 /**  같은 이름을 가진 페르소나 묶음 (실리태번 데이터 가져오기 후 모호성 해소용) */
 export type DuplicatePersonaGroup = {
 	name: string,
@@ -2467,6 +2888,12 @@ export type EditMemoryNodeRequest_Deserialize = {
 	validUntilReal?: number | null,
 	validFromStory?: string | null,
 	validUntilStory?: string | null,
+	/**  진행 중·끝남 (M71, `update_validity`일 때 함께) */
+	eventStatus?: EventStatus | null,
+	/**  턴 기준 시작·끝·만료 (M75, `update_validity`일 때 함께) */
+	validFromSeq?: number | null,
+	validUntilSeq?: number | null,
+	expiresAtSeq?: number | null,
 };
 
 export type EditMemoryNodeRequest_Serialize = {
@@ -2483,6 +2910,12 @@ export type EditMemoryNodeRequest_Serialize = {
 	validUntilReal: number | null,
 	validFromStory: string | null,
 	validUntilStory: string | null,
+	/**  진행 중·끝남 (M71, `update_validity`일 때 함께) */
+	eventStatus: EventStatus | null,
+	/**  턴 기준 시작·끝·만료 (M75, `update_validity`일 때 함께) */
+	validFromSeq: number | null,
+	validUntilSeq: number | null,
+	expiresAtSeq: number | null,
 };
 
 /**  고친 메시지: 화면에 다시 그릴 줄 */
@@ -2517,9 +2950,56 @@ export type EmbeddingThresholds = {
 	tombstoneBlockMin: number | null,
 };
 
+/**  목표·규칙이 끝난 이유 */
+export type EndReason = "completed" | "failed" | "abandoned" | 
+/**  다른 메모에 흡수됨 (`into`) */
+"merged" | 
+/**  새 방식으로 바뀜 */
+"superseded" | 
+/**  장기기억으로 옮김 (M74, 밀려난 전환점) */
+"moved" | "other";
+
+/**  끝난 목표·규칙 (기억 탭에서 사유와 함께 보기용, 프롬프트에는 안 넣음) */
+export type EndedNote = EndedNote_Serialize | EndedNote_Deserialize;
+
+/**  끝난 목표·규칙 (기억 탭에서 사유와 함께 보기용, 프롬프트에는 안 넣음) */
+export type EndedNote_Deserialize = {
+	/**  끝나기 직전 모습 */
+	note: Note_Deserialize,
+	reason: EndReason,
+	into?: string | null,
+	/**  끝낸 메시지 */
+	messageId?: string | null,
+	endedAt: number,
+	/**  장기기억으로 옮겼으면 그 노드 (M74) */
+	memoryNodeId?: string | null,
+	/**  시작·끝 턴 (M75): 메모가 처음 남은 메시지와 끝낸 메시지의 seq */
+	startSeq?: number | null,
+	endSeq?: number | null,
+};
+
+/**  끝난 목표·규칙 (기억 탭에서 사유와 함께 보기용, 프롬프트에는 안 넣음) */
+export type EndedNote_Serialize = {
+	/**  끝나기 직전 모습 */
+	note: Note_Serialize,
+	reason: EndReason,
+	into: string | null,
+	/**  끝낸 메시지 */
+	messageId: string | null,
+	endedAt: number,
+	/**  장기기억으로 옮겼으면 그 노드 (M74) */
+	memoryNodeId: string | null,
+	/**  시작·끝 턴 (M75): 메모가 처음 남은 메시지와 끝낸 메시지의 seq */
+	startSeq: number | null,
+	endSeq: number | null,
+};
+
 export type ErrorCategory = "ARCHIVE" | "NOT_FOUND" | "VALIDATION" | "DATABASE" | "AI_PROVIDER" | "IO" | "WINDOW" | "GAME" | "INTERNAL";
 
 export type ErrorCode = "INTERNAL_ERROR" | "RESOURCE_NOT_FOUND" | "INVALID_INPUT" | "DATABASE_ERROR" | "DATABASE_LOCKED" | "AI_PROVIDER_ERROR" | "AI_PROVIDER_RATE_LIMIT" | "AI_PROVIDER_AUTH_FAILED" | "AI_PROVIDER_MODEL_NOT_FOUND" | "AI_PROVIDER_TIMEOUT" | "AI_PROVIDER_CONNECTION_FAILED" | "AI_REQUEST_CANCELLED" | "AI_CONTEXT_OVERFLOW" | "AI_FEATURE_UNSUPPORTED" | "AI_STRUCTURED_OUTPUT_INVALID" | "AI_OUTPUT_TRUNCATED" | "TASK_INVALID_TRANSITION" | "TASK_EXECUTOR_MISSING" | "TASK_CANCELLED" | "TASK_INTERRUPTED" | "BUDGET_EXCEEDED" | "GAME_INVALID_STATE" | "GAME_SCENE_NOT_FOUND" | "GAME_EVENT_FAILED" | "GAME_DATA_INVALID" | "GAME_NOT_OPENED" | "GAME_NO_SESSION" | "GAME_SESSION_CHANGED" | "GAME_ACTION_BLOCKED" | "ARCHIVE_INVALID" | "ARCHIVE_CORRUPTED" | "ARCHIVE_UNSAFE_PATH" | "IO_ERROR" | "WINDOW_ERROR";
+
+/**  기억의 진행 상태 (M71): 사건·약속 등이 아직 진행 중인가, 끝났는가 */
+export type EventStatus = "ongoing" | "done";
 
 export type FeatureSetting = {
 	feature: { [key in string]: boolean },
@@ -3636,15 +4116,6 @@ export type GraphRecallMeta_Serialize = {
 	tokens: number,
 };
 
-/**  도착한 쪽이 받은 넘어가기 요약 */
-export type Handoff = {
-	text: string,
-	/**  떠나온 쪽: "phone" / "chat" */
-	from: string,
-	/**  넘어온 시각 (ms) */
-	at: number,
-};
-
 /**  홈 화면: 보일 블록과 순서, 인사말, 내 글. 리소스를 쓰지 않는 화면이라 블록은 기본으로 보인다 */
 export type HomeSetting = HomeSetting_Serialize | HomeSetting_Deserialize;
 
@@ -3859,11 +4330,23 @@ export type LintSetting_Deserialize = {
 	/**  금지어 */
 	banned?: LintMode,
 	bannedWords?: string[],
-	/**  글자 수 범위 (표시만) */
+	/**  글자 수 범위 (레거시 필드 — 미사용) */
 	length?: LintMode,
 	/**  0 = 제한 없음 */
 	minChars?: number,
 	maxChars?: number,
+	/**  변형 따옴표(“ ” ‶ ″ ‘ ’ ′ 등)를 직선 따옴표(" ')로 통일 */
+	straightQuotes?: boolean,
+	/**  말줄임표(... / …… 등)를 …로 통일 */
+	normalizeEllipsis?: boolean,
+	/**  마크다운 기호 통일 (__→**, _→*, 목록 * / + → -, 구분선 → ---, ##제목 → ## 제목) */
+	normalizeMarkdown?: boolean,
+	/**  강조 기호 안쪽 공백 제거 (* 안녕 * → *안녕*, ** 굵게 ** → **굵게**) */
+	trimEmphasisSpaces?: boolean,
+	/**  줄 끝 공백 제거 및 3줄 이상 연속 빈 줄 축소 */
+	normalizeWhitespace?: boolean,
+	/**  본문에 섞인 추론 (M59): 끔 / 지우기 / 접기 */
+	reasoning?: ReasoningLint,
 };
 
 /**  메시지 linter 규칙 (요금 없이 앱 안에서 도는 것만 — 3-B-2). 글자 수 규칙은 표시만 할 수 있다 */
@@ -3879,11 +4362,50 @@ export type LintSetting_Serialize = {
 	/**  금지어 */
 	banned: LintMode,
 	bannedWords: string[],
-	/**  글자 수 범위 (표시만) */
+	/**  글자 수 범위 (레거시 필드 — 미사용) */
 	length: LintMode,
 	/**  0 = 제한 없음 */
 	minChars: number,
 	maxChars: number,
+	/**  변형 따옴표(“ ” ‶ ″ ‘ ’ ′ 등)를 직선 따옴표(" ')로 통일 */
+	straightQuotes: boolean,
+	/**  말줄임표(... / …… 등)를 …로 통일 */
+	normalizeEllipsis: boolean,
+	/**  마크다운 기호 통일 (__→**, _→*, 목록 * / + → -, 구분선 → ---, ##제목 → ## 제목) */
+	normalizeMarkdown: boolean,
+	/**  강조 기호 안쪽 공백 제거 (* 안녕 * → *안녕*, ** 굵게 ** → **굵게**) */
+	trimEmphasisSpaces: boolean,
+	/**  줄 끝 공백 제거 및 3줄 이상 연속 빈 줄 축소 */
+	normalizeWhitespace: boolean,
+	/**  본문에 섞인 추론 (M59): 끔 / 지우기 / 접기 */
+	reasoning: ReasoningLint,
+};
+
+/**  지금 살아 있는 메모 한 개와 그 자리 */
+export type LiveNote = LiveNote_Serialize | LiveNote_Deserialize;
+
+/**  지금 살아 있는 메모 한 개와 그 자리 */
+export type LiveNote_Deserialize = {
+	note: Note_Deserialize,
+	/**  남긴 메시지 (직접 쓴 메모는 None) */
+	messageId?: string | null,
+	/**  남긴 메시지의 seq (직접 쓴 메모는 `anchorSeq`) */
+	seq?: number | null,
+	/**  직접 쓴 메모의 차례 (`manualNotes` 배열 자리) */
+	order?: number | null,
+	pinned: boolean,
+};
+
+/**  지금 살아 있는 메모 한 개와 그 자리 */
+export type LiveNote_Serialize = {
+	note: Note_Serialize,
+	/**  남긴 메시지 (직접 쓴 메모는 None) */
+	messageId: string | null,
+	/**  남긴 메시지의 seq (직접 쓴 메모는 `anchorSeq`) */
+	seq: number | null,
+	/**  직접 쓴 메모의 차례 (`manualNotes` 배열 자리) */
+	order: number | null,
+	pinned: boolean,
 };
 
 /**  온디바이스 로컬 모델 정밀도/양자화 포맷 (`Fp16`은 EmbeddingGemma NaN 방지 정책으로 금지) */
@@ -3936,7 +4458,6 @@ export type ManualMemoryNodeInput = ManualMemoryNodeInput_Serialize | ManualMemo
 
 export type ManualMemoryNodeInput_Deserialize = {
 	conversationId: string,
-	frame: MemoryFrame,
 	type: MemoryType,
 	subjectType?: MemorySubjectType | null,
 	content: string,
@@ -3948,11 +4469,15 @@ export type ManualMemoryNodeInput_Deserialize = {
 	validUntilReal?: number | null,
 	validFromStory?: string | null,
 	validUntilStory?: string | null,
+	/**  진행 중·끝남 (M71) */
+	eventStatus?: EventStatus | null,
+	/**  턴 기준 시작·끝 (M75) */
+	validFromSeq?: number | null,
+	validUntilSeq?: number | null,
 };
 
 export type ManualMemoryNodeInput_Serialize = {
 	conversationId: string,
-	frame: MemoryFrame,
 	type: MemoryType,
 	subjectType: MemorySubjectType | null,
 	content: string,
@@ -3964,6 +4489,11 @@ export type ManualMemoryNodeInput_Serialize = {
 	validUntilReal: number | null,
 	validFromStory: string | null,
 	validUntilStory: string | null,
+	/**  진행 중·끝남 (M71) */
+	eventStatus: EventStatus | null,
+	/**  턴 기준 시작·끝 (M75) */
+	validFromSeq: number | null,
+	validUntilSeq: number | null,
 };
 
 /**  시메지 행동별 가중치(빈도) */
@@ -4179,10 +4709,6 @@ export type MemoryGraphSetting_Deserialize = {
 	confirmTail?: number,
 	/**  백그라운드 자동 추출 스위치 (기본 꺼짐) */
 	autoExtract?: boolean,
-	/**  중요 기억 자동 승격 스위치 (기본 꺼짐 — 기본은 사용자 승인 대기 candidate) */
-	autoPromote?: boolean,
-	/**  원본 메시지 삭제 시 유일 근거·자동 추출·비잠금·비핀 노드도 함께 tombstone (기본 꺼짐) */
-	autoDeleteOnSourceDelete?: boolean,
 	/**  모델·언어별 임베딩 임계값 프로필 */
 	thresholds?: EmbeddingThresholds,
 	/**  임베딩·추출 실행 모드 (로컬만 / 외부 API만 / 로컬 임베딩+외부 추출, 5-P-6) */
@@ -4191,10 +4717,12 @@ export type MemoryGraphSetting_Deserialize = {
 	localEmbed?: LocalEmbedConfig_Deserialize,
 	/**  요약 주기 N: 확정됐고 요약 안 된 메시지가 이만큼 쌓이면 자동 요약·추출 (4..=50, 기본 10) */
 	summaryEvery?: number,
-	/**  요약됐어도 프롬프트에 원문으로 남기는 최근 메시지 수 K (기본 20) */
-	keepRawMessages?: number,
 	/**  회상 노드에 근거 원문 인용을 붙이는 범위 */
 	recallQuotes?: RecallQuoteMode,
+	/**  요약된 뒤에도 원문으로 남길 최근 메시지 수 (M81, 0..=40, 기본 8). 요약이 막 돈 직후에도 직전 장면의 말투·감정선이 원문으로 남는다 */
+	keepRawMessages?: number,
+	/**  줄거리 블록 아래에 지금 유효한 장소·물건 기억을 '지금 상태'로 붙이기 (M86, 기본 꺼짐) */
+	stateSnapshot?: boolean,
 };
 
 /**  구조화 기억 그래프 설정 (5-P, ADR-042). API·자동 추출 스위치는 기기 전용. */
@@ -4209,10 +4737,6 @@ export type MemoryGraphSetting_Serialize = {
 	confirmTail: number,
 	/**  백그라운드 자동 추출 스위치 (기본 꺼짐) */
 	autoExtract: boolean,
-	/**  중요 기억 자동 승격 스위치 (기본 꺼짐 — 기본은 사용자 승인 대기 candidate) */
-	autoPromote: boolean,
-	/**  원본 메시지 삭제 시 유일 근거·자동 추출·비잠금·비핀 노드도 함께 tombstone (기본 꺼짐) */
-	autoDeleteOnSourceDelete: boolean,
 	/**  모델·언어별 임베딩 임계값 프로필 */
 	thresholds: EmbeddingThresholds,
 	/**  임베딩·추출 실행 모드 (로컬만 / 외부 API만 / 로컬 임베딩+외부 추출, 5-P-6) */
@@ -4221,10 +4745,12 @@ export type MemoryGraphSetting_Serialize = {
 	localEmbed: LocalEmbedConfig_Serialize,
 	/**  요약 주기 N: 확정됐고 요약 안 된 메시지가 이만큼 쌓이면 자동 요약·추출 (4..=50, 기본 10) */
 	summaryEvery: number,
-	/**  요약됐어도 프롬프트에 원문으로 남기는 최근 메시지 수 K (기본 20) */
-	keepRawMessages: number,
 	/**  회상 노드에 근거 원문 인용을 붙이는 범위 */
 	recallQuotes: RecallQuoteMode,
+	/**  요약된 뒤에도 원문으로 남길 최근 메시지 수 (M81, 0..=40, 기본 8). 요약이 막 돈 직후에도 직전 장면의 말투·감정선이 원문으로 남는다 */
+	keepRawMessages: number,
+	/**  줄거리 블록 아래에 지금 유효한 장소·물건 기억을 '지금 상태'로 붙이기 (M86, 기본 꺼짐) */
+	stateSnapshot: boolean,
 };
 
 /**  메모리 플러그인 동작 방식: 간단(대화 요약) / 고급(기억 그래프 + 조각 요약 + 뜻 검색) */
@@ -4302,6 +4828,12 @@ export type MemoryNode_Deserialize = {
 	validFromStory?: string | null,
 	validUntilStory?: string | null,
 	expiresAtReal?: number | null,
+	/**  턴 기준 시작·끝·만료 (M75): 기억이 속한 대화의 메시지 seq (게임은 세션 진행 seq). 이야기 기억의 시간은 이것으로 잰다 */
+	validFromSeq?: number | null,
+	validUntilSeq?: number | null,
+	expiresAtSeq?: number | null,
+	/**  진행 중·끝남 (M71, 없으면 상태 없음) */
+	eventStatus?: EventStatus | null,
 	decay: number | null,
 	pinned: boolean,
 	locked: boolean,
@@ -4345,6 +4877,12 @@ export type MemoryNode_Serialize = {
 	validFromStory: string | null,
 	validUntilStory: string | null,
 	expiresAtReal: number | null,
+	/**  턴 기준 시작·끝·만료 (M75): 기억이 속한 대화의 메시지 seq (게임은 세션 진행 seq). 이야기 기억의 시간은 이것으로 잰다 */
+	validFromSeq: number | null,
+	validUntilSeq: number | null,
+	expiresAtSeq: number | null,
+	/**  진행 중·끝남 (M71, 없으면 상태 없음) */
+	eventStatus: EventStatus | null,
 	decay: number | null,
 	pinned: boolean,
 	locked: boolean,
@@ -4442,7 +4980,7 @@ export type MemorySetting_Deserialize = {
 	recallTopK?: number,
 	/**  어디서 찾나: "conversation"(이 대화) / "character"(같은 캐릭터의 대화) / "all"(전체) */
 	recallScope?: string,
-	/**  요약·기억 글을 쓸 언어 (예: "Korean", "English"). 비우면 대화와 같은 언어 */
+	/**  요약·기억 글을 쓸 언어 (`app_prompts::SUMMARY_LANGUAGES` 중 하나). 비우거나 목록 밖이면 대화와 같은 언어 */
 	summaryLanguage?: string,
 	/**  요약·기억 추출 요청에 캐릭터 설명을 함께 보낼지 (입력 토큰이 늘어 기본 꺼짐) */
 	summarySendCharacter?: boolean,
@@ -4454,6 +4992,14 @@ export type MemorySetting_Deserialize = {
 	profileUpdate?: boolean,
 	/**  대화별 프로필을 원본 설명 자리에 바꿔 넣을지 (끄면 대화 기록 바로 앞 블록 — 캐시 유지) */
 	profileReplace?: boolean,
+	/**  AI 메모 (M49): 답변을 쓰는 AI가 전환점·목표·규칙에서만 `<note>`를 남긴다. 추가 호출 없음, 기본 꺼짐. 일반 대화만 */
+	aiNotes?: boolean,
+	/**  챕터 자동 나누기 (M53): 요약할 때 같은 호출에서 장면이 바뀐 곳과 챕터 제목을 받아 메시지에 붙임. 기본 꺼짐 */
+	autoChapters?: boolean,
+	/**  관계도 스냅샷 (M60): 고급 기억의 조각 요약과 같은 호출에서 그 시점의 인물 관계도를 받아 조각에 붙임. 기본 꺼짐 */
+	relationSnapshots?: boolean,
+	/**  요약·기억 추출 호출 한 번의 출력 토큰 상한 (길면 잘려서 사용자가 늘릴 수 있게). 대화별 프로필을 받으면 그만큼 더한다 */
+	summaryOutputTokens?: number,
 };
 
 /**  메모리 플러그인 공통·임베딩 검색 설정. API 프로필·모델·방식은 기기마다 다르므로 통째로 기기 전용 */
@@ -4479,7 +5025,7 @@ export type MemorySetting_Serialize = {
 	recallTopK: number,
 	/**  어디서 찾나: "conversation"(이 대화) / "character"(같은 캐릭터의 대화) / "all"(전체) */
 	recallScope: string,
-	/**  요약·기억 글을 쓸 언어 (예: "Korean", "English"). 비우면 대화와 같은 언어 */
+	/**  요약·기억 글을 쓸 언어 (`app_prompts::SUMMARY_LANGUAGES` 중 하나). 비우거나 목록 밖이면 대화와 같은 언어 */
 	summaryLanguage: string,
 	/**  요약·기억 추출 요청에 캐릭터 설명을 함께 보낼지 (입력 토큰이 늘어 기본 꺼짐) */
 	summarySendCharacter: boolean,
@@ -4491,6 +5037,14 @@ export type MemorySetting_Serialize = {
 	profileUpdate: boolean,
 	/**  대화별 프로필을 원본 설명 자리에 바꿔 넣을지 (끄면 대화 기록 바로 앞 블록 — 캐시 유지) */
 	profileReplace: boolean,
+	/**  AI 메모 (M49): 답변을 쓰는 AI가 전환점·목표·규칙에서만 `<note>`를 남긴다. 추가 호출 없음, 기본 꺼짐. 일반 대화만 */
+	aiNotes: boolean,
+	/**  챕터 자동 나누기 (M53): 요약할 때 같은 호출에서 장면이 바뀐 곳과 챕터 제목을 받아 메시지에 붙임. 기본 꺼짐 */
+	autoChapters: boolean,
+	/**  관계도 스냅샷 (M60): 고급 기억의 조각 요약과 같은 호출에서 그 시점의 인물 관계도를 받아 조각에 붙임. 기본 꺼짐 */
+	relationSnapshots: boolean,
+	/**  요약·기억 추출 호출 한 번의 출력 토큰 상한 (길면 잘려서 사용자가 늘릴 수 있게). 대화별 프로필을 받으면 그만큼 더한다 */
+	summaryOutputTokens: number,
 };
 
 export type MemoryStatus = {
@@ -4547,6 +5101,13 @@ export type MergedDevice_Serialize = {
 };
 
 export type Message = Message_Serialize | Message_Deserialize;
+
+/**  대화 목록 검색 `mes:글`에 걸린 메시지 하나 (`snippet`: 걸린 곳 앞뒤 조금) */
+export type MessageHit = {
+	conversationId: string,
+	messageId: string,
+	snippet: string,
+};
 
 export type MessageInput = MessageInput_Serialize | MessageInput_Deserialize;
 
@@ -4779,6 +5340,55 @@ export type NodeLifecycle = "active" | "superseded" | "tombstoned";
 
 export type NodeOrigin = "auto" | "user";
 
+/**  메모 하나. AI 메시지 meta `memoryNotes`와 대화 meta `manualNotes`의 항목. `done`이 있으면 그 식별자를 끝내는 기록(글 없음) */
+export type Note = Note_Serialize | Note_Deserialize;
+
+export type NoteKind = 
+/**  이야기·관계의 전환점, 동기·결심의 변화 (사건이라 쌓인다) */
+"turn" | 
+/**  지금 쫓는 목표 (상태라 같은 식별자는 대신한다) */
+"goal" | 
+/**  앞으로 지킬 방식·규칙 (상태라 같은 식별자는 대신한다) */
+"rule";
+
+export type NoteSource = "ai" | "user";
+
+/**  메모 하나. AI 메시지 meta `memoryNotes`와 대화 meta `manualNotes`의 항목. `done`이 있으면 그 식별자를 끝내는 기록(글 없음) */
+export type Note_Deserialize = {
+	id: string,
+	kind: NoteKind,
+	key: string,
+	text?: string,
+	source: NoteSource,
+	createdAt: number,
+	updatedAt: number,
+	done?: EndReason | null,
+	/**  흡수한 메모의 키 (`done = merged`) */
+	into?: string | null,
+	/**  직접 쓴 메모: 쓸 때 마지막 메시지의 seq (그 메시지 뒤에 끼우고, 분기는 이것으로 자른다) */
+	anchorSeq?: number | null,
+	/**  사용자가 고쳤나 */
+	edited?: boolean,
+};
+
+/**  메모 하나. AI 메시지 meta `memoryNotes`와 대화 meta `manualNotes`의 항목. `done`이 있으면 그 식별자를 끝내는 기록(글 없음) */
+export type Note_Serialize = {
+	id: string,
+	kind: NoteKind,
+	key: string,
+	text: string,
+	source: NoteSource,
+	createdAt: number,
+	updatedAt: number,
+	done?: EndReason,
+	/**  흡수한 메모의 키 (`done = merged`) */
+	into?: string,
+	/**  직접 쓴 메모: 쓸 때 마지막 메시지의 seq (그 메시지 뒤에 끼우고, 분기는 이것으로 자른다) */
+	anchorSeq?: number,
+	/**  사용자가 고쳤나 */
+	edited?: boolean,
+};
+
 /**  알림 종류별 켬/끔 (5-C-5). 기본은 모두 켬 (전에 하던 그대로) */
 export type NotifyKinds = NotifyKinds_Serialize | NotifyKinds_Deserialize;
 
@@ -4804,6 +5414,21 @@ export type NotifyKinds_Serialize = {
 	failure: boolean,
 	/**  동기화 완료 */
 	sync: boolean,
+};
+
+/**  알림을 누르면 열 곳 (M73): 대화(일반·폰) 또는 게임. 둘 다 없으면 앱만 앞으로 */
+export type NotifyOpen = NotifyOpen_Serialize | NotifyOpen_Deserialize;
+
+/**  알림을 누르면 열 곳 (M73): 대화(일반·폰) 또는 게임. 둘 다 없으면 앱만 앞으로 */
+export type NotifyOpen_Deserialize = {
+	convId?: string | null,
+	game: boolean,
+};
+
+/**  알림을 누르면 열 곳 (M73): 대화(일반·폰) 또는 게임. 둘 다 없으면 앱만 앞으로 */
+export type NotifyOpen_Serialize = {
+	convId: string | null,
+	game: boolean,
 };
 
 /**  알림 소리 방식 */
@@ -5059,6 +5684,46 @@ export type PanicEntry_Serialize = {
 	location: string | null,
 };
 
+/**  종류와 세기 한 쌍 (캐릭터별 값이 기본값을 덮는다) */
+export type ParticleChoice = ParticleChoice_Serialize | ParticleChoice_Deserialize;
+
+/**  종류와 세기 한 쌍 (캐릭터별 값이 기본값을 덮는다) */
+export type ParticleChoice_Deserialize = {
+	kind?: ParticleKind,
+	intensity?: ParticleIntensity,
+};
+
+/**  종류와 세기 한 쌍 (캐릭터별 값이 기본값을 덮는다) */
+export type ParticleChoice_Serialize = {
+	kind: ParticleKind,
+	intensity: ParticleIntensity,
+};
+
+/**  파티클 세기 */
+export type ParticleIntensity = "light" | "normal" | "heavy";
+
+/**  파티클 종류 (`season`은 날짜만 보고 화면이 고른다 — 실제 날씨는 쓰지 않음) */
+export type ParticleKind = "off" | "season" | "rain" | "snow" | "petals" | "leaves" | "fireflies" | "meteors";
+
+/**  파티클 설정. 기본은 꺼짐 */
+export type ParticleSetting = ParticleSetting_Serialize | ParticleSetting_Deserialize;
+
+/**  파티클 설정. 기본은 꺼짐 */
+export type ParticleSetting_Deserialize = {
+	/**  모든 캐릭터의 기본값 */
+	default?: ParticleChoice_Deserialize,
+	/**  캐릭터 id별로 따로 고른 값 */
+	byCharacter?: { [key in string]: ParticleChoice_Deserialize },
+};
+
+/**  파티클 설정. 기본은 꺼짐 */
+export type ParticleSetting_Serialize = {
+	/**  모든 캐릭터의 기본값 */
+	default: ParticleChoice_Serialize,
+	/**  캐릭터 id별로 따로 고른 값 */
+	byCharacter: { [key in string]: ParticleChoice_Serialize },
+};
+
 /**  아직 보이지 않은 미리 쓴 선톡 (5-A-6-6): 화면의 "예약됨" */
 export type PendingProactive = PendingProactive_Serialize | PendingProactive_Deserialize;
 
@@ -5180,6 +5845,55 @@ export type PhoneContact_Serialize = {
 	lastProactiveAt: number | null,
 };
 
+export type PhoneDataSummary = PhoneDataSummary_Serialize | PhoneDataSummary_Deserialize;
+
+export type PhoneDataSummary_Deserialize = {
+	chats: number,
+	messages: number,
+	posts: number,
+	contacts: number,
+	/**  같은 상대와의 대화가 이미 있거나 상대가 없어 건너뛴 대화 */
+	skipped: number,
+	/**  불러온 화면 설정 (전체 불러오기만) */
+	prefs?: Value | null,
+};
+
+export type PhoneDataSummary_Serialize = {
+	chats: number,
+	messages: number,
+	posts: number,
+	contacts: number,
+	/**  같은 상대와의 대화가 이미 있거나 상대가 없어 건너뛴 대화 */
+	skipped: number,
+	/**  불러온 화면 설정 (전체 불러오기만) */
+	prefs: Value | null,
+};
+
+/**  폰 단체 채팅방의 멤버 (M68): "character"(캐릭터) | "cast"(대화방 폰의 출연진) */
+export type PhoneGroupMember = {
+	kind: string,
+	id: string,
+};
+
+/**  새 폰 대화방에 처음 넣을 값. 이미 있는 대화방은 바뀌지 않는다 */
+export type PhoneRoomDefaults = PhoneRoomDefaults_Serialize | PhoneRoomDefaults_Deserialize;
+
+/**  새 폰 대화방에 처음 넣을 값. 이미 있는 대화방은 바뀌지 않는다 */
+export type PhoneRoomDefaults_Deserialize = {
+	/**  배경화면 (대화방 meta.phoneWallpaper와 같은 값. 비우면 없음) */
+	wallpaper?: string | null,
+	/**  쓸 이모티콘 팩 이름 (대화방 meta.phoneStickerPacks. None이면 모든 팩) */
+	stickerPacks?: string[] | null,
+};
+
+/**  새 폰 대화방에 처음 넣을 값. 이미 있는 대화방은 바뀌지 않는다 */
+export type PhoneRoomDefaults_Serialize = {
+	/**  배경화면 (대화방 meta.phoneWallpaper와 같은 값. 비우면 없음) */
+	wallpaper: string | null,
+	/**  쓸 이모티콘 팩 이름 (대화방 meta.phoneStickerPacks. None이면 모든 팩) */
+	stickerPacks: string[] | null,
+};
+
 /**  캐릭터의 지금 스케줄 상태 (폰 시계 기준). 스케줄이 없는 캐릭터는 None (5-A-3) */
 export type PhoneScheduleStatus = PhoneScheduleStatus_Serialize | PhoneScheduleStatus_Deserialize;
 
@@ -5214,14 +5928,16 @@ export type PhoneSetting_Deserialize = {
 	linkRecent?: number,
 	/**  폰 ↔ 대화 연결: 그 메시지들이 쓸 수 있는 프리셋 컨텍스트의 몫(%) — 넘치면 오래된 것부터 뺌 */
 	linkBudgetPercent?: number,
-	/**  답장 반응 (ADR-038 ②): 늦게 오는 답·읽음 "1"·읽씹·이모지 반응. 기본 꺼짐 */
-	replyLife?: boolean,
-	/**  선톡 (ADR-038 ②): 연락처마다 "먼저 연락"을 켠 캐릭터가 먼저 말을 검. 기본 꺼짐 (보낼 때마다 요금) */
+	/**  선톡은 기본 켜짐. 개별 상대의 "먼저 연락"은 별도로 켜야 한다. */
 	proactive?: boolean,
 	/**  앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐 */
 	proactiveBackground?: boolean,
-	/**  AI가 넘어가기 제안 (5-M-6-3): 장면이 폰/만남으로 넘어갈 때 응답 끝 태그 → 말풍선 아래 단추. 기본 꺼짐 (응답마다 지시 토큰) */
-	switchOffer?: boolean,
+	/**  SNS ↔ 메신저 기억 나누기 (M48-12): 메신저 답장에 상대의 최근 SNS 활동, SNS 새로고침에 계정별 최근 메신저 대화. 기본 꺼짐 (보내는 글이 늘어남) */
+	snsLink?: boolean,
+	/**  AI가 채팅방에 초대 (`<invite>이름</invite>`): 캐릭터·폰 주인(나간 방)을 부를 수 있음. 기본 꺼짐 */
+	aiInvite?: boolean,
+	/**  메신저 설정: 새 대화방의 기본 배경화면·이모티콘 (폰 주인마다, 키는 "persona:<id>" / "character:<id>") */
+	roomDefaults?: { [key in string]: PhoneRoomDefaults_Deserialize },
 };
 
 /**  폰 대화의 기본 API·프리셋 (대화에 따로 고르지 않았을 때. 비우면 앱 기본값) */
@@ -5240,14 +5956,16 @@ export type PhoneSetting_Serialize = {
 	linkRecent: number,
 	/**  폰 ↔ 대화 연결: 그 메시지들이 쓸 수 있는 프리셋 컨텍스트의 몫(%) — 넘치면 오래된 것부터 뺌 */
 	linkBudgetPercent: number,
-	/**  답장 반응 (ADR-038 ②): 늦게 오는 답·읽음 "1"·읽씹·이모지 반응. 기본 꺼짐 */
-	replyLife: boolean,
-	/**  선톡 (ADR-038 ②): 연락처마다 "먼저 연락"을 켠 캐릭터가 먼저 말을 검. 기본 꺼짐 (보낼 때마다 요금) */
+	/**  선톡은 기본 켜짐. 개별 상대의 "먼저 연락"은 별도로 켜야 한다. */
 	proactive: boolean,
 	/**  앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐 */
 	proactiveBackground: boolean,
-	/**  AI가 넘어가기 제안 (5-M-6-3): 장면이 폰/만남으로 넘어갈 때 응답 끝 태그 → 말풍선 아래 단추. 기본 꺼짐 (응답마다 지시 토큰) */
-	switchOffer: boolean,
+	/**  SNS ↔ 메신저 기억 나누기 (M48-12): 메신저 답장에 상대의 최근 SNS 활동, SNS 새로고침에 계정별 최근 메신저 대화. 기본 꺼짐 (보내는 글이 늘어남) */
+	snsLink: boolean,
+	/**  AI가 채팅방에 초대 (`<invite>이름</invite>`): 캐릭터·폰 주인(나간 방)을 부를 수 있음. 기본 꺼짐 */
+	aiInvite: boolean,
+	/**  메신저 설정: 새 대화방의 기본 배경화면·이모티콘 (폰 주인마다, 키는 "persona:<id>" / "character:<id>") */
+	roomDefaults: { [key in string]: PhoneRoomDefaults_Serialize },
 };
 
 export type Playlist = Playlist_Serialize | Playlist_Deserialize;
@@ -5946,6 +6664,13 @@ export type QuotaLine = {
 	value: string,
 };
 
+/**  응답 본문에 섞여 나온 추론(`<think>`·`<thinking>`·`<reasoning>`, 여는 태그 없이 앞에서 `</think>`로 끝나는 글) 처리 (M59) */
+export type ReasoningLint = "off" | 
+/**  지운다 */
+"remove" | 
+/**  `<think>…</think>`로 감싸 화면에서 접어 보인다 (AI에는 보내지 않음) */
+"fold";
+
 /**  응답 meta.info.memoryRecall에 남기는 기록 (chunk 글은 저장하지 않는다) */
 export type RecallMeta = RecallMeta_Serialize | RecallMeta_Deserialize;
 
@@ -6085,6 +6810,15 @@ export type RegexTarget =
 /**  화면 표시에서만 바꿈 */
 "display";
 
+/**  관계 선 하나 (`from` → `to`) */
+export type Relation = {
+	from: string,
+	to: string,
+	label: string,
+	/**  positive / negative / neutral / mixed */
+	tone: string,
+};
+
 export type RemoveAssetReport = {
 	deleted: boolean,
 	/**  지우기 전에 이 에셋을 쓰고 있던 곳 (force로 지웠을 때만 비어 있지 않다) */
@@ -6208,6 +6942,40 @@ export type RewriteSetting_Serialize = {
 	stuck: boolean,
 };
 
+/**  대화방의 다인봇 상태: 켜진 출연진이 있으면 다인봇 (스위치 없음, M48-3) */
+export type RoomCast = RoomCast_Serialize | RoomCast_Deserialize;
+
+/**  대화방에서 보이는 출연진: 어디서 왔는지와 대화방에서 끈 것인지 */
+export type RoomCastMember = RoomCastMember_Serialize | RoomCastMember_Deserialize;
+
+/**  대화방에서 보이는 출연진: 어디서 왔는지와 대화방에서 끈 것인지 */
+export type RoomCastMember_Deserialize = {
+	/**  캐릭터 출연진인데 이 대화방에서 끔 */
+	offHere: boolean,
+} & CastMember_Deserialize;
+
+/**  대화방에서 보이는 출연진: 어디서 왔는지와 대화방에서 끈 것인지 */
+export type RoomCastMember_Serialize = {
+	/**  캐릭터 출연진인데 이 대화방에서 끔 */
+	offHere: boolean,
+} & CastMember_Serialize;
+
+/**  대화방의 다인봇 상태: 켜진 출연진이 있으면 다인봇 (스위치 없음, M48-3) */
+export type RoomCast_Deserialize = {
+	/**  실제로 다인봇 지시를 보내는지 (나오는 출연진이 있음) */
+	enabled: boolean,
+	/**  캐릭터 출연진 다음 대화방 출연진 */
+	members: RoomCastMember_Deserialize[],
+};
+
+/**  대화방의 다인봇 상태: 켜진 출연진이 있으면 다인봇 (스위치 없음, M48-3) */
+export type RoomCast_Serialize = {
+	/**  실제로 다인봇 지시를 보내는지 (나오는 출연진이 있음) */
+	enabled: boolean,
+	/**  캐릭터 출연진 다음 대화방 출연진 */
+	members: RoomCastMember_Serialize[],
+};
+
 /**  작업을 누가 시작했나. 비용이 드는 작업은 항상 실행 주체가 분명해야 한다 (CLAUDE.md 원칙) */
 export type RunBy = 
 /**  사용자가 누른 버튼·전송 */
@@ -6259,6 +7027,8 @@ export type ScheduleSetting_Deserialize = {
 	aiEdit?: boolean,
 	/**  대화 중 AI가 약속을 기록 (5-O-6-3, ADR-041 ⑥): 약속을 정하면 응답 끝 태그. 기본 꺼짐 (응답마다 지시 토큰) */
 	aiAppointments?: boolean,
+	/**  AI 일과 만들기(혼자·출연진 단체)의 출력 한도 토큰. 단체 일과는 길어서 기본 20000 */
+	genMaxTokens?: number,
 };
 
 /**  스케줄 플러그인 옵션 */
@@ -6267,6 +7037,8 @@ export type ScheduleSetting_Serialize = {
 	aiEdit: boolean,
 	/**  대화 중 AI가 약속을 기록 (5-O-6-3, ADR-041 ⑥): 약속을 정하면 응답 끝 태그. 기본 꺼짐 (응답마다 지시 토큰) */
 	aiAppointments: boolean,
+	/**  AI 일과 만들기(혼자·출연진 단체)의 출력 한도 토큰. 단체 일과는 길어서 기본 20000 */
+	genMaxTokens: number,
 };
 
 export type ScheduleSlot = ScheduleSlot_Serialize | ScheduleSlot_Deserialize;
@@ -6487,6 +7259,8 @@ export type SnsPostInput_Deserialize = {
 	meta?: Value | null,
 	/**  없으면 지금 (고칠 때는 원래 시각을 둔다) */
 	createdAt?: number | null,
+	/**  대화방 폰 피드면 그 대화방 (전역 폰은 비움). 고칠 때는 바뀌지 않는다 */
+	hostConversationId?: string | null,
 };
 
 export type SnsPostInput_Serialize = {
@@ -6508,6 +7282,8 @@ export type SnsPostInput_Serialize = {
 	meta: Value | null,
 	/**  없으면 지금 (고칠 때는 원래 시각을 둔다) */
 	createdAt: number | null,
+	/**  대화방 폰 피드면 그 대화방 (전역 폰은 비움). 고칠 때는 바뀌지 않는다 */
+	hostConversationId: string | null,
 };
 
 export type SnsPost_Deserialize = {
@@ -6529,6 +7305,8 @@ export type SnsPost_Deserialize = {
 	meta?: Value | null,
 	createdAt: number,
 	updatedAt: number,
+	/**  대화방 폰 피드면 그 대화방 (전역 폰 피드는 None) */
+	hostConversationId?: string | null,
 	/**  오래된 것부터 */
 	comments: SnsComment_Deserialize[],
 };
@@ -6552,6 +7330,8 @@ export type SnsPost_Serialize = {
 	meta: Value | null,
 	createdAt: number,
 	updatedAt: number,
+	/**  대화방 폰 피드면 그 대화방 (전역 폰 피드는 None) */
+	hostConversationId: string | null,
 	/**  오래된 것부터 */
 	comments: SnsComment_Serialize[],
 };
@@ -6562,7 +7342,6 @@ export type SnsPreview = SnsPreview_Serialize | SnsPreview_Deserialize;
 /**  보낼 내용 미리 보기 (5-M-9·5-M-12): 새로고침이 보낼 프롬프트 그대로 — AI 호출 없음 */
 export type SnsPreview_Deserialize = {
 	messages: SnsPromptItem_Deserialize[],
-	used: SnsSource[],
 	/**  프롬프트의 대략의 토큰 수 */
 	tokens: number,
 	/**  응답 몫 (프리셋) */
@@ -6573,7 +7352,6 @@ export type SnsPreview_Deserialize = {
 /**  보낼 내용 미리 보기 (5-M-9·5-M-12): 새로고침이 보낼 프롬프트 그대로 — AI 호출 없음 */
 export type SnsPreview_Serialize = {
 	messages: SnsPromptItem_Serialize[],
-	used: SnsSource[],
 	/**  프롬프트의 대략의 토큰 수 */
 	tokens: number,
 	/**  응답 몫 (프리셋) */
@@ -6600,21 +7378,6 @@ export type SnsPromptItem_Serialize = {
 	source: string | null,
 };
 
-/**  새로고침 결과: 새 게시물(새것부터)과 실제로 넣은 대화 */
-export type SnsRefresh = SnsRefresh_Serialize | SnsRefresh_Deserialize;
-
-/**  새로고침 결과: 새 게시물(새것부터)과 실제로 넣은 대화 */
-export type SnsRefresh_Deserialize = {
-	posts: SnsPost_Deserialize[],
-	used: SnsSource[],
-};
-
-/**  새로고침 결과: 새 게시물(새것부터)과 실제로 넣은 대화 */
-export type SnsRefresh_Serialize = {
-	posts: SnsPost_Serialize[],
-	used: SnsSource[],
-};
-
 /**  폰 SNS 옵션 */
 export type SnsSetting = SnsSetting_Serialize | SnsSetting_Deserialize;
 
@@ -6626,6 +7389,10 @@ export type SnsSetting_Deserialize = {
 	drawAll?: boolean,
 	/**  새로고침·답글·반응을 조립할 프리셋 (5-M-11). 비우면 기본 SNS 프리셋 `sns` */
 	presetId?: string | null,
+	/**  SNS(SNS·X·인터넷)에 쓸 API (M47-3). 비우면 폰 대화와 같은 API */
+	apiProfileId?: string | null,
+	/**  SNS 모델 (비우면 그 API의 기본 모델). API를 정했을 때만 쓴다 */
+	model?: string,
 };
 
 /**  폰 SNS 옵션 */
@@ -6636,16 +7403,10 @@ export type SnsSetting_Serialize = {
 	drawAll: boolean,
 	/**  새로고침·답글·반응을 조립할 프리셋 (5-M-11). 비우면 기본 SNS 프리셋 `sns` */
 	presetId: string | null,
-};
-
-/**  프롬프트에 넣을 수 있는 대화 하나 (화면의 칩) */
-export type SnsSource = {
-	conversationId: string,
-	/**  "phone" (폰 대화) / "chat" (이어진 일반 대화) */
-	kind: string,
-	title: string,
-	characterId: string,
-	characterName: string,
+	/**  SNS(SNS·X·인터넷)에 쓸 API (M47-3). 비우면 폰 대화와 같은 API */
+	apiProfileId: string | null,
+	/**  SNS 모델 (비우면 그 API의 기본 모델). API를 정했을 때만 쓴다 */
+	model: string,
 };
 
 /**  다형 원본 참조 (`memory_node_sources`의 종류별 필수/미사용 컬럼 제약과 일치) */
@@ -6772,6 +7533,12 @@ export type SummaryChunk_Deserialize = {
 	prevRollup?: string | null,
 	stale: boolean,
 	createdAt: number,
+	/**  조각을 마지막으로 바꾼 시각 (M90) */
+	updatedAt: number,
+	/**  롤업을 쓴 시각 (M90, 롤업이 낡았는지 보는 데 씀) */
+	rollupAt: number,
+	/**  이 조각 끝 시점의 관계도 (M60). 받지 않았으면 None */
+	relations?: Relation[] | null,
 };
 
 export type SummaryChunk_Serialize = {
@@ -6787,6 +7554,12 @@ export type SummaryChunk_Serialize = {
 	prevRollup: string | null,
 	stale: boolean,
 	createdAt: number,
+	/**  조각을 마지막으로 바꾼 시각 (M90) */
+	updatedAt: number,
+	/**  롤업을 쓴 시각 (M90, 롤업이 낡았는지 보는 데 씀) */
+	rollupAt: number,
+	/**  이 조각 끝 시점의 관계도 (M60). 받지 않았으면 None */
+	relations: Relation[] | null,
 };
 
 export type SummaryFailure = {
@@ -6836,6 +7609,10 @@ export type SummaryRunReport = {
 	/**  요약 칸이 비어 조각을 저장하지 못한 수 (원문은 그대로 남음) */
 	summaryMissing: number,
 	cancelled: boolean,
+	/**  새로 붙인 챕터 수 (M53) */
+	chaptersAdded: number,
+	/**  프로필을 따로 고쳐 쓴 수 (M82) */
+	profilesUpdated: number,
 };
 
 /**  대화 요약 설정. 켜짐/꺼짐은 코어 플러그인 `memory` + 방식 `Simple` */
@@ -6871,10 +7648,13 @@ export type SummaryStatus_Deserialize = {
 	/**  다음 자동 요약까지 남은 메시지 수 (0이면 다음 응답 뒤) */
 	untilNext: number,
 	summaryEvery: number,
-	keepRaw: number,
 	auto: boolean,
 	staleFrom?: string | null,
 	chunks: SummaryChunk_Deserialize[],
+	/**  마지막 자동 요약이 실패했으면 그 이유 (M84, 앱을 끄면 사라짐) */
+	autoFailure?: AutoFailure | null,
+	/**  줄거리(롤업)에 접힌 조각이 롤업을 쓴 뒤에 바뀜 — 줄거리만 다시 쓰기를 권함 (M90) */
+	rollupOutdated: boolean,
 };
 
 /**  기억 탭 상태 카드 */
@@ -6888,10 +7668,13 @@ export type SummaryStatus_Serialize = {
 	/**  다음 자동 요약까지 남은 메시지 수 (0이면 다음 응답 뒤) */
 	untilNext: number,
 	summaryEvery: number,
-	keepRaw: number,
 	auto: boolean,
 	staleFrom: string | null,
 	chunks: SummaryChunk_Serialize[],
+	/**  마지막 자동 요약이 실패했으면 그 이유 (M84, 앱을 끄면 사라짐) */
+	autoFailure: AutoFailure | null,
+	/**  줄거리(롤업)에 접힌 조각이 롤업을 쓴 뒤에 바뀜 — 줄거리만 다시 쓰기를 권함 (M90) */
+	rollupOutdated: boolean,
 };
 
 /**  응답 meta.info.summary와 컨텍스트 탭: 이 응답을 만들 때 쓴 요약 */
@@ -7147,6 +7930,8 @@ export type SyncStatus_Deserialize = {
 	openConflicts: number,
 	/**  다음 시작 때 되돌릴 합치기 전 사본 (2-E) */
 	pendingRollback?: string | null,
+	/**  이 기기에 동기화 비밀번호가 있어 올리는 파일을 암호화하는가 (sync_crypt) */
+	encrypted: boolean,
 };
 
 export type SyncStatus_Serialize = {
@@ -7158,6 +7943,18 @@ export type SyncStatus_Serialize = {
 	openConflicts: number,
 	/**  다음 시작 때 되돌릴 합치기 전 사본 (2-E) */
 	pendingRollback: string | null,
+	/**  이 기기에 동기화 비밀번호가 있어 올리는 파일을 암호화하는가 (sync_crypt) */
+	encrypted: boolean,
+};
+
+/**  시스템 토큰 출처별 나눔 (M97-13). 세 값의 합 = `ContextUsage::system` */
+export type SystemParts = {
+	/**  월드인포(로어북·출연진 설명) */
+	worldInfo: number,
+	/**  기본 프롬프트: 프리셋 블록·캐릭터·페르소나·예시 대화·작가 노트 등 */
+	base: number,
+	/**  기능 규칙(폰·메모·요약 등 코어 플러그인이 넣는 규칙)과 커뮤니티 플러그인 블록 */
+	plugins: number,
 };
 
 /**  실패 정보. DB와 프론트 이벤트에 같은 형태로 나간다. */
@@ -7551,6 +8348,9 @@ export type ThemeSetting_Serialize = {
 	chat: ThemeChatSetting_Serialize,
 };
 
+/**  토스트 자리. 위 가운데가 기본 — 아래는 입력창·탐색 막대를, 오른쪽 위는 패널을 가릴 수 있음 (M96-1, M97-9) */
+export type ToastPosition = "top-center" | "top-left" | "top-right" | "bottom-center" | "bottom-left" | "bottom-right";
+
 export type TranscriptEntry = TranscriptEntry_Serialize | TranscriptEntry_Deserialize;
 
 export type TranscriptEntry_Deserialize = {
@@ -7673,7 +8473,7 @@ export type TtsSetting_Deserialize = {
 	speed?: number | null,
 	/**  새 AI 답변을 자동으로 읽기 */
 	autoRead?: boolean,
-	/**  *지문*은 빼고 대사만 읽기 */
+	/**  따옴표 대사("…"·“…”)만 읽기 — 화면의 `<q>` 강조와 같은 규칙 */
 	dialogueOnly?: boolean,
 };
 
@@ -7688,7 +8488,7 @@ export type TtsSetting_Serialize = {
 	speed: number | null,
 	/**  새 AI 답변을 자동으로 읽기 */
 	autoRead: boolean,
-	/**  *지문*은 빼고 대사만 읽기 */
+	/**  따옴표 대사("…"·“…”)만 읽기 — 화면의 `<q>` 강조와 같은 규칙 */
 	dialogueOnly: boolean,
 };
 
@@ -8087,8 +8887,6 @@ export type WorldInfoEntry = {
 	comment: string,
 	/**  분류: 캐릭터·장소·아이템·이벤트·세계 또는 사용자가 만든 것. 빈 글 = 분류 없음 (5-F-1) */
 	category: string,
-	/**  다인봇 대사 이름: AI에게 알리고 말머리에 쓰는 이름. 비우면 제목 → 첫 키워드 (5-F-2-6) */
-	castName: string,
 };
 
 export type WorldInfoEntryInput = WorldInfoEntryInput_Serialize | WorldInfoEntryInput_Deserialize;
@@ -8106,8 +8904,6 @@ export type WorldInfoEntryInput_Deserialize = {
 	comment?: string,
 	/**  분류 (없으면 빈 값, 5-F-1) */
 	category?: string,
-	/**  다인봇 대사 이름 (없으면 빈 값, 5-F-2-6) */
-	castName?: string,
 };
 
 export type WorldInfoEntryInput_Serialize = {
@@ -8123,8 +8919,6 @@ export type WorldInfoEntryInput_Serialize = {
 	comment: string,
 	/**  분류 (없으면 빈 값, 5-F-1) */
 	category: string,
-	/**  다인봇 대사 이름 (없으면 빈 값, 5-F-2-6) */
-	castName: string,
 };
 
 /**  켜진 로어북 항목 하나 (5-O-2) */
@@ -8171,34 +8965,4 @@ export type WorldInfoSetting_Serialize = {
 	scanDepth: number,
 	/**  발동된 월드인포 항목의 내용에서 추가 키워드를 재귀 탐색할 최대 깊이 (0 = 재귀 없음, 1~10) */
 	maxRecursionDepth: number,
-};
-
-/**  프런트 전달용. 경로는 절대 경로 */
-export type WorldinfoEntryImage = WorldinfoEntryImage_Serialize | WorldinfoEntryImage_Deserialize;
-
-/**  감정 이름 바꾸기 */
-export type WorldinfoEntryImageInput = {
-	emotion: string,
-};
-
-/**  프런트 전달용. 경로는 절대 경로 */
-export type WorldinfoEntryImage_Deserialize = {
-	id: string,
-	entryId: string,
-	emotion: string,
-	path: string,
-	thumbnailPath?: string | null,
-	sortOrder: number,
-	updatedAt: number,
-};
-
-/**  프런트 전달용. 경로는 절대 경로 */
-export type WorldinfoEntryImage_Serialize = {
-	id: string,
-	entryId: string,
-	emotion: string,
-	path: string,
-	thumbnailPath: string | null,
-	sortOrder: number,
-	updatedAt: number,
 };

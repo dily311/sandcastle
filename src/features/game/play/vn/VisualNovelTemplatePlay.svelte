@@ -153,7 +153,6 @@
 		if (sceneOpen) return sceneChat ? { kind: "scene" } : null;
 		return activeNpcId ? { kind: "npc", characterId: activeNpcId } : null;
 	});
-	const title = $derived(gameStore.view?.game?.title ?? $_("gameUi.gameFallback"));
 
 	function setBgm(asset: AssetRef | null, mood = "") {
 		if (!asset) {
@@ -695,7 +694,7 @@
 		<StageView onAdvance={handleStageClick} {standingOverrides} {focusedCharacterId} />
 		{#if !uiHidden}
 			<PlayInfo
-				sceneName={runtimeStore.currentScene?.name ?? title}
+				sceneName={runtimeStore.currentScene?.name ?? null}
 				locationName={runtimeStore.currentLocation?.name ?? $_("gameUi.loadingLocation")}
 				weatherName={runtimeStore.currentWeather?.name ?? ""}
 				gameTime={runtimeStore.gameTime}

@@ -9,7 +9,9 @@
 	import { current } from "$features/settings/pluginSettingForm.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import PhoneDefaults from "./PhoneDefaults.svelte";
+	import PhoneDataSection from "./PhoneDataSection.svelte";
 	import SnsContextPanel from "./sns/SnsContextPanel.svelte";
+	import type { SnsAppId } from "./sns/feed.svelte";
 	import { panel } from "$app/panel.svelte";
 	import ChatPanel from "$features/character/ChatPanel.svelte";
 	import type { ChatBookmark } from "$features/character/bookmarks";
@@ -17,6 +19,7 @@
 	import { library, type Conversation } from "$features/character/library.svelte";
 	import { lookup, phone, type Who } from "./phone.svelte";
 	import ScheduleCard from "./ScheduleCard.svelte";
+	import { scheduleKey } from "./schedule.svelte";
 
 	let {
 		room,
@@ -27,10 +30,10 @@
 		draft,
 		onopenphonewindow,
 		focus = null,
-		sns = false,
+		snsApp = null,
 	}: {
 		/** SNS 앱을 보는 중 (5-M-12): 컨텍스트 탭이 SNS 프리셋·보낼 내용 */
-		sns?: boolean;
+		snsApp?: SnsAppId | null;
 		room: Conversation | null;
 		/** 일과 탭의 상대 (5-M-3): 열어 둔 프로필 또는 채팅방 상대 */
 		focus?: Who | null;
@@ -41,7 +44,7 @@
 		draft?: { get: () => string; set: (v: string) => void };
 		onopenphonewindow?: () => void;
 	} = $props();
-	const shared = new Set(["settings", "context", "toc", "bookmarks", "memory", "lint", "branches", "assets", "quickreply", "status", "theme"]);
+	const shared = new Set(["settings", "context", "toc", "memory", "branches", "assets", "quickreply", "status", "theme"]);
 	const chapters = $derived.by(() => {
 		const out: Record<string, number> = {};
 		let n = 0;
@@ -84,16 +87,21 @@
 	{@const who = focus ? lookup(focus) : null}
 	<div class="panel-body">
 		{#if focus && who}
-			<section>
-				<h4>{$_("phoneUi.scheduleOf", { values: { name: who.name } })}</h4>
-				<ScheduleCard characterId={focus.id} who={focus} proactive={phone.contacts.find((c) => c.contactKind === focus.kind && c.contactId === focus.id)?.proactive ?? false} />
-			</section>
+			{@const sKey = scheduleKey(focus.kind, focus.id)}
+			{#if sKey}
+				<section>
+					<h4>{$_("phoneUi.scheduleOf", { values: { name: who.name } })}</h4>
+					<ScheduleCard characterId={sKey} subjectName={who.name} who={focus} proactive={phone.contacts.find((c) => c.contactKind === focus.kind && c.contactId === focus.id)?.proactive ?? false} />
+				</section>
+			{:else}
+				<p class="hint">{$_("phoneUi.scheduleNoFocus")}</p>
+			{/if}
 		{:else}
 			<p class="hint">{$_("phoneUi.scheduleNoFocus")}</p>
 		{/if}
 	</div>
-{:else if sns && panel.tab === "context"}
-	<SnsContextPanel />
+{:else if snsApp && panel.tab === "context"}
+	<SnsContextPanel app={snsApp} />
 {:else if conv && session && shared.has(panel.tab)}
 	<ChatPanel {conv} {session} {chapters} onjump={onjump ?? (() => {})} {oncard} {onopen} {me} {draft} />
 {:else if panel.tab === "context"}
@@ -122,9 +130,10 @@
 			<ProfilePicker label={me.label} options={me.options} value={me.value} hint={me.hint} onchange={me.onchange} />
 		</section>
 		<section>
-			<h4>{$_("phoneExtra.newRoomDefaultsHeading")}</h4>
+			<h4>{$_("phoneExtra.apiHeading")}</h4>
 			<PhoneDefaults onpreset={() => (panel.tab = "context")} />
 		</section>
+		<PhoneDataSection />
 	</div>
 {/if}
 

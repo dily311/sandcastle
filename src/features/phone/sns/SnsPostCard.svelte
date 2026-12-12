@@ -8,6 +8,7 @@
 	import { relative } from "$shared/time";
 	import type { SnsPost } from "$ipc/bindings";
 	import { lookup, type Who } from "../phone.svelte";
+	import { authorLook } from "../chatPhone.svelte";
 	import { snsFeed, type Author } from "./feed.svelte";
 
 	let {
@@ -25,7 +26,7 @@
 		ondelete: (p: SnsPost) => void;
 	} = $props();
 
-	const who = $derived(post.authorId && (post.authorKind === "character" || post.authorKind === "persona") ? lookup({ kind: post.authorKind, id: post.authorId } as Who) : undefined);
+	const who = $derived(post.authorId ? authorLook(post.authorKind, post.authorId) : undefined);
 	const author = $derived<Author>({ kind: post.authorKind, id: post.authorId ?? null, name: post.authorName });
 	let draft = $state("");
 	let menu = $state<{ x: number; y: number; align: "end" } | null>(null);

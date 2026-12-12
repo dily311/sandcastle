@@ -188,7 +188,6 @@ pub(crate) fn game_entries(
         constant: false,
         comment: name.trim().to_string(),
         category: category.to_string(),
-        cast_name: String::new(),
     };
     let mut out = vec![];
     for c in characters.iter().filter(|c| !c.name.trim().is_empty()) {
@@ -339,6 +338,7 @@ pub(crate) async fn copy_game_core(
         let conv = conversation::create_conversation(
             &mut *tx,
             crate::models::conversation::ConversationInput {
+                host_conversation_id: None,
                 title: format!("{} 플레이", project.title),
                 character_id: c.id.clone(),
                 persona_id,

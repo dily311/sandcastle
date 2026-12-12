@@ -1,6 +1,7 @@
 package com.dilly311.sandcastle
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +16,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.dilly311.sandcastle.background.GenerationService
+import com.dilly311.sandcastle.notify.NotifyPoster
 import org.json.JSONObject
 
 /** 화면이 읽는 상태 표시줄·하단 탐색 막대 높이 (CSS px). 숫자만 돌려준다 */
@@ -30,7 +32,20 @@ class SystemInsets {
   fun bottom(): Float = bottomCss
 }
 
+/** 누른 알림이 갈 곳 (M73): 화면이 한 번 꺼내 간다 ({"convId", "game"} JSON, 없으면 null) */
+class NotifyOpenBridge {
+  @Volatile var pending: String? = null
+
+  @JavascriptInterface
+  fun take(): String? {
+    val p = pending
+    pending = null
+    return p
+  }
+}
+
 class MainActivity : TauriActivity() {
+  private val notifyOpen = NotifyOpenBridge()
   private val systemInsets = SystemInsets()
   private var webView: WebView? = null
   // 구글 드라이브 권한 (2-D). 동의 화면 결과를 받으려면 생성될 때 등록해야 해서 필드로
@@ -41,6 +56,7 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     this.webView = webView
     webView.addJavascriptInterface(systemInsets, "SandcastleInsets")
+    webView.addJavascriptInterface(notifyOpen, "SandcastleNotify")
     // 참거짓 하나만 돌려준다 (데이터 요금이 드는 연결인가)
     webView.addJavascriptInterface(NetworkState(applicationContext), "SandcastleNet")
 
@@ -88,6 +104,8 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    // 꺼져 있던 앱을 알림으로 열었으면 갈 곳을 들고 있다가 화면이 시작할 때 꺼내 간다 (M73)
+    if (savedInstanceState == null) takeNotifyOpen(intent)
 
     // Android 13+(API 33+) 시작 시 알림 권한을 먼저 받아 포그라운드 동기화 진행률과 완료 알림이 바로 보이게 한다 (1-J-5)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -109,6 +127,21 @@ class MainActivity : TauriActivity() {
       webView?.evaluateJavascript("window.dispatchEvent(new Event('sc-insets'))", null)
       insets
     }
+  }
+
+  /** 켜져 있던 앱의 알림을 누름 (launchMode singleTask) */
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (takeNotifyOpen(intent)) {
+      webView?.evaluateJavascript("window.dispatchEvent(new Event('sc-notify-open'))", null)
+    }
+  }
+
+  private fun takeNotifyOpen(intent: Intent?): Boolean {
+    val open = intent?.getStringExtra(NotifyPoster.EXTRA_OPEN) ?: return false
+    intent.removeExtra(NotifyPoster.EXTRA_OPEN)
+    notifyOpen.pending = open
+    return true
   }
 
   override fun onDestroy() {

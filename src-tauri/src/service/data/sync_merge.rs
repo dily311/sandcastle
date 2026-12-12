@@ -474,13 +474,17 @@ impl Src<'_> {
 }
 
 /// 같은 대화에 양쪽이 이어 씀 → 받은 메시지는 분기 대화로. 메시지 전체를 먼저 훑어(나눠 읽어서) 겹친 대화를 찾고 분기를 만든다
-async fn branch_prepass(conn: &mut SqliteConnection, ctx: &mut Ctx<'_>, src: &mut Src<'_>, table: &str) -> Result<BranchOf> {
+#[path = "timeline_merge.rs"]
+mod timeline_merge;
+
+async fn branch_prepass(conn: &mut SqliteConnection, ctx: &mut Ctx<'_>, src: &mut Src<'_>, table: &str, forks: &timeline_merge::Forks) -> Result<BranchOf> {
     let mut diverged: BTreeMap<String, i64> = BTreeMap::new();
     let mut chunks = src.chunks(table)?;
     while let Some(rows) = chunks.next()? {
         // 전에 분기로 옮긴 메시지는 빼고 본다 (이미 이 기기에 있음)
         let fresh: Vec<&Map<String, Value>> = rows
             .iter()
+            .filter(|r| !r.get("conversation_id").and_then(Value::as_str).is_some_and(|id| forks.ids.contains_key(id)))
             .filter(|r| !matches!(r.get("id"), Some(Value::String(id)) if ctx.id_map.contains_key(&(table.to_string(), id.clone()))))
             .collect();
         diverged_conversations(conn, &fresh, ctx.remote_seen, &mut diverged).await?;
@@ -505,14 +509,16 @@ async fn branch_prepass(conn: &mut SqliteConnection, ctx: &mut Ctx<'_>, src: &mu
     Ok(branch_of)
 }
 
-/// 분기 대화 만들기: 겹치기 전까지의 이 기기 메시지를 복사한 새 대화. 새 대화 id
+/// 분기 대화 만들기: 겹치기 전까지의 이 기기 메시지를 복사한 새 대화. 새 대화 id.
+/// 대화방 폰 대화면 같은 대화방에 남고(`host_conversation_id`), 다인봇 대화방이면 대화방 출연진·끈 캐릭터 출연진도 복사한다(M52-2).
+/// 대화방 폰·SNS 글은 그 자체가 따로 동기화되는 행이라 원래 대화방에 그대로 둔다
 async fn make_branch(conn: &mut SqliteConnection, ctx: &Ctx<'_>, conv: &str, from_seq: i64) -> Result<String> {
     let id = uuid::Uuid::new_v4().to_string();
     let branch = serde_json::json!({ "parentId": conv, "seq": from_seq - 1, "fromDevice": ctx.device }).to_string();
     sqlx::query(
-        "INSERT INTO conversations (id,title,character_id,persona_id,prompt_preset_id,world_info_ids,mode,meta,pinned,images_enabled,folder_id,api_profile_id,created_at,updated_at)
+        "INSERT INTO conversations (id,title,character_id,persona_id,prompt_preset_id,world_info_ids,mode,meta,pinned,images_enabled,folder_id,api_profile_id,host_conversation_id,created_at,updated_at)
          SELECT ?, COALESCE(title, '') || ' · 다른 기기', character_id,persona_id,prompt_preset_id,world_info_ids,mode,
-                json_set(COALESCE(meta, '{}'), '$.branch', json(?)), 0, images_enabled,folder_id,api_profile_id, ?, ?
+                json_set(COALESCE(meta, '{}'), '$.branch', json(?)), 0, images_enabled,folder_id,api_profile_id,host_conversation_id, ?, ?
          FROM conversations WHERE id = ?",
     )
     .bind(&id)
@@ -535,6 +541,7 @@ async fn make_branch(conn: &mut SqliteConnection, ctx: &Ctx<'_>, conv: &str, fro
     .bind(from_seq)
     .execute(&mut *conn)
     .await?;
+    crate::service::chat::cast::copy_room_cast(&mut *conn, conv, &id).await?;
     Ok(id)
 }
 
@@ -819,6 +826,34 @@ async fn merge_core(
         report: MergeReport { dry_run, ..Default::default() },
     };
 
+    // Verify the whole incoming history before touching messages. A rejected
+    // bundle remains importable, with no partial writes or renumbered forks.
+    let mut forks = timeline_merge::Forks::default();
+    let ordered = m.schema_version >= 1024;
+    if ordered && data.table_names.iter().any(|t| t == "timeline_events") {
+        let mut chunks = src.chunks("timeline_events")?;
+        while let Some(rows) = chunks.next()? {
+            // One SQL query per incoming chunk, even for long timelines.
+            let conflicts: Vec<(String, i64, String)> = sqlx::query_as(
+                "WITH incoming AS (SELECT json_extract(value,'$.timeline_id') root,json_extract(value,'$.seq') n,
+                   json_extract(value,'$.id') eid FROM json_each(?))
+                 SELECT root,n,eid FROM incoming i WHERE EXISTS(
+                   SELECT 1 FROM timeline_events WHERE (timeline_id=i.root AND seq=i.n AND id<>i.eid)
+                   OR (id=i.eid AND (timeline_id<>i.root OR seq<>i.n)))",
+            )
+            .bind(serde_json::json!(rows.as_ref()).to_string())
+            .fetch_all(&mut *tx)
+            .await?;
+            for (timeline, seq, id) in conflicts {
+                forks.conflict(&timeline, seq, &id);
+            }
+        }
+        drop(chunks);
+        forks.prepare(&mut tx, &mut ctx, &mut src, data).await?;
+    }
+    if ordered {
+        sqlx::query("INSERT INTO timeline_guards VALUES ('merge')").execute(&mut *tx).await?;
+    }
     apply_tombstones(&mut tx, &mut ctx, &data.tombstones).await?;
     let names: Vec<String> = data.table_names.iter().filter(|t| schema.columns.contains_key(*t)).cloned().collect();
     ctx.report.skipped += data
@@ -830,12 +865,17 @@ async fn merge_core(
     let order = table_order(&schema, &names);
     for t in &order {
         let branch_of = if t == "messages" {
-            branch_prepass(&mut tx, &mut ctx, &mut src, t).await?
+            branch_prepass(&mut tx, &mut ctx, &mut src, t, &forks).await?
         } else {
             HashMap::new()
         };
         let mut chunks = src.chunks(t)?;
-        while let Some(rows) = chunks.next()? {
+        while let Some(mut rows) = chunks.next()? {
+            if !forks.ids.is_empty() {
+                for row in rows.to_mut() {
+                    forks.rewrite(t, row, ctx.now);
+                }
+            }
             apply_rows(&mut tx, &mut ctx, t, &rows, &branch_of).await?;
         }
     }
@@ -844,6 +884,15 @@ async fn merge_core(
     touched.push("messages".into());
     touched.dedup();
     fix_orphans(&mut tx, &mut ctx, &touched).await?;
+    if ordered {
+        sqlx::query(
+            "UPDATE conversation_timelines SET head_event_seq=(SELECT MAX(seq) FROM timeline_events e WHERE e.timeline_id=conversation_timelines.id)
+                     WHERE head_event_seq<(SELECT MAX(seq) FROM timeline_events e WHERE e.timeline_id=conversation_timelines.id)",
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM timeline_guards WHERE id='merge'").execute(&mut *tx).await?;
+    }
 
     if !data.settings.is_empty() {
         ctx.report.settings_applied = true;

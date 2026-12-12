@@ -7,7 +7,7 @@
 
 use crate::error::{AppError, ErrorCode, Result};
 
-use super::{NodeLifecycle, PromotionState, ProposalStatus};
+use super::{NodeLifecycle, ProposalStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LifecycleSnapshot {
@@ -138,44 +138,6 @@ pub fn transition_reactivate_superseded(current: NodeLifecycle) -> Result<Lifecy
         valid_until_real: None,
         valid_until_story: None,
     })
-}
-
-/// `PromotionState`: 자동 후보 판정 (`Local -> Candidate`). `Demoted`는 영구 차단.
-pub fn transition_mark_candidate(current: PromotionState) -> Result<PromotionState> {
-    match current {
-        PromotionState::Local => Ok(PromotionState::Candidate),
-        PromotionState::Candidate => Ok(PromotionState::Candidate),
-        PromotionState::Shared => Err(AppError::Validation {
-            code: ErrorCode::InvalidInput,
-            message: "이미 공유(shared)된 노드는 후보로 되돌릴 수 없음".into(),
-            details: None,
-        }),
-        PromotionState::Demoted => Err(AppError::Validation {
-            code: ErrorCode::InvalidInput,
-            message: "사용자가 강등(demoted)한 노드는 자동 승격 후보가 될 수 없음".into(),
-            details: None,
-        }),
-    }
-}
-
-/// `PromotionState`: 공유 승격 (`Local | Candidate | Demoted(수동) -> Shared`)
-pub fn transition_promote_shared(current: PromotionState, by_user: bool) -> Result<PromotionState> {
-    match current {
-        PromotionState::Local | PromotionState::Candidate => Ok(PromotionState::Shared),
-        PromotionState::Shared => Ok(PromotionState::Shared),
-        PromotionState::Demoted if by_user => Ok(PromotionState::Shared),
-        PromotionState::Demoted => Err(AppError::Validation {
-            code: ErrorCode::InvalidInput,
-            message: "사용자가 강등(demoted)한 노드는 자동으로 공유 승격할 수 없음".into(),
-            details: None,
-        }),
-    }
-}
-
-/// `PromotionState`: 거절/강등 (`Candidate | Shared | Local -> Demoted`)
-pub fn transition_demote(current: PromotionState) -> PromotionState {
-    let _ = current;
-    PromotionState::Demoted
 }
 
 /// `ProposalStatus`: 수락 시 `Pending` 여부 + 대상 노드 활성 여부 + `target_rev` CAS 검증

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { AvatarFit, AvatarFrameShape } from "$ipc/bindings";
+	import { avatarColor } from "./avatarColor";
 	interface Props {
 		name: string;
 		/** 표시할 수 있는 URL (convertFileSrc 결과 등) */
@@ -26,9 +27,7 @@
 	const pos = $derived(fit ? `${fit.x ?? 50}% ${fit.y ?? 50}%` : null);
 	const zoom = $derived(fit?.zoom ?? 1);
 	const initial = $derived((name.trim()[0] ?? "?").toUpperCase());
-	// 이름 → 색상 (같은 이름은 항상 같은 색)
-	const hue = $derived([...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 17));
-	const bg = $derived(color ?? `oklch(0.72 0.09 ${hue})`);
+	const bg = $derived(avatarColor(name, color));
 	const height = $derived(shape === "rect" ? Math.round(size * 1.33) : size);
 </script>
 

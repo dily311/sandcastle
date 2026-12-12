@@ -54,7 +54,7 @@
 		{#snippet icon()}<Download />{/snippet}
 		{effectiveLabel}{#if size === "sm"}<span class="fmt-inline">{current.label}</span>{/if}
 	</Button>
-	<IconButton label={$_("sharedControls.exportFormatAria", { values: { label: current.label } })} size={size === "sm" ? "sm" : undefined} variant="soft" aria-haspopup="menu" aria-expanded={!!menu} onclick={openMenu}><ChevronDown /></IconButton>
+	{#if formats.length > 1}<IconButton label={$_("sharedControls.exportFormatAria", { values: { label: current.label } })} size={size === "sm" ? "sm" : undefined} variant="soft" aria-haspopup="menu" aria-expanded={!!menu} onclick={openMenu}><ChevronDown /></IconButton>{/if}
 </div>
 {#if hint && size !== "sm"}<p class="fmt">{current.label}{current.desc ? ` · ${current.desc}` : ""}</p>{/if}
 <ContextMenu at={menu} label={$_("sharedControls.exportFormatMenuAria")} {items} sheet onclose={() => (menu = null)} />

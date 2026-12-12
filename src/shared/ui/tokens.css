@@ -57,6 +57,8 @@
 	--accent-text: color-mix(in oklab, var(--accent) 78%, var(--text));
 	/* 초점 테두리는 섞지 않은 강조색 — 옅게 섞으면 밝은 테마·사용자 테마에서 잘 안 보인다 (5-C-3-2, Q6 ②) */
 	--focus-ring: var(--accent);
+	/* 입력칸 둘레의 번짐(box-shadow)용 — 테두리선(outline)은 위의 불투명 --focus-ring (M97-2) */
+	--focus-glow: color-mix(in oklab, var(--accent) 28%, transparent);
 
 	/* ---- 상태색 ---- */
 	--danger: #c8463c;
@@ -157,7 +159,7 @@
 	/* 작은 그림 칸(등장인물 감정 그림 등)의 최소 폭 */
 	--thumb-sm: 112px;
 	/* 손가락으로 누르는 곳의 최소 크기 (보이는 크기는 그대로, 누르는 범위만 넓힘) */
-	--touch-target: 36px;
+	--touch-target: 44px;
 
 	.mobile {
 		--titlebar-height: 52px;

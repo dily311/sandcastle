@@ -1,41 +1,33 @@
 //! 폰 SNS 앱 (5-M-2, ADR-040): 피드 새로고침.
 //!
 //! - 올리는 사람: 폰 주인의 연락처 캐릭터(계정) + AI가 만든 곁다리 계정.
-//! - 프롬프트에 넣는 대화(출처): 연락처 캐릭터마다 폰 주인 폰의 그 캐릭터 대화와, 그 대화에 이어진 일반 대화(ADR-034).
-//!   각 출처의 **이미 만든 요약**(새 요약 호출 없음)과 최근 몇 줄. 숨긴 메시지·system·엿보기 원문은 넣지 않는다.
-//!   사용자가 끈 출처(`exclude`)는 읽지 않는다. 쓴 출처 목록을 화면이 칩으로 보인다.
+//! - 대화 기록은 넣지 않는다 (폰 개편 3단계): 계정 목록·지금 하는 일·로어북·앱 규칙만으로 만든다.
+//!   전역 폰의 SNS는 전역 폰 기억(`phone.sns`)으로만 이어진다.
 //! - AI 호출은 커맨드가 TaskManager 작업 안에서 한 번 부른다. 여기는 프롬프트 만들기·읽기·저장만.
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
-use specta::Type;
 use sqlx::SqlitePool;
 
 use crate::{
     db::{
-        conversation::{get_all_conv_worldinfo_book_with_entries, get_all_conversations, get_character, get_messages, get_persona},
+        conversation::{get_all_conv_worldinfo_book_with_entries, get_character, get_persona},
         phone::{self, Who},
         sns,
     },
     error::{AppError, Result},
     models::{
         ai_service::{ChatContext, GenerationType, PromptMessage, PromptRequest},
-        conversation::{Conversation, WorldInfoEntry},
+        conversation::WorldInfoEntry,
         sns::{SnsCommentInput, SnsPost, SnsPostInput},
     },
-    service::{
-        app_prompts,
-        chat::{context_manager::is_hidden, link, phone::phone_meta},
-    },
+    service::app_prompts,
 };
 
 /// 새로고침 한 번의 게시물 수 (설정, ADR-040 ②)
 pub const MIN_COUNT: u32 = 5;
 pub const MAX_COUNT: u32 = 15;
-/// 출처마다 넣는 최근 줄 수·한 줄 글자 수
-const RECENT_LINES: i64 = 6;
-const LINE_CHARS: usize = 200;
 /// 캐릭터 설명 글자 수
 const DESC_CHARS: usize = 400;
 /// AI가 쓴 "몇 분 전"의 상한 (일주일)
@@ -87,24 +79,14 @@ fn salvage_posts(text: &str) -> Vec<RawPost> {
     out
 }
 
-/// 올릴 수 있는 계정 (폰 주인의 연락처 캐릭터)
+/// 올릴 수 있는 계정 (폰 주인의 연락처 캐릭터, 대화방 폰이면 출연진도)
 #[derive(Debug, Clone, PartialEq)]
 pub struct Account {
+    /// "character" | "cast" (게시물·댓글의 author_kind가 된다)
+    pub kind: String,
     pub id: String,
     pub name: String,
     pub description: String,
-}
-
-/// 프롬프트에 넣을 수 있는 대화 하나 (화면의 칩)
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct SnsSource {
-    pub conversation_id: String,
-    /// "phone" (폰 대화) / "chat" (이어진 일반 대화)
-    pub kind: String,
-    pub title: String,
-    pub character_id: String,
-    pub character_name: String,
 }
 
 /// 폰 주인 이름 (페르소나·캐릭터)
@@ -129,6 +111,7 @@ pub async fn accounts(db: &SqlitePool, owner_kind: &str, owner_id: &str) -> Resu
     for c in contacts.into_iter().filter(|c| c.contact_kind == "character") {
         if let Ok(ch) = get_character(db, &c.contact_id).await {
             out.push(Account {
+                kind: "character".into(),
                 id: ch.id,
                 name: ch.name,
                 description: ch.description.chars().take(DESC_CHARS).collect(),
@@ -138,90 +121,83 @@ pub async fn accounts(db: &SqlitePool, owner_kind: &str, owner_id: &str) -> Resu
     Ok(out)
 }
 
-/// 폰 주인 폰에서 그 캐릭터와의 대화 (페르소나 폰: 대화 캐릭터, 캐릭터 폰: meta.phone의 주인·연락처)
-fn is_owner_chat_with(c: &Conversation, owner_kind: &str, owner_id: &str, character_id: &str) -> bool {
-    if c.mode != "phone" {
-        return false;
-    }
-    match phone_meta(c.meta.as_ref()) {
-        Some(m) => m.owner_kind == owner_kind && m.owner_id == owner_id && m.contact_kind == "character" && m.contact_id == character_id,
-        None => owner_kind == "persona" && c.persona_id == owner_id && c.character_id == character_id,
-    }
+/// 대화방 폰 피드의 주인: 그 대화방의 페르소나
+pub async fn room_owner(db: &SqlitePool, host: &str) -> Result<String> {
+    let conv = crate::db::conversation::get_conversation(db, host)
+        .await
+        .map_err(|_| AppError::not_found("대화방을 찾을 수 없습니다"))?;
+    Ok(crate::db::conversation::resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await)
 }
 
-/// 넣을 수 있는 대화: 계정마다 폰 대화와 그 대화에 이어진 일반 대화
-pub async fn sources(db: &SqlitePool, owner_kind: &str, owner_id: &str, accounts: &[Account]) -> Result<Vec<SnsSource>> {
-    let all = get_all_conversations(db).await?;
-    let mut out = vec![];
-    for a in accounts {
-        for c in all.iter().filter(|c| is_owner_chat_with(c, owner_kind, owner_id, &a.id)) {
-            out.push(SnsSource {
-                conversation_id: c.id.clone(),
-                kind: "phone".into(),
-                title: c.title.clone(),
-                character_id: a.id.clone(),
-                character_name: a.name.clone(),
-            });
-            if let Some(chat) = link::partner(db, c).await? {
-                out.push(SnsSource {
-                    conversation_id: chat.id.clone(),
-                    kind: "chat".into(),
-                    title: chat.title.clone(),
-                    character_id: a.id.clone(),
-                    character_name: a.name.clone(),
-                });
-            }
+/// 대화방 폰의 계정: 대화방 캐릭터 + 더한 캐릭터 + 출연진 (폰 탭의 연락처 순서)
+pub async fn room_accounts(db: &SqlitePool, host: &str) -> Result<Vec<Account>> {
+    let conv = crate::db::conversation::get_conversation(db, host)
+        .await
+        .map_err(|_| AppError::not_found("대화방을 찾을 수 없습니다"))?;
+    let mut ids = vec![conv.character_id.clone()];
+    for c in phone::list_chat_contacts(db, host).await? {
+        if !ids.contains(&c.character_id) {
+            ids.push(c.character_id);
         }
+    }
+    let mut out = vec![];
+    for id in ids {
+        if let Ok(ch) = get_character(db, &id).await {
+            out.push(Account {
+                kind: "character".into(),
+                id: ch.id,
+                name: ch.name,
+                description: ch.description.chars().take(DESC_CHARS).collect(),
+            });
+        }
+    }
+    // 출연진 (M46): 캐릭터 출연진(여기서 끈 것 빼고) + 대화방 출연진
+    for c in crate::service::chat::cast::phone_cast(db, host, &conv.character_id).await? {
+        out.push(Account {
+            kind: "cast".into(),
+            id: c.id,
+            name: c.name,
+            description: c.description.chars().take(DESC_CHARS).collect(),
+        });
     }
     Ok(out)
 }
 
-/// 출처 하나의 글: 요약(있으면) + 최근 몇 줄 (숨김·system·엿보기·빈 글 제외)
-async fn source_text(db: &SqlitePool, s: &SnsSource, owner: &str) -> Result<Option<String>> {
-    let summary = crate::service::summary::get(db, &s.conversation_id)
-        .await
-        .ok()
-        .flatten()
-        .map(|r| crate::service::summary::linked_text(&r.text))
-        .filter(|t| !t.trim().is_empty());
-    let msgs = get_messages(db, &s.conversation_id, RECENT_LINES * 3, None).await?;
-    let mut lines: Vec<String> = msgs
-        .iter()
-        .filter(|m| matches!(m.role.as_str(), "user" | "assistant"))
-        .filter(|m| !m.content.trim().is_empty() && !is_hidden(m.meta.as_ref()) && !link::is_peek(m.meta.as_ref()))
-        .map(|m| {
-            let who = match m.role.as_str() {
-                "user" => owner,
-                _ => m.name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&s.character_name),
-            };
-            let text: String = crate::service::chat::illust::strip(&m.content)
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(LINE_CHARS)
-                .collect();
-            format!("{who}: {text}")
-        })
-        .collect();
-    let skip = lines.len().saturating_sub(RECENT_LINES as usize);
-    lines.drain(..skip);
-    if summary.is_none() && lines.is_empty() {
-        return Ok(None);
+/// 피드의 계정: 대화방 폰이면 대화방 연락처, 아니면 폰 주인의 연락처
+pub async fn feed_accounts(db: &SqlitePool, owner_kind: &str, owner_id: &str, host: Option<&str>) -> Result<Vec<Account>> {
+    match host {
+        Some(h) => room_accounts(db, h).await,
+        None => accounts(db, owner_kind, owner_id).await,
     }
-    let place = match s.kind.as_str() {
-        "phone" => format!("text messages between {owner} and {}", s.character_name),
-        _ => format!("story scene between {owner} and {}", s.character_name),
-    };
-    let mut out = format!("[{place}]");
-    if let Some(sum) = summary {
-        out.push_str(&format!("\nSummary: {sum}"));
+}
+
+/// 피드의 로어북: 대화방 폰이면 대화방에 건 것 + 캐릭터 계정의 것, 아니면 [world_info]
+pub async fn feed_world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, accounts: &[Account], host: Option<&str>) -> Result<Vec<WorldInfoEntry>> {
+    let ids: Vec<String> = accounts.iter().filter(|a| a.kind == "character").map(|a| a.id.clone()).collect();
+    // 대화방 폰은 출연진 설명을 계정으로 나온 출연진에서만 넣는다 (대화방에서 끈 것·같은 이름은 계정 목록이 이미 거름, M47-2)
+    let mut out = world_info(db, owner_kind, owner_id, &ids, host.is_none()).await?;
+    if let Some(h) = host {
+        let conv = crate::db::conversation::get_conversation(db, h).await?;
+        let mut seen: std::collections::HashSet<String> = out.iter().map(|e| e.id.clone()).collect();
+        for e in get_all_conv_worldinfo_book_with_entries(db, h, &conv.character_id, owner_id).await? {
+            if seen.insert(e.id.clone()) {
+                out.push(e);
+            }
+        }
+        // 계정으로 나온 출연진 (M46): 글을 쓰는 사람이므로 상시로
+        let mut members = vec![];
+        for a in accounts.iter().filter(|a| a.kind == "cast") {
+            if let Ok(m) = crate::db::cast::get_cast_member(db, &a.id).await {
+                members.push(m);
+            }
+        }
+        for e in crate::service::chat::cast::cast_world_info(&members) {
+            if seen.insert(e.id.clone()) {
+                out.push(WorldInfoEntry { constant: true, ..e });
+            }
+        }
     }
-    for l in lines {
-        out.push('\n');
-        out.push_str(&l);
-    }
-    Ok(Some(out))
+    Ok(out)
 }
 
 /// SNS 프롬프트 조각 (5-M-11): 프리셋 블록의 `{{sns_rules}}`·`{{sns_accounts}}` 자리와 사용자 메시지(대화 기록 자리, 월드인포 키워드도 여기서 찾음)
@@ -251,67 +227,62 @@ fn accounts_text(accounts: &[Account], now: &HashMap<String, String>) -> String 
         .join("\n")
 }
 
-/// 새로고침 조각과 실제로 넣은 출처. `now`: 계정 id → 지금 하는 일(스케줄이 켜졌을 때만 채움)
-pub async fn feed_parts(
-    db: &SqlitePool,
-    owner: &str,
-    count: u32,
-    accounts: &[Account],
-    sources: &[SnsSource],
-    exclude: &[String],
-    now: &HashMap<String, String>,
-) -> Result<(SnsParts, Vec<SnsSource>)> {
-    let mut used = vec![];
-    let mut events = vec![];
-    for s in sources.iter().filter(|s| !exclude.contains(&s.conversation_id)) {
-        if let Some(t) = source_text(db, s, owner).await? {
-            events.push(t);
-            used.push(s.clone());
-        }
+/// 새로고침 조각. `now`: 계정 id → 지금 하는 일(스케줄이 켜졌을 때만 채움)
+pub fn feed_parts(app: &str, owner: &str, count: u32, accounts: &[Account], now: &HashMap<String, String>) -> SnsParts {
+    let message = match app {
+        "threadic" => "Write the threads now.",
+        _ => "Write the feed now.",
     }
-    let mut message = String::new();
-    if !events.is_empty() {
-        message.push_str("[Recent events]\n");
-        message.push_str(&events.join("\n\n"));
-        message.push_str("\n\n");
+    .to_string();
+    let clamped = count.clamp(MIN_COUNT, MAX_COUNT);
+    let rules = match app {
+        "x" => app_prompts::sns_x(owner, clamped),
+        "threadic" => app_prompts::sns_threadic(owner, clamped),
+        _ => app_prompts::sns_instagram(owner, clamped),
+    };
+    SnsParts {
+        rules,
+        accounts: accounts_text(accounts, now),
+        message,
+        images: vec![],
     }
-    message.push_str("Write the feed now.");
-    Ok((
-        SnsParts {
-            rules: app_prompts::sns_instagram(owner, count.clamp(MIN_COUNT, MAX_COUNT)),
-            accounts: accounts_text(accounts, now),
-            message,
-            images: vec![],
-        },
-        used,
-    ))
 }
 
-/// 넣을 로어북 항목 (ADR-040 추가 5-M-11, "캐릭터" 분류는 늘): 계정마다 그 캐릭터의 로어북 + 폰 주인(페르소나·캐릭터)의 로어북 + 그 캐릭터와의 폰 대화·이어진 대화에 붙인 로어북.
-/// 켜는 것은 대화와 같은 규칙(상시 항목 + 사용자 메시지·기록에서 키워드)으로 조립기가 한다
-pub async fn world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, character_ids: &[String], sources: &[SnsSource]) -> Result<Vec<WorldInfoEntry>> {
+/// 넣을 로어북 항목 (ADR-040 추가 5-M-11): 계정마다 그 캐릭터의 로어북 + 폰 주인(페르소나·캐릭터)의 로어북.
+/// 대화에 붙인 로어북은 넣지 않는다 (폰 개편 3단계: SNS는 대화와 이어지지 않음).
+/// 켜는 것은 대화와 같은 규칙(상시 항목 + 사용자 메시지·기록에서 키워드)으로 조립기가 한다.
+/// 그 캐릭터들의 켜진 출연진(M46) 설명은 키워드가 없어도 모두 넣는다 (SNS는 등장인물 정보가 늘 필요) — 상시 항목처럼, 예산 규칙은 그대로
+/// `with_cast`: 캐릭터 출연진 설명도 넣을지 (전역 폰. 대화방 폰은 `feed_world_info`가 계정 출연진만 넣음)
+pub async fn world_info(db: &SqlitePool, owner_kind: &str, owner_id: &str, character_ids: &[String], with_cast: bool) -> Result<Vec<WorldInfoEntry>> {
     let persona = if owner_kind == "persona" { owner_id } else { "" };
     let mut seen = std::collections::HashSet::new();
     let mut out = vec![];
-    // "캐릭터" 분류 항목은 키워드가 없어도 모두 넣는다 (사용자 요청: SNS는 등장인물 정보가 늘 필요) — 상시 항목처럼, 예산 규칙은 그대로
     let mut add = |entries: Vec<WorldInfoEntry>| {
-        for mut e in entries {
+        for e in entries {
             if seen.insert(e.id.clone()) {
-                if e.category.trim() == crate::service::chat::cast::CAST_CATEGORY {
-                    e.constant = true;
-                }
                 out.push(e);
             }
         }
     };
+    let mut owners: Vec<&str> = vec![];
     if owner_kind == "character" {
         add(get_all_conv_worldinfo_book_with_entries(db, "", owner_id, "").await?);
+        owners.push(owner_id);
     }
     for cid in character_ids {
-        let convs: Vec<&str> = sources.iter().filter(|s| &s.character_id == cid).map(|s| s.conversation_id.as_str()).collect();
-        for conv in if convs.is_empty() { vec![""] } else { convs } {
-            add(get_all_conv_worldinfo_book_with_entries(db, conv, cid, persona).await?);
-        }
+        add(get_all_conv_worldinfo_book_with_entries(db, "", cid, persona).await?);
+        owners.push(cid);
+    }
+    for cid in owners.into_iter().filter(|_| with_cast) {
+        let members: Vec<_> = crate::db::cast::list_character_cast(db, cid)
+            .await?
+            .into_iter()
+            .filter(|m| m.enabled != 0)
+            .collect();
+        add(crate::service::chat::cast::cast_world_info(&members)
+            .into_iter()
+            .map(|e| WorldInfoEntry { constant: true, ..e })
+            .collect());
     }
     Ok(out)
 }
@@ -359,11 +330,26 @@ struct RawComment {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct RawQuoted {
+    #[serde(default)]
+    author: String,
+    #[serde(default)]
+    handle: String,
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawPost {
     #[serde(default)]
     author: String,
     #[serde(default)]
     handle: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    board: String,
     #[serde(default)]
     caption: String,
     #[serde(default)]
@@ -372,6 +358,14 @@ struct RawPost {
     image: String,
     #[serde(default)]
     likes: Option<Value>,
+    #[serde(default)]
+    reposts: Option<Value>,
+    #[serde(default)]
+    views: Option<Value>,
+    #[serde(default)]
+    verified: Option<bool>,
+    #[serde(default)]
+    quoted: Option<RawQuoted>,
     #[serde(default)]
     minutes_ago: Option<Value>,
     #[serde(default)]
@@ -433,14 +427,19 @@ pub fn parse_posts(
     let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
     let who = |name: &str| -> (String, Option<String>) {
         match accounts.iter().find(|a| same(&a.name, name)) {
-            Some(a) => ("character".into(), Some(a.id.clone())),
+            Some(a) => (a.kind.clone(), Some(a.id.clone())),
             None => ("extra".into(), None),
         }
     };
     let mut out = vec![];
     for p in root.posts {
-        let author = p.author.trim();
-        if author.is_empty() || same(author, owner) || (p.caption.trim().is_empty() && p.image.trim().is_empty()) {
+        let raw_author = p.author.trim();
+        let author = if raw_author.is_empty() && app == "threadic" {
+            "이름없음"
+        } else {
+            raw_author
+        };
+        if author.is_empty() || same(author, owner) || (p.caption.trim().is_empty() && p.image.trim().is_empty() && p.title.trim().is_empty()) {
             continue;
         }
         let (author_kind, author_id) = who(author);
@@ -454,6 +453,57 @@ pub fn parse_posts(
         let handle = Some(p.handle.trim().trim_start_matches('@').to_string())
             .filter(|h| !h.is_empty())
             .unwrap_or_else(|| handle_of(&name));
+        let likes = as_i64(p.likes.as_ref()).unwrap_or(0).max(0);
+        let meta = match app {
+            "x" => {
+                let mut map = serde_json::Map::new();
+                let reposts = as_i64(p.reposts.as_ref()).unwrap_or(0).max(0);
+                let views = as_i64(p.views.as_ref())
+                    .map(|v| v.max(0))
+                    .unwrap_or_else(|| (likes * 18 + reposts * 45 + 120).max(likes));
+                map.insert("reposts".into(), Value::from(reposts));
+                map.insert("reposted".into(), Value::from(false));
+                map.insert("views".into(), Value::from(views));
+                map.insert("bookmarked".into(), Value::from(false));
+                if p.verified.unwrap_or(false) {
+                    map.insert("verified".into(), Value::from(true));
+                }
+                if let Some(q) = p.quoted.filter(|q| !q.text.trim().is_empty()) {
+                    let q_author = q.author.trim();
+                    let q_handle = q.handle.trim().trim_start_matches('@');
+                    map.insert(
+                        "quoted".into(),
+                        serde_json::json!({
+                            "author": q_author,
+                            "handle": if q_handle.is_empty() { handle_of(q_author) } else { q_handle.to_string() },
+                            "text": q.text.trim(),
+                        }),
+                    );
+                }
+                Some(Value::Object(map))
+            }
+            "threadic" => {
+                let raw_title = p.title.trim();
+                let title = if raw_title.is_empty() {
+                    p.caption.trim().lines().next().unwrap_or("").chars().take(48).collect::<String>()
+                } else {
+                    raw_title.to_string()
+                };
+                let board = p.board.trim();
+                let board = if board.is_empty() { "잡담" } else { board };
+                Some(serde_json::json!({
+                    "title": title,
+                    "board": board,
+                    "anonymous": author_kind == "extra",
+                }))
+            }
+            _ => None,
+        };
+        let caption = if p.caption.trim().is_empty() && app == "threadic" {
+            p.title.trim().to_string()
+        } else {
+            p.caption.trim().to_string()
+        };
         let post = SnsPostInput {
             id: None,
             app: app.into(),
@@ -463,29 +513,41 @@ pub fn parse_posts(
             author_id,
             author_name: name,
             handle,
-            caption: p.caption.trim().to_string(),
+            caption,
             image_prompt: p.image.trim().to_string(),
             image_path: None,
             location: p.location.trim().to_string(),
-            likes: as_i64(p.likes.as_ref()).unwrap_or(0).max(0),
+            likes,
             liked: false,
-            meta: None,
+            meta,
             created_at: Some(created),
+            host_conversation_id: None,
         };
         let comments = p
             .comments
             .into_iter()
-            .filter(|c| !c.author.trim().is_empty() && !c.text.trim().is_empty() && !same(&c.author, owner))
+            .filter_map(|c| {
+                let text = c.text.trim();
+                if text.is_empty() {
+                    return None;
+                }
+                let raw_a = c.author.trim();
+                let a = if raw_a.is_empty() && app == "threadic" { "이름없음" } else { raw_a };
+                if a.is_empty() || same(a, owner) {
+                    return None;
+                }
+                Some((a.to_string(), text.to_string()))
+            })
             .enumerate()
-            .map(|(i, c)| {
-                let (author_kind, author_id) = who(&c.author);
+            .map(|(i, (a, text))| {
+                let (author_kind, author_id) = who(&a);
                 SnsCommentInput {
                     id: None,
                     post_id: String::new(),
                     author_kind,
                     author_id,
-                    author_name: c.author.trim().to_string(),
-                    text: c.text.trim().to_string(),
+                    author_name: a,
+                    text,
                     // 게시물 뒤, 순서대로
                     created_at: Some(created + (i as i64 + 1) * 60_000),
                 }
@@ -523,8 +585,48 @@ fn post_images(post: &SnsPost) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn thread_title(post: &SnsPost) -> String {
+    post.meta
+        .as_ref()
+        .and_then(|m| m.get("title"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| post.caption.trim().lines().next().unwrap_or("").chars().take(48).collect())
+}
+
+fn thread_board(post: &SnsPost) -> String {
+    post.meta
+        .as_ref()
+        .and_then(|m| m.get("board"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("잡담")
+        .to_string()
+}
+
 /// 게시물 글과 댓글 줄 (오래된 것부터)
 fn thread_of(post: &SnsPost) -> String {
+    if post.app == "threadic" {
+        let mut t = format!(
+            "[Board: {}] {}\n>>1 ({}): {}",
+            thread_board(post),
+            thread_title(post),
+            post.author_name,
+            post.caption.trim()
+        );
+        if !post.image_prompt.trim().is_empty() {
+            t.push_str(&format!("\n(Photo: {})", post.image_prompt.trim()));
+        } else if post.image_path.as_deref().is_some_and(|p| !p.trim().is_empty()) {
+            t.push_str("\n(Photo attached)");
+        }
+        for (i, c) in post.comments.iter().enumerate() {
+            t.push_str(&format!("\n>>{} ({}): {}", i + 2, c.author_name, c.text.trim()));
+        }
+        return t;
+    }
     let mut t = format!("Post by {}: {}", post.author_name, post.caption.trim());
     if !post.image_prompt.trim().is_empty() {
         t.push_str(&format!("\n(Photo: {})", post.image_prompt.trim()));
@@ -539,8 +641,23 @@ fn thread_of(post: &SnsPost) -> String {
 
 /// 답글 조각 (5-M-2-5): 게시물 주인이 마지막 댓글(폰 주인)에 답함. 캐릭터면 설명도 계정 자리에
 pub async fn reply_parts(db: &SqlitePool, post: &SnsPost, owner: &str) -> Result<SnsParts> {
+    if post.app == "threadic" {
+        let accs = feed_accounts(db, &post.owner_kind, &post.owner_id, post.host_conversation_id.as_deref())
+            .await
+            .unwrap_or_default();
+        return Ok(SnsParts {
+            rules: app_prompts::sns_threadic_reply(owner, &thread_title(post)),
+            accounts: accounts_text(&accs, &HashMap::new()),
+            message: format!("[Thread]\n{}", thread_of(post)),
+            images: post_images(post),
+        });
+    }
     let about = match (post.author_kind.as_str(), post.author_id.as_deref()) {
         ("character", Some(id)) => get_character(db, id)
+            .await
+            .map(|c| c.description.chars().take(DESC_CHARS).collect::<String>())
+            .unwrap_or_default(),
+        ("cast", Some(id)) => crate::db::cast::get_cast_member(db, id)
             .await
             .map(|c| c.description.chars().take(DESC_CHARS).collect::<String>())
             .unwrap_or_default(),
@@ -550,12 +667,89 @@ pub async fn reply_parts(db: &SqlitePool, post: &SnsPost, owner: &str) -> Result
         a if a.is_empty() => format!("- {}", post.author_name),
         a => format!("- {}: {a}", post.author_name),
     };
+    let rules = match post.app.as_str() {
+        "x" => app_prompts::sns_x_reply(&post.author_name, owner),
+        _ => app_prompts::sns_reply(&post.author_name, owner),
+    };
     Ok(SnsParts {
-        rules: app_prompts::sns_reply(&post.author_name, owner),
+        rules,
         accounts,
         message: format!("[Thread]\n{}", thread_of(post)),
         images: post_images(post),
     })
+}
+
+/// 스레딕 답글·갱신 읽기: `{"comments":[...]}` · `[...]` · `{"author","text"}` · 일반 글 모두 지원 (최대 6개)
+pub fn parse_threadic_replies(text: &str, post: &SnsPost, owner: &str) -> Vec<(String, String)> {
+    const MAX_REPLIES: usize = 6;
+    let is_owner_op = post.author_kind == post.owner_kind && post.author_id.as_deref() == Some(post.owner_id.as_str());
+    let normalize = |raw_author: &str, raw_body: &str, fallback_op: bool| -> Option<(String, String)> {
+        let body = raw_body.trim();
+        if body.is_empty() {
+            return None;
+        }
+        let fallback = if is_owner_op || !fallback_op {
+            "이름없음".to_string()
+        } else {
+            "스레주".to_string()
+        };
+        let a = raw_author.trim();
+        let author = if a.is_empty() || a.eq_ignore_ascii_case(owner.trim()) || (is_owner_op && a == "스레주") {
+            fallback
+        } else {
+            a.to_string()
+        };
+        Some((author, body.to_string()))
+    };
+
+    // 1) JSON 배열 `[{"author", "text"}, ...]` (`[`가 `{`보다 먼저 올 때 우선 처리)
+    if let Some(i) = text.find('[') {
+        if text.find('{').is_none_or(|o| i < o) {
+            if let Some(Ok(list)) = serde_json::Deserializer::from_str(&text[i..]).into_iter::<Vec<RawComment>>().next() {
+                let out: Vec<_> = list
+                    .into_iter()
+                    .filter_map(|c| normalize(&c.author, &c.text, false))
+                    .take(MAX_REPLIES)
+                    .collect();
+                if !out.is_empty() {
+                    return out;
+                }
+            }
+        }
+    }
+
+    // 2) JSON 객체 `{"comments": [...]}` 또는 단일 `{"author", "text"}`
+    if let Some(tail) = json_tail(text) {
+        #[derive(Deserialize)]
+        struct MultiRoot {
+            #[serde(default)]
+            comments: Vec<RawComment>,
+            #[serde(default)]
+            replies: Vec<RawComment>,
+        }
+        if let Some(Ok(root)) = serde_json::Deserializer::from_str(tail).into_iter::<MultiRoot>().next() {
+            let list = if !root.comments.is_empty() { root.comments } else { root.replies };
+            if !list.is_empty() {
+                let out: Vec<_> = list
+                    .into_iter()
+                    .filter_map(|c| normalize(&c.author, &c.text, false))
+                    .take(MAX_REPLIES)
+                    .collect();
+                if !out.is_empty() {
+                    return out;
+                }
+            }
+        }
+        if let Some(Ok(c)) = serde_json::Deserializer::from_str(tail).into_iter::<RawComment>().next() {
+            if let Some(one) = normalize(&c.author, &c.text, true) {
+                return vec![one];
+            }
+        }
+    }
+
+    // 3) 일반 글 폴백
+    let body = clean_reply(text, &post.author_name);
+    normalize("", &body, true).into_iter().collect()
 }
 
 /// 답글 다듬기: 따옴표·"이름:" 머리를 떼고 한 덩어리로
@@ -568,16 +762,28 @@ pub fn clean_reply(text: &str, author: &str) -> String {
 
 /// 반응 조각 (5-M-2-5): 폰 주인이 올린 게시물에 연락처 캐릭터들(과 곁다리)이 댓글·좋아요
 pub fn react_parts(post: &SnsPost, owner: &str, accounts: &[Account]) -> SnsParts {
+    let rules = match post.app.as_str() {
+        "x" => app_prompts::sns_x_react(owner),
+        "threadic" => app_prompts::sns_threadic_react(owner),
+        _ => app_prompts::sns_react(owner),
+    };
     SnsParts {
-        rules: app_prompts::sns_react(owner),
+        rules,
         accounts: accounts_text(accounts, &HashMap::new()),
         message: format!("[Post]\n{}", thread_of(post)),
         images: post_images(post),
     }
 }
 
-/// 반응 JSON `{ "likes": n, "comments": [{ "author", "text" }] }` → (새 좋아요 수, 댓글들). 폰 주인 이름 댓글은 버림
-pub fn parse_react(text: &str, post_id: &str, owner: &str, accounts: &[Account], now_ms: i64) -> Result<(Option<i64>, Vec<SnsCommentInput>)> {
+/// 반응 읽기 결과
+pub struct ReactOutcome {
+    pub likes: Option<i64>,
+    pub reposts: Option<i64>,
+    pub comments: Vec<SnsCommentInput>,
+}
+
+/// 반응 JSON `{ "likes": n, "reposts": m, "comments": [{ "author", "text" }] }` → 좋아요·재게시·댓글들. 폰 주인 이름 댓글은 버림
+pub fn parse_react(text: &str, post_id: &str, owner: &str, accounts: &[Account], now_ms: i64) -> Result<ReactOutcome> {
     let Some(json) = json_tail(text) else {
         return Err(AppError::validation("반응 응답에 JSON이 없음 (지시대로 쓰지 않음)", None));
     };
@@ -585,6 +791,8 @@ pub fn parse_react(text: &str, post_id: &str, owner: &str, accounts: &[Account],
     struct Root {
         #[serde(default)]
         likes: Option<Value>,
+        #[serde(default)]
+        reposts: Option<Value>,
         #[serde(default)]
         comments: Vec<RawComment>,
     }
@@ -604,7 +812,7 @@ pub fn parse_react(text: &str, post_id: &str, owner: &str, accounts: &[Account],
             SnsCommentInput {
                 id: None,
                 post_id: post_id.into(),
-                author_kind: if acc.is_some() { "character".into() } else { "extra".into() },
+                author_kind: acc.map(|a| a.kind.clone()).unwrap_or_else(|| "extra".into()),
                 author_id: acc.map(|a| a.id.clone()),
                 author_name: acc.map(|a| a.name.clone()).unwrap_or_else(|| c.author.trim().to_string()),
                 text: c.text.trim().to_string(),
@@ -613,16 +821,26 @@ pub fn parse_react(text: &str, post_id: &str, owner: &str, accounts: &[Account],
         })
         .collect();
     let likes = as_i64(root.likes.as_ref()).map(|n| n.max(0));
-    if comments.is_empty() && likes.is_none() {
+    let reposts = as_i64(root.reposts.as_ref()).map(|n| n.max(0));
+    if comments.is_empty() && likes.is_none() && reposts.is_none() {
         return Err(AppError::validation("반응 응답에 쓸 것이 없음", None));
     }
-    Ok((likes, comments))
+    Ok(ReactOutcome { likes, reposts, comments })
 }
 
-/// 반응 저장: 좋아요 수(내가 누른 것은 따로 더함)와 댓글
-pub async fn save_react(db: &SqlitePool, post: &SnsPost, likes: Option<i64>, comments: Vec<SnsCommentInput>) -> Result<SnsPost> {
-    if let Some(n) = likes {
-        let mut input = SnsPostInput {
+/// 반응 저장: 좋아요 수(내가 누른 것은 따로 더함)·재게시 수와 댓글
+pub async fn save_react(db: &SqlitePool, post: &SnsPost, outcome: ReactOutcome) -> Result<SnsPost> {
+    if outcome.likes.is_some() || outcome.reposts.is_some() {
+        let mut meta = post.meta.clone();
+        if let Some(r) = outcome.reposts {
+            let mut map = meta.and_then(|v| v.as_object().cloned()).unwrap_or_default();
+            let reposted = map.get("reposted").and_then(Value::as_bool).unwrap_or(false);
+            let prev = map.get("reposts").and_then(Value::as_i64).unwrap_or(0);
+            map.insert("reposts".into(), Value::from((r + i64::from(reposted)).max(prev)));
+            meta = Some(Value::Object(map));
+        }
+        let next_likes = outcome.likes.map(|n| (n + i64::from(post.liked)).max(post.likes)).unwrap_or(post.likes);
+        let input = SnsPostInput {
             id: Some(post.id.clone()),
             app: post.app.clone(),
             owner_kind: post.owner_kind.clone(),
@@ -635,15 +853,15 @@ pub async fn save_react(db: &SqlitePool, post: &SnsPost, likes: Option<i64>, com
             image_prompt: post.image_prompt.clone(),
             image_path: post.image_path.clone(),
             location: post.location.clone(),
-            likes: n + i64::from(post.liked),
+            likes: next_likes,
             liked: post.liked,
-            meta: post.meta.clone(),
+            meta,
             created_at: Some(post.created_at),
+            host_conversation_id: post.host_conversation_id.clone(),
         };
-        input.likes = input.likes.max(post.likes);
         sns::upsert_sns_posts(db, &input).await?;
     }
-    for c in comments {
+    for c in outcome.comments {
         sns::upsert_sns_comments(db, &c).await?;
     }
     Ok(sns::get_sns_post(db, &post.id).await?)

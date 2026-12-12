@@ -8,7 +8,7 @@ use crate::{
         regex::{RegexScope, RegexScript, RegexScriptInput},
         settings::AppSetting,
     },
-    service::chat::regex_processor::{preview_script, validate_script, RegexMacros, RegexProcessor},
+    service::chat::regex_processor::{preview_script, validate_script, RegexMacros},
     state::AppState,
     sys::settings::SettingsState,
 };

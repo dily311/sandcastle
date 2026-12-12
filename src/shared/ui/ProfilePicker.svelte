@@ -354,6 +354,9 @@
 	.ppop .opt.on {
 		background: var(--accent-soft);
 	}
+	.ppop .opt:focus-visible {
+		outline-offset: -2px;
+	}
 	.pfoot {
 		flex-shrink: 0;
 		margin-top: 4px;

@@ -1,3 +1,4 @@
+import { operation } from "$app/operation";
 // 캐릭터·대화·폴더와 대화 설정에 쓰는 목록(페르소나·프리셋·API). 화면들이 같이 쓴다.
 import { get } from "svelte/store";
 import { _ } from "svelte-i18n";
@@ -150,7 +151,8 @@ class Library {
 	}
 
 	// ---- 대화 ----
-	private put(conv: Conversation) {
+	/** 받은 대화를 목록에 넣거나 바꿔 끼움 */
+	put(conv: Conversation) {
 		const i = this.conversations.findIndex((c) => c.id === conv.id);
 		if (i >= 0) this.conversations[i] = conv;
 		else this.conversations.unshift(conv);
@@ -202,9 +204,9 @@ class Library {
 	}
 
 	/** 폰 대화: 페르소나(폰 주인)와 캐릭터 한 쌍에 하나. 첫 인사 없이 빈 대화로 시작 */
-	/** 페르소나 폰에서 이 캐릭터와의 대화 (캐릭터 폰 대화(meta.phone)는 빼고) */
+	/** 페르소나 폰에서 이 캐릭터와의 대화 (캐릭터 폰 대화(meta.phone)·대화방 폰은 빼고) */
 	findPhoneConversation(personaId: string, charId: string): Conversation | undefined {
-		return this.conversations.find((c) => c.mode === "phone" && c.personaId === personaId && c.characterId === charId && !(c.meta as { phone?: unknown } | null)?.phone);
+		return this.conversations.find((c) => c.mode === "phone" && !c.hostConversationId && c.personaId === personaId && c.characterId === charId && !(c.meta as { phone?: unknown } | null)?.phone);
 	}
 	async phoneConversation(personaId: string, charId: string): Promise<Conversation> {
 		const found = this.findPhoneConversation(personaId, charId);
@@ -240,6 +242,13 @@ class Library {
 		return conv;
 	}
 
+	/** 대화 커버 그림 (M50-7): 경로를 주면 복사해 붙이고, null이면 지움 */
+	async setCover(id: string, path: string | null) {
+		const conv = await call(commands.setConversationCover(id, path), src);
+		this.put(conv);
+		return conv;
+	}
+
 	async patchMeta(id: string, patch: Record<string, unknown>) {
 		const conv = await call(commands.patchConversationMeta(id, patch as never), src);
 		this.put(conv);
@@ -267,15 +276,29 @@ class Library {
 		await call(commands.moveConversation(id, folderId), src);
 		this.patch(id, { folderId });
 	}
+	/** 분기에서 함께 생긴 호스트와 폰만 반영한다. 이미 성공한 분기를 목록 오류로 다시 만들지 않는다. */
+	private async addTimeline(conv: Conversation) {
+		this.put(conv);
+		if (conv.mode === "phone" && !conv.hostConversationId) return;
+		const hostId = conv.hostConversationId ?? conv.id;
+		const list = await call(commands.getAllConversations(), { ...src, silent: true }).catch(() => null);
+		if (!list) {
+			if (conv.hostConversationId) await this.refresh(hostId);
+			return;
+		}
+		const rooms = list.filter(c => (c.id === hostId || c.hostConversationId === hostId) && !this.conversation(c.id));
+		this.conversations.unshift(...rooms);
+		writeListCache(this.characters, this.conversations);
+	}
 	async duplicate(id: string) {
 		const conv = await call(commands.duplicateConversation(id), src);
-		this.put(conv);
+		await this.addTimeline(conv);
 		toasts.success(tr("chatExtra.duplicatedToast"));
 		return conv;
 	}
 	async branch(id: string, messageId: string) {
-		const conv = await call(commands.branchConversation(id, messageId), src);
-		this.put(conv);
+		const conv = await operation(["branch", id, messageId], key => call(commands.branchConversation(id, messageId, key), src));
+		await this.addTimeline(conv);
 		return conv;
 	}
 	/** 휴지통으로 (2-A-3). "되돌리기" 알림을 띄운다 */
@@ -435,7 +458,25 @@ class Library {
 			return r;
 		}
 		await this.load();
-		if (r.kind === "character") toasts.success(tr("chatExtra.charImportedToast", { name: r.character.name }));
+		if (r.kind === "character") {
+			toasts.success(tr("chatExtra.charImportedToast", { name: r.character.name }));
+			// 카드에 로어북이 있으면 출연진으로 옮기는 바로가기 (M46)
+			const charId = r.character.id;
+			if (r.worldInfoBookId)
+				toasts.show({
+					tone: "info",
+					message: tr("cast.cardImportHint"),
+					action: {
+						label: tr("cast.importOpen"),
+						run: () => {
+							void Promise.all([import("$features/cast/cast.svelte"), import("$app/nav.svelte")]).then(([{ castImportRequest }, { nav }]) => {
+								castImportRequest.characterId = charId;
+								nav.go({ page: "character", charId, edit: true });
+							});
+						},
+					},
+				}, 10000);
+		}
 		else if (r.kind === "chat") toasts.success(tr("chatExtra.chatImportedToast", { count: r.messageCount }));
 		else if (r.kind === "quickReply") {
 			const buttons = r.sets.reduce((n, s) => n + s.items.length, 0);

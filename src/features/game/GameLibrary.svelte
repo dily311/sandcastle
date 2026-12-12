@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { avatarColor } from "$shared/ui/avatarColor";
 	import { drops, extOf, storeFile } from "$app/drop.svelte";
 	import { _ } from "svelte-i18n";
 	import { Download, Ellipsis, Gamepad2, Pencil, Play, Plus, Search, Trash2, Upload } from "@lucide/svelte";
@@ -149,6 +150,7 @@
 					desc={g.description || $_("gameLib.noDesc")}
 					meta="{games.template(g.templateId)?.name ?? g.templateId} · v{g.version} · {relative(g.updatedAt)}"
 					image={gameAssetUrl(g.id, g.coverImage)}
+					tint={avatarColor(g.title)}
 					{selecting}
 					selected={picked.has(g.id)}
 					onclick={() => (selecting ? pickGame(g.id) : nav.go({ page: "game", gameId: g.id }))}

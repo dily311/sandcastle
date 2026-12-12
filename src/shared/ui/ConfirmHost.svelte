@@ -14,6 +14,8 @@
 		picked = [];
 		checkOption = req?.checkbox?.checked ?? false;
 	});
+	/** 선택 입력은 빈 문자열로 확정하고, 취소만 null로 돌려준다. */
+	const blocked = $derived(!!req?.input && !req.input.allowEmpty && !value.trim());
 	function ok() {
 		if (!req) return;
 		if (req.checkbox) {
@@ -21,7 +23,7 @@
 		} else if (req.choices && req.multiple) {
 			confirmStore.close(JSON.stringify(picked));
 		} else if (req.input) {
-			if (value.trim()) confirmStore.close(value.trim());
+			if (!blocked) confirmStore.close(value.trim());
 		} else confirmStore.close(true);
 	}
 </script>
@@ -60,7 +62,7 @@
 				{#each req.actions as a (a.id)}
 					<Button variant={a.variant ?? "secondary"} onclick={() => confirmStore.close({ action: a.id, checked: checkOption })}>{a.label}</Button>
 				{/each}
-			{:else if !req.choices || req.multiple}<Button variant={req.danger ? "danger" : "primary"} onclick={ok}>{req.confirmLabel ?? $_("common.confirm")}</Button>{/if}
+			{:else if !req.choices || req.multiple}<Button variant={req.danger ? "danger" : "primary"} disabled={blocked} onclick={ok}>{req.confirmLabel ?? $_("common.confirm")}</Button>{/if}
 		{/snippet}
 	</Dialog>
 {/if}
@@ -71,6 +73,7 @@
 		flex-direction: column;
 		gap: var(--space-1);
 		max-height: 50vh;
+		padding: var(--space-1);
 		overflow-y: auto;
 	}
 	.choices :global(button) {

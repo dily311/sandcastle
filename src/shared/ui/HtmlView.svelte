@@ -6,6 +6,7 @@
 	import { ChevronDown, Code, Eye, RotateCw } from "@lucide/svelte";
 	import { _ } from "svelte-i18n";
 	import { call, commands } from "$shared/ipc/client";
+	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { theme } from "$app/theme.svelte";
 	import { currentThemeCss } from "$shared/html/theme";
@@ -13,7 +14,8 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 
 	/** scripts: false면 글쓴이의 JS를 막고 그림만 (코드 블록 밖 HTML, ADR-004 추가) */
-	let { code, scripts = true }: { code: string; scripts?: boolean } = $props();
+	/** bare: 머리줄·테두리 없이 결과만 (띄운 상태창, M62) */
+	let { code, scripts = true, bare = false }: { code: string; scripts?: boolean; bare?: boolean } = $props();
 
 	const MAX_HEIGHT = 900;
 	let src = $state<string | null>(null);
@@ -26,18 +28,29 @@
 	let frame: HTMLIFrameElement | undefined = $state();
 
 	/** HTML 렌더링 코어 플러그인이 꺼져 있으면 코드만 보여준다 */
+	const mediaAllowed = $derived(appSetting.value?.allowExternalMedia ?? false);
 	const enabled = $derived(plugins.on("html"));
 	$effect(() => {
 		const c = code;
+		void mediaAllowed;
+		src = null;
 		failed = false;
 		if (!enabled) return;
 		// 지금 테마 색을 문서에 넣는다. 테마(모드·강조색 등)가 바뀌면 다시 등록해 새 색으로
 		void theme.dark;
 		void JSON.stringify(theme.setting);
 		const css = currentThemeCss(theme.dark);
+		let active = true;
 		void call(commands.registerHtmlView(c, css, scripts), { source: "html", silent: true })
-			.then((url) => (src = url))
-			.catch(() => (failed = true));
+			.then((url) => {
+				if (active) src = url;
+				else if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+			})
+			.catch(() => { if (active) failed = true; });
+		return () => {
+			active = false;
+			if (src?.startsWith("blob:")) URL.revokeObjectURL(src);
+		};
 	});
 
 	function onMessage(e: MessageEvent) {
@@ -63,17 +76,19 @@
 
 <svelte:window onmessage={onMessage} />
 
-<figure class="html">
-	<div class="bar" class:folded>
-		<button type="button" class="fold" title={folded ? $_("uiPolish.htmlExpand") : $_("uiPolish.htmlCollapse")} aria-label={folded ? $_("uiPolish.htmlExpandAria") : $_("uiPolish.htmlCollapseAria")} aria-expanded={!folded} onclick={(e) => { e.stopPropagation(); folded = !folded; }}>
-			<ChevronDown class={folded ? "rot" : ""} />
-			<span>HTML{#if !enabled}{$_("uiPolish.htmlDisabled")}{:else if !scripts}{$_("uiPolish.htmlNoScripts")}{/if}</span>
-		</button>
-		<button type="button" title={$_("uiPolish.htmlRerun")} aria-label={$_("uiPolish.htmlRerun")} onclick={() => reloadKey++}><RotateCw /></button>
-		<button type="button" title={showCode ? $_("uiPolish.htmlShowResult") : $_("uiPolish.htmlShowCode")} aria-label={showCode ? $_("uiPolish.htmlShowResult") : $_("uiPolish.htmlShowCode")} aria-pressed={showCode} onclick={() => (showCode = !showCode)}>
-			{#if showCode}<Eye />{:else}<Code />{/if}
-		</button>
-	</div>
+<figure class="html" class:bare>
+	{#if !bare}
+		<div class="bar" class:folded>
+			<button type="button" class="fold" title={folded ? $_("uiPolish.htmlExpand") : $_("uiPolish.htmlCollapse")} aria-label={folded ? $_("uiPolish.htmlExpandAria") : $_("uiPolish.htmlCollapseAria")} aria-expanded={!folded} onclick={(e) => { e.stopPropagation(); folded = !folded; }}>
+				<ChevronDown class={folded ? "rot" : ""} />
+				<span>HTML{#if !enabled}{$_("uiPolish.htmlDisabled")}{:else if !scripts}{$_("uiPolish.htmlNoScripts")}{/if}</span>
+			</button>
+			<button type="button" title={$_("uiPolish.htmlRerun")} aria-label={$_("uiPolish.htmlRerun")} onclick={() => reloadKey++}><RotateCw /></button>
+			<button type="button" title={showCode ? $_("uiPolish.htmlShowResult") : $_("uiPolish.htmlShowCode")} aria-label={showCode ? $_("uiPolish.htmlShowResult") : $_("uiPolish.htmlShowCode")} aria-pressed={showCode} onclick={() => (showCode = !showCode)}>
+				{#if showCode}<Eye />{:else}<Code />{/if}
+			</button>
+		</div>
+	{/if}
 	{#if folded}
 		<!-- 접힘 -->
 	{:else if showCode || failed || !enabled}
@@ -92,6 +107,12 @@
 		border-radius: var(--radius-md);
 		overflow: hidden;
 		background: var(--surface);
+	}
+	.html.bare {
+		margin: 0;
+		border: none;
+		border-radius: 0;
+		background: transparent;
 	}
 	.bar {
 		display: flex;

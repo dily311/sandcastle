@@ -4,13 +4,12 @@ use crate::error::{AppError, Result};
 use crate::models::conversation::*;
 use crate::models::regex::{RegexPlacement, RegexTarget};
 use crate::models::settings::AppSetting;
-use crate::models::worldinfo_image::{WorldinfoEntryImage, WorldinfoEntryImageInput};
 use crate::service::chat::regex_processor::RegexProcessor;
 use crate::service::data::trash::{TrashItem, TrashKind};
 use crate::state::AppState;
 use crate::sys::settings::SettingsState;
 use serde_json::json;
-use tauri::{Manager, State};
+use tauri::State;
 
 // =======================================
 // 시스템 기본 페르소나
@@ -50,7 +49,7 @@ pub async fn get_conversation(state: State<'_, AppState>, id: String) -> Result<
 
 #[tauri::command]
 #[specta::specta]
-pub async fn create_conversation(state: State<'_, AppState>, mut input: ConversationInput) -> Result<Conversation> {
+pub async fn create_conversation(app: tauri::AppHandle, state: State<'_, AppState>, mut input: ConversationInput) -> Result<Conversation> {
     // 모드: 비우면 chat, 그 외에는 chat / phone만 허용
     input.mode = if input.mode.trim().is_empty() {
         ConversationMode::Chat.to_string()
@@ -68,6 +67,12 @@ pub async fn create_conversation(state: State<'_, AppState>, mut input: Conversa
         return Err(AppError::validation("존재하지 않는 캐릭터입니다", Some(json!({"data": &input.character_id}))));
     }
 
+    // 전역 폰의 새 대화방: 폰 주인의 메신저 기본값 (배경화면·이모티콘)
+    if input.mode == ConversationMode::Phone.to_string() && input.host_conversation_id.is_none() {
+        let owner = crate::service::chat::phone::phone_meta(input.meta.as_ref()).map(|m| (m.owner_kind, m.owner_id));
+        let (kind, id) = owner.unwrap_or_else(|| ("persona".into(), input.persona_id.clone()));
+        crate::service::chat::phone_extras::apply_room_defaults(&app, &kind, &id, &mut input.meta);
+    }
     let conversation = conversation::create_conversation(&state.db, input).await?;
     Ok(conversation)
 }
@@ -153,6 +158,23 @@ pub async fn set_character_cover(app: tauri::AppHandle, state: State<'_, AppStat
         }
     }
     Ok(conversation::get_character(&state.db, &id).await?)
+}
+
+/// 대화 커버 그림 (M50-7): 캐릭터 페이지 채팅 카드에 보임. 고른 그림을 캐릭터 커버 폴더로 복사해 `meta.cover`에. 없으면 지움
+#[tauri::command]
+#[specta::specta]
+pub async fn set_conversation_cover(app: tauri::AppHandle, state: State<'_, AppState>, id: String, path: Option<String>) -> Result<Conversation> {
+    // 복제한 대화가 같은 파일을 가리킬 수 있어 예전 파일은 지우지 않는다
+    conversation::get_conversation(&state.db, &id)
+        .await
+        .map_err(|_| AppError::not_found(format!("대화를 찾을 수 없습니다: {id}")))?;
+    let dir = crate::commands::character_image::app_data_dir(&app)?.join("characters").join("covers");
+    let cover = match path {
+        Some(src) => Some(copy_avatar(&dir, &src, "conv-cover")?),
+        None => None,
+    };
+    crate::db::chat_ui::patch_conversation_meta(&state.db, &id, &json!({ "cover": cover })).await?;
+    Ok(conversation::get_conversation(&state.db, &id).await?)
 }
 
 /// 커버에서 보일 세로 위치 (0 위 ~ 100 아래)
@@ -458,6 +480,14 @@ pub async fn get_persona_usage(state: State<'_, AppState>, id: String) -> Result
 #[tauri::command]
 #[specta::specta]
 pub async fn get_messages(state: State<'_, AppState>, conversation_id: String, limit: i64, before: Option<i64>) -> Result<Vec<Message>> {
+    if sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM timeline_due)")
+        .fetch_one(&state.db)
+        .await?
+    {
+        let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+        crate::service::timeline::flush(&mut tx).await?;
+        tx.commit().await?;
+    }
     let rows = conversation::get_messages(&state.db, &conversation_id, limit, before).await?;
     Ok(rows)
 }
@@ -491,10 +521,7 @@ pub async fn append_message(
     if input.role == "user" {
         crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::Conversation(&conversation_id)).await;
     }
-    let mes = conversation::append_message(&state.db, input).await?;
-    // 메시지 업데이트 시간 업데이트
-    conversation::touch_conversation(&state.db, &conversation_id).await?;
-    Ok(mes)
+    Ok(crate::db::chat_ui::push_message(&state.db, input).await?)
 }
 
 /// 메시지가 바뀐 뒤 메모리 색인을 맞춘다 (플러그인이 꺼져 있거나 색인 파일이 없으면 아무것도 하지 않음, 백그라운드)
@@ -586,11 +613,7 @@ pub async fn delete_message(app: tauri::AppHandle, state: State<'_, AppState>, i
     // AI 변수 (5-F-4-4-2): 지운 메시지가 바꾼 몫을 되돌린다
     if let Some(m) = old {
         let conv_id = m.conversation_id.clone();
-        let auto_delete = app
-            .try_state::<crate::sys::settings::SettingsState<crate::models::settings::PluginSetting>>()
-            .and_then(|s| s.0.lock().ok().map(|p| p.memory_graph.auto_delete_on_source_delete))
-            .unwrap_or(false);
-        let _ = crate::service::memory_graph::sources::on_message_deleted(&state.db, &conv_id, &id, auto_delete).await;
+        let _ = crate::service::memory_graph::sources::on_message_deleted(&state.db, &conv_id, &id).await;
         let _ = crate::service::memory_graph::summarize::mark_stale_for_message(&state.db, &conv_id, &id).await;
         // 꼬리 메시지 삭제면 seq 재사용 방지를 위해 timeline_epoch += 1 + 이후 리비전 rolled_back = 1 (5-P-4)
         if max_seq_before == Some(m.seq) {
@@ -665,79 +688,12 @@ pub async fn upsert_worldinfo_entry(state: State<'_, AppState>, input: WorldInfo
 
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_worldinfo_entry(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> Result<()> {
-    let book_id: Option<String> = sqlx::query_scalar("SELECT book_id FROM worldinfo_entries WHERE id = ?")
-        .bind(&id)
-        .fetch_optional(&state.db)
-        .await?;
+pub async fn delete_worldinfo_entry(state: State<'_, AppState>, id: String) -> Result<()> {
     let result = conversation::delete_worldinfo_entry(&state.db, &id).await?;
     if !result {
         return Err(AppError::not_found(format!("월드인포 항목을 찾을 수 없습니다: {id}")));
     }
-    // 등장인물 그림 (5-F-2-2): 행은 FK로 같이 지워지고 파일 폴더는 여기서
-    if let (Some(b), Ok(base)) = (book_id, crate::commands::character_image::app_data_dir(&app)) {
-        crate::service::chat::cast::remove_entry_dir(&base, &b, &id);
-    }
     Ok(())
-}
-
-// =======================================
-// 등장인물 그림 (5-F-2-2, ADR-023 추가)
-// =======================================
-
-/// 이 대화의 등장인물과 그림 (5-F-2-4) — 화면이 `이름|감정` 말머리에 그림을 붙일 때
-#[tauri::command]
-#[specta::specta]
-pub async fn list_conversation_cast(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    conversation_id: String,
-) -> Result<Vec<crate::service::chat::cast::CastMember>> {
-    let base = crate::commands::character_image::app_data_dir(&app)?;
-    crate::service::chat::cast::conversation_cast(&state.db, &base, &conversation_id).await
-}
-
-/// 로어북 항목들의 등장인물 그림
-#[tauri::command]
-#[specta::specta]
-pub async fn list_worldinfo_entry_images(app: tauri::AppHandle, state: State<'_, AppState>, entry_ids: Vec<String>) -> Result<Vec<WorldinfoEntryImage>> {
-    let base = crate::commands::character_image::app_data_dir(&app)?;
-    let rows = crate::db::worldinfo_image::get_all_worldinfo_entry_images(&state.db, &entry_ids).await?;
-    Ok(rows.into_iter().map(|r| WorldinfoEntryImage::from_row(r, &base)).collect())
-}
-
-/// 그림 넣기 (감정 이름 = 파일 이름, 같은 감정이면 그림을 바꿈)
-#[tauri::command]
-#[specta::specta]
-pub async fn add_worldinfo_entry_images(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    entry_id: String,
-    paths: Vec<String>,
-) -> Result<Vec<WorldinfoEntryImage>> {
-    let base = crate::commands::character_image::app_data_dir(&app)?;
-    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
-    crate::service::chat::cast::add_entry_images(&state.db, &base, &entry_id, &paths).await
-}
-
-/// 감정 이름 바꾸기 (빈 글 = 기본 그림)
-#[tauri::command]
-#[specta::specta]
-pub async fn update_worldinfo_entry_image(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-    input: WorldinfoEntryImageInput,
-) -> Result<WorldinfoEntryImage> {
-    let base = crate::commands::character_image::app_data_dir(&app)?;
-    crate::service::chat::cast::set_entry_image_emotion(&state.db, &base, &id, &input.emotion).await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn delete_worldinfo_entry_image(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> Result<()> {
-    let base = crate::commands::character_image::app_data_dir(&app)?;
-    crate::service::chat::cast::delete_entry_image(&state.db, &base, &id).await
 }
 
 // =======================================
@@ -851,7 +807,7 @@ pub(crate) fn sillytavern_book_json(entries: &[WorldInfoEntry]) -> serde_json::V
                     "order": e.priority,
                     "position": 0,
                     // 샌드캐슬 분류 (SillyTavern은 모르는 칸을 그대로 둔다 — 다시 가져오면 되살아남, 5-F-1)
-                    "extensions": { "sandcastle_category": e.category, "sandcastle_cast_name": e.cast_name },
+                    "extensions": { "sandcastle_category": e.category },
                 }),
             )
         })
@@ -876,14 +832,12 @@ mod lore_tests {
             constant: false,
             comment: "용".into(),
             category: "캐릭터".into(),
-            cast_name: "드래곤".into(),
         };
         let v = sillytavern_book_json(&[entry]);
         assert_eq!(v["entries"]["0"]["comment"], "용");
         let mut w = vec![];
         let back = crate::service::import::sillytavern::worldinfo::map_entries(&v, &mut w);
         assert_eq!(back[0].category, "캐릭터", "SillyTavern 왕복에도 분류가 남음");
-        assert_eq!(back[0].cast_name, "드래곤", "대사 이름도 (5-F-2-6)");
         assert_eq!(v["entries"]["0"]["disable"], true);
         assert_eq!(v["entries"]["0"]["selective"], true);
         assert_eq!(v["entries"]["0"]["order"], 42);

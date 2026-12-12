@@ -482,6 +482,7 @@
 	.action-btn {
 		display: flex;
 		gap: 0.5rem;
+		align-items: center;
 	}
 	.asset-grid {
 		display: grid;

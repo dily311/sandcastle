@@ -11,6 +11,7 @@
 	import { ACCENTS, accentValue, isHexColor } from "$shared/ui/accents";
 	import { GRAYS } from "$shared/ui/grays";
 	import { BUILTIN_THEMES, defaultColors, withLegacy, type ColorMap } from "$shared/ui/themes";
+	import { layout } from "$app/layout.svelte";
 	import { theme, type CssSnippet } from "$app/theme.svelte";
 	import { nav } from "$app/nav.svelte";
 	import { call, commands } from "$shared/ipc/client";
@@ -215,9 +216,11 @@
 		<Row label={$_("settings.themeSec.font")} desc={fontSummary}>
 			<Button size="sm" variant="secondary" onclick={() => nav.go({ page: "settings", tab: "theme", edit: "fonts" })}>{$_("settings.themeSec.manageFonts", { values: { count: fonts.length } })}{#snippet icon()}<ChevronRight />{/snippet}</Button>
 		</Row>
-		<Row label={$_("settings.themeSec.frameless")} desc={$_("settings.themeSec.framelessDesc")}>
-			<Switch checked={theme.setting.isFrameless} label={$_("settings.themeSec.frameless")} hideLabel onchange={(v) => theme.update({ isFrameless: v })} />
-		</Row>
+		{#if layout.desktop}
+			<Row label={$_("settings.themeSec.frameless")} desc={$_("settings.themeSec.framelessDesc")}>
+				<Switch checked={theme.setting.isFrameless} label={$_("settings.themeSec.frameless")} hideLabel onchange={(v) => theme.update({ isFrameless: v })} />
+			</Row>
+		{/if}
 	</Group>
 
 	<Group title={$_("settings.themeSec.bgGroup")}>

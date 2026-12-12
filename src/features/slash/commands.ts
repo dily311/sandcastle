@@ -2,6 +2,7 @@
 // 스크립트는 사용자가 입력칸에서 보내거나 빠른 답장을 눌렀을 때만 돈다.
 // AI를 부르는 커맨드는 한 번 실행에 설정의 상한(기본 5, 최대 50)번까지 — 넘으면 오류로 멈춘다.
 // 변수는 실행 중에 들고 있다가 끝날 때 한 번 저장한다 (반복 안에서 여러 번 바꿔도 저장은 한 번).
+import { unwrapScript } from "./inline";
 import { call, commands } from "$shared/ipc/client";
 import { tr } from "$lib/utils/i18n";
 import { chooseFrom, confirmAction, promptText } from "$shared/stores/confirm.svelte";
@@ -71,6 +72,11 @@ function indexRange(arg: string, count: number): number[] {
 /** 이 대화에서 스크립트 실행 환경. flush: 바뀐 변수 저장 (실행이 끝나면 부름) */
 export function slashEnv(session: ChatSession, opts: SlashOpts = {}): ScriptEnv & { flush: () => Promise<void>; answers: Record<string, string> } {
 	const convId = session.convId;
+	let input = opts.input ?? "";
+	function setInput(value: string) {
+		input = value;
+		opts.setInput?.(value);
+	}
 	const conv = () => library.conversation(convId);
 	const charName = () => library.character(conv()?.characterId)?.name ?? "";
 	const userName = () => library.persona(library.convPersonaId(conv()))?.name ?? "";
@@ -190,11 +196,7 @@ export function slashEnv(session: ChatSession, opts: SlashOpts = {}): ScriptEnv 
 		impersonate: async ({ unnamed }, ) => {
 			if (!plugins.on("ghostwrite")) throw new ScriptError(tr("slash.ghostPluginOff"));
 			ai("impersonate");
-			let draft = opts.input ?? "";
-			const out = await ghost.run(convId, text(unnamed) || null, () => draft, (v) => {
-				draft = v;
-				opts.setInput?.(v);
-			});
+			const out = await ghost.run(convId, text(unnamed) || null, () => input, setInput);
 			return out ?? "";
 		},
 		// AI에게 보내지 않는 메모 메시지 (SillyTavern /comment)
@@ -217,7 +219,7 @@ export function slashEnv(session: ChatSession, opts: SlashOpts = {}): ScriptEnv 
 		},
 		// 입력칸
 		setinput: ({ unnamed }) => {
-			opts.setInput?.(text(unnamed));
+			setInput(text(unnamed));
 		},
 		// 대화 설정: 이름을 주면 바꾸고, 안 주면 지금 것의 이름
 		persona: async ({ unnamed }, ) => {
@@ -354,7 +356,7 @@ export function slashEnv(session: ChatSession, opts: SlashOpts = {}): ScriptEnv 
 				case "newline":
 					return "\n";
 				case "input":
-					return opts.input ?? "";
+					return input;
 				// 1:1 대화에서는 캐릭터 이름 (단체 대화가 없음)
 				case "groupnotmuted":
 				case "charifnotgroup":
@@ -390,12 +392,14 @@ export async function runSlash(source: string, session: ChatSession, opts: Slash
 	if (session.busy) return void toasts.error(tr("slash.busyError"));
 	const convId = session.convId;
 	if (slashRuns.isRunning(convId)) return void toasts.error(tr("slash.alreadyRunningError"));
-	if (!quickReplies.loaded) await quickReplies.load().catch(() => {});
 	let at = "";
 	const env = { ...slashEnv(session, opts), stopped: () => slashRuns.stopped(convId), trace: (name: string) => (at = name) };
 	slashRuns.start(convId);
 	try {
-		const r = await runScript(source, env);
+		// 첫 조회를 기다리는 동안 같은 방에서 두 번째 스크립트가 시작되지 않게 한다.
+		if (!quickReplies.loaded) await quickReplies.load().catch(() => {});
+		if (session.busy) return void toasts.error(tr("slash.busyError"));
+		const r = await runScript(unwrapScript(source), env);
 		if (r.stopped) toasts.info(tr("slash.stoppedToast"));
 	} catch (e) {
 		if (slashRuns.stopped(convId)) toasts.info(tr("slash.stoppedToast"));
@@ -431,7 +435,7 @@ export function slashQueue(max = 20): (text: string, session: ChatSession, opts:
 	};
 }
 
-/** 입력이 슬래시 커맨드인가 (`/`로 시작, `//`·`/ ` 같은 글은 아님) */
+/** 일반 채팅·폰·빠른 답장 공통. /:세트.버튼도 /run과 같은 명령이다. */
 export function isSlash(text: string): boolean {
-	return /^\/[A-Za-z]/.test(text.trimStart());
+	return /^\/(?:[A-Za-z]|:[^\s|])/.test(unwrapScript(text).trimStart());
 }

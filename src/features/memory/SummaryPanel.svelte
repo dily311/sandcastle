@@ -8,6 +8,7 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import type { Conversation } from "$features/character/library.svelte";
+	import { RunningTask } from "./runningTask.svelte";
 
 	let { conv, memo = "" }: { conv: Conversation; memo?: string } = $props();
 
@@ -23,10 +24,13 @@
 	async function load() {
 		apply(await call(commands.getConversationSummary(conv.id), { ...src, silent: true }).catch(() => null));
 	}
-	onMount(load);
+	// 탭을 바꿨다 돌아오거나 자동 요약이 도는 중이어도 진행 중인지 보이게
+	const task = new RunningTask("summary", () => conv.id, () => void load());
+	onMount(() => () => task.close());
 	$effect(() => {
 		void conv.id;
 		void load();
+		void task.check();
 	});
 
 	async function save() {
@@ -75,7 +79,7 @@
 		{#if memo.trim()}<Button size="sm" variant="ghost" onclick={addMemo}>{$_("extraTools.summaryAppendMemo")}</Button>{/if}
 		{#if info?.hasPrev}<Button size="sm" variant="ghost" onclick={undo}>{$_("extraTools.revertBtn")}</Button>{/if}
 		{#if info}<Button size="sm" variant="ghost" onclick={clear}>{$_("extraTools.summaryClearBtn")}</Button>{/if}
-		<Button size="sm" loading={busy} onclick={now}>{$_("extraTools.summaryNowBtn")}</Button>
+		<Button size="sm" loading={busy || task.running} disabled={busy || task.running} onclick={now}>{$_("extraTools.summaryNowBtn")}</Button>
 	</div>
 </section>
 

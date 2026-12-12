@@ -35,8 +35,8 @@ where
     let meta = serde_json::to_string(&input.meta).unwrap_or_default();
 
     sqlx::query(
-        "INSERT INTO conversations (id,title,character_id,persona_id,world_info_ids,mode,meta,images_enabled,created_at,updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO conversations (id,title,character_id,persona_id,world_info_ids,mode,meta,images_enabled,created_at,updated_at,host_conversation_id)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)",
     )
     .bind(&id)
     .bind(&input.title)
@@ -49,6 +49,7 @@ where
     .bind(input.images_enabled.unwrap_or(true))
     .bind(now)
     .bind(now)
+    .bind(input.host_conversation_id.as_deref())
     .execute(executor)
     .await?;
 
@@ -71,6 +72,7 @@ where
         model: None,
         last_message_at: None,
         read_mode: false,
+        host_conversation_id: input.host_conversation_id,
     })
 }
 
@@ -829,7 +831,7 @@ where
 {
     let rows = sqlx::query_as::<_, WorldInfoEntryRow>(
         r#"
-        SELECT id, book_id, keys, secondary_keys, content, enabled, priority, constant, comment, category, cast_name
+        SELECT id, book_id, keys, secondary_keys, content, enabled, priority, constant, comment, category
         FROM worldinfo_entries
         WHERE enabled = 1
         AND book_id IN (
@@ -843,8 +845,9 @@ where
             SELECT book_id FROM character_worldinfo WHERE character_id = ?
             UNION
             SELECT book_id FROM persona_worldinfo WHERE persona_id = ?
-        )
-        "#,
+            )
+            ORDER BY book_id, priority DESC, id
+            "#,
     )
     .bind(conversation_id)
     .bind(character_id)
@@ -874,14 +877,14 @@ where
     let skeys_json = serde_json::to_string(&input.secondary_keys).unwrap_or_default();
 
     sqlx::query(
-        "INSERT INTO worldinfo_entries (id, book_id, keys, secondary_keys, content, enabled, priority, constant, comment, category, cast_name)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?)
+        "INSERT INTO worldinfo_entries (id, book_id, keys, secondary_keys, content, enabled, priority, constant, comment, category)
+         VALUES (?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET
            keys=excluded.keys, 
            secondary_keys=excluded.secondary_keys, 
            content=excluded.content,
            enabled=excluded.enabled, priority=excluded.priority, 
-           constant=excluded.constant, comment=excluded.comment, category=excluded.category, cast_name=excluded.cast_name",
+           constant=excluded.constant, comment=excluded.comment, category=excluded.category",
     )
     .bind(&id)
     .bind(&input.book_id)
@@ -893,14 +896,12 @@ where
     .bind(input.constant as i64)
     .bind(&input.comment)
     .bind(input.category.trim())
-    .bind(input.cast_name.trim())
     .execute(executor)
     .await?;
 
     Ok(WorldInfoEntry {
         comment: input.comment,
         category: input.category.trim().to_string(),
-        cast_name: input.cast_name.trim().to_string(),
         id,
         book_id: input.book_id,
         keys: input.keys,

@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+	import { titlebarMenu } from "$app/titlebarMenu.svelte";
 	import { _ } from "svelte-i18n";
 	import { isSlash, runSlash, slashQueue } from "$features/slash/commands";
 	import QuickReplyBar from "$features/slash/QuickReplyBar.svelte";
@@ -12,18 +13,16 @@
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { onDestroy, tick, untrack } from "svelte";
 	import { silentSend } from "$app/silentSend.svelte";
-	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, Eye, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, PenLine, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, Undo2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, SpellCheck, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable, Smartphone, ArrowRightLeft, CalendarClock } from "@lucide/svelte";
+	import { Bookmark, ChevronRight, Gauge, Copy, CornerUpLeft, Eye, FastForward, GitBranch, ImagePlus, Images, IdCard, Languages, ListChecks, ListTree, Palette, PanelLeft, PenLine, Plus, RefreshCw, Send, SlidersHorizontal, Square, Trash2, Undo2, X, EllipsisVertical, BookOpen, Pen, Database, Scroll, Pencil, UserRound, Users, PinOff, Pin, FolderMinus, Download, Folder, Zap, Variable, Smartphone, ArrowRightLeft, CalendarClock } from "@lucide/svelte";
 	import MoveConvDialog from "./MoveConvDialog.svelte";
-	import { switchSides, takeFirstReply } from "$features/phone/switch.svelte";
 	import { bookmarks, bookmarksOf, type ChatBookmark } from "./bookmarks";
-	import { findTextRange } from "./highlight";
+	import { findTextRange, type MarkColor } from "./highlight";
 	import { childrenOf, pathOf } from "./branches";
 	import SidePanel from "$app/SidePanel.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { currentStatusBlocks } from "$features/status/current";
-	import { statusView } from "$features/status/statusView.svelte";
-	import StatusFloat from "$features/status/StatusFloat.svelte";
-	import StatusTop from "$features/status/StatusTop.svelte";
+	import { statusStart } from "$features/status/pin";
+	import StatusStickers from "$features/status/StatusStickers.svelte";
 	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
 	import { drops, extOf, isImage, storeFile } from "$app/drop.svelte";
 	import { Button, type MenuItem } from "$shared/ui";
@@ -40,6 +39,7 @@
 	import type { PromptMessage_Serialize } from "$ipc/bindings";
 	import ChatPanel from "./ChatPanel.svelte";
 	import ConvSidebar from "./ConvSidebar.svelte";
+	import ParticleLayer from "$shared/particles/ParticleLayer.svelte";
 	import TextCardDialog from "./TextCardDialog.svelte";
 	import SentPromptDialog from "./SentPromptDialog.svelte";
 	import SelectionMenu, { type CardInput } from "./SelectionMenu.svelte";
@@ -53,13 +53,15 @@
 	import { chatImport } from "./chatImport.svelte";
 	import { cgVariants, pickVariants } from "./cgVariants";
 	import { viewed } from "./viewed.svelte";
+	import SceneSuggestion from "$features/phone/SceneSuggestion.svelte";
+	import { chatPhone } from "$features/phone/chatPhone.svelte";
 	import { library, type Conversation } from "./library.svelte";
 	import { ChatSession, metaOf, type Message } from "./session.svelte";
 	import { call, commands } from "$/shared/ipc/client";
 	import { convActions } from "./actions";
 	import { nav } from "$/app/nav.svelte";
 
-	let { charId, convId, msgId, onopen }: { charId: string; convId: string; /** 열면 이 메시지로 (찾기 결과) */ msgId?: string; onopen: (id: string) => void } = $props();
+	let { charId, convId, msgId, onopen }: { charId: string; convId: string; /** 열면 이 메시지로 (찾기 결과) */ msgId?: string; onopen: (id: string, msgId?: string) => void } = $props();
 
 	const conv = $derived(library.conversation(convId));
 	// "최근 본" 정렬용: 대화를 열 때마다 (이 기기에만)
@@ -94,6 +96,7 @@
 		session = s;
 		shownFrom = -1;
 		void s.load().then(() => {
+			if (session !== s) return;
 			// 불러온 뒤에는 시작을 고정 (새 메시지가 와도 위쪽이 사라지지 않게)
 			shownFrom = Math.max(0, s.messages.length - PAGE);
 			const p = pendingJump;
@@ -102,9 +105,16 @@
 				stick = false;
 				void tick().then(() => jumpTo(p.msg));
 			} else void scrollToEnd(true);
-			// AI 제안으로 넘어왔으면 캐릭터가 먼저 한 번 (5-M-6-4)
-			if (takeFirstReply(s.convId)) void s.send("");
 		});
+	});
+
+	// 폰에서 "만나서 이어가기"를 확정했으면 이 대화방이 다 읽힌 뒤 한 번 응답을 만든다 (M127)
+	$effect(() => {
+		const req = chatPhone.meetRequest;
+		const s = session;
+		if (!req || !s || s.convId !== req.hostId || s.loading || s.busy) return;
+		chatPhone.meetRequest = null;
+		untrack(() => void s.meet(req.phoneId).then(() => scrollToEnd(true)));
 	});
 
 	// ---- 긴 대화: 최근 PAGE개만 그리고, 위로 올리면 더 그린다 (1-D-5) ----
@@ -132,11 +142,11 @@
 	// 화면용 글 (표시용 정규식·{{char}}/{{user}} 이름). 메시지가 바뀔 때마다
 	$effect(() => {
 		const s = session;
-		if (!s) return;
-		void s.messages.map((m) => m.content);
+		if (!s || s.loading) return;
 		// 정규식은 대화 → 캐릭터 기본 → 앱 설정 프리셋에 딸리기도 해서, 셋 중 무엇이 바뀌어도 다시 만든다
 		const key = `${conv?.personaId}:${conv?.promptPresetId}:${character?.defaultPromptPresetId}:${appSetting.value?.selectedPreset}:${regexVersion.n}`;
-		if (!s.busy) void s.refreshDisplay(key);
+		// 상태창은 화면 밖의 이전 메시지에서도 찾는다. 나머지는 그릴 범위만 변환.
+		if (!s.busy) void s.refreshDisplay(key, statusBlockOn && selectedPinKeys.size ? Math.min(start, statusStart(s.messages)) : start);
 	});
 
 	// 오른쪽 패널 탭은 타이틀바에 그려진다
@@ -146,14 +156,17 @@
 			{ id: "context", label: $_("chatView.tabContext"), icon: Gauge },
 			{ id: "toc", label: $_("chatView.tabToc"), icon: ListTree },
 			...(plugins.on("memory") ? [{ id: "memory", label: $_("chatView.tabMemory"), icon: Database }] : []),
-			...(plugins.on("lint") ? [{ id: "lint", label: $_("chatView.tabLint"), icon: SpellCheck }] : []),
 			{ id: "branches", label: $_("chatView.tabBranches"), icon: GitBranch },
 			{ id: "assets", label: $_("chatView.tabAssets"), icon: Images },
+			// 다인봇 출연진 (M46)
+			{ id: "cast", label: $_("chatView.tabCast"), icon: Users },
 			...(plugins.on("slash") ? [{ id: "quickreply", label: $_("chatView.tabQuickReply"), icon: Zap }] : []),
 			...(plugins.on("status") ? [{ id: "status", label: $_("chatView.tabStatus"), icon: Variable }] : []),
 			// 일과 (5-O-6-1, ADR-041 ⑥): 스케줄 기능이 켜졌을 때 그 대화 캐릭터의 일과
 			...(plugins.on("schedule") ? [{ id: "schedule", label: $_("chatView.tabSchedule"), icon: CalendarClock }] : []),
 			{ id: "theme", label: $_("chatView.tabTheme"), icon: Palette },
+			// 대화방 폰: 이 대화방의 페르소나가 들고 있는 폰 (폰 기능이 켜졌을 때)
+			...(plugins.on("phone") && conv?.mode !== "phone" ? [{ id: "phone", label: $_("chatView.tabPhone"), icon: Smartphone }] : []),
 		]),
 	);
 
@@ -168,6 +181,8 @@
 	// 휴대폰: 목록은 겹쳐 여는 서랍, 기본 닫힘 (기억하지 않음)
 	let mobileList = $state(false);
 	const listShown = $derived(layout.narrow ? mobileList : showList);
+	// 대화 목록 열기·닫기는 제목 표시줄 ⋯ 메뉴에 (입력창 + 메뉴에서 옮김, M97-11)
+	$effect(() => titlebarMenu.register(() => [{ label: listShown ? $_("chatView.closeListAria") : $_("chatView.openListAria"), icon: PanelLeft, onselect: toggleList }]));
 	function toggleList() {
 		if (layout.narrow) return void (mobileList = !mobileList);
 		showList = !showList;
@@ -191,6 +206,8 @@
 			.then((r) => (_statusScripts = r))
 			.catch(() => (_statusScripts = []));
 	});
+	/** 정규식 출처 → 이름 (스티커 이름) */
+	const statusNames = $derived(Object.fromEntries(_statusScripts.map((s) => [`status:${s.id}`, s.name])));
 	const _isStatusRegex = (s: import("$ipc/bindings").RegexScript_Serialize) =>
 		!!(s.extraJson as { statusWindow?: boolean } | null)?.statusWindow;
 	const activePresetId = $derived(conv?.promptPresetId || character?.defaultPromptPresetId || appSetting.value?.selectedPreset || null);
@@ -328,6 +345,9 @@
 	let draft = $state("");
 	/** 다음 메시지에 붙일 이미지 (보낼 때 디스크에 저장) */
 	let pending = $state<{ file: File; url: string }[]>([]);
+	onDestroy(() => {
+		for (const p of pending) URL.revokeObjectURL(p.url);
+	});
 	const MAX_ATTACH = 6;
 	function attach(files: File[]) {
 		const imgs = files.filter(isImage).slice(0, Math.max(0, MAX_ATTACH - pending.length));
@@ -347,7 +367,8 @@
 	let sending = $state(false);
 	let fileInput: HTMLInputElement | undefined = $state();
 	async function send() {
-		if (!session || session.busy || sending) return;
+		const target = session;
+		if (!target || target.busy || sending || slashRuns.isRunning(target.convId)) return;
 		// 빈 입력도 보낼 수 있다: 사용자 메시지 없이 AI가 새 메시지로 답함 (이어 쓰기는 + 메뉴의 "이어서 응답 받기", 5-E-26)
 		const text = draft;
 		const items = pending;
@@ -355,7 +376,12 @@
 		if (plugins.on("slash") && !items.length && isSlash(text)) {
 			draft = "";
 			stick = true;
-			await runSlash(text, session, { input: "", setInput: (v) => (draft = v) });
+			await runSlash(text, target, {
+				input: "",
+				setInput: (v) => {
+					if (session === target) draft = v;
+				},
+			});
 			return;
 		}
 		sending = true;
@@ -366,17 +392,23 @@
 			sending = false;
 			return; // 토스트는 call이 띄움. 입력과 첨부는 그대로 둠
 		}
+		sending = false;
+		// 첨부를 저장하는 사이 다른 방으로 이동하거나 내용을 고쳤으면 새 입력을 지우거나 보내지 않는다.
+		if (session !== target || draft !== text || pending !== items || target.busy) return;
 		draft = "";
 		pending = [];
-		sending = false;
 		stick = true;
-		await session.send(text, paths, items.map((p) => p.url), ghost.takeUsed(session.convId));
-		for (const p of items) URL.revokeObjectURL(p.url);
+		try {
+			await target.send(text, paths, items.map((p) => p.url), ghost.takeUsed(target.convId));
+		} finally {
+			for (const p of items) URL.revokeObjectURL(p.url);
+		}
 	}
 
 	/** 몰래 보내기 (5-L-3): 응답 없이 내 말로 저장만. 다음 응답 때 기록에 들어감 (요금 없음) */
 	async function sendSilent() {
-		if (!session || session.busy || sending) return;
+		const target = session;
+		if (!target || target.busy || sending || slashRuns.isRunning(target.convId)) return;
 		const text = draft.trim();
 		const items = pending;
 		if (!text && !items.length) return;
@@ -390,12 +422,16 @@
 			sending = false;
 			return;
 		}
+		if (session !== target || draft.trim() !== text || pending !== items || target.busy) {
+			sending = false;
+			return;
+		}
 		const persona = library.persona(library.convPersonaId(conv));
 		try {
 			const saved = await call(
 				commands.appendMessage({
-					conversationId: convId,
-					seq: (session.last?.seq ?? 0) + 1,
+					conversationId: target.convId,
+					seq: (target.last?.seq ?? 0) + 1,
 					role: "user",
 					name: persona?.name ?? null,
 					content: text,
@@ -408,15 +444,17 @@
 				}),
 				{ source: "chat" },
 			);
-			draft = "";
-			pending = [];
-			stick = true;
-			session.messages = [...session.messages, saved];
-			await library.refresh(convId);
+			if (session === target) {
+				if (draft.trim() === text) draft = "";
+				stick = true;
+				target.messages = [...target.messages, saved];
+			}
+			pending = pending.filter((p) => !items.includes(p));
+			for (const p of items) URL.revokeObjectURL(p.url);
+			await library.refresh(target.convId);
 			toasts.success($_("chatView.silentSaved"));
 		} finally {
 			sending = false;
-			for (const p of items) URL.revokeObjectURL(p.url);
 		}
 	}
 	const sendSilentRef = () => void sendSilent();
@@ -447,13 +485,14 @@
 			void send();
 		}
 	}
-	let plusMenu = $state<{ x: number; y: number } | null>(null);
+	let plusMenu = $state<{ x: number; y: number; above: boolean } | null>(null);
 	let qrShowAll = $state(false);
 	let ghostRef = $state<ReturnType<typeof Ghostwrite> | undefined>();
 	const messageStyle = $derived(theme.chat.messageStyle ?? "document");
 	function openPlus(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		plusMenu = { x: r.left, y: r.top - 8 - 200 };
+		// 메뉴 실제 높이로 버튼 바로 위에 (항목 수가 달라도, 모바일에서 잘리지 않게 — M64)
+		plusMenu = { x: r.left, y: r.top - 8, above: true };
 	}
 
 	// ---- HTML 블록의 선택지 → 입력칸 / 보내기 / 슬래시(triggerSlash) ----
@@ -482,6 +521,9 @@
 	}
 
 	// ---- 북마크 삭제 (본문의 형광펜을 눌러서) ----
+	async function colorMark(b: ChatBookmark, color: MarkColor) {
+		if (conv) await bookmarks.setColor(conv, b.id, color);
+	}
 	async function removeMark(b: ChatBookmark) {
 		if (conv) await bookmarks.remove(conv, b.id);
 	}
@@ -576,6 +618,8 @@
 		preset: $_("chatExtra.sources.preset"),
 		world_info: $_("chatExtra.sources.world_info"),
 		system_rules: $_("chatExtra.sources.system_rules"),
+		chat_images: $_("chatExtra.sources.chat_images"),
+		dynamic_rules: $_("chatExtra.sources.dynamic_rules"),
 		character: $_("chatExtra.sources.character"),
 		persona: $_("chatExtra.sources.persona"),
 		examples: $_("chatExtra.sources.examples"),
@@ -587,6 +631,7 @@
 		recall: $_("chatExtra.sources.recall"),
 		summary: $_("chatExtra.sources.summary"),
 		memory_graph: $_("chatExtra.sources.memory_graph"),
+		memory_profile: $_("chatExtra.sources.memory_profile"),
 		regen_extra: $_("chatExtra.sources.regen_extra"),
 		plugin: $_("chatExtra.sources.plugin"),
 		ghost: $_("chatExtra.sources.ghost"),
@@ -601,13 +646,14 @@
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (목록 버튼으로도 닫힘) -->
 		<div class="list-scrim" transition:fade={{ duration: 150 }} onclick={() => (mobileList = false)}></div>
 		<div class="list-drawer" transition:fly={{ x: -320, duration: 200 }}>
-			<ConvSidebar {charId} {convId} onopen={(id) => { mobileList = false; onopen(id); }} oncreate={async () => { mobileList = false; onopen((await library.createConversation(charId)).id); }} onclose={toggleList} />
+			<ConvSidebar {charId} {convId} onopen={(id, m) => { mobileList = false; onopen(id, m); }} oncreate={async () => { mobileList = false; onopen((await library.createConversation(charId)).id); }} onclose={toggleList} />
 		</div>
 	{:else if listShown}
 		<ConvSidebar {charId} {convId} {onopen} oncreate={async () => onopen((await library.createConversation(charId)).id)} onclose={toggleList} />
 	{/if}
 
 	<section class="reader" bind:this={readerEl}>
+		{#if plugins.on("particles")}<ParticleLayer characterId={conv?.characterId} />{/if}
 		{#if selecting}
 			<div class="selbar" role="toolbar" aria-label={$_("chatView.selectToolbarAria")}>
 				<b>{$_("chatView.selectedCount", { values: { count: picked.size } })}</b>
@@ -618,12 +664,9 @@
 			</div>
 		{/if}
 
-		<!-- 상태창 고정 자리 (5-F-4-2): 좁은 화면은 옵션으로 채팅방 위, 데스크톱은 띄운 창 -->
-		{#if statusBlockOn && layout.narrow && statusView.aboveChat}
-			<StatusTop blocks={statusBlocks} />
-		{/if}
-		{#if statusBlockOn && !layout.narrow && statusView.floating}
-			<StatusFloat blocks={statusBlocks} />
+		<!-- 상태창 스티커 (사용자 요청): 데스크톱·좁은 화면 모두 끌어 옮기는 스티커, 누르면 펼침 -->
+		{#if statusBlockOn && conv}
+			<StatusStickers selected={selectedPinKeys} blocks={statusBlocks} ownerId={conv.characterId} names={statusNames} />
 		{/if}
 		<!-- svelte-ignore a11y_no_static_element_interactions (글 고르기 끝 감지) -->
 		<div class="scroll sc-chat-scroll" bind:this={scroller} {onscroll}>
@@ -646,7 +689,7 @@
 							<!-- svelte-ignore a11y_no_noninteractive_element_interactions (오른쪽 클릭·꾹 누르기로 이름 바꾸기, 키보드는 메시지 동작의 챕터 버튼) -->
 							<h2 class="chapter sc-chapter" id="chapter-{m.id}" title={$_("chatView.chapterTitle")} oncontextmenu={(e) => { e.preventDefault(); void renameChapter(m); }} onpointerdown={(e) => pressStart(e, m)} onpointerup={pressEnd} onpointerleave={pressEnd}><span>{$_("chatView.chapterNum", { values: { num: chapters[m.id] } })}</span>{ch}</h2>
 						{/if}
-						<MessageItem msg={m} no={i + 1} avatar={avatarOf(m)} avatarFit={ownerOf(m)?.avatarFit} {session} images={pickVariants(imageVariants, m.id)} isLast={i === session.messages.length - 1} onbranch={branch} onprompt={showPrompt} {selecting} selected={picked.has(m.id)} onselect={pick} marks={marksByMsg.get(m.id)} oncard={cardFromMark} onmarkremove={removeMark} pinnedKeys={selectedPinKeys} />
+						<MessageItem msg={m} no={i + 1} avatar={avatarOf(m)} avatarFit={ownerOf(m)?.avatarFit} {session} images={pickVariants(imageVariants, m.id)} isLast={i === session.messages.length - 1} onbranch={branch} onprompt={showPrompt} {selecting} selected={picked.has(m.id)} onselect={pick} marks={marksByMsg.get(m.id)} oncard={cardFromMark} onmarkremove={removeMark} onmarkcolor={colorMark} pinnedKeys={selectedPinKeys} />
 					{/each}
 
 					{#if session.live?.kind === "send"}
@@ -673,6 +716,8 @@
 								</div>
 							</div>
 						{/if}
+						<!-- 엔진이 생성을 시작해야 AI 칸·"입력 중"을 띄운다 (보내자마자 뜨지 않게) -->
+						{#if session.live.started}
 						<div class="block ai sc-msg sc-msg-ai sc-msg-live" class:style-bubble={messageStyle === "bubble"} class:style-messenger={messageStyle === "messenger"}>
 							{#if liveCharGutter}
 								<div class="msg-gutter">
@@ -691,12 +736,16 @@
 								</div>
 							</div>
 						</div>
+						{/if}
 					{/if}
 				</article>
 			{/if}
 		</div>
 
 		<div class="composer sc-composer" class:chrome-hidden={layout.narrow && layout.chromeHidden && !draft.trim()}>
+			{#if session && conv && !selecting && plugins.on("phone")}
+				<SceneSuggestion {conv} {session} />
+			{/if}
 			{#if pending.length}
 				<div class="attach-strip pending-strip" aria-label={$_("chatView.attachStripAria")}>
 					{#each pending as p, i (p.url)}
@@ -772,8 +821,7 @@
 					disabled: session?.last?.role !== "assistant",
 					onselect: () => session?.regenerate(true),
 				},
-				{ label: listShown ? $_("chatView.closeListAria") : $_("chatView.openListAria"), icon: PanelLeft, separator: true, onselect: toggleList },
-				{ label: $_("chatView.multiDeleteMenu"), icon: ListChecks, disabled: !session?.messages.length, onselect: startSelect },
+				{ label: $_("chatView.multiDeleteMenu"), icon: ListChecks, separator: true, disabled: !session?.messages.length, onselect: startSelect },
 				...(plugins.on("slash") && quickReplies.barHidden
 					? [
 							{ label: $_("extraTools.qrShowAllAria"), icon: Zap, separator: true, onselect: () => (qrShowAll = !qrShowAll) },
@@ -919,6 +967,8 @@
 	.scroll {
 		flex: 1;
 		overflow: auto;
+		position: relative; /* 맨 뒤 파티클 층 위에 놓음 */
+		z-index: 1;
 	}
 	.center {
 		display: grid;
@@ -1110,12 +1160,12 @@
 	}
 	.who {
 		display: flex;
-		align-items: center;
+		align-items: baseline;
 		gap: var(--space-2);
 		min-height: 28px;
 		font-size: var(--text-xs);
 		color: var(--text-muted);
-		line-height: 1;
+		line-height: 1.4;
 	}
 	.no,
 	.stamp {
@@ -1125,12 +1175,17 @@
 		padding: var(--space-2) 0;
 	}
 	.composer {
+		position: relative; /* 맨 뒤 파티클 층 위에 놓음 */
+		z-index: 1;
 		display: flex;
 		flex-direction: column;
 		max-width: var(--page-narrow);
 		width: 100%;
 		margin: 0 auto;
-		max-height: 400px;
+		/* 숨김 애니메이션용 상한. 첨부 줄 + 빠른 답장 + 긴 글이 이보다 크면 대화 위로 넘치지 않고 입력창 안에서 스크롤 (M97-8) */
+		max-height: min(60dvh, 560px);
+		overflow-y: auto;
+		overscroll-behavior: contain;
 		transition: max-height 180ms ease, opacity 150ms ease, padding 180ms ease, border-color 150ms ease;
 	}
 	.composer.chrome-hidden {

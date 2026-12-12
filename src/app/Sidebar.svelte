@@ -618,11 +618,15 @@
 	.gh {
 		position: sticky;
 		top: 0;
-		z-index: 1;
+		z-index: 2;
 		display: flex;
 		align-items: center;
 		gap: 2px;
+		padding: 2px 0;
 		background: var(--bg);
+	}
+	.gh :global(button:focus-visible) {
+		outline-offset: -2px;
 	}
 	.nav-badge {
 		margin-left: auto;
@@ -722,9 +726,12 @@
 		width: 16px;
 		height: 16px;
 	}
-	.item:hover {
-		background: var(--surface-hover);
-		color: var(--text);
+	/* 손가락 기기는 누른 자리에 hover가 남아 서랍을 열면 맨 위 줄이 고른 것처럼 보임 — 마우스에서만 (M96-4) */
+	@media (hover: hover) {
+		.item:hover {
+			background: var(--surface-hover);
+			color: var(--text);
+		}
 	}
 	.item.on {
 		background: var(--accent-soft);
@@ -916,9 +923,13 @@
 		align-items: center;
 		border-radius: var(--radius-sm);
 	}
-	.row:hover,
 	.row:focus-within {
 		background: var(--surface-hover);
+	}
+	@media (hover: hover) {
+		.row:hover {
+			background: var(--surface-hover);
+		}
 	}
 	.row.on {
 		background: var(--surface-active);
@@ -939,6 +950,9 @@
 		font-size: var(--text-sm);
 		text-align: left;
 		cursor: pointer;
+	}
+	.open:focus-visible {
+		outline-offset: -2px;
 	}
 	.row:hover .open,
 	.row.on .open {
@@ -1093,6 +1107,7 @@
 		height: 34px;
 		padding: 0 var(--space-2);
 		border: none;
+		outline-offset: -2px;
 		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--text);
@@ -1124,5 +1139,12 @@
 	.pop-foot :global(svg) {
 		width: 15px;
 		height: 15px;
+	}
+	/* 손가락: 메뉴·대화 줄을 누르기 쉽게 (M96-4) */
+	@media (pointer: coarse) {
+		.item,
+		.open {
+			height: var(--touch-target);
+		}
 	}
 </style>

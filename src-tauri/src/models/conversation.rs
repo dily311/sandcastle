@@ -215,7 +215,7 @@ pub struct Character {
     #[serde(default)]
     pub cover: Option<String>,
     /// 커버에서 보일 세로 위치 % (0 위 ~ 100 아래)
-    #[serde(default = "half")]
+    #[serde(default)]
     pub cover_y: f64,
     /// 프로필 그림 확대·위치 (없으면 가운데·확대 없음)
     pub avatar_fit: Option<AvatarFit>,
@@ -348,9 +348,6 @@ pub struct WorldInfoEntryRow {
     /// 분류 (5-F-1)
     #[sqlx(default)]
     pub category: String,
-    /// 다인봇 대사 이름 (5-F-2-6)
-    #[sqlx(default)]
-    pub cast_name: String,
 }
 
 #[derive(Serialize, Clone, specta::Type)]
@@ -368,8 +365,6 @@ pub struct WorldInfoEntry {
     pub comment: String,
     /// 분류: 캐릭터·장소·아이템·이벤트·세계 또는 사용자가 만든 것. 빈 글 = 분류 없음 (5-F-1)
     pub category: String,
-    /// 다인봇 대사 이름: AI에게 알리고 말머리에 쓰는 이름. 비우면 제목 → 첫 키워드 (5-F-2-6)
-    pub cast_name: String,
 }
 
 impl From<WorldInfoEntryRow> for WorldInfoEntry {
@@ -385,7 +380,6 @@ impl From<WorldInfoEntryRow> for WorldInfoEntry {
             constant: r.constant != 0,
             comment: r.comment.unwrap_or_default(),
             category: r.category,
-            cast_name: r.cast_name,
         }
     }
 }
@@ -407,9 +401,6 @@ pub struct WorldInfoEntryInput {
     /// 분류 (없으면 빈 값, 5-F-1)
     #[serde(default)]
     pub category: String,
-    /// 다인봇 대사 이름 (없으면 빈 값, 5-F-2-6)
-    #[serde(default)]
-    pub cast_name: String,
 }
 
 impl From<WorldInfoEntry> for WorldInfoEntryInput {
@@ -425,7 +416,6 @@ impl From<WorldInfoEntry> for WorldInfoEntryInput {
             constant: v.constant,
             comment: v.comment,
             category: v.category,
-            cast_name: v.cast_name,
         }
     }
 }
@@ -455,6 +445,9 @@ pub struct ConversationRow {
     /// 뷰에서만 옴 (메시지의 가장 늦은 작성 시각)
     #[sqlx(default)]
     pub last_message_at: Option<i64>,
+    /// 일반 대화방에 딸린 폰 대화면 그 대화방 id (전역 폰·일반 대화는 NULL)
+    #[sqlx(default)]
+    pub host_conversation_id: Option<String>,
 }
 
 #[derive(Serialize, specta::Type)]
@@ -485,6 +478,8 @@ pub struct Conversation {
     pub last_message_at: Option<i64>,
     /// 읽기 모드: 보내는 줄을 숨김 (5-E-6)
     pub read_mode: bool,
+    /// 일반 대화방에 딸린 폰 대화면 그 대화방 id. 전역 폰 대화와 일반 대화는 None
+    pub host_conversation_id: Option<String>,
 }
 
 impl From<ConversationRow> for Conversation {
@@ -508,6 +503,7 @@ impl From<ConversationRow> for Conversation {
             model: r.model,
             last_message_at: r.last_message_at,
             read_mode: r.read_mode != 0,
+            host_conversation_id: r.host_conversation_id,
         }
     }
 }
@@ -520,7 +516,7 @@ pub enum ConversationMode {
     /// 일반 대화
     #[default]
     Chat,
-    /// 폰 메신저 대화: AppSetting.phone_mode_prompt가 붙는다
+    /// 폰 메신저 대화: AppPrompts.phone_mode가 붙는다
     Phone,
 }
 
@@ -551,6 +547,9 @@ pub struct ConversationInput {
     /// 생략하면 켜짐
     #[serde(default)]
     pub images_enabled: Option<bool>,
+    /// 일반 대화방에 딸린 폰 대화로 만들 때 그 대화방 id (생략하면 전역)
+    #[serde(default)]
+    pub host_conversation_id: Option<String>,
 }
 
 // ---------- Message ----------
@@ -666,6 +665,13 @@ pub struct ChatTurn {
     pub delayed_until: Option<i64>,
 }
 
+/// 폰 단체 채팅방의 멤버 (M68): "character"(캐릭터) | "cast"(대화방 폰의 출연진)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct PhoneGroupMember {
+    pub kind: String,
+    pub id: String,
+}
+
 /// 폰 연락처. 주인(폰 주인)과 연락처가 각각 페르소나 또는 캐릭터
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -685,6 +691,13 @@ pub struct PhoneContact {
     pub last_proactive_at: Option<i64>,
 }
 
-fn half() -> f64 {
-    50.0
+/// 대화방 폰에 더한 다른 캐릭터 (호스트 대화방의 캐릭터는 늘 들어 있어 적지 않는다)
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatPhoneContact {
+    pub host_conversation_id: String,
+    pub character_id: String,
+    pub status: String,
+    pub sort_order: i64,
+    pub created_at: i64,
 }

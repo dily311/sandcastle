@@ -63,4 +63,7 @@
 		color: var(--accent-text, var(--accent));
 		font-weight: 600;
 	}
+	button:focus-visible {
+		outline-offset: -2px;
+	}
 </style>

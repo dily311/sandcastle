@@ -49,6 +49,10 @@ pub mod id {
     pub const STATUS: &str = "status";
     /// 캐릭터 일과 (스케줄, ADR-038 ①). 선톡·답장 반응은 폰 옵션이고 이 기능에 기대지 않는다
     pub const SCHEDULE: &str = "schedule";
+    /// 텍스트 카드 사용자 프레임: 사용자가 쓴 HTML·CSS로 카드 틀을 만든다 (화면 전용, AI 호출 없음)
+    pub const CARD_FRAME: &str = "cardframe";
+    /// 파티클 연출: 채팅 화면 맨 뒤의 비·눈·벚꽃잎 등 (화면 전용, AI·유료 호출 없음)
+    pub const PARTICLES: &str = "particles";
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -173,7 +177,21 @@ const CATALOG: &[Def] = &[
         default_enabled: false,
         desktop_only: false,
     },
-    // 캐릭터 일과 (ADR-038 ①). AI 일과 만들기는 누를 때만 요금
+    // 카드 프레임은 직접 선택한 경우에만 정화한 SVG 그림으로 그린다.
+    Def {
+        id: id::CARD_FRAME,
+        name: "카드 프레임",
+        description: "텍스트 이미지 카드의 틀을 HTML·CSS로 직접 만들기 (설정 → 대화에서 관리)",
+        default_enabled: true,
+        desktop_only: false,
+    },
+    Def {
+        id: id::PARTICLES,
+        name: "파티클 연출",
+        description: "채팅 화면 맨 뒤에 비·눈·벚꽃잎·낙엽·반딧불·별똥별을 흩날림 (캐릭터별로 고르고, 설정 → 대화에서 관리)",
+        default_enabled: false,
+        desktop_only: false,
+    },
     Def {
         id: id::SCHEDULE,
         name: "스케줄",
@@ -185,7 +203,7 @@ const CATALOG: &[Def] = &[
         id: id::STATUS,
         name: "상태창·변수",
         description: "대화의 변수를 보고 고치고, 메시지마다 뜨는 상태창을 한 곳에 모아 보여줌",
-        default_enabled: false,
+        default_enabled: true,
         desktop_only: false,
     },
     // 남이 만든 코드를 실행하므로 기본 꺼짐. 켜도 플러그인마다 따로 켜고 권한을 허락해야 돈다
@@ -344,6 +362,21 @@ mod tests {
         assert!(enabled_in(&s, id::TRANSLATE));
         // 목록에 없는 키(위젯 하위 기능 등)는 켜진 것으로 본다
         assert!(enabled_in(&s, "widget.music"));
+    }
+
+    #[test]
+    fn display_tools_default_on_without_enabling_scripts_or_ai() {
+        let mut s = FeatureSetting::default();
+        for id in [id::STATUS, id::CARD_FRAME] {
+            assert!(enabled_in(&s, id));
+            s.feature.insert(id.to_string(), false);
+            assert!(!enabled_in(&s, id));
+        }
+        for id in [id::HTML, id::SLASH, id::IMAGE_GEN, id::COMMUNITY, id::PARTICLES] {
+            assert!(!enabled_in(&s, id));
+        }
+        assert!(!PluginSetting::default().status.ai_vars);
+        assert!(!crate::models::settings::AppSetting::default().allow_external_media);
     }
 
     #[test]

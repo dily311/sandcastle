@@ -1,13 +1,14 @@
 <script lang="ts">
+	import { avatarColor } from "$shared/ui/avatarColor";
 	import { chatImport } from "./chatImport.svelte";
 	import { runWithStProgress } from "$app/syncProgress.svelte";
 	import { _ } from "svelte-i18n";
 	import { jobs, SKIPPED } from "$shared/stores/jobs.svelte";
 	import { lastAt } from "$features/character/library.svelte";
 	import { trashHint, trashedToast } from "$shared/trash";
-	import { Camera, Copy, ImagePlus, Move, Pin, PinOff, X as XIcon, ChevronRight, Download, Ellipsis, Gamepad2, MessageSquarePlus, Pencil, Plus, Star, StarOff, Trash2, Upload, UserRound, Users } from "@lucide/svelte";
+	import { Camera, Copy, Folder, FolderTree, ImagePlus, LayoutGrid, List, Move, Pin, PinOff, X as XIcon, ChevronRight, Download, Ellipsis, Gamepad2, MessageSquarePlus, Pencil, Plus, Star, StarOff, Trash2, Upload, UserRound, Users } from "@lucide/svelte";
 	import type { GameProject_Serialize as GameProject } from "$ipc/bindings";
-	import { Avatar, Badge, Button, ContextMenu, ItemCard, ListToolbar, SelectBar, SplitButton, Dialog, EmptyState, IconButton, Segmented, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
+	import { Avatar, Badge, Button, ContextMenu, ItemCard, ListToolbar, SelectBar, SplitButton, Dialog, EmptyState, IconButton, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
 	import { nav } from "$app/nav.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { titlebarMenu } from "$app/titlebarMenu.svelte";
@@ -18,12 +19,15 @@
 	import { IMAGE_FILES, PACK_FILES, ST_FILES, pickFiles, pickSavePath } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
 	import { confirmWithCheckbox, promptText } from "$shared/stores/confirm.svelte";
+	import { imageViewer } from "$shared/stores/imageViewer.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { absolute, relative } from "$shared/time";
 	import ChatView from "./ChatView.svelte";
 	import ReadView from "./ReadView.svelte";
 	import CharacterEditor from "./CharacterEditor.svelte";
 	import CharacterGallery from "./CharacterGallery.svelte";
+	import CharacterCastTab from "$features/cast/CharacterCastTab.svelte";
+	import type { CastMember_Serialize as CastMember } from "$ipc/bindings";
 	import { library, type Character, type Conversation } from "./library.svelte";
 	import { CONV_SORT_KEYS, CONV_SORT_LABEL, sortConversations, type ConvSortBy } from "./convSort";
 	import { charActions, convActions } from "./actions";
@@ -41,8 +45,8 @@
 		if (!library.loaded) void library.load();
 	});
 
-	function open(cid: string, conv?: string) {
-		nav.go(conv ? { page: "character", charId: cid, convId: conv } : { page: "character", charId: cid });
+	function open(cid: string, conv?: string, msgId?: string) {
+		nav.go(conv ? { page: "character", charId: cid, convId: conv, ...(msgId ? { msgId } : {}) } : { page: "character", charId: cid });
 	}
 
 	// ---- 목록: 찾기 · 거르기 · 정렬 · 여러 개 삭제 (이미지·게임·로어북 목록과 같은 도구) ----
@@ -105,6 +109,8 @@
 		void convQuery;
 		void convFilter;
 		void convSort;
+		void convFolderId;
+		void convFolderMode;
 		convPager.reset();
 	});
 	$effect(() => {
@@ -311,12 +317,54 @@
 		if (charId && !edit && !convId && !library.images[charId]) void library.loadImages(charId);
 	});
 	const recent = $derived(charId ? library.convsOf(charId) : []);
-	let tab: "overview" | "recent" | "bookmarks" | "gallery" | "stats" = $state("overview");
-	// 채팅 목록 찾기·거르기·정렬
+	let tab: "overview" | "recent" | "bookmarks" | "cast" | "gallery" | "stats" = $state("overview");
+	// 다인봇 출연진 (M48-9): 출연진이 있으면 "출연진" 탭
+	let castMembers = $state<CastMember[]>([]);
+	async function loadCast() {
+		const id = charId;
+		const list = id ? await call(commands.listCharacterCast(id), { source: "cast", silent: true }).catch(() => []) : [];
+		if (id === charId) castMembers = list;
+	}
+	$effect(() => {
+		void charId;
+		void loadCast();
+	});
+	$effect(() => {
+		if (tab === "cast" && !castMembers.length) tab = "overview";
+	});
+	// 채팅 목록 보기: 목록 ↔ 카드 (M50-7, 이 기기에 기억)
+	const CONV_VIEW_KEY = "sc.characterPage.convView";
+	let convView = $state<"list" | "cards">(localStorage.getItem(CONV_VIEW_KEY) === "cards" ? "cards" : "list");
+	function toggleConvView() {
+		convView = convView === "cards" ? "list" : "cards";
+		localStorage.setItem(CONV_VIEW_KEY, convView);
+	}
+	const convCover = (c: Conversation) => {
+		const v = (c.meta as { cover?: unknown } | null)?.cover;
+		return typeof v === "string" && v ? v : null;
+	};
+	async function setConvCover(c: Conversation, remove = false) {
+		let path: string | null = null;
+		if (!remove) {
+			[path] = await pickFiles([IMAGE_FILES], false);
+			if (!path) return;
+		}
+		await library.setCover(c.id, path);
+	}
+	// 채팅 목록 찾기·거르기·정렬·폴더 구분
 	let convQuery = $state("");
 	let convFilter = $state("all");
 	let convSort = $state<ConvSortBy>("recent");
+	let convFolderMode = $state<"folder" | "flat">("folder");
+	let convFolderId = $state<string | null>(null);
+	$effect(() => {
+		void charId;
+		convFolderId = null;
+	});
 	const convFolders = $derived(charId ? library.foldersOf(charId) : []);
+	const convFolderMap = $derived(new Map(convFolders.map((f) => [f.id, f.name])));
+	const useConvFolderTree = $derived(convFolderMode === "folder" && convFolders.length > 0 && !convQuery.trim() && convFilter === "all");
+	const activeConvFolder = $derived(convFolderId ? convFolders.find((f) => f.id === convFolderId) ?? null : null);
 	const CONV_FILTERS = $derived([
 		{ value: "all", label: $_("characterPage.filterAll", { values: { count: recent.length } }) },
 		{ value: "pinned", label: $_("characterPage.convFilterPinned") },
@@ -339,6 +387,16 @@
 			convSort !== "name",
 		);
 	});
+	const convFolderCards = $derived.by(() =>
+		convFolders.map((f) => {
+			const items = filteredRecent.filter((c) => c.folderId === f.id);
+			const thumb = items.map((c) => convCover(c)).find(Boolean) ?? null;
+			return { folder: f, count: items.length, thumb };
+		}),
+	);
+	const visibleRecent = $derived(
+		useConvFolderTree ? filteredRecent.filter((c) => (convFolderId ? c.folderId === convFolderId : !c.folderId)) : filteredRecent,
+	);
 	// 북마크 탭: 이 캐릭터의 대화마다 남긴 북마크 (대화 meta, 새로 읽지 않음)
 	const marks = $derived(recent.flatMap((c) => bookmarksOf(c).map((b) => ({ ...b, conv: c }))).sort((a, b) => b.createdAt - a.createdAt));
 	let markQuery = $state("");
@@ -418,7 +476,7 @@
 		const c = character;
 		if (!c) return [];
 		return [
-			{ label: $_("characterPage.editMenu"), icon: Pencil, onselect: () => nav.go({ page: "character", charId: c.id, edit: true }) },
+			{ label: $_("characterPage.changeAvatarAria"), icon: Camera, onselect: () => changeAvatar(c.id) },
 			{ label: c.favorite ? $_("characterPage.unfavMenu") : $_("characterPage.favMenu"), icon: c.favorite ? StarOff : Star, onselect: () => toggleFavorite(c) },
 			{ label: $_("characterPage.copyToPersonaMenu"), icon: UserRound, separator: true, onselect: () => toPersona(c) },
 			{ label: $_("characterPage.addToGameMenu"), icon: Gamepad2, onselect: () => openGamePick(c) },
@@ -441,6 +499,7 @@
 		];
 		return [
 			{ label: $_("characterPage.editMenu"), icon: Pencil, onselect: () => nav.go({ page: "character", charId: c.id, edit: true }) },
+			{ label: $_("characterPage.changeAvatarAria"), icon: Camera, onselect: () => changeAvatar(c.id) },
 			{ label: c.favorite ? $_("characterPage.unfavMenu") : $_("characterPage.favMenu"), icon: c.favorite ? StarOff : Star, onselect: () => toggleFavorite(c) },
 			...coverItems,
 			{ label: $_("characterPage.copyToPersonaMenu"), icon: UserRound, separator: true, onselect: () => toPersona(c) },
@@ -520,7 +579,9 @@
 						if (d) open(c.characterId, d.id);
 					},
 				},
-				{ label: $_("characterPage.exportMenu"), icon: Download, onselect: () => convActions.exportMenu(c) },
+				{ label: convCover(c) ? $_("characterPage.changeConvCover") : $_("characterPage.addConvCover"), icon: ImagePlus, separator: true, onselect: () => void setConvCover(c) },
+				...(convCover(c) ? [{ label: $_("characterPage.removeConvCover"), icon: XIcon, onselect: () => void setConvCover(c, true) }] : []),
+				{ label: $_("characterPage.exportMenu"), icon: Download, separator: true, onselect: () => convActions.exportMenu(c) },
 				{ label: $_("common.delete"), icon: Trash2, danger: true, separator: true, onselect: () => convActions.remove(c) },
 			],
 		};
@@ -562,6 +623,17 @@
 	function deleteJob(id: string, name: string) {
 		return jobs.add(name, () => call(commands.deleteCharacter(id), { source: "character" }), { group: $_("characterPage.deleteJobGroup") });
 	}
+	const tabItems = $derived([
+		{ value: "overview" as const, label: $_("characterPage.tabOverview") },
+		{ value: "recent" as const, label: $_("characterPage.tabChats", { values: { count: recent.length } }) },
+		{ value: "bookmarks" as const, label: $_("characterPage.tabBookmarks", { values: { count: marks.length } }) },
+		...(castMembers.length > 0 ? [{ value: "cast" as const, label: $_("characterPage.tabCast", { values: { count: castMembers.length } }) }] : []),
+		{ value: "gallery" as const, label: $_("characterPage.tabGallery") },
+		{ value: "stats" as const, label: $_("characterPage.tabStats") },
+	]);
+	$effect(() => {
+		if (tab === "cast" && castMembers.length === 0) tab = "overview";
+	});
 </script>
 
 {#if !library.loaded}
@@ -569,9 +641,9 @@
 {:else if charId && convId}
 	<!-- 읽기 모드로 둔 대화는 읽기 화면 (5-E-6-2, ADR-031) -->
 	{#if library.conversation(convId)?.readMode}
-		<ReadView {charId} {convId} onopen={(id) => open(charId, id)} />
+		<ReadView {charId} {convId} onopen={(id, m) => open(charId, id, m)} />
 	{:else}
-		<ChatView {charId} {convId} {msgId} onopen={(id) => open(charId, id)} />
+		<ChatView {charId} {convId} {msgId} onopen={(id, m) => open(charId, id, m)} />
 	{/if}
 {:else if charId && character && edit}
 	{#key character.id}
@@ -609,21 +681,41 @@
 			{/if}
 		</div>
 		<header class="profile" class:no-cover={!character.cover}>
-			<button class="portrait" title={$_("characterPage.changeAvatarAria")} aria-label={$_("characterPage.changeAvatarAria")} onclick={() => changeAvatar(character.id)}>
-				<Avatar name={character.name} src={fileSrc(character.avatar)} fit={character.avatarFit} color={character.color} size={96} />
-				<span class="cam" aria-hidden="true"><Camera /></span>
-			</button>
-			<div class="ident">
-				<h1>{character.name}</h1>
-			</div>
-			<div class="cta">
-				<Button variant="primary" loading={starting} onclick={() => (recent[0] ? open(character.id, recent[0].id) : newConversation(character.id))}>
-					{#snippet icon()}<MessageSquarePlus />{/snippet}
-					{recent.length ? $_("characterPage.continueChat") : $_("characterPage.startChat")}
-				</Button>
-				<div class="sub">
-					{#if recent.length}<Button size="sm" variant="ghost" disabled={starting} onclick={() => newConversation(character.id)}>{$_("characterPage.newConvMenu")}</Button>{/if}
+			{#if fileSrc(character.avatar)}
+				<button
+					type="button"
+					class="portrait zoomable"
+					aria-label={$_("msgItem.viewAvatarAria", { values: { name: character.name } })}
+					onclick={() => {
+						const src = fileSrc(character.avatar);
+						if (src) imageViewer.open({ src, name: character.name });
+					}}
+				>
+					<Avatar name={character.name} src={fileSrc(character.avatar)} fit={character.avatarFit} color={character.color} size={96} shape="rect" />
+				</button>
+			{:else}
+				<div class="portrait">
+					<Avatar name={character.name} src={null} fit={character.avatarFit} color={character.color} size={96} shape="rect" />
+				</div>
+			{/if}
+			<div class="profile-info">
+				<div class="ident">
+					<h1>{character.name}</h1>
+				</div>
+				<div class="cta">
+					<Button variant="primary" loading={starting} onclick={() => (recent[0] ? open(character.id, recent[0].id) : newConversation(character.id))}>
+						{#snippet icon()}<MessageSquarePlus />{/snippet}
+						{recent.length ? $_("characterPage.continueChat") : $_("characterPage.startChat")}
+					</Button>
+					{#if recent.length}
+						<Button size="sm" variant="ghost" disabled={starting} onclick={() => newConversation(character.id)}>{$_("characterPage.newConvMenu")}</Button>
+					{/if}
 					{#if !layout.narrow}
+						<!-- 가장 자주 쓰는 편집은 ⋯ 밖에 (M96-2) -->
+						<Button size="sm" variant="ghost" onclick={() => nav.go({ page: "character", charId: character.id, edit: true })}>
+							{#snippet icon()}<Pencil />{/snippet}
+							{$_("characterPage.editMenu")}
+						</Button>
 						<IconButton
 							label={$_("characterPage.moreAria")}
 							size="sm"
@@ -645,18 +737,32 @@
 			</ul>
 		</Dialog>
 
-		<div class="tabs">
-			<Segmented
-				label={$_("characterPage.tabsAria")}
-				bind:value={tab}
-				options={[
-					{ value: "overview", label: $_("characterPage.tabOverview") },
-					{ value: "recent", label: $_("characterPage.tabChats", { values: { count: recent.length } }) },
-					{ value: "bookmarks", label: $_("characterPage.tabBookmarks", { values: { count: marks.length } }) },
-					{ value: "gallery", label: $_("characterPage.tabGallery") },
-					{ value: "stats", label: $_("characterPage.tabStats") },
-				]}
-			/>
+		<div
+			class="tabs"
+			role="tablist"
+			aria-label={$_("characterPage.tabsAria")}
+			tabindex="-1"
+			onkeydown={(e) => {
+				if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+				e.preventDefault();
+				const i = tabItems.findIndex((o) => o.value === tab);
+				const next = tabItems[(i + (e.key === "ArrowRight" ? 1 : tabItems.length - 1)) % tabItems.length];
+				tab = next.value;
+			}}
+		>
+			{#each tabItems as item (item.value)}
+				<button
+					type="button"
+					role="tab"
+					class="tab-btn"
+					class:on={tab === item.value}
+					aria-selected={tab === item.value}
+					tabindex={tab === item.value ? 0 : -1}
+					onclick={() => (tab = item.value)}
+				>
+					{item.label}
+				</button>
+			{/each}
 		</div>
 
 		<div class="body">
@@ -689,6 +795,8 @@
 					{/each}
 				</ul>
 				<ShowMore pager={markPager} total={filteredMarks.length} />
+			{:else if tab === "cast"}
+				<CharacterCastTab characterId={character.id} members={castMembers} onchange={loadCast} />
 			{:else if tab === "gallery"}
 				<CharacterGallery charId={character.id} />
 			{:else if tab === "stats"}
@@ -704,7 +812,14 @@
 					</dl>
 					<div class="week" role="img" aria-label={$_("characterPage.weekAria", { values: { summary: DAYS.map((d, i) => `${d} ${stats?.weekdays[i] ?? 0}`).join(", ") } })}>
 						{#each stats.weekdays as n, i (i)}
-							<div class="day"><span class="bar" style:height="{(n / max) * 100}%" title={$_("characterPage.weekBarTitle", { values: { day: DAYS[i], count: n } })}></span><small>{DAYS[i]}</small></div>
+							<div class="day">
+								<div class="bar-track">
+									<span class="bar" style:height="{(n / max) * 100}%" title={$_("characterPage.weekBarTitle", { values: { day: DAYS[i], count: n } })}>
+										<span class="bar-val">{n}</span>
+									</span>
+								</div>
+								<small>{DAYS[i]}</small>
+							</div>
 						{/each}
 					</div>
 					<p class="faint-note">{$_("characterPage.statNote")}</p>
@@ -712,14 +827,89 @@
 			{:else}
 				{#if recent.length}
 					<div class="sub-toolbar">
-						<ListToolbar bind:query={convQuery} bind:filter={convFilter} bind:sort={convSort} placeholder={$_("characterPage.convSearchPlaceholder")} filters={CONV_FILTERS} sorts={CONV_SORTS} />
+						<ListToolbar bind:query={convQuery} bind:filter={convFilter} bind:sort={convSort} placeholder={$_("characterPage.convSearchPlaceholder")} filters={CONV_FILTERS} sorts={CONV_SORTS}>
+							{#if convFolders.length}
+								<IconButton size="sm" label={convFolderMode === "folder" ? $_("imagesPage.viewAll") : $_("imagesPage.viewFolders")} active={convFolderMode === "folder"} onclick={() => (convFolderMode = convFolderMode === "folder" ? "flat" : "folder")}>
+									{#if convFolderMode === "folder"}<FolderTree />{:else}<LayoutGrid />{/if}
+								</IconButton>
+							{/if}
+							<IconButton size="sm" label={convView === "cards" ? $_("characterPage.viewList") : $_("characterPage.viewCards")} active={convView === "cards"} onclick={toggleConvView}>
+								{#if convView === "cards"}<LayoutGrid />{:else}<List />{/if}
+							</IconButton>
+						</ListToolbar>
 					</div>
 				{/if}
+				{#if useConvFolderTree}
+					<div class="folder-toolbar">
+						<nav class="crumb-nav" aria-label={$_("imagesPage.viewFolders")}>
+							<button class="crumb-btn" class:cur={!convFolderId} onclick={() => (convFolderId = null)}>{$_("charGallery.defaultFolderOption")}</button>
+							{#if activeConvFolder}
+								<ChevronRight class="crumb-sep" />
+								<button class="crumb-btn cur" onclick={() => (convFolderId = activeConvFolder.id)}>{activeConvFolder.name}</button>
+							{/if}
+						</nav>
+					</div>
+					{#if !convFolderId && convFolderCards.length}
+						<div class="folder-grid">
+							{#each convFolderCards as item (item.folder.id)}
+								<button class="folder-card" onclick={() => (convFolderId = item.folder.id)}>
+									<div class="folder-thumb">
+										{#if item.thumb && fileSrc(item.thumb)}
+											<img src={fileSrc(item.thumb)} alt="" loading="lazy" />
+										{:else}
+											<Folder />
+										{/if}
+									</div>
+									<div class="folder-meta">
+										<b title={item.folder.name}><Folder />{item.folder.name}</b>
+										<small>{item.count}</small>
+									</div>
+								</button>
+							{/each}
+						</div>
+					{/if}
+				{/if}
+				{#if convView === "cards" && visibleRecent.length}
+					<!-- 카드 보기 (M50-7): 대화 커버(없으면 캐릭터 커버·아바타) -->
+					<div class="conv-grid">
+						{#each convPager.take(visibleRecent) as c (c.id)}
+							{@const cover = convCover(c)}
+							{@const folder = c.folderId && !useConvFolderTree ? convFolderMap.get(c.folderId) : undefined}
+							<ItemCard
+								title={c.title}
+								meta={$_("characterPage.lastActiveMeta", { values: { when: relative(lastAt(c)), count: c.messageCount } })}
+								image={fileSrc(cover) ?? fileSrc(character.cover) ?? fileSrc(character.avatar)}
+								ratio="3 / 4"
+								imagePosition={!cover && character.cover ? `center ${character.coverY ?? 50}%` : undefined}
+								tint={avatarColor(character.name, character.color)}
+								onclick={() => open(character.id, c.id)}
+								oncontextmenu={(e) => openConvMenu(e, c)}
+							>
+								{#snippet fallback()}
+									<Avatar name={character.name} color={character.color} size={48} />
+								{/snippet}
+								{#snippet titleAfter()}
+									{#if c.pinned}<Pin size={13} />{/if}
+								{/snippet}
+								{#snippet badges()}
+									{#if folder}<Badge>{folder}</Badge>{/if}
+								{/snippet}
+								{#snippet menu()}
+									<IconButton size="sm" label={$_("characterPage.itemMenuAria", { values: { title: c.title } })} onclick={(e) => openConvMenu(e, c)}><Ellipsis /></IconButton>
+								{/snippet}
+							</ItemCard>
+						{/each}
+					</div>
+				{:else if visibleRecent.length || !(useConvFolderTree && !convFolderId && convFolderCards.length)}
 				<ul class="recent">
-					{#each convPager.take(filteredRecent) as c (c.id)}
+					{#each convPager.take(visibleRecent) as c (c.id)}
+						{@const folder = c.folderId && !useConvFolderTree ? convFolderMap.get(c.folderId) : undefined}
 						<li class="recent-row" oncontextmenu={(e) => openConvMenu(e, c)}>
 							<button class="row-main" onclick={() => open(character.id, c.id)}>
-								<span><b>{c.title}</b><small title={absolute(lastAt(c))}>{$_("characterPage.lastActiveMeta", { values: { when: relative(lastAt(c)), count: c.messageCount } })}</small></span>
+								<span>
+									<span class="row-title"><b>{c.title}</b>{#if c.pinned}<Pin size={13} />{/if}{#if folder}<Badge>{folder}</Badge>{/if}</span>
+									<small title={absolute(lastAt(c))}>{$_("characterPage.lastActiveMeta", { values: { when: relative(lastAt(c)), count: c.messageCount } })}</small>
+								</span>
 								<ChevronRight />
 							</button>
 							<div class="row-acts">
@@ -730,7 +920,8 @@
 						<li class="none">{recent.length ? $_("characterPage.noResults") : $_("characterPage.noConvsYet")}</li>
 					{/each}
 				</ul>
-				<ShowMore pager={convPager} total={filteredRecent.length} />
+				{/if}
+				<ShowMore pager={convPager} total={visibleRecent.length} />
 			{/if}
 		</div>
 	</div>
@@ -771,13 +962,14 @@
 						image={cardImg}
 						ratio="3 / 4"
 						imagePosition={imgPos}
+						tint={avatarColor(ch.name, ch.color)}
 						{selecting}
 						{selected}
 						onclick={() => (selecting ? pickChar(ch.id) : open(ch.id))}
 						oncontextmenu={(e) => openCardMenu(e, ch)}
 					>
 						{#snippet fallback()}
-							<Avatar name={ch.name} color={ch.color} size={64} />
+							<Avatar name={ch.name} color={ch.color} size={80} />
 						{/snippet}
 						{#snippet titleAfter()}
 							{#if ch.favorite}<Star size={13} fill="currentColor" />{/if}
@@ -909,30 +1101,18 @@
 	}
 	.portrait {
 		position: relative;
+		display: inline-flex;
 		padding: 0;
 		border: none;
 		background: none;
-		cursor: pointer;
-		border-radius: var(--radius-lg);
+		border-radius: var(--radius-md);
 	}
-	.portrait .cam {
-		position: absolute;
-		inset: 4px;
-		display: grid;
-		place-items: center;
-		border-radius: var(--radius-lg);
-		background: rgb(0 0 0 / 0.4);
-		color: #fff;
-		opacity: 0;
-		transition: opacity var(--duration-fast) var(--ease);
-	}
-	.portrait:hover .cam,
-	.portrait:focus-visible .cam {
-		opacity: 1;
+	.portrait.zoomable {
+		cursor: zoom-in;
 	}
 	.profile {
 		display: grid;
-		grid-template-columns: auto minmax(0, 1fr) auto;
+		grid-template-columns: auto minmax(0, 1fr);
 		gap: var(--space-4);
 		align-items: end;
 		max-width: var(--page-medium);
@@ -941,38 +1121,34 @@
 	}
 	.profile.no-cover {
 		margin-top: var(--space-2);
-		align-items: center;
-	}
-	.profile.no-cover .ident,
-	.profile.no-cover .cta {
-		margin-top: 0;
-	}
-	.portrait :global(.avatar) {
-		border-radius: var(--radius-lg) !important;
-		border: 4px solid var(--bg);
-		box-shadow: var(--shadow-md);
-		overflow: hidden;
 	}
 
-	.ident,
-	.cta {
+	.portrait :global(.avatar) {
+		border-radius: var(--radius-md);
+		border: 1px solid var(--border);
+		box-shadow: none;
+		overflow: hidden;
+	}
+	.profile-info {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--space-3);
+		min-width: 0;
 		margin-top: 56px;
+		padding-bottom: var(--space-1);
 	}
 	.ident {
-		padding-bottom: var(--space-1);
-	}
-	.ident p {
-		font-size: var(--text-sm);
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		max-width: 100%;
 	}
 	.cta {
 		display: flex;
 		align-items: center;
+		flex-wrap: wrap;
 		gap: var(--space-1);
-		padding-bottom: var(--space-1);
-	}
-	.sub {
-		display: flex;
-		align-items: center;
 	}
 	.stats {
 		display: grid;
@@ -998,7 +1174,8 @@
 		display: grid;
 		grid-template-columns: repeat(7, 1fr);
 		gap: var(--space-2);
-		height: 140px;
+		height: 160px;
+		padding-top: 22px;
 		margin-top: var(--space-5);
 	}
 	.day {
@@ -1009,11 +1186,31 @@
 		gap: var(--space-1);
 		min-height: 0;
 	}
+	.bar-track {
+		flex: 1;
+		width: 100%;
+		min-height: 0;
+		display: flex;
+		align-items: flex-end;
+		justify-content: center;
+	}
 	.bar {
+		position: relative;
 		width: 60%;
 		min-height: 2px;
 		border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 		background: var(--accent);
+	}
+	.bar-val {
+		position: absolute;
+		bottom: 100%;
+		left: 50%;
+		transform: translateX(-50%);
+		margin-bottom: 4px;
+		color: var(--text-muted);
+		font-size: var(--text-xs);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
 	}
 	.day small,
 	.faint-note {
@@ -1029,10 +1226,46 @@
 		font-weight: 500;
 	}
 	.tabs {
+		display: flex;
+		align-items: center;
+		gap: var(--space-5);
 		max-width: var(--page-medium);
 		margin: var(--space-5) auto 0;
-		padding: 0 var(--space-6) var(--space-3);
-		border-bottom: 1px solid var(--border);
+		padding: 0 var(--space-6);
+		box-shadow: inset 0 -1px 0 var(--border);
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+	.tabs::-webkit-scrollbar {
+		display: none;
+	}
+	.tab-btn {
+		flex: none;
+		white-space: nowrap;
+		padding: var(--space-2) 0 var(--space-3);
+		border: none;
+		border-bottom: 2px solid transparent;
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--text-sm);
+		font-weight: 500;
+		cursor: pointer;
+		transition:
+			color var(--duration-fast) var(--ease),
+			border-color var(--duration-fast) var(--ease);
+	}
+	.tab-btn:hover {
+		color: var(--text);
+	}
+	.tab-btn.on {
+		color: var(--text);
+		font-weight: 600;
+		border-bottom-color: var(--text);
+	}
+	.tab-btn:focus-visible {
+		outline-offset: -2px;
+		border-radius: var(--radius-xs);
 	}
 	.body {
 		max-width: var(--page-medium);
@@ -1042,6 +1275,118 @@
 	.intro {
 		margin-top: var(--space-5);
 		line-height: 1.8;
+	}
+	.folder-toolbar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		margin-top: var(--space-3);
+	}
+	.crumb-nav {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		flex-wrap: wrap;
+		min-width: 0;
+	}
+	.crumb-nav :global(.crumb-sep) {
+		width: 14px;
+		height: 14px;
+		color: var(--text-faint);
+	}
+	.crumb-btn {
+		border: none;
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--text-sm);
+		padding: 2px 6px;
+		border-radius: var(--radius-sm);
+		cursor: pointer;
+	}
+	.crumb-btn:hover {
+		background: var(--bg-sunken);
+		color: var(--text);
+	}
+	.crumb-btn.cur {
+		color: var(--text);
+		font-weight: 600;
+	}
+	.folder-grid {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: var(--space-3);
+		margin-top: var(--space-3);
+	}
+	.folder-card {
+		display: flex;
+		flex-direction: column;
+		padding: 0;
+		text-align: left;
+		font: inherit;
+		color: inherit;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		overflow: hidden;
+		cursor: pointer;
+		transition: border-color 0.15s ease;
+	}
+	.folder-card:hover {
+		border-color: var(--accent);
+	}
+	.folder-thumb {
+		aspect-ratio: 16 / 10;
+		background: var(--bg-sunken);
+		display: grid;
+		place-items: center;
+		overflow: hidden;
+		color: var(--text-faint);
+	}
+	.folder-thumb img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
+	}
+	.folder-meta {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: var(--space-2) var(--space-3);
+		min-width: 0;
+	}
+	.folder-meta b {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: var(--text-sm);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.folder-meta b :global(svg) {
+		width: 15px;
+		height: 15px;
+		flex: none;
+		color: var(--accent);
+	}
+	.folder-meta small {
+		font-size: var(--text-xs);
+		color: var(--text-faint);
+	}
+	.conv-grid {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: var(--space-3);
+		margin-top: var(--space-3);
+	}
+	@media (max-width: 720px) {
+		.folder-grid,
+		.conv-grid {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
 	}
 	.recent {
 		list-style: none;
@@ -1077,12 +1422,26 @@
 		text-align: left;
 		cursor: pointer;
 	}
-	.row-main span {
+	.row-main:focus-visible {
+		outline-offset: -2px;
+	}
+	.row-main > span {
 		flex: 1;
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
+	}
+	.row-title {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+	}
+	.row-title b {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.recent small {
 		color: var(--text-faint);
@@ -1170,27 +1529,26 @@
 		.head {
 			justify-content: flex-end;
 		}
-		.profile {
-			display: flex;
-			flex-direction: column;
-			align-items: flex-start;
-			gap: var(--space-3);
-			padding: 0 var(--space-4);
-		}
+
 		.profile.no-cover {
 			margin-top: var(--space-4);
 			align-items: flex-start;
 		}
+		.profile-info {
+			width: 100%;
+			margin-top: auto;
+		}
 		.ident {
 			width: 100%;
-			margin-top: 0;
-			padding-bottom: 0;
 		}
 		.cta {
 			width: 100%;
-			flex-wrap: wrap;
-			margin-top: 0;
-			padding-bottom: 0;
+		}
+		.tabs {
+			padding: 0 var(--space-4);
+		}
+		.body {
+			padding: 0 var(--space-4) var(--space-10);
 		}
 	}
 </style>

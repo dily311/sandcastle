@@ -1,6 +1,6 @@
 // 설정 화면용 가짜 백엔드 (테마·API·프리셋·정규식·데이터·위젯)
 import type { DataOverview_Serialize, GameProject_Serialize, PhoneContact, PromptBlocks_Serialize, PromptPresetDetail_Serialize, ScheduleSlot } from "../bindings";
-import { mockData } from "./chat";
+import { castLookup, mockData } from "./chat";
 import { gameView } from "./game";
 
 const books = [
@@ -12,15 +12,17 @@ const wiEntries = [
 	{ id: "we2", bookId: "wb1", comment: "그림자 송곳니", keys: ["늑대", "그림자 송곳니"], secondaryKeys: [], content: "숲을 노리는 늑대 무리.", enabled: true, priority: 90, constant: false },
 	{ id: "we3", bookId: "wb1", comment: "세계 규칙", keys: [], secondaryKeys: [], content: "이 세계에는 마법이 존재함.", enabled: true, priority: 200, constant: true },
 	{ id: "we4", bookId: "wb2", comment: "", keys: ["지하철"], secondaryKeys: [], content: "2호선은 늘 붐빔.", enabled: false, priority: 50, constant: false },
-	// 다인봇 등장인물 (5-F-2-4·5 확인용)
+	// 등장인물 분류 항목 (로어북 → 출연진 가져오기 확인용)
 	{ id: "we5", bookId: "wb1", comment: "유나", keys: ["유나"], secondaryKeys: [], content: "숲의 견습 마법사.", enabled: true, priority: 80, constant: false, category: "캐릭터" },
 ];
 
-/** 등장인물 그림 (worldinfo_entry_images 흉내) */
-let wiImages = [
-	{ id: "wi1", entryId: "we5", emotion: "smile", path: "https://placehold.co/96x96/png?text=smile", thumbnailPath: null as string | null, sortOrder: 0, updatedAt: 0 },
-	{ id: "wi2", entryId: "we5", emotion: "cry", path: "https://placehold.co/96x96/png?text=cry", thumbnailPath: null as string | null, sortOrder: 1, updatedAt: 0 },
+/** 다인봇 출연진 (cast_members 흉내, M46). 감정 그림은 캐릭터 에셋 `이름_감정` (M47-4) */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let castMembers: any[] = [
+	{ id: "cm1", characterId: "sera", conversationId: null, name: "유나", description: "숲의 견습 마법사.", avatar: null, avatarFit: null, color: null, status: "", alwaysActive: false, keys: ["유나"], aliases: [], enabled: true, sortOrder: 0, updatedAt: 0 },
 ];
+const castOff = new Set<string>();
+castLookup.find = (id) => castMembers.find((m) => m.id === id);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Args = Record<string, any>;
@@ -117,10 +119,14 @@ let proactiveSkip = false;
 // 약속 (5-O-6-2)
 const appointments: Record<string, unknown>[] = [
 	{ id: "ap1", characterId: "sera", personaId: "min", at: Date.now() + 26 * 3600_000, title: "역 앞에서 만나 약초 시장 가기", status: "planned", source: "user", conversationId: null, createdAt: 0, updatedAt: 0 },
+	{ id: "ap2", characterId: "aria", personaId: "min", at: Date.now() + 3 * 24 * 3600_000, title: "성문 앞에서 기사 서임식 보기", status: "planned", source: "ai", conversationId: null, createdAt: 0, updatedAt: 0 },
+	{ id: "ap3", characterId: "sera", personaId: "min", at: Date.now() - 2 * 24 * 3600_000, title: "숲 산책", status: "done", source: "user", conversationId: null, createdAt: 0, updatedAt: 0 },
 ];
 
 export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 	list_appointments: ({ characterId, personaId }) => appointments.filter((x) => x.characterId === characterId && x.personaId === personaId).sort((x, y) => (x.at as number) - (y.at as number)),
+	list_owner_appointments: ({ ownerKind, ownerId }) =>
+		appointments.filter((x) => (ownerKind === "character" ? x.characterId : x.personaId) === ownerId).sort((x, y) => (x.at as number) - (y.at as number)),
 	save_appointment: ({ input }) => {
 		const i = input as Record<string, unknown>;
 		const old = i.id ? appointments.find((x) => x.id === i.id) : undefined;
@@ -398,8 +404,22 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 		{ days: [6], start: "10:00", end: "15:00", activity: "마을 장터", busy: 55, sleep: false },
 		{ days: [0], start: "11:00", end: "14:00", activity: "호숫가 산책", busy: 20, sleep: false },
 	],
+	// 대화별 일과 (M97-12): 이 대화방 몫 열쇠
+	phone_schedule_overrides: ({ hostConversationId }) => Object.keys(schedules).filter((k) => k.startsWith("cast:") && k.endsWith(`@${hostConversationId as string}`) && schedules[k]?.length),
+	generate_cast_schedules: ({ memberIds, hostConversationId }) => {
+		const sample: ScheduleSlot[] = [
+			{ days: [0, 1, 2, 3, 4, 5, 6], start: "23:30", end: "07:00", activity: "잠", busy: 0, sleep: true },
+			{ days: [1, 2, 3, 4, 5], start: "09:00", end: "18:00", activity: "일과", busy: 80, sleep: false },
+		];
+		return (memberIds as string[]).map((id) => {
+			const own = `cast:${id}@${hostConversationId as string}`;
+			schedules[hostConversationId && schedules[own]?.length ? own : `cast:${id}`] = sample;
+			return { memberId: id, name: id, slots: sample };
+		});
+	},
 	set_phone_schedule: ({ characterId, slots }) => {
-		schedules[characterId as string] = slots as ScheduleSlot[];
+		if (!(slots as ScheduleSlot[]).length) delete schedules[characterId as string];
+		else schedules[characterId as string] = slots as ScheduleSlot[];
 		return null;
 	},
 	phone_schedule_statuses: ({ characterIds }) =>
@@ -481,24 +501,59 @@ export const settingsHandlers: Record<string, (a: Args) => unknown> = {
 		else wiEntries.push(e);
 		return { ...e };
 	},
-	list_worldinfo_entry_images: ({ entryIds }) => wiImages.filter((i) => (entryIds as string[]).includes(i.entryId)),
-	add_worldinfo_entry_images: ({ entryId, paths }) =>
-		(paths as string[]).map((p, n) => {
-			const emotion = (p.split(/[\\/]/).pop() ?? "").replace(/\.[^.]+$/, "");
-			const img = { id: `wi${Date.now().toString(36)}${n}`, entryId: entryId as string, emotion, path: `https://placehold.co/96x96/png?text=${encodeURIComponent(emotion)}`, thumbnailPath: null, sortOrder: wiImages.length, updatedAt: Date.now() };
-			wiImages = [...wiImages.filter((i) => !(i.entryId === entryId && i.emotion.toLowerCase() === emotion.toLowerCase())), img];
-			return img;
-		}),
-	update_worldinfo_entry_image: ({ id, input }) => {
-		const img = wiImages.find((i) => i.id === id)!;
-		img.emotion = (input as { emotion: string }).emotion.trim();
-		return { ...img };
+	list_character_cast: ({ characterId }) => castMembers.filter((m) => m.characterId === characterId),
+	get_cast_member: ({ id }) => {
+		const m = castMembers.find((x) => x.id === id);
+		if (!m) throw new Error("출연진을 찾을 수 없습니다");
+		return m;
 	},
-	delete_worldinfo_entry_image: ({ id }) => ((wiImages = wiImages.filter((i) => i.id !== id)), null),
-	list_conversation_cast: () =>
-		wiEntries
-			.filter((e) => (e as { category?: string }).category === "캐릭터" && e.enabled)
-			.map((e) => ({ name: e.comment || e.keys[0], images: wiImages.filter((i) => i.entryId === e.id) })),
+	// 대화방 폰 연락처: 스위치와 상관없이 켜진 것, 대화방에서 끈 것 빼고, 같은 이름은 대화방 것이 이긴다
+	list_room_phone_cast: ({ conversationId }) => {
+		const characterId = convs.find((c) => c.id === conversationId)?.characterId ?? "";
+		const all = castMembers.filter((m) => m.enabled && ((m.characterId === characterId && !castOff.has(`${conversationId}/${m.id}`)) || m.conversationId === conversationId));
+		const roomNames = new Set(all.filter((m) => m.conversationId).map((m) => m.name.trim().toLowerCase()));
+		return all.filter((m) => m.conversationId || !roomNames.has(m.name.trim().toLowerCase()));
+	},
+	get_room_cast: ({ conversationId }) => {
+		const characterId = convs.find((c) => c.id === conversationId)?.characterId ?? "";
+		const members = castMembers
+			.filter((m) => m.characterId === characterId || m.conversationId === conversationId)
+			.map((m) => ({ ...m, offHere: castOff.has(`${conversationId}/${m.id}`) }));
+		const enabled = members.some((m) => m.enabled && !m.offHere);
+		return { enabled, members };
+	},
+	upsert_cast_member: ({ input }) => {
+		const i = castMembers.findIndex((m) => m.id === input.id);
+		const m = { alwaysActive: false, keys: [], aliases: [], enabled: true, status: "", description: "", avatar: null, avatarFit: null, color: null, ...(i >= 0 ? castMembers[i] : {}), ...input, id: input.id ?? uid("cm"), updatedAt: now() };
+		if (i >= 0) castMembers[i] = m;
+		else castMembers.push({ ...m, sortOrder: castMembers.length });
+		return { ...m };
+	},
+	reorder_cast_members: ({ ids }) => ((ids as string[]).forEach((id, n) => { const m = castMembers.find((x) => x.id === id); if (m) m.sortOrder = n; }), null),
+	copy_character_to_cast: ({ characterId, ownerCharacterId }) => {
+		const src = mockData.characters.find((c) => c.id === characterId);
+		const m = { id: uid("cm"), characterId: ownerCharacterId, conversationId: null, name: src?.name ?? "?", description: src?.description ?? "", avatar: null, avatarFit: null, color: null, status: "", alwaysActive: false, keys: [], aliases: [], enabled: true, sortOrder: castMembers.length, updatedAt: now() };
+		castMembers.push(m);
+		return m;
+	},
+	count_cast_phone_chats: ({ id }) => convs.filter((x) => (x.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact?.id === id).length,
+	delete_cast_member: ({ id }) => {
+		castMembers = castMembers.filter((m) => m.id !== id);
+		// 그 사람과의 폰 대화도
+		for (const c of convs.filter((x) => (x.meta as { phone?: { contact?: { kind?: string; id?: string } } } | null)?.phone?.contact?.id === id)) convs.splice(convs.indexOf(c), 1);
+		return null;
+	},
+	set_room_cast_off: ({ conversationId, castMemberId, off }) => (off ? castOff.add(`${conversationId}/${castMemberId}`) : castOff.delete(`${conversationId}/${castMemberId}`), null),
+	list_cast_candidates: () =>
+		wiEntries.map((e) => ({ id: e.id, bookId: e.bookId, bookName: books.find((b) => b.id === e.bookId)?.name ?? "", name: e.comment || e.keys[0] || "", category: (e as { category?: string }).category ?? "", keys: e.keys, content: e.content, constant: e.constant, enabled: e.enabled })),
+	import_cast_from_lorebook: ({ characterId, conversationId, entryIds, source }) =>
+		(entryIds as string[]).map((id) => {
+			const e = wiEntries.find((x) => x.id === id)!;
+			if (source === "disable") e.enabled = false;
+			const m = { id: uid("cm"), characterId: characterId ?? null, conversationId: conversationId ?? null, name: e.comment || e.keys[0], description: e.content, avatar: null, avatarFit: null, color: null, status: "", alwaysActive: e.constant, keys: e.keys, enabled: true, sortOrder: castMembers.length, updatedAt: now() };
+			castMembers.push(m);
+			return m;
+		}),
 	delete_worldinfo_entry: ({ id }) => {
 		wiEntries.splice(wiEntries.findIndex((e) => e.id === id), 1);
 		return null;

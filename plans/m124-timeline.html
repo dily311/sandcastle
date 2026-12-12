@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>카페에서 갈라지는 두 이야기 · M124</title>
+<style>
+*{box-sizing:border-box}
+:root{color:#233735;background:#f6f5ef;font:16px/1.6 system-ui,sans-serif;word-break:keep-all;--green:#08624f;--line:#dbded6}
+body{margin:0 auto;padding:36px 20px;max-width:1040px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.05em;margin:4px 0}
+h2{font-size:20px;letter-spacing:-.03em}
+small,p,footer{color:#526461;font-size:14px}
+header>small{color:var(--green);font:bold 13px monospace;letter-spacing:.13em}
+main{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:24px 0 16px}
+section,aside{border:1px solid var(--line);background:white;border-radius:18px;padding:22px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+button{cursor:pointer;font:inherit;font-size:14px;color:inherit;border:1px solid var(--line);border-radius:10px;background:white;min-height:42px;padding:8px 14px}
+button:hover{border-color:var(--green)}
+[aria-pressed=true],button.primary{color:white;background:var(--green);border-color:var(--green)}
+button:disabled{background:#ebefea;color:#51605a;border-color:transparent;cursor:default}
+ol{list-style:none;margin:14px 0 0;padding:0}
+li{padding:11px 0;border-top:1px solid #edf0ed}
+li button{width:100%;text-align:left}
+li span{display:block;font-size:13px;color:#526461;font-variant-numeric:tabular-nums}
+li [aria-pressed=true] span{color:#ccf2e6}
+li button span:after{content:"여기서 분기";float:right;font-weight:bold}
+li [aria-pressed=true] span:after{content:"✓ 분기점"}
+li b{display:block;font-size:16px;margin-top:3px;font-weight:600}
+#child{border-color:#acd1c4;background:#f6fffa;display:flex;flex-direction:column}
+#preview{flex:1}
+#preview li:last-child.new{padding:12px;border-radius:12px;background:#d8f1e6}
+.controls{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
+.controls p,aside p{margin-top:8px}
+.primary{margin-top:12px;width:100%}
+#badge{color:var(--green);font-size:14px;font-weight:bold}
+footer{margin-top:16px}
+@media(max-width:740px){main{grid-template-columns:1fr}section,aside{padding:16px}body{padding:22px 12px}}
+</style>
+<header>
+  <small>SANDCASTLE / M124</small>
+  <h1>카페에서 갈라지는 두 이야기</h1>
+  <p>원본에서 분기점을 골라 보세요. 일반 대화와 폰이 어디까지 함께 이어지는지 확인할 수 있습니다.</p>
+</header>
+<main>
+  <section>
+    <div class="row"><h2>원본 · 카페에서</h2><small>사건 5개</small></div>
+    <ol id="source"></ol>
+    <p>④는 14시 01분에 미리 작성됐지만 14시 10분에 도착했습니다. ③에서 분기하면 새 이야기에는 없어요.</p>
+  </section>
+  <section id="child">
+    <div class="row"><h2>새 분기 · 다른 약속</h2><span id="badge"></span></div>
+    <ol id="preview" aria-live="polite"></ol>
+    <div class="controls">
+      <div class="row"><strong>보고 있는 화면</strong>
+        <div id="tabs"><button>일반 대화</button> <button>폰</button></div>
+      </div>
+      <p id="screen"></p>
+      <button class="primary" id="transition"></button>
+    </div>
+  </section>
+</main>
+<aside>
+  <div class="row"><h2>유나의 선톡과 수신 전화</h2>
+    <div id="routes"><button>원본</button> <button>새 분기</button> <button>일시 중지</button></div>
+  </div>
+  <p id="route" aria-live="polite"></p>
+</aside>
+<footer class="row"><span>설계 예시입니다. 분기점을 다시 고르면 새 분기와 연락 대상이 초기화됩니다. 실제 앱에 저장하거나 AI를 호출하지 않습니다.</span><button id="reset">처음으로</button></footer>
+<script>
+const events = [
+  ["① 14:00", "일반 대화", "유나와 카페에 도착했다."],
+  ["② 14:02", "폰 · 유나", "창가 자리 잡았어!"],
+  ["③ 14:05", "일반 대화", "둘이 커피를 마셨다."],
+  ["④ 14:10", "폰 · 유나", "오늘 찍은 사진 보냈어."],
+  ["⑤ 14:15", "SNS · 유나", "카페 사진을 올렸다."]
+];
+const get = id => document.getElementById(id);
+const line = ([time, channel, text]) => `<span>${time} · ${channel}</span><b>${text}</b>`;
+let cut, view, route, next;
+function choose(index) {
+  cut = index;
+  view = index === 2 ? 1 : 0;
+  route = 0;
+  next = null;
+  render();
+}
+function group(id, selected, change) {
+  get(id).querySelectorAll("button").forEach((button, index) => {
+    button.setAttribute("aria-pressed", String(index === selected));
+    button.onclick = () => { change(index); render(); };
+  });
+}
+function render() {
+  get("source").querySelectorAll("button").forEach((button, i) => {
+    button.setAttribute("aria-pressed", String(i + 2 === cut));
+    button.onclick = () => choose(i + 2);
+  });
+  group("tabs", view, i => view = i);
+  group("routes", route, i => route = i);
+  get("badge").textContent = `원본 #${cut}까지 · 사건 ${cut + Number(!!next)}개`;
+  get("preview").innerHTML = events.slice(0, cut).map(e => "<li>"+line(e)+"</li>").join("")
+    + (next ? '<li class="new">'+line(next)+'</li>' : "");
+  get("screen").textContent = "화면을 바꿔도 사건 수와 연락 대상은 그대로입니다. 장면을 전환하면 새 분기에만 기록됩니다.";
+  get("transition").textContent = next ? "장면 전환 기록됨" : view ? "만나서 이어가기" : "헤어진 뒤 문자하기";
+  get("transition").disabled = !!next;
+  get("route").textContent = ["원본에서만 먼저 연락이 옵니다. 새 분기에는 예약도 복사되지 않습니다.",
+    "이제 새 분기에서만 먼저 연락이 옵니다. 원본에서 대기 중인 선톡은 취소됩니다.",
+    "어느 쪽에서도 먼저 연락이 오지 않습니다. 직접 대화는 계속할 수 있습니다."][route];
+}
+get("source").innerHTML = events.map((e,i) => "<li>"+(i===1 || i===2 ? "<button>"+line(e)+"</button>" : line(e))+"</li>").join("");
+get("transition").onclick = () => {
+  next = ["#"+(cut+1), "장면 전환", view ? "유나와 마주 앉아 이야기를 이어간다." : "카페를 나와 문자로 이어가기로 했다."];
+  view = 1-view;
+  render();
+};
+get("reset").onclick = () => choose(3);
+choose(3);
+</script>
+</html>

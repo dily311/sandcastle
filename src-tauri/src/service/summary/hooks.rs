@@ -78,6 +78,7 @@ pub fn after_response(app: &AppHandle, conv: &Conversation, api_profile_id: &str
         };
         match run_once(&ctx, true).await {
             Ok(RunOutcome::Failed(reason)) => eprintln!("[summary] 자동 요약 실패({reason}) — 메시지가 더 쌓인 뒤에 다시"),
+            Ok(RunOutcome::Updated(_, chapters)) => crate::service::memory::chapters::notify(&app, &conv_id, chapters),
             Ok(_) => {}
             Err(e) => eprintln!("[summary] 자동 요약을 시작하지 못함: {e}"),
         }

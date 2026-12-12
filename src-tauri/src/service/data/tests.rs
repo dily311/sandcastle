@@ -1,4 +1,4 @@
-//! 데이터 관리 왕복 테스트 (실제 SQLite 파일 + SillyTavern 샘플)
+//! 데이터 관리 왕복 테스트 (실제 SQLite 파일 + 코드로 만든 SillyTavern 모양 파일)
 use std::path::{Path, PathBuf};
 
 use super::{backup, overview, pack};
@@ -7,31 +7,22 @@ use crate::{
     models::regex::{RegexPlacement, RegexScope, RegexScriptInput, RegexTarget},
     service::{
         chat::chat_images::add_images,
-        import::sillytavern::{import_file, SillyTavernImport},
+        import::sillytavern::{fixtures, import_file, SillyTavernImport},
     },
 };
 
-fn sample(rel: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sillyTavern").join(rel)
-}
-
-fn chat_sample() -> PathBuf {
-    std::fs::read_dir(sample("chats/Seraphina"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .find(|p| p.extension().is_some_and(|e| e == "jsonl"))
-        .unwrap()
+/// 가져올 SillyTavern 모양 파일들 (앱 데이터 폴더 밖의 임시 폴더, 시험이 끝날 때까지 남김)
+fn st_files() -> fixtures::Files {
+    fixtures::write_files(&tempfile::tempdir().unwrap().keep())
 }
 
 /// 앱 데이터 폴더 하나에 Seraphina(카드 + 이미지 3장 + 정규식) + 채팅을 채운다. (캐릭터 id 반환)
 async fn populate(db: &DbPool, base: &Path) -> String {
-    let SillyTavernImport::Character { character, .. } = import_file(db, base, &sample("character/default_Seraphina.png"), None).await.unwrap() else {
+    let st = st_files();
+    let SillyTavernImport::Character { character, .. } = import_file(db, base, &st.card, None).await.unwrap() else {
         panic!()
     };
-    let sprites: Vec<PathBuf> = ["joy", "anger", "neutral"]
-        .iter()
-        .map(|n| sample(&format!("character/Seraphina/{n}.png")))
-        .collect();
+    let sprites: Vec<PathBuf> = st.sprites[..3].to_vec();
     add_images(db, base, &character.id, &sprites).await.unwrap();
     db::regex::upsert_regex_script(
         db,
@@ -57,7 +48,7 @@ async fn populate(db: &DbPool, base: &Path) -> String {
     )
     .await
     .unwrap();
-    import_file(db, base, &chat_sample(), None).await.unwrap();
+    import_file(db, base, &st.chat, None).await.unwrap();
     character.id
 }
 
@@ -70,9 +61,6 @@ async fn app_dir() -> (tempfile::TempDir, PathBuf, DbPool) {
 
 #[tokio::test]
 async fn overview_groups_chats_by_character() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let (_d, base, db) = app_dir().await;
     let cid = populate(&db, &base).await;
 
@@ -107,9 +95,6 @@ async fn overview_groups_chats_by_character() {
 
 #[tokio::test]
 async fn character_pack_round_trip_merges_with_new_ids() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let (_a, base_a, db_a) = app_dir().await;
     let old_id = populate(&db_a, &base_a).await;
     let fit = crate::models::conversation::AvatarFit { x: 30.0, y: 20.0, zoom: 1.5 };
@@ -189,9 +174,6 @@ async fn character_pack_round_trip_merges_with_new_ids() {
 
 #[tokio::test]
 async fn pack_rejects_conversations_of_other_characters() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let (_a, base, db) = app_dir().await;
     let cid = populate(&db, &base).await;
     let err = pack::export_pack(&db, &base, &[cid], Some(&["nope".to_string()]), &base.join("x.scpack"))
@@ -203,9 +185,6 @@ async fn pack_rejects_conversations_of_other_characters() {
 
 #[tokio::test]
 async fn full_backup_restores_into_another_app_dir() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let (_a, base_a, db_a) = app_dir().await;
     let cid = populate(&db_a, &base_a).await;
     // 갤러리 그림(+정보), 올린 배경, 테마 배경을 가리키는 설정, 커버 경로 (1-B-1)
@@ -298,9 +277,6 @@ async fn full_backup_restores_into_another_app_dir() {
 
 #[tokio::test]
 async fn check_reports_integrity_and_only_unreferenced_files() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     let (_d, base, db) = app_dir().await;
     populate(&db, &base).await;
     let clean = super::check::check_data(&db, &base).await.unwrap();
@@ -405,9 +381,6 @@ async fn restore_rejects_path_traversal_and_cleans_staging() {
 /// 다른 기기의 앱 데이터 폴더 어디에도 키 값이 없어야 한다 (가짜 키를 넣고 산출물 전체 — zip은 각 항목을 풀어서 — 에서 찾는다)
 #[tokio::test]
 async fn keys_never_leak_into_backup_pack_sync_or_app_data() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     use crate::{
         models::ai_service::ApiProfilesInput,
         service::secret_store::{api_key_name, SecretStore},
@@ -526,9 +499,6 @@ async fn count(db: &DbPool, sql: &str) -> i64 {
 
 #[tokio::test]
 async fn trash_character_round_trip() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     use super::trash::{self, TrashKind};
     let (_d, base, db) = app_dir().await;
     let cid = populate(&db, &base).await;
@@ -589,9 +559,6 @@ async fn trash_character_round_trip() {
 
 #[tokio::test]
 async fn trash_conversation_keeps_messages_and_purge_is_final() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     use super::trash::{self, TrashKind};
     let (_d, base, db) = app_dir().await;
     populate(&db, &base).await;
@@ -652,14 +619,11 @@ async fn trash_restore_refuses_when_parent_is_gone_and_expires() {
 /// 지연 트랜잭션은 SQLite가 기다리지 않고 BUSY로 거절한다. BEGIN IMMEDIATE면 앞 것이 끝날 때까지 기다린다
 #[tokio::test]
 async fn overlapping_trash_moves_wait_instead_of_failing_busy() {
-    if !crate::test_fixtures::present() {
-        return;
-    }
     use super::trash::{self, TrashKind};
     let (_d, base, db) = app_dir().await;
     let mut ids = vec![];
     for _ in 0..6 {
-        let SillyTavernImport::Character { character, .. } = import_file(&db, &base, &sample("character/default_Seraphina.png"), None).await.unwrap() else {
+        let SillyTavernImport::Character { character, .. } = import_file(&db, &base, &st_files().card, None).await.unwrap() else {
             panic!()
         };
         ids.push(character.id);
@@ -680,7 +644,7 @@ async fn memory_graph_trash_and_cross_edge_restore() {
     use super::trash::{self, TrashKind};
     use crate::service::memory_graph::{
         repo::{self, CreateNodeInput, SupersedeInput},
-        ConfidenceLevel, EdgeKind, MemoryFrame, MemoryScope, MemorySubjectType, MemoryType, NodeOrigin, PromotionState, ProposalKind, SourceRef,
+        ConfidenceLevel, EdgeKind, MemoryFrame, MemoryScope, MemorySubjectType, MemoryType, NodeOrigin, ProposalKind, SourceRef,
     };
 
     let (_d, base, db) = app_dir().await;
@@ -728,6 +692,10 @@ async fn memory_graph_trash_and_cross_edge_restore() {
         valid_from_story: None,
         valid_until_story: None,
         expires_at_real: None,
+        valid_from_seq: None,
+        valid_until_seq: None,
+        expires_at_seq: None,
+        event_status: None,
         decay: 0.0,
         pinned: false,
         locked: false,
@@ -745,6 +713,7 @@ async fn memory_graph_trash_and_cross_edge_restore() {
             new_node: mk("convA", MemoryScope::Chat, "신 사실"),
             valid_until_real: Some(20),
             valid_until_story: None,
+            valid_until_seq: None,
             by_user: false,
         },
     )
@@ -755,7 +724,7 @@ async fn memory_graph_trash_and_cross_edge_restore() {
 
     // convB의 외부 shared 노드 n_ext와 convA의 n_new 사이에 교차 엣지 연결
     let n_ext = repo::create_node(&db, mk("convB", MemoryScope::PhoneMsg, "외부 공유 기억")).await.unwrap();
-    let n_ext = repo::set_promotion(&db, &n_ext.id, n_ext.rev, PromotionState::Shared, true).await.unwrap();
+    let n_ext = repo::set_flags(&db, &n_ext.id, n_ext.rev, Some(true), None).await.unwrap();
     let cross_edge = repo::upsert_edge(&db, &n_new.id, &n_ext.id, EdgeKind::UserLinked, 1.0, NodeOrigin::User)
         .await
         .unwrap();
@@ -868,6 +837,10 @@ async fn memory_graph_backup_round_trip_and_sync_exclusion() {
         valid_from_story: None,
         valid_until_story: None,
         expires_at_real: None,
+        valid_from_seq: None,
+        valid_until_seq: None,
+        expires_at_seq: None,
+        event_status: None,
         decay: 0.0,
         pinned: true,
         locked,
@@ -1001,7 +974,6 @@ async fn character_pack_conflict_check_and_overwrite() {
             constant: false,
             comment: "c".into(),
             category: String::new(),
-            cast_name: String::new(),
         },
     )
     .await
@@ -1075,4 +1047,232 @@ async fn character_pack_conflict_check_and_overwrite() {
     assert_eq!(db::conversation::get_all_characters(&db_b).await.unwrap().len(), 1);
     assert_eq!(db::conversation::get_all_worldinfo_books(&db_b).await.unwrap().len(), 1);
     assert_eq!(db::conversation::get_character(&db_b, &orig_id).await.unwrap().description, "v2 desc");
+}
+
+/// M46: 캐릭터 출연진·다인봇 스위치·대화방 출연진·대화방에서 끈 출연진·그림이 팩으로 옮겨진다 (새 id로)
+#[tokio::test]
+async fn character_pack_carries_cast() {
+    use crate::models::cast::CastMemberInput;
+    use crate::service::chat::cast;
+    let (_dir, base_a, db_a) = app_dir().await;
+    sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', 'Aria', 0, 0)")
+        .execute(&db_a)
+        .await
+        .unwrap();
+    let conv = db::conversation::create_conversation(
+        &db_a,
+        crate::models::conversation::ConversationInput {
+            host_conversation_id: None,
+            title: "t".into(),
+            character_id: "c1".into(),
+            persona_id: "default".into(),
+            world_info_ids: vec![],
+            mode: "chat".into(),
+            meta: None,
+            images_enabled: None,
+        },
+    )
+    .await
+    .unwrap();
+    let mk = |name: &str, ch: Option<&str>, cv: Option<&str>| CastMemberInput {
+        id: None,
+        character_id: ch.map(str::to_string),
+        conversation_id: cv.map(str::to_string),
+        name: name.into(),
+        description: format!("{name} desc"),
+        avatar: None,
+        avatar_fit: None,
+        color: Some("#f00".into()),
+        status: String::new(),
+        always_active: true,
+        keys: vec!["k".into()],
+        aliases: vec!["Yuna".into()],
+        enabled: true,
+    };
+    let yuna = cast::upsert_member(&db_a, mk("유나", Some("c1"), None)).await.unwrap();
+    let sera = cast::upsert_member(&db_a, mk("세라", Some("c1"), None)).await.unwrap();
+    cast::upsert_member(&db_a, mk("민호", None, Some(&conv.id))).await.unwrap();
+    db::cast::set_cast_off(&db_a, &conv.id, &sera.id, true, 1).await.unwrap();
+
+    let out = base_a.join("exports/a.scpack");
+    pack::export_pack(&db_a, &base_a, &["c1".to_string()], None, &out).await.unwrap();
+    let (_b, base_b, db_b) = app_dir().await;
+    let imported = pack::import_pack(&db_b, &base_b, &out).await.unwrap();
+    let new_id = imported.characters[0].new_id.clone();
+    let conv_b: String = sqlx::query_scalar("SELECT id FROM conversations WHERE character_id = ?")
+        .bind(&new_id)
+        .fetch_one(&db_b)
+        .await
+        .unwrap();
+
+    let room = cast::room_cast(&db_b, &conv_b).await.unwrap();
+    assert!(room.enabled);
+    let names: Vec<(&str, bool)> = room.members.iter().map(|m| (m.member.name.as_str(), m.off_here)).collect();
+    assert_eq!(names, vec![("유나", false), ("세라", true), ("민호", false)]);
+    let y = &room.members[0];
+    assert_ne!(y.member.id, yuna.id, "새 id");
+    assert_eq!(
+        (y.member.description.as_str(), y.member.always_active, y.member.keys.clone()),
+        ("유나 desc", true, vec!["k".to_string()])
+    );
+    assert_eq!(
+        cast::active_cast(&db_b, &conv_b, &new_id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["유나", "민호"]
+    );
+}
+
+/// M52-3: 대화방 폰은 대화방과 같이 옮겨지고, 불러오면 새 대화방·새 출연진 id를 가리킨다
+#[tokio::test]
+async fn character_pack_carries_room_phones_with_their_room() {
+    use crate::models::conversation::ConversationInput;
+    let (_dir, base_a, db_a) = app_dir().await;
+    sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', 'Aria', 0, 0)")
+        .execute(&db_a)
+        .await
+        .unwrap();
+    let input = |title: &str, mode: &str, host: Option<&str>, meta: Option<serde_json::Value>| ConversationInput {
+        host_conversation_id: host.map(str::to_string),
+        title: title.into(),
+        character_id: "c1".into(),
+        persona_id: "default".into(),
+        world_info_ids: vec![],
+        mode: mode.into(),
+        meta,
+        images_enabled: None,
+    };
+    let room = db::conversation::create_conversation(&db_a, input("방", "chat", None, None)).await.unwrap();
+    let minho = crate::service::chat::cast::upsert_member(
+        &db_a,
+        crate::models::cast::CastMemberInput {
+            id: None,
+            character_id: None,
+            conversation_id: Some(room.id.clone()),
+            name: "민호".into(),
+            description: String::new(),
+            avatar: None,
+            avatar_fit: None,
+            color: None,
+            status: String::new(),
+            always_active: false,
+            keys: vec![],
+            aliases: vec![],
+            enabled: true,
+        },
+    )
+    .await
+    .unwrap();
+    db::conversation::create_conversation(&db_a, input("Aria 폰", "phone", Some(&room.id), None))
+        .await
+        .unwrap();
+    let cast_meta = serde_json::json!({ "phone": { "owner": { "kind": "persona", "id": "default" }, "contact": { "kind": "cast", "id": minho.id } } });
+    db::conversation::create_conversation(&db_a, input("민호 폰", "phone", Some(&room.id), Some(cast_meta)))
+        .await
+        .unwrap();
+    db::conversation::create_conversation(&db_a, input("전역 폰", "phone", None, None))
+        .await
+        .unwrap();
+
+    // 대화방만 골라도 그 폰 대화는 같이 간다 (전역 폰은 안 감)
+    let out = base_a.join("exports/room.scpack");
+    let sum = pack::export_pack(&db_a, &base_a, &["c1".to_string()], Some(std::slice::from_ref(&room.id)), &out)
+        .await
+        .unwrap();
+    assert_eq!(sum.conversation_count, 3);
+
+    let (_b, base_b, db_b) = app_dir().await;
+    let imported = pack::import_pack(&db_b, &base_b, &out).await.unwrap();
+    assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
+    let room_b: String = sqlx::query_scalar("SELECT id FROM conversations WHERE title = '방'")
+        .fetch_one(&db_b)
+        .await
+        .unwrap();
+    let phones: Vec<(String, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT title, host_conversation_id, json_extract(meta, '$.phone.contact.id') FROM conversations WHERE mode = 'phone' ORDER BY title")
+            .fetch_all(&db_b)
+            .await
+            .unwrap();
+    let minho_b: String = sqlx::query_scalar("SELECT id FROM cast_members WHERE name = '민호'")
+        .fetch_one(&db_b)
+        .await
+        .unwrap();
+    assert_ne!(minho_b, minho.id);
+    assert_eq!(
+        phones,
+        vec![
+            ("Aria 폰".to_string(), Some(room_b.clone()), None),
+            ("민호 폰".to_string(), Some(room_b.clone()), Some(minho_b)),
+        ]
+    );
+
+    // 폰 대화만 고르면 대화방이 없어 빠진다
+    let phone_id: String = sqlx::query_scalar("SELECT id FROM conversations WHERE title = 'Aria 폰'")
+        .fetch_one(&db_a)
+        .await
+        .unwrap();
+    let sum = pack::export_pack(
+        &db_a,
+        &base_a,
+        &["c1".to_string()],
+        Some(std::slice::from_ref(&phone_id)),
+        &base_a.join("exports/p.scpack"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sum.conversation_count, 0);
+}
+
+/// M52-4: 휴지통에 간 대화방의 출연진 프사는 같이 휴지통으로 가고(되살리면 돌아옴), 분기가 같은 파일을 쓰면 남는다
+#[tokio::test]
+async fn trashed_room_takes_unshared_cast_avatars() {
+    use super::trash::{self, TrashKind};
+    let (_d, base, db) = app_dir().await;
+    sqlx::query("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', 'Aria', 0, 0)")
+        .execute(&db)
+        .await
+        .unwrap();
+    for id in ["r1", "r2"] {
+        sqlx::query("INSERT INTO conversations (id, title, character_id, mode, created_at, updated_at) VALUES (?, '방', 'c1', 'chat', 1, 1)")
+            .bind(id)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let dir = base.join("characters").join("avatars");
+    std::fs::create_dir_all(&dir).unwrap();
+    let only = dir.join("cast-only.png");
+    let shared = dir.join("cast-shared.png");
+    std::fs::write(&only, b"a").unwrap();
+    std::fs::write(&shared, b"b").unwrap();
+    let add = |id: &'static str, conv: &'static str, avatar: PathBuf| {
+        let db = db.clone();
+        async move {
+            sqlx::query("INSERT INTO cast_members (id, conversation_id, name, avatar, created_at) VALUES (?, ?, ?, ?, 1)")
+                .bind(id)
+                .bind(conv)
+                .bind(id)
+                .bind(avatar.to_string_lossy().to_string())
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+    };
+    add("m1", "r1", only.clone()).await;
+    add("m2", "r1", shared.clone()).await;
+    add("m3", "r2", shared.clone()).await; // 분기가 같은 파일을 씀
+
+    let item = trash::move_to_trash(&db, &base, TrashKind::Conversation, "r1").await.unwrap();
+    assert_eq!(item.files, 1);
+    assert!(!only.exists(), "혼자 쓰던 프사는 휴지통으로");
+    assert!(shared.exists(), "다른 대화방이 쓰는 프사는 남음");
+    trash::restore(&db, &base, &item.id).await.unwrap();
+    assert!(only.exists(), "되살리면 돌아옴");
+
+    let item = trash::move_to_trash(&db, &base, TrashKind::Conversation, "r1").await.unwrap();
+    trash::purge(&db, &base, &item.id).await.unwrap();
+    assert!(!only.exists() && shared.exists(), "완전히 지우면 파일도 사라짐");
 }

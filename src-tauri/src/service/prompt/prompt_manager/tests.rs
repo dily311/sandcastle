@@ -12,6 +12,7 @@ fn ctx() -> ChatContext {
         phone_link: None,
         phone_clock: None,
         system_rules: vec!["Stay in character as {{char}}.".into()],
+        dynamic_rules: vec![],
         char_name: Some("Aria".into()),
         user_name: Some("Min".into()),
         character_info: Some("{{char}} is a knight who protects {{user}}.".into()),
@@ -22,6 +23,7 @@ fn ctx() -> ChatContext {
         history: vec![],
         extra_data: Value::Null,
         memory_blocks: vec![],
+        history_summarized: false,
     }
 }
 
@@ -50,7 +52,6 @@ fn wi(id: &str, keys: &[&str], content: &str, constant: bool, priority: i64) -> 
     WorldInfoEntry {
         comment: String::new(),
         category: String::new(),
-        cast_name: String::new(),
         id: id.into(),
         book_id: "b".into(),
         keys: keys.iter().map(|s| s.to_string()).collect(),
@@ -165,9 +166,11 @@ fn history_is_trimmed_from_oldest() {
     let p = PromptManager.build(req, None).unwrap();
     let s = shape(&p);
     let hist_msgs: Vec<_> = s.iter().filter(|(_, c)| c.starts_with("message number")).collect();
-    assert_eq!(hist_msgs.len(), 3);
-    assert_eq!(hist_msgs[0].1, "message number 47");
-    assert_eq!(hist_msgs[2].1, "message number 49");
+    // 오래된 것부터 잘리고, 단위로 자르므로 예산(3개)보다 덜 채울 수 있다
+    assert!((1..=3).contains(&hist_msgs.len()), "{hist_msgs:?}");
+    assert_eq!(hist_msgs.last().unwrap().1, "message number 49");
+    let first: usize = hist_msgs[0].1.trim_start_matches("message number ").parse().unwrap();
+    assert_eq!(first, 50 - hist_msgs.len(), "최근 것이 이어서 남는다");
     assert_eq!(s.last().unwrap().1, "latest");
 }
 
@@ -188,8 +191,18 @@ fn world_info_uses_keywords_constants_and_priority() {
         wi("w1", &["dragon"], "Dragons breathe fire.", false, 1), // 중복 id
     ];
     let p = PromptManager.build(request(c, "we reach the castle"), None).unwrap();
-    let wi_msg = p.messages.iter().find(|m| m.content.starts_with("[World Info]")).expect("월드인포 메시지");
-    assert_eq!(wi_msg.content, "[World Info]\nThe kingdom is at war.\nDragons breathe fire.");
+    let wi_msgs: Vec<&PromptMessageItem> = p.messages.iter().filter(|m| m.content.starts_with("[World Info]")).collect();
+    assert_eq!(
+        wi_msgs.len(),
+        2,
+        "상시 월드인포는 앞부분, 키워드 월드인포는 대화 뒤 동적 꼬리로 분리: {wi_msgs:?}"
+    );
+    assert_eq!(wi_msgs[0].content, "[World Info]\nThe kingdom is at war.");
+    assert_eq!(wi_msgs[1].content, "[World Info]\nDragons breathe fire.");
+    assert_eq!(wi_msgs[1].source.as_ref().and_then(|s| s.name.as_deref()), Some("dynamic"));
+    let chat_pos = p.messages.iter().position(|m| m.content == "we reach the castle").unwrap();
+    let dyn_pos = p.messages.iter().position(|m| m.content.contains("Dragons breathe fire.")).unwrap();
+    assert!(dyn_pos > chat_pos, "키워드 월드인포는 프롬프트 캐시 보호를 위해 대화 뒤 배치");
 }
 
 #[test]
@@ -227,9 +240,9 @@ fn quiet_generation_scans_instruction_for_world_info_and_places_it_last() {
         vec![
             Some(("system_rules", None)),
             Some(("preset", Some("main"))),
-            Some(("world_info", None)),
             Some(("chat", None)),
             Some(("chat", None)),
+            Some(("world_info", Some("dynamic"))),
             Some(("preset", Some("postHistory"))),
             Some(("qr", None)),
         ]
@@ -462,21 +475,40 @@ fn reasoning_effort_comes_from_the_preset_and_auto_means_unset() {
 }
 
 #[test]
-fn image_rules_go_where_the_preset_puts_img_inprompt() {
+fn image_rules_auto_inject_when_missing_and_follow_img_inprompt_when_placed() {
     let mut c = ctx();
     c.image_prompt = Some("[이미지] {{char}}: 키 {{img_keys}}".into());
     c.image_keys = Some("smile, cry".into());
     c.util_prompts.insert("vars".into(), "[변수] {{char}} hp 3".into());
     c.util_prompts.insert("multi_char".into(), "[여럿]".into());
-    // 자리를 정하지 않으면 들어가지 않는다 (ADR-030 추가 — 앱이 끝에 붙이지 않음)
+    // 프리셋에 {{img_inprompt}}/{{img_keys}}가 없으면 캐릭터 에셋 프롬프트는 charDescription 바로 뒤에 자동 주입된다
     let plain = preset(
-        vec![block("main", "system", "You are {{char}}.", 0), block("chatHistory", "user", "", 1)],
+        vec![
+            block("main", "system", "You are {{char}}.", 0),
+            block("charDescription", "system", "", 1),
+            block("personaDescription", "system", "", 2),
+            block("chatHistory", "user", "", 3),
+        ],
         json!({}),
     );
     let p = PromptManager.build(request(c.clone(), "hi"), Some(&plain)).unwrap();
-    let all: String = shape(&p).into_iter().map(|(_, c)| c).collect();
-    assert!(!all.contains("[이미지]") && !all.contains("[변수]") && !all.contains("[여럿]"), "{all}");
-    // {{img_inprompt}}가 있으면 그 블록 안에서만 (사용자가 앞뒤에 덧붙인 말과 함께), {{img_keys}}도 프리셋에서 쓸 수 있다
+    let s_plain: Vec<_> = shape(&p).into_iter().map(|(_, c)| c).collect();
+    assert_eq!(s_plain.iter().filter(|x| x.contains("[이미지]")).count(), 1, "{s_plain:?}");
+    assert!(s_plain.contains(&"[이미지] Aria: 키 smile, cry".to_string()), "{s_plain:?}");
+    let char_idx = p
+        .messages
+        .iter()
+        .position(|m| m.source.as_ref().map(|s| s.kind.as_str()) == Some("character"))
+        .unwrap();
+    let img_idx = p
+        .messages
+        .iter()
+        .position(|m| m.source.as_ref().map(|s| s.kind.as_str()) == Some("chat_images"))
+        .unwrap();
+    assert_eq!(img_idx, char_idx + 1, "캐릭터 설명 바로 뒤에 주입되어야 함");
+    let all_plain: String = s_plain.join("\n");
+    assert!(!all_plain.contains("[변수]") && !all_plain.contains("[여럿]"), "{all_plain}");
+    // {{img_inprompt}}가 있으면 그 블록 안에서만 중복 없이 들어가고, {{img_keys}}도 프리셋에서 쓸 수 있다
     let placed = preset(
         vec![
             block("main", "system", "You are {{char}}.", 0),
@@ -503,6 +535,7 @@ fn phone_link_goes_only_where_the_preset_puts_the_macro() {
     let mut c = ctx();
     c.util_prompts.insert("vars".into(), "[변수]".into());
     c.phone_link = Some(crate::models::ai_service::PhoneLinkPrompt {
+        sources: vec![],
         text: "[Linked phone chat]\nAria: 내일 7시 역 앞".into(),
         from: "phone".into(),
     });
@@ -535,6 +568,7 @@ fn phone_link_goes_only_where_the_preset_puts_the_macro() {
 
     // 프리셋이 없을 때의 기본 배치에도 자리가 있다 (기본 프리셋 utils 블록과 같게)
     c.phone_link = Some(crate::models::ai_service::PhoneLinkPrompt {
+        sources: vec![],
         text: "[Linked main story]".into(),
         from: "chat".into(),
     });
@@ -600,12 +634,15 @@ fn world_info_source_records_which_entries_fired_and_why() {
     );
 
     let prompt = PromptManager.build(request(c, "We reach the castle."), None).unwrap();
-    let src = prompt
+    let wi_entries: Vec<&WorldInfoHit> = prompt
         .messages
         .iter()
-        .find_map(|m| m.source.as_ref().filter(|s| s.kind == "world_info"))
-        .unwrap();
-    assert_eq!(src.entries.len(), 2, "재귀 깊이 기본 0이면 상시·키워드 둘: {:?}", src.entries);
+        .filter_map(|m| m.source.as_ref().filter(|s| s.kind == "world_info"))
+        .flat_map(|s| s.entries.iter())
+        .collect();
+    assert_eq!(wi_entries.len(), 2, "재귀 깊이 기본 0이면 상시·키워드 둘: {wi_entries:?}");
+    assert_eq!(wi_entries[0].reason, "constant");
+    assert_eq!(wi_entries[1].reason, "keyword");
 }
 
 #[test]
@@ -621,4 +658,215 @@ fn world_info_for_text_scans_only_the_given_text() {
     let got = world_info_for_text(&c, "the dragon wakes", 2000);
     assert_eq!(got, vec!["The kingdom is at war.".to_string(), "Dragons breathe fire.".to_string()]);
     assert!(world_info_for_text(&c, "the dragon wakes", 0).is_empty());
+}
+
+#[test]
+fn character_main_prompt_is_injected_without_preset_or_main_block() {
+    let mut c = ctx();
+    c.main_prompt = Some("Always speak like a knight, {{char}}.".into());
+    // 1. 프리셋이 없는 기본 배치에서도 정적 앞부분에 주입됨
+    let p_none = PromptManager.build(request(c.clone(), "hi"), None).unwrap();
+    assert_eq!(p_none.messages[1].content, "Always speak like a knight, Aria.");
+    assert_eq!(p_none.messages[1].source, Some(PromptSource::named("character", "system_prompt")));
+
+    // 2. 프리셋에 활성 main 블록이 없어도 누락되지 않고 앞부분에 주입됨
+    let mut disabled_main = block("main", "system", "Disabled main", 0);
+    disabled_main.enabled = false;
+    let pr = preset(
+        vec![disabled_main, block("charDescription", "system", "", 1), block("chatHistory", "user", "", 2)],
+        json!({}),
+    );
+    let p_no_main = PromptManager.build(request(c, "hi"), Some(&pr)).unwrap();
+    let idx = p_no_main
+        .messages
+        .iter()
+        .position(|m| m.content == "Always speak like a knight, Aria.")
+        .expect("main_prompt fallback injected");
+    let chat_idx = p_no_main.messages.iter().position(|m| m.content == "hi").unwrap();
+    assert!(idx < chat_idx, "정적 앞부분에 위치해야 캐시가 유지됨");
+}
+
+#[test]
+fn dynamic_rules_go_after_user_input_and_preserve_cache_prefix() {
+    let mut c1 = ctx();
+    c1.history = vec![hist("user", "hello"), hist("assistant", "greetings")];
+    c1.dynamic_rules = vec!["[Appointments] Now: 2026-03-02 10:00".into()];
+
+    let mut c2 = c1.clone();
+    c2.dynamic_rules = vec!["[Appointments] Now: 2026-03-02 10:05".into()];
+
+    let mut in_chat_d0 = block("prefill", "assistant", "Sure, ", 10);
+    in_chat_d0.position = "in_chat".into();
+    in_chat_d0.depth = 0;
+    let pr = preset(
+        vec![
+            block("main", "system", "You are {{char}}.", 0),
+            block("charDescription", "system", "", 1),
+            block("chatHistory", "user", "", 2),
+            in_chat_d0,
+            block("postHistory", "system", "Stay concise.", 3),
+        ],
+        json!({}),
+    );
+
+    let p1 = PromptManager.build(request(c1, "how are you?"), Some(&pr)).unwrap();
+    let p2 = PromptManager.build(request(c2, "how are you?"), Some(&pr)).unwrap();
+
+    // 1. dynamic_rules는 이번 사용자 입력 뒤, depth=0 in_chat 블록과 postHistory 앞에 위치
+    let user_pos = p1.messages.iter().position(|m| m.content == "how are you?").unwrap();
+    let dyn_pos = p1.messages.iter().position(|m| m.source == Some(PromptSource::of("dynamic_rules"))).unwrap();
+    let prefill_pos = p1.messages.iter().position(|m| m.content == "Sure, ").unwrap();
+    let post_pos = p1.messages.iter().position(|m| m.content == "Stay concise.").unwrap();
+    assert!(user_pos < dyn_pos && dyn_pos < prefill_pos && prefill_pos < post_pos);
+
+    // 2. 시간이 바뀌어도 앞부분 캐시(Claude/Gemini split_system의 system 및 fixed_prefix_hash)가 100% 동일
+    let (sys1, turns1) = crate::adapter::split_system(&p1);
+    let (sys2, turns2) = crate::adapter::split_system(&p2);
+    assert_eq!(sys1, sys2, "system 앞부분 캐시(Breakpoint 1)가 100% 유지됨");
+    assert_eq!(turns1[0].content, turns2[0].content);
+    assert_eq!(turns1[1].content, turns2[1].content, "직전 응답(Breakpoint 2)까지 100% 유지됨");
+    assert_eq!(
+        crate::service::chat::chat_manager::fixed_prefix_hash(&p1),
+        crate::service::chat::chat_manager::fixed_prefix_hash(&p2)
+    );
+
+    // 3. 첫 턴(history가 비어 있을 때)에도 dynamic_rules가 system 블록에 합쳐지지 않음
+    let mut first_turn = ctx();
+    first_turn.dynamic_rules = vec!["Now: 10:00".into()];
+    let p_first = PromptManager.build(request(first_turn, "first message"), Some(&pr)).unwrap();
+    let (sys_first, _) = crate::adapter::split_system(&p_first);
+    assert!(!sys_first.unwrap_or_default().contains("Now: 10:00"));
+}
+
+#[test]
+fn world_info_after_slot_receives_dynamic_entries_while_before_keeps_constants() {
+    let mut c = ctx();
+    c.world_info = vec![
+        wi("c1", &[], "Constant lore.", true, 1),
+        wi("d1", &["dragon"], "Dynamic dragon lore.", false, 1),
+    ];
+    let pr = preset(
+        vec![
+            block("main", "system", "Main.", 0),
+            block("worldInfoBefore", "system", "", 1),
+            block("charDescription", "system", "", 2),
+            block("chatHistory", "user", "", 3),
+            block("worldInfoAfter", "system", "", 4),
+        ],
+        json!({}),
+    );
+    let p = PromptManager.build(request(c, "I see a dragon"), Some(&pr)).unwrap();
+    let const_pos = p.messages.iter().position(|m| m.content == "Constant lore.").unwrap();
+    let char_pos = p.messages.iter().position(|m| m.content.contains("knight")).unwrap();
+    let chat_pos = p.messages.iter().position(|m| m.content == "I see a dragon").unwrap();
+    let dyn_pos = p.messages.iter().position(|m| m.content == "Dynamic dragon lore.").unwrap();
+    assert!(const_pos < char_pos && char_pos < chat_pos && chat_pos < dyn_pos);
+}
+
+#[test]
+fn world_info_budget_stays_stable_when_dynamic_rules_or_input_grow() {
+    let lore = "lore ".repeat(180);
+    let mut c1 = ctx();
+    c1.world_info = vec![wi("const_lore", &[], &lore, true, 10)];
+
+    // 기준 정적 토큰 계산 후, 상시 월드인포가 wi_budget(50%) 경계 바로 안쪽에 들어오도록 컨텍스트 한도 설정
+    let base_prompt = PromptManager.build(request(c1.clone(), ""), None).unwrap();
+    let wi_tokens = base_prompt.messages.iter().find(|m| m.content.starts_with("[World Info]")).unwrap().token as u32;
+    let static_tokens = base_prompt.total_tokens() as u32 - wi_tokens;
+    let max_out = ChatOptions::default().max_tokens.unwrap();
+    // static_remaining = wi_tokens * 2 + 20 → wi_budget = wi_tokens + 10 (경계 바로 위)
+    let limit = static_tokens + wi_tokens * 2 + 20 + max_out;
+
+    let mut req1 = request(c1.clone(), "hi");
+    req1.context_limit = limit;
+    req1.world_info_ratio = 0.5;
+
+    let mut c2 = c1;
+    c2.dynamic_rules = vec!["status ".repeat(120)];
+    let mut req2 = request(c2, &"user message ".repeat(40));
+    req2.context_limit = limit;
+    req2.world_info_ratio = 0.5;
+
+    let p1 = PromptManager.build(req1, None).unwrap();
+    let p2 = PromptManager.build(req2, None).unwrap();
+
+    // dynamic_rules·user_message가 늘어도 상시 월드인포가 예산 경계에서 밀리지 않고 앞부분 해시가 동일해야 함
+    assert!(p1.messages.iter().any(|m| m.content.contains("lore")));
+    assert!(p2.messages.iter().any(|m| m.content.contains("lore")));
+    assert_eq!(
+        crate::service::chat::chat_manager::fixed_prefix_hash(&p1),
+        crate::service::chat::chat_manager::fixed_prefix_hash(&p2)
+    );
+}
+
+#[test]
+fn history_trim_cuts_in_steps_so_the_start_stays_put() {
+    // 다 들어가면 자르지 않는다
+    assert_eq!(history_keep_from(&[10, 10, 10], 30, 25), 0);
+    // 메시지 10토큰씩, 예산 100, 자르는 단위 25: 한 턴에 2개씩 늘어도 시작은 단위가 찰 때까지 그대로다
+    let starts: Vec<usize> = (11..=20).map(|n| history_keep_from(&vec![10; n], 100, 25)).collect();
+    for (i, &k) in starts.iter().enumerate() {
+        let n = 11 + i;
+        assert!((n - k) * 10 <= 100, "예산 안 ({n}개 중 {k}부터)");
+    }
+    let changes = starts.windows(2).filter(|w| w[0] != w[1]).count();
+    assert!(changes <= 4, "한 줄씩 밀리지 않는다: {starts:?}");
+    // 크게 자르면 아무것도 안 남을 때는 최소로
+    assert_eq!(history_keep_from(&[10, 90], 90, 1000), 1);
+}
+
+#[test]
+fn same_world_info_entries_come_out_in_the_same_order_whatever_order_they_load_in() {
+    let entries = vec![
+        wi("b", &["sea"], "Sea lore.", false, 0),
+        wi("a", &["sea"], "Harbor lore.", false, 0),
+        wi("k", &[], "Kingdom lore.", true, 0),
+        wi("j", &[], "Jewel lore.", true, 0),
+        wi("p", &["sea"], "Pirate lore.", false, 5),
+    ];
+    let build = |list: Vec<WorldInfoEntry>| {
+        let mut c = ctx();
+        c.world_info = list;
+        PromptManager.build(request(c, "to the sea"), None).unwrap()
+    };
+    let mut reversed = entries.clone();
+    reversed.reverse();
+    let p1 = build(entries);
+    let p2 = build(reversed);
+    let texts = |p: &PromptMessage| p.messages.iter().map(|m| m.content.clone()).collect::<Vec<_>>();
+    assert_eq!(texts(&p1), texts(&p2), "불러온 순서가 달라도 같은 프롬프트");
+    let all = texts(&p1).join("\n");
+    // 상시(id 순) → 키워드: 우선순위 높은 것 → 같은 우선순위는 id 순
+    let pos = |s: &str| all.find(s).unwrap();
+    assert!(pos("Jewel lore.") < pos("Kingdom lore."));
+    assert!(pos("Pirate lore.") < pos("Harbor lore.") && pos("Harbor lore.") < pos("Sea lore."));
+}
+
+#[test]
+fn summarized_chats_cut_only_what_does_not_fit() {
+    // 요약이 켜져 있으면 잘리는 건 아직 요약 안 된 메시지라 크게 자르지 않는다 (M79)
+    let build = |summarized: bool| {
+        let mut c = ctx();
+        c.history = (0..60)
+            .map(|i| {
+                hist(
+                    if i % 2 == 0 { "user" } else { "assistant" },
+                    &format!("message number {i} with some words in it"),
+                )
+            })
+            .collect();
+        c.history_summarized = summarized;
+        let mut r = request(c, "hi");
+        r.context_limit = ChatOptions::default().max_tokens.unwrap() + 500;
+        PromptManager
+            .build(r, None)
+            .unwrap()
+            .messages
+            .iter()
+            .filter(|m| m.content.starts_with("message number"))
+            .count()
+    };
+    let (big_steps, minimal) = (build(false), build(true));
+    assert!(minimal < 60, "예산을 넘어 잘림");
+    assert!(minimal > big_steps, "요약이 켜져 있으면 더 많이 남김: {minimal} vs {big_steps}");
 }

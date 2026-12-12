@@ -32,7 +32,7 @@ pub mod hooks;
 mod tests;
 
 pub const FEATURE: &str = "summary";
-/// 응답 몫(요약 글의 최대 토큰)
+/// 요약 글의 목표 길이 (지시의 {max}). 실제 출력 상한은 설정 `summary_output_tokens`
 pub const MAX_OUTPUT_TOKENS: u32 = 600;
 /// 한 번 부를 때 넣는 새 대화의 최대 토큰 (처음 켠 긴 대화·가져온 대화는 이만큼씩 끊어 오래된 것부터)
 pub const RUN_INPUT_CAP: usize = 12_000;
@@ -348,7 +348,8 @@ pub fn build_prompt(prev: &str, edited: bool, new_lines: &str, reference: Option
     };
     PromptMessage {
         chat_options: ChatOptions {
-            max_tokens: Some(MAX_OUTPUT_TOKENS),
+            // {max}는 요약 글의 목표 길이, 실제 상한은 설정 (프로필·챕터까지 받으면 길어져 잘리지 않게)
+            max_tokens: Some(crate::service::memory::reference::output_tokens().max(MAX_OUTPUT_TOKENS)),
             stream: false,
             temperature: Some(0.3),
             ..ChatOptions::default()
@@ -433,10 +434,13 @@ impl Drop for RunGuard<'_> {
     }
 }
 
+/// 챕터를 받을 때 늘릴 출력 토큰 (M53)
+const CHAPTER_OUTPUT_TOKENS: u32 = 200;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum RunOutcome {
-    /// 요약함 (몇 개 메시지까지)
-    Updated(u32),
+    /// 요약함 (몇 개 메시지까지, 새로 붙인 챕터 수)
+    Updated(u32, usize),
     /// 아직 요약할 만큼 쌓이지 않음 / 실패 뒤 대기 중 / 이미 도는 중
     NotDue,
     /// 그사이 사용자가 고치거나 지워서 결과를 버림
@@ -491,16 +495,25 @@ pub async fn run_once(c: &RunCtx<'_>, auto: bool) -> Result<RunOutcome> {
     let vis = visible(&msgs);
     // 요약 입력도 대화와 같게 프롬프트용 정규식을 거친다 (3-D-1). 깊이는 대화 끝에서 센 메시지 수
     let total = vis.len();
+    // 챕터 자동 나누기 (M53): 켜졌으면 줄마다 [#N]을 붙여 AI가 가리킬 수 있게
+    let chapters_req = crate::service::memory::chapters::request(c.prompts, crate::service::memory::chapters::OutputFormat::Tags);
     let lines = vis[plan.start..plan.end]
         .iter()
         .enumerate()
-        .map(|(i, m)| match (c.regex, crate::models::regex::RegexPlacement::for_role(&m.role)) {
-            (Some(rx), Some(place)) => {
-                let depth = total - (plan.start + i);
-                let content = rx.apply(&m.content, place, &[crate::models::regex::RegexTarget::Prompt], Some(depth));
-                chunker::line_of(&MemMsg { content, ..(*m).clone() })
+        .map(|(i, m)| {
+            let line = match (c.regex, crate::models::regex::RegexPlacement::for_role(&m.role)) {
+                (Some(rx), Some(place)) => {
+                    let depth = total - (plan.start + i);
+                    let content = rx.apply(&m.content, place, &[crate::models::regex::RegexTarget::Prompt], Some(depth));
+                    chunker::line_of(&MemMsg { content, ..(*m).clone() })
+                }
+                _ => chunker::line_of(m),
+            };
+            if chapters_req.is_some() {
+                format!("[#{}] {line}", i + 1)
+            } else {
+                line
             }
-            _ => chunker::line_of(m),
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -531,7 +544,10 @@ pub async fn run_once(c: &RunCtx<'_>, auto: bool) -> Result<RunOutcome> {
     if let Some(p) = &profile_req {
         attach_profile_request(&mut prompt, p);
     }
-    let job = CreateTaskRequest::inline(TaskType::MemorySummary, TaskOwner::System, FEATURE, "대화 요약", auto);
+    if let Some(ch) = &chapters_req {
+        attach_chapters_request(&mut prompt, ch);
+    }
+    let job = CreateTaskRequest::inline(TaskType::MemorySummary, TaskOwner::System, FEATURE, "대화 요약", auto).owner_ref(c.conversation_id);
     let res = c
         .tasks
         .run_inline(job, |_| async {
@@ -549,11 +565,16 @@ pub async fn run_once(c: &RunCtx<'_>, auto: bool) -> Result<RunOutcome> {
         visible_count: plan.visible_count as u32,
     };
     let mut got_profiles = crate::service::memory::profile::Profiles::default();
+    let mut got_chapters = vec![];
     let text = match res {
         Ok(r) => {
             let (rest, got) = crate::service::memory::profile::take_tags(&r.content);
             if profile_req.is_some() {
                 got_profiles = got;
+            }
+            let (rest, marks) = crate::service::memory::chapters::take_tags(&rest);
+            if chapters_req.is_some() {
+                got_chapters = marks;
             }
             sanitize(&rest)
         }
@@ -574,10 +595,24 @@ pub async fn run_once(c: &RunCtx<'_>, auto: bool) -> Result<RunOutcome> {
     let last = vis[plan.end - 1].id.clone();
     if save_rolled(c.db, c.conversation_id, expected_rev, &text, &last, plan.end as u32).await? {
         crate::service::memory::profile::save(c.db, c.conversation_id, &got_profiles).await?;
-        Ok(RunOutcome::Updated(plan.end as u32))
+        let batch = &vis[plan.start..plan.end];
+        let marks = crate::service::memory::chapters::resolve(&got_chapters, |at| {
+            usize::try_from(at - 1).ok().and_then(|i| batch.get(i)).map(|m| m.id.as_str())
+        });
+        let chapters = crate::service::memory::chapters::apply(c.db, c.conversation_id, &marks).await.unwrap_or(0);
+        Ok(RunOutcome::Updated(plan.end as u32, chapters))
     } else {
         Ok(RunOutcome::Discarded)
     }
+}
+
+/// 챕터 나누기 지시를 시스템 끝에 붙이고 출력 몫을 조금 늘린다 (M53)
+pub fn attach_chapters_request(prompt: &mut PromptMessage, instruction: &str) {
+    if let Some(sys) = prompt.messages.iter_mut().find(|m| m.role == PromptRole::System) {
+        sys.content.push_str("\n\n");
+        sys.content.push_str(instruction);
+    }
+    prompt.chat_options.max_tokens = prompt.chat_options.max_tokens.map(|t| t + CHAPTER_OUTPUT_TOKENS);
 }
 
 /// 프로필 고쳐 쓰기 지시를 시스템 끝에, 지금 프로필을 사용자 글 맨 앞에 붙이고 출력 몫을 늘린다
@@ -622,6 +657,36 @@ pub async fn copy_for_branch(db: &SqlitePool, from: &str, to: &str) -> Result<()
 }
 
 /// 보낼 때 프롬프트에 넣을 요약 블록과 쓴 요약의 기록 (없거나 비었으면 None)
+/// history에서 요약이 덮은 데까지(`covered_until_id`와 그 앞)의 원문을 뺀다. 그 메시지가 history에 없으면(지웠거나 가져온 범위 밖) 그대로.
+/// 메시지 id가 없는 항목(끼워 넣은 블록)은 남긴다. 뺀 수를 돌려준다
+pub fn exclude_until(history: &mut Vec<crate::models::ai_service::HistoryItem>, covered_until_id: &str) -> usize {
+    let Some(end) = history.iter().position(|h| h.message_id.as_deref() == Some(covered_until_id)) else {
+        return 0;
+    };
+    let before = history.len();
+    let mut i = 0usize;
+    history.retain(|h| {
+        let drop = i <= end && h.message_id.is_some();
+        i += 1;
+        !drop
+    });
+    before - history.len()
+}
+
+/// 이 대화의 요약이 덮은 원문을 history에서 뺀다 (요약이 없으면 그대로)
+pub async fn exclude_covered(db: &SqlitePool, conversation_id: &str, history: &mut Vec<crate::models::ai_service::HistoryItem>) -> usize {
+    let Some(id) = get(db, conversation_id)
+        .await
+        .ok()
+        .flatten()
+        .filter(|r| !r.text.trim().is_empty())
+        .and_then(|r| r.covered_until_id)
+    else {
+        return 0;
+    };
+    exclude_until(history, &id)
+}
+
 pub async fn block_for(db: &SqlitePool, conversation_id: &str) -> Option<(String, SummaryUse)> {
     let r = get(db, conversation_id).await.ok().flatten().filter(|r| !r.text.trim().is_empty())?;
     let block = format_block(&r.text);

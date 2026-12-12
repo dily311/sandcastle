@@ -1,17 +1,23 @@
 <script lang="ts">
+	import CharacterStickers from "./CharacterStickers.svelte";
+	import { ArrowRightLeft } from "@lucide/svelte";
+	import { incoming } from "./incoming.svelte";
+	import PhoneCall from "./PhoneCall.svelte";
+	import CallTranscript from "./CallTranscript.svelte";
+	import { callMeta, callRecords, callDuration, type CallRecord, type CallTimes } from "./callHistory";
+	import { Phone, PhoneIncoming, PhoneOutgoing, Search, ChevronUp, ChevronDown } from "@lucide/svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
 	import { remoteTyping } from "./typing.svelte";
 	import { ensurePhoneOptions, phoneOptions } from "./phoneOptions.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openChatWindow } from "$app/windows/open";
-	import { switchSides, takeFirstReply } from "./switch.svelte";
-	import SwitchOffer from "./SwitchOffer.svelte";
-	import { Footprints, Palette, Scissors, Bell, BellOff, Pin, Settings, Star } from "@lucide/svelte";
+	import { AppWindow, Palette, PanelRight, Scissors, Bell, BellOff, Pin, Settings, Star } from "@lucide/svelte";
 	import PhoneSpecialBubble from "./PhoneSpecialBubble.svelte";
 	import PhonePlusTray from "./PhonePlusTray.svelte";
 	import PhoneTransferDialog from "./PhoneTransferDialog.svelte";
 	import PhoneCaptureBar from "./PhoneCaptureBar.svelte";
+	import PhoneApiDialog from "./PhoneApiDialog.svelte";
 	import StickerPicker from "./StickerPicker.svelte";
 	import { stickerLine, type Sticker } from "./stickers.svelte";
 	import { silentSend } from "$app/silentSend.svelte";
@@ -23,12 +29,17 @@
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { onMount, tick } from "svelte";
-	import { BookOpen, ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, EyeOff, FileSearch, ImagePlus, Languages, Menu, MessageCircle, MessageCirclePlus, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserRoundPen, Volume2, X } from "@lucide/svelte";
+	import { ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, EyeOff, FileSearch, ImagePlus, Languages, LogOut, Menu, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserPlus, UserRoundPen, Users, Volume2, X } from "@lucide/svelte";
+	import { pluginSetting } from "$shared/stores/aiTools.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import Ghostwrite from "$features/ghost/Ghostwrite.svelte";
 	import { ghost } from "$features/ghost/ghost.svelte";
 	import { drawMessage, generatedImagesOf, speak, speech, translateMessage, translationOf } from "$shared/stores/aiTools.svelte";
 	import { Avatar, Button, ContextMenu, Dialog, HtmlView, Textarea, type MenuItem } from "$shared/ui";
+	import { renderMedia } from "$shared/html/media";
+	import { htmlWithBreaks, sanitizeHtml } from "$shared/html/sanitize";
+	import { captureBackdrop, selectCaptureRange } from "./capture";
+	import { userFontEmbedCss } from "$shared/ui/userFont";
 	import { call, commands } from "$shared/ipc/client";
 	import { IMAGE_FILES, pickFiles, saveTo } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
@@ -49,6 +60,8 @@
 	import type { ChatBookmark } from "$features/character/bookmarks";
 	import { findTextRange } from "$features/character/highlight";
 	import { bubbles, lookup, parsePeek, phone, wallpaperCss, type BubbleLine } from "./phone.svelte";
+	import { chatPhone, deleteRoom, groupCandidates, groupMembers, groupWithOwner, hostedOwner, leaveRoom, memberLook, roomLook, setGroupMembers, type GroupMember, type Look } from "./chatPhone.svelte";
+	import PhoneGroupDialog from "./PhoneGroupDialog.svelte";
 	import PhoneProfile, { type ProfileTarget } from "./PhoneProfile.svelte";
 	import { splitSpeakers } from "./speakers";
 	import TypingIndicator from "$features/character/TypingIndicator.svelte";
@@ -56,8 +69,13 @@
 	import QuickReplyList from "$features/slash/QuickReplyList.svelte";
 	import { slashRuns } from "$features/slash/running.svelte";
 	import { registerComposer } from "$shared/html/bridge";
+	import StatusWindow from "$features/status/StatusWindow.svelte";
 	import { isStatusPin } from "$features/status/pin";
+	import MemoryBoard from "$features/memory/MemoryBoard.svelte";
 	import { panel } from "$app/panel.svelte";
+	import { changeScene, returnToChat } from "./changeScene";
+	import SceneSuggestion from "./SceneSuggestion.svelte";
+	import { openConversation } from "$app/openConversation";
 
 	// windowed: 대화방 창(5-I-3) — 뒤로 단추 대신 창 단추
 	let {
@@ -65,27 +83,104 @@
 		onback,
 		session: given,
 		windowed = false,
+		embedded = false,
 		onopenpanel,
-	}: { conv: Conversation; onback: () => void; session?: ChatSession; windowed?: boolean; onopenpanel?: () => void } = $props();
+	}: { conv: Conversation; onback: () => void; session?: ChatSession; windowed?: boolean; embedded?: boolean; onopenpanel?: () => void } = $props();
+	/** 방 머리 톱니: 폰 API 창 (M47-3) */
+	let statusPreview = $state<BubbleLine | null>(null);
+	let gifting = $state(false);
+	let inCall = $state(false);
+	let incomingId = $state<string>();
+	let transcript = $state.raw<CallRecord | null>(null);
+	let historyScroll = 0;
+
+	async function closeTranscript() {
+		transcript = null;
+		await tick();
+		if (scroller) scroller.scrollTop = historyScroll;
+	}
+	let apiDialog = $state(false);
 
 	// 폰 화면이 만든 세션을 같이 씀 (오른쪽 패널의 목차·컨텍스트도 같은 메시지를 봄)
 	// svelte-ignore state_referenced_locally
 	const session = given ?? new ChatSession(conv.id);
-	// 상대(연락처)와 나(폰 주인)
-	const ch = $derived(lookup(phone.contactOf(conv)));
-	const me = $derived(phone.owner);
-	// 멀티 프로필 그림: 테마 설정에서 켰으면 답장의 `이름: 대사` 줄을 사람별 말풍선으로
-	const multi = $derived(theme.chat.showMultiCharAvatars);
+	// 상대(연락처)와 나(폰 주인). 대화방 폰은 전역 폰 주인과 상관없이 그 대화방의 페르소나가 주인
+	const hosted = $derived(!!conv.hostConversationId);
+	/** 단체 채팅방(M68)이면 멤버 */
+	const group = $derived(groupMembers(library.conversation(conv.id) ?? conv));
+	const memberLooks = $derived((group ?? []).map(memberLook).filter((x) => !!x));
+	/** 나를 뺀 단체 채팅방 (M69): 멤버끼리 대화하고 나는 지켜보기만 — 입력칸 대신 "이어 보기" */
+	const watching = $derived(!!group && !groupWithOwner(library.conversation(conv.id) ?? conv));
+	const ch = $derived(roomLook(library.conversation(conv.id) ?? conv));
+	/** 상대가 없는 전역 폰 대화 (M52-5): "알 수 없음"으로 지난 대화만 본다 */
+	const orphan = $derived(!hosted && !ch);
+	/** HTML 플러그인: 코드 블록 밖 HTML도 말풍선에 그림 (일반 대화와 같은 규칙) */
+	const htmlOn = $derived(plugins.on("html"));
+
+	$effect(() => {
+		if (embedded || windowed || !ch || group || foreign || session.loading || session.busy || inCall || !incoming.accepted) return;
+		const id = incoming.take(conv.id);
+		if (!id) return;
+		incomingId = id;
+		transcript = null;
+		profileTarget = null;
+		inCall = true;
+	});
+	/** 상대의 지금 일과 (방 제목 아래 줄). 대화방 안의 폰은 그 화면이 연락처 전체를 받으므로,
+	 *  전역 폰 화면·따로 연 창에서 연 방만 (대화방 폰 상대는 전역 연락처에 없어 따로 받아야 함) */
+	// 대화방 폰의 출연진은 그 대화방 몫 일과가 있으면 그것 (M97-12)
+	const partnerKey = $derived(ch ? phoneSchedule.keyIn(ch.kind, ch.id, conv.hostConversationId) : null);
+	$effect(() => {
+		if (embedded || !partnerKey || !plugins.on("schedule")) return;
+		return phoneSchedule.track([partnerKey]);
+	});
+	const me = $derived(hosted ? hostedOwner(conv) : phone.owner);
+	/** 이 방을 보는 나: 대화방 안 폰이면 그 대화방의 지금 페르소나, 전역 폰이면 폰 주인 페르소나 */
+	const viewer = $derived.by(() => {
+		if (!hosted) return null;
+		const o = phone.prefs.owner;
+		if (!embedded && o?.kind === "persona") return o.id;
+		const host = library.conversation(conv.hostConversationId ?? "");
+		return host ? library.convPersonaId(host) : null;
+	});
+	/** 다른 페르소나가 쓴 대화방 폰 기록: 그 페르소나는 상대처럼 보이고 지난 대화만 본다 */
+	const foreign = $derived.by(() => {
+		const p = (library.conversation(conv.id) ?? conv).personaId;
+		return !!p && !!viewer && p !== viewer;
+	});
+	const ownerWho = $derived(hosted ? (me ? { kind: me.kind, id: me.id } : null) : phone.prefs.owner);
+	const characterPhone = $derived(!hosted && phone.isCharacterPhone);
+	/** 대화방 폰이면 그 대화방 (전역 폰 화면에서 열었을 때 "대화방으로 이동") */
+	const hostConv = $derived(conv.hostConversationId ? library.conversation(conv.hostConversationId) : undefined);
+	/** 대화방으로 가서 오른쪽 패널의 폰 탭에서 이 폰 대화를 연다 */
+	function goToHost() {
+		if (hostConv) {
+			session.dismissSceneOffer();
+			returnToChat(hostConv);
+		}
+	}
+	// 단체 채팅방(M68)은 AI가 `이름: 메시지` 줄로 답하므로 늘 사람별 말풍선으로. 테마의 "멀티 프로필 그림"을 켜도 나눔
+	const multi = $derived(!!group || theme.chat.showMultiCharAvatars);
+	/** 이 방의 멤버 (나 빼고): 단체 채팅방은 멤버 목록, 개인 채팅방은 상대 한 사람. 개인 채팅방에 초대하면 그 방이 그대로 여러 명 방이 됨 */
+	const roomMembers = $derived<GroupMember[] | null>(group ?? (ch && ch.kind !== "group" ? [{ kind: ch.kind, id: ch.id }] : null));
+	/** 멤버 초대·내보내기 (M68) */
+	let groupEdit = $state<Look[] | null>(null);
+	async function openGroupEdit() {
+		groupEdit = await groupCandidates(conv.hostConversationId ?? null);
+	}
 	/** 말한 사람의 그림: 대화 상대 → 같은 이름의 캐릭터 카드 → 이름 첫 글자.
 	 *  폰은 정해진 프로필 그림을 쓴다 — `이름|감정` 말머리의 감정 그림은 쓰지 않음 (5-F-2-8) */
 	function speakerLook(name: string | undefined) {
-		if (!name || name === ch?.name) return { name: ch?.name ?? "?", avatar: ch?.avatar ?? null, avatarFit: ch?.avatarFit ?? null, color: ch?.color };
+		if (foreign && me && name === me.name) return { name: me.name, avatar: me.avatar, avatarFit: me.avatarFit, color: me.color ?? undefined };
+		if (!name || name === ch?.name) return { name: ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : "?"), avatar: ch?.avatar ?? null, avatarFit: ch?.avatarFit ?? null, color: ch?.color };
+		const m = memberLooks.find((x) => x.name === name);
+		if (m) return { name, avatar: m.avatar, avatarFit: m.avatarFit, color: m.color ?? undefined };
 		const c = library.characterByName(name);
 		return { name, avatar: c?.avatar ?? null, avatarFit: c?.avatarFit ?? null, color: undefined };
 	}
 	/** 답장 한 개 → 말한 사람별 묶음 (단체 대화가 아니면 대화 상대 하나) */
 	function speakers(text: string): { speaker?: string; text: string }[] {
-		return multi ? splitSpeakers(text, ch?.name ?? "") : [{ text }];
+		return multi ? splitSpeakers(text, (group ? memberLooks[0]?.name : ch?.name) ?? "") : [{ text }];
 	}
 	const imgChar = $derived(ch?.kind === "character" ? ch.id : null);
 	const imageVariants = $derived(
@@ -114,82 +209,100 @@
 	const impersonating = $derived(sendMode === "impersonating");
 	/** 단축키 몰래 보내기 (5-L-3): 이번 한 번만 (상태를 임시로 뒤집지 않아 경합 없음) */
 	async function sendSilentlyOnce() {
-		if (session.busy || (!draft.trim() && !pendingImages.length)) return;
+		if (inCall || transcript || session.busy || (!draft.trim() && !pendingImages.length)) return;
 		await send({ silentOnce: true });
 	}
 	const sendSilentlyOnceRef = () => void sendSilentlyOnce();
-	const unregisterSilent = silentSend.register(sendSilentlyOnceRef);
+	// 대화방 패널 안의 폰(embedded)은 입력칸을 누를 때만 단축키를 가져간다 (대화 입력칸이 먼저)
+	// svelte-ignore state_referenced_locally
+	const unregisterSilent = embedded ? () => {} : silentSend.register(sendSilentlyOnceRef);
 	onDestroy(unregisterSilent);
 	/** 송금 (5-K-2): 금액·메모를 받아 카드 줄을 보냄 (몰래 보내기면 저장만) */
 	let transferOpen = $state(false);
 	// 캡처 (5-K-4, ADR-039 ④): 메시지를 골라 한 장의 PNG로 갤러리(폰 사진첩)에. 이름·프로필 숨기기 선택
 	let capturing = $state(false);
-	let picked = $state<Record<string, boolean>>({});
+	let picked = $state.raw<ReadonlySet<string>>(new Set());
 	let anon = $state(false);
 	let shooting = $state(false);
-	const pickedCount = $derived(Object.values(picked).filter(Boolean).length);
+	const mediaAllowed = $derived(appSetting.value?.allowExternalMedia ?? false);
+	const renderBubble = (text: string) => renderMedia(sanitizeHtml(text), mediaAllowed);
+	const pickedCount = $derived(picked.size);
 	function startCapture() {
 		tray = "closed";
 		editingId = null;
 		capturing = true;
-		picked = {};
+		picked = new Set();
+	}
+	// 같은 메시지도 화자와 줄마다 별개의 말풍선이다. 접힌 표시 줄은 -1로 구분한다.
+	function captureAttrs(r: Row, index = -1) {
+		if (!capturing || !r.msg || r.pending) return {};
+		const id = JSON.stringify([r.key, index]);
+		return { "data-capture-id": id, "data-picked": picked.has(id) ? "true" : undefined };
 	}
 	function pickFrom(e: MouseEvent) {
 		if (!capturing) return;
-		const g = (e.target as Element).closest<HTMLElement>("[id^='msg-']");
-		if (!g) return;
 		e.preventDefault();
 		e.stopPropagation();
-		const id = g.id.slice(4);
-		picked = { ...picked, [id]: !picked[id] };
+		const id = (e.target as Element).closest<HTMLElement>(".line[data-capture-id]")?.dataset.captureId;
+		if (!id || shooting || !scroller) return;
+		const order = Array.from(scroller.querySelectorAll<HTMLElement>(".line[data-capture-id]"), (line) => line.dataset.captureId!);
+		picked = selectCaptureRange(order, picked, id);
 	}
 	function endCapture() {
 		capturing = false;
-		picked = {};
+		picked = new Set();
 		anon = false;
 	}
-	/** 고른 메시지를 PNG(data URL)로 (5-K-4·5-M-5): 모바일 폭(`--capture-width`), 고른 메시지가 걸친 날짜 줄도 함께 */
+	/** 고른 말풍선을 PNG(data URL)로 (5-K-4·5-M-5): 모바일 폭(`--capture-width`), 고른 말풍선이 걸친 날짜 줄도 함께 */
 	async function shoot(): Promise<string | null> {
-		if (!scroller || !pickedCount) return null;
+		const root = scroller;
+		if (!root || !pickedCount || shooting) return null;
+		const scrollTop = root.scrollTop;
 		shooting = true;
 		await tick();
 		// 날짜 줄: 고른 메시지 앞의 가장 가까운 것만 남김
 		const kept: Element[] = [];
 		let lastDate: Element | null = null;
-		for (const el of scroller.querySelectorAll(".date, [id^='msg-']")) {
+		for (const el of root.querySelectorAll(":scope > .date, .line[data-picked]")) {
 			if (el.classList.contains("date")) lastDate = el;
-			else if (el.classList.contains("picked") && lastDate && !kept.includes(lastDate)) {
+			else if (lastDate && !kept.includes(lastDate)) {
 				lastDate.classList.add("keep-date");
 				kept.push(lastDate);
 			}
 		}
-		const old = scroller.getAttribute("style") ?? "";
+		const old = root.getAttribute("style") ?? "";
 		try {
 			const { toPng } = await import("html-to-image");
-			// 배경: 대화방에서 처음 보이는 배경색 (스크롤 영역은 투명)
-			let bg = "";
-			for (let el: HTMLElement | null = scroller; el && !bg; el = el.parentElement) {
-				const c = getComputedStyle(el).backgroundColor;
-				if (c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c)) bg = c;
-			}
+			// 배경: 지금 보이는 그대로 (대화방 배경 그림·어둡게 한 막·배경색). 스크롤 영역은 투명이라 위로 올라가며 찾는다
+			const back = captureBackdrop(root);
+			const fontEmbedCSS = await userFontEmbedCss();
 			// 폭은 모바일 폭, 높이는 고른 메시지만 남긴 내용 높이
-			scroller.style.flex = "none";
-			scroller.style.width = "var(--capture-width)";
-			scroller.style.height = "auto";
-			scroller.style.overflow = "visible";
+			root.style.flex = "none";
+			if (back.image) {
+				root.style.backgroundImage = back.image;
+				root.style.backgroundSize = back.size;
+				root.style.backgroundPosition = back.position;
+				root.style.backgroundRepeat = back.repeat;
+			}
+			root.style.width = "var(--capture-width)";
+			root.style.height = "auto";
+			root.style.overflow = "visible";
 			await tick();
-			return await toPng(scroller, {
+			return await toPng(root, {
 				pixelRatio: 2,
-				// 웹 글꼴을 그림에 넣으면 큰 한글 글꼴 때문에 수십 초 걸림 → 시스템 글꼴로
-				skipFonts: true,
-				width: scroller.offsetWidth,
-				height: scroller.scrollHeight,
-				backgroundColor: bg || "#ffffff",
+				filter: (node) => !(node instanceof HTMLElement && getComputedStyle(node).display === "none"),
+				// 기본 웹 글꼴(CDN의 큰 한글 글꼴)을 넣으면 수십 초 걸려 빼고, 사용자가 고른 글꼴(테마)만 넣는다
+				...(fontEmbedCSS ? { fontEmbedCSS } : { skipFonts: true }),
+				width: root.offsetWidth,
+				height: root.scrollHeight,
+				backgroundColor: back.color || "#ffffff",
 			});
 		} finally {
-			scroller.setAttribute("style", old);
+			root.setAttribute("style", old);
 			for (const d of kept) d.classList.remove("keep-date");
 			shooting = false;
+			await tick();
+			root.scrollTop = scrollTop;
 		}
 	}
 	const captureName = () => `capture_${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "")}.png`;
@@ -197,8 +310,10 @@
 	async function captureToGallery() {
 		const png = await shoot();
 		if (!png) return;
-		const o = phone.prefs.owner;
-		await call(commands.savePhoneCapture(conv.id, png, o ? `${o.kind}:${o.id}` : null), { source: "phone" });
+		const o = ownerWho;
+		// 대화방 폰은 그 대화방 폰의 사진첩으로 (전역 폰 사진첩과 섞이지 않게)
+		const album = conv.hostConversationId ? `room:${conv.hostConversationId}` : o ? `${o.kind}:${o.id}` : null;
+		await call(commands.savePhoneCapture(conv.id, png, album), { source: "phone" });
 		toasts.success($_("phoneUi.captureSaved"));
 		endCapture();
 	}
@@ -248,8 +363,6 @@
 	/** 인라인 편집 중인 메시지 id와 초안 */
 	let editingId = $state<string | null>(null);
 	let editDraft = $state("");
-	/** 소설 화면 UI 모드 (페이지 이동 없이 UI만 소설형으로 전환) */
-	let novelView = $state(false);
 	/** 이미지 카드 다이얼로그 */
 	let card = $state<CardInput | null>(null);
 	/** 보낸 컨텍스트 보기 다이얼로그 */
@@ -257,6 +370,22 @@
 	/** 인스타그램 스타일 캐릭터 개인 페이지 (아바타 클릭 시 폰 내부에서 열림) */
 	let profileTarget = $state<ProfileTarget | null>(null);
 	function openProfilePage(speakerName?: string) {
+		if (foreign && me && speakerName === me.name) {
+			profileTarget = { key: `persona:${me.id}`, name: me.name, avatar: me.avatar, avatarFit: me.avatarFit, color: me.color, who: { kind: "persona", id: me.id } };
+			return;
+		}
+		const member = speakerName ? memberLooks.find((x) => x.name === speakerName) : undefined;
+		if (member) {
+			profileTarget = {
+				key: `${member.kind}:${member.id}`,
+				name: member.name,
+				avatar: member.avatar,
+				avatarFit: member.avatarFit,
+				color: member.color,
+				who: member.kind === "character" ? { kind: "character", id: member.id } : undefined,
+			};
+			return;
+		}
 		if (speakerName && speakerName !== ch?.name) {
 			const c = library.characters.find((x) => x.name === speakerName);
 			if (c) {
@@ -277,14 +406,14 @@
 			};
 			return;
 		}
-		if (!ch) return;
+		if (!ch || ch.kind === "group") return;
 		profileTarget = {
 			key: `${ch.kind}:${ch.id}`,
 			name: ch.name,
 			avatar: ch.avatar,
 			avatarFit: ch.avatarFit,
 			color: ch.color,
-			who: { kind: ch.kind, id: ch.id },
+			who: ch.kind === "cast" ? undefined : { kind: ch.kind, id: ch.id },
 		};
 	}
 
@@ -325,8 +454,6 @@
 		await session.load();
 		phone.markRead(conv.id);
 		await scrollDown();
-		// AI 제안으로 넘어왔으면 상대가 먼저 한 번 (5-M-6-4)
-		if (takeFirstReply(conv.id)) void nudge();
 	});
 
 	async function scrollDown() {
@@ -367,6 +494,7 @@
 		const text = draft.trim();
 		const imgs = [...pendingImages];
 		if ((!text && !imgs.length) || session.busy) return;
+		if (slashRuns.isRunning(session.convId)) return;
 		draft = "";
 		pendingImages = [];
 		tray = "closed";
@@ -396,7 +524,7 @@
 		}
 		// 몰래 보내기: 내 말로 저장만 (다음 응답·선톡 때 기록에 들어감)
 		if (opts.silentOnce || silent) {
-			const o = phone.prefs.owner;
+			const o = ownerWho;
 			const saved = await call(
 				commands.appendMessage({
 					conversationId: conv.id,
@@ -430,13 +558,15 @@
 
 	// ---- HTML 블록의 선택지 → 입력칸 / 보내기 / 슬래시(triggerSlash) — 대화 화면과 같은 규칙 ----
 	const queueSlash = slashQueue();
-	$effect(() =>
-		registerComposer(({ action, text }) => {
+	$effect(() => {
+		// 대화방 패널 안의 폰은 HTML 선택지를 가져가지 않는다 (대화 화면의 것)
+		if (embedded || inCall || transcript) return;
+		return registerComposer(({ action, text }) => {
 			if (action === "slash") return queueSlash(text, session, () => ({ input: draft, setInput: (v) => (draft = v) }));
 			draft = text;
 			if (action === "send" && !session.busy) void send();
-		}),
-	);
+		});
+	});
 	/** 스크립트가 이 대화에서 도는 중 (보내기 자리가 멈추기로) */
 	const scriptRunning = $derived(slashRuns.isRunning(session.convId));
 	/** 내 메시지 없이 답장만 더 받기 */
@@ -467,6 +597,7 @@
 	interface Row {
 		key: string;
 		kind: "date" | "msg";
+		record?: CallRecord;
 		date?: string;
 		mine?: boolean;
 		msg?: Message;
@@ -506,8 +637,8 @@
 		}, Math.max(500, t - Date.now() + 50));
 		return () => clearTimeout(id);
 	});
-	/** 답장 반응(폰 옵션)이 켜져 있어 답이 늦게 올 수 있는가 — 그동안 받는 글을 미리 보여주지 않는다 (ADR-038) */
-	const lifeOn = $derived(phoneOptions.replyLife && !!ch?.id);
+	/** 답이 늦게 올 수 있는 상대인가 (답장 반응은 늘 켜짐) — 다른 창의 받는 중 표시를 띄우지 않는다 (ADR-038) */
+	const lifeOn = $derived(!!ch?.id && !hosted && !group);
 	const hiddenReply = (m: Message) => isHiddenReply(m, now);
 	/** 내 말에 붙은 반응 (읽은 뒤에 보임) */
 	const reactionOf = (m: Message | undefined) => {
@@ -515,6 +646,19 @@
 		return meta?.reaction && (meta.reactionAt ?? 0) <= now ? meta.reaction : null;
 	};
 
+	const roomMeta = $derived(
+		((library.conversation(conv.id) ?? conv).meta ?? {}) as {
+			phoneCalls?: Record<string, CallTimes>;
+			chatMuted?: boolean;
+			chatFavorite?: boolean;
+			phoneWallpaper?: string | null;
+			phoneWallpaperOpacity?: number | null;
+			phoneWallpaperScrimColor?: string | null;
+			/** 이 대화방에서 쓸 이모티콘 팩 (없으면 모든 팩) */
+			phoneStickerPacks?: string[] | null;
+		},
+	);
+	const records = $derived(callRecords(session.messages, roomMeta.phoneCalls));
 	const rows = $derived.by(() => {
 		const out: Row[] = [];
 		let lastDay = "";
@@ -534,6 +678,11 @@
 		};
 		for (const m of session.messages) {
 			if (hiddenReply(m)) continue;
+			if (callMeta(m)) {
+				const record = records.get(m.id);
+				if (record && record.id !== incoming.ringing?.callId && record.id !== incoming.accepted?.callId) push({ key: m.id, at: record.endedAt, record });
+				continue;
+			}
 			const tr = plugins.on("translate") ? translationOf(m) : null;
 			const content = live?.kind === "regenerate" && live.targetId === m.id ? live.text : tr && !originals[m.id] ? tr.text : (session.display[m.id] ?? m.content);
 			// 이미지 생성 플러그인으로 그린 사진 + 사용자가 첨부한 사진은 말풍선 뒤에 사진으로
@@ -549,30 +698,31 @@
 			if (m.role === "assistant" && multi) {
 				const parts = speakers(content);
 				parts.forEach((p, i) => {
-					const lines = [...bubbles(p.text), ...(i === parts.length - 1 ? photos : [])];
+					const lines = [...bubbles(p.text, htmlOn), ...(i === parts.length - 1 ? photos : [])];
 					if (lines.length) push({ key: `${m.id}:${i}`, at: msgAt, mine: false, msg: m, lines, speaker: p.speaker, pending });
 				});
 				if (!parts.length && (photos.length || pending)) push({ key: m.id, at: msgAt, mine: false, msg: m, lines: photos, pending });
 				continue;
 			}
-			const lines = [...bubbles(content), ...photos];
+			const lines = [...bubbles(content, htmlOn), ...photos];
 			if (!lines.length && !pending) continue;
-			push({ key: m.id, at: msgAt, mine: m.role === "user", msg: m, lines, pending });
+			const theirs = foreign && m.role === "user";
+			push({ key: m.id, at: msgAt, mine: m.role === "user" && !foreign, msg: m, lines, pending, speaker: theirs ? me?.name : undefined });
 		}
 		if (live?.kind === "peek") {
 			const now = Date.now();
 			const parts = parsePeek(live.text, me?.name ?? "", ch?.name ?? "");
-			parts.forEach((p, i) => push({ key: `peek-${i}`, at: now, mine: p.mine, lines: bubbles(p.text), pending: true }));
+			parts.forEach((p, i) => push({ key: `peek-${i}`, at: now, mine: p.mine, lines: bubbles(p.text, htmlOn), pending: true }));
 			if (!parts.length) push({ key: "peek-wait", at: now, mine: false, lines: [], pending: true });
 		}
-		if (live?.kind === "send") {
+		if (live?.kind === "send" && !live.voiceCall) {
 			const now = Date.now();
-			if (live.userText) push({ key: "live-user", at: now, mine: true, lines: bubbles(live.userText) });
-			// 일과가 있는 상대는 답이 늦게 오므로 받는 중인 글을 미리 보여주지 않는다
-			if (lifeOn) return out;
+			if (live.userText) push({ key: "live-user", at: now, mine: true, lines: bubbles(live.userText, htmlOn) });
+			// 엔진이 생성을 시작해야 "입력 중" (답을 미루면 신호가 오지 않음)
+			if (!live.started) return out;
 			const parts = speakers(live.text).filter((p) => p.text);
 			if (!parts.length) push({ key: "live-ai", at: now, mine: false, lines: [], pending: true });
-			parts.forEach((p, i) => push({ key: `live-ai-${i}`, at: now, mine: false, lines: bubbles(p.text), speaker: p.speaker, pending: true }));
+			parts.forEach((p, i) => push({ key: `live-ai-${i}`, at: now, mine: false, lines: bubbles(p.text, htmlOn), speaker: p.speaker, pending: true }));
 		}
 		// 다른 창이 이 대화의 응답을 받는 중 (5-I-3). 일과가 있는 상대는 답이 늦게 오므로 보이지 않음
 		if (otherWindowTyping && !lifeOn) push({ key: "remote-typing", at: Date.now(), mine: false, lines: [], pending: true });
@@ -593,27 +743,18 @@
 		if (typeof userReadAt === "number" && userReadAt <= now) return null;
 		return last.key;
 	});
-	const lastAi = $derived([...session.messages].reverse().find((m) => m.role === "assistant" && !hiddenReply(m)));
+	const lastAi = $derived(session.messages.findLast((m) => m.role === "assistant" && !hiddenReply(m) && !callMeta(m)));
 
 	// ---- 메뉴 ----
 	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; footer?: MenuItem[]; sheet?: boolean } | null>(null);
 	// 대화방 ≡ 메뉴 아래 줄 (5-J-6): 알림 끄기·즐겨찾기(대화 meta)·맨 위 고정(대화방 창)
-	const roomMeta = $derived(
-		(library.conversation(conv.id)?.meta ?? {}) as {
-			chatMuted?: boolean;
-			chatFavorite?: boolean;
-			phoneWallpaper?: string | null;
-			phoneWallpaperOpacity?: number | null;
-			phoneWallpaperScrimColor?: string | null;
-		},
-	);
 	const roomWallpaper = $derived(roomMeta.phoneWallpaper ?? null);
 	const roomWallBg = $derived(roomWallpaper ? wallpaperCss(roomWallpaper) : null);
 	const roomWallAlpha = $derived(Math.min(1, Math.max(0, typeof roomMeta.phoneWallpaperOpacity === "number" ? roomMeta.phoneWallpaperOpacity : 0.25)));
 	const roomWallScrimColor = $derived(roomMeta.phoneWallpaperScrimColor || null);
 	let themeOpen = $state(false);
 	function openRoomTheme() {
-		if (windowed) {
+		if (windowed || embedded) {
 			themeOpen = true;
 		} else {
 			panel.tab = "theme";
@@ -624,7 +765,10 @@
 		return [
 			{ id: "mute", label: roomMeta.chatMuted ? $_("phoneUi.unmuteChat") : $_("phoneUi.muteChat"), icon: roomMeta.chatMuted ? BellOff : Bell, checked: !!roomMeta.chatMuted, onselect: () => void library.patchMeta(conv.id, { chatMuted: roomMeta.chatMuted ? null : true }) },
 			{ id: "fav", label: roomMeta.chatFavorite ? $_("phoneUi.unfavoriteChat") : $_("phoneUi.favoriteChat"), icon: Star, checked: !!roomMeta.chatFavorite, onselect: () => void library.patchMeta(conv.id, { chatFavorite: roomMeta.chatFavorite ? null : true }) },
-			...(onopenpanel ? [{ id: "panel", label: panel.open ? $_("settings.chrome.closeRightPanel") : $_("settings.chrome.openRightPanel"), icon: Settings, checked: panel.open, onselect: onopenpanel }] : []),
+			// 설정(톱니)은 API 설정 하나로 (M48-2). 오른쪽 패널은 패널 아이콘
+			{ id: "api", label: $_("phoneUi.messengerSettings"), icon: Settings, onselect: () => (apiDialog = true) },
+			...(onopenpanel ? [{ id: "panel", label: panel.open ? $_("settings.chrome.closeRightPanel") : $_("settings.chrome.openRightPanel"), icon: PanelRight, checked: panel.open, onselect: onopenpanel }] : []),
+			{ id: "window", label: $_("phoneUi.openWindow"), icon: AppWindow, visible: !windowed, onselect: () => void openChatWindow(conv.id, ch?.name ?? conv.title) },
 			{ id: "pin", label: pinned ? $_("phoneUi.unpinWindow") : $_("phoneUi.pinWindow"), icon: Pin, checked: pinned, visible: windowed, onselect: () => void togglePin() },
 		];
 	}
@@ -674,6 +818,10 @@
 							() => toasts.error($_("phoneUi.copyFailedToast")),
 						),
 				},
+				{ label: $_("storyTimeline.branch"), visible: !!hostConv, onselect: async () => {
+					const fork = await library.branch(conv.id, m.id);
+					openConversation(fork);
+				} },
 				{ label: $_("phoneUi.editMenu"), icon: Pencil, onselect: () => startEdit(m) },
 				{ label: meta.hidden ? $_("msgItem.showToAi") : $_("msgItem.hideFromAi"), icon: meta.hidden ? Eye : EyeOff, onselect: () => session.setHidden(m, !meta.hidden) },
 				{ label: isFolded ? $_("phoneUi.expand") : $_("phoneUi.collapse"), icon: isFolded ? ChevronsUpDown : ChevronsDownUp, onselect: () => (folded[m.id] = !isFolded) },
@@ -709,23 +857,94 @@
 		if (capturing || !layout.mobile) return;
 		const target = e.target as Element;
 		if (target.closest("button, a, input, textarea, [contenteditable]")) return;
-		if (!novelView && !target.closest(".b, .photo, .sc-phone-sticker, .sticker-missing, .sc-phone-transfer, .html-card")) return;
+		if (!target.closest(".b, .photo, .sc-phone-sticker, .sticker-missing, .sc-phone-transfer, .html-card")) return;
 		bubbleMenu(e, r);
 	}
+	let memories = $state(false);
+	let proposals = $state<Awaited<ReturnType<typeof commands.listMemoryGraphProposals>>>([]);
+	async function refreshMemories() {
+		proposals = await call(commands.listMemoryGraphProposals(conv.id), { source: "memory_graph" });
+	}
+	let route = $state<{ active: boolean } | null>(null);
+	async function routeStatus(room: string, active: boolean | null) {
+		const value = await call(commands.timelinePhone(room, active), { source: "phone" });
+		if (room === conv.id) route = value as typeof route;
+		if (active !== null) await library.refresh(room);
+	}
+	$effect(() => {
+		route = null;
+		if (conv.hostConversationId) void routeStatus(conv.id, null);
+	});
+	/** 먼저 연락 스위치 (꺼짐 기본). 헤더의 종 아이콘으로 켜고 끈다 */
+	const proactive = $derived.by(() => {
+		if (!phoneOptions.proactive || group || !ch || (ch.kind !== "character" && ch.kind !== "cast")) return null;
+		const { kind, id } = ch;
+		const host = conv.hostConversationId;
+		if (host) {
+			const checked = chatPhone.proactive(host, kind, id);
+			return { checked, toggle: async () => { await chatPhone.setProactive(host, kind, id, !checked); await routeStatus(conv.id, null); } };
+		}
+		const contact = phone.contacts.find((c) => c.contactKind === kind && c.contactId === id);
+		if (kind !== "character" || phone.prefs.owner?.kind !== "persona" || !contact) return null;
+		const checked = contact.proactive;
+		return { checked, toggle: () => phone.setProactive({ kind, id }, !checked) };
+	});
+	/** 대화 전환: 폰에서 만나 일반 대화로 넘어간다 (최근 폰 대화가 함께 넘어감) */
+	async function switchScene() {
+		if (hostConv && await changeScene(conv, hostConv)) session.dismissSceneOffer();
+	}
+
+	// ---- 방 안 찾기 ----
+	let searching = $state(false);
+	let query = $state("");
+	let hitAt = $state(0);
+	let searchInput = $state<HTMLInputElement | null>(null);
+	const hits = $derived.by(() => {
+		const q = query.trim().toLowerCase();
+		if (!q) return [] as string[];
+		return session.messages.filter((m) => !hiddenReply(m) && m.content.toLowerCase().includes(q)).map((m) => m.id);
+	});
+	function openSearch() {
+		searching = !searching;
+		if (searching) void tick().then(() => searchInput?.focus());
+		else query = "";
+	}
+	/** 최근 것부터 차례로 (Enter = 다음, Shift+Enter = 이전) */
+	function showHit(step: number) {
+		const n = hits.length;
+		if (!n) return;
+		hitAt = hitAt < 0 ? (step > 0 ? 0 : n - 1) : (hitAt + step + n) % n;
+		const id = hits[n - 1 - hitAt];
+		void jumpTo(id, { messageId: id, text: query.trim() } as ChatBookmark);
+	}
+	$effect(() => {
+		void hits;
+		hitAt = -1;
+	});
 	function roomMenu(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		menu = {
 			at: { x: r.right, y: r.bottom + 4, align: "end" },
 			items: [
-				{ label: $_("phoneUi.nudgeMenu"), icon: MessageCirclePlus, disabled: session.busy, onselect: nudge },
-				{ label: $_("phoneUi.peekMenu"), icon: Eye, disabled: session.busy, onselect: peek },
+				{ label: route?.active ? $_("storyTimeline.pause") : $_("storyTimeline.receive"), visible: !!conv.hostConversationId && !!proactive?.checked && route !== null, onselect: () => routeStatus(conv.id, !route?.active) },
+				{ label: $_("storyTimeline.memories"), visible: plugins.on("memory") && pluginSetting.value?.memory?.mode === "advanced" && !watching, onselect: async () => { await refreshMemories(); memories = true; } },
+				{ label: $_("sceneSwitch.menu"), icon: ArrowRightLeft, visible: !!hostConv, disabled: session.busy, onselect: switchScene },
+				{ label: $_("phoneUi.groupInviteMenu"), icon: UserPlus, visible: !!roomMembers, onselect: () => void openGroupEdit() },
+				{ label: $_("phoneUi.peekMenu"), icon: Eye, visible: !group, disabled: session.busy, onselect: peek },
 				{ label: $_("phoneUi.regenLastMenu"), icon: RefreshCw, disabled: session.busy || !lastAi || session.last?.id !== lastAi.id, onselect: again },
-				{ label: novelView ? $_("phoneUi.toMessengerView") : $_("phoneUi.toNovelView"), icon: novelView ? MessageCircle : BookOpen, separator: true, onselect: () => (novelView = !novelView) },
-				{ label: $_("phoneUi.roomThemeMenu"), icon: Palette, onselect: openRoomTheme },
-				{ label: $_("phoneUi.captureMenu"), icon: Scissors, disabled: novelView, onselect: startCapture },
-				// 대화로 이어 가기 (5-M-6-2): 이어진 일반 대화로, 그사이 일을 요약해 건넴
-				{ label: $_("phoneSwitch.toChat"), icon: Footprints, separator: true, onselect: () => void switchSides(conv) },
+				{ label: $_("phoneUi.roomThemeMenu"), icon: Palette, separator: true, onselect: openRoomTheme },
+				{ label: $_("phoneUi.captureMenu"), icon: Scissors, onselect: startCapture },
+				{ label: $_("phoneUi.leaveRoomMenu"), icon: LogOut, separator: true, visible: !!group && !watching && group.length >= 2, onselect: () => void leaveRoom(library.conversation(conv.id) ?? conv) },
 				{
+					label: $_("phoneUi.deleteRoomMenu"),
+					icon: Trash2,
+					danger: true,
+					onselect: async () => {
+						if (await deleteRoom(library.conversation(conv.id) ?? conv)) onback();
+					},
+				},
+				{
+					separator: true,
 					label: $_("phoneUi.moveToChatTab"),
 					icon: ExternalLink,
 					onselect: async () => {
@@ -740,7 +959,22 @@
 	}
 </script>
 
-{#if profileTarget}
+{#if memories}
+	<MemoryBoard conversationId={conv.id} {proposals} onchanged={refreshMemories} onclose={() => (memories = false)}
+		onopen={(cid, mid) => {
+			if (cid === conv.id) void jumpTo(mid);
+			else {
+				const target = library.conversation(cid);
+				if (target) openConversation(target);
+			}
+		}} />
+{/if}
+
+{#if inCall && ch}
+	<PhoneCall {session} {incomingId} name={ch.name} avatar={fileSrc(ch.avatar)} onend={() => { inCall = false; incomingId = undefined; void done(); void scrollDown(); }} />
+{:else if transcript}
+	<CallTranscript record={transcript} name={ch?.name ?? $_("phoneUi.unknownContact")} me={me?.name ?? $_("phoneUi.meFallback")} onback={closeTranscript} />
+{:else if profileTarget}
 	<PhoneProfile target={profileTarget} convId={conv.id} onback={() => (profileTarget = null)} />
 {:else}
 <div
@@ -752,106 +986,73 @@
 >
 	<div class="room-bar sc-phone-room-bar">
 		<div class="room-title-wrap">
-			{#if !windowed}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
-			<span class="room-title"><strong>{ch?.name ?? conv.title}</strong><ScheduleDot characterId={ch?.id} /></span>
+			{#if !windowed || embedded}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
+			<span class="room-title"><span class="title-row"><strong>{ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : conv.title)}</strong>{#if group}<button class="group-count" title={$_("phoneUi.groupInviteMenu")} aria-label={$_("phoneUi.groupChatAria", { values: { count: memberLooks.length + (watching ? 0 : 1) } })} onclick={() => void openGroupEdit()}><Users />{memberLooks.length + (watching ? 0 : 1)}</button>{/if}{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}</span><ScheduleDot characterId={partnerKey} /></span>
 		</div>
 		<span class="bar-btns">
+			{#if !capturing}
+				<button class="plain" class:on={searching} aria-label={$_("phoneUi.searchAria")} title={$_("phoneUi.searchAria")} aria-pressed={searching} onclick={openSearch}><Search /></button>
+			{/if}
+			{#if proactive && !capturing && !foreign}
+				<button class="plain" class:on={proactive.checked} aria-label={$_("phoneSchedule.proactive")} title={$_("phoneSchedule.proactive")} aria-pressed={proactive.checked} onclick={() => void proactive?.toggle()}>{#if proactive.checked}<Bell />{:else}<BellOff />{/if}</button>
+			{/if}
+			{#if ch && !group && !capturing && !foreign}
+				<button class="plain" disabled={!!incoming.ringing || session.busy || session.loading || slashRuns.isRunning(conv.id)} aria-label={$_("phoneCall.title")} title={$_("phoneCall.title")} onclick={() => (inCall = true)}><Phone /></button>
+			{/if}
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
 		</span>
 	</div>
+	{#if searching}
+		<div class="room-search" role="search">
+			<input bind:this={searchInput} bind:value={query} placeholder={$_("phoneUi.searchPlaceholder")} aria-label={$_("phoneUi.searchAria")}
+				onkeydown={(e) => {
+					if (e.key === "Enter") { e.preventDefault(); showHit(e.shiftKey ? -1 : 1); }
+					else if (e.key === "Escape") openSearch();
+				}} />
+			<span class="count">{query.trim() ? `${hitAt < 0 ? 0 : hitAt + 1}/${hits.length}` : ""}</span>
+			<button class="plain" aria-label={$_("phoneUi.searchPrev")} disabled={!hits.length} onclick={() => showHit(-1)}><ChevronUp /></button>
+			<button class="plain" aria-label={$_("phoneUi.searchNext")} disabled={!hits.length} onclick={() => showHit(1)}><ChevronDown /></button>
+			<button class="plain" aria-label={$_("phoneUi.searchClose")} onclick={openSearch}><X /></button>
+		</div>
+	{/if}
 
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-	<div class="msgs sc-phone-msgs" class:novel={novelView} class:capture-mode={capturing} class:shooting class:anon={shooting && anon} bind:this={scroller} onclickcapture={pickFrom}>
+	<div class="msgs sc-phone-msgs" class:capture-mode={capturing} class:shooting class:anon={shooting && anon} bind:this={scroller} onclickcapture={pickFrom}>
 		{#if session.loading}
 			<p class="hint">{$_("phoneUi.loading")}</p>
 		{:else if !rows.length}
-			<p class="hint">{$_("phoneUi.emptyRoomHint", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } })}{#if phone.isCharacterPhone}<br />{$_("phoneUi.emptyRoomPeekHint")}{/if}</p>
+			<p class="hint">{$_("phoneUi.emptyRoomHint", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } })}{#if characterPhone}<br />{$_("phoneUi.emptyRoomPeekHint")}{/if}</p>
 		{/if}
-		{#if novelView}
-			{#each session.messages.filter((m) => !hiddenReply(m)) as m, idx (m.id)}
-				{@const mine = m.role === "user"}
-				{@const tr = plugins.on("translate") ? translationOf(m) : null}
-				{@const rawText = session.live?.kind === "regenerate" && session.live.targetId === m.id ? session.live.text : tr && !originals[m.id] ? tr.text : (session.display[m.id] ?? m.content)}
-				{@const who = mine ? { name: me?.name ?? $_("phoneUi.meFallback"), avatar: me?.avatar ?? null, avatarFit: me?.avatarFit ?? null, color: me?.color } : speakerLook(m.name ?? undefined)}
-				{@const attachments = Array.isArray((m.meta as { attachments?: unknown } | null)?.attachments) ? (m.meta as { attachments: string[] }).attachments : []}
-				{@const genPhotos = plugins.on("imagegen") ? generatedImagesOf(m) : []}
-				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-				<div
-					id="msg-{m.id}"
-					class="novel-block"
-					class:novel-user={mine}
-					onclick={(e) => tapBubble(e, { key: m.id, kind: "msg", mine, msg: m })}
-					oncontextmenu={(e) => bubbleMenu(e, { key: m.id, kind: "msg", mine, msg: m })}
-				>
-					<div class="who">
-						{#if !mine}
-							<button type="button" class="av-btn" title={$_("phoneUi.viewProfileTitle", { values: { name: who.name } })} onclick={() => openProfilePage(m.name ?? undefined)}>
-								<Avatar name={who.name} src={fileSrc(who.avatar)} fit={who.avatarFit} color={who.color} size={24} />
-							</button>
-						{:else}
-							<Avatar name={who.name} src={fileSrc(who.avatar)} fit={who.avatarFit} color={who.color} size={24} />
-						{/if}
-						<span class="novel-no">#{idx + 1}</span>
-						<b>{m.name ?? who.name}</b>
-						<span class="novel-time">{hm(m.createdAt)}</span>
-					</div>
-					{#if editingId === m.id}
-						<div class="inline-edit">
-							<Textarea
-								bind:value={editDraft}
-								autosize
-								maxRows={12}
-								aria-label={$_("phoneUi.editMsgAria")}
-								onkeydown={(e) => {
-									if (e.key === "Escape") cancelEdit();
-									if ((e.ctrlKey || e.metaKey) && e.key === "Enter") void saveEdit(m);
-								}}
-							/>
-							<div class="inline-edit-btns">
-								<Button size="sm" variant="ghost" onclick={cancelEdit}>{$_("common.cancel")}</Button>
-								<Button size="sm" variant="primary" onclick={() => saveEdit(m)}>{$_("common.save")}</Button>
-							</div>
-						</div>
-					{:else if folded[m.id]}
-						<button type="button" class="b folded-b" onclick={() => (folded[m.id] = false)}>{$_("phoneUi.foldedMsg")}</button>
-					{:else}
-						{#if attachments.length}
-							<div class="novel-photos">{#each attachments as p, k (p + k)}<img class="photo" src={fileSrc(p)} alt={$_("phoneUi.attachedPhotoAlt")} loading="lazy" />{/each}</div>
-						{/if}
-						<div class="novel-body">
-							<RichText blocks={toBlocks(rawText, { safeHtml: plugins.on("html") })} {images} />
-						</div>
-						{#if genPhotos.length}
-							<div class="novel-photos">{#each genPhotos as g (g.path)}<img class="photo" src={fileSrc(g.path)} alt={$_("phoneUi.drawnPhotoAlt")} loading="lazy" />{/each}</div>
-						{/if}
-					{/if}
-				</div>
-			{/each}
-			{#if session.live?.kind === "send"}
-				{#if session.live.userText}
-					<div class="novel-block novel-user">
-						<div class="who"><b>{me?.name ?? $_("phoneUi.meFallback")}</b><span class="novel-time">{$_("phoneUi.sendingStamp")}</span></div>
-						<div class="novel-body"><p>{session.live.userText}</p></div>
-					</div>
-				{/if}
-				{#if !lifeOn}
-					<div class="novel-block">
-						<div class="who"><b>{ch?.name ?? "AI"}</b><span class="novel-time">{$_("phoneUi.generatingStamp")}</span></div>
-						{#if session.live.text}
-							<div class="novel-body"><RichText blocks={toBlocks(session.live.text, { safeHtml: plugins.on("html") })} {images} /></div>
-						{:else}
-							<TypingIndicator name={ch?.name ?? ""} />
-						{/if}
-					</div>
-				{/if}
-			{/if}
-		{:else}
 		{#each rows as r (r.key)}
 			{#if r.kind === "date"}
 				<div class="date">{r.date}</div>
+			{:else if r.record}
+				{@const record = r.record}
+				{@const mine = record.caller === "user"}
+				<div class="sc-bubble-group" class:me={mine} class:them={!mine} class:sc-bubble-me={mine} class:sc-bubble-them={!mine}>
+					{#if !mine}<Avatar name={ch?.name ?? conv.title} src={fileSrc(ch?.avatar)} size={36} />{/if}
+					<div class:stack={!mine}>
+						{#if !mine}<span class="name sc-bubble-name">{ch?.name ?? conv.title}</span>{/if}
+						<div class="line">
+							{#if mine}<span class="t">{r.time}</span>{/if}
+							<button class="b sc-bubble call-entry" disabled={capturing} title={mine ? $_("phoneCall.outgoing") : $_("phoneCall.incoming")} oncontextmenu={(event) => {
+								if (!hostConv) return;
+								event.preventDefault();
+								const messageId = r.key;
+								menu = { at: { x: event.clientX, y: event.clientY }, items: [
+									{ label: $_("storyTimeline.branchCall"), onselect: async () => openConversation(await library.branch(conv.id, messageId)) },
+								] };
+							}} onclick={() => { historyScroll = scroller?.scrollTop ?? 0; transcript = record; }}>
+								{#if mine}<PhoneOutgoing size={16} />{:else}<PhoneIncoming size={16} />{/if}
+								{#if record.missed}{$_("phoneCall.missed")}{:else}{$_("phoneCall.ended")} · {callDuration(Math.max(0, Math.floor((record.endedAt - record.startedAt) / 1000)))}{/if}
+							</button>
+							{#if !mine}<span class="t">{r.time}</span>{/if}
+						</div>
+					</div>
+				</div>
 			{:else if r.mine}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="me sc-bubble-group sc-bubble-me" class:cont={r.cont} class:picked={!!(r.msg && picked[r.msg.id])} role="group" onclick={(e) => tapBubble(e, r)} oncontextmenu={(e) => bubbleMenu(e, r)}>
+				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="me sc-bubble-group sc-bubble-me" class:cont={r.cont} role="group" onclick={(e) => tapBubble(e, r)} oncontextmenu={(e) => bubbleMenu(e, r)}>
 					{#if r.msg && editingId === r.msg.id}
 						<div class="inline-edit bubble-edit">
 							<Textarea
@@ -870,22 +1071,26 @@
 							</div>
 						</div>
 					{:else if r.msg && folded[r.msg.id]}
-						<div class="line">
+						<div class="line" {...captureAttrs(r)}>
 							<span class="t">{r.pending ? "" : r.time}</span>
 							<button type="button" class="b folded-b" onclick={() => r.msg && (folded[r.msg.id] = false)}>{$_("phoneUi.foldedMsg")}</button>
 						</div>
 					{:else}
 						{#each r.lines ?? [] as l, i (i)}
-							<div class="line">
+							<div class="line" {...captureAttrs(r, i)}>
 								{#if i === (r.lines?.length ?? 0) - 1}
 									<span class="t">{#if unreadMine === r.key}<span class="read">1</span>{/if}{r.pending ? "" : r.time}</span>
 								{/if}
 								{#if l.kind === "photo"}
 									<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.attachedPhotoAlt")} loading="lazy" />
-								{:else if l.kind === "transfer" || l.kind === "sticker"}
+								{:else if l.kind === "transfer" || l.kind === "sticker" || l.kind === "invite"}
 									<PhoneSpecialBubble line={l} msg={r.msg} mine />
+								{:else if l.kind === "html" && l.scripts === false}
+									<div class="b sc-bubble rich">{@html renderBubble(htmlWithBreaks(l.text))}</div>
+								{:else if l.kind === "html"}
+									<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
 								{:else}
-									<div class="b sc-bubble">{l.text}</div>
+									<div class="b sc-bubble">{#if l.rich}{@html renderBubble(l.text)}{:else}{l.text}{/if}</div>
 								{/if}
 							</div>
 						{/each}
@@ -900,7 +1105,7 @@
 				</div>
 			{:else}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="them sc-bubble-group sc-bubble-them" class:cont={r.cont} class:picked={!!(r.msg && picked[r.msg.id])} role="group" onclick={(e) => tapBubble(e, r)} oncontextmenu={(e) => bubbleMenu(e, r)}>
+				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="them sc-bubble-group sc-bubble-them" class:cont={r.cont} role="group" onclick={(e) => tapBubble(e, r)} oncontextmenu={(e) => bubbleMenu(e, r)}>
 					{#if !r.cont}{@const who = speakerLook(r.speaker)}<button type="button" class="av-btn" title={$_("phoneUi.viewProfileTitle", { values: { name: who.name } })} onclick={() => openProfilePage(r.speaker)}><Avatar name={who.name} src={fileSrc(who.avatar)} fit={who.avatarFit} color={who.color} size={36} /></button>{:else}<span class="pad"></span>{/if}
 					<div class="stack">
 						{#if !r.cont}<span class="name sc-bubble-name">{speakerLook(r.speaker).name}</span>{/if}
@@ -922,53 +1127,59 @@
 								</div>
 							</div>
 						{:else if r.msg && metaOf(r.msg).hidden}
-							<div class="line">
+							<div class="line" {...captureAttrs(r)}>
 								<button type="button" class="b folded-b" onclick={() => r.msg && (hidden[r.msg.id] = !hidden[r.msg.id])}>{$_("phoneUi.hiddenMsg")}</button>
 								{#if !r.pending}<span class="t">{r.time}</span>{/if}
 							</div>
 							
 							{#if !!hidden[r.msg.id]}
 								{#each r.lines ?? [] as l, i (i)}
-									<div class="line">
+									<div class="line" {...captureAttrs(r, i)}>
 										{#if l.kind === "image" && lookupCg(images, l.text)}
 											<img class="photo" src={lookupCg(images, l.text)} alt={l.text} loading="lazy" />
 										{:else if l.kind === "photo"}
 											<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.drawnPhotoAlt")} loading="lazy" />
 										{:else if l.kind === "html" && plugins.on("status") && isStatusPin({ kind: "html", code: l.text })}
-											<!-- 상태창은 접고 상태 탭에 가장 최근 것 하나만 (5-F-4-2) -->
-											<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
+											<!-- 폰에서는 이 말풍선의 상태창을 직접 연다 -->
+											<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => (statusPreview = l)}>{$_("phoneUi.statusWindowBtn")}</button>
+										{:else if l.kind === "html" && l.scripts === false}
+											<!-- 코드 블록 밖 HTML (HTML 플러그인): 틀 없이 말풍선 안에 -->
+											<div class="b sc-bubble rich">{@html renderBubble(htmlWithBreaks(l.text))}</div>
 										{:else if l.kind === "html"}
-											<div class="html-card"><HtmlView code={l.text} /></div>
-										{:else if l.kind === "transfer" || l.kind === "sticker"}
-											<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load()} />
+											<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
+										{:else if l.kind === "transfer" || l.kind === "sticker" || l.kind === "invite"}
+											<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load({ quiet: true })} />
 										{:else}
-											<div class="b sc-bubble">{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}</div>
+											<div class="b sc-bubble">{#if l.rich}{@html renderBubble(l.text)}{:else}{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}{/if}</div>
 										{/if}
 										{#if i === (r.lines?.length ?? 0) - 1 && !r.pending}<span class="t">{r.time}</span>{/if}
 									</div>
 								{/each}
 							{/if}
 						{:else if r.msg && folded[r.msg.id]}
-							<div class="line">
+							<div class="line" {...captureAttrs(r)}>
 								<button type="button" class="b folded-b" onclick={() => r.msg && (folded[r.msg.id] = false)}>{$_("phoneUi.foldedMsg")}</button>
 								{#if !r.pending}<span class="t">{r.time}</span>{/if}
 							</div>
 						{:else}
 							{#each r.lines ?? [] as l, i (i)}
-								<div class="line">
+								<div class="line" {...captureAttrs(r, i)}>
 									{#if l.kind === "image" && lookupCg(images, l.text)}
 										<img class="photo" src={lookupCg(images, l.text)} alt={l.text} loading="lazy" />
 									{:else if l.kind === "photo"}
 										<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.drawnPhotoAlt")} loading="lazy" />
 									{:else if l.kind === "html" && plugins.on("status") && isStatusPin({ kind: "html", code: l.text })}
-										<!-- 상태창은 접고 상태 탭에 가장 최근 것 하나만 (5-F-4-2) -->
-										<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
+										<!-- 폰에서는 이 말풍선의 상태창을 직접 연다 -->
+										<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => (statusPreview = l)}>{$_("phoneUi.statusWindowBtn")}</button>
+									{:else if l.kind === "html" && l.scripts === false}
+										<!-- 코드 블록 밖 HTML (HTML 플러그인): 틀 없이 말풍선 안에 -->
+										<div class="b sc-bubble rich">{@html renderBubble(htmlWithBreaks(l.text))}</div>
 									{:else if l.kind === "html"}
-										<div class="html-card"><HtmlView code={l.text} /></div>
-									{:else if l.kind === "transfer" || l.kind === "sticker"}
-										<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load()} />
+										<div class="html-card"><HtmlView code={l.text} scripts={l.scripts ?? true} /></div>
+									{:else if l.kind === "transfer" || l.kind === "sticker" || l.kind === "invite"}
+										<PhoneSpecialBubble line={l} msg={r.msg} mine={false} onchange={() => void session.load({ quiet: true })} />
 									{:else}
-										<div class="b sc-bubble">{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}</div>
+										<div class="b sc-bubble">{#if l.rich}{@html renderBubble(l.text)}{:else}{l.kind === "image" ? $_("phoneUi.photoFallback", { values: { key: l.text } }) : l.text}{/if}</div>
 									{/if}
 									{#if i === (r.lines?.length ?? 0) - 1 && !r.pending}<span class="t">{r.time}</span>{/if}
 								</div>
@@ -976,16 +1187,11 @@
 							{#if r.pending && !(r.lines?.length)}
 								<div class="line"><div class="b typing"><TypingIndicator name={ch?.name ?? ""} /></div></div>
 							{/if}
-							{#if r.msg && !r.pending && !capturing && (metaOf(r.msg).info as { switchOffer?: string } | undefined)?.switchOffer}
-								<!-- AI가 제안한 넘어가기 (5-M-6-3) -->
-								<SwitchOffer convId={conv.id} />
-							{/if}
 						{/if}
 					</div>
 				</div>
 			{/if}
 		{/each}
-		{/if}
 	</div>
 
 	{#if pendingImages.length}
@@ -998,6 +1204,9 @@
 			{/each}
 		</div>
 	{/if}
+	{#if hostConv && !capturing && !watching && !group}
+		<SceneSuggestion {conv} {session} />
+	{/if}
 	{#if silent}
 		<div class="imp-banner silent-banner">
 			<span><EyeOff /> {$_("phoneUi.silentBanner")}</span>
@@ -1009,8 +1218,21 @@
 			<button type="button" onclick={() => (sendMode = "normal")}>{$_("common.cancel")}</button>
 		</div>
 	{/if}
+	{#if orphan || foreign}
+		<p class="orphan-note" role="note">{orphan ? $_("phoneUi.orphanReadOnly") : $_("phoneUi.otherPersonaReadOnly", { values: { name: me?.name ?? "" } })}</p>
+	{:else}
+	{#if watching && !capturing}
+		<div class="watch-bar">
+			<span>{$_("phoneUi.watchBanner")}</span>
+			{#if session.busy}
+				<button type="button" class="send on" aria-label={$_("phoneUi.stopAria")} onclick={() => session.cancel()}><Square /></button>
+			{:else}
+				<button type="button" class="watch-go" onclick={() => void nudge()}>{$_("phoneUi.watchContinue")}</button>
+			{/if}
+		</div>
+	{/if}
 	<form
-		hidden={capturing}
+		hidden={capturing || watching}
 		class="input sc-phone-input"
 		onsubmit={(e) => {
 			e.preventDefault();
@@ -1021,14 +1243,17 @@
 		{#if plugins.on("ghostwrite")}
 			<Ghostwrite bind:this={ghostRef} headless convId={session.convId} getDraft={() => draft} setDraft={(v) => (draft = v)} disabled={session.busy} />
 		{/if}
-		<textarea bind:value={draft} rows="1" readonly={ghost.isRunning(session.convId)} placeholder={impersonating ? $_("phoneUi.impersonatePlaceholder", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } }) : phone.isCharacterPhone ? $_("phoneUi.sendAsPlaceholder", { values: { name: me?.name ?? $_("phoneUi.meFallback") } }) : $_("phoneUi.inputPlaceholder")} aria-label={$_("phoneUi.inputAria")} {onkeydown} onfocus={() => silentSend.register(sendSilentlyOnceRef)}></textarea>
+		<textarea bind:value={draft} rows="1" readonly={ghost.isRunning(session.convId)} placeholder={impersonating ? $_("phoneUi.impersonatePlaceholder", { values: { name: ch?.name ?? $_("phoneUi.partnerFallback") } }) : characterPhone ? $_("phoneUi.sendAsPlaceholder", { values: { name: me?.name ?? $_("phoneUi.meFallback") } }) : $_("phoneUi.inputPlaceholder")} aria-label={$_("phoneUi.inputAria")} {onkeydown} onfocus={() => silentSend.register(sendSilentlyOnceRef)}></textarea>
 		{#if session.busy || scriptRunning}
 			<!-- 스크립트가 돌면 스크립트째 멈춤 (5-E-20-6-8), 아니면 응답만 -->
 			<button type="button" class="send on" aria-label={scriptRunning ? $_("phoneUi.stopScriptAria") : $_("phoneUi.stopAria")} onclick={() => (scriptRunning ? slashRuns.stop(session.convId, session) : session.cancel())}><Square /></button>
 		{:else}
-			<button class="send" class:on={!!draft.trim() || pendingImages.length > 0} aria-label={$_("phoneUi.sendAria")} disabled={!draft.trim() && !pendingImages.length}><Send /></button>
+			{@const empty = !draft.trim() && !pendingImages.length}
+			<!-- 빈 입력으로 누르면 답장 더 받기 (내 메시지 없이) -->
+			<button type={empty ? "button" : "submit"} class="send" class:on={!empty} aria-label={empty ? $_("phoneUi.nudgeMenu") : $_("phoneUi.sendAria")} title={empty ? $_("phoneUi.nudgeMenu") : undefined} disabled={session.loading || (empty && impersonating)} onclick={() => { if (empty) void nudge(); }}><Send /></button>
 		{/if}
 	</form>
+	{/if}
 	{#if capturing}
 		<PhoneCaptureBar
 			{pickedCount}
@@ -1043,7 +1268,7 @@
 	{#if trayOpen}
 		<div class="tray-pane">
 			{#if stickerOpen}
-				<StickerPicker onpick={(k) => void sendSticker(k)} />
+				<StickerPicker packs={roomMeta.phoneStickerPacks ?? null} onpick={(k) => void sendSticker(k)} />
 			{:else if qrOpen}
 				<div class="tray-qr sc-phone-quick-reply">
 					<QuickReplyList {session} conv={library.conversation(conv.id) ?? conv} getDraft={() => draft} setDraft={(v) => (draft = v)} enabledOnly onran={() => (tray = "closed")} />
@@ -1051,13 +1276,13 @@
 			{:else if plusOpen}
 				<PhonePlusTray
 					convId={session.convId}
-					busy={session.busy}
+					busy={session.busy || session.loading}
+					ongift={ch && !group ? () => (gifting = true) : undefined}
 					{impersonating}
 					{silent}
 					{draft}
 					onpickimages={pickImages}
 					ontoggleimpersonate={() => (sendMode = impersonating ? "normal" : "impersonating")}
-					onnudge={() => void nudge()}
 					onopensticker={() => (tray = "sticker")}
 					onopentransfer={() => (transferOpen = true)}
 					ontogglesilent={() => (sendMode = silent ? "normal" : "silent")}
@@ -1073,6 +1298,15 @@
 </div>
 {/if}
 
+{#if gifting && ch}
+	<CharacterStickers {session} name={ch.name} sender={me ? { name: me.name, kind: me.kind, id: me.id } : null} onclose={() => { gifting = false; phone.setPreview(conv.id, session.messages); }} />
+{/if}
+
+{#if statusPreview}
+	<Dialog open onclose={() => (statusPreview = null)} title={$_("phoneUi.statusWindowBtn")} size="md">
+		<StatusWindow blocks={[{ kind: "html", code: statusPreview.text, scripts: statusPreview.scripts }]} bare />
+	</Dialog>
+{/if}
 <PhoneTransferDialog bind:open={transferOpen} onsend={(amount, memo) => void sendTransfer(amount, memo)} />
 
 {#if menu}
@@ -1088,13 +1322,98 @@
 	onclose={() => (promptView = null)}
 />
 
-{#if windowed}
+{#if windowed || embedded}
 	<Dialog bind:open={themeOpen} title={$_("phoneUi.roomThemeMenu")} size="md">
 		<ThemePanel {conv} inDialog />
 	</Dialog>
 {/if}
 
+{#if groupEdit && roomMembers}
+	<PhoneGroupDialog editing candidates={groupEdit} me={me} initial={roomMembers} initialWithOwner={!watching} onsave={(_t, members, withOwner) => setGroupMembers(conv.id, members, withOwner)} onclose={() => (groupEdit = null)} />
+{/if}
+{#if apiDialog}
+	<PhoneApiDialog owner={ownerWho && me ? { key: `${ownerWho.kind}:${ownerWho.id}`, name: me.name } : null} onclose={() => (apiDialog = false)} />
+{/if}
+
 <style>
+	/* 나를 뺀 단체 채팅방 (M69): 입력칸 대신 */
+	.watch-bar {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 12px;
+		border-top: 1px solid var(--border);
+		background: var(--surface-2);
+		color: var(--text-muted);
+		font-size: 12px;
+	}
+	.watch-bar span {
+		flex: 1;
+		min-width: 0;
+	}
+	.watch-go {
+		flex: none;
+		padding: 6px 12px;
+		border: none;
+		border-radius: 999px;
+		background: var(--accent);
+		color: var(--accent-contrast, #fff);
+		font: inherit;
+		font-size: 13px;
+		cursor: pointer;
+	}
+	/* 단체 채팅방 인원 (M68) — 누르면 초대·내보내기 */
+	.group-count {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		flex: none;
+		padding: 0 4px;
+		border: none;
+		background: none;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: 12px;
+		cursor: pointer;
+	}
+	/* .room-bar svg(22px)보다 앞서도록 .room-title까지 */
+	.room-title .group-count :global(svg) {
+		flex: none;
+		width: 13px;
+		height: 13px;
+	}
+	.host-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		flex: none;
+		max-width: 160px;
+		padding: 1px 7px;
+		border: none;
+		border-radius: 999px;
+		background: color-mix(in oklab, var(--accent) 14%, transparent);
+		color: var(--accent);
+		font: inherit;
+		font-size: 11px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		cursor: pointer;
+		vertical-align: middle;
+	}
+	.room-title .host-link :global(svg) {
+		flex: none;
+		width: 11px;
+		height: 11px;
+	}
+	.call-entry {
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
+		font-variant-numeric: tabular-nums;
+		cursor: pointer;
+	}
+	.call-entry:hover { filter: brightness(.95); }
 	.room {
 		position: relative;
 		flex: 1;
@@ -1135,9 +1454,6 @@
 		background: color-mix(in oklab, var(--surface-solid, var(--surface)) 86%, transparent);
 		backdrop-filter: blur(10px);
 	}
-	.room.has-wall .msgs.novel {
-		background: transparent;
-	}
 	.room-bar {
 		display: flex;
 		align-items: center;
@@ -1147,9 +1463,11 @@
 		border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
 	}
 	.room-title-wrap {
+		flex: 1;
 		display: flex;
 		align-items: center;
 		gap: 10px;
+		min-width: 0;
 	}
 	.room-bar strong {
 		flex: 1;
@@ -1168,6 +1486,68 @@
 	.room-bar :global(svg) {
 		width: 22px;
 		height: 22px;
+	}
+	.bar-btns {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		flex: none;
+	}
+	.bar-btns .plain {
+		width: 30px;
+		height: 30px;
+		border-radius: 8px;
+		color: var(--text-muted);
+	}
+	.bar-btns .plain:hover,
+	.bar-btns .plain.on {
+		background: color-mix(in oklab, var(--text) 8%, transparent);
+		color: var(--text);
+	}
+	.bar-btns .plain:disabled {
+		opacity: 0.4;
+		cursor: default;
+	}
+	.room-bar .bar-btns :global(svg) {
+		width: 18px;
+		height: 18px;
+	}
+	.room-search {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		padding: 6px 12px;
+		border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+	}
+	.room-search input {
+		flex: 1;
+		min-width: 0;
+		padding: 5px 10px;
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--text);
+		font: inherit;
+		font-size: 13px;
+	}
+	.room-search .count {
+		min-width: 36px;
+		text-align: center;
+		color: var(--text-faint);
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+	}
+	.room-search .plain {
+		width: 26px;
+		height: 26px;
+		color: var(--text-muted);
+	}
+	.room-search .plain:disabled {
+		opacity: 0.4;
+	}
+	.room-search :global(svg) {
+		width: 16px;
+		height: 16px;
 	}
 	.plain {
 		display: grid;
@@ -1458,21 +1838,22 @@
 		height: 18px;
 	}
 	/* 캡처 (5-K-4): 고르는 동안 고른 것 표시, 찍을 때는 고른 것만 */
-	.capture-mode [id^="msg-"] {
+	.capture-mode .line[data-capture-id] {
 		cursor: pointer;
 		border-radius: var(--radius-md);
 	}
-	.capture-mode [id^="msg-"].picked {
+	.capture-mode .line[data-capture-id] > :global(*) {
+		pointer-events: none;
+	}
+	.capture-mode:not(.shooting) .line[data-picked] {
 		background: var(--accent-soft);
 		outline: 2px solid var(--accent);
 	}
-	.shooting [id^="msg-"]:not(.picked),
+	.shooting .line:not([data-picked]),
+	.shooting .sc-bubble-group:not(:has(.line[data-picked])),
+	.shooting .line:not([data-picked]) + .chips,
 	.shooting .date:not(.keep-date) {
 		display: none;
-	}
-	.shooting [id^="msg-"].picked {
-		background: transparent;
-		outline: none;
 	}
 	.anon .av-btn,
 	.anon .name {
@@ -1515,51 +1896,27 @@
 		justify-content: flex-end;
 		gap: var(--space-1);
 	}
-	.msgs.novel {
-		background: var(--bg);
-		color: var(--text);
-		padding: var(--space-4) var(--space-4) var(--space-6);
-		gap: var(--space-3);
-	}
-	.novel-block {
-		padding: var(--space-2) var(--space-3);
-		border-radius: var(--radius-md);
-		background: var(--surface);
-		border: 1px solid var(--border);
-	}
-	.novel-block.novel-user {
-		border-left: 3px solid var(--accent);
-		background: var(--accent-soft);
-	}
-	.novel-block .who {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		margin-bottom: var(--space-1);
-		font-size: var(--text-xs);
-		color: var(--text-muted);
-	}
-	.novel-no,
-	.novel-time {
-		color: var(--text-faint);
-		font-variant-numeric: tabular-nums;
-	}
-	.novel-body {
-		font-size: var(--text-sm);
-		line-height: 1.7;
-		color: var(--text);
-	}
-	.novel-photos {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2);
-		margin: var(--space-1) 0;
-	}
+	/* 대화 상대 이름 + 대화방 링크 한 줄, 그 아래 지금 하는 일 */
 	.room-title {
+		flex: 1;
 		display: flex;
 		flex-direction: column;
-		align-items: center;
+		align-items: flex-start;
+		gap: 2px;
 		min-width: 0;
+	}
+	.title-row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		max-width: 100%;
+		min-width: 0;
+	}
+	.room-bar .title-row strong {
+		flex: 0 1 auto;
+	}
+	.b.rich {
+		white-space: normal;
 	}
 	/* 말풍선 아래 칩 (5-M-1) */
 	.chips {
@@ -1593,9 +1950,12 @@
 		width: 12px;
 		height: 12px;
 	}
-	.bar-btns {
-		display: flex;
-		align-items: center;
-		gap: 2px;
+	.orphan-note {
+		margin: 0;
+		padding: var(--space-3);
+		border-top: 1px solid var(--border);
+		color: var(--text-muted);
+		font-size: var(--text-sm);
+		text-align: center;
 	}
 </style>

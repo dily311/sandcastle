@@ -8,6 +8,8 @@ pub struct AppSetting {
     pub language: String,
     pub selected_preset: String,
     pub send_on_enter: bool,
+    #[serde(default)]
+    pub allow_external_media: bool,
     pub selected_api_profile: Option<String>,
     /// 전역 모델 (5-E-29-3, ADR-028 갱신): 자물쇠를 풀어 둔 대화가 전역 API에서 쓸 모델. None = API 프로필의 기본 모델.
     /// 전역 API를 바꾸면 화면이 비운다 (모델은 API에 딸린 이름)
@@ -20,9 +22,9 @@ pub struct AppSetting {
     pub selected_persona_id: String,
     // "이어하기" UX용. 실제 게임 실행 컨텍스트는 여전히 AppState.active_archive가 기준.
     pub last_played_game_id: Option<String>,
-    /// phone 모드 대화에만 붙는 기본 시스템 프롬프트 ({{char}}/{{user}} 사용 가능, 비우면 붙이지 않음)
-    /// - 기존 저장값에 이 필드가 없어도 설정 전체가 초기화되지 않도록 serde default 필수
-    #[serde(default = "default_phone_mode_prompt")]
+    /// 이전 폰 설정에서 AppPrompts.phone_mode로 옮길 값
+    #[serde(default = "default_phone_mode_prompt", deserialize_with = "read_phone_mode_prompt")]
+    #[specta(type = String)]
     pub phone_mode_prompt: String,
     /// 홈 화면 (사용자 꾸미기)
     #[serde(default)]
@@ -42,9 +44,12 @@ pub struct AppSetting {
     /// 대화 CG: `이름.png`·`이름-1.png`…을 키 `이름` 하나로 묶고 보일 때 그중 하나를 무작위로 (5-E-25, 기본 꺼짐)
     #[serde(default)]
     pub cg_group_variants: bool,
-    /// 응답이 끝났는데 앱이 가려져 있으면 알림 (5-E-17·18, 기본 꺼짐, 기기 전용)
+    /// 앱이 가려져 있을 때 띄우는 알림 (5-E-17·18, 늘 켜짐, 기기 전용)
     #[serde(default)]
     pub done_notify: DoneNotify,
+    /// 앱 안 알림(토스트)의 표시 위치 (기본 위 가운데, 기기 전용 — 화면 크기마다 다름)
+    #[serde(default)]
+    pub toast_position: ToastPosition,
     /// AI 호출마다 보낸 프롬프트·받은 글을 이 기기에 남김 (5-E-20-6-7, 기본 꺼짐 — 프롬프트 전체가 디스크에 남음)
     #[serde(default)]
     pub ai_call_log: bool,
@@ -54,6 +59,89 @@ pub struct AppSetting {
     /// 로어북(월드인포) 스캔 깊이·재귀 최대 깊이 설정
     #[serde(default)]
     pub world_info: WorldInfoSetting,
+    /// 텍스트 카드 사용자 프레임 (카드 프레임 플러그인): 사용자가 쓴 HTML·CSS. 화면이 정화해 SVG 그림으로만 그린다
+    #[serde(default)]
+    pub card_frames: Vec<CardFrame>,
+    /// 파티클 연출 (파티클 플러그인): 채팅 화면 맨 뒤에 깔리는 비·눈 같은 꾸밈
+    #[serde(default)]
+    pub particles: ParticleSetting,
+}
+
+/// 파티클 종류 (`season`은 날짜만 보고 화면이 고른다 — 실제 날씨는 쓰지 않음)
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ParticleKind {
+    #[default]
+    Off,
+    Season,
+    Rain,
+    Snow,
+    Petals,
+    Leaves,
+    Fireflies,
+    Meteors,
+}
+
+/// 파티클 세기
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ParticleIntensity {
+    Light,
+    #[default]
+    Normal,
+    Heavy,
+}
+
+/// 종류와 세기 한 쌍 (캐릭터별 값이 기본값을 덮는다)
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ParticleChoice {
+    pub kind: ParticleKind,
+    pub intensity: ParticleIntensity,
+}
+
+/// 파티클 설정. 기본은 꺼짐
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ParticleSetting {
+    /// 모든 캐릭터의 기본값
+    pub default: ParticleChoice,
+    /// 캐릭터 id별로 따로 고른 값
+    pub by_character: HashMap<String, ParticleChoice>,
+}
+
+/// 텍스트 카드 사용자 프레임 하나. `html`의 `{{text}}`·`{{speaker}}`·`{{caption}}` 자리에 카드 글이 들어간다
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CardFrame {
+    pub id: String,
+    pub name: String,
+    pub html: String,
+    pub css: String,
+}
+
+impl Default for CardFrame {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            html: "{{text}}".into(),
+            css: String::new(),
+        }
+    }
+}
+
+/// 토스트 자리. 위 가운데가 기본 — 아래는 입력창·탐색 막대를, 오른쪽 위는 패널을 가릴 수 있음 (M96-1, M97-9)
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum ToastPosition {
+    #[default]
+    TopCenter,
+    TopLeft,
+    TopRight,
+    BottomCenter,
+    BottomLeft,
+    BottomRight,
 }
 
 /// 로어북(월드인포) 스캔 설정
@@ -131,10 +219,22 @@ impl Default for HomeSetting {
 }
 
 pub const DEFAULT_PHONE_MODE_PROMPT: &str = "[Phone messenger chat]
+Write what {{char}} would actually type in this chat. Match the language, familiarity, rhythm and punctuation of the conversation with {{user}}. Let the relationship and recent messages shape the reply.
+Respond to the latest exchange without recapping it. A short reaction, a practical detail or a follow-up can be enough. Use slang, emoji and pauses only when they fit the speaker. Do not end every reply with a question.
+The participants are texting remotely. Rely only on what the speaker could know. Do not assume you can see the other person's face, actions or surroundings.
+Each nonempty line is a separate message bubble. Keep one thought together and split only when the speaker would tap Send again. Never add narration, stage directions, timestamps or quotation marks around a message.
+In a direct chat, omit speaker labels. Follow any separate group, speaker or special message format instructions for this room.";
+
+const OLD_PHONE_MODE_PROMPT: &str = "[Phone messenger chat]
 {{char}} and {{user}} are apart right now, chatting through a smartphone messenger.
 - {{char}} replies briefly and naturally, like real messenger messages, in the language of the conversation.
 - No descriptions of actions or expressions and no narration, only the message text that would actually be sent.
 - To send several messages, separate them with line breaks.";
+
+fn read_phone_mode_prompt<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let text = String::deserialize(d)?;
+    Ok(if text == OLD_PHONE_MODE_PROMPT { default_phone_mode_prompt() } else { text })
+}
 
 fn default_phone_mode_prompt() -> String {
     DEFAULT_PHONE_MODE_PROMPT.to_string()
@@ -201,15 +301,10 @@ impl Default for QuietHours {
     }
 }
 
-/// 끝나면 알림 (5-E-17·18, 1-J-5 기본 켜짐, 5-Q-1 일코모드)
+/// 알림 (5-E-17·18, 5-Q-1 일코모드). 늘 켜져 있고 종류별 켬/끔·조용한 시간으로만 줄인다
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DoneNotify {
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    /// 예전 기본값(false)에서 기본 켜짐으로 한 번 올렸는지 (사용자가 직접 끄면 true가 유지되어 다시 켜지지 않음)
-    #[serde(default)]
-    pub initialized_on: bool,
     /// 일코모드 (5-Q-1): 켜면 캐릭터 아바타·메시지 대신 사용자 커스텀 제목·본문·아이콘을 띄움. 꺼지면 캐릭터 아바타·메시지 표시
     #[serde(default)]
     pub disguise_mode: bool,
@@ -235,8 +330,6 @@ pub struct DoneNotify {
 impl Default for DoneNotify {
     fn default() -> Self {
         Self {
-            enabled: true,
-            initialized_on: true,
             disguise_mode: false,
             title: String::new(),
             disguise_body: String::new(),
@@ -256,6 +349,7 @@ impl Default for AppSetting {
             language: String::new(),
             selected_preset: "default".into(),
             send_on_enter: false,
+            allow_external_media: false,
             selected_api_profile: None,
             selected_model: None,
             reasoning_effort: None,
@@ -270,9 +364,12 @@ impl Default for AppSetting {
             check_updates_on_start: false,
             cg_group_variants: false,
             done_notify: DoneNotify::default(),
+            toast_position: ToastPosition::default(),
             ai_call_log: false,
             typing: TypingIndicator::default(),
             world_info: WorldInfoSetting::default(),
+            card_frames: Vec::new(),
+            particles: ParticleSetting::default(),
         }
     }
 }
@@ -559,6 +656,10 @@ pub struct SnsSetting {
     pub draw_all: bool,
     /// 새로고침·답글·반응을 조립할 프리셋 (5-M-11). 비우면 기본 SNS 프리셋 `sns`
     pub preset_id: Option<String>,
+    /// SNS(SNS·X·인터넷)에 쓸 API (M47-3). 비우면 폰 대화와 같은 API
+    pub api_profile_id: Option<String>,
+    /// SNS 모델 (비우면 그 API의 기본 모델). API를 정했을 때만 쓴다
+    pub model: String,
 }
 
 impl Default for SnsSetting {
@@ -567,18 +668,43 @@ impl Default for SnsSetting {
             feed_count: 10,
             draw_all: false,
             preset_id: None,
+            api_profile_id: None,
+            model: String::new(),
         }
     }
 }
 
 /// 스케줄 플러그인 옵션
-#[derive(Debug, Serialize, Deserialize, Clone, Default, specta::Type)]
+#[derive(Debug, Serialize, Deserialize, Clone, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ScheduleSetting {
     /// 대화 중 AI가 일과를 고침 (ADR-038 ⑤): 오늘 잠깐 바꾸기, 생활이 바뀌면 주간 일과. 기본 꺼짐
     pub ai_edit: bool,
     /// 대화 중 AI가 약속을 기록 (5-O-6-3, ADR-041 ⑥): 약속을 정하면 응답 끝 태그. 기본 꺼짐 (응답마다 지시 토큰)
     pub ai_appointments: bool,
+    /// AI 일과 만들기(혼자·출연진 단체)의 출력 한도 토큰. 단체 일과는 길어서 기본 20000
+    pub gen_max_tokens: u32,
+}
+
+impl ScheduleSetting {
+    pub const DEFAULT_GEN_MAX_TOKENS: u32 = 20_000;
+    pub const MIN_GEN_MAX_TOKENS: u32 = 1_000;
+    pub const MAX_GEN_MAX_TOKENS: u32 = 128_000;
+
+    /// 저장된 값을 허용 범위로 자른 출력 한도
+    pub fn gen_max_tokens(&self) -> u32 {
+        self.gen_max_tokens.clamp(Self::MIN_GEN_MAX_TOKENS, Self::MAX_GEN_MAX_TOKENS)
+    }
+}
+
+impl Default for ScheduleSetting {
+    fn default() -> Self {
+        Self {
+            ai_edit: false,
+            ai_appointments: false,
+            gen_max_tokens: Self::DEFAULT_GEN_MAX_TOKENS,
+        }
+    }
 }
 
 /// 상태창·변수 플러그인 설정
@@ -737,7 +863,7 @@ pub struct MemorySetting {
     pub recall_top_k: u32,
     /// 어디서 찾나: "conversation"(이 대화) / "character"(같은 캐릭터의 대화) / "all"(전체)
     pub recall_scope: String,
-    /// 요약·기억 글을 쓸 언어 (예: "Korean", "English"). 비우면 대화와 같은 언어
+    /// 요약·기억 글을 쓸 언어 (`app_prompts::SUMMARY_LANGUAGES` 중 하나). 비우거나 목록 밖이면 대화와 같은 언어
     pub summary_language: String,
     /// 요약·기억 추출 요청에 캐릭터 설명을 함께 보낼지 (입력 토큰이 늘어 기본 꺼짐)
     pub summary_send_character: bool,
@@ -749,6 +875,14 @@ pub struct MemorySetting {
     pub profile_update: bool,
     /// 대화별 프로필을 원본 설명 자리에 바꿔 넣을지 (끄면 대화 기록 바로 앞 블록 — 캐시 유지)
     pub profile_replace: bool,
+    /// AI 메모 (M49): 답변을 쓰는 AI가 전환점·목표·규칙에서만 `<note>`를 남긴다. 추가 호출 없음, 기본 꺼짐. 일반 대화만
+    pub ai_notes: bool,
+    /// 챕터 자동 나누기 (M53): 요약할 때 같은 호출에서 장면이 바뀐 곳과 챕터 제목을 받아 메시지에 붙임. 기본 꺼짐
+    pub auto_chapters: bool,
+    /// 관계도 스냅샷 (M60): 고급 기억의 조각 요약과 같은 호출에서 그 시점의 인물 관계도를 받아 조각에 붙임. 기본 꺼짐
+    pub relation_snapshots: bool,
+    /// 요약·기억 추출 호출 한 번의 출력 토큰 상한 (길면 잘려서 사용자가 늘릴 수 있게). 대화별 프로필을 받으면 그만큼 더한다
+    pub summary_output_tokens: u32,
 }
 
 impl Default for MemorySetting {
@@ -771,6 +905,10 @@ impl Default for MemorySetting {
             summary_send_world_info: false,
             profile_update: false,
             profile_replace: false,
+            ai_notes: false,
+            auto_chapters: false,
+            relation_snapshots: false,
+            summary_output_tokens: crate::service::memory::reference::DEFAULT_OUTPUT_TOKENS,
         }
     }
 }
@@ -789,10 +927,6 @@ pub struct MemoryGraphSetting {
     pub confirm_tail: u32,
     /// 백그라운드 자동 추출 스위치 (기본 꺼짐)
     pub auto_extract: bool,
-    /// 중요 기억 자동 승격 스위치 (기본 꺼짐 — 기본은 사용자 승인 대기 candidate)
-    pub auto_promote: bool,
-    /// 원본 메시지 삭제 시 유일 근거·자동 추출·비잠금·비핀 노드도 함께 tombstone (기본 꺼짐)
-    pub auto_delete_on_source_delete: bool,
     /// 모델·언어별 임베딩 임계값 프로필
     pub thresholds: crate::service::memory_graph::EmbeddingThresholds,
     /// 임베딩·추출 실행 모드 (로컬만 / 외부 API만 / 로컬 임베딩+외부 추출, 5-P-6)
@@ -803,10 +937,12 @@ pub struct MemoryGraphSetting {
     pub local_embed: crate::adapter::local_embed::LocalEmbedConfig,
     /// 요약 주기 N: 확정됐고 요약 안 된 메시지가 이만큼 쌓이면 자동 요약·추출 (4..=50, 기본 10)
     pub summary_every: u32,
-    /// 요약됐어도 프롬프트에 원문으로 남기는 최근 메시지 수 K (기본 20)
-    pub keep_raw_messages: u32,
     /// 회상 노드에 근거 원문 인용을 붙이는 범위
     pub recall_quotes: RecallQuoteMode,
+    /// 요약된 뒤에도 원문으로 남길 최근 메시지 수 (M81, 0..=40, 기본 8). 요약이 막 돈 직후에도 직전 장면의 말투·감정선이 원문으로 남는다
+    pub keep_raw_messages: u32,
+    /// 줄거리 블록 아래에 지금 유효한 장소·물건 기억을 '지금 상태'로 붙이기 (M86, 기본 꺼짐)
+    pub state_snapshot: bool,
 }
 
 /// 회상 근거 원문 인용 (plans/memory-merge-plan.md P7)
@@ -825,6 +961,10 @@ impl MemoryGraphSetting {
     pub fn summary_every(&self) -> usize {
         self.summary_every.clamp(4, 50) as usize
     }
+    /// 요약돼도 원문으로 남길 최근 메시지 수 (범위 밖 저장값 방어)
+    pub fn keep_raw(&self) -> usize {
+        self.keep_raw_messages.min(40) as usize
+    }
 }
 
 impl Default for MemoryGraphSetting {
@@ -835,14 +975,13 @@ impl Default for MemoryGraphSetting {
             local_simple_mode: false,
             confirm_tail: 4,
             auto_extract: false,
-            auto_promote: false,
-            auto_delete_on_source_delete: false,
             thresholds: crate::service::memory_graph::EmbeddingThresholds::default(),
             embedding_mode: crate::adapter::local_embed::EmbeddingMode::default(),
             local_embed: crate::adapter::local_embed::LocalEmbedConfig::default(),
             summary_every: 10,
-            keep_raw_messages: 20,
             recall_quotes: RecallQuoteMode::Important,
+            keep_raw_messages: 8,
+            state_snapshot: false,
         }
     }
 }
@@ -857,6 +996,18 @@ pub enum LintMode {
     Report,
     /// 자동 고침: 고치고 원문을 meta에 남김 (되돌리기 가능)
     Fix,
+}
+
+/// 응답 본문에 섞여 나온 추론(`<think>`·`<thinking>`·`<reasoning>`, 여는 태그 없이 앞에서 `</think>`로 끝나는 글) 처리 (M59)
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasoningLint {
+    #[default]
+    Off,
+    /// 지운다
+    Remove,
+    /// `<think>…</think>`로 감싸 화면에서 접어 보인다 (AI에는 보내지 않음)
+    Fold,
 }
 
 /// 메시지 linter 규칙 (요금 없이 앱 안에서 도는 것만 — 3-B-2). 글자 수 규칙은 표시만 할 수 있다
@@ -874,25 +1025,43 @@ pub struct LintSetting {
     /// 금지어
     pub banned: LintMode,
     pub banned_words: Vec<String>,
-    /// 글자 수 범위 (표시만)
+    /// 글자 수 범위 (레거시 필드 — 미사용)
     pub length: LintMode,
     /// 0 = 제한 없음
     pub min_chars: u32,
     pub max_chars: u32,
+    /// 변형 따옴표(“ ” ‶ ″ ‘ ’ ′ 등)를 직선 따옴표(" ')로 통일
+    pub straight_quotes: bool,
+    /// 말줄임표(... / …… 등)를 …로 통일
+    pub normalize_ellipsis: bool,
+    /// 마크다운 기호 통일 (__→**, _→*, 목록 * / + → -, 구분선 → ---, ##제목 → ## 제목)
+    pub normalize_markdown: bool,
+    /// 강조 기호 안쪽 공백 제거 (* 안녕 * → *안녕*, ** 굵게 ** → **굵게**)
+    pub trim_emphasis_spaces: bool,
+    /// 줄 끝 공백 제거 및 3줄 이상 연속 빈 줄 축소
+    pub normalize_whitespace: bool,
+    /// 본문에 섞인 추론 (M59): 끔 / 지우기 / 접기
+    pub reasoning: ReasoningLint,
 }
 
 impl Default for LintSetting {
     fn default() -> Self {
         Self {
-            unclosed: LintMode::Report,
-            repeat: LintMode::Report,
-            stuck: LintMode::Report,
-            impersonate: LintMode::Report,
+            unclosed: LintMode::Fix,
+            repeat: LintMode::Fix,
+            stuck: LintMode::Fix,
+            impersonate: LintMode::Fix,
             banned: LintMode::Off,
             banned_words: vec![],
             length: LintMode::Off,
             min_chars: 0,
             max_chars: 0,
+            straight_quotes: false,
+            normalize_ellipsis: false,
+            normalize_markdown: false,
+            trim_emphasis_spaces: false,
+            normalize_whitespace: false,
+            reasoning: ReasoningLint::Off,
         }
     }
 }
@@ -953,31 +1122,61 @@ pub struct AppPrompts {
     pub vars: PromptSlot,
     /// 대필 기본 지시문 ({{user}} = 내 이름, {{char}} = 상대 이름, {{length}} = 길이)
     pub ghost: PromptSlot,
+    /// 폰 메신저의 기본 대화 방식
+    pub phone_mode: PromptSlot,
     /// 폰 메신저 프로필 AI 꾸미기 지시문 ({{char}} = 캐릭터 이름)
     pub phone_profile: PromptSlot,
-    /// 폰 SNS 피드 새로고침 지시 (5-M-2-2, {{owner}}·{{count}})
+    /// 폰 대화가 매 턴 받는 지금 폰 시각 ({{now}} = "YYYY-MM-DD (요일) HH:MM", {{char}}·{{user}})
+    pub phone_clock: PromptSlot,
+    /// 폰 SNS 피드 새로고침 지시 — 인스타그램 (5-M-2-2, {{owner}}·{{count}})
     pub sns_instagram: PromptSlot,
-    /// 폰 SNS 답글 지시 (5-M-2-5, {{author}}·{{owner}})
+    /// 폰 SNS 답글 지시 — 인스타그램 (5-M-2-5, {{author}}·{{owner}})
     pub sns_reply: PromptSlot,
-    /// 폰 SNS 반응 지시 (5-M-2-5, {{owner}})
+    /// 폰 SNS 반응 지시 — 인스타그램 (5-M-2-5, {{owner}})
     pub sns_react: PromptSlot,
+    /// 폰 SNS 피드 새로고침 지시 — X(구 트위터) ({{owner}}·{{count}})
+    pub sns_x: PromptSlot,
+    /// 폰 SNS 답글 지시 — X ({{author}}·{{owner}})
+    pub sns_x_reply: PromptSlot,
+    /// 폰 SNS 반응 지시 — X ({{owner}})
+    pub sns_x_react: PromptSlot,
+    /// 폰 인터넷(스레딕) 스레드 새로고침 지시 ({{owner}}·{{count}})
+    pub sns_threadic: PromptSlot,
+    /// 폰 인터넷(스레딕) 레스 답글 지시 ({{owner}}·{{title}})
+    pub sns_threadic_reply: PromptSlot,
+    /// 폰 인터넷(스레딕) 새 스레드 반응 지시 ({{owner}})
+    pub sns_threadic_react: PromptSlot,
     /// AI 한 주 일과 만들기 (ADR-038 ④, {{char}} = 캐릭터 이름, {{description}} = 캐릭터 설명)
     pub schedule: PromptSlot,
+    /// 다인봇 출연진 단체 AI 한 주 일과 만들기 ({{world}} = 세계관 설명, {{characters}} = 출연진 목록)
+    pub schedule_group: PromptSlot,
     /// 폰 ↔ 대화 연결 (5-H-8): 일반 대화가 받는 연결된 폰 대화의 글 틀. 프리셋 블록의 {{phone_link}} 자리에
     /// ({{link_me}}·{{link_them}} = 폰 쪽 두 사람, {{link_summary}}·{{link_messages}}·{{link_last}}·{{link_clock}})
     pub phone_link_phone: PromptSlot,
     /// 폰 ↔ 대화 연결 (5-H-8): 폰 대화가 받는 연결된 일반 대화의 글 틀 (같은 자리표시, {{link_clock}}은 비어 있음)
     pub phone_link_chat: PromptSlot,
+    /// SNS ↔ 메신저 (M48-12): 메신저 답장이 받는 그 상대의 최근 SNS 활동 머리말 ({{link_me}}·{{link_them}})
+    pub sns_link_messenger: PromptSlot,
+    /// SNS ↔ 메신저 (M48-12): SNS 새로고침이 받는 계정별 최근 메신저 대화 머리말 ({{owner}})
+    pub sns_link_feed: PromptSlot,
+    /// 메신저 보낸 시각 (M61): 기록의 메시지 앞에 붙은 [MM-DD HH:MM] 시각을 알려 주는 지시 (영어 기본값)
+    pub phone_message_times: PromptSlot,
+    /// 폰 단체 채팅방 (M68): 멤버 여럿이 `이름: 메시지` 줄로 답하게 하는 지시 ({{names}}·{{user}}, 영어 기본값)
+    pub phone_group_chat: PromptSlot,
+    /// 폰 단체 채팅방에서 나를 뺐을 때 (M69): 멤버끼리 대화하고 나는 읽기만 ({{names}}·{{user}}, 영어 기본값)
+    pub phone_group_watch: PromptSlot,
+    /// 폰 채팅방 초대 (AI가 초대): `<invite>이름</invite>` 줄로 다른 사람을 부르게 하는 지시 ({{char}}·{{names}}, 영어 기본값)
+    pub phone_invite: PromptSlot,
+    /// 대화방 폰의 만나기 제안 지시 (M127, `[[scene:meet]]`, 영어 기본값)
+    pub phone_scene_meet: PromptSlot,
+    /// 일반 대화의 문자를 연결된 폰으로 보내는 지시 (M127, `<sms from>`·`[[scene:text]]`, 영어 기본값)
+    pub phone_story_texts: PromptSlot,
+    /// 폰에서 만나서 이어갈 때 일반 대화 첫 응답 지시 (M127, 영어 기본값)
+    pub phone_meeting: PromptSlot,
     /// 엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만
     pub peek_summary: PromptSlot,
     /// 연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약)
     pub peek_summary_line: PromptSlot,
-    /// 넘어가기 요약 지시 (5-M-6-1, {{switch_to}}·{{switch_first}})
-    pub switch_summary: PromptSlot,
-    /// 도착한 쪽 연결 글 맨 앞의 넘어가기 요약 한 줄 ({{handoff_where}}·{{handoff}})
-    pub switch_handoff: PromptSlot,
-    /// AI가 넘어가기 제안 지시 (5-M-6-3, {{switch_to}})
-    pub switch_offer: PromptSlot,
     /// 기억 그래프 구조화 추출 시스템 지시 (5-P-9, 영어 기본값, {{summary_lang}} = 요약 언어)
     pub memory_graph_extract: PromptSlot,
     /// 기억 그래프 정적(핀/공유) 블록 헤더 (5-P-9, 영어 기본값)
@@ -988,12 +1187,30 @@ pub struct AppPrompts {
     pub memory_graph_summarize: PromptSlot,
     /// 고급 기억 줄거리 블록 헤더 (영어 기본값)
     pub memory_graph_story_header: PromptSlot,
+    /// 고급 기억 '지금 상태'(장소·물건) 머리말 (M86, 영어 기본값)
+    pub memory_graph_state_header: PromptSlot,
+    /// 고급 기억 줄거리(롤업)만 다시 쓰기 지시 (M90, 영어 기본값, {{summary_lang}})
+    pub memory_graph_rollup_rewrite: PromptSlot,
     /// 요약·기억 추출에 함께 보내는 참고 자료(캐릭터·페르소나·월드인포) 머리말 (영어 기본값)
     pub memory_reference_header: PromptSlot,
+    /// 프로필을 고쳐 써야 하는지만 묻는 지시 (M82, 영어 기본값, 조각 요약 호출에 붙음)
+    pub memory_profile_check: PromptSlot,
     /// 대화별 프로필 고쳐 쓰기 지시 (5-P-12, 영어 기본값, {{profile_output}} = 출력 형식)
     pub memory_profile_update: PromptSlot,
     /// 대화별 프로필 블록 머리말 (5-P-12, 영어 기본값)
     pub memory_profile_header: PromptSlot,
+    /// 챕터 자동 나누기 지시 (M53, 영어 기본값, {{chapter_output}} = 출력 형식)
+    pub memory_chapters: PromptSlot,
+    /// 관계도 스냅샷 지시 (M60, 영어 기본값, {{relations_prev}} = 직전 관계도, {{relations_output}} = 출력 형식)
+    pub memory_relations: PromptSlot,
+    /// 관계가 바뀌었는지만 묻는 지시 (M91, 영어 기본값, {{relations_prev}})
+    pub memory_relations_check: PromptSlot,
+    /// AI 메모 남기기 지시 (M49, 영어 기본값, {{char}}·{{user}} = 이름)
+    pub memory_notes_rule: PromptSlot,
+    /// AI 메모 블록 틀 (M49, 영어 기본값, {{notes}} = 메모 줄)
+    pub memory_notes_block: PromptSlot,
+    /// 이어진 곳의 단기기억 블록 (M74): 대화방 폰은 호스트 대화방의, SNS는 계정마다 그 사람과의 메신저 대화의 단기기억 ({{source}}·{{notes}}, 영어 기본값)
+    pub memory_notes_linked: PromptSlot,
     /// 게임 AI 아이템 지급 규칙 (영어 기본값)
     pub give_item_rule: PromptSlot,
     /// 게임 각본가(StoryPlan) 규칙 (한 줄에 하나, 영어 기본값)
@@ -1020,6 +1237,20 @@ pub struct PromptSlot {
 }
 
 impl PromptSlot {
+    /// 이전 설정의 빈 문자열도 '지시 없음'이라는 사용자 선택이다.
+    pub fn import_phone_mode(&mut self, text: &str) -> bool {
+        if text == DEFAULT_PHONE_MODE_PROMPT || !self.items.is_empty() {
+            return false;
+        }
+        self.selected = "mine".into();
+        self.items.push(PromptVariant {
+            id: self.selected.clone(),
+            name: "내 프롬프트".into(),
+            text: text.into(),
+        });
+        true
+    }
+
     /// 고른 프롬프트의 글 (기본값을 쓰면 None)
     pub fn chosen(&self) -> Option<&str> {
         if self.selected.is_empty() {
@@ -1080,14 +1311,26 @@ pub struct PhoneSetting {
     pub link_recent: u32,
     /// 폰 ↔ 대화 연결: 그 메시지들이 쓸 수 있는 프리셋 컨텍스트의 몫(%) — 넘치면 오래된 것부터 뺌
     pub link_budget_percent: u32,
-    /// 답장 반응 (ADR-038 ②): 늦게 오는 답·읽음 "1"·읽씹·이모지 반응. 기본 꺼짐
-    pub reply_life: bool,
-    /// 선톡 (ADR-038 ②): 연락처마다 "먼저 연락"을 켠 캐릭터가 먼저 말을 검. 기본 꺼짐 (보낼 때마다 요금)
+    /// 선톡은 기본 켜짐. 개별 상대의 "먼저 연락"은 별도로 켜야 한다.
     pub proactive: bool,
     /// 앱·창을 닫아도 선톡 받기 (Android 5-A-6, 데스크톱 트레이 5-A-9). 기본 꺼짐
     pub proactive_background: bool,
-    /// AI가 넘어가기 제안 (5-M-6-3): 장면이 폰/만남으로 넘어갈 때 응답 끝 태그 → 말풍선 아래 단추. 기본 꺼짐 (응답마다 지시 토큰)
-    pub switch_offer: bool,
+    /// SNS ↔ 메신저 기억 나누기 (M48-12): 메신저 답장에 상대의 최근 SNS 활동, SNS 새로고침에 계정별 최근 메신저 대화. 기본 꺼짐 (보내는 글이 늘어남)
+    pub sns_link: bool,
+    /// AI가 채팅방에 초대 (`<invite>이름</invite>`): 캐릭터·폰 주인(나간 방)을 부를 수 있음. 기본 꺼짐
+    pub ai_invite: bool,
+    /// 메신저 설정: 새 대화방의 기본 배경화면·이모티콘 (폰 주인마다, 키는 "persona:<id>" / "character:<id>")
+    pub room_defaults: HashMap<String, PhoneRoomDefaults>,
+}
+
+/// 새 폰 대화방에 처음 넣을 값. 이미 있는 대화방은 바뀌지 않는다
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PhoneRoomDefaults {
+    /// 배경화면 (대화방 meta.phoneWallpaper와 같은 값. 비우면 없음)
+    pub wallpaper: Option<String>,
+    /// 쓸 이모티콘 팩 이름 (대화방 meta.phoneStickerPacks. None이면 모든 팩)
+    pub sticker_packs: Option<Vec<String>>,
 }
 
 impl Default for PhoneSetting {
@@ -1101,10 +1344,11 @@ impl Default for PhoneSetting {
             custom_time: String::new(),
             link_recent: 10,
             link_budget_percent: 10,
-            reply_life: false,
-            proactive: false,
+            proactive: true,
             proactive_background: false,
-            switch_offer: false,
+            sns_link: false,
+            ai_invite: false,
+            room_defaults: HashMap::new(),
         }
     }
 }
@@ -1164,7 +1408,7 @@ pub struct TtsSetting {
     pub speed: f32,
     /// 새 AI 답변을 자동으로 읽기
     pub auto_read: bool,
-    /// *지문*은 빼고 대사만 읽기
+    /// 따옴표 대사("…"·“…”)만 읽기 — 화면의 `<q>` 강조와 같은 규칙
     pub dialogue_only: bool,
 }
 
@@ -1264,6 +1508,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn proactive_requires_contact_opt_in_and_respects_saved_off() {
+        let defaults: PhoneSetting = serde_json::from_str("{}").unwrap();
+        assert!(defaults.proactive);
+        assert!(!defaults.proactive_background);
+        assert!(!serde_json::from_str::<PhoneSetting>(r#"{"proactive":false}"#).unwrap().proactive);
+    }
+
+    #[test]
+    fn phone_mode_import_preserves_empty_and_custom_text_once() {
+        for text in ["", "custom"] {
+            let mut slot = PromptSlot::default();
+            assert!(!slot.import_phone_mode(DEFAULT_PHONE_MODE_PROMPT));
+            assert!(slot.import_phone_mode(text));
+            assert!(!slot.import_phone_mode("second"));
+            assert_eq!(slot.items[0].text, text);
+            assert_eq!(slot.selected, slot.items[0].id);
+        }
+    }
+
+    #[test]
+    fn upgrade_only_the_original_phone_prompt() {
+        for (saved, expected) in [(OLD_PHONE_MODE_PROMPT, DEFAULT_PHONE_MODE_PROMPT), ("", ""), ("custom", "custom")] {
+            let mut json = serde_json::to_value(AppSetting::default()).unwrap();
+            json["phoneModePrompt"] = saved.into();
+            let setting: AppSetting = serde_json::from_value(json).unwrap();
+            assert_eq!(setting.phone_mode_prompt, expected);
+        }
+    }
+
+    #[test]
     fn old_app_setting_without_phone_prompt_keeps_other_fields() {
         // phone_mode_prompt가 생기기 전에 저장된 설정
         let old = serde_json::json!({
@@ -1284,6 +1558,21 @@ mod tests {
         // 타이핑 표시가 없던 설정 → 예전 모양 (5-E-17-1)
         assert_eq!(s.typing.style, TypingStyle::Blink);
         assert_eq!(s.typing.text, "");
+        // 카드 프레임이 없던 설정 → 빈 목록
+        assert!(s.card_frames.is_empty());
+    }
+
+    #[test]
+    fn card_frames_read_partial_values() {
+        let s: AppSetting = serde_json::from_value(serde_json::json!({
+            "language": "ko", "selectedPreset": "p", "sendOnEnter": true, "selectedApiProfile": null,
+            "selectedCharacterId": null, "selectedPersonaId": "me", "lastPlayedGameId": null,
+            "cardFrames": [{ "id": "f1", "name": "틀", "css": ".card{color:red}" }]
+        }))
+        .unwrap();
+        assert_eq!(s.card_frames.len(), 1);
+        assert_eq!(s.card_frames[0].html, "{{text}}");
+        assert_eq!(s.card_frames[0].css, ".card{color:red}");
     }
 
     #[test]
@@ -1344,5 +1633,31 @@ mod feature_tests {
         assert!(!fs(&[("widget", true), ("widget.music", false), ("widget.mascot", false)]).widget_window_wanted());
         assert!(fs(&[("widget", true), ("widget.music", true), ("widget.mascot", false)]).widget_window_wanted());
         assert!(!fs(&[("widget", false), ("widget.music", true)]).widget_window_wanted());
+    }
+}
+
+#[cfg(test)]
+mod particle_tests {
+    use super::*;
+
+    fn with_particles(v: serde_json::Value) -> AppSetting {
+        let mut base = serde_json::to_value(AppSetting::default()).unwrap();
+        base.as_object_mut().unwrap().insert("particles".into(), v);
+        serde_json::from_value(base).unwrap()
+    }
+
+    #[test]
+    fn particles_default_off_and_read_partial_values() {
+        let s = AppSetting::default();
+        assert_eq!(s.particles.default.kind, ParticleKind::Off);
+        assert!(s.particles.by_character.is_empty());
+
+        let s = with_particles(serde_json::json!({
+            "default": { "kind": "snow" },
+            "byCharacter": { "c1": { "kind": "meteors", "intensity": "heavy" } }
+        }));
+        assert_eq!(s.particles.default.kind, ParticleKind::Snow);
+        assert_eq!(s.particles.default.intensity, ParticleIntensity::Normal);
+        assert_eq!(s.particles.by_character["c1"].intensity, ParticleIntensity::Heavy);
     }
 }

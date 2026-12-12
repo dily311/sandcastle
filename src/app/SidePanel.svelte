@@ -6,15 +6,16 @@
 	import { X } from "@lucide/svelte";
 	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
 	import IconButton from "$shared/ui/IconButton.svelte";
+	import { overflowFade } from "$shared/ui/overflowFade";
 	import { layout } from "./layout.svelte";
-	import { nav } from "./nav.svelte";
+	import { titlebarHidden } from "./chrome";
 	import { panel } from "./panel.svelte";
 	import PluginPanelView from "$features/community/PluginPanelView.svelte";
 	import { isPluginTab } from "$features/community/panels";
 
 	let { label, inlineTabs = false, children }: { label: string; inlineTabs?: boolean; children: Snippet } = $props();
-	/** 타이틀바가 없거나 숨겨진 화면(게임 플레이·외부 폰 창)에서는 데스크톱 패널 상단에 자체 탭 줄을 표시 */
-	const showInlineTabs = $derived(inlineTabs || (nav.current.page === "game" && !!nav.current.sessionId));
+	/** 타이틀바가 없거나 숨겨진 화면(집중 모드 게임 플레이·외부 폰 창)에서는 데스크톱 패널 상단에 자체 탭 줄을 표시 */
+	const showInlineTabs = $derived(inlineTabs || titlebarHidden());
 
 	// 탭이 많아 넘치면 휠·끌기로 옆으로 넘김 (좁은 화면에서도 창을 키우지 않고 다른 탭으로 가게)
 	function wheelTabs(e: WheelEvent) {
@@ -22,6 +23,13 @@
 		if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
 		e.preventDefault();
 		el.scrollLeft += e.deltaY;
+	}
+
+	/** 고른 탭이 탭 줄 밖에 있으면 보이게 옆으로 넘김 */
+	function showWhenOn(node: HTMLElement, on: boolean) {
+		const reveal = (v: boolean) => v && node.scrollIntoView({ block: "nearest", inline: "nearest" });
+		reveal(on);
+		return { update: reveal };
 	}
 
 	function startResize(e: PointerEvent) {
@@ -47,10 +55,11 @@
 	<div class="sheet-scrim" transition:fade={{ duration: 150 }} onclick={() => panel.toggle()}></div>
 	<div class="sheet" transition:fly={{ x: 400, duration: 220 }}>
 		<header class="sheet-head">
-			<div class="stabs" role="tablist" aria-label={label} onwheel={wheelTabs}>
+			<div class="stabs" role="tablist" aria-label={label} onwheel={wheelTabs} use:overflowFade>
 				{#each panel.allTabs as t (t.id)}
-					<button role="tab" class:on={panel.tab === t.id} aria-selected={panel.tab === t.id} onclick={() => (panel.tab = t.id)} {...panel.tabDrag(t.id)}>
-						<t.icon /><span>{t.label}</span>
+					<!-- 탭이 많아 다 안 보이므로 고른 탭만 이름을 쓰고 나머지는 아이콘만 -->
+					<button role="tab" class:on={panel.tab === t.id} aria-selected={panel.tab === t.id} aria-label={t.label} title={t.label} onclick={() => (panel.tab = t.id)} use:showWhenOn={panel.tab === t.id} {...panel.tabDrag(t.id)}>
+						<t.icon />{#if panel.tab === t.id}<span>{t.label}</span>{/if}
 					</button>
 				{/each}
 			</div>
@@ -81,7 +90,7 @@
 	<aside class="panel sc-side-panel" aria-label={label}>
 		{#if showInlineTabs}
 			<header class="desktop-head">
-				<div class="dtabs" role="tablist" aria-label={label} onwheel={wheelTabs}>
+				<div class="dtabs" role="tablist" aria-label={label} onwheel={wheelTabs} use:overflowFade>
 					{#each panel.allTabs as t (t.id)}
 						<button role="tab" class="dtab" class:on={panel.tab === t.id} aria-selected={panel.tab === t.id} aria-label={t.label} title={t.label} onclick={() => (panel.tab = t.id)} {...panel.tabDrag(t.id)}>
 							<t.icon />
@@ -147,8 +156,10 @@
 		align-items: center;
 		gap: 6px;
 		flex: none;
-		height: 34px;
-		padding: 0 12px;
+		min-width: 40px;
+		height: 40px;
+		justify-content: center;
+		padding: 0 10px;
 		border: none;
 		border-radius: var(--radius-full);
 		background: transparent;
@@ -158,13 +169,16 @@
 		cursor: pointer;
 	}
 	.stabs button :global(svg) {
-		width: 15px;
-		height: 15px;
+		width: 18px;
+		height: 18px;
 	}
 	.stabs button.on {
 		background: var(--surface-active);
 		color: var(--text);
 		font-weight: 600;
+	}
+	.stabs button:focus-visible {
+		outline-offset: -2px;
 	}
 	.sheet .panel {
 		border-left: none;
@@ -270,6 +284,9 @@
 	.dtab:hover {
 		background: var(--surface-hover);
 		color: var(--text);
+	}
+	.dtab:focus-visible {
+		outline-offset: -2px;
 	}
 	.dtab.on {
 		background: var(--accent-soft);

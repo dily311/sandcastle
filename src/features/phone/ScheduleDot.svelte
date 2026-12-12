@@ -52,9 +52,6 @@
 	[data-band="sleep"] i {
 		background: var(--text-faint);
 	}
-	.compact .txt {
-		max-width: 12em;
-	}
 	.sr-only {
 		position: absolute;
 		width: 1px;

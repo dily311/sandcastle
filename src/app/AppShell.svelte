@@ -1,11 +1,13 @@
 <script lang="ts">
+	import { titlebarHidden } from "./chrome";
 	import { edgeOf, swipeOf } from "./gesture";
 	import { announcer } from "$shared/stores/announce.svelte";
 	import { shortcuts } from "./shortcuts.svelte";
 	import CommandPalette from "./CommandPalette.svelte";
 	import { checkOnStart } from "./updateCheck";
 	import { watchAutoSync } from "./autoSync.svelte";
-	import { onMount } from "svelte";
+	import { onMount, untrack } from "svelte";
+	import { lockedPersonaToFollow } from "./personaFollow";
 	import { ConfirmHost, ImageViewerHost, installImageZoom, Toasts } from "$shared/ui";
 	import { library } from "$features/character/library.svelte";
 	import CharacterPage from "$features/character/CharacterPage.svelte";
@@ -19,6 +21,7 @@
 	import { layout } from "./layout.svelte";
 	import SettingsPage from "$features/settings/SettingsPage.svelte";
 	import PersonaPage from "$features/persona/PersonaPage.svelte";
+	import IncomingCall from "$features/phone/IncomingCall.svelte";
 	import PhonePage from "$features/phone/PhonePage.svelte";
 	import GamePage from "$features/game/GamePage.svelte";
 	import LorebookPage from "$features/lorebook/LorebookPage.svelte";
@@ -32,11 +35,13 @@
 	import HomePage from "$features/home/HomePage.svelte";
 	import { watchTaskErrors } from "$shared/stores/taskLog";
 	import { watchNotifySound } from "./notifySound";
+	import { watchNotifyOpen } from "./notifyOpen";
 	import { watchSyncProgress } from "./syncProgress.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { phone } from "$features/phone/phone.svelte";
 	import { _ } from "svelte-i18n";
+	import { toasts } from "$shared/stores/toast.svelte";
 
 	let ready = $state(false);
 	function setSplashMsg(key: "preparing" | "loadingTheme" | "loadingSettings" | "loadingLibrary") {
@@ -51,11 +56,7 @@
 		setTimeout(() => el.remove(), 200);
 	}
 
-	// 게임 플레이 화면(공통)과 모바일 폰 화면은 몰입을 위해 앱 타이틀바를 숨김
-	const hideTitlebar = $derived(
-		(nav.current.page === "game" && !!nav.current.sessionId) ||
-			(layout.mobile && nav.current.page === "phone"),
-	);
+	const hideTitlebar = $derived(titlebarHidden());
 
 	// 모바일: 다른 화면으로 가면 서랍과 패널 시트를 닫고 숨긴 헤더를 복구
 	$effect(() => {
@@ -69,6 +70,21 @@
 		const route = nav.current as { page: string; convId?: string };
 		const inChat = route.page === "character" && !!route.convId;
 		document.documentElement.toggleAttribute("data-bg-scrim", layout.desktop && !inChat);
+	});
+
+	// 페르소나를 잠근(자물쇠) 대화로 가면 전역 페르소나도 그 페르소나로 (M52-6). 대화를 옮길 때만 —
+	// 그 대화 안에서 사이드바로 고른 전역 페르소나는 되돌리지 않는다
+	let followedConv: string | null = null;
+	$effect(() => {
+		const convId = (nav.current as { convId?: string }).convId ?? null;
+		if (!library.loaded) return;
+		untrack(() => {
+			if (convId === followedConv) return;
+			followedConv = convId;
+			const id = lockedPersonaToFollow(convId ? library.conversation(convId) : undefined, library.defaultPersonaId, (p) => !!library.persona(p));
+			if (!id) return;
+			void library.setDefaultPersona(id).then(() => toasts.info($_("settings.chrome.followedPersona", { values: { name: library.persona(id)?.name ?? "" } })));
+		});
 	});
 
 	// 모바일: 화면 왼쪽 끝에서 오른쪽으로 쓸면 서랍 열기
@@ -194,10 +210,10 @@
 		await library.load().catch((e) => logs.error("app", String(e)));
 		// 새 버전 확인: 설정을 켰을 때만 (기본 꺼짐, 1-E-2)
 		checkOnStart(appSetting.value?.checkUpdatesOnStart ?? false);
-		// 첫 화면: 홈부터 보기를 켰으면 홈, 아니면 마지막으로 보던 화면 (5-E-5)
+		// 첫 화면: 홈부터 보기를 켰으면 홈, 아니면 마지막으로 보던 화면 (5-E-5). 처음 설치해 마지막 화면이 없으면 안내가 있는 홈 (M97-10)
 		if (nav.current.page === "character" && !nav.canBack) {
-			const last = appSetting.value?.home?.startOnHome ? { page: "home" as const } : lastRoute();
-			if (last) void nav.replace(last);
+			const last = appSetting.value?.home?.startOnHome ? { page: "home" as const } : (lastRoute() ?? { page: "home" as const });
+			void nav.replace(last);
 		}
 		ready = true;
 		dismissSplash();
@@ -212,6 +228,7 @@
 		void recoverInterruptedChats();
 		watchTaskErrors();
 		watchNotifySound();
+		watchNotifyOpen();
 		watchSyncProgress();
 		// 자동 동기화: 동기화 플러그인·자동 동기화·폴더가 모두 있을 때만 타이머 (기본 꺼짐)
 		watchAutoSync();
@@ -273,9 +290,10 @@
 		</div>
 	{/if}
 </div>
+{#if ready && plugins.on("phone")}<IncomingCall />{/if}
 <DropLayer />
 <ExportPicker />
-<Toasts />
+<Toasts narrow={layout.narrow} />
 <ConfirmHost />
 <ImageViewerHost />
 <PluginHost enabled={plugins.on("community")} />

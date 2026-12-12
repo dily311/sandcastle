@@ -1,6 +1,6 @@
 // 북마크한 글을 본문에서 찾아 형광펜처럼 칠한다.
 // 본문을 고치지 않고 CSS Custom Highlight API(::highlight(bookmark))로 범위만 칠하므로 글·복사·선택에 영향이 없다.
-// 칠하는 색은 shared/ui/base.css의 ::highlight(bookmark).
+// 칠하는 색은 shared/ui/base.css의 ::highlight(bookmark)·::highlight(bookmark-<색>) (북마크마다 고른 형광펜 색).
 
 /**
  * 본문이 아닌 곳: 머리줄(번호·이름·시각)·도구 줄·번역 안내·접기·CG 그림 이름·버튼.
@@ -53,19 +53,27 @@ export function findTextRange(root: Element, text: string): Range | null {
 	return range;
 }
 
-// ---- 칠하기: 메시지마다 범위를 두고 한 Highlight로 묶어 등록 ----
-const byOwner = new Map<string, Range[]>();
+// ---- 칠하기: 메시지마다 범위를 두고 색마다 한 Highlight로 묶어 등록 ----
+/** 형광펜 색. "accent"는 테마 강조색 (색을 고르지 않은 예전 북마크도 이것) */
+export const MARK_COLORS = ["accent", "yellow", "green", "blue", "pink", "purple"] as const;
+export type MarkColor = (typeof MARK_COLORS)[number];
+const nameOf = (c: MarkColor | undefined) => (!c || c === "accent" ? "bookmark" : `bookmark-${c}`);
+
+const byOwner = new Map<string, { range: Range; color?: MarkColor }[]>();
 const supported = () => typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight !== "undefined";
 
 function apply() {
 	if (!supported()) return;
-	const all = [...byOwner.values()].flat();
-	if (all.length) CSS.highlights.set("bookmark", new Highlight(...all));
-	else CSS.highlights.delete("bookmark");
+	const groups = new Map<string, Range[]>(MARK_COLORS.map((c) => [nameOf(c), []]));
+	for (const list of byOwner.values()) for (const p of list) groups.get(nameOf(p.color))?.push(p.range);
+	for (const [name, ranges] of groups) {
+		if (ranges.length) CSS.highlights.set(name, new Highlight(...ranges));
+		else CSS.highlights.delete(name);
+	}
 }
 
 /** owner(메시지 id)의 북마크 범위를 바꿔 칠한다. 빈 배열이면 지움 */
-export function paintBookmarks(owner: string, ranges: Range[]) {
+export function paintBookmarks(owner: string, ranges: { range: Range; color?: MarkColor }[]) {
 	if (ranges.length) byOwner.set(owner, ranges);
 	else byOwner.delete(owner);
 	apply();

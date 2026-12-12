@@ -301,8 +301,6 @@ fn owned_files(base: &Path, kind: TrashKind, id: &str, row: &Map<String, Value>)
     match kind {
         TrashKind::Character => vec![PathBuf::from("characters").join(id)],
         TrashKind::Game => vec![PathBuf::from("games").join(id)],
-        // 로어북: 등장인물 그림 폴더 (5-F-2-2)
-        TrashKind::WorldinfoBook => crate::service::chat::cast::book_dir(id).into_iter().collect(),
         TrashKind::UserPlugin => vec![PathBuf::from(crate::service::community::PLUGINS_DIR).join(id)],
         TrashKind::Persona => {
             // 앱이 복사해 둔 아바타만 (사용자가 가진 원본 경로는 건드리지 않음)
@@ -317,6 +315,35 @@ fn owned_files(base: &Path, kind: TrashKind, id: &str, row: &Map<String, Value>)
         }
         _ => vec![],
     }
+}
+
+/// 같이 지운 출연진의 프사 (앱이 복사해 둔 `characters/avatars/cast-*`, M52-4). 지운 뒤에 부른다.
+/// 남은 출연진이 같은 파일을 쓰면(대화방 분기는 프사 경로를 그대로 복사함) 그대로 둔다
+async fn cast_avatar_files(db: &SqlitePool, base: &Path, rows: &[SnapRow]) -> Result<Vec<PathBuf>> {
+    let dir = base.join("characters").join("avatars");
+    let mut out: Vec<PathBuf> = vec![];
+    for r in rows.iter().filter(|r| r.table == "cast_members") {
+        let Some(avatar) = r.values.get("avatar").and_then(Value::as_str) else {
+            continue;
+        };
+        let p = Path::new(avatar);
+        if !p.starts_with(&dir) || !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("cast-")) {
+            continue;
+        }
+        let still: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM cast_members WHERE avatar = ?")
+            .bind(avatar)
+            .fetch_one(db)
+            .await?;
+        if still > 0 {
+            continue;
+        }
+        if let Ok(rel) = p.strip_prefix(base) {
+            if !out.iter().any(|o| o == rel) {
+                out.push(rel.to_path_buf());
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn rel(p: &Path) -> String {
@@ -401,7 +428,9 @@ pub async fn move_to_trash(db: &SqlitePool, base: &Path, kind: TrashKind, id: &s
     // 파일은 DB가 바뀐 뒤에 옮긴다. 못 옮긴 파일은 제자리에 둔다(되살리면 그대로 쓰임)
     let mut moved = vec![];
     let trash_dir = PathBuf::from("trash").join(&trash_id);
-    for (i, from) in owned_files(base, kind, id, &root).into_iter().enumerate() {
+    let mut owned = owned_files(base, kind, id, &root);
+    owned.extend(cast_avatar_files(db, base, &snap.rows).await?);
+    for (i, from) in owned.into_iter().enumerate() {
         let src = base.join(&from);
         if !src.exists() {
             continue;
@@ -502,7 +531,13 @@ pub async fn restore(db: &SqlitePool, base: &Path, trash_id: &str) -> Result<Tra
     let schema = Schema::load(&mut tx).await?;
     let now = now_ms();
     let mut tables: Vec<String> = vec![];
-    for r in &snap.rows {
+    let timeline_snapshot = snap.rows.iter().any(|r| r.table == "conversation_timelines" || r.table == "timeline_events");
+    if timeline_snapshot {
+        sqlx::query("INSERT INTO timeline_guards VALUES ('restore')").execute(&mut *tx).await?;
+    }
+    let mut rows = snap.rows.iter().collect::<Vec<_>>();
+    rows.sort_by_key(|r| r.table == "memory_knowledge");
+    for r in rows {
         let Some(cols) = schema.columns.get(&r.table) else { continue }; // 그 사이 없어진 테이블
         let use_cols: Vec<&String> = cols.iter().filter(|c| r.values.contains_key(c.as_str())).collect();
         if use_cols.is_empty() {
@@ -548,6 +583,9 @@ pub async fn restore(db: &SqlitePool, base: &Path, trash_id: &str) -> Result<Tra
             q = bind_query(q, v);
         }
         q.execute(&mut *tx).await?;
+    }
+    if timeline_snapshot {
+        sqlx::query("DELETE FROM timeline_guards WHERE id='restore'").execute(&mut *tx).await?;
     }
     // 끊긴 연결이 있으면 되살리지 않는다 (예: 대화를 되살리려는데 그 사이 캐릭터를 완전히 지움)
     let mut missing: Vec<String> = vec![];

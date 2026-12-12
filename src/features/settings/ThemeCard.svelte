@@ -58,6 +58,10 @@
 		text-align: left;
 		cursor: pointer;
 	}
+	.pick:focus-visible {
+		outline-offset: -2px;
+		border-radius: var(--radius-md);
+	}
 	.stripes {
 		display: flex;
 		flex-direction: column;

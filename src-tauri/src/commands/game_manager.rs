@@ -171,9 +171,8 @@ pub struct OpenGameResponse {
 #[tauri::command]
 #[specta::specta]
 pub async fn open_game(app: AppHandle, state: State<'_, AppState>, game_id: String) -> Result<OpenGameResponse, AppError> {
-    let path = GameManager::load_package(&state.db, &games_root(&app)?, &game_id).await?;
-    let project = crate::db::game::get_game_project(&state.db, &game_id).await?; // 없으면 NotFound
-                                                                                 // 템플릿 API가 맞지 않으면 여는 대신 이유를 보여 준다 (4-B-4). 모르는 템플릿은 기본 규칙으로 연다
+    let (path, project) = GameManager::load_package(&state.db, &games_root(&app)?, &game_id).await?; // 없으면 NotFound
+                                                                                                     // 템플릿 API가 맞지 않으면 여는 대신 이유를 보여 준다 (4-B-4). 모르는 템플릿은 기본 규칙으로 연다
     if let Some(t) = crate::game::template::find(&project.template_id) {
         crate::game::package::check_api_version(&project.api_version, &t.api_version)?;
     }

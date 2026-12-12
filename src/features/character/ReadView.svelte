@@ -4,7 +4,7 @@
 	import { tick } from "svelte";
 	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
 	import { _ } from "svelte-i18n";
-	import { Bookmark, GitBranch, ListTree, Palette, Pen, Scroll, Variable } from "@lucide/svelte";
+	import { Bookmark, GitBranch, ListTree, Palette, PanelLeft, Pen, Scroll, Variable } from "@lucide/svelte";
 	import SidePanel from "$app/SidePanel.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { panel } from "$app/panel.svelte";
@@ -15,14 +15,12 @@
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
 	import { EmptyState, IconButton, Spinner } from "$shared/ui";
 	import { currentStatusBlocks } from "$features/status/current";
-	import { statusView } from "$features/status/statusView.svelte";
-	import StatusFloat from "$features/status/StatusFloat.svelte";
-	import StatusTop from "$features/status/StatusTop.svelte";
+	import StatusStickers from "$features/status/StatusStickers.svelte";
 	import { bookmarks, bookmarksOf, type ChatBookmark } from "./bookmarks";
 	import { cgVariants, pickVariants } from "./cgVariants";
 	import ChatPanel from "./ChatPanel.svelte";
 	import ConvSidebar from "./ConvSidebar.svelte";
-	import { findTextRange } from "./highlight";
+	import { findTextRange, type MarkColor } from "./highlight";
 	import { library } from "./library.svelte";
 	import MessageItem from "./MessageItem.svelte";
 	import SelectionMenu, { type CardInput } from "./SelectionMenu.svelte";
@@ -31,8 +29,9 @@
 	import { anchorIn, getReadPos, messageAtMiddle, scrollToPos, setReadPos } from "./readPos";
 	import { varsAt } from "$features/status/history";
 	import { call, commands } from "$shared/ipc/client";
+	import { titlebarMenu } from "$/app/titlebarMenu.svelte";
 
-	let { charId, convId, onopen }: { charId: string; convId: string; onopen: (id: string) => void } = $props();
+	let { charId, convId, onopen }: { charId: string; convId: string; onopen: (id: string, msgId?: string) => void } = $props();
 
 	const conv = $derived(library.conversation(convId));
 	const character = $derived(library.character(charId));
@@ -46,11 +45,13 @@
 		shownFrom = -1;
 		restoring = true;
 		void s.load().then(async () => {
+			if (session !== s) return;
 			// 읽던 자리가 있으면 그 메시지까지 그려 그 자리로, 없으면 맨 끝 (5-E-6-2-3)
 			const pos = getReadPos(id);
 			const at = pos ? s.messages.findIndex((m) => m.id === pos.messageId) : -1;
 			shownFrom = Math.max(0, Math.min(at >= 0 ? at - 5 : Infinity, s.messages.length - PAGE));
 			await tick();
+			if (session !== s) return;
 			if (scroller && !(pos && at >= 0 && scrollToPos(scroller, pos))) scroller.scrollTop = scroller.scrollHeight;
 			restoring = false;
 			trackReading();
@@ -117,6 +118,7 @@
 			/* 무시 */
 		}
 	}
+	$effect(() => titlebarMenu.register(() => [{ label: listShown ? $_("chatView.closeListAria") : $_("chatView.openListAria"), icon: PanelLeft, onselect: toggleList }]));
 
 	// ---- 지금 읽는 메시지 (5-E-6-1): 화면 가운데 줄에 걸린 것. 상태창·목차가 따라감 ----
 	let reading = $state<string | null>(null);
@@ -141,6 +143,8 @@
 			.then((r) => (_statusScripts = r))
 			.catch(() => (_statusScripts = []));
 	});
+	/** 정규식 출처 → 이름 (스티커 이름) */
+	const statusNames = $derived(Object.fromEntries(_statusScripts.map((s) => [`status:${s.id}`, s.name])));
 	const _isStatusRegex = (s: import("$ipc/bindings").RegexScript_Serialize) =>
 		!!(s.extraJson as { statusWindow?: boolean } | null)?.statusWindow;
 	const activePresetId = $derived(conv?.promptPresetId || character?.defaultPromptPresetId || appSetting.value?.selectedPreset || null);
@@ -253,6 +257,9 @@
 		for (const b of bookmarksOf(conv)) map.set(b.messageId, [...(map.get(b.messageId) ?? []), b]);
 		return map;
 	});
+	async function colorMark(b: ChatBookmark, color: MarkColor) {
+		if (conv) await bookmarks.setColor(conv, b.id, color);
+	}
 	async function removeMark(b: ChatBookmark) {
 		if (conv) await bookmarks.remove(conv, b.id);
 	}
@@ -275,23 +282,15 @@
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (목록 버튼으로도 닫힘) -->
 		<div class="list-scrim" transition:fade={{ duration: 150 }} onclick={() => (mobileList = false)}></div>
 		<div class="list-drawer" transition:fly={{ x: -320, duration: 200 }}>
-			<ConvSidebar {charId} {convId} onopen={(id) => { mobileList = false; onopen(id); }} oncreate={async () => { mobileList = false; onopen((await library.createConversation(charId)).id); }} onclose={toggleList} />
+			<ConvSidebar {charId} {convId} onopen={(id, m) => { mobileList = false; onopen(id, m); }} oncreate={async () => { mobileList = false; onopen((await library.createConversation(charId)).id); }} onclose={toggleList} />
 		</div>
 	{:else if listShown}
 		<ConvSidebar {charId} {convId} {onopen} oncreate={async () => onopen((await library.createConversation(charId)).id)} onclose={toggleList} />
 	{/if}
 
 	<section class="reader">
-		<header class="bar" class:listing={listShown}>
-			<IconButton label={listShown ? $_("chatExtra.readView.closeList") : $_("chatExtra.readView.openList")} size="sm" active={listShown} onclick={toggleList}><Scroll /></IconButton>
-			<IconButton label={$_("chatExtra.readView.toChatMode")} size="sm" onclick={() => conv && library.setReadMode(conv.id, false)}><Pen /></IconButton>
-		</header>
-
-		{#if statusOn && layout.narrow && statusView.aboveChat}
-			<StatusTop blocks={statusBlocks} />
-		{/if}
-		{#if statusOn && !layout.narrow && statusView.floating}
-			<StatusFloat blocks={statusBlocks} />
+		{#if statusOn && conv}
+			<StatusStickers selected={selectedPinKeys} blocks={statusBlocks} ownerId={conv.characterId} names={statusNames} />
 		{/if}
 		<div class="scroll sc-chat-scroll" bind:this={scroller} {onscroll}>
 			{#if !session || session.loading}
@@ -308,7 +307,7 @@
 						{@const i = start + j}
 						{@const ch = metaOf(m).chapter}
 						{#if ch}<h2 class="chapter sc-chapter" id="chapter-{m.id}"><span>{$_("chatExtra.readView.chapterNo", { values: { no: chapters[m.id] } })}</span>{ch}</h2>{/if}
-						<MessageItem readonly msg={m} no={i + 1} avatar={avatarOf(m)} avatarFit={ownerOf(m)?.avatarFit} {session} images={pickVariants(imageVariants, m.id)} isLast={i === session.messages.length - 1} onbranch={branch} onprompt={noop} marks={marksByMsg.get(m.id)} oncard={cardFromMark} onmarkremove={removeMark} pinnedKeys={selectedPinKeys} />
+						<MessageItem readonly msg={m} no={i + 1} avatar={avatarOf(m)} avatarFit={ownerOf(m)?.avatarFit} {session} images={pickVariants(imageVariants, m.id)} isLast={i === session.messages.length - 1} onbranch={branch} onprompt={noop} marks={marksByMsg.get(m.id)} oncard={cardFromMark} onmarkremove={removeMark} onmarkcolor={colorMark} pinnedKeys={selectedPinKeys} />
 					{/each}
 				</article>
 			{/if}
@@ -349,26 +348,6 @@
 		min-width: 0;
 		min-height: 0;
 		background: var(--surface);
-	}
-	.bar {
-		position: absolute;
-		z-index: var(--z-float);
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		width: 100%;
-		padding: var(--space-2) var(--space-3) 0;
-	}
-	.bar :global(.icon-btn) {
-		opacity: 0;
-		transition: opacity var(--duration-fast) var(--ease);
-		background: var(--surface);
-	}
-	.bar:hover :global(.icon-btn),
-	.bar :global(.icon-btn:focus-visible),
-	.bar.listing :global(.icon-btn) {
-		opacity: 1;
 	}
 	.list-scrim {
 		position: fixed;
@@ -466,12 +445,6 @@
 	:global(:root[data-bg-image]) .scroll {
 		position: relative;
 		z-index: 1;
-	}
-	:global(:root[data-bg-image]) .bar :global(.icon-btn) {
-		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 52%, transparent);
-		border: 1px solid color-mix(in oklab, var(--text) 14%, transparent);
-		backdrop-filter: blur(10px);
-		-webkit-backdrop-filter: blur(10px);
 	}
 	:global(:root[data-bg-image]) .earlier {
 		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 62%, transparent);

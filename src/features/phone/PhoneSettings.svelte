@@ -2,14 +2,14 @@
 	import { _ } from "svelte-i18n";
 	// 폰 내부에서는 화면·주인·배경·시각만 설정하고, 상세 옵션과 프롬프트는 설정 > 폰에서 관리한다.
 	import { onMount } from "svelte";
-	import { Button, Input, ProfilePicker, Segmented, Select, Switch, Textarea, type ProfileOption } from "$shared/ui";
+	import { Button, HelpTip, Input, ProfilePicker, Segmented, Select, Switch, type ProfileOption } from "$shared/ui";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
 	import { library } from "$features/character/library.svelte";
+	import Fold from "$features/settings/Fold.svelte";
 	import PromptSlotEditor from "$features/settings/PromptSlotEditor.svelte";
 	import { current, ensureLoaded, save } from "$features/settings/pluginSettingForm.svelte";
 	import PhoneDefaults from "./PhoneDefaults.svelte";
-	import { appSetting } from "$shared/stores/appSetting.svelte";
-	import { toasts } from "$shared/stores/toast.svelte";
+	import PhoneDataSection from "./PhoneDataSection.svelte";
 	import { theme } from "$app/theme.svelte";
 	import { pickFiles } from "$shared/ipc/dialog";
 	import { dropPaths, isImageAvif } from "$app/drop.svelte";
@@ -49,18 +49,8 @@
 	const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 	const charName = (id: string | null | undefined) => library.characters.find((c) => c.id === id)?.name ?? "";
 
-	let phonePrompt = $state("");
-	onMount(async () => {
-		ensureLoaded();
-		await appSetting.load();
-		phonePrompt = appSetting.value?.phoneModePrompt ?? "";
-	});
-	const s = $derived(appSetting.value);
+	onMount(ensureLoaded);
 	const plug = $derived(current());
-	async function savePrompt() {
-		await appSetting.update({ phoneModePrompt: phonePrompt });
-		toasts.success($_("phoneExtra.savedToast"));
-	}
 
 	// 폰 주인: 페르소나(내 폰)와 캐릭터(그 캐릭터의 폰)를 한 목록에서
 	const ownerOptions = $derived<ProfileOption[]>([
@@ -128,6 +118,8 @@
 		</div>
 	</section>
 
+	<PhoneDataSection />
+
 	{#if plug}
 		<section>
 			<h4>{$_("phoneExtra.clockHeading")}</h4>
@@ -155,14 +147,16 @@
 			</p>
 		</section>
 
+		<!-- 폰 API (M47-3): 폰 설정 앱(compact)에서도 보인다 -->
+		<section>
+			<h4>{$_("phoneExtra.apiHeading")}</h4>
+			<PhoneDefaults />
+		</section>
+
 		{#if !compact}
-		<!-- 답장 반응·선톡 (ADR-038 ②): 폰 옵션, 스케줄 기능 없이도 돈다 -->
+		<!-- 선톡 (ADR-038 ②): 폰 옵션, 스케줄 기능 없이도 돈다. 답장 반응(늦게 오는 답·읽음·읽씹·이모지)은 늘 켜짐 -->
 		<section>
 			<h4>{$_("phoneSchedule.bgHeading")}</h4>
-			<div class="row-toggle">
-				<span>{$_("phoneSchedule.replyLife")}</span>
-				<Switch checked={!!plug.phone.replyLife} label={$_("phoneSchedule.replyLife")} hideLabel onchange={(v) => save("phone", { replyLife: v })} />
-			</div>
 			<div class="row-toggle">
 				<span>{$_("phoneSchedule.proactiveOption")}</span>
 				<Switch checked={!!plug.phone.proactive} label={$_("phoneSchedule.proactiveOption")} hideLabel onchange={(v) => save("phone", { proactive: v })} />
@@ -197,18 +191,18 @@
 					<Input type="number" min="1" max="50" value={String(plug.phone.linkBudgetPercent ?? 10)} aria-label={$_("phoneExtra.linkBudgetLabel")} onchange={(e) => save("phone", { linkBudgetPercent: clampInt(e.currentTarget.value, 1, 50, 10) })} />
 				</label>
 			</div>
-			<!-- AI가 넘어가기 제안 (5-M-6-3): 켜면 응답마다 지시 글이 들어감 -->
+			<!-- SNS ↔ 메신저 (M48-12): 기본 꺼짐, 보내는 글이 늘어남 (AI 호출은 늘지 않음) -->
 			<div class="row-toggle">
-				<span>{$_("phoneSwitch.offerOption")}</span>
-				<Switch checked={!!plug.phone.switchOffer} label={$_("phoneSwitch.offerOption")} hideLabel onchange={(v) => save("phone", { switchOffer: v })} />
+				<span>{$_("phoneExtra.snsLinkLabel")} <HelpTip text={$_("phoneExtra.snsLinkHint")} /></span>
+				<Switch checked={!!plug.phone.snsLink} label={$_("phoneExtra.snsLinkLabel")} hideLabel onchange={(v) => save("phone", { snsLink: v })} />
 			</div>
-			<p class="hint">{$_("phoneSwitch.offerCost")}</p>
+			<!-- AI가 채팅방에 초대: 기본 꺼짐 -->
+			<div class="row-toggle">
+				<span>{$_("phoneExtra.aiInviteLabel")} <HelpTip text={$_("phoneExtra.aiInviteHint")} /></span>
+				<Switch checked={!!plug.phone.aiInvite} label={$_("phoneExtra.aiInviteLabel")} hideLabel onchange={(v) => save("phone", { aiInvite: v })} />
+			</div>
 		</section>
 
-		<section>
-			<h4>{$_("phoneExtra.newRoomDefaultsHeading")}</h4>
-			<PhoneDefaults />
-		</section>
 		{/if}
 	{/if}
 
@@ -240,38 +234,48 @@
 
 		<section class="prompts">
 			<h4>{$_("phoneExtra.promptsHeading")}</h4>
-			{#if s}
-				<div class="prompt-group">
-					<h5>{$_("phoneExtra.modePromptHeading")}</h5>
-					<p class="hint">{$_("phoneExtra.modePromptHint")}</p>
-					<Textarea bind:value={phonePrompt} autosize maxRows={14} rows={5} mono aria-label={$_("phoneExtra.modePromptHeading")} />
-					<div class="end">
-						<Button size="sm" variant="ghost" disabled={phonePrompt === s.phoneModePrompt} onclick={() => (phonePrompt = s.phoneModePrompt)}>{$_("phoneExtra.revertBtn")}</Button>
-						<Button size="sm" variant="primary" disabled={phonePrompt === s.phoneModePrompt} onclick={savePrompt}>{$_("common.save")}</Button>
-					</div>
-				</div>
-			{/if}
-			<div class="prompt-group">
-				<h5>{$_("phoneExtra.profilePromptHeading")}</h5>
+			<Fold summary={$_("phoneExtra.modePromptHeading")}>
+				<PromptSlotEditor key="phoneMode" desc={$_("phoneExtra.modePromptHint")} vars={"{{char}} · {{user}} · {{phone_date}} · {{phone_time}} · {{phone_datetime}}"} />
+			</Fold>
+			<Fold summary={$_("phoneExtra.profilePromptHeading")}>
 				<PromptSlotEditor key="phoneProfile" desc={$_("phoneExtra.profilePromptDesc")} vars={$_("phoneExtra.charNameVar")} />
-			</div>
+			</Fold>
+			<Fold summary={$_("phoneExtra.clockPromptHeading")}>
+				<PromptSlotEditor key="phoneClock" desc={$_("phoneExtra.clockPromptDesc")} vars={"{{now}} · {{char}} · {{user}}"} />
+			</Fold>
 			{#if plug}
-				<div class="prompt-group">
-					<h5>{$_("phoneExtra.linkPromptsHeading")}</h5>
+				<Fold summary={$_("phoneExtra.linkPromptsHeading")}>
 					<PromptSlotEditor key="phoneLinkPhone" desc={$_("phoneExtra.linkPhonePromptDesc")} vars={"{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}"} />
 					<PromptSlotEditor key="phoneLinkChat" desc={$_("phoneExtra.linkChatPromptDesc")} vars={"{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}"} />
 					<PromptSlotEditor key="peekSummary" desc={$_("phoneExtra.peekSummaryPromptDesc")} vars={"<summary>"} />
 					<PromptSlotEditor key="peekSummaryLine" desc={$_("phoneExtra.peekSummaryLineDesc")} vars={"{{peek_summary}}"} />
-					<PromptSlotEditor key="switchOffer" desc={$_("phoneSwitch.offerPromptDesc")} vars={"{{switch_to}} · <switch/>"} />
-					<PromptSlotEditor key="switchSummary" desc={$_("phoneExtra.switchSummaryDesc")} vars={"{{switch_to}} · {{switch_first}}"} />
-					<PromptSlotEditor key="switchHandoff" desc={$_("phoneExtra.switchHandoffDesc")} vars={"{{handoff_where}} · {{handoff}}"} />
-				</div>
-				<div class="prompt-group">
-					<h5>{$_("phoneExtra.snsPromptHeading")}</h5>
+					{#if plug.phone.snsLink}
+						<PromptSlotEditor key="snsLinkMessenger" desc={$_("phoneExtra.snsLinkMessengerDesc")} vars={"{{link_me}} · {{link_them}}"} />
+						<PromptSlotEditor key="snsLinkFeed" desc={$_("phoneExtra.snsLinkFeedDesc")} vars={"{{owner}}"} />
+					{/if}
+					<PromptSlotEditor key="phoneMessageTimes" desc={$_("phoneExtra.messageTimesPromptDesc")} />
+					<PromptSlotEditor key="phoneSceneMeet" desc={$_("phoneExtra.sceneMeetPromptDesc")} vars={"[[scene:meet]]"} />
+					<PromptSlotEditor key="phoneStoryTexts" desc={$_("phoneExtra.storyTextsPromptDesc")} vars={"<sms from> · [[scene:text]]"} />
+					<PromptSlotEditor key="phoneMeeting" desc={$_("phoneExtra.meetingPromptDesc")} />
+					{#if plug.phone.aiInvite}
+						<PromptSlotEditor key="phoneInvite" desc={$_("phoneExtra.invitePromptDesc")} vars={"{{char}} · {{names}} · <invite>"} />
+					{/if}
+				</Fold>
+				<Fold summary={$_("phoneExtra.snsPromptHeading")}>
 					<PromptSlotEditor key="snsInstagram" desc={$_("phoneExtra.snsPromptDesc")} vars={"{{owner}} · {{count}}"} />
 					<PromptSlotEditor key="snsReply" desc={$_("phoneExtra.snsReplyDesc")} vars={"{{author}} · {{owner}}"} />
 					<PromptSlotEditor key="snsReact" desc={$_("phoneExtra.snsReactDesc")} vars={"{{owner}}"} />
-				</div>
+				</Fold>
+				<Fold summary={$_("phoneExtra.snsXPromptHeading")}>
+					<PromptSlotEditor key="snsX" desc={$_("phoneExtra.snsXPromptDesc")} vars={"{{owner}} · {{count}}"} />
+					<PromptSlotEditor key="snsXReply" desc={$_("phoneExtra.snsXReplyDesc")} vars={"{{author}} · {{owner}}"} />
+					<PromptSlotEditor key="snsXReact" desc={$_("phoneExtra.snsXReactDesc")} vars={"{{owner}}"} />
+				</Fold>
+				<Fold summary={$_("phoneExtra.snsThreadicPromptHeading")}>
+					<PromptSlotEditor key="snsThreadic" desc={$_("phoneExtra.snsThreadicPromptDesc")} vars={"{{owner}} · {{count}}"} />
+					<PromptSlotEditor key="snsThreadicReply" desc={$_("phoneExtra.snsThreadicReplyDesc")} vars={"{{owner}} · {{title}}"} />
+					<PromptSlotEditor key="snsThreadicReact" desc={$_("phoneExtra.snsThreadicReactDesc")} vars={"{{owner}}"} />
+				</Fold>
 			{/if}
 		</section>
 	{/if}
@@ -292,16 +296,7 @@
 		margin: 0;
 		font-size: var(--text-sm);
 	}
-	h5 {
-		margin: 0;
-		font-size: var(--text-sm);
-	}
-	.prompt-group {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		padding-top: var(--space-2);
-	}
+
 	.field {
 		display: flex;
 		flex-direction: column;
@@ -320,11 +315,6 @@
 	}
 	.hint.warn {
 		color: var(--warning);
-	}
-	.end {
-		display: flex;
-		justify-content: flex-end;
-		gap: var(--space-2);
 	}
 	.row-toggle {
 		display: flex;

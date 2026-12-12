@@ -146,8 +146,6 @@ const EXACT_RULES: &[(&str, &str)] = &[
     ("프로필 생성 지시가 비어 있습니다", "errors.detail.phoneEmptyGenPrompt"),
     ("연락처 캐릭터가 지워짐", "errors.detail.phoneContactCharDeleted"),
     ("연락처 페르소나가 지워짐", "errors.detail.phoneContactPersonaDeleted"),
-    ("폰과 연결은 일반 대화와 폰 대화 사이에만 할 수 있음", "errors.detail.phoneLinkKinds"),
-    ("이 캐릭터가 등장하지 않는 폰 대화", "errors.detail.phoneLinkOtherCharacter"),
     ("이름이 비었음", "errors.detail.nameEmptyShort"),
     ("이름이 비어 있습니다", "errors.detail.nameEmpty"),
     ("이름을 입력하세요", "errors.detail.enterName"),
@@ -178,8 +176,13 @@ const EXACT_RULES: &[(&str, &str)] = &[
     ("이미지 키에는 < > / \\ , 를 쓸 수 없습니다", "errors.detail.charImgInvalidKeyChars"),
     ("감정 이름에는 | : < > / \\ , 를 쓸 수 없습니다", "errors.detail.castEmotionBadChars"),
     ("감정 이름은 40자 이하로 정해 주세요", "errors.detail.castEmotionTooLong"),
-    ("로어북 항목을 찾을 수 없습니다", "errors.detail.castEntryNotFound"),
-    ("잘못된 항목 id", "errors.detail.castBadEntryId"),
+    ("출연진을 찾을 수 없습니다", "errors.detail.castNotFound"),
+    ("잘못된 출연진 id", "errors.detail.castBadId"),
+    ("이름을 적어 주세요", "errors.detail.nameRequired"),
+    ("이름에는 | : < > 를 쓸 수 없습니다", "errors.detail.castNameBadChars"),
+    ("출연진은 캐릭터 또는 대화방 하나에 속해야 합니다", "errors.detail.castNeedsOneOwner"),
+    ("대화방 출연진은 출연진 자체를 끄거나 지워 주세요", "errors.detail.castRoomOffOnlyCharacter"),
+    ("대화를 찾을 수 없습니다", "errors.detail.conversationNotFound"),
     ("프리셋 이름이 비어 있습니다", "errors.detail.presetNameEmpty"),
     (
         "preset_type은 chat_completion 또는 text_completion이어야 합니다",
@@ -249,6 +252,9 @@ const EXACT_RULES: &[(&str, &str)] = &[
     ("구글 드라이브에 먼저 로그인하세요 (설정 > 동기화)", "errors.detail.syncLoginDriveFirst"),
     ("동기화 폴더를 먼저 고르세요 (설정 > 동기화)", "errors.detail.syncSelectFolderFirst"),
     ("동기화가 이미 진행 중입니다", "errors.detail.syncAlreadyRunning"),
+    (crate::service::data::sync_crypt::ERR_NEEDS_PASSPHRASE, "errors.detail.syncNeedsPassphrase"),
+    (crate::service::data::sync_crypt::ERR_WRONG_PASSPHRASE, "errors.detail.syncWrongPassphrase"),
+    (crate::service::data::sync_crypt::ERR_TOO_SHORT, "errors.detail.syncPassphraseTooShort"),
     ("동기화 묶음이 아님 (manifest.json 없음)", "errors.detail.syncNotBundleNoManifest"),
     ("settings.json 모양이 이상함", "errors.detail.syncInvalidSettingsJson"),
     ("파일 해시가 이상함", "errors.detail.syncBadFileHash"),
@@ -953,9 +959,14 @@ const TEMPLATE_RULES: &[TemplateRule] = &[
         args: &["err"],
     },
     TemplateRule {
-        key: "errors.detail.syncEncryptedUnsupported",
-        segs: &["암호화된 묶음(", ")은 아직 열 수 없음"],
-        args: &["enc"],
+        key: "errors.detail.stImportNoDiskSpaceGb",
+        segs: &["디스크 공간이 모자랍니다 (필요 ", "GB, 남은 공간 ", "GB)"],
+        args: &["need", "free"],
+    },
+    TemplateRule {
+        key: "errors.detail.pickedNoDiskSpaceMb",
+        segs: &["기기 저장 공간이 모자라 파일을 가져올 수 없습니다 (필요 ", "MB, 남은 공간 ", "MB)"],
+        args: &["need", "free"],
     },
     TemplateRule {
         key: "errors.detail.stZipUnpackedTooLargeGb",
@@ -1964,6 +1975,19 @@ mod tests {
         assert_eq!(args.get("subKey").map(String::as_str), Some("errors.detail.manifestInvalidId"));
         assert_eq!(args.get("max").map(String::as_str), Some("40"));
         assert_eq!(args.get("id").map(String::as_str), Some("\"Bad\""));
+    }
+
+    #[test]
+    fn classifies_disk_space_errors_with_both_numbers() {
+        let r = classify_message("디스크 공간이 모자랍니다 (필요 12.3GB, 남은 공간 4.0GB)").expect("matched");
+        assert_eq!(r.key, "errors.detail.stImportNoDiskSpaceGb");
+        let args = r.args.expect("args");
+        assert_eq!(args.get("need").map(String::as_str), Some("12.3"));
+        assert_eq!(args.get("free").map(String::as_str), Some("4.0"));
+
+        let p = classify_message("기기 저장 공간이 모자라 파일을 가져올 수 없습니다 (필요 900MB, 남은 공간 10MB)").expect("matched");
+        assert_eq!(p.key, "errors.detail.pickedNoDiskSpaceMb");
+        assert_eq!(p.args.expect("args").get("need").map(String::as_str), Some("900"));
     }
 
     #[test]

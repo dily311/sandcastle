@@ -156,6 +156,34 @@ mod quiet_gen_tests {
         assert_eq!(last.content, "프롬프트 내용 : 엘도리아에 대해 설명해줘");
         assert!(last.token > 0);
     }
+
+    #[tokio::test]
+    async fn quiet_prompt_injects_phone_mode_prompt_and_character_phone_sides() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::conn::init_pool(dir.path().to_path_buf()).await.unwrap();
+        for sql in [
+            "INSERT INTO characters (id, name, description, created_at, updated_at) VALUES ('owner', '아리아', '주인 기사', 1, 1)",
+            "INSERT INTO characters (id, name, description, created_at, updated_at) VALUES ('contact', '세라', '연락처 마법사', 1, 1)",
+            r#"INSERT INTO conversations (id, title, character_id, mode, meta) VALUES ('p1', '폰', 'owner', 'phone', '{"phone":{"owner":{"kind":"character","id":"owner"},"contact":{"kind":"character","id":"contact"}}}')"#,
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&db).await.unwrap();
+        }
+        let conv = get_conversation(&db, "p1").await.unwrap();
+        let fallback = ChatRequest {
+            api_profile_id: "p".into(),
+            model: None,
+            preset_id: String::new(),
+            phone_mode_prompt: "[Phone mode for {{char}} and {{user}}]".into(),
+            reasoning_effort: None,
+        };
+        let (_, prompt) = quiet_prompt(&db, None, &conv, fallback, "프로필을 만들어줘").await.unwrap();
+        let all: String = prompt.messages.iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n");
+        assert!(
+            all.contains("[Phone mode for 세라 and 아리아]"),
+            "캐릭터 폰의 {{char}}/{{user}} 및 폰 모드 프롬프트 적용: {all}"
+        );
+        assert!(all.contains("연락처 마법사") && all.contains("주인 기사"), "{all}");
+    }
 }
 
 #[cfg(test)]
@@ -243,6 +271,23 @@ mod continue_tests {
         assert!(r.get("varChanges").is_none());
     }
 
+    /// AI 메모 (M49): 변수 몫처럼 스와이프마다 — 앞 응답의 메모는 첫 스와이프로, 처음부터 다시는 지운다
+    #[test]
+    fn swipes_keep_memory_notes_per_swipe() {
+        let notes = json!([{ "kind": "goal", "key": "g", "text": "목표" }]);
+        let dropped = json!([{ "key": "x", "text": "", "reason": "limit" }]);
+        let old = msg(json!({ "memoryNotes": notes, "memoryNotesDropped": dropped }));
+        let m = push_swipe(&old, "새 응답", &json!({}), &json!([]));
+        assert!(m.get("memoryNotes").is_none() && m.get("memoryNotesDropped").is_none());
+        assert_eq!(m["swipes"][0]["meta"]["memoryNotes"], notes);
+        assert_eq!(m["swipes"][0]["meta"]["memoryNotesDropped"], dropped);
+        let r = replace_meta(&old, &json!({}), &json!([]));
+        assert!(r.get("memoryNotes").is_none() && r.get("memoryNotesDropped").is_none());
+        // 이어 쓰기는 메모를 그대로 둔다 (새 메모는 저장 뒤 앞 몫 뒤에 더함)
+        let c = continue_meta(&old, "앞 뒤", &json!({}), &[]);
+        assert_eq!(c["memoryNotes"], notes);
+    }
+
     #[test]
     fn continue_join_adds_space_only_after_sentence_end() {
         assert_eq!(join_continue("굳는다.", "세라피나가"), "굳는다. 세라피나가");
@@ -304,6 +349,7 @@ mod context_usage_tests {
         crate::db::conversation::create_conversation(
             pool,
             ConversationInput {
+                host_conversation_id: None,
                 title: "시험".into(),
                 character_id: "c1".into(),
                 persona_id: "default".into(),
@@ -543,6 +589,23 @@ mod prefix_hash_tests {
     }
 
     #[test]
+    fn system_tokens_split_by_source() {
+        use super::context_preview::count_prompt_parts;
+        let p = prompt(vec![
+            item("preset", "규칙"),
+            item("character", "세라"),
+            item("world_info", "로어"),
+            item("world_info", "출연진"),
+            item("system_rules", "폰 규칙"),
+            item("plugin", "커뮤니티"),
+            item("chat", "안녕"),
+        ]);
+        let (system, history, count, parts) = count_prompt_parts(&p);
+        assert_eq!((system, history, count), (6, 1, 1));
+        assert_eq!((parts.base, parts.world_info, parts.plugins), (2, 2, 2));
+    }
+
+    #[test]
     fn hashes_only_the_fixed_part_before_chat() {
         let base = fixed_prefix_hash(&prompt(vec![item("preset", "규칙"), item("character", "세라"), item("chat", "안녕")]));
         // 대화 기록이 늘어도, 보낼 때만 붙는 플러그인 블록이 있어도 같음
@@ -560,6 +623,61 @@ mod prefix_hash_tests {
             base,
             fixed_prefix_hash(&prompt(vec![item("preset", "규칙"), item("character", "세라피나"), item("chat", "안녕")]))
         );
+        // 대화 뒤 동적 규칙·동적 월드인포가 달라져도 고정 앞부분 해시는 같음
+        let dyn_wi_a = PromptMessageItem {
+            role: PromptRole::System,
+            content: "동적 A".into(),
+            token: 1,
+            images: vec![],
+            source: Some(PromptSource::named("world_info", "dynamic")),
+        };
+        let dyn_wi_b = PromptMessageItem {
+            role: PromptRole::System,
+            content: "동적 B".into(),
+            token: 1,
+            images: vec![],
+            source: Some(PromptSource::named("world_info", "dynamic")),
+        };
+        assert_eq!(
+            fixed_prefix_hash(&prompt(vec![
+                item("preset", "규칙"),
+                item("character", "세라"),
+                dyn_wi_a,
+                item("dynamic_rules", "Now: 10:00"),
+            ])),
+            fixed_prefix_hash(&prompt(vec![
+                item("preset", "규칙"),
+                item("character", "세라"),
+                dyn_wi_b,
+                item("dynamic_rules", "Now: 10:05"),
+            ]))
+        );
+    }
+
+    #[test]
+    fn part_hashes_identify_exact_changed_prefix_blocks() {
+        use super::context_preview::{diff_prefix_parts, fixed_prefix_part_hashes};
+        let named = |kind: &str, name: &str, content: &str| PromptMessageItem {
+            role: PromptRole::System,
+            content: content.into(),
+            token: 1,
+            images: vec![],
+            source: Some(PromptSource::named(kind, name)),
+        };
+        let p1 = prompt(vec![
+            named("preset", "① 프레임", "frame v1"),
+            item("world_info", "lore A"),
+            item("character", "세라"),
+            item("chat", "안녕"),
+        ]);
+        let p2 = prompt(vec![
+            named("preset", "① 프레임", "frame v2"),
+            item("world_info", "lore B"),
+            item("character", "세라"),
+            item("chat", "다른 말"),
+        ]);
+        let diff = diff_prefix_parts(&fixed_prefix_part_hashes(&p1), &fixed_prefix_part_hashes(&p2));
+        assert_eq!(diff, vec!["preset:① 프레임".to_string(), "world_info".to_string()]);
     }
 }
 

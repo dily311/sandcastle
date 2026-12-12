@@ -38,6 +38,7 @@ async fn get_conversation_reads_count_flag_and_survives_deleted_character() {
     let created = conv::create_conversation(
         &pool,
         ConversationInput {
+            host_conversation_id: None,
             title: "t".into(),
             character_id: "c1".into(),
             persona_id: "default".into(),
@@ -140,7 +141,6 @@ async fn conversation_world_info_comes_from_conversation_character_and_persona()
             WorldInfoEntryInput {
                 comment: String::new(),
                 category: String::new(),
-                cast_name: String::new(),
                 id: None,
                 book_id: b.id.clone(),
                 keys: vec![],
@@ -160,6 +160,7 @@ async fn conversation_world_info_comes_from_conversation_character_and_persona()
     let c = conv::create_conversation(
         &pool,
         ConversationInput {
+            host_conversation_id: None,
             title: "t".into(),
             character_id: "c1".into(),
             persona_id: "default".into(),

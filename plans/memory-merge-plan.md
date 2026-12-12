@@ -85,7 +85,7 @@ flowchart TD
   - 조각 하나가 행 하나. `rollup`은 "이 조각 직전까지(최근 3개 조각 제외)의 줄거리". 롤업을 조각마다 두면 뒤쪽이 무효가 돼도 앞 조각의 롤업이 그대로 맞다.
   - `UNSYNCED_TABLES`에 추가 (기억 그래프 테이블과 같은 정책).
   - 대화 휴지통 스냅샷: FK `ON DELETE CASCADE`로 같이 지운다 (기억 그래프 테이블처럼 백업 포함·동기화 제외).
-- `MemoryGraphSetting`: `summary_every`(10), `keep_raw_messages`(20), `recall_quotes`(`important`).
+- `MemoryGraphSetting`: `summary_every`(10), `recall_quotes`(`important`). (`keep_raw_messages`는 M49-16에서 삭제: 요약된 원문은 모두 대화 기록에서 뺀다)
 - 프롬프트: `AppPrompts`에 `memory_graph_summarize`(로컬 모드 요약 전용), 추출 프롬프트에 요약·롤업·인용 지시 추가.
 
 ### P3. 요약 엔진 (`memory_graph/summarize.rs`)

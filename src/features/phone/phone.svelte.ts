@@ -4,12 +4,14 @@
 //   대화 meta.phone = { owner: {kind, id}, contact: {kind, id} }
 import { get } from "svelte/store";
 import { parseTransfer } from "./extras";
+import { callMeta, type CallTimes } from "./callHistory";
+import { incoming } from "./incoming.svelte";
 import { arrivedAt, isHiddenReply } from "./life";
 import { _ } from "svelte-i18n";
 import { lastAt } from "$features/character/library.svelte";
 import { gradientCss, gradientOf } from "$shared/ui/backgrounds";
 import { fileSrc } from "$shared/ipc/file";
-import { splitHtmlBlocks } from "$shared/html/blocks";
+import { splitHtmlBlocks, splitSafeHtml } from "$shared/html/blocks";
 import type { Message_Serialize as Message, PhoneContact } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
 import { onEvent } from "$shared/ipc/events";
@@ -81,6 +83,10 @@ function loadPrefs(): Prefs {
 }
 
 /** 페르소나나 캐릭터 하나의 표시 정보 */
+/** 다인봇 태그가 붙은 캐릭터인지 (세계관 설정용이라 연락처에 표시하지 않음) */
+export const isMultiBotChar = (c: { tags: string[] } | null | undefined): boolean =>
+	!!c?.tags.some((t) => t.trim().includes("다인봇") || /^(multi[- ]?char|group)$/i.test(t.trim())); // i18n-ignore: 사용자 캐릭터 카드 태그 매칭
+
 export function lookup(w: Who | null | undefined) {
 	if (!w) return undefined;
 	const x = w.kind === "persona" ? library.persona(w.id) : library.character(w.id);
@@ -105,14 +111,28 @@ export interface Preview {
 /** 말풍선 한 줄: 글 / 캐릭터 에셋(<cg>, text는 키) / HTML 코드 블록 / 그린 사진(text는 파일 경로) */
 /** transfer: 송금 카드(5-K-2, text = JSON {amount, memo}) */
 /** sticker: 이모티콘(5-K-3, text = "팩/이름") */
-export type BubbleLine = { kind: "text" | "image" | "html" | "photo" | "transfer" | "sticker"; text: string };
+/** invite: AI가 채팅방에 사람을 부름 (text = 부른 이름, `<invite>이름</invite>`) */
+export type BubbleLine = {
+	kind: "text" | "image" | "html" | "photo" | "transfer" | "sticker" | "invite";
+	text: string;
+	/** html: false면 코드 블록 밖 HTML이라 글쓴이의 JS 없이 / text: true면 줄 안의 태그를 걸러서 그림 (HTML 플러그인) */
+	scripts?: false;
+	rich?: true;
+};
 
-export function bubbles(content: string): BubbleLine[] {
+/** `html`: HTML 플러그인이 켜졌으면 코드 블록 밖 HTML도 그린다 (일반 대화의 safeHtml과 같은 규칙) */
+export function bubbles(content: string, html = false): BubbleLine[] {
 	// ```html``` 블록은 말풍선으로 쪼개지 않고 통째로 하나 (HtmlView로 그림)
-	return splitHtmlBlocks(content).flatMap<BubbleLine>((part) => (part.kind === "html" ? [{ kind: "html", text: part.code }] : textBubbles(part.text)));
+	return splitHtmlBlocks(content).flatMap<BubbleLine>((part) => {
+		if (part.kind === "html") return [{ kind: "html", text: part.code }];
+		if (!html) return textBubbles(part.text, false);
+		return splitSafeHtml(part.text).flatMap<BubbleLine>((p) => (p.kind === "html" ? [{ kind: "html", text: p.code, scripts: false }] : textBubbles(p.text, true)));
+	});
 }
 
-function textBubbles(content: string): BubbleLine[] {
+const INLINE_TAG = /<\/?[a-z][\w-]*\b[^>]*>/i;
+
+function textBubbles(content: string, html: boolean): BubbleLine[] {
 	return content
 		.split(/\n+/)
 		.map((l) => l.trim())
@@ -123,11 +143,15 @@ function textBubbles(content: string): BubbleLine[] {
 			// title="뜻"이 붙을 수 있음 (5-L-1)
 			const st = /^<sticker(?:\s+title="[^"]*")?>\s*([^<]+?)\s*<\/sticker>$/i.exec(l);
 			if (st) return { kind: "sticker" as const, text: st[1] };
+			const inv = /^<invite>\s*([^<]+?)\s*<\/invite>$/i.exec(l);
+			if (inv) return { kind: "invite" as const, text: inv[1] };
 			// 사용자 삽화 (5-O-4): 한 줄짜리는 사진 말풍선으로
 			const il = /^<illust>\s*([^<]+?)\s*<\/illust>$/i.exec(l);
 			if (il) return { kind: "photo" as const, text: il[1] };
 			const m = /^<cg>\s*([^<]+?)\s*<\/cg>$/i.exec(l);
-			return m ? { kind: "image" as const, text: m[1] } : { kind: "text" as const, text: l.replace(/<\/?cg>/gi, "") };
+			if (m) return { kind: "image" as const, text: m[1] };
+			const text = l.replace(/<\/?cg>/gi, "");
+			return html && INLINE_TAG.test(text) ? { kind: "text" as const, text, rich: true as const } : { kind: "text" as const, text };
 		});
 }
 
@@ -199,7 +223,7 @@ class PhoneState {
 			await library.refresh(convId).catch(() => {});
 			const conv = library.conversation(convId);
 			if (conv?.mode === "phone") {
-				await this.loadPreviews();
+				await this.loadPreviews([conv]);
 			}
 		});
 	}
@@ -215,7 +239,9 @@ class PhoneState {
 			this.prefs.owner = id ? { kind: "persona", id } : null;
 			this.save();
 		}
-		await Promise.all([this.loadContacts(), this.loadPreviews()]);
+		await this.loadContacts();
+		// 목록은 대화 정보만으로 바로 그릴 수 있다. 미리보기 메시지를 모두 읽을 때까지 진입을 막지 않는다.
+		void this.loadPreviews();
 	}
 
 	get owner() {
@@ -232,6 +258,14 @@ class PhoneState {
 		this.prefs.wallpapers[ownerKey(this.prefs.owner)] = id;
 		this.save();
 	}
+	/** 대화방 폰의 배경화면 (M48-7): 대화방마다, 이 기기에만 */
+	roomWallpaper(hostId: string) {
+		return this.prefs.wallpapers[`room:${hostId}`] ?? "sea";
+	}
+	setRoomWallpaper(hostId: string, id: string) {
+		this.prefs.wallpapers[`room:${hostId}`] = id;
+		this.save();
+	}
 	setDisplay(d: Prefs["display"]) {
 		this.prefs.display = d;
 		this.save();
@@ -245,7 +279,8 @@ class PhoneState {
 	/** 이 대화의 상대 (연락처) */
 	contactOf(c: Conversation): Who | null {
 		const m = phoneMeta(c);
-		if (m) return m.contact;
+		// 단체 채팅방(M68)은 한 사람이 아님 — `roomLook`으로 본다
+		if (m) return (m.contact.kind as string) === "group" ? null : m.contact;
 		return c.characterId ? { kind: "character", id: c.characterId } : null;
 	}
 
@@ -255,19 +290,32 @@ class PhoneState {
 		if (!o) return [];
 		return library.conversations
 			.filter((c) => {
-				if (c.mode !== "phone") return false;
+				// 대화방 폰(host_conversation_id)은 그 대화방의 폰 탭에서 본다
+				if (c.mode !== "phone" || c.hostConversationId) return false;
 				const m = phoneMeta(c);
 				const mine =
 					o.kind === "character"
 						? m?.owner.kind === "character" && m.owner.id === o.id
-						: !m && (c.personaId === o.id || (!c.personaId && library.convPersonaId(c) === o.id));
-				return mine && !!lookup(this.contactOf(c));
+						: m
+							? m.owner.kind === "persona" && m.owner.id === o.id && (m.contact.kind as string) === "group"
+							: c.personaId === o.id || (!c.personaId && library.convPersonaId(c) === o.id);
+				// 상대가 없는 대화(캐릭터·페르소나가 지워짐)도 보인다 — "알 수 없음"으로 대화만 (M52-5)
+				return mine;
 			})
 			// 즐겨찾기(5-J-6) 먼저, 그다음 최근 순
 			.sort((a, b) => favorite(b) - favorite(a) || (this.previews[b.id]?.at ?? lastAt(b)) - (this.previews[a.id]?.at ?? lastAt(a)));
 	}
+	/** 페르소나 폰 주인의 대화방 폰 대화 (대화방 기록, 폰 개편 5단계): 그 페르소나의 방과 페르소나를 저장하지 않은 예전 방
+	 *  (쓰는 사람을 따르므로 어느 폰 주인에게나 보인다). 최근 순 */
+	get hostedChats(): Conversation[] {
+		const o = this.prefs.owner;
+		if (o?.kind !== "persona") return [];
+		return library.conversations
+			.filter((c) => c.mode === "phone" && !!c.hostConversationId && !!library.conversation(c.hostConversationId) && (!c.personaId || c.personaId === o.id))
+			.sort((a, b) => (this.previews[b.id]?.at ?? lastAt(b)) - (this.previews[a.id]?.at ?? lastAt(a)));
+	}
 	get unread() {
-		return this.chats.reduce((n, c) => n + (this.previews[c.id]?.unread ?? 0), 0);
+		return [...this.chats, ...this.hostedChats].reduce((n, c) => n + (this.previews[c.id]?.unread ?? 0), 0);
 	}
 
 	// ---- 연락처 ----
@@ -365,12 +413,19 @@ class PhoneState {
 		return conv;
 	}
 
-	async loadPreviews() {
-		const chats = this.chats;
-		const entries = await Promise.all(
-			chats.map(async (c) => [c.id, await call(commands.getMessages(c.id, 30, null), { ...src, silent: true }).catch(() => [] as Message[])] as const),
+	async loadPreviews(only?: Conversation[]) {
+		const chats = only ?? [...this.chats, ...this.hostedChats];
+		await Promise.all(
+			chats.map(async (c) => {
+				const msgs = await call(commands.getMessages(c.id, 30, null), { ...src, silent: true }).catch(() => [] as Message[]);
+				// 느린 대화 하나가 남아 있어도 먼저 끝난 방의 미리보기와 목록은 바로 갱신한다.
+				this.setPreview(c.id, msgs);
+			}),
 		);
-		for (const [id, msgs] of entries) this.setPreview(id, msgs);
+	}
+	previewText(convId: string) {
+		if (incoming.ringing?.conversationId === convId || incoming.accepted?.conversationId === convId) return get(_)("phoneCall.incoming");
+		return this.previews[convId]?.text;
 	}
 	setPreview(convId: string, all: Message[]) {
 		// 늦게 오는 답·읽씹은 보일 때까지 목록에도 없다 (5-A-5)
@@ -382,12 +437,14 @@ class PhoneState {
 			return;
 		}
 		const read = this.prefs.lastRead[convId] ?? 0;
-		const lastLine = bubbles(last.content).at(-1);
+		const call = callMeta(last);
+		const timing = call?.voiceCallId ? (library.conversation(convId)?.meta as { phoneCalls?: Record<string, CallTimes> } | null)?.phoneCalls?.[call.voiceCallId] : undefined;
+		const lastLine = call ? undefined : bubbles(last.content).at(-1);
 		this.previews[convId] = {
-			text: lastLine ? (lastLine.kind === "image" ? get(_)("phoneStore.photoPreview") : lastLine.kind === "transfer" ? get(_)("phoneUi.transferPreview") : lastLine.kind === "sticker" ? get(_)("phoneUi.stickerPreview") : lastLine.text) : "",
-			at: arrivedAt(last),
+			text: call ? get(_)(call.callInvite && !timing ? "phoneCall.missed" : "phoneCall.ended") : lastLine ? (lastLine.kind === "image" ? get(_)("phoneStore.photoPreview") : lastLine.kind === "transfer" ? get(_)("phoneUi.transferPreview") : lastLine.kind === "sticker" ? get(_)("phoneUi.stickerPreview") : lastLine.kind === "invite" ? get(_)("phoneUi.invitedLine", { values: { name: lastLine.text } }) : lastLine.text) : "",
+			at: timing?.endedAt ?? arrivedAt(last),
 			role: last.role,
-			unread: msgs.filter((m) => m.role === "assistant" && arrivedAt(m) > read).reduce((n, m) => n + Math.max(1, bubbles(m.content).length), 0),
+			unread: msgs.filter((m) => m.role === "assistant" && !callMeta(m) && arrivedAt(m) > read).reduce((n, m) => n + Math.max(1, bubbles(m.content).length), 0),
 		};
 	}
 	markRead(convId: string) {

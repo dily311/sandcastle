@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
+	import { HelpTip } from "$shared/ui";
 	// 컨텍스트 사용량 막대: 시스템(규칙·캐릭터·월드인포·노트) / 대화 기록 / 응답 몫 / 남은 칸 + 예상 비용·캐싱 상태
 	import type { ContextUsage, ModelPriceInfo } from "$ipc/bindings";
 	import { evaluateContextCache, summarizeCacheTurns } from "./contextCache";
@@ -15,7 +16,8 @@
 		draftTokens = 0,
 		onopenhit,
 		onopennode,
-	}: {
+		onopenmemory,
+		}: {
 		usage: ContextUsage | null;
 		basis?: "current" | "last";
 		model?: string | null;
@@ -29,8 +31,12 @@
 		onopenhit?: (conversationId: string, messageId: string) => void;
 		/** 회상한 기억 그래프 노드로 점프 (5-P-10) */
 		onopennode?: (nodeId: string) => void;
+		/** 메모리 탭 열기 (요약 안 된 대화가 빠졌을 때 요약하러 가기, M79) */
+		onopenmemory?: () => void;
 	} = $props();
-
+	const hasSystemParts = $derived(
+		Boolean(usage?.system && (usage.systemParts.worldInfo || usage.systemParts.plugins)),
+	);
 	const n = (v: number) => v.toLocaleString();
 	function fmtUsd(v: number): string {
 		if (v <= 0) return "$0";
@@ -56,6 +62,17 @@
 	const pct = (v: number) => (usage && usage.limit ? `${Math.min(100, (v / usage.limit) * 100)}%` : "0%");
 	const total = $derived(usage?.used != null ? usage.used + usage.reserved : 0);
 	const ratio = $derived(usage && usage.limit ? total / usage.limit : 0);
+	// 늘 떠 있지 않아도 되는 안내는 ? 툴팁 하나로 (M48-5): 회상 건너뜀 이유, 한도 가까움
+	const quietNotes = $derived.by(() => {
+		const out: string[] = [];
+		const skipped = (r: { status: string; reason?: string | null } | null | undefined, key: string) => {
+			if (r && r.status !== "used") out.push($_(key, { values: { reason: RECALL_REASON[r.reason ?? ""] ?? r.reason ?? "" } }));
+		};
+		skipped(usage?.memoryGraphRecall, "contextMeter.memoryGraphSkipped");
+		skipped(usage?.memoryRecall, "contextMeter.memorySkipped");
+		if (usage && !(usage.limit && ratio > 1) && ratio >= 0.8) out.push($_("contextMeter.nearLimitNote"));
+		return out;
+	});
 	const tone = $derived(ratio >= 0.95 ? "danger" : ratio >= 0.8 ? "warn" : "ok");
 
 	const inputTokens = $derived(usage?.used != null ? usage.used + Math.max(0, draftTokens) : 0);
@@ -147,12 +164,30 @@
 			<b class={tone}>{n(total)}</b><span>/ {usage.limit ? $_("contextMeter.tokensUnit", { values: { count: n(usage.limit) } }) : $_("contextMeter.unlimited")}</span><em>{Math.round(ratio * 100)}%</em>
 		</div>
 		<div class="bar" role="img" aria-label={$_("contextMeter.barAria", { values: { system: usage.system, history: usage.history, reserved: usage.reserved, limit: usage.limit } })}>
-			<i class="system" style:width={pct(usage.system)}></i>
+			{#if hasSystemParts}
+				{#if usage.systemParts.base}<i class="part-base" style:width={pct(usage.systemParts.base)}></i>{/if}
+				{#if usage.systemParts.worldInfo}<i class="part-world" style:width={pct(usage.systemParts.worldInfo)}></i>{/if}
+				{#if usage.systemParts.plugins}<i class="part-plugins" style:width={pct(usage.systemParts.plugins)}></i>{/if}
+			{:else}
+				<i class="system" style:width={pct(usage.system)}></i>
+			{/if}
 			<i class="history" style:width={pct(usage.history)}></i>
 			<i class="reserved" style:width={pct(usage.reserved)}></i>
 		</div>
 		<ul class="legend">
-			<li><span class="dot system"></span>{$_("contextMeter.legendSystem", { values: { count: n(usage.system) } })}</li>
+			{#if hasSystemParts}
+				{#if usage.systemParts.base}
+					<li><span class="dot part-base"></span>{$_("contextMeter.partBase", { values: { count: n(usage.systemParts.base) } })}</li>
+				{/if}
+				{#if usage.systemParts.worldInfo}
+					<li><span class="dot part-world"></span>{$_("contextMeter.partWorldInfo", { values: { count: n(usage.systemParts.worldInfo) } })}</li>
+				{/if}
+				{#if usage.systemParts.plugins}
+					<li><span class="dot part-plugins"></span>{$_("contextMeter.partPlugins", { values: { count: n(usage.systemParts.plugins) } })}</li>
+				{/if}
+			{:else}
+				<li><span class="dot system"></span>{$_("contextMeter.legendSystem", { values: { count: n(usage.system) } })}</li>
+			{/if}
 			<li><span class="dot history"></span>{$_("contextMeter.legendHistory", { values: { count: n(usage.history) } })} <small>{$_("contextMeter.legendMsgs", { values: { count: usage.historyCount } })}</small></li>
 			{#if usage.reserved}<li><span class="dot reserved"></span>{$_("contextMeter.legendReserved", { values: { count: n(usage.reserved) } })}</li>{/if}
 		</ul>
@@ -167,8 +202,15 @@
 			<!-- 고급 기억: 요약돼 history에서 뺀 원문 (plans/memory-merge-plan.md P4) -->
 			<p class="faint small plugins">{$_("contextMeter.storyLine", { values: { tokens: n(usage.memorySummary.tokens) } })} <small>{$_("contextMeter.storyExcluded", { values: { count: usage.memorySummary.excluded } })}</small></p>
 		{/if}
+		{#if usage.unsummarizedDropped > 0}
+		<!-- 요약이 켜졌는데 예산 때문에 요약 안 된 대화가 빠짐: 원문도 요약도 들어가지 않는다 (M79) -->
+		<p class="small plugins warn">
+			{$_("contextMeter.unsummarizedDropped", { values: { count: usage.unsummarizedDropped } })}
+			{#if onopenmemory}<button type="button" class="hit" onclick={() => onopenmemory()}>{$_("contextMeter.unsummarizedOpen")}</button>{/if}
+		</p>
+		{/if}
 		{#if usage.memoryGraphRecall}
-			<!-- 기억 그래프 동적 회상 (5-P-3) -->
+		<!-- 기억 그래프 동적 회상 (5-P-3) -->
 			{#if usage.memoryGraphRecall.status === "used"}
 				<p class="faint small plugins">
 					{$_("contextMeter.memoryGraphRecalledLabel")}
@@ -193,8 +235,6 @@
 					{/each}
 					<small>({basis === "last" ? $_("contextMeter.inChat") : $_("contextMeter.lastReply")} · {$_("contextMeter.totalTokens", { values: { count: n(usage.memoryGraphRecall.tokens) } })})</small>
 				</p>
-			{:else}
-				<p class="faint small plugins">{$_("contextMeter.memoryGraphSkipped", { values: { reason: RECALL_REASON[usage.memoryGraphRecall.reason ?? ""] ?? usage.memoryGraphRecall.reason ?? "" } })}{#if basis === "current"} <small>({$_("contextMeter.lastReply")})</small>{/if}</p>
 			{/if}
 		{/if}
 		{#if usage.memoryRecall}
@@ -211,17 +251,13 @@
 					{/each}
 					<small>({basis === "last" ? $_("contextMeter.inChat") : $_("contextMeter.lastReply")} · {$_("contextMeter.totalTokens", { values: { count: n(usage.memoryRecall.tokens) } })})</small>
 				</p>
-			{:else}
-				<p class="faint small plugins">{$_("contextMeter.memorySkipped", { values: { reason: RECALL_REASON[usage.memoryRecall.reason ?? ""] ?? usage.memoryRecall.reason ?? "" } })}{#if basis === "current"} <small>({$_("contextMeter.lastReply")})</small>{/if}</p>
 			{/if}
 		{/if}
 		{#if usage.limit && ratio > 1}
 			<p class="note">{$_("contextMeter.overLimitNote")}</p>
-		{:else if ratio >= 0.8}
-			<p class="note">{$_("contextMeter.nearLimitNote")}</p>
 		{/if}
 	{/if}
-	<p class="faint small">{basis === "last" ? $_("contextMeter.basisLast") : $_("contextMeter.basisCurrent")}{usage?.presetName ? $_("contextMeter.presetSuffix", { values: { name: usage.presetName } }) : ""}</p>
+	<p class="faint small basis">{basis === "last" ? $_("contextMeter.basisLast") : $_("contextMeter.basisCurrent")}{usage?.presetName ? $_("contextMeter.presetSuffix", { values: { name: usage.presetName } }) : ""}{#if quietNotes.length}<HelpTip text={quietNotes.join(" · ")} />{/if}</p>
 	{#if usage}
 		<div class="cost" aria-label={$_("contextMeter.costAria")}>
 			<div class="cost-head">
@@ -356,6 +392,21 @@
 	.system {
 		background: color-mix(in oklab, var(--accent) 55%, var(--text-faint));
 	}
+	.part-base {
+		background: color-mix(in oklab, var(--accent) 55%, var(--text-faint));
+	}
+	.part-world {
+		background: var(--info, #3b82f6);
+	}
+	.part-plugins {
+		background: var(--warning, #c98a1b);
+	}
+	.history {
+		background: var(--accent);
+	}
+	.reserved {
+		background: repeating-linear-gradient(135deg, var(--border-strong) 0 3px, transparent 3px 6px);
+	}
 	.history {
 		background: var(--accent);
 	}
@@ -381,6 +432,24 @@
 		width: 8px;
 		height: 8px;
 		border-radius: 2px;
+	}
+	.dot.system {
+		background: color-mix(in oklab, var(--accent) 55%, var(--text-faint));
+	}
+	.dot.part-base {
+		background: color-mix(in oklab, var(--accent) 65%, var(--text-faint));
+	}
+	.dot.part-world {
+		background: var(--info);
+	}
+	.dot.part-plugins {
+		background: var(--warning);
+	}
+	.dot.history {
+		background: var(--accent);
+	}
+	.dot.reserved {
+		background: repeating-linear-gradient(135deg, var(--border-strong) 0 3px, transparent 3px 6px);
 	}
 	.note {
 		margin: 0;

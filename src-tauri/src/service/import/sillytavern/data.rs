@@ -22,7 +22,7 @@ use crate::{
     error::{AppError, Result},
 };
 
-/// zip 상한. zip 전체는 10GB까지 받되, 실제로 푸는 것은 가져올 파일뿐이다
+/// zip 상한. zip 전체는 100GB까지 받되, 실제로 푸는 것은 가져올 파일뿐이다
 /// (배경·사용자 그림·확장 프로그램처럼 큰 것은 풀지 않음)
 #[derive(Debug, Clone, Copy)]
 pub struct ZipLimits {
@@ -40,10 +40,10 @@ pub struct ZipLimits {
 
 const GB: u64 = 1024 * 1024 * 1024;
 pub const ZIP_LIMITS: ZipLimits = ZipLimits {
-    zip_bytes: 10 * GB,
+    zip_bytes: 100 * GB,
     entries: 500_000,
     file_bytes: super::MAX_FILE_BYTES,
-    total_bytes: 10 * GB,
+    total_bytes: 100 * GB,
     ratio: 200,
 };
 
@@ -172,11 +172,14 @@ pub async fn import_data_zip_with_progress(
     zip_path: &Path,
     progress: std::sync::Arc<dyn Fn(StProgress) + Send + Sync>,
 ) -> Result<SillyTavernDataImport> {
-    let tmp = std::env::temp_dir().join(format!("sandcastle-st-{}", uuid::Uuid::new_v4()));
+    // 앱 폴더 안 임시 폴더에 푼다: 가져온 이미지가 옮겨 갈 앱 폴더와 같은 디스크라 공간 계산이 한 번으로 끝나고,
+    // Android에서 OS가 캐시 폴더를 비우는 일에도 휘말리지 않는다
+    let tmp = app_data_dir.join("tmp").join(format!("st-import-{}", uuid::Uuid::new_v4()));
     let (zip, out, extract_cb) = (zip_path.to_path_buf(), tmp.clone(), progress.clone());
-    let unzipped = tokio::task::spawn_blocking(move || extract_zip_with_progress(&zip, &out, ZIP_LIMITS, extract_cb.as_ref()))
-        .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
+    let unzipped =
+        tokio::task::spawn_blocking(move || extract_zip_checked(&zip, &out, ZIP_LIMITS, extract_cb.as_ref(), &|dir: &Path| fs4::available_space(dir)))
+            .await
+            .map_err(|e| AppError::internal(e.to_string()))?;
     let result = match unzipped {
         Ok(skipped) => import_data_dir_with_progress(db, app_data_dir, &tmp, progress.as_ref()).await.map(|mut r| {
             r.warnings.splice(0..0, skipped);
@@ -195,6 +198,71 @@ pub fn extract_zip(zip_path: &Path, out: &Path, limits: ZipLimits) -> Result<Vec
 }
 
 pub fn extract_zip_with_progress(zip_path: &Path, out: &Path, limits: ZipLimits, progress: &(dyn Fn(StProgress) + Send + Sync)) -> Result<Vec<String>> {
+    extract_zip_checked(zip_path, out, limits, progress, &|_: &Path| Ok(u64::MAX))
+}
+
+/// 공간 여유분: 가져오는 중 DB·썸네일도 조금 늘어나므로 딱 맞게 잡지 않는다
+const SPACE_MARGIN: u64 = 256 * 1024 * 1024;
+
+/// 가져오기에 필요한 디스크 공간: 임시 폴더에 한 벌 + 앱 폴더로 옮겨 갈 한 벌 + 여유분
+pub fn required_space(planned: u64) -> u64 {
+    planned.saturating_mul(2).saturating_add(SPACE_MARGIN)
+}
+
+/// 남은 공간이 모자라면 풀기 전에 멈춘다 (중간에 디스크가 꽉 차 다른 앱까지 망가지지 않게)
+pub fn check_free_space(planned: u64, free: u64) -> Result<()> {
+    let need = required_space(planned);
+    if free < need {
+        let gb = |b: u64| format!("{:.1}", b as f64 / GB as f64);
+        return Err(AppError::validation(
+            format!("디스크 공간이 모자랍니다 (필요 {}GB, 남은 공간 {}GB)", gb(need), gb(free)),
+            None,
+        ));
+    }
+    Ok(())
+}
+
+/// 이 항목을 풀지 정한다. 풀지 않으면 `Err(경고 또는 None)`
+fn plan_entry(f: &zip::read::ZipFile<'_, impl Read>, limits: &ZipLimits) -> std::result::Result<(PathBuf, String), Option<String>> {
+    let Some(rel) = f.enclosed_name() else { return Err(None) };
+    if f.is_dir() || !wanted(&rel) {
+        return Err(None);
+    }
+    let name = rel.to_string_lossy().replace('\\', "/");
+    if f.size() > limits.file_bytes {
+        return Err(Some(format!("{name}: {}MB가 넘어 건너뜀", limits.file_bytes / 1024 / 1024)));
+    }
+    if f.size() > 1024 * 1024 && f.size() / f.compressed_size().max(1) > limits.ratio {
+        return Err(Some(format!("{name}: 압축 비율이 비정상이라 건너뜀")));
+    }
+    Ok((rel, name))
+}
+
+/// 풀기 전에 목록만 훑어 실제로 풀 파일 크기의 합을 구한다 (압축은 풀지 않음)
+fn planned_bytes<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, limits: &ZipLimits) -> Result<u64> {
+    let mut sum = 0u64;
+    for i in 0..zip.len() {
+        let f = zip.by_index_raw(i).map_err(|e| AppError::io(e.to_string()))?;
+        if plan_entry(&f, limits).is_ok() {
+            sum = sum.saturating_add(f.size());
+        }
+    }
+    Ok(sum)
+}
+
+/// 공간 확인은 아직 없는 `out` 대신 가장 가까운 있는 상위 폴더에서 한다
+fn existing_ancestor(p: &Path) -> &Path {
+    p.ancestors().find(|a| a.exists()).unwrap_or(p)
+}
+
+pub fn extract_zip_checked(
+    zip_path: &Path,
+    out: &Path,
+    limits: ZipLimits,
+    progress: &(dyn Fn(StProgress) + Send + Sync),
+    // 남은 디스크 공간을 알려 주는 함수 (시험에서는 가짜 값을 넣는다)
+    free_space: &dyn Fn(&Path) -> std::io::Result<u64>,
+) -> Result<Vec<String>> {
     let throttle = StProgressThrottle::new(progress);
     throttle.emit(StProgress::step("import", "preparing"));
     let size = std::fs::metadata(zip_path)
@@ -212,6 +280,17 @@ pub fn extract_zip_with_progress(zip_path: &Path, out: &Path, limits: ZipLimits,
     if entry_total > limits.entries {
         return Err(AppError::validation(format!("ZIP에 항목이 너무 많습니다 ({}개까지)", limits.entries), None));
     }
+    let planned = planned_bytes(&mut zip, &limits)?;
+    if planned > limits.total_bytes {
+        return Err(AppError::validation(
+            format!("가져올 파일만 풀어도 {}GB가 넘습니다", limits.total_bytes / GB),
+            None,
+        ));
+    }
+    // 공간을 못 읽으면(드문 파일 시스템) 막지 않고 진행한다 — 쓰다가 모자라면 disk_error로 멈춘다
+    if let Ok(free) = free_space(existing_ancestor(out)) {
+        check_free_space(planned, free)?;
+    }
     if entry_total > 0 {
         throttle.emit(StProgress::counted("import", "extracting", 0, entry_total as u32));
     }
@@ -221,25 +300,14 @@ pub fn extract_zip_with_progress(zip_path: &Path, out: &Path, limits: ZipLimits,
         let f = zip.by_index(i).map_err(|e| AppError::io(e.to_string()))?;
         let cur = (i + 1) as u32;
         let tot = entry_total as u32;
-        let Some(rel) = f.enclosed_name() else {
-            throttle.emit(StProgress::counted("import", "extracting", cur, tot));
-            continue;
+        let (rel, name) = match plan_entry(&f, &limits) {
+            Ok(v) => v,
+            Err(warning) => {
+                skipped.extend(warning);
+                throttle.emit(StProgress::counted("import", "extracting", cur, tot));
+                continue;
+            }
         };
-        if f.is_dir() || !wanted(&rel) {
-            throttle.emit(StProgress::counted("import", "extracting", cur, tot));
-            continue;
-        }
-        let name = rel.to_string_lossy().replace('\\', "/");
-        if f.size() > limits.file_bytes {
-            skipped.push(format!("{name}: {}MB가 넘어 건너뜀", limits.file_bytes / 1024 / 1024));
-            throttle.emit(StProgress::counted("import", "extracting", cur, tot));
-            continue;
-        }
-        if f.size() > 1024 * 1024 && f.size() / f.compressed_size().max(1) > limits.ratio {
-            skipped.push(format!("{name}: 압축 비율이 비정상이라 건너뜀"));
-            throttle.emit(StProgress::counted("import", "extracting", cur, tot));
-            continue;
-        }
         if total + f.size() > limits.total_bytes {
             return Err(AppError::validation(
                 format!("가져올 파일만 풀어도 {}GB가 넘습니다", limits.total_bytes / GB),

@@ -111,16 +111,68 @@ a:hover {
 	background-color: color-mix(in oklab, var(--accent) 38%, transparent);
 	color: inherit;
 }
+/* 형광펜 색 (북마크를 눌러 고름). 견본 점도 같은 변수를 쓴다 */
+:root {
+	--mark-yellow: #f5d90a;
+	--mark-green: #46c26b;
+	--mark-blue: #3e9bf0;
+	--mark-pink: #f06ba8;
+	--mark-purple: #9b7cf0;
+}
+::highlight(bookmark-yellow) {
+	background-color: color-mix(in oklab, var(--mark-yellow) 45%, transparent);
+	color: inherit;
+}
+::highlight(bookmark-green) {
+	background-color: color-mix(in oklab, var(--mark-green) 38%, transparent);
+	color: inherit;
+}
+::highlight(bookmark-blue) {
+	background-color: color-mix(in oklab, var(--mark-blue) 38%, transparent);
+	color: inherit;
+}
+::highlight(bookmark-pink) {
+	background-color: color-mix(in oklab, var(--mark-pink) 38%, transparent);
+	color: inherit;
+}
+::highlight(bookmark-purple) {
+	background-color: color-mix(in oklab, var(--mark-purple) 38%, transparent);
+	color: inherit;
+}
 
-/* 다크모드에서 이미지 밝기 낮추기 */
-@media (prefers-color-scheme: dark) {
-  .cg img {
-    filter: brightness(0.85);
-    transition: filter 0.2s ease;
-  }
-  .cg img:hover {
+/* 각주 (M56, shared/html/footnotes.ts): 본문의 위첨자 번호와 메시지 끝 목록 */
+.fn-ref {
+	margin-inline: 1px;
+	padding: 0 3px;
+	border-radius: var(--radius-xs);
+	background: color-mix(in oklab, var(--accent) 14%, transparent);
+	color: var(--accent);
+	font-size: 0.72em;
+	font-weight: 600;
+	cursor: help;
+}
+ol.footnotes {
+	margin: var(--space-3) 0 0;
+	padding: var(--space-2) 0 0 1.6em;
+	border-top: 1px solid var(--border);
+	color: var(--text-muted);
+	font-size: var(--text-sm);
+}
+ol.footnotes li::marker {
+	color: var(--accent);
+	font-weight: 600;
+}
+ol.footnotes li > p {
+	margin: 0;
+}
+
+/* 다크 테마에서 이미지 밝기 낮추기 — OS 설정이 아니라 앱 테마를 따름 (M97-3) */
+:root[data-theme="dark"] .cg img {
+	filter: brightness(0.85);
+	transition: filter 0.2s ease;
+}
+:root[data-theme="dark"] .cg img:hover {
 	filter: brightness(1);
-  }
 }
 
 /* 부팅 스피너 (index.html). 인라인 <style>을 두면 Tauri가 CSP style-src에 해시를 넣어 'unsafe-inline'이 무시되고,
@@ -129,4 +181,36 @@ a:hover {
 	to {
 		transform: rotate(360deg);
 	}
+}
+
+/* 가로로 넘치는 줄의 가려진 쪽 끝 흐림 (overflowFade.ts, M96-1) */
+[data-more="right"] {
+	mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+}
+[data-more="left"] {
+	mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+}
+[data-more="both"] {
+	mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+}
+.sc-more-edge {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 18px;
+	align-self: stretch;
+	padding: 0;
+	border: none;
+	background: transparent;
+	color: var(--text-muted);
+	cursor: pointer;
+}
+.sc-more-edge[hidden] {
+	display: none;
+}
+.sc-more-edge:hover {
+	color: var(--text);
+}
+.mobile .sc-more-edge {
+	width: 28px;
 }

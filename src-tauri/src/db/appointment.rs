@@ -16,6 +16,13 @@ pub async fn get_all_appointments(db: &SqlitePool, character_id: &str, persona_i
         .await
 }
 
+/// 폰 주인의 모든 약속 (시각 순, 일정 앱 M57): 페르소나 폰은 그 페르소나의 약속, 캐릭터 폰은 그 캐릭터의 약속
+pub async fn get_owner_appointments(db: &SqlitePool, owner_kind: &str, owner_id: &str) -> Result<Vec<Appointment>, Error> {
+    let column = if owner_kind == "character" { "character_id" } else { "persona_id" };
+    let sql = format!("SELECT {COLUMNS} FROM appointments WHERE {column} = ? ORDER BY at, rowid");
+    sqlx::query_as::<_, Appointment>(sqlx::AssertSqlSafe(sql)).bind(owner_id).fetch_all(db).await
+}
+
 pub async fn get_appointment(db: &SqlitePool, id: &str) -> Result<Appointment, Error> {
     let sql = format!("SELECT {COLUMNS} FROM appointments WHERE id = ?");
     sqlx::query_as::<_, Appointment>(sqlx::AssertSqlSafe(sql)).bind(id).fetch_one(db).await

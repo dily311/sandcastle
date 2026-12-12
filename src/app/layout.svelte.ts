@@ -10,6 +10,8 @@ export const SIDEBAR_MIN = 180;
 export const SIDEBAR_MAX = 480;
 const SIDEBAR_DEFAULT = 220;
 export const MOBILE_QUERY = "(max-width: 900px)";
+/** 휴대폰을 가로로 돌린 화면: 폭은 900px를 넘어도(예: 915×412) 높이가 낮아 패널을 나란히 둘 자리가 없음 */
+const PHONE_LANDSCAPE_QUERY = "(max-height: 600px)";
 const PLATFORM = platform();
 
 function load() {
@@ -41,8 +43,10 @@ class Layout {
 	chromeHidden = $state(false);
 	/** 휴대폰만 적용 */
 	mobile = $state(PLATFORM === "android" || PLATFORM === "ios");
-	/** 좁은 창인지 판단 */
-	narrow = $state(media(MOBILE_QUERY)?.matches ?? false);
+	/** 폭이 좁은 창인가 (창 크기만 봄) */
+	private narrowWidth = $state(media(MOBILE_QUERY)?.matches ?? false);
+	/** 높이가 낮은 창인가 (휴대폰 가로) */
+	private shortHeight = $state(media(PHONE_LANDSCAPE_QUERY)?.matches ?? false);
 	/** 마우스 대신 손가락 (hover가 없음) */
 	/** 데스크톱 앱인가 (창 크기와 무관). 좁은 창이라 모바일 레이아웃이어도 창 버튼은 데스크톱이면 보여야 한다 */
 	readonly desktop = typeof navigator === "undefined" || !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -50,10 +54,23 @@ class Layout {
 
 	constructor() {
 		media(MOBILE_QUERY)?.addEventListener("change", (e) => {
-			this.narrow = e.matches;
+			this.narrowWidth = e.matches;
+			this.drawer = false;
+		});
+		media(PHONE_LANDSCAPE_QUERY)?.addEventListener("change", (e) => {
+			this.shortHeight = e.matches;
 			this.drawer = false;
 		});
 		media("(hover: none)")?.addEventListener("change", (e) => (this.touch = e.matches));
+	}
+
+	/**
+	 * 좁은 배치(사이드바는 서랍, 오른쪽 패널은 화면을 덮는 시트)를 쓸지.
+	 * 데스크톱은 창 폭으로만, 휴대폰(mobile)은 가로로 돌려 폭이 넓어져도 높이가 낮으면 계속 좁은 배치.
+	 * 태블릿처럼 가로로도 높이가 넉넉한 화면은 데스크톱 배치
+	 */
+	get narrow() {
+		return this.narrowWidth || (this.mobile && this.shortHeight);
 	}
 
 	/** 사이드바가 보이는지 (모바일이면 서랍) */

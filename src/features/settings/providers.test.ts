@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apiLists, embeddingModelInfo, embeddingModelsFor, firstModel, isKeylessLocalProfile, modelIdsOf, modelLabel, modelMeta, reasoningOf } from "./providers";
+import { isChatProfile, apiLists, embeddingModelInfo, embeddingModelsFor, firstModel, isKeylessLocalProfile, modelIdsOf, modelLabel, modelMeta, reasoningOf } from "./providers";
 
 // 앱에 내장한 모델 목록(src-tauri/resources/info/*.json)이 화면이 기대하는 모양인지 — 사람이 JSON을 고쳐도 깨지지 않게
 describe("내장 모델 목록", () => {
@@ -89,4 +89,10 @@ describe("모델 metadata", () => {
 		expect(isKeylessLocalProfile("OpenAI", "openai", "https://api.openai.com/v1")).toBe(false);
 		expect(isKeylessLocalProfile("Anthropic", "anthropic", "http://localhost:8080")).toBe(false);
 	});
+});
+
+it("대화 연결에 전용 음성·이미지 모델을 넣지 않는다", () => {
+	expect(isChatProfile({ formatType: "elevenlabs" })).toBe(false);
+	expect(isChatProfile({ formatType: "novelai" })).toBe(false);
+	expect(isChatProfile({ formatType: "vertexai" })).toBe(true);
 });

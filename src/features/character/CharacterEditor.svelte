@@ -1,13 +1,12 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import { onMount } from "svelte";
-	import { ArrowUp, Camera, Crop, Plus, Trash2, X } from "@lucide/svelte";
+	import { ArrowUp, Camera, Plus, Trash2 } from "@lucide/svelte";
 	import type { CharacterInput_Deserialize as CharacterInput } from "$ipc/bindings";
-	import { Avatar, AvatarFitDialog, Button, ColorPicker, Field, IconButton, Input, Select, TagInput, Textarea } from "$shared/ui";
+	import { Avatar, AvatarEditorDialog, Button, ColorPicker, Field, IconButton, Input, ProfilePicker, SearchSelect, TagInput, Textarea, type ProfileOption } from "$shared/ui";
 	import type { AvatarFit } from "$ipc/bindings";
 	import { call, commands } from "$shared/ipc/client";
 	import { fileSrc } from "$shared/ipc/file";
-	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { nav } from "$app/nav.svelte";
@@ -16,6 +15,8 @@
 	import { library, type Character, type VarDef } from "./library.svelte";
 	import CharacterPhotos from "./CharacterPhotos.svelte";
 	import VarDefsEditor from "./VarDefsEditor.svelte";
+	import CharacterCast from "$features/cast/CharacterCast.svelte";
+	import { castImportRequest } from "$features/cast/cast.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 
 	let { character }: { character: Character } = $props();
@@ -35,6 +36,12 @@
 	let systemPrompt = $state(c0.systemPromptOverride ?? "");
 	let personaId = $state(c0.defaultPersonaId ?? "");
 	let presetId = $state(c0.defaultPromptPresetId ?? "");
+	// 기본 페르소나·프리셋 고르기 (M63): 대화 설정 탭과 같은 모양 — 페르소나는 아바타 목록, 프리셋은 검색 고르기
+	const personaOptions = $derived<ProfileOption[]>([
+		{ id: "", name: $_("charEditor.appDefault"), display: null },
+		...library.personas.map((p) => ({ id: p.id, name: p.name, display: p.alias, avatar: p.avatar, avatarFit: p.avatarFit, color: p.color, description: p.description })),
+	]);
+	const presetOptions = $derived([{ value: "", label: $_("charEditor.appDefault") }, ...library.presets.map((p) => ({ value: p.id, label: p.name }))]);
 	let worldInfoIds = $state<string[]>([...c0.worldInfoIds]);
 	let tagInput: ReturnType<typeof TagInput> | undefined = $state();
 
@@ -46,7 +53,10 @@
 	// 상태창 틀 (5-F-4-5): 변수로 채워 고정 자리에 그리는 HTML
 	let statusTemplate = $state("");
 	let statusTemplateOriginal = $state("");
+	const jumpToCast = castImportRequest.characterId === c0.id;
 	onMount(async () => {
+		// 카드 가져오기 바로가기 (M46): 출연진 칸으로 (요청은 자식 CharacterCast가 지우므로 먼저 읽어 둔 값으로)
+		if (jumpToCast) setTimeout(() => jump("cast"), 0);
 		if (varsOn) {
 			varDefs = (await library.loadVarDefs(c0.id)).map((d) => ({ ...d }));
 			varDefsOriginal = JSON.stringify(varDefs);
@@ -132,14 +142,6 @@
 			saving = false;
 		}
 	}
-	async function avatar(pick: boolean) {
-		let path: string | null = null;
-		if (pick) {
-			[path] = await pickFiles([IMAGE_FILES], false);
-			if (!path) return;
-		}
-		await setAvatar(path);
-	}
 	async function setAvatar(path: string | null) {
 		const saved = await call(commands.setCharacterAvatar(character.id, path), src);
 		const c = library.character(character.id);
@@ -148,9 +150,18 @@
 			c.avatarFit = saved.avatarFit;
 		}
 	}
-	// 프로필 그림 확대·위치 (5-E-17-3): 바로 저장 (커버 위치와 같음)
-	let fitOpen = $state(false);
+	// 공통 아바타 편집기 (M48-8): 그림 고르기·올리기·지우기와 위치·확대. 바로 저장 (커버 위치와 같음)
+	let avatarOpen = $state(false);
 	const avatarFit = $derived(library.character(character.id)?.avatarFit ?? character.avatarFit ?? null);
+	/** 이 캐릭터의 에셋을 앱 그림 고르기 창의 탭으로 */
+	const assetTabs = $derived([{ id: "assets", label: $_("charEditor.assetsTab"), images: (library.images[character.id] ?? []).map((a) => ({ path: a.path, label: a.key })) }]);
+	$effect(() => {
+		if (avatarOpen && !library.images[character.id]) void library.loadImages(character.id);
+	});
+	async function saveAvatar(r: { path: string | null; fit: AvatarFit | null }) {
+		if (r.path !== character.avatar && r.path !== library.character(character.id)?.avatar) await setAvatar(r.path);
+		if (r.path) await saveFit(r.fit);
+	}
 	async function saveFit(fit: AvatarFit | null) {
 		await call(commands.setAvatarFit("character", character.id, fit), src);
 		const c = library.character(character.id);
@@ -176,6 +187,7 @@
 		{ id: "prompt", label: $_("charEditor.secPrompt") },
 		{ id: "first", label: $_("charEditor.secFirst") },
 		{ id: "links", label: $_("charEditor.secLinks") },
+		{ id: "cast", label: $_("charEditor.secCast") },
 		...(varsOn ? [{ id: "vars", label: $_("charEditor.secVars") }] : []),
 	]);
 	let body: HTMLDivElement | undefined = $state();
@@ -219,19 +231,13 @@
 				<h2>{$_("charEditor.secBasic")}</h2>
 				<div class="card">
 					<div class="who">
-						<button class="avatar-btn" title={$_("charEditor.changeAvatarAria")} aria-label={$_("charEditor.changeAvatarAria")} onclick={() => avatar(true)}>
+						<button class="avatar-btn" title={$_("charEditor.changeAvatarAria")} aria-label={$_("charEditor.changeAvatarAria")} onclick={() => (avatarOpen = true)}>
 							<Avatar name={name || character.name} src={fileSrc(character.avatar)} color={color || null} size={88} fit={avatarFit} />
 							<span class="cam"><Camera /></span>
 						</button>
 						<div class="who-fields">
 							<Field label={$_("charEditor.nameField")} required hint={$_("charEditor.nameHint")}><Input bind:value={name} /></Field>
-							{#if character.avatar}
-								<div class="avatar-acts">
-									<Button size="sm" variant="ghost" onclick={() => (fitOpen = true)}>{#snippet icon()}<Crop />{/snippet}{$_("charEditor.avatarFitBtn")}</Button>
-									<Button size="sm" variant="ghost" onclick={() => avatar(false)}>{#snippet icon()}<X />{/snippet}{$_("charEditor.avatarRemoveBtn")}</Button>
-								</div>
-								<AvatarFitDialog open={fitOpen} name={name || character.name} src={fileSrc(character.avatar)} color={color || null} fit={avatarFit} onclose={() => (fitOpen = false)} onsave={saveFit} />
-							{/if}
+							<AvatarEditorDialog open={avatarOpen} name={name || character.name} path={library.character(character.id)?.avatar ?? character.avatar} color={color || null} fit={avatarFit} extraTabs={assetTabs} onclose={() => (avatarOpen = false)} onsave={saveAvatar} />
 						</div>
 					</div>
 					<CharacterPhotos {character} compact />
@@ -293,15 +299,22 @@
 				<div class="card">
 					<div class="two">
 						<Field label={$_("charEditor.defaultPersonaField")} hint={$_("charEditor.defaultPersonaHint")}>
-							<Select bind:value={personaId} options={[{ value: "", label: $_("charEditor.appDefault") }, ...library.personas.map((p) => ({ value: p.id, label: p.name }))]} />
+							<ProfilePicker label={$_("charEditor.defaultPersonaField")} options={personaOptions} value={personaId} onchange={(id) => (personaId = id)} />
 						</Field>
 						<Field label={$_("charEditor.defaultPresetField")} hint={$_("charEditor.defaultPersonaHint")}>
-							<Select bind:value={presetId} options={[{ value: "", label: $_("charEditor.appDefault") }, ...library.presets.map((p) => ({ value: p.id, label: p.name }))]} />
+							<SearchSelect value={presetId} options={presetOptions} label={$_("charEditor.defaultPresetField")} onchange={(v) => (presetId = v)} />
 						</Field>
 					</div>
 					<Field label={$_("charEditor.wiField")} hint={$_("charEditor.wiHint")}>
 						<BookPicker label={$_("charEditor.wiField")} value={worldInfoIds} onchange={(ids) => (worldInfoIds = ids)} />
 					</Field>
+				</div>
+			</section>
+			<!-- 다인봇 출연진 (M46): 바로 저장 -->
+			<section id="ce-cast">
+				<h2>{$_("charEditor.secCast")}</h2>
+				<div class="card">
+					<CharacterCast characterId={character.id} />
 				</div>
 			</section>
 			{#if varsOn}
@@ -430,11 +443,6 @@
 		align-self: stretch;
 	}
 	/* 세로로 긴 그림이어도 둥근 모양 그대로 (flex에 늘어나지 않게) */
-	.avatar-acts {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-1);
-	}
 	.avatar-btn {
 		position: relative;
 		flex: none;
@@ -581,9 +589,6 @@
 		}
 		.avatar-btn {
 			align-self: center;
-		}
-		.avatar-acts {
-			justify-content: center;
 		}
 	}
 </style>

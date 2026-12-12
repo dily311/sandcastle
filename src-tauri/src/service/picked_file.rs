@@ -97,14 +97,46 @@ pub fn stage_picked<R: Runtime>(app: &AppHandle<R>, app_data_dir: &Path, uri: &s
         head_len += n;
     }
     let ext = sniff_extension(&head[..head_len], allowed);
-    let out = tmp_dir(app_data_dir, "picked")?.join(format!("{}.{ext}", Uuid::new_v4()));
-    let mut writer = std::io::BufWriter::new(std::fs::File::create(&out)?);
-    if head_len > 0 {
-        writer.write_all(&head[..head_len])?;
+    let dir = tmp_dir(app_data_dir, "picked")?;
+    // 크기를 알 수 있으면 복사 전에 공간부터 본다 (수십 GB zip을 반쯤 복사하다 폰이 꽉 차지 않게)
+    if let (Ok(len), Ok(free)) = (src.metadata().map(|m| m.len()), fs4::available_space(&dir)) {
+        if len > free {
+            return Err(AppError::validation(
+                format!(
+                    "기기 저장 공간이 모자라 파일을 가져올 수 없습니다 (필요 {}MB, 남은 공간 {}MB)",
+                    len / MB,
+                    free / MB
+                ),
+                None,
+            ));
+        }
     }
-    std::io::copy(&mut src, &mut writer)?;
-    writer.flush()?;
+    let out = dir.join(format!("{}.{ext}", Uuid::new_v4()));
+    let copied = (|| -> std::io::Result<()> {
+        let mut writer = std::io::BufWriter::new(std::fs::File::create(&out)?);
+        if head_len > 0 {
+            writer.write_all(&head[..head_len])?;
+        }
+        std::io::copy(&mut src, &mut writer)?;
+        writer.flush()
+    })();
+    if let Err(e) = copied {
+        // 반쯤 복사된 큰 파일이 남지 않게
+        let _ = std::fs::remove_file(&out);
+        return Err(e.into());
+    }
     Ok(out.to_string_lossy().to_string())
+}
+
+const MB: u64 = 1024 * 1024;
+
+/// `stage_picked`가 만든 임시 복사본이면 지운다 (다 쓴 뒤 부름). 다른 경로는 건드리지 않는다
+pub fn discard_staged(app_data_dir: &Path, path: &Path) {
+    // `starts_with`는 글자가 아니라 경로 조각을 비교하므로 `tmp/picked/../../x`도 통과한다: `..`가 있으면 거른다
+    let escapes = path.components().any(|c| matches!(c, std::path::Component::ParentDir));
+    if !escapes && path.starts_with(app_data_dir.join("tmp").join("picked")) && path.is_file() {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// 저장할 임시 경로 (이름은 기본 파일 이름 그대로 — 내보내기가 확장자로 형식을 정하는 곳이 있어서)
@@ -146,6 +178,24 @@ pub fn deliver_saved<R: Runtime>(app: &AppHandle<R>, app_data_dir: &Path, tmp: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discard_staged_only_removes_picked_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let picked = dir.path().join("tmp/picked");
+        std::fs::create_dir_all(&picked).unwrap();
+        let staged = picked.join("a.zip");
+        std::fs::write(&staged, b"x").unwrap();
+        let user_file = dir.path().join("mine.zip");
+        std::fs::write(&user_file, b"x").unwrap();
+
+        discard_staged(dir.path(), &user_file);
+        assert!(user_file.is_file(), "사용자가 고른 원본 경로는 지우지 않는다");
+        discard_staged(dir.path(), &dir.path().join("tmp/picked/../../mine.zip"));
+        assert!(user_file.is_file(), "../ 로 빠져나가는 경로도 지우지 않는다");
+        discard_staged(dir.path(), &staged);
+        assert!(!staged.exists(), "임시 복사본은 지운다");
+    }
 
     fn exts(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()

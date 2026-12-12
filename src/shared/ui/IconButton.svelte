@@ -7,7 +7,7 @@
 		/** 화면 낭독기와 툴팁에 쓰는 이름 (필수) */
 		label: string;
 		variant?: "ghost" | "soft" | "solid" | "danger" | "static-white";
-		size?: "sm" | "md" | "lg";
+		size?: "xs" | "sm" | "md" | "lg";
 		active?: boolean;
 		children: Snippet;
 	}
@@ -76,6 +76,27 @@
 	.sm :global(svg) {
 		width: 15px;
 		height: 15px;
+	}
+	/* 가장 작은 단추: 메시지 동작줄처럼 여러 개가 줄지어 있는 곳 (M97-16) */
+	.xs {
+		width: 24px;
+		height: 24px;
+		border-radius: var(--radius-xs);
+	}
+	.xs :global(svg) {
+		width: 13px;
+		height: 13px;
+	}
+	/* 손가락: 보이는 크기·누르는 범위 모두 sm과 같게 */
+	@media (pointer: coarse) {
+		.xs {
+			width: 34px;
+			height: 34px;
+		}
+		.xs :global(svg) {
+			width: 15px;
+			height: 15px;
+		}
 	}
 	.lg {
 		width: var(--control-lg);

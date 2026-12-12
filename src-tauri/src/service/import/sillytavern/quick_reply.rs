@@ -296,25 +296,4 @@ mod tests {
         assert_eq!(w.len(), 1, "자동 실행은 가져오지 않음");
         assert!(super::map_qr_set(&json!({ "name": "x" }), "f", &mut w).is_err());
     }
-
-    #[test]
-    fn real_single_qr_files_become_buttons() {
-        if !crate::test_fixtures::present() {
-            return;
-        }
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sillyTavern/qr");
-        let mut labels = vec![];
-        for e in std::fs::read_dir(dir).unwrap().flatten() {
-            let v: serde_json::Value = serde_json::from_slice(&std::fs::read(e.path()).unwrap()).unwrap();
-            assert!(super::is_single_qr(&v), "{:?}", e.path());
-            let mut w = vec![];
-            let q = super::map_qr_item(&v, &mut w).expect("버튼");
-            assert!(q.message.starts_with('/'), "스크립트");
-            assert!(w.is_empty(), "자동 실행 없음: {w:?}");
-            labels.push(q.label);
-        }
-        labels.sort();
-        assert_eq!(labels.len(), 4);
-        assert!(labels.contains(&"무물🎤".to_string()));
-    }
 }

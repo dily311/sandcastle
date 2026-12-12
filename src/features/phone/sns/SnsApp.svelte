@@ -1,7 +1,7 @@
 <script lang="ts">
 	// 폰 SNS 앱 (5-M-2-3, ADR-040): 피드·계정 페이지·게시물 쓰기.
 	// 새로고침은 AI 한 번(누를 때만). 위의 칩 = 새로고침에 넣을 대화 — 눌러 끄면 그 대화는 읽지 않는다.
-	import { onMount } from "svelte";
+	import { onMount, untrack } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { ChevronLeft, FileSearch, ImagePlus, Plus, RefreshCw, X } from "@lucide/svelte";
 	import { Avatar, Button, Input, Textarea } from "$shared/ui";
@@ -13,17 +13,26 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import type { SnsPost } from "$ipc/bindings";
 	import { lookup, type Who } from "../phone.svelte";
+	import { authorLook } from "../chatPhone.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { pluginSetting } from "$shared/stores/aiTools.svelte";
 	import { SNS_APP, snsFeed, type Author } from "./feed.svelte";
 	import SnsPostCard from "./SnsPostCard.svelte";
 
-	let { owner, onback }: { owner: Who; onback: () => void } = $props();
+	// host: 대화방 폰이면 그 대화방 (대화방마다 따로 피드, 주인은 그 대화방의 페르소나)
+	let { owner, onback, host = null }: { owner: Who; onback: () => void; host?: string | null } = $props();
 	const me = $derived.by<Author>(() => ({ kind: owner.kind, id: owner.id, name: lookup(owner)?.name ?? "" }));
 
 	onMount(() => {
-		void snsFeed.load(owner);
 		if (!pluginSetting.value) void pluginSetting.load();
+	});
+	$effect(() => {
+		const kind = owner.kind;
+		const id = owner.id;
+		const h = host;
+		untrack(() => {
+			void snsFeed.load({ kind, id, host: h }, SNS_APP);
+		});
 	});
 	// 새로고침 때 모두 그리기 (5-M-2-4): 옵션 + 그림 생성·자동 생성 옵션이 켜졌을 때만
 	const drawAll = $derived(!!pluginSetting.value?.sns?.drawAll && plugins.on("imagegen") && !!pluginSetting.value?.imageGen?.autoGenerate);
@@ -37,7 +46,7 @@
 	let account = $state<Author | null>(null);
 	const sameAuthor = (p: SnsPost, a: Author) => (a.id ? p.authorId === a.id : !p.authorId && p.authorName === a.name);
 	const shown = $derived(account ? snsFeed.posts.filter((p) => sameAuthor(p, account as Author)) : snsFeed.posts);
-	const accountWho = $derived(account?.id && (account.kind === "character" || account.kind === "persona") ? lookup({ kind: account.kind, id: account.id } as Who) : undefined);
+	const accountWho = $derived(account?.id ? authorLook(account.kind, account.id) : undefined);
 
 	// 쓰기·고치기
 	let composing = $state<{ id: string | null; caption: string; location: string; imagePath: string | null; imagePrompt: string; createdAt: number | null; author: Author; likes: number; liked: boolean; saving: boolean } | null>(null);
@@ -81,6 +90,7 @@
 				liked: c.liked,
 				meta: old?.meta ?? null,
 				createdAt: c.createdAt,
+				hostConversationId: host,
 			});
 			composing = null;
 			// 새 게시물이면 연락처들의 반응 (AI 한 번 — 올리기가 실행 주체)
@@ -94,7 +104,6 @@
 		await snsFeed.remove(p);
 		toasts.success($_("phoneSns.deleted"));
 	}
-	const sourceLabel = (s: { kind: string; characterName: string; title: string }) => (s.kind === "phone" ? $_("phoneSns.sourcePhone", { values: { name: s.characterName } }) : $_("phoneSns.sourceChat", { values: { name: s.characterName, title: s.title } }));
 </script>
 
 <div class="sns sc-sns-{SNS_APP}">
@@ -128,13 +137,6 @@
 			<div class="profile">
 				<Avatar name={account.name} src={fileSrc(accountWho?.avatar)} fit={accountWho?.avatarFit} color={accountWho?.color} size={72} />
 				<div><b>{account.name}</b><span>{$_("phoneSns.postCount", { values: { n: shown.length } })}</span></div>
-			</div>
-		{:else if snsFeed.sources.length}
-			<div class="chips" role="group" aria-label={$_("phoneSns.sourcesAria")}>
-				{#each snsFeed.sources as s (s.conversationId)}
-					{@const off = snsFeed.exclude.includes(s.conversationId)}
-					<button class="chip" class:off class:used={snsFeed.used?.includes(s.conversationId)} aria-pressed={!off} onclick={() => snsFeed.toggleSource(s.conversationId)}>{sourceLabel(s)}</button>
-				{/each}
 			</div>
 		{/if}
 
@@ -203,32 +205,6 @@
 		to {
 			transform: rotate(360deg);
 		}
-	}
-	.chips {
-		display: flex;
-		gap: 6px;
-		padding: 8px 12px;
-		overflow-x: auto;
-		border-bottom: 1px solid var(--sns-line);
-	}
-	.chip {
-		flex: none;
-		padding: 4px 10px;
-		border: 1px solid var(--sns-line);
-		border-radius: 999px;
-		background: var(--sns-card);
-		color: inherit;
-		font: inherit;
-		font-size: 12px;
-		cursor: pointer;
-	}
-	.chip.off {
-		background: transparent;
-		color: var(--sns-faint);
-		text-decoration: line-through;
-	}
-	.chip.used {
-		border-color: var(--accent);
 	}
 	.profile {
 		display: flex;

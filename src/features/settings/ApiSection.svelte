@@ -10,7 +10,7 @@
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { library, type ApiProfiles } from "$features/character/library.svelte";
-	import { isKeylessLocalProfile } from "./providers";
+	import { isChatProfile, isKeylessLocalProfile } from "./providers";
 	import Section from "./Section.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
@@ -57,7 +57,7 @@
 		if (!(await confirmAction({ title: $_("settings.more.deleteApiTitle"), message: $_("settings.more.deleteApiMsg", { values: { name: a.name } }), confirmLabel: $_("common.delete"), danger: true }))) return;
 		await call(commands.deleteApiProfile(a.id), src);
 		library.apis = library.apis.filter((x) => x.id !== a.id);
-		if (appSetting.value?.selectedApiProfile === a.id) await appSetting.update({ selectedApiProfile: library.apis[0]?.id ?? null });
+		if (appSetting.value?.selectedApiProfile === a.id) await appSetting.update({ selectedApiProfile: library.apis.find(isChatProfile)?.id ?? null });
 	}
 </script>
 

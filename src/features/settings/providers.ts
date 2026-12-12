@@ -42,6 +42,11 @@ function groupsOf(catalog: { data: CatalogProvider[] }, provider: string): Model
 /** 이름 없이 id만 있는 목록 (음성·그림 모델처럼 카탈로그에 없는 것) */
 const ids = (labelKey: string, list: string[]): ModelGroup[] => [{ get label() { return tr(labelKey); }, model: list.map((m) => ({ label: m, modelId: m })) }];
 
+/** 음성·이미지 전용 연결은 대화 기본값과 채팅 모델 목록에서 제외한다. */
+export function isChatProfile(profile: { formatType: string }): boolean {
+	return profile.formatType !== "elevenlabs" && profile.formatType !== "novelai";
+}
+
 export const apiLists: Provider[] = [
 	{ label: "OpenAI", provider: "OpenAI", formatType: "openai", baseUrl: "https://api.openai.com/v1", modelList: groupsOf(textCatalog, "openai") },
 	{ label: "Claude Model", provider: "Anthropic", formatType: "anthropic", baseUrl: "https://api.anthropic.com", modelList: groupsOf(textCatalog, "anthropic") },

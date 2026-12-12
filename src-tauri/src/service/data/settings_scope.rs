@@ -26,6 +26,7 @@ pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     ("app-setting/language", Scope::Device), // 화면 언어는 기기마다 고름 (ADR-032)
     ("app-setting/selectedPreset", Scope::Shared),
     ("app-setting/sendOnEnter", Scope::Device), // 키보드가 있는 PC와 폰이 다름
+    ("app-setting/allowExternalMedia", Scope::Device),
     ("app-setting/selectedApiProfile", Scope::Device),
     ("app-setting/selectedModel", Scope::Device),       // 전역 API에 딸린 모델이라 API와 같이 기기 전용
     ("app-setting/reasoningEffort", Scope::Device),     // 받는 강도가 모델마다 달라 모델과 같이
@@ -39,11 +40,14 @@ pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     ("app-setting/trashEnabled", Scope::Device),
     ("app-setting/trashRetentionDays", Scope::Device),
     ("app-setting/cgGroupVariants", Scope::Shared),
-    ("app-setting/doneNotify", Scope::Device), // 알림은 기기마다 (아이콘 경로도 그 기기 것)
-    ("app-setting/aiCallLog", Scope::Device),  // 보낸 글·받은 글 기록은 기기마다 켠다
-    ("app-setting/typing", Scope::SharedPath), // 타이핑 표시는 취향 (그림은 앱 데이터 themes/typing/)
+    ("app-setting/doneNotify", Scope::Device),    // 알림은 기기마다 (아이콘 경로도 그 기기 것)
+    ("app-setting/toastPosition", Scope::Device), // 화면 크기마다 알맞은 자리가 다름
+    ("app-setting/aiCallLog", Scope::Device),     // 보낸 글·받은 글 기록은 기기마다 켠다
+    ("app-setting/typing", Scope::SharedPath),    // 타이핑 표시는 취향 (그림은 앱 데이터 themes/typing/)
     ("app-setting/worldInfo/scanDepth", Scope::Shared),
     ("app-setting/worldInfo/maxRecursionDepth", Scope::Shared),
+    ("app-setting/cardFrames", Scope::Shared), // 카드 프레임은 취향 (HTML·CSS 글만, 그림은 data: 주소로 안에 듦)
+    ("app-setting/particles", Scope::Shared),  // 파티클 연출은 취향 (종류·세기 값만)
     // ---- theme-setting ----
     ("theme-setting/mode", Scope::Shared),
     ("theme-setting/selectTheme", Scope::Shared),
@@ -95,10 +99,11 @@ pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     ("plugin-setting/phone/customTime", Scope::Shared),
     ("plugin-setting/phone/linkRecent", Scope::Shared), // 폰 ↔ 대화 연결 (5-H-2)
     ("plugin-setting/phone/linkBudgetPercent", Scope::Shared),
-    ("plugin-setting/phone/replyLife", Scope::Shared), // 답장 반응 (ADR-038)
     ("plugin-setting/phone/proactive", Scope::Device), // 선톡은 이 기기에서 돌고 요금이 나감
     ("plugin-setting/phone/proactiveBackground", Scope::Device),
-    ("plugin-setting/phone/switchOffer", Scope::Shared), // AI가 넘어가기 제안 (5-M-6-3) — 이야기 설정
+    ("plugin-setting/phone/aiInvite", Scope::Shared),         // AI가 채팅방에 초대 (요금 변화 없음)
+    ("plugin-setting/phone/roomDefaults", Scope::SharedPath), // 새 대화방 기본 배경화면(그림 경로)·이모티콘
+    ("plugin-setting/phone/snsLink", Scope::Shared),          // SNS ↔ 메신저 기억 나누기 (M48-12)
     ("plugin-setting/prompts", Scope::Shared),
     ("plugin-setting/ghost", Scope::Device),      // 대필 API·옵션은 기기마다
     ("plugin-setting/quickReply", Scope::Shared), // 빠른 답장 세트는 내가 쓴 글이라 같이 씀
@@ -106,13 +111,15 @@ pub const SETTINGS_SCOPE: &[(&str, Scope)] = &[
     ("plugin-setting/schedule", Scope::Shared),      // 스케줄 옵션 (ADR-038)
     ("plugin-setting/sns/feedCount", Scope::Shared), // 폰 SNS 옵션 (ADR-040)
     ("plugin-setting/sns/presetId", Scope::Shared),
-    ("plugin-setting/sns/drawAll", Scope::Device), // 새로고침마다 유료 이미지 생성이므로 기기 전용
-    ("plugin-setting/status", Scope::Device),      // AI 변수 바꾸기는 토큰이 드는 스위치라 기기마다 켠다    // 요금이 나가는 자동 동작은 기기마다 켠다
-    ("plugin-setting/summary", Scope::Device),     // 요약 API는 기기마다
-    ("plugin-setting/memory", Scope::Device),      // 임베딩 API·모델은 기기마다 (벡터 파일도 기기 전용)
+    ("plugin-setting/sns/drawAll", Scope::Device),      // 새로고침마다 유료 이미지 생성이므로 기기 전용
+    ("plugin-setting/sns/apiProfileId", Scope::Device), // 폰 API처럼 기기 전용 (M47-3)
+    ("plugin-setting/sns/model", Scope::Device),
+    ("plugin-setting/status", Scope::Device), // AI 변수 바꾸기는 토큰이 드는 스위치라 기기마다 켠다    // 요금이 나가는 자동 동작은 기기마다 켠다
+    ("plugin-setting/summary", Scope::Device), // 요약 API는 기기마다
+    ("plugin-setting/memory", Scope::Device), // 임베딩 API·모델은 기기마다 (벡터 파일도 기기 전용)
     ("plugin-setting/memoryGraph", Scope::Device), // 기억 그래프 추출 API·자동 스위치는 기기마다 (ADR-042)
-    ("plugin-setting/lint", Scope::Shared),        // 규칙은 취향. 켜기(feature-setting)는 기기마다
-    ("plugin-setting/sync", Scope::Device),        // 폴더 경로·자동 동기화는 기기마다
+    ("plugin-setting/lint", Scope::Shared),   // 규칙은 취향. 켜기(feature-setting)는 기기마다
+    ("plugin-setting/sync", Scope::Device),   // 폴더 경로·자동 동기화는 기기마다
 ];
 
 /// settings.json에 있는 설정 묶음 키 (sys::settings의 STORE_KEY)

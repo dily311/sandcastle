@@ -20,6 +20,8 @@
 		value?: string;
 		/** 하위 메뉴 (한 단계). 있으면 눌러서(마우스는 올려서) 옆에 펼침 — onselect는 쓰지 않음 */
 		children?: MenuItem[];
+		/** 아래 줄(footer) 단추를 아이콘 대신 이 색의 동그란 견본으로 (형광펜 색 고르기) */
+		swatch?: string;
 		onselect?: () => void;
 	}
 </script>
@@ -36,8 +38,9 @@
 	import { layout } from "$app/layout.svelte";
 	import Avatar from "./Avatar.svelte";
 	interface Props {
-		/** align "end": x가 메뉴의 오른쪽 끝 (버튼 오른쪽 끝에 맞춰 버튼 아래에 띄울 때). 메뉴 실제 폭으로 맞춘다 */
-		at: { x: number; y: number; align?: "start" | "end" } | null;
+		/** align "end": x가 메뉴의 오른쪽 끝 (버튼 오른쪽 끝에 맞춰 버튼 아래에 띄울 때). 메뉴 실제 폭으로 맞춘다
+		 *  above: y가 메뉴의 아래 끝 (입력칸 + 단추처럼 버튼 위로 띄울 때). 메뉴 실제 높이로 맞추고, 자리가 모자라면 그 높이 안에서 스크롤 (M64) */
+		at: { x: number; y: number; align?: "start" | "end"; above?: boolean } | null;
 		items: MenuItem[];
 		/** 메뉴 아래 줄의 아이콘 단추 (알림·즐겨찾기·고정처럼 켜고 끄는 것). checked면 켜진 모양 */
 		footer?: MenuItem[];
@@ -52,6 +55,8 @@
 	let el: HTMLDivElement | undefined = $state();
 	let pos = $state({ x: 0, y: 0 });
 	let overflows = $state(false);
+	/** 보이는 화면에 맞춘 최대 높이 (모바일 키보드가 올라오면 innerHeight보다 작다) */
+	let maxH = $state<number | null>(null);
 	/** 펼친 하위 메뉴 (항목 키) */
 	let openSub = $state<string | null>(null);
 	/** 좁은 화면: 하위 메뉴를 옆이 아니라 항목 아래에 펼침 */
@@ -100,16 +105,44 @@
 	function placeMenu() {
 		if (!at || !el) return;
 		const margin = 8;
+		// 보이는 영역 (모바일 키보드·주소창으로 줄어든 visualViewport 기준)
+		const vv = window.visualViewport;
+		const top = (vv?.offsetTop ?? 0) + margin;
+		const bottom = (vv ? vv.offsetTop + vv.height : window.innerHeight) - margin;
+		const width = vv?.width ?? window.innerWidth;
+		// 줄여 놓은 높이와 상관없이 글 전체 높이 (scrollHeight + 테두리)
 		const r = el.getBoundingClientRect();
-		const maxX = Math.max(margin, window.innerWidth - r.width - margin);
-		const maxY = Math.max(margin, window.innerHeight - r.height - margin);
+		const full = el.scrollHeight + (el.offsetHeight - el.clientHeight);
+		const maxX = Math.max(margin, width - r.width - margin);
 		const left = at.align === "end" ? at.x - r.width : at.x;
-		pos = {
-			x: Math.max(margin, Math.min(left, maxX)),
-			y: Math.max(margin, Math.min(at.y, maxY)),
-		};
-		overflows = r.height > window.innerHeight - margin * 2;
+		let y: number;
+		let room: number;
+		if (at.above) {
+			// 버튼 위 공간에 들어가면 바로 위로, 모자라면 위 공간을 다 쓰고 스크롤
+			const edge = Math.min(at.y, bottom);
+			room = edge - top;
+			y = Math.max(top, edge - Math.min(full, room));
+		} else {
+			room = bottom - top;
+			y = Math.max(top, Math.min(at.y, bottom - Math.min(full, room)));
+		}
+		pos = { x: Math.max(margin, Math.min(left, maxX)), y };
+		maxH = Math.max(120, room);
+		overflows = full > room;
 	}
+
+	// 모바일 키보드가 오르내리면 보이는 영역이 바뀐다 → 다시 맞춤
+	$effect(() => {
+		const vv = window.visualViewport;
+		if (!at || !vv) return;
+		const re = () => placeMenu();
+		vv.addEventListener("resize", re);
+		vv.addEventListener("scroll", re);
+		return () => {
+			vv.removeEventListener("resize", re);
+			vv.removeEventListener("scroll", re);
+		};
+	});
 
 	// 연 자리 (5-C-3-4, Q6 ②): 메뉴를 연 버튼 등. 닫히면 포커스를 돌려준다
 	let opener: HTMLElement | null = null;
@@ -172,6 +205,7 @@
 			tabindex="-1"
 			style:left={asSheet ? undefined : `${pos.x}px`}
 			style:top={asSheet ? undefined : `${pos.y}px`}
+			style:max-height={asSheet || maxH === null ? undefined : `${maxH}px`}
 			{onkeydown}
 		>
 			{#if asSheet}<div class="sheet-handle" aria-hidden="true"></div>{/if}
@@ -241,7 +275,7 @@
 						onclick={() => {
 							f.onselect?.();
 							onclose();
-						}}>{#if f.icon}<f.icon />{/if}</button>
+						}}>{#if f.swatch}<span class="dot" style:background={f.swatch}></span>{:else if f.icon}<f.icon />{/if}</button>
 				{/each}
 			</div>
 		{/if}
@@ -262,6 +296,19 @@
 	}
 	.foot-btn.on {
 		color: var(--accent);
+	}
+	.foot-btn.swatch {
+		width: 30px;
+	}
+	.dot {
+		width: 16px;
+		height: 16px;
+		border-radius: 50%;
+		box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text) 18%, transparent);
+	}
+	.foot-btn.swatch.on .dot {
+		outline: 2px solid var(--text);
+		outline-offset: 2px;
 	}
 	.ctx-portal {
 		position: fixed;

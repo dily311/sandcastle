@@ -5,7 +5,7 @@
 	import { _ } from "svelte-i18n";
 	import { Copy, X } from "@lucide/svelte";
 	import type { AppPrompts_Serialize as AppPrompts, PromptSlot } from "$ipc/bindings";
-	import { Badge, IconButton, Textarea } from "$shared/ui";
+	import { Badge, IconButton, Select, Textarea } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
 	import { current, ensureLoaded } from "./pluginSettingForm.svelte";
 
@@ -21,13 +21,18 @@
 		{ key: "summary", label: $_("settings.more3.utilSlotSummary"), vars: "{max} · {{summary_lang}}" },
 		{ key: "ghost", label: $_("settings.more3.utilSlotGhost"), vars: "{{user}} · {{char}} · {{length}}" },
 		{ key: "phoneProfile", label: $_("settings.more3.utilSlotPhoneProfile"), vars: "{{char}}" },
+		{ key: "snsLinkMessenger", label: $_("settings.more3.utilSlotSnsLinkMessenger"), vars: "{{link_me}} · {{link_them}}" },
+		{ key: "phoneMessageTimes", label: $_("settings.more3.utilSlotPhoneMessageTimes"), vars: "" },
+		{ key: "phoneGroupChat", label: $_("settings.more3.utilSlotPhoneGroupChat"), vars: "{{names}} · {{user}}" },
+		{ key: "phoneGroupWatch", label: $_("settings.more3.utilSlotPhoneGroupWatch"), vars: "{{names}} · {{user}}" },
+		{ key: "phoneInvite", label: $_("settings.more3.utilSlotPhoneInvite"), vars: "{{char}} · {{names}} · <invite>" },
+		{ key: "phoneSceneMeet", label: $_("settings.more3.utilSlotPhoneSceneMeet"), vars: "[[scene:meet]]" },
+		{ key: "phoneStoryTexts", label: $_("settings.more3.utilSlotPhoneStoryTexts"), vars: "<sms from> · [[scene:text]]" },
+		{ key: "phoneMeeting", label: $_("settings.more3.utilSlotPhoneMeeting"), vars: "" },
 		{ key: "phoneLinkPhone", label: $_("settings.more3.utilSlotPhoneLinkPhone"), vars: "{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}" },
 		{ key: "phoneLinkChat", label: $_("settings.more3.utilSlotPhoneLinkChat"), vars: "{{link_me}} · {{link_them}} · {{link_summary}} · {{link_messages}} · {{link_last}} · {{link_clock}} · {{phone_link}}" },
 		{ key: "peekSummary", label: $_("settings.more3.utilSlotPeekSummary"), vars: "<summary>" },
 		{ key: "peekSummaryLine", label: $_("settings.more3.utilSlotPeekSummaryLine"), vars: "{{peek_summary}}" },
-		{ key: "switchSummary", label: $_("settings.more3.utilSlotSwitchSummary"), vars: "{{switch_to}} · {{switch_first}}" },
-		{ key: "switchHandoff", label: $_("settings.more3.utilSlotSwitchHandoff"), vars: "{{handoff_where}} · {{handoff}}" },
-		{ key: "switchOffer", label: $_("settings.more3.utilSlotSwitchOffer"), vars: "{{switch_to}} · <switch/>" },
 		{ key: "gameRules", label: $_("settings.more3.utilSlotGameRules"), vars: $_("settings.more3.utilVarsOnePerLine") },
 		{ key: "sceneRules", label: $_("settings.more3.utilSlotSceneRules"), vars: $_("settings.more3.utilVarsOnePerLine") },
 		{ key: "giveItemRule", label: $_("settings.more3.utilSlotGiveItemRule"), vars: "<giveItem>" },
@@ -38,9 +43,18 @@
 		{ key: "memoryGraphRecallHeader", label: $_("settings.more3.utilSlotMemoryGraphRecallHeader"), vars: "" },
 		{ key: "memoryGraphSummarize", label: $_("settings.more3.utilSlotMemoryGraphSummarize"), vars: "JSON schema" },
 		{ key: "memoryGraphStoryHeader", label: $_("settings.more3.utilSlotMemoryGraphStoryHeader"), vars: "" },
+		{ key: "memoryGraphStateHeader", label: $_("settings.more3.utilSlotMemoryGraphStateHeader"), vars: "" },
+		{ key: "memoryGraphRollupRewrite", label: $_("settings.more3.utilSlotMemoryGraphRollupRewrite"), vars: "{{summary_lang}}" },
 		{ key: "memoryReferenceHeader", label: $_("settings.more3.utilSlotMemoryReferenceHeader"), vars: "" },
+		{ key: "memoryProfileCheck", label: $_("settings.more3.utilSlotMemoryProfileCheck"), vars: "{{char}} · {{user}}" },
 		{ key: "memoryProfileUpdate", label: $_("settings.more3.utilSlotMemoryProfileUpdate"), vars: "{{char}} · {{user}} · {{profile_output}}" },
 		{ key: "memoryProfileHeader", label: $_("settings.more3.utilSlotMemoryProfileHeader"), vars: "" },
+		{ key: "memoryChapters", label: $_("settings.more3.utilSlotMemoryChapters"), vars: "{{chapter_output}}" },
+		{ key: "memoryRelationsCheck", label: $_("settings.more3.utilSlotMemoryRelationsCheck"), vars: "{{relations_prev}}" },
+		{ key: "memoryRelations", label: $_("settings.more3.utilSlotMemoryRelations"), vars: "{{relations_prev}} · {{relations_output}}" },
+		{ key: "memoryNotesRule", label: $_("settings.more3.utilSlotMemoryNotesRule"), vars: "{{char}} · {{user}} · <note>" },
+		{ key: "memoryNotesBlock", label: $_("settings.more3.utilSlotMemoryNotesBlock"), vars: "{{notes}}" },
+		{ key: "memoryNotesLinked", label: $_("settings.more3.utilSlotMemoryNotesLinked"), vars: "{{source}} · {{notes}}" },
 	]);
 
 	let defaults = $state<AppPrompts | null>(null);
@@ -56,6 +70,16 @@
 		if (chosen) return { text: chosen, from: $_("settings.more3.utilFromGlobal") };
 		return { text: defaults?.[key]?.items[0]?.text ?? "", from: $_("settings.more3.utilFromDefault") };
 	}
+	/** 설정 > 앱 프롬프트에서 이 슬롯에 추가해 둔 글들 (기본값 포함). 골라서 바로 이 프리셋 글로 넣음 (M97-14) */
+	function variants(key: keyof AppPrompts): { value: string; label: string }[] {
+		const slot = (current()?.prompts as AppPrompts | undefined)?.[key] as PromptSlot | undefined;
+		return (slot?.items ?? []).filter((v) => v.text.trim()).map((v) => ({ value: v.id, label: v.name || v.id }));
+	}
+	function pick(key: keyof AppPrompts, id: string) {
+		const slot = (current()?.prompts as AppPrompts | undefined)?.[key] as PromptSlot | undefined;
+		const text = slot?.items.find((v) => v.id === id)?.text;
+		if (text) set(key, text);
+	}
 	function set(key: string, text: string) {
 		const next = { ...value };
 		if (text.trim()) next[key] = text;
@@ -68,6 +92,7 @@
 	{#each SLOTS as s (s.key)}
 		{@const own = !!value[s.key]?.trim()}
 		{@const fb = fallback(s.key)}
+		{@const vs = variants(s.key)}
 		<details class="slot sc-preset-util">
 			<summary>
 				<span class="nm">{s.label}</span>
@@ -78,6 +103,19 @@
 				<div class="tools">
 					<code>{s.vars}</code>
 					<span class="sp"></span>
+					{#if vs.length > 1}
+						<Select
+							class="pick"
+							value=""
+							options={vs}
+							placeholder={$_("settings.more3.utilPickPlaceholder")}
+							aria-label={$_("settings.more3.utilPickAria", { values: { label: s.label } })}
+							onchange={(e) => {
+								pick(s.key, e.currentTarget.value);
+								e.currentTarget.value = "";
+							}}
+						/>
+					{/if}
 					{#if own}
 						<IconButton label={$_("settings.more3.utilClearAria", { values: { from: fb.from } })} size="sm" onclick={() => set(s.key, "")}><X /></IconButton>
 					{:else}
@@ -130,5 +168,9 @@
 	}
 	.sp {
 		flex: 1;
+	}
+	.tools :global(.pick) {
+		width: auto;
+		max-width: 200px;
 	}
 </style>

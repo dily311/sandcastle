@@ -1,3 +1,4 @@
+import { svelteTesting } from "@testing-library/svelte/vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import process from "node:process";
 import path from "node:path";
@@ -20,7 +21,7 @@ export default defineConfig(({ command }) => {
 	};
 
 	return {
-		plugins: [svelte()],
+		plugins: [svelte(), svelteTesting({ autoCleanup: false })],
 		build: {
 			cssCodeSplit: false,
 			rollupOptions: {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isStatusPin, latestStatusBlock, latestStatusBlocks, pinKey } from "./pin";
+import { statusStart, isStatusPin, latestStatusBlock, latestStatusBlocks, pinKey } from "./pin";
 import { toBlocks } from "$features/character/format";
 
 const STATUS = (hp: number) => `<div data-sc-pin="status">HP ${hp}</div>`;
@@ -110,4 +110,11 @@ describe("상태창 고정 (5-F-4-2)", () => {
 		const visible = toBlocks(text, { safeHtml: true }).filter((b) => !isStatusPin(b));
 		expect(visible.map((b) => (b.kind === "md" ? b.html : "")).join("")).toContain("본문 유지");
 	});
+});
+
+it("상태창이 보는 최근 AI 메시지 60개까지만 이전 화면을 변환한다", () => {
+	const messages = Array.from({ length: 2000 }, (_, i) => ({ role: i % 2 ? "assistant" : "user" }));
+	expect(statusStart(messages)).toBe(1881);
+	expect(statusStart(messages.slice(0, 20))).toBe(1);
+	expect(statusStart(messages.filter(m => m.role === "user"))).toBe(1000);
 });

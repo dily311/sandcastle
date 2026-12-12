@@ -643,6 +643,24 @@ mod tests {
         assert_eq!(seen.headers["x-goog-api-key"], "test-key");
     }
 
+    #[test]
+    fn vertex_and_gemini_keep_cache_usage_across_chunks() {
+        let mut acc = Acc::default();
+        absorb(
+            &json!({"usageMetadata":{"promptTokenCount":6000,"cachedContentTokenCount":4096}}),
+            &mut acc,
+            &mut |_| {},
+        );
+        absorb(
+            &json!({"usageMetadata":{"promptTokenCount":6000,"candidatesTokenCount":5}}),
+            &mut acc,
+            &mut |_| {},
+        );
+        let result = finish(acc).unwrap();
+        assert_eq!(result.cached_tokens, Some(4096));
+        assert_eq!(result.usage, Some((6000, 5)));
+    }
+
     #[tokio::test]
     async fn streaming_text_and_calls_with_a_late_signature_part() {
         let chunk = |v: Value| format!("data: {v}\n\n").into_bytes();

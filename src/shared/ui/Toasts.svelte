@@ -2,11 +2,20 @@
 	import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "@lucide/svelte";
 	import { _ } from "svelte-i18n";
 	import { toasts } from "$shared/stores/toast.svelte";
+	import { appSetting } from "$shared/stores/appSetting.svelte";
+
+	/**
+	 * 자리는 설정 > 알림에서 고름. 기본은 머리줄 아래 가운데 — 아래에 두면 입력창·전송 단추·탐색 막대를, 오른쪽 위는 패널을 가릴 수 있음 (M96-1, M97-9).
+	 * narrow: 휴대폰 머리줄(52px)·아래 탐색 막대가 더 높음
+	 */
+	let { narrow = false }: { narrow?: boolean } = $props();
+	const pos = $derived(appSetting.value?.toastPosition ?? "top-center");
+	const bottom = $derived(pos.startsWith("bottom"));
 
 	const icons = { info: Info, success: CircleCheck, warning: TriangleAlert, error: CircleAlert };
 </script>
 
-<div class="stack" aria-live="polite" aria-relevant="additions">
+<div class="stack pos-{pos}" class:bottom class:narrow aria-live="polite" aria-relevant="additions">
 	{#each toasts.items as t (t.id)}
 		{@const Icon = icons[t.tone]}
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -62,15 +71,54 @@
 <style>
 	.stack {
 		position: fixed;
-		right: var(--space-4);
-		/* 휴대폰: 하단 탐색 막대 위로 */
-		bottom: calc(var(--space-4) + var(--safe-bottom));
+		/* 데스크톱 머리줄(36px) 바로 아래. Toasts는 .app 밖이라 --titlebar-height가 휴대폰 값을 못 받아 따로 둠 */
+		top: calc(var(--safe-top, 0px) + 44px);
+		left: 0;
+		right: 0;
+		margin: 0 auto;
 		z-index: var(--z-toast);
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
 		width: min(380px, calc(100vw - 32px));
 		pointer-events: none;
+	}
+	.stack.narrow {
+		top: calc(var(--safe-top, 0px) + 60px);
+	}
+	.stack.bottom {
+		top: auto;
+		bottom: calc(var(--safe-bottom, 0px) + 16px);
+		/* 새 알림이 가장자리 쪽에 */
+		flex-direction: column-reverse;
+	}
+	.stack.bottom.narrow {
+		/* 휴대폰 아래 탐색 막대 위 */
+		bottom: calc(var(--safe-bottom, 0px) + 72px);
+	}
+	.stack.pos-top-left,
+	.stack.pos-bottom-left {
+		right: auto;
+		left: 16px;
+		margin: 0;
+	}
+	.stack.pos-top-right,
+	.stack.pos-bottom-right {
+		left: auto;
+		right: 16px;
+		margin: 0;
+	}
+	@keyframes in-top {
+		from {
+			opacity: 0;
+			transform: translateY(-6px);
+		}
+	}
+	@keyframes in-bottom {
+		from {
+			opacity: 0;
+			transform: translateY(6px);
+		}
 	}
 	.toast {
 		display: flex;
@@ -82,16 +130,13 @@
 		background: var(--surface-solid, var(--surface));
 		box-shadow: var(--shadow-lg);
 		pointer-events: auto;
-		animation: in var(--duration) var(--ease);
+		animation: in-top var(--duration) var(--ease);
+	}
+	.bottom .toast {
+		animation-name: in-bottom;
 	}
 	.toast.clickable {
 		cursor: pointer;
-	}
-	@keyframes in {
-		from {
-			opacity: 0;
-			transform: translateY(6px);
-		}
 	}
 	.toast :global(.ic) {
 		width: 18px;

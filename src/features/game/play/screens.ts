@@ -39,14 +39,6 @@ const SCREENS: Record<string, PlayScreen> = {
 		load: () => import("./vn/VisualNovelTemplatePlay.svelte"),
 		panelTabs: [{ id: "theme", labelKey: "gameUi.panelTheme", icon: Palette as unknown as Component, load: () => import("./vn/VnThemePanel.svelte") }],
 	},
-	// 2D RPG 화면 (4-C-2-1): 위 pixi 지도 + 아래 대화 화면. 모든 기능을 그려 어느 게임이든 고를 수 있다
-	rpg: {
-		id: "rpg",
-		labelKey: "gameUi.screenRpg",
-		supports: ["choices", "freeText", "inventory", "map", "aiNarration", "location", "time"],
-		load: () => import("./rpg/RpgTemplatePlay.svelte"),
-		panelTabs: [],
-	},
 	// 대화 화면 (4-C-1-1): 메신저처럼 대사 기록 + 아래 선택지·입력. 지도·시간을 보이지 않음
 	chat: {
 		id: "chat",

@@ -30,19 +30,24 @@ pub async fn init_pool(app_data_dir: PathBuf) -> Result<DbPool, sqlx::Error> {
     }
 
     if adopt_merged_migrations(&pool).await? {
-        eprintln!("[db] 합치기 전 마이그레이션 기록을 합친 판으로 바꿈 (Q5-1)");
+        eprintln!("[db] 합치기 전 마이그레이션 기록을 1.0 기준판으로 바꿈");
     }
     sqlx::migrate!("src/db/migrations").run(&pool).await?;
     Ok(pool)
 }
 
-/// Q5-1 (1.0 전 한 번): ALTER를 CREATE에 합치기 전의 마이그레이션 버전 목록.
-/// 이것이 모두 적용된 DB는 스키마가 합친 판과 같다 (같은 열 순서·인덱스·트리거·기본 행).
-/// 내 기기들이 합친 판으로 한 번씩 연 뒤 이 목록과 아래 함수를 지운다.
+/// 1.0 동결: ALTER·데이터 고치기를 맥락별 CREATE 파일로 합친 기준판(1000~1015)의 앞 판 버전 목록.
+/// 이것이 모두 적용된 DB는 스키마가 기준판과 같다 (같은 열 순서·인덱스·트리거·기본 행 — 두 판을 돌려 비교함).
+/// 기준판은 버전을 1000부터 매겨 옛 최댓값(947)보다 커서, 동기화·백업의 "더 새 스키마" 비교가 그대로 맞는다.
+/// 내 기기들이 기준판으로 한 번씩 연 뒤 이 목록과 아래 함수를 지운다.
 const PRE_MERGE_VERSIONS: &[i64] = &[
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 100, 101, 102, 110, 111, 120, 121, 122, 123, 124, 125, 126, 127, 130, 140, 145, 146, 147, 148, 200,
-    201, 202, 900, 901, 910, 911, 912, 913, 914, 920, 921, 930, 931, 932, 933, 934, 935, 936, 937, 938, 939,
+    1, 2, 14, 100, 101, 102, 110, 121, 122, 125, 126, 127, 130, 140, 145, 146, 148, 200, 201, 202, 900, 901, 910, 911, 912, 913, 914, 920, 921, 930, 931, 932,
+    933, 940, 941, 942, 943, 944, 945, 946, 947,
 ];
+
+/// 기준판의 마지막 버전. 이보다 뒤 마이그레이션은 기준판 뒤에 생긴 것이라 옛 DB에도 실제로 돌려야 한다
+/// (기록만 바꾸면 그 스키마 변경이 빠진 채 적용된 것으로 남는다). 1.0 뒤로는 1016부터 차례로 붙인다
+const MERGED_LAST_VERSION: i64 = 1015;
 
 /// 적용된 버전 목록이 합치기 전 판 전체인가 (백업 복원 검사에도 씀: 그런 백업은 열 때 기록이 바뀐다)
 pub fn is_pre_merge(applied: &[i64]) -> bool {
@@ -68,7 +73,11 @@ pub async fn adopt_merged_migrations(pool: &DbPool) -> Result<bool, sqlx::Error>
     }
     let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM _sqlx_migrations").execute(&mut *tx).await?;
-    for m in sqlx::migrate!("src/db/migrations").migrations.iter() {
+    for m in sqlx::migrate!("src/db/migrations")
+        .migrations
+        .iter()
+        .filter(|m| m.version <= MERGED_LAST_VERSION)
+    {
         sqlx::query("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (?, ?, 1, ?, 0)")
             .bind(m.version)
             .bind(m.description.as_ref())
@@ -199,7 +208,22 @@ mod tests {
     async fn pre_merge_db_gets_merged_migration_records_once() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().join("appdata");
-        let pool = init_pool(base.clone()).await.unwrap();
+        std::fs::create_dir_all(&base).unwrap();
+        // 합치기 전 판의 스키마 = 합친 판의 마지막 버전까지 돌린 스키마 (그 뒤 마이그레이션은 아직 안 돈 상태)
+        let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", base.join("app.db").display()))
+            .unwrap()
+            .create_if_missing(true)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new().max_connections(1).connect_with(opts).await.unwrap();
+        let mut old = sqlx::migrate!("src/db/migrations");
+        old.migrations = old
+            .migrations
+            .iter()
+            .filter(|m| m.version <= MERGED_LAST_VERSION)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into();
+        old.run(&pool).await.unwrap();
         // 합치기 전 판이 모두 적용된 기록을 흉내 (체크섬은 지금 판과 다름)
         sqlx::query("DELETE FROM _sqlx_migrations").execute(&pool).await.unwrap();
         for v in PRE_MERGE_VERSIONS {
@@ -219,6 +243,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(applied, schema_migrations().iter().map(|(v, _)| *v).collect::<Vec<_>>());
+        // 합친 뒤에 생긴 마이그레이션은 기록만 바뀐 것이 아니라 실제로 돌았다
+        let has_host: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info('conversations') WHERE name = 'host_conversation_id'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(has_host, 1);
         assert!(!adopt_merged_migrations(&pool).await.unwrap());
         assert!(!is_pre_merge(&applied));
     }

@@ -7,6 +7,7 @@
 	import { admin } from "$features/community/admin.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { toasts } from "$shared/stores/toast.svelte";
+	import { overflowFade } from "$shared/ui/overflowFade";
 	import { convActions } from "$features/character/actions";
 	import { library } from "$features/character/library.svelte";
 	import { games } from "$features/game/game.svelte";
@@ -38,6 +39,7 @@
 		data: $_("settings.tabs.data"),
 		log: $_("settings.tabs.log"),
 		plugins: $_("settings.tabs.plugins"),
+		notify: $_("settings.tabs.notify"),
 		translate: $_("settings.tabs.translate"),
 		tts: $_("settings.tabs.tts"),
 		imagegen: $_("settings.tabs.imagegen"),
@@ -160,8 +162,9 @@
 	/** 좁은 화면(대화 외 화면)은 마지막 이름만 보이므로, 추가 동작이 있는 화면에서 상위 경로 이동도 함께 제공 */
 	const crumbMenu = $derived.by((): MenuItem[] => (layout.narrow ? title.slice(0, -1).flatMap((t) => (t.to ? [{ label: t.label, icon: ChevronLeft, onselect: () => nav.go(t.to!) }] : [])) : []));
 	const fullMenu = $derived.by((): MenuItem[] => {
-		if (conv) return menuItems;
 		const extra = titlebarMenu.items;
+		// 대화: 대화 화면이 등록한 항목(대화 목록 열기 등, M97-11)을 맨 위에
+		if (conv) return extra.length && menuItems.length ? [...extra, { ...menuItems[0], separator: true }, ...menuItems.slice(1)] : menuItems;
 		if (!extra.length) return [];
 		if (!crumbMenu.length) return extra;
 		return [...crumbMenu, { ...extra[0], separator: true }, ...extra.slice(1)];
@@ -210,7 +213,10 @@
 					contacts: $_("settings.chrome.phoneContacts"),
 					photos: $_("settings.chrome.phonePhotos"),
 					camera: $_("settings.chrome.phoneCamera"),
+					calendar: $_("settings.chrome.phoneCalendar"),
 					sns: $_("settings.chrome.phoneSns"),
+					x: $_("settings.chrome.phoneX"),
+					internet: $_("settings.chrome.phoneInternet"),
 					settings: $_("nav.settings"),
 				};
 				if (r.convId) {
@@ -242,6 +248,13 @@
 		}
 	});
 	// 탭이 많아 넘치면 휠로 옆으로 넘김
+	/** 고른 탭이 탭 줄 밖에 있으면 보이게 옆으로 넘김 (M96-1) */
+	function showWhenOn(node: HTMLElement, on: boolean) {
+		const reveal = (v: boolean) => v && node.scrollIntoView({ block: "nearest", inline: "nearest" });
+		reveal(on);
+		return { update: reveal };
+	}
+
 	function wheelTabs(e: WheelEvent) {
 		const el = e.currentTarget as HTMLElement;
 		if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
@@ -317,7 +330,7 @@
 	{#if !layout.narrow}
 	<div class="right-zone" class:panel={panelShown}>
 		{#if panelShown}
-			<div class="ptabs" role="tablist" aria-label={$_("settings.chrome.rightPanelAria")} onwheel={wheelTabs}>
+			<div class="ptabs" role="tablist" aria-label={$_("settings.chrome.rightPanelAria")} onwheel={wheelTabs} use:overflowFade>
 				{#each panel.allTabs as t (t.id)}
 					<button
 						role="tab"
@@ -327,6 +340,7 @@
 						aria-label={t.label}
 						title={$_("settings.chrome.dragTabTitle", { values: { label: t.label } })}
 						onclick={() => (panel.tab = t.id)}
+						use:showWhenOn={panel.tab === t.id}
 						{...panel.tabDrag(t.id)}
 					>
 						<t.icon />
@@ -415,12 +429,16 @@
 		font-weight: 500;
 		color: var(--text-muted);
 		white-space: nowrap;
+		/* 경로가 길면 앞 조각부터 줄어들고 넘친 것은 잘라 냄 (M97-5) */
+		overflow: hidden;
 	}
 	.title span {
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
 	.crumb {
+		min-width: 0;
+		flex-shrink: 1;
 		max-width: 360px;
 		padding: 2px 6px;
 		margin: 0 -6px;
@@ -441,7 +459,9 @@
 		background: var(--surface-hover);
 	}
 	.rename {
-		width: 260px;
+		/* 좁은 창에서도 넘치지 않게 (M97-5) */
+		width: min(260px, 100%);
+		min-width: 80px;
 		height: 24px;
 		padding: 0 6px;
 		border: 1px solid var(--accent);
@@ -461,6 +481,7 @@
 		font-weight: 600;
 	}
 	.sep {
+		flex: none;
 		color: var(--text-faint);
 	}
 	.history :global(.icon-btn) {
@@ -524,6 +545,9 @@
 		background: var(--surface-hover);
 		color: var(--text);
 	}
+	.ptab:focus-visible {
+		outline-offset: -2px;
+	}
 	.ptab.on {
 		background: var(--accent-soft);
 		color: var(--accent-text);
@@ -550,6 +574,9 @@
 	.win button:hover {
 		background: var(--surface-hover);
 		color: var(--text);
+	}
+	.win button:focus-visible {
+		outline-offset: -2px;
 	}
 	.win .close:hover {
 		background: var(--danger);

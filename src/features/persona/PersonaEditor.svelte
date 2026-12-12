@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
-	import { Camera, Copy, Crop, MoreHorizontal, Star, Trash2, Users, X } from "@lucide/svelte";
+	import { Camera, Copy, MoreHorizontal, Star, Trash2, Users } from "@lucide/svelte";
 	import type { PersonaInput_Deserialize as PersonaInput, WorldInfoBook_Serialize as Book } from "$ipc/bindings";
-	import { Avatar, AvatarFitDialog, Badge, Button, ColorPicker, ContextMenu, Field, IconButton, Input, TagInput, Textarea, type MenuItem } from "$shared/ui";
+	import { Avatar, AvatarEditorDialog, Badge, Button, ColorPicker, ContextMenu, Field, IconButton, Input, TagInput, Textarea, type MenuItem } from "$shared/ui";
 	import type { AvatarFit } from "$ipc/bindings";
 	import { fileSrc } from "$shared/ipc/file";
 	import { relative } from "$shared/time";
@@ -18,15 +18,14 @@
 		/** 바뀐 내용이 있는지 (부모가 화면 이동 전에 물어봄) */
 		dirty?: boolean;
 		onsave: (input: PersonaInput) => void;
-		onavatar: (pick: boolean) => void;
-		/** 프로필 그림 확대·위치 저장 (5-E-17-3) */
-		onavatarfit: (fit: AvatarFit | null) => void | Promise<void>;
+		/** 아바타 편집기 저장 (M48-8): 바뀐 그림 경로(null = 지움)와 위치·확대 */
+		onavatar: (r: { path: string | null; fit: AvatarFit | null }) => void | Promise<void>;
 		ondefault: () => void;
 		onduplicate: () => void;
 		ontocharacter: () => void;
 		ondelete: () => void;
 	}
-	let { persona, isDefault, books, saving, dirty = $bindable(false), onsave, onavatar, onavatarfit, ondefault, onduplicate, ontocharacter, ondelete }: Props = $props();
+	let { persona, isDefault, books, saving, dirty = $bindable(false), onsave, onavatar, ondefault, onduplicate, ontocharacter, ondelete }: Props = $props();
 
 	// 편집 사본 (persona가 바뀌면 부모가 {#key}로 새로 만듦)
 	// svelte-ignore state_referenced_locally
@@ -66,17 +65,11 @@
 	const usedBy = $derived(library.characters.filter((c) => c.defaultPersonaId === persona.id));
 	const convs = $derived(library.conversations.filter((c) => c.personaId === persona.id).sort((a, b) => b.updatedAt - a.updatedAt));
 
-	let fitOpen = $state(false);
+	let avatarOpen = $state(false);
 	let menu = $state<{ x: number; y: number; align?: "start" | "end" } | null>(null);
 	const menuItems: MenuItem[] = $derived([
 		{ label: $_("persona.duplicateMenu"), icon: Copy, onselect: onduplicate },
 		{ label: $_("persona.copyToCharMenu"), icon: Users, onselect: ontocharacter },
-		...(persona.avatar
-			? [
-					{ label: $_("persona.avatarFitMenu"), icon: Crop, onselect: () => (fitOpen = true) },
-					{ label: $_("persona.avatarClearMenu"), icon: X, onselect: () => onavatar(false) },
-				]
-			: []),
 		{ label: isDefault ? $_("persona.deleteDefaultDisabled") : $_("common.delete"), icon: Trash2, danger: true, disabled: isDefault, separator: true, onselect: ondelete },
 	]);
 	function openMenu(e: MouseEvent) {
@@ -85,11 +78,11 @@
 	}
 </script>
 
-<AvatarFitDialog open={fitOpen} name={name || persona.name} src={fileSrc(persona.avatar)} color={color || null} fit={persona.avatarFit} onclose={() => (fitOpen = false)} onsave={onavatarfit} />
+<AvatarEditorDialog open={avatarOpen} name={name || persona.name} path={persona.avatar} color={color || null} fit={persona.avatarFit} onclose={() => (avatarOpen = false)} onsave={onavatar} />
 
 <div class="editor">
 	<header class="head">
-		<button class="avatar-btn" title={$_("persona.changeAvatarAria")} aria-label={$_("persona.changeAvatarAria")} onclick={() => onavatar(true)}>
+		<button class="avatar-btn" title={$_("persona.changeAvatarAria")} aria-label={$_("persona.changeAvatarAria")} onclick={() => (avatarOpen = true)}>
 			<Avatar name={name || persona.name} src={fileSrc(persona.avatar)} color={color || null} size={88} fit={persona.avatarFit} />
 			<span class="cam"><Camera /></span>
 		</button>

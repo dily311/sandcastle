@@ -5,6 +5,7 @@
 //! data.json              캐릭터(+이미지 목록, 정규식), 로어북(+항목), 대화(+메시지)
 //! files/avatars/<캐릭터id>.<확장자>
 //! files/images/<캐릭터id>/<이미지id>.webp
+//! files/cast/<출연진id>/avatar.<확장자>, files/cast/<출연진id>/<그림id>.webp   다인봇 출연진 (M46)
 //! ```
 //!
 //! 가져올 때는 모든 id를 새로 발급해서 기존 데이터와 섞여도 덮어쓰지 않는다(병합).
@@ -71,6 +72,28 @@ struct PackCharacter {
     regex: Vec<RegexScript>,
     #[serde(default)]
     quick_replies: Vec<QuickReplySet>,
+    /// 출연진 (M46). 켜진 출연진이 있으면 다인봇 (M48-3)
+    #[serde(default)]
+    cast: Vec<PackCast>,
+}
+
+/// 다인봇 출연진 (M46). id는 팩 안에서 대화방이 끈 출연진을 가리킬 때만 쓴다
+#[derive(Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+struct PackCast {
+    id: String,
+    name: String,
+    description: String,
+    avatar_file: Option<String>,
+    avatar_fit: Option<String>,
+    color: Option<String>,
+    status: String,
+    always_active: bool,
+    keys: Vec<String>,
+    #[serde(default)]
+    aliases: Vec<String>,
+    enabled: bool,
+    sort_order: i64,
 }
 
 #[derive(Serialize, Deserialize, specta::Type)]
@@ -108,9 +131,6 @@ struct PackEntry {
     comment: String,
     #[serde(default)]
     category: String,
-    /// 다인봇 대사 이름 (5-F-2-6, 예전 팩에는 없음)
-    #[serde(default)]
-    cast_name: String,
 }
 
 #[derive(Serialize, Deserialize, specta::Type)]
@@ -120,6 +140,11 @@ struct PackConversation {
     conversation: Value,
     /// Message JSON 목록 (createdAt 포함)
     messages: Vec<Value>,
+    /// 대화방 출연진·대화방에서 끈 캐릭터 출연진(팩 안 id) (M46)
+    #[serde(default)]
+    cast: Vec<PackCast>,
+    #[serde(default)]
+    cast_off: Vec<String>,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -242,6 +267,7 @@ pub async fn export_pack(
         if let Some(t) = db::conversation::get_character_status_template(db, cid).await.ok().flatten() {
             character_json["statusTemplate"] = serde_json::Value::String(t);
         }
+        let cast = export_cast(db::cast::list_character_cast(db, cid).await?, &mut files);
         characters.push(PackCharacter {
             character: character_json,
             avatar_file,
@@ -249,6 +275,7 @@ pub async fn export_pack(
             images,
             regex,
             quick_replies,
+            cast,
         });
     }
 
@@ -263,7 +290,6 @@ pub async fn export_pack(
             .map(|e| PackEntry {
                 comment: e.comment,
                 category: e.category,
-                cast_name: e.cast_name,
                 keys: e.keys,
                 secondary_keys: e.secondary_keys,
                 content: e.content,
@@ -292,6 +318,22 @@ pub async fn export_pack(
         }
         conv_ids.retain(|id| only.contains(id));
     }
+    // 대화방 폰 (M52-3): 대화방과 같이만 옮긴다 — 고른 대화방의 폰 대화는 더하고, 대화방이 빠진 폰 대화는 뺀다. 대화방이 먼저 오게
+    let hosts: HashMap<String, Option<String>> = sqlx::query_as::<_, (String, Option<String>)>("SELECT id, host_conversation_id FROM conversations")
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .collect();
+    let host_of = |id: &str| hosts.get(id).cloned().flatten();
+    let picked: std::collections::HashSet<String> = conv_ids.iter().cloned().collect();
+    for c in &summaries {
+        let ours = c.character_id.as_ref().is_some_and(|id| character_ids.contains(id));
+        if ours && !picked.contains(&c.id) && host_of(&c.id).is_some_and(|h| picked.contains(&h)) {
+            conv_ids.push(c.id.clone());
+        }
+    }
+    conv_ids.retain(|id| host_of(id).is_none_or(|h| picked.contains(&h)));
+    conv_ids.sort_by_key(|id| host_of(id).is_some());
 
     let mut conversations = vec![];
     let mut message_count = 0;
@@ -299,9 +341,12 @@ pub async fn export_pack(
         let conv = db::conversation::get_conversation(db, id).await?;
         let messages = db::conversation::get_messages(db, id, i64::MAX, None).await?;
         message_count += messages.len();
+        let cast = export_cast(db::cast::list_conversation_cast(db, id).await?, &mut files);
         conversations.push(PackConversation {
             conversation: serde_json::to_value(&conv)?,
             messages: messages.iter().map(serde_json::to_value).collect::<std::result::Result<_, _>>()?,
+            cast,
+            cast_off: db::cast::list_cast_off(db, id).await?,
         });
     }
 
@@ -443,7 +488,8 @@ pub async fn import_pack_with_conflict(db: &DbPool, app_data_dir: &Path, path: &
     match result {
         Ok(summary) => {
             for f in obsolete_files {
-                let _ = std::fs::remove_file(f);
+                // 출연진 그림은 폴더째 (M46)
+                let _ = if f.is_dir() { std::fs::remove_dir_all(f) } else { std::fs::remove_file(f) };
             }
             Ok(summary)
         }
@@ -526,7 +572,6 @@ async fn import_pack_inner(
                 WorldInfoEntryInput {
                     comment: e.comment,
                     category: e.category,
-                    cast_name: e.cast_name,
                     id: None,
                     book_id: book_id.clone(),
                     keys: e.keys,
@@ -544,6 +589,8 @@ async fn import_pack_inner(
 
     // 캐릭터
     let mut char_map: HashMap<String, String> = HashMap::new();
+    // 팩 안 출연진 id → 새 id (대화방에서 끈 출연진을 잇기)
+    let mut cast_map: HashMap<String, String> = HashMap::new();
     let mut refs = vec![];
     for pc in data.characters {
         let old_id = pc.character["id"].as_str().unwrap_or_default().to_string();
@@ -716,6 +763,14 @@ async fn import_pack_inner(
             .await?;
         }
 
+        if overwriting && !pc.cast.is_empty() {
+            for old in db::cast::list_character_cast(&mut *tx, &new_id).await? {
+                db::cast::delete_cast_member(&mut *tx, &old.id).await?;
+            }
+        }
+        let owner = (Some(new_id.clone()), None);
+        cast_map.extend(import_cast(&mut tx, app_data_dir, owner, pc.cast, &mut |n| extract(n, &mut archive), created_files).await?);
+
         if overwriting && !pc.regex.is_empty() {
             sqlx::query("DELETE FROM regex_scripts WHERE scope = 'character' AND scope_id = ?")
                 .bind(&new_id)
@@ -778,9 +833,31 @@ async fn import_pack_inner(
         .unwrap_or_else(|_| "default".into());
     let mut conversation_count = 0;
     let mut message_count = 0;
+    // 팩 안 대화 id → 새 id (대화방 폰의 대화방을 잇기, M52-3)
+    let mut conv_map: HashMap<String, String> = HashMap::new();
     for pc in data.conversations {
+        let old_conv_id = pc.conversation["id"].as_str().unwrap_or_default().to_string();
         let mut input: ConversationInput =
             serde_json::from_value(pc.conversation).map_err(|e| AppError::validation(format!("대화 데이터를 읽을 수 없습니다: {e}"), None))?;
+        // 대화방 폰: 대화방을 새 id로, 출연진 상대도 새 id로. 대화방이 팩에 없으면 건너뜀
+        if let Some(old_host) = input.host_conversation_id.take() {
+            let Some(new_host) = conv_map.get(&old_host).cloned() else {
+                warnings.push(format!("대화방이 팩에 없는 폰 대화 '{}'를 건너뜀", input.title));
+                continue;
+            };
+            input.host_conversation_id = Some(new_host);
+        }
+        if let Some(phone) = input.meta.as_mut().and_then(|m| m.get_mut("phone")).and_then(Value::as_object_mut) {
+            if let Some(contact) = phone.get_mut("contact").and_then(Value::as_object_mut) {
+                if contact.get("kind").and_then(Value::as_str) == Some("cast") {
+                    let Some(new) = contact.get("id").and_then(Value::as_str).and_then(|id| cast_map.get(id)).cloned() else {
+                        warnings.push(format!("상대 출연진이 팩에 없는 폰 대화 '{}'를 건너뜀", input.title));
+                        continue;
+                    };
+                    contact.insert("id".into(), Value::String(new));
+                }
+            }
+        }
         let Some(new_char) = char_map.get(&input.character_id).cloned() else {
             warnings.push(format!("캐릭터가 팩에 없는 대화 '{}'를 건너뜀", input.title));
             continue;
@@ -789,12 +866,21 @@ async fn import_pack_inner(
         if !persona_exists(&mut tx, &input.persona_id).await? {
             input.persona_id = default_persona.clone();
         }
+        // 폰 주인 페르소나가 이 기기에 없으면 대화의 페르소나로
+        if let Some(owner) = input.meta.as_mut().and_then(|m| m.pointer_mut("/phone/owner")).and_then(Value::as_object_mut) {
+            let missing = owner.get("kind").and_then(Value::as_str) == Some("persona")
+                && !persona_exists(&mut tx, owner.get("id").and_then(Value::as_str).unwrap_or_default()).await?;
+            if missing {
+                owner.insert("id".into(), Value::String(input.persona_id.clone()));
+            }
+        }
         let dropped = input.world_info_ids.len();
         input.world_info_ids = input.world_info_ids.iter().filter_map(|b| book_map.get(b).cloned()).collect();
         if input.world_info_ids.len() < dropped {
             warnings.push(format!("대화 '{}'에 붙은 로어북 일부는 팩에 없어 빠짐", input.title));
         }
-        let existing_conv_id = if conflict == ImportConflictMode::Overwrite {
+        // 대화방 폰은 늘 새로 (같은 이름의 다른 대화방 폰을 덮지 않게)
+        let existing_conv_id = if conflict == ImportConflictMode::Overwrite && input.host_conversation_id.is_none() {
             sqlx::query_scalar::<_, String>("SELECT id FROM conversations WHERE character_id = ? AND title = ? ORDER BY updated_at DESC LIMIT 1")
                 .bind(&new_char)
                 .bind(&input.title)
@@ -824,6 +910,20 @@ async fn import_pack_inner(
             (conv.id, conv.created_at)
         };
 
+        if !pc.cast.is_empty() {
+            for old in db::cast::list_conversation_cast(&mut *tx, &conv_id).await? {
+                db::cast::delete_cast_member(&mut *tx, &old.id).await?;
+            }
+        }
+        let owner = (None, Some(conv_id.clone()));
+        cast_map.extend(import_cast(&mut tx, app_data_dir, owner, pc.cast, &mut |n| extract(n, &mut archive), created_files).await?);
+        conv_map.insert(old_conv_id, conv_id.clone());
+        for old in pc.cast_off {
+            if let Some(new) = cast_map.get(&old) {
+                db::cast::set_cast_off(&mut *tx, &conv_id, new, true, chrono::Utc::now().timestamp_millis()).await?;
+            }
+        }
+
         for (i, mv) in pc.messages.into_iter().enumerate() {
             let created_at = mv["createdAt"].as_i64().unwrap_or(conv_created_at + i as i64);
             let mut m: MessageInput = serde_json::from_value(mv).map_err(|e| AppError::validation(format!("메시지 데이터를 읽을 수 없습니다: {e}"), None))?;
@@ -847,6 +947,79 @@ async fn import_pack_inner(
         message_count,
         warnings,
     })
+}
+
+/// 출연진과 프사를 팩에 (파일은 `files`에 더함). 감정 그림은 캐릭터 에셋으로 같이 간다 (M47-4)
+fn export_cast(rows: Vec<crate::models::cast::CastMemberRow>, files: &mut Vec<(String, PathBuf)>) -> Vec<PackCast> {
+    rows.into_iter()
+        .map(|m| {
+            let avatar_file = m.avatar.as_deref().map(PathBuf::from).filter(|p| p.is_file()).map(|p| {
+                let name = format!("files/cast/{}/avatar.{}", m.id, ext_of(&p));
+                files.push((name.clone(), p));
+                name
+            });
+            PackCast {
+                keys: serde_json::from_str(&m.keys).unwrap_or_default(),
+                aliases: serde_json::from_str(&m.aliases).unwrap_or_default(),
+                always_active: m.always_active != 0,
+                enabled: m.enabled != 0,
+                id: m.id,
+                name: m.name,
+                description: m.description,
+                avatar_file,
+                avatar_fit: m.avatar_fit,
+                color: m.color,
+                status: m.status,
+                sort_order: m.sort_order,
+            }
+        })
+        .collect()
+}
+
+/// 팩의 출연진을 주인(캐릭터, 대화방) 아래 새 id로 넣는다. (팩 안 id → 새 id)
+async fn import_cast(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    app_data_dir: &Path,
+    owner: (Option<String>, Option<String>),
+    cast: Vec<PackCast>,
+    extract: &mut (dyn FnMut(&str) -> Result<PathBuf> + Send),
+    created_files: &mut Vec<PathBuf>,
+) -> Result<HashMap<String, String>> {
+    let mut map = HashMap::new();
+    let now = chrono::Utc::now().timestamp_millis();
+    for c in cast {
+        let id = Uuid::new_v4().to_string();
+        let avatar = match &c.avatar_file {
+            Some(name) => {
+                let src = extract(name)?;
+                let dir = app_data_dir.join("characters").join("avatars");
+                std::fs::create_dir_all(&dir)?;
+                let dest = dir.join(format!("cast-{}.{}", Uuid::new_v4(), ext_of(&src)));
+                std::fs::copy(&src, &dest)?;
+                created_files.push(dest.clone());
+                Some(dest.to_string_lossy().to_string())
+            }
+            None => None,
+        };
+        let input = crate::models::cast::CastMemberInput {
+            id: None,
+            character_id: owner.0.clone(),
+            conversation_id: owner.1.clone(),
+            name: c.name,
+            description: c.description,
+            avatar,
+            avatar_fit: c.avatar_fit,
+            color: c.color,
+            status: c.status,
+            always_active: c.always_active,
+            keys: c.keys,
+            aliases: c.aliases,
+            enabled: c.enabled,
+        };
+        db::cast::upsert_cast_member(&mut **tx, &id, &input, c.sort_order, now).await?;
+        map.insert(c.id, id);
+    }
+    Ok(map)
 }
 
 async fn persona_exists(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, id: &str) -> Result<bool> {

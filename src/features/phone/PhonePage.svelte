@@ -1,37 +1,45 @@
 <script lang="ts">
+	import "./phoneUi.css";
 	import { _ } from "svelte-i18n";
 	import { getAppLocale } from "$lib/utils/i18n";
 	import { lastAt } from "$features/character/library.svelte";
 	import { onMount } from "svelte";
-	import { Aperture, Camera, Image as ImageIcon } from "@lucide/svelte";
+	import { Aperture, CalendarDays, Camera, Globe, Image as ImageIcon } from "@lucide/svelte";
+	import PhoneCalendar from "./PhoneCalendar.svelte";
 	import SnsApp from "./sns/SnsApp.svelte";
+	import XApp from "./sns/XApp.svelte";
+	import ThreadicApp from "./sns/ThreadicApp.svelte";
+	import type { SnsAppId } from "./sns/feed.svelte";
 	import { BatteryFull, ChevronLeft, ChevronRight, Contact, MessageCircle, Pencil, Plus, Search, Settings, Signal, Trash2, Users, Wifi } from "@lucide/svelte";
 	import { entryTitle, lorebook } from "$features/lorebook/lorebook.svelte";
-	import { Avatar, ContextMenu, Spinner, ShowMore, Pager, type MenuItem } from "$shared/ui";
+	import { Avatar, ContextMenu, Spinner, type MenuItem } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { call, commands } from "$shared/ipc/client";
-	import { onEvent } from "$shared/ipc/events";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { convActions } from "$features/character/actions";
 	import { Download, Variable } from "@lucide/svelte";
 	import { promptText } from "$shared/stores/confirm.svelte";
 	import { nav, type PhoneApp } from "$app/nav.svelte";
 	import { library, type Conversation } from "$features/character/library.svelte";
-	import { favorite, lookup, muted, phone, wallpaperCss, type Who } from "./phone.svelte";
+	import { favorite, isMultiBotChar, lookup, muted, phone, wallpaperCss, type Who } from "./phone.svelte";
 	import { BellOff, Star } from "@lucide/svelte";
 	import PhoneRoom from "./PhoneRoom.svelte";
+	import { createGroup, deleteRoom, groupCandidates, groupMembers, memberLook, roomLook, type GroupMember, type Look } from "./chatPhone.svelte";
+	import GroupAvatar from "./GroupAvatar.svelte";
+	import PhoneGroupDialog from "./PhoneGroupDialog.svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
 	import { phoneOptions } from "./phoneOptions.svelte";
 	import PhoneProfile, { type ProfileTarget } from "./PhoneProfile.svelte";
 	import PhonePanel from "./PhonePanel.svelte";
 	import PhoneSettings from "./PhoneSettings.svelte";
+	import PhoneApiDialog from "./PhoneApiDialog.svelte";
 	import PhoneAlbum from "./PhoneAlbum.svelte";
 	import PhoneCamera from "./PhoneCamera.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import SidePanel from "$app/SidePanel.svelte";
 	import { panel } from "$app/panel.svelte";
-	import { Bookmark, CalendarClock, Database, GitBranch, Gauge, Images, ListTree, Palette, SlidersHorizontal, SpellCheck, Zap } from "@lucide/svelte";
+	import { CalendarClock, Database, GitBranch, Gauge, Images, ListTree, Palette, SlidersHorizontal, Zap } from "@lucide/svelte";
 	import { ChatSession } from "$features/character/session.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { openPhoneWindow } from "$app/windows/open";
@@ -47,10 +55,22 @@
 	const screen = $derived<Screen>(convId && room ? "room" : (app ?? "home"));
 	let ready = $state(false);
 	/** 연락처 추가·새 채팅 고르기 */
-	let picker = $state<null | "contact" | "chat">(null);
+	let picker = $state<null | "contact">(null);
 	let search = $state("");
 	/** 메신저(대화) 앱 안의 카카오톡식 탭: 열면 친구 목록이 먼저 표시됨 */
 	let messengerTab = $state<"friends" | "chats">("friends");
+	/** 메신저 머리 톱니: 폰 API 창 (M47-3) */
+	let apiDialog = $state(false);
+	/** 채팅방 추가 (M68·M69): 나 + 한 사람이면 1:1, 아니면 단체 채팅방 */
+	let groupNew = $state<Look[] | null>(null);
+	async function openGroupNew() {
+		groupNew = await groupCandidates(null);
+	}
+	async function saveGroup(title: string, members: GroupMember[], withOwner: boolean) {
+		if (withOwner && members.length === 1 && members[0].kind !== "cast") return openChat({ kind: members[0].kind, id: members[0].id });
+		const conv = await createGroup(null, title, members, withOwner);
+		if (conv) nav.go({ page: "phone", app: "messages", convId: conv.id });
+	}
 	/** 친구 목록에서 캐릭터 클릭 시 열리는 상세 페이지(카카오톡 스타일 프로필) */
 	let viewingProfile = $state<{ target: ProfileTarget; chatWho: Who } | null>(null);
 
@@ -66,29 +86,10 @@
 		}
 		prevApp = curApp;
 	});
-	$effect(() => {
-		if (ready && (screen === "messages" || screen === "home")) {
-			void phone.loadPreviews();
-		}
-	});
-	// 선톡·지연 답장처럼 화면이 기다리지 않은 응답이 저장되면 목록·안 읽음 수를 새로 (5-A-8, ADR-036 추가)
-	$effect(() => {
-		if (!ready || (!phoneOptions.proactive && !phoneOptions.replyLife)) return;
-		let off: (() => void) | null = null;
-		let gone = false;
-		void onEvent<{ conversationId: string }>("chat:dialogue:done", ({ conversationId }) => {
-			if (phone.chats.some((c) => c.id === conversationId)) void phone.loadPreviews();
-		}).then((u) => (gone ? u() : (off = u)));
-		return () => {
-			gone = true;
-			off?.();
-		};
-	});
+	// 초기 미리보기와 수신 이벤트는 phone.init()에서 한 번만 처리한다.
 	// 다인봇 태그가 붙은 캐릭터는 로어북에서 등장인물(항목)을 불러와 친구 목록에 표시
 	const multiBotChars = $derived(
-		library.characters.filter(
-			(c) => c.tags.some((t) => t.trim().includes("다인봇") || /^(multi[- ]?char|group)$/i.test(t.trim())) && c.worldInfoIds.length > 0, // i18n-ignore: 사용자 캐릭터 카드 태그 매칭
-		),
+		library.characters.filter((c) => isMultiBotChar(c) && c.worldInfoIds.length > 0),
 	);
 	$effect(() => {
 		if (!ready || (screen !== "messages" && screen !== "contacts")) return;
@@ -128,9 +129,7 @@
 			...(room
 				? [
 						{ id: "toc", label: $_("chatView.tabToc"), icon: ListTree },
-						{ id: "bookmarks", label: $_("chatView.tabBookmarks"), icon: Bookmark },
 						...(plugins.on("memory") ? [{ id: "memory", label: $_("chatView.tabMemory"), icon: Database }] : []),
-						...(plugins.on("lint") ? [{ id: "lint", label: $_("chatView.tabLint"), icon: SpellCheck }] : []),
 						{ id: "branches", label: $_("chatView.tabBranches"), icon: GitBranch },
 						{ id: "assets", label: $_("chatView.tabAssets"), icon: Images },
 						...(plugins.on("slash") ? [{ id: "quickreply", label: $_("chatView.tabQuickReply"), icon: Zap }] : []),
@@ -198,21 +197,33 @@
 	const contacts = $derived(
 		phone.contacts
 			.map((c) => ({ c, who: lookup({ kind: c.contactKind as Who["kind"], id: c.contactId }) }))
-			.filter((x) => x.who && (!q || x.who.name.toLowerCase().includes(q))),
+			.filter((x) => {
+				if (!x.who) return false;
+				if (x.c.contactKind === "character" && isMultiBotChar(library.character(x.c.contactId))) return false;
+				return !q || x.who.name.toLowerCase().includes(q);
+			}),
 	);
-	/** 고를 수 있는 상대: 페르소나 폰은 캐릭터만, 캐릭터 폰은 다른 캐릭터와 내 페르소나 */
+	/** 고를 수 있는 상대: 페르소나 폰은 캐릭터만(다인봇 제외), 캐릭터 폰은 다른 캐릭터와 내 페르소나 */
 	const candidates = $derived.by(() => {
 		const o = phone.prefs.owner;
-		const chars = library.characters.filter((c) => !(o?.kind === "character" && o.id === c.id)).map((c) => lookup({ kind: "character", id: c.id })!);
+		const chars = library.characters
+			.filter((c) => !(o?.kind === "character" && o.id === c.id) && !isMultiBotChar(c))
+			.map((c) => lookup({ kind: "character", id: c.id })!);
 		const personas = o?.kind === "character" ? library.personas.map((p) => lookup({ kind: "persona", id: p.id })!) : [];
 		return [...chars, ...personas].filter(Boolean);
 	});
-	const pickList = $derived(picker === "contact" ? candidates.filter((w) => !phone.hasContact(w)) : candidates);
+	const pickList = $derived(candidates.filter((w) => !phone.hasContact(w)));
+	/** 대화 목록 거르기 (폰 개편 5단계): 전체 · 전역 폰 · 대화방 기록(대화방에 딸린 폰) */
+	let chatFilter = $state<"all" | "global" | "hosted">("all");
+	/** 대화 상대 표시 정보: 단체 채팅방·대화방 폰(커스텀 연락처일 수도)·전역 폰 */
+	const chatLook = (c: Conversation) => roomLook(c);
+	const hostTitle = (c: Conversation) => (c.hostConversationId ? (library.conversation(c.hostConversationId)?.title ?? "") : "");
 	// 메시지가 있는 방 표시 (previews가 아직 로딩 중이어도 messageCount > 0이면 표시)
 	const chats = $derived(
-		phone.chats
+		[...(chatFilter === "hosted" ? [] : phone.chats), ...(chatFilter === "global" ? [] : phone.hostedChats)]
 			.filter((c) => !!phone.previews[c.id] || c.messageCount > 0)
-			.filter((c) => !q || lookup(phone.contactOf(c))?.name.toLowerCase().includes(q)),
+			.filter((c) => !q || chatLook(c)?.name.toLowerCase().includes(q) || hostTitle(c).toLowerCase().includes(q))
+			.sort((a, b) => favorite(b) - favorite(a) || (phone.previews[b.id]?.at ?? lastAt(b)) - (phone.previews[a.id]?.at ?? lastAt(a))),
 	);
 
 	function go(s: PhoneApp) {
@@ -273,18 +284,11 @@
 					},
 				},
 				{ label: $_("phoneUi.exportStMenu"), icon: Download, onselect: () => void convActions.exportAs(c, "jsonl") },
+				{ label: $_("phoneUi.deleteRoomMenu"), icon: Trash2, danger: true, separator: true, onselect: () => void deleteRoom(c) },
 			],
 		};
 	}
 	const kindLabel = (k: string) => (k === "persona" ? $_("phoneUi.kindPersona") : $_("phoneUi.kindChar"));
-	// 나눠 그리기 (1-K-4, Q7): 처음 몇 개만 그리고 끝에서 더. 거르기·찾기가 바뀌면 처음부터
-	const chatPager = new Pager();
-	$effect(() => {
-		void search;
-		void phone.prefs.owner;
-		chatPager.reset();
-	});
-
 	// 스케줄 상태 (5-A-3): 기능이 켜져 있을 때만, 이 폰의 캐릭터 연락처를 1분마다
 	$effect(() => {
 		if (!plugins.on("schedule")) return;
@@ -312,18 +316,20 @@
 			<div class="home">
 				<div class="clock"><b>{clock}</b><span>{dateLabel}</span>{#if phone.isCharacterPhone}<em class="whose">{$_("phoneUi.ownerPhoneLabel", { values: { name: owner.name } })}</em>{/if}</div>
 				<div class="apps">
-					<button class="app" onclick={() => go("messages")}>
-						<span class="ic msg"><MessageCircle />{#if phone.unread}<i>{phone.unread}</i>{/if}</span>{$_("phoneUi.appMessages")}
-					</button>
-					<button class="app" onclick={() => go("contacts")}><span class="ic contact"><Contact /></span>{$_("phoneUi.appContacts")}</button>
-					<button class="app" onclick={() => go("photos")}><span class="ic photos"><ImageIcon /></span>{$_("phoneUi.appPhotos")}</button>
-					{#if plugins.on("imagegen")}<button class="app" onclick={() => go("camera")}><span class="ic camera"><Camera /></span>{$_("phoneUi.appCamera")}</button>{/if}
-					<button class="app" onclick={() => go("sns")}><span class="ic sns"><Aperture /></span>{$_("phoneSns.appName")}</button>
-					<button class="app" onclick={() => go("settings")}><span class="ic set"><Settings /></span>{$_("phoneUi.appSettings")}</button>
-				</div>
-				<div class="dock">
 					<button class="app" aria-label={$_("phoneUi.appMessages")} onclick={() => go("messages")}><span class="ic msg"><MessageCircle />{#if phone.unread}<i>{phone.unread}</i>{/if}</span>{$_("phoneUi.appMessages")}</button>
 					<button class="app" aria-label={$_("phoneUi.appContacts")} onclick={() => go("contacts")}><span class="ic contact"><Contact /></span>{$_("phoneUi.appContacts")}</button>
+					<button class="app" onclick={() => go("photos")}><span class="ic photos"><ImageIcon /></span>{$_("phoneUi.appPhotos")}</button>
+					{#if plugins.on("schedule")}<button class="app" onclick={() => go("calendar")}><span class="ic calendar"><CalendarDays /></span>{$_("phoneUi.appCalendar")}</button>{/if}
+					{#if plugins.on("imagegen")}<button class="app" onclick={() => go("camera")}><span class="ic camera"><Camera /></span>{$_("phoneUi.appCamera")}</button>{/if}
+					<button class="app" onclick={() => go("sns")}><span class="ic sns"><Aperture /></span>{$_("phoneSns.appName")}</button>
+					<button class="app" onclick={() => go("x")}>
+						<span class="ic x-ic">
+							<svg viewBox="0 0 24 24" aria-hidden="true">
+								<path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+							</svg>
+						</span>{$_("phoneX.appName")}
+					</button>
+					<button class="app" onclick={() => go("internet")}><span class="ic internet"><Globe /></span>{$_("phoneThreadic.appName")}</button>
 					<button class="app" aria-label={$_("phoneUi.appSettings")} onclick={() => go("settings")}><span class="ic set"><Settings /></span>{$_("phoneUi.appSettings")}</button>
 				</div>
 			</div>
@@ -332,6 +338,12 @@
 		{:else if screen === "sns"}
 			<!-- 폰 SNS (5-M-2, ADR-040): 폰 기능의 앱 — 새로고침·반응은 누를 때만 AI 호출 -->
 			<SnsApp owner={phone.prefs.owner ?? { kind: owner.kind, id: owner.id }} onback={() => go("home")} />
+		{:else if screen === "x"}
+			<XApp owner={phone.prefs.owner ?? { kind: owner.kind, id: owner.id }} onback={() => go("home")} />
+		{:else if screen === "internet"}
+			<ThreadicApp owner={phone.prefs.owner ?? { kind: owner.kind, id: owner.id }} onback={() => go("home")} />
+		{:else if screen === "calendar"}
+			<PhoneCalendar owner={phone.prefs.owner ?? { kind: owner.kind, id: owner.id }} onback={() => go("home")} />
 		{:else if screen === "camera"}
 			<PhoneCamera album={albumKey} onback={() => go("home")} onalbum={() => go("photos")} />
 		{:else if screen === "room" && room}
@@ -350,28 +362,32 @@
 				}}
 			/>
 		{:else if picker}
+		<div class="sc-phone-ui">
 			<div class="app-bar">
 				<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={() => (picker = null)}><ChevronLeft /></button>
-				<h2 class="grow">{picker === "contact" ? $_("phoneUi.addContact") : $_("phoneUi.newChat")}</h2>
+				<h2 class="grow">{$_("phoneUi.addContact")}</h2>
 			</div>
 			<ul class="list">
 				{#each pickList as w (`${w.kind}:${w.id}`)}
 					<li>
-						<button onclick={() => (picker === "contact" ? phone.addContact(w).then(() => (picker = null)) : openChat(w))}>
+						<button onclick={() => phone.addContact(w).then(() => (picker = null))}>
 							<Avatar name={w.name} src={fileSrc(w.avatar)} fit={w.avatarFit} color={w.color} size={40} />
 							<span class="main"><strong>{w.name}</strong>{#if phone.isCharacterPhone}<span class="last">{kindLabel(w.kind)}</span>{/if}</span>
 						</button>
 					</li>
 				{:else}
-					<li class="none">{picker === "contact" ? $_("phoneUi.noMoreContacts") : $_("phoneUi.noChars")}</li>
+					<li class="none">{$_("phoneUi.noMoreContacts")}</li>
 				{/each}
 			</ul>
+		</div>
 		{:else if screen === "messages"}
+		<div class="sc-phone-ui">
 			{#if messengerTab === "friends"}
 				<div class="app-bar">
 					<button class="plain" aria-label={$_("phoneExtra.backAria")} onclick={() => go("home")}><ChevronLeft /></button>
 					<h2>{$_("phoneUi.friendsTitle")}</h2>
 					<span class="bar-icons">
+						<button class="plain" aria-label={$_("phoneUi.messengerSettings")} title={$_("phoneUi.messengerSettings")} onclick={() => (apiDialog = true)}><Settings /></button>
 						<button class="plain" aria-label={$_("phoneUi.addContact")} onclick={() => (picker = "contact")}><Plus /></button>
 					</span>
 				</div>
@@ -445,32 +461,43 @@
 			{:else}
 				<div class="app-bar">
 					<h2>{$_("phoneUi.chatsTitle")}</h2>
-					<span class="bar-icons"><button class="plain" aria-label={$_("phoneUi.newChat")} onclick={() => (picker = "chat")}><Plus /></button></span>
+					<span class="bar-icons"><button class="plain" aria-label={$_("phoneUi.messengerSettings")} title={$_("phoneUi.messengerSettings")} onclick={() => (apiDialog = true)}><Settings /></button><button class="plain" aria-label={$_("phoneUi.groupNewTitle")} title={$_("phoneUi.groupNewTitle")} onclick={() => void openGroupNew()}><Plus /></button></span>
 				</div>
 				{#if chats.length > 4 || q}
 					<label class="search"><Search /><input bind:value={search} placeholder={$_("phoneUi.searchChatPlaceholder")} aria-label={$_("phoneUi.searchChatPlaceholder")} /></label>
 				{/if}
+				{#if phone.hostedChats.length}
+					<div class="chat-filter" role="radiogroup" aria-label={$_("phoneUi.chatFilterAria")}>
+						{#each [["all", $_("phoneUi.chatFilterAll")], ["global", $_("phoneUi.chatFilterGlobal")], ["hosted", $_("phoneUi.chatFilterHosted")]] as [id, label] (id)}
+							<button type="button" role="radio" aria-checked={chatFilter === id} class:on={chatFilter === id} onclick={() => (chatFilter = id as typeof chatFilter)}>{label}</button>
+						{/each}
+					</div>
+				{/if}
 				<ul class="list">
-					{#each chatPager.take(chats) as c (c.id)}
-						{@const w = lookup(phone.contactOf(c))}
+					{#each chats as c (c.id)}
+						{@const w = chatLook(c)}
 						{@const p = phone.previews[c.id]}
+						{@const host = hostTitle(c)}
 						<li>
-							<button onclick={() => w && openChat(w)} oncontextmenu={(e) => roomMenu(e, c)}>
-								<Avatar name={w?.name ?? "?"} src={fileSrc(w?.avatar)} fit={w?.avatarFit} color={w?.color} size={46} />
+							<button onclick={() => (c.hostConversationId || !w || w.kind === "group" ? nav.go({ page: "phone", app: "messages", convId: c.id }) : openChat(w as Who))} oncontextmenu={(e) => roomMenu(e, c)}>
+								{#if w?.kind === "group"}
+									<GroupAvatar members={(groupMembers(c) ?? []).map(memberLook).filter((x) => !!x)} size={46} />
+								{:else}
+									<Avatar name={w?.name ?? "?"} src={fileSrc(w?.avatar)} fit={w?.avatarFit} color={w?.color} size={46} />
+								{/if}
 								<span class="main">
-									<span class="row"><strong>{w?.name ?? c.title}</strong>{#if favorite(c)}<Star class="fav" aria-label={$_("phoneUi.favoriteChat")} />{/if}{#if muted(c)}<BellOff class="muted" aria-label={$_("phoneUi.unmuteChat")} />{/if}<span class="time">{when(p?.at ?? lastAt(c))}</span></span>
-									<span class="row"><span class="last">{p?.text || $_("phoneUi.startChatHint")}</span>{#if p?.unread}<span class="badge">{p.unread}</span>{/if}</span>
+									<span class="row"><strong>{w?.name ?? (c.hostConversationId ? c.title : $_("phoneUi.unknownContact"))}</strong>{#if c.hostConversationId}<span class="host-badge" title={$_("phoneUi.hostBadgeTitle", { values: { title: host } })}>{host || $_("phoneUi.hostBadgeFallback")}</span>{/if}{#if favorite(c)}<Star class="fav" aria-label={$_("phoneUi.favoriteChat")} />{/if}{#if muted(c)}<BellOff class="muted" aria-label={$_("phoneUi.unmuteChat")} />{/if}<span class="time">{when(p?.at ?? lastAt(c))}</span></span>
+									<span class="row"><span class="last">{phone.previewText(c.id) || $_("phoneUi.startChatHint")}</span>{#if p?.unread}<span class="badge">{p.unread}</span>{/if}</span>
 								</span>
 							</button>
 						</li>
 					{:else}
 						<li class="none">
 							{$_("phoneUi.noChats")}<br />
-							<button class="link" onclick={() => (picker = "chat")}>{$_("phoneUi.startNewChatBtn")}</button>
+							<button class="link" onclick={() => void openGroupNew()}>{$_("phoneUi.startNewChatBtn")}</button>
 						</li>
 					{/each}
 				</ul>
-				<ShowMore pager={chatPager} total={chats.length} />
 			{/if}
 			<nav class="kakao-tabs" aria-label={$_("phoneUi.messengerTabsAria")}>
 				<button type="button" class:on={messengerTab === "friends"} onclick={() => ((messengerTab = "friends"), (search = ""))}>
@@ -480,15 +507,13 @@
 					<span class="tab-ic"><MessageCircle />{#if phone.unread}<i>{phone.unread}</i>{/if}</span><span>{$_("phoneUi.chatsTitle")}</span>
 				</button>
 			</nav>
+		</div>
 		{:else if screen === "contacts"}
+		<div class="sc-phone-ui">
 			<div class="app-bar">
 				<button class="plain" aria-label={$_("phoneExtra.backAria")} onclick={() => go("home")}><ChevronLeft /></button>
 				<h2>{$_("phoneUi.appContacts")}</h2>
 				<span class="bar-icons"><button class="plain" aria-label={$_("phoneUi.addContact")} onclick={() => (picker = "contact")}><Plus /></button></span>
-			</div>
-			<div class="sc-phone-message-me-card" style="display:flex; flex-direction:row; align-items:center; gap:12px; padding:4px 18px 10px">
-				<Avatar name={owner.name} src={fileSrc(owner.avatar)} fit={owner.avatarFit} color={owner.color} size={52} />
-				<div style="display:flex; flex:1; flex-direction:column"><strong>{owner.name}</strong><span>{$_("phoneUi.myProfile")}{phone.isCharacterPhone ? $_("phoneUi.charSuffix") : ""}</span></div>
 			</div>
 			{#if phone.contacts.length > 6}
 				<label class="search"><Search /><input bind:value={search} placeholder={$_("phoneUi.searchNamePlaceholder")} aria-label={$_("phoneUi.searchContactsAria")} /></label>
@@ -523,28 +548,39 @@
 					</li>
 				{/each}
 			</ul>
+		</div>
 		{:else if screen === "settings"}
+		<div class="sc-phone-ui">
 			<div class="app-bar">
 				<button class="plain" aria-label={$_("phoneExtra.backAria")} onclick={() => go("home")}><ChevronLeft /></button>
-				<h2>{$_("phoneUi.appSettings")}</h2>
+				<h2 class="grow">{$_("phoneUi.appSettings")}</h2>
 			</div>
 			<div class="settings">
 				<div class="settings-body">
 					<PhoneSettings compact />
 				</div>
 			</div>
+		</div>
 		{/if}
 
 		<button class="home-indicator" aria-label={$_("phoneUi.homeAria")} onclick={() => go("home")}></button>
 	</div>
 </div>
 {#if panel.open && ready}
-	<SidePanel label={$_("phoneUi.panelAria")} inlineTabs={windowed}><PhonePanel {room} sns={screen === "sns"} focus={focusWho} session={roomSession} onopen={openRoom} onjump={jumpInRoom} oncard={cardFromPanel} draft={roomDraft} onopenphonewindow={layout.desktop && !windowed ? () => void openPhoneWindow() : undefined} /></SidePanel>
+	{@const snsApp: SnsAppId | null = screen === "sns" ? "instagram" : screen === "x" ? "x" : screen === "internet" ? "threadic" : null}
+	<SidePanel label={$_("phoneUi.panelAria")} inlineTabs={windowed}><PhonePanel {room} {snsApp} focus={focusWho} session={roomSession} onopen={openRoom} onjump={jumpInRoom} oncard={cardFromPanel} draft={roomDraft} onopenphonewindow={layout.desktop && !windowed ? () => void openPhoneWindow() : undefined} /></SidePanel>
 {/if}
 </div>
 
 {#if menu}
 	<ContextMenu at={menu.at} items={menu.items} label={$_("phoneUi.contactMenuAria")} onclose={() => (menu = null)} />
+{/if}
+
+{#if groupNew}
+	<PhoneGroupDialog candidates={groupNew} me={owner} onsave={saveGroup} onclose={() => (groupNew = null)} />
+{/if}
+{#if apiDialog}
+	<PhoneApiDialog owner={phone.owner ? { key: `${phone.owner.kind}:${phone.owner.id}`, name: phone.owner.name } : null} onclose={() => (apiDialog = false)} />
 {/if}
 
 <style>
@@ -728,190 +764,19 @@
 	.camera {
 		background: #2c2c2e;
 	}
+	.calendar {
+		background: linear-gradient(160deg, #ff8a7a, #e5484d 60%, #c22f3a);
+	}
 	.sns {
 		background: linear-gradient(45deg, #f9ce34, #ee2a7b 50%, #6228d7);
 	}
-	.dock {
-		margin-top: auto;
-		display: flex;
-		justify-content: space-around;
-		padding: 12px;
-		border-radius: 30px;
-		background: rgb(255 255 255 / 0.25);
-		backdrop-filter: blur(12px);
+	.x-ic {
+		background: #0f1419;
 	}
-
-	/* ---- 공통 앱 화면 ---- */
-	.app-bar {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
-		padding: 8px 18px 12px;
+	.internet {
+		background: linear-gradient(135deg, #38bdf8, #2563eb 65%, #1d4ed8);
 	}
-	.app-bar h2 {
-		font-size: 22px;
-		min-width: 0;
-		margin: 0;
-	}
-	.grow {
-		flex: 1;
-	}
-	.bar-icons {
-		display: flex;
-		flex: none;
-		gap: 16px;
-	}
-	.bar-icons .plain {
-		flex: none;
-		width: 28px;
-		height: 28px;
-	}
-	.plain {
-		display: grid;
-		place-items: center;
-		border: none;
-		background: none;
-		color: inherit;
-		padding: 0;
-		cursor: pointer;
-	}
-	.app-bar :global(svg) {
-		width: 22px;
-		height: 22px;
-	}
-	.search {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		margin: 0 18px 8px;
-		padding: 0 10px;
-		height: 34px;
-		border-radius: 10px;
-		background: var(--bg-sunken);
-		color: var(--text-faint);
-	}
-	.search :global(svg) {
-		width: 16px;
-		height: 16px;
-	}
-	.search input {
-		flex: 1;
-		border: none;
-		outline: none;
-		background: none;
-		color: var(--text);
-		font: inherit;
-		font-size: 14px;
-	}
-	.list {
-		flex: 1;
-		list-style: none;
-		margin: 0;
-		padding: 0 0 30px;
-		overflow: auto;
-	}
-	.list button {
-		display: flex;
-		gap: 12px;
-		align-items: center;
-		width: 100%;
-		padding: 10px 18px;
-		border: none;
-		background: none;
-		color: inherit;
-		text-align: left;
-		cursor: pointer;
-	}
-	.list button:hover {
-		background: var(--surface-hover);
-	}
-	.none {
-		padding: 40px 18px;
-		color: var(--text-faint);
-		font-size: 14px;
-		text-align: center;
-		line-height: 2;
-	}
-	.list .none .link {
-		display: inline;
-		width: auto;
-		padding: 0;
-		text-align: center;
-		color: var(--accent);
-	}
-	.list .none .link:hover {
-		background: none;
-		text-decoration: underline;
-	}
-
-	.main {
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
-	}
-	.row > strong {
-		flex: 1;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.row {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		gap: 8px;
-	}
-	.time {
-		flex: none;
-		margin-left: auto;
-		font-size: 11px;
-		color: var(--text-faint);
-	}
-	.last {
-		font-size: 13px;
-		color: var(--text-muted);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.badge {
-		flex: none;
-		min-width: 18px;
-		height: 18px;
-		padding: 0 5px;
-		border-radius: 9px;
-		background: #ff3b30;
-		color: white;
-		font-size: 11px;
-		font-weight: 700;
-		display: grid;
-		place-items: center;
-	}
-	.section {
-		padding: 14px 18px 6px;
-		font-size: 12px;
-		color: var(--text-faint);
-	}
-	.sc-phone-message-me-card {
-		display: flex;
-		flex-direction: row;
-		gap: 12px;
-		align-items: center;
-		padding: 4px 18px 10px;
-	}
-	.sc-phone-message-me-card > div {
-		flex: 1;
-		display: flex;
-		flex-direction: column;
-	}
-	.sc-phone-message-me-card > div > span {
-		font-size: 12px;
-		color: var(--text-faint);
-	}
-
+	
 	/* ---- 설정 앱 ---- */
 	.settings {
 		flex: 1;
@@ -933,82 +798,6 @@
 		background: var(--text-muted);
 		opacity: 0.65;
 		cursor: pointer;
-	}
-	.kakao-scroll {
-		flex: 1;
-		min-height: 0;
-		overflow: auto;
-		padding-bottom: 16px;
-	}
-	.section {
-		padding: 10px 18px;
-	}
-	.inline-list {
-		flex: none;
-		padding: 0;
-		overflow: visible;
-	}
-	.inline-list :global(.avatar) {
-		flex: 0 0 42px;
-		width: 42px !important;
-		height: 42px !important;
-		padding: 0;
-		margin: 0;
-	}
-	.device:has(.kakao-tabs) .list:not(.inline-list) :global(.avatar) {
-		flex: 0 0 46px;
-		width: 46px !important;
-		height: 46px !important;
-		padding: 0;
-		margin: 0;
-	}
-	.kakao-tabs {
-		display: flex;
-		border-top: 1px solid var(--border);
-		background: var(--surface-2);
-		padding: 6px 0 22px;
-		flex: none;
-	}
-	.kakao-tabs button {
-		flex: 1;
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 2px;
-		border: none;
-		background: none;
-		color: var(--text-faint);
-		font: inherit;
-		font-size: 11px;
-		cursor: pointer;
-	}
-	.kakao-tabs button.on {
-		color: var(--text);
-		font-weight: 600;
-	}
-	.kakao-tabs :global(svg) {
-		width: 22px;
-		height: 22px;
-	}
-	.tab-ic {
-		position: relative;
-		display: inline-flex;
-	}
-	.tab-ic i {
-		position: absolute;
-		top: -4px;
-		right: -10px;
-		min-width: 16px;
-		height: 16px;
-		padding: 0 4px;
-		border-radius: 8px;
-		background: #ff3b30;
-		color: #fff;
-		font-style: normal;
-		font-size: 10px;
-		font-weight: 700;
-		display: grid;
-		place-items: center;
 	}
 	.device:has(.home) .home-indicator {
 		background: white;

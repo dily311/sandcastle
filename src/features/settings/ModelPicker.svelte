@@ -444,7 +444,7 @@
 	.trigger:focus-visible,
 	.trigger.open {
 		border-color: var(--accent);
-		box-shadow: 0 0 0 3px var(--focus-ring);
+		box-shadow: 0 0 0 3px var(--focus-glow);
 	}
 	.trigger.placeholder .trigger-text {
 		color: var(--text-muted);
@@ -578,6 +578,9 @@
 	}
 	.opt:hover {
 		background: var(--bg-sunken);
+	}
+	.opt:focus-visible {
+		outline-offset: -2px;
 	}
 	.opt.active {
 		font-weight: 500;

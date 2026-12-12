@@ -45,6 +45,10 @@ pub enum ChatJob {
         /// 대필을 거친 글 (사용자 메시지 meta.ghost)
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ghost: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        voice_call: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        voice_call_id: Option<String>,
     },
     Regenerate {
         swipe: bool,
@@ -54,6 +58,11 @@ pub enum ChatJob {
         /// 자동 재생성(3-B-4)이 낸 작업이면 묶인 메시지·시도 횟수. 사용자가 시작한 작업에는 없음
         #[serde(default, skip_serializing_if = "Option::is_none")]
         auto: Option<AutoCtx>,
+    },
+    /// A user explicitly moved from the room's messenger to the normal conversation.
+    Meet {
+        from: String,
+        operation_id: String,
     },
     Peek,
     /// 마지막 AI 메시지에 이어 쓰기 (5-E-26)
@@ -133,6 +142,10 @@ impl TaskExecutor for ChatTaskExecutor {
         } else {
             streams().get(&conversation_id).cloned()
         };
+        // 생성을 시작했다는 신호 (빈 조각): 화면은 이걸 받고서야 "입력 중"을 띄운다 (보내자마자·답을 미룰 때는 띄우지 않게)
+        if let Some(c) = &channel {
+            let _ = c.send(StreamPayload { chunk: String::new() });
+        }
 
         // 바로 보이는 선톡만 지금 알림 (미리 쓴 것은 보일 시각에 예약 알림)
         let proactive_now = matches!(job, ChatJob::Proactive { deliver_at: None });
@@ -158,11 +171,24 @@ impl TaskExecutor for ChatTaskExecutor {
                 });
             }
             ChatJob::Regenerate { swipe, extra, auto } => TurnKind::Regenerate { swipe, extra, auto },
+            ChatJob::Meet { from, operation_id } => TurnKind::Meet { from, operation_id },
             ChatJob::Continue => TurnKind::Continue,
             ChatJob::Proactive { deliver_at } => TurnKind::Proactive { deliver_at },
             ChatJob::DelayedReply => TurnKind::DelayedReply,
-            ChatJob::Send { text, attachments, ghost } => {
-                if input_already_saved(db, &conversation_id, &task.id).await? {
+            ChatJob::Send {
+                text,
+                attachments,
+                ghost,
+                voice_call,
+                voice_call_id,
+            } => {
+                let saved = input_already_saved(db, &conversation_id, &task.id).await?;
+                if voice_call {
+                    TurnKind::VoiceCall {
+                        text: (!saved).then_some(text),
+                        id: voice_call_id,
+                    }
+                } else if saved {
                     TurnKind::Reply
                 } else {
                     TurnKind::Send(text, attachments, ghost)
@@ -208,7 +234,7 @@ impl TaskExecutor for ChatTaskExecutor {
                 .and_then(|c| c.meta.as_ref())
                 .and_then(|m| m.get("chatMuted").and_then(|v| v.as_bool()))
                 .unwrap_or(false);
-            if muted || seen_only {
+            if muted || seen_only || assistant.meta.as_ref().and_then(|m| m.pointer("/info/voiceCall")).and_then(|v| v.as_bool()) == Some(true) {
                 // 알림 없음
             } else {
                 let avatar = match conv.as_ref() {
@@ -220,7 +246,15 @@ impl TaskExecutor for ChatTaskExecutor {
                 } else if proactive_later {
                     // 보일 시각에 OS 예약 알림 (5-A-6-4, Android)
                     if let Some(at) = assistant.meta.as_ref().and_then(|m| m.pointer("/info/deliverAt")).and_then(|v| v.as_i64()) {
-                        crate::service::notify::schedule_proactive(&self.app, name, avatar.as_deref(), Some(&assistant.content), &assistant.id, at);
+                        crate::service::notify::schedule_proactive(
+                            &self.app,
+                            &conversation_id,
+                            name,
+                            avatar.as_deref(),
+                            Some(&assistant.content),
+                            &assistant.id,
+                            at,
+                        );
                     }
                 } else {
                     crate::service::notify::reply_done(&self.app, &conversation_id, name, avatar.as_deref(), Some(&assistant.content));
@@ -311,7 +345,10 @@ pub async fn run(app: &AppHandle, conversation_id: &str, job: ChatJob, channel: 
     preempt_auto_or_busy(app, conversation_id).await?;
 
     // 사용자가 직접 보내기/이어쓰기/다시 생성을 하면 기존 지연 답장 예약은 취소한다
-    if matches!(job, ChatJob::Send { .. } | ChatJob::Continue | ChatJob::Regenerate { .. }) {
+    if matches!(
+        job,
+        ChatJob::Send { .. } | ChatJob::Meet { .. } | ChatJob::Continue | ChatJob::Regenerate { .. }
+    ) {
         super::delayed_reply::cancel(&app.state::<AppState>().db, conversation_id).await;
     }
     // 사용자가 그 대화에 보내면 미리 써 둔 선톡은 맞지 않게 되므로 지운다 (5-A-6-5)
@@ -325,7 +362,9 @@ pub async fn run(app: &AppHandle, conversation_id: &str, job: ChatJob, channel: 
         .is_ok_and(|c| c.mode == "phone");
     let feature = if is_phone { crate::sys::plugins::id::PHONE } else { "chat" };
     let label = match &job {
+        ChatJob::Send { voice_call: true, .. } => "전화 통화",
         ChatJob::Send { .. } => "응답 생성",
+        ChatJob::Meet { .. } => "대화 전환",
         ChatJob::Continue => "이어 쓰기",
         ChatJob::Regenerate { extra: Some(_), .. } => "지시와 함께 다시 생성",
         ChatJob::Regenerate { swipe: true, .. } => "다른 응답",
@@ -386,11 +425,15 @@ mod tests {
                 text: "안녕".into(),
                 attachments: vec!["a.png".into()],
                 ghost: false,
+                voice_call: true,
+                voice_call_id: Some("call-1".into()),
             },
             ChatJob::Send {
                 text: "대필한 글".into(),
                 attachments: vec![],
                 ghost: true,
+                voice_call: false,
+                voice_call_id: None,
             },
             ChatJob::Continue,
             ChatJob::Regenerate {
@@ -413,6 +456,10 @@ mod tests {
                     max: 3,
                     rules: vec!["banned".into()],
                 }),
+            },
+            ChatJob::Meet {
+                from: "phone".into(),
+                operation_id: "operation".into(),
             },
             ChatJob::Peek,
             ChatJob::Proactive { deliver_at: None },

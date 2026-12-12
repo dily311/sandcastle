@@ -98,13 +98,16 @@ describe("키보드만으로 (Q6)", () => {
 		profileId = p.id;
 		await must("update_app_setting", { patch: { selectedApiProfile: p.id, sendOnEnter: true } });
 		await must("update_feature_setting", { id: "phone", enabled: true });
+		// 앱은 마지막 화면을 기억한다(없으면 홈) — 캐릭터 화면에서 시작하게 넣어 둔다. 홈에서 시작하면 첫 Ctrl+2가 시작 화면 정하기와 겹친다
+		await browser.execute(() => localStorage.setItem("sandcastle.lastRoute", JSON.stringify({ page: "character" })));
 		await browser.refresh();
+		await onPage("character");
 	});
 	after(async () => {
 		// 앱은 마지막 화면을 기억한다 — 다음 스펙(smoke)이 캐릭터 화면에서 시작하게 돌려 둔다
 		await shortcut("2").catch(() => {});
 		await onPage("character").catch(() => {});
-		await browser.execute(() => localStorage.removeItem("sandcastle.lastRoute")).catch(() => {});
+		await browser.execute(() => localStorage.setItem("sandcastle.lastRoute", JSON.stringify({ page: "character" }))).catch(() => {});
 		if (profileId) await invoke("delete_api_profile", { id: profileId });
 		// 가져온 캐릭터(와 대화)를 치워 다음 스펙(smoke)이 새 캐릭터에서 시작하게
 		if (characterId) await invoke("delete_character", { id: characterId });
@@ -158,13 +161,24 @@ describe("키보드만으로 (Q6)", () => {
 		// 메신저는 친구 탭으로 열린다 — 채팅 탭으로 옮겨야 "새 채팅"이 있다
 		await tabTo("button", { text: "채팅" });
 		await browser.keys(["Enter"]);
-		await tabTo("button[aria-label='새 채팅']");
+		await tabTo("button[aria-label='채팅방 추가']");
 		await browser.keys(["Enter"]);
-		await tabTo("button", { text: "Pebble" });
+		// 채팅방 추가 창: 나(기본 선택) + Pebble 한 사람을 골라 1:1 대화를 연다
+		await tabTo("[role='checkbox']", { text: "Pebble" });
+		await browser.keys([" "]);
+		await tabTo("button", { text: "대화하기" });
 		await browser.keys(["Enter"]);
 		await tabTo("textarea");
 		await browser.keys("폰에서 보내는 메시지".split(""));
 		await browser.keys(["Enter"]);
-		await browser.waitUntil(async () => (await replies()).length > 0, { timeout: 30_000, timeoutMsg: "폰 응답이 오지 않음" });
+		// 폰 답장은 엔진이 상대의 바쁨·수다스러움에 따라 늦게 보낸다(답장 반응은 늘 켜짐) — 키보드로 보내 저장됐는지까지만 본다
+		await browser.waitUntil(async () => (await $$(`//div[contains(@class, 'sc-bubble') and contains(., '폰에서 보내는 메시지')]`)).length > 0, {
+			timeout: 30_000,
+			timeoutMsg: "보낸 폰 메시지가 보이지 않음",
+		});
+		await browser.waitUntil(async () => (await browser.execute(() => document.querySelector("textarea")?.value ?? "")) === "", {
+			timeout: 5_000,
+			timeoutMsg: "입력칸이 비지 않음",
+		});
 	});
 });

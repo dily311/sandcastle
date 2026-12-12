@@ -15,8 +15,8 @@
 //! - **경로**: 행과 설정의 글자 안에 든 보낸 기기의 앱 데이터 경로를 `$SANDCASTLE_DATA$`로 바꿔 넣는다. 받는 쪽은 자기
 //!   경로로 되돌린다. Windows ↔ Android 사이에서도 경로가 맞고, 묶음에 보낸 사람의 사용자 이름이 든 경로가 남지 않는다.
 //! - **비밀**: API 키·토큰은 DB·설정에 없으므로 들어가지 않는다(2-B-4 테스트로 고정). 기기 id 파일·휴지통·실행 기록도 넣지 않는다.
-//! - **버전**: 받는 앱보다 스키마가 새 묶음은 열지 않고 업데이트를 안내한다. 암호화(ADR-011 ⑤)는 아직 없어 `encryption`이
-//!   있는 묶음도 열지 않는다.
+//! - **버전**: 받는 앱보다 스키마가 새 묶음은 열지 않고 업데이트를 안내한다.
+//! - **암호화**(ADR-011 ⑤): 묶음 안이 아니라 저장소에 올리고 받을 때 파일째로 한다 (`sync_crypt`).
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -71,9 +71,6 @@ pub struct SyncManifest {
     pub tombstones: u64,
     pub files: u64,
     pub blobs: u64,
-    /// 암호화 방식 (아직 없음 — 2-C 뒤, ADR-011 ⑤)
-    #[serde(default)]
-    pub encryption: Option<String>,
     /// 보낸 기기의 이름 (5-E-16, 없으면 None)
     #[serde(default)]
     pub device_name: Option<String>,
@@ -273,7 +270,12 @@ pub async fn write_bundle(
     let created_at = chrono::Utc::now().timestamp_millis();
 
     // ---- DB에서 읽기 ----
-    let mut conn = db.acquire().await?;
+    // Publish due messages first, then read all tables from the same snapshot.
+    // File serialization must not hold the SQLite writer lock.
+    let mut publish = db.begin_with("BEGIN IMMEDIATE").await?;
+    crate::service::timeline::flush(&mut publish).await?;
+    publish.commit().await?;
+    let mut conn = db.begin().await?;
     let schema = Schema::load(&mut conn).await?;
     // 테이블마다 임시 파일에 한 줄씩 써 둔다 — 행 전체를 메모리에 올리지 않는다 (1-F-3): (이름, 행 수, 파일)
     let mut tables: Vec<(String, u64, tempfile::NamedTempFile)> = vec![];
@@ -287,12 +289,17 @@ pub async fn write_bundle(
             .map(|c| format!("'{}', {}", c.replace('\'', "''"), crate::db::schema::quote(c)))
             .collect::<Vec<_>>()
             .join(", ");
+        let published = match t.as_str() {
+            "messages" => " AND NOT EXISTS(SELECT 1 FROM timeline_pending WHERE message_id=messages.id)",
+            "message_bookmarks" => " AND NOT EXISTS(SELECT 1 FROM timeline_pending WHERE message_id=message_bookmarks.message_id)",
+            _ => "",
+        };
         let sql = format!(
-            "SELECT json_object({obj}) FROM {} WHERE updated_at > ? ORDER BY rowid",
+            "SELECT json_object({obj}) FROM {} WHERE updated_at > ?{published} ORDER BY rowid",
             crate::db::schema::quote(&t)
         );
         let mut stream = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql)).bind(since).fetch(&mut *conn);
-        let mut out = std::io::BufWriter::new(tempfile::NamedTempFile::new()?);
+        let mut out = std::io::BufWriter::new(archive::temp_file()?);
         let mut count = 0u64;
         while let Some(r) = futures::TryStreamExt::try_next(&mut stream).await? {
             let mut v: Value = serde_json::from_str(&r).map_err(|e| AppError::internal(format!("{t} 행을 읽지 못함: {e}")))?;
@@ -332,7 +339,7 @@ pub async fn write_bundle(
         .fetch_one(&mut *conn)
         .await?
         .unwrap_or(0);
-    drop(conn);
+    conn.commit().await?;
 
     let mut shared = Value::Object(settings_scope::shared_part(settings));
     portable(&mut shared);
@@ -349,7 +356,6 @@ pub async fn write_bundle(
         tombstones: tombstones.len() as u64,
         files: 0,
         blobs: 0,
-        encryption: None,
         device_name: crate::service::device::name(base),
         acks,
         held,
@@ -454,9 +460,6 @@ pub fn open(path: &Path, local_schema: i64, base: &Path) -> Result<Bundle> {
             env!("CARGO_PKG_VERSION")
         )));
     }
-    if let Some(e) = &manifest.encryption {
-        return Err(invalid(format!("암호화된 묶음({e})은 아직 열 수 없음")));
-    }
     Ok(Bundle {
         manifest,
         archive,
@@ -487,7 +490,7 @@ impl Bundle {
     /// 한 테이블의 행을 나눠서 읽는 읽개 (메모리가 행 수에 비례하지 않게, 1-F-3). 묶음 안의 파일을 임시 파일로 풀어 한 줄씩 읽는다
     pub fn row_reader(&mut self, table: &str) -> Result<RowReader> {
         let empty = !self.manifest.tables.contains_key(table);
-        let mut tmp = tempfile::NamedTempFile::new()?;
+        let mut tmp = archive::temp_file()?;
         if !empty {
             let mut entry = self
                 .archive
@@ -730,8 +733,5 @@ mod tests {
         let mut other = good.clone();
         other["format"] = "sandcastle-backup".into();
         assert!(open(&write("o.scsync", &other, &f("generated/1.png")), 999, base).is_err());
-        let mut enc = good.clone();
-        enc["encryption"] = "aes".into();
-        assert!(open(&write("e.scsync", &enc, &f("generated/1.png")), 999, base).is_err());
     }
 }

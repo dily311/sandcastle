@@ -49,13 +49,94 @@ pub async fn chat_send(
     text: String,
     attachments: Vec<String>,
     ghost: bool,
+    voice_call_id: Option<String>,
+    operation_id: String,
     on_event: Channel<StreamPayload>,
 ) -> Result<ChatTurn> {
-    // 폰 답장 반응(reply_life)이 켜져 있으면 엔진이 도착 시각까지 기다린 뒤 생성한다 (즉시 토큰 소비 방지)
-    if let Some(deferred) = crate::service::chat::delayed_reply::try_defer(&app, &conversation_id, &text, &attachments, ghost).await? {
-        return Ok(deferred);
+    use sha2::{Digest, Sha256};
+    use tauri::Manager;
+    let state = app.state::<AppState>();
+    let db = &state.db;
+    if operation_id.trim().is_empty() {
+        return Err(AppError::validation("요청 ID가 필요합니다", None));
     }
-    let saved = chat_task::run(&app, &conversation_id, ChatJob::Send { text, attachments, ghost }, on_event).await?;
+    let request = format!(
+        "send:{:?}",
+        Sha256::digest(serde_json::json!([conversation_id, text, attachments, ghost, voice_call_id]).to_string()).as_slice()
+    );
+    let claimed = sqlx::query("INSERT INTO timeline_operations(id,request,result) VALUES(?,?,'') ON CONFLICT(id) DO NOTHING")
+        .bind(&operation_id)
+        .bind(&request)
+        .execute(db)
+        .await?;
+    if claimed.rows_affected() == 0 {
+        let result: String = sqlx::query_scalar("SELECT result FROM timeline_operations WHERE id=? AND request=?")
+            .bind(&operation_id)
+            .bind(&request)
+            .fetch_one(db)
+            .await?;
+        let (user, assistant, delayed_until): (Option<String>, Option<String>, Option<i64>) =
+            serde_json::from_str(&result).map_err(|_| AppError::validation("이미 처리 중이거나 결과를 확인해야 하는 요청입니다", None))?;
+        let user = match user {
+            Some(id) => Some(chat_ui::get_message(db, &id).await?),
+            None => None,
+        };
+        let assistant = match assistant {
+            Some(id) => Some(chat_ui::get_message(db, &id).await?),
+            None => None,
+        };
+        return Ok(ChatTurn {
+            user,
+            assistant,
+            delayed_until,
+        });
+    }
+    let result = send_once(app.clone(), conversation_id, text, attachments, ghost, voice_call_id, on_event).await?;
+    let ids = serde_json::json!([
+        result.user.as_ref().map(|m| &m.id),
+        result.assistant.as_ref().map(|m| &m.id),
+        result.delayed_until
+    ]);
+    sqlx::query("UPDATE timeline_operations SET result=? WHERE id=?")
+        .bind(ids.to_string())
+        .bind(operation_id)
+        .execute(db)
+        .await?;
+    Ok(result)
+}
+
+async fn send_once(
+    app: AppHandle,
+    conversation_id: String,
+    text: String,
+    attachments: Vec<String>,
+    ghost: bool,
+    voice_call_id: Option<String>,
+    on_event: Channel<StreamPayload>,
+) -> Result<ChatTurn> {
+    let voice_call = voice_call_id.is_some();
+    if voice_call && !attachments.is_empty() {
+        return Err(AppError::validation("통화에는 파일을 첨부할 수 없습니다", None));
+    }
+    // 폰 답장 반응(늘 켜짐): 엔진이 도착 시각까지 기다린 뒤 생성한다 (자는 중이면 깨는 시각까지, 즉시 토큰 소비 방지)
+    if !voice_call {
+        if let Some(deferred) = crate::service::chat::delayed_reply::try_defer(&app, &conversation_id, &text, &attachments, ghost).await? {
+            return Ok(deferred);
+        }
+    }
+    let saved = chat_task::run(
+        &app,
+        &conversation_id,
+        ChatJob::Send {
+            text,
+            attachments,
+            ghost,
+            voice_call,
+            voice_call_id,
+        },
+        on_event,
+    )
+    .await?;
     chat_task::into_turn(saved)
 }
 
@@ -149,15 +230,15 @@ pub async fn get_character_stats(state: State<'_, AppState>, character_id: Strin
     Ok(chat_ui::character_stats(&state.db, &character_id, tz_offset_min).await?)
 }
 
-/// 대화 목록 검색 `mes:글` — 그 글이 든 메시지가 있는 대화 id와 맞은 메시지 수 (빈 글이면 없음)
+/// 대화 목록 검색 `mes:글` — 그 글이 든 메시지들 (대화 id·메시지 id·앞뒤 조금, 빈 글이면 없음)
 #[tauri::command]
 #[specta::specta]
-pub async fn find_conversations_by_message(state: State<'_, AppState>, character_id: Option<String>, text: String) -> Result<Vec<(String, i64)>> {
+pub async fn find_conversations_by_message(state: State<'_, AppState>, character_id: Option<String>, text: String) -> Result<Vec<chat_ui::MessageHit>> {
     let t = text.trim();
     if t.is_empty() {
         return Ok(vec![]);
     }
-    Ok(chat_ui::conversations_with_text(&state.db, character_id.as_deref(), t).await?)
+    Ok(chat_ui::messages_with_text(&state.db, character_id.as_deref(), t).await?)
 }
 
 /// 읽기 모드 켜기/끄기 (켜면 보내는 줄을 숨김)
@@ -187,6 +268,9 @@ pub async fn set_conversation_options(state: State<'_, AppState>, id: String, op
 #[specta::specta]
 pub async fn duplicate_conversation(state: State<'_, AppState>, id: String) -> Result<Conversation> {
     let src = conversation::get_conversation(&state.db, &id).await?;
+    if src.mode == "chat" || src.host_conversation_id.is_some() {
+        return crate::service::timeline::fork(&state.db, &id, None, &uuid::Uuid::new_v4().to_string()).await;
+    }
     let new_id = chat_ui::copy_conversation(&state.db, &id, &format!("{} (복제)", src.title), None).await?;
     Ok(conversation::get_conversation(&state.db, &new_id).await?)
 }
@@ -196,13 +280,7 @@ pub async fn duplicate_conversation(state: State<'_, AppState>, id: String) -> R
 #[specta::specta]
 pub async fn copy_conversation_as_chat(state: State<'_, AppState>, id: String) -> Result<Conversation> {
     let src = conversation::get_conversation(&state.db, &id).await?;
-    let new_id = chat_ui::copy_conversation(&state.db, &id, &format!("{} (대화)", src.title), None).await?;
-    sqlx::query("UPDATE conversations SET mode = 'chat' WHERE id = ?")
-        .bind(&new_id)
-        .execute(&state.db)
-        .await?;
-    // 폰 전용 메타(meta.phone)는 제거해 일반 대화 목록과 깔끔히 분리한다
-    let _ = chat_ui::patch_conversation_meta(&state.db, &new_id, &serde_json::json!({ "phone": null })).await;
+    let new_id = chat_ui::copy_room(&state.db, &id, &format!("{} (대화)", src.title), None, true).await?;
     Ok(conversation::get_conversation(&state.db, &new_id).await?)
 }
 
@@ -248,23 +326,30 @@ pub async fn export_game_session(state: State<'_, AppState>, session_id: String,
 /// 분기 나누기: 이 메시지까지 복사한 새 대화
 #[tauri::command]
 #[specta::specta]
-pub async fn branch_conversation(state: State<'_, AppState>, id: String, message_id: String) -> Result<Conversation> {
-    let src = conversation::get_conversation(&state.db, &id).await?;
-    let msg = chat_ui::get_message(&state.db, &message_id).await?;
-    let title = format!("{} · #{} 분기", src.title, msg.seq);
-    let new_id = chat_ui::copy_conversation(&state.db, &id, &title, Some(&message_id)).await?;
-    // 어디서 갈라졌는지 기억 (부모 대화로 돌아가기·분기 경로 표시용)
-    let branch = serde_json::json!({ "branch": { "parentId": id, "messageId": message_id, "seq": msg.seq } });
-    chat_ui::patch_conversation_meta(&state.db, &new_id, &branch).await?;
-    // 요약은 메시지 id가 아니라 개수(위치)로 옮긴다 — 분기 대화는 id가 새로 붙으므로
-    crate::service::summary::copy_for_branch(&state.db, &id, &new_id).await?;
-    // AI 변수 (5-F-4-4-2): 분기 지점 뒤 메시지들이 바꾼 몫을 되돌린 값으로
-    crate::service::chat::vars::branch_vars(&state.db, &id, &new_id, msg.seq).await?;
-    // 기억 그래프 자립 분기 복제 (5-P-4, ADR-042 결정 3): 분기점 이전 노드·출처·엣지를 local로 복제하고 커서 last_extracted_id 초기화
-    crate::service::memory_graph::branch::clone_for_branch(&state.db, &id, &new_id, msg.seq, true).await?;
-    // 고급 기억 요약 조각: 분기점까지 덮은 것만, 메시지 id는 seq로 새 대화에 다시 매핑
-    crate::service::memory_graph::summarize::copy_for_branch(&state.db, &id, &new_id, msg.seq).await?;
-    Ok(conversation::get_conversation(&state.db, &new_id).await?)
+pub async fn branch_conversation(state: State<'_, AppState>, id: String, message_id: String, operation_id: String) -> Result<Conversation> {
+    crate::service::timeline::fork(&state.db, &id, Some(&message_id), &operation_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn timeline_transition(app: AppHandle, from: String, to: String, operation_id: String, on_event: Channel<StreamPayload>) -> Result<ChatTurn> {
+    use tauri::Manager;
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::PHONE)?;
+    let db = &app.state::<AppState>().db;
+    if let Some(reply) = crate::service::timeline::meeting_reply(&mut *db.acquire().await?, &from, &to, &operation_id).await? {
+        return chat_task::into_turn(vec![reply]);
+    }
+    let saved = chat_task::run(&app, &to, ChatJob::Meet { from, operation_id }, on_event).await?;
+    chat_task::into_turn(saved)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn timeline_phone(state: State<'_, AppState>, room: String, active: Option<bool>) -> Result<serde_json::Value> {
+    if let Some(active) = active {
+        crate::service::timeline::choose_route(&state.db, &room, active).await?;
+    }
+    crate::service::timeline::route_status(&state.db, &room).await
 }
 
 /// 화면에 보일 메시지 (role, 원문)
@@ -349,14 +434,32 @@ pub struct ContextCacheDiag {
     pub last_response_at: Option<i64>,
     /// 직전 요청 뒤 고정 앞부분(설정·캐릭터·월드인포 등)이 바뀌었는지 — 다음 요청은 캐시를 새로 만든다
     pub prefix_changed: bool,
+    /// 직전 요청 뒤 바뀐 고정 앞부분 항목 키 목록 (예: "world_info", "character", "preset:② 서술")
+    pub prefix_changed_parts: Vec<String>,
+    /// 직전 응답이 앞선 응답 대비 캐시를 못 썼을 때 바뀐 앞부분 항목 키 목록
+    pub last_miss_changed_parts: Vec<String>,
+    /// 직전 응답 시작 시각과 바로 앞 응답 완료 시각 사이의 간격 (ms). 캐시 TTL 만료 판별용
+    pub last_miss_gap_ms: Option<i64>,
     /// 직전보다 앞선 응답 중 캐시를 쓴 것이 있었는지
     pub had_earlier_hit: bool,
     /// 기억 그래프 정적 기억 스냅샷이 직전 요청과 달라져 캐시가 갱신되는지 (5-P-3)
     pub memory_static_changed: bool,
-    /// 정적 기억 변경 사유 (pinned_changed | shared_promoted | shared_demoted | node_edited | node_deleted | phone_link_changed | snapshot_changed)
+    /// 정적 기억 변경 사유 (pinned_changed | node_edited | node_deleted | phone_link_changed | snapshot_changed)
     pub memory_cache_break_reason: Option<String>,
     /// 최근 AI 응답들의 캐시 기록 (오래된 것부터, 최대 10개)
     pub recent: Vec<CacheTurn>,
+}
+
+/// 시스템 토큰 출처별 나눔 (M97-13). 세 값의 합 = `ContextUsage::system`
+#[derive(serde::Serialize, specta::Type, Default, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemParts {
+    /// 월드인포(로어북·출연진 설명)
+    pub world_info: u32,
+    /// 기본 프롬프트: 프리셋 블록·캐릭터·페르소나·예시 대화·작가 노트 등
+    pub base: u32,
+    /// 기능 규칙(폰·메모·요약 등 코어 플러그인이 넣는 규칙)과 커뮤니티 플러그인 블록
+    pub plugins: u32,
 }
 
 /// 컨텍스트 사용량 (오른쪽 패널). 대화 화면은 지금 상태로 계산하고, 게임은 마지막 프롬프트 기준
@@ -367,6 +470,8 @@ pub struct ContextUsage {
     pub used: Option<u32>,
     /// 그중 시스템(규칙·캐릭터·프리셋·월드인포·노트 등)
     pub system: u32,
+    /// 시스템 토큰을 출처별로 나눈 것 (M97-13)
+    pub system_parts: SystemParts,
     /// 그중 대화 기록
     pub history: u32,
     /// 대화 기록에 들어간 메시지 수
@@ -391,6 +496,8 @@ pub struct ContextUsage {
     pub summary: Option<crate::service::summary::SummaryUse>,
     /// 고급 기억: 요약돼 history에서 뺀 원문 수와 줄거리 블록 토큰
     pub memory_summary: Option<crate::service::memory_graph::summarize::SummaryApplied>,
+    /// 요약이 켜졌는데 컨텍스트 예산 때문에 빠진, 아직 요약 안 된 메시지 수 (M79). 0이면 빠진 것 없음
+    pub unsummarized_dropped: u32,
     /// 프롬프트 캐싱 진단 정보
     pub cache: Option<ContextCacheDiag>,
 }

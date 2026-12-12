@@ -241,8 +241,10 @@ export const gameHandlers: Record<string, (a: Args) => unknown> = {
 	game_context_usage: () => ({
 		used: 2100,
 		system: 1400,
+		systemParts: { worldInfo: 500, base: 900, plugins: 0 },
 		history: 700,
 		historyCount: 9,
+		unsummarizedDropped: 0,
 		limit: 16384,
 		reserved: 1024,
 		presetId: "default",

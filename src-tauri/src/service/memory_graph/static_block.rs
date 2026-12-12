@@ -1,15 +1,14 @@
 //! 이벤트 기반 정적 기억 블록 스냅샷 & 프롬프트 캐시 보호 (5-P-3, 5-P-8, 5-P-9, ADR-042).
 //!
-//! - 정적 기억 블록(Tier 0 `pinned` + Tier 1 `shared` 핵심)은 매 턴 `salience`로 재정렬하지 않는다.
+//! - 정적 기억 블록(고정한 기억, M76부터 공유 단계 없음)은 매 턴 `salience`로 재정렬하지 않는다.
 //! - 정렬을 `(tier, created_at ASC, id ASC)`로 고정해 새 노드가 붙어도 앞부분 바이트(Prefix Cache)가 유지된다.
 //! - `recall_count`·`reinforce_count` 증가나 단순 시간 경과로는 스냅샷을 무효화하지 않으며,
 //!   명시적 변경 이벤트(`pinned`/`shared`/`edited`/`deleted`/`phone_link`) 또는 만료/유효종료 시각 도달 시에만 재계산한다.
 //! - 정적 블록 헤더는 `app_prompts::memory_graph_static_header`에서 읽어 영어로 기본 제공되며 사용자가 수정할 수 있다.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::{LazyLock, Mutex},
-};
+use std::collections::{HashMap, HashSet};
+#[cfg(not(test))]
+use std::sync::{LazyLock, Mutex};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -25,7 +24,7 @@ use crate::{
     },
 };
 
-use super::{extract, format_node_line_with_validity, repo, MemoryNode, MemoryScope, NodeLifecycle, PromotionState};
+use super::{extract, format_node_line_with_validity, repo, MemoryClock, MemoryNode, MemoryScope, NodeLifecycle};
 
 /// 정적 기억 블록 토큰 상한 (프롬프트 앞부분 고정 구간)
 pub const STATIC_TOKEN_BUDGET: usize = 800;
@@ -34,8 +33,6 @@ pub const STATIC_TOKEN_BUDGET: usize = 800;
 #[serde(rename_all = "snake_case")]
 pub enum StaticMemoryChangeReason {
     PinnedChanged,
-    SharedPromoted,
-    SharedDemoted,
     NodeEdited,
     NodeReclassified,
     NodeDeleted,
@@ -47,8 +44,6 @@ impl StaticMemoryChangeReason {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::PinnedChanged => "pinned_changed",
-            Self::SharedPromoted => "shared_promoted",
-            Self::SharedDemoted => "shared_demoted",
             Self::NodeEdited => "node_edited",
             Self::NodeReclassified => "node_reclassified",
             Self::NodeDeleted => "node_deleted",
@@ -72,6 +67,8 @@ pub struct StaticMemorySnapshot {
     pub last_reason: Option<StaticMemoryChangeReason>,
     /// 포함된 노드들의 `expires_at_real`/`valid_until_real` 중 가장 빠른 만료 시각 (Unix ms)
     pub next_expires_at: Option<i64>,
+    /// 이 대화에서 포함된 노드가 만료·끝나는 가장 이른 턴 (M75, 그 턴에 닿으면 다시 만든다)
+    pub next_expires_seq: Option<i64>,
     /// 스냅샷 생성 당시 사용된 헤더 문자열 (사용자가 설정에서 헤더 프롬프트를 바꾸면 즉시 재계산)
     pub header_text: String,
 }
@@ -83,64 +80,90 @@ struct CacheEntry {
     last_reason: Option<StaticMemoryChangeReason>,
 }
 
+#[cfg(not(test))]
 static SNAPSHOT_CACHE: LazyLock<Mutex<HashMap<String, CacheEntry>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+// 시험은 저마다 자기 DB(대부분 같은 이름의 메모리 DB)와 같은 대화 id("conv1")를 쓰고 병렬로 돈다.
+// 캐시를 같이 쓰면 다른 시험이 만든 스냅샷·무효화 사유가 섞여 가끔 실패했다(Q3) — 시험마다(#[tokio::test]는 스레드 하나) 따로 둔다
+#[cfg(test)]
+thread_local! {
+    static SNAPSHOT_CACHE: std::cell::RefCell<HashMap<String, CacheEntry>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// 정적 스냅샷 캐시를 잠깐 빌려 쓴다 (잠금이 깨졌으면 None — 캐시 없이 계속)
+#[cfg(not(test))]
+fn with_cache<R>(f: impl FnOnce(&mut HashMap<String, CacheEntry>) -> R) -> Option<R> {
+    SNAPSHOT_CACHE.lock().ok().map(|mut m| f(&mut m))
+}
+
+#[cfg(test)]
+fn with_cache<R>(f: impl FnOnce(&mut HashMap<String, CacheEntry>) -> R) -> Option<R> {
+    Some(SNAPSHOT_CACHE.with(|m| f(&mut m.borrow_mut())))
+}
 
 /// 명시적 상태 변화 이벤트 발생 시 해당 대화(또는 전체)의 정적 스냅샷을 무효화하고 사유를 기록한다.
 /// 주의: `reinforce_node`·`record_recall_stats`·캔버스 좌표 이동·`source_stale` 해제에서는 절대 호출하지 않는다!
 pub fn invalidate_conversation(conversation_id: Option<&str>, reason: StaticMemoryChangeReason) {
-    let Ok(mut map) = SNAPSHOT_CACHE.lock() else { return };
-    if let Some(cid) = conversation_id {
-        let entry = map.entry(cid.to_string()).or_default();
-        entry.dirty = true;
-        entry.last_reason = Some(reason);
-    } else {
-        for entry in map.values_mut() {
+    with_cache(|map| {
+        if let Some(cid) = conversation_id {
+            let entry = map.entry(cid.to_string()).or_default();
             entry.dirty = true;
             entry.last_reason = Some(reason);
+        } else {
+            for entry in map.values_mut() {
+                entry.dirty = true;
+                entry.last_reason = Some(reason);
+            }
         }
-    }
+    });
 }
 
-/// 대화와 연결된 `phoneLink` 상대 대화(있는 경우)만 정밀 무효화한다 (타 캐릭터 캐시 오염 방지, 미적재 상대에도 사유 기록).
+/// 대화와 이어진 대화들(대화방 폰 ↔ 호스트)만 정밀 무효화한다 (타 캐릭터 캐시 오염 방지, 미적재 상대에도 사유 기록).
 pub async fn invalidate_conversation_and_partner(db: &SqlitePool, conversation_id: Option<&str>, reason: StaticMemoryChangeReason) {
     let Some(cid) = conversation_id else {
         invalidate_all_with_reason(reason);
         return;
     };
-    let partner = linked_partner_id(db, cid).await;
-    let Ok(mut map) = SNAPSHOT_CACHE.lock() else { return };
-    for target in std::iter::once(cid).chain(partner.as_deref()) {
-        let entry = map.entry(target.to_string()).or_default();
-        entry.dirty = true;
-        entry.last_reason = Some(reason);
-    }
+    let linked = linked_ids(db, cid).await;
+    with_cache(|map| {
+        for target in std::iter::once(cid).chain(linked.iter().map(String::as_str)) {
+            let entry = map.entry(target.to_string()).or_default();
+            entry.dirty = true;
+            entry.last_reason = Some(reason);
+        }
+    });
 }
 
 /// 전역 상태 변경(휴지통 복원·SNS 공유 변경·전역 프롬프트 변경 등) 시 캐시된 모든 대화를 무효화한다.
 pub fn invalidate_all_with_reason(reason: StaticMemoryChangeReason) {
-    let Ok(mut map) = SNAPSHOT_CACHE.lock() else { return };
-    for entry in map.values_mut() {
-        entry.dirty = true;
-        entry.last_reason = Some(reason);
-    }
+    with_cache(|map| {
+        for entry in map.values_mut() {
+            entry.dirty = true;
+            entry.last_reason = Some(reason);
+        }
+    });
 }
 
 /// 마지막 기록된 변경 사유 조회 (ContextCacheDiag 표시용)
 pub fn last_change_reason(conversation_id: &str) -> Option<StaticMemoryChangeReason> {
-    SNAPSHOT_CACHE.lock().ok().and_then(|m| m.get(conversation_id).and_then(|e| e.last_reason))
+    with_cache(|m| m.get(conversation_id).and_then(|e| e.last_reason)).flatten()
 }
 
 #[cfg(test)]
 pub fn clear_cache_for_test() {
-    if let Ok(mut map) = SNAPSHOT_CACHE.lock() {
-        map.clear();
-    }
+    with_cache(|map| map.clear());
 }
 
-/// 대화의 `phoneLink`로 연결된 상대 대화 ID 조회 (ADR-042 결정 1: `phoneLink` 묶음 한정 공유)
-pub async fn linked_partner_id(db: &SqlitePool, conversation_id: &str) -> Option<String> {
-    let conv = crate::db::conversation::get_conversation(db, conversation_id).await.ok()?;
-    link::partner(db, &conv).await.ok().flatten().map(|p| p.id)
+/// 대화와 자동으로 이어진 대화 ID들 (ADR-042 결정 1의 공유 묶음, 폰 개편 2단계):
+/// 대화방 폰 → 호스트 대화방, 일반 대화방 → 딸린 폰 대화들, 전역 폰 → 없음
+pub async fn linked_ids(db: &SqlitePool, conversation_id: &str) -> Vec<String> {
+    link::related_ids(db, conversation_id).await
+}
+
+/// 전역 SNS 기억(`phone.sns`)을 회상에 넣는가: 전역 폰 대화만 (이어진 대화가 없는 폰 대화).
+/// 일반 대화와 대화방 폰에는 섞지 않는다
+pub fn include_global_sns(scope: MemoryScope, linked: &[String]) -> bool {
+    scope == MemoryScope::PhoneMsg && linked.is_empty()
 }
 
 fn sha256_hex(text: &str) -> String {
@@ -160,25 +183,45 @@ pub async fn get_or_build_static_snapshot_with_preset(db: &SqlitePool, conversat
     let now = Utc::now().timestamp_millis();
 
     // 1) 캐시 적중 확인 (dirty == false && 만료 미도달 && 헤더 미변경)
-    if let Ok(map) = SNAPSHOT_CACHE.lock() {
-        if let Some(entry) = map.get(conversation_id) {
-            if !entry.dirty {
-                if let Some(snap) = &entry.snapshot {
-                    let expired = snap.next_expires_at.is_some_and(|exp| now >= exp);
-                    if !expired && snap.header_text == header_text {
-                        return Ok(snap.clone());
-                    }
-                }
-            }
+    let cached = with_cache(|map| {
+        let entry = map.get(conversation_id).filter(|e| !e.dirty)?;
+        let snap = entry.snapshot.as_ref()?;
+        let expired = snap.next_expires_at.is_some_and(|exp| now >= exp);
+        (!expired && snap.header_text == header_text).then(|| snap.clone())
+    })
+    .flatten();
+    // 턴으로 만료되는 기억이 있으면 지금 턴을 확인 (M75)
+    let cached = match cached {
+        Some(snap) if snap.next_expires_seq.is_some() => {
+            let head: Option<i64> = sqlx::query_scalar("SELECT MAX(seq) FROM messages WHERE conversation_id = ?")
+                .bind(conversation_id)
+                .fetch_one(db)
+                .await
+                .ok()
+                .flatten();
+            let reached = matches!((head, snap.next_expires_seq), (Some(h), Some(e)) if h >= e);
+            (!reached).then_some(snap)
+        }
+        other => other,
+    };
+    if let Some(snap) = cached {
+        if !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM timeline_channels a JOIN timeline_channels b USING(timeline_id) WHERE a.room=? AND b.room<>a.room)",
+        )
+        .bind(conversation_id)
+        .fetch_one(db)
+        .await?
+        {
+            return Ok(snap);
         }
     }
 
     // 2) 재계산 (dirty이거나, 만료 시각이 지났거나, 헤더 프롬프트가 바뀌었거나, 첫 접근일 때만)
     let snap = build_static_snapshot_fresh_with_header(db, conversation_id, STATIC_TOKEN_BUDGET, &header_text).await?;
-    let reason = SNAPSHOT_CACHE.lock().ok().and_then(|m| m.get(conversation_id).and_then(|e| e.last_reason));
+    let reason = last_change_reason(conversation_id);
     let snap = StaticMemorySnapshot { last_reason: reason, ..snap };
 
-    if let Ok(mut map) = SNAPSHOT_CACHE.lock() {
+    with_cache(|map| {
         map.insert(
             conversation_id.to_string(),
             CacheEntry {
@@ -187,7 +230,7 @@ pub async fn get_or_build_static_snapshot_with_preset(db: &SqlitePool, conversat
                 last_reason: reason,
             },
         );
-    }
+    });
     Ok(snap)
 }
 
@@ -211,14 +254,17 @@ pub async fn build_static_snapshot_fresh_with_header(
             tokens: 0,
             last_reason: None,
             next_expires_at: None,
+            next_expires_seq: None,
             header_text: header_text.to_string(),
         });
     };
 
-    let partner_id = linked_partner_id(db, conversation_id).await;
+    let linked = linked_ids(db, conversation_id).await;
+    let inactive = crate::service::memory::knowledge::inactive(db, conversation_id).await?;
+    let include_sns = include_global_sns(ctx.scope, &linked) && ctx.global_phone;
     let now = Utc::now().timestamp_millis();
 
-    let all_nodes = repo::list_nodes(
+    let all_nodes = repo::list_nodes_with_linked(
         db,
         &repo::ListNodesFilter {
             character_id: ctx.character_id.clone(),
@@ -226,20 +272,23 @@ pub async fn build_static_snapshot_fresh_with_header(
             lifecycle: Some(NodeLifecycle::Active),
             ..Default::default()
         },
+        &linked,
     )
     .await?;
 
-    // 소유권·phoneLink 경계 필터 + 이중 시간축(만료 `expires_at_real` 및 사실 유효종료 `valid_until_real` 제외)
+    // 소유권·이어진 대화 경계 필터 + 시간(M75: 만료·끝난 기억 제외 — 이야기 기억은 턴, 현실 일정은 시각)
+    let clock = MemoryClock::load(db, &all_nodes, now).await;
+    // 정적 블록 줄은 매 턴 바뀌지 않게 "N턴 전" 없이 쓴다 (프롬프트 캐시 앞부분 유지)
+    let line_clock = MemoryClock::at(now);
     let eligible: Vec<MemoryNode> = all_nodes
         .into_iter()
-        .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now))
-        .filter(|n| n.valid_until_real.is_none_or(|until| until > now))
+        .filter(|n| !n.source_stale && !inactive.contains(&n.id) && !clock.expired(n))
+        .filter(|n| !clock.ended(n))
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(conversation_id);
-            let in_linked_shared = n.promotion == PromotionState::Shared && partner_id.as_deref().is_some_and(|pid| n.conversation_id.as_deref() == Some(pid));
-            let in_sns_shared = n.promotion == PromotionState::Shared
-                && n.origin_scope == MemoryScope::PhoneSns
-                && (partner_id.is_some() || ctx.scope == MemoryScope::PhoneMsg);
+            // 정적 블록은 고정한 기억만 (M76): 이어진 대화·SNS의 고정 기억도
+            let in_linked_shared = n.pinned && n.conversation_id.as_ref().is_some_and(|c| linked.contains(c));
+            let in_sns_shared = n.pinned && n.origin_scope == MemoryScope::PhoneSns && include_sns;
             in_self || in_linked_shared || in_sns_shared
         })
         .collect();
@@ -248,11 +297,7 @@ pub async fn build_static_snapshot_fresh_with_header(
     let mut tier0: Vec<&MemoryNode> = eligible.iter().filter(|n| n.pinned).collect();
     tier0.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
 
-    // Tier 1: promotion = shared && !pinned (created_at ASC, id ASC — append-only prefix 유지!)
-    let mut tier1: Vec<&MemoryNode> = eligible.iter().filter(|n| !n.pinned && n.promotion == PromotionState::Shared).collect();
-    tier1.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
-
-    if tier0.is_empty() && tier1.is_empty() {
+    if tier0.is_empty() {
         return Ok(StaticMemorySnapshot {
             block: None,
             hash: None,
@@ -260,6 +305,7 @@ pub async fn build_static_snapshot_fresh_with_header(
             tokens: 0,
             last_reason: None,
             next_expires_at: None,
+            next_expires_seq: None,
             header_text: header_text.to_string(),
         });
     }
@@ -269,9 +315,10 @@ pub async fn build_static_snapshot_fresh_with_header(
     let mut used = count_tokens(&header);
     let mut included = HashSet::new();
     let mut next_expires_at: Option<i64> = None;
+    let mut next_expires_seq: Option<i64> = None;
 
-    for n in tier0.into_iter().chain(tier1.into_iter()) {
-        let line = format_node_line_with_validity(n, now);
+    for n in tier0 {
+        let line = format_node_line_with_validity(n, &line_clock);
         let t = count_tokens(&line);
         if !included.is_empty() && used + t > budget_tokens {
             break;
@@ -284,6 +331,14 @@ pub async fn build_static_snapshot_fresh_with_header(
                 next_expires_at = Some(next_expires_at.map_or(cand_exp, |cur| cur.min(cand_exp)));
             }
         }
+        if n.conversation_id.as_deref() == Some(conversation_id) {
+            let head = clock.head(n).unwrap_or(0);
+            for cand in [n.expires_at_seq, n.valid_until_seq].into_iter().flatten() {
+                if cand > head {
+                    next_expires_seq = Some(next_expires_seq.map_or(cand, |cur| cur.min(cand)));
+                }
+            }
+        }
     }
 
     if included.is_empty() {
@@ -294,6 +349,7 @@ pub async fn build_static_snapshot_fresh_with_header(
             tokens: 0,
             last_reason: None,
             next_expires_at: None,
+            next_expires_seq: None,
             header_text: header_text.to_string(),
         });
     }
@@ -306,6 +362,7 @@ pub async fn build_static_snapshot_fresh_with_header(
         tokens: used as u32,
         last_reason: None,
         next_expires_at,
+        next_expires_seq,
         header_text: header_text.to_string(),
     })
 }

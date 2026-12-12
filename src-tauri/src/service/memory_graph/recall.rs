@@ -32,17 +32,50 @@ use crate::{
 };
 
 use super::{
-    extract, format_node_line_with_validity, repo, static_block::linked_partner_id, EdgeKind, EmbeddingThresholds, MemoryNode, MemoryScope, NodeLifecycle,
-    NodeOrigin, PromotionState, SourceRef,
+    extract, format_node_line_with_validity, repo,
+    static_block::{include_global_sns, linked_ids},
+    EdgeKind, EmbeddingThresholds, MemoryClock, MemoryNode, MemoryScope, MemorySubjectType, NodeLifecycle, NodeOrigin, SourceRef,
 };
 
 pub const DEFAULT_RECALL_BUDGET_TOKENS: usize = 1500;
 pub const DEFAULT_TOP_K: usize = 5;
+/// 맥락 회상 (M76): 월드인포 키워드처럼 입력만이 아니라 최근 메시지 몇 개(AI 답 포함)를 훑는다
+pub const CONTEXT_SCAN_MESSAGES: usize = 4;
+const CONTEXT_INPUT_CHARS: usize = 600;
+const CONTEXT_MESSAGE_CHARS: usize = 400;
+
+/// 회상 질의: 이번 입력 + 최근 메시지들(오래된 → 최근, 각각 끝부분). 훑을 글이 전혀 없으면 None
+pub fn context_query(input: &str, recent: &[&str]) -> Option<String> {
+    let input: String = input.trim().chars().take(CONTEXT_INPUT_CHARS).collect();
+    let mut parts: Vec<String> = recent
+        .iter()
+        .map(|t| crate::service::memory::chunker::clean(t))
+        .filter(|t| !t.is_empty() && t.trim() != input)
+        .map(|t| {
+            let n = t.chars().count();
+            t.chars().skip(n.saturating_sub(CONTEXT_MESSAGE_CHARS)).collect::<String>()
+        })
+        .collect();
+    if !input.is_empty() {
+        parts.push(input);
+    }
+    let text = parts.join(
+        "
+",
+    );
+    (text.chars().filter(|c| !c.is_whitespace()).count() > 0).then_some(text)
+}
 const Z_SCORE_MIN_SAMPLES: usize = 20;
 const Z_MIN: f64 = 1.25;
 const RELATIVE_MARGIN_LARGE: f32 = 0.15;
 const RELATIVE_MARGIN_SMALL: f32 = 0.25;
 const MMR_LAMBDA: f32 = 0.75;
+/// 이미 고른 것과 주제 종류가 같으면 더하는 중복도 (M86) — 같은 장소·물건 기억만 줄줄이 나오지 않게
+const SAME_SUBJECT_REDUNDANCY: f32 = 0.15;
+/// 장면에 이름이 직접 나온 것으로 볼 키워드 일치 점수 (M88)
+const SCENE_KEYWORD_MIN: f32 = 0.45;
+/// 장면에 나온 종류(인물·장소 등)와 같은 종류인 기억에 더하는 점수 (M88)
+const SCENE_SUBJECT_BONUS: f32 = 0.08;
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -182,12 +215,9 @@ fn text_jaccard(a: &str, b: &str) -> f32 {
     }
 }
 
-fn compute_salience(node: &MemoryNode, now_ms: i64) -> f32 {
-    // 시스템 기록 수정 시각(updated_at)이 아니라 사실 유효 시작 시각(valid_from_real) 우선으로 신선도 감쇠를 계산한다
-    let fact_ref_ts = node.valid_from_real.unwrap_or(node.created_at);
-    let age_days = ((now_ms - fact_ref_ts).max(0) as f64) / 86_400_000.0;
-    let decay_rate = if node.decay > 0.0 { node.decay } else { 0.03 };
-    let recency_decay = (-decay_rate * age_days).exp() as f32;
+fn compute_salience(node: &MemoryNode, clock: &MemoryClock) -> f32 {
+    // 신선도 (M75): 이야기 기억은 시작 턴부터 지난 턴 수로, 현실 일정·SNS는 지난 날 수로 — 쉬었다 와도 깎이지 않는다
+    let recency_decay = clock.recency(node) as f32;
     let recall_freq = ((node.recall_count + node.reinforce_count) as f32 / 10.0).min(1.0);
     let user_origin = if node.origin == NodeOrigin::User { 1.0 } else { 0.0 };
     (node.importance as f32) * 0.35 + (node.confidence as f32) * 0.25 + recency_decay * 0.20 + recall_freq * 0.10 + user_origin * 0.10
@@ -228,6 +258,7 @@ pub fn rank_and_select(
     now_ms: i64,
 ) -> GraphRecallOutcome {
     let header_text = app_prompts::memory_graph_recall_header(&NO_PRESET);
+    let clock = MemoryClock::at(now_ms);
     rank_and_select_with_header(
         query,
         candidates,
@@ -237,7 +268,7 @@ pub fn rank_and_select(
         thresholds,
         top_k,
         budget_tokens,
-        now_ms,
+        &clock,
         &header_text,
     )
 }
@@ -252,7 +283,7 @@ pub fn rank_and_select_with_header(
     thresholds: &EmbeddingThresholds,
     top_k: usize,
     budget_tokens: usize,
-    now_ms: i64,
+    clock: &MemoryClock,
     header_text: &str,
 ) -> GraphRecallOutcome {
     if candidates.is_empty() || query.trim().is_empty() {
@@ -270,21 +301,13 @@ pub fn rank_and_select_with_header(
 
     let asks_past = query_asks_about_past(query);
 
-    // 이중 시간축 필터: 만료(`expires_at_real <= now`)는 항상 제외,
-    // 유효기간이 끝난 과거 사실(`valid_until_real <= now` 또는 `valid_until_story` 설정)은 과거 질의에서만 허용
+    // 시간 필터 (M75): 만료(끝 턴·만료 시각이 지남)는 항상 제외,
+    // 끝난 과거 사실(끝 턴이 지금 턴 이하, 현실 일정은 끝 시각이 지남)은 과거 질의에서만 허용
     let active_candidates: Vec<&MemoryNode> = candidates
         .iter()
         .filter(|n| n.lifecycle == NodeLifecycle::Active)
-        .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now_ms))
-        .filter(|n| {
-            let ended_real = n.valid_until_real.is_some_and(|u| u <= now_ms);
-            let ended_story = n.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty());
-            if ended_real || ended_story {
-                asks_past
-            } else {
-                true
-            }
-        })
+        .filter(|n| !clock.expired(n))
+        .filter(|n| !clock.ended(n) || asks_past)
         .collect();
 
     if active_candidates.is_empty() {
@@ -324,8 +347,7 @@ pub fn rank_and_select_with_header(
                 kw
             };
             let n = active_candidates[idx];
-            let is_past = n.valid_until_real.is_some_and(|u| u <= now_ms) || n.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty());
-            if is_past {
+            if clock.ended(n) {
                 has_past_passer = true;
             }
             gate_passers.push((idx, cos, kw, base_rel));
@@ -335,10 +357,7 @@ pub fn rank_and_select_with_header(
     // 과거 사실 질의(`asks_past`)에서 유효 종료된 과거 사실이 직접 일치하면
     // 주제 키워드만 겹치는 현재 사실이 함께 딸려 나오지 않도록 과거 사실의 관련성을 우선한다 (Temporal Precision).
     if asks_past && has_past_passer {
-        gate_passers.retain(|&(idx, _, _, _)| {
-            let n = active_candidates[idx];
-            n.valid_until_real.is_some_and(|u| u <= now_ms) || n.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty())
-        });
+        gate_passers.retain(|&(idx, _, _, _)| clock.ended(active_candidates[idx]));
     }
 
     if gate_passers.is_empty() {
@@ -401,16 +420,28 @@ pub fn rank_and_select_with_header(
     }
 
     // 3단계: 게이트 통과 후보 안에서만 salience로 순위 조정
+    // 장면에 이름이 직접 나온(키워드 강한 일치) 기억의 종류는 지금 장면의 종류로 보고 같은 종류에 조금 더한다 (M88)
+    let scene_subjects: HashSet<MemorySubjectType> = filtered
+        .iter()
+        .filter(|&&(_, _, kw, _)| kw >= SCENE_KEYWORD_MIN)
+        .map(|&(idx, ..)| active_candidates[idx].subject_type)
+        .filter(|t| !matches!(t, MemorySubjectType::Event | MemorySubjectType::Unknown))
+        .collect();
     let mut scored: Vec<ScoredCandidate> = filtered
         .into_iter()
         .map(|(idx, cos, kw, rel)| {
             let node = active_candidates[idx].clone();
             let norm_rel = if best_rel > 0.0 { (rel / best_rel).clamp(0.0, 1.0) } else { rel };
-            let salience = compute_salience(&node, now_ms);
+            let salience = compute_salience(&node, clock);
             // 과거 질의에서는 종료된 과거 사실에 약간의 보너스를, 현재 질의에서는 현재 사실 우선
-            let is_past = node.valid_until_real.is_some_and(|u| u <= now_ms) || node.valid_until_story.as_deref().is_some_and(|s| !s.trim().is_empty());
+            let is_past = clock.ended(&node);
             let temporal_bonus = if asks_past && is_past { 0.08 } else { 0.0 };
-            let final_score = norm_rel * 0.70 + salience * 0.30 + temporal_bonus;
+            let scene_bonus = if scene_subjects.contains(&node.subject_type) {
+                SCENE_SUBJECT_BONUS
+            } else {
+                0.0
+            };
+            let final_score = norm_rel * 0.70 + salience * 0.30 + temporal_bonus + scene_bonus;
             ScoredCandidate {
                 node,
                 cosine_sim: cos,
@@ -481,7 +512,15 @@ pub fn rank_and_select_with_header(
                         (Some(a), Some(b)) if a.len() == b.len() => dot(a, b).clamp(0.0, 1.0),
                         _ => 0.0,
                     };
-                    vsim.max(text_jaccard(&cand.node.content, &sel.node.content))
+                    let same_subject = cand.node.subject_type != MemorySubjectType::Unknown
+                        && cand.node.subject_type != MemorySubjectType::Event
+                        && cand.node.subject_type == sel.node.subject_type;
+                    let base = vsim.max(text_jaccard(&cand.node.content, &sel.node.content));
+                    if same_subject {
+                        (base + SAME_SUBJECT_REDUNDANCY).min(1.0)
+                    } else {
+                        base
+                    }
                 })
                 .fold(0.0_f32, f32::max);
             let mmr = MMR_LAMBDA * cand.final_score - (1.0 - MMR_LAMBDA) * max_red;
@@ -491,7 +530,7 @@ pub fn rank_and_select_with_header(
             }
         }
         let chosen = remaining.remove(best_i);
-        let line = format_node_line_with_validity(&chosen.node, now_ms);
+        let line = format_node_line_with_validity(&chosen.node, clock);
         let t = count_tokens(&line);
         if !selected.is_empty() && used_tokens + t > budget_tokens {
             break;
@@ -569,6 +608,7 @@ pub async fn recall_for_turn(
         budget_tokens,
         &NO_PRESET,
         None,
+        &[],
     )
     .await
 }
@@ -588,7 +628,14 @@ pub async fn recall_for_turn_with_options(
     budget_tokens: usize,
     preset: &PresetPrompts,
     reuse_hits: Option<&[GraphRecallHit]>,
+    skip_similar: &[String],
 ) -> Result<GraphRecallOutcome> {
+    // AI 메모 블록(M49)에 이미 든 내용과 비슷한 노드는 빼서 같은 것을 두 번 넣지 않는다 (추가 호출 없음)
+    let dup_of_notes = |n: &MemoryNode| {
+        skip_similar
+            .iter()
+            .any(|t| crate::service::memory::ai_notes::similarity(&n.content, t) >= crate::service::memory::ai_notes::SIMILAR)
+    };
     let Ok(ctx) = extract::load_conversation_context(db, conversation_id).await else {
         return Ok(GraphRecallOutcome {
             block: None,
@@ -601,7 +648,12 @@ pub async fn recall_for_turn_with_options(
             recalled_source_message_ids: HashSet::new(),
         });
     };
-    let partner_id = linked_partner_id(db, conversation_id).await;
+    let linked = linked_ids(db, conversation_id).await;
+    let inactive = if query_asks_about_past(query) {
+        HashSet::new()
+    } else {
+        crate::service::memory::knowledge::inactive(db, conversation_id).await?
+    };
     let now = Utc::now().timestamp_millis();
     let header_text = app_prompts::memory_graph_recall_header(preset);
 
@@ -609,11 +661,12 @@ pub async fn recall_for_turn_with_options(
     if let Some(prev_hits) = reuse_hits {
         let ids: Vec<String> = prev_hits.iter().map(|h| h.node_id.clone()).collect();
         let active_nodes = repo::filter_verified_active_nodes(db, &ids).await?;
+        let clock = MemoryClock::load(db, &active_nodes, now).await;
         let active_filtered: Vec<MemoryNode> = active_nodes
             .into_iter()
-            .filter(|n| !exclude_ids.contains(&n.id) && !n.pinned)
-            .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now))
-            .filter(|n| n.character_id == ctx.character_id && n.persona_id == ctx.persona_id)
+            .filter(|n| !n.source_stale && !inactive.contains(&n.id) && !exclude_ids.contains(&n.id) && !n.pinned && !dup_of_notes(n))
+            .filter(|n| !clock.expired(n))
+            .filter(|n| n.conversation_id.as_deref() == Some(conversation_id) || n.conversation_id.as_ref().is_some_and(|c| linked.contains(c)))
             .collect();
         if active_filtered.is_empty() {
             return Ok(GraphRecallOutcome {
@@ -634,7 +687,7 @@ pub async fn recall_for_turn_with_options(
         let mut hits = Vec::new();
         let mut used_nodes = Vec::new();
         for n in &active_filtered {
-            let line = format_node_line_with_validity(n, now);
+            let line = format_node_line_with_validity(n, &clock);
             let t = count_tokens(&line);
             if !hits.is_empty() && used_tokens + t > budget_tokens {
                 break;
@@ -667,7 +720,7 @@ pub async fn recall_for_turn_with_options(
         });
     }
 
-    let all_nodes = repo::list_nodes(
+    let all_nodes = repo::list_nodes_with_linked(
         db,
         &repo::ListNodesFilter {
             character_id: ctx.character_id.clone(),
@@ -675,17 +728,20 @@ pub async fn recall_for_turn_with_options(
             lifecycle: Some(NodeLifecycle::Active),
             ..Default::default()
         },
+        &linked,
     )
     .await?;
 
-    let include_sns = partner_id.is_some() || ctx.scope == MemoryScope::PhoneMsg;
+    let include_sns = include_global_sns(ctx.scope, &linked) && ctx.global_phone;
+    let clock = MemoryClock::load(db, &all_nodes, now).await;
     let candidates: Vec<MemoryNode> = all_nodes
         .into_iter()
-        .filter(|n| !exclude_ids.contains(&n.id) && !n.pinned)
-        .filter(|n| n.expires_at_real.is_none_or(|exp| exp > now))
+        .filter(|n| !n.source_stale && !inactive.contains(&n.id) && !exclude_ids.contains(&n.id) && !n.pinned && !dup_of_notes(n))
+        .filter(|n| !clock.expired(n))
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(conversation_id);
-            let in_linked_shared = n.promotion == PromotionState::Shared && partner_id.as_deref().is_some_and(|pid| n.conversation_id.as_deref() == Some(pid));
+            // 이어진 대화(대화방 폰 ↔ 호스트)의 기억도 맥락에 맞으면 떠올린다 (M76)
+            let in_linked_shared = n.conversation_id.as_ref().is_some_and(|c| linked.contains(c));
             let in_sns = include_sns && n.origin_scope == MemoryScope::PhoneSns;
             in_self || in_linked_shared || in_sns
         })
@@ -765,7 +821,7 @@ pub async fn recall_for_turn_with_options(
         thresholds,
         top_k,
         budget_tokens,
-        now,
+        &clock,
         &header_text,
     );
 

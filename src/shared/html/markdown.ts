@@ -61,7 +61,8 @@ export function renderMarkdown(text: string, opts: MarkdownOpts = {}): string {
 
 /** 코드 블록 밖 HTML(`<details>` 등) — 안의 글도 마크다운으로 그린 뒤 거른다 */
 export function renderUiHtml(html: string, opts: MarkdownOpts = {}): string {
-	const doc = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
+	const doc = document.implementation.createHTMLDocument("");
+	doc.body.innerHTML = html;
 	const texts: Text[] = [];
 	const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
 	for (let n = walker.nextNode(); n; n = walker.nextNode()) {

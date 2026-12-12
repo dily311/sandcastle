@@ -42,13 +42,20 @@ pub fn style_samples(history: &[(String, String)]) -> Vec<String> {
 }
 
 /// 맨 끝에 붙이는 지시 (프리셋의 뒤쪽 블록이 덮어쓰지 못하게 마지막 user 메시지로)
-pub fn build_instruction(me: &str, other: &str, brief: Option<&str>, samples: &[String], cfg: &GhostSetting) -> String {
+pub fn build_instruction(
+    me: &str,
+    other: &str,
+    brief: Option<&str>,
+    samples: &[String],
+    cfg: &GhostSetting,
+    preset: &crate::service::app_prompts::PresetPrompts,
+) -> String {
     let len = match cfg.length.as_str() {
         "short" => "one or two sentences",
         "long" => "several sentences (a paragraph or more)",
         _ => "about three or four sentences",
     };
-    let mut s = crate::service::app_prompts::ghost(me, other, len);
+    let mut s = crate::service::app_prompts::ghost(me, other, len, preset);
     if !samples.is_empty() {
         s.push_str(&format!("\n\n[Recent messages by {me} — style examples]\n"));
         s.push_str(&samples.iter().map(|x| format!("- {x}")).collect::<Vec<_>>().join("\n"));
@@ -134,7 +141,14 @@ mod tests {
             guide: "1인칭, 대사 위주".into(),
             ..Default::default()
         };
-        let i = build_instruction("민", "아리아", Some("내일 같이 가자고 말하기"), &["안녕, 오늘 어때?".into()], &cfg);
+        let i = build_instruction(
+            "민",
+            "아리아",
+            Some("내일 같이 가자고 말하기"),
+            &["안녕, 오늘 어때?".into()],
+            &cfg,
+            &crate::service::app_prompts::NO_PRESET,
+        );
         assert!(i.starts_with("[Ghostwrite request]") && i.contains("Do not write 아리아's words") && i.contains("three or four sentences"));
         let (a, b, c, d) = (
             i.find("style examples").unwrap(),
@@ -154,6 +168,7 @@ mod tests {
                 length: "short".into(),
                 ..Default::default()
             },
+            &crate::service::app_prompts::NO_PRESET,
         );
         assert!(
             none.contains("No draft") && none.contains("one or two sentences") && !none.contains("style examples") && !none.contains("[Additional guidance]")

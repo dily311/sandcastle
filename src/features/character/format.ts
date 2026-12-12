@@ -4,8 +4,10 @@
 // - <cg>키</cg> → 캐릭터 에셋 (문단 사이 블록)
 // - ```html … ``` → HTML 블록 (iframe으로 그림, JS 허용, shared/html/blocks.ts)
 // - 코드 블록 밖 HTML 줄(HTML 렌더링 플러그인이 켜졌을 때) → 메시지 안 UI, 안의 글도 마크다운 (renderUiHtml)
-import { splitHtmlBlocks, wholeHtmlBlock } from "$shared/html/blocks";
+// - 각주 `[^1]`·`[^1]: 글` → 위첨자 번호와 메시지 끝 각주 목록 (M56, shared/html/footnotes.ts)
+import { splitHtmlBlocks, splitSafeHtml, VOID_TAGS, wholeHtmlBlock } from "$shared/html/blocks";
 import { renderMarkdown, SAY } from "$shared/html/markdown";
+import { extractFootnotes, paintFootnoteRefs } from "$shared/html/footnotes";
 
 export { SAY };
 
@@ -13,6 +15,8 @@ export type Block =
 	/** 마크다운을 그린 HTML (이미 거름) */
 	| { kind: "md"; html: string }
 	| { kind: "cg"; key: string }
+	/** linter가 접어 둔 추론 (M59): `<think>…</think>` — 화면에서 접어 보이고 AI에는 보내지 않음 */
+	| { kind: "think"; html: string }
 	/** 사용자 삽화 (5-O-4): 본문의 `<illust>경로</illust>` — 화면에서만, AI에는 보내지 않음 */
 	| { kind: "illust"; path: string }
 	| {
@@ -37,7 +41,7 @@ interface Opts {
 
 /** 코드 블록 밖에 HTML 태그가 있는가 (캐릭터 소개처럼 HTML로 쓴 글) */
 export function hasRawHtml(content: string): boolean {
-	return splitHtmlBlocks(content).some((p) => p.kind === "text" && /<(div|p|br|span|img|table|style|h\d|ul|ol|center|font|a|b|i|details)\b[^>]*>/i.test(p.text.replace(CG, "")));
+	return splitHtmlBlocks(content).some((p) => p.kind === "text" && /<(div|p|br|span|img|video|audio|table|style|h\d|ul|ol|center|font|a|b|i|details)\b[^>]*>/i.test(p.text.replace(CG, "")));
 }
 
 const PIN_END_MARKER = "<!--/sc-pin-->";
@@ -72,7 +76,7 @@ function findPinEnd(text: string, openEnd: number, tag: string): { innerEnd: num
 		if (!isClose && /\bdata-sc-pin\s*=\s*["']?status\b/i.test(attrs)) {
 			return { innerEnd: t.index, fullEnd: t.index, afterEnd: t.index };
 		}
-		if (tName !== tag || VOID.has(tName) || selfClose) continue;
+		if (tName !== tag || VOID_TAGS.has(tName) || selfClose) continue;
 		depth += isClose ? -1 : 1;
 		if (!depth) {
 			const fullEnd = t.index + t[0].length;
@@ -146,6 +150,31 @@ function plainToBlocks(text: string, opts: Opts): Block[] {
  * 상태창 요소(data-sc-pin="status...")는 safeHtml 여부·안쪽 코드블록 여부와 무관하게 온전히 상태창 블록으로 분리한다.
  */
 export function toBlocks(content: string, opts: Opts = {}): Block[] {
+	if (opts.rawHtml && hasRawHtml(content)) return blocksOf(content, opts);
+	// linter가 접은 추론 (M59): 닫힌 <think>…</think>만 접어 보임
+	if (THINK.test(content)) {
+		return content.split(THINK).flatMap((part, i): Block[] =>
+			i % 2 === 1 ? (part.trim() ? [{ kind: "think", html: renderMarkdown(part.trim()) }] : []) : part.trim() ? noteBlocks(part, opts) : [],
+		);
+	}
+	return noteBlocks(content, opts);
+}
+
+const THINK = /<think>([\s\S]*?)<\/think>/i;
+
+/** 각주를 모아 끝에 붙인다 (M56) */
+function noteBlocks(content: string, opts: Opts): Block[] {
+	const { text, notes } = extractFootnotes(content);
+	if (!notes.length) return blocksOf(content, opts);
+	const out = blocksOf(text, opts).map((b): Block =>
+		b.kind === "md" ? { ...b, html: paintFootnoteRefs(b.html, notes) } : b.kind === "html" ? { ...b, code: paintFootnoteRefs(b.code, notes) } : b,
+	);
+	const items = notes.map((n) => `<li title="[^${n.id}]">${renderMarkdown(n.text, { allowHtml: opts.safeHtml })}</li>`).join("");
+	out.push({ kind: "md", html: `<ol class="footnotes">${items}</ol>` });
+	return out;
+}
+
+function blocksOf(content: string, opts: Opts): Block[] {
 	if (opts.rawHtml && hasRawHtml(content)) {
 		// 글 전체를 한 문서로 (마크다운 줄은 HTML 안에서 의미가 없어 그대로 둠)
 		return [{ kind: "html", code: content.replace(/```html\s*\n?|```/gi, "").replace(/\n/g, "<br>\n").replace(/(<br>\n)+(?=<\/?(div|p|ul|ol|li|table|tr|h\d)\b)/gi, "\n") }];
@@ -190,42 +219,9 @@ export function toBlocks(content: string, opts: Opts = {}): Block[] {
 	return out;
 }
 
-/** HTML로 여는 태그 (줄 맨 앞에 오면 그 줄부터 HTML 덩어리) */
-const HTML_START = /^<(div|p|table|ul|ol|details|section|article|aside|center|span|img|style|h[1-6]|font|figure|blockquote|pre|hr|br|b|i|a|small|strong|em|u|s|sup|sub)\b/i;
-const VOID = new Set(["br", "hr", "img", "input", "meta", "link", "source", "wbr", "col", "area"]);
-/** 줄의 여닫는 태그 차이 (빈 요소·스스로 닫는 태그는 세지 않음) */
-function depthOf(line: string): number {
-	let d = 0;
-	for (const m of line.matchAll(/<(\/?)([a-z][\w-]*)\b[^>]*?(\/?)>/gi)) {
-		if (VOID.has(m[2].toLowerCase()) || m[3]) continue;
-		d += m[1] ? -1 : 1;
-	}
-	return d;
-}
-
 /** 글과 HTML 덩어리를 나눈다: 태그로 시작하는 줄부터 태그가 모두 닫히는 줄까지가 HTML */
 function safeHtmlBlocks(text: string, opts: Opts): Block[] {
-	const out: Block[] = [];
-	const lines = text.split("\n");
-	let plain: string[] = [];
-	for (let i = 0; i < lines.length; i++) {
-		if (!HTML_START.test(lines[i].trim())) {
-			plain.push(lines[i]);
-			continue;
-		}
-		let depth = 0;
-		const html: string[] = [];
-		for (; i < lines.length; i++) {
-			html.push(lines[i]);
-			depth += depthOf(lines[i]);
-			if (depth <= 0) break;
-		}
-		if (plain.length) out.push(...textBlocks(plain.join("\n"), opts));
-		plain = [];
-		out.push({ kind: "html", code: html.join("\n"), scripts: false });
-	}
-	if (plain.length) out.push(...textBlocks(plain.join("\n"), opts));
-	return out;
+	return splitSafeHtml(text).flatMap<Block>((p) => (p.kind === "html" ? [{ kind: "html", code: p.code, scripts: false }] : textBlocks(p.text, opts)));
 }
 
 /** 글 → 마크다운 블록 (<cg>·<illust>는 따로 떼어 문단 사이에) */
