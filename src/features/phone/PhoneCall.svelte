@@ -2,6 +2,8 @@
 	import { onDestroy, onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { Mic, MicOff, PhoneOff, Send, Volume2, VolumeX } from "@lucide/svelte";
+	import { callDuration } from "./callHistory";
+	import { library } from "$features/character/library.svelte";
 	import { Avatar } from "$shared/ui";
 	import { getAppLocale } from "$lib/utils/i18n";
 	import type { ChatSession } from "$features/character/session.svelte";
@@ -22,6 +24,9 @@
 	const lang = getAppLocale() === "ko" ? "ko-KR" : "en-US";
 	let { session, name, avatar, onend }: { session: ChatSession; name: string; avatar: string | null; onend: () => void } = $props();
 
+	const callId = crypto.randomUUID();
+	const started = Date.now();
+	let sent = false;
 	let elapsed = $state(0);
 	let draft = $state("");
 	let caption = $state("");
@@ -35,7 +40,6 @@
 	let speaking = false;
 
 	onMount(() => {
-		const started = Date.now();
 		const timer = setInterval(() => (elapsed = Math.floor((Date.now() - started) / 1000)), 1000);
 		const refresh = () => {
 			voice = synth?.getVoices().find((v) => v.localService && v.lang.toLowerCase().startsWith(lang.slice(0, 2)));
@@ -58,6 +62,10 @@
 		recognition?.abort();
 		hush();
 		if (pending && session.busy) session.cancel();
+		if (sent) {
+			const times = { startedAt: started, endedAt: Date.now() };
+			void library.patchMeta(session.convId, { phoneCalls: { [callId]: times } }).catch(() => {});
+		}
 	}
 	onDestroy(finish);
 
@@ -96,7 +104,8 @@
 		pending = true;
 		draft = caption = error = "";
 		try {
-			await session.send(text, [], [], false, "call", (reply) => {
+			sent = true;
+			await session.send(text, [], [], false, { callId }, (reply) => {
 				if (closed) return;
 				caption = reply.trim();
 				if (!speaker || !voice || !caption) return;
@@ -120,7 +129,7 @@
 	<div class="call">
 		<Avatar {name} src={avatar} size={96} />
 		<strong>{name}</strong>
-		<time>{String(Math.floor(elapsed / 60)).padStart(2, "0")}:{String(elapsed % 60).padStart(2, "0")}</time>
+		<time>{callDuration(elapsed)}</time>
 		<div class="caption" aria-live="polite">{error || (pending ? $_("phoneCall.sending") : listening ? $_("phoneCall.listening") : caption || $_("phoneCall.hint"))}</div>
 	</div>
 	<div class="controls">

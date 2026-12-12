@@ -49,10 +49,10 @@ pub async fn chat_send(
     text: String,
     attachments: Vec<String>,
     ghost: bool,
-    voice_call: Option<bool>,
+    voice_call_id: Option<String>,
     on_event: Channel<StreamPayload>,
 ) -> Result<ChatTurn> {
-    let voice_call = voice_call.unwrap_or(false);
+    let voice_call = voice_call_id.is_some();
     if voice_call && (text.trim().is_empty() || !attachments.is_empty()) {
         return Err(AppError::validation("통화에는 비어 있지 않은 발화가 필요합니다", None));
     }
@@ -70,6 +70,7 @@ pub async fn chat_send(
             attachments,
             ghost,
             voice_call,
+            voice_call_id,
         },
         on_event,
     )

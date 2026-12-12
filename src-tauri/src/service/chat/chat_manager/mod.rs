@@ -292,7 +292,7 @@ pub enum TurnKind {
     /// 세 번째 값: 대필을 거친 글이면 true (사용자 메시지 meta.ghost)
     Send(String, Vec<String>, bool),
     /// 실시간 통화. 재시도에서 이미 저장한 발화는 None이다.
-    VoiceCall(Option<String>),
+    VoiceCall { text: Option<String>, id: Option<String> },
     /// 마지막 AI 메시지를 다시 만든다. `swipe`면 스와이프로 쌓고, 아니면 스와이프를 버리고 바꾼다.
     /// `extra`: 이번 생성에만 붙이는 지시 ("지시와 함께 다시 생성")
     /// `auto`: 자동 재생성(3-B-4)이 낸 것이면 묶은 메시지·시도 횟수 — 그 메시지가 바뀌었으면 만들지 않고, 멈추면 받은 글을 버린다
@@ -310,6 +310,10 @@ pub enum TurnKind {
     /// 캐릭터가 먼저 말을 건다 (선톡, 5-A-7). 사용자 입력 없이 폰 생활감 규칙 대신 선톡 규칙으로 응답 하나.
     /// `deliver_at`: 미리 쓰는 선톡(5-A-6-3) — 그 시각의 폰 시계·일과로 쓰고 그때까지 숨긴다
     Proactive { deliver_at: Option<i64> },
+}
+
+fn is_call_reply(m: &Message) -> bool {
+    m.meta.as_ref().and_then(|v| v.pointer("/info/voiceCall")).and_then(Value::as_bool) == Some(true)
 }
 
 fn now_ms() -> i64 {
@@ -445,10 +449,13 @@ impl ChatManager {
         task_id: Option<&str>,
     ) -> Result<ChatTurn> {
         // 이어 쓰기는 빈 보내기 + "이어 쓰기" 표시로 다룬다 (아래에서 이어 붙일 메시지를 찾는다)
-        let voice_call = matches!(kind, TurnKind::VoiceCall(_));
+        let voice_call = matches!(kind, TurnKind::VoiceCall { .. });
+        let mut call_id = None;
         let (kind, continue_last) = match kind {
-            TurnKind::VoiceCall(Some(text)) => (TurnKind::Send(text, vec![], false), false),
-            TurnKind::VoiceCall(None) => (TurnKind::Reply, false),
+            TurnKind::VoiceCall { text, id } => {
+                call_id = id;
+                (text.map_or(TurnKind::Reply, |t| TurnKind::Send(t, vec![], false)), false)
+            }
             TurnKind::Continue => (TurnKind::Send(String::new(), vec![], false), true),
             k => (k, false),
         };
@@ -520,6 +527,7 @@ impl ChatManager {
                             }
                             if voice_call {
                                 meta["voiceCall"] = json!(true);
+                                meta["voiceCallId"] = json!(call_id);
                             }
                             if *ghost {
                                 meta["ghost"] = json!(true);
@@ -569,6 +577,9 @@ impl ChatManager {
                 let last = chat_ui::last_message(db, conversation_id).await.map_err(AppError::from)?;
                 match last {
                     Some(m) if m.role == "assistant" => {
+                        if is_call_reply(&m) {
+                            return Err(AppError::validation("통화 기록은 다시 생성할 수 없습니다", None).into());
+                        }
                         if let TurnKind::Regenerate { auto: Some(a), .. } = &kind {
                             if !a.matches(&m) {
                                 return Err(AppError::validation("다시 쓸 메시지가 바뀌어 자동 재생성을 멈춤", None).into());
@@ -579,7 +590,9 @@ impl ChatManager {
                     _ => return Err(AppError::validation("다시 만들 AI 메시지가 없음", None).into()),
                 }
             }
-            TurnKind::Send(..) | TurnKind::VoiceCall(_) | TurnKind::Reply | TurnKind::DelayedReply | TurnKind::Continue | TurnKind::Proactive { .. } => None,
+            TurnKind::Send(..) | TurnKind::VoiceCall { .. } | TurnKind::Reply | TurnKind::DelayedReply | TurnKind::Continue | TurnKind::Proactive { .. } => {
+                None
+            }
         };
         // AI 변수 (5-F-4-4): 다시 만들면 그 메시지가 바꾼 몫을 먼저 되돌린 값이 기준 (프롬프트에도 그 값)
         let var_defs = ai_var_defs(app, db, &conv.character_id).await;
@@ -594,7 +607,7 @@ impl ChatManager {
             chat_ui::last_message(db, conversation_id)
                 .await
                 .map_err(AppError::from)?
-                .filter(|m| m.role == "assistant" && !is_hidden(m.meta.as_ref()))
+                .filter(|m| m.role == "assistant" && !is_call_reply(m) && !is_hidden(m.meta.as_ref()))
         } else {
             None
         };
@@ -1162,7 +1175,7 @@ impl ChatManager {
             _ => (0, None),
         };
         // 이어쓰기에는 자동 재생성을 걸지 않는다 (다시 만들면 이어 붙이기 전의 글까지 바뀐다)
-        let rewrite_cfg = if cancelled || continue_of.is_some() {
+        let rewrite_cfg = if voice_call || cancelled || continue_of.is_some() {
             None
         } else {
             super::rewrite::enabled_for(app, &conv)
@@ -1224,6 +1237,7 @@ impl ChatManager {
         let mut info = info;
         if voice_call {
             info["voiceCall"] = json!(true);
+            info["voiceCallId"] = json!(call_id);
         }
         if let (Some(_l), Some(_choice)) = (&life, &life_choice) {
             if new_reply && !cancelled {

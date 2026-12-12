@@ -2,7 +2,9 @@
 	import CharacterStickers from "./CharacterStickers.svelte";
 	import { Gift } from "@lucide/svelte";
 	import PhoneCall from "./PhoneCall.svelte";
-	import { Phone } from "@lucide/svelte";
+	import CallTranscript from "./CallTranscript.svelte";
+	import { callMeta, callRecords, callTime, type CallRecord, type CallTimes } from "./callHistory";
+	import { Phone, PhoneOff } from "@lucide/svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
 	import { remoteTyping } from "./typing.svelte";
@@ -83,6 +85,14 @@
 	let statusPreview = $state<BubbleLine | null>(null);
 	let gifting = $state(false);
 	let inCall = $state(false);
+	let transcript = $state.raw<CallRecord | null>(null);
+	let historyScroll = 0;
+
+	async function closeTranscript() {
+		transcript = null;
+		await tick();
+		if (scroller) scroller.scrollTop = historyScroll;
+	}
 	let apiDialog = $state(false);
 
 	// 폰 화면이 만든 세션을 같이 씀 (오른쪽 패널의 목차·컨텍스트도 같은 메시지를 봄)
@@ -166,7 +176,7 @@
 	const impersonating = $derived(sendMode === "impersonating");
 	/** 단축키 몰래 보내기 (5-L-3): 이번 한 번만 (상태를 임시로 뒤집지 않아 경합 없음) */
 	async function sendSilentlyOnce() {
-		if (inCall || session.busy || (!draft.trim() && !pendingImages.length)) return;
+		if (inCall || transcript || session.busy || (!draft.trim() && !pendingImages.length)) return;
 		await send({ silentOnce: true });
 	}
 	const sendSilentlyOnceRef = () => void sendSilentlyOnce();
@@ -513,7 +523,7 @@
 	const queueSlash = slashQueue();
 	$effect(() => {
 		// 대화방 패널 안의 폰은 HTML 선택지를 가져가지 않는다 (대화 화면의 것)
-		if (embedded || inCall) return;
+		if (embedded || inCall || transcript) return;
 		return registerComposer(({ action, text }) => {
 			if (action === "slash") return queueSlash(text, session, () => ({ input: draft, setInput: (v) => (draft = v) }));
 			draft = text;
@@ -550,6 +560,7 @@
 	interface Row {
 		key: string;
 		kind: "date" | "msg";
+		record?: CallRecord;
 		date?: string;
 		mine?: boolean;
 		msg?: Message;
@@ -598,6 +609,19 @@
 		return meta?.reaction && (meta.reactionAt ?? 0) <= now ? meta.reaction : null;
 	};
 
+	const roomMeta = $derived(
+		((library.conversation(conv.id) ?? conv).meta ?? {}) as {
+			phoneCalls?: Record<string, CallTimes>;
+			chatMuted?: boolean;
+			chatFavorite?: boolean;
+			phoneWallpaper?: string | null;
+			phoneWallpaperOpacity?: number | null;
+			phoneWallpaperScrimColor?: string | null;
+			/** 이 대화방에서 쓸 이모티콘 팩 (없으면 모든 팩) */
+			phoneStickerPacks?: string[] | null;
+		},
+	);
+	const records = $derived(callRecords(session.messages, roomMeta.phoneCalls));
 	const rows = $derived.by(() => {
 		const out: Row[] = [];
 		let lastDay = "";
@@ -617,6 +641,11 @@
 		};
 		for (const m of session.messages) {
 			if (hiddenReply(m)) continue;
+			if (callMeta(m)) {
+				const record = records.get(m.id);
+				if (record) push({ key: m.id, at: record.endedAt, record });
+				continue;
+			}
 			const tr = plugins.on("translate") ? translationOf(m) : null;
 			const content = live?.kind === "regenerate" && live.targetId === m.id ? live.text : tr && !originals[m.id] ? tr.text : (session.display[m.id] ?? m.content);
 			// 이미지 생성 플러그인으로 그린 사진 + 사용자가 첨부한 사진은 말풍선 뒤에 사진으로
@@ -676,22 +705,11 @@
 		if (typeof userReadAt === "number" && userReadAt <= now) return null;
 		return last.key;
 	});
-	const lastAi = $derived([...session.messages].reverse().find((m) => m.role === "assistant" && !hiddenReply(m)));
+	const lastAi = $derived(session.messages.findLast((m) => m.role === "assistant" && !hiddenReply(m) && !callMeta(m)));
 
 	// ---- 메뉴 ----
 	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; footer?: MenuItem[]; sheet?: boolean } | null>(null);
 	// 대화방 ≡ 메뉴 아래 줄 (5-J-6): 알림 끄기·즐겨찾기(대화 meta)·맨 위 고정(대화방 창)
-	const roomMeta = $derived(
-		(library.conversation(conv.id)?.meta ?? {}) as {
-			chatMuted?: boolean;
-			chatFavorite?: boolean;
-			phoneWallpaper?: string | null;
-			phoneWallpaperOpacity?: number | null;
-			phoneWallpaperScrimColor?: string | null;
-			/** 이 대화방에서 쓸 이모티콘 팩 (없으면 모든 팩) */
-			phoneStickerPacks?: string[] | null;
-		},
-	);
 	const roomWallpaper = $derived(roomMeta.phoneWallpaper ?? null);
 	const roomWallBg = $derived(roomWallpaper ? wallpaperCss(roomWallpaper) : null);
 	const roomWallAlpha = $derived(Math.min(1, Math.max(0, typeof roomMeta.phoneWallpaperOpacity === "number" ? roomMeta.phoneWallpaperOpacity : 0.25)));
@@ -854,6 +872,8 @@
 
 {#if inCall && ch}
 	<PhoneCall {session} name={ch.name} avatar={fileSrc(ch.avatar)} onend={() => { inCall = false; void done(); void scrollDown(); }} />
+{:else if transcript}
+	<CallTranscript record={transcript} name={ch?.name ?? $_("phoneUi.unknownContact")} me={me?.name ?? $_("phoneUi.meFallback")} onback={closeTranscript} />
 {:else if profileTarget}
 	<PhoneProfile target={profileTarget} convId={conv.id} onback={() => (profileTarget = null)} />
 {:else}
@@ -887,6 +907,11 @@
 		{#each rows as r (r.key)}
 			{#if r.kind === "date"}
 				<div class="date">{r.date}</div>
+			{:else if r.record}
+				{@const record = r.record}
+				<button class="call-entry" disabled={capturing} onclick={() => { historyScroll = scroller?.scrollTop ?? 0; transcript = record; }}>
+					<PhoneOff size={15} /> {callTime(record.endedAt)} {$_("phoneCall.ended")}
+				</button>
 			{:else if r.mine}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="me sc-bubble-group sc-bubble-me" class:cont={r.cont} role="group" onclick={(e) => tapBubble(e, r)} oncontextmenu={(e) => bubbleMenu(e, r)}>
@@ -1238,6 +1263,23 @@
 		width: 11px;
 		height: 11px;
 	}
+	.call-entry {
+		align-self: center;
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		margin: 10px auto;
+		padding: 9px 15px;
+		font-size: .88rem;
+		font-variant-numeric: tabular-nums;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: 999px;
+		color: var(--text);
+		cursor: pointer;
+	}
+	.call-entry:hover { background: var(--surface-2); }
+	.shooting .call-entry { display: none; }
 	.room {
 		position: relative;
 		flex: 1;

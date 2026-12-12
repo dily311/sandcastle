@@ -47,6 +47,8 @@ pub enum ChatJob {
         ghost: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         voice_call: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        voice_call_id: Option<String>,
     },
     Regenerate {
         swipe: bool,
@@ -172,10 +174,14 @@ impl TaskExecutor for ChatTaskExecutor {
                 attachments,
                 ghost,
                 voice_call,
+                voice_call_id,
             } => {
                 let saved = input_already_saved(db, &conversation_id, &task.id).await?;
                 if voice_call {
-                    TurnKind::VoiceCall((!saved).then_some(text))
+                    TurnKind::VoiceCall {
+                        text: (!saved).then_some(text),
+                        id: voice_call_id,
+                    }
                 } else if saved {
                     TurnKind::Reply
                 } else {
@@ -222,7 +228,7 @@ impl TaskExecutor for ChatTaskExecutor {
                 .and_then(|c| c.meta.as_ref())
                 .and_then(|m| m.get("chatMuted").and_then(|v| v.as_bool()))
                 .unwrap_or(false);
-            if muted || seen_only {
+            if muted || seen_only || assistant.meta.as_ref().and_then(|m| m.pointer("/info/voiceCall")).and_then(|v| v.as_bool()) == Some(true) {
                 // 알림 없음
             } else {
                 let avatar = match conv.as_ref() {
@@ -410,12 +416,14 @@ mod tests {
                 attachments: vec!["a.png".into()],
                 ghost: false,
                 voice_call: true,
+                voice_call_id: Some("call-1".into()),
             },
             ChatJob::Send {
                 text: "대필한 글".into(),
                 attachments: vec![],
                 ghost: true,
                 voice_call: false,
+                voice_call_id: None,
             },
             ChatJob::Continue,
             ChatJob::Regenerate {

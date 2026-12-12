@@ -281,11 +281,11 @@ export class ChatSession {
 
 	/** 보내기. 빈 입력(첨부도 없음)이면 사용자 메시지 없이 새 AI 메시지 (이어 쓰기는 continueLast, 5-E-26).
 	 * attachments: 디스크에 저장된 이미지 경로 */
-	async send(text: string, attachments: string[] = [], previews: string[] = [], ghost = false, mode: "chat" | "phone" | "call" = "chat", onSpoken?: (text: string) => void) {
+	async send(text: string, attachments: string[] = [], previews: string[] = [], ghost = false, mode: "chat" | "phone" | { callId: string } = "chat", onSpoken?: (text: string) => void) {
 		if (this.busy) return;
-		this.live = { kind: "send", voiceCall: mode === "call", text: "", userText: text.trim() || undefined, userImages: previews.length ? previews : undefined };
+		this.live = { kind: "send", voiceCall: typeof mode === "object", text: "", userText: text.trim() || undefined, userImages: previews.length ? previews : undefined };
 		try {
-			const turn = await call(commands.chatSend(this.convId, text, attachments, ghost, mode === "call", this.channel()), src);
+			const turn = await call(commands.chatSend(this.convId, text, attachments, ghost, typeof mode === "object" ? mode.callId : null, this.channel()), src);
 			await this.drain();
 			if (turn.user) this.messages.push(turn.user);
 			if (turn.assistant) {

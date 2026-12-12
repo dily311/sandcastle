@@ -4,6 +4,7 @@
 //   대화 meta.phone = { owner: {kind, id}, contact: {kind, id} }
 import { get } from "svelte/store";
 import { parseTransfer } from "./extras";
+import { callMeta } from "./callHistory";
 import { arrivedAt, isHiddenReply } from "./life";
 import { _ } from "svelte-i18n";
 import { lastAt } from "$features/character/library.svelte";
@@ -430,12 +431,13 @@ class PhoneState {
 			return;
 		}
 		const read = this.prefs.lastRead[convId] ?? 0;
-		const lastLine = bubbles(last.content).at(-1);
+		const isCall = !!callMeta(last);
+		const lastLine = isCall ? undefined : bubbles(last.content).at(-1);
 		this.previews[convId] = {
-			text: lastLine ? (lastLine.kind === "image" ? get(_)("phoneStore.photoPreview") : lastLine.kind === "transfer" ? get(_)("phoneUi.transferPreview") : lastLine.kind === "sticker" ? get(_)("phoneUi.stickerPreview") : lastLine.kind === "invite" ? get(_)("phoneUi.invitedLine", { values: { name: lastLine.text } }) : lastLine.text) : "",
+			text: isCall ? get(_)("phoneCall.ended") : lastLine ? (lastLine.kind === "image" ? get(_)("phoneStore.photoPreview") : lastLine.kind === "transfer" ? get(_)("phoneUi.transferPreview") : lastLine.kind === "sticker" ? get(_)("phoneUi.stickerPreview") : lastLine.kind === "invite" ? get(_)("phoneUi.invitedLine", { values: { name: lastLine.text } }) : lastLine.text) : "",
 			at: arrivedAt(last),
 			role: last.role,
-			unread: msgs.filter((m) => m.role === "assistant" && arrivedAt(m) > read).reduce((n, m) => n + Math.max(1, bubbles(m.content).length), 0),
+			unread: msgs.filter((m) => m.role === "assistant" && !callMeta(m) && arrivedAt(m) > read).reduce((n, m) => n + Math.max(1, bubbles(m.content).length), 0),
 		};
 	}
 	markRead(convId: string) {
