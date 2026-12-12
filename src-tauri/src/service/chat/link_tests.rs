@@ -127,6 +127,14 @@ async fn host_gets_text_from_every_room_phone() {
     );
 }
 
+fn phone_stamp(seq: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(1_800_000_000_000 + seq * 60_000)
+        .unwrap()
+        .with_timezone(&chrono::Local)
+        .format("[%Y-%m-%d %H:%M]")
+        .to_string()
+}
+
 async fn say(pool: &SqlitePool, conv_id: &str, seq: i64, role: &str, content: &str, meta: Option<serde_json::Value>) {
     conv::insert_message_at(
         pool,
@@ -159,7 +167,13 @@ async fn block_carries_recent_messages_both_ways() {
     let to_chat = blk(&pool, &get(&pool, &chat).await, 10, 10_000, false).await.unwrap();
     assert_eq!(to_chat.from, "phone");
     assert!(to_chat.text.starts_with("[Linked phone chat"), "{}", to_chat.text);
-    assert!(to_chat.text.contains("user: 내일 몇 시?\nT: 내일 7시 역 앞"), "{}", to_chat.text);
+    assert!(
+        to_chat
+            .text
+            .contains(&format!("{} user: 내일 몇 시?\n{} T: 내일 7시 역 앞", phone_stamp(1), phone_stamp(2))),
+        "{}",
+        to_chat.text
+    );
     assert!(!to_chat.text.contains("안 보이는 메모"));
 
     let to_phone = blk(&pool, &get(&pool, &phone).await, 10, 10_000, false).await.unwrap();
@@ -179,7 +193,10 @@ async fn block_keeps_the_newest_within_count_and_budget() {
     let c = get(&pool, &chat).await;
 
     let two = blk(&pool, &c, 2, 10_000, false).await.unwrap().text;
-    assert!(two.contains("메시지 4\nT: 메시지 5") && !two.contains("메시지 3"), "{two}");
+    assert!(
+        two.contains(&format!("메시지 4\n{} T: 메시지 5", phone_stamp(5))) && !two.contains("메시지 3"),
+        "{two}"
+    );
 
     // 틀(머리말·마지막 시각 줄)이 먼저 예산을 쓴다
     let header = crate::service::prompt::token::count_tokens(&app_prompts::fill_lines(
@@ -193,7 +210,7 @@ async fn block_keeps_the_newest_within_count_and_budget() {
             ("{{link_clock}}", ""),
         ],
     ));
-    let line = crate::service::prompt::token::count_tokens("T: 메시지 5");
+    let line = crate::service::prompt::token::count_tokens(&format!("{} T: 메시지 5", phone_stamp(5)));
     let tight = blk(&pool, &c, 10, header + line, false).await.unwrap().text;
     assert!(tight.contains("메시지 5") && !tight.contains("메시지 4"), "{tight}");
     // 머리말도 안 들어가면 없음

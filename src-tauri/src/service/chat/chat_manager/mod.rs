@@ -654,6 +654,9 @@ impl ChatManager {
                     .system_rules
                     .extend(super::phone_room::invite_rule(db, &conv, &other.name, &preset_prompts).await);
             }
+        }
+        let stamp_times = is_phone_conv && super::phone_times::enabled();
+        if is_phone_conv {
             // 지금 폰 시각 (매 분 바뀜 → 대화 뒤 꼬리). 미리 쓰는 선톡은 위에서 보일 시각으로 옮겨 둠
             let clock = context
                 .phone_clock
@@ -661,8 +664,8 @@ impl ChatManager {
                 .unwrap_or_else(crate::service::prompt::prompt_manager::current_phone_datetime);
             context.dynamic_rules.push(super::phone_extras::clock_rule(&clock, &other.name, &me.name));
             // 메신저 보낸 시각 (M61): 기록마다 [HH:MM], 날짜가 바뀌면 날짜 줄 (폰 시계를 고정하면 없음)
-            if let Some(rule) = super::phone_times::stamp_history(db, &mut context.history, &preset_prompts).await {
-                context.system_rules.push(rule);
+            if stamp_times {
+                context.system_rules.push(crate::service::app_prompts::phone_message_times(&preset_prompts));
             }
         }
         // 시간·일과·상태에 따라 매 턴/매 분 변하는 규칙은 프롬프트 앞부분 캐시를 깨지 않도록 dynamic_rules(대화 뒤 꼬리)에 넣는다
@@ -697,10 +700,11 @@ impl ChatManager {
         }
 
         // 이번에 보낼 사용자 입력: 새로 쓴 것, 또는 (다시 생성일 때) 기록의 마지막 사용자 메시지
+        let mut input_id = user_msg.as_ref().map(|m| m.id.clone());
         let (input, already_stored, generation_type) = match (&kind, &target) {
             (TurnKind::Send(text, images, _), _) => {
                 // 위에서 이미 DB에 저장했으면 history 끝에 들어있으므로 중복 방지를 위해 꺼낸다
-                if user_msg.is_some() && context.history.last().is_some_and(|h| h.role == "user") {
+                if input_id.is_some() && context.history.last().is_some_and(|h| h.role == "user" && h.message_id == input_id) {
                     context.history.pop();
                 }
                 let t = user_msg
@@ -729,6 +733,7 @@ impl ChatManager {
                 let input = match context.history.last() {
                     Some(h) if h.role == "user" => match context.history.pop() {
                         Some(h) => {
+                            input_id = h.message_id;
                             context.user_images = h.images;
                             h.content
                         }
@@ -741,6 +746,7 @@ impl ChatManager {
             (TurnKind::Reply | TurnKind::DelayedReply, _) => match context.history.last() {
                 Some(h) if h.role == "user" => {
                     let h = context.history.pop().expect("방금 확인한 마지막 기록");
+                    input_id = h.message_id;
                     context.user_images = h.images;
                     (h.content, true, GenerationType::Normal)
                 }
@@ -1013,7 +1019,11 @@ impl ChatManager {
         }
 
         // 새 입력은 위에서 이미 저장됨 — 프롬프트용 정규식만 적용한다
-        let prompt_input = apply_prompt_regex(&regex, &mut context, &input, &[RegexTarget::Prompt]);
+        let mut prompt_input = apply_prompt_regex(&regex, &mut context, &input, &[RegexTarget::Prompt]);
+        if stamp_times {
+            let current = input_id.as_deref().map(|id| (&mut prompt_input, Some(id)));
+            super::phone_times::stamp_history(db, &mut context.history, current).await;
+        }
 
         // 응답 받기 (조각을 모아 두면 취소돼도 받은 데까지 저장할 수 있다)
         let gen_started = now_ms();
@@ -1130,14 +1140,9 @@ impl ChatManager {
         } else {
             (content, vec![])
         };
+        let content = if stamp_times { super::phone_times::strip_echo(&content) } else { content };
         // 송금 받기·돌려주기 태그 (5-K-2): 폰 대화에서만
         let (content, transfer_action) = if phone_mode {
-            // 기록의 시각 머리를 AI가 따라 썼으면 뗀다 (M61)
-            let content = if super::phone_times::enabled() {
-                super::phone_times::strip_echo(&content)
-            } else {
-                content
-            };
             super::phone_extras::take_tags(&content)
         } else {
             (content, super::phone_extras::TransferAction::None)

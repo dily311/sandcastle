@@ -216,6 +216,7 @@ pub async fn block_for(
     let now = chrono::Utc::now().timestamp_millis();
     let mut lines = vec![];
     let mut last_at = None;
+    let timed = is_phone(other) && super::phone_times::enabled();
     for m in msgs.iter().rev() {
         if is_hidden(m.meta.as_ref())
             || super::phone_life::pending_delivery(m.meta.as_ref(), now)
@@ -238,12 +239,24 @@ pub async fn block_for(
             };
             format!("{who}: {}", super::illust::strip(&m.content).trim())
         };
+        // 예산 때문에 앞부분이 잘려도 연결된 폰 기록의 날짜와 실제 도착 시각을 알 수 있게 한다.
+        let at = m
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.pointer("/info/deliverAt"))
+            .and_then(serde_json::Value::as_i64)
+            .filter(|at| *at > 0)
+            .unwrap_or(m.created_at);
+        let line = match chrono::DateTime::from_timestamp_millis(at).filter(|_| timed) {
+            Some(t) => format!("{} {line}", t.with_timezone(&chrono::Local).format("[%Y-%m-%d %H:%M]")),
+            None => line,
+        };
         let t = count_tokens(&line);
         if used + t > budget {
             break;
         }
         used += t;
-        last_at.get_or_insert(m.created_at);
+        last_at.get_or_insert(at);
         lines.push(line);
     }
     if last_at.is_none() && summary.is_empty() && clock.is_empty() {

@@ -921,6 +921,8 @@ async fn compute_context(
     }
 
     let preset_prompts = crate::service::app_prompts::PresetPrompts::load(db, preset_id.as_deref().unwrap_or_default()).await;
+    let stamp_times =
+        app.is_some() && matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) && super::super::phone_times::enabled();
     if let Some(a) = app {
         apply_preview_turn_rules(a, db, &conv, &me, &other, &mut context).await;
         if matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {
@@ -933,11 +935,8 @@ async fn compute_context(
                     .extend(super::super::phone_room::invite_rule(db, &conv, &other.name, &preset_prompts).await);
             }
         }
-        // 메신저 보낸 시각 (M61): 보내기와 같게
-        if matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone) {
-            if let Some(rule) = super::super::phone_times::stamp_history(db, &mut context.history, &preset_prompts).await {
-                context.system_rules.push(rule);
-            }
+        if stamp_times {
+            context.system_rules.push(crate::service::app_prompts::phone_message_times(&preset_prompts));
         }
         // AI 메모 규칙 (M49): 보내기와 같게
         if crate::service::memory::ai_notes::enabled(a, &conv) {
@@ -986,6 +985,11 @@ async fn compute_context(
     )
     .await?;
     let _ = apply_prompt_regex(&regex, &mut context, "", &[RegexTarget::Prompt]);
+    let mut draft = draft.to_string();
+    if stamp_times {
+        let current = (!draft.trim().is_empty()).then_some((&mut draft, None));
+        super::super::phone_times::stamp_history(db, &mut context.history, current).await;
+    }
 
     let raw_chat_count = context
         .history
@@ -1001,7 +1005,7 @@ async fn compute_context(
         match PromptManager.build(
             PromptRequest {
                 context,
-                user_message: draft.to_string(),
+                user_message: draft,
                 preset_id: preset_id.clone(),
                 context_limit: DEFAULT_CONTEXT_LIMIT,
                 world_info_ratio: DEFAULT_WORLD_INFO_RATIO,
