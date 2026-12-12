@@ -39,6 +39,7 @@
 	import type { PromptMessage_Serialize } from "$ipc/bindings";
 	import ChatPanel from "./ChatPanel.svelte";
 	import ConvSidebar from "./ConvSidebar.svelte";
+	import ParticleLayer from "$shared/particles/ParticleLayer.svelte";
 	import TextCardDialog from "./TextCardDialog.svelte";
 	import SentPromptDialog from "./SentPromptDialog.svelte";
 	import SelectionMenu, { type CardInput } from "./SelectionMenu.svelte";
@@ -641,6 +642,7 @@
 	{/if}
 
 	<section class="reader" bind:this={readerEl}>
+		{#if plugins.on("particles")}<ParticleLayer characterId={conv?.characterId} />{/if}
 		{#if selecting}
 			<div class="selbar" role="toolbar" aria-label={$_("chatView.selectToolbarAria")}>
 				<b>{$_("chatView.selectedCount", { values: { count: picked.size } })}</b>
@@ -951,6 +953,8 @@
 	.scroll {
 		flex: 1;
 		overflow: auto;
+		position: relative; /* 맨 뒤 파티클 층 위에 놓음 */
+		z-index: 1;
 	}
 	.center {
 		display: grid;
@@ -1157,6 +1161,8 @@
 		padding: var(--space-2) 0;
 	}
 	.composer {
+		position: relative; /* 맨 뒤 파티클 층 위에 놓음 */
+		z-index: 1;
 		display: flex;
 		flex-direction: column;
 		max-width: var(--page-narrow);

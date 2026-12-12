@@ -36,6 +36,7 @@ const db = {
 		typing: { style: "blink", text: "", image: null },
 		worldInfo: { scanDepth: 2, maxRecursionDepth: 0 },
 		cardFrames: [],
+		particles: { default: { kind: "off", intensity: "normal" }, byCharacter: {} },
 		home: { startOnHome: false, greeting: "", blocks: ["continue", "quick", "favorites", "games"], css: "" },
 	} satisfies AppSetting_Serialize as AppSetting_Serialize,
 	themeSetting: {
@@ -138,6 +139,7 @@ const base: Record<string, Handler> = {
 				["imagegen", "이미지 생성", "직접 그림 만들기 및 응답 뒤 자동 생성", false, false],
 				["status", "상태창·변수", "대화의 변수를 보고 고치고, 메시지마다 뜨는 상태창을 한 곳에 모아 보여줌", true, false],
 				["cardframe", "카드 프레임", "텍스트 카드의 사용자 프레임 관리", true, false],
+				["particles", "파티클 연출", "채팅 화면 맨 뒤에 비·눈·벚꽃잎·낙엽·반딧불·별똥별을 흩날림", false, false],
 				["schedule", "스케줄", "캐릭터마다 한 주 일과(지금 하는 일·바쁨). AI로 만들고, 켜 두면 선톡·답장 빠르기가 바쁨을 따름", false, false],
 				["sync", "동기화", "다른 기기와 파일로 주고받아 합치기. API 키는 넘어가지 않음", false, false],
 				["lint", "메시지 linter", "AI 응답 검사·고침 및 자동 재생성(유료 옵션)", false, false],

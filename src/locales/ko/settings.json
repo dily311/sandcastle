@@ -1972,6 +1972,32 @@
 			"promptStateHeaderDesc": "줄거리 아래 '지금 상태'(장소·물건) 블록 머리말.",
 			"promptStoryHeaderDesc": "프롬프트에 넣는 줄거리 블록의 머리말."
 		},
+		"particles": {
+			"group": "파티클 연출",
+			"help": "채팅 화면 맨 뒤에 비·눈·벚꽃잎 같은 꾸밈을 흩날려요. 글자는 가리지 않아요. 계절 자동은 오늘 날짜만 보고 골라요. 운영체제의 움직임 줄이기가 켜져 있으면 나오지 않아요.",
+			"default": "기본 (모든 캐릭터)",
+			"kindAria": "파티클 종류",
+			"intensityAria": "파티클 세기",
+			"removeAria": "{name}의 파티클 설정 지우기",
+			"addCharacter": "캐릭터별로 따로 고르기",
+			"addCharacterDesc": "고른 캐릭터와의 대화에서는 기본값 대신 이 값을 써요.",
+			"pickCharacter": "캐릭터 고르기",
+			"kind": {
+				"off": "끔",
+				"season": "계절에 맞춰",
+				"rain": "비",
+				"snow": "눈",
+				"petals": "벚꽃잎",
+				"leaves": "낙엽",
+				"fireflies": "반딧불",
+				"meteors": "별똥별"
+			},
+			"intensity": {
+				"light": "옅게",
+				"normal": "보통",
+				"heavy": "많이"
+			}
+		},
 		"cardFrames": {
 			"group": "카드 프레임",
 			"help": "텍스트 이미지 카드의 틀을 HTML·CSS로 직접 만들어요. 카드 창의 디자인 목록에서 고를 수 있어요.",
@@ -2079,6 +2105,10 @@
 			"cardframe": {
 				"name": "카드 프레임",
 				"desc": "텍스트 이미지 카드의 틀을 HTML·CSS로 직접 만들기. 설정 → 대화에서 추가·편집·삭제"
+			},
+			"particles": {
+				"name": "파티클 연출",
+				"desc": "채팅 화면 맨 뒤에 비·눈·벚꽃잎·낙엽·반딧불·별똥별을 흩날려요. 설정 → 대화에서 캐릭터별로 고르기"
 			}
 		}
 	}
