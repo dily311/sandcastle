@@ -21,6 +21,7 @@
 	import SidePanel from "$app/SidePanel.svelte";
 	import { layout } from "$app/layout.svelte";
 	import { currentStatusBlocks } from "$features/status/current";
+	import { statusStart } from "$features/status/pin";
 	import StatusStickers from "$features/status/StatusStickers.svelte";
 	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
 	import { drops, extOf, isImage, storeFile } from "$app/drop.svelte";
@@ -133,7 +134,7 @@
 		// 정규식은 대화 → 캐릭터 기본 → 앱 설정 프리셋에 딸리기도 해서, 셋 중 무엇이 바뀌어도 다시 만든다
 		const key = `${conv?.personaId}:${conv?.promptPresetId}:${character?.defaultPromptPresetId}:${appSetting.value?.selectedPreset}:${regexVersion.n}`;
 		// 상태창은 화면 밖의 이전 메시지에서도 찾는다. 나머지는 그릴 범위만 변환.
-		if (!s.busy) void s.refreshDisplay(key, statusBlockOn ? 0 : start);
+		if (!s.busy) void s.refreshDisplay(key, statusBlockOn && selectedPinKeys.size ? Math.min(start, statusStart(s.messages)) : start);
 	});
 
 	// 오른쪽 패널 탭은 타이틀바에 그려진다

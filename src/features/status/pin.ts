@@ -17,6 +17,18 @@ const LOOKBACK = 60;
 
 type Msg = { id: string; role: string; content: string };
 
+/** 표시 정규식도 실제 상태창 검색 범위까지만 요청한다. */
+export function statusStart(messages: readonly { role: string }[]): number {
+	let remaining = LOOKBACK;
+	let first = messages.length;
+	for (let i = messages.length - 1; i >= 0; i--) {
+		if (messages[i].role !== "assistant") continue;
+		first = i;
+		if (--remaining === 0) break;
+	}
+	return first;
+}
+
 /** 블록의 출처 (표시 값). 예: `status`, `status:r12` */
 export function pinKey(b: Extract<Block, { kind: "html" }>): string {
 	return b.pin ?? /\bdata-sc-pin\s*=\s*["']?(status(?::[^"'\s>]*)?)/i.exec(b.code)?.[1] ?? "status";
@@ -34,6 +46,7 @@ export function latestStatusBlocks(
 	safeHtml: boolean,
 	allowedKeys?: ReadonlySet<string>,
 ): Extract<Block, { kind: "html" }>[] {
+	if (allowedKeys?.size === 0) return [];
 	const found = new Map<string, Extract<Block, { kind: "html" }>[]>();
 	for (let i = messages.length - 1, n = 0; i >= 0 && n < LOOKBACK; i--) {
 		const m = messages[i];
