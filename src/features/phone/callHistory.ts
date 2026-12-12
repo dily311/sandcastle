@@ -1,12 +1,16 @@
 import type { Message } from "$features/character/session.svelte";
 
+export type Caller = "user" | "character";
+
 type CallMeta = { voiceCall?: boolean; voiceCallId?: string };
 export interface CallTimes {
+	caller?: Caller;
 	startedAt: number;
 	endedAt: number;
 }
 export interface CallRecord extends CallTimes {
 	id: string;
+	caller: Caller;
 	messages: Message[];
 }
 
@@ -37,7 +41,12 @@ export function callRecords(messages: readonly Message[], times: Record<string, 
 		const id = meta.voiceCallId || (legacy ??= "legacy-" + m.id);
 		let record = records.get(id);
 		if (!record) {
-			record = { id, messages: [], startedAt: times[id]?.startedAt ?? m.createdAt, endedAt: m.createdAt };
+			record = {
+				id, messages: [],
+				caller: times[id]?.caller ?? (m.role === "user" ? "user" : "character"),
+				startedAt: times[id]?.startedAt ?? m.createdAt,
+				endedAt: m.createdAt,
+			};
 			records.set(id, record);
 		}
 		record.messages.push(m);

@@ -18,6 +18,7 @@
 		<div class="summary">
 			<PhoneOff size={22} />
 			<h2>{name}</h2>
+			<span>{record.caller === "user" ? $_("phoneCall.outgoing") : $_("phoneCall.incoming")}</span>
 			<span>{day(record.startedAt)} · {callTime(record.startedAt)} – {day(record.endedAt) === day(record.startedAt) ? "" : day(record.endedAt)} {callTime(record.endedAt)}</span>
 			<span>{$_("phoneCall.duration")} {callDuration(seconds)}</span>
 		</div>

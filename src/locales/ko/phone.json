@@ -11,6 +11,8 @@
 	"phoneCall": {
 		"title": "음성 통화",
 		"end": "통화 종료",
+		"outgoing": "발신 통화",
+		"incoming": "수신 통화",
 		"ended": "통화종료",
 		"history": "통화 기록",
 		"duration": "통화 시간",

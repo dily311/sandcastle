@@ -63,7 +63,7 @@
 		hush();
 		if (pending && session.busy) session.cancel();
 		if (sent) {
-			const times = { startedAt: started, endedAt: Date.now() };
+			const times = { caller: "user", startedAt: started, endedAt: Date.now() };
 			void library.patchMeta(session.convId, { phoneCalls: { [callId]: times } }).catch(() => {});
 		}
 	}

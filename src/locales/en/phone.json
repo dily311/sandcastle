@@ -11,6 +11,8 @@
 	"phoneCall": {
 		"title": "Voice call",
 		"end": "End call",
+		"outgoing": "Outgoing call",
+		"incoming": "Incoming call",
 		"ended": "Call ended",
 		"history": "Call transcript",
 		"duration": "Duration",

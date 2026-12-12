@@ -3,8 +3,8 @@
 	import { Gift } from "@lucide/svelte";
 	import PhoneCall from "./PhoneCall.svelte";
 	import CallTranscript from "./CallTranscript.svelte";
-	import { callMeta, callRecords, callTime, type CallRecord, type CallTimes } from "./callHistory";
-	import { Phone, PhoneOff } from "@lucide/svelte";
+	import { callMeta, callRecords, callDuration, type CallRecord, type CallTimes } from "./callHistory";
+	import { Phone, PhoneIncoming, PhoneOutgoing } from "@lucide/svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
 	import { remoteTyping } from "./typing.svelte";
@@ -909,9 +909,21 @@
 				<div class="date">{r.date}</div>
 			{:else if r.record}
 				{@const record = r.record}
-				<button class="call-entry" disabled={capturing} onclick={() => { historyScroll = scroller?.scrollTop ?? 0; transcript = record; }}>
-					<PhoneOff size={15} /> {callTime(record.endedAt)} {$_("phoneCall.ended")}
-				</button>
+				{@const mine = record.caller === "user"}
+				<div class="sc-bubble-group" class:me={mine} class:them={!mine} class:sc-bubble-me={mine} class:sc-bubble-them={!mine}>
+					{#if !mine}<Avatar name={ch?.name ?? conv.title} src={fileSrc(ch?.avatar)} size={36} />{/if}
+					<div class:stack={!mine}>
+						{#if !mine}<span class="name sc-bubble-name">{ch?.name ?? conv.title}</span>{/if}
+						<div class="line">
+							{#if mine}<span class="t">{r.time}</span>{/if}
+							<button class="b sc-bubble call-entry" disabled={capturing} title={mine ? $_("phoneCall.outgoing") : $_("phoneCall.incoming")} onclick={() => { historyScroll = scroller?.scrollTop ?? 0; transcript = record; }}>
+								{#if mine}<PhoneOutgoing size={16} />{:else}<PhoneIncoming size={16} />{/if}
+								{$_("phoneCall.ended")} · {callDuration(Math.max(0, Math.floor((record.endedAt - record.startedAt) / 1000)))}
+							</button>
+							{#if !mine}<span class="t">{r.time}</span>{/if}
+						</div>
+					</div>
+				</div>
 			{:else if r.mine}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 				<div id={r.msg ? `msg-${r.msg.id}` : undefined} class="me sc-bubble-group sc-bubble-me" class:cont={r.cont} role="group" onclick={(e) => tapBubble(e, r)} oncontextmenu={(e) => bubbleMenu(e, r)}>
@@ -1264,22 +1276,13 @@
 		height: 11px;
 	}
 	.call-entry {
-		align-self: center;
-		display: flex;
+		display: inline-flex;
 		align-items: center;
 		gap: 7px;
-		margin: 10px auto;
-		padding: 9px 15px;
-		font-size: .88rem;
 		font-variant-numeric: tabular-nums;
-		background: var(--surface);
-		border: 1px solid var(--border);
-		border-radius: 999px;
-		color: var(--text);
 		cursor: pointer;
 	}
-	.call-entry:hover { background: var(--surface-2); }
-	.shooting .call-entry { display: none; }
+	.call-entry:hover { filter: brightness(.95); }
 	.room {
 		position: relative;
 		flex: 1;

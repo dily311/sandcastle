@@ -29,3 +29,11 @@ it("시각은 현지 24시간제, 경과 시간은 분과 초로 표시한다", 
 	expect(callTime(new Date(2026, 11, 13, 0, 3).getTime())).toBe("00:03");
 	expect(callDuration(61)).toBe("01:01");
 });
+
+it("마지막 발화가 아닌 저장한 발신자와 첫 발화로 통화 방향을 정한다", () => {
+	const calls = [line("1", "a"), line("2", "a", true), line("3", "b", true), line("4", "b")];
+	const records = callRecords(calls);
+	expect(records.get("2")?.caller).toBe("user");
+	expect(records.get("4")?.caller).toBe("character");
+	expect(callRecords(calls, { a: { caller: "character", startedAt: 100, endedAt: 3000 } }).get("2")?.caller).toBe("character");
+});
