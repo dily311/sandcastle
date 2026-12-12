@@ -59,6 +59,11 @@ pub enum ChatJob {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         auto: Option<AutoCtx>,
     },
+    /// A user explicitly moved from the room's messenger to the normal conversation.
+    Meet {
+        from: String,
+        operation_id: String,
+    },
     Peek,
     /// 마지막 AI 메시지에 이어 쓰기 (5-E-26)
     Continue,
@@ -166,6 +171,7 @@ impl TaskExecutor for ChatTaskExecutor {
                 });
             }
             ChatJob::Regenerate { swipe, extra, auto } => TurnKind::Regenerate { swipe, extra, auto },
+            ChatJob::Meet { from, operation_id } => TurnKind::Meet { from, operation_id },
             ChatJob::Continue => TurnKind::Continue,
             ChatJob::Proactive { deliver_at } => TurnKind::Proactive { deliver_at },
             ChatJob::DelayedReply => TurnKind::DelayedReply,
@@ -339,7 +345,10 @@ pub async fn run(app: &AppHandle, conversation_id: &str, job: ChatJob, channel: 
     preempt_auto_or_busy(app, conversation_id).await?;
 
     // 사용자가 직접 보내기/이어쓰기/다시 생성을 하면 기존 지연 답장 예약은 취소한다
-    if matches!(job, ChatJob::Send { .. } | ChatJob::Continue | ChatJob::Regenerate { .. }) {
+    if matches!(
+        job,
+        ChatJob::Send { .. } | ChatJob::Meet { .. } | ChatJob::Continue | ChatJob::Regenerate { .. }
+    ) {
         super::delayed_reply::cancel(&app.state::<AppState>().db, conversation_id).await;
     }
     // 사용자가 그 대화에 보내면 미리 써 둔 선톡은 맞지 않게 되므로 지운다 (5-A-6-5)
@@ -355,6 +364,7 @@ pub async fn run(app: &AppHandle, conversation_id: &str, job: ChatJob, channel: 
     let label = match &job {
         ChatJob::Send { voice_call: true, .. } => "전화 통화",
         ChatJob::Send { .. } => "응답 생성",
+        ChatJob::Meet { .. } => "대화 전환",
         ChatJob::Continue => "이어 쓰기",
         ChatJob::Regenerate { extra: Some(_), .. } => "지시와 함께 다시 생성",
         ChatJob::Regenerate { swipe: true, .. } => "다른 응답",
@@ -446,6 +456,10 @@ mod tests {
                     max: 3,
                     rules: vec!["banned".into()],
                 }),
+            },
+            ChatJob::Meet {
+                from: "phone".into(),
+                operation_id: "operation".into(),
             },
             ChatJob::Peek,
             ChatJob::Proactive { deliver_at: None },

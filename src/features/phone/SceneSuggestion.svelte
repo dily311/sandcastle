@@ -12,11 +12,8 @@
 		if (!offer || session.busy || session.loading || session.convId !== conv.id) return;
 		const to = library.conversation(offer.conversationId);
 		if (!to) return;
-		if (offer.action === "text") {
-			if (conv.mode !== "chat" || to.mode !== "phone" || to.hostConversationId !== conv.id) return;
-		} else if (offer.action === "meet" || offer.action === "back") {
-			if (conv.mode !== "phone" || to.mode !== "chat" || conv.hostConversationId !== to.id) return;
-		} else return;
+		if (offer.action !== "meet" && offer.action !== "back") return;
+		if (conv.mode !== "phone" || to.mode !== "chat" || conv.hostConversationId !== to.id) return;
 		return { ...offer, to };
 	});
 

@@ -856,9 +856,8 @@
 		route = null;
 		if (conv.hostConversationId) void routeStatus(conv.id, null);
 	});
-	async function switchScene(meet: boolean) {
-		if (!hostConv) return;
-		if (await changeScene(meet ? conv : hostConv, meet ? hostConv : conv)) session.dismissSceneOffer();
+	async function meetInPerson() {
+		if (hostConv && await changeScene(conv, hostConv)) session.dismissSceneOffer();
 	}
 	function proactiveMenu(): MenuItem[] {
 		if (!phoneOptions.proactive || group || !ch || (ch.kind !== "character" && ch.kind !== "cast")) return [];
@@ -888,9 +887,8 @@
 				{
 					label: $_("sceneSwitch.menu"), icon: ArrowRightLeft, visible: !!hostConv,
 					children: [
-						{ label: $_("sceneSwitch.meet"), onselect: () => switchScene(true) },
+						{ label: $_("sceneSwitch.meet"), disabled: session.busy, onselect: meetInPerson },
 						{ label: $_("sceneSwitch.back"), onselect: goToHost },
-						{ label: $_("sceneSwitch.text"), onselect: () => switchScene(false) },
 					],
 				},
 				{ label: $_("storyTimeline.private"), visible: !!hostConv, checked: !!(conv.meta as { memoryPrivate?: boolean } | null)?.memoryPrivate,

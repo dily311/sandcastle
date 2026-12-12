@@ -22,7 +22,7 @@ export interface Swipe {
 	updatedAt?: number;
 }
 interface SceneOffer {
-	action: "meet" | "text" | "back";
+	action: "meet" | "back";
 	conversationId: string;
 }
 export interface MessageMeta {
@@ -322,6 +322,28 @@ export class ChatSession {
 			this.stopReveal();
 			this.live = null;
 			void library.refresh(this.convId);
+		}
+	}
+
+	/** 연결된 폰에서 만나서 이어가기 (M127): 전환을 기록하고 이 대화의 다음 장면을 AI가 쓴다. 같은 요청 키로 다시 부르면 첫 결과를 돌려준다 */
+	async meet(from: string) {
+		if (this.busy) return;
+		this.live = { kind: "send", text: "" };
+		try {
+			const turn = await operation(["meet", from, this.convId], key =>
+				call(commands.timelineTransition(from, this.convId, key, this.channel()), src));
+			await this.drain();
+			if (turn.assistant) {
+				this.replace(turn.assistant);
+				this.runAfterReply(turn.assistant);
+			}
+		} catch {
+			await this.load({ quiet: true }).catch(() => {});
+		} finally {
+			this.stopReveal();
+			this.live = null;
+			void library.refresh(this.convId);
+			void library.refresh(from);
 		}
 	}
 

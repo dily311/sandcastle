@@ -871,8 +871,13 @@ pub async fn open_chat_phone_conversation(
     let mut meta = meta;
     let persona = conversation::resolve_conv_persona(&state.db, &host.persona_id, &host.character_id).await;
     crate::service::chat::phone_extras::apply_room_defaults(&app, "persona", &persona, &mut meta);
-    Ok(conversation::create_conversation(
-        &state.db,
+    // An incoming story text may have opened the same room while loading defaults.
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    if let Some(id) = phone::find_hosted_phone_conversation(&mut *tx, &host_conversation_id, contact).await? {
+        return Ok(conversation::get_conversation(&mut *tx, &id).await?);
+    }
+    let room = conversation::create_conversation(
+        &mut *tx,
         ConversationInput {
             host_conversation_id: Some(host_conversation_id.clone()),
             title,
@@ -884,7 +889,9 @@ pub async fn open_chat_phone_conversation(
             images_enabled: Some(host.images_enabled),
         },
     )
-    .await?)
+    .await?;
+    tx.commit().await?;
+    Ok(room)
 }
 
 /// 대화방 폰 연락처의 선톡 스위치 (M52-1, 기본 꺼짐). 스위치는 그 폰 대화의 `meta.phone.proactive`.

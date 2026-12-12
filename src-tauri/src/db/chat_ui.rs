@@ -362,12 +362,18 @@ where
 }
 
 /// 새 메시지 저장 (seq는 알아서). 저장된 메시지를 돌려준다.
-pub async fn push_message(pool: &SqlitePool, mut input: MessageInput) -> Result<Message, Error> {
+pub async fn push_message(pool: &SqlitePool, input: MessageInput) -> Result<Message, Error> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    input.seq = next_seq(&mut *tx, &input.conversation_id).await?;
-    let msg = super::conversation::append_message(&mut *tx, input).await?;
-    super::conversation::touch_conversation(&mut *tx, &msg.conversation_id).await?;
+    let msg = push_message_in(&mut tx, input).await?;
     tx.commit().await?;
+    Ok(msg)
+}
+
+/// Share the caller's transaction when a single reply also writes a scene or a phone message.
+pub(crate) async fn push_message_in(db: &mut sqlx::SqliteConnection, mut input: MessageInput) -> Result<Message, Error> {
+    input.seq = next_seq(&mut *db, &input.conversation_id).await?;
+    let msg = super::conversation::append_message(&mut *db, input).await?;
+    super::conversation::touch_conversation(db, &msg.conversation_id).await?;
     Ok(msg)
 }
 

@@ -31,7 +31,7 @@ pub(crate) fn count_prompt_parts(p: &PromptMessage) -> (u32, u32, u32, crate::co
 }
 
 pub(super) struct EnrichedContext {
-    pub(super) scene_target: Option<String>,
+    pub(super) scene: Option<super::super::scene::Mode>,
     pub(super) images: Vec<CharacterImage>,
     pub(super) auto_image: bool,
     pub(super) summary_use: Option<crate::service::summary::SummaryUse>,
@@ -268,7 +268,6 @@ pub(super) async fn enrich_shared_context(
     Option<String>,
     std::collections::HashSet<String>,
     Vec<String>,
-    Option<String>,
 ) {
     // 대화별 메모·작가 노트 (오른쪽 패널)
     crate::service::chat::notes::apply(context, conv.meta.as_ref());
@@ -359,7 +358,6 @@ pub(super) async fn enrich_shared_context(
 
     // 폰 ↔ 대화 연결 (5-H-2, ADR-034, 폰 개편 2단계): 대화방 폰과 호스트 대화방 사이에서만 상대 대화를 읽는다. 새 AI 호출은 없다
     // 전역 폰은 이어진 대화가 없다 (prompt_for가 None)
-    let mut scene_target = None;
     if let Some(a) = app.filter(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::PHONE)) {
         let (recent, percent, ai_vars_setting, sns_link) = a
             .try_state::<SettingsState<crate::models::settings::PluginSetting>>()
@@ -397,7 +395,6 @@ pub(super) async fn enrich_shared_context(
                     from: b.from.into(),
                 });
                 context.phone_clock = p.clock;
-                scene_target = p.scene_target;
             }
             Ok(None) => {}
             Err(e) => eprintln!("[phone-link] 연결 글을 만들지 못함: {e}"),
@@ -417,7 +414,7 @@ pub(super) async fn enrich_shared_context(
     }
 
     push_phone_mode_prompt(conv, fallback, context);
-    (summary_use, memory_static_hash, memory_static_ids, note_texts, scene_target)
+    (summary_use, memory_static_hash, memory_static_ids, note_texts)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -435,7 +432,7 @@ pub(super) async fn enrich_context(
     notes_exclude: Option<&str>,
     context: &mut ChatContext,
 ) -> Result<EnrichedContext> {
-    let (summary_use, memory_static_hash, memory_static_ids, note_texts, scene_target) =
+    let (summary_use, memory_static_hash, memory_static_ids, note_texts) =
         enrich_shared_context(app, db, conv, fallback, preset_id, preset_prompts, var_defs, base_vars, notes_exclude, context).await;
 
     let images_on = conv.images_enabled && app.is_some_and(images_feature_on);
@@ -494,8 +491,13 @@ pub(super) async fn enrich_context(
         context.util_prompts.insert("vars".into(), rule);
     }
 
+    let scene = if app.is_some_and(|a| crate::sys::plugins::is_enabled(a, crate::sys::plugins::id::PHONE)) {
+        super::super::scene::Mode::for_room(db, conv).await
+    } else {
+        None
+    };
     Ok(EnrichedContext {
-        scene_target,
+        scene,
         images,
         auto_image,
         summary_use,
@@ -959,7 +961,7 @@ async fn compute_context(
     let base_vars = super::super::vars::current_vars(conv.meta.as_ref());
     let mut memory_summary = apply_memory_summary(app, db, &conv, preset_id.as_deref().unwrap_or_default(), &preset_prompts, &mut context).await;
     let EnrichedContext {
-        scene_target,
+        scene,
         summary_use,
         memory_static_hash,
         ..
@@ -979,8 +981,8 @@ async fn compute_context(
     )
     .await
     .map_err(|e| e.downcast::<AppError>().unwrap_or_else(|e| AppError::internal(e.to_string())))?;
-    if scene_target.is_some() {
-        context.dynamic_rules.push(super::super::scene::rule(conv.mode == "phone"));
+    if let Some(scene) = scene {
+        context.dynamic_rules.push(scene.rule(&preset_prompts));
     }
     push_memory_summary(&mut memory_summary, &mut context);
 

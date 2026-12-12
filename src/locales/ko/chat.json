@@ -434,6 +434,7 @@
 		}
 	},
 	"msgItem": {
+		"smsSent": "{name}의 문자가 폰에 도착",
 		"drawingToast": "장면을 그리는 중… (잠시 걸림)",
 		"copiedToast": "복사함",
 		"copyFailedToast": "복사 못 함",

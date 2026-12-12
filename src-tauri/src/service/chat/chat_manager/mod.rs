@@ -287,12 +287,19 @@ pub struct ChatManager;
 
 /// 한 차례의 종류
 pub enum TurnKind {
+    Meet {
+        from: String,
+        operation_id: String,
+    },
     /// 사용자 입력을 저장하고 응답을 만든다. 입력이 비었으면 저장 없이 이어서 응답 (이어쓰기)
     /// 두 번째 값은 붙인 이미지 경로 (글 없이 이미지만 보내도 됨)
     /// 세 번째 값: 대필을 거친 글이면 true (사용자 메시지 meta.ghost)
     Send(String, Vec<String>, bool),
     /// 실시간 통화. 재시도에서 이미 저장한 발화는 None이다.
-    VoiceCall { text: Option<String>, id: Option<String> },
+    VoiceCall {
+        text: Option<String>,
+        id: Option<String>,
+    },
     /// 마지막 AI 메시지를 다시 만든다. `swipe`면 스와이프로 쌓고, 아니면 스와이프를 버리고 바꾼다.
     /// `extra`: 이번 생성에만 붙이는 지시 ("지시와 함께 다시 생성")
     /// `auto`: 자동 재생성(3-B-4)이 낸 것이면 묶은 메시지·시도 횟수 — 그 메시지가 바뀌었으면 만들지 않고, 멈추면 받은 글을 버린다
@@ -309,7 +316,9 @@ pub enum TurnKind {
     Continue,
     /// 캐릭터가 먼저 말을 건다 (선톡, 5-A-7). 사용자 입력 없이 폰 생활감 규칙 대신 선톡 규칙으로 응답 하나.
     /// `deliver_at`: 미리 쓰는 선톡(5-A-6-3) — 그 시각의 폰 시계·일과로 쓰고 그때까지 숨긴다
-    Proactive { deliver_at: Option<i64> },
+    Proactive {
+        deliver_at: Option<i64>,
+    },
 }
 
 fn is_call_reply(m: &Message) -> bool {
@@ -451,10 +460,23 @@ impl ChatManager {
         // 이어 쓰기는 빈 보내기 + "이어 쓰기" 표시로 다룬다 (아래에서 이어 붙일 메시지를 찾는다)
         let voice_call = matches!(kind, TurnKind::VoiceCall { .. });
         let mut call_id = None;
+        let mut meeting = None;
         let (kind, continue_last) = match kind {
             TurnKind::VoiceCall { text, id } => {
                 call_id = id;
                 (text.map_or(TurnKind::Reply, |t| TurnKind::Send(t, vec![], false)), false)
+            }
+            TurnKind::Meet { from, operation_id } => {
+                crate::sys::plugins::require(app, crate::sys::plugins::id::PHONE)?;
+                if let Some(reply) = crate::service::timeline::meeting_reply(&mut *db.acquire().await?, &from, conversation_id, &operation_id).await? {
+                    return Ok(ChatTurn {
+                        user: None,
+                        assistant: Some(reply),
+                        delayed_until: None,
+                    });
+                }
+                meeting = Some((from, operation_id));
+                (TurnKind::Send(String::new(), vec![], false), false)
             }
             TurnKind::Continue => (TurnKind::Send(String::new(), vec![], false), true),
             k => (k, false),
@@ -614,9 +636,13 @@ impl ChatManager {
                     _ => return Err(AppError::validation("다시 만들 AI 메시지가 없음", None).into()),
                 }
             }
-            TurnKind::Send(..) | TurnKind::VoiceCall { .. } | TurnKind::Reply | TurnKind::DelayedReply | TurnKind::Continue | TurnKind::Proactive { .. } => {
-                None
-            }
+            TurnKind::Send(..)
+            | TurnKind::Meet { .. }
+            | TurnKind::VoiceCall { .. }
+            | TurnKind::Reply
+            | TurnKind::DelayedReply
+            | TurnKind::Continue
+            | TurnKind::Proactive { .. } => None,
         };
         // AI 변수 (5-F-4-4): 다시 만들면 그 메시지가 바꾼 몫을 먼저 되돌린 값이 기준 (프롬프트에도 그 값)
         let var_defs = ai_var_defs(app, db, &conv.character_id).await;
@@ -786,7 +812,7 @@ impl ChatManager {
         let recall_plan = recall_setup(app, db, &conv, &kind, &target, &context, &preset_id).await;
 
         let EnrichedContext {
-            scene_target,
+            scene,
             images,
             auto_image,
             summary_use,
@@ -809,9 +835,14 @@ impl ChatManager {
         )
         .await?;
         let summary_use = summary_use.and_then(|u| serde_json::to_value(&u).ok());
-        let scene_target = scene_target.filter(|_| !voice_call && !proactive);
-        if scene_target.is_some() {
-            context.dynamic_rules.push(super::scene::rule(phone_mode));
+        // A transition is a normal host turn with no synthetic user message. Do not
+        // immediately bounce back into the messenger or replay a previously delivered text.
+        let previous = target.as_ref().or(continue_of.as_ref()).and_then(|m| m.meta.as_ref());
+        let meeting_turn = meeting.is_some() || target.is_some() && previous.is_some_and(|m| m.pointer("/info/meeting").is_some());
+        let already_sent = previous.is_some_and(|m| m.get("phoneDeliveries").is_some());
+        let scene = scene.filter(|_| !voice_call && !proactive && !meeting_turn && !already_sent);
+        if let Some(mode) = &scene {
+            context.dynamic_rules.push(mode.rule(&preset_prompts));
         }
         context_preview::push_memory_summary(&mut memory_summary, &mut context);
         // 커뮤니티 플러그인의 프롬프트 블록 (6-D-5). prompt.modify 플러그인이 돌고 있을 때만 화면에 묻고, 늦으면 없이 보낸다
@@ -1054,6 +1085,10 @@ impl ChatManager {
             });
         }
 
+        if meeting_turn {
+            super::scene::apply_meeting(&mut context, &preset_prompts);
+        }
+
         // 새 입력은 위에서 이미 저장됨 — 프롬프트용 정규식만 적용한다
         let mut prompt_input = apply_prompt_regex(&regex, &mut context, &input, &[RegexTarget::Prompt]);
         if stamp_times {
@@ -1067,7 +1102,7 @@ impl ChatManager {
         let streaming = channel.is_some();
         // AI 메모 태그 (M49)는 받는 동안에도 보이지 않게. 최종 후처리와 같은 스캐너라 숨긴 것 = 뗄 것
         let mut note_filter = notes_on.then(crate::service::memory::note_scanner::NoteScanner::new);
-        let mut scene_filter = scene_target.as_ref().map(|_| super::scene::Filter::default());
+        let mut scene_filter = scene.as_ref().map(|m| super::scene::Filter::new(matches!(m, super::scene::Mode::Phone(_))));
         let outcome = {
             let mut sink = |delta: &str| {
                 received.push_str(delta);
@@ -1159,11 +1194,23 @@ impl ChatManager {
         } else {
             (raw, vec![])
         };
-        let (raw, scene_action) = if scene_target.is_some() {
-            super::scene::extract(raw, phone_mode)
+        let complete = !cancelled && !cancel.is_cancelled() && !is_truncated(finish_reason.as_deref());
+        let mut split = if scene.is_some() {
+            super::scene::split(&raw, phone_mode)
         } else {
-            (raw, None)
+            super::scene::Split {
+                story: raw,
+                ..Default::default()
+            }
         };
+        for text in &mut split.texts {
+            text.body = regex
+                .apply(&text.body, RegexPlacement::AiOutput, &[RegexTarget::Stored], Some(0))
+                .trim()
+                .to_owned();
+        }
+        split.texts.retain(|t| !t.body.is_empty());
+        let raw = split.story;
         let result = regex.apply(&raw, RegexPlacement::AiOutput, &[RegexTarget::Stored], Some(0));
         // <image> 그림 프롬프트는 본문에서 빼서 meta에 (자동 생성이 꺼져 있어도 태그는 지운다)
         let (result, auto_image_prompt) = take_image_tag(&result);
@@ -1289,10 +1336,13 @@ impl ChatManager {
         });
         let images_json = serde_json::to_value(&used_images).unwrap_or(Value::Array(vec![]));
         let mut info = info;
-        if let (Some(action), Some(destination)) = (scene_action, scene_target) {
-            if !cancelled && !hide_as_seen_only && !content.trim().is_empty() && !is_truncated(finish_reason.as_deref()) {
-                info["sceneSuggestion"] = json!({"action": action, "conversationId": destination});
+        if let Some(super::scene::Mode::Phone(destination)) = &scene {
+            if split.meet && complete && !hide_as_seen_only && !content.trim().is_empty() {
+                info["sceneSuggestion"] = json!({"action": "meet", "conversationId": destination});
             }
+        }
+        if meeting_turn {
+            info["meeting"] = json!(true);
         }
         if voice_call {
             info["voiceCall"] = json!(true);
@@ -1332,18 +1382,59 @@ impl ChatManager {
             }
         }
 
+        // Store the transition and both sides of a split reply atomically. Never hold
+        // this lock while generating text or invoking a provider.
+        let mut tx = db.begin_with("BEGIN IMMEDIATE").await.map_err(AppError::from)?;
+        if let Some((from, op)) = &meeting {
+            if let Some(reply) = crate::service::timeline::meeting_reply(&mut tx, from, conversation_id, op).await? {
+                return Ok(ChatTurn {
+                    user: None,
+                    assistant: Some(reply),
+                    delayed_until: None,
+                });
+            }
+            if content.trim().is_empty() {
+                return Err(AppError::validation("일반 대화에서 이어갈 응답이 비어 있습니다", None).into());
+            }
+            crate::service::timeline::transition_in(&mut tx, from, conversation_id, "").await?;
+        }
+        let mut content = content;
+        let mut deliveries = vec![];
+        if !split.texts.is_empty() {
+            if complete && rewrite_pending.is_none() && crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::PHONE) {
+                let mut defaults = None;
+                super::phone_extras::apply_room_defaults(app, "persona", &persona_id, &mut defaults);
+                deliveries = super::story_phone::address(&mut tx, &conv, &persona_id, defaults, &split.texts).await?;
+            }
+            if deliveries.is_empty() {
+                // Keep the generated words visible if the sender or the destination is uncertain.
+                for text in split.texts {
+                    if !content.is_empty() {
+                        content.push('\n');
+                    }
+                    if let Some(name) = text.from {
+                        content.push_str(&format!("[{name}] "));
+                    }
+                    content.push_str(&text.body);
+                }
+            } else if content.trim().is_empty() {
+                content = "📱".into();
+            }
+        }
         let mut assistant = match (&target, &continue_of) {
             (None, Some(old)) => {
                 let joined = join_continue(&old.content, &content);
                 let meta = continue_meta(old, &joined, &info, &used_images);
-                crate::db::conversation::update_message(db, &old.id, &joined, &Some(meta))
+                crate::db::conversation::update_message(&mut *tx, &old.id, &joined, &Some(meta))
                     .await
                     .map_err(AppError::from)?;
-                crate::db::conversation::touch_conversation(db, conversation_id).await.map_err(AppError::from)?;
-                chat_ui::get_message(db, &old.id).await.map_err(AppError::from)?
+                crate::db::conversation::touch_conversation(&mut *tx, conversation_id)
+                    .await
+                    .map_err(AppError::from)?;
+                chat_ui::get_message(&mut *tx, &old.id).await.map_err(AppError::from)?
             }
-            (None, None) => chat_ui::push_message(
-                db,
+            (None, None) => chat_ui::push_message_in(
+                &mut tx,
                 MessageInput {
                     conversation_id: conversation_id.to_string(),
                     seq: 0,
@@ -1367,13 +1458,32 @@ impl ChatManager {
                 } else {
                     replace_meta(old, &info, &images_json)
                 };
-                crate::db::conversation::update_message(db, &old.id, &content, &Some(meta))
+                crate::db::conversation::update_message(&mut *tx, &old.id, &content, &Some(meta))
                     .await
                     .map_err(AppError::from)?;
-                crate::db::conversation::touch_conversation(db, conversation_id).await.map_err(AppError::from)?;
-                chat_ui::get_message(db, &old.id).await.map_err(AppError::from)?
+                crate::db::conversation::touch_conversation(&mut *tx, conversation_id)
+                    .await
+                    .map_err(AppError::from)?;
+                chat_ui::get_message(&mut *tx, &old.id).await.map_err(AppError::from)?
             }
         };
+        if let Some((from, op)) = &meeting {
+            crate::service::timeline::remember_meeting(&mut tx, from, conversation_id, op, &assistant.id).await?;
+        }
+        let sent = super::story_phone::deliver(&mut tx, &mut assistant, deliveries, split.parted).await?;
+        tx.commit().await.map_err(AppError::from)?;
+        for (room, msg) in sent {
+            let _ = app.emit(
+                EVENT_DIALOGUE_DONE,
+                DialogueDoneEvent {
+                    conversation_id: room.id.clone(),
+                    full_message: msg.content,
+                    images: vec![],
+                },
+            );
+            crate::service::summary::hooks::after_response(app, &room, &api_profile_id, &preset_id);
+            crate::service::memory_graph::hooks::after_response(app, &room, &api_profile_id, &preset_id);
+        }
         if let Some(prompt) = prompt {
             if let Ok(v) = serde_json::to_value(&prompt) {
                 chat_ui::save_prompt(db, &assistant.id, &v).await.map_err(AppError::from)?;

@@ -405,7 +405,11 @@ pub async fn set_chat_contact_status(pool: &SqlitePool, host_conversation_id: &s
 }
 
 /// 대화방 소속 폰 대화 중 이 연락처와의 것 (없으면 None)
-pub async fn find_hosted_phone_conversation(pool: &SqlitePool, host_conversation_id: &str, contact: Who<'_>) -> Result<Option<String>, Error> {
+pub async fn find_hosted_phone_conversation<'e>(
+    pool: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    host_conversation_id: &str,
+    contact: Who<'_>,
+) -> Result<Option<String>, Error> {
     // 캐릭터 연락처: 전역 페르소나 폰처럼 대화의 character_id가 상대 (meta.phone 없음)
     // 출연진 연락처: meta.phone.contact = {kind: "cast", id}
     let sql = if contact.kind == "cast" {

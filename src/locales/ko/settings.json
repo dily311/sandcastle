@@ -1357,7 +1357,10 @@
 			"utilSlotPhoneMessageTimes": "메신저 보낸 시각 안내",
 			"utilSlotPhoneGroupChat": "폰 단체 채팅방 지시",
 			"utilSlotPhoneGroupWatch": "폰 단체 채팅방 지시 (나를 뺀 방)",
-			"utilSlotPhoneInvite": "폰 채팅방 초대 지시"
+			"utilSlotPhoneInvite": "폰 채팅방 초대 지시",
+			"utilSlotPhoneSceneMeet": "폰 만나기 제안 지시",
+			"utilSlotPhoneStoryTexts": "대화 속 문자를 폰으로 보내는 지시",
+			"utilSlotPhoneMeeting": "만나서 이어가기 첫 응답 지시"
 		},
 		"presetEditor": {
 			"markerCharDesc": "캐릭터 설명",

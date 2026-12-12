@@ -53,6 +53,7 @@
 	import { cgVariants, pickVariants } from "./cgVariants";
 	import { viewed } from "./viewed.svelte";
 	import SceneSuggestion from "$features/phone/SceneSuggestion.svelte";
+	import { chatPhone } from "$features/phone/chatPhone.svelte";
 	import { library, type Conversation } from "./library.svelte";
 	import { ChatSession, metaOf, type Message } from "./session.svelte";
 	import { call, commands } from "$/shared/ipc/client";
@@ -104,6 +105,15 @@
 				void tick().then(() => jumpTo(p.msg));
 			} else void scrollToEnd(true);
 		});
+	});
+
+	// 폰에서 "만나서 이어가기"를 확정했으면 이 대화방이 다 읽힌 뒤 한 번 응답을 만든다 (M127)
+	$effect(() => {
+		const req = chatPhone.meetRequest;
+		const s = session;
+		if (!req || !s || s.convId !== req.hostId || s.loading || s.busy) return;
+		chatPhone.meetRequest = null;
+		untrack(() => void s.meet(req.phoneId).then(() => scrollToEnd(true)));
 	});
 
 	// ---- 긴 대화: 최근 PAGE개만 그리고, 위로 올리면 더 그린다 (1-D-5) ----

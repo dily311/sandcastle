@@ -434,6 +434,7 @@
 		}
 	},
 	"msgItem": {
+		"smsSent": "Text from {name} arrived on the phone",
 		"drawingToast": "Drawing scene… (this may take a moment)",
 		"copiedToast": "Copied",
 		"copyFailedToast": "Failed to copy",

@@ -332,8 +332,15 @@ pub async fn branch_conversation(state: State<'_, AppState>, id: String, message
 
 #[tauri::command]
 #[specta::specta]
-pub async fn timeline_transition(state: State<'_, AppState>, from: String, to: String, summary: String, operation_id: String) -> Result<()> {
-    crate::service::timeline::transition(&state.db, &from, &to, &summary, &operation_id).await
+pub async fn timeline_transition(app: AppHandle, from: String, to: String, operation_id: String, on_event: Channel<StreamPayload>) -> Result<ChatTurn> {
+    use tauri::Manager;
+    crate::sys::plugins::require(&app, crate::sys::plugins::id::PHONE)?;
+    let db = &app.state::<AppState>().db;
+    if let Some(reply) = crate::service::timeline::meeting_reply(&mut *db.acquire().await?, &from, &to, &operation_id).await? {
+        return chat_task::into_turn(vec![reply]);
+    }
+    let saved = chat_task::run(&app, &to, ChatJob::Meet { from, operation_id }, on_event).await?;
+    chat_task::into_turn(saved)
 }
 
 #[tauri::command]

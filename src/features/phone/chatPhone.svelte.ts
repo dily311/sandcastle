@@ -46,6 +46,8 @@ class ChatPhoneState {
 	readonly views = new Map<string, { screen: string; roomId: string | null }>();
 	/** 다른 화면(전역 폰의 대화방 링크)이 "이 대화방 패널 폰에서 이 폰 대화를 열어 줘" */
 	openRequest = $state<{ hostId: string; roomId: string } | null>(null);
+	/** 폰에서 "만나서 이어가기"를 확정함: 그 대화방 화면이 열리면 한 번 응답을 만든다 (M127) */
+	meetRequest = $state<{ hostId: string; phoneId: string } | null>(null);
 
 	async load(hostId: string) {
 		this.host = hostId;

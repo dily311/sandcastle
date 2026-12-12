@@ -203,7 +203,7 @@ export const commands = {
 	exportGameSession: (sessionId: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("export_game_session", { sessionId, path }, options),
 	/**  분기 나누기: 이 메시지까지 복사한 새 대화 */
 	branchConversation: (id: string, messageId: string, operationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("branch_conversation", { id, messageId, operationId }, options),
-	timelineTransition: (from: string, to: string, summary: string, operationId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("timeline_transition", { from, to, summary, operationId }, options),
+	timelineTransition: (from: string, to: string, operationId: string, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<ChatTurn_Serialize>("timeline_transition", { from, to, operationId, onEvent }, options),
 	timelinePhone: (room: string, active: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<Value>("timeline_phone", { room, active }, options),
 	/**  대화 meta에 키를 합친다 (작가 노트, 메모 등). 값이 null이면 그 키를 지움 */
 	patchConversationMeta: (id: string, patch: Value, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("patch_conversation_meta", { id, patch }, options),
@@ -1155,6 +1155,12 @@ export type AppPrompts_Deserialize = {
 	phoneGroupWatch?: PromptSlot,
 	/**  폰 채팅방 초대 (AI가 초대): `<invite>이름</invite>` 줄로 다른 사람을 부르게 하는 지시 ({{char}}·{{names}}, 영어 기본값) */
 	phoneInvite?: PromptSlot,
+	/**  대화방 폰의 만나기 제안 지시 (M127, `[[scene:meet]]`, 영어 기본값) */
+	phoneSceneMeet?: PromptSlot,
+	/**  일반 대화의 문자를 연결된 폰으로 보내는 지시 (M127, `<sms from>`·`[[scene:text]]`, 영어 기본값) */
+	phoneStoryTexts?: PromptSlot,
+	/**  폰에서 만나서 이어갈 때 일반 대화 첫 응답 지시 (M127, 영어 기본값) */
+	phoneMeeting?: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary?: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */
@@ -1272,6 +1278,12 @@ export type AppPrompts_Serialize = {
 	phoneGroupWatch: PromptSlot,
 	/**  폰 채팅방 초대 (AI가 초대): `<invite>이름</invite>` 줄로 다른 사람을 부르게 하는 지시 ({{char}}·{{names}}, 영어 기본값) */
 	phoneInvite: PromptSlot,
+	/**  대화방 폰의 만나기 제안 지시 (M127, `[[scene:meet]]`, 영어 기본값) */
+	phoneSceneMeet: PromptSlot,
+	/**  일반 대화의 문자를 연결된 폰으로 보내는 지시 (M127, `<sms from>`·`[[scene:text]]`, 영어 기본값) */
+	phoneStoryTexts: PromptSlot,
+	/**  폰에서 만나서 이어갈 때 일반 대화 첫 응답 지시 (M127, 영어 기본값) */
+	phoneMeeting: PromptSlot,
 	/**  엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만 */
 	peekSummary: PromptSlot,
 	/**  연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약) */

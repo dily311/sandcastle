@@ -61,16 +61,52 @@ async fn remember(c: &mut SqliteConnection, op: &str, request: &Value, result: &
     Ok(())
 }
 
+/// The optional reply lets a retried request return its first result without another provider call.
+pub(crate) async fn meeting_reply(db: &mut SqliteConnection, from: &str, host: &str, op: &str) -> Result<Option<crate::models::conversation::Message>> {
+    if let Some(mid) = previous(db, op, &json!(["meet", from, host])).await? {
+        let reply = crate::db::chat_ui::get_message(db, &mid).await?;
+        if reply.conversation_id != host {
+            return Err(invalid("전환한 대화를 확인할 수 없습니다"));
+        }
+        return Ok(Some(reply));
+    }
+    let valid: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM conversations p JOIN conversations h ON h.id=p.host_conversation_id
+         JOIN timeline_channels c ON c.room=p.id AND c.timeline_id=h.id
+         WHERE p.id=? AND h.id=? AND p.mode='phone' AND h.mode='chat' AND p.persona_id IS h.persona_id)",
+    )
+    .bind(from)
+    .bind(host)
+    .fetch_one(db)
+    .await?;
+    if !valid {
+        return Err(invalid("이 폰과 연결된 일반 대화와 페르소나를 확인하세요"));
+    }
+    Ok(None)
+}
+
+pub(crate) async fn remember_meeting(db: &mut SqliteConnection, from: &str, host: &str, op: &str, message: &str) -> Result<()> {
+    remember(db, op, &json!(["meet", from, host]), message).await
+}
+
+#[cfg(test)]
 pub async fn transition(db: &SqlitePool, from: &str, to: &str, summary: &str, op: &str) -> Result<()> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let req = json!(["transition", from, to, summary]);
     if previous(&mut tx, op, &req).await?.is_some() {
         return Ok(());
     }
+    transition_in(&mut tx, from, to, summary).await?;
+    remember(&mut tx, op, &req, to).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(crate) async fn transition_in(tx: &mut SqliteConnection, from: &str, to: &str, summary: &str) -> Result<()> {
     if from == to || summary.chars().count() > 500 {
         return Err(invalid("전환할 방과 상황을 확인하세요"));
     }
-    flush(&mut tx).await?;
+    flush(tx).await?;
     let r = sqlx::query(
         "INSERT INTO timeline_events(id,timeline_id,seq,room,kind,source_id,visible_at,payload)
  SELECT ?,a.timeline_id,a.head+1,a.room,'transition',b.room,?,?
@@ -87,8 +123,6 @@ pub async fn transition(db: &SqlitePool, from: &str, to: &str, summary: &str, op
     if r.rows_affected() != 1 {
         return Err(invalid("같은 이야기의 일반 대화와 폰 사이에서만 전환할 수 있습니다"));
     }
-    remember(&mut tx, op, &req, to).await?;
-    tx.commit().await?;
     Ok(())
 }
 

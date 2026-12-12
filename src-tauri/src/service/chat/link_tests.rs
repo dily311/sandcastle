@@ -296,7 +296,6 @@ async fn without_story_clock_the_chat_side_gets_the_phone_clock_line() {
         .unwrap()
         .unwrap();
     assert_eq!(c.clock, None);
-    assert_eq!(c.scene_target.as_deref(), Some(phone.as_str()));
     let line = c.block.expect("메시지가 없어도 시각 줄은 있음").text;
     assert!(line.starts_with("[Linked phone chat") && line.contains("\n[Phone clock now: "), "{line}");
     assert!(!line.contains("[Last message") && !line.contains("[Summary"), "빈 자리표시 줄은 빠짐: {line}");
@@ -304,14 +303,7 @@ async fn without_story_clock_the_chat_side_gets_the_phone_clock_line() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(
-        p,
-        LinkPrompt {
-            block: None,
-            clock: None,
-            scene_target: Some(chat.clone())
-        }
-    );
+    assert_eq!(p, LinkPrompt { block: None, clock: None });
     // 딸린 폰이 없는 대화방은 아무것도 (시각 줄도 없음)
     let lone = new_conv(&pool, "t", "chat", None).await;
     assert_eq!(

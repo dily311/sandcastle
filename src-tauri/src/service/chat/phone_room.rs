@@ -67,7 +67,7 @@ pub async fn save_members(db: &DbPool, conv: &Conversation, owner: (&str, &str),
 }
 
 /// 다인봇(세계관 설정용) 캐릭터 카드인가 (프론트 `isMultiBotChar`와 같은 규칙)
-fn multi_bot(tags: &[String]) -> bool {
+pub(super) fn multi_bot(tags: &[String]) -> bool {
     tags.iter().any(|t| {
         let t = t.trim();
         t.contains("다인봇") || matches!(t.to_ascii_lowercase().as_str(), "multichar" | "multi-char" | "multi char" | "group")

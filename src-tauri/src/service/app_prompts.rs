@@ -574,6 +574,27 @@ pub fn phone_invite(char_name: &str, names: &str, preset: &PresetPrompts) -> Str
         .replace("{{names}}", names)
 }
 
+/// 대화방 폰 → 일반 대화 (M127): 지금 만나기로 했을 때만 [[scene:meet]] 제안
+pub const DEFAULT_PHONE_SCENE_MEET: &str = "Only if the characters are meeting in person now, append [[scene:meet]] on its own final line after your normal message to highlight the switch to the in-person scene. Never use it for future plans or hypotheticals.";
+
+pub fn phone_scene_meet(preset: &PresetPrompts) -> String {
+    pick_in(preset, "phoneSceneMeet", |p| &p.phone_scene_meet, DEFAULT_PHONE_SCENE_MEET)
+}
+
+/// 일반 대화 → 연결된 폰 (M127): 실제로 보낸 문자만 <sms>로, 헤어지면 [[scene:text]]
+pub const DEFAULT_PHONE_STORY_TEXTS: &str = r#"Keep narration and spoken dialogue in the story. When a character actually texts the user, including an unsolicited incoming message, put ONLY the exact outgoing text in <sms from="Character name">message</sms> on its own line. Use the speaker's exact name. Use a new line per bubble. Do not repeat that text in the narration. When they actually part ways, append [[scene:text]] and a short natural follow-up text in <sms>...</sms> from the character in the same response. Do not send anything for a hypothetical, a future plan, a draft, a call, a message to a third party or the user's own words. Omit all markers otherwise."#;
+
+pub fn phone_story_texts(preset: &PresetPrompts) -> String {
+    pick_in(preset, "phoneStoryTexts", |p| &p.phone_story_texts, DEFAULT_PHONE_STORY_TEXTS)
+}
+
+/// 폰에서 만나서 이어가기를 고른 뒤 일반 대화의 첫 응답 (M127)
+pub const DEFAULT_PHONE_MEETING: &str = "The user has just switched from the linked messenger to this in-person scene. Continue the story here, in the established language and roleplay style, using the recent exchange as context. Write the next in-person action and dialogue now. Do not repeat the messages, invent a turn for the user, ask for instructions, or send another text.";
+
+pub fn phone_meeting(preset: &PresetPrompts) -> String {
+    pick_in(preset, "phoneMeeting", |p| &p.phone_meeting, DEFAULT_PHONE_MEETING)
+}
+
 /// 폰 단체 채팅방, 나를 뺀 방 (M69): 멤버끼리 대화하고 폰 주인은 읽기만
 pub const DEFAULT_PHONE_GROUP_WATCH: &str = "[This is a group chat room in a messenger app between {{names}}. {{user}} is not a member of this room and only reads along, so never address {{user}} or write for {{user}}. Continue the members' conversation naturally from where it left off. Start every message line with the speaker's name and a colon, like `Name: message`. Several members may talk in turn, each in their own voice and personality. Keep each message short, like real texting.]";
 
@@ -683,6 +704,9 @@ impl PresetPrompts {
         "phoneGroupChat",
         "phoneGroupWatch",
         "phoneInvite",
+        "phoneSceneMeet",
+        "phoneStoryTexts",
+        "phoneMeeting",
         "phoneLinkChat",
         "peekSummary",
         "peekSummaryLine",
@@ -787,6 +811,9 @@ pub fn defaults() -> AppPrompts {
         phone_group_chat: default_slot(DEFAULT_PHONE_GROUP_CHAT),
         phone_group_watch: default_slot(DEFAULT_PHONE_GROUP_WATCH),
         phone_invite: default_slot(DEFAULT_PHONE_INVITE),
+        phone_scene_meet: default_slot(DEFAULT_PHONE_SCENE_MEET),
+        phone_story_texts: default_slot(DEFAULT_PHONE_STORY_TEXTS),
+        phone_meeting: default_slot(DEFAULT_PHONE_MEETING),
         sns_link_feed: default_slot(DEFAULT_SNS_LINK_FEED),
         phone_link_chat: default_slot(DEFAULT_PHONE_LINK_CHAT),
         peek_summary: default_slot(DEFAULT_PEEK_SUMMARY),

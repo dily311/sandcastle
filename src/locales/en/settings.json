@@ -1357,7 +1357,10 @@
 			"utilSlotPhoneMessageTimes": "Messenger send times",
 			"utilSlotPhoneGroupChat": "Phone group chat rule",
 			"utilSlotPhoneGroupWatch": "Phone group chat rule (without me)",
-			"utilSlotPhoneInvite": "Phone chat room invite rule"
+			"utilSlotPhoneInvite": "Phone chat room invite rule",
+			"utilSlotPhoneSceneMeet": "Phone meet suggestion rule",
+			"utilSlotPhoneStoryTexts": "Story texts to phone rule",
+			"utilSlotPhoneMeeting": "Meet in person first reply rule"
 		},
 		"presetEditor": {
 			"markerCharDesc": "Character Description",

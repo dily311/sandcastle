@@ -1120,6 +1120,12 @@ pub struct AppPrompts {
     pub phone_group_watch: PromptSlot,
     /// 폰 채팅방 초대 (AI가 초대): `<invite>이름</invite>` 줄로 다른 사람을 부르게 하는 지시 ({{char}}·{{names}}, 영어 기본값)
     pub phone_invite: PromptSlot,
+    /// 대화방 폰의 만나기 제안 지시 (M127, `[[scene:meet]]`, 영어 기본값)
+    pub phone_scene_meet: PromptSlot,
+    /// 일반 대화의 문자를 연결된 폰으로 보내는 지시 (M127, `<sms from>`·`[[scene:text]]`, 영어 기본값)
+    pub phone_story_texts: PromptSlot,
+    /// 폰에서 만나서 이어갈 때 일반 대화 첫 응답 지시 (M127, 영어 기본값)
+    pub phone_meeting: PromptSlot,
     /// 엿보기 요약 지시 (5-H-9): 요약이 켜지고 연결된 폰 방의 엿보기에만
     pub peek_summary: PromptSlot,
     /// 연결 글에서 엿보기 한 턴 대신 들어가는 한 줄 ({{peek_summary}} = 그 턴의 요약)

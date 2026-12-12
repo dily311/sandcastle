@@ -254,6 +254,9 @@
 						<PromptSlotEditor key="snsLinkFeed" desc={$_("phoneExtra.snsLinkFeedDesc")} vars={"{{owner}}"} />
 					{/if}
 					<PromptSlotEditor key="phoneMessageTimes" desc={$_("phoneExtra.messageTimesPromptDesc")} />
+					<PromptSlotEditor key="phoneSceneMeet" desc={$_("phoneExtra.sceneMeetPromptDesc")} vars={"[[scene:meet]]"} />
+					<PromptSlotEditor key="phoneStoryTexts" desc={$_("phoneExtra.storyTextsPromptDesc")} vars={"<sms from> · [[scene:text]]"} />
+					<PromptSlotEditor key="phoneMeeting" desc={$_("phoneExtra.meetingPromptDesc")} />
 					{#if plug.phone.aiInvite}
 						<PromptSlotEditor key="phoneInvite" desc={$_("phoneExtra.invitePromptDesc")} vars={"{{char}} · {{names}} · <invite>"} />
 					{/if}

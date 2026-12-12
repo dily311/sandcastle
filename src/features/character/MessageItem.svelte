@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import { nav } from "$app/nav.svelte";
+	import { openConversation } from "$app/openConversation";
 	import { library } from "./library.svelte";
 	import { castStore } from "./castStore.svelte";
 	import { ArrowLeftRight, Bookmark, BookmarkX, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileSearch, GitBranch, ImagePlus, ImageUp, Languages, Pencil, RefreshCw, Square, Trash2, UserRound, Volume2, Sparkles, PenLine, ChevronsDownUp, ChevronsUpDown, Ellipsis, IdCard } from "@lucide/svelte";
@@ -66,6 +67,12 @@
 	let voiceBusy = $state(false);
 
 	const meta = $derived(metaOf(msg));
+	/** 이 응답에서 인물이 실제로 보내 연결된 폰에 들어간 문자 (M127) */
+	const deliveries = $derived(((msg.meta as { phoneDeliveries?: { conversationId: string; messageId: string; name: string }[] } | null)?.phoneDeliveries ?? []));
+	function openDelivery(id: string) {
+		const room = library.conversation(id);
+		if (room) openConversation(room);
+	}
 	const isAi = $derived(msg.role === "assistant");
 	const avatarShape = $derived(isAi ? theme.chat.charAvatarFrame : theme.chat.userAvatarFrame);
 	const avatarFrameSrc = $derived(
@@ -619,6 +626,11 @@
 				{#each varChanges as c (c.key)}<span><b>{c.key}</b> {c.from ?? ""}→{c.to}</span>{/each}
 			</p>
 		{/if}
+	{/if}
+	{#if deliveries.length && !live && !editing}
+		<p class="tr-note">
+			{#each deliveries as d (d.messageId)}<button class="link" onclick={() => openDelivery(d.conversationId)}>📱 {$_("msgItem.smsSent", { values: { name: d.name } })}</button> {/each}
+		</p>
 	{/if}
 	<!-- AI에게 숨긴 메시지: 접기·펼치기는 본문(한 줄 미리보기) 아래 -->
 	{#if (meta.hidden || open === false) && !live && !editing}
