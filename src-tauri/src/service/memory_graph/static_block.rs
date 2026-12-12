@@ -205,7 +205,15 @@ pub async fn get_or_build_static_snapshot_with_preset(db: &SqlitePool, conversat
         other => other,
     };
     if let Some(snap) = cached {
-        return Ok(snap);
+        if !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM timeline_channels a JOIN timeline_channels b USING(timeline_id) WHERE a.room=? AND b.room<>a.room)",
+        )
+        .bind(conversation_id)
+        .fetch_one(db)
+        .await?
+        {
+            return Ok(snap);
+        }
     }
 
     // 2) 재계산 (dirty이거나, 만료 시각이 지났거나, 헤더 프롬프트가 바뀌었거나, 첫 접근일 때만)
@@ -252,7 +260,8 @@ pub async fn build_static_snapshot_fresh_with_header(
     };
 
     let linked = linked_ids(db, conversation_id).await;
-    let include_sns = include_global_sns(ctx.scope, &linked);
+    let inactive = crate::service::memory::knowledge::inactive(db, conversation_id).await?;
+    let include_sns = include_global_sns(ctx.scope, &linked) && ctx.global_phone;
     let now = Utc::now().timestamp_millis();
 
     let all_nodes = repo::list_nodes_with_linked(
@@ -273,7 +282,7 @@ pub async fn build_static_snapshot_fresh_with_header(
     let line_clock = MemoryClock::at(now);
     let eligible: Vec<MemoryNode> = all_nodes
         .into_iter()
-        .filter(|n| !clock.expired(n))
+        .filter(|n| !n.source_stale && !inactive.contains(&n.id) && !clock.expired(n))
         .filter(|n| !clock.ended(n))
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(conversation_id);

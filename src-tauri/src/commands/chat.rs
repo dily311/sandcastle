@@ -50,6 +50,68 @@ pub async fn chat_send(
     attachments: Vec<String>,
     ghost: bool,
     voice_call_id: Option<String>,
+    operation_id: String,
+    on_event: Channel<StreamPayload>,
+) -> Result<ChatTurn> {
+    use sha2::{Digest, Sha256};
+    use tauri::Manager;
+    let state = app.state::<AppState>();
+    let db = &state.db;
+    if operation_id.trim().is_empty() {
+        return Err(AppError::validation("요청 ID가 필요합니다", None));
+    }
+    let request = format!(
+        "send:{:?}",
+        Sha256::digest(serde_json::json!([conversation_id, text, attachments, ghost, voice_call_id]).to_string()).as_slice()
+    );
+    let claimed = sqlx::query("INSERT INTO timeline_operations(id,request,result) VALUES(?,?,'') ON CONFLICT(id) DO NOTHING")
+        .bind(&operation_id)
+        .bind(&request)
+        .execute(db)
+        .await?;
+    if claimed.rows_affected() == 0 {
+        let result: String = sqlx::query_scalar("SELECT result FROM timeline_operations WHERE id=? AND request=?")
+            .bind(&operation_id)
+            .bind(&request)
+            .fetch_one(db)
+            .await?;
+        let (user, assistant, delayed_until): (Option<String>, Option<String>, Option<i64>) =
+            serde_json::from_str(&result).map_err(|_| AppError::validation("이미 처리 중이거나 결과를 확인해야 하는 요청입니다", None))?;
+        let user = match user {
+            Some(id) => Some(chat_ui::get_message(db, &id).await?),
+            None => None,
+        };
+        let assistant = match assistant {
+            Some(id) => Some(chat_ui::get_message(db, &id).await?),
+            None => None,
+        };
+        return Ok(ChatTurn {
+            user,
+            assistant,
+            delayed_until,
+        });
+    }
+    let result = send_once(app.clone(), conversation_id, text, attachments, ghost, voice_call_id, on_event).await?;
+    let ids = serde_json::json!([
+        result.user.as_ref().map(|m| &m.id),
+        result.assistant.as_ref().map(|m| &m.id),
+        result.delayed_until
+    ]);
+    sqlx::query("UPDATE timeline_operations SET result=? WHERE id=?")
+        .bind(ids.to_string())
+        .bind(operation_id)
+        .execute(db)
+        .await?;
+    Ok(result)
+}
+
+async fn send_once(
+    app: AppHandle,
+    conversation_id: String,
+    text: String,
+    attachments: Vec<String>,
+    ghost: bool,
+    voice_call_id: Option<String>,
     on_event: Channel<StreamPayload>,
 ) -> Result<ChatTurn> {
     let voice_call = voice_call_id.is_some();
@@ -206,6 +268,9 @@ pub async fn set_conversation_options(state: State<'_, AppState>, id: String, op
 #[specta::specta]
 pub async fn duplicate_conversation(state: State<'_, AppState>, id: String) -> Result<Conversation> {
     let src = conversation::get_conversation(&state.db, &id).await?;
+    if src.mode == "chat" || src.host_conversation_id.is_some() {
+        return crate::service::timeline::fork(&state.db, &id, None, &uuid::Uuid::new_v4().to_string()).await;
+    }
     let new_id = chat_ui::copy_conversation(&state.db, &id, &format!("{} (복제)", src.title), None).await?;
     Ok(conversation::get_conversation(&state.db, &new_id).await?)
 }
@@ -215,13 +280,7 @@ pub async fn duplicate_conversation(state: State<'_, AppState>, id: String) -> R
 #[specta::specta]
 pub async fn copy_conversation_as_chat(state: State<'_, AppState>, id: String) -> Result<Conversation> {
     let src = conversation::get_conversation(&state.db, &id).await?;
-    let new_id = chat_ui::copy_conversation(&state.db, &id, &format!("{} (대화)", src.title), None).await?;
-    sqlx::query("UPDATE conversations SET mode = 'chat' WHERE id = ?")
-        .bind(&new_id)
-        .execute(&state.db)
-        .await?;
-    // 폰 전용 메타(meta.phone)는 제거해 일반 대화 목록과 깔끔히 분리한다
-    let _ = chat_ui::patch_conversation_meta(&state.db, &new_id, &serde_json::json!({ "phone": null })).await;
+    let new_id = chat_ui::copy_room(&state.db, &id, &format!("{} (대화)", src.title), None, true).await?;
     Ok(conversation::get_conversation(&state.db, &new_id).await?)
 }
 
@@ -267,46 +326,23 @@ pub async fn export_game_session(state: State<'_, AppState>, session_id: String,
 /// 분기 나누기: 이 메시지까지 복사한 새 대화
 #[tauri::command]
 #[specta::specta]
-pub async fn branch_conversation(state: State<'_, AppState>, id: String, message_id: String) -> Result<Conversation> {
-    let src = conversation::get_conversation(&state.db, &id).await?;
-    let msg = chat_ui::get_message(&state.db, &message_id).await?;
-    let title = format!("{} · #{} 분기", src.title, msg.seq);
-    let new_id = chat_ui::copy_conversation(&state.db, &id, &title, Some(&message_id)).await?;
-    // 나머지가 중간에 실패하면 반쪽짜리 분기가 남지 않게 새 대화를 지운다 (딸린 폰·출연진·SNS는 FK CASCADE로 같이, M47-5)
-    let copied: Result<()> = async {
-        // 어디서 갈라졌는지 기억 (부모 대화로 돌아가기·분기 경로 표시용)
-        // 직접 쓴 AI 메모(M49)는 분기 지점까지 쓴 것만 (뒤에 쓴 메모가 미래 정보를 가져오지 않게)
-        let manual = crate::service::memory::ai_notes::manual_for_branch(src.meta.as_ref(), msg.seq);
-        let branch = serde_json::json!({
-            "branch": { "parentId": id, "messageId": message_id, "seq": msg.seq },
-            crate::service::memory::ai_notes::MANUAL_KEY: manual,
-        });
-        chat_ui::patch_conversation_meta(&state.db, &new_id, &branch).await?;
-        // 요약은 메시지 id가 아니라 개수(위치)로 옮긴다 — 분기 대화는 id가 새로 붙으므로
-        crate::service::summary::copy_for_branch(&state.db, &id, &new_id).await?;
-        // AI 변수 (5-F-4-4-2): 분기 지점 뒤 메시지들이 바꾼 몫을 되돌린 값으로
-        crate::service::chat::vars::branch_vars(&state.db, &id, &new_id, msg.seq).await?;
-        // 기억 그래프 자립 분기 복제 (5-P-4, ADR-042 결정 3): 분기점 이전 노드·출처·엣지를 local로 복제하고 커서 last_extracted_id 초기화
-        // 이어진 대화(대화방 폰)의 공유 기억은 아래에서 폰 대화째 복제하므로 따로 옮기지 않는다
-        crate::service::memory_graph::branch::clone_for_branch(&state.db, &id, &new_id, msg.seq, false).await?;
-        // 고급 기억 요약 조각: 분기점까지 덮은 것만, 메시지 id는 seq로 새 대화에 다시 매핑
-        crate::service::memory_graph::summarize::copy_for_branch(&state.db, &id, &new_id, msg.seq).await?;
-        // 다인봇 대화방 출연진·대화방에서 끈 캐릭터 출연진 (M46)
-        let cast_map = crate::service::chat::cast::copy_room_cast(&mut *state.db.acquire().await?, &id, &new_id).await?;
-        // 대화방 폰 (폰 개편 2단계): 호스트 대화방이면 딸린 폰도 분기점 시각까지 복제. 폰 대화를 분기하면 같은 대화방에 남는다(copy가 host를 따라감)
-        if src.mode != "phone" {
-            crate::service::chat::room_phone::branch_room_phones(&state.db, &id, &new_id, msg.created_at, &cast_map).await?;
-            // 대화방 SNS 피드도 분기 시각까지 (M47-5)
-            crate::service::chat::room_phone::branch_room_sns(&state.db, &id, &new_id, msg.created_at, &cast_map).await?;
-        }
-        Ok(())
+pub async fn branch_conversation(state: State<'_, AppState>, id: String, message_id: String, operation_id: String) -> Result<Conversation> {
+    crate::service::timeline::fork(&state.db, &id, Some(&message_id), &operation_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn timeline_transition(state: State<'_, AppState>, from: String, to: String, summary: String, operation_id: String) -> Result<()> {
+    crate::service::timeline::transition(&state.db, &from, &to, &summary, &operation_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn timeline_phone(state: State<'_, AppState>, room: String, active: Option<bool>) -> Result<serde_json::Value> {
+    if let Some(active) = active {
+        crate::service::timeline::choose_route(&state.db, &room, active).await?;
     }
-    .await;
-    if let Err(e) = copied {
-        let _ = sqlx::query("DELETE FROM conversations WHERE id = ?").bind(&new_id).execute(&state.db).await;
-        return Err(e);
-    }
-    Ok(conversation::get_conversation(&state.db, &new_id).await?)
+    crate::service::timeline::route_status(&state.db, &room).await
 }
 
 /// 화면에 보일 메시지 (role, 원문)

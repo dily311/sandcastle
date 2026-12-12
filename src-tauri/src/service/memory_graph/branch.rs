@@ -246,25 +246,48 @@ pub async fn clone_for_branch(
     include_linked_shared: bool,
 ) -> Result<BranchCloneReport> {
     let linked = linked_ids(db, parent_conv_id).await;
-    let new_conv = crate::db::conversation::get_conversation(db, new_conv_id).await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let result = clone_in(
+        &mut tx,
+        parent_conv_id,
+        new_conv_id,
+        branch_seq,
+        include_linked_shared,
+        linked,
+        &mut HashMap::new(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+pub(crate) async fn clone_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    parent_conv_id: &str,
+    new_conv_id: &str,
+    branch_seq: i64,
+    include_linked_shared: bool,
+    linked: Vec<String>,
+    copied: &mut HashMap<String, String>,
+) -> Result<BranchCloneReport> {
+    let new_conv = crate::db::conversation::get_conversation(&mut **tx, new_conv_id).await?;
     let new_scope = if new_conv.mode == "phone" { MemoryScope::PhoneMsg } else { MemoryScope::Chat };
 
     let now = Utc::now().timestamp_millis();
-    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query("PRAGMA defer_foreign_keys = ON").execute(&mut *tx).await?;
+    sqlx::query("PRAGMA defer_foreign_keys = ON").execute(&mut **tx).await?;
 
     // 분기 메시지 시각 조회 (외부 shared 노드 시점 경계 및 동일 seq 이후 편집 차단에 활용)
     let branch_msg_ts: Option<i64> = sqlx::query_scalar("SELECT MAX(created_at) FROM messages WHERE conversation_id = ?1 AND seq <= ?2")
         .bind(parent_conv_id)
         .bind(branch_seq)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
 
     // 1) 새 분기 대화의 seq -> 새 message.id 매핑 로드
     let msg_rows = sqlx::query("SELECT seq, id FROM messages WHERE conversation_id = ?1 AND seq <= ?2")
         .bind(new_conv_id)
         .bind(branch_seq)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
     let mut seq_to_new_msg_id: HashMap<i64, String> = HashMap::with_capacity(msg_rows.len());
     for r in msg_rows {
@@ -284,6 +307,11 @@ pub async fn clone_for_branch(
            FROM memory_node_revisions r
            JOIN memory_nodes n ON n.id = r.node_id
            WHERE n.conversation_id = ?1
+             AND n.source_stale=0
+             AND NOT EXISTS (
+               SELECT 1 FROM memory_node_sources s WHERE s.node_id=n.id AND s.source_kind='message'
+               AND s.container_id=?1 AND s.source_seq<=?2
+               AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=?3 AND m.seq=s.source_seq))
              AND r.rolled_back = 0
              AND r.source_container_id = ?1
              AND r.source_seq IS NOT NULL
@@ -296,7 +324,8 @@ pub async fn clone_for_branch(
     )
     .bind(parent_conv_id)
     .bind(branch_seq)
-    .fetch_all(&mut *tx)
+    .bind(new_conv_id)
+    .fetch_all(&mut **tx)
     .await?;
 
     let mut selected: Vec<ReconstructedNode> = Vec::new();
@@ -344,9 +373,9 @@ pub async fn clone_for_branch(
             continue;
         }
         // superseded_by 참조 대상은 댕글링 방지를 위해 먼저 분기 시점 기준 조회, 없으면 최신 비-tombstone 상태 폴백
-        let rec_opt = match reconstruct_external_node_at_cutoff(&mut tx, &ext_id, branch_msg_ts).await? {
+        let rec_opt = match reconstruct_external_node_at_cutoff(tx, &ext_id, branch_msg_ts).await? {
             Some(r) => Some(r),
-            None => super::repo::fetch_node_tx_pub(&mut tx, &ext_id)
+            None => super::repo::fetch_node_tx_pub(tx, &ext_id)
                 .await?
                 .filter(|n| n.lifecycle != NodeLifecycle::Tombstoned)
                 .map(|n| reconstructed_from_node(&n, true)),
@@ -383,14 +412,14 @@ pub async fn clone_for_branch(
             )
             .bind(pid)
             .bind(MAX_EXTERNAL_SHARED_CLONE as i64)
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut **tx)
             .await?;
 
             for ext_id in partner_shared_ids {
                 if selected_old_ids.contains(&ext_id) {
                     continue;
                 }
-                let Some(rec) = reconstruct_external_node_at_cutoff(&mut tx, &ext_id, branch_msg_ts).await? else {
+                let Some(rec) = reconstruct_external_node_at_cutoff(tx, &ext_id, branch_msg_ts).await? else {
                     continue;
                 };
                 if rec.lifecycle != NodeLifecycle::Active {
@@ -415,6 +444,7 @@ pub async fn clone_for_branch(
         id_map.insert(rec.old_id.clone(), Uuid::new_v4().to_string());
     }
 
+    copied.extend(id_map.clone());
     // 5) 복제 노드 INSERT + sources 필터링/재매핑 + 새 ID 기준 after_json으로 cloned_for_branch(rev=0) 기록 + outbox 적재
     let mut remapped_sources = 0u32;
     let mut inserted_active_dedupes: HashSet<String> = HashSet::new();
@@ -499,7 +529,7 @@ pub async fn clone_for_branch(
         .bind(from_seq)
         .bind(until_seq)
         .bind(rec.expires_at_seq)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
 
         // 원본 출처 필터링(source_seq <= branch_seq) + 새 분기 메시지 ID로 재매핑
@@ -518,7 +548,7 @@ pub async fn clone_for_branch(
             .bind(&rec.old_id)
             .bind(parent_conv_id)
             .bind(branch_seq)
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut **tx)
             .await?;
 
             for sr in src_rows {
@@ -538,7 +568,7 @@ pub async fn clone_for_branch(
                     .bind(&content_hash)
                     .bind(now)
                     .bind(now)
-                    .execute(&mut *tx)
+                    .execute(&mut **tx)
                     .await?;
                     cloned_refs.push(SourceRef::Message {
                         conversation_id: new_conv_id.to_string(),
@@ -617,14 +647,14 @@ pub async fn clone_for_branch(
         .bind(format!("branch_from:{parent_conv_id}@{branch_seq}"))
         .bind(now)
         .bind(now)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
 
         if final_lifecycle == NodeLifecycle::Active {
             let hash = node_embed_hash(&rec.content, &rec.keywords);
             sqlx::query("DELETE FROM memory_vector_outbox WHERE node_id = ?")
                 .bind(&new_id)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
             sqlx::query(
                 "INSERT INTO memory_vector_outbox (node_id, op, content_hash, status, attempts, last_error, created_at, updated_at)
@@ -635,7 +665,7 @@ pub async fn clone_for_branch(
             .bind(&hash)
             .bind(now)
             .bind(now)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
         }
     }
@@ -648,7 +678,7 @@ pub async fn clone_for_branch(
          WHERE nf.character_id = ?1",
     )
     .bind(&new_conv.character_id)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
     let mut cloned_edges = 0u32;
     for er in edge_rows {
@@ -673,7 +703,7 @@ pub async fn clone_for_branch(
         .bind(&origin_s)
         .bind(now)
         .bind(now)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
         cloned_edges += 1;
     }
@@ -682,7 +712,7 @@ pub async fn clone_for_branch(
     let parent_cursor_seq: Option<i64> =
         sqlx::query_scalar("SELECT last_extracted_seq FROM memory_extract_cursors WHERE owner_key = ?1 ORDER BY updated_at DESC LIMIT 1")
             .bind(parent_conv_id)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await?;
     let cursor_seq = parent_cursor_seq.map_or(0, |s| s.min(branch_seq));
     if parent_cursor_seq.is_some() || !selected.is_empty() {
@@ -701,11 +731,10 @@ pub async fn clone_for_branch(
         .bind(cursor_seq)
         .bind(now)
         .bind(now)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     }
 
-    tx.commit().await?;
     if !selected.is_empty() {
         static_block::invalidate_conversation(Some(new_conv_id), StaticMemoryChangeReason::SnapshotChanged);
     }

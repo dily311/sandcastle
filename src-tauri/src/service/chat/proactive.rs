@@ -362,7 +362,7 @@ pub fn catch_up(app: &AppHandle) {
 }
 
 /// 이 연락처의 페르소나 폰 대화 (대화의 페르소나가 비었으면 캐릭터 기본 → 앱 기본으로 정해진 것): (대화 id, 답 없는 선톡이 마지막인가)
-async fn conv_of(db: &crate::db::conn::DbPool, l: &phone::ProactiveLinkRow) -> Result<Option<(String, bool)>, AppError> {
+pub(crate) async fn conv_of(db: &crate::db::conn::DbPool, l: &phone::ProactiveLinkRow) -> Result<Option<(String, bool)>, AppError> {
     for (id, persona, unanswered) in phone::get_phone_conversations_of(db, &l.contact_id).await? {
         let p = crate::db::conversation::resolve_conv_persona(db, persona.as_deref().unwrap_or(""), &l.contact_id).await;
         if p == l.owner_id {
@@ -378,6 +378,7 @@ struct Link {
     unanswered: bool,
     /// 일과·하루 수 열쇠: 캐릭터 id 또는 `cast:<출연진 id>`
     key: String,
+    quota_key: String,
     /// 일과를 읽을 대화방 (대화방 폰만, M97-12)
     host: Option<String>,
     talkativeness: i64,
@@ -402,6 +403,7 @@ async fn links(db: &crate::db::conn::DbPool) -> Result<Vec<Link>, AppError> {
             conv_id,
             unanswered,
             key: l.contact_id.clone(),
+            quota_key: l.contact_id.clone(),
             host: None,
             talkativeness: l.talkativeness,
             last_at: l.last_proactive_at,
@@ -420,6 +422,7 @@ async fn links(db: &crate::db::conn::DbPool) -> Result<Vec<Link>, AppError> {
         out.push(Link {
             conv_id: h.conversation_id,
             unanswered: h.unanswered,
+            quota_key: key.clone(),
             key,
             host: Some(h.host_conversation_id),
             talkativeness: h.talkativeness,
@@ -427,11 +430,52 @@ async fn links(db: &crate::db::conn::DbPool) -> Result<Vec<Link>, AppError> {
             mark: Mark::Hosted,
         });
     }
-    Ok(out)
+    // Route a caller once across global, hosted and forked contacts. Ambiguous legacy
+    // choices stay paused until the user explicitly picks a destination.
+    let origins: std::collections::HashMap<String, String> = sqlx::query_as::<_, (String, String)>(
+        "SELECT id,json_extract(meta,'$.callerOrigin') FROM conversations WHERE mode='phone' AND json_valid(meta) AND json_type(meta,'$.callerOrigin')='text'",
+    )
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .collect();
+    let mut grouped = std::collections::BTreeMap::<String, Vec<Link>>::new();
+    for mut l in out {
+        let key = origins.get(&l.conv_id).unwrap_or(&l.key).clone();
+        l.quota_key = key.clone();
+        grouped.entry(key).or_default().push(l);
+    }
+    let mut selected = vec![];
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    for (key, mut candidates) in grouped {
+        let only = (candidates.len() == 1).then(|| candidates[0].conv_id.clone());
+        sqlx::query("INSERT INTO proactive_routes(id,room) VALUES(?,?) ON CONFLICT(id) DO NOTHING")
+            .bind(&key)
+            .bind(only)
+            .execute(&mut *tx)
+            .await?;
+        let room: Option<String> = sqlx::query_scalar("SELECT room FROM proactive_routes WHERE id=?")
+            .bind(&key)
+            .fetch_one(&mut *tx)
+            .await?;
+        if let Some(i) = candidates.iter().position(|l| Some(&l.conv_id) == room.as_ref()) {
+            selected.push(candidates.swap_remove(i));
+        }
+    }
+    tx.commit().await?;
+    Ok(selected)
 }
 
 /// 선톡을 보낸(보낼) 시각을 남긴다 — 실패해도 남겨 같은 상대에게 곧바로 다시 보내지 않는다
 async fn mark_sent(db: &crate::db::conn::DbPool, l: &Link, at: i64) -> Result<(), AppError> {
+    let row = sqlx::query("UPDATE proactive_routes SET expected_head=COALESCE((SELECT head FROM timeline_channels WHERE room=?),0) WHERE room=?")
+        .bind(&l.conv_id)
+        .bind(&l.conv_id)
+        .execute(db)
+        .await?;
+    if row.rows_affected() != 1 {
+        return Err(AppError::validation("먼저 연락할 방이 변경되었습니다", None));
+    }
     match &l.mark {
         Mark::Global { owner_id, contact_id } => {
             let owner = Who { kind: "persona", id: owner_id };
@@ -578,7 +622,7 @@ async fn plan_on_leave(app: &AppHandle) -> Result<(), AppError> {
             over: sc.over,
             talkativeness: l.talkativeness,
             last_at: l.last_at,
-            today: counts.get(&l.key).copied().unwrap_or(0),
+            today: counts.get(&l.quota_key).copied().unwrap_or(0),
             unanswered: l.unanswered,
         };
         rows.push((l, plan));
@@ -648,6 +692,10 @@ async fn ring(app: &AppHandle, db: &crate::db::conn::DbPool, id: &str) -> Result
     if !can_ring(conv.meta.as_ref(), rand::rng().random::<f64>()) {
         return Ok(false);
     }
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM proactive_routes WHERE room=? AND expected_head IS NOT NULL")
+        .bind(id)
+        .fetch_one(db)
+        .await?;
     let call_id = uuid::Uuid::new_v4().to_string();
     let msg = crate::db::chat_ui::push_message(
         db,
@@ -660,7 +708,7 @@ async fn ring(app: &AppHandle, db: &crate::db::conn::DbPool, id: &str) -> Result
             character_id: None,
             meta: Some(serde_json::json!({
                 "hidden": true,
-                "info": {"voiceCall": true, "voiceCallId": call_id, "callInvite": true, "proactive": true}
+                "info": {"voiceCall": true, "voiceCallId": call_id, "callInvite": true, "proactive": true, "routeRevision":revision}
             })),
         },
     )
@@ -714,7 +762,7 @@ async fn check(app: &AppHandle, window: u32) -> Result<(), AppError> {
         let c = Candidate {
             rate: schedule::proactive_rate(st.busy, st.sleep, l.talkativeness.clamp(0, 100) as u8),
             last_at: l.last_at,
-            today: counts.get(&l.key).copied().unwrap_or(0),
+            today: counts.get(&l.quota_key).copied().unwrap_or(0),
             unanswered: l.unanswered,
             window,
         };
@@ -732,7 +780,7 @@ async fn check(app: &AppHandle, window: u32) -> Result<(), AppError> {
             super::chat_task::submit_auto(app, &l.conv_id, super::chat_task::ChatJob::Proactive { deliver_at: None }, FEATURE, "선톡").await?;
         }
         total += 1;
-        *counts.entry(l.key.clone()).or_default() += 1;
+        *counts.entry(l.quota_key.clone()).or_default() += 1;
     }
     Ok(())
 }

@@ -256,17 +256,26 @@ where
 /// 대화를 새 대화로 복사. `upto`가 있으면 그 메시지(포함)까지만 — 분기 나누기.
 /// 메시지 시각은 그대로 둔다 (기록 정렬이 created_at 기준).
 pub async fn copy_conversation(pool: &SqlitePool, id: &str, title: &str, upto: Option<&str>) -> Result<String, Error> {
-    let mut tx = pool.begin().await?;
+    copy_room(pool, id, title, upto, false).await
+}
+
+pub async fn copy_room(pool: &SqlitePool, id: &str, title: &str, upto: Option<&str>, standalone: bool) -> Result<String, Error> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let new_id = Uuid::new_v4().to_string();
     let t = now();
     sqlx::query(
         "INSERT INTO conversations (id,title,character_id,persona_id,prompt_preset_id,world_info_ids,mode,meta,pinned,images_enabled,folder_id,api_profile_id,model,created_at,updated_at,host_conversation_id)
-         SELECT ?,?,character_id,persona_id,prompt_preset_id,world_info_ids,mode,meta,0,images_enabled,folder_id,api_profile_id,model,?,?,host_conversation_id FROM conversations WHERE id = ?",
+         SELECT ?,?,character_id,persona_id,prompt_preset_id,world_info_ids,CASE WHEN ? THEN 'chat' ELSE mode END,
+         CASE WHEN ? THEN json_remove(COALESCE(meta,'{}'),'$.phone','$.phoneCalls','$.pendingReply','$.branch','$.callerOrigin') ELSE meta END,
+         0,images_enabled,folder_id,api_profile_id,model,?,?,CASE WHEN ? THEN NULL ELSE host_conversation_id END FROM conversations WHERE id = ?",
     )
     .bind(&new_id)
     .bind(title)
+    .bind(standalone)
+    .bind(standalone)
     .bind(t)
     .bind(t)
+    .bind(standalone)
     .bind(id)
     .execute(&mut *tx)
     .await?;
@@ -280,7 +289,19 @@ pub async fn copy_conversation(pool: &SqlitePool, id: &str, title: &str, upto: O
             return Err(Error::RowNotFound);
         }
     }
-    for r in rows {
+    for mut r in rows {
+        if standalone {
+            if let Some(mut m) = r.meta.as_deref().and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok()) {
+                if crate::service::chat::phone_life::pending_delivery(Some(&m), t) || m.pointer("/info/callInvite").and_then(|v| v.as_bool()) == Some(true) {
+                    continue;
+                }
+                if let Some(info) = m.get_mut("info").and_then(|v| v.as_object_mut()) {
+                    info.remove("proactive");
+                    info.remove("routeRevision");
+                }
+                r.meta = Some(m.to_string());
+            }
+        }
         let last = upto == Some(r.id.as_str());
         sqlx::query(
             "INSERT INTO messages (id,conversation_id,seq,role,name,content,character_id,meta,created_at,updated_at)
@@ -342,9 +363,11 @@ where
 
 /// 새 메시지 저장 (seq는 알아서). 저장된 메시지를 돌려준다.
 pub async fn push_message(pool: &SqlitePool, mut input: MessageInput) -> Result<Message, Error> {
-    input.seq = next_seq(pool, &input.conversation_id).await?;
-    let msg = super::conversation::append_message(pool, input).await?;
-    super::conversation::touch_conversation(pool, &msg.conversation_id).await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    input.seq = next_seq(&mut *tx, &input.conversation_id).await?;
+    let msg = super::conversation::append_message(&mut *tx, input).await?;
+    super::conversation::touch_conversation(&mut *tx, &msg.conversation_id).await?;
+    tx.commit().await?;
     Ok(msg)
 }
 

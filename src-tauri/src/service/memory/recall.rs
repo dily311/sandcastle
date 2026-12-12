@@ -171,6 +171,7 @@ pub fn select(scan: &search::Scan) -> Vec<RawHit> {
 
 /// 어느 대화에서 찾을까 (제외한 대화·캐릭터 폰 엿보기는 빠짐)
 async fn source_conversations(db: &SqlitePool, p: &RecallParams<'_>) -> Result<Vec<(String, String)>> {
+    let linked = crate::service::chat::link::related_ids(db, p.conversation_id).await;
     let rows: Vec<(String, Option<String>, Option<String>)> = match p.cfg.recall_scope.as_str() {
         "all" => sqlx::query_as("SELECT id, title, meta FROM conversations").fetch_all(db).await?,
         "character" if !p.character_id.is_empty() => {
@@ -188,7 +189,7 @@ async fn source_conversations(db: &SqlitePool, p: &RecallParams<'_>) -> Result<V
     };
     Ok(rows
         .into_iter()
-        .filter(|(_, _, meta)| is_eligible(meta.as_deref()))
+        .filter(|(id, _, meta)| (id == p.conversation_id || linked.contains(id)) && is_eligible(meta.as_deref()))
         .map(|(id, title, _)| (id, title.unwrap_or_default()))
         .collect())
 }

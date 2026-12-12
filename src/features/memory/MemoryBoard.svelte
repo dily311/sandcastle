@@ -37,6 +37,13 @@
 	let dragging = $state<MemoryNode | null>(null);
 	let dropTarget = $state<MemorySubjectType | null>(null);
 
+	const source = $derived(library.conversation(conversationId));
+	const root = $derived(source?.hostConversationId ?? conversationId);
+	const contexts = $derived(library.conversations.filter(c => c.id === root || c.hostConversationId === root));
+	let selected = $state("");
+	const target = $derived(contexts.find(c => c.id === selected)?.id ?? conversationId);
+	let pending = $state(false);
+	let loadVersion = 0;
 	const columns = $derived(groupBySubject(nodes));
 
 	// ---- 항목(위키) 보기 (M87): 같은 키워드를 가진 기억을 한 항목으로, 로어북 항목으로 옮기기 ----
@@ -88,14 +95,23 @@
 
 	/** 목록 필터와 상관없이 이 대화와 이어진 대화(대화방 폰 ↔ 호스트)의 기억 전부 */
 	async function load() {
-		nodes = await call(commands.listMemoryGraphNodes(conversationId, null, null), { ...src, silent: true }).catch(() => [] as MemoryNode[]);
+		const version = ++loadVersion;
+		const [next, status] = await Promise.all([
+			call(commands.listMemoryGraphNodes(target, null, null), { ...src, silent: true }).catch(() => [] as MemoryNode[]),
+			call(commands.timelinePhone(target, null), { ...src, silent: true }).catch(() => null),
+		]);
+		if (version !== loadVersion) return;
+		nodes = next;
+		pending = (status as { policyPending?: boolean } | null)?.policyPending === true;
 		loaded = true;
 	}
 	async function refreshBoth() {
 		await Promise.all([load(), onchanged()]);
 	}
 	$effect(() => {
-		void conversationId;
+		void target;
+		nodes = [];
+		loaded = false;
 		void load();
 	});
 
@@ -246,6 +262,11 @@
 			<h3 data-tauri-drag-region>{$_("extraTools.mgBoardTitle")}</h3>
 			<span class="hint" data-tauri-drag-region>{$_("extraTools.mgBoardHint")}</span>
 		</div>
+		{#if contexts.length > 1}
+			<Select value={target} aria-label="어느 대화에서 사용할 기억을 볼까요?"
+				options={contexts.map(c => ({ value: c.id, label: (c.id === root ? "일반 대화" : "폰") + " · " + c.title }))}
+				onchange={(event) => (selected = event.currentTarget.value)} />
+		{/if}
 		<div class="bar-right">
 			<div class="view-switch" role="group" aria-label={$_("extraTools.mgViewAria")}>
 				<Button size="sm" variant={view === "columns" ? "secondary" : "ghost"} aria-pressed={view === "columns"} onclick={() => (view = "columns")}>{$_("extraTools.mgViewColumns")}</Button>
@@ -258,6 +279,7 @@
 			<IconButton size="sm" label={$_("extraTools.mgBoardCloseAria")} onclick={onclose}><X /></IconButton>
 		</div>
 	</header>
+	{#if pending}<p class="hint" role="status">공개 범위 정책 동기화 대기 중이라 일부 공유가 보류됨</p>{/if}
 
 	{#if view === "entities"}
 		<div class="entities">
@@ -285,7 +307,7 @@
 							{#each entity.nodes as n (n.id)}
 								<MemoryNodeCard
 									node={n}
-									{conversationId}
+									conversationId={target}
 									ondragstart={() => {}}
 									ondragend={() => {}}
 									onsaveedit={(content, keywords, subjectType) => saveEdit(n, content, keywords, subjectType)}
@@ -341,7 +363,7 @@
 						<div class="slot" class:lifted={dragging?.id === node.id}>
 							<MemoryNodeCard
 								{node}
-								{conversationId}
+								conversationId={target}
 								ondragstart={(e) => onDragStart(node, e)}
 								ondragend={onDragEnd}
 								onsaveedit={(content, keywords, subjectType) => saveEdit(node, content, keywords, subjectType)}

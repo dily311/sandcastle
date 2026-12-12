@@ -30,6 +30,7 @@
 	import { regexVersion } from "$shared/stores/regexVersion.svelte";
 	import { onMount, tick } from "svelte";
 	import { ChevronLeft, ChevronsDownUp, ChevronsUpDown, Copy, ExternalLink, Eye, EyeOff, FileSearch, ImagePlus, Languages, LogOut, Menu, MessageCirclePlus, Pencil, Plus, RefreshCw, Send, Square, Trash2, UserPlus, UserRoundPen, Users, Volume2, X } from "@lucide/svelte";
+	import { pluginSetting } from "$shared/stores/aiTools.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import Ghostwrite from "$features/ghost/Ghostwrite.svelte";
 	import { ghost } from "$features/ghost/ghost.svelte";
@@ -42,7 +43,7 @@
 	import { call, commands } from "$shared/ipc/client";
 	import { IMAGE_FILES, pickFiles, saveTo } from "$shared/ipc/dialog";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
-	import { confirmAction } from "$shared/stores/confirm.svelte";
+	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { theme } from "$app/theme.svelte";
@@ -70,7 +71,9 @@
 	import { registerComposer } from "$shared/html/bridge";
 	import StatusWindow from "$features/status/StatusWindow.svelte";
 	import { isStatusPin } from "$features/status/pin";
+	import MemoryBoard from "$features/memory/MemoryBoard.svelte";
 	import { panel } from "$app/panel.svelte";
+	import { operation } from "$app/operation";
 	import { openConversation } from "$app/openConversation";
 
 	// windowed: 대화방 창(5-I-3) — 뒤로 단추 대신 창 단추
@@ -137,7 +140,7 @@
 	const hostConv = $derived(conv.hostConversationId ? library.conversation(conv.hostConversationId) : undefined);
 	/** 대화방으로 가서 오른쪽 패널의 폰 탭에서 이 폰 대화를 연다 */
 	function goToHost() {
-		if (hostConv) openConversation(conv);
+		if (hostConv) openConversation(hostConv);
 	}
 	// 단체 채팅방(M68)은 AI가 `이름: 메시지` 줄로 답하므로 늘 사람별 말풍선으로. 테마의 "멀티 프로필 그림"을 켜도 나눔
 	const multi = $derived(!!group || theme.chat.showMultiCharAvatars);
@@ -792,6 +795,10 @@
 							() => toasts.error($_("phoneUi.copyFailedToast")),
 						),
 				},
+				{ label: "여기까지 이야기 분기", visible: !!hostConv, onselect: async () => {
+					const fork = await library.branch(conv.id, m.id);
+					openConversation(fork);
+				} },
 				{ label: $_("phoneUi.editMenu"), icon: Pencil, onselect: () => startEdit(m) },
 				{ label: meta.hidden ? $_("msgItem.showToAi") : $_("msgItem.hideFromAi"), icon: meta.hidden ? Eye : EyeOff, onselect: () => session.setHidden(m, !meta.hidden) },
 				{ label: isFolded ? $_("phoneUi.expand") : $_("phoneUi.collapse"), icon: isFolded ? ChevronsUpDown : ChevronsDownUp, onselect: () => (folded[m.id] = !isFolded) },
@@ -830,6 +837,37 @@
 		if (!target.closest(".b, .photo, .sc-phone-sticker, .sticker-missing, .sc-phone-transfer, .html-card")) return;
 		bubbleMenu(e, r);
 	}
+	let memories = $state(false);
+	let proposals = $state<Awaited<ReturnType<typeof commands.listMemoryGraphProposals>>>([]);
+	async function refreshMemories() {
+		proposals = await call(commands.listMemoryGraphProposals(conv.id), { source: "memory_graph" });
+	}
+	let route = $state<{ active: boolean; policyPending: boolean } | null>(null);
+	async function routeStatus(room: string, active: boolean | null) {
+		const value = await call(commands.timelinePhone(room, active), { source: "phone" });
+		if (room === conv.id) route = value as typeof route;
+		if (active !== null) await library.refresh(room);
+	}
+	$effect(() => {
+		route = null;
+		if (conv.hostConversationId) void routeStatus(conv.id, null);
+	});
+	async function transition(meet: boolean) {
+		if (!hostConv) return;
+		const from = meet ? conv : hostConv;
+		const to = meet ? hostConv : conv;
+		const summary = await promptText({
+			title: meet ? "만나서 이어가기" : "헤어진 뒤 문자하기",
+			message: "상황을 한 줄로 남길 수 있어요. 비워 두어도 됩니다.",
+			input: { value: "", placeholder: meet ? "약속한 장소에서 만났다" : "헤어져 각자 집으로 가는 중" },
+			confirmLabel: "장면 전환",
+		});
+		if (summary === null) return;
+		await operation(["transition", from.id, to.id, summary.trim()], key =>
+			call(commands.timelineTransition(from.id, to.id, summary.trim(), key), { source: "phone" }));
+		openConversation(to);
+		toasts.success(meet ? "만나서 대화를 이어갑니다." : "문자로 대화를 이어갑니다.");
+	}
 	function proactiveMenu(): MenuItem[] {
 		if (!phoneOptions.proactive || group || !ch || (ch.kind !== "character" && ch.kind !== "cast")) return [];
 		const { kind, id } = ch;
@@ -837,7 +875,10 @@
 		const label = $_("phoneSchedule.proactive");
 		if (host) {
 			const checked = chatPhone.proactive(host, kind, id);
-			return [{ label, checked, onselect: () => chatPhone.setProactive(host, kind, id, !checked) }];
+			return [
+				{ label, checked, onselect: async () => { await chatPhone.setProactive(host, kind, id, !checked); await routeStatus(conv.id, null); } },
+				{ label: route?.active ? "먼저 연락 일시 중지" : "이쪽에서 먼저 연락받기", visible: checked && route !== null, onselect: () => routeStatus(conv.id, !route?.active) },
+			];
 		}
 		const contact = phone.contacts.find((c) => c.contactKind === kind && c.contactId === id);
 		if (kind !== "character" || phone.prefs.owner?.kind !== "persona" || !contact) return [];
@@ -851,6 +892,16 @@
 			items: [
 				{ label: $_("phoneUi.nudgeMenu"), icon: MessageCirclePlus, disabled: session.busy, onselect: nudge },
 				...proactiveMenu(),
+				{ label: "이야기 기억 보기", visible: plugins.on("memory") && pluginSetting.value?.memory?.mode === "advanced" && !watching, onselect: async () => { await refreshMemories(); memories = true; } },
+				{ label: "일반 대화로 돌아가기", visible: !!hostConv, onselect: goToHost },
+				{ label: "만나서 이어가기", visible: !!hostConv, onselect: () => transition(true) },
+				{ label: "헤어진 뒤 문자하기", visible: !!hostConv, onselect: () => transition(false) },
+				{ label: "이 방의 기억만 따로 보관", visible: !!hostConv, checked: !!(conv.meta as { memoryPrivate?: boolean } | null)?.memoryPrivate,
+					onselect: async () => {
+						const room = conv.id;
+						await library.patchMeta(room, { memoryPrivate: !(conv.meta as { memoryPrivate?: boolean } | null)?.memoryPrivate });
+						await routeStatus(room, null);
+					} },
 				{ label: $_("characterStickers.title"), icon: Gift, visible: !!ch && !group, disabled: session.busy || session.loading, onselect: () => (gifting = true) },
 				{ label: $_("phoneUi.groupInviteMenu"), icon: UserPlus, visible: !!roomMembers, onselect: () => void openGroupEdit() },
 				{ label: $_("phoneUi.peekMenu"), icon: Eye, visible: !group, disabled: session.busy, onselect: peek },
@@ -882,6 +933,17 @@
 	}
 </script>
 
+{#if memories}
+	<MemoryBoard conversationId={conv.id} {proposals} onchanged={refreshMemories} onclose={() => (memories = false)}
+		onopen={(cid, mid) => {
+			if (cid === conv.id) void jumpTo(mid);
+			else {
+				const target = library.conversation(cid);
+				if (target) openConversation(target);
+			}
+		}} />
+{/if}
+
 {#if inCall && ch}
 	<PhoneCall {session} {incomingId} name={ch.name} avatar={fileSrc(ch.avatar)} onend={() => { inCall = false; incomingId = undefined; void done(); void scrollDown(); }} />
 {:else if transcript}
@@ -901,6 +963,7 @@
 			{#if !windowed || embedded}<button class="plain" aria-label={$_("phoneUi.backAria")} onclick={onback}><ChevronLeft /></button>{/if}
 			<span class="room-title"><span class="title-row"><strong>{ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : conv.title)}</strong>{#if group}<button class="group-count" title={$_("phoneUi.groupInviteMenu")} aria-label={$_("phoneUi.groupChatAria", { values: { count: memberLooks.length + (watching ? 0 : 1) } })} onclick={() => void openGroupEdit()}><Users />{memberLooks.length + (watching ? 0 : 1)}</button>{/if}{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}</span><ScheduleDot characterId={partnerKey} /></span>
 		</div>
+		{#if route?.policyPending}<small role="status">공개 범위 정책 동기화 대기 중이라 일부 공유가 보류됨</small>{/if}
 		<span class="bar-btns">
 			{#if ch && !group && !capturing}
 				<button class="plain" disabled={!!incoming.ringing || session.busy || session.loading || slashRuns.isRunning(conv.id)} aria-label={$_("phoneCall.title")} title={$_("phoneCall.title")} onclick={() => (inCall = true)}><Phone /></button>
@@ -928,7 +991,14 @@
 						{#if !mine}<span class="name sc-bubble-name">{ch?.name ?? conv.title}</span>{/if}
 						<div class="line">
 							{#if mine}<span class="t">{r.time}</span>{/if}
-							<button class="b sc-bubble call-entry" disabled={capturing} title={mine ? $_("phoneCall.outgoing") : $_("phoneCall.incoming")} onclick={() => { historyScroll = scroller?.scrollTop ?? 0; transcript = record; }}>
+							<button class="b sc-bubble call-entry" disabled={capturing} title={mine ? $_("phoneCall.outgoing") : $_("phoneCall.incoming")} oncontextmenu={(event) => {
+								if (!hostConv) return;
+								event.preventDefault();
+								const messageId = r.key;
+								menu = { at: { x: event.clientX, y: event.clientY }, items: [
+									{ label: "이 통화까지 이야기 분기", onselect: async () => openConversation(await library.branch(conv.id, messageId)) },
+								] };
+							}} onclick={() => { historyScroll = scroller?.scrollTop ?? 0; transcript = record; }}>
 								{#if mine}<PhoneOutgoing size={16} />{:else}<PhoneIncoming size={16} />{/if}
 								{#if record.missed}{$_("phoneCall.missed")}{:else}{$_("phoneCall.ended")} · {callDuration(Math.max(0, Math.floor((record.endedAt - record.startedAt) / 1000)))}{/if}
 							</button>

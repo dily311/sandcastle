@@ -270,7 +270,12 @@ pub async fn write_bundle(
     let created_at = chrono::Utc::now().timestamp_millis();
 
     // ---- DB에서 읽기 ----
-    let mut conn = db.acquire().await?;
+    // Publish due messages first, then read all tables from the same snapshot.
+    // File serialization must not hold the SQLite writer lock.
+    let mut publish = db.begin_with("BEGIN IMMEDIATE").await?;
+    crate::service::timeline::flush(&mut publish).await?;
+    publish.commit().await?;
+    let mut conn = db.begin().await?;
     let schema = Schema::load(&mut conn).await?;
     // 테이블마다 임시 파일에 한 줄씩 써 둔다 — 행 전체를 메모리에 올리지 않는다 (1-F-3): (이름, 행 수, 파일)
     let mut tables: Vec<(String, u64, tempfile::NamedTempFile)> = vec![];
@@ -284,8 +289,13 @@ pub async fn write_bundle(
             .map(|c| format!("'{}', {}", c.replace('\'', "''"), crate::db::schema::quote(c)))
             .collect::<Vec<_>>()
             .join(", ");
+        let published = match t.as_str() {
+            "messages" => " AND NOT EXISTS(SELECT 1 FROM timeline_pending WHERE message_id=messages.id)",
+            "message_bookmarks" => " AND NOT EXISTS(SELECT 1 FROM timeline_pending WHERE message_id=message_bookmarks.message_id)",
+            _ => "",
+        };
         let sql = format!(
-            "SELECT json_object({obj}) FROM {} WHERE updated_at > ? ORDER BY rowid",
+            "SELECT json_object({obj}) FROM {} WHERE updated_at > ?{published} ORDER BY rowid",
             crate::db::schema::quote(&t)
         );
         let mut stream = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql)).bind(since).fetch(&mut *conn);
@@ -329,7 +339,7 @@ pub async fn write_bundle(
         .fetch_one(&mut *conn)
         .await?
         .unwrap_or(0);
-    drop(conn);
+    conn.commit().await?;
 
     let mut shared = Value::Object(settings_scope::shared_part(settings));
     portable(&mut shared);

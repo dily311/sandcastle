@@ -726,20 +726,33 @@ pub async fn undo_rollup(db: &SqlitePool, conversation_id: &str) -> Result<Optio
 
 /// 분기: 분기점(`branch_seq`)까지 덮은 조각만 새 대화로 복제하고, 메시지 id는 seq로 새 대화의 id에 다시 매핑한다
 pub async fn copy_for_branch(db: &SqlitePool, from: &str, to: &str, branch_seq: i64) -> Result<u64> {
-    let rows = list_chunks(db, from).await?;
+    let mut tx = db.begin().await?;
+    let n = copy_in(&mut tx, from, to, branch_seq).await?;
+    tx.commit().await?;
+    Ok(n)
+}
+
+pub(crate) async fn copy_in(db: &mut sqlx::SqliteConnection, from: &str, to: &str, branch_seq: i64) -> Result<u64> {
+    let rows = sqlx::query("SELECT * FROM memory_summaries WHERE conversation_id = ? ORDER BY from_seq ASC, created_at ASC")
+        .bind(from)
+        .fetch_all(&mut *db)
+        .await?
+        .iter()
+        .map(row_to_chunk)
+        .collect::<Result<Vec<_>>>()?;
     let prefix = valid_prefix(&rows);
     if prefix.is_empty() {
         return Ok(0);
     }
     let seq_of_old: HashMap<String, i64> = sqlx::query_as::<_, (String, i64)>("SELECT id, seq FROM messages WHERE conversation_id = ?")
         .bind(from)
-        .fetch_all(db)
+        .fetch_all(&mut *db)
         .await?
         .into_iter()
         .collect();
     let new_by_seq: HashMap<i64, String> = sqlx::query_as::<_, (String, i64)>("SELECT id, seq FROM messages WHERE conversation_id = ?")
         .bind(to)
-        .fetch_all(db)
+        .fetch_all(&mut *db)
         .await?
         .into_iter()
         .map(|(id, seq)| (seq, id))
@@ -772,7 +785,7 @@ pub async fn copy_for_branch(db: &SqlitePool, from: &str, to: &str, branch_seq: 
                 .bind(now)
                 .bind(now)
                 .bind(now)
-                .execute(db)
+                .execute(&mut *db)
         .await?;
         copied += 1;
     }

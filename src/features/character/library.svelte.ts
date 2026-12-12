@@ -1,3 +1,4 @@
+import { operation } from "$app/operation";
 // 캐릭터·대화·폴더와 대화 설정에 쓰는 목록(페르소나·프리셋·API). 화면들이 같이 쓴다.
 import { get } from "svelte/store";
 import { _ } from "svelte-i18n";
@@ -275,15 +276,29 @@ class Library {
 		await call(commands.moveConversation(id, folderId), src);
 		this.patch(id, { folderId });
 	}
+	/** 분기에서 함께 생긴 호스트와 폰만 반영한다. 이미 성공한 분기를 목록 오류로 다시 만들지 않는다. */
+	private async addTimeline(conv: Conversation) {
+		this.put(conv);
+		if (conv.mode === "phone" && !conv.hostConversationId) return;
+		const hostId = conv.hostConversationId ?? conv.id;
+		const list = await call(commands.getAllConversations(), { ...src, silent: true }).catch(() => null);
+		if (!list) {
+			if (conv.hostConversationId) await this.refresh(hostId);
+			return;
+		}
+		const rooms = list.filter(c => (c.id === hostId || c.hostConversationId === hostId) && !this.conversation(c.id));
+		this.conversations.unshift(...rooms);
+		writeListCache(this.characters, this.conversations);
+	}
 	async duplicate(id: string) {
 		const conv = await call(commands.duplicateConversation(id), src);
-		this.put(conv);
+		await this.addTimeline(conv);
 		toasts.success(tr("chatExtra.duplicatedToast"));
 		return conv;
 	}
 	async branch(id: string, messageId: string) {
-		const conv = await call(commands.branchConversation(id, messageId), src);
-		this.put(conv);
+		const conv = await operation(["branch", id, messageId], key => call(commands.branchConversation(id, messageId, key), src));
+		await this.addTimeline(conv);
 		return conv;
 	}
 	/** 휴지통으로 (2-A-3). "되돌리기" 알림을 띄운다 */

@@ -465,6 +465,17 @@ impl ChatManager {
             Err(e) => return Err(AppError::from(e).into()),
         };
         reject_read_mode(&conv)?;
+        let route_revision = if matches!(&kind, TurnKind::Proactive { .. }) {
+            crate::service::timeline::validate_route(db, conversation_id, false).await?;
+            Some(
+                sqlx::query_scalar::<_, i64>("SELECT revision FROM proactive_routes WHERE room=?")
+                    .bind(conversation_id)
+                    .fetch_one(db)
+                    .await?,
+            )
+        } else {
+            None
+        };
         let mut fallback = current_conv_request(settings)?;
         phone_defaults(app, &conv.mode, &mut fallback);
         if voice_call {
@@ -473,6 +484,7 @@ impl ChatManager {
             }
             let greeting = matches!(&kind, TurnKind::Send(text, ..) if text.trim().is_empty());
             if greeting {
+                crate::service::timeline::validate_route(db, conversation_id, true).await?;
                 let last = chat_ui::last_message(db, conversation_id).await.map_err(AppError::from)?;
                 if !last.is_some_and(|m| super::proactive::matches_invite(m.meta.as_ref(), call_id.as_deref().unwrap_or_default(), m.created_at, now_ms())) {
                     return Err(AppError::validation("수신 전화가 만료되었거나 이미 처리됐습니다", None).into());
@@ -778,7 +790,7 @@ impl ChatManager {
             auto_image,
             summary_use,
             memory_static_hash,
-            memory_static_ids,
+            mut memory_static_ids,
             note_texts,
         } = enrich_context(
             Some(app),
@@ -816,7 +828,11 @@ impl ChatManager {
         // - 재생성(Regenerate) 시 이전 회상 hits를 재사용해 중복 임베딩·recall_count 중복 증가를 막는다.
         // - 정적 기억 앞부분(Prefix Cache)을 깨지 않도록 현재 입력 직전 user 역할 턴으로 주입한다.
         let mut graph_used_tokens = 0usize;
-        let mut graph_recalled_msg_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut graph_recalled_msg_ids: std::collections::HashSet<String> = context
+            .phone_link
+            .as_ref()
+            .map(|block| block.sources.iter().cloned().collect())
+            .unwrap_or_default();
         let graph_recall_meta = if crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::MEMORY_GRAPH) {
             let query_input = match already_stored {
                 true => regex.apply(&input, RegexPlacement::UserInput, &[RegexTarget::Prompt], Some(0)),
@@ -897,6 +913,9 @@ impl ChatManager {
                     }
                 }
 
+                let mut visible = graph_recalled_msg_ids.clone();
+                visible.extend(context.history.iter().filter_map(|h| h.message_id.clone()));
+                memory_static_ids.extend(crate::service::memory::knowledge::covered_nodes(db, &visible).await?);
                 match crate::service::memory_graph::recall::recall_for_turn_with_options(
                     db,
                     store.as_deref().map(|s| s.as_ref()),
@@ -933,7 +952,7 @@ impl ChatManager {
                             out.meta.hits = quoted.hits;
                             out.meta.tokens += quoted.added_tokens as u32;
                             graph_used_tokens = out.meta.tokens as usize;
-                            graph_recalled_msg_ids = out.recalled_source_message_ids;
+                            graph_recalled_msg_ids.extend(out.recalled_source_message_ids);
                             context.history.push(crate::models::ai_service::HistoryItem {
                                 images: vec![],
                                 role: "user".into(),
@@ -1282,7 +1301,9 @@ impl ChatManager {
             });
         }
         if proactive {
+            crate::service::timeline::validate_route(db, conversation_id, false).await?;
             info["proactive"] = json!(true);
+            info["routeRevision"] = json!(route_revision);
             if let Some(at) = deliver_at.filter(|at| *at > now_ms()) {
                 info["deliverAt"] = json!(at);
             }

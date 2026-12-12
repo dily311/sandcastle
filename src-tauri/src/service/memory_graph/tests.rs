@@ -3157,9 +3157,9 @@ tall
     );
 }
 
-/// M70: 대화방 폰 대화의 상대가 호스트와 다른 캐릭터여도(더한 캐릭터·단체 채팅방) 호스트 대화방의 공유 기억이 들어간다
+/// M125: 호스트에서 공유 표시한 기억도 다른 인물에게 자동 전달하지 않는다.
 #[tokio::test]
-async fn hosted_phone_with_other_character_gets_host_shared_memory() {
+async fn hosted_phone_with_other_character_excludes_host_memory() {
     use super::static_block;
 
     static_block::clear_cache_for_test();
@@ -3184,10 +3184,10 @@ async fn hosted_phone_with_other_character_gets_host_shared_memory() {
     let local = repo::create_node(&db, chat_input("conv1", "호스트에만 남는 잡담")).await.unwrap();
 
     let snap = static_block::get_or_build_static_snapshot(&db, "phone2").await.unwrap();
-    assert!(snap.included_ids.contains(&shared.id), "호스트의 공유 기억이 다른 캐릭터 폰 대화에도");
+    assert!(!snap.included_ids.contains(&shared.id), "다른 인물에게는 비공개");
     assert!(!snap.included_ids.contains(&local.id), "공유 아닌 기억은 빼고");
     let visible = repo::list_visible_nodes_for_conversation(&db, "phone2", None, None).await.unwrap();
-    assert!(visible.iter().any(|n| n.id == shared.id));
+    assert!(!visible.iter().any(|n| n.id == shared.id));
     // 전역 폰 대화(conv2)는 이어진 대화가 없어 그대로 따로
     let global = static_block::get_or_build_static_snapshot(&db, "conv2").await.unwrap();
     assert!(!global.included_ids.contains(&shared.id));
@@ -3537,8 +3537,12 @@ fn context_query_scans_recent_messages_like_world_info() {
 }
 
 #[tokio::test]
-async fn room_phone_recalls_any_host_memory_by_context() {
+async fn room_phone_recalls_same_actor_and_persona_memory_by_context() {
     let db = setup_db().await;
+    sqlx::query("UPDATE conversations SET persona_id='p1' WHERE id='conv1'")
+        .execute(&db)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO conversations (id, title, character_id, persona_id, mode, host_conversation_id, created_at, updated_at) VALUES ('rp', '폰', 'c1', 'p1', 'phone', 'conv1', 1, 1)")
         .execute(&db)
         .await
@@ -3683,4 +3687,80 @@ async fn recall_lifts_memories_of_the_kind_named_in_the_scene() {
     let (pb, pc) = (ids.iter().position(|i| *i == b.id).unwrap(), ids.iter().position(|i| *i == c.id).unwrap());
     assert_eq!(ids[0], a.id);
     assert!(pb < pc, "{ids:?}");
+}
+
+#[tokio::test]
+async fn timeline_knowledge_cut_is_half_open_and_private() {
+    use crate::service::{chat::link, timeline};
+    let db = setup_db().await;
+    sqlx::query("UPDATE conversations SET persona_id='p1' WHERE id='conv1'")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO conversations (id,title,character_id,persona_id,mode,host_conversation_id,meta,created_at,updated_at)
+    VALUES('phone1','phone','c1','p1','phone','conv1',json_object('phone',json_object('proactive',json('true'))),1,1)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert!(extract::load_conversation_context(&db, "phone1").await.is_ok());
+    assert_eq!(link::related_ids(&db, "phone1").await, vec!["conv1"]);
+    for (room, content) in [("conv1", "three"), ("phone1", "five")] {
+        sqlx::query("INSERT INTO messages(id,conversation_id,seq,role,content,created_at,updated_at) VALUES(?,?,1,'user',?,1,1)")
+            .bind(format!("m-{content}"))
+            .bind(room)
+            .bind(content)
+            .execute(&db)
+            .await
+            .unwrap();
+        let mut input = chat_input(room, content);
+        input.dedupe_key = Some("meeting#time".into());
+        if room == "phone1" {
+            input.origin_scope = MemoryScope::PhoneMsg;
+        }
+        repo::create_node(&db, input).await.unwrap();
+    }
+    let intervals = |root: String| {
+        let pool = db.clone();
+        async move {
+            sqlx::query_as::<_, (i64, Option<i64>)>("SELECT learned_seq,until_seq FROM memory_knowledge WHERE timeline_id=? ORDER BY learned_seq")
+                .bind(root)
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(intervals("conv1".into()).await, vec![(2, Some(3)), (3, None)]);
+    let first = timeline::fork(&db, "conv1", Some("m-three"), "first").await.unwrap();
+    assert_eq!(intervals(first.id).await, vec![(2, None)]);
+    let second = timeline::fork(&db, "phone1", Some("m-five"), "second").await.unwrap();
+    assert_eq!(intervals(second.host_conversation_id.unwrap()).await, vec![(2, Some(3)), (3, None)]);
+    sqlx::query("UPDATE conversations SET meta=json_set(meta,'$.memoryPrivate',json('true')) WHERE id='phone1'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(!timeline::policy_pending(&db, "phone1").await.unwrap());
+    assert!(link::related_ids(&db, "phone1").await.is_empty());
+    sqlx::query("UPDATE timeline_policies SET private_rooms='[]' WHERE id='conv1'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(timeline::policy_pending(&db, "phone1").await.unwrap());
+    sqlx::query("UPDATE conversations SET meta=json_remove(meta,'$.memoryPrivate') WHERE id='phone1'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(link::related_ids(&db, "phone1").await, vec!["conv1"]);
+    sqlx::query("UPDATE conversation_timelines SET policy_version='later' WHERE id='conv1'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(timeline::policy_pending(&db, "phone1").await.unwrap());
+    assert!(link::related_ids(&db, "phone1").await.is_empty());
+    sqlx::query("UPDATE messages SET content='changed' WHERE id='m-five'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(intervals("conv1".into()).await, vec![(2, Some(3))]);
 }

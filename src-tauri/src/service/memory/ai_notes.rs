@@ -44,7 +44,7 @@ pub fn enabled_with(plugin_on: bool, setting_on: bool, conv: &Conversation) -> b
     plugin_on
         && setting_on
         && matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Chat | ConversationMode::Phone)
-        && conv.host_conversation_id.is_none()
+        && super::is_eligible(conv.meta.as_ref().map(|v| v.to_string()).as_deref())
         && !meta_flag(conv.meta.as_ref(), "memoryOff")
 }
 
@@ -724,29 +724,37 @@ pub async fn live_lines(db: &SqlitePool, conv: &Conversation) -> Vec<String> {
     picked.iter().map(|n| line(&n.note)).collect()
 }
 
-/// 대화방 폰 (M74): 호스트 대화방의 단기기억을 받는다 (호스트가 단기기억을 쓰는 대화일 때만)
-pub async fn push_host_block(
+/// Transfer only the other participant's unrepresented short-term notes.
+pub async fn push_linked_block(
     app: &AppHandle,
     db: &SqlitePool,
     conv: &Conversation,
     preset: &crate::service::app_prompts::PresetPrompts,
     dynamic_rules: &mut Vec<String>,
-) -> Vec<String> {
-    let Some(host_id) = conv.host_conversation_id.as_deref() else { return vec![] };
-    let Ok(host) = crate::db::conversation::get_conversation(db, host_id).await else {
-        return vec![];
+    window: &HashSet<String>,
+    notes: &mut Vec<String>,
+) {
+    let Ok(rooms) = crate::service::chat::link::related(db, conv).await else {
+        return;
     };
-    if !enabled(app, &host) {
-        return vec![];
+    for other in rooms {
+        if !enabled(app, &other) {
+            continue;
+        }
+        let Ok(book) = collect(db, &other, None).await else { continue };
+        let (picked, _) = pick_for_block(&book.live, window);
+        let mut lines = Vec::new();
+        for n in picked {
+            if !notes.iter().any(|text| similarity(text, &n.note.text) >= SIMILAR) {
+                lines.push(line(&n.note));
+                notes.push(n.note.text.clone());
+            }
+        }
+        if !lines.is_empty() {
+            dynamic_rules.push(crate::service::app_prompts::memory_notes_linked(preset, &other.title, &lines.join("\n")));
+            break;
+        }
     }
-    let Ok(book) = collect(db, &host, None).await else { return vec![] };
-    let (picked, _) = pick_for_block(&book.live, &HashSet::new());
-    if picked.is_empty() {
-        return vec![];
-    }
-    let lines: Vec<String> = picked.iter().map(|n| line(&n.note)).collect();
-    dynamic_rules.push(crate::service::app_prompts::memory_notes_linked(preset, "the main chat", &lines.join("\n")));
-    picked.iter().map(|n| n.note.text.clone()).collect()
 }
 
 /// SNS 새로고침 (M74): 계정마다 폰 주인과의 메신저 대화의 단기기억 (없으면 None)

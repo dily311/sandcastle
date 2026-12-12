@@ -438,7 +438,7 @@ async fn enabled_for_chats_and_global_phone_with_both_switches() {
     phone.mode = "phone".into();
     assert!(enabled_with(true, true, &phone), "전역 폰 대화도 직접 만든다 (M74)");
     phone.host_conversation_id = Some(on.id.clone());
-    assert!(!enabled_with(true, true, &phone), "대화방 폰은 호스트의 것을 받기만");
+    assert!(enabled_with(true, true, &phone), "대화방 폰도 직접 단기 기억을 만든다");
 }
 
 #[test]

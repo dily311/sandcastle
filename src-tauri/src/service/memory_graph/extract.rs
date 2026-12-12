@@ -97,6 +97,7 @@ fn record_confirmed_memory(report: &mut ExtractReport, content: &str) {
 
 #[derive(Debug, Clone)]
 pub struct ConversationContext {
+    pub global_phone: bool,
     pub conversation_id: String,
     pub character_id: String,
     pub persona_id: String,
@@ -111,15 +112,10 @@ fn meta_bool(meta: Option<&str>, key: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn is_peek_conversation(meta: Option<&str>) -> bool {
-    meta.and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .is_some_and(|v| v.get("phone").is_some_and(|p| !p.is_null() && p.as_bool() != Some(false)))
-}
-
 /// 대화 소유권·Least Privilege 검증 및 기본 컨텍스트 조회
 pub async fn load_conversation_context(db: &SqlitePool, conversation_id: &str) -> Result<ConversationContext> {
     let row = sqlx::query(
-        "SELECT c.id, c.character_id, c.persona_id, c.mode, c.meta,
+        "SELECT c.id, c.character_id, c.persona_id, c.mode, c.meta, c.host_conversation_id,
                 COALESCE(ch.name, '') AS char_name,
                 COALESCE((SELECT s.default_persona_id FROM conv_settings s WHERE s.id = 1), '') AS global_default_persona
          FROM conversations c
@@ -132,7 +128,7 @@ pub async fn load_conversation_context(db: &SqlitePool, conversation_id: &str) -
     .ok_or_else(|| AppError::not_found(format!("대화를 찾을 수 없음: {conversation_id}")))?;
 
     let meta: Option<String> = row.try_get("meta")?;
-    if is_peek_conversation(meta.as_deref()) {
+    if !crate::service::memory::is_eligible(meta.as_deref()) && !meta_bool(meta.as_deref(), "memoryOff") {
         return Err(AppError::validation("캐릭터 폰 엿보기 대화는 기억 추출 대상에서 제외됩니다", None));
     }
     if meta_bool(meta.as_deref(), "memoryOff") {
@@ -167,6 +163,7 @@ pub async fn load_conversation_context(db: &SqlitePool, conversation_id: &str) -
     };
 
     Ok(ConversationContext {
+        global_phone: scope == MemoryScope::PhoneMsg && row.try_get::<Option<String>, _>("host_conversation_id")?.is_none(),
         conversation_id: conversation_id.to_string(),
         character_id,
         persona_id,
@@ -211,7 +208,13 @@ pub async fn load_visible_messages(db: &SqlitePool, conversation_id: &str) -> Re
             continue;
         }
         let meta: Option<String> = r.try_get("meta")?;
-        if meta_bool(meta.as_deref(), "hidden") || meta_bool(meta.as_deref(), "seenOnly") {
+        let flags = meta.as_deref().and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+        if meta_bool(meta.as_deref(), "hidden")
+            || meta_bool(meta.as_deref(), "seenOnly")
+            || crate::service::chat::link::is_peek(flags.as_ref())
+            || flags.as_ref().and_then(|v| v.pointer("/info/callInvite")).and_then(Value::as_bool) == Some(true)
+            || crate::service::chat::phone_life::pending_delivery(flags.as_ref(), chrono::Utc::now().timestamp_millis())
+        {
             continue;
         }
         let content: String = r.try_get("content")?;
@@ -359,6 +362,7 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
                                 "frame": { "type": "string", "enum": ["story", "real"] },
                                 "type": { "type": "string", "enum": ["fact", "event", "relationship", "preference", "promise", "summary"] },
                                 "subjectType": { "type": ["string", "null"], "description": SUBJECT_TYPE_HINT },
+                                "factKey": { "type": ["string", "null"], "description": "For a single confirmed value only, a stable event key and field such as bookstore-saturday#time. Keep reasons in separate items. Use null if uncertain." },
                                 "content": { "type": "string", "minLength": 1, "maxLength": 300 },
                                 "keywords": { "type": "array", "items": { "type": "string" } },
                                 "importance": { "type": "number", "minimum": 0, "maximum": 1 },
@@ -404,6 +408,7 @@ pub fn extraction_schema(local_simple_mode: bool) -> ResponseSchema {
                                 "frame": { "type": ["string", "null"], "enum": ["story", "real", null] },
                                 "type": { "type": ["string", "null"], "enum": ["fact", "event", "relationship", "preference", "promise", "summary", null] },
                                 "subjectType": { "type": ["string", "null"], "description": SUBJECT_TYPE_HINT },
+                                "factKey": { "type": ["string", "null"], "description": "For a single confirmed value only, a stable event key and field such as bookstore-saturday#time. Keep reasons in separate items. Use null if uncertain." },
                                 "content": { "type": ["string", "null"] },
                                 "keywords": { "type": "array", "items": { "type": "string" } },
                                 "importance": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
@@ -835,7 +840,11 @@ async fn apply_extraction_value_with_nodes(
                         game_session_id: None,
                         origin_scope: ctx.scope,
                         frame,
-                        dedupe_key: None,
+                        dedupe_key: item
+                            .get("factKey")
+                            .and_then(Value::as_str)
+                            .filter(|key| key.len() <= 100 && key.split_once('#').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty()))
+                            .map(|key| format!("fact:{}:{key}", uuid::Uuid::new_v4())),
                         promotion: target.promotion,
                         node_type,
                         subject_type,
@@ -949,7 +958,11 @@ async fn apply_extraction_value_with_nodes(
                         game_session_id: None,
                         origin_scope: ctx.scope,
                         frame,
-                        dedupe_key: None,
+                        dedupe_key: item
+                            .get("factKey")
+                            .and_then(Value::as_str)
+                            .filter(|key| key.len() <= 100 && key.split_once('#').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty()))
+                            .map(|key| format!("fact:{}:{key}", uuid::Uuid::new_v4())),
                         promotion: PromotionState::Local,
                         node_type,
                         subject_type,

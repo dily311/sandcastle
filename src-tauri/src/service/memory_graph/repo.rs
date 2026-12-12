@@ -488,6 +488,7 @@ async fn record_revision_tx(
     .bind(now)
     .execute(&mut **tx)
     .await?;
+    crate::service::memory::knowledge::record(tx, after).await?;
     Ok(())
 }
 
@@ -759,7 +760,7 @@ pub async fn list_visible_nodes_for_conversation(
 ) -> Result<Vec<MemoryNode>> {
     let ctx = super::extract::load_conversation_context(db, conversation_id).await?;
     let linked = static_block::linked_ids(db, conversation_id).await;
-    let include_sns = static_block::include_global_sns(ctx.scope, &linked);
+    let include_sns = static_block::include_global_sns(ctx.scope, &linked) && ctx.global_phone;
 
     let all = list_nodes_with_linked(
         db,

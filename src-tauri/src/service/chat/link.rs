@@ -30,29 +30,44 @@ fn is_phone(c: &Conversation) -> bool {
 }
 
 /// 이 대화와 자동으로 이어진 대화들.
-/// - 대화방 폰(`host_conversation_id`가 있는 폰 대화) → 호스트 대화방 하나
-/// - 일반 대화방 → 거기 딸린 폰 대화들 (최근 것부터)
+/// - 같은 이야기와 페르소나에서 동일한 상대에게 공개할 수 있는 방만 연결한다.
 /// - 전역 폰 대화 → 없음 (일반 대화와 완전히 나뉜다)
 pub async fn related(db: &SqlitePool, conv: &Conversation) -> Result<Vec<Conversation>> {
-    if is_phone(conv) {
+    let eligible = |c: &Conversation| {
+        c.meta.as_ref().and_then(|m| m.get("memoryPrivate")).and_then(Value::as_bool) != Some(true)
+            && crate::service::memory::is_eligible(c.meta.as_ref().map(Value::to_string).as_deref())
+    };
+    if !eligible(conv) || crate::service::timeline::policy_pending(db, &conv.id).await? {
+        return Ok(vec![]);
+    }
+    let root = if is_phone(conv) {
         let Some(host) = conv.host_conversation_id.as_deref() else {
             return Ok(vec![]);
         };
-        return match get_conversation(db, host).await {
-            Ok(h) => Ok(vec![h]),
-            Err(sqlx::Error::RowNotFound) => Ok(vec![]),
-            Err(e) => Err(e.into()),
-        };
+        host
+    } else {
+        &conv.id
+    };
+    let mut out = Vec::new();
+    let actor = crate::service::timeline::actor(conv);
+    if actor.is_none() {
+        return Ok(out);
     }
-    if conv.host_conversation_id.is_some() {
-        return Ok(vec![]);
+    let mut rooms = list_hosted_phone_conversations(db, root).await?;
+    if is_phone(conv) {
+        rooms.insert(0, root.to_owned());
     }
-    let mut out = vec![];
-    for id in list_hosted_phone_conversations(db, &conv.id).await? {
-        match get_conversation(db, &id).await {
-            Ok(c) if is_phone(&c) => out.push(c),
-            Ok(_) | Err(sqlx::Error::RowNotFound) => {}
+    for room in rooms {
+        if room == conv.id {
+            continue;
+        }
+        let other = match get_conversation(db, &room).await {
+            Ok(c) => c,
+            Err(sqlx::Error::RowNotFound) => continue,
             Err(e) => return Err(e.into()),
+        };
+        if eligible(&other) && actor == crate::service::timeline::actor(&other) && other.persona_id == conv.persona_id {
+            out.push(other)
         }
     }
     Ok(out)
@@ -69,6 +84,7 @@ pub async fn related_ids(db: &SqlitePool, conversation_id: &str) -> Vec<String> 
 /// `{{phone_link}}` 자리에 들어갈 글과 그 출처(상대가 폰이면 "phone", 일반 대화면 "chat")
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinkBlock {
+    pub sources: Vec<String>,
     pub text: String,
     pub from: &'static str,
 }
@@ -122,7 +138,7 @@ pub async fn prompt_for(
     if others.is_empty() {
         return Ok(None);
     }
-    let chat = if is_phone(conv) { &others[0] } else { conv };
+    let chat = others.iter().find(|o| !is_phone(o)).unwrap_or(conv);
     let clock = match ai_vars {
         true => {
             let defs = get_character_var_defs(db, &chat.character_id).await.unwrap_or_default();
@@ -134,7 +150,15 @@ pub async fn prompt_for(
     let mut phone_clock = (clock.is_none() && !is_phone(conv)).then(current_phone_datetime);
     let mut rest = budget;
     let mut texts = vec![];
+    let mut sources = vec![];
     let mut from = "chat";
+    if let Some(scene) = crate::service::timeline::scene(db, &conv.id, &others).await? {
+        let cost = count_tokens(&scene);
+        if cost <= rest {
+            rest -= cost;
+            texts.push(scene);
+        }
+    }
     for other in &others {
         // 메시지 없는 폰 대화는 건너뜀 (시각 줄을 아직 넣지 않았으면 그것만 넣으러 읽는다)
         if is_phone(other) && other.message_count == 0 && phone_clock.is_none() {
@@ -146,12 +170,14 @@ pub async fn prompt_for(
         rest = rest.saturating_sub(count_tokens(&b.text));
         from = b.from;
         phone_clock = None;
+        sources.extend(b.sources);
         texts.push(b.text);
         if rest == 0 {
             break;
         }
     }
     let block = (!texts.is_empty()).then(|| LinkBlock {
+        sources,
         text: texts.join("\n\n"),
         from,
     });
@@ -215,10 +241,12 @@ pub async fn block_for(
     }
     let now = chrono::Utc::now().timestamp_millis();
     let mut lines = vec![];
+    let mut sources = vec![];
     let mut last_at = None;
     let timed = is_phone(other) && super::phone_times::enabled();
     for m in msgs.iter().rev() {
         if is_hidden(m.meta.as_ref())
+            || m.meta.as_ref().and_then(|v| v.get("seenOnly")).and_then(Value::as_bool) == Some(true)
             || super::phone_life::pending_delivery(m.meta.as_ref(), now)
             || m.content.trim().is_empty()
             || !matches!(m.role.as_str(), "user" | "assistant")
@@ -257,6 +285,7 @@ pub async fn block_for(
         }
         used += t;
         last_at.get_or_insert(at);
+        sources.push(m.id.clone());
         lines.push(line);
     }
     if last_at.is_none() && summary.is_empty() && clock.is_empty() {
@@ -268,6 +297,7 @@ pub async fn block_for(
         .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_default();
     Ok(Some(LinkBlock {
+        sources,
         text: render(&summary, &lines.join("\n"), &when),
         from,
     }))

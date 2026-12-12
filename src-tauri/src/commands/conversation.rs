@@ -480,6 +480,14 @@ pub async fn get_persona_usage(state: State<'_, AppState>, id: String) -> Result
 #[tauri::command]
 #[specta::specta]
 pub async fn get_messages(state: State<'_, AppState>, conversation_id: String, limit: i64, before: Option<i64>) -> Result<Vec<Message>> {
+    if sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM timeline_due)")
+        .fetch_one(&state.db)
+        .await?
+    {
+        let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+        crate::service::timeline::flush(&mut tx).await?;
+        tx.commit().await?;
+    }
     let rows = conversation::get_messages(&state.db, &conversation_id, limit, before).await?;
     Ok(rows)
 }
@@ -513,10 +521,7 @@ pub async fn append_message(
     if input.role == "user" {
         crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::Conversation(&conversation_id)).await;
     }
-    let mes = conversation::append_message(&state.db, input).await?;
-    // 메시지 업데이트 시간 업데이트
-    conversation::touch_conversation(&state.db, &conversation_id).await?;
-    Ok(mes)
+    Ok(crate::db::chat_ui::push_message(&state.db, input).await?)
 }
 
 /// 메시지가 바뀐 뒤 메모리 색인을 맞춘다 (플러그인이 꺼져 있거나 색인 파일이 없으면 아무것도 하지 않음, 백그라운드)

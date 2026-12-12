@@ -168,7 +168,10 @@ async fn sources_of(db: &SqlitePool, node_id: &str) -> Vec<Source> {
     let rows = sqlx::query(
         "SELECT m.id, m.conversation_id, m.role, COALESCE(m.name, '') AS name, m.content, m.meta, s.meta_json
          FROM memory_node_sources s JOIN messages m ON m.id = s.source_id
-         WHERE s.node_id = ? AND s.source_kind = 'message'
+         WHERE s.node_id = ? AND s.source_kind = 'message' AND m.conversation_id=s.container_id
+         AND s.container_id=(SELECT conversation_id FROM memory_nodes WHERE id=s.node_id)
+         AND COALESCE(json_extract(CASE WHEN json_valid(m.meta) THEN m.meta END,'$.info.peek'),0)=0
+         AND COALESCE(json_extract(CASE WHEN json_valid(m.meta) THEN m.meta END,'$.info.deliverAt'),0)<=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)
          ORDER BY s.source_seq DESC",
     )
     .bind(node_id)

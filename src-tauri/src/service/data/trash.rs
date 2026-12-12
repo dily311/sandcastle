@@ -531,7 +531,13 @@ pub async fn restore(db: &SqlitePool, base: &Path, trash_id: &str) -> Result<Tra
     let schema = Schema::load(&mut tx).await?;
     let now = now_ms();
     let mut tables: Vec<String> = vec![];
-    for r in &snap.rows {
+    let timeline_snapshot = snap.rows.iter().any(|r| r.table == "conversation_timelines" || r.table == "timeline_events");
+    if timeline_snapshot {
+        sqlx::query("INSERT INTO timeline_guards VALUES ('restore')").execute(&mut *tx).await?;
+    }
+    let mut rows = snap.rows.iter().collect::<Vec<_>>();
+    rows.sort_by_key(|r| r.table == "memory_knowledge");
+    for r in rows {
         let Some(cols) = schema.columns.get(&r.table) else { continue }; // 그 사이 없어진 테이블
         let use_cols: Vec<&String> = cols.iter().filter(|c| r.values.contains_key(c.as_str())).collect();
         if use_cols.is_empty() {
@@ -577,6 +583,9 @@ pub async fn restore(db: &SqlitePool, base: &Path, trash_id: &str) -> Result<Tra
             q = bind_query(q, v);
         }
         q.execute(&mut *tx).await?;
+    }
+    if timeline_snapshot {
+        sqlx::query("DELETE FROM timeline_guards WHERE id='restore'").execute(&mut *tx).await?;
     }
     // 끊긴 연결이 있으면 되살리지 않는다 (예: 대화를 되살리려는데 그 사이 캐릭터를 완전히 지움)
     let mut missing: Vec<String> = vec![];

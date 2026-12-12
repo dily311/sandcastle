@@ -1,3 +1,4 @@
+import { operation } from "$app/operation";
 import { announce } from "$shared/stores/announce.svelte";
 import { get } from "svelte/store";
 import { _ } from "svelte-i18n";
@@ -285,9 +286,11 @@ export class ChatSession {
 		if (this.busy) return;
 		this.live = { kind: "send", voiceCall: typeof mode === "object", text: "", userText: text.trim() || undefined, userImages: previews.length ? previews : undefined };
 		try {
-			const turn = await call(commands.chatSend(this.convId, text, attachments, ghost, typeof mode === "object" ? mode.callId : null, this.channel()), src);
+			const callId = typeof mode === "object" ? mode.callId : null;
+			const turn = await operation(["send", this.convId, text, attachments, ghost, callId], key =>
+				call(commands.chatSend(this.convId, text, attachments, ghost, callId, key, this.channel()), src));
 			await this.drain();
-			if (turn.user) this.messages.push(turn.user);
+			if (turn.user) this.replace(turn.user);
 			if (turn.assistant) {
 				this.replace(turn.assistant);
 				this.runAfterReply(turn.assistant);

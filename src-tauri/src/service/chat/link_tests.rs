@@ -84,12 +84,8 @@ async fn room_phones_and_host_are_linked_automatically() {
     let global = new_conv(&pool, "t", "phone", None).await;
 
     assert_eq!(related_of(&pool, &p1).await, vec![chat.clone()]);
-    assert_eq!(related_of(&pool, &p2).await, vec![chat.clone()]);
-    let mut from_host = related_of(&pool, &chat).await;
-    from_host.sort();
-    let mut want = vec![p1.clone(), p2.clone()];
-    want.sort();
-    assert_eq!(from_host, want);
+    assert!(related_of(&pool, &p2).await.is_empty());
+    assert_eq!(related_of(&pool, &chat).await, vec![p1.clone()]);
     assert!(related_of(&pool, &global).await.is_empty(), "전역 폰은 일반 대화와 나뉜다");
     assert!(related_of(&pool, &other_chat).await.is_empty(), "다른 대화방의 폰은 섞이지 않는다");
     assert_eq!(related_ids(&pool, &p1).await, vec![chat.clone()]);
@@ -99,9 +95,9 @@ async fn room_phones_and_host_are_linked_automatically() {
     assert!(related_ids(&pool, &p1).await.is_empty());
 }
 
-/// 호스트 대화방은 딸린 폰 대화 여러 개의 글을 함께 받는다 (메시지 없는 폰은 건너뜀)
+/// 같은 타임라인에서도 다른 인물의 비공개 문자는 공유하지 않는다
 #[tokio::test]
-async fn host_gets_text_from_every_room_phone() {
+async fn host_only_gets_text_from_its_participant() {
     let pool = pool().await;
     let chat = new_conv(&pool, "t", "chat", None).await;
     let p1 = hosted(&pool, "t", &chat).await;
@@ -114,7 +110,7 @@ async fn host_gets_text_from_every_room_phone() {
         .unwrap()
         .unwrap();
     let text = p.block.unwrap().text;
-    assert!(text.contains("T: T의 문자") && text.contains("U: U의 문자"), "{text}");
+    assert!(text.contains("T: T의 문자") && !text.contains("U의 문자"), "{text}");
     assert_eq!(text.matches("[Phone clock now: ").count(), 1, "시각 줄은 한 번만: {text}");
     // 전역 폰은 아무것도 받지 않는다
     let global = new_conv(&pool, "t", "phone", None).await;

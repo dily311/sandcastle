@@ -367,7 +367,7 @@ pub(super) async fn enrich_shared_context(
             })
             .unwrap_or((10, 10, false, false));
         // SNS ↔ 메신저 (M48-12): 폰 대화면 상대의 최근 SNS 활동을 대화 기록 바로 앞에 (AI 호출 없음)
-        if sns_link {
+        if sns_link && !crate::service::timeline::policy_pending(db, &conv.id).await.unwrap_or(true) {
             let me = context.user_name.clone().unwrap_or_default();
             let them = context.char_name.clone().unwrap_or_default();
             if let Some(block) = crate::service::sns_link::messenger_block(db, conv, &me, &them, preset_prompts).await {
@@ -389,6 +389,7 @@ pub(super) async fn enrich_shared_context(
         match super::super::link::prompt_for(db, conv, recent, budget, summary_on, ai_vars, preset_prompts).await {
             Ok(Some(p)) => {
                 context.phone_link = p.block.map(|b| crate::models::ai_service::PhoneLinkPrompt {
+                    sources: b.sources,
                     text: b.text,
                     from: b.from.into(),
                 });
@@ -401,15 +402,15 @@ pub(super) async fn enrich_shared_context(
 
     // AI 메모 (M49): 지금까지의 메모를 대화 뒤 꼬리에 (새 메모가 생겨도 앞부분 캐시가 깨지지 않게). 원문이 대화 기록에 있는 사건은 뺀다
     // 블록을 넣는 곳은 여기 하나뿐이다. 다시 만드는 답변이 남긴 메모는 `notes_exclude`로 뺀다
-    let note_texts = if app.is_some_and(|a| crate::service::memory::ai_notes::enabled(a, conv)) {
-        let window: std::collections::HashSet<String> = context.history.iter().filter_map(|h| h.message_id.clone()).collect();
-        crate::service::memory::ai_notes::push_block(db, conv, notes_exclude, &window, preset_prompts, &mut context.dynamic_rules).await
-    } else if let Some(a) = app.filter(|_| conv.host_conversation_id.is_some()) {
-        // 대화방 폰 (M74): 호스트 대화방의 단기기억을 받는다
-        crate::service::memory::ai_notes::push_host_block(a, db, conv, preset_prompts, &mut context.dynamic_rules).await
-    } else {
-        vec![]
-    };
+    let mut note_texts = vec![];
+    if let Some(a) = app.filter(|a| crate::service::memory::ai_notes::enabled(a, conv)) {
+        let mut window: std::collections::HashSet<String> = context.history.iter().filter_map(|h| h.message_id.clone()).collect();
+        if let Some(block) = &context.phone_link {
+            window.extend(block.sources.iter().cloned());
+        }
+        note_texts = crate::service::memory::ai_notes::push_block(db, conv, notes_exclude, &window, preset_prompts, &mut context.dynamic_rules).await;
+        crate::service::memory::ai_notes::push_linked_block(a, db, conv, preset_prompts, &mut context.dynamic_rules, &window, &mut note_texts).await;
+    }
 
     push_phone_mode_prompt(conv, fallback, context);
     (summary_use, memory_static_hash, memory_static_ids, note_texts)

@@ -649,6 +649,11 @@ pub async fn recall_for_turn_with_options(
         });
     };
     let linked = linked_ids(db, conversation_id).await;
+    let inactive = if query_asks_about_past(query) {
+        HashSet::new()
+    } else {
+        crate::service::memory::knowledge::inactive(db, conversation_id).await?
+    };
     let now = Utc::now().timestamp_millis();
     let header_text = app_prompts::memory_graph_recall_header(preset);
 
@@ -659,11 +664,9 @@ pub async fn recall_for_turn_with_options(
         let clock = MemoryClock::load(db, &active_nodes, now).await;
         let active_filtered: Vec<MemoryNode> = active_nodes
             .into_iter()
-            .filter(|n| !exclude_ids.contains(&n.id) && !n.pinned && !dup_of_notes(n))
+            .filter(|n| !n.source_stale && !inactive.contains(&n.id) && !exclude_ids.contains(&n.id) && !n.pinned && !dup_of_notes(n))
             .filter(|n| !clock.expired(n))
-            .filter(|n| {
-                (n.character_id == ctx.character_id && n.persona_id == ctx.persona_id) || n.conversation_id.as_ref().is_some_and(|c| linked.contains(c))
-            })
+            .filter(|n| n.conversation_id.as_deref() == Some(conversation_id) || n.conversation_id.as_ref().is_some_and(|c| linked.contains(c)))
             .collect();
         if active_filtered.is_empty() {
             return Ok(GraphRecallOutcome {
@@ -729,11 +732,11 @@ pub async fn recall_for_turn_with_options(
     )
     .await?;
 
-    let include_sns = include_global_sns(ctx.scope, &linked);
+    let include_sns = include_global_sns(ctx.scope, &linked) && ctx.global_phone;
     let clock = MemoryClock::load(db, &all_nodes, now).await;
     let candidates: Vec<MemoryNode> = all_nodes
         .into_iter()
-        .filter(|n| !exclude_ids.contains(&n.id) && !n.pinned && !dup_of_notes(n))
+        .filter(|n| !n.source_stale && !inactive.contains(&n.id) && !exclude_ids.contains(&n.id) && !n.pinned && !dup_of_notes(n))
         .filter(|n| !clock.expired(n))
         .filter(|n| {
             let in_self = n.conversation_id.as_deref() == Some(conversation_id);

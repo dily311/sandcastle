@@ -57,7 +57,7 @@ export const commands = {
 	 *  생성은 작업(ChatStream)으로 돌아서 다른 대화로 옮겨 가도 계속되고, 앱이 꺼지면 다시 시도할 수 있다.
 	 *  응답 조각은 `on_event`로 흐르고, 저장된 메시지는 반환값으로 온다.
 	 */
-	chatSend: (conversationId: string, text: string, attachments: string[], ghost: boolean, voiceCallId: string | null, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<ChatTurn_Serialize>("chat_send", { conversationId, text, attachments, ghost, voiceCallId, onEvent }, options),
+	chatSend: (conversationId: string, text: string, attachments: string[], ghost: boolean, voiceCallId: string | null, operationId: string, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<ChatTurn_Serialize>("chat_send", { conversationId, text, attachments, ghost, voiceCallId, operationId, onEvent }, options),
 	/**  마지막 AI 메시지 다시 만들기. `swipe`면 스와이프로 쌓고, 아니면 스와이프를 버리고 바꾼다. `extra`는 이번 생성에만 붙이는 지시. */
 	chatRegenerate: (conversationId: string, swipe: boolean, extra: string | null, onEvent: Channel<StreamPayload>, options?: InvokeOptions) => __TAURI_INVOKE<ChatTurn_Serialize>("chat_regenerate", { conversationId, swipe, extra, onEvent }, options),
 	/**  마지막 AI 메시지에 이어 쓰기 ("이어서 응답 받기", 5-E-26). 빈 보내기(chat_send "")는 새 AI 메시지를 만든다 */
@@ -202,7 +202,9 @@ export const commands = {
 	/**  게임 플레이 기록을 SillyTavern 채팅(.jsonl)으로 (5-E-20-3). 연출 태그는 걷고 선택지는 줄로. 메시지 수를 돌려준다 */
 	exportGameSession: (sessionId: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("export_game_session", { sessionId, path }, options),
 	/**  분기 나누기: 이 메시지까지 복사한 새 대화 */
-	branchConversation: (id: string, messageId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("branch_conversation", { id, messageId }, options),
+	branchConversation: (id: string, messageId: string, operationId: string, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("branch_conversation", { id, messageId, operationId }, options),
+	timelineTransition: (from: string, to: string, summary: string, operationId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("timeline_transition", { from, to, summary, operationId }, options),
+	timelinePhone: (room: string, active: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<Value>("timeline_phone", { room, active }, options),
 	/**  대화 meta에 키를 합친다 (작가 노트, 메모 등). 값이 null이면 그 키를 지움 */
 	patchConversationMeta: (id: string, patch: Value, options?: InvokeOptions) => __TAURI_INVOKE<Conversation_Serialize>("patch_conversation_meta", { id, patch }, options),
 	/**  메시지 여러 개 한 번에 지우기. 지운 개수를 돌려준다 */

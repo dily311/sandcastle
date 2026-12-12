@@ -486,3 +486,68 @@ async fn cast_schedule_can_differ_per_conversation() {
     assert!(phone::get_phone_schedules(&db, &copied).await.unwrap().is_empty());
     assert!(phone::get_phone_schedules(&db, &base).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn timeline_phone_fork_skips_pending_and_keeps_its_own_head() {
+    use crate::service::timeline::{fork, transition};
+    let (_d, _base, db) = app_db().await;
+    character(&db, "sera", "Sera").await;
+    let h = create_conversation(&db, conv("sera", "chat", None, None)).await.unwrap();
+    let p = create_conversation(&db, conv("sera", "phone", Some(&h.id), None)).await.unwrap();
+    msg(&db, &h.id, "start", 1, 100).await;
+    msg(&db, &p.id, "a", 1, 100).await;
+    sqlx::query("INSERT INTO messages(id,conversation_id,seq,role,content,meta,created_at,updated_at) VALUES('pending',?,2,'assistant','later',json_object('info',json_object('deliverAt',9000000000000)),100,100)").bind(&p.id).execute(&db).await.unwrap();
+    msg(&db, &p.id, "b", 3, 100).await;
+    msg(&db, &h.id, "future", 2, 100).await;
+    let f = fork(&db, &p.id, Some("b"), "op").await.unwrap();
+    assert_eq!(fork(&db, &p.id, Some("b"), "op").await.unwrap().id, f.id);
+    assert!(fork(&db, &p.id, Some("a"), "op").await.is_err());
+    let child = f.host_conversation_id.as_ref().unwrap();
+    assert_ne!(child, &h.id);
+    let seq: Vec<i64> = sqlx::query_scalar("SELECT seq FROM messages WHERE conversation_id=? ORDER BY seq")
+        .bind(&f.id)
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(seq, vec![1, 3]);
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id=?")
+        .bind(child)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+    assert!(transition(&db, &p.id, child, "cross", "bad").await.is_err());
+    for _ in 0..2 {
+        transition(&db, &f.id, child, "meet", "same").await.unwrap();
+    }
+    sqlx::query("DELETE FROM conversations WHERE id=?").bind(&h.id).execute(&db).await.unwrap();
+    let (parent, cut, head): (Option<String>, i64, i64) =
+        sqlx::query_as("SELECT parent_timeline_id,fork_event_seq,head_event_seq FROM conversation_timelines WHERE id=?")
+            .bind(child)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert!(parent.is_none());
+    assert_eq!(head, cut + 1);
+    assert_eq!(cut, 4);
+}
+
+#[tokio::test]
+async fn timeline_global_phone_fork_keeps_branch_without_joining_a_host() {
+    use crate::service::timeline::fork;
+    let (_d, _base, db) = app_db().await;
+    character(&db, "sera", "Sera").await;
+    let p = create_conversation(&db, conv("sera", "phone", None, None)).await.unwrap();
+    msg(&db, &p.id, "first", 1, 100).await;
+    msg(&db, &p.id, "second", 2, 100).await;
+    let f = fork(&db, &p.id, Some("first"), "global").await.unwrap();
+    assert_eq!(fork(&db, &p.id, Some("first"), "global").await.unwrap().id, f.id);
+    assert!(f.host_conversation_id.is_none());
+    assert_eq!(f.meta.as_ref().unwrap()["branch"]["parentId"], p.id);
+    let counts: (i64, i64) = sqlx::query_as("SELECT COUNT(*),(SELECT COUNT(*) FROM timeline_channels WHERE room=?1) FROM messages WHERE conversation_id=?1")
+        .bind(&f.id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(counts, (1, 0));
+}

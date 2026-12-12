@@ -261,6 +261,8 @@ pub struct ChatContext {
 /// `{{phone_link}}` 글과 출처 ("phone" = 폰 대화에서, "chat" = 일반 대화에서)
 #[derive(Debug, Serialize, Clone, PartialEq, specta::Type)]
 pub struct PhoneLinkPrompt {
+    #[serde(skip)]
+    pub sources: Vec<String>,
     pub text: String,
     pub from: String,
 }

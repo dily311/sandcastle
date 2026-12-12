@@ -22,5 +22,6 @@ pub mod proposals;
 pub mod sns;
 pub mod sns_link;
 pub mod summary;
+pub mod timeline;
 pub mod update;
 pub use chat::chat_manager::ChatManager;

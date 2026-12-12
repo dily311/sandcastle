@@ -243,8 +243,8 @@ pub async fn get_hosted_proactive(pool: &SqlitePool) -> Result<Vec<HostedProacti
 /// 열쇠는 일과 열쇠와 같다: 캐릭터는 캐릭터 id, 대화방 폰 출연진은 `cast:<id>`
 pub async fn get_proactive_counts_since(pool: &SqlitePool, since: i64, until: i64) -> Result<Vec<(String, i64)>, Error> {
     sqlx::query_as(
-        "SELECT CASE WHEN json_extract(c.meta, '$.phone.contact.kind') = 'cast' THEN 'cast:' || json_extract(c.meta, '$.phone.contact.id')
-                     ELSE c.character_id END AS k, COUNT(*)
+        "SELECT COALESCE(json_extract(c.meta,'$.callerOrigin'),CASE WHEN json_extract(c.meta, '$.phone.contact.kind') = 'cast' THEN 'cast:' || json_extract(c.meta, '$.phone.contact.id')
+                     ELSE c.character_id END) AS k, COUNT(*)
          FROM messages m JOIN conversations c ON c.id = m.conversation_id
          WHERE m.role = 'assistant' AND COALESCE(json_extract(m.meta, '$.info.deliverAt'), m.created_at) >= ?
            AND COALESCE(json_extract(m.meta, '$.info.deliverAt'), m.created_at) < ?

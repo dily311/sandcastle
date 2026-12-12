@@ -108,6 +108,17 @@ pub async fn set_phone_contact_proactive(
     if !phone::set_proactive(&state.db, who(&owner_kind, &owner_id)?, who(&contact_kind, &contact_id)?, enabled).await? {
         return Err(AppError::not_found("연락처를 찾을 수 없습니다"));
     }
+    if enabled && owner_kind == "persona" && contact_kind == "character" {
+        if let Some(link) = phone::get_all_proactive_links(&state.db)
+            .await?
+            .into_iter()
+            .find(|c| c.owner_id == owner_id && c.contact_id == contact_id)
+        {
+            if let Some((room, _)) = crate::service::chat::proactive::conv_of(&state.db, &link).await? {
+                crate::service::timeline::choose_route(&state.db, &room, true).await?;
+            }
+        }
+    }
     if !enabled && contact_kind == "character" {
         crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::Character(&contact_id)).await;
     }
@@ -904,6 +915,9 @@ pub async fn set_chat_phone_proactive(
         }
     };
     crate::db::chat_ui::patch_conversation_meta(&state.db, &id, &serde_json::json!({ "phone": { "proactive": enabled } })).await?;
+    if enabled || crate::service::timeline::route_status(&state.db, &id).await?["active"] == true {
+        crate::service::timeline::choose_route(&state.db, &id, enabled).await?;
+    }
     if !enabled {
         crate::service::chat::proactive::cancel_pending(&app, crate::service::chat::proactive::Cancel::Conversation(&id)).await;
     }

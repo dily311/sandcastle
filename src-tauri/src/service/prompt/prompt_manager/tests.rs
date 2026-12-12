@@ -535,6 +535,7 @@ fn phone_link_goes_only_where_the_preset_puts_the_macro() {
     let mut c = ctx();
     c.util_prompts.insert("vars".into(), "[변수]".into());
     c.phone_link = Some(crate::models::ai_service::PhoneLinkPrompt {
+        sources: vec![],
         text: "[Linked phone chat]\nAria: 내일 7시 역 앞".into(),
         from: "phone".into(),
     });
@@ -567,6 +568,7 @@ fn phone_link_goes_only_where_the_preset_puts_the_macro() {
 
     // 프리셋이 없을 때의 기본 배치에도 자리가 있다 (기본 프리셋 utils 블록과 같게)
     c.phone_link = Some(crate::models::ai_service::PhoneLinkPrompt {
+        sources: vec![],
         text: "[Linked main story]".into(),
         from: "chat".into(),
     });
