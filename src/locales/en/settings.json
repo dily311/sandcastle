@@ -1975,6 +1975,32 @@
 			"promptStateHeaderDesc": "Header of the 'Current state' (places and items) block below the story.",
 			"promptStoryHeaderDesc": "Header of the story block placed in the prompt."
 		},
+		"particles": {
+			"group": "Particle effects",
+			"help": "Drifts rain, snow, petals and similar effects behind the chat. Text stays readable. \"Follow the season\" only looks at today's date. Nothing shows when the OS reduce-motion setting is on.",
+			"default": "Default (all characters)",
+			"kindAria": "Particle type",
+			"intensityAria": "Particle amount",
+			"removeAria": "Remove particle setting for {name}",
+			"addCharacter": "Choose per character",
+			"addCharacterDesc": "Chats with the chosen character use this instead of the default.",
+			"pickCharacter": "Pick a character",
+			"kind": {
+				"off": "Off",
+				"season": "Follow the season",
+				"rain": "Rain",
+				"snow": "Snow",
+				"petals": "Cherry petals",
+				"leaves": "Falling leaves",
+				"fireflies": "Fireflies",
+				"meteors": "Shooting stars"
+			},
+			"intensity": {
+				"light": "Light",
+				"normal": "Normal",
+				"heavy": "Heavy"
+			}
+		},
 		"cardFrames": {
 			"group": "Card frames",
 			"help": "Build your own text image card frames with HTML and CSS. Pick them from the design list in the card window.",
@@ -2082,6 +2108,10 @@
 			"cardframe": {
 				"name": "Card frames",
 				"desc": "Build your own text image card frames with HTML and CSS. Manage them in Settings → Chat"
+			},
+			"particles": {
+				"name": "Particle effects",
+				"desc": "Drifts rain, snow, petals, leaves, fireflies or shooting stars behind the chat. Pick per character in Settings → Chat"
 			}
 		}
 	}

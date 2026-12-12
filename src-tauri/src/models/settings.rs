@@ -62,6 +62,52 @@ pub struct AppSetting {
     /// 텍스트 카드 사용자 프레임 (카드 프레임 플러그인): 사용자가 쓴 HTML·CSS. 화면이 정화해 SVG 그림으로만 그린다
     #[serde(default)]
     pub card_frames: Vec<CardFrame>,
+    /// 파티클 연출 (파티클 플러그인): 채팅 화면 맨 뒤에 깔리는 비·눈 같은 꾸밈
+    #[serde(default)]
+    pub particles: ParticleSetting,
+}
+
+/// 파티클 종류 (`season`은 날짜만 보고 화면이 고른다 — 실제 날씨는 쓰지 않음)
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ParticleKind {
+    #[default]
+    Off,
+    Season,
+    Rain,
+    Snow,
+    Petals,
+    Leaves,
+    Fireflies,
+    Meteors,
+}
+
+/// 파티클 세기
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ParticleIntensity {
+    Light,
+    #[default]
+    Normal,
+    Heavy,
+}
+
+/// 종류와 세기 한 쌍 (캐릭터별 값이 기본값을 덮는다)
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ParticleChoice {
+    pub kind: ParticleKind,
+    pub intensity: ParticleIntensity,
+}
+
+/// 파티클 설정. 기본은 꺼짐
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ParticleSetting {
+    /// 모든 캐릭터의 기본값
+    pub default: ParticleChoice,
+    /// 캐릭터 id별로 따로 고른 값
+    pub by_character: HashMap<String, ParticleChoice>,
 }
 
 /// 텍스트 카드 사용자 프레임 하나. `html`의 `{{text}}`·`{{speaker}}`·`{{caption}}` 자리에 카드 글이 들어간다
@@ -323,6 +369,7 @@ impl Default for AppSetting {
             typing: TypingIndicator::default(),
             world_info: WorldInfoSetting::default(),
             card_frames: Vec::new(),
+            particles: ParticleSetting::default(),
         }
     }
 }
@@ -1586,5 +1633,31 @@ mod feature_tests {
         assert!(!fs(&[("widget", true), ("widget.music", false), ("widget.mascot", false)]).widget_window_wanted());
         assert!(fs(&[("widget", true), ("widget.music", true), ("widget.mascot", false)]).widget_window_wanted());
         assert!(!fs(&[("widget", false), ("widget.music", true)]).widget_window_wanted());
+    }
+}
+
+#[cfg(test)]
+mod particle_tests {
+    use super::*;
+
+    fn with_particles(v: serde_json::Value) -> AppSetting {
+        let mut base = serde_json::to_value(AppSetting::default()).unwrap();
+        base.as_object_mut().unwrap().insert("particles".into(), v);
+        serde_json::from_value(base).unwrap()
+    }
+
+    #[test]
+    fn particles_default_off_and_read_partial_values() {
+        let s = AppSetting::default();
+        assert_eq!(s.particles.default.kind, ParticleKind::Off);
+        assert!(s.particles.by_character.is_empty());
+
+        let s = with_particles(serde_json::json!({
+            "default": { "kind": "snow" },
+            "byCharacter": { "c1": { "kind": "meteors", "intensity": "heavy" } }
+        }));
+        assert_eq!(s.particles.default.kind, ParticleKind::Snow);
+        assert_eq!(s.particles.default.intensity, ParticleIntensity::Normal);
+        assert_eq!(s.particles.by_character["c1"].intensity, ParticleIntensity::Heavy);
     }
 }

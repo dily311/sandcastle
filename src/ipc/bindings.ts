@@ -1374,6 +1374,8 @@ export type AppSetting_Deserialize = {
 	worldInfo?: WorldInfoSetting_Deserialize,
 	/**  텍스트 카드 사용자 프레임 (카드 프레임 플러그인): 사용자가 쓴 HTML·CSS. 화면이 정화해 SVG 그림으로만 그린다 */
 	cardFrames?: CardFrame_Deserialize[],
+	/**  파티클 연출 (파티클 플러그인): 채팅 화면 맨 뒤에 깔리는 비·눈 같은 꾸밈 */
+	particles?: ParticleSetting_Deserialize,
 };
 
 export type AppSetting_Serialize = {
@@ -1418,6 +1420,8 @@ export type AppSetting_Serialize = {
 	worldInfo: WorldInfoSetting_Serialize,
 	/**  텍스트 카드 사용자 프레임 (카드 프레임 플러그인): 사용자가 쓴 HTML·CSS. 화면이 정화해 SVG 그림으로만 그린다 */
 	cardFrames: CardFrame_Serialize[],
+	/**  파티클 연출 (파티클 플러그인): 채팅 화면 맨 뒤에 깔리는 비·눈 같은 꾸밈 */
+	particles: ParticleSetting_Serialize,
 };
 
 export type Appointment = Appointment_Serialize | Appointment_Deserialize;
@@ -8921,4 +8925,42 @@ export type WorldInfoSetting_Serialize = {
 	scanDepth: number,
 	/**  발동된 월드인포 항목의 내용에서 추가 키워드를 재귀 탐색할 최대 깊이 (0 = 재귀 없음, 1~10) */
 	maxRecursionDepth: number,
+};
+
+/**  파티클 종류 (`season`은 날짜만 보고 화면이 고른다 — 실제 날씨는 쓰지 않음) */
+export type ParticleKind = "off" | "season" | "rain" | "snow" | "petals" | "leaves" | "fireflies" | "meteors";
+
+/**  파티클 세기 */
+export type ParticleIntensity = "light" | "normal" | "heavy";
+
+export type ParticleChoice = ParticleChoice_Serialize | ParticleChoice_Deserialize;
+
+/**  종류와 세기 한 쌍 (캐릭터별 값이 기본값을 덮는다) */
+export type ParticleChoice_Deserialize = {
+	kind?: ParticleKind,
+	intensity?: ParticleIntensity,
+};
+
+/**  종류와 세기 한 쌍 (캐릭터별 값이 기본값을 덮는다) */
+export type ParticleChoice_Serialize = {
+	kind: ParticleKind,
+	intensity: ParticleIntensity,
+};
+
+export type ParticleSetting = ParticleSetting_Serialize | ParticleSetting_Deserialize;
+
+/**  파티클 설정. 기본은 꺼짐 */
+export type ParticleSetting_Deserialize = {
+	/**  모든 캐릭터의 기본값 */
+	default?: ParticleChoice_Deserialize,
+	/**  캐릭터 id별로 따로 고른 값 */
+	byCharacter?: { [key in string]: ParticleChoice_Deserialize },
+};
+
+/**  파티클 설정. 기본은 꺼짐 */
+export type ParticleSetting_Serialize = {
+	/**  모든 캐릭터의 기본값 */
+	default: ParticleChoice_Serialize,
+	/**  캐릭터 id별로 따로 고른 값 */
+	byCharacter: { [key in string]: ParticleChoice_Serialize },
 };

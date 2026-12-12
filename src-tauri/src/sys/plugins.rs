@@ -51,6 +51,8 @@ pub mod id {
     pub const SCHEDULE: &str = "schedule";
     /// 텍스트 카드 사용자 프레임: 사용자가 쓴 HTML·CSS로 카드 틀을 만든다 (화면 전용, AI 호출 없음)
     pub const CARD_FRAME: &str = "cardframe";
+    /// 파티클 연출: 채팅 화면 맨 뒤의 비·눈·벚꽃잎 등 (화면 전용, AI·유료 호출 없음)
+    pub const PARTICLES: &str = "particles";
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -181,6 +183,13 @@ const CATALOG: &[Def] = &[
         name: "카드 프레임",
         description: "텍스트 이미지 카드의 틀을 HTML·CSS로 직접 만들기 (설정 → 대화에서 관리)",
         default_enabled: true,
+        desktop_only: false,
+    },
+    Def {
+        id: id::PARTICLES,
+        name: "파티클 연출",
+        description: "채팅 화면 맨 뒤에 비·눈·벚꽃잎·낙엽·반딧불·별똥별을 흩날림 (캐릭터별로 고르고, 설정 → 대화에서 관리)",
+        default_enabled: false,
         desktop_only: false,
     },
     Def {
@@ -363,7 +372,7 @@ mod tests {
             s.feature.insert(id.to_string(), false);
             assert!(!enabled_in(&s, id));
         }
-        for id in [id::HTML, id::SLASH, id::IMAGE_GEN, id::COMMUNITY] {
+        for id in [id::HTML, id::SLASH, id::IMAGE_GEN, id::COMMUNITY, id::PARTICLES] {
             assert!(!enabled_in(&s, id));
         }
         assert!(!PluginSetting::default().status.ai_vars);

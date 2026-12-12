@@ -17,6 +17,7 @@
 	import ModelPicker from "./ModelPicker.svelte";
 	import PromptSlotEditor from "./PromptSlotEditor.svelte";
 	import CardFramesGroup from "./CardFramesGroup.svelte";
+	import ParticleGroup from "./ParticleGroup.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import TypingIndicator from "$features/character/TypingIndicator.svelte";
 	import type { AvatarFrameShape, MessageStyle, TypingIndicator_Serialize as TypingSetting, TypingStyle } from "$ipc/bindings";
@@ -224,6 +225,9 @@
 
 		{#if plugins.on("cardframe")}
 			<CardFramesGroup />
+		{/if}
+		{#if plugins.on("particles")}
+			<ParticleGroup />
 		{/if}
 	{/if}
 </Section>
