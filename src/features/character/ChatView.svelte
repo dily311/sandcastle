@@ -52,6 +52,7 @@
 	import { chatImport } from "./chatImport.svelte";
 	import { cgVariants, pickVariants } from "./cgVariants";
 	import { viewed } from "./viewed.svelte";
+	import SceneSuggestion from "$features/phone/SceneSuggestion.svelte";
 	import { library, type Conversation } from "./library.svelte";
 	import { ChatSession, metaOf, type Message } from "./session.svelte";
 	import { call, commands } from "$/shared/ipc/client";
@@ -730,6 +731,9 @@
 		</div>
 
 		<div class="composer sc-composer" class:chrome-hidden={layout.narrow && layout.chromeHidden && !draft.trim()}>
+			{#if session && conv && !selecting && plugins.on("phone")}
+				<SceneSuggestion {conv} {session} />
+			{/if}
 			{#if pending.length}
 				<div class="attach-strip pending-strip" aria-label={$_("chatView.attachStripAria")}>
 					{#each pending as p, i (p.url)}

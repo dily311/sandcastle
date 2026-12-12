@@ -13,7 +13,7 @@ export interface ConfirmRequest {
 	danger?: boolean;
 	checkbox?: { label: string; checked?: boolean };
 	/** 값을 입력받을 때 (이름 등). 있으면 입력값을 돌려준다 */
-	input?: { value: string; placeholder?: string };
+	input?: { value: string; placeholder?: string; allowEmpty?: boolean };
 	/** 버튼 중 고르기 (슬래시 /buttons). 하나면 고른 이름, multiple이면 고른 이름들의 JSON 목록을 돌려준다 */
 	choices?: string[];
 	multiple?: boolean;
@@ -83,7 +83,7 @@ export async function chooseAction(
 	return null;
 }
 
-export async function promptText(req: ConfirmRequest & { input: { value: string; placeholder?: string } }): Promise<string | null> {
+export async function promptText(req: ConfirmRequest & { input: NonNullable<ConfirmRequest["input"]> }): Promise<string | null> {
 	const v = await confirmStore.ask(req);
 	return typeof v === "string" ? v : null;
 }

@@ -786,6 +786,7 @@ impl ChatManager {
         let recall_plan = recall_setup(app, db, &conv, &kind, &target, &context, &preset_id).await;
 
         let EnrichedContext {
+            scene_target,
             images,
             auto_image,
             summary_use,
@@ -808,6 +809,10 @@ impl ChatManager {
         )
         .await?;
         let summary_use = summary_use.and_then(|u| serde_json::to_value(&u).ok());
+        let scene_target = scene_target.filter(|_| !voice_call && !proactive);
+        if scene_target.is_some() {
+            context.dynamic_rules.push(super::scene::rule(phone_mode));
+        }
         context_preview::push_memory_summary(&mut memory_summary, &mut context);
         // 커뮤니티 플러그인의 프롬프트 블록 (6-D-5). prompt.modify 플러그인이 돌고 있을 때만 화면에 묻고, 늦으면 없이 보낸다
         let plugin_prompt = if crate::sys::plugins::is_enabled(app, crate::sys::plugins::id::COMMUNITY) {
@@ -1062,6 +1067,7 @@ impl ChatManager {
         let streaming = channel.is_some();
         // AI 메모 태그 (M49)는 받는 동안에도 보이지 않게. 최종 후처리와 같은 스캐너라 숨긴 것 = 뗄 것
         let mut note_filter = notes_on.then(crate::service::memory::note_scanner::NoteScanner::new);
+        let mut scene_filter = scene_target.as_ref().map(|_| super::scene::Filter::default());
         let outcome = {
             let mut sink = |delta: &str| {
                 received.push_str(delta);
@@ -1069,6 +1075,10 @@ impl ChatManager {
                     let chunk = match note_filter.as_mut() {
                         Some(f) => f.push(delta),
                         None => delta.to_string(),
+                    };
+                    let chunk = match scene_filter.as_mut() {
+                        Some(f) => f.push(&chunk),
+                        None => chunk,
                     };
                     if !chunk.is_empty() {
                         let _ = ch.send(StreamPayload { chunk });
@@ -1091,8 +1101,11 @@ impl ChatManager {
             )
             .await
         };
-        if let (Some(f), Some(ch)) = (note_filter.as_mut(), &channel) {
-            let rest = f.finish();
+        if let Some(ch) = &channel {
+            let mut rest = note_filter.as_mut().map(|f| f.finish()).unwrap_or_default();
+            if let Some(mut filter) = scene_filter {
+                rest = filter.push(&rest) + &filter.finish();
+            }
             if !rest.is_empty() {
                 let _ = ch.send(StreamPayload { chunk: rest });
             }
@@ -1145,6 +1158,11 @@ impl ChatManager {
             (c, if cancelled { vec![] } else { tags })
         } else {
             (raw, vec![])
+        };
+        let (raw, scene_action) = if scene_target.is_some() {
+            super::scene::extract(raw, phone_mode)
+        } else {
+            (raw, None)
         };
         let result = regex.apply(&raw, RegexPlacement::AiOutput, &[RegexTarget::Stored], Some(0));
         // <image> 그림 프롬프트는 본문에서 빼서 meta에 (자동 생성이 꺼져 있어도 태그는 지운다)
@@ -1271,6 +1289,11 @@ impl ChatManager {
         });
         let images_json = serde_json::to_value(&used_images).unwrap_or(Value::Array(vec![]));
         let mut info = info;
+        if let (Some(action), Some(destination)) = (scene_action, scene_target) {
+            if !cancelled && !hide_as_seen_only && !content.trim().is_empty() && !is_truncated(finish_reason.as_deref()) {
+                info["sceneSuggestion"] = json!({"action": action, "conversationId": destination});
+            }
+        }
         if voice_call {
             info["voiceCall"] = json!(true);
             info["voiceCallId"] = json!(call_id);

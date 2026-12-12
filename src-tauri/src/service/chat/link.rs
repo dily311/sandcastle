@@ -114,6 +114,8 @@ fn peek_summary_of(meta: Option<&Value>) -> Option<&str> {
 /// 보낼 때 이 대화에 섞을 것 (연결이 켜진 짝이 있을 때만)
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinkPrompt {
+    /// Only one authorized destination. No room ID is sent to the model.
+    pub scene_target: Option<String>,
     /// `{{phone_link}}` 글
     pub block: Option<LinkBlock>,
     /// 두 쪽이 함께 쓰는 이야기 시각 (`ChatContext.phone_clock`)
@@ -181,7 +183,9 @@ pub async fn prompt_for(
         text: texts.join("\n\n"),
         from,
     });
-    Ok(Some(LinkPrompt { block, clock }))
+    let mut destinations = others.iter().filter(|other| is_phone(other) != is_phone(conv));
+    let scene_target = destinations.next().filter(|_| destinations.next().is_none()).map(|c| c.id.clone());
+    Ok(Some(LinkPrompt { block, clock, scene_target }))
 }
 
 /// 상대(`other`) 쪽 최근 메시지 `recent`개 원문(가장 최근 것부터 `budget` 토큰 안)을 연결 글 틀(5-H-8, 사용자가 고칠 수 있음)에 채운다.

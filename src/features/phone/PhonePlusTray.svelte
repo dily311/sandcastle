@@ -1,7 +1,7 @@
 <script lang="ts">
 	// 폰 대화방 하단 '+' 액션 트레이 (감사 A-01: PhoneRoom.svelte에서 책임 분리)
 	import { _ } from "svelte-i18n";
-	import { Banknote, Eye, EyeOff, ImagePlus, MessageCirclePlus, PenLine, Smile, Square, Undo2, UserRoundPen, Zap } from "@lucide/svelte";
+	import { Banknote, Eye, EyeOff, Gift, ImagePlus, MessageCirclePlus, PenLine, Smile, Square, Undo2, UserRoundPen, Zap } from "@lucide/svelte";
 	import { ghost } from "$features/ghost/ghost.svelte";
 	import { plugins } from "$shared/stores/plugins.svelte";
 	import { phone } from "./phone.svelte";
@@ -16,6 +16,7 @@
 		ontoggleimpersonate,
 		onnudge,
 		onopensticker,
+		ongift,
 		onopentransfer,
 		ontogglesilent,
 		onopenqr,
@@ -33,6 +34,7 @@
 		ontoggleimpersonate: () => void;
 		onnudge: () => void;
 		onopensticker: () => void;
+		ongift?: () => void;
 		onopentransfer: () => void;
 		ontogglesilent: () => void;
 		onopenqr: () => void;
@@ -52,6 +54,12 @@
 		<span class="tray-ic sticker-ic"><Smile /></span>
 		<span>{$_("phoneUi.trayStickers")}</span>
 	</button>
+	{#if ongift}
+		<button type="button" class="tray-btn" disabled={busy} onclick={() => { onclose(); ongift?.(); }}>
+			<span class="tray-ic gift-ic"><Gift /></span>
+			<span>{$_("characterStickers.trayGift")}</span>
+		</button>
+	{/if}
 	<button type="button" class="tray-btn" onclick={onpickimages}>
 		<span class="tray-ic img"><ImagePlus /></span>
 		<span>{$_("finalPolish.phoneSendImage")}</span>
@@ -158,6 +166,9 @@
 	}
 	.tray-ic.sticker-ic {
 		background: #ff6b81;
+	}
+	.tray-ic.gift-ic {
+		background: #e44e83;
 	}
 	.tray-ic.transfer-ic {
 		background: #ffcd4a;

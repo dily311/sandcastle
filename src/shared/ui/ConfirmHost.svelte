@@ -14,8 +14,8 @@
 		picked = [];
 		checkOption = req?.checkbox?.checked ?? false;
 	});
-	/** 입력 칸이 비면 확인을 끔 — 눌러도 아무 일 없이 무시되던 것 (M97-6) */
-	const blocked = $derived(!!req?.input && !value.trim());
+	/** 선택 입력은 빈 문자열로 확정하고, 취소만 null로 돌려준다. */
+	const blocked = $derived(!!req?.input && !req.input.allowEmpty && !value.trim());
 	function ok() {
 		if (!req) return;
 		if (req.checkbox) {
@@ -23,7 +23,7 @@
 		} else if (req.choices && req.multiple) {
 			confirmStore.close(JSON.stringify(picked));
 		} else if (req.input) {
-			if (value.trim()) confirmStore.close(value.trim());
+			if (!blocked) confirmStore.close(value.trim());
 		} else confirmStore.close(true);
 	}
 </script>

@@ -263,8 +263,8 @@
 			<span class="hint" data-tauri-drag-region>{$_("extraTools.mgBoardHint")}</span>
 		</div>
 		{#if contexts.length > 1}
-			<Select value={target} aria-label="어느 대화에서 사용할 기억을 볼까요?"
-				options={contexts.map(c => ({ value: c.id, label: (c.id === root ? "일반 대화" : "폰") + " · " + c.title }))}
+			<Select value={target} aria-label={$_("storyTimeline.context")}
+				options={contexts.map(c => ({ value: c.id, label: (c.id === root ? $_("storyTimeline.chat") : $_("storyTimeline.phone")) + " · " + c.title }))}
 				onchange={(event) => (selected = event.currentTarget.value)} />
 		{/if}
 		<div class="bar-right">
@@ -279,7 +279,7 @@
 			<IconButton size="sm" label={$_("extraTools.mgBoardCloseAria")} onclick={onclose}><X /></IconButton>
 		</div>
 	</header>
-	{#if pending}<p class="hint" role="status">공개 범위 정책 동기화 대기 중이라 일부 공유가 보류됨</p>{/if}
+	{#if pending}<p class="hint" role="status">{$_("storyTimeline.pending")}</p>{/if}
 
 	{#if view === "entities"}
 		<div class="entities">

@@ -11,6 +11,7 @@ pub mod illust;
 pub mod link;
 pub mod lint;
 pub mod notes;
+mod scene;
 pub mod phone;
 pub mod phone_extras;
 pub mod phone_life;

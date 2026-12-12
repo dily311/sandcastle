@@ -21,6 +21,10 @@ export interface Swipe {
 	createdAt?: number;
 	updatedAt?: number;
 }
+interface SceneOffer {
+	action: "meet" | "text" | "back";
+	conversationId: string;
+}
 export interface MessageMeta {
 	sender?: { type?: string; name?: string; id?: string };
 	info?: {
@@ -29,6 +33,7 @@ export interface MessageMeta {
 		presetId?: string;
 		genStarted?: number;
 		genFinished?: number;
+		sceneSuggestion?: SceneOffer;
 		cancelled?: boolean;
 		outputTokens?: number | null;
 		tokens?: number | null;
@@ -134,6 +139,18 @@ export class ChatSession {
 	rewriting = $state(false);
 	/** 후처리를 이미 돌린 응답 (id:스와이프) — 자동 재생성이 끝나 다시 불러와도 한 번만 */
 	private afterDone = new Set<string>();
+	// A historical reply loaded from a fork or a reopened room must not prompt again.
+	private suggestedReply = $state<{ id: string; generation?: number; content: string } | null>(null);
+	get sceneOffer() {
+		const m = this.last;
+		if (!m || m.role !== "assistant" || this.suggestedReply?.id !== m.id || this.suggestedReply.content !== m.content) return;
+		const { info, hidden } = metaOf(m);
+		if (hidden || !info || info.genFinished !== this.suggestedReply.generation) return;
+		return info.sceneSuggestion;
+	}
+	dismissSceneOffer() {
+		this.suggestedReply = null;
+	}
 	/** 화면용 글 (표시용 정규식을 거치고 {{char}}·{{user}}를 이름으로). 없으면 원문을 보임 */
 	display = $state<Record<string, string>>({});
 	private displaySig = "";
@@ -255,6 +272,8 @@ export class ChatSession {
 	private runAfterReply(m: Message) {
 		const info = (m.meta as { info?: { rewritePending?: unknown; seenOnly?: boolean } } | null)?.info;
 		if (info?.rewritePending || info?.seenOnly || !m.content.trim()) return;
+		const generated = metaOf(m).info;
+		this.suggestedReply = generated?.sceneSuggestion ? { id: m.id, generation: generated.genFinished, content: m.content } : null;
 		this.afterDone.add(`${m.id}:${(m.meta as { swipeId?: number } | null)?.swipeId ?? 0}`);
 		void afterReply(m, (x) => this.replace(x)).then((x) => x !== m && this.replace(x));
 	}
