@@ -2,7 +2,7 @@
 	import { onDestroy, onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { Mic, MicOff, PhoneOff, Send, Volume2, VolumeX } from "@lucide/svelte";
-	import { Avatar, Dialog } from "$shared/ui";
+	import { Avatar } from "$shared/ui";
 	import { getAppLocale } from "$lib/utils/i18n";
 	import type { ChatSession } from "$features/character/session.svelte";
 
@@ -115,12 +115,15 @@
 	}
 </script>
 
-<Dialog open title={$_("phoneCall.title")} size="sm" onclose={() => { finish(); onend(); }}>
+<section class="call-page" aria-label={$_("phoneCall.title")}>
+	<header>{$_("phoneCall.title")}</header>
 	<div class="call">
-		<Avatar {name} src={avatar} size={76} />
+		<Avatar {name} src={avatar} size={96} />
 		<strong>{name}</strong>
 		<time>{String(Math.floor(elapsed / 60)).padStart(2, "0")}:{String(elapsed % 60).padStart(2, "0")}</time>
 		<div class="caption" aria-live="polite">{error || (pending ? $_("phoneCall.sending") : listening ? $_("phoneCall.listening") : caption || $_("phoneCall.hint"))}</div>
+	</div>
+	<div class="controls">
 		<div class="actions">
 			<button disabled={!Recognize || pending} aria-pressed={listening} aria-label={listening ? $_("phoneCall.stop") : $_("phoneCall.mic")} onclick={listen}>{#if listening}<MicOff />{:else}<Mic />{/if}</button>
 			<button class="end" aria-label={$_("phoneCall.end")} onclick={() => { finish(); onend(); }}><PhoneOff /></button>
@@ -132,10 +135,26 @@
 		</form>
 		<small>{Recognize ? $_("phoneCall.privacy") : $_("phoneCall.noMic")} {#if !voice}{$_("phoneCall.noVoice")}{/if}</small>
 	</div>
-</Dialog>
+</section>
 
 <style>
-	.call { display:flex; flex-direction:column; align-items:center; gap:var(--space-3); text-align:center; }
+	.call-page {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		min-height: 0;
+		overflow-y: auto;
+		padding: var(--space-4);
+		background: radial-gradient(ellipse at 50% 28%, color-mix(in oklab, var(--accent) 16%, transparent), transparent 70%), var(--bg);
+		color: var(--text);
+		text-align: center;
+	}
+	header { color: var(--text-muted); font-size: .9rem; }
+	.call, .controls { display:flex; flex-direction:column; align-items:center; gap:var(--space-3); width:min(100%, 28rem); }
+	.call { flex:1; justify-content:center; padding:var(--space-4) 0; }
+	strong { font-size:1.4rem; overflow-wrap:anywhere; }
+	.controls { padding-bottom:env(safe-area-inset-bottom); }
 	time,small { color:var(--text-muted); font-variant-numeric:tabular-nums; }
 	.caption { width:100%; max-height:28vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6; }
 	.actions, form { display:flex; align-items:center; gap:var(--space-3); }

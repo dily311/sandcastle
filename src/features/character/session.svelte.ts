@@ -93,6 +93,7 @@ export type Live =
 	| {
 			/** send: 새 응답 */
 			kind: "send";
+			voiceCall?: boolean;
 			text: string;
 			/** 저장 전 보여줄 내 입력 */
 			userText?: string;
@@ -282,7 +283,7 @@ export class ChatSession {
 	 * attachments: 디스크에 저장된 이미지 경로 */
 	async send(text: string, attachments: string[] = [], previews: string[] = [], ghost = false, mode: "chat" | "phone" | "call" = "chat", onSpoken?: (text: string) => void) {
 		if (this.busy) return;
-		this.live = { kind: "send", text: "", userText: text.trim() || undefined, userImages: previews.length ? previews : undefined };
+		this.live = { kind: "send", voiceCall: mode === "call", text: "", userText: text.trim() || undefined, userImages: previews.length ? previews : undefined };
 		try {
 			const turn = await call(commands.chatSend(this.convId, text, attachments, ghost, mode === "call", this.channel()), src);
 			await this.drain();

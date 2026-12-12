@@ -166,7 +166,7 @@
 	const impersonating = $derived(sendMode === "impersonating");
 	/** 단축키 몰래 보내기 (5-L-3): 이번 한 번만 (상태를 임시로 뒤집지 않아 경합 없음) */
 	async function sendSilentlyOnce() {
-		if (session.busy || (!draft.trim() && !pendingImages.length)) return;
+		if (inCall || session.busy || (!draft.trim() && !pendingImages.length)) return;
 		await send({ silentOnce: true });
 	}
 	const sendSilentlyOnceRef = () => void sendSilentlyOnce();
@@ -513,7 +513,7 @@
 	const queueSlash = slashQueue();
 	$effect(() => {
 		// 대화방 패널 안의 폰은 HTML 선택지를 가져가지 않는다 (대화 화면의 것)
-		if (embedded) return;
+		if (embedded || inCall) return;
 		return registerComposer(({ action, text }) => {
 			if (action === "slash") return queueSlash(text, session, () => ({ input: draft, setInput: (v) => (draft = v) }));
 			draft = text;
@@ -648,7 +648,7 @@
 			parts.forEach((p, i) => push({ key: `peek-${i}`, at: now, mine: p.mine, lines: bubbles(p.text, htmlOn), pending: true }));
 			if (!parts.length) push({ key: "peek-wait", at: now, mine: false, lines: [], pending: true });
 		}
-		if (live?.kind === "send") {
+		if (live?.kind === "send" && !live.voiceCall) {
 			const now = Date.now();
 			if (live.userText) push({ key: "live-user", at: now, mine: true, lines: bubbles(live.userText, htmlOn) });
 			// 엔진이 생성을 시작해야 "입력 중" (답을 미루면 신호가 오지 않음)
@@ -852,7 +852,9 @@
 	}
 </script>
 
-{#if profileTarget}
+{#if inCall && ch}
+	<PhoneCall {session} name={ch.name} avatar={fileSrc(ch.avatar)} onend={() => { inCall = false; void done(); void scrollDown(); }} />
+{:else if profileTarget}
 	<PhoneProfile target={profileTarget} convId={conv.id} onback={() => (profileTarget = null)} />
 {:else}
 <div
@@ -1130,10 +1132,6 @@
 
 {#if gifting && ch}
 	<CharacterStickers {session} name={ch.name} sender={me ? { name: me.name, kind: me.kind, id: me.id } : null} onclose={() => { gifting = false; phone.setPreview(conv.id, session.messages); }} />
-{/if}
-
-{#if inCall && ch}
-	<PhoneCall {session} name={ch.name} avatar={fileSrc(ch.avatar)} onend={() => { inCall = false; phone.setPreview(conv.id, session.messages); }} />
 {/if}
 
 {#if statusPreview}
