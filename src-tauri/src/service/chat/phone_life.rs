@@ -97,6 +97,20 @@ Optional hidden tags (the user never sees raw tags):\n\
 /// 선톡 규칙 (5-A-7): 캐릭터가 지금 상태에서 먼저 보내는 짧은 메시지
 /// `user_waiting`: 마지막 메시지가 답하지 않은 내 말(몰래 보내기 등, 5-K-1)이면 그것도 보고 먼저 연락하듯
 pub fn proactive_rule(life: &PhoneLife, char_name: &str, user_name: &str, user_waiting: bool) -> String {
+    use rand::prelude::IndexedRandom;
+    let approach = if user_waiting {
+        "Address the unanswered message first."
+    } else {
+        [
+            "Share a small detail about what you are doing right now.",
+            "Check in with a short, personal question.",
+            "Bring up a shared memory only if it appears in the conversation.",
+            "Suggest something to do together if it fits your relationship.",
+        ]
+        .choose(&mut rand::rng())
+        .copied()
+        .unwrap_or_default()
+    };
     let st = &life.status;
     let doing = if st.activity.is_empty() {
         "free time".to_string()
@@ -105,7 +119,7 @@ pub fn proactive_rule(life: &PhoneLife, char_name: &str, user_name: &str, user_w
     };
     format!(
         "[Phone status] Right now {char_name} is: {doing} (busy {busy}/100). Talkativeness: {talk}/100.
-{waiting}{char_name} picks up the phone and texts {user_name} first, on their own initiative, like a real person would at this moment: short and casual, about what they are doing, something they remembered from earlier, or just to say hi. Do not use <seen/> or <react>.",
+{waiting}{char_name} picks up the phone and texts {user_name} first, on their own initiative, like a real person would at this moment: short and casual. {approach} Stay in character and avoid repeating an earlier opener. Do not use <seen/> or <react>.",
         waiting = if user_waiting {
             format!("{user_name}'s last messages have not been answered yet; {char_name} has just noticed them, so naturally take them into account. ")
         } else {

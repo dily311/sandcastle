@@ -1,6 +1,6 @@
 //! 선톡 (5-A-7, ADR-036 ⑥·⑨): 캐릭터가 한가할 때 먼저 말을 건다.
 //!
-//! - "스케줄·선톡" 기능이 켜져 있는 동안만 15분마다 확인한다. 꺼지면 타이머가 없다 (`start`/`stop`).
+//! - 폰의 먼저 연락이 켜져 있는 동안만 10~20분 간격으로 확인한다. 꺼지면 타이머가 없다 (`start`/`stop`).
 //! - 연락처마다 선톡 스위치(기본 꺼짐)를 켠 페르소나 폰의 캐릭터 연락처만, 그 캐릭터와의 폰 대화가 이미 있을 때만.
 //!   대화방 폰(M52-1)은 폰 대화마다 스위치(`meta.phone.proactive`), 상대는 캐릭터·출연진(일과 열쇠 `cast:<id>`).
 //! - 확인 때마다 λ(시간당 기대 횟수)로 확률 판정. 같은 캐릭터 최소 2시간 간격, 하루 캐릭터당 3번·전체 10번,
@@ -61,7 +61,7 @@ const MAX_CATCH_UP_MINUTES: u32 = 120;
 
 /// 선톡 스케줄러 명시적 상태 머신 (단일 Mutex로 모든 전이 원자성 보장):
 /// - `Stopped`: 꺼짐
-/// - `Running`: 15분 주기 타이머 동작 중 (`skip_next`는 여기서만 의미)
+/// - `Running`: 무작위 간격의 타이머 동작 중 (`skip_next`는 여기서만 의미)
 /// - `CatchingUp`: 포그라운드 복귀 후 밀린 시간 확인 중
 /// - `Backgrounded`: 앱을 떠나 백그라운드 선톡 예약 중/완료 (돌아오면 `Running`으로 복귀)
 #[derive(Debug)]
@@ -70,6 +70,7 @@ enum SchedulerState {
     Running {
         token: CancellationToken,
         next_check_at: i64,
+        interval: u32,
         skip_next: bool,
     },
     CatchingUp {
@@ -90,37 +91,42 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+fn next_interval() -> u32 {
+    rand::rng().random_range(10..=20)
+}
+
 fn spawn_loop(app: AppHandle, token: CancellationToken) {
     tauri::async_runtime::spawn(async move {
-        let wait = Duration::from_secs(CHECK_MINUTES as u64 * 60);
         loop {
-            {
-                let mut g = sched();
-                if let SchedulerState::Running { token: cur, next_check_at, .. } = &mut *g {
-                    if cur.is_cancelled() {
-                        break;
-                    }
-                    *next_check_at = now_ms() + wait.as_millis() as i64;
-                } else {
-                    break;
-                }
-            }
+            let Some((at, _)) = next_check() else { break };
+            let wait = Duration::from_millis((at - now_ms()).max(0) as u64);
             tokio::select! {
                 _ = token.cancelled() => break,
                 _ = tokio::time::sleep(wait) => {}
             }
-            let skipped = {
+            let (window, skipped) = {
                 let mut g = sched();
-                match &mut *g {
-                    SchedulerState::Running { skip_next, .. } => std::mem::replace(skip_next, false),
-                    _ => break,
+                let SchedulerState::Running {
+                    next_check_at,
+                    interval,
+                    skip_next,
+                    ..
+                } = &mut *g
+                else {
+                    break;
+                };
+                if token.is_cancelled() {
+                    break;
                 }
+                let elapsed = catch_up_window(*next_check_at, now_ms(), *interval);
+                *interval = next_interval();
+                *next_check_at = now_ms() + i64::from(*interval) * 60_000;
+                (elapsed, std::mem::take(skip_next))
             };
-            if skipped {
-                continue;
-            }
-            if let Err(e) = check(&app, CHECK_MINUTES).await {
-                eprintln!("[proactive] 확인 실패: {e}");
+            if !skipped {
+                if let Err(e) = check(&app, window).await {
+                    eprintln!("[proactive] 확인 실패: {e}");
+                }
             }
         }
     });
@@ -137,10 +143,12 @@ pub fn start(app: &AppHandle) {
             return;
         }
         let token = CancellationToken::new();
-        let next_check_at = now_ms() + CHECK_MINUTES as i64 * 60_000;
+        let interval = next_interval();
+        let next_check_at = now_ms() + i64::from(interval) * 60_000;
         *g = SchedulerState::Running {
             token: token.clone(),
             next_check_at,
+            interval,
             skip_next: false,
         };
         token
@@ -183,7 +191,7 @@ pub struct Candidate {
     pub today: i64,
     /// 대화의 마지막 메시지가 아직 답을 받지 못한 선톡
     pub unanswered: bool,
-    /// 이번 판정이 맡는 시간(분): 평소 15분, 돌아올 때 따라잡기는 지난 시간(2시간까지)
+    /// 이번 판정이 맡는 시간(분): 평소 10~20분, 돌아올 때 따라잡기는 지난 시간(2시간까지)
     pub window: u32,
 }
 
@@ -310,9 +318,9 @@ fn local_midnight_ms() -> i64 {
 }
 
 /// 따라잡기 창: 지난 확인 예정에서 지금까지 + 한 번 몫, 2시간까지
-pub fn catch_up_window(next_at: i64, now: i64) -> u32 {
+fn catch_up_window(next_at: i64, now: i64, interval: u32) -> u32 {
     let late = ((now - next_at).max(0) / 60_000) as u32;
-    (late + CHECK_MINUTES).min(MAX_CATCH_UP_MINUTES)
+    (late + interval).min(MAX_CATCH_UP_MINUTES)
 }
 
 /// 앱이 앞으로 돌아옴 (5-A-6-1): 확인 예정이 1분 넘게 지났으면(기기가 잠들었거나 앱이 멈춰 있었음) 지난 시간만큼 한 번 바로 확인하고 타이머를 다시 맞춘다
@@ -323,6 +331,7 @@ pub fn catch_up(app: &AppHandle) {
         let SchedulerState::Running {
             token: old,
             next_check_at,
+            interval,
             skip_next,
         } = &*g
         else {
@@ -331,7 +340,7 @@ pub fn catch_up(app: &AppHandle) {
         if now - *next_check_at < 60_000 {
             return;
         }
-        let window = catch_up_window(*next_check_at, now);
+        let window = catch_up_window(*next_check_at, now, *interval);
         let skip = *skip_next;
         old.cancel();
         let catch_token = CancellationToken::new();
@@ -812,9 +821,9 @@ mod tests {
     #[test]
     fn catch_up_covers_the_missed_time_up_to_two_hours() {
         let at = 100 * H;
-        assert_eq!(catch_up_window(at, at + 60_000), CHECK_MINUTES + 1);
-        assert_eq!(catch_up_window(at, at + H), 60 + CHECK_MINUTES);
-        assert_eq!(catch_up_window(at, at + 10 * H), MAX_CATCH_UP_MINUTES, "오래 비워도 2시간 몫");
+        assert_eq!(catch_up_window(at, at + 60_000, 10), 11);
+        assert_eq!(catch_up_window(at, at + H, 20), 80);
+        assert_eq!(catch_up_window(at, at + 10 * H, 20), MAX_CATCH_UP_MINUTES, "오래 비워도 2시간 몫");
         // 창이 길수록 보낼 확률이 크고, 그래도 간격·상한은 그대로
         let c = cand();
         let long = Candidate {
@@ -909,6 +918,7 @@ mod tests {
             *g = SchedulerState::Running {
                 token: CancellationToken::new(),
                 next_check_at: 123_456,
+                interval: 12,
                 skip_next: false,
             };
         }
