@@ -2,7 +2,7 @@ import type { Message } from "$features/character/session.svelte";
 
 export type Caller = "user" | "character";
 
-type CallMeta = { voiceCall?: boolean; voiceCallId?: string };
+type CallMeta = { callInvite?: boolean; voiceCall?: boolean; voiceCallId?: string };
 export interface CallTimes {
 	caller?: Caller;
 	startedAt: number;
@@ -12,6 +12,7 @@ export interface CallRecord extends CallTimes {
 	id: string;
 	caller: Caller;
 	messages: Message[];
+	missed: boolean;
 }
 
 export function callMeta(message: Message): CallMeta | undefined {
@@ -31,7 +32,7 @@ export function callDuration(seconds: number) {
 
 /** 발화는 원래 순서대로 보존하고 목록에는 각 통화의 마지막 발화 자리에만 버튼을 둔다. */
 export function callRecords(messages: readonly Message[], times: Record<string, CallTimes> = {}) {
-	const records = new Map<string, CallRecord>();
+	const records = new Map<string, CallRecord & { lastId: string }>();
 	let legacy: string | undefined;
 	for (const m of messages) {
 		const meta = callMeta(m);
@@ -42,15 +43,17 @@ export function callRecords(messages: readonly Message[], times: Record<string, 
 		let record = records.get(id);
 		if (!record) {
 			record = {
-				id, messages: [],
+				id, messages: [], missed: false, lastId: m.id,
 				caller: times[id]?.caller ?? (m.role === "user" ? "user" : "character"),
 				startedAt: times[id]?.startedAt ?? m.createdAt,
 				endedAt: m.createdAt,
 			};
 			records.set(id, record);
 		}
-		record.messages.push(m);
+		if (!meta.callInvite) record.messages.push(m);
+		record.missed = !record.messages.length && !times[id];
 		record.endedAt = times[id]?.endedAt ?? m.createdAt;
+		record.lastId = m.id;
 	}
-	return new Map([...records.values()].map(r => [r.messages[r.messages.length - 1].id, r]));
+	return new Map([...records.values()].map(r => [r.lastId, r]));
 }

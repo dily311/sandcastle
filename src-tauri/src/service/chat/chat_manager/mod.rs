@@ -471,7 +471,19 @@ impl ChatManager {
             if conv.mode != "phone" {
                 return Err(AppError::validation("폰 대화에서만 통화할 수 있습니다", None).into());
             }
+            let greeting = matches!(&kind, TurnKind::Send(text, ..) if text.trim().is_empty());
+            if greeting {
+                let last = chat_ui::last_message(db, conversation_id).await.map_err(AppError::from)?;
+                if !last.is_some_and(|m| super::proactive::matches_invite(m.meta.as_ref(), call_id.as_deref().unwrap_or_default(), m.created_at, now_ms())) {
+                    return Err(AppError::validation("수신 전화가 만료되었거나 이미 처리됐습니다", None).into());
+                }
+            }
             fallback.phone_mode_prompt = "You are on a live voice call. Reply directly in character in one or two natural spoken sentences. Only output what you say, without speaker labels, narration, messages, stickers, tags, or actions. Respond now.".into();
+            if greeting {
+                fallback.phone_mode_prompt.push_str(
+                    " You called first and the other person just picked up. Greet them and say why you called, naturally drawing on the conversation.",
+                );
+            }
         }
         let persona_id = resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await;
         if conv.character_id.is_empty() {

@@ -362,6 +362,11 @@ pub fn set_notify_focus(visible: bool, conv_id: Option<String>, game_play: bool)
     }
 }
 
+/// 메인 창이 앞에 있는 동안만 수신 배너를 띄운다.
+pub(crate) fn can_receive_call() -> bool {
+    focus_store().read().is_ok_and(|g| g.visible && !g.game_play)
+}
+
 /// 현재 사용자가 해당 응답 페이지(대화방·게임 플레이)에 포커스 중인가
 fn viewing_reply_target(target: ReplyTarget<'_>) -> bool {
     let Ok(g) = focus_store().read() else {

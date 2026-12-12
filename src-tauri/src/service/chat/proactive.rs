@@ -13,7 +13,7 @@ use std::{
 };
 
 use rand::RngExt;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio_util::sync::CancellationToken;
 
 use super::schedule;
@@ -619,6 +619,69 @@ async fn plan_on_leave(app: &AppHandle) -> Result<(), AppError> {
     Ok(())
 }
 
+const RING_MS: i64 = 30_000;
+
+fn can_ring(meta: Option<&serde_json::Value>, roll: f64) -> bool {
+    roll < 0.25
+        && !meta.is_some_and(|v| {
+            v.get("chatMuted").and_then(|m| m.as_bool()) == Some(true)
+                || v.pointer("/phone/contact/kind").and_then(|m| m.as_str()) == Some("group")
+                || v.get("pendingReply").is_some_and(|m| !m.is_null())
+        })
+}
+
+/// 빈 사용자 발화는 아직 유효한 전화의 첫 인사에서만 허용한다.
+pub(super) fn matches_invite(meta: Option<&serde_json::Value>, id: &str, created_at: i64, now: i64) -> bool {
+    !id.is_empty()
+        && now.saturating_sub(created_at) <= RING_MS + 10_000
+        && meta.is_some_and(|m| {
+            m.pointer("/info/callInvite").and_then(|v| v.as_bool()) == Some(true) && m.pointer("/info/voiceCallId").and_then(|v| v.as_str()) == Some(id)
+        })
+}
+
+/// 수신 기록만 남긴다. 모델은 사용자가 받았을 때 호출한다.
+async fn ring(app: &AppHandle, db: &crate::db::conn::DbPool, id: &str) -> Result<bool, AppError> {
+    if !crate::service::notify::can_receive_call() {
+        return Ok(false);
+    }
+    let conv = crate::db::conversation::get_conversation(db, id).await?;
+    if !can_ring(conv.meta.as_ref(), rand::rng().random::<f64>()) {
+        return Ok(false);
+    }
+    let call_id = uuid::Uuid::new_v4().to_string();
+    let msg = crate::db::chat_ui::push_message(
+        db,
+        crate::models::conversation::MessageInput {
+            conversation_id: id.to_string(),
+            seq: 0,
+            role: "assistant".into(),
+            name: None,
+            content: String::new(),
+            character_id: None,
+            meta: Some(serde_json::json!({
+                "hidden": true,
+                "info": {"voiceCall": true, "voiceCallId": call_id, "callInvite": true, "proactive": true}
+            })),
+        },
+    )
+    .await?;
+    let _ = app.emit(
+        "phone:incoming-call",
+        serde_json::json!({
+            "conversationId": id, "callId": call_id, "expiresAt": msg.created_at + RING_MS
+        }),
+    );
+    let _ = app.emit(
+        "chat:dialogue:done",
+        crate::models::ai_service::DialogueDoneEvent {
+            conversation_id: id.to_owned(),
+            full_message: String::new(),
+            images: vec![],
+        },
+    );
+    Ok(true)
+}
+
 /// 확인 한 번: 후보마다 판정하고, 보낼 것은 작업으로 낸다. `window`는 이번 판정이 맡는 분
 async fn check(app: &AppHandle, window: u32) -> Result<(), AppError> {
     if !proactive_on(app) {
@@ -645,6 +708,7 @@ async fn check(app: &AppHandle, window: u32) -> Result<(), AppError> {
     };
     cands.sort_by(|a, b| a.0.total_cmp(&b.0));
 
+    let mut rang = false;
     for (_, roll, l) in cands {
         let st = schedule_in(app, db, &l.key, l.host.as_deref()).await.status(wm, now);
         let c = Candidate {
@@ -662,7 +726,11 @@ async fn check(app: &AppHandle, window: u32) -> Result<(), AppError> {
             continue;
         }
         mark_sent(db, &l, now).await?;
-        super::chat_task::submit_auto(app, &l.conv_id, super::chat_task::ChatJob::Proactive { deliver_at: None }, FEATURE, "선톡").await?;
+        if !rang && ring(app, db, &l.conv_id).await? {
+            rang = true;
+        } else {
+            super::chat_task::submit_auto(app, &l.conv_id, super::chat_task::ChatJob::Proactive { deliver_at: None }, FEATURE, "선톡").await?;
+        }
         total += 1;
         *counts.entry(l.key.clone()).or_default() += 1;
     }
@@ -674,6 +742,30 @@ mod tests {
     use super::*;
 
     const H: i64 = 3600 * 1000;
+
+    #[test]
+    fn calls_only_replace_eligible_direct_texts() {
+        assert!(can_ring(None, 0.249));
+        assert!(!can_ring(None, 0.25));
+        for meta in [
+            serde_json::json!({"chatMuted":true}),
+            serde_json::json!({"phone":{"contact":{"kind":"group"}}}),
+            serde_json::json!({"pendingReply":{"at":1}}),
+        ] {
+            assert!(!can_ring(Some(&meta), 0.0));
+        }
+    }
+
+    #[test]
+    fn only_recent_matching_invites_can_trigger_a_greeting() {
+        let invite = serde_json::json!({"info":{"voiceCallId":"a","callInvite":true}});
+        let reply = serde_json::json!({"info":{"voiceCallId":"a","voiceCall":true}});
+        assert!(matches_invite(Some(&invite), "a", 100, 200));
+        assert!(!matches_invite(Some(&invite), "b", 100, 200));
+        assert!(!matches_invite(Some(&invite), "a", 100, 50_000));
+        assert!(!matches_invite(Some(&reply), "a", 100, 200));
+        assert!(!matches_invite(None, "a", 100, 200));
+    }
 
     fn cand() -> Candidate {
         Candidate {

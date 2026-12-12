@@ -20,7 +20,7 @@
 			<h2>{name}</h2>
 			<span>{record.caller === "user" ? $_("phoneCall.outgoing") : $_("phoneCall.incoming")}</span>
 			<span>{day(record.startedAt)} · {callTime(record.startedAt)} – {day(record.endedAt) === day(record.startedAt) ? "" : day(record.endedAt)} {callTime(record.endedAt)}</span>
-			<span>{$_("phoneCall.duration")} {callDuration(seconds)}</span>
+			{#if record.missed}<span>{$_("phoneCall.missed")}</span>{:else}<span>{$_("phoneCall.duration")} {callDuration(seconds)}</span>{/if}
 		</div>
 		<ol>
 			{#each record.messages as m (m.id)}

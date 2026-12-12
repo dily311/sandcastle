@@ -53,8 +53,8 @@ pub async fn chat_send(
     on_event: Channel<StreamPayload>,
 ) -> Result<ChatTurn> {
     let voice_call = voice_call_id.is_some();
-    if voice_call && (text.trim().is_empty() || !attachments.is_empty()) {
-        return Err(AppError::validation("통화에는 비어 있지 않은 발화가 필요합니다", None));
+    if voice_call && !attachments.is_empty() {
+        return Err(AppError::validation("통화에는 파일을 첨부할 수 없습니다", None));
     }
     // 폰 답장 반응(늘 켜짐): 엔진이 도착 시각까지 기다린 뒤 생성한다 (자는 중이면 깨는 시각까지, 즉시 토큰 소비 방지)
     if !voice_call {

@@ -21,6 +21,7 @@
 	import { layout } from "./layout.svelte";
 	import SettingsPage from "$features/settings/SettingsPage.svelte";
 	import PersonaPage from "$features/persona/PersonaPage.svelte";
+	import IncomingCall from "$features/phone/IncomingCall.svelte";
 	import PhonePage from "$features/phone/PhonePage.svelte";
 	import GamePage from "$features/game/GamePage.svelte";
 	import LorebookPage from "$features/lorebook/LorebookPage.svelte";
@@ -289,6 +290,7 @@
 		</div>
 	{/if}
 </div>
+{#if ready && plugins.on("phone")}<IncomingCall />{/if}
 <DropLayer />
 <ExportPicker />
 <Toasts narrow={layout.narrow} />

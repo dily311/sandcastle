@@ -2,6 +2,8 @@
 	import { onDestroy, onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { Mic, MicOff, PhoneOff, Send, Volume2, VolumeX } from "@lucide/svelte";
+	import { incoming } from "./incoming.svelte";
+	import { phone } from "./phone.svelte";
 	import { callDuration } from "./callHistory";
 	import { library } from "$features/character/library.svelte";
 	import { Avatar } from "$shared/ui";
@@ -22,9 +24,10 @@
 	const Recognize = host.SpeechRecognition ?? host.webkitSpeechRecognition;
 	const synth = window.speechSynthesis;
 	const lang = getAppLocale() === "ko" ? "ko-KR" : "en-US";
-	let { session, name, avatar, onend }: { session: ChatSession; name: string; avatar: string | null; onend: () => void } = $props();
+	let { session, name, avatar, incomingId, onend }: { incomingId?: string; session: ChatSession; name: string; avatar: string | null; onend: () => void } = $props();
 
-	const callId = crypto.randomUUID();
+	// svelte-ignore state_referenced_locally
+	const callId = incomingId ?? crypto.randomUUID();
 	const started = Date.now();
 	let sent = false;
 	let elapsed = $state(0);
@@ -40,12 +43,15 @@
 	let speaking = false;
 
 	onMount(() => {
+		incoming.active = true;
+		incoming.ringing = null;
 		const timer = setInterval(() => (elapsed = Math.floor((Date.now() - started) / 1000)), 1000);
 		const refresh = () => {
 			voice = synth?.getVoices().find((v) => v.localService && v.lang.toLowerCase().startsWith(lang.slice(0, 2)));
 		};
 		refresh();
 		synth?.addEventListener("voiceschanged", refresh);
+		if (incomingId) void send(true);
 		return () => {
 			clearInterval(timer);
 			synth?.removeEventListener("voiceschanged", refresh);
@@ -59,12 +65,15 @@
 	function finish() {
 		if (closed) return;
 		closed = true;
+		incoming.active = false;
 		recognition?.abort();
 		hush();
 		if (pending && session.busy) session.cancel();
 		if (sent) {
-			const times = { caller: "user", startedAt: started, endedAt: Date.now() };
-			void library.patchMeta(session.convId, { phoneCalls: { [callId]: times } }).catch(() => {});
+			const times = { caller: incomingId ? "character" : "user", startedAt: started, endedAt: Date.now() };
+			void library.patchMeta(session.convId, { phoneCalls: { [callId]: times } })
+				.then(() => phone.setPreview(session.convId, session.messages))
+				.catch(() => {});
 		}
 	}
 	onDestroy(finish);
@@ -97,9 +106,9 @@
 		}
 	}
 
-	async function send() {
-		const text = draft.trim();
-		if (!text || listening || pending || session.busy || closed) return;
+	async function send(greeting = false) {
+		const text = greeting ? "" : draft.trim();
+		if ((!text && !greeting) || listening || pending || session.busy || closed) return;
 		hush();
 		pending = true;
 		draft = caption = error = "";

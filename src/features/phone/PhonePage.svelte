@@ -487,7 +487,7 @@
 								{/if}
 								<span class="main">
 									<span class="row"><strong>{w?.name ?? (c.hostConversationId ? c.title : $_("phoneUi.unknownContact"))}</strong>{#if c.hostConversationId}<span class="host-badge" title={$_("phoneUi.hostBadgeTitle", { values: { title: host } })}>{host || $_("phoneUi.hostBadgeFallback")}</span>{/if}{#if favorite(c)}<Star class="fav" aria-label={$_("phoneUi.favoriteChat")} />{/if}{#if muted(c)}<BellOff class="muted" aria-label={$_("phoneUi.unmuteChat")} />{/if}<span class="time">{when(p?.at ?? lastAt(c))}</span></span>
-									<span class="row"><span class="last">{p?.text || $_("phoneUi.startChatHint")}</span>{#if p?.unread}<span class="badge">{p.unread}</span>{/if}</span>
+									<span class="row"><span class="last">{phone.previewText(c.id) || $_("phoneUi.startChatHint")}</span>{#if p?.unread}<span class="badge">{p.unread}</span>{/if}</span>
 								</span>
 							</button>
 						</li>

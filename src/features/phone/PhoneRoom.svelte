@@ -1,6 +1,7 @@
 <script lang="ts">
 	import CharacterStickers from "./CharacterStickers.svelte";
 	import { Gift } from "@lucide/svelte";
+	import { incoming } from "./incoming.svelte";
 	import PhoneCall from "./PhoneCall.svelte";
 	import CallTranscript from "./CallTranscript.svelte";
 	import { callMeta, callRecords, callDuration, type CallRecord, type CallTimes } from "./callHistory";
@@ -85,6 +86,7 @@
 	let statusPreview = $state<BubbleLine | null>(null);
 	let gifting = $state(false);
 	let inCall = $state(false);
+	let incomingId = $state<string>();
 	let transcript = $state.raw<CallRecord | null>(null);
 	let historyScroll = 0;
 
@@ -110,6 +112,16 @@
 	const orphan = $derived(!hosted && !ch);
 	/** HTML 플러그인: 코드 블록 밖 HTML도 말풍선에 그림 (일반 대화와 같은 규칙) */
 	const htmlOn = $derived(plugins.on("html"));
+
+	$effect(() => {
+		if (embedded || windowed || !ch || group || session.loading || session.busy || inCall || !incoming.accepted) return;
+		const id = incoming.take(conv.id);
+		if (!id) return;
+		incomingId = id;
+		transcript = null;
+		profileTarget = null;
+		inCall = true;
+	});
 	/** 상대의 지금 일과 (방 제목 아래 줄). 대화방 안의 폰은 그 화면이 연락처 전체를 받으므로,
 	 *  전역 폰 화면·따로 연 창에서 연 방만 (대화방 폰 상대는 전역 연락처에 없어 따로 받아야 함) */
 	// 대화방 폰의 출연진은 그 대화방 몫 일과가 있으면 그것 (M97-12)
@@ -643,7 +655,7 @@
 			if (hiddenReply(m)) continue;
 			if (callMeta(m)) {
 				const record = records.get(m.id);
-				if (record) push({ key: m.id, at: record.endedAt, record });
+				if (record && record.id !== incoming.ringing?.callId && record.id !== incoming.accepted?.callId) push({ key: m.id, at: record.endedAt, record });
 				continue;
 			}
 			const tr = plugins.on("translate") ? translationOf(m) : null;
@@ -871,7 +883,7 @@
 </script>
 
 {#if inCall && ch}
-	<PhoneCall {session} name={ch.name} avatar={fileSrc(ch.avatar)} onend={() => { inCall = false; void done(); void scrollDown(); }} />
+	<PhoneCall {session} {incomingId} name={ch.name} avatar={fileSrc(ch.avatar)} onend={() => { inCall = false; incomingId = undefined; void done(); void scrollDown(); }} />
 {:else if transcript}
 	<CallTranscript record={transcript} name={ch?.name ?? $_("phoneUi.unknownContact")} me={me?.name ?? $_("phoneUi.meFallback")} onback={closeTranscript} />
 {:else if profileTarget}
@@ -891,7 +903,7 @@
 		</div>
 		<span class="bar-btns">
 			{#if ch && !group && !capturing}
-				<button class="plain" disabled={session.busy || session.loading || slashRuns.isRunning(conv.id)} aria-label={$_("phoneCall.title")} title={$_("phoneCall.title")} onclick={() => (inCall = true)}><Phone /></button>
+				<button class="plain" disabled={!!incoming.ringing || session.busy || session.loading || slashRuns.isRunning(conv.id)} aria-label={$_("phoneCall.title")} title={$_("phoneCall.title")} onclick={() => (inCall = true)}><Phone /></button>
 			{/if}
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
 		</span>
@@ -918,7 +930,7 @@
 							{#if mine}<span class="t">{r.time}</span>{/if}
 							<button class="b sc-bubble call-entry" disabled={capturing} title={mine ? $_("phoneCall.outgoing") : $_("phoneCall.incoming")} onclick={() => { historyScroll = scroller?.scrollTop ?? 0; transcript = record; }}>
 								{#if mine}<PhoneOutgoing size={16} />{:else}<PhoneIncoming size={16} />{/if}
-								{$_("phoneCall.ended")} · {callDuration(Math.max(0, Math.floor((record.endedAt - record.startedAt) / 1000)))}
+								{#if record.missed}{$_("phoneCall.missed")}{:else}{$_("phoneCall.ended")} · {callDuration(Math.max(0, Math.floor((record.endedAt - record.startedAt) / 1000)))}{/if}
 							</button>
 							{#if !mine}<span class="t">{r.time}</span>{/if}
 						</div>

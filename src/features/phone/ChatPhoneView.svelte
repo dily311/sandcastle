@@ -348,7 +348,7 @@
 								{/if}
 								<span class="main">
 									<span class="row"><strong>{look?.name ?? c.title}</strong><span class="time">{when(p?.at ?? lastAt(c))}</span></span>
-									<span class="row"><span class="last">{p?.text || $_("phoneUi.startChatHint")}</span>{#if p?.unread}<span class="badge">{p.unread}</span>{/if}</span>
+									<span class="row"><span class="last">{phone.previewText(c.id) || $_("phoneUi.startChatHint")}</span>{#if p?.unread}<span class="badge">{p.unread}</span>{/if}</span>
 								</span>
 							</button>
 						</li>

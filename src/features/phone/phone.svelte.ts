@@ -4,7 +4,8 @@
 //   대화 meta.phone = { owner: {kind, id}, contact: {kind, id} }
 import { get } from "svelte/store";
 import { parseTransfer } from "./extras";
-import { callMeta } from "./callHistory";
+import { callMeta, type CallTimes } from "./callHistory";
+import { incoming } from "./incoming.svelte";
 import { arrivedAt, isHiddenReply } from "./life";
 import { _ } from "svelte-i18n";
 import { lastAt } from "$features/character/library.svelte";
@@ -421,6 +422,10 @@ class PhoneState {
 			}),
 		);
 	}
+	previewText(convId: string) {
+		if (incoming.ringing?.conversationId === convId || incoming.accepted?.conversationId === convId) return get(_)("phoneCall.incoming");
+		return this.previews[convId]?.text;
+	}
 	setPreview(convId: string, all: Message[]) {
 		// 늦게 오는 답·읽씹은 보일 때까지 목록에도 없다 (5-A-5)
 		const now = Date.now();
@@ -431,11 +436,12 @@ class PhoneState {
 			return;
 		}
 		const read = this.prefs.lastRead[convId] ?? 0;
-		const isCall = !!callMeta(last);
-		const lastLine = isCall ? undefined : bubbles(last.content).at(-1);
+		const call = callMeta(last);
+		const timing = call?.voiceCallId ? (library.conversation(convId)?.meta as { phoneCalls?: Record<string, CallTimes> } | null)?.phoneCalls?.[call.voiceCallId] : undefined;
+		const lastLine = call ? undefined : bubbles(last.content).at(-1);
 		this.previews[convId] = {
-			text: isCall ? get(_)("phoneCall.ended") : lastLine ? (lastLine.kind === "image" ? get(_)("phoneStore.photoPreview") : lastLine.kind === "transfer" ? get(_)("phoneUi.transferPreview") : lastLine.kind === "sticker" ? get(_)("phoneUi.stickerPreview") : lastLine.kind === "invite" ? get(_)("phoneUi.invitedLine", { values: { name: lastLine.text } }) : lastLine.text) : "",
-			at: arrivedAt(last),
+			text: call ? get(_)(call.callInvite && !timing ? "phoneCall.missed" : "phoneCall.ended") : lastLine ? (lastLine.kind === "image" ? get(_)("phoneStore.photoPreview") : lastLine.kind === "transfer" ? get(_)("phoneUi.transferPreview") : lastLine.kind === "sticker" ? get(_)("phoneUi.stickerPreview") : lastLine.kind === "invite" ? get(_)("phoneUi.invitedLine", { values: { name: lastLine.text } }) : lastLine.text) : "",
+			at: timing?.endedAt ?? arrivedAt(last),
 			role: last.role,
 			unread: msgs.filter((m) => m.role === "assistant" && !callMeta(m) && arrivedAt(m) > read).reduce((n, m) => n + Math.max(1, bubbles(m.content).length), 0),
 		};
