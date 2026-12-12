@@ -45,6 +45,8 @@ pub enum ChatJob {
         /// 대필을 거친 글 (사용자 메시지 meta.ghost)
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ghost: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        voice_call: bool,
     },
     Regenerate {
         swipe: bool,
@@ -165,8 +167,16 @@ impl TaskExecutor for ChatTaskExecutor {
             ChatJob::Continue => TurnKind::Continue,
             ChatJob::Proactive { deliver_at } => TurnKind::Proactive { deliver_at },
             ChatJob::DelayedReply => TurnKind::DelayedReply,
-            ChatJob::Send { text, attachments, ghost } => {
-                if input_already_saved(db, &conversation_id, &task.id).await? {
+            ChatJob::Send {
+                text,
+                attachments,
+                ghost,
+                voice_call,
+            } => {
+                let saved = input_already_saved(db, &conversation_id, &task.id).await?;
+                if voice_call {
+                    TurnKind::VoiceCall((!saved).then_some(text))
+                } else if saved {
                     TurnKind::Reply
                 } else {
                     TurnKind::Send(text, attachments, ghost)
@@ -337,6 +347,7 @@ pub async fn run(app: &AppHandle, conversation_id: &str, job: ChatJob, channel: 
         .is_ok_and(|c| c.mode == "phone");
     let feature = if is_phone { crate::sys::plugins::id::PHONE } else { "chat" };
     let label = match &job {
+        ChatJob::Send { voice_call: true, .. } => "전화 통화",
         ChatJob::Send { .. } => "응답 생성",
         ChatJob::Continue => "이어 쓰기",
         ChatJob::Regenerate { extra: Some(_), .. } => "지시와 함께 다시 생성",
@@ -398,11 +409,13 @@ mod tests {
                 text: "안녕".into(),
                 attachments: vec!["a.png".into()],
                 ghost: false,
+                voice_call: true,
             },
             ChatJob::Send {
                 text: "대필한 글".into(),
                 attachments: vec![],
                 ghost: true,
+                voice_call: false,
             },
             ChatJob::Continue,
             ChatJob::Regenerate {

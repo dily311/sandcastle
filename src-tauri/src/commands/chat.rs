@@ -49,13 +49,31 @@ pub async fn chat_send(
     text: String,
     attachments: Vec<String>,
     ghost: bool,
+    voice_call: Option<bool>,
     on_event: Channel<StreamPayload>,
 ) -> Result<ChatTurn> {
-    // 폰 답장 반응(늘 켜짐): 엔진이 도착 시각까지 기다린 뒤 생성한다 (자는 중이면 깨는 시각까지, 즉시 토큰 소비 방지)
-    if let Some(deferred) = crate::service::chat::delayed_reply::try_defer(&app, &conversation_id, &text, &attachments, ghost).await? {
-        return Ok(deferred);
+    let voice_call = voice_call.unwrap_or(false);
+    if voice_call && (text.trim().is_empty() || !attachments.is_empty()) {
+        return Err(AppError::validation("통화에는 비어 있지 않은 발화가 필요합니다", None));
     }
-    let saved = chat_task::run(&app, &conversation_id, ChatJob::Send { text, attachments, ghost }, on_event).await?;
+    // 폰 답장 반응(늘 켜짐): 엔진이 도착 시각까지 기다린 뒤 생성한다 (자는 중이면 깨는 시각까지, 즉시 토큰 소비 방지)
+    if !voice_call {
+        if let Some(deferred) = crate::service::chat::delayed_reply::try_defer(&app, &conversation_id, &text, &attachments, ghost).await? {
+            return Ok(deferred);
+        }
+    }
+    let saved = chat_task::run(
+        &app,
+        &conversation_id,
+        ChatJob::Send {
+            text,
+            attachments,
+            ghost,
+            voice_call,
+        },
+        on_event,
+    )
+    .await?;
     chat_task::into_turn(saved)
 }
 

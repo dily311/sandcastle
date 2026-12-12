@@ -1,4 +1,6 @@
 <script lang="ts">
+	import PhoneCall from "./PhoneCall.svelte";
+	import { Phone } from "@lucide/svelte";
 	import ScheduleDot from "./ScheduleDot.svelte";
 	import { phoneSchedule } from "./schedule.svelte";
 	import { remoteTyping } from "./typing.svelte";
@@ -77,6 +79,7 @@
 	}: { conv: Conversation; onback: () => void; session?: ChatSession; windowed?: boolean; embedded?: boolean; onopenpanel?: () => void } = $props();
 	/** 방 머리 톱니: 폰 API 창 (M47-3) */
 	let statusPreview = $state<BubbleLine | null>(null);
+	let inCall = $state(false);
 	let apiDialog = $state(false);
 
 	// 폰 화면이 만든 세션을 같이 씀 (오른쪽 패널의 목차·컨텍스트도 같은 메시지를 봄)
@@ -861,6 +864,9 @@
 			<span class="room-title"><span class="title-row"><strong>{ch?.name ?? (orphan ? $_("phoneUi.unknownContact") : conv.title)}</strong>{#if group}<button class="group-count" title={$_("phoneUi.groupInviteMenu")} aria-label={$_("phoneUi.groupChatAria", { values: { count: memberLooks.length + (watching ? 0 : 1) } })} onclick={() => void openGroupEdit()}><Users />{memberLooks.length + (watching ? 0 : 1)}</button>{/if}{#if hostConv && !embedded}<button class="host-link" title={$_("phoneUi.goToHostChat")} onclick={goToHost}><ExternalLink />{hostConv.title}</button>{/if}</span><ScheduleDot characterId={partnerKey} /></span>
 		</div>
 		<span class="bar-btns">
+			{#if ch && !group && !capturing}
+				<button class="plain" disabled={session.busy || session.loading || slashRuns.isRunning(conv.id)} aria-label={$_("phoneCall.title")} title={$_("phoneCall.title")} onclick={() => (inCall = true)}><Phone /></button>
+			{/if}
 			<button class="plain" aria-label={$_("phoneUi.roomMenuAria")} onclick={roomMenu}><Menu /></button>
 		</span>
 	</div>
@@ -1116,6 +1122,10 @@
 		</div>
 	{/if}
 </div>
+{/if}
+
+{#if inCall && ch}
+	<PhoneCall {session} name={ch.name} avatar={fileSrc(ch.avatar)} onend={() => { inCall = false; phone.setPreview(conv.id, session.messages); }} />
 {/if}
 
 {#if statusPreview}

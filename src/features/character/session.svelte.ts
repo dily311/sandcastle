@@ -264,16 +264,17 @@ export class ChatSession {
 
 	/** 보내기. 빈 입력(첨부도 없음)이면 사용자 메시지 없이 새 AI 메시지 (이어 쓰기는 continueLast, 5-E-26).
 	 * attachments: 디스크에 저장된 이미지 경로 */
-	async send(text: string, attachments: string[] = [], previews: string[] = [], ghost = false, _mode: "chat" | "phone" = "chat") {
+	async send(text: string, attachments: string[] = [], previews: string[] = [], ghost = false, mode: "chat" | "phone" | "call" = "chat", onSpoken?: (text: string) => void) {
 		if (this.busy) return;
 		this.live = { kind: "send", text: "", userText: text.trim() || undefined, userImages: previews.length ? previews : undefined };
 		try {
-			const turn = await call(commands.chatSend(this.convId, text, attachments, ghost, this.channel()), src);
+			const turn = await call(commands.chatSend(this.convId, text, attachments, ghost, mode === "call", this.channel()), src);
 			await this.drain();
 			if (turn.user) this.messages.push(turn.user);
 			if (turn.assistant) {
 				this.replace(turn.assistant);
 				this.runAfterReply(turn.assistant);
+				onSpoken?.(turn.assistant.content);
 			}
 		} catch {
 			// 입력은 응답 실패와 상관없이 저장돼 있을 수 있다

@@ -1,4 +1,21 @@
 {
+	"phoneCall": {
+		"title": "Voice call",
+		"end": "End call",
+		"mic": "Speak",
+		"stop": "Stop listening",
+		"speaker": "Read replies aloud",
+		"sending": "Waiting for a reply…",
+		"listening": "Listening…",
+		"hint": "Speak or type, then send. The conversation is saved in this chat. Normal API charges may apply each time you send.",
+		"privacy": "When you tap the microphone, your device’s speech recognition service may send audio to an external server.",
+		"noMic": "Speech recognition is unavailable here. Type to talk.",
+		"noVoice": "No local voice is available. Replies are shown as captions.",
+		"placeholder": "Type to talk",
+		"send": "Send utterance",
+		"error": "Speech recognition failed. Check microphone permission or type instead.",
+		"failed": "No reply received. Check the chat history."
+	},
 	"phoneUi": {
 		"invitedLine": "Invited {name}",
 		"leaveRoomMenu": "Leave chat room",

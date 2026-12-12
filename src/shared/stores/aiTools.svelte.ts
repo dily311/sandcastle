@@ -207,7 +207,7 @@ export async function afterReply(m: Message, onupdate?: (m: Message) => void): P
 	if (s && plugins.on("imagegen") && s.imageGen?.autoGenerate && autoPrompt && onupdate) {
 		void autoImage(out).then(onupdate, () => {});
 	}
-	if (s && plugins.on("tts") && s.tts?.autoRead) {
+	if (s && plugins.on("tts") && s.tts?.autoRead && !(m.meta as { info?: { voiceCall?: boolean } } | null)?.info?.voiceCall) {
 		void speak(out, translationOf(out)?.text ?? out.content, true);
 	}
 	return out;

@@ -291,6 +291,8 @@ pub enum TurnKind {
     /// 두 번째 값은 붙인 이미지 경로 (글 없이 이미지만 보내도 됨)
     /// 세 번째 값: 대필을 거친 글이면 true (사용자 메시지 meta.ghost)
     Send(String, Vec<String>, bool),
+    /// 실시간 통화. 재시도에서 이미 저장한 발화는 None이다.
+    VoiceCall(Option<String>),
     /// 마지막 AI 메시지를 다시 만든다. `swipe`면 스와이프로 쌓고, 아니면 스와이프를 버리고 바꾼다.
     /// `extra`: 이번 생성에만 붙이는 지시 ("지시와 함께 다시 생성")
     /// `auto`: 자동 재생성(3-B-4)이 낸 것이면 묶은 메시지·시도 횟수 — 그 메시지가 바뀌었으면 만들지 않고, 멈추면 받은 글을 버린다
@@ -443,7 +445,10 @@ impl ChatManager {
         task_id: Option<&str>,
     ) -> Result<ChatTurn> {
         // 이어 쓰기는 빈 보내기 + "이어 쓰기" 표시로 다룬다 (아래에서 이어 붙일 메시지를 찾는다)
+        let voice_call = matches!(kind, TurnKind::VoiceCall(_));
         let (kind, continue_last) = match kind {
+            TurnKind::VoiceCall(Some(text)) => (TurnKind::Send(text, vec![], false), false),
+            TurnKind::VoiceCall(None) => (TurnKind::Reply, false),
             TurnKind::Continue => (TurnKind::Send(String::new(), vec![], false), true),
             k => (k, false),
         };
@@ -455,6 +460,12 @@ impl ChatManager {
         reject_read_mode(&conv)?;
         let mut fallback = current_conv_request(settings)?;
         phone_defaults(app, &conv.mode, &mut fallback);
+        if voice_call {
+            if conv.mode != "phone" {
+                return Err(AppError::validation("폰 대화에서만 통화할 수 있습니다", None).into());
+            }
+            fallback.phone_mode_prompt = "You are on a live voice call. Reply directly in character in one or two natural spoken sentences. Only output what you say, without speaker labels, narration, messages, stickers, tags, or actions. Respond now.".into();
+        }
         let persona_id = resolve_conv_persona(db, &conv.persona_id, &conv.character_id).await;
         if conv.character_id.is_empty() {
             return Err(AppError::validation("캐릭터가 지워진 대화", None).into());
@@ -507,6 +518,9 @@ impl ChatManager {
                             if !images.is_empty() {
                                 meta["attachments"] = json!(images);
                             }
+                            if voice_call {
+                                meta["voiceCall"] = json!(true);
+                            }
                             if *ghost {
                                 meta["ghost"] = json!(true);
                             }
@@ -541,7 +555,7 @@ impl ChatManager {
         let notes_on = crate::service::memory::ai_notes::enabled(app, &conv);
         let life = super::phone_life::load(
             db,
-            is_phone_conv,
+            is_phone_conv && !voice_call,
             (&me.kind, &me.id),
             (&other.kind, &other.id),
             turn_sched.life_sched.clone(),
@@ -565,7 +579,7 @@ impl ChatManager {
                     _ => return Err(AppError::validation("다시 만들 AI 메시지가 없음", None).into()),
                 }
             }
-            TurnKind::Send(..) | TurnKind::Reply | TurnKind::DelayedReply | TurnKind::Continue | TurnKind::Proactive { .. } => None,
+            TurnKind::Send(..) | TurnKind::VoiceCall(_) | TurnKind::Reply | TurnKind::DelayedReply | TurnKind::Continue | TurnKind::Proactive { .. } => None,
         };
         // AI 변수 (5-F-4-4): 다시 만들면 그 메시지가 바꾼 몫을 먼저 되돌린 값이 기준 (프롬프트에도 그 값)
         let var_defs = ai_var_defs(app, db, &conv.character_id).await;
@@ -614,7 +628,7 @@ impl ChatManager {
             context.phone_clock = super::phone_life::shift_clock(&base, (at - now_ms()) / 60_000).or(Some(base));
         }
         // 폰 메신저 부가 기능 규칙 (5-K, ADR-039): 송금·이모티콘. 폰 대화에서만 (정적 규칙 → system_rules)
-        let phone_mode = matches!(ConversationMode::parse_or_default(&conv.mode), ConversationMode::Phone);
+        let phone_mode = is_phone_conv && !voice_call;
         if phone_mode {
             let stickers = super::phone_extras::sticker_names(app, conv.meta.as_ref());
             context.system_rules.push(super::phone_extras::rule(&other.name, &me.name, &stickers));
@@ -1208,6 +1222,9 @@ impl ChatManager {
         });
         let images_json = serde_json::to_value(&used_images).unwrap_or(Value::Array(vec![]));
         let mut info = info;
+        if voice_call {
+            info["voiceCall"] = json!(true);
+        }
         if let (Some(_l), Some(_choice)) = (&life, &life_choice) {
             if new_reply && !cancelled {
                 let now = now_ms();
