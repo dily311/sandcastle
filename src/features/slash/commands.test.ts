@@ -65,6 +65,15 @@ describe("슬래시 커맨드 앱 연결", () => {
 			quickReplies.loaded = true;
 		}
 	});
+	it("직접 보낸 단일 STscript 태그만 슬래시 입력으로 처리한다", async () => {
+		const source = "<% /add 2 3 | /setinput {{pipe}} %>";
+		expect(isSlash(source)).toBe(true);
+		expect(isSlash("값 " + source)).toBe(false);
+		const setInput = vi.fn();
+		await runSlash(source, session, { setInput });
+		expect(setInput).toHaveBeenCalledWith("5");
+		expect(sendFn).not.toHaveBeenCalled();
+	});
 	it("입력창에서 빠른 답장 단축 호출과 파이프를 실행한다", async () => {
 		const source = '  /:"지.시.인사" | /setinput 실행 | /setinput {{input}} 완료';
 		expect(isSlash(source)).toBe(true);

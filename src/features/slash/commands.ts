@@ -2,6 +2,7 @@
 // 스크립트는 사용자가 입력칸에서 보내거나 빠른 답장을 눌렀을 때만 돈다.
 // AI를 부르는 커맨드는 한 번 실행에 설정의 상한(기본 5, 최대 50)번까지 — 넘으면 오류로 멈춘다.
 // 변수는 실행 중에 들고 있다가 끝날 때 한 번 저장한다 (반복 안에서 여러 번 바꿔도 저장은 한 번).
+import { unwrapScript } from "./inline";
 import { call, commands } from "$shared/ipc/client";
 import { tr } from "$lib/utils/i18n";
 import { chooseFrom, confirmAction, promptText } from "$shared/stores/confirm.svelte";
@@ -398,7 +399,7 @@ export async function runSlash(source: string, session: ChatSession, opts: Slash
 		// 첫 조회를 기다리는 동안 같은 방에서 두 번째 스크립트가 시작되지 않게 한다.
 		if (!quickReplies.loaded) await quickReplies.load().catch(() => {});
 		if (session.busy) return void toasts.error(tr("slash.busyError"));
-		const r = await runScript(source, env);
+		const r = await runScript(unwrapScript(source), env);
 		if (r.stopped) toasts.info(tr("slash.stoppedToast"));
 	} catch (e) {
 		if (slashRuns.stopped(convId)) toasts.info(tr("slash.stoppedToast"));
@@ -436,5 +437,5 @@ export function slashQueue(max = 20): (text: string, session: ChatSession, opts:
 
 /** 일반 채팅·폰·빠른 답장 공통. /:세트.버튼도 /run과 같은 명령이다. */
 export function isSlash(text: string): boolean {
-	return /^\/(?:[A-Za-z]|:[^\s|])/.test(text.trimStart());
+	return /^\/(?:[A-Za-z]|:[^\s|])/.test(unwrapScript(text).trimStart());
 }

@@ -8,6 +8,8 @@ import type { Message_Serialize, StreamPayload } from "$ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
 import { onEvent } from "$shared/ipc/events";
 import { library } from "./library.svelte";
+import { plugins } from "$shared/stores/plugins.svelte";
+import { renderInlineScripts, type InlineContext } from "$features/slash/inline";
 import { afterReply } from "$shared/stores/aiTools.svelte";
 
 export type Message = Message_Serialize;
@@ -143,7 +145,14 @@ export class ChatSession {
 	async refreshDisplay(key = "", start = 0) {
 		// 표시 정규식의 깊이는 마지막 메시지부터 세므로 앞쪽을 건너뛰어도 같다.
 		const list = this.messages.slice(start);
-		const sig = key + "#" + list.map((m) => `${m.id}:${m.updatedAt}:${m.content.length}`).join("|");
+		const scripts = plugins.on("slash");
+		const conv = scripts ? library.conversation(this.convId) : undefined;
+		const context: InlineContext | undefined = conv ? {
+			char: library.character(conv.characterId)?.name,
+			user: library.persona(library.convPersonaId(conv))?.name,
+			variables: (conv.meta as { variables?: Record<string, unknown> } | null)?.variables,
+		} : undefined;
+		const sig = key + "#" + (scripts ? JSON.stringify(context) : "") + "#" + list.map((m) => `${m.id}:${m.updatedAt}:${m.content.length}`).join("|");
 		if (sig === this.displaySig) return;
 		this.displaySig = sig;
 		if (!list.length) {
@@ -155,6 +164,13 @@ export class ChatSession {
 		if (!out) {
 			this.displaySig = "";
 			return;
+		}
+		if (scripts) {
+			for (const [i, text] of out.entries()) {
+				if (!text.includes("<%")) continue;
+				out[i] = await renderInlineScripts(text, context);
+				if (sig !== this.displaySig) return;
+			}
 		}
 		this.display = Object.fromEntries(list.map((m, i) => [m.id, out[i]]));
 	}

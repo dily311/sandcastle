@@ -55,6 +55,8 @@ export interface ScriptEnv {
 	unsupported?: string[];
 	/** 실행 단계 상한 (기본 1만, ADR-025 5-E-20-6-0) */
 	maxSteps?: number;
+	/** 표시용 스크립트가 매크로를 반복 확장하는 경우의 길이 한도 */
+	maxExpansion?: number;
 	/** 반복 하나의 바퀴 상한 (기본 1000) */
 	maxLoop?: number;
 	/** 사용자가 멈췄는가 (5-E-20-6-8) — 커맨드마다·반복 바퀴마다 본다 */
@@ -580,6 +582,11 @@ export async function runScript(src: string, env: ScriptEnv, pipe = ""): Promise
 		return timeMacro(name) ?? env.macro?.(name, arg);
 	};
 
+	const bounded = (value: string) => {
+		if (env.maxExpansion && value.length > env.maxExpansion) throw new ScriptError("Expansion limit");
+		return value;
+	};
+
 	/** 스크립트 본문 실행 */
 	const run = async (source: string, input: string, scope: Scope): Promise<string> => {
 		let cur = input;
@@ -589,8 +596,10 @@ export async function runScript(src: string, env: ScriptEnv, pipe = ""): Promise
 			if (++steps > limit) throw new ScriptError(tr("slash.errStepLimit", { limit, name: cmd.name }));
 			if (cmd.breakPipe) cur = "";
 			const pipeNow = cur;
-			const expand = async (v: ArgValue): Promise<ArgValue> =>
-				typeof v === "string" ? expandMacros(v, pipeNow, macroIn(scope)) : v.immediate ? exec({ ...v, immediate: false }, pipeNow, scope, {}, true) : { ...v, scope: v.scope ?? scope };
+			const expand = async (v: ArgValue): Promise<ArgValue> => {
+				if (typeof v !== "string") return v.immediate ? exec({ ...v, immediate: false }, pipeNow, scope, {}, true) : { ...v, scope: v.scope ?? scope };
+				return bounded(expandMacros(v, pipeNow, macroIn(scope)));
+			};
 			const builtin = builtins[cmd.name];
 			const named: Record<string, ArgValue> = {};
 			for (const [k, v] of Object.entries(cmd.named)) named[k] = await expand(v);
@@ -601,7 +610,7 @@ export async function runScript(src: string, env: ScriptEnv, pipe = ""): Promise
 				run: (c) => (typeof c === "string" ? Promise.resolve(c) : exec(c, pipeNow, scope, {}, false)),
 			};
 			const out = builtin ? await builtin(call, { cmd, scope, expand }) : await (env.commands[cmd.name] ?? missing(cmd.name))(call);
-			if (out !== undefined) cur = out;
+			if (out !== undefined) cur = bounded(out);
 		}
 		return cur;
 	};
@@ -610,7 +619,7 @@ export async function runScript(src: string, env: ScriptEnv, pipe = ""): Promise
 	const exec = async (c: Closure, input: string, from: Scope, args: Record<string, ArgValue>, catchReturn: boolean): Promise<string> => {
 		const scope = new Scope(c.scope ?? from);
 		const [params, body] = closureParams(c.source);
-		for (const [k, v] of Object.entries({ ...params, ...args })) scope.let(k, typeof v === "string" ? expandMacros(v, input, macroIn(scope)) : v);
+		for (const [k, v] of Object.entries({ ...params, ...args })) scope.let(k, typeof v === "string" ? bounded(expandMacros(v, input, macroIn(scope))) : v);
 		try {
 			return await run(body, input, scope);
 		} catch (e) {
@@ -797,7 +806,8 @@ export async function runScript(src: string, env: ScriptEnv, pipe = ""): Promise
 				const cur = asText(scope.get(name));
 				return index !== undefined ? (getIndexed(cur, index) ?? "") : cur;
 			}
-			scope.set(name, index !== undefined ? setIndexed(asText(scope.get(name)), index, asText(value)) : typeof value === "string" ? value : { ...value, scope: value.scope ?? scope });
+			if (env.maxExpansion && index !== undefined && Number(index) > env.maxExpansion) throw new ScriptError("Index limit");
+			scope.set(name, index !== undefined ? bounded(setIndexed(asText(scope.get(name)), index, asText(value))) : typeof value === "string" ? value : { ...value, scope: value.scope ?? scope });
 		},
 	};
 
