@@ -7,7 +7,7 @@ import { onEvent } from "$shared/ipc/events";
 export type PluginId = "phone" | "game" | "chat.images" | "html" | "regex" | "widget" | "translate" | "tts" | "imagegen" | "sync" | "community" | "lint" | "memory" | "ghostwrite" | "slash" | "status" | "schedule" | "cardframe";
 
 /** 백엔드 목록을 읽기 전에 꺼진 것으로 볼 기능 (sys/plugins.rs의 default_enabled: false) */
-const DEFAULT_OFF: PluginId[] = ["translate", "tts", "imagegen", "widget", "html", "sync", "community", "lint", "memory", "ghostwrite", "slash", "status", "schedule", "cardframe"];
+const DEFAULT_OFF: PluginId[] = ["translate", "tts", "imagegen", "widget", "html", "sync", "community", "lint", "memory", "ghostwrite", "slash", "schedule"];
 
 class Plugins {
 	list = $state<CorePlugin[]>([]);

@@ -125,7 +125,7 @@
 			"sendOnEnter": "Send with Enter",
 			"sendOnEnterDesc": "When off, send with Ctrl+Enter. Shift+Enter always inserts a newline.",
 			"allowExternalMedia": "Allow external media",
-			"allowExternalMediaDesc": "Load HTTPS images, audio and video in chats. External servers may see your IP address and request time. Applies to this device only.",
+			"allowExternalMediaDesc": "Load HTTPS images, audio and video in chats and separate status windows. External servers may see your IP address and request time. Applies to this device only.",
 			"typingGroup": "Typing Indicator",
 			"typingStyle": "Style",
 			"styleBlink": "Blinking dots",

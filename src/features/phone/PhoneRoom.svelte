@@ -61,6 +61,7 @@
 	import QuickReplyList from "$features/slash/QuickReplyList.svelte";
 	import { slashRuns } from "$features/slash/running.svelte";
 	import { registerComposer } from "$shared/html/bridge";
+	import StatusWindow from "$features/status/StatusWindow.svelte";
 	import { isStatusPin } from "$features/status/pin";
 	import { panel } from "$app/panel.svelte";
 	import { openConversation } from "$app/openConversation";
@@ -75,6 +76,7 @@
 		onopenpanel,
 	}: { conv: Conversation; onback: () => void; session?: ChatSession; windowed?: boolean; embedded?: boolean; onopenpanel?: () => void } = $props();
 	/** 방 머리 톱니: 폰 API 창 (M47-3) */
+	let statusPreview = $state<BubbleLine | null>(null);
 	let apiDialog = $state(false);
 
 	// 폰 화면이 만든 세션을 같이 씀 (오른쪽 패널의 목차·컨텍스트도 같은 메시지를 봄)
@@ -963,8 +965,8 @@
 										{:else if l.kind === "photo"}
 											<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.drawnPhotoAlt")} loading="lazy" />
 										{:else if l.kind === "html" && plugins.on("status") && isStatusPin({ kind: "html", code: l.text })}
-											<!-- 상태창은 접고 상태 탭에 가장 최근 것 하나만 (5-F-4-2) -->
-											<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
+											<!-- 폰에서는 이 말풍선의 상태창을 직접 연다 -->
+											<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => (statusPreview = l)}>{$_("phoneUi.statusWindowBtn")}</button>
 										{:else if l.kind === "html" && l.scripts === false}
 											<!-- 코드 블록 밖 HTML (HTML 플러그인): 틀 없이 말풍선 안에 -->
 											<div class="b sc-bubble rich">{@html renderBubble(htmlWithBreaks(l.text))}</div>
@@ -992,8 +994,8 @@
 									{:else if l.kind === "photo"}
 										<img class="photo" src={fileSrc(l.text)} alt={$_("phoneUi.drawnPhotoAlt")} loading="lazy" />
 									{:else if l.kind === "html" && plugins.on("status") && isStatusPin({ kind: "html", code: l.text })}
-										<!-- 상태창은 접고 상태 탭에 가장 최근 것 하나만 (5-F-4-2) -->
-										<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => panel.show("status")}>{$_("phoneUi.statusWindowBtn")}</button>
+										<!-- 폰에서는 이 말풍선의 상태창을 직접 연다 -->
+										<button type="button" class="b pin-ref sc-status-pin-ref" onclick={() => (statusPreview = l)}>{$_("phoneUi.statusWindowBtn")}</button>
 									{:else if l.kind === "html" && l.scripts === false}
 										<!-- 코드 블록 밖 HTML (HTML 플러그인): 틀 없이 말풍선 안에 -->
 										<div class="b sc-bubble rich">{@html renderBubble(htmlWithBreaks(l.text))}</div>
@@ -1116,6 +1118,11 @@
 </div>
 {/if}
 
+{#if statusPreview}
+	<Dialog open onclose={() => (statusPreview = null)} title={$_("phoneUi.statusWindowBtn")} size="md">
+		<StatusWindow blocks={[{ kind: "html", code: statusPreview.text, scripts: statusPreview.scripts }]} bare />
+	</Dialog>
+{/if}
 <PhoneTransferDialog bind:open={transferOpen} onsend={(amount, memo) => void sendTransfer(amount, memo)} />
 
 {#if menu}

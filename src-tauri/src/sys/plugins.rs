@@ -175,13 +175,12 @@ const CATALOG: &[Def] = &[
         default_enabled: false,
         desktop_only: false,
     },
-    // 캐릭터 일과 (ADR-038 ①). AI 일과 만들기는 누를 때만 요금
-    // 사용자 HTML·CSS를 그리므로 기본 꺼짐 (정화한 뒤 SVG 그림으로만 그려 스크립트·외부 주소는 못 씀)
+    // 카드 프레임은 직접 선택한 경우에만 정화한 SVG 그림으로 그린다.
     Def {
         id: id::CARD_FRAME,
         name: "카드 프레임",
         description: "텍스트 이미지 카드의 틀을 HTML·CSS로 직접 만들기 (설정 → 대화에서 관리)",
-        default_enabled: false,
+        default_enabled: true,
         desktop_only: false,
     },
     Def {
@@ -195,7 +194,7 @@ const CATALOG: &[Def] = &[
         id: id::STATUS,
         name: "상태창·변수",
         description: "대화의 변수를 보고 고치고, 메시지마다 뜨는 상태창을 한 곳에 모아 보여줌",
-        default_enabled: false,
+        default_enabled: true,
         desktop_only: false,
     },
     // 남이 만든 코드를 실행하므로 기본 꺼짐. 켜도 플러그인마다 따로 켜고 권한을 허락해야 돈다
@@ -354,6 +353,21 @@ mod tests {
         assert!(enabled_in(&s, id::TRANSLATE));
         // 목록에 없는 키(위젯 하위 기능 등)는 켜진 것으로 본다
         assert!(enabled_in(&s, "widget.music"));
+    }
+
+    #[test]
+    fn display_tools_default_on_without_enabling_scripts_or_ai() {
+        let mut s = FeatureSetting::default();
+        for id in [id::STATUS, id::CARD_FRAME] {
+            assert!(enabled_in(&s, id));
+            s.feature.insert(id.to_string(), false);
+            assert!(!enabled_in(&s, id));
+        }
+        for id in [id::HTML, id::SLASH, id::IMAGE_GEN, id::COMMUNITY] {
+            assert!(!enabled_in(&s, id));
+        }
+        assert!(!PluginSetting::default().status.ai_vars);
+        assert!(!crate::models::settings::AppSetting::default().allow_external_media);
     }
 
     #[test]
