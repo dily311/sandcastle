@@ -22,6 +22,7 @@ story = { path = "../crates/story" }
 tavern = { path = "../crates/tavern" }
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
+zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 async-trait = "0.1"

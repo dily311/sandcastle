@@ -4,6 +4,7 @@
 //! owns the lossy field mapping; the story crate remains the source of truth.
 
 pub mod cast;
+pub mod files;
 pub mod preset;
 
 use std::{
@@ -439,10 +440,11 @@ fn delete_person_with_files(db: &mut Store, root: &Path, id: &str, kind: &str) -
     if !valid_id(id) {
         return Err(validation("Invalid person id"));
     }
-    db.delete_person(id).map_err(|e| match e {
-        story::Error::PersonReferenced(_) => validation("Cannot delete a person referenced by a story or event"),
-        other => internal(other),
-    })?;
+    if db.person_references(id).map_err(internal)? {
+        db.retire_person(id).map_err(internal)?;
+        return Ok(trash(kind, &p));
+    }
+    db.delete_person(id).map_err(internal)?;
     let dir = root.join("characters").join(id);
     if dir.exists() {
         fs::remove_dir_all(dir).map_err(internal)?;
@@ -990,13 +992,19 @@ pub fn list_character_images(state: State<'_, AppState>, character_id: String) -
 #[tauri::command]
 #[specta::specta]
 pub fn add_character_images(state: State<'_, AppState>, character_id: String, paths: Vec<String>) -> Result<Vec<CharacterImage>> {
-    let dir = profile_dir(&state, &character_id)?.join("images");
+    add_character_images_in(&state, &character_id, paths.into_iter().map(|p| (p, String::new())).collect())
+}
+
+/// (원본 경로, 에셋 판 폴더) 목록을 캐릭터 에셋으로 넣는다. 폴더가 비면 공통
+pub(crate) fn add_character_images_in(state: &AppState, character_id: &str, items: Vec<(String, String)>) -> Result<Vec<CharacterImage>> {
+    let character_id = character_id.to_owned();
+    let dir = profile_dir(state, &character_id)?.join("images");
     let mut db = state.db.lock().map_err(internal)?;
     let mut person = current_person(&db, &character_id, "character")?;
     let mut images = character_assets(&person.meta, &character_id);
     let mut added = vec![];
     drop(db);
-    for source in paths {
+    for (source, folder) in items {
         let id = uuid::Uuid::new_v4().to_string();
         let image = image::load_from_memory(&fs::read(&source).map_err(internal)?).map_err(internal)?;
         let copied = save_webp(&dir, &id, &image).map_err(internal)?;
@@ -1004,7 +1012,7 @@ pub fn add_character_images(state: State<'_, AppState>, character_id: String, pa
         let stem = Path::new(&source).file_stem().and_then(|v| v.to_str()).unwrap_or("image").trim().to_owned();
         let mut key = if stem.is_empty() { "image".into() } else { stem.clone() };
         let mut suffix = 2;
-        while images.iter().any(|image| image.folder.is_empty() && image.key == key) {
+        while images.iter().any(|image| image.folder == folder && image.key == key) {
             key = format!("{stem} {suffix}");
             suffix += 1;
         }
@@ -1018,7 +1026,7 @@ pub fn add_character_images(state: State<'_, AppState>, character_id: String, pa
             sort_order: images.len() as f64,
             created_at: now() as f64,
             updated_at: now() as f64,
-            folder: String::new(),
+            folder,
         };
         images.push(image.clone());
         added.push(image);
@@ -1792,7 +1800,7 @@ mod tests {
     }
 
     #[test]
-    fn person_delete_refuses_references_and_removes_unreferenced_files() -> TestResult {
+    fn deleting_a_person_in_a_story_hides_them_and_their_stories_and_keeps_events() -> TestResult {
         let root = tempdir().unwrap();
         let mut db = Store::in_memory().unwrap();
         db.upsert_person(&person("me", "persona", json!({}), json!({})))?;
@@ -1813,14 +1821,25 @@ mod tests {
             "story",
             story::NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "hello", &["me", "char"]).actor("char"),
         )?;
-        for id in ["me", "char"] {
-            let dir = root.path().join("characters").join(id);
-            fs::create_dir_all(&dir).unwrap();
-            fs::write(dir.join("avatar.png"), b"keep").unwrap();
-            assert!(delete_person_with_files(&mut db, root.path(), id, if id == "me" { "persona" } else { "character" }).is_err());
-            assert!(db.person(id)?.is_some());
-            assert!(dir.join("avatar.png").exists());
-        }
+        let mut cast = person("cast-a", "cast", json!({}), json!({"host": "char"}));
+        cast.name = "Cast".into();
+        db.upsert_person(&cast)?;
+        let dir = root.path().join("characters").join("char");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("avatar.png"), b"keep").unwrap();
+        let events_before = db.line("story")?.len();
+        delete_person_with_files(&mut db, root.path(), "char", "character").expect("사용자가 지우면 지워진다");
+        let listed = db.list_people()?.into_iter().map(|p| p.id).collect::<Vec<_>>();
+        assert!(
+            !listed.contains(&"char".to_string()) && !listed.contains(&"cast-a".to_string()),
+            "목록에서 사라진다"
+        );
+        assert!(db.list_stories()?.is_empty(), "그 사람이 나온 이야기도 숨긴다");
+        assert!(db.person("char")?.is_some(), "사건이 가리키는 사람 줄은 남는다");
+        assert_eq!(db.line("story")?.len(), events_before, "사건은 지우지 않는다");
+        assert!(dir.join("avatar.png").exists(), "되살릴 수 있게 파일은 둔다");
+        delete_person_with_files(&mut db, root.path(), "me", "persona").expect("페르소나도 지워진다");
+        assert!(!db.list_people()?.iter().any(|p| p.id == "me"));
 
         for (id, kind) in [("free-me", "persona"), ("free-char", "character")] {
             db.upsert_person(&person(id, kind, json!({}), json!({})))?;

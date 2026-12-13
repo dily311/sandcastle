@@ -77,7 +77,7 @@ impl Store {
         Ok(self
             .0
             .query_row(
-                "SELECT id FROM person WHERE kind='persona'
+                "SELECT id FROM person WHERE kind='persona' AND coalesce(json_extract(meta,'$.deleted'),0)=0
              ORDER BY id=?1 DESC, coalesce(json_extract(meta,'$.isSystemDefault'),0) DESC, name,id LIMIT 1",
                 [id(&root["app"]["selectedPersonaId"])],
                 |r| r.get(0),

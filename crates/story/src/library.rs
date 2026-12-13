@@ -99,7 +99,7 @@ impl Store {
         Ok(self
             .0
             .query_row(
-                "SELECT id, kind, name, card, meta FROM person WHERE kind='character' AND json_extract(meta, '$.contentHash') = ? LIMIT 1",
+                "SELECT id, kind, name, card, meta FROM person WHERE kind='character' AND json_extract(meta, '$.contentHash') = ? AND coalesce(json_extract(meta, '$.deleted'), 0) = 0 LIMIT 1",
                 [hash],
                 read_person,
             )
@@ -107,7 +107,9 @@ impl Store {
     }
 
     pub fn list_people(&self) -> Result<Vec<Person>> {
-        let mut stmt = self.0.prepare("SELECT id, kind, name, card, meta FROM person ORDER BY name, id")?;
+        let mut stmt = self
+            .0
+            .prepare("SELECT id, kind, name, card, meta FROM person WHERE coalesce(json_extract(meta, '$.deleted'), 0) = 0 ORDER BY name, id")?;
         let people = stmt.query_map([], read_person)?.collect::<rusqlite::Result<_>>()?;
         Ok(people)
     }
@@ -175,6 +177,24 @@ impl Store {
         Ok(event)
     }
 
+    /// 이야기에 나온 사람을 지울 때: 사건은 남기고 사람(과 그 출연진)을 목록에서 빼며, 그 사람이 나온 이야기도 숨긴다.
+    /// 돌려주는 값은 숨긴 이야기 수
+    pub fn retire_person(&mut self, id: &str) -> Result<usize> {
+        let tx = self.0.transaction()?;
+        tx.execute(
+            "UPDATE person SET meta = json_set(meta, '$.deleted', json('true'))
+             WHERE id = ?1 OR (kind = 'cast' AND json_extract(meta, '$.host') = ?1)",
+            [id],
+        )?;
+        let hidden = tx.execute(
+            "UPDATE story SET deleted = 1 WHERE deleted = 0 AND (json_extract(meta, '$.persona') = ?1
+             OR EXISTS(SELECT 1 FROM json_each(story.meta, '$.people') WHERE value = ?1))",
+            [id],
+        )?;
+        tx.commit()?;
+        Ok(hidden)
+    }
+
     pub fn delete_person(&mut self, id: &str) -> Result<bool> {
         if self.person_references(id)? {
             return Err(crate::Error::PersonReferenced(id.to_owned()));
@@ -226,6 +246,24 @@ mod tests {
     use super::*;
     use crate::{ClockMode, ImageAsset, NewEvent};
     use serde_json::json;
+
+    #[test]
+    fn a_retired_character_is_hidden_and_its_card_can_be_imported_again() -> Result<()> {
+        let mut db = Store::in_memory()?;
+        db.upsert_person(&Person {
+            id: "c".into(),
+            kind: "character".into(),
+            name: "C".into(),
+            card: json!({}),
+            meta: json!({"contentHash": "h1"}),
+        })?;
+        assert!(db.person_by_hash("h1")?.is_some());
+        db.retire_person("c")?;
+        assert!(db.person_by_hash("h1")?.is_none(), "지운 카드를 다시 가져오면 새로 만든다");
+        assert!(db.list_people()?.is_empty());
+        assert!(db.person("c")?.is_some());
+        Ok(())
+    }
 
     #[test]
     fn person_crud_and_references_are_safe() -> Result<()> {
