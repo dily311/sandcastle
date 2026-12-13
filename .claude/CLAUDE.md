@@ -3,6 +3,7 @@
 ai 채팅앱 (svelte + tauri + pure css + pixi.js, Windows·Android). 나를 위한 앱. 이 브랜치(`v2-core`)는 사건 로그 위에 처음부터 다시 만드는 2.0이다.
 
 - 북극성: 캐릭터가 하나로 이어진 시간 속에 살아 있다. 가장 중요한 축은 기억의 유지와 회상이다. 이 느낌을 강하게 하지 않는 기능은 핵심이 아니다. 설계: `plans/v2-design.md`, 실행 계획: `plans/v2-roadmap.md`(원본 [Claude 문서](https://claude.ai/artifact/MCoeTfCmVzhcf2BUtHTRbL)).
+- 작업 전에 `plans/lessons.md`(같은 실수를 반복하지 않기 위한 기록)의 한 줄 요약과 맡은 부분을 읽는다. 새로 겪은 시행착오는 거기에 더한다.
 - 계획의 단계 안 항목 하나는 커밋 하나다. 통과 기준이 시험으로 통과해야 다음 단계로 간다.
 - `legacy/`는 1.0 코드(태그 `v1.0.0`)다. 빌드·시험에서 빼고, 옮겨 올 때 보며 참고만 한다. 옮긴 뒤 고쳐 쓰고, legacy 안은 고치지 않는다.
 - 디자인은 1.0 그대로: 1.0의 토큰(`tokens.css`·`base.css`·`font.css`)과 부품을 옮겨 쓰고 색·글꼴·배치를 새로 만들지 않는다. 새 요소는 `plans/v2-roadmap.md` "디자인은 v1 그대로"의 표를 따른다.
