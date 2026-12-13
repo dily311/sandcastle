@@ -12,6 +12,22 @@ pub enum TaskState {
     Unknown,
 }
 
+/// 사용자가 누른 호출과 앱이 스스로 한 호출(자동 일기 등)을 나눈다
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunBy {
+    User,
+    Auto,
+}
+
+impl RunBy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Auto => "auto",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
     pub id: String,
@@ -57,11 +73,11 @@ impl Store {
         Ok(read_task(&self.0, id).optional()?)
     }
 
-    pub fn begin_task(&mut self, story: &str, estimate: &Usage) -> Result<Task> {
+    pub fn begin_task(&mut self, story: &str, estimate: &Usage, run_by: RunBy) -> Result<Task> {
         let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
-            "INSERT INTO task(id, kind, story, state) VALUES (?, ?, ?, 'running')",
-            params![estimate.request_id, estimate.purpose, story],
+            "INSERT INTO task(id, kind, story, state, run_by) VALUES (?, ?, ?, 'running', ?)",
+            params![estimate.request_id, estimate.purpose, story, run_by.as_str()],
         )?;
         estimate.insert(&tx)?;
         let task = read_task(&tx, &estimate.request_id)?;
@@ -69,10 +85,10 @@ impl Store {
         Ok(task)
     }
 
-    pub fn deny_task(&mut self, id: &str, kind: &str, story: &str, reason: &str) -> Result<Task> {
+    pub fn deny_task(&mut self, id: &str, kind: &str, story: &str, reason: &str, run_by: RunBy) -> Result<Task> {
         self.0.execute(
-            "INSERT INTO task(id, kind, story, state, error) VALUES (?, ?, ?, 'denied', ?)",
-            [id, kind, story, reason],
+            "INSERT INTO task(id, kind, story, state, error, run_by) VALUES (?, ?, ?, 'denied', ?, ?)",
+            [id, kind, story, reason, run_by.as_str()],
         )?;
         Ok(read_task(&self.0, id)?)
     }
@@ -149,10 +165,10 @@ mod tests {
         let mut usage = Usage::new("a", "p", "m", "scene");
         usage.cost_usd = Some(0.5);
         db.record_usage(&usage)?;
-        assert!(db.begin_task("root", &usage).is_err());
+        assert!(db.begin_task("root", &usage, RunBy::User).is_err());
         assert!(db.task("a")?.is_none());
         usage.request_id = "b".into();
-        db.begin_task("root", &usage)?;
+        db.begin_task("root", &usage, RunBy::User)?;
         db.save_draft("b", "partial")?;
         assert_eq!(db.recover_tasks()?, 1);
         assert_eq!(db.recover_tasks()?, 0);

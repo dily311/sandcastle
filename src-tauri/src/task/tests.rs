@@ -24,7 +24,18 @@ fn start(manager: &TaskManager, fake: &Arc<ScriptedProvider>, id: &str, delta: i
         messages: vec![],
     };
     manager
-        .start(Request { id, story: "s", kind: "scene" }, fake.clone(), &call, &prompt, delta)
+        .start(
+            Request {
+                id,
+                story: "s",
+                kind: "scene",
+                run_by: story::RunBy::User,
+            },
+            fake.clone(),
+            &call,
+            &prompt,
+            delta,
+        )
         .unwrap()
 }
 
@@ -136,7 +147,8 @@ async fn restart_never_resends_an_interrupted_request() {
     {
         let mut db = Store::open(&path).unwrap();
         db.create_story("s", "Story", ClockMode::Real, "2026-12-01T12:00:00Z").unwrap();
-        db.begin_task("s", &Usage::new("lost", "openai", "gpt-4o", "scene")).unwrap();
+        db.begin_task("s", &Usage::new("lost", "openai", "gpt-4o", "scene"), story::RunBy::User)
+            .unwrap();
         db.save_draft("lost", "앞").unwrap();
     }
     let manager = TaskManager::new(Arc::new(Mutex::new(Store::open(path).unwrap()))).unwrap();
@@ -186,45 +198,55 @@ async fn pending_cost_counts_toward_the_monthly_limit() {
 }
 
 #[tokio::test]
-async fn call_cache_is_opt_in_and_never_logs_headers_keys_or_provider_payloads() {
+async fn call_log_is_opt_in_keeps_sent_and_received_text_but_never_keys_or_image_data() {
     use crate::models::ai_service::{PromptMessageItem, PromptRole};
     let db = Arc::new(Mutex::new(store()));
     let manager = TaskManager::new(db.clone()).unwrap();
-    let private = "Authorization: Bearer SENSITIVE x-api-key: PRIVATE";
     let fake = Arc::new(ScriptedProvider::new([
         ScriptedReply::text("disabled"),
         ScriptedReply::Generation {
             chunks: vec![],
             generation: Generation {
-                content: private.into(),
+                content: "유나가 웃었다.".into(),
                 usage: Some((20, 10)),
                 finish_reason: Some("stop".into()),
                 ..Default::default()
             },
         },
-        ScriptedReply::error(ErrorCode::AiProviderTimeout, private, true),
+        ScriptedReply::error(ErrorCode::AiProviderTimeout, "timeout", true),
     ]));
     start(&manager, &fake, "disabled", |_| {}).wait().await.unwrap();
     assert!(db.lock().unwrap().list_ai_call_log_tasks().unwrap().is_empty());
     db.lock().unwrap().set_app_setting(&serde_json::json!({"app":{"aiCallLog":true}})).unwrap();
-    let (http, profile) = profile("https://fake?key=PRIVATE", "openai", "gpt-4o");
+    let (http, profile) = profile("https://fake?key=URLKEY", "openai", "gpt-4o");
     let call = ProviderCall {
         http: &http,
         profile: &profile,
-        credential: "PRIVATE",
+        credential: "APIKEY",
     };
     let prompt = PromptMessage {
         chat_options: Default::default(),
         messages: vec![PromptMessageItem {
             role: PromptRole::User,
-            content: private.into(),
+            content: "서점 앞에 섰다.".into(),
             token: 0,
-            images: vec!["PRIVATE".into()],
+            images: vec!["data:image/png;base64,IMAGEBYTES".into()],
         }],
     };
     for id in ["ok", "failed"] {
         manager
-            .start(Request { id, story: "s", kind: "scene" }, fake.clone(), &call, &prompt, |_| {})
+            .start(
+                Request {
+                    id,
+                    story: "s",
+                    kind: "scene",
+                    run_by: story::RunBy::User,
+                },
+                fake.clone(),
+                &call,
+                &prompt,
+                |_| {},
+            )
             .unwrap()
             .wait()
             .await
@@ -236,16 +258,16 @@ async fn call_cache_is_opt_in_and_never_logs_headers_keys_or_provider_payloads()
     assert_eq!(ok.model.as_deref(), Some("gpt-4o"));
     assert!(ok.cost_usd.is_some() && !ok.estimated);
     assert_eq!(ok.finish_reason.as_deref(), Some("stop"));
-    assert!(ok.request_json.contains("user"));
-    assert!(ok.response_text.contains("characters"));
+    assert!(ok.request_json.contains("서점 앞에 섰다."), "보낸 글은 디버깅용으로 남는다");
+    assert_eq!(ok.response_text, "유나가 웃었다.", "받은 글도 남는다");
     let failed = &db.get_ai_call_logs("failed").unwrap()[0];
     assert!(failed.error.as_deref().unwrap().contains("Timeout"));
     let tail = manager.log.tail(1);
     assert_eq!(tail.len(), 1);
     assert_eq!(tail[0].level, "error");
     let logs = serde_json::to_string(&(ok, failed, db.list_task_history(5).unwrap(), manager.log.tail(500))).unwrap();
-    for secret in ["PRIVATE", "SENSITIVE", "Authorization", "Bearer", "x-api-key"] {
-        assert!(!logs.contains(secret));
+    for secret in ["APIKEY", "URLKEY", "IMAGEBYTES", "Authorization", "Bearer", "x-api-key"] {
+        assert!(!logs.contains(secret), "{secret}");
     }
     manager.log.clear();
     assert!(manager.log.tail(1).is_empty());

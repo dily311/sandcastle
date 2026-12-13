@@ -1329,6 +1329,7 @@ export type TaskHistoryItem_Deserialize = {
 	costUsd?: number | null,
 	estimated: boolean,
 	createdAt: number | null,
+	runBy: string,
 };
 
 export type TaskHistoryItem_Serialize = {
@@ -1346,6 +1347,7 @@ export type TaskHistoryItem_Serialize = {
 	costUsd: number | null,
 	estimated: boolean,
 	createdAt: number | null,
+	runBy: string,
 };
 
 export type TaskStarted = {

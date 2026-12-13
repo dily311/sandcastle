@@ -46,7 +46,7 @@ pub fn request_summary(prompt: &PromptMessage) -> String {
         .map(|m| {
             serde_json::json!({
                 "role":m.role,
-                "content":format!("{} characters",m.content.chars().count()),
+                "content":m.content,
                 "images":m.images.len()
             })
         })

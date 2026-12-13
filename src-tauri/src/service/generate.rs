@@ -51,6 +51,7 @@ pub fn generate(ctx: GenerateContext<'_>, request: &GenerateRequest) -> story::R
             id: &request.request_id,
             story: &request.story,
             kind: "scene",
+            run_by: story::RunBy::User,
         },
         ctx.provider,
         &call,

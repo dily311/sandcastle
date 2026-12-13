@@ -26,6 +26,7 @@ pub struct Request<'a> {
     pub id: &'a str,
     pub story: &'a str,
     pub kind: &'a str,
+    pub run_by: story::RunBy,
 }
 
 type Completion = watch::Receiver<Option<Result<Task, String>>>;
@@ -86,7 +87,7 @@ impl TaskManager {
         prompt: &PromptMessage,
         on_delta: impl FnMut(&str) + Send + 'static,
     ) -> story::Result<TaskHandle> {
-        let Request { id, kind, story } = request;
+        let Request { id, kind, story, run_by } = request;
         let mut db = self.db.lock().unwrap();
         if let Some(task) = db.task(id)? {
             let done = self.active.lock().unwrap().get(id).map(|run| run.done.clone());
@@ -100,12 +101,12 @@ impl TaskManager {
         let limits = db.budget_limits()?;
         if let budget::Decision::Deny(reason) = budget::check(limits, db.spent()?, usage.cost_usd) {
             self.log.push("warn", "budget", "Request blocked by budget");
-            let task = db.deny_task(id, kind, story, &reason.to_string())?;
+            let task = db.deny_task(id, kind, story, &reason.to_string(), run_by)?;
             return Ok(TaskHandle { task, done: None });
         }
 
         let logging = db.app_setting().ok().flatten().is_some_and(|s| s["app"]["aiCallLog"] == true);
-        let task = db.begin_task(story, &usage)?;
+        let task = db.begin_task(story, &usage, run_by)?;
         self.log.push("info", "task", "Request started");
         let (cancel, stop) = watch::channel(false);
         let (finish, done) = watch::channel(None);

@@ -403,6 +403,7 @@ pub async fn memory_backfill(state: State<'_, AppState>, story: String, selectio
                 id: &request_id,
                 story: &story,
                 kind: prompt_key,
+                run_by: story::RunBy::User,
             },
             provider,
             &call,
@@ -798,6 +799,7 @@ pub async fn write_diary_now(state: State<'_, AppState>, story: String, person: 
                 id: &request_id,
                 story: &story,
                 kind: "memory.diary",
+                run_by: story::RunBy::User,
             },
             provider,
             &call,
@@ -931,6 +933,7 @@ async fn auto_write_diaries_with_provider(
                 id: &request_id,
                 story: &story_id,
                 kind: "memory.diary",
+                run_by: story::RunBy::Auto,
             },
             provider,
             &call,
@@ -1041,6 +1044,7 @@ async fn auto_write_bundles_with_provider(
                 id: &request_id,
                 story: &story_id,
                 kind: "memory.diary_bundle",
+                run_by: story::RunBy::Auto,
             },
             provider,
             &call,
@@ -1173,6 +1177,7 @@ async fn auto_summarize_chapter_with_provider(
                 id: &request_id,
                 story: &story_id,
                 kind: "memory.chapter",
+                run_by: story::RunBy::Auto,
             },
             provider,
             &call,
@@ -1266,6 +1271,12 @@ mod memory_trigger_tests {
         assert_eq!(provider.call_count(), 2);
         assert_eq!(db.lock().unwrap().list_diaries("s", "yuna").unwrap().len(), 1);
         assert_eq!(db.lock().unwrap().list_diaries("s", "minji").unwrap().len(), 1);
+        let history = db.lock().unwrap().list_task_history(10).unwrap();
+        assert_eq!(history.len(), 2);
+        assert!(
+            history.iter().all(|task| task.run_by == "auto"),
+            "자동 일기는 활동 기록에 자동 실행으로 남아야 한다"
+        );
 
         auto_write_diaries_after_day_change(
             db.clone(),
@@ -1621,6 +1632,7 @@ mod memory_trigger_tests {
                     id: "scene-once",
                     story: "s",
                     kind: "scene",
+                    run_by: story::RunBy::User,
                 },
                 scene_provider.clone(),
                 &call,
@@ -1655,7 +1667,7 @@ mod memory_trigger_tests {
         person_events(&db);
         db.lock()
             .unwrap()
-            .begin_task("s", &Usage::new("interrupted", "openai", "fake-model", "scene"))
+            .begin_task("s", &Usage::new("interrupted", "openai", "fake-model", "scene"), story::RunBy::User)
             .unwrap();
         let provider = scripted([ScriptedReply::text("unused")]);
         let _tasks = TaskManager::new(db.clone()).unwrap();
@@ -2396,19 +2408,5 @@ pub fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
         tasks,
         app: app.handle().clone(),
     });
-    show_main_window_later(app.handle().clone());
     Ok(())
-}
-
-/// 프론트가 첫 화면을 그리면 창을 보인다. 실패해도 창이 숨은 채로 남지 않게 늦게라도 보인다.
-fn show_main_window_later(app: tauri::AppHandle) {
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(3));
-        if let Some(window) = app.get_webview_window("main") {
-            if !window.is_visible().unwrap_or(true) {
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
-        }
-    });
 }

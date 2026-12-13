@@ -27,7 +27,7 @@ pub use read::{Bookmark, Event};
 pub use scene::{Branch, StoryInfo};
 pub use settings::{PluginSetting, ProviderProfile};
 pub use story_settings::{SceneDefaults, StorySettings, StorySettingsPatch};
-pub use task::{Task, TaskState};
+pub use task::{RunBy, Task, TaskState};
 pub use usage::{BudgetLimits, ModelPrice, Spent, Tokens, Usage};
 pub use write::NewEvent;
 

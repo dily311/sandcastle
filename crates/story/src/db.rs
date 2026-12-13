@@ -18,6 +18,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0011_story_actions.sql"),
     include_str!("../migrations/0012_ai_call_logs.sql"),
     include_str!("../migrations/0013_diary_override_source.sql"),
+    include_str!("../migrations/0014_task_run_by.sql"),
+    include_str!("../migrations/0015_ai_call_text.sql"),
 ];
 
 pub struct Store(pub(crate) Connection);
