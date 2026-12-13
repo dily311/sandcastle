@@ -25,6 +25,19 @@ pub struct PluginSetting {
 }
 
 impl Store {
+    pub fn app_setting(&self) -> Result<Option<Value>> {
+        Ok(self.0.query_row("SELECT data FROM app_setting WHERE id=1", [], |row| row.get(0)).optional()?)
+    }
+
+    pub fn set_app_setting(&mut self, data: &Value) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO app_setting(id,data) VALUES(1,?)
+             ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+            [data],
+        )?;
+        Ok(())
+    }
+
     pub fn prompt_overrides(&self) -> Result<std::collections::HashMap<String, String>> {
         let mut stmt = self
             .0

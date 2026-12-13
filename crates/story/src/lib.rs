@@ -1,3 +1,4 @@
+mod assets;
 pub mod clock;
 mod db;
 mod fork;
@@ -13,6 +14,7 @@ mod write;
 #[cfg(test)]
 mod perf;
 
+pub use assets::ImageAsset;
 pub use clock::ClockMode;
 pub use db::Store;
 pub use library::{LibraryItem, Person};
@@ -48,6 +50,8 @@ pub enum Error {
     DateOverflow,
     #[error("database lock was poisoned")]
     LockPoisoned,
+    #[error("person {0} is referenced by a story or event")]
+    PersonReferenced(String),
 }
 
 #[cfg(test)]

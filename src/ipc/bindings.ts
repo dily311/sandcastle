@@ -53,6 +53,58 @@ export const commands = {
 	importFile: (fileName: string, bytes: number[], options?: InvokeOptions) => __TAURI_INVOKE<Imported>("import_file", { fileName, bytes }, options),
 	listPeople: (options?: InvokeOptions) => __TAURI_INVOKE<Person[]>("list_people", undefined, options),
 	listLibrary: (kind: string | null, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItem[]>("list_library", { kind }, options),
+	getAllCharacters: (options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize[]>("get_all_characters", undefined, options),
+	createCharacter: (input: CharacterInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("create_character", { input }, options),
+	updateCharacter: (id: string, input: CharacterInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("update_character", { id, input }, options),
+	deleteCharacter: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<TrashItem>("delete_character", { id }, options),
+	toggleFavoriteCharacter: (id: string, isFavorite: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("toggle_favorite_character", { id, isFavorite }, options),
+	setCharacterAvatar: (id: string, path: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("set_character_avatar", { id, path }, options),
+	setCharacterCover: (id: string, path: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("set_character_cover", { id, path }, options),
+	setCharacterCoverPosition: (id: string, y: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_character_cover_position", { id, y }, options),
+	addCharacterProfileImages: (id: string, paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("add_character_profile_images", { id, paths }, options),
+	removeCharacterProfileImage: (id: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("remove_character_profile_image", { id, path }, options),
+	setCharacterAvatarFromProfileImage: (id: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("set_character_avatar_from_profile_image", { id, path }, options),
+	listCharacterImages: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<CharacterImage_Serialize[]>("list_character_images", { characterId }, options),
+	addCharacterImages: (characterId: string, paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<CharacterImage_Serialize[]>("add_character_images", { characterId, paths }, options),
+	updateCharacterImage: (id: string, input: CharacterImageUpdate_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CharacterImage_Serialize>("update_character_image", { id, input }, options),
+	deleteCharacterImage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_character_image", { id }, options),
+	getCharacterAssetVersion: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("get_character_asset_version", { characterId }, options),
+	setCharacterAssetVersion: (characterId: string, version: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_character_asset_version", { characterId, version }, options),
+	setAvatarFit: (owner: string, id: string, value: AvatarFit | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_avatar_fit", { owner, id, value }, options),
+	getAllPersonas: (options?: InvokeOptions) => __TAURI_INVOKE<Persona_Serialize[]>("get_all_personas", undefined, options),
+	createPersona: (input: PersonaInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Persona_Serialize>("create_persona", { input }, options),
+	updatePersona: (id: string, input: PersonaInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_persona", { id, input }, options),
+	deletePersona: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<TrashItem>("delete_persona", { id }, options),
+	setPersonaAvatar: (id: string, path: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Persona_Serialize>("set_persona_avatar", { id, path }, options),
+	copyPersonaToCharacter: (personaId: string, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("copy_persona_to_character", { personaId }, options),
+	copyCharacterToPersona: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<Persona_Serialize>("copy_character_to_persona", { characterId }, options),
+	getPersonaUsage: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<PersonaUsage>("get_persona_usage", { id }, options),
+	getCharacterStats: (characterId: string, tzOffsetMin: number | null, options?: InvokeOptions) => __TAURI_INVOKE<CharacterStats_Serialize>("get_character_stats", { characterId, tzOffsetMin }, options),
+	getConvSettings: (options?: InvokeOptions) => __TAURI_INVOKE<ConvSettings_Serialize>("get_conv_settings", undefined, options),
+	setSystemDefaultPersona: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_system_default_persona", { id }, options),
+	listAllImages: (options?: InvokeOptions) => __TAURI_INVOKE<GeneratedImage_Serialize[]>("list_all_images", undefined, options),
+	importGalleryImages: (paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<GeneratedImage_Serialize[]>("import_gallery_images", { paths }, options),
+	deleteGalleryImages: (paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("delete_gallery_images", { paths }, options),
+	renameGalleryImage: (path: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<GeneratedImage_Serialize>("rename_gallery_image", { path, name }, options),
+	setImageTags: (path: string, tags: string[], options?: InvokeOptions) => __TAURI_INVOKE<GeneratedImage_Serialize>("set_image_tags", { path, tags }, options),
+	deleteGeneratedImage: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_generated_image", { path }, options),
+	getAllWorldinfoBooks: (options?: InvokeOptions) => __TAURI_INVOKE<WorldInfoBook_Serialize[]>("get_all_worldinfo_books", undefined, options),
+	createWorldinfoBook: (input: WorldInfoBookInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldInfoBook_Serialize>("create_worldinfo_book", { input }, options),
+	updateWorldinfoBook: (id: string, input: WorldInfoBookInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("update_worldinfo_book", { id, input }, options),
+	deleteWorldinfoBook: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<TrashItem>("delete_worldinfo_book", { id }, options),
+	getWorldinfoEntries: (bookId: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldInfoEntry[]>("get_worldinfo_entries", { bookId }, options),
+	upsertWorldinfoEntry: (input: WorldInfoEntryInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldInfoEntry>("upsert_worldinfo_entry", { input }, options),
+	deleteWorldinfoEntry: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_worldinfo_entry", { id }, options),
+	worldinfoEntryCounts: (options?: InvokeOptions) => __TAURI_INVOKE<WorldInfoBookCount[]>("worldinfo_entry_counts", undefined, options),
+	getAppSetting: (options?: InvokeOptions) => __TAURI_INVOKE<AppSetting_Serialize>("get_app_setting", undefined, options),
+	updateAppSetting: (patch: JsonPatch, options?: InvokeOptions) => __TAURI_INVOKE<AppSetting_Serialize>("update_app_setting", { patch }, options),
+	setTypingImage: (path: string | null, options?: InvokeOptions) => __TAURI_INVOKE<AppSetting_Serialize>("set_typing_image", { path }, options),
+	getThemeSetting: (options?: InvokeOptions) => __TAURI_INVOKE<ThemeSetting_Serialize>("get_theme_setting", undefined, options),
+	updateThemeSetting: (patch: JsonPatch, options?: InvokeOptions) => __TAURI_INVOKE<ThemeSetting_Serialize>("update_theme_setting", { patch }, options),
+	getThemeList: (options?: InvokeOptions) => __TAURI_INVOKE<CssThemeMeta_Serialize[]>("get_theme_list", undefined, options),
+	loadTheme: (filename: string, options?: InvokeOptions) => __TAURI_INVOKE<CssTheme_Serialize>("load_theme", { filename }, options),
+	saveTheme: (filename: string, content: CssTheme_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_theme", { filename, content }, options),
+	deleteTheme: (filename: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_theme", { filename }, options),
 };
 
 /** Events */
@@ -84,6 +136,42 @@ export type AppErrorResponse_Serialize = {
 	message: string,
 	retryable: boolean,
 	details?: unknown,
+};
+
+export type AppSetting = AppSetting_Serialize | AppSetting_Deserialize;
+
+export type AppSetting_Deserialize = {
+	language: string,
+	selectedPreset: string,
+	sendOnEnter: boolean,
+	allowExternalMedia: boolean,
+	selectedApiProfile?: string | null,
+	selectedModel?: string | null,
+	reasoningEffort?: string | null,
+	selectedCharacterId?: string | null,
+	selectedPersonaId: string,
+	checkUpdatesOnStart: boolean,
+	typing: unknown,
+};
+
+export type AppSetting_Serialize = {
+	language: string,
+	selectedPreset: string,
+	sendOnEnter: boolean,
+	allowExternalMedia: boolean,
+	selectedApiProfile: string | null,
+	selectedModel: string | null,
+	reasoningEffort: string | null,
+	selectedCharacterId: string | null,
+	selectedPersonaId: string,
+	checkUpdatesOnStart: boolean,
+	typing: unknown,
+};
+
+export type AvatarFit = {
+	x: number | null,
+	y: number | null,
+	zoom: number | null,
 };
 
 export type Bookmark = Bookmark_Serialize | Bookmark_Deserialize;
@@ -134,6 +222,236 @@ export type Chapter = {
 	title: string,
 };
 
+export type Character = Character_Serialize | Character_Deserialize;
+
+export type CharacterImage = CharacterImage_Serialize | CharacterImage_Deserialize;
+
+export type CharacterImageUpdate = CharacterImageUpdate_Serialize | CharacterImageUpdate_Deserialize;
+
+export type CharacterImageUpdate_Deserialize = {
+	key: string,
+	enabled: boolean,
+	sortOrder: number | null,
+	folder?: string | null,
+};
+
+export type CharacterImageUpdate_Serialize = {
+	key: string,
+	enabled: boolean,
+	sortOrder: number | null,
+	folder: string | null,
+};
+
+export type CharacterImage_Deserialize = {
+	id: string,
+	characterId: string,
+	key: string,
+	path: string,
+	thumbnailPath?: string | null,
+	enabled: boolean,
+	sortOrder: number | null,
+	createdAt: number | null,
+	updatedAt: number | null,
+	folder: string,
+};
+
+export type CharacterImage_Serialize = {
+	id: string,
+	characterId: string,
+	key: string,
+	path: string,
+	thumbnailPath: string | null,
+	enabled: boolean,
+	sortOrder: number | null,
+	createdAt: number | null,
+	updatedAt: number | null,
+	folder: string,
+};
+
+export type CharacterInput = CharacterInput_Serialize | CharacterInput_Deserialize;
+
+export type CharacterInput_Deserialize = {
+	name: string,
+	avatar?: string | null,
+	description: string,
+	alternateDescriptions?: string[],
+	firstMessage?: string | null,
+	alternateFirstMessage?: string[],
+	exampleDialogue?: string | null,
+	systemPromptOverride?: string | null,
+	creatorNotes?: string | null,
+	worldInfoIds?: string[],
+	tags?: string[],
+	color?: string | null,
+	category?: string | null,
+	defaultPersonaId?: string | null,
+	defaultPromptPresetId?: string | null,
+	favorite?: boolean,
+};
+
+export type CharacterInput_Serialize = {
+	name: string,
+	avatar: string | null,
+	description: string,
+	alternateDescriptions: string[],
+	firstMessage: string | null,
+	alternateFirstMessage: string[],
+	exampleDialogue: string | null,
+	systemPromptOverride: string | null,
+	creatorNotes: string | null,
+	worldInfoIds: string[],
+	tags: string[],
+	color: string | null,
+	category: string | null,
+	defaultPersonaId: string | null,
+	defaultPromptPresetId: string | null,
+	favorite: boolean,
+};
+
+export type CharacterStats = CharacterStats_Serialize | CharacterStats_Deserialize;
+
+export type CharacterStats_Deserialize = {
+	conversations: number | null,
+	messages: number | null,
+	chatSeconds: number | null,
+	weekdays: (number | null)[],
+	firstAt?: number | null,
+	lastAt?: number | null,
+};
+
+export type CharacterStats_Serialize = {
+	conversations: number | null,
+	messages: number | null,
+	chatSeconds: number | null,
+	weekdays: (number | null)[],
+	firstAt: number | null,
+	lastAt: number | null,
+};
+
+export type Character_Deserialize = {
+	id: string,
+	name: string,
+	avatar?: string | null,
+	cover?: string | null,
+	coverY: number | null,
+	avatarFit?: AvatarFit | null,
+	profileImages: string[],
+	description: string,
+	alternateDescriptions: string[],
+	firstMessage?: string | null,
+	alternateFirstMessage: string[],
+	exampleDialogue?: string | null,
+	systemPromptOverride?: string | null,
+	creatorNotes?: string | null,
+	worldInfoIds: string[],
+	color?: string | null,
+	tags: string[],
+	category?: string | null,
+	defaultPersonaId?: string | null,
+	defaultPromptPresetId?: string | null,
+	favorite: boolean,
+	messageCount: number | null,
+	createdAt: number | null,
+	updatedAt: number | null,
+};
+
+export type Character_Serialize = {
+	id: string,
+	name: string,
+	avatar: string | null,
+	cover: string | null,
+	coverY: number | null,
+	avatarFit: AvatarFit | null,
+	profileImages: string[],
+	description: string,
+	alternateDescriptions: string[],
+	firstMessage: string | null,
+	alternateFirstMessage: string[],
+	exampleDialogue: string | null,
+	systemPromptOverride: string | null,
+	creatorNotes: string | null,
+	worldInfoIds: string[],
+	color: string | null,
+	tags: string[],
+	category: string | null,
+	defaultPersonaId: string | null,
+	defaultPromptPresetId: string | null,
+	favorite: boolean,
+	messageCount: number | null,
+	createdAt: number | null,
+	updatedAt: number | null,
+};
+
+export type ConvSettings = ConvSettings_Serialize | ConvSettings_Deserialize;
+
+export type ConvSettings_Deserialize = {
+	defaultPersonaId?: string | null,
+};
+
+export type ConvSettings_Serialize = {
+	defaultPersonaId: string | null,
+};
+
+export type CssSnippet = CssSnippet_Serialize | CssSnippet_Deserialize;
+
+export type CssSnippet_Deserialize = {
+	id?: string,
+	name?: string,
+	css?: string,
+	enabled?: boolean,
+};
+
+export type CssSnippet_Serialize = {
+	id: string,
+	name: string,
+	css: string,
+	enabled: boolean,
+};
+
+export type CssTheme = CssTheme_Serialize | CssTheme_Deserialize;
+
+export type CssThemeMeta = CssThemeMeta_Serialize | CssThemeMeta_Deserialize;
+
+export type CssThemeMeta_Deserialize = {
+	filename: string,
+	name: string,
+	author: string,
+	version: string,
+	colors: ThemeColors_Deserialize,
+};
+
+export type CssThemeMeta_Serialize = {
+	filename: string,
+	name: string,
+	author: string,
+	version: string,
+	colors: ThemeColors_Serialize,
+};
+
+export type CssTheme_Deserialize = {
+	filename?: string,
+	name?: string,
+	author?: string,
+	version?: string,
+	cssContent?: string,
+	colors?: ThemeColors_Deserialize,
+	accentColor?: string | null,
+	grayTone?: string | null,
+	chat?: ThemeChatSetting_Deserialize | null,
+};
+
+export type CssTheme_Serialize = {
+	filename: string,
+	name: string,
+	author: string,
+	version: string,
+	cssContent: string,
+	colors: ThemeColors_Serialize,
+	accentColor: string | null,
+	grayTone: string | null,
+	chat: ThemeChatSetting_Serialize | null,
+};
+
 export type Diary = {
 	story: string,
 	person: string,
@@ -167,11 +485,45 @@ export type GenerateDone_Serialize = {
 	seq: string | null,
 };
 
+export type GeneratedImage = GeneratedImage_Serialize | GeneratedImage_Deserialize;
+
+export type GeneratedImage_Deserialize = {
+	path?: string,
+	source?: string,
+	messageId?: string | null,
+	conversationId?: string | null,
+	createdAt?: number | null,
+	meta?: unknown[],
+	album?: string | null,
+	name?: string | null,
+	description?: string | null,
+	tags?: string[],
+	readonly?: boolean,
+	folder?: string | null,
+};
+
+export type GeneratedImage_Serialize = {
+	path: string,
+	source: string,
+	messageId: string | null,
+	conversationId: string | null,
+	createdAt: number | null,
+	meta: unknown[],
+	album: string | null,
+	name: string | null,
+	description: string | null,
+	tags: string[],
+	readonly: boolean,
+	folder: string | null,
+};
+
 export type Imported = {
 	kind: string,
 	id: string,
 	name: string,
 };
+
+export type JsonPatch = unknown;
 
 export type LibraryItem = {
 	id: string,
@@ -220,6 +572,67 @@ export type Person = {
 	name: string,
 	card: unknown,
 	meta: unknown,
+};
+
+export type Persona = Persona_Serialize | Persona_Deserialize;
+
+export type PersonaInput = PersonaInput_Serialize | PersonaInput_Deserialize;
+
+export type PersonaInput_Deserialize = {
+	name: string,
+	alias?: string | null,
+	avatar?: string | null,
+	description: string,
+	worldInfoIds?: string[],
+	tags?: string[],
+	color?: string,
+	isSystemDefault?: boolean,
+};
+
+export type PersonaInput_Serialize = {
+	name: string,
+	alias: string | null,
+	avatar: string | null,
+	description: string,
+	worldInfoIds: string[],
+	tags: string[],
+	color: string,
+	isSystemDefault: boolean,
+};
+
+export type PersonaUsage = {
+	characterCount: number | null,
+	isSystemDefault: boolean,
+};
+
+export type Persona_Deserialize = {
+	id: string,
+	name: string,
+	alias?: string | null,
+	avatar?: string | null,
+	description: string,
+	worldInfoIds: string[],
+	tags: string[],
+	color: string,
+	isSystemDefault: boolean,
+	createdAt: number | null,
+	updatedAt: number | null,
+	avatarFit?: AvatarFit | null,
+};
+
+export type Persona_Serialize = {
+	id: string,
+	name: string,
+	alias: string | null,
+	avatar: string | null,
+	description: string,
+	worldInfoIds: string[],
+	tags: string[],
+	color: string,
+	isSystemDefault: boolean,
+	createdAt: number | null,
+	updatedAt: number | null,
+	avatarFit: AvatarFit | null,
 };
 
 export type PluginSetting = {
@@ -311,6 +724,174 @@ export type StoryInfo_Serialize = {
 
 export type TaskStarted = {
 	requestId: string,
+};
+
+export type ThemeChatSetting = ThemeChatSetting_Serialize | ThemeChatSetting_Deserialize;
+
+export type ThemeChatSetting_Deserialize = {
+	showTimestamps?: boolean,
+	showAvatars?: boolean,
+	showMultiCharAvatars?: boolean,
+	messageStyle?: string,
+	showModelName?: boolean,
+	showTokens?: boolean,
+	charAvatarFrame?: string,
+	charAvatarFrameImage?: string | null,
+	userAvatarFrame?: string,
+	userAvatarFrameImage?: string | null,
+};
+
+export type ThemeChatSetting_Serialize = {
+	showTimestamps: boolean,
+	showAvatars: boolean,
+	showMultiCharAvatars: boolean,
+	messageStyle: string,
+	showModelName: boolean,
+	showTokens: boolean,
+	charAvatarFrame: string,
+	charAvatarFrameImage: string | null,
+	userAvatarFrame: string,
+	userAvatarFrameImage: string | null,
+};
+
+export type ThemeColors = ThemeColors_Serialize | ThemeColors_Deserialize;
+
+export type ThemeColors_Deserialize = {
+	light?: { [key in string]: string },
+	dark?: { [key in string]: string },
+};
+
+export type ThemeColors_Serialize = {
+	light: { [key in string]: string },
+	dark: { [key in string]: string },
+};
+
+export type ThemeSetting = ThemeSetting_Serialize | ThemeSetting_Deserialize;
+
+export type ThemeSetting_Deserialize = {
+	mode: string,
+	selectTheme: string,
+	isFrameless: boolean,
+	accentColor: string,
+	fontSize: number | null,
+	grayTone: string,
+	snippets: CssSnippet_Deserialize[],
+	backgroundImage?: string | null,
+	backgrounds: string[],
+	backgroundOpacity: number | null,
+	fonts: unknown[],
+	appFont?: string | null,
+	textFont?: string | null,
+	monoFont?: string | null,
+	chat: ThemeChatSetting_Deserialize,
+};
+
+export type ThemeSetting_Serialize = {
+	mode: string,
+	selectTheme: string,
+	isFrameless: boolean,
+	accentColor: string,
+	fontSize: number | null,
+	grayTone: string,
+	snippets: CssSnippet_Serialize[],
+	backgroundImage: string | null,
+	backgrounds: string[],
+	backgroundOpacity: number | null,
+	fonts: unknown[],
+	appFont: string | null,
+	textFont: string | null,
+	monoFont: string | null,
+	chat: ThemeChatSetting_Serialize,
+};
+
+export type TrashItem = {
+	id: string,
+	kind: string,
+	itemId: string,
+	label: string,
+	deletedAt: number | null,
+	rows: number,
+	files: number,
+	size: number | null,
+};
+
+export type WorldInfoBook = WorldInfoBook_Serialize | WorldInfoBook_Deserialize;
+
+export type WorldInfoBookCount = {
+	bookId: string,
+	entries: number,
+	enabled: number,
+};
+
+export type WorldInfoBookInput = WorldInfoBookInput_Serialize | WorldInfoBookInput_Deserialize;
+
+export type WorldInfoBookInput_Deserialize = {
+	id?: string | null,
+	name: string,
+	description?: string | null,
+};
+
+export type WorldInfoBookInput_Serialize = {
+	id: string | null,
+	name: string,
+	description: string | null,
+};
+
+export type WorldInfoBook_Deserialize = {
+	id: string,
+	name: string,
+	description?: string | null,
+	createdAt: number | null,
+	updatedAt: number | null,
+};
+
+export type WorldInfoBook_Serialize = {
+	id: string,
+	name: string,
+	description: string | null,
+	createdAt: number | null,
+	updatedAt: number | null,
+};
+
+export type WorldInfoEntry = {
+	id: string,
+	bookId: string,
+	keys: string[],
+	secondaryKeys: string[],
+	content: string,
+	enabled: boolean,
+	priority: number | null,
+	constant: boolean,
+	comment: string,
+	category: string,
+};
+
+export type WorldInfoEntryInput = WorldInfoEntryInput_Serialize | WorldInfoEntryInput_Deserialize;
+
+export type WorldInfoEntryInput_Deserialize = {
+	id?: string | null,
+	bookId: string,
+	keys?: string[],
+	secondaryKeys?: string[],
+	content: string,
+	enabled: boolean,
+	priority: number | null,
+	constant: boolean,
+	comment?: string,
+	category?: string,
+};
+
+export type WorldInfoEntryInput_Serialize = {
+	id: string | null,
+	bookId: string,
+	keys: string[],
+	secondaryKeys: string[],
+	content: string,
+	enabled: boolean,
+	priority: number | null,
+	constant: boolean,
+	comment: string,
+	category: string,
 };
 
 /* Tauri Specta runtime */

@@ -448,9 +448,23 @@ pub fn resources(store: &Store, request: &GenerateRequest) -> story::Result<Reso
     if let Some(preset) = &mut preset {
         preset.regex.extend(library_scripts);
     }
+    let linked_books = people
+        .iter()
+        .filter(|person| viewers.iter().any(|viewer| viewer == &person.id))
+        .flat_map(|person| {
+            person
+                .meta
+                .get("worldInfoIds")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .chain(person.meta.get("lorebook").and_then(Value::as_str))
+        })
+        .collect::<BTreeSet<_>>();
     let lorebooks = items
         .iter()
-        .filter(|item| item.kind == "lorebook")
+        .filter(|item| item.kind == "lorebook" && linked_books.contains(item.id.as_str()))
         .filter_map(|item| serde_json::from_value(item.data.clone()).ok())
         .collect();
     Ok(Resources {

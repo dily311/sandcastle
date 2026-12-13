@@ -2,6 +2,7 @@ pub mod adapter;
 pub mod commands;
 pub mod error;
 pub mod models;
+pub mod page_commands;
 pub mod service;
 pub mod task;
 
@@ -9,6 +10,7 @@ pub mod task;
 pub fn run() {
     let specta = commands::specta_builder();
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(specta.invoke_handler())
         .setup(commands::setup)
         .run(tauri::generate_context!())

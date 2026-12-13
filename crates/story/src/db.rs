@@ -14,6 +14,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0007_memory.sql"),
     include_str!("../migrations/0008_memory_search_chapters.sql"),
     include_str!("../migrations/0009_memory_panel_bundles.sql"),
+    include_str!("../migrations/0010_app_pages.sql"),
 ];
 
 pub struct Store(pub(crate) Connection);

@@ -117,10 +117,8 @@ pub fn list_stories(state: State<'_, AppState>) -> Result<Vec<story::StoryInfo>>
     state.db.lock().map_err(internal)?.list_stories().map_err(internal)
 }
 
-#[tauri::command]
-#[specta::specta]
-pub fn create_story(
-    state: State<'_, AppState>,
+pub(crate) fn create_story_for_store(
+    db: &mut Store,
     title: String,
     persona: String,
     people: Vec<String>,
@@ -130,12 +128,11 @@ pub fn create_story(
     if title.trim().is_empty() {
         return Err(AppError::validation("Story title cannot be empty", None).to_response());
     }
-    let mut db = state.db.lock().map_err(internal)?;
-    if !db.list_people().map_err(internal)?.iter().any(|p| p.id == persona && p.kind == "persona") {
+    let people_index = db.list_people().map_err(internal)?;
+    if !people_index.iter().any(|p| p.id == persona && p.kind == "persona") {
         return Err(AppError::validation("Unknown persona", None).to_response());
     }
-    let people_index = db.list_people().map_err(internal)?;
-    if people.iter().any(|id| !people_index.iter().any(|p| p.id == *id && p.kind != "persona")) {
+    if people.iter().any(|id| !people_index.iter().any(|p| p.id == *id && p.kind == "character")) {
         return Err(AppError::validation("Unknown story participant", None).to_response());
     }
     if let Some(id) = preset.as_deref() {
@@ -164,6 +161,20 @@ pub fn create_story(
     db.story_info(&id)
         .map_err(internal)?
         .ok_or_else(|| AppError::internal("Created story missing").to_response())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn create_story(
+    state: State<'_, AppState>,
+    title: String,
+    persona: String,
+    people: Vec<String>,
+    preset: Option<String>,
+    profile: Option<String>,
+) -> Result<story::StoryInfo> {
+    let mut db = state.db.lock().map_err(internal)?;
+    create_story_for_store(&mut db, title, persona, people, preset, profile)
 }
 
 #[tauri::command]
@@ -2090,6 +2101,58 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             import_file,
             list_people,
             list_library,
+            crate::page_commands::get_all_characters,
+            crate::page_commands::create_character,
+            crate::page_commands::update_character,
+            crate::page_commands::delete_character,
+            crate::page_commands::toggle_favorite_character,
+            crate::page_commands::set_character_avatar,
+            crate::page_commands::set_character_cover,
+            crate::page_commands::set_character_cover_position,
+            crate::page_commands::add_character_profile_images,
+            crate::page_commands::remove_character_profile_image,
+            crate::page_commands::set_character_avatar_from_profile_image,
+            crate::page_commands::list_character_images,
+            crate::page_commands::add_character_images,
+            crate::page_commands::update_character_image,
+            crate::page_commands::delete_character_image,
+            crate::page_commands::get_character_asset_version,
+            crate::page_commands::set_character_asset_version,
+            crate::page_commands::set_avatar_fit,
+            crate::page_commands::get_all_personas,
+            crate::page_commands::create_persona,
+            crate::page_commands::update_persona,
+            crate::page_commands::delete_persona,
+            crate::page_commands::set_persona_avatar,
+            crate::page_commands::copy_persona_to_character,
+            crate::page_commands::copy_character_to_persona,
+            crate::page_commands::get_persona_usage,
+            crate::page_commands::get_character_stats,
+            crate::page_commands::get_conv_settings,
+            crate::page_commands::set_system_default_persona,
+            crate::page_commands::list_all_images,
+            crate::page_commands::import_gallery_images,
+            crate::page_commands::delete_gallery_images,
+            crate::page_commands::rename_gallery_image,
+            crate::page_commands::set_image_tags,
+            crate::page_commands::delete_generated_image,
+            crate::page_commands::get_all_worldinfo_books,
+            crate::page_commands::create_worldinfo_book,
+            crate::page_commands::update_worldinfo_book,
+            crate::page_commands::delete_worldinfo_book,
+            crate::page_commands::get_worldinfo_entries,
+            crate::page_commands::upsert_worldinfo_entry,
+            crate::page_commands::delete_worldinfo_entry,
+            crate::page_commands::worldinfo_entry_counts,
+            crate::page_commands::get_app_setting,
+            crate::page_commands::update_app_setting,
+            crate::page_commands::set_typing_image,
+            crate::page_commands::get_theme_setting,
+            crate::page_commands::update_theme_setting,
+            crate::page_commands::get_theme_list,
+            crate::page_commands::load_theme,
+            crate::page_commands::save_theme,
+            crate::page_commands::delete_theme,
         ])
 }
 
@@ -2109,6 +2172,8 @@ pub fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
     std::fs::create_dir_all(&avatars_dir)?;
     let images_dir = app_data.join("images");
     std::fs::create_dir_all(&images_dir)?;
+    std::fs::create_dir_all(app_data.join("people"))?;
+    std::fs::create_dir_all(app_data.join("themes"))?;
     let db = Arc::new(Mutex::new(Store::open(app_data.join("sandcastle.db"))?));
     let tasks = TaskManager::new(db.clone())?;
     app.manage(AppState {

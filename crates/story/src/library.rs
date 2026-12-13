@@ -58,6 +58,18 @@ impl Store {
         Ok(items)
     }
 
+    pub fn update_library_item(&mut self, item: &LibraryItem) -> Result<bool> {
+        let changed = self.0.execute(
+            "UPDATE library SET kind=?, name=?, data=?, raw=? WHERE id=?",
+            params![item.kind, item.name, item.data, item.raw, item.id],
+        )?;
+        Ok(changed != 0)
+    }
+
+    pub fn delete_library_item(&mut self, id: &str) -> Result<bool> {
+        Ok(self.0.execute("DELETE FROM library WHERE id=?", [id])? != 0)
+    }
+
     pub fn save_person_card(&mut self, id: &str, name: &str, card: &Value, meta: &Value) -> Result<()> {
         self.0.execute(
             "INSERT INTO person(id, kind, name, card, meta) VALUES (?, 'character', ?, ?, ?)",
@@ -82,6 +94,57 @@ impl Store {
         let people = stmt.query_map([], read_person)?.collect::<rusqlite::Result<_>>()?;
         Ok(people)
     }
+
+    pub fn person(&self, id: &str) -> Result<Option<Person>> {
+        Ok(self
+            .0
+            .query_row("SELECT id, kind, name, card, meta FROM person WHERE id=?", [id], read_person)
+            .optional()?)
+    }
+
+    pub fn upsert_person(&mut self, person: &Person) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO person(id, kind, name, card, meta) VALUES(?,?,?,?,?)
+             ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, name=excluded.name,
+               card=excluded.card, meta=excluded.meta",
+            params![person.id, person.kind, person.name, person.card, person.meta],
+        )?;
+        Ok(())
+    }
+
+    pub fn person_references(&self, id: &str) -> Result<bool> {
+        let event = self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM event WHERE actor=?1)
+             OR EXISTS(SELECT 1 FROM event_audience WHERE person=?1)
+             OR EXISTS(SELECT 1 FROM story WHERE json_extract(meta, '$.persona')=?1
+                 OR EXISTS(SELECT 1 FROM json_each(story.meta, '$.people') WHERE value=?1))",
+            [id],
+            |row| row.get::<_, bool>(0),
+        )?;
+        Ok(event)
+    }
+
+    pub fn delete_person(&mut self, id: &str) -> Result<bool> {
+        if self.person_references(id)? {
+            return Err(crate::Error::PersonReferenced(id.to_owned()));
+        }
+        Ok(self.0.execute("DELETE FROM person WHERE id=?", [id])? != 0)
+    }
+
+    pub fn person_message_count(&self, id: &str) -> Result<i64> {
+        Ok(self
+            .0
+            .query_row("SELECT COUNT(*) FROM event WHERE actor=? AND kind='message'", [id], |row| row.get(0))?)
+    }
+
+    pub fn person_story_count(&self, id: &str) -> Result<i64> {
+        Ok(self.0.query_row(
+            "SELECT COUNT(*) FROM story WHERE json_extract(meta, '$.persona')=?
+             OR EXISTS (SELECT 1 FROM json_each(story.meta, '$.people') WHERE value=?)",
+            rusqlite::params![id, id],
+            |row| row.get(0),
+        )?)
+    }
 }
 
 fn read_library_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryItem> {
@@ -103,4 +166,52 @@ fn read_person(row: &rusqlite::Row<'_>) -> rusqlite::Result<Person> {
         card: row.get(3)?,
         meta: row.get(4)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ClockMode, ImageAsset, NewEvent};
+    use serde_json::json;
+
+    #[test]
+    fn person_crud_and_references_are_safe() -> Result<()> {
+        let mut db = Store::in_memory()?;
+        let person = Person {
+            id: "p".into(),
+            kind: "persona".into(),
+            name: "P".into(),
+            card: json!({"description":"one"}),
+            meta: json!({}),
+        };
+        db.upsert_person(&person)?;
+        assert_eq!(db.person("p")?.unwrap().name, "P");
+        assert!(db.delete_person("p")?);
+
+        db.upsert_person(&person)?;
+        db.create_story("s", "Story", ClockMode::Manual, "2026-12-01T12:00:00Z")?;
+        db.append("s", NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "hello", &["p"]))?;
+        let error = db.delete_person("p").unwrap_err();
+        assert!(error.to_string().contains("referenced"));
+        assert!(db.person("p")?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn settings_and_image_metadata_round_trip() -> Result<()> {
+        let mut db = Store::in_memory()?;
+        db.set_app_setting(&json!({"app":{"language":"ko"}}))?;
+        assert_eq!(db.app_setting()?.unwrap()["app"]["language"], "ko");
+        db.upsert_image_asset(&ImageAsset {
+            path: "images/gallery/a.png".into(),
+            name: Some("A".into()),
+            tags: vec!["hero".into()],
+            source: "upload".into(),
+            created_at: 1,
+        })?;
+        assert_eq!(db.image_asset("images/gallery/a.png")?.unwrap().tags, vec!["hero"]);
+        db.delete_image_asset("images/gallery/a.png")?;
+        assert!(db.image_asset("images/gallery/a.png")?.is_none());
+        Ok(())
+    }
 }
