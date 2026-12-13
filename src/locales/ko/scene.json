@@ -79,6 +79,8 @@
 			"removeBookmarkMenu": "북마크 해제",
 			"branchHere": "여기서 분기",
 			"branchCreatedToast": "분기를 만듦",
+			"splitChapterMenu": "여기서 챕터 나누기",
+			"usedMemoryMenu": "이번에 쓴 기억",
 			"regenerateMenu": "다시 생성",
 			"continueMenu": "이어 쓰기",
 			"creatingStamp": "만드는 중…",

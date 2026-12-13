@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from "svelte";
+	import { memoryStore, type MemoryStore } from "$/features/memory/memoryStore.svelte";
 	import ChatView from "$/features/scene/ChatView.svelte";
 	import NewStoryDialog from "$/features/scene/NewStoryDialog.svelte";
 	import { sceneStore, type SceneStore } from "$/features/scene/sceneStore.svelte";
@@ -17,10 +18,13 @@
 	interface Props {
 		scene?: SceneStore;
 		settings?: SettingsRepository;
+		memory?: MemoryStore;
 	}
 
-	let { scene = sceneStore, settings = settingsStore }: Props = $props();
+	let { scene = sceneStore, settings = settingsStore, memory = memoryStore }: Props = $props();
 	const r = $derived(nav.current);
+	const settingsState = $derived(settings.state);
+	const memoryEnabled = $derived($settingsState.plugins.some((p) => p.id === "memory" && p.enabled));
 
 	let newStoryOpen = $state(false);
 	let newStoryLoading = $state(false);
@@ -28,6 +32,7 @@
 
 	onMount(() => {
 		void scene.load().catch(() => {});
+		void settings.load().catch(() => {});
 	});
 
 	$effect(() => {
@@ -173,6 +178,8 @@
 			{:else}
 				<ChatView
 					store={scene}
+					{memory}
+					{memoryEnabled}
 					embedded
 					onOpenSettings={() => void nav.go({ page: "settings" })}
 				/>

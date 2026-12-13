@@ -3,6 +3,7 @@
 	import {
 		Bookmark,
 		BookmarkX,
+		Brain,
 		ChevronLeft,
 		ChevronRight,
 		Copy,
@@ -10,6 +11,7 @@
 		FastForward,
 		GitBranch,
 		RefreshCw,
+		Scissors,
 	} from "@lucide/svelte";
 	import { fileSrc } from "$shared/ipc/file";
 	import { ContextMenu, IconButton, type MenuItem } from "$shared/ui";
@@ -34,6 +36,8 @@
 		oncontinue?: (seq: number) => void;
 		onfork?: (seq: number) => void;
 		onbookmark?: (seq: number) => void;
+		onsplitchapter?: (seq: number) => void;
+		onusedmemory?: (seq: number) => void;
 	}
 
 	let {
@@ -49,6 +53,8 @@
 		oncontinue,
 		onfork,
 		onbookmark,
+		onsplitchapter,
+		onusedmemory,
 	}: Props = $props();
 
 	const isAi = $derived(event.kind === "assistant");
@@ -113,6 +119,23 @@
 				onselect: () => onfork?.(event.seq),
 			},
 		);
+		if (onsplitchapter) {
+			out.push({
+				id: "split-chapter",
+				label: $_("scene.msgItem.splitChapterMenu"),
+				icon: Scissors,
+				onselect: () => onsplitchapter(event.seq),
+			});
+		}
+		if (isAi && onusedmemory) {
+			out.push({
+				id: "used-memory",
+				label: $_("scene.msgItem.usedMemoryMenu"),
+				icon: Brain,
+				separator: true,
+				onselect: () => onusedmemory(event.seq),
+			});
+		}
 		if (isAi && isLast) {
 			out.push(
 				{

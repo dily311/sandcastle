@@ -1,0 +1,80 @@
+{
+	"memory": {
+		"panel": {
+			"title": "기억",
+			"aria": "기억 패널",
+			"toggleAria": "기억 패널 열기/닫기",
+			"closeAria": "패널 닫기",
+			"resizeAria": "패널 너비 조절 (←/→)",
+			"tabs": {
+				"diary": "일기",
+				"open": "열린 일",
+				"toc": "목차"
+			}
+		},
+		"diary": {
+			"personAria": "일기 인물 선택",
+			"noPeople": "이 이야기에 등록된 인물이 없습니다.",
+			"writeToday": "오늘 일기 쓰기",
+			"writeTodayAria": "{name}의 오늘 일기 쓰기 (유료 1회 호출)",
+			"paidBadge": "유료 · 1회 호출",
+			"paidHint": "누르면 AI 호출 1회로 오늘 일기를 씁니다.",
+			"writtenToast": "{name}의 일기를 썼습니다",
+			"langBadge": "EN",
+			"pinnedBadge": "고정됨",
+			"editedBadge": "수정됨",
+			"pinAria": "일기 고정",
+			"unpinAria": "일기 고정 해제",
+			"editAria": "일기 수정",
+			"editInputAria": "{day} 일기 내용",
+			"savedToast": "일기를 저장했습니다",
+			"pinnedToast": "일기를 고정했습니다",
+			"unpinnedToast": "일기 고정을 해제했습니다",
+			"jumpQuoteTitle": "원문 메시지 #{seq}(으)로 이동",
+			"jumpQuoteAria": "메시지 #{seq} 원문으로 이동",
+			"empty": "아직 쓰인 일기가 없습니다.",
+			"addNoteHeading": "직접 한 줄 더하기",
+			"addNotePlaceholder": "기억에 남길 한 줄을 입력하세요",
+			"addNoteAria": "기억 한 줄 입력",
+			"addNoteBtn": "추가",
+			"noteAddedToast": "기억 메모를 추가했습니다"
+		},
+		"open": {
+			"heading": "열린 일",
+			"count": "{count}건",
+			"closeBtn": "닫기",
+			"closeAria": "열린 일 닫기: {text}",
+			"closedToast": "열린 일을 닫았습니다",
+			"jumpTitle": "메시지 #{seq}(으)로 이동",
+			"empty": "열린 약속이나 부탁이 없습니다."
+		},
+		"toc": {
+			"heading": "목차",
+			"count": "{count}장",
+			"searchAria": "챕터 검색",
+			"searchPlaceholder": "챕터 제목·번호 검색",
+			"chapterLabel": "{num}장 · {title}",
+			"jumpTitle": "메시지 #{seq}(으)로 이동",
+			"renameAria": "챕터 제목 고치기",
+			"renameInputAria": "챕터 새 제목",
+			"renamePlaceholder": "챕터 제목",
+			"renamedToast": "챕터 제목을 바꿨습니다",
+			"menuAria": "챕터 메뉴",
+			"empty": "아직 나눈 챕터가 없습니다. 메시지 메뉴의 '여기서 챕터 나누기'로 챕터를 나눌 수 있습니다.",
+			"noMatch": "맞는 챕터가 없습니다.",
+			"splitDialogTitle": "여기서 챕터 나누기",
+			"splitDialogDesc": "메시지 #{seq}부터 새 챕터를 시작합니다.",
+			"splitTitleLabel": "챕터 제목",
+			"splitTitlePlaceholder": "예: 비 오는 서점",
+			"splitConfirm": "나누기",
+			"splitToast": "챕터를 나눴습니다"
+		},
+		"used": {
+			"title": "이번에 쓴 기억",
+			"desc": "메시지 #{seq} 생성에 넣은 기억 항목과 이유입니다.",
+			"summary": "사용한 기억 {count}건",
+			"jumpAria": "메시지 #{seq}(으)로 이동",
+			"empty": "이 응답에 넣은 기억 항목이 없습니다."
+		}
+	}
+}

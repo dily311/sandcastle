@@ -2,9 +2,14 @@
 	import "$/lib/utils/i18n";
 	import { onMount, tick } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Bookmark, FileSearch, GitBranch, ImagePlus, PanelLeft, Plus, Send, Square, X } from "@lucide/svelte";
+	import { Bookmark, Brain, FileSearch, GitBranch, ImagePlus, PanelLeft, Plus, Send, Square, X } from "@lucide/svelte";
 	import { Button, EmptyState, IconButton, Textarea, Toasts } from "$shared/ui";
 	import { toasts } from "$shared/stores/toast.svelte";
+	import MemoryPanel from "$/features/memory/MemoryPanel.svelte";
+	import SplitChapterDialog from "$/features/memory/SplitChapterDialog.svelte";
+	import UsedMemoryDialog from "$/features/memory/UsedMemoryDialog.svelte";
+	import { memoryStore, type MemoryStore } from "$/features/memory/memoryStore.svelte";
+	import type { MemoryTabId, UsedMemoryRow } from "$/features/memory/types";
 	import BookmarkList from "./BookmarkList.svelte";
 	import BranchTree from "./BranchTree.svelte";
 	import MessageItem from "./MessageItem.svelte";
@@ -19,10 +24,14 @@
 
 	let {
 		store = sceneStore,
+		memory = memoryStore,
+		memoryEnabled,
 		embedded = false,
 		onOpenSettings,
 	}: {
 		store?: SceneStore;
+		memory?: MemoryStore;
+		memoryEnabled?: boolean;
 		embedded?: boolean;
 		onOpenSettings?: () => void;
 	} = $props();
@@ -39,7 +48,18 @@
 	let previewOpen = $state(false);
 	let previewLoading = $state(false);
 	let previewData = $state<PromptPreview | null>(null);
-	let rightPanel = $state<"branches" | "bookmarks" | null>(null);
+	let rightPanel = $state<"branches" | "bookmarks" | "memory" | null>(null);
+	let memoryDismissed = $state(false);
+	let memoryTab = $state<MemoryTabId>("diary");
+
+	let splitSeq = $state<number | null>(null);
+	let splitInitialTitle = $state("");
+	let splitSaving = $state(false);
+
+	let usedMemorySeq = $state<number | null>(null);
+	let usedMemoryLoading = $state(false);
+	let usedMemoryRows = $state<UsedMemoryRow[]>([]);
+	let usedMemoryError = $state<string | null>(null);
 
 	let illustInput: HTMLInputElement | undefined = $state();
 	let addingImage = $state(false);
@@ -49,14 +69,35 @@
 	const activeStory = $derived(store.activeStory);
 	const activeLive = $derived(store.activeLive);
 	const activeDraft = $derived(store.activeDraft);
-	const showSidePanel = $derived(rightPanel !== null && Boolean(activeStory));
+	const isMemoryOn = $derived(memoryEnabled ?? memory.pluginEnabled);
+	const activeRightPanel = $derived.by<"branches" | "bookmarks" | "memory" | null>(() => {
+		if (!activeStory) return null;
+		if (rightPanel === "branches" || rightPanel === "bookmarks") return rightPanel;
+		if (rightPanel === "memory") return isMemoryOn ? "memory" : null;
+		return isMemoryOn && !memoryDismissed && !layout.narrow ? "memory" : null;
+	});
+	const showSidePanel = $derived(activeRightPanel !== null);
+	const reserveRightCol = $derived(showSidePanel && !(activeRightPanel === "memory" && layout.narrow));
 	const bookmarkedSeqs = $derived(new Set(store.bookmarks.map((b) => b.seq)));
+	const memoryPeople = $derived.by(() => {
+		if (!activeStory) return [];
+		if (activeStory.castActors?.length) return activeStory.castActors;
+		return activeStory.people.map((id) => ({ id, name: id }));
+	});
+	const memoryToday = $derived.by(() => {
+		const lastAt = store.events.at(-1)?.at;
+		const d = lastAt ? new Date(lastAt) : new Date();
+		return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+	});
 
 	let scroller: HTMLDivElement | undefined = $state();
 	let stick = true;
 
 	onMount(() => {
 		void store.load().catch(() => {});
+		if (memoryEnabled === undefined) {
+			void memory.loadPluginState().catch(() => {});
+		}
 		return () => {
 			clearTimeout(highlightTimer);
 			if (!store.streaming) store.dispose();
@@ -148,8 +189,61 @@
 		}
 	}
 
-	function toggleRightPanel(kind: "branches" | "bookmarks") {
-		rightPanel = rightPanel === kind ? null : kind;
+	function toggleRightPanel(kind: "branches" | "bookmarks" | "memory") {
+		if (kind === "memory") {
+			if (activeRightPanel === "memory") {
+				rightPanel = null;
+				memoryDismissed = true;
+			} else {
+				memoryDismissed = false;
+				rightPanel = "memory";
+			}
+			return;
+		}
+		if (rightPanel === kind) {
+			rightPanel = null;
+			memoryDismissed = true;
+		} else {
+			rightPanel = kind;
+		}
+	}
+
+	function openSplitChapter(seq: number) {
+		const ev = store.events.find((e) => e.seq === seq);
+		splitSeq = seq;
+		splitInitialTitle = ev?.body ? ev.body.replace(/\s+/g, " ").trim().slice(0, 24) : "";
+	}
+
+	async function handleSplitChapter(title: string) {
+		if (!activeStory || splitSeq === null || splitSaving) return;
+		splitSaving = true;
+		try {
+			await memory.splitChapter(activeStory.id, splitSeq, title);
+			splitSeq = null;
+			memoryTab = "toc";
+			memoryDismissed = false;
+			rightPanel = "memory";
+			toasts.show({ tone: "success", message: $_("memory.toc.splitToast") });
+		} catch {
+			// toast handled by IPC client
+		} finally {
+			splitSaving = false;
+		}
+	}
+
+	async function openUsedMemory(seq: number) {
+		if (!activeStory) return;
+		usedMemorySeq = seq;
+		usedMemoryLoading = true;
+		usedMemoryRows = [];
+		usedMemoryError = null;
+		try {
+			usedMemoryRows = await memory.usedMemory(activeStory.id, seq);
+		} catch (err) {
+			usedMemoryError = err instanceof Error ? err.message : $_("common.unknownError");
+		} finally {
+			usedMemoryLoading = false;
+		}
 	}
 
 	async function readFileBytes(file: File): Promise<number[]> {
@@ -272,7 +366,7 @@
 	}
 </script>
 
-<div class="chat sc-chat" class:no-list={!listShown} class:no-panel={!showSidePanel}>
+<div class="chat sc-chat" class:no-list={!listShown} class:no-panel={!reserveRightCol}>
 	{#if listShown}
 		<Sidebar
 			stories={store.stories}
@@ -327,15 +421,28 @@
 					</Button>
 					<Button
 						size="sm"
-						variant={rightPanel === "branches" ? "soft" : "ghost"}
-						active={rightPanel === "branches"}
-						aria-pressed={rightPanel === "branches"}
+						variant={activeRightPanel === "branches" ? "soft" : "ghost"}
+						active={activeRightPanel === "branches"}
+						aria-pressed={activeRightPanel === "branches"}
 						aria-label={$_("scene.branchTree.toggleAria")}
 						onclick={() => toggleRightPanel("branches")}
 					>
 						{#snippet icon()}<GitBranch />{/snippet}
 						{$_("scene.branchTree.title")}
 					</Button>
+					{#if isMemoryOn}
+						<Button
+							size="sm"
+							variant={activeRightPanel === "memory" ? "soft" : "ghost"}
+							active={activeRightPanel === "memory"}
+							aria-pressed={activeRightPanel === "memory"}
+							aria-label={$_("memory.panel.toggleAria")}
+							onclick={() => toggleRightPanel("memory")}
+						>
+							{#snippet icon()}<Brain />{/snippet}
+							{$_("memory.panel.title")}
+						</Button>
+					{/if}
 				</div>
 			{/if}
 		</header>
@@ -369,6 +476,8 @@
 							oncontinue={(seq) => void store.continueLast(seq)}
 							onfork={(seq) => void handleFork(seq)}
 							onbookmark={(seq) => void handleToggleBookmark(seq)}
+							onsplitchapter={isMemoryOn ? (seq) => openSplitChapter(seq) : undefined}
+							onusedmemory={isMemoryOn ? (seq) => void openUsedMemory(seq) : undefined}
 						/>
 					{/each}
 
@@ -493,11 +602,32 @@
 	</section>
 
 	{#if showSidePanel && activeStory}
-		{#if rightPanel === "branches"}
+		{#if activeRightPanel === "memory"}
+			<MemoryPanel
+				storyId={activeStory.id}
+				personaId={activeStory.persona}
+				people={memoryPeople}
+				today={memoryToday}
+				store={memory}
+				bind:tab={memoryTab}
+				onjump={(seq) => void jumpTo(seq)}
+				onclose={() => {
+					rightPanel = null;
+					memoryDismissed = true;
+				}}
+			/>
+		{:else if activeRightPanel === "branches"}
 			<aside class="panel sc-side-panel" aria-label={$_("scene.branchTree.panelAria")}>
 				<header class="panel-head">
 					<span class="panel-heading">{$_("scene.branchTree.title")}</span>
-					<IconButton label={$_("scene.branchTree.closeAria")} size="sm" onclick={() => (rightPanel = null)}>
+					<IconButton
+						label={$_("scene.branchTree.closeAria")}
+						size="sm"
+						onclick={() => {
+							rightPanel = null;
+							memoryDismissed = true;
+						}}
+					>
 						<X />
 					</IconButton>
 				</header>
@@ -510,7 +640,7 @@
 					onopen={(id) => void store.selectStory(id)}
 				/>
 			</aside>
-		{:else if rightPanel === "bookmarks"}
+		{:else if activeRightPanel === "bookmarks"}
 			<aside class="panel sc-side-panel" aria-label={$_("scene.bookmarks.panelAria")}>
 				<header class="panel-head">
 					<span class="panel-heading">
@@ -519,7 +649,14 @@
 							<span class="panel-count">{$_("scene.bookmarks.count", { values: { count: store.bookmarks.length } })}</span>
 						{/if}
 					</span>
-					<IconButton label={$_("scene.bookmarks.closeAria")} size="sm" onclick={() => (rightPanel = null)}>
+					<IconButton
+						label={$_("scene.bookmarks.closeAria")}
+						size="sm"
+						onclick={() => {
+							rightPanel = null;
+							memoryDismissed = true;
+						}}
+					>
 						<X />
 					</IconButton>
 				</header>
@@ -550,6 +687,25 @@
 	loading={previewLoading}
 	prompt={previewData}
 	onclose={() => (previewOpen = false)}
+/>
+
+<SplitChapterDialog
+	open={splitSeq !== null}
+	seq={splitSeq}
+	initialTitle={splitInitialTitle}
+	saving={splitSaving}
+	onclose={() => (splitSeq = null)}
+	onsubmit={handleSplitChapter}
+/>
+
+<UsedMemoryDialog
+	open={usedMemorySeq !== null}
+	seq={usedMemorySeq}
+	loading={usedMemoryLoading}
+	rows={usedMemoryRows}
+	error={usedMemoryError}
+	onjump={(seq) => void jumpTo(seq)}
+	onclose={() => (usedMemorySeq = null)}
 />
 
 {#if !embedded}
