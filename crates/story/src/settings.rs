@@ -25,6 +25,23 @@ pub struct PluginSetting {
 }
 
 impl Store {
+    pub fn plugin_setting(&self, plugin: &str, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row("SELECT value FROM plugin_setting WHERE plugin=? AND key=?", params![plugin, key], |row| {
+                row.get(0)
+            })
+            .optional()?)
+    }
+
+    pub fn set_plugin_setting(&mut self, plugin: &str, key: &str, value: &str) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO plugin_setting(plugin,key,value) VALUES(?,?,?) ON CONFLICT(plugin,key) DO UPDATE SET value=excluded.value",
+            params![plugin, key, value],
+        )?;
+        Ok(())
+    }
+
     pub fn plugin_enabled(&self, id: &str) -> Result<bool> {
         Ok(self
             .0

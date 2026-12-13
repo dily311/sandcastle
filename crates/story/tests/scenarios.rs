@@ -123,15 +123,89 @@ fn s6_a_day_passes() -> Result<()> {
 }
 
 #[test]
-#[ignore = "아직 구현 안 됨: 단계 D"]
-fn s7_recall_a_month_later() {
-    // TODO: After 300 events only Yuna recalls the scarf DM with a 30-day age label.
+fn s7_recall_a_month_later() -> Result<()> {
+    let mut db = setup()?;
+    db.append("book", NewEvent::new(START, "scene", "message", "The story begins", ALL))?;
+    db.append("book", NewEvent::new(START, "dm:yuna", "message", "Buy Minji a red scarf as her gift", PAIR))?;
+    for day in 2..=31 {
+        let at = format!("2026-12-{:02}T23:30:00+09:00", day);
+        for _ in 0..10 {
+            let mut event = NewEvent::new(&at, "scene", "message", "weather and ordinary chat", ALL);
+            event.at = Some(&at);
+            db.append("book", event)?;
+        }
+    }
+    assert_eq!(db.line("book")?.len(), 302);
+    let yuna = db.recall("book", &["yuna"], "scarf gift", 10)?;
+    assert_eq!(yuna.len(), 1);
+    assert_eq!(yuna[0].relative_time, "30 days ago");
+    assert!(db.recall("book", &["minji"], "scarf gift", 10)?.is_empty());
+    assert!(db.recall("book", &["yuna", "minji"], "scarf gift", 10)?.is_empty());
+    let block = db.memory_block("book", &["yuna"], "what gift?", 600)?;
+    assert!(block.char_count <= 600);
+    let (source, events) = db.diary_source("book", "yuna", "2026-12-01")?;
+    assert_eq!(events.len(), 2);
+    assert!(db.cached_diary("book", "yuna", "2026-12-01", &source)?.is_none());
+    assert!(!db
+        .diary_source("book", "minji", "2026-12-01")?
+        .1
+        .iter()
+        .any(|event| event.body.contains("scarf")));
+    let mut first_run_calls = 0;
+    for day in 1..=31 {
+        let date = format!("2026-12-{day:02}");
+        let (key, _) = db.diary_source("book", "yuna", &date)?;
+        if db.cached_diary("book", "yuna", &date, &key)?.is_none() {
+            first_run_calls += 1;
+            db.save_diary("book", "yuna", &date, &key, "Yuna's day.")?;
+        }
+    }
+    assert_eq!(first_run_calls, 31);
+    let mut second_run_calls = 0;
+    for day in 1..=31 {
+        let date = format!("2026-12-{day:02}");
+        let (key, _) = db.diary_source("book", "yuna", &date)?;
+        second_run_calls += usize::from(db.cached_diary("book", "yuna", &date, &key)?.is_none());
+    }
+    assert_eq!(second_run_calls, 0);
+    let fork_seq = db.view("book", ALL)?.iter().find(|event| event.at.starts_with("2026-12-10")).unwrap().seq;
+    let fork = db.fork("book", fork_seq)?;
+    let mut fork_calls = 0;
+    for day in 1..=9 {
+        let date = format!("2026-12-{day:02}");
+        let (key, _) = db.diary_source(&fork, "yuna", &date)?;
+        fork_calls += usize::from(db.cached_diary(&fork, "yuna", &date, &key)?.is_none());
+    }
+    let (changed_key, _) = db.diary_source(&fork, "yuna", "2026-12-10")?;
+    fork_calls += usize::from(db.cached_diary(&fork, "yuna", "2026-12-10", &changed_key)?.is_none());
+    assert_eq!(fork_calls, 1);
+    let minji_day_one = db.diary_source("book", "minji", "2026-12-01")?.1;
+    assert!(!minji_day_one.iter().any(|event| event.body.contains("scarf")));
+    Ok(())
 }
 
 #[test]
-#[ignore = "아직 구현 안 됨: 단계 D"]
-fn s8_open_promise() {
-    // TODO: Keep an open promise first after a month and drop it on close.
+fn s8_open_promise() -> Result<()> {
+    let mut db = setup()?;
+    let promise = NewEvent::new(START, "scene", "open", "promise-1\nSaturday 3pm bookstore", ALL);
+    db.append("book", promise)?;
+    for day in 1..=30 {
+        let at = format!("2027-01-{:02}T23:30:00+09:00", day);
+        for _ in 0..10 {
+            let mut event = NewEvent::new(&at, "scene", "message", "ordinary", ALL);
+            event.at = Some(&at);
+            db.append("book", event)?;
+        }
+    }
+    let items = db.open_items("book", &["minji"])?;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].text, "Saturday 3pm bookstore");
+    let block = db.memory_block("book", &["minji"], "", 600)?;
+    assert!(block.text.starts_with("Open: Saturday 3pm bookstore"));
+    assert!(block.char_count <= 600);
+    db.append("book", NewEvent::new("2027-01-31T23:30:00+09:00", "scene", "close", "promise-1", ALL))?;
+    assert!(db.open_items("book", &["minji"])?.is_empty());
+    Ok(())
 }
 
 #[test]

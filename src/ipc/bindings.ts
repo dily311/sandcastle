@@ -17,6 +17,10 @@ export const commands = {
 	addBookmark: (story: string, seq: string, note: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_bookmark", { story, seq, note }, options),
 	removeBookmark: (story: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_bookmark", { story, seq }, options),
 	listBookmarks: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<Bookmark_Serialize[]>("list_bookmarks", { story }, options),
+	listDiaries: (story: string, person: string, options?: InvokeOptions) => __TAURI_INVOKE<Diary[]>("list_diaries", { story, person }, options),
+	listOpenItems: (story: string, persona: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenItem[]>("list_open_items", { story, persona }, options),
+	setMemoryProfile: (profile: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_memory_profile", { profile }, options),
+	writeDiaryNow: (story: string, person: string, day: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<Diary>("write_diary_now", { story, person, day, requestId }, options),
 	send: (story: string, text: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<TaskStarted>("send", { story, text, requestId }, options),
 	previewPrompt: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("preview_prompt", { story }, options),
 	cancel: (requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("cancel", { requestId }, options),
@@ -109,6 +113,14 @@ export type BudgetLimits_Serialize = {
 	monthlyUsd: number | null,
 };
 
+export type Diary = {
+	story: string,
+	person: string,
+	day: string,
+	text: string,
+	sourceKey: string,
+};
+
 export type ErrorCategory = "VALIDATION" | "AI_PROVIDER" | "INTERNAL";
 
 export type ErrorCode = "INTERNAL_ERROR" | "INVALID_INPUT" | "AI_PROVIDER_ERROR" | "AI_PROVIDER_RATE_LIMIT" | "AI_PROVIDER_AUTH_FAILED" | "AI_PROVIDER_MODEL_NOT_FOUND" | "AI_PROVIDER_TIMEOUT" | "AI_PROVIDER_CONNECTION_FAILED" | "AI_FEATURE_UNSUPPORTED";
@@ -145,6 +157,13 @@ export type LibraryItem = {
 	data: unknown,
 	raw: unknown,
 	createdAt: string,
+};
+
+export type OpenItem = {
+	id: string,
+	text: string,
+	seq: string,
+	at: string,
 };
 
 export type Person = {

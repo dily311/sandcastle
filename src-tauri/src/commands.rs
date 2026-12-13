@@ -12,6 +12,7 @@ use crate::{
     service::{
         generate::{self, GenerateContext, GenerateRequest},
         import::{self, Imported},
+        prompts::PromptRegistry,
         secret_store::{api_key_name, SecretStore},
     },
     task::TaskManager,
@@ -229,6 +230,122 @@ pub fn remove_bookmark(state: State<'_, AppState>, story: String, seq: String) -
 #[specta::specta]
 pub fn list_bookmarks(state: State<'_, AppState>, story: String) -> Result<Vec<story::Bookmark>> {
     state.db.lock().map_err(internal)?.list_bookmarks(&story).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_diaries(state: State<'_, AppState>, story: String, person: String) -> Result<Vec<story::Diary>> {
+    state.db.lock().map_err(internal)?.list_diaries(&story, &person).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_open_items(state: State<'_, AppState>, story: String, persona: String) -> Result<Vec<story::OpenItem>> {
+    state.db.lock().map_err(internal)?.open_items(&story, &[&persona]).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_memory_profile(state: State<'_, AppState>, profile: String) -> Result<()> {
+    let mut db = state.db.lock().map_err(internal)?;
+    if db.profile(&profile).map_err(internal)?.is_none() {
+        return Err(AppError::validation("Unknown provider profile", None).to_response());
+    }
+    db.set_plugin_setting("memory", "profile", &profile).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn write_diary_now(state: State<'_, AppState>, story: String, person: String, day: String, request_id: String) -> Result<story::Diary> {
+    if request_id.trim().is_empty() {
+        return Err(AppError::validation("Request ID cannot be empty", None).to_response());
+    }
+    let (source_key, events, api_profile, provider_id) = {
+        let db = state.db.lock().map_err(internal)?;
+        let (source_key, events) = db.diary_source(&story, &person, &day).map_err(internal)?;
+        if let Some(diary) = db.cached_diary(&story, &person, &day, &source_key).map_err(internal)? {
+            return Ok(diary);
+        }
+        let profiles = db.list_profiles().map_err(internal)?;
+        let selected = db.plugin_setting("memory", "profile").map_err(internal)?;
+        let profile = selected
+            .as_deref()
+            .and_then(|id| profiles.iter().find(|p| p.id == id))
+            .or_else(|| profiles.iter().find(|p| p.is_default))
+            .ok_or_else(|| AppError::validation("No memory provider profile selected", None).to_response())?;
+        let api_profile = crate::models::ai_service::ApiProfiles {
+            id: profile.id.clone(),
+            name: profile.name.clone(),
+            provider: profile.provider.clone(),
+            format_type: profile.provider.clone(),
+            base_url: profile.base_url.clone().unwrap_or_default(),
+            model: profile.model.clone(),
+            custom_models: vec![],
+            verified: true,
+            created_at: 0,
+            updated_at: 0,
+        };
+        (source_key, events, api_profile, profile.id.clone())
+    };
+    let provider = crate::adapter::provider_for(&api_profile.format_type).map_err(internal)?;
+    let http = reqwest::Client::new();
+    let credential = SecretStore::get(&api_key_name(&provider_id)).unwrap_or_default();
+    let content = events
+        .iter()
+        .map(|event| format!("[event seq: {}] {}", event.seq, event.body))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let registry = PromptRegistry::default();
+    let instruction = registry.get("memory.diary").unwrap_or("Write a concise English diary entry.");
+    let prompt = crate::models::ai_service::PromptMessage {
+        chat_options: Default::default(),
+        messages: vec![
+            crate::models::ai_service::PromptMessageItem {
+                role: crate::models::ai_service::PromptRole::System,
+                content: instruction.into(),
+                token: 0,
+                images: vec![],
+            },
+            crate::models::ai_service::PromptMessageItem {
+                role: crate::models::ai_service::PromptRole::User,
+                content: format!("Person: {person}\nStory day: {day}\n\n{content}"),
+                token: 0,
+                images: vec![],
+            },
+        ],
+    };
+    let call = crate::adapter::ProviderCall {
+        http: &http,
+        profile: &api_profile,
+        credential: &credential,
+    };
+    let handle = state
+        .tasks
+        .start(
+            crate::task::Request {
+                id: &request_id,
+                story: &story,
+                kind: "memory.diary",
+            },
+            provider,
+            &call,
+            &prompt,
+            |_| {},
+        )
+        .map_err(internal)?;
+    let task = handle.wait().await.map_err(internal)?;
+    if task.state != TaskState::Completed {
+        return Err(AppError::internal("Diary generation did not complete").to_response());
+    }
+    let mut db = state.db.lock().map_err(internal)?;
+    db.save_diary(&story, &person, &day, &source_key, &task.draft).map_err(internal)?;
+    Ok(story::Diary {
+        story,
+        person,
+        day,
+        text: task.draft,
+        source_key,
+    })
 }
 
 #[tauri::command]
@@ -563,6 +680,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             add_bookmark,
             remove_bookmark,
             list_bookmarks,
+            list_diaries,
+            list_open_items,
+            set_memory_profile,
+            write_diary_now,
             send,
             preview_prompt,
             cancel,

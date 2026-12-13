@@ -15,6 +15,8 @@ pub const KEYS: &[(&str, &str)] = &[
         "plugin.memory.tags",
         "Use <open id=\"id\">text</open>, <close id=\"id\"/>, and <chapter title=\"title\"> to mark story memory.",
     ),
+    ("memory.relative_time", "days ago"),
+    ("memory.diary", "Write a concise English diary entry from this person's point of view. Preserve uncertainty and beliefs from their own experience. Keep quoted dialogue in its original language and append [event seq: N] immediately after each quotation. Do not invent facts."),
 ];
 
 #[derive(Debug, Clone, Default)]

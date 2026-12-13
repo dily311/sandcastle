@@ -30,7 +30,13 @@ pub fn generate(ctx: GenerateContext<'_>, request: &GenerateRequest) -> story::R
     let prompt = {
         let store = ctx.db.lock().map_err(|_| story::Error::LockPoisoned)?;
         let data = resources(&store, request)?;
-        let memory = memory_slot(&EmptyMemory, &data.viewers, &data.events);
+        let memory = if data.memory_enabled {
+            let refs = data.viewers.iter().map(String::as_str).collect::<Vec<_>>();
+            let query = data.events.last().map_or("", |event| event.body.as_str());
+            store.memory_block(&request.story, &refs, query, 600)?.text
+        } else {
+            memory_slot(&EmptyMemory, &data.viewers, &data.events)
+        };
         assemble(AssemblyInput {
             preset: data.preset.as_ref(),
             lorebooks: &data.lorebooks,
@@ -65,7 +71,13 @@ pub fn generate(ctx: GenerateContext<'_>, request: &GenerateRequest) -> story::R
 
 pub fn assemble_request(store: &Store, request: &GenerateRequest) -> story::Result<PromptMessage> {
     let data = resources(store, request)?;
-    let memory = memory_slot(&EmptyMemory, &data.viewers, &data.events);
+    let memory = if data.memory_enabled {
+        let refs = data.viewers.iter().map(String::as_str).collect::<Vec<_>>();
+        let query = data.events.last().map_or("", |event| event.body.as_str());
+        store.memory_block(&request.story, &refs, query, 600)?.text
+    } else {
+        memory_slot(&EmptyMemory, &data.viewers, &data.events)
+    };
     Ok(assemble(AssemblyInput {
         preset: data.preset.as_ref(),
         lorebooks: &data.lorebooks,
