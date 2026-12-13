@@ -15,6 +15,7 @@ pub mod game;
 pub mod models;
 pub mod service;
 use service::ai::AiService;
+use service::chat::bookstore::*;
 pub mod sys;
 pub mod task;
 use crate::{
@@ -109,6 +110,8 @@ pub fn run() {
 
         // 2. AppState 초기화
         let app_handle = app.handle().clone();
+        tauri::async_runtime::block_on(service::chat::bookstore::initialize(&pool))?;
+        app.manage(BookRequests::default());
         sys::panic_log::attach(app_handle.clone());
         let launch_mode = LaunchMode::from_args();
         app.manage(AppState {
@@ -334,6 +337,9 @@ fn with_event_types(b: tauri_specta::Builder<tauri::Wry>) -> tauri_specta::Build
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::widget::*;
     with_event_types(tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
+        book_load,
+        book_action,
+        book_cancel,
         // settings
         is_backend_ready,
         get_app_setting,
@@ -779,6 +785,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 #[cfg(mobile)]
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     with_event_types(tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
+        book_load,
+        book_action,
+        book_cancel,
         // settings
         is_backend_ready,
         get_app_setting,

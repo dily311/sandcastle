@@ -7,6 +7,9 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 
 /** Commands */
 export const commands = {
+	bookLoad: (branch: string, options?: InvokeOptions) => __TAURI_INVOKE<BookView_Serialize>("book_load", { branch }, options),
+	bookAction: (action: BookAction_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BookView_Serialize>("book_action", { action }, options),
+	bookCancel: (requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("book_cancel", { requestId }, options),
 	isBackendReady: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_backend_ready", undefined, options),
 	getAppSetting: (options?: InvokeOptions) => __TAURI_INVOKE<AppSetting_Serialize>("get_app_setting", undefined, options),
 	updateAppSetting: (patch: Value, options?: InvokeOptions) => __TAURI_INVOKE<AppSetting_Serialize>("update_app_setting", { patch }, options),
@@ -1628,6 +1631,76 @@ export type BlockReason =
 "itemNotUsable" | 
 /**  핵심 아이템은 버릴 수 없음 */
 "keyItem";
+
+export type BookAction = BookAction_Serialize | BookAction_Deserialize;
+
+export type BookAction_Deserialize = {
+	branch: string,
+	head: string,
+	requestId: string,
+	op: BookOp,
+	party: number,
+	text: string,
+	profile?: string | null,
+	preset: string,
+};
+
+export type BookAction_Serialize = {
+	branch: string,
+	head: string,
+	requestId: string,
+	op: BookOp,
+	party: number,
+	text: string,
+	profile: string | null,
+	preset: string,
+};
+
+export type BookLine = BookLine_Serialize | BookLine_Deserialize;
+
+export type BookLine_Deserialize = {
+	id: string,
+	channel: string,
+	author: string,
+	text: string,
+	day: number,
+	place: string,
+	pinned: boolean,
+	audience: number,
+	hour?: number | null,
+};
+
+export type BookLine_Serialize = {
+	id: string,
+	channel: string,
+	author: string,
+	text: string,
+	day: number,
+	place: string,
+	pinned: boolean,
+	audience: number,
+	hour: number | null,
+};
+
+export type BookOp = "fork" | "pin" | "change" | "call" | "later" | "write" | "reply" | "meet";
+
+export type BookView = BookView_Serialize | BookView_Deserialize;
+
+export type BookView_Deserialize = {
+	branch: string,
+	head: string,
+	branches: ([string, string])[],
+	lines: BookLine_Deserialize[],
+	interrupted: boolean,
+};
+
+export type BookView_Serialize = {
+	branch: string,
+	head: string,
+	branches: ([string, string])[],
+	lines: BookLine_Serialize[],
+	interrupted: boolean,
+};
 
 /**  한 프로필의 한도. None = 한도 없음 */
 export type BudgetLimit = BudgetLimit_Serialize | BudgetLimit_Deserialize;

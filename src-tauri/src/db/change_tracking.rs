@@ -11,6 +11,10 @@
 
 /// 동기화하지 않는 테이블 (ADR-011 표의 실행 기록·캐시·기기 전용)
 pub const UNSYNCED_TABLES: &[&str] = &[
+    // 서점 시험판은 로컬 전용. 갈래와 묶음은 함께 옮겨야 하므로 행별 동기화에서 제외한다.
+    "book_bundles",
+    "book_branches",
+    "book_attempts",
     // 실행 기록 — 기기마다 따로 센다
     "generation_tasks",
     "task_attempts",

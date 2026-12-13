@@ -1,5 +1,7 @@
 <script lang="ts">
 	import Onboarding from "./Onboarding.svelte";
+	import Bookstore from "$features/story/Bookstore.svelte";
+	let inBook = $state(false);
 	// 홈: 사용자가 꾸미는 첫 화면. 블록(이어하기·빠른 실행·즐겨찾기·게임·내 글)을 켜고 끄고 순서를 바꾼다.
 	// AI를 부르지 않는다 (보여주기만). 설정은 앱 설정의 home에 저장
 	import { lastAt } from "$features/character/library.svelte";
@@ -87,6 +89,9 @@
 	{#if customCss.trim()}{@html `<style id="home-css">${customCss}</style>`}{/if}
 </svelte:head>
 
+{#if inBook}
+	<Bookstore onclose={() => inBook = false} />
+{:else}
 <div class="home sc-home">
 	<header class="hero">
 		<div>
@@ -100,7 +105,12 @@
 		{/if}
 	</header>
 
-	{#if !editing}<Onboarding />{/if}
+	{#if !editing}
+		<button class="book" onclick={() => inBook = true}>
+			<BookOpen size={23} /> <strong>서점 앞</strong> <span>이야기 이어 읽기 →</span>
+		</button>
+		<Onboarding />
+	{/if}
 
 	{#if editing}
 		<section class="card edit">
@@ -198,8 +208,13 @@
 		{/if}
 	{/each}
 </div>
+{/if}
 
 <style>
+	.book { display:flex; align-items:center; gap:12px; padding:20px; background:var(--accent-soft); color:var(--accent-text); border:1px solid var(--border); border-radius:14px; cursor:pointer; }
+	.book:hover { background:var(--accent-soft-hover); }
+	.book strong { font-size:1.15rem; }
+	.book span { margin-left:auto; }
 	/* 홈이 스스로 스크롤 (바깥 .content는 스크롤하지 않음). 스크롤바는 화면 끝에, 내용은 가운데 page-wide 폭 (M97-1) */
 	.home {
 		height: 100%;

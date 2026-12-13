@@ -3,7 +3,7 @@ use anyhow::Result;
 use keyring::Entry;
 
 #[cfg_attr(test, allow(dead_code))]
-const SERVICE_NAME: &str = "sandcastle-secret";
+const SERVICE_NAME: &str = "sandcastle-v2-secret";
 
 /// Windows 자격 증명 관리자는 비밀 하나를 UTF-16 2560자까지만 받는다 (Vertex 서비스 계정 JSON은 이보다 길다).
 /// 긴 값은 여러 조각으로 나눠 `키#0`, `키#1`… 에 두고, 원래 키에는 조각 수만 적는다.

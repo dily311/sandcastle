@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "sandcastle",
+  "productName": "Sandcastle v2",
   "version": "../package.json",
-  "identifier": "com.dilly311.sandcastle",
+  "identifier": "com.dilly311.sandcastle.v2",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",

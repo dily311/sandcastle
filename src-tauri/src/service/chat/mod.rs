@@ -1,4 +1,6 @@
 pub mod appointments;
+mod book_memory;
+pub mod bookstore;
 pub mod cast;
 pub mod cast_copy;
 pub mod chat_images;
