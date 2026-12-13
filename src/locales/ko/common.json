@@ -1,0 +1,25 @@
+{
+	"common": {
+		"close": "닫기",
+		"cancel": "취소",
+		"confirm": "확인",
+		"default": "기본값"
+	},
+	"nav": {
+		"home": "홈",
+		"settings": "설정"
+	},
+	"toast": {
+		"close": "닫기"
+	},
+	"ui": {
+		"menu": "메뉴",
+		"chipRemove": "{label} 제거",
+		"chipEmpty": "없음",
+		"chipAdd": "{label}에 추가"
+	},
+	"uiPolish": {
+		"loadingAria": "불러오는 중",
+		"settingsNavAria": "설정 메뉴"
+	}
+}

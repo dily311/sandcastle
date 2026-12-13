@@ -1,0 +1,49 @@
+{
+	"settings": {
+		"promptSlot": {
+			"default": "기본값"
+		},
+		"sharedUi": {
+			"directInputAria": "{label} 직접 입력",
+			"resetToTitle": "{target}(으)로",
+			"resetToAria": "{label} {target}(으)로"
+		},
+		"providers": {
+			"title": "공급자",
+			"lead": "AI 공급자 연결. 키는 운영체제 보안 저장소에 따로 보관함",
+			"emptyTitle": "연결 없음",
+			"emptyDesc": "AI와 대화하려면 연결을 하나 추가해야 함",
+			"unverified": "확인 필요"
+		},
+		"budget": {
+			"title": "예산",
+			"lead": "일일·월간 사용 금액 한도. 비워 두면 제한 없음",
+			"limits": "예산 한도",
+			"dailyLimit": "일일 한도 (USD)",
+			"dailyLimitDesc": "하루 동안 허용할 최대 추정 금액",
+			"monthlyLimit": "월간 한도 (USD)",
+			"monthlyLimitDesc": "이번 달 동안 허용할 최대 추정 금액",
+			"noLimit": "한도 없음"
+		},
+		"plugins": {
+			"title": "플러그인",
+			"lead": "기본은 대화 기능뿐입니다. 유료 호출이 있는 플러그인을 켜면 그 안의 자동 호출까지 동의한 것으로 봅니다.",
+			"coreGroup": "코어 플러그인",
+			"paidBadge": "유료",
+			"items": {
+				"phone": {
+					"name": "폰",
+					"desc": "캐릭터와 메신저처럼 대화하는 폰 화면"
+				},
+				"memory": {
+					"name": "메모리",
+					"desc": "인물 일기 자동 작성과 지난 사건 회상"
+				},
+				"schedule": {
+					"name": "스케줄",
+					"desc": "캐릭터별 하루 일과와 바쁨 상태"
+				}
+			}
+		}
+	}
+}

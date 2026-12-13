@@ -10,10 +10,15 @@
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
     "test": "vitest",
     "test:run": "vitest run",
+    "i18n:check": "node scripts/check-i18n.mjs",
+    "a11y:check": "node scripts/check-a11y.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.12.1"
+    "@lucide/svelte": "1.28.0",
+    "@tauri-apps/api": "^2.12.1",
+    "clsx": "2.1.1",
+    "svelte-i18n": "4.0.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.2.0",
