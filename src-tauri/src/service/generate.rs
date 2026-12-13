@@ -127,7 +127,14 @@ pub fn save_completion(store: &mut Store, request: &GenerateRequest, task: &stor
         audience.push(request.viewer_persona.clone());
     }
     let refs: Vec<&str> = audience.iter().map(String::as_str).collect();
-    let mut meta = serde_json::json!({"candidates": [body], "chosen": 0});
+    let memory_used = if store.plugin_enabled("memory")? {
+        let viewers = data.viewers.iter().map(String::as_str).collect::<Vec<_>>();
+        let query = data.events.last().map_or("", |event| event.body.as_str());
+        store.memory_block(&request.story, &viewers, query, 600)?.used
+    } else {
+        Vec::new()
+    };
+    let mut meta = serde_json::json!({"candidates": [body], "chosen": 0, "memory_used": memory_used});
     if !tags.is_empty() {
         meta["extractedTags"] = serde_json::json!(tags.iter().map(|t| t.kind.clone()).collect::<Vec<_>>());
     }

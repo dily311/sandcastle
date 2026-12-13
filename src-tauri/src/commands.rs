@@ -240,6 +240,101 @@ pub fn list_diaries(state: State<'_, AppState>, story: String, person: String) -
 
 #[tauri::command]
 #[specta::specta]
+pub fn edit_diary(state: State<'_, AppState>, story: String, person: String, day: String, text: String) -> Result<()> {
+    state.db.lock().map_err(internal)?.edit_diary(&story, &person, &day, &text).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn pin_diary(state: State<'_, AppState>, story: String, person: String, day: String, pinned: bool) -> Result<()> {
+    state.db.lock().map_err(internal)?.pin_diary(&story, &person, &day, pinned).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn pin_memory_line(state: State<'_, AppState>, story: String, person: String, seq: String, label: String) -> Result<()> {
+    let seq = seq
+        .parse::<i64>()
+        .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())?;
+    let mut db = state.db.lock().map_err(internal)?;
+    if !db.view(&story, &[&person]).map_err(internal)?.iter().any(|event| event.seq == seq) {
+        return Err(AppError::validation("Event is not visible to this person", None).to_response());
+    }
+    db.add_memory_pin(&story, &person, "event", &seq.to_string(), &label).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn close_open_item(state: State<'_, AppState>, story: String, persona: String, id: String) -> Result<String> {
+    let mut db = state.db.lock().map_err(internal)?;
+    let info = db
+        .story_info(&story)
+        .map_err(internal)?
+        .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
+    if info.persona.as_deref() != Some(&persona) {
+        return Err(AppError::validation("Persona does not belong to this story", None).to_response());
+    }
+    if !db.open_items(&story, &[&persona]).map_err(internal)?.iter().any(|item| item.id == id) {
+        return Err(AppError::validation("Unknown open item", None).to_response());
+    }
+    let seq = db
+        .append(
+            &story,
+            story::NewEvent::new(&chrono::Utc::now().to_rfc3339(), "scene", "close", &id, &[&persona]).actor(&persona),
+        )
+        .map_err(internal)?;
+    Ok(seq.to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn add_memory_note(state: State<'_, AppState>, story: String, persona: String, people: Vec<String>, text: String) -> Result<String> {
+    let mut db = state.db.lock().map_err(internal)?;
+    let info = db
+        .story_info(&story)
+        .map_err(internal)?
+        .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
+    if info.persona.as_deref() != Some(&persona) {
+        return Err(AppError::validation("Persona does not belong to this story", None).to_response());
+    }
+    let mut audience: Vec<String> = people.into_iter().filter(|id| info.people.contains(id)).collect();
+    audience.push(persona.clone());
+    audience.sort();
+    audience.dedup();
+    let refs = audience.iter().map(String::as_str).collect::<Vec<_>>();
+    let seq = db
+        .append(
+            &story,
+            story::NewEvent::new(&chrono::Utc::now().to_rfc3339(), "scene", "note", &text, &refs).actor(&persona),
+        )
+        .map_err(internal)?;
+    Ok(seq.to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn used_memory(state: State<'_, AppState>, story: String, seq: String) -> Result<Vec<story::MemoryRow>> {
+    let seq = seq
+        .parse::<i64>()
+        .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())?;
+    let db = state.db.lock().map_err(internal)?;
+    let info = db
+        .story_info(&story)
+        .map_err(internal)?
+        .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
+    let persona = info.persona.ok_or_else(|| AppError::validation("Story has no persona", None).to_response())?;
+    let event = db
+        .view(&story, &[&persona])
+        .map_err(internal)?
+        .into_iter()
+        .find(|event| event.seq == seq)
+        .ok_or_else(|| AppError::validation("Unknown event", None).to_response())?;
+    let used: Vec<story::UsedMemory> = serde_json::from_value(event.meta["memory_used"].clone()).unwrap_or_default();
+    db.memory_rows(&story, &used).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn list_open_items(state: State<'_, AppState>, story: String, persona: String) -> Result<Vec<story::OpenItem>> {
     state.db.lock().map_err(internal)?.open_items(&story, &[&persona]).map_err(internal)
 }
@@ -1034,6 +1129,36 @@ mod memory_trigger_tests {
         assert_eq!(store.task("interrupted").unwrap().unwrap().state, TaskState::Unknown);
         assert!(store.list_diaries("s", "yuna").unwrap().is_empty());
     }
+
+    #[test]
+    fn diary_panel_actions_are_local_and_keep_notes_private() {
+        let db = setup();
+        let provider = scripted([ScriptedReply::text("must not be used")]);
+        {
+            let mut store = db.lock().unwrap();
+            store
+                .append("s", NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "a day", &["yuna", "me"]))
+                .unwrap();
+            store.edit_diary("s", "yuna", "2026-12-01", "my edit").unwrap();
+            store.pin_diary("s", "yuna", "2026-12-01", true).unwrap();
+            store.add_memory_pin("s", "yuna", "event", "1", "first line").unwrap();
+            store
+                .append(
+                    "s",
+                    NewEvent::new("2026-12-01T12:00:00Z", "scene", "note", "private note", &["me", "yuna"]).actor("me"),
+                )
+                .unwrap();
+            store
+                .append("s", NewEvent::new("2026-12-01T12:00:00Z", "scene", "close", "promise", &["me"]).actor("me"))
+                .unwrap();
+            assert_eq!(
+                store.view("s", &["yuna"]).unwrap().iter().find(|e| e.kind == "note").unwrap().body,
+                "private note"
+            );
+            assert!(store.view("s", &["minji"]).unwrap().iter().all(|e| e.kind != "note"));
+        }
+        assert_eq!(provider.call_count(), 0);
+    }
 }
 
 #[tauri::command]
@@ -1433,6 +1558,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             remove_bookmark,
             list_bookmarks,
             list_diaries,
+            edit_diary,
+            pin_diary,
+            pin_memory_line,
+            close_open_item,
+            add_memory_note,
+            used_memory,
             list_open_items,
             chapters,
             split_chapter,

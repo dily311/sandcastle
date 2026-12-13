@@ -45,6 +45,24 @@ pub struct Chapter {
 pub struct MemoryBlock {
     pub text: String,
     pub char_count: usize,
+    pub used: Vec<UsedMemory>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UsedMemory {
+    pub id: String,
+    pub label: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryRow {
+    pub id: String,
+    pub label: String,
+    pub reason: String,
+    pub text: String,
 }
 
 impl Store {
@@ -180,13 +198,82 @@ impl Store {
             .query_row("SELECT substr(clock_at,1,10) FROM story WHERE id=?", [story], |r| r.get::<_, String>(0))?;
         let boundaries = self.chapters(story, viewers)?;
         let current_boundary = boundaries.last().and_then(|chapter| chapter.seq.parse::<i64>().ok()).unwrap_or(0);
-        let mut sections = Vec::<String>::new();
+        let mut sections = Vec::<(String, UsedMemory)>::new();
         for item in &items {
-            sections.push(format!("Open: {}", item.text));
+            sections.push((
+                format!("Open: {}", item.text),
+                UsedMemory {
+                    id: item.seq.clone(),
+                    label: item.id.clone(),
+                    reason: "open item".into(),
+                },
+            ));
+        }
+        let diaries = self.list_diaries_for_view(story, viewers)?;
+        for diary in &diaries {
+            let pinned_by_all = viewers.iter().all(|person| {
+                self.0
+                    .query_row(
+                        "SELECT pinned FROM diary_user_state WHERE story=? AND person=? AND story_day=?",
+                        params![story, person, diary.day],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .unwrap_or(false)
+            });
+            if pinned_by_all {
+                sections.push((
+                    format!("Pinned diary ({}): {}", diary.day, diary.text),
+                    UsedMemory {
+                        id: diary.day.clone(),
+                        label: diary.day.clone(),
+                        reason: "pinned".into(),
+                    },
+                ));
+            }
+        }
+        if !viewers.is_empty() {
+            let mut stmt = self
+                .0
+                .prepare("SELECT entry_id,label FROM diary_pin WHERE story=? AND person=? AND entry_kind='event'")?;
+            let pins = stmt
+                .query_map(params![story, viewers[0]], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (id, label) in pins {
+                if viewers.iter().skip(1).all(|person| {
+                    self.0
+                        .query_row(
+                            "SELECT 1 FROM diary_pin WHERE story=? AND person=? AND entry_kind='event' AND entry_id=?",
+                            params![story, person, id],
+                            |_| Ok(()),
+                        )
+                        .optional()
+                        .ok()
+                        .flatten()
+                        .is_some()
+                }) {
+                    if let Some(event) = events.iter().find(|event| event.seq.to_string() == id) {
+                        sections.push((
+                            format!("Pinned: {}", event.body),
+                            UsedMemory {
+                                id,
+                                label,
+                                reason: "pinned".into(),
+                            },
+                        ));
+                    }
+                }
+            }
         }
         let chapter: Vec<_> = events.iter().filter(|e| e.kind == "message" && e.seq >= current_boundary).collect();
         for event in chapter.iter().skip(chapter.len().saturating_sub(10)) {
-            sections.push(format!("Recent: {}", event.body));
+            sections.push((
+                format!("Recent: {}", event.body),
+                UsedMemory {
+                    id: event.seq.to_string(),
+                    label: "Current chapter".into(),
+                    reason: "current chapter".into(),
+                },
+            ));
         }
         let chapter_starts = boundaries.iter().filter_map(|chapter| chapter.seq.parse::<i64>().ok()).collect::<Vec<_>>();
         for (index, start) in chapter_starts.iter().enumerate() {
@@ -206,7 +293,14 @@ impl Store {
                 .collect::<Result<Vec<_>>>()?;
             if let Some(Some(summary)) = summaries.pop() {
                 if summaries.iter().all(|other| other.as_deref() == Some(summary.as_str())) {
-                    sections.push(format!("Chapter summary: {summary}"));
+                    sections.push((
+                        format!("Chapter summary: {summary}"),
+                        UsedMemory {
+                            id: start.to_string(),
+                            label: "Chapter summary".into(),
+                            reason: "chapter summary".into(),
+                        },
+                    ));
                 }
             }
         }
@@ -218,29 +312,46 @@ impl Store {
         let refs = viewers;
         for hit in self.recall(story, refs, &recall_query, 8)? {
             if !chapter.iter().any(|event| event.seq.to_string() == hit.seq && event.story == hit.story) {
-                sections.push(format!("Recall ({}): {}", hit.relative_time, hit.body));
+                sections.push((
+                    format!("Recall ({}): {}", hit.relative_time, hit.body),
+                    UsedMemory {
+                        id: hit.seq.clone(),
+                        label: hit.relative_time,
+                        reason: format!("recall hit: {}", recall_query.split_whitespace().take(4).collect::<Vec<_>>().join(" ")),
+                    },
+                ));
             }
         }
-        let mut diaries = self.list_diaries_for_view(story, viewers)?;
+        let mut diaries = diaries;
         diaries.retain(|diary| diary.day < current_day);
         diaries.sort_by(|a, b| b.day.cmp(&a.day));
         for diary in diaries {
-            sections.push(format!("Diary ({}): {}", diary.day, diary.text));
+            sections.push((
+                format!("Diary ({}): {}", diary.day, diary.text),
+                UsedMemory {
+                    id: diary.day.clone(),
+                    label: diary.day,
+                    reason: "diary".into(),
+                },
+            ));
         }
         let mut kept = Vec::new();
         let mut used = 0usize;
-        for section in sections {
+        let mut used_items = Vec::new();
+        for (section, used_item) in sections {
             let size = section.chars().count() + usize::from(!kept.is_empty());
             if used.saturating_add(size) > budget {
                 break;
             }
             used += size;
             kept.push(section);
+            used_items.push(used_item);
         }
         let text = kept.join("\n");
         Ok(MemoryBlock {
             char_count: text.chars().count(),
             text,
+            used: used_items,
         })
     }
 
@@ -264,6 +375,23 @@ impl Store {
     }
 
     pub fn cached_diary(&self, story: &str, person: &str, day: &str, source_key: &str) -> Result<Option<Diary>> {
+        if let Some(text) = self
+            .0
+            .query_row(
+                "SELECT override_text FROM diary_user_state WHERE story=? AND person=? AND story_day=? AND override_text IS NOT NULL",
+                params![story, person, day],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            return Ok(Some(Diary {
+                story: story.into(),
+                person: person.into(),
+                day: day.into(),
+                text,
+                source_key: source_key.into(),
+            }));
+        }
         let cached = self
             .0
             .query_row(
@@ -306,8 +434,62 @@ impl Store {
     }
 
     pub fn save_diary(&mut self, story: &str, person: &str, day: &str, source_key: &str, text: &str) -> Result<()> {
-        self.0.execute("INSERT INTO diary_cache(story,person,story_day,source_key,text) VALUES(?,?,?,?,?) ON CONFLICT(story,person,story_day) DO UPDATE SET source_key=excluded.source_key,text=excluded.text", params![story,person,day,source_key,text])?;
+        self.0.execute("INSERT INTO diary_cache(story,person,story_day,source_key,text) VALUES(?,?,?,?,?) ON CONFLICT(story,person,story_day) DO UPDATE SET source_key=excluded.source_key,text=excluded.text WHERE NOT EXISTS (SELECT 1 FROM diary_user_state u WHERE u.story=excluded.story AND u.person=excluded.person AND u.story_day=excluded.story_day AND u.override_text IS NOT NULL)", params![story,person,day,source_key,text])?;
         Ok(())
+    }
+
+    pub fn edit_diary(&mut self, story: &str, person: &str, day: &str, text: &str) -> Result<()> {
+        self.0.execute("INSERT INTO diary_user_state(story,person,story_day,override_text) VALUES(?,?,?,?) ON CONFLICT(story,person,story_day) DO UPDATE SET override_text=excluded.override_text", params![story,person,day,text])?;
+        Ok(())
+    }
+
+    pub fn pin_diary(&mut self, story: &str, person: &str, day: &str, pinned: bool) -> Result<()> {
+        self.0.execute("INSERT INTO diary_user_state(story,person,story_day,pinned) VALUES(?,?,?,?) ON CONFLICT(story,person,story_day) DO UPDATE SET pinned=excluded.pinned", params![story,person,day,pinned])?;
+        Ok(())
+    }
+
+    pub fn add_memory_pin(&mut self, story: &str, person: &str, kind: &str, id: &str, label: &str) -> Result<()> {
+        self.0.execute("INSERT INTO diary_pin(story,person,entry_kind,entry_id,label) VALUES(?,?,?,?,?) ON CONFLICT(story,person,entry_kind,entry_id) DO UPDATE SET label=excluded.label", params![story,person,kind,id,label])?;
+        Ok(())
+    }
+
+    pub fn memory_rows(&self, story: &str, ids: &[UsedMemory]) -> Result<Vec<MemoryRow>> {
+        let mut rows = Vec::new();
+        for item in ids {
+            let text = match item.reason.as_str() {
+                "diary" => self
+                    .0
+                    .query_row(
+                        "SELECT text FROM diary_cache WHERE story=? AND story_day=? LIMIT 1",
+                        params![story, item.id],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .unwrap_or_default(),
+                "chapter summary" => self
+                    .0
+                    .query_row(
+                        "SELECT text FROM chapter_summary_cache WHERE story=? AND chapter_seq=? LIMIT 1",
+                        params![story, item.id.parse::<i64>().unwrap_or_default()],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .unwrap_or_default(),
+                _ => self
+                    .line(story)?
+                    .into_iter()
+                    .find(|event| event.seq.to_string() == item.id)
+                    .map(|event| event.body)
+                    .unwrap_or_default(),
+            };
+            rows.push(MemoryRow {
+                id: item.id.clone(),
+                label: item.label.clone(),
+                reason: item.reason.clone(),
+                text,
+            });
+        }
+        Ok(rows)
     }
 
     pub fn list_diaries(&self, story: &str, person: &str) -> Result<Vec<Diary>> {
@@ -429,6 +611,39 @@ mod tests {
             Some("English summary with quote [event seq: 1]")
         );
         assert!(db.chapter_summary("root", "a", 1, "source-v2")?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn diary_override_survives_source_regeneration_and_pin_is_in_memory_first() -> Result<()> {
+        let mut db = store()?;
+        db.append("root", crate::NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "day one", &["a"]))?;
+        let (source, _) = db.diary_source("root", "a", "2026-12-01")?;
+        db.save_diary("root", "a", "2026-12-01", &source, "generated")?;
+        db.edit_diary("root", "a", "2026-12-01", "my version")?;
+        db.pin_diary("root", "a", "2026-12-01", true)?;
+        db.append("root", crate::NewEvent::new("2026-12-02T12:00:00Z", "scene", "message", "new day", &["a"]))?;
+        let changed = db.diary_source("root", "a", "2026-12-01")?.0;
+        db.save_diary("root", "a", "2026-12-01", &changed, "regenerated")?;
+        assert_eq!(db.list_diaries("root", "a")?[0].text, "my version");
+        let block = db.memory_block("root", &["a"], "", 1000)?;
+        assert!(block.text.starts_with("Pinned diary (2026-12-01): my version"));
+        assert_eq!(block.used[0].reason, "pinned");
+        Ok(())
+    }
+
+    #[test]
+    fn memory_used_records_only_ids_and_short_labels() -> Result<()> {
+        let mut db = store()?;
+        db.append(
+            "root",
+            crate::NewEvent::new("2026-11-01T12:00:00Z", "scene", "message", "red scarf plan", &["a"]),
+        )?;
+        db.append("root", crate::NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "today", &["a"]))?;
+        db.split_chapter("root", 2, "Current", &["a"], "2026-12-01T12:00:00Z")?;
+        let block = db.memory_block("root", &["a"], "scarf", 1000)?;
+        assert!(block.used.iter().any(|item| item.reason.starts_with("recall hit")));
+        assert!(block.used.iter().all(|item| !item.label.contains("red scarf plan")));
         Ok(())
     }
 }

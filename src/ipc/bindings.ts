@@ -18,6 +18,12 @@ export const commands = {
 	removeBookmark: (story: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_bookmark", { story, seq }, options),
 	listBookmarks: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<Bookmark_Serialize[]>("list_bookmarks", { story }, options),
 	listDiaries: (story: string, person: string, options?: InvokeOptions) => __TAURI_INVOKE<Diary[]>("list_diaries", { story, person }, options),
+	editDiary: (story: string, person: string, day: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("edit_diary", { story, person, day, text }, options),
+	pinDiary: (story: string, person: string, day: string, pinned: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("pin_diary", { story, person, day, pinned }, options),
+	pinMemoryLine: (story: string, person: string, seq: string, label: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("pin_memory_line", { story, person, seq, label }, options),
+	closeOpenItem: (story: string, persona: string, id: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("close_open_item", { story, persona, id }, options),
+	addMemoryNote: (story: string, persona: string, people: string[], text: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("add_memory_note", { story, persona, people, text }, options),
+	usedMemory: (story: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryRow[]>("used_memory", { story, seq }, options),
 	listOpenItems: (story: string, persona: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenItem[]>("list_open_items", { story, persona }, options),
 	chapters: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<Chapter[]>("chapters", { story }, options),
 	splitChapter: (story: string, seq: string, title: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("split_chapter", { story, seq, title }, options),
@@ -169,6 +175,13 @@ export type LibraryItem = {
 	data: unknown,
 	raw: unknown,
 	createdAt: string,
+};
+
+export type MemoryRow = {
+	id: string,
+	label: string,
+	reason: string,
+	text: string,
 };
 
 export type OpenItem = {
