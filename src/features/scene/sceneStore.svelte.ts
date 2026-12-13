@@ -2,6 +2,7 @@ import { tr } from "$/lib/utils/i18n";
 import { createIpcSceneBackend } from "./ipcBackend";
 import type {
 	ActorRef,
+	BranchNode,
 	CreateStoryInput,
 	DraftReply,
 	GenerationOutcome,
@@ -31,12 +32,16 @@ export class SceneStore {
 	private backend: SceneBackend;
 	private inFlightRequestId: string | null = null;
 	private finalizeInFlight: ((outcome: GenerationOutcome, error?: string) => Promise<void>) | null = null;
+	private branchLoadSeq = 0;
 
 	stories = $state<StorySummary[]>([]);
 	activeStoryId = $state<string | null>(null);
 	events = $state<SceneEvent[]>([]);
 	live = $state<LiveReply | null>(null);
 	draftReply = $state<DraftReply | null>(null);
+	branchTree = $state<BranchNode | null>(null);
+	branchesLoading = $state(false);
+	choosing = $state(false);
 	loading = $state(false);
 	cancelling = $state(false);
 
@@ -111,9 +116,28 @@ export class SceneStore {
 
 	async selectStory(storyId: string): Promise<void> {
 		if (storyId === this.activeStoryId) return;
-		if (!this.stories.some((s) => s.id === storyId)) return;
+		if (!this.stories.some((s) => s.id === storyId)) {
+			const refreshed = await this.backend.listStories().catch(() => null);
+			if (refreshed) this.stories = refreshed;
+			if (!this.stories.some((s) => s.id === storyId)) {
+				this.stories = [
+					...this.stories,
+					{
+						id: storyId,
+						title: "",
+						lastLine: "",
+						at: null,
+						persona: null,
+						people: [],
+						preset: null,
+						profile: null,
+					},
+				];
+			}
+		}
 		this.activeStoryId = storyId;
 		this.events = [];
+		this.branchTree = null;
 		const loaded = await this.backend.loadEvents(storyId);
 		if (this.activeStoryId === storyId) {
 			this.events = loaded;
@@ -167,6 +191,8 @@ export class SceneStore {
 			actor: userActor,
 			kind: "user",
 			body: text,
+			candidateCount: 1,
+			chosenIndex: 0,
 		};
 
 		this.inFlightRequestId = requestId;
@@ -174,7 +200,7 @@ export class SceneStore {
 		this.draftReply = null;
 		this.events = [...this.events, optimisticUserEvent];
 		this.updateStorySummary(storyId, text, sentAt);
-		this.live = { story: storyId, requestId, actor: speakerActor, body: "" };
+		this.live = { kind: "send", story: storyId, requestId, actor: speakerActor, body: "" };
 
 		const handleDone = async (outcome: GenerationOutcome, error?: string) => {
 			if (this.inFlightRequestId !== requestId) return;
@@ -235,6 +261,190 @@ export class SceneStore {
 		}
 	}
 
+	private async runTargetedGeneration(kind: "regenerate" | "continue", seq: number): Promise<void> {
+		const storyId = this.activeStoryId;
+		if (!storyId || this.inFlightRequestId !== null || this.live !== null) return;
+		const last = this.events.at(-1);
+		if (!last || last.seq !== seq || last.kind !== "assistant") return;
+
+		const requestId = createRequestId();
+		const speakerActor = last.actor ?? this.replyActorFor(this.activeStory);
+
+		this.inFlightRequestId = requestId;
+		this.cancelling = false;
+		this.draftReply = null;
+		this.live =
+			kind === "continue"
+				? {
+						kind: "continue",
+						story: storyId,
+						requestId,
+						actor: speakerActor,
+						targetSeq: last.seq,
+						base: last.body,
+						body: "",
+					}
+				: {
+						kind: "regenerate",
+						story: storyId,
+						requestId,
+						actor: speakerActor,
+						targetSeq: last.seq,
+						body: "",
+					};
+
+		const handleDone = async (outcome: GenerationOutcome, error?: string) => {
+			if (this.inFlightRequestId !== requestId) return;
+			const partialBody = this.live?.body ?? "";
+			const replyActor = this.live?.actor ?? speakerActor;
+			this.inFlightRequestId = null;
+			this.finalizeInFlight = null;
+			this.cancelling = false;
+			this.live = null;
+			this.draftReply =
+				outcome !== "completed"
+					? {
+							story: storyId,
+							actor: replyActor,
+							body: partialBody,
+							status: outcome,
+							error,
+						}
+					: null;
+
+			let reloaded: SceneEvent[] | null = null;
+			try {
+				reloaded = await this.backend.loadEvents(storyId);
+			} catch {
+				reloaded = null;
+			}
+
+			if (this.activeStoryId === storyId && reloaded !== null) {
+				this.events = reloaded;
+			}
+
+			const summarySource = reloaded ?? (this.activeStoryId === storyId ? this.events : []);
+			this.updateStorySummaryFromEvents(storyId, summarySource);
+		};
+
+		this.finalizeInFlight = handleDone;
+
+		const callbacks = {
+			onDelta: (delta: string) => {
+				if (this.inFlightRequestId !== requestId || !this.live) return;
+				this.live = { ...this.live, body: this.live.body + delta };
+			},
+			onDone: (outcome: GenerationOutcome) => {
+				void handleDone(outcome);
+			},
+		};
+
+		try {
+			if (kind === "continue") {
+				await this.backend.continueLast(storyId, last.seq, requestId, callbacks);
+			} else {
+				await this.backend.regenerate(storyId, last.seq, requestId, callbacks);
+			}
+		} catch (err) {
+			const message = err instanceof Error ? err.message : undefined;
+			await handleDone("failed", message);
+		}
+	}
+
+	async regenerate(seq: number): Promise<void> {
+		await this.runTargetedGeneration("regenerate", seq);
+	}
+
+	async continueLast(seq: number): Promise<void> {
+		await this.runTargetedGeneration("continue", seq);
+	}
+
+	async chooseCandidate(seq: number, index: number): Promise<void> {
+		const storyId = this.activeStoryId;
+		if (!storyId || this.streaming || this.choosing) return;
+		const last = this.events.at(-1);
+		if (!last || last.seq !== seq || last.kind !== "assistant") return;
+		const total = Math.max(last.candidateCount, 1);
+		if (index < 0 || index >= total || index === last.chosenIndex) return;
+
+		this.choosing = true;
+		try {
+			await this.backend.chooseCandidate(storyId, seq, index);
+			const reloaded = await this.backend.loadEvents(storyId);
+			if (this.activeStoryId === storyId) {
+				this.events = reloaded;
+				this.updateStorySummaryFromEvents(storyId, reloaded);
+			}
+		} finally {
+			this.choosing = false;
+		}
+	}
+
+	async forkAt(seq: number): Promise<string | null> {
+		const storyId = this.activeStoryId;
+		if (!storyId) return null;
+		const parentStory = this.activeStory;
+		const newStoryId = await this.backend.forkAt(storyId, seq);
+
+		const refreshed = await this.backend.listStories().catch(() => null);
+		if (refreshed) {
+			this.stories = refreshed;
+		}
+		if (!this.stories.some((s) => s.id === newStoryId)) {
+			this.stories = [
+				{
+					id: newStoryId,
+					title: parentStory?.title ?? "",
+					lastLine: "",
+					at: null,
+					persona: parentStory?.persona ?? null,
+					people: parentStory ? [...parentStory.people] : [],
+					preset: parentStory?.preset ?? null,
+					profile: parentStory?.profile ?? null,
+					personaActor: parentStory?.personaActor ?? null,
+					castActors: parentStory?.castActors ? [...parentStory.castActors] : [],
+				},
+				...this.stories,
+			];
+		}
+
+		this.activeStoryId = newStoryId;
+		this.draftReply = null;
+		this.events = [];
+		this.branchTree = null;
+		const loaded = await this.backend.loadEvents(newStoryId);
+		if (this.activeStoryId === newStoryId) {
+			this.events = loaded;
+			this.updateStorySummaryFromEvents(newStoryId, loaded);
+		}
+		return newStoryId;
+	}
+
+	async loadBranches(storyId = this.activeStoryId): Promise<BranchNode | null> {
+		if (!storyId) {
+			this.branchTree = null;
+			return null;
+		}
+		const seq = ++this.branchLoadSeq;
+		this.branchesLoading = true;
+		try {
+			const tree = await this.backend.listBranches(storyId);
+			if (seq === this.branchLoadSeq && this.activeStoryId === storyId) {
+				this.branchTree = tree;
+			}
+			return tree;
+		} catch {
+			if (seq === this.branchLoadSeq && this.activeStoryId === storyId) {
+				this.branchTree = null;
+			}
+			return null;
+		} finally {
+			if (seq === this.branchLoadSeq) {
+				this.branchesLoading = false;
+			}
+		}
+	}
+
 	async cancel(): Promise<void> {
 		const requestId = this.inFlightRequestId;
 		if (!requestId || this.cancelling) return;
@@ -259,6 +469,7 @@ export class SceneStore {
 		this.inFlightRequestId = null;
 		this.finalizeInFlight = null;
 		this.cancelling = false;
+		this.choosing = false;
 		this.live = null;
 		this.backend.dispose?.();
 	}
@@ -270,6 +481,9 @@ export class SceneStore {
 		this.activeStoryId = null;
 		this.events = [];
 		this.draftReply = null;
+		this.branchTree = null;
+		this.branchesLoading = false;
+		this.branchLoadSeq = 0;
 	}
 }
 

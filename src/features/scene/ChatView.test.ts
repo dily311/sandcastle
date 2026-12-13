@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/sve
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
+	Branch_Serialize,
 	LibraryItem,
 	Person,
 	ProviderProfile_Serialize,
@@ -17,6 +18,8 @@ import type { SceneBackend } from "./types";
 interface MockSeed {
 	stories?: StoryInfo_Serialize[];
 	eventsByStory?: Record<string, SceneEvent_Serialize[]>;
+	candidatesByEvent?: Record<string, string[]>;
+	branchesByStory?: Record<string, Branch_Serialize>;
 	people?: Person[];
 	presets?: LibraryItem[];
 	profiles?: ProviderProfile_Serialize[];
@@ -121,6 +124,14 @@ function setupSceneMock(seed: MockSeed = {}) {
 		});
 
 	const appendUserOnSend = seed.appendUserOnSend ?? true;
+	const candidatesByEvent: Record<string, string[]> = {};
+	if (seed.candidatesByEvent) {
+		for (const [key, list] of Object.entries(seed.candidatesByEvent)) {
+			candidatesByEvent[key] = [...list];
+		}
+	}
+	const branchesByStory: Record<string, Branch_Serialize> = seed.branchesByStory ? { ...seed.branchesByStory } : {};
+	let forkCounter = 0;
 
 	const controller = installInvokeMock((cmd, args) => {
 		switch (cmd) {
@@ -178,6 +189,57 @@ function setupSceneMock(seed: MockSeed = {}) {
 				}
 				return { requestId };
 			}
+			case "regenerate":
+			case "continue_last": {
+				const requestId = String(args?.requestId ?? "");
+				return { requestId };
+			}
+			case "choose_candidate": {
+				const story = String(args?.story ?? "");
+				const seq = String(args?.seq ?? "");
+				const index = Number(args?.index ?? 0);
+				const list = eventsByStory[story] ?? [];
+				const target = list.find((e) => e.seq === seq);
+				if (target) {
+					const candidates = candidatesByEvent[`${story}:${seq}`];
+					target.chosenIndex = index;
+					if (candidates && candidates[index] !== undefined) {
+						target.body = candidates[index];
+					}
+				}
+				return null;
+			}
+			case "fork_at": {
+				const story = String(args?.story ?? "");
+				const seq = Number(args?.seq ?? 0);
+				forkCounter += 1;
+				const newId = `story-fork-${forkCounter}`;
+				const parent = stories.find((s) => s.id === story);
+				const forkedInfo: StoryInfo_Serialize = {
+					id: newId,
+					title: parent ? `${parent.title} (분기 ${forkCounter})` : `분기 ${forkCounter}`,
+					persona: parent?.persona ?? "persona-me",
+					people: parent ? [...parent.people] : ["char-yuna"],
+					preset: parent?.preset ?? null,
+					profile: parent?.profile ?? "profile-main",
+				};
+				stories = [forkedInfo, ...stories];
+				const prefix = (eventsByStory[story] ?? [])
+					.filter((e) => Number(e.seq) <= seq)
+					.map((e) => ({ ...e, story: newId }));
+				eventsByStory[newId] = prefix;
+				return newId;
+			}
+			case "list_branches": {
+				const story = String(args?.story ?? "");
+				if (branchesByStory[story]) return branchesByStory[story];
+				return {
+					id: story,
+					forkSeq: null,
+					preview: eventsByStory[story]?.at(-1)?.body ?? null,
+					children: [],
+				};
+			}
 			case "cancel":
 				return true;
 			case "preview_prompt":
@@ -214,7 +276,17 @@ function setupSceneMock(seed: MockSeed = {}) {
 		return seq;
 	}
 
-	return { controller, appendAssistantReply };
+	function setEventCandidate(story: string, seq: string, body: string, candidateCount: number, chosenIndex: number) {
+		const list = eventsByStory[story] ?? [];
+		const target = list.find((e) => e.seq === seq);
+		if (target) {
+			target.body = body;
+			target.candidateCount = candidateCount;
+			target.chosenIndex = chosenIndex;
+		}
+	}
+
+	return { controller, appendAssistantReply, setEventCandidate };
 }
 
 describe("ChatView (real IPC scene screen)", () => {
@@ -530,10 +602,21 @@ describe("ChatView (real IPC scene screen)", () => {
 						actor: { id: "c1", name: "유나" },
 						kind: "assistant",
 						body: "가짜 백엔드 메시지",
+						candidateCount: 1,
+						chosenIndex: 0,
 					},
 				];
 			},
 			async send() {},
+			async regenerate() {},
+			async continueLast() {},
+			async chooseCandidate() {},
+			async forkAt() {
+				return "fake-fork";
+			},
+			async listBranches(storyId) {
+				return { id: storyId, forkSeq: null, preview: null, children: [] };
+			},
 			async cancel() {
 				return true;
 			},
@@ -547,5 +630,500 @@ describe("ChatView (real IPC scene screen)", () => {
 
 		const log = await waitFor(() => screen.getByRole("article"));
 		await waitFor(() => expect(within(log).getByText("가짜 백엔드 메시지")).toBeInTheDocument());
+	});
+
+	it("shows swipe arrows on latest AI message only, calls choose_candidate, and never calls regenerate or send", async () => {
+		const { controller } = setupSceneMock({
+			eventsByStory: {
+				"story-bookstore": [
+					{
+						story: "story-bookstore",
+						seq: "1",
+						at: "2026-12-13T09:00:00Z",
+						realAt: "2026-12-13T09:00:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "char-yuna",
+						place: null,
+						body: "첫 번째 AI 메시지",
+						meta: {},
+						deleted: false,
+						candidateCount: 2,
+						chosenIndex: 0,
+					},
+					{
+						story: "story-bookstore",
+						seq: "2",
+						at: "2026-12-13T09:01:00Z",
+						realAt: "2026-12-13T09:01:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "persona-me",
+						place: null,
+						body: "사용자 메시지",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+					{
+						story: "story-bookstore",
+						seq: "3",
+						at: "2026-12-13T09:02:00Z",
+						realAt: "2026-12-13T09:02:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "char-yuna",
+						place: null,
+						body: "두 번째 후보",
+						meta: {},
+						deleted: false,
+						candidateCount: 3,
+						chosenIndex: 1,
+					},
+				],
+			},
+			candidatesByEvent: {
+				"story-bookstore:3": ["첫 번째 후보", "두 번째 후보", "세 번째 후보"],
+			},
+		});
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		const log = await waitFor(() => screen.getByRole("article"));
+		await waitFor(() => expect(within(log).getByText("두 번째 후보")).toBeInTheDocument());
+
+		const olderMsg = document.getElementById("msg-story-bookstore-1") as HTMLElement;
+		const userMsg = document.getElementById("msg-story-bookstore-2") as HTMLElement;
+		const latestMsg = document.getElementById("msg-story-bookstore-3") as HTMLElement;
+
+		expect(within(olderMsg).queryByRole("button", { name: "이전 응답" })).toBeNull();
+		expect(within(userMsg).queryByRole("button", { name: "이전 응답" })).toBeNull();
+		expect(within(latestMsg).getByText("2 / 3")).toBeInTheDocument();
+
+		await fireEvent.click(within(latestMsg).getByRole("button", { name: "이전 응답" }));
+		await waitFor(() => expect(within(latestMsg).getByText("1 / 3")).toBeInTheDocument());
+		expect(within(latestMsg).getByText("첫 번째 후보")).toBeInTheDocument();
+		expect(within(latestMsg).getByRole("button", { name: "이전 응답" })).toBeDisabled();
+
+		await fireEvent.click(within(latestMsg).getByRole("button", { name: "다음 응답" }));
+		await waitFor(() => expect(within(latestMsg).getByText("2 / 3")).toBeInTheDocument());
+
+		await fireEvent.click(within(latestMsg).getByRole("button", { name: "다음 응답" }));
+		await waitFor(() => expect(within(latestMsg).getByText("3 / 3")).toBeInTheDocument());
+		expect(within(latestMsg).getByText("세 번째 후보")).toBeInTheDocument();
+		expect(within(latestMsg).getByRole("button", { name: "다음 응답" })).toBeDisabled();
+
+		const chooseCalls = controller.calls.filter((c) => c.cmd === "choose_candidate");
+		expect(chooseCalls.map((c) => c.args)).toEqual([
+			{ story: "story-bookstore", seq: "3", index: 0 },
+			{ story: "story-bookstore", seq: "3", index: 1 },
+			{ story: "story-bookstore", seq: "3", index: 2 },
+		]);
+		expect(controller.calls.filter((c) => c.cmd === "regenerate")).toHaveLength(0);
+		expect(controller.calls.filter((c) => c.cmd === "send")).toHaveLength(0);
+	});
+
+	it("regenerate sends one request even on double click, disables actions in flight, and streams in the same bubble", async () => {
+		const { controller, setEventCandidate } = setupSceneMock({
+			eventsByStory: {
+				"story-bookstore": [
+					{
+						story: "story-bookstore",
+						seq: "1",
+						at: "2026-12-13T09:00:00Z",
+						realAt: "2026-12-13T09:00:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "persona-me",
+						place: null,
+						body: "비 오는 날엔 뭐 읽어?",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+					{
+						story: "story-bookstore",
+						seq: "2",
+						at: "2026-12-13T09:01:00Z",
+						realAt: "2026-12-13T09:01:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "char-yuna",
+						place: null,
+						body: "원래 응답",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+				],
+			},
+		});
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		const log = await waitFor(() => screen.getByRole("article"));
+		await waitFor(() => expect(within(log).getByText("원래 응답")).toBeInTheDocument());
+		const latestMsg = document.getElementById("msg-story-bookstore-2") as HTMLElement;
+
+		await fireEvent.click(within(latestMsg).getByRole("button", { name: "더 보기" }));
+		const regenItem = await waitFor(() => screen.getByRole("menuitem", { name: "다시 생성" }));
+		await fireEvent.click(regenItem);
+		await fireEvent.click(regenItem);
+
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "regenerate")).toHaveLength(1));
+		const firstCall = controller.calls.find((c) => c.cmd === "regenerate");
+		expect(firstCall?.args?.story).toBe("story-bookstore");
+		expect(firstCall?.args?.seq).toBe("2");
+		const firstReqId = String(firstCall?.args?.requestId);
+		expect(firstReqId.length).toBeGreaterThan(10);
+
+		// While in flight, menu items for regenerate and continue are disabled
+		await fireEvent.click(within(latestMsg).getByRole("button", { name: "더 보기" }));
+		expect(screen.getByRole("menuitem", { name: "다시 생성" })).toBeDisabled();
+		expect(screen.getByRole("menuitem", { name: "이어 쓰기" })).toBeDisabled();
+		await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+		// Streaming renders in the same message bubble (no duplicate live bubble)
+		expect(document.querySelectorAll(".sc-msg-live")).toHaveLength(1);
+		expect(within(latestMsg).getByRole("status", { name: "응답 입력 중" })).toBeInTheDocument();
+
+		controller.emitEvent("generate://delta", { requestId: firstReqId, delta: "새로 쓴 " });
+		await tick();
+		controller.emitEvent("generate://delta", { requestId: firstReqId, delta: "응답이야." });
+		await tick();
+		expect(within(latestMsg).getByText("새로 쓴 응답이야.")).toBeInTheDocument();
+		expect(document.querySelectorAll(".sc-msg-live")).toHaveLength(1);
+
+		setEventCandidate("story-bookstore", "2", "새로 쓴 응답이야. (확정)", 2, 1);
+		controller.emitEvent("generate://done", { requestId: firstReqId, state: "completed", seq: "2" });
+
+		await waitFor(() => expect(store.streaming).toBe(false));
+		await waitFor(() => expect(within(latestMsg).getByText("새로 쓴 응답이야. (확정)")).toBeInTheDocument());
+		expect(within(latestMsg).getByText("2 / 2")).toBeInTheDocument();
+		expect(controller.calls.filter((c) => c.cmd === "regenerate")).toHaveLength(1);
+	});
+
+	it("continue from message menu calls continue_last and appends deltas in the same bubble", async () => {
+		const { controller, setEventCandidate } = setupSceneMock({
+			eventsByStory: {
+				"story-bookstore": [
+					{
+						story: "story-bookstore",
+						seq: "1",
+						at: "2026-12-13T09:00:00Z",
+						realAt: "2026-12-13T09:00:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "char-yuna",
+						place: null,
+						body: "문장을 반쯤 쓰다가 ",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+				],
+			},
+		});
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		const log = await waitFor(() => screen.getByRole("article"));
+		await waitFor(() => expect(within(log).getByText(/문장을 반쯤 쓰다가/)).toBeInTheDocument());
+		const latestMsg = document.getElementById("msg-story-bookstore-1") as HTMLElement;
+
+		await fireEvent.click(within(latestMsg).getByRole("button", { name: "더 보기" }));
+		await fireEvent.click(await waitFor(() => screen.getByRole("menuitem", { name: "이어 쓰기" })));
+
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "continue_last")).toHaveLength(1));
+		const reqId = String(controller.calls.find((c) => c.cmd === "continue_last")?.args?.requestId);
+
+		controller.emitEvent("generate://delta", { requestId: reqId, delta: "끝까지 이어 적었다." });
+		await tick();
+		expect(within(latestMsg).getByText("문장을 반쯤 쓰다가 끝까지 이어 적었다.")).toBeInTheDocument();
+
+		setEventCandidate("story-bookstore", "1", "문장을 반쯤 쓰다가 끝까지 이어 적었다.", 1, 0);
+		controller.emitEvent("generate://done", { requestId: reqId, state: "completed", seq: "1" });
+		await waitFor(() => expect(store.streaming).toBe(false));
+	});
+
+	it("does not offer regenerate or continue in the menu of older or user messages", async () => {
+		const { controller } = setupSceneMock({
+			eventsByStory: {
+				"story-bookstore": [
+					{
+						story: "story-bookstore",
+						seq: "1",
+						at: "2026-12-13T09:00:00Z",
+						realAt: "2026-12-13T09:00:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "char-yuna",
+						place: null,
+						body: "이전 AI 메시지",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+					{
+						story: "story-bookstore",
+						seq: "2",
+						at: "2026-12-13T09:01:00Z",
+						realAt: "2026-12-13T09:01:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "persona-me",
+						place: null,
+						body: "사용자 메시지",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+					{
+						story: "story-bookstore",
+						seq: "3",
+						at: "2026-12-13T09:02:00Z",
+						realAt: "2026-12-13T09:02:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "char-yuna",
+						place: null,
+						body: "마지막 AI 메시지",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+				],
+			},
+		});
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		const log = await waitFor(() => screen.getByRole("article"));
+		await waitFor(() => expect(within(log).getByText("마지막 AI 메시지")).toBeInTheDocument());
+
+		const olderAi = document.getElementById("msg-story-bookstore-1") as HTMLElement;
+		await fireEvent.click(within(olderAi).getByRole("button", { name: "더 보기" }));
+		expect(screen.getByRole("menuitem", { name: "복사" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: "여기서 분기" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "다시 생성" })).toBeNull();
+		expect(screen.queryByRole("menuitem", { name: "이어 쓰기" })).toBeNull();
+		await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+		const userMsg = document.getElementById("msg-story-bookstore-2") as HTMLElement;
+		await fireEvent.click(within(userMsg).getByRole("button", { name: "더 보기" }));
+		expect(screen.getByRole("menuitem", { name: "복사" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: "여기서 분기" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "다시 생성" })).toBeNull();
+		expect(screen.queryByRole("menuitem", { name: "이어 쓰기" })).toBeNull();
+	});
+
+	it("fork from message menu calls fork_at and switches to the new story", async () => {
+		const { controller } = setupSceneMock({
+			eventsByStory: {
+				"story-bookstore": [
+					{
+						story: "story-bookstore",
+						seq: "1",
+						at: "2026-12-13T09:00:00Z",
+						realAt: "2026-12-13T09:00:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "char-yuna",
+						place: null,
+						body: "첫 장면",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+					{
+						story: "story-bookstore",
+						seq: "2",
+						at: "2026-12-13T09:01:00Z",
+						realAt: "2026-12-13T09:01:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "persona-me",
+						place: null,
+						body: "분기 기준 메시지",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+					{
+						story: "story-bookstore",
+						seq: "3",
+						at: "2026-12-13T09:02:00Z",
+						realAt: "2026-12-13T09:02:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "char-yuna",
+						place: null,
+						body: "분기 이후의 메시지",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+				],
+			},
+		});
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		const log = await waitFor(() => screen.getByRole("article"));
+		await waitFor(() => expect(within(log).getByText("분기 이후의 메시지")).toBeInTheDocument());
+
+		const targetMsg = document.getElementById("msg-story-bookstore-2") as HTMLElement;
+		await fireEvent.click(within(targetMsg).getByRole("button", { name: "더 보기" }));
+		await fireEvent.click(screen.getByRole("menuitem", { name: "여기서 분기" }));
+
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "fork_at")).toHaveLength(1));
+		expect(controller.calls.find((c) => c.cmd === "fork_at")?.args).toEqual({
+			story: "story-bookstore",
+			seq: "2",
+		});
+
+		await waitFor(() => expect(store.activeStoryId).toBe("story-fork-1"));
+		await waitFor(() =>
+			expect(
+				controller.calls.some((c) => c.cmd === "list_scene" && c.args?.story === "story-fork-1"),
+			).toBe(true),
+		);
+		await waitFor(() => expect(within(log).getByText("분기 기준 메시지")).toBeInTheDocument());
+		expect(within(log).queryByText("분기 이후의 메시지")).toBeNull();
+	});
+
+	it("branch panel lists branches from list_branches and switches story when selected", async () => {
+		const tree: Branch_Serialize = {
+			id: "story-bookstore",
+			forkSeq: null,
+			preview: "서점 본줄기",
+			children: [
+				{
+					id: "story-branch-alt",
+					forkSeq: "1",
+					preview: "우산 없이 빗속으로 뛰었다",
+					children: [],
+				},
+			],
+		};
+
+		const { controller } = setupSceneMock({
+			stories: [
+				{
+					id: "story-bookstore",
+					title: "비 오는 날의 서점",
+					persona: "persona-me",
+					people: ["char-yuna"],
+					preset: null,
+					profile: "profile-main",
+				},
+				{
+					id: "story-branch-alt",
+					title: "빗속의 갈래",
+					persona: "persona-me",
+					people: ["char-yuna"],
+					preset: null,
+					profile: "profile-main",
+				},
+			],
+			eventsByStory: {
+				"story-bookstore": [
+					{
+						story: "story-bookstore",
+						seq: "1",
+						at: "2026-12-13T09:00:00Z",
+						realAt: "2026-12-13T09:00:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "char-yuna",
+						place: null,
+						body: "처마 아래서 기다렸다.",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+				],
+				"story-branch-alt": [
+					{
+						story: "story-branch-alt",
+						seq: "1",
+						at: "2026-12-13T09:00:00Z",
+						realAt: "2026-12-13T09:00:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "char-yuna",
+						place: null,
+						body: "처마 아래서 기다렸다.",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+					{
+						story: "story-branch-alt",
+						seq: "2",
+						at: "2026-12-13T09:03:00Z",
+						realAt: "2026-12-13T09:03:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "char-yuna",
+						place: null,
+						body: "우산 없이 빗속으로 뛰었다.",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+				],
+			},
+			branchesByStory: {
+				"story-bookstore": tree,
+				"story-branch-alt": tree,
+			},
+		});
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		const log = await waitFor(() => screen.getByRole("article"));
+		await waitFor(() => expect(within(log).getByText("처마 아래서 기다렸다.")).toBeInTheDocument());
+
+		await fireEvent.click(screen.getByRole("button", { name: "분기 목록 열기/닫기" }));
+		await waitFor(() =>
+			expect(
+				controller.calls.some((c) => c.cmd === "list_branches" && c.args?.story === "story-bookstore"),
+			).toBe(true),
+		);
+
+		const panel = screen.getByRole("complementary", { name: "분기 목록" });
+		await waitFor(() => expect(within(panel).getByRole("button", { name: /빗속의 갈래/ })).toBeInTheDocument());
+		expect(within(panel).getByRole("button", { name: /비 오는 날의 서점/ })).toBeInTheDocument();
+
+		await fireEvent.click(within(panel).getByRole("button", { name: /빗속의 갈래/ }));
+
+		await waitFor(() => expect(store.activeStoryId).toBe("story-branch-alt"));
+		await waitFor(() => expect(within(log).getByText("우산 없이 빗속으로 뛰었다.")).toBeInTheDocument());
 	});
 });

@@ -2,8 +2,10 @@
 	import "$/lib/utils/i18n";
 	import { onMount, tick } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { FileSearch, PanelLeft, Plus, Send, Square, X } from "@lucide/svelte";
+	import { FileSearch, GitBranch, PanelLeft, Plus, Send, Square, X } from "@lucide/svelte";
 	import { Button, EmptyState, IconButton, Textarea, Toasts } from "$shared/ui";
+	import { toasts } from "$shared/stores/toast.svelte";
+	import BranchTree from "./BranchTree.svelte";
 	import MessageItem from "./MessageItem.svelte";
 	import NewStoryDialog from "./NewStoryDialog.svelte";
 	import RichText from "./RichText.svelte";
@@ -32,10 +34,12 @@
 	let previewOpen = $state(false);
 	let previewLoading = $state(false);
 	let previewData = $state<PromptPreview | null>(null);
+	let branchPanelOpen = $state(false);
 
 	const activeStory = $derived(store.activeStory);
 	const activeLive = $derived(store.activeLive);
 	const activeDraft = $derived(store.activeDraft);
+	const showBranchPanel = $derived(branchPanelOpen && Boolean(activeStory));
 
 	let scroller: HTMLDivElement | undefined = $state();
 	let stick = true;
@@ -58,6 +62,12 @@
 			scroller.scrollTop = scroller.scrollHeight;
 		}
 	}
+
+	$effect(() => {
+		const storyId = store.activeStoryId;
+		if (!branchPanelOpen || !storyId) return;
+		void store.loadBranches(storyId);
+	});
 
 	$effect(() => {
 		void store.activeStoryId;
@@ -119,6 +129,17 @@
 		}
 	}
 
+	async function handleFork(seq: number) {
+		try {
+			const created = await store.forkAt(seq);
+			if (created) {
+				toasts.show({ tone: "success", message: $_("scene.msgItem.branchCreatedToast") });
+			}
+		} catch {
+			// toast handled by IPC client
+		}
+	}
+
 	function draftStamp(status: DraftStatus): string {
 		switch (status) {
 			case "cancelled":
@@ -146,7 +167,7 @@
 	}
 </script>
 
-<div class="chat sc-chat" class:no-list={!showList}>
+<div class="chat sc-chat" class:no-list={!showList} class:no-panel={!showBranchPanel}>
 	{#if showList}
 		<StorySidebar
 			stories={store.stories}
@@ -181,6 +202,17 @@
 						{#snippet icon()}<FileSearch />{/snippet}
 						{$_("scene.previewPrompt.button")}
 					</Button>
+					<Button
+						size="sm"
+						variant={branchPanelOpen ? "soft" : "ghost"}
+						active={branchPanelOpen}
+						aria-pressed={branchPanelOpen}
+						aria-label={$_("scene.branchTree.toggleAria")}
+						onclick={() => (branchPanelOpen = !branchPanelOpen)}
+					>
+						{#snippet icon()}<GitBranch />{/snippet}
+						{$_("scene.branchTree.title")}
+					</Button>
 				</div>
 			{/if}
 		</header>
@@ -200,11 +232,21 @@
 					{#if !store.events.length && !activeLive && !activeDraft}
 						<p class="empty">{$_("scene.emptySceneHint")}</p>
 					{/if}
-					{#each store.events as event (`${event.story}:${event.seq}`)}
-						<MessageItem {event} />
+					{#each store.events as event, i (`${event.story}:${event.seq}`)}
+						<MessageItem
+							{event}
+							isLast={i === store.events.length - 1}
+							live={activeLive && activeLive.kind !== "send" && activeLive.targetSeq === event.seq ? activeLive : null}
+							busy={store.streaming}
+							choosing={store.choosing}
+							onchoose={(seq, index) => void store.chooseCandidate(seq, index)}
+							onregenerate={(seq) => void store.regenerate(seq)}
+							oncontinue={(seq) => void store.continueLast(seq)}
+							onfork={(seq) => void handleFork(seq)}
+						/>
 					{/each}
 
-					{#if activeLive}
+					{#if activeLive && activeLive.kind === "send"}
 						{@const liveInitial = (activeLive.actor.name.trim()[0] ?? "?").toUpperCase()}
 						<div class="block ai sc-msg sc-msg-ai sc-msg-live">
 							<div class="msg-main">
@@ -305,6 +347,25 @@
 			</form>
 		</div>
 	</section>
+
+	{#if showBranchPanel && activeStory}
+		<aside class="panel sc-side-panel" aria-label={$_("scene.branchTree.panelAria")}>
+			<header class="panel-head">
+				<span class="panel-heading">{$_("scene.branchTree.title")}</span>
+				<IconButton label={$_("scene.branchTree.closeAria")} size="sm" onclick={() => (branchPanelOpen = false)}>
+					<X />
+				</IconButton>
+			</header>
+			<BranchTree
+				tree={store.branchTree}
+				loading={store.branchesLoading}
+				activeStoryId={activeStory.id}
+				activeLastSeq={store.events.at(-1)?.seq ?? 0}
+				stories={store.stories}
+				onopen={(id) => void store.selectStory(id)}
+			/>
+		</aside>
+	{/if}
 </div>
 
 <NewStoryDialog
@@ -328,12 +389,42 @@
 <style>
 	.chat {
 		display: grid;
-		grid-template-columns: 280px minmax(0, 1fr);
+		grid-template-columns: 280px minmax(0, 1fr) var(--panel-width);
 		grid-template-rows: minmax(0, 1fr);
 		height: 100%;
 	}
 	.chat.no-list {
+		grid-template-columns: minmax(0, 1fr) var(--panel-width);
+	}
+	.chat.no-panel {
+		grid-template-columns: 280px minmax(0, 1fr);
+	}
+	.chat.no-list.no-panel {
 		grid-template-columns: minmax(0, 1fr);
+	}
+	.panel {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		min-height: 0;
+		border-left: 1px solid var(--border);
+		background: var(--bg);
+		color: var(--text);
+	}
+	.panel-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+		min-height: 44px;
+		padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+		border-bottom: 1px solid var(--border);
+		flex: none;
+	}
+	.panel-heading {
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--text-muted);
 	}
 	.reader {
 		display: flex;

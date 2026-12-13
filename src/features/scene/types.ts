@@ -25,14 +25,42 @@ export interface SceneEvent {
 	actor: ActorRef | null;
 	kind: SceneEventKind;
 	body: string;
+	candidateCount: number;
+	chosenIndex: number;
 }
 
-export interface LiveReply {
-	story: string;
-	requestId: string;
-	actor: ActorRef;
-	body: string;
+export interface BranchNode {
+	id: string;
+	forkSeq: number | null;
+	preview: string | null;
+	children: BranchNode[];
 }
+
+export type LiveReply =
+	| {
+			kind: "send";
+			story: string;
+			requestId: string;
+			actor: ActorRef;
+			body: string;
+	  }
+	| {
+			kind: "regenerate";
+			story: string;
+			requestId: string;
+			actor: ActorRef;
+			targetSeq: number;
+			body: string;
+	  }
+	| {
+			kind: "continue";
+			story: string;
+			requestId: string;
+			actor: ActorRef;
+			targetSeq: number;
+			base: string;
+			body: string;
+	  };
 
 export type DraftStatus = "cancelled" | "failed" | "denied" | "unknown";
 
@@ -99,6 +127,11 @@ export interface SceneBackend {
 	loadStoryOptions(): Promise<StoryOptions>;
 	loadEvents(storyId: string): Promise<SceneEvent[]>;
 	send(storyId: string, text: string, requestId: string, callbacks: SendCallbacks): Promise<void>;
+	regenerate(storyId: string, seq: number, requestId: string, callbacks: SendCallbacks): Promise<void>;
+	continueLast(storyId: string, seq: number, requestId: string, callbacks: SendCallbacks): Promise<void>;
+	chooseCandidate(storyId: string, seq: number, index: number): Promise<void>;
+	forkAt(storyId: string, seq: number): Promise<string>;
+	listBranches(storyId: string): Promise<BranchNode>;
 	cancel(requestId: string): Promise<boolean>;
 	previewPrompt(storyId: string): Promise<PromptPreview>;
 	dispose?(): void;

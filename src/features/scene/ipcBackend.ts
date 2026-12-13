@@ -1,7 +1,14 @@
-import { events, type Person, type SceneEvent_Serialize, type StoryInfo_Serialize } from "$/ipc/bindings";
+import {
+	events,
+	type Branch_Serialize,
+	type Person,
+	type SceneEvent_Serialize,
+	type StoryInfo_Serialize,
+} from "$/ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
 import type {
 	ActorRef,
+	BranchNode,
 	CreateStoryInput,
 	GenerationOutcome,
 	PromptPreview,
@@ -107,6 +114,15 @@ export function createIpcSceneBackend(): SceneBackend {
 
 	function mapEvent(event: SceneEvent_Serialize, storyInfo: StoryInfo_Serialize | undefined): SceneEvent {
 		const seqNum = Number(event.seq);
+		const candidateCount =
+			typeof event.candidateCount === "number" && Number.isFinite(event.candidateCount) && event.candidateCount >= 1
+				? Math.floor(event.candidateCount)
+				: 1;
+		const rawChosen =
+			typeof event.chosenIndex === "number" && Number.isFinite(event.chosenIndex)
+				? Math.floor(event.chosenIndex)
+				: 0;
+		const chosenIndex = Math.max(0, Math.min(rawChosen, candidateCount - 1));
 		return {
 			story: event.story,
 			seq: Number.isFinite(seqNum) ? seqNum : 0,
@@ -114,6 +130,18 @@ export function createIpcSceneBackend(): SceneBackend {
 			actor: resolveActor(event.actor),
 			kind: resolveKind(event, storyInfo),
 			body: event.body,
+			candidateCount,
+			chosenIndex,
+		};
+	}
+
+	function mapBranch(raw: Branch_Serialize): BranchNode {
+		const forkNum = raw.forkSeq !== null && raw.forkSeq !== undefined ? Number(raw.forkSeq) : null;
+		return {
+			id: raw.id,
+			forkSeq: forkNum !== null && Number.isFinite(forkNum) ? forkNum : null,
+			preview: raw.preview ?? null,
+			children: Array.isArray(raw.children) ? raw.children.map(mapBranch) : [],
 		};
 	}
 
@@ -207,6 +235,41 @@ export function createIpcSceneBackend(): SceneBackend {
 				activeRequests.delete(requestId);
 				throw err;
 			}
+		},
+
+		async regenerate(storyId: string, seq: number, requestId: string, callbacks: SendCallbacks): Promise<void> {
+			activeRequests.set(requestId, callbacks);
+			try {
+				await ensureListeners();
+				await call(commands.regenerate(storyId, String(seq), requestId));
+			} catch (err) {
+				activeRequests.delete(requestId);
+				throw err;
+			}
+		},
+
+		async continueLast(storyId: string, seq: number, requestId: string, callbacks: SendCallbacks): Promise<void> {
+			activeRequests.set(requestId, callbacks);
+			try {
+				await ensureListeners();
+				await call(commands.continueLast(storyId, String(seq), requestId));
+			} catch (err) {
+				activeRequests.delete(requestId);
+				throw err;
+			}
+		},
+
+		async chooseCandidate(storyId: string, seq: number, index: number): Promise<void> {
+			await call(commands.chooseCandidate(storyId, String(seq), index));
+		},
+
+		async forkAt(storyId: string, seq: number): Promise<string> {
+			return await call(commands.forkAt(storyId, String(seq)));
+		},
+
+		async listBranches(storyId: string): Promise<BranchNode> {
+			const raw = await call(commands.listBranches(storyId));
+			return mapBranch(raw);
 		},
 
 		async cancel(requestId: string): Promise<boolean> {

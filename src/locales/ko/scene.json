@@ -71,6 +71,36 @@
 			"daysAgo": "{n}일 전",
 			"monthsAgo": "{n}개월 전",
 			"yearsAgo": "{n}년 전"
+		},
+		"msgItem": {
+			"copyMenu": "복사",
+			"copiedToast": "복사함",
+			"copyFailedToast": "복사 못 함",
+			"branchHere": "여기서 분기",
+			"branchCreatedToast": "분기를 만듦",
+			"regenerateMenu": "다시 생성",
+			"continueMenu": "이어 쓰기",
+			"creatingStamp": "만드는 중…",
+			"actionsAria": "메시지 {no} 동작",
+			"moreAria": "더 보기",
+			"msgMenuAria": "메시지 {no} 메뉴",
+			"prevSwipeAria": "이전 응답",
+			"nextSwipeAria": "다음 응답"
+		},
+		"branchTree": {
+			"title": "분기",
+			"toggleAria": "분기 목록 열기/닫기",
+			"panelAria": "분기 목록",
+			"closeAria": "분기 목록 닫기",
+			"convCount": "대화 {count}개",
+			"hoverHint": "원 아이콘에 마우스를 올리거나 눌러 이야기로 바로 이동",
+			"emptyForkTitle": "새 메시지 없이 갈라지기만 한 이야기",
+			"msgHeading": "메시지 #{num}",
+			"forkHeading": "#{row} 분기 ({count}개 갈래)",
+			"currentBadge": "지금",
+			"jumpForkTitle": "갈라진 이야기로 가기",
+			"forkCount": "갈래 {count}개",
+			"emptyState": "아직 갈래 없음. 메시지 메뉴의 '여기서 분기'로 다른 전개를 따로 이어 갈 수 있음"
 		}
 	}
 }
