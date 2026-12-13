@@ -4,7 +4,11 @@ use rusqlite::{params, Connection, TransactionBehavior};
 
 use crate::{clock, ClockMode, Error, Result};
 
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_story.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_story.sql"),
+    include_str!("../migrations/0002_usage.sql"),
+    include_str!("../migrations/0003_tasks.sql"),
+];
 
 pub struct Store(pub(crate) Connection);
 
@@ -79,6 +83,22 @@ mod tests {
         assert_eq!(version, MIGRATIONS.len() as i64);
         drop(db);
         std::fs::remove_file(path).unwrap();
+        Ok(())
+    }
+
+    #[test]
+    fn upgrades_v1_without_losing_the_story() -> Result<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(MIGRATIONS[0])?;
+        conn.pragma_update(None, "user_version", 1)?;
+        let mut old = Store(conn);
+        old.add_person("a", "character", "A")?;
+        old.create_story("s", "Story", ClockMode::Real, NOW)?;
+        old.append("s", message("before", &["a"]))?;
+        let db = Store::initialize(old.0)?;
+        assert_eq!(db.line("s")?[0].body, "before");
+        assert_eq!(db.budget_limits()?, crate::BudgetLimits::default());
+        assert!(db.task("a")?.is_none());
         Ok(())
     }
 

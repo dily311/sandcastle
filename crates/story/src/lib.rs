@@ -2,6 +2,8 @@ pub mod clock;
 mod db;
 mod fork;
 mod read;
+mod task;
+mod usage;
 mod write;
 
 #[cfg(test)]
@@ -10,6 +12,8 @@ mod perf;
 pub use clock::ClockMode;
 pub use db::Store;
 pub use read::Event;
+pub use task::{Task, TaskState};
+pub use usage::{BudgetLimits, ModelPrice, Spent, Tokens, Usage};
 pub use write::NewEvent;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -22,6 +26,8 @@ pub enum Error {
     Timestamp(#[from] chrono::ParseError),
     #[error("unsupported database version {0}")]
     Version(i64),
+    #[error("invalid budget limit")]
+    InvalidBudgetLimit,
     #[error("no such event on this story")]
     MissingEvent,
     #[error("a real-time clock cannot be advanced manually")]

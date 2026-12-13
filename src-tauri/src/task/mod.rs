@@ -1,0 +1,220 @@
+use std::{
+    collections::HashMap,
+    ops::Deref,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use story::{Store, Task, TaskState, Tokens, Usage};
+use tokio::sync::watch;
+
+use crate::{
+    adapter::{AiProvider, Generation, ProviderCall},
+    models::ai_service::PromptMessage,
+    service::{
+        budget,
+        prices::{self, Price},
+    },
+};
+
+#[cfg(test)]
+mod tests;
+
+pub struct Request<'a> {
+    pub id: &'a str,
+    pub story: &'a str,
+    pub kind: &'a str,
+}
+
+type Completion = watch::Receiver<Option<Result<Task, String>>>;
+
+pub struct TaskHandle {
+    pub task: Task,
+    done: Option<Completion>,
+}
+
+impl TaskHandle {
+    pub async fn wait(self) -> anyhow::Result<Task> {
+        let Some(mut done) = self.done else { return Ok(self.task) };
+        let result = done.wait_for(Option::is_some).await?.clone().unwrap();
+        result.map_err(anyhow::Error::msg)
+    }
+}
+
+struct Running {
+    cancel: watch::Sender<bool>,
+    done: Completion,
+}
+
+#[derive(Clone)]
+pub struct TaskManager {
+    db: Arc<Mutex<Store>>,
+    active: Arc<Mutex<HashMap<String, Running>>>,
+}
+
+impl TaskManager {
+    pub fn new(db: Arc<Mutex<Store>>) -> story::Result<Self> {
+        db.lock().unwrap().recover_tasks()?;
+        Ok(Self { db, active: Arc::default() })
+    }
+
+    pub fn get(&self, id: &str) -> story::Result<Option<Task>> {
+        self.db.lock().unwrap().task(id)
+    }
+
+    pub fn cancel(&self, id: &str) -> bool {
+        self.active.lock().unwrap().get(id).is_some_and(|run| !run.cancel.send_replace(true))
+    }
+
+    pub fn start<P: AiProvider + ?Sized + 'static>(
+        &self,
+        request: Request<'_>,
+        provider: impl Deref<Target = P> + Send + Sync + 'static,
+        call: &ProviderCall<'_>,
+        prompt: &PromptMessage,
+        on_delta: impl FnMut(&str) + Send + 'static,
+    ) -> story::Result<TaskHandle> {
+        let Request { id, kind, story } = request;
+        let mut db = self.db.lock().unwrap();
+        if let Some(task) = db.task(id)? {
+            let done = self.active.lock().unwrap().get(id).map(|run| run.done.clone());
+            return Ok(TaskHandle { task, done });
+        }
+
+        let profile = call.profile;
+        let price = prices::lookup(&db, &profile.provider, &profile.model)?;
+        let mut usage = Usage::new(id, &profile.provider, &profile.model, kind);
+        estimate(&mut usage, price, prompt);
+        let limits = db.budget_limits()?;
+        if let budget::Decision::Deny(reason) = budget::check(limits, db.spent()?, usage.cost_usd) {
+            let task = db.deny_task(id, kind, story, &reason.to_string())?;
+            return Ok(TaskHandle { task, done: None });
+        }
+
+        let task = db.begin_task(story, &usage)?;
+        let (cancel, stop) = watch::channel(false);
+        let (finish, done) = watch::channel(None);
+        self.active.lock().unwrap().insert(id.into(), Running { cancel, done: done.clone() });
+        drop(db);
+
+        let manager = self.clone();
+        let (http, profile, credential, prompt) = (call.http.clone(), profile.clone(), call.credential.to_owned(), prompt.clone());
+        let worker = async move {
+            let call = ProviderCall {
+                http: &http,
+                profile: &profile,
+                credential: &credential,
+            };
+            let run = Run { usage, price, stop };
+            let outcome = manager.generate(run, &*provider, &call, &prompt, on_delta).await;
+            finish.send_replace(Some(outcome.map_err(|error| error.to_string())));
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(worker);
+        } else {
+            tauri::async_runtime::spawn(worker);
+        }
+        Ok(TaskHandle { task, done: Some(done) })
+    }
+
+    async fn generate<P: AiProvider + ?Sized>(
+        &self,
+        run: Run,
+        provider: &P,
+        call: &ProviderCall<'_>,
+        prompt: &PromptMessage,
+        mut on_delta: impl FnMut(&str) + Send,
+    ) -> story::Result<Task> {
+        let Run { mut usage, price, mut stop } = run;
+        let id = &usage.request_id;
+        let mut draft = String::new();
+        let mut checkpoint = None;
+        let cancelled = stop.clone();
+        let mut stream = |delta: &str| {
+            if *cancelled.borrow() {
+                return;
+            }
+            draft.push_str(delta);
+            if checkpoint.is_none_or(|last: Instant| last.elapsed() >= Duration::from_millis(250)) && self.db.lock().unwrap().save_draft(id, &draft).is_ok() {
+                checkpoint = Some(Instant::now());
+            }
+            on_delta(delta);
+        };
+        let mut dispatched = false;
+        let result = tokio::select! {
+            biased;
+            _ = stop.changed() => None,
+            result = async {
+                dispatched = true;
+                provider.generate(call, prompt, &mut stream).await
+            } => Some(result),
+        };
+        let mut db = self.db.lock().unwrap();
+        self.active.lock().unwrap().remove(id);
+        if !dispatched {
+            return db.cancel_unsent(id);
+        }
+        if let Some(Ok(generation)) = &result {
+            reconcile(&mut usage, price, generation);
+        }
+        let (state, error) = match result {
+            _ if *stop.borrow() => (TaskState::Cancelled, None),
+            Some(Ok(generation)) if completed(&generation) => {
+                draft = generation.content;
+                (TaskState::Completed, None)
+            }
+            Some(Ok(generation)) => {
+                if !generation.content.is_empty() {
+                    draft = generation.content;
+                }
+                (TaskState::Failed, Some("응답이 완료되지 않음".to_owned()))
+            }
+            Some(Err(error)) => (TaskState::Failed, Some(format!("{:?}", error.to_response().code))),
+            None => (TaskState::Cancelled, None),
+        };
+        db.finish_task(&usage, state, &draft, error.as_deref())
+    }
+}
+
+struct Run {
+    usage: Usage,
+    price: Option<Price>,
+    stop: watch::Receiver<bool>,
+}
+
+fn completed(generation: &Generation) -> bool {
+    !generation.content.trim().is_empty()
+        && generation
+            .finish_reason
+            .as_deref()
+            .is_some_and(|reason| ["stop", "end_turn", "stop_sequence"].iter().any(|r| reason.eq_ignore_ascii_case(r)))
+}
+
+fn estimate(usage: &mut Usage, price: Option<Price>, prompt: &PromptMessage) {
+    let input = prompt
+        .messages
+        .iter()
+        .map(|m| if m.token > 0 { m.token } else { m.content.len() as i64 })
+        .fold(0_i64, i64::saturating_add);
+    usage.tokens.input = input;
+    if let Some(output) = prompt.chat_options.max_tokens {
+        usage.tokens.output = i64::from(output);
+        if prompt.messages.iter().all(|m| m.images.is_empty() || m.token > 0) {
+            usage.cost_usd = price.map(|p| p.cost(input as u64, u64::from(output)));
+        }
+    }
+}
+
+fn reconcile(usage: &mut Usage, price: Option<Price>, generation: &Generation) {
+    let Some((_, output)) = generation.usage else { return };
+    let input = generation.prompt_tokens().unwrap();
+    let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+    usage.tokens = Tokens {
+        input: count(input),
+        output: count(output),
+        cache_read: count(generation.cached_tokens.unwrap_or_default()),
+        cache_write: count(generation.cache_write_tokens.unwrap_or_default()),
+    };
+    usage.estimated = false;
+    usage.cost_usd = price.map(|p| p.cost(input, output));
+}
