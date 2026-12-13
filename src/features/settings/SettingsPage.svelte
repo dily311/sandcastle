@@ -2,7 +2,7 @@
 	import "$/lib/utils/i18n";
 	import { onMount, type Component } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Activity, Blocks, BookOpen, ChevronLeft, KeyRound, ListChecks, Menu, MessagesSquare, Palette, ScrollText, Search, Settings2, Wallet } from "@lucide/svelte";
+	import { Activity, Blocks, BookOpen, ChevronLeft, KeyRound, SlidersHorizontal, ListChecks, Menu, MessagesSquare, Palette, ScrollText, Search, Settings2, Wallet } from "@lucide/svelte";
 	import { layout } from "$/app/layout.svelte";
 	import { nav, type SettingsTab } from "$/app/nav.svelte";
 	import { ConfirmHost, IconButton, Input, Toasts } from "$shared/ui";
@@ -17,6 +17,7 @@
 	import LogSection from "./LogSection.svelte";
 	import MemorySection from "./MemorySection.svelte";
 	import PluginsSection from "./PluginsSection.svelte";
+	import PresetSection from "./PresetSection.svelte";
 	import PromptsSection from "./PromptsSection.svelte";
 	import ThemeEditor from "./ThemeEditor.svelte";
 	import ThemeSection from "./ThemeSection.svelte";
@@ -93,6 +94,13 @@
 					icon: KeyRound,
 					keywords: $_("settings.tabKeywords.api"),
 					view: ApiSection,
+				},
+				{
+					id: "preset",
+					label: $_("settings.tabs.preset"),
+					icon: SlidersHorizontal,
+					keywords: $_("settings.tabKeywords.preset"),
+					view: PresetSection,
 				},
 				{
 					id: "budget",
