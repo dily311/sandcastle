@@ -31,6 +31,27 @@ pub struct Diary {
     pub day: String,
     pub text: String,
     pub source_key: String,
+    pub pinned: bool,
+    pub edited: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiaryBundle {
+    pub story: String,
+    pub person: String,
+    pub level: String,
+    pub period: String,
+    pub text: String,
+    pub source_key: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiaryBundleSource {
+    pub level: String,
+    pub period: String,
+    pub source_key: String,
+    pub prompt_text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -325,15 +346,67 @@ impl Store {
         let mut diaries = diaries;
         diaries.retain(|diary| diary.day < current_day);
         diaries.sort_by(|a, b| b.day.cmp(&a.day));
-        for diary in diaries {
+        let daily_days = diaries.iter().take(7).map(|diary| diary.day.clone()).collect::<std::collections::HashSet<_>>();
+        let mut bundles = Vec::new();
+        if let Some((person, rest)) = viewers.split_first() {
+            for source in self.diary_bundle_sources(story, person)? {
+                let Some(bundle) = self.diary_bundle(story, person, &source.level, &source.period, &source.source_key)? else {
+                    continue;
+                };
+                if rest.iter().all(|other| {
+                    self.diary_bundle_sources(story, other).ok().is_some_and(|sources| {
+                        sources.iter().any(|other_source| {
+                            other_source.level == source.level && other_source.period == source.period && other_source.source_key == source.source_key
+                        }) && self
+                            .diary_bundle(story, other, &source.level, &source.period, &source.source_key)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|other_bundle| other_bundle.text == bundle.text)
+                    })
+                }) {
+                    bundles.push((source, bundle.text));
+                }
+            }
+        }
+        let covered = bundles
+            .iter()
+            .flat_map(|(source, _)| bundle_days(&source.level, &source.period))
+            .collect::<std::collections::HashSet<_>>();
+        for diary in diaries.iter().filter(|diary| !daily_days.contains(&diary.day) && !covered.contains(&diary.day)) {
             sections.push((
                 format!("Diary ({}): {}", diary.day, diary.text),
                 UsedMemory {
                     id: diary.day.clone(),
-                    label: diary.day,
+                    label: diary.day.clone(),
                     reason: "diary".into(),
                 },
             ));
+        }
+        for (source, text) in bundles {
+            sections.push((
+                format!("{} bundle ({}): {}", source.level, source.period, text),
+                UsedMemory {
+                    id: source.period,
+                    label: source.level,
+                    reason: "diary bundle".into(),
+                },
+            ));
+        }
+        let mut latest = diaries.iter().filter(|diary| daily_days.contains(&diary.day)).collect::<Vec<_>>();
+        latest.sort_by(|a, b| b.day.cmp(&a.day));
+        let insert_at = sections.iter().position(|(_, item)| item.reason == "diary").unwrap_or(sections.len());
+        for (offset, diary) in latest.into_iter().enumerate() {
+            sections.insert(
+                insert_at + offset,
+                (
+                    format!("Diary ({}): {}", diary.day, diary.text),
+                    UsedMemory {
+                        id: diary.day.clone(),
+                        label: diary.day.clone(),
+                        reason: "diary".into(),
+                    },
+                ),
+            );
         }
         let mut kept = Vec::new();
         let mut used = 0usize;
@@ -390,6 +463,8 @@ impl Store {
                 day: day.into(),
                 text,
                 source_key: source_key.into(),
+                pinned: self.diary_pinned(story, person, day)?,
+                edited: true,
             }));
         }
         let cached = self
@@ -404,11 +479,15 @@ impl Store {
                         day: row.get(2)?,
                         text: row.get(3)?,
                         source_key: row.get(4)?,
+                        pinned: false,
+                        edited: false,
                     })
                 },
             )
             .optional()?;
-        if let Some(diary) = cached {
+        if let Some(mut diary) = cached {
+            diary.pinned = self.diary_pinned(story, person, day)?;
+            diary.edited = self.diary_edited(story, person, day)?;
             return Ok(Some(diary));
         }
         Ok(self
@@ -423,14 +502,42 @@ impl Store {
                         day: row.get(2)?,
                         text: row.get(3)?,
                         source_key: row.get(4)?,
+                        pinned: false,
+                        edited: false,
                     })
                 },
             )
             .optional()?
             .map(|mut diary| {
                 diary.story = story.to_owned();
+                diary.pinned = self.diary_pinned(story, person, day).unwrap_or(false);
+                diary.edited = self.diary_edited(story, person, day).unwrap_or(false);
                 diary
             }))
+    }
+
+    fn diary_pinned(&self, story: &str, person: &str, day: &str) -> Result<bool> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT pinned FROM diary_user_state WHERE story=? AND person=? AND story_day=?",
+                params![story, person, day],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+    }
+
+    fn diary_edited(&self, story: &str, person: &str, day: &str) -> Result<bool> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT override_text IS NOT NULL FROM diary_user_state WHERE story=? AND person=? AND story_day=?",
+                params![story, person, day],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
     }
 
     pub fn save_diary(&mut self, story: &str, person: &str, day: &str, source_key: &str, text: &str) -> Result<()> {
@@ -446,6 +553,127 @@ impl Store {
     pub fn pin_diary(&mut self, story: &str, person: &str, day: &str, pinned: bool) -> Result<()> {
         self.0.execute("INSERT INTO diary_user_state(story,person,story_day,pinned) VALUES(?,?,?,?) ON CONFLICT(story,person,story_day) DO UPDATE SET pinned=excluded.pinned", params![story,person,day,pinned])?;
         Ok(())
+    }
+
+    pub fn diary_bundle(&self, story: &str, person: &str, level: &str, period: &str, source_key: &str) -> Result<Option<DiaryBundle>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT story,person,level,period,text,source_key FROM diary_bundle_cache WHERE story=? AND person=? AND level=? AND period=? AND source_key=?",
+                params![story, person, level, period, source_key],
+                |row| {
+                    Ok(DiaryBundle {
+                        story: row.get(0)?,
+                        person: row.get(1)?,
+                        level: row.get(2)?,
+                        period: row.get(3)?,
+                        text: row.get(4)?,
+                        source_key: row.get(5)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub fn save_diary_bundle(&mut self, story: &str, person: &str, level: &str, period: &str, source_key: &str, text: &str) -> Result<()> {
+        self.0.execute("INSERT INTO diary_bundle_cache(story,person,level,period,source_key,text) VALUES(?,?,?,?,?,?) ON CONFLICT(story,person,level,period) DO UPDATE SET source_key=excluded.source_key,text=excluded.text", params![story,person,level,period,source_key,text])?;
+        Ok(())
+    }
+
+    pub fn diary_bundle_sources(&self, story: &str, person: &str) -> Result<Vec<DiaryBundleSource>> {
+        use chrono::{Datelike, Duration, NaiveDate, Weekday};
+        let Some(today) = self
+            .story_clock(story)?
+            .and_then(|at| at.get(..10).map(str::to_owned))
+            .and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok())
+        else {
+            return Ok(Vec::new());
+        };
+        let mut diaries = self.list_diaries(story, person)?;
+        diaries.sort_by(|a, b| a.day.cmp(&b.day));
+        if diaries.len() <= 7 {
+            return Ok(Vec::new());
+        }
+        let diary_days = diaries.iter().map(|diary| diary.day.clone()).collect::<std::collections::HashSet<_>>();
+        let required_days = self
+            .view(story, &[person])?
+            .into_iter()
+            .filter_map(|event| event.at.get(..10).map(str::to_owned))
+            .collect::<std::collections::HashSet<_>>();
+        let daily_start = diaries[diaries.len() - 7].day.clone();
+        let Some(daily_start) = NaiveDate::parse_from_str(&daily_start, "%Y-%m-%d").ok() else {
+            return Ok(Vec::new());
+        };
+        let mut weeks = std::collections::BTreeMap::<String, Vec<Diary>>::new();
+        for diary in diaries {
+            let Ok(date) = NaiveDate::parse_from_str(&diary.day, "%Y-%m-%d") else {
+                continue;
+            };
+            if date >= daily_start {
+                continue;
+            }
+            let week = date.iso_week();
+            let period = format!("{:04}-W{:02}", week.year(), week.week());
+            let end = date + Duration::days(i64::from(Weekday::Sun.num_days_from_monday()) - i64::from(date.weekday().num_days_from_monday()));
+            let start = date - Duration::days(i64::from(date.weekday().num_days_from_monday()));
+            let source_complete = required_days.iter().all(|day| {
+                NaiveDate::parse_from_str(day, "%Y-%m-%d")
+                    .ok()
+                    .is_none_or(|event_day| event_day < start || event_day > end || diary_days.contains(day))
+            });
+            if end < today && end < daily_start && source_complete {
+                weeks.entry(period).or_default().push(diary);
+            }
+        }
+        let week_keys = weeks.keys().cloned().collect::<Vec<_>>();
+        let old_weeks = if week_keys.len() > 4 {
+            week_keys[..week_keys.len() - 4].to_vec()
+        } else {
+            Vec::new()
+        };
+        let mut sources = Vec::new();
+        for (period, rows) in weeks {
+            if old_weeks.contains(&period) && week_month_complete(&period, today) {
+                continue;
+            }
+            sources.push(bundle_source("week", &period, rows));
+        }
+        let mut months = std::collections::BTreeMap::<String, Vec<Diary>>::new();
+        for period in old_weeks {
+            let Some(rows) = self.diaries_for_iso_week(story, person, &period)? else {
+                continue;
+            };
+            let Some(date) = NaiveDate::parse_from_str(&format!("{}-1", period), "%G-W%V-%u").ok() else {
+                continue;
+            };
+            let month = date.format("%Y-%m").to_string();
+            let month_end = NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d")
+                .ok()
+                .and_then(|d| d.checked_add_months(chrono::Months::new(1)))
+                .and_then(|d| d.pred_opt());
+            if month_end.is_some_and(|end| end < today) {
+                months.entry(month).or_default().extend(rows);
+            }
+        }
+        for (period, mut rows) in months {
+            rows.sort_by(|a, b| a.day.cmp(&b.day));
+            sources.push(bundle_source("month", &period, rows));
+        }
+        Ok(sources)
+    }
+
+    fn diaries_for_iso_week(&self, story: &str, person: &str, period: &str) -> Result<Option<Vec<Diary>>> {
+        use chrono::Datelike;
+        Ok(Some(
+            self.list_diaries(story, person)?
+                .into_iter()
+                .filter(|d| {
+                    chrono::NaiveDate::parse_from_str(&d.day, "%Y-%m-%d")
+                        .ok()
+                        .is_some_and(|date| format!("{:04}-W{:02}", date.iso_week().year(), date.iso_week().week()) == period)
+                })
+                .collect(),
+        ))
     }
 
     pub fn add_memory_pin(&mut self, story: &str, person: &str, kind: &str, id: &str, label: &str) -> Result<()> {
@@ -475,6 +703,15 @@ impl Store {
                     )
                     .optional()?
                     .unwrap_or_default(),
+                "diary bundle" => self
+                    .0
+                    .query_row(
+                        "SELECT text FROM diary_bundle_cache WHERE story=? AND level=? AND period=? LIMIT 1",
+                        params![story, item.label, item.id],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .unwrap_or_default(),
                 _ => self
                     .line(story)?
                     .into_iter()
@@ -493,9 +730,9 @@ impl Store {
     }
 
     pub fn list_diaries(&self, story: &str, person: &str) -> Result<Vec<Diary>> {
-        let mut stmt = self.0.prepare("WITH RECURSIVE lineage(id) AS (SELECT id FROM story WHERE id=? UNION ALL SELECT s.parent FROM story s JOIN lineage l ON s.id=l.id WHERE s.parent IS NOT NULL) SELECT DISTINCT d.story_day FROM diary_cache d JOIN lineage l ON l.id=d.story WHERE d.person=? ORDER BY d.story_day")?;
+        let mut stmt = self.0.prepare("WITH RECURSIVE lineage(id) AS (SELECT id FROM story WHERE id=? UNION ALL SELECT s.parent FROM story s JOIN lineage l ON s.id=l.id WHERE s.parent IS NOT NULL) SELECT story_day FROM (SELECT d.story_day FROM diary_cache d JOIN lineage l ON l.id=d.story WHERE d.person=? UNION SELECT u.story_day FROM diary_user_state u JOIN lineage l ON l.id=u.story WHERE u.person=?) ORDER BY story_day")?;
         let days = stmt
-            .query_map(params![story, person], |row| row.get::<_, String>(0))?
+            .query_map(params![story, person, person], |row| row.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut diaries = Vec::new();
         for day in days {
@@ -522,6 +759,60 @@ impl Store {
         }
         Ok(common)
     }
+}
+
+fn bundle_source(level: &str, period: &str, rows: Vec<Diary>) -> DiaryBundleSource {
+    let serialized = rows
+        .iter()
+        .map(|diary| (&diary.day, &diary.source_key, &diary.text, diary.edited))
+        .collect::<Vec<_>>();
+    let source_key = serde_json::to_string(&serialized).unwrap_or_default();
+    let prompt_text = rows
+        .iter()
+        .map(|diary| format!("[{}] {}", diary.day, diary.text))
+        .collect::<Vec<_>>()
+        .join("\n");
+    DiaryBundleSource {
+        level: level.into(),
+        period: period.into(),
+        source_key,
+        prompt_text,
+    }
+}
+
+fn bundle_days(level: &str, period: &str) -> Vec<String> {
+    use chrono::{Duration, NaiveDate};
+    let start = if level == "week" {
+        NaiveDate::parse_from_str(&format!("{}-1", period), "%G-W%V-%u").ok()
+    } else {
+        NaiveDate::parse_from_str(&format!("{period}-01"), "%Y-%m-%d").ok()
+    };
+    let Some(start) = start else { return Vec::new() };
+    let end = if level == "week" {
+        start + Duration::days(6)
+    } else {
+        start
+            .checked_add_months(chrono::Months::new(1))
+            .and_then(|date| date.pred_opt())
+            .unwrap_or(start)
+    };
+    let mut days = Vec::new();
+    let mut date = start;
+    while date <= end {
+        days.push(date.format("%Y-%m-%d").to_string());
+        date += Duration::days(1);
+    }
+    days
+}
+
+fn week_month_complete(period: &str, today: chrono::NaiveDate) -> bool {
+    use chrono::NaiveDate;
+    NaiveDate::parse_from_str(&format!("{period}-1"), "%G-W%V-%u")
+        .ok()
+        .and_then(|start| NaiveDate::parse_from_str(&format!("{}-01", start.format("%Y-%m")), "%Y-%m-%d").ok())
+        .and_then(|first| first.checked_add_months(chrono::Months::new(1)))
+        .and_then(|next| next.pred_opt())
+        .is_some_and(|end| end < today)
 }
 
 fn fts_query(query: &str) -> (Option<String>, Vec<String>) {
@@ -622,6 +913,9 @@ mod tests {
         db.save_diary("root", "a", "2026-12-01", &source, "generated")?;
         db.edit_diary("root", "a", "2026-12-01", "my version")?;
         db.pin_diary("root", "a", "2026-12-01", true)?;
+        let listed = db.list_diaries("root", "a")?;
+        assert!(listed[0].pinned);
+        assert!(listed[0].edited);
         db.append("root", crate::NewEvent::new("2026-12-02T12:00:00Z", "scene", "message", "new day", &["a"]))?;
         let changed = db.diary_source("root", "a", "2026-12-01")?.0;
         db.save_diary("root", "a", "2026-12-01", &changed, "regenerated")?;
@@ -629,6 +923,34 @@ mod tests {
         let block = db.memory_block("root", &["a"], "", 1000)?;
         assert!(block.text.starts_with("Pinned diary (2026-12-01): my version"));
         assert_eq!(block.used[0].reason, "pinned");
+        Ok(())
+    }
+
+    #[test]
+    fn diary_bundle_source_tracks_user_overrides() -> Result<()> {
+        let mut db = store()?;
+        for offset in 0..15 {
+            let day = (chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap() + chrono::Days::new(offset))
+                .format("%Y-%m-%d")
+                .to_string();
+            db.append("root", NewEvent::new(&format!("{day}T12:00:00Z"), "scene", "message", "source", &["a"]))?;
+            db.next_day("root", &format!("{day}T12:00:00Z"), &["a"])?;
+        }
+        for offset in 0..15 {
+            let day = (chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap() + chrono::Days::new(offset))
+                .format("%Y-%m-%d")
+                .to_string();
+            let (key, _) = db.diary_source("root", "a", &day)?;
+            db.save_diary("root", "a", &day, &key, &format!("generated {offset}"))?;
+        }
+        let before = db.diary_bundle_sources("root", "a")?.into_iter().find(|source| source.level == "week").unwrap();
+        assert!(before.prompt_text.contains("generated 0"));
+        db.edit_diary("root", "a", "2026-12-01", "user override")?;
+        let after = db.diary_bundle_sources("root", "a")?.into_iter().find(|source| source.level == "week").unwrap();
+        assert_ne!(before.source_key, after.source_key);
+        assert!(after.prompt_text.contains("user override"));
+        db.save_diary_bundle("root", "a", "week", &before.period, &before.source_key, "old bundle")?;
+        assert!(db.diary_bundle("root", "a", "week", &before.period, &after.source_key)?.is_none());
         Ok(())
     }
 

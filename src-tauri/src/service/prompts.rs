@@ -17,6 +17,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ),
     ("memory.relative_time", "days ago"),
     ("memory.diary", "Write a concise English diary entry from this person's point of view. Preserve uncertainty and beliefs from their own experience. Keep quoted dialogue in its original language and append [event seq: N] immediately after each quotation. Do not invent facts."),
+    ("memory.diary_bundle", "Write a concise English summary of these dated diary entries from this person's point of view. Preserve uncertainty and beliefs, and do not add facts."),
     ("memory.chapter", "Write a concise English summary of this closed chapter from this person's point of view. Preserve uncertainty and beliefs from their experience. Keep quoted dialogue in its original language and append [event seq: N] immediately after each quotation. Do not invent facts."),
 ];
 

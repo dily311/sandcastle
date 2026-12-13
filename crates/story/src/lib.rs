@@ -16,7 +16,7 @@ mod perf;
 pub use clock::ClockMode;
 pub use db::Store;
 pub use library::{LibraryItem, Person};
-pub use memory::{Chapter, Diary, MemoryBlock, MemoryRow, OpenItem, RecallHit, UsedMemory};
+pub use memory::{Chapter, Diary, DiaryBundle, DiaryBundleSource, MemoryBlock, MemoryRow, OpenItem, RecallHit, UsedMemory};
 pub use read::{Bookmark, Event};
 pub use scene::{Branch, StoryInfo};
 pub use settings::{PluginSetting, ProviderProfile};

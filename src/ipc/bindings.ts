@@ -18,6 +18,8 @@ export const commands = {
 	removeBookmark: (story: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_bookmark", { story, seq }, options),
 	listBookmarks: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<Bookmark_Serialize[]>("list_bookmarks", { story }, options),
 	listDiaries: (story: string, person: string, options?: InvokeOptions) => __TAURI_INVOKE<Diary[]>("list_diaries", { story, person }, options),
+	memoryBackfillEstimate: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<MemoryBackfillRow_Serialize[]>("memory_backfill_estimate", { story }, options),
+	memoryBackfill: (story: string, selection: string[], requestIdPrefix: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("memory_backfill", { story, selection, requestIdPrefix }, options),
 	editDiary: (story: string, person: string, day: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("edit_diary", { story, person, day, text }, options),
 	pinDiary: (story: string, person: string, day: string, pinned: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("pin_diary", { story, person, day, pinned }, options),
 	pinMemoryLine: (story: string, person: string, seq: string, label: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("pin_memory_line", { story, person, seq, label }, options),
@@ -28,6 +30,7 @@ export const commands = {
 	chapters: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<Chapter[]>("chapters", { story }, options),
 	splitChapter: (story: string, seq: string, title: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("split_chapter", { story, seq, title }, options),
 	renameChapter: (story: string, seq: string, title: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("rename_chapter", { story, seq, title }, options),
+	getMemoryProfile: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("get_memory_profile", undefined, options),
 	setMemoryProfile: (profile: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_memory_profile", { profile }, options),
 	listPrompts: (options?: InvokeOptions) => __TAURI_INVOKE<PromptInfo[]>("list_prompts", undefined, options),
 	setPromptOverride: (key: string, value: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_prompt_override", { key, value }, options),
@@ -137,6 +140,8 @@ export type Diary = {
 	day: string,
 	text: string,
 	sourceKey: string,
+	pinned: boolean,
+	edited: boolean,
 };
 
 export type ErrorCategory = "VALIDATION" | "AI_PROVIDER" | "INTERNAL";
@@ -175,6 +180,24 @@ export type LibraryItem = {
 	data: unknown,
 	raw: unknown,
 	createdAt: string,
+};
+
+export type MemoryBackfillRow = MemoryBackfillRow_Serialize | MemoryBackfillRow_Deserialize;
+
+export type MemoryBackfillRow_Deserialize = {
+	id: string,
+	kind: string,
+	person: string,
+	period: string,
+	estimatedCostUsd?: number | null,
+};
+
+export type MemoryBackfillRow_Serialize = {
+	id: string,
+	kind: string,
+	person: string,
+	period: string,
+	estimatedCostUsd: number | null,
 };
 
 export type MemoryRow = {

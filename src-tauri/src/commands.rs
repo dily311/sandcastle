@@ -53,6 +53,23 @@ pub struct GenerateDelta {
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
+pub struct MemoryBackfillRow {
+    pub id: String,
+    pub kind: String,
+    pub person: String,
+    pub period: String,
+    pub estimated_cost_usd: Option<f64>,
+}
+
+#[derive(Clone)]
+struct MemoryBackfillCandidate {
+    row: MemoryBackfillRow,
+    source_key: String,
+    prompt_text: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub struct SceneEvent {
     pub story: String,
     pub seq: String,
@@ -240,6 +257,238 @@ pub fn list_diaries(state: State<'_, AppState>, story: String, person: String) -
 
 #[tauri::command]
 #[specta::specta]
+pub fn memory_backfill_estimate(state: State<'_, AppState>, story: String) -> Result<Vec<MemoryBackfillRow>> {
+    let db = state.db.lock().map_err(internal)?;
+    let profile = memory_profile(&db).map_err(internal)?;
+    let candidates = memory_backfill_candidates(&db, &story).map_err(internal)?;
+    Ok(candidates
+        .into_iter()
+        .map(|candidate| {
+            let estimated_cost_usd = profile.as_ref().and_then(|profile| {
+                crate::service::prices::lookup(&db, &profile.provider, &profile.model)
+                    .ok()
+                    .flatten()
+                    .map(|price| price.cost((candidate.prompt_text.chars().count() + 100) as u64, 1024))
+            });
+            MemoryBackfillRow {
+                estimated_cost_usd,
+                ..candidate.row
+            }
+        })
+        .collect())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn memory_backfill(state: State<'_, AppState>, story: String, selection: Vec<String>, request_id_prefix: String) -> Result<Vec<String>> {
+    if request_id_prefix.trim().is_empty() {
+        return Err(AppError::validation("Request ID prefix cannot be empty", None).to_response());
+    }
+    let (candidates, profile, prompts, db, tasks) = {
+        let db = state.db.clone();
+        let store = db.lock().map_err(internal)?;
+        let candidates = memory_backfill_candidates(&store, &story)
+            .map_err(internal)?
+            .into_iter()
+            .filter(|candidate| selection.contains(&candidate.row.id))
+            .collect::<Vec<_>>();
+        let profile = memory_profile(&store)
+            .map_err(internal)?
+            .ok_or_else(|| AppError::validation("No memory provider profile selected", None).to_response())?;
+        let prompts = PromptRegistry::from_store(&store).map_err(internal)?;
+        drop(store);
+        (candidates, profile, prompts, db, state.tasks.clone())
+    };
+    let api_profile = api_profile(&profile)?;
+    let provider = crate::adapter::provider_for(&api_profile.format_type).map_err(internal)?;
+    let instruction_keys = [
+        ("diary", "memory.diary"),
+        ("bundle", "memory.diary_bundle"),
+        ("chapter_summary", "memory.chapter"),
+    ];
+    let http = reqwest::Client::new();
+    let credential = SecretStore::get(&api_key_name(&profile.id)).unwrap_or_default();
+    let call = crate::adapter::ProviderCall {
+        http: &http,
+        profile: &api_profile,
+        credential: &credential,
+    };
+    let mut completed = Vec::new();
+    for (index, candidate) in candidates.into_iter().enumerate() {
+        let prompt_key = instruction_keys
+            .iter()
+            .find(|(kind, _)| *kind == candidate.row.kind)
+            .map(|(_, key)| *key)
+            .unwrap_or("memory.diary");
+        let Some(instruction) = prompts.get(prompt_key) else { continue };
+        let prompt = crate::models::ai_service::PromptMessage {
+            chat_options: Default::default(),
+            messages: vec![
+                crate::models::ai_service::PromptMessageItem {
+                    role: crate::models::ai_service::PromptRole::System,
+                    content: instruction.into(),
+                    token: 0,
+                    images: vec![],
+                },
+                crate::models::ai_service::PromptMessageItem {
+                    role: crate::models::ai_service::PromptRole::User,
+                    content: format!(
+                        "Person: {}\nPeriod: {}\n\n{}",
+                        candidate.row.person, candidate.row.period, candidate.prompt_text
+                    ),
+                    token: 0,
+                    images: vec![],
+                },
+            ],
+        };
+        let request_id = format!("{request_id_prefix}:{}:{index}", candidate.row.id.replace('|', ":"));
+        let Ok(handle) = tasks.start(
+            crate::task::Request {
+                id: &request_id,
+                story: &story,
+                kind: prompt_key,
+            },
+            provider,
+            &call,
+            &prompt,
+            |_| {},
+        ) else {
+            continue;
+        };
+        if let Ok(task) = handle.wait().await {
+            if task.state == TaskState::Completed {
+                let saved = {
+                    let mut store = db.lock().map_err(internal)?;
+                    match candidate.row.kind.as_str() {
+                        "diary" => store.save_diary(&story, &candidate.row.person, &candidate.row.period, &candidate.source_key, &task.draft),
+                        "bundle" => {
+                            let (level, period) = candidate.row.period.split_once(':').unwrap_or(("week", candidate.row.period.as_str()));
+                            store.save_diary_bundle(&story, &candidate.row.person, level, period, &candidate.source_key, &task.draft)
+                        }
+                        "chapter_summary" => store.save_chapter_summary(
+                            &story,
+                            &candidate.row.person,
+                            candidate.row.period.parse().unwrap_or_default(),
+                            &candidate.source_key,
+                            &task.draft,
+                        ),
+                        _ => continue,
+                    }
+                };
+                if saved.is_ok() {
+                    completed.push(request_id);
+                }
+            }
+        }
+    }
+    Ok(completed)
+}
+
+fn memory_profile(db: &Store) -> story::Result<Option<ProviderProfile>> {
+    let profiles = db.list_profiles()?;
+    let selected = db.plugin_setting("memory", "profile")?;
+    Ok(selected
+        .as_deref()
+        .and_then(|id| profiles.iter().find(|profile| profile.id == id))
+        .or_else(|| profiles.iter().find(|profile| profile.is_default))
+        .cloned())
+}
+
+fn memory_backfill_candidates(db: &Store, story: &str) -> story::Result<Vec<MemoryBackfillCandidate>> {
+    let current_day = db.story_clock(story)?.and_then(|at| at.get(..10).map(str::to_owned)).unwrap_or_default();
+    let mut candidates = Vec::new();
+    for person in db.list_people()? {
+        let events = db.view(story, &[&person.id])?;
+        let mut days = std::collections::BTreeSet::new();
+        for event in events.iter().filter(|event| event.kind == "message") {
+            if let Some(day) = event.at.get(..10) {
+                if day < current_day.as_str() {
+                    days.insert(day.to_owned());
+                }
+            }
+        }
+        for day in days {
+            let (source_key, events) = db.diary_source(story, &person.id, &day)?;
+            if db.cached_diary(story, &person.id, &day, &source_key)?.is_some() || events.is_empty() {
+                continue;
+            }
+            let prompt_text = events
+                .iter()
+                .map(|event| format!("[event seq: {}] {}", event.seq, event.body))
+                .collect::<Vec<_>>()
+                .join("\n");
+            candidates.push(MemoryBackfillCandidate {
+                row: MemoryBackfillRow {
+                    id: format!("diary|{}|{day}", person.id),
+                    kind: "diary".into(),
+                    person: person.id.clone(),
+                    period: day,
+                    estimated_cost_usd: None,
+                },
+                source_key,
+                prompt_text,
+            });
+        }
+        let boundaries = db.chapters(story, &[&person.id])?;
+        for pair in boundaries.windows(2) {
+            let Ok(start) = pair[0].seq.parse::<i64>() else { continue };
+            let Ok(end) = pair[1].seq.parse::<i64>() else { continue };
+            let chapter_events = events
+                .iter()
+                .filter(|event| event.kind == "message" && event.seq >= start && event.seq < end)
+                .collect::<Vec<_>>();
+            if chapter_events.is_empty() {
+                continue;
+            }
+            let source_key = serde_json::to_string(
+                &chapter_events
+                    .iter()
+                    .map(|event| (event.story.as_str(), event.seq, &event.body))
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap_or_default();
+            if db.chapter_summary(story, &person.id, start, &source_key)?.is_some() {
+                continue;
+            }
+            let prompt_text = chapter_events
+                .iter()
+                .map(|event| format!("[event seq: {}] {}", event.seq, event.body))
+                .collect::<Vec<_>>()
+                .join("\n");
+            candidates.push(MemoryBackfillCandidate {
+                row: MemoryBackfillRow {
+                    id: format!("chapter_summary|{}|{start}", person.id),
+                    kind: "chapter_summary".into(),
+                    person: person.id.clone(),
+                    period: start.to_string(),
+                    estimated_cost_usd: None,
+                },
+                source_key,
+                prompt_text,
+            });
+        }
+        for source in db.diary_bundle_sources(story, &person.id)? {
+            if db.diary_bundle(story, &person.id, &source.level, &source.period, &source.source_key)?.is_some() {
+                continue;
+            }
+            candidates.push(MemoryBackfillCandidate {
+                row: MemoryBackfillRow {
+                    id: format!("bundle|{}|{}:{}", person.id, source.level, source.period),
+                    kind: "bundle".into(),
+                    person: person.id.clone(),
+                    period: format!("{}:{}", source.level, source.period),
+                    estimated_cost_usd: None,
+                },
+                source_key: source.source_key,
+                prompt_text: source.prompt_text,
+            });
+        }
+    }
+    Ok(candidates)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn edit_diary(state: State<'_, AppState>, story: String, person: String, day: String, text: String) -> Result<()> {
     state.db.lock().map_err(internal)?.edit_diary(&story, &person, &day, &text).map_err(internal)
 }
@@ -401,6 +650,12 @@ pub fn rename_chapter(state: State<'_, AppState>, story: String, seq: String, ti
 
 #[tauri::command]
 #[specta::specta]
+pub fn get_memory_profile(state: State<'_, AppState>) -> Result<Option<String>> {
+    state.db.lock().map_err(internal)?.plugin_setting("memory", "profile").map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn set_memory_profile(state: State<'_, AppState>, profile: String) -> Result<()> {
     let mut db = state.db.lock().map_err(internal)?;
     if db.profile(&profile).map_err(internal)?.is_none() {
@@ -518,13 +773,9 @@ pub async fn write_diary_now(state: State<'_, AppState>, story: String, person: 
     }
     let mut db = state.db.lock().map_err(internal)?;
     db.save_diary(&story, &person, &day, &source_key, &task.draft).map_err(internal)?;
-    Ok(story::Diary {
-        story,
-        person,
-        day,
-        text: task.draft,
-        source_key,
-    })
+    db.cached_diary(&story, &person, &day, &source_key)
+        .map_err(internal)?
+        .ok_or_else(|| AppError::internal("Saved diary is unavailable").to_response())
 }
 
 async fn auto_write_diaries_after_day_change(
@@ -655,6 +906,115 @@ async fn auto_write_diaries_with_provider(
             if task.state == TaskState::Completed {
                 if let Ok(mut store) = db.lock() {
                     let _ = store.save_diary(&story_id, &person, &day, &source_key, &task.draft);
+                }
+            }
+        }
+    }
+    auto_write_bundles_with_provider(db, tasks, story_id, provider_override).await;
+}
+
+async fn auto_write_bundles_with_provider(
+    db: Arc<Mutex<Store>>,
+    tasks: TaskManager,
+    story_id: String,
+    provider_override: Option<&'static dyn crate::adapter::AiProvider>,
+) {
+    let candidates = {
+        let Ok(store) = db.lock() else { return };
+        if !store.plugin_enabled("memory").unwrap_or(false) {
+            return;
+        }
+        let Ok(people) = store.list_people() else { return };
+        let mut candidates = Vec::new();
+        for person in people {
+            for source in store.diary_bundle_sources(&story_id, &person.id).unwrap_or_default() {
+                if store
+                    .diary_bundle(&story_id, &person.id, &source.level, &source.period, &source.source_key)
+                    .ok()
+                    .flatten()
+                    .is_none()
+                {
+                    candidates.push((person.id.clone(), source));
+                }
+            }
+        }
+        candidates
+    };
+    for (person, source) in candidates {
+        let profile = {
+            let Ok(store) = db.lock() else { return };
+            let Ok(profiles) = store.list_profiles() else { continue };
+            let selected = store.plugin_setting("memory", "profile").ok().flatten();
+            selected
+                .as_deref()
+                .and_then(|id| profiles.iter().find(|p| p.id == id))
+                .or_else(|| profiles.iter().find(|p| p.is_default))
+                .cloned()
+        };
+        let Some(profile) = profile else { continue };
+        let Ok(api_profile) = api_profile(&profile) else { continue };
+        let provider = if let Some(provider) = provider_override {
+            provider
+        } else {
+            let Ok(provider) = crate::adapter::provider_for(&api_profile.format_type) else {
+                continue;
+            };
+            provider
+        };
+        let instruction = {
+            let Ok(store) = db.lock() else { return };
+            PromptRegistry::from_store(&store)
+                .ok()
+                .and_then(|registry| registry.get("memory.diary_bundle").map(str::to_owned))
+        };
+        let Some(instruction) = instruction else { continue };
+        let prompt = crate::models::ai_service::PromptMessage {
+            chat_options: Default::default(),
+            messages: vec![
+                crate::models::ai_service::PromptMessageItem {
+                    role: crate::models::ai_service::PromptRole::System,
+                    content: instruction,
+                    token: 0,
+                    images: vec![],
+                },
+                crate::models::ai_service::PromptMessageItem {
+                    role: crate::models::ai_service::PromptRole::User,
+                    content: format!("Person: {person}\nPeriod: {} {}\n\n{}", source.level, source.period, source.prompt_text),
+                    token: 0,
+                    images: vec![],
+                },
+            ],
+        };
+        let request_id = format!(
+            "diary-bundle:{story_id}:{person}:{}:{}:{}",
+            source.level,
+            source.period,
+            source.source_key.chars().take(16).collect::<String>()
+        );
+        let http = reqwest::Client::new();
+        let credential = SecretStore::get(&api_key_name(&profile.id)).unwrap_or_default();
+        let call = crate::adapter::ProviderCall {
+            http: &http,
+            profile: &api_profile,
+            credential: &credential,
+        };
+        let Ok(handle) = tasks.start(
+            crate::task::Request {
+                id: &request_id,
+                story: &story_id,
+                kind: "memory.diary_bundle",
+            },
+            provider,
+            &call,
+            &prompt,
+            |_| {},
+        ) else {
+            continue;
+        };
+        if let Ok(task) = handle.wait().await {
+            if task.state == TaskState::Completed {
+                if let Ok(mut store) = db.lock() {
+                    let _ = store.save_diary_bundle(&story_id, &person, &source.level, &source.period, &source.source_key, &task.draft);
                 }
             }
         }
@@ -879,6 +1239,143 @@ mod memory_trigger_tests {
         )
         .await;
         assert_eq!(provider.call_count(), 2);
+    }
+
+    fn fifteen_cached_diaries() -> Arc<Mutex<Store>> {
+        let mut base = Store::in_memory().unwrap();
+        base.add_person("yuna", "character", "Yuna").unwrap();
+        base.create_story("s", "Story", ClockMode::Manual, "2026-12-01T12:00:00Z").unwrap();
+        base.set_plugin_enabled("memory", true).unwrap();
+        base.save_profile(&ProviderProfile {
+            id: "p".into(),
+            name: "Test".into(),
+            provider: "openai".into(),
+            base_url: Some("http://scripted.invalid".into()),
+            model: "fake-model".into(),
+            is_default: true,
+            meta: json!({}),
+        })
+        .unwrap();
+        let db = Arc::new(Mutex::new(base));
+        let mut store = db.lock().unwrap();
+        for offset in 0..15 {
+            let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap() + chrono::Days::new(offset);
+            let day = day.format("%Y-%m-%d").to_string();
+            store
+                .append(
+                    "s",
+                    NewEvent::new(&format!("{day}T12:00:00Z"), "scene", "message", &format!("day {offset}"), &["yuna"]),
+                )
+                .unwrap();
+            store.next_day("s", &format!("{day}T12:00:00Z"), &["yuna"]).unwrap();
+        }
+        for offset in 0..15 {
+            let day = (chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap() + chrono::Days::new(offset))
+                .format("%Y-%m-%d")
+                .to_string();
+            let (key, _) = store.diary_source("s", "yuna", &day).unwrap();
+            store.save_diary("s", "yuna", &day, &key, &format!("diary {offset}")).unwrap();
+        }
+        drop(store);
+        db
+    }
+
+    #[tokio::test]
+    async fn complete_week_bundle_is_written_once_then_reused() {
+        let db = fifteen_cached_diaries();
+        let sources = db.lock().unwrap().diary_bundle_sources("s", "yuna").unwrap();
+        assert_eq!(sources.len(), 1, "{sources:?}");
+        let provider = scripted([ScriptedReply::text("first complete week")]);
+        let tasks = manager(&db);
+        auto_write_diaries_after_day_change(
+            db.clone(),
+            tasks.clone(),
+            "s".into(),
+            "2026-12-15T12:00:00Z".into(),
+            "2026-12-16T12:00:00Z".into(),
+            Some(provider),
+        )
+        .await;
+        assert_eq!(
+            provider.call_count(),
+            1,
+            "Dec 1–6 (2026-W49) is the only complete ISO week older than the latest seven diaries (Dec 9–15); Dec 7–8 remain daily because their ISO week overlaps that window."
+        );
+        auto_write_diaries_after_day_change(
+            db.clone(),
+            tasks,
+            "s".into(),
+            "2026-12-15T12:00:00Z".into(),
+            "2026-12-16T12:00:00Z".into(),
+            Some(provider),
+        )
+        .await;
+        assert_eq!(provider.call_count(), 1);
+        let block = db.lock().unwrap().memory_block("s", &["yuna"], "", 5000).unwrap();
+        assert!(block.text.contains("week bundle (2026-W49): first complete week"));
+        let used_rows = db.lock().unwrap().memory_rows("s", &block.used).unwrap();
+        assert!(used_rows.iter().any(|row| row.reason == "diary bundle" && row.text == "first complete week"));
+        for day in 9..=15 {
+            assert!(block.text.contains(&format!("Diary (2026-12-{day:02})")));
+        }
+        for day in 1..=6 {
+            assert!(!block.text.contains(&format!("Diary (2026-12-{day:02})")));
+        }
+        assert!(block.text.contains("Diary (2026-12-07)"));
+    }
+
+    #[tokio::test]
+    async fn bundle_trigger_respects_plugin_and_budget() {
+        let db = fifteen_cached_diaries();
+        db.lock().unwrap().set_plugin_enabled("memory", false).unwrap();
+        let provider = scripted([ScriptedReply::text("unused")]);
+        auto_write_diaries_after_day_change(
+            db.clone(),
+            manager(&db),
+            "s".into(),
+            "2026-12-15T12:00:00Z".into(),
+            "2026-12-16T12:00:00Z".into(),
+            Some(provider),
+        )
+        .await;
+        assert_eq!(provider.call_count(), 0);
+
+        db.lock().unwrap().set_plugin_enabled("memory", true).unwrap();
+        db.lock()
+            .unwrap()
+            .set_budget_limits(BudgetLimits {
+                daily_usd: Some(0.0),
+                monthly_usd: None,
+            })
+            .unwrap();
+        auto_write_diaries_after_day_change(
+            db.clone(),
+            manager(&db),
+            "s".into(),
+            "2026-12-15T12:00:00Z".into(),
+            "2026-12-16T12:00:00Z".into(),
+            Some(provider),
+        )
+        .await;
+        assert_eq!(provider.call_count(), 0);
+        let store = db.lock().unwrap();
+        let source = store.diary_bundle_sources("s", "yuna").unwrap().into_iter().next().unwrap();
+        let id = format!(
+            "diary-bundle:s:yuna:{}:{}:{}",
+            source.level,
+            source.period,
+            source.source_key.chars().take(16).collect::<String>()
+        );
+        assert_eq!(store.task(&id).unwrap().unwrap().state, TaskState::Denied);
+    }
+
+    #[tokio::test]
+    async fn enabling_memory_plugin_does_not_backfill() {
+        let db = setup();
+        db.lock().unwrap().set_plugin_enabled("memory", false).unwrap();
+        let provider = scripted([ScriptedReply::text("unused")]);
+        db.lock().unwrap().set_plugin_enabled("memory", true).unwrap();
+        assert_eq!(provider.call_count(), 0);
     }
 
     #[tokio::test]
@@ -1558,6 +2055,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             remove_bookmark,
             list_bookmarks,
             list_diaries,
+            memory_backfill_estimate,
+            memory_backfill,
             edit_diary,
             pin_diary,
             pin_memory_line,
@@ -1568,6 +2067,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             chapters,
             split_chapter,
             rename_chapter,
+            get_memory_profile,
             set_memory_profile,
             list_prompts,
             set_prompt_override,
