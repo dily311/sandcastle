@@ -9,6 +9,7 @@ mod memory;
 mod read;
 mod scene;
 mod settings;
+mod story_settings;
 mod task;
 mod usage;
 mod write;
@@ -25,6 +26,7 @@ pub use memory::{Chapter, Diary, DiaryBundle, DiaryBundleSource, MemoryBlock, Me
 pub use read::{Bookmark, Event};
 pub use scene::{Branch, StoryInfo};
 pub use settings::{PluginSetting, ProviderProfile};
+pub use story_settings::{SceneDefaults, StorySettings, StorySettingsPatch};
 pub use task::{Task, TaskState};
 pub use usage::{BudgetLimits, ModelPrice, Spent, Tokens, Usage};
 pub use write::NewEvent;
@@ -49,6 +51,8 @@ pub enum Error {
     InvalidPresence,
     #[error("unknown or deleted story")]
     MissingStory,
+    #[error("unknown or invalid {0}")]
+    InvalidSetting(&'static str),
     #[error("story title cannot be empty")]
     EmptyTitle,
     #[error("no such event on this story")]

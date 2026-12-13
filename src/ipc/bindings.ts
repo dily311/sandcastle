@@ -46,6 +46,12 @@ export const commands = {
 	resetPromptOverride: (key: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("reset_prompt_override", { key }, options),
 	writeDiaryNow: (story: string, person: string, day: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<Diary>("write_diary_now", { story, person, day, requestId }, options),
 	send: (story: string, text: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<TaskStarted>("send", { story, text, requestId }, options),
+	getStorySettings: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<StorySettings_Serialize>("get_story_settings", { story }, options),
+	updateStorySettings: (story: string, patch: StorySettingsPatch_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StorySettings_Serialize>("update_story_settings", { story, patch }, options),
+	contextUsage: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<ContextUsage_Serialize>("context_usage", { story }, options),
+	listRegexScripts: (scope?: RegexScope | null, options?: InvokeOptions) => __TAURI_INVOKE<RegexScript_Serialize[]>("list_regex_scripts", { scope }, options),
+	upsertRegexScript: (script: RegexScriptInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<RegexScript_Serialize>("upsert_regex_script", { script }, options),
+	deleteRegexScript: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_regex_script", { id }, options),
 	previewPrompt: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("preview_prompt", { story }, options),
 	cancel: (requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("cancel", { requestId }, options),
 	saveProfile: (profile: ProviderProfile_Deserialize, apiKey: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_profile", { profile, apiKey }, options),
@@ -292,6 +298,26 @@ export type BudgetLimits_Deserialize = {
 export type BudgetLimits_Serialize = {
 	dailyUsd: number | null,
 	monthlyUsd: number | null,
+};
+
+export type CacheTurn = CacheTurn_Serialize | CacheTurn_Deserialize;
+
+export type CacheTurn_Deserialize = {
+	messageId: string,
+	at?: number | null,
+	model?: string | null,
+	inputTokens?: number | null,
+	cachedTokens?: number | null,
+	cacheWriteTokens?: number | null,
+};
+
+export type CacheTurn_Serialize = {
+	messageId: string,
+	at: number | null,
+	model: string | null,
+	inputTokens: number | null,
+	cachedTokens: number | null,
+	cacheWriteTokens: number | null,
 };
 
 export type CastCandidate = {
@@ -546,6 +572,92 @@ export type Character_Serialize = {
 	updatedAt: number | null,
 };
 
+export type ContextCacheDiag = ContextCacheDiag_Serialize | ContextCacheDiag_Deserialize;
+
+export type ContextCacheDiag_Deserialize = {
+	stablePrefixTokens: number,
+	historyTruncated: boolean,
+	midChatInjection: boolean,
+	hasVolatileTimeMacro: boolean,
+	hasDynamicWiBeforeChat: boolean,
+	hasVarsInSystem: boolean,
+	lastCachedTokens?: number | null,
+	lastModel?: string | null,
+	lastResponseAt?: number | null,
+	prefixChanged: boolean,
+	prefixChangedParts: string[],
+	lastMissChangedParts: string[],
+	lastMissGapMs?: number | null,
+	hadEarlierHit: boolean,
+	memoryStaticChanged: boolean,
+	memoryCacheBreakReason?: string | null,
+	recent: CacheTurn_Deserialize[],
+};
+
+export type ContextCacheDiag_Serialize = {
+	stablePrefixTokens: number,
+	historyTruncated: boolean,
+	midChatInjection: boolean,
+	hasVolatileTimeMacro: boolean,
+	hasDynamicWiBeforeChat: boolean,
+	hasVarsInSystem: boolean,
+	lastCachedTokens: number | null,
+	lastModel: string | null,
+	lastResponseAt: number | null,
+	prefixChanged: boolean,
+	prefixChangedParts: string[],
+	lastMissChangedParts: string[],
+	lastMissGapMs: number | null,
+	hadEarlierHit: boolean,
+	memoryStaticChanged: boolean,
+	memoryCacheBreakReason: string | null,
+	recent: CacheTurn_Serialize[],
+};
+
+export type ContextUsage = ContextUsage_Serialize | ContextUsage_Deserialize;
+
+export type ContextUsage_Deserialize = {
+	used?: number | null,
+	system: number,
+	systemParts: SystemParts,
+	history: number,
+	historyCount: number,
+	limit: number,
+	reserved: number,
+	presetId?: string | null,
+	presetName?: string | null,
+	apiFormat?: string | null,
+	baseUrl?: string | null,
+	plugins: PluginPromptUse[],
+	memoryRecall?: RecallMeta_Deserialize | null,
+	memoryGraphRecall?: GraphRecallMeta_Deserialize | null,
+	summary?: SummaryUse | null,
+	memorySummary?: SummaryApplied | null,
+	unsummarizedDropped: number,
+	cache?: ContextCacheDiag_Deserialize | null,
+};
+
+export type ContextUsage_Serialize = {
+	used: number | null,
+	system: number,
+	systemParts: SystemParts,
+	history: number,
+	historyCount: number,
+	limit: number,
+	reserved: number,
+	presetId: string | null,
+	presetName: string | null,
+	apiFormat: string | null,
+	baseUrl: string | null,
+	plugins: PluginPromptUse[],
+	memoryRecall: RecallMeta_Serialize | null,
+	memoryGraphRecall: GraphRecallMeta_Serialize | null,
+	summary: SummaryUse | null,
+	memorySummary: SummaryApplied | null,
+	unsummarizedDropped: number,
+	cache: ContextCacheDiag_Serialize | null,
+};
+
 export type ConvSettings = ConvSettings_Serialize | ConvSettings_Deserialize;
 
 export type ConvSettings_Deserialize = {
@@ -681,6 +793,46 @@ export type GeneratedImage_Serialize = {
 	folder: string | null,
 };
 
+export type GraphRecallHit = GraphRecallHit_Serialize | GraphRecallHit_Deserialize;
+
+export type GraphRecallHit_Deserialize = {
+	nodeId: string,
+	content: string,
+	score?: number | null,
+	via: string,
+	tokens: number,
+	quote?: string | null,
+	quoteMessageId?: string | null,
+	quoteConversationId?: string | null,
+};
+
+export type GraphRecallHit_Serialize = {
+	nodeId: string,
+	content: string,
+	score: number | null,
+	via: string,
+	tokens: number,
+	quote: string | null,
+	quoteMessageId: string | null,
+	quoteConversationId: string | null,
+};
+
+export type GraphRecallMeta = GraphRecallMeta_Serialize | GraphRecallMeta_Deserialize;
+
+export type GraphRecallMeta_Deserialize = {
+	status: string,
+	reason?: string | null,
+	hits: GraphRecallHit_Deserialize[],
+	tokens: number,
+};
+
+export type GraphRecallMeta_Serialize = {
+	status: string,
+	reason: string | null,
+	hits: GraphRecallHit_Serialize[],
+	tokens: number,
+};
+
 export type Imported = {
 	kind: string,
 	id: string,
@@ -734,6 +886,8 @@ export type LintSetting_Serialize = {
 	reasoning: ReasoningLint,
 };
 
+export type MacroMode = "none" | "raw" | "escaped";
+
 export type MemoryBackfillRow = MemoryBackfillRow_Serialize | MemoryBackfillRow_Deserialize;
 
 export type MemoryBackfillRow_Deserialize = {
@@ -750,6 +904,26 @@ export type MemoryBackfillRow_Serialize = {
 	person: string,
 	period: string,
 	estimatedCostUsd: number | null,
+};
+
+export type MemoryRef = MemoryRef_Serialize | MemoryRef_Deserialize;
+
+export type MemoryRef_Deserialize = {
+	conversationId: string,
+	conversationTitle: string,
+	firstMessageId: string,
+	lastMessageId: string,
+	score?: number | null,
+	tokens: number,
+};
+
+export type MemoryRef_Serialize = {
+	conversationId: string,
+	conversationTitle: string,
+	firstMessageId: string,
+	lastMessageId: string,
+	score: number | null,
+	tokens: number,
 };
 
 export type MemoryRow = {
@@ -835,6 +1009,13 @@ export type Persona_Serialize = {
 	avatarFit: AvatarFit | null,
 };
 
+export type PluginPromptUse = {
+	pluginId: string,
+	name: string,
+	blocks: number,
+	tokens: number,
+};
+
 export type PluginSetting = {
 	id: string,
 	enabled: boolean,
@@ -869,6 +1050,94 @@ export type ProviderProfile_Serialize = {
 };
 
 export type ReasoningLint = "off" | "remove" | "fold";
+
+export type RecallMeta = RecallMeta_Serialize | RecallMeta_Deserialize;
+
+export type RecallMeta_Deserialize = {
+	status: string,
+	reason?: string | null,
+	hits: MemoryRef_Deserialize[],
+	tokens: number,
+};
+
+export type RecallMeta_Serialize = {
+	status: string,
+	reason: string | null,
+	hits: MemoryRef_Serialize[],
+	tokens: number,
+};
+
+export type RegexFields = RegexFields_Serialize | RegexFields_Deserialize;
+
+export type RegexFields_Deserialize = {
+	name: string,
+	findRegex: string,
+	replaceString?: string,
+	trimStrings?: string[],
+	placement: RegexPlacement[],
+	target?: RegexTarget,
+	scope?: RegexScope,
+	scopeId?: string | null,
+	substituteMacros?: MacroMode,
+	runOnEdit?: boolean,
+	minDepth?: number | null,
+	maxDepth?: number | null,
+	enabled?: boolean,
+	sortOrder?: number,
+	extraJson?: unknown | null,
+};
+
+export type RegexFields_Serialize = {
+	name: string,
+	findRegex: string,
+	replaceString: string,
+	trimStrings: string[],
+	placement: RegexPlacement[],
+	target: RegexTarget,
+	scope: RegexScope,
+	scopeId: string | null,
+	substituteMacros: MacroMode,
+	runOnEdit: boolean,
+	minDepth: number | null,
+	maxDepth: number | null,
+	enabled: boolean,
+	sortOrder: number,
+	extraJson: unknown | null,
+};
+
+export type RegexPlacement = "user_input" | "ai_output" | "world_info";
+
+export type RegexScope = "global" | "character" | "story";
+
+export type RegexScript = RegexScript_Serialize | RegexScript_Deserialize;
+
+export type RegexScriptInput = RegexScriptInput_Serialize | RegexScriptInput_Deserialize;
+
+export type RegexScriptInput_Deserialize = {
+	id?: string | null,
+	sourceFormat?: string | null,
+} & RegexFields_Deserialize;
+
+export type RegexScriptInput_Serialize = {
+	id: string | null,
+	sourceFormat: string | null,
+} & RegexFields_Serialize;
+
+export type RegexScript_Deserialize = {
+	id: string,
+	sourceFormat: string,
+	createdAt: number,
+	updatedAt: number,
+} & RegexFields_Deserialize;
+
+export type RegexScript_Serialize = {
+	id: string,
+	sourceFormat: string,
+	createdAt: number,
+	updatedAt: number,
+} & RegexFields_Serialize;
+
+export type RegexTarget = "stored" | "prompt" | "display";
 
 export type RoomCast = RoomCast_Serialize | RoomCast_Deserialize;
 
@@ -948,6 +1217,99 @@ export type StoryInfo_Serialize = {
 	people: string[],
 	preset: string | null,
 	profile: string | null,
+};
+
+export type StoryLocks = {
+	profile: boolean,
+	model: boolean,
+	preset: boolean,
+	persona: boolean,
+};
+
+export type StoryLocksPatch = StoryLocksPatch_Serialize | StoryLocksPatch_Deserialize;
+
+export type StoryLocksPatch_Deserialize = {
+	profile?: boolean | null,
+	model?: boolean | null,
+	preset?: boolean | null,
+	persona?: boolean | null,
+};
+
+export type StoryLocksPatch_Serialize = {
+	profile: boolean | null,
+	model: boolean | null,
+	preset: boolean | null,
+	persona: boolean | null,
+};
+
+export type StorySettings = StorySettings_Serialize | StorySettings_Deserialize;
+
+export type StorySettingsPatch = StorySettingsPatch_Serialize | StorySettingsPatch_Deserialize;
+
+export type StorySettingsPatch_Deserialize = {
+	profile?: string | null,
+	model?: string | null,
+	preset?: string | null,
+	persona?: string | null,
+	lorebooks?: string[] | null,
+	memo?: string | null,
+	authorNote?: string | null,
+	authorNoteDepth?: number | null,
+	locks?: StoryLocksPatch_Deserialize | null,
+};
+
+export type StorySettingsPatch_Serialize = {
+	profile: string | null,
+	model: string | null,
+	preset: string | null,
+	persona: string | null,
+	lorebooks: string[] | null,
+	memo: string | null,
+	authorNote: string | null,
+	authorNoteDepth: number | null,
+	locks: StoryLocksPatch_Serialize | null,
+};
+
+export type StorySettings_Deserialize = {
+	profile?: string | null,
+	model?: string | null,
+	preset?: string | null,
+	persona: string,
+	lorebooks: string[],
+	memo: string,
+	authorNote: string,
+	authorNoteDepth: number,
+	locks: StoryLocks,
+};
+
+export type StorySettings_Serialize = {
+	profile: string | null,
+	model: string | null,
+	preset: string | null,
+	persona: string,
+	lorebooks: string[],
+	memo: string,
+	authorNote: string,
+	authorNoteDepth: number,
+	locks: StoryLocks,
+};
+
+export type SummaryApplied = {
+	excluded: number,
+	chunks: number,
+	tokens: number,
+};
+
+export type SummaryUse = {
+	rev: number,
+	tokens: number,
+	coveredCount: number,
+};
+
+export type SystemParts = {
+	worldInfo: number,
+	base: number,
+	plugins: number,
 };
 
 export type TaskHistoryItem = TaskHistoryItem_Serialize | TaskHistoryItem_Deserialize;

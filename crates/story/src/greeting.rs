@@ -3,9 +3,34 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 use serde_json::Value;
 
-use crate::{clock, Error, Result, Store, StoryInfo};
+use crate::{clock, Error, Person, Result, Store, StoryInfo};
+
+fn variable(raw: &str, local: &Value, global: &Value) -> Option<String> {
+    let (prefix, key) = raw.split_once("::")?;
+    let vars = match prefix.to_ascii_lowercase().as_str() {
+        "getvar" => local,
+        "getglobalvar" => global,
+        _ => return None,
+    };
+    Some(match &vars[key.trim()] {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    })
+}
 
 impl Store {
+    pub fn expand_author_note(&self, text: &str, host: &Person, user: &Person) -> Result<String> {
+        static VAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{([^{}]*)\}\}").unwrap());
+        let root = self.app_setting()?.unwrap_or_default();
+        let text = text.trim().replace("{{char}}", &host.name).replace("{{user}}", &user.name);
+        Ok(VAR
+            .replace_all(&text, |m: &Captures<'_>| {
+                variable(m[1].trim(), &host.card["variables"], &root["globalVariables"]).unwrap_or_else(|| m[0].to_owned())
+            })
+            .into_owned())
+    }
+
     pub(crate) fn greetings(&self, story: &StoryInfo, at: &str) -> Result<Vec<String>> {
         let now = clock::parse(at)?.with_timezone(&chrono::Local);
         let host = self
@@ -44,17 +69,8 @@ impl Store {
             MACRO
                 .replace_all(text, |m: &Captures<'_>| {
                     let raw = m.get(1).or(m.get(2)).unwrap().as_str().trim();
-                    if let Some((prefix, key)) = raw.split_once("::") {
-                        let vars = match prefix.to_ascii_lowercase().as_str() {
-                            "getvar" => &card["variables"],
-                            "getglobalvar" => &root["globalVariables"],
-                            _ => return m[0].to_owned(),
-                        };
-                        return match &vars[key.trim()] {
-                            Value::String(s) => s.clone(),
-                            Value::Null => String::new(),
-                            other => other.to_string(),
-                        };
+                    if let Some(value) = variable(raw, &card["variables"], &root["globalVariables"]) {
+                        return value;
                     }
                     let key = raw.to_ascii_lowercase();
                     let key = if m.get(2).is_some() && key == "bot" { "char" } else { key.as_str() };

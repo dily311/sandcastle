@@ -26,6 +26,10 @@ pub struct Branch {
 }
 
 impl StoryInfo {
+    fn needs_persona(&self) -> bool {
+        self.persona.is_none() && !self.people.is_empty()
+    }
+
     fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         let meta: Value = row.get(2)?;
         Ok(Self {
@@ -94,14 +98,25 @@ impl Store {
             .0
             .prepare("SELECT id,title,meta,pinned FROM story WHERE deleted=0 ORDER BY pinned DESC,rowid DESC")?;
         let rows = stmt.query_map([], StoryInfo::read)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let mut stories = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        if stories.iter().any(StoryInfo::needs_persona) {
+            let default = self.default_persona()?;
+            for story in stories.iter_mut().filter(|s| s.needs_persona()) {
+                story.persona.clone_from(&default);
+            }
+        }
+        Ok(stories)
     }
 
     pub fn story_info(&self, id: &str) -> Result<Option<StoryInfo>> {
-        Ok(self
+        let mut info = self
             .0
             .query_row("SELECT id,title,meta,pinned FROM story WHERE id=? AND deleted=0", [id], StoryInfo::read)
-            .optional()?)
+            .optional()?;
+        if let Some(story) = info.as_mut().filter(|s| s.needs_persona()) {
+            story.persona = self.default_persona()?;
+        }
+        Ok(info)
     }
 
     pub fn rename_story(&mut self, id: &str, title: &str) -> Result<()> {
@@ -129,7 +144,11 @@ impl Store {
     }
 
     pub fn create_scene_story(&mut self, story: &StoryInfo, at: &str) -> Result<()> {
-        let greetings = self.greetings(story, at)?;
+        let mut initial = story.clone();
+        if initial.needs_persona() {
+            initial.persona = self.default_persona()?;
+        }
+        let greetings = self.greetings(&initial, at)?;
         let meta = json!({"persona": story.persona, "people": story.people, "preset": story.preset, "profile": story.profile});
         let tx = self.0.transaction()?;
         tx.execute(
@@ -137,7 +156,7 @@ impl Store {
             params![story.id, story.title, ClockMode::Real.as_str(), at, meta, story.pinned],
         )?;
         if let Some(first) = greetings.first() {
-            let audience = story.persona.iter().chain(&story.people).map(String::as_str).collect::<Vec<_>>();
+            let audience = initial.persona.iter().chain(&story.people).map(String::as_str).collect::<Vec<_>>();
             let mut event = crate::NewEvent::new(at, "scene", "message", first, &audience).actor(&story.people[0]);
             event.meta = json!({"candidates":greetings,"chosen":0});
             Self::insert_event(&tx, &story.id, event, false)?;

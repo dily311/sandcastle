@@ -36,6 +36,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 tokio = { version = "1.0", features = ["full"] }
 uuid = { version = "1", features = ["v4"] }
 regex = "1"
+fancy-regex = "0.20.2"
+tiktoken = "4.1.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 specta = { version = "=2.0.0-rc.28", features = ["derive", "serde_json"] }

@@ -13,6 +13,7 @@ use crate::{
         generate::{self, GenerateContext, GenerateRequest, Variant},
         import::{self, Imported},
         prompts::PromptRegistry,
+        regex_scripts::{self, RegexPlacement, RegexScope, RegexScript, RegexScriptInput},
         secret_store::{api_key_name, SecretStore},
     },
     task::TaskManager,
@@ -131,22 +132,14 @@ pub(crate) fn create_story_for_store(
         return Err(AppError::validation("Story title cannot be empty", None).to_response());
     }
     let people_index = db.list_people().map_err(internal)?;
-    let persona = if persona.trim().is_empty() {
-        let root = db.app_setting().map_err(internal)?.unwrap_or_default();
-        root["app"]["selectedPersonaId"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .or_else(|| {
-                people_index
-                    .iter()
-                    .find(|p| p.kind == "persona" && p.meta["isSystemDefault"] == true)
-                    .map(|p| p.id.as_str())
-            })
-            .unwrap_or_default()
-            .to_owned()
+    let use_default = persona.trim().is_empty();
+    let persona = if use_default {
+        db.default_persona().map_err(internal)?.unwrap_or_default()
     } else {
         persona
     };
+    let preset = preset.filter(|s| !s.trim().is_empty());
+    let profile = profile.filter(|s| !s.trim().is_empty());
     if !people_index.iter().any(|p| p.id == persona && p.kind == "persona") {
         return Err(AppError::validation("Unknown persona", None).to_response());
     }
@@ -182,7 +175,7 @@ pub(crate) fn create_story_for_store(
             pinned: false,
             id: id.clone(),
             title,
-            persona: Some(persona),
+            persona: (!use_default).then_some(persona),
             people,
             preset,
             profile,
@@ -1703,15 +1696,66 @@ mod memory_trigger_tests {
     }
 }
 
+fn panel_error(error: story::Error) -> AppErrorResponse {
+    match error {
+        story::Error::InvalidSetting(_) | story::Error::MissingStory | story::Error::InvalidPresence => {
+            AppError::validation(error.to_string(), None).to_response()
+        }
+        other => internal(other),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_story_settings(state: State<'_, AppState>, story: String) -> Result<story::StorySettings> {
+    state.db.lock().map_err(internal)?.story_settings(&story).map_err(panel_error)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn update_story_settings(state: State<'_, AppState>, story: String, patch: story::StorySettingsPatch) -> Result<story::StorySettings> {
+    state.db.lock().map_err(internal)?.update_story_settings(&story, patch).map_err(panel_error)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_regex_scripts(state: State<'_, AppState>, scope: Option<RegexScope>) -> Result<Vec<RegexScript>> {
+    let db = state.db.lock().map_err(internal)?;
+    regex_scripts::list(&db, scope).map_err(panel_error)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn upsert_regex_script(state: State<'_, AppState>, script: RegexScriptInput) -> Result<RegexScript> {
+    let mut db = state.db.lock().map_err(internal)?;
+    regex_scripts::upsert(&mut db, script).map_err(panel_error)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn delete_regex_script(state: State<'_, AppState>, id: String) -> Result<()> {
+    let mut db = state.db.lock().map_err(internal)?;
+    regex_scripts::delete(&mut db, &id).map_err(panel_error)
+}
+
+fn scene_request(db: &Store, story: &str, request_id: String) -> Result<GenerateRequest> {
+    let info = db.story_info(story).map_err(internal)?.ok_or_else(|| panel_error(story::Error::MissingStory))?;
+    GenerateRequest::scene(db, &info, request_id).map_err(panel_error)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn context_usage(state: State<'_, AppState>, story: String) -> Result<generate::ContextUsage> {
+    let db = state.db.lock().map_err(internal)?;
+    let request = scene_request(&db, &story, String::new())?;
+    generate::context_usage(&db, &request).map_err(panel_error)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn preview_prompt(state: State<'_, AppState>, story: String) -> Result<String> {
     let db = state.db.lock().map_err(internal)?;
-    let info = db
-        .story_info(&story)
-        .map_err(internal)?
-        .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
-    let request = GenerateRequest::scene(&db, &info, String::new()).map_err(internal)?;
+    let request = scene_request(&db, &story, String::new())?;
     let prompt = generate::assemble_request(&db, &request).map_err(internal)?;
     serde_json::to_string(&prompt).map_err(internal)
 }
@@ -1727,23 +1771,16 @@ pub fn send(state: State<'_, AppState>, story: String, text: String, request_id:
     }
     let (request, profile, clocks) = {
         let mut db = state.db.lock().map_err(internal)?;
-        let info = db
-            .story_info(&story)
-            .map_err(internal)?
-            .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
-        let request = GenerateRequest::scene(&db, &info, request_id.clone()).map_err(internal)?;
+        let request = scene_request(&db, &story, request_id.clone())?;
+        let resources = generate::resources(&db, &request).map_err(panel_error)?;
+        let profile = resources
+            .profile
+            .ok_or_else(|| AppError::validation("No provider profile selected", None).to_response())?;
+        let text = resources.scripts.stored(&text, RegexPlacement::UserInput, false);
         let old_clock = db.story_clock(&story).map_err(internal)?.unwrap_or_default();
         db.append_user_message(&story, &request.viewer_persona, &request.speakers, &text, &chrono::Utc::now().to_rfc3339())
             .map_err(internal)?;
         let new_clock = db.story_clock(&story).map_err(internal)?.unwrap_or_default();
-        let profiles = db.list_profiles().map_err(internal)?;
-        let profile = info
-            .profile
-            .as_deref()
-            .and_then(|id| profiles.iter().find(|p| p.id == id))
-            .or_else(|| profiles.iter().find(|p| p.is_default))
-            .cloned()
-            .ok_or_else(|| AppError::validation("No provider profile selected", None).to_response())?;
         (request, profile, (old_clock, new_clock))
     };
     tauri::async_runtime::spawn(auto_write_diaries_after_day_change(
@@ -1929,13 +1966,10 @@ fn generate_variant(state: &AppState, story: String, seq: String, request_id: St
             .ok_or_else(|| AppError::validation("Story has no persona", None).to_response())?;
         let event = generate::latest_ai_event(&db, &story, &persona, seq)
             .map_err(|_| AppError::validation("Only the latest AI message can be regenerated or continued", None).to_response())?;
-        let profiles = db.list_profiles().map_err(internal)?;
-        let profile = info
+        let profile = db
+            .scene_defaults(&story)
+            .map_err(panel_error)?
             .profile
-            .as_deref()
-            .and_then(|id| profiles.iter().find(|p| p.id == id))
-            .or_else(|| profiles.iter().find(|p| p.is_default))
-            .cloned()
             .ok_or_else(|| AppError::validation("No provider profile selected", None).to_response())?;
         (
             GenerateRequest {
@@ -1962,7 +1996,8 @@ fn event_seq(seq: &str) -> Result<i64> {
 #[tauri::command]
 #[specta::specta]
 pub fn edit_message(state: State<'_, AppState>, story: String, seq: String, content: String) -> Result<()> {
-    state.db.lock().map_err(internal)?.edit(&story, event_seq(&seq)?, &content).map_err(internal)
+    let mut db = state.db.lock().map_err(internal)?;
+    generate::edit_scene_message(&mut db, &story, event_seq(&seq)?, &content).map_err(panel_error)
 }
 
 #[tauri::command]
@@ -2199,6 +2234,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             reset_prompt_override,
             write_diary_now,
             send,
+            get_story_settings,
+            update_story_settings,
+            context_usage,
+            list_regex_scripts,
+            upsert_regex_script,
+            delete_regex_script,
             preview_prompt,
             cancel,
             save_profile,
@@ -2300,7 +2341,41 @@ pub fn export_bindings(builder: &tauri_specta::Builder<tauri::Wry>, path: &str) 
             specta_typescript::Typescript::default().header("// Generated from Rust Tauri commands. Do not edit.\n/* eslint-disable */"),
             path,
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // Specta emits nullable command arguments as required, even when Tauri accepts omission.
+    let bindings = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let bindings = bindings.replace("listRegexScripts: (scope: RegexScope | null,", "listRegexScripts: (scope?: RegexScope | null,");
+    std::fs::write(path, bindings).map_err(|e| e.to_string())
+}
+
+#[test]
+fn panel_bindings_allow_a_partial_patch_and_an_omitted_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bindings.ts");
+    export_bindings(&specta_builder(), path.to_str().unwrap()).unwrap();
+    let ts = std::fs::read_to_string(path).unwrap();
+    assert!(ts.contains("listRegexScripts: (scope?: RegexScope | null,"));
+    assert!(ts.contains("upsertRegexScript: (script: RegexScriptInput_Deserialize,"));
+    let patch = ts
+        .split_once("export type StorySettingsPatch_Deserialize = {")
+        .unwrap()
+        .1
+        .split_once("};")
+        .unwrap()
+        .0;
+    for key in [
+        "profile",
+        "model",
+        "preset",
+        "persona",
+        "memo",
+        "authorNote",
+        "authorNoteDepth",
+        "lorebooks",
+        "locks",
+    ] {
+        assert!(patch.contains(&format!("{key}?:")));
+    }
 }
 
 pub fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {

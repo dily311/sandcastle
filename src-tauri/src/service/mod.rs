@@ -5,5 +5,6 @@ pub mod import;
 pub mod lint;
 pub mod prices;
 pub mod prompts;
+pub mod regex_scripts;
 pub mod secret_store;
 pub mod tags;
