@@ -39,7 +39,6 @@
 			"create": "만들기"
 		},
 		"previewPrompt": {
-			"button": "프롬프트 미리보기 (무료)",
 			"aria": "보낼 프롬프트 미리보기 (무료)",
 			"title": "보낼 프롬프트 (미리보기 · 무료)",
 			"desc": "다음 요청에 전달될 프롬프트를 무료로 미리 봅니다. AI 응답을 생성하지 않습니다.",
@@ -80,9 +79,6 @@
 		},
 		"branchTree": {
 			"title": "분기",
-			"toggleAria": "분기 목록 열기/닫기",
-			"panelAria": "분기 목록",
-			"closeAria": "분기 목록 닫기",
 			"convCount": "대화 {count}개",
 			"hoverHint": "원 아이콘에 마우스를 올리거나 눌러 이야기로 바로 이동",
 			"emptyForkTitle": "새 메시지 없이 갈라지기만 한 이야기",
@@ -101,11 +97,6 @@
 			"addedToast": "삽화를 넣음"
 		},
 		"bookmarks": {
-			"title": "북마크",
-			"toggleAria": "북마크 목록 열기/닫기",
-			"panelAria": "북마크 목록",
-			"closeAria": "북마크 목록 닫기",
-			"count": "{count}개",
 			"bookmarkedTitle": "북마크됨",
 			"addedToast": "북마크함",
 			"removedToast": "북마크 해제함",
@@ -124,13 +115,17 @@
 			"empty": "참여 인물 없음"
 		}
 	},
-	"chat": {
-		"readMode": "현재 읽기모드: 클릭해서 전환"
-	},
 	"chatView": {
+		"tabSettings": "대화 설정",
+		"tabContext": "컨텍스트·프리셋",
 		"tabToc": "목차",
 		"tabBookmarks": "북마크",
+		"tabMemory": "메모리",
+		"tabBranches": "분기",
+		"tabAssets": "에셋",
 		"tabCast": "출연진",
+		"readModeAria": "읽기 모드",
+		"sidePanelAria": "대화 패널",
 		"showEarlier": "이전 메시지 {count}개 더 보기",
 		"earlierRemaining": "(앞에 {count}개)",
 		"chapterNum": "{num}장",
@@ -144,11 +139,6 @@
 	"convCard": {
 		"deleteMsg": "''{title}'' 대화를 삭제할까요?",
 		"deleteTitle": "대화 삭제",
-		"menuAria": "대화 메뉴",
-		"nameAria": "대화 이름",
-		"pinTop": "맨 위에 고정",
-		"rename": "이름 바꾸기",
-		"unpin": "고정 해제",
 		"untitled": "제목 없음"
 	},
 	"textCard": {

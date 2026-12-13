@@ -1,9 +1,7 @@
 {
 	"memory": {
 		"panel": {
-			"title": "기억",
 			"aria": "기억 패널",
-			"toggleAria": "기억 패널 열기/닫기",
 			"closeAria": "패널 닫기",
 			"resizeAria": "패널 너비 조절 (←/→)",
 			"tabs": {

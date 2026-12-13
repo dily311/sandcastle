@@ -90,6 +90,33 @@ class Library {
 		this.defaultPersonaId = id;
 	}
 
+	async setCharacterWorldInfo(charId: string, worldInfoIds: string[]) {
+		const ch = this.character(charId);
+		if (!ch) return;
+		const saved = await call(
+			commands.updateCharacter(charId, {
+				name: ch.name,
+				avatar: ch.avatar ?? null,
+				description: ch.description,
+				alternateDescriptions: ch.alternateDescriptions,
+				firstMessage: ch.firstMessage ?? null,
+				alternateFirstMessage: ch.alternateFirstMessage,
+				exampleDialogue: ch.exampleDialogue ?? null,
+				systemPromptOverride: ch.systemPromptOverride ?? null,
+				creatorNotes: ch.creatorNotes ?? null,
+				worldInfoIds,
+				tags: ch.tags,
+				color: ch.color ?? null,
+				category: ch.category ?? null,
+				defaultPersonaId: ch.defaultPersonaId ?? null,
+				defaultPromptPresetId: ch.defaultPromptPresetId ?? null,
+				favorite: ch.favorite,
+			}),
+			src,
+		);
+		this.characters = this.characters.map((c) => (c.id === charId ? saved : c));
+	}
+
 	async loadImages(charId: string) {
 		const [imgs, version] = await Promise.all([
 			call(commands.listCharacterImages(charId), { ...src, silent: true }).catch(() => []),

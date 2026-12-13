@@ -1,17 +1,21 @@
 <script lang="ts">
 	import { tick } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { BookOpen, GitBranch, ListTree, PanelLeft, PenLine } from "@lucide/svelte";
+	import { BookOpen, GitBranch, ListTree, PenLine } from "@lucide/svelte";
 	import { layout } from "$/app/layout.svelte";
+	import { nav } from "$/app/nav.svelte";
+	import { panel } from "$/app/panel.svelte";
+	import SidePanel from "$/app/SidePanel.svelte";
 	import { theme } from "$/app/theme.svelte";
+	import { titlebarMenu } from "$/app/titlebarMenu.svelte";
 	import { cgVariants, pickVariants } from "$/features/character/cgVariants";
 	import { library } from "$/features/character/library.svelte";
 	import type { MemoryStore } from "$/features/memory/memoryStore.svelte";
 	import type { MemoryTabId } from "$/features/memory/types";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
 	import { toasts } from "$shared/stores/toast.svelte";
-	import { Button, EmptyState, IconButton } from "$shared/ui";
-	import ChatPanel, { type ScenePanelKind } from "./ChatPanel.svelte";
+	import { EmptyState } from "$shared/ui";
+	import ChatPanel from "./ChatPanel.svelte";
 	import MessageItem from "./MessageItem.svelte";
 	import { anchorIn, getReadPos, messageAtMiddle, scrollToPos, setReadPos } from "./readPos";
 	import type { SceneStore } from "./sceneStore.svelte";
@@ -23,10 +27,9 @@
 		memory: MemoryStore;
 		embedded?: boolean;
 		onExitReadMode: () => void;
-		onOpenList?: () => void;
 	}
 
-	let { store, memory, embedded = false, onExitReadMode, onOpenList }: Props = $props();
+	let { store, memory, embedded = false, onExitReadMode }: Props = $props();
 
 	const activeStory = $derived(store.activeStory);
 	const mainCharId = $derived(activeStory?.people?.[0] ?? null);
@@ -48,8 +51,29 @@
 	let readingSeq = $state<number | null>(null);
 	let highlightedSeq = $state<number | null>(null);
 	let highlightTimer: ReturnType<typeof setTimeout> | undefined;
-	let rightPanel = $state<ScenePanelKind | null>(null);
 	let memoryTab = $state<MemoryTabId>("diary");
+
+	// Read-mode panel tabs (1.0: toc, branches)
+	$effect(() =>
+		panel.register(
+			[
+				{ id: "toc", label: $_("chatExtra.readView.toc"), icon: ListTree },
+				{ id: "branches", label: $_("chatExtra.readView.branches"), icon: GitBranch },
+			],
+			"toc",
+		),
+	);
+
+	// Titlebar ⋮ menu action to return to chat mode
+	$effect(() =>
+		titlebarMenu.register(() => [
+			{
+				label: $_("chatExtra.readView.toChatMode"),
+				icon: PenLine,
+				onselect: onExitReadMode,
+			},
+		]),
+	);
 
 	const imageVariants = $derived(
 		mainCharId
@@ -133,10 +157,12 @@
 	});
 
 	$effect(() => {
-		if (rightPanel === "branches" && activeStory?.id) void store.loadBranches(activeStory.id);
+		if (panel.open && panel.tab === "branches" && activeStory?.id) void store.loadBranches(activeStory.id);
 	});
 
+
 	async function jumpTo(seq: number) {
+		if (layout.narrow && panel.open) panel.toggle();
 		const at = store.events.findIndex((e) => e.seq === seq);
 		if (at >= 0 && at < start) {
 			shownFrom = Math.max(0, at - 5);
@@ -155,10 +181,16 @@
 		}, 1800);
 	}
 
+	function openBranch(id: string) {
+		if (embedded) void nav.go({ page: "scene", storyId: id });
+		else void store.selectStory(id);
+	}
+
 	async function handleFork(seq: number) {
 		try {
 			const created = await store.forkAt(seq);
 			if (created) {
+				if (embedded) void nav.go({ page: "scene", storyId: created });
 				toasts.show({ tone: "success", message: $_("scene.msgItem.branchCreatedToast") });
 				onExitReadMode();
 			}
@@ -202,54 +234,8 @@
 	const memoryToday = $derived(new Date().toISOString().slice(0, 10));
 </script>
 
-<div class="read-shell sc-read" class:has-panel={rightPanel !== null && !layout.narrow}>
+<div class="chat sc-chat sc-read no-list" class:no-panel={!panel.open || !activeStory || layout.narrow}>
 	<section class="reader">
-		<header class="scene-head">
-			<div class="scene-head-left">
-				{#if embedded && !layout.sidebar}
-					<IconButton label={$_("settings.chrome.openSidebar")} size="sm" variant="soft" onclick={() => layout.toggleSidebar()}>
-						<PanelLeft />
-					</IconButton>
-				{:else if !embedded && onOpenList}
-					<IconButton label={$_("scene.openListAria")} size="sm" variant="soft" onclick={onOpenList}>
-						<PanelLeft />
-					</IconButton>
-				{/if}
-				{#if activeStory}
-					<h2 class="scene-title">{activeStory.title || $_("scene.untitledStory")}</h2>
-				{/if}
-			</div>
-			{#if activeStory}
-				<div class="scene-head-right">
-					<Button
-						size="sm"
-						variant="soft"
-						aria-label={$_("chat.readMode")}
-						onclick={onExitReadMode}
-					>
-						{#snippet icon()}<PenLine />{/snippet}
-						{$_("chatExtra.readView.toChatMode")}
-					</Button>
-					<IconButton
-						size="sm"
-						label={$_("chatExtra.readView.toc")}
-						active={rightPanel === "toc"}
-						onclick={() => (rightPanel = rightPanel === "toc" ? null : "toc")}
-					>
-						<ListTree />
-					</IconButton>
-					<IconButton
-						size="sm"
-						label={$_("chatExtra.readView.branches")}
-						active={rightPanel === "branches"}
-						onclick={() => (rightPanel = rightPanel === "branches" ? null : "branches")}
-					>
-						<GitBranch />
-					</IconButton>
-				</div>
-			{/if}
-		</header>
-
 		<div class="scroll sc-chat-scroll" bind:this={scroller} {onscroll}>
 			{#if !activeStory}
 				<EmptyState title={$_("chatExtra.readView.notFoundTitle")} description={$_("chatExtra.readView.notFoundDesc")}>
@@ -293,36 +279,46 @@
 		</div>
 	</section>
 
-	{#if rightPanel && activeStory}
-		<ChatPanel
-			kind={rightPanel}
-			story={activeStory}
-			{store}
-			{memory}
-			{memoryPeople}
-			{memoryToday}
-			bind:memoryTab
-			{readingSeq}
-			onjump={(seq) => void jumpTo(seq)}
-			oneditbookmark={handleEditBookmarkNote}
-			onremovebookmark={handleRemoveBookmark}
-			onclose={() => (rightPanel = null)}
-		/>
+	{#if panel.open && activeStory}
+		<SidePanel label={$_("chatExtra.readView.panelAria")} inlineTabs={!embedded}>
+			{#key activeStory.id}
+				<ChatPanel
+					onopenstory={openBranch}
+					story={activeStory}
+					{store}
+					{memory}
+					memoryEnabled={false}
+					{memoryPeople}
+					{memoryToday}
+					bind:memoryTab
+					presenceOptions={[]}
+					{readingSeq}
+					onjump={(seq) => void jumpTo(seq)}
+					oneditbookmark={handleEditBookmarkNote}
+					onremovebookmark={handleRemoveBookmark}
+					onsetpresence={() => {}}
+					onpreviewprompt={() => {}}
+				/>
+			{/key}
+		</SidePanel>
 	{/if}
 
 	<SelectionMenu {scroller} onbookmark={handleSelectionBookmark} />
 </div>
 
 <style>
-	.read-shell {
+	.chat {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr);
+		grid-template-columns: 280px minmax(0, 1fr) var(--panel-width);
 		grid-template-rows: minmax(0, 1fr);
 		height: 100%;
 		min-width: 0;
 	}
-	.read-shell.has-panel {
+	.chat.no-list {
 		grid-template-columns: minmax(0, 1fr) var(--panel-width);
+	}
+	.chat.no-list.no-panel {
+		grid-template-columns: minmax(0, 1fr);
 	}
 	.reader {
 		position: relative;
@@ -331,37 +327,6 @@
 		min-width: 0;
 		min-height: 0;
 		background: var(--surface);
-	}
-	.scene-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		min-height: 44px;
-		padding: var(--space-2) var(--space-4);
-		border-bottom: 1px solid var(--border);
-		background: var(--surface);
-	}
-	.scene-head-left {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		min-width: 0;
-	}
-	.scene-head-right {
-		display: flex;
-		align-items: center;
-		gap: var(--space-1);
-		flex: none;
-	}
-	.scene-title {
-		margin: 0;
-		font-size: var(--text-sm);
-		font-weight: 600;
-		color: var(--text);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 	.scroll {
 		flex: 1;

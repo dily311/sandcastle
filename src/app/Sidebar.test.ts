@@ -27,6 +27,30 @@ describe("Sidebar navigation & persona switcher", () => {
 		toasts.items = [];
 	});
 
+	it("groups by host, pages each group independently and starts a story for that host", async () => {
+		const oncreate = vi.fn();
+		const stories = Array.from({ length: 42 }, (_, i) => {
+			const host = i % 2 ? "유나" : "민지";
+			return {
+				id: String(i), title: host + i, at: 100 - i, lastLine: "", persona: null, preset: null, profile: null,
+				people: [host, "하나"], castActors: [{ id: host, name: host }, { id: "하나", name: "하나" }],
+			};
+		});
+		const { container } = render(Sidebar, {
+			props: { stories, activeStoryId: null, onopen: vi.fn(), oncreate, showBottom: false },
+		});
+		const groups = container.querySelectorAll<HTMLElement>(".grp");
+		expect(groups).toHaveLength(2);
+		expect(groups[0].querySelector(".gn")).toHaveTextContent("민지");
+		expect(groups[1].querySelector(".gn")).toHaveTextContent("유나");
+		for (const group of groups) expect(group.querySelectorAll(".row")).toHaveLength(20);
+		await fireEvent.click(within(groups[0]).getByRole("button", { name: /더 보기\s*\(1개 남음\)/ }));
+		expect(groups[0].querySelectorAll(".row")).toHaveLength(21);
+		expect(groups[1].querySelectorAll(".row")).toHaveLength(20);
+		await fireEvent.click(within(groups[0]).getByRole("button", { name: "새 이야기" }));
+		expect(oncreate).toHaveBeenCalledWith("민지");
+	});
+
 	it("shows 캐릭터, 페르소나, 로어북, 이미지 nav buttons and switches default persona", async () => {
 		const personas: Persona_Serialize[] = [
 			{

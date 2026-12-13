@@ -147,9 +147,27 @@ export function createIpcSceneBackend(): SceneBackend {
 		return list.length ? list : undefined;
 	}
 
+	function readModel(meta: unknown): string | null {
+		if (!meta || typeof meta !== "object") return null;
+		const rec = meta as Record<string, unknown>;
+		const info = rec.info && typeof rec.info === "object" ? (rec.info as Record<string, unknown>) : null;
+		const m = info?.model ?? rec.model;
+		return typeof m === "string" && m.trim() ? m.trim() : null;
+	}
+
+	function readOutputTokens(meta: unknown): number | null {
+		if (!meta || typeof meta !== "object") return null;
+		const rec = meta as Record<string, unknown>;
+		const info = rec.info && typeof rec.info === "object" ? (rec.info as Record<string, unknown>) : null;
+		const raw = info?.outputTokens ?? info?.tokens ?? rec.outputTokens ?? rec.tokens;
+		return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : null;
+	}
+
 	function mapEvent(event: SceneEvent_Serialize, storyInfo: StoryInfo_Serialize | undefined): SceneEvent {
 		const seqNum = Number(event.seq);
 		const candidates = readCandidates(event.meta);
+		const model = readModel(event.meta);
+		const outputTokens = readOutputTokens(event.meta);
 		const candidateCount =
 			typeof event.candidateCount === "number" && Number.isFinite(event.candidateCount) && event.candidateCount >= 1
 				? Math.floor(event.candidateCount)
@@ -174,6 +192,8 @@ export function createIpcSceneBackend(): SceneBackend {
 			candidateCount,
 			chosenIndex,
 			...(candidates ? { candidates } : {}),
+			...(model ? { model } : {}),
+			...(outputTokens !== null ? { outputTokens } : {}),
 			...(kind === "image" ? { imageMime: readImageMime(event.meta) } : {}),
 		};
 	}

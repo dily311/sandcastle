@@ -248,7 +248,7 @@
 						stories={scene.stories}
 						activeStoryId={scene.activeStoryId}
 						onopen={handleOpenStory}
-						oncreate={goToCharacterList}
+						oncreate={(charId) => (charId ? void startStoryForCharacter(charId) : goToCharacterList())}
 						onrename={(id, title) => void scene.renameStory(id, title)}
 						onpin={(id, pinned) => void scene.pinStory(id, pinned)}
 						ondelete={(id) => void handleDeleteStory(id)}
@@ -260,7 +260,7 @@
 				stories={scene.stories}
 				activeStoryId={scene.activeStoryId}
 				onopen={handleOpenStory}
-				oncreate={goToCharacterList}
+				oncreate={(charId) => (charId ? void startStoryForCharacter(charId) : goToCharacterList())}
 				onrename={(id, title) => void scene.renameStory(id, title)}
 				onpin={(id, pinned) => void scene.pinStory(id, pinned)}
 				ondelete={(id) => void handleDeleteStory(id)}

@@ -135,10 +135,12 @@
 		"defaultProfile": "기본 프로필",
 		"manage": "관리",
 		"noPersona": "페르소나 없음",
+		"pinned": "고정됨",
 		"profileHint": "대화의 기본 프로필 (자물쇠를 건 대화는 그대로)",
 		"recentChats": "최근 대화",
 		"searchChats": "대화 검색",
-		"searchPlaceholder": "대화·캐릭터 검색"
+		"searchPlaceholder": "대화·캐릭터 검색",
+		"viewOptions": "그룹화·필터·정렬·표시"
 	},
 	"toast": {
 		"close": "닫기"
@@ -162,6 +164,9 @@
 		"colorAuto": "자동",
 		"colorAutoTitle": "이름에서 자동",
 		"loadingAria": "불러오는 중",
+		"lockFollowing": "{from}을 따름 · 누르면 이 대화에 고정",
+		"lockPinned": "이 대화에 고정됨 · 누르면 풀고 {from}을 따름",
+		"modelAria": "모델: {model}",
 		"settingsNavAria": "설정 메뉴",
 		"tagAddAria": "태그 추가",
 		"tagPlaceholder": "태그 입력",

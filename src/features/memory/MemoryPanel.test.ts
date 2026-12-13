@@ -225,8 +225,8 @@ describe("Memory side panel (D-7) & Used memory dialog (D-8)", () => {
 		await waitFor(() => expect(within(log).getByText(/서점 앞에서 우산을 접으며/)).toBeInTheDocument());
 		await waitFor(() => expect(memory.pluginLoaded).toBe(true));
 
-		expect(screen.queryByRole("complementary", { name: "기억 패널" })).toBeNull();
-		expect(screen.queryByRole("button", { name: "기억 패널 열기/닫기" })).toBeNull();
+		expect(screen.queryByRole("region", { name: "기억 패널" })).toBeNull();
+		expect(screen.queryByRole("tab", { name: "메모리" })).toBeNull();
 
 		const aiMsg = document.getElementById("msg-story-bookstore-3") as HTMLElement;
 		await fireEvent.click(within(aiMsg).getByRole("button", { name: "더 보기" }));
@@ -268,7 +268,8 @@ describe("Memory side panel (D-7) & Used memory dialog (D-8)", () => {
 		const memory = createMemoryStore(() => createIpcMemoryBackend());
 		render(ChatView, { props: { store: scene, memory } });
 
-		const panel = await waitFor(() => screen.getByRole("complementary", { name: "기억 패널" }));
+		await fireEvent.click(await screen.findByRole("tab", { name: "메모리" }));
+		const panel = await screen.findByRole("region", { name: "기억 패널" });
 		await waitFor(() =>
 			expect(within(panel).getByText(/Met at the bookstore in the rain\./)).toBeInTheDocument(),
 		);
@@ -335,7 +336,8 @@ describe("Memory side panel (D-7) & Used memory dialog (D-8)", () => {
 		const memory = createMemoryStore(() => createIpcMemoryBackend());
 		render(ChatView, { props: { store: scene, memory } });
 
-		const panel = await waitFor(() => screen.getByRole("complementary", { name: "기억 패널" }));
+		await fireEvent.click(await screen.findByRole("tab", { name: "메모리" }));
+		const panel = await screen.findByRole("region", { name: "기억 패널" });
 		expect(within(panel).getByText("유료 · 1회 호출")).toBeInTheDocument();
 
 		const writeBtn = within(panel).getByRole("button", { name: /오늘 일기 쓰기/ });
@@ -387,7 +389,8 @@ describe("Memory side panel (D-7) & Used memory dialog (D-8)", () => {
 		const memory = createMemoryStore(() => createIpcMemoryBackend());
 		render(ChatView, { props: { store: scene, memory } });
 
-		const panel = await waitFor(() => screen.getByRole("complementary", { name: "기억 패널" }));
+		await fireEvent.click(await screen.findByRole("tab", { name: "메모리" }));
+		const panel = await screen.findByRole("region", { name: "기억 패널" });
 		await fireEvent.click(within(panel).getByRole("tab", { name: "열린 일" }));
 
 		await waitFor(() =>
@@ -446,7 +449,7 @@ describe("Memory side panel (D-7) & Used memory dialog (D-8)", () => {
 			title: "서점 약속",
 		});
 
-		const panel = screen.getByRole("complementary", { name: "기억 패널" });
+		const panel = screen.getByRole("region", { name: "기억 패널" });
 		await waitFor(() => expect(within(panel).getByRole("button", { name: /2장 · 서점 약속/ })).toBeInTheDocument());
 
 		// Clicking chapter jumps to the message
@@ -578,7 +581,8 @@ describe("Memory side panel (D-7) & Used memory dialog (D-8)", () => {
 		const memory = createMemoryStore(() => createIpcMemoryBackend());
 		render(ChatView, { props: { store: scene, memory } });
 
-		const panel = await waitFor(() => screen.getByRole("complementary", { name: "기억 패널" }));
+		await fireEvent.click(await screen.findByRole("tab", { name: "메모리" }));
+		const panel = await screen.findByRole("region", { name: "기억 패널" });
 		await waitFor(() => expect(within(panel).getByText("Backend pinned and edited entry.")).toBeInTheDocument());
 
 		// Backend pinned entry is sorted first and displays both badges immediately

@@ -30,6 +30,8 @@ export interface SceneEvent {
 	candidateCount: number;
 	chosenIndex: number;
 	candidates?: string[];
+	model?: string | null;
+	outputTokens?: number | null;
 	imagePath?: string | null;
 	imageMime?: string | null;
 }

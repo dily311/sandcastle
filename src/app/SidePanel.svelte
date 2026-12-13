@@ -4,6 +4,8 @@
 	import { X } from "@lucide/svelte";
 	import { fade, fly } from "$shared/motion";
 	import IconButton from "$shared/ui/IconButton.svelte";
+	import { overflowFade } from "$shared/ui/overflowFade";
+	import { titlebarHidden } from "./chrome";
 	import { layout } from "./layout.svelte";
 	import { panel, type PanelTab } from "./panel.svelte";
 
@@ -21,7 +23,7 @@
 		label,
 		tabs,
 		activeTab,
-		inlineTabs = true,
+		inlineTabs = false,
 		ontabchange,
 		onclose,
 		children,
@@ -29,6 +31,8 @@
 
 	const resolvedTabs = $derived(tabs ?? panel.allTabs);
 	const currentTab = $derived(activeTab ?? panel.tab);
+	const showInlineTabs = $derived((inlineTabs || titlebarHidden()) && resolvedTabs.length > 0);
+	const useGlobalTabs = $derived(tabs === undefined);
 
 	function selectTab(id: string) {
 		if (ontabchange) ontabchange(id);
@@ -79,7 +83,7 @@
 	<div class="sheet-scrim" transition:fade={{ duration: 150 }} onclick={closePanel}></div>
 	<div class="sheet" transition:fly={{ x: 400, duration: 220 }}>
 		<header class="sheet-head">
-			<div class="stabs" role="tablist" aria-label={label} onwheel={wheelTabs}>
+			<div class="stabs" role="tablist" aria-label={label} onwheel={wheelTabs} use:overflowFade>
 				{#each resolvedTabs as t (t.id)}
 					<button
 						type="button"
@@ -90,8 +94,9 @@
 						title={t.label}
 						onclick={() => selectTab(t.id)}
 						use:showWhenOn={currentTab === t.id}
+						{...(useGlobalTabs ? panel.tabDrag(t.id) : {})}
 					>
-						<t.icon /><span>{t.label}</span>
+						<t.icon />{#if currentTab === t.id}<span>{t.label}</span>{/if}
 					</button>
 				{/each}
 			</div>
@@ -119,9 +124,9 @@
 			ondblclick={() => panel.setWidth(300, true)}
 		></div>
 		<aside class="panel sc-side-panel" aria-label={label}>
-			{#if inlineTabs && resolvedTabs.length > 0}
+			{#if showInlineTabs}
 				<header class="desktop-head">
-					<div class="dtabs" role="tablist" aria-label={label} onwheel={wheelTabs}>
+					<div class="dtabs" role="tablist" aria-label={label} onwheel={wheelTabs} use:overflowFade>
 						{#each resolvedTabs as t (t.id)}
 							<button
 								type="button"
@@ -132,8 +137,9 @@
 								aria-label={t.label}
 								title={t.label}
 								onclick={() => selectTab(t.id)}
+								{...(useGlobalTabs ? panel.tabDrag(t.id) : {})}
 							>
-								<t.icon /><span>{t.label}</span>
+								<t.icon />
 							</button>
 						{/each}
 					</div>
@@ -227,7 +233,6 @@
 		flex: none;
 		min-width: 0;
 		min-height: 0;
-		height: 100%;
 	}
 	.panel {
 		flex: 1;
@@ -259,8 +264,6 @@
 		gap: var(--space-5);
 		padding: var(--space-3) var(--space-4) var(--space-4);
 		overflow: auto;
-		flex: 1;
-		min-height: 0;
 	}
 	.panel :global(.panel-body section) {
 		display: flex;
@@ -274,7 +277,6 @@
 		letter-spacing: 0.04em;
 		display: flex;
 		justify-content: space-between;
-		align-items: center;
 		gap: var(--space-2);
 	}
 	.panel :global(.panel-none) {
@@ -287,7 +289,7 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-1);
-		min-height: 44px;
+		height: var(--titlebar-height, 38px);
 		padding: 0 var(--space-2);
 		border-bottom: 1px solid var(--border);
 		flex: none;
@@ -295,7 +297,7 @@
 	.dtabs {
 		display: flex;
 		align-items: center;
-		gap: 2px;
+		gap: 1px;
 		flex: 1;
 		min-width: 0;
 		overflow-x: auto;
@@ -306,25 +308,19 @@
 	}
 	.dtab {
 		flex: none;
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		height: 28px;
-		padding: 0 var(--space-2);
+		display: grid;
+		place-items: center;
+		width: 26px;
+		height: 26px;
 		border: none;
 		border-radius: var(--radius-xs);
 		background: transparent;
 		color: var(--text-muted);
-		font: inherit;
-		font-size: var(--text-xs);
-		font-weight: 500;
-		white-space: nowrap;
 		cursor: pointer;
 	}
 	.dtab :global(svg) {
 		width: 14px;
 		height: 14px;
-		flex: none;
 	}
 	.dtab:hover {
 		background: var(--surface-hover);
@@ -336,7 +332,6 @@
 	.dtab.on {
 		background: var(--accent-soft);
 		color: var(--accent-text);
-		font-weight: 600;
 	}
 	.dtab.on :global(svg) {
 		color: var(--accent);

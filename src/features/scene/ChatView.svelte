@@ -3,25 +3,31 @@
 	import { onMount, tick, untrack } from "svelte";
 	import { _ } from "svelte-i18n";
 	import {
-		Bookmark,
 		BookOpen,
-		Brain,
+		Database,
 		FastForward,
 		FileSearch,
+		Gauge,
 		GitBranch,
 		ImagePlus,
+		Images,
 		ListTree,
 		PanelLeft,
 		Plus,
 		RefreshCw,
 		Send,
+		SlidersHorizontal,
 		Square,
 		Users,
 		X,
 	} from "@lucide/svelte";
 	import { layout } from "$/app/layout.svelte";
+	import { nav } from "$/app/nav.svelte";
+	import { panel, type PanelTab } from "$/app/panel.svelte";
 	import Sidebar from "$/app/Sidebar.svelte";
+	import SidePanel from "$/app/SidePanel.svelte";
 	import { theme } from "$/app/theme.svelte";
+	import { titlebarMenu } from "$/app/titlebarMenu.svelte";
 	import { castStore } from "$/features/character/castStore.svelte";
 	import { cgVariants, pickVariants } from "$/features/character/cgVariants";
 	import { toBlocks } from "$/features/character/format";
@@ -36,7 +42,6 @@
 	import {
 		Avatar,
 		Button,
-		ChipPicker,
 		ContextMenu,
 		EmptyState,
 		IconButton,
@@ -45,7 +50,7 @@
 		type AvatarFrameShape,
 		type MenuItem,
 	} from "$shared/ui";
-	import ChatPanel, { type ScenePanelKind } from "./ChatPanel.svelte";
+	import ChatPanel from "./ChatPanel.svelte";
 	import MessageItem from "./MessageItem.svelte";
 	import NewStoryDialog from "./NewStoryDialog.svelte";
 	import ReadView from "./ReadView.svelte";
@@ -78,6 +83,7 @@
 	let draft = $state("");
 	let composing = false;
 
+	let newStoryHost = $state<string>();
 	let newStoryOpen = $state(false);
 	let newStoryLoading = $state(false);
 	let storyOptions = $state<StoryOptions>({ personas: [], cast: [], presets: [], profiles: [] });
@@ -85,8 +91,6 @@
 	let previewOpen = $state(false);
 	let previewLoading = $state(false);
 	let previewData = $state<PromptPreview | null>(null);
-	let rightPanel = $state<ScenePanelKind | null>(null);
-	let memoryDismissed = $state(false);
 	let memoryTab = $state<MemoryTabId>("diary");
 
 	let splitSeq = $state<number | null>(null);
@@ -117,21 +121,6 @@
 	const activeDraft = $derived(store.activeDraft);
 	const mainCharId = $derived(activeStory?.people?.[0] ?? null);
 	const isMemoryOn = $derived(memoryEnabled ?? memory.pluginEnabled);
-	const activeRightPanel = $derived.by<ScenePanelKind | null>(() => {
-		if (!activeStory) return null;
-		if (
-			rightPanel === "branches" ||
-			rightPanel === "bookmarks" ||
-			rightPanel === "toc" ||
-			rightPanel === "cast"
-		) {
-			return rightPanel;
-		}
-		if (rightPanel === "memory") return isMemoryOn ? "memory" : null;
-		return isMemoryOn && !memoryDismissed && !layout.narrow ? "memory" : null;
-	});
-	const showSidePanel = $derived(activeRightPanel !== null);
-	const reserveRightCol = $derived(showSidePanel && !layout.narrow);
 
 	const bookmarkedMap = $derived(new Map(store.bookmarks.map((b) => [b.seq, b])));
 	const chapterMap = $derived(new Map(memory.chapters.map((c, i) => [c.seq, { num: i + 1, title: c.title }])));
@@ -171,6 +160,58 @@
 			}
 		}
 		return [...seen.entries()].map(([id, label]) => ({ id, label }));
+	});
+
+	// Right side panel tabs (1.0 order & IDs), registered for Titlebar / SidePanel
+	$effect(() => {
+		if (readMode || !activeStory) return;
+		const tabs: PanelTab[] = [
+			{ id: "settings", label: $_("chatView.tabSettings"), icon: SlidersHorizontal },
+			{ id: "context", label: $_("chatView.tabContext"), icon: Gauge },
+			{ id: "toc", label: $_("chatView.tabToc"), icon: ListTree },
+			...(isMemoryOn ? [{ id: "memory", label: $_("chatView.tabMemory"), icon: Database }] : []),
+			{ id: "branches", label: $_("chatView.tabBranches"), icon: GitBranch },
+			{ id: "assets", label: $_("chatView.tabAssets"), icon: Images },
+			{ id: "cast", label: $_("chatView.tabCast"), icon: Users },
+		];
+		return panel.register(tabs, "settings");
+	});
+
+	// Title bar ⋮ menu items (1.0 placement: read mode, prompt preview, branch from last, list toggle)
+	$effect(() => {
+		return titlebarMenu.register(() => {
+			const items: MenuItem[] = [];
+			if (!embedded) {
+				items.push({
+					label: listShown ? $_("scene.closeListAria") : $_("scene.openListAria"),
+					icon: PanelLeft,
+					onselect: () => (showList = !showList),
+				});
+			}
+			if (activeStory) {
+				items.push(
+					{
+						label: readMode ? $_("chatExtra.readView.toChatMode") : $_("chatView.readModeAria"),
+						icon: BookOpen,
+						onselect: () => (readMode = !readMode),
+					},
+					{
+						label: $_("scene.previewPrompt.aria"),
+						icon: FileSearch,
+						onselect: () => void openPreview(),
+					},
+					{
+						label: $_("settings.chrome.branchFromLast"),
+						icon: GitBranch,
+						disabled: !lastEvent,
+						onselect: () => {
+							if (lastEvent) void handleFork(lastEvent.seq);
+						},
+					},
+				);
+			}
+			return items;
+		});
 	});
 
 	const showAvatars = $derived(theme.chat.showAvatars);
@@ -268,21 +309,20 @@
 
 	$effect(() => {
 		const storyId = store.activeStoryId;
-		if (activeRightPanel === "branches" && storyId) {
+		if (!readMode && panel.open && panel.tab === "branches" && storyId) {
 			void store.loadBranches(storyId);
 		}
 	});
 
 	$effect(() => {
 		const storyId = store.activeStoryId;
-		if ((activeRightPanel === "bookmarks" || activeRightPanel === "toc") && storyId) {
-			void store.loadBookmarks(storyId);
-		}
+		if (storyId && isMemoryOn) void memory.loadChapters(storyId);
+		else memory.chapters = [];
 	});
 
 	$effect(() => {
 		const storyId = store.activeStoryId;
-		if (activeRightPanel === "cast" && storyId) {
+		if (panel.open && panel.tab === "cast" && storyId) {
 			castStore.ensure(storyId, mainCharId);
 		}
 	});
@@ -348,7 +388,8 @@
 		plusMenu = { x: r.left, y: r.top - 8, above: true };
 	}
 
-	async function openNewStory() {
+	async function openNewStory(host?: string) {
+		newStoryHost = host;
 		if (onGoCharacters) {
 			onGoCharacters();
 			return;
@@ -365,6 +406,10 @@
 	}
 
 	const fallbackNewStoryChar = $derived.by(() => {
+		if (newStoryHost) {
+			const chosen = storyOptions.cast.find((c) => c.id === newStoryHost);
+			if (chosen) return chosen;
+		}
 		if (activeStory?.castActors?.[0]) return activeStory.castActors[0];
 		if (mainCharId) return { id: mainCharId, name: library.character(mainCharId)?.name ?? mainCharId };
 		if (storyOptions.cast[0]) return storyOptions.cast[0];
@@ -374,6 +419,15 @@
 	async function handleCreateStory(input: CreateStoryInput) {
 		await store.createStory(input);
 		newStoryOpen = false;
+	}
+
+	async function handleDeleteActiveStory() {
+		if (!activeStory) return;
+		const id = activeStory.id;
+		await store.deleteStory(id);
+		if (embedded && nav.current.page === "scene" && nav.current.storyId === id) {
+			void nav.replace({ page: "scene", storyId: store.activeStoryId ?? undefined });
+		}
 	}
 
 	async function openPreview() {
@@ -387,25 +441,6 @@
 			previewData = null;
 		} finally {
 			previewLoading = false;
-		}
-	}
-
-	function toggleRightPanel(kind: ScenePanelKind) {
-		if (kind === "memory") {
-			if (activeRightPanel === "memory") {
-				rightPanel = null;
-				memoryDismissed = true;
-			} else {
-				memoryDismissed = false;
-				rightPanel = "memory";
-			}
-			return;
-		}
-		if (rightPanel === kind) {
-			rightPanel = null;
-			memoryDismissed = true;
-		} else {
-			rightPanel = kind;
 		}
 	}
 
@@ -430,8 +465,7 @@
 			await memory.splitChapter(activeStory.id, splitSeq, title);
 			splitSeq = null;
 			memoryTab = "toc";
-			memoryDismissed = false;
-			rightPanel = "memory";
+			panel.show("memory");
 			toasts.show({ tone: "success", message: $_("memory.toc.splitToast") });
 		} catch {
 			// toast handled by IPC client
@@ -530,6 +564,7 @@
 	}
 
 	async function jumpTo(seq: number) {
+		if (layout.narrow && panel.open) panel.toggle();
 		const at = store.events.findIndex((e) => e.seq === seq);
 		if (at >= 0 && at < start) {
 			shownFrom = Math.max(0, at - 5);
@@ -551,10 +586,16 @@
 		}, 1800);
 	}
 
+	function openBranch(id: string) {
+		if (embedded) void nav.go({ page: "scene", storyId: id });
+		else void store.selectStory(id);
+	}
+
 	async function handleFork(seq: number) {
 		try {
 			const created = await store.forkAt(seq);
 			if (created) {
+				if (embedded) void nav.go({ page: "scene", storyId: created });
 				toasts.show({ tone: "success", message: $_("scene.msgItem.branchCreatedToast") });
 			}
 		} catch {
@@ -595,13 +636,13 @@
 		{memory}
 		{embedded}
 		onExitReadMode={() => (readMode = false)}
-		onOpenList={!embedded ? () => {
-			readMode = false;
-			showList = true;
-		} : undefined}
 	/>
 {:else}
-	<div class="chat sc-chat" class:no-list={!listShown} class:no-panel={!reserveRightCol}>
+	<div
+		class="chat sc-chat"
+		class:no-list={!listShown || layout.narrow}
+		class:no-panel={!panel.open || !activeStory || layout.narrow}
+	>
 		{#if listShown}
 			<Sidebar
 				stories={store.stories}
@@ -610,7 +651,7 @@
 				showNav={false}
 				showBottom={false}
 				onopen={(id) => void store.selectStory(id)}
-				oncreate={() => void openNewStory()}
+				oncreate={(id) => void openNewStory(id)}
 				onrename={(id, title) => void store.renameStory(id, title)}
 				onpin={(id, pinned) => void store.pinStory(id, pinned)}
 				ondelete={(id) => void store.deleteStory(id)}
@@ -619,102 +660,6 @@
 		{/if}
 
 		<section class="reader">
-			<header class="scene-head">
-				<div class="scene-head-left">
-					{#if !embedded && !showList}
-						<IconButton label={$_("scene.openListAria")} size="sm" variant="soft" onclick={() => (showList = true)}>
-							<PanelLeft />
-						</IconButton>
-					{/if}
-					{#if activeStory}
-						<h2 class="scene-title">{activeStory.title || $_("scene.untitledStory")}</h2>
-						{#if presenceOptions.length > 0}
-							<div class="scene-presence">
-								<ChipPicker
-									options={presenceOptions}
-									value={store.presence}
-									label={$_("scene.presence.label")}
-									empty={$_("scene.presence.empty")}
-									onchange={(ids) => void handleSetPresence(ids)}
-								/>
-							</div>
-						{/if}
-					{/if}
-				</div>
-				{#if activeStory}
-					<div class="scene-head-right">
-						<IconButton
-							size="sm"
-							label={$_("chat.readMode")}
-							onclick={() => (readMode = true)}
-						>
-							<BookOpen />
-						</IconButton>
-						<Button
-							size="sm"
-							variant="ghost"
-							onclick={() => void openPreview()}
-							loading={previewLoading}
-							aria-label={$_("scene.previewPrompt.aria")}
-						>
-							{#snippet icon()}<FileSearch />{/snippet}
-							{$_("scene.previewPrompt.button")}
-						</Button>
-						<IconButton
-							size="sm"
-							label={$_("chatView.tabToc")}
-							active={activeRightPanel === "toc"}
-							onclick={() => toggleRightPanel("toc")}
-						>
-							<ListTree />
-						</IconButton>
-						<IconButton
-							size="sm"
-							label={$_("chatView.tabCast")}
-							active={activeRightPanel === "cast"}
-							onclick={() => toggleRightPanel("cast")}
-						>
-							<Users />
-						</IconButton>
-						<Button
-							size="sm"
-							variant={activeRightPanel === "bookmarks" ? "soft" : "ghost"}
-							active={activeRightPanel === "bookmarks"}
-							aria-pressed={activeRightPanel === "bookmarks"}
-							aria-label={$_("scene.bookmarks.toggleAria")}
-							onclick={() => toggleRightPanel("bookmarks")}
-						>
-							{#snippet icon()}<Bookmark />{/snippet}
-							{$_("scene.bookmarks.title")}
-						</Button>
-						<Button
-							size="sm"
-							variant={activeRightPanel === "branches" ? "soft" : "ghost"}
-							active={activeRightPanel === "branches"}
-							aria-pressed={activeRightPanel === "branches"}
-							aria-label={$_("scene.branchTree.toggleAria")}
-							onclick={() => toggleRightPanel("branches")}
-						>
-							{#snippet icon()}<GitBranch />{/snippet}
-							{$_("scene.branchTree.title")}
-						</Button>
-						{#if isMemoryOn}
-							<Button
-								size="sm"
-								variant={activeRightPanel === "memory" ? "soft" : "ghost"}
-								active={activeRightPanel === "memory"}
-								aria-pressed={activeRightPanel === "memory"}
-								aria-label={$_("memory.panel.toggleAria")}
-								onclick={() => toggleRightPanel("memory")}
-							>
-								{#snippet icon()}<Brain />{/snippet}
-								{$_("memory.panel.title")}
-							</Button>
-						{/if}
-					</div>
-				{/if}
-			</header>
-
 			<div class="scroll sc-chat-scroll" bind:this={scroller} {onscroll}>
 				{#if !activeStory}
 					<EmptyState title={$_("scene.noStorySelectedTitle")} description={$_("scene.noStorySelectedDesc")}>
@@ -766,6 +711,7 @@
 								onhide={(seq, hidden) => store.setMessageHidden(seq, hidden)}
 								onfork={(seq) => void handleFork(seq)}
 								onbookmark={(seq) => void handleToggleBookmark(seq)}
+								onprompt={() => void openPreview()}
 								onsplitchapter={isMemoryOn ? (seq) => openSplitChapter(seq) : undefined}
 								onusedmemory={isMemoryOn ? (seq) => void openUsedMemory(seq) : undefined}
 							/>
@@ -911,24 +857,30 @@
 			/>
 		</section>
 
-		{#if activeRightPanel && activeStory}
-			<ChatPanel
-				kind={activeRightPanel}
-				story={activeStory}
-				{store}
-				{memory}
-				{memoryPeople}
-				{memoryToday}
-				bind:memoryTab
-				onjump={(seq) => void jumpTo(seq)}
-				oneditbookmark={handleEditBookmarkNote}
-				onremovebookmark={handleRemoveBookmark}
-				oncastchange={() => void store.loadPresence(activeStory.id)}
-				onclose={() => {
-					rightPanel = null;
-					memoryDismissed = true;
-				}}
-			/>
+		{#if panel.open && activeStory}
+			<SidePanel label={$_("chatView.sidePanelAria")} inlineTabs={!embedded}>
+				{#key activeStory.id}
+					<ChatPanel
+						onopenstory={openBranch}
+						story={activeStory}
+						{store}
+						{memory}
+						memoryEnabled={isMemoryOn}
+						{memoryPeople}
+						{memoryToday}
+						bind:memoryTab
+						{presenceOptions}
+						draftText={draft}
+						onjump={(seq) => void jumpTo(seq)}
+						oneditbookmark={handleEditBookmarkNote}
+						onremovebookmark={handleRemoveBookmark}
+						onsetpresence={handleSetPresence}
+						oncastchange={() => void store.loadPresence(activeStory.id)}
+						onpreviewprompt={openPreview}
+						ondeletestory={handleDeleteActiveStory}
+					/>
+				{/key}
+			</SidePanel>
 		{/if}
 
 		<SelectionMenu {scroller} onbookmark={handleSelectionBookmark} />
@@ -1016,45 +968,6 @@
 		min-height: 0;
 		background: var(--surface);
 		position: relative;
-	}
-	.scene-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		min-height: 44px;
-		padding: var(--space-2) var(--space-4);
-		border-bottom: 1px solid var(--border);
-		background: var(--surface);
-		flex-wrap: wrap;
-	}
-	.scene-head-left {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		min-width: 0;
-		flex: 1;
-		flex-wrap: wrap;
-	}
-	.scene-head-right {
-		display: flex;
-		align-items: center;
-		gap: var(--space-1);
-		flex: none;
-	}
-	.scene-title {
-		margin: 0;
-		font-size: var(--text-sm);
-		font-weight: 600;
-		color: var(--text);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		max-width: 220px;
-	}
-	.scene-presence {
-		min-width: 140px;
-		max-width: 360px;
 	}
 	.scroll {
 		flex: 1;

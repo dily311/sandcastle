@@ -7,10 +7,15 @@
 		ChevronsUpDown,
 		House,
 		Images,
+		ListFilter,
 		PanelLeft,
+		Pencil,
+		Pin,
+		PinOff,
 		Plus,
 		Search,
 		Settings,
+		Trash2,
 		UserCircle,
 		UserCog,
 		Users,
@@ -21,9 +26,9 @@
 	import type { StorySummary } from "$/features/scene/types";
 	import { call, commands } from "$shared/ipc/client";
 	import { fileSrc } from "$shared/ipc/file";
-	import { promptText } from "$shared/stores/confirm.svelte";
+	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
-	import { Avatar, IconButton } from "$shared/ui";
+	import { Avatar, ContextMenu, IconButton, type MenuItem } from "$shared/ui";
 	import { layout, SIDEBAR_MAX, SIDEBAR_MIN } from "./layout.svelte";
 	import { nav, type Page } from "./nav.svelte";
 
@@ -31,7 +36,7 @@
 		stories: StorySummary[];
 		activeStoryId: string | null;
 		onopen: (id: string) => void;
-		oncreate?: () => void;
+		oncreate?: (charId?: string) => void;
 		onclose?: () => void;
 		onrename?: (id: string, title: string) => void;
 		onpin?: (id: string, pinned: boolean) => void;
@@ -55,25 +60,228 @@
 		showBottom = true,
 	}: Props = $props();
 
+	type SortBy = "recent" | "name";
+	type GroupBy = "none" | "character";
+	type GroupSortBy = "recent" | "name";
+
+	const SORT_KEYS: SortBy[] = ["recent", "name"];
+	const SORT_LABEL = $derived<Record<SortBy, string>>({
+		recent: $_("settings.chrome.sortUpdated"),
+		name: $_("settings.chrome.sortName"),
+	});
+	const GROUP_SORT_LABEL = $derived<Record<GroupSortBy, string>>({
+		recent: $_("settings.chrome.groupSortRecent"),
+		name: $_("settings.chrome.groupSortName"),
+	});
+
+	interface Pref {
+		pinnedOpen: boolean;
+		recentOpen: boolean;
+		sortBy: SortBy;
+		desc: boolean;
+		group: GroupBy;
+		groupSortBy: GroupSortBy;
+		groupSortDesc: boolean;
+		char: string | null;
+		showAvatar: boolean;
+	}
+
+	const PREF = "sc.sidebar.list";
+	const DEFAULT_PREF: Pref = {
+		pinnedOpen: true,
+		recentOpen: true,
+		sortBy: "recent",
+		desc: true,
+		group: "character",
+		groupSortBy: "recent",
+		groupSortDesc: true,
+		char: null,
+		showAvatar: true,
+	};
+
+	function readPref(): Pref {
+		try {
+			const p = JSON.parse(localStorage.getItem(PREF) ?? "{}");
+			return {
+				pinnedOpen: p.pinnedOpen !== false,
+				recentOpen: p.recentOpen !== false,
+				sortBy: p.sortBy === "name" ? "name" : "recent",
+				desc: p.desc !== false,
+				group: p.group === "none" ? "none" : "character",
+				groupSortBy: p.groupSortBy === "name" ? "name" : "recent",
+				groupSortDesc: p.groupSortDesc !== false,
+				char: typeof p.char === "string" ? p.char : null,
+				showAvatar: p.showAvatar !== false,
+			};
+		} catch {
+			return { ...DEFAULT_PREF };
+		}
+	}
+
+	const pref0 = readPref();
+	let pinnedOpen = $state(pref0.pinnedOpen);
+	let recentOpen = $state(pref0.recentOpen);
+	let sortBy = $state<SortBy>(pref0.sortBy);
+	let desc = $state(pref0.desc);
+	let group = $state<GroupBy>(pref0.group);
+	let groupSortBy = $state<GroupSortBy>(pref0.groupSortBy);
+	let groupSortDesc = $state(pref0.groupSortDesc);
+	let charFilter = $state<string | null>(pref0.char);
+	let showAvatar = $state(pref0.showAvatar);
+
+	$effect(() => {
+		try {
+			localStorage.setItem(
+				PREF,
+				JSON.stringify({
+					pinnedOpen,
+					recentOpen,
+					sortBy,
+					desc,
+					group,
+					groupSortBy,
+					groupSortDesc,
+					char: charFilter,
+					showAvatar,
+				} satisfies Pref),
+			);
+		} catch {
+			// ignore storage failure
+		}
+	});
+
 	const PAGE = 20;
 	let shown = $state(PAGE);
-	let recentOpen = $state(true);
+	let groupShown = $state<Record<string, number>>({});
 	let searchOpen = $state(false);
 	let convQuery = $state("");
+	let folded = $state<Set<string>>(new Set());
 
 	const cur = $derived(nav.current);
+	const navPage = $derived(cur.page === "scene" && activeStoryId ? "character" : cur.page);
 	const resolvedAriaLabel = $derived(ariaLabel ?? $_("settings.chrome.appMenuAria"));
 	const convQ = $derived(convQuery.trim().toLowerCase());
+	const nameOrder = new Intl.Collator("ko");
 
-	const filtered = $derived(
+	function hostIdOf(s: StorySummary): string {
+		return s.people[0] ?? s.castActors?.[0]?.id ?? "__none__";
+	}
+
+	function hostOf(id: string, sample?: StorySummary) {
+		const ch = id !== "__none__" ? library.character(id) : undefined;
+		const fallbackActor = sample?.castActors?.find((a) => a.id === id) ?? sample?.castActors?.[0];
+		return {
+			id,
+			name: ch?.name || fallbackActor?.name || $_("settings.dataSec.counts.characters"),
+			avatar: ch?.avatar ?? null,
+			avatarFit: ch?.avatarFit ?? null,
+			color: ch?.color ?? null,
+		};
+	}
+
+	const hostOptions = $derived.by(() => {
+		const seen = new Map<string, string>();
+		for (const c of library.characters) seen.set(c.id, c.name);
+		for (const s of stories) {
+			const hid = hostIdOf(s);
+			if (hid !== "__none__" && !seen.has(hid)) {
+				seen.set(hid, hostOf(hid, s).name);
+			}
+		}
+		return [...seen.entries()]
+			.map(([id, name]) => ({ id, name }))
+			.sort((a, b) => nameOrder.compare(a.name, b.name));
+	});
+
+	$effect(() => {
+		if (charFilter && stories.length && !hostOptions.some((h) => h.id === charFilter)) {
+			charFilter = null;
+		}
+	});
+
+	const customized = $derived(
+		sortBy !== DEFAULT_PREF.sortBy ||
+			desc !== DEFAULT_PREF.desc ||
+			group !== DEFAULT_PREF.group ||
+			groupSortBy !== DEFAULT_PREF.groupSortBy ||
+			groupSortDesc !== DEFAULT_PREF.groupSortDesc ||
+			charFilter !== null ||
+			!showAvatar,
+	);
+
+	function resetView() {
+		({ sortBy, desc, group, groupSortBy, groupSortDesc, showAvatar } = { ...DEFAULT_PREF });
+		charFilter = null;
+		shown = PAGE;
+		groupShown = {};
+	}
+
+	const base = $derived(
 		stories.filter((s) => {
+			const hid = hostIdOf(s);
+			if (charFilter && hid !== charFilter) return false;
 			if (!convQ) return true;
 			const title = (s.title || "").toLowerCase();
+			const hostName = hostOf(hid, s).name.toLowerCase();
 			const cast = (s.castActors ?? []).map((a) => a.name.toLowerCase()).join(" ");
-			return title.includes(convQ) || cast.includes(convQ);
+			return title.includes(convQ) || hostName.includes(convQ) || cast.includes(convQ);
 		}),
 	);
-	const shownStories = $derived(filtered.slice(0, shown));
+
+	function sortStories(list: StorySummary[]): StorySummary[] {
+		const sign = desc ? -1 : 1;
+		return [...list].sort((a, b) => {
+			if (sortBy === "name") {
+				return sign * nameOrder.compare(a.title || "", b.title || "");
+			}
+			const ta = a.at ?? 0;
+			const tb = b.at ?? 0;
+			if (ta !== tb) return sign * (ta - tb);
+			return 0;
+		});
+	}
+
+	const pinned = $derived(sortStories(base.filter((s) => s.pinned)));
+	const unpinned = $derived(sortStories(base.filter((s) => !s.pinned)));
+	const rootsShown = $derived(unpinned.slice(0, shown));
+	const limitOf = (id: string) => groupShown[id] ?? shown;
+
+	const sections = $derived.by(() => {
+		const m = new Map<string, StorySummary[]>();
+		for (const s of unpinned) {
+			const hid = hostIdOf(s);
+			const group = m.get(hid);
+			if (group) group.push(s);
+			else m.set(hid, [s]);
+		}
+		return [...m.entries()]
+			.map(([id, list]) => ({
+				id,
+				name: hostOf(id, list[0]).name,
+				list,
+				latestAt: Math.max(0, ...list.map((s) => s.at ?? 0)),
+			}))
+			.sort((a, b) => {
+				const v =
+					groupSortBy === "name"
+						? nameOrder.compare(a.name, b.name)
+						: a.latestAt - b.latestAt;
+				return groupSortDesc ? -v : v;
+			});
+	});
+
+	const charName = $derived(
+		charFilter
+			? (hostOptions.find((h) => h.id === charFilter)?.name ?? $_("settings.dataSec.counts.characters"))
+			: $_("settings.chrome.allChars"),
+	);
+
+	function toggleFold(id: string) {
+		const next = new Set(folded);
+		if (next.has(id)) next.delete(id);
+		else next.add(id);
+		folded = next;
+	}
 
 	function isSelected(id: string): boolean {
 		if (showNav) return cur.page === "scene" && activeStoryId === id;
@@ -109,6 +317,141 @@
 			return;
 		}
 		void nav.go({ page } as never);
+	}
+
+	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[]; storyId?: string } | null>(null);
+	const menuFor = $derived(menu?.storyId ?? null);
+
+	function viewMenu(e: MouseEvent) {
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		const pick = (fn: () => void) => () => {
+			fn();
+			shown = PAGE;
+			groupShown = {};
+		};
+		menu = {
+			at: { x: r.right, y: r.bottom + 4, align: "end" },
+			items: [
+				{
+					label: $_("settings.chrome.groupBy"),
+					value: group === "character" ? $_("settings.dataSec.counts.characters") : $_("settings.chrome.subGroupNone"),
+					children: [
+						{ label: $_("settings.chrome.subGroupNone"), checked: group === "none", onselect: pick(() => (group = "none")) },
+						{ label: $_("settings.dataSec.counts.characters"), checked: group === "character", onselect: pick(() => (group = "character")) },
+					],
+				},
+				{
+					label: $_("settings.chrome.groupSort"),
+					value: GROUP_SORT_LABEL[groupSortBy],
+					visible: group !== "none",
+					children: [
+						...(Object.keys(GROUP_SORT_LABEL) as GroupSortBy[]).map((k) => ({
+							id: k,
+							label: GROUP_SORT_LABEL[k],
+							checked: groupSortBy === k,
+							onselect: () => (groupSortBy = k),
+						})),
+						{ id: "desc", label: $_("settings.chrome.desc"), separator: true, checked: groupSortDesc, onselect: () => (groupSortDesc = true) },
+						{ id: "asc", label: $_("settings.chrome.asc"), checked: !groupSortDesc, onselect: () => (groupSortDesc = false) },
+					],
+				},
+				{
+					label: $_("settings.chrome.filter"),
+					value: charName,
+					children: [
+						{ id: "all", label: $_("settings.chrome.allChars"), checked: !charFilter, onselect: pick(() => (charFilter = null)) },
+						...hostOptions.map((c) => ({
+							id: c.id,
+							label: c.name,
+							checked: charFilter === c.id,
+							onselect: pick(() => (charFilter = c.id)),
+						})),
+					],
+				},
+				{
+					label: $_("settings.chrome.sortBy"),
+					value: SORT_LABEL[sortBy],
+					children: [
+						...SORT_KEYS.map((k) => ({ id: k, label: SORT_LABEL[k], checked: sortBy === k, onselect: () => (sortBy = k) })),
+						{ id: "desc", label: $_("settings.chrome.desc"), separator: true, checked: desc, onselect: () => (desc = true) },
+						{ id: "asc", label: $_("settings.chrome.asc"), checked: !desc, onselect: () => (desc = false) },
+					],
+				},
+				{
+					label: $_("settings.chrome.display"),
+					children: [
+						{ id: "avatar", label: $_("settings.chrome.charImage"), checked: showAvatar, onselect: () => (showAvatar = !showAvatar) },
+					],
+				},
+				{ label: $_("settings.chrome.resetDefault"), separator: true, disabled: !customized, onselect: resetView },
+				{
+					label: $_("settings.chrome.showAll"),
+					disabled: !charFilter && shown >= unpinned.length,
+					onselect: () => {
+						charFilter = null;
+						groupShown = {};
+						shown = Number.MAX_SAFE_INTEGER;
+					},
+				},
+			],
+		};
+	}
+
+	function storyMenu(s: StorySummary, at: { x: number; y: number; align?: "start" | "end" }) {
+		const title = s.title || $_("convCard.untitled");
+		const items: MenuItem[] = [];
+		if (onrename) {
+			items.push({
+				label: $_("settings.chrome.rename"),
+				icon: Pencil,
+				onselect: async () => {
+					const t = await promptText({
+						title: $_("settings.chrome.convTitle"),
+						input: { value: s.title, placeholder: $_("settings.chrome.convTitle") },
+						confirmLabel: $_("common.save"),
+					});
+					if (t?.trim()) onrename(s.id, t.trim());
+				},
+			});
+		}
+		if (onpin) {
+			items.push({
+				label: s.pinned ? $_("settings.chrome.unpin") : $_("settings.chrome.pin"),
+				icon: s.pinned ? PinOff : Pin,
+				onselect: () => onpin(s.id, !s.pinned),
+			});
+		}
+		if (ondelete) {
+			items.push({
+				label: $_("common.delete"),
+				icon: Trash2,
+				danger: true,
+				separator: items.length > 0,
+				onselect: async () => {
+					const ok = await confirmAction({
+						title: $_("convCard.deleteTitle"),
+						message: $_("convCard.deleteMsg", { values: { title } }),
+						confirmLabel: $_("common.delete"),
+						danger: true,
+					});
+					if (ok) ondelete(s.id);
+				},
+			});
+		}
+		if (!items.length) return;
+		menu = { at, items, storyId: s.id };
+	}
+
+	function openRowMenu(e: MouseEvent, s: StorySummary) {
+		e.stopPropagation();
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		storyMenu(s, { x: r.right, y: r.bottom + 4, align: "end" });
+	}
+
+	function rightClick(e: MouseEvent, s: StorySummary) {
+		if (!onrename && !onpin && !ondelete) return;
+		e.preventDefault();
+		storyMenu(s, { x: e.clientX, y: e.clientY });
 	}
 
 	$effect(() => {
@@ -199,6 +542,48 @@
 	onkeydown={(e) => e.key === "Escape" && (profileOpen = false)}
 />
 
+{#snippet row(s: StorySummary, depth: number)}
+	<ConvCard
+		story={s}
+		host={hostOf(hostIdOf(s), s)}
+		{depth}
+		{showAvatar}
+		selected={isSelected(s.id)}
+		expanded={menuFor === s.id}
+		onopen={() => openStory(s.id)}
+		oncontextmenu={(e) => rightClick(e, s)}
+		onmenu={onrename || onpin || ondelete ? (e) => openRowMenu(e, s) : undefined}
+	/>
+{/snippet}
+
+{#snippet tools(hostId: string | null = charFilter, groupName?: string)}
+	<IconButton
+		label={$_("sidebar.searchChats")}
+		size="sm"
+		active={searchOpen || !!convQuery}
+		onclick={() => {
+			searchOpen = !searchOpen;
+			if (!searchOpen) convQuery = "";
+		}}
+	>
+		<Search />
+	</IconButton>
+	<IconButton label={$_("sidebar.viewOptions")} size="sm" onclick={viewMenu}>
+		<ListFilter />
+	</IconButton>
+	{#if oncreate}
+		<IconButton label={groupName ? $_("settings.chrome.newConvFor", { values: { name: groupName } }) : $_("scene.newStoryAria")}
+			size="sm" onclick={() => oncreate(hostId && hostId !== "__none__" ? hostId : undefined)}>
+			<Plus />
+		</IconButton>
+	{/if}
+	{#if onclose}
+		<IconButton label={$_("scene.closeListAria")} size="sm" onclick={onclose}>
+			<PanelLeft />
+		</IconButton>
+	{/if}
+{/snippet}
+
 <aside class="sidebar sc-sidebar" aria-label={resolvedAriaLabel} style:--sidebar-width="{layout.sidebarWidth}px">
 	{#if showNav}
 		<nav aria-label={$_("settings.chrome.navAria")}>
@@ -206,8 +591,8 @@
 				<button
 					type="button"
 					class="item"
-					class:on={cur.page === it.page}
-					aria-current={cur.page === it.page ? "page" : undefined}
+					class:on={navPage === it.page}
+					aria-current={navPage === it.page ? "page" : undefined}
 					onclick={() => openNav(it.page)}
 				>
 					<it.icon /><span>{it.label}</span>
@@ -217,6 +602,24 @@
 	{/if}
 
 	<div class="lists">
+		{#if pinned.length}
+			<div class="pinnedList">
+				<button
+					type="button"
+					class="group head"
+					aria-expanded={pinnedOpen}
+					onclick={() => (pinnedOpen = !pinnedOpen)}
+				>
+					{$_("sidebar.pinned")}<ChevronDown class={pinnedOpen ? "" : "rot"} />
+				</button>
+				{#if pinnedOpen}
+					<ul class="pinned">
+						{#each pinned as s (s.id)}{@render row(s, 0)}{/each}
+					</ul>
+				{/if}
+			</div>
+		{/if}
+
 		{#if searchOpen || convQuery}
 			<div class="sb-search">
 				<Search />
@@ -238,63 +641,73 @@
 			</div>
 		{/if}
 
-		<div class="listbar">
-			<button
-				type="button"
-				class="group head"
-				aria-expanded={recentOpen}
-				onclick={() => (recentOpen = !recentOpen)}
-			>
-				<span class="gn">{$_("sidebar.recentChats")}</span><ChevronDown class={recentOpen ? "" : "rot"} />
-			</button>
-			<span class="sp"></span>
-			<IconButton
-				label={$_("sidebar.searchChats")}
-				size="sm"
-				active={searchOpen || !!convQuery}
-				onclick={() => {
-					searchOpen = !searchOpen;
-					if (!searchOpen) convQuery = "";
-				}}
-			>
-				<Search />
-			</IconButton>
-			{#if oncreate}
-				<IconButton label={$_("scene.newStoryAria")} size="sm" onclick={oncreate}>
-					<Plus />
-				</IconButton>
-			{/if}
-			{#if onclose}
-				<IconButton label={$_("scene.closeListAria")} size="sm" onclick={onclose}>
-					<PanelLeft />
-				</IconButton>
-			{/if}
-		</div>
+		{#if group !== "character" || !sections.length}
+			<div class="listbar">
+				<button
+					type="button"
+					class="group head"
+					aria-expanded={recentOpen}
+					title={charFilter ? charName : ""}
+					onclick={() => (recentOpen = !recentOpen)}
+				>
+					<span class="gn">{charFilter ? charName : $_("sidebar.recentChats")}</span><ChevronDown class={recentOpen ? "" : "rot"} />
+				</button>
+				<span class="sp"></span>
+				{@render tools()}
+			</div>
+		{/if}
 
-		{#if recentOpen}
-			<ul class="tree conv-cards">
-				{#each shownStories as story (story.id)}
-					<li>
-						<ConvCard
-							{story}
-							compact
-							selected={isSelected(story.id)}
-							onopen={() => openStory(story.id)}
-							onrename={onrename ? (title) => onrename(story.id, title) : undefined}
-							onpin={onpin ? (pinned) => onpin(story.id, pinned) : undefined}
-							ondelete={ondelete ? () => ondelete(story.id) : undefined}
-						/>
-					</li>
-				{/each}
-				{#if !shownStories.length}
-					<li class="empty">{$_("scene.noStories")}</li>
-				{:else if filtered.length > shownStories.length}
-					<li>
-						<button type="button" class="show-more" onclick={() => (shown += PAGE)}>
-							{$_("settings.chrome.showMore")}
-							<small>{$_("settings.chrome.remainingCount", { values: { count: filtered.length - shownStories.length } })}</small>
-						</button>
-					</li>
+		{#if group === "character" || recentOpen}
+			<ul class="tree">
+				{#if group === "character"}
+					{#each sections as sec, i (sec.id)}
+						{@const n = limitOf(sec.id)}
+						<li class="grp" class:first={i === 0}>
+							<div class="gh">
+								<button
+									type="button"
+									class="group head"
+									aria-expanded={!folded.has(`g:${sec.id}`)}
+									title={$_("settings.chrome.sectionCountTitle", { values: { name: sec.name, count: sec.list.length } })}
+									onclick={() => toggleFold(`g:${sec.id}`)}
+								>
+									<span class="gn">{sec.name}</span><ChevronDown class={folded.has(`g:${sec.id}`) ? "rot" : ""} />
+								</button>
+								<span class="sp"></span>
+								<span class="tools">{@render tools(sec.id, i === 0 ? undefined : sec.name)}</span>
+							</div>
+							{#if !folded.has(`g:${sec.id}`)}
+								<ul class="gl">
+									{#each sec.list.slice(0, n) as s (s.id)}{@render row(s, 0)}{/each}
+									{#if sec.list.length > n}
+										<li>
+											<button
+												type="button"
+												class="show-more"
+												onclick={() => (groupShown[sec.id] = (groupShown[sec.id] ?? shown) + PAGE)}
+											>
+												{$_("settings.chrome.showMore")}
+												<small>{$_("settings.chrome.remainingCount", { values: { count: sec.list.length - n } })}</small>
+											</button>
+										</li>
+									{/if}
+								</ul>
+							{/if}
+						</li>
+					{/each}
+					{#if !sections.length}<li class="empty">{$_("scene.noStories")}</li>{/if}
+				{:else}
+					{#each rootsShown as s (s.id)}{@render row(s, 0)}{/each}
+					{#if !rootsShown.length}
+						<li class="empty">{$_("scene.noStories")}</li>
+					{:else if unpinned.length > rootsShown.length}
+						<li>
+							<button type="button" class="show-more" onclick={() => (shown += PAGE)}>
+								{$_("settings.chrome.showMore")}
+								<small>{$_("settings.chrome.remainingCount", { values: { count: unpinned.length - rootsShown.length } })}</small>
+							</button>
+						</li>
+					{/if}
 				{/if}
 			</ul>
 		{/if}
@@ -398,6 +811,10 @@
 	{/if}
 </aside>
 
+{#if menu}
+	<ContextMenu at={menu.at} items={menu.items} label={$_("settings.chrome.chatMenuAria")} onclose={() => (menu = null)} />
+{/if}
+
 <style>
 	.sidebar {
 		display: flex;
@@ -419,7 +836,46 @@
 		gap: 2px;
 		margin: var(--space-3) 0 var(--space-1);
 	}
-	.listbar .group.head {
+	.grp {
+		margin-top: var(--space-2);
+	}
+	.grp.first {
+		margin-top: var(--space-3);
+	}
+	.gh {
+		position: sticky;
+		top: 0;
+		z-index: 2;
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		padding: 2px 0;
+		background: var(--bg);
+	}
+	.gh :global(button:focus-visible) {
+		outline-offset: -2px;
+	}
+	.lists ul.gl {
+		padding: 0;
+		overflow: visible;
+	}
+	.tools {
+		display: inline-flex;
+		opacity: 0;
+		transition: opacity var(--duration-fast) var(--ease);
+	}
+	.grp.first .tools,
+	.grp:hover .tools,
+	.grp:focus-within .tools {
+		opacity: 1;
+	}
+	@media (hover: none) {
+		.tools {
+			opacity: 1;
+		}
+	}
+	.listbar .group.head,
+	.gh .group.head {
 		flex: 0 1 auto;
 		min-width: 0;
 		margin: 0;
@@ -555,10 +1011,20 @@
 		min-height: 0;
 		padding-bottom: var(--space-2);
 	}
-	.lists ul.conv-cards {
+	.pinnedList {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		padding: 0 var(--space-2);
+		margin-top: var(--space-2);
+	}
+	.pinnedList .group.head {
+		padding: 0 0 0 var(--space-1);
+	}
+	.pinnedList ul.pinned {
+		padding: 0;
+	}
+	.pinnedList :global(.open) {
+		padding: 0 var(--space-2) 0 0;
 	}
 	.show-more {
 		display: block;

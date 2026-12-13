@@ -20,6 +20,7 @@ export { default as ItemCard } from "./ItemCard.svelte";
 export { default as ListToolbar, type ListOption } from "./ListToolbar.svelte";
 export { Pager, PAGE_BATCH } from "./pager.svelte";
 export { default as ProfilePicker, type ProfileOption } from "./ProfilePicker.svelte";
+export { default as ProviderIcon } from "./ProviderIcon.svelte";
 export { default as SearchSelect, type SearchSelectOption } from "./SearchSelect.svelte";
 export { default as Segmented } from "./Segmented.svelte";
 export { default as Select } from "./Select.svelte";

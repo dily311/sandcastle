@@ -1,268 +1,140 @@
 <script lang="ts">
+	import { Ellipsis } from "@lucide/svelte";
 	import { _ } from "svelte-i18n";
-	import { Pencil, Pin, PinOff, Trash2 } from "@lucide/svelte";
-	import { confirmAction } from "$shared/stores/confirm.svelte";
-	import { ContextMenu, IconButton, type MenuItem } from "$shared/ui";
-	import { absolute, relative } from "./time";
+	import type { Character } from "$/features/character/library.svelte";
+	import { fileSrc } from "$shared/ipc/file";
+	import { Avatar } from "$shared/ui";
+	import { relative } from "./time";
 	import type { StorySummary } from "./types";
 
-	interface Props {
+	let { story: s, host, depth, showAvatar, selected, expanded, onopen, oncontextmenu, onmenu }: {
 		story: StorySummary;
-		selected?: boolean;
-		compact?: boolean;
+		host: Pick<Character, "name" | "avatar" | "avatarFit" | "color">;
+		depth: number;
+		showAvatar: boolean;
+		selected: boolean;
+		expanded: boolean;
 		onopen: () => void;
-		onrename?: (title: string) => void;
-		onpin?: (pinned: boolean) => void;
-		ondelete?: () => void;
-	}
+		oncontextmenu: (e: MouseEvent) => void;
+		onmenu?: (e: MouseEvent) => void;
+	} = $props();
 
-	let { story, selected = false, compact = false, onopen, onrename, onpin, ondelete }: Props = $props();
-
-	const title = $derived(story.title || $_("convCard.untitled"));
-	const castNames = $derived((story.castActors ?? []).map((a) => a.name).filter(Boolean).join(" · "));
-
-	let editing = $state(false);
-	let draft = $state("");
-
-	function startEdit() {
-		if (!onrename) return;
-		draft = story.title;
-		editing = true;
-	}
-
-	function commit() {
-		if (!editing) return;
-		editing = false;
-		const trimmed = draft.trim();
-		if (trimmed && trimmed !== story.title) {
-			onrename?.(trimmed);
-		}
-	}
-
-	function focusSelect(el: HTMLInputElement) {
-		el.focus();
-		el.select();
-	}
-
-	async function handleDelete() {
-		if (!ondelete) return;
-		const ok = await confirmAction({
-			title: $_("convCard.deleteTitle"),
-			message: $_("convCard.deleteMsg", { values: { title } }),
-			confirmLabel: $_("common.delete"),
-			danger: true,
-		});
-		if (!ok) return;
-		ondelete();
-	}
-
-	let menu = $state<{ x: number; y: number } | null>(null);
-	const items = $derived.by((): MenuItem[] => {
-		const out: MenuItem[] = [];
-		if (onrename) {
-			out.push({ label: $_("convCard.rename"), icon: Pencil, onselect: startEdit });
-		}
-		if (onpin) {
-			out.push({
-				label: story.pinned ? $_("convCard.unpin") : $_("convCard.pinTop"),
-				icon: story.pinned ? PinOff : Pin,
-				onselect: () => onpin(!story.pinned),
-			});
-		}
-		if (ondelete) {
-			out.push({
-				label: $_("common.delete"),
-				icon: Trash2,
-				danger: true,
-				separator: out.length > 0,
-				onselect: () => void handleDelete(),
-			});
-		}
-		return out;
-	});
+	const title = $derived(s.title || $_("convCard.untitled"));
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-	class="card"
-	class:selected
-	class:compact
-	oncontextmenu={(e) => {
-		if (!items.length) return;
-		e.preventDefault();
-		menu = { x: e.clientX, y: e.clientY };
-	}}
->
-	<div class="top">
-		{#if editing}
-			<input
-				class="rename"
-				bind:value={draft}
-				use:focusSelect
-				aria-label={$_("convCard.nameAria")}
-				onkeydown={(e) => {
-					if (e.key === "Enter") commit();
-					if (e.key === "Escape") editing = false;
-				}}
-				onblur={commit}
-			/>
-		{:else}
-			<button
-				type="button"
-				class="title"
-				aria-current={selected ? "true" : undefined}
-				onclick={onopen}
-				{title}
-			>
-				{title}
-			</button>
+<li class="row" class:on={selected} style:--depth={depth}>
+	<button
+		type="button"
+		class="open"
+		aria-label={title}
+		aria-current={selected ? "true" : undefined}
+		title="{host.name} · {title}{s.at ? ` · ${relative(s.at)}` : ''}"
+		onclick={() => onopen()}
+		{oncontextmenu}
+	>
+		{#if showAvatar}
+			<Avatar name={host.name} src={fileSrc(host.avatar)} fit={host.avatarFit} color={host.color} size={18} />
 		{/if}
-		{#if onrename || onpin}
-			<div class="quick">
-				{#if onrename}
-					<IconButton label={$_("convCard.rename")} size="sm" onclick={startEdit}><Pencil /></IconButton>
-				{/if}
-				{#if onpin}
-					<IconButton
-						label={story.pinned ? $_("convCard.unpin") : $_("convCard.pinTop")}
-						size="sm"
-						active={Boolean(story.pinned)}
-						onclick={() => onpin(!story.pinned)}
-					>
-						<Pin class={story.pinned ? "pinned" : ""} />
-					</IconButton>
-				{/if}
-			</div>
-		{/if}
-	</div>
-	<div class="bottom">
-		<span class="meta">
-			{#if story.at}
-				<time title={absolute(story.at)}>{relative(story.at)}</time>
-			{/if}
-			{#if castNames}
-				<span class="cast">{castNames}</span>
-			{/if}
-		</span>
-		{#if ondelete}
-			<div class="tools">
-				<IconButton label={$_("common.delete")} size="sm" onclick={() => void handleDelete()}><Trash2 /></IconButton>
-			</div>
-		{/if}
-	</div>
-</div>
-<ContextMenu at={menu} {items} label={$_("convCard.menuAria")} onclose={() => (menu = null)} />
+		<span class="t">{title}</span>
+	</button>
+	{#if onmenu}
+		<button
+			type="button"
+			class="more"
+			aria-label={$_("settings.chrome.convMenuAria", { values: { title } })}
+			title={$_("settings.chrome.menuTitle")}
+			aria-haspopup="menu"
+			aria-expanded={expanded}
+			onclick={onmenu}
+		>
+			<Ellipsis />
+		</button>
+	{/if}
+</li>
 
 <style>
-	.card {
+	.row {
+		position: relative;
 		display: flex;
-		flex-direction: column;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
-		background: var(--surface);
-		transition:
-			border-color var(--duration-fast) var(--ease),
-			box-shadow var(--duration-fast) var(--ease);
+		align-items: center;
+		border-radius: var(--radius-sm);
 	}
-	.card:hover {
-		border-color: var(--border-strong);
-		box-shadow: var(--shadow-sm);
+	.row:focus-within {
+		background: var(--surface-hover);
 	}
-	.card.selected {
-		border-color: var(--accent);
-		box-shadow: 0 0 0 1px var(--accent);
+	@media (hover: hover) {
+		.row:hover {
+			background: var(--surface-hover);
+		}
 	}
-	.top {
+	.row.on {
+		background: var(--surface-active);
+	}
+	.open {
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-		padding: var(--space-3) var(--space-2) var(--space-2) var(--space-4);
-	}
-	.title {
 		flex: 1;
 		min-width: 0;
-		padding: 0;
+		height: 30px;
+		padding: 0 var(--space-2) 0 calc(var(--space-2) + var(--depth, 0) * 16px);
 		border: none;
-		background: none;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--text-sm);
 		text-align: left;
-		font-weight: 700;
-		font-size: var(--text-lg);
-		color: var(--accent-text);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 		cursor: pointer;
 	}
-	.title:hover {
-		text-decoration: underline;
+	.open:focus-visible {
+		outline-offset: -2px;
 	}
-	.rename {
+	.row:hover .open,
+	.row.on .open {
+		color: var(--text);
+	}
+	.t {
 		flex: 1;
-		min-width: 0;
-		height: 28px;
-		padding: 0 var(--space-2);
-		border: 1px solid var(--accent);
-		border-radius: var(--radius-xs);
-		background: var(--surface);
-		font-weight: 700;
-		outline: none;
-	}
-	.quick,
-	.tools {
-		display: flex;
-		flex: none;
-	}
-	.quick :global(.pinned) {
-		fill: var(--accent);
-		color: var(--accent);
-		transform: rotate(45deg);
-	}
-	.bottom {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		padding: 0 var(--space-2) var(--space-2) var(--space-4);
-	}
-	.meta {
-		display: flex;
-		align-items: center;
-		gap: var(--space-3);
-		min-width: 0;
-		font-size: var(--text-sm);
-		color: var(--text-faint);
-	}
-	.meta time {
-		flex: none;
-		cursor: help;
-	}
-	.cast {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.compact .top {
-		padding: var(--space-2) var(--space-1) 0 var(--space-3);
-	}
-	.compact .title {
-		font-size: var(--text-sm);
-	}
-	.compact .bottom {
-		padding: 0 var(--space-1) var(--space-1) var(--space-3);
-	}
-	.compact .meta {
-		font-size: var(--text-xs);
-	}
-	.compact .quick :global(.icon-btn:not(.active)),
-	.compact .tools {
+	.more {
+		position: absolute;
+		top: 3px;
+		right: 4px;
+		display: grid;
 		opacity: 0;
-		transition: opacity var(--duration-fast) var(--ease);
+		pointer-events: none;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		padding: 0;
+		border: none;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		color: var(--text-muted);
+		cursor: pointer;
 	}
-	.compact:hover .quick :global(.icon-btn),
-	.compact:hover .tools,
-	.compact:focus-within .quick :global(.icon-btn),
-	.compact:focus-within .tools {
+	.more :global(svg) {
+		width: 15px;
+		height: 15px;
+	}
+	.more:hover {
+		background: var(--surface-active);
+		color: var(--text);
+	}
+	.row:hover .more,
+	.row:focus-within .more,
+	.more[aria-expanded="true"] {
 		opacity: 1;
+		pointer-events: auto;
+	}
+	@media (pointer: coarse) {
+		.open {
+			height: var(--touch-target);
+		}
 	}
 </style>

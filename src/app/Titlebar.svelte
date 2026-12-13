@@ -146,11 +146,12 @@
 				if (!s) return [{ label: $_("nav.home") }];
 				const mainCharId = s.people[0];
 				const ch = mainCharId ? library.character(mainCharId) : undefined;
+				const charName = ch?.name ?? s.castActors?.[0]?.name;
 				const label = s.title || $_("convCard.untitled");
-				if (ch) {
+				if (mainCharId && charName) {
 					return [
 						{ label: $_("nav.character"), to: { page: "character" } },
-						{ label: ch.name, to: { page: "character", charId: ch.id } },
+						{ label: charName, to: { page: "character", charId: mainCharId } },
 						{ label },
 					];
 				}

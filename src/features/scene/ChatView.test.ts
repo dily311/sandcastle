@@ -13,6 +13,9 @@ import type {
 import { installInvokeMock, type MockInvokeController } from "$shared/ipc/mock";
 import { toasts } from "$shared/stores/toast.svelte";
 import { ConfirmHost } from "$shared/ui";
+import { panel as chatPanel } from "$/app/panel.svelte";
+import Titlebar from "$/app/Titlebar.svelte";
+import { theme } from "$/app/theme.svelte";
 import ChatView from "./ChatView.svelte";
 import { createIpcSceneBackend, createSceneStore } from "./sceneStore.svelte";
 import type { SceneBackend } from "./types";
@@ -70,7 +73,7 @@ function setupSceneMock(seed: MockSeed = {}) {
 				actor: "char-yuna",
 				place: null,
 				body: "서점 문 앞 처마 아래서 우산을 접으며 유나가 고개를 돌렸다.",
-				meta: {},
+				meta: { info: { model: "gemini-test", outputTokens: 888 } },
 				deleted: false,
 				hidden: false,
 				candidateCount: 1,
@@ -152,11 +155,30 @@ function setupSceneMock(seed: MockSeed = {}) {
 	for (const s of stories) {
 		presenceByStory[s.id] = seed.presenceByStory?.[s.id] ? [...seed.presenceByStory[s.id]] : [...s.people];
 	}
+	const preferences = new Map<string, Record<string, unknown>>();
 	const roomCastOff = new Set<string>();
 	let forkCounter = 0;
 
 	const controller = installInvokeMock((cmd, args) => {
 		switch (cmd) {
+			case "get_story_settings":
+			case "update_story_settings": {
+				const id = String(args?.story);
+				const story = stories.find((s) => s.id === id)!;
+				const current = preferences.get(id) ?? {
+					profile: story.profile, preset: story.preset, persona: story.persona, model: null,
+					memo: "", authorNote: "", authorNoteDepth: 4, lorebooks: [],
+					locks: { profile: !!story.profile, model: false, preset: !!story.preset, persona: true },
+				};
+				const patch = (args?.patch ?? {}) as Record<string, unknown>;
+				const saved = { ...current, ...patch, locks: Object.assign({}, current.locks, patch.locks) };
+				preferences.set(id, saved);
+				return saved;
+			}
+			case "list_regex_scripts":
+				return [];
+			case "context_usage":
+				return { limit: 8000, used: 100, reserved: 50, history: 80, system: 20 };
 			case "list_stories":
 				return stories.map((s) => ({ ...s, people: [...s.people] }));
 			case "list_people":
@@ -517,6 +539,7 @@ describe("ChatView (real IPC scene screen)", () => {
 	let mock: MockInvokeController | null = null;
 
 	beforeEach(() => {
+		chatPanel.tab = "settings";
 		toasts.items = [];
 	});
 
@@ -524,6 +547,58 @@ describe("ChatView (real IPC scene screen)", () => {
 		mock?.restore();
 		mock = null;
 		toasts.items = [];
+	});
+
+	it("registers chat tabs with optional memory and renders document metadata without a scene header", async () => {
+		mock = setupSceneMock().controller;
+		const store = createSceneStore(() => createIpcSceneBackend());
+		const previous = theme.setting.chat;
+		theme.setting.chat = { ...theme.chat, showModelName: true, showTokens: true };
+		try {
+			const view = render(ChatView, { props: { store, memoryEnabled: false } });
+			const article = await screen.findByRole("article");
+			expect(document.querySelector(".scene-head")).toBeNull();
+			await within(article).findByText("gemini-test");
+			const header = article.querySelector(".sc-msg-ai .sc-msg-head")!;
+			expect(header).toHaveTextContent("#1");
+			expect(header).toHaveTextContent("유나");
+			expect(header).toHaveTextContent("gemini-test");
+			expect(header).toHaveTextContent("888 tok");
+			expect(header.querySelector("time")).toBeTruthy();
+			expect(article.querySelector(".msg-card")).toBeNull();
+			const ids = () => chatPanel.tabs.map((t) => t.id);
+			expect(ids()).toEqual(["settings", "context", "toc", "branches", "assets", "cast"]);
+			await view.rerender({ store, memoryEnabled: true });
+			expect(ids()).toEqual(["settings", "context", "toc", "memory", "branches", "assets", "cast"]);
+		} finally {
+			theme.setting.chat = previous;
+		}
+	});
+
+	it("saves conversation patches and restores memo and author note depth", async () => {
+		mock = setupSceneMock().controller;
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+		const memo = await screen.findByLabelText(/메모 \(AI/);
+		await fireEvent.input(memo, { target: { value: "내 메모" } });
+		await fireEvent.blur(memo);
+		const note = screen.getByLabelText("작가 노트");
+		await fireEvent.input(note, { target: { value: "짧은 문장" } });
+		await fireEvent.blur(note);
+		const depth = screen.getByLabelText("작가 노트 깊이");
+		await fireEvent.input(depth, { target: { value: "7" } });
+		await fireEvent.blur(depth);
+		const updates = () => mock!.calls.filter((c) => c.cmd === "update_story_settings").map((c) => c.args);
+		await waitFor(() => expect(updates()).toEqual([
+			{ story: "story-bookstore", patch: { memo: "내 메모" } },
+			{ story: "story-bookstore", patch: { authorNote: "짧은 문장", authorNoteDepth: 4 } },
+			{ story: "story-bookstore", patch: { authorNote: "짧은 문장", authorNoteDepth: 7 } },
+		]));
+		await fireEvent.click(screen.getByRole("tab", { name: "컨텍스트·프리셋" }));
+		await waitFor(() => expect(mock!.calls.some((c) => c.cmd === "context_usage")).toBe(true));
+		await fireEvent.click(screen.getByRole("tab", { name: "대화 설정" }));
+		expect(screen.getByLabelText(/메모 \(AI/)).toHaveValue("내 메모");
+		expect(screen.getByLabelText("작가 노트 깊이")).toHaveValue(7);
 	});
 
 	it("loads stories and scene events from IPC and switches stories on click", async () => {
@@ -535,14 +610,14 @@ describe("ChatView (real IPC scene screen)", () => {
 
 		const storyList = screen.getByRole("complementary", { name: "이야기 목록" });
 		await waitFor(() =>
-			expect(within(storyList).getByRole("button", { name: /비 오는 날의 서점/ })).toBeInTheDocument(),
+			expect(within(storyList).getByRole("button", { name: "비 오는 날의 서점" })).toBeInTheDocument(),
 		);
 		const log = screen.getByRole("article");
 		await waitFor(() =>
 			expect(within(log).getByText(/서점 문 앞 처마 아래서 우산을 접으며 유나가 고개를 돌렸다/)).toBeInTheDocument(),
 		);
 
-		await fireEvent.click(within(storyList).getByRole("button", { name: /옥상 벤치의 오후/ }));
+		await fireEvent.click(within(storyList).getByRole("button", { name: "옥상 벤치의 오후" }));
 		await waitFor(() =>
 			expect(within(log).getByText(/민지가 자판기에서 뽑은 따뜻한 캔을 건네며 웃었다/)).toBeInTheDocument(),
 		);
@@ -722,7 +797,7 @@ describe("ChatView (real IPC scene screen)", () => {
 			profile: "profile-main",
 		});
 
-		await waitFor(() => expect(screen.getByRole("heading", { name: "밤바다 산책" })).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByRole("button", { name: "밤바다 산책" })).toHaveAttribute("aria-current", "true"));
 	});
 
 	it("shows empty-state guidance in the persona-only new-story dialog when personas are missing", async () => {
@@ -747,7 +822,7 @@ describe("ChatView (real IPC scene screen)", () => {
 		expect(within(dialog).getByRole("button", { name: "만들기" })).toBeDisabled();
 	});
 
-	it("opens prompt preview from the scene header, calls preview_prompt, renders role-labelled messages, and never calls send", async () => {
+	it("opens prompt preview from the AI message, calls preview_prompt, renders role-labelled messages, and never calls send", async () => {
 		const { controller } = setupSceneMock();
 		mock = controller;
 
@@ -1369,14 +1444,14 @@ describe("ChatView (real IPC scene screen)", () => {
 		const log = await waitFor(() => screen.getByRole("article"));
 		await waitFor(() => expect(within(log).getByText("처마 아래서 기다렸다.")).toBeInTheDocument());
 
-		await fireEvent.click(screen.getByRole("button", { name: "분기 목록 열기/닫기" }));
+		await fireEvent.click(screen.getByRole("tab", { name: "분기" }));
 		await waitFor(() =>
 			expect(
 				controller.calls.some((c) => c.cmd === "list_branches" && c.args?.story === "story-bookstore"),
 			).toBe(true),
 		);
 
-		const panel = screen.getByRole("complementary", { name: "분기 목록" });
+		const panel = screen.getByRole("complementary", { name: "대화 패널" });
 		await waitFor(() => expect(within(panel).getByRole("button", { name: /빗속의 갈래/ })).toBeInTheDocument());
 		expect(within(panel).getByRole("button", { name: /비 오는 날의 서점/ })).toBeInTheDocument();
 
@@ -1570,8 +1645,9 @@ describe("ChatView (real IPC scene screen)", () => {
 		const log = await waitFor(() => screen.getByRole("article"));
 		await waitFor(() => expect(within(log).getByText("두 번째 대사")).toBeInTheDocument());
 
-		await fireEvent.click(screen.getByRole("button", { name: "북마크 목록 열기/닫기" }));
-		const panel = screen.getByRole("complementary", { name: "북마크 목록" });
+		await fireEvent.click(screen.getByRole("tab", { name: "목차" }));
+		const panel = screen.getByRole("complementary", { name: "대화 패널" });
+		await fireEvent.click(within(panel).getByRole("button", { name: "북마크" }));
 		const jumpBtn = await waitFor(() => within(panel).getByRole("button", { name: /비 오는 첫 만남/ }));
 
 		const targetMsg = document.getElementById("msg-story-bookstore-1") as HTMLElement;
@@ -1622,6 +1698,7 @@ describe("ChatView (real IPC scene screen)", () => {
 		const store = createSceneStore(() => createIpcSceneBackend());
 		render(ChatView, { props: { store } });
 
+		await fireEvent.click(await screen.findByRole("tab", { name: "출연진" }));
 		const presenceGroup = await waitFor(() => screen.getByRole("group", { name: "장면 참여 인물" }));
 		await waitFor(() => expect(within(presenceGroup).getByText("유나")).toBeInTheDocument());
 		expect(controller.calls.some((c) => c.cmd === "get_presence" && c.args?.story === "story-bookstore")).toBe(true);
@@ -1654,12 +1731,15 @@ describe("ChatView (real IPC scene screen)", () => {
 		render(ChatView, { props: { store } });
 
 		await waitFor(() => expect(screen.getByRole("article")).toBeInTheDocument());
-		await fireEvent.click(screen.getByRole("button", { name: "현재 읽기모드: 클릭해서 전환" }));
+		render(Titlebar, { props: { scene: store, showWindowControls: false } });
+		await fireEvent.click(screen.getByRole("button", { name: "대화 동작" }));
+		await fireEvent.click(screen.getByRole("menuitem", { name: "읽기 모드" }));
 
 		await waitFor(() => expect(screen.queryByLabelText("메시지 입력")).toBeNull());
-		expect(screen.getByText(/서점 문 앞 처마 아래서 우산을 접으며 유나가 고개를 돌렸다/)).toBeInTheDocument();
+		expect(within(screen.getByRole("article")).getByText(/서점 문 앞 처마 아래서 우산을 접으며 유나가 고개를 돌렸다/)).toBeInTheDocument();
 
-		await fireEvent.click(screen.getByRole("button", { name: "현재 읽기모드: 클릭해서 전환" }));
+		await fireEvent.click(screen.getByRole("button", { name: "대화 동작" }));
+		await fireEvent.click(screen.getByRole("menuitem", { name: "채팅 모드" }));
 		await waitFor(() => expect(screen.getByLabelText("메시지 입력")).toBeInTheDocument());
 	});
 
@@ -1671,9 +1751,9 @@ describe("ChatView (real IPC scene screen)", () => {
 		render(ChatView, { props: { store } });
 
 		await waitFor(() => expect(screen.getByRole("article")).toBeInTheDocument());
-		await fireEvent.click(screen.getByRole("button", { name: "출연진" }));
+		await fireEvent.click(screen.getByRole("tab", { name: "출연진" }));
 
-		const panel = await waitFor(() => screen.getByRole("complementary", { name: "출연진" }));
+		const panel = await waitFor(() => screen.getByRole("complementary", { name: "대화 패널" }));
 		const toggle = await waitFor(() =>
 			within(panel).getByRole("switch", { name: "하나을(를) 이 대화방에 포함" }),
 		);
@@ -1738,7 +1818,7 @@ describe("ChatView (real IPC scene screen)", () => {
 		await waitFor(() => expect(document.getElementById("msg-story-bookstore-1")).toBeNull());
 	});
 
-	it("story cards in sidebar rename, pin, and delete stories via IPC commands", async () => {
+	it("story menus in sidebar rename, pin, and delete stories via IPC commands", async () => {
 		const { controller } = setupSceneMock();
 		mock = controller;
 
@@ -1749,14 +1829,14 @@ describe("ChatView (real IPC scene screen)", () => {
 		const sidebar = await waitFor(() => screen.getByRole("complementary", { name: "이야기 목록" }));
 		await waitFor(() => expect(within(sidebar).getByRole("button", { name: "옥상 벤치의 오후" })).toBeInTheDocument());
 
-		const cards = sidebar.querySelectorAll(".card");
-		const secondCard = cards[1] as HTMLElement;
-
-		// Rename story
-		await fireEvent.click(within(secondCard).getByRole("button", { name: "이름 바꾸기" }));
-		const input = within(secondCard).getByLabelText("대화 이름") as HTMLInputElement;
-		await fireEvent.input(input, { target: { value: "저녁 노을의 옥상" } });
-		await fireEvent.keyDown(input, { key: "Enter" });
+		async function choose(title: string, action: string) {
+			await fireEvent.click(await within(sidebar).findByRole("button", { name: title + " 메뉴" }));
+			await fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+		}
+		await choose("옥상 벤치의 오후", "이름 바꾸기");
+		const rename = await screen.findByRole("dialog");
+		await fireEvent.input(within(rename).getByRole("textbox"), { target: { value: "저녁 노을의 옥상" } });
+		await fireEvent.click(within(rename).getByRole("button", { name: "저장" }));
 
 		await waitFor(() => expect(controller.calls.some((c) => c.cmd === "rename_story")).toBe(true));
 		expect(controller.calls.find((c) => c.cmd === "rename_story")?.args).toEqual({
@@ -1765,7 +1845,7 @@ describe("ChatView (real IPC scene screen)", () => {
 		});
 
 		// Pin story
-		await fireEvent.click(within(secondCard).getByRole("button", { name: "맨 위에 고정" }));
+		await choose("저녁 노을의 옥상", "고정");
 		await waitFor(() => expect(controller.calls.some((c) => c.cmd === "pin_story")).toBe(true));
 		expect(controller.calls.find((c) => c.cmd === "pin_story")?.args).toEqual({
 			story: "story-rooftop",
@@ -1773,13 +1853,12 @@ describe("ChatView (real IPC scene screen)", () => {
 		});
 		await waitFor(() =>
 			expect(
-				within(sidebar.querySelectorAll(".card")[0] as HTMLElement).getByRole("button", { name: "저녁 노을의 옥상" }),
+				within(sidebar.querySelectorAll(".row")[0] as HTMLElement).getByRole("button", { name: "저녁 노을의 옥상" }),
 			).toBeInTheDocument(),
 		);
 
 		// Delete story with confirmation
-		const updatedFirstCard = sidebar.querySelectorAll(".card")[0] as HTMLElement;
-		await fireEvent.click(within(updatedFirstCard).getByRole("button", { name: "삭제" }));
+		await choose("저녁 노을의 옥상", "삭제");
 		const dialog = await waitFor(() => document.querySelector("dialog[open]") as HTMLElement);
 		await fireEvent.click(within(dialog).getByRole("button", { name: "삭제" }));
 

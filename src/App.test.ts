@@ -121,12 +121,12 @@ describe("AppShell & Sidebar", () => {
 
 		const sidebar = screen.getByRole("complementary", { name: "앱 메뉴" });
 		await waitFor(() =>
-			expect(within(sidebar).getByRole("button", { name: /비 오는 날의 서점/ })).toBeInTheDocument(),
+			expect(within(sidebar).getByRole("button", { name: "비 오는 날의 서점" })).toBeInTheDocument(),
 		);
-		expect(within(sidebar).getByRole("button", { name: /옥상 벤치의 오후/ })).toBeInTheDocument();
+		expect(within(sidebar).getByRole("button", { name: "옥상 벤치의 오후" })).toBeInTheDocument();
 
 		// Select second story in sidebar -> opens its scene
-		await fireEvent.click(within(sidebar).getByRole("button", { name: /옥상 벤치의 오후/ }));
+		await fireEvent.click(within(sidebar).getByRole("button", { name: "옥상 벤치의 오후" }));
 		await waitFor(() => expect(screen.getByText("민지가 옥상 벤치에 앉아 미소 지었다.")).toBeInTheDocument());
 
 		// Open Settings via the 1.0 bottom gear icon button in Sidebar
@@ -139,7 +139,7 @@ describe("AppShell & Sidebar", () => {
 		expect(within(settingsNav).getByRole("button", { name: "서재 가져오기" })).toBeInTheDocument();
 
 		// Clicking a story from Settings opens that story's scene again
-		await fireEvent.click(within(sidebar).getByRole("button", { name: /비 오는 날의 서점/ }));
+		await fireEvent.click(within(sidebar).getByRole("button", { name: "비 오는 날의 서점" }));
 		await waitFor(() => expect(screen.getByText("유나가 서점 창가에서 손을 흔들었다.")).toBeInTheDocument());
 	});
 

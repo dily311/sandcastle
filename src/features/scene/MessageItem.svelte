@@ -15,6 +15,7 @@
 		Eye,
 		EyeOff,
 		FastForward,
+		FileSearch,
 		GitBranch,
 		Pencil,
 		RefreshCw,
@@ -31,7 +32,7 @@
 	import { imageViewer } from "$shared/stores/imageViewer.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { estimateTokens } from "$shared/token";
-	import { Avatar, Badge, Button, ContextMenu, IconButton, Textarea, type AvatarFrameShape, type MenuItem } from "$shared/ui";
+	import { Avatar, Badge, Button, ContextMenu, IconButton, ProviderIcon, Textarea, type AvatarFrameShape, type MenuItem } from "$shared/ui";
 	import { findTextRange, paintBookmarks } from "./highlight";
 	import { absolute, relative } from "./time";
 	import RichText from "./RichText.svelte";
@@ -66,6 +67,7 @@
 		onbookmark?: (seq: number) => void;
 		onsplitchapter?: (seq: number) => void;
 		onusedmemory?: (seq: number) => void;
+		onprompt?: () => void;
 	}
 
 	let {
@@ -94,6 +96,7 @@
 		onbookmark,
 		onsplitchapter,
 		onusedmemory,
+		onprompt,
 	}: Props = $props();
 
 	const isAi = $derived(event.kind === "assistant");
@@ -138,7 +141,10 @@
 			? toBlocks(displayBody, { speakers: multi, avatarOf: speakerAvatar })
 			: [],
 	);
-	const tokenCount = $derived(isImage ? 0 : estimateTokens(event.body));
+	const model = $derived(event.model || undefined);
+	const reportedTokens = $derived(typeof event.outputTokens === "number" && event.outputTokens > 0 ? event.outputTokens : null);
+	const tokenExact = $derived(reportedTokens !== null && !live);
+	const tokenCount = $derived(isImage ? 0 : reportedTokens !== null && !live ? reportedTokens : estimateTokens(event.body));
 
 	let open = $state<boolean | null>(null);
 	const folded = $derived(!live && (open === null ? isHidden : !open));
@@ -319,6 +325,15 @@
 				icon: Brain,
 				separator: true,
 				onselect: () => onusedmemory(event.seq),
+			});
+		}
+		if (isAi && onprompt) {
+			out.push({
+				id: "view-prompt",
+				label: $_("scene.previewPrompt.aria"),
+				icon: FileSearch,
+				separator: !onusedmemory,
+				onselect: () => onprompt(),
 			});
 		}
 		if (isAi && isLast) {
@@ -507,8 +522,12 @@
 						{#if theme.chat.showTimestamps}
 							<time datetime={new Date(event.at).toISOString()} title={absolute(event.at)}>{relative(event.at)}</time>
 						{/if}
+						{#if isAi}<ProviderIcon {model} size={12} />{/if}
+						{#if isAi && model && theme.chat.showModelName}
+							<span class="model-name" title={model}>{model}</span>
+						{/if}
 						{#if theme.chat.showTokens && tokenCount > 0}
-							<span class="token-count" title={$_("msgItem.tokensEstTitle")}>~{tokenCount.toLocaleString()} tok</span>
+							<span class="token-count" title={tokenExact ? $_("msgItem.tokensExactTitle") : $_("msgItem.tokensEstTitle")}>{tokenExact ? "" : "~"}{tokenCount.toLocaleString()} tok</span>
 						{/if}
 					</span>
 				{/if}
@@ -564,6 +583,11 @@
 								onclick={() => onregenerate?.(event.seq)}
 							>
 								<RefreshCw />
+							</IconButton>
+						{/if}
+						{#if isAi && onprompt}
+							<IconButton label={$_("scene.previewPrompt.aria")} size="xs" onclick={() => onprompt()}>
+								<FileSearch />
 							</IconButton>
 						{/if}
 						{#if ondelete}
@@ -719,7 +743,6 @@
 		padding: var(--space-2) var(--space-3);
 		border-radius: var(--radius-md);
 		scroll-margin-top: var(--space-6);
-		transition: background var(--duration) var(--ease);
 	}
 	.block.jumped {
 		background: var(--accent-soft);
@@ -784,6 +807,18 @@
 		align-items: baseline;
 		flex-wrap: wrap;
 		gap: 4px 6px;
+		color: var(--text-faint);
+	}
+	.stamp :global(svg) {
+		align-self: center;
+	}
+	.model-name {
+		max-width: 180px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-family: var(--font-mono, monospace);
+		font-size: 11px;
 		color: var(--text-faint);
 	}
 	.token-count {
