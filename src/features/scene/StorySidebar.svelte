@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
-	import { PanelLeft } from "@lucide/svelte";
+	import { PanelLeft, Plus } from "@lucide/svelte";
 	import { IconButton } from "$shared/ui";
 	import StoryCard from "./StoryCard.svelte";
 	import type { StorySummary } from "./types";
@@ -9,11 +9,13 @@
 		stories,
 		activeStoryId,
 		onopen,
+		oncreate,
 		onclose,
 	}: {
 		stories: StorySummary[];
 		activeStoryId: string | null;
 		onopen: (id: string) => void;
+		oncreate: () => void;
 		onclose: () => void;
 	} = $props();
 </script>
@@ -23,6 +25,7 @@
 		<IconButton label={$_("scene.closeListAria")} size="sm" variant="soft" onclick={onclose}><PanelLeft /></IconButton>
 		<span class="heading">{$_("scene.storyListTitle")}</span>
 		<span class="spacer"></span>
+		<IconButton label={$_("scene.newStoryAria")} size="sm" variant="soft" onclick={oncreate}><Plus /></IconButton>
 	</div>
 	<div class="convs-list">
 		{#each stories as story (story.id)}

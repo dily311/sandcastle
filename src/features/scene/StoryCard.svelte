@@ -27,11 +27,17 @@
 	{#if story.lastLine}
 		<span class="last-line" title={story.lastLine}>{story.lastLine}</span>
 	{/if}
-	<span class="bottom">
-		<span class="meta">
-			<time datetime={new Date(story.at).toISOString()} title={absolute(story.at)}>{relative(story.at)}</time>
+	{#if story.at}
+		<span class="bottom">
+			<span class="meta">
+				<time datetime={new Date(story.at).toISOString()} title={absolute(story.at)}>{relative(story.at)}</time>
+			</span>
 		</span>
-	</span>
+	{:else if story.castActors?.length}
+		<span class="bottom">
+			<span class="meta">{story.castActors.map((a) => a.name).join(", ")}</span>
+		</span>
+	{/if}
 </button>
 
 <style>

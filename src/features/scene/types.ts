@@ -9,7 +9,13 @@ export interface StorySummary {
 	id: string;
 	title: string;
 	lastLine: string;
-	at: number;
+	at: number | null;
+	persona: string | null;
+	people: string[];
+	preset: string | null;
+	profile: string | null;
+	personaActor?: ActorRef | null;
+	castActors?: ActorRef[];
 }
 
 export interface SceneEvent {
@@ -23,23 +29,77 @@ export interface SceneEvent {
 
 export interface LiveReply {
 	story: string;
+	requestId: string;
 	actor: ActorRef;
 	body: string;
 }
 
-export interface SendCallbacks {
-	onUserEvent: (event: SceneEvent) => void;
-	onStreamStart: (actor: ActorRef) => void;
-	onStreamChunk: (body: string) => void;
-	onStreamDone: (event: SceneEvent) => void;
+export type DraftStatus = "cancelled" | "failed" | "denied" | "unknown";
+
+export interface DraftReply {
+	story: string;
+	actor: ActorRef;
+	body: string;
+	status: DraftStatus;
+	error?: string;
 }
 
-export interface StreamHandle {
-	cancel: () => void;
+export type GenerationOutcome = "completed" | DraftStatus;
+
+export interface PersonOption {
+	id: string;
+	name: string;
+}
+
+export interface LibraryOption {
+	id: string;
+	name: string;
+}
+
+export interface ProfileOption {
+	id: string;
+	name: string;
+	model: string;
+	isDefault: boolean;
+}
+
+export interface StoryOptions {
+	personas: PersonOption[];
+	cast: PersonOption[];
+	presets: LibraryOption[];
+	profiles: ProfileOption[];
+}
+
+export interface CreateStoryInput {
+	title: string;
+	persona: string;
+	people: string[];
+	preset: string | null;
+	profile: string | null;
+}
+
+export interface PromptPreviewMessage {
+	role: string;
+	content: string;
+	token: number;
+}
+
+export interface PromptPreview {
+	messages: PromptPreviewMessage[];
+}
+
+export interface SendCallbacks {
+	onDelta: (delta: string) => void;
+	onDone: (outcome: GenerationOutcome, seq: string | null) => void;
 }
 
 export interface SceneBackend {
-	listStories(): StorySummary[];
-	loadEvents(storyId: string): SceneEvent[];
-	send(storyId: string, text: string, callbacks: SendCallbacks): StreamHandle;
+	listStories(): Promise<StorySummary[]>;
+	createStory(input: CreateStoryInput): Promise<StorySummary>;
+	loadStoryOptions(): Promise<StoryOptions>;
+	loadEvents(storyId: string): Promise<SceneEvent[]>;
+	send(storyId: string, text: string, requestId: string, callbacks: SendCallbacks): Promise<void>;
+	cancel(requestId: string): Promise<boolean>;
+	previewPrompt(storyId: string): Promise<PromptPreview>;
+	dispose?(): void;
 }

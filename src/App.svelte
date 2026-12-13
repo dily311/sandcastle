@@ -38,7 +38,7 @@
 		{#if view === "settings"}
 			<SettingsPage />
 		{:else}
-			<ChatView />
+			<ChatView onOpenSettings={() => (view = "settings")} />
 		{/if}
 	</main>
 </div>

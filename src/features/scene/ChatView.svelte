@@ -1,25 +1,51 @@
 <script lang="ts">
-	import { tick } from "svelte";
+	import "$/lib/utils/i18n";
+	import { onMount, tick } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { PanelLeft, Send, Square } from "@lucide/svelte";
-	import { EmptyState, IconButton, Textarea } from "$shared/ui";
+	import { FileSearch, PanelLeft, Plus, Send, Square, X } from "@lucide/svelte";
+	import { Button, EmptyState, IconButton, Textarea, Toasts } from "$shared/ui";
 	import MessageItem from "./MessageItem.svelte";
+	import NewStoryDialog from "./NewStoryDialog.svelte";
 	import RichText from "./RichText.svelte";
+	import SentPromptDialog from "./SentPromptDialog.svelte";
 	import StorySidebar from "./StorySidebar.svelte";
 	import TypingIndicator from "./TypingIndicator.svelte";
 	import { sceneStore, type SceneStore } from "./sceneStore.svelte";
+	import type { CreateStoryInput, DraftStatus, PromptPreview, StoryOptions } from "./types";
 
-	let { store = sceneStore }: { store?: SceneStore } = $props();
+	let {
+		store = sceneStore,
+		onOpenSettings,
+	}: {
+		store?: SceneStore;
+		onOpenSettings?: () => void;
+	} = $props();
 
 	let showList = $state(true);
 	let draft = $state("");
 	let composing = false;
 
+	let newStoryOpen = $state(false);
+	let newStoryLoading = $state(false);
+	let storyOptions = $state<StoryOptions>({ personas: [], cast: [], presets: [], profiles: [] });
+
+	let previewOpen = $state(false);
+	let previewLoading = $state(false);
+	let previewData = $state<PromptPreview | null>(null);
+
 	const activeStory = $derived(store.activeStory);
 	const activeLive = $derived(store.activeLive);
+	const activeDraft = $derived(store.activeDraft);
 
 	let scroller: HTMLDivElement | undefined = $state();
 	let stick = true;
+
+	onMount(() => {
+		void store.load().catch(() => {});
+		return () => {
+			if (!store.streaming) store.dispose();
+		};
+	});
 
 	function onscroll() {
 		if (!scroller) return;
@@ -43,6 +69,7 @@
 		void store.events.length;
 		void activeLive?.body;
 		void Boolean(activeLive);
+		void Boolean(activeDraft);
 		void scrollToEnd();
 	});
 
@@ -52,13 +79,70 @@
 		if (!text) return;
 		draft = "";
 		stick = true;
-		store.send(text);
+		void store.send(text);
 	}
 
 	function onkeydown(e: KeyboardEvent) {
 		if (e.key !== "Enter" || e.shiftKey || e.isComposing || composing) return;
 		e.preventDefault();
 		send();
+	}
+
+	async function openNewStory() {
+		newStoryOpen = true;
+		newStoryLoading = true;
+		try {
+			storyOptions = await store.loadStoryOptions();
+		} catch {
+			storyOptions = { personas: [], cast: [], presets: [], profiles: [] };
+		} finally {
+			newStoryLoading = false;
+		}
+	}
+
+	async function handleCreateStory(input: CreateStoryInput) {
+		await store.createStory(input);
+		newStoryOpen = false;
+	}
+
+	async function openPreview() {
+		if (!activeStory || previewLoading) return;
+		previewOpen = true;
+		previewLoading = true;
+		previewData = null;
+		try {
+			previewData = await store.previewPrompt(activeStory.id);
+		} catch {
+			previewData = null;
+		} finally {
+			previewLoading = false;
+		}
+	}
+
+	function draftStamp(status: DraftStatus): string {
+		switch (status) {
+			case "cancelled":
+				return $_("scene.draft.cancelledStamp");
+			case "failed":
+				return $_("scene.draft.failedStamp");
+			case "denied":
+				return $_("scene.draft.deniedStamp");
+			case "unknown":
+				return $_("scene.draft.unknownStamp");
+		}
+	}
+
+	function draftNote(status: DraftStatus): string {
+		switch (status) {
+			case "cancelled":
+				return $_("scene.draft.cancelledNote");
+			case "failed":
+				return $_("scene.draft.failedNote");
+			case "denied":
+				return $_("scene.draft.deniedNote");
+			case "unknown":
+				return $_("scene.draft.unknownNote");
+		}
 	}
 </script>
 
@@ -67,26 +151,53 @@
 		<StorySidebar
 			stories={store.stories}
 			activeStoryId={store.activeStoryId}
-			onopen={(id) => store.selectStory(id)}
+			onopen={(id) => void store.selectStory(id)}
+			oncreate={() => void openNewStory()}
 			onclose={() => (showList = false)}
 		/>
 	{/if}
 
 	<section class="reader">
-		{#if !showList}
-			<div class="list-open">
-				<IconButton label={$_("scene.openListAria")} size="sm" variant="soft" onclick={() => (showList = true)}>
-					<PanelLeft />
-				</IconButton>
+		<header class="scene-head">
+			<div class="scene-head-left">
+				{#if !showList}
+					<IconButton label={$_("scene.openListAria")} size="sm" variant="soft" onclick={() => (showList = true)}>
+						<PanelLeft />
+					</IconButton>
+				{/if}
+				{#if activeStory}
+					<h2 class="scene-title">{activeStory.title || $_("scene.untitledStory")}</h2>
+				{/if}
 			</div>
-		{/if}
+			{#if activeStory}
+				<div class="scene-head-right">
+					<Button
+						size="sm"
+						variant="ghost"
+						onclick={() => void openPreview()}
+						loading={previewLoading}
+						aria-label={$_("scene.previewPrompt.aria")}
+					>
+						{#snippet icon()}<FileSearch />{/snippet}
+						{$_("scene.previewPrompt.button")}
+					</Button>
+				</div>
+			{/if}
+		</header>
 
 		<div class="scroll sc-chat-scroll" bind:this={scroller} {onscroll}>
 			{#if !activeStory}
-				<EmptyState title={$_("scene.noStorySelectedTitle")} description={$_("scene.noStorySelectedDesc")} />
+				<EmptyState title={$_("scene.noStorySelectedTitle")} description={$_("scene.noStorySelectedDesc")}>
+					{#snippet action()}
+						<Button size="sm" variant="primary" onclick={() => void openNewStory()}>
+							{#snippet icon()}<Plus />{/snippet}
+							{$_("scene.newStoryButton")}
+						</Button>
+					{/snippet}
+				</EmptyState>
 			{:else}
 				<article class="text sc-chat-log">
-					{#if !store.events.length && !activeLive}
+					{#if !store.events.length && !activeLive && !activeDraft}
 						<p class="empty">{$_("scene.emptySceneHint")}</p>
 					{/if}
 					{#each store.events as event (`${event.story}:${event.seq}`)}
@@ -112,6 +223,36 @@
 									{:else}
 										<div class="typing"><TypingIndicator /></div>
 									{/if}
+								</div>
+							</div>
+						</div>
+					{/if}
+
+					{#if activeDraft && !activeLive}
+						{@const draftInitial = (activeDraft.actor.name.trim()[0] ?? "?").toUpperCase()}
+						<div
+							class="block ai sc-msg sc-msg-ai sc-msg-draft"
+							class:is-error={activeDraft.status === "failed" || activeDraft.status === "denied"}
+							role={activeDraft.status === "failed" || activeDraft.status === "denied" ? "alert" : "status"}
+						>
+							<div class="msg-main">
+								<div class="who sc-msg-head">
+									<span class="avatar sc-avatar" aria-hidden="true">
+										<span class="initial">{draftInitial}</span>
+									</span>
+									<div class="who-meta">
+										<b class="sc-msg-name">{activeDraft.actor.name}</b>
+										<span class="stamp draft-stamp">{draftStamp(activeDraft.status)}</span>
+									</div>
+									<IconButton label={$_("scene.draft.dismissAria")} size="sm" onclick={() => store.dismissDraft()}>
+										<X />
+									</IconButton>
+								</div>
+								<div class="msg-contents">
+									{#if activeDraft.body}
+										<RichText text={activeDraft.body} />
+									{/if}
+									<p class="draft-note">{activeDraft.error || draftNote(activeDraft.status)}</p>
 								</div>
 							</div>
 						</div>
@@ -142,7 +283,12 @@
 					oncompositionend={() => (composing = false)}
 				/>
 				{#if store.streaming}
-					<IconButton label={$_("scene.stopGenAria")} variant="solid" onclick={() => store.cancel()}>
+					<IconButton
+						label={$_("scene.stopGenAria")}
+						variant="solid"
+						disabled={store.cancelling}
+						onclick={() => void store.cancel()}
+					>
 						<Square />
 					</IconButton>
 				{:else}
@@ -151,7 +297,7 @@
 						label={$_("scene.sendAria")}
 						variant="solid"
 						type="submit"
-						disabled={!activeStory || !draft.trim()}
+						disabled={!activeStory || !draft.trim() || store.streaming}
 					>
 						<Send />
 					</IconButton>
@@ -160,6 +306,24 @@
 		</div>
 	</section>
 </div>
+
+<NewStoryDialog
+	open={newStoryOpen}
+	loading={newStoryLoading}
+	options={storyOptions}
+	onclose={() => (newStoryOpen = false)}
+	onsubmit={handleCreateStory}
+	{onOpenSettings}
+/>
+
+<SentPromptDialog
+	open={previewOpen}
+	loading={previewLoading}
+	prompt={previewData}
+	onclose={() => (previewOpen = false)}
+/>
+
+<Toasts />
 
 <style>
 	.chat {
@@ -179,11 +343,36 @@
 		background: var(--surface);
 		position: relative;
 	}
-	.list-open {
-		position: absolute;
-		top: var(--space-3);
-		left: var(--space-3);
-		z-index: var(--z-float);
+	.scene-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+		min-height: 44px;
+		padding: var(--space-2) var(--space-4);
+		border-bottom: 1px solid var(--border);
+		background: var(--surface);
+	}
+	.scene-head-left {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+	}
+	.scene-head-right {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		flex: none;
+	}
+	.scene-title {
+		margin: 0;
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--text);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.scroll {
 		flex: 1;
@@ -210,6 +399,13 @@
 		margin: 0 calc(var(--space-3) * -1);
 		padding: var(--space-2) var(--space-3);
 		border-radius: var(--radius-md);
+	}
+	.sc-msg-draft {
+		background: var(--surface-2);
+		border: 1px dashed var(--border-strong);
+	}
+	.sc-msg-draft.is-error {
+		border-color: color-mix(in oklab, var(--danger) 40%, var(--border));
 	}
 	.msg-main {
 		min-width: 0;
@@ -248,12 +444,24 @@
 		flex-wrap: wrap;
 		gap: 4px var(--space-2);
 		min-width: 0;
+		flex: 1;
 	}
 	.who b {
 		white-space: nowrap;
 	}
 	.stamp {
 		color: var(--text-faint);
+	}
+	.sc-msg-draft.is-error .draft-stamp {
+		color: var(--danger);
+	}
+	.draft-note {
+		margin: var(--space-1) 0 0;
+		font-size: var(--text-xs);
+		color: var(--text-muted);
+	}
+	.sc-msg-draft.is-error .draft-note {
+		color: var(--danger);
 	}
 	.typing {
 		padding: var(--space-2) 0;
