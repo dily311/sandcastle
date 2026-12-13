@@ -29,6 +29,14 @@ pub struct Event {
     pub deleted: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Bookmark {
+    pub story: String,
+    pub seq: String,
+    pub note: Option<String>,
+}
+
 impl Event {
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
@@ -48,6 +56,47 @@ impl Event {
 }
 
 impl Store {
+    pub fn add_bookmark(&mut self, story: &str, seq: i64, note: Option<&str>) -> Result<()> {
+        let event = self
+            .line(story)?
+            .into_iter()
+            .find(|event| event.seq == seq && !event.deleted)
+            .ok_or(crate::Error::MissingEvent)?;
+        self.0.execute(
+            "INSERT INTO bookmark(event_story, event_seq, note) VALUES (?, ?, ?)
+             ON CONFLICT(event_story, event_seq) DO UPDATE SET note=excluded.note",
+            rusqlite::params![event.story, event.seq, note],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_bookmark(&mut self, story: &str, seq: i64) -> Result<()> {
+        let event = self.line(story)?.into_iter().find(|event| event.seq == seq).ok_or(crate::Error::MissingEvent)?;
+        self.0.execute(
+            "DELETE FROM bookmark WHERE event_story=? AND event_seq=?",
+            rusqlite::params![event.story, event.seq],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_bookmarks(&self, story: &str) -> Result<Vec<Bookmark>> {
+        let sql = format!(
+            "{LINE}
+             SELECT b.event_story, b.event_seq, b.note
+             FROM line l JOIN bookmark b ON b.event_story=l.id AND b.event_seq <= l.upto
+             ORDER BY b.event_seq"
+        );
+        let mut stmt = self.0.prepare(&sql)?;
+        let rows = stmt.query_map([story], |row| {
+            Ok(Bookmark {
+                story: row.get(0)?,
+                seq: row.get::<_, i64>(1)?.to_string(),
+                note: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn choose_candidate(&mut self, story: &str, seq: i64, index: usize) -> Result<()> {
         let index = i64::try_from(index).unwrap_or(i64::MAX);
         let changed = self.0.execute(

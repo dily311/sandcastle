@@ -10,6 +10,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0003_tasks.sql"),
     include_str!("../migrations/0004_library.sql"),
     include_str!("../migrations/0005_settings.sql"),
+    include_str!("../migrations/0006_bookmarks.sql"),
 ];
 
 pub struct Store(pub(crate) Connection);

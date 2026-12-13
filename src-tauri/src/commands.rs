@@ -22,6 +22,7 @@ type Result<T> = std::result::Result<T, AppErrorResponse>;
 pub struct AppState {
     pub db: Arc<Mutex<Store>>,
     pub avatars_dir: PathBuf,
+    pub images_dir: PathBuf,
     pub tasks: TaskManager,
     pub app: tauri::AppHandle,
 }
@@ -158,6 +159,76 @@ pub fn list_scene(state: State<'_, AppState>, story: String) -> Result<Vec<Scene
     db.story_events(&story, info.persona.as_deref().unwrap_or(""))
         .map(|events| events.into_iter().map(SceneEvent::from).collect())
         .map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn add_image(
+    state: State<'_, AppState>,
+    story: String,
+    after_seq: Option<String>,
+    file_name: String,
+    bytes: Vec<u8>,
+) -> Result<crate::service::images::AddedImage> {
+    let after_seq = after_seq
+        .map(|seq| {
+            seq.parse::<i64>()
+                .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())
+        })
+        .transpose()?;
+    let mut db = state.db.lock().map_err(internal)?;
+    crate::service::images::append(
+        &mut db,
+        &state.images_dir,
+        &story,
+        after_seq,
+        &file_name,
+        &bytes,
+        &chrono::Utc::now().to_rfc3339(),
+    )
+    .map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn image_path(state: State<'_, AppState>, story: String, seq: String) -> Result<String> {
+    let seq = seq
+        .parse::<i64>()
+        .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())?;
+    let db = state.db.lock().map_err(internal)?;
+    let event = db
+        .line(&story)
+        .map_err(internal)?
+        .into_iter()
+        .find(|event| event.seq == seq && event.kind == "image")
+        .ok_or_else(|| AppError::validation("Unknown image event", None).to_response())?;
+    crate::service::images::path_for(&state.images_dir, &story, event.meta["path"].as_str().unwrap_or(""))
+        .map(|path| path.to_string_lossy().into_owned())
+        .ok_or_else(|| AppError::validation("Invalid image path", None).to_response())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn add_bookmark(state: State<'_, AppState>, story: String, seq: String, note: Option<String>) -> Result<()> {
+    let seq = seq
+        .parse::<i64>()
+        .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())?;
+    state.db.lock().map_err(internal)?.add_bookmark(&story, seq, note.as_deref()).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn remove_bookmark(state: State<'_, AppState>, story: String, seq: String) -> Result<()> {
+    let seq = seq
+        .parse::<i64>()
+        .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())?;
+    state.db.lock().map_err(internal)?.remove_bookmark(&story, seq).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_bookmarks(state: State<'_, AppState>, story: String) -> Result<Vec<story::Bookmark>> {
+    state.db.lock().map_err(internal)?.list_bookmarks(&story).map_err(internal)
 }
 
 #[tauri::command]
@@ -487,6 +558,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             list_stories,
             create_story,
             list_scene,
+            add_image,
+            image_path,
+            add_bookmark,
+            remove_bookmark,
+            list_bookmarks,
             send,
             preview_prompt,
             cancel,
@@ -521,11 +597,14 @@ pub fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
     std::fs::create_dir_all(&app_data)?;
     let avatars_dir = app_data.join("avatars");
     std::fs::create_dir_all(&avatars_dir)?;
+    let images_dir = app_data.join("images");
+    std::fs::create_dir_all(&images_dir)?;
     let db = Arc::new(Mutex::new(Store::open(app_data.join("sandcastle.db"))?));
     let tasks = TaskManager::new(db.clone())?;
     app.manage(AppState {
         db,
         avatars_dir,
+        images_dir,
         tasks,
         app: app.handle().clone(),
     });

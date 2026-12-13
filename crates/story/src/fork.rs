@@ -78,4 +78,20 @@ mod tests {
         assert_eq!(tree.children[0].preview.as_deref(), Some("child first"));
         Ok(())
     }
+
+    #[test]
+    fn fork_bookmarks_include_only_marks_before_the_fork_point() -> Result<()> {
+        let mut db = store()?;
+        db.append("root", message("first", &["a", "b"]))?;
+        db.append("root", message("second", &["a", "b"]))?;
+        db.add_bookmark("root", 1, Some("keep"))?;
+        db.add_bookmark("root", 2, Some("exclude"))?;
+        let child = db.fork("root", 1)?;
+        let bookmarks = db.list_bookmarks(&child)?;
+        assert_eq!(bookmarks.len(), 1);
+        assert_eq!(bookmarks[0].story, "root");
+        assert_eq!(bookmarks[0].seq, "1");
+        assert_eq!(bookmarks[0].note.as_deref(), Some("keep"));
+        Ok(())
+    }
 }

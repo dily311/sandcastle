@@ -12,6 +12,11 @@ export const commands = {
 	listStories: (options?: InvokeOptions) => __TAURI_INVOKE<StoryInfo_Serialize[]>("list_stories", undefined, options),
 	createStory: (title: string, persona: string, people: string[], preset: string | null, profile: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryInfo_Serialize>("create_story", { title, persona, people, preset, profile }, options),
 	listScene: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<SceneEvent_Serialize[]>("list_scene", { story }, options),
+	addImage: (story: string, afterSeq: string | null, fileName: string, bytes: number[], options?: InvokeOptions) => __TAURI_INVOKE<AddedImage>("add_image", { story, afterSeq, fileName, bytes }, options),
+	imagePath: (story: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("image_path", { story, seq }, options),
+	addBookmark: (story: string, seq: string, note: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_bookmark", { story, seq, note }, options),
+	removeBookmark: (story: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_bookmark", { story, seq }, options),
+	listBookmarks: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<Bookmark_Serialize[]>("list_bookmarks", { story }, options),
 	send: (story: string, text: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<TaskStarted>("send", { story, text, requestId }, options),
 	previewPrompt: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("preview_prompt", { story }, options),
 	cancel: (requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("cancel", { requestId }, options),
@@ -38,6 +43,12 @@ export const events = {
 };
 
 /* Types */
+export type AddedImage = {
+	seq: string,
+	path: string,
+	mime: string,
+};
+
 export type AppErrorResponse = AppErrorResponse_Serialize | AppErrorResponse_Deserialize;
 
 export type AppErrorResponse_Deserialize = {
@@ -54,6 +65,20 @@ export type AppErrorResponse_Serialize = {
 	message: string,
 	retryable: boolean,
 	details?: unknown,
+};
+
+export type Bookmark = Bookmark_Serialize | Bookmark_Deserialize;
+
+export type Bookmark_Deserialize = {
+	story: string,
+	seq: string,
+	note?: string | null,
+};
+
+export type Bookmark_Serialize = {
+	story: string,
+	seq: string,
+	note: string | null,
 };
 
 export type Branch = Branch_Serialize | Branch_Deserialize;

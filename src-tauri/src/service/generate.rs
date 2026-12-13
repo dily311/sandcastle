@@ -190,6 +190,7 @@ pub fn view(store: &Store, request: &GenerateRequest) -> story::Result<(Vec<Stri
         }
     }
     events.retain(|event| event.channel == request.channel);
+    events.retain(|event| event.kind != "image" && event.kind != "bookmark");
     if events.len() > RECENT_WINDOW {
         events.drain(..events.len() - RECENT_WINDOW);
     }
@@ -476,6 +477,46 @@ mod tests {
             target_seq: None,
             continue_last: false,
         }
+    }
+
+    #[test]
+    fn image_events_are_removed_before_the_recent_window_and_prompt() {
+        let mut db = store();
+        for index in 0..30 {
+            db.append(
+                "s",
+                story::NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", &format!("line {index}"), &["me", "yuna", "minji"]),
+            )
+            .unwrap();
+        }
+        let mut image = story::NewEvent::new("2026-12-01T12:00:00Z", "scene", "image", "private file path", &["me", "yuna", "minji"]);
+        image.meta = json!({"path":"images/s/secret.png","mime":"image/png"});
+        db.append("s", image).unwrap();
+
+        let request = req("image-window", "yuna");
+        let (_, events) = view(&db, &request).unwrap();
+        assert_eq!(events.len(), RECENT_WINDOW);
+        assert!(events.iter().all(|event| event.kind != "image"));
+        let prompt = assemble_request(&db, &request).unwrap();
+        assert!(!format!("{:?}", prompt).contains("secret.png"));
+        assert!(format!("{:?}", prompt).contains("line 0"));
+    }
+
+    #[test]
+    fn bookmarks_never_enter_character_views_or_prompts() {
+        let mut db = store();
+        let seq = db
+            .append(
+                "s",
+                story::NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "shared line", &["me", "yuna"]),
+            )
+            .unwrap();
+        let before = assemble_request(&db, &req("before", "yuna")).unwrap();
+        db.add_bookmark("s", seq, Some("for me only")).unwrap();
+        let after = assemble_request(&db, &req("after", "yuna")).unwrap();
+        assert_eq!(serde_json::to_value(before).unwrap(), serde_json::to_value(after).unwrap());
+        assert_eq!(db.view("s", &["me", "yuna"]).unwrap().len(), 1);
+        assert_eq!(db.list_bookmarks("s").unwrap()[0].note.as_deref(), Some("for me only"));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 pub mod budget;
 pub mod generate;
+pub mod images;
 pub mod import;
 pub mod prices;
 pub mod prompts;
