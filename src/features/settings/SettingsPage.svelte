@@ -2,17 +2,21 @@
 	import "$/lib/utils/i18n";
 	import { onMount, type Component } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Blocks, BookOpen, ChevronLeft, KeyRound, Menu, ScrollText, Search, Wallet } from "@lucide/svelte";
+	import { Blocks, BookOpen, ChevronLeft, KeyRound, Menu, MessagesSquare, Palette, ScrollText, Search, Settings2, Wallet } from "@lucide/svelte";
 	import { layout } from "$/app/layout.svelte";
 	import { nav, type SettingsTab } from "$/app/nav.svelte";
 	import { ConfirmHost, IconButton, Input, Toasts } from "$shared/ui";
 	import ApiEditor from "./ApiEditor.svelte";
 	import ApiSection from "./ApiSection.svelte";
 	import BudgetSection from "./BudgetSection.svelte";
+	import ChatSection from "./ChatSection.svelte";
+	import GeneralSection from "./GeneralSection.svelte";
 	import LibrarySection from "./LibrarySection.svelte";
 	import MemorySection from "./MemorySection.svelte";
 	import PluginsSection from "./PluginsSection.svelte";
 	import PromptsSection from "./PromptsSection.svelte";
+	import ThemeEditor from "./ThemeEditor.svelte";
+	import ThemeSection from "./ThemeSection.svelte";
 	import { settingsStore, type CorePluginId, type SettingsRepository } from "./settingsStore";
 
 	interface Props {
@@ -50,6 +54,33 @@
 
 	const groups = $derived<{ id: string; title: string; items: Item[] }[]>([
 		{
+			id: "app",
+			title: $_("settings.groups.app"),
+			items: [
+				{
+					id: "general",
+					label: $_("settings.tabs.general"),
+					icon: Settings2,
+					keywords: $_("settings.tabKeywords.general"),
+					view: GeneralSection,
+				},
+				{
+					id: "theme",
+					label: $_("settings.tabs.theme"),
+					icon: Palette,
+					keywords: $_("settings.tabKeywords.theme"),
+					view: ThemeSection,
+				},
+				{
+					id: "plugins",
+					label: $_("settings.tabs.plugins"),
+					icon: Blocks,
+					keywords: $_("settings.tabKeywords.plugins"),
+					view: PluginsSection,
+				},
+			],
+		},
+		{
 			id: "connect",
 			title: $_("settings.groups.connect"),
 			items: [
@@ -77,15 +108,15 @@
 			],
 		},
 		{
-			id: "app",
-			title: $_("settings.groups.app"),
+			id: "chat",
+			title: $_("settings.groups.chat"),
 			items: [
 				{
-					id: "plugins",
-					label: $_("settings.tabs.plugins"),
-					icon: Blocks,
-					keywords: $_("settings.tabKeywords.plugins"),
-					view: PluginsSection,
+					id: "chat",
+					label: $_("settings.tabs.chat"),
+					icon: MessagesSquare,
+					keywords: $_("settings.tabKeywords.chat"),
+					view: ChatSection,
 				},
 			],
 		},
@@ -190,6 +221,24 @@
 		}
 	}
 
+	function openThemeEdit(key: string) {
+		if (managedNav) {
+			void nav.go({ page: "settings", tab: "theme", edit: key });
+		} else {
+			localTab = "theme";
+			localEdit = key;
+		}
+	}
+
+	function backToThemeList() {
+		if (managedNav) {
+			void nav.replace({ page: "settings", tab: "theme" });
+		} else {
+			localTab = "theme";
+			localEdit = undefined;
+		}
+	}
+
 	function backToSettingsList() {
 		if (managedNav) {
 			void nav.go({ page: "settings" });
@@ -263,7 +312,7 @@
 
 	<div class="body" bind:this={body}>
 		<div class="inner">
-			{#if layout.narrow && !mobileList && !(currentId === "api" && effectiveEdit) && !(currentId === "plugins" && effectiveEdit === "memory")}
+			{#if layout.narrow && !mobileList && !(currentId === "api" && effectiveEdit) && !(currentId === "theme" && effectiveEdit) && !(currentId === "plugins" && effectiveEdit === "memory")}
 				<div class="narrow-bar">
 					<IconButton label={$_("settings.chrome.backAria")} size="sm" onclick={backToSettingsList}>
 						<ChevronLeft />
@@ -271,7 +320,13 @@
 					<span>{$_("nav.settings")}</span>
 				</div>
 			{/if}
-			{#if currentId === "api" && effectiveEdit}
+			{#if currentId === "theme" && effectiveEdit}
+				{#key effectiveEdit}
+					<ThemeEditor editKey={effectiveEdit} onback={backToThemeList} />
+				{/key}
+			{:else if currentId === "theme"}
+				<ThemeSection onedit={openThemeEdit} />
+			{:else if currentId === "api" && effectiveEdit}
 				{#key effectiveEdit}
 					<ApiEditor
 						{store}

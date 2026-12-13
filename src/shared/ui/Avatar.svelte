@@ -2,9 +2,9 @@
 	import { avatarColor } from "./avatarColor";
 
 	export interface AvatarFit {
-		x?: number;
-		y?: number;
-		zoom?: number;
+		x?: number | null;
+		y?: number | null;
+		zoom?: number | null;
 	}
 	export type AvatarFrameShape = "circle" | "square" | "rect" | "custom" | "none";
 

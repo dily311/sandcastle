@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { onMount } from "svelte";
+	import CharacterPage from "$/features/character/CharacterPage.svelte";
+	import ImagesPage from "$/features/images/ImagesPage.svelte";
+	import LorebookPage from "$/features/lorebook/LorebookPage.svelte";
 	import { memoryStore, type MemoryStore } from "$/features/memory/memoryStore.svelte";
+	import PersonaPage from "$/features/persona/PersonaPage.svelte";
 	import ChatView from "$/features/scene/ChatView.svelte";
 	import NewStoryDialog from "$/features/scene/NewStoryDialog.svelte";
 	import { sceneStore, type SceneStore } from "$/features/scene/sceneStore.svelte";
@@ -8,12 +12,14 @@
 	import SettingsPage from "$/features/settings/SettingsPage.svelte";
 	import { settingsStore, type SettingsRepository } from "$/features/settings/settingsStore";
 	import { fade, fly } from "$shared/motion";
-	import { ConfirmHost, Toasts } from "$shared/ui";
+	import { appSetting } from "$shared/stores/appSetting.svelte";
+	import { ConfirmHost, ImageViewerHost, Toasts } from "$shared/ui";
 	import { edgeOf, swipeOf } from "./gesture";
 	import { layout } from "./layout.svelte";
 	import { nav } from "./nav.svelte";
 	import { panel } from "./panel.svelte";
 	import Sidebar from "./Sidebar.svelte";
+	import { theme } from "./theme.svelte";
 
 	interface Props {
 		scene?: SceneStore;
@@ -31,6 +37,8 @@
 	let storyOptions = $state<StoryOptions>({ personas: [], cast: [], presets: [], profiles: [] });
 
 	onMount(() => {
+		void theme.init().catch(() => {});
+		void appSetting.load().catch(() => {});
 		void scene.load().catch(() => {});
 		void settings.load().catch(() => {});
 	});
@@ -175,6 +183,14 @@
 		<main class="content sc-main">
 			{#if r.page === "settings"}
 				<SettingsPage store={settings} tab={r.tab} edit={r.edit} managedNav />
+			{:else if r.page === "persona"}
+				<PersonaPage personaId={r.personaId} />
+			{:else if r.page === "character"}
+				<CharacterPage charId={r.charId} edit={r.edit} onStartStory={() => void openNewStory()} />
+			{:else if r.page === "lorebook"}
+				<LorebookPage bookId={r.bookId} />
+			{:else if r.page === "images"}
+				<ImagesPage />
 			{:else}
 				<ChatView
 					store={scene}
@@ -202,6 +218,7 @@
 
 <Toasts narrow={layout.narrow} />
 <ConfirmHost />
+<ImageViewerHost />
 
 <style>
 	.app {

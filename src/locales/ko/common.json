@@ -1,21 +1,141 @@
 {
 	"common": {
-		"close": "닫기",
+		"all": "전부",
 		"cancel": "취소",
+		"clearFilter": "필터 초기화",
+		"close": "닫기",
 		"confirm": "확인",
-		"save": "저장",
-		"edit": "편집",
-		"delete": "삭제",
+		"create": "새로 만들기",
 		"default": "기본값",
-		"reset": "초기화",
+		"delete": "삭제",
+		"deleteCount": "{count}{unit} 삭제",
+		"duplicate": "복제",
+		"edit": "편집",
+		"filter": "필터",
+		"filterAndSort": "필터 및 정렬",
+		"import": "가져오기",
+		"more": "더 보기",
+		"multiSelect": "여러 개 선택",
+		"none": "없음",
 		"refresh": "새로 고침",
+		"remainingCount": "({count}개 남음)",
+		"rename": "이름 바꾸기",
+		"reset": "초기화",
+		"save": "저장",
+		"search": "찾기",
+		"selectAll": "모두 선택",
+		"selectedCount": "{count}{unit} 선택됨",
+		"showMore": "더 보기",
+		"sort": "정렬",
+		"stopSelect": "선택 완료",
+		"unitImage": "장",
+		"unitItem": "개",
 		"unknownError": "알 수 없는 오류가 발생했습니다"
 	},
 	"nav": {
+		"character": "캐릭터",
 		"home": "홈",
+		"images": "이미지",
+		"lorebook": "로어북",
+		"persona": "페르소나",
 		"settings": "설정"
 	},
+	"palette": {
+		"accents": {
+			"lavender": "라벤더",
+			"moss": "이끼",
+			"rose": "장미",
+			"sand": "모래",
+			"seaglass": "바다 유리",
+			"sky": "하늘",
+			"slate": "돌",
+			"sunset": "노을"
+		},
+		"builtinThemes": {
+			"contrast": "고대비",
+			"default": "기본",
+			"forest": "숲",
+			"ink": "잉크",
+			"vibrowave": "바이브로웨이브",
+			"wine": "와인"
+		},
+		"gradients": {
+			"aurora": "오로라",
+			"dusk": "노을",
+			"forest": "숲",
+			"mint": "민트",
+			"mono": "먹",
+			"night": "밤",
+			"ocean": "바다",
+			"pastel": "파스텔",
+			"peach": "복숭아",
+			"rose": "장미",
+			"sand": "모래",
+			"sky": "하늘"
+		},
+		"grays": {
+			"gray": "그레이 (순수 회색)",
+			"mauve": "모브 (보랏빛 회색)",
+			"olive": "올리브",
+			"sage": "세이지 (초록빛 회색)",
+			"sand": "샌드 (따뜻한 회색)",
+			"slate": "슬레이트 (푸른 회색)"
+		},
+		"themeGroups": {
+			"accent": "강조",
+			"bg": "바탕",
+			"border": "선",
+			"text": "글자"
+		},
+		"themeVars": {
+			"accentHint": "비우면 설정에서 고른 강조색",
+			"accentLabel": "강조색",
+			"bgHint": "사이드바·헤더·목록",
+			"bgLabel": "앱 바탕",
+			"bgSunkenHint": "설정 카드처럼 한 단계 들어간 곳",
+			"bgSunkenLabel": "묶음 바탕",
+			"borderLabel": "테두리",
+			"borderStrongHint": "입력칸 테두리",
+			"borderStrongLabel": "진한 테두리",
+			"surface2Hint": "설정·대화 본문",
+			"surface2Label": "본문 바탕",
+			"surfaceActiveLabel": "선택됨",
+			"surfaceHoverLabel": "마우스 올렸을 때",
+			"surfaceLabel": "카드·입력칸",
+			"textFaintHint": "시각·번호",
+			"textFaintLabel": "흐린 글자",
+			"textLabel": "본문 글자",
+			"textMutedLabel": "보조 글자",
+			"textOnAccentLabel": "강조색 위 글자"
+		}
+	},
+	"sharedControls": {
+		"selectToolbarAria": "선택",
+		"viewerAria": "그림 크게 보기",
+		"viewerConvertErr": "변환 실패",
+		"viewerCopiedField": "{label} 복사함",
+		"viewerCopiedImg": "그림을 복사함",
+		"viewerCopiedName": "파일 이름을 복사함",
+		"viewerCopyErr": "복사할 수 없음",
+		"viewerCopyFailed": "복사 실패",
+		"viewerCopyFieldAria": "{label} 복사",
+		"viewerCopyImgErr": "그림을 복사할 수 없음",
+		"viewerFileSize": "용량",
+		"viewerFilenameAria": "파일 이름",
+		"viewerFormat": "형식",
+		"viewerImgFallback": "그림",
+		"viewerInfoTitle": "정보",
+		"viewerMenuAria": "그림 메뉴",
+		"viewerName": "이름",
+		"viewerPath": "위치",
+		"viewerSize": "크기"
+	},
 	"sidebar": {
+		"add": "추가",
+		"defaultProfile": "기본 프로필",
+		"manage": "관리",
+		"noPersona": "페르소나 없음",
+		"profileHint": "대화의 기본 프로필 (자물쇠를 건 대화는 그대로)",
 		"recentChats": "최근 대화",
 		"searchChats": "대화 검색",
 		"searchPlaceholder": "대화·캐릭터 검색"
@@ -24,13 +144,32 @@
 		"close": "닫기"
 	},
 	"ui": {
-		"menu": "메뉴",
-		"chipRemove": "{label} 제거",
+		"avatarEditTitle": "프로필 그림",
+		"avatarFitCenter": "가운데로",
+		"avatarFitStageAria": "끌거나 방향키로 위치, 휠로 확대",
+		"avatarFitZoomAria": "확대",
+		"avatarFromApp": "앱 그림에서 고르기",
+		"avatarRemove": "지우기",
+		"avatarUpload": "파일 올리기",
+		"chipAdd": "{label}에 추가",
 		"chipEmpty": "없음",
-		"chipAdd": "{label}에 추가"
+		"chipRemove": "{label} 제거",
+		"menu": "메뉴",
+		"moreActions": "다른 방법"
 	},
 	"uiPolish": {
+		"colorAria": "색",
+		"colorAuto": "자동",
+		"colorAutoTitle": "이름에서 자동",
 		"loadingAria": "불러오는 중",
-		"settingsNavAria": "설정 메뉴"
+		"settingsNavAria": "설정 메뉴",
+		"tagAddAria": "태그 추가",
+		"tagPlaceholder": "태그 입력",
+		"tagRemoveAria": "{tag} 태그 지우기"
+	},
+	"viewer": {
+		"copyImage": "그림 복사",
+		"copyName": "파일 이름 복사",
+		"showInfo": "정보 보기"
 	}
 }

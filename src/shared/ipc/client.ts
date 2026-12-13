@@ -67,6 +67,7 @@ export function toAppError(e: unknown): AppError {
 
 export interface CallOptions {
 	silent?: boolean;
+	source?: string;
 }
 
 export async function call<T>(promise: Promise<T>, opts: CallOptions = {}): Promise<T> {

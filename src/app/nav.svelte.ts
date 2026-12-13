@@ -1,7 +1,11 @@
-export type SettingsTab = "api" | "budget" | "plugins" | "library";
+export type SettingsTab = "general" | "theme" | "chat" | "api" | "budget" | "plugins" | "library";
 
 export type Route =
 	| { page: "scene"; storyId?: string }
+	| { page: "character"; charId?: string; edit?: boolean }
+	| { page: "persona"; personaId?: string }
+	| { page: "lorebook"; bookId?: string }
+	| { page: "images" }
 	| { page: "settings"; tab?: SettingsTab; edit?: string };
 
 export type Page = Route["page"];
@@ -66,7 +70,7 @@ class Nav {
 export const nav = new Nav();
 
 const LAST_KEY = "sandcastle.lastRoute";
-const PAGES: Page[] = ["scene", "settings"];
+const PAGES: Page[] = ["scene", "character", "persona", "lorebook", "images", "settings"];
 
 export function restorable(r: Route): Route {
 	const { edit: _e, ...rest } = r as Route & { edit?: unknown };
