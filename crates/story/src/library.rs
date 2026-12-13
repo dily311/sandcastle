@@ -66,6 +66,23 @@ impl Store {
         Ok(changed != 0)
     }
 
+    pub fn library_item(&self, id: &str) -> Result<Option<LibraryItem>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT id, kind, name, data, raw, created_at FROM library WHERE id = ?",
+                [id],
+                read_library_item,
+            )
+            .optional()?)
+    }
+
+    pub fn preset_story_count(&self, id: &str) -> Result<i64> {
+        Ok(self
+            .0
+            .query_row("SELECT count(*) FROM story WHERE json_extract(meta, '$.preset') = ?", [id], |row| row.get(0))?)
+    }
+
     pub fn delete_library_item(&mut self, id: &str) -> Result<bool> {
         Ok(self.0.execute("DELETE FROM library WHERE id=?", [id])? != 0)
     }

@@ -94,6 +94,7 @@ fn assemble_scene(store: &Store, request: &GenerateRequest) -> story::Result<(Pr
             memory: &memory,
             phone_enabled: data.phone_enabled,
             memory_enabled: data.memory_enabled,
+            generation: generation_type(request.variant),
         },
         &registry,
         &data.scripts,
@@ -218,6 +219,8 @@ pub struct AssemblyInput<'a> {
     pub memory: &'a str,
     pub phone_enabled: bool,
     pub memory_enabled: bool,
+    /// 프리셋 블록의 triggers와 맞추는 생성 종류: normal / continue / regenerate / swipe
+    pub generation: &'a str,
 }
 
 pub fn view(store: &Store, request: &GenerateRequest) -> story::Result<(Vec<String>, Vec<Event>)> {
@@ -329,13 +332,27 @@ fn assemble(
             parts.push(rule.replace("{{present}}", &names.join(", ")));
         }
     }
-    let persona_card = persona.map(|p| format!("{}\n{}", p.name, card_text(&p.card)));
-    let speaker_cards = input
+    let char_name = input
+        .speakers
+        .first()
+        .and_then(|id| input.people.iter().find(|p| p.id == *id))
+        .map_or("", |p| p.name.as_str());
+    let user_name = persona.map_or("", |p| p.name.as_str());
+    let mac = |text: &str| macros(text, char_name, user_name);
+    let persona_card = persona.map(|p| format!("{}\n{}", p.name, mac(&card_text(&p.card))));
+    let speakers = input
         .speakers
         .iter()
         .filter_map(|id| input.people.iter().find(|p| p.id == *id))
-        .map(|p| format!("{}\n{}", p.name, card_text(&p.card)))
         .collect::<Vec<_>>();
+    let speaker_cards = speakers.iter().map(|p| format!("{}\n{}", p.name, mac(&card_text(&p.card)))).collect::<Vec<_>>();
+    let examples = speakers
+        .iter()
+        .filter_map(|p| p.card["mes_example"].as_str())
+        .map(&mac)
+        .filter(|text| !text.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
     let recent_text = input.events.iter().map(|e| e.body.as_str()).collect::<Vec<_>>().join("\n");
     let mut entries: Vec<&LoreEntry> = input
         .lorebooks
@@ -346,84 +363,114 @@ fn assemble(
     entries.sort_by_key(|e| e.priority);
     let lore = entries.into_iter().map(|e| scripts.lore(&e.content)).collect::<Vec<_>>().join("\n\n");
     let lore_tokens = context::tokens(&lore);
-    let (mut persona_marker, mut speaker_marker, mut lore_marker) = (false, false, false);
+    let mut history = Some(
+        input
+            .events
+            .iter()
+            .enumerate()
+            .map(|(i, event)| {
+                let (role, placement) = if event.actor.as_ref().is_some_and(|a| input.speakers.contains(a)) {
+                    (PromptRole::Assistant, RegexPlacement::AiOutput)
+                } else {
+                    (PromptRole::User, RegexPlacement::UserInput)
+                };
+                message(role, scripts.history(&event.body, placement, input.events.len() - 1 - i))
+            })
+            .collect::<Vec<_>>(),
+    );
+
+    let (mut persona_placed, mut speakers_placed, mut lore_placed) = (false, false, false);
+    let mut body = Vec::new();
+    let mut in_chat = Vec::new();
     if let Some(preset) = input.preset {
-        for block in &preset.blocks {
-            if !block.enabled {
-                continue;
+        let mut blocks = preset
+            .blocks
+            .iter()
+            .filter(|b| b.enabled && trigger_matches(&b.triggers, input.generation))
+            .collect::<Vec<_>>();
+        blocks.sort_by_key(|b| b.sort_order);
+        for block in &blocks {
+            if block.position == "in_chat" {
+                let content = mac(&block.content);
+                if !content.trim().is_empty() {
+                    in_chat.push((block.depth.max(0) as usize, message(block_role(&block.role), content)));
+                }
             }
-            match block.identifier.as_str() {
-                "personaDescription" => {
-                    persona_marker = true;
-                    if let Some(card) = &persona_card {
-                        parts.push(card.clone());
+        }
+        for block in blocks.into_iter().filter(|b| b.position != "in_chat") {
+            let role = block_role(&block.role);
+            match block.identifier.to_ascii_lowercase().replace('_', "").as_str() {
+                "personadescription" => {
+                    if let Some(card) = persona_card.as_ref().filter(|_| !persona_placed) {
+                        body.push(message(role, card.clone()));
+                    }
+                    persona_placed = true;
+                }
+                "chardescription" => {
+                    if !speakers_placed && !speaker_cards.is_empty() {
+                        body.push(message(role, speaker_cards.join("\n\n")));
+                    }
+                    speakers_placed = true;
+                }
+                "dialogueexamples" | "mesexamples" => {
+                    if !examples.is_empty() {
+                        body.push(message(role, examples.clone()));
                     }
                 }
-                "charDescription" | "charPersonality" | "scenario" => {
-                    speaker_marker = true;
-                    parts.extend(speaker_cards.clone());
-                }
-                "worldInfo" => {
-                    lore_marker = true;
-                    if !lore.is_empty() {
+                "worldinfo" | "worldinfobefore" | "worldinfoafter" => {
+                    if !lore_placed && !lore.is_empty() {
                         counts.world_info += lore_tokens;
-                        parts.push(lore.clone());
+                        body.push(message(role, lore.clone()));
+                    }
+                    lore_placed = true;
+                }
+                "chathistory" => {
+                    if let Some(history) = history.take() {
+                        if !input.memory.trim().is_empty() {
+                            counts.plugins += context::tokens(input.memory);
+                            body.push(message(PromptRole::System, input.memory.to_string()));
+                        }
+                        body.extend(interleave_in_chat(history, std::mem::take(&mut in_chat)));
                     }
                 }
-                _ if !block.content.trim().is_empty() => parts.push(block.content.clone()),
-                _ => {}
+                _ => {
+                    let content = mac(&block.content);
+                    if !content.trim().is_empty() {
+                        body.push(message(role, content));
+                    }
+                }
             }
         }
     }
-    if !persona_marker {
+    if !persona_placed {
         if let Some(card) = persona_card {
             parts.push(card);
         }
     }
-    if !speaker_marker {
+    if !speakers_placed {
         parts.extend(speaker_cards);
     }
-    if !lore_marker && !lore.is_empty() {
+    if !lore_placed && !lore.is_empty() {
         counts.world_info += lore_tokens;
         parts.push(lore);
     }
-    if !input.memory.trim().is_empty() {
-        counts.plugins += context::tokens(input.memory);
-        parts.push(input.memory.to_string());
+    let mut messages = Vec::new();
+    if !parts.is_empty() {
+        messages.push(message(PromptRole::System, parts.join("\n\n")));
     }
-    let mut messages = vec![PromptMessageItem {
-        role: PromptRole::System,
-        content: parts.join("\n\n"),
-        token: 0,
-        images: vec![],
-    }];
-    for (i, event) in input.events.iter().enumerate() {
-        let (role, placement) = if event.actor.as_ref().is_some_and(|a| input.speakers.contains(a)) {
-            (PromptRole::Assistant, RegexPlacement::AiOutput)
-        } else {
-            (PromptRole::User, RegexPlacement::UserInput)
-        };
-        let content = scripts.history(&event.body, placement, input.events.len() - 1 - i);
-        messages.push(PromptMessageItem {
-            role,
-            content,
-            token: 0,
-            images: vec![],
-        });
+    messages.extend(body);
+    if let Some(history) = history {
+        if !input.memory.trim().is_empty() {
+            counts.plugins += context::tokens(input.memory);
+            messages.push(message(PromptRole::System, input.memory.to_string()));
+        }
+        messages.extend(interleave_in_chat(history, in_chat));
     }
     if let (Some((text, depth)), Some(template)) = (note, registry.get("channel.author_note")) {
         // The current user input is already persisted, but isn't part of the preceding history.
         let current = usize::from(messages.last().is_some_and(|m| m.role == PromptRole::User));
         let index = (messages.len() - current).saturating_sub(*depth as usize).max(1);
-        messages.insert(
-            index,
-            PromptMessageItem {
-                role: PromptRole::System,
-                content: template.replace("{{note}}", text),
-                token: 0,
-                images: vec![],
-            },
-        );
+        messages.insert(index, message(PromptRole::System, template.replace("{{note}}", text)));
     }
     for message in &mut messages {
         message.token = i64::from(context::tokens(&message.content)) + 4;
@@ -437,16 +484,98 @@ fn assemble(
     )
 }
 
+/// 앱이 쓰는 키가 먼저, 없으면 실리태번 프리셋의 키(1.0 PresetEditor와 같은 순서)
+fn setting<'a>(settings: &'a Value, keys: &[&str]) -> Option<&'a Value> {
+    keys.iter().map(|k| &settings[*k]).find(|v| !v.is_null())
+}
+
 fn options(preset: Option<&Preset>) -> ChatOptions {
     let mut options = ChatOptions::default();
     if let Some(settings) = preset.map(|p| &p.settings) {
-        options.temperature = settings["temperature"].as_f64().map(|n| n as f32);
-        options.max_tokens = settings["max_tokens"].as_u64().and_then(|n| u32::try_from(n).ok()).or(options.max_tokens);
-        options.top_p = settings["top_p"].as_f64().map(|n| n as f32);
-        options.top_k = settings["top_k"].as_u64().and_then(|n| u32::try_from(n).ok());
-        options.stream = settings["stream"].as_bool().unwrap_or(true);
+        options.temperature = setting(settings, &["temperature", "temp_openai"]).and_then(Value::as_f64).map(|n| n as f32);
+        options.max_tokens = setting(settings, &["max_tokens", "maxTokens", "openai_max_tokens"])
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .or(options.max_tokens);
+        options.top_p = setting(settings, &["top_p", "topP"]).and_then(Value::as_f64).map(|n| n as f32);
+        options.top_k = setting(settings, &["top_k", "topK"])
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok());
+        options.stream = setting(settings, &["stream", "stream_openai", "streaming"])
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        options.reasoning_effort = setting(settings, &["reasoning_effort", "reasoningEffort"])
+            .and_then(Value::as_str)
+            .map(str::to_lowercase)
+            .filter(|level| !level.is_empty() && level != "auto");
     }
     options
+}
+
+fn message(role: PromptRole, content: String) -> PromptMessageItem {
+    PromptMessageItem {
+        role,
+        content,
+        token: 0,
+        images: vec![],
+    }
+}
+
+fn block_role(role: &str) -> PromptRole {
+    match role.to_ascii_lowercase().as_str() {
+        "user" => PromptRole::User,
+        "assistant" => PromptRole::Assistant,
+        _ => PromptRole::System,
+    }
+}
+
+/// triggers가 비었거나 배열이 아니면 모든 생성에서 쓴다(1.0과 같다)
+fn trigger_matches(triggers: &Value, generation: &str) -> bool {
+    match triggers.as_array() {
+        Some(list) if !list.is_empty() => list.iter().any(|t| t.as_str() == Some(generation)),
+        _ => true,
+    }
+}
+
+fn generation_type(variant: Option<(i64, Variant)>) -> &'static str {
+    match variant.map(|(_, v)| v) {
+        None => "normal",
+        Some(Variant::Continue) => "continue",
+        Some(Variant::Regenerate) => "regenerate",
+        Some(Variant::Swipe) => "swipe",
+    }
+}
+
+/// in_chat 블록을 "끝에서 depth번째 메시지 앞"에 끼운다. depth 0 = 맨 끝. 같은 자리는 프리셋 순서.
+fn interleave_in_chat(chat: Vec<PromptMessageItem>, in_chat: Vec<(usize, PromptMessageItem)>) -> Vec<PromptMessageItem> {
+    let n = chat.len();
+    let mut slots: Vec<Vec<PromptMessageItem>> = (0..=n).map(|_| Vec::new()).collect();
+    for (depth, item) in in_chat {
+        slots[n - depth.min(n)].push(item);
+    }
+    let mut slots = slots.into_iter();
+    let mut out = Vec::with_capacity(n);
+    for msg in chat {
+        out.extend(slots.next().unwrap_or_default());
+        out.push(msg);
+    }
+    out.extend(slots.next().unwrap_or_default());
+    out
+}
+
+/// {{char}}·{{user}}·<bot>·<user> (대소문자·공백 무시)
+fn macros(text: &str, char_name: &str, user_name: &str) -> String {
+    static MACRO: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\{\{\s*(char|user)\s*\}\}|<(bot|user)>").unwrap());
+    MACRO
+        .replace_all(text, |m: &regex::Captures<'_>| {
+            let key = m.get(1).or(m.get(2)).map_or("", |k| k.as_str());
+            if key.eq_ignore_ascii_case("user") {
+                user_name.to_owned()
+            } else {
+                char_name.to_owned()
+            }
+        })
+        .into_owned()
 }
 
 fn card_text(card: &Value) -> String {
@@ -537,6 +666,170 @@ mod tests {
     };
     use serde_json::json;
     use std::sync::{Arc, Mutex};
+
+    fn block(identifier: &str, role: &str, content: &str, position: &str, depth: i64, triggers: Value) -> tavern::PromptBlock {
+        tavern::PromptBlock {
+            name: identifier.into(),
+            identifier: identifier.into(),
+            role: role.into(),
+            content: content.into(),
+            enabled: true,
+            position: position.into(),
+            depth,
+            sort_order: 0,
+            triggers,
+            extra: None,
+            raw: json!({}),
+        }
+    }
+
+    fn line(seq: i64, actor: &str, body: &str) -> Event {
+        Event {
+            story: "s".into(),
+            seq,
+            at: "2026-12-01T12:00:00Z".into(),
+            real_at: "2026-12-01T12:00:00Z".into(),
+            channel: "scene".into(),
+            kind: "message".into(),
+            actor: Some(actor.into()),
+            place: None,
+            body: body.into(),
+            meta: json!({}),
+            deleted: false,
+        }
+    }
+
+    fn assemble_with(blocks: Vec<tavern::PromptBlock>, generation: &str) -> Vec<(PromptRole, String)> {
+        let mut blocks = blocks;
+        for (i, b) in blocks.iter_mut().enumerate() {
+            b.sort_order = i as i64;
+        }
+        let preset = Preset {
+            name: "p".into(),
+            settings: json!({}),
+            blocks,
+            regex: vec![],
+            quick_replies: vec![],
+            warnings: vec![],
+            raw: Value::Null,
+        };
+        let people = vec![
+            Person {
+                id: "me".into(),
+                kind: "persona".into(),
+                name: "포".into(),
+                card: json!({"description": "persona card"}),
+                meta: json!({}),
+            },
+            Person {
+                id: "yuna".into(),
+                kind: "character".into(),
+                name: "유나".into(),
+                card: json!({"description": "yuna card", "mes_example": "<START>{{char}}: 안녕, {{user}}"}),
+                meta: json!({}),
+            },
+        ];
+        let events = vec![
+            line(1, "yuna", "first"),
+            line(2, "me", "second"),
+            line(3, "yuna", "third"),
+            line(4, "me", "fourth"),
+        ];
+        let registry =
+            crate::service::prompts::PromptRegistry::with_overrides(std::collections::HashMap::from([("channel.scene".to_string(), "STYLE".to_string())]));
+        assemble(
+            AssemblyInput {
+                preset: Some(&preset),
+                lorebooks: &[],
+                people: &people,
+                events: &events,
+                speakers: &["yuna".into()],
+                persona: "me",
+                channel: "scene",
+                memory: "",
+                phone_enabled: false,
+                memory_enabled: false,
+                generation,
+            },
+            &registry,
+            &Processor::default(),
+            None,
+        )
+        .0
+        .messages
+        .into_iter()
+        .map(|m| (m.role, m.content))
+        .collect()
+    }
+
+    #[test]
+    fn preset_blocks_keep_their_role_and_order_around_the_chat_history() {
+        let out = assemble_with(
+            vec![
+                block("main", "system", "Write as {{char}} for {{user}}.", "relative", 0, json!([])),
+                block("charDescription", "system", "", "relative", 0, json!([])),
+                block("dialogueExamples", "system", "", "relative", 0, json!([])),
+                block("chatHistory", "system", "", "relative", 0, json!([])),
+                block("jailbreak", "user", "[Stay in character]", "relative", 0, json!([])),
+            ],
+            "normal",
+        );
+        let texts = out.iter().map(|(_, c)| c.as_str()).collect::<Vec<_>>();
+        assert_eq!(texts[0], "STYLE\n\n포\npersona card", "앱 지시와 자리 없는 페르소나는 맨 앞 시스템 메시지");
+        assert_eq!(texts[1], "Write as 유나 for 포.", "매크로를 바꾼다");
+        assert_eq!(texts[2], "유나\nyuna card");
+        assert_eq!(texts[3], "<START>유나: 안녕, 포");
+        assert_eq!(&texts[4..8], ["first", "second", "third", "fourth"]);
+        assert_eq!(
+            out[8],
+            (PromptRole::User, "[Stay in character]".to_string()),
+            "대화 기록 뒤 블록은 기록 뒤에, 자기 역할로"
+        );
+    }
+
+    #[test]
+    fn in_chat_blocks_sit_at_their_depth_and_triggers_pick_the_generation_kind() {
+        let blocks = || {
+            vec![
+                block("chatHistory", "system", "", "relative", 0, json!([])),
+                block("note", "system", "DEPTH-1", "in_chat", 1, json!([])),
+                block("onlyContinue", "system", "CONTINUE-ONLY", "relative", 0, json!(["continue"])),
+            ]
+        };
+        let normal = assemble_with(blocks(), "normal");
+        let texts = normal.iter().map(|(_, c)| c.as_str()).collect::<Vec<_>>();
+        assert_eq!(&texts[1..], ["first", "second", "third", "DEPTH-1", "fourth"]);
+        assert!(!texts.contains(&"CONTINUE-ONLY"));
+        let cont = assemble_with(blocks(), "continue");
+        assert_eq!(cont.last().unwrap().1, "CONTINUE-ONLY");
+    }
+
+    #[test]
+    fn imported_sillytavern_sampling_keys_reach_the_request_and_app_keys_win() {
+        let preset = |settings: Value| Preset {
+            name: "p".into(),
+            settings,
+            blocks: vec![],
+            regex: vec![],
+            quick_replies: vec![],
+            warnings: vec![],
+            raw: Value::Null,
+        };
+        let imported = options(Some(&preset(json!({"temp_openai": 0.7, "openai_max_tokens": 900, "stream_openai": false}))));
+        assert_eq!(imported.temperature, Some(0.7));
+        assert_eq!(imported.max_tokens, Some(900));
+        assert!(!imported.stream);
+        let edited = options(Some(&preset(
+            json!({"temp_openai": 0.7, "temperature": 1.1, "openai_max_tokens": 900, "max_tokens": 300}),
+        )));
+        assert_eq!(edited.temperature, Some(1.1));
+        assert_eq!(edited.max_tokens, Some(300));
+        assert_eq!(
+            options(Some(&preset(json!({"reasoning_effort": "High"})))).reasoning_effort.as_deref(),
+            Some("high")
+        );
+        assert_eq!(options(Some(&preset(json!({"reasoningEffort": "auto"})))).reasoning_effort, None);
+    }
 
     fn store() -> Store {
         let mut db = Store::in_memory().unwrap();
@@ -798,6 +1091,7 @@ mod tests {
                 memory: "",
                 phone_enabled: false,
                 memory_enabled: false,
+                generation: "normal",
             },
             &custom,
             &Processor::default(),
@@ -1034,6 +1328,7 @@ mod tests {
             memory: "",
             phone_enabled,
             memory_enabled,
+            generation: "normal",
         };
         let off = assemble(input(false, false), &registry, &Processor::default(), None).0.messages[0]
             .content

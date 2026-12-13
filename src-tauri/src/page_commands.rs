@@ -4,6 +4,7 @@
 //! owns the lossy field mapping; the story crate remains the source of truth.
 
 pub mod cast;
+pub mod preset;
 
 use std::{
     fs,

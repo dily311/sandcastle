@@ -77,6 +77,10 @@ export const commands = {
 	importFile: (fileName: string, bytes: number[], options?: InvokeOptions) => __TAURI_INVOKE<Imported>("import_file", { fileName, bytes }, options),
 	listPeople: (options?: InvokeOptions) => __TAURI_INVOKE<Person[]>("list_people", undefined, options),
 	listLibrary: (kind: string | null, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItem[]>("list_library", { kind }, options),
+	listPromptPresets: (options?: InvokeOptions) => __TAURI_INVOKE<PromptPresets_Serialize[]>("list_prompt_presets", undefined, options),
+	getPromptPreset: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<PromptPresetDetail_Serialize>("get_prompt_preset", { id }, options),
+	savePromptPreset: (preset: PromptPresetsInput_Deserialize, blocks: PromptBlocksInput_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<PromptPresetDetail_Serialize>("save_prompt_preset", { preset, blocks }, options),
+	deletePromptPreset: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_prompt_preset", { id }, options),
 	listCharacterCast: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize[]>("list_character_cast", { characterId }, options),
 	getCastMember: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize>("get_cast_member", { id }, options),
 	upsertCastMember: (input: CastMemberInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize>("upsert_cast_member", { input }, options),
@@ -1021,10 +1025,142 @@ export type PluginSetting = {
 	enabled: boolean,
 };
 
+export type PromptBlocks = PromptBlocks_Serialize | PromptBlocks_Deserialize;
+
+export type PromptBlocksInput = PromptBlocksInput_Serialize | PromptBlocksInput_Deserialize;
+
+export type PromptBlocksInput_Deserialize = {
+	id?: string | null,
+	presetId: string,
+	name: string,
+	identifier: string,
+	blockType: string,
+	role: string,
+	content: string,
+	enabled: boolean,
+	position: string,
+	depth: number | null,
+	sortOrder: number | null,
+	triggersJson: unknown,
+	extraJson?: unknown | null,
+};
+
+export type PromptBlocksInput_Serialize = {
+	id: string | null,
+	presetId: string,
+	name: string,
+	identifier: string,
+	blockType: string,
+	role: string,
+	content: string,
+	enabled: boolean,
+	position: string,
+	depth: number | null,
+	sortOrder: number | null,
+	triggersJson: unknown,
+	extraJson: unknown | null,
+};
+
+export type PromptBlocks_Deserialize = {
+	id: string,
+	presetId: string,
+	name: string,
+	identifier: string,
+	blockType: string,
+	role: string,
+	content: string,
+	enabled: boolean,
+	position: string,
+	depth: number | null,
+	sortOrder: number | null,
+	triggersJson: unknown,
+	extraJson?: unknown | null,
+};
+
+export type PromptBlocks_Serialize = {
+	id: string,
+	presetId: string,
+	name: string,
+	identifier: string,
+	blockType: string,
+	role: string,
+	content: string,
+	enabled: boolean,
+	position: string,
+	depth: number | null,
+	sortOrder: number | null,
+	triggersJson: unknown,
+	extraJson: unknown | null,
+};
+
 export type PromptInfo = {
 	key: string,
 	value: string,
 	overridden: boolean,
+};
+
+export type PromptPresetDetail = PromptPresetDetail_Serialize | PromptPresetDetail_Deserialize;
+
+export type PromptPresetDetail_Deserialize = {
+	preset: PromptPresets_Deserialize,
+	blocks: PromptBlocks_Deserialize[],
+};
+
+export type PromptPresetDetail_Serialize = {
+	preset: PromptPresets_Serialize,
+	blocks: PromptBlocks_Serialize[],
+};
+
+export type PromptPresets = PromptPresets_Serialize | PromptPresets_Deserialize;
+
+export type PromptPresetsInput = PromptPresetsInput_Serialize | PromptPresetsInput_Deserialize;
+
+export type PromptPresetsInput_Deserialize = {
+	id?: string | null,
+	name: string,
+	description?: string | null,
+	presetType: string,
+	sourceFormat: string,
+	configJson: unknown,
+	settingsJson?: unknown | null,
+	compatibilityJson?: unknown | null,
+};
+
+export type PromptPresetsInput_Serialize = {
+	id: string | null,
+	name: string,
+	description: string | null,
+	presetType: string,
+	sourceFormat: string,
+	configJson: unknown,
+	settingsJson: unknown | null,
+	compatibilityJson: unknown | null,
+};
+
+export type PromptPresets_Deserialize = {
+	id: string,
+	name: string,
+	description?: string | null,
+	presetType: string,
+	sourceFormat: string,
+	configJson: unknown,
+	settingsJson?: unknown | null,
+	compatibilityJson?: unknown | null,
+	createdAt: string,
+	updatedAt: string,
+};
+
+export type PromptPresets_Serialize = {
+	id: string,
+	name: string,
+	description: string | null,
+	presetType: string,
+	sourceFormat: string,
+	configJson: unknown,
+	settingsJson: unknown | null,
+	compatibilityJson: unknown | null,
+	createdAt: string,
+	updatedAt: string,
 };
 
 export type ProviderProfile = ProviderProfile_Serialize | ProviderProfile_Deserialize;

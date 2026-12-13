@@ -161,6 +161,10 @@ fn usage_counts_preview_sections_and_story_books_coexist_with_character_books() 
     assert!(db.list_task_history(10).unwrap().is_empty());
 }
 
+fn prompt_text(prompt: &crate::models::ai_service::PromptMessage) -> String {
+    prompt.messages.iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n")
+}
+
 #[test]
 fn story_overrides_are_used_by_all_turns_and_clearing_restores_defaults() {
     let mut db = store();
@@ -181,7 +185,7 @@ fn story_overrides_are_used_by_all_turns_and_clearing_restores_defaults() {
     db.set_app_setting(&json!({"app":{"selectedPreset":"app","selectedApiProfile":"app","selectedModel":"app-model"}}))
         .unwrap();
     let mut request = req("local", "yuna");
-    assert!(assemble_request(&db, &request).unwrap().messages[0].content.contains("app prompt"));
+    assert!(prompt_text(&assemble_request(&db, &request).unwrap()).contains("app prompt"));
     let mut host = db.person("yuna").unwrap().unwrap();
     host.meta = json!({"defaultPromptPresetId":"character"});
     db.upsert_person(&host).unwrap();
@@ -192,7 +196,7 @@ fn story_overrides_are_used_by_all_turns_and_clearing_restores_defaults() {
         assert_eq!(profile.id, "story");
         assert_eq!(profile.model, "other-model");
         let prompt = assemble_request(&db, &request).unwrap();
-        assert!(prompt.messages[0].content.contains("story prompt"));
+        assert!(prompt_text(&prompt).contains("story prompt"));
         let usage = context_usage(&db, &request).unwrap();
         assert_eq!(usage.preset_id.as_deref(), Some("story"));
         assert_eq!((usage.limit, usage.reserved), (4096, 333));
@@ -202,7 +206,7 @@ fn story_overrides_are_used_by_all_turns_and_clearing_restores_defaults() {
     let profile = db.scene_defaults("s").unwrap().profile.unwrap();
     assert_eq!(profile.id, "app");
     assert_eq!(profile.model, "app-model");
-    assert!(assemble_request(&db, &request).unwrap().messages[0].content.contains("character prompt"));
+    assert!(prompt_text(&assemble_request(&db, &request).unwrap()).contains("character prompt"));
     assert_eq!(db.profile("story").unwrap().unwrap().model, "profile-model");
     assert!(db.list_task_history(10).unwrap().is_empty());
 }
