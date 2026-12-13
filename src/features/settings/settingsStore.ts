@@ -5,6 +5,16 @@ import type {
 	ProviderProfile_Deserialize,
 	ProviderProfile_Serialize,
 } from "$/ipc/bindings";
+import {
+	createIpcMemoryBackfillBackend,
+	createIpcMemoryProfileBackend,
+	createIpcPromptsBackend,
+	type BackfillEstimateRow,
+	type MemoryBackfillBackend,
+	type MemoryProfileBackend,
+	type PromptEntry,
+	type PromptsBackend,
+} from "./memorySettings";
 import { call, commands } from "$shared/ipc/client";
 
 export interface ProviderProfile {
@@ -45,6 +55,14 @@ export interface SettingsState {
 	providers: ProviderProfile[];
 	budget: BudgetLimits;
 	plugins: CorePlugin[];
+	memoryProfile: string | null;
+	prompts: PromptEntry[];
+}
+
+export interface SettingsStoreDeps {
+	memoryProfile?: MemoryProfileBackend;
+	prompts?: PromptsBackend;
+	backfill?: MemoryBackfillBackend;
 }
 
 export interface SettingsRepository {
@@ -54,6 +72,12 @@ export interface SettingsRepository {
 	deleteProfile(id: string): Promise<void>;
 	setBudgetLimits(patch: Partial<BudgetLimits>): Promise<void>;
 	setPluginEnabled(id: CorePluginId, enabled: boolean): Promise<void>;
+	setMemoryProfile(profile: string): Promise<void>;
+	loadPrompts(): Promise<PromptEntry[]>;
+	setPromptOverride(key: string, value: string): Promise<void>;
+	resetPromptOverride(key: string): Promise<void>;
+	estimateMemoryBackfill(): Promise<BackfillEstimateRow[]>;
+	runMemoryBackfill(rows: BackfillEstimateRow[]): Promise<void>;
 	reset(): void;
 }
 
@@ -127,6 +151,8 @@ function createInitialState(initial?: Partial<SettingsState>): SettingsState {
 		plugins: initial?.plugins
 			? initial.plugins.map((p) => ({ ...p }))
 			: CORE_PLUGINS.map((p) => ({ ...p, enabled: false })),
+		memoryProfile: initial?.memoryProfile ?? null,
+		prompts: initial?.prompts ? initial.prompts.map((p) => ({ ...p })) : [],
 	};
 }
 
@@ -170,16 +196,28 @@ function upsertProfile(list: ProviderProfile[], saved: ProviderProfile): Provide
 	return sortProfiles([...others, saved]);
 }
 
-export function createIpcSettingsStore(initial?: Partial<SettingsState>): SettingsRepository {
+export function createIpcSettingsStore(
+	initial?: Partial<SettingsState>,
+	deps?: SettingsStoreDeps,
+): SettingsRepository {
 	const store = writable<SettingsState>(createInitialState(initial));
+	const memoryProfileBackend = deps?.memoryProfile ?? createIpcMemoryProfileBackend();
+	const promptsBackend = deps?.prompts ?? createIpcPromptsBackend();
+	const backfillBackend = deps?.backfill ?? createIpcMemoryBackfillBackend();
 
 	return {
 		state: { subscribe: store.subscribe },
 		async load() {
-			const [profiles, budget, plugins] = await call(
-				Promise.all([commands.listProfiles(), commands.getBudgetLimits(), commands.listPlugins()]),
+			const [profiles, budget, plugins, memoryProfile] = await call(
+				Promise.all([
+					commands.listProfiles(),
+					commands.getBudgetLimits(),
+					commands.listPlugins(),
+					memoryProfileBackend.getMemoryProfile().catch(() => null),
+				]),
 			);
 			const nextBudget: BudgetLimits_Serialize = budget;
+			const current = get(store);
 			store.set({
 				providers: sortProfiles(profiles.map(fromBindingProfile)),
 				budget: {
@@ -187,6 +225,8 @@ export function createIpcSettingsStore(initial?: Partial<SettingsState>): Settin
 					monthlyUsd: nextBudget.monthlyUsd ?? null,
 				},
 				plugins: mergePlugins(plugins),
+				memoryProfile: memoryProfile ?? current.memoryProfile,
+				prompts: current.prompts,
 			});
 		},
 		async saveProfile(input, apiKey) {
@@ -204,6 +244,7 @@ export function createIpcSettingsStore(initial?: Partial<SettingsState>): Settin
 			store.update((state) => ({
 				...state,
 				providers: state.providers.filter((p) => p.id !== id),
+				memoryProfile: state.memoryProfile === id ? null : state.memoryProfile,
 			}));
 		},
 		async setBudgetLimits(patch) {
@@ -225,14 +266,57 @@ export function createIpcSettingsStore(initial?: Partial<SettingsState>): Settin
 				plugins: state.plugins.map((plugin) => (plugin.id === id ? { ...plugin, enabled } : plugin)),
 			}));
 		},
+		async setMemoryProfile(profile) {
+			await memoryProfileBackend.setMemoryProfile(profile);
+			store.update((state) => ({
+				...state,
+				memoryProfile: profile,
+			}));
+		},
+		async loadPrompts() {
+			const prompts = await promptsBackend.listPrompts();
+			store.update((state) => ({
+				...state,
+				prompts: prompts.map((p) => ({ ...p })),
+			}));
+			return prompts;
+		},
+		async setPromptOverride(key, value) {
+			await promptsBackend.setPromptOverride(key, value);
+			store.update((state) => ({
+				...state,
+				prompts: state.prompts.map((p) => (p.key === key ? { ...p, value, overridden: true } : p)),
+			}));
+		},
+		async resetPromptOverride(key) {
+			await promptsBackend.resetPromptOverride(key);
+			const prompts = await promptsBackend.listPrompts();
+			store.update((state) => ({
+				...state,
+				prompts: prompts.map((p) => ({ ...p })),
+			}));
+		},
+		async estimateMemoryBackfill() {
+			const hasStories = await backfillBackend.hasStories();
+			if (!hasStories) return [];
+			return await backfillBackend.estimate();
+		},
+		async runMemoryBackfill(rows) {
+			if (rows.length === 0) return;
+			await backfillBackend.run(rows);
+		},
 		reset() {
 			store.set(createInitialState(initial));
 		},
 	};
 }
 
-export function createFakeSettingsStore(initial?: Partial<SettingsState>): SettingsRepository {
+export function createFakeSettingsStore(
+	initial?: Partial<SettingsState>,
+	deps?: SettingsStoreDeps,
+): SettingsRepository {
 	const store = writable<SettingsState>(createInitialState(initial));
+	const defaultPromptValues = new Map((initial?.prompts ?? []).map((p) => [p.key, p.value]));
 
 	return {
 		state: { subscribe: store.subscribe },
@@ -250,6 +334,7 @@ export function createFakeSettingsStore(initial?: Partial<SettingsState>): Setti
 			store.update((state) => ({
 				...state,
 				providers: state.providers.filter((p) => p.id !== id),
+				memoryProfile: state.memoryProfile === id ? null : state.memoryProfile,
 			}));
 		},
 		async setBudgetLimits(patch) {
@@ -266,6 +351,56 @@ export function createFakeSettingsStore(initial?: Partial<SettingsState>): Setti
 				...current,
 				plugins: current.plugins.map((plugin) => (plugin.id === id ? { ...plugin, enabled } : plugin)),
 			}));
+		},
+		async setMemoryProfile(profile) {
+			if (deps?.memoryProfile) {
+				await deps.memoryProfile.setMemoryProfile(profile);
+			}
+			store.update((current) => ({
+				...current,
+				memoryProfile: profile,
+			}));
+		},
+		async loadPrompts() {
+			if (deps?.prompts) {
+				const prompts = await deps.prompts.listPrompts();
+				store.update((current) => ({ ...current, prompts: prompts.map((p) => ({ ...p })) }));
+				return prompts;
+			}
+			return get(store).prompts.map((p) => ({ ...p }));
+		},
+		async setPromptOverride(key, value) {
+			if (deps?.prompts) {
+				await deps.prompts.setPromptOverride(key, value);
+			}
+			store.update((current) => ({
+				...current,
+				prompts: current.prompts.map((p) => (p.key === key ? { ...p, value, overridden: true } : p)),
+			}));
+		},
+		async resetPromptOverride(key) {
+			if (deps?.prompts) {
+				await deps.prompts.resetPromptOverride(key);
+				const prompts = await deps.prompts.listPrompts();
+				store.update((current) => ({ ...current, prompts: prompts.map((p) => ({ ...p })) }));
+				return;
+			}
+			store.update((current) => ({
+				...current,
+				prompts: current.prompts.map((p) =>
+					p.key === key ? { ...p, value: defaultPromptValues.get(key) ?? p.value, overridden: false } : p,
+				),
+			}));
+		},
+		async estimateMemoryBackfill() {
+			if (!deps?.backfill) return [];
+			const hasStories = await deps.backfill.hasStories();
+			if (!hasStories) return [];
+			return await deps.backfill.estimate();
+		},
+		async runMemoryBackfill(rows) {
+			if (rows.length === 0 || !deps?.backfill) return;
+			await deps.backfill.run(rows);
 		},
 		reset() {
 			store.set(createInitialState(initial));

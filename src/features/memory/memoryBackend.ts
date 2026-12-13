@@ -9,6 +9,8 @@ function mapDiary(raw: Diary): MemoryDiary {
 		day: raw.day,
 		text: raw.text,
 		sourceKey: raw.sourceKey,
+		pinned: raw.pinned,
+		edited: raw.edited,
 	};
 }
 

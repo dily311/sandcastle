@@ -104,11 +104,12 @@ export class MemoryStore {
 		const requestId = createRequestId();
 		try {
 			const created = await this.backend.writeDiaryNow(story, person, day, requestId);
+			const flagged = created;
 			const rest = this.diaries.filter(
-				(d) => !(d.story === created.story && d.person === created.person && d.day === created.day),
+				(d) => !(d.story === flagged.story && d.person === flagged.person && d.day === flagged.day),
 			);
-			this.diaries = sortDiaries([created, ...rest]);
-			return created;
+			this.diaries = sortDiaries([flagged, ...rest]);
+			return flagged;
 		} finally {
 			this.inFlightWrites.delete(key);
 			const next = { ...this.writingKeys };

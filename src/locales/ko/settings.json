@@ -10,12 +10,14 @@
 		"tabs": {
 			"api": "API 키",
 			"budget": "예산 관리",
+			"prompts": "AI 지시",
 			"plugins": "코어 플러그인",
 			"library": "서재 가져오기"
 		},
 		"tabKeywords": {
 			"api": "연결 공급자 모델 openai claude gemini vertex openrouter deepseek ollama lmstudio api key provider model connection",
 			"budget": "예산 한도 사용량 토큰 비용 단가 budget limit usage token cost price",
+			"prompts": "프롬프트 지시 영문 영어 ai 지시 시스템 일기 챕터 prompt instruction override reset",
 			"plugins": "기능 켜기 끄기 토글 플러그인 폰 메모리 스케줄 plugins core toggle feature enable disable phone memory schedule",
 			"library": "서재 가져오기 실리태번 카드 프리셋 로어북 정규식 빠른 답장 library import sillytavern card preset lorebook regex"
 		},
@@ -142,6 +144,7 @@
 		"plugins": {
 			"lead": "기본은 대화 기능뿐입니다. 유료 호출이 있는 플러그인을 켜면 그 안의 자동 호출까지 동의한 것으로 봅니다.",
 			"paidBadge": "유료",
+			"detailAria": "{name} 세부 설정",
 			"items": {
 				"phone": {
 					"name": "폰",
@@ -156,6 +159,51 @@
 					"desc": "캐릭터별 하루 일과와 바쁨 상태"
 				}
 			}
+		},
+		"memorySec": {
+			"title": "메모리",
+			"lead": "인물 일기와 챕터 요약에 쓸 모델을 고릅니다. 따로 고르지 않으면 기본 연결을 씁니다.",
+			"backToPluginsAria": "코어 플러그인 목록으로",
+			"modelGroup": "일기·요약 모델",
+			"diaryModel": "일기 모델",
+			"diaryModelDesc": "일기와 챕터 요약에 따로 쓸 싼 모델 연결. 기본값은 기본 연결",
+			"noProfiles": "먼저 API 키에서 연결을 추가하세요",
+			"promptsGroup": "지시문",
+			"promptsRowDesc": "일기·챕터 등 AI에게 보내는 영어 지시문을 고치거나 기본값으로 되돌림"
+		},
+		"prompts": {
+			"title": "AI 지시",
+			"lead": "AI에게 보내는 영어 지시문입니다. 고친 항목은 기본값 대신 쓰이며, 언제든 초기화할 수 있습니다.",
+			"emptyTitle": "등록된 AI 지시 없음",
+			"emptyDesc": "불러올 수 있는 지시 항목이 없습니다.",
+			"overriddenBadge": "수정됨",
+			"editorAria": "{key} 지시 내용 (영어)",
+			"englishNote": "지시문은 영어로 작성합니다.",
+			"savedToast": "AI 지시를 저장했습니다",
+			"resetToast": "기본 지시로 되돌렸습니다",
+			"keys": {
+				"channelScene": "장면 대화",
+				"channelDm": "개인 메시지",
+				"channelGroup": "단체 대화",
+				"channelCall": "통화",
+				"channelFeed": "피드",
+				"pluginPhoneScene": "장면 전환 태그",
+				"pluginPhoneTags": "문자 태그",
+				"pluginMemoryTags": "기억·챕터 태그",
+				"memoryRelativeTime": "상대 시각 표기",
+				"memoryDiary": "인물 일기 작성",
+				"memoryChapter": "챕터 요약"
+			}
+		},
+		"memoryBackfill": {
+			"title": "지난 기억 요약 만들기",
+			"desc": "메모리 플러그인을 켰습니다. 지난 이야기 중 요약할 항목을 고르면 선택한 항목만 유료 호출로 작성합니다. 선택하지 않고 닫으면 아무것도 쓰지 않습니다.",
+			"empty": "추가로 요약할 지난 항목이 없습니다.",
+			"kindDiary": "일기",
+			"kindChapter": "챕터",
+			"selectedSummary": "{count}건 선택 · 예상 {cost}",
+			"runBtn": "선택 항목 작성 ({count})",
+			"doneToast": "선택한 {count}건의 기억 요약을 작성했습니다"
 		}
 	},
 	"corePlugins": {

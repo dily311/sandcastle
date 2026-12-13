@@ -134,6 +134,8 @@ function setupMemoryMock(seed: MemoryMockSeed = {}) {
 							day,
 							text: `Written diary for ${person} on ${day}.`,
 							sourceKey: "src-new",
+							pinned: false,
+							edited: false,
 						};
 				diariesByPerson[person] = [
 					diary,
@@ -239,6 +241,8 @@ describe("Memory side panel (D-7) & Used memory dialog (D-8)", () => {
 						day: "2026-12-13",
 						text: 'Met at the bookstore in the rain. Agreed when they said "토요일 세 시에 서점 앞에서 다시 보자." [event seq: 2].',
 						sourceKey: "k1",
+						pinned: false,
+						edited: false,
 					},
 				],
 				"char-minji": [
@@ -248,6 +252,8 @@ describe("Memory side panel (D-7) & Used memory dialog (D-8)", () => {
 						day: "2026-12-13",
 						text: "Minji stayed at home reading.",
 						sourceKey: "k2",
+						pinned: false,
+						edited: false,
 					},
 				],
 			},
@@ -348,6 +354,8 @@ describe("Memory side panel (D-7) & Used memory dialog (D-8)", () => {
 			day: "2026-12-13",
 			text: 'Fresh English diary entry quoting "응, 꼭 기억할게." [event seq: 3].',
 			sourceKey: "k-fresh",
+			pinned: false,
+			edited: false,
 		});
 
 		await waitFor(() => expect(writeBtn).not.toBeDisabled());
@@ -518,5 +526,78 @@ describe("Memory side panel (D-7) & Used memory dialog (D-8)", () => {
 		expect(within(dialog).getByText("Saturday 3pm bookstore meetup")).toBeInTheDocument();
 		expect(within(dialog).getByText("diary")).toBeInTheDocument();
 		expect(within(dialog).getByText("Yuna thought about buying a red scarf.")).toBeInTheDocument();
+	});
+
+	it("shows pinned/edited from list_diaries rows and updates them after pin and edit", async () => {
+		const yunaDiaries: Diary[] = [
+			{
+				story: "story-bookstore",
+				person: "char-yuna",
+				day: "2026-12-13",
+				text: "Normal newer day without backend flags.",
+				sourceKey: "k-new",
+				pinned: false,
+				edited: false,
+			},
+			{
+				story: "story-bookstore",
+				person: "char-yuna",
+				day: "2026-12-12",
+				text: "Backend pinned and edited entry.",
+				sourceKey: "k-old",
+				pinned: true,
+				edited: true,
+			},
+		];
+		const minjiDiaries: Diary[] = [
+			{
+				story: "story-bookstore",
+				person: "char-minji",
+				day: "2026-12-13",
+				text: "Minji diary without backend flags.",
+				sourceKey: "k-minji",
+				pinned: false,
+				edited: false,
+			},
+		];
+
+		const { controller } = setupMemoryMock({
+			memoryEnabled: true,
+			diariesByPerson: {
+				"char-yuna": yunaDiaries,
+				"char-minji": minjiDiaries,
+			},
+		});
+		mock = controller;
+
+		const scene = createSceneStore(() => createIpcSceneBackend());
+		const memory = createMemoryStore(() => createIpcMemoryBackend());
+		render(ChatView, { props: { store: scene, memory } });
+
+		const panel = await waitFor(() => screen.getByRole("complementary", { name: "기억 패널" }));
+		await waitFor(() => expect(within(panel).getByText("Backend pinned and edited entry.")).toBeInTheDocument());
+
+		// Backend pinned entry is sorted first and displays both badges immediately
+		const cards = panel.querySelectorAll(".diary-card");
+		expect(cards).toHaveLength(2);
+		expect(within(cards[0] as HTMLElement).getByText("2026-12-12")).toBeInTheDocument();
+		expect(within(cards[0] as HTMLElement).getByText("고정됨")).toBeInTheDocument();
+		expect(within(cards[0] as HTMLElement).getByText("수정됨")).toBeInTheDocument();
+
+		// Minji has no flags yet; pin and edit
+		await fireEvent.click(within(panel).getByRole("radio", { name: "민지" }));
+		await waitFor(() => expect(within(panel).getByText("Minji diary without backend flags.")).toBeInTheDocument());
+		expect(within(panel).queryByText("고정됨")).toBeNull();
+		expect(within(panel).queryByText("수정됨")).toBeNull();
+
+		await fireEvent.click(within(panel).getByRole("button", { name: "일기 고정" }));
+		await waitFor(() => expect(within(panel).getByText("고정됨")).toBeInTheDocument());
+
+		await fireEvent.click(within(panel).getByRole("button", { name: "일기 수정" }));
+		await fireEvent.input(within(panel).getByLabelText("2026-12-13 일기 내용"), {
+			target: { value: "Minji locally edited diary." },
+		});
+		await fireEvent.click(within(panel).getByRole("button", { name: "저장" }));
+		await waitFor(() => expect(within(panel).getByText("수정됨")).toBeInTheDocument());
 	});
 });

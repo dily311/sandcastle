@@ -4,8 +4,8 @@ export interface MemoryDiary {
 	day: string;
 	text: string;
 	sourceKey: string;
-	pinned?: boolean;
-	edited?: boolean;
+	pinned: boolean;
+	edited: boolean;
 }
 
 export interface MemoryOpenItem {

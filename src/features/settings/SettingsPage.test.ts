@@ -1,9 +1,16 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { get } from "svelte/store";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { BudgetLimits_Serialize, PluginSetting, ProviderProfile_Serialize } from "$/ipc/bindings";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+	BudgetLimits_Serialize,
+	PluginSetting,
+	PromptInfo,
+	ProviderProfile_Serialize,
+	StoryInfo_Serialize,
+} from "$/ipc/bindings";
 import { installInvokeMock, type MockInvokeController } from "$shared/ipc/mock";
 import { toasts } from "$shared/stores/toast.svelte";
+import type { BackfillEstimateRow, MemoryBackfillBackend } from "./memorySettings";
 import SettingsPage from "./SettingsPage.svelte";
 import { createFakeSettingsStore, createIpcSettingsStore } from "./settingsStore";
 
@@ -11,6 +18,9 @@ function setupBackendMock(seed?: {
 	profiles?: ProviderProfile_Serialize[];
 	budget?: BudgetLimits_Serialize;
 	plugins?: PluginSetting[];
+	stories?: StoryInfo_Serialize[];
+	prompts?: PromptInfo[];
+	defaultPrompts?: Record<string, string>;
 	failOn?: Record<string, unknown>;
 }) {
 	let profiles: ProviderProfile_Serialize[] = seed?.profiles ? seed.profiles.map((p) => ({ ...p })) : [];
@@ -20,6 +30,12 @@ function setupBackendMock(seed?: {
 		{ id: "memory", enabled: false },
 		{ id: "schedule", enabled: false },
 	];
+	const stories: StoryInfo_Serialize[] = seed?.stories ? seed.stories.map((s) => ({ ...s, people: [...s.people] })) : [];
+	let prompts: PromptInfo[] = seed?.prompts ? seed.prompts.map((p) => ({ ...p })) : [];
+	const defaultPrompts: Record<string, string> = {
+		...Object.fromEntries(prompts.map((p) => [p.key, p.value])),
+		...(seed?.defaultPrompts ?? {}),
+	};
 
 	const controller = installInvokeMock((cmd, args) => {
 		if (seed?.failOn && cmd in seed.failOn) {
@@ -60,6 +76,25 @@ function setupBackendMock(seed?: {
 				const id = String(args?.id ?? "");
 				const enabled = Boolean(args?.enabled);
 				plugins = plugins.map((p) => (p.id === id ? { ...p, enabled } : p));
+				return null;
+			}
+			case "list_stories":
+				return stories.map((s) => ({ ...s, people: [...s.people] }));
+			case "set_memory_profile":
+				return null;
+			case "list_prompts":
+				return prompts.map((p) => ({ ...p }));
+			case "set_prompt_override": {
+				const key = String(args?.key ?? "");
+				const value = String(args?.value ?? "");
+				prompts = prompts.map((p) => (p.key === key ? { ...p, value, overridden: true } : p));
+				return null;
+			}
+			case "reset_prompt_override": {
+				const key = String(args?.key ?? "");
+				prompts = prompts.map((p) =>
+					p.key === key ? { ...p, value: defaultPrompts[key] ?? p.value, overridden: false } : p,
+				);
 				return null;
 			}
 			default:
@@ -352,5 +387,213 @@ describe("SettingsPage", () => {
 		const scheduleSwitch = screen.getByRole("switch", { name: "스케줄" });
 		await fireEvent.click(scheduleSwitch);
 		await waitFor(() => expect(get(fake.state).plugins.find((p) => p.id === "schedule")?.enabled).toBe(true));
+	});
+
+	it("opens Memory plugin detail settings via gear icon, defaults to default profile, and saves selected diary profile", async () => {
+		mock = setupBackendMock({
+			profiles: [
+				{
+					id: "p-main",
+					name: "메인 OpenAI",
+					provider: "OpenAI",
+					baseUrl: "https://api.openai.com/v1",
+					model: "gpt-5",
+					isDefault: true,
+					meta: { keySaved: true },
+				},
+				{
+					id: "p-cheap",
+					name: "일기용 미니",
+					provider: "OpenAI",
+					baseUrl: "https://api.openai.com/v1",
+					model: "gpt-4o-mini",
+					isDefault: false,
+					meta: { keySaved: true },
+				},
+			],
+			plugins: [
+				{ id: "phone", enabled: false },
+				{ id: "memory", enabled: true },
+				{ id: "schedule", enabled: false },
+			],
+		});
+
+		const store = createIpcSettingsStore();
+		render(SettingsPage, { props: { store } });
+
+		const nav = screen.getByRole("navigation", { name: "설정 메뉴" });
+		await waitFor(() => expect(screen.getByText("메인 OpenAI")).toBeInTheDocument());
+
+		await fireEvent.click(within(nav).getByRole("button", { name: "코어 플러그인" }));
+		const gearBtn = screen.getByRole("button", { name: "메모리 세부 설정" });
+		await fireEvent.click(gearBtn);
+
+		expect(screen.getByRole("heading", { name: "메모리" })).toBeInTheDocument();
+		const modelSelect = screen.getByLabelText("일기 모델") as HTMLSelectElement;
+		expect(modelSelect.value).toBe("p-main");
+
+		await fireEvent.change(modelSelect, { target: { value: "p-cheap" } });
+
+		await waitFor(() => expect(mock!.calls.filter((c) => c.cmd === "set_memory_profile")).toHaveLength(1));
+		expect(mock.calls.find((c) => c.cmd === "set_memory_profile")?.args).toEqual({
+			profile: "p-cheap",
+		});
+		expect(get(store.state).memoryProfile).toBe("p-cheap");
+
+		await fireEvent.click(screen.getByRole("button", { name: "코어 플러그인 목록으로" }));
+		expect(screen.getByRole("heading", { name: "코어 플러그인" })).toBeInTheDocument();
+	});
+
+	it("lists English AI instructions and calls set_prompt_override and reset_prompt_override", async () => {
+		const defaultDiary = "Write a concise English diary entry.";
+		mock = setupBackendMock({
+			prompts: [
+				{ key: "memory.diary", value: defaultDiary, overridden: false },
+				{ key: "channel.scene", value: "Custom scene prompt.", overridden: true },
+			],
+			defaultPrompts: {
+				"memory.diary": defaultDiary,
+				"channel.scene": "Continue the scene naturally.",
+			},
+		});
+
+		const store = createIpcSettingsStore();
+		render(SettingsPage, { props: { store } });
+
+		const nav = screen.getByRole("navigation", { name: "설정 메뉴" });
+		await fireEvent.click(within(nav).getByRole("button", { name: "AI 지시" }));
+
+		await waitFor(() => expect(screen.getByText("memory.diary")).toBeInTheDocument());
+		expect(screen.getByText("channel.scene")).toBeInTheDocument();
+		expect(screen.getByText("수정됨")).toBeInTheDocument();
+		expect(screen.getByText("기본값")).toBeInTheDocument();
+
+		const diaryTextarea = screen.getByLabelText("memory.diary 지시 내용 (영어)") as HTMLTextAreaElement;
+		expect(diaryTextarea.value).toBe(defaultDiary);
+
+		const diarySlot = diaryTextarea.closest("details") as HTMLElement;
+		await fireEvent.input(diaryTextarea, {
+			target: { value: "Write a short English diary preserving quotes." },
+		});
+		await fireEvent.click(within(diarySlot).getByRole("button", { name: "저장" }));
+
+		await waitFor(() => expect(mock!.calls.filter((c) => c.cmd === "set_prompt_override")).toHaveLength(1));
+		expect(mock.calls.find((c) => c.cmd === "set_prompt_override")?.args).toEqual({
+			key: "memory.diary",
+			value: "Write a short English diary preserving quotes.",
+		});
+		await waitFor(() => expect(within(diarySlot).getByText("수정됨")).toBeInTheDocument());
+
+		await fireEvent.click(within(diarySlot).getByRole("button", { name: "초기화" }));
+
+		await waitFor(() => expect(mock!.calls.filter((c) => c.cmd === "reset_prompt_override")).toHaveLength(1));
+		expect(mock.calls.find((c) => c.cmd === "reset_prompt_override")?.args).toEqual({
+			key: "memory.diary",
+		});
+		await waitFor(() => expect(diaryTextarea.value).toBe(defaultDiary));
+		expect(within(diarySlot).getByText("기본값")).toBeInTheDocument();
+	});
+
+	it("opens D-9 backfill dialog when enabling memory with stories (none checked); closing calls no backfill, running sends only checked rows", async () => {
+		const estimateRows: BackfillEstimateRow[] = [
+			{
+				id: "story-1:diary:char-yuna:2026-12-12",
+				storyId: "story-1",
+				storyTitle: "비 오는 날의 서점",
+				kind: "diary",
+				person: "char-yuna",
+				personName: "유나",
+				period: "2026-12-12",
+				estimatedCostUsd: 0.0012,
+			},
+			{
+				id: "story-1:chapter:all:Chapter 1",
+				storyId: "story-1",
+				storyTitle: "비 오는 날의 서점",
+				kind: "chapter",
+				person: null,
+				personName: "전체",
+				period: "1장 · 우산 아래",
+				estimatedCostUsd: 0.0025,
+			},
+		];
+
+		mock = setupBackendMock({
+			stories: [
+				{
+					id: "story-1",
+					title: "비 오는 날의 서점",
+					persona: "p-me",
+					people: ["char-yuna"],
+					preset: null,
+					profile: null,
+				},
+			],
+		});
+
+		const estimateSpy = vi.fn(async () => estimateRows);
+		const runSpy = vi.fn(async (_rows: BackfillEstimateRow[]) => {});
+		const backfill: MemoryBackfillBackend = {
+			hasStories: async () => true,
+			estimate: estimateSpy,
+			run: runSpy,
+		};
+
+		const store = createIpcSettingsStore(undefined, { backfill });
+		render(SettingsPage, { props: { store } });
+
+		const nav = screen.getByRole("navigation", { name: "설정 메뉴" });
+		await waitFor(() => expect(mock!.calls.some((c) => c.cmd === "list_plugins")).toBe(true));
+
+		await fireEvent.click(within(nav).getByRole("button", { name: "코어 플러그인" }));
+		const memorySwitch = screen.getByRole("switch", { name: "메모리" });
+		await fireEvent.click(memorySwitch);
+
+		const dialog = await waitFor(() => {
+			const el = document.querySelector("dialog[open]");
+			expect(el).not.toBeNull();
+			return el as HTMLElement;
+		});
+
+		expect(estimateSpy).toHaveBeenCalledTimes(1);
+		expect(within(dialog).getByText("비 오는 날의 서점")).toBeInTheDocument();
+		expect(within(dialog).getByText("일기")).toBeInTheDocument();
+		expect(within(dialog).getByText("유나")).toBeInTheDocument();
+		expect(within(dialog).getByText("2026-12-12")).toBeInTheDocument();
+		expect(within(dialog).getByText("$0.0012")).toBeInTheDocument();
+		expect(within(dialog).getByText("챕터")).toBeInTheDocument();
+
+		const checkboxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];
+		expect(checkboxes).toHaveLength(2);
+		expect(checkboxes.every((c) => !c.checked)).toBe(true);
+		expect(within(dialog).getByRole("button", { name: "선택 항목 작성 (0)" })).toBeDisabled();
+
+		// Closing dialog without running calls NO backfill
+		const closeBtns = within(dialog).getAllByRole("button", { name: "닫기" });
+		await fireEvent.click(closeBtns[closeBtns.length - 1]);
+		await waitFor(() => expect(document.querySelector("dialog[open]")).toBeNull());
+		expect(runSpy).not.toHaveBeenCalled();
+
+		// Toggle OFF then ON again -> check only first row and run
+		await fireEvent.click(memorySwitch);
+		await waitFor(() => expect(memorySwitch).toHaveAttribute("aria-checked", "false"));
+		await fireEvent.click(memorySwitch);
+
+		const dialog2 = await waitFor(() => {
+			const el = document.querySelector("dialog[open]");
+			expect(el).not.toBeNull();
+			return el as HTMLElement;
+		});
+		const boxes2 = within(dialog2).getAllByRole("checkbox") as HTMLInputElement[];
+		expect(boxes2.every((c) => !c.checked)).toBe(true);
+
+		await fireEvent.click(boxes2[0]);
+		const runBtn = within(dialog2).getByRole("button", { name: "선택 항목 작성 (1)" });
+		expect(runBtn).not.toBeDisabled();
+		await fireEvent.click(runBtn);
+
+		await waitFor(() => expect(runSpy).toHaveBeenCalledTimes(1));
+		expect(runSpy).toHaveBeenCalledWith([estimateRows[0]]);
+		await waitFor(() => expect(document.querySelector("dialog[open]")).toBeNull());
 	});
 });

@@ -2,7 +2,7 @@
 	import "$/lib/utils/i18n";
 	import { onMount, type Component } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Blocks, BookOpen, ChevronLeft, KeyRound, Menu, Search, Wallet } from "@lucide/svelte";
+	import { Blocks, BookOpen, ChevronLeft, KeyRound, Menu, ScrollText, Search, Wallet } from "@lucide/svelte";
 	import { layout } from "$/app/layout.svelte";
 	import { nav, type SettingsTab } from "$/app/nav.svelte";
 	import { ConfirmHost, IconButton, Input, Toasts } from "$shared/ui";
@@ -10,8 +10,10 @@
 	import ApiSection from "./ApiSection.svelte";
 	import BudgetSection from "./BudgetSection.svelte";
 	import LibrarySection from "./LibrarySection.svelte";
+	import MemorySection from "./MemorySection.svelte";
 	import PluginsSection from "./PluginsSection.svelte";
-	import { settingsStore, type SettingsRepository } from "./settingsStore";
+	import PromptsSection from "./PromptsSection.svelte";
+	import { settingsStore, type CorePluginId, type SettingsRepository } from "./settingsStore";
 
 	interface Props {
 		store?: SettingsRepository;
@@ -25,9 +27,13 @@
 	let localTab = $state<SettingsTab | undefined>(undefined);
 	let localEdit = $state<string | undefined>(undefined);
 
+	type SectionId = SettingsTab | "prompts";
+
 	const effectiveRouteTab = $derived(managedNav ? routeTab : (localTab ?? routeTab));
 	const effectiveEdit = $derived(managedNav ? routeEdit : localEdit);
-	const tab = $derived<SettingsTab>(effectiveRouteTab ?? "api");
+	const tab = $derived<SectionId>(
+		effectiveRouteTab === "plugins" && effectiveEdit === "prompts" ? "prompts" : (effectiveRouteTab ?? "api"),
+	);
 	const mobileList = $derived(layout.narrow && !effectiveRouteTab);
 
 	onMount(() => {
@@ -35,7 +41,7 @@
 	});
 
 	interface Item {
-		id: SettingsTab;
+		id: SectionId;
 		label: string;
 		icon: typeof KeyRound;
 		keywords: string;
@@ -60,6 +66,13 @@
 					icon: Wallet,
 					keywords: $_("settings.tabKeywords.budget"),
 					view: BudgetSection,
+				},
+				{
+					id: "prompts",
+					label: $_("settings.tabs.prompts"),
+					icon: ScrollText,
+					keywords: $_("settings.tabKeywords.prompts"),
+					view: PromptsSection,
 				},
 			],
 		},
@@ -110,11 +123,42 @@
 	const currentId = $derived(current.id);
 	const CurrentView = $derived(current.view);
 
-	function select(id: SettingsTab) {
+	function select(id: SectionId) {
+		if (id === "prompts") {
+			openPrompts();
+			return;
+		}
 		if (managedNav) {
 			void nav.go({ page: "settings", tab: id });
 		} else {
 			localTab = id;
+			localEdit = undefined;
+		}
+	}
+
+	function openPrompts() {
+		if (managedNav) {
+			void nav.go({ page: "settings", tab: "plugins", edit: "prompts" });
+		} else {
+			localTab = "plugins";
+			localEdit = "prompts";
+		}
+	}
+
+	function openPluginDetail(id: CorePluginId) {
+		if (managedNav) {
+			void nav.go({ page: "settings", tab: "plugins", edit: id });
+		} else {
+			localTab = "plugins";
+			localEdit = id;
+		}
+	}
+
+	function backToPluginsList() {
+		if (managedNav) {
+			void nav.replace({ page: "settings", tab: "plugins" });
+		} else {
+			localTab = "plugins";
 			localEdit = undefined;
 		}
 	}
@@ -219,7 +263,7 @@
 
 	<div class="body" bind:this={body}>
 		<div class="inner">
-			{#if layout.narrow && !mobileList && !(currentId === "api" && effectiveEdit)}
+			{#if layout.narrow && !mobileList && !(currentId === "api" && effectiveEdit) && !(currentId === "plugins" && effectiveEdit === "memory")}
 				<div class="narrow-bar">
 					<IconButton label={$_("settings.chrome.backAria")} size="sm" onclick={backToSettingsList}>
 						<ChevronLeft />
@@ -239,6 +283,10 @@
 				{/key}
 			{:else if currentId === "api"}
 				<ApiSection {store} onedit={openApiEdit} />
+			{:else if currentId === "plugins" && effectiveEdit === "memory"}
+				<MemorySection {store} onback={backToPluginsList} onopenprompts={openPrompts} />
+			{:else if currentId === "plugins"}
+				<PluginsSection {store} onopen={openPluginDetail} />
 			{:else}
 				{#key currentId}
 					<CurrentView {store} />
