@@ -64,10 +64,16 @@ pub struct SceneEvent {
     #[specta(type = specta_typescript::Unknown)]
     pub meta: serde_json::Value,
     pub deleted: bool,
+    pub candidate_count: u32,
+    pub chosen_index: u32,
 }
 
 impl From<Event> for SceneEvent {
     fn from(e: Event) -> Self {
+        let candidate_count = e.meta["candidates"]
+            .as_array()
+            .map_or(1, |values| u32::try_from(values.len()).unwrap_or(u32::MAX));
+        let chosen_index = e.meta["chosen"].as_u64().and_then(|value| u32::try_from(value).ok()).unwrap_or(0);
         Self {
             story: e.story,
             seq: e.seq.to_string(),
@@ -80,6 +86,8 @@ impl From<Event> for SceneEvent {
             body: e.body,
             meta: e.meta,
             deleted: e.deleted,
+            candidate_count,
+            chosen_index,
         }
     }
 }
@@ -167,6 +175,8 @@ pub fn preview_prompt(state: State<'_, AppState>, story: String) -> Result<Strin
         channel: "scene".into(),
         speakers: info.people,
         viewer_persona: persona,
+        target_seq: None,
+        continue_last: false,
     };
     let prompt = generate::assemble_request(&db, &request).map_err(internal)?;
     serde_json::to_string(&prompt).map_err(internal)
@@ -208,10 +218,17 @@ pub fn send(state: State<'_, AppState>, story: String, text: String, request_id:
                 channel: "scene".into(),
                 speakers: info.people,
                 viewer_persona: persona,
+                target_seq: None,
+                continue_last: false,
             },
             profile,
         )
     };
+    start_generation(state.inner(), request, profile)
+}
+
+fn start_generation(state: &AppState, request: GenerateRequest, profile: ProviderProfile) -> Result<TaskStarted> {
+    let request_id = request.request_id.clone();
     let api_profile = crate::models::ai_service::ApiProfiles {
         id: profile.id.clone(),
         name: profile.name.clone(),
@@ -229,6 +246,8 @@ pub fn send(state: State<'_, AppState>, story: String, text: String, request_id:
     let provider = crate::adapter::provider_for(&api_profile.format_type).map_err(internal)?;
     let app_delta = state.app.clone();
     let req_id = request_id.clone();
+    let mut streamed = String::new();
+    let mut emitted = 0usize;
     let (handle, _prompt) = generate::generate(
         GenerateContext {
             db: state.db.clone(),
@@ -238,11 +257,17 @@ pub fn send(state: State<'_, AppState>, story: String, text: String, request_id:
             profile: &api_profile,
             credential: &credential,
             on_delta: Box::new(move |delta| {
-                let _ = GenerateDelta {
-                    request_id: req_id.clone(),
-                    delta: delta.to_owned(),
+                streamed.push_str(delta);
+                let visible = crate::service::tags::strip_for_stream(&streamed);
+                if visible.len() > emitted {
+                    let safe_delta = visible[emitted..].to_owned();
+                    emitted = visible.len();
+                    let _ = GenerateDelta {
+                        request_id: req_id.clone(),
+                        delta: safe_delta,
+                    }
+                    .emit(&app_delta);
                 }
-                .emit(&app_delta);
             }),
         },
         &request,
@@ -279,6 +304,93 @@ pub fn send(state: State<'_, AppState>, story: String, text: String, request_id:
         .emit(&app);
     });
     Ok(TaskStarted { request_id })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn regenerate(state: State<'_, AppState>, story: String, seq: String, request_id: String) -> Result<TaskStarted> {
+    generate_variant(state.inner(), story, seq, request_id, false)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn continue_last(state: State<'_, AppState>, story: String, seq: String, request_id: String) -> Result<TaskStarted> {
+    generate_variant(state.inner(), story, seq, request_id, true)
+}
+
+fn generate_variant(state: &AppState, story: String, seq: String, request_id: String, continuing: bool) -> Result<TaskStarted> {
+    let seq = seq
+        .parse::<i64>()
+        .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())?;
+    if request_id.trim().is_empty() {
+        return Err(AppError::validation("Request ID cannot be empty", None).to_response());
+    }
+    if state.tasks.get(&request_id).map_err(internal)?.is_some() {
+        return Ok(TaskStarted { request_id });
+    }
+    let (request, profile) = {
+        let db = state.db.lock().map_err(internal)?;
+        let info = db
+            .story_info(&story)
+            .map_err(internal)?
+            .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
+        let persona = info
+            .persona
+            .clone()
+            .ok_or_else(|| AppError::validation("Story has no persona", None).to_response())?;
+        let event = generate::latest_ai_event(&db, &story, &persona, seq)
+            .map_err(|_| AppError::validation("Only the latest AI message can be regenerated or continued", None).to_response())?;
+        let profiles = db.list_profiles().map_err(internal)?;
+        let profile = info
+            .profile
+            .as_deref()
+            .and_then(|id| profiles.iter().find(|p| p.id == id))
+            .or_else(|| profiles.iter().find(|p| p.is_default))
+            .cloned()
+            .ok_or_else(|| AppError::validation("No provider profile selected", None).to_response())?;
+        (
+            GenerateRequest {
+                request_id: request_id.clone(),
+                story: story.clone(),
+                channel: event.channel.clone(),
+                speakers: info.people,
+                viewer_persona: persona,
+                target_seq: Some(seq),
+                continue_last: continuing,
+            },
+            profile,
+        )
+    };
+    start_generation(state, request, profile)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn choose_candidate(state: State<'_, AppState>, story: String, seq: String, index: u32) -> Result<()> {
+    let seq = seq
+        .parse::<i64>()
+        .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())?;
+    state
+        .db
+        .lock()
+        .map_err(internal)?
+        .choose_candidate(&story, seq, index as usize)
+        .map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn fork_at(state: State<'_, AppState>, story: String, seq: String) -> Result<String> {
+    let seq = seq
+        .parse::<i64>()
+        .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())?;
+    state.db.lock().map_err(internal)?.fork(&story, seq).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_branches(state: State<'_, AppState>, story: String) -> Result<story::Branch> {
+    state.db.lock().map_err(internal)?.list_branches(&story).map_err(internal)
 }
 
 #[tauri::command]
@@ -384,6 +496,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_budget_limits,
             list_plugins,
             set_plugin_enabled,
+            regenerate,
+            continue_last,
+            choose_candidate,
+            fork_at,
+            list_branches,
             import_file,
             list_people,
             list_library,

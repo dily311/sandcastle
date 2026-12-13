@@ -48,6 +48,41 @@ impl Event {
 }
 
 impl Store {
+    pub fn choose_candidate(&mut self, story: &str, seq: i64, index: usize) -> Result<()> {
+        let index = i64::try_from(index).unwrap_or(i64::MAX);
+        let changed = self.0.execute(
+            "UPDATE event SET body = json_extract(meta, '$.candidates[' || ? || ']'),
+                meta = json_set(meta, '$.chosen', ?)
+             WHERE story = ? AND seq = ? AND deleted = 0
+               AND json_array_length(meta, '$.candidates') > ?",
+            rusqlite::params![index, index, story, seq, index],
+        )?;
+        if changed == 0 {
+            return Err(crate::Error::MissingEvent);
+        }
+        Ok(())
+    }
+
+    pub fn add_candidate(&mut self, story: &str, seq: i64, body: &str) -> Result<()> {
+        let event = self
+            .line(story)?
+            .into_iter()
+            .find(|e| e.story == story && e.seq == seq && !e.deleted)
+            .ok_or(crate::Error::MissingEvent)?;
+        let candidates = event.meta["candidates"]
+            .as_array()
+            .cloned()
+            .unwrap_or_else(|| vec![serde_json::Value::String(event.body.clone())]);
+        let mut candidates = candidates;
+        candidates.push(serde_json::Value::String(body.to_owned()));
+        let chosen = i64::try_from(candidates.len() - 1).unwrap_or(i64::MAX);
+        self.0.execute(
+            "UPDATE event SET body=?, meta=json_set(meta,'$.candidates',json(?),'$.chosen',?) WHERE story=? AND seq=? AND deleted=0",
+            rusqlite::params![body, serde_json::to_string(&candidates).unwrap(), chosen, story, seq],
+        )?;
+        Ok(())
+    }
+
     /// Raw lineage, including deleted rows and their original story IDs.
     pub fn line(&self, story: &str) -> Result<Vec<Event>> {
         self.events(story, None, None)
@@ -139,6 +174,21 @@ mod tests {
         group.channel = "group:friends";
         db.append("root", group)?;
         assert_eq!(db.channel("root", &["a"], "group:friends")?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn candidate_selection_changes_body_without_creating_an_event() -> Result<()> {
+        let mut db = store()?;
+        let seq = db.append("root", message("first", &["a"]))?;
+        db.add_candidate("root", seq, "second")?;
+        db.choose_candidate("root", seq, 0)?;
+        assert_eq!(db.line("root")?.len(), 1);
+        assert_eq!(db.line("root")?[0].body, "first");
+        db.choose_candidate("root", seq, 1)?;
+        let event = &db.line("root")?[0];
+        assert_eq!(event.body, "second");
+        assert_eq!(event.meta["chosen"], 1);
         Ok(())
     }
 }

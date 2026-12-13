@@ -48,4 +48,34 @@ mod tests {
         assert_eq!(count, 5);
         Ok(())
     }
+
+    #[test]
+    fn scene_fork_inherits_story_metadata_and_keeps_parent_events_linked() -> Result<()> {
+        let mut db = store()?;
+        db.create_scene_story(
+            &crate::StoryInfo {
+                id: "scene".into(),
+                title: "Scene".into(),
+                persona: Some("a".into()),
+                people: vec!["b".into()],
+                preset: Some("preset".into()),
+                profile: Some("profile".into()),
+            },
+            NOW,
+        )?;
+        db.append("scene", message("parent", &["a", "b"]))?;
+        let child = db.fork("scene", 1)?;
+        let info = db.story_info(&child)?.unwrap();
+        assert_eq!(info.persona.as_deref(), Some("a"));
+        assert_eq!(info.people, ["b"]);
+        assert_eq!(info.preset.as_deref(), Some("preset"));
+        assert_eq!(info.profile.as_deref(), Some("profile"));
+        assert!(db.line(&child)?.iter().all(|event| event.story != child));
+        db.append(&child, message("child first", &["a", "b"]))?;
+        let tree = db.list_branches("scene")?;
+        assert_eq!(tree.children.len(), 1);
+        assert_eq!(tree.children[0].fork_seq.as_deref(), Some("1"));
+        assert_eq!(tree.children[0].preview.as_deref(), Some("child first"));
+        Ok(())
+    }
 }

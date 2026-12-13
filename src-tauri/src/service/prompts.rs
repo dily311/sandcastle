@@ -6,6 +6,15 @@ pub const KEYS: &[(&str, &str)] = &[
     ("channel.group", "Reply to the group using only what everyone present knows."),
     ("channel.call", "Continue the phone call naturally."),
     ("channel.feed", "Write a post for the feed."),
+    (
+        "plugin.phone.scene",
+        "Mark a scene transition with [[scene:description]] when the scene changes.",
+    ),
+    ("plugin.phone.tags", "You may include messages as <sms from=\"Person Name\">message</sms>."),
+    (
+        "plugin.memory.tags",
+        "Use <open id=\"id\">text</open>, <close id=\"id\"/>, and <chapter title=\"title\"> to mark story memory.",
+    ),
 ];
 
 #[derive(Debug, Clone, Default)]

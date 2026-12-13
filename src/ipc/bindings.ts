@@ -21,6 +21,11 @@ export const commands = {
 	setBudgetLimits: (limits: BudgetLimits_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_budget_limits", { limits }, options),
 	listPlugins: (options?: InvokeOptions) => __TAURI_INVOKE<PluginSetting[]>("list_plugins", undefined, options),
 	setPluginEnabled: (id: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_plugin_enabled", { id, enabled }, options),
+	regenerate: (story: string, seq: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<TaskStarted>("regenerate", { story, seq, requestId }, options),
+	continueLast: (story: string, seq: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<TaskStarted>("continue_last", { story, seq, requestId }, options),
+	chooseCandidate: (story: string, seq: string, index: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("choose_candidate", { story, seq, index }, options),
+	forkAt: (story: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("fork_at", { story, seq }, options),
+	listBranches: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<Branch_Serialize>("list_branches", { story }, options),
 	importFile: (fileName: string, bytes: number[], options?: InvokeOptions) => __TAURI_INVOKE<Imported>("import_file", { fileName, bytes }, options),
 	listPeople: (options?: InvokeOptions) => __TAURI_INVOKE<Person[]>("list_people", undefined, options),
 	listLibrary: (kind: string | null, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItem[]>("list_library", { kind }, options),
@@ -49,6 +54,22 @@ export type AppErrorResponse_Serialize = {
 	message: string,
 	retryable: boolean,
 	details?: unknown,
+};
+
+export type Branch = Branch_Serialize | Branch_Deserialize;
+
+export type Branch_Deserialize = {
+	id: string,
+	forkSeq?: string | null,
+	preview?: string | null,
+	children: Branch_Deserialize[],
+};
+
+export type Branch_Serialize = {
+	id: string,
+	forkSeq: string | null,
+	preview: string | null,
+	children: Branch_Serialize[],
 };
 
 export type BudgetLimits = BudgetLimits_Serialize | BudgetLimits_Deserialize;
@@ -150,6 +171,8 @@ export type SceneEvent_Deserialize = {
 	body: string,
 	meta: unknown,
 	deleted: boolean,
+	candidateCount: number,
+	chosenIndex: number,
 };
 
 export type SceneEvent_Serialize = {
@@ -164,6 +187,8 @@ export type SceneEvent_Serialize = {
 	body: string,
 	meta: unknown,
 	deleted: boolean,
+	candidateCount: number,
+	chosenIndex: number,
 };
 
 export type StoryInfo = StoryInfo_Serialize | StoryInfo_Deserialize;

@@ -16,7 +16,7 @@ pub use clock::ClockMode;
 pub use db::Store;
 pub use library::{LibraryItem, Person};
 pub use read::Event;
-pub use scene::StoryInfo;
+pub use scene::{Branch, StoryInfo};
 pub use settings::{PluginSetting, ProviderProfile};
 pub use task::{Task, TaskState};
 pub use usage::{BudgetLimits, ModelPrice, Spent, Tokens, Usage};

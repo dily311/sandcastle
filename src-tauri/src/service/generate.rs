@@ -22,6 +22,8 @@ pub struct Resources {
     pub preset: Option<Preset>,
     pub lorebooks: Vec<tavern::Lorebook>,
     pub people: Vec<Person>,
+    pub phone_enabled: bool,
+    pub memory_enabled: bool,
 }
 
 pub fn generate(ctx: GenerateContext<'_>, request: &GenerateRequest) -> story::Result<(crate::task::TaskHandle, PromptMessage)> {
@@ -38,6 +40,8 @@ pub fn generate(ctx: GenerateContext<'_>, request: &GenerateRequest) -> story::R
             persona: &request.viewer_persona,
             channel: &request.channel,
             memory: &memory,
+            phone_enabled: data.phone_enabled,
+            memory_enabled: data.memory_enabled,
         })
     };
     let call = crate::adapter::ProviderCall {
@@ -71,6 +75,8 @@ pub fn assemble_request(store: &Store, request: &GenerateRequest) -> story::Resu
         persona: &request.viewer_persona,
         channel: &request.channel,
         memory: &memory,
+        phone_enabled: data.phone_enabled,
+        memory_enabled: data.memory_enabled,
     }))
 }
 
@@ -82,14 +88,50 @@ pub fn save_completion(store: &mut Store, request: &GenerateRequest, task: &stor
     let scripts = regex_scripts(data.preset.as_ref(), &data.people);
     let mut body = task.draft.clone();
     apply_stored_scripts(&mut body, &scripts, RegexPlacement::AiOutput);
+    let (mut body, tags) = crate::service::tags::scan(&body, store.plugin_enabled("phone")?, store.plugin_enabled("memory")?, &data.people);
+    if let Some(seq) = request.target_seq {
+        let previous = store
+            .line(&request.story)?
+            .into_iter()
+            .find(|event| event.story == request.story && event.seq == seq)
+            .ok_or(story::Error::MissingEvent)?;
+        if request.continue_last {
+            body = format!("{}{}", previous.body, body);
+        }
+        store.add_candidate(&request.story, seq, &body)?;
+        return Ok(Some(seq));
+    }
     let actor = request.speakers.first().unwrap_or(&request.viewer_persona);
     let mut audience = request.speakers.clone();
     if !audience.contains(&request.viewer_persona) {
         audience.push(request.viewer_persona.clone());
     }
     let refs: Vec<&str> = audience.iter().map(String::as_str).collect();
-    let event = story::NewEvent::new(at, &request.channel, "message", &body, &refs).actor(actor);
-    Ok(Some(store.append(&request.story, event)?))
+    let mut meta = serde_json::json!({"candidates": [body], "chosen": 0});
+    if !tags.is_empty() {
+        meta["extractedTags"] = serde_json::json!(tags.iter().map(|t| t.kind.clone()).collect::<Vec<_>>());
+    }
+    let mut event = story::NewEvent::new(at, &request.channel, "message", &body, &refs).actor(actor);
+    event.meta = meta;
+    let tag_audiences = tags
+        .iter()
+        .map(|tag| {
+            if tag.channel.starts_with("dm:") {
+                vec![tag.actor.clone().unwrap_or_default(), request.viewer_persona.clone()]
+            } else {
+                audience.clone()
+            }
+        })
+        .collect::<Vec<_>>();
+    let tag_refs = tag_audiences
+        .iter()
+        .map(|people| people.iter().map(String::as_str).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let mut bundle = vec![event];
+    for (tag, audience) in tags.iter().zip(&tag_refs) {
+        bundle.push(story::NewEvent::new(at, &tag.channel, &tag.kind, &tag.body, audience));
+    }
+    Ok(store.append_bundle(&request.story, bundle)?.first().copied())
 }
 
 const RECENT_WINDOW: usize = 30;
@@ -101,6 +143,8 @@ pub struct GenerateRequest {
     pub channel: String,
     pub speakers: Vec<String>,
     pub viewer_persona: String,
+    pub target_seq: Option<i64>,
+    pub continue_last: bool,
 }
 
 pub trait MemoryBlock {
@@ -123,6 +167,8 @@ pub struct AssemblyInput<'a> {
     pub persona: &'a str,
     pub channel: &'a str,
     pub memory: &'a str,
+    pub phone_enabled: bool,
+    pub memory_enabled: bool,
 }
 
 pub fn view(store: &Store, request: &GenerateRequest) -> story::Result<(Vec<String>, Vec<Event>)> {
@@ -136,11 +182,34 @@ pub fn view(store: &Store, request: &GenerateRequest) -> story::Result<(Vec<Stri
         .collect();
     let refs: Vec<&str> = viewers.iter().map(String::as_str).collect();
     let mut events = store.view(&request.story, &refs)?;
+    if let Some(seq) = request.target_seq {
+        if request.continue_last {
+            events.retain(|event| event.seq <= seq);
+        } else {
+            events.retain(|event| event.seq < seq);
+        }
+    }
     events.retain(|event| event.channel == request.channel);
     if events.len() > RECENT_WINDOW {
         events.drain(..events.len() - RECENT_WINDOW);
     }
     Ok((viewers, events))
+}
+
+pub fn latest_ai_event(store: &Store, story_id: &str, persona: &str, seq: i64) -> story::Result<Event> {
+    let line = store.line(story_id)?;
+    let latest = line
+        .iter()
+        .rev()
+        .find(|event| !event.deleted && event.kind == "message" && event.actor.as_deref() != Some(persona))
+        .map(|event| (event.story.clone(), event.seq));
+    match (
+        latest,
+        line.into_iter().find(|event| event.story == story_id && event.seq == seq && !event.deleted),
+    ) {
+        (Some((story, latest_seq)), Some(target)) if (story.as_str(), latest_seq) == (story_id, seq) => Ok(target),
+        _ => Err(story::Error::MissingEvent),
+    }
 }
 
 pub fn memory_slot(memory: &dyn MemoryBlock, viewers: &[String], events: &[Event]) -> String {
@@ -163,6 +232,18 @@ pub fn assemble_with_registry(input: AssemblyInput<'_>, registry: &crate::servic
     };
     if let Some(text) = registry.get(style) {
         parts.push(text.to_string());
+    }
+    if input.phone_enabled {
+        for key in ["plugin.phone.tags", "plugin.phone.scene"] {
+            if let Some(text) = registry.get(key) {
+                parts.push(text.to_string());
+            }
+        }
+    }
+    if input.memory_enabled {
+        if let Some(text) = registry.get("plugin.memory.tags") {
+            parts.push(text.to_string());
+        }
     }
     let persona_card = persona.map(|p| format!("{}\n{}", p.name, card_text(&p.card)));
     let speaker_cards = input
@@ -350,6 +431,8 @@ pub fn resources(store: &Store, request: &GenerateRequest) -> story::Result<Reso
         preset,
         lorebooks,
         people,
+        phone_enabled: store.plugin_enabled("phone")?,
+        memory_enabled: store.plugin_enabled("memory")?,
     })
 }
 
@@ -390,6 +473,8 @@ mod tests {
             channel: "scene".into(),
             speakers: vec![speaker.into()],
             viewer_persona: "me".into(),
+            target_seq: None,
+            continue_last: false,
         }
     }
 
@@ -476,6 +561,8 @@ mod tests {
                 persona: "me",
                 channel: "scene",
                 memory: "",
+                phone_enabled: false,
+                memory_enabled: false,
             },
             &custom,
         );
@@ -558,6 +645,84 @@ mod tests {
             .unwrap();
         assert_eq!(saved.actor.as_deref(), Some("minji"));
         assert_eq!(saved.body, "reply");
+    }
+
+    #[tokio::test]
+    async fn regenerate_uses_one_call_and_adds_a_candidate_to_the_same_event() {
+        let mut db = store();
+        let mut original = story::NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "old answer", &["me", "yuna"]).actor("yuna");
+        original.meta = json!({"candidates": ["old answer"], "chosen": 0});
+        let seq = db.append("s", original).unwrap();
+        let db = Arc::new(Mutex::new(db));
+        let tasks = TaskManager::new(db.clone()).unwrap();
+        let provider = Box::leak(Box::new(ScriptedProvider::new([ScriptedReply::text("new answer")])));
+        let (http, profile) = profile("http://fake", "openai", "gpt-test");
+        let mut request = req("regen", "yuna");
+        request.target_seq = Some(seq);
+        let (handle, prompt) = generate(
+            GenerateContext {
+                db: db.clone(),
+                tasks: &tasks,
+                provider,
+                http: &http,
+                profile: &profile,
+                credential: "",
+                on_delta: Box::new(|_| {}),
+            },
+            &request,
+        )
+        .unwrap();
+        assert!(!prompt.messages.iter().any(|message| message.content.contains("old answer")));
+        let task = handle.wait().await.unwrap();
+        assert_eq!(provider.call_count(), 1);
+        save_completion(&mut db.lock().unwrap(), &request, &task, "2026-12-01T12:00:00Z").unwrap();
+        let events = db.lock().unwrap().line("s").unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].meta["candidates"].as_array().unwrap().len(), 2);
+        assert_eq!(events[0].body, "new answer");
+        db.lock().unwrap().choose_candidate("s", seq, 0).unwrap();
+        assert_eq!(provider.call_count(), 1);
+        assert_eq!(db.lock().unwrap().line("s").unwrap()[0].body, "old answer");
+    }
+
+    #[test]
+    fn only_the_latest_ai_event_can_be_regenerated() {
+        let mut db = store();
+        db.append(
+            "s",
+            story::NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "first", &["me", "yuna"]).actor("yuna"),
+        )
+        .unwrap();
+        db.append(
+            "s",
+            story::NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "later", &["me", "minji"]).actor("minji"),
+        )
+        .unwrap();
+        assert!(latest_ai_event(&db, "s", "me", 1).is_err());
+        assert_eq!(latest_ai_event(&db, "s", "me", 2).unwrap().body, "later");
+    }
+
+    #[test]
+    fn plugin_tag_instructions_follow_enabled_plugins() {
+        let registry = crate::service::prompts::PromptRegistry::default();
+        let input = |phone_enabled, memory_enabled| AssemblyInput {
+            preset: None,
+            lorebooks: &[],
+            people: &[],
+            events: &[],
+            speakers: &[],
+            persona: "me",
+            channel: "scene",
+            memory: "",
+            phone_enabled,
+            memory_enabled,
+        };
+        let off = assemble_with_registry(input(false, false), &registry).messages[0].content.clone();
+        assert!(!off.contains("<sms"));
+        assert!(!off.contains("<open"));
+        let on = assemble_with_registry(input(true, true), &registry).messages[0].content.clone();
+        assert!(on.contains("<sms"));
+        assert!(on.contains("<open"));
     }
 
     #[tokio::test]

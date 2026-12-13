@@ -42,6 +42,55 @@ impl Store {
         self.write(story, event, false)
     }
 
+    pub fn append_bundle(&mut self, story: &str, events: Vec<NewEvent<'_>>) -> Result<Vec<i64>> {
+        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut seqs = Vec::with_capacity(events.len());
+        for event in events {
+            clock::parse(event.real_at)?;
+            let (seq, mode, current): (i64, String, String) = tx.query_row(
+                "SELECT 1 + coalesce((SELECT max(seq) FROM event WHERE story = s.id), fork_seq, 0), clock_mode, clock_at FROM story s WHERE id = ?",
+                [story],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            let at = if mode == ClockMode::Real.as_str() {
+                if event.at.is_some_and(|value| value != event.real_at) {
+                    return Err(Error::RealClock);
+                }
+                event.real_at
+            } else if let Some(value) = event.at {
+                clock::parse(value)?;
+                value
+            } else {
+                &current
+            };
+            tx.execute(
+                "INSERT INTO event(story, seq, at, real_at, channel, kind, actor, place, body, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                params![
+                    story,
+                    seq,
+                    at,
+                    event.real_at,
+                    event.channel,
+                    event.kind,
+                    event.actor,
+                    event.place,
+                    event.body,
+                    event.meta
+                ],
+            )?;
+            let mut insert = tx.prepare("INSERT INTO event_audience(story, seq, person) VALUES (?, ?, ?)")?;
+            for person in event.audience {
+                insert.execute(params![story, seq, person])?;
+            }
+            if at != current {
+                tx.execute("UPDATE story SET clock_at = ? WHERE id = ?", [at, story])?;
+            }
+            seqs.push(seq);
+        }
+        tx.commit()?;
+        Ok(seqs)
+    }
+
     pub fn next_day(&mut self, story: &str, real_at: &str, audience: &[&str]) -> Result<i64> {
         self.write(story, NewEvent::new(real_at, "scene", "clock", "", audience), true)
     }
@@ -137,6 +186,17 @@ mod tests {
         assert!(db.line("root")?.is_empty());
         assert_eq!(db.append("root", message("good", &["b"]))?, 1);
         assert!(db.view("root", &["a"])?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn event_bundle_is_atomic() -> Result<()> {
+        let mut db = store()?;
+        let good = message("main", &["a"]);
+        let bad = message("tag", &["missing"]);
+        assert!(db.append_bundle("root", vec![good, bad]).is_err());
+        assert!(db.line("root")?.is_empty());
+        assert_eq!(db.append("root", message("after", &["a"]))?, 1);
         Ok(())
     }
 

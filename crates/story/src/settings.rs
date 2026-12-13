@@ -25,6 +25,13 @@ pub struct PluginSetting {
 }
 
 impl Store {
+    pub fn plugin_enabled(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .0
+            .query_row("SELECT enabled FROM plugin WHERE id=?", [id], |row| row.get(0))
+            .optional()?
+            .unwrap_or(false))
+    }
     pub fn save_profile(&mut self, profile: &ProviderProfile) -> Result<()> {
         if contains_secret(&profile.meta) {
             return Err(crate::Error::SecretInProfile);

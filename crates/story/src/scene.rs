@@ -15,7 +15,50 @@ pub struct StoryInfo {
     pub profile: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Branch {
+    pub id: String,
+    pub fork_seq: Option<String>,
+    pub preview: Option<String>,
+    pub children: Vec<Branch>,
+}
+
 impl Store {
+    pub fn list_branches(&self, story: &str) -> Result<Branch> {
+        let mut stmt = self.0.prepare("SELECT id,parent,fork_seq FROM story ORDER BY rowid")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<i64>>(2)?))
+        })?;
+        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        fn build(store: &Store, rows: &[(String, Option<String>, Option<i64>)], id: &str, fork_seq: Option<i64>) -> Result<Branch> {
+            let line = store.line(id)?;
+            let preview = line
+                .iter()
+                .find(|event| event.story == id && !event.deleted)
+                .map(|event| event.body.chars().take(120).collect());
+            let children = rows
+                .iter()
+                .filter(|(_, parent, _)| parent.as_deref() == Some(id))
+                .map(|(child, _, seq)| build(store, rows, child, *seq))
+                .collect::<Result<Vec<_>>>()?;
+            Ok(Branch {
+                id: id.to_owned(),
+                fork_seq: fork_seq.map(|seq| seq.to_string()),
+                preview,
+                children,
+            })
+        }
+        if !rows.iter().any(|(id, _, _)| id == story) {
+            return Err(crate::Error::MissingEvent);
+        }
+        let root = rows
+            .iter()
+            .find(|(id, _, _)| id == story)
+            .and_then(|(_, parent, _)| parent.as_deref())
+            .unwrap_or(story);
+        build(self, &rows, root, None)
+    }
     pub fn list_stories(&self) -> Result<Vec<StoryInfo>> {
         let mut stmt = self.0.prepare("SELECT id,title,meta FROM story ORDER BY rowid DESC")?;
         let rows = stmt.query_map([], |row| {
