@@ -166,15 +166,17 @@ impl Store {
     }
 
     pub fn person_message_count(&self, id: &str) -> Result<i64> {
-        Ok(self
-            .0
-            .query_row("SELECT COUNT(*) FROM event WHERE actor=? AND kind='message'", [id], |row| row.get(0))?)
+        Ok(self.0.query_row(
+            "SELECT COUNT(*) FROM event e JOIN story s ON e.story=s.id WHERE actor=? AND e.kind='message' AND e.deleted=0 AND s.deleted=0",
+            [id],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn person_story_count(&self, id: &str) -> Result<i64> {
         Ok(self.0.query_row(
-            "SELECT COUNT(*) FROM story WHERE json_extract(meta, '$.persona')=?
-             OR EXISTS (SELECT 1 FROM json_each(story.meta, '$.people') WHERE value=?)",
+            "SELECT COUNT(*) FROM story WHERE deleted=0 AND (json_extract(meta, '$.persona')=?
+             OR EXISTS (SELECT 1 FROM json_each(story.meta, '$.people') WHERE value=?))",
             rusqlite::params![id, id],
             |row| row.get(0),
         )?)

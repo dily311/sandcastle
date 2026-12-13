@@ -17,6 +17,8 @@ use crate::{
     },
 };
 
+pub mod log;
+
 #[cfg(test)]
 mod tests;
 
@@ -48,14 +50,24 @@ struct Running {
 
 #[derive(Clone)]
 pub struct TaskManager {
+    pub log: log::AppLog,
     db: Arc<Mutex<Store>>,
     active: Arc<Mutex<HashMap<String, Running>>>,
 }
 
 impl TaskManager {
     pub fn new(db: Arc<Mutex<Store>>) -> story::Result<Self> {
-        db.lock().unwrap().recover_tasks()?;
-        Ok(Self { db, active: Arc::default() })
+        let recovered = db.lock().unwrap().recover_tasks()?;
+        let log = log::AppLog::default();
+        log.push("info", "app", "Task manager started");
+        if recovered > 0 {
+            log.push("warn", "task", "Recovered interrupted requests with unknown results");
+        }
+        Ok(Self {
+            log,
+            db,
+            active: Arc::default(),
+        })
     }
 
     pub fn get(&self, id: &str) -> story::Result<Option<Task>> {
@@ -87,11 +99,14 @@ impl TaskManager {
         estimate(&mut usage, price, prompt);
         let limits = db.budget_limits()?;
         if let budget::Decision::Deny(reason) = budget::check(limits, db.spent()?, usage.cost_usd) {
+            self.log.push("warn", "budget", "Request blocked by budget");
             let task = db.deny_task(id, kind, story, &reason.to_string())?;
             return Ok(TaskHandle { task, done: None });
         }
 
+        let logging = db.app_setting().ok().flatten().is_some_and(|s| s["app"]["aiCallLog"] == true);
         let task = db.begin_task(story, &usage)?;
+        self.log.push("info", "task", "Request started");
         let (cancel, stop) = watch::channel(false);
         let (finish, done) = watch::channel(None);
         self.active.lock().unwrap().insert(id.into(), Running { cancel, done: done.clone() });
@@ -105,7 +120,7 @@ impl TaskManager {
                 profile: &profile,
                 credential: &credential,
             };
-            let run = Run { usage, price, stop };
+            let run = Run { usage, price, stop, logging };
             let outcome = manager.generate(run, &*provider, &call, &prompt, on_delta).await;
             finish.send_replace(Some(outcome.map_err(|error| error.to_string())));
         };
@@ -125,7 +140,12 @@ impl TaskManager {
         prompt: &PromptMessage,
         mut on_delta: impl FnMut(&str) + Send,
     ) -> story::Result<Task> {
-        let Run { mut usage, price, mut stop } = run;
+        let Run {
+            mut usage,
+            price,
+            mut stop,
+            logging,
+        } = run;
         let id = &usage.request_id;
         let mut draft = String::new();
         let mut checkpoint = None;
@@ -140,6 +160,7 @@ impl TaskManager {
             }
             on_delta(delta);
         };
+        let started = Instant::now();
         let mut dispatched = false;
         let result = tokio::select! {
             biased;
@@ -149,9 +170,17 @@ impl TaskManager {
                 provider.generate(call, prompt, &mut stream).await
             } => Some(result),
         };
+        let duration_ms = started.elapsed().as_millis() as i64;
+        let finish_reason = result
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .and_then(|g| g.finish_reason.as_deref())
+            .map(log::finish_reason);
+        let summary = logging.then(|| log::request_summary(prompt));
         let mut db = self.db.lock().unwrap();
         self.active.lock().unwrap().remove(id);
         if !dispatched {
+            self.log.push("info", "task", "Cancelled before dispatch");
             return db.cancel_unsent(id);
         }
         if let Some(Ok(generation)) = &result {
@@ -172,11 +201,25 @@ impl TaskManager {
             Some(Err(error)) => (TaskState::Failed, Some(format!("{:?}", error.to_response().code))),
             None => (TaskState::Cancelled, None),
         };
-        db.finish_task(&usage, state, &draft, error.as_deref())
+        let task = db.finish_task(&usage, state, &draft, error.as_deref())?;
+        if let Some(summary) = summary {
+            if db.app_setting().ok().flatten().is_some_and(|s| s["app"]["aiCallLog"] == true)
+                && db.record_ai_call(&task, &call.profile.id, &summary, finish_reason, duration_ms).is_err()
+            {
+                self.log.push("warn", "cache", "Could not save AI call summary");
+            }
+        }
+        match state {
+            TaskState::Completed => self.log.push("info", "task", "Request completed"),
+            TaskState::Cancelled => self.log.push("info", "task", "Request cancelled"),
+            _ => self.log.push("error", "task", "Request failed"),
+        }
+        Ok(task)
     }
 }
 
 struct Run {
+    logging: bool,
     usage: Usage,
     price: Option<Price>,
     stop: watch::Receiver<bool>,

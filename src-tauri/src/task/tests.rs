@@ -184,3 +184,69 @@ async fn pending_cost_counts_toward_the_monthly_limit() {
     assert_eq!(first.wait().await.unwrap().state, TaskState::Completed);
     assert_eq!(fake.call_count(), 1);
 }
+
+#[tokio::test]
+async fn call_cache_is_opt_in_and_never_logs_headers_keys_or_provider_payloads() {
+    use crate::models::ai_service::{PromptMessageItem, PromptRole};
+    let db = Arc::new(Mutex::new(store()));
+    let manager = TaskManager::new(db.clone()).unwrap();
+    let private = "Authorization: Bearer SENSITIVE x-api-key: PRIVATE";
+    let fake = Arc::new(ScriptedProvider::new([
+        ScriptedReply::text("disabled"),
+        ScriptedReply::Generation {
+            chunks: vec![],
+            generation: Generation {
+                content: private.into(),
+                usage: Some((20, 10)),
+                finish_reason: Some("stop".into()),
+                ..Default::default()
+            },
+        },
+        ScriptedReply::error(ErrorCode::AiProviderTimeout, private, true),
+    ]));
+    start(&manager, &fake, "disabled", |_| {}).wait().await.unwrap();
+    assert!(db.lock().unwrap().list_ai_call_log_tasks().unwrap().is_empty());
+    db.lock().unwrap().set_app_setting(&serde_json::json!({"app":{"aiCallLog":true}})).unwrap();
+    let (http, profile) = profile("https://fake?key=PRIVATE", "openai", "gpt-4o");
+    let call = ProviderCall {
+        http: &http,
+        profile: &profile,
+        credential: "PRIVATE",
+    };
+    let prompt = PromptMessage {
+        chat_options: Default::default(),
+        messages: vec![PromptMessageItem {
+            role: PromptRole::User,
+            content: private.into(),
+            token: 0,
+            images: vec!["PRIVATE".into()],
+        }],
+    };
+    for id in ["ok", "failed"] {
+        manager
+            .start(Request { id, story: "s", kind: "scene" }, fake.clone(), &call, &prompt, |_| {})
+            .unwrap()
+            .wait()
+            .await
+            .unwrap();
+    }
+    let db = db.lock().unwrap();
+    let ok = &db.get_ai_call_logs("ok").unwrap()[0];
+    assert_eq!((ok.input_tokens, ok.output_tokens), (20, 10));
+    assert_eq!(ok.model.as_deref(), Some("gpt-4o"));
+    assert!(ok.cost_usd.is_some() && !ok.estimated);
+    assert_eq!(ok.finish_reason.as_deref(), Some("stop"));
+    assert!(ok.request_json.contains("user"));
+    assert!(ok.response_text.contains("characters"));
+    let failed = &db.get_ai_call_logs("failed").unwrap()[0];
+    assert!(failed.error.as_deref().unwrap().contains("Timeout"));
+    let tail = manager.log.tail(1);
+    assert_eq!(tail.len(), 1);
+    assert_eq!(tail[0].level, "error");
+    let logs = serde_json::to_string(&(ok, failed, db.list_task_history(5).unwrap(), manager.log.tail(500))).unwrap();
+    for secret in ["PRIVATE", "SENSITIVE", "Authorization", "Bearer", "x-api-key"] {
+        assert!(!logs.contains(secret));
+    }
+    manager.log.clear();
+    assert!(manager.log.tail(1).is_empty());
+}

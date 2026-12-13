@@ -345,6 +345,8 @@ pub struct AppSetting {
     pub selected_character_id: Option<String>,
     pub selected_persona_id: String,
     pub check_updates_on_start: bool,
+    #[serde(default)]
+    pub ai_call_log: bool,
     #[specta(type = specta_typescript::Unknown)]
     pub typing: Value,
 }
@@ -538,9 +540,18 @@ pub(crate) fn character_from(db: &Store, p: Person) -> Result<Character> {
         profile_images: strings(&meta, "profileImages"),
         description: string(&card, "description").unwrap_or_default(),
         alternate_descriptions: strings(&card, "alternate_descriptions"),
-        first_message: string(&card, "first_mes").or_else(|| string(&card, "firstMessage")),
-        alternate_first_message: strings(&card, "alternate_greetings"),
-        example_dialogue: string(&card, "mes_example"),
+        first_message: string(&card, "first_mes")
+            .or_else(|| string(&card, "first_message"))
+            .or_else(|| string(&card, "firstMessage")),
+        alternate_first_message: strings(
+            &card,
+            if card["alternate_greetings"].is_array() {
+                "alternate_greetings"
+            } else {
+                "alternate_first_message"
+            },
+        ),
+        example_dialogue: string(&card, "mes_example").or_else(|| string(&card, "example_dialogue")),
         system_prompt_override: string(&card, "system_prompt"),
         creator_notes: string(&card, "creator_notes"),
         world_info_ids: linked_books(&meta),
@@ -1464,6 +1475,7 @@ fn default_app_setting() -> AppSetting {
         selected_character_id: None,
         selected_persona_id: String::new(),
         check_updates_on_start: false,
+        ai_call_log: false,
         typing: json!({"style":"blink","text":"","image":null}),
     }
 }
@@ -1512,6 +1524,40 @@ fn merge_object(target: &mut Value, patch: Value) {
 }
 fn save_root(db: &mut Store, root: &Value) -> Result<()> {
     db.set_app_setting(root).map_err(internal)
+}
+
+use crate::service::lint::LintSetting;
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_lint_setting(state: State<'_, AppState>) -> Result<LintSetting> {
+    let db = state.db.lock().map_err(internal)?;
+    crate::service::lint::settings(&db).map_err(internal)
+}
+
+fn update_lint_value(db: &mut Store, patch: Value) -> Result<LintSetting> {
+    let mut root = settings_root(db)?;
+    let mut current = serde_json::to_value(crate::service::lint::settings(db).map_err(internal)?).map_err(internal)?;
+    merge_object(&mut current, patch);
+    let mut value: LintSetting = serde_json::from_value(current).map_err(|e| validation(format!("Invalid lint setting: {e}")))?;
+    let mut seen = std::collections::HashSet::new();
+    value.banned_words = value
+        .banned_words
+        .into_iter()
+        .map(|w| w.trim().to_owned())
+        .filter(|w| !w.is_empty() && seen.insert(w.clone()))
+        .take(100)
+        .collect();
+    root["lint"] = serde_json::to_value(&value).map_err(internal)?;
+    save_root(db, &root)?;
+    Ok(value)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn update_lint_setting(state: State<'_, AppState>, patch: JsonPatch) -> Result<LintSetting> {
+    let mut db = state.db.lock().map_err(internal)?;
+    update_lint_value(&mut db, patch.0)
 }
 
 fn update_app_setting_value(db: &mut Store, patch: Value) -> Result<AppSetting> {
@@ -1752,6 +1798,7 @@ mod tests {
         db.upsert_person(&person("char", "character", json!({}), json!({})))?;
         db.create_scene_story(
             &story::StoryInfo {
+                pinned: false,
                 id: "story".into(),
                 title: "Story".into(),
                 persona: Some("me".into()),
@@ -1940,6 +1987,7 @@ mod tests {
         db.upsert_person(&person("hero", "character", json!({"description":"Hero"}), json!({"worldInfoIds":["book"]})))?;
         db.create_scene_story(
             &story::StoryInfo {
+                pinned: false,
                 id: "story".into(),
                 title: "Story".into(),
                 persona: Some("me".into()),
@@ -1964,8 +2012,7 @@ mod tests {
             channel: "scene".into(),
             speakers: vec!["hero".into()],
             viewer_persona: "me".into(),
-            target_seq: None,
-            continue_last: false,
+            variant: None,
         };
         let no_match = assemble_request(&db, &request)?;
         assert!(!no_match.messages[0].content.contains("Old secret"));
@@ -1999,6 +2046,22 @@ mod tests {
         assert!(load_theme_from(dir.path(), "../sunrise.json").is_err());
         page_ok(delete_theme_from(dir.path(), "sunrise.json"));
         assert!(page_ok(list_themes(dir.path())).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn lint_patches_validate_modes_and_keep_other_settings() -> TestResult {
+        let mut db = Store::in_memory()?;
+        page_ok(update_app_setting_value(&mut db, json!({"aiCallLog":true})));
+        let defaults = crate::service::lint::settings(&db)?;
+        assert!(!defaults.enabled);
+        page_ok(update_lint_value(&mut db, json!({"enabled":true,"unclosed":"off"})));
+        let settings = page_ok(update_lint_value(&mut db, json!({"bannedWords":[" bad ","bad"," "],"banned":"fix"})));
+        assert_eq!(settings.banned_words, ["bad"]);
+        assert_eq!(settings.unclosed, crate::service::lint::LintMode::Off);
+        assert!(update_lint_value(&mut db, json!({"reasoning":"invalid"})).is_err());
+        assert!(crate::service::lint::settings(&db)?.enabled);
+        assert_eq!(db.app_setting()?.unwrap()["app"]["aiCallLog"], true);
         Ok(())
     }
 

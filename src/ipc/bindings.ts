@@ -8,6 +8,13 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
+	listActiveTasks: (options?: InvokeOptions) => __TAURI_INVOKE<TaskHistoryItem_Serialize[]>("list_active_tasks", undefined, options),
+	listTaskHistory: (limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<TaskHistoryItem_Serialize[]>("list_task_history", { limit }, options),
+	listAiCallLogTasks: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("list_ai_call_log_tasks", undefined, options),
+	getAiCallLogs: (taskId: string, options?: InvokeOptions) => __TAURI_INVOKE<AiCallLog_Serialize[]>("get_ai_call_logs", { taskId }, options),
+	clearAiCallLogs: (options?: InvokeOptions) => __TAURI_INVOKE<number>("clear_ai_call_logs", undefined, options),
+	getAppLogTail: (limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<AppLogEntry[]>("get_app_log_tail", { limit }, options),
+	clearAppLog: (options?: InvokeOptions) => __TAURI_INVOKE<void>("clear_app_log", undefined, options),
 	listProfiles: (options?: InvokeOptions) => __TAURI_INVOKE<ProviderProfile_Serialize[]>("list_profiles", undefined, options),
 	listStories: (options?: InvokeOptions) => __TAURI_INVOKE<StoryInfo_Serialize[]>("list_stories", undefined, options),
 	createStory: (title: string, persona: string | null, people: string[], preset: string | null, profile: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryInfo_Serialize>("create_story", { title, persona, people, preset, profile }, options),
@@ -47,6 +54,15 @@ export const commands = {
 	setBudgetLimits: (limits: BudgetLimits_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_budget_limits", { limits }, options),
 	listPlugins: (options?: InvokeOptions) => __TAURI_INVOKE<PluginSetting[]>("list_plugins", undefined, options),
 	setPluginEnabled: (id: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_plugin_enabled", { id, enabled }, options),
+	getLintSetting: (options?: InvokeOptions) => __TAURI_INVOKE<LintSetting_Serialize>("get_lint_setting", undefined, options),
+	updateLintSetting: (patch: JsonPatch, options?: InvokeOptions) => __TAURI_INVOKE<LintSetting_Serialize>("update_lint_setting", { patch }, options),
+	editMessage: (story: string, seq: string, content: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("edit_message", { story, seq, content }, options),
+	deleteMessage: (story: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_message", { story, seq }, options),
+	setMessageHidden: (story: string, seq: string, hidden: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_message_hidden", { story, seq, hidden }, options),
+	deleteStory: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_story", { story }, options),
+	renameStory: (story: string, title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_story", { story, title }, options),
+	pinStory: (story: string, pinned: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("pin_story", { story, pinned }, options),
+	swipeGenerate: (story: string, seq: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<TaskStarted>("swipe_generate", { story, seq, requestId }, options),
 	regenerate: (story: string, seq: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<TaskStarted>("regenerate", { story, seq, requestId }, options),
 	continueLast: (story: string, seq: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<TaskStarted>("continue_last", { story, seq, requestId }, options),
 	chooseCandidate: (story: string, seq: string, index: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("choose_candidate", { story, seq, index }, options),
@@ -137,6 +153,42 @@ export type AddedImage = {
 	mime: string,
 };
 
+export type AiCallLog = AiCallLog_Serialize | AiCallLog_Deserialize;
+
+export type AiCallLog_Deserialize = {
+	id: number | null,
+	taskId: string,
+	profileId: string,
+	requestJson: string,
+	responseText: string,
+	finishReason?: string | null,
+	error?: string | null,
+	durationMs: number | null,
+	model?: string | null,
+	inputTokens: number | null,
+	outputTokens: number | null,
+	costUsd?: number | null,
+	estimated: boolean,
+	createdAt: number | null,
+};
+
+export type AiCallLog_Serialize = {
+	id: number | null,
+	taskId: string,
+	profileId: string,
+	requestJson: string,
+	responseText: string,
+	finishReason: string | null,
+	error: string | null,
+	durationMs: number | null,
+	model: string | null,
+	inputTokens: number | null,
+	outputTokens: number | null,
+	costUsd: number | null,
+	estimated: boolean,
+	createdAt: number | null,
+};
+
 export type AppErrorResponse = AppErrorResponse_Serialize | AppErrorResponse_Deserialize;
 
 export type AppErrorResponse_Deserialize = {
@@ -155,6 +207,13 @@ export type AppErrorResponse_Serialize = {
 	details?: unknown,
 };
 
+export type AppLogEntry = {
+	time: number | null,
+	level: string,
+	source: string,
+	message: string,
+};
+
 export type AppSetting = AppSetting_Serialize | AppSetting_Deserialize;
 
 export type AppSetting_Deserialize = {
@@ -168,6 +227,7 @@ export type AppSetting_Deserialize = {
 	selectedCharacterId?: string | null,
 	selectedPersonaId: string,
 	checkUpdatesOnStart: boolean,
+	aiCallLog?: boolean,
 	typing: unknown,
 };
 
@@ -182,6 +242,7 @@ export type AppSetting_Serialize = {
 	selectedCharacterId: string | null,
 	selectedPersonaId: string,
 	checkUpdatesOnStart: boolean,
+	aiCallLog: boolean,
 	typing: unknown,
 };
 
@@ -637,6 +698,42 @@ export type LibraryItem = {
 	createdAt: string,
 };
 
+export type LintMode = "off" | "report" | "fix";
+
+export type LintSetting = LintSetting_Serialize | LintSetting_Deserialize;
+
+export type LintSetting_Deserialize = {
+	enabled?: boolean,
+	unclosed?: LintMode,
+	repeat?: LintMode,
+	stuck?: LintMode,
+	impersonate?: LintMode,
+	banned?: LintMode,
+	bannedWords?: string[],
+	straightQuotes?: boolean,
+	normalizeEllipsis?: boolean,
+	normalizeMarkdown?: boolean,
+	trimEmphasisSpaces?: boolean,
+	normalizeWhitespace?: boolean,
+	reasoning?: ReasoningLint,
+};
+
+export type LintSetting_Serialize = {
+	enabled: boolean,
+	unclosed: LintMode,
+	repeat: LintMode,
+	stuck: LintMode,
+	impersonate: LintMode,
+	banned: LintMode,
+	bannedWords: string[],
+	straightQuotes: boolean,
+	normalizeEllipsis: boolean,
+	normalizeMarkdown: boolean,
+	trimEmphasisSpaces: boolean,
+	normalizeWhitespace: boolean,
+	reasoning: ReasoningLint,
+};
+
 export type MemoryBackfillRow = MemoryBackfillRow_Serialize | MemoryBackfillRow_Deserialize;
 
 export type MemoryBackfillRow_Deserialize = {
@@ -771,6 +868,8 @@ export type ProviderProfile_Serialize = {
 	meta: unknown,
 };
 
+export type ReasoningLint = "off" | "remove" | "fold";
+
 export type RoomCast = RoomCast_Serialize | RoomCast_Deserialize;
 
 export type RoomCastMember = RoomCastMember_Serialize | RoomCastMember_Deserialize;
@@ -807,6 +906,7 @@ export type SceneEvent_Deserialize = {
 	body: string,
 	meta: unknown,
 	deleted: boolean,
+	hidden: boolean,
 	candidateCount: number,
 	chosenIndex: number,
 };
@@ -823,6 +923,7 @@ export type SceneEvent_Serialize = {
 	body: string,
 	meta: unknown,
 	deleted: boolean,
+	hidden: boolean,
 	candidateCount: number,
 	chosenIndex: number,
 };
@@ -832,6 +933,7 @@ export type StoryInfo = StoryInfo_Serialize | StoryInfo_Deserialize;
 export type StoryInfo_Deserialize = {
 	id: string,
 	title: string,
+	pinned: boolean,
 	persona?: string | null,
 	people: string[],
 	preset?: string | null,
@@ -841,10 +943,47 @@ export type StoryInfo_Deserialize = {
 export type StoryInfo_Serialize = {
 	id: string,
 	title: string,
+	pinned: boolean,
 	persona: string | null,
 	people: string[],
 	preset: string | null,
 	profile: string | null,
+};
+
+export type TaskHistoryItem = TaskHistoryItem_Serialize | TaskHistoryItem_Deserialize;
+
+export type TaskHistoryItem_Deserialize = {
+	id: string,
+	taskType: string,
+	story: string,
+	status: string,
+	errorMessage?: string | null,
+	startedAt?: number | null,
+	finishedAt?: number | null,
+	calls: number,
+	model?: string | null,
+	inputTokens: number | null,
+	outputTokens: number | null,
+	costUsd?: number | null,
+	estimated: boolean,
+	createdAt: number | null,
+};
+
+export type TaskHistoryItem_Serialize = {
+	id: string,
+	taskType: string,
+	story: string,
+	status: string,
+	errorMessage: string | null,
+	startedAt: number | null,
+	finishedAt: number | null,
+	calls: number,
+	model: string | null,
+	inputTokens: number | null,
+	outputTokens: number | null,
+	costUsd: number | null,
+	estimated: boolean,
+	createdAt: number | null,
 };
 
 export type TaskStarted = {

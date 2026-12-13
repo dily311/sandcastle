@@ -107,6 +107,7 @@ mod tests {
         db.add_person("yuna", "character", "Yuna").unwrap();
         db.create_scene_story(
             &StoryInfo {
+                pinned: false,
                 id: "story".into(),
                 title: "Story".into(),
                 persona: Some("me".into()),

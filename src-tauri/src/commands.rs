@@ -10,7 +10,7 @@ use tauri_specta::Event as TauriEvent;
 use crate::{
     error::{AppError, AppErrorResponse},
     service::{
-        generate::{self, GenerateContext, GenerateRequest},
+        generate::{self, GenerateContext, GenerateRequest, Variant},
         import::{self, Imported},
         prompts::PromptRegistry,
         secret_store::{api_key_name, SecretStore},
@@ -83,6 +83,7 @@ pub struct SceneEvent {
     #[specta(type = specta_typescript::Unknown)]
     pub meta: serde_json::Value,
     pub deleted: bool,
+    pub hidden: bool,
     pub candidate_count: u32,
     pub chosen_index: u32,
 }
@@ -103,6 +104,7 @@ impl From<Event> for SceneEvent {
             actor: e.actor,
             place: e.place,
             body: e.body,
+            hidden: e.meta["hidden"] == true,
             meta: e.meta,
             deleted: e.deleted,
             candidate_count,
@@ -173,12 +175,11 @@ pub(crate) fn create_story_for_store(
         .collect();
     cast.sort_by_key(|p| p.meta["sortOrder"].as_i64().unwrap_or_default());
     let mut people = people;
-    let mut initial = people.clone();
-    initial.extend(cast.iter().filter(|p| p.meta["enabled"] != false).map(|p| p.id.clone()));
     people.extend(cast.iter().map(|p| p.id.clone()));
     let at = chrono::Utc::now().to_rfc3339();
     db.create_scene_story(
         &story::StoryInfo {
+            pinned: false,
             id: id.clone(),
             title,
             persona: Some(persona),
@@ -189,9 +190,6 @@ pub(crate) fn create_story_for_store(
         &at,
     )
     .map_err(internal)?;
-    if cast.iter().any(|p| p.meta["enabled"] == false) {
-        db.set_presence(&id, &initial, &at).map_err(internal)?;
-    }
     db.story_info(&id)
         .map_err(internal)?
         .ok_or_else(|| AppError::internal("Created story missing").to_response())
@@ -1894,16 +1892,22 @@ fn start_generation(state: &AppState, request: GenerateRequest, profile: Provide
 #[tauri::command]
 #[specta::specta]
 pub fn regenerate(state: State<'_, AppState>, story: String, seq: String, request_id: String) -> Result<TaskStarted> {
-    generate_variant(state.inner(), story, seq, request_id, false)
+    generate_variant(state.inner(), story, seq, request_id, Variant::Regenerate)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn swipe_generate(state: State<'_, AppState>, story: String, seq: String, request_id: String) -> Result<TaskStarted> {
+    generate_variant(state.inner(), story, seq, request_id, Variant::Swipe)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn continue_last(state: State<'_, AppState>, story: String, seq: String, request_id: String) -> Result<TaskStarted> {
-    generate_variant(state.inner(), story, seq, request_id, true)
+    generate_variant(state.inner(), story, seq, request_id, Variant::Continue)
 }
 
-fn generate_variant(state: &AppState, story: String, seq: String, request_id: String, continuing: bool) -> Result<TaskStarted> {
+fn generate_variant(state: &AppState, story: String, seq: String, request_id: String, variant: Variant) -> Result<TaskStarted> {
     let seq = seq
         .parse::<i64>()
         .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())?;
@@ -1943,13 +1947,57 @@ fn generate_variant(state: &AppState, story: String, seq: String, request_id: St
                     info.people.into_iter().filter(|id| audience.contains(id)).collect()
                 },
                 viewer_persona: persona,
-                target_seq: Some(seq),
-                continue_last: continuing,
+                variant: Some((seq, variant)),
             },
             profile,
         )
     };
     start_generation(state, request, profile)
+}
+
+fn event_seq(seq: &str) -> Result<i64> {
+    seq.parse().map_err(|_| AppError::validation("Invalid event sequence", None).to_response())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn edit_message(state: State<'_, AppState>, story: String, seq: String, content: String) -> Result<()> {
+    state.db.lock().map_err(internal)?.edit(&story, event_seq(&seq)?, &content).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn delete_message(state: State<'_, AppState>, story: String, seq: String) -> Result<()> {
+    state.db.lock().map_err(internal)?.delete(&story, event_seq(&seq)?).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_message_hidden(state: State<'_, AppState>, story: String, seq: String, hidden: bool) -> Result<()> {
+    state
+        .db
+        .lock()
+        .map_err(internal)?
+        .set_message_hidden(&story, event_seq(&seq)?, hidden)
+        .map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn delete_story(state: State<'_, AppState>, story: String) -> Result<()> {
+    state.db.lock().map_err(internal)?.delete_story(&story).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn rename_story(state: State<'_, AppState>, story: String, title: String) -> Result<()> {
+    state.db.lock().map_err(internal)?.rename_story(&story, &title).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn pin_story(state: State<'_, AppState>, story: String, pinned: bool) -> Result<()> {
+    state.db.lock().map_err(internal)?.pin_story(&story, pinned).map_err(internal)
 }
 
 #[tauri::command]
@@ -2067,10 +2115,59 @@ pub fn list_library(state: State<'_, AppState>, kind: Option<String>) -> Result<
     state.db.lock().map_err(internal)?.list_library(kind.as_deref()).map_err(internal)
 }
 
+#[tauri::command]
+#[specta::specta]
+pub fn list_active_tasks(state: State<'_, AppState>) -> Result<Vec<story::TaskHistoryItem>> {
+    state.db.lock().map_err(internal)?.list_active_tasks().map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_task_history(state: State<'_, AppState>, limit: Option<u32>) -> Result<Vec<story::TaskHistoryItem>> {
+    state.db.lock().map_err(internal)?.list_task_history(limit.unwrap_or(100)).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_ai_call_log_tasks(state: State<'_, AppState>) -> Result<Vec<String>> {
+    state.db.lock().map_err(internal)?.list_ai_call_log_tasks().map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_ai_call_logs(state: State<'_, AppState>, task_id: String) -> Result<Vec<story::AiCallLog>> {
+    state.db.lock().map_err(internal)?.get_ai_call_logs(&task_id).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn clear_ai_call_logs(state: State<'_, AppState>) -> Result<u32> {
+    state.db.lock().map_err(internal)?.clear_ai_call_logs().map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_app_log_tail(state: State<'_, AppState>, limit: Option<u32>) -> Vec<crate::task::log::AppLogEntry> {
+    state.tasks.log.tail(limit.unwrap_or(100))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn clear_app_log(state: State<'_, AppState>) {
+    state.tasks.log.clear()
+}
+
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
         .events(tauri_specta::collect_events![GenerateDelta, GenerateDone])
         .commands(tauri_specta::collect_commands![
+            list_active_tasks,
+            list_task_history,
+            list_ai_call_log_tasks,
+            get_ai_call_logs,
+            clear_ai_call_logs,
+            get_app_log_tail,
+            clear_app_log,
             list_profiles,
             list_stories,
             create_story,
@@ -2110,6 +2207,15 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_budget_limits,
             list_plugins,
             set_plugin_enabled,
+            crate::page_commands::get_lint_setting,
+            crate::page_commands::update_lint_setting,
+            edit_message,
+            delete_message,
+            set_message_hidden,
+            delete_story,
+            rename_story,
+            pin_story,
+            swipe_generate,
             regenerate,
             continue_last,
             choose_candidate,

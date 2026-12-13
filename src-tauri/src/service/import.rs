@@ -155,6 +155,28 @@ mod tests {
     }
 
     #[test]
+    fn imported_card_and_editor_share_the_same_greetings() {
+        let mut db = store();
+        let root = tempfile::tempdir().unwrap();
+        let mut card = fixtures::card_json();
+        card["data"]["first_mes"] = json!("{{Char}} meets {{user}}");
+        card["data"]["alternate_greetings"] = json!(["<BOT> meets <USER> again"]);
+        card["data"]["mes_example"] = json!("{{char}} waves");
+        let imported = import_file(&mut db, root.path(), "card.json", &serde_json::to_vec(&card).unwrap()).unwrap();
+        db.add_person("me", "persona", "Alice").unwrap();
+        let editor = crate::page_commands::character_from(&db, db.person(&imported.id).unwrap().unwrap()).unwrap();
+        assert_eq!(editor.first_message.as_deref(), Some("{{Char}} meets {{user}}"));
+        assert_eq!(editor.alternate_first_message, ["<BOT> meets <USER> again"]);
+        assert_eq!(editor.example_dialogue.as_deref(), Some("{{char}} waves"));
+        let info = crate::commands::create_story_for_store(&mut db, "Test".into(), "me".into(), vec![imported.id], None, None).unwrap();
+        let first = crate::commands::SceneEvent::from(db.story_events(&info.id, "me").unwrap().remove(0));
+        assert_eq!(first.body, "Seraphina meets Alice");
+        assert_eq!((first.candidate_count, first.chosen_index), (2, 0));
+        db.choose_candidate(&info.id, 1, 1).unwrap();
+        assert_eq!(db.story_events(&info.id, "me").unwrap()[0].body, "Seraphina meets Alice again");
+    }
+
+    #[test]
     fn imports_png_card_and_links_embedded_lorebook() {
         let mut db = store();
         let dir = tempfile::tempdir().unwrap();

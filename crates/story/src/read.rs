@@ -84,6 +84,7 @@ impl Store {
             "{LINE}
              SELECT b.event_story, b.event_seq, b.note
              FROM line l JOIN bookmark b ON b.event_story=l.id AND b.event_seq <= l.upto
+             JOIN event e ON e.story=b.event_story AND e.seq=b.event_seq AND e.deleted=0
              ORDER BY b.event_seq"
         );
         let mut stmt = self.0.prepare(&sql)?;
@@ -97,55 +98,20 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn choose_candidate(&mut self, story: &str, seq: i64, index: usize) -> Result<()> {
-        let index = i64::try_from(index).unwrap_or(i64::MAX);
-        let changed = self.0.execute(
-            "UPDATE event SET body = json_extract(meta, '$.candidates[' || ? || ']'),
-                meta = json_set(meta, '$.chosen', ?)
-             WHERE story = ? AND seq = ? AND deleted = 0
-               AND json_array_length(meta, '$.candidates') > ?",
-            rusqlite::params![index, index, story, seq, index],
-        )?;
-        if changed == 0 {
-            return Err(crate::Error::MissingEvent);
-        }
-        Ok(())
-    }
-
-    pub fn add_candidate(&mut self, story: &str, seq: i64, body: &str) -> Result<()> {
-        let event = self
-            .line(story)?
-            .into_iter()
-            .find(|e| e.story == story && e.seq == seq && !e.deleted)
-            .ok_or(crate::Error::MissingEvent)?;
-        let candidates = event.meta["candidates"]
-            .as_array()
-            .cloned()
-            .unwrap_or_else(|| vec![serde_json::Value::String(event.body.clone())]);
-        let mut candidates = candidates;
-        candidates.push(serde_json::Value::String(body.to_owned()));
-        let chosen = i64::try_from(candidates.len() - 1).unwrap_or(i64::MAX);
-        self.0.execute(
-            "UPDATE event SET body=?, meta=json_set(meta,'$.candidates',json(?),'$.chosen',?) WHERE story=? AND seq=? AND deleted=0",
-            rusqlite::params![body, serde_json::to_string(&candidates).unwrap(), chosen, story, seq],
-        )?;
-        Ok(())
-    }
-
     /// Raw lineage, including deleted rows and their original story IDs.
     pub fn line(&self, story: &str) -> Result<Vec<Event>> {
-        self.events(story, None, None)
+        self.events(story, None, None, true)
     }
 
     pub fn view(&self, story: &str, viewers: &[&str]) -> Result<Vec<Event>> {
-        self.events(story, Some(viewers), None)
+        self.events(story, Some(viewers), None, false)
     }
 
     pub fn channel(&self, story: &str, viewers: &[&str], channel: &str) -> Result<Vec<Event>> {
-        self.events(story, Some(viewers), Some(channel))
+        self.events(story, Some(viewers), Some(channel), false)
     }
 
-    fn events(&self, story: &str, viewers: Option<&[&str]>, channel: Option<&str>) -> Result<Vec<Event>> {
+    pub(crate) fn events(&self, story: &str, viewers: Option<&[&str]>, channel: Option<&str>, include_hidden: bool) -> Result<Vec<Event>> {
         let mut sql = format!(
             "{LINE}
             SELECT e.story, e.seq, e.at, e.real_at, e.channel, e.kind, e.actor, e.place,
@@ -161,8 +127,11 @@ impl Store {
             sql.push_str(
                 " CROSS JOIN event_audience a ON a.story = l.id AND a.seq <= l.upto
                   CROSS JOIN event e ON e.story = a.story AND e.seq = a.seq
-                  WHERE e.deleted = 0 AND a.person = ?",
+                  WHERE e.deleted = 0 AND a.person = ? AND EXISTS(SELECT 1 FROM story WHERE id=?1 AND deleted=0)",
             );
+            if !include_hidden {
+                sql.push_str(" AND coalesce(json_extract(e.meta,'$.hidden'),0)=0");
+            }
             args.push(first);
             for viewer in rest {
                 sql.push_str(

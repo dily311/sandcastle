@@ -46,46 +46,7 @@ impl Store {
         let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut seqs = Vec::with_capacity(events.len());
         for event in events {
-            clock::parse(event.real_at)?;
-            let (seq, mode, current): (i64, String, String) = tx.query_row(
-                "SELECT 1 + coalesce((SELECT max(seq) FROM event WHERE story = s.id), fork_seq, 0), clock_mode, clock_at FROM story s WHERE id = ?",
-                [story],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )?;
-            let at = if mode == ClockMode::Real.as_str() {
-                if event.at.is_some_and(|value| value != event.real_at) {
-                    return Err(Error::RealClock);
-                }
-                event.real_at
-            } else if let Some(value) = event.at {
-                clock::parse(value)?;
-                value
-            } else {
-                &current
-            };
-            tx.execute(
-                "INSERT INTO event(story, seq, at, real_at, channel, kind, actor, place, body, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                params![
-                    story,
-                    seq,
-                    at,
-                    event.real_at,
-                    event.channel,
-                    event.kind,
-                    event.actor,
-                    event.place,
-                    event.body,
-                    event.meta
-                ],
-            )?;
-            let mut insert = tx.prepare("INSERT INTO event_audience(story, seq, person) VALUES (?, ?, ?)")?;
-            for person in event.audience {
-                insert.execute(params![story, seq, person])?;
-            }
-            if at != current {
-                tx.execute("UPDATE story SET clock_at = ? WHERE id = ?", [at, story])?;
-            }
-            seqs.push(seq);
+            seqs.push(Self::insert_event(&tx, story, event, false)?);
         }
         tx.commit()?;
         Ok(seqs)
@@ -96,8 +57,14 @@ impl Store {
     }
 
     fn write(&mut self, story: &str, event: NewEvent<'_>, advance: bool) -> Result<i64> {
-        clock::parse(event.real_at)?;
         let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let seq = Self::insert_event(&tx, story, event, advance)?;
+        tx.commit()?;
+        Ok(seq)
+    }
+
+    pub(crate) fn insert_event(tx: &rusqlite::Transaction<'_>, story: &str, event: NewEvent<'_>, advance: bool) -> Result<i64> {
+        clock::parse(event.real_at)?;
         let (seq, mode, current): (i64, String, String) = tx.query_row(
             "SELECT 1 + coalesce((SELECT max(seq) FROM event WHERE story = s.id), fork_seq, 0),
                     clock_mode, clock_at FROM story s WHERE id = ?",
@@ -144,22 +111,90 @@ impl Store {
         if at != current {
             tx.execute("UPDATE story SET clock_at = ? WHERE id = ?", [at, story])?;
         }
-        tx.commit()?;
         Ok(seq)
     }
 
-    pub fn edit(&mut self, story: &str, seq: i64, body: &str) -> Result<()> {
+    pub fn set_message_hidden(&mut self, story: &str, seq: i64, hidden: bool) -> Result<()> {
         let changed = self.0.execute(
-            "UPDATE event
-             SET meta = json_set(meta, '$.edits',
-                         json_insert(coalesce(json_extract(meta, '$.edits'), '[]'), '$[#]', body)),
-                 body = ?
-             WHERE story = ? AND seq = ? AND deleted = 0",
-            params![body, story, seq],
+            "UPDATE event SET meta=json_set(meta,'$.hidden',json(?)) WHERE story=? AND seq=? AND kind='message' AND deleted=0",
+            params![hidden.to_string(), story, seq],
         )?;
         if changed == 0 {
             return Err(Error::MissingEvent);
         }
+        Ok(())
+    }
+
+    pub fn edit(&mut self, story: &str, seq: i64, body: &str) -> Result<()> {
+        self.replace_reply(story, seq, body, None)
+    }
+
+    pub fn replace_reply(&mut self, story: &str, seq: i64, body: &str, lint: Option<Value>) -> Result<()> {
+        self.update_message(story, seq, |old, meta, index| {
+            meta.as_object_mut()
+                .unwrap()
+                .entry("edits")
+                .or_insert(json!([]))
+                .as_array_mut()
+                .unwrap()
+                .push(json!(old));
+            if meta["candidates"].is_array() {
+                *meta["candidates"].get_mut(index).ok_or(Error::MissingEvent)? = json!(body);
+            }
+            meta.as_object_mut().unwrap().remove("lint");
+            if let Some(lint) = lint {
+                meta["lint"] = lint;
+            }
+            Ok(body.to_owned())
+        })
+    }
+
+    pub fn choose_candidate(&mut self, story: &str, seq: i64, index: usize) -> Result<()> {
+        self.update_message(story, seq, |_, meta, current| {
+            let body = meta["candidates"][index].as_str().ok_or(Error::MissingEvent)?.to_owned();
+            switch_candidate(meta, current, index);
+            Ok(body)
+        })
+    }
+
+    pub fn add_candidate(&mut self, story: &str, seq: i64, body: &str) -> Result<()> {
+        self.push_reply(story, seq, body, None)
+    }
+
+    pub fn push_reply(&mut self, story: &str, seq: i64, body: &str, lint: Option<Value>) -> Result<()> {
+        self.update_message(story, seq, |old, meta, current| {
+            let candidates = meta
+                .as_object_mut()
+                .unwrap()
+                .entry("candidates")
+                .or_insert(json!([old]))
+                .as_array_mut()
+                .ok_or(Error::MissingEvent)?;
+            let index = candidates.len();
+            candidates.push(json!(body));
+            switch_candidate(meta, current, index);
+            if let Some(lint) = lint {
+                meta["lint"] = lint;
+            }
+            Ok(body.to_owned())
+        })
+    }
+
+    fn update_message(&mut self, story: &str, seq: i64, change: impl FnOnce(&str, &mut Value, usize) -> Result<String>) -> Result<()> {
+        use rusqlite::OptionalExtension;
+        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (body, mut meta): (String, Value) = tx
+            .query_row(
+                "SELECT body,meta FROM event WHERE story=? AND seq=? AND deleted=0 AND kind='message'",
+                params![story, seq],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Error::MissingEvent)?;
+        let index = meta["chosen"].as_u64().unwrap_or_default() as usize;
+        let next = change(&body, &mut meta, index)?;
+        tx.execute("UPDATE event SET body=?,meta=? WHERE story=? AND seq=?", params![next, meta, story, seq])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -172,6 +207,20 @@ impl Store {
         }
         Ok(())
     }
+}
+
+fn switch_candidate(meta: &mut Value, current: usize, next: usize) {
+    if let Some(lint) = meta.as_object_mut().unwrap().remove("lint") {
+        meta["candidateLint"][current.to_string()] = lint;
+    }
+    if let Some(lint) = meta
+        .get_mut("candidateLint")
+        .and_then(Value::as_object_mut)
+        .and_then(|m| m.remove(&next.to_string()))
+    {
+        meta["lint"] = lint;
+    }
+    meta["chosen"] = json!(next);
 }
 
 #[cfg(test)]
@@ -197,6 +246,53 @@ mod tests {
         assert!(db.append_bundle("root", vec![good, bad]).is_err());
         assert!(db.line("root")?.is_empty());
         assert_eq!(db.append("root", message("after", &["a"]))?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn editing_an_inactive_then_reselected_candidate_cannot_restore_the_old_body() -> Result<()> {
+        let mut db = store()?;
+        let seq = db.append("root", message("one", &["a"]))?;
+        db.add_candidate("root", seq, "two")?;
+        db.choose_candidate("root", seq, 0)?;
+        db.edit("root", seq, "new")?;
+        assert!(db.choose_candidate("root", seq, 2).is_err());
+        db.choose_candidate("root", seq, 1)?;
+        db.choose_candidate("root", seq, 0)?;
+        let row = &db.line("root")?[0];
+        assert_eq!(row.body, "new");
+        assert_eq!(row.meta["edits"], json!(["one"]));
+        assert_eq!(row.meta["candidates"], json!(["new", "two"]));
+        Ok(())
+    }
+
+    #[test]
+    fn hidden_or_deleted_messages_are_not_recalled_even_when_pinned() -> Result<()> {
+        let mut db = store()?;
+        let seq = db.append("root", message("secret", &["a"]))?;
+        db.add_bookmark("root", seq, None)?;
+        db.add_memory_pin("root", "a", "event", "1", "line")?;
+        let day = "2026-12-01";
+        let key = db.diary_source("root", "a", day)?.0;
+        db.save_diary("root", "a", day, &key, "cached secret")?;
+        db.pin_diary("root", "a", day, true)?;
+        assert!(db.memory_block("root", &["a"], "secret", 1000)?.text.contains("cached secret"));
+        db.set_message_hidden("root", seq, true)?;
+        assert_eq!(db.story_events("root", "a")?[0].body, "secret");
+        assert_eq!(db.story_events("root", "a")?[0].meta["hidden"], true);
+        assert!(db.recall("root", &["a"], "secret", 10)?.is_empty());
+        assert!(db.memory_block("root", &["a"], "secret", 1000)?.text.is_empty());
+        assert!(db.diary_source("root", "a", day)?.1.is_empty());
+        db.set_message_hidden("root", seq, false)?;
+        assert_eq!(db.recall("root", &["a"], "secret", 10)?.len(), 1);
+        db.add_candidate("root", seq, "public")?;
+        assert!(db.list_diaries("root", "a")?.is_empty());
+        db.delete("root", seq)?;
+        assert!(db.set_message_hidden("root", seq, false).is_err());
+        assert!(db.story_events("root", "a")?.is_empty());
+        assert!(db.list_bookmarks("root")?.is_empty());
+        assert!(db.memory_block("root", &["a"], "public", 1000)?.text.is_empty());
+        assert!(db.line("root")?[0].deleted);
         Ok(())
     }
 

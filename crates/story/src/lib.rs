@@ -1,7 +1,9 @@
+mod activity;
 mod assets;
 pub mod clock;
 mod db;
 mod fork;
+mod greeting;
 mod library;
 mod memory;
 mod read;
@@ -14,6 +16,7 @@ mod write;
 #[cfg(test)]
 mod perf;
 
+pub use activity::{AiCallLog, TaskHistoryItem};
 pub use assets::ImageAsset;
 pub use clock::ClockMode;
 pub use db::Store;
@@ -44,6 +47,10 @@ pub enum Error {
     SecretInProfile,
     #[error("invalid scene participant or missing host/persona")]
     InvalidPresence,
+    #[error("unknown or deleted story")]
+    MissingStory,
+    #[error("story title cannot be empty")]
+    EmptyTitle,
     #[error("no such event on this story")]
     MissingEvent,
     #[error("a real-time clock cannot be advanced manually")]

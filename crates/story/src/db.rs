@@ -15,6 +15,9 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0008_memory_search_chapters.sql"),
     include_str!("../migrations/0009_memory_panel_bundles.sql"),
     include_str!("../migrations/0010_app_pages.sql"),
+    include_str!("../migrations/0011_story_actions.sql"),
+    include_str!("../migrations/0012_ai_call_logs.sql"),
+    include_str!("../migrations/0013_diary_override_source.sql"),
 ];
 
 pub struct Store(pub(crate) Connection);
@@ -106,6 +109,31 @@ mod tests {
         assert_eq!(db.line("s")?[0].body, "before");
         assert_eq!(db.budget_limits()?, crate::BudgetLimits::default());
         assert!(db.task("a")?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn upgrading_v10_keeps_existing_history_and_diary_overrides() -> Result<()> {
+        let conn = Connection::open_in_memory()?;
+        for sql in &MIGRATIONS[..10] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 10)?;
+        let mut old = Store(conn);
+        old.create_story("s", "Title", ClockMode::Real, NOW)?;
+        old.add_person("a", "persona", "Alice")?;
+        old.append("s", message("hello", &["a"]))?;
+        old.save_diary("s", "a", "2026-12-01", r#"[["s",1,0]]"#, "original")?;
+        old.0.execute(
+            "INSERT INTO diary_user_state(story,person,story_day,override_text,pinned) VALUES('s','a','2026-12-01','edited',1)",
+            [],
+        )?;
+        let mut db = Store::initialize(old.0)?;
+        assert!(!db.list_stories()?[0].pinned);
+        assert!(db.list_ai_call_log_tasks()?.is_empty());
+        assert!(db.memory_block("s", &["a"], "", 1000)?.text.contains("edited"));
+        db.set_message_hidden("s", 1, true)?;
+        assert!(db.memory_block("s", &["a"], "", 1000)?.text.is_empty());
         Ok(())
     }
 

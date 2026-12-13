@@ -9,6 +9,7 @@ use crate::{ClockMode, Event, Result, Store};
 pub struct StoryInfo {
     pub id: String,
     pub title: String,
+    pub pinned: bool,
     pub persona: Option<String>,
     pub people: Vec<String>,
     pub preset: Option<String>,
@@ -24,6 +25,27 @@ pub struct Branch {
     pub children: Vec<Branch>,
 }
 
+impl StoryInfo {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        let meta: Value = row.get(2)?;
+        Ok(Self {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            pinned: row.get(3)?,
+            persona: meta["persona"].as_str().map(str::to_owned),
+            people: meta["people"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            preset: meta["preset"].as_str().map(str::to_owned),
+            profile: meta["profile"].as_str().map(str::to_owned),
+        })
+    }
+}
+
 impl Store {
     pub fn story_clock(&self, story: &str) -> Result<Option<String>> {
         Ok(self
@@ -33,7 +55,7 @@ impl Store {
     }
 
     pub fn list_branches(&self, story: &str) -> Result<Branch> {
-        let mut stmt = self.0.prepare("SELECT id,parent,fork_seq FROM story ORDER BY rowid")?;
+        let mut stmt = self.0.prepare("SELECT id,parent,fork_seq FROM story WHERE deleted=0 ORDER BY rowid")?;
         let rows = stmt.query_map([], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<i64>>(2)?))
         })?;
@@ -63,60 +85,64 @@ impl Store {
             .iter()
             .find(|(id, _, _)| id == story)
             .and_then(|(_, parent, _)| parent.as_deref())
+            .filter(|parent| rows.iter().any(|(id, _, _)| id == parent))
             .unwrap_or(story);
         build(self, &rows, root, None)
     }
     pub fn list_stories(&self) -> Result<Vec<StoryInfo>> {
-        let mut stmt = self.0.prepare("SELECT id,title,meta FROM story ORDER BY rowid DESC")?;
-        let rows = stmt.query_map([], |row| {
-            let meta: Value = row.get(2)?;
-            Ok(StoryInfo {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                persona: meta["persona"].as_str().map(str::to_owned),
-                people: meta["people"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect(),
-                preset: meta["preset"].as_str().map(str::to_owned),
-                profile: meta["profile"].as_str().map(str::to_owned),
-            })
-        })?;
+        let mut stmt = self
+            .0
+            .prepare("SELECT id,title,meta,pinned FROM story WHERE deleted=0 ORDER BY pinned DESC,rowid DESC")?;
+        let rows = stmt.query_map([], StoryInfo::read)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn story_info(&self, id: &str) -> Result<Option<StoryInfo>> {
         Ok(self
             .0
-            .query_row("SELECT id,title,meta FROM story WHERE id=?", [id], |row| {
-                let meta: Value = row.get(2)?;
-                Ok(StoryInfo {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    persona: meta["persona"].as_str().map(str::to_owned),
-                    people: meta["people"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect(),
-                    preset: meta["preset"].as_str().map(str::to_owned),
-                    profile: meta["profile"].as_str().map(str::to_owned),
-                })
-            })
+            .query_row("SELECT id,title,meta,pinned FROM story WHERE id=? AND deleted=0", [id], StoryInfo::read)
             .optional()?)
     }
 
+    pub fn rename_story(&mut self, id: &str, title: &str) -> Result<()> {
+        if title.trim().is_empty() {
+            return Err(crate::Error::EmptyTitle);
+        }
+        if self.0.execute("UPDATE story SET title=? WHERE id=? AND deleted=0", [title.trim(), id])? == 0 {
+            return Err(crate::Error::MissingStory);
+        }
+        Ok(())
+    }
+
+    pub fn pin_story(&mut self, id: &str, pinned: bool) -> Result<()> {
+        if self.0.execute("UPDATE story SET pinned=? WHERE id=? AND deleted=0", params![pinned, id])? == 0 {
+            return Err(crate::Error::MissingStory);
+        }
+        Ok(())
+    }
+
+    pub fn delete_story(&mut self, id: &str) -> Result<()> {
+        if self.0.execute("UPDATE story SET deleted=1 WHERE id=? AND deleted=0", [id])? == 0 {
+            return Err(crate::Error::MissingStory);
+        }
+        Ok(())
+    }
+
     pub fn create_scene_story(&mut self, story: &StoryInfo, at: &str) -> Result<()> {
+        let greetings = self.greetings(story, at)?;
         let meta = json!({"persona": story.persona, "people": story.people, "preset": story.preset, "profile": story.profile});
-        self.0.execute(
-            "INSERT INTO story(id,title,clock_mode,clock_at,meta) VALUES (?,?,?, ?, ?)",
-            params![story.id, story.title, ClockMode::Real.as_str(), at, meta],
+        let tx = self.0.transaction()?;
+        tx.execute(
+            "INSERT INTO story(id,title,clock_mode,clock_at,meta,pinned) VALUES (?,?,?,?,?,?)",
+            params![story.id, story.title, ClockMode::Real.as_str(), at, meta, story.pinned],
         )?;
+        if let Some(first) = greetings.first() {
+            let audience = story.persona.iter().chain(&story.people).map(String::as_str).collect::<Vec<_>>();
+            let mut event = crate::NewEvent::new(at, "scene", "message", first, &audience).actor(&story.people[0]);
+            event.meta = json!({"candidates":greetings,"chosen":0});
+            Self::insert_event(&tx, &story.id, event, false)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -177,7 +203,7 @@ impl Store {
     }
 
     pub fn story_events(&self, story: &str, persona: &str) -> Result<Vec<Event>> {
-        let mut events = self.view(story, &[persona])?;
+        let mut events = self.events(story, Some(&[persona]), None, true)?;
         events.retain(|event| event.kind != "presence");
         Ok(events)
     }
@@ -210,12 +236,73 @@ mod tests {
     use crate::fixture::{store, NOW};
 
     #[test]
+    fn story_actions_preserve_events_and_do_not_hide_children() -> Result<()> {
+        let mut db = store()?;
+        db.append("root", crate::fixture::message("keep", &["a"]))?;
+        db.append("root", crate::fixture::message("extra", &["b"]).actor("b"))?;
+        assert_eq!(db.person_message_count("b")?, 1);
+        let child = db.fork("root", 1)?;
+        db.rename_story("root", "Renamed")?;
+        db.pin_story("root", true)?;
+        let first = &db.list_stories()?[0];
+        assert_eq!(first.title, "Renamed");
+        assert!(first.pinned);
+        db.pin_story("root", false)?;
+        assert_eq!(db.list_stories()?[0].id, child);
+        assert!(db.rename_story("root", "  ").is_err());
+        db.delete_story("root")?;
+        assert!(db.story_info("root")?.is_none());
+        assert!(db.story_events("root", "a")?.is_empty());
+        assert_eq!(db.list_branches(&child)?.id, child);
+        assert!(db.list_branches("root").is_err());
+        assert_eq!(db.list_stories()?.len(), 1);
+        assert_eq!(db.line(&child)?[0].body, "keep");
+        assert_eq!(db.line("root")?.len(), 2);
+        assert_eq!(db.person_message_count("b")?, 0);
+        assert!(db.pin_story("root", true).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn imported_greetings_skip_blanks_and_preserve_unknown_macros() -> Result<()> {
+        let mut db = store()?;
+        db.set_app_setting(&json!({"globalVariables":{"score":3}}))?;
+        db.save_person_card("host","Bot",&json!({
+            "first_message":"  ",
+            "variables":{"caseSensitive":"Cafe"},
+            "alternate_first_message":[
+                "{{phone_date}} {{phone_time}} {{phone_datetime}} {{getvar::unknown}}{{noop}}{{trim}}{{unknown}}",
+                "{{getVar::caseSensitive}} {{getGlobalVar::score}} {{img_keys}}{{multi_char}}{{vars}}{{img_inprompt}}{{auto_image}}{{phone_link}}{{sns_rules}}{{sns_accounts}}"
+            ]
+        }),&json!({"characterImages":[{"key":"photo"},{"key":"disabled","enabled":false}]}))?;
+        let mut info = StoryInfo {
+            id: "book".into(),
+            title: "Book".into(),
+            persona: Some("a".into()),
+            people: vec!["host".into(), "missing".into()],
+            preset: None,
+            profile: None,
+            pinned: false,
+        };
+        assert!(db.create_scene_story(&info, NOW).is_err());
+        assert!(db.story_info("book")?.is_none());
+        info.people.pop();
+        db.create_scene_story(&info, NOW)?;
+        let local = crate::clock::parse(NOW)?.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string();
+        assert_eq!(db.line("book")?[0].body, format!("{local} {local} {{{{unknown}}}}"));
+        db.choose_candidate("book", 1, 1)?;
+        assert_eq!(db.line("book")?[0].body, "Cafe 3 photo");
+        Ok(())
+    }
+
+    #[test]
     fn presence_follows_the_branch_and_only_changes_on_explicit_selection() -> Result<()> {
         let mut db = store()?;
         db.add_person("yuna", "cast", "Yuna")?;
         db.add_person("minji", "cast", "Minji")?;
         db.create_scene_story(
             &StoryInfo {
+                pinned: false,
                 id: "s".into(),
                 title: "Bookstore".into(),
                 persona: Some("a".into()),

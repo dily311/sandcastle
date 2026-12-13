@@ -503,7 +503,7 @@ mod tests {
         let story = crate::commands::create_story_for_store(&mut db, "Story".into(), String::new(), vec!["host".into()], None, None).unwrap();
         assert_eq!(story.persona.as_deref(), Some("me"));
         assert_eq!(story.people, ["host", &member.id]);
-        assert_eq!(db.get_presence(&story.id).unwrap(), ["host"]);
+        assert_eq!(db.get_presence(&story.id).unwrap(), ["host", &member.id]);
         assert!(db.delete_person(&member.id).is_err());
     }
 

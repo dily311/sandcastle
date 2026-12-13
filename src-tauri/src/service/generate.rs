@@ -55,7 +55,10 @@ pub fn assemble_request(store: &Store, request: &GenerateRequest) -> story::Resu
     let memory = if data.memory_enabled {
         let refs = data.viewers.iter().map(String::as_str).collect::<Vec<_>>();
         let query = data.events.last().map_or("", |event| event.body.as_str());
-        store.memory_block(&request.story, &refs, query, 600)?.text
+        let through = request
+            .variant
+            .map_or(i64::MAX, |(seq, action)| if action == Variant::Continue { seq } else { seq.saturating_sub(1) });
+        store.memory_block_through(&request.story, &refs, query, 600, through)?.text
     } else {
         memory_slot(&EmptyMemory, &data.viewers, &data.events)
     };
@@ -86,16 +89,19 @@ pub fn save_completion(store: &mut Store, request: &GenerateRequest, task: &stor
     let mut body = task.draft.clone();
     apply_stored_scripts(&mut body, &scripts, RegexPlacement::AiOutput);
     let (mut body, tags) = crate::service::tags::scan(&body, store.plugin_enabled("phone")?, store.plugin_enabled("memory")?, &data.people);
-    if let Some(seq) = request.target_seq {
-        let previous = store
-            .line(&request.story)?
-            .into_iter()
-            .find(|event| event.story == request.story && event.seq == seq)
-            .ok_or(story::Error::MissingEvent)?;
-        if request.continue_last {
+    if let Some((seq, variant)) = request.variant {
+        let previous = latest_ai_event(store, &request.story, &request.viewer_persona, seq)?;
+        if variant == Variant::Continue {
             body = format!("{}{}", previous.body, body);
         }
-        store.add_candidate(&request.story, seq, &body)?;
+    }
+    let user = data.people.iter().find(|p| p.id == request.viewer_persona).map_or("", |p| p.name.as_str());
+    let (body, lint) = crate::service::lint::apply(store, body, user)?;
+    if let Some((seq, variant)) = request.variant {
+        match variant {
+            Variant::Regenerate => store.replace_reply(&request.story, seq, &body, lint)?,
+            Variant::Swipe | Variant::Continue => store.push_reply(&request.story, seq, &body, lint)?,
+        }
         return Ok(Some(seq));
     }
     let actor = request.speakers.first().unwrap_or(&request.viewer_persona);
@@ -108,6 +114,9 @@ pub fn save_completion(store: &mut Store, request: &GenerateRequest, task: &stor
         Vec::new()
     };
     let mut meta = serde_json::json!({"candidates": [body], "chosen": 0, "memory_used": memory_used});
+    if let Some(lint) = lint {
+        meta["lint"] = lint;
+    }
     if !tags.is_empty() {
         meta["extractedTags"] = serde_json::json!(tags.iter().map(|t| t.kind.clone()).collect::<Vec<_>>());
     }
@@ -136,6 +145,13 @@ pub fn save_completion(store: &mut Store, request: &GenerateRequest, task: &stor
 
 const RECENT_WINDOW: usize = 30;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Variant {
+    Regenerate,
+    Swipe,
+    Continue,
+}
+
 #[derive(Debug, Clone)]
 pub struct GenerateRequest {
     pub request_id: String,
@@ -143,8 +159,7 @@ pub struct GenerateRequest {
     pub channel: String,
     pub speakers: Vec<String>,
     pub viewer_persona: String,
-    pub target_seq: Option<i64>,
-    pub continue_last: bool,
+    pub variant: Option<(i64, Variant)>,
 }
 
 impl GenerateRequest {
@@ -155,8 +170,7 @@ impl GenerateRequest {
             channel: "scene".into(),
             speakers: store.scene_people(info)?,
             viewer_persona: info.persona.clone().ok_or(story::Error::InvalidPresence)?,
-            target_seq: None,
-            continue_last: false,
+            variant: None,
         })
     }
 }
@@ -196,8 +210,8 @@ pub fn view(store: &Store, request: &GenerateRequest) -> story::Result<(Vec<Stri
         .collect();
     let refs: Vec<&str> = viewers.iter().map(String::as_str).collect();
     let mut events = store.view(&request.story, &refs)?;
-    if let Some(seq) = request.target_seq {
-        if request.continue_last {
+    if let Some((seq, variant)) = request.variant {
+        if variant == Variant::Continue {
             events.retain(|event| event.seq <= seq);
         } else {
             events.retain(|event| event.seq < seq);
@@ -216,7 +230,7 @@ pub fn latest_ai_event(store: &Store, story_id: &str, persona: &str, seq: i64) -
     let latest = line
         .iter()
         .rev()
-        .find(|event| !event.deleted && event.kind == "message" && event.actor.as_deref() != Some(persona))
+        .find(|event| !event.deleted && event.channel == "scene" && event.kind == "message" && event.actor.as_deref().is_some_and(|actor| actor != persona))
         .map(|event| (event.story.clone(), event.seq));
     match (
         latest,
@@ -496,6 +510,7 @@ mod tests {
         db.save_person_card("minji", "Minji", &json!({"description":"Minji card"}), &json!({})).unwrap();
         db.create_scene_story(
             &story::StoryInfo {
+                pinned: false,
                 id: "s".into(),
                 title: "Story".into(),
                 persona: Some("me".into()),
@@ -516,9 +531,49 @@ mod tests {
             channel: "scene".into(),
             speakers: vec![speaker.into()],
             viewer_persona: "me".into(),
-            target_seq: None,
-            continue_last: false,
+            variant: None,
         }
+    }
+
+    #[test]
+    fn opening_a_card_and_swiping_greetings_is_local_and_includes_all_cast() {
+        let mut db = store();
+        db.save_person_card(
+            "host",
+            "Cafe",
+            &json!({
+                "first_mes": "{{ CHAR }} welcomes {{user}}.",
+                "alternate_greetings":[" ", "<bot> waves to <USER>", "{{description}}{{newline}}{{persona}} {{mesExamples}}"],
+                "description":"With {{char}}", "mes_example":"{{User}}!"
+            }),
+            &json!({}),
+        )
+        .unwrap();
+        for id in ["yuna", "minji"] {
+            let mut member = db.person(id).unwrap().unwrap();
+            member.kind = "cast".into();
+            member.meta = json!({"host":"host","enabled":false});
+            db.upsert_person(&member).unwrap();
+        }
+        let mut me = db.person("me").unwrap().unwrap();
+        me.card = json!({"description":"I am {{user}}"});
+        db.upsert_person(&me).unwrap();
+        let info = crate::commands::create_story_for_store(&mut db, "Cafe".into(), "me".into(), vec!["host".into()], None, None).unwrap();
+        let id = &info.id;
+        assert_eq!(db.get_presence(id).unwrap(), info.people);
+        let events = db.view(id, &["me", "host", "yuna", "minji"]).unwrap();
+        assert_eq!(events.len(), 1);
+        let event = &events[0];
+        assert_eq!((event.seq, event.actor.as_deref(), event.channel.as_str()), (1, Some("host"), "scene"));
+        assert_eq!(event.body, "Cafe welcomes Me.");
+        assert_eq!(event.meta["candidates"].as_array().unwrap().len(), 3);
+        db.choose_candidate(id, 1, 1).unwrap();
+        assert_eq!(db.line(id).unwrap()[0].body, "Cafe waves to Me");
+        db.choose_candidate(id, 1, 2).unwrap();
+        let request = GenerateRequest::scene(&db, &info, "preview".into()).unwrap();
+        assert_eq!(assemble_request(&db, &request).unwrap().messages[1].content, "With Cafe\nI am Me Me!");
+        assert_eq!(db.line(id).unwrap().len(), 1);
+        assert!(db.list_task_history(10).unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -805,41 +860,109 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn regenerate_uses_one_call_and_adds_a_candidate_to_the_same_event() {
-        let mut db = store();
-        let mut original = story::NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "old answer", &["me", "yuna"]).actor("yuna");
-        original.meta = json!({"candidates": ["old answer"], "chosen": 0});
-        let seq = db.append("s", original).unwrap();
-        let db = Arc::new(Mutex::new(db));
+    async fn variants_use_one_call_each_and_keep_lint_with_the_selected_body() {
+        let mut store = store();
+        store.set_app_setting(&json!({"lint":{"enabled":true,"normalizeEllipsis":true}})).unwrap();
+        let db = Arc::new(Mutex::new(store));
         let tasks = TaskManager::new(db.clone()).unwrap();
-        let provider = Box::leak(Box::new(ScriptedProvider::new([ScriptedReply::text("new answer")])));
+        let provider = Box::leak(Box::new(ScriptedProvider::new(
+            ["old...", "new...", "other...", " again"].map(ScriptedReply::text),
+        )));
         let (http, profile) = profile("http://fake", "openai", "gpt-test");
-        let mut request = req("regen", "yuna");
-        request.target_seq = Some(seq);
-        let (handle, prompt) = generate(
-            GenerateContext {
-                db: db.clone(),
-                tasks: &tasks,
-                provider,
-                http: &http,
-                profile: &profile,
-                credential: "",
-                on_delta: Box::new(|_| {}),
-            },
-            &request,
-        )
-        .unwrap();
-        assert!(!prompt.messages.iter().any(|message| message.content.contains("old answer")));
-        let task = handle.wait().await.unwrap();
-        assert_eq!(provider.call_count(), 1);
-        save_completion(&mut db.lock().unwrap(), &request, &task, "2026-12-01T12:00:00Z").unwrap();
-        let events = db.lock().unwrap().line("s").unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].meta["candidates"].as_array().unwrap().len(), 2);
-        assert_eq!(events[0].body, "new answer");
-        db.lock().unwrap().choose_candidate("s", seq, 0).unwrap();
-        assert_eq!(provider.call_count(), 1);
-        assert_eq!(db.lock().unwrap().line("s").unwrap()[0].body, "old answer");
+        for (n, (action, expected, count)) in [
+            (None, "old…", 1),
+            (Some(Variant::Regenerate), "new…", 1),
+            (Some(Variant::Swipe), "other…", 2),
+            (Some(Variant::Continue), "other… again", 3),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut request = req(&format!("variant{n}"), "yuna");
+            request.variant = action.map(|v| (1, v));
+            let (handle, prompt) = generate(
+                GenerateContext {
+                    db: db.clone(),
+                    tasks: &tasks,
+                    provider,
+                    http: &http,
+                    profile: &profile,
+                    credential: "",
+                    on_delta: Box::new(|_| {}),
+                },
+                &request,
+            )
+            .unwrap();
+            assert_eq!(prompt.messages.len(), if action == Some(Variant::Continue) { 2 } else { 1 });
+            let task = handle.wait().await.unwrap();
+            assert_eq!(provider.call_count(), n + 1);
+            let mut store = db.lock().unwrap();
+            assert_eq!(save_completion(&mut store, &request, &task, "2026-12-01T12:00:00Z").unwrap(), Some(1));
+            let events = store.line("s").unwrap();
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].body, expected);
+            let meta = &events[0].meta;
+            assert_eq!(meta["candidates"].as_array().unwrap().len(), count);
+            if n < 3 {
+                assert_eq!(meta["lint"]["original"], task.draft);
+                assert_eq!(meta["lint"]["findings"][0]["fixed"], true);
+            }
+            if n > 0 {
+                assert_eq!(meta["edits"], json!(["old…"]));
+                assert!(!meta["candidates"].as_array().unwrap().contains(&json!("old…")));
+            }
+        }
+        let mut store = db.lock().unwrap();
+        for (index, body) in [(0, "new…"), (1, "other…")] {
+            store.choose_candidate("s", 1, index).unwrap();
+            let row = &store.line("s").unwrap()[0];
+            assert_eq!(row.body, body);
+            assert_eq!(row.meta["lint"]["content"], body);
+        }
+        assert_eq!(provider.call_count(), 4);
+    }
+
+    #[test]
+    fn replacing_an_answer_does_not_send_it_back_via_memory_or_recall() {
+        let mut db = store();
+        let at = "2026-12-01T12:00:00Z";
+        db.set_plugin_enabled("memory", true).unwrap();
+        db.append_user_message("s", "me", &["yuna".into()], "scarf question", at).unwrap();
+        let seq = db
+            .append(
+                "s",
+                story::NewEvent::new(at, "scene", "message", "scarf spoiler", &["me", "yuna"]).actor("yuna"),
+            )
+            .unwrap();
+        for person in ["me", "yuna"] {
+            let key = db.diary_source("s", person, "2026-12-01").unwrap().0;
+            db.save_diary("s", person, "2026-12-01", &key, "diary spoiler").unwrap();
+            db.pin_diary("s", person, "2026-12-01", true).unwrap();
+            db.add_memory_pin("s", person, "event", &seq.to_string(), "spoiler").unwrap();
+        }
+        for variant in [Variant::Regenerate, Variant::Swipe, Variant::Continue] {
+            let mut request = req("preview", "yuna");
+            request.variant = Some((seq, variant));
+            let prompt = assemble_request(&db, &request).unwrap();
+            let text = serde_json::to_string(&prompt).unwrap();
+            assert!(text.contains("scarf question"));
+            assert_eq!(text.contains("spoiler"), variant == Variant::Continue);
+        }
+    }
+
+    #[test]
+    fn hide_and_delete_exclude_messages_from_preview_and_memory() {
+        let mut db = store();
+        db.set_plugin_enabled("memory", true).unwrap();
+        let seq = db.append_user_message("s", "me", &["yuna".into()], "secret", "2026-12-01T12:00:00Z").unwrap();
+        let preview = |db: &Store| serde_json::to_string(&assemble_request(db, &req("preview", "yuna")).unwrap()).unwrap();
+        assert!(preview(&db).contains("secret"));
+        db.set_message_hidden("s", seq, true).unwrap();
+        assert!(!preview(&db).contains("secret"));
+        db.set_message_hidden("s", seq, false).unwrap();
+        assert!(preview(&db).contains("secret"));
+        db.delete("s", seq).unwrap();
+        assert!(!preview(&db).contains("secret"));
     }
 
     #[test]

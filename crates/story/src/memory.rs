@@ -88,19 +88,23 @@ pub struct MemoryRow {
 
 impl Store {
     pub fn chapters(&self, story: &str, viewers: &[&str]) -> Result<Vec<Chapter>> {
+        Ok(Self::chapters_in(&self.view(story, viewers)?))
+    }
+
+    fn chapters_in(events: &[Event]) -> Vec<Chapter> {
         let mut latest = std::collections::BTreeMap::<i64, Chapter>::new();
-        for event in self.view(story, viewers)?.into_iter().filter(|e| e.kind == "chapter") {
+        for event in events.iter().filter(|e| e.kind == "chapter") {
             let boundary = event.meta["boundarySeq"].as_i64().unwrap_or(event.seq);
             latest.insert(
                 boundary,
                 Chapter {
-                    story: event.story,
+                    story: event.story.clone(),
                     seq: boundary.to_string(),
-                    title: event.body,
+                    title: event.body.clone(),
                 },
             );
         }
-        Ok(latest.into_values().collect())
+        latest.into_values().collect()
     }
 
     pub fn split_chapter(&mut self, story: &str, seq: i64, title: &str, audience: &[&str], at: &str) -> Result<i64> {
@@ -151,9 +155,9 @@ impl Store {
              FROM event_body_fts f
              JOIN line l ON l.id = f.story AND CAST(f.seq AS INTEGER) <= l.upto
              JOIN event e ON e.story = f.story AND e.seq = CAST(f.seq AS INTEGER)
-             JOIN story s ON s.id = ?1
+             JOIN story s ON s.id = ?1 AND s.deleted=0
              JOIN event_audience a ON a.story=e.story AND a.seq=e.seq AND a.person=?2
-             WHERE e.deleted=0 AND e.kind!='presence' AND ((?3 <> '' AND event_body_fts MATCH ?3)"
+             WHERE e.deleted=0 AND coalesce(json_extract(e.meta,'$.hidden'),0)=0 AND e.kind!='presence' AND ((?3 <> '' AND event_body_fts MATCH ?3)"
         );
         let mut args = vec![story.to_owned(), (*first).to_owned(), match_query.unwrap_or_default()];
         for term in short_terms {
@@ -187,7 +191,10 @@ impl Store {
     }
 
     pub fn open_items(&self, story: &str, viewers: &[&str]) -> Result<Vec<OpenItem>> {
-        let events = self.view(story, viewers)?;
+        Ok(Self::open_items_in(&self.view(story, viewers)?))
+    }
+
+    fn open_items_in(events: &[Event]) -> Vec<OpenItem> {
         let mut open = std::collections::BTreeMap::<String, OpenItem>::new();
         for event in events {
             if event.kind == "open" {
@@ -198,7 +205,7 @@ impl Store {
                             id: id.into(),
                             text: text.into(),
                             seq: event.seq.to_string(),
-                            at: event.at,
+                            at: event.at.clone(),
                         },
                     );
                 }
@@ -208,16 +215,22 @@ impl Store {
         }
         let mut items: Vec<_> = open.into_values().collect();
         items.sort_by_key(|item| item.seq.parse::<i64>().unwrap_or_default());
-        Ok(items)
+        items
     }
 
     pub fn memory_block(&self, story: &str, viewers: &[&str], query: &str, budget: usize) -> Result<MemoryBlock> {
-        let events = self.view(story, viewers)?;
-        let items = self.open_items(story, viewers)?;
+        self.memory_block_through(story, viewers, query, budget, i64::MAX)
+    }
+
+    pub fn memory_block_through(&self, story: &str, viewers: &[&str], query: &str, budget: usize, through: i64) -> Result<MemoryBlock> {
+        let all = self.view(story, viewers)?;
+        let (events, excluded) = all.split_at(all.partition_point(|event| event.seq <= through));
+        let excluded_days = excluded.iter().filter_map(|e| e.at.get(..10)).collect::<std::collections::HashSet<_>>();
+        let items = Self::open_items_in(events);
         let current_day = self
             .0
             .query_row("SELECT substr(clock_at,1,10) FROM story WHERE id=?", [story], |r| r.get::<_, String>(0))?;
-        let boundaries = self.chapters(story, viewers)?;
+        let boundaries = Self::chapters_in(events);
         let current_boundary = boundaries.last().and_then(|chapter| chapter.seq.parse::<i64>().ok()).unwrap_or(0);
         let mut sections = Vec::<(String, UsedMemory)>::new();
         for item in &items {
@@ -230,7 +243,8 @@ impl Store {
                 },
             ));
         }
-        let diaries = self.list_diaries_for_view(story, viewers)?;
+        let mut diaries = self.list_diaries_for_view(story, viewers)?;
+        diaries.retain(|diary| !excluded_days.contains(diary.day.as_str()));
         for diary in &diaries {
             let pinned_by_all = viewers.iter().all(|person| {
                 self.0
@@ -332,6 +346,9 @@ impl Store {
         }
         let refs = viewers;
         for hit in self.recall(story, refs, &recall_query, 8)? {
+            if hit.seq.parse::<i64>().is_ok_and(|seq| seq > through) {
+                continue;
+            }
             if !chapter.iter().any(|event| event.seq.to_string() == hit.seq && event.story == hit.story) {
                 sections.push((
                     format!("Recall ({}): {}", hit.relative_time, hit.body),
@@ -343,13 +360,19 @@ impl Store {
                 ));
             }
         }
-        let mut diaries = diaries;
         diaries.retain(|diary| diary.day < current_day);
         diaries.sort_by(|a, b| b.day.cmp(&a.day));
         let daily_days = diaries.iter().take(7).map(|diary| diary.day.clone()).collect::<std::collections::HashSet<_>>();
         let mut bundles = Vec::new();
         if let Some((person, rest)) = viewers.split_first() {
             for source in self.diary_bundle_sources(story, person)? {
+                if !excluded_days.is_empty()
+                    && bundle_days(&source.level, &source.period)
+                        .iter()
+                        .any(|day| excluded_days.contains(day.as_str()))
+                {
+                    continue;
+                }
                 let Some(bundle) = self.diary_bundle(story, person, &source.level, &source.period, &source.source_key)? else {
                     continue;
                 };
@@ -439,7 +462,10 @@ impl Store {
                 .iter()
                 .map(|event| {
                     let edits = event.meta["edits"].as_array().map_or(0, Vec::len);
-                    (&event.story, event.seq, edits)
+                    match event.meta["chosen"].as_u64().unwrap_or_default() {
+                        0 => serde_json::json!([event.story, event.seq, edits]),
+                        chosen => serde_json::json!([event.story, event.seq, edits, chosen]),
+                    }
                 })
                 .collect::<Vec<_>>(),
         )
@@ -546,7 +572,12 @@ impl Store {
     }
 
     pub fn edit_diary(&mut self, story: &str, person: &str, day: &str, text: &str) -> Result<()> {
-        self.0.execute("INSERT INTO diary_user_state(story,person,story_day,override_text) VALUES(?,?,?,?) ON CONFLICT(story,person,story_day) DO UPDATE SET override_text=excluded.override_text", params![story,person,day,text])?;
+        let (source, _) = self.diary_source(story, person, day)?;
+        self.0.execute(
+            "INSERT INTO diary_user_state(story,person,story_day,override_text,override_source) VALUES(?,?,?,?,?)
+            ON CONFLICT(story,person,story_day) DO UPDATE SET override_text=excluded.override_text, override_source=excluded.override_source",
+            params![story, person, day, text, source],
+        )?;
         Ok(())
     }
 
@@ -589,7 +620,7 @@ impl Store {
         else {
             return Ok(Vec::new());
         };
-        let mut diaries = self.list_diaries(story, person)?;
+        let mut diaries = self.diaries_for_ai(story, person)?;
         diaries.sort_by(|a, b| a.day.cmp(&b.day));
         if diaries.len() <= 7 {
             return Ok(Vec::new());
@@ -666,7 +697,7 @@ impl Store {
     fn diaries_for_iso_week(&self, story: &str, person: &str, period: &str) -> Result<Option<Vec<Diary>>> {
         use chrono::Datelike;
         Ok(Some(
-            self.list_diaries(story, person)?
+            self.diaries_for_ai(story, person)?
                 .into_iter()
                 .filter(|d| {
                     chrono::NaiveDate::parse_from_str(&d.day, "%Y-%m-%d")
@@ -716,7 +747,7 @@ impl Store {
                 _ => self
                     .line(story)?
                     .into_iter()
-                    .find(|event| event.seq.to_string() == item.id)
+                    .find(|event| !event.deleted && event.meta["hidden"] != true && event.seq.to_string() == item.id)
                     .map(|event| event.body)
                     .unwrap_or_default(),
             };
@@ -745,13 +776,30 @@ impl Store {
         Ok(diaries)
     }
 
+    fn diaries_for_ai(&self, story: &str, person: &str) -> Result<Vec<Diary>> {
+        let diaries = self.list_diaries(story, person)?;
+        let mut available = Vec::with_capacity(diaries.len());
+        let mut valid = self.0.prepare(
+            "SELECT EXISTS(SELECT 1 FROM diary_user_state u
+             WHERE u.story=?1 AND u.person=?2 AND u.story_day=?3 AND u.override_source IS NOT NULL
+               AND NOT EXISTS(SELECT value FROM json_each(u.override_source)
+                              EXCEPT SELECT value FROM json_each(?4)))",
+        )?;
+        for diary in diaries {
+            if !diary.edited || valid.query_row(params![story, person, diary.day, diary.source_key], |r| r.get::<_, bool>(0))? {
+                available.push(diary);
+            }
+        }
+        Ok(available)
+    }
+
     fn list_diaries_for_view(&self, story: &str, viewers: &[&str]) -> Result<Vec<Diary>> {
         let Some((first, rest)) = viewers.split_first() else {
             return Ok(Vec::new());
         };
-        let mut common = self.list_diaries(story, first)?;
+        let mut common = self.diaries_for_ai(story, first)?;
         for viewer in rest {
-            let theirs = self.list_diaries(story, viewer)?;
+            let theirs = self.diaries_for_ai(story, viewer)?;
             common.retain(|diary| {
                 theirs
                     .iter()
@@ -903,6 +951,24 @@ mod tests {
             Some("English summary with quote [event seq: 1]")
         );
         assert!(db.chapter_summary("root", "a", 1, "source-v2")?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn changing_a_source_keeps_user_edits_but_stops_sending_them() -> Result<()> {
+        let mut db = store()?;
+        let seq = db.append("root", crate::fixture::message("confidential", &["a"]))?;
+        let day = "2026-12-01";
+        db.edit_diary("root", "a", day, "personal summary")?;
+        db.pin_diary("root", "a", day, true)?;
+        assert!(db.memory_block("root", &["a"], "", 1000)?.text.contains("personal summary"));
+        db.set_message_hidden("root", seq, true)?;
+        assert_eq!(db.list_diaries("root", "a")?[0].text, "personal summary");
+        assert!(db.memory_block("root", &["a"], "", 1000)?.text.is_empty());
+        db.set_message_hidden("root", seq, false)?;
+        assert!(db.memory_block("root", &["a"], "", 1000)?.text.contains("personal summary"));
+        db.delete("root", seq)?;
+        assert!(db.memory_block("root", &["a"], "", 1000)?.text.is_empty());
         Ok(())
     }
 

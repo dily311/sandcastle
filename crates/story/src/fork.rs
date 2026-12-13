@@ -10,7 +10,7 @@ impl Store {
             SELECT lower(hex(randomblob(16))), s.title, s.id, e.seq, s.clock_mode, e.at, s.meta
             FROM line l JOIN event e ON e.story = l.id AND e.seq <= l.upto
             JOIN story s ON s.id = ?1
-            WHERE e.seq = ?2
+            WHERE e.seq = ?2 AND e.deleted=0 AND s.deleted=0
             RETURNING id"
         );
         self.0
@@ -54,6 +54,7 @@ mod tests {
         let mut db = store()?;
         db.create_scene_story(
             &crate::StoryInfo {
+                pinned: false,
                 id: "scene".into(),
                 title: "Scene".into(),
                 persona: Some("a".into()),
@@ -63,6 +64,7 @@ mod tests {
             },
             NOW,
         )?;
+        assert_eq!(db.person_story_count("b")?, 1);
         db.append("scene", message("parent", &["a", "b"]))?;
         let child = db.fork("scene", 1)?;
         let info = db.story_info(&child)?.unwrap();
@@ -76,6 +78,10 @@ mod tests {
         assert_eq!(tree.children.len(), 1);
         assert_eq!(tree.children[0].fork_seq.as_deref(), Some("1"));
         assert_eq!(tree.children[0].preview.as_deref(), Some("child first"));
+        assert_eq!(db.person_story_count("b")?, 2);
+        db.delete_story(&child)?;
+        assert_eq!(db.person_story_count("b")?, 1);
+        assert!(db.list_branches("scene")?.children.is_empty());
         Ok(())
     }
 
