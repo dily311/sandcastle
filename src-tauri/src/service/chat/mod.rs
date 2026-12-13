@@ -1,4 +1,6 @@
 pub mod appointments;
+#[cfg(test)]
+mod bookstore_tests;
 pub mod cast;
 pub mod cast_copy;
 pub mod chat_images;
