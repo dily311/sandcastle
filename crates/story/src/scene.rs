@@ -25,6 +25,13 @@ pub struct Branch {
 }
 
 impl Store {
+    pub fn story_clock(&self, story: &str) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row("SELECT clock_at FROM story WHERE id=?", [story], |row| row.get(0))
+            .optional()?)
+    }
+
     pub fn list_branches(&self, story: &str) -> Result<Branch> {
         let mut stmt = self.0.prepare("SELECT id,parent,fork_seq FROM story ORDER BY rowid")?;
         let rows = stmt.query_map([], |r| {

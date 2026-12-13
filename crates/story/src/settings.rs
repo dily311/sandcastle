@@ -25,6 +25,29 @@ pub struct PluginSetting {
 }
 
 impl Store {
+    pub fn prompt_overrides(&self) -> Result<std::collections::HashMap<String, String>> {
+        let mut stmt = self
+            .0
+            .prepare("SELECT key,value FROM plugin_setting WHERE plugin='memory' AND key LIKE 'prompt.%'")?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        let mut values = std::collections::HashMap::<String, String>::new();
+        for row in rows {
+            let (key, value) = row?;
+            values.insert(key.trim_start_matches("prompt.").to_owned(), value);
+        }
+        Ok(values)
+    }
+
+    pub fn set_prompt_override(&mut self, key: &str, value: &str) -> Result<()> {
+        self.set_plugin_setting("memory", &format!("prompt.{key}"), value)
+    }
+
+    pub fn reset_prompt_override(&mut self, key: &str) -> Result<()> {
+        self.0
+            .execute("DELETE FROM plugin_setting WHERE plugin='memory' AND key=?", [format!("prompt.{key}")])?;
+        Ok(())
+    }
+
     pub fn plugin_setting(&self, plugin: &str, key: &str) -> Result<Option<String>> {
         Ok(self
             .0

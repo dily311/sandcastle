@@ -17,7 +17,16 @@ pub const KEYS: &[(&str, &str)] = &[
     ),
     ("memory.relative_time", "days ago"),
     ("memory.diary", "Write a concise English diary entry from this person's point of view. Preserve uncertainty and beliefs from their own experience. Keep quoted dialogue in its original language and append [event seq: N] immediately after each quotation. Do not invent facts."),
+    ("memory.chapter", "Write a concise English summary of this closed chapter from this person's point of view. Preserve uncertainty and beliefs from their experience. Keep quoted dialogue in its original language and append [event seq: N] immediately after each quotation. Do not invent facts."),
 ];
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptInfo {
+    pub key: String,
+    pub value: String,
+    pub overridden: bool,
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct PromptRegistry {
@@ -27,6 +36,19 @@ pub struct PromptRegistry {
 impl PromptRegistry {
     pub fn with_overrides(overrides: HashMap<String, String>) -> Self {
         Self { overrides }
+    }
+
+    pub fn from_store(store: &story::Store) -> story::Result<Self> {
+        Ok(Self::with_overrides(store.prompt_overrides()?))
+    }
+
+    pub fn list(&self) -> Vec<(String, String, bool)> {
+        KEYS.iter()
+            .map(|(key, default)| {
+                let custom = self.overrides.get(*key);
+                ((*key).to_owned(), custom.cloned().unwrap_or_else(|| (*default).to_owned()), custom.is_some())
+            })
+            .collect()
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {

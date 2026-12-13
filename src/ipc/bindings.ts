@@ -19,7 +19,13 @@ export const commands = {
 	listBookmarks: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<Bookmark_Serialize[]>("list_bookmarks", { story }, options),
 	listDiaries: (story: string, person: string, options?: InvokeOptions) => __TAURI_INVOKE<Diary[]>("list_diaries", { story, person }, options),
 	listOpenItems: (story: string, persona: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenItem[]>("list_open_items", { story, persona }, options),
+	chapters: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<Chapter[]>("chapters", { story }, options),
+	splitChapter: (story: string, seq: string, title: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("split_chapter", { story, seq, title }, options),
+	renameChapter: (story: string, seq: string, title: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("rename_chapter", { story, seq, title }, options),
 	setMemoryProfile: (profile: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_memory_profile", { profile }, options),
+	listPrompts: (options?: InvokeOptions) => __TAURI_INVOKE<PromptInfo[]>("list_prompts", undefined, options),
+	setPromptOverride: (key: string, value: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_prompt_override", { key, value }, options),
+	resetPromptOverride: (key: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("reset_prompt_override", { key }, options),
 	writeDiaryNow: (story: string, person: string, day: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<Diary>("write_diary_now", { story, person, day, requestId }, options),
 	send: (story: string, text: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<TaskStarted>("send", { story, text, requestId }, options),
 	previewPrompt: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("preview_prompt", { story }, options),
@@ -113,6 +119,12 @@ export type BudgetLimits_Serialize = {
 	monthlyUsd: number | null,
 };
 
+export type Chapter = {
+	story: string,
+	seq: string,
+	title: string,
+};
+
 export type Diary = {
 	story: string,
 	person: string,
@@ -177,6 +189,12 @@ export type Person = {
 export type PluginSetting = {
 	id: string,
 	enabled: boolean,
+};
+
+export type PromptInfo = {
+	key: string,
+	value: string,
+	overridden: boolean,
 };
 
 export type ProviderProfile = ProviderProfile_Serialize | ProviderProfile_Deserialize;

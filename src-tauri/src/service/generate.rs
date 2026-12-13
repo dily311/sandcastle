@@ -37,18 +37,22 @@ pub fn generate(ctx: GenerateContext<'_>, request: &GenerateRequest) -> story::R
         } else {
             memory_slot(&EmptyMemory, &data.viewers, &data.events)
         };
-        assemble(AssemblyInput {
-            preset: data.preset.as_ref(),
-            lorebooks: &data.lorebooks,
-            people: &data.people,
-            events: &data.events,
-            speakers: &request.speakers,
-            persona: &request.viewer_persona,
-            channel: &request.channel,
-            memory: &memory,
-            phone_enabled: data.phone_enabled,
-            memory_enabled: data.memory_enabled,
-        })
+        let registry = crate::service::prompts::PromptRegistry::from_store(&store)?;
+        assemble_with_registry(
+            AssemblyInput {
+                preset: data.preset.as_ref(),
+                lorebooks: &data.lorebooks,
+                people: &data.people,
+                events: &data.events,
+                speakers: &request.speakers,
+                persona: &request.viewer_persona,
+                channel: &request.channel,
+                memory: &memory,
+                phone_enabled: data.phone_enabled,
+                memory_enabled: data.memory_enabled,
+            },
+            &registry,
+        )
     };
     let call = crate::adapter::ProviderCall {
         http: ctx.http,
@@ -78,18 +82,22 @@ pub fn assemble_request(store: &Store, request: &GenerateRequest) -> story::Resu
     } else {
         memory_slot(&EmptyMemory, &data.viewers, &data.events)
     };
-    Ok(assemble(AssemblyInput {
-        preset: data.preset.as_ref(),
-        lorebooks: &data.lorebooks,
-        people: &data.people,
-        events: &data.events,
-        speakers: &request.speakers,
-        persona: &request.viewer_persona,
-        channel: &request.channel,
-        memory: &memory,
-        phone_enabled: data.phone_enabled,
-        memory_enabled: data.memory_enabled,
-    }))
+    let registry = crate::service::prompts::PromptRegistry::from_store(store)?;
+    Ok(assemble_with_registry(
+        AssemblyInput {
+            preset: data.preset.as_ref(),
+            lorebooks: &data.lorebooks,
+            people: &data.people,
+            events: &data.events,
+            speakers: &request.speakers,
+            persona: &request.viewer_persona,
+            channel: &request.channel,
+            memory: &memory,
+            phone_enabled: data.phone_enabled,
+            memory_enabled: data.memory_enabled,
+        },
+        &registry,
+    ))
 }
 
 pub fn save_completion(store: &mut Store, request: &GenerateRequest, task: &story::Task, at: &str) -> story::Result<Option<i64>> {
@@ -623,6 +631,19 @@ mod tests {
         assert!(system.contains("Room is upstairs"));
         assert!(system.contains("Custom scene instruction"));
         assert!(!system.contains("Continue the scene naturally."));
+    }
+
+    #[test]
+    fn prompt_overrides_load_from_storage_and_reset_to_registry_defaults() {
+        let mut db = store();
+        db.set_prompt_override("channel.scene", "Stored scene override").unwrap();
+        let prompt = assemble_request(&db, &req("stored-prompt", "yuna")).unwrap();
+        assert!(prompt.messages[0].content.contains("Stored scene override"));
+        assert!(!prompt.messages[0].content.contains("Continue the scene naturally."));
+        db.reset_prompt_override("channel.scene").unwrap();
+        let prompt = assemble_request(&db, &req("reset-prompt", "yuna")).unwrap();
+        assert!(prompt.messages[0].content.contains("Continue the scene naturally."));
+        assert!(crate::service::prompts::PromptRegistry::default().get("missing.key").is_none());
     }
 
     #[tokio::test]

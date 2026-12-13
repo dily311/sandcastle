@@ -246,12 +246,102 @@ pub fn list_open_items(state: State<'_, AppState>, story: String, persona: Strin
 
 #[tauri::command]
 #[specta::specta]
+pub fn chapters(state: State<'_, AppState>, story: String) -> Result<Vec<story::Chapter>> {
+    let db = state.db.lock().map_err(internal)?;
+    let info = db
+        .story_info(&story)
+        .map_err(internal)?
+        .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
+    let mut viewers = info.people;
+    if let Some(persona) = info.persona {
+        viewers.push(persona);
+    }
+    let refs = viewers.iter().map(String::as_str).collect::<Vec<_>>();
+    db.chapters(&story, &refs).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn split_chapter(state: State<'_, AppState>, story: String, seq: String, title: String) -> Result<String> {
+    let seq = seq
+        .parse::<i64>()
+        .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())?;
+    let mut db = state.db.lock().map_err(internal)?;
+    let info = db
+        .story_info(&story)
+        .map_err(internal)?
+        .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
+    let mut viewers = info.people;
+    if let Some(persona) = info.persona {
+        viewers.push(persona);
+    }
+    let refs = viewers.iter().map(String::as_str).collect::<Vec<_>>();
+    let marker = db
+        .split_chapter(&story, seq, &title, &refs, &chrono::Utc::now().to_rfc3339())
+        .map_err(internal)?;
+    Ok(marker.to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn rename_chapter(state: State<'_, AppState>, story: String, seq: String, title: String) -> Result<String> {
+    let seq = seq
+        .parse::<i64>()
+        .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())?;
+    let mut db = state.db.lock().map_err(internal)?;
+    let info = db
+        .story_info(&story)
+        .map_err(internal)?
+        .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
+    let mut viewers = info.people;
+    if let Some(persona) = info.persona {
+        viewers.push(persona);
+    }
+    let refs = viewers.iter().map(String::as_str).collect::<Vec<_>>();
+    let marker = db
+        .rename_chapter(&story, seq, &title, &refs, &chrono::Utc::now().to_rfc3339())
+        .map_err(internal)?;
+    Ok(marker.to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn set_memory_profile(state: State<'_, AppState>, profile: String) -> Result<()> {
     let mut db = state.db.lock().map_err(internal)?;
     if db.profile(&profile).map_err(internal)?.is_none() {
         return Err(AppError::validation("Unknown provider profile", None).to_response());
     }
     db.set_plugin_setting("memory", "profile", &profile).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_prompts(state: State<'_, AppState>) -> Result<Vec<crate::service::prompts::PromptInfo>> {
+    let db = state.db.lock().map_err(internal)?;
+    Ok(PromptRegistry::from_store(&db)
+        .map_err(internal)?
+        .list()
+        .into_iter()
+        .map(|(key, value, overridden)| crate::service::prompts::PromptInfo { key, value, overridden })
+        .collect())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_prompt_override(state: State<'_, AppState>, key: String, value: String) -> Result<()> {
+    if !crate::service::prompts::KEYS.iter().any(|(known, _)| *known == key) {
+        return Err(AppError::validation("Unknown prompt key", None).to_response());
+    }
+    state.db.lock().map_err(internal)?.set_prompt_override(&key, &value).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn reset_prompt_override(state: State<'_, AppState>, key: String) -> Result<()> {
+    if !crate::service::prompts::KEYS.iter().any(|(known, _)| *known == key) {
+        return Err(AppError::validation("Unknown prompt key", None).to_response());
+    }
+    state.db.lock().map_err(internal)?.reset_prompt_override(&key).map_err(internal)
 }
 
 #[tauri::command]
@@ -284,8 +374,13 @@ pub async fn write_diary_now(state: State<'_, AppState>, story: String, person: 
         .map(|event| format!("[event seq: {}] {}", event.seq, event.body))
         .collect::<Vec<_>>()
         .join("\n");
-    let registry = PromptRegistry::default();
-    let instruction = registry.get("memory.diary").unwrap_or("Write a concise English diary entry.");
+    let registry = {
+        let db = state.db.lock().map_err(internal)?;
+        PromptRegistry::from_store(&db).map_err(internal)?
+    };
+    let instruction = registry
+        .get("memory.diary")
+        .ok_or_else(|| AppError::internal("Missing memory.diary prompt").to_response())?;
     let prompt = crate::models::ai_service::PromptMessage {
         chat_options: Default::default(),
         messages: vec![
@@ -337,6 +432,610 @@ pub async fn write_diary_now(state: State<'_, AppState>, story: String, person: 
     })
 }
 
+async fn auto_write_diaries_after_day_change(
+    db: Arc<Mutex<Store>>,
+    tasks: TaskManager,
+    story_id: String,
+    before: String,
+    after: String,
+    provider_override: Option<&'static dyn crate::adapter::AiProvider>,
+) {
+    if !story::clock::day_changed(&before, &after).unwrap_or(false) {
+        return;
+    }
+    if let Some(day) = before.get(..10) {
+        auto_write_diaries_with_provider(db, tasks, story_id, day.to_owned(), provider_override).await;
+    }
+}
+
+async fn auto_write_diaries_with_provider(
+    db: Arc<Mutex<Store>>,
+    tasks: TaskManager,
+    story_id: String,
+    day: String,
+    provider_override: Option<&'static dyn crate::adapter::AiProvider>,
+) {
+    let candidates = {
+        let store = match db.lock() {
+            Ok(store) => store,
+            Err(_) => return,
+        };
+        if !store.plugin_enabled("memory").unwrap_or(false) {
+            return;
+        }
+        let people = match store.list_people() {
+            Ok(people) => people,
+            Err(_) => return,
+        };
+        people
+            .into_iter()
+            .filter_map(|person| {
+                let (source_key, events) = store.diary_source(&story_id, &person.id, &day).ok()?;
+                (!events.is_empty() && store.cached_diary(&story_id, &person.id, &day, &source_key).ok()?.is_none()).then_some((person.id, source_key, events))
+            })
+            .collect::<Vec<_>>()
+    };
+    for (person, source_key, events) in candidates {
+        let profile = {
+            let store = match db.lock() {
+                Ok(store) => store,
+                Err(_) => return,
+            };
+            let profiles = match store.list_profiles() {
+                Ok(profiles) => profiles,
+                Err(_) => continue,
+            };
+            let selected = store.plugin_setting("memory", "profile").ok().flatten();
+            selected
+                .as_deref()
+                .and_then(|id| profiles.iter().find(|p| p.id == id))
+                .or_else(|| profiles.iter().find(|p| p.is_default))
+                .cloned()
+        };
+        let Some(profile) = profile else { continue };
+        let Ok(api_profile) = api_profile(&profile) else { continue };
+        let provider = if let Some(provider) = provider_override {
+            provider
+        } else {
+            let Ok(provider) = crate::adapter::provider_for(&api_profile.format_type) else {
+                continue;
+            };
+            provider
+        };
+        let instruction = {
+            let store = match db.lock() {
+                Ok(store) => store,
+                Err(_) => return,
+            };
+            PromptRegistry::from_store(&store)
+                .ok()
+                .and_then(|registry| registry.get("memory.diary").map(str::to_owned))
+        };
+        let Some(instruction) = instruction else { continue };
+        let content = events
+            .iter()
+            .map(|event| format!("[event seq: {}] {}", event.seq, event.body))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let prompt = crate::models::ai_service::PromptMessage {
+            chat_options: Default::default(),
+            messages: vec![
+                crate::models::ai_service::PromptMessageItem {
+                    role: crate::models::ai_service::PromptRole::System,
+                    content: instruction,
+                    token: 0,
+                    images: vec![],
+                },
+                crate::models::ai_service::PromptMessageItem {
+                    role: crate::models::ai_service::PromptRole::User,
+                    content: format!("Person: {person}\nStory day: {day}\n\n{content}"),
+                    token: 0,
+                    images: vec![],
+                },
+            ],
+        };
+        let request_id = format!("diary:{story_id}:{person}:{day}:{}", source_key.chars().take(16).collect::<String>());
+        let http = reqwest::Client::new();
+        let credential = SecretStore::get(&api_key_name(&profile.id)).unwrap_or_default();
+        let call = crate::adapter::ProviderCall {
+            http: &http,
+            profile: &api_profile,
+            credential: &credential,
+        };
+        let handle = match tasks.start(
+            crate::task::Request {
+                id: &request_id,
+                story: &story_id,
+                kind: "memory.diary",
+            },
+            provider,
+            &call,
+            &prompt,
+            |_| {},
+        ) {
+            Ok(handle) => handle,
+            Err(_) => continue,
+        };
+        if let Ok(task) = handle.wait().await {
+            if task.state == TaskState::Completed {
+                if let Ok(mut store) = db.lock() {
+                    let _ = store.save_diary(&story_id, &person, &day, &source_key, &task.draft);
+                }
+            }
+        }
+    }
+}
+
+async fn auto_summarize_chapter(db: Arc<Mutex<Store>>, tasks: TaskManager, story_id: String, start: i64, end: i64) {
+    auto_summarize_chapter_with_provider(db, tasks, story_id, start, end, None).await;
+}
+
+async fn auto_summarize_chapter_with_provider(
+    db: Arc<Mutex<Store>>,
+    tasks: TaskManager,
+    story_id: String,
+    start: i64,
+    end: i64,
+    provider_override: Option<&'static dyn crate::adapter::AiProvider>,
+) {
+    let day_and_people = {
+        let store = match db.lock() {
+            Ok(store) => store,
+            Err(_) => return,
+        };
+        if !store.plugin_enabled("memory").unwrap_or(false) {
+            return;
+        }
+        let day = match store.story_clock(&story_id).ok().flatten() {
+            Some(at) => at.get(..10).unwrap_or_default().to_owned(),
+            None => return,
+        };
+        let people = match store.list_people() {
+            Ok(people) => people,
+            Err(_) => return,
+        };
+        (day, people)
+    };
+    for person in day_and_people.1 {
+        let (day, source_key, events, profile, instruction) = {
+            let store = match db.lock() {
+                Ok(store) => store,
+                Err(_) => return,
+            };
+            let view = match store.view(&story_id, &[&person.id]) {
+                Ok(view) => view,
+                Err(_) => continue,
+            };
+            let events = view
+                .into_iter()
+                .filter(|event| event.kind == "message" && event.seq >= start && event.seq < end && event.at.get(..10) == Some(day_and_people.0.as_str()))
+                .collect::<Vec<_>>();
+            if events.is_empty() {
+                continue;
+            }
+            let source_key =
+                serde_json::to_string(&events.iter().map(|event| (event.story.as_str(), event.seq, &event.body)).collect::<Vec<_>>()).unwrap_or_default();
+            if store.chapter_summary(&story_id, &person.id, start, &source_key).ok().flatten().is_some() {
+                continue;
+            }
+            let profiles = match store.list_profiles() {
+                Ok(profiles) => profiles,
+                Err(_) => continue,
+            };
+            let selected = store.plugin_setting("memory", "profile").ok().flatten();
+            let profile = selected
+                .as_deref()
+                .and_then(|id| profiles.iter().find(|p| p.id == id))
+                .or_else(|| profiles.iter().find(|p| p.is_default))
+                .cloned();
+            let instruction = PromptRegistry::from_store(&store)
+                .ok()
+                .and_then(|registry| registry.get("memory.chapter").map(str::to_owned));
+            (day_and_people.0.clone(), source_key, events, profile, instruction)
+        };
+        let (Some(profile), Some(instruction)) = (profile, instruction) else {
+            continue;
+        };
+        let Ok(api_profile) = api_profile(&profile) else { continue };
+        let provider = if let Some(provider) = provider_override {
+            provider
+        } else {
+            let Ok(provider) = crate::adapter::provider_for(&api_profile.format_type) else {
+                continue;
+            };
+            provider
+        };
+        let content = events
+            .iter()
+            .map(|event| format!("[event seq: {}] {}", event.seq, event.body))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let prompt = crate::models::ai_service::PromptMessage {
+            chat_options: Default::default(),
+            messages: vec![
+                crate::models::ai_service::PromptMessageItem {
+                    role: crate::models::ai_service::PromptRole::System,
+                    content: instruction,
+                    token: 0,
+                    images: vec![],
+                },
+                crate::models::ai_service::PromptMessageItem {
+                    role: crate::models::ai_service::PromptRole::User,
+                    content: format!("Person: {}\nStory day: {day}\n\n{content}", person.id),
+                    token: 0,
+                    images: vec![],
+                },
+            ],
+        };
+        let request_id = format!("chapter:{story_id}:{}:{start}:{}", person.id, source_key.chars().take(16).collect::<String>());
+        let http = reqwest::Client::new();
+        let credential = SecretStore::get(&api_key_name(&profile.id)).unwrap_or_default();
+        let call = crate::adapter::ProviderCall {
+            http: &http,
+            profile: &api_profile,
+            credential: &credential,
+        };
+        let Ok(handle) = tasks.start(
+            crate::task::Request {
+                id: &request_id,
+                story: &story_id,
+                kind: "memory.chapter",
+            },
+            provider,
+            &call,
+            &prompt,
+            |_| {},
+        ) else {
+            continue;
+        };
+        if let Ok(task) = handle.wait().await {
+            if task.state == TaskState::Completed {
+                if let Ok(mut store) = db.lock() {
+                    let _ = store.save_chapter_summary(&story_id, &person.id, start, &source_key, &task.draft);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod memory_trigger_tests {
+    use super::*;
+    use crate::{
+        adapter::{
+            testutil::{ScriptedProvider, ScriptedReply},
+            ProviderCall,
+        },
+        error::ErrorCode,
+        models::ai_service::{ChatOptions, PromptMessage},
+        task::{Request, TaskManager},
+    };
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+    use story::{BudgetLimits, ClockMode, NewEvent, ProviderProfile, TaskState, Usage};
+
+    fn setup() -> Arc<Mutex<Store>> {
+        let mut db = Store::in_memory().unwrap();
+        db.add_person("me", "persona", "Me").unwrap();
+        db.add_person("minji", "character", "Minji").unwrap();
+        db.add_person("yuna", "character", "Yuna").unwrap();
+        db.create_story("s", "Story", ClockMode::Manual, "2026-12-01T12:00:00Z").unwrap();
+        db.set_plugin_enabled("memory", true).unwrap();
+        db.save_profile(&ProviderProfile {
+            id: "p".into(),
+            name: "Test".into(),
+            provider: "openai".into(),
+            base_url: Some("http://scripted.invalid".into()),
+            model: "fake-model".into(),
+            is_default: true,
+            meta: json!({}),
+        })
+        .unwrap();
+        Arc::new(Mutex::new(db))
+    }
+
+    fn scripted(replies: impl IntoIterator<Item = ScriptedReply>) -> &'static ScriptedProvider {
+        Box::leak(Box::new(ScriptedProvider::new(replies)))
+    }
+
+    fn manager(db: &Arc<Mutex<Store>>) -> TaskManager {
+        TaskManager::new(db.clone()).unwrap()
+    }
+
+    fn person_events(db: &Arc<Mutex<Store>>) -> (i64, i64) {
+        let mut store = db.lock().unwrap();
+        let yuna = store
+            .append("s", NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "Yuna's day", &["yuna"]))
+            .unwrap();
+        let minji = store
+            .append("s", NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "Minji's day", &["minji"]))
+            .unwrap();
+        store.next_day("s", "2026-12-02T12:00:00Z", &["me", "yuna", "minji"]).unwrap();
+        (yuna, minji)
+    }
+
+    #[tokio::test]
+    async fn day_change_writes_two_diaries_once_and_second_trigger_is_cached() {
+        let db = setup();
+        person_events(&db);
+        let tasks = manager(&db);
+        let provider = scripted([ScriptedReply::text("Yuna diary"), ScriptedReply::text("Minji diary")]);
+
+        auto_write_diaries_after_day_change(
+            db.clone(),
+            tasks.clone(),
+            "s".into(),
+            "2026-12-01T12:00:00Z".into(),
+            "2026-12-02T12:00:00Z".into(),
+            Some(provider),
+        )
+        .await;
+        assert_eq!(provider.call_count(), 2);
+        assert_eq!(db.lock().unwrap().list_diaries("s", "yuna").unwrap().len(), 1);
+        assert_eq!(db.lock().unwrap().list_diaries("s", "minji").unwrap().len(), 1);
+
+        auto_write_diaries_after_day_change(
+            db.clone(),
+            tasks,
+            "s".into(),
+            "2026-12-01T12:00:00Z".into(),
+            "2026-12-02T12:00:00Z".into(),
+            Some(provider),
+        )
+        .await;
+        assert_eq!(provider.call_count(), 2);
+    }
+
+    #[tokio::test]
+    async fn memory_plugin_off_makes_no_calls_rows_or_tasks() {
+        let db = setup();
+        person_events(&db);
+        db.lock().unwrap().set_plugin_enabled("memory", false).unwrap();
+        let provider = scripted([ScriptedReply::text("unused")]);
+        auto_write_diaries_after_day_change(
+            db.clone(),
+            manager(&db),
+            "s".into(),
+            "2026-12-01T12:00:00Z".into(),
+            "2026-12-02T12:00:00Z".into(),
+            Some(provider),
+        )
+        .await;
+
+        assert_eq!(provider.call_count(), 0);
+        let store = db.lock().unwrap();
+        assert!(store.list_diaries("s", "yuna").unwrap().is_empty());
+        assert!(store.list_diaries("s", "minji").unwrap().is_empty());
+        for person in ["yuna", "minji"] {
+            let (key, _) = store.diary_source("s", person, "2026-12-01").unwrap();
+            let id = format!("diary:s:{person}:2026-12-01:{}", key.chars().take(16).collect::<String>());
+            assert!(store.task(&id).unwrap().is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn exhausted_budget_denies_each_diary_without_provider_calls_or_rows() {
+        let db = setup();
+        person_events(&db);
+        db.lock()
+            .unwrap()
+            .set_budget_limits(BudgetLimits {
+                daily_usd: Some(0.0),
+                monthly_usd: None,
+            })
+            .unwrap();
+        let provider = scripted([ScriptedReply::text("unused")]);
+        auto_write_diaries_after_day_change(
+            db.clone(),
+            manager(&db),
+            "s".into(),
+            "2026-12-01T12:00:00Z".into(),
+            "2026-12-02T12:00:00Z".into(),
+            Some(provider),
+        )
+        .await;
+
+        assert_eq!(provider.call_count(), 0);
+        let store = db.lock().unwrap();
+        for person in ["yuna", "minji"] {
+            assert!(store.list_diaries("s", person).unwrap().is_empty());
+            let (key, _) = store.diary_source("s", person, "2026-12-01").unwrap();
+            let id = format!("diary:s:{person}:2026-12-01:{}", key.chars().take(16).collect::<String>());
+            assert_eq!(store.task(&id).unwrap().unwrap().state, TaskState::Denied);
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_diary_is_not_retried_while_successful_peer_is_cached() {
+        let db = setup();
+        person_events(&db);
+        let tasks = manager(&db);
+        let provider = scripted([
+            ScriptedReply::error(ErrorCode::AiProviderError, "scripted failure", false),
+            ScriptedReply::text("peer diary"),
+        ]);
+
+        auto_write_diaries_after_day_change(
+            db.clone(),
+            tasks.clone(),
+            "s".into(),
+            "2026-12-01T12:00:00Z".into(),
+            "2026-12-02T12:00:00Z".into(),
+            Some(provider),
+        )
+        .await;
+        assert_eq!(provider.call_count(), 2);
+        let counts = {
+            let store = db.lock().unwrap();
+            [store.list_diaries("s", "yuna").unwrap().len(), store.list_diaries("s", "minji").unwrap().len()]
+        };
+        assert_eq!(counts.iter().sum::<usize>(), 1);
+        auto_write_diaries_after_day_change(
+            db.clone(),
+            tasks,
+            "s".into(),
+            "2026-12-01T12:00:00Z".into(),
+            "2026-12-02T12:00:00Z".into(),
+            Some(provider),
+        )
+        .await;
+        assert_eq!(provider.call_count(), 2);
+    }
+
+    #[tokio::test]
+    async fn edited_diary_source_gets_a_new_cache_key_and_one_call() {
+        let db = setup();
+        let (yuna_seq, _) = person_events(&db);
+        let tasks = manager(&db);
+        let provider = scripted([
+            ScriptedReply::text("Yuna diary"),
+            ScriptedReply::text("Minji diary"),
+            ScriptedReply::text("Updated Yuna diary"),
+        ]);
+
+        auto_write_diaries_after_day_change(
+            db.clone(),
+            tasks.clone(),
+            "s".into(),
+            "2026-12-01T12:00:00Z".into(),
+            "2026-12-02T12:00:00Z".into(),
+            Some(provider),
+        )
+        .await;
+        db.lock().unwrap().edit("s", yuna_seq, "Yuna's edited day").unwrap();
+        auto_write_diaries_after_day_change(
+            db.clone(),
+            tasks,
+            "s".into(),
+            "2026-12-01T12:00:00Z".into(),
+            "2026-12-02T12:00:00Z".into(),
+            Some(provider),
+        )
+        .await;
+
+        assert_eq!(provider.call_count(), 3);
+        assert_eq!(db.lock().unwrap().list_diaries("s", "yuna").unwrap()[0].text, "Updated Yuna diary");
+        assert_eq!(db.lock().unwrap().list_diaries("s", "minji").unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn closing_chapter_summarizes_each_attending_person_once() {
+        let db = setup();
+        person_events(&db);
+        let (yuna_seq, minji_seq) = {
+            let mut store = db.lock().unwrap();
+            let yuna_seq = store
+                .append("s", NewEvent::new("2026-12-02T12:00:00Z", "scene", "message", "Yuna chapter event", &["yuna"]))
+                .unwrap();
+            let minji_seq = store
+                .append(
+                    "s",
+                    NewEvent::new("2026-12-02T12:00:00Z", "scene", "message", "Minji chapter event", &["minji"]),
+                )
+                .unwrap();
+            (yuna_seq, minji_seq)
+        };
+        let boundary = {
+            let mut store = db.lock().unwrap();
+            store
+                .split_chapter("s", yuna_seq, "Closed", &["yuna", "minji"], "2026-12-02T12:00:00Z")
+                .unwrap();
+            store.line("s").unwrap().last().unwrap().seq
+        };
+        let tasks = manager(&db);
+        let provider = scripted([ScriptedReply::text("Yuna chapter"), ScriptedReply::text("Minji chapter")]);
+
+        auto_summarize_chapter_with_provider(db.clone(), tasks.clone(), "s".into(), yuna_seq, boundary, Some(provider)).await;
+        assert_eq!(provider.call_count(), 2);
+        {
+            let store = db.lock().unwrap();
+            for (person, seq) in [("yuna", yuna_seq), ("minji", minji_seq)] {
+                let events = store.view("s", &[person]).unwrap();
+                let source_key = serde_json::to_string(
+                    &events
+                        .iter()
+                        .filter(|e| e.kind == "message" && e.seq >= yuna_seq && e.seq < boundary)
+                        .map(|e| (e.story.as_str(), e.seq, &e.body))
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap();
+                assert!(
+                    store.chapter_summary("s", person, yuna_seq, &source_key).unwrap().is_some(),
+                    "summary should exist for {person}, source seq {seq}"
+                );
+            }
+        }
+        auto_summarize_chapter_with_provider(db, tasks, "s".into(), yuna_seq, boundary, Some(provider)).await;
+        assert_eq!(provider.call_count(), 2);
+    }
+
+    #[tokio::test]
+    async fn send_scene_reply_completes_even_when_automatic_diaries_fail() {
+        let db = setup();
+        person_events(&db);
+        let tasks = manager(&db);
+        let scene_provider = Arc::new(ScriptedProvider::new([ScriptedReply::text("scene reply")]));
+        let (http, profile) = crate::adapter::testutil::profile("http://scripted.invalid", "openai", "fake-model");
+        let call = ProviderCall {
+            http: &http,
+            profile: &profile,
+            credential: "",
+        };
+        let prompt = PromptMessage {
+            chat_options: ChatOptions::default(),
+            messages: vec![],
+        };
+        let scene = tasks
+            .start(
+                Request {
+                    id: "scene-once",
+                    story: "s",
+                    kind: "scene",
+                },
+                scene_provider.clone(),
+                &call,
+                &prompt,
+                |_| {},
+            )
+            .unwrap();
+        let diary_provider = scripted([
+            ScriptedReply::error(ErrorCode::AiProviderError, "diary down", false),
+            ScriptedReply::error(ErrorCode::AiProviderError, "diary down", false),
+        ]);
+        let diaries = auto_write_diaries_after_day_change(
+            db,
+            tasks,
+            "s".into(),
+            "2026-12-01T12:00:00Z".into(),
+            "2026-12-02T12:00:00Z".into(),
+            Some(diary_provider),
+        );
+        let (scene_task, ()) = tokio::join!(scene.wait(), diaries);
+
+        let scene_task = scene_task.unwrap();
+        assert_eq!(scene_task.state, TaskState::Completed);
+        assert_eq!(scene_task.draft, "scene reply");
+        assert_eq!(scene_provider.call_count(), 1);
+        assert_eq!(diary_provider.call_count(), 2);
+    }
+
+    #[tokio::test]
+    async fn task_recovery_does_not_trigger_memory_calls() {
+        let db = setup();
+        person_events(&db);
+        db.lock()
+            .unwrap()
+            .begin_task("s", &Usage::new("interrupted", "openai", "fake-model", "scene"))
+            .unwrap();
+        let provider = scripted([ScriptedReply::text("unused")]);
+        let _tasks = TaskManager::new(db.clone()).unwrap();
+        assert_eq!(provider.call_count(), 0);
+        let store = db.lock().unwrap();
+        assert_eq!(store.task("interrupted").unwrap().unwrap().state, TaskState::Unknown);
+        assert!(store.list_diaries("s", "yuna").unwrap().is_empty());
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn preview_prompt(state: State<'_, AppState>, story: String) -> Result<String> {
@@ -368,7 +1067,7 @@ pub fn send(state: State<'_, AppState>, story: String, text: String, request_id:
     if state.tasks.get(&request_id).map_err(internal)?.is_some() {
         return Ok(TaskStarted { request_id });
     }
-    let (request, profile) = {
+    let (request, profile, clocks) = {
         let mut db = state.db.lock().map_err(internal)?;
         let info = db
             .story_info(&story)
@@ -378,8 +1077,10 @@ pub fn send(state: State<'_, AppState>, story: String, text: String, request_id:
             .persona
             .clone()
             .ok_or_else(|| AppError::validation("Story has no persona", None).to_response())?;
+        let old_clock = db.story_clock(&story).map_err(internal)?.unwrap_or_default();
         db.append_user_message(&story, &persona, &info.people, &text, &chrono::Utc::now().to_rfc3339())
             .map_err(internal)?;
+        let new_clock = db.story_clock(&story).map_err(internal)?.unwrap_or_default();
         let profiles = db.list_profiles().map_err(internal)?;
         let profile = info
             .profile
@@ -399,8 +1100,17 @@ pub fn send(state: State<'_, AppState>, story: String, text: String, request_id:
                 continue_last: false,
             },
             profile,
+            (old_clock, new_clock),
         )
     };
+    tauri::async_runtime::spawn(auto_write_diaries_after_day_change(
+        state.db.clone(),
+        state.tasks.clone(),
+        story.clone(),
+        clocks.0,
+        clocks.1,
+        None,
+    ));
     start_generation(state.inner(), request, profile)
 }
 
@@ -460,9 +1170,12 @@ fn start_generation(state: &AppState, request: GenerateRequest, profile: Provide
     let app = state.app.clone();
     let completion_request = request.clone();
     let req_id = request_id.clone();
+    let summary_tasks = state.tasks.clone();
     tauri::async_runtime::spawn(async move {
         let mut seq = None;
         let mut state_name = "unknown".to_owned();
+        let mut closed_chapter = None;
+        let mut closed_day = None;
         if let Ok(task) = handle.wait().await {
             state_name = match task.state {
                 TaskState::Completed => "completed",
@@ -474,10 +1187,54 @@ fn start_generation(state: &AppState, request: GenerateRequest, profile: Provide
             }
             .to_owned();
             if let Ok(mut store) = db.lock() {
+                let clock_before = store.story_clock(&completion_request.story).ok().flatten().unwrap_or_default();
+                let before = store
+                    .line(&completion_request.story)
+                    .ok()
+                    .and_then(|line| line.last().map(|event| event.seq))
+                    .unwrap_or_default();
                 if let Ok(s) = generate::save_completion(&mut store, &completion_request, &task, &chrono::Utc::now().to_rfc3339()) {
                     seq = s.map(|value| value.to_string());
+                    let clock_after = store.story_clock(&completion_request.story).ok().flatten().unwrap_or_default();
+                    if story::clock::day_changed(&clock_before, &clock_after).unwrap_or(false) {
+                        closed_day = Some((clock_before, clock_after));
+                    }
+                    if task.state == TaskState::Completed {
+                        if let Ok(line) = store.line(&completion_request.story) {
+                            if let Some(boundary) = line.iter().rfind(|event| event.seq > before && event.kind == "chapter") {
+                                let end = boundary.meta["boundarySeq"].as_i64().unwrap_or(boundary.seq);
+                                let prior = line
+                                    .iter()
+                                    .filter(|event| event.kind == "chapter" && event.seq < boundary.seq)
+                                    .map(|event| event.meta["boundarySeq"].as_i64().unwrap_or(event.seq))
+                                    .max();
+                                if let Some(start) = prior {
+                                    closed_chapter = Some((start, end));
+                                }
+                            }
+                        }
+                    }
                 }
             }
+        }
+        if let Some((start, end)) = closed_chapter {
+            tauri::async_runtime::spawn(auto_summarize_chapter(
+                db.clone(),
+                summary_tasks.clone(),
+                completion_request.story.clone(),
+                start,
+                end,
+            ));
+        }
+        if let Some((before, after)) = closed_day {
+            tauri::async_runtime::spawn(auto_write_diaries_after_day_change(
+                db.clone(),
+                summary_tasks,
+                completion_request.story.clone(),
+                before,
+                after,
+                None,
+            ));
         }
         let _ = GenerateDone {
             request_id: req_id,
@@ -677,7 +1434,13 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             list_bookmarks,
             list_diaries,
             list_open_items,
+            chapters,
+            split_chapter,
+            rename_chapter,
             set_memory_profile,
+            list_prompts,
+            set_prompt_override,
+            reset_prompt_override,
             write_diary_now,
             send,
             preview_prompt,
