@@ -17,13 +17,7 @@ pub struct NewEvent<'a> {
 }
 
 impl<'a> NewEvent<'a> {
-    pub fn new(
-        real_at: &'a str,
-        channel: &'a str,
-        kind: &'a str,
-        body: &'a str,
-        audience: &'a [&'a str],
-    ) -> Self {
+    pub fn new(real_at: &'a str, channel: &'a str, kind: &'a str, body: &'a str, audience: &'a [&'a str]) -> Self {
         Self {
             real_at,
             at: None,
@@ -44,18 +38,12 @@ impl Store {
     }
 
     pub fn next_day(&mut self, story: &str, real_at: &str, audience: &[&str]) -> Result<i64> {
-        self.write(
-            story,
-            NewEvent::new(real_at, "scene", "clock", "", audience),
-            true,
-        )
+        self.write(story, NewEvent::new(real_at, "scene", "clock", "", audience), true)
     }
 
     fn write(&mut self, story: &str, event: NewEvent<'_>, advance: bool) -> Result<i64> {
         clock::parse(event.real_at)?;
-        let tx = self
-            .0
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (seq, mode, current): (i64, String, String) = tx.query_row(
             "SELECT 1 + coalesce((SELECT max(seq) FROM event WHERE story = s.id), fork_seq, 0),
                     clock_mode, clock_at FROM story s WHERE id = ?",
@@ -94,8 +82,7 @@ impl Store {
             ],
         )?;
         {
-            let mut insert =
-                tx.prepare("INSERT INTO event_audience(story, seq, person) VALUES (?, ?, ?)")?;
+            let mut insert = tx.prepare("INSERT INTO event_audience(story, seq, person) VALUES (?, ?, ?)")?;
             for person in event.audience {
                 insert.execute(params![story, seq, person])?;
             }
@@ -123,10 +110,9 @@ impl Store {
     }
 
     pub fn delete(&mut self, story: &str, seq: i64) -> Result<()> {
-        let changed = self.0.execute(
-            "UPDATE event SET deleted = 1 WHERE story = ? AND seq = ?",
-            params![story, seq],
-        )?;
+        let changed = self
+            .0
+            .execute("UPDATE event SET deleted = 1 WHERE story = ? AND seq = ?", params![story, seq])?;
         if changed == 0 {
             return Err(Error::MissingEvent);
         }
@@ -142,9 +128,7 @@ mod tests {
     #[test]
     fn bad_audience_rolls_back_event_and_sequence() -> Result<()> {
         let mut db = store()?;
-        assert!(db
-            .append("root", message("bad", &["a", "missing"]))
-            .is_err());
+        assert!(db.append("root", message("bad", &["a", "missing"])).is_err());
         assert!(db.line("root")?.is_empty());
         assert_eq!(db.append("root", message("good", &["b"]))?, 1);
         assert!(db.view("root", &["a"])?.is_empty());

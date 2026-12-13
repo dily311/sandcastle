@@ -23,16 +23,10 @@ fn perf_single_viewer() -> Result<()> {
     let start = Instant::now();
     let events = db.view("root", &["b"])?;
     let elapsed = start.elapsed();
-    eprintln!(
-        "view: {} visible / 100000 events in {elapsed:?}",
-        events.len()
-    );
+    eprintln!("view: {} visible / 100000 events in {elapsed:?}", events.len());
     assert_eq!(events.len(), 25_000);
     assert_eq!(events[0].seq, 4);
     assert_eq!(events.last().unwrap().seq, 100_000);
-    assert!(
-        elapsed < Duration::from_millis(100),
-        "view took {elapsed:?}"
-    );
+    assert!(elapsed < Duration::from_millis(100), "view took {elapsed:?}");
     Ok(())
 }

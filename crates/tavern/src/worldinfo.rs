@@ -32,10 +32,7 @@ pub(crate) fn map_book(raw: Value, fallback_name: &str) -> Lorebook {
     let mut warnings = vec![];
     let entries = map_entries(&raw, &mut warnings);
     Lorebook {
-        name: as_str(&raw, "name")
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(fallback_name)
-            .into(),
+        name: as_str(&raw, "name").filter(|s| !s.trim().is_empty()).unwrap_or(fallback_name).into(),
         description: as_str(&raw, "description").map(str::to_owned),
         entries,
         warnings,
@@ -66,9 +63,7 @@ fn map_entries(book: &Value, warnings: &mut Vec<String>) -> Vec<LoreEntry> {
         if keys.is_empty() && !constant {
             warnings.push(format!(
                 "월드인포 '{}': 키워드가 없고 상시 항목도 아니라서 끈 상태로 가져옴",
-                as_str(e, "comment")
-                    .or(as_str(e, "name"))
-                    .unwrap_or("이름 없음")
+                as_str(e, "comment").or(as_str(e, "name")).unwrap_or("이름 없음")
             ));
         }
 
@@ -83,23 +78,12 @@ fn map_entries(book: &Value, warnings: &mut Vec<String>) -> Vec<LoreEntry> {
             (None, Some(dis)) => !dis,
             _ => true,
         } && (constant || !keys.is_empty());
-        let priority = ["insertion_order", "order", "priority"]
-            .iter()
-            .find_map(|k| e[*k].as_i64())
-            .unwrap_or(100);
+        let priority = ["insertion_order", "order", "priority"].iter().find_map(|k| e[*k].as_i64()).unwrap_or(100);
 
         out.push(LoreEntry {
-            comment: as_str(e, "comment")
-                .or(as_str(e, "name"))
-                .unwrap_or_default()
-                .trim()
-                .to_string(),
+            comment: as_str(e, "comment").or(as_str(e, "name")).unwrap_or_default().trim().to_string(),
 
-            category: e["extensions"]["sandcastle_category"]
-                .as_str()
-                .unwrap_or_default()
-                .trim()
-                .to_string(),
+            category: e["extensions"]["sandcastle_category"].as_str().unwrap_or_default().trim().to_string(),
             raw: e.clone(),
             keys,
             secondary_keys: secondary,
@@ -144,10 +128,7 @@ mod tests {
         let contents: Vec<_> = entries.iter().map(|e| e.content.as_str()).collect();
         assert_eq!(contents, vec!["A", "C", "D", "B"]);
         assert!(!entries[0].enabled);
-        assert!(
-            entries[0].secondary_keys.is_empty(),
-            "selective=false면 보조 키 무시"
-        );
+        assert!(entries[0].secondary_keys.is_empty(), "selective=false면 보조 키 무시");
         assert!(entries[1].constant && entries[1].enabled);
         assert!(!entries[2].enabled);
         assert_eq!(entries[3].secondary_keys, vec!["gate"]);

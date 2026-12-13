@@ -1,8 +1,7 @@
 use base64::{prelude::BASE64_STANDARD, Engine};
 use serde_json::{json, Value};
 pub fn card_json() -> Value {
-    let entry =
-        |keys: &[&str], content: &str| json!({ "keys": keys, "content": content, "enabled": true });
+    let entry = |keys: &[&str], content: &str| json!({ "keys": keys, "content": content, "enabled": true });
     json!({
         "spec": "chara_card_v2", "spec_version": "2.0",
         "data": {
@@ -56,7 +55,9 @@ pub fn preset_json() -> Value {
 }
 
 pub fn plain_png() -> Vec<u8> {
-    BASE64_STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap()
+    BASE64_STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        .unwrap()
 }
 
 pub fn insert_chunk(img: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {

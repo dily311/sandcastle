@@ -40,10 +40,7 @@ fn v3_text_and_json_round_trip() {
     assert_eq!(c, parse_card(&bytes(&raw)).unwrap());
     let restored: Card = serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
     assert_eq!(restored.raw, raw);
-    assert!(matches!(
-        parse_card(&png_with_text("chara", "!")),
-        Err(Error::Base64(_))
-    ));
+    assert!(matches!(parse_card(&png_with_text("chara", "!")), Err(Error::Base64(_))));
 }
 
 fn bytes(v: &Value) -> Vec<u8> {
@@ -56,10 +53,7 @@ fn st_seraphina_card() {
     assert_eq!(c.raw, card_json());
     assert_eq!(c.name, "Seraphina");
     assert!(c.description.starts_with("[Seraphina's Personality="));
-    assert!(c
-        .first_message
-        .unwrap()
-        .starts_with("*You wake with a start"));
+    assert!(c.first_message.unwrap().starts_with("*You wake with a start"));
     assert!(c.regex.is_empty() && c.warnings.is_empty());
     let book = c.book.unwrap();
     assert_eq!(book.name, "Eldoria");
@@ -78,10 +72,7 @@ fn st_default_preset() {
     assert!(p.sanitized_raw().get("proxy_password").is_none());
     assert!(p.raw["prompt_order"].is_array());
     assert_eq!(
-        p.blocks
-            .iter()
-            .map(|b| b.identifier.as_str())
-            .collect::<Vec<_>>(),
+        p.blocks.iter().map(|b| b.identifier.as_str()).collect::<Vec<_>>(),
         [
             "main",
             "worldInfoBefore",
@@ -101,17 +92,10 @@ fn st_persona_avatar_is_not_a_card() {
 
 #[test]
 fn imports_standalone_regex_and_world_info() {
-    let r = parse_regex_scripts(&bytes(
-        &json!([{"scriptName":"Asterisks","findRegex":"/\\*/g","placement":[2]}]),
-    ))
-    .unwrap();
+    let r = parse_regex_scripts(&bytes(&json!([{"scriptName":"Asterisks","findRegex":"/\\*/g","placement":[2]}]))).unwrap();
     assert_eq!(r.scripts[0].name, "Asterisks");
     assert_eq!(r.scripts[0].scope, Scope::Global);
-    let b = parse_lorebook(
-        &bytes(&json!({"entries":{"0":{"key":["moon"],"content":"The moon is red.","order":3}}})),
-        "달",
-    )
-    .unwrap();
+    let b = parse_lorebook(&bytes(&json!({"entries":{"0":{"key":["moon"],"content":"The moon is red.","order":3}}})), "달").unwrap();
     assert_eq!(b.name, "달");
     assert_eq!(b.entries.len(), 1);
 }
@@ -119,14 +103,8 @@ fn imports_standalone_regex_and_world_info() {
 #[test]
 fn detects_kinds() {
     let kind = |v: Value| detect(&bytes(&v));
-    assert_eq!(
-        kind(json!({ "spec": "chara_card_v3", "data": {} })).unwrap(),
-        Kind::Character
-    );
-    assert_eq!(
-        kind(json!({ "name": "a", "first_mes": "b" })).unwrap(),
-        Kind::Character
-    );
+    assert_eq!(kind(json!({ "spec": "chara_card_v3", "data": {} })).unwrap(), Kind::Character);
+    assert_eq!(kind(json!({ "name": "a", "first_mes": "b" })).unwrap(), Kind::Character);
     assert_eq!(kind(json!({ "prompts": [] })).unwrap(), Kind::Preset);
     assert_eq!(kind(json!({ "findRegex": "/a/" })).unwrap(), Kind::Regex);
     assert_eq!(kind(json!({ "entries": {} })).unwrap(), Kind::WorldInfo);
@@ -148,11 +126,7 @@ fn reads_card_from_png_preferring_ccv3() {
     insert_chunk(
         &mut img,
         b"iTXt",
-        format!(
-            "CCV3\0\0\0ko\0name\0 {}\n",
-            BASE64_STANDARD.encode(bytes(&v3))
-        )
-        .as_bytes(),
+        format!("CCV3\0\0\0ko\0name\0 {}\n", BASE64_STANDARD.encode(bytes(&v3))).as_bytes(),
     );
     assert_eq!(parse_card(&img).unwrap().raw, v3);
     assert!(parse_card(&png_with_text("Comment", "hi")).is_err());
@@ -177,10 +151,7 @@ fn maps_v2_card() {
 
 #[test]
 fn maps_v1_card_and_requires_name() {
-    let c = parse_card(&bytes(
-        &json!({ "name": "Old", "description": "d", "first_mes": "" }),
-    ))
-    .unwrap();
+    let c = parse_card(&bytes(&json!({ "name": "Old", "description": "d", "first_mes": "" }))).unwrap();
     assert_eq!(c.name, "Old");
     assert_eq!(c.first_message, None);
     assert!(parse_card(&bytes(&json!({ "description": "no name" }))).is_err());
@@ -197,9 +168,7 @@ fn embedded_replies_and_favorite() {
     assert_eq!(c.quick_replies[0].scope, Scope::Character);
     let set = json!({"name":"go","qrList":[{"message":"go"}]});
     let p = parse_preset(
-        &bytes(
-            &json!({"prompts":[],"extensions":{"quick_replies":[set],"SPreset":{"sets":[set]}}}),
-        ),
+        &bytes(&json!({"prompts":[],"extensions":{"quick_replies":[set],"SPreset":{"sets":[set]}}})),
         "p",
     )
     .unwrap();

@@ -44,8 +44,7 @@ mod tests {
         assert_eq!(db.view(&nested, &["a"])?.len(), 1);
         assert_eq!(db.view(&child, &["b"])?.len(), 1);
         assert_eq!(db.view("root", &["b"])?[1].body, "original");
-        let count: i64 =
-            db.0.query_row("SELECT count(*) FROM event", [], |row| row.get(0))?;
+        let count: i64 = db.0.query_row("SELECT count(*) FROM event", [], |row| row.get(0))?;
         assert_eq!(count, 5);
         Ok(())
     }

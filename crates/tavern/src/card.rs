@@ -69,32 +69,19 @@ pub(crate) fn png_json(bytes: &[u8]) -> Result<Value> {
         }
     }
     let encoded = ccv3.or(chara).ok_or(Error::MissingCard)?;
-    let cleaned: Vec<u8> = encoded
-        .iter()
-        .copied()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let cleaned: Vec<u8> = encoded.iter().copied().filter(|b| !b.is_ascii_whitespace()).collect();
     Ok(serde_json::from_slice(&BASE64_STANDARD.decode(cleaned)?)?)
 }
 
 pub fn parse_card(bytes: &[u8]) -> Result<Card> {
-    let card = if is_png(bytes) {
-        png_json(bytes)?
-    } else {
-        serde_json::from_slice(bytes)?
-    };
+    let card = if is_png(bytes) { png_json(bytes)? } else { serde_json::from_slice(bytes)? };
     let data = if card["data"].is_object() && card["spec"].is_string() {
         &card["data"]
     } else {
         &card
     };
 
-    let text = |k: &str| {
-        as_str(data, k)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-    };
+    let text = |k: &str| as_str(data, k).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     let mut warnings = vec![];
 
     let name = text("name").ok_or(Error::MissingName)?;
@@ -109,8 +96,7 @@ pub fn parse_card(bytes: &[u8]) -> Result<Card> {
         }
     }
     if text("post_history_instructions").is_some() {
-        warnings
-            .push("post_history_instructions(기록 뒤 지시)는 지원하지 않아 가져오지 않음".into());
+        warnings.push("post_history_instructions(기록 뒤 지시)는 지원하지 않아 가져오지 않음".into());
     }
     if as_str(&data["extensions"]["depth_prompt"], "prompt").is_some_and(|s| !s.trim().is_empty()) {
         warnings.push("depth_prompt(캐릭터 노트)는 지원하지 않아 가져오지 않음".into());
@@ -123,33 +109,20 @@ pub fn parse_card(bytes: &[u8]) -> Result<Card> {
     if let Some(book) = &book {
         warnings.extend_from_slice(&book.warnings)
     }
-    let regex = map_regex_scripts(
-        &data["extensions"]["regex_scripts"],
-        Scope::Character,
-        &mut warnings,
-    );
-    let quick_replies = map_qr_sets(
-        &card_quick_replies(data),
-        &format!("{name} QR"),
-        Scope::Character,
-        &mut warnings,
-    );
+    let regex = map_regex_scripts(&data["extensions"]["regex_scripts"], Scope::Character, &mut warnings);
+    let quick_replies = map_qr_sets(&card_quick_replies(data), &format!("{name} QR"), Scope::Character, &mut warnings);
     let fav_val = |v: &Value| match v {
         Value::Bool(b) => *b,
         Value::String(s) => s.eq_ignore_ascii_case("true"),
         _ => false,
     };
-    let favorite =
-        fav_val(&data["fav"]) || fav_val(&card["fav"]) || fav_val(&data["extensions"]["fav"]);
+    let favorite = fav_val(&data["fav"]) || fav_val(&card["fav"]) || fav_val(&data["extensions"]["fav"]);
 
     Ok(Card {
         name,
         description,
         first_message: text("first_mes"),
-        alternate_first_message: str_list(&data["alternate_greetings"])
-            .into_iter()
-            .filter(|s| !s.trim().is_empty())
-            .collect(),
+        alternate_first_message: str_list(&data["alternate_greetings"]).into_iter().filter(|s| !s.trim().is_empty()).collect(),
         example_dialogue: text("mes_example"),
         system_prompt_override: text("system_prompt"),
         creator_notes: text("creator_notes"),

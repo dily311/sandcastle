@@ -51,17 +51,14 @@ pub fn parse_preset(bytes: &[u8], name: &str) -> Result<Preset> {
 
 fn preset_regex(json: &Value) -> Value {
     fn is_regex_list(v: &Value) -> bool {
-        v.as_array()
-            .is_some_and(|a| a.iter().any(|x| x.get("findRegex").is_some()))
+        v.as_array().is_some_and(|a| a.iter().any(|x| x.get("findRegex").is_some()))
     }
     fn walk<'a>(v: &'a Value, depth: usize, out: &mut Vec<&'a Value>) {
         if depth > 4 {
             return;
         }
         match v {
-            Value::Array(a) if is_regex_list(v) => {
-                out.extend(a.iter().filter(|x| x.get("findRegex").is_some()))
-            }
+            Value::Array(a) if is_regex_list(v) => out.extend(a.iter().filter(|x| x.get("findRegex").is_some())),
             Value::Object(o) => o.values().for_each(|c| walk(c, depth + 1, out)),
             _ => {}
         }
@@ -78,14 +75,8 @@ fn preset_regex(json: &Value) -> Value {
         .into_iter()
         .filter(|s| {
             seen.insert((
-                s.get("scriptName")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                s.get("findRegex")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
+                s.get("scriptName").and_then(Value::as_str).unwrap_or("").to_string(),
+                s.get("findRegex").and_then(Value::as_str).unwrap_or("").to_string(),
             ))
         })
         .cloned()
@@ -96,10 +87,7 @@ fn preset_regex(json: &Value) -> Value {
 fn map_preset(raw: Value, name: &str) -> Preset {
     let json = &raw;
     let mut warnings = vec![];
-    let prompts: Vec<&Value> = json["prompts"]
-        .as_array()
-        .map(|a| a.iter().collect())
-        .unwrap_or_default();
+    let prompts: Vec<&Value> = json["prompts"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
     let order = pick_order(json);
 
     let mut placed: Vec<(&Value, bool)> = vec![];
@@ -120,11 +108,7 @@ fn map_preset(raw: Value, name: &str) -> Preset {
                 }
             }
         }
-        None => placed.extend(
-            prompts
-                .iter()
-                .map(|p| (*p, p["enabled"].as_bool().unwrap_or(true))),
-        ),
+        None => placed.extend(prompts.iter().map(|p| (*p, p["enabled"].as_bool().unwrap_or(true)))),
     }
 
     let mut blocks = vec![];
@@ -145,12 +129,7 @@ fn map_preset(raw: Value, name: &str) -> Preset {
         let in_chat = p["injection_position"].as_i64() == Some(1);
 
         let mut extra = Map::new();
-        for k in [
-            "system_prompt",
-            "marker",
-            "injection_order",
-            "forbid_overrides",
-        ] {
+        for k in ["system_prompt", "marker", "injection_order", "forbid_overrides"] {
             if !p[k].is_null() {
                 extra.insert(k.to_string(), p[k].clone());
             }
@@ -158,10 +137,7 @@ fn map_preset(raw: Value, name: &str) -> Preset {
 
         blocks.push(PromptBlock {
             raw: p.clone(),
-            name: as_str(p, "name")
-                .filter(|s| !s.is_empty())
-                .unwrap_or(identifier)
-                .to_string(),
+            name: as_str(p, "name").filter(|s| !s.is_empty()).unwrap_or(identifier).to_string(),
             identifier: identifier.to_string(),
             role: role.into(),
             content: if marker {
@@ -172,10 +148,7 @@ fn map_preset(raw: Value, name: &str) -> Preset {
             enabled,
             position: if in_chat { "in_chat" } else { "relative" }.into(),
             depth: if in_chat {
-                p["injection_depth"]
-                    .as_i64()
-                    .filter(|d| *d >= 0)
-                    .unwrap_or(DEFAULT_IN_CHAT_DEPTH)
+                p["injection_depth"].as_i64().filter(|d| *d >= 0).unwrap_or(DEFAULT_IN_CHAT_DEPTH)
             } else {
                 0
             },
@@ -211,12 +184,7 @@ fn map_preset(raw: Value, name: &str) -> Preset {
     }
 
     let regex = map_regex_scripts(&preset_regex(json), Scope::Preset, &mut warnings);
-    let quick_replies = map_qr_sets(
-        &preset_quick_replies(json),
-        &format!("{name} QR"),
-        Scope::Preset,
-        &mut warnings,
-    );
+    let quick_replies = map_qr_sets(&preset_quick_replies(json), &format!("{name} QR"), Scope::Preset, &mut warnings);
     Preset {
         name: name.into(),
         settings: Value::Object(settings),
@@ -242,14 +210,8 @@ fn strip_secrets(json: &Value) -> Value {
 
 fn pick_order(json: &Value) -> Option<&Vec<Value>> {
     let orders = json["prompt_order"].as_array()?;
-    let by_char = |id: i64| {
-        orders
-            .iter()
-            .find(|o| o["character_id"].as_i64() == Some(id))
-    };
-    let chosen = by_char(100001)
-        .or_else(|| by_char(100000))
-        .or_else(|| orders.first())?;
+    let by_char = |id: i64| orders.iter().find(|o| o["character_id"].as_i64() == Some(id));
+    let chosen = by_char(100001).or_else(|| by_char(100000)).or_else(|| orders.first())?;
     chosen["order"].as_array()
 }
 
@@ -289,11 +251,7 @@ mod tests {
     #[test]
     fn maps_order_markers_and_injection() {
         let p = map_preset(sample(), "My preset");
-        let ids: Vec<_> = p
-            .blocks
-            .iter()
-            .map(|b| (b.identifier.as_str(), b.enabled))
-            .collect();
+        let ids: Vec<_> = p.blocks.iter().map(|b| (b.identifier.as_str(), b.enabled)).collect();
         assert_eq!(
             ids,
             vec![
@@ -306,10 +264,7 @@ mod tests {
             ]
         );
         let note = &p.blocks[4];
-        assert_eq!(
-            (note.position.as_str(), note.depth, note.role.as_str()),
-            ("in_chat", 2, "user")
-        );
+        assert_eq!((note.position.as_str(), note.depth, note.role.as_str()), ("in_chat", 2, "user"));
         assert_eq!(note.triggers, json!(["normal", "swipe"]));
         assert_eq!(p.blocks[1].content, "", "마커는 내용 없음");
         assert_eq!(p.blocks[0].content, "Be {{char}}.");
@@ -321,10 +276,7 @@ mod tests {
         assert_eq!(p.raw, sample());
         let compat = p.sanitized_raw();
         assert!(compat["prompts"].is_array());
-        assert!(
-            compat.get("proxy_password").is_none()
-                && compat.get("custom_include_headers").is_none()
-        );
+        assert!(compat.get("proxy_password").is_none() && compat.get("custom_include_headers").is_none());
 
         assert_eq!(p.regex.len(), 1);
         assert_eq!(p.regex[0].scope, Scope::Preset);
@@ -338,11 +290,7 @@ mod tests {
             json!({ "prompts": [ { "identifier": "a", "content": "A" }, { "identifier": "b", "enabled": false } ] }),
             "n",
         );
-        let ids: Vec<_> = p
-            .blocks
-            .iter()
-            .map(|b| (b.identifier.as_str(), b.enabled))
-            .collect();
+        let ids: Vec<_> = p.blocks.iter().map(|b| (b.identifier.as_str(), b.enabled)).collect();
         assert_eq!(ids, vec![("a", true), ("b", false)]);
     }
 

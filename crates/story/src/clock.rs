@@ -30,9 +30,7 @@ pub fn elapsed(from: &str, to: &str) -> Result<TimeDelta> {
 }
 
 pub fn next_day(at: &str) -> Result<String> {
-    let tomorrow = parse(at)?
-        .checked_add_days(Days::new(1))
-        .ok_or(Error::DateOverflow)?;
+    let tomorrow = parse(at)?.checked_add_days(Days::new(1)).ok_or(Error::DateOverflow)?;
     Ok(tomorrow.to_rfc3339())
 }
 
@@ -59,10 +57,7 @@ mod tests {
         db.create_story("real", "Live", ClockMode::Real, "2025-01-01T00:00:00Z")?;
         db.append("real", message("now", &["a"]))?;
         assert_eq!(db.line("real")?[0].at, NOW);
-        assert!(matches!(
-            db.next_day("real", NOW, &["a"]),
-            Err(Error::RealClock)
-        ));
+        assert!(matches!(db.next_day("real", NOW, &["a"]), Err(Error::RealClock)));
         let later = "2026-12-02T19:00:00Z";
         let mut event = message("still", &["a"]);
         event.real_at = later;

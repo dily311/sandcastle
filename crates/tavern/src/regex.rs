@@ -52,11 +52,7 @@ pub fn parse_regex_scripts(bytes: &[u8]) -> Result<RegexScripts> {
     let raw = read_json(bytes, Kind::Regex)?;
     let mut warnings = vec![];
     let scripts = map_regex_scripts(&raw, Scope::Global, &mut warnings);
-    Ok(RegexScripts {
-        scripts,
-        warnings,
-        raw,
-    })
+    Ok(RegexScripts { scripts, warnings, raw })
 }
 
 fn placement(n: i64) -> Option<RegexPlacement> {
@@ -68,15 +64,8 @@ fn placement(n: i64) -> Option<RegexPlacement> {
     }
 }
 
-fn map_regex_script(
-    v: &Value,
-    scope: Scope,
-    sort_order: i64,
-    warnings: &mut Vec<String>,
-) -> Option<RegexScript> {
-    let name = as_str(v, "scriptName")
-        .unwrap_or("이름 없는 정규식")
-        .to_string();
+fn map_regex_script(v: &Value, scope: Scope, sort_order: i64, warnings: &mut Vec<String>) -> Option<RegexScript> {
+    let name = as_str(v, "scriptName").unwrap_or("이름 없는 정규식").to_string();
     let find = as_str(v, "findRegex").unwrap_or_default().to_string();
     if find.is_empty() {
         warnings.push(format!("정규식 '{name}': 찾을 패턴이 비어 있어 건너뜀"));
@@ -89,9 +78,7 @@ fn map_regex_script(
         .unwrap_or_default();
     let places: Vec<RegexPlacement> = raw_places.iter().filter_map(|n| placement(*n)).collect();
     if places.len() < raw_places.len() {
-        warnings.push(format!(
-            "정규식 '{name}': 슬래시 커맨드/추론 등 지원하지 않는 적용 위치는 제외함"
-        ));
+        warnings.push(format!("정규식 '{name}': 슬래시 커맨드/추론 등 지원하지 않는 적용 위치는 제외함"));
     }
     if places.is_empty() {
         warnings.push(format!("정규식 '{name}': 지원하는 적용 위치가 없어 건너뜀"));
@@ -137,11 +124,7 @@ fn map_regex_script(
 }
 
 /// 배열 또는 단일 객체 모두 받는다
-pub(crate) fn map_regex_scripts(
-    v: &Value,
-    scope: Scope,
-    warnings: &mut Vec<String>,
-) -> Vec<RegexScript> {
+pub(crate) fn map_regex_scripts(v: &Value, scope: Scope, warnings: &mut Vec<String>) -> Vec<RegexScript> {
     let items: Vec<&Value> = match v {
         Value::Array(a) => a.iter().collect(),
         Value::Object(_) => vec![v],

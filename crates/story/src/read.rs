@@ -59,12 +59,7 @@ impl Store {
         self.events(story, Some(viewers), Some(channel))
     }
 
-    fn events(
-        &self,
-        story: &str,
-        viewers: Option<&[&str]>,
-        channel: Option<&str>,
-    ) -> Result<Vec<Event>> {
+    fn events(&self, story: &str, viewers: Option<&[&str]>, channel: Option<&str>) -> Result<Vec<Event>> {
         let mut sql = format!(
             "{LINE}
             SELECT e.story, e.seq, e.at, e.real_at, e.channel, e.kind, e.actor, e.place,

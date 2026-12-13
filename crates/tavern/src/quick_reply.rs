@@ -31,22 +31,14 @@ pub fn parse_quick_replies(bytes: &[u8], fallback_name: &str) -> Result<QuickRep
     let raw = read_json(bytes, Kind::QuickReply)?;
     let mut warnings = vec![];
     let sets = map_qr_sets(&raw, fallback_name, Scope::Global, &mut warnings);
-    Ok(QuickReplies {
-        sets,
-        warnings,
-        raw,
-    })
+    Ok(QuickReplies { sets, warnings, raw })
 }
 pub(crate) fn is_single_qr(json: &Value) -> bool {
     json.get("qrList").is_none() && json.get("message").is_some_and(Value::is_string)
 }
 
 fn item(q: &Value) -> Option<QuickReply> {
-    let message = q
-        .get("message")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
+    let message = q.get("message").and_then(Value::as_str).unwrap_or_default().to_string();
     let label = [q.get("label"), q.get("title")]
         .into_iter()
         .flatten()
@@ -81,25 +73,14 @@ fn has_auto(q: &QuickReply) -> bool {
     AUTO_KEYS.iter().any(|key| q.raw[*key] == true)
 }
 
-fn map_qr_set(
-    json: &Value,
-    fallback_name: &str,
-    warnings: &mut Vec<String>,
-) -> Result<QuickReplySet> {
+fn map_qr_set(json: &Value, fallback_name: &str, warnings: &mut Vec<String>) -> Result<QuickReplySet> {
     let list = json["qrList"].as_array().ok_or(Error::InvalidFormat)?;
     let items: Vec<_> = list.iter().filter_map(item).collect();
     let auto = items.iter().filter(|q| has_auto(q)).count();
     if auto > 0 {
-        warnings.push(format!(
-            "자동 실행 설정 {auto}개는 가져오지 않음 — 누를 때만 실행됨"
-        ))
+        warnings.push(format!("자동 실행 설정 {auto}개는 가져오지 않음 — 누를 때만 실행됨"))
     }
-    let name = json["name"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(fallback_name)
-        .into();
+    let name = json["name"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(fallback_name).into();
     Ok(QuickReplySet {
         raw: json.clone(),
         name,
@@ -110,26 +91,15 @@ fn map_qr_set(
     })
 }
 
-pub(crate) fn map_qr_sets(
-    json: &Value,
-    fallback_name: &str,
-    scope: Scope,
-    warnings: &mut Vec<String>,
-) -> Vec<QuickReplySet> {
-    let list = json
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_else(|| std::slice::from_ref(json));
+pub(crate) fn map_qr_sets(json: &Value, fallback_name: &str, scope: Scope, warnings: &mut Vec<String>) -> Vec<QuickReplySet> {
+    let list = json.as_array().map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(json));
     let mut sets = vec![];
     let mut singles = vec![];
     for (index, entry) in list.iter().enumerate() {
         if is_single_qr(entry) {
             if let Some(q) = item(entry) {
                 if has_auto(&q) {
-                    warnings.push(format!(
-                        "'{}': 자동 실행 설정은 가져오지 않음 — 누를 때만 실행됨",
-                        q.label
-                    ))
+                    warnings.push(format!("'{}': 자동 실행 설정은 가져오지 않음 — 누를 때만 실행됨", q.label))
                 }
                 singles.push(q);
             }
@@ -180,9 +150,7 @@ pub(crate) fn card_quick_replies(data: &Value) -> Value {
                     }
                 }
             }
-            v @ Value::Object(_)
-                if v.get("qrList").is_some_and(Value::is_array) || is_single_qr(v) =>
-            {
+            v @ Value::Object(_) if v.get("qrList").is_some_and(Value::is_array) || is_single_qr(v) => {
                 found.push(v.clone());
             }
             _ => {}
@@ -212,11 +180,7 @@ pub(crate) fn preset_quick_replies(json: &Value) -> Value {
     let unique: Vec<Value> = found
         .into_iter()
         .filter(|s| {
-            let name = s
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
+            let name = s.get("name").and_then(Value::as_str).unwrap_or("").to_string();
             let body = serde_json::to_string(&s["qrList"]).unwrap_or_default();
             seen.insert((name, body))
         })
@@ -248,14 +212,8 @@ mod tests {
         assert_eq!(set.name, "지시");
         assert!(!set.auto_send, "disableSend → 입력칸에 넣기만");
         assert_eq!(
-            set.items
-                .iter()
-                .map(|i| (i.label.as_str(), i.message.as_str()))
-                .collect::<Vec<_>>(),
-            vec![
-                ("빠른 지시", "/input 내용? | /gen {{pipe}}"),
-                ("인사", "안녕!")
-            ]
+            set.items.iter().map(|i| (i.label.as_str(), i.message.as_str())).collect::<Vec<_>>(),
+            vec![("빠른 지시", "/input 내용? | /gen {{pipe}}"), ("인사", "안녕!")]
         );
         assert_eq!(w.len(), 1, "자동 실행은 가져오지 않음");
         assert!(super::map_qr_set(&json!({ "name": "x" }), "f", &mut w).is_err());

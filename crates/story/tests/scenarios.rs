@@ -40,10 +40,7 @@ fn s1_bookstore_promise() -> Result<()> {
     assert_eq!(bodies(&minji), [THREE]);
     assert_eq!(minji[0].meta, serde_json::json!({}));
     assert_eq!(bodies(&db.view("book", ALL)?), [THREE]);
-    assert_eq!(
-        bodies(&db.channel("book", &["me"], "dm:yuna")?),
-        [GIFT, KNOCK]
-    );
+    assert_eq!(bodies(&db.channel("book", &["me"], "dm:yuna")?), [GIFT, KNOCK]);
     assert!(db.channel("book", &["minji"], "dm:yuna")?.is_empty());
 
     let mut call = NewEvent::new(START, "call:minji", "message", CALL, &["me", "minji"]);
@@ -51,19 +48,13 @@ fn s1_bookstore_promise() -> Result<()> {
     db.append("book", call)?;
     assert_eq!(db.view("book", &["yuna"])?, yuna);
     assert_eq!(bodies(&db.view("book", &["minji"])?), [THREE, CALL]);
-    assert_eq!(
-        bodies(&db.view("book", &["me"])?),
-        [THREE, GIFT, KNOCK, CALL]
-    );
+    assert_eq!(bodies(&db.view("book", &["me"])?), [THREE, GIFT, KNOCK, CALL]);
     // Both heard 5시 in separate events. D-6 will share only the value.
     assert_eq!(bodies(&db.view("book", &["yuna", "minji"])?), [THREE]);
     assert_eq!(bodies(&db.view("book", ALL)?), [THREE]);
 
     let branch = db.fork("book", first)?;
-    assert_eq!(
-        db.append(&branch, NewEvent::new(START, "scene", "message", FOUR, ALL))?,
-        2
-    );
+    assert_eq!(db.append(&branch, NewEvent::new(START, "scene", "message", FOUR, ALL))?, 2);
     for person in ALL {
         assert_eq!(bodies(&db.view(&branch, &[person])?), [THREE, FOUR]);
     }
@@ -73,10 +64,7 @@ fn s1_bookstore_promise() -> Result<()> {
 
     for channel in ["dm:yuna", "scene"] {
         for _ in 0..300 {
-            db.append(
-                "book",
-                NewEvent::new(START, channel, "message", "날씨 이야기", PAIR),
-            )?;
+            db.append("book", NewEvent::new(START, channel, "message", "날씨 이야기", PAIR))?;
         }
         let mut meeting = NewEvent::new(START, "scene", "meet", "서점 앞에 섰다.", PAIR);
         meeting.at = Some("2026-12-31T23:30:00+09:00");
@@ -120,26 +108,17 @@ fn s5_two_devices_diverge() {
 #[test]
 fn s6_a_day_passes() -> Result<()> {
     let mut db = setup()?;
-    db.append(
-        "book",
-        NewEvent::new(START, "scene", "message", "잘 자.", ALL),
-    )?;
+    db.append("book", NewEvent::new(START, "scene", "message", "잘 자.", ALL))?;
     let real = "2026-12-01T23:31:00+09:00";
     db.next_day("book", real, ALL)?;
-    db.append(
-        "book",
-        NewEvent::new(real, "scene", "message", "다음 날", ALL),
-    )?;
+    db.append("book", NewEvent::new(real, "scene", "message", "다음 날", ALL))?;
     let events = db.view("book", ALL)?;
     assert_eq!(events.len(), 3);
     assert_eq!(events[1].kind, "clock");
     assert_eq!(events[1].real_at, real);
     assert_eq!(events[1].at, events[2].at);
     assert!(clock::day_changed(&events[0].at, &events[2].at)?);
-    assert_eq!(
-        clock::elapsed(&events[0].at, &events[2].at)?.num_seconds(),
-        86400
-    );
+    assert_eq!(clock::elapsed(&events[0].at, &events[2].at)?.num_seconds(), 86400);
     Ok(())
 }
 

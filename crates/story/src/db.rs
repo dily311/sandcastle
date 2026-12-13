@@ -33,10 +33,7 @@ impl Store {
     }
 
     pub fn add_person(&mut self, id: &str, kind: &str, name: &str) -> Result<()> {
-        self.0.execute(
-            "INSERT INTO person(id, kind, name) VALUES (?, ?, ?)",
-            [id, kind, name],
-        )?;
+        self.0.execute("INSERT INTO person(id, kind, name) VALUES (?, ?, ?)", [id, kind, name])?;
         Ok(())
     }
 
@@ -61,9 +58,7 @@ mod tests {
         assert!(db.add_person("p", "unknown", "P").is_err());
         db.add_person("p", "cast", "P")?;
         assert!(db.add_person("p", "persona", "P").is_err());
-        assert!(db
-            .create_story("s", "Story", ClockMode::Real, "yesterday")
-            .is_err());
+        assert!(db.create_story("s", "Story", ClockMode::Real, "yesterday").is_err());
         Ok(())
     }
 
@@ -80,8 +75,7 @@ mod tests {
         }
         let db = Store::open(&path)?;
         assert_eq!(db.view("s", &["a"])?[0].body, "hello");
-        let version: i64 =
-            db.0.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let version: i64 = db.0.pragma_query_value(None, "user_version", |row| row.get(0))?;
         assert_eq!(version, MIGRATIONS.len() as i64);
         drop(db);
         std::fs::remove_file(path).unwrap();

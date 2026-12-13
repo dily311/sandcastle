@@ -10,9 +10,7 @@ mod worldinfo;
 pub use card::{parse_card, Card};
 pub use preset::{parse_preset, Preset, PromptBlock};
 pub use quick_reply::{parse_quick_replies, QuickReplies, QuickReply, QuickReplySet};
-pub use regex::{
-    parse_regex_scripts, MacroMode, RegexPlacement, RegexScript, RegexScripts, RegexTarget,
-};
+pub use regex::{parse_regex_scripts, MacroMode, RegexPlacement, RegexScript, RegexScripts, RegexTarget};
 pub use worldinfo::{parse_lorebook, LoreEntry, Lorebook};
 
 #[derive(Debug, thiserror::Error)]
@@ -64,20 +62,13 @@ fn kind(json: &Value) -> Result<Kind> {
         Kind::Character
     } else if has("prompts") || has("prompt_order") {
         Kind::Preset
-    } else if has("findRegex")
-        || json
-            .as_array()
-            .is_some_and(|a| !a.is_empty() && a.iter().any(|v| v.get("findRegex").is_some()))
-    {
+    } else if has("findRegex") || json.as_array().is_some_and(|a| !a.is_empty() && a.iter().any(|v| v.get("findRegex").is_some())) {
         Kind::Regex
     } else if json.get("qrList").is_some_and(Value::is_array)
         || quick_reply::is_single_qr(json)
-        || json.as_array().is_some_and(|a| {
-            !a.is_empty()
-                && a.iter().all(|v| {
-                    v.get("qrList").is_some_and(Value::is_array) || quick_reply::is_single_qr(v)
-                })
-        })
+        || json
+            .as_array()
+            .is_some_and(|a| !a.is_empty() && a.iter().all(|v| v.get("qrList").is_some_and(Value::is_array) || quick_reply::is_single_qr(v)))
     {
         Kind::QuickReply
     } else if has("entries") {
@@ -103,11 +94,7 @@ fn as_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 /// 문자열 배열 (문자열 하나면 그 하나, 그 외 무시)
 fn str_list(v: &Value) -> Vec<String> {
     match v {
-        Value::Array(a) => a
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect(),
+        Value::Array(a) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
         Value::String(s) if !s.is_empty() => vec![s.clone()],
         _ => vec![],
     }
