@@ -4,7 +4,7 @@ use thiserror::Error;
 
 pub type Result<T> = std::result::Result<T, AppError>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCategory {
     Validation,
@@ -12,7 +12,7 @@ pub enum ErrorCategory {
     Internal,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {
     InternalError,
@@ -26,7 +26,7 @@ pub enum ErrorCode {
     AiFeatureUnsupported,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AppErrorResponse {
     pub code: ErrorCode,
@@ -34,10 +34,11 @@ pub struct AppErrorResponse {
     pub message: String,
     pub retryable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(type = Option<specta_typescript::Unknown>)]
     pub details: Option<Value>,
 }
 
-#[derive(Error, Debug)]
+#[derive(Error, Debug, specta::Type)]
 pub enum AppError {
     #[error("validation error: {message}")]
     Validation { code: ErrorCode, message: String, details: Option<Value> },

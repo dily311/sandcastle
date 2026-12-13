@@ -2,7 +2,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{Result, Store};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub struct BudgetLimits {
     pub daily_usd: Option<f64>,
     pub monthly_usd: Option<f64>,

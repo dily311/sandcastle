@@ -1,0 +1,198 @@
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use story::{LibraryItem, Store};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Imported {
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ImportError {
+    #[error("unsupported SillyTavern file: {0}")]
+    Tavern(#[from] tavern::Error),
+    #[error("database error: {0}")]
+    Store(#[from] story::Error),
+    #[error("avatar file error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+pub fn import_file(store: &mut Store, avatars_dir: &Path, file_name: &str, bytes: &[u8]) -> Result<Imported, ImportError> {
+    let detected = tavern::detect(bytes)?;
+    let hash = content_hash(bytes);
+    let fallback = Path::new(file_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Imported");
+    match detected {
+        tavern::Kind::Character => {
+            if let Some(person) = store.person_by_hash(&hash)? {
+                return Ok(Imported {
+                    kind: "character".into(),
+                    id: person.id,
+                    name: person.name,
+                });
+            }
+            let card = tavern::parse_card(bytes)?;
+            let name = card.name.clone();
+            let lorebook_id = if let Some(book) = &card.book {
+                let book_data = serde_json::to_value(book).expect("lorebook serializes");
+                Some(save_library(store, "lorebook", book.name.clone(), book_data, book.raw.clone())?.id)
+            } else {
+                None
+            };
+            let id = uuid::Uuid::new_v4().to_string();
+            std::fs::create_dir_all(avatars_dir)?;
+            let avatar_path = avatars_dir.join(format!("{id}.png"));
+            if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                std::fs::write(&avatar_path, bytes)?;
+            }
+            let meta = json!({ "contentHash": hash, "avatar": if avatar_path.exists() { Some(avatar_path.to_string_lossy()) } else { None }, "lorebook": lorebook_id });
+            store.save_person_card(&id, &name, &serde_json::to_value(card).expect("card serializes"), &meta)?;
+            Ok(Imported {
+                kind: "character".into(),
+                id,
+                name,
+            })
+        }
+        tavern::Kind::Preset => {
+            let mut parsed = tavern::parse_preset(bytes, fallback)?;
+            let name = parsed.name.clone();
+            let raw = parsed.sanitized_raw();
+            parsed.raw = raw.clone();
+            let data = serde_json::to_value(&parsed).expect("preset serializes");
+            save_library(store, "preset", name, data, raw)
+        }
+        tavern::Kind::WorldInfo => {
+            let parsed = tavern::parse_lorebook(bytes, fallback)?;
+            let (name, data, raw) = (
+                parsed.name.clone(),
+                serde_json::to_value(&parsed).expect("lorebook serializes"),
+                parsed.raw.clone(),
+            );
+            save_library(store, "lorebook", name, data, raw)
+        }
+        tavern::Kind::Regex => {
+            let parsed = tavern::parse_regex_scripts(bytes)?;
+            let raw = parsed.raw.clone();
+            let name = fallback.to_owned();
+            save_library(store, "regex", name, serde_json::to_value(parsed).expect("regex scripts serialize"), raw)
+        }
+        tavern::Kind::QuickReply => {
+            let parsed = tavern::parse_quick_replies(bytes, fallback)?;
+            let raw = parsed.raw.clone();
+            let name = parsed.sets.first().map(|set| set.name.clone()).unwrap_or_else(|| fallback.to_owned());
+            save_library(store, "quick_reply", name, serde_json::to_value(parsed).expect("quick replies serialize"), raw)
+        }
+    }
+}
+
+fn save_library(store: &mut Store, kind: &str, name: String, data: Value, raw: Value) -> Result<Imported, ImportError> {
+    if let Some(existing) = store.library_item_by_raw(kind, &raw)? {
+        return Ok(Imported {
+            kind: kind.into(),
+            id: existing.id,
+            name: existing.name,
+        });
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    store.save_library_item(&LibraryItem {
+        id: id.clone(),
+        kind: kind.into(),
+        name: name.clone(),
+        data,
+        raw,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    })?;
+    Ok(Imported { kind: kind.into(), id, name })
+}
+
+fn content_hash(bytes: &[u8]) -> String {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    mod fixtures {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../crates/tavern/tests/fixtures/mod.rs"));
+    }
+
+    fn store() -> Store {
+        Store::in_memory().unwrap()
+    }
+
+    #[test]
+    fn imports_png_card_and_links_embedded_lorebook() {
+        let mut db = store();
+        let dir = tempfile::tempdir().unwrap();
+        let card = fixtures::card_png();
+        let imported = import_file(&mut db, dir.path(), "seraphina.png", &card).unwrap();
+        assert_eq!((imported.kind.as_str(), imported.name.as_str()), ("character", "Seraphina"));
+        assert!(dir.path().join(format!("{}.png", imported.id)).exists());
+        let person = db.list_people().unwrap().remove(0);
+        assert_eq!(person.kind, "character");
+        assert_eq!(person.meta["lorebook"].as_str().unwrap(), db.list_library(Some("lorebook")).unwrap()[0].id);
+        assert_eq!(import_file(&mut db, dir.path(), "again.png", &card).unwrap().id, imported.id);
+        let other = serde_json::to_vec(&fixtures::v2_card()).unwrap();
+        let other_import = import_file(&mut db, dir.path(), "aria.json", &other).unwrap();
+        assert_eq!(other_import.name, "Aria");
+        assert_ne!(other_import.id, imported.id);
+    }
+
+    #[test]
+    fn imports_preset_with_credentials_removed() {
+        let mut db = store();
+        let bytes = fixtures::preset_json().to_string().into_bytes();
+        let imported = import_file(&mut db, Path::new("."), "default.json", &bytes).unwrap();
+        assert_eq!(imported.kind, "preset");
+        let item = db.list_library(Some("preset")).unwrap().remove(0);
+        assert!(item.raw.get("proxy_password").is_none());
+        assert_eq!(item.raw["temperature"], 1);
+    }
+
+    #[test]
+    fn imports_lorebook_regex_and_quick_replies() {
+        let mut db = store();
+        let dir = tempfile::tempdir().unwrap();
+        for (name, json, expected) in [
+            ("book.json", json!({"name":"Book", "entries":[{"keys":["key"],"content":"text"}]}), "lorebook"),
+            ("regex.json", json!([{"scriptName":"hide", "findRegex":"/x/", "placement":[2]}]), "regex"),
+            (
+                "replies.json",
+                json!({"name":"Hello", "qrList":[{"label":"Hi", "message":"hello"}]}),
+                "quick_reply",
+            ),
+        ] {
+            let result = import_file(&mut db, dir.path(), name, json.to_string().as_bytes()).unwrap();
+            assert_eq!(result.kind, expected);
+        }
+        assert_eq!(db.list_library(None).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn changed_import_creates_new_row_and_unknown_file_errors() {
+        let mut db = store();
+        let dir = tempfile::tempdir().unwrap();
+        let one = br#"{"name":"Set","qrList":[{"label":"A","message":"a"}]}"#;
+        let two = br#"{"name":"Set","qrList":[{"label":"B","message":"b"}]}"#;
+        let a = import_file(&mut db, dir.path(), "set.json", one).unwrap();
+        let duplicate = import_file(&mut db, dir.path(), "set.json", one).unwrap();
+        let changed = import_file(&mut db, dir.path(), "set.json", two).unwrap();
+        assert_eq!(a.id, duplicate.id);
+        assert_ne!(a.id, changed.id);
+        assert!(import_file(&mut db, dir.path(), "unknown.bin", b"not json").is_err());
+    }
+}

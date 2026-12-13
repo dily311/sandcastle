@@ -40,3 +40,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: 프론트 바인딩이 최신인지 확인
+        shell: bash
+        run: |
+          cargo run --bin export-bindings
+          git diff --exit-code -- src/ipc/bindings.ts

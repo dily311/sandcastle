@@ -1,7 +1,9 @@
 pub mod clock;
 mod db;
 mod fork;
+mod library;
 mod read;
+mod settings;
 mod task;
 mod usage;
 mod write;
@@ -11,7 +13,9 @@ mod perf;
 
 pub use clock::ClockMode;
 pub use db::Store;
+pub use library::{LibraryItem, Person};
 pub use read::Event;
+pub use settings::{PluginSetting, ProviderProfile};
 pub use task::{Task, TaskState};
 pub use usage::{BudgetLimits, ModelPrice, Spent, Tokens, Usage};
 pub use write::NewEvent;
@@ -28,6 +32,10 @@ pub enum Error {
     Version(i64),
     #[error("invalid budget limit")]
     InvalidBudgetLimit,
+    #[error("unknown plugin")]
+    UnknownPlugin,
+    #[error("provider profile metadata cannot contain secrets")]
+    SecretInProfile,
     #[error("no such event on this story")]
     MissingEvent,
     #[error("a real-time clock cannot be advanced manually")]
