@@ -3,6 +3,7 @@ mod db;
 mod fork;
 mod library;
 mod read;
+mod scene;
 mod settings;
 mod task;
 mod usage;
@@ -15,6 +16,7 @@ pub use clock::ClockMode;
 pub use db::Store;
 pub use library::{LibraryItem, Person};
 pub use read::Event;
+pub use scene::StoryInfo;
 pub use settings::{PluginSetting, ProviderProfile};
 pub use task::{Task, TaskState};
 pub use usage::{BudgetLimits, ModelPrice, Spent, Tokens, Usage};
@@ -42,6 +44,8 @@ pub enum Error {
     RealClock,
     #[error("next day is outside the supported date range")]
     DateOverflow,
+    #[error("database lock was poisoned")]
+    LockPoisoned,
 }
 
 #[cfg(test)]

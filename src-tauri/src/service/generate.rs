@@ -1,0 +1,593 @@
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+use story::{Event, LibraryItem, Person, Store};
+use tavern::{LoreEntry, Preset, RegexPlacement, RegexScript};
+
+use crate::models::ai_service::{ChatOptions, PromptMessage, PromptMessageItem, PromptRole};
+
+pub struct GenerateContext<'a> {
+    pub db: std::sync::Arc<std::sync::Mutex<Store>>,
+    pub tasks: &'a crate::task::TaskManager,
+    pub provider: &'static dyn crate::adapter::AiProvider,
+    pub http: &'a reqwest::Client,
+    pub profile: &'a crate::models::ai_service::ApiProfiles,
+    pub credential: &'a str,
+    pub on_delta: Box<dyn FnMut(&str) + Send + 'static>,
+}
+
+pub struct Resources {
+    pub viewers: Vec<String>,
+    pub events: Vec<Event>,
+    pub preset: Option<Preset>,
+    pub lorebooks: Vec<tavern::Lorebook>,
+    pub people: Vec<Person>,
+}
+
+pub fn generate(ctx: GenerateContext<'_>, request: &GenerateRequest) -> story::Result<(crate::task::TaskHandle, PromptMessage)> {
+    let prompt = {
+        let store = ctx.db.lock().map_err(|_| story::Error::LockPoisoned)?;
+        let data = resources(&store, request)?;
+        let memory = memory_slot(&EmptyMemory, &data.viewers, &data.events);
+        assemble(AssemblyInput {
+            preset: data.preset.as_ref(),
+            lorebooks: &data.lorebooks,
+            people: &data.people,
+            events: &data.events,
+            speakers: &request.speakers,
+            persona: &request.viewer_persona,
+            channel: &request.channel,
+            memory: &memory,
+        })
+    };
+    let call = crate::adapter::ProviderCall {
+        http: ctx.http,
+        profile: ctx.profile,
+        credential: ctx.credential,
+    };
+    let handle = ctx.tasks.start(
+        crate::task::Request {
+            id: &request.request_id,
+            story: &request.story,
+            kind: "scene",
+        },
+        ctx.provider,
+        &call,
+        &prompt,
+        ctx.on_delta,
+    )?;
+    Ok((handle, prompt))
+}
+
+pub fn assemble_request(store: &Store, request: &GenerateRequest) -> story::Result<PromptMessage> {
+    let data = resources(store, request)?;
+    let memory = memory_slot(&EmptyMemory, &data.viewers, &data.events);
+    Ok(assemble(AssemblyInput {
+        preset: data.preset.as_ref(),
+        lorebooks: &data.lorebooks,
+        people: &data.people,
+        events: &data.events,
+        speakers: &request.speakers,
+        persona: &request.viewer_persona,
+        channel: &request.channel,
+        memory: &memory,
+    }))
+}
+
+pub fn save_completion(store: &mut Store, request: &GenerateRequest, task: &story::Task, at: &str) -> story::Result<Option<i64>> {
+    if task.state != story::TaskState::Completed || task.draft.trim().is_empty() {
+        return Ok(None);
+    }
+    let data = resources(store, request)?;
+    let scripts = regex_scripts(data.preset.as_ref(), &data.people);
+    let mut body = task.draft.clone();
+    apply_stored_scripts(&mut body, &scripts, RegexPlacement::AiOutput);
+    let actor = request.speakers.first().unwrap_or(&request.viewer_persona);
+    let mut audience = request.speakers.clone();
+    if !audience.contains(&request.viewer_persona) {
+        audience.push(request.viewer_persona.clone());
+    }
+    let refs: Vec<&str> = audience.iter().map(String::as_str).collect();
+    let event = story::NewEvent::new(at, &request.channel, "message", &body, &refs).actor(actor);
+    Ok(Some(store.append(&request.story, event)?))
+}
+
+const RECENT_WINDOW: usize = 30;
+
+#[derive(Debug, Clone)]
+pub struct GenerateRequest {
+    pub request_id: String,
+    pub story: String,
+    pub channel: String,
+    pub speakers: Vec<String>,
+    pub viewer_persona: String,
+}
+
+pub trait MemoryBlock {
+    fn build(&self, _viewers: &[String], _view: &[Event]) -> String {
+        String::new()
+    }
+}
+
+#[derive(Default)]
+pub struct EmptyMemory;
+impl MemoryBlock for EmptyMemory {}
+
+#[derive(Debug, Clone)]
+pub struct AssemblyInput<'a> {
+    pub preset: Option<&'a Preset>,
+    pub lorebooks: &'a [tavern::Lorebook],
+    pub people: &'a [Person],
+    pub events: &'a [Event],
+    pub speakers: &'a [String],
+    pub persona: &'a str,
+    pub channel: &'a str,
+    pub memory: &'a str,
+}
+
+pub fn view(store: &Store, request: &GenerateRequest) -> story::Result<(Vec<String>, Vec<Event>)> {
+    let viewers: Vec<String> = request
+        .speakers
+        .iter()
+        .cloned()
+        .chain(std::iter::once(request.viewer_persona.clone()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let refs: Vec<&str> = viewers.iter().map(String::as_str).collect();
+    let mut events = store.view(&request.story, &refs)?;
+    events.retain(|event| event.channel == request.channel);
+    if events.len() > RECENT_WINDOW {
+        events.drain(..events.len() - RECENT_WINDOW);
+    }
+    Ok((viewers, events))
+}
+
+pub fn memory_slot(memory: &dyn MemoryBlock, viewers: &[String], events: &[Event]) -> String {
+    memory.build(viewers, events)
+}
+
+pub fn assemble(input: AssemblyInput<'_>) -> PromptMessage {
+    assemble_with_registry(input, &crate::service::prompts::PromptRegistry::default())
+}
+
+pub fn assemble_with_registry(input: AssemblyInput<'_>, registry: &crate::service::prompts::PromptRegistry) -> PromptMessage {
+    let persona = input.people.iter().find(|p| p.id == input.persona);
+    let mut parts = Vec::new();
+    let style = match input.channel.split_once(':').map_or(input.channel, |(prefix, _)| prefix) {
+        "dm" => "channel.dm",
+        "group" => "channel.group",
+        "call" => "channel.call",
+        "feed" => "channel.feed",
+        _ => "channel.scene",
+    };
+    if let Some(text) = registry.get(style) {
+        parts.push(text.to_string());
+    }
+    let persona_card = persona.map(|p| format!("{}\n{}", p.name, card_text(&p.card)));
+    let speaker_cards = input
+        .speakers
+        .iter()
+        .filter_map(|id| input.people.iter().find(|p| p.id == *id))
+        .map(|p| format!("{}\n{}", p.name, card_text(&p.card)))
+        .collect::<Vec<_>>();
+    let recent_text = input.events.iter().map(|e| e.body.as_str()).collect::<Vec<_>>().join("\n");
+    let mut entries: Vec<&LoreEntry> = input
+        .lorebooks
+        .iter()
+        .flat_map(|book| book.entries.iter())
+        .filter(|e| lore_matches(e, &recent_text))
+        .collect();
+    entries.sort_by_key(|e| e.priority);
+    let mut lore = entries.into_iter().map(|e| e.content.clone()).collect::<Vec<_>>().join("\n\n");
+    let scripts = regex_scripts(input.preset, input.people);
+    apply_prompt_scripts(&mut lore, &scripts, RegexPlacement::WorldInfo);
+    let (mut persona_marker, mut speaker_marker, mut lore_marker) = (false, false, false);
+    if let Some(preset) = input.preset {
+        for block in &preset.blocks {
+            if !block.enabled {
+                continue;
+            }
+            match block.identifier.as_str() {
+                "personaDescription" => {
+                    persona_marker = true;
+                    if let Some(card) = &persona_card {
+                        parts.push(card.clone());
+                    }
+                }
+                "charDescription" | "charPersonality" | "scenario" => {
+                    speaker_marker = true;
+                    parts.extend(speaker_cards.clone());
+                }
+                "worldInfo" => {
+                    lore_marker = true;
+                    if !lore.is_empty() {
+                        parts.push(lore.clone());
+                    }
+                }
+                _ if !block.content.trim().is_empty() => parts.push(block.content.clone()),
+                _ => {}
+            }
+        }
+    }
+    if !persona_marker {
+        if let Some(card) = persona_card {
+            parts.push(card);
+        }
+    }
+    if !speaker_marker {
+        parts.extend(speaker_cards);
+    }
+    if !lore_marker && !lore.is_empty() {
+        parts.push(lore);
+    }
+    if !input.memory.trim().is_empty() {
+        parts.push(input.memory.to_string());
+    }
+    let mut messages = vec![PromptMessageItem {
+        role: PromptRole::System,
+        content: parts.join("\n\n"),
+        token: 0,
+        images: vec![],
+    }];
+    for event in input.events {
+        let role = if event.actor.as_deref().is_some_and(|a| input.speakers.contains(&a.to_owned())) {
+            PromptRole::Assistant
+        } else {
+            PromptRole::User
+        };
+        let mut content = event.body.clone();
+        if role == PromptRole::User {
+            apply_prompt_scripts(&mut content, &scripts, RegexPlacement::UserInput);
+        } else {
+            apply_prompt_scripts(&mut content, &scripts, RegexPlacement::AiOutput);
+        }
+        messages.push(PromptMessageItem {
+            role,
+            content,
+            token: 0,
+            images: vec![],
+        });
+    }
+    PromptMessage {
+        chat_options: options(input.preset),
+        messages,
+    }
+}
+
+fn options(preset: Option<&Preset>) -> ChatOptions {
+    let mut options = ChatOptions::default();
+    if let Some(settings) = preset.map(|p| &p.settings) {
+        options.temperature = settings["temperature"].as_f64().map(|n| n as f32);
+        options.max_tokens = settings["max_tokens"].as_u64().and_then(|n| u32::try_from(n).ok()).or(options.max_tokens);
+        options.top_p = settings["top_p"].as_f64().map(|n| n as f32);
+        options.top_k = settings["top_k"].as_u64().and_then(|n| u32::try_from(n).ok());
+        options.stream = settings["stream"].as_bool().unwrap_or(true);
+    }
+    options
+}
+
+fn card_text(card: &Value) -> String {
+    [card["description"].as_str(), card["system_prompt_override"].as_str()]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn lore_matches(entry: &LoreEntry, text: &str) -> bool {
+    entry.enabled
+        && (entry.constant
+            || entry.keys.iter().any(|key| text.to_lowercase().contains(&key.to_lowercase()))
+                && (entry.secondary_keys.is_empty() || entry.secondary_keys.iter().any(|key| text.to_lowercase().contains(&key.to_lowercase()))))
+}
+
+fn regex_scripts(preset: Option<&Preset>, people: &[Person]) -> Vec<RegexScript> {
+    let mut scripts = preset.map(|p| p.regex.clone()).unwrap_or_default();
+    for person in people {
+        if let Ok(mut found) = serde_json::from_value::<Vec<RegexScript>>(person.card["regex"].clone()) {
+            scripts.append(&mut found);
+        }
+    }
+    scripts.sort_by_key(|script| script.sort_order);
+    scripts
+}
+
+#[cfg(test)]
+fn apply_scripts(text: &mut String, scripts: &[RegexScript], placement: RegexPlacement) {
+    apply_scripts_when(text, scripts, placement, |_| true);
+}
+
+fn apply_prompt_scripts(text: &mut String, scripts: &[RegexScript], placement: RegexPlacement) {
+    apply_scripts_when(text, scripts, placement, |script| script.target != tavern::RegexTarget::Display);
+}
+
+fn apply_stored_scripts(text: &mut String, scripts: &[RegexScript], placement: RegexPlacement) {
+    apply_scripts_when(text, scripts, placement, |script| script.target == tavern::RegexTarget::Stored);
+}
+
+fn apply_scripts_when(text: &mut String, scripts: &[RegexScript], placement: RegexPlacement, allow: impl Fn(&RegexScript) -> bool) {
+    for script in scripts.iter().filter(|s| s.enabled && s.placement.contains(&placement) && allow(s)) {
+        let source = script
+            .find_regex
+            .trim_start_matches('/')
+            .rsplit_once('/')
+            .map_or(script.find_regex.as_str(), |(pattern, _)| pattern);
+        if let Ok(regex) = regex::Regex::new(source) {
+            *text = regex.replace_all(text, script.replace_string.as_str()).into_owned();
+        }
+    }
+}
+
+pub fn resources(store: &Store, request: &GenerateRequest) -> story::Result<Resources> {
+    let (viewers, events) = view(store, request)?;
+    let people = store.list_people()?;
+    let items: Vec<LibraryItem> = store.list_library(None)?;
+    let info = store.story_info(&request.story)?;
+    let mut preset = info
+        .as_ref()
+        .and_then(|i| i.preset.as_deref())
+        .and_then(|id| items.iter().find(|item| item.id == id && item.kind == "preset"))
+        .and_then(|item| serde_json::from_value::<Preset>(item.data.clone()).ok());
+    let mut library_scripts = Vec::new();
+    for item in items.iter().filter(|item| item.kind == "regex") {
+        if let Ok(parsed) = serde_json::from_value::<tavern::RegexScripts>(item.data.clone()) {
+            library_scripts.extend(parsed.scripts);
+        }
+    }
+    if let Some(preset) = &mut preset {
+        preset.regex.extend(library_scripts);
+    }
+    let lorebooks = items
+        .iter()
+        .filter(|item| item.kind == "lorebook")
+        .filter_map(|item| serde_json::from_value(item.data.clone()).ok())
+        .collect();
+    Ok(Resources {
+        viewers,
+        events,
+        preset,
+        lorebooks,
+        people,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        adapter::testutil::{profile, ScriptedProvider, ScriptedReply},
+        task::TaskManager,
+    };
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+
+    fn store() -> Store {
+        let mut db = Store::in_memory().unwrap();
+        db.add_person("me", "persona", "Me").unwrap();
+        db.save_person_card("yuna", "Yuna", &json!({"description":"Yuna card"}), &json!({})).unwrap();
+        db.save_person_card("minji", "Minji", &json!({"description":"Minji card"}), &json!({})).unwrap();
+        db.create_scene_story(
+            &story::StoryInfo {
+                id: "s".into(),
+                title: "Story".into(),
+                persona: Some("me".into()),
+                people: vec!["yuna".into(), "minji".into()],
+                preset: None,
+                profile: None,
+            },
+            "2026-12-01T12:00:00Z",
+        )
+        .unwrap();
+        db
+    }
+
+    fn req(id: &str, speaker: &str) -> GenerateRequest {
+        GenerateRequest {
+            request_id: id.into(),
+            story: "s".into(),
+            channel: "scene".into(),
+            speakers: vec![speaker.into()],
+            viewer_persona: "me".into(),
+        }
+    }
+
+    #[test]
+    fn lore_keyword_and_regex_are_applied() {
+        let entry = LoreEntry {
+            comment: String::new(),
+            category: String::new(),
+            keys: vec!["blue key".into()],
+            secondary_keys: vec![],
+            content: "LORE".into(),
+            enabled: true,
+            priority: 1,
+            constant: false,
+            raw: json!({}),
+        };
+        assert!(lore_matches(&entry, "the BLUE KEY is here"));
+        assert!(!lore_matches(&entry, "nothing"));
+        let script = RegexScript {
+            name: "replace".into(),
+            find_regex: "/LORE/".into(),
+            replace_string: "FACT".into(),
+            trim_strings: vec![],
+            placement: vec![RegexPlacement::WorldInfo],
+            target: tavern::RegexTarget::Prompt,
+            scope: tavern::Scope::Preset,
+            substitute_macros: tavern::MacroMode::None,
+            run_on_edit: true,
+            min_depth: None,
+            max_depth: None,
+            enabled: true,
+            sort_order: 0,
+            raw: json!({}),
+        };
+        let mut text = "LORE entry".to_string();
+        apply_scripts(&mut text, &[script], RegexPlacement::WorldInfo);
+        assert_eq!(text, "FACT entry");
+    }
+
+    #[test]
+    fn triggered_lore_is_in_the_assembled_prompt_and_registry_can_override() {
+        let entry = LoreEntry {
+            comment: String::new(),
+            category: String::new(),
+            keys: vec!["blue key".into()],
+            secondary_keys: vec![],
+            content: "Room is upstairs".into(),
+            enabled: true,
+            priority: 1,
+            constant: false,
+            raw: json!({}),
+        };
+        let book = tavern::Lorebook {
+            name: "book".into(),
+            description: None,
+            entries: vec![entry],
+            warnings: vec![],
+            raw: json!({}),
+        };
+        let events = vec![Event {
+            story: "s".into(),
+            seq: 1,
+            at: "2026-12-01T12:00:00Z".into(),
+            real_at: "2026-12-01T12:00:00Z".into(),
+            channel: "scene".into(),
+            kind: "message".into(),
+            actor: Some("me".into()),
+            place: None,
+            body: "I found the blue key".into(),
+            meta: json!({}),
+            deleted: false,
+        }];
+        let custom = crate::service::prompts::PromptRegistry::with_overrides(std::collections::HashMap::from([(
+            "channel.scene".to_string(),
+            "Custom scene instruction".to_string(),
+        )]));
+        let prompt = assemble_with_registry(
+            AssemblyInput {
+                preset: None,
+                lorebooks: &[book],
+                people: &[],
+                events: &events,
+                speakers: &[],
+                persona: "me",
+                channel: "scene",
+                memory: "",
+            },
+            &custom,
+        );
+        let system = &prompt.messages[0].content;
+        assert!(system.contains("Room is upstairs"));
+        assert!(system.contains("Custom scene instruction"));
+        assert!(!system.contains("Continue the scene naturally."));
+    }
+
+    #[tokio::test]
+    async fn speaker_view_is_filtered_and_preview_is_the_provider_prompt_once() {
+        let mut store = store();
+        store
+            .append(
+                "s",
+                story::NewEvent::new("2026-12-01T12:00:00Z", "dm:yuna", "message", "Yuna secret", &["me", "yuna"]),
+            )
+            .unwrap();
+        store
+            .append(
+                "s",
+                story::NewEvent::new("2026-12-01T12:00:00Z", "dm:minji", "message", "Minji heard", &["me", "minji"]),
+            )
+            .unwrap();
+        let db = Arc::new(Mutex::new(store));
+        let mut request = req("one", "minji");
+        request.channel = "dm:minji".into();
+        let preview = assemble_request(&db.lock().unwrap(), &request).unwrap();
+        assert!(!format!("{:?}", preview).contains("Yuna secret"));
+        assert!(format!("{:?}", preview).contains("Minji heard"));
+
+        let provider = Box::leak(Box::new(ScriptedProvider::new([ScriptedReply::text("reply")])));
+        let tasks = TaskManager::new(db.clone()).unwrap();
+        let (http, profile) = profile("http://fake", "openai", "gpt-test");
+        let (handle, sent) = generate(
+            GenerateContext {
+                db: db.clone(),
+                tasks: &tasks,
+                provider,
+                http: &http,
+                profile: &profile,
+                credential: "",
+                on_delta: Box::new(|_| {}),
+            },
+            &request,
+        )
+        .unwrap();
+        let (duplicate, duplicate_prompt) = generate(
+            GenerateContext {
+                db: db.clone(),
+                tasks: &tasks,
+                provider,
+                http: &http,
+                profile: &profile,
+                credential: "",
+                on_delta: Box::new(|_| {}),
+            },
+            &request,
+        )
+        .unwrap();
+        assert_eq!(duplicate_prompt.messages[0].content, sent.messages[0].content);
+        let task = handle.wait().await.unwrap();
+        assert_eq!(duplicate.wait().await.unwrap(), task);
+        assert_eq!(task.state, story::TaskState::Completed);
+        assert_eq!(provider.call_count(), 1);
+        assert_eq!(
+            provider.calls()[0].prompt.messages.iter().map(|m| &m.content).collect::<Vec<_>>(),
+            sent.messages.iter().map(|m| &m.content).collect::<Vec<_>>()
+        );
+        let seq = save_completion(&mut db.lock().unwrap(), &request, &task, "2026-12-01T12:00:00Z")
+            .unwrap()
+            .unwrap();
+        let saved = db
+            .lock()
+            .unwrap()
+            .view("s", &["me", "minji"])
+            .unwrap()
+            .into_iter()
+            .find(|e| e.seq == seq)
+            .unwrap();
+        assert_eq!(saved.actor.as_deref(), Some("minji"));
+        assert_eq!(saved.body, "reply");
+    }
+
+    #[tokio::test]
+    async fn failed_call_leaves_no_generated_event() {
+        let mut db = store();
+        let request = req("failure", "minji");
+        let provider = Box::leak(Box::new(ScriptedProvider::new([ScriptedReply::error(
+            crate::error::ErrorCode::AiProviderTimeout,
+            "timeout",
+            true,
+        )])));
+        let db_for_tasks = Arc::new(Mutex::new(store()));
+        let tasks = TaskManager::new(db_for_tasks.clone()).unwrap();
+        let (http, profile) = profile("http://fake", "openai", "gpt-test");
+        let (handle, _) = generate(
+            GenerateContext {
+                db: db_for_tasks.clone(),
+                tasks: &tasks,
+                provider,
+                http: &http,
+                profile: &profile,
+                credential: "",
+                on_delta: Box::new(|_| {}),
+            },
+            &request,
+        )
+        .unwrap();
+        let task = handle.wait().await.unwrap();
+        assert_eq!(task.state, story::TaskState::Failed);
+        assert_eq!(save_completion(&mut db, &request, &task, "2026-12-01T12:00:00Z").unwrap(), None);
+        assert!(db.line("s").unwrap().is_empty());
+    }
+}

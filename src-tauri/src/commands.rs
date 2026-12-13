@@ -3,12 +3,14 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use story::{BudgetLimits, LibraryItem, Person, PluginSetting, ProviderProfile, Store};
+use story::{BudgetLimits, Event, LibraryItem, Person, PluginSetting, ProviderProfile, Store, TaskState};
 use tauri::{Manager, State};
+use tauri_specta::Event as TauriEvent;
 
 use crate::{
     error::{AppError, AppErrorResponse},
     service::{
+        generate::{self, GenerateContext, GenerateRequest},
         import::{self, Imported},
         secret_store::{api_key_name, SecretStore},
     },
@@ -21,6 +23,268 @@ pub struct AppState {
     pub db: Arc<Mutex<Store>>,
     pub avatars_dir: PathBuf,
     pub tasks: TaskManager,
+    pub app: tauri::AppHandle,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskStarted {
+    pub request_id: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "generate://done")]
+#[serde(rename_all = "camelCase")]
+pub struct GenerateDone {
+    pub request_id: String,
+    pub state: String,
+    pub seq: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "generate://delta")]
+#[serde(rename_all = "camelCase")]
+pub struct GenerateDelta {
+    pub request_id: String,
+    pub delta: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneEvent {
+    pub story: String,
+    pub seq: String,
+    pub at: String,
+    pub real_at: String,
+    pub channel: String,
+    pub kind: String,
+    pub actor: Option<String>,
+    pub place: Option<String>,
+    pub body: String,
+    #[specta(type = specta_typescript::Unknown)]
+    pub meta: serde_json::Value,
+    pub deleted: bool,
+}
+
+impl From<Event> for SceneEvent {
+    fn from(e: Event) -> Self {
+        Self {
+            story: e.story,
+            seq: e.seq.to_string(),
+            at: e.at,
+            real_at: e.real_at,
+            channel: e.channel,
+            kind: e.kind,
+            actor: e.actor,
+            place: e.place,
+            body: e.body,
+            meta: e.meta,
+            deleted: e.deleted,
+        }
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_stories(state: State<'_, AppState>) -> Result<Vec<story::StoryInfo>> {
+    state.db.lock().map_err(internal)?.list_stories().map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn create_story(
+    state: State<'_, AppState>,
+    title: String,
+    persona: String,
+    people: Vec<String>,
+    preset: Option<String>,
+    profile: Option<String>,
+) -> Result<story::StoryInfo> {
+    if title.trim().is_empty() {
+        return Err(AppError::validation("Story title cannot be empty", None).to_response());
+    }
+    let mut db = state.db.lock().map_err(internal)?;
+    if !db.list_people().map_err(internal)?.iter().any(|p| p.id == persona && p.kind == "persona") {
+        return Err(AppError::validation("Unknown persona", None).to_response());
+    }
+    let people_index = db.list_people().map_err(internal)?;
+    if people.iter().any(|id| !people_index.iter().any(|p| p.id == *id && p.kind != "persona")) {
+        return Err(AppError::validation("Unknown story participant", None).to_response());
+    }
+    if let Some(id) = preset.as_deref() {
+        if !db.list_library(Some("preset")).map_err(internal)?.iter().any(|item| item.id == id) {
+            return Err(AppError::validation("Unknown preset", None).to_response());
+        }
+    }
+    if let Some(id) = profile.as_deref() {
+        if db.profile(id).map_err(internal)?.is_none() {
+            return Err(AppError::validation("Unknown provider profile", None).to_response());
+        }
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    db.create_scene_story(
+        &story::StoryInfo {
+            id: id.clone(),
+            title,
+            persona: Some(persona),
+            people,
+            preset,
+            profile,
+        },
+        &chrono::Utc::now().to_rfc3339(),
+    )
+    .map_err(internal)?;
+    db.story_info(&id)
+        .map_err(internal)?
+        .ok_or_else(|| AppError::internal("Created story missing").to_response())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_scene(state: State<'_, AppState>, story: String) -> Result<Vec<SceneEvent>> {
+    let db = state.db.lock().map_err(internal)?;
+    let info = db
+        .story_info(&story)
+        .map_err(internal)?
+        .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
+    db.story_events(&story, info.persona.as_deref().unwrap_or(""))
+        .map(|events| events.into_iter().map(SceneEvent::from).collect())
+        .map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn preview_prompt(state: State<'_, AppState>, story: String) -> Result<String> {
+    let db = state.db.lock().map_err(internal)?;
+    let info = db
+        .story_info(&story)
+        .map_err(internal)?
+        .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
+    let persona = info.persona.unwrap_or_default();
+    let request = GenerateRequest {
+        request_id: String::new(),
+        story,
+        channel: "scene".into(),
+        speakers: info.people,
+        viewer_persona: persona,
+    };
+    let prompt = generate::assemble_request(&db, &request).map_err(internal)?;
+    serde_json::to_string(&prompt).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn send(state: State<'_, AppState>, story: String, text: String, request_id: String) -> Result<TaskStarted> {
+    if text.trim().is_empty() || request_id.trim().is_empty() {
+        return Err(AppError::validation("Message and request ID cannot be empty", None).to_response());
+    }
+    if state.tasks.get(&request_id).map_err(internal)?.is_some() {
+        return Ok(TaskStarted { request_id });
+    }
+    let (request, profile) = {
+        let mut db = state.db.lock().map_err(internal)?;
+        let info = db
+            .story_info(&story)
+            .map_err(internal)?
+            .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
+        let persona = info
+            .persona
+            .clone()
+            .ok_or_else(|| AppError::validation("Story has no persona", None).to_response())?;
+        db.append_user_message(&story, &persona, &info.people, &text, &chrono::Utc::now().to_rfc3339())
+            .map_err(internal)?;
+        let profiles = db.list_profiles().map_err(internal)?;
+        let profile = info
+            .profile
+            .as_deref()
+            .and_then(|id| profiles.iter().find(|p| p.id == id))
+            .or_else(|| profiles.iter().find(|p| p.is_default))
+            .cloned()
+            .ok_or_else(|| AppError::validation("No provider profile selected", None).to_response())?;
+        (
+            GenerateRequest {
+                request_id: request_id.clone(),
+                story: story.clone(),
+                channel: "scene".into(),
+                speakers: info.people,
+                viewer_persona: persona,
+            },
+            profile,
+        )
+    };
+    let api_profile = crate::models::ai_service::ApiProfiles {
+        id: profile.id.clone(),
+        name: profile.name.clone(),
+        provider: profile.provider.clone(),
+        format_type: profile.provider.clone(),
+        base_url: profile.base_url.unwrap_or_default(),
+        model: profile.model.clone(),
+        custom_models: vec![],
+        verified: true,
+        created_at: 0,
+        updated_at: 0,
+    };
+    let credential = crate::service::secret_store::SecretStore::get(&crate::service::secret_store::api_key_name(&profile.id)).unwrap_or_default();
+    let http = reqwest::Client::new();
+    let provider = crate::adapter::provider_for(&api_profile.format_type).map_err(internal)?;
+    let app_delta = state.app.clone();
+    let req_id = request_id.clone();
+    let (handle, _prompt) = generate::generate(
+        GenerateContext {
+            db: state.db.clone(),
+            tasks: &state.tasks,
+            provider,
+            http: &http,
+            profile: &api_profile,
+            credential: &credential,
+            on_delta: Box::new(move |delta| {
+                let _ = GenerateDelta {
+                    request_id: req_id.clone(),
+                    delta: delta.to_owned(),
+                }
+                .emit(&app_delta);
+            }),
+        },
+        &request,
+    )
+    .map_err(internal)?;
+    let db = state.db.clone();
+    let app = state.app.clone();
+    let completion_request = request.clone();
+    let req_id = request_id.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut seq = None;
+        let mut state_name = "unknown".to_owned();
+        if let Ok(task) = handle.wait().await {
+            state_name = match task.state {
+                TaskState::Completed => "completed",
+                TaskState::Failed => "failed",
+                TaskState::Cancelled => "cancelled",
+                TaskState::Denied => "denied",
+                TaskState::Running => "running",
+                TaskState::Unknown => "unknown",
+            }
+            .to_owned();
+            if let Ok(mut store) = db.lock() {
+                if let Ok(s) = generate::save_completion(&mut store, &completion_request, &task, &chrono::Utc::now().to_rfc3339()) {
+                    seq = s.map(|value| value.to_string());
+                }
+            }
+        }
+        let _ = GenerateDone {
+            request_id: req_id,
+            state: state_name,
+            seq,
+        }
+        .emit(&app);
+    });
+    Ok(TaskStarted { request_id })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn cancel(state: State<'_, AppState>, request_id: String) -> bool {
+    state.tasks.cancel(&request_id)
 }
 
 fn internal(error: impl std::fmt::Display) -> AppErrorResponse {
@@ -104,18 +368,26 @@ pub fn list_library(state: State<'_, AppState>, kind: Option<String>) -> Result<
 }
 
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
-    tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
-        list_profiles,
-        save_profile,
-        delete_profile,
-        get_budget_limits,
-        set_budget_limits,
-        list_plugins,
-        set_plugin_enabled,
-        import_file,
-        list_people,
-        list_library,
-    ])
+    tauri_specta::Builder::<tauri::Wry>::new()
+        .events(tauri_specta::collect_events![GenerateDelta, GenerateDone])
+        .commands(tauri_specta::collect_commands![
+            list_profiles,
+            list_stories,
+            create_story,
+            list_scene,
+            send,
+            preview_prompt,
+            cancel,
+            save_profile,
+            delete_profile,
+            get_budget_limits,
+            set_budget_limits,
+            list_plugins,
+            set_plugin_enabled,
+            import_file,
+            list_people,
+            list_library,
+        ])
 }
 
 pub fn export_bindings(builder: &tauri_specta::Builder<tauri::Wry>, path: &str) -> std::result::Result<(), String> {
@@ -134,6 +406,11 @@ pub fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
     std::fs::create_dir_all(&avatars_dir)?;
     let db = Arc::new(Mutex::new(Store::open(app_data.join("sandcastle.db"))?));
     let tasks = TaskManager::new(db.clone())?;
-    app.manage(AppState { db, avatars_dir, tasks });
+    app.manage(AppState {
+        db,
+        avatars_dir,
+        tasks,
+        app: app.handle().clone(),
+    });
     Ok(())
 }

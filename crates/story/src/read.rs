@@ -1,4 +1,5 @@
 use rusqlite::{params_from_iter, Row};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{Result, Store};
@@ -12,7 +13,8 @@ pub(crate) const LINE: &str = "
         WHERE s.parent IS NOT NULL
     )";
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub struct Event {
     pub story: String,
     pub seq: i64,

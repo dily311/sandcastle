@@ -30,6 +30,11 @@ impl<'a> NewEvent<'a> {
             audience,
         }
     }
+
+    pub fn actor(mut self, actor: &'a str) -> Self {
+        self.actor = Some(actor);
+        self
+    }
 }
 
 impl Store {

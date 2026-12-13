@@ -4,10 +4,17 @@
 
 import { invoke as __TAURI_INVOKE } from "@tauri-apps/api/core";
 import type { InvokeOptions } from "@tauri-apps/api/core";
+import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
 	listProfiles: (options?: InvokeOptions) => __TAURI_INVOKE<ProviderProfile_Serialize[]>("list_profiles", undefined, options),
+	listStories: (options?: InvokeOptions) => __TAURI_INVOKE<StoryInfo_Serialize[]>("list_stories", undefined, options),
+	createStory: (title: string, persona: string, people: string[], preset: string | null, profile: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryInfo_Serialize>("create_story", { title, persona, people, preset, profile }, options),
+	listScene: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<SceneEvent_Serialize[]>("list_scene", { story }, options),
+	send: (story: string, text: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<TaskStarted>("send", { story, text, requestId }, options),
+	previewPrompt: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("preview_prompt", { story }, options),
+	cancel: (requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("cancel", { requestId }, options),
 	saveProfile: (profile: ProviderProfile_Deserialize, apiKey: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_profile", { profile, apiKey }, options),
 	deleteProfile: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_profile", { id }, options),
 	getBudgetLimits: (options?: InvokeOptions) => __TAURI_INVOKE<BudgetLimits_Serialize>("get_budget_limits", undefined, options),
@@ -17,6 +24,12 @@ export const commands = {
 	importFile: (fileName: string, bytes: number[], options?: InvokeOptions) => __TAURI_INVOKE<Imported>("import_file", { fileName, bytes }, options),
 	listPeople: (options?: InvokeOptions) => __TAURI_INVOKE<Person[]>("list_people", undefined, options),
 	listLibrary: (kind: string | null, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItem[]>("list_library", { kind }, options),
+};
+
+/** Events */
+export const events = {
+	generateDelta: makeEvent<GenerateDelta, GenerateDelta>("generate://delta"),
+	generateDone: makeEvent<GenerateDone_Serialize, GenerateDone_Deserialize>("generate://done"),
 };
 
 /* Types */
@@ -53,6 +66,25 @@ export type BudgetLimits_Serialize = {
 export type ErrorCategory = "VALIDATION" | "AI_PROVIDER" | "INTERNAL";
 
 export type ErrorCode = "INTERNAL_ERROR" | "INVALID_INPUT" | "AI_PROVIDER_ERROR" | "AI_PROVIDER_RATE_LIMIT" | "AI_PROVIDER_AUTH_FAILED" | "AI_PROVIDER_MODEL_NOT_FOUND" | "AI_PROVIDER_TIMEOUT" | "AI_PROVIDER_CONNECTION_FAILED" | "AI_FEATURE_UNSUPPORTED";
+
+export type GenerateDelta = {
+	requestId: string,
+	delta: string,
+};
+
+export type GenerateDone = GenerateDone_Serialize | GenerateDone_Deserialize;
+
+export type GenerateDone_Deserialize = {
+	requestId: string,
+	state: string,
+	seq?: string | null,
+};
+
+export type GenerateDone_Serialize = {
+	requestId: string,
+	state: string,
+	seq: string | null,
+};
 
 export type Imported = {
 	kind: string,
@@ -103,3 +135,83 @@ export type ProviderProfile_Serialize = {
 	isDefault: boolean,
 	meta: unknown,
 };
+
+export type SceneEvent = SceneEvent_Serialize | SceneEvent_Deserialize;
+
+export type SceneEvent_Deserialize = {
+	story: string,
+	seq: string,
+	at: string,
+	realAt: string,
+	channel: string,
+	kind: string,
+	actor?: string | null,
+	place?: string | null,
+	body: string,
+	meta: unknown,
+	deleted: boolean,
+};
+
+export type SceneEvent_Serialize = {
+	story: string,
+	seq: string,
+	at: string,
+	realAt: string,
+	channel: string,
+	kind: string,
+	actor: string | null,
+	place: string | null,
+	body: string,
+	meta: unknown,
+	deleted: boolean,
+};
+
+export type StoryInfo = StoryInfo_Serialize | StoryInfo_Deserialize;
+
+export type StoryInfo_Deserialize = {
+	id: string,
+	title: string,
+	persona?: string | null,
+	people: string[],
+	preset?: string | null,
+	profile?: string | null,
+};
+
+export type StoryInfo_Serialize = {
+	id: string,
+	title: string,
+	persona: string | null,
+	people: string[],
+	preset: string | null,
+	profile: string | null,
+};
+
+export type TaskStarted = {
+	requestId: string,
+};
+
+/* Tauri Specta runtime */
+type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;
+
+type EventEmitTo<T> = [T] extends [null] ? (target: __TAURI_EVENT.EventTarget | string) => Promise<void> : (target: __TAURI_EVENT.EventTarget | string, payload: T) => Promise<void>;
+
+function makeEvent<TListen, TEmit = TListen>(name: string, serialize?: (payload: TEmit) => unknown, deserialize?: (payload: any) => TListen) {
+    const mapEvent = (cb: __TAURI_EVENT.EventCallback<TListen>) => (event: __TAURI_EVENT.Event<any>) => cb({ ...event, payload: deserialize ? deserialize(event.payload) : event.payload });
+    const mapPayload = (payload: TEmit) => serialize ? serialize(payload) : payload;
+
+    const base = {
+        listen: (cb: __TAURI_EVENT.EventCallback<TListen>) => __TAURI_EVENT.listen(name, mapEvent(cb)),
+        once: (cb: __TAURI_EVENT.EventCallback<TListen>) => __TAURI_EVENT.once(name, mapEvent(cb)),
+        emit: ((payload: TEmit) => __TAURI_EVENT.emit(name, mapPayload(payload)) as unknown) as EventEmit<TEmit>,
+        emitTo: ((to: __TAURI_EVENT.EventTarget | string, payload: TEmit) => __TAURI_EVENT.emitTo(to, name, mapPayload(payload)) as unknown) as EventEmitTo<TEmit>
+    };
+
+    const fn = (target: import("@tauri-apps/api/webview").Webview | import("@tauri-apps/api/window").Window) => ({
+        listen: (cb: __TAURI_EVENT.EventCallback<TListen>) => target.listen(name, mapEvent(cb)),
+        once: (cb: __TAURI_EVENT.EventCallback<TListen>) => target.once(name, mapEvent(cb)),
+        emit: ((payload: TEmit) => target.emit(name, mapPayload(payload)) as unknown) as EventEmit<TEmit>,
+        emitTo: ((to: __TAURI_EVENT.EventTarget | string, payload: TEmit) => target.emitTo(to, name, mapPayload(payload)) as unknown) as EventEmitTo<TEmit>
+    });
+
+    return Object.assign(fn, base);
+}
