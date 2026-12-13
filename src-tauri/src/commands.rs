@@ -2396,5 +2396,19 @@ pub fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
         tasks,
         app: app.handle().clone(),
     });
+    show_main_window_later(app.handle().clone());
     Ok(())
+}
+
+/// 프론트가 첫 화면을 그리면 창을 보인다. 실패해도 창이 숨은 채로 남지 않게 늦게라도 보인다.
+fn show_main_window_later(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        if let Some(window) = app.get_webview_window("main") {
+            if !window.is_visible().unwrap_or(true) {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }
+    });
 }

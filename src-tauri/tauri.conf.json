@@ -17,11 +17,11 @@
         "title": "Sandcastle",
         "hiddenTitle": true,
         "decorations": false,
-        "transparent": true,
+        "transparent": false,
         "width": 1000,
         "height": 700,
         "resizable": true,
-        "visible": true
+        "visible": false
       }
     ],
     "security": {
