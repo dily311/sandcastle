@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BudgetLimits_Serialize, PluginSetting, ProviderProfile_Serialize } from "$/ipc/bindings";
@@ -88,15 +88,15 @@ describe("SettingsPage", () => {
 		toasts.items = [];
 	});
 
-	it("loads profiles, budget, library row, and plugins from IPC commands", async () => {
+	it("loads profiles, budget, library import row, and plugins across 1.0 settings tabs", async () => {
 		mock = setupBackendMock({
 			profiles: [
 				{
 					id: "p1",
 					name: "메인 OpenAI",
-					provider: "openai",
+					provider: "OpenAI",
 					baseUrl: "https://api.openai.com/v1",
-					model: "gpt-4.1",
+					model: "gpt-6.2-astra",
 					isDefault: true,
 					meta: { keySaved: true },
 				},
@@ -112,79 +112,171 @@ describe("SettingsPage", () => {
 		const store = createIpcSettingsStore();
 		render(SettingsPage, { props: { store } });
 
+		const nav = screen.getByRole("navigation", { name: "설정 메뉴" });
 		await waitFor(() => expect(screen.getByText("메인 OpenAI")).toBeInTheDocument());
-		expect(screen.getByRole("heading", { name: "공급자" })).toBeInTheDocument();
-		expect(screen.getByRole("heading", { name: "서재" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "파일 가져오기" })).toBeInTheDocument();
-		expect(screen.getByRole("heading", { name: "예산" })).toBeInTheDocument();
-		expect(screen.getByLabelText("일일 한도 (USD)")).toHaveValue(2.5);
-		expect(screen.getByLabelText("월간 한도 (USD)")).toHaveValue(30);
+		expect(screen.getByRole("heading", { name: "API 키" })).toBeInTheDocument();
+
+		await fireEvent.click(within(nav).getByRole("button", { name: "예산 관리" }));
+		expect(screen.getByRole("heading", { name: "예산 관리" })).toBeInTheDocument();
+		expect(screen.getByLabelText("일일 한도 (USD) 직접 입력")).toHaveValue(2.5);
+		expect(screen.getByLabelText("월간 한도 (USD) 직접 입력")).toHaveValue(30);
+
+		await fireEvent.click(within(nav).getByRole("button", { name: "코어 플러그인" }));
+		expect(screen.getByRole("heading", { name: "코어 플러그인" })).toBeInTheDocument();
 		expect(screen.getByRole("switch", { name: "메모리" })).toHaveAttribute("aria-checked", "true");
 		expect(screen.getByRole("switch", { name: "폰" })).toHaveAttribute("aria-checked", "false");
+		expect(screen.getByRole("switch", { name: "스케줄" })).toHaveAttribute("aria-checked", "false");
+
+		await fireEvent.click(within(nav).getByRole("button", { name: "서재 가져오기" }));
+		expect(screen.getByRole("heading", { name: "서재 가져오기" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "파일 가져오기" })).toBeInTheDocument();
 	});
 
-	it("adds, edits with write-only API key placeholder, and deletes a provider profile via IPC", async () => {
+	it("saves an OpenRouter profile with provider 'openrouter' and custom base URL", async () => {
 		mock = setupBackendMock();
 		const store = createIpcSettingsStore();
 		render(SettingsPage, { props: { store } });
 
 		await waitFor(() => expect(screen.getByText("연결 없음")).toBeInTheDocument());
-
 		await fireEvent.click(screen.getByRole("button", { name: "연결 추가" }));
 
-		const nameInput = screen.getByLabelText(/이름/);
-		const modelInput = screen.getByLabelText(/모델/);
-		const keyInput = screen.getByLabelText("API 키");
+		await fireEvent.change(screen.getByLabelText("공급자"), { target: { value: "openrouter" } });
+		expect(screen.getByLabelText("이름")).toHaveValue("OpenRouter");
+		const baseUrlInput = screen.getByLabelText("주소 (Base URL)", { selector: "input" });
+		expect(baseUrlInput).toHaveValue("https://openrouter.ai/api/v1");
 
-		expect(keyInput).toHaveAttribute("type", "password");
-		expect(keyInput).toHaveValue("");
-		expect(keyInput).toHaveAttribute("placeholder", "저장된 키 없음 — 키를 붙여 넣으세요");
+		await fireEvent.input(baseUrlInput, { target: { value: "https://openrouter.ai/api/v1" } });
+		await fireEvent.input(screen.getByLabelText("API 키", { selector: "input" }), { target: { value: "sk-or-test-999" } });
 
-		await fireEvent.input(nameInput, { target: { value: "내 Claude" } });
-		await fireEvent.change(screen.getByLabelText("공급자"), { target: { value: "anthropic" } });
-		await fireEvent.input(modelInput, { target: { value: "claude-sonnet-4-6" } });
-		await fireEvent.input(keyInput, { target: { value: "sk-ant-secret-123" } });
+		// Pick a custom model via ModelPicker popover search box
+		await fireEvent.click(screen.getByRole("button", { name: "모델" }));
+		const searchInput = screen.getByLabelText("모델 검색");
+		await fireEvent.input(searchInput, { target: { value: "anthropic/claude-sonnet-4" } });
+		await fireEvent.click(screen.getByRole("option", { name: /anthropic\/claude-sonnet-4/ }));
 
 		await fireEvent.click(screen.getByRole("button", { name: "저장" }));
+
+		await waitFor(() => expect(mock!.calls.some((c) => c.cmd === "save_profile")).toBe(true));
+		const saveCall = mock.calls.find((c) => c.cmd === "save_profile");
+		expect(saveCall?.args?.apiKey).toBe("sk-or-test-999");
+		expect(saveCall?.args?.profile).toMatchObject({
+			name: "OpenRouter",
+			provider: "openrouter",
+			baseUrl: "https://openrouter.ai/api/v1",
+			model: "anthropic/claude-sonnet-4",
+			isDefault: true,
+		});
+	});
+
+	it("validates Vertex AI service-account JSON upload, rejects invalid files, and saves write-only credential JSON", async () => {
+		mock = setupBackendMock();
+		const store = createIpcSettingsStore();
+		render(SettingsPage, { props: { store } });
+
+		await waitFor(() => expect(screen.getByText("연결 없음")).toBeInTheDocument());
+		await fireEvent.click(screen.getByRole("button", { name: "연결 추가" }));
+
+		await fireEvent.change(screen.getByLabelText("공급자"), { target: { value: "VertexAI" } });
+		expect(screen.getByText("서비스 계정")).toBeInTheDocument();
+
+		const saveBtn = screen.getByRole("button", { name: "저장" });
+		expect(saveBtn).toBeDisabled();
+
+		const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+		expect(fileInput).not.toBeNull();
+
+		// 1) Invalid JSON syntax is rejected
+		const badSyntax = new File(["{not-json"], "broken.json", { type: "application/json" });
+		await fireEvent.change(fileInput, { target: { files: [badSyntax] } });
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("JSON을 읽을 수 없음"));
+		expect(saveBtn).toBeDisabled();
+
+		// 2) JSON missing required service_account fields is rejected
+		const notServiceAccount = new File(
+			[JSON.stringify({ type: "authorized_user", client_email: "a@b.com" })],
+			"wrong.json",
+			{ type: "application/json" },
+		);
+		await fireEvent.change(fileInput, { target: { files: [notServiceAccount] } });
+		await waitFor(() => expect(screen.getAllByRole("alert").some((el) => el.textContent?.includes("service_account"))).toBe(true));
+		expect(saveBtn).toBeDisabled();
+
+		// 3) Valid service account JSON is accepted, auto-fills project_id, and builds legacy credential string
+		const validText = JSON.stringify({
+			type: "service_account",
+			project_id: "sandcastle-prod-42",
+			client_email: "bot@sandcastle-prod-42.iam.gserviceaccount.com",
+			private_key: "-----BEGIN PRIVATE KEY-----\nTEST\n-----END PRIVATE KEY-----\n",
+		});
+		const validFile = new File([validText], "sa-key.json", { type: "application/json" });
+		await fireEvent.change(fileInput, { target: { files: [validFile] } });
+
+		await waitFor(() => expect(screen.getByText("sa-key.json")).toBeInTheDocument());
+		expect(screen.getByLabelText("프로젝트 ID", { selector: "input" })).toHaveValue("sandcastle-prod-42");
+
+		await fireEvent.change(screen.getByLabelText("지역", { selector: "select" }), { target: { value: "us-central1" } });
+		expect(saveBtn).not.toBeDisabled();
+
+		await fireEvent.click(saveBtn);
+
+		await waitFor(() => expect(mock!.calls.some((c) => c.cmd === "save_profile")).toBe(true));
+		const saveCall = mock.calls.find((c) => c.cmd === "save_profile");
+		expect(saveCall?.args?.profile).toMatchObject({
+			provider: "VertexAI",
+			isDefault: true,
+		});
+		expect(saveCall?.args?.apiKey).toBe(
+			JSON.stringify({
+				service_account: validText,
+				location: "us-central1",
+				project_id: "sandcastle-prod-42",
+			}),
+		);
+		// Key is write-only: never displayed back and never stored in profile.meta
+		expect((saveCall?.args?.profile as ProviderProfile_Serialize).meta).toEqual({ keySaved: true });
+		expect(screen.queryByText(/BEGIN PRIVATE KEY/)).toBeNull();
+	});
+
+	it("keeps API keys write-only on edit and supports deleting keys and profiles", async () => {
+		mock = setupBackendMock({
+			profiles: [
+				{
+					id: "p-claude",
+					name: "내 Claude",
+					provider: "Anthropic",
+					baseUrl: "https://api.anthropic.com",
+					model: "claude-opus-5-5",
+					isDefault: true,
+					meta: { keySaved: true },
+				},
+			],
+		});
+		const store = createIpcSettingsStore();
+		render(SettingsPage, { props: { store } });
 
 		await waitFor(() => expect(screen.getByText("내 Claude")).toBeInTheDocument());
 
-		const saveCall = mock.calls.find((c) => c.cmd === "save_profile");
-		expect(saveCall).toBeDefined();
-		expect(saveCall?.args?.apiKey).toBe("sk-ant-secret-123");
-		expect((saveCall?.args?.profile as ProviderProfile_Serialize).meta).toEqual({ keySaved: true });
-
-		// Re-open editor: key must never be displayed back, placeholder indicates saved key
 		await fireEvent.click(screen.getByRole("button", { name: "편집" }));
 		const editKeyInput = screen.getByLabelText("API 키", { selector: "input" });
 		expect(editKeyInput).toHaveValue("");
-		expect(editKeyInput).toHaveAttribute("placeholder", "저장된 키 있음 — 변경하려면 새 키 입력");
-		expect(screen.queryByDisplayValue("sk-ant-secret-123")).toBeNull();
+		expect(editKeyInput).toHaveAttribute("placeholder", "••••••••");
 
-		// Save without touching API key -> sends apiKey: null
-		await fireEvent.input(screen.getByLabelText(/이름/), { target: { value: "내 Claude 2" } });
+		// Save name change without touching key -> apiKey: null
+		await fireEvent.input(screen.getByLabelText("이름"), { target: { value: "내 Claude 2" } });
 		await fireEvent.click(screen.getByRole("button", { name: "저장" }));
+
+		await waitFor(() => expect(mock!.calls.filter((c) => c.cmd === "save_profile")).toHaveLength(1));
+		expect(mock.calls.find((c) => c.cmd === "save_profile")?.args?.apiKey).toBeNull();
+
+		// Delete saved key -> sends apiKey: ""
+		await fireEvent.click(screen.getByRole("button", { name: "키 지우기" }));
+		await waitFor(() => expect(mock!.calls.filter((c) => c.cmd === "save_profile")).toHaveLength(2));
+		expect(mock.calls.filter((c) => c.cmd === "save_profile")[1]?.args?.apiKey).toBe("");
+
+		// Back to list and delete profile via confirmation dialog
+		await fireEvent.click(screen.getByRole("button", { name: "API 목록으로" }));
 		await waitFor(() => expect(screen.getByText("내 Claude 2")).toBeInTheDocument());
 
-		const saveCalls = mock.calls.filter((c) => c.cmd === "save_profile");
-		expect(saveCalls[1]?.args?.apiKey).toBeNull();
-		expect((saveCalls[1]?.args?.profile as ProviderProfile_Serialize).meta).toEqual({ keySaved: true });
-
-		// Re-open and clear saved key -> sends apiKey: ""
-		await fireEvent.click(screen.getByRole("button", { name: "편집" }));
-		await fireEvent.click(screen.getByRole("button", { name: "키 삭제" }));
-		expect(screen.getByLabelText("API 키", { selector: "input" })).toHaveAttribute(
-			"placeholder",
-			"저장된 키 없음 — 키를 붙여 넣으세요",
-		);
-		await fireEvent.click(screen.getByRole("button", { name: "저장" }));
-		await waitFor(() => expect(screen.getByText("키 없음")).toBeInTheDocument());
-
-		const allSaves = mock.calls.filter((c) => c.cmd === "save_profile");
-		expect(allSaves[2]?.args?.apiKey).toBe("");
-		expect((allSaves[2]?.args?.profile as ProviderProfile_Serialize).meta).toEqual({ keySaved: false });
-
-		// Delete profile via confirmation dialog
 		await fireEvent.click(screen.getByRole("button", { name: "삭제" }));
 		await waitFor(() => expect(screen.getByText("연결 삭제")).toBeInTheDocument());
 		const confirmButtons = screen.getAllByRole("button", { name: "삭제" });
@@ -199,16 +291,19 @@ describe("SettingsPage", () => {
 		const store = createIpcSettingsStore();
 		render(SettingsPage, { props: { store } });
 
+		const nav = screen.getByRole("navigation", { name: "설정 메뉴" });
 		await waitFor(() => expect(mock!.calls.some((c) => c.cmd === "list_plugins")).toBe(true));
 
-		await fireEvent.change(screen.getByLabelText("일일 한도 (USD)"), { target: { value: "5" } });
-		await fireEvent.change(screen.getByLabelText("월간 한도 (USD)"), { target: { value: "50" } });
+		await fireEvent.click(within(nav).getByRole("button", { name: "예산 관리" }));
+		await fireEvent.change(screen.getByLabelText("일일 한도 (USD) 직접 입력"), { target: { value: "5" } });
+		await fireEvent.change(screen.getByLabelText("월간 한도 (USD) 직접 입력"), { target: { value: "50" } });
 
 		await waitFor(() => expect(get(store.state).budget).toEqual({ dailyUsd: 5, monthlyUsd: 50 }));
 		expect(mock.calls.filter((c) => c.cmd === "set_budget_limits").at(-1)?.args).toEqual({
 			limits: { dailyUsd: 5, monthlyUsd: 50 },
 		});
 
+		await fireEvent.click(within(nav).getByRole("button", { name: "코어 플러그인" }));
 		const memorySwitch = screen.getByRole("switch", { name: "메모리" });
 		await fireEvent.click(memorySwitch);
 		await waitFor(() => expect(memorySwitch).toHaveAttribute("aria-checked", "true"));
@@ -232,13 +327,15 @@ describe("SettingsPage", () => {
 		const store = createIpcSettingsStore();
 		render(SettingsPage, { props: { store } });
 
+		const nav = screen.getByRole("navigation", { name: "설정 메뉴" });
 		await waitFor(() => expect(mock!.calls.some((c) => c.cmd === "list_plugins")).toBe(true));
 
+		await fireEvent.click(within(nav).getByRole("button", { name: "코어 플러그인" }));
 		const phoneSwitch = screen.getByRole("switch", { name: "폰" });
 		await fireEvent.click(phoneSwitch);
 
 		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("플러그인 상태를 바꿀 수 없습니다"));
-		expect(phoneSwitch).toHaveAttribute("aria-checked", "false");
+		expect(screen.getByRole("switch", { name: "폰" })).toHaveAttribute("aria-checked", "false");
 	});
 
 	it("supports injecting a fake SettingsRepository without IPC", async () => {
@@ -247,7 +344,11 @@ describe("SettingsPage", () => {
 		});
 		render(SettingsPage, { props: { store: fake } });
 
-		expect(screen.getByLabelText("일일 한도 (USD)")).toHaveValue(3);
+		const nav = screen.getByRole("navigation", { name: "설정 메뉴" });
+		await fireEvent.click(within(nav).getByRole("button", { name: "예산 관리" }));
+		expect(screen.getByLabelText("일일 한도 (USD) 직접 입력")).toHaveValue(3);
+
+		await fireEvent.click(within(nav).getByRole("button", { name: "코어 플러그인" }));
 		const scheduleSwitch = screen.getByRole("switch", { name: "스케줄" });
 		await fireEvent.click(scheduleSwitch);
 		await waitFor(() => expect(get(fake.state).plugins.find((p) => p.id === "schedule")?.enabled).toBe(true));

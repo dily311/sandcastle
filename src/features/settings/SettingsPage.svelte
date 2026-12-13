@@ -1,249 +1,257 @@
 <script lang="ts">
 	import "$/lib/utils/i18n";
-	import { onMount } from "svelte";
+	import { onMount, type Component } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Blocks, BookOpen, KeyRound, Pencil, Plus, Trash2, Wallet } from "@lucide/svelte";
-	import ImportButton from "$/features/library/ImportButton.svelte";
-	import { confirmAction } from "$shared/stores/confirm.svelte";
-	import { toasts } from "$shared/stores/toast.svelte";
-	import { Badge, Button, ConfirmHost, EmptyState, IconButton, Input, Switch, Toasts } from "$shared/ui";
-	import Group from "./Group.svelte";
-	import ProviderEditor from "./ProviderEditor.svelte";
-	import { isKeylessLocalProfile, providerLabel } from "./providers";
-	import Row from "./Row.svelte";
-	import Section from "./Section.svelte";
-	import {
-		settingsStore,
-		type CorePluginId,
-		type ProviderProfile,
-		type SaveProfileInput,
-		type SettingsRepository,
-	} from "./settingsStore";
+	import { Blocks, BookOpen, ChevronLeft, KeyRound, Menu, Search, Wallet } from "@lucide/svelte";
+	import { layout } from "$/app/layout.svelte";
+	import { nav, type SettingsTab } from "$/app/nav.svelte";
+	import { ConfirmHost, IconButton, Input, Toasts } from "$shared/ui";
+	import ApiEditor from "./ApiEditor.svelte";
+	import ApiSection from "./ApiSection.svelte";
+	import BudgetSection from "./BudgetSection.svelte";
+	import LibrarySection from "./LibrarySection.svelte";
+	import PluginsSection from "./PluginsSection.svelte";
+	import { settingsStore, type SettingsRepository } from "./settingsStore";
 
-	type SectionId = "providers" | "library" | "budget" | "plugins";
-	type EditorState = { mode: "new" } | { mode: "edit"; profile: ProviderProfile };
+	interface Props {
+		store?: SettingsRepository;
+		tab?: SettingsTab;
+		edit?: string;
+		managedNav?: boolean;
+	}
 
-	let { store = settingsStore }: { store?: SettingsRepository } = $props();
+	let { store = settingsStore, tab: routeTab, edit: routeEdit, managedNav = false }: Props = $props();
 
-	const settings = $derived(store.state);
-	let active = $state<SectionId>("providers");
-	let editing = $state<EditorState | null>(null);
+	let localTab = $state<SettingsTab | undefined>(undefined);
+	let localEdit = $state<string | undefined>(undefined);
+
+	const effectiveRouteTab = $derived(managedNav ? routeTab : (localTab ?? routeTab));
+	const effectiveEdit = $derived(managedNav ? routeEdit : localEdit);
+	const tab = $derived<SettingsTab>(effectiveRouteTab ?? "api");
+	const mobileList = $derived(layout.narrow && !effectiveRouteTab);
 
 	onMount(() => {
 		void store.load().catch(() => {});
 	});
 
-	const navItems = $derived<{ id: SectionId; label: string; icon: typeof KeyRound }[]>([
-		{ id: "providers", label: $_("settings.providers.title"), icon: KeyRound },
-		{ id: "library", label: $_("settings.library.title"), icon: BookOpen },
-		{ id: "budget", label: $_("settings.budget.title"), icon: Wallet },
-		{ id: "plugins", label: $_("settings.plugins.title"), icon: Blocks },
+	interface Item {
+		id: SettingsTab;
+		label: string;
+		icon: typeof KeyRound;
+		keywords: string;
+		view: Component<any>;
+	}
+
+	const groups = $derived<{ id: string; title: string; items: Item[] }[]>([
+		{
+			id: "connect",
+			title: $_("settings.groups.connect"),
+			items: [
+				{
+					id: "api",
+					label: $_("settings.tabs.api"),
+					icon: KeyRound,
+					keywords: $_("settings.tabKeywords.api"),
+					view: ApiSection,
+				},
+				{
+					id: "budget",
+					label: $_("settings.tabs.budget"),
+					icon: Wallet,
+					keywords: $_("settings.tabKeywords.budget"),
+					view: BudgetSection,
+				},
+			],
+		},
+		{
+			id: "app",
+			title: $_("settings.groups.app"),
+			items: [
+				{
+					id: "plugins",
+					label: $_("settings.tabs.plugins"),
+					icon: Blocks,
+					keywords: $_("settings.tabKeywords.plugins"),
+					view: PluginsSection,
+				},
+			],
+		},
+		{
+			id: "data",
+			title: $_("settings.groups.data"),
+			items: [
+				{
+					id: "library",
+					label: $_("settings.tabs.library"),
+					icon: BookOpen,
+					keywords: $_("settings.tabKeywords.library"),
+					view: LibrarySection,
+				},
+			],
+		},
 	]);
 
-	const pluginText = $derived<Record<CorePluginId, { name: string; desc: string }>>({
-		phone: {
-			name: $_("settings.plugins.items.phone.name"),
-			desc: $_("settings.plugins.items.phone.desc"),
-		},
-		memory: {
-			name: $_("settings.plugins.items.memory.name"),
-			desc: $_("settings.plugins.items.memory.desc"),
-		},
-		schedule: {
-			name: $_("settings.plugins.items.schedule.name"),
-			desc: $_("settings.plugins.items.schedule.desc"),
-		},
-	});
+	const all = $derived(groups.flatMap((g) => g.items));
 
-	function parseBudgetInput(raw: string): number | null {
-		const trimmed = raw.trim();
-		if (!trimmed) return null;
-		const parsed = Number(trimmed);
-		if (!Number.isFinite(parsed) || parsed < 0) return null;
-		return parsed;
-	}
+	let query = $state("");
+	const q = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
+	const shown = $derived(
+		q.length
+			? groups
+					.map((g) => ({
+						...g,
+						items: g.items.filter((i) => q.every((word) => `${i.label} ${i.keywords}`.toLowerCase().includes(word))),
+					}))
+					.filter((g) => g.items.length)
+			: groups,
+	);
 
-	function jumpTo(id: SectionId) {
-		editing = null;
-		active = id;
-		document.getElementById(`settings-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-	}
+	const current = $derived(all.find((i) => i.id === tab) ?? all[0]);
+	const currentId = $derived(current.id);
+	const CurrentView = $derived(current.view);
 
-	async function handleSaveProfile(input: SaveProfileInput, apiKey: string | null) {
-		await store.saveProfile(input, apiKey);
-		editing = null;
-		toasts.success($_("settings.providers.savedToast"));
-	}
-
-	async function handleDeleteProfile(profile: ProviderProfile) {
-		const ok = await confirmAction({
-			title: $_("settings.providers.deleteTitle"),
-			message: $_("settings.providers.deleteMsg", { values: { name: profile.name } }),
-			confirmLabel: $_("common.delete"),
-			danger: true,
-		});
-		if (!ok) return;
-		try {
-			await store.deleteProfile(profile.id);
-			toasts.success($_("settings.providers.deletedToast"));
-		} catch {
-			// error toast handled by IPC client
+	function select(id: SettingsTab) {
+		if (managedNav) {
+			void nav.go({ page: "settings", tab: id });
+		} else {
+			localTab = id;
+			localEdit = undefined;
 		}
 	}
 
-	function handleBudgetChange(patch: { dailyUsd?: number | null; monthlyUsd?: number | null }) {
-		void store.setBudgetLimits(patch).catch(() => {});
+	function openApiEdit(id: string) {
+		if (managedNav) {
+			void nav.go({ page: "settings", tab: "api", edit: id });
+		} else {
+			localTab = "api";
+			localEdit = id;
+		}
 	}
 
-	function handlePluginToggle(id: CorePluginId, checked: boolean) {
-		void store.setPluginEnabled(id, checked).catch(() => {});
+	function replaceApiEdit(id: string) {
+		if (managedNav) {
+			void nav.replace({ page: "settings", tab: "api", edit: id });
+		} else {
+			localTab = "api";
+			localEdit = id;
+		}
 	}
+
+	function backToApiList() {
+		if (managedNav) {
+			void nav.replace({ page: "settings", tab: "api" });
+		} else {
+			localTab = "api";
+			localEdit = undefined;
+		}
+	}
+
+	function backToSettingsList() {
+		if (managedNav) {
+			void nav.go({ page: "settings" });
+		} else {
+			localTab = undefined;
+			localEdit = undefined;
+		}
+	}
+
+	let body: HTMLDivElement | undefined = $state();
+	let lastNavKey = "";
+	$effect(() => {
+		const navKey = `${currentId}:${effectiveEdit ?? ""}`;
+		if (navKey !== lastNavKey) {
+			lastNavKey = navKey;
+			if (body && typeof body.scrollTo === "function") {
+				body.scrollTo({ top: 0 });
+			} else if (body) {
+				body.scrollTop = 0;
+			}
+		}
+	});
 </script>
 
-<div class="settings">
+<div
+	class="settings"
+	class:desktop={!layout.mobile}
+	class:mobile={layout.mobile}
+	class:narrow={layout.narrow}
+	class:listing={mobileList}
+>
 	<nav class="side" aria-label={$_("uiPolish.settingsNavAria")}>
-		<ul>
-			{#each navItems as item (item.id)}
-				<li>
-					<button
-						type="button"
-						class:on={active === item.id}
-						aria-current={active === item.id ? "location" : undefined}
-						onclick={() => jumpTo(item.id)}
-					>
-						<item.icon />{item.label}
-					</button>
-				</li>
-			{/each}
-		</ul>
+		{#if layout.narrow}
+			<div class="narrow-bar">
+				<IconButton label={$_("settings.chrome.menuTitle")} size="sm" onclick={() => layout.toggleSidebar()}>
+					<Menu />
+				</IconButton>
+				<span>{$_("nav.settings")}</span>
+			</div>
+		{/if}
+		<div class="search">
+			<Input
+				bind:value={query}
+				placeholder={$_("settings.searchPlaceholder")}
+				aria-label={$_("settings.searchPlaceholder")}
+				type="search"
+			>
+				{#snippet leading()}<Search />{/snippet}
+			</Input>
+		</div>
+		{#each shown as g (g.id)}
+			<p class="group">{g.title}</p>
+			<ul>
+				{#each g.items as it (it.id)}
+					<li>
+						<button
+							type="button"
+							class:on={current.id === it.id}
+							aria-current={current.id === it.id ? "page" : undefined}
+							onclick={() => select(it.id)}
+						>
+							<it.icon />{it.label}
+						</button>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="none">{$_("settings.noMatch")}</p>
+		{/each}
 	</nav>
 
-	<div class="body">
+	<div class="body" bind:this={body}>
 		<div class="inner">
-			{#if editing}
-				<ProviderEditor
-					profile={editing.mode === "edit" ? editing.profile : null}
-					defaultWhenNew={$settings.providers.length === 0}
-					onsave={handleSaveProfile}
-					oncancel={() => (editing = null)}
-				/>
+			{#if layout.narrow && !mobileList && !(currentId === "api" && effectiveEdit)}
+				<div class="narrow-bar">
+					<IconButton label={$_("settings.chrome.backAria")} size="sm" onclick={backToSettingsList}>
+						<ChevronLeft />
+					</IconButton>
+					<span>{$_("nav.settings")}</span>
+				</div>
+			{/if}
+			{#if currentId === "api" && effectiveEdit}
+				{#key effectiveEdit}
+					<ApiEditor
+						{store}
+						editId={effectiveEdit}
+						{managedNav}
+						onback={backToApiList}
+						onsaved={replaceApiEdit}
+					/>
+				{/key}
+			{:else if currentId === "api"}
+				<ApiSection {store} onedit={openApiEdit} />
 			{:else}
-				<section id="settings-providers" class="block">
-					<Section title={$_("settings.providers.title")} lead={$_("settings.providers.lead")}>
-						{#snippet actions()}
-							<Button size="sm" variant="primary" onclick={() => (editing = { mode: "new" })}>
-								{#snippet icon()}<Plus />{/snippet}
-								{$_("settings.providers.add")}
-							</Button>
-						{/snippet}
-						{#if $settings.providers.length}
-							<Group>
-								{#each $settings.providers as profile (profile.id)}
-									<Row
-										label={profile.name}
-										desc={`${providerLabel(profile.provider)} · ${profile.model}`}
-									>
-										{#if profile.isDefault}<Badge tone="accent">{$_("common.default")}</Badge>{/if}
-										{#if !profile.keySaved && !isKeylessLocalProfile(profile.provider, profile.baseUrl)}
-											<Badge tone="warning"><KeyRound /> {$_("settings.providers.noKey")}</Badge>
-										{/if}
-										<IconButton
-											size="sm"
-											label={$_("common.edit")}
-											onclick={() => (editing = { mode: "edit", profile })}
-										>
-											<Pencil />
-										</IconButton>
-										<IconButton
-											size="sm"
-											variant="danger"
-											label={$_("common.delete")}
-											onclick={() => handleDeleteProfile(profile)}
-										>
-											<Trash2 />
-										</IconButton>
-									</Row>
-								{/each}
-							</Group>
-						{:else}
-							<Group flush>
-								<EmptyState
-									title={$_("settings.providers.emptyTitle")}
-									description={$_("settings.providers.emptyDesc")}
-								>
-									{#snippet icon()}<KeyRound />{/snippet}
-								</EmptyState>
-							</Group>
-						{/if}
-					</Section>
-				</section>
-
-				<section id="settings-library" class="block">
-					<Section title={$_("settings.library.title")} lead={$_("settings.library.lead")}>
-						<Group>
-							<Row label={$_("settings.library.importLabel")} desc={$_("settings.library.importDesc")} nowrap>
-								<ImportButton />
-							</Row>
-						</Group>
-					</Section>
-				</section>
-
-				<section id="settings-budget" class="block">
-					<Section title={$_("settings.budget.title")} lead={$_("settings.budget.lead")}>
-						<Group title={$_("settings.budget.limits")}>
-							<Row label={$_("settings.budget.dailyLimit")} desc={$_("settings.budget.dailyLimitDesc")}>
-								<Input
-									class="limit-input"
-									type="number"
-									min="0"
-									step="0.5"
-									aria-label={$_("settings.budget.dailyLimit")}
-									placeholder={$_("settings.budget.noLimit")}
-									value={$settings.budget.dailyUsd ?? ""}
-									onchange={(e) => handleBudgetChange({ dailyUsd: parseBudgetInput(e.currentTarget.value) })}
-								/>
-							</Row>
-							<Row label={$_("settings.budget.monthlyLimit")} desc={$_("settings.budget.monthlyLimitDesc")}>
-								<Input
-									class="limit-input"
-									type="number"
-									min="0"
-									step="1"
-									aria-label={$_("settings.budget.monthlyLimit")}
-									placeholder={$_("settings.budget.noLimit")}
-									value={$settings.budget.monthlyUsd ?? ""}
-									onchange={(e) => handleBudgetChange({ monthlyUsd: parseBudgetInput(e.currentTarget.value) })}
-								/>
-							</Row>
-						</Group>
-					</Section>
-				</section>
-
-				<section id="settings-plugins" class="block">
-					<Section title={$_("settings.plugins.title")} lead={$_("settings.plugins.lead")}>
-						<Group title={$_("settings.plugins.coreGroup")}>
-							{#each $settings.plugins as plugin (plugin.id)}
-								{@const meta = pluginText[plugin.id]}
-								<Row label={meta.name} desc={meta.desc} nowrap>
-									{#if plugin.paid}<Badge tone="neutral">{$_("settings.plugins.paidBadge")}</Badge>{/if}
-									<Switch
-										checked={plugin.enabled}
-										label={meta.name}
-										hideLabel
-										onchange={(checked) => handlePluginToggle(plugin.id, checked)}
-									/>
-								</Row>
-							{/each}
-						</Group>
-					</Section>
-				</section>
+				{#key currentId}
+					<CurrentView {store} />
+				{/key}
 			{/if}
 		</div>
 	</div>
 </div>
 
-<Toasts />
-<ConfirmHost />
+{#if !managedNav}
+	<Toasts />
+	<ConfirmHost />
+{/if}
 
 <style>
 	.settings {
@@ -257,6 +265,28 @@
 		border-right: 1px solid var(--border);
 		background: var(--bg);
 		overflow: auto;
+	}
+	.narrow-bar {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		margin-bottom: var(--space-3);
+		font-size: var(--text-sm);
+		color: var(--text-muted);
+	}
+	.search {
+		margin-bottom: var(--space-3);
+	}
+	.group {
+		margin: var(--space-4) var(--space-2) var(--space-1);
+		font-size: var(--text-xs);
+		font-weight: 600;
+		color: var(--text-faint);
+	}
+	.none {
+		padding: var(--space-4) var(--space-2);
+		font-size: var(--text-sm);
+		color: var(--text-faint);
 	}
 	.side ul {
 		list-style: none;
@@ -298,31 +328,21 @@
 		background: var(--surface-2);
 	}
 	.inner {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-8);
 		max-width: var(--page-narrow);
 		margin: 0 auto;
 		padding: var(--space-8) var(--space-6);
 	}
-	.block :global(.limit-input) {
-		width: 140px;
+	.settings.narrow {
+		grid-template-columns: minmax(0, 1fr);
 	}
-	@media (max-width: 720px) {
-		.settings {
-			grid-template-columns: minmax(0, 1fr);
-			grid-template-rows: auto minmax(0, 1fr);
-		}
-		.side {
-			border-right: none;
-			border-bottom: 1px solid var(--border);
-		}
-		.side ul {
-			display: flex;
-			gap: var(--space-1);
-		}
-		.side button {
-			width: auto;
-		}
+	.settings.narrow:not(.listing) .side,
+	.settings.listing .body {
+		display: none;
+	}
+	.settings.listing .side {
+		border-right: none;
+	}
+	.settings.listing .side button {
+		height: var(--touch-target);
 	}
 </style>

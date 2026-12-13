@@ -12,7 +12,7 @@
 
 <header class="head">
 	<div>
-		<h2>{title}</h2>
+		<h1>{title}</h1>
 		{#if lead}<p class="lead">{lead}</p>{/if}
 	</div>
 	{#if actions}<div class="actions">{@render actions()}</div>{/if}
@@ -27,7 +27,7 @@
 		gap: var(--space-4);
 		margin-bottom: var(--space-4);
 	}
-	h2 {
+	h1 {
 		font-size: var(--text-xl);
 	}
 	.lead {

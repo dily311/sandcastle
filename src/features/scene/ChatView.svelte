@@ -11,20 +11,24 @@
 	import NewStoryDialog from "./NewStoryDialog.svelte";
 	import RichText from "./RichText.svelte";
 	import SentPromptDialog from "./SentPromptDialog.svelte";
-	import StorySidebar from "./StorySidebar.svelte";
+	import { layout } from "$/app/layout.svelte";
+	import Sidebar from "$/app/Sidebar.svelte";
 	import TypingIndicator from "./TypingIndicator.svelte";
 	import { sceneStore, type SceneStore } from "./sceneStore.svelte";
 	import type { CreateStoryInput, DraftStatus, PromptPreview, StoryOptions } from "./types";
 
 	let {
 		store = sceneStore,
+		embedded = false,
 		onOpenSettings,
 	}: {
 		store?: SceneStore;
+		embedded?: boolean;
 		onOpenSettings?: () => void;
 	} = $props();
 
 	let showList = $state(true);
+	const listShown = $derived(!embedded && showList);
 	let draft = $state("");
 	let composing = false;
 
@@ -268,11 +272,14 @@
 	}
 </script>
 
-<div class="chat sc-chat" class:no-list={!showList} class:no-panel={!showSidePanel}>
-	{#if showList}
-		<StorySidebar
+<div class="chat sc-chat" class:no-list={!listShown} class:no-panel={!showSidePanel}>
+	{#if listShown}
+		<Sidebar
 			stories={store.stories}
 			activeStoryId={store.activeStoryId}
+			ariaLabel={$_("scene.storyListAria")}
+			showNav={false}
+			showBottom={false}
 			onopen={(id) => void store.selectStory(id)}
 			oncreate={() => void openNewStory()}
 			onclose={() => (showList = false)}
@@ -282,7 +289,11 @@
 	<section class="reader">
 		<header class="scene-head">
 			<div class="scene-head-left">
-				{#if !showList}
+				{#if embedded && !layout.sidebar}
+					<IconButton label={$_("settings.chrome.openSidebar")} size="sm" variant="soft" onclick={() => layout.toggleSidebar()}>
+						<PanelLeft />
+					</IconButton>
+				{:else if !embedded && !showList}
 					<IconButton label={$_("scene.openListAria")} size="sm" variant="soft" onclick={() => (showList = true)}>
 						<PanelLeft />
 					</IconButton>
@@ -541,7 +552,9 @@
 	onclose={() => (previewOpen = false)}
 />
 
-<Toasts />
+{#if !embedded}
+	<Toasts />
+{/if}
 
 <style>
 	.chat {

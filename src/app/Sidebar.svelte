@@ -1,0 +1,528 @@
+<script lang="ts">
+	import { _ } from "svelte-i18n";
+	import { ChevronDown, House, PanelLeft, Plus, Search, Settings, X } from "@lucide/svelte";
+	import { relative } from "$/features/scene/time";
+	import type { StorySummary } from "$/features/scene/types";
+	import { Avatar, IconButton } from "$shared/ui";
+	import { layout, SIDEBAR_MAX, SIDEBAR_MIN } from "./layout.svelte";
+	import { nav } from "./nav.svelte";
+
+	interface Props {
+		stories: StorySummary[];
+		activeStoryId: string | null;
+		onopen: (id: string) => void;
+		oncreate?: () => void;
+		onclose?: () => void;
+		ariaLabel?: string;
+		showNav?: boolean;
+		showBottom?: boolean;
+	}
+
+	let {
+		stories,
+		activeStoryId,
+		onopen,
+		oncreate,
+		onclose,
+		ariaLabel,
+		showNav = true,
+		showBottom = true,
+	}: Props = $props();
+
+	const PAGE = 20;
+	let shown = $state(PAGE);
+	let recentOpen = $state(true);
+	let searchOpen = $state(false);
+	let convQuery = $state("");
+
+	const cur = $derived(nav.current);
+	const resolvedAriaLabel = $derived(ariaLabel ?? $_("settings.chrome.appMenuAria"));
+	const convQ = $derived(convQuery.trim().toLowerCase());
+
+	const filtered = $derived(
+		stories.filter((s) => {
+			if (!convQ) return true;
+			const title = (s.title || "").toLowerCase();
+			const cast = (s.castActors ?? []).map((a) => a.name.toLowerCase()).join(" ");
+			return title.includes(convQ) || cast.includes(convQ);
+		}),
+	);
+	const shownStories = $derived(filtered.slice(0, shown));
+
+	function isSelected(id: string): boolean {
+		if (showNav) return cur.page === "scene" && activeStoryId === id;
+		return activeStoryId === id;
+	}
+
+	function avatarName(story: StorySummary): string {
+		return story.castActors?.[0]?.name || story.title || "?";
+	}
+
+	function storyTooltip(story: StorySummary): string {
+		const title = story.title || $_("scene.untitledStory");
+		return story.at ? `${title} · ${relative(story.at)}` : title;
+	}
+
+	function openStory(id: string) {
+		onopen(id);
+		if (showNav) {
+			void nav.go({ page: "scene", storyId: id });
+		}
+	}
+
+	function openHome() {
+		void nav.go({ page: "scene", storyId: activeStoryId ?? undefined });
+	}
+
+	function openSettings() {
+		void nav.go({ page: "settings" });
+	}
+
+	let dragging = $state(false);
+	function startResize(e: PointerEvent) {
+		e.preventDefault();
+		const startX = e.clientX;
+		const startW = layout.sidebarWidth;
+		dragging = true;
+		const move = (ev: PointerEvent) => layout.setSidebarWidth(startW + (ev.clientX - startX));
+		const up = () => {
+			layout.setSidebarWidth(layout.sidebarWidth, true);
+			dragging = false;
+			window.removeEventListener("pointermove", move);
+			window.removeEventListener("pointerup", up);
+			document.body.style.cursor = "";
+		};
+		document.body.style.cursor = "col-resize";
+		window.addEventListener("pointermove", move);
+		window.addEventListener("pointerup", up);
+	}
+	function resizeKey(e: KeyboardEvent) {
+		const d = e.key === "ArrowLeft" ? -16 : e.key === "ArrowRight" ? 16 : 0;
+		if (!d) return;
+		e.preventDefault();
+		layout.setSidebarWidth(layout.sidebarWidth + d, true);
+	}
+</script>
+
+<aside class="sidebar sc-sidebar" aria-label={resolvedAriaLabel} style:--sidebar-width="{layout.sidebarWidth}px">
+	{#if showNav}
+		<nav aria-label={$_("settings.chrome.navAria")}>
+			<button
+				type="button"
+				class="item"
+				class:on={cur.page === "scene"}
+				aria-current={cur.page === "scene" ? "page" : undefined}
+				onclick={openHome}
+			>
+				<House /><span>{$_("nav.home")}</span>
+			</button>
+		</nav>
+	{/if}
+
+	<div class="lists">
+		{#if searchOpen || convQuery}
+			<div class="sb-search">
+				<Search />
+				<input
+					bind:value={convQuery}
+					placeholder={$_("sidebar.searchPlaceholder")}
+					aria-label={$_("sidebar.searchChats")}
+				/>
+				{#if convQuery}
+					<button
+						type="button"
+						class="sb-clear"
+						aria-label={$_("common.reset")}
+						onclick={() => (convQuery = "")}
+					>
+						<X />
+					</button>
+				{/if}
+			</div>
+		{/if}
+
+		<div class="listbar">
+			<button
+				type="button"
+				class="group head"
+				aria-expanded={recentOpen}
+				onclick={() => (recentOpen = !recentOpen)}
+			>
+				<span class="gn">{$_("sidebar.recentChats")}</span><ChevronDown class={recentOpen ? "" : "rot"} />
+			</button>
+			<span class="sp"></span>
+			<IconButton
+				label={$_("sidebar.searchChats")}
+				size="sm"
+				active={searchOpen || !!convQuery}
+				onclick={() => {
+					searchOpen = !searchOpen;
+					if (!searchOpen) convQuery = "";
+				}}
+			>
+				<Search />
+			</IconButton>
+			{#if oncreate}
+				<IconButton label={$_("scene.newStoryAria")} size="sm" onclick={oncreate}>
+					<Plus />
+				</IconButton>
+			{/if}
+			{#if onclose}
+				<IconButton label={$_("scene.closeListAria")} size="sm" onclick={onclose}>
+					<PanelLeft />
+				</IconButton>
+			{/if}
+		</div>
+
+		{#if recentOpen}
+			<ul class="tree">
+				{#each shownStories as story (story.id)}
+					<li class="row" class:on={isSelected(story.id)}>
+						<button
+							type="button"
+							class="open"
+							aria-current={isSelected(story.id) ? "true" : undefined}
+							title={storyTooltip(story)}
+							onclick={() => openStory(story.id)}
+						>
+							<Avatar name={avatarName(story)} size={18} />
+							<span class="t">{story.title || $_("scene.untitledStory")}</span>
+						</button>
+					</li>
+				{/each}
+				{#if !shownStories.length}
+					<li class="empty">{$_("scene.noStories")}</li>
+				{:else if filtered.length > shownStories.length}
+					<li>
+						<button type="button" class="show-more" onclick={() => (shown += PAGE)}>
+							{$_("settings.chrome.showMore")}
+							<small>{$_("settings.chrome.remainingCount", { values: { count: filtered.length - shownStories.length } })}</small>
+						</button>
+					</li>
+				{/if}
+			</ul>
+		{/if}
+	</div>
+
+	{#if showBottom}
+		<div class="bottom">
+			<div class="profile"></div>
+			<IconButton
+				label={$_("nav.settings")}
+				active={cur.page === "settings"}
+				aria-current={cur.page === "settings" ? "page" : undefined}
+				onclick={openSettings}
+			>
+				<Settings />
+			</IconButton>
+		</div>
+	{/if}
+
+	{#if !layout.narrow}
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+		<div
+			class="grip"
+			class:drag={dragging}
+			role="separator"
+			aria-orientation="vertical"
+			aria-label={$_("settings.chrome.resizeSidebarAria")}
+			aria-valuemin={SIDEBAR_MIN}
+			aria-valuemax={SIDEBAR_MAX}
+			aria-valuenow={layout.sidebarWidth}
+			tabindex="0"
+			onpointerdown={startResize}
+			onkeydown={resizeKey}
+		></div>
+	{/if}
+</aside>
+
+<style>
+	.sidebar {
+		display: flex;
+		flex-direction: column;
+		position: relative;
+		width: var(--sidebar-width, 220px);
+		flex: none;
+		height: 100%;
+		padding: 0;
+		border-right: 1px solid var(--border);
+		background: var(--bg);
+		overflow: hidden;
+	}
+	nav,
+	.bottom,
+	.listbar {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		margin: var(--space-3) 0 var(--space-1);
+	}
+	.listbar .group.head {
+		flex: 0 1 auto;
+		min-width: 0;
+		margin: 0;
+		padding: 0 0 0 var(--space-1);
+		height: 28px;
+	}
+	.sp {
+		flex: 1;
+	}
+	.gn {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.group.head :global(svg) {
+		flex: none;
+	}
+	.grip {
+		position: absolute;
+		top: 0;
+		right: -3px;
+		bottom: 0;
+		z-index: 2;
+		width: 7px;
+		padding: 0;
+		border: none;
+		background: transparent;
+		cursor: col-resize;
+		touch-action: none;
+	}
+	.grip:hover,
+	.grip:focus-visible,
+	.grip.drag {
+		background: color-mix(in oklab, var(--accent) 35%, transparent);
+		outline: none;
+	}
+	nav {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+		padding: 0 var(--space-2);
+	}
+	.item {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		width: 100%;
+		height: 32px;
+		padding: 0 var(--space-2);
+		border: none;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		cursor: pointer;
+	}
+	.item :global(svg) {
+		width: 16px;
+		height: 16px;
+	}
+	@media (hover: hover) {
+		.item:hover {
+			background: var(--surface-hover);
+			color: var(--text);
+		}
+	}
+	.item.on {
+		background: var(--accent-soft);
+		color: var(--text);
+		font-weight: 600;
+	}
+	.item.on :global(svg) {
+		color: var(--accent);
+	}
+	.sb-search {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: var(--space-2) var(--space-2) 0;
+		padding: 0 var(--space-2);
+		height: var(--control-sm);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		background: var(--surface);
+		color: var(--text-faint);
+	}
+	.sb-search:focus-within {
+		border-color: var(--accent);
+	}
+	.sb-search :global(svg) {
+		width: 13px;
+		height: 13px;
+		flex: none;
+	}
+	.sb-search input {
+		flex: 1;
+		min-width: 0;
+		border: none;
+		outline: none;
+		background: transparent;
+		color: var(--text);
+		font: inherit;
+		font-size: var(--text-xs);
+	}
+	.sb-clear {
+		display: grid;
+		place-items: center;
+		padding: 2px;
+		border: none;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		color: var(--text-faint);
+		cursor: pointer;
+	}
+	.sb-clear:hover {
+		color: var(--text);
+		background: var(--surface-hover);
+	}
+	.lists {
+		display: flex;
+		flex-direction: column;
+		flex: 1;
+		min-height: 0;
+		overflow: hidden;
+	}
+	.lists ul {
+		padding: 0 var(--space-2);
+		overflow-y: auto;
+	}
+	.lists ul.tree {
+		flex: 1;
+		min-height: 0;
+		padding-bottom: var(--space-2);
+	}
+	.show-more {
+		display: block;
+		width: 100%;
+		padding: var(--space-2);
+		border: none;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--text-sm);
+		cursor: pointer;
+	}
+	.show-more:hover {
+		background: var(--surface-hover);
+		color: var(--text);
+	}
+	.show-more small {
+		color: var(--text-faint);
+	}
+	.group {
+		font-size: var(--text-xs);
+		font-weight: 600;
+		color: var(--text-faint);
+	}
+	.group.head {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		padding: 0;
+		border: none;
+		background: none;
+		font-family: inherit;
+		cursor: pointer;
+	}
+	.group.head:hover {
+		color: var(--text-muted);
+	}
+	.group.head :global(svg) {
+		width: 13px;
+		height: 13px;
+		transition: transform var(--duration-fast) var(--ease);
+	}
+	.group.head :global(.rot) {
+		transform: rotate(-90deg);
+	}
+	.listbar {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		margin: var(--space-3) 2px var(--space-1);
+		padding: 2px 2px 2px var(--space-1);
+		border-radius: var(--radius-sm);
+	}
+	.listbar:hover {
+		background: var(--surface-hover);
+	}
+	.empty {
+		margin: var(--space-3) var(--space-2);
+		font-size: var(--text-sm);
+		color: var(--text-faint);
+	}
+	ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.row {
+		position: relative;
+		display: flex;
+		align-items: center;
+		border-radius: var(--radius-sm);
+	}
+	.row:focus-within {
+		background: var(--surface-hover);
+	}
+	@media (hover: hover) {
+		.row:hover {
+			background: var(--surface-hover);
+		}
+	}
+	.row.on {
+		background: var(--surface-active);
+	}
+	.open {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		flex: 1;
+		min-width: 0;
+		height: 30px;
+		padding: 0 var(--space-2) 0 calc(var(--space-2) + var(--depth, 0) * 16px);
+		border: none;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--text-sm);
+		text-align: left;
+		cursor: pointer;
+	}
+	.open:focus-visible {
+		outline-offset: -2px;
+	}
+	.row:hover .open,
+	.row.on .open {
+		color: var(--text);
+	}
+	.t {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.bottom {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		padding: var(--space-2) var(--space-2) 0;
+		border-top: 1px solid var(--border);
+	}
+	.profile {
+		position: relative;
+		flex: 1;
+		min-width: 0;
+	}
+	@media (pointer: coarse) {
+		.item,
+		.open {
+			height: var(--touch-target);
+		}
+	}
+</style>
