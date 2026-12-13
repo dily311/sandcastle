@@ -3,6 +3,7 @@
 	import { _ } from "svelte-i18n";
 	import { Settings2 } from "@lucide/svelte";
 	import { Button } from "$shared/ui";
+	import ChatView from "$/features/scene/ChatView.svelte";
 	import SettingsPage from "$/features/settings/SettingsPage.svelte";
 
 	let view = $state<"home" | "settings">("home");
@@ -37,7 +38,7 @@
 		{#if view === "settings"}
 			<SettingsPage />
 		{:else}
-			<div class="placeholder"></div>
+			<ChatView />
 		{/if}
 	</main>
 </div>
@@ -77,8 +78,5 @@
 	.content {
 		min-height: 0;
 		overflow: hidden;
-	}
-	.placeholder {
-		height: 100%;
 	}
 </style>

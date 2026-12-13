@@ -1,0 +1,42 @@
+{
+	"scene": {
+		"storyListTitle": "이야기",
+		"storyListAria": "이야기 목록",
+		"openListAria": "이야기 목록 열기",
+		"closeListAria": "이야기 목록 닫기",
+		"untitledStory": "제목 없는 이야기",
+		"noStories": "이야기가 없습니다",
+		"noStorySelectedTitle": "선택된 이야기가 없습니다",
+		"noStorySelectedDesc": "왼쪽 목록에서 이야기를 골라 장면을 이어 가세요.",
+		"emptySceneHint": "첫 문장을 보내 장면을 시작해 보세요.",
+		"inputAria": "메시지 입력",
+		"inputPlaceholder": "메시지를 입력하세요 (Enter로 보내기, Shift+Enter로 줄바꿈)",
+		"sendAria": "보내기",
+		"stopGenAria": "응답 멈추기",
+		"typingAria": "응답 입력 중",
+		"generatingStamp": "입력 중",
+		"meFallback": "나",
+		"systemFallback": "장면",
+		"time": {
+			"justNow": "방금 전",
+			"minutesAgo": "{n}분 전",
+			"hoursAgo": "{n}시간 전",
+			"daysAgo": "{n}일 전",
+			"monthsAgo": "{n}개월 전",
+			"yearsAgo": "{n}년 전"
+		},
+		"stub": {
+			"userName": "나",
+			"yunaName": "유나",
+			"minjiName": "민지",
+			"story1Title": "비 오는 날의 서점",
+			"story1Msg1": "서점 문 앞 처마 아래서 우산을 접으며 유나가 고개를 돌렸다.\n\"왔어? 비가 생각보다 많이 오네.\"",
+			"story1Msg2": "우산 끝에서 빗물이 뚝뚝 떨어졌다.\n\"응, 생각보다 일찍 도착했네. 안으로 들어갈까?\"",
+			"story1Msg3": "\"그래, 안쪽 창가 자리 비어 있더라.\"\n유나가 문을 열자 종이 냄새와 따뜻한 커피 향이 번졌다.",
+			"story2Title": "옥상 벤치의 오후",
+			"story2Msg1": "민지가 자판기에서 뽑은 따뜻한 캔을 건네며 웃었다.\n\"오늘 바람이 딱 좋지 않아?\"",
+			"replyChunk1": "\"잠깐만, 그 얘기 좀 더 들려줘.\"\n",
+			"replyChunk2": "{actor}가 시선을 맞추며 천천히 고개를 끄덕였다. \"{snippet}\""
+		}
+	}
+}
