@@ -1,0 +1,98 @@
+use std::path::Path;
+
+use rusqlite::{params, Connection, TransactionBehavior};
+
+use crate::{clock, ClockMode, Error, Result};
+
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_story.sql")];
+
+pub struct Store(pub(crate) Connection);
+
+impl Store {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::initialize(Connection::open(path)?)
+    }
+
+    pub fn in_memory() -> Result<Self> {
+        Self::initialize(Connection::open_in_memory()?)
+    }
+
+    fn initialize(mut conn: Connection) -> Result<Self> {
+        conn.pragma_update(None, "foreign_keys", true)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if !(0..=MIGRATIONS.len() as i64).contains(&version) {
+            return Err(Error::Version(version));
+        }
+        for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
+            tx.execute_batch(sql)?;
+            tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+        }
+        tx.commit()?;
+        Ok(Self(conn))
+    }
+
+    pub fn add_person(&mut self, id: &str, kind: &str, name: &str) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO person(id, kind, name) VALUES (?, ?, ?)",
+            [id, kind, name],
+        )?;
+        Ok(())
+    }
+
+    pub fn create_story(&mut self, id: &str, title: &str, mode: ClockMode, at: &str) -> Result<()> {
+        clock::parse(at)?;
+        self.0.execute(
+            "INSERT INTO story(id, title, clock_mode, clock_at) VALUES (?, ?, ?, ?)",
+            params![id, title, mode.as_str(), at],
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixture::{message, NOW};
+
+    #[test]
+    fn memory_enforces_schema() -> Result<()> {
+        let mut db = Store::in_memory()?;
+        assert!(db.add_person("p", "unknown", "P").is_err());
+        db.add_person("p", "cast", "P")?;
+        assert!(db.add_person("p", "persona", "P").is_err());
+        assert!(db
+            .create_story("s", "Story", ClockMode::Real, "yesterday")
+            .is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn file_reopens_without_reapplying_migrations() -> Result<()> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("story-{}.sqlite", std::process::id()));
+        {
+            let mut db = Store::open(&path)?;
+            db.add_person("a", "character", "A")?;
+            db.create_story("s", "Story", ClockMode::Real, NOW)?;
+            db.append("s", message("hello", &["a"]))?;
+        }
+        let db = Store::open(&path)?;
+        assert_eq!(db.view("s", &["a"])?[0].body, "hello");
+        let version: i64 =
+            db.0.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        assert_eq!(version, MIGRATIONS.len() as i64);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_newer_schema() -> Result<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "user_version", 999)?;
+        assert!(matches!(Store::initialize(conn), Err(Error::Version(999))));
+        Ok(())
+    }
+}
