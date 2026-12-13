@@ -30,7 +30,8 @@
 		"stopSelect": "선택 완료",
 		"unitImage": "장",
 		"unitItem": "개",
-		"unknownError": "알 수 없는 오류가 발생했습니다"
+		"unknownError": "알 수 없는 오류가 발생했습니다",
+		"copy": "복사"
 	},
 	"nav": {
 		"character": "캐릭터",
@@ -143,7 +144,8 @@
 		"viewOptions": "그룹화·필터·정렬·표시"
 	},
 	"toast": {
-		"close": "닫기"
+		"close": "닫기",
+		"defaultSource": "알림"
 	},
 	"ui": {
 		"avatarEditTitle": "프로필 그림",

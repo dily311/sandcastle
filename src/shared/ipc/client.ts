@@ -1,5 +1,6 @@
 import type { AppErrorResponse_Serialize, ErrorCode } from "$/ipc/bindings";
 import { tr } from "$/lib/utils/i18n";
+import { logs } from "$shared/stores/log.svelte";
 import { toasts } from "$shared/stores/toast.svelte";
 
 const $_ = tr;
@@ -75,11 +76,13 @@ export async function call<T>(promise: Promise<T>, opts: CallOptions = {}): Prom
 		return await promise;
 	} catch (e) {
 		const err = toAppError(e);
+		logs.error(opts.source ?? "ipc", `${err.code} · ${err.message}`, err.details);
 		if (!opts.silent) {
 			toasts.show({
 				tone: "error",
 				message: err.message,
 				detail: err.code !== "UNKNOWN" ? err.code : undefined,
+				log: false,
 			});
 		}
 		throw err;

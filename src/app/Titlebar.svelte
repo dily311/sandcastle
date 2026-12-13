@@ -51,6 +51,9 @@
 		plugins: $_("settings.tabs.plugins"),
 		library: $_("settings.tabs.library"),
 		prompts: $_("settings.tabs.prompts"),
+		activity: $_("settings.tabs.activity"),
+		lint: $_("settings.tabs.lint"),
+		log: $_("settings.tabs.log"),
 	});
 
 	const story = $derived(nav.current.page === "scene" ? scene.activeStory : null);

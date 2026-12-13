@@ -51,7 +51,7 @@ describe("i18n", () => {
 	});
 
 	it("defines every static $_() key used in source files and keeps no unused keys", () => {
-		const re = /\$_\(\s*["']([^"'${}]+)["']/g;
+		const re = /(?:\$_|\btr|get\(_\))\(\s*["']([^"'${}]+)["']/g;
 		const defined = new Set(keysByLang.get("ko") ?? []);
 		const referenced = new Set<string>();
 		const missing: string[] = [];

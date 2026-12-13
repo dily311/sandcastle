@@ -1,4 +1,4 @@
-export type SettingsTab = "general" | "theme" | "chat" | "api" | "budget" | "plugins" | "library";
+export type SettingsTab = "general" | "theme" | "chat" | "api" | "budget" | "plugins" | "library" | "prompts" | "activity" | "lint" | "log";
 
 export type Route =
 	| { page: "scene"; storyId?: string }

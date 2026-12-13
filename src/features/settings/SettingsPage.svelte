@@ -2,16 +2,19 @@
 	import "$/lib/utils/i18n";
 	import { onMount, type Component } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Blocks, BookOpen, ChevronLeft, KeyRound, Menu, MessagesSquare, Palette, ScrollText, Search, Settings2, Wallet } from "@lucide/svelte";
+	import { Activity, Blocks, BookOpen, ChevronLeft, KeyRound, ListChecks, Menu, MessagesSquare, Palette, ScrollText, Search, Settings2, Wallet } from "@lucide/svelte";
 	import { layout } from "$/app/layout.svelte";
 	import { nav, type SettingsTab } from "$/app/nav.svelte";
 	import { ConfirmHost, IconButton, Input, Toasts } from "$shared/ui";
+	import ActivitySection from "./ActivitySection.svelte";
 	import ApiEditor from "./ApiEditor.svelte";
 	import ApiSection from "./ApiSection.svelte";
 	import BudgetSection from "./BudgetSection.svelte";
 	import ChatSection from "./ChatSection.svelte";
 	import GeneralSection from "./GeneralSection.svelte";
 	import LibrarySection from "./LibrarySection.svelte";
+	import LintSection from "./LintSection.svelte";
+	import LogSection from "./LogSection.svelte";
 	import MemorySection from "./MemorySection.svelte";
 	import PluginsSection from "./PluginsSection.svelte";
 	import PromptsSection from "./PromptsSection.svelte";
@@ -99,6 +102,13 @@
 					view: BudgetSection,
 				},
 				{
+					id: "activity",
+					label: $_("settings.tabs.activity"),
+					icon: Activity,
+					keywords: $_("settings.tabKeywords.activity"),
+					view: ActivitySection,
+				},
+				{
 					id: "prompts",
 					label: $_("settings.tabs.prompts"),
 					icon: ScrollText,
@@ -118,6 +128,13 @@
 					keywords: $_("settings.tabKeywords.chat"),
 					view: ChatSection,
 				},
+				{
+					id: "lint",
+					label: $_("settings.tabs.lint"),
+					icon: ListChecks,
+					keywords: $_("settings.tabKeywords.lint"),
+					view: LintSection,
+				},
 			],
 		},
 		{
@@ -130,6 +147,13 @@
 					icon: BookOpen,
 					keywords: $_("settings.tabKeywords.library"),
 					view: LibrarySection,
+				},
+				{
+					id: "log",
+					label: $_("settings.tabs.log"),
+					icon: ScrollText,
+					keywords: $_("settings.tabKeywords.log"),
+					view: LogSection,
 				},
 			],
 		},
