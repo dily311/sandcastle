@@ -1,5 +1,6 @@
 [package]
 name = "sandcastle"
+default-run = "sandcastle"
 version = "2.0.0-alpha.0"
 description = "Sandcastle 2.0"
 authors = ["dilly311"]
