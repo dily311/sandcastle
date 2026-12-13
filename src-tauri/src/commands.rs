@@ -22,7 +22,7 @@ type Result<T> = std::result::Result<T, AppErrorResponse>;
 
 pub struct AppState {
     pub db: Arc<Mutex<Store>>,
-    pub avatars_dir: PathBuf,
+    pub app_data: PathBuf,
     pub images_dir: PathBuf,
     pub tasks: TaskManager,
     pub app: tauri::AppHandle,
@@ -129,10 +129,31 @@ pub(crate) fn create_story_for_store(
         return Err(AppError::validation("Story title cannot be empty", None).to_response());
     }
     let people_index = db.list_people().map_err(internal)?;
+    let persona = if persona.trim().is_empty() {
+        let root = db.app_setting().map_err(internal)?.unwrap_or_default();
+        root["app"]["selectedPersonaId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .or_else(|| {
+                people_index
+                    .iter()
+                    .find(|p| p.kind == "persona" && p.meta["isSystemDefault"] == true)
+                    .map(|p| p.id.as_str())
+            })
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        persona
+    };
     if !people_index.iter().any(|p| p.id == persona && p.kind == "persona") {
         return Err(AppError::validation("Unknown persona", None).to_response());
     }
-    if people.iter().any(|id| !people_index.iter().any(|p| p.id == *id && p.kind == "character")) {
+    if people.is_empty()
+        || people
+            .iter()
+            .enumerate()
+            .any(|(i, id)| people[..i].contains(id) || !people_index.iter().any(|p| p.id == *id && p.kind == "character"))
+    {
         return Err(AppError::validation("Unknown story participant", None).to_response());
     }
     if let Some(id) = preset.as_deref() {
@@ -146,6 +167,16 @@ pub(crate) fn create_story_for_store(
         }
     }
     let id = uuid::Uuid::new_v4().to_string();
+    let mut cast: Vec<_> = people_index
+        .iter()
+        .filter(|p| p.kind == "cast" && people.iter().any(|host| p.meta["host"] == *host))
+        .collect();
+    cast.sort_by_key(|p| p.meta["sortOrder"].as_i64().unwrap_or_default());
+    let mut people = people;
+    let mut initial = people.clone();
+    initial.extend(cast.iter().filter(|p| p.meta["enabled"] != false).map(|p| p.id.clone()));
+    people.extend(cast.iter().map(|p| p.id.clone()));
+    let at = chrono::Utc::now().to_rfc3339();
     db.create_scene_story(
         &story::StoryInfo {
             id: id.clone(),
@@ -155,9 +186,12 @@ pub(crate) fn create_story_for_store(
             preset,
             profile,
         },
-        &chrono::Utc::now().to_rfc3339(),
+        &at,
     )
     .map_err(internal)?;
+    if cast.iter().any(|p| p.meta["enabled"] == false) {
+        db.set_presence(&id, &initial, &at).map_err(internal)?;
+    }
     db.story_info(&id)
         .map_err(internal)?
         .ok_or_else(|| AppError::internal("Created story missing").to_response())
@@ -168,13 +202,33 @@ pub(crate) fn create_story_for_store(
 pub fn create_story(
     state: State<'_, AppState>,
     title: String,
-    persona: String,
+    persona: Option<String>,
     people: Vec<String>,
     preset: Option<String>,
     profile: Option<String>,
 ) -> Result<story::StoryInfo> {
     let mut db = state.db.lock().map_err(internal)?;
-    create_story_for_store(&mut db, title, persona, people, preset, profile)
+    create_story_for_store(&mut db, title, persona.unwrap_or_default(), people, preset, profile)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_presence(state: State<'_, AppState>, story: String) -> Result<Vec<String>> {
+    state.db.lock().map_err(internal)?.get_presence(&story).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_presence(state: State<'_, AppState>, story: String, people: Vec<String>) -> Result<()> {
+    state
+        .db
+        .lock()
+        .map_err(internal)?
+        .set_presence(&story, &people, &chrono::Utc::now().to_rfc3339())
+        .map_err(|e| match e {
+            story::Error::InvalidPresence => AppError::validation(e.to_string(), None).to_response(),
+            other => internal(other),
+        })
 }
 
 #[tauri::command]
@@ -231,7 +285,7 @@ pub fn image_path(state: State<'_, AppState>, story: String, seq: String) -> Res
         .into_iter()
         .find(|event| event.seq == seq && event.kind == "image")
         .ok_or_else(|| AppError::validation("Unknown image event", None).to_response())?;
-    crate::service::images::path_for(&state.images_dir, &story, event.meta["path"].as_str().unwrap_or(""))
+    crate::service::images::path_for(&state.images_dir, &event.story, event.meta["path"].as_str().unwrap_or(""))
         .map(|path| path.to_string_lossy().into_owned())
         .ok_or_else(|| AppError::validation("Invalid image path", None).to_response())
 }
@@ -607,12 +661,8 @@ pub fn chapters(state: State<'_, AppState>, story: String) -> Result<Vec<story::
         .story_info(&story)
         .map_err(internal)?
         .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
-    let mut viewers = info.people;
-    if let Some(persona) = info.persona {
-        viewers.push(persona);
-    }
-    let refs = viewers.iter().map(String::as_str).collect::<Vec<_>>();
-    db.chapters(&story, &refs).map_err(internal)
+    let persona = info.persona.ok_or_else(|| AppError::validation("Story has no persona", None).to_response())?;
+    db.chapters(&story, &[&persona]).map_err(internal)
 }
 
 #[tauri::command]
@@ -622,14 +672,7 @@ pub fn split_chapter(state: State<'_, AppState>, story: String, seq: String, tit
         .parse::<i64>()
         .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())?;
     let mut db = state.db.lock().map_err(internal)?;
-    let info = db
-        .story_info(&story)
-        .map_err(internal)?
-        .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
-    let mut viewers = info.people;
-    if let Some(persona) = info.persona {
-        viewers.push(persona);
-    }
+    let viewers = db.event_audience(&story, seq).map_err(internal)?;
     let refs = viewers.iter().map(String::as_str).collect::<Vec<_>>();
     let marker = db
         .split_chapter(&story, seq, &title, &refs, &chrono::Utc::now().to_rfc3339())
@@ -644,14 +687,7 @@ pub fn rename_chapter(state: State<'_, AppState>, story: String, seq: String, ti
         .parse::<i64>()
         .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())?;
     let mut db = state.db.lock().map_err(internal)?;
-    let info = db
-        .story_info(&story)
-        .map_err(internal)?
-        .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
-    let mut viewers = info.people;
-    if let Some(persona) = info.persona {
-        viewers.push(persona);
-    }
+    let viewers = db.event_audience(&story, seq).map_err(internal)?;
     let refs = viewers.iter().map(String::as_str).collect::<Vec<_>>();
     let marker = db
         .rename_chapter(&story, seq, &title, &refs, &chrono::Utc::now().to_rfc3339())
@@ -1677,16 +1713,7 @@ pub fn preview_prompt(state: State<'_, AppState>, story: String) -> Result<Strin
         .story_info(&story)
         .map_err(internal)?
         .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
-    let persona = info.persona.unwrap_or_default();
-    let request = GenerateRequest {
-        request_id: String::new(),
-        story,
-        channel: "scene".into(),
-        speakers: info.people,
-        viewer_persona: persona,
-        target_seq: None,
-        continue_last: false,
-    };
+    let request = GenerateRequest::scene(&db, &info, String::new()).map_err(internal)?;
     let prompt = generate::assemble_request(&db, &request).map_err(internal)?;
     serde_json::to_string(&prompt).map_err(internal)
 }
@@ -1706,12 +1733,9 @@ pub fn send(state: State<'_, AppState>, story: String, text: String, request_id:
             .story_info(&story)
             .map_err(internal)?
             .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
-        let persona = info
-            .persona
-            .clone()
-            .ok_or_else(|| AppError::validation("Story has no persona", None).to_response())?;
+        let request = GenerateRequest::scene(&db, &info, request_id.clone()).map_err(internal)?;
         let old_clock = db.story_clock(&story).map_err(internal)?.unwrap_or_default();
-        db.append_user_message(&story, &persona, &info.people, &text, &chrono::Utc::now().to_rfc3339())
+        db.append_user_message(&story, &request.viewer_persona, &request.speakers, &text, &chrono::Utc::now().to_rfc3339())
             .map_err(internal)?;
         let new_clock = db.story_clock(&story).map_err(internal)?.unwrap_or_default();
         let profiles = db.list_profiles().map_err(internal)?;
@@ -1722,19 +1746,7 @@ pub fn send(state: State<'_, AppState>, story: String, text: String, request_id:
             .or_else(|| profiles.iter().find(|p| p.is_default))
             .cloned()
             .ok_or_else(|| AppError::validation("No provider profile selected", None).to_response())?;
-        (
-            GenerateRequest {
-                request_id: request_id.clone(),
-                story: story.clone(),
-                channel: "scene".into(),
-                speakers: info.people,
-                viewer_persona: persona,
-                target_seq: None,
-                continue_last: false,
-            },
-            profile,
-            (old_clock, new_clock),
-        )
+        (request, profile, (old_clock, new_clock))
     };
     tauri::async_runtime::spawn(auto_write_diaries_after_day_change(
         state.db.clone(),
@@ -1926,7 +1938,10 @@ fn generate_variant(state: &AppState, story: String, seq: String, request_id: St
                 request_id: request_id.clone(),
                 story: story.clone(),
                 channel: event.channel.clone(),
-                speakers: info.people,
+                speakers: {
+                    let audience = db.event_audience(&story, seq).map_err(internal)?;
+                    info.people.into_iter().filter(|id| audience.contains(id)).collect()
+                },
                 viewer_persona: persona,
                 target_seq: Some(seq),
                 continue_last: continuing,
@@ -2037,7 +2052,7 @@ pub fn set_plugin_enabled(state: State<'_, AppState>, id: String, enabled: bool)
 #[specta::specta]
 pub fn import_file(state: State<'_, AppState>, file_name: String, bytes: Vec<u8>) -> Result<Imported> {
     let mut db = state.db.lock().map_err(internal)?;
-    import::import_file(&mut db, &state.avatars_dir, &file_name, &bytes).map_err(|e| AppError::validation(e.to_string(), None).to_response())
+    import::import_file(&mut db, &state.app_data, &file_name, &bytes).map_err(|e| AppError::validation(e.to_string(), None).to_response())
 }
 
 #[tauri::command]
@@ -2060,6 +2075,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             list_stories,
             create_story,
             list_scene,
+            get_presence,
+            set_presence,
             add_image,
             image_path,
             add_bookmark,
@@ -2101,6 +2118,19 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             import_file,
             list_people,
             list_library,
+            crate::page_commands::cast::list_character_cast,
+            crate::page_commands::cast::get_cast_member,
+            crate::page_commands::cast::upsert_cast_member,
+            crate::page_commands::cast::reorder_cast_members,
+            crate::page_commands::cast::delete_cast_member,
+            crate::page_commands::cast::count_cast_phone_chats,
+            crate::page_commands::cast::copy_cast_to_character,
+            crate::page_commands::cast::copy_character_to_cast,
+            crate::page_commands::cast::get_room_cast,
+            crate::page_commands::cast::set_room_cast_off,
+            crate::page_commands::cast::list_room_phone_cast,
+            crate::page_commands::cast::list_cast_candidates,
+            crate::page_commands::cast::import_cast_from_lorebook,
             crate::page_commands::get_all_characters,
             crate::page_commands::create_character,
             crate::page_commands::update_character,
@@ -2147,6 +2177,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::page_commands::get_app_setting,
             crate::page_commands::update_app_setting,
             crate::page_commands::set_typing_image,
+            crate::page_commands::add_backgrounds,
+            crate::page_commands::remove_background,
             crate::page_commands::get_theme_setting,
             crate::page_commands::update_theme_setting,
             crate::page_commands::get_theme_list,
@@ -2168,17 +2200,17 @@ pub fn export_bindings(builder: &tauri_specta::Builder<tauri::Wry>, path: &str) 
 pub fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let app_data = app.path().app_data_dir()?;
     std::fs::create_dir_all(&app_data)?;
-    let avatars_dir = app_data.join("avatars");
-    std::fs::create_dir_all(&avatars_dir)?;
+    std::fs::create_dir_all(crate::service::images::avatars_dir(&app_data))?;
+    std::fs::create_dir_all(app_data.join("characters/covers"))?;
+    std::fs::create_dir_all(app_data.join("backgrounds"))?;
     let images_dir = app_data.join("images");
     std::fs::create_dir_all(&images_dir)?;
-    std::fs::create_dir_all(app_data.join("people"))?;
     std::fs::create_dir_all(app_data.join("themes"))?;
     let db = Arc::new(Mutex::new(Store::open(app_data.join("sandcastle.db"))?));
     let tasks = TaskManager::new(db.clone())?;
     app.manage(AppState {
         db,
-        avatars_dir,
+        app_data,
         images_dir,
         tasks,
         app: app.handle().clone(),

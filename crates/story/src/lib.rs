@@ -42,6 +42,8 @@ pub enum Error {
     UnknownPlugin,
     #[error("provider profile metadata cannot contain secrets")]
     SecretInProfile,
+    #[error("invalid scene participant or missing host/persona")]
+    InvalidPresence,
     #[error("no such event on this story")]
     MissingEvent,
     #[error("a real-time clock cannot be advanced manually")]

@@ -29,30 +29,7 @@ pub struct Resources {
 pub fn generate(ctx: GenerateContext<'_>, request: &GenerateRequest) -> story::Result<(crate::task::TaskHandle, PromptMessage)> {
     let prompt = {
         let store = ctx.db.lock().map_err(|_| story::Error::LockPoisoned)?;
-        let data = resources(&store, request)?;
-        let memory = if data.memory_enabled {
-            let refs = data.viewers.iter().map(String::as_str).collect::<Vec<_>>();
-            let query = data.events.last().map_or("", |event| event.body.as_str());
-            store.memory_block(&request.story, &refs, query, 600)?.text
-        } else {
-            memory_slot(&EmptyMemory, &data.viewers, &data.events)
-        };
-        let registry = crate::service::prompts::PromptRegistry::from_store(&store)?;
-        assemble_with_registry(
-            AssemblyInput {
-                preset: data.preset.as_ref(),
-                lorebooks: &data.lorebooks,
-                people: &data.people,
-                events: &data.events,
-                speakers: &request.speakers,
-                persona: &request.viewer_persona,
-                channel: &request.channel,
-                memory: &memory,
-                phone_enabled: data.phone_enabled,
-                memory_enabled: data.memory_enabled,
-            },
-            &registry,
-        )
+        assemble_request(&store, request)?
     };
     let call = crate::adapter::ProviderCall {
         http: ctx.http,
@@ -122,15 +99,11 @@ pub fn save_completion(store: &mut Store, request: &GenerateRequest, task: &stor
         return Ok(Some(seq));
     }
     let actor = request.speakers.first().unwrap_or(&request.viewer_persona);
-    let mut audience = request.speakers.clone();
-    if !audience.contains(&request.viewer_persona) {
-        audience.push(request.viewer_persona.clone());
-    }
+    let audience = &data.viewers;
     let refs: Vec<&str> = audience.iter().map(String::as_str).collect();
     let memory_used = if store.plugin_enabled("memory")? {
-        let viewers = data.viewers.iter().map(String::as_str).collect::<Vec<_>>();
         let query = data.events.last().map_or("", |event| event.body.as_str());
-        store.memory_block(&request.story, &viewers, query, 600)?.used
+        store.memory_block(&request.story, &refs, query, 600)?.used
     } else {
         Vec::new()
     };
@@ -172,6 +145,20 @@ pub struct GenerateRequest {
     pub viewer_persona: String,
     pub target_seq: Option<i64>,
     pub continue_last: bool,
+}
+
+impl GenerateRequest {
+    pub fn scene(store: &Store, info: &story::StoryInfo, request_id: String) -> story::Result<Self> {
+        Ok(Self {
+            request_id,
+            story: info.id.clone(),
+            channel: "scene".into(),
+            speakers: store.scene_people(info)?,
+            viewer_persona: info.persona.clone().ok_or(story::Error::InvalidPresence)?,
+            target_seq: None,
+            continue_last: false,
+        })
+    }
 }
 
 pub trait MemoryBlock {
@@ -217,7 +204,7 @@ pub fn view(store: &Store, request: &GenerateRequest) -> story::Result<(Vec<Stri
         }
     }
     events.retain(|event| event.channel == request.channel);
-    events.retain(|event| event.kind != "image" && event.kind != "bookmark");
+    events.retain(|event| !matches!(event.kind.as_str(), "image" | "bookmark" | "presence"));
     if events.len() > RECENT_WINDOW {
         events.drain(..events.len() - RECENT_WINDOW);
     }
@@ -271,6 +258,17 @@ pub fn assemble_with_registry(input: AssemblyInput<'_>, registry: &crate::servic
     if input.memory_enabled {
         if let Some(text) = registry.get("plugin.memory.tags") {
             parts.push(text.to_string());
+        }
+    }
+    if input.channel == "scene" && input.people.iter().any(|p| p.kind == "cast") {
+        if let Some(rule) = registry.get("channel.scene.cast") {
+            let names = input
+                .speakers
+                .iter()
+                .filter_map(|id| input.people.iter().find(|p| p.id == *id))
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>();
+            parts.push(rule.replace("{{present}}", &names.join(", ")));
         }
     }
     let persona_card = persona.map(|p| format!("{}\n{}", p.name, card_text(&p.card)));
@@ -431,9 +429,12 @@ fn apply_scripts_when(text: &mut String, scripts: &[RegexScript], placement: Reg
 
 pub fn resources(store: &Store, request: &GenerateRequest) -> story::Result<Resources> {
     let (viewers, events) = view(store, request)?;
-    let people = store.list_people()?;
+    let mut people = store.list_people()?;
     let items: Vec<LibraryItem> = store.list_library(None)?;
     let info = store.story_info(&request.story)?;
+    if let Some(info) = &info {
+        people.retain(|p| info.people.contains(&p.id) || viewers.contains(&p.id));
+    }
     let mut preset = info
         .as_ref()
         .and_then(|i| i.preset.as_deref())
@@ -518,6 +519,67 @@ mod tests {
             target_seq: None,
             continue_last: false,
         }
+    }
+
+    #[tokio::test]
+    async fn one_host_reply_uses_only_the_selected_cast_and_their_shared_history() {
+        let mut store = store();
+        store.add_person("host", "character", "Bookstore").unwrap();
+        for id in ["yuna", "minji"] {
+            let mut member = store.person(id).unwrap().unwrap();
+            member.kind = "cast".into();
+            member.meta = json!({"host":"host"});
+            store.upsert_person(&member).unwrap();
+        }
+        let info = crate::commands::create_story_for_store(&mut store, "Gift".into(), "me".into(), vec!["host".into()], None, None).unwrap();
+        assert_eq!(info.people.len(), 3);
+        let story = &info.id;
+        let at = "2026-12-01T12:00:00Z";
+        store.set_presence(story, &["yuna".into()], at).unwrap();
+        let request = GenerateRequest::scene(&store, &info, "gift".into()).unwrap();
+        store
+            .append_user_message(story, "me", &request.speakers, "Help me choose Minji's gift", at)
+            .unwrap();
+        let preview = assemble_request(&store, &request).unwrap();
+        let system = &preview.messages[0].content;
+        assert!(system.contains("Bookstore") && system.contains("Yuna card"));
+        assert!(!system.contains("Minji card"));
+        assert_eq!(preview.messages.len(), 2);
+        let db = Arc::new(Mutex::new(store));
+        let tasks = TaskManager::new(db.clone()).unwrap();
+        let provider = Box::leak(Box::new(ScriptedProvider::new([ScriptedReply::text("red scarf")])));
+        let (http, profile) = profile("http://fake", "openai", "gpt-test");
+        let (handle, sent) = generate(
+            GenerateContext {
+                db: db.clone(),
+                tasks: &tasks,
+                provider,
+                http: &http,
+                profile: &profile,
+                credential: "",
+                on_delta: Box::new(|_| {}),
+            },
+            &request,
+        )
+        .unwrap();
+        assert_eq!(serde_json::to_value(sent).unwrap(), serde_json::to_value(preview).unwrap());
+        let task = handle.wait().await.unwrap();
+        assert_eq!(provider.call_count(), 1);
+        let mut db = db.lock().unwrap();
+        db.set_presence(story, &info.people, at).unwrap();
+        let seq = save_completion(&mut db, &request, &task, at).unwrap().unwrap();
+        let events = db.view(story, &["me", "host", "yuna"]).unwrap();
+        let reply = events.iter().find(|e| e.seq == seq).unwrap();
+        assert_eq!(reply.actor.as_deref(), Some("host"));
+        assert_eq!(reply.body, "red scarf");
+        assert!(db.view(story, &["minji"]).unwrap().iter().all(|e| e.kind != "message"));
+        db.set_plugin_enabled("memory", true).unwrap();
+        let next = GenerateRequest::scene(&db, &info, "next".into()).unwrap();
+        let shared = assemble_request(&db, &next).unwrap();
+        assert_eq!(shared.messages.len(), 1);
+        assert!(shared.messages[0].content.contains("Minji card"));
+        assert!(!shared.messages[0].content.contains("red scarf"));
+        assert!(!shared.messages[0].content.contains("gift"));
     }
 
     #[test]

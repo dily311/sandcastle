@@ -42,7 +42,7 @@ impl Store {
             let line = store.line(id)?;
             let preview = line
                 .iter()
-                .find(|event| event.story == id && !event.deleted)
+                .find(|event| event.story == id && !event.deleted && event.kind != "presence")
                 .map(|event| event.body.chars().take(120).collect());
             let children = rows
                 .iter()
@@ -120,8 +120,66 @@ impl Store {
         Ok(())
     }
 
+    pub fn get_presence(&self, story: &str) -> Result<Vec<String>> {
+        let info = self.story_info(story)?.ok_or(crate::Error::InvalidPresence)?;
+        self.scene_people(&info)
+    }
+
+    pub fn scene_people(&self, info: &StoryInfo) -> Result<Vec<String>> {
+        let sql = format!(
+            "{}
+             SELECT e.meta FROM line l JOIN event e ON e.story=l.id AND e.seq<=l.upto
+             WHERE e.kind='presence' AND e.channel='scene' AND e.deleted=0
+             ORDER BY e.seq DESC LIMIT 1",
+            crate::read::LINE
+        );
+        let last: Option<Value> = self.0.query_row(&sql, [&info.id], |row| row.get(0)).optional()?;
+        match last {
+            Some(meta) => serde_json::from_value(meta["people"].clone()).map_err(|_| crate::Error::InvalidPresence),
+            None => Ok(info.people.clone()),
+        }
+    }
+
+    pub fn set_presence(&mut self, story: &str, people: &[String], at: &str) -> Result<()> {
+        let info = self.story_info(story)?.ok_or(crate::Error::InvalidPresence)?;
+        let persona = info.persona.as_deref().ok_or(crate::Error::InvalidPresence)?;
+        let host = info.people.first().ok_or(crate::Error::InvalidPresence)?;
+        if people.iter().any(|id| id != persona && !info.people.contains(id)) {
+            return Err(crate::Error::InvalidPresence);
+        }
+        let present: Vec<_> = info.people.iter().filter(|id| *id == host || people.contains(id)).cloned().collect();
+        let previous = self.scene_people(&info)?;
+        if previous == present {
+            return Ok(());
+        }
+        let mut audience: Vec<_> = info
+            .people
+            .iter()
+            .filter(|id| previous.contains(id) || present.contains(id))
+            .map(String::as_str)
+            .collect();
+        audience.push(persona);
+        let body = json!(present).to_string();
+        let mut event = crate::NewEvent::new(at, "scene", "presence", &body, &audience).actor(persona);
+        event.meta = json!({"people": present});
+        self.append(story, event)?;
+        Ok(())
+    }
+
+    pub fn event_audience(&self, story: &str, seq: i64) -> Result<Vec<String>> {
+        let sql = format!(
+            "{} SELECT a.person FROM line l JOIN event_audience a ON a.story=l.id AND a.seq<=l.upto WHERE a.seq=?2",
+            crate::read::LINE
+        );
+        let mut stmt = self.0.prepare(&sql)?;
+        let rows = stmt.query_map(params![story, seq], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn story_events(&self, story: &str, persona: &str) -> Result<Vec<Event>> {
-        self.view(story, &[persona])
+        let mut events = self.view(story, &[persona])?;
+        events.retain(|event| event.kind != "presence");
+        Ok(events)
     }
 
     pub fn append_user_message(&mut self, story: &str, persona: &str, people: &[String], body: &str, at: &str) -> Result<i64> {
@@ -143,5 +201,50 @@ impl Store {
                 audience: &audience,
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixture::{store, NOW};
+
+    #[test]
+    fn presence_follows_the_branch_and_only_changes_on_explicit_selection() -> Result<()> {
+        let mut db = store()?;
+        db.add_person("yuna", "cast", "Yuna")?;
+        db.add_person("minji", "cast", "Minji")?;
+        db.create_scene_story(
+            &StoryInfo {
+                id: "s".into(),
+                title: "Bookstore".into(),
+                persona: Some("a".into()),
+                people: vec!["b".into(), "yuna".into(), "minji".into()],
+                preset: None,
+                profile: None,
+            },
+            NOW,
+        )?;
+        assert_eq!(db.get_presence("s")?, ["b", "yuna", "minji"]);
+        db.set_presence("s", &["yuna".into()], NOW)?;
+        db.set_presence("s", &["yuna".into(), "b".into()], NOW)?;
+        assert!(db.set_presence("s", &["unknown".into()], NOW).is_err());
+        let events = db.view("s", &["a", "b", "yuna", "minji"])?;
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, "presence");
+        assert!(db.story_events("s", "a")?.is_empty());
+        assert_eq!(events[0].meta["people"], json!(["b", "yuna"]));
+        let present = db.get_presence("s")?;
+        let seq = db.append_user_message("s", "a", &present, "Help me pick Minji's gift", NOW)?;
+        assert_eq!(db.get_presence("s")?, ["b", "yuna"]);
+        assert_eq!(db.view("s", &["minji"])?.len(), 1);
+        assert!(db.diary_source("s", "minji", "2026-12-01")?.1.is_empty());
+        assert!(db.recall("s", &["minji"], "yuna", 5)?.is_empty());
+        assert!(!db.event_audience("s", seq)?.contains(&"minji".to_string()));
+        db.set_presence("s", &["minji".into()], NOW)?;
+        let child = db.fork("s", seq)?;
+        assert_eq!(db.get_presence(&child)?, ["b", "yuna"]);
+        assert_eq!(db.get_presence("s")?, ["b", "minji"]);
+        Ok(())
     }
 }

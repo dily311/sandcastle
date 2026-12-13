@@ -3,14 +3,17 @@
 //! The page ports intentionally keep their old wire contracts.  The adapter
 //! owns the lossy field mapping; the story crate remains the source of truth.
 
+pub mod cast;
+
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
+use crate::service::images::{avatars_dir, save_webp};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use tauri::{Emitter, Manager, State};
+use tauri::{Emitter, State};
 
 use crate::{
     commands::AppState,
@@ -373,11 +376,8 @@ fn validation(message: impl Into<String>) -> AppErrorResponse {
 fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
-fn app_dir(state: &AppState) -> Result<PathBuf> {
-    state.app.path().app_data_dir().map_err(internal)
-}
 fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    !id.is_empty() && !["avatars", "covers"].iter().any(|s| id.eq_ignore_ascii_case(s)) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 fn path_ext(path: &Path) -> Option<String> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -390,7 +390,12 @@ fn copy_media(src: &str, dir: &Path, prefix: &str) -> Result<String> {
         return Err(validation("Image file does not exist"));
     }
     fs::create_dir_all(dir).map_err(internal)?;
-    let dest = dir.join(format!("{prefix}-{}.{}", uuid::Uuid::new_v4(), ext));
+    let id = uuid::Uuid::new_v4();
+    let dest = dir.join(if prefix.is_empty() {
+        format!("{id}.{ext}")
+    } else {
+        format!("{prefix}-{id}.{ext}")
+    });
     fs::copy(source, &dest).map_err(|e| internal(format!("Could not copy image: {e}")))?;
     Ok(dest.to_string_lossy().into_owned())
 }
@@ -435,19 +440,42 @@ fn delete_person_with_files(db: &mut Store, root: &Path, id: &str, kind: &str) -
         story::Error::PersonReferenced(_) => validation("Cannot delete a person referenced by a story or event"),
         other => internal(other),
     })?;
-    let dir = root.join("people").join(id);
+    let dir = root.join("characters").join(id);
     if dir.exists() {
         fs::remove_dir_all(dir).map_err(internal)?;
     }
+    for (field, dir) in [("avatar", avatars_dir(root)), ("cover", root.join("characters/covers"))] {
+        if let Some(path) = string(&p.meta, field) {
+            remove_unused_media(db, &dir, &path)?;
+        }
+    }
+    for path in strings(&p.meta, "profileImages") {
+        remove_unused_media(db, &avatars_dir(root), &path)?;
+    }
     Ok(trash(kind, &p))
+}
+
+fn remove_unused_media(db: &Store, dir: &Path, path: &str) -> Result<()> {
+    if Path::new(path).parent() == Some(dir) && !db.media_in_use(path).map_err(internal)? {
+        let _ = fs::remove_file(path);
+    }
+    Ok(())
 }
 
 fn copy_person(db: &mut Store, root: &Path, source_id: &str, source_kind: &str, target_kind: &str) -> Result<Person> {
     let source = current_person(db, source_id, source_kind)?;
     let id = uuid::Uuid::new_v4().to_string();
     let mut meta = obj(&source.meta);
+    for key in ["host", "contentHash", "isSystemDefault", "characterImages", "cover", "profileImages"] {
+        meta.remove(key);
+    }
+    if source_kind == "cast" {
+        if let Some(fit) = string(&source.meta, "avatarFit").and_then(|s| serde_json::from_str::<AvatarFit>(&s).ok()) {
+            meta.insert("avatarFit".into(), json!(fit));
+        }
+    }
     if let Some(avatar) = string(&source.meta, "avatar") {
-        let copied = copy_media(&avatar, &root.join("people").join(&id), "avatar")?;
+        let copied = copy_media(&avatar, &avatars_dir(root), target_kind)?;
         meta.insert("avatar".into(), json!(copied));
     }
     let at = now();
@@ -496,7 +524,7 @@ fn persona_from(p: Person) -> Persona {
         avatar_fit: fit(&meta),
     }
 }
-fn character_from(db: &Store, p: Person) -> Result<Character> {
+pub(crate) fn character_from(db: &Store, p: Person) -> Result<Character> {
     let meta = p.meta;
     let card = p.card;
     let message_count = db.person_message_count(&p.id).map_err(internal)? as f64;
@@ -588,7 +616,8 @@ pub fn create_character(state: State<'_, AppState>, input: CharacterInput) -> Re
         return Err(validation("Character name cannot be empty"));
     }
     let mut db = state.db.lock().map_err(internal)?;
-    let p = character_person(uuid::Uuid::new_v4().to_string(), &input, now());
+    let mut p = character_person(uuid::Uuid::new_v4().to_string(), &input, now());
+    copy_input_avatar(&mut p, &state.app_data, None)?;
     save_person(&mut db, &p)?;
     character_from(&db, p)
 }
@@ -607,7 +636,16 @@ pub fn update_character(state: State<'_, AppState>, id: String, input: Character
     p.card = person_card(&input);
     p.meta = character_person(id, &input, at).meta;
     let mut m = obj(&p.meta);
-    for key in ["avatar", "cover", "coverY", "avatarFit", "profileImages"] {
+    for key in [
+        "avatar",
+        "cover",
+        "coverY",
+        "avatarFit",
+        "profileImages",
+        "characterImages",
+        "assetVersion",
+        "contentHash",
+    ] {
         if let Some(v) = old.get(key) {
             m.insert(key.to_owned(), v.clone());
         }
@@ -634,7 +672,7 @@ pub fn toggle_favorite_character(state: State<'_, AppState>, id: String, is_favo
 #[specta::specta]
 pub fn delete_character(state: State<'_, AppState>, id: String) -> Result<TrashItem> {
     let mut db = state.db.lock().map_err(internal)?;
-    delete_person_with_files(&mut db, &app_dir(&state)?, &id, "character")
+    delete_person_with_files(&mut db, &state.app_data, &id, "character")
 }
 
 #[tauri::command]
@@ -657,7 +695,8 @@ pub fn create_persona(state: State<'_, AppState>, input: PersonaInput) -> Result
         return Err(validation("Persona name cannot be empty"));
     }
     let mut db = state.db.lock().map_err(internal)?;
-    let p = persona_person(uuid::Uuid::new_v4().to_string(), &input, now());
+    let mut p = persona_person(uuid::Uuid::new_v4().to_string(), &input, now());
+    copy_input_avatar(&mut p, &state.app_data, None)?;
     save_person(&mut db, &p)?;
     Ok(persona_from(p))
 }
@@ -670,21 +709,29 @@ pub fn update_persona(state: State<'_, AppState>, id: String, input: PersonaInpu
     }
     let mut db = state.db.lock().map_err(internal)?;
     let mut p = current_person(&db, &id, "persona")?;
+    let old = string(&p.meta, "avatar");
+    let previous_fit = p.meta["avatarFit"].clone();
     let created = int(&p.meta, "createdAt");
     p.name = input.name.clone();
     p.card = json!({"name": input.name, "description": input.description});
     p.meta = persona_person(id, &input, now()).meta;
     let mut m = obj(&p.meta);
     m.insert("createdAt".into(), json!(created));
+    m.insert("avatarFit".into(), previous_fit);
     p.meta = Value::Object(m);
-    save_person(&mut db, &p)
+    copy_input_avatar(&mut p, &state.app_data, old.as_deref())?;
+    save_person(&mut db, &p)?;
+    if let Some(path) = old {
+        remove_unused_media(&db, &avatars_dir(&state.app_data), &path)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn delete_persona(state: State<'_, AppState>, id: String) -> Result<TrashItem> {
     let mut db = state.db.lock().map_err(internal)?;
-    delete_person_with_files(&mut db, &app_dir(&state)?, &id, "persona")
+    delete_person_with_files(&mut db, &state.app_data, &id, "persona")
 }
 
 fn trash(kind: &str, p: &Person) -> TrashItem {
@@ -733,7 +780,7 @@ pub fn get_character_stats(state: State<'_, AppState>, character_id: String, _tz
 #[specta::specta]
 pub fn copy_persona_to_character(state: State<'_, AppState>, persona_id: String) -> Result<Character> {
     let mut db = state.db.lock().map_err(internal)?;
-    let new = copy_person(&mut db, &app_dir(&state)?, &persona_id, "persona", "character")?;
+    let new = copy_person(&mut db, &state.app_data, &persona_id, "persona", "character")?;
     character_from(&db, new)
 }
 
@@ -741,27 +788,35 @@ pub fn copy_persona_to_character(state: State<'_, AppState>, persona_id: String)
 #[specta::specta]
 pub fn copy_character_to_persona(state: State<'_, AppState>, character_id: String) -> Result<Persona> {
     let mut db = state.db.lock().map_err(internal)?;
-    let new = copy_person(&mut db, &app_dir(&state)?, &character_id, "character", "persona")?;
+    let new = copy_person(&mut db, &state.app_data, &character_id, "character", "persona")?;
     Ok(persona_from(new))
+}
+
+fn copy_input_avatar(p: &mut Person, root: &Path, old: Option<&str>) -> Result<()> {
+    if let Some(path) = string(&p.meta, "avatar").filter(|s| !s.is_empty() && Some(s.as_str()) != old) {
+        p.meta["avatar"] = json!(copy_media(&path, &avatars_dir(root), &p.kind)?);
+    }
+    Ok(())
 }
 
 fn set_person_image_for_store(db: &mut Store, root: &Path, id: &str, person_kind: &str, field: &str, path: Option<String>) -> Result<Person> {
     if !valid_id(id) {
         return Err(validation("Invalid person id"));
     }
-    let dir = root.join("people").join(id);
+    let (dir, prefix) = match field {
+        "cover" => (root.join("characters/covers"), "cover"),
+        _ => (avatars_dir(root), person_kind),
+    };
     let mut p = current_person(db, id, person_kind)?;
     let old = string(&p.meta, field);
-    let copied = path.map(|p| copy_media(&p, &dir, field)).transpose()?;
+    let copied = path.map(|p| copy_media(&p, &dir, prefix)).transpose()?;
     let mut m = person_meta(&p);
     m.insert(field.into(), json!(copied));
     m.insert("updatedAt".into(), json!(now()));
     set_meta(&mut p, m);
     save_person(&mut *db, &p)?;
     if let Some(old) = old {
-        if Path::new(&old).starts_with(&dir) {
-            let _ = fs::remove_file(old);
-        }
+        remove_unused_media(db, &dir, &old)?;
     }
     Ok(p)
 }
@@ -769,18 +824,16 @@ fn set_person_image_for_store(db: &mut Store, root: &Path, id: &str, person_kind
 #[tauri::command]
 #[specta::specta]
 pub fn set_character_avatar(state: State<'_, AppState>, id: String, path: Option<String>) -> Result<Character> {
-    let root = app_dir(&state)?;
+    let root = state.app_data.clone();
     let mut db = state.db.lock().map_err(internal)?;
     let p = set_person_image_for_store(&mut db, &root, &id, "character", "avatar", path)?;
-    drop(db);
-    let db = state.db.lock().map_err(internal)?;
     character_from(&db, p)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn set_persona_avatar(state: State<'_, AppState>, id: String, path: Option<String>) -> Result<Persona> {
-    let root = app_dir(&state)?;
+    let root = state.app_data.clone();
     let mut db = state.db.lock().map_err(internal)?;
     let p = set_person_image_for_store(&mut db, &root, &id, "persona", "avatar", path)?;
     Ok(persona_from(p))
@@ -789,11 +842,9 @@ pub fn set_persona_avatar(state: State<'_, AppState>, id: String, path: Option<S
 #[tauri::command]
 #[specta::specta]
 pub fn set_character_cover(state: State<'_, AppState>, id: String, path: Option<String>) -> Result<Character> {
-    let root = app_dir(&state)?;
+    let root = state.app_data.clone();
     let mut db = state.db.lock().map_err(internal)?;
     let p = set_person_image_for_store(&mut db, &root, &id, "character", "cover", path)?;
-    drop(db);
-    let db = state.db.lock().map_err(internal)?;
     character_from(&db, p)
 }
 
@@ -823,18 +874,18 @@ fn profile_dir(state: &AppState, id: &str) -> Result<PathBuf> {
     if !valid_id(id) {
         return Err(validation("Invalid person id"));
     }
-    Ok(app_dir(state)?.join("people").join(id))
+    Ok(state.app_data.join("characters").join(id))
 }
 #[tauri::command]
 #[specta::specta]
 pub fn add_character_profile_images(state: State<'_, AppState>, id: String, paths: Vec<String>) -> Result<Character> {
-    let dir = profile_dir(&state, &id)?;
+    let dir = profile_dir(&state, &id)?.join("photos");
     let db = state.db.lock().map_err(internal)?;
     let p = current_person(&db, &id, "character")?;
     let mut list = strings(&p.meta, "profileImages");
     drop(db);
     for path in paths {
-        let copied = copy_media(&path, &dir, "profile")?;
+        let copied = copy_media(&path, &dir, "photo")?;
         if !list.contains(&copied) {
             list.push(copied);
         }
@@ -856,10 +907,13 @@ pub fn add_character_profile_images(state: State<'_, AppState>, id: String, path
 #[tauri::command]
 #[specta::specta]
 pub fn remove_character_profile_image(state: State<'_, AppState>, id: String, path: String) -> Result<Character> {
-    let dir = profile_dir(&state, &id)?;
+    let dir = profile_dir(&state, &id)?.join("photos");
     let mut db = state.db.lock().map_err(internal)?;
     let mut p = current_person(&db, &id, "character")?;
     let mut list = strings(&p.meta, "profileImages");
+    if !list.contains(&path) {
+        return Err(validation("Unknown profile photo"));
+    }
     list.retain(|x| x != &path);
     let mut m = person_meta(&p);
     if string(&p.meta, "avatar").as_deref() == Some(path.as_str()) {
@@ -868,11 +922,8 @@ pub fn remove_character_profile_image(state: State<'_, AppState>, id: String, pa
     m.insert("profileImages".into(), json!(list));
     set_meta(&mut p, m);
     save_person(&mut db, &p)?;
-    drop(db);
-    if Path::new(&path).starts_with(&dir) {
-        let _ = fs::remove_file(path);
-    }
-    let db = state.db.lock().map_err(internal)?;
+    remove_unused_media(&db, &dir, &path)?;
+    remove_unused_media(&db, &avatars_dir(&state.app_data), &path)?;
     character_from(&db, p)
 }
 
@@ -885,6 +936,11 @@ pub fn set_character_avatar_from_profile_image(state: State<'_, AppState>, id: S
         return Err(validation("Image is not registered for this character"));
     }
     let mut m = person_meta(&p);
+    let mut photos = strings(&p.meta, "profileImages");
+    if let Some(old) = string(&p.meta, "avatar").filter(|s| *s != path && !photos.contains(s)) {
+        photos.insert(0, old);
+        m.insert("profileImages".into(), json!(photos));
+    }
     m.insert("avatar".into(), json!(path));
     set_meta(&mut p, m);
     save_person(&mut db, &p)?;
@@ -922,14 +978,17 @@ pub fn list_character_images(state: State<'_, AppState>, character_id: String) -
 #[tauri::command]
 #[specta::specta]
 pub fn add_character_images(state: State<'_, AppState>, character_id: String, paths: Vec<String>) -> Result<Vec<CharacterImage>> {
-    let dir = profile_dir(&state, &character_id)?.join("assets");
+    let dir = profile_dir(&state, &character_id)?.join("images");
     let mut db = state.db.lock().map_err(internal)?;
     let mut person = current_person(&db, &character_id, "character")?;
     let mut images = character_assets(&person.meta, &character_id);
     let mut added = vec![];
     drop(db);
     for source in paths {
-        let copied = copy_media(&source, &dir, "asset")?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let image = image::load_from_memory(&fs::read(&source).map_err(internal)?).map_err(internal)?;
+        let copied = save_webp(&dir, &id, &image).map_err(internal)?;
+        let thumbnail = save_webp(&dir.join("thumb"), &id, &image.thumbnail(256, 256)).map_err(internal)?;
         let stem = Path::new(&source).file_stem().and_then(|v| v.to_str()).unwrap_or("image").trim().to_owned();
         let mut key = if stem.is_empty() { "image".into() } else { stem.clone() };
         let mut suffix = 2;
@@ -938,11 +997,11 @@ pub fn add_character_images(state: State<'_, AppState>, character_id: String, pa
             suffix += 1;
         }
         let image = CharacterImage {
-            id: uuid::Uuid::new_v4().to_string(),
+            id,
             character_id: character_id.clone(),
             key,
             path: copied,
-            thumbnail_path: None,
+            thumbnail_path: Some(thumbnail),
             enabled: true,
             sort_order: images.len() as f64,
             created_at: now() as f64,
@@ -984,18 +1043,20 @@ pub fn update_character_image(state: State<'_, AppState>, id: String, input: Cha
 #[tauri::command]
 #[specta::specta]
 pub fn delete_character_image(state: State<'_, AppState>, id: String) -> Result<()> {
-    let root = app_dir(&state)?;
+    let root = state.app_data.clone();
     let mut db = state.db.lock().map_err(internal)?;
     for person in db.list_people().map_err(internal)?.into_iter().filter(|p| p.kind == "character") {
         let images = character_assets(&person.meta, &person.id);
         if let Some(image) = images.iter().find(|image| image.id == id) {
-            let image_path = image.path.clone();
+            let paths = [Some(image.path.clone()), image.thumbnail_path.clone()];
             let mut person = person;
             let remaining = images.into_iter().filter(|candidate| candidate.id != id).collect::<Vec<_>>();
             save_character_assets(&mut db, &mut person, &remaining)?;
-            let path = PathBuf::from(image_path);
-            if path.starts_with(root.join("people").join(&person.id)) {
-                let _ = fs::remove_file(path);
+            let dir = root.join("characters").join(&person.id).join("images");
+            for path in paths.into_iter().flatten().map(PathBuf::from) {
+                if path.parent() == Some(&dir) || path.parent() == Some(&dir.join("thumb")) {
+                    let _ = fs::remove_file(path);
+                }
             }
             return Ok(());
         }
@@ -1026,7 +1087,7 @@ fn image_result(db: &Store, path: PathBuf, root: &Path) -> Result<GeneratedImage
     let meta = db.image_asset(&path_string).map_err(internal)?;
     let relative = path.strip_prefix(root).ok().and_then(|p| p.to_str()).unwrap_or_default().replace('\\', "/");
     let story_image = relative.starts_with("images/") && !relative.starts_with("images/gallery/");
-    let person_image = relative.starts_with("people/");
+    let person_image = relative.starts_with("characters/");
     let (name, tags, source, created_at) = meta.map(|a| (a.name, a.tags, a.source, a.created_at)).unwrap_or_else(|| {
         let created = fs::metadata(&path)
             .and_then(|m| m.modified())
@@ -1070,7 +1131,9 @@ fn image_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
         let entry = entry?;
         let p = entry.path();
         if p.is_dir() {
-            image_files(&p, out)?;
+            if entry.file_name() != "thumb" {
+                image_files(&p, out)?;
+            }
         } else if path_ext(&p).is_some() {
             out.push(p);
         }
@@ -1081,10 +1144,10 @@ fn image_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
 #[tauri::command]
 #[specta::specta]
 pub fn list_all_images(state: State<'_, AppState>) -> Result<Vec<GeneratedImage>> {
-    let root = app_dir(&state)?;
+    let root = state.app_data.clone();
     let mut files = vec![];
     image_files(&root.join("images"), &mut files).map_err(internal)?;
-    image_files(&root.join("people"), &mut files).map_err(internal)?;
+    image_files(&root.join("characters"), &mut files).map_err(internal)?;
     files.sort();
     let db = state.db.lock().map_err(internal)?;
     files.into_iter().map(|p| image_result(&db, p, &root)).collect()
@@ -1093,7 +1156,7 @@ pub fn list_all_images(state: State<'_, AppState>) -> Result<Vec<GeneratedImage>
 #[tauri::command]
 #[specta::specta]
 pub fn import_gallery_images(state: State<'_, AppState>, paths: Vec<String>) -> Result<Vec<GeneratedImage>> {
-    let root = app_dir(&state)?;
+    let root = state.app_data.clone();
     let dir = root.join("images").join("gallery");
     fs::create_dir_all(&dir).map_err(internal)?;
     let mut db = state.db.lock().map_err(internal)?;
@@ -1157,7 +1220,7 @@ fn update_gallery_asset(db: &mut Store, root: &Path, path: &str, name: Option<St
 #[tauri::command]
 #[specta::specta]
 pub fn delete_gallery_images(state: State<'_, AppState>, paths: Vec<String>) -> Result<u32> {
-    let root = app_dir(&state)?;
+    let root = state.app_data.clone();
     let mut db = state.db.lock().map_err(internal)?;
     delete_gallery_images_for_store(&mut db, &root, &paths)
 }
@@ -1165,7 +1228,7 @@ pub fn delete_gallery_images(state: State<'_, AppState>, paths: Vec<String>) -> 
 #[tauri::command]
 #[specta::specta]
 pub fn rename_gallery_image(state: State<'_, AppState>, path: String, name: String) -> Result<GeneratedImage> {
-    let root = app_dir(&state)?;
+    let root = state.app_data.clone();
     let mut db = state.db.lock().map_err(internal)?;
     update_gallery_asset(&mut db, &root, &path, Some(name), None)
 }
@@ -1173,7 +1236,7 @@ pub fn rename_gallery_image(state: State<'_, AppState>, path: String, name: Stri
 #[tauri::command]
 #[specta::specta]
 pub fn set_image_tags(state: State<'_, AppState>, path: String, tags: Vec<String>) -> Result<GeneratedImage> {
-    let root = app_dir(&state)?;
+    let root = state.app_data.clone();
     let mut db = state.db.lock().map_err(internal)?;
     update_gallery_asset(&mut db, &root, &path, None, Some(tags))
 }
@@ -1181,7 +1244,7 @@ pub fn set_image_tags(state: State<'_, AppState>, path: String, tags: Vec<String
 #[tauri::command]
 #[specta::specta]
 pub fn delete_generated_image(state: State<'_, AppState>, path: String) -> Result<()> {
-    let root = app_dir(&state)?;
+    let root = state.app_data.clone();
     let p = image_owned(&root, &path).ok_or_else(|| validation("Only gallery-owned images can be deleted"))?;
     if p.is_file() {
         fs::remove_file(p).map_err(internal)?;
@@ -1332,7 +1395,7 @@ pub fn upsert_worldinfo_entry(state: State<'_, AppState>, input: WorldInfoEntryI
     let mut data = book_value(&item);
     let entries = data["entries"].as_array_mut().ok_or_else(|| validation("Lorebook entries are invalid"))?;
     let id = input.id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let row = json!({"id": id, "keys": input.keys, "secondary_keys": input.secondary_keys, "content": input.content, "enabled": input.enabled, "priority": input.priority.round() as i64, "constant": input.constant, "comment": input.comment, "category": input.category});
+    let row = json!({"id": id, "raw": {}, "keys": input.keys, "secondary_keys": input.secondary_keys, "content": input.content, "enabled": input.enabled, "priority": input.priority.round() as i64, "constant": input.constant, "comment": input.comment, "category": input.category});
     if let Some(existing) = entries.iter_mut().find(|e| e.get("id").and_then(Value::as_str) == Some(id.as_str())) {
         *existing = row;
     } else {
@@ -1486,9 +1549,7 @@ pub fn update_app_setting(state: State<'_, AppState>, patch: JsonPatch) -> Resul
 #[tauri::command]
 #[specta::specta]
 pub fn set_typing_image(state: State<'_, AppState>, path: Option<String>) -> Result<AppSetting> {
-    let copied = path
-        .map(|p| copy_media(&p, &app_dir(&state)?.join("themes").join("typing"), "typing"))
-        .transpose()?;
+    let copied = path.map(|p| copy_media(&p, &state.app_data.join("themes").join("typing"), "")).transpose()?;
     let mut db = state.db.lock().map_err(internal)?;
     let mut root = settings_root(&db)?;
     let mut value: Value = serde_json::to_value(setting_from_root(&root, "app", default_app_setting())).map_err(internal)?;
@@ -1519,7 +1580,7 @@ pub fn set_system_default_persona(state: State<'_, AppState>, id: String) -> Res
 }
 
 fn themes_dir(state: &AppState) -> Result<PathBuf> {
-    let dir = app_dir(state)?.join("themes");
+    let dir = state.app_data.join("themes");
     fs::create_dir_all(&dir).map_err(internal)?;
     Ok(dir)
 }
@@ -1601,6 +1662,44 @@ pub fn delete_theme(state: State<'_, AppState>, filename: String) -> Result<()> 
 
 #[tauri::command]
 #[specta::specta]
+pub fn add_backgrounds(state: State<'_, AppState>, paths: Vec<String>, select: bool) -> Result<ThemeSetting> {
+    let dir = state.app_data.join("backgrounds");
+    let added = paths.iter().take(50).map(|path| copy_media(path, &dir, "")).collect::<Result<Vec<_>>>()?;
+    let mut theme = get_theme_setting(state.clone())?;
+    if let Some(path) = added.last().filter(|_| select) {
+        theme.background_image = Some(path.clone());
+    }
+    theme.backgrounds.extend(added);
+    update_theme_setting(
+        state,
+        JsonPatch(json!({"backgrounds":theme.backgrounds,"backgroundImage":theme.background_image})),
+    )
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn remove_background(state: State<'_, AppState>, path: String) -> Result<ThemeSetting> {
+    let dir = state.app_data.join("backgrounds");
+    let mut theme = get_theme_setting(state.clone())?;
+    if !theme.backgrounds.contains(&path) {
+        return Err(validation("Unknown background"));
+    }
+    theme.backgrounds.retain(|p| p != &path);
+    if theme.background_image.as_ref() == Some(&path) {
+        theme.background_image = None;
+    }
+    let updated = update_theme_setting(
+        state,
+        JsonPatch(json!({"backgrounds":theme.backgrounds,"backgroundImage":theme.background_image})),
+    )?;
+    if Path::new(&path).parent() == Some(&dir) {
+        let _ = fs::remove_file(path);
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn get_theme_setting(state: State<'_, AppState>) -> Result<ThemeSetting> {
     let db = state.db.lock().map_err(internal)?;
     let root = settings_root(&db)?;
@@ -1667,7 +1766,7 @@ mod tests {
             story::NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "hello", &["me", "char"]).actor("char"),
         )?;
         for id in ["me", "char"] {
-            let dir = root.path().join("people").join(id);
+            let dir = root.path().join("characters").join(id);
             fs::create_dir_all(&dir).unwrap();
             fs::write(dir.join("avatar.png"), b"keep").unwrap();
             assert!(delete_person_with_files(&mut db, root.path(), id, if id == "me" { "persona" } else { "character" }).is_err());
@@ -1677,7 +1776,7 @@ mod tests {
 
         for (id, kind) in [("free-me", "persona"), ("free-char", "character")] {
             db.upsert_person(&person(id, kind, json!({}), json!({})))?;
-            let dir = root.path().join("people").join(id);
+            let dir = root.path().join("characters").join(id);
             fs::create_dir_all(&dir).unwrap();
             fs::write(dir.join("avatar.png"), b"remove").unwrap();
             page_ok(delete_person_with_files(&mut db, root.path(), id, kind));
@@ -1740,6 +1839,42 @@ mod tests {
     }
 
     #[test]
+    fn shared_avatar_survives_replacement_until_its_last_reference_is_removed() -> TestResult {
+        let root = tempdir()?;
+        let source = root.path().join("new.PNG");
+        fs::write(&source, b"image")?;
+        let mut db = Store::in_memory()?;
+        db.add_person("one", "character", "One")?;
+        let set = |db: &mut Store, field: &str| {
+            page_ok(set_person_image_for_store(
+                db,
+                root.path(),
+                "one",
+                "character",
+                field,
+                Some(source.to_string_lossy().into()),
+            ))
+        };
+        let first = set(&mut db, "avatar");
+        let avatar = Path::new(first.meta["avatar"].as_str().unwrap());
+        assert!(avatar.file_name().unwrap().to_string_lossy().starts_with("character-"));
+        db.upsert_person(&person("two", "character", json!({}), json!({"profileImages":[avatar]})))?;
+        let second = set(&mut db, "avatar");
+        let cover = set(&mut db, "cover");
+        let cover = Path::new(cover.meta["cover"].as_str().unwrap());
+        assert_eq!(cover.parent(), Some(root.path().join("characters/covers").as_path()));
+        assert!(cover.file_name().unwrap().to_string_lossy().starts_with("cover-"));
+        page_ok(delete_person_with_files(&mut db, root.path(), "one", "character"));
+        assert!(!cover.exists());
+        assert!(!Path::new(second.meta["avatar"].as_str().unwrap()).exists());
+        assert!(avatar.is_file());
+        page_ok(delete_person_with_files(&mut db, root.path(), "two", "character"));
+        assert!(!avatar.exists());
+        assert!(source.is_file());
+        Ok(())
+    }
+
+    #[test]
     fn avatar_replacement_and_gallery_metadata_are_file_and_row_safe() -> TestResult {
         let root = tempdir().unwrap();
         let first = root.path().join("first.png");
@@ -1768,7 +1903,7 @@ mod tests {
         ));
         let new_path = second_person.meta["avatar"].as_str().unwrap();
         assert!(!Path::new(&old_path).exists());
-        assert!(Path::new(new_path).starts_with(root.path().join("people").join("char")));
+        assert!(Path::new(new_path).starts_with(root.path().join("characters/avatars")));
         assert_eq!(fs::read(new_path).unwrap(), b"second");
 
         let gallery = root.path().join("images/gallery/item.png");

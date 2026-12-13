@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 pub const KEYS: &[(&str, &str)] = &[
     ("channel.scene", "Continue the scene naturally."),
+    ("channel.scene.cast", "Write a single reply as the host card. The user is present with these characters only: {{present}}. Use only their shared experience. A mention does not bring anyone into the scene."),
     ("channel.dm", "Reply in a private message."),
     ("channel.group", "Reply to the group using only what everyone present knows."),
     ("channel.call", "Continue the phone call naturally."),

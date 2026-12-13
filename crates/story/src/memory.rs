@@ -153,7 +153,7 @@ impl Store {
              JOIN event e ON e.story = f.story AND e.seq = CAST(f.seq AS INTEGER)
              JOIN story s ON s.id = ?1
              JOIN event_audience a ON a.story=e.story AND a.seq=e.seq AND a.person=?2
-             WHERE e.deleted=0 AND ((?3 <> '' AND event_body_fts MATCH ?3)"
+             WHERE e.deleted=0 AND e.kind!='presence' AND ((?3 <> '' AND event_body_fts MATCH ?3)"
         );
         let mut args = vec![story.to_owned(), (*first).to_owned(), match_query.unwrap_or_default()];
         for term in short_terms {
@@ -272,7 +272,7 @@ impl Store {
                         .flatten()
                         .is_some()
                 }) {
-                    if let Some(event) = events.iter().find(|event| event.seq.to_string() == id) {
+                    if let Some(event) = events.iter().find(|event| event.kind != "presence" && event.seq.to_string() == id) {
                         sections.push((
                             format!("Pinned: {}", event.body),
                             UsedMemory {
@@ -432,7 +432,7 @@ impl Store {
         let events: Vec<_> = self
             .view(story, &[person])?
             .into_iter()
-            .filter(|event| event.at.get(..10) == Some(day))
+            .filter(|event| event.kind != "presence" && event.at.get(..10) == Some(day))
             .collect();
         let key = serde_json::to_string(
             &events
@@ -598,6 +598,7 @@ impl Store {
         let required_days = self
             .view(story, &[person])?
             .into_iter()
+            .filter(|event| event.kind != "presence")
             .filter_map(|event| event.at.get(..10).map(str::to_owned))
             .collect::<std::collections::HashSet<_>>();
         let daily_start = diaries[diaries.len() - 7].day.clone();

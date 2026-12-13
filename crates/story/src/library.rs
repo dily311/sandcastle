@@ -82,7 +82,7 @@ impl Store {
         Ok(self
             .0
             .query_row(
-                "SELECT id, kind, name, card, meta FROM person WHERE json_extract(meta, '$.contentHash') = ? LIMIT 1",
+                "SELECT id, kind, name, card, meta FROM person WHERE kind='character' AND json_extract(meta, '$.contentHash') = ? LIMIT 1",
                 [hash],
                 read_person,
             )
@@ -103,7 +103,30 @@ impl Store {
     }
 
     pub fn upsert_person(&mut self, person: &Person) -> Result<()> {
-        self.0.execute(
+        Self::write_person(&self.0, person)
+    }
+
+    pub fn save_cast(&mut self, members: &[Person], books: &[LibraryItem], story: Option<&str>) -> Result<()> {
+        let tx = self.0.transaction()?;
+        for member in members {
+            Self::write_person(&tx, member)?;
+            if let Some(story) = story {
+                tx.execute(
+                    "UPDATE story SET meta=json_insert(meta,'$.people[#]',?1) WHERE id=?2
+                    AND NOT EXISTS(SELECT 1 FROM json_each(story.meta,'$.people') WHERE value=?1)",
+                    params![member.id, story],
+                )?;
+            }
+        }
+        for book in books {
+            tx.execute("UPDATE library SET data=? WHERE id=? AND kind='lorebook'", params![book.data, book.id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn write_person(conn: &rusqlite::Connection, person: &Person) -> Result<()> {
+        conn.execute(
             "INSERT INTO person(id, kind, name, card, meta) VALUES(?,?,?,?,?)
              ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, name=excluded.name,
                card=excluded.card, meta=excluded.meta",
@@ -112,9 +135,20 @@ impl Store {
         Ok(())
     }
 
+    pub fn media_in_use(&self, path: &str) -> Result<bool> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM person WHERE json_extract(meta, '$.avatar')=?1
+             OR json_extract(meta, '$.cover')=?1
+             OR EXISTS(SELECT 1 FROM json_each(person.meta, '$.profileImages') WHERE value=?1))",
+            [path],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn person_references(&self, id: &str) -> Result<bool> {
         let event = self.0.query_row(
-            "SELECT EXISTS(SELECT 1 FROM event WHERE actor=?1)
+            "SELECT EXISTS(SELECT 1 FROM person WHERE kind='cast' AND json_extract(meta, '$.host')=?1)
+             OR EXISTS(SELECT 1 FROM event WHERE actor=?1)
              OR EXISTS(SELECT 1 FROM event_audience WHERE person=?1)
              OR EXISTS(SELECT 1 FROM story WHERE json_extract(meta, '$.persona')=?1
                  OR EXISTS(SELECT 1 FROM json_each(story.meta, '$.people') WHERE value=?1))",

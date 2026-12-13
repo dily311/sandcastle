@@ -10,8 +10,10 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	listProfiles: (options?: InvokeOptions) => __TAURI_INVOKE<ProviderProfile_Serialize[]>("list_profiles", undefined, options),
 	listStories: (options?: InvokeOptions) => __TAURI_INVOKE<StoryInfo_Serialize[]>("list_stories", undefined, options),
-	createStory: (title: string, persona: string, people: string[], preset: string | null, profile: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryInfo_Serialize>("create_story", { title, persona, people, preset, profile }, options),
+	createStory: (title: string, persona: string | null, people: string[], preset: string | null, profile: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryInfo_Serialize>("create_story", { title, persona, people, preset, profile }, options),
 	listScene: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<SceneEvent_Serialize[]>("list_scene", { story }, options),
+	getPresence: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("get_presence", { story }, options),
+	setPresence: (story: string, people: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_presence", { story, people }, options),
 	addImage: (story: string, afterSeq: string | null, fileName: string, bytes: number[], options?: InvokeOptions) => __TAURI_INVOKE<AddedImage>("add_image", { story, afterSeq, fileName, bytes }, options),
 	imagePath: (story: string, seq: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("image_path", { story, seq }, options),
 	addBookmark: (story: string, seq: string, note: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_bookmark", { story, seq, note }, options),
@@ -53,6 +55,19 @@ export const commands = {
 	importFile: (fileName: string, bytes: number[], options?: InvokeOptions) => __TAURI_INVOKE<Imported>("import_file", { fileName, bytes }, options),
 	listPeople: (options?: InvokeOptions) => __TAURI_INVOKE<Person[]>("list_people", undefined, options),
 	listLibrary: (kind: string | null, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItem[]>("list_library", { kind }, options),
+	listCharacterCast: (characterId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize[]>("list_character_cast", { characterId }, options),
+	getCastMember: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize>("get_cast_member", { id }, options),
+	upsertCastMember: (input: CastMemberInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize>("upsert_cast_member", { input }, options),
+	reorderCastMembers: (ids: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("reorder_cast_members", { ids }, options),
+	deleteCastMember: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_cast_member", { id }, options),
+	countCastPhoneChats: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("count_cast_phone_chats", { id }, options),
+	copyCastToCharacter: (castMemberId: string, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("copy_cast_to_character", { castMemberId }, options),
+	copyCharacterToCast: (characterId: string, ownerCharacterId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize>("copy_character_to_cast", { characterId, ownerCharacterId }, options),
+	getRoomCast: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<RoomCast_Serialize>("get_room_cast", { conversationId }, options),
+	setRoomCastOff: (conversationId: string, castMemberId: string, off: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_room_cast_off", { conversationId, castMemberId, off }, options),
+	listRoomPhoneCast: (conversationId: string, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize[]>("list_room_phone_cast", { conversationId }, options),
+	listCastCandidates: (characterId: string | null, conversationId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CastCandidate[]>("list_cast_candidates", { characterId, conversationId }, options),
+	importCastFromLorebook: (characterId: string | null, conversationId: string | null, entryIds: string[], source: CastSourceAction, options?: InvokeOptions) => __TAURI_INVOKE<CastMember_Serialize[]>("import_cast_from_lorebook", { characterId, conversationId, entryIds, source }, options),
 	getAllCharacters: (options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize[]>("get_all_characters", undefined, options),
 	createCharacter: (input: CharacterInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("create_character", { input }, options),
 	updateCharacter: (id: string, input: CharacterInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Character_Serialize>("update_character", { id, input }, options),
@@ -99,6 +114,8 @@ export const commands = {
 	getAppSetting: (options?: InvokeOptions) => __TAURI_INVOKE<AppSetting_Serialize>("get_app_setting", undefined, options),
 	updateAppSetting: (patch: JsonPatch, options?: InvokeOptions) => __TAURI_INVOKE<AppSetting_Serialize>("update_app_setting", { patch }, options),
 	setTypingImage: (path: string | null, options?: InvokeOptions) => __TAURI_INVOKE<AppSetting_Serialize>("set_typing_image", { path }, options),
+	addBackgrounds: (paths: string[], select: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ThemeSetting_Serialize>("add_backgrounds", { paths, select }, options),
+	removeBackground: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<ThemeSetting_Serialize>("remove_background", { path }, options),
 	getThemeSetting: (options?: InvokeOptions) => __TAURI_INVOKE<ThemeSetting_Serialize>("get_theme_setting", undefined, options),
 	updateThemeSetting: (patch: JsonPatch, options?: InvokeOptions) => __TAURI_INVOKE<ThemeSetting_Serialize>("update_theme_setting", { patch }, options),
 	getThemeList: (options?: InvokeOptions) => __TAURI_INVOKE<CssThemeMeta_Serialize[]>("get_theme_list", undefined, options),
@@ -215,6 +232,92 @@ export type BudgetLimits_Serialize = {
 	dailyUsd: number | null,
 	monthlyUsd: number | null,
 };
+
+export type CastCandidate = {
+	id: string,
+	bookId: string,
+	bookName: string,
+	name: string,
+	category: string,
+	keys: string[],
+	content: string,
+	constant: boolean,
+	enabled: boolean,
+};
+
+export type CastMember = CastMember_Serialize | CastMember_Deserialize;
+
+export type CastMemberInput = CastMemberInput_Serialize | CastMemberInput_Deserialize;
+
+export type CastMemberInput_Deserialize = {
+	id?: string | null,
+	characterId?: string | null,
+	conversationId?: string | null,
+	name: string,
+	description?: string,
+	avatar?: string | null,
+	avatarFit?: string | null,
+	color?: string | null,
+	status?: string,
+	alwaysActive?: boolean,
+	keys?: string[],
+	aliases?: string[],
+	enabled?: boolean,
+};
+
+export type CastMemberInput_Serialize = {
+	id: string | null,
+	characterId: string | null,
+	conversationId: string | null,
+	name: string,
+	description: string,
+	avatar: string | null,
+	avatarFit: string | null,
+	color: string | null,
+	status: string,
+	alwaysActive: boolean,
+	keys: string[],
+	aliases: string[],
+	enabled: boolean,
+};
+
+export type CastMember_Deserialize = {
+	id: string,
+	characterId?: string | null,
+	conversationId?: string | null,
+	name: string,
+	description: string,
+	avatar?: string | null,
+	avatarFit?: string | null,
+	color?: string | null,
+	status: string,
+	alwaysActive: boolean,
+	keys: string[],
+	aliases: string[],
+	enabled: boolean,
+	sortOrder: number,
+	updatedAt: number,
+};
+
+export type CastMember_Serialize = {
+	id: string,
+	characterId: string | null,
+	conversationId: string | null,
+	name: string,
+	description: string,
+	avatar: string | null,
+	avatarFit: string | null,
+	color: string | null,
+	status: string,
+	alwaysActive: boolean,
+	keys: string[],
+	aliases: string[],
+	enabled: boolean,
+	sortOrder: number,
+	updatedAt: number,
+};
+
+export type CastSourceAction = "keep" | "disable" | "delete";
 
 export type Chapter = {
 	story: string,
@@ -666,6 +769,28 @@ export type ProviderProfile_Serialize = {
 	model: string,
 	isDefault: boolean,
 	meta: unknown,
+};
+
+export type RoomCast = RoomCast_Serialize | RoomCast_Deserialize;
+
+export type RoomCastMember = RoomCastMember_Serialize | RoomCastMember_Deserialize;
+
+export type RoomCastMember_Deserialize = {
+	offHere: boolean,
+} & CastMember_Deserialize;
+
+export type RoomCastMember_Serialize = {
+	offHere: boolean,
+} & CastMember_Serialize;
+
+export type RoomCast_Deserialize = {
+	enabled: boolean,
+	members: RoomCastMember_Deserialize[],
+};
+
+export type RoomCast_Serialize = {
+	enabled: boolean,
+	members: RoomCastMember_Serialize[],
 };
 
 export type SceneEvent = SceneEvent_Serialize | SceneEvent_Deserialize;

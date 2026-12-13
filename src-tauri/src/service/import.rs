@@ -19,10 +19,16 @@ pub enum ImportError {
     #[error("database error: {0}")]
     Store(#[from] story::Error),
     #[error("avatar file error: {0}")]
-    Io(#[from] std::io::Error),
+    Image(#[from] image::ImageError),
 }
 
-pub fn import_file(store: &mut Store, avatars_dir: &Path, file_name: &str, bytes: &[u8]) -> Result<Imported, ImportError> {
+fn card_avatar(root: &Path, bytes: &[u8]) -> Result<String, ImportError> {
+    let image = image::load_from_memory(bytes)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    Ok(super::images::save_webp(&super::images::avatars_dir(root), &id, &image)?)
+}
+
+pub fn import_file(store: &mut Store, app_data: &Path, file_name: &str, bytes: &[u8]) -> Result<Imported, ImportError> {
     let detected = tavern::detect(bytes)?;
     let hash = content_hash(bytes);
     let fallback = Path::new(file_name)
@@ -32,7 +38,17 @@ pub fn import_file(store: &mut Store, avatars_dir: &Path, file_name: &str, bytes
         .unwrap_or("Imported");
     match detected {
         tavern::Kind::Character => {
-            if let Some(person) = store.person_by_hash(&hash)? {
+            let png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
+            if let Some(mut person) = store.person_by_hash(&hash)? {
+                if png
+                    && person.meta["avatar"].as_str().is_some_and(|path| {
+                        let path = Path::new(path);
+                        !path.is_file() || !path.starts_with(app_data.join("characters"))
+                    })
+                {
+                    person.meta["avatar"] = json!(card_avatar(app_data, bytes)?);
+                    store.upsert_person(&person)?;
+                }
                 return Ok(Imported {
                     kind: "character".into(),
                     id: person.id,
@@ -48,12 +64,8 @@ pub fn import_file(store: &mut Store, avatars_dir: &Path, file_name: &str, bytes
                 None
             };
             let id = uuid::Uuid::new_v4().to_string();
-            std::fs::create_dir_all(avatars_dir)?;
-            let avatar_path = avatars_dir.join(format!("{id}.png"));
-            if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-                std::fs::write(&avatar_path, bytes)?;
-            }
-            let meta = json!({ "contentHash": hash, "avatar": if avatar_path.exists() { Some(avatar_path.to_string_lossy()) } else { None }, "lorebook": lorebook_id });
+            let avatar = png.then(|| card_avatar(app_data, bytes)).transpose()?;
+            let meta = json!({ "contentHash": hash, "avatar": avatar, "lorebook": lorebook_id });
             store.save_person_card(&id, &name, &serde_json::to_value(card).expect("card serializes"), &meta)?;
             Ok(Imported {
                 kind: "character".into(),
@@ -102,6 +114,14 @@ fn save_library(store: &mut Store, kind: &str, name: String, data: Value, raw: V
         });
     }
     let id = uuid::Uuid::new_v4().to_string();
+    let mut data = data;
+    if kind == "lorebook" {
+        if let Some(entries) = data["entries"].as_array_mut() {
+            for entry in entries {
+                entry["id"] = json!(uuid::Uuid::new_v4().to_string());
+            }
+        }
+    }
     store.save_library_item(&LibraryItem {
         id: id.clone(),
         kind: kind.into(),
@@ -141,15 +161,43 @@ mod tests {
         let card = fixtures::card_png();
         let imported = import_file(&mut db, dir.path(), "seraphina.png", &card).unwrap();
         assert_eq!((imported.kind.as_str(), imported.name.as_str()), ("character", "Seraphina"));
-        assert!(dir.path().join(format!("{}.png", imported.id)).exists());
+
         let person = db.list_people().unwrap().remove(0);
+
         assert_eq!(person.kind, "character");
+        let character = crate::page_commands::character_from(&db, person.clone()).unwrap();
+        let path = Path::new(character.avatar.as_deref().unwrap());
+        let config: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        let protocol = &config["app"]["security"]["assetProtocol"];
+        assert_eq!(protocol["enable"], true);
+        assert!(protocol["scope"].as_array().unwrap().contains(&json!("$APPDATA/**/*")));
+        assert!(path.is_file());
+        assert!(path.canonicalize().unwrap().starts_with(dir.path().canonicalize().unwrap()));
+        assert_eq!(path.parent().unwrap(), dir.path().join("characters/avatars"));
+        assert_eq!(image::ImageFormat::from_path(path).unwrap(), image::ImageFormat::WebP);
+        assert_eq!(image::open(path).unwrap().width(), 1);
+
         assert_eq!(person.meta["lorebook"].as_str().unwrap(), db.list_library(Some("lorebook")).unwrap()[0].id);
         assert_eq!(import_file(&mut db, dir.path(), "again.png", &card).unwrap().id, imported.id);
         let other = serde_json::to_vec(&fixtures::v2_card()).unwrap();
         let other_import = import_file(&mut db, dir.path(), "aria.json", &other).unwrap();
         assert_eq!(other_import.name, "Aria");
         assert_ne!(other_import.id, imported.id);
+    }
+
+    #[test]
+    fn explicit_reimport_restores_a_missing_avatar_without_duplicating_the_card() {
+        let mut db = store();
+        let root = tempfile::tempdir().unwrap();
+        let bytes = fixtures::card_png();
+        let imported = import_file(&mut db, root.path(), "card.png", &bytes).unwrap();
+        let person = db.person(&imported.id).unwrap().unwrap();
+        std::fs::remove_file(person.meta["avatar"].as_str().unwrap()).unwrap();
+        let reimported = import_file(&mut db, root.path(), "card.png", &bytes).unwrap();
+        assert_eq!(reimported.id, imported.id);
+        let person = db.person(&imported.id).unwrap().unwrap();
+        assert!(Path::new(person.meta["avatar"].as_str().unwrap()).is_file());
+        assert_eq!(db.list_people().unwrap().len(), 1);
     }
 
     #[test]

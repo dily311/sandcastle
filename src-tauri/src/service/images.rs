@@ -12,6 +12,17 @@ pub struct AddedImage {
     pub mime: String,
 }
 
+pub fn avatars_dir(root: &Path) -> PathBuf {
+    root.join("characters").join("avatars")
+}
+
+pub fn save_webp(dir: &Path, id: &str, image: &image::DynamicImage) -> image::ImageResult<String> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(format!("{id}.webp"));
+    image.save(&path)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 pub fn append(
     store: &mut Store,
     images_dir: &Path,
@@ -30,6 +41,7 @@ pub fn append(
         }
     }
     let info = store.story_info(story_id)?.ok_or("Unknown story")?;
+    let mut audience = store.scene_people(&info)?;
     let persona = info.persona.ok_or("Story has no persona")?;
     let (extension, mime) = image_type(file_name).ok_or("Unsupported image type")?;
     let directory = images_dir.join(story_id);
@@ -37,7 +49,6 @@ pub fn append(
     let file = directory.join(format!("{}.{}", uuid::Uuid::new_v4(), extension));
     std::fs::write(&file, bytes)?;
     let relative_path = format!("images/{}/{}", story_id, file.file_name().unwrap().to_string_lossy());
-    let mut audience = info.people;
     if !audience.contains(&persona) {
         audience.push(persona.clone());
     }
@@ -121,6 +132,24 @@ mod tests {
         assert_eq!(event.meta["mime"], "image/png");
         assert!(db.view("story", &["me", "yuna"]).unwrap().iter().any(|e| e.seq.to_string() == image.seq));
         assert!(path_for(temp.path(), "story", event.meta["path"].as_str().unwrap()).is_some());
+    }
+
+    #[test]
+    fn illustration_uses_scene_presence_and_stays_in_the_story_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = store();
+        let at = "2026-12-01T12:00:00Z";
+        db.add_person("minji", "cast", "Minji").unwrap();
+        let mut info = db.story_info("story").unwrap().unwrap();
+        info.id = "book".into();
+        info.people.push("minji".into());
+        db.create_scene_story(&info, at).unwrap();
+        db.set_presence("book", &[], at).unwrap();
+        let images = temp.path().join("images");
+        let image = append(&mut db, &images, "book", None, "scene.png", b"image", at).unwrap();
+        assert_eq!(Path::new(&image.path).parent(), Some(images.join("book").as_path()));
+        assert!(db.view("book", &["me", "yuna"]).unwrap().iter().any(|e| e.kind == "image"));
+        assert!(!db.view("book", &["minji"]).unwrap().iter().any(|e| e.kind == "image"));
     }
 
     #[test]
