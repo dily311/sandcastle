@@ -223,6 +223,41 @@ impl Store {
     }
 
     pub fn memory_block_through(&self, story: &str, viewers: &[&str], query: &str, budget: usize, through: i64) -> Result<MemoryBlock> {
+        self.build_memory_block(story, viewers, viewers, query, budget, through, None, true, false)
+    }
+
+    /// 2-Zone 프롬프트용 동적 기억 블록:
+    /// - 열려 있는 일·회상은 `viewers` 전체 교집합으로 비밀 격리
+    /// - 일기·고정·챕터 요약은 실제 화자(`speakers`) 기준으로 조회해 1:1 탈락 방지
+    /// - 이미 `chathistory`에 들어가는 원문 창(`exclude_from_seq` 이상)은 중복 주입하지 않음
+    #[allow(clippy::too_many_arguments)]
+    pub fn scene_memory_block(
+        &self,
+        story: &str,
+        speakers: &[&str],
+        viewers: &[&str],
+        query: &str,
+        budget: usize,
+        through: i64,
+        exclude_from_seq: Option<i64>,
+    ) -> Result<MemoryBlock> {
+        let diary_owners = if speakers.is_empty() { viewers } else { speakers };
+        self.build_memory_block(story, diary_owners, viewers, query, budget, through, exclude_from_seq, false, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_memory_block(
+        &self,
+        story: &str,
+        diary_owners: &[&str],
+        viewers: &[&str],
+        query: &str,
+        budget: usize,
+        through: i64,
+        exclude_from_seq: Option<i64>,
+        include_recent_raw: bool,
+        wrap_reference: bool,
+    ) -> Result<MemoryBlock> {
         let all = self.view(story, viewers)?;
         let (events, excluded) = all.split_at(all.partition_point(|event| event.seq <= through));
         let excluded_days = excluded.iter().filter_map(|e| e.at.get(..10)).collect::<std::collections::HashSet<_>>();
@@ -243,10 +278,10 @@ impl Store {
                 },
             ));
         }
-        let mut diaries = self.list_diaries_for_view(story, viewers)?;
+        let mut diaries = self.list_diaries_for_view(story, diary_owners)?;
         diaries.retain(|diary| !excluded_days.contains(diary.day.as_str()));
         for diary in &diaries {
-            let pinned_by_all = viewers.iter().all(|person| {
+            let pinned_by_all = diary_owners.iter().all(|person| {
                 self.0
                     .query_row(
                         "SELECT pinned FROM diary_user_state WHERE story=? AND person=? AND story_day=?",
@@ -266,15 +301,15 @@ impl Store {
                 ));
             }
         }
-        if !viewers.is_empty() {
+        if !diary_owners.is_empty() {
             let mut stmt = self
                 .0
                 .prepare("SELECT entry_id,label FROM diary_pin WHERE story=? AND person=? AND entry_kind='event'")?;
             let pins = stmt
-                .query_map(params![story, viewers[0]], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+                .query_map(params![story, diary_owners[0]], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             for (id, label) in pins {
-                if viewers.iter().skip(1).all(|person| {
+                if diary_owners.iter().skip(1).all(|person| {
                     self.0
                         .query_row(
                             "SELECT 1 FROM diary_pin WHERE story=? AND person=? AND entry_kind='event' AND entry_id=?",
@@ -300,15 +335,17 @@ impl Store {
             }
         }
         let chapter: Vec<_> = events.iter().filter(|e| e.kind == "message" && e.seq >= current_boundary).collect();
-        for event in chapter.iter().skip(chapter.len().saturating_sub(10)) {
-            sections.push((
-                format!("Recent: {}", event.body),
-                UsedMemory {
-                    id: event.seq.to_string(),
-                    label: "Current chapter".into(),
-                    reason: "current chapter".into(),
-                },
-            ));
+        if include_recent_raw {
+            for event in chapter.iter().skip(chapter.len().saturating_sub(10)) {
+                sections.push((
+                    format!("Recent: {}", event.body),
+                    UsedMemory {
+                        id: event.seq.to_string(),
+                        label: "Current chapter".into(),
+                        reason: "current chapter".into(),
+                    },
+                ));
+            }
         }
         let chapter_starts = boundaries.iter().filter_map(|chapter| chapter.seq.parse::<i64>().ok()).collect::<Vec<_>>();
         for (index, start) in chapter_starts.iter().enumerate() {
@@ -322,7 +359,7 @@ impl Store {
                 .collect::<Vec<_>>();
             let source_key =
                 serde_json::to_string(&source.iter().map(|event| (event.story.as_str(), event.seq, &event.body)).collect::<Vec<_>>()).unwrap_or_default();
-            let mut summaries = viewers
+            let mut summaries = diary_owners
                 .iter()
                 .map(|person| self.chapter_summary(story, person, *start, &source_key))
                 .collect::<Result<Vec<_>>>()?;
@@ -346,10 +383,16 @@ impl Store {
         }
         let refs = viewers;
         for hit in self.recall(story, refs, &recall_query, 8)? {
-            if hit.seq.parse::<i64>().is_ok_and(|seq| seq > through) {
+            let hit_seq = hit.seq.parse::<i64>().ok();
+            if hit_seq.is_some_and(|seq| seq > through) {
                 continue;
             }
-            if !chapter.iter().any(|event| event.seq.to_string() == hit.seq && event.story == hit.story) {
+            if let (Some(min_seq), Some(seq)) = (exclude_from_seq, hit_seq) {
+                if seq >= min_seq {
+                    continue;
+                }
+            }
+            if !include_recent_raw || !chapter.iter().any(|event| event.seq.to_string() == hit.seq && event.story == hit.story) {
                 sections.push((
                     format!("Recall ({}): {}", hit.relative_time, hit.body),
                     UsedMemory {
@@ -364,7 +407,7 @@ impl Store {
         diaries.sort_by(|a, b| b.day.cmp(&a.day));
         let daily_days = diaries.iter().take(7).map(|diary| diary.day.clone()).collect::<std::collections::HashSet<_>>();
         let mut bundles = Vec::new();
-        if let Some((person, rest)) = viewers.split_first() {
+        if let Some((person, rest)) = diary_owners.split_first() {
             for source in self.diary_bundle_sources(story, person)? {
                 if !excluded_days.is_empty()
                     && bundle_days(&source.level, &source.period)
@@ -443,7 +486,12 @@ impl Store {
             kept.push(section);
             used_items.push(used_item);
         }
-        let text = kept.join("\n");
+        let raw_text = kept.join("\n");
+        let text = if wrap_reference && !raw_text.is_empty() {
+            format!("<story_memory type=\"reference_only\">\n{raw_text}\n</story_memory>")
+        } else {
+            raw_text
+        };
         Ok(MemoryBlock {
             char_count: text.chars().count(),
             text,

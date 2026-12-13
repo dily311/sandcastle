@@ -69,20 +69,12 @@ pub fn context_usage(store: &Store, request: &GenerateRequest) -> story::Result<
     Ok(assemble_scene(store, request)?.1)
 }
 
+const SCENE_MEMORY_BUDGET: usize = 2_500;
+
 fn assemble_scene(store: &Store, request: &GenerateRequest) -> story::Result<(PromptMessage, ContextUsage)> {
     let data = resources(store, request)?;
-    let memory = if data.memory_enabled {
-        let refs = data.viewers.iter().map(String::as_str).collect::<Vec<_>>();
-        let query = data.events.last().map_or("", |event| event.body.as_str());
-        let through = request
-            .variant
-            .map_or(i64::MAX, |(seq, action)| if action == Variant::Continue { seq } else { seq.saturating_sub(1) });
-        store.memory_block_through(&request.story, &refs, query, 600, through)?.text
-    } else {
-        memory_slot(&EmptyMemory, &data.viewers, &data.events)
-    };
     let registry = crate::service::prompts::PromptRegistry::from_store(store)?;
-    let build = |events: &[Event]| {
+    let build = |events: &[Event], memory: &str| {
         assemble(
             AssemblyInput {
                 preset: data.preset.as_ref(),
@@ -92,7 +84,7 @@ fn assemble_scene(store: &Store, request: &GenerateRequest) -> story::Result<(Pr
                 speakers: &request.speakers,
                 persona: &request.viewer_persona,
                 channel: &request.channel,
-                memory: &memory,
+                memory,
                 phone_enabled: data.phone_enabled,
                 memory_enabled: data.memory_enabled,
                 generation: generation_type(request.variant),
@@ -103,8 +95,34 @@ fn assemble_scene(store: &Store, request: &GenerateRequest) -> story::Result<(Pr
         )
     };
     let budget = context::context_limit(data.preset.as_ref()).saturating_sub(options(data.preset.as_ref()).max_tokens.unwrap_or_default());
-    let kept = history_within(&data.events, build(&[]).0.total_tokens() as u32, budget);
-    let (prompt, parts) = build(&data.events[data.events.len() - kept..]);
+    let base_tokens = build(&[], "").0.total_tokens() as u32;
+    let initial_kept = history_within(&data.events, base_tokens, budget);
+    let initial_window = &data.events[data.events.len() - initial_kept..];
+    let exclude_from_seq = initial_window.first().map(|event| event.seq);
+    let memory = if data.memory_enabled {
+        let speaker_refs = request.speakers.iter().map(String::as_str).collect::<Vec<_>>();
+        let viewer_refs = data.viewers.iter().map(String::as_str).collect::<Vec<_>>();
+        let query = data.events.last().map_or("", |event| event.body.as_str());
+        let through = request
+            .variant
+            .map_or(i64::MAX, |(seq, action)| if action == Variant::Continue { seq } else { seq.saturating_sub(1) });
+        store
+            .scene_memory_block(
+                &request.story,
+                &speaker_refs,
+                &viewer_refs,
+                query,
+                SCENE_MEMORY_BUDGET,
+                through,
+                exclude_from_seq,
+            )?
+            .text
+    } else {
+        memory_slot(&EmptyMemory, &data.viewers, &data.events)
+    };
+    let fixed_with_memory = build(&[], &memory).0.total_tokens() as u32;
+    let kept = history_within(&data.events, fixed_with_memory, budget);
+    let (prompt, parts) = build(&data.events[data.events.len() - kept..], &memory);
     let usage = ContextUsage::from_prompt(&prompt, parts, &data);
     Ok((prompt, usage))
 }
@@ -135,8 +153,12 @@ pub fn save_completion(store: &mut Store, request: &GenerateRequest, task: &stor
     let audience = &data.viewers;
     let refs: Vec<&str> = audience.iter().map(String::as_str).collect();
     let memory_used = if store.plugin_enabled("memory")? {
+        let speaker_refs: Vec<&str> = request.speakers.iter().map(String::as_str).collect();
         let query = data.events.last().map_or("", |event| event.body.as_str());
-        store.memory_block(&request.story, &refs, query, 600)?.used
+        let exclude_from_seq = data.events.first().map(|event| event.seq);
+        store
+            .scene_memory_block(&request.story, &speaker_refs, &refs, query, SCENE_MEMORY_BUDGET, i64::MAX, exclude_from_seq)?
+            .used
     } else {
         Vec::new()
     };
@@ -360,15 +382,26 @@ fn assemble(
         .collect::<Vec<_>>()
         .join("\n\n");
     let recent_text = input.events.iter().map(|e| e.body.as_str()).collect::<Vec<_>>().join("\n");
-    let mut entries: Vec<&LoreEntry> = input
+    let mut constant_entries: Vec<&LoreEntry> = input
         .lorebooks
         .iter()
         .flat_map(|book| book.entries.iter())
-        .filter(|e| lore_matches(e, &recent_text))
+        .filter(|e| e.enabled && e.constant)
         .collect();
-    entries.sort_by_key(|e| e.priority);
-    let lore = entries.into_iter().map(|e| scripts.lore(&e.content)).collect::<Vec<_>>().join("\n\n");
-    let lore_tokens = context::tokens(&lore);
+    constant_entries.sort_by(|a, b| (a.priority, &a.comment, &a.content).cmp(&(b.priority, &b.comment, &b.content)));
+    let constant_lore = constant_entries.into_iter().map(|e| scripts.lore(&e.content)).collect::<Vec<_>>().join("\n\n");
+
+    let mut keyword_entries: Vec<&LoreEntry> = input
+        .lorebooks
+        .iter()
+        .flat_map(|book| book.entries.iter())
+        .filter(|e| e.enabled && !e.constant && lore_matches(e, &recent_text))
+        .collect();
+    keyword_entries.sort_by(|a, b| (a.priority, &a.comment, &a.content).cmp(&(b.priority, &b.comment, &b.content)));
+    let keyword_lore = keyword_entries.into_iter().map(|e| scripts.lore(&e.content)).collect::<Vec<_>>().join("\n\n");
+
+    let constant_lore_tokens = context::tokens(&constant_lore);
+    let keyword_lore_tokens = context::tokens(&keyword_lore);
     let mut history = Some(
         input
             .events
@@ -385,7 +418,8 @@ fn assemble(
             .collect::<Vec<_>>(),
     );
 
-    let (mut persona_placed, mut speakers_placed, mut lore_placed) = (false, false, false);
+    let (mut persona_placed, mut speakers_placed, mut lore_placed, mut memory_placed) = (false, false, false, false);
+    let mut history_placed = false;
     let mut body = Vec::new();
     let mut in_chat = Vec::new();
     if let Some(preset) = input.preset {
@@ -424,19 +458,26 @@ fn assemble(
                     }
                 }
                 "worldinfo" | "worldinfobefore" | "worldinfoafter" => {
-                    if !lore_placed && !lore.is_empty() {
-                        counts.world_info += lore_tokens;
-                        body.push(message(role, lore.clone()));
+                    if !lore_placed && !constant_lore.is_empty() {
+                        counts.world_info += constant_lore_tokens;
+                        body.push(message(role, constant_lore.clone()));
                     }
                     lore_placed = true;
                 }
+                "memory" | "storymemory" => {
+                    if !memory_placed && !input.memory.trim().is_empty() {
+                        counts.plugins += context::tokens(input.memory);
+                        if !history_placed {
+                            counts.memory_before_chat = true;
+                        }
+                        body.push(message(role, input.memory.to_string()));
+                    }
+                    memory_placed = true;
+                }
                 "chathistory" => {
                     if let Some(history) = history.take() {
-                        if !input.memory.trim().is_empty() {
-                            counts.plugins += context::tokens(input.memory);
-                            body.push(message(PromptRole::System, input.memory.to_string()));
-                        }
                         body.extend(interleave_in_chat(history, std::mem::take(&mut in_chat)));
+                        history_placed = true;
                     }
                 }
                 _ => {
@@ -456,9 +497,9 @@ fn assemble(
     if !speakers_placed {
         parts.extend(speaker_cards);
     }
-    if !lore_placed && !lore.is_empty() {
-        counts.world_info += lore_tokens;
-        parts.push(lore);
+    if !lore_placed && !constant_lore.is_empty() {
+        counts.world_info += constant_lore_tokens;
+        parts.push(constant_lore);
     }
     let mut messages = Vec::new();
     if !parts.is_empty() {
@@ -466,10 +507,6 @@ fn assemble(
     }
     messages.extend(body);
     if let Some(history) = history {
-        if !input.memory.trim().is_empty() {
-            counts.plugins += context::tokens(input.memory);
-            messages.push(message(PromptRole::System, input.memory.to_string()));
-        }
         messages.extend(interleave_in_chat(history, in_chat));
     }
     if let (Some((text, depth)), Some(template)) = (note, registry.get("channel.author_note")) {
@@ -478,9 +515,39 @@ fn assemble(
         let index = (messages.len() - current).saturating_sub(*depth as usize).max(1);
         messages.insert(index, message(PromptRole::System, template.replace("{{note}}", text)));
     }
+    let mut zone2_parts = Vec::new();
+    if !keyword_lore.is_empty() {
+        counts.world_info += keyword_lore_tokens;
+        zone2_parts.push(keyword_lore);
+    }
+    if !memory_placed && !input.memory.trim().is_empty() {
+        counts.plugins += context::tokens(input.memory);
+        zone2_parts.push(input.memory.to_string());
+    }
+    let zone2_insert_index = if !zone2_parts.is_empty() {
+        let zone2 = message(PromptRole::System, zone2_parts.join("\n\n"));
+        let non_system = messages.iter().filter(|m| m.role != PromptRole::System).count();
+        let trailing_user = messages.last().is_some_and(|m| m.role == PromptRole::User);
+        if non_system >= 2 && trailing_user {
+            let idx = messages.len() - 1;
+            messages.insert(idx, zone2);
+            Some(idx)
+        } else {
+            let idx = messages.len();
+            messages.push(zone2);
+            Some(idx)
+        }
+    } else {
+        None
+    };
     for message in &mut messages {
         message.token = i64::from(context::tokens(&message.content)) + 4;
     }
+    let prefix_end = zone2_insert_index.unwrap_or_else(|| {
+        let trailing_user = usize::from(messages.last().is_some_and(|m| m.role == PromptRole::User));
+        messages.len().saturating_sub(trailing_user)
+    });
+    counts.stable_prefix_tokens = messages[..prefix_end].iter().map(|m| m.token as u32).sum();
     (
         PromptMessage {
             chat_options: options(input.preset),
@@ -1146,9 +1213,82 @@ mod tests {
             None,
         );
         let system = &prompt.messages[0].content;
-        assert!(system.contains("Room is upstairs"));
         assert!(system.contains("Custom scene instruction"));
         assert!(!system.contains("Continue the scene naturally."));
+        assert!(!system.contains("Room is upstairs"), "키워드 로어는 Zone 1 시스템 프리픽스를 오염시키지 않는다");
+        let full = prompt.messages.iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n");
+        assert!(full.contains("Room is upstairs"), "키워드 로어는 Zone 2에 주입된다");
+    }
+
+    #[test]
+    fn zone2_keeps_zone1_prefix_identical_across_turns_and_adapters() {
+        let mut db = store();
+        db.set_plugin_enabled("memory", true).unwrap();
+        let raw = json!({
+            "entries": [
+                {"keys": [], "constant": true, "content": "CONST_WORLD_RULE"},
+                {"keys": ["lantern"], "constant": false, "content": "DYNAMIC_LANTERN_LORE"}
+            ]
+        });
+        let book = tavern::parse_lorebook(raw.to_string().as_bytes(), "b1").unwrap();
+        db.save_library_item(&LibraryItem {
+            id: "b1".into(),
+            name: "b1".into(),
+            kind: "lorebook".into(),
+            data: json!(book),
+            raw: json!({}),
+            created_at: "2026-12-01T12:00:00Z".into(),
+        })
+        .unwrap();
+        db.update_story_settings("s", serde_json::from_value(json!({"lorebooks":["b1"]})).unwrap())
+            .unwrap();
+
+        // Day 1 history + Yuna's diary ONLY (persona 'me' has NO diary — tests 1:1 diary fix!)
+        db.append_user_message("s", "me", &["yuna".into()], "first greeting", "2026-12-01T10:00:00Z")
+            .unwrap();
+        db.append(
+            "s",
+            story::NewEvent::new("2026-12-01T10:01:00Z", "scene", "message", "hello there", &["me", "yuna"]).actor("yuna"),
+        )
+        .unwrap();
+        let (key, _) = db.diary_source("s", "yuna", "2026-12-01").unwrap();
+        db.save_diary("s", "yuna", "2026-12-01", &key, "Yuna remembered day 1 clearly.").unwrap();
+
+        // Turn 2 (next day on Real clock): normal input (no keyword lore)
+        db.append_user_message("s", "me", &["yuna".into()], "how are you today?", "2026-12-02T10:01:00Z")
+            .unwrap();
+        let p2 = assemble_request(&db, &req("t2", "yuna")).unwrap();
+        let p2_text = serde_json::to_string(&p2).unwrap();
+        assert!(p2.messages[0].content.contains("CONST_WORLD_RULE"));
+        assert!(!p2.messages[0].content.contains("Yuna remembered day 1 clearly."));
+        assert!(
+            p2_text.contains("Yuna remembered day 1 clearly."),
+            "1:1 화자 일기는 페르소나 일기 없이도 주입된다"
+        );
+        assert!(!p2_text.contains("Recent:"), "원문 대화 기록을 Recent로 중복 주입하지 않는다");
+
+        // Turn 3: assistant reply + user triggers keyword lore ('lantern')
+        db.append(
+            "s",
+            story::NewEvent::new("2026-12-02T10:02:00Z", "scene", "message", "doing great", &["me", "yuna"]).actor("yuna"),
+        )
+        .unwrap();
+        db.append_user_message("s", "me", &["yuna".into()], "bring the lantern", "2026-12-02T10:03:00Z")
+            .unwrap();
+        let p3 = assemble_request(&db, &req("t3", "yuna")).unwrap();
+        // Zone 1 leading system message is BYTE-IDENTICAL across turns!
+        assert_eq!(p2.messages[0].content, p3.messages[0].content);
+        assert!(!p3.messages[0].content.contains("DYNAMIC_LANTERN_LORE"));
+        assert!(serde_json::to_string(&p3).unwrap().contains("DYNAMIC_LANTERN_LORE"));
+
+        // Verify Claude & Gemini adapters keep system prompt identical across turns!
+        let c2 = crate::adapter::claude_adapter::ClaudeClient::body("claude-test", &p2);
+        let c3 = crate::adapter::claude_adapter::ClaudeClient::body("claude-test", &p3);
+        assert_eq!(c2["system"], c3["system"], "Claude system cache prefix must stay identical");
+
+        let g2 = crate::adapter::gemini_adapter::gemini_body(&p2);
+        let g3 = crate::adapter::gemini_adapter::gemini_body(&p3);
+        assert_eq!(g2["systemInstruction"], g3["systemInstruction"], "Gemini systemInstruction must stay identical");
     }
 
     #[test]

@@ -146,12 +146,19 @@ fn usage_counts_preview_sections_and_story_books_coexist_with_character_books() 
     assert_eq!(context_usage(&db, &request).unwrap().system_parts.world_info, 0);
     db.append_user_message("s", "me", &request.speakers, "blue key", NOW).unwrap();
     let preview = assemble_request(&db, &request).unwrap();
-    let system = &preview.messages[0].content;
-    assert!(system.contains("story lore") && system.contains("character lore") && !system.contains("unlinked"));
+    let full = prompt_text(&preview);
+    assert!(full.contains("story lore") && full.contains("character lore") && !full.contains("unlinked"));
+    assert!(
+        !preview.messages[0].content.contains("story lore"),
+        "키워드 로어는 Zone 1 시스템이 아닌 Zone 2에 배치"
+    );
     let usage = context_usage(&db, &request).unwrap();
     assert_eq!(usage.used, Some(preview.total_tokens() as u32));
     assert_eq!(usage.history_count, 1);
-    assert_eq!(usage.history, preview.messages.last().unwrap().token as u32);
+    assert_eq!(
+        usage.history,
+        preview.messages.iter().find(|m| m.role != PromptRole::System).unwrap().token as u32
+    );
     assert_eq!(usage.system + usage.history, usage.used.unwrap());
     assert_eq!(
         usage.system,

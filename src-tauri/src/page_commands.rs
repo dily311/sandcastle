@@ -2040,14 +2040,16 @@ mod tests {
             "story",
             story::NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "The blue key is here", &["me", "hero"]).actor("me"),
         )?;
+        let all_text = |p: &crate::models::ai_service::PromptMessage| p.messages.iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n");
         let matched = assemble_request(&db, &request)?;
-        assert!(matched.messages[0].content.contains("Old secret"));
+        assert!(all_text(&matched).contains("Old secret"));
+        assert!(!matched.messages[0].content.contains("Old secret"));
         let mut edited = db.list_library(Some("lorebook"))?.pop().unwrap();
         edited.data["entries"][0]["content"] = json!("New secret");
         db.update_library_item(&edited)?;
         let changed = assemble_request(&db, &request)?;
-        assert!(changed.messages[0].content.contains("New secret"));
-        assert!(!changed.messages[0].content.contains("Old secret"));
+        assert!(all_text(&changed).contains("New secret"));
+        assert!(!all_text(&changed).contains("Old secret"));
         Ok(())
     }
 

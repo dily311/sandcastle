@@ -6,6 +6,12 @@ pub struct SystemParts {
     pub world_info: u32,
     pub base: u32,
     pub plugins: u32,
+    #[serde(skip)]
+    pub stable_prefix_tokens: u32,
+    #[serde(skip)]
+    pub has_dynamic_wi_before_chat: bool,
+    #[serde(skip)]
+    pub memory_before_chat: bool,
 }
 
 #[derive(Debug, Default, serde::Serialize, specta::Type)]
@@ -174,7 +180,16 @@ impl ContextUsage {
         parts.world_info = parts.world_info.min(usage.system);
         parts.plugins = parts.plugins.min(usage.system - parts.world_info);
         parts.base = usage.system - parts.world_info - parts.plugins;
+        let cache = ContextCacheDiag {
+            stable_prefix_tokens: parts.stable_prefix_tokens,
+            has_dynamic_wi_before_chat: parts.has_dynamic_wi_before_chat,
+            memory_cache_break_reason: parts
+                .memory_before_chat
+                .then(|| "동적 기억이 대화 기록 위에 배치되어 프리픽스 캐시가 깨집니다".into()),
+            ..Default::default()
+        };
         usage.system_parts = parts;
+        usage.cache = Some(cache);
         usage
     }
 }

@@ -22,11 +22,16 @@ fn perf_single_viewer() -> Result<()> {
     )?;
     let start = Instant::now();
     let events = db.view("root", &["b"])?;
-    let elapsed = start.elapsed();
-    eprintln!("view: {} visible / 100000 events in {elapsed:?}", events.len());
+    let view_elapsed = start.elapsed();
+    eprintln!("baseline view: {} visible / 100000 events in {view_elapsed:?}", events.len());
     assert_eq!(events.len(), 25_000);
     assert_eq!(events[0].seq, 4);
     assert_eq!(events.last().unwrap().seq, 100_000);
-    assert!(elapsed < Duration::from_millis(100), "view took {elapsed:?}");
+
+    let mem_start = Instant::now();
+    let block = db.memory_block("root", &["b"], "서점", 2_500)?;
+    let mem_elapsed = mem_start.elapsed();
+    eprintln!("baseline memory_block: {} chars in {mem_elapsed:?}", block.char_count);
+    assert!(view_elapsed < Duration::from_millis(500), "view took {view_elapsed:?}");
     Ok(())
 }

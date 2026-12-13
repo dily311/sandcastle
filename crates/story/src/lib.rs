@@ -38,6 +38,8 @@ pub enum Error {
     #[error(transparent)]
     Sql(#[from] rusqlite::Error),
     #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
     Timestamp(#[from] chrono::ParseError),
     #[error("unsupported database version {0}")]
     Version(i64),

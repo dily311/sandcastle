@@ -26,11 +26,36 @@ pub struct Store(pub(crate) Connection);
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::initialize(Connection::open(path)?)
+        let path = path.as_ref();
+        let conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "busy_timeout", 5000)?;
+        Self::backup_before_migrate(&conn, path)?;
+        Self::initialize(conn)
     }
 
     pub fn in_memory() -> Result<Self> {
         Self::initialize(Connection::open_in_memory()?)
+    }
+
+    fn backup_before_migrate(conn: &Connection, path: &Path) -> Result<()> {
+        let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let target = MIGRATIONS.len() as i64;
+        if version <= 0 || version >= target {
+            return Ok(());
+        }
+        let Some(parent) = path.parent() else {
+            return Ok(());
+        };
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("story");
+        let backup_dir = parent.join("backups");
+        std::fs::create_dir_all(&backup_dir)?;
+        let backup_path = backup_dir.join(format!("{stem}-pre-v{version}-to-v{target}.sqlite"));
+        if backup_path.exists() {
+            let _ = std::fs::remove_file(&backup_path);
+        }
+        conn.execute("VACUUM INTO ?", [backup_path.to_string_lossy().as_ref()])?;
+        Ok(())
     }
 
     fn initialize(mut conn: Connection) -> Result<Self> {
@@ -136,6 +161,42 @@ mod tests {
         assert!(db.memory_block("s", &["a"], "", 1000)?.text.contains("edited"));
         db.set_message_hidden("s", 1, true)?;
         assert!(db.memory_block("s", &["a"], "", 1000)?.text.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn open_creates_pre_migration_backup_and_preserves_data() -> Result<()> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("backup-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("story.sqlite");
+        {
+            let conn = Connection::open(&path)?;
+            conn.pragma_update(None, "foreign_keys", true)?;
+            for sql in &MIGRATIONS[..10] {
+                conn.execute_batch(sql)?;
+            }
+            conn.pragma_update(None, "user_version", 10)?;
+            let mut old = Store(conn);
+            old.add_person("a", "persona", "Alice")?;
+            old.create_story("s", "Title", ClockMode::Real, NOW)?;
+            old.append("s", message("before upgrade", &["a"]))?;
+        }
+        let upgraded = Store::open(&path)?;
+        assert_eq!(upgraded.view("s", &["a"])?[0].body, "before upgrade");
+        let target = MIGRATIONS.len();
+        let backup_path = dir.join("backups").join(format!("story-pre-v10-to-v{target}.sqlite"));
+        assert!(backup_path.exists(), "pre-migration backup must exist");
+        let backup_conn = Connection::open(&backup_path)?;
+        let backup_ver: i64 = backup_conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        assert_eq!(backup_ver, 10);
+        let backup_body: String = backup_conn.query_row("SELECT body FROM event WHERE story='s' AND seq=1", [], |r| r.get(0))?;
+        assert_eq!(backup_body, "before upgrade");
+        drop(backup_conn);
+        drop(upgraded);
+        let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
 
