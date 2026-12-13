@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import { onMount } from "svelte";
-	import { ChevronRight, Folder, FolderInput, FolderPlus, FolderTree, ImagePlus, LayoutGrid, Pencil, Trash2 } from "@lucide/svelte";
+	import { ChevronRight, Folder, FolderArchive, FolderInput, FolderPlus, FolderTree, ImagePlus, LayoutGrid, Pencil, Trash2 } from "@lucide/svelte";
+	import { dropPaths, drops, extOf, isImage, storeFile } from "$/app/drop.svelte";
 	import { Badge, Button, EmptyState, IconButton, ListToolbar, Pager, Segmented, Select, SelectBar, ShowMore, Switch } from "$shared/ui";
 	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { imageSrc } from "$shared/ipc/file";
@@ -175,6 +176,43 @@
 		await library.addImages(charId, paths);
 		toasts.success($_("charGallery.uploadedToast", { values: { count: paths.length } }));
 	}
+	async function uploadZip() {
+		const [path] = await pickFiles([{ name: $_("charGallery.zipFileLabel"), extensions: ["zip"] }], false);
+		if (!path) return;
+		const n = await library.addImagesZip(charId, path);
+		toasts.success(n ? $_("charGallery.zipImportedToast", { values: { count: n } }) : $_("chatPanel.zipEmpty"));
+	}
+	$effect(() => {
+		const cid = charId;
+		if (sub === "assets") {
+			return drops.register({
+				priority: 3,
+				label: $_("chatPanel.dropAssetLabel"),
+				hint: $_("chatPanel.dropAssetHint"),
+				accept: (f) => isImage(f) || extOf(f) === "zip",
+				ondrop: async (files) => {
+					const imgs = files.filter(isImage);
+					const zips = files.filter((f) => extOf(f) === "zip");
+					if (imgs.length) {
+						const paths = await Promise.all(imgs.map((f) => storeFile(f)));
+						await library.addImages(cid, paths);
+						toasts.success($_("charGallery.uploadedToast", { values: { count: paths.length } }));
+					}
+					for (const z of zips) {
+						const path = await storeFile(z);
+						const n = await library.addImagesZip(cid, path);
+						toasts.success(n ? $_("charGallery.zipImportedToast", { values: { count: n } }) : $_("chatPanel.zipEmpty"));
+					}
+				},
+			});
+		}
+		return dropPaths({
+			priority: 3,
+			label: $_("characterPage.dropPhotosLabel"),
+			hint: $_("characterPage.dropPhotosHint"),
+			onpaths: (paths) => photosView?.addPhotoPaths(paths),
+		});
+	});
 	async function renameAsset(img: CharacterImage) {
 		const next = await promptText({
 			title: $_("charGallery.renameTitle"),
@@ -228,6 +266,7 @@
 						{#if viewMode === "folder"}<FolderTree />{:else}<LayoutGrid />{/if}
 					</IconButton>
 					<IconButton size="sm" label={$_("imagesPage.newFolderTitle")} onclick={createFolder}><FolderPlus /></IconButton>
+					<Button size="sm" variant="secondary" onclick={uploadZip}>{#snippet icon()}<FolderArchive />{/snippet}ZIP</Button>
 					<Button size="sm" variant="primary" onclick={uploadAssets}>{#snippet icon()}<ImagePlus />{/snippet}{$_("charGallery.addAssetBtn")}</Button>
 				</ListToolbar>
 			{:else}

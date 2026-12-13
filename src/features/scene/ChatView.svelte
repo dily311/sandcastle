@@ -21,6 +21,7 @@
 		Users,
 		X,
 	} from "@lucide/svelte";
+	import { drops, isImage } from "$/app/drop.svelte";
 	import { layout } from "$/app/layout.svelte";
 	import { nav } from "$/app/nav.svelte";
 	import { panel, type PanelTab } from "$/app/panel.svelte";
@@ -103,6 +104,7 @@
 	let usedMemoryError = $state<string | null>(null);
 
 	let plusMenu = $state<{ x: number; y: number; above: boolean } | null>(null);
+	let readerEl: HTMLElement | undefined = $state();
 	let illustInput: HTMLInputElement | undefined = $state();
 	let addingImage = $state(false);
 	let highlightedSeq = $state<number | null>(null);
@@ -502,16 +504,17 @@
 		return Array.from(new Uint8Array(buffer));
 	}
 
-	async function handlePickIllust(e: Event & { currentTarget: HTMLInputElement }) {
-		const input = e.currentTarget;
-		const file = input.files?.[0];
-		input.value = "";
-		if (!file || !activeStory || store.streaming || addingImage) return;
+	async function insertIllustFiles(files: File[]) {
+		if (!files.length || !activeStory || store.streaming || addingImage) return;
 		addingImage = true;
+		let addedAny = false;
 		try {
-			const bytes = await readFileBytes(file);
-			const added = await store.addImage(file.name, bytes);
-			if (added) {
+			for (const file of files) {
+				const bytes = await readFileBytes(file);
+				const added = await store.addImage(file.name, bytes);
+				if (added) addedAny = true;
+			}
+			if (addedAny) {
 				stick = true;
 				toasts.show({ tone: "success", message: $_("scene.illust.addedToast") });
 				void scrollToEnd(true);
@@ -522,6 +525,25 @@
 			addingImage = false;
 		}
 	}
+
+	async function handlePickIllust(e: Event & { currentTarget: HTMLInputElement }) {
+		const input = e.currentTarget;
+		const file = input.files?.[0];
+		input.value = "";
+		if (file) await insertIllustFiles([file]);
+	}
+
+	$effect(() => {
+		if (!activeStory) return;
+		return drops.register({
+			priority: 1,
+			zone: () => readerEl,
+			label: $_("scene.illust.insertLabel"),
+			hint: $_("charEditor.dropAvatarHint"),
+			accept: isImage,
+			ondrop: (files) => insertIllustFiles(files),
+		});
+	});
 
 	async function handleToggleBookmark(seq: number) {
 		try {
@@ -659,7 +681,7 @@
 			/>
 		{/if}
 
-		<section class="reader">
+		<section class="reader" bind:this={readerEl}>
 			<div class="scroll sc-chat-scroll" bind:this={scroller} {onscroll}>
 				{#if !activeStory}
 					<EmptyState title={$_("scene.noStorySelectedTitle")} description={$_("scene.noStorySelectedDesc")}>

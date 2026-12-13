@@ -7,6 +7,7 @@
 	import { fileSrc } from "$shared/ipc/file";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
+	import { dropPaths } from "$/app/drop.svelte";
 	import { nav } from "$/app/nav.svelte";
 	import BookPicker from "$/features/lorebook/BookPicker.svelte";
 	import CharacterCast from "$/features/cast/CharacterCast.svelte";
@@ -154,6 +155,15 @@
 		const c = library.character(character.id);
 		if (c) c.avatarFit = fit;
 	}
+	$effect(() =>
+		dropPaths({
+			priority: 5,
+			label: $_("charEditor.dropAvatarLabel"),
+			hint: $_("charEditor.dropAvatarHint"),
+			multiple: false,
+			onpaths: ([path]) => setAvatar(path),
+		}),
+	);
 
 	function addFirst() {
 		firsts = [...firsts, ""];

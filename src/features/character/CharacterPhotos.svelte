@@ -2,6 +2,7 @@
 	import { _ } from "svelte-i18n";
 	import { Plus, Star, Trash2 } from "@lucide/svelte";
 	import { Button, IconButton } from "$shared/ui";
+	import { dropPaths } from "$/app/drop.svelte";
 	import { call, commands } from "$shared/ipc/client";
 	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { fileSrc } from "$shared/ipc/file";
@@ -12,6 +13,7 @@
 	let { character, compact = false, hideHeader = false }: { character: Character; compact?: boolean; hideHeader?: boolean } = $props();
 
 	let busy = $state(false);
+	let sectionEl: HTMLElement | undefined = $state();
 
 	const photos = $derived.by(() => {
 		const out: string[] = [];
@@ -31,8 +33,7 @@
 		}
 	}
 
-	export async function addPhotos() {
-		const paths = await pickFiles([IMAGE_FILES], true);
+	export async function addPhotoPaths(paths: string[]) {
 		if (!paths.length) return;
 		busy = true;
 		try {
@@ -42,6 +43,22 @@
 			busy = false;
 		}
 	}
+
+	export async function addPhotos() {
+		const paths = await pickFiles([IMAGE_FILES], true);
+		await addPhotoPaths(paths);
+	}
+
+	$effect(() => {
+		if (!compact) return;
+		return dropPaths({
+			priority: 6,
+			zone: () => sectionEl,
+			label: $_("characterPage.dropPhotosLabel"),
+			hint: $_("characterPage.dropPhotosHint"),
+			onpaths: (paths) => addPhotoPaths(paths),
+		});
+	});
 
 	async function makeMain(path: string) {
 		const saved = await call(commands.setCharacterAvatarFromProfileImage(character.id, path), { source: "character" });
@@ -79,7 +96,7 @@
 	}
 </script>
 
-<section class="photos" class:compact aria-label={$_("characterPage.photosTitle")}>
+<section class="photos" class:compact bind:this={sectionEl} aria-label={$_("characterPage.photosTitle")}>
 	{#if !hideHeader}
 		<div class="photos-head">
 			<div class="photos-title">

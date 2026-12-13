@@ -3,6 +3,7 @@
 	import { get } from "svelte/store";
 	import { _ } from "svelte-i18n";
 	import { ChevronLeft, FileJson, KeyRound } from "@lucide/svelte";
+	import { drops, extOf } from "$/app/drop.svelte";
 	import { nav } from "$/app/nav.svelte";
 	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
@@ -140,6 +141,15 @@
 	}
 
 	let fileInput: HTMLInputElement | undefined = $state();
+	$effect(() => {
+		if (!vertex) return;
+		return drops.register({
+			label: $_("settings.more3.dropSaLabel"),
+			hint: $_("settings.more3.dropSaHint"),
+			accept: (f) => extOf(f) === "json",
+			ondrop: ([file]) => importServiceAccount(file),
+		});
+	});
 	function pickServiceAccount(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];

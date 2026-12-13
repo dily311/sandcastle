@@ -1,14 +1,16 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
-	import { ArrowUpDown, Check, Eye, EyeOff, Folder, ImagePlus, Pencil, Trash2 } from "@lucide/svelte";
+	import { ArrowUpDown, Check, Eye, EyeOff, FileArchive, Folder, ImagePlus, Pencil, Trash2 } from "@lucide/svelte";
+	import { drops, extOf, isImage, storeFile } from "$/app/drop.svelte";
 	import { splitAssetKey } from "$/features/character/castLook";
 	import { castStore } from "$/features/character/castStore.svelte";
 	import { library, type CharacterImage } from "$/features/character/library.svelte";
-	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
+	import { IMAGE_FILES, pickFiles, ZIP_FILES } from "$shared/ipc/dialog";
 	import { imageSrc } from "$shared/ipc/file";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { imageViewer } from "$shared/stores/imageViewer.svelte";
-	import { Button, ContextMenu, IconButton, Select, type MenuItem } from "$shared/ui";
+	import { toasts } from "$shared/stores/toast.svelte";
+	import { Button, ContextMenu, IconButton, Select, Spinner, type MenuItem } from "$shared/ui";
 	import { browseFolder, matchesAssetVersion, splitFolderPath } from "$shared/utils/assetFolders";
 
 	let { characterId, storyId = null }: { characterId: string | null; storyId?: string | null } = $props();
@@ -135,11 +137,65 @@
 		menu = { x: e.clientX, y: e.clientY };
 	}
 
+	let busy = $state<string | null>(null);
+	const zipDone = (n: number) =>
+		toasts.success(n ? $_("chatPanel.zipDone", { values: { count: n } }) : $_("chatPanel.zipEmpty"));
+
 	async function addImages() {
 		if (!characterId) return;
 		const paths = await pickFiles([IMAGE_FILES]);
-		if (paths.length) await library.addImages(characterId, paths);
+		if (!paths.length) return;
+		busy = $_("chatPanel.addingImages", { values: { count: paths.length } });
+		try {
+			await library.addImages(characterId, paths);
+		} finally {
+			busy = null;
+		}
 	}
+
+	async function addZip() {
+		if (!characterId) return;
+		const [zip] = await pickFiles([ZIP_FILES], false);
+		if (!zip) return;
+		busy = $_("chatPanel.convertingZip");
+		try {
+			zipDone(await library.addImagesZip(characterId, zip));
+		} finally {
+			busy = null;
+		}
+	}
+
+	const panelZone = () => document.querySelector(".side-panel, .sheet");
+	$effect(() => {
+		const charId = characterId;
+		if (!charId) return;
+		return drops.register({
+			priority: 2,
+			zone: panelZone,
+			label: $_("chatPanel.dropAssetLabel"),
+			hint: $_("chatPanel.dropAssetHint"),
+			accept: (f) => isImage(f) || extOf(f) === "zip",
+			ondrop: async (files) => {
+				busy = $_("chatPanel.movingFiles");
+				try {
+					const imgs = files.filter(isImage);
+					if (imgs.length) {
+						const paths = await Promise.all(imgs.map((f) => storeFile(f)));
+						busy = $_("chatPanel.addingImages", { values: { count: paths.length } });
+						await library.addImages(charId, paths);
+					}
+					for (const z of files.filter((f) => extOf(f) === "zip")) {
+						busy = $_("chatPanel.movingZip", { values: { name: z.name } });
+						const path = await storeFile(z);
+						busy = $_("chatPanel.convertingZip");
+						zipDone(await library.addImagesZip(charId, path));
+					}
+				} finally {
+					busy = null;
+				}
+			},
+		});
+	});
 
 	let assetSort = $state<"order" | "name" | "new">("order");
 	const sortedAssets = $derived(
@@ -196,6 +252,7 @@
 </script>
 
 <div class="panel-body">
+	{#if busy}<p class="abusy" role="status"><Spinner />{busy}</p>{/if}
 	{#if folders.length && characterId}
 		<label class="row">
 			<span>{$_("chatPanel.assetVersionLabel")}</span>
@@ -234,6 +291,7 @@
 			<Trash2 />
 		</IconButton>
 		<IconButton label={$_("chatPanel.importImagesAria")} size="sm" disabled={!characterId} onclick={() => void addImages()}><ImagePlus /></IconButton>
+		<IconButton label={$_("chatPanel.importZipAria")} size="sm" disabled={!characterId} onclick={() => void addZip()}><FileArchive /></IconButton>
 	</div>
 	{#if assetPicking}
 		<div class="apick">
@@ -323,6 +381,14 @@
 		gap: var(--space-5);
 		padding: var(--space-3) var(--space-4) var(--space-4);
 		overflow: auto;
+	}
+	.abusy {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		margin: 0;
+		font-size: var(--text-xs);
+		color: var(--text-muted);
 	}
 	.row {
 		display: grid;

@@ -57,7 +57,7 @@ describe("CharacterPage", () => {
 		toasts.items = [];
 	});
 
-	it("renders character list and opens detail view with stories and gallery without ZIP upload", async () => {
+	it("renders character list and opens detail view with stories and gallery with ZIP asset upload", async () => {
 		const chars = [makeCharacter()];
 		const stories: StoryInfo_Serialize[] = [
 			{ id: "story-1", title: "비 오는 날의 대화", pinned: false, persona: "p-1", people: ["c-1"], preset: null, profile: null },
@@ -107,12 +107,14 @@ describe("CharacterPage", () => {
 		await fireEvent.click(screen.getByRole("tab", { name: /채팅 목록/ }));
 		await waitFor(() => expect(screen.getByText("비 오는 날의 대화")).toBeInTheDocument());
 
-		// Gallery tab has Photos + Assets (Segmented radios), and no ZIP upload button or generated tab
+		// Gallery tab has Photos + Assets (Segmented radios), with ZIP upload in Assets and no generated tab
 		await fireEvent.click(screen.getByRole("tab", { name: /갤러리/ }));
 		await waitFor(() => expect(screen.getByRole("radio", { name: /캐릭터 이미지/ })).toBeInTheDocument());
-		expect(screen.getByRole("radio", { name: /에셋 관리/ })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: /ZIP/i })).not.toBeInTheDocument();
+		const assetsTab = screen.getByRole("radio", { name: /에셋 관리/ });
+		expect(assetsTab).toBeInTheDocument();
 		expect(screen.queryByRole("radio", { name: /생성한 이미지/ })).not.toBeInTheDocument();
+		await fireEvent.click(assetsTab);
+		expect(screen.getByRole("button", { name: "ZIP" })).toBeInTheDocument();
 
 		// Start story button invokes callback
 		await fireEvent.click(screen.getByRole("button", { name: "새 대화" }));

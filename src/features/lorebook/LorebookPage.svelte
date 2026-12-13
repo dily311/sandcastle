@@ -3,19 +3,19 @@
 	import { onMount } from "svelte";
 	import { BookOpen, Check, ChevronRight, Ellipsis, Funnel, Pencil, Plus, Search, Trash2, Upload } from "@lucide/svelte";
 	import { Button, ContextMenu, EmptyState, IconButton, Input, ListToolbar, Pager, SelectBar, ShowMore, Spinner, SplitButton, type MenuItem } from "$shared/ui";
+	import { drops, extOf, storeFile } from "$/app/drop.svelte";
 	import { nav } from "$/app/nav.svelte";
 	import { layout } from "$/app/layout.svelte";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { call, commands } from "$shared/ipc/client";
+	import { JSON_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { library } from "$/features/character/library.svelte";
 	import EntryItem from "./EntryItem.svelte";
 	import { Sortable } from "$shared/dnd/sortable.svelte";
 	import { entryTitle, lorebook, type Book } from "./lorebook.svelte";
 
 	let { bookId }: { bookId?: string } = $props();
-
-	let importInput: HTMLInputElement | undefined = $state();
 
 	onMount(() => {
 		void lorebook.load();
@@ -93,17 +93,15 @@
 		const b = await lorebook.create(name.trim());
 		open(b.id);
 	}
-	async function handleImportChange(e: Event) {
-		const input = e.currentTarget as HTMLInputElement;
-		const files = input.files ? [...input.files] : [];
-		input.value = "";
-		if (!files.length) return;
+	async function importPaths(paths: string[], openSingle = false) {
+		if (!paths.length) return;
 		let importedCount = 0;
-		for (const file of files) {
+		let lastBookId: string | null = null;
+		for (const p of paths) {
 			try {
-				const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-				await call(commands.importFile(file.name, bytes), { source: "lorebook" });
+				const imported = await call(commands.importFilePath(p), { source: "lorebook" });
 				importedCount++;
+				if (imported.kind === "lorebook") lastBookId = imported.id;
 			} catch {
 				// handled by IPC client
 			}
@@ -111,8 +109,20 @@
 		if (importedCount > 0) {
 			await lorebook.load();
 			toasts.success($_("chatExtra.importedToast"));
+			if (openSingle && paths.length === 1 && lastBookId) open(lastBookId);
 		}
 	}
+	async function importFiles() {
+		await importPaths(await pickFiles([JSON_FILES], true));
+	}
+	$effect(() =>
+		drops.register({
+			label: $_("lorebook.dropLabel"),
+			hint: $_("lorebook.dropHint"),
+			accept: (f) => extOf(f) === "json",
+			ondrop: async (files) => importPaths(await Promise.all(files.map((f) => storeFile(f))), true),
+		}),
+	);
 
 	let menu = $state<{ at: { x: number; y: number; align?: "start" | "end" }; items: MenuItem[] } | null>(null);
 	function openBookMenuAt(at: { x: number; y: number; align?: "start" | "end" }, b: Book) {
@@ -275,8 +285,6 @@
 	});
 </script>
 
-<input bind:this={importInput} type="file" accept=".json,application/json" multiple hidden onchange={handleImportChange} />
-
 {#if !lorebook.loaded}
 	<div class="center"><Spinner /></div>
 {:else if bookId && !book}
@@ -342,7 +350,7 @@
 				<h1>{$_("nav.lorebook")}</h1>
 			</div>
 			<ListToolbar bind:query bind:filter={bookFilter} bind:sort={bookSort} bind:selecting placeholder={$_("lorebook.searchPlaceholder")} filters={BOOK_FILTERS} sorts={BOOK_SORTS} canSelect={!!lorebook.books.length}>
-				<SplitButton label={$_("common.create")} onclick={create} menuLabel={$_("common.import")} items={[{ label: $_("lorebook.importJson"), icon: Upload, onselect: () => importInput?.click() }]} />
+				<SplitButton label={$_("common.create")} onclick={create} menuLabel={$_("common.import")} items={[{ label: $_("lorebook.importJson"), icon: Upload, onselect: () => void importFiles() }]} />
 			</ListToolbar>
 		</header>
 		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(shown.map((b) => b.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} onclose={() => (selecting = false)} />{/if}

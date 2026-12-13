@@ -40,4 +40,6 @@ export const IMAGE_FILES: Filter = {
 	extensions: ["png", "jpg", "jpeg", "webp", "gif"],
 };
 export const ST_FILES: Filter = { name: "SillyTavern", extensions: ["png", "json", "jsonl"] };
+export const CARD_FILES: Filter = { name: "SillyTavern", extensions: ["png", "json", "charx"] };
 export const JSON_FILES: Filter = { name: "JSON", extensions: ["json"] };
+export const ZIP_FILES: Filter = { name: "ZIP", extensions: ["zip"] };

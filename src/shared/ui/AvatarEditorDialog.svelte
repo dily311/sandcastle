@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import { Images, Trash2, Upload } from "@lucide/svelte";
+	import { dropPaths } from "$/app/drop.svelte";
 	import type { AvatarFit } from "$/ipc/bindings";
 	import { fileSrc } from "$shared/ipc/file";
 	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
@@ -74,6 +75,19 @@
 		if (p) use(p);
 		library = false;
 	}
+	$effect(() => {
+		if (!open) return;
+		return dropPaths({
+			priority: 20,
+			label: $_("charEditor.dropAvatarLabel"),
+			hint: $_("charEditor.dropAvatarHint"),
+			multiple: false,
+			onpaths: ([p]) => {
+				if (p) use(p);
+				library = false;
+			},
+		});
+	});
 	const isCenter = $derived(cur.x === 50 && cur.y === 50 && cur.zoom === 1);
 	let saving = $state(false);
 	async function save() {

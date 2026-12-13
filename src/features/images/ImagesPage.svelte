@@ -12,6 +12,7 @@
 	import { pickFiles } from "$shared/ipc/dialog";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
+	import { drops, isImage, storeFile } from "$/app/drop.svelte";
 	import { nav } from "$/app/nav.svelte";
 	import { library } from "$/features/character/library.svelte";
 	import { theme } from "$/app/theme.svelte";
@@ -454,14 +455,24 @@
 		await load();
 	}
 
-	async function upload() {
-		const paths = await pickFiles([{ name: $_("imagesPage.imageFileLabel"), extensions: ["png", "jpg", "jpeg", "webp", "gif"] }], true);
+	async function importPaths(paths: string[]) {
 		if (!paths.length) return;
 		const added = await call(commands.importGalleryImages(paths), src);
 		if (!added.length) return;
 		images = [...added, ...images];
 		toasts.success($_("imagesPage.uploadedToast", { values: { count: added.length } }));
 	}
+
+	async function upload() {
+		const paths = await pickFiles([{ name: $_("imagesPage.imageFileLabel"), extensions: ["png", "jpg", "jpeg", "webp", "gif"] }], true);
+		await importPaths(paths);
+	}
+
+	async function importFiles(files: File[]) {
+		const paths = await Promise.all(files.filter(isImage).map((f) => storeFile(f)));
+		await importPaths(paths);
+	}
+	$effect(() => drops.register({ label: $_("imagesPage.dropLabel"), hint: $_("imagesPage.dropHint"), accept: isImage, ondrop: importFiles }));
 
 	async function remove(img: GeneratedImage) {
 		if (

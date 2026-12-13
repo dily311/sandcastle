@@ -9,6 +9,7 @@
 	import { fileSrc } from "$shared/ipc/file";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
+	import { dropPaths } from "$/app/drop.svelte";
 	import { nav } from "$/app/nav.svelte";
 	import { library, type Persona } from "$/features/character/library.svelte";
 	import PersonaEditor from "./PersonaEditor.svelte";
@@ -136,6 +137,16 @@
 		await call(commands.setAvatarFit("persona", current.id, r.fit), src);
 		put({ ...current, avatarFit: r.fit });
 	}
+	$effect(() => {
+		const p = current;
+		if (!p) return;
+		return dropPaths({
+			label: $_("persona.dropAvatarLabel", { values: { name: p.name } }),
+			hint: $_("persona.dropAvatarHint"),
+			multiple: false,
+			onpaths: async ([path]) => put(await call(commands.setPersonaAvatar(p.id, path), src)),
+		});
+	});
 	async function makeDefault() {
 		if (!current) return;
 		await library.setDefaultPersona(current.id);

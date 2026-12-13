@@ -1,4 +1,9 @@
 {
+	"appMisc": {
+		"dropSkippedSome": "{count}개는 여기서 쓸 수 없어 건너뜀",
+		"dropUnavailableScreen": "이 화면에서는 파일을 놓을 수 없음",
+		"dropUnsupportedHere": "여기서는 이 파일을 쓸 수 없음{hint}"
+	},
 	"common": {
 		"all": "전부",
 		"cancel": "취소",

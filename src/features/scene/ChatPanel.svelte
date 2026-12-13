@@ -2,8 +2,10 @@
 	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
 	import { ChevronRight, FileSearch, GripVertical, Pencil, Plus, Trash2, UserCog } from "@lucide/svelte";
+	import { drops, extOf, storeFile } from "$/app/drop.svelte";
 	import { nav } from "$/app/nav.svelte";
 	import { panel } from "$/app/panel.svelte";
+	import { call, commands } from "$shared/ipc/client";
 	import ChatCastTab from "$/features/cast/ChatCastTab.svelte";
 	import { library } from "$/features/character/library.svelte";
 	import BookPicker from "$/features/lorebook/BookPicker.svelte";
@@ -296,6 +298,31 @@
 		}
 		await library.setDefaultPersona(id);
 	}
+
+	const panelZone = () => document.querySelector(".side-panel, .sheet");
+	$effect(() => {
+		if (panel.tab !== "context") return;
+		return drops.register({
+			priority: 2,
+			zone: panelZone,
+			label: $_("chatPanel.dropPresetLabel"),
+			hint: $_("chatPanel.dropPresetHint"),
+			accept: (f) => extOf(f) === "json",
+			ondrop: async (files) => {
+				let lastPresetId: string | null = null;
+				for (const f of files) {
+					const path = await storeFile(f);
+					const imported = await call(commands.importFilePath(path), { source: "preset" }).catch(() => null);
+					if (imported?.kind === "preset") lastPresetId = imported.id;
+				}
+				await library.load().catch(() => {});
+				if (lastPresetId) {
+					await pickPreset(lastPresetId);
+					toasts.info($_("chatPanel.presetAppliedToast"));
+				}
+			},
+		});
+	});
 
 	const storyLorebooks = $derived(settings?.lorebooks ?? []);
 

@@ -3,6 +3,7 @@
 	import { _ } from "svelte-i18n";
 	import { Copy, Pencil, Plus, Trash2 } from "@lucide/svelte";
 	import { pickFiles } from "$shared/ipc/dialog";
+	import { drops, isImageAvif, storeFile } from "$/app/drop.svelte";
 	import BackgroundPicker from "$shared/ui/BackgroundPicker.svelte";
 	import type { CssThemeMeta_Serialize as ThemeMeta } from "$/ipc/bindings";
 	import { Button, ContextMenu, Input, Segmented, Select, Slider, Switch, Textarea, type MenuItem } from "$shared/ui";
@@ -52,6 +53,16 @@
 		const paths = await pickFiles([{ name: $_("settings.more.imgFilter"), extensions: ["png", "jpg", "jpeg", "webp", "gif", "avif"] }], true);
 		await theme.addBackgrounds(paths, true);
 	}
+	$effect(() =>
+		drops.register({
+			label: $_("settings.more.dropBgLabel"),
+			hint: $_("settings.more.dropBgHint"),
+			accept: isImageAvif,
+			ondrop: async (files) => {
+				await theme.addBackgrounds(await Promise.all(files.map((f) => storeFile(f))), true);
+			},
+		}),
+	);
 	let bgScrimDraft = $state<string | null>(null);
 	const bgScrimVal = () => bgScrimDraft ?? String(Math.round(Math.min(1, Math.max(0, theme.setting.backgroundOpacity ?? 0.35)) * 100));
 	const setBgScrimDraft = (v: string) => {

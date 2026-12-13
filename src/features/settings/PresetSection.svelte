@@ -7,8 +7,10 @@
 		PromptPresetDetail_Serialize as Detail,
 		PromptPresets_Serialize as Preset,
 	} from "$/ipc/bindings";
+	import { drops, extOf, storeFile } from "$/app/drop.svelte";
 	import { Badge, Button, EmptyState, IconButton } from "$shared/ui";
 	import { call, commands } from "$shared/ipc/client";
+	import { JSON_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
@@ -22,7 +24,6 @@
 	let presets = $state<Preset[]>([]);
 	let editing = $state<Detail | null>(null);
 	let saving = $state(false);
-	let fileInput: HTMLInputElement | undefined = $state();
 
 	onMount(async () => {
 		await Promise.all([appSetting.load(), reload()]);
@@ -74,17 +75,30 @@
 		if (appSetting.value?.selectedPreset === p.id) await appSetting.update({ selectedPreset: "" });
 		await reload();
 	}
-	async function importPicked(e: Event) {
-		const input = e.currentTarget as HTMLInputElement;
-		const files = [...(input.files ?? [])];
-		input.value = "";
-		for (const file of files) {
-			const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-			const imported = await call(commands.importFile(file.name, bytes), src).catch(() => null);
+	async function importPaths(paths: string[]) {
+		if (!paths.length) return;
+		for (const path of paths) {
+			const imported = await call(commands.importFilePath(path), src).catch(() => null);
 			if (imported) toasts.success($_("settings.more.savedNamed", { values: { name: imported.name } }));
 		}
 		await reload();
 	}
+	async function importFiles() {
+		const paths = await pickFiles([JSON_FILES], true);
+		if (paths.length) await importPaths(paths);
+	}
+	$effect(() =>
+		drops.register({
+			label: $_("settings.more.dropPresetLabel"),
+			hint: $_("settings.more.dropPresetHint"),
+			accept: (f) => extOf(f) === "json",
+			ondrop: async (files) => {
+				const paths: string[] = [];
+				for (const f of files) paths.push(await storeFile(f));
+				await importPaths(paths);
+			},
+		}),
+	);
 	async function save(preset: Detail["preset"], blocks: BlockInput[]) {
 		saving = true;
 		try {
@@ -102,8 +116,6 @@
 	const isDefault = (p: Preset) => appSetting.value?.selectedPreset === p.id;
 </script>
 
-<input bind:this={fileInput} type="file" accept=".json,application/json" multiple hidden onchange={importPicked} />
-
 {#if editing}
 	{#key editing.preset.id}
 		<div class="back">
@@ -117,7 +129,7 @@
 {:else}
 	<Section title={$_("settings.presetSec.title")} lead={$_("settings.presetSec.lead")}>
 		{#snippet actions()}
-			<Button size="sm" onclick={() => fileInput?.click()}>{#snippet icon()}<Download />{/snippet}{$_("common.import")}</Button>
+			<Button size="sm" onclick={() => void importFiles()}>{#snippet icon()}<Download />{/snippet}{$_("common.import")}</Button>
 			<Button size="sm" variant="primary" onclick={create}>{#snippet icon()}<Plus />{/snippet}{$_("settings.presetSec.new")}</Button>
 		{/snippet}
 		{#if presets.length}

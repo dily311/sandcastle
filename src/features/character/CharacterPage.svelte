@@ -1,13 +1,15 @@
 <script lang="ts">
+	import { sceneStore } from "$/features/scene/sceneStore.svelte";
 	import { _ } from "svelte-i18n";
 	import { avatarColor } from "$shared/ui/avatarColor";
 	import { Camera, ChevronRight, Ellipsis, ImagePlus, MessageSquarePlus, Move, Pencil, Plus, Star, StarOff, Trash2, Upload, UserRound, Users, X as XIcon } from "@lucide/svelte";
 	import type { AvatarFit, CharacterStats_Serialize as CharacterStats } from "$/ipc/bindings";
 	import { Avatar, AvatarEditorDialog, Badge, Button, ContextMenu, EmptyState, IconButton, ImageLibraryDialog, ItemCard, ListToolbar, Pager, SelectBar, ShowMore, Spinner, SplitButton, type MenuItem } from "$shared/ui";
+	import { dropPaths, drops, extOf, storeFile } from "$/app/drop.svelte";
 	import { nav } from "$/app/nav.svelte";
 	import { layout } from "$/app/layout.svelte";
 	import { call, commands } from "$shared/ipc/client";
-	import { IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
+	import { CARD_FILES, IMAGE_FILES, pickFiles } from "$shared/ipc/dialog";
 	import { fileSrc } from "$shared/ipc/file";
 	import { confirmAction, promptText } from "$shared/stores/confirm.svelte";
 	import { imageViewer } from "$shared/stores/imageViewer.svelte";
@@ -30,8 +32,6 @@
 		edit?: boolean;
 		onStartStory?: (charId: string) => void;
 	} = $props();
-
-	let importInput: HTMLInputElement | undefined = $state();
 
 	$effect(() => {
 		if (!library.loaded) void library.load();
@@ -112,14 +112,16 @@
 		if (!ids.length) return;
 		const ok = await confirmAction({
 			title: $_("characterPage.deleteTitle"),
-			message: $_("characterPage.deleteManyMsg", { values: { chars: ids.length, convs: 0 } }),
+			message: $_("characterPage.deleteManyMsg", {
+				values: { chars: ids.length, convs: new Set(ids.flatMap((id) => library.storiesOfCharacter(id).map((s) => s.id))).size },
+			}),
 			confirmLabel: $_("characterPage.deleteCountBtn", { values: { count: ids.length } }),
 			danger: true,
 		});
 		if (!ok) return;
 		selecting = false;
 		await Promise.allSettled(ids.map((id) => call(commands.deleteCharacter(id), { source: "character" })));
-		await library.load();
+		await Promise.all([library.load(), sceneStore.load()]);
 	}
 
 	function plain(html: string) {
@@ -141,6 +143,21 @@
 		coverPickerOpen = false;
 		await setCoverPath(id, path);
 	}
+	$effect(() => {
+		const c = character;
+		if (!coverPickerOpen || !c) return;
+		return dropPaths({
+			priority: 20,
+			label: $_("characterPage.dropCoverLabel"),
+			hint: $_("charEditor.dropAvatarHint"),
+			multiple: false,
+			onpaths: async ([path]) => {
+				if (!path) return;
+				coverPickerOpen = false;
+				await setCoverPath(c.id, path);
+			},
+		});
+	});
 
 	let positioning = $state(false);
 	let coverY = $state(50);
@@ -191,16 +208,12 @@
 		return plain(fillNames(raw, { char: ch.name, user: persona?.name }));
 	}
 
-	async function handleImportChange(e: Event) {
-		const input = e.currentTarget as HTMLInputElement;
-		const files = input.files ? [...input.files] : [];
-		input.value = "";
-		if (!files.length) return;
+	async function importPaths(paths: string[]) {
+		if (!paths.length) return;
 		let importedCount = 0;
-		for (const file of files) {
+		for (const p of paths) {
 			try {
-				const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-				await call(commands.importFile(file.name, bytes), { source: "character" });
+				await call(commands.importFilePath(p), { source: "character" });
 				importedCount++;
 			} catch {
 				// handled by IPC client
@@ -211,6 +224,20 @@
 			toasts.success($_("chatExtra.importedToast"));
 		}
 	}
+
+	async function importFiles() {
+		await importPaths(await pickFiles([CARD_FILES], true));
+	}
+
+	const DROP_EXT = ["png", "json", "charx"];
+	$effect(() =>
+		drops.register({
+			label: $_("characterPage.importJobGroup"),
+			hint: $_("characterPage.dropListHint"),
+			accept: (f) => DROP_EXT.includes(extOf(f)),
+			ondrop: async (files) => importPaths(await Promise.all(files.map((f) => storeFile(f)))),
+		}),
+	);
 
 	async function createCharacter() {
 		const name = await promptText({
@@ -344,7 +371,7 @@
 	async function removeCharacter(c: Character, leave = true) {
 		const ok = await confirmAction({
 			title: $_("characterPage.deleteTitle"),
-			message: $_("characterPage.deleteOneMsg", { values: { name: c.name, extra: "", hint: "" } }),
+			message: $_("characterPage.deleteOneMsg", { values: { name: c.name, convs: library.storiesOfCharacter(c.id).length } }),
 			confirmLabel: $_("common.delete"),
 			danger: true,
 		});
@@ -352,7 +379,7 @@
 		if (leave) void nav.replace({ page: "character" });
 		await call(commands.deleteCharacter(c.id), { source: "character" });
 		toasts.success($_("settings.more.deletedToast"));
-		await library.load();
+		await Promise.all([library.load(), sceneStore.load()]);
 	}
 
 	const tabItems = $derived([
@@ -363,8 +390,6 @@
 		{ value: "stats" as const, label: $_("characterPage.tabStats") },
 	]);
 </script>
-
-<input bind:this={importInput} type="file" accept=".png,.json,image/png,application/json" multiple hidden onchange={handleImportChange} />
 
 {#if !library.loaded}
 	<div class="center"><Spinner /></div>
@@ -563,7 +588,7 @@
 				<h1>{$_("nav.character")}</h1>
 			</div>
 			<ListToolbar bind:query bind:filter bind:sort bind:selecting placeholder={$_("characterPage.searchPlaceholder")} filters={FILTERS} sorts={SORTS} canSelect={!!library.characters.length}>
-				<SplitButton label={$_("common.create")} onclick={createCharacter} menuLabel={$_("common.import")} items={[{ label: $_("characterPage.importFiles"), icon: Upload, onselect: () => importInput?.click() }]} />
+				<SplitButton label={$_("common.create")} onclick={createCharacter} menuLabel={$_("common.import")} items={[{ label: $_("characterPage.importFiles"), icon: Upload, onselect: () => void importFiles() }]} />
 			</ListToolbar>
 		</header>
 		{#if selecting}<SelectBar count={picked.size} onall={() => (picked = new Set(list.map((c) => c.id)))} onclear={() => (picked = new Set())} ondelete={removePicked} onclose={() => (selecting = false)} />{/if}
@@ -572,7 +597,7 @@
 				{#snippet icon()}<Users />{/snippet}
 				{#snippet action()}
 					<Button onclick={createCharacter}>{$_("common.create")}</Button>
-					<Button variant="secondary" onclick={() => importInput?.click()}>{#snippet icon()}<Upload />{/snippet}{$_("characterPage.importFiles")}</Button>
+					<Button variant="secondary" onclick={() => void importFiles()}>{#snippet icon()}<Upload />{/snippet}{$_("characterPage.importFiles")}</Button>
 				{/snippet}
 			</EmptyState>
 		{:else}

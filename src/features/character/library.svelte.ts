@@ -7,6 +7,7 @@ import type {
 	StoryInfo_Serialize as StoryInfo,
 } from "$/ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
+import { onStoriesChange } from "$/features/scene/storyEvents";
 
 export type { Character, CharacterImage, Persona, ApiProfile, StoryInfo };
 
@@ -54,6 +55,11 @@ class Library {
 		this.stories = isArray<StoryInfo>(stories) ? stories : [];
 		this.defaultPersonaId = isPlainObject(conv) && typeof conv.defaultPersonaId === "string" ? conv.defaultPersonaId : null;
 		this.loaded = true;
+	}
+
+	async reloadStories() {
+		const stories = await call(commands.listStories(), { ...src, silent: true }).catch(() => null);
+		if (isArray<StoryInfo>(stories)) this.stories = stories;
 	}
 
 	async refreshApis() {
@@ -137,6 +143,12 @@ class Library {
 		await this.loadImages(charId);
 	}
 
+	async addImagesZip(charId: string, zipPath: string) {
+		const added = await call(commands.addCharacterImagesZip(charId, zipPath), src);
+		await this.loadImages(charId);
+		return added?.length ?? 0;
+	}
+
 	async updateImage(
 		img: CharacterImage,
 		p: Partial<Pick<CharacterImage, "key" | "enabled" | "sortOrder" | "folder">>,
@@ -187,3 +199,7 @@ class Library {
 }
 
 export const library = new Library();
+
+onStoriesChange(() => {
+	if (library.loaded) void library.reloadStories();
+});

@@ -18,6 +18,7 @@
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { ConfirmHost, ImageViewerHost, Toasts } from "$shared/ui";
 	import { titlebarHidden } from "./chrome";
+	import DropLayer from "./DropLayer.svelte";
 	import { edgeOf, swipeOf } from "./gesture";
 	import { layout } from "./layout.svelte";
 	import { nav } from "./nav.svelte";
@@ -313,6 +314,7 @@
 	}}
 />
 
+<DropLayer />
 <Toasts narrow={layout.narrow} />
 <ConfirmHost />
 <ImageViewerHost />

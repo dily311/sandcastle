@@ -1,5 +1,6 @@
 import { tr } from "$/lib/utils/i18n";
 import { createIpcSceneBackend } from "./ipcBackend";
+import { storiesChanged } from "./storyEvents";
 import type {
 	ActorRef,
 	AddedSceneImage,
@@ -38,7 +39,14 @@ export class SceneStore {
 	private bookmarkLoadSeq = 0;
 	private presenceLoadSeq = 0;
 
-	stories = $state<StorySummary[]>([]);
+	#stories = $state<StorySummary[]>([]);
+	get stories(): StorySummary[] {
+		return this.#stories;
+	}
+	set stories(next: StorySummary[]) {
+		this.#stories = next;
+		storiesChanged();
+	}
 	activeStoryId = $state<string | null>(null);
 	events = $state<SceneEvent[]>([]);
 	presence = $state<string[]>([]);

@@ -5,6 +5,7 @@
 	import { Avatar, Button, ImageLibraryDialog, Input, ProfilePicker, Select, Switch, type AvatarFrameShape, type ProfileOption } from "$shared/ui";
 	import { fileSrc } from "$shared/ipc/file";
 	import { pickFiles } from "$shared/ipc/dialog";
+	import { dropPaths, extOf, isImageAvif } from "$/app/drop.svelte";
 	import { theme } from "$/app/theme.svelte";
 	import { appSetting, readTypingSetting, type TypingSetting, type TypingStyle } from "$shared/stores/appSetting.svelte";
 	import { call, commands } from "$shared/ipc/client";
@@ -59,6 +60,19 @@
 		const [p] = await pickFiles([{ name: $_("settings.more.picFilter"), extensions: ["png", "jpg", "jpeg", "webp", "gif", "avif"] }], false);
 		if (p) appSetting.value = await call(commands.setTypingImage(p), { source: "settings" });
 	}
+	$effect(() => {
+		if (typing.style !== "image") return;
+		return dropPaths({
+			priority: 1,
+			label: $_("settings.chatSec.dropTypingLabel"),
+			hint: $_("settings.chatSec.dropTypingHint"),
+			accept: isImageAvif,
+			multiple: false,
+			onpaths: async ([p]) => {
+				if (p) appSetting.value = await call(commands.setTypingImage(p), { source: "settings" });
+			},
+		});
+	});
 	async function clearTypingImage() {
 		appSetting.value = await call(commands.setTypingImage(null), { source: "settings" });
 	}
@@ -88,15 +102,31 @@
 		else await theme.updateChat({ userAvatarFrameImage: path });
 		framePickerTarget = null;
 	}
+	async function uploadFramePath(p: string) {
+		const added = await call(commands.importGalleryImages([p]), { source: "theme" });
+		const savedPath = added[0]?.path ?? p;
+		await pickFrameFromLibrary(savedPath);
+	}
 	async function uploadFrameFile() {
 		const target = framePickerTarget;
 		if (!target) return;
 		const [p] = await pickFiles([{ name: $_("settings.more.picFilter"), extensions: ["png", "jpg", "jpeg", "webp", "gif", "avif", "svg"] }], false);
 		if (!p) return;
-		const added = await call(commands.importGalleryImages([p]), { source: "theme" });
-		const savedPath = added[0]?.path ?? p;
-		await pickFrameFromLibrary(savedPath);
+		await uploadFramePath(p);
 	}
+	$effect(() => {
+		if (!framePickerTarget) return;
+		return dropPaths({
+			priority: 20,
+			label: $_("settings.chatSec.dropFrameLabel"),
+			hint: $_("settings.chatSec.dropFrameHint"),
+			accept: (f) => isImageAvif(f) || extOf(f) === "svg",
+			multiple: false,
+			onpaths: async ([p]) => {
+				if (p) await uploadFramePath(p);
+			},
+		});
+	});
 </script>
 
 <Section title={$_("settings.chatSec.title")} lead={$_("settings.chatSec.lead")}>
