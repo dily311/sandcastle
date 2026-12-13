@@ -36,7 +36,7 @@ export default defineConfig({
 				}
 			: undefined,
 		watch: {
-			ignored: ["**/src-tauri/**", "**/legacy/**"],
+			ignored: ["**/src-tauri/**", "**/legacy/**", "**/target/**", "**/crates/**"],
 		},
 	},
 });

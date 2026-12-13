@@ -82,24 +82,29 @@ fn assemble_scene(store: &Store, request: &GenerateRequest) -> story::Result<(Pr
         memory_slot(&EmptyMemory, &data.viewers, &data.events)
     };
     let registry = crate::service::prompts::PromptRegistry::from_store(store)?;
-    let (prompt, parts) = assemble(
-        AssemblyInput {
-            preset: data.preset.as_ref(),
-            lorebooks: &data.lorebooks,
-            people: &data.people,
-            events: &data.events,
-            speakers: &request.speakers,
-            persona: &request.viewer_persona,
-            channel: &request.channel,
-            memory: &memory,
-            phone_enabled: data.phone_enabled,
-            memory_enabled: data.memory_enabled,
-            generation: generation_type(request.variant),
-        },
-        &registry,
-        &data.scripts,
-        data.note.as_ref(),
-    );
+    let build = |events: &[Event]| {
+        assemble(
+            AssemblyInput {
+                preset: data.preset.as_ref(),
+                lorebooks: &data.lorebooks,
+                people: &data.people,
+                events,
+                speakers: &request.speakers,
+                persona: &request.viewer_persona,
+                channel: &request.channel,
+                memory: &memory,
+                phone_enabled: data.phone_enabled,
+                memory_enabled: data.memory_enabled,
+                generation: generation_type(request.variant),
+            },
+            &registry,
+            &data.scripts,
+            data.note.as_ref(),
+        )
+    };
+    let budget = context::context_limit(data.preset.as_ref()).saturating_sub(options(data.preset.as_ref()).max_tokens.unwrap_or_default());
+    let kept = history_within(&data.events, build(&[]).0.total_tokens() as u32, budget);
+    let (prompt, parts) = build(&data.events[data.events.len() - kept..]);
     let usage = ContextUsage::from_prompt(&prompt, parts, &data);
     Ok((prompt, usage))
 }
@@ -165,7 +170,8 @@ pub fn save_completion(store: &mut Store, request: &GenerateRequest, task: &stor
     Ok(store.append_bundle(&request.story, bundle)?.first().copied())
 }
 
-const RECENT_WINDOW: usize = 30;
+/// 컨텍스트 예산을 재기 전에 살펴볼 최근 사건 수(아주 긴 이야기에서 토큰 세기 비용을 막는다)
+const HISTORY_SCAN: usize = 400;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Variant {
@@ -243,8 +249,8 @@ pub fn view(store: &Store, request: &GenerateRequest) -> story::Result<(Vec<Stri
     }
     events.retain(|event| event.channel == request.channel);
     events.retain(|event| !matches!(event.kind.as_str(), "image" | "bookmark" | "presence"));
-    if events.len() > RECENT_WINDOW {
-        events.drain(..events.len() - RECENT_WINDOW);
+    if events.len() > HISTORY_SCAN {
+        events.drain(..events.len() - HISTORY_SCAN);
     }
     Ok((viewers, events))
 }
@@ -512,6 +518,21 @@ fn options(preset: Option<&Preset>) -> ChatOptions {
     options
 }
 
+/// 1.0처럼 최근 대화부터 예산 안에서 고른다. 가장 최근 한 개는 늘 넣는다
+fn history_within(events: &[Event], fixed: u32, budget: u32) -> usize {
+    let mut used = fixed;
+    let mut kept = 0;
+    for event in events.iter().rev() {
+        let cost = context::tokens(&event.body) + 4;
+        if kept > 0 && used.saturating_add(cost) > budget {
+            break;
+        }
+        used = used.saturating_add(cost);
+        kept += 1;
+    }
+    kept
+}
+
 fn message(role: PromptRole, content: String) -> PromptMessageItem {
     PromptMessageItem {
         role,
@@ -763,6 +784,33 @@ mod tests {
     }
 
     #[test]
+    fn history_is_trimmed_to_the_context_budget_from_the_oldest_and_keeps_the_latest() {
+        let events = (1..=10).map(|i| line(i, "me", &"word ".repeat(100))).collect::<Vec<_>>();
+        let per = context::tokens(&events[0].body) + 4;
+        assert_eq!(history_within(&events, 100, 100 + per * 3), 3, "예산 안의 최근 3개");
+        assert_eq!(history_within(&events, 100, u32::MAX), 10);
+        assert_eq!(history_within(&events, 5_000, 10), 1, "예산이 모자라도 가장 최근 한 개는 보낸다");
+        assert_eq!(history_within(&[], 0, 10), 0);
+    }
+
+    #[test]
+    fn context_size_zero_means_unlimited_and_unset_means_8192() {
+        let preset = |settings: Value| Preset {
+            name: "p".into(),
+            settings,
+            blocks: vec![],
+            regex: vec![],
+            quick_replies: vec![],
+            warnings: vec![],
+            raw: Value::Null,
+        };
+        assert_eq!(context::context_limit(None), 8192);
+        assert_eq!(context::context_limit(Some(&preset(json!({})))), 8192);
+        assert_eq!(context::context_limit(Some(&preset(json!({"openai_max_context": 0})))), u32::MAX);
+        assert_eq!(context::context_limit(Some(&preset(json!({"context_size": 32000})))), 32000);
+    }
+
+    #[test]
     fn preset_blocks_keep_their_role_and_order_around_the_chat_history() {
         let out = assemble_with(
             vec![
@@ -981,7 +1029,7 @@ mod tests {
 
         let request = req("image-window", "yuna");
         let (_, events) = view(&db, &request).unwrap();
-        assert_eq!(events.len(), RECENT_WINDOW);
+        assert_eq!(events.len(), 30);
         assert!(events.iter().all(|event| event.kind != "image"));
         let prompt = assemble_request(&db, &request).unwrap();
         assert!(!format!("{:?}", prompt).contains("secret.png"));

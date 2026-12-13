@@ -138,21 +138,25 @@ pub(super) fn tokens(text: &str) -> u32 {
     tiktoken::get_encoding("cl100k_base").map_or_else(|| text.chars().count(), |enc| enc.count(text)) as u32
 }
 
+/// 프리셋의 컨텍스트 크기(토큰). 정하지 않았으면 8192, 0은 제한 없음(1.0과 같다)
+pub(super) fn context_limit(preset: Option<&tavern::Preset>) -> u32 {
+    match preset.and_then(|p| {
+        ["context_size", "contextSize", "openai_max_context"]
+            .iter()
+            .find_map(|key| p.settings[key].as_u64().or_else(|| p.raw[key].as_u64()))
+    }) {
+        Some(0) => u32::MAX,
+        Some(n) => u32::try_from(n).unwrap_or(u32::MAX),
+        None => 8192,
+    }
+}
+
 impl ContextUsage {
     pub(super) fn from_prompt(prompt: &PromptMessage, mut parts: SystemParts, data: &Resources) -> Self {
         let mut usage = Self {
             used: Some(prompt.total_tokens() as u32),
             reserved: prompt.chat_options.max_tokens.unwrap_or_default(),
-            limit: data
-                .preset
-                .as_ref()
-                .and_then(|p| {
-                    ["context_size", "contextSize", "openai_max_context"]
-                        .iter()
-                        .find_map(|key| p.settings[key].as_u64().or_else(|| p.raw[key].as_u64()))
-                })
-                .and_then(|n| u32::try_from(n).ok())
-                .unwrap_or(8192),
+            limit: context_limit(data.preset.as_ref()),
             preset_id: data.preset_id.clone(),
             preset_name: data.preset_name.clone(),
             api_format: data.profile.as_ref().and_then(|p| crate::adapter::format_of(&p.provider)).map(str::to_owned),

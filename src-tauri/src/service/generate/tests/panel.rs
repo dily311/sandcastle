@@ -230,3 +230,28 @@ fn persona_change_cannot_reclassify_an_old_user_message_or_rewrite_an_old_reply(
     assert_eq!(db.story_events("s", "me").unwrap().len(), 2);
     assert!(db.list_task_history(10).unwrap().is_empty());
 }
+
+#[test]
+fn a_small_context_size_sends_only_the_newest_lines_that_fit() {
+    let mut db = store();
+    for i in 0..40 {
+        db.append(
+            "s",
+            story::NewEvent::new(NOW, "scene", "message", &format!("line {i} {}", "word ".repeat(60)), &["me", "yuna"]),
+        )
+        .unwrap();
+    }
+    let preset = json!({"prompts":[{"identifier":"main","content":"main"},{"identifier":"chatHistory","marker":true}],"openai_max_context":2000,"openai_max_tokens":500});
+    add_item(
+        &mut db,
+        "small",
+        "preset",
+        json!(tavern::parse_preset(preset.to_string().as_bytes(), "small").unwrap()),
+    );
+    patch(&mut db, json!({"preset":"small"}));
+    let prompt = assemble_request(&db, &req("local", "yuna")).unwrap();
+    let text = prompt_text(&prompt);
+    assert!(text.contains("line 39"), "가장 최근 줄은 들어간다");
+    assert!(!text.contains("line 0 "), "예산을 넘는 오래된 줄은 빠진다");
+    assert!(prompt.total_tokens() <= 2000 - 500 + 16);
+}
