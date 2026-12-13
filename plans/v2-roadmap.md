@@ -25,7 +25,7 @@ _(한눈에 보기 그림: 원본 문서 참고)_
 
 | 번호 | 할 일 | 가져올 코드 |
 | --- | --- | --- |
-| 0-1 | `v2-core` 브랜치(1.0.0과 같은 `dev`에서 시작. 서점 목업은 `v2`에 보존)에서 Tauri 2 + Svelte 5 빈 앱. 앱 식별자를 바꿔 1.0과 나란히 설치되고 데이터가 섞이지 않게 한다. 지금 `src`·`src-tauri`는 `legacy/`로 옮겨 빌드에서 빼고 참고용으로 둔다 | `package.json`, `vite.config.ts`, `src-tauri/tauri.conf.json` |
+| 0-1 | `v2-core` 브랜치(1.0.0과 같은 `dev`에서 시작. 서점 목업은 `v2-mockup`에 보존)에서 Tauri 2 + Svelte 5 빈 앱. 앱 식별자를 바꿔 1.0과 나란히 설치되고 데이터가 섞이지 않게 한다. 지금 `src`·`src-tauri`는 `legacy/`로 옮겨 빌드에서 빼고 참고용으로 둔다 | `package.json`, `vite.config.ts`, `src-tauri/tauri.conf.json` |
 | 0-2 | CI: `pnpm check`, `pnpm test:run`, `cargo fmt --check`, `cargo test`, `cargo clippy` | `.github/workflows/ci.yml` |
 | 0-3 | 시나리오 시험 틀: 가짜 공급자와 S1~S9 빈 시험(아직 구현 안 됨 표시) | `adapter/testutil.rs`, 증명 스크립트 3개 |
 | 0-4 | 계획 정리: 이 탭을 `plans/roadmap.md`로, 옛 계획은 `plans/legacy/`로. CLAUDE.md의 마이그레이션 규칙을 새 번호(0001부터)로 |  |
