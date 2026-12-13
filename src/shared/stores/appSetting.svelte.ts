@@ -23,6 +23,7 @@ const FALLBACK: AppSetting = {
 	selectedCharacterId: null,
 	selectedPersonaId: "",
 	checkUpdatesOnStart: false,
+	aiCallLog: false,
 	typing: { style: "blink", text: "", image: null },
 };
 

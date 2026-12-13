@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import {
+		ArrowLeftRight,
 		Bookmark,
 		BookmarkX,
 		Brain,
@@ -11,10 +12,14 @@
 		ChevronsUpDown,
 		Copy,
 		Ellipsis,
+		Eye,
+		EyeOff,
 		FastForward,
 		GitBranch,
+		Pencil,
 		RefreshCw,
 		Scissors,
+		Trash2,
 	} from "@lucide/svelte";
 	import type { AvatarFit } from "$/ipc/bindings";
 	import { layout } from "$/app/layout.svelte";
@@ -22,17 +27,18 @@
 	import { toBlocks } from "$/features/character/format";
 	import { castStore } from "$/features/character/castStore.svelte";
 	import { fileSrc } from "$shared/ipc/file";
+	import { confirmAction } from "$shared/stores/confirm.svelte";
 	import { imageViewer } from "$shared/stores/imageViewer.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { estimateTokens } from "$shared/token";
-	import { Avatar, ContextMenu, IconButton, type AvatarFrameShape, type MenuItem } from "$shared/ui";
+	import { Avatar, Badge, Button, ContextMenu, IconButton, Textarea, type AvatarFrameShape, type MenuItem } from "$shared/ui";
 	import { findTextRange, paintBookmarks } from "./highlight";
 	import { absolute, relative } from "./time";
 	import RichText from "./RichText.svelte";
 	import TypingIndicator from "./TypingIndicator.svelte";
 	import type { LiveReply, SceneBookmark, SceneEvent } from "./types";
 
-	type TargetedLive = Extract<LiveReply, { kind: "regenerate" | "continue" }>;
+	type TargetedLive = Extract<LiveReply, { kind: "regenerate" | "swipe" | "continue" }>;
 
 	interface Props {
 		event: SceneEvent;
@@ -50,8 +56,12 @@
 		jumped?: boolean;
 		readonly?: boolean;
 		onchoose?: (seq: number, index: number) => void;
+		onswipegenerate?: (seq: number) => void;
 		onregenerate?: (seq: number) => void;
 		oncontinue?: (seq: number) => void;
+		onedit?: (seq: number, content: string) => Promise<void> | void;
+		ondelete?: (seq: number) => Promise<void> | void;
+		onhide?: (seq: number, hidden: boolean) => Promise<void> | void;
 		onfork?: (seq: number) => void;
 		onbookmark?: (seq: number) => void;
 		onsplitchapter?: (seq: number) => void;
@@ -74,8 +84,12 @@
 		jumped = false,
 		readonly = false,
 		onchoose,
+		onswipegenerate,
 		onregenerate,
 		oncontinue,
+		onedit,
+		ondelete,
+		onhide,
 		onfork,
 		onbookmark,
 		onsplitchapter,
@@ -85,6 +99,7 @@
 	const isAi = $derived(event.kind === "assistant");
 	const isUser = $derived(event.kind === "user");
 	const isImage = $derived(event.kind === "image");
+	const isHidden = $derived(Boolean(event.hidden));
 	const imageSrc = $derived(isImage ? fileSrc(event.imagePath) : null);
 	const speakerLabel = $derived(
 		event.actor?.name || (isUser || isImage ? $_("scene.meFallback") : isAi ? "AI" : $_("scene.systemFallback")),
@@ -126,16 +141,41 @@
 	const tokenCount = $derived(isImage ? 0 : estimateTokens(event.body));
 
 	let open = $state<boolean | null>(null);
-	const folded = $derived(!live && open === false);
+	const folded = $derived(!live && (open === null ? isHidden : !open));
 	function toggleFold() {
 		open = folded;
 	}
 	const previewText = $derived(displayBody.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120));
 
+	let editing = $state(false);
+	let draft = $state("");
+	function startEdit() {
+		if (readonly || isImage || !onedit) return;
+		draft = event.body;
+		editing = true;
+	}
+	async function saveEdit() {
+		await onedit?.(event.seq, draft);
+		editing = false;
+	}
+	async function remove() {
+		if (readonly || !ondelete) return;
+		if (
+			await confirmAction({
+				title: $_("msgItem.deleteTitle"),
+				message: $_("msgItem.deleteMsg", { values: { no: event.seq } }),
+				confirmLabel: $_("common.delete"),
+				danger: true,
+			})
+		) {
+			await ondelete(event.seq);
+		}
+	}
+
 	let tapped = $state(false);
 	let el: HTMLDivElement | undefined = $state();
 	function tap(e: MouseEvent) {
-		if (!layout.touch) return;
+		if (!layout.touch || editing) return;
 		if ((e.target as Element).closest("button, a, input, textarea")) return;
 		if (window.getSelection()?.toString()) return;
 		tapped = !tapped;
@@ -153,7 +193,7 @@
 		const root = el;
 		const ownerKey = `${event.story}:${event.seq}`;
 		const markText = bookmark?.note?.trim();
-		if (root && !folded && markText) {
+		if (root && !folded && !editing && markText) {
 			const range = findTextRange(root, markText);
 			paintBookmarks(ownerKey, range ? [{ range }] : []);
 		} else {
@@ -176,7 +216,7 @@
 	}
 
 	function openMenu(e: MouseEvent) {
-		if (live) return;
+		if (editing || live) return;
 		if ((e.target as Element).closest("button, a, input, textarea")) return;
 		if (window.getSelection()?.toString().trim()) return;
 		e.preventDefault();
@@ -225,6 +265,15 @@
 				onselect: () => void copy(),
 			});
 		}
+		if (!isImage && onedit) {
+			out.push({
+				id: "edit",
+				label: $_("msgItem.editMenu"),
+				icon: Pencil,
+				disabled: busy,
+				onselect: startEdit,
+			});
+		}
 		out.push(
 			{
 				id: "fold",
@@ -254,6 +303,15 @@
 				onselect: () => onsplitchapter(event.seq),
 			});
 		}
+		if (!isImage && onhide) {
+			out.push({
+				id: "hide",
+				label: isHidden ? $_("msgItem.showToAi") : $_("msgItem.hideFromAi"),
+				icon: isHidden ? Eye : EyeOff,
+				disabled: busy,
+				onselect: () => void onhide(event.seq, !isHidden),
+			});
+		}
 		if (isAi && onusedmemory) {
 			out.push({
 				id: "used-memory",
@@ -264,12 +322,52 @@
 			});
 		}
 		if (isAi && isLast) {
+			const swipeList = event.candidates ?? [];
+			const swipeChildren: MenuItem[] = [
+				{
+					id: "swipe-prev",
+					label: $_("msgItem.prevSwipeAria"),
+					icon: ChevronLeft,
+					disabled: chosenIndex <= 0 || busy || choosing,
+					onselect: () => onchoose?.(event.seq, chosenIndex - 1),
+				},
+				{
+					id: "swipe-next",
+					label: chosenIndex >= candidateCount - 1 ? $_("msgItem.newSwipeAria") : $_("msgItem.nextSwipeAria"),
+					icon: ChevronRight,
+					disabled: busy || choosing,
+					onselect: () =>
+						chosenIndex >= candidateCount - 1
+							? onswipegenerate?.(event.seq)
+							: onchoose?.(event.seq, chosenIndex + 1),
+				},
+				...(swipeList.length > 1
+					? swipeList.map((text, idx) => {
+							const snippet = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 28);
+							return {
+								id: `swipe-${idx}`,
+								label: snippet ? `${idx + 1}. ${snippet}` : `#${idx + 1}`,
+								checked: idx === chosenIndex,
+								disabled: busy || choosing,
+								separator: idx === 0,
+								onselect: () => onchoose?.(event.seq, idx),
+							};
+						})
+					: []),
+			];
 			out.push(
+				{
+					id: "swipe",
+					label: $_("msgItem.swipeMenu"),
+					icon: ArrowLeftRight,
+					value: `${chosenIndex + 1} / ${candidateCount}`,
+					separator: true,
+					children: swipeChildren,
+				},
 				{
 					id: "regenerate",
 					label: $_("scene.msgItem.regenerateMenu"),
 					icon: RefreshCw,
-					separator: true,
 					disabled: busy,
 					onselect: () => onregenerate?.(event.seq),
 				},
@@ -281,6 +379,17 @@
 					onselect: () => oncontinue?.(event.seq),
 				},
 			);
+		}
+		if (ondelete) {
+			out.push({
+				id: "delete",
+				label: $_("common.delete"),
+				icon: Trash2,
+				danger: true,
+				separator: true,
+				disabled: busy,
+				onselect: () => void remove(),
+			});
 		}
 		return out;
 	});
@@ -295,6 +404,9 @@
 	class:sc-msg-ai={isAi}
 	class:sc-msg-user={isUser}
 	class:sc-msg-image={isImage}
+	class:sc-msg-hidden={isHidden}
+	class:hidden={isHidden}
+	class:editing
 	class:sc-msg-live={Boolean(live)}
 	class:style-bubble={messageStyle === "bubble"}
 	class:style-messenger={messageStyle === "messenger"}
@@ -380,6 +492,9 @@
 			{/if}
 			<div class="who-meta">
 				{#if !sideGutter}<span class="no sc-msg-no">#{event.seq}</span>{/if}<b class="sc-msg-name">{speakerLabel}</b>
+				{#if isHidden}
+					<Badge><EyeOff /> {$_("msgItem.hiddenBadge")}</Badge>
+				{/if}
 				{#if bookmarked}
 					<span class="bm-mark" title={$_("scene.bookmarks.bookmarkedTitle")}>
 						<Bookmark />
@@ -399,51 +514,73 @@
 				{/if}
 			</div>
 
-			<div
-				class="actions sc-msg-actions"
-				role="toolbar"
-				aria-label={$_("scene.msgItem.actionsAria", { values: { no: event.seq } })}
-			>
-				{#if !layout.narrow}
-					<IconButton label={$_("scene.msgItem.branchHere")} size="xs" disabled={busy} onclick={() => onfork?.(event.seq)}>
-						<GitBranch />
-					</IconButton>
-				{/if}
-				{#if !isImage || event.body}
-					<IconButton label={$_("scene.msgItem.copyMenu")} size="xs" onclick={copy}>
-						<Copy />
-					</IconButton>
-				{/if}
-				<IconButton label={folded ? $_("msgItem.expand") : $_("msgItem.collapseVisual")} size="xs" onclick={toggleFold}>
-					{#if folded}<ChevronsUpDown />{:else}<ChevronsDownUp />{/if}
-				</IconButton>
-				{#if !readonly && !layout.narrow}
-					<IconButton
-						label={bookmarked ? $_("scene.msgItem.removeBookmarkMenu") : $_("scene.msgItem.addBookmarkMenu")}
-						size="xs"
-						onclick={() => onbookmark?.(event.seq)}
-					>
-						{#if bookmarked}<BookmarkX />{:else}<Bookmark />{/if}
-					</IconButton>
-					{#if isAi && isLast}
-						<IconButton
-							label={$_("scene.msgItem.regenerateMenu")}
-							size="xs"
-							disabled={busy}
-							onclick={() => onregenerate?.(event.seq)}
-						>
-							<RefreshCw />
+			{#if !editing}
+				<div
+					class="actions sc-msg-actions"
+					role="toolbar"
+					aria-label={$_("scene.msgItem.actionsAria", { values: { no: event.seq } })}
+				>
+					{#if !layout.narrow}
+						<IconButton label={$_("scene.msgItem.branchHere")} size="xs" disabled={busy} onclick={() => onfork?.(event.seq)}>
+							<GitBranch />
 						</IconButton>
 					{/if}
-				{/if}
-				<IconButton label={$_("scene.msgItem.moreAria")} size="xs" onclick={openMenuFromButton}>
-					<Ellipsis />
-				</IconButton>
-			</div>
+					{#if !isImage || event.body}
+						<IconButton label={$_("scene.msgItem.copyMenu")} size="xs" onclick={copy}>
+							<Copy />
+						</IconButton>
+					{/if}
+					{#if !readonly && !isImage && onedit}
+						<IconButton label={$_("msgItem.editMenu")} size="xs" disabled={busy} onclick={startEdit}>
+							<Pencil />
+						</IconButton>
+					{/if}
+					<IconButton label={folded ? $_("msgItem.expand") : $_("msgItem.collapseVisual")} size="xs" onclick={toggleFold}>
+						{#if folded}<ChevronsUpDown />{:else}<ChevronsDownUp />{/if}
+					</IconButton>
+					{#if !readonly && !layout.narrow}
+						<IconButton
+							label={bookmarked ? $_("scene.msgItem.removeBookmarkMenu") : $_("scene.msgItem.addBookmarkMenu")}
+							size="xs"
+							onclick={() => onbookmark?.(event.seq)}
+						>
+							{#if bookmarked}<BookmarkX />{:else}<Bookmark />{/if}
+						</IconButton>
+						{#if !isImage && onhide}
+							<IconButton
+								label={isHidden ? $_("msgItem.showToAi") : $_("msgItem.hideFromAi")}
+								size="xs"
+								disabled={busy}
+								onclick={() => void onhide(event.seq, !isHidden)}
+							>
+								{#if isHidden}<Eye />{:else}<EyeOff />{/if}
+							</IconButton>
+						{/if}
+						{#if isAi && isLast}
+							<IconButton
+								label={$_("scene.msgItem.regenerateMenu")}
+								size="xs"
+								disabled={busy}
+								onclick={() => onregenerate?.(event.seq)}
+							>
+								<RefreshCw />
+							</IconButton>
+						{/if}
+						{#if ondelete}
+							<IconButton label={$_("common.delete")} size="xs" disabled={busy} onclick={() => void remove()}>
+								<Trash2 />
+							</IconButton>
+						{/if}
+					{/if}
+					<IconButton label={$_("scene.msgItem.moreAria")} size="xs" onclick={openMenuFromButton}>
+						<Ellipsis />
+					</IconButton>
+				</div>
+			{/if}
 		</div>
 
 		<div class:msg-card={messageStyle === "bubble"} class:msg-contents={messageStyle !== "bubble"}>
-			{#if folded}
+			{#if folded && !editing}
 				<button
 					type="button"
 					class="folded-line"
@@ -455,6 +592,14 @@
 				>
 					{previewText || $_("msgItem.emptyMsg")}
 				</button>
+			{:else if editing}
+				<div class="edit">
+					<Textarea bind:value={draft} autosize maxRows={20} aria-label={$_("msgItem.editAria")} />
+					<div class="edit-btns">
+						<Button size="sm" variant="ghost" onclick={() => (editing = false)}>{$_("common.cancel")}</Button>
+						<Button size="sm" variant="primary" onclick={() => void saveEdit()}>{$_("common.save")}</Button>
+					</div>
+				</div>
 			{:else if isImage}
 				<figure class="illust sc-illust">
 					{#if imageSrc}
@@ -476,7 +621,7 @@
 				<div class="typing"><TypingIndicator name={speakerLabel} /></div>
 			{/if}
 
-			{#if open === false && !live}
+			{#if (isHidden || open === false) && !live && !editing}
 				<button
 					type="button"
 					class="fold"
@@ -490,10 +635,10 @@
 				</button>
 			{/if}
 
-			{#if isAi && isLast && !live && !readonly}
+			{#if isAi && isLast && !editing && !live && !readonly}
 				<div class="swipe">
 					<IconButton
-						label={$_("scene.msgItem.prevSwipeAria")}
+						label={$_("msgItem.prevSwipeAria")}
 						size="sm"
 						disabled={chosenIndex <= 0 || busy || choosing}
 						onclick={() => onchoose?.(event.seq, chosenIndex - 1)}
@@ -502,10 +647,13 @@
 					</IconButton>
 					<span>{chosenIndex + 1} / {candidateCount}</span>
 					<IconButton
-						label={$_("scene.msgItem.nextSwipeAria")}
+						label={chosenIndex >= candidateCount - 1 ? $_("msgItem.newSwipeAria") : $_("msgItem.nextSwipeAria")}
 						size="sm"
-						disabled={chosenIndex >= candidateCount - 1 || busy || choosing}
-						onclick={() => onchoose?.(event.seq, chosenIndex + 1)}
+						disabled={busy || choosing}
+						onclick={() =>
+							chosenIndex >= candidateCount - 1
+								? onswipegenerate?.(event.seq)
+								: onchoose?.(event.seq, chosenIndex + 1)}
 					>
 						<ChevronRight />
 					</IconButton>
@@ -673,6 +821,10 @@
 			pointer-events: auto;
 		}
 	}
+	.hidden {
+		opacity: 0.6;
+		outline: 1px dashed var(--border-strong);
+	}
 	.swipe {
 		display: flex;
 		align-items: center;
@@ -681,6 +833,17 @@
 		margin-top: var(--space-2);
 		font-size: var(--text-xs);
 		color: var(--text-muted);
+	}
+	.edit {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		margin-top: var(--space-1);
+	}
+	.edit-btns {
+		display: flex;
+		justify-content: flex-end;
+		gap: var(--space-1);
 	}
 	.msg-body {
 		display: contents;
@@ -751,6 +914,12 @@
 		border-left: none;
 		border-radius: 0;
 		background: transparent;
+	}
+	.block.style-bubble.hidden {
+		outline: none;
+	}
+	.block.style-bubble.hidden .msg-card {
+		outline: 1px dashed var(--border-strong);
 	}
 	.block.style-bubble .msg-bubble-col {
 		position: relative;
@@ -839,6 +1008,9 @@
 	.block.style-messenger.user .actions {
 		right: auto;
 		left: 0;
+	}
+	.block.style-messenger .edit {
+		width: 100%;
 	}
 	.block.style-messenger .swipe {
 		width: 100%;

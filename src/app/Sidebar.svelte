@@ -33,6 +33,9 @@
 		onopen: (id: string) => void;
 		oncreate?: () => void;
 		onclose?: () => void;
+		onrename?: (id: string, title: string) => void;
+		onpin?: (id: string, pinned: boolean) => void;
+		ondelete?: (id: string) => void;
 		ariaLabel?: string;
 		showNav?: boolean;
 		showBottom?: boolean;
@@ -44,6 +47,9 @@
 		onopen,
 		oncreate,
 		onclose,
+		onrename,
+		onpin,
+		ondelete,
 		ariaLabel,
 		showNav = true,
 		showBottom = true,
@@ -274,6 +280,9 @@
 							compact
 							selected={isSelected(story.id)}
 							onopen={() => openStory(story.id)}
+							onrename={onrename ? (title) => onrename(story.id, title) : undefined}
+							onpin={onpin ? (pinned) => onpin(story.id, pinned) : undefined}
+							ondelete={ondelete ? () => ondelete(story.id) : undefined}
 						/>
 					</li>
 				{/each}

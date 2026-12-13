@@ -15,10 +15,12 @@
         "label": "main",
         "url": "index.html",
         "title": "Sandcastle",
+        "hiddenTitle": true,
+        "decorations": false,
+        "transparent": true,
         "width": 1000,
         "height": 700,
         "resizable": true,
-        "decorations": true,
         "visible": true
       }
     ],

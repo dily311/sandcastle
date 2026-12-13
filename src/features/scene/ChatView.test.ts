@@ -12,6 +12,7 @@ import type {
 } from "$/ipc/bindings";
 import { installInvokeMock, type MockInvokeController } from "$shared/ipc/mock";
 import { toasts } from "$shared/stores/toast.svelte";
+import { ConfirmHost } from "$shared/ui";
 import ChatView from "./ChatView.svelte";
 import { createIpcSceneBackend, createSceneStore } from "./sceneStore.svelte";
 import type { SceneBackend } from "./types";
@@ -29,6 +30,7 @@ interface MockSeed {
 	previewJson?: string;
 	appendUserOnSend?: boolean;
 	presenceByStory?: Record<string, string[]>;
+	greetingsByChar?: Record<string, string[]>;
 }
 
 function setupSceneMock(seed: MockSeed = {}) {
@@ -38,6 +40,7 @@ function setupSceneMock(seed: MockSeed = {}) {
 				{
 					id: "story-bookstore",
 					title: "비 오는 날의 서점",
+					pinned: false,
 					persona: "persona-me",
 					people: ["char-yuna"],
 					preset: null,
@@ -46,6 +49,7 @@ function setupSceneMock(seed: MockSeed = {}) {
 				{
 					id: "story-rooftop",
 					title: "옥상 벤치의 오후",
+					pinned: false,
 					persona: "persona-me",
 					people: ["char-minji"],
 					preset: null,
@@ -68,6 +72,7 @@ function setupSceneMock(seed: MockSeed = {}) {
 				body: "서점 문 앞 처마 아래서 우산을 접으며 유나가 고개를 돌렸다.",
 				meta: {},
 				deleted: false,
+				hidden: false,
 				candidateCount: 1,
 				chosenIndex: 0,
 			},
@@ -85,6 +90,7 @@ function setupSceneMock(seed: MockSeed = {}) {
 				body: "민지가 자판기에서 뽑은 따뜻한 캔을 건네며 웃었다.",
 				meta: {},
 				deleted: false,
+				hidden: false,
 				candidateCount: 1,
 				chosenIndex: 0,
 			},
@@ -169,13 +175,38 @@ function setupSceneMock(seed: MockSeed = {}) {
 				const created: StoryInfo_Serialize = {
 					id: `story-${stories.length + 1}`,
 					title: String(args?.title ?? ""),
+					pinned: false,
 					persona: (args?.persona as string | null) ?? null,
 					people: Array.isArray(args?.people) ? args.people.map(String) : [],
 					preset: (args?.preset as string | null) ?? null,
 					profile: (args?.profile as string | null) ?? null,
 				};
 				stories = [created, ...stories];
-				eventsByStory[created.id] = [];
+				const mainChar = created.people[0];
+				const greetings = mainChar ? seed.greetingsByChar?.[mainChar] : undefined;
+				if (greetings?.length) {
+					candidatesByEvent[`${created.id}:1`] = [...greetings];
+					eventsByStory[created.id] = [
+						{
+							story: created.id,
+							seq: "1",
+							at: "2026-12-13T09:00:00Z",
+							realAt: "2026-12-13T09:00:00Z",
+							channel: "scene",
+							kind: "message",
+							actor: mainChar,
+							place: null,
+							body: greetings[0],
+							meta: { candidates: [...greetings], chosen: 0 },
+							deleted: false,
+							hidden: false,
+							candidateCount: greetings.length,
+							chosenIndex: 0,
+						},
+					];
+				} else {
+					eventsByStory[created.id] = [];
+				}
 				return { ...created, people: [...created.people] };
 			}
 			case "send": {
@@ -198,6 +229,7 @@ function setupSceneMock(seed: MockSeed = {}) {
 						body: text,
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					});
@@ -206,9 +238,66 @@ function setupSceneMock(seed: MockSeed = {}) {
 				return { requestId };
 			}
 			case "regenerate":
+			case "swipe_generate":
 			case "continue_last": {
 				const requestId = String(args?.requestId ?? "");
 				return { requestId };
+			}
+			case "edit_message": {
+				const story = String(args?.story ?? "");
+				const seq = String(args?.seq ?? "");
+				const content = String(args?.content ?? "");
+				const target = (eventsByStory[story] ?? []).find((e) => e.seq === seq);
+				if (target) {
+					target.body = content;
+					const candidates = candidatesByEvent[`${story}:${seq}`];
+					if (candidates && candidates[target.chosenIndex] !== undefined) {
+						candidates[target.chosenIndex] = content;
+					}
+				}
+				return null;
+			}
+			case "delete_message": {
+				const story = String(args?.story ?? "");
+				const seq = String(args?.seq ?? "");
+				const target = (eventsByStory[story] ?? []).find((e) => e.seq === seq);
+				if (target) target.deleted = true;
+				return null;
+			}
+			case "set_message_hidden": {
+				const story = String(args?.story ?? "");
+				const seq = String(args?.seq ?? "");
+				const hidden = Boolean(args?.hidden);
+				const target = (eventsByStory[story] ?? []).find((e) => e.seq === seq);
+				if (target) {
+					target.hidden = hidden;
+					const meta =
+						target.meta && typeof target.meta === "object"
+							? { ...(target.meta as Record<string, unknown>), hidden }
+							: { hidden };
+					target.meta = meta;
+				}
+				return null;
+			}
+			case "rename_story": {
+				const story = String(args?.story ?? "");
+				const title = String(args?.title ?? "");
+				stories = stories.map((s) => (s.id === story ? { ...s, title } : s));
+				return null;
+			}
+			case "pin_story": {
+				const story = String(args?.story ?? "");
+				const pinned = Boolean(args?.pinned);
+				stories = stories
+					.map((s) => (s.id === story ? { ...s, pinned } : s))
+					.sort((a, b) => Number(b.pinned) - Number(a.pinned));
+				return null;
+			}
+			case "delete_story": {
+				const story = String(args?.story ?? "");
+				stories = stories.filter((s) => s.id !== story);
+				delete eventsByStory[story];
+				return null;
 			}
 			case "choose_candidate": {
 				const story = String(args?.story ?? "");
@@ -234,6 +323,7 @@ function setupSceneMock(seed: MockSeed = {}) {
 				const forkedInfo: StoryInfo_Serialize = {
 					id: newId,
 					title: parent ? `${parent.title} (분기 ${forkCounter})` : `분기 ${forkCounter}`,
+					pinned: false,
 					persona: parent?.persona ?? "persona-me",
 					people: parent ? [...parent.people] : ["char-yuna"],
 					preset: parent?.preset ?? null,
@@ -285,6 +375,7 @@ function setupSceneMock(seed: MockSeed = {}) {
 					body: "",
 					meta: { path: `images/${story}/${seq}-${fileName}`, mime },
 					deleted: false,
+					hidden: false,
 					candidateCount: 1,
 					chosenIndex: 0,
 				});
@@ -401,6 +492,7 @@ function setupSceneMock(seed: MockSeed = {}) {
 			body,
 			meta: {},
 			deleted: false,
+			hidden: false,
 			candidateCount: 1,
 			chosenIndex: 0,
 		});
@@ -738,8 +830,15 @@ describe("ChatView (real IPC scene screen)", () => {
 			},
 			async send() {},
 			async regenerate() {},
+			async swipeGenerate() {},
 			async continueLast() {},
 			async chooseCandidate() {},
+			async editMessage() {},
+			async deleteMessage() {},
+			async setMessageHidden() {},
+			async renameStory() {},
+			async pinStory() {},
+			async deleteStory() {},
 			async forkAt() {
 				return "fake-fork";
 			},
@@ -788,6 +887,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "첫 번째 AI 메시지",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 2,
 						chosenIndex: 0,
 					},
@@ -803,6 +903,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "사용자 메시지",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -818,6 +919,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "두 번째 후보",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 3,
 						chosenIndex: 1,
 					},
@@ -854,7 +956,7 @@ describe("ChatView (real IPC scene screen)", () => {
 		await fireEvent.click(within(latestMsg).getByRole("button", { name: "다음 응답" }));
 		await waitFor(() => expect(within(latestMsg).getByText("3 / 3")).toBeInTheDocument());
 		expect(within(latestMsg).getByText("세 번째 후보")).toBeInTheDocument();
-		expect(within(latestMsg).getByRole("button", { name: "다음 응답" })).toBeDisabled();
+		expect(within(latestMsg).getByRole("button", { name: "새 응답 만들기 (스와이프)" })).not.toBeDisabled();
 
 		const chooseCalls = controller.calls.filter((c) => c.cmd === "choose_candidate");
 		expect(chooseCalls.map((c) => c.args)).toEqual([
@@ -863,6 +965,7 @@ describe("ChatView (real IPC scene screen)", () => {
 			{ story: "story-bookstore", seq: "3", index: 2 },
 		]);
 		expect(controller.calls.filter((c) => c.cmd === "regenerate")).toHaveLength(0);
+		expect(controller.calls.filter((c) => c.cmd === "swipe_generate")).toHaveLength(0);
 		expect(controller.calls.filter((c) => c.cmd === "send")).toHaveLength(0);
 	});
 
@@ -882,6 +985,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "비 오는 날엔 뭐 읽어?",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -897,6 +1001,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "원래 응답",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -941,13 +1046,15 @@ describe("ChatView (real IPC scene screen)", () => {
 		expect(within(latestMsg).getByText("새로 쓴 응답이야.")).toBeInTheDocument();
 		expect(document.querySelectorAll(".sc-msg-live")).toHaveLength(1);
 
-		setEventCandidate("story-bookstore", "2", "새로 쓴 응답이야. (확정)", 2, 1);
+		// Regenerate replaces current reply and keeps swipe count (no new swipe candidate)
+		setEventCandidate("story-bookstore", "2", "새로 쓴 응답이야. (확정)", 1, 0);
 		controller.emitEvent("generate://done", { requestId: firstReqId, state: "completed", seq: "2" });
 
 		await waitFor(() => expect(store.streaming).toBe(false));
 		await waitFor(() => expect(within(latestMsg).getByText("새로 쓴 응답이야. (확정)")).toBeInTheDocument());
-		expect(within(latestMsg).getByText("2 / 2")).toBeInTheDocument();
+		expect(within(latestMsg).getByText("1 / 1")).toBeInTheDocument();
 		expect(controller.calls.filter((c) => c.cmd === "regenerate")).toHaveLength(1);
+		expect(controller.calls.filter((c) => c.cmd === "swipe_generate")).toHaveLength(0);
 	});
 
 	it("continue from message menu calls continue_last and appends deltas in the same bubble", async () => {
@@ -966,6 +1073,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "문장을 반쯤 쓰다가 ",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -1012,6 +1120,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "이전 AI 메시지",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -1027,6 +1136,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "사용자 메시지",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -1042,6 +1152,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "마지막 AI 메시지",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -1088,6 +1199,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "첫 장면",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -1103,6 +1215,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "분기 기준 메시지",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -1118,6 +1231,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "분기 이후의 메시지",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -1172,6 +1286,7 @@ describe("ChatView (real IPC scene screen)", () => {
 				{
 					id: "story-bookstore",
 					title: "비 오는 날의 서점",
+					pinned: false,
 					persona: "persona-me",
 					people: ["char-yuna"],
 					preset: null,
@@ -1180,6 +1295,7 @@ describe("ChatView (real IPC scene screen)", () => {
 				{
 					id: "story-branch-alt",
 					title: "빗속의 갈래",
+					pinned: false,
 					persona: "persona-me",
 					people: ["char-yuna"],
 					preset: null,
@@ -1200,6 +1316,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "처마 아래서 기다렸다.",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -1217,6 +1334,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "처마 아래서 기다렸다.",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -1232,6 +1350,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "우산 없이 빗속으로 뛰었다.",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -1323,6 +1442,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "비 오는 서점 풍경",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -1338,6 +1458,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "",
 						meta: { path: "images/story-bookstore/scene.webp", mime: "image/webp" },
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -1415,6 +1536,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "첫 번째 서점 장면",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -1430,6 +1552,7 @@ describe("ChatView (real IPC scene screen)", () => {
 						body: "두 번째 대사",
 						meta: {},
 						deleted: false,
+						hidden: false,
 						candidateCount: 1,
 						chosenIndex: 0,
 					},
@@ -1483,6 +1606,7 @@ describe("ChatView (real IPC scene screen)", () => {
 				{
 					id: "story-bookstore",
 					title: "비 오는 날의 서점",
+					pinned: false,
 					persona: "persona-me",
 					people: ["char-yuna", "char-minji"],
 					preset: null,
@@ -1563,5 +1687,223 @@ describe("ChatView (real IPC scene screen)", () => {
 				),
 			).toBe(true),
 		);
+	});
+
+	it("message edit, hide-from-AI, and delete invoke IPC commands and update the scene", async () => {
+		const { controller } = setupSceneMock();
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+		render(ConfirmHost);
+
+		const log = await waitFor(() => screen.getByRole("article"));
+		await waitFor(() => expect(within(log).getByText(/서점 문 앞 처마 아래서/)).toBeInTheDocument());
+		const msg = document.getElementById("msg-story-bookstore-1") as HTMLElement;
+
+		// Edit message
+		await fireEvent.click(within(msg).getByRole("button", { name: "수정" }));
+		const editor = within(msg).getByLabelText("메시지 수정") as HTMLTextAreaElement;
+		await fireEvent.input(editor, { target: { value: "고친 문장입니다." } });
+		await fireEvent.click(within(msg).getByRole("button", { name: "저장" }));
+
+		await waitFor(() => expect(controller.calls.some((c) => c.cmd === "edit_message")).toBe(true));
+		expect(controller.calls.find((c) => c.cmd === "edit_message")?.args).toEqual({
+			story: "story-bookstore",
+			seq: "1",
+			content: "고친 문장입니다.",
+		});
+		await waitFor(() => expect(within(msg).getByText("고친 문장입니다.")).toBeInTheDocument());
+
+		// Hide from AI
+		await fireEvent.click(within(msg).getByRole("button", { name: "AI에게 숨기기" }));
+		await waitFor(() => expect(controller.calls.some((c) => c.cmd === "set_message_hidden")).toBe(true));
+		expect(controller.calls.find((c) => c.cmd === "set_message_hidden")?.args).toEqual({
+			story: "story-bookstore",
+			seq: "1",
+			hidden: true,
+		});
+		await waitFor(() => expect(within(msg).getByText("AI에게 숨김")).toBeInTheDocument());
+
+		// Delete message with confirmation
+		await fireEvent.click(within(msg).getByRole("button", { name: "삭제" }));
+		const dialog = await waitFor(() => document.querySelector("dialog[open]") as HTMLElement);
+		await fireEvent.click(within(dialog).getByRole("button", { name: "삭제" }));
+
+		await waitFor(() => expect(controller.calls.some((c) => c.cmd === "delete_message")).toBe(true));
+		expect(controller.calls.find((c) => c.cmd === "delete_message")?.args).toEqual({
+			story: "story-bookstore",
+			seq: "1",
+		});
+		await waitFor(() => expect(document.getElementById("msg-story-bookstore-1")).toBeNull());
+	});
+
+	it("story cards in sidebar rename, pin, and delete stories via IPC commands", async () => {
+		const { controller } = setupSceneMock();
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+		render(ConfirmHost);
+
+		const sidebar = await waitFor(() => screen.getByRole("complementary", { name: "이야기 목록" }));
+		await waitFor(() => expect(within(sidebar).getByRole("button", { name: "옥상 벤치의 오후" })).toBeInTheDocument());
+
+		const cards = sidebar.querySelectorAll(".card");
+		const secondCard = cards[1] as HTMLElement;
+
+		// Rename story
+		await fireEvent.click(within(secondCard).getByRole("button", { name: "이름 바꾸기" }));
+		const input = within(secondCard).getByLabelText("대화 이름") as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: "저녁 노을의 옥상" } });
+		await fireEvent.keyDown(input, { key: "Enter" });
+
+		await waitFor(() => expect(controller.calls.some((c) => c.cmd === "rename_story")).toBe(true));
+		expect(controller.calls.find((c) => c.cmd === "rename_story")?.args).toEqual({
+			story: "story-rooftop",
+			title: "저녁 노을의 옥상",
+		});
+
+		// Pin story
+		await fireEvent.click(within(secondCard).getByRole("button", { name: "맨 위에 고정" }));
+		await waitFor(() => expect(controller.calls.some((c) => c.cmd === "pin_story")).toBe(true));
+		expect(controller.calls.find((c) => c.cmd === "pin_story")?.args).toEqual({
+			story: "story-rooftop",
+			pinned: true,
+		});
+		await waitFor(() =>
+			expect(
+				within(sidebar.querySelectorAll(".card")[0] as HTMLElement).getByRole("button", { name: "저녁 노을의 옥상" }),
+			).toBeInTheDocument(),
+		);
+
+		// Delete story with confirmation
+		const updatedFirstCard = sidebar.querySelectorAll(".card")[0] as HTMLElement;
+		await fireEvent.click(within(updatedFirstCard).getByRole("button", { name: "삭제" }));
+		const dialog = await waitFor(() => document.querySelector("dialog[open]") as HTMLElement);
+		await fireEvent.click(within(dialog).getByRole("button", { name: "삭제" }));
+
+		await waitFor(() => expect(controller.calls.some((c) => c.cmd === "delete_story")).toBe(true));
+		expect(controller.calls.find((c) => c.cmd === "delete_story")?.args).toEqual({
+			story: "story-rooftop",
+		});
+	});
+
+	it("swiping right past the last candidate calls swipe_generate once and disables while in flight", async () => {
+		const { controller, setEventCandidate } = setupSceneMock({
+			eventsByStory: {
+				"story-bookstore": [
+					{
+						story: "story-bookstore",
+						seq: "1",
+						at: "2026-12-13T09:00:00Z",
+						realAt: "2026-12-13T09:00:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "persona-me",
+						place: null,
+						body: "안녕!",
+						meta: {},
+						deleted: false,
+						hidden: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+					{
+						story: "story-bookstore",
+						seq: "2",
+						at: "2026-12-13T09:01:00Z",
+						realAt: "2026-12-13T09:01:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "char-yuna",
+						place: null,
+						body: "두 번째 후보",
+						meta: { candidates: ["첫 번째 후보", "두 번째 후보"], chosen: 1 },
+						deleted: false,
+						hidden: false,
+						candidateCount: 2,
+						chosenIndex: 1,
+					},
+				],
+			},
+		});
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		const log = await waitFor(() => screen.getByRole("article"));
+		await waitFor(() => expect(within(log).getByText("두 번째 후보")).toBeInTheDocument());
+		const latestMsg = document.getElementById("msg-story-bookstore-2") as HTMLElement;
+		expect(within(latestMsg).getByText("2 / 2")).toBeInTheDocument();
+
+		const swipeRightBtn = within(latestMsg).getByRole("button", { name: "새 응답 만들기 (스와이프)" });
+		await fireEvent.click(swipeRightBtn);
+		await fireEvent.click(swipeRightBtn);
+
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "swipe_generate")).toHaveLength(1));
+		expect(controller.calls.filter((c) => c.cmd === "regenerate")).toHaveLength(0);
+		expect(controller.calls.filter((c) => c.cmd === "choose_candidate")).toHaveLength(0);
+		const swipeCall = controller.calls.find((c) => c.cmd === "swipe_generate");
+		expect(swipeCall?.args?.story).toBe("story-bookstore");
+		expect(swipeCall?.args?.seq).toBe("2");
+		const reqId = String(swipeCall?.args?.requestId);
+
+		// Swipe controls are hidden/disabled while in flight (live state)
+		expect(within(latestMsg).queryByRole("button", { name: "새 응답 만들기 (스와이프)" })).toBeNull();
+
+		controller.emitEvent("generate://delta", { requestId: reqId, delta: "세 번째 후보" });
+		await tick();
+		expect(within(latestMsg).getByText("세 번째 후보")).toBeInTheDocument();
+
+		setEventCandidate("story-bookstore", "2", "세 번째 후보 (확정)", 3, 2);
+		controller.emitEvent("generate://done", { requestId: reqId, state: "completed", seq: "2" });
+
+		await waitFor(() => expect(store.streaming).toBe(false));
+		await waitFor(() => expect(within(latestMsg).getByText("세 번째 후보 (확정)")).toBeInTheDocument());
+		expect(within(latestMsg).getByText("3 / 3")).toBeInTheDocument();
+		expect(controller.calls.filter((c) => c.cmd === "swipe_generate")).toHaveLength(1);
+	});
+
+	it("new story shows greeting immediately with 0 send calls and alternate greetings as swipes", async () => {
+		const { controller } = setupSceneMock({
+			stories: [],
+			eventsByStory: {},
+			greetingsByChar: {
+				"char-yuna": ["어서 와, 비 많이 오지?", "우산 거기 기대어 두면 돼."],
+			},
+		});
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		await waitFor(() => expect(screen.getByRole("button", { name: "새 이야기 만들기" })).toBeInTheDocument());
+		await fireEvent.click(screen.getByRole("button", { name: "새 이야기 만들기" }));
+
+		const dialog = await waitFor(() => document.querySelector("dialog[open]") as HTMLElement);
+		const titleInput = (await within(dialog).findByLabelText("제목")) as HTMLInputElement;
+		await fireEvent.input(titleInput, { target: { value: "첫 만남" } });
+		await fireEvent.click(within(dialog).getByRole("button", { name: "만들기" }));
+
+		// Greeting appears immediately with 0 send calls
+		const log = await waitFor(() => screen.getByRole("article"));
+		await waitFor(() => expect(within(log).getByText("어서 와, 비 많이 오지?")).toBeInTheDocument());
+		expect(controller.calls.filter((c) => c.cmd === "send")).toHaveLength(0);
+		expect(controller.calls.filter((c) => c.cmd === "swipe_generate")).toHaveLength(0);
+		expect(controller.calls.filter((c) => c.cmd === "regenerate")).toHaveLength(0);
+
+		const greetingMsg = document.getElementById("msg-story-1-1") as HTMLElement;
+		expect(within(greetingMsg).getByText("1 / 2")).toBeInTheDocument();
+
+		// Swiping right chooses the alternate greeting with 0 generate calls
+		await fireEvent.click(within(greetingMsg).getByRole("button", { name: "다음 응답" }));
+		await waitFor(() => expect(within(greetingMsg).getByText("우산 거기 기대어 두면 돼.")).toBeInTheDocument());
+		expect(within(greetingMsg).getByText("2 / 2")).toBeInTheDocument();
+		expect(controller.calls.filter((c) => c.cmd === "choose_candidate")).toHaveLength(1);
+		expect(controller.calls.filter((c) => c.cmd === "send")).toHaveLength(0);
+		expect(controller.calls.filter((c) => c.cmd === "swipe_generate")).toHaveLength(0);
+		expect(controller.calls.filter((c) => c.cmd === "regenerate")).toHaveLength(0);
 	});
 });

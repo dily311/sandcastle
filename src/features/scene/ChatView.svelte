@@ -611,6 +611,9 @@
 				showBottom={false}
 				onopen={(id) => void store.selectStory(id)}
 				oncreate={() => void openNewStory()}
+				onrename={(id, title) => void store.renameStory(id, title)}
+				onpin={(id, pinned) => void store.pinStory(id, pinned)}
+				ondelete={(id) => void store.deleteStory(id)}
 				onclose={() => (showList = false)}
 			/>
 		{/if}
@@ -618,11 +621,7 @@
 		<section class="reader">
 			<header class="scene-head">
 				<div class="scene-head-left">
-					{#if embedded && !layout.sidebar}
-						<IconButton label={$_("settings.chrome.openSidebar")} size="sm" variant="soft" onclick={() => layout.toggleSidebar()}>
-							<PanelLeft />
-						</IconButton>
-					{:else if !embedded && !showList}
+					{#if !embedded && !showList}
 						<IconButton label={$_("scene.openListAria")} size="sm" variant="soft" onclick={() => (showList = true)}>
 							<PanelLeft />
 						</IconButton>
@@ -759,8 +758,12 @@
 								bookmark={bookmarkedMap.get(event.seq) ?? null}
 								jumped={highlightedSeq === event.seq}
 								onchoose={(seq, index) => void store.chooseCandidate(seq, index)}
+								onswipegenerate={(seq) => void store.swipeGenerate(seq)}
 								onregenerate={(seq) => void store.regenerate(seq)}
 								oncontinue={(seq) => void store.continueLast(seq)}
+								onedit={(seq, content) => store.editMessage(seq, content)}
+								ondelete={(seq) => store.deleteMessage(seq)}
+								onhide={(seq, hidden) => store.setMessageHidden(seq, hidden)}
 								onfork={(seq) => void handleFork(seq)}
 								onbookmark={(seq) => void handleToggleBookmark(seq)}
 								onsplitchapter={isMemoryOn ? (seq) => openSplitChapter(seq) : undefined}
@@ -938,7 +941,7 @@
 	character={fallbackNewStoryChar}
 	personas={storyOptions.personas}
 	defaultPersonaId={library.defaultPersonaId ?? storyOptions.personas[0]?.id ?? null}
-	defaultPresetId={appSetting.value?.selectedPreset ?? storyOptions.presets[0]?.id ?? null}
+	defaultPresetId={appSetting.value?.selectedPreset || storyOptions.presets[0]?.id || null}
 	defaultProfileId={storyOptions.profiles.find((p) => p.isDefault)?.id ?? storyOptions.profiles[0]?.id ?? null}
 	onclose={() => (newStoryOpen = false)}
 	onsubmit={handleCreateStory}

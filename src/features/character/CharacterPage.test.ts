@@ -60,7 +60,7 @@ describe("CharacterPage", () => {
 	it("renders character list and opens detail view with stories and gallery without ZIP upload", async () => {
 		const chars = [makeCharacter()];
 		const stories: StoryInfo_Serialize[] = [
-			{ id: "story-1", title: "비 오는 날의 대화", persona: "p-1", people: ["c-1"], preset: null, profile: null },
+			{ id: "story-1", title: "비 오는 날의 대화", pinned: false, persona: "p-1", people: ["c-1"], preset: null, profile: null },
 		];
 
 		mock = installInvokeMock((cmd) => {

@@ -40,6 +40,7 @@ describe("AppShell & Sidebar", () => {
 			{
 				id: "story-1",
 				title: "비 오는 날의 서점",
+				pinned: false,
 				persona: "persona-me",
 				people: ["char-yuna"],
 				preset: null,
@@ -48,6 +49,7 @@ describe("AppShell & Sidebar", () => {
 			{
 				id: "story-2",
 				title: "옥상 벤치의 오후",
+				pinned: false,
 				persona: "persona-me",
 				people: ["char-minji"],
 				preset: null,
@@ -73,6 +75,7 @@ describe("AppShell & Sidebar", () => {
 					body: "유나가 서점 창가에서 손을 흔들었다.",
 					meta: {},
 					deleted: false,
+					hidden: false,
 					candidateCount: 1,
 					chosenIndex: 0,
 				},
@@ -90,6 +93,7 @@ describe("AppShell & Sidebar", () => {
 					body: "민지가 옥상 벤치에 앉아 미소 지었다.",
 					meta: {},
 					deleted: false,
+					hidden: false,
 					candidateCount: 1,
 					chosenIndex: 0,
 				},
@@ -234,10 +238,13 @@ describe("AppShell & Sidebar", () => {
 							updatedAt: 0,
 						},
 					];
+				case "get_app_setting":
+					return { selectedPreset: "", selectedApiProfile: "", selectedPersonaId: "" };
 				case "create_story": {
 					const created: StoryInfo_Serialize = {
 						id: "story-new",
 						title: String(args?.title ?? ""),
+						pinned: false,
 						persona: (args?.persona as string | null) ?? null,
 						people: Array.isArray(args?.people) ? (args.people as string[]) : [],
 						preset: (args?.preset as string | null) ?? null,
@@ -284,6 +291,7 @@ describe("AppShell & Sidebar", () => {
 		expect(mock!.calls.find((c) => c.cmd === "create_story")?.args).toMatchObject({
 			persona: "persona-alt",
 			people: ["char-yuna", "cast-hana"],
+			preset: null,
 		});
 		await waitFor(() => expect(nav.current.page).toBe("scene"));
 	});

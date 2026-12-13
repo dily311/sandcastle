@@ -523,6 +523,7 @@ describe("SettingsPage", () => {
 				{
 					id: "story-1",
 					title: "비 오는 날의 서점",
+					pinned: false,
 					persona: "p-me",
 					people: ["char-yuna"],
 					preset: null,

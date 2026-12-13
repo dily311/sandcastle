@@ -17,12 +17,14 @@
 	import { fade, fly } from "$shared/motion";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { ConfirmHost, ImageViewerHost, Toasts } from "$shared/ui";
+	import { titlebarHidden } from "./chrome";
 	import { edgeOf, swipeOf } from "./gesture";
 	import { layout } from "./layout.svelte";
 	import { nav } from "./nav.svelte";
 	import { panel } from "./panel.svelte";
 	import Sidebar from "./Sidebar.svelte";
 	import { theme } from "./theme.svelte";
+	import Titlebar from "./Titlebar.svelte";
 
 	interface Props {
 		scene?: SceneStore;
@@ -32,6 +34,7 @@
 
 	let { scene = sceneStore, settings = settingsStore, memory = memoryStore }: Props = $props();
 	const r = $derived(nav.current);
+	const hideTitlebar = $derived(titlebarHidden());
 	const settingsState = $derived(settings.state);
 	const memoryEnabled = $derived($settingsState.plugins.some((p) => p.id === "memory" && p.enabled));
 
@@ -101,11 +104,11 @@
 			null;
 
 		const defaultPresetId =
-			character?.defaultPromptPresetId ?? appSetting.value?.selectedPreset ?? null;
+			character?.defaultPromptPresetId || appSetting.value?.selectedPreset || null;
 		const defaultProfileId =
-			appSetting.value?.selectedApiProfile ??
-			options?.profiles.find((p) => p.isDefault)?.id ??
-			options?.profiles[0]?.id ??
+			appSetting.value?.selectedApiProfile ||
+			options?.profiles.find((p) => p.isDefault)?.id ||
+			options?.profiles[0]?.id ||
 			null;
 
 		const existingCount = scene.stories.filter((s) => s.people.includes(charId)).length;
@@ -146,6 +149,13 @@
 
 	function handleOpenStory(id: string) {
 		void scene.selectStory(id);
+	}
+
+	async function handleDeleteStory(id: string) {
+		await scene.deleteStory(id);
+		if (nav.current.page === "scene" && nav.current.storyId === id) {
+			void nav.replace({ page: "scene", storyId: scene.activeStoryId ?? undefined });
+		}
 	}
 
 	let swipe: { x: number; y: number; edge: "left" | "right" | "close-drawer" | "close-panel" } | null = null;
@@ -227,6 +237,7 @@
 />
 
 <div class="app sc-app" data-page={r.page} class:desktop={!layout.mobile} class:mobile={layout.mobile}>
+	{#if !hideTitlebar}<Titlebar {scene} onStartStory={(charId) => void startStoryForCharacter(charId)} />{/if}
 	<div class="body" in:fade={{ duration: 160 }}>
 		{#if layout.narrow}
 			{#if layout.drawer}
@@ -238,6 +249,9 @@
 						activeStoryId={scene.activeStoryId}
 						onopen={handleOpenStory}
 						oncreate={goToCharacterList}
+						onrename={(id, title) => void scene.renameStory(id, title)}
+						onpin={(id, pinned) => void scene.pinStory(id, pinned)}
+						ondelete={(id) => void handleDeleteStory(id)}
 					/>
 				</div>
 			{/if}
@@ -247,6 +261,9 @@
 				activeStoryId={scene.activeStoryId}
 				onopen={handleOpenStory}
 				oncreate={goToCharacterList}
+				onrename={(id, title) => void scene.renameStory(id, title)}
+				onpin={(id, pinned) => void scene.pinStory(id, pinned)}
+				ondelete={(id) => void handleDeleteStory(id)}
 			/>
 		{/if}
 		<main class="content sc-main">

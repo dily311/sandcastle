@@ -295,7 +295,7 @@ export class SceneStore {
 		}
 	}
 
-	private async runTargetedGeneration(kind: "regenerate" | "continue", seq: number): Promise<void> {
+	private async runTargetedGeneration(kind: "regenerate" | "swipe" | "continue", seq: number): Promise<void> {
 		const storyId = this.activeStoryId;
 		if (!storyId || this.inFlightRequestId !== null || this.live !== null) return;
 		const last = this.events.at(-1);
@@ -319,7 +319,7 @@ export class SceneStore {
 						body: "",
 					}
 				: {
-						kind: "regenerate",
+						kind,
 						story: storyId,
 						requestId,
 						actor: speakerActor,
@@ -376,6 +376,8 @@ export class SceneStore {
 		try {
 			if (kind === "continue") {
 				await this.backend.continueLast(storyId, last.seq, requestId, callbacks);
+			} else if (kind === "swipe") {
+				await this.backend.swipeGenerate(storyId, last.seq, requestId, callbacks);
 			} else {
 				await this.backend.regenerate(storyId, last.seq, requestId, callbacks);
 			}
@@ -389,6 +391,10 @@ export class SceneStore {
 		await this.runTargetedGeneration("regenerate", seq);
 	}
 
+	async swipeGenerate(seq: number): Promise<void> {
+		await this.runTargetedGeneration("swipe", seq);
+	}
+
 	async continueLast(seq: number): Promise<void> {
 		await this.runTargetedGeneration("continue", seq);
 	}
@@ -396,10 +402,10 @@ export class SceneStore {
 	async chooseCandidate(seq: number, index: number): Promise<void> {
 		const storyId = this.activeStoryId;
 		if (!storyId || this.streaming || this.choosing) return;
-		const last = this.events.at(-1);
-		if (!last || last.seq !== seq || last.kind !== "assistant") return;
-		const total = Math.max(last.candidateCount, 1);
-		if (index < 0 || index >= total || index === last.chosenIndex) return;
+		const target = this.events.find((e) => e.seq === seq);
+		if (!target || target.kind !== "assistant") return;
+		const total = Math.max(target.candidateCount, 1);
+		if (index < 0 || index >= total || index === target.chosenIndex) return;
 
 		this.choosing = true;
 		try {
@@ -411,6 +417,96 @@ export class SceneStore {
 			}
 		} finally {
 			this.choosing = false;
+		}
+	}
+
+	async editMessage(seq: number, content: string): Promise<void> {
+		const storyId = this.activeStoryId;
+		if (!storyId || this.streaming) return;
+		const target = this.events.find((e) => e.seq === seq);
+		if (!target || content === target.body) return;
+		await this.backend.editMessage(storyId, seq, content);
+		const reloaded = await this.backend.loadEvents(storyId);
+		if (this.activeStoryId === storyId) {
+			this.events = reloaded;
+			this.updateStorySummaryFromEvents(storyId, reloaded);
+		}
+	}
+
+	async deleteMessage(seq: number): Promise<void> {
+		const storyId = this.activeStoryId;
+		if (!storyId || this.streaming) return;
+		await this.backend.deleteMessage(storyId, seq);
+		const [reloaded, loadedBookmarks] = await Promise.all([
+			this.backend.loadEvents(storyId),
+			this.backend.listBookmarks(storyId).catch(() => this.bookmarks),
+		]);
+		if (this.activeStoryId === storyId) {
+			this.events = reloaded;
+			this.bookmarks = loadedBookmarks;
+			this.updateStorySummaryFromEvents(storyId, reloaded);
+		}
+	}
+
+	async setMessageHidden(seq: number, hidden: boolean): Promise<void> {
+		const storyId = this.activeStoryId;
+		if (!storyId || this.streaming) return;
+		await this.backend.setMessageHidden(storyId, seq, hidden);
+		const reloaded = await this.backend.loadEvents(storyId);
+		if (this.activeStoryId === storyId) {
+			this.events = reloaded;
+		}
+	}
+
+	async renameStory(storyId: string, rawTitle: string): Promise<void> {
+		const title = rawTitle.trim();
+		if (!title) return;
+		await this.backend.renameStory(storyId, title);
+		const refreshed = await this.backend.listStories().catch(() => null);
+		if (refreshed) {
+			this.stories = refreshed;
+		} else {
+			this.stories = this.stories.map((s) => (s.id === storyId ? { ...s, title } : s));
+		}
+	}
+
+	async pinStory(storyId: string, pinned: boolean): Promise<void> {
+		await this.backend.pinStory(storyId, pinned);
+		const refreshed = await this.backend.listStories().catch(() => null);
+		if (refreshed) {
+			this.stories = refreshed;
+		} else {
+			this.stories = this.stories.map((s) => (s.id === storyId ? { ...s, pinned } : s));
+		}
+	}
+
+	async deleteStory(storyId: string): Promise<void> {
+		await this.backend.deleteStory(storyId);
+		const refreshed = await this.backend.listStories().catch(() => null);
+		const nextStories = refreshed ? refreshed : this.stories.filter((s) => s.id !== storyId);
+		this.stories = nextStories;
+		if (this.activeStoryId !== storyId) return;
+		const nextId = nextStories[0]?.id ?? null;
+		this.activeStoryId = nextId;
+		this.draftReply = null;
+		this.branchTree = null;
+		if (nextId) {
+			const story = nextStories.find((s) => s.id === nextId);
+			const [loaded, loadedBookmarks, loadedPresence] = await Promise.all([
+				this.backend.loadEvents(nextId).catch(() => []),
+				this.backend.listBookmarks(nextId).catch(() => []),
+				this.backend.getPresence?.(nextId).catch(() => null) ?? Promise.resolve(null),
+			]);
+			if (this.activeStoryId === nextId) {
+				this.events = loaded;
+				this.bookmarks = loadedBookmarks;
+				this.presence = loadedPresence ?? [...(story?.people ?? [])];
+				this.updateStorySummaryFromEvents(nextId, loaded);
+			}
+		} else {
+			this.events = [];
+			this.bookmarks = [];
+			this.presence = [];
 		}
 	}
 

@@ -8,6 +8,7 @@ export type SceneEventKind = "user" | "assistant" | "system" | "image";
 export interface StorySummary {
 	id: string;
 	title: string;
+	pinned?: boolean;
 	lastLine: string;
 	at: number | null;
 	persona: string | null;
@@ -25,8 +26,10 @@ export interface SceneEvent {
 	actor: ActorRef | null;
 	kind: SceneEventKind;
 	body: string;
+	hidden?: boolean;
 	candidateCount: number;
 	chosenIndex: number;
+	candidates?: string[];
 	imagePath?: string | null;
 	imageMime?: string | null;
 }
@@ -60,6 +63,14 @@ export type LiveReply =
 	  }
 	| {
 			kind: "regenerate";
+			story: string;
+			requestId: string;
+			actor: ActorRef;
+			targetSeq: number;
+			body: string;
+	  }
+	| {
+			kind: "swipe";
 			story: string;
 			requestId: string;
 			actor: ActorRef;
@@ -148,8 +159,15 @@ export interface SceneBackend {
 	loadEvents(storyId: string): Promise<SceneEvent[]>;
 	send(storyId: string, text: string, requestId: string, callbacks: SendCallbacks): Promise<void>;
 	regenerate(storyId: string, seq: number, requestId: string, callbacks: SendCallbacks): Promise<void>;
+	swipeGenerate(storyId: string, seq: number, requestId: string, callbacks: SendCallbacks): Promise<void>;
 	continueLast(storyId: string, seq: number, requestId: string, callbacks: SendCallbacks): Promise<void>;
 	chooseCandidate(storyId: string, seq: number, index: number): Promise<void>;
+	editMessage(storyId: string, seq: number, content: string): Promise<void>;
+	deleteMessage(storyId: string, seq: number): Promise<void>;
+	setMessageHidden(storyId: string, seq: number, hidden: boolean): Promise<void>;
+	renameStory(storyId: string, title: string): Promise<void>;
+	pinStory(storyId: string, pinned: boolean): Promise<void>;
+	deleteStory(storyId: string): Promise<void>;
 	forkAt(storyId: string, seq: number): Promise<string>;
 	listBranches(storyId: string): Promise<BranchNode>;
 	addImage(storyId: string, afterSeq: number | null, fileName: string, bytes: number[]): Promise<AddedSceneImage>;

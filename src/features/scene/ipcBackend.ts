@@ -106,6 +106,7 @@ export function createIpcSceneBackend(): SceneBackend {
 		return {
 			id: info.id,
 			title: info.title,
+			pinned: Boolean(info.pinned),
 			lastLine: cached?.lastLine ?? "",
 			at: cached?.at ?? null,
 			persona: info.persona ?? null,
@@ -138,18 +139,30 @@ export function createIpcSceneBackend(): SceneBackend {
 		return typeof mime === "string" && mime ? mime : null;
 	}
 
+	function readCandidates(meta: unknown): string[] | undefined {
+		if (!meta || typeof meta !== "object") return undefined;
+		const raw = (meta as Record<string, unknown>).candidates;
+		if (!Array.isArray(raw)) return undefined;
+		const list = raw.filter((item): item is string => typeof item === "string");
+		return list.length ? list : undefined;
+	}
+
 	function mapEvent(event: SceneEvent_Serialize, storyInfo: StoryInfo_Serialize | undefined): SceneEvent {
 		const seqNum = Number(event.seq);
+		const candidates = readCandidates(event.meta);
 		const candidateCount =
 			typeof event.candidateCount === "number" && Number.isFinite(event.candidateCount) && event.candidateCount >= 1
 				? Math.floor(event.candidateCount)
-				: 1;
+				: (candidates?.length ?? 1);
 		const rawChosen =
 			typeof event.chosenIndex === "number" && Number.isFinite(event.chosenIndex)
 				? Math.floor(event.chosenIndex)
 				: 0;
 		const chosenIndex = Math.max(0, Math.min(rawChosen, candidateCount - 1));
 		const kind = resolveKind(event, storyInfo);
+		const hidden =
+			Boolean(event.hidden) ||
+			Boolean(event.meta && typeof event.meta === "object" && (event.meta as Record<string, unknown>).hidden === true);
 		return {
 			story: event.story,
 			seq: Number.isFinite(seqNum) ? seqNum : 0,
@@ -157,8 +170,10 @@ export function createIpcSceneBackend(): SceneBackend {
 			actor: resolveActor(event.actor),
 			kind,
 			body: event.body,
+			hidden,
 			candidateCount,
 			chosenIndex,
+			...(candidates ? { candidates } : {}),
 			...(kind === "image" ? { imageMime: readImageMime(event.meta) } : {}),
 		};
 	}
@@ -303,6 +318,17 @@ export function createIpcSceneBackend(): SceneBackend {
 			}
 		},
 
+		async swipeGenerate(storyId: string, seq: number, requestId: string, callbacks: SendCallbacks): Promise<void> {
+			activeRequests.set(requestId, callbacks);
+			try {
+				await ensureListeners();
+				await call(commands.swipeGenerate(storyId, String(seq), requestId));
+			} catch (err) {
+				activeRequests.delete(requestId);
+				throw err;
+			}
+		},
+
 		async continueLast(storyId: string, seq: number, requestId: string, callbacks: SendCallbacks): Promise<void> {
 			activeRequests.set(requestId, callbacks);
 			try {
@@ -316,6 +342,32 @@ export function createIpcSceneBackend(): SceneBackend {
 
 		async chooseCandidate(storyId: string, seq: number, index: number): Promise<void> {
 			await call(commands.chooseCandidate(storyId, String(seq), index));
+		},
+
+		async editMessage(storyId: string, seq: number, content: string): Promise<void> {
+			await call(commands.editMessage(storyId, String(seq), content));
+		},
+
+		async deleteMessage(storyId: string, seq: number): Promise<void> {
+			await call(commands.deleteMessage(storyId, String(seq)));
+		},
+
+		async setMessageHidden(storyId: string, seq: number, hidden: boolean): Promise<void> {
+			await call(commands.setMessageHidden(storyId, String(seq), hidden));
+		},
+
+		async renameStory(storyId: string, title: string): Promise<void> {
+			await call(commands.renameStory(storyId, title));
+		},
+
+		async pinStory(storyId: string, pinned: boolean): Promise<void> {
+			await call(commands.pinStory(storyId, pinned));
+		},
+
+		async deleteStory(storyId: string): Promise<void> {
+			await call(commands.deleteStory(storyId));
+			storyInfoById.delete(storyId);
+			summaryCache.delete(storyId);
 		},
 
 		async forkAt(storyId: string, seq: number): Promise<string> {

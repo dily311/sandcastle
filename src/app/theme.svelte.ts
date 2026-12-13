@@ -1,3 +1,5 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
 	CssSnippet_Serialize as CssSnippet,
 	ThemeChatSetting_Serialize as ThemeChatSetting,
@@ -29,7 +31,7 @@ const DEFAULT_CHAT: ThemeChatSetting = {
 const FALLBACK: ThemeSetting = {
 	mode: "system",
 	selectTheme: "default",
-	isFrameless: false,
+	isFrameless: true,
 	accentColor: DEFAULT_ACCENT,
 	fontSize: 16,
 	grayTone: DEFAULT_GRAY,
@@ -140,12 +142,14 @@ class Theme {
 		this.setting = normalizeSetting(loaded);
 		await this.loadActive();
 		this.apply();
+		this.applyFrame();
 	}
 
 	async update(patch: Partial<ThemeSetting>) {
 		this.setting = normalizeSetting({ ...this.setting, ...patch });
 		if ("selectTheme" in patch) await this.loadActive();
 		this.apply();
+		if ("isFrameless" in patch) this.applyFrame();
 		await call(commands.updateThemeSetting(patch), { source: "theme" });
 	}
 
@@ -305,6 +309,16 @@ class Theme {
 			backgrounds,
 			...(this.setting.backgroundImage === path ? { backgroundImage: null } : {}),
 		});
+	}
+
+	private applyFrame() {
+		if (!isTauri() || (typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent))) {
+			return;
+		}
+		const win = getCurrentWindow();
+		if (typeof win?.setDecorations === "function") {
+			void win.setDecorations(!this.setting.isFrameless).catch(() => {});
+		}
 	}
 
 	private style(id: string) {
