@@ -2,7 +2,7 @@
 
 ai 채팅앱 (svelte + tauri + pure css + pixi.js, Windows·Android). 나를 위한 앱.
 
-- 북극성: 캐릭터가 하나로 이어진 시간 속에 살아 있다. 가장 중요한 축은 기억의 유지와 회상이다. 이 느낌을 강하게 하지 않는 기능은 핵심이 아니다. 설계: [샌드캐슬을 처음부터 다시 설계한다면](https://claude.ai/artifact/MCoeTfCmVzhcf2BUtHTRbL)
+- 북극성: 캐릭터가 하나로 이어진 시간 속에 살아 있다. 가장 중요한 축은 기억의 유지와 회상이다. 이 느낌을 강하게 하지 않는 기능은 핵심이 아니다. 설계: `plans/v2-design.md`, 실행 계획: `plans/v2-roadmap.md`(원본 [Claude 문서](https://claude.ai/artifact/MCoeTfCmVzhcf2BUtHTRbL)). 디자인은 1.0 그대로(`plans/v2-roadmap.md` "디자인은 v1 그대로")
 - 기능을 만들기 전에 시나리오(누가, 무엇을 누르고, 무엇을 보나)를 먼저 적고 시험으로 만든다.
 - 새 표·새 meta 키를 만들기 전에 이야기의 사건(channel·kind·audience)으로 표현할 수 없는지 먼저 확인한다.
 - 기억: 사건은 지우지 않는다. 일기·요약은 다시 만들 수 있는 캐시이고 늘 영어로 쓴다(토큰 효율). 대사는 번역하지 않고 원문 그대로, 사건 번호와 함께 인용한다. 회상은 그 사람이 겪은 것 밖을 보지 않는다.
