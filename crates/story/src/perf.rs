@@ -12,9 +12,9 @@ fn perf_single_viewer() -> Result<()> {
         WITH RECURSIVE numbers(n) AS (
             VALUES(1) UNION ALL SELECT n + 1 FROM numbers WHERE n < 100000
         )
-        INSERT INTO event(story, seq, at, real_at, channel, kind, actor, body)
+        INSERT INTO event(story, seq, at, real_at, channel, kind, actor, body, uid)
         SELECT 'root', n, '2026-12-01T12:00:00Z', '2026-12-01T12:00:00Z',
-               'scene', 'message', 'a', '서점에서 보자.' FROM numbers;
+               'scene', 'message', 'a', '서점에서 보자.', lower(hex(randomblob(16))) FROM numbers;
         INSERT INTO event_audience SELECT story, seq, 'a' FROM event;
         INSERT INTO event_audience SELECT story, seq, 'b' FROM event WHERE seq % 4 = 0;
         COMMIT;

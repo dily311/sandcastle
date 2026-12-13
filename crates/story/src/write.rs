@@ -66,8 +66,8 @@ impl Store {
     pub(crate) fn insert_event(tx: &rusqlite::Transaction<'_>, story: &str, event: NewEvent<'_>, advance: bool) -> Result<i64> {
         clock::parse(event.real_at)?;
         let (seq, mode, current): (i64, String, String) = tx.query_row(
-            "SELECT 1 + coalesce((SELECT max(seq) FROM event WHERE story = s.id), fork_seq, 0),
-                    clock_mode, clock_at FROM story s WHERE id = ?",
+            "SELECT 1 + max(coalesce((SELECT max(seq) FROM event WHERE story = s.id), 0), coalesce(s.fork_seq, 0)),
+                    clock_mode, clock_at FROM story s WHERE id = ? AND purged = 0",
             [story],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
@@ -87,8 +87,8 @@ impl Store {
             &current
         };
         tx.execute(
-            "INSERT INTO event(story, seq, at, real_at, channel, kind, actor, place, body, meta)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO event(story, seq, at, real_at, channel, kind, actor, actor_name, place, body, meta, uid)
+             VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT name FROM person WHERE id = ?), ?, ?, ?, lower(hex(randomblob(16))))",
             params![
                 story,
                 seq,
@@ -96,6 +96,7 @@ impl Store {
                 event.real_at,
                 event.channel,
                 event.kind,
+                event.actor,
                 event.actor,
                 event.place,
                 event.body,
@@ -312,6 +313,23 @@ mod tests {
         assert_eq!(row.meta, json!({"color": "red", "edits": ["one", "two"]}));
         assert!(db.edit("root", 1, "four").is_err());
         assert_eq!(db.append("root", message("new", &["a"]))?, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn append_after_shadow_never_collides_with_inherited_seq() -> Result<()> {
+        let mut db = store()?;
+        for i in 1..=5 {
+            db.append("root", message(&format!("m{i}"), &["a"]))?;
+        }
+        let child = db.fork("root", 5)?;
+        db.0.execute(
+            "INSERT INTO event(story, seq, at, real_at, channel, kind, body, meta, uid)
+             VALUES (?1, 3, ?2, ?2, 'scene', 'message', 'shadow3', '{}', lower(hex(randomblob(16))))",
+            params![child, crate::fixture::NOW],
+        )?;
+        let next = db.append(&child, message("m6", &["a"]))?;
+        assert_eq!(next, 6);
         Ok(())
     }
 }

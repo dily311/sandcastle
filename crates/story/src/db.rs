@@ -20,6 +20,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0013_diary_override_source.sql"),
     include_str!("../migrations/0014_task_run_by.sql"),
     include_str!("../migrations/0015_ai_call_text.sql"),
+    include_str!("../migrations/0016_story_core_cow.sql"),
 ];
 
 pub struct Store(pub(crate) Connection);
@@ -131,7 +132,11 @@ mod tests {
         let mut old = Store(conn);
         old.add_person("a", "character", "A")?;
         old.create_story("s", "Story", ClockMode::Real, NOW)?;
-        old.append("s", message("before", &["a"]))?;
+        old.0.execute(
+            "INSERT INTO event(story, seq, at, real_at, channel, kind, body, meta) VALUES ('s', 1, ?1, ?1, 'scene', 'message', 'before', '{}')",
+            [NOW],
+        )?;
+        old.0.execute("INSERT INTO event_audience(story, seq, person) VALUES ('s', 1, 'a')", [])?;
         let db = Store::initialize(old.0)?;
         assert_eq!(db.line("s")?[0].body, "before");
         assert_eq!(db.budget_limits()?, crate::BudgetLimits::default());
@@ -149,7 +154,11 @@ mod tests {
         let mut old = Store(conn);
         old.create_story("s", "Title", ClockMode::Real, NOW)?;
         old.add_person("a", "persona", "Alice")?;
-        old.append("s", message("hello", &["a"]))?;
+        old.0.execute(
+            "INSERT INTO event(story, seq, at, real_at, channel, kind, body, meta) VALUES ('s', 1, ?1, ?1, 'scene', 'message', 'hello', '{}')",
+            [NOW],
+        )?;
+        old.0.execute("INSERT INTO event_audience(story, seq, person) VALUES ('s', 1, 'a')", [])?;
         old.save_diary("s", "a", "2026-12-01", r#"[["s",1,0]]"#, "original")?;
         old.0.execute(
             "INSERT INTO diary_user_state(story,person,story_day,override_text,pinned) VALUES('s','a','2026-12-01','edited',1)",
@@ -182,7 +191,11 @@ mod tests {
             let mut old = Store(conn);
             old.add_person("a", "persona", "Alice")?;
             old.create_story("s", "Title", ClockMode::Real, NOW)?;
-            old.append("s", message("before upgrade", &["a"]))?;
+            old.0.execute(
+                "INSERT INTO event(story, seq, at, real_at, channel, kind, body, meta) VALUES ('s', 1, ?1, ?1, 'scene', 'message', 'before upgrade', '{}')",
+                [NOW],
+            )?;
+            old.0.execute("INSERT INTO event_audience(story, seq, person) VALUES ('s', 1, 'a')", [])?;
         }
         let upgraded = Store::open(&path)?;
         assert_eq!(upgraded.view("s", &["a"])?[0].body, "before upgrade");
@@ -197,6 +210,49 @@ mod tests {
         drop(backup_conn);
         drop(upgraded);
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn upgrades_v15_to_v16_backfills_uid_actor_name_and_fts_map() -> Result<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", true)?;
+        for sql in &MIGRATIONS[..15] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 15)?;
+        conn.execute(
+            "INSERT INTO person(id, kind, name) VALUES ('a', 'persona', 'Alice'), ('b', 'character', 'Bob')",
+            [],
+        )?;
+        conn.execute("INSERT INTO story(id, title, clock_mode, clock_at) VALUES ('s', 'Story', 'real', ?1)", [NOW])?;
+        conn.execute(
+            "INSERT INTO event(story, seq, at, real_at, channel, kind, actor, body, deleted) VALUES
+                ('s', 1, ?1, ?1, 'scene', 'message', 'a', 'hello bob', 0),
+                ('s', 2, ?1, ?1, 'scene', 'message', 'b', 'hello alice', 0),
+                ('s', 3, ?1, ?1, 'scene', 'message', 'b', 'deleted line', 1)",
+            [NOW],
+        )?;
+        conn.execute("INSERT INTO event_audience(story, seq, person) VALUES ('s',1,'a'),('s',2,'a'),('s',3,'a')", [])?;
+
+        let db = Store::initialize(conn)?;
+        let distinct_uids: i64 =
+            db.0.query_row("SELECT count(DISTINCT uid) FROM event WHERE uid IS NOT NULL", [], |r| r.get(0))?;
+        assert_eq!(distinct_uids, 3);
+        let bob_name: String = db.0.query_row("SELECT actor_name FROM event WHERE story='s' AND seq=2", [], |r| r.get(0))?;
+        assert_eq!(bob_name, "Bob");
+        let fts_map_count: i64 = db.0.query_row("SELECT count(*) FROM event_fts_map", [], |r| r.get(0))?;
+        let fts_count: i64 = db.0.query_row("SELECT count(*) FROM event_body_fts", [], |r| r.get(0))?;
+        assert_eq!(fts_map_count, 2);
+        assert_eq!(fts_count, 2);
+        let (driver, anchor): (String, Option<String>) = db.0.query_row("SELECT clock_driver, clock_anchor_real_at FROM story WHERE id='s'", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+        assert_eq!(driver, "realtime");
+        assert_eq!(anchor.as_deref(), Some(NOW));
+        let mut fk = db.0.prepare("PRAGMA foreign_key_check")?;
+        let violations: Vec<String> = fk.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        assert!(violations.is_empty(), "foreign_key_check violations: {violations:?}");
         Ok(())
     }
 
