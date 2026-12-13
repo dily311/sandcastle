@@ -68,11 +68,16 @@
 	}
 	/** 끌었으면 자리를 저장하고 이번 누름(click)은 무시 */
 	let suppressClick = "";
+	/** 방금 붙인 스티커 (붙는 효과가 끝나면 풀린다) */
+	let stuck = $state("");
 	function up(s: Sticker) {
 		if (!drag || drag.id !== s.id) return;
 		if (drag.moved && live[s.id]) {
 			statusView.setPos(s.id, live[s.id]);
 			suppressClick = s.id;
+			// 같은 스티커를 연달아 붙여도 효과가 다시 돌도록 한 틱 비운다
+			stuck = "";
+			requestAnimationFrame(() => (stuck = s.id));
 		}
 		delete live[s.id];
 		drag = null;
@@ -146,6 +151,7 @@
 		class:open
 		class:front={front === s.id}
 		class:dragging={!!live[s.id]}
+		class:stuck={stuck === s.id}
 		style:left="{p.x}px"
 		style:top="{p.y}px"
 		style:width="{STICKER_SIZE}px"
@@ -159,6 +165,9 @@
 		onpointercancel={() => up(s)}
 		onclick={() => click(s)}
 		onkeydown={(e) => key(e, s)}
+		onanimationend={(e) => {
+			if (e.target === e.currentTarget && stuck === s.id) stuck = "";
+		}}
 	>
 		<StickerFace look={statusView.look(s.id)} size={STICKER_SIZE} />
 	</button>
@@ -203,19 +212,44 @@
 		user-select: none;
 		-webkit-user-select: none;
 		-webkit-touch-callout: none;
-		transform: rotate(-6deg);
-		transition: transform var(--duration-fast) var(--ease);
+		--rest: rotate(-6deg);
+		transform: var(--rest);
+		filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.25));
+		transition:
+			transform var(--duration-fast) var(--ease),
+			filter var(--duration-fast) var(--ease);
 	}
 	.sticker:hover {
 		transform: rotate(-2deg) scale(1.06);
 	}
-	.sticker.open {
-		transform: rotate(0deg) scale(1.08);
+	/* 누르는 순간 종이 끝이 살짝 들리는 느낌 */
+	.sticker:active:not(.dragging) {
+		transform: rotate(-1deg) scale(1.1);
+		filter: drop-shadow(0 3px 3px rgb(0 0 0 / 0.3));
 	}
+	.sticker.open {
+		--rest: rotate(0deg) scale(1.08);
+		transform: var(--rest);
+	}
+	/* 떼어 든 상태: 크게 기울고 그림자가 깊어진다 */
 	.sticker.dragging {
 		cursor: grabbing;
-		transform: rotate(4deg) scale(1.12);
+		transform: rotate(4deg) scale(1.16);
+		filter: drop-shadow(0 10px 8px rgb(0 0 0 / 0.35));
 		transition: none;
+	}
+	/* 붙이는 순간: 꾹 눌려 납작해졌다가 튀어 오르며 제자리에 앉고, 둘레로 물결이 번진다 */
+	.sticker.stuck {
+		animation: stick 360ms cubic-bezier(0.3, 1.5, 0.5, 1);
+	}
+	.sticker.stuck::after {
+		content: "";
+		position: absolute;
+		inset: 4px;
+		border-radius: var(--radius-md);
+		border: 2px solid var(--accent);
+		pointer-events: none;
+		animation: ripple 460ms ease-out forwards;
 	}
 	.sticker:focus-visible {
 		outline: 2px solid var(--accent);
@@ -249,6 +283,33 @@
 		overflow: auto;
 		padding: var(--space-2);
 	}
+	@keyframes stick {
+		0% {
+			transform: rotate(4deg) scale(1.16);
+			filter: drop-shadow(0 10px 8px rgb(0 0 0 / 0.35));
+		}
+		30% {
+			transform: rotate(0deg) scale(0.88, 0.8);
+			filter: drop-shadow(0 0 0 rgb(0 0 0 / 0.3));
+		}
+		65% {
+			transform: rotate(-3deg) scale(1.06, 1.1);
+		}
+		100% {
+			transform: var(--rest);
+			filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.25));
+		}
+	}
+	@keyframes ripple {
+		from {
+			opacity: 0.7;
+			transform: scale(0.8);
+		}
+		to {
+			opacity: 0;
+			transform: scale(1.7);
+		}
+	}
 	@keyframes pop {
 		from {
 			opacity: 0;
@@ -260,6 +321,13 @@
 		.card {
 			transition: none;
 			animation: none;
+		}
+		.sticker.stuck,
+		.sticker.stuck::after {
+			animation: none;
+		}
+		.sticker.stuck::after {
+			display: none;
 		}
 	}
 </style>
