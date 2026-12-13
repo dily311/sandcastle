@@ -107,6 +107,17 @@ pub trait AiProvider: Send + Sync {
     }
 }
 
+/// 공급자 이름(설정의 provider)을 어댑터 형식으로
+pub fn format_of(provider: &str) -> Option<&'static str> {
+    Some(match provider.to_ascii_lowercase().as_str() {
+        "openai" | "openrouter" | "deepseek" | "ollama" | "lmstudio" | "local" => "openai",
+        "anthropic" | "claude" => "anthropic",
+        "google" | "gemini" => "gemini",
+        "vertexai" | "vertex" => "vertexai",
+        _ => return None,
+    })
+}
+
 pub fn provider_for(format_type: &str) -> Result<&'static dyn AiProvider> {
     static OPENAI: openai_adapter::OpenAIClient = openai_adapter::OpenAIClient;
     static CLAUDE: claude_adapter::ClaudeClient = claude_adapter::ClaudeClient;
@@ -115,9 +126,9 @@ pub fn provider_for(format_type: &str) -> Result<&'static dyn AiProvider> {
 
     match format_type {
         "openai" => Ok(&OPENAI),
-        "claude" | "anthropic" => Ok(&CLAUDE),
-        "gemini" | "google" => Ok(&GEMINI),
-        "vertexai" | "vertex" => Ok(&VERTEX),
+        "anthropic" => Ok(&CLAUDE),
+        "gemini" => Ok(&GEMINI),
+        "vertexai" => Ok(&VERTEX),
         other => Err(AppError::validation(format!("지원하지 않는 API 형식입니다: {other}"), None)),
     }
 }
@@ -377,6 +388,16 @@ mod tests {
     #[test]
     fn unknown_format_is_rejected() {
         assert!(provider_for("openai").is_ok());
+        for name in ["openrouter", "OpenRouter", "deepseek", "ollama", "lmstudio", "local", "OpenAI"] {
+            assert_eq!(format_of(name), Some("openai"), "{name}");
+        }
+        assert_eq!(format_of("VertexAI"), Some("vertexai"));
+        assert_eq!(format_of("Anthropic"), Some("anthropic"));
+        assert_eq!(format_of("google"), Some("gemini"));
+        assert_eq!(format_of("elevenlabs"), None);
+        for name in ["openrouter", "VertexAI", "Anthropic", "google"] {
+            assert!(provider_for(format_of(name).unwrap()).is_ok());
+        }
         assert!(provider_for("unknown").is_err());
     }
 }

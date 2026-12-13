@@ -273,18 +273,7 @@ pub async fn write_diary_now(state: State<'_, AppState>, story: String, person: 
             .and_then(|id| profiles.iter().find(|p| p.id == id))
             .or_else(|| profiles.iter().find(|p| p.is_default))
             .ok_or_else(|| AppError::validation("No memory provider profile selected", None).to_response())?;
-        let api_profile = crate::models::ai_service::ApiProfiles {
-            id: profile.id.clone(),
-            name: profile.name.clone(),
-            provider: profile.provider.clone(),
-            format_type: profile.provider.clone(),
-            base_url: profile.base_url.clone().unwrap_or_default(),
-            model: profile.model.clone(),
-            custom_models: vec![],
-            verified: true,
-            created_at: 0,
-            updated_at: 0,
-        };
+        let api_profile = api_profile(profile)?;
         (source_key, events, api_profile, profile.id.clone())
     };
     let provider = crate::adapter::provider_for(&api_profile.format_type).map_err(internal)?;
@@ -415,20 +404,26 @@ pub fn send(state: State<'_, AppState>, story: String, text: String, request_id:
     start_generation(state.inner(), request, profile)
 }
 
-fn start_generation(state: &AppState, request: GenerateRequest, profile: ProviderProfile) -> Result<TaskStarted> {
-    let request_id = request.request_id.clone();
-    let api_profile = crate::models::ai_service::ApiProfiles {
+fn api_profile(profile: &ProviderProfile) -> Result<crate::models::ai_service::ApiProfiles> {
+    let format = crate::adapter::format_of(&profile.provider)
+        .ok_or_else(|| AppError::validation(format!("지원하지 않는 공급자입니다: {}", profile.provider), None).to_response())?;
+    Ok(crate::models::ai_service::ApiProfiles {
         id: profile.id.clone(),
         name: profile.name.clone(),
         provider: profile.provider.clone(),
-        format_type: profile.provider.clone(),
-        base_url: profile.base_url.unwrap_or_default(),
+        format_type: format.to_owned(),
+        base_url: profile.base_url.clone().unwrap_or_default(),
         model: profile.model.clone(),
         custom_models: vec![],
         verified: true,
         created_at: 0,
         updated_at: 0,
-    };
+    })
+}
+
+fn start_generation(state: &AppState, request: GenerateRequest, profile: ProviderProfile) -> Result<TaskStarted> {
+    let request_id = request.request_id.clone();
+    let api_profile = api_profile(&profile)?;
     let credential = crate::service::secret_store::SecretStore::get(&crate::service::secret_store::api_key_name(&profile.id)).unwrap_or_default();
     let http = reqwest::Client::new();
     let provider = crate::adapter::provider_for(&api_profile.format_type).map_err(internal)?;
