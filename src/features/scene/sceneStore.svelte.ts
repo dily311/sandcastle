@@ -2,6 +2,7 @@ import { tr } from "$/lib/utils/i18n";
 import { createIpcSceneBackend } from "./ipcBackend";
 import type {
 	ActorRef,
+	AddedSceneImage,
 	BranchNode,
 	CreateStoryInput,
 	DraftReply,
@@ -9,6 +10,7 @@ import type {
 	LiveReply,
 	PromptPreview,
 	SceneBackend,
+	SceneBookmark,
 	SceneEvent,
 	StoryOptions,
 	StorySummary,
@@ -33,10 +35,13 @@ export class SceneStore {
 	private inFlightRequestId: string | null = null;
 	private finalizeInFlight: ((outcome: GenerationOutcome, error?: string) => Promise<void>) | null = null;
 	private branchLoadSeq = 0;
+	private bookmarkLoadSeq = 0;
 
 	stories = $state<StorySummary[]>([]);
 	activeStoryId = $state<string | null>(null);
 	events = $state<SceneEvent[]>([]);
+	bookmarks = $state<SceneBookmark[]>([]);
+	bookmarksLoading = $state(false);
 	live = $state<LiveReply | null>(null);
 	draftReply = $state<DraftReply | null>(null);
 	branchTree = $state<BranchNode | null>(null);
@@ -76,7 +81,8 @@ export class SceneStore {
 	private updateStorySummaryFromEvents(storyId: string, list: SceneEvent[]) {
 		const last = list.at(-1);
 		if (!last) return;
-		this.updateStorySummary(storyId, last.body, last.at);
+		const line = last.kind === "image" ? tr("scene.illust.summary") : last.body;
+		this.updateStorySummary(storyId, line, last.at);
 	}
 
 	private userActorFor(story: StorySummary | null): ActorRef {
@@ -101,13 +107,18 @@ export class SceneStore {
 					: (list[0]?.id ?? null);
 			this.activeStoryId = nextId;
 			if (nextId) {
-				const loaded = await this.backend.loadEvents(nextId);
+				const [loaded, loadedBookmarks] = await Promise.all([
+					this.backend.loadEvents(nextId),
+					this.backend.listBookmarks(nextId).catch(() => []),
+				]);
 				if (this.activeStoryId === nextId) {
 					this.events = loaded;
+					this.bookmarks = loadedBookmarks;
 					this.updateStorySummaryFromEvents(nextId, loaded);
 				}
 			} else {
 				this.events = [];
+				this.bookmarks = [];
 			}
 		} finally {
 			this.loading = false;
@@ -137,10 +148,15 @@ export class SceneStore {
 		}
 		this.activeStoryId = storyId;
 		this.events = [];
+		this.bookmarks = [];
 		this.branchTree = null;
-		const loaded = await this.backend.loadEvents(storyId);
+		const [loaded, loadedBookmarks] = await Promise.all([
+			this.backend.loadEvents(storyId),
+			this.backend.listBookmarks(storyId).catch(() => []),
+		]);
 		if (this.activeStoryId === storyId) {
 			this.events = loaded;
+			this.bookmarks = loadedBookmarks;
 			this.updateStorySummaryFromEvents(storyId, loaded);
 		}
 	}
@@ -159,9 +175,14 @@ export class SceneStore {
 		}
 		this.activeStoryId = created.id;
 		this.draftReply = null;
-		const loaded = await this.backend.loadEvents(created.id).catch(() => []);
+		this.bookmarks = [];
+		const [loaded, loadedBookmarks] = await Promise.all([
+			this.backend.loadEvents(created.id).catch(() => []),
+			this.backend.listBookmarks(created.id).catch(() => []),
+		]);
 		if (this.activeStoryId === created.id) {
 			this.events = loaded;
+			this.bookmarks = loadedBookmarks;
 			this.updateStorySummaryFromEvents(created.id, loaded);
 		}
 		return created;
@@ -411,10 +432,15 @@ export class SceneStore {
 		this.activeStoryId = newStoryId;
 		this.draftReply = null;
 		this.events = [];
+		this.bookmarks = [];
 		this.branchTree = null;
-		const loaded = await this.backend.loadEvents(newStoryId);
+		const [loaded, loadedBookmarks] = await Promise.all([
+			this.backend.loadEvents(newStoryId),
+			this.backend.listBookmarks(newStoryId).catch(() => []),
+		]);
 		if (this.activeStoryId === newStoryId) {
 			this.events = loaded;
+			this.bookmarks = loadedBookmarks;
 			this.updateStorySummaryFromEvents(newStoryId, loaded);
 		}
 		return newStoryId;
@@ -443,6 +469,70 @@ export class SceneStore {
 				this.branchesLoading = false;
 			}
 		}
+	}
+
+	async addImage(fileName: string, bytes: number[]): Promise<AddedSceneImage | null> {
+		const storyId = this.activeStoryId;
+		if (!storyId || this.streaming) return null;
+		const afterSeq = this.events.at(-1)?.seq ?? null;
+		const added = await this.backend.addImage(storyId, afterSeq, fileName, bytes);
+		const reloaded = await this.backend.loadEvents(storyId);
+		if (this.activeStoryId === storyId) {
+			this.events = reloaded;
+			this.updateStorySummaryFromEvents(storyId, reloaded);
+		}
+		return added;
+	}
+
+	async loadBookmarks(storyId = this.activeStoryId): Promise<SceneBookmark[]> {
+		if (!storyId) {
+			this.bookmarks = [];
+			return [];
+		}
+		const seq = ++this.bookmarkLoadSeq;
+		this.bookmarksLoading = true;
+		try {
+			const list = await this.backend.listBookmarks(storyId);
+			if (seq === this.bookmarkLoadSeq && this.activeStoryId === storyId) {
+				this.bookmarks = list;
+			}
+			return list;
+		} catch {
+			if (seq === this.bookmarkLoadSeq && this.activeStoryId === storyId) {
+				this.bookmarks = [];
+			}
+			return [];
+		} finally {
+			if (seq === this.bookmarkLoadSeq) {
+				this.bookmarksLoading = false;
+			}
+		}
+	}
+
+	async addBookmark(seq: number, note: string | null = null): Promise<void> {
+		const storyId = this.activeStoryId;
+		if (!storyId) return;
+		await this.backend.addBookmark(storyId, seq, note);
+		await this.loadBookmarks(storyId);
+	}
+
+	async removeBookmark(seq: number): Promise<void> {
+		const storyId = this.activeStoryId;
+		if (!storyId) return;
+		await this.backend.removeBookmark(storyId, seq);
+		await this.loadBookmarks(storyId);
+	}
+
+	async toggleBookmark(seq: number): Promise<"added" | "removed" | null> {
+		const storyId = this.activeStoryId;
+		if (!storyId) return null;
+		const exists = this.bookmarks.some((b) => b.seq === seq);
+		if (exists) {
+			await this.removeBookmark(seq);
+			return "removed";
+		}
+		await this.addBookmark(seq, null);
+		return "added";
 	}
 
 	async cancel(): Promise<void> {
@@ -480,6 +570,9 @@ export class SceneStore {
 		this.stories = [];
 		this.activeStoryId = null;
 		this.events = [];
+		this.bookmarks = [];
+		this.bookmarksLoading = false;
+		this.bookmarkLoadSeq = 0;
 		this.draftReply = null;
 		this.branchTree = null;
 		this.branchesLoading = false;

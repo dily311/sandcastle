@@ -76,6 +76,8 @@
 			"copyMenu": "복사",
 			"copiedToast": "복사함",
 			"copyFailedToast": "복사 못 함",
+			"addBookmarkMenu": "북마크",
+			"removeBookmarkMenu": "북마크 해제",
 			"branchHere": "여기서 분기",
 			"branchCreatedToast": "분기를 만듦",
 			"regenerateMenu": "다시 생성",
@@ -101,6 +103,34 @@
 			"jumpForkTitle": "갈라진 이야기로 가기",
 			"forkCount": "갈래 {count}개",
 			"emptyState": "아직 갈래 없음. 메시지 메뉴의 '여기서 분기'로 다른 전개를 따로 이어 갈 수 있음"
+		},
+		"illust": {
+			"insertLabel": "삽화 넣기",
+			"insertTitle": "삽화 넣기 (AI에게 보내지 않음)",
+			"alt": "삽화",
+			"summary": "(삽화)",
+			"notSentNote": "삽화 · AI에게 보내지 않음",
+			"composerNote": "삽화는 AI에게 보내지 않음",
+			"addedToast": "삽화를 넣음"
+		},
+		"bookmarks": {
+			"title": "북마크",
+			"toggleAria": "북마크 목록 열기/닫기",
+			"panelAria": "북마크 목록",
+			"closeAria": "북마크 목록 닫기",
+			"count": "{count}개",
+			"bookmarkedTitle": "북마크됨",
+			"addedToast": "북마크함",
+			"removedToast": "북마크 해제함",
+			"noteSavedToast": "북마크 메모를 저장함",
+			"jumpTitle": "이 메시지로 이동",
+			"editNoteAria": "메모 편집",
+			"notePlaceholder": "메모 입력 (비우면 메모 지움)",
+			"noteInputAria": "북마크 메모",
+			"removeAria": "북마크 지우기",
+			"emptyMsg": "(빈 메시지)",
+			"deletedMsg": "지운 메시지",
+			"emptyHint": "메시지 메뉴에서 '북마크'를 누르면 여기에 모임"
 		}
 	}
 }

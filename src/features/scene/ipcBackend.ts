@@ -1,18 +1,22 @@
 import {
 	events,
+	type Bookmark_Serialize,
 	type Branch_Serialize,
 	type Person,
 	type SceneEvent_Serialize,
 	type StoryInfo_Serialize,
 } from "$/ipc/bindings";
+import { tr } from "$/lib/utils/i18n";
 import { call, commands } from "$shared/ipc/client";
 import type {
 	ActorRef,
+	AddedSceneImage,
 	BranchNode,
 	CreateStoryInput,
 	GenerationOutcome,
 	PromptPreview,
 	SceneBackend,
+	SceneBookmark,
 	SceneEvent,
 	SceneEventKind,
 	SendCallbacks,
@@ -67,6 +71,7 @@ export function createIpcSceneBackend(): SceneBackend {
 	const peopleById = new Map<string, Person>();
 	const storyInfoById = new Map<string, StoryInfo_Serialize>();
 	const summaryCache = new Map<string, { lastLine: string; at: number | null }>();
+	const imagePathCache = new Map<string, string>();
 	const activeRequests = new Map<string, SendCallbacks>();
 
 	let listeningPromise: Promise<void> | null = null;
@@ -103,13 +108,24 @@ export function createIpcSceneBackend(): SceneBackend {
 	}
 
 	function resolveKind(event: SceneEvent_Serialize, storyInfo: StoryInfo_Serialize | undefined): SceneEventKind {
-		if (event.kind === "system" || event.kind === "user" || event.kind === "assistant") {
+		if (
+			event.kind === "image" ||
+			event.kind === "system" ||
+			event.kind === "user" ||
+			event.kind === "assistant"
+		) {
 			return event.kind;
 		}
 		if (!event.actor) return "system";
 		if (storyInfo?.persona && event.actor === storyInfo.persona) return "user";
 		if (peopleById.get(event.actor)?.kind === "persona") return "user";
 		return "assistant";
+	}
+
+	function readImageMime(meta: unknown): string | null {
+		if (!meta || typeof meta !== "object") return null;
+		const mime = (meta as Record<string, unknown>).mime;
+		return typeof mime === "string" && mime ? mime : null;
 	}
 
 	function mapEvent(event: SceneEvent_Serialize, storyInfo: StoryInfo_Serialize | undefined): SceneEvent {
@@ -123,15 +139,26 @@ export function createIpcSceneBackend(): SceneBackend {
 				? Math.floor(event.chosenIndex)
 				: 0;
 		const chosenIndex = Math.max(0, Math.min(rawChosen, candidateCount - 1));
+		const kind = resolveKind(event, storyInfo);
 		return {
 			story: event.story,
 			seq: Number.isFinite(seqNum) ? seqNum : 0,
 			at: parseTimestamp(event.at) ?? parseTimestamp(event.realAt) ?? Date.now(),
 			actor: resolveActor(event.actor),
-			kind: resolveKind(event, storyInfo),
+			kind,
 			body: event.body,
 			candidateCount,
 			chosenIndex,
+			...(kind === "image" ? { imageMime: readImageMime(event.meta) } : {}),
+		};
+	}
+
+	function mapBookmark(raw: Bookmark_Serialize): SceneBookmark {
+		const seqNum = Number(raw.seq);
+		return {
+			story: raw.story,
+			seq: Number.isFinite(seqNum) ? seqNum : 0,
+			note: raw.note ?? null,
 		};
 	}
 
@@ -219,11 +246,29 @@ export function createIpcSceneBackend(): SceneBackend {
 			const mapped = raw
 				.filter((e) => !e.deleted && (!e.channel || e.channel === "scene"))
 				.map((e) => mapEvent(e, info));
-			const last = mapped.at(-1);
+			const withImages = mapped.some((e) => e.kind === "image")
+				? await Promise.all(
+						mapped.map(async (event) => {
+							if (event.kind !== "image") return event;
+							const cacheKey = `${storyId}:${event.seq}`;
+							const cached = imagePathCache.get(cacheKey);
+							if (cached) return { ...event, imagePath: cached };
+							try {
+								const resolved = await call(commands.imagePath(storyId, String(event.seq)), { silent: true });
+								imagePathCache.set(cacheKey, resolved);
+								return { ...event, imagePath: resolved };
+							} catch {
+								return { ...event, imagePath: null };
+							}
+						}),
+					)
+				: mapped;
+			const last = withImages.at(-1);
 			if (last) {
-				summaryCache.set(storyId, { lastLine: summarizeLine(last.body), at: last.at });
+				const line = last.kind === "image" ? tr("scene.illust.summary") : summarizeLine(last.body);
+				summaryCache.set(storyId, { lastLine: line, at: last.at });
 			}
-			return mapped;
+			return withImages;
 		},
 
 		async send(storyId: string, text: string, requestId: string, callbacks: SendCallbacks): Promise<void> {
@@ -270,6 +315,43 @@ export function createIpcSceneBackend(): SceneBackend {
 		async listBranches(storyId: string): Promise<BranchNode> {
 			const raw = await call(commands.listBranches(storyId));
 			return mapBranch(raw);
+		},
+
+		async addImage(
+			storyId: string,
+			afterSeq: number | null,
+			fileName: string,
+			bytes: number[],
+		): Promise<AddedSceneImage> {
+			const added = await call(
+				commands.addImage(storyId, afterSeq === null ? null : String(afterSeq), fileName, bytes),
+			);
+			const seqNum = Number(added.seq);
+			const seq = Number.isFinite(seqNum) ? seqNum : 0;
+			imagePathCache.set(`${storyId}:${seq}`, added.path);
+			return { seq, path: added.path, mime: added.mime };
+		},
+
+		async imagePath(storyId: string, seq: number): Promise<string> {
+			const cacheKey = `${storyId}:${seq}`;
+			const cached = imagePathCache.get(cacheKey);
+			if (cached) return cached;
+			const resolved = await call(commands.imagePath(storyId, String(seq)));
+			imagePathCache.set(cacheKey, resolved);
+			return resolved;
+		},
+
+		async listBookmarks(storyId: string): Promise<SceneBookmark[]> {
+			const raw = await call(commands.listBookmarks(storyId), { silent: true });
+			return raw.map(mapBookmark);
+		},
+
+		async addBookmark(storyId: string, seq: number, note: string | null): Promise<void> {
+			await call(commands.addBookmark(storyId, String(seq), note));
+		},
+
+		async removeBookmark(storyId: string, seq: number): Promise<void> {
+			await call(commands.removeBookmark(storyId, String(seq)));
 		},
 
 		async cancel(requestId: string): Promise<boolean> {

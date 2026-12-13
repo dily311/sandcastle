@@ -1,6 +1,17 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
-	import { ChevronLeft, ChevronRight, Copy, Ellipsis, FastForward, GitBranch, RefreshCw } from "@lucide/svelte";
+	import {
+		Bookmark,
+		BookmarkX,
+		ChevronLeft,
+		ChevronRight,
+		Copy,
+		Ellipsis,
+		FastForward,
+		GitBranch,
+		RefreshCw,
+	} from "@lucide/svelte";
+	import { fileSrc } from "$shared/ipc/file";
 	import { ContextMenu, IconButton, type MenuItem } from "$shared/ui";
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { absolute, relative } from "./time";
@@ -16,10 +27,13 @@
 		live?: TargetedLive | null;
 		busy?: boolean;
 		choosing?: boolean;
+		bookmarked?: boolean;
+		jumped?: boolean;
 		onchoose?: (seq: number, index: number) => void;
 		onregenerate?: (seq: number) => void;
 		oncontinue?: (seq: number) => void;
 		onfork?: (seq: number) => void;
+		onbookmark?: (seq: number) => void;
 	}
 
 	let {
@@ -28,16 +42,21 @@
 		live = null,
 		busy = false,
 		choosing = false,
+		bookmarked = false,
+		jumped = false,
 		onchoose,
 		onregenerate,
 		oncontinue,
 		onfork,
+		onbookmark,
 	}: Props = $props();
 
 	const isAi = $derived(event.kind === "assistant");
 	const isUser = $derived(event.kind === "user");
+	const isImage = $derived(event.kind === "image");
+	const imageSrc = $derived(isImage ? fileSrc(event.imagePath) : null);
 	const speakerLabel = $derived(
-		event.actor?.name || (isUser ? $_("scene.meFallback") : isAi ? "AI" : $_("scene.systemFallback")),
+		event.actor?.name || (isUser || isImage ? $_("scene.meFallback") : isAi ? "AI" : $_("scene.systemFallback")),
 	);
 	const initial = $derived((speakerLabel.trim()[0] ?? "?").toUpperCase());
 	const candidateCount = $derived(Math.max(event.candidateCount, 1));
@@ -70,12 +89,21 @@
 	}
 
 	const menuItems = $derived.by<MenuItem[]>(() => {
-		const out: MenuItem[] = [
-			{
+		const out: MenuItem[] = [];
+		if (!isImage || event.body) {
+			out.push({
 				id: "copy",
 				label: $_("scene.msgItem.copyMenu"),
 				icon: Copy,
 				onselect: () => void copy(),
+			});
+		}
+		out.push(
+			{
+				id: "bookmark",
+				label: bookmarked ? $_("scene.msgItem.removeBookmarkMenu") : $_("scene.msgItem.addBookmarkMenu"),
+				icon: bookmarked ? BookmarkX : Bookmark,
+				onselect: () => onbookmark?.(event.seq),
 			},
 			{
 				id: "fork",
@@ -84,7 +112,7 @@
 				separator: true,
 				onselect: () => onfork?.(event.seq),
 			},
-		];
+		);
 		if (isAi && isLast) {
 			out.push(
 				{
@@ -115,18 +143,25 @@
 	class:user={isUser}
 	class:sc-msg-ai={isAi}
 	class:sc-msg-user={isUser}
+	class:sc-msg-image={isImage}
 	class:sc-msg-live={Boolean(live)}
+	class:jumped
 	id="msg-{event.story}-{event.seq}"
 	data-no={event.seq}
 	oncontextmenu={openMenu}
 >
 	<div class="msg-main">
 		<div class="who sc-msg-head">
-			<span class="avatar sc-avatar" class:avatar-user={isUser} aria-hidden="true">
+			<span class="avatar sc-avatar" class:avatar-user={isUser || isImage} aria-hidden="true">
 				<span class="initial">{initial}</span>
 			</span>
 			<div class="who-meta">
 				<span class="no sc-msg-no">#{event.seq}</span><b class="sc-msg-name">{speakerLabel}</b>
+				{#if bookmarked}
+					<span class="bm-mark" title={$_("scene.bookmarks.bookmarkedTitle")}>
+						<Bookmark />
+					</span>
+				{/if}
 				{#if live}
 					<span class="stamp">{$_("scene.msgItem.creatingStamp")}</span>
 				{:else}
@@ -146,7 +181,14 @@
 			</div>
 		</div>
 		<div class="msg-contents">
-			{#if displayBody}
+			{#if isImage}
+				<figure class="illust sc-illust">
+					{#if imageSrc}
+						<img src={imageSrc} alt={$_("scene.illust.alt")} loading="lazy" />
+					{/if}
+					<figcaption class="illust-note">{$_("scene.illust.notSentNote")}</figcaption>
+				</figure>
+			{:else if displayBody}
 				<div class="msg-body sc-msg-body">
 					<RichText text={displayBody} />
 				</div>
@@ -194,6 +236,10 @@
 		padding: var(--space-2) var(--space-3);
 		border-radius: var(--radius-md);
 		scroll-margin-top: var(--space-6);
+		transition: background var(--duration) var(--ease);
+	}
+	.block.jumped {
+		background: var(--accent-soft);
 	}
 	@media (hover: hover) and (pointer: fine) {
 		.block:hover {
@@ -251,6 +297,29 @@
 	.no {
 		color: var(--text-faint);
 		font-variant-numeric: tabular-nums;
+	}
+	.bm-mark {
+		display: inline-flex;
+		align-items: center;
+		color: var(--warning);
+	}
+	.bm-mark :global(svg) {
+		width: 12px;
+		height: 12px;
+	}
+	.illust {
+		margin: var(--space-2) 0;
+	}
+	.illust img {
+		max-width: 100%;
+		max-height: 60vh;
+		border-radius: var(--radius-md);
+		display: block;
+	}
+	.illust-note {
+		margin-top: var(--space-1);
+		font-size: var(--text-xs);
+		color: var(--text-faint);
 	}
 	.stamp {
 		display: inline-flex;

@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick } from "svelte";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+	Bookmark_Serialize,
 	Branch_Serialize,
 	LibraryItem,
 	Person,
@@ -20,6 +21,8 @@ interface MockSeed {
 	eventsByStory?: Record<string, SceneEvent_Serialize[]>;
 	candidatesByEvent?: Record<string, string[]>;
 	branchesByStory?: Record<string, Branch_Serialize>;
+	bookmarksByStory?: Record<string, Bookmark_Serialize[]>;
+	imagePathsByEvent?: Record<string, string>;
 	people?: Person[];
 	presets?: LibraryItem[];
 	profiles?: ProviderProfile_Serialize[];
@@ -131,6 +134,13 @@ function setupSceneMock(seed: MockSeed = {}) {
 		}
 	}
 	const branchesByStory: Record<string, Branch_Serialize> = seed.branchesByStory ? { ...seed.branchesByStory } : {};
+	const bookmarksByStory: Record<string, Bookmark_Serialize[]> = {};
+	if (seed.bookmarksByStory) {
+		for (const [id, list] of Object.entries(seed.bookmarksByStory)) {
+			bookmarksByStory[id] = list.map((b) => ({ ...b }));
+		}
+	}
+	const imagePathsByEvent: Record<string, string> = seed.imagePathsByEvent ? { ...seed.imagePathsByEvent } : {};
 	let forkCounter = 0;
 
 	const controller = installInvokeMock((cmd, args) => {
@@ -239,6 +249,80 @@ function setupSceneMock(seed: MockSeed = {}) {
 					preview: eventsByStory[story]?.at(-1)?.body ?? null,
 					children: [],
 				};
+			}
+			case "add_image": {
+				const story = String(args?.story ?? "");
+				const fileName = String(args?.fileName ?? "image.png");
+				const list = eventsByStory[story] ?? [];
+				const info = stories.find((s) => s.id === story);
+				const seq = String(list.length + 1);
+				const ext = fileName.split(".").pop()?.toLowerCase() ?? "png";
+				const mime =
+					ext === "jpg" || ext === "jpeg"
+						? "image/jpeg"
+						: ext === "webp"
+							? "image/webp"
+							: ext === "gif"
+								? "image/gif"
+								: "image/png";
+				const absPath = `/mock/images/${story}/${seq}-${fileName}`;
+				imagePathsByEvent[`${story}:${seq}`] = absPath;
+				list.push({
+					story,
+					seq,
+					at: "2026-12-13T09:07:00Z",
+					realAt: "2026-12-13T09:07:00Z",
+					channel: "scene",
+					kind: "image",
+					actor: info?.persona ?? "persona-me",
+					place: null,
+					body: "",
+					meta: { path: `images/${story}/${seq}-${fileName}`, mime },
+					deleted: false,
+					candidateCount: 1,
+					chosenIndex: 0,
+				});
+				eventsByStory[story] = list;
+				return { seq, path: absPath, mime };
+			}
+			case "image_path": {
+				const story = String(args?.story ?? "");
+				const seq = String(args?.seq ?? "");
+				const found = imagePathsByEvent[`${story}:${seq}`];
+				if (!found) {
+					throw {
+						code: "INVALID_INPUT",
+						category: "VALIDATION",
+						message: "Unknown image event",
+						retryable: false,
+					};
+				}
+				return found;
+			}
+			case "list_bookmarks": {
+				const story = String(args?.story ?? "");
+				return (bookmarksByStory[story] ?? []).map((b) => ({ ...b }));
+			}
+			case "add_bookmark": {
+				const story = String(args?.story ?? "");
+				const seq = String(args?.seq ?? "");
+				const note = (args?.note as string | null | undefined) ?? null;
+				const list = bookmarksByStory[story] ?? [];
+				const idx = list.findIndex((b) => b.seq === seq);
+				if (idx >= 0) {
+					list[idx] = { ...list[idx], note };
+				} else {
+					list.push({ story, seq, note });
+					list.sort((a, b) => Number(a.seq) - Number(b.seq));
+				}
+				bookmarksByStory[story] = list;
+				return null;
+			}
+			case "remove_bookmark": {
+				const story = String(args?.story ?? "");
+				const seq = String(args?.seq ?? "");
+				bookmarksByStory[story] = (bookmarksByStory[story] ?? []).filter((b) => b.seq !== seq);
+				return null;
 			}
 			case "cancel":
 				return true;
@@ -617,6 +701,17 @@ describe("ChatView (real IPC scene screen)", () => {
 			async listBranches(storyId) {
 				return { id: storyId, forkSeq: null, preview: null, children: [] };
 			},
+			async addImage() {
+				return { seq: 2, path: "/mock/fake.png", mime: "image/png" };
+			},
+			async imagePath() {
+				return "/mock/fake.png";
+			},
+			async listBookmarks() {
+				return [];
+			},
+			async addBookmark() {},
+			async removeBookmark() {},
 			async cancel() {
 				return true;
 			},
@@ -1125,5 +1220,213 @@ describe("ChatView (real IPC scene screen)", () => {
 
 		await waitFor(() => expect(store.activeStoryId).toBe("story-branch-alt"));
 		await waitFor(() => expect(within(log).getByText("우산 없이 빗속으로 뛰었다.")).toBeInTheDocument());
+	});
+
+	it("uploads an illustration via file picker calling add_image with bytes and renders it with not-sent note", async () => {
+		const { controller } = setupSceneMock();
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		const log = await waitFor(() => screen.getByRole("article"));
+		await waitFor(() =>
+			expect(within(log).getByText(/서점 문 앞 처마 아래서 우산을 접으며 유나가 고개를 돌렸다/)).toBeInTheDocument(),
+		);
+
+		expect(screen.getByRole("button", { name: "삽화 넣기" })).toBeInTheDocument();
+		expect(screen.getByText("삽화는 AI에게 보내지 않음")).toBeInTheDocument();
+
+		const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+		expect(fileInput).not.toBeNull();
+		expect(fileInput.accept).toBe("image/png,image/jpeg,image/webp,image/gif");
+
+		const rawBytes = [137, 80, 78, 71, 13, 10, 26, 10];
+		const file = new File([new Uint8Array(rawBytes)], "rain.png", { type: "image/png" });
+		await fireEvent.change(fileInput, { target: { files: [file] } });
+
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "add_image")).toHaveLength(1));
+		expect(controller.calls.find((c) => c.cmd === "add_image")?.args).toEqual({
+			story: "story-bookstore",
+			afterSeq: "1",
+			fileName: "rain.png",
+			bytes: rawBytes,
+		});
+		expect(controller.calls.filter((c) => c.cmd === "send")).toHaveLength(0);
+
+		const img = await waitFor(() => within(log).getByRole("img", { name: "삽화" }));
+		expect(img.getAttribute("src")).toContain("asset://localhost/");
+		expect(img.getAttribute("src")).toContain(encodeURIComponent("/mock/images/story-bookstore/2-rain.png"));
+		expect(within(log).getByText("삽화 · AI에게 보내지 않음")).toBeInTheDocument();
+	});
+
+	it("renders an existing image event as a legacy illustration block using image_path and convertFileSrc", async () => {
+		const { controller } = setupSceneMock({
+			eventsByStory: {
+				"story-bookstore": [
+					{
+						story: "story-bookstore",
+						seq: "1",
+						at: "2026-12-13T09:00:00Z",
+						realAt: "2026-12-13T09:00:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "char-yuna",
+						place: null,
+						body: "비 오는 서점 풍경",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+					{
+						story: "story-bookstore",
+						seq: "2",
+						at: "2026-12-13T09:02:00Z",
+						realAt: "2026-12-13T09:02:00Z",
+						channel: "scene",
+						kind: "image",
+						actor: "persona-me",
+						place: null,
+						body: "",
+						meta: { path: "images/story-bookstore/scene.webp", mime: "image/webp" },
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+				],
+			},
+			imagePathsByEvent: {
+				"story-bookstore:2": "C:\\data\\images\\story-bookstore\\scene.webp",
+			},
+		});
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		const log = await waitFor(() => screen.getByRole("article"));
+		const img = await waitFor(() => within(log).getByRole("img", { name: "삽화" }));
+		expect(
+			controller.calls.some((c) => c.cmd === "image_path" && c.args?.story === "story-bookstore" && c.args?.seq === "2"),
+		).toBe(true);
+		expect(img.getAttribute("src")).toBe(
+			`asset://localhost/${encodeURIComponent("C:\\data\\images\\story-bookstore\\scene.webp")}`,
+		);
+		expect(img.closest("figure.sc-illust")).not.toBeNull();
+		expect(within(log).getByText("삽화 · AI에게 보내지 않음")).toBeInTheDocument();
+	});
+
+	it("bookmark toggle in message menu calls add_bookmark and remove_bookmark", async () => {
+		const { controller } = setupSceneMock();
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		const log = await waitFor(() => screen.getByRole("article"));
+		await waitFor(() =>
+			expect(within(log).getByText(/서점 문 앞 처마 아래서 우산을 접으며 유나가 고개를 돌렸다/)).toBeInTheDocument(),
+		);
+		const msg = document.getElementById("msg-story-bookstore-1") as HTMLElement;
+
+		await fireEvent.click(within(msg).getByRole("button", { name: "더 보기" }));
+		await fireEvent.click(screen.getByRole("menuitem", { name: "북마크" }));
+
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "add_bookmark")).toHaveLength(1));
+		expect(controller.calls.find((c) => c.cmd === "add_bookmark")?.args).toEqual({
+			story: "story-bookstore",
+			seq: "1",
+			note: null,
+		});
+		await waitFor(() => expect(within(msg).getByTitle("북마크됨")).toBeInTheDocument());
+
+		await fireEvent.click(within(msg).getByRole("button", { name: "더 보기" }));
+		await fireEvent.click(screen.getByRole("menuitem", { name: "북마크 해제" }));
+
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "remove_bookmark")).toHaveLength(1));
+		expect(controller.calls.find((c) => c.cmd === "remove_bookmark")?.args).toEqual({
+			story: "story-bookstore",
+			seq: "1",
+		});
+		await waitFor(() => expect(within(msg).queryByTitle("북마크됨")).toBeNull());
+	});
+
+	it("bookmark list panel jumps to the bookmarked message, edits note, and removes bookmark", async () => {
+		const { controller } = setupSceneMock({
+			eventsByStory: {
+				"story-bookstore": [
+					{
+						story: "story-bookstore",
+						seq: "1",
+						at: "2026-12-13T09:00:00Z",
+						realAt: "2026-12-13T09:00:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "char-yuna",
+						place: null,
+						body: "첫 번째 서점 장면",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+					{
+						story: "story-bookstore",
+						seq: "2",
+						at: "2026-12-13T09:01:00Z",
+						realAt: "2026-12-13T09:01:00Z",
+						channel: "scene",
+						kind: "message",
+						actor: "persona-me",
+						place: null,
+						body: "두 번째 대사",
+						meta: {},
+						deleted: false,
+						candidateCount: 1,
+						chosenIndex: 0,
+					},
+				],
+			},
+			bookmarksByStory: {
+				"story-bookstore": [{ story: "story-bookstore", seq: "1", note: "비 오는 첫 만남" }],
+			},
+		});
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		const log = await waitFor(() => screen.getByRole("article"));
+		await waitFor(() => expect(within(log).getByText("두 번째 대사")).toBeInTheDocument());
+
+		await fireEvent.click(screen.getByRole("button", { name: "북마크 목록 열기/닫기" }));
+		const panel = screen.getByRole("complementary", { name: "북마크 목록" });
+		const jumpBtn = await waitFor(() => within(panel).getByRole("button", { name: /비 오는 첫 만남/ }));
+
+		const targetMsg = document.getElementById("msg-story-bookstore-1") as HTMLElement;
+		const scrollSpy = vi.fn();
+		targetMsg.scrollIntoView = scrollSpy;
+
+		await fireEvent.click(jumpBtn);
+		await waitFor(() => expect(scrollSpy).toHaveBeenCalledTimes(1));
+		expect(targetMsg.classList.contains("jumped")).toBe(true);
+
+		await fireEvent.click(within(panel).getByRole("button", { name: "메모 편집" }));
+		const noteInput = within(panel).getByLabelText("북마크 메모");
+		await fireEvent.input(noteInput, { target: { value: "우산을 접던 순간" } });
+		await fireEvent.click(within(panel).getByRole("button", { name: "저장" }));
+
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "add_bookmark")).toHaveLength(1));
+		expect(controller.calls.find((c) => c.cmd === "add_bookmark")?.args).toEqual({
+			story: "story-bookstore",
+			seq: "1",
+			note: "우산을 접던 순간",
+		});
+		await waitFor(() => expect(within(panel).getByRole("button", { name: /우산을 접던 순간/ })).toBeInTheDocument());
+
+		await fireEvent.click(within(panel).getByRole("button", { name: "북마크 지우기" }));
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "remove_bookmark")).toHaveLength(1));
+		await waitFor(() => expect(within(panel).getByText(/메시지 메뉴에서 '북마크'를 누르면/)).toBeInTheDocument());
 	});
 });

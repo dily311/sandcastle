@@ -42,6 +42,7 @@ export function installInvokeMock(
 	const target = internals();
 	const evtTarget = eventInternals();
 	const prevInvoke = target.invoke;
+	const prevConvertFileSrc = target.convertFileSrc;
 	const prevTransform = target.transformCallback;
 	const prevUnregister = target.unregisterCallback;
 	const prevUnregisterListener = evtTarget.unregisterListener;
@@ -71,6 +72,9 @@ export function installInvokeMock(
 			entry.fn({ event, id: eventId, payload });
 		}
 	}
+
+	target.convertFileSrc = (filePath: string, protocol = "asset") =>
+		`${protocol}://localhost/${encodeURIComponent(filePath)}`;
 
 	target.transformCallback = (callback?: CallbackFn, once = false) => {
 		const id = nextCallbackId++;
@@ -132,6 +136,8 @@ export function installInvokeMock(
 			listeners.clear();
 			if (prevInvoke) target.invoke = prevInvoke;
 			else delete target.invoke;
+			if (prevConvertFileSrc) target.convertFileSrc = prevConvertFileSrc;
+			else delete target.convertFileSrc;
 			if (prevTransform) target.transformCallback = prevTransform;
 			else delete target.transformCallback;
 			if (prevUnregister) target.unregisterCallback = prevUnregister;

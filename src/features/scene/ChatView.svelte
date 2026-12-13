@@ -2,9 +2,10 @@
 	import "$/lib/utils/i18n";
 	import { onMount, tick } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { FileSearch, GitBranch, PanelLeft, Plus, Send, Square, X } from "@lucide/svelte";
+	import { Bookmark, FileSearch, GitBranch, ImagePlus, PanelLeft, Plus, Send, Square, X } from "@lucide/svelte";
 	import { Button, EmptyState, IconButton, Textarea, Toasts } from "$shared/ui";
 	import { toasts } from "$shared/stores/toast.svelte";
+	import BookmarkList from "./BookmarkList.svelte";
 	import BranchTree from "./BranchTree.svelte";
 	import MessageItem from "./MessageItem.svelte";
 	import NewStoryDialog from "./NewStoryDialog.svelte";
@@ -34,12 +35,18 @@
 	let previewOpen = $state(false);
 	let previewLoading = $state(false);
 	let previewData = $state<PromptPreview | null>(null);
-	let branchPanelOpen = $state(false);
+	let rightPanel = $state<"branches" | "bookmarks" | null>(null);
+
+	let illustInput: HTMLInputElement | undefined = $state();
+	let addingImage = $state(false);
+	let highlightedSeq = $state<number | null>(null);
+	let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const activeStory = $derived(store.activeStory);
 	const activeLive = $derived(store.activeLive);
 	const activeDraft = $derived(store.activeDraft);
-	const showBranchPanel = $derived(branchPanelOpen && Boolean(activeStory));
+	const showSidePanel = $derived(rightPanel !== null && Boolean(activeStory));
+	const bookmarkedSeqs = $derived(new Set(store.bookmarks.map((b) => b.seq)));
 
 	let scroller: HTMLDivElement | undefined = $state();
 	let stick = true;
@@ -47,6 +54,7 @@
 	onMount(() => {
 		void store.load().catch(() => {});
 		return () => {
+			clearTimeout(highlightTimer);
 			if (!store.streaming) store.dispose();
 		};
 	});
@@ -65,12 +73,19 @@
 
 	$effect(() => {
 		const storyId = store.activeStoryId;
-		if (!branchPanelOpen || !storyId) return;
+		if (rightPanel !== "branches" || !storyId) return;
 		void store.loadBranches(storyId);
 	});
 
 	$effect(() => {
+		const storyId = store.activeStoryId;
+		if (rightPanel !== "bookmarks" || !storyId) return;
+		void store.loadBookmarks(storyId);
+	});
+
+	$effect(() => {
 		void store.activeStoryId;
+		highlightedSeq = null;
 		stick = true;
 		void scrollToEnd(true);
 	});
@@ -129,6 +144,92 @@
 		}
 	}
 
+	function toggleRightPanel(kind: "branches" | "bookmarks") {
+		rightPanel = rightPanel === kind ? null : kind;
+	}
+
+	async function readFileBytes(file: File): Promise<number[]> {
+		if (typeof file.arrayBuffer === "function") {
+			return Array.from(new Uint8Array(await file.arrayBuffer()));
+		}
+		const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+			const reader = new FileReader();
+			reader.onload = () => resolve(reader.result as ArrayBuffer);
+			reader.onerror = () => reject(reader.error ?? new Error("Failed to read file"));
+			reader.readAsArrayBuffer(file);
+		});
+		return Array.from(new Uint8Array(buffer));
+	}
+
+	async function handlePickIllust(e: Event & { currentTarget: HTMLInputElement }) {
+		const input = e.currentTarget;
+		const file = input.files?.[0];
+		input.value = "";
+		if (!file || !activeStory || store.streaming || addingImage) return;
+		addingImage = true;
+		try {
+			const bytes = await readFileBytes(file);
+			const added = await store.addImage(file.name, bytes);
+			if (added) {
+				stick = true;
+				toasts.show({ tone: "success", message: $_("scene.illust.addedToast") });
+				void scrollToEnd(true);
+			}
+		} catch {
+			// toast handled by IPC client
+		} finally {
+			addingImage = false;
+		}
+	}
+
+	async function handleToggleBookmark(seq: number) {
+		try {
+			const result = await store.toggleBookmark(seq);
+			if (result === "added") {
+				toasts.show({ tone: "success", message: $_("scene.bookmarks.addedToast") });
+			} else if (result === "removed") {
+				toasts.show({ tone: "info", message: $_("scene.bookmarks.removedToast") });
+			}
+		} catch {
+			// toast handled by IPC client
+		}
+	}
+
+	async function handleEditBookmarkNote(seq: number, note: string | null) {
+		try {
+			await store.addBookmark(seq, note);
+			toasts.show({ tone: "success", message: $_("scene.bookmarks.noteSavedToast") });
+		} catch {
+			// toast handled by IPC client
+		}
+	}
+
+	async function handleRemoveBookmark(seq: number) {
+		try {
+			await store.removeBookmark(seq);
+			toasts.show({ tone: "info", message: $_("scene.bookmarks.removedToast") });
+		} catch {
+			// toast handled by IPC client
+		}
+	}
+
+	async function jumpTo(seq: number) {
+		await tick();
+		const target =
+			scroller?.querySelector<HTMLElement>(`[data-no="${seq}"]`) ??
+			document.querySelector<HTMLElement>(`.sc-chat-log [data-no="${seq}"]`);
+		if (!target) return;
+		stick = false;
+		if (typeof target.scrollIntoView === "function") {
+			target.scrollIntoView({ behavior: "smooth", block: "center" });
+		}
+		highlightedSeq = seq;
+		clearTimeout(highlightTimer);
+		highlightTimer = setTimeout(() => {
+			if (highlightedSeq === seq) highlightedSeq = null;
+		}, 1800);
+	}
+
 	async function handleFork(seq: number) {
 		try {
 			const created = await store.forkAt(seq);
@@ -167,7 +268,7 @@
 	}
 </script>
 
-<div class="chat sc-chat" class:no-list={!showList} class:no-panel={!showBranchPanel}>
+<div class="chat sc-chat" class:no-list={!showList} class:no-panel={!showSidePanel}>
 	{#if showList}
 		<StorySidebar
 			stories={store.stories}
@@ -204,11 +305,22 @@
 					</Button>
 					<Button
 						size="sm"
-						variant={branchPanelOpen ? "soft" : "ghost"}
-						active={branchPanelOpen}
-						aria-pressed={branchPanelOpen}
+						variant={rightPanel === "bookmarks" ? "soft" : "ghost"}
+						active={rightPanel === "bookmarks"}
+						aria-pressed={rightPanel === "bookmarks"}
+						aria-label={$_("scene.bookmarks.toggleAria")}
+						onclick={() => toggleRightPanel("bookmarks")}
+					>
+						{#snippet icon()}<Bookmark />{/snippet}
+						{$_("scene.bookmarks.title")}
+					</Button>
+					<Button
+						size="sm"
+						variant={rightPanel === "branches" ? "soft" : "ghost"}
+						active={rightPanel === "branches"}
+						aria-pressed={rightPanel === "branches"}
 						aria-label={$_("scene.branchTree.toggleAria")}
-						onclick={() => (branchPanelOpen = !branchPanelOpen)}
+						onclick={() => toggleRightPanel("branches")}
 					>
 						{#snippet icon()}<GitBranch />{/snippet}
 						{$_("scene.branchTree.title")}
@@ -239,10 +351,13 @@
 							live={activeLive && activeLive.kind !== "send" && activeLive.targetSeq === event.seq ? activeLive : null}
 							busy={store.streaming}
 							choosing={store.choosing}
+							bookmarked={bookmarkedSeqs.has(event.seq)}
+							jumped={highlightedSeq === event.seq}
 							onchoose={(seq, index) => void store.chooseCandidate(seq, index)}
 							onregenerate={(seq) => void store.regenerate(seq)}
 							oncontinue={(seq) => void store.continueLast(seq)}
 							onfork={(seq) => void handleFork(seq)}
+							onbookmark={(seq) => void handleToggleBookmark(seq)}
 						/>
 					{/each}
 
@@ -311,6 +426,14 @@
 					send();
 				}}
 			>
+				<IconButton
+					label={$_("scene.illust.insertLabel")}
+					title={$_("scene.illust.insertTitle")}
+					disabled={!activeStory || store.streaming || addingImage}
+					onclick={() => illustInput?.click()}
+				>
+					<ImagePlus />
+				</IconButton>
 				<Textarea
 					class="sc-input"
 					bind:value={draft}
@@ -345,26 +468,60 @@
 					</IconButton>
 				{/if}
 			</form>
+			{#if activeStory}
+				<p class="composer-note">{$_("scene.illust.composerNote")}</p>
+			{/if}
+			<input
+				bind:this={illustInput}
+				type="file"
+				accept="image/png,image/jpeg,image/webp,image/gif"
+				hidden
+				onchange={handlePickIllust}
+			/>
 		</div>
 	</section>
 
-	{#if showBranchPanel && activeStory}
-		<aside class="panel sc-side-panel" aria-label={$_("scene.branchTree.panelAria")}>
-			<header class="panel-head">
-				<span class="panel-heading">{$_("scene.branchTree.title")}</span>
-				<IconButton label={$_("scene.branchTree.closeAria")} size="sm" onclick={() => (branchPanelOpen = false)}>
-					<X />
-				</IconButton>
-			</header>
-			<BranchTree
-				tree={store.branchTree}
-				loading={store.branchesLoading}
-				activeStoryId={activeStory.id}
-				activeLastSeq={store.events.at(-1)?.seq ?? 0}
-				stories={store.stories}
-				onopen={(id) => void store.selectStory(id)}
-			/>
-		</aside>
+	{#if showSidePanel && activeStory}
+		{#if rightPanel === "branches"}
+			<aside class="panel sc-side-panel" aria-label={$_("scene.branchTree.panelAria")}>
+				<header class="panel-head">
+					<span class="panel-heading">{$_("scene.branchTree.title")}</span>
+					<IconButton label={$_("scene.branchTree.closeAria")} size="sm" onclick={() => (rightPanel = null)}>
+						<X />
+					</IconButton>
+				</header>
+				<BranchTree
+					tree={store.branchTree}
+					loading={store.branchesLoading}
+					activeStoryId={activeStory.id}
+					activeLastSeq={store.events.at(-1)?.seq ?? 0}
+					stories={store.stories}
+					onopen={(id) => void store.selectStory(id)}
+				/>
+			</aside>
+		{:else if rightPanel === "bookmarks"}
+			<aside class="panel sc-side-panel" aria-label={$_("scene.bookmarks.panelAria")}>
+				<header class="panel-head">
+					<span class="panel-heading">
+						{$_("scene.bookmarks.title")}
+						{#if store.bookmarks.length > 0}
+							<span class="panel-count">{$_("scene.bookmarks.count", { values: { count: store.bookmarks.length } })}</span>
+						{/if}
+					</span>
+					<IconButton label={$_("scene.bookmarks.closeAria")} size="sm" onclick={() => (rightPanel = null)}>
+						<X />
+					</IconButton>
+				</header>
+				<BookmarkList
+					bookmarks={store.bookmarks}
+					events={store.events}
+					loading={store.bookmarksLoading}
+					onjump={(seq) => void jumpTo(seq)}
+					oneditnote={handleEditBookmarkNote}
+					onremove={handleRemoveBookmark}
+				/>
+			</aside>
+		{/if}
 	{/if}
 </div>
 
@@ -422,9 +579,17 @@
 		flex: none;
 	}
 	.panel-heading {
+		display: inline-flex;
+		align-items: baseline;
+		gap: var(--space-2);
 		font-size: var(--text-sm);
 		font-weight: 600;
 		color: var(--text-muted);
+	}
+	.panel-count {
+		font-size: var(--text-xs);
+		font-weight: 500;
+		color: var(--text-faint);
 	}
 	.reader {
 		display: flex;
@@ -574,7 +739,13 @@
 		align-items: flex-end;
 		gap: var(--space-2);
 		width: 100%;
-		padding: var(--space-2) var(--space-4) var(--space-4);
+		padding: var(--space-2) var(--space-4) var(--space-1);
+	}
+	.composer-note {
+		margin: 0;
+		padding: 0 var(--space-4) var(--space-3);
+		font-size: var(--text-xs);
+		color: var(--text-faint);
 	}
 	.write :global(.textarea),
 	.write :global(textarea) {

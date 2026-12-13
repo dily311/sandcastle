@@ -3,7 +3,7 @@ export interface ActorRef {
 	name: string;
 }
 
-export type SceneEventKind = "user" | "assistant" | "system";
+export type SceneEventKind = "user" | "assistant" | "system" | "image";
 
 export interface StorySummary {
 	id: string;
@@ -27,6 +27,20 @@ export interface SceneEvent {
 	body: string;
 	candidateCount: number;
 	chosenIndex: number;
+	imagePath?: string | null;
+	imageMime?: string | null;
+}
+
+export interface AddedSceneImage {
+	seq: number;
+	path: string;
+	mime: string;
+}
+
+export interface SceneBookmark {
+	story: string;
+	seq: number;
+	note: string | null;
 }
 
 export interface BranchNode {
@@ -132,6 +146,11 @@ export interface SceneBackend {
 	chooseCandidate(storyId: string, seq: number, index: number): Promise<void>;
 	forkAt(storyId: string, seq: number): Promise<string>;
 	listBranches(storyId: string): Promise<BranchNode>;
+	addImage(storyId: string, afterSeq: number | null, fileName: string, bytes: number[]): Promise<AddedSceneImage>;
+	imagePath(storyId: string, seq: number): Promise<string>;
+	listBookmarks(storyId: string): Promise<SceneBookmark[]>;
+	addBookmark(storyId: string, seq: number, note: string | null): Promise<void>;
+	removeBookmark(storyId: string, seq: number): Promise<void>;
 	cancel(requestId: string): Promise<boolean>;
 	previewPrompt(storyId: string): Promise<PromptPreview>;
 	dispose?(): void;
