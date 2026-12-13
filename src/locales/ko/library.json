@@ -1,0 +1,13 @@
+{
+	"library": {
+		"importButton": "파일 가져오기",
+		"importSuccess": "{kind} · {name} 가져옴",
+		"kinds": {
+			"character": "캐릭터",
+			"preset": "프리셋",
+			"lorebook": "로어북",
+			"regex": "정규식",
+			"quick_reply": "빠른 답장"
+		}
+	}
+}

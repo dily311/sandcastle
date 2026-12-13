@@ -25,9 +25,13 @@
 		if (!dialog) return;
 		if (open && !dialog.open) {
 			opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-			dialog.showModal();
+			if (typeof dialog.showModal === "function") dialog.showModal();
+			else dialog.setAttribute("open", "");
 		}
-		if (!open && dialog.open) dialog.close();
+		if (!open && dialog.open) {
+			if (typeof dialog.close === "function") dialog.close();
+			else dialog.removeAttribute("open");
+		}
 		if (!open && opener) {
 			const back = opener;
 			opener = null;

@@ -1,22 +1,41 @@
 <script lang="ts">
 	import "$/lib/utils/i18n";
+	import { onMount } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Blocks, KeyRound, Wallet } from "@lucide/svelte";
-	import { Badge, EmptyState, Input, Switch } from "$shared/ui";
-	import Section from "./Section.svelte";
+	import { Blocks, BookOpen, KeyRound, Pencil, Plus, Trash2, Wallet } from "@lucide/svelte";
+	import ImportButton from "$/features/library/ImportButton.svelte";
+	import { confirmAction } from "$shared/stores/confirm.svelte";
+	import { toasts } from "$shared/stores/toast.svelte";
+	import { Badge, Button, ConfirmHost, EmptyState, IconButton, Input, Switch, Toasts } from "$shared/ui";
 	import Group from "./Group.svelte";
+	import ProviderEditor from "./ProviderEditor.svelte";
+	import { isKeylessLocalProfile, providerLabel } from "./providers";
 	import Row from "./Row.svelte";
-	import { settingsStore, type CorePluginId, type SettingsRepository } from "./settingsStore";
+	import Section from "./Section.svelte";
+	import {
+		settingsStore,
+		type CorePluginId,
+		type ProviderProfile,
+		type SaveProfileInput,
+		type SettingsRepository,
+	} from "./settingsStore";
 
-	type SectionId = "providers" | "budget" | "plugins";
+	type SectionId = "providers" | "library" | "budget" | "plugins";
+	type EditorState = { mode: "new" } | { mode: "edit"; profile: ProviderProfile };
 
 	let { store = settingsStore }: { store?: SettingsRepository } = $props();
 
 	const settings = $derived(store.state);
 	let active = $state<SectionId>("providers");
+	let editing = $state<EditorState | null>(null);
+
+	onMount(() => {
+		void store.load().catch(() => {});
+	});
 
 	const navItems = $derived<{ id: SectionId; label: string; icon: typeof KeyRound }[]>([
 		{ id: "providers", label: $_("settings.providers.title"), icon: KeyRound },
+		{ id: "library", label: $_("settings.library.title"), icon: BookOpen },
 		{ id: "budget", label: $_("settings.budget.title"), icon: Wallet },
 		{ id: "plugins", label: $_("settings.plugins.title"), icon: Blocks },
 	]);
@@ -45,8 +64,39 @@
 	}
 
 	function jumpTo(id: SectionId) {
+		editing = null;
 		active = id;
 		document.getElementById(`settings-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+	}
+
+	async function handleSaveProfile(input: SaveProfileInput, apiKey: string | null) {
+		await store.saveProfile(input, apiKey);
+		editing = null;
+		toasts.success($_("settings.providers.savedToast"));
+	}
+
+	async function handleDeleteProfile(profile: ProviderProfile) {
+		const ok = await confirmAction({
+			title: $_("settings.providers.deleteTitle"),
+			message: $_("settings.providers.deleteMsg", { values: { name: profile.name } }),
+			confirmLabel: $_("common.delete"),
+			danger: true,
+		});
+		if (!ok) return;
+		try {
+			await store.deleteProfile(profile.id);
+			toasts.success($_("settings.providers.deletedToast"));
+		} catch {
+			// error toast handled by IPC client
+		}
+	}
+
+	function handleBudgetChange(patch: { dailyUsd?: number | null; monthlyUsd?: number | null }) {
+		void store.setBudgetLimits(patch).catch(() => {});
+	}
+
+	function handlePluginToggle(id: CorePluginId, checked: boolean) {
+		void store.setPluginEnabled(id, checked).catch(() => {});
 	}
 </script>
 
@@ -70,82 +120,130 @@
 
 	<div class="body">
 		<div class="inner">
-			<section id="settings-providers" class="block">
-				<Section title={$_("settings.providers.title")} lead={$_("settings.providers.lead")}>
-					{#if $settings.providers.length}
+			{#if editing}
+				<ProviderEditor
+					profile={editing.mode === "edit" ? editing.profile : null}
+					defaultWhenNew={$settings.providers.length === 0}
+					onsave={handleSaveProfile}
+					oncancel={() => (editing = null)}
+				/>
+			{:else}
+				<section id="settings-providers" class="block">
+					<Section title={$_("settings.providers.title")} lead={$_("settings.providers.lead")}>
+						{#snippet actions()}
+							<Button size="sm" variant="primary" onclick={() => (editing = { mode: "new" })}>
+								{#snippet icon()}<Plus />{/snippet}
+								{$_("settings.providers.add")}
+							</Button>
+						{/snippet}
+						{#if $settings.providers.length}
+							<Group>
+								{#each $settings.providers as profile (profile.id)}
+									<Row
+										label={profile.name}
+										desc={`${providerLabel(profile.provider)} · ${profile.model}`}
+									>
+										{#if profile.isDefault}<Badge tone="accent">{$_("common.default")}</Badge>{/if}
+										{#if !profile.keySaved && !isKeylessLocalProfile(profile.provider, profile.baseUrl)}
+											<Badge tone="warning"><KeyRound /> {$_("settings.providers.noKey")}</Badge>
+										{/if}
+										<IconButton
+											size="sm"
+											label={$_("common.edit")}
+											onclick={() => (editing = { mode: "edit", profile })}
+										>
+											<Pencil />
+										</IconButton>
+										<IconButton
+											size="sm"
+											variant="danger"
+											label={$_("common.delete")}
+											onclick={() => handleDeleteProfile(profile)}
+										>
+											<Trash2 />
+										</IconButton>
+									</Row>
+								{/each}
+							</Group>
+						{:else}
+							<Group flush>
+								<EmptyState
+									title={$_("settings.providers.emptyTitle")}
+									description={$_("settings.providers.emptyDesc")}
+								>
+									{#snippet icon()}<KeyRound />{/snippet}
+								</EmptyState>
+							</Group>
+						{/if}
+					</Section>
+				</section>
+
+				<section id="settings-library" class="block">
+					<Section title={$_("settings.library.title")} lead={$_("settings.library.lead")}>
 						<Group>
-							{#each $settings.providers as profile (profile.id)}
-								<Row label={profile.name} desc={profile.provider}>
-									{#if profile.isDefault}<Badge tone="accent">{$_("common.default")}</Badge>{/if}
-									{#if !profile.verified}<Badge tone="neutral">{$_("settings.providers.unverified")}</Badge>{/if}
+							<Row label={$_("settings.library.importLabel")} desc={$_("settings.library.importDesc")} nowrap>
+								<ImportButton />
+							</Row>
+						</Group>
+					</Section>
+				</section>
+
+				<section id="settings-budget" class="block">
+					<Section title={$_("settings.budget.title")} lead={$_("settings.budget.lead")}>
+						<Group title={$_("settings.budget.limits")}>
+							<Row label={$_("settings.budget.dailyLimit")} desc={$_("settings.budget.dailyLimitDesc")}>
+								<Input
+									class="limit-input"
+									type="number"
+									min="0"
+									step="0.5"
+									aria-label={$_("settings.budget.dailyLimit")}
+									placeholder={$_("settings.budget.noLimit")}
+									value={$settings.budget.dailyUsd ?? ""}
+									onchange={(e) => handleBudgetChange({ dailyUsd: parseBudgetInput(e.currentTarget.value) })}
+								/>
+							</Row>
+							<Row label={$_("settings.budget.monthlyLimit")} desc={$_("settings.budget.monthlyLimitDesc")}>
+								<Input
+									class="limit-input"
+									type="number"
+									min="0"
+									step="1"
+									aria-label={$_("settings.budget.monthlyLimit")}
+									placeholder={$_("settings.budget.noLimit")}
+									value={$settings.budget.monthlyUsd ?? ""}
+									onchange={(e) => handleBudgetChange({ monthlyUsd: parseBudgetInput(e.currentTarget.value) })}
+								/>
+							</Row>
+						</Group>
+					</Section>
+				</section>
+
+				<section id="settings-plugins" class="block">
+					<Section title={$_("settings.plugins.title")} lead={$_("settings.plugins.lead")}>
+						<Group title={$_("settings.plugins.coreGroup")}>
+							{#each $settings.plugins as plugin (plugin.id)}
+								{@const meta = pluginText[plugin.id]}
+								<Row label={meta.name} desc={meta.desc} nowrap>
+									{#if plugin.paid}<Badge tone="neutral">{$_("settings.plugins.paidBadge")}</Badge>{/if}
+									<Switch
+										checked={plugin.enabled}
+										label={meta.name}
+										hideLabel
+										onchange={(checked) => handlePluginToggle(plugin.id, checked)}
+									/>
 								</Row>
 							{/each}
 						</Group>
-					{:else}
-						<Group flush>
-							<EmptyState
-								title={$_("settings.providers.emptyTitle")}
-								description={$_("settings.providers.emptyDesc")}
-							>
-								{#snippet icon()}<KeyRound />{/snippet}
-							</EmptyState>
-						</Group>
-					{/if}
-				</Section>
-			</section>
-
-			<section id="settings-budget" class="block">
-				<Section title={$_("settings.budget.title")} lead={$_("settings.budget.lead")}>
-					<Group title={$_("settings.budget.limits")}>
-						<Row label={$_("settings.budget.dailyLimit")} desc={$_("settings.budget.dailyLimitDesc")}>
-							<Input
-								class="limit-input"
-								type="number"
-								min="0"
-								step="0.5"
-								aria-label={$_("settings.budget.dailyLimit")}
-								placeholder={$_("settings.budget.noLimit")}
-								value={$settings.budget.dailyUsd ?? ""}
-								onchange={(e) => store.setBudgetLimits({ dailyUsd: parseBudgetInput(e.currentTarget.value) })}
-							/>
-						</Row>
-						<Row label={$_("settings.budget.monthlyLimit")} desc={$_("settings.budget.monthlyLimitDesc")}>
-							<Input
-								class="limit-input"
-								type="number"
-								min="0"
-								step="1"
-								aria-label={$_("settings.budget.monthlyLimit")}
-								placeholder={$_("settings.budget.noLimit")}
-								value={$settings.budget.monthlyUsd ?? ""}
-								onchange={(e) => store.setBudgetLimits({ monthlyUsd: parseBudgetInput(e.currentTarget.value) })}
-							/>
-						</Row>
-					</Group>
-				</Section>
-			</section>
-
-			<section id="settings-plugins" class="block">
-				<Section title={$_("settings.plugins.title")} lead={$_("settings.plugins.lead")}>
-					<Group title={$_("settings.plugins.coreGroup")}>
-						{#each $settings.plugins as plugin (plugin.id)}
-							{@const meta = pluginText[plugin.id]}
-							<Row label={meta.name} desc={meta.desc} nowrap>
-								{#if plugin.paid}<Badge tone="neutral">{$_("settings.plugins.paidBadge")}</Badge>{/if}
-								<Switch
-									checked={plugin.enabled}
-									label={meta.name}
-									hideLabel
-									onchange={(checked) => store.setPluginEnabled(plugin.id, checked)}
-								/>
-							</Row>
-						{/each}
-					</Group>
-				</Section>
-			</section>
+					</Section>
+				</section>
+			{/if}
 		</div>
 	</div>
 </div>
+
+<Toasts />
+<ConfirmHost />
 
 <style>
 	.settings {
