@@ -1,17 +1,94 @@
 <script lang="ts">
-	import { renderMarkdown } from "$shared/html/markdown";
+	import { _ } from "svelte-i18n";
+	import { appSetting } from "$shared/stores/appSetting.svelte";
+	import { mediaPlaceholder, renderMedia } from "$shared/html/media";
+	import { renderUiHtml } from "$shared/html/markdown";
+	import { fileSrc } from "$shared/ipc/file";
+	import { lookupCg } from "$/features/character/cgVariants";
+	import { toBlocks, type Block } from "$/features/character/format";
 
-	let { text, allowHtml = false }: { text: string; allowHtml?: boolean } = $props();
+	let {
+		blocks,
+		text,
+		allowHtml = false,
+		images = {},
+	}: {
+		blocks?: Block[];
+		text?: string;
+		allowHtml?: boolean;
+		images?: Record<string, string>;
+	} = $props();
 
-	const html = $derived(renderMarkdown(text, { allowHtml }));
+	const resolvedBlocks = $derived<Block[]>(blocks ?? (text ? toBlocks(text, { safeHtml: allowHtml }) : []));
+	const mediaAllowed = $derived(appSetting.value?.allowExternalMedia ?? false);
+	const escAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+	function renderUiHtmlWithCg(code: string): string {
+		if (!/<cg>/i.test(code)) return renderUiHtml(code);
+		const slots: { key: string; src: string }[] = [];
+		const marked = code.replace(/<cg>\s*([^<]+?)\s*<\/cg>/gi, (_, rawKey: string) => {
+			const key = rawKey.trim();
+			const src = lookupCg(images, key);
+			if (!src) return "";
+			const idx = slots.push({ key, src }) - 1;
+			return `@@SC_CG_SLOT_${idx}@@`;
+		});
+		const html = renderUiHtml(marked);
+		if (!slots.length) return html;
+		return html.replace(/@@SC_CG_SLOT_(\d+)@@/g, (m, n: string) => {
+			const slot = slots[Number(n)];
+			if (!slot) return m;
+			return `<figure class="cg sc-cg"><img src="${escAttr(slot.src)}" alt="${escAttr(slot.key)}" loading="lazy" /><figcaption>${escAttr(slot.key)}</figcaption></figure>`;
+		});
+	}
 </script>
 
-<div class="md sc-md">{@html html}</div>
+{#each resolvedBlocks as b, i (i)}
+	{#if b.kind === "md"}
+		<div class="md sc-md">{@html renderMedia(b.html, mediaAllowed)}</div>
+	{:else if b.kind === "html"}
+		<div class="ui-html md sc-md sc-ui-html">{@html renderMedia(renderUiHtmlWithCg(b.code), mediaAllowed)}</div>
+	{:else if b.kind === "think"}
+		<details class="think sc-think"><summary>{$_("msgItem.reasoningFold")}</summary><div class="md sc-md">{@html renderMedia(b.html, mediaAllowed)}</div></details>
+	{:else if b.kind === "illust"}
+		<figure class="illust sc-illust" data-illust-path={b.path}>
+			{#if /^https?:/i.test(b.path)}
+				{@html renderMedia(mediaPlaceholder("img", b.path)?.outerHTML ?? "", mediaAllowed)}
+			{:else}
+				<img src={fileSrc(b.path)} alt="" loading="lazy" />
+			{/if}
+		</figure>
+	{:else if b.kind === "cg"}
+		{@const src = lookupCg(images, b.key)}
+		{#if src}
+			<figure class="cg sc-cg"><img {src} alt={b.key} loading="lazy" /><figcaption>{b.key}</figcaption></figure>
+		{/if}
+	{/if}
+{/each}
 
 <style>
+	.think {
+		margin: 0 0 0.6em;
+		padding: var(--space-1) var(--space-3);
+		border-left: 2px solid var(--border);
+		color: var(--text-muted);
+		font-size: var(--text-sm);
+	}
+	.think summary {
+		cursor: pointer;
+		color: var(--text-faint);
+		font-size: var(--text-xs);
+		user-select: none;
+	}
+	.think[open] summary {
+		margin-bottom: var(--space-1);
+	}
 	.md {
 		overflow-wrap: anywhere;
 		font-family: var(--font-text, var(--font-sans));
+	}
+	.md + .md {
+		margin-top: 0.6em;
 	}
 	.md :global(p) {
 		margin: 0;
@@ -122,5 +199,71 @@
 	.md :global(.html-link) {
 		text-decoration: underline;
 		color: var(--accent-text, var(--accent));
+	}
+	.md :global(p.say) {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		column-gap: var(--space-2);
+		align-items: start;
+	}
+	.md :global(p.say .sc-speaker) {
+		display: flex;
+	}
+	.md :global(p.say .av) {
+		width: 20px;
+		height: 20px;
+		border-radius: 50%;
+		object-fit: cover;
+		display: inline-grid;
+		place-items: center;
+		background: var(--surface-2);
+		font-size: 11px;
+		font-weight: 600;
+	}
+	.md :global(p.say.pic .av) {
+		width: var(--control-lg);
+		height: var(--control-lg);
+	}
+	.md :global(p.say .name) {
+		font-weight: 600;
+	}
+	.ui-html {
+		position: relative;
+		max-width: 100%;
+		overflow: hidden;
+		contain: layout paint;
+	}
+	.ui-html :global(details) {
+		margin: 0.4em 0;
+	}
+	.ui-html :global(summary) {
+		cursor: pointer;
+	}
+	.cg {
+		margin: var(--space-4) auto;
+		width: min(600px, 100%);
+		border-radius: var(--radius-lg);
+		overflow: hidden;
+		border: 1px solid var(--border);
+	}
+	.cg img {
+		display: block;
+		width: 100%;
+	}
+	.cg figcaption {
+		padding: 0;
+		font-size: var(--text-xs);
+		color: var(--text-faint);
+		opacity: 0;
+		height: 0;
+	}
+	.illust {
+		margin: var(--space-2) 0;
+	}
+	.illust img {
+		max-width: 100%;
+		max-height: 60vh;
+		border-radius: var(--radius-md);
+		display: block;
 	}
 </style>

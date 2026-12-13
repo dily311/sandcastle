@@ -181,6 +181,7 @@ export function sortEntries(list: Entry[]) {
 export const lorebook = new Lorebook();
 
 export const DEFAULT_CATEGORIES = ["캐릭터", "장소", "아이템", "이벤트", "세계"]; // i18n-ignore: canonical DB category keys
+export const CAST_CATEGORY = DEFAULT_CATEGORIES[0];
 export function categoriesOf(entries: { category: string }[]): string[] {
 	const extra = [
 		...new Set(entries.map((e) => (e.category ?? "").trim()).filter((c) => c && !DEFAULT_CATEGORIES.includes(c))),

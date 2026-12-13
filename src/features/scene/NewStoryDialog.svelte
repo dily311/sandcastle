@@ -1,34 +1,52 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
-	import { Button, ChipPicker, Dialog, Field, Input, Select, Spinner } from "$shared/ui";
-	import type { CreateStoryInput, StoryOptions } from "./types";
+	import { Button, Dialog, Field, Input, Select, Spinner } from "$shared/ui";
+	import type { ActorRef, CreateStoryInput } from "./types";
 
 	interface Props {
 		open: boolean;
 		loading?: boolean;
-		options: StoryOptions;
+		character: { id: string; name: string } | null;
+		castIds?: string[];
+		personas: ActorRef[];
+		defaultPersonaId?: string | null;
+		defaultPresetId?: string | null;
+		defaultProfileId?: string | null;
+		defaultTitle?: string;
 		onclose: () => void;
 		onsubmit: (input: CreateStoryInput) => Promise<void>;
 		onOpenSettings?: () => void;
 	}
 
-	let { open, loading = false, options, onclose, onsubmit, onOpenSettings }: Props = $props();
+	let {
+		open,
+		loading = false,
+		character,
+		castIds = [],
+		personas,
+		defaultPersonaId = null,
+		defaultPresetId = null,
+		defaultProfileId = null,
+		defaultTitle = "",
+		onclose,
+		onsubmit,
+		onOpenSettings,
+	}: Props = $props();
 
 	let title = $state("");
 	let personaId = $state("");
-	let selectedCast = $state<string[]>([]);
-	let presetId = $state("");
-	let profileId = $state("");
 	let submitting = $state(false);
 	let wasOpen = false;
 
+	function resolveDefaultPersona(): string {
+		if (defaultPersonaId && personas.some((p) => p.id === defaultPersonaId)) return defaultPersonaId;
+		return personas[0]?.id ?? "";
+	}
+
 	$effect(() => {
 		if (open && !wasOpen) {
-			title = "";
-			personaId = options.personas[0]?.id ?? "";
-			selectedCast = [];
-			presetId = "";
-			profileId = "";
+			title = defaultTitle || (character?.name ? $_("charMisc.newConvTitle", { values: { name: character.name, n: 1 } }) : "");
+			personaId = resolveDefaultPersona();
 			submitting = false;
 		}
 		wasOpen = open;
@@ -36,34 +54,34 @@
 
 	$effect(() => {
 		if (!open) return;
-		if (!personaId && options.personas.length > 0) {
-			personaId = options.personas[0].id;
+		if (!personaId && personas.length > 0) {
+			personaId = resolveDefaultPersona();
+		}
+		if (!title && defaultTitle) {
+			title = defaultTitle;
 		}
 	});
 
-	const personaOptions = $derived(options.personas.map((p) => ({ value: p.id, label: p.name })));
-	const castOptions = $derived(options.cast.map((p) => ({ id: p.id, label: p.name })));
-	const presetOptions = $derived([
-		{ value: "", label: $_("scene.newStory.noneOption") },
-		...options.presets.map((p) => ({ value: p.id, label: p.name })),
-	]);
-	const profileOptions = $derived([
-		{ value: "", label: $_("scene.newStory.defaultProfileOption") },
-		...options.profiles.map((p) => ({ value: p.id, label: `${p.name} (${p.model})` })),
-	]);
-
-	const canSubmit = $derived(Boolean(title.trim() && personaId) && !loading && !submitting);
+	const personaOptions = $derived(personas.map((p) => ({ value: p.id, label: p.name })));
+	const canSubmit = $derived(Boolean(personaId) && !loading && !submitting);
 
 	async function handleSubmit() {
 		if (!canSubmit) return;
 		submitting = true;
 		try {
+			const people = character
+				? [character.id, ...castIds.filter((id) => id !== character.id)]
+				: [...castIds];
+			const resolvedTitle =
+				title.trim() ||
+				defaultTitle ||
+				(character?.name ? $_("charMisc.newConvTitle", { values: { name: character.name, n: 1 } }) : $_("scene.untitledStory"));
 			await onsubmit({
-				title: title.trim(),
+				title: resolvedTitle,
 				persona: personaId,
-				people: [...selectedCast],
-				preset: presetId || null,
-				profile: profileId || null,
+				people,
+				preset: defaultPresetId ?? null,
+				profile: defaultProfileId ?? null,
 			});
 		} finally {
 			submitting = false;
@@ -78,29 +96,15 @@
 
 <Dialog
 	{open}
-	title={$_("scene.newStory.title")}
-	description={$_("scene.newStory.desc")}
-	size="md"
+	title={character ? `${character.name} · ${$_("scene.newStory.title")}` : $_("scene.newStory.title")}
+	description={$_("scene.newStory.personaOnlyDesc")}
+	size="sm"
 	{onclose}
 >
 	{#if loading}
 		<div class="loading"><Spinner /></div>
 	{:else}
 		<div class="fields">
-			<Field label={$_("scene.newStory.titleLabel")} for="new-story-title" required>
-				<Input
-					id="new-story-title"
-					bind:value={title}
-					placeholder={$_("scene.newStory.titlePlaceholder")}
-					onkeydown={(e) => {
-						if (e.key === "Enter" && !e.isComposing) {
-							e.preventDefault();
-							void handleSubmit();
-						}
-					}}
-				/>
-			</Field>
-
 			<Field label={$_("scene.newStory.personaLabel")} for="new-story-persona" required>
 				{#if personaOptions.length > 0}
 					<Select id="new-story-persona" bind:value={personaId} options={personaOptions} />
@@ -116,47 +120,18 @@
 				{/if}
 			</Field>
 
-			<Field label={$_("scene.newStory.castLabel")}>
-				{#if castOptions.length > 0}
-					<ChipPicker
-						label={$_("scene.newStory.castLabel")}
-						options={castOptions}
-						value={selectedCast}
-						onchange={(ids) => (selectedCast = ids)}
-						empty={$_("scene.newStory.castEmpty")}
-					/>
-				{:else}
-					<div class="empty-hint">
-						<p>{$_("scene.newStory.castNoneHint")}</p>
-						{#if onOpenSettings}
-							<Button size="sm" variant="soft" onclick={goToSettings}>
-								{$_("scene.newStory.openSettings")}
-							</Button>
-						{/if}
-					</div>
-				{/if}
-			</Field>
-
-			<Field label={$_("scene.newStory.presetLabel")} for="new-story-preset">
-				<Select id="new-story-preset" bind:value={presetId} options={presetOptions} />
-				{#if options.presets.length === 0}
-					<p class="hint-note">{$_("scene.newStory.presetNoneHint")}</p>
-				{/if}
-			</Field>
-
-			<Field label={$_("scene.newStory.profileLabel")} for="new-story-profile">
-				{#if options.profiles.length > 0}
-					<Select id="new-story-profile" bind:value={profileId} options={profileOptions} />
-				{:else}
-					<div class="empty-hint">
-						<p>{$_("scene.newStory.profileNoneHint")}</p>
-						{#if onOpenSettings}
-							<Button size="sm" variant="soft" onclick={goToSettings}>
-								{$_("scene.newStory.openSettings")}
-							</Button>
-						{/if}
-					</div>
-				{/if}
+			<Field label={$_("scene.newStory.titleLabel")} for="new-story-title">
+				<Input
+					id="new-story-title"
+					bind:value={title}
+					placeholder={$_("scene.newStory.titlePlaceholder")}
+					onkeydown={(e) => {
+						if (e.key === "Enter" && !e.isComposing) {
+							e.preventDefault();
+							void handleSubmit();
+						}
+					}}
+				/>
 			</Field>
 		</div>
 	{/if}
@@ -194,10 +169,5 @@
 		margin: 0;
 		font-size: var(--text-xs);
 		color: var(--text-muted);
-	}
-	.hint-note {
-		margin: 0;
-		font-size: var(--text-xs);
-		color: var(--text-faint);
 	}
 </style>

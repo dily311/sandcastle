@@ -14,6 +14,8 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { absolute, relative } from "$shared/time";
 	import RichText from "$/features/scene/RichText.svelte";
+	import CharacterCastTab from "$/features/cast/CharacterCastTab.svelte";
+	import { invokeListCharacterCast, type CastMember } from "$/features/cast/cast.svelte";
 	import CharacterEditor from "./CharacterEditor.svelte";
 	import CharacterGallery from "./CharacterGallery.svelte";
 	import { fillNames } from "./format";
@@ -236,7 +238,29 @@
 
 	const character = $derived(library.character(charId));
 	const relatedStories = $derived(charId ? library.storiesOfCharacter(charId) : []);
-	let tab: "overview" | "recent" | "gallery" | "stats" = $state("overview");
+	let tab: "overview" | "recent" | "cast" | "gallery" | "stats" = $state("overview");
+
+	let castMembers = $state<CastMember[]>([]);
+	async function loadCast() {
+		const id = charId;
+		if (!id) {
+			castMembers = [];
+			return;
+		}
+		try {
+			const list = await call(invokeListCharacterCast(id), { source: "cast", silent: true });
+			if (id === charId) castMembers = Array.isArray(list) ? list : [];
+		} catch {
+			if (id === charId) castMembers = [];
+		}
+	}
+	$effect(() => {
+		void charId;
+		void loadCast();
+	});
+	$effect(() => {
+		if (tab === "cast" && !castMembers.length) tab = "overview";
+	});
 
 	let stats = $state<CharacterStats | null>(null);
 	let statsFor = "";
@@ -334,6 +358,7 @@
 	const tabItems = $derived([
 		{ value: "overview" as const, label: $_("characterPage.tabOverview") },
 		{ value: "recent" as const, label: $_("characterPage.tabChats", { values: { count: relatedStories.length } }) },
+		...(castMembers.length > 0 ? [{ value: "cast" as const, label: $_("characterPage.tabCast", { values: { count: castMembers.length } }) }] : []),
 		{ value: "gallery" as const, label: $_("characterPage.tabGallery") },
 		{ value: "stats" as const, label: $_("characterPage.tabStats") },
 	]);
@@ -478,6 +503,8 @@
 				{:else}
 					<p class="none">{$_("characterPage.noIntro")} · <button type="button" class="link" onclick={() => void nav.go({ page: "character", charId: character.id, edit: true })}>{$_("characterPage.writeInEdit")}</button></p>
 				{/if}
+			{:else if tab === "cast"}
+				<CharacterCastTab characterId={character.id} members={castMembers} onchange={loadCast} />
 			{:else if tab === "gallery"}
 				<CharacterGallery charId={character.id} />
 			{:else if tab === "stats"}

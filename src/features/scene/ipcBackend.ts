@@ -6,6 +6,7 @@ import {
 	type SceneEvent_Serialize,
 	type StoryInfo_Serialize,
 } from "$/ipc/bindings";
+import { invokeGetPresence, invokeSetPresence } from "$/features/cast/cast.svelte";
 import { tr } from "$/lib/utils/i18n";
 import { call, commands } from "$shared/ipc/client";
 import type {
@@ -50,7 +51,12 @@ function normalizeOutcome(state: string): GenerationOutcome {
 function parsePromptPreview(raw: string): PromptPreview {
 	try {
 		const parsed = JSON.parse(raw) as {
-			messages?: Array<{ role?: unknown; content?: unknown; token?: unknown }>;
+			messages?: Array<{
+				role?: unknown;
+				content?: unknown;
+				token?: unknown;
+				source?: { kind?: unknown; name?: unknown } | null;
+			}>;
 		};
 		if (parsed && Array.isArray(parsed.messages)) {
 			return {
@@ -58,6 +64,10 @@ function parsePromptPreview(raw: string): PromptPreview {
 					role: typeof m.role === "string" ? m.role : "system",
 					content: typeof m.content === "string" ? m.content : "",
 					token: typeof m.token === "number" && Number.isFinite(m.token) ? m.token : 0,
+					source:
+						m.source && typeof m.source === "object" && typeof m.source.kind === "string"
+							? { kind: m.source.kind, name: typeof m.source.name === "string" ? m.source.name : null }
+							: null,
 				})),
 			};
 		}
@@ -361,6 +371,15 @@ export function createIpcSceneBackend(): SceneBackend {
 		async previewPrompt(storyId: string): Promise<PromptPreview> {
 			const raw = await call(commands.previewPrompt(storyId));
 			return parsePromptPreview(raw);
+		},
+
+		async getPresence(storyId: string): Promise<string[]> {
+			const ids = await call(invokeGetPresence(storyId), { source: "scene", silent: true });
+			return Array.isArray(ids) ? ids.map(String) : [];
+		},
+
+		async setPresence(storyId: string, people: string[]): Promise<void> {
+			await call(invokeSetPresence(storyId, people), { source: "scene" });
 		},
 
 		dispose() {

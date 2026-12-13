@@ -30,6 +30,23 @@
 		user: $_("scene.previewPrompt.roles.user"),
 		assistant: $_("scene.previewPrompt.roles.assistant"),
 	});
+	const sourceName = $derived<Record<string, string>>({
+		preset: $_("chatExtra.sources.preset"),
+		world_info: $_("chatExtra.sources.world_info"),
+		system_rules: $_("chatExtra.sources.system_rules"),
+		chat_images: $_("chatExtra.sources.chat_images"),
+		dynamic_rules: $_("chatExtra.sources.dynamic_rules"),
+		character: $_("chatExtra.sources.character"),
+		persona: $_("chatExtra.sources.persona"),
+		examples: $_("chatExtra.sources.examples"),
+		chat: $_("chatExtra.sources.chat"),
+		user_input: $_("chatExtra.sources.user_input"),
+		author_note: $_("chatExtra.sources.author_note"),
+		memory: $_("chatExtra.sources.memory"),
+		summary: $_("chatExtra.sources.summary"),
+		recall: $_("chatExtra.sources.recall"),
+		plugin: $_("chatExtra.sources.plugin"),
+	});
 </script>
 
 <Dialog
@@ -66,10 +83,7 @@
 						}}
 					>
 						<summary>
-							<b>{roleName[pm.role] ?? pm.role}</b>
-							{#if pm.token > 0}
-								<span class="ptok">{$_("scene.previewPrompt.tokens", { values: { count: pm.token } })}</span>
-							{/if}
+							<b>{roleName[pm.role] ?? pm.role}</b>{#if pm.source}<span class="psrc" data-kind={pm.source.kind}>{sourceName[pm.source.kind] ?? pm.source.kind}</span>{#if pm.source.name}<span class="pname">{pm.source.name}</span>{/if}{/if}{#if pm.token > 0}<span class="ptok">{$_("scene.previewPrompt.tokens", { values: { count: pm.token } })}</span>{/if}
 						</summary>
 						{#if openMap[i]}
 							<pre>{pm.content}</pre>
@@ -116,12 +130,35 @@
 	.prole summary > b {
 		margin-right: var(--space-2);
 	}
+	.psrc {
+		display: inline-block;
+		padding: 1px 6px;
+		border-radius: var(--radius-sm);
+		background: var(--bg-sunken);
+		border: 1px solid var(--border);
+		color: var(--text-muted);
+		font-size: 11px;
+		line-height: 1.4;
+	}
+	.psrc[data-kind="world_info"] {
+		background: var(--accent-soft);
+		border-color: transparent;
+		color: var(--accent);
+	}
+	.psrc[data-kind="preset"] {
+		color: var(--text);
+	}
+	.pname {
+		margin-left: var(--space-1);
+		color: var(--text);
+		font-weight: 500;
+	}
 	.ptok {
 		margin-left: var(--space-2);
 		color: var(--text-faint);
 	}
 	.plist pre {
-		margin: var(--space-1) 0 0;
+		margin: 0;
 		padding: var(--space-2) var(--space-3);
 		border-radius: var(--radius-sm);
 		background: var(--bg-sunken);

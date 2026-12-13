@@ -1,26 +1,60 @@
 <script lang="ts">
 	import "$/lib/utils/i18n";
-	import { onMount, tick } from "svelte";
+	import { onMount, tick, untrack } from "svelte";
 	import { _ } from "svelte-i18n";
-	import { Bookmark, Brain, FileSearch, GitBranch, ImagePlus, PanelLeft, Plus, Send, Square, X } from "@lucide/svelte";
-	import { Button, EmptyState, IconButton, Textarea, Toasts } from "$shared/ui";
-	import { toasts } from "$shared/stores/toast.svelte";
-	import MemoryPanel from "$/features/memory/MemoryPanel.svelte";
+	import {
+		Bookmark,
+		BookOpen,
+		Brain,
+		FastForward,
+		FileSearch,
+		GitBranch,
+		ImagePlus,
+		ListTree,
+		PanelLeft,
+		Plus,
+		RefreshCw,
+		Send,
+		Square,
+		Users,
+		X,
+	} from "@lucide/svelte";
+	import { layout } from "$/app/layout.svelte";
+	import Sidebar from "$/app/Sidebar.svelte";
+	import { theme } from "$/app/theme.svelte";
+	import { castStore } from "$/features/character/castStore.svelte";
+	import { cgVariants, pickVariants } from "$/features/character/cgVariants";
+	import { toBlocks } from "$/features/character/format";
+	import { library } from "$/features/character/library.svelte";
 	import SplitChapterDialog from "$/features/memory/SplitChapterDialog.svelte";
 	import UsedMemoryDialog from "$/features/memory/UsedMemoryDialog.svelte";
 	import { memoryStore, type MemoryStore } from "$/features/memory/memoryStore.svelte";
 	import type { MemoryTabId, UsedMemoryRow } from "$/features/memory/types";
-	import BookmarkList from "./BookmarkList.svelte";
-	import BranchTree from "./BranchTree.svelte";
+	import { fileSrc, imageSrc } from "$shared/ipc/file";
+	import { appSetting } from "$shared/stores/appSetting.svelte";
+	import { toasts } from "$shared/stores/toast.svelte";
+	import {
+		Avatar,
+		Button,
+		ChipPicker,
+		ContextMenu,
+		EmptyState,
+		IconButton,
+		Textarea,
+		Toasts,
+		type AvatarFrameShape,
+		type MenuItem,
+	} from "$shared/ui";
+	import ChatPanel, { type ScenePanelKind } from "./ChatPanel.svelte";
 	import MessageItem from "./MessageItem.svelte";
 	import NewStoryDialog from "./NewStoryDialog.svelte";
+	import ReadView from "./ReadView.svelte";
 	import RichText from "./RichText.svelte";
+	import SelectionMenu from "./SelectionMenu.svelte";
 	import SentPromptDialog from "./SentPromptDialog.svelte";
-	import { layout } from "$/app/layout.svelte";
-	import Sidebar from "$/app/Sidebar.svelte";
 	import TypingIndicator from "./TypingIndicator.svelte";
 	import { sceneStore, type SceneStore } from "./sceneStore.svelte";
-	import type { CreateStoryInput, DraftStatus, PromptPreview, StoryOptions } from "./types";
+	import type { CreateStoryInput, DraftStatus, PromptPreview, SceneEvent, StoryOptions } from "./types";
 
 	let {
 		store = sceneStore,
@@ -28,16 +62,19 @@
 		memoryEnabled,
 		embedded = false,
 		onOpenSettings,
+		onGoCharacters,
 	}: {
 		store?: SceneStore;
 		memory?: MemoryStore;
 		memoryEnabled?: boolean;
 		embedded?: boolean;
 		onOpenSettings?: () => void;
+		onGoCharacters?: () => void;
 	} = $props();
 
 	let showList = $state(true);
 	const listShown = $derived(!embedded && showList);
+	let readMode = $state(false);
 	let draft = $state("");
 	let composing = false;
 
@@ -48,7 +85,7 @@
 	let previewOpen = $state(false);
 	let previewLoading = $state(false);
 	let previewData = $state<PromptPreview | null>(null);
-	let rightPanel = $state<"branches" | "bookmarks" | "memory" | null>(null);
+	let rightPanel = $state<ScenePanelKind | null>(null);
 	let memoryDismissed = $state(false);
 	let memoryTab = $state<MemoryTabId>("diary");
 
@@ -61,34 +98,145 @@
 	let usedMemoryRows = $state<UsedMemoryRow[]>([]);
 	let usedMemoryError = $state<string | null>(null);
 
+	let plusMenu = $state<{ x: number; y: number; above: boolean } | null>(null);
 	let illustInput: HTMLInputElement | undefined = $state();
 	let addingImage = $state(false);
 	let highlightedSeq = $state<number | null>(null);
 	let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 
+	const PAGE = 80;
+	let shownFrom = $state(-1);
+	const start = $derived.by(() => {
+		const len = store.events.length;
+		return shownFrom < 0 ? Math.max(0, len - PAGE) : Math.min(shownFrom, len);
+	});
+	const visible = $derived(store.events.slice(start));
+
 	const activeStory = $derived(store.activeStory);
 	const activeLive = $derived(store.activeLive);
 	const activeDraft = $derived(store.activeDraft);
+	const mainCharId = $derived(activeStory?.people?.[0] ?? null);
 	const isMemoryOn = $derived(memoryEnabled ?? memory.pluginEnabled);
-	const activeRightPanel = $derived.by<"branches" | "bookmarks" | "memory" | null>(() => {
+	const activeRightPanel = $derived.by<ScenePanelKind | null>(() => {
 		if (!activeStory) return null;
-		if (rightPanel === "branches" || rightPanel === "bookmarks") return rightPanel;
+		if (
+			rightPanel === "branches" ||
+			rightPanel === "bookmarks" ||
+			rightPanel === "toc" ||
+			rightPanel === "cast"
+		) {
+			return rightPanel;
+		}
 		if (rightPanel === "memory") return isMemoryOn ? "memory" : null;
 		return isMemoryOn && !memoryDismissed && !layout.narrow ? "memory" : null;
 	});
 	const showSidePanel = $derived(activeRightPanel !== null);
-	const reserveRightCol = $derived(showSidePanel && !(activeRightPanel === "memory" && layout.narrow));
-	const bookmarkedSeqs = $derived(new Set(store.bookmarks.map((b) => b.seq)));
+	const reserveRightCol = $derived(showSidePanel && !layout.narrow);
+
+	const bookmarkedMap = $derived(new Map(store.bookmarks.map((b) => [b.seq, b])));
+	const chapterMap = $derived(new Map(memory.chapters.map((c, i) => [c.seq, { num: i + 1, title: c.title }])));
 	const memoryPeople = $derived.by(() => {
 		if (!activeStory) return [];
 		if (activeStory.castActors?.length) return activeStory.castActors;
-		return activeStory.people.map((id) => ({ id, name: id }));
+		return activeStory.people.map((id) => ({ id, name: library.character(id)?.name ?? id }));
 	});
 	const memoryToday = $derived.by(() => {
 		const lastAt = store.events.at(-1)?.at;
 		const d = lastAt ? new Date(lastAt) : new Date();
 		return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
 	});
+
+	const presenceOptions = $derived.by(() => {
+		if (!activeStory) return [];
+		const seen = new Map<string, string>();
+		for (const actor of activeStory.castActors ?? []) {
+			seen.set(actor.id, actor.name);
+		}
+		for (const id of activeStory.people) {
+			if (!seen.has(id)) {
+				seen.set(id, library.character(id)?.name ?? id);
+			}
+		}
+		const roomCast = castStore.byStory[activeStory.id];
+		if (roomCast) {
+			for (const member of roomCast) {
+				if (member.enabled && !member.offHere && !seen.has(member.id)) {
+					seen.set(member.id, member.name);
+				}
+			}
+		}
+		for (const id of store.presence) {
+			if (!seen.has(id)) {
+				seen.set(id, library.character(id)?.name ?? id);
+			}
+		}
+		return [...seen.entries()].map(([id, label]) => ({ id, label }));
+	});
+
+	const showAvatars = $derived(theme.chat.showAvatars);
+	const messageStyle = $derived(theme.chat.messageStyle ?? "document");
+
+	function toFrameShape(raw: string | null | undefined): AvatarFrameShape {
+		if (raw === "none" || raw === "circle" || raw === "square" || raw === "rect" || raw === "custom") return raw;
+		return "circle";
+	}
+
+	function ownerOf(ev: SceneEvent) {
+		if (ev.kind === "assistant") return library.character(ev.actor?.id ?? mainCharId);
+		if (ev.kind === "user" || ev.kind === "image") {
+			return library.persona(ev.actor?.id ?? activeStory?.persona) ?? library.persona(library.defaultPersonaId);
+		}
+		return undefined;
+	}
+
+	function avatarOf(ev: SceneEvent): string | null | undefined {
+		if (!showAvatars) return undefined;
+		const path = ownerOf(ev)?.avatar;
+		return path ? fileSrc(path) : null;
+	}
+
+	const imageVariants = $derived(
+		mainCharId
+			? cgVariants(
+					(library.images[mainCharId] ?? []).map((i) => ({ key: i.key, src: imageSrc(i) ?? null, folder: i.folder })),
+					false,
+					library.assetVersion[mainCharId] ?? null,
+				)
+			: {},
+	);
+	const liveImages = $derived(pickVariants(imageVariants, "live"));
+	const liveBlocks = $derived(
+		activeLive?.kind === "send" && activeLive.body ? toBlocks(activeLive.body) : [],
+	);
+
+	const lastEvent = $derived(store.events.at(-1) ?? null);
+	const lastIsAssistant = $derived(lastEvent?.kind === "assistant");
+
+	const plusItems = $derived<MenuItem[]>([
+		{
+			label: $_("scene.illust.insertLabel"),
+			icon: ImagePlus,
+			disabled: !activeStory || store.streaming || addingImage,
+			onselect: () => illustInput?.click(),
+		},
+		{
+			label: $_("chatView.continueMenu"),
+			icon: FastForward,
+			separator: true,
+			disabled: !lastIsAssistant || store.streaming,
+			onselect: () => {
+				if (lastEvent && lastEvent.kind === "assistant") void store.continueLast(lastEvent.seq);
+			},
+		},
+		{
+			label: $_("chatView.regenLastMenu"),
+			icon: RefreshCw,
+			disabled: !lastIsAssistant || store.streaming,
+			onselect: () => {
+				if (lastEvent && lastEvent.kind === "assistant") void store.regenerate(lastEvent.seq);
+			},
+		},
+	]);
 
 	let scroller: HTMLDivElement | undefined = $state();
 	let stick = true;
@@ -104,33 +252,46 @@
 		};
 	});
 
-	function onscroll() {
-		if (!scroller) return;
-		stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
-	}
-
-	async function scrollToEnd(force = false) {
-		await tick();
-		if (scroller && (force || stick)) {
-			scroller.scrollTop = scroller.scrollHeight;
-		}
-	}
-
 	$effect(() => {
 		const storyId = store.activeStoryId;
-		if (rightPanel !== "branches" || !storyId) return;
-		void store.loadBranches(storyId);
+		const cid = mainCharId;
+		if (!storyId) return;
+		untrack(() => {
+			if (cid && !library.images[cid]) {
+				void library.loadImages(cid).catch(() => {});
+			}
+			if (theme.chat.showMultiCharAvatars) {
+				castStore.ensure(storyId, cid);
+			}
+		});
 	});
 
 	$effect(() => {
 		const storyId = store.activeStoryId;
-		if (rightPanel !== "bookmarks" || !storyId) return;
-		void store.loadBookmarks(storyId);
+		if (activeRightPanel === "branches" && storyId) {
+			void store.loadBranches(storyId);
+		}
+	});
+
+	$effect(() => {
+		const storyId = store.activeStoryId;
+		if ((activeRightPanel === "bookmarks" || activeRightPanel === "toc") && storyId) {
+			void store.loadBookmarks(storyId);
+		}
+	});
+
+	$effect(() => {
+		const storyId = store.activeStoryId;
+		if (activeRightPanel === "cast" && storyId) {
+			castStore.ensure(storyId, mainCharId);
+		}
 	});
 
 	$effect(() => {
 		void store.activeStoryId;
+		shownFrom = -1;
 		highlightedSeq = null;
+		readMode = false;
 		stick = true;
 		void scrollToEnd(true);
 	});
@@ -143,6 +304,28 @@
 		void scrollToEnd();
 	});
 
+	async function showEarlier(target = Math.max(0, start - PAGE)) {
+		if (!scroller || start === 0) return;
+		const before = scroller.scrollHeight - scroller.scrollTop;
+		shownFrom = Math.max(0, target);
+		await tick();
+		if (scroller) scroller.scrollTop = scroller.scrollHeight - before;
+	}
+
+	function onscroll() {
+		if (!scroller) return;
+		const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+		stick = nearBottom;
+		if (scroller.scrollTop < 300 && start > 0) void showEarlier();
+	}
+
+	async function scrollToEnd(force = false) {
+		await tick();
+		if (scroller && (force || stick)) {
+			scroller.scrollTop = scroller.scrollHeight;
+		}
+	}
+
 	function send() {
 		if (!activeStory || store.streaming) return;
 		const text = draft.trim();
@@ -154,11 +337,22 @@
 
 	function onkeydown(e: KeyboardEvent) {
 		if (e.key !== "Enter" || e.shiftKey || e.isComposing || composing) return;
-		e.preventDefault();
-		send();
+		if (appSetting.sendOnEnter || e.ctrlKey || e.metaKey) {
+			e.preventDefault();
+			send();
+		}
+	}
+
+	function openPlus(e: MouseEvent) {
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		plusMenu = { x: r.left, y: r.top - 8, above: true };
 	}
 
 	async function openNewStory() {
+		if (onGoCharacters) {
+			onGoCharacters();
+			return;
+		}
 		newStoryOpen = true;
 		newStoryLoading = true;
 		try {
@@ -169,6 +363,13 @@
 			newStoryLoading = false;
 		}
 	}
+
+	const fallbackNewStoryChar = $derived.by(() => {
+		if (activeStory?.castActors?.[0]) return activeStory.castActors[0];
+		if (mainCharId) return { id: mainCharId, name: library.character(mainCharId)?.name ?? mainCharId };
+		if (storyOptions.cast[0]) return storyOptions.cast[0];
+		return null;
+	});
 
 	async function handleCreateStory(input: CreateStoryInput) {
 		await store.createStory(input);
@@ -189,7 +390,7 @@
 		}
 	}
 
-	function toggleRightPanel(kind: "branches" | "bookmarks" | "memory") {
+	function toggleRightPanel(kind: ScenePanelKind) {
 		if (kind === "memory") {
 			if (activeRightPanel === "memory") {
 				rightPanel = null;
@@ -205,6 +406,14 @@
 			memoryDismissed = true;
 		} else {
 			rightPanel = kind;
+		}
+	}
+
+	async function handleSetPresence(ids: string[]) {
+		try {
+			await store.setPresence(ids);
+		} catch {
+			// toast handled by IPC client
 		}
 	}
 
@@ -293,6 +502,15 @@
 		}
 	}
 
+	async function handleSelectionBookmark(seq: number, text: string) {
+		try {
+			await store.addBookmark(seq, text);
+			toasts.show({ tone: "success", message: $_("scene.bookmarks.addedToast") });
+		} catch {
+			// toast handled by IPC client
+		}
+	}
+
 	async function handleEditBookmarkNote(seq: number, note: string | null) {
 		try {
 			await store.addBookmark(seq, note);
@@ -312,6 +530,11 @@
 	}
 
 	async function jumpTo(seq: number) {
+		const at = store.events.findIndex((e) => e.seq === seq);
+		if (at >= 0 && at < start) {
+			shownFrom = Math.max(0, at - 5);
+			await tick();
+		}
 		await tick();
 		const target =
 			scroller?.querySelector<HTMLElement>(`[data-no="${seq}"]`) ??
@@ -366,317 +589,357 @@
 	}
 </script>
 
-<div class="chat sc-chat" class:no-list={!listShown} class:no-panel={!reserveRightCol}>
-	{#if listShown}
-		<Sidebar
-			stories={store.stories}
-			activeStoryId={store.activeStoryId}
-			ariaLabel={$_("scene.storyListAria")}
-			showNav={false}
-			showBottom={false}
-			onopen={(id) => void store.selectStory(id)}
-			oncreate={() => void openNewStory()}
-			onclose={() => (showList = false)}
-		/>
-	{/if}
+{#if readMode && activeStory}
+	<ReadView
+		{store}
+		{memory}
+		{embedded}
+		onExitReadMode={() => (readMode = false)}
+		onOpenList={!embedded ? () => {
+			readMode = false;
+			showList = true;
+		} : undefined}
+	/>
+{:else}
+	<div class="chat sc-chat" class:no-list={!listShown} class:no-panel={!reserveRightCol}>
+		{#if listShown}
+			<Sidebar
+				stories={store.stories}
+				activeStoryId={store.activeStoryId}
+				ariaLabel={$_("scene.storyListAria")}
+				showNav={false}
+				showBottom={false}
+				onopen={(id) => void store.selectStory(id)}
+				oncreate={() => void openNewStory()}
+				onclose={() => (showList = false)}
+			/>
+		{/if}
 
-	<section class="reader">
-		<header class="scene-head">
-			<div class="scene-head-left">
-				{#if embedded && !layout.sidebar}
-					<IconButton label={$_("settings.chrome.openSidebar")} size="sm" variant="soft" onclick={() => layout.toggleSidebar()}>
-						<PanelLeft />
-					</IconButton>
-				{:else if !embedded && !showList}
-					<IconButton label={$_("scene.openListAria")} size="sm" variant="soft" onclick={() => (showList = true)}>
-						<PanelLeft />
-					</IconButton>
-				{/if}
-				{#if activeStory}
-					<h2 class="scene-title">{activeStory.title || $_("scene.untitledStory")}</h2>
-				{/if}
-			</div>
-			{#if activeStory}
-				<div class="scene-head-right">
-					<Button
-						size="sm"
-						variant="ghost"
-						onclick={() => void openPreview()}
-						loading={previewLoading}
-						aria-label={$_("scene.previewPrompt.aria")}
-					>
-						{#snippet icon()}<FileSearch />{/snippet}
-						{$_("scene.previewPrompt.button")}
-					</Button>
-					<Button
-						size="sm"
-						variant={rightPanel === "bookmarks" ? "soft" : "ghost"}
-						active={rightPanel === "bookmarks"}
-						aria-pressed={rightPanel === "bookmarks"}
-						aria-label={$_("scene.bookmarks.toggleAria")}
-						onclick={() => toggleRightPanel("bookmarks")}
-					>
-						{#snippet icon()}<Bookmark />{/snippet}
-						{$_("scene.bookmarks.title")}
-					</Button>
-					<Button
-						size="sm"
-						variant={activeRightPanel === "branches" ? "soft" : "ghost"}
-						active={activeRightPanel === "branches"}
-						aria-pressed={activeRightPanel === "branches"}
-						aria-label={$_("scene.branchTree.toggleAria")}
-						onclick={() => toggleRightPanel("branches")}
-					>
-						{#snippet icon()}<GitBranch />{/snippet}
-						{$_("scene.branchTree.title")}
-					</Button>
-					{#if isMemoryOn}
-						<Button
-							size="sm"
-							variant={activeRightPanel === "memory" ? "soft" : "ghost"}
-							active={activeRightPanel === "memory"}
-							aria-pressed={activeRightPanel === "memory"}
-							aria-label={$_("memory.panel.toggleAria")}
-							onclick={() => toggleRightPanel("memory")}
-						>
-							{#snippet icon()}<Brain />{/snippet}
-							{$_("memory.panel.title")}
-						</Button>
+		<section class="reader">
+			<header class="scene-head">
+				<div class="scene-head-left">
+					{#if embedded && !layout.sidebar}
+						<IconButton label={$_("settings.chrome.openSidebar")} size="sm" variant="soft" onclick={() => layout.toggleSidebar()}>
+							<PanelLeft />
+						</IconButton>
+					{:else if !embedded && !showList}
+						<IconButton label={$_("scene.openListAria")} size="sm" variant="soft" onclick={() => (showList = true)}>
+							<PanelLeft />
+						</IconButton>
+					{/if}
+					{#if activeStory}
+						<h2 class="scene-title">{activeStory.title || $_("scene.untitledStory")}</h2>
+						{#if presenceOptions.length > 0}
+							<div class="scene-presence">
+								<ChipPicker
+									options={presenceOptions}
+									value={store.presence}
+									label={$_("scene.presence.label")}
+									empty={$_("scene.presence.empty")}
+									onchange={(ids) => void handleSetPresence(ids)}
+								/>
+							</div>
+						{/if}
 					{/if}
 				</div>
-			{/if}
-		</header>
-
-		<div class="scroll sc-chat-scroll" bind:this={scroller} {onscroll}>
-			{#if !activeStory}
-				<EmptyState title={$_("scene.noStorySelectedTitle")} description={$_("scene.noStorySelectedDesc")}>
-					{#snippet action()}
-						<Button size="sm" variant="primary" onclick={() => void openNewStory()}>
-							{#snippet icon()}<Plus />{/snippet}
-							{$_("scene.newStoryButton")}
+				{#if activeStory}
+					<div class="scene-head-right">
+						<IconButton
+							size="sm"
+							label={$_("chat.readMode")}
+							onclick={() => (readMode = true)}
+						>
+							<BookOpen />
+						</IconButton>
+						<Button
+							size="sm"
+							variant="ghost"
+							onclick={() => void openPreview()}
+							loading={previewLoading}
+							aria-label={$_("scene.previewPrompt.aria")}
+						>
+							{#snippet icon()}<FileSearch />{/snippet}
+							{$_("scene.previewPrompt.button")}
 						</Button>
-					{/snippet}
-				</EmptyState>
-			{:else}
-				<article class="text sc-chat-log">
-					{#if !store.events.length && !activeLive && !activeDraft}
-						<p class="empty">{$_("scene.emptySceneHint")}</p>
-					{/if}
-					{#each store.events as event, i (`${event.story}:${event.seq}`)}
-						<MessageItem
-							{event}
-							isLast={i === store.events.length - 1}
-							live={activeLive && activeLive.kind !== "send" && activeLive.targetSeq === event.seq ? activeLive : null}
-							busy={store.streaming}
-							choosing={store.choosing}
-							bookmarked={bookmarkedSeqs.has(event.seq)}
-							jumped={highlightedSeq === event.seq}
-							onchoose={(seq, index) => void store.chooseCandidate(seq, index)}
-							onregenerate={(seq) => void store.regenerate(seq)}
-							oncontinue={(seq) => void store.continueLast(seq)}
-							onfork={(seq) => void handleFork(seq)}
-							onbookmark={(seq) => void handleToggleBookmark(seq)}
-							onsplitchapter={isMemoryOn ? (seq) => openSplitChapter(seq) : undefined}
-							onusedmemory={isMemoryOn ? (seq) => void openUsedMemory(seq) : undefined}
-						/>
-					{/each}
+						<IconButton
+							size="sm"
+							label={$_("chatView.tabToc")}
+							active={activeRightPanel === "toc"}
+							onclick={() => toggleRightPanel("toc")}
+						>
+							<ListTree />
+						</IconButton>
+						<IconButton
+							size="sm"
+							label={$_("chatView.tabCast")}
+							active={activeRightPanel === "cast"}
+							onclick={() => toggleRightPanel("cast")}
+						>
+							<Users />
+						</IconButton>
+						<Button
+							size="sm"
+							variant={activeRightPanel === "bookmarks" ? "soft" : "ghost"}
+							active={activeRightPanel === "bookmarks"}
+							aria-pressed={activeRightPanel === "bookmarks"}
+							aria-label={$_("scene.bookmarks.toggleAria")}
+							onclick={() => toggleRightPanel("bookmarks")}
+						>
+							{#snippet icon()}<Bookmark />{/snippet}
+							{$_("scene.bookmarks.title")}
+						</Button>
+						<Button
+							size="sm"
+							variant={activeRightPanel === "branches" ? "soft" : "ghost"}
+							active={activeRightPanel === "branches"}
+							aria-pressed={activeRightPanel === "branches"}
+							aria-label={$_("scene.branchTree.toggleAria")}
+							onclick={() => toggleRightPanel("branches")}
+						>
+							{#snippet icon()}<GitBranch />{/snippet}
+							{$_("scene.branchTree.title")}
+						</Button>
+						{#if isMemoryOn}
+							<Button
+								size="sm"
+								variant={activeRightPanel === "memory" ? "soft" : "ghost"}
+								active={activeRightPanel === "memory"}
+								aria-pressed={activeRightPanel === "memory"}
+								aria-label={$_("memory.panel.toggleAria")}
+								onclick={() => toggleRightPanel("memory")}
+							>
+								{#snippet icon()}<Brain />{/snippet}
+								{$_("memory.panel.title")}
+							</Button>
+						{/if}
+					</div>
+				{/if}
+			</header>
 
-					{#if activeLive && activeLive.kind === "send"}
-						{@const liveInitial = (activeLive.actor.name.trim()[0] ?? "?").toUpperCase()}
-						<div class="block ai sc-msg sc-msg-ai sc-msg-live">
-							<div class="msg-main">
-								<div class="who sc-msg-head">
-									<span class="avatar sc-avatar" aria-hidden="true">
-										<span class="initial">{liveInitial}</span>
-									</span>
-									<div class="who-meta">
+			<div class="scroll sc-chat-scroll" bind:this={scroller} {onscroll}>
+				{#if !activeStory}
+					<EmptyState title={$_("scene.noStorySelectedTitle")} description={$_("scene.noStorySelectedDesc")}>
+						{#snippet action()}
+							<Button size="sm" variant="primary" onclick={() => void openNewStory()}>
+								{#snippet icon()}<Plus />{/snippet}
+								{$_("scene.newStoryButton")}
+							</Button>
+						{/snippet}
+					</EmptyState>
+				{:else}
+					<article class="text sc-chat-log">
+						{#if !store.events.length && !activeLive && !activeDraft}
+							<p class="empty">{$_("scene.emptySceneHint")}</p>
+						{/if}
+						{#if start > 0}
+							<button type="button" class="earlier" onclick={() => void showEarlier()}>
+								{$_("chatView.showEarlier", { values: { count: Math.min(PAGE, start) } })}
+								<small>{$_("chatView.earlierRemaining", { values: { count: start } })}</small>
+							</button>
+						{/if}
+						{#each visible as event, j (`${event.story}:${event.seq}`)}
+							{@const ch = chapterMap.get(event.seq)}
+							{#if ch}
+								<h2 class="chapter sc-chapter" id="chapter-{event.seq}">
+									<span>{$_("chatView.chapterNum", { values: { num: ch.num } })}</span>{ch.title}
+								</h2>
+							{/if}
+							<MessageItem
+								{event}
+								avatar={avatarOf(event)}
+								avatarFit={ownerOf(event)?.avatarFit}
+								avatarColor={ownerOf(event)?.color ?? null}
+								{mainCharId}
+								images={pickVariants(imageVariants, `${event.story}:${event.seq}`)}
+								isLast={start + j === store.events.length - 1}
+								live={activeLive && activeLive.kind !== "send" && activeLive.targetSeq === event.seq ? activeLive : null}
+								busy={store.streaming}
+								choosing={store.choosing}
+								bookmarked={bookmarkedMap.has(event.seq)}
+								bookmark={bookmarkedMap.get(event.seq) ?? null}
+								jumped={highlightedSeq === event.seq}
+								onchoose={(seq, index) => void store.chooseCandidate(seq, index)}
+								onregenerate={(seq) => void store.regenerate(seq)}
+								oncontinue={(seq) => void store.continueLast(seq)}
+								onfork={(seq) => void handleFork(seq)}
+								onbookmark={(seq) => void handleToggleBookmark(seq)}
+								onsplitchapter={isMemoryOn ? (seq) => openSplitChapter(seq) : undefined}
+								onusedmemory={isMemoryOn ? (seq) => void openUsedMemory(seq) : undefined}
+							/>
+						{/each}
+
+						{#if activeLive && activeLive.kind === "send"}
+							{@const liveChar = library.character(activeLive.actor.id ?? mainCharId)}
+							{@const liveCharShape = toFrameShape(theme.chat.charAvatarFrame)}
+							{@const liveCharGutter = (messageStyle === "bubble" || messageStyle === "messenger") && showAvatars && liveCharShape !== "none"}
+							{@const liveGutterSize = layout.narrow ? 36 : 42}
+							<div
+								class="block ai sc-msg sc-msg-ai sc-msg-live"
+								class:style-bubble={messageStyle === "bubble"}
+								class:style-messenger={messageStyle === "messenger"}
+							>
+								{#if liveCharGutter}
+									<div class="msg-gutter">
+										<Avatar
+											name={activeLive.actor.name}
+											src={fileSrc(liveChar?.avatar)}
+											fit={liveChar?.avatarFit}
+											color={liveChar?.color}
+											shape={liveCharShape}
+											frameSrc={liveCharShape === "custom" ? fileSrc(theme.chat.charAvatarFrameImage) : null}
+											size={liveGutterSize}
+										/>
+										<span class="no sc-msg-no">#{store.events.length + 1}</span>
+									</div>
+								{/if}
+								<div
+									class="msg-main"
+									class:msg-bubble-col={messageStyle === "bubble"}
+									class:msg-body={messageStyle === "messenger"}
+								>
+									<div class="who sc-msg-head">
 										<b class="sc-msg-name">{activeLive.actor.name}</b>
 										<span class="stamp">{$_("scene.generatingStamp")}</span>
 									</div>
-								</div>
-								<div class="msg-contents">
-									{#if activeLive.body}
-										<RichText text={activeLive.body} />
-									{:else}
-										<div class="typing"><TypingIndicator /></div>
-									{/if}
+									<div class:msg-card={messageStyle === "bubble"} class:msg-contents={messageStyle !== "bubble"}>
+										{#if liveBlocks.length}
+											<RichText blocks={liveBlocks} images={liveImages} />
+										{:else}
+											<div class="typing"><TypingIndicator name={activeLive.actor.name} /></div>
+										{/if}
+									</div>
 								</div>
 							</div>
-						</div>
-					{/if}
+						{/if}
 
-					{#if activeDraft && !activeLive}
-						{@const draftInitial = (activeDraft.actor.name.trim()[0] ?? "?").toUpperCase()}
-						<div
-							class="block ai sc-msg sc-msg-ai sc-msg-draft"
-							class:is-error={activeDraft.status === "failed" || activeDraft.status === "denied"}
-							role={activeDraft.status === "failed" || activeDraft.status === "denied" ? "alert" : "status"}
-						>
-							<div class="msg-main">
-								<div class="who sc-msg-head">
-									<span class="avatar sc-avatar" aria-hidden="true">
-										<span class="initial">{draftInitial}</span>
-									</span>
-									<div class="who-meta">
+						{#if activeDraft && !activeLive}
+							<div
+								class="block ai sc-msg sc-msg-ai sc-msg-draft"
+								class:is-error={activeDraft.status === "failed" || activeDraft.status === "denied"}
+								role={activeDraft.status === "failed" || activeDraft.status === "denied" ? "alert" : "status"}
+							>
+								<div class="msg-main">
+									<div class="who sc-msg-head">
 										<b class="sc-msg-name">{activeDraft.actor.name}</b>
 										<span class="stamp draft-stamp">{draftStamp(activeDraft.status)}</span>
+										<IconButton label={$_("scene.draft.dismissAria")} size="sm" onclick={() => store.dismissDraft()}>
+											<X />
+										</IconButton>
 									</div>
-									<IconButton label={$_("scene.draft.dismissAria")} size="sm" onclick={() => store.dismissDraft()}>
-										<X />
-									</IconButton>
-								</div>
-								<div class="msg-contents">
-									{#if activeDraft.body}
-										<RichText text={activeDraft.body} />
-									{/if}
-									<p class="draft-note">{activeDraft.error || draftNote(activeDraft.status)}</p>
+									<div class="msg-contents">
+										{#if activeDraft.body}
+											<RichText text={activeDraft.body} />
+										{/if}
+										<p class="draft-note">{activeDraft.error || draftNote(activeDraft.status)}</p>
+									</div>
 								</div>
 							</div>
-						</div>
-					{/if}
-				</article>
-			{/if}
-		</div>
-
-		<div class="composer sc-composer">
-			<form
-				class="write"
-				onsubmit={(e) => {
-					e.preventDefault();
-					send();
-				}}
-			>
-				<IconButton
-					label={$_("scene.illust.insertLabel")}
-					title={$_("scene.illust.insertTitle")}
-					disabled={!activeStory || store.streaming || addingImage}
-					onclick={() => illustInput?.click()}
-				>
-					<ImagePlus />
-				</IconButton>
-				<Textarea
-					class="sc-input"
-					bind:value={draft}
-					rows={1}
-					autosize
-					maxRows={8}
-					placeholder={$_("scene.inputPlaceholder")}
-					aria-label={$_("scene.inputAria")}
-					disabled={!activeStory}
-					{onkeydown}
-					oncompositionstart={() => (composing = true)}
-					oncompositionend={() => (composing = false)}
-				/>
-				{#if store.streaming}
-					<IconButton
-						label={$_("scene.stopGenAria")}
-						variant="solid"
-						disabled={store.cancelling}
-						onclick={() => void store.cancel()}
-					>
-						<Square />
-					</IconButton>
-				{:else}
-					<IconButton
-						class="sc-send-button"
-						label={$_("scene.sendAria")}
-						variant="solid"
-						type="submit"
-						disabled={!activeStory || !draft.trim() || store.streaming}
-					>
-						<Send />
-					</IconButton>
+						{/if}
+					</article>
 				{/if}
-			</form>
-			{#if activeStory}
-				<p class="composer-note">{$_("scene.illust.composerNote")}</p>
-			{/if}
-			<input
-				bind:this={illustInput}
-				type="file"
-				accept="image/png,image/jpeg,image/webp,image/gif"
-				hidden
-				onchange={handlePickIllust}
-			/>
-		</div>
-	</section>
+			</div>
 
-	{#if showSidePanel && activeStory}
-		{#if activeRightPanel === "memory"}
-			<MemoryPanel
-				storyId={activeStory.id}
-				personaId={activeStory.persona}
-				people={memoryPeople}
-				today={memoryToday}
-				store={memory}
-				bind:tab={memoryTab}
+			<div class="composer sc-composer" class:chrome-hidden={layout.narrow && layout.chromeHidden && !draft.trim()}>
+				<form
+					class="write"
+					onsubmit={(e) => {
+						e.preventDefault();
+						send();
+					}}
+				>
+					<IconButton
+						label={$_("chatView.plusMenuAria")}
+						onclick={openPlus}
+						disabled={!activeStory || store.streaming}
+					>
+						<Plus />
+					</IconButton>
+					<Textarea
+						class="sc-input"
+						bind:value={draft}
+						rows={1}
+						autosize
+						maxRows={8}
+						placeholder={!layout.desktop
+							? $_("chatView.inputPlaceholderMobile")
+							: appSetting.sendOnEnter
+								? $_("chatView.inputPlaceholderEnter")
+								: $_("chatView.inputPlaceholderCtrlEnter")}
+						aria-label={$_("scene.inputAria")}
+						disabled={!activeStory}
+						{onkeydown}
+						oncompositionstart={() => (composing = true)}
+						oncompositionend={() => (composing = false)}
+					/>
+					{#if store.streaming}
+						<IconButton
+							label={$_("scene.stopGenAria")}
+							variant="solid"
+							disabled={store.cancelling}
+							onclick={() => void store.cancel()}
+						>
+							<Square />
+						</IconButton>
+					{:else}
+						<IconButton
+							class="sc-send-button"
+							label={$_("scene.sendAria")}
+							variant="solid"
+							type="submit"
+							disabled={!activeStory || !draft.trim() || store.streaming}
+						>
+							<Send />
+						</IconButton>
+					{/if}
+				</form>
+				<input
+					bind:this={illustInput}
+					type="file"
+					accept="image/png,image/jpeg,image/webp,image/gif"
+					hidden
+					onchange={handlePickIllust}
+				/>
+			</div>
+			<ContextMenu
+				at={plusMenu}
+				label={$_("chatView.plusMenuAria")}
+				items={plusItems}
+				onclose={() => (plusMenu = null)}
+			/>
+		</section>
+
+		{#if activeRightPanel && activeStory}
+			<ChatPanel
+				kind={activeRightPanel}
+				story={activeStory}
+				{store}
+				{memory}
+				{memoryPeople}
+				{memoryToday}
+				bind:memoryTab
 				onjump={(seq) => void jumpTo(seq)}
+				oneditbookmark={handleEditBookmarkNote}
+				onremovebookmark={handleRemoveBookmark}
+				oncastchange={() => void store.loadPresence(activeStory.id)}
 				onclose={() => {
 					rightPanel = null;
 					memoryDismissed = true;
 				}}
 			/>
-		{:else if activeRightPanel === "branches"}
-			<aside class="panel sc-side-panel" aria-label={$_("scene.branchTree.panelAria")}>
-				<header class="panel-head">
-					<span class="panel-heading">{$_("scene.branchTree.title")}</span>
-					<IconButton
-						label={$_("scene.branchTree.closeAria")}
-						size="sm"
-						onclick={() => {
-							rightPanel = null;
-							memoryDismissed = true;
-						}}
-					>
-						<X />
-					</IconButton>
-				</header>
-				<BranchTree
-					tree={store.branchTree}
-					loading={store.branchesLoading}
-					activeStoryId={activeStory.id}
-					activeLastSeq={store.events.at(-1)?.seq ?? 0}
-					stories={store.stories}
-					onopen={(id) => void store.selectStory(id)}
-				/>
-			</aside>
-		{:else if activeRightPanel === "bookmarks"}
-			<aside class="panel sc-side-panel" aria-label={$_("scene.bookmarks.panelAria")}>
-				<header class="panel-head">
-					<span class="panel-heading">
-						{$_("scene.bookmarks.title")}
-						{#if store.bookmarks.length > 0}
-							<span class="panel-count">{$_("scene.bookmarks.count", { values: { count: store.bookmarks.length } })}</span>
-						{/if}
-					</span>
-					<IconButton
-						label={$_("scene.bookmarks.closeAria")}
-						size="sm"
-						onclick={() => {
-							rightPanel = null;
-							memoryDismissed = true;
-						}}
-					>
-						<X />
-					</IconButton>
-				</header>
-				<BookmarkList
-					bookmarks={store.bookmarks}
-					events={store.events}
-					loading={store.bookmarksLoading}
-					onjump={(seq) => void jumpTo(seq)}
-					oneditnote={handleEditBookmarkNote}
-					onremove={handleRemoveBookmark}
-				/>
-			</aside>
 		{/if}
-	{/if}
-</div>
+
+		<SelectionMenu {scroller} onbookmark={handleSelectionBookmark} />
+	</div>
+{/if}
 
 <NewStoryDialog
 	open={newStoryOpen}
 	loading={newStoryLoading}
-	options={storyOptions}
+	character={fallbackNewStoryChar}
+	personas={storyOptions.personas}
+	defaultPersonaId={library.defaultPersonaId ?? storyOptions.personas[0]?.id ?? null}
+	defaultPresetId={appSetting.value?.selectedPreset ?? storyOptions.presets[0]?.id ?? null}
+	defaultProfileId={storyOptions.profiles.find((p) => p.isDefault)?.id ?? storyOptions.profiles[0]?.id ?? null}
 	onclose={() => (newStoryOpen = false)}
 	onsubmit={handleCreateStory}
 	{onOpenSettings}
@@ -713,6 +976,21 @@
 {/if}
 
 <style>
+	.earlier {
+		display: block;
+		margin: 0 auto var(--space-4);
+		padding: var(--space-2) var(--space-4);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-full, 999px);
+		background: var(--surface);
+		color: var(--text-muted);
+		font: inherit;
+		font-size: var(--text-sm);
+		cursor: pointer;
+	}
+	.earlier small {
+		color: var(--text-faint);
+	}
 	.chat {
 		display: grid;
 		grid-template-columns: 280px minmax(0, 1fr) var(--panel-width);
@@ -727,38 +1005,6 @@
 	}
 	.chat.no-list.no-panel {
 		grid-template-columns: minmax(0, 1fr);
-	}
-	.panel {
-		display: flex;
-		flex-direction: column;
-		min-width: 0;
-		min-height: 0;
-		border-left: 1px solid var(--border);
-		background: var(--bg);
-		color: var(--text);
-	}
-	.panel-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		min-height: 44px;
-		padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
-		border-bottom: 1px solid var(--border);
-		flex: none;
-	}
-	.panel-heading {
-		display: inline-flex;
-		align-items: baseline;
-		gap: var(--space-2);
-		font-size: var(--text-sm);
-		font-weight: 600;
-		color: var(--text-muted);
-	}
-	.panel-count {
-		font-size: var(--text-xs);
-		font-weight: 500;
-		color: var(--text-faint);
 	}
 	.reader {
 		display: flex;
@@ -777,17 +1023,20 @@
 		padding: var(--space-2) var(--space-4);
 		border-bottom: 1px solid var(--border);
 		background: var(--surface);
+		flex-wrap: wrap;
 	}
 	.scene-head-left {
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
 		min-width: 0;
+		flex: 1;
+		flex-wrap: wrap;
 	}
 	.scene-head-right {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-1);
 		flex: none;
 	}
 	.scene-title {
@@ -798,6 +1047,11 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+		max-width: 220px;
+	}
+	.scene-presence {
+		min-width: 140px;
+		max-width: 360px;
 	}
 	.scroll {
 		flex: 1;
@@ -820,17 +1074,50 @@
 		text-align: center;
 		color: var(--text-faint);
 	}
+	.chapter {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		margin: var(--space-8) 0 var(--space-4);
+		font-size: var(--text-xl);
+		text-align: center;
+		scroll-margin-top: var(--space-6);
+	}
+	.chapter:first-child {
+		margin-top: 0;
+	}
+	.chapter span {
+		font-size: var(--text-xs);
+		color: var(--accent-text);
+		letter-spacing: 0.2em;
+		font-weight: 700;
+	}
 	.block {
 		margin: 0 calc(var(--space-3) * -1);
 		padding: var(--space-2) var(--space-3);
 		border-radius: var(--radius-md);
 	}
-	.sc-msg-draft {
-		background: var(--surface-2);
-		border: 1px dashed var(--border-strong);
+	.block p {
+		white-space: pre-wrap;
 	}
-	.sc-msg-draft.is-error {
-		border-color: color-mix(in oklab, var(--danger) 40%, var(--border));
+	.block.sc-msg-draft {
+		border: 1px dashed var(--border);
+		background: var(--surface-2);
+	}
+	.block.sc-msg-draft.is-error {
+		border-color: var(--danger);
+	}
+	.draft-stamp {
+		color: var(--text-muted);
+	}
+	.draft-note {
+		margin: var(--space-1) 0 0;
+		font-size: var(--text-xs);
+		color: var(--text-faint);
+	}
+	.block.sc-msg-draft.is-error .draft-note,
+	.block.sc-msg-draft.is-error .draft-stamp {
+		color: var(--danger);
 	}
 	.msg-main {
 		min-width: 0;
@@ -838,55 +1125,116 @@
 	.msg-contents {
 		display: contents;
 	}
+	.msg-gutter {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 6px;
+		flex: none;
+		padding-top: 2px;
+	}
+	.msg-gutter .no {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		padding: 1px 7px;
+		border-radius: var(--radius-full, 999px);
+		background: color-mix(in oklab, var(--text) 6%, transparent);
+		color: var(--text-muted);
+		font-size: 11px;
+		line-height: 1.4;
+		font-weight: 500;
+	}
+	.block.style-bubble {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-3);
+		width: 100%;
+		margin: 0;
+		padding: 0;
+		border: none;
+		border-radius: 0;
+		background: transparent;
+	}
+	.block.style-bubble .msg-bubble-col {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+	.block.style-bubble .msg-card {
+		width: 100%;
+		min-width: 0;
+		padding: var(--space-3) var(--space-4);
+		border: 1px solid var(--border);
+		border-radius: 4px var(--radius-lg) var(--radius-lg) var(--radius-lg);
+		background: var(--surface);
+		box-shadow: var(--shadow-sm);
+	}
+	.block.style-messenger {
+		display: flex;
+		flex-direction: row;
+		align-items: flex-start;
+		gap: var(--space-3);
+		width: 100%;
+		margin: 0;
+		padding: var(--space-1) 0;
+		border: none;
+		border-radius: 0;
+		background: transparent;
+	}
+	.block.style-messenger .msg-body {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		align-items: flex-start;
+	}
+	.block.style-messenger :global(.md) {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 6px;
+		width: 100%;
+	}
+	.block.style-messenger :global(.md > *),
+	.block.style-messenger :global(.ui-html),
+	.block.style-messenger :global(.html),
+	.block.style-messenger :global(.illust),
+	.block.style-messenger :global(.cg) {
+		max-width: min(86%, 600px);
+	}
+	.block.style-messenger :global(.cg) {
+		margin: inherit;
+	}
+	.block.style-messenger :global(.md > p) {
+		display: inline-block;
+		width: fit-content;
+		max-width: min(86%, 600px);
+		margin: 0;
+		padding: 8px 14px;
+		border: 1px solid var(--border);
+		border-radius: 4px 16px 16px 16px;
+		background: var(--surface-2);
+	}
+	.block.style-messenger :global(.md > p + p) {
+		margin-top: 0;
+		border-radius: 16px;
+	}
 	.who {
 		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 4px var(--space-2);
+		align-items: baseline;
+		gap: var(--space-2);
 		min-height: 28px;
 		font-size: var(--text-xs);
 		color: var(--text-muted);
 		line-height: 1.4;
 	}
-	.avatar {
-		position: relative;
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		flex: none;
-		width: 24px;
-		height: 24px;
-		border-radius: 50%;
-		background: var(--accent-soft);
-		color: var(--accent-text);
-		font-size: var(--text-xs);
-		font-weight: 700;
-		overflow: hidden;
-	}
-	.who-meta {
-		display: inline-flex;
-		align-items: baseline;
-		flex-wrap: wrap;
-		gap: 4px var(--space-2);
-		min-width: 0;
-		flex: 1;
-	}
-	.who b {
-		white-space: nowrap;
-	}
+	.no,
 	.stamp {
 		color: var(--text-faint);
-	}
-	.sc-msg-draft.is-error .draft-stamp {
-		color: var(--danger);
-	}
-	.draft-note {
-		margin: var(--space-1) 0 0;
-		font-size: var(--text-xs);
-		color: var(--text-muted);
-	}
-	.sc-msg-draft.is-error .draft-note {
-		color: var(--danger);
 	}
 	.typing {
 		padding: var(--space-2) 0;
@@ -902,19 +1250,23 @@
 		max-height: min(60dvh, 560px);
 		overflow-y: auto;
 		overscroll-behavior: contain;
+		transition: max-height 180ms ease, opacity 150ms ease, padding 180ms ease, border-color 150ms ease;
+	}
+	.composer.chrome-hidden {
+		max-height: 0;
+		opacity: 0;
+		padding-top: 0;
+		padding-bottom: 0;
+		border-top-color: transparent;
+		overflow: hidden;
+		pointer-events: none;
 	}
 	.write {
 		display: flex;
 		align-items: flex-end;
 		gap: var(--space-2);
 		width: 100%;
-		padding: var(--space-2) var(--space-4) var(--space-1);
-	}
-	.composer-note {
-		margin: 0;
-		padding: 0 var(--space-4) var(--space-3);
-		font-size: var(--text-xs);
-		color: var(--text-faint);
+		padding: var(--space-2) var(--space-4) var(--space-4);
 	}
 	.write :global(.textarea),
 	.write :global(textarea) {
@@ -923,5 +1275,41 @@
 	.write :global(textarea) {
 		resize: none;
 		border-radius: var(--radius-lg);
+	}
+	:global(:root[data-bg-image]) .reader {
+		background: transparent;
+		isolation: isolate;
+	}
+	:global(:root[data-bg-image]) .text {
+		min-height: 100%;
+		background: transparent;
+	}
+	:global(:root[data-bg-image]) .scroll,
+	:global(:root[data-bg-image]) .composer {
+		position: relative;
+		z-index: 1;
+	}
+	:global(:root[data-bg-image]) .earlier {
+		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 62%, transparent);
+		border-color: color-mix(in oklab, var(--text) 16%, transparent);
+		backdrop-filter: blur(10px);
+		-webkit-backdrop-filter: blur(10px);
+	}
+	:global(:root[data-bg-image]) .write :global(textarea) {
+		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 66%, transparent);
+		border-color: color-mix(in oklab, var(--text) 18%, transparent);
+		backdrop-filter: blur(14px);
+		-webkit-backdrop-filter: blur(14px);
+		box-shadow: 0 4px 24px rgb(0 0 0 / 0.16);
+	}
+	:global(:root[data-bg-image]) .write :global(textarea:focus) {
+		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 78%, transparent);
+		border-color: var(--accent);
+	}
+	:global(:root[data-bg-image]) .write > :global(.icon-btn:not(.solid)) {
+		background: color-mix(in oklab, var(--bg-solid, var(--bg)) 54%, transparent);
+		border: 1px solid color-mix(in oklab, var(--text) 14%, transparent);
+		backdrop-filter: blur(10px);
+		-webkit-backdrop-filter: blur(10px);
 	}
 </style>

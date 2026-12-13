@@ -120,10 +120,16 @@ export interface CreateStoryInput {
 	profile: string | null;
 }
 
+export interface PromptPreviewSource {
+	kind: string;
+	name?: string | null;
+}
+
 export interface PromptPreviewMessage {
 	role: string;
 	content: string;
 	token: number;
+	source?: PromptPreviewSource | null;
 }
 
 export interface PromptPreview {
@@ -153,5 +159,7 @@ export interface SceneBackend {
 	removeBookmark(storyId: string, seq: number): Promise<void>;
 	cancel(requestId: string): Promise<boolean>;
 	previewPrompt(storyId: string): Promise<PromptPreview>;
+	getPresence?(storyId: string): Promise<string[]>;
+	setPresence?(storyId: string, people: string[]): Promise<void>;
 	dispose?(): void;
 }

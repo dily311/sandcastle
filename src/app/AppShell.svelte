@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { onMount } from "svelte";
+	import { _ } from "svelte-i18n";
+	import { invokeListCharacterCast } from "$/features/cast/cast.svelte";
 	import CharacterPage from "$/features/character/CharacterPage.svelte";
+	import { library } from "$/features/character/library.svelte";
 	import ImagesPage from "$/features/images/ImagesPage.svelte";
 	import LorebookPage from "$/features/lorebook/LorebookPage.svelte";
 	import { memoryStore, type MemoryStore } from "$/features/memory/memoryStore.svelte";
@@ -8,7 +11,7 @@
 	import ChatView from "$/features/scene/ChatView.svelte";
 	import NewStoryDialog from "$/features/scene/NewStoryDialog.svelte";
 	import { sceneStore, type SceneStore } from "$/features/scene/sceneStore.svelte";
-	import type { CreateStoryInput, StoryOptions } from "$/features/scene/types";
+	import type { ActorRef, CreateStoryInput } from "$/features/scene/types";
 	import SettingsPage from "$/features/settings/SettingsPage.svelte";
 	import { settingsStore, type SettingsRepository } from "$/features/settings/settingsStore";
 	import { fade, fly } from "$shared/motion";
@@ -34,7 +37,13 @@
 
 	let newStoryOpen = $state(false);
 	let newStoryLoading = $state(false);
-	let storyOptions = $state<StoryOptions>({ personas: [], cast: [], presets: [], profiles: [] });
+	let newStoryChar = $state<{ id: string; name: string } | null>(null);
+	let newStoryCastIds = $state<string[]>([]);
+	let newStoryPersonas = $state<ActorRef[]>([]);
+	let newStoryDefaultPersonaId = $state<string | null>(null);
+	let newStoryDefaultPresetId = $state<string | null>(null);
+	let newStoryDefaultProfileId = $state<string | null>(null);
+	let newStoryDefaultTitle = $state("");
 
 	onMount(() => {
 		void theme.init().catch(() => {});
@@ -57,21 +66,81 @@
 		}
 	});
 
-	async function openNewStory() {
-		newStoryOpen = true;
-		newStoryLoading = true;
-		try {
-			storyOptions = await scene.loadStoryOptions();
-		} catch {
-			storyOptions = { personas: [], cast: [], presets: [], profiles: [] };
-		} finally {
-			newStoryLoading = false;
+	function goToCharacterList() {
+		void nav.go({ page: "character" });
+	}
+
+	async function startStoryForCharacter(charId: string) {
+		if (!library.loaded) {
+			await library.load().catch(() => {});
 		}
+		const character = library.character(charId);
+		const charName = character?.name || charId;
+
+		const [castMembers, options] = await Promise.all([
+			invokeListCharacterCast(charId).catch(() => []),
+			library.personas.length ? Promise.resolve(null) : scene.loadStoryOptions().catch(() => null),
+		]);
+
+		const enabledCastIds = castMembers
+			.filter((m) => m.enabled && m.id && m.id !== charId)
+			.map((m) => m.id);
+
+		const personas: ActorRef[] = library.personas.length
+			? library.personas.map((p) => ({ id: p.id, name: p.name }))
+			: (options?.personas ?? []);
+
+		const defaultPersonaId =
+			(character?.defaultPersonaId && personas.some((p) => p.id === character.defaultPersonaId)
+				? character.defaultPersonaId
+				: null) ??
+			(library.defaultPersonaId && personas.some((p) => p.id === library.defaultPersonaId)
+				? library.defaultPersonaId
+				: null) ??
+			personas[0]?.id ??
+			null;
+
+		const defaultPresetId =
+			character?.defaultPromptPresetId ?? appSetting.value?.selectedPreset ?? null;
+		const defaultProfileId =
+			appSetting.value?.selectedApiProfile ??
+			options?.profiles.find((p) => p.isDefault)?.id ??
+			options?.profiles[0]?.id ??
+			null;
+
+		const existingCount = scene.stories.filter((s) => s.people.includes(charId)).length;
+		const defaultTitle = $_("charMisc.newConvTitle", {
+			values: { name: charName, n: existingCount + 1 },
+		});
+
+		if (personas.length === 1 && defaultPersonaId) {
+			const created = await scene.createStory({
+				title: defaultTitle,
+				persona: defaultPersonaId,
+				people: [charId, ...enabledCastIds],
+				preset: defaultPresetId,
+				profile: defaultProfileId,
+			});
+			void library.load().catch(() => {});
+			void nav.go({ page: "scene", storyId: created.id });
+			return;
+		}
+
+		newStoryChar = { id: charId, name: charName };
+		newStoryCastIds = enabledCastIds;
+		newStoryPersonas = personas;
+		newStoryDefaultPersonaId = defaultPersonaId;
+		newStoryDefaultPresetId = defaultPresetId;
+		newStoryDefaultProfileId = defaultProfileId;
+		newStoryDefaultTitle = defaultTitle;
+		newStoryLoading = false;
+		newStoryOpen = true;
 	}
 
 	async function handleCreateStory(input: CreateStoryInput) {
 		const created = await scene.createStory(input);
 		newStoryOpen = false;
+		void library.load().catch(() => {});
 		void nav.go({ page: "scene", storyId: created.id });
 	}
 
@@ -168,7 +237,7 @@
 						stories={scene.stories}
 						activeStoryId={scene.activeStoryId}
 						onopen={handleOpenStory}
-						oncreate={() => void openNewStory()}
+						oncreate={goToCharacterList}
 					/>
 				</div>
 			{/if}
@@ -177,7 +246,7 @@
 				stories={scene.stories}
 				activeStoryId={scene.activeStoryId}
 				onopen={handleOpenStory}
-				oncreate={() => void openNewStory()}
+				oncreate={goToCharacterList}
 			/>
 		{/if}
 		<main class="content sc-main">
@@ -186,7 +255,11 @@
 			{:else if r.page === "persona"}
 				<PersonaPage personaId={r.personaId} />
 			{:else if r.page === "character"}
-				<CharacterPage charId={r.charId} edit={r.edit} onStartStory={() => void openNewStory()} />
+				<CharacterPage
+					charId={r.charId}
+					edit={r.edit}
+					onStartStory={(charId) => void startStoryForCharacter(charId)}
+				/>
 			{:else if r.page === "lorebook"}
 				<LorebookPage bookId={r.bookId} />
 			{:else if r.page === "images"}
@@ -198,6 +271,7 @@
 					{memoryEnabled}
 					embedded
 					onOpenSettings={() => void nav.go({ page: "settings" })}
+					onGoCharacters={goToCharacterList}
 				/>
 			{/if}
 		</main>
@@ -207,7 +281,13 @@
 <NewStoryDialog
 	open={newStoryOpen}
 	loading={newStoryLoading}
-	options={storyOptions}
+	character={newStoryChar}
+	castIds={newStoryCastIds}
+	personas={newStoryPersonas}
+	defaultPersonaId={newStoryDefaultPersonaId}
+	defaultPresetId={newStoryDefaultPresetId}
+	defaultProfileId={newStoryDefaultProfileId}
+	defaultTitle={newStoryDefaultTitle}
 	onclose={() => (newStoryOpen = false)}
 	onsubmit={handleCreateStory}
 	onOpenSettings={() => {

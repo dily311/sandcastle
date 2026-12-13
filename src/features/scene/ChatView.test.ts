@@ -28,6 +28,7 @@ interface MockSeed {
 	profiles?: ProviderProfile_Serialize[];
 	previewJson?: string;
 	appendUserOnSend?: boolean;
+	presenceByStory?: Record<string, string[]>;
 }
 
 function setupSceneMock(seed: MockSeed = {}) {
@@ -141,6 +142,11 @@ function setupSceneMock(seed: MockSeed = {}) {
 		}
 	}
 	const imagePathsByEvent: Record<string, string> = seed.imagePathsByEvent ? { ...seed.imagePathsByEvent } : {};
+	const presenceByStory: Record<string, string[]> = {};
+	for (const s of stories) {
+		presenceByStory[s.id] = seed.presenceByStory?.[s.id] ? [...seed.presenceByStory[s.id]] : [...s.people];
+	}
+	const roomCastOff = new Set<string>();
 	let forkCounter = 0;
 
 	const controller = installInvokeMock((cmd, args) => {
@@ -328,6 +334,48 @@ function setupSceneMock(seed: MockSeed = {}) {
 				return true;
 			case "preview_prompt":
 				return previewJson;
+			case "get_presence": {
+				const story = String(args?.story ?? "");
+				return [...(presenceByStory[story] ?? stories.find((s) => s.id === story)?.people ?? [])];
+			}
+			case "set_presence": {
+				const story = String(args?.story ?? "");
+				const next = Array.isArray(args?.people) ? (args.people as string[]) : [];
+				presenceByStory[story] = [...next];
+				return null;
+			}
+			case "get_room_cast": {
+				const conversationId = String(args?.conversationId ?? "");
+				return {
+					enabled: true,
+					members: [
+						{
+							id: "cast-hana",
+							characterId: "char-yuna",
+							conversationId: null,
+							name: "하나",
+							description: "서점 알바생",
+							avatar: null,
+							avatarFit: null,
+							color: null,
+							status: "",
+							alwaysActive: false,
+							keys: [],
+							aliases: [],
+							enabled: true,
+							sortOrder: 0,
+							updatedAt: 0,
+							offHere: roomCastOff.has(`${conversationId}:cast-hana`),
+						},
+					],
+				};
+			}
+			case "set_room_cast_off": {
+				const key = `${String(args?.conversationId ?? "")}:${String(args?.castMemberId ?? "")}`;
+				if (args?.off) roomCastOff.add(key);
+				else roomCastOff.delete(key);
+				return null;
+			}
 			default:
 				throw {
 					code: "INTERNAL_ERROR",
@@ -540,8 +588,15 @@ describe("ChatView (real IPC scene screen)", () => {
 		expect(within(log).getByText("· 실패")).toBeInTheDocument();
 	});
 
-	it("creates a new story via the dialog calling create_story with selected ids", async () => {
-		const { controller } = setupSceneMock();
+	it("creates a new story via the persona-only dialog calling create_story without character re-pick", async () => {
+		const { controller } = setupSceneMock({
+			people: [
+				{ id: "persona-me", kind: "persona", name: "나", card: {}, meta: {} },
+				{ id: "persona-alt", kind: "persona", name: "여행자", card: {}, meta: {} },
+				{ id: "char-yuna", kind: "character", name: "유나", card: {}, meta: {} },
+				{ id: "char-minji", kind: "character", name: "민지", card: {}, meta: {} },
+			],
+		});
 		mock = controller;
 
 		const store = createSceneStore(() => createIpcSceneBackend());
@@ -557,28 +612,20 @@ describe("ChatView (real IPC scene screen)", () => {
 			return el as HTMLElement;
 		});
 
-		await waitFor(() => expect(within(dialog).getByLabelText(/제목/)).toBeInTheDocument());
+		await waitFor(() => expect(within(dialog).getByLabelText(/페르소나/)).toBeInTheDocument());
+		// No second character picker in the 1.0-aligned dialog
+		expect(within(dialog).queryByRole("button", { name: "출연진에 추가" })).toBeNull();
 
+		await fireEvent.change(within(dialog).getByLabelText(/페르소나/), { target: { value: "persona-alt" } });
 		await fireEvent.input(within(dialog).getByLabelText(/제목/), { target: { value: "밤바다 산책" } });
-		await fireEvent.change(within(dialog).getByLabelText(/페르소나/), { target: { value: "persona-me" } });
-
-		// Pick two cast members via ChipPicker
-		await fireEvent.click(within(dialog).getByRole("button", { name: "출연진에 추가" }));
-		await fireEvent.click(screen.getByRole("menuitem", { name: "유나" }));
-
-		await fireEvent.click(within(dialog).getByRole("button", { name: "출연진에 추가" }));
-		await fireEvent.click(screen.getByRole("menuitem", { name: "민지" }));
-
-		await fireEvent.change(within(dialog).getByLabelText(/프리셋/), { target: { value: "preset-default" } });
-		await fireEvent.change(within(dialog).getByLabelText(/공급자 프로필/), { target: { value: "profile-main" } });
 
 		await fireEvent.click(within(dialog).getByRole("button", { name: "만들기" }));
 
 		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "create_story")).toHaveLength(1));
 		expect(controller.calls.find((c) => c.cmd === "create_story")?.args).toEqual({
 			title: "밤바다 산책",
-			persona: "persona-me",
-			people: ["char-yuna", "char-minji"],
+			persona: "persona-alt",
+			people: ["char-yuna"],
 			preset: "preset-default",
 			profile: "profile-main",
 		});
@@ -586,7 +633,7 @@ describe("ChatView (real IPC scene screen)", () => {
 		await waitFor(() => expect(screen.getByRole("heading", { name: "밤바다 산책" })).toBeInTheDocument());
 	});
 
-	it("shows empty-state guidance in the new-story dialog when people and profiles are missing", async () => {
+	it("shows empty-state guidance in the persona-only new-story dialog when personas are missing", async () => {
 		const { controller } = setupSceneMock({ stories: [], people: [], presets: [], profiles: [] });
 		mock = controller;
 
@@ -605,8 +652,6 @@ describe("ChatView (real IPC scene screen)", () => {
 		await waitFor(() =>
 			expect(within(dialog).getByText(/등록된 페르소나가 없습니다/)).toBeInTheDocument(),
 		);
-		expect(within(dialog).getByText(/등록된 캐릭터가 없습니다/)).toBeInTheDocument();
-		expect(within(dialog).getByText(/등록된 공급자 프로필이 없습니다/)).toBeInTheDocument();
 		expect(within(dialog).getByRole("button", { name: "만들기" })).toBeDisabled();
 	});
 
@@ -1222,7 +1267,7 @@ describe("ChatView (real IPC scene screen)", () => {
 		await waitFor(() => expect(within(log).getByText("우산 없이 빗속으로 뛰었다.")).toBeInTheDocument());
 	});
 
-	it("uploads an illustration via file picker calling add_image with bytes and renders it with not-sent note", async () => {
+	it("uploads an illustration via the 1.0 plus menu calling add_image with bytes and renders it with not-sent note", async () => {
 		const { controller } = setupSceneMock();
 		mock = controller;
 
@@ -1234,8 +1279,10 @@ describe("ChatView (real IPC scene screen)", () => {
 			expect(within(log).getByText(/서점 문 앞 처마 아래서 우산을 접으며 유나가 고개를 돌렸다/)).toBeInTheDocument(),
 		);
 
-		expect(screen.getByRole("button", { name: "삽화 넣기" })).toBeInTheDocument();
-		expect(screen.getByText("삽화는 AI에게 보내지 않음")).toBeInTheDocument();
+		// 1.0 input bar: + menu exposes illustration insertion (no general file attachments)
+		await fireEvent.click(screen.getByRole("button", { name: "추가 기능" }));
+		expect(await screen.findByRole("menuitem", { name: "삽화 넣기" })).toBeInTheDocument();
+		await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
 		const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
 		expect(fileInput).not.toBeNull();
@@ -1428,5 +1475,93 @@ describe("ChatView (real IPC scene screen)", () => {
 		await fireEvent.click(within(panel).getByRole("button", { name: "북마크 지우기" }));
 		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "remove_bookmark")).toHaveLength(1));
 		await waitFor(() => expect(within(panel).getByText(/메시지 메뉴에서 '북마크'를 누르면/)).toBeInTheDocument());
+	});
+
+	it("renders scene presence chips via ChipPicker and calls get_presence and set_presence", async () => {
+		const { controller } = setupSceneMock({
+			stories: [
+				{
+					id: "story-bookstore",
+					title: "비 오는 날의 서점",
+					persona: "persona-me",
+					people: ["char-yuna", "char-minji"],
+					preset: null,
+					profile: "profile-main",
+				},
+			],
+			presenceByStory: {
+				"story-bookstore": ["char-yuna"],
+			},
+		});
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		const presenceGroup = await waitFor(() => screen.getByRole("group", { name: "장면 참여 인물" }));
+		await waitFor(() => expect(within(presenceGroup).getByText("유나")).toBeInTheDocument());
+		expect(controller.calls.some((c) => c.cmd === "get_presence" && c.args?.story === "story-bookstore")).toBe(true);
+
+		// Add 민지 to scene presence
+		await fireEvent.click(within(presenceGroup).getByRole("button", { name: "장면 참여 인물에 추가" }));
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "민지" }));
+
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "set_presence")).toHaveLength(1));
+		expect(controller.calls.find((c) => c.cmd === "set_presence")?.args).toEqual({
+			story: "story-bookstore",
+			people: ["char-yuna", "char-minji"],
+		});
+		expect(within(presenceGroup).getByText("민지")).toBeInTheDocument();
+
+		// Remove 유나 from scene presence
+		await fireEvent.click(within(presenceGroup).getByRole("button", { name: "유나 제거" }));
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "set_presence")).toHaveLength(2));
+		expect(controller.calls.filter((c) => c.cmd === "set_presence")[1]?.args).toEqual({
+			story: "story-bookstore",
+			people: ["char-minji"],
+		});
+	});
+
+	it("toggles into ReadView hiding the composer and returns to chat mode", async () => {
+		const { controller } = setupSceneMock();
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		await waitFor(() => expect(screen.getByRole("article")).toBeInTheDocument());
+		await fireEvent.click(screen.getByRole("button", { name: "현재 읽기모드: 클릭해서 전환" }));
+
+		await waitFor(() => expect(screen.queryByLabelText("메시지 입력")).toBeNull());
+		expect(screen.getByText(/서점 문 앞 처마 아래서 우산을 접으며 유나가 고개를 돌렸다/)).toBeInTheDocument();
+
+		await fireEvent.click(screen.getByRole("button", { name: "현재 읽기모드: 클릭해서 전환" }));
+		await waitFor(() => expect(screen.getByLabelText("메시지 입력")).toBeInTheDocument());
+	});
+
+	it("opens the Cast side panel calling get_room_cast and toggles member presence via set_room_cast_off", async () => {
+		const { controller } = setupSceneMock();
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		await waitFor(() => expect(screen.getByRole("article")).toBeInTheDocument());
+		await fireEvent.click(screen.getByRole("button", { name: "출연진" }));
+
+		const panel = await waitFor(() => screen.getByRole("complementary", { name: "출연진" }));
+		const toggle = await waitFor(() =>
+			within(panel).getByRole("switch", { name: "하나을(를) 이 대화방에 포함" }),
+		);
+		expect(controller.calls.some((c) => c.cmd === "get_room_cast")).toBe(true);
+		await fireEvent.click(toggle);
+
+		await waitFor(() =>
+			expect(
+				controller.calls.some(
+					(c) => c.cmd === "set_room_cast_off" && c.args?.castMemberId === "cast-hana" && c.args?.off === true,
+				),
+			).toBe(true),
+		);
 	});
 });

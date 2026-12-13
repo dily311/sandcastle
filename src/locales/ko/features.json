@@ -34,6 +34,7 @@
 		"nameRequired": "이름을 입력해야 함",
 		"savedToast": "저장함",
 		"secBasic": "기본 정보",
+		"secCast": "다인봇 출연진",
 		"secFirst": "첫 메시지",
 		"secLinks": "연결",
 		"secNotes": "소개",
@@ -118,6 +119,7 @@
 		"filterFav": "즐겨찾기",
 		"filterNoChat": "대화 없음",
 		"importFiles": "파일에서 가져오기 (PNG·JSON·ZIP)",
+		"tabCast": "출연진 {count}",
 		"itemMenuAria": "{title} 메뉴",
 		"mainAvatarBadge": "대표",
 		"moreAria": "더 보기 (편집·내보내기·삭제)",
@@ -169,14 +171,53 @@
 			"deleteMsg": "''{name}''와 항목 {count}개를 휴지통으로 옮김. 이 책을 쓰던 캐릭터·페르소나·대화에서도 빠지고, 되살리면 다시 이어짐",
 			"deleteTitle": "로어북 삭제",
 			"untitledEntry": "(제목 없음)"
+		},
+		"readView": {
+			"aheadCount": "(앞에 {count}개)",
+			"branches": "분기",
+			"chapterNo": "{no}장",
+			"noMessages": "메시지 없음",
+			"notFoundDesc": "지워졌거나 아직 불러오지 못함",
+			"notFoundTitle": "대화를 찾을 수 없음",
+			"showEarlier": "이전 메시지 {count}개 더 보기",
+			"toChatMode": "채팅 모드",
+			"toc": "목차"
+		},
+		"sources": {
+			"author_note": "작가 노트",
+			"character": "캐릭터",
+			"chat": "대화 기록",
+			"chat_images": "캐릭터 에셋",
+			"dynamic_rules": "동적 상태 규칙",
+			"examples": "예시 대화",
+			"memory": "메모",
+			"persona": "페르소나",
+			"plugin": "플러그인",
+			"preset": "프리셋",
+			"recall": "자동 회상",
+			"summary": "요약",
+			"system_rules": "시스템 규칙",
+			"user_input": "이번 입력",
+			"world_info": "월드인포"
 		}
 	},
 	"chatPanel": {
+		"chapterLabel": "{num}장 · {title}",
+		"collapseAllAria": "모두 접기",
+		"collapseChapterAria": "챕터 접기",
 		"deleteAssetsMsg": "고른 이미지 {count}개를 지움. 되돌릴 수 없음",
+		"emptyMsg": "(빈 메시지)",
+		"expandAllAria": "모두 펼치기",
+		"expandChapterAria": "챕터 펼치기",
 		"folderPlaceholder": "예: v1",
 		"folderPromptMsg": "이 이미지의 묶음 (비우면 공통 — 모든 묶음에서 사용)",
 		"folderPromptTitle": "에셋 묶음 폴더",
-		"moveConfirm": "옮기기"
+		"jumpToTextTitle": "이 글로 이동",
+		"moveConfirm": "옮기기",
+		"tocEmpty": "메시지 없음",
+		"tocNoMatch": "찾는 항목 없음",
+		"tocSearchAria": "목차 검색",
+		"tocSearchPlaceholder": "챕터·메시지·번호 검색"
 	},
 	"extraTools": {
 		"bookAddAria": "{label}에 로어북 넣기",
@@ -333,6 +374,13 @@
 		"toList": "목록으로"
 	},
 	"msgItem": {
+		"collapse": "접기",
+		"collapseVisual": "접기 (화면에서만)",
+		"emptyMsg": "(빈 메시지)",
+		"expand": "펼치기",
+		"expandTitle": "눌러서 펼치기",
+		"reasoningFold": "추론",
+		"tokensEstTitle": "추정 토큰 수",
 		"viewAvatarAria": "{name} 프로필 그림 크게 보기"
 	},
 	"persona": {

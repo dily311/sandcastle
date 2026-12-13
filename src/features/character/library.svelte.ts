@@ -67,8 +67,15 @@ class Library {
 	character(id: string | null | undefined) {
 		return id ? this.charById.get(id) : undefined;
 	}
+	characterByName(name: string) {
+		const q = name.trim().toLowerCase();
+		return q ? this.characters.find((c) => c.name.trim().toLowerCase() === q) : undefined;
+	}
 	persona(id: string | null | undefined) {
 		return id ? this.personaById.get(id) : undefined;
+	}
+	story(id: string | null | undefined) {
+		return id ? this.stories.find((s) => s.id === id) : undefined;
 	}
 
 	storiesOfCharacter(charId: string): StoryInfo[] {

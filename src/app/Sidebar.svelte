@@ -17,7 +17,7 @@
 		X,
 	} from "@lucide/svelte";
 	import { library } from "$/features/character/library.svelte";
-	import { relative } from "$/features/scene/time";
+	import ConvCard from "$/features/scene/ConvCard.svelte";
 	import type { StorySummary } from "$/features/scene/types";
 	import { call, commands } from "$shared/ipc/client";
 	import { fileSrc } from "$shared/ipc/file";
@@ -72,15 +72,6 @@
 	function isSelected(id: string): boolean {
 		if (showNav) return cur.page === "scene" && activeStoryId === id;
 		return activeStoryId === id;
-	}
-
-	function avatarName(story: StorySummary): string {
-		return story.castActors?.[0]?.name || story.title || "?";
-	}
-
-	function storyTooltip(story: StorySummary): string {
-		const title = story.title || $_("scene.untitledStory");
-		return story.at ? `${title} · ${relative(story.at)}` : title;
 	}
 
 	function openStory(id: string) {
@@ -275,19 +266,15 @@
 		</div>
 
 		{#if recentOpen}
-			<ul class="tree">
+			<ul class="tree conv-cards">
 				{#each shownStories as story (story.id)}
-					<li class="row" class:on={isSelected(story.id)}>
-						<button
-							type="button"
-							class="open"
-							aria-current={isSelected(story.id) ? "true" : undefined}
-							title={storyTooltip(story)}
-							onclick={() => openStory(story.id)}
-						>
-							<Avatar name={avatarName(story)} size={18} />
-							<span class="t">{story.title || $_("scene.untitledStory")}</span>
-						</button>
+					<li>
+						<ConvCard
+							{story}
+							compact
+							selected={isSelected(story.id)}
+							onopen={() => openStory(story.id)}
+						/>
 					</li>
 				{/each}
 				{#if !shownStories.length}
@@ -559,6 +546,11 @@
 		min-height: 0;
 		padding-bottom: var(--space-2);
 	}
+	.lists ul.conv-cards {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
 	.show-more {
 		display: block;
 		width: 100%;
@@ -624,54 +616,6 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
-	}
-	.row {
-		position: relative;
-		display: flex;
-		align-items: center;
-		border-radius: var(--radius-sm);
-	}
-	.row:focus-within {
-		background: var(--surface-hover);
-	}
-	@media (hover: hover) {
-		.row:hover {
-			background: var(--surface-hover);
-		}
-	}
-	.row.on {
-		background: var(--surface-active);
-	}
-	.open {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		flex: 1;
-		min-width: 0;
-		height: 30px;
-		padding: 0 var(--space-2) 0 calc(var(--space-2) + var(--depth, 0) * 16px);
-		border: none;
-		border-radius: var(--radius-sm);
-		background: transparent;
-		color: var(--text-muted);
-		font: inherit;
-		font-size: var(--text-sm);
-		text-align: left;
-		cursor: pointer;
-	}
-	.open:focus-visible {
-		outline-offset: -2px;
-	}
-	.row:hover .open,
-	.row.on .open {
-		color: var(--text);
-	}
-	.t {
-		flex: 1;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.bottom {
 		display: flex;
@@ -813,8 +757,7 @@
 		height: 15px;
 	}
 	@media (pointer: coarse) {
-		.item,
-		.open {
+		.item {
 			height: var(--touch-target);
 		}
 	}

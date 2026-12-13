@@ -36,10 +36,12 @@ export class SceneStore {
 	private finalizeInFlight: ((outcome: GenerationOutcome, error?: string) => Promise<void>) | null = null;
 	private branchLoadSeq = 0;
 	private bookmarkLoadSeq = 0;
+	private presenceLoadSeq = 0;
 
 	stories = $state<StorySummary[]>([]);
 	activeStoryId = $state<string | null>(null);
 	events = $state<SceneEvent[]>([]);
+	presence = $state<string[]>([]);
 	bookmarks = $state<SceneBookmark[]>([]);
 	bookmarksLoading = $state(false);
 	live = $state<LiveReply | null>(null);
@@ -107,18 +109,22 @@ export class SceneStore {
 					: (list[0]?.id ?? null);
 			this.activeStoryId = nextId;
 			if (nextId) {
-				const [loaded, loadedBookmarks] = await Promise.all([
+				const story = list.find((s) => s.id === nextId);
+				const [loaded, loadedBookmarks, loadedPresence] = await Promise.all([
 					this.backend.loadEvents(nextId),
 					this.backend.listBookmarks(nextId).catch(() => []),
+					this.backend.getPresence?.(nextId).catch(() => null) ?? Promise.resolve(null),
 				]);
 				if (this.activeStoryId === nextId) {
 					this.events = loaded;
 					this.bookmarks = loadedBookmarks;
+					this.presence = loadedPresence ?? [...(story?.people ?? [])];
 					this.updateStorySummaryFromEvents(nextId, loaded);
 				}
 			} else {
 				this.events = [];
 				this.bookmarks = [];
+				this.presence = [];
 			}
 		} finally {
 			this.loading = false;
@@ -150,13 +156,17 @@ export class SceneStore {
 		this.events = [];
 		this.bookmarks = [];
 		this.branchTree = null;
-		const [loaded, loadedBookmarks] = await Promise.all([
+		const story = this.stories.find((s) => s.id === storyId);
+		this.presence = [...(story?.people ?? [])];
+		const [loaded, loadedBookmarks, loadedPresence] = await Promise.all([
 			this.backend.loadEvents(storyId),
 			this.backend.listBookmarks(storyId).catch(() => []),
+			this.backend.getPresence?.(storyId).catch(() => null) ?? Promise.resolve(null),
 		]);
 		if (this.activeStoryId === storyId) {
 			this.events = loaded;
 			this.bookmarks = loadedBookmarks;
+			if (loadedPresence !== null) this.presence = loadedPresence;
 			this.updateStorySummaryFromEvents(storyId, loaded);
 		}
 	}
@@ -176,13 +186,16 @@ export class SceneStore {
 		this.activeStoryId = created.id;
 		this.draftReply = null;
 		this.bookmarks = [];
-		const [loaded, loadedBookmarks] = await Promise.all([
+		this.presence = [...created.people];
+		const [loaded, loadedBookmarks, loadedPresence] = await Promise.all([
 			this.backend.loadEvents(created.id).catch(() => []),
 			this.backend.listBookmarks(created.id).catch(() => []),
+			this.backend.getPresence?.(created.id).catch(() => null) ?? Promise.resolve(null),
 		]);
 		if (this.activeStoryId === created.id) {
 			this.events = loaded;
 			this.bookmarks = loadedBookmarks;
+			if (loadedPresence !== null) this.presence = loadedPresence;
 			this.updateStorySummaryFromEvents(created.id, loaded);
 		}
 		return created;
@@ -434,13 +447,16 @@ export class SceneStore {
 		this.events = [];
 		this.bookmarks = [];
 		this.branchTree = null;
-		const [loaded, loadedBookmarks] = await Promise.all([
+		this.presence = [...(parentStory?.people ?? [])];
+		const [loaded, loadedBookmarks, loadedPresence] = await Promise.all([
 			this.backend.loadEvents(newStoryId),
 			this.backend.listBookmarks(newStoryId).catch(() => []),
+			this.backend.getPresence?.(newStoryId).catch(() => null) ?? Promise.resolve(null),
 		]);
 		if (this.activeStoryId === newStoryId) {
 			this.events = loaded;
 			this.bookmarks = loadedBookmarks;
+			if (loadedPresence !== null) this.presence = loadedPresence;
 			this.updateStorySummaryFromEvents(newStoryId, loaded);
 		}
 		return newStoryId;
@@ -535,6 +551,41 @@ export class SceneStore {
 		return "added";
 	}
 
+	async loadPresence(storyId = this.activeStoryId): Promise<string[]> {
+		if (!storyId) {
+			this.presence = [];
+			return [];
+		}
+		const seq = ++this.presenceLoadSeq;
+		const fallback = this.stories.find((s) => s.id === storyId)?.people ?? [];
+		try {
+			const ids = await this.backend.getPresence?.(storyId);
+			const resolved = Array.isArray(ids) ? ids : [...fallback];
+			if (seq === this.presenceLoadSeq && this.activeStoryId === storyId) {
+				this.presence = resolved;
+			}
+			return resolved;
+		} catch {
+			if (seq === this.presenceLoadSeq && this.activeStoryId === storyId) {
+				this.presence = [...fallback];
+			}
+			return [...fallback];
+		}
+	}
+
+	async setPresence(people: string[]): Promise<void> {
+		const storyId = this.activeStoryId;
+		if (!storyId) return;
+		const prev = this.presence;
+		this.presence = [...people];
+		try {
+			await this.backend.setPresence?.(storyId, people);
+		} catch (err) {
+			if (this.activeStoryId === storyId) this.presence = prev;
+			throw err;
+		}
+	}
+
 	async cancel(): Promise<void> {
 		const requestId = this.inFlightRequestId;
 		if (!requestId || this.cancelling) return;
@@ -570,6 +621,8 @@ export class SceneStore {
 		this.stories = [];
 		this.activeStoryId = null;
 		this.events = [];
+		this.presence = [];
+		this.presenceLoadSeq = 0;
 		this.bookmarks = [];
 		this.bookmarksLoading = false;
 		this.bookmarkLoadSeq = 0;

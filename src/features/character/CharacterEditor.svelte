@@ -9,6 +9,7 @@
 	import { toasts } from "$shared/stores/toast.svelte";
 	import { nav } from "$/app/nav.svelte";
 	import BookPicker from "$/features/lorebook/BookPicker.svelte";
+	import CharacterCast from "$/features/cast/CharacterCast.svelte";
 	import { library, type Character } from "./library.svelte";
 	import CharacterPhotos from "./CharacterPhotos.svelte";
 
@@ -170,6 +171,7 @@
 		{ id: "prompt", label: $_("charEditor.secPrompt") },
 		{ id: "first", label: $_("charEditor.secFirst") },
 		{ id: "links", label: $_("charEditor.secLinks") },
+		{ id: "cast", label: $_("charEditor.secCast") },
 	]);
 	let body: HTMLDivElement | undefined = $state();
 	let activeSec = $state("basic");
@@ -298,6 +300,13 @@
 					<Field label={$_("charEditor.wiField")} hint={$_("charEditor.wiHint")}>
 						<BookPicker label={$_("charEditor.wiField")} value={worldInfoIds} onchange={(ids) => (worldInfoIds = ids)} />
 					</Field>
+				</div>
+			</section>
+
+			<section id="ce-cast">
+				<h2>{$_("charEditor.secCast")}</h2>
+				<div class="card">
+					<CharacterCast characterId={character.id} />
 				</div>
 			</section>
 		</div>
