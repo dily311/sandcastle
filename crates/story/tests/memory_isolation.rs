@@ -1,7 +1,7 @@
 //! Automated integration tests for Phase 3.5:
 //! 3-Layer / 3-Tier Memory Branch CoW Isolation & Short-Term Note Witness Isolation (S10-A1 ~ S10-A7).
 
-use story::{ClockDriver, MemoryOp, NewArcBlock, NewEvent, Result, StoryInfo, Store};
+use story::{ClockDriver, MemoryOp, NewArcBlock, NewEvent, Result, Store, StoryInfo};
 
 const NOW: &str = "2026-12-01T12:00:00Z";
 
@@ -47,18 +47,7 @@ fn seed_all_seven_memories(db: &mut Store, story: &str) -> Result<SeedIds> {
     let note = db
         .upsert_short_term_note(story, "goal", "g_trip", "Original goal body", "active", Some(3), Some(1), false)?
         .unwrap();
-    let ep = db.record_episode(
-        story,
-        1,
-        3,
-        "2026-12-01",
-        "Ep1",
-        "Original episode summary",
-        &[],
-        &["a", "yuna"],
-        "ep1h",
-        false,
-    )?;
+    let ep = db.record_episode(story, 1, 3, "2026-12-01", "Ep1", "Original episode summary", &[], &["a", "yuna"], "ep1h", false)?;
     let fact = db
         .upsert_world_fact(
             story,
@@ -291,6 +280,7 @@ fn s10_a2_parent_edit_pin_suppress_all_7_types_preserves_forked_child() -> Resul
 /// - AI upserts (updating existing keys & creating new keys)
 /// - chapter/turn expirations
 /// - manual note (`origin_seq = None`)
+///
 /// Child B must observe ZERO evaporation of existing memories and ZERO backflow of future values/expirations/notes.
 #[test]
 fn s10_a3_post_fork_parent_upsert_expiration_and_manual_note_zero_backflow_or_evaporation() -> Result<()> {
@@ -451,11 +441,23 @@ fn s10_a4_nested_middle_branch_edit_and_delete_invalidates_only_middle_branch() 
 
     for middle in [&b_edit, &b_del] {
         assert!(db.list_episodes(middle, Some(&["a", "yuna"]))?.is_empty(), "{middle}: episode must be stale");
-        assert!(db.list_arcs(middle, Some(2), Some(&["a", "yuna"]), false)?.is_empty(), "{middle}: tier 2 arc must be stale");
-        assert!(db.list_arcs(middle, Some(3), Some(&["a", "yuna"]), false)?.is_empty(), "{middle}: tier 3 chron must be stale");
-        assert!(db.list_world_facts(middle, Some(&["a", "yuna"]))?.is_empty(), "{middle}: world_fact must be stale");
+        assert!(
+            db.list_arcs(middle, Some(2), Some(&["a", "yuna"]), false)?.is_empty(),
+            "{middle}: tier 2 arc must be stale"
+        );
+        assert!(
+            db.list_arcs(middle, Some(3), Some(&["a", "yuna"]), false)?.is_empty(),
+            "{middle}: tier 3 chron must be stale"
+        );
+        assert!(
+            db.list_world_facts(middle, Some(&["a", "yuna"]))?.is_empty(),
+            "{middle}: world_fact must be stale"
+        );
         assert!(db.list_character_beliefs(middle, "yuna")?.is_empty(), "{middle}: belief must be stale");
-        assert!(db.list_character_memories(middle, "yuna", false)?.is_empty(), "{middle}: char_mem must be stale");
+        assert!(
+            db.list_character_memories(middle, "yuna", false)?.is_empty(),
+            "{middle}: char_mem must be stale"
+        );
         assert!(db.list_short_term_notes(middle, false)?.is_empty(), "{middle}: short_term_note must be expired");
     }
 
@@ -531,7 +533,11 @@ fn s10_a6_cow_edited_arc_block_preserves_episode_coverage_without_duplicates() -
     db.edit_memory_item(&b, "episodes", &ep1.id, "B edited ep1 summary")?;
 
     let b_hist = db.effective_story_history(&b, &["a", "yuna"], None)?;
-    assert_eq!(b_hist.len(), 1, "Tier 1 episodes must stay covered by CoW-edited Tier 2 arc block (0 duplicates)");
+    assert_eq!(
+        b_hist.len(),
+        1,
+        "Tier 1 episodes must stay covered by CoW-edited Tier 2 arc block (0 duplicates)"
+    );
     assert_eq!(b_hist[0].tier, 2);
     assert_eq!(b_hist[0].summary, "B edited combined arc summary");
 
@@ -600,9 +606,7 @@ fn s10_a7_short_term_note_witness_isolation_guardrail_tag_and_purge_fk() -> Resu
     assert!(group_ctx.contains("sunday_meetup"));
 
     // Yuna 1:1 scene (`viewers = [a, yuna]`): sees BOTH notes.
-    let yuna_ctx = db
-        .build_three_layer_context("A", &["yuna"], &["a", "yuna"], false, None, 4000)?
-        .render_zone2();
+    let yuna_ctx = db.build_three_layer_context("A", &["yuna"], &["a", "yuna"], false, None, 4000)?.render_zone2();
     assert!(yuna_ctx.contains("buy a cake"));
     assert!(yuna_ctx.contains("sunday_meetup"));
 

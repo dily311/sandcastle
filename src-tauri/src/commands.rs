@@ -2694,7 +2694,12 @@ pub fn edit_memory_item(state: State<'_, AppState>, story: String, table: String
     if trimmed.is_empty() {
         return Err(AppError::validation("Memory text cannot be empty", None).to_response());
     }
-    state.db.lock().map_err(internal)?.edit_memory_item(&story, &table, &id, trimmed).map_err(internal)
+    state
+        .db
+        .lock()
+        .map_err(internal)?
+        .edit_memory_item(&story, &table, &id, trimmed)
+        .map_err(internal)
 }
 
 #[tauri::command]

@@ -13,6 +13,9 @@ pub const TIER2_MIN_EPISODES: usize = 5;
 pub const TIER2_MIN_DAYS: i64 = 7;
 pub const TIER3_MIN_ARCS: usize = 4;
 
+/// `(id, story_id, arc_lineage_id, end_seq, status, suppressed, user_override)` of a winning arc block.
+type WinBlock = (String, String, String, i64, String, bool, bool);
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ArcBlock {
@@ -480,10 +483,7 @@ impl Store {
         let arc_status: String = tx.query_row("SELECT status FROM arcs WHERE id = ?1", [&arc_w_id], |r| r.get(0))?;
         if arc_status != "active" {
             let local_arc = cow_prepare_local(&tx, story_id, "arcs", &arc_w_id, &arc_w_story, arc_eff_seq)?;
-            tx.execute(
-                "UPDATE arcs SET status = 'active', updated_at = unixepoch() WHERE id = ?1",
-                [&local_arc],
-            )?;
+            tx.execute("UPDATE arcs SET status = 'active', updated_at = unixepoch() WHERE id = ?1", [&local_arc])?;
         }
         tx.commit()?;
         Ok(())
@@ -492,19 +492,14 @@ impl Store {
     /// S7-B + S10-A4: CoW cascade-invalidates Tier 1 -> Tier 2 -> Tier 3 blocks across `lineage_ids(branch)`
     /// derived from `seq` inside the same write transaction. Protects direct child branches BEFORE shadowing/mutating
     /// `branch`. Never touches `user_override = 1` blocks and never triggers AI calls.
-    pub(crate) fn cascade_invalidate_hierarchy(
-        tx: &Transaction<'_>,
-        branch: &str,
-        seq: i64,
-        stale_episode_lineages: &[String],
-    ) -> Result<()> {
+    pub(crate) fn cascade_invalidate_hierarchy(tx: &Transaction<'_>, branch: &str, seq: i64, stale_episode_lineages: &[String]) -> Result<()> {
         let lineage = lineage_ids(tx, branch)?;
 
         // 1. Collect all effective winning arcs and arc_blocks across `lineage_ids(branch)`.
         // Arc info: (id, story_id, end_seq, status, suppressed, user_override)
         let mut winning_arcs: BTreeMap<String, (String, String, i64, String, bool, bool)> = BTreeMap::new();
         // Block info: (id, story_id, arc_lineage_id, end_seq, status, suppressed, user_override)
-        let mut winning_blocks: BTreeMap<String, (String, String, String, i64, String, bool, bool)> = BTreeMap::new();
+        let mut winning_blocks: BTreeMap<String, WinBlock> = BTreeMap::new();
 
         for (anc_id, upto) in &lineage {
             let mut a_stmt = tx.prepare(
@@ -525,9 +520,7 @@ impl Store {
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             for (id, lin, st, end_seq, status, suppressed, user_override) in a_rows {
-                winning_arcs
-                    .entry(lin)
-                    .or_insert((id, st, end_seq, status, suppressed, user_override));
+                winning_arcs.entry(lin).or_insert((id, st, end_seq, status, suppressed, user_override));
             }
 
             let mut b_stmt = tx.prepare(

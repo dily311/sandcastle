@@ -8,6 +8,9 @@ use crate::{read::LINE, Error, Result, Store};
 
 pub const MAX_ACTIVE_RULES: usize = 3;
 
+/// `(id, story_id, effective_seq, status, suppressed, user_override)` of a lineage winner row.
+type WinRow = (String, String, i64, String, bool, bool);
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShortTermNote {
@@ -195,16 +198,12 @@ fn event_witnesses_at(conn: &Connection, story_id: &str, seq: i64) -> Result<Vec
         return Ok(Vec::new());
     };
     let mut stmt = conn.prepare("SELECT person FROM event_audience WHERE story = ?1 AND seq = ?2 ORDER BY person")?;
-    let rows = stmt
-        .query_map(params![ev.story, ev.seq], |r| r.get(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let rows = stmt.query_map(params![ev.story, ev.seq], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
 fn story_participants(conn: &Connection, story_id: &str) -> Result<Vec<String>> {
-    let meta: Option<Value> = conn
-        .query_row("SELECT meta FROM story WHERE id = ?1", [story_id], |r| r.get(0))
-        .optional()?;
+    let meta: Option<Value> = conn.query_row("SELECT meta FROM story WHERE id = ?1", [story_id], |r| r.get(0)).optional()?;
     let Some(meta) = meta else {
         return Ok(Vec::new());
     };
@@ -221,11 +220,9 @@ fn story_participants(conn: &Connection, story_id: &str) -> Result<Vec<String>> 
         out.insert(p);
     } else if !people.is_empty() {
         let default_persona: Option<String> = conn
-            .query_row(
-                "SELECT json_extract(value, '$.app.defaultPersona') FROM setting WHERE key = 'app'",
-                [],
-                |r| r.get(0),
-            )
+            .query_row("SELECT json_extract(value, '$.app.defaultPersona') FROM setting WHERE key = 'app'", [], |r| {
+                r.get(0)
+            })
             .optional()?
             .flatten();
         if let Some(p) = default_persona {
@@ -559,9 +556,7 @@ pub(crate) fn resolve_winner_by_id(tx: &Transaction<'_>, story_id: &str, table: 
         }
         "world_facts" => {
             let (kind, fact_key): (String, String) = tx
-                .query_row("SELECT kind, fact_key FROM world_facts WHERE id = ?1", [id], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
+                .query_row("SELECT kind, fact_key FROM world_facts WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?
                 .ok_or(Error::MissingEvent)?;
             for (anc_id, upto) in lineage {
@@ -684,10 +679,7 @@ fn enforce_active_rule_cap_tx(tx: &Transaction<'_>, story_id: &str) -> Result<()
             seen.entry(note.note_key.clone()).or_insert((note, updated_at));
         }
     }
-    let mut active: Vec<(ShortTermNote, i64)> = seen
-        .into_values()
-        .filter(|(n, _)| !n.suppressed && n.status == "active")
-        .collect();
+    let mut active: Vec<(ShortTermNote, i64)> = seen.into_values().filter(|(n, _)| !n.suppressed && n.status == "active").collect();
     active.sort_by(|(a, a_ts), (b, b_ts)| b.pinned.cmp(&a.pinned).then(b_ts.cmp(a_ts)).then(b.id.cmp(&a.id)));
     for (note, _) in active.into_iter().skip(MAX_ACTIVE_RULES) {
         if note.pinned {
@@ -722,14 +714,7 @@ fn expire_turns_through_tx(tx: &Transaction<'_>, story_id: &str, end_seq: i64) -
     let mut changed = 0usize;
     for note in seen.into_values() {
         if note.status == "active" && !note.pinned && !note.suppressed && note.origin_seq.unwrap_or(0) <= end_seq {
-            let local_id = cow_prepare_local(
-                tx,
-                story_id,
-                "short_term_notes",
-                &note.id,
-                &note.story_id,
-                note.origin_seq.unwrap_or(0),
-            )?;
+            let local_id = cow_prepare_local(tx, story_id, "short_term_notes", &note.id, &note.story_id, note.origin_seq.unwrap_or(0))?;
             changed += tx.execute(
                 "UPDATE short_term_notes SET status = 'expired', updated_at = unixepoch() WHERE id = ?1",
                 [&local_id],
@@ -823,11 +808,7 @@ impl Store {
             params![id, story_id, kind, note_key, body, status, user_flag, resolved_origin_seq, scope_chapter_seq],
         )?;
 
-        let has_witnesses: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM short_term_note_witnesses WHERE note_id = ?1)",
-            [&id],
-            |r| r.get(0),
-        )?;
+        let has_witnesses: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM short_term_note_witnesses WHERE note_id = ?1)", [&id], |r| r.get(0))?;
         if (!has_witnesses || by_user || origin_seq.is_some_and(|s| s > 0)) && !resolved_witnesses.is_empty() {
             if has_witnesses {
                 tx.execute("DELETE FROM short_term_note_witnesses WHERE note_id = ?1", [&id])?;
@@ -862,14 +843,7 @@ impl Store {
             tx.commit()?;
             return Ok(());
         };
-        let local_id = cow_prepare_local(
-            &tx,
-            story_id,
-            "short_term_notes",
-            &w.id,
-            &w.story_id,
-            w.origin_seq.unwrap_or(0),
-        )?;
+        let local_id = cow_prepare_local(&tx, story_id, "short_term_notes", &w.id, &w.story_id, w.origin_seq.unwrap_or(0))?;
         if let Some(p) = pinned {
             tx.execute(
                 "UPDATE short_term_notes SET pinned = ?1, user_override = 1, updated_at = unixepoch()
@@ -908,14 +882,7 @@ impl Store {
         let mut changed = 0usize;
         for note in seen.into_values() {
             if note.status == "active" && !note.pinned && !note.suppressed && note.scope_chapter_seq.unwrap_or(0) <= closed_chapter_seq {
-                let local_id = cow_prepare_local(
-                    &tx,
-                    story_id,
-                    "short_term_notes",
-                    &note.id,
-                    &note.story_id,
-                    note.origin_seq.unwrap_or(0),
-                )?;
+                let local_id = cow_prepare_local(&tx, story_id, "short_term_notes", &note.id, &note.story_id, note.origin_seq.unwrap_or(0))?;
                 changed += tx.execute(
                     "UPDATE short_term_notes SET status = 'expired', updated_at = unixepoch() WHERE id = ?1",
                     [&local_id],
@@ -1598,9 +1565,7 @@ impl Store {
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             for (id, lin, st, end_seq, status, suppressed, user_override) in rows {
-                winning_episodes
-                    .entry(lin)
-                    .or_insert((id, st, end_seq, status, suppressed, user_override));
+                winning_episodes.entry(lin).or_insert((id, st, end_seq, status, suppressed, user_override));
             }
         }
         let mut stale_episode_lineages: Vec<String> = Vec::new();
@@ -1624,7 +1589,7 @@ impl Store {
         }
 
         // 2. Effective winning world_facts depending on `seq`.
-        let mut winning_facts: BTreeMap<(String, String), (String, String, i64, String, bool, bool)> = BTreeMap::new();
+        let mut winning_facts: BTreeMap<(String, String), WinRow> = BTreeMap::new();
         for (anc_id, upto) in &lineage {
             let mut stmt = tx.prepare(
                 "SELECT id, story_id, kind, fact_key, coalesce(origin_seq, 0), status, suppressed, user_override
@@ -1669,7 +1634,7 @@ impl Store {
         }
 
         // 3. Effective winning character_beliefs depending on `seq` (V4 / S10-A5).
-        let mut winning_beliefs: BTreeMap<(String, String), (String, String, i64, String, bool, bool)> = BTreeMap::new();
+        let mut winning_beliefs: BTreeMap<(String, String), WinRow> = BTreeMap::new();
         for (anc_id, upto) in &lineage {
             let mut stmt = tx.prepare(
                 "SELECT id, story_id, owner_id, topic_key, coalesce(origin_seq, 0), status, suppressed, user_override
@@ -1714,7 +1679,7 @@ impl Store {
         }
 
         // 4. Effective winning character_memories depending on `seq`.
-        let mut winning_mems: BTreeMap<(String, String), (String, String, i64, String, bool, bool)> = BTreeMap::new();
+        let mut winning_mems: BTreeMap<(String, String), WinRow> = BTreeMap::new();
         for (anc_id, upto) in &lineage {
             let mut stmt = tx.prepare(
                 "SELECT id, story_id, owner_id, topic_key, coalesce(origin_seq, 0), status, suppressed, user_override

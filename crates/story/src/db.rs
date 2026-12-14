@@ -351,7 +351,8 @@ mod tests {
         let blk_lin: String = db.0.query_row("SELECT lineage_id FROM arc_blocks WHERE id='blk1'", [], |r| r.get(0))?;
         assert_eq!(blk_lin, "blk1");
 
-        let mut stmt = db.0.prepare("SELECT person_id FROM short_term_note_witnesses WHERE note_id='n1' ORDER BY person_id")?;
+        let mut stmt =
+            db.0.prepare("SELECT person_id FROM short_term_note_witnesses WHERE note_id='n1' ORDER BY person_id")?;
         let witnesses: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         assert_eq!(witnesses, vec!["a", "yuna"]);
 
