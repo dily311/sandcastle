@@ -1,15 +1,48 @@
 <script lang="ts">
 	import { onMount } from "svelte";
 	import { _, locale } from "svelte-i18n";
+	import type { TrashEntry_Serialize as TrashEntry } from "$/ipc/bindings";
 	import { AVAILABLE_LOCALES, setAppLocale, type AppLocale } from "$/lib/utils/i18n";
-	import { Select } from "$shared/ui";
+	import { call, commands } from "$shared/ipc/client";
+	import { Badge, Button, Select } from "$shared/ui";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import Section from "./Section.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 
+	let trashItems = $state<TrashEntry[]>([]);
+	let trashBusyId = $state<string | null>(null);
+
+	async function loadTrash() {
+		const list = await call(commands.listTrash(), { silent: true }).catch(() => null);
+		if (Array.isArray(list)) trashItems = list;
+	}
+
+	async function handleRestoreTrash(id: string) {
+		if (trashBusyId) return;
+		trashBusyId = id;
+		try {
+			await call(commands.restoreTrash(id));
+			await loadTrash();
+		} finally {
+			trashBusyId = null;
+		}
+	}
+
+	async function handlePurgeTrash(id: string) {
+		if (trashBusyId) return;
+		trashBusyId = id;
+		try {
+			await call(commands.purgeTrash(id));
+			await loadTrash();
+		} finally {
+			trashBusyId = null;
+		}
+	}
+
 	onMount(() => {
 		void appSetting.load();
+		void loadTrash();
 	});
 	const s = $derived(appSetting.value);
 	const LANGUAGE_LABELS: Record<string, string> = { ko: "한국어", en: "English" }; // i18n-ignore: language autonym
@@ -50,5 +83,40 @@
 				/>
 			</Row>
 		</Group>
+		{#if trashItems.length > 0}
+			<Group title="휴지통">
+				{#each trashItems.filter((item) => !item.cascadeOf) as item (item.id)}
+					<Row label={item.label || item.itemId} desc={`${item.kind} · 30일 후 자동 영구 삭제`}>
+						<div class="trash-actions">
+							<Badge>{item.kind}</Badge>
+							<Button
+								size="sm"
+								variant="ghost"
+								disabled={trashBusyId === item.id}
+								onclick={() => void handleRestoreTrash(item.id)}
+							>
+								복원
+							</Button>
+							<Button
+								size="sm"
+								variant="danger"
+								disabled={trashBusyId === item.id}
+								onclick={() => void handlePurgeTrash(item.id)}
+							>
+								영구 삭제
+							</Button>
+						</div>
+					</Row>
+				{/each}
+			</Group>
+		{/if}
 	{/if}
 </Section>
+
+<style>
+	.trash-actions {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+</style>

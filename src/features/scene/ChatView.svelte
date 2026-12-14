@@ -37,7 +37,7 @@
 	import UsedMemoryDialog from "$/features/memory/UsedMemoryDialog.svelte";
 	import { memoryStore, type MemoryStore } from "$/features/memory/memoryStore.svelte";
 	import type { MemoryTabId, UsedMemoryRow } from "$/features/memory/types";
-	import type { StoryClock_Serialize as StoryClock } from "$/ipc/bindings";
+	import type { BrokenRef, StoryClock_Serialize as StoryClock } from "$/ipc/bindings";
 	import { call, commands } from "$shared/ipc/client";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
@@ -286,6 +286,7 @@
 	let scroller: HTMLDivElement | undefined = $state();
 	let storyClock = $state<StoryClock | null>(null);
 	let resolvingGap = $state(false);
+	let brokenRefs = $state<BrokenRef[]>([]);
 	let stick = true;
 
 	onMount(() => {
@@ -340,10 +341,16 @@
 		readMode = false;
 		stick = true;
 		storyClock = null;
+		brokenRefs = [];
 		if (storyId) {
 			void call(commands.getStoryClock(storyId), { silent: true })
 				.then((clock) => {
 					if (store.activeStoryId === storyId) storyClock = clock;
+				})
+				.catch(() => {});
+			void call(commands.getBrokenRefs(storyId), { silent: true })
+				.then((refs) => {
+					if (store.activeStoryId === storyId && Array.isArray(refs)) brokenRefs = refs;
 				})
 				.catch(() => {});
 		}
@@ -717,6 +724,13 @@
 		{/if}
 
 		<section class="reader" bind:this={readerEl}>
+			{#if brokenRefs.length > 0}
+				<div class="clock-gap-banner" role="status">
+					<span class="clock-gap-text">
+						지워진 {brokenRefs.map((b) => (b.kind === "preset" ? "프리셋" : "프로필")).join("·")} 대신 기본값을 사용 중입니다.
+					</span>
+				</div>
+			{/if}
 			{#if storyClock?.gap}
 				<div class="clock-gap-banner" role="status">
 					<span class="clock-gap-text">

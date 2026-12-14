@@ -504,7 +504,9 @@ mod tests {
         assert_eq!(story.persona.as_deref(), Some("me"));
         assert_eq!(story.people, ["host", &member.id]);
         assert_eq!(db.get_presence(&story.id).unwrap(), ["host", &member.id]);
-        assert!(db.delete_person(&member.id).is_err());
+        let trashed = db.trash_person(&member.id, false).unwrap();
+        db.purge(&trashed.id).unwrap();
+        assert!(db.person(&member.id).unwrap().is_some(), "참조된 출연진은 묘비로 남아 FK를 지킨다");
     }
 
     #[test]

@@ -465,7 +465,7 @@ fn save_person(db: &mut Store, p: &Person) -> Result<()> {
     db.upsert_person(p).map_err(internal)
 }
 
-fn delete_person_with_files(db: &mut Store, root: &Path, id: &str, kind: &str) -> Result<TrashItem> {
+fn delete_person_with_files(db: &mut Store, _root: &Path, id: &str, kind: &str) -> Result<TrashItem> {
     let p = current_person(db, id, kind)?;
     if p.meta.get("isSystemDefault").and_then(Value::as_bool).unwrap_or(false) {
         return Err(validation("The default persona cannot be deleted"));
@@ -473,24 +473,49 @@ fn delete_person_with_files(db: &mut Store, root: &Path, id: &str, kind: &str) -
     if !valid_id(id) {
         return Err(validation("Invalid person id"));
     }
-    if db.person_references(id).map_err(internal)? {
-        db.retire_person(id).map_err(internal)?;
-        return Ok(trash(kind, &p));
-    }
-    db.delete_person(id).map_err(internal)?;
-    let dir = root.join("characters").join(id);
-    if dir.exists() {
-        fs::remove_dir_all(dir).map_err(internal)?;
-    }
-    for (field, dir) in [("avatar", avatars_dir(root)), ("cover", root.join("characters/covers"))] {
-        if let Some(path) = string(&p.meta, field) {
-            remove_unused_media(db, &dir, &path)?;
+    let entry = db.trash_person(id, false).map_err(internal)?;
+    Ok(TrashItem {
+        id: entry.id,
+        kind: entry.kind,
+        item_id: entry.item_id,
+        label: entry.label,
+        deleted_at: entry.deleted_at * 1000.0,
+        rows: 1,
+        files: 0,
+        size: 0.0,
+    })
+}
+
+pub fn purge_trash_with_files(db: &mut Store, root: &Path, trash_id: &str) -> Result<()> {
+    let entry = db
+        .list_trash()
+        .map_err(internal)?
+        .into_iter()
+        .find(|e| e.id == trash_id)
+        .ok_or_else(|| validation("Trash entry not found"))?;
+    let person_before = if matches!(entry.kind.as_str(), "character" | "persona" | "cast") {
+        db.person(&entry.item_id).map_err(internal)?
+    } else {
+        None
+    };
+    db.purge(trash_id).map_err(internal)?;
+    if let Some(p) = person_before {
+        if valid_id(&p.id) {
+            let dir = root.join("characters").join(&p.id);
+            if dir.exists() {
+                fs::remove_dir_all(dir).map_err(internal)?;
+            }
+        }
+        for (field, dir) in [("avatar", avatars_dir(root)), ("cover", root.join("characters/covers"))] {
+            if let Some(path) = string(&p.meta, field) {
+                remove_unused_media(db, &dir, &path)?;
+            }
+        }
+        for path in strings(&p.meta, "profileImages") {
+            remove_unused_media(db, &avatars_dir(root), &path)?;
         }
     }
-    for path in strings(&p.meta, "profileImages") {
-        remove_unused_media(db, &avatars_dir(root), &path)?;
-    }
-    Ok(trash(kind, &p))
+    Ok(())
 }
 
 fn remove_unused_media(db: &Store, dir: &Path, path: &str) -> Result<()> {
@@ -779,19 +804,6 @@ pub fn update_persona(state: State<'_, AppState>, id: String, input: PersonaInpu
 pub fn delete_persona(state: State<'_, AppState>, id: String) -> Result<TrashItem> {
     let mut db = state.db.lock().map_err(internal)?;
     delete_person_with_files(&mut db, &state.app_data, &id, "persona")
-}
-
-fn trash(kind: &str, p: &Person) -> TrashItem {
-    TrashItem {
-        id: uuid::Uuid::new_v4().to_string(),
-        kind: kind.into(),
-        item_id: p.id.clone(),
-        label: p.name.clone(),
-        deleted_at: now() as f64,
-        rows: 1,
-        files: 0,
-        size: 0.0,
-    }
 }
 
 #[tauri::command]
@@ -1413,16 +1425,14 @@ pub fn update_worldinfo_book(state: State<'_, AppState>, id: String, input: Worl
 #[specta::specta]
 pub fn delete_worldinfo_book(state: State<'_, AppState>, id: String) -> Result<TrashItem> {
     let mut db = state.db.lock().map_err(internal)?;
-    let item = book_item(&db, &id)?;
-    if !db.delete_library_item(&id).map_err(internal)? {
-        return Err(validation("Lorebook not found"));
-    }
+    let _ = book_item(&db, &id)?;
+    let entry = db.trash_library_item(&id).map_err(internal)?;
     Ok(TrashItem {
-        id: uuid::Uuid::new_v4().to_string(),
+        id: entry.id,
         kind: "worldinfo_book".into(),
-        item_id: id,
-        label: item.name,
-        deleted_at: now() as f64,
+        item_id: entry.item_id,
+        label: entry.label,
+        deleted_at: entry.deleted_at * 1000.0,
         rows: 1,
         files: 0,
         size: 0.0,
@@ -1862,16 +1872,16 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("avatar.png"), b"keep").unwrap();
         let events_before = db.line("story")?.len();
-        delete_person_with_files(&mut db, root.path(), "char", "character").expect("사용자가 지우면 지워진다");
+        delete_person_with_files(&mut db, root.path(), "char", "character").expect("사용자가 지우면 휴지통으로 간다");
         let listed = db.list_people()?.into_iter().map(|p| p.id).collect::<Vec<_>>();
         assert!(
             !listed.contains(&"char".to_string()) && !listed.contains(&"cast-a".to_string()),
             "목록에서 사라진다"
         );
-        assert!(db.list_stories()?.is_empty(), "그 사람이 나온 이야기도 숨긴다");
+        assert_eq!(db.list_stories()?.len(), 1, "기본 삭제는 기존 이야기를 유지하고 발신자 이름을 보존한다");
         assert!(db.person("char")?.is_some(), "사건이 가리키는 사람 줄은 남는다");
         assert_eq!(db.line("story")?.len(), events_before, "사건은 지우지 않는다");
-        assert!(dir.join("avatar.png").exists(), "되살릴 수 있게 파일은 둔다");
+        assert!(dir.join("avatar.png").exists(), "복원할 수 있게 휴지통 기간에는 파일은 둔다");
         delete_person_with_files(&mut db, root.path(), "me", "persona").expect("페르소나도 지워진다");
         assert!(!db.list_people()?.iter().any(|p| p.id == "me"));
 
@@ -1880,7 +1890,9 @@ mod tests {
             let dir = root.path().join("characters").join(id);
             fs::create_dir_all(&dir).unwrap();
             fs::write(dir.join("avatar.png"), b"remove").unwrap();
-            page_ok(delete_person_with_files(&mut db, root.path(), id, kind));
+            let trashed = page_ok(delete_person_with_files(&mut db, root.path(), id, kind));
+            assert!(dir.exists(), "휴지통에 있는 동안에는 파일이 유지된다");
+            page_ok(purge_trash_with_files(&mut db, root.path(), &trashed.id));
             assert!(db.person(id)?.is_none());
             assert!(!dir.exists());
         }
@@ -1965,11 +1977,13 @@ mod tests {
         let cover = Path::new(cover.meta["cover"].as_str().unwrap());
         assert_eq!(cover.parent(), Some(root.path().join("characters/covers").as_path()));
         assert!(cover.file_name().unwrap().to_string_lossy().starts_with("cover-"));
-        page_ok(delete_person_with_files(&mut db, root.path(), "one", "character"));
+        let t1 = page_ok(delete_person_with_files(&mut db, root.path(), "one", "character"));
+        page_ok(purge_trash_with_files(&mut db, root.path(), &t1.id));
         assert!(!cover.exists());
         assert!(!Path::new(second.meta["avatar"].as_str().unwrap()).exists());
         assert!(avatar.is_file());
-        page_ok(delete_person_with_files(&mut db, root.path(), "two", "character"));
+        let t2 = page_ok(delete_person_with_files(&mut db, root.path(), "two", "character"));
+        page_ok(purge_trash_with_files(&mut db, root.path(), &t2.id));
         assert!(!avatar.exists());
         assert!(source.is_file());
         Ok(())

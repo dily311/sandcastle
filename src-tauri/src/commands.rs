@@ -2184,9 +2184,39 @@ pub fn save_profile(state: State<'_, AppState>, profile: ProviderProfile, api_ke
 #[tauri::command]
 #[specta::specta]
 pub fn delete_profile(state: State<'_, AppState>, id: String) -> Result<()> {
-    state.db.lock().map_err(internal)?.delete_profile(&id).map_err(internal)?;
-    let _ = SecretStore::delete(&api_key_name(&id));
+    state.db.lock().map_err(internal)?.trash_profile(&id).map_err(internal)?;
     Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_trash(state: State<'_, AppState>) -> Result<Vec<story::TrashEntry>> {
+    state.db.lock().map_err(internal)?.list_trash().map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn restore_trash(state: State<'_, AppState>, trash_id: String) -> Result<()> {
+    state.db.lock().map_err(internal)?.restore(&trash_id).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn purge_trash(state: State<'_, AppState>, trash_id: String) -> Result<()> {
+    let mut db = state.db.lock().map_err(internal)?;
+    let entry = db.list_trash().map_err(internal)?.into_iter().find(|e| e.id == trash_id);
+    crate::page_commands::purge_trash_with_files(&mut db, &state.app_data, &trash_id)?;
+    if let Some(e) = entry.filter(|e| e.kind == "profile") {
+        let _ = SecretStore::delete(&api_key_name(&e.item_id));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_broken_refs(state: State<'_, AppState>, story: String) -> Result<Vec<story::BrokenRef>> {
+    let db = state.db.lock().map_err(internal)?;
+    Ok(db.scene_defaults(&story).map_err(internal)?.broken)
 }
 
 #[tauri::command]
@@ -2335,6 +2365,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             cancel,
             save_profile,
             delete_profile,
+            list_trash,
+            restore_trash,
+            purge_trash,
+            get_broken_refs,
             get_budget_limits,
             set_budget_limits,
             list_plugins,
@@ -2485,7 +2519,9 @@ pub fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
     let images_dir = app_data.join("images");
     std::fs::create_dir_all(&images_dir)?;
     std::fs::create_dir_all(app_data.join("themes"))?;
-    let db = Arc::new(Mutex::new(Store::open(app_data.join("sandcastle.db"))?));
+    let mut store = Store::open(app_data.join("sandcastle.db"))?;
+    let _ = store.purge_due(chrono::Utc::now().timestamp());
+    let db = Arc::new(Mutex::new(store));
     let tasks = TaskManager::new(db.clone())?;
     app.manage(AppState {
         db,

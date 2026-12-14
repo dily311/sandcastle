@@ -255,11 +255,7 @@ pub fn save(db: &mut Store, input: PromptPresetsInput, blocks: Vec<PromptBlocksI
 
 pub fn delete(db: &mut Store, id: &str) -> Result<()> {
     get(db, id)?;
-    let used = db.preset_story_count(id).map_err(internal)?;
-    if used > 0 {
-        return Err(validation(format!("This preset is used by {used} stories")));
-    }
-    db.delete_library_item(id).map_err(internal)?;
+    db.trash_library_item(id).map_err(internal)?;
     Ok(())
 }
 

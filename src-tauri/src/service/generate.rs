@@ -681,9 +681,22 @@ fn lore_matches(entry: &LoreEntry, text: &str) -> bool {
 
 pub fn resources(store: &Store, request: &GenerateRequest) -> story::Result<Resources> {
     let (viewers, events) = view(store, request)?;
-    let mut people = store.list_people()?;
-    let items: Vec<LibraryItem> = store.list_library(None)?;
     let info = store.story_info(&request.story)?.ok_or(story::Error::MissingStory)?;
+    let mut needed_people: Vec<String> = info.people.clone();
+    for id in &viewers {
+        if !needed_people.contains(id) {
+            needed_people.push(id.clone());
+        }
+    }
+    for ev in &events {
+        if let Some(actor) = &ev.actor {
+            if !needed_people.contains(actor) {
+                needed_people.push(actor.clone());
+            }
+        }
+    }
+    let people = store.people_for_story(&needed_people)?;
+    let items: Vec<LibraryItem> = store.list_library(None)?;
     let settings = store.story_settings(&request.story)?;
     let defaults = store.scene_defaults(&request.story)?;
     let selected = items.iter().find(|item| item.kind == "preset" && Some(&item.id) == defaults.preset.as_ref());
@@ -704,7 +717,6 @@ pub fn resources(store: &Store, request: &GenerateRequest) -> story::Result<Reso
         host.map_or("", |p| p.name.as_str()),
         user.map_or("", |p| p.name.as_str()),
     );
-    people.retain(|p| info.people.contains(&p.id) || viewers.contains(&p.id));
     let linked_books = people
         .iter()
         .filter(|person| viewers.iter().any(|viewer| viewer == &person.id))

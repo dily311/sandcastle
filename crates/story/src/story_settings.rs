@@ -62,9 +62,17 @@ pub struct StorySettingsPatch {
     pub locks: Option<StoryLocksPatch>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BrokenRef {
+    pub kind: String,
+    pub id: String,
+}
+
 pub struct SceneDefaults {
     pub profile: Option<ProviderProfile>,
     pub preset: Option<String>,
+    pub broken: Vec<BrokenRef>,
 }
 
 fn id(value: &Value) -> Option<&str> {
@@ -77,7 +85,7 @@ impl Store {
         Ok(self
             .0
             .query_row(
-                "SELECT id FROM person WHERE kind='persona' AND coalesce(json_extract(meta,'$.deleted'),0)=0
+                "SELECT id FROM person WHERE kind='persona' AND deleted_at IS NULL AND purged = 0
              ORDER BY id=?1 DESC, coalesce(json_extract(meta,'$.isSystemDefault'),0) DESC, name,id LIMIT 1",
                 [id(&root["app"]["selectedPersonaId"])],
                 |r| r.get(0),
@@ -87,7 +95,7 @@ impl Store {
 
     fn story_meta(&self, story: &str) -> Result<Value> {
         self.0
-            .query_row("SELECT meta FROM story WHERE id=? AND deleted=0", [story], |r| r.get(0))
+            .query_row("SELECT meta FROM story WHERE id=? AND deleted=0 AND purged=0", [story], |r| r.get(0))
             .optional()?
             .ok_or(Error::MissingStory)
     }
@@ -126,19 +134,56 @@ impl Store {
     fn resolve_defaults(&self, meta: &Value) -> Result<SceneDefaults> {
         let root = self.app_setting()?.unwrap_or_default();
         let app = &root["app"];
-        let mut profile = match id(&meta["profile"]).or_else(|| id(&app["selectedApiProfile"])) {
-            Some(key) => self.profile(key)?,
-            None => self.list_profiles()?.into_iter().find(|p| p.is_default),
-        };
+        let mut broken = Vec::new();
+
+        let mut profile = None;
+        if let Some(key) = id(&meta["profile"]) {
+            if let Some(found) = self.profile(key)? {
+                profile = Some(found);
+            } else {
+                broken.push(BrokenRef {
+                    kind: "profile".into(),
+                    id: key.to_owned(),
+                });
+            }
+        }
+        if profile.is_none() {
+            if let Some(key) = id(&app["selectedApiProfile"]) {
+                profile = self.profile(key)?;
+            }
+        }
+        if profile.is_none() {
+            profile = self.list_profiles()?.into_iter().find(|p| p.is_default);
+        }
         if let (Some(p), Some(model)) = (&mut profile, id(&meta["model"]).or_else(|| id(&app["selectedModel"]))) {
             p.model = model.to_owned();
         }
+
         let host = id(&meta["people"][0]).map(|key| self.person(key)).transpose()?.flatten();
-        let preset = id(&meta["preset"])
-            .or_else(|| host.as_ref().and_then(|p| id(&p.meta["defaultPromptPresetId"])))
-            .or_else(|| id(&app["selectedPreset"]))
-            .map(str::to_owned);
-        Ok(SceneDefaults { profile, preset })
+        let mut preset = None;
+        if let Some(key) = id(&meta["preset"]) {
+            if self.check_library_id("preset", key).is_ok() {
+                preset = Some(key.to_owned());
+            } else {
+                broken.push(BrokenRef {
+                    kind: "preset".into(),
+                    id: key.to_owned(),
+                });
+            }
+        }
+        if preset.is_none() {
+            for candidate in [host.as_ref().and_then(|p| id(&p.meta["defaultPromptPresetId"])), id(&app["selectedPreset"])]
+                .into_iter()
+                .flatten()
+            {
+                if self.check_library_id("preset", candidate).is_ok() {
+                    preset = Some(candidate.to_owned());
+                    break;
+                }
+            }
+        }
+
+        Ok(SceneDefaults { profile, preset, broken })
     }
 
     fn check_library_id(&self, kind: &'static str, key: &str) -> Result<()> {

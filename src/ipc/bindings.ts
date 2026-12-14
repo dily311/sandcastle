@@ -62,6 +62,10 @@ export const commands = {
 	cancel: (requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("cancel", { requestId }, options),
 	saveProfile: (profile: ProviderProfile_Deserialize, apiKey: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_profile", { profile, apiKey }, options),
 	deleteProfile: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_profile", { id }, options),
+	listTrash: (options?: InvokeOptions) => __TAURI_INVOKE<TrashEntry_Serialize[]>("list_trash", undefined, options),
+	restoreTrash: (trashId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("restore_trash", { trashId }, options),
+	purgeTrash: (trashId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("purge_trash", { trashId }, options),
+	getBrokenRefs: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<BrokenRef[]>("get_broken_refs", { story }, options),
 	getBudgetLimits: (options?: InvokeOptions) => __TAURI_INVOKE<BudgetLimits_Serialize>("get_budget_limits", undefined, options),
 	setBudgetLimits: (limits: BudgetLimits_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_budget_limits", { limits }, options),
 	listPlugins: (options?: InvokeOptions) => __TAURI_INVOKE<PluginSetting[]>("list_plugins", undefined, options),
@@ -301,6 +305,11 @@ export type Branch_Serialize = {
 	forkSeq: string | null,
 	preview: string | null,
 	children: Branch_Serialize[],
+};
+
+export type BrokenRef = {
+	kind: string,
+	id: string,
 };
 
 export type BudgetLimits = BudgetLimits_Serialize | BudgetLimits_Deserialize;
@@ -1627,6 +1636,28 @@ export type TimeSetting_Serialize = {
 	defaultDriver: ClockDriver,
 	clockCapHours: number,
 	narrativeStepSeconds: number,
+};
+
+export type TrashEntry = TrashEntry_Serialize | TrashEntry_Deserialize;
+
+export type TrashEntry_Deserialize = {
+	id: string,
+	kind: string,
+	itemId: string,
+	label: string,
+	deletedAt: number | null,
+	purgeAfter: number | null,
+	cascadeOf?: string | null,
+};
+
+export type TrashEntry_Serialize = {
+	id: string,
+	kind: string,
+	itemId: string,
+	label: string,
+	deletedAt: number | null,
+	purgeAfter: number | null,
+	cascadeOf: string | null,
 };
 
 export type TrashItem = {

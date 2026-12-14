@@ -12,6 +12,7 @@ mod settings;
 mod story_settings;
 mod task;
 mod thread;
+mod trash;
 mod usage;
 mod write;
 
@@ -29,9 +30,10 @@ pub use memory::{Chapter, Diary, DiaryBundle, DiaryBundleSource, MemoryBlock, Me
 pub use read::{Bookmark, Event, Page};
 pub use scene::{Branch, StoryInfo};
 pub use settings::{PluginSetting, ProviderProfile};
-pub use story_settings::{SceneDefaults, StorySettings, StorySettingsPatch};
+pub use story_settings::{BrokenRef, SceneDefaults, StorySettings, StorySettingsPatch};
 pub use task::{RunBy, Task, TaskState};
 pub use thread::ThreadState;
+pub use trash::TrashEntry;
 pub use usage::{BudgetLimits, ModelPrice, Spent, Tokens, Usage};
 pub use write::NewEvent;
 
@@ -69,8 +71,6 @@ pub enum Error {
     DateOverflow,
     #[error("database lock was poisoned")]
     LockPoisoned,
-    #[error("person {0} is referenced by a story or event")]
-    PersonReferenced(String),
 }
 
 #[cfg(test)]

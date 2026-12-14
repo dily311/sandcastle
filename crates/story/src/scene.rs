@@ -60,7 +60,9 @@ impl Store {
     }
 
     pub fn list_branches(&self, story: &str) -> Result<Branch> {
-        let mut stmt = self.0.prepare("SELECT id,parent,fork_seq FROM story WHERE deleted=0 ORDER BY rowid")?;
+        let mut stmt = self
+            .0
+            .prepare("SELECT id,parent,fork_seq FROM story WHERE deleted=0 AND purged=0 ORDER BY rowid")?;
         let rows = stmt.query_map([], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<i64>>(2)?))
         })?;
@@ -97,7 +99,7 @@ impl Store {
     pub fn list_stories(&self) -> Result<Vec<StoryInfo>> {
         let mut stmt = self
             .0
-            .prepare("SELECT id,title,meta,pinned FROM story WHERE deleted=0 ORDER BY pinned DESC,rowid DESC")?;
+            .prepare("SELECT id,title,meta,pinned FROM story WHERE deleted=0 AND purged=0 ORDER BY pinned DESC,rowid DESC")?;
         let rows = stmt.query_map([], StoryInfo::read)?;
         let mut stories = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         if stories.iter().any(StoryInfo::needs_persona) {
@@ -112,7 +114,11 @@ impl Store {
     pub fn story_info(&self, id: &str) -> Result<Option<StoryInfo>> {
         let mut info = self
             .0
-            .query_row("SELECT id,title,meta,pinned FROM story WHERE id=? AND deleted=0", [id], StoryInfo::read)
+            .query_row(
+                "SELECT id,title,meta,pinned FROM story WHERE id=? AND deleted=0 AND purged=0",
+                [id],
+                StoryInfo::read,
+            )
             .optional()?;
         if let Some(story) = info.as_mut().filter(|s| s.needs_persona()) {
             story.persona = self.default_persona()?;
@@ -124,23 +130,29 @@ impl Store {
         if title.trim().is_empty() {
             return Err(crate::Error::EmptyTitle);
         }
-        if self.0.execute("UPDATE story SET title=? WHERE id=? AND deleted=0", [title.trim(), id])? == 0 {
+        if self
+            .0
+            .execute("UPDATE story SET title=? WHERE id=? AND deleted=0 AND purged=0", [title.trim(), id])?
+            == 0
+        {
             return Err(crate::Error::MissingStory);
         }
         Ok(())
     }
 
     pub fn pin_story(&mut self, id: &str, pinned: bool) -> Result<()> {
-        if self.0.execute("UPDATE story SET pinned=? WHERE id=? AND deleted=0", params![pinned, id])? == 0 {
+        if self
+            .0
+            .execute("UPDATE story SET pinned=? WHERE id=? AND deleted=0 AND purged=0", params![pinned, id])?
+            == 0
+        {
             return Err(crate::Error::MissingStory);
         }
         Ok(())
     }
 
     pub fn delete_story(&mut self, id: &str) -> Result<()> {
-        if self.0.execute("UPDATE story SET deleted=1 WHERE id=? AND deleted=0", [id])? == 0 {
-            return Err(crate::Error::MissingStory);
-        }
+        self.trash_story(id)?;
         Ok(())
     }
 

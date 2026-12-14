@@ -99,7 +99,7 @@ impl Store {
         Ok(self
             .0
             .query_row(
-                "SELECT id, kind, name, card, meta FROM person WHERE kind='character' AND json_extract(meta, '$.contentHash') = ? AND coalesce(json_extract(meta, '$.deleted'), 0) = 0 LIMIT 1",
+                "SELECT id, kind, name, card, meta FROM person WHERE kind='character' AND json_extract(meta, '$.contentHash') = ? AND deleted_at IS NULL AND purged = 0 LIMIT 1",
                 [hash],
                 read_person,
             )
@@ -109,8 +109,21 @@ impl Store {
     pub fn list_people(&self) -> Result<Vec<Person>> {
         let mut stmt = self
             .0
-            .prepare("SELECT id, kind, name, card, meta FROM person WHERE coalesce(json_extract(meta, '$.deleted'), 0) = 0 ORDER BY name, id")?;
+            .prepare("SELECT id, kind, name, card, meta FROM person WHERE deleted_at IS NULL AND purged = 0 ORDER BY name, id")?;
         let people = stmt.query_map([], read_person)?.collect::<rusqlite::Result<_>>()?;
+        Ok(people)
+    }
+
+    pub fn people_for_story(&self, ids: &[String]) -> Result<Vec<Person>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = (1..=ids.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
+        let sql = format!("SELECT id, kind, name, card, meta FROM person WHERE id IN ({placeholders}) ORDER BY name, id");
+        let mut stmt = self.0.prepare(&sql)?;
+        let people = stmt
+            .query_map(rusqlite::params_from_iter(ids.iter()), read_person)?
+            .collect::<rusqlite::Result<_>>()?;
         Ok(people)
     }
 
@@ -177,34 +190,9 @@ impl Store {
         Ok(event)
     }
 
-    /// 이야기에 나온 사람을 지울 때: 사건은 남기고 사람(과 그 출연진)을 목록에서 빼며, 그 사람이 나온 이야기도 숨긴다.
-    /// 돌려주는 값은 숨긴 이야기 수
-    pub fn retire_person(&mut self, id: &str) -> Result<usize> {
-        let tx = self.0.transaction()?;
-        tx.execute(
-            "UPDATE person SET meta = json_set(meta, '$.deleted', json('true'))
-             WHERE id = ?1 OR (kind = 'cast' AND json_extract(meta, '$.host') = ?1)",
-            [id],
-        )?;
-        let hidden = tx.execute(
-            "UPDATE story SET deleted = 1 WHERE deleted = 0 AND (json_extract(meta, '$.persona') = ?1
-             OR EXISTS(SELECT 1 FROM json_each(story.meta, '$.people') WHERE value = ?1))",
-            [id],
-        )?;
-        tx.commit()?;
-        Ok(hidden)
-    }
-
-    pub fn delete_person(&mut self, id: &str) -> Result<bool> {
-        if self.person_references(id)? {
-            return Err(crate::Error::PersonReferenced(id.to_owned()));
-        }
-        Ok(self.0.execute("DELETE FROM person WHERE id=?", [id])? != 0)
-    }
-
     pub fn person_message_count(&self, id: &str) -> Result<i64> {
         Ok(self.0.query_row(
-            "SELECT COUNT(*) FROM event e JOIN story s ON e.story=s.id WHERE actor=? AND e.kind='message' AND e.deleted=0 AND s.deleted=0",
+            "SELECT COUNT(*) FROM event e JOIN story s ON e.story=s.id WHERE actor=? AND e.kind='message' AND e.deleted=0 AND s.deleted=0 AND s.purged=0",
             [id],
             |row| row.get(0),
         )?)
@@ -212,7 +200,7 @@ impl Store {
 
     pub fn person_story_count(&self, id: &str) -> Result<i64> {
         Ok(self.0.query_row(
-            "SELECT COUNT(*) FROM story WHERE deleted=0 AND (json_extract(meta, '$.persona')=?
+            "SELECT COUNT(*) FROM story WHERE deleted=0 AND purged=0 AND (json_extract(meta, '$.persona')=?
              OR EXISTS (SELECT 1 FROM json_each(story.meta, '$.people') WHERE value=?))",
             rusqlite::params![id, id],
             |row| row.get(0),
@@ -248,7 +236,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_retired_character_is_hidden_and_its_card_can_be_imported_again() -> Result<()> {
+    fn a_trashed_character_is_hidden_and_its_card_can_be_imported_again() -> Result<()> {
         let mut db = Store::in_memory()?;
         db.upsert_person(&Person {
             id: "c".into(),
@@ -258,7 +246,7 @@ mod tests {
             meta: json!({"contentHash": "h1"}),
         })?;
         assert!(db.person_by_hash("h1")?.is_some());
-        db.retire_person("c")?;
+        db.trash_person("c", false)?;
         assert!(db.person_by_hash("h1")?.is_none(), "지운 카드를 다시 가져오면 새로 만든다");
         assert!(db.list_people()?.is_empty());
         assert!(db.person("c")?.is_some());
@@ -277,14 +265,16 @@ mod tests {
         };
         db.upsert_person(&person)?;
         assert_eq!(db.person("p")?.unwrap().name, "P");
-        assert!(db.delete_person("p")?);
+        let entry = db.trash_person("p", false)?;
+        db.purge(&entry.id)?;
+        assert!(db.person("p")?.is_none());
 
         db.upsert_person(&person)?;
         db.create_story("s", "Story", ClockDriver::Manual, "2026-12-01T12:00:00Z")?;
         db.append("s", NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "hello", &["p"]))?;
-        let error = db.delete_person("p").unwrap_err();
-        assert!(error.to_string().contains("referenced"));
-        assert!(db.person("p")?.is_some());
+        let entry = db.trash_person("p", false)?;
+        db.purge(&entry.id)?;
+        assert!(db.person("p")?.is_some(), "참조가 있는 인물은 묘비로 남아 FK를 지킨다");
         Ok(())
     }
 

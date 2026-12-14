@@ -21,6 +21,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0014_task_run_by.sql"),
     include_str!("../migrations/0015_ai_call_text.sql"),
     include_str!("../migrations/0016_story_core_cow.sql"),
+    include_str!("../migrations/0017_trash_and_safe_delete.sql"),
 ];
 
 pub struct Store(pub(crate) Connection);
@@ -218,7 +219,7 @@ mod tests {
     }
 
     #[test]
-    fn upgrades_v15_to_v16_backfills_uid_actor_name_and_fts_map() -> Result<()> {
+    fn upgrades_v15_to_v17_backfills_uid_actor_name_fts_and_trash() -> Result<()> {
         let conn = Connection::open_in_memory()?;
         conn.pragma_update(None, "foreign_keys", true)?;
         for sql in &MIGRATIONS[..15] {
@@ -226,10 +227,18 @@ mod tests {
         }
         conn.pragma_update(None, "user_version", 15)?;
         conn.execute(
-            "INSERT INTO person(id, kind, name) VALUES ('a', 'persona', 'Alice'), ('b', 'character', 'Bob')",
+            "INSERT INTO person(id, kind, name, meta) VALUES
+                ('a', 'persona', 'Alice', '{}'),
+                ('b', 'character', 'Bob', '{}'),
+                ('old', 'character', 'Retired', '{\"deleted\":true}')",
             [],
         )?;
-        conn.execute("INSERT INTO story(id, title, clock_mode, clock_at) VALUES ('s', 'Story', 'real', ?1)", [NOW])?;
+        conn.execute(
+            "INSERT INTO story(id, title, clock_mode, clock_at, deleted) VALUES
+                ('s', 'Story', 'real', ?1, 0),
+                ('s-del', 'Deleted Story', 'manual', ?1, 1)",
+            [NOW],
+        )?;
         conn.execute(
             "INSERT INTO event(story, seq, at, real_at, channel, kind, actor, body, deleted) VALUES
                 ('s', 1, ?1, ?1, 'scene', 'message', 'a', 'hello bob', 0),
@@ -249,6 +258,13 @@ mod tests {
         let fts_count: i64 = db.0.query_row("SELECT count(*) FROM event_body_fts", [], |r| r.get(0))?;
         assert_eq!(fts_map_count, 2);
         assert_eq!(fts_count, 2);
+        let (retired_at, retired_flag): (Option<i64>, Option<i64>) =
+            db.0.query_row("SELECT deleted_at, json_extract(meta, '$.deleted') FROM person WHERE id='old'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        assert!(retired_at.is_some());
+        assert!(retired_flag.is_none());
+        assert_eq!(db.list_trash()?.len(), 2);
         let (driver, anchor): (String, Option<String>) = db.0.query_row("SELECT clock_driver, clock_anchor_real_at FROM story WHERE id='s'", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?;

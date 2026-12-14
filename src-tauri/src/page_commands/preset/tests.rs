@@ -128,7 +128,7 @@ fn a_new_preset_is_created_and_dropped_blocks_are_removed() {
 }
 
 #[test]
-fn empty_names_and_presets_in_use_are_refused() {
+fn empty_names_refused_and_in_use_preset_falls_back_via_trash() {
     let (mut db, id) = store_with_imported_preset();
     let detail = get(&db, &id).unwrap();
     let mut blank = preset_input(&detail);
@@ -147,10 +147,19 @@ fn empty_names_and_presets_in_use_are_refused() {
         profile: None,
     };
     db.create_scene_story(&story, "2026-12-01T12:00:00Z").unwrap();
-    assert!(delete(&mut db, &id).is_err(), "이야기가 쓰는 프리셋은 지우지 않는다");
-    db.update_story_settings("s", serde_json::from_value(json!({"preset": ""})).unwrap()).unwrap();
     delete(&mut db, &id).unwrap();
     assert!(list(&db).unwrap().is_empty());
+    let defaults = db.scene_defaults("s").unwrap();
+    assert!(defaults.preset.is_none());
+    assert_eq!(defaults.broken.len(), 1);
+    assert_eq!(defaults.broken[0].kind, "preset");
+    assert_eq!(defaults.broken[0].id, id);
+
+    let trash_id = db.list_trash().unwrap()[0].id.clone();
+    db.restore(&trash_id).unwrap();
+    let restored = db.scene_defaults("s").unwrap();
+    assert_eq!(restored.preset.as_deref(), Some(id.as_str()));
+    assert!(restored.broken.is_empty());
 }
 
 #[test]
