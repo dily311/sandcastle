@@ -94,6 +94,24 @@
 		{#if usage.limit && ratio > 1}
 			<p class="note">{$_("contextMeter.overLimitNote")}</p>
 		{/if}
+		{#if usage.cache}
+			<div class="cache-box">
+				<div class="cache-head">
+					<span>프롬프트 캐시</span>
+					<span class="cache-tag">Epoch #{usage.cache.epoch}</span>
+				</div>
+				<div class="cache-metrics">
+					<span>Zone 1 고정 {n(usage.cache.stablePrefixTokens)} tok</span>
+					<span>Zone 2 동적 {n(usage.cache.dynamicTokens)} tok</span>
+					{#if usage.cache.lastCachedTokens != null}
+						<span>직전 적중 {n(usage.cache.lastCachedTokens)} tok</span>
+					{/if}
+				</div>
+				{#if usage.cache.memoryCacheBreakReason}
+					<p class="cache-reason">캐시 주의: {usage.cache.memoryCacheBreakReason}</p>
+				{/if}
+			</div>
+		{/if}
 	{/if}
 	<p class="faint small basis">
 		{basis === "last" ? $_("contextMeter.basisLast") : $_("contextMeter.basisCurrent")}{usage?.presetName
@@ -210,5 +228,39 @@
 	}
 	.small {
 		font-size: var(--text-xs);
+	}
+	.cache-box {
+		padding: var(--space-2);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-xs);
+		background: var(--surface-1);
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		font-size: var(--text-xs);
+	}
+	.cache-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		color: var(--text);
+		font-weight: 600;
+	}
+	.cache-tag {
+		color: var(--accent-text);
+		background: var(--accent-soft);
+		padding: 1px 6px;
+		border-radius: var(--radius-xs);
+		font-variant-numeric: tabular-nums;
+	}
+	.cache-metrics {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px var(--space-2);
+		color: var(--text-muted);
+		font-variant-numeric: tabular-nums;
+	}
+	.cache-reason {
+		color: var(--warning, #c98a1b);
 	}
 </style>

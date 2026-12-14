@@ -1,6 +1,6 @@
 # 샌드캐슬 2.0 아키텍처 및 실행 계획 (단일 정본 · 2026-12-14 설계 동결)
 
-> 기준 브랜치: `v2-core` (마이그레이션 `0019`까지 적용 완료 · Phase 0~2-B 완료) · 작업 규칙: `.claude/CLAUDE.md` · 시행착오 기록: `plans/lessons.md`
+> 기준 브랜치: `v2-core` (마이그레이션 `0020`까지 적용 완료 · Phase 0~3 완료) · 작업 규칙: `.claude/CLAUDE.md` · 시행착오 기록: `plans/lessons.md`
 >
 > 이 문서가 샌드캐슬 2.0의 **유일한 정본(Single Source of Truth)**이다. `plans/v2-design.md`는 2026-12-13 초기 재설계 기록으로만 남기며, 두 문서가 다르면 항상 이 문서를 따른다.
 
@@ -56,12 +56,13 @@
    - 우선순위: ① 사용자 수정·고정(`user_override`/`pinned` = 원본 사용자 데이터, AI 덮어쓰기 금지) > ② 최신 유효 원본 근거 > ③ AI 추출. 삭제된 기억(`suppressed = 1`)은 명시적 재추출 전까지 복구 금지.
 5. **3단계 계층 압축(Tier 1 → 2 → 3) & 컨텍스트 예산 4칸 버킷**:
    - Tier 2 아크·Tier 3 연대기 압축 시 서로 다른 목격자 집합을 섞지 않고 공개 범위별 블록(`arc_blocks`+`arc_block_witnesses`)으로 분리한다. `memory_sources` 의존성으로 원문 수정 시 Tier 1→2→3 연쇄 `stale` 무효화(자동 유료 재호출 0회, 유효 하위 기억 폴백).
-   - **저장 보존 vs 주입 예산 분리**: 고정 기억은 저장소에서 자동 삭제하지 않되 주입은 모델 한도 안에서만 수행. 고정 시스템 + 현재 사용자 입력만으로 한도를 넘으면 API 호출을 중단하고 사용자에게 안내한다.
-   - **잔여 예산** = `모델 한도 - 출력 max_tokens - 고정 시스템 - 현재 사용자 입력 - 필수 보전 주입분`
-     - ① 최우선 주입: 현재 사용자 입력(필수) → 고정 기억 → 활성 단기기억 → 최근 원문(목표 10개)
-     - ② 동적 기억(Zone 2): 잔여 예산 최대 20%(기본 상한 2,500토큰)
-     - ③ 장기 줄거리(Zone 1): 잔여 예산 최대 25%(기본 상한 4,000토큰, **Cache Epoch 동안 구성 고정**)
-     - ④ 확정 대화 기록(Zone 1): 잔여 예산 나머지 전부(최소 55%+)
+   - **저장 보존 vs 주입 예산 분리 (비겹침 4칸 공식)**: 고정 기억은 저장소에서 자동 삭제하지 않되 주입은 모델 한도 안에서만 수행. `available = 모델 한도 - 출력 max_tokens`, `mandatory = 고정 시스템 + 현재 사용자 입력`만으로 `available`을 넘으면 API 호출을 중단하고 사용자에게 안내한다(S7-C, 호출 0회).
+   - **비겹침 4칸 배분** (`remaining = available - mandatory`, **Bucket 1 ∩ Bucket 4 = ∅**, `mandatory + B1 + B2 + B3 + B4 <= available` 보장):
+     - ① Bucket 1 (최우선 주입): 고정 기억 → 활성 단기기억 → **최근 원문 K(최대 10개, `mandatory`의 현재 사용자 입력 제외)**
+     - `after_b1 = remaining - B1`
+     - ② Bucket 2 (Zone 2 동적 기억): `min(2,500, floor(after_b1 × 20%))`
+     - ③ Bucket 3 (Zone 1 장기 줄거리): `min(4,000, floor(after_b1 × 25%))` (**Cache Epoch 동안 고정**)
+     - ④ Bucket 4 (Zone 1 이전 확정 대화 기록): `after_b1 - B2 - B3` (최소 55%+, **Bucket 1의 최근 K보다 이전 메시지만 차감해 중복 계산 0건**)
 
 ### 1.3 2-Zone 프롬프트 캐시 & Cache Epoch 분리
 
@@ -111,7 +112,7 @@
 | **Phase 1**<br>스토리 코어 안정화 (`0016`~`0017`) | CoW 중첩 분기, 스레드, 단일 시계, 안전 삭제, 동시 실행, ZIP 청크 | ✅ **완료 (2026-12-14, 커밋 6개)**: ① `0016` 스키마(`event.uid`/`actor_name`/`rev`/`base_rev`/`purged`, `story.clock_driver`/`clock_anchor_real_at`/`clock_paused`/`clock_cap_hours`/`deleted_at`/`purged`, `threads`·`thread_events`·`thread_prefs`·`event_fts_map` + DELETE 트리거)<br>② 공통 CoW `WINS` 승자 읽기 + `mutate_entry` 중첩 분기 격리 + 조상 역순 페이징(`load_story_page`, 10만 건+깊이3+섀도우100 **3.08ms**) + 스레드 분기 격리<br>③ 단일 `Store::effective_clock()` + `ClockDriver`(`realtime`/`narrative`/`manual`) + 일시정지 + 2단 복귀 상한 + 배너 UI<br>④ `0017` 휴지통(`trash.rs`) + Tombstone-Ancestor GC + `people_for_story` + 깨진 프리셋/프로필 폴백·배너 + 설정 휴지통 UI<br>⑤ `Store::open_secondary` 작업 DB 분리 + `GenerationSnapshot` 보류 초안 + 비동기 청크 ZIP(`start_asset_zip`/`cancel_asset_zip`) | **S6, S10, S10-A, S10-B** 자동 시험 통과 (Rust 228/228, Vitest 160/160, clippy/svelte-check 0오류). *실앱(`pnpm tauri dev`) 수동 확인 남음* |
 | **Phase 2-A**<br>3분할 기억 1차 (`0018`) | 단기기억 + 월드 트래커 + 캐릭터 트래커 (Tier 1) | ✅ **완료 (2026-12-14, 커밋 3개)**: ① `0018_three_layer_memory.sql` + `memory_v2.rs`(`short_term_notes`·`episodes`+`episode_witnesses`·`world_facts`+`world_fact_witnesses`·`character_beliefs`·`character_memories`·`memory_sources`, 사용자 수정/고정/숨김 우선권, 원문 수정 시 `stale` 자동 무효화)<br>② `<note kind="intent\|goal\|rule\|turn">` 0호출 추출 + `memory.episode_extract` 영어 프롬프트 + `memory_extract.rs` 1회 통합 추출기(섹션별 독립 검증·부분 저장·`<think>`/HTML 정화·스테일 가드·재시도 0회) + `scene_memory_block` Zone 2 3분할 통합(`group_secret_filter` 2단 모드)<br>③ 메모리 IPC 8개 + `ThreeLayerTab.svelte`(단기기억·월드·캐릭터 트래커 탭) | **S1(1,296이력 0누출), S7, S8, S8-A** 자동 시험 통과, 5명 통합 추출 정확히 1회, 부분 실패 복원·스테일 가드 통과 (Rust 234/234, Vitest 160/160). *실앱(`pnpm tauri dev`)·실제 공급자 확인 남음* |
 | **Phase 2-B**<br>장기기억 계층 압축 (`0019`) | Tier 2 아크 · Tier 3 연대기 + `memory_edges`/`memory_sources` | ✅ **완료 (2026-12-14, 커밋 3개)**: ① `0019_memory_hierarchy.sql` + `memory_hierarchy.rs`(`arcs`·`arc_blocks`+`arc_block_witnesses`·`memory_edges`, 원문 편집 시 Tier 1→2→3 연쇄 `stale` 무효화, `user_override` 보호, `effective_story_history` 자동 하위 티어 폴백 및 Zone 1 절대 날짜 유지, `purge_story_gc` FK 무결성)<br>② `memory_compress.rs` 공개 범위별 물리 분리 압축기(`compress_episodes_to_arc`·`compress_arcs_to_chronicle`, 부분 실패 저장·재시도 0회·비동기 스테일 가드) + `memory.arc_compress`/`memory.chronicle_compress` 영어 프롬프트<br>③ `list_memory_arcs`/`edit_arc_block` IPC + `ThreeLayerTab.svelte` 아크·연대기 UI | **S7-A, S7-B** 자동 시험 통과 (Tier 2/3 프롬프트 물리 격리, 연쇄 `stale` + 0호출 폴백, mid-flight 스테일 가드 검증). *실앱(`pnpm tauri dev`)·실제 공급자 확인 남음* |
-| **Phase 3**<br>프롬프트 엔진 & Cache Epoch | 2-Zone 캐시 + Cache Epoch 분리 + 공급자별 진단 | ① 기억 추출과 Zone 1 압축 분리(`cache_epoch`, 25~40턴 / 8~12k토큰 임계치, 조정 가능)<br>② `CacheDiagnostics` 로그 및 컨텍스트 미터 캐시 경계·깨짐 원인 UI 복원<br>③ 공급자별(Vertex Gemini 4·Claude·OpenAI) 캐시 정책 반영 | **S7-C, S11, S11-A, S11-B** 통과 (실제 공급자 `actual_cached_tokens > 0` 확인) |
+| **Phase 3**<br>프롬프트 엔진 & Cache Epoch (`0020`) | 2-Zone 캐시 + Cache Epoch 분리 + 공급자별 진단 + 4칸 비겹침 예산 | ✅ **완료 (2026-12-14, 커밋 3개)**: ① `0020_cache_epoch_and_diagnostics.sql` + `cache_epoch.rs`(편집·삭제·숨김·스와이프·출석 변경·압축 롤에서만 `cache_epoch` 증가, `cache_diagnostics` 영구 저장, `should_roll_zone1_compression` 30턴/10k토큰/65% 정책) + `TaskManager` `TurnCallGuard`(턴당 메인 1·추출 1 상한 가드 E4)<br>② `plan_four_buckets`(비겹침 4칸 예산 + S7-C 한도 초과 0호출 차단) + `build_zone1_history`(Epoch 고정 절대 날짜 `[YYYY-MM-DD]` Zone 1 장기 줄거리) + `provider_min_cache_tokens`(Claude/Gemini/Vertex/OpenAI 최소 캐시 토큰)<br>③ `ContextMeter.svelte` 캐시 Epoch·Zone 1/2 토큰·직전 적중·깨짐 원인 UI 복원 | **S7-C, S11, S11-A, S11-B, D3~D5, E4** 자동 시험 통과. *실제 공급자 `actual_cached_tokens > 0` 실측 및 실앱 확인 남음* |
 | **Phase 4**<br>연락 채널 & 시대 스킨 (`0021`) | 폰(`phone`) + 시대 스킨(`letter`/`notice`) + 다시 읽기 | ① `dm`/`group`/`call`/`board` + `skin` 백엔드 및 예약 대기 큐(`scheduled_events`, 도착 시 `seq` append)<br>② 장면 속 문자/편지 단일 사건 추출 + 단일 대화 전환 버튼<br>③ v1 폰 UI(채팅·통화·스티커·캡처·꾸미기) + `feat/era-skin`(편지·사진 동봉·게시문) 마운트<br>④ `ReadView` + 형광펜·북마크·읽던 자리 + 연락/서신 캡슐 | **S2, S3, S9, S12** 통과, 열기/펼치기/취소 호출 0회 |
 | **Phase 5**<br>살아 있는 세계 (`0022`) | 일과 · 선톡 · 수신 전화 · 바쁨 중 연속 메시지 답장 | ① `schedules`(공통 + 이야기별) + AI 단체 일과 생성<br>② 선톡·수신 전화·편지 배달 엔진(`scheduled_events` → 도착 시 append; `realtime` OS 알림 / `narrative` 시계 진행 도착, 점프 시 소급 생성 금지)<br>③ `Busy Burst Interrupt` (디바운스 3~5초 + 쿨다운 1회 제한 + 수면 별도 옵션) | **S4** 통과, 바쁨 연속 4통 디바운스 후 답장 정확히 1회, Android 실기기 Doze 알림 + 사전 생성 분리 검증 |
 | **Phase 6**<br>동기화 · 백업 · 2.0 검증 | 두 기기 동기화 + 통합 백업 + 2.0 실사용 검증 | ① 구글 드라이브 암호화 동기화(`XChaCha20-Poly1305`, Blob 선업로드, `uid`/`rev`/`base_rev` CoW 섀도우·스레드·휴지통 합치기, 중단 재개 멱등성)<br>② 통합 백업/복원 + 감성 부가 기능(상태창 스티커·카드 프레임·파티클·모래성·업적) 선택 이식<br>③ **S1~S12** 실제 공급자 풀 검증 + Windows/Android 2주 실사용 | **S5, S5-A** 및 **S1~S12** 전체 통과 |

@@ -681,13 +681,18 @@ export type ClockGap = {
 export type ContextCacheDiag = ContextCacheDiag_Serialize | ContextCacheDiag_Deserialize;
 
 export type ContextCacheDiag_Deserialize = {
+	epoch: number,
+	prefixHash: string,
 	stablePrefixTokens: number,
+	dynamicTokens: number,
+	providerMinCacheTokens: number,
 	historyTruncated: boolean,
 	midChatInjection: boolean,
 	hasVolatileTimeMacro: boolean,
 	hasDynamicWiBeforeChat: boolean,
 	hasVarsInSystem: boolean,
 	lastCachedTokens?: number | null,
+	lastCacheWriteTokens?: number | null,
 	lastModel?: string | null,
 	lastResponseAt?: number | null,
 	prefixChanged: boolean,
@@ -701,13 +706,18 @@ export type ContextCacheDiag_Deserialize = {
 };
 
 export type ContextCacheDiag_Serialize = {
+	epoch: number,
+	prefixHash: string,
 	stablePrefixTokens: number,
+	dynamicTokens: number,
+	providerMinCacheTokens: number,
 	historyTruncated: boolean,
 	midChatInjection: boolean,
 	hasVolatileTimeMacro: boolean,
 	hasDynamicWiBeforeChat: boolean,
 	hasVarsInSystem: boolean,
 	lastCachedTokens: number | null,
+	lastCacheWriteTokens: number | null,
 	lastModel: string | null,
 	lastResponseAt: number | null,
 	prefixChanged: boolean,
