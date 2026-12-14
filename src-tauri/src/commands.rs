@@ -2584,6 +2584,98 @@ pub fn pin_memory_item(state: State<'_, AppState>, table: String, id: String, pi
     state.db.lock().map_err(internal)?.pin_memory(&table, &id, pinned).map_err(internal)
 }
 
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ArcBlockDto {
+    pub id: String,
+    pub arc_id: String,
+    pub tier: u8,
+    pub start_seq: String,
+    pub end_seq: String,
+    pub start_date: String,
+    pub end_date: String,
+    pub witness_key: String,
+    pub witnesses: Vec<String>,
+    pub summary: String,
+    pub quotes: Vec<String>,
+    pub status: String,
+    pub pinned: bool,
+    pub user_override: bool,
+}
+
+impl From<story::ArcBlock> for ArcBlockDto {
+    fn from(b: story::ArcBlock) -> Self {
+        Self {
+            id: b.id,
+            arc_id: b.arc_id,
+            tier: b.tier,
+            start_seq: b.start_seq.to_string(),
+            end_seq: b.end_seq.to_string(),
+            start_date: b.start_date,
+            end_date: b.end_date,
+            witness_key: b.witness_key,
+            witnesses: b.witnesses,
+            summary: b.summary,
+            quotes: b.quotes,
+            status: b.status,
+            pinned: b.pinned,
+            user_override: b.user_override,
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryArcDto {
+    pub id: String,
+    pub tier: u8,
+    pub start_seq: String,
+    pub end_seq: String,
+    pub start_date: String,
+    pub end_date: String,
+    pub title: String,
+    pub status: String,
+    pub pinned: bool,
+    pub user_override: bool,
+    pub blocks: Vec<ArcBlockDto>,
+}
+
+impl From<story::MemoryArc> for MemoryArcDto {
+    fn from(a: story::MemoryArc) -> Self {
+        Self {
+            id: a.id,
+            tier: a.tier,
+            start_seq: a.start_seq.to_string(),
+            end_seq: a.end_seq.to_string(),
+            start_date: a.start_date,
+            end_date: a.end_date,
+            title: a.title,
+            status: a.status,
+            pinned: a.pinned,
+            user_override: a.user_override,
+            blocks: a.blocks.into_iter().map(ArcBlockDto::from).collect(),
+        }
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_memory_arcs(state: State<'_, AppState>, story: String, include_stale: Option<bool>) -> Result<Vec<MemoryArcDto>> {
+    let db = state.db.lock().map_err(internal)?;
+    let arcs = db.list_arcs(&story, None, None, include_stale.unwrap_or(true)).map_err(internal)?;
+    Ok(arcs.into_iter().map(MemoryArcDto::from).collect())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn edit_arc_block(state: State<'_, AppState>, block_id: String, summary: String) -> Result<()> {
+    let trimmed = summary.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::validation("Summary cannot be empty", None).to_response());
+    }
+    state.db.lock().map_err(internal)?.edit_arc_block(&block_id, trimmed).map_err(internal)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn get_budget_limits(state: State<'_, AppState>) -> Result<BudgetLimits> {
@@ -2749,6 +2841,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             save_character_memory,
             suppress_memory_item,
             pin_memory_item,
+            list_memory_arcs,
+            edit_arc_block,
             crate::page_commands::files::start_asset_zip,
             crate::page_commands::files::cancel_asset_zip,
             get_budget_limits,

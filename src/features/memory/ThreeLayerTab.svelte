@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type {
 		CharacterTrackerDto,
+		MemoryArcDto,
 		ShortTermNoteDto,
 		WorldTrackerDto,
 	} from "$/ipc/bindings";
@@ -19,8 +20,11 @@
 	let view = $state<LayerView>("short");
 	let notes = $state<ShortTermNoteDto[]>([]);
 	let world = $state<WorldTrackerDto>({ episodes: [], facts: [] });
+	let arcs = $state<MemoryArcDto[]>([]);
 	let character = $state<CharacterTrackerDto>({ beliefs: [], memories: [] });
 	let selectedOwner = $state<string>("");
+	let editingBlockId = $state<string | null>(null);
+	let editingBlockText = $state<string>("");
 
 	let newNoteKind = $state("goal");
 	let newNoteKey = $state("");
@@ -35,12 +39,14 @@
 
 	async function reload() {
 		if (!storyId) return;
-		const [n, w] = await Promise.all([
+		const [n, w, a] = await Promise.all([
 			call(commands.listShortTermNotes(storyId), { silent: true }).catch(() => null),
 			call(commands.listWorldTracker(storyId), { silent: true }).catch(() => null),
+			call(commands.listMemoryArcs(storyId, true), { silent: true }).catch(() => null),
 		]);
 		if (Array.isArray(n)) notes = n;
 		if (w) world = w;
+		if (Array.isArray(a)) arcs = a;
 		if (selectedOwner) {
 			const c = await call(commands.listCharacterTracker(storyId, selectedOwner), { silent: true }).catch(() => null);
 			if (c) character = c;
@@ -77,6 +83,30 @@
 		await call(commands.suppressMemoryItem(table, id));
 		await reload();
 	}
+
+	function startEditBlock(id: string, currentSummary: string) {
+		editingBlockId = id;
+		editingBlockText = currentSummary;
+	}
+
+	async function saveEditBlock(id: string) {
+		const trimmed = editingBlockText.trim();
+		if (!trimmed || busy) return;
+		busy = true;
+		try {
+			await call(commands.editArcBlock(id, trimmed));
+			editingBlockId = null;
+			editingBlockText = "";
+			await reload();
+		} finally {
+			busy = false;
+		}
+	}
+
+	function witnessNames(ids: string[]): string {
+		const map = new Map(people.map((p) => [p.id, p.name]));
+		return ids.map((id) => map.get(id) ?? id).join(", ");
+	}
 </script>
 
 <div class="tracker-wrap">
@@ -85,7 +115,7 @@
 			단기기억 ({notes.length})
 		</button>
 		<button type="button" role="tab" class="pill" class:on={view === "world"} aria-selected={view === "world"} onclick={() => (view = "world")}>
-			월드 ({world.facts.length + world.episodes.length})
+			월드 ({world.facts.length + arcs.length + world.episodes.length})
 		</button>
 		<button type="button" role="tab" class="pill" class:on={view === "character"} aria-selected={view === "character"} onclick={() => (view = "character")}>
 			캐릭터 ({character.beliefs.length + character.memories.length})
@@ -137,8 +167,8 @@
 				</ul>
 			{/if}
 		{:else if view === "world"}
-			{#if world.facts.length === 0 && world.episodes.length === 0}
-				<EmptyState title="월드 트래커가 비어 있습니다" description="진행 중인 사건, 장소, 약속과 닫힌 공유 에피소드가 여기에 쌓입니다." />
+			{#if world.facts.length === 0 && arcs.length === 0 && world.episodes.length === 0}
+				<EmptyState title="월드 트래커가 비어 있습니다" description="진행 중인 사건, 장소, 약속과 닫힌 공유 에피소드·아크·연대기가 여기에 쌓입니다." />
 			{:else}
 				{#if world.facts.length > 0}
 					<h4 class="sub-head">세계 사실</h4>
@@ -159,6 +189,49 @@
 										숨기기
 									</Button>
 								</div>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+				{#if arcs.length > 0}
+					<h4 class="sub-head">아크 · 연대기</h4>
+					<ul class="card-list">
+						{#each arcs as arc (arc.id)}
+							<li class="mem-card">
+								<div class="mem-card-head">
+									<Badge>{arc.tier === 3 ? "연대기" : "아크"}</Badge>
+									<strong>{arc.title}</strong>
+									<Badge>{arc.startDate === arc.endDate ? arc.startDate : `${arc.startDate}~${arc.endDate}`}</Badge>
+									{#if arc.status === "stale"}<Badge>갱신 필요</Badge>{/if}
+								</div>
+								{#each arc.blocks as blk (blk.id)}
+									<div class="arc-block">
+										<div class="mem-card-head">
+											<span class="witness-label">목격: {witnessNames(blk.witnesses)}</span>
+											{#if blk.status === "stale"}<Badge>무효화됨</Badge>{/if}
+											{#if blk.pinned}<Badge>고정</Badge>{/if}
+											{#if blk.userOverride}<Badge>직접 수정</Badge>{/if}
+										</div>
+										{#if editingBlockId === blk.id}
+											<div class="edit-row">
+												<Input bind:value={editingBlockText} />
+												<div class="mem-card-actions">
+													<Button size="sm" variant="primary" disabled={busy} onclick={() => void saveEditBlock(blk.id)}>저장</Button>
+													<Button size="sm" variant="ghost" onclick={() => (editingBlockId = null)}>취소</Button>
+												</div>
+											</div>
+										{:else}
+											<p class="mem-card-text">{blk.summary}</p>
+											<div class="mem-card-actions">
+												<Button size="sm" variant="ghost" onclick={() => startEditBlock(blk.id, blk.summary)}>수정</Button>
+												<Button size="sm" variant="ghost" onclick={() => void togglePin("arc_blocks", blk.id, blk.pinned)}>
+													{blk.pinned ? "고정 해제" : "고정"}
+												</Button>
+												<Button size="sm" variant="ghost" onclick={() => void suppress("arc_blocks", blk.id)}>숨기기</Button>
+											</div>
+										{/if}
+									</div>
+								{/each}
 							</li>
 						{/each}
 					</ul>
@@ -334,6 +407,22 @@
 	.mem-card-actions {
 		display: flex;
 		justify-content: flex-end;
+		gap: var(--space-1);
+	}
+	.arc-block {
+		padding-top: var(--space-2);
+		border-top: 1px solid var(--border);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+	.witness-label {
+		font-size: var(--text-xs);
+		color: var(--text-muted);
+	}
+	.edit-row {
+		display: flex;
+		flex-direction: column;
 		gap: var(--space-1);
 	}
 </style>

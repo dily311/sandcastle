@@ -77,6 +77,8 @@ export const commands = {
 	saveCharacterMemory: (story: string, ownerId: string, topicKey: string, summary: string, emotion: string, tension: string, isPrivate: boolean, options?: InvokeOptions) => __TAURI_INVOKE<CharacterMemoryDto>("save_character_memory", { story, ownerId, topicKey, summary, emotion, tension, isPrivate }, options),
 	suppressMemoryItem: (table: string, id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("suppress_memory_item", { table, id }, options),
 	pinMemoryItem: (table: string, id: string, pinned: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("pin_memory_item", { table, id, pinned }, options),
+	listMemoryArcs: (story: string, includeStale: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryArcDto[]>("list_memory_arcs", { story, includeStale }, options),
+	editArcBlock: (blockId: string, summary: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("edit_arc_block", { blockId, summary }, options),
 	startAssetZip: (characterId: string, zipPath: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("start_asset_zip", { characterId, zipPath }, options),
 	cancelAssetZip: (jobId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("cancel_asset_zip", { jobId }, options),
 	getBudgetLimits: (options?: InvokeOptions) => __TAURI_INVOKE<BudgetLimits_Serialize>("get_budget_limits", undefined, options),
@@ -283,6 +285,23 @@ export type AppSetting_Serialize = {
 	aiCallLog: boolean,
 	typing: unknown,
 	time: TimeSetting_Serialize,
+};
+
+export type ArcBlockDto = {
+	id: string,
+	arcId: string,
+	tier: number,
+	startSeq: string,
+	endSeq: string,
+	startDate: string,
+	endDate: string,
+	witnessKey: string,
+	witnesses: string[],
+	summary: string,
+	quotes: string[],
+	status: string,
+	pinned: boolean,
+	userOverride: boolean,
 };
 
 export type AssetZipProgress = {
@@ -995,6 +1014,20 @@ export type LintSetting_Serialize = {
 };
 
 export type MacroMode = "none" | "raw" | "escaped";
+
+export type MemoryArcDto = {
+	id: string,
+	tier: number,
+	startSeq: string,
+	endSeq: string,
+	startDate: string,
+	endDate: string,
+	title: string,
+	status: string,
+	pinned: boolean,
+	userOverride: boolean,
+	blocks: ArcBlockDto[],
+};
 
 export type MemoryBackfillRow = MemoryBackfillRow_Serialize | MemoryBackfillRow_Deserialize;
 
