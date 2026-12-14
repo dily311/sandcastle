@@ -223,6 +223,7 @@ impl Store {
         let mut event = crate::NewEvent::new(at, "scene", "presence", &body, &audience).actor(persona);
         event.meta = json!({"people": present});
         self.append(story, event)?;
+        self.bump_cache_epoch(story, "presence_changed")?;
         Ok(())
     }
 

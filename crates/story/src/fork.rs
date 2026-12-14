@@ -12,10 +12,12 @@ impl Store {
         let sql = format!(
             "{LINE}
             INSERT INTO story(id, title, parent, fork_seq, clock_mode, clock_driver, clock_at,
-                              clock_anchor_real_at, clock_paused, clock_cap_hours, meta)
+                              clock_anchor_real_at, clock_paused, clock_cap_hours,
+                              cache_epoch, cache_compressed_through_seq, meta)
             SELECT lower(hex(randomblob(16))), s.title, s.id, e.seq, s.clock_mode, s.clock_driver, e.at,
                    CASE s.clock_driver WHEN 'realtime' THEN ?3 ELSE s.clock_anchor_real_at END,
-                   s.clock_paused, s.clock_cap_hours, s.meta
+                   s.clock_paused, s.clock_cap_hours,
+                   s.cache_epoch, min(s.cache_compressed_through_seq, e.seq), s.meta
             FROM line l JOIN event e ON e.story = l.id AND e.seq = ?2 AND e.seq <= l.upto
             JOIN story s ON s.id = ?1
             WHERE {WINS} AND e.deleted = 0 AND s.deleted = 0 AND s.purged = 0

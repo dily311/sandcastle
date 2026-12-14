@@ -199,6 +199,12 @@ impl Store {
         }
 
         // Compute the new state up front so validation errors abort before touching child rows.
+        let break_reason = match &mutation {
+            Mutation::Reply { .. } => "event_edited",
+            Mutation::Choose(_) => "event_swiped",
+            Mutation::Hidden(_) => "event_hidden",
+            Mutation::Delete | Mutation::Purge => "event_deleted",
+        };
         let mut next_body = old.body.clone();
         let mut next_meta = old.meta.clone();
         let mut next_deleted = old.deleted;
@@ -297,6 +303,7 @@ impl Store {
         }
         Self::cow_snapshot_memories_for_children(&tx, branch, seq, &children)?;
         Self::invalidate_memories_for_event(&tx, branch, seq)?;
+        Self::bump_cache_epoch_tx(&tx, branch, break_reason)?;
         tx.commit()?;
         Ok(())
     }

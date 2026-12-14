@@ -1,5 +1,6 @@
 mod activity;
 mod assets;
+pub mod cache_epoch;
 pub mod clock;
 mod db;
 mod fork;
@@ -25,6 +26,10 @@ mod perf;
 
 pub use activity::{AiCallLog, TaskHistoryItem};
 pub use assets::ImageAsset;
+pub use cache_epoch::{
+    prefix_hash_bytes, should_roll_zone1_compression, CacheDiagnosticsRecord, CacheEpochState, CompressionPolicy, DEFAULT_COMPRESS_CONTEXT_RATIO,
+    DEFAULT_COMPRESS_TOKEN_THRESHOLD, DEFAULT_COMPRESS_TURN_THRESHOLD,
+};
 pub use clock::{ClockDriver, ClockGap, StoryClock};
 pub use db::Store;
 pub use library::{LibraryItem, Person};
@@ -75,6 +80,10 @@ pub enum Error {
     DateOverflow,
     #[error("database lock was poisoned")]
     LockPoisoned,
+    #[error("context limit exceeded: mandatory prompt ({used} tokens) exceeds available budget ({available} tokens)")]
+    ContextLimitExceeded { used: u32, available: u32 },
+    #[error("per-turn AI call cap exceeded for {kind} (max {limit} per turn)")]
+    TurnCallLimitExceeded { kind: String, limit: u32 },
 }
 
 #[cfg(test)]

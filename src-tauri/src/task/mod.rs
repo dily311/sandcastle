@@ -30,6 +30,7 @@ pub struct Request<'a> {
 }
 
 type Completion = watch::Receiver<Option<Result<Task, String>>>;
+type TurnCallCounts = HashMap<(String, i64), (u32, u32)>;
 
 pub struct TaskHandle {
     pub task: Task,
@@ -55,6 +56,9 @@ pub struct TaskManager {
     db: Arc<Mutex<Store>>,
     task_db: Arc<Mutex<Store>>,
     active: Arc<Mutex<HashMap<String, Running>>>,
+    /// E4: Per-turn call cap guard `(story_id, turn_seq) -> (main_calls, extract_calls)`.
+    /// Main generation <= 1 and memory extraction <= 1 per turn; exceeding fails loudly.
+    turn_calls: Arc<Mutex<TurnCallCounts>>,
 }
 
 impl TaskManager {
@@ -74,7 +78,39 @@ impl TaskManager {
             db,
             task_db,
             active: Arc::default(),
+            turn_calls: Arc::default(),
         })
+    }
+
+    /// E4: Enforces per-turn AI call cap (main <= 1, memory_extract <= 1 per `(story_id, turn_seq)`).
+    /// Logs and returns `TurnCallLimitExceeded` instead of silently firing extra paid calls.
+    pub fn check_and_record_turn_call(&self, story_id: &str, turn_seq: i64, kind: &str) -> story::Result<()> {
+        let mut guard = self.turn_calls.lock().map_err(|_| story::Error::LockPoisoned)?;
+        let entry = guard.entry((story_id.to_owned(), turn_seq)).or_insert((0, 0));
+        match kind {
+            "scene" => {
+                if entry.0 >= 1 {
+                    self.log.push("error", "budget", "Per-turn main AI call cap exceeded (max 1)");
+                    return Err(story::Error::TurnCallLimitExceeded {
+                        kind: kind.to_owned(),
+                        limit: 1,
+                    });
+                }
+                entry.0 += 1;
+            }
+            "memory_extract" => {
+                if entry.1 >= 1 {
+                    self.log.push("error", "budget", "Per-turn memory extract call cap exceeded (max 1)");
+                    return Err(story::Error::TurnCallLimitExceeded {
+                        kind: kind.to_owned(),
+                        limit: 1,
+                    });
+                }
+                entry.1 += 1;
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     pub fn get(&self, id: &str) -> story::Result<Option<Task>> {
@@ -195,6 +231,16 @@ impl TaskManager {
         if let Some(Ok(generation)) = &result {
             reconcile(&mut usage, price, generation);
         }
+        let actual_cached = result
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .and_then(|g| g.cached_tokens)
+            .map(|v| v.min(u64::from(u32::MAX)) as u32);
+        let cache_write = result
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .and_then(|g| g.cache_write_tokens)
+            .map(|v| v.min(u64::from(u32::MAX)) as u32);
         let (state, error) = match result {
             _ if *stop.borrow() => (TaskState::Cancelled, None),
             Some(Ok(generation)) if completed(&generation) => {
@@ -211,6 +257,33 @@ impl TaskManager {
             None => (TaskState::Cancelled, None),
         };
         let task = db.finish_task(&usage, state, &draft, error.as_deref())?;
+        if task.kind == "scene" {
+            let zone1_text = prompt.messages.first().map(|m| m.content.as_str()).unwrap_or_default();
+            let prefix_tokens = prompt.messages.first().map(|m| m.token.max(0) as u32).unwrap_or_default();
+            let dynamic_tokens = prompt.messages.iter().skip(1).map(|m| m.token.max(0) as u32).fold(0u32, u32::saturating_add);
+            let prefix_hash = story::prefix_hash_bytes(zone1_text.as_bytes());
+            let epoch_state = db.cache_epoch_state(&task.story).ok();
+            let prev = db.recent_cache_diagnostics(&task.story, 1).ok().and_then(|v| v.into_iter().next());
+            let epoch = epoch_state.as_ref().map_or(1, |s| s.epoch);
+            let break_reason = match (&prev, &epoch_state) {
+                (None, _) => Some("first_call".to_owned()),
+                (Some(p), Some(st)) if p.epoch != st.epoch => st.last_break_reason.clone().or_else(|| Some("epoch_changed".to_owned())),
+                (Some(p), _) if p.prefix_hash != prefix_hash => Some("prefix_drifted".to_owned()),
+                _ => None,
+            };
+            let _ = db.record_cache_diagnostics(&story::CacheDiagnosticsRecord {
+                story_id: task.story.clone(),
+                task_id: Some(task.id.clone()),
+                epoch,
+                prefix_hash,
+                prefix_tokens,
+                dynamic_tokens,
+                actual_cached_tokens: actual_cached,
+                cache_write_tokens: cache_write,
+                break_reason,
+                created_at: task.updated_at,
+            });
+        }
         if let Some(summary) = summary {
             if db.app_setting().ok().flatten().is_some_and(|s| s["app"]["aiCallLog"] == true)
                 && db.record_ai_call(&task, &call.profile.id, &summary, finish_reason, duration_ms).is_err()
