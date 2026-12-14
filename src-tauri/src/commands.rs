@@ -275,7 +275,7 @@ pub fn load_story_page(state: State<'_, AppState>, story: String, channel: Optio
 
 #[tauri::command]
 #[specta::specta]
-pub fn add_image(
+pub async fn add_image(
     state: State<'_, AppState>,
     story: String,
     after_seq: Option<String>,
@@ -288,17 +288,14 @@ pub fn add_image(
                 .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())
         })
         .transpose()?;
-    let mut db = state.db.lock().map_err(internal)?;
-    crate::service::images::append(
-        &mut db,
-        &state.images_dir,
-        &story,
-        after_seq,
-        &file_name,
-        &bytes,
-        &chrono::Utc::now().to_rfc3339(),
-    )
-    .map_err(internal)
+    let db = state.db.clone();
+    let images_dir = state.images_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = db.lock().map_err(internal)?;
+        crate::service::images::append(&mut guard, &images_dir, &story, after_seq, &file_name, &bytes, &chrono::Utc::now().to_rfc3339()).map_err(internal)
+    })
+    .await
+    .map_err(internal)?
 }
 
 #[tauri::command]
@@ -1887,7 +1884,7 @@ fn start_generation(state: &AppState, request: GenerateRequest, profile: Provide
             on_delta: Box::new(move |delta| {
                 streamed.push_str(delta);
                 let visible = crate::service::tags::strip_for_stream(&streamed);
-                if visible.len() > emitted {
+                if visible.len() > emitted && visible.is_char_boundary(emitted) {
                     let safe_delta = visible[emitted..].to_owned();
                     emitted = visible.len();
                     let _ = GenerateDelta {
@@ -1895,12 +1892,14 @@ fn start_generation(state: &AppState, request: GenerateRequest, profile: Provide
                         delta: safe_delta,
                     }
                     .emit(&app_delta);
+                } else if visible.len() < emitted || !visible.is_char_boundary(emitted) {
+                    emitted = visible.len();
                 }
             }),
         },
         &request,
     )
-    .map_err(internal)?;
+    .map_err(panel_error)?;
     let db = state.db.clone();
     let app = state.app.clone();
     let completion_request = request.clone();
@@ -2717,9 +2716,14 @@ pub fn set_plugin_enabled(state: State<'_, AppState>, id: String, enabled: bool)
 
 #[tauri::command]
 #[specta::specta]
-pub fn import_file(state: State<'_, AppState>, file_name: String, bytes: Vec<u8>) -> Result<Imported> {
-    let mut db = state.db.lock().map_err(internal)?;
-    import::import_file(&mut db, &state.app_data, &file_name, &bytes).map_err(|e| AppError::validation(e.to_string(), None).to_response())
+pub async fn import_file(state: State<'_, AppState>, file_name: String, bytes: Vec<u8>) -> Result<Imported> {
+    let db = state.db.clone();
+    let app_data = state.app_data.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        import::import_file_detached(&db, &app_data, &file_name, &bytes).map_err(|e| AppError::validation(e.to_string(), None).to_response())
+    })
+    .await
+    .map_err(internal)?
 }
 
 #[tauri::command]

@@ -882,29 +882,44 @@ fn set_person_image_for_store(db: &mut Store, root: &Path, id: &str, person_kind
 
 #[tauri::command]
 #[specta::specta]
-pub fn set_character_avatar(state: State<'_, AppState>, id: String, path: Option<String>) -> Result<Character> {
+pub async fn set_character_avatar(state: State<'_, AppState>, id: String, path: Option<String>) -> Result<Character> {
+    let db = state.db.clone();
     let root = state.app_data.clone();
-    let mut db = state.db.lock().map_err(internal)?;
-    let p = set_person_image_for_store(&mut db, &root, &id, "character", "avatar", path)?;
-    character_from(&db, p)
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = db.lock().map_err(internal)?;
+        let p = set_person_image_for_store(&mut guard, &root, &id, "character", "avatar", path)?;
+        character_from(&guard, p)
+    })
+    .await
+    .map_err(internal)?
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn set_persona_avatar(state: State<'_, AppState>, id: String, path: Option<String>) -> Result<Persona> {
+pub async fn set_persona_avatar(state: State<'_, AppState>, id: String, path: Option<String>) -> Result<Persona> {
+    let db = state.db.clone();
     let root = state.app_data.clone();
-    let mut db = state.db.lock().map_err(internal)?;
-    let p = set_person_image_for_store(&mut db, &root, &id, "persona", "avatar", path)?;
-    Ok(persona_from(p))
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = db.lock().map_err(internal)?;
+        let p = set_person_image_for_store(&mut guard, &root, &id, "persona", "avatar", path)?;
+        Ok(persona_from(p))
+    })
+    .await
+    .map_err(internal)?
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn set_character_cover(state: State<'_, AppState>, id: String, path: Option<String>) -> Result<Character> {
+pub async fn set_character_cover(state: State<'_, AppState>, id: String, path: Option<String>) -> Result<Character> {
+    let db = state.db.clone();
     let root = state.app_data.clone();
-    let mut db = state.db.lock().map_err(internal)?;
-    let p = set_person_image_for_store(&mut db, &root, &id, "character", "cover", path)?;
-    character_from(&db, p)
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = db.lock().map_err(internal)?;
+        let p = set_person_image_for_store(&mut guard, &root, &id, "character", "cover", path)?;
+        character_from(&guard, p)
+    })
+    .await
+    .map_err(internal)?
 }
 
 #[tauri::command]
@@ -937,30 +952,37 @@ fn profile_dir(state: &AppState, id: &str) -> Result<PathBuf> {
 }
 #[tauri::command]
 #[specta::specta]
-pub fn add_character_profile_images(state: State<'_, AppState>, id: String, paths: Vec<String>) -> Result<Character> {
+pub async fn add_character_profile_images(state: State<'_, AppState>, id: String, paths: Vec<String>) -> Result<Character> {
     let dir = profile_dir(&state, &id)?.join("photos");
-    let db = state.db.lock().map_err(internal)?;
-    let p = current_person(&db, &id, "character")?;
-    let mut list = strings(&p.meta, "profileImages");
-    drop(db);
-    for path in paths {
-        let copied = copy_media(&path, &dir, "photo")?;
-        if !list.contains(&copied) {
-            list.push(copied);
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut list = {
+            let guard = db.lock().map_err(internal)?;
+            let p = current_person(&guard, &id, "character")?;
+            strings(&p.meta, "profileImages")
+        };
+        for path in paths {
+            let copied = copy_media(&path, &dir, "photo")?;
+            files::cleanup_dropped_path(Path::new(&path));
+            if !list.contains(&copied) {
+                list.push(copied);
+            }
         }
-    }
-    let mut db = state.db.lock().map_err(internal)?;
-    let mut p = current_person(&db, &id, "character")?;
-    let mut m = person_meta(&p);
-    if string(&p.meta, "avatar").is_none() {
-        if let Some(first) = list.first() {
-            m.insert("avatar".into(), json!(first));
+        let mut guard = db.lock().map_err(internal)?;
+        let mut p = current_person(&guard, &id, "character")?;
+        let mut m = person_meta(&p);
+        if string(&p.meta, "avatar").is_none() {
+            if let Some(first) = list.first() {
+                m.insert("avatar".into(), json!(first));
+            }
         }
-    }
-    m.insert("profileImages".into(), json!(list));
-    set_meta(&mut p, m);
-    save_person(&mut db, &p)?;
-    character_from(&db, p)
+        m.insert("profileImages".into(), json!(list));
+        set_meta(&mut p, m);
+        save_person(&mut guard, &p)?;
+        character_from(&guard, p)
+    })
+    .await
+    .map_err(internal)?
 }
 
 #[tauri::command]
@@ -1036,8 +1058,29 @@ pub fn list_character_images(state: State<'_, AppState>, character_id: String) -
 
 #[tauri::command]
 #[specta::specta]
-pub fn add_character_images(state: State<'_, AppState>, character_id: String, paths: Vec<String>) -> Result<Vec<CharacterImage>> {
-    add_character_images_in(&state, &character_id, paths.into_iter().map(|p| (p, String::new())).collect())
+pub async fn add_character_images(state: State<'_, AppState>, character_id: String, paths: Vec<String>) -> Result<Vec<CharacterImage>> {
+    let db = state.db.clone();
+    let app_data = state.app_data.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = character_images_dir(&app_data, &character_id)?;
+        {
+            let guard = db.lock().map_err(internal)?;
+            let _ = current_person(&guard, &character_id, "character")?;
+        }
+        let mut all_added = Vec::with_capacity(paths.len());
+        for chunk in paths.chunks(files::ASSET_ZIP_CHUNK) {
+            let mut encoded = Vec::with_capacity(chunk.len());
+            for source in chunk {
+                encoded.push(encode_character_image_item(&dir, source, String::new())?);
+                files::cleanup_dropped_path(Path::new(source));
+            }
+            let mut guard = db.lock().map_err(internal)?;
+            all_added.extend(commit_character_image_chunk(&mut guard, &character_id, encoded)?);
+        }
+        Ok(all_added)
+    })
+    .await
+    .map_err(internal)?
 }
 
 /// (원본 경로, 에셋 판 폴더) 목록을 캐릭터 에셋으로 넣는다. 폴더가 비면 공통
@@ -1056,12 +1099,12 @@ pub(crate) fn character_images_dir(app_data: &Path, character_id: &str) -> Resul
     Ok(app_data.join("characters").join(character_id).join("images"))
 }
 
-pub(crate) fn encode_character_image_item(dir: &Path, source: &str, folder: String) -> Result<EncodedCharacterImage> {
+pub(crate) fn encode_character_image_bytes(dir: &Path, bytes: &[u8], file_name: &str, folder: String) -> Result<EncodedCharacterImage> {
     let id = uuid::Uuid::new_v4().to_string();
-    let image = image::load_from_memory(&fs::read(source).map_err(internal)?).map_err(internal)?;
+    let image = image::load_from_memory(bytes).map_err(internal)?;
     let copied = save_webp(dir, &id, &image).map_err(internal)?;
     let thumbnail = save_webp(&dir.join("thumb"), &id, &image.thumbnail(256, 256)).map_err(internal)?;
-    let stem = Path::new(source).file_stem().and_then(|v| v.to_str()).unwrap_or("image").trim().to_owned();
+    let stem = Path::new(file_name).file_stem().and_then(|v| v.to_str()).unwrap_or("image").trim().to_owned();
     Ok(EncodedCharacterImage {
         id,
         stem,
@@ -1069,6 +1112,11 @@ pub(crate) fn encode_character_image_item(dir: &Path, source: &str, folder: Stri
         path: copied,
         thumbnail_path: thumbnail,
     })
+}
+
+pub(crate) fn encode_character_image_item(dir: &Path, source: &str, folder: String) -> Result<EncodedCharacterImage> {
+    let bytes = fs::read(source).map_err(internal)?;
+    encode_character_image_bytes(dir, &bytes, source, folder)
 }
 
 pub(crate) fn commit_character_image_chunk(db: &mut Store, character_id: &str, encoded: Vec<EncodedCharacterImage>) -> Result<Vec<CharacterImage>> {
@@ -1102,20 +1150,6 @@ pub(crate) fn commit_character_image_chunk(db: &mut Store, character_id: &str, e
     }
     save_character_assets(db, &mut person, &images)?;
     Ok(added)
-}
-
-pub(crate) fn add_character_images_in(state: &AppState, character_id: &str, items: Vec<(String, String)>) -> Result<Vec<CharacterImage>> {
-    let dir = profile_dir(state, character_id)?.join("images");
-    {
-        let db = state.db.lock().map_err(internal)?;
-        let _ = current_person(&db, character_id, "character")?;
-    }
-    let mut encoded = Vec::with_capacity(items.len());
-    for (source, folder) in items {
-        encoded.push(encode_character_image_item(&dir, &source, folder)?);
-    }
-    let mut db = state.db.lock().map_err(internal)?;
-    commit_character_image_chunk(&mut db, character_id, encoded)
 }
 
 #[tauri::command]
@@ -1244,38 +1278,55 @@ fn image_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
 
 #[tauri::command]
 #[specta::specta]
-pub fn list_all_images(state: State<'_, AppState>) -> Result<Vec<GeneratedImage>> {
+pub async fn list_all_images(state: State<'_, AppState>) -> Result<Vec<GeneratedImage>> {
     let root = state.app_data.clone();
-    let mut files = vec![];
-    image_files(&root.join("images"), &mut files).map_err(internal)?;
-    image_files(&root.join("characters"), &mut files).map_err(internal)?;
-    files.sort();
-    let db = state.db.lock().map_err(internal)?;
-    files.into_iter().map(|p| image_result(&db, p, &root)).collect()
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut files = vec![];
+        image_files(&root.join("images"), &mut files).map_err(internal)?;
+        image_files(&root.join("characters"), &mut files).map_err(internal)?;
+        files.sort();
+        let guard = db.lock().map_err(internal)?;
+        files.into_iter().map(|p| image_result(&guard, p, &root)).collect()
+    })
+    .await
+    .map_err(internal)?
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn import_gallery_images(state: State<'_, AppState>, paths: Vec<String>) -> Result<Vec<GeneratedImage>> {
+pub async fn import_gallery_images(state: State<'_, AppState>, paths: Vec<String>) -> Result<Vec<GeneratedImage>> {
     let root = state.app_data.clone();
-    let dir = root.join("images").join("gallery");
-    fs::create_dir_all(&dir).map_err(internal)?;
-    let mut db = state.db.lock().map_err(internal)?;
-    let mut result = vec![];
-    for source in paths {
-        let copied = copy_media(&source, &dir, "upload")?;
-        let name = Path::new(&source).file_stem().and_then(|s| s.to_str()).map(str::to_owned);
-        db.upsert_image_asset(&ImageAsset {
-            path: copied.clone(),
-            name,
-            tags: vec![],
-            source: "upload".into(),
-            created_at: now(),
-        })
-        .map_err(internal)?;
-        result.push(image_result(&db, PathBuf::from(copied), &root)?);
-    }
-    Ok(result)
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = root.join("images").join("gallery");
+        fs::create_dir_all(&dir).map_err(internal)?;
+        // Copy files on disk WITHOUT holding Mutex<Store>.
+        let mut copied_items = Vec::with_capacity(paths.len());
+        for source in paths {
+            let copied = copy_media(&source, &dir, "upload")?;
+            let name = Path::new(&source).file_stem().and_then(|s| s.to_str()).map(str::to_owned);
+            files::cleanup_dropped_path(Path::new(&source));
+            copied_items.push((copied, name));
+        }
+        let mut guard = db.lock().map_err(internal)?;
+        let mut result = Vec::with_capacity(copied_items.len());
+        for (copied, name) in copied_items {
+            guard
+                .upsert_image_asset(&ImageAsset {
+                    path: copied.clone(),
+                    name,
+                    tags: vec![],
+                    source: "upload".into(),
+                    created_at: now(),
+                })
+                .map_err(internal)?;
+            result.push(image_result(&guard, PathBuf::from(copied), &root)?);
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(internal)?
 }
 
 fn image_owned(root: &Path, path: &str) -> Option<PathBuf> {
@@ -1797,9 +1848,19 @@ pub fn delete_theme(state: State<'_, AppState>, filename: String) -> Result<()> 
 
 #[tauri::command]
 #[specta::specta]
-pub fn add_backgrounds(state: State<'_, AppState>, paths: Vec<String>, select: bool) -> Result<ThemeSetting> {
+pub async fn add_backgrounds(state: State<'_, AppState>, paths: Vec<String>, select: bool) -> Result<ThemeSetting> {
     let dir = state.app_data.join("backgrounds");
-    let added = paths.iter().take(50).map(|path| copy_media(path, &dir, "")).collect::<Result<Vec<_>>>()?;
+    let added = tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::new();
+        for path in paths.into_iter().take(50) {
+            let copied = copy_media(&path, &dir, "")?;
+            files::cleanup_dropped_path(Path::new(&path));
+            out.push(copied);
+        }
+        Ok::<_, crate::error::AppErrorResponse>(out)
+    })
+    .await
+    .map_err(internal)??;
     let mut theme = get_theme_setting(state.clone())?;
     if let Some(path) = added.last().filter(|_| select) {
         theme.background_image = Some(path.clone());

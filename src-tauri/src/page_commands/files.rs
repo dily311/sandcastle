@@ -43,6 +43,22 @@ fn drop_root() -> PathBuf {
     std::env::temp_dir().join("sandcastle-drop")
 }
 
+/// Cleans up a temporary staged file created by `store_dropped_file` inside `%TEMP%/sandcastle-drop`.
+/// Never touches user files outside `drop_root()`.
+pub(crate) fn cleanup_dropped_path(path: &Path) {
+    let root = drop_root();
+    if !path.starts_with(&root) || path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        if parent != root && parent.starts_with(&root) {
+            let _ = fs::remove_dir_all(parent);
+            return;
+        }
+    }
+    let _ = fs::remove_file(path);
+}
+
 fn safe_file_name(name: &str) -> String {
     let base = Path::new(name).file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let cleaned: String = base
@@ -157,8 +173,63 @@ pub fn extract_zip_images(zip_path: &Path, out_dir: &Path) -> Result<Vec<(String
 
 #[tauri::command]
 #[specta::specta]
-pub fn store_dropped_file(state: State<'_, AppState>, name: String, data_base64: String, keep: bool, append_to: Option<String>) -> Result<String> {
-    store_dropped(&state.app_data, &name, &data_base64, keep, append_to.as_deref())
+pub async fn store_dropped_file(state: State<'_, AppState>, name: String, data_base64: String, keep: bool, append_to: Option<String>) -> Result<String> {
+    let app_data = state.app_data.clone();
+    tauri::async_runtime::spawn_blocking(move || store_dropped(&app_data, &name, &data_base64, keep, append_to.as_deref()))
+        .await
+        .map_err(internal)?
+}
+
+struct ZipImageEntry {
+    index: usize,
+    file_name: String,
+    folder: String,
+}
+
+fn scan_zip_image_entries(zip: &mut zip::ZipArchive<fs::File>) -> Result<Vec<ZipImageEntry>> {
+    let mut raw: Vec<(usize, String, Vec<String>)> = Vec::new();
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i).map_err(internal)?;
+        if entry.is_dir() || entry.size() > MAX_IMAGE_BYTES {
+            continue;
+        }
+        let Some(enclosed) = entry.enclosed_name() else {
+            continue;
+        };
+        let Some(name) = enclosed.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        if !is_image_name(&name) {
+            continue;
+        }
+        let dirs: Vec<String> = enclosed
+            .parent()
+            .map(|p| p.iter().map(|c| c.to_string_lossy().trim().to_owned()).filter(|c| !c.is_empty()).collect())
+            .unwrap_or_default();
+        if dirs.iter().any(|d| d.starts_with('.') || d == "__MACOSX") {
+            continue;
+        }
+        raw.push((i, name, dirs));
+    }
+    if raw.len() > MAX_ZIP_IMAGES {
+        return Err(validation(format!("The ZIP has {} images; add at most {MAX_ZIP_IMAGES} at a time", raw.len())));
+    }
+    while let Some(first) = raw.first().and_then(|(_, _, d)| d.first().cloned()) {
+        if !raw.iter().all(|(_, _, d)| d.first() == Some(&first)) {
+            break;
+        }
+        for (_, _, d) in &mut raw {
+            d.remove(0);
+        }
+    }
+    Ok(raw
+        .into_iter()
+        .map(|(index, file_name, dirs)| ZipImageEntry {
+            index,
+            file_name,
+            folder: dirs.first().map(|f| f.chars().take(40).collect()).unwrap_or_default(),
+        })
+        .collect())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -172,23 +243,49 @@ pub fn run_asset_zip_worker(
     tmp_dir: PathBuf,
     mut on_progress: impl FnMut(AssetZipProgress),
 ) -> Result<()> {
-    let _guard = TempDirGuard(tmp_dir.clone());
+    let _guard = TempDirGuard(tmp_dir);
     let dir = super::character_images_dir(&app_data, &character_id)?;
-    let items = extract_zip_images(&zip_path, &tmp_dir)?;
-    let total = items.len() as u32;
+    let file = fs::File::open(&zip_path).map_err(|e| validation(format!("Cannot open the ZIP: {e}")))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| validation(format!("Not a ZIP file: {e}")))?;
+    let entries = scan_zip_image_entries(&mut zip)?;
+    let total = entries.len() as u32;
     let mut done = 0u32;
     let mut failed = 0u32;
     let mut cancelled = false;
 
-    for chunk in items.chunks(ASSET_ZIP_CHUNK) {
+    if total > 0 {
+        on_progress(AssetZipProgress {
+            job_id: job_id.clone(),
+            done: 0,
+            total,
+            failed: 0,
+            finished: false,
+            cancelled: false,
+        });
+    }
+
+    for chunk in entries.chunks(ASSET_ZIP_CHUNK) {
         if cancel.load(Ordering::Relaxed) {
             cancelled = true;
             break;
         }
         let mut encoded = Vec::with_capacity(chunk.len());
-        for (source, folder) in chunk {
-            match super::encode_character_image_item(&dir, source, folder.clone()) {
-                Ok(item) => encoded.push(item),
+        for item in chunk {
+            if cancel.load(Ordering::Relaxed) {
+                cancelled = true;
+                break;
+            }
+            let read_res = (|| -> std::io::Result<Vec<u8>> {
+                let mut entry = zip.by_index(item.index)?;
+                let mut buf = Vec::with_capacity(entry.size().min(MAX_IMAGE_BYTES) as usize);
+                std::io::Read::read_to_end(&mut entry, &mut buf)?;
+                Ok(buf)
+            })();
+            match read_res {
+                Ok(bytes) => match super::encode_character_image_bytes(&dir, &bytes, &item.file_name, item.folder.clone()) {
+                    Ok(enc) => encoded.push(enc),
+                    Err(_) => failed += 1,
+                },
                 Err(_) => failed += 1,
             }
             done += 1;
@@ -196,6 +293,9 @@ pub fn run_asset_zip_worker(
         if !encoded.is_empty() {
             let mut store = db.lock().map_err(internal)?;
             super::commit_character_image_chunk(&mut store, &character_id, encoded)?;
+        }
+        if cancelled {
+            break;
         }
         let is_last = done >= total;
         on_progress(AssetZipProgress {
@@ -218,6 +318,8 @@ pub fn run_asset_zip_worker(
             cancelled,
         });
     }
+    drop(zip);
+    cleanup_dropped_path(&zip_path);
     Ok(())
 }
 
@@ -282,20 +384,54 @@ pub fn cancel_asset_zip(state: State<'_, AppState>, job_id: String) -> Result<bo
 
 #[tauri::command]
 #[specta::specta]
-pub fn add_character_images_zip(state: State<'_, AppState>, character_id: String, zip_path: String) -> Result<Vec<CharacterImage>> {
-    let tmp = std::env::temp_dir().join(format!("sandcastle-zip-{}", uuid::Uuid::new_v4()));
-    let result = extract_zip_images(Path::new(&zip_path), &tmp).and_then(|items| super::add_character_images_in(&state, &character_id, items));
-    let _ = fs::remove_dir_all(&tmp);
-    result
+pub async fn add_character_images_zip(state: State<'_, AppState>, character_id: String, zip_path: String) -> Result<Vec<CharacterImage>> {
+    let db = state.db.clone();
+    let app_data = state.app_data.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = super::character_images_dir(&app_data, &character_id)?;
+        {
+            let guard = db.lock().map_err(internal)?;
+            let _ = super::current_person(&guard, &character_id, "character")?;
+        }
+        let zip_buf = PathBuf::from(&zip_path);
+        let file = fs::File::open(&zip_buf).map_err(|e| validation(format!("Cannot open the ZIP: {e}")))?;
+        let mut zip = zip::ZipArchive::new(file).map_err(|e| validation(format!("Not a ZIP file: {e}")))?;
+        let entries = scan_zip_image_entries(&mut zip)?;
+        let mut all_added = Vec::with_capacity(entries.len());
+        for chunk in entries.chunks(ASSET_ZIP_CHUNK) {
+            let mut encoded = Vec::with_capacity(chunk.len());
+            for item in chunk {
+                let mut entry = zip.by_index(item.index).map_err(internal)?;
+                let mut buf = Vec::with_capacity(entry.size().min(MAX_IMAGE_BYTES) as usize);
+                std::io::Read::read_to_end(&mut entry, &mut buf).map_err(internal)?;
+                encoded.push(super::encode_character_image_bytes(&dir, &buf, &item.file_name, item.folder.clone())?);
+            }
+            let mut guard = db.lock().map_err(internal)?;
+            all_added.extend(super::commit_character_image_chunk(&mut guard, &character_id, encoded)?);
+        }
+        drop(zip);
+        cleanup_dropped_path(&zip_buf);
+        Ok(all_added)
+    })
+    .await
+    .map_err(internal)?
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn import_file_path(state: State<'_, AppState>, path: String) -> Result<import::Imported> {
-    let bytes = fs::read(&path).map_err(|e| validation(format!("Cannot read the file: {e}")))?;
-    let name = Path::new(&path).file_name().and_then(|n| n.to_str()).unwrap_or("file").to_owned();
-    let mut db = state.db.lock().map_err(internal)?;
-    import::import_file(&mut db, &state.app_data, &name, &bytes).map_err(|e| validation(e.to_string()))
+pub async fn import_file_path(state: State<'_, AppState>, path: String) -> Result<import::Imported> {
+    let db = state.db.clone();
+    let app_data = state.app_data.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path_buf = PathBuf::from(&path);
+        let bytes = fs::read(&path_buf).map_err(|e| validation(format!("Cannot read the file: {e}")))?;
+        let name = path_buf.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_owned();
+        let res = import::import_file_detached(&db, &app_data, &name, &bytes).map_err(|e| validation(e.to_string()));
+        cleanup_dropped_path(&path_buf);
+        res
+    })
+    .await
+    .map_err(internal)?
 }
 
 #[cfg(test)]
@@ -394,7 +530,7 @@ mod tests {
 
         let events = progress.lock().unwrap().clone();
         let dones: Vec<u32> = events.iter().map(|p| p.done).collect();
-        assert_eq!(dones, vec![24, 48, 60]);
+        assert_eq!(dones, vec![0, 24, 48, 60]);
         assert!(events.last().unwrap().finished);
         assert!(!events.last().unwrap().cancelled);
         assert!(!tmp1.exists(), "temp folder must be cleaned up on finish");
