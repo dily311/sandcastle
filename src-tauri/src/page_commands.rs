@@ -336,6 +336,37 @@ pub struct ThemeSetting {
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
+pub struct TimeSetting {
+    #[serde(default = "default_time_driver")]
+    pub default_driver: story::ClockDriver,
+    #[serde(default = "default_clock_cap_hours")]
+    pub clock_cap_hours: u32,
+    #[serde(default = "default_narrative_step_seconds")]
+    pub narrative_step_seconds: u32,
+}
+
+fn default_time_driver() -> story::ClockDriver {
+    story::ClockDriver::Realtime
+}
+fn default_clock_cap_hours() -> u32 {
+    story::clock::DEFAULT_CLOCK_CAP_HOURS as u32
+}
+fn default_narrative_step_seconds() -> u32 {
+    story::clock::DEFAULT_NARRATIVE_STEP_SECONDS as u32
+}
+
+impl Default for TimeSetting {
+    fn default() -> Self {
+        Self {
+            default_driver: default_time_driver(),
+            clock_cap_hours: default_clock_cap_hours(),
+            narrative_step_seconds: default_narrative_step_seconds(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSetting {
     pub language: String,
     pub selected_preset: String,
@@ -351,6 +382,8 @@ pub struct AppSetting {
     pub ai_call_log: bool,
     #[specta(type = specta_typescript::Unknown)]
     pub typing: Value,
+    #[serde(default)]
+    pub time: TimeSetting,
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -1486,6 +1519,7 @@ fn default_app_setting() -> AppSetting {
         check_updates_on_start: false,
         ai_call_log: false,
         typing: json!({"style":"blink","text":"","image":null}),
+        time: TimeSetting::default(),
     }
 }
 fn default_theme_setting() -> ThemeSetting {

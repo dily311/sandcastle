@@ -1,4 +1,4 @@
-use story::{clock, ClockMode, Event, NewEvent, Result, Store};
+use story::{clock, ClockDriver, Event, NewEvent, Result, Store};
 
 const START: &str = "2026-12-01T23:30:00+09:00";
 const ALL: &[&str] = &["me", "yuna", "minji"];
@@ -14,7 +14,7 @@ fn setup() -> Result<Store> {
     db.add_person("me", "persona", "나")?;
     db.add_person("yuna", "cast", "유나")?;
     db.add_person("minji", "cast", "민지")?;
-    db.create_story("book", "서점", ClockMode::Manual, START)?;
+    db.create_story("book", "서점", ClockDriver::Manual, START)?;
     Ok(db)
 }
 
@@ -53,7 +53,7 @@ fn s1_bookstore_promise() -> Result<()> {
     assert_eq!(bodies(&db.view("book", &["yuna", "minji"])?), [THREE]);
     assert_eq!(bodies(&db.view("book", ALL)?), [THREE]);
 
-    let branch = db.fork("book", first)?;
+    let branch = db.fork("book", first, START)?;
     assert_eq!(db.append(&branch, NewEvent::new(START, "scene", "message", FOUR, ALL))?, 2);
     for person in ALL {
         assert_eq!(bodies(&db.view(&branch, &[person])?), [THREE, FOUR]);
@@ -169,7 +169,7 @@ fn s7_recall_a_month_later() -> Result<()> {
     }
     assert_eq!(second_run_calls, 0);
     let fork_seq = db.view("book", ALL)?.iter().find(|event| event.at.starts_with("2026-12-10")).unwrap().seq;
-    let fork = db.fork("book", fork_seq)?;
+    let fork = db.fork("book", fork_seq, START)?;
     let mut fork_calls = 0;
     for day in 1..=9 {
         let date = format!("2026-12-{day:02}");

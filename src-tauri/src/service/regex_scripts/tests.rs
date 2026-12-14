@@ -6,7 +6,7 @@ fn scoped_scripts_are_ordered_filtered_and_editable_without_a_preset() -> story:
     let mut db = Store::in_memory()?;
     db.add_person("y", "character", "Yuna")?;
     db.add_person("m", "character", "Minji")?;
-    db.create_story("s", "Title", story::ClockMode::Real, "2026-12-01T12:00:00Z")?;
+    db.create_story("s", "Title", story::ClockDriver::Realtime, "2026-12-01T12:00:00Z")?;
     let script = |scope: &str, owner: Option<&str>, order: i32, find: &str, replacement: &str| {
         json!({
             "name":find,"findRegex":find,"replaceString":replacement,"scope":scope,"scopeId":owner,

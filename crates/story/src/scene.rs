@@ -2,7 +2,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::{ClockMode, Event, Result, Store};
+use crate::{clock, Event, Result, Store};
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -51,11 +51,12 @@ impl StoryInfo {
 }
 
 impl Store {
-    pub fn story_clock(&self, story: &str) -> Result<Option<String>> {
-        Ok(self
-            .0
-            .query_row("SELECT clock_at FROM story WHERE id=?", [story], |row| row.get(0))
-            .optional()?)
+    pub fn story_clock(&self, story: &str, now_real: &str) -> Result<Option<String>> {
+        match self.effective_clock(story, now_real) {
+            Ok(c) => Ok(Some(c.at)),
+            Err(crate::Error::MissingStory) => Ok(None),
+            Err(err) => Err(err),
+        }
     }
 
     pub fn list_branches(&self, story: &str) -> Result<Branch> {
@@ -150,10 +151,11 @@ impl Store {
         }
         let greetings = self.greetings(&initial, at)?;
         let meta = json!({"persona": story.persona, "people": story.people, "preset": story.preset, "profile": story.profile});
+        let (driver, _, _) = clock::app_time_defaults(&self.0);
         let tx = self.0.transaction()?;
         tx.execute(
-            "INSERT INTO story(id,title,clock_mode,clock_at,meta,pinned) VALUES (?,?,?,?,?,?)",
-            params![story.id, story.title, ClockMode::Real.as_str(), at, meta, story.pinned],
+            "INSERT INTO story(id,title,clock_mode,clock_driver,clock_at,clock_anchor_real_at,meta,pinned) VALUES (?,?,?,?,?,?,?,?)",
+            params![story.id, story.title, driver.compat_mode(), driver.as_str(), at, at, meta, story.pinned],
         )?;
         if let Some(first) = greetings.first() {
             let audience = initial.persona.iter().chain(&story.people).map(String::as_str).collect::<Vec<_>>();
@@ -266,7 +268,7 @@ mod tests {
         db.append("root", crate::fixture::message("keep", &["a"]))?;
         db.append("root", crate::fixture::message("extra", &["b"]).actor("b"))?;
         assert_eq!(db.person_message_count("b")?, 1);
-        let child = db.fork("root", 1)?;
+        let child = db.fork("root", 1, NOW)?;
         db.rename_story("root", "Renamed")?;
         db.pin_story("root", true)?;
         let first = &db.list_stories()?[0];
@@ -354,7 +356,7 @@ mod tests {
         assert!(db.recall("s", &["minji"], "yuna", 5)?.is_empty());
         assert!(!db.event_audience("s", seq)?.contains(&"minji".to_string()));
         db.set_presence("s", &["minji".into()], NOW)?;
-        let child = db.fork("s", seq)?;
+        let child = db.fork("s", seq, NOW)?;
         assert_eq!(db.get_presence(&child)?, ["b", "yuna"]);
         assert_eq!(db.get_presence("s")?, ["b", "minji"]);
         Ok(())

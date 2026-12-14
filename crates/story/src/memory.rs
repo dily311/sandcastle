@@ -153,9 +153,13 @@ impl Store {
         if match_query.is_none() && short_terms.is_empty() {
             return Ok(Vec::new());
         }
+        let now_clock = match self.story_clock(story, &chrono::Utc::now().to_rfc3339())? {
+            Some(at) => at,
+            None => return Ok(Vec::new()),
+        };
         let mut sql = format!(
             "{LINE}
-             SELECT e.story, e.seq, e.at, e.body, s.clock_at
+             SELECT e.story, e.seq, e.at, e.body
              FROM event_fts_map m
              JOIN line l ON l.id = m.story AND m.seq <= l.upto
              JOIN event e ON e.story = m.story AND e.seq = m.seq
@@ -182,8 +186,7 @@ impl Store {
         let mut stmt = self.0.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), |row| {
             let at: String = row.get(2)?;
-            let now: String = row.get(4)?;
-            let days = clock::elapsed(&at, &now).map(|duration| duration.num_days().max(0)).unwrap_or(0);
+            let days = clock::elapsed(&at, &now_clock).map(|duration| duration.num_days().max(0)).unwrap_or(0);
             Ok(RecallHit {
                 story: row.get(0)?,
                 seq: row.get::<_, i64>(1)?.to_string(),
@@ -268,8 +271,11 @@ impl Store {
         let excluded_days = excluded.iter().filter_map(|e| e.at.get(..10)).collect::<std::collections::HashSet<_>>();
         let items = Self::open_items_in(events);
         let current_day = self
-            .0
-            .query_row("SELECT substr(clock_at,1,10) FROM story WHERE id=?", [story], |r| r.get::<_, String>(0))?;
+            .effective_clock(story, &chrono::Utc::now().to_rfc3339())?
+            .at
+            .get(..10)
+            .unwrap_or_default()
+            .to_owned();
         let boundaries = Self::chapters_in(events);
         let current_boundary = boundaries.last().and_then(|chapter| chapter.seq.parse::<i64>().ok()).unwrap_or(0);
         let mut sections = Vec::<(String, UsedMemory)>::new();
@@ -667,7 +673,7 @@ impl Store {
     pub fn diary_bundle_sources(&self, story: &str, person: &str) -> Result<Vec<DiaryBundleSource>> {
         use chrono::{Datelike, Duration, NaiveDate, Weekday};
         let Some(today) = self
-            .story_clock(story)?
+            .story_clock(story, &chrono::Utc::now().to_rfc3339())?
             .and_then(|at| at.get(..10).map(str::to_owned))
             .and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok())
         else {

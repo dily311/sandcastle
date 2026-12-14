@@ -1,25 +1,28 @@
 use rusqlite::{params, OptionalExtension};
 
 use crate::{
+    clock,
     read::{LINE, WINS},
     Error, Result, Store,
 };
 
 impl Store {
-    pub fn fork(&mut self, story: &str, at_seq: i64) -> Result<String> {
+    pub fn fork(&mut self, story: &str, at_seq: i64, now_real: &str) -> Result<String> {
+        clock::parse(now_real)?;
         let sql = format!(
             "{LINE}
             INSERT INTO story(id, title, parent, fork_seq, clock_mode, clock_driver, clock_at,
                               clock_anchor_real_at, clock_paused, clock_cap_hours, meta)
             SELECT lower(hex(randomblob(16))), s.title, s.id, e.seq, s.clock_mode, s.clock_driver, e.at,
-                   s.clock_anchor_real_at, s.clock_paused, s.clock_cap_hours, s.meta
+                   CASE s.clock_driver WHEN 'realtime' THEN ?3 ELSE s.clock_anchor_real_at END,
+                   s.clock_paused, s.clock_cap_hours, s.meta
             FROM line l JOIN event e ON e.story = l.id AND e.seq = ?2 AND e.seq <= l.upto
             JOIN story s ON s.id = ?1
             WHERE {WINS} AND e.deleted = 0 AND s.deleted = 0 AND s.purged = 0
             RETURNING id"
         );
         self.0
-            .query_row(&sql, params![story, at_seq], |row| row.get(0))
+            .query_row(&sql, params![story, at_seq, now_real], |row| row.get(0))
             .optional()?
             .ok_or(Error::MissingEvent)
     }
@@ -35,11 +38,11 @@ mod tests {
         let mut db = store()?;
         db.append("root", message("first", &["a", "b"]))?;
         db.next_day("root", NOW, &["a"])?;
-        let child = db.fork("root", 2)?;
+        let child = db.fork("root", 2, NOW)?;
         db.append("root", message("original", &["b"]))?;
-        assert!(matches!(db.fork(&child, 3), Err(Error::MissingEvent)));
+        assert!(matches!(db.fork(&child, 3, NOW), Err(Error::MissingEvent)));
         assert_eq!(db.append(&child, message("child", &["a"]))?, 3);
-        let nested = db.fork(&child, 1)?;
+        let nested = db.fork(&child, 1, NOW)?;
         assert_eq!(db.append(&nested, message("nested", &["b"]))?, 2);
         let line = db.line(&nested)?;
         assert_eq!(line.len(), 2);
@@ -71,7 +74,7 @@ mod tests {
         )?;
         assert_eq!(db.person_story_count("b")?, 1);
         db.append("scene", message("parent", &["a", "b"]))?;
-        let child = db.fork("scene", 1)?;
+        let child = db.fork("scene", 1, NOW)?;
         let info = db.story_info(&child)?.unwrap();
         assert_eq!(info.persona.as_deref(), Some("a"));
         assert_eq!(info.people, ["b"]);
@@ -97,7 +100,7 @@ mod tests {
         db.append("root", message("second", &["a", "b"]))?;
         db.add_bookmark("root", 1, Some("keep"))?;
         db.add_bookmark("root", 2, Some("exclude"))?;
-        let child = db.fork("root", 1)?;
+        let child = db.fork("root", 1, NOW)?;
         let bookmarks = db.list_bookmarks(&child)?;
         assert_eq!(bookmarks.len(), 1);
         assert_eq!(bookmarks[0].story, "root");

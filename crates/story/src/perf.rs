@@ -54,17 +54,17 @@ fn page_100k_with_depth3_fork_and_shadows_is_under_10ms() -> Result<()> {
     ",
     )?;
 
-    let b1 = db.fork("root", 99_900)?;
+    let b1 = db.fork("root", 99_900, crate::fixture::NOW)?;
     for i in 0..30 {
         let seq = 20_000 - i * 4;
         db.edit(&b1, seq, &format!("b1 shadow {seq}"))?;
     }
-    let b2 = db.fork(&b1, 99_800)?;
+    let b2 = db.fork(&b1, 99_800, crate::fixture::NOW)?;
     for i in 0..30 {
         let seq = 50_000 - i * 4;
         db.edit(&b2, seq, &format!("b2 shadow {seq}"))?;
     }
-    let b3 = db.fork(&b2, 99_700)?;
+    let b3 = db.fork(&b2, 99_700, crate::fixture::NOW)?;
     for i in 0..40 {
         let seq = 99_700 - i * 4;
         db.edit(&b3, seq, &format!("b3 shadow {seq}"))?;

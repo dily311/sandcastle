@@ -478,7 +478,8 @@ fn memory_profile(db: &Store) -> story::Result<Option<ProviderProfile>> {
 }
 
 fn memory_backfill_candidates(db: &Store, story: &str) -> story::Result<Vec<MemoryBackfillCandidate>> {
-    let current_day = db.story_clock(story)?.and_then(|at| at.get(..10).map(str::to_owned)).unwrap_or_default();
+    let now = chrono::Utc::now().to_rfc3339();
+    let current_day = db.story_clock(story, &now)?.and_then(|at| at.get(..10).map(str::to_owned)).unwrap_or_default();
     let mut candidates = Vec::new();
     for person in db.list_people()? {
         let events = db.view(story, &[&person.id])?;
@@ -1109,7 +1110,8 @@ async fn auto_summarize_chapter_with_provider(
         if !store.plugin_enabled("memory").unwrap_or(false) {
             return;
         }
-        let day = match store.story_clock(&story_id).ok().flatten() {
+        let now = chrono::Utc::now().to_rfc3339();
+        let day = match store.story_clock(&story_id, &now).ok().flatten() {
             Some(at) => at.get(..10).unwrap_or_default().to_owned(),
             None => return,
         };
@@ -1236,14 +1238,14 @@ mod memory_trigger_tests {
     };
     use serde_json::json;
     use std::sync::{Arc, Mutex};
-    use story::{BudgetLimits, ClockMode, NewEvent, ProviderProfile, TaskState, Usage};
+    use story::{BudgetLimits, ClockDriver, NewEvent, ProviderProfile, TaskState, Usage};
 
     fn setup() -> Arc<Mutex<Store>> {
         let mut db = Store::in_memory().unwrap();
         db.add_person("me", "persona", "Me").unwrap();
         db.add_person("minji", "character", "Minji").unwrap();
         db.add_person("yuna", "character", "Yuna").unwrap();
-        db.create_story("s", "Story", ClockMode::Manual, "2026-12-01T12:00:00Z").unwrap();
+        db.create_story("s", "Story", ClockDriver::Manual, "2026-12-01T12:00:00Z").unwrap();
         db.set_plugin_enabled("memory", true).unwrap();
         db.save_profile(&ProviderProfile {
             id: "p".into(),
@@ -1319,7 +1321,7 @@ mod memory_trigger_tests {
     fn fifteen_cached_diaries() -> Arc<Mutex<Store>> {
         let mut base = Store::in_memory().unwrap();
         base.add_person("yuna", "character", "Yuna").unwrap();
-        base.create_story("s", "Story", ClockMode::Manual, "2026-12-01T12:00:00Z").unwrap();
+        base.create_story("s", "Story", ClockDriver::Manual, "2026-12-01T12:00:00Z").unwrap();
         base.set_plugin_enabled("memory", true).unwrap();
         base.save_profile(&ProviderProfile {
             id: "p".into(),
@@ -1815,10 +1817,11 @@ pub fn send(state: State<'_, AppState>, story: String, text: String, request_id:
             .profile
             .ok_or_else(|| AppError::validation("No provider profile selected", None).to_response())?;
         let text = resources.scripts.stored(&text, RegexPlacement::UserInput, false);
-        let old_clock = db.story_clock(&story).map_err(internal)?.unwrap_or_default();
-        db.append_user_message(&story, &request.viewer_persona, &request.speakers, &text, &chrono::Utc::now().to_rfc3339())
+        let now = chrono::Utc::now().to_rfc3339();
+        let old_clock = db.story_clock(&story, &now).map_err(internal)?.unwrap_or_default();
+        db.append_user_message(&story, &request.viewer_persona, &request.speakers, &text, &now)
             .map_err(internal)?;
-        let new_clock = db.story_clock(&story).map_err(internal)?.unwrap_or_default();
+        let new_clock = db.story_clock(&story, &now).map_err(internal)?.unwrap_or_default();
         (request, profile, (old_clock, new_clock))
     };
     tauri::async_runtime::spawn(auto_write_diaries_after_day_change(
@@ -1905,15 +1908,16 @@ fn start_generation(state: &AppState, request: GenerateRequest, profile: Provide
             }
             .to_owned();
             if let Ok(mut store) = db.lock() {
-                let clock_before = store.story_clock(&completion_request.story).ok().flatten().unwrap_or_default();
+                let now = chrono::Utc::now().to_rfc3339();
+                let clock_before = store.story_clock(&completion_request.story, &now).ok().flatten().unwrap_or_default();
                 let before = store
                     .line(&completion_request.story)
                     .ok()
                     .and_then(|line| line.last().map(|event| event.seq))
                     .unwrap_or_default();
-                if let Ok(s) = generate::save_completion(&mut store, &completion_request, &task, &chrono::Utc::now().to_rfc3339()) {
+                if let Ok(s) = generate::save_completion(&mut store, &completion_request, &task, &now) {
                     seq = s.map(|value| value.to_string());
-                    let clock_after = store.story_clock(&completion_request.story).ok().flatten().unwrap_or_default();
+                    let clock_after = store.story_clock(&completion_request.story, &now).ok().flatten().unwrap_or_default();
                     if story::clock::day_changed(&clock_before, &clock_after).unwrap_or(false) {
                         closed_day = Some((clock_before, clock_after));
                     }
@@ -2093,7 +2097,50 @@ pub fn fork_at(state: State<'_, AppState>, story: String, seq: String) -> Result
     let seq = seq
         .parse::<i64>()
         .map_err(|_| AppError::validation("Invalid event sequence", None).to_response())?;
-    state.db.lock().map_err(internal)?.fork(&story, seq).map_err(internal)
+    let now = chrono::Utc::now().to_rfc3339();
+    state.db.lock().map_err(internal)?.fork(&story, seq, &now).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_story_clock(state: State<'_, AppState>, story: String) -> Result<story::StoryClock> {
+    let now = chrono::Utc::now().to_rfc3339();
+    state.db.lock().map_err(internal)?.effective_clock(&story, &now).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_story_clock_driver(state: State<'_, AppState>, story: String, driver: story::ClockDriver) -> Result<story::StoryClock> {
+    let now = chrono::Utc::now().to_rfc3339();
+    state.db.lock().map_err(internal)?.set_clock_driver(&story, driver, &now).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_story_clock_paused(state: State<'_, AppState>, story: String, paused: bool) -> Result<story::StoryClock> {
+    let now = chrono::Utc::now().to_rfc3339();
+    state.db.lock().map_err(internal)?.set_clock_paused(&story, paused, &now).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn resolve_story_clock_gap(state: State<'_, AppState>, story: String, keep_elapsed: bool) -> Result<story::StoryClock> {
+    let now = chrono::Utc::now().to_rfc3339();
+    state
+        .db
+        .lock()
+        .map_err(internal)?
+        .resolve_clock_gap(&story, keep_elapsed, &now)
+        .map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_story_clock_cap(state: State<'_, AppState>, story: String, hours: Option<u32>) -> Result<story::StoryClock> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut db = state.db.lock().map_err(internal)?;
+    db.set_clock_cap(&story, hours).map_err(internal)?;
+    db.effective_clock(&story, &now).map_err(internal)
 }
 
 #[tauri::command]
@@ -2246,6 +2293,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             create_story,
             list_scene,
             load_story_page,
+            get_story_clock,
+            set_story_clock_driver,
+            set_story_clock_paused,
+            resolve_story_clock_gap,
+            set_story_clock_cap,
             get_presence,
             set_presence,
             add_image,

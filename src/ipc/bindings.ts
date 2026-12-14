@@ -20,6 +20,11 @@ export const commands = {
 	createStory: (title: string, persona: string | null, people: string[], preset: string | null, profile: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryInfo_Serialize>("create_story", { title, persona, people, preset, profile }, options),
 	listScene: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<SceneEvent_Serialize[]>("list_scene", { story }, options),
 	loadStoryPage: (story: string, channel: string | null, before: string | null, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<ScenePage_Serialize>("load_story_page", { story, channel, before, limit }, options),
+	getStoryClock: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<StoryClock_Serialize>("get_story_clock", { story }, options),
+	setStoryClockDriver: (story: string, driver: ClockDriver, options?: InvokeOptions) => __TAURI_INVOKE<StoryClock_Serialize>("set_story_clock_driver", { story, driver }, options),
+	setStoryClockPaused: (story: string, paused: boolean, options?: InvokeOptions) => __TAURI_INVOKE<StoryClock_Serialize>("set_story_clock_paused", { story, paused }, options),
+	resolveStoryClockGap: (story: string, keepElapsed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<StoryClock_Serialize>("resolve_story_clock_gap", { story, keepElapsed }, options),
+	setStoryClockCap: (story: string, hours: number | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryClock_Serialize>("set_story_clock_cap", { story, hours }, options),
 	getPresence: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("get_presence", { story }, options),
 	setPresence: (story: string, people: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_presence", { story, people }, options),
 	addImage: (story: string, afterSeq: string | null, fileName: string, bytes: number[], options?: InvokeOptions) => __TAURI_INVOKE<AddedImage>("add_image", { story, afterSeq, fileName, bytes }, options),
@@ -243,6 +248,7 @@ export type AppSetting_Deserialize = {
 	checkUpdatesOnStart: boolean,
 	aiCallLog?: boolean,
 	typing: unknown,
+	time?: TimeSetting_Deserialize,
 };
 
 export type AppSetting_Serialize = {
@@ -258,6 +264,7 @@ export type AppSetting_Serialize = {
 	checkUpdatesOnStart: boolean,
 	aiCallLog: boolean,
 	typing: unknown,
+	time: TimeSetting_Serialize,
 };
 
 export type AvatarFit = {
@@ -578,6 +585,14 @@ export type Character_Serialize = {
 	messageCount: number | null,
 	createdAt: number | null,
 	updatedAt: number | null,
+};
+
+export type ClockDriver = "realtime" | "narrative" | "manual";
+
+export type ClockGap = {
+	awayHours: number,
+	capHours: number,
+	resumeAt: string,
 };
 
 export type ContextCacheDiag = ContextCacheDiag_Serialize | ContextCacheDiag_Deserialize;
@@ -1349,6 +1364,22 @@ export type ScenePage_Serialize = {
 	nextBefore: string | null,
 };
 
+export type StoryClock = StoryClock_Serialize | StoryClock_Deserialize;
+
+export type StoryClock_Deserialize = {
+	at: string,
+	driver: ClockDriver,
+	paused: boolean,
+	gap?: ClockGap | null,
+};
+
+export type StoryClock_Serialize = {
+	at: string,
+	driver: ClockDriver,
+	paused: boolean,
+	gap: ClockGap | null,
+};
+
 export type StoryInfo = StoryInfo_Serialize | StoryInfo_Deserialize;
 
 export type StoryInfo_Deserialize = {
@@ -1582,6 +1613,20 @@ export type ThemeSetting_Serialize = {
 	textFont: string | null,
 	monoFont: string | null,
 	chat: ThemeChatSetting_Serialize,
+};
+
+export type TimeSetting = TimeSetting_Serialize | TimeSetting_Deserialize;
+
+export type TimeSetting_Deserialize = {
+	defaultDriver?: ClockDriver,
+	clockCapHours?: number,
+	narrativeStepSeconds?: number,
+};
+
+export type TimeSetting_Serialize = {
+	defaultDriver: ClockDriver,
+	clockCapHours: number,
+	narrativeStepSeconds: number,
 };
 
 export type TrashItem = {

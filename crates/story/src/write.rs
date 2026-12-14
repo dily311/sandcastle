@@ -1,7 +1,8 @@
+use chrono::TimeDelta;
 use rusqlite::{params, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 
-use crate::{clock, read, ClockMode, Error, Result, Store};
+use crate::{clock, read, ClockDriver, Error, Result, Store};
 
 pub(crate) enum Mutation<'a> {
     Reply {
@@ -78,27 +79,46 @@ impl Store {
 
     pub(crate) fn insert_event(tx: &rusqlite::Transaction<'_>, story: &str, event: NewEvent<'_>, advance: bool) -> Result<i64> {
         clock::parse(event.real_at)?;
-        let (seq, mode, current): (i64, String, String) = tx.query_row(
-            "SELECT 1 + max(coalesce((SELECT max(seq) FROM event WHERE story = s.id), 0), coalesce(s.fork_seq, 0)),
-                    clock_mode, clock_at FROM story s WHERE id = ? AND purged = 0",
+        let seq: i64 = tx.query_row(
+            "SELECT 1 + max(coalesce((SELECT max(seq) FROM event WHERE story = s.id), 0), coalesce(s.fork_seq, 0))
+             FROM story s WHERE id = ? AND purged = 0",
             [story],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.get(0),
         )?;
-        let tomorrow;
-        let at = if mode == ClockMode::Real.as_str() {
-            if advance || event.at.is_some_and(|at| at != event.real_at) {
-                return Err(Error::RealClock);
+        let eff = clock::effective_clock_conn(tx, story, event.real_at)?;
+        let (_, _, narrative_step_secs) = clock::app_time_defaults(tx);
+
+        let at: String = match eff.driver {
+            ClockDriver::Realtime => {
+                if advance || event.at.is_some_and(|at| at != event.real_at && at != eff.at) {
+                    return Err(Error::RealClock);
+                }
+                eff.at.clone()
             }
-            event.real_at
-        } else if advance {
-            tomorrow = clock::next_day(&current)?;
-            &tomorrow
-        } else if let Some(at) = event.at {
-            clock::parse(at)?;
-            at
-        } else {
-            &current
+            ClockDriver::Narrative => {
+                if advance {
+                    clock::next_day(&eff.at)?
+                } else if let Some(explicit) = event.at {
+                    clock::parse(explicit)?;
+                    explicit.to_owned()
+                } else if event.kind == "message" && narrative_step_secs > 0 {
+                    (clock::parse(&eff.at)? + TimeDelta::seconds(narrative_step_secs)).to_rfc3339()
+                } else {
+                    eff.at.clone()
+                }
+            }
+            ClockDriver::Manual => {
+                if advance {
+                    clock::next_day(&eff.at)?
+                } else if let Some(explicit) = event.at {
+                    clock::parse(explicit)?;
+                    explicit.to_owned()
+                } else {
+                    eff.at.clone()
+                }
+            }
         };
+
         tx.execute(
             "INSERT INTO event(story, seq, at, real_at, channel, kind, actor, actor_name, place, body, meta, uid)
              VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT name FROM person WHERE id = ?), ?, ?, ?, lower(hex(randomblob(16))))",
@@ -122,8 +142,18 @@ impl Store {
                 insert.execute(params![story, seq, person])?;
             }
         }
-        if at != current {
-            tx.execute("UPDATE story SET clock_at = ? WHERE id = ?", [at, story])?;
+        match eff.driver {
+            ClockDriver::Realtime => {
+                tx.execute(
+                    "UPDATE story SET clock_at = ?1, clock_anchor_real_at = ?2 WHERE id = ?3",
+                    params![at, event.real_at, story],
+                )?;
+            }
+            ClockDriver::Narrative | ClockDriver::Manual => {
+                if at != eff.at {
+                    tx.execute("UPDATE story SET clock_at = ?1 WHERE id = ?2", params![at, story])?;
+                }
+            }
         }
         Ok(seq)
     }
@@ -408,7 +438,7 @@ mod tests {
         for i in 1..=5 {
             db.append("root", message(&format!("m{i}"), &["a"]))?;
         }
-        let child = db.fork("root", 5)?;
+        let child = db.fork("root", 5, crate::fixture::NOW)?;
         db.0.execute(
             "INSERT INTO event(story, seq, at, real_at, channel, kind, body, meta, uid)
              VALUES (?1, 3, ?2, ?2, 'scene', 'message', 'shadow3', '{}', lower(hex(randomblob(16))))",

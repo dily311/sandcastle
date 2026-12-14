@@ -2,7 +2,7 @@ use std::path::Path;
 
 use rusqlite::{params, Connection, TransactionBehavior};
 
-use crate::{clock, ClockMode, Error, Result};
+use crate::{clock, ClockDriver, Error, Result};
 
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_story.sql"),
@@ -79,11 +79,12 @@ impl Store {
         Ok(())
     }
 
-    pub fn create_story(&mut self, id: &str, title: &str, mode: ClockMode, at: &str) -> Result<()> {
+    pub fn create_story(&mut self, id: &str, title: &str, driver: ClockDriver, at: &str) -> Result<()> {
         clock::parse(at)?;
         self.0.execute(
-            "INSERT INTO story(id, title, clock_mode, clock_at) VALUES (?, ?, ?, ?)",
-            params![id, title, mode.as_str(), at],
+            "INSERT INTO story(id, title, clock_mode, clock_driver, clock_at, clock_anchor_real_at)
+             VALUES (?, ?, ?, ?, ?, ?)",
+            params![id, title, driver.compat_mode(), driver.as_str(), at, at],
         )?;
         Ok(())
     }
@@ -100,7 +101,7 @@ mod tests {
         assert!(db.add_person("p", "unknown", "P").is_err());
         db.add_person("p", "cast", "P")?;
         assert!(db.add_person("p", "persona", "P").is_err());
-        assert!(db.create_story("s", "Story", ClockMode::Real, "yesterday").is_err());
+        assert!(db.create_story("s", "Story", ClockDriver::Realtime, "yesterday").is_err());
         Ok(())
     }
 
@@ -112,7 +113,7 @@ mod tests {
         {
             let mut db = Store::open(&path)?;
             db.add_person("a", "character", "A")?;
-            db.create_story("s", "Story", ClockMode::Real, NOW)?;
+            db.create_story("s", "Story", ClockDriver::Realtime, NOW)?;
             db.append("s", message("hello", &["a"]))?;
         }
         let db = Store::open(&path)?;
@@ -131,7 +132,8 @@ mod tests {
         conn.pragma_update(None, "user_version", 1)?;
         let mut old = Store(conn);
         old.add_person("a", "character", "A")?;
-        old.create_story("s", "Story", ClockMode::Real, NOW)?;
+        old.0
+            .execute("INSERT INTO story(id, title, clock_mode, clock_at) VALUES ('s', 'Story', 'real', ?1)", [NOW])?;
         old.0.execute(
             "INSERT INTO event(story, seq, at, real_at, channel, kind, body, meta) VALUES ('s', 1, ?1, ?1, 'scene', 'message', 'before', '{}')",
             [NOW],
@@ -152,7 +154,8 @@ mod tests {
         }
         conn.pragma_update(None, "user_version", 10)?;
         let mut old = Store(conn);
-        old.create_story("s", "Title", ClockMode::Real, NOW)?;
+        old.0
+            .execute("INSERT INTO story(id, title, clock_mode, clock_at) VALUES ('s', 'Title', 'real', ?1)", [NOW])?;
         old.add_person("a", "persona", "Alice")?;
         old.0.execute(
             "INSERT INTO event(story, seq, at, real_at, channel, kind, body, meta) VALUES ('s', 1, ?1, ?1, 'scene', 'message', 'hello', '{}')",
@@ -190,7 +193,8 @@ mod tests {
             conn.pragma_update(None, "user_version", 10)?;
             let mut old = Store(conn);
             old.add_person("a", "persona", "Alice")?;
-            old.create_story("s", "Title", ClockMode::Real, NOW)?;
+            old.0
+                .execute("INSERT INTO story(id, title, clock_mode, clock_at) VALUES ('s', 'Title', 'real', ?1)", [NOW])?;
             old.0.execute(
                 "INSERT INTO event(story, seq, at, real_at, channel, kind, body, meta) VALUES ('s', 1, ?1, ?1, 'scene', 'message', 'before upgrade', '{}')",
                 [NOW],

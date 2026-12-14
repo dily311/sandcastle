@@ -244,7 +244,7 @@ fn read_person(row: &rusqlite::Row<'_>) -> rusqlite::Result<Person> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ClockMode, ImageAsset, NewEvent};
+    use crate::{ClockDriver, ImageAsset, NewEvent};
     use serde_json::json;
 
     #[test]
@@ -280,7 +280,7 @@ mod tests {
         assert!(db.delete_person("p")?);
 
         db.upsert_person(&person)?;
-        db.create_story("s", "Story", ClockMode::Manual, "2026-12-01T12:00:00Z")?;
+        db.create_story("s", "Story", ClockDriver::Manual, "2026-12-01T12:00:00Z")?;
         db.append("s", NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "hello", &["p"]))?;
         let error = db.delete_person("p").unwrap_err();
         assert!(error.to_string().contains("referenced"));

@@ -14,8 +14,8 @@ fn s10_nested_cow_edit_delete_fts_open_items_and_bookmarks() -> Result<()> {
     }
     db.add_bookmark("root", 2, Some("mark2"))?;
 
-    let b = db.fork("root", 4)?;
-    let c = db.fork(&b, 3)?;
+    let b = db.fork("root", 4, NOW)?;
+    let c = db.fork(&b, 3, NOW)?;
 
     // 1. Edit in leaf C only creates shadow in C (total rows for seq 2 == 2).
     db.edit(&c, 2, "c")?;
@@ -60,7 +60,7 @@ fn s10_nested_cow_edit_delete_fts_open_items_and_bookmarks() -> Result<()> {
     assert_eq!(db.append(&c, message("c4", &["a", "b"]))?, 4);
 
     // 5. Forking B at deleted seq 1 fails with MissingEvent.
-    assert!(matches!(db.fork(&b, 1), Err(Error::MissingEvent)));
+    assert!(matches!(db.fork(&b, 1, NOW), Err(Error::MissingEvent)));
 
     // 6. Deleting seq 2 in B clears B's bookmark while A's and C's stay intact.
     db.delete(&b, 2)?;
@@ -78,7 +78,7 @@ fn s10_cow_isolates_open_items_chapters_candidates_and_hidden() -> Result<()> {
     let open_seq = db.append("root", open_ev)?;
     let chap_seq = db.split_chapter("root", m1, "Chapter 1", &["a", "b"], NOW)?;
 
-    let b = db.fork("root", chap_seq)?;
+    let b = db.fork("root", chap_seq, NOW)?;
 
     // Deleting open item and chapter in B does not affect A.
     db.delete(&b, open_seq)?;

@@ -37,6 +37,8 @@
 	import UsedMemoryDialog from "$/features/memory/UsedMemoryDialog.svelte";
 	import { memoryStore, type MemoryStore } from "$/features/memory/memoryStore.svelte";
 	import type { MemoryTabId, UsedMemoryRow } from "$/features/memory/types";
+	import type { StoryClock_Serialize as StoryClock } from "$/ipc/bindings";
+	import { call, commands } from "$shared/ipc/client";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
 	import { toasts } from "$shared/stores/toast.svelte";
@@ -282,6 +284,8 @@
 	]);
 
 	let scroller: HTMLDivElement | undefined = $state();
+	let storyClock = $state<StoryClock | null>(null);
+	let resolvingGap = $state(false);
 	let stick = true;
 
 	onMount(() => {
@@ -330,13 +334,32 @@
 	});
 
 	$effect(() => {
-		void store.activeStoryId;
+		const storyId = store.activeStoryId;
 		shownFrom = -1;
 		highlightedSeq = null;
 		readMode = false;
 		stick = true;
+		storyClock = null;
+		if (storyId) {
+			void call(commands.getStoryClock(storyId), { silent: true })
+				.then((clock) => {
+					if (store.activeStoryId === storyId) storyClock = clock;
+				})
+				.catch(() => {});
+		}
 		void scrollToEnd(true);
 	});
+
+	async function resolveClockGap(keepElapsed: boolean) {
+		const storyId = store.activeStoryId;
+		if (!storyId || resolvingGap) return;
+		resolvingGap = true;
+		try {
+			storyClock = await call(commands.resolveStoryClockGap(storyId, keepElapsed), { silent: true });
+		} finally {
+			resolvingGap = false;
+		}
+	}
 
 	$effect(() => {
 		void store.events.length;
@@ -694,6 +717,21 @@
 		{/if}
 
 		<section class="reader" bind:this={readerEl}>
+			{#if storyClock?.gap}
+				<div class="clock-gap-banner" role="status">
+					<span class="clock-gap-text">
+						{storyClock.gap.awayHours}시간이 지났어요. 지금 시각으로 이어갈까요?
+					</span>
+					<div class="clock-gap-actions">
+						<Button size="sm" variant="primary" disabled={resolvingGap} onclick={() => void resolveClockGap(true)}>
+							그대로 진행
+						</Button>
+						<Button size="sm" variant="ghost" disabled={resolvingGap} onclick={() => void resolveClockGap(false)}>
+							직전 시각에서 이어가기
+						</Button>
+					</div>
+				</div>
+			{/if}
 			<div class="scroll sc-chat-scroll" bind:this={scroller} {onscroll}>
 				{#if !activeStory}
 					<EmptyState title={$_("scene.noStorySelectedTitle")} description={$_("scene.noStorySelectedDesc")}>
@@ -1002,6 +1040,26 @@
 		min-height: 0;
 		background: var(--surface);
 		position: relative;
+	}
+	.clock-gap-banner {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		padding: var(--space-2) var(--space-4);
+		background: var(--surface-2);
+		border-bottom: 1px solid var(--border);
+		font-size: var(--text-sm);
+		color: var(--text);
+	}
+	.clock-gap-text {
+		flex: 1;
+	}
+	.clock-gap-actions {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		flex-shrink: 0;
 	}
 	.scroll {
 		flex: 1;

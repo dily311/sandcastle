@@ -25,6 +25,7 @@ const FALLBACK: AppSetting = {
 	checkUpdatesOnStart: false,
 	aiCallLog: false,
 	typing: { style: "blink", text: "", image: null },
+	time: { defaultDriver: "realtime", clockCapHours: 24, narrativeStepSeconds: 60 },
 };
 
 export function readTypingSetting(raw: unknown): TypingSetting {

@@ -252,7 +252,7 @@ mod tests {
         assert_eq!(root_threads[0].members, vec!["a", "b", "yuna"]);
 
         // Fork before invite: B does NOT have yuna.
-        let b = db.fork("root", create_seq)?;
+        let b = db.fork("root", create_seq, NOW)?;
         let b_threads = db.threads(&b)?;
         assert_eq!(b_threads.len(), 1);
         assert_eq!(b_threads[0].members, vec!["a", "b"]);

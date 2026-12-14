@@ -22,7 +22,7 @@ mod perf;
 
 pub use activity::{AiCallLog, TaskHistoryItem};
 pub use assets::ImageAsset;
-pub use clock::ClockMode;
+pub use clock::{ClockDriver, ClockGap, StoryClock};
 pub use db::Store;
 pub use library::{LibraryItem, Person};
 pub use memory::{Chapter, Diary, DiaryBundle, DiaryBundleSource, MemoryBlock, MemoryRow, OpenItem, RecallHit, UsedMemory};
@@ -81,7 +81,7 @@ mod fixture {
 
     pub fn store() -> Result<Store> {
         let mut db = Store::in_memory()?;
-        db.create_story("root", "Root", ClockMode::Manual, NOW)?;
+        db.create_story("root", "Root", ClockDriver::Manual, NOW)?;
         db.add_person("a", "persona", "Alice")?;
         db.add_person("b", "character", "Bob")?;
         Ok(db)

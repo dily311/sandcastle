@@ -4,11 +4,11 @@ use crate::{
     error::ErrorCode,
     models::ai_service::ChatOptions,
 };
-use story::{BudgetLimits, ClockMode};
+use story::{BudgetLimits, ClockDriver};
 
 fn store() -> Store {
     let mut db = Store::in_memory().unwrap();
-    db.create_story("s", "Story", ClockMode::Manual, "2026-12-01T12:00:00Z").unwrap();
+    db.create_story("s", "Story", ClockDriver::Manual, "2026-12-01T12:00:00Z").unwrap();
     db
 }
 
@@ -146,7 +146,7 @@ async fn restart_never_resends_an_interrupted_request() {
     let path = dir.path().join("app.db");
     {
         let mut db = Store::open(&path).unwrap();
-        db.create_story("s", "Story", ClockMode::Real, "2026-12-01T12:00:00Z").unwrap();
+        db.create_story("s", "Story", ClockDriver::Realtime, "2026-12-01T12:00:00Z").unwrap();
         db.begin_task("s", &Usage::new("lost", "openai", "gpt-4o", "scene"), story::RunBy::User)
             .unwrap();
         db.save_draft("lost", "앞").unwrap();
