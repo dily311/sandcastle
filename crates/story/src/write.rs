@@ -1,7 +1,20 @@
-use rusqlite::{params, TransactionBehavior};
+use rusqlite::{params, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 
-use crate::{clock, ClockMode, Error, Result, Store};
+use crate::{clock, read, ClockMode, Error, Result, Store};
+
+pub(crate) enum Mutation<'a> {
+    Reply {
+        body: &'a str,
+        lint: Option<Value>,
+        push: bool,
+    },
+    Choose(usize),
+    Hidden(bool),
+    Delete,
+    #[allow(dead_code)]
+    Purge,
+}
 
 pub struct NewEvent<'a> {
     pub real_at: &'a str,
@@ -116,14 +129,7 @@ impl Store {
     }
 
     pub fn set_message_hidden(&mut self, story: &str, seq: i64, hidden: bool) -> Result<()> {
-        let changed = self.0.execute(
-            "UPDATE event SET meta=json_set(meta,'$.hidden',json(?)) WHERE story=? AND seq=? AND kind='message' AND deleted=0",
-            params![hidden.to_string(), story, seq],
-        )?;
-        if changed == 0 {
-            return Err(Error::MissingEvent);
-        }
-        Ok(())
+        self.mutate_entry(story, seq, Mutation::Hidden(hidden))
     }
 
     pub fn edit(&mut self, story: &str, seq: i64, body: &str) -> Result<()> {
@@ -131,31 +137,11 @@ impl Store {
     }
 
     pub fn replace_reply(&mut self, story: &str, seq: i64, body: &str, lint: Option<Value>) -> Result<()> {
-        self.update_message(story, seq, |old, meta, index| {
-            meta.as_object_mut()
-                .unwrap()
-                .entry("edits")
-                .or_insert(json!([]))
-                .as_array_mut()
-                .unwrap()
-                .push(json!(old));
-            if meta["candidates"].is_array() {
-                *meta["candidates"].get_mut(index).ok_or(Error::MissingEvent)? = json!(body);
-            }
-            meta.as_object_mut().unwrap().remove("lint");
-            if let Some(lint) = lint {
-                meta["lint"] = lint;
-            }
-            Ok(body.to_owned())
-        })
+        self.mutate_entry(story, seq, Mutation::Reply { body, lint, push: false })
     }
 
     pub fn choose_candidate(&mut self, story: &str, seq: i64, index: usize) -> Result<()> {
-        self.update_message(story, seq, |_, meta, current| {
-            let body = meta["candidates"][index].as_str().ok_or(Error::MissingEvent)?.to_owned();
-            switch_candidate(meta, current, index);
-            Ok(body)
-        })
+        self.mutate_entry(story, seq, Mutation::Choose(index))
     }
 
     pub fn add_candidate(&mut self, story: &str, seq: i64, body: &str) -> Result<()> {
@@ -163,51 +149,151 @@ impl Store {
     }
 
     pub fn push_reply(&mut self, story: &str, seq: i64, body: &str, lint: Option<Value>) -> Result<()> {
-        self.update_message(story, seq, |old, meta, current| {
-            let candidates = meta
-                .as_object_mut()
-                .unwrap()
-                .entry("candidates")
-                .or_insert(json!([old]))
-                .as_array_mut()
-                .ok_or(Error::MissingEvent)?;
-            let index = candidates.len();
-            candidates.push(json!(body));
-            switch_candidate(meta, current, index);
-            if let Some(lint) = lint {
-                meta["lint"] = lint;
-            }
-            Ok(body.to_owned())
-        })
-    }
-
-    fn update_message(&mut self, story: &str, seq: i64, change: impl FnOnce(&str, &mut Value, usize) -> Result<String>) -> Result<()> {
-        use rusqlite::OptionalExtension;
-        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (body, mut meta): (String, Value) = tx
-            .query_row(
-                "SELECT body,meta FROM event WHERE story=? AND seq=? AND deleted=0 AND kind='message'",
-                params![story, seq],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?
-            .ok_or(Error::MissingEvent)?;
-        let index = meta["chosen"].as_u64().unwrap_or_default() as usize;
-        let next = change(&body, &mut meta, index)?;
-        tx.execute("UPDATE event SET body=?,meta=? WHERE story=? AND seq=?", params![next, meta, story, seq])?;
-        tx.commit()?;
-        Ok(())
+        self.mutate_entry(story, seq, Mutation::Reply { body, lint, push: true })
     }
 
     pub fn delete(&mut self, story: &str, seq: i64) -> Result<()> {
-        let changed = self
-            .0
-            .execute("UPDATE event SET deleted = 1 WHERE story = ? AND seq = ?", params![story, seq])?;
-        if changed == 0 {
+        self.mutate_entry(story, seq, Mutation::Delete)
+    }
+
+    pub(crate) fn mutate_entry(&mut self, branch: &str, seq: i64, mutation: Mutation<'_>) -> Result<()> {
+        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some((old, depth)) = read::winner(&tx, branch, seq)? else {
+            return Err(Error::MissingEvent);
+        };
+        if old.deleted && !matches!(mutation, Mutation::Purge) {
             return Err(Error::MissingEvent);
         }
+        if matches!(mutation, Mutation::Reply { .. } | Mutation::Choose(_) | Mutation::Hidden(_)) && old.kind != "message" {
+            return Err(Error::MissingEvent);
+        }
+
+        // Compute the new state up front so validation errors abort before touching child rows.
+        let mut next_body = old.body.clone();
+        let mut next_meta = old.meta.clone();
+        let mut next_deleted = old.deleted;
+        let mut next_purged = false;
+        match mutation {
+            Mutation::Reply { body, lint, push } => {
+                let current = next_meta["chosen"].as_u64().unwrap_or_default() as usize;
+                if push {
+                    let candidates = next_meta
+                        .as_object_mut()
+                        .ok_or(Error::MissingEvent)?
+                        .entry("candidates")
+                        .or_insert(json!([old.body]))
+                        .as_array_mut()
+                        .ok_or(Error::MissingEvent)?;
+                    let index = candidates.len();
+                    candidates.push(json!(body));
+                    switch_candidate(&mut next_meta, current, index);
+                    if let Some(lint) = lint {
+                        next_meta["lint"] = lint;
+                    }
+                } else {
+                    let obj = next_meta.as_object_mut().ok_or(Error::MissingEvent)?;
+                    obj.entry("edits")
+                        .or_insert(json!([]))
+                        .as_array_mut()
+                        .ok_or(Error::MissingEvent)?
+                        .push(json!(old.body));
+                    if next_meta["candidates"].is_array() {
+                        *next_meta["candidates"].get_mut(current).ok_or(Error::MissingEvent)? = json!(body);
+                    }
+                    next_meta.as_object_mut().unwrap().remove("lint");
+                    if let Some(lint) = lint {
+                        next_meta["lint"] = lint;
+                    }
+                }
+                next_body = body.to_owned();
+            }
+            Mutation::Choose(index) => {
+                let current = next_meta["chosen"].as_u64().unwrap_or_default() as usize;
+                let body = next_meta["candidates"][index].as_str().ok_or(Error::MissingEvent)?.to_owned();
+                switch_candidate(&mut next_meta, current, index);
+                next_body = body;
+            }
+            Mutation::Hidden(hidden) => {
+                next_meta["hidden"] = json!(hidden);
+            }
+            Mutation::Delete => {
+                next_deleted = true;
+            }
+            Mutation::Purge => {
+                next_body.clear();
+                next_meta = json!({});
+                next_deleted = true;
+                next_purged = true;
+            }
+        }
+
+        // Preserve the pre-mutation state for every direct child branch that still inherits this seq.
+        let children: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT c.id FROM story c
+                 WHERE c.parent = ?1 AND c.fork_seq >= ?2 AND c.purged = 0
+                   AND NOT EXISTS (SELECT 1 FROM event x WHERE x.story = c.id AND x.seq = ?2)",
+            )?;
+            let rows = stmt.query_map(params![branch, seq], |row| row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        for child in &children {
+            copy_row(&tx, &old.story, seq, child)?;
+        }
+
+        // Materialize a shadow row in `branch` when mutating an inherited event.
+        if depth > 0 {
+            copy_row(&tx, &old.story, seq, branch)?;
+        }
+
+        if next_purged {
+            tx.execute("DELETE FROM event_audience WHERE story = ?1 AND seq = ?2", params![branch, seq])?;
+            tx.execute("DELETE FROM bookmark WHERE event_story = ?1 AND event_seq = ?2", params![branch, seq])?;
+            tx.execute("DELETE FROM thread_events WHERE story_id = ?1 AND seq = ?2", params![branch, seq])?;
+            tx.execute(
+                "UPDATE event SET body = '', meta = '{}', actor_name = NULL, deleted = 1, purged = 1, base_rev = rev, rev = rev + 1
+                 WHERE story = ?1 AND seq = ?2",
+                params![branch, seq],
+            )?;
+        } else {
+            if next_deleted {
+                tx.execute("DELETE FROM bookmark WHERE event_story = ?1 AND event_seq = ?2", params![branch, seq])?;
+            }
+            tx.execute(
+                "UPDATE event SET body = ?1, meta = ?2, deleted = ?3, base_rev = rev, rev = rev + 1
+                 WHERE story = ?4 AND seq = ?5",
+                params![next_body, next_meta, next_deleted, branch, seq],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
+}
+
+fn copy_row(tx: &Transaction<'_>, src_story: &str, seq: i64, dst_story: &str) -> Result<()> {
+    tx.execute(
+        "INSERT INTO event(story, seq, at, real_at, channel, kind, actor, actor_name, place, body, meta, deleted, uid, rev, base_rev, origin_device_id, purged)
+         SELECT ?1, seq, at, real_at, channel, kind, actor, actor_name, place, body, meta, deleted,
+                lower(hex(randomblob(16))), rev, rev, origin_device_id, purged
+         FROM event WHERE story = ?2 AND seq = ?3",
+        params![dst_story, src_story, seq],
+    )?;
+    tx.execute(
+        "INSERT INTO event_audience(story, seq, person)
+         SELECT ?1, seq, person FROM event_audience WHERE story = ?2 AND seq = ?3",
+        params![dst_story, src_story, seq],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO bookmark(event_story, event_seq, note)
+         SELECT ?1, event_seq, note FROM bookmark WHERE event_story = ?2 AND event_seq = ?3",
+        params![dst_story, src_story, seq],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO thread_events(story_id, seq, thread_id, op, payload)
+         SELECT ?1, seq, thread_id, op, payload FROM thread_events WHERE story_id = ?2 AND seq = ?3",
+        params![dst_story, src_story, seq],
+    )?;
+    Ok(())
 }
 
 fn switch_candidate(meta: &mut Value, current: usize, next: usize) {

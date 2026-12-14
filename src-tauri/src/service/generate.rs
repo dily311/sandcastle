@@ -283,7 +283,7 @@ pub fn edit_scene_message(store: &mut Store, story: &str, seq: i64, content: &st
     let event = store
         .story_events(story, &request.viewer_persona)?
         .into_iter()
-        .find(|e| e.story == story && e.seq == seq && e.kind == "message")
+        .find(|e| e.seq == seq && e.kind == "message")
         .ok_or(story::Error::MissingEvent)?;
     let audience = store.event_audience(story, seq)?;
     request.speakers = info.people.into_iter().filter(|id| audience.contains(id)).collect();
@@ -302,12 +302,9 @@ pub fn latest_ai_event(store: &Store, story_id: &str, persona: &str, seq: i64) -
         .iter()
         .rev()
         .find(|event| !event.deleted && event.channel == "scene" && event.kind == "message" && event.actor.as_deref().is_some_and(|actor| actor != persona))
-        .map(|event| (event.story.clone(), event.seq));
-    match (
-        latest,
-        line.into_iter().find(|event| event.story == story_id && event.seq == seq && !event.deleted),
-    ) {
-        (Some((story, latest_seq)), Some(target)) if (story.as_str(), latest_seq) == (story_id, seq) => Ok(target),
+        .map(|event| event.seq);
+    match (latest, line.into_iter().find(|event| event.seq == seq && !event.deleted)) {
+        (Some(latest_seq), Some(target)) if latest_seq == seq => Ok(target),
         _ => Err(story::Error::MissingEvent),
     }
 }
@@ -780,10 +777,13 @@ mod tests {
             channel: "scene".into(),
             kind: "message".into(),
             actor: Some(actor.into()),
+            actor_name: None,
             place: None,
             body: body.into(),
             meta: json!({}),
             deleted: false,
+            uid: format!("u-{seq}"),
+            rev: 1,
         }
     }
 
@@ -1185,10 +1185,13 @@ mod tests {
             channel: "scene".into(),
             kind: "message".into(),
             actor: Some("me".into()),
+            actor_name: None,
             place: None,
             body: "I found the blue key".into(),
             meta: json!({}),
             deleted: false,
+            uid: "u-1".into(),
+            rev: 1,
         }];
         let custom = crate::service::prompts::PromptRegistry::with_overrides(std::collections::HashMap::from([(
             "channel.scene".to_string(),

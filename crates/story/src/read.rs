@@ -1,17 +1,26 @@
-use rusqlite::{params_from_iter, Row};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{Result, Store};
 
 pub(crate) const LINE: &str = "
-    WITH RECURSIVE line(id, upto) AS (
-        SELECT id, 9223372036854775807 FROM story WHERE id = ?1
+    WITH RECURSIVE line(id, upto, depth) AS (
+        SELECT id, 9223372036854775807, 0 FROM story WHERE id = ?1
         UNION ALL
-        SELECT s.parent, min(l.upto, s.fork_seq)
+        SELECT s.parent, min(l.upto, s.fork_seq), l.depth + 1
         FROM story s JOIN line l ON s.id = l.id
         WHERE s.parent IS NOT NULL
     )";
+
+/// `e` (from line `l`) is the minimum-depth winner for its `seq` along the branch lineage.
+pub(crate) const WINS: &str = "NOT EXISTS (
+    SELECT 1 FROM line n JOIN event x ON x.story = n.id AND x.seq = e.seq
+    WHERE n.depth < l.depth AND e.seq <= n.upto
+)";
+
+pub(crate) const EVENT_COLS: &str =
+    "e.story, e.seq, e.at, e.real_at, e.channel, e.kind, e.actor, e.actor_name, e.place, e.body, e.meta, e.deleted, e.uid, e.rev";
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -23,10 +32,13 @@ pub struct Event {
     pub channel: String,
     pub kind: String,
     pub actor: Option<String>,
+    pub actor_name: Option<String>,
     pub place: Option<String>,
     pub body: String,
     pub meta: Value,
     pub deleted: bool,
+    pub uid: String,
+    pub rev: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -38,7 +50,7 @@ pub struct Bookmark {
 }
 
 impl Event {
-    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+    pub(crate) fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             story: row.get(0)?,
             seq: row.get(1)?,
@@ -47,35 +59,52 @@ impl Event {
             channel: row.get(4)?,
             kind: row.get(5)?,
             actor: row.get(6)?,
-            place: row.get(7)?,
-            body: row.get(8)?,
-            meta: row.get(9)?,
-            deleted: row.get(10)?,
+            actor_name: row.get(7)?,
+            place: row.get(8)?,
+            body: row.get(9)?,
+            meta: row.get(10)?,
+            deleted: row.get(11)?,
+            uid: row.get(12)?,
+            rev: row.get(13)?,
         })
     }
 }
 
+pub(crate) fn winner(conn: &Connection, story: &str, seq: i64) -> Result<Option<(Event, i64)>> {
+    let sql = format!(
+        "{LINE}
+         SELECT {EVENT_COLS}, l.depth
+         FROM line l JOIN event e ON e.story = l.id AND e.seq = ?2 AND e.seq <= l.upto
+         ORDER BY l.depth
+         LIMIT 1"
+    );
+    Ok(conn
+        .query_row(&sql, params![story, seq], |row| Ok((Event::read(row)?, row.get(14)?)))
+        .optional()?)
+}
+
 impl Store {
     pub fn add_bookmark(&mut self, story: &str, seq: i64, note: Option<&str>) -> Result<()> {
-        let event = self
-            .line(story)?
-            .into_iter()
-            .find(|event| event.seq == seq && !event.deleted)
-            .ok_or(crate::Error::MissingEvent)?;
+        let Some((event, _)) = winner(&self.0, story, seq)? else {
+            return Err(crate::Error::MissingEvent);
+        };
+        if event.deleted {
+            return Err(crate::Error::MissingEvent);
+        }
         self.0.execute(
             "INSERT INTO bookmark(event_story, event_seq, note) VALUES (?, ?, ?)
              ON CONFLICT(event_story, event_seq) DO UPDATE SET note=excluded.note",
-            rusqlite::params![event.story, event.seq, note],
+            params![event.story, event.seq, note],
         )?;
         Ok(())
     }
 
     pub fn remove_bookmark(&mut self, story: &str, seq: i64) -> Result<()> {
-        let event = self.line(story)?.into_iter().find(|event| event.seq == seq).ok_or(crate::Error::MissingEvent)?;
-        self.0.execute(
-            "DELETE FROM bookmark WHERE event_story=? AND event_seq=?",
-            rusqlite::params![event.story, event.seq],
-        )?;
+        let Some((event, _)) = winner(&self.0, story, seq)? else {
+            return Err(crate::Error::MissingEvent);
+        };
+        self.0
+            .execute("DELETE FROM bookmark WHERE event_story=? AND event_seq=?", params![event.story, event.seq])?;
         Ok(())
     }
 
@@ -83,8 +112,10 @@ impl Store {
         let sql = format!(
             "{LINE}
              SELECT b.event_story, b.event_seq, b.note
-             FROM line l JOIN bookmark b ON b.event_story=l.id AND b.event_seq <= l.upto
-             JOIN event e ON e.story=b.event_story AND e.seq=b.event_seq AND e.deleted=0
+             FROM line l
+             JOIN event e ON e.story = l.id AND e.seq <= l.upto
+             JOIN bookmark b ON b.event_story = e.story AND b.event_seq = e.seq
+             WHERE {WINS} AND e.deleted = 0
              ORDER BY b.event_seq"
         );
         let mut stmt = self.0.prepare(&sql)?;
@@ -114,8 +145,7 @@ impl Store {
     pub(crate) fn events(&self, story: &str, viewers: Option<&[&str]>, channel: Option<&str>, include_hidden: bool) -> Result<Vec<Event>> {
         let mut sql = format!(
             "{LINE}
-            SELECT e.story, e.seq, e.at, e.real_at, e.channel, e.kind, e.actor, e.place,
-                   e.body, e.meta, e.deleted
+            SELECT {EVENT_COLS}
             FROM line l"
         );
         let mut args = vec![story];
@@ -124,11 +154,11 @@ impl Store {
                 return Ok(Vec::new());
             };
             // Keep each audience index scan inside one ancestor's sequence range.
-            sql.push_str(
+            sql.push_str(&format!(
                 " CROSS JOIN event_audience a ON a.story = l.id AND a.seq <= l.upto
                   CROSS JOIN event e ON e.story = a.story AND e.seq = a.seq
-                  WHERE e.deleted = 0 AND a.person = ? AND EXISTS(SELECT 1 FROM story WHERE id=?1 AND deleted=0)",
-            );
+                  WHERE {WINS} AND e.deleted = 0 AND a.person = ? AND EXISTS(SELECT 1 FROM story WHERE id=?1 AND deleted=0 AND purged=0)"
+            ));
             if !include_hidden {
                 sql.push_str(" AND coalesce(json_extract(e.meta,'$.hidden'),0)=0");
             }
@@ -145,7 +175,7 @@ impl Store {
                 args.push(channel);
             }
         } else {
-            sql.push_str(" JOIN event e ON e.story = l.id AND e.seq <= l.upto");
+            sql.push_str(&format!(" JOIN event e ON e.story = l.id AND e.seq <= l.upto WHERE {WINS}"));
         }
         let mut stmt = self.0.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(args), Event::read)?;

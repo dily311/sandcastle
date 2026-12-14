@@ -15,6 +15,8 @@ mod usage;
 mod write;
 
 #[cfg(test)]
+mod cow_tests;
+#[cfg(test)]
 mod perf;
 
 pub use activity::{AiCallLog, TaskHistoryItem};

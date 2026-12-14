@@ -174,9 +174,10 @@ impl Store {
         let sql = format!(
             "{}
              SELECT e.meta FROM line l JOIN event e ON e.story=l.id AND e.seq<=l.upto
-             WHERE e.kind='presence' AND e.channel='scene' AND e.deleted=0
+             WHERE {} AND e.kind='presence' AND e.channel='scene' AND e.deleted=0
              ORDER BY e.seq DESC LIMIT 1",
-            crate::read::LINE
+            crate::read::LINE,
+            crate::read::WINS,
         );
         let last: Option<Value> = self.0.query_row(&sql, [&info.id], |row| row.get(0)).optional()?;
         match last {
@@ -213,8 +214,13 @@ impl Store {
 
     pub fn event_audience(&self, story: &str, seq: i64) -> Result<Vec<String>> {
         let sql = format!(
-            "{} SELECT a.person FROM line l JOIN event_audience a ON a.story=l.id AND a.seq<=l.upto WHERE a.seq=?2",
-            crate::read::LINE
+            "{} SELECT a.person
+                FROM line l
+                JOIN event e ON e.story = l.id AND e.seq = ?2 AND e.seq <= l.upto
+                JOIN event_audience a ON a.story = e.story AND a.seq = e.seq
+                WHERE {}",
+            crate::read::LINE,
+            crate::read::WINS,
         );
         let mut stmt = self.0.prepare(&sql)?;
         let rows = stmt.query_map(params![story, seq], |row| row.get(0))?;
@@ -223,7 +229,7 @@ impl Store {
 
     pub fn story_events(&self, story: &str, persona: &str) -> Result<Vec<Event>> {
         let mut events = self.events(story, Some(&[persona]), None, true)?;
-        events.retain(|event| event.kind != "presence");
+        events.retain(|event| event.kind != "presence" && event.kind != "thread");
         Ok(events)
     }
 

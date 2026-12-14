@@ -2,7 +2,11 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::{clock, read::LINE, Event, Result, Store};
+use crate::{
+    clock,
+    read::{LINE, WINS},
+    Event, Result, Store,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -155,9 +159,9 @@ impl Store {
              FROM event_fts_map m
              JOIN line l ON l.id = m.story AND m.seq <= l.upto
              JOIN event e ON e.story = m.story AND e.seq = m.seq
-             JOIN story s ON s.id = ?1 AND s.deleted=0
+             JOIN story s ON s.id = ?1 AND s.deleted=0 AND s.purged=0
              JOIN event_audience a ON a.story=e.story AND a.seq=e.seq AND a.person=?2
-             WHERE e.deleted=0 AND coalesce(json_extract(e.meta,'$.hidden'),0)=0 AND e.kind!='presence'
+             WHERE {WINS} AND e.deleted=0 AND coalesce(json_extract(e.meta,'$.hidden'),0)=0 AND e.kind NOT IN ('presence','thread')
                AND ((?3 <> '' AND m.id IN (SELECT rowid FROM event_body_fts WHERE event_body_fts MATCH ?3))"
         );
         let mut args = vec![story.to_owned(), (*first).to_owned(), match_query.unwrap_or_default()];

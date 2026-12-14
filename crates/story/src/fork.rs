@@ -1,16 +1,21 @@
 use rusqlite::{params, OptionalExtension};
 
-use crate::{read::LINE, Error, Result, Store};
+use crate::{
+    read::{LINE, WINS},
+    Error, Result, Store,
+};
 
 impl Store {
     pub fn fork(&mut self, story: &str, at_seq: i64) -> Result<String> {
         let sql = format!(
             "{LINE}
-            INSERT INTO story(id, title, parent, fork_seq, clock_mode, clock_at, meta)
-            SELECT lower(hex(randomblob(16))), s.title, s.id, e.seq, s.clock_mode, e.at, s.meta
-            FROM line l JOIN event e ON e.story = l.id AND e.seq <= l.upto
+            INSERT INTO story(id, title, parent, fork_seq, clock_mode, clock_driver, clock_at,
+                              clock_anchor_real_at, clock_paused, clock_cap_hours, meta)
+            SELECT lower(hex(randomblob(16))), s.title, s.id, e.seq, s.clock_mode, s.clock_driver, e.at,
+                   s.clock_anchor_real_at, s.clock_paused, s.clock_cap_hours, s.meta
+            FROM line l JOIN event e ON e.story = l.id AND e.seq = ?2 AND e.seq <= l.upto
             JOIN story s ON s.id = ?1
-            WHERE e.seq = ?2 AND e.deleted=0 AND s.deleted=0
+            WHERE {WINS} AND e.deleted = 0 AND s.deleted = 0 AND s.purged = 0
             RETURNING id"
         );
         self.0
