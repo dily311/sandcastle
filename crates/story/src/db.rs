@@ -22,6 +22,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0015_ai_call_text.sql"),
     include_str!("../migrations/0016_story_core_cow.sql"),
     include_str!("../migrations/0017_trash_and_safe_delete.sql"),
+    include_str!("../migrations/0018_three_layer_memory.sql"),
 ];
 
 pub struct Store(pub(crate) Connection);

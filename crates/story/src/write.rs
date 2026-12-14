@@ -295,6 +295,7 @@ impl Store {
                 params![next_body, next_meta, next_deleted, branch, seq],
             )?;
         }
+        Self::invalidate_memories_for_event(&tx, branch, seq)?;
         tx.commit()?;
         Ok(())
     }
