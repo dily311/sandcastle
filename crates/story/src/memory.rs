@@ -279,6 +279,53 @@ impl Store {
         let boundaries = Self::chapters_in(events);
         let current_boundary = boundaries.last().and_then(|chapter| chapter.seq.parse::<i64>().ok()).unwrap_or(0);
         let mut sections = Vec::<(String, UsedMemory)>::new();
+        if wrap_reference {
+            let group_secret_filter = self.plugin_setting("memory", "group_secret_filter")?.as_deref() == Some("true");
+            let three = self.build_three_layer_context(story, diary_owners, viewers, group_secret_filter, exclude_from_seq, budget)?;
+            if !three.short_term.is_empty() {
+                sections.push((
+                    format!("<short_term_notes>\n{}\n</short_term_notes>", three.short_term),
+                    UsedMemory {
+                        id: "short_term".into(),
+                        label: "Short-term notes".into(),
+                        reason: "short_term".into(),
+                    },
+                ));
+            }
+            if !three.ongoing_background.is_empty() {
+                sections.push((
+                    format!(
+                        "<ongoing_background status=\"do_not_rush\">\n{}\n</ongoing_background>",
+                        three.ongoing_background
+                    ),
+                    UsedMemory {
+                        id: "world_facts".into(),
+                        label: "World tracker".into(),
+                        reason: "world_tracker".into(),
+                    },
+                ));
+            }
+            if !three.past_events.is_empty() {
+                sections.push((
+                    format!("<past_events status=\"already_happened\">\n{}\n</past_events>", three.past_events),
+                    UsedMemory {
+                        id: "episodes".into(),
+                        label: "Episodes".into(),
+                        reason: "episode".into(),
+                    },
+                ));
+            }
+            if !three.character_blocks.is_empty() {
+                sections.push((
+                    three.character_blocks,
+                    UsedMemory {
+                        id: "character_memory".into(),
+                        label: "Character tracker".into(),
+                        reason: "character_tracker".into(),
+                    },
+                ));
+            }
+        }
         for item in &items {
             sections.push((
                 format!("Open: {}", item.text),

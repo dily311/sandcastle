@@ -15,12 +15,16 @@ pub const KEYS: &[(&str, &str)] = &[
     ("plugin.phone.tags", "You may include messages as <sms from=\"Person Name\">message</sms>."),
     (
         "plugin.memory.tags",
-        "Use <open id=\"id\">text</open>, <close id=\"id\"/>, and <chapter title=\"title\"> to mark story memory.",
+        "Use <open id=\"id\">text</open>, <close id=\"id\"/>, <chapter title=\"title\">, and <note kind=\"intent|goal|rule|turn\" key=\"key\">text</note> to track story memory.",
     ),
     ("memory.relative_time", "days ago"),
     ("memory.diary", "Write a concise English diary entry from this person's point of view. Preserve uncertainty and beliefs from their own experience. Keep quoted dialogue in its original language and append [event seq: N] immediately after each quotation. Do not invent facts."),
     ("memory.diary_bundle", "Write a concise English summary of these dated diary entries from this person's point of view. Preserve uncertainty and beliefs, and do not add facts."),
     ("memory.chapter", "Write a concise English summary of this closed chapter from this person's point of view. Preserve uncertainty and beliefs from their experience. Keep quoted dialogue in its original language and append [event seq: N] immediately after each quotation. Do not invent facts."),
+    (
+        "memory.episode_extract",
+        "Extract structured JSON memory from the transcript in a single pass. Return ONLY valid JSON with keys: world_episode ({title, summary, quotes}), world_facts ([{kind:'event'|'place'|'item'|'promise', fact_key, title, status:'ongoing'|'done'|'cancelled', detail, volatile, origin_seq}]), character_beliefs ([{owner_id, topic_key, value, detail, source_kind:'witnessed'|'heard'|'inferred', is_private, origin_seq}]), character_memories ([{owner_id, topic_key, op:'create'|'update'|'resolve'|'noop', summary, emotion, tension, is_private, origin_seq}]). Always use proper character names (never ambiguous pronouns). Preserve unresolved tension, awkwardness, hesitation, and exact original-language key quotes with [event seq: N]. Do not invent facts or smooth over conflict.",
+    ),
 ];
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]

@@ -225,10 +225,28 @@ pub fn save_completion(store: &mut Store, request: &GenerateRequest, task: &stor
         .map(|people| people.iter().map(String::as_str).collect::<Vec<_>>())
         .collect::<Vec<_>>();
     let mut bundle = vec![event];
+    let mut notes_to_apply: Vec<(String, String, String, String)> = Vec::new();
     for (tag, audience) in tags.iter().zip(&tag_refs) {
-        bundle.push(story::NewEvent::new(at, &tag.channel, &tag.kind, &tag.body, audience));
+        if tag.kind == "note" {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&tag.body) {
+                if let (Some(k), Some(key), Some(body_txt)) = (
+                    v.get("kind").and_then(Value::as_str),
+                    v.get("key").and_then(Value::as_str),
+                    v.get("body").and_then(Value::as_str),
+                ) {
+                    let status = v.get("status").and_then(Value::as_str).unwrap_or("active");
+                    notes_to_apply.push((k.to_owned(), key.to_owned(), status.to_owned(), body_txt.to_owned()));
+                }
+            }
+        } else {
+            bundle.push(story::NewEvent::new(at, &tag.channel, &tag.kind, &tag.body, audience));
+        }
     }
-    Ok(store.append_bundle(&request.story, bundle)?.first().copied())
+    let first_seq = store.append_bundle(&request.story, bundle)?.first().copied();
+    for (kind, key, status, body_txt) in notes_to_apply {
+        let _ = store.upsert_short_term_note(&request.story, &kind, &key, &body_txt, &status, first_seq, None, false);
+    }
+    Ok(first_seq)
 }
 
 /// 컨텍스트 예산을 재기 전에 살펴볼 최근 사건 수(아주 긴 이야기에서 토큰 세기 비용을 막는다)

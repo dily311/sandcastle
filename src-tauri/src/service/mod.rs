@@ -3,6 +3,7 @@ pub mod generate;
 pub mod images;
 pub mod import;
 pub mod lint;
+pub mod memory_extract;
 pub mod prices;
 pub mod prompts;
 pub mod regex_scripts;

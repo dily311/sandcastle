@@ -11,7 +11,7 @@ pub struct ExtractedTag {
 
 pub fn scan(body: &str, phone: bool, memory: bool, people: &[Person]) -> (String, Vec<ExtractedTag>) {
     let tag = Regex::new(
-        r#"(?s)<sms from="([^"]+)">(.*?)</sms>|\[\[scene:(.*?)\]\]|<open id="([^"]+)">(.*?)</open>|<close id="([^"]+)"\s*/>|<chapter title="([^"]+)">"#,
+        r#"(?s)<sms from="([^"]+)">(.*?)</sms>|\[\[scene:(.*?)\]\]|<open id="([^"]+)">(.*?)</open>|<close id="([^"]+)"\s*/>|<chapter title="([^"]+)">|<note\s+kind="(intent|goal|rule|turn)"\s+key="([^"]+)"(?:\s+status="(active|done)")?>(.*?)</note>"#,
     )
     .unwrap();
     let mut clean = String::new();
@@ -70,15 +70,29 @@ pub fn scan(body: &str, phone: bool, memory: bool, people: &[Person]) -> (String
                     actor: None,
                     body: id.as_str().into(),
                 })
-            } else {
-                captures.get(7).and_then(|title| {
-                    memory.then(|| ExtractedTag {
-                        kind: "chapter".into(),
-                        channel: "scene".into(),
-                        actor: None,
-                        body: title.as_str().into(),
-                    })
+            } else if let Some(title) = captures.get(7) {
+                memory.then(|| ExtractedTag {
+                    kind: "chapter".into(),
+                    channel: "scene".into(),
+                    actor: None,
+                    body: title.as_str().into(),
                 })
+            } else if let (Some(n_kind), Some(n_key), Some(n_body)) = (captures.get(8), captures.get(9), captures.get(11)) {
+                let n_status = captures.get(10).map_or("active", |m| m.as_str());
+                memory.then(|| ExtractedTag {
+                    kind: "note".into(),
+                    channel: "scene".into(),
+                    actor: None,
+                    body: serde_json::json!({
+                        "kind": n_kind.as_str(),
+                        "key": n_key.as_str(),
+                        "status": n_status,
+                        "body": n_body.as_str().trim(),
+                    })
+                    .to_string(),
+                })
+            } else {
+                None
             };
             if let Some(event) = event {
                 out.push(event);
@@ -96,7 +110,7 @@ pub fn scan(body: &str, phone: bool, memory: bool, people: &[Person]) -> (String
 }
 
 pub fn strip_for_stream(partial: &str) -> String {
-    let starts = ["<sms", "[[scene:", "<open", "<close", "<chapter"];
+    let starts = ["<sms", "[[scene:", "<open", "<close", "<chapter", "<note"];
     let mut index = 0;
     let mut fence = false;
     let mut inline = false;
