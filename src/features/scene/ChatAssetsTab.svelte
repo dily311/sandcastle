@@ -138,8 +138,18 @@
 	}
 
 	let busy = $state<string | null>(null);
-	const zipDone = (n: number) =>
-		toasts.success(n ? $_("chatPanel.zipDone", { values: { count: n } }) : $_("chatPanel.zipEmpty"));
+	const zipJob = $derived(characterId ? (library.zipProgress[characterId] ?? null) : null);
+	const zipDone = (res: { added: number; cancelled: boolean }) => {
+		if (res.cancelled) {
+			toasts.info(
+				res.added
+					? `ZIP 가져오기를 취소했습니다 (${res.added}장 저장됨)`
+					: "ZIP 가져오기를 취소했습니다",
+			);
+			return;
+		}
+		toasts.success(res.added ? $_("chatPanel.zipDone", { values: { count: res.added } }) : $_("chatPanel.zipEmpty"));
+	};
 
 	async function addImages() {
 		if (!characterId) return;
@@ -154,7 +164,7 @@
 	}
 
 	async function addZip() {
-		if (!characterId) return;
+		if (!characterId || zipJob) return;
 		const [zip] = await pickFiles([ZIP_FILES], false);
 		if (!zip) return;
 		busy = $_("chatPanel.convertingZip");
@@ -252,7 +262,15 @@
 </script>
 
 <div class="panel-body">
-	{#if busy}<p class="abusy" role="status"><Spinner />{busy}</p>{/if}
+	{#if zipJob && characterId}
+		<div class="abusy" role="status">
+			<Spinner />
+			<span>{zipJob.total > 0 ? `ZIP ${zipJob.done}/${zipJob.total}` : $_("chatPanel.convertingZip")}</span>
+			<Button size="sm" variant="ghost" onclick={() => void library.cancelImagesZip(characterId)}>취소</Button>
+		</div>
+	{:else if busy}
+		<p class="abusy" role="status"><Spinner />{busy}</p>
+	{/if}
 	{#if folders.length && characterId}
 		<label class="row">
 			<span>{$_("chatPanel.assetVersionLabel")}</span>
@@ -291,7 +309,7 @@
 			<Trash2 />
 		</IconButton>
 		<IconButton label={$_("chatPanel.importImagesAria")} size="sm" disabled={!characterId} onclick={() => void addImages()}><ImagePlus /></IconButton>
-		<IconButton label={$_("chatPanel.importZipAria")} size="sm" disabled={!characterId} onclick={() => void addZip()}><FileArchive /></IconButton>
+		<IconButton label={$_("chatPanel.importZipAria")} size="sm" disabled={!characterId || Boolean(zipJob)} onclick={() => void addZip()}><FileArchive /></IconButton>
 	</div>
 	{#if assetPicking}
 		<div class="apick">

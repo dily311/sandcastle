@@ -102,6 +102,8 @@
 	}
 
 	const assets = $derived(library.images[charId] ?? []);
+	const zipJob = $derived(library.zipProgress[charId] ?? null);
+	const zipPercent = $derived(zipJob && zipJob.total > 0 ? Math.min(100, Math.round((zipJob.done / zipJob.total) * 100)) : 0);
 	const folders = $derived(
 		[...new Set([...assets.map((a) => a.folder).filter(Boolean), ...customFolders])].sort((a, b) =>
 			a.localeCompare(b, "ko", { numeric: true }),
@@ -176,11 +178,23 @@
 		await library.addImages(charId, paths);
 		toasts.success($_("charGallery.uploadedToast", { values: { count: paths.length } }));
 	}
+	function notifyZipResult(res: { added: number; cancelled: boolean }) {
+		if (res.cancelled) {
+			toasts.info(
+				res.added
+					? `ZIP 가져오기를 취소했습니다 (${res.added}장 저장됨)`
+					: "ZIP 가져오기를 취소했습니다",
+			);
+			return;
+		}
+		toasts.success(res.added ? $_("charGallery.zipImportedToast", { values: { count: res.added } }) : $_("chatPanel.zipEmpty"));
+	}
 	async function uploadZip() {
+		if (zipJob) return;
 		const [path] = await pickFiles([{ name: $_("charGallery.zipFileLabel"), extensions: ["zip"] }], false);
 		if (!path) return;
-		const n = await library.addImagesZip(charId, path);
-		toasts.success(n ? $_("charGallery.zipImportedToast", { values: { count: n } }) : $_("chatPanel.zipEmpty"));
+		const res = await library.addImagesZip(charId, path);
+		notifyZipResult(res);
 	}
 	$effect(() => {
 		const cid = charId;
@@ -200,8 +214,8 @@
 					}
 					for (const z of zips) {
 						const path = await storeFile(z);
-						const n = await library.addImagesZip(cid, path);
-						toasts.success(n ? $_("charGallery.zipImportedToast", { values: { count: n } }) : $_("chatPanel.zipEmpty"));
+						const res = await library.addImagesZip(cid, path);
+						notifyZipResult(res);
 					}
 				},
 			});
@@ -266,7 +280,7 @@
 						{#if viewMode === "folder"}<FolderTree />{:else}<LayoutGrid />{/if}
 					</IconButton>
 					<IconButton size="sm" label={$_("imagesPage.newFolderTitle")} onclick={createFolder}><FolderPlus /></IconButton>
-					<Button size="sm" variant="secondary" onclick={uploadZip}>{#snippet icon()}<FolderArchive />{/snippet}ZIP</Button>
+					<Button size="sm" variant="secondary" disabled={Boolean(zipJob)} onclick={uploadZip}>{#snippet icon()}<FolderArchive />{/snippet}ZIP</Button>
 					<Button size="sm" variant="primary" onclick={uploadAssets}>{#snippet icon()}<ImagePlus />{/snippet}{$_("charGallery.addAssetBtn")}</Button>
 				</ListToolbar>
 			{:else}
@@ -276,6 +290,23 @@
 	</div>
 
 	{#if sub === "assets"}
+		{#if zipJob}
+			<div class="zip-progress" role="status" aria-live="polite">
+				<div class="zip-progress-head">
+					<span>
+						{#if zipJob.total > 0}
+							ZIP 가져오는 중 · {zipJob.done} / {zipJob.total} ({zipPercent}%)
+						{:else}
+							ZIP 파일 분석 중...
+						{/if}
+					</span>
+					<Button size="sm" variant="ghost" onclick={() => void library.cancelImagesZip(charId)}>취소</Button>
+				</div>
+				<div class="zip-progress-track">
+					<div class="zip-progress-fill" style:width={`${zipJob.total > 0 ? zipPercent : 15}%`}></div>
+				</div>
+			</div>
+		{/if}
 		{#if selecting}
 			<SelectBar count={picked.size} unit={$_("common.unitImage")} onall={() => (picked = new Set(visibleAssets.map((a) => a.id)))} onclear={() => (picked = new Set())} ondelete={removePickedAssets} />
 		{/if}
@@ -567,5 +598,33 @@
 	.folder-meta small {
 		font-size: var(--text-xs);
 		color: var(--text-faint);
+	}
+	.zip-progress {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+	}
+	.zip-progress-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+		font-size: var(--text-sm);
+		color: var(--text);
+	}
+	.zip-progress-track {
+		height: 6px;
+		border-radius: var(--radius-pill, 999px);
+		background: var(--bg-sunken);
+		overflow: hidden;
+	}
+	.zip-progress-fill {
+		height: 100%;
+		background: var(--accent);
+		transition: width 0.2s ease;
 	}
 </style>

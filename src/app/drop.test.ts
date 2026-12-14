@@ -112,7 +112,7 @@ describe("DropLayer integration", () => {
 		await waitFor(() => expect(toasts.items.length).toBeGreaterThan(0));
 	});
 
-	it("dropping a .zip on the gallery asset area calls storeDroppedFile then addCharacterImagesZip", async () => {
+	it("dropping a .zip on the gallery asset area calls storeDroppedFile then startAssetZip", async () => {
 		mock = installInvokeMock((cmd) => {
 			switch (cmd) {
 				case "list_character_images":
@@ -121,21 +121,18 @@ describe("DropLayer integration", () => {
 					return null;
 				case "store_dropped_file":
 					return "C:\\temp\\sandcastle-drop\\sprites.zip";
-				case "add_character_images_zip":
-					return [
-						{
-							id: "img-1",
-							characterId: "char-1",
-							key: "smile",
-							path: "C:\\assets\\smile.png",
-							thumbnailPath: null,
-							enabled: true,
-							sortOrder: 0,
-							createdAt: 1700000000,
-							updatedAt: 1700000000,
-							folder: "",
-						},
-					];
+				case "start_asset_zip":
+					queueMicrotask(() => {
+						mock?.emitEvent("asset-zip-progress", {
+							jobId: "job-drop-1",
+							done: 1,
+							total: 1,
+							failed: 0,
+							finished: true,
+							cancelled: false,
+						});
+					});
+					return "job-drop-1";
 				default:
 					return [];
 			}
@@ -153,10 +150,10 @@ describe("DropLayer integration", () => {
 		const zip = new File([new Uint8Array([80, 75, 3, 4])], "sprites.zip", { type: "application/zip" });
 		window.dispatchEvent(makeDragEvent("drop", [zip]));
 
-		await waitFor(() => expect(mock!.calls.some((c) => c.cmd === "add_character_images_zip")).toBe(true));
+		await waitFor(() => expect(mock!.calls.some((c) => c.cmd === "start_asset_zip")).toBe(true));
 
 		const storeIdx = mock.calls.findIndex((c) => c.cmd === "store_dropped_file");
-		const zipIdx = mock.calls.findIndex((c) => c.cmd === "add_character_images_zip");
+		const zipIdx = mock.calls.findIndex((c) => c.cmd === "start_asset_zip");
 		expect(storeIdx).toBeGreaterThanOrEqual(0);
 		expect(zipIdx).toBeGreaterThan(storeIdx);
 		expect(mock.calls[storeIdx].args).toMatchObject({
@@ -170,7 +167,7 @@ describe("DropLayer integration", () => {
 		});
 	});
 
-	it("clicking ZIP button in gallery asset management picks a zip and calls addCharacterImagesZip", async () => {
+	it("clicking ZIP button shows progress bar and supports cancelling via cancelAssetZip", async () => {
 		mock = installInvokeMock((cmd) => {
 			switch (cmd) {
 				case "list_character_images":
@@ -179,21 +176,30 @@ describe("DropLayer integration", () => {
 					return null;
 				case "plugin:dialog|open":
 					return "C:\\downloads\\pack.zip";
-				case "add_character_images_zip":
-					return [
-						{
-							id: "img-2",
-							characterId: "char-1",
-							key: "happy",
-							path: "C:\\assets\\happy.png",
-							thumbnailPath: null,
-							enabled: true,
-							sortOrder: 0,
-							createdAt: 1700000000,
-							updatedAt: 1700000000,
-							folder: "",
-						},
-					];
+				case "start_asset_zip":
+					queueMicrotask(() => {
+						mock?.emitEvent("asset-zip-progress", {
+							jobId: "job-cancel-1",
+							done: 24,
+							total: 100,
+							failed: 0,
+							finished: false,
+							cancelled: false,
+						});
+					});
+					return "job-cancel-1";
+				case "cancel_asset_zip":
+					queueMicrotask(() => {
+						mock?.emitEvent("asset-zip-progress", {
+							jobId: "job-cancel-1",
+							done: 24,
+							total: 100,
+							failed: 0,
+							finished: true,
+							cancelled: true,
+						});
+					});
+					return true;
 				default:
 					return [];
 			}
@@ -204,11 +210,23 @@ describe("DropLayer integration", () => {
 		await fireEvent.click(screen.getByRole("button", { name: "ZIP" }));
 
 		await waitFor(() =>
-			expect(mock!.calls.find((c) => c.cmd === "add_character_images_zip")?.args).toEqual({
+			expect(mock!.calls.find((c) => c.cmd === "start_asset_zip")?.args).toEqual({
 				characterId: "char-1",
 				zipPath: "C:\\downloads\\pack.zip",
 			}),
 		);
+
+		await waitFor(() => expect(screen.getByText(/24 \/ 100/)).toBeInTheDocument());
+		expect(screen.getByRole("button", { name: "ZIP" })).toBeDisabled();
+
+		await fireEvent.click(screen.getByRole("button", { name: "취소" }));
+		await waitFor(() =>
+			expect(mock!.calls.find((c) => c.cmd === "cancel_asset_zip")?.args).toEqual({
+				jobId: "job-cancel-1",
+			}),
+		);
+		await waitFor(() => expect(screen.queryByText(/24 \/ 100/)).not.toBeInTheDocument());
+		expect(screen.getByRole("button", { name: "ZIP" })).not.toBeDisabled();
 	});
 
 	it("dropping a .json on the preset section calls storeDroppedFile then importFilePath", async () => {

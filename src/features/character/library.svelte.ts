@@ -1,15 +1,24 @@
-import type {
-	CharacterImage_Serialize as CharacterImage,
-	Character_Serialize as Character,
-	LibraryItem,
-	Persona_Serialize as Persona,
-	ProviderProfile_Serialize as ApiProfile,
-	StoryInfo_Serialize as StoryInfo,
+import {
+	events,
+	type AssetZipProgress,
+	type CharacterImage_Serialize as CharacterImage,
+	type Character_Serialize as Character,
+	type LibraryItem,
+	type Persona_Serialize as Persona,
+	type ProviderProfile_Serialize as ApiProfile,
+	type StoryInfo_Serialize as StoryInfo,
 } from "$/ipc/bindings";
 import { call, commands } from "$shared/ipc/client";
 import { onStoriesChange } from "$/features/scene/storyEvents";
 
-export type { Character, CharacterImage, Persona, ApiProfile, StoryInfo };
+export type { AssetZipProgress, Character, CharacterImage, Persona, ApiProfile, StoryInfo };
+
+export interface ZipImportResult {
+	added: number;
+	total: number;
+	failed: number;
+	cancelled: boolean;
+}
 
 export interface PresetOption {
 	id: string;
@@ -34,6 +43,7 @@ class Library {
 	stories = $state<StoryInfo[]>([]);
 	images = $state<Record<string, CharacterImage[]>>({});
 	assetVersion = $state<Record<string, string | null>>({});
+	zipProgress = $state<Record<string, AssetZipProgress>>({});
 	defaultPersonaId = $state<string | null>(null);
 	loaded = $state(false);
 
@@ -143,10 +153,77 @@ class Library {
 		await this.loadImages(charId);
 	}
 
-	async addImagesZip(charId: string, zipPath: string) {
-		const added = await call(commands.addCharacterImagesZip(charId, zipPath), src);
-		await this.loadImages(charId);
-		return added?.length ?? 0;
+	async addImagesZip(charId: string, zipPath: string): Promise<ZipImportResult> {
+		let jobId: string | null = null;
+		let lastRefreshedDone = 0;
+		const buffered: AssetZipProgress[] = [];
+		let unlisten: (() => void) | null = null;
+
+		const cleanup = () => {
+			if (unlisten) {
+				unlisten();
+				unlisten = null;
+			}
+			const next = { ...this.zipProgress };
+			delete next[charId];
+			this.zipProgress = next;
+		};
+
+		let resolveDone!: (res: ZipImportResult) => void;
+		const donePromise = new Promise<ZipImportResult>((resolve) => {
+			resolveDone = resolve;
+		});
+
+		const handleProgress = (p: AssetZipProgress) => {
+			if (jobId === null) {
+				buffered.push(p);
+				return;
+			}
+			if (p.jobId !== jobId) return;
+			this.zipProgress = { ...this.zipProgress, [charId]: p };
+			if (!p.finished && p.done > lastRefreshedDone) {
+				lastRefreshedDone = p.done;
+				void this.loadImages(charId);
+			}
+			if (p.finished) {
+				cleanup();
+				void this.loadImages(charId).finally(() => {
+					resolveDone({
+						added: Math.max(0, p.done - p.failed),
+						total: p.total,
+						failed: p.failed,
+						cancelled: p.cancelled,
+					});
+				});
+			}
+		};
+
+		unlisten = await events.assetZipProgress.listen((ev) => {
+			handleProgress(ev.payload);
+		});
+
+		try {
+			const startedId = await call(commands.startAssetZip(charId, zipPath), src);
+			jobId = startedId;
+			this.zipProgress = {
+				...this.zipProgress,
+				[charId]: { jobId: startedId, done: 0, total: 0, failed: 0, finished: false, cancelled: false },
+			};
+			for (const p of buffered.splice(0)) {
+				handleProgress(p);
+			}
+		} catch (e) {
+			cleanup();
+			throw e;
+		}
+
+		return await donePromise;
+	}
+
+	async cancelImagesZip(charId: string) {
+		const job = this.zipProgress[charId];
+		if (!job) return;
+		await call(commands.cancelAssetZip(job.jobId), { ...src, silent: true }).catch(() => {});
 	}
 
 	async updateImage(
@@ -193,6 +270,7 @@ class Library {
 		this.stories = [];
 		this.images = {};
 		this.assetVersion = {};
+		this.zipProgress = {};
 		this.defaultPersonaId = null;
 		this.loaded = false;
 	}

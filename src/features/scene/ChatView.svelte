@@ -368,6 +368,18 @@
 		}
 	}
 
+	let wasStreamingForHeld = false;
+	$effect(() => {
+		const streamingNow = store.streaming;
+		const storyId = store.activeStoryId;
+		if (wasStreamingForHeld && !streamingNow && storyId) {
+			untrack(() => {
+				void loadHeldDrafts(storyId);
+			});
+		}
+		wasStreamingForHeld = streamingNow;
+	});
+
 	async function handleCommitHeld(taskId: string) {
 		const storyId = store.activeStoryId;
 		if (!storyId || heldBusyId) return;
