@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
-	import { Dialog, Spinner } from "$shared/ui";
+	import { call, commands } from "$shared/ipc/client";
+	import { Button, Dialog, Input, Spinner } from "$shared/ui";
 	import type { UsedMemoryRow } from "./types";
 
 	interface Props {
@@ -24,9 +25,19 @@
 	}: Props = $props();
 
 	let openMap = $state<Record<number, boolean>>({});
+	let suppressedIds = $state<Record<string, boolean>>({});
+	let editedTexts = $state<Record<string, string>>({});
+	let editingId = $state<string | null>(null);
+	let editDraft = $state("");
+	let busyId = $state<string | null>(null);
+
 	$effect(() => {
 		if (!open) {
 			openMap = {};
+			suppressedIds = {};
+			editedTexts = {};
+			editingId = null;
+			editDraft = "";
 			return;
 		}
 		const next: Record<number, boolean> = {};
@@ -40,6 +51,43 @@
 		if (!/^\d+$/.test(id)) return null;
 		const n = Number(id);
 		return Number.isInteger(n) && n > 0 ? n : null;
+	}
+
+	const MEMORY_TABLE_RE = /^(short_term_notes|episodes|arc_blocks|world_facts|character_beliefs|character_memories):(.+)$/;
+	function parseMemoryRef(id: string): { table: string; itemId: string } | null {
+		const m = MEMORY_TABLE_RE.exec(id);
+		return m ? { table: m[1], itemId: m[2] } : null;
+	}
+
+	async function handleSuppress(id: string, table: string, itemId: string) {
+		if (busyId) return;
+		busyId = id;
+		try {
+			await call(commands.suppressMemoryItem(table, itemId));
+			suppressedIds = { ...suppressedIds, [id]: true };
+			if (editingId === id) editingId = null;
+		} finally {
+			busyId = null;
+		}
+	}
+
+	function startEdit(id: string, current: string) {
+		editingId = id;
+		editDraft = current;
+	}
+
+	async function handleSaveEdit(id: string, table: string, itemId: string) {
+		const trimmed = editDraft.trim();
+		if (!trimmed || busyId) return;
+		busyId = id;
+		try {
+			await call(commands.editMemoryItem(table, itemId, trimmed));
+			editedTexts = { ...editedTexts, [id]: trimmed };
+			editingId = null;
+			editDraft = "";
+		} finally {
+			busyId = null;
+		}
 	}
 </script>
 
@@ -59,6 +107,9 @@
 		<ol class="plist">
 			{#each rows as row, i (`${row.id}:${i}`)}
 				{@const jumpSeq = parseSeqId(row.id)}
+				{@const memRef = parseMemoryRef(row.id)}
+				{@const isSuppressed = !!suppressedIds[row.id]}
+				{@const displayText = editedTexts[row.id] ?? row.text}
 				<li>
 					<details
 						class="prole"
@@ -71,6 +122,7 @@
 						<summary>
 							<b>{row.label}</b>
 							<span class="psrc">{row.reason}</span>
+							{#if isSuppressed}<span class="psrc">숨김됨</span>{/if}
 							{#if jumpSeq !== null && onjump}
 								<button
 									type="button"
@@ -88,7 +140,31 @@
 							{/if}
 						</summary>
 						{#if openMap[i]}
-							<pre>{row.text}</pre>
+							{#if editingId === row.id && memRef}
+								<div class="edit-box">
+									<Input bind:value={editDraft} />
+									<div class="row-actions">
+										<Button size="sm" variant="primary" disabled={busyId === row.id} onclick={() => void handleSaveEdit(row.id, memRef.table, memRef.itemId)}>
+											저장
+										</Button>
+										<Button size="sm" variant="ghost" onclick={() => (editingId = null)}>
+											취소
+										</Button>
+									</div>
+								</div>
+							{:else}
+								<pre class:is-suppressed={isSuppressed}>{displayText}</pre>
+								{#if memRef && !isSuppressed}
+									<div class="row-actions">
+										<Button size="sm" variant="ghost" disabled={busyId === row.id} onclick={() => startEdit(row.id, displayText)}>
+											수정
+										</Button>
+										<Button size="sm" variant="ghost" disabled={busyId === row.id} onclick={() => void handleSuppress(row.id, memRef.table, memRef.itemId)}>
+											숨기기
+										</Button>
+									</div>
+								{/if}
+							{/if}
 						{/if}
 					</details>
 				</li>
@@ -174,5 +250,21 @@
 		overflow-wrap: anywhere;
 		max-height: 320px;
 		overflow: auto;
+	}
+	.plist pre.is-suppressed {
+		opacity: 0.5;
+		text-decoration: line-through;
+	}
+	.edit-box {
+		margin-top: var(--space-1);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+	.row-actions {
+		margin-top: var(--space-1);
+		display: flex;
+		justify-content: flex-end;
+		gap: var(--space-1);
 	}
 </style>

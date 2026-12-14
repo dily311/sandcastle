@@ -112,6 +112,7 @@ pub struct ThreeLayerPrompt {
     pub past_events: String,
     pub ongoing_background: String,
     pub character_blocks: String,
+    pub used_items: Vec<crate::UsedMemory>,
 }
 
 impl ThreeLayerPrompt {
@@ -813,6 +814,40 @@ impl Store {
         Ok(())
     }
 
+    /// Updates a user-edited 3-layer memory item directly (e.g. from "이번에 쓴 기억" dialog)
+    /// and marks `user_override = 1` so AI extraction never overwrites the fix.
+    pub fn edit_memory_item(&mut self, table: &str, id: &str, text: &str) -> Result<()> {
+        if table == "arc_blocks" {
+            return self.edit_arc_block(id, text);
+        }
+        let sql = match table {
+            "short_term_notes" => "UPDATE short_term_notes SET body = ?1, user_override = 1, updated_at = unixepoch() WHERE id = ?2",
+            "episodes" => "UPDATE episodes SET summary = ?1, status = 'active', user_override = 1, updated_at = unixepoch() WHERE id = ?2",
+            "world_facts" => "UPDATE world_facts SET detail = ?1, user_override = 1, updated_at = unixepoch() WHERE id = ?2",
+            "character_beliefs" => "UPDATE character_beliefs SET value = ?1, user_override = 1, updated_at = unixepoch() WHERE id = ?2",
+            "character_memories" => "UPDATE character_memories SET summary = ?1, status = 'active', user_override = 1, updated_at = unixepoch() WHERE id = ?2",
+            _ => return Err(Error::InvalidSetting("memory_table")),
+        };
+        let changed = self.0.execute(sql, params![text, id])?;
+        if changed == 0 {
+            return Err(Error::MissingEvent);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn lookup_three_layer_text(&self, table: &str, id: &str) -> Result<Option<String>> {
+        let sql = match table {
+            "short_term_notes" => "SELECT body FROM short_term_notes WHERE id = ?1",
+            "episodes" => "SELECT summary FROM episodes WHERE id = ?1",
+            "arc_blocks" => "SELECT summary FROM arc_blocks WHERE id = ?1",
+            "world_facts" => "SELECT CASE WHEN detail <> '' THEN title || ': ' || detail ELSE title END FROM world_facts WHERE id = ?1",
+            "character_beliefs" => "SELECT CASE WHEN detail <> '' THEN value || ' (' || detail || ')' ELSE value END FROM character_beliefs WHERE id = ?1",
+            "character_memories" => "SELECT summary FROM character_memories WHERE id = ?1",
+            _ => return Ok(None),
+        };
+        Ok(self.0.query_row(sql, [id], |r| r.get(0)).optional()?)
+    }
+
     pub fn list_character_memories(&self, story_id: &str, owner_id: &str, include_resolved: bool) -> Result<Vec<CharacterMemory>> {
         let lineage = lineage_ids(&self.0, story_id)?;
         let mut seen: BTreeMap<String, CharacterMemory> = BTreeMap::new();
@@ -896,17 +931,18 @@ impl Store {
 
         // 1. Short-term notes (exclude turns already inside raw chat window).
         let notes = self.list_short_term_notes(story_id, false)?;
-        let short_lines: Vec<String> = notes
-            .into_iter()
-            .filter(|n| {
-                if n.kind == "turn" {
-                    exclude_from_seq.is_none_or(|cut| n.origin_seq.is_none_or(|s| s < cut))
-                } else {
-                    true
-                }
-            })
-            .map(|n| format!("[{}] {}: {}", n.kind, n.note_key, n.body))
-            .collect();
+        let mut short_lines = Vec::new();
+        for n in notes {
+            if n.kind == "turn" && exclude_from_seq.is_some_and(|cut| n.origin_seq.is_some_and(|s| s >= cut)) {
+                continue;
+            }
+            prompt.used_items.push(crate::UsedMemory {
+                id: format!("short_term_notes:{}", n.id),
+                label: format!("[{}] {}", n.kind, n.note_key),
+                reason: "short_term".into(),
+            });
+            short_lines.push(format!("[{}] {}: {}", n.kind, n.note_key, n.body));
+        }
         prompt.short_term = short_lines.join("\n");
 
         // 2A. Hierarchical Story History (Tier 3 Chronicle -> Tier 2 Arc -> Tier 1 Episode with automatic stale fallback).
@@ -918,11 +954,16 @@ impl Store {
             } else {
                 format!(" | Quotes: {}", entry.quotes.join(" / "))
             };
-            let tier_tag = match entry.tier {
-                3 => "Chronicle",
-                2 => "Arc",
-                _ => "Episode",
+            let (tier_tag, table) = match entry.tier {
+                3 => ("Chronicle", "arc_blocks"),
+                2 => ("Arc", "arc_blocks"),
+                _ => ("Episode", "episodes"),
             };
+            prompt.used_items.push(crate::UsedMemory {
+                id: format!("{table}:{}", entry.id),
+                label: format!("{} · {}", entry.date_label, entry.title),
+                reason: tier_tag.to_ascii_lowercase(),
+            });
             past_lines.push(format!("[{} · {}] {}: {}{}", entry.date_label, tier_tag, entry.title, entry.summary, quotes));
         }
         prompt.past_events = past_lines.join("\n");
@@ -941,6 +982,11 @@ impl Store {
                 } else {
                     format!("[{}] ", f.story_date)
                 };
+                prompt.used_items.push(crate::UsedMemory {
+                    id: format!("world_facts:{}", f.id),
+                    label: f.title.clone(),
+                    reason: "world_tracker".into(),
+                });
                 ongoing_lines.push(format!("{date_prefix}({}) {}: {}", f.kind, f.title, f.detail));
             }
         }
@@ -1003,6 +1049,11 @@ impl Store {
                     // Skip conflicting belief values in strict group mode (unanimous ones are in <shared_beliefs>).
                     continue;
                 }
+                prompt.used_items.push(crate::UsedMemory {
+                    id: format!("character_beliefs:{}", b.id),
+                    label: format!("{owner_label} · {}", b.topic_key),
+                    reason: "character_belief".into(),
+                });
                 let src = if b.source_kind == "heard" { " [heard]" } else { "" };
                 let detail = if b.detail.is_empty() { String::new() } else { format!(" ({})", b.detail) };
                 let line = format!("- {}{}: {}{}", b.topic_key, src, b.value, detail);
@@ -1020,6 +1071,11 @@ impl Store {
                 if is_group && group_secret_filter && m.is_private {
                     continue;
                 }
+                prompt.used_items.push(crate::UsedMemory {
+                    id: format!("character_memories:{}", m.id),
+                    label: format!("{owner_label} · {}", m.topic_key),
+                    reason: "character_memory".into(),
+                });
                 let mut extras = Vec::new();
                 if !m.emotion.is_empty() {
                     extras.push(format!("feeling: {}", m.emotion));

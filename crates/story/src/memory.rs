@@ -282,9 +282,11 @@ impl Store {
         let boundaries = Self::chapters_in(events);
         let current_boundary = boundaries.last().and_then(|chapter| chapter.seq.parse::<i64>().ok()).unwrap_or(0);
         let mut sections = Vec::<(String, UsedMemory)>::new();
+        let mut three_layer_used: Vec<UsedMemory> = Vec::new();
         if wrap_reference {
             let group_secret_filter = self.plugin_setting("memory", "group_secret_filter")?.as_deref() == Some("true");
             let three = self.build_three_layer_context(story, diary_owners, viewers, group_secret_filter, exclude_from_seq, budget)?;
+            three_layer_used = three.used_items;
             if !three.short_term.is_empty() {
                 sections.push((
                     format!("<short_term_notes>\n{}\n</short_term_notes>", three.short_term),
@@ -545,7 +547,14 @@ impl Store {
             }
             used += size;
             kept.push(section);
-            used_items.push(used_item);
+            if !matches!(used_item.id.as_str(), "short_term" | "world_facts" | "episodes" | "character_memory") {
+                used_items.push(used_item);
+            }
+        }
+        if !three_layer_used.is_empty() {
+            let mut combined = three_layer_used;
+            combined.extend(used_items);
+            used_items = combined;
         }
         let raw_text = kept.join("\n");
         let text = if wrap_reference && !raw_text.is_empty() {
@@ -825,40 +834,44 @@ impl Store {
     pub fn memory_rows(&self, story: &str, ids: &[UsedMemory]) -> Result<Vec<MemoryRow>> {
         let mut rows = Vec::new();
         for item in ids {
-            let text = match item.reason.as_str() {
-                "diary" => self
-                    .0
-                    .query_row(
-                        "SELECT text FROM diary_cache WHERE story=? AND story_day=? LIMIT 1",
-                        params![story, item.id],
-                        |r| r.get(0),
-                    )
-                    .optional()?
-                    .unwrap_or_default(),
-                "chapter summary" => self
-                    .0
-                    .query_row(
-                        "SELECT text FROM chapter_summary_cache WHERE story=? AND chapter_seq=? LIMIT 1",
-                        params![story, item.id.parse::<i64>().unwrap_or_default()],
-                        |r| r.get(0),
-                    )
-                    .optional()?
-                    .unwrap_or_default(),
-                "diary bundle" => self
-                    .0
-                    .query_row(
-                        "SELECT text FROM diary_bundle_cache WHERE story=? AND level=? AND period=? LIMIT 1",
-                        params![story, item.label, item.id],
-                        |r| r.get(0),
-                    )
-                    .optional()?
-                    .unwrap_or_default(),
-                _ => self
-                    .line(story)?
-                    .into_iter()
-                    .find(|event| !event.deleted && event.meta["hidden"] != true && event.seq.to_string() == item.id)
-                    .map(|event| event.body)
-                    .unwrap_or_default(),
+            let text = if let Some((table, raw_id)) = item.id.split_once(':') {
+                self.lookup_three_layer_text(table, raw_id)?.unwrap_or_default()
+            } else {
+                match item.reason.as_str() {
+                    "diary" => self
+                        .0
+                        .query_row(
+                            "SELECT text FROM diary_cache WHERE story=? AND story_day=? LIMIT 1",
+                            params![story, item.id],
+                            |r| r.get(0),
+                        )
+                        .optional()?
+                        .unwrap_or_default(),
+                    "chapter summary" => self
+                        .0
+                        .query_row(
+                            "SELECT text FROM chapter_summary_cache WHERE story=? AND chapter_seq=? LIMIT 1",
+                            params![story, item.id.parse::<i64>().unwrap_or_default()],
+                            |r| r.get(0),
+                        )
+                        .optional()?
+                        .unwrap_or_default(),
+                    "diary bundle" => self
+                        .0
+                        .query_row(
+                            "SELECT text FROM diary_bundle_cache WHERE story=? AND level=? AND period=? LIMIT 1",
+                            params![story, item.label, item.id],
+                            |r| r.get(0),
+                        )
+                        .optional()?
+                        .unwrap_or_default(),
+                    _ => self
+                        .line(story)?
+                        .into_iter()
+                        .find(|event| !event.deleted && event.meta["hidden"] != true && event.seq.to_string() == item.id)
+                        .map(|event| event.body)
+                        .unwrap_or_default(),
+                }
             };
             rows.push(MemoryRow {
                 id: item.id.clone(),

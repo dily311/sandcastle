@@ -34,6 +34,16 @@ interface MockSeed {
 	appendUserOnSend?: boolean;
 	presenceByStory?: Record<string, string[]>;
 	greetingsByChar?: Record<string, string[]>;
+	clockByStory?: Record<
+		string,
+		{
+			at: string;
+			driver: string;
+			paused: boolean;
+			gap: { awayHours: number; cappedHours: number; resumeAt: string } | null;
+		}
+	>;
+	heldDraftsByStory?: Record<string, Array<{ id: string; story: string; draft: string; heldReason: string }>>;
 }
 
 function setupSceneMock(seed: MockSeed = {}) {
@@ -157,6 +167,10 @@ function setupSceneMock(seed: MockSeed = {}) {
 	}
 	const preferences = new Map<string, Record<string, unknown>>();
 	const roomCastOff = new Set<string>();
+	const clockByStory = new Map(Object.entries(seed.clockByStory ?? {}));
+	const heldDraftsByStory = new Map<string, Array<{ id: string; story: string; draft: string; heldReason: string }>>(
+		Object.entries(seed.heldDraftsByStory ?? {}).map(([k, v]) => [k, v.map((d) => ({ ...d }))]),
+	);
 	let forkCounter = 0;
 
 	const controller = installInvokeMock((cmd, args) => {
@@ -498,6 +512,46 @@ function setupSceneMock(seed: MockSeed = {}) {
 				else roomCastOff.delete(key);
 				return null;
 			}
+			case "get_story_clock": {
+				const story = String(args?.story ?? "");
+				return (
+					clockByStory.get(story) ?? {
+						at: "2026-12-13T09:00:00Z",
+						driver: "realtime",
+						paused: false,
+						gap: null,
+					}
+				);
+			}
+			case "resolve_story_clock_gap": {
+				const story = String(args?.story ?? "");
+				const cur = clockByStory.get(story) ?? {
+					at: "2026-12-13T09:00:00Z",
+					driver: "realtime",
+					paused: false,
+					gap: null,
+				};
+				const next = { ...cur, gap: null };
+				clockByStory.set(story, next);
+				return next;
+			}
+			case "list_held_drafts": {
+				const story = String(args?.story ?? "");
+				return (heldDraftsByStory.get(story) ?? []).map((d) => ({ ...d }));
+			}
+			case "commit_held_draft":
+			case "discard_held_draft": {
+				const taskId = String(args?.taskId ?? "");
+				for (const [k, list] of heldDraftsByStory.entries()) {
+					heldDraftsByStory.set(
+						k,
+						list.filter((d) => d.id !== taskId),
+					);
+				}
+				return null;
+			}
+			case "get_broken_refs":
+				return [];
 			default:
 				throw {
 					code: "INTERNAL_ERROR",
@@ -1995,5 +2049,84 @@ describe("ChatView (real IPC scene screen)", () => {
 		expect(controller.calls.filter((c) => c.cmd === "send")).toHaveLength(0);
 		expect(controller.calls.filter((c) => c.cmd === "swipe_generate")).toHaveLength(0);
 		expect(controller.calls.filter((c) => c.cmd === "regenerate")).toHaveLength(0);
+	});
+
+	it("G2: shows inactivity clock gap banner only on the affected story and dismisses once resolved", async () => {
+		const { controller } = setupSceneMock({
+			clockByStory: {
+				"story-bookstore": {
+					at: "2026-12-13T09:00:00Z",
+					driver: "realtime",
+					paused: false,
+					gap: null,
+				},
+				"story-rooftop": {
+					at: "2026-12-15T09:00:00Z",
+					driver: "realtime",
+					paused: false,
+					gap: { awayHours: 48, cappedHours: 24, resumeAt: "2026-12-13T09:00:00Z" },
+				},
+			},
+		});
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		// Initial story (story-bookstore) has NO gap banner
+		await waitFor(() => expect(screen.getByText(/서점 문 앞 처마 아래서/)).toBeInTheDocument());
+		expect(screen.queryByText(/시간이 지났어요/)).toBeNull();
+
+		// Switch to story-rooftop -> gap banner appears once for that story only
+		const storyList = screen.getByRole("complementary", { name: "이야기 목록" });
+		await fireEvent.click(within(storyList).getByRole("button", { name: "옥상 벤치의 오후" }));
+		await waitFor(() => expect(screen.getByText(/48시간이 지났어요/)).toBeInTheDocument());
+
+		// Click "직전 시각에서 이어가기" -> calls resolve_story_clock_gap(false) and hides banner
+		await fireEvent.click(screen.getByRole("button", { name: "직전 시각에서 이어가기" }));
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "resolve_story_clock_gap")).toHaveLength(1));
+		expect(controller.calls.find((c) => c.cmd === "resolve_story_clock_gap")?.args).toEqual({
+			story: "story-rooftop",
+			keepElapsed: false,
+		});
+		await waitFor(() => expect(screen.queryByText(/48시간이 지났어요/)).toBeNull());
+	});
+
+	it("G3: surfaces held draft ('이전 맥락 초안') with commit/discard and unknown ('결과 확인 안 됨') state with manual dismiss", async () => {
+		const { controller } = setupSceneMock({
+			heldDraftsByStory: {
+				"story-bookstore": [
+					{
+						id: "held-1",
+						story: "story-bookstore",
+						draft: "보류된 유나의 응답 초안",
+						heldReason: "speaker_changed",
+					},
+				],
+			},
+		});
+		mock = controller;
+
+		const store = createSceneStore(() => createIpcSceneBackend());
+		render(ChatView, { props: { store } });
+
+		// Held draft ("이전 맥락 초안") is visible with manual commit/discard buttons
+		await waitFor(() => expect(screen.getByText(/이전 맥락 초안/)).toBeInTheDocument());
+		expect(screen.getByRole("button", { name: "그래도 넣기" })).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole("button", { name: "버리기" }));
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "discard_held_draft")).toHaveLength(1));
+		await waitFor(() => expect(screen.queryByText(/이전 맥락 초안/)).toBeNull());
+
+		// Unknown ("결과 확인 안 됨") state is surfaced with dismiss control
+		const input = screen.getByLabelText("메시지 입력") as HTMLTextAreaElement;
+		await fireEvent.input(input, { target: { value: "네트워크 끊김 테스트" } });
+		await fireEvent.keyDown(input, { key: "Enter" });
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "send")).toHaveLength(1));
+		const reqId = String(controller.calls.find((c) => c.cmd === "send")?.args?.requestId);
+
+		controller.emitEvent("generate://done", { requestId: reqId, state: "unknown", seq: null });
+		await waitFor(() => expect(screen.getByText("· 결과 확인 안 됨")).toBeInTheDocument());
+		await fireEvent.click(screen.getByRole("button", { name: "초안 닫기" }));
+		await waitFor(() => expect(screen.queryByText("· 결과 확인 안 됨")).toBeNull());
 	});
 });

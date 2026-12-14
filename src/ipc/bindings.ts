@@ -79,6 +79,7 @@ export const commands = {
 	pinMemoryItem: (table: string, id: string, pinned: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("pin_memory_item", { table, id, pinned }, options),
 	listMemoryArcs: (story: string, includeStale: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryArcDto[]>("list_memory_arcs", { story, includeStale }, options),
 	editArcBlock: (blockId: string, summary: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("edit_arc_block", { blockId, summary }, options),
+	editMemoryItem: (table: string, id: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("edit_memory_item", { table, id, text }, options),
 	startAssetZip: (characterId: string, zipPath: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("start_asset_zip", { characterId, zipPath }, options),
 	cancelAssetZip: (jobId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("cancel_asset_zip", { jobId }, options),
 	getBudgetLimits: (options?: InvokeOptions) => __TAURI_INVOKE<BudgetLimits_Serialize>("get_budget_limits", undefined, options),

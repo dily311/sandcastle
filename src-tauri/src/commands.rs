@@ -2678,6 +2678,16 @@ pub fn edit_arc_block(state: State<'_, AppState>, block_id: String, summary: Str
 
 #[tauri::command]
 #[specta::specta]
+pub fn edit_memory_item(state: State<'_, AppState>, table: String, id: String, text: String) -> Result<()> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::validation("Memory text cannot be empty", None).to_response());
+    }
+    state.db.lock().map_err(internal)?.edit_memory_item(&table, &id, trimmed).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn get_budget_limits(state: State<'_, AppState>) -> Result<BudgetLimits> {
     state.db.lock().map_err(internal)?.budget_limits().map_err(internal)
 }
@@ -2843,6 +2853,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             pin_memory_item,
             list_memory_arcs,
             edit_arc_block,
+            edit_memory_item,
             crate::page_commands::files::start_asset_zip,
             crate::page_commands::files::cancel_asset_zip,
             get_budget_limits,

@@ -189,6 +189,9 @@ function setupMemoryMock(seed: MemoryMockSeed = {}) {
 				const seq = String(args?.seq ?? "");
 				return (usedMemoryBySeq[seq] ?? []).map((r) => ({ ...r }));
 			}
+			case "edit_memory_item":
+			case "suppress_memory_item":
+				return null;
 			default:
 				throw {
 					code: "INTERNAL_ERROR",
@@ -609,5 +612,67 @@ describe("Memory side panel (D-7) & Used memory dialog (D-8)", () => {
 		});
 		await fireEvent.click(within(panel).getByRole("button", { name: "저장" }));
 		await waitFor(() => expect(within(panel).getByText("수정됨")).toBeInTheDocument());
+	});
+
+	it("G1: UsedMemoryDialog lets user immediately edit and suppress polluted 3-layer memory rows", async () => {
+		const { controller } = setupMemoryMock({
+			memoryEnabled: true,
+			usedMemoryBySeq: {
+				"3": [
+					{
+						id: "character_memories:mem-bad-1",
+						label: "유나 · mood",
+						reason: "character_memory",
+						text: "Polluted status bar leak",
+					},
+					{
+						id: "world_facts:fact-1",
+						label: "부산 여행",
+						reason: "world_tracker",
+						text: "Wrong date Dec 30",
+					},
+				],
+			},
+		});
+		mock = controller;
+
+		const scene = createSceneStore(() => createIpcSceneBackend());
+		const memory = createMemoryStore(() => createIpcMemoryBackend());
+		render(ChatView, { props: { store: scene, memory } });
+
+		const log = await waitFor(() => screen.getByRole("article"));
+		await waitFor(() => expect(within(log).getByText(/빨간 목도리도 봐 두자/)).toBeInTheDocument());
+		const aiMsg = document.getElementById("msg-story-bookstore-3") as HTMLElement;
+
+		await fireEvent.click(within(aiMsg).getByRole("button", { name: "더 보기" }));
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "이번에 쓴 기억" }));
+
+		const dialog = await waitFor(() => document.querySelector("dialog[open]") as HTMLElement);
+		await waitFor(() => expect(within(dialog).getByText("Polluted status bar leak")).toBeInTheDocument());
+
+		// Immediately suppress the polluted character memory row
+		const suppressBtns = within(dialog).getAllByRole("button", { name: "숨기기" });
+		await fireEvent.click(suppressBtns[0]);
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "suppress_memory_item")).toHaveLength(1));
+		expect(controller.calls.find((c) => c.cmd === "suppress_memory_item")?.args).toEqual({
+			table: "character_memories",
+			id: "mem-bad-1",
+		});
+		await waitFor(() => expect(within(dialog).getByText("숨김됨")).toBeInTheDocument());
+
+		// Immediately edit the world fact row in place
+		const editBtn = within(dialog).getByRole("button", { name: "수정" });
+		await fireEvent.click(editBtn);
+		const input = dialog.querySelector("input") as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: "Fixed date Dec 15" } });
+		await fireEvent.click(within(dialog).getByRole("button", { name: "저장" }));
+
+		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "edit_memory_item")).toHaveLength(1));
+		expect(controller.calls.find((c) => c.cmd === "edit_memory_item")?.args).toEqual({
+			table: "world_facts",
+			id: "fact-1",
+			text: "Fixed date Dec 15",
+		});
+		await waitFor(() => expect(within(dialog).getByText("Fixed date Dec 15")).toBeInTheDocument());
 	});
 });
