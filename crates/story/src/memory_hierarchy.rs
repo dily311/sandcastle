@@ -112,8 +112,8 @@ impl Store {
         let arc_id: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
         let user_flag = i64::from(by_user);
         tx.execute(
-            "INSERT INTO arcs(id, story_id, tier, start_seq, end_seq, start_date, end_date, title, user_override)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO arcs(id, lineage_id, story_id, tier, start_seq, end_seq, start_date, end_date, title, user_override)
+             VALUES (?1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![arc_id, story_id, i64::from(tier), start_seq, end_seq, start_date, end_date, title, user_flag],
         )?;
 
@@ -129,8 +129,8 @@ impl Store {
             let block_id: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
             let quotes_json = serde_json::to_string(blk.quotes).unwrap_or_else(|_| "[]".into());
             tx.execute(
-                "INSERT INTO arc_blocks(id, arc_id, story_id, witness_key, summary, quotes_json, user_override, source_hash)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO arc_blocks(id, lineage_id, arc_id, story_id, witness_key, summary, quotes_json, user_override, source_hash)
+                 VALUES (?1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![block_id, arc_id, story_id, wkey, blk.summary, quotes_json, user_flag, blk.source_hash],
             )?;
             for &w in &uniq_w {
@@ -627,8 +627,8 @@ impl Store {
             for old_ep in &ep_ids {
                 let new_ep: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
                 tx.execute(
-                    "INSERT INTO episodes(id, story_id, start_seq, end_seq, story_date, title, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at)
-                     SELECT ?1, ?2, start_seq, end_seq, story_date, title, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at
+                    "INSERT INTO episodes(id, lineage_id, story_id, start_seq, end_seq, story_date, title, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at)
+                     SELECT ?1, lineage_id, ?2, start_seq, end_seq, story_date, title, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at
                      FROM episodes WHERE id = ?3",
                     params![new_ep, child, old_ep],
                 )?;
@@ -662,8 +662,8 @@ impl Store {
                 } else {
                     let nid: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
                     tx.execute(
-                        "INSERT INTO arcs(id, story_id, tier, start_seq, end_seq, start_date, end_date, title, status, pinned, user_override, suppressed, created_at, updated_at)
-                         SELECT ?1, ?2, tier, start_seq, end_seq, start_date, end_date, title, status, pinned, user_override, suppressed, created_at, updated_at
+                        "INSERT INTO arcs(id, lineage_id, story_id, tier, start_seq, end_seq, start_date, end_date, title, status, pinned, user_override, suppressed, created_at, updated_at)
+                         SELECT ?1, lineage_id, ?2, tier, start_seq, end_seq, start_date, end_date, title, status, pinned, user_override, suppressed, created_at, updated_at
                          FROM arcs WHERE id = ?3",
                         params![nid, child, old_arc_id],
                     )?;
@@ -673,8 +673,8 @@ impl Store {
 
                 let new_bid: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
                 tx.execute(
-                    "INSERT INTO arc_blocks(id, arc_id, story_id, witness_key, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at)
-                     SELECT ?1, ?2, ?3, witness_key, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at
+                    "INSERT INTO arc_blocks(id, lineage_id, arc_id, story_id, witness_key, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at)
+                     SELECT ?1, lineage_id, ?2, ?3, witness_key, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at
                      FROM arc_blocks WHERE id = ?4",
                     params![new_bid, new_arc_id, child, old_bid],
                 )?;

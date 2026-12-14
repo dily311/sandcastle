@@ -331,8 +331,8 @@ impl Store {
         let id: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
         let quotes_json = serde_json::to_string(quotes).unwrap_or_else(|_| "[]".into());
         tx.execute(
-            "INSERT INTO episodes(id, story_id, start_seq, end_seq, story_date, title, summary, quotes_json, user_override, source_hash)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO episodes(id, lineage_id, story_id, start_seq, end_seq, story_date, title, summary, quotes_json, user_override, source_hash)
+             VALUES (?1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 id,
                 story_id,

@@ -25,6 +25,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0018_three_layer_memory.sql"),
     include_str!("../migrations/0019_memory_hierarchy.sql"),
     include_str!("../migrations/0020_cache_epoch_and_diagnostics.sql"),
+    include_str!("../migrations/0021_memory_branch_isolation.sql"),
 ];
 
 pub struct Store(pub(crate) Connection);
@@ -283,6 +284,103 @@ mod tests {
         })?;
         assert_eq!(driver, "realtime");
         assert_eq!(anchor.as_deref(), Some(NOW));
+        let mut fk = db.0.prepare("PRAGMA foreign_key_check")?;
+        let violations: Vec<String> = fk.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        assert!(violations.is_empty(), "foreign_key_check violations: {violations:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn upgrades_v20_to_v21_backfills_lineage_status_and_note_witnesses() -> Result<()> {
+        let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "foreign_keys", true)?;
+        for sql in &MIGRATIONS[..20] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 20)?;
+        conn.execute(
+            "INSERT INTO person(id, kind, name, meta) VALUES
+                ('a', 'persona', 'Alice', '{}'),
+                ('yuna', 'character', 'Yuna', '{}')",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO story(id, title, clock_mode, clock_driver, clock_at, clock_anchor_real_at)
+             VALUES ('s', 'Story', 'real', 'realtime', ?1, ?1)",
+            [NOW],
+        )?;
+        conn.execute(
+            "INSERT INTO event(story, seq, at, real_at, channel, kind, actor, body, meta, uid)
+             VALUES ('s', 1, ?1, ?1, 'scene', 'message', 'a', 'secret dm', '{}', 'u1')",
+            [NOW],
+        )?;
+        conn.execute("INSERT INTO event_audience(story, seq, person) VALUES ('s', 1, 'a'), ('s', 1, 'yuna')", [])?;
+        conn.execute(
+            "INSERT INTO short_term_notes(id, story_id, kind, note_key, body, origin_seq)
+             VALUES ('n1', 's', 'goal', 'secret_goal', 'plan party', 1)",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO episodes(id, story_id, start_seq, end_seq, story_date, title, summary)
+             VALUES ('ep1', 's', 1, 1, '2026-12-01', 'Ep', 'Sum')",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO arcs(id, story_id, tier, start_seq, end_seq, start_date, end_date, title)
+             VALUES ('arc1', 's', 2, 1, 1, '2026-12-01', '2026-12-01', 'Arc')",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO arc_blocks(id, arc_id, story_id, witness_key, summary)
+             VALUES ('blk1', 'arc1', 's', 'a,yuna', 'Arc sum')",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO character_beliefs(id, story_id, owner_id, topic_key, value)
+             VALUES ('bel1', 's', 'yuna', 't', 'v')",
+            [],
+        )?;
+
+        let db = Store::initialize(conn)?;
+        let bel_status: String = db.0.query_row("SELECT status FROM character_beliefs WHERE id='bel1'", [], |r| r.get(0))?;
+        assert_eq!(bel_status, "active");
+        let ep_lin: String = db.0.query_row("SELECT lineage_id FROM episodes WHERE id='ep1'", [], |r| r.get(0))?;
+        assert_eq!(ep_lin, "ep1");
+        let arc_lin: String = db.0.query_row("SELECT lineage_id FROM arcs WHERE id='arc1'", [], |r| r.get(0))?;
+        assert_eq!(arc_lin, "arc1");
+        let blk_lin: String = db.0.query_row("SELECT lineage_id FROM arc_blocks WHERE id='blk1'", [], |r| r.get(0))?;
+        assert_eq!(blk_lin, "blk1");
+
+        let mut stmt = db.0.prepare("SELECT person_id FROM short_term_note_witnesses WHERE note_id='n1' ORDER BY person_id")?;
+        let witnesses: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        assert_eq!(witnesses, vec!["a", "yuna"]);
+
+        // Triggers enforce non-null lineage_id on new inserts.
+        assert!(db
+            .0
+            .execute(
+                "INSERT INTO episodes(id, story_id, start_seq, end_seq, story_date, title, summary)
+                 VALUES ('ep2', 's', 1, 1, '2026-12-01', 'Ep2', 'Sum2')",
+                [],
+            )
+            .is_err());
+        assert!(db
+            .0
+            .execute(
+                "INSERT INTO arcs(id, story_id, tier, start_seq, end_seq, start_date, end_date, title)
+                 VALUES ('arc2', 's', 2, 1, 1, '2026-12-01', '2026-12-01', 'Arc2')",
+                [],
+            )
+            .is_err());
+        assert!(db
+            .0
+            .execute(
+                "INSERT INTO arc_blocks(id, arc_id, story_id, witness_key, summary)
+                 VALUES ('blk2', 'arc1', 's', 'a', 'Sum')",
+                [],
+            )
+            .is_err());
+
         let mut fk = db.0.prepare("PRAGMA foreign_key_check")?;
         let violations: Vec<String> = fk.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         assert!(violations.is_empty(), "foreign_key_check violations: {violations:?}");
