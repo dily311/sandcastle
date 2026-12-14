@@ -1796,19 +1796,29 @@ fn scene_request(db: &Store, story: &str, request_id: String) -> Result<Generate
 
 #[tauri::command]
 #[specta::specta]
-pub fn context_usage(state: State<'_, AppState>, story: String) -> Result<generate::ContextUsage> {
-    let db = state.db.lock().map_err(internal)?;
-    let request = scene_request(&db, &story, String::new())?;
-    generate::context_usage(&db, &request).map_err(panel_error)
+pub async fn context_usage(state: State<'_, AppState>, story: String) -> Result<generate::ContextUsage> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = db.lock().map_err(internal)?;
+        let request = scene_request(&db, &story, String::new())?;
+        generate::context_usage(&db, &request).map_err(panel_error)
+    })
+    .await
+    .map_err(internal)?
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn preview_prompt(state: State<'_, AppState>, story: String) -> Result<String> {
-    let db = state.db.lock().map_err(internal)?;
-    let request = scene_request(&db, &story, String::new())?;
-    let prompt = generate::assemble_request(&db, &request).map_err(internal)?;
-    serde_json::to_string(&prompt).map_err(internal)
+pub async fn preview_prompt(state: State<'_, AppState>, story: String) -> Result<String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = db.lock().map_err(internal)?;
+        let request = scene_request(&db, &story, String::new())?;
+        let prompt = generate::assemble_request(&db, &request).map_err(internal)?;
+        serde_json::to_string(&prompt).map_err(internal)
+    })
+    .await
+    .map_err(internal)?
 }
 
 #[tauri::command]
