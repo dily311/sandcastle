@@ -38,33 +38,39 @@ pub struct Task {
     pub updated_at: i64,
     pub error: Option<String>,
     pub draft: String,
+    pub held_reason: Option<String>,
+    pub snapshot: Option<String>,
+}
+
+fn read_task_row(row: &rusqlite::Row<'_>, id: String) -> rusqlite::Result<Task> {
+    let state = match row.get_ref(2)?.as_str()? {
+        "running" => TaskState::Running,
+        "completed" => TaskState::Completed,
+        "failed" => TaskState::Failed,
+        "cancelled" => TaskState::Cancelled,
+        "denied" => TaskState::Denied,
+        "unknown" => TaskState::Unknown,
+        _ => return Err(rusqlite::Error::InvalidQuery),
+    };
+    Ok(Task {
+        id,
+        kind: row.get(0)?,
+        story: row.get(1)?,
+        state,
+        created_at: row.get(3)?,
+        updated_at: row.get(4)?,
+        error: row.get(5)?,
+        draft: row.get(6)?,
+        held_reason: row.get(7)?,
+        snapshot: row.get(8)?,
+    })
 }
 
 fn read_task(db: &Connection, id: &str) -> rusqlite::Result<Task> {
     db.query_row(
-        "SELECT kind, story, state, created_at, updated_at, error, draft FROM task WHERE id = ?",
+        "SELECT kind, story, state, created_at, updated_at, error, draft, held_reason, snapshot FROM task WHERE id = ?",
         [id],
-        |row| {
-            let state = match row.get_ref(2)?.as_str()? {
-                "running" => TaskState::Running,
-                "completed" => TaskState::Completed,
-                "failed" => TaskState::Failed,
-                "cancelled" => TaskState::Cancelled,
-                "denied" => TaskState::Denied,
-                "unknown" => TaskState::Unknown,
-                _ => return Err(rusqlite::Error::InvalidQuery),
-            };
-            Ok(Task {
-                id: id.into(),
-                kind: row.get(0)?,
-                story: row.get(1)?,
-                state,
-                created_at: row.get(3)?,
-                updated_at: row.get(4)?,
-                error: row.get(5)?,
-                draft: row.get(6)?,
-            })
-        },
+        |row| read_task_row(row, id.into()),
     )
 }
 
@@ -99,6 +105,40 @@ impl Store {
             [draft, id],
         )?;
         Ok(())
+    }
+
+    pub fn set_task_snapshot(&mut self, id: &str, snapshot_json: &str) -> Result<()> {
+        self.0
+            .execute("UPDATE task SET snapshot = ?, updated_at = unixepoch() WHERE id = ?", [snapshot_json, id])?;
+        Ok(())
+    }
+
+    pub fn hold_task(&mut self, id: &str, reason: &str) -> Result<()> {
+        self.0
+            .execute("UPDATE task SET held_reason = ?, updated_at = unixepoch() WHERE id = ?", [reason, id])?;
+        Ok(())
+    }
+
+    pub fn clear_held_task(&mut self, id: &str) -> Result<()> {
+        self.0
+            .execute("UPDATE task SET held_reason = NULL, updated_at = unixepoch() WHERE id = ?", [id])?;
+        Ok(())
+    }
+
+    pub fn list_held_tasks(&self, story: &str) -> Result<Vec<Task>> {
+        let mut stmt = self.0.prepare(
+            "SELECT kind, story, state, created_at, updated_at, error, draft, held_reason, snapshot, id
+             FROM task
+             WHERE story = ?1 AND state = 'completed' AND held_reason IS NOT NULL
+             ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt
+            .query_map([story], |row| {
+                let id: String = row.get(9)?;
+                read_task_row(row, id)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     pub fn finish_task(&mut self, usage: &Usage, state: TaskState, draft: &str, error: Option<&str>) -> Result<Task> {

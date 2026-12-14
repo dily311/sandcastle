@@ -66,6 +66,11 @@ export const commands = {
 	restoreTrash: (trashId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("restore_trash", { trashId }, options),
 	purgeTrash: (trashId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("purge_trash", { trashId }, options),
 	getBrokenRefs: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<BrokenRef[]>("get_broken_refs", { story }, options),
+	listHeldDrafts: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<HeldDraft[]>("list_held_drafts", { story }, options),
+	commitHeldDraft: (taskId: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("commit_held_draft", { taskId }, options),
+	discardHeldDraft: (taskId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("discard_held_draft", { taskId }, options),
+	startAssetZip: (characterId: string, zipPath: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("start_asset_zip", { characterId, zipPath }, options),
+	cancelAssetZip: (jobId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("cancel_asset_zip", { jobId }, options),
 	getBudgetLimits: (options?: InvokeOptions) => __TAURI_INVOKE<BudgetLimits_Serialize>("get_budget_limits", undefined, options),
 	setBudgetLimits: (limits: BudgetLimits_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_budget_limits", { limits }, options),
 	listPlugins: (options?: InvokeOptions) => __TAURI_INVOKE<PluginSetting[]>("list_plugins", undefined, options),
@@ -165,6 +170,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	assetZipProgress: makeEvent<AssetZipProgress, AssetZipProgress>("asset-zip-progress"),
 	generateDelta: makeEvent<GenerateDelta, GenerateDelta>("generate://delta"),
 	generateDone: makeEvent<GenerateDone_Serialize, GenerateDone_Deserialize>("generate://done"),
 };
@@ -269,6 +275,15 @@ export type AppSetting_Serialize = {
 	aiCallLog: boolean,
 	typing: unknown,
 	time: TimeSetting_Serialize,
+};
+
+export type AssetZipProgress = {
+	jobId: string,
+	done: number,
+	total: number,
+	failed: number,
+	finished: boolean,
+	cancelled: boolean,
 };
 
 export type AvatarFit = {
@@ -863,6 +878,14 @@ export type GraphRecallMeta_Serialize = {
 	reason: string | null,
 	hits: GraphRecallHit_Serialize[],
 	tokens: number,
+};
+
+export type HeldDraft = {
+	id: string,
+	story: string,
+	draft: string,
+	heldReason: string,
+	createdAt: number | null,
 };
 
 export type Imported = {

@@ -53,11 +53,16 @@ struct Running {
 pub struct TaskManager {
     pub log: log::AppLog,
     db: Arc<Mutex<Store>>,
+    task_db: Arc<Mutex<Store>>,
     active: Arc<Mutex<HashMap<String, Running>>>,
 }
 
 impl TaskManager {
     pub fn new(db: Arc<Mutex<Store>>) -> story::Result<Self> {
+        Self::with_task_db(db.clone(), db)
+    }
+
+    pub fn with_task_db(db: Arc<Mutex<Store>>, task_db: Arc<Mutex<Store>>) -> story::Result<Self> {
         let recovered = db.lock().unwrap().recover_tasks()?;
         let log = log::AppLog::default();
         log.push("info", "app", "Task manager started");
@@ -67,6 +72,7 @@ impl TaskManager {
         Ok(Self {
             log,
             db,
+            task_db,
             active: Arc::default(),
         })
     }
@@ -88,7 +94,7 @@ impl TaskManager {
         on_delta: impl FnMut(&str) + Send + 'static,
     ) -> story::Result<TaskHandle> {
         let Request { id, kind, story, run_by } = request;
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.task_db.lock().unwrap();
         if let Some(task) = db.task(id)? {
             let done = self.active.lock().unwrap().get(id).map(|run| run.done.clone());
             return Ok(TaskHandle { task, done });
@@ -156,7 +162,9 @@ impl TaskManager {
                 return;
             }
             draft.push_str(delta);
-            if checkpoint.is_none_or(|last: Instant| last.elapsed() >= Duration::from_millis(250)) && self.db.lock().unwrap().save_draft(id, &draft).is_ok() {
+            if checkpoint.is_none_or(|last: Instant| last.elapsed() >= Duration::from_millis(250))
+                && self.task_db.lock().unwrap().save_draft(id, &draft).is_ok()
+            {
                 checkpoint = Some(Instant::now());
             }
             on_delta(delta);
@@ -178,7 +186,7 @@ impl TaskManager {
             .and_then(|g| g.finish_reason.as_deref())
             .map(log::finish_reason);
         let summary = logging.then(|| log::request_summary(prompt));
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.task_db.lock().unwrap();
         self.active.lock().unwrap().remove(id);
         if !dispatched {
             self.log.push("info", "task", "Cancelled before dispatch");

@@ -6,8 +6,10 @@ use story::{Event, LibraryItem, Person, Store};
 use tavern::{LoreEntry, Preset};
 
 mod context;
+pub mod snapshot;
 pub use context::ContextUsage;
 use context::SystemParts;
+pub use snapshot::{CompletionSaved, GenerationSnapshot, Stale};
 
 use crate::models::ai_service::{ChatOptions, PromptMessage, PromptMessageItem, PromptRole};
 
@@ -37,9 +39,12 @@ pub struct Resources {
 }
 
 pub fn generate(ctx: GenerateContext<'_>, request: &GenerateRequest) -> story::Result<(crate::task::TaskHandle, PromptMessage)> {
-    let prompt = {
+    let now = chrono::Utc::now().to_rfc3339();
+    let (prompt, snap) = {
         let store = ctx.db.lock().map_err(|_| story::Error::LockPoisoned)?;
-        assemble_request(&store, request)?
+        let (prompt, _usage, window) = assemble_scene_with_window(&store, request)?;
+        let snap = snapshot::capture(&store, request, &window, &now)?;
+        (prompt, snap)
     };
     let call = crate::adapter::ProviderCall {
         http: ctx.http,
@@ -58,20 +63,25 @@ pub fn generate(ctx: GenerateContext<'_>, request: &GenerateRequest) -> story::R
         &prompt,
         ctx.on_delta,
     )?;
+    if let Ok(snap_json) = serde_json::to_string(&snap) {
+        if let Ok(mut store) = ctx.db.lock() {
+            let _ = store.set_task_snapshot(&request.request_id, &snap_json);
+        }
+    }
     Ok((handle, prompt))
 }
 
 pub fn assemble_request(store: &Store, request: &GenerateRequest) -> story::Result<PromptMessage> {
-    Ok(assemble_scene(store, request)?.0)
+    Ok(assemble_scene_with_window(store, request)?.0)
 }
 
 pub fn context_usage(store: &Store, request: &GenerateRequest) -> story::Result<ContextUsage> {
-    Ok(assemble_scene(store, request)?.1)
+    Ok(assemble_scene_with_window(store, request)?.1)
 }
 
 const SCENE_MEMORY_BUDGET: usize = 2_500;
 
-fn assemble_scene(store: &Store, request: &GenerateRequest) -> story::Result<(PromptMessage, ContextUsage)> {
+fn assemble_scene_with_window(store: &Store, request: &GenerateRequest) -> story::Result<(PromptMessage, ContextUsage, Vec<Event>)> {
     let data = resources(store, request)?;
     let registry = crate::service::prompts::PromptRegistry::from_store(store)?;
     let build = |events: &[Event], memory: &str| {
@@ -122,9 +132,38 @@ fn assemble_scene(store: &Store, request: &GenerateRequest) -> story::Result<(Pr
     };
     let fixed_with_memory = build(&[], &memory).0.total_tokens() as u32;
     let kept = history_within(&data.events, fixed_with_memory, budget);
-    let (prompt, parts) = build(&data.events[data.events.len() - kept..], &memory);
+    let kept_slice = &data.events[data.events.len() - kept..];
+    let (prompt, parts) = build(kept_slice, &memory);
     let usage = ContextUsage::from_prompt(&prompt, parts, &data);
-    Ok((prompt, usage))
+    let window_events = kept_slice.to_vec();
+    Ok((prompt, usage, window_events))
+}
+
+pub fn save_completion_checked(store: &mut Store, request: &GenerateRequest, task: &story::Task, at: &str) -> story::Result<CompletionSaved> {
+    if task.state != story::TaskState::Completed || task.draft.trim().is_empty() {
+        return Ok(CompletionSaved::Saved(None));
+    }
+    let stored_snapshot = store.task(&task.id)?.and_then(|t| t.snapshot).or_else(|| task.snapshot.clone());
+    if let Some(raw) = stored_snapshot {
+        if let Ok(snap) = serde_json::from_str::<GenerationSnapshot>(&raw) {
+            if let Some(stale) = snapshot::check(store, &snap, at)? {
+                store.hold_task(&task.id, stale.as_str())?;
+                return Ok(CompletionSaved::Held(stale));
+            }
+        }
+    }
+    let seq = save_completion(store, request, task, at)?;
+    Ok(CompletionSaved::Saved(seq))
+}
+
+pub fn commit_held_draft(store: &mut Store, task_id: &str, at: &str) -> story::Result<Option<i64>> {
+    let task = store.task(task_id)?.ok_or(story::Error::MissingEvent)?;
+    let raw = task.snapshot.as_deref().ok_or(story::Error::MissingEvent)?;
+    let snap: GenerationSnapshot = serde_json::from_str(raw).map_err(|_| story::Error::MissingEvent)?;
+    let request = snap.to_request(task.id.clone());
+    let seq = save_completion(store, &request, &task, at)?;
+    store.clear_held_task(task_id)?;
+    Ok(seq)
 }
 
 pub fn save_completion(store: &mut Store, request: &GenerateRequest, task: &story::Task, at: &str) -> story::Result<Option<i64>> {

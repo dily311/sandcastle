@@ -1041,45 +1041,81 @@ pub fn add_character_images(state: State<'_, AppState>, character_id: String, pa
 }
 
 /// (원본 경로, 에셋 판 폴더) 목록을 캐릭터 에셋으로 넣는다. 폴더가 비면 공통
-pub(crate) fn add_character_images_in(state: &AppState, character_id: &str, items: Vec<(String, String)>) -> Result<Vec<CharacterImage>> {
-    let character_id = character_id.to_owned();
-    let dir = profile_dir(state, &character_id)?.join("images");
-    let mut db = state.db.lock().map_err(internal)?;
-    let mut person = current_person(&db, &character_id, "character")?;
-    let mut images = character_assets(&person.meta, &character_id);
-    let mut added = vec![];
-    drop(db);
-    for (source, folder) in items {
-        let id = uuid::Uuid::new_v4().to_string();
-        let image = image::load_from_memory(&fs::read(&source).map_err(internal)?).map_err(internal)?;
-        let copied = save_webp(&dir, &id, &image).map_err(internal)?;
-        let thumbnail = save_webp(&dir.join("thumb"), &id, &image.thumbnail(256, 256)).map_err(internal)?;
-        let stem = Path::new(&source).file_stem().and_then(|v| v.to_str()).unwrap_or("image").trim().to_owned();
-        let mut key = if stem.is_empty() { "image".into() } else { stem.clone() };
+pub(crate) struct EncodedCharacterImage {
+    pub id: String,
+    pub stem: String,
+    pub folder: String,
+    pub path: String,
+    pub thumbnail_path: String,
+}
+
+pub(crate) fn character_images_dir(app_data: &Path, character_id: &str) -> Result<PathBuf> {
+    if !valid_id(character_id) {
+        return Err(validation("Invalid character id"));
+    }
+    Ok(app_data.join("characters").join(character_id).join("images"))
+}
+
+pub(crate) fn encode_character_image_item(dir: &Path, source: &str, folder: String) -> Result<EncodedCharacterImage> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let image = image::load_from_memory(&fs::read(source).map_err(internal)?).map_err(internal)?;
+    let copied = save_webp(dir, &id, &image).map_err(internal)?;
+    let thumbnail = save_webp(&dir.join("thumb"), &id, &image.thumbnail(256, 256)).map_err(internal)?;
+    let stem = Path::new(source).file_stem().and_then(|v| v.to_str()).unwrap_or("image").trim().to_owned();
+    Ok(EncodedCharacterImage {
+        id,
+        stem,
+        folder,
+        path: copied,
+        thumbnail_path: thumbnail,
+    })
+}
+
+pub(crate) fn commit_character_image_chunk(db: &mut Store, character_id: &str, encoded: Vec<EncodedCharacterImage>) -> Result<Vec<CharacterImage>> {
+    if encoded.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut person = current_person(db, character_id, "character")?;
+    let mut images = character_assets(&person.meta, character_id);
+    let mut added = Vec::with_capacity(encoded.len());
+    for item in encoded {
+        let mut key = if item.stem.is_empty() { "image".into() } else { item.stem.clone() };
         let mut suffix = 2;
-        while images.iter().any(|image| image.folder == folder && image.key == key) {
-            key = format!("{stem} {suffix}");
+        while images.iter().any(|image| image.folder == item.folder && image.key == key) {
+            key = format!("{} {suffix}", if item.stem.is_empty() { "image" } else { &item.stem });
             suffix += 1;
         }
         let image = CharacterImage {
-            id,
-            character_id: character_id.clone(),
+            id: item.id,
+            character_id: character_id.to_owned(),
             key,
-            path: copied,
-            thumbnail_path: Some(thumbnail),
+            path: item.path,
+            thumbnail_path: Some(item.thumbnail_path),
             enabled: true,
             sort_order: images.len() as f64,
             created_at: now() as f64,
             updated_at: now() as f64,
-            folder,
+            folder: item.folder,
         };
         images.push(image.clone());
         added.push(image);
     }
-    db = state.db.lock().map_err(internal)?;
-    person = current_person(&db, &character_id, "character")?;
-    save_character_assets(&mut db, &mut person, &images)?;
+    save_character_assets(db, &mut person, &images)?;
     Ok(added)
+}
+
+pub(crate) fn add_character_images_in(state: &AppState, character_id: &str, items: Vec<(String, String)>) -> Result<Vec<CharacterImage>> {
+    let dir = profile_dir(state, character_id)?.join("images");
+    {
+        let db = state.db.lock().map_err(internal)?;
+        let _ = current_person(&db, character_id, "character")?;
+    }
+    let mut encoded = Vec::with_capacity(items.len());
+    for (source, folder) in items {
+        encoded.push(encode_character_image_item(&dir, &source, folder)?);
+    }
+    let mut db = state.db.lock().map_err(internal)?;
+    commit_character_image_chunk(&mut db, character_id, encoded)
 }
 
 #[tauri::command]

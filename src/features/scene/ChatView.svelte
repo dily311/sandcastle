@@ -37,7 +37,7 @@
 	import UsedMemoryDialog from "$/features/memory/UsedMemoryDialog.svelte";
 	import { memoryStore, type MemoryStore } from "$/features/memory/memoryStore.svelte";
 	import type { MemoryTabId, UsedMemoryRow } from "$/features/memory/types";
-	import type { BrokenRef, StoryClock_Serialize as StoryClock } from "$/ipc/bindings";
+	import type { BrokenRef, HeldDraft, StoryClock_Serialize as StoryClock } from "$/ipc/bindings";
 	import { call, commands } from "$shared/ipc/client";
 	import { fileSrc, imageSrc } from "$shared/ipc/file";
 	import { appSetting } from "$shared/stores/appSetting.svelte";
@@ -287,6 +287,8 @@
 	let storyClock = $state<StoryClock | null>(null);
 	let resolvingGap = $state(false);
 	let brokenRefs = $state<BrokenRef[]>([]);
+	let heldDrafts = $state<HeldDraft[]>([]);
+	let heldBusyId = $state<string | null>(null);
 	let stick = true;
 
 	onMount(() => {
@@ -342,6 +344,7 @@
 		stick = true;
 		storyClock = null;
 		brokenRefs = [];
+		heldDrafts = [];
 		if (storyId) {
 			void call(commands.getStoryClock(storyId), { silent: true })
 				.then((clock) => {
@@ -353,9 +356,41 @@
 					if (store.activeStoryId === storyId && Array.isArray(refs)) brokenRefs = refs;
 				})
 				.catch(() => {});
+			void loadHeldDrafts(storyId);
 		}
 		void scrollToEnd(true);
 	});
+
+	async function loadHeldDrafts(storyId: string) {
+		const list = await call(commands.listHeldDrafts(storyId), { silent: true }).catch(() => null);
+		if (store.activeStoryId === storyId && Array.isArray(list)) {
+			heldDrafts = list;
+		}
+	}
+
+	async function handleCommitHeld(taskId: string) {
+		const storyId = store.activeStoryId;
+		if (!storyId || heldBusyId) return;
+		heldBusyId = taskId;
+		try {
+			await call(commands.commitHeldDraft(taskId));
+			heldDrafts = heldDrafts.filter((d) => d.id !== taskId);
+			await store.load();
+		} finally {
+			heldBusyId = null;
+		}
+	}
+
+	async function handleDiscardHeld(taskId: string) {
+		if (heldBusyId) return;
+		heldBusyId = taskId;
+		try {
+			await call(commands.discardHeldDraft(taskId));
+			heldDrafts = heldDrafts.filter((d) => d.id !== taskId);
+		} finally {
+			heldBusyId = null;
+		}
+	}
 
 	async function resolveClockGap(keepElapsed: boolean) {
 		const storyId = store.activeStoryId;
@@ -724,6 +759,23 @@
 		{/if}
 
 		<section class="reader" bind:this={readerEl}>
+			{#if heldDrafts.length > 0}
+				{#each heldDrafts as held (held.id)}
+					<div class="clock-gap-banner" role="status">
+						<span class="clock-gap-text">
+							이전 맥락 초안 ({held.heldReason}): {held.draft.slice(0, 80)}
+						</span>
+						<div class="clock-gap-actions">
+							<Button size="sm" variant="primary" disabled={heldBusyId === held.id} onclick={() => void handleCommitHeld(held.id)}>
+								그래도 넣기
+							</Button>
+							<Button size="sm" variant="ghost" disabled={heldBusyId === held.id} onclick={() => void handleDiscardHeld(held.id)}>
+								버리기
+							</Button>
+						</div>
+					</div>
+				{/each}
+			{/if}
 			{#if brokenRefs.length > 0}
 				<div class="clock-gap-banner" role="status">
 					<span class="clock-gap-text">

@@ -23,7 +23,7 @@ pub(crate) const WINS: &str = "NOT EXISTS (
 pub(crate) const EVENT_COLS: &str =
     "e.story, e.seq, e.at, e.real_at, e.channel, e.kind, e.actor, e.actor_name, e.place, e.body, e.meta, e.deleted, e.uid, e.rev";
 
-#[derive(Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
     pub story: String,

@@ -1,6 +1,7 @@
 use std::{
+    collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{atomic::AtomicBool, Arc, Mutex},
 };
 
 use story::{BudgetLimits, Event, LibraryItem, Person, PluginSetting, ProviderProfile, Store, TaskState};
@@ -27,6 +28,17 @@ pub struct AppState {
     pub images_dir: PathBuf,
     pub tasks: TaskManager,
     pub app: tauri::AppHandle,
+    pub zip_jobs: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldDraft {
+    pub id: String,
+    pub story: String,
+    pub draft: String,
+    pub held_reason: String,
+    pub created_at: f64,
 }
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
@@ -1915,7 +1927,7 @@ fn start_generation(state: &AppState, request: GenerateRequest, profile: Provide
                     .ok()
                     .and_then(|line| line.last().map(|event| event.seq))
                     .unwrap_or_default();
-                if let Ok(s) = generate::save_completion(&mut store, &completion_request, &task, &now) {
+                if let Ok(generate::CompletionSaved::Saved(s)) = generate::save_completion_checked(&mut store, &completion_request, &task, &now) {
                     seq = s.map(|value| value.to_string());
                     let clock_after = store.story_clock(&completion_request.story, &now).ok().flatten().unwrap_or_default();
                     if story::clock::day_changed(&clock_before, &clock_after).unwrap_or(false) {
@@ -2221,6 +2233,42 @@ pub fn get_broken_refs(state: State<'_, AppState>, story: String) -> Result<Vec<
 
 #[tauri::command]
 #[specta::specta]
+pub fn list_held_drafts(state: State<'_, AppState>, story: String) -> Result<Vec<HeldDraft>> {
+    let db = state.db.lock().map_err(internal)?;
+    let tasks = db.list_held_tasks(&story).map_err(internal)?;
+    Ok(tasks
+        .into_iter()
+        .filter_map(|t| {
+            let held_reason = t.held_reason?;
+            Some(HeldDraft {
+                id: t.id,
+                story: t.story,
+                draft: t.draft,
+                held_reason,
+                created_at: t.created_at as f64,
+            })
+        })
+        .collect())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn commit_held_draft(state: State<'_, AppState>, task_id: String) -> Result<Option<String>> {
+    let mut db = state.db.lock().map_err(internal)?;
+    let now = chrono::Utc::now().to_rfc3339();
+    generate::commit_held_draft(&mut db, &task_id, &now)
+        .map(|seq| seq.map(|s| s.to_string()))
+        .map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn discard_held_draft(state: State<'_, AppState>, task_id: String) -> Result<()> {
+    state.db.lock().map_err(internal)?.clear_held_task(&task_id).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn get_budget_limits(state: State<'_, AppState>) -> Result<BudgetLimits> {
     state.db.lock().map_err(internal)?.budget_limits().map_err(internal)
 }
@@ -2309,7 +2357,11 @@ pub fn clear_app_log(state: State<'_, AppState>) {
 
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
-        .events(tauri_specta::collect_events![GenerateDelta, GenerateDone])
+        .events(tauri_specta::collect_events![
+            GenerateDelta,
+            GenerateDone,
+            crate::page_commands::files::AssetZipProgress,
+        ])
         .commands(tauri_specta::collect_commands![
             list_active_tasks,
             list_task_history,
@@ -2369,6 +2421,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             restore_trash,
             purge_trash,
             get_broken_refs,
+            list_held_drafts,
+            commit_held_draft,
+            discard_held_draft,
+            crate::page_commands::files::start_asset_zip,
+            crate::page_commands::files::cancel_asset_zip,
             get_budget_limits,
             set_budget_limits,
             list_plugins,
@@ -2519,16 +2576,19 @@ pub fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
     let images_dir = app_data.join("images");
     std::fs::create_dir_all(&images_dir)?;
     std::fs::create_dir_all(app_data.join("themes"))?;
-    let mut store = Store::open(app_data.join("sandcastle.db"))?;
+    let db_path = app_data.join("sandcastle.db");
+    let mut store = Store::open(&db_path)?;
     let _ = store.purge_due(chrono::Utc::now().timestamp());
     let db = Arc::new(Mutex::new(store));
-    let tasks = TaskManager::new(db.clone())?;
+    let task_db = Arc::new(Mutex::new(Store::open_secondary(&db_path)?));
+    let tasks = TaskManager::with_task_db(db.clone(), task_db)?;
     app.manage(AppState {
         db,
         app_data,
         images_dir,
         tasks,
         app: app.handle().clone(),
+        zip_jobs: Arc::default(),
     });
     Ok(())
 }

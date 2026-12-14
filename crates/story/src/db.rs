@@ -36,6 +36,14 @@ impl Store {
         Self::initialize(conn)
     }
 
+    pub fn open_secondary(path: impl AsRef<Path>) -> Result<Self> {
+        let conn = Connection::open(path.as_ref())?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "busy_timeout", 5000)?;
+        conn.pragma_update(None, "foreign_keys", true)?;
+        Ok(Self(conn))
+    }
+
     pub fn in_memory() -> Result<Self> {
         Self::initialize(Connection::open_in_memory()?)
     }

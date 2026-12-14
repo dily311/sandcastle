@@ -2,9 +2,15 @@ use std::{
     fs,
     io::Write,
     path::{Component, Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
+use story::Store;
 use tauri::State;
+use tauri_specta::Event as TauriEvent;
 
 use super::{internal, validation, CharacterImage, Result};
 use crate::{commands::AppState, service::import};
@@ -12,6 +18,26 @@ use crate::{commands::AppState, service::import};
 const MAX_ZIP_IMAGES: usize = 1000;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+pub const ASSET_ZIP_CHUNK: usize = 24;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "asset-zip-progress")]
+#[serde(rename_all = "camelCase")]
+pub struct AssetZipProgress {
+    pub job_id: String,
+    pub done: u32,
+    pub total: u32,
+    pub failed: u32,
+    pub finished: bool,
+    pub cancelled: bool,
+}
+
+struct TempDirGuard(PathBuf);
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 fn drop_root() -> PathBuf {
     std::env::temp_dir().join("sandcastle-drop")
@@ -135,6 +161,125 @@ pub fn store_dropped_file(state: State<'_, AppState>, name: String, data_base64:
     store_dropped(&state.app_data, &name, &data_base64, keep, append_to.as_deref())
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn run_asset_zip_worker(
+    db: Arc<Mutex<Store>>,
+    app_data: PathBuf,
+    character_id: String,
+    zip_path: PathBuf,
+    job_id: String,
+    cancel: Arc<AtomicBool>,
+    tmp_dir: PathBuf,
+    mut on_progress: impl FnMut(AssetZipProgress),
+) -> Result<()> {
+    let _guard = TempDirGuard(tmp_dir.clone());
+    let dir = super::character_images_dir(&app_data, &character_id)?;
+    let items = extract_zip_images(&zip_path, &tmp_dir)?;
+    let total = items.len() as u32;
+    let mut done = 0u32;
+    let mut failed = 0u32;
+    let mut cancelled = false;
+
+    for chunk in items.chunks(ASSET_ZIP_CHUNK) {
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        let mut encoded = Vec::with_capacity(chunk.len());
+        for (source, folder) in chunk {
+            match super::encode_character_image_item(&dir, source, folder.clone()) {
+                Ok(item) => encoded.push(item),
+                Err(_) => failed += 1,
+            }
+            done += 1;
+        }
+        if !encoded.is_empty() {
+            let mut store = db.lock().map_err(internal)?;
+            super::commit_character_image_chunk(&mut store, &character_id, encoded)?;
+        }
+        let is_last = done >= total;
+        on_progress(AssetZipProgress {
+            job_id: job_id.clone(),
+            done,
+            total,
+            failed,
+            finished: is_last,
+            cancelled: false,
+        });
+    }
+
+    if total == 0 || cancelled {
+        on_progress(AssetZipProgress {
+            job_id,
+            done,
+            total,
+            failed,
+            finished: true,
+            cancelled,
+        });
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn start_asset_zip(state: State<'_, AppState>, character_id: String, zip_path: String) -> Result<String> {
+    let _ = super::character_images_dir(&state.app_data, &character_id)?;
+    let zip_buf = PathBuf::from(&zip_path);
+    if !zip_buf.is_file() {
+        return Err(validation("Cannot open the ZIP"));
+    }
+    {
+        let db = state.db.lock().map_err(internal)?;
+        let _ = super::current_person(&db, &character_id, "character")?;
+    }
+    let job_id = uuid::Uuid::new_v4().to_string();
+    let cancel = Arc::new(AtomicBool::new(false));
+    state.zip_jobs.lock().map_err(internal)?.insert(job_id.clone(), cancel.clone());
+
+    let db = state.db.clone();
+    let app_data = state.app_data.clone();
+    let app = state.app.clone();
+    let jobs = state.zip_jobs.clone();
+    let job_id_bg = job_id.clone();
+    let tmp_dir = std::env::temp_dir().join(format!("sandcastle-zip-{job_id}"));
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_emit = app.clone();
+        let res = run_asset_zip_worker(db, app_data, character_id, zip_buf, job_id_bg.clone(), cancel, tmp_dir, move |p| {
+            let _ = p.emit(&app_emit);
+        });
+        if res.is_err() {
+            let _ = AssetZipProgress {
+                job_id: job_id_bg.clone(),
+                done: 0,
+                total: 0,
+                failed: 1,
+                finished: true,
+                cancelled: false,
+            }
+            .emit(&app);
+        }
+        if let Ok(mut map) = jobs.lock() {
+            map.remove(&job_id_bg);
+        }
+    });
+
+    Ok(job_id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn cancel_asset_zip(state: State<'_, AppState>, job_id: String) -> Result<bool> {
+    let jobs = state.zip_jobs.lock().map_err(internal)?;
+    if let Some(flag) = jobs.get(&job_id) {
+        flag.store(true, Ordering::Relaxed);
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn add_character_images_zip(state: State<'_, AppState>, character_id: String, zip_path: String) -> Result<Vec<CharacterImage>> {
@@ -198,5 +343,106 @@ mod tests {
         let outside = app.path().join("x.png");
         fs::write(&outside, b"").unwrap();
         assert!(store_dropped(app.path(), "x.png", &enc(b"z"), false, Some(outside.to_str().unwrap())).is_err());
+    }
+
+    fn tiny_png() -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(1, 1, image::Rgba([255, 0, 0, 255]));
+        let mut buf = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
+        buf.into_inner()
+    }
+
+    #[tokio::test]
+    async fn asset_zip_chunks_progress_keeps_db_lock_free_and_honors_cancel() {
+        let png = tiny_png();
+        let names: Vec<String> = (1..=60).map(|i| format!("img_{i:02}.png")).collect();
+        let entries: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), png.as_slice())).collect();
+        let zip_file = zip_with(&entries);
+
+        // 1. Full 60-image run in background reports done = 24, 48, 60 and finished = true.
+        let app = tempfile::tempdir().unwrap();
+        let mut store = Store::in_memory().unwrap();
+        store
+            .upsert_person(&story::Person {
+                id: "c1".into(),
+                kind: "character".into(),
+                name: "C1".into(),
+                card: serde_json::json!({}),
+                meta: serde_json::json!({}),
+            })
+            .unwrap();
+        let db = Arc::new(Mutex::new(store));
+        let tmp1 = app.path().join("tmp-full");
+        let cancel1 = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(Mutex::new(Vec::<AssetZipProgress>::new()));
+        let progress_cb = progress.clone();
+        let db_bg = db.clone();
+        let app_data = app.path().to_path_buf();
+        let zip_path = zip_file.path().to_path_buf();
+        let tmp1_bg = tmp1.clone();
+
+        let t0 = std::time::Instant::now();
+        let handle = tokio::task::spawn_blocking(move || {
+            run_asset_zip_worker(db_bg, app_data, "c1".into(), zip_path, "job-1".into(), cancel1, tmp1_bg, move |p| {
+                progress_cb.lock().unwrap().push(p);
+            })
+        });
+        assert!(t0.elapsed() < std::time::Duration::from_millis(100), "spawning zip job must return immediately");
+        // Verify app db lock can be acquired while worker is running.
+        let _ = db.lock().unwrap().person("c1").unwrap();
+        handle.await.unwrap().unwrap();
+
+        let events = progress.lock().unwrap().clone();
+        let dones: Vec<u32> = events.iter().map(|p| p.done).collect();
+        assert_eq!(dones, vec![24, 48, 60]);
+        assert!(events.last().unwrap().finished);
+        assert!(!events.last().unwrap().cancelled);
+        assert!(!tmp1.exists(), "temp folder must be cleaned up on finish");
+        let saved_count = db.lock().unwrap().person("c1").unwrap().unwrap().meta["characterImages"]
+            .as_array()
+            .unwrap()
+            .len();
+        assert_eq!(saved_count, 60);
+
+        // 2. Cancelling after chunk 2 saves exactly 48 images and deletes temp folder.
+        let mut store2 = Store::in_memory().unwrap();
+        store2
+            .upsert_person(&story::Person {
+                id: "c2".into(),
+                kind: "character".into(),
+                name: "C2".into(),
+                card: serde_json::json!({}),
+                meta: serde_json::json!({}),
+            })
+            .unwrap();
+        let db2 = Arc::new(Mutex::new(store2));
+        let tmp2 = app.path().join("tmp-cancel");
+        let cancel2 = Arc::new(AtomicBool::new(false));
+        let cancel2_cb = cancel2.clone();
+        let mut seen = Vec::new();
+        run_asset_zip_worker(
+            db2.clone(),
+            app.path().to_path_buf(),
+            "c2".into(),
+            zip_file.path().to_path_buf(),
+            "job-2".into(),
+            cancel2,
+            tmp2.clone(),
+            |p| {
+                if p.done >= 48 {
+                    cancel2_cb.store(true, Ordering::Relaxed);
+                }
+                seen.push(p);
+            },
+        )
+        .unwrap();
+        assert!(seen.last().unwrap().cancelled);
+        assert!(seen.last().unwrap().finished);
+        assert!(!tmp2.exists(), "temp folder must be cleaned up on cancel");
+        let saved_count2 = db2.lock().unwrap().person("c2").unwrap().unwrap().meta["characterImages"]
+            .as_array()
+            .unwrap()
+            .len();
+        assert_eq!(saved_count2, 48);
     }
 }

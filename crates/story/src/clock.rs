@@ -17,7 +17,7 @@ pub enum ClockDriver {
 }
 
 impl ClockDriver {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Realtime => "realtime",
             Self::Narrative => "narrative",

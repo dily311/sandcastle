@@ -70,6 +70,8 @@ fn regex_order_and_targets_are_shared_by_preview_save_and_edit_without_a_call() 
         created_at: 0,
         updated_at: 0,
         error: None,
+        held_reason: None,
+        snapshot: None,
     };
     save_completion(&mut db, &request, &task, NOW).unwrap();
     assert!(db.line("s").unwrap().iter().all(|e| e.body == "word"));
