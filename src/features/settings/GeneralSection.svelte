@@ -85,8 +85,11 @@
 		</Group>
 		{#if trashItems.length > 0}
 			<Group title="휴지통">
+				<p class="trash-notice">
+					영구 삭제 시 앱 목록과 검색에서 즉시 제거되며 DB 빈 공간은 덮어쓰기(secure_delete) 처리됩니다. 단, 마이그레이션 시 생성된 로컬 백업 파일에는 이전 기록이 남아 있을 수 있습니다.
+				</p>
 				{#each trashItems.filter((item) => !item.cascadeOf) as item (item.id)}
-					<Row label={item.label || item.itemId} desc={`${item.kind} · 30일 후 자동 영구 삭제`}>
+					<Row label={item.label || item.itemId} desc={`${item.kind} · 30일 후 휴지통에서 자동 정리`}>
 						<div class="trash-actions">
 							<Badge>{item.kind}</Badge>
 							<Button
@@ -118,5 +121,11 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
+	}
+	.trash-notice {
+		margin: 0 0 var(--space-2);
+		font-size: var(--text-xs);
+		color: var(--text-muted);
+		line-height: 1.5;
 	}
 </style>

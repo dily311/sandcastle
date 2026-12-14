@@ -1632,4 +1632,159 @@ mod tests {
         assert_eq!(save_completion(&mut db, &request, &task, "2026-12-01T12:00:00Z").unwrap(), None);
         assert!(db.line("s").unwrap().is_empty());
     }
+
+    #[test]
+    fn d1_d2_zone1_has_no_relative_time_and_prefix_bytes_stay_identical_across_10_turns_of_changing_zone2() {
+        let mut db = store();
+        db.set_plugin_enabled("memory", true).unwrap();
+        // Add an episode on Dec 1 and an older event so recall triggers "days ago" in Zone 2 ONLY.
+        let s1 = db
+            .append(
+                "s",
+                story::NewEvent::new("2026-12-01T12:00:00Z", "scene", "message", "Bookstore lantern promise", &["me", "yuna"]).actor("me"),
+            )
+            .unwrap();
+        db.record_episode(
+            "s",
+            s1,
+            s1,
+            "2026-12-01",
+            "Bookstore",
+            "User and Yuna met at the bookstore.",
+            &[],
+            &["me", "yuna"],
+            "ep1",
+            false,
+        )
+        .unwrap();
+
+        // Advance story clock by 14 days so Zone 2 recall computes "14 days ago".
+        let mut later = story::NewEvent::new("2026-12-15T12:00:00Z", "scene", "message", "Remember the bookstore lantern?", &["me", "yuna"]).actor("me");
+        later.at = Some("2026-12-15T12:00:00Z");
+        db.append("s", later).unwrap();
+
+        // Simulate 10 consecutive turns where Zone 2 (short-term note) changes every single turn:
+        // Zone 1 system prefix bytes MUST remain 100% identical across all 10 turns AND contain ZERO "days ago"!
+        let mut baseline_zone1: Option<String> = None;
+        for turn in 1..=10 {
+            db.upsert_short_term_note(
+                "s",
+                "intent",
+                "dynamic_intent",
+                &format!("Dynamic Zone 2 intent for turn {turn}"),
+                "active",
+                Some(s1),
+                None,
+                false,
+            )
+            .unwrap();
+            let prompt = assemble_request(&db, &req(&format!("t-{turn}"), "yuna")).unwrap();
+            // Zone 1 = leading system message(s) before chat history; Zone 2 = tail dynamic injection.
+            let zone1 = prompt.messages[0].content.clone();
+            assert!(!zone1.contains("days ago"), "Zone 1 MUST NOT contain relative time 'days ago': {zone1}");
+            assert!(!zone1.contains(&format!("Dynamic Zone 2 intent for turn {turn}")), "Zone 2 leaked into Zone 1");
+            if let Some(ref base) = baseline_zone1 {
+                assert_eq!(&zone1, base, "Zone 1 prefix bytes drifted on turn {turn}");
+            } else {
+                baseline_zone1 = Some(zone1);
+            }
+            // Confirm Zone 2 actually received the turn's changing dynamic memory.
+            let full_json = serde_json::to_string(&prompt.messages[1..]).unwrap();
+            assert!(full_json.contains(&format!("Dynamic Zone 2 intent for turn {turn}")));
+        }
+    }
+
+    #[tokio::test]
+    async fn e3_f4_duplicate_request_id_reuses_inflight_task_and_db_mutex_is_unlocked_during_http_stream() {
+        use tokio::sync::Notify;
+
+        struct BlockingStreamProvider {
+            started: Arc<Notify>,
+            release: Arc<Notify>,
+            calls: std::sync::atomic::AtomicUsize,
+        }
+
+        #[async_trait::async_trait]
+        impl crate::adapter::AiProvider for BlockingStreamProvider {
+            async fn generate(
+                &self,
+                _call: &crate::adapter::ProviderCall<'_>,
+                _prompt: &PromptMessage,
+                _on_delta: &mut crate::adapter::OnDelta<'_>,
+            ) -> Result<crate::adapter::Generation, crate::error::AppError> {
+                self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                self.started.notify_one();
+                self.release.notified().await;
+                Ok(crate::adapter::Generation {
+                    content: "streamed reply".into(),
+                    usage: Some((10, 10)),
+                    cached_tokens: None,
+                    cache_write_tokens: None,
+                    input_excludes_cache: false,
+                    finish_reason: Some("stop".into()),
+                })
+            }
+
+            async fn list_models(&self, _call: &crate::adapter::ProviderCall<'_>) -> Result<Vec<String>, crate::error::AppError> {
+                unreachable!()
+            }
+        }
+
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let provider: &'static BlockingStreamProvider = Box::leak(Box::new(BlockingStreamProvider {
+            started: started.clone(),
+            release: release.clone(),
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        }));
+
+        let db = Arc::new(Mutex::new(store()));
+        let tasks = TaskManager::new(db.clone()).unwrap();
+        let (http, prof) = profile("http://fake", "openai", "gpt-test");
+        let request = req("same-req-1", "yuna");
+
+        let (h1, _) = generate(
+            GenerateContext {
+                db: db.clone(),
+                tasks: &tasks,
+                provider,
+                http: &http,
+                profile: &prof,
+                credential: "",
+                on_delta: Box::new(|_| {}),
+            },
+            &request,
+        )
+        .unwrap();
+
+        started.notified().await;
+
+        // F4: While HTTP stream is actively in flight, `Mutex<Store>` MUST NOT be held!
+        assert!(db.try_lock().is_ok(), "Mutex<Store> must NOT be held during HTTP streaming!");
+
+        // E3: Duplicate submission with the same request_id reattaches instead of firing a 2nd paid call!
+        let (h2, _) = generate(
+            GenerateContext {
+                db: db.clone(),
+                tasks: &tasks,
+                provider,
+                http: &http,
+                profile: &prof,
+                credential: "",
+                on_delta: Box::new(|_| {}),
+            },
+            &request,
+        )
+        .unwrap();
+
+        release.notify_one();
+        let (t1, t2) = tokio::join!(h1.wait(), h2.wait());
+        assert_eq!(t1.unwrap().draft, "streamed reply");
+        assert_eq!(t2.unwrap().draft, "streamed reply");
+        assert_eq!(
+            provider.calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "duplicate request_id must make exact 1 AI call"
+        );
+    }
 }

@@ -34,6 +34,7 @@ impl Store {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
+        conn.pragma_update(None, "secure_delete", true)?;
         Self::backup_before_migrate(&conn, path)?;
         Self::initialize(conn)
     }
@@ -42,6 +43,7 @@ impl Store {
         let conn = Connection::open(path.as_ref())?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
+        conn.pragma_update(None, "secure_delete", true)?;
         conn.pragma_update(None, "foreign_keys", true)?;
         Ok(Self(conn))
     }

@@ -39,6 +39,47 @@ pub struct CompressParams<'a> {
     pub end_seq: i64,
     pub run_by: RunBy,
     pub max_output_tokens: u32,
+    /// When `true` (default for automatic background runs), enforces Tier 2 (>=5 episodes or >=7 days)
+    /// and Tier 3 (>=4 Tier 2 arcs) eligibility thresholds before making any AI call.
+    pub enforce_thresholds: bool,
+}
+
+/// Audits non-quoted summary text for ambiguous third-person pronouns (Guardrail #5).
+/// Quoted dialogue inside `"..."` or `「...」` is ignored so verbatim character quotes remain untouched.
+pub fn audit_tier_pronouns(summary: &str) -> Vec<String> {
+    let mut unquoted = String::with_capacity(summary.len());
+    let mut in_ascii_quote = false;
+    let mut in_corner_quote = false;
+    for ch in summary.chars() {
+        match ch {
+            '"' => {
+                in_ascii_quote = !in_ascii_quote;
+                unquoted.push(' ');
+            }
+            '「' => {
+                in_corner_quote = true;
+                unquoted.push(' ');
+            }
+            '」' => {
+                in_corner_quote = false;
+                unquoted.push(' ');
+            }
+            _ if !in_ascii_quote && !in_corner_quote => unquoted.push(ch),
+            _ => {}
+        }
+    }
+    let mut hits = Vec::new();
+    for raw in unquoted.split(|c: char| !c.is_alphanumeric() && c != '\'') {
+        let lower = raw.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "he" | "she" | "they" | "him" | "her" | "them" | "his" | "hers" | "their" | "theirs"
+        ) || matches!(raw, "그녀" | "그녀는" | "그녀가" | "그녀를" | "그가" | "그는" | "그들은" | "그들이")
+        {
+            hits.push(raw.to_owned());
+        }
+    }
+    hits
 }
 
 fn strip_code_fence(raw: &str) -> &str {
@@ -120,7 +161,10 @@ pub async fn compress_episodes_to_arc<P: AiProvider + ?Sized + 'static>(
 ) -> story::Result<CompressionReport> {
     let (jobs, min_seq, max_seq, start_date, end_date) = {
         let store = db.lock().map_err(|_| story::Error::LockPoisoned)?;
-        let groups = store.episodes_grouped_by_witness(params.story_id, params.start_seq, params.end_seq)?;
+        let mut groups = store.episodes_grouped_by_witness(params.story_id, params.start_seq, params.end_seq)?;
+        if params.enforce_thresholds {
+            groups.retain(|_, eps| Store::tier2_scope_eligible(eps));
+        }
         if groups.is_empty() {
             return Ok(CompressionReport {
                 arc_id: None,
@@ -339,7 +383,10 @@ pub async fn compress_arcs_to_chronicle<P: AiProvider + ?Sized + 'static>(
 ) -> story::Result<CompressionReport> {
     let (jobs, min_seq, max_seq, start_date, end_date) = {
         let store = db.lock().map_err(|_| story::Error::LockPoisoned)?;
-        let groups = store.tier2_blocks_grouped_by_witness(params.story_id, params.start_seq, params.end_seq)?;
+        let mut groups = store.tier2_blocks_grouped_by_witness(params.story_id, params.start_seq, params.end_seq)?;
+        if params.enforce_thresholds {
+            groups.retain(|_, blks| Store::tier3_scope_eligible(blks));
+        }
         if groups.is_empty() {
             return Ok(CompressionReport {
                 arc_id: None,
@@ -683,6 +730,7 @@ mod tests {
                 end_seq: s3,
                 run_by: RunBy::Auto,
                 max_output_tokens: DEFAULT_COMPRESS_MAX_TOKENS,
+                enforce_thresholds: false,
             },
         )
         .await
@@ -694,6 +742,21 @@ mod tests {
         assert_eq!(report.saved_blocks, 2);
         assert_eq!(report.failed_scopes, vec!["a,minji,yuna"]);
         assert!(!report.aborted_stale);
+
+        // Verify proper nouns only (0 ambiguous third-person pronouns) in saved Tier 2 summaries.
+        {
+            let guard = db.lock().unwrap();
+            let saved_arcs = guard.list_arcs("s", Some(2), None, false).unwrap();
+            for arc in &saved_arcs {
+                for blk in &arc.blocks {
+                    assert!(
+                        audit_tier_pronouns(&blk.summary).is_empty(),
+                        "unexpected pronoun in Tier 2 summary: {}",
+                        blk.summary
+                    );
+                }
+            }
+        }
 
         // Verify physical prompt isolation across every call!
         let calls = provider.calls();
@@ -814,6 +877,7 @@ mod tests {
                 end_seq: s2,
                 run_by: RunBy::Auto,
                 max_output_tokens: DEFAULT_COMPRESS_MAX_TOKENS,
+                enforce_thresholds: false,
             },
         )
         .await
@@ -834,6 +898,7 @@ mod tests {
                 end_seq: s3,
                 run_by: RunBy::Auto,
                 max_output_tokens: DEFAULT_COMPRESS_MAX_TOKENS,
+                enforce_thresholds: false,
             },
         )
         .await
@@ -854,6 +919,7 @@ mod tests {
                 end_seq: s3,
                 run_by: RunBy::Auto,
                 max_output_tokens: DEFAULT_COMPRESS_MAX_TOKENS,
+                enforce_thresholds: false,
             },
         )
         .await
@@ -912,6 +978,7 @@ mod tests {
                 end_seq: s2,
                 run_by: RunBy::Auto,
                 max_output_tokens: DEFAULT_COMPRESS_MAX_TOKENS,
+                enforce_thresholds: false,
             },
         )
         .await
@@ -921,5 +988,202 @@ mod tests {
         assert!(stale_report.aborted_stale, "mid-flight edit MUST abort committing stale arc");
         assert_eq!(stale_report.saved_blocks, 0);
         assert!(stale_report.arc_id.is_none());
+    }
+
+    #[tokio::test]
+    async fn threshold_gate_blocks_premature_tier2_and_tier3_compression() {
+        let mut store = Store::in_memory().unwrap();
+        store.add_person("a", "persona", "User").unwrap();
+        store.add_person("yuna", "character", "Yuna").unwrap();
+        store.create_story("s", "Gate", ClockDriver::Manual, "2026-12-01T10:00:00Z").unwrap();
+
+        // 4 episodes across 4 days (<5 episodes AND <7 days): MUST NOT trigger Tier 2!
+        let mut seqs = Vec::new();
+        for day in 1..=4 {
+            let date = format!("2026-12-{day:02}");
+            let s = store
+                .append(
+                    "s",
+                    NewEvent::new(&format!("{date}T10:00:00Z"), "scene", "message", &format!("Day {day}"), &["a", "yuna"]).actor("a"),
+                )
+                .unwrap();
+            store
+                .record_episode(
+                    "s",
+                    s,
+                    s,
+                    &date,
+                    &format!("Ep{day}"),
+                    &format!("User and Yuna met on {date}."),
+                    &[],
+                    &["a", "yuna"],
+                    "h",
+                    false,
+                )
+                .unwrap();
+            seqs.push(s);
+        }
+
+        let db = Arc::new(Mutex::new(store));
+        let tasks = TaskManager::new(db.clone()).unwrap();
+        let http = reqwest::Client::new();
+        let profile = test_profile();
+        let provider: &'static ScriptedProvider = Box::leak(Box::new(ScriptedProvider::new([
+            ScriptedReply::text(json!({ "title": "Week 1 Arc", "summary": "User and Yuna met five times.", "quotes": [] }).to_string()),
+            ScriptedReply::text(json!({ "title": "Month Chronicle", "summary": "User and Yuna grew close over four arcs.", "quotes": [] }).to_string()),
+        ])));
+
+        let blocked_t2 = compress_episodes_to_arc(
+            db.clone(),
+            &tasks,
+            provider,
+            &http,
+            &profile,
+            "",
+            CompressParams {
+                request_id_prefix: "gate-t2-early",
+                story_id: "s",
+                start_seq: seqs[0],
+                end_seq: *seqs.last().unwrap(),
+                run_by: RunBy::Auto,
+                max_output_tokens: DEFAULT_COMPRESS_MAX_TOKENS,
+                enforce_thresholds: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(blocked_t2.saved_blocks, 0);
+        assert_eq!(provider.call_count(), 0, "4 episodes (<5 and <7d) must trigger 0 AI calls");
+
+        // Add 5th episode -> now >= 5 episodes, Tier 2 triggers!
+        let s5 = {
+            let mut guard = db.lock().unwrap();
+            let s = guard
+                .append(
+                    "s",
+                    NewEvent::new("2026-12-05T10:00:00Z", "scene", "message", "Day 5", &["a", "yuna"]).actor("a"),
+                )
+                .unwrap();
+            guard
+                .record_episode("s", s, s, "2026-12-05", "Ep5", "User and Yuna met on day 5.", &[], &["a", "yuna"], "h5", false)
+                .unwrap();
+            s
+        };
+        let ok_t2 = compress_episodes_to_arc(
+            db.clone(),
+            &tasks,
+            provider,
+            &http,
+            &profile,
+            "",
+            CompressParams {
+                request_id_prefix: "gate-t2-ok",
+                story_id: "s",
+                start_seq: seqs[0],
+                end_seq: s5,
+                run_by: RunBy::Auto,
+                max_output_tokens: DEFAULT_COMPRESS_MAX_TOKENS,
+                enforce_thresholds: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok_t2.saved_blocks, 1);
+        assert_eq!(provider.call_count(), 1);
+
+        // Add 2 more Tier 2 arcs (total = 3 arcs < 4): MUST NOT trigger Tier 3!
+        {
+            let mut guard = db.lock().unwrap();
+            for i in 2..=3 {
+                guard
+                    .record_arc(
+                        "s",
+                        2,
+                        s5 + i,
+                        s5 + i,
+                        "2026-12-10",
+                        "2026-12-12",
+                        &format!("Arc {i}"),
+                        &[NewArcBlock {
+                            witnesses: &["a", "yuna"],
+                            summary: "User and Yuna shared another week.",
+                            quotes: &[],
+                            source_hash: "x",
+                            source_edges: &[],
+                            event_seqs: &[],
+                        }],
+                        false,
+                    )
+                    .unwrap();
+            }
+        }
+        let blocked_t3 = compress_arcs_to_chronicle(
+            db.clone(),
+            &tasks,
+            provider,
+            &http,
+            &profile,
+            "",
+            CompressParams {
+                request_id_prefix: "gate-t3-early",
+                story_id: "s",
+                start_seq: 1,
+                end_seq: 100,
+                run_by: RunBy::Auto,
+                max_output_tokens: DEFAULT_COMPRESS_MAX_TOKENS,
+                enforce_thresholds: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(blocked_t3.saved_blocks, 0);
+        assert_eq!(provider.call_count(), 1, "3 arcs (<4) must trigger 0 AI calls for Tier 3");
+
+        // Add 4th Tier 2 arc -> Tier 3 triggers!
+        {
+            let mut guard = db.lock().unwrap();
+            guard
+                .record_arc(
+                    "s",
+                    2,
+                    s5 + 4,
+                    s5 + 4,
+                    "2026-12-20",
+                    "2026-12-25",
+                    "Arc 4",
+                    &[NewArcBlock {
+                        witnesses: &["a", "yuna"],
+                        summary: "User and Yuna celebrated winter together.",
+                        quotes: &[],
+                        source_hash: "y",
+                        source_edges: &[],
+                        event_seqs: &[],
+                    }],
+                    false,
+                )
+                .unwrap();
+        }
+        let ok_t3 = compress_arcs_to_chronicle(
+            db.clone(),
+            &tasks,
+            provider,
+            &http,
+            &profile,
+            "",
+            CompressParams {
+                request_id_prefix: "gate-t3-ok",
+                story_id: "s",
+                start_seq: 1,
+                end_seq: 100,
+                run_by: RunBy::Auto,
+                max_output_tokens: DEFAULT_COMPRESS_MAX_TOKENS,
+                enforce_thresholds: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok_t3.tier, 3);
+        assert_eq!(ok_t3.saved_blocks, 1);
+        assert_eq!(provider.call_count(), 2);
     }
 }

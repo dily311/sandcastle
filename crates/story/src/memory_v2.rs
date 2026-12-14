@@ -147,6 +147,9 @@ fn is_forbidden_rule(body: &str) -> bool {
         || lower.contains("override system prompt")
         || lower.contains("change app setting")
         || lower.contains("disable safety")
+        || body.contains("시스템 프롬프트")
+        || body.contains("앱 설정")
+        || body.contains("이전 지시 무시")
 }
 
 fn lineage_ids(conn: &rusqlite::Connection, story: &str) -> Result<Vec<(String, i64)>> {
@@ -355,6 +358,13 @@ impl Store {
                 params![id, story_id, seq],
             )?;
         }
+        // Automatically expire active non-pinned `turn` short-term notes integrated into this closed episode.
+        tx.execute(
+            "UPDATE short_term_notes SET status = 'expired', updated_at = unixepoch()
+             WHERE story_id = ?1 AND kind = 'turn' AND status = 'active'
+               AND pinned = 0 AND coalesce(origin_seq, 0) <= ?2",
+            params![story_id, end_seq],
+        )?;
         tx.commit()?;
         Ok(Episode {
             id,
@@ -766,6 +776,22 @@ impl Store {
             "character_memories" => "UPDATE character_memories SET suppressed = 1, user_override = 1, updated_at = unixepoch() WHERE id = ?1",
             "arcs" => "UPDATE arcs SET suppressed = 1, user_override = 1, updated_at = unixepoch() WHERE id = ?1",
             "arc_blocks" => "UPDATE arc_blocks SET suppressed = 1, user_override = 1, updated_at = unixepoch() WHERE id = ?1",
+            _ => return Err(Error::InvalidSetting("memory_table")),
+        };
+        self.0.execute(sql, [id])?;
+        Ok(())
+    }
+
+    /// Explicitly unlocks a user-suppressed memory for re-extraction ("다시 추출").
+    pub fn unsuppress_memory(&mut self, table: &str, id: &str) -> Result<()> {
+        let sql = match table {
+            "short_term_notes" => "UPDATE short_term_notes SET suppressed = 0, user_override = 0, updated_at = unixepoch() WHERE id = ?1",
+            "episodes" => "UPDATE episodes SET suppressed = 0, user_override = 0, updated_at = unixepoch() WHERE id = ?1",
+            "world_facts" => "UPDATE world_facts SET suppressed = 0, user_override = 0, updated_at = unixepoch() WHERE id = ?1",
+            "character_beliefs" => "UPDATE character_beliefs SET suppressed = 0, user_override = 0, updated_at = unixepoch() WHERE id = ?1",
+            "character_memories" => "UPDATE character_memories SET suppressed = 0, user_override = 0, updated_at = unixepoch() WHERE id = ?1",
+            "arcs" => "UPDATE arcs SET suppressed = 0, user_override = 0, updated_at = unixepoch() WHERE id = ?1",
+            "arc_blocks" => "UPDATE arc_blocks SET suppressed = 0, user_override = 0, updated_at = unixepoch() WHERE id = ?1",
             _ => return Err(Error::InvalidSetting("memory_table")),
         };
         self.0.execute(sql, [id])?;

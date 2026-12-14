@@ -117,7 +117,10 @@ impl Store {
         }
         let mut event = crate::NewEvent::new(at, "scene", "chapter", title, audience);
         event.meta = serde_json::json!({"boundarySeq":seq,"edit":true});
-        self.append(story, event)
+        let chapter_seq = self.append(story, event)?;
+        // Automatically expire active non-pinned `intent` and `rule` notes scoped to the closed chapter.
+        let _ = self.expire_short_term_on_chapter(story, seq)?;
+        Ok(chapter_seq)
     }
 
     pub fn rename_chapter(&mut self, story: &str, seq: i64, title: &str, audience: &[&str], at: &str) -> Result<i64> {
