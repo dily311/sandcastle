@@ -69,6 +69,14 @@ export const commands = {
 	listHeldDrafts: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<HeldDraft[]>("list_held_drafts", { story }, options),
 	commitHeldDraft: (taskId: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("commit_held_draft", { taskId }, options),
 	discardHeldDraft: (taskId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("discard_held_draft", { taskId }, options),
+	listShortTermNotes: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<ShortTermNoteDto_Serialize[]>("list_short_term_notes", { story }, options),
+	saveShortTermNote: (story: string, kind: string, noteKey: string, body: string, status: string, options?: InvokeOptions) => __TAURI_INVOKE<ShortTermNoteDto_Serialize>("save_short_term_note", { story, kind, noteKey, body, status }, options),
+	listWorldTracker: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldTrackerDto>("list_world_tracker", { story }, options),
+	saveWorldFact: (story: string, kind: string, factKey: string, title: string, status: string, detail: string, options?: InvokeOptions) => __TAURI_INVOKE<WorldFactDto>("save_world_fact", { story, kind, factKey, title, status, detail }, options),
+	listCharacterTracker: (story: string, ownerId: string, options?: InvokeOptions) => __TAURI_INVOKE<CharacterTrackerDto>("list_character_tracker", { story, ownerId }, options),
+	saveCharacterMemory: (story: string, ownerId: string, topicKey: string, summary: string, emotion: string, tension: string, isPrivate: boolean, options?: InvokeOptions) => __TAURI_INVOKE<CharacterMemoryDto>("save_character_memory", { story, ownerId, topicKey, summary, emotion, tension, isPrivate }, options),
+	suppressMemoryItem: (table: string, id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("suppress_memory_item", { table, id }, options),
+	pinMemoryItem: (table: string, id: string, pinned: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("pin_memory_item", { table, id, pinned }, options),
 	startAssetZip: (characterId: string, zipPath: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("start_asset_zip", { characterId, zipPath }, options),
 	cancelAssetZip: (jobId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("cancel_asset_zip", { jobId }, options),
 	getBudgetLimits: (options?: InvokeOptions) => __TAURI_INVOKE<BudgetLimits_Serialize>("get_budget_limits", undefined, options),
@@ -453,6 +461,18 @@ export type Chapter = {
 
 export type Character = Character_Serialize | Character_Deserialize;
 
+export type CharacterBeliefDto = {
+	id: string,
+	ownerId: string,
+	topicKey: string,
+	value: string,
+	detail: string,
+	sourceKind: string,
+	isPrivate: boolean,
+	pinned: boolean,
+	userOverride: boolean,
+};
+
 export type CharacterImage = CharacterImage_Serialize | CharacterImage_Deserialize;
 
 export type CharacterImageUpdate = CharacterImageUpdate_Serialize | CharacterImageUpdate_Deserialize;
@@ -537,6 +557,20 @@ export type CharacterInput_Serialize = {
 	favorite: boolean,
 };
 
+export type CharacterMemoryDto = {
+	id: string,
+	ownerId: string,
+	topicKey: string,
+	summary: string,
+	emotion: string,
+	tension: string,
+	storyDate: string,
+	isPrivate: boolean,
+	status: string,
+	pinned: boolean,
+	userOverride: boolean,
+};
+
 export type CharacterStats = CharacterStats_Serialize | CharacterStats_Deserialize;
 
 export type CharacterStats_Deserialize = {
@@ -555,6 +589,11 @@ export type CharacterStats_Serialize = {
 	weekdays: (number | null)[],
 	firstAt: number | null,
 	lastAt: number | null,
+};
+
+export type CharacterTrackerDto = {
+	beliefs: CharacterBeliefDto[],
+	memories: CharacterMemoryDto[],
 };
 
 export type Character_Deserialize = {
@@ -783,6 +822,20 @@ export type Diary = {
 	sourceKey: string,
 	pinned: boolean,
 	edited: boolean,
+};
+
+export type EpisodeDto = {
+	id: string,
+	storyId: string,
+	startSeq: string,
+	endSeq: string,
+	storyDate: string,
+	title: string,
+	summary: string,
+	quotes: string[],
+	witnesses: string[],
+	pinned: boolean,
+	userOverride: boolean,
 };
 
 export type ErrorCategory = "VALIDATION" | "AI_PROVIDER" | "INTERNAL";
@@ -1396,6 +1449,32 @@ export type ScenePage_Serialize = {
 	nextBefore: string | null,
 };
 
+export type ShortTermNoteDto = ShortTermNoteDto_Serialize | ShortTermNoteDto_Deserialize;
+
+export type ShortTermNoteDto_Deserialize = {
+	id: string,
+	storyId: string,
+	kind: string,
+	noteKey: string,
+	body: string,
+	status: string,
+	pinned: boolean,
+	userOverride: boolean,
+	originSeq?: string | null,
+};
+
+export type ShortTermNoteDto_Serialize = {
+	id: string,
+	storyId: string,
+	kind: string,
+	noteKey: string,
+	body: string,
+	status: string,
+	pinned: boolean,
+	userOverride: boolean,
+	originSeq: string | null,
+};
+
 export type StoryClock = StoryClock_Serialize | StoryClock_Deserialize;
 
 export type StoryClock_Deserialize = {
@@ -1694,6 +1773,20 @@ export type TrashItem = {
 	size: number | null,
 };
 
+export type WorldFactDto = {
+	id: string,
+	storyId: string,
+	kind: string,
+	factKey: string,
+	title: string,
+	status: string,
+	detail: string,
+	storyDate: string,
+	pinned: boolean,
+	userOverride: boolean,
+	witnesses: string[],
+};
+
 export type WorldInfoBook = WorldInfoBook_Serialize | WorldInfoBook_Deserialize;
 
 export type WorldInfoBookCount = {
@@ -1771,6 +1864,11 @@ export type WorldInfoEntryInput_Serialize = {
 	constant: boolean,
 	comment: string,
 	category: string,
+};
+
+export type WorldTrackerDto = {
+	episodes: EpisodeDto[],
+	facts: WorldFactDto[],
 };
 
 /* Tauri Specta runtime */

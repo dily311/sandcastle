@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
-	import { BookOpen, ListChecks, ListTree } from "@lucide/svelte";
+	import { BookOpen, Compass, ListChecks, ListTree } from "@lucide/svelte";
 	import SidePanel from "$/app/SidePanel.svelte";
 	import type { PanelTab } from "$/app/panel.svelte";
 	import type { ActorRef } from "$/features/scene/types";
@@ -8,6 +8,7 @@
 	import DiaryTab from "./DiaryTab.svelte";
 	import type { MemoryStore } from "./memoryStore.svelte";
 	import OpenItemsTab from "./OpenItemsTab.svelte";
+	import ThreeLayerTab from "./ThreeLayerTab.svelte";
 	import type { MemoryTabId } from "./types";
 
 	interface Props {
@@ -36,6 +37,7 @@
 
 	const tabs = $derived<PanelTab[]>([
 		{ id: "diary", label: $_("memory.panel.tabs.diary"), icon: BookOpen },
+		{ id: "tracker", label: "트래커", icon: Compass },
 		{ id: "open", label: $_("memory.panel.tabs.open"), icon: ListChecks },
 		{ id: "toc", label: $_("memory.panel.tabs.toc"), icon: ListTree },
 	]);
@@ -44,6 +46,8 @@
 {#snippet body()}
 	{#if tab === "diary"}
 		<DiaryTab {storyId} {personaId} {people} {today} {store} {onjump} />
+	{:else if tab === "tracker"}
+		<ThreeLayerTab {storyId} {people} />
 	{:else if tab === "open"}
 		<OpenItemsTab {storyId} {personaId} {store} {onjump} />
 	{:else}

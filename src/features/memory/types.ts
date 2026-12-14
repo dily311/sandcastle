@@ -28,7 +28,7 @@ export interface UsedMemoryRow {
 	text: string;
 }
 
-export type MemoryTabId = "diary" | "open" | "toc";
+export type MemoryTabId = "diary" | "open" | "toc" | "tracker";
 
 export interface MemoryBackend {
 	isMemoryEnabled(): Promise<boolean>;

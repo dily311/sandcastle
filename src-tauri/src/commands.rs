@@ -2267,6 +2267,323 @@ pub fn discard_held_draft(state: State<'_, AppState>, task_id: String) -> Result
     state.db.lock().map_err(internal)?.clear_held_task(&task_id).map_err(internal)
 }
 
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortTermNoteDto {
+    pub id: String,
+    pub story_id: String,
+    pub kind: String,
+    pub note_key: String,
+    pub body: String,
+    pub status: String,
+    pub pinned: bool,
+    pub user_override: bool,
+    pub origin_seq: Option<String>,
+}
+
+impl From<story::ShortTermNote> for ShortTermNoteDto {
+    fn from(n: story::ShortTermNote) -> Self {
+        Self {
+            id: n.id,
+            story_id: n.story_id,
+            kind: n.kind,
+            note_key: n.note_key,
+            body: n.body,
+            status: n.status,
+            pinned: n.pinned,
+            user_override: n.user_override,
+            origin_seq: n.origin_seq.map(|s| s.to_string()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodeDto {
+    pub id: String,
+    pub story_id: String,
+    pub start_seq: String,
+    pub end_seq: String,
+    pub story_date: String,
+    pub title: String,
+    pub summary: String,
+    pub quotes: Vec<String>,
+    pub witnesses: Vec<String>,
+    pub pinned: bool,
+    pub user_override: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldFactDto {
+    pub id: String,
+    pub story_id: String,
+    pub kind: String,
+    pub fact_key: String,
+    pub title: String,
+    pub status: String,
+    pub detail: String,
+    pub story_date: String,
+    pub pinned: bool,
+    pub user_override: bool,
+    pub witnesses: Vec<String>,
+}
+
+impl From<story::WorldFact> for WorldFactDto {
+    fn from(f: story::WorldFact) -> Self {
+        Self {
+            id: f.id,
+            story_id: f.story_id,
+            kind: f.kind,
+            fact_key: f.fact_key,
+            title: f.title,
+            status: f.status,
+            detail: f.detail,
+            story_date: f.story_date,
+            pinned: f.pinned,
+            user_override: f.user_override,
+            witnesses: f.witnesses,
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldTrackerDto {
+    pub episodes: Vec<EpisodeDto>,
+    pub facts: Vec<WorldFactDto>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CharacterBeliefDto {
+    pub id: String,
+    pub owner_id: String,
+    pub topic_key: String,
+    pub value: String,
+    pub detail: String,
+    pub source_kind: String,
+    pub is_private: bool,
+    pub pinned: bool,
+    pub user_override: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CharacterMemoryDto {
+    pub id: String,
+    pub owner_id: String,
+    pub topic_key: String,
+    pub summary: String,
+    pub emotion: String,
+    pub tension: String,
+    pub story_date: String,
+    pub is_private: bool,
+    pub status: String,
+    pub pinned: bool,
+    pub user_override: bool,
+}
+
+impl From<story::CharacterMemory> for CharacterMemoryDto {
+    fn from(m: story::CharacterMemory) -> Self {
+        Self {
+            id: m.id,
+            owner_id: m.owner_id,
+            topic_key: m.topic_key,
+            summary: m.summary,
+            emotion: m.emotion,
+            tension: m.tension,
+            story_date: m.story_date,
+            is_private: m.is_private,
+            status: m.status,
+            pinned: m.pinned,
+            user_override: m.user_override,
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CharacterTrackerDto {
+    pub beliefs: Vec<CharacterBeliefDto>,
+    pub memories: Vec<CharacterMemoryDto>,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_short_term_notes(state: State<'_, AppState>, story: String) -> Result<Vec<ShortTermNoteDto>> {
+    let db = state.db.lock().map_err(internal)?;
+    Ok(db
+        .list_short_term_notes(&story, false)
+        .map_err(internal)?
+        .into_iter()
+        .map(ShortTermNoteDto::from)
+        .collect())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn save_short_term_note(
+    state: State<'_, AppState>,
+    story: String,
+    kind: String,
+    note_key: String,
+    body: String,
+    status: String,
+) -> Result<ShortTermNoteDto> {
+    let mut db = state.db.lock().map_err(internal)?;
+    let saved = db
+        .upsert_short_term_note(&story, &kind, &note_key, &body, &status, None, None, true)
+        .map_err(internal)?
+        .ok_or_else(|| AppError::validation("Could not save short-term note", None).to_response())?;
+    Ok(ShortTermNoteDto::from(saved))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_world_tracker(state: State<'_, AppState>, story: String) -> Result<WorldTrackerDto> {
+    let db = state.db.lock().map_err(internal)?;
+    let episodes = db
+        .list_episodes(&story, None)
+        .map_err(internal)?
+        .into_iter()
+        .map(|e| EpisodeDto {
+            id: e.id,
+            story_id: e.story_id,
+            start_seq: e.start_seq.to_string(),
+            end_seq: e.end_seq.to_string(),
+            story_date: e.story_date,
+            title: e.title,
+            summary: e.summary,
+            quotes: e.quotes,
+            witnesses: e.witnesses,
+            pinned: e.pinned,
+            user_override: e.user_override,
+        })
+        .collect();
+    let facts = db
+        .list_world_facts(&story, None)
+        .map_err(internal)?
+        .into_iter()
+        .map(WorldFactDto::from)
+        .collect();
+    Ok(WorldTrackerDto { episodes, facts })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn save_world_fact(
+    state: State<'_, AppState>,
+    story: String,
+    kind: String,
+    fact_key: String,
+    title: String,
+    status: String,
+    detail: String,
+) -> Result<WorldFactDto> {
+    let mut db = state.db.lock().map_err(internal)?;
+    let info = db
+        .story_info(&story)
+        .map_err(internal)?
+        .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
+    let mut witnesses: Vec<String> = info.people.clone();
+    if let Some(p) = info.persona {
+        if !witnesses.contains(&p) {
+            witnesses.push(p);
+        }
+    }
+    let witness_refs: Vec<&str> = witnesses.iter().map(String::as_str).collect();
+    let date = db
+        .story_clock(&story, &chrono::Utc::now().to_rfc3339())
+        .map_err(internal)?
+        .and_then(|at| at.get(..10).map(str::to_owned))
+        .unwrap_or_default();
+    let saved = db
+        .upsert_world_fact(&story, &kind, &fact_key, &title, &status, &detail, None, &date, false, &witness_refs, true)
+        .map_err(internal)?
+        .ok_or_else(|| AppError::validation("Could not save world fact", None).to_response())?;
+    Ok(WorldFactDto::from(saved))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_character_tracker(state: State<'_, AppState>, story: String, owner_id: String) -> Result<CharacterTrackerDto> {
+    let db = state.db.lock().map_err(internal)?;
+    let beliefs = db
+        .list_character_beliefs(&story, &owner_id)
+        .map_err(internal)?
+        .into_iter()
+        .map(|b| CharacterBeliefDto {
+            id: b.id,
+            owner_id: b.owner_id,
+            topic_key: b.topic_key,
+            value: b.value,
+            detail: b.detail,
+            source_kind: b.source_kind,
+            is_private: b.is_private,
+            pinned: b.pinned,
+            user_override: b.user_override,
+        })
+        .collect();
+    let memories = db
+        .list_character_memories(&story, &owner_id, true)
+        .map_err(internal)?
+        .into_iter()
+        .map(CharacterMemoryDto::from)
+        .collect();
+    Ok(CharacterTrackerDto { beliefs, memories })
+}
+
+#[tauri::command]
+#[specta::specta]
+#[allow(clippy::too_many_arguments)]
+pub fn save_character_memory(
+    state: State<'_, AppState>,
+    story: String,
+    owner_id: String,
+    topic_key: String,
+    summary: String,
+    emotion: String,
+    tension: String,
+    is_private: bool,
+) -> Result<CharacterMemoryDto> {
+    let mut db = state.db.lock().map_err(internal)?;
+    let date = db
+        .story_clock(&story, &chrono::Utc::now().to_rfc3339())
+        .map_err(internal)?
+        .and_then(|at| at.get(..10).map(str::to_owned))
+        .unwrap_or_default();
+    let saved = db
+        .apply_character_memory_op(
+            &story,
+            &owner_id,
+            &topic_key,
+            story::MemoryOp::Update,
+            &summary,
+            &emotion,
+            &tension,
+            None,
+            &date,
+            is_private,
+            true,
+        )
+        .map_err(internal)?
+        .ok_or_else(|| AppError::validation("Could not save character memory", None).to_response())?;
+    Ok(CharacterMemoryDto::from(saved))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn suppress_memory_item(state: State<'_, AppState>, table: String, id: String) -> Result<()> {
+    state.db.lock().map_err(internal)?.suppress_memory(&table, &id).map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn pin_memory_item(state: State<'_, AppState>, table: String, id: String, pinned: bool) -> Result<()> {
+    state.db.lock().map_err(internal)?.pin_memory(&table, &id, pinned).map_err(internal)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn get_budget_limits(state: State<'_, AppState>) -> Result<BudgetLimits> {
@@ -2424,6 +2741,14 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             list_held_drafts,
             commit_held_draft,
             discard_held_draft,
+            list_short_term_notes,
+            save_short_term_note,
+            list_world_tracker,
+            save_world_fact,
+            list_character_tracker,
+            save_character_memory,
+            suppress_memory_item,
+            pin_memory_item,
             crate::page_commands::files::start_asset_zip,
             crate::page_commands::files::cancel_asset_zip,
             get_budget_limits,
