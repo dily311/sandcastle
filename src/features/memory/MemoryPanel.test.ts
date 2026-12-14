@@ -655,6 +655,7 @@ describe("Memory side panel (D-7) & Used memory dialog (D-8)", () => {
 		await fireEvent.click(suppressBtns[0]);
 		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "suppress_memory_item")).toHaveLength(1));
 		expect(controller.calls.find((c) => c.cmd === "suppress_memory_item")?.args).toEqual({
+			story: "story-bookstore",
 			table: "character_memories",
 			id: "mem-bad-1",
 		});
@@ -669,6 +670,7 @@ describe("Memory side panel (D-7) & Used memory dialog (D-8)", () => {
 
 		await waitFor(() => expect(controller.calls.filter((c) => c.cmd === "edit_memory_item")).toHaveLength(1));
 		expect(controller.calls.find((c) => c.cmd === "edit_memory_item")?.args).toEqual({
+			story: "story-bookstore",
 			table: "world_facts",
 			id: "fact-1",
 			text: "Fixed date Dec 15",

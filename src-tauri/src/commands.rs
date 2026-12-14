@@ -2585,14 +2585,14 @@ pub fn save_character_memory(
 
 #[tauri::command]
 #[specta::specta]
-pub fn suppress_memory_item(state: State<'_, AppState>, table: String, id: String) -> Result<()> {
-    state.db.lock().map_err(internal)?.suppress_memory(&table, &id).map_err(internal)
+pub fn suppress_memory_item(state: State<'_, AppState>, story: String, table: String, id: String) -> Result<()> {
+    state.db.lock().map_err(internal)?.suppress_memory(&story, &table, &id).map_err(internal)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn pin_memory_item(state: State<'_, AppState>, table: String, id: String, pinned: bool) -> Result<()> {
-    state.db.lock().map_err(internal)?.pin_memory(&table, &id, pinned).map_err(internal)
+pub fn pin_memory_item(state: State<'_, AppState>, story: String, table: String, id: String, pinned: bool) -> Result<()> {
+    state.db.lock().map_err(internal)?.pin_memory(&story, &table, &id, pinned).map_err(internal)
 }
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
@@ -2679,22 +2679,22 @@ pub fn list_memory_arcs(state: State<'_, AppState>, story: String, include_stale
 
 #[tauri::command]
 #[specta::specta]
-pub fn edit_arc_block(state: State<'_, AppState>, block_id: String, summary: String) -> Result<()> {
+pub fn edit_arc_block(state: State<'_, AppState>, story: String, block_id: String, summary: String) -> Result<()> {
     let trimmed = summary.trim();
     if trimmed.is_empty() {
         return Err(AppError::validation("Summary cannot be empty", None).to_response());
     }
-    state.db.lock().map_err(internal)?.edit_arc_block(&block_id, trimmed).map_err(internal)
+    state.db.lock().map_err(internal)?.edit_arc_block(&story, &block_id, trimmed).map_err(internal)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn edit_memory_item(state: State<'_, AppState>, table: String, id: String, text: String) -> Result<()> {
+pub fn edit_memory_item(state: State<'_, AppState>, story: String, table: String, id: String, text: String) -> Result<()> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Err(AppError::validation("Memory text cannot be empty", None).to_response());
     }
-    state.db.lock().map_err(internal)?.edit_memory_item(&table, &id, trimmed).map_err(internal)
+    state.db.lock().map_err(internal)?.edit_memory_item(&story, &table, &id, trimmed).map_err(internal)
 }
 
 #[tauri::command]

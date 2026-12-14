@@ -75,12 +75,12 @@
 	}
 
 	async function togglePin(table: string, id: string, pinned: boolean) {
-		await call(commands.pinMemoryItem(table, id, !pinned));
+		await call(commands.pinMemoryItem(storyId, table, id, !pinned));
 		await reload();
 	}
 
 	async function suppress(table: string, id: string) {
-		await call(commands.suppressMemoryItem(table, id));
+		await call(commands.suppressMemoryItem(storyId, table, id));
 		await reload();
 	}
 
@@ -94,7 +94,7 @@
 		if (!trimmed || busy) return;
 		busy = true;
 		try {
-			await call(commands.editArcBlock(id, trimmed));
+			await call(commands.editArcBlock(storyId, id, trimmed));
 			editingBlockId = null;
 			editingBlockText = "";
 			await reload();

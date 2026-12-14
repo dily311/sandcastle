@@ -6,6 +6,7 @@
 
 	interface Props {
 		open: boolean;
+		storyId: string;
 		seq: number | null;
 		loading?: boolean;
 		rows: UsedMemoryRow[];
@@ -16,6 +17,7 @@
 
 	let {
 		open,
+		storyId,
 		seq,
 		loading = false,
 		rows,
@@ -63,7 +65,7 @@
 		if (busyId) return;
 		busyId = id;
 		try {
-			await call(commands.suppressMemoryItem(table, itemId));
+			await call(commands.suppressMemoryItem(storyId, table, itemId));
 			suppressedIds = { ...suppressedIds, [id]: true };
 			if (editingId === id) editingId = null;
 		} finally {
@@ -81,7 +83,7 @@
 		if (!trimmed || busyId) return;
 		busyId = id;
 		try {
-			await call(commands.editMemoryItem(table, itemId, trimmed));
+			await call(commands.editMemoryItem(storyId, table, itemId, trimmed));
 			editedTexts = { ...editedTexts, [id]: trimmed };
 			editingId = null;
 			editDraft = "";

@@ -1068,6 +1068,7 @@
 
 <UsedMemoryDialog
 	open={usedMemorySeq !== null}
+	storyId={activeStory?.id ?? ""}
 	seq={usedMemorySeq}
 	loading={usedMemoryLoading}
 	rows={usedMemoryRows}
