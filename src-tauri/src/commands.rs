@@ -1750,9 +1750,11 @@ mod memory_trigger_tests {
 
 fn panel_error(error: story::Error) -> AppErrorResponse {
     match error {
-        story::Error::InvalidSetting(_) | story::Error::MissingStory | story::Error::InvalidPresence => {
-            AppError::validation(error.to_string(), None).to_response()
-        }
+        story::Error::InvalidSetting(_)
+        | story::Error::MissingStory
+        | story::Error::InvalidPresence
+        | story::Error::ContextLimitExceeded { .. }
+        | story::Error::TurnCallLimitExceeded { .. } => AppError::validation(error.to_string(), None).to_response(),
         other => internal(other),
     }
 }

@@ -7,8 +7,8 @@ use tavern::{LoreEntry, Preset};
 
 mod context;
 pub mod snapshot;
-pub use context::ContextUsage;
 use context::SystemParts;
+pub use context::{plan_four_buckets, provider_min_cache_tokens, BudgetPlan, ContextCacheDiag, ContextUsage};
 pub use snapshot::{CompletionSaved, GenerationSnapshot, Stale};
 
 use crate::models::ai_service::{ChatOptions, PromptMessage, PromptMessageItem, PromptRole};
@@ -40,12 +40,18 @@ pub struct Resources {
 
 pub fn generate(ctx: GenerateContext<'_>, request: &GenerateRequest) -> story::Result<(crate::task::TaskHandle, PromptMessage)> {
     let now = chrono::Utc::now().to_rfc3339();
-    let (prompt, snap) = {
+    let (prompt, snap, turn_seq) = {
         let store = ctx.db.lock().map_err(|_| story::Error::LockPoisoned)?;
-        let (prompt, _usage, window) = assemble_scene_with_window(&store, request)?;
+        let (prompt, _usage, window) = assemble_scene_with_window(&store, request, true)?;
+        let turn_seq = window.last().map_or(0, |e| e.seq);
         let snap = snapshot::capture(&store, request, &window, &now)?;
-        (prompt, snap)
+        (prompt, snap, turn_seq)
     };
+    // E4: enforce max 1 main AI call per `(story, turn_seq)` for new normal sends (reattaching same request_id is allowed).
+    let already_exists = ctx.tasks.get(&request.request_id)?.is_some();
+    if !already_exists && request.variant.is_none() && turn_seq > 0 {
+        ctx.tasks.check_and_record_turn_call(&request.story, turn_seq, "scene")?;
+    }
     let call = crate::adapter::ProviderCall {
         http: ctx.http,
         profile: ctx.profile,
@@ -72,19 +78,52 @@ pub fn generate(ctx: GenerateContext<'_>, request: &GenerateRequest) -> story::R
 }
 
 pub fn assemble_request(store: &Store, request: &GenerateRequest) -> story::Result<PromptMessage> {
-    Ok(assemble_scene_with_window(store, request)?.0)
+    Ok(assemble_scene_with_window(store, request, false)?.0)
 }
 
 pub fn context_usage(store: &Store, request: &GenerateRequest) -> story::Result<ContextUsage> {
-    Ok(assemble_scene_with_window(store, request)?.1)
+    Ok(assemble_scene_with_window(store, request, false)?.1)
 }
 
 const SCENE_MEMORY_BUDGET: usize = 2_500;
 
-fn assemble_scene_with_window(store: &Store, request: &GenerateRequest) -> story::Result<(PromptMessage, ContextUsage, Vec<Event>)> {
+/// Builds Zone 1 frozen closed history (up to `compressed_through_seq`) using fixed absolute
+/// `[YYYY-MM-DD]` dates ONLY — never relative dates, never reordered during a Cache Epoch (S11-A/B).
+fn build_zone1_history(store: &Store, story_id: &str, viewers: &[&str], compressed_through_seq: i64, max_tokens: u32) -> story::Result<String> {
+    if compressed_through_seq <= 0 || max_tokens == 0 || viewers.is_empty() {
+        return Ok(String::new());
+    }
+    let history = store.effective_story_history(story_id, viewers, None)?;
+    let mut lines = Vec::new();
+    let mut used = 0u32;
+    for entry in history {
+        if entry.end_seq > compressed_through_seq {
+            continue;
+        }
+        let tier_tag = match entry.tier {
+            3 => "Chronicle",
+            2 => "Arc",
+            _ => "Episode",
+        };
+        let line = format!("[{} · {}] {}: {}", entry.date_label, tier_tag, entry.title, entry.summary);
+        let tok = context::tokens(&line) + 1;
+        if used.saturating_add(tok) > max_tokens {
+            break;
+        }
+        used = used.saturating_add(tok);
+        lines.push(line);
+    }
+    if lines.is_empty() {
+        Ok(String::new())
+    } else {
+        Ok(format!("<story_history epoch_frozen=\"true\">\n{}\n</story_history>", lines.join("\n")))
+    }
+}
+
+fn assemble_scene_with_window(store: &Store, request: &GenerateRequest, enforce_limit: bool) -> story::Result<(PromptMessage, ContextUsage, Vec<Event>)> {
     let data = resources(store, request)?;
     let registry = crate::service::prompts::PromptRegistry::from_store(store)?;
-    let build = |events: &[Event], memory: &str| {
+    let build = |events: &[Event], zone1_history: &str, memory: &str| {
         assemble(
             AssemblyInput {
                 preset: data.preset.as_ref(),
@@ -94,6 +133,7 @@ fn assemble_scene_with_window(store: &Store, request: &GenerateRequest) -> story
                 speakers: &request.speakers,
                 persona: &request.viewer_persona,
                 channel: &request.channel,
+                zone1_history,
                 memory,
                 phone_enabled: data.phone_enabled,
                 memory_enabled: data.memory_enabled,
@@ -104,14 +144,52 @@ fn assemble_scene_with_window(store: &Store, request: &GenerateRequest) -> story
             data.note.as_ref(),
         )
     };
-    let budget = context::context_limit(data.preset.as_ref()).saturating_sub(options(data.preset.as_ref()).max_tokens.unwrap_or_default());
-    let base_tokens = build(&[], "").0.total_tokens() as u32;
-    let initial_kept = history_within(&data.events, base_tokens, budget);
+    let limit = context::context_limit(data.preset.as_ref());
+    let reserved = options(data.preset.as_ref()).max_tokens.unwrap_or_default();
+    let budget = if limit == u32::MAX { u32::MAX } else { limit.saturating_sub(reserved) };
+    let base_tokens = build(&[], "", "").0.total_tokens() as u32;
+
+    // Separate current trailing user input (mandatory) from preceding history messages for disjoint 4-bucket planning.
+    let has_trailing_user = data.events.last().is_some_and(|e| e.actor.as_deref() == Some(request.viewer_persona.as_str()));
+    let current_user_tokens = if has_trailing_user {
+        data.events.last().map_or(0, |e| context::tokens(&e.body) + 4)
+    } else {
+        0
+    };
+    let prior_events = if has_trailing_user {
+        &data.events[..data.events.len().saturating_sub(1)]
+    } else {
+        &data.events[..]
+    };
+    let prior_msg_tokens: Vec<u32> = prior_events.iter().map(|e| context::tokens(&e.body) + 4).collect();
+
+    let plan_res = context::plan_four_buckets(limit, reserved, base_tokens, current_user_tokens, 0, 0, &prior_msg_tokens);
+    let plan = match plan_res {
+        Ok(p) => Some(p),
+        Err(err) if enforce_limit => return Err(err),
+        Err(_) => None,
+    };
+
+    let epoch_state = store.cache_epoch_state(&request.story).ok();
+    let compressed_through = epoch_state.as_ref().map_or(0, |s| s.compressed_through_seq);
+    let viewer_refs = data.viewers.iter().map(String::as_str).collect::<Vec<_>>();
+    let zone1_history = if data.memory_enabled && compressed_through > 0 {
+        let cap = plan.map_or(context::BUCKET3_HISTORY_MAX_TOKENS, |p| p.bucket3_history_cap);
+        build_zone1_history(store, &request.story, &viewer_refs, compressed_through, cap)?
+    } else {
+        String::new()
+    };
+
+    let base_with_z1 = build(&[], &zone1_history, "").0.total_tokens() as u32;
+    let initial_kept = history_within(&data.events, base_with_z1, budget);
     let initial_window = &data.events[data.events.len() - initial_kept..];
     let exclude_from_seq = initial_window.first().map(|event| event.seq);
+    let zone2_budget_chars = plan.map_or(SCENE_MEMORY_BUDGET, |p| {
+        // Approximate 1 token ~= 3 chars (safe upper bound for mixed Korean/English) capped at SCENE_MEMORY_BUDGET.
+        ((p.bucket2_dynamic_cap as usize).saturating_mul(3)).min(SCENE_MEMORY_BUDGET)
+    });
     let memory = if data.memory_enabled {
         let speaker_refs = request.speakers.iter().map(String::as_str).collect::<Vec<_>>();
-        let viewer_refs = data.viewers.iter().map(String::as_str).collect::<Vec<_>>();
         let query = data.events.last().map_or("", |event| event.body.as_str());
         let through = request
             .variant
@@ -122,7 +200,7 @@ fn assemble_scene_with_window(store: &Store, request: &GenerateRequest) -> story
                 &speaker_refs,
                 &viewer_refs,
                 query,
-                SCENE_MEMORY_BUDGET,
+                zone2_budget_chars,
                 through,
                 exclude_from_seq,
             )?
@@ -130,11 +208,11 @@ fn assemble_scene_with_window(store: &Store, request: &GenerateRequest) -> story
     } else {
         memory_slot(&EmptyMemory, &data.viewers, &data.events)
     };
-    let fixed_with_memory = build(&[], &memory).0.total_tokens() as u32;
+    let fixed_with_memory = build(&[], &zone1_history, &memory).0.total_tokens() as u32;
     let kept = history_within(&data.events, fixed_with_memory, budget);
     let kept_slice = &data.events[data.events.len() - kept..];
-    let (prompt, parts) = build(kept_slice, &memory);
-    let usage = ContextUsage::from_prompt(&prompt, parts, &data);
+    let (prompt, parts) = build(kept_slice, &zone1_history, &memory);
+    let usage = ContextUsage::from_prompt(store, &request.story, &prompt, parts, &data);
     let window_events = kept_slice.to_vec();
     Ok((prompt, usage, window_events))
 }
@@ -301,6 +379,8 @@ pub struct AssemblyInput<'a> {
     pub speakers: &'a [String],
     pub persona: &'a str,
     pub channel: &'a str,
+    /// Epoch-frozen Zone 1 closed story history (fixed absolute dates `[YYYY-MM-DD]` only).
+    pub zone1_history: &'a str,
     pub memory: &'a str,
     pub phone_enabled: bool,
     pub memory_enabled: bool,
@@ -554,6 +634,10 @@ fn assemble(
     if !lore_placed && !constant_lore.is_empty() {
         counts.world_info += constant_lore_tokens;
         parts.push(constant_lore);
+    }
+    if !input.zone1_history.trim().is_empty() {
+        counts.plugins += context::tokens(input.zone1_history);
+        parts.push(input.zone1_history.to_owned());
     }
     let mut messages = Vec::new();
     if !parts.is_empty() {
@@ -903,6 +987,7 @@ mod tests {
                 speakers: &["yuna".into()],
                 persona: "me",
                 channel: "scene",
+                zone1_history: "",
                 memory: "",
                 phone_enabled: false,
                 memory_enabled: false,
@@ -1275,6 +1360,7 @@ mod tests {
                 speakers: &[],
                 persona: "me",
                 channel: "scene",
+                zone1_history: "",
                 memory: "",
                 phone_enabled: false,
                 memory_enabled: false,
@@ -1585,6 +1671,7 @@ mod tests {
             speakers: &[],
             persona: "me",
             channel: "scene",
+            zone1_history: "",
             memory: "",
             phone_enabled,
             memory_enabled,
@@ -1786,5 +1873,201 @@ mod tests {
             1,
             "duplicate request_id must make exact 1 AI call"
         );
+    }
+
+    #[test]
+    fn d5_four_buckets_are_strictly_disjoint_and_never_exceed_available_limit() {
+        let prior_msgs = vec![50u32; 20];
+        let plan = plan_four_buckets(8192, 1024, 600, 100, 200, 150, &prior_msgs).unwrap();
+        assert_eq!(plan.available, 7168);
+        assert_eq!(plan.mandatory, 700);
+        assert_eq!(plan.recent_raw_kept, 10);
+        assert_eq!(plan.bucket1_priority, 850);
+        let after_b1 = plan.available - plan.mandatory - plan.bucket1_priority;
+        assert_eq!(plan.bucket2_dynamic_cap, ((after_b1 * 20) / 100).min(2500));
+        assert_eq!(plan.bucket3_history_cap, ((after_b1 * 25) / 100).min(4000));
+        assert!(plan.bucket4_older_cap >= (after_b1 * 55) / 100);
+        assert_eq!(
+            plan.mandatory + plan.bucket1_priority + plan.bucket2_dynamic_cap + plan.bucket3_history_cap + plan.bucket4_older_cap,
+            plan.available
+        );
+
+        let tight = plan_four_buckets(1000, 200, 500, 100, 150, 30, &prior_msgs).unwrap();
+        assert!(tight.recent_raw_kept < 10);
+        assert!(tight.mandatory + tight.bucket1_priority + tight.bucket2_dynamic_cap + tight.bucket3_history_cap + tight.bucket4_older_cap <= tight.available);
+    }
+
+    #[tokio::test]
+    async fn s7c_d4_mandatory_overflow_blocks_api_call_with_zero_provider_calls() {
+        let mut s = store();
+        let raw_preset = json!({
+            "prompts": [{"identifier": "main", "content": "main"}, {"identifier": "chatHistory", "marker": true}],
+            "openai_max_context": 256,
+            "openai_max_tokens": 128
+        });
+        let parsed = tavern::parse_preset(raw_preset.to_string().as_bytes(), "Tiny").unwrap();
+        s.save_library_item(&LibraryItem {
+            id: "preset-tiny".into(),
+            kind: "preset".into(),
+            name: "Tiny".into(),
+            data: json!(parsed),
+            raw: raw_preset,
+            created_at: "2026-12-01T12:00:00Z".into(),
+        })
+        .unwrap();
+        s.update_story_settings(
+            "s",
+            story::StorySettingsPatch {
+                preset: Some("preset-tiny".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let huge_input = "word ".repeat(350);
+        s.append_user_message("s", "me", &["yuna".into()], &huge_input, "2026-12-01T12:00:00Z").unwrap();
+
+        let db = Arc::new(Mutex::new(s));
+        let tasks = TaskManager::new(db.clone()).unwrap();
+        let provider: &'static ScriptedProvider = Box::leak(Box::new(ScriptedProvider::new([ScriptedReply::text("must not run")])));
+        let (http, prof) = profile("http://fake", "openai", "gpt-test");
+
+        let err = generate(
+            GenerateContext {
+                db: db.clone(),
+                tasks: &tasks,
+                provider,
+                http: &http,
+                profile: &prof,
+                credential: "",
+                on_delta: Box::new(|_| {}),
+            },
+            &req("s7c-overflow", "yuna"),
+        )
+        .err()
+        .expect("expected ContextLimitExceeded");
+        assert!(
+            matches!(err, story::Error::ContextLimitExceeded { .. }),
+            "expected ContextLimitExceeded, got {err:?}"
+        );
+        assert_eq!(provider.call_count(), 0, "S7-C: over-limit mandatory prompt MUST make 0 provider API calls");
+    }
+
+    #[tokio::test]
+    async fn s11a_s11b_zone1_history_stays_byte_identical_across_date_jump_and_zone2_churn() {
+        let mut s = store();
+        s.set_plugin_enabled("memory", true).unwrap();
+        let s1 = s
+            .append(
+                "s",
+                story::NewEvent::new("2026-12-01T10:00:00Z", "scene", "message", "Met at bookstore", &["me", "yuna"]).actor("me"),
+            )
+            .unwrap();
+        s.record_episode(
+            "s",
+            s1,
+            s1,
+            "2026-12-01",
+            "Bookstore",
+            "User and Yuna met at the bookstore.",
+            &[],
+            &["me", "yuna"],
+            "e1",
+            false,
+        )
+        .unwrap();
+        s.advance_cache_compression("s", s1).unwrap();
+
+        let p_day1 = assemble_request(&s, &req("day1", "yuna")).unwrap();
+        let z1_day1 = p_day1.messages[0].content.clone();
+        assert!(
+            z1_day1.contains("[2026-12-01 · Episode] Bookstore"),
+            "Zone 1 should include absolute-dated frozen history"
+        );
+        assert!(!z1_day1.contains("days ago"), "S11-A: Zone 1 must never include relative time");
+
+        s.set_clock_driver("s", story::ClockDriver::Manual, "2026-12-01T10:00:00Z").unwrap();
+        s.next_day("s", "2026-12-15T10:00:00Z", &["me", "yuna"]).unwrap();
+        s.upsert_short_term_note("s", "goal", "g1", "Zone 2 changed dynamically", "active", Some(s1), None, false)
+            .unwrap();
+        let p_day15 = assemble_request(&s, &req("day15", "yuna")).unwrap();
+        let z1_day15 = p_day15.messages[0].content.clone();
+        assert_eq!(
+            z1_day1, z1_day15,
+            "S11-A & S11-B: Zone 1 bytes must remain 100% identical across date jump and Zone 2 churn"
+        );
+
+        let db = Arc::new(Mutex::new(s));
+        let tasks = TaskManager::new(db.clone()).unwrap();
+        let provider: &'static ScriptedProvider = Box::leak(Box::new(ScriptedProvider::new([ScriptedReply::text("cached reply")])));
+        let (http, prof) = profile("http://fake", "openai", "gpt-4.1");
+        let (handle, _) = generate(
+            GenerateContext {
+                db: db.clone(),
+                tasks: &tasks,
+                provider,
+                http: &http,
+                profile: &prof,
+                credential: "",
+                on_delta: Box::new(|_| {}),
+            },
+            &req("diag-1", "yuna"),
+        )
+        .unwrap();
+        handle.wait().await.unwrap();
+
+        let guard = db.lock().unwrap();
+        let usage = context_usage(&guard, &req("diag-check", "yuna")).unwrap();
+        let cache = usage.cache.unwrap();
+        assert_eq!(cache.epoch, 2);
+        assert!(!cache.prefix_hash.is_empty());
+        assert_eq!(cache.recent.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn e4_turn_call_cap_blocks_second_main_call_on_same_turn() {
+        let mut s = store();
+        s.append_user_message("s", "me", &["yuna".into()], "hello", "2026-12-01T12:00:00Z").unwrap();
+        let db = Arc::new(Mutex::new(s));
+        let tasks = TaskManager::new(db.clone()).unwrap();
+        let provider: &'static ScriptedProvider = Box::leak(Box::new(ScriptedProvider::new([
+            ScriptedReply::text("reply 1"),
+            ScriptedReply::text("reply 2"),
+        ])));
+        let (http, prof) = profile("http://fake", "openai", "gpt-test");
+
+        let (h1, _) = generate(
+            GenerateContext {
+                db: db.clone(),
+                tasks: &tasks,
+                provider,
+                http: &http,
+                profile: &prof,
+                credential: "",
+                on_delta: Box::new(|_| {}),
+            },
+            &req("turn-req-1", "yuna"),
+        )
+        .unwrap();
+        h1.wait().await.unwrap();
+
+        let err = generate(
+            GenerateContext {
+                db: db.clone(),
+                tasks: &tasks,
+                provider,
+                http: &http,
+                profile: &prof,
+                credential: "",
+                on_delta: Box::new(|_| {}),
+            },
+            &req("turn-req-2", "yuna"),
+        )
+        .err()
+        .expect("expected TurnCallLimitExceeded");
+        assert!(
+            matches!(err, story::Error::TurnCallLimitExceeded { .. }),
+            "expected TurnCallLimitExceeded, got {err:?}"
+        );
+        assert_eq!(provider.call_count(), 1, "E4: second main call on same turn must not reach provider");
     }
 }

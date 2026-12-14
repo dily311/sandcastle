@@ -328,6 +328,10 @@ pub async fn extract_episode_unified<P: AiProvider + ?Sized + 'static>(
         (prompt, source_hash, story_date)
     };
 
+    // E4: enforce max 1 extraction call per `(story_id, end_seq)` unless reattaching an existing request_id.
+    if tasks.get(params.request_id)?.is_none() {
+        tasks.check_and_record_turn_call(params.story_id, params.end_seq, "memory_extract")?;
+    }
     let call = ProviderCall { http, profile, credential };
     let handle = tasks.start(
         Request {
