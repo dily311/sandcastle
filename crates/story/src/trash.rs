@@ -94,6 +94,9 @@ fn purge_story_gc(tx: &Transaction<'_>, story_id: &str) -> Result<()> {
     tx.execute("DELETE FROM chapter_summary_cache WHERE story = ?1", [story_id])?;
     tx.execute("DELETE FROM diary_pin WHERE story = ?1", [story_id])?;
     tx.execute("DELETE FROM thread_prefs WHERE story_id = ?1", [story_id])?;
+    tx.execute("DELETE FROM memory_edges WHERE story_id = ?1", [story_id])?;
+    tx.execute("DELETE FROM arc_blocks WHERE story_id = ?1", [story_id])?;
+    tx.execute("DELETE FROM arcs WHERE story_id = ?1", [story_id])?;
     tx.execute("DELETE FROM memory_sources WHERE story_id = ?1", [story_id])?;
     tx.execute("DELETE FROM short_term_notes WHERE story_id = ?1", [story_id])?;
     tx.execute("DELETE FROM character_beliefs WHERE story_id = ?1", [story_id])?;

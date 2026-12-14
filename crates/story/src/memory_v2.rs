@@ -764,6 +764,8 @@ impl Store {
             "world_facts" => "UPDATE world_facts SET suppressed = 1, user_override = 1, updated_at = unixepoch() WHERE id = ?1",
             "character_beliefs" => "UPDATE character_beliefs SET suppressed = 1, user_override = 1, updated_at = unixepoch() WHERE id = ?1",
             "character_memories" => "UPDATE character_memories SET suppressed = 1, user_override = 1, updated_at = unixepoch() WHERE id = ?1",
+            "arcs" => "UPDATE arcs SET suppressed = 1, user_override = 1, updated_at = unixepoch() WHERE id = ?1",
+            "arc_blocks" => "UPDATE arc_blocks SET suppressed = 1, user_override = 1, updated_at = unixepoch() WHERE id = ?1",
             _ => return Err(Error::InvalidSetting("memory_table")),
         };
         self.0.execute(sql, [id])?;
@@ -777,6 +779,8 @@ impl Store {
             "world_facts" => "UPDATE world_facts SET pinned = ?1, user_override = 1, updated_at = unixepoch() WHERE id = ?2",
             "character_beliefs" => "UPDATE character_beliefs SET pinned = ?1, user_override = 1, updated_at = unixepoch() WHERE id = ?2",
             "character_memories" => "UPDATE character_memories SET pinned = ?1, user_override = 1, updated_at = unixepoch() WHERE id = ?2",
+            "arcs" => "UPDATE arcs SET pinned = ?1, user_override = 1, updated_at = unixepoch() WHERE id = ?2",
+            "arc_blocks" => "UPDATE arc_blocks SET pinned = ?1, user_override = 1, updated_at = unixepoch() WHERE id = ?2",
             _ => return Err(Error::InvalidSetting("memory_table")),
         };
         self.0.execute(sql, params![i64::from(pinned), id])?;
@@ -829,6 +833,7 @@ impl Store {
              )",
             params![branch, seq],
         )?;
+        Self::cascade_invalidate_hierarchy(tx, branch, seq)?;
         Ok(())
     }
 
@@ -878,19 +883,21 @@ impl Store {
             .collect();
         prompt.short_term = short_lines.join("\n");
 
-        // 2A. Shared World Episodes (already happened; exclude episodes wholly inside raw window).
-        let episodes = self.list_episodes(story_id, Some(viewers))?;
+        // 2A. Hierarchical Story History (Tier 3 Chronicle -> Tier 2 Arc -> Tier 1 Episode with automatic stale fallback).
+        let history = self.effective_story_history(story_id, viewers, exclude_from_seq)?;
         let mut past_lines = Vec::new();
-        for ep in episodes {
-            if exclude_from_seq.is_some_and(|cut| ep.start_seq >= cut) {
-                continue;
-            }
-            let quotes = if ep.quotes.is_empty() {
+        for entry in history {
+            let quotes = if entry.quotes.is_empty() {
                 String::new()
             } else {
-                format!(" | Quotes: {}", ep.quotes.join(" / "))
+                format!(" | Quotes: {}", entry.quotes.join(" / "))
             };
-            past_lines.push(format!("[{}] {}: {}{}", ep.story_date, ep.title, ep.summary, quotes));
+            let tier_tag = match entry.tier {
+                3 => "Chronicle",
+                2 => "Arc",
+                _ => "Episode",
+            };
+            past_lines.push(format!("[{} · {}] {}: {}{}", entry.date_label, tier_tag, entry.title, entry.summary, quotes));
         }
         prompt.past_events = past_lines.join("\n");
 
