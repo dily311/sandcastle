@@ -347,18 +347,30 @@
 	});
 
 	async function showEarlier(target = Math.max(0, start - PAGE)) {
-		if (!scroller || start === 0) return;
-		const before = scroller.scrollHeight - scroller.scrollTop;
-		shownFrom = Math.max(0, target);
-		await tick();
-		if (scroller) scroller.scrollTop = scroller.scrollHeight - before;
+		if (!scroller) return;
+		if (start > 0) {
+			const before = scroller.scrollHeight - scroller.scrollTop;
+			shownFrom = Math.max(0, target);
+			await tick();
+			if (scroller) scroller.scrollTop = scroller.scrollHeight - before;
+			return;
+		}
+		if (store.hasMore && !store.loadingOlder) {
+			const before = scroller.scrollHeight - scroller.scrollTop;
+			const added = await store.loadOlderEvents(PAGE);
+			if (added > 0) {
+				shownFrom = 0;
+				await tick();
+				if (scroller) scroller.scrollTop = scroller.scrollHeight - before;
+			}
+		}
 	}
 
 	function onscroll() {
 		if (!scroller) return;
 		const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
 		stick = nearBottom;
-		if (scroller.scrollTop < 300 && start > 0) void showEarlier();
+		if (scroller.scrollTop < 300 && (start > 0 || store.hasMore)) void showEarlier();
 	}
 
 	async function scrollToEnd(force = false) {

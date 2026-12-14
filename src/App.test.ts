@@ -106,6 +106,8 @@ describe("AppShell & Sidebar", () => {
 					return stories;
 				case "list_people":
 					return people;
+				case "load_story_page":
+					return { events: eventsByStory[String(args?.story ?? "")] ?? [], nextBefore: null };
 				case "list_scene":
 					return eventsByStory[String(args?.story ?? "")] ?? [];
 				case "list_bookmarks":

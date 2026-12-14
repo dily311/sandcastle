@@ -207,6 +207,42 @@ export function createIpcSceneBackend(): SceneBackend {
 		};
 	}
 
+	async function mapEventsWithImages(
+		storyId: string,
+		raw: Parameters<typeof mapEvent>[0][],
+		updateSummary: boolean,
+	): Promise<SceneEvent[]> {
+		const info = storyInfoById.get(storyId);
+		const mapped = raw
+			.filter((e) => !e.deleted && (!e.channel || e.channel === "scene"))
+			.map((e) => mapEvent(e, info));
+		const withImages = mapped.some((e) => e.kind === "image")
+			? await Promise.all(
+					mapped.map(async (event) => {
+						if (event.kind !== "image") return event;
+						const cacheKey = `${storyId}:${event.seq}`;
+						const cached = imagePathCache.get(cacheKey);
+						if (cached) return { ...event, imagePath: cached };
+						try {
+							const resolved = await call(commands.imagePath(storyId, String(event.seq)), { silent: true });
+							imagePathCache.set(cacheKey, resolved);
+							return { ...event, imagePath: resolved };
+						} catch {
+							return { ...event, imagePath: null };
+						}
+					}),
+				)
+			: mapped;
+		if (updateSummary) {
+			const last = withImages.at(-1);
+			if (last) {
+				const line = last.kind === "image" ? tr("scene.illust.summary") : summarizeLine(last.body);
+				summaryCache.set(storyId, { lastLine: line, at: last.at });
+			}
+		}
+		return withImages;
+	}
+
 	function mapBranch(raw: Branch_Serialize): BranchNode {
 		const forkNum = raw.forkSeq !== null && raw.forkSeq !== undefined ? Number(raw.forkSeq) : null;
 		return {
@@ -287,33 +323,21 @@ export function createIpcSceneBackend(): SceneBackend {
 				if (people) updatePeopleCache(people);
 			}
 			const raw = await call(commands.listScene(storyId));
-			const info = storyInfoById.get(storyId);
-			const mapped = raw
-				.filter((e) => !e.deleted && (!e.channel || e.channel === "scene"))
-				.map((e) => mapEvent(e, info));
-			const withImages = mapped.some((e) => e.kind === "image")
-				? await Promise.all(
-						mapped.map(async (event) => {
-							if (event.kind !== "image") return event;
-							const cacheKey = `${storyId}:${event.seq}`;
-							const cached = imagePathCache.get(cacheKey);
-							if (cached) return { ...event, imagePath: cached };
-							try {
-								const resolved = await call(commands.imagePath(storyId, String(event.seq)), { silent: true });
-								imagePathCache.set(cacheKey, resolved);
-								return { ...event, imagePath: resolved };
-							} catch {
-								return { ...event, imagePath: null };
-							}
-						}),
-					)
-				: mapped;
-			const last = withImages.at(-1);
-			if (last) {
-				const line = last.kind === "image" ? tr("scene.illust.summary") : summarizeLine(last.body);
-				summaryCache.set(storyId, { lastLine: line, at: last.at });
+			return mapEventsWithImages(storyId, raw, true);
+		},
+
+		async loadPage(storyId: string, before: number | null, limit: number) {
+			if (peopleById.size === 0) {
+				const people = await call(commands.listPeople(), { silent: true }).catch(() => null);
+				if (people) updatePeopleCache(people);
 			}
-			return withImages;
+			const page = await call(commands.loadStoryPage(storyId, "scene", before !== null ? String(before) : null, limit));
+			const events = await mapEventsWithImages(storyId, page.events, before === null);
+			const nextNum = page.nextBefore !== null && page.nextBefore !== undefined ? Number(page.nextBefore) : null;
+			return {
+				events,
+				nextBefore: nextNum !== null && Number.isFinite(nextNum) ? nextNum : null,
+			};
 		},
 
 		async send(storyId: string, text: string, requestId: string, callbacks: SendCallbacks): Promise<void> {

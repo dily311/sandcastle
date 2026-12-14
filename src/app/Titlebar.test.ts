@@ -74,6 +74,8 @@ describe("Titlebar", () => {
 						{ id: "persona-me", kind: "persona", name: "나", card: {}, meta: {} },
 						{ id: "char-yuna", kind: "character", name: "유나", card: {}, meta: {} },
 					];
+				case "load_story_page":
+					return { events: [], nextBefore: null };
 				case "list_scene":
 				case "list_bookmarks":
 					return [];

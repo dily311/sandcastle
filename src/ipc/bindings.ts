@@ -19,6 +19,7 @@ export const commands = {
 	listStories: (options?: InvokeOptions) => __TAURI_INVOKE<StoryInfo_Serialize[]>("list_stories", undefined, options),
 	createStory: (title: string, persona: string | null, people: string[], preset: string | null, profile: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryInfo_Serialize>("create_story", { title, persona, people, preset, profile }, options),
 	listScene: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<SceneEvent_Serialize[]>("list_scene", { story }, options),
+	loadStoryPage: (story: string, channel: string | null, before: string | null, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<ScenePage_Serialize>("load_story_page", { story, channel, before, limit }, options),
 	getPresence: (story: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("get_presence", { story }, options),
 	setPresence: (story: string, people: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("set_presence", { story, people }, options),
 	addImage: (story: string, afterSeq: string | null, fileName: string, bytes: number[], options?: InvokeOptions) => __TAURI_INVOKE<AddedImage>("add_image", { story, afterSeq, fileName, bytes }, options),
@@ -1334,6 +1335,18 @@ export type SceneEvent_Serialize = {
 	hidden: boolean,
 	candidateCount: number,
 	chosenIndex: number,
+};
+
+export type ScenePage = ScenePage_Serialize | ScenePage_Deserialize;
+
+export type ScenePage_Deserialize = {
+	events: SceneEvent_Deserialize[],
+	nextBefore?: string | null,
+};
+
+export type ScenePage_Serialize = {
+	events: SceneEvent_Serialize[],
+	nextBefore: string | null,
 };
 
 export type StoryInfo = StoryInfo_Serialize | StoryInfo_Deserialize;

@@ -222,6 +222,13 @@ pub fn set_presence(state: State<'_, AppState>, story: String, people: Vec<Strin
         })
 }
 
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenePage {
+    pub events: Vec<SceneEvent>,
+    pub next_before: Option<String>,
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn list_scene(state: State<'_, AppState>, story: String) -> Result<Vec<SceneEvent>> {
@@ -233,6 +240,25 @@ pub fn list_scene(state: State<'_, AppState>, story: String) -> Result<Vec<Scene
     db.story_events(&story, info.persona.as_deref().unwrap_or(""))
         .map(|events| events.into_iter().map(SceneEvent::from).collect())
         .map_err(internal)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn load_story_page(state: State<'_, AppState>, story: String, channel: Option<String>, before: Option<String>, limit: Option<u32>) -> Result<ScenePage> {
+    let before = before.map(|s| event_seq(&s)).transpose()?;
+    let limit = limit.unwrap_or(50).clamp(1, 500) as usize;
+    let db = state.db.lock().map_err(internal)?;
+    let info = db
+        .story_info(&story)
+        .map_err(internal)?
+        .ok_or_else(|| AppError::validation("Unknown story", None).to_response())?;
+    let page = db
+        .story_page(&story, info.persona.as_deref().unwrap_or(""), channel.as_deref(), before, limit)
+        .map_err(internal)?;
+    Ok(ScenePage {
+        events: page.events.into_iter().map(SceneEvent::from).collect(),
+        next_before: page.next_before.map(|s| s.to_string()),
+    })
 }
 
 #[tauri::command]
@@ -2219,6 +2245,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             list_stories,
             create_story,
             list_scene,
+            load_story_page,
             get_presence,
             set_presence,
             add_image,

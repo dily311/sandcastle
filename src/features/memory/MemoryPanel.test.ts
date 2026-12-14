@@ -116,6 +116,8 @@ function setupMemoryMock(seed: MemoryMockSeed = {}) {
 				return stories.map((s) => ({ ...s, people: [...s.people] }));
 			case "list_people":
 				return people.map((p) => ({ ...p }));
+			case "load_story_page":
+				return { events: events.map((e) => ({ ...e })), nextBefore: null };
 			case "list_scene":
 				return events.map((e) => ({ ...e }));
 			case "list_bookmarks":

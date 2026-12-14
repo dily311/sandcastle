@@ -49,6 +49,8 @@ export class SceneStore {
 	}
 	activeStoryId = $state<string | null>(null);
 	events = $state<SceneEvent[]>([]);
+	nextBefore = $state<number | null>(null);
+	loadingOlder = $state(false);
 	presence = $state<string[]>([]);
 	bookmarks = $state<SceneBookmark[]>([]);
 	bookmarksLoading = $state(false);
@@ -76,6 +78,38 @@ export class SceneStore {
 
 	get activeDraft(): DraftReply | null {
 		return this.draftReply && this.draftReply.story === this.activeStoryId ? this.draftReply : null;
+	}
+
+	get hasMore(): boolean {
+		return this.nextBefore !== null;
+	}
+
+	private async fetchInitialEvents(storyId: string): Promise<{ events: SceneEvent[]; nextBefore: number | null }> {
+		if (this.backend.loadPage) {
+			return await this.backend.loadPage(storyId, null, 80);
+		}
+		const events = await this.backend.loadEvents(storyId);
+		return { events, nextBefore: null };
+	}
+
+	async loadOlderEvents(limit = 50): Promise<number> {
+		const storyId = this.activeStoryId;
+		const before = this.nextBefore;
+		if (!storyId || before === null || this.loadingOlder || !this.backend.loadPage) return 0;
+		this.loadingOlder = true;
+		try {
+			const page = await this.backend.loadPage(storyId, before, limit);
+			if (this.activeStoryId !== storyId) return 0;
+			const existing = new Set(this.events.map((e) => e.seq));
+			const older = page.events.filter((e) => !existing.has(e.seq));
+			if (older.length > 0) {
+				this.events = [...older, ...this.events];
+			}
+			this.nextBefore = page.nextBefore;
+			return older.length;
+		} finally {
+			this.loadingOlder = false;
+		}
 	}
 
 	get streaming(): boolean {
@@ -118,19 +152,21 @@ export class SceneStore {
 			this.activeStoryId = nextId;
 			if (nextId) {
 				const story = list.find((s) => s.id === nextId);
-				const [loaded, loadedBookmarks, loadedPresence] = await Promise.all([
-					this.backend.loadEvents(nextId),
+				const [loadedPage, loadedBookmarks, loadedPresence] = await Promise.all([
+					this.fetchInitialEvents(nextId),
 					this.backend.listBookmarks(nextId).catch(() => []),
 					this.backend.getPresence?.(nextId).catch(() => null) ?? Promise.resolve(null),
 				]);
 				if (this.activeStoryId === nextId) {
-					this.events = loaded;
+					this.events = loadedPage.events;
+					this.nextBefore = loadedPage.nextBefore;
 					this.bookmarks = loadedBookmarks;
 					this.presence = loadedPresence ?? [...(story?.people ?? [])];
-					this.updateStorySummaryFromEvents(nextId, loaded);
+					this.updateStorySummaryFromEvents(nextId, loadedPage.events);
 				}
 			} else {
 				this.events = [];
+				this.nextBefore = null;
 				this.bookmarks = [];
 				this.presence = [];
 			}
@@ -162,20 +198,22 @@ export class SceneStore {
 		}
 		this.activeStoryId = storyId;
 		this.events = [];
+		this.nextBefore = null;
 		this.bookmarks = [];
 		this.branchTree = null;
 		const story = this.stories.find((s) => s.id === storyId);
 		this.presence = [...(story?.people ?? [])];
-		const [loaded, loadedBookmarks, loadedPresence] = await Promise.all([
-			this.backend.loadEvents(storyId),
+		const [loadedPage, loadedBookmarks, loadedPresence] = await Promise.all([
+			this.fetchInitialEvents(storyId),
 			this.backend.listBookmarks(storyId).catch(() => []),
 			this.backend.getPresence?.(storyId).catch(() => null) ?? Promise.resolve(null),
 		]);
 		if (this.activeStoryId === storyId) {
-			this.events = loaded;
+			this.events = loadedPage.events;
+			this.nextBefore = loadedPage.nextBefore;
 			this.bookmarks = loadedBookmarks;
 			if (loadedPresence !== null) this.presence = loadedPresence;
-			this.updateStorySummaryFromEvents(storyId, loaded);
+			this.updateStorySummaryFromEvents(storyId, loadedPage.events);
 		}
 	}
 
@@ -193,18 +231,20 @@ export class SceneStore {
 		}
 		this.activeStoryId = created.id;
 		this.draftReply = null;
+		this.nextBefore = null;
 		this.bookmarks = [];
 		this.presence = [...created.people];
-		const [loaded, loadedBookmarks, loadedPresence] = await Promise.all([
-			this.backend.loadEvents(created.id).catch(() => []),
+		const [loadedPage, loadedBookmarks, loadedPresence] = await Promise.all([
+			this.fetchInitialEvents(created.id).catch(() => ({ events: [], nextBefore: null })),
 			this.backend.listBookmarks(created.id).catch(() => []),
 			this.backend.getPresence?.(created.id).catch(() => null) ?? Promise.resolve(null),
 		]);
 		if (this.activeStoryId === created.id) {
-			this.events = loaded;
+			this.events = loadedPage.events;
+			this.nextBefore = loadedPage.nextBefore;
 			this.bookmarks = loadedBookmarks;
 			if (loadedPresence !== null) this.presence = loadedPresence;
-			this.updateStorySummaryFromEvents(created.id, loaded);
+			this.updateStorySummaryFromEvents(created.id, loadedPage.events);
 		}
 		return created;
 	}

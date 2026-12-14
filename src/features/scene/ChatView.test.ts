@@ -189,6 +189,15 @@ function setupSceneMock(seed: MockSeed = {}) {
 			}
 			case "list_profiles":
 				return profiles.map((p) => ({ ...p }));
+			case "load_story_page": {
+				const story = String(args?.story ?? "");
+				const before = args?.before !== null && args?.before !== undefined ? Number(args.before) : null;
+				const limit = typeof args?.limit === "number" ? args.limit : 50;
+				const all = (eventsByStory[story] ?? []).filter((e) => before === null || Number(e.seq) < before);
+				const slice = all.slice(-limit).map((e) => ({ ...e }));
+				const nextBefore = all.length > limit && slice.length > 0 ? String(slice[0].seq) : null;
+				return { events: slice, nextBefore };
+			}
 			case "list_scene": {
 				const story = String(args?.story ?? "");
 				return (eventsByStory[story] ?? []).map((e) => ({ ...e }));
@@ -693,7 +702,7 @@ describe("ChatView (real IPC scene screen)", () => {
 		await waitFor(() =>
 			expect(controller.calls.filter((c) => c.cmd === "list_scene").length).toBeGreaterThan(listCallsBeforeDone),
 		);
-		expect(within(log).getByText(savedReply)).toBeInTheDocument();
+		await waitFor(() => expect(within(log).getByText(savedReply)).toBeInTheDocument());
 		expect(within(log).getByText("책 한 권 골라 줄래?")).toBeInTheDocument();
 	});
 
@@ -1334,7 +1343,9 @@ describe("ChatView (real IPC scene screen)", () => {
 		await waitFor(() => expect(store.activeStoryId).toBe("story-fork-1"));
 		await waitFor(() =>
 			expect(
-				controller.calls.some((c) => c.cmd === "list_scene" && c.args?.story === "story-fork-1"),
+				controller.calls.some(
+					(c) => (c.cmd === "load_story_page" || c.cmd === "list_scene") && c.args?.story === "story-fork-1",
+				),
 			).toBe(true),
 		);
 		await waitFor(() => expect(within(log).getByText("분기 기준 메시지")).toBeInTheDocument());

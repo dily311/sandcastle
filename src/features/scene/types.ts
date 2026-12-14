@@ -154,11 +154,17 @@ export interface SendCallbacks {
 	onDone: (outcome: GenerationOutcome, seq: string | null) => void;
 }
 
+export interface SceneEventPage {
+	events: SceneEvent[];
+	nextBefore: number | null;
+}
+
 export interface SceneBackend {
 	listStories(): Promise<StorySummary[]>;
 	createStory(input: CreateStoryInput): Promise<StorySummary>;
 	loadStoryOptions(): Promise<StoryOptions>;
 	loadEvents(storyId: string): Promise<SceneEvent[]>;
+	loadPage?(storyId: string, before: number | null, limit: number): Promise<SceneEventPage>;
 	send(storyId: string, text: string, requestId: string, callbacks: SendCallbacks): Promise<void>;
 	regenerate(storyId: string, seq: number, requestId: string, callbacks: SendCallbacks): Promise<void>;
 	swipeGenerate(storyId: string, seq: number, requestId: string, callbacks: SendCallbacks): Promise<void>;
