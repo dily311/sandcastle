@@ -136,6 +136,12 @@ fn person_has_refs_tx(tx: &Transaction<'_>, id: &str) -> Result<bool> {
         "SELECT EXISTS(SELECT 1 FROM person WHERE kind='cast' AND json_extract(meta, '$.host')=?1)
          OR EXISTS(SELECT 1 FROM event WHERE actor=?1)
          OR EXISTS(SELECT 1 FROM event_audience WHERE person=?1)
+         OR EXISTS(SELECT 1 FROM short_term_note_witnesses WHERE person_id=?1)
+         OR EXISTS(SELECT 1 FROM episode_witnesses WHERE person_id=?1)
+         OR EXISTS(SELECT 1 FROM world_fact_witnesses WHERE person_id=?1)
+         OR EXISTS(SELECT 1 FROM arc_block_witnesses WHERE person_id=?1)
+         OR EXISTS(SELECT 1 FROM character_beliefs WHERE owner_id=?1)
+         OR EXISTS(SELECT 1 FROM character_memories WHERE owner_id=?1)
          OR EXISTS(SELECT 1 FROM story WHERE json_extract(meta, '$.persona')=?1
              OR EXISTS(SELECT 1 FROM json_each(story.meta, '$.people') WHERE value=?1))",
         [id],

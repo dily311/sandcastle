@@ -301,7 +301,6 @@ impl Store {
                 params![next_body, next_meta, next_deleted, branch, seq],
             )?;
         }
-        Self::cow_snapshot_memories_for_children(&tx, branch, seq, &children)?;
         Self::invalidate_memories_for_event(&tx, branch, seq)?;
         Self::bump_cache_epoch_tx(&tx, branch, break_reason)?;
         tx.commit()?;

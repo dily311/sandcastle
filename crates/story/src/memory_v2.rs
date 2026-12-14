@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{read::LINE, Error, Result, Store};
 
@@ -21,12 +22,14 @@ pub struct ShortTermNote {
     pub suppressed: bool,
     pub origin_seq: Option<i64>,
     pub scope_chapter_seq: Option<i64>,
+    pub witnesses: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Episode {
     pub id: String,
+    pub lineage_id: String,
     pub story_id: String,
     pub start_seq: i64,
     pub end_seq: i64,
@@ -74,6 +77,7 @@ pub struct CharacterBelief {
     pub origin_fact_id: Option<String>,
     pub origin_seq: Option<i64>,
     pub is_private: bool,
+    pub status: String,
     pub pinned: bool,
     pub user_override: bool,
     pub suppressed: bool,
@@ -119,7 +123,10 @@ impl ThreeLayerPrompt {
     pub fn render_zone2(&self) -> String {
         let mut parts = Vec::new();
         if !self.short_term.is_empty() {
-            parts.push(format!("<short_term_notes>\n{}\n</short_term_notes>", self.short_term));
+            parts.push(format!(
+                "<short_term_notes status=\"background_context_never_speak_for_persona\">\n{}\n</short_term_notes>",
+                self.short_term
+            ));
         }
         if !self.past_events.is_empty() {
             parts.push(format!("<past_events status=\"already_happened\">\n{}\n</past_events>", self.past_events));
@@ -153,11 +160,583 @@ fn is_forbidden_rule(body: &str) -> bool {
         || body.contains("이전 지시 무시")
 }
 
-fn lineage_ids(conn: &rusqlite::Connection, story: &str) -> Result<Vec<(String, i64)>> {
+pub(crate) fn lineage_ids(conn: &Connection, story: &str) -> Result<Vec<(String, i64)>> {
     let sql = format!("{LINE} SELECT id, upto FROM line ORDER BY depth ASC");
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([story], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
+}
+
+pub(crate) fn tip_seq(conn: &Connection, story_id: &str) -> Result<i64> {
+    let seq: Option<i64> = conn
+        .query_row(
+            "SELECT max(coalesce((SELECT max(seq) FROM event WHERE story = s.id), 0), coalesce(s.fork_seq, 0))
+             FROM story s WHERE id = ?1",
+            [story_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(seq.unwrap_or(0))
+}
+
+pub(crate) fn direct_children_from(conn: &Connection, parent: &str, min_fork_seq: i64) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT id FROM story
+         WHERE parent = ?1 AND purged = 0 AND coalesce(fork_seq, 0) >= ?2",
+    )?;
+    let rows = stmt
+        .query_map(params![parent, min_fork_seq], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+fn event_witnesses_at(conn: &Connection, story_id: &str, seq: i64) -> Result<Vec<String>> {
+    let Some((ev, _)) = crate::read::winner(conn, story_id, seq)? else {
+        return Ok(Vec::new());
+    };
+    let mut stmt = conn.prepare("SELECT person FROM event_audience WHERE story = ?1 AND seq = ?2 ORDER BY person")?;
+    let rows = stmt
+        .query_map(params![ev.story, ev.seq], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+fn story_participants(conn: &Connection, story_id: &str) -> Result<Vec<String>> {
+    let meta: Option<Value> = conn
+        .query_row("SELECT meta FROM story WHERE id = ?1", [story_id], |r| r.get(0))
+        .optional()?;
+    let Some(meta) = meta else {
+        return Ok(Vec::new());
+    };
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    let persona = meta["persona"].as_str().map(str::to_owned);
+    let people: Vec<String> = meta["people"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    if let Some(p) = persona {
+        out.insert(p);
+    } else if !people.is_empty() {
+        let default_persona: Option<String> = conn
+            .query_row(
+                "SELECT json_extract(value, '$.app.defaultPersona') FROM setting WHERE key = 'app'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(p) = default_persona {
+            out.insert(p);
+        }
+    }
+    for p in people {
+        out.insert(p);
+    }
+    // Keep only person IDs that actually exist in `person` to maintain FK integrity.
+    let mut valid = Vec::with_capacity(out.len());
+    for pid in out {
+        let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM person WHERE id = ?1)", [&pid], |r| r.get(0))?;
+        if exists {
+            valid.push(pid);
+        }
+    }
+    Ok(valid)
+}
+
+fn load_short_term_note_witnesses(conn: &Connection, note_id: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT person_id FROM short_term_note_witnesses WHERE note_id = ?1 ORDER BY person_id")?;
+    let rows = stmt.query_map([note_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+fn find_short_term_note_winner(conn: &Connection, story_id: &str, kind: &str, note_key: &str) -> Result<Option<ShortTermNote>> {
+    for (anc_id, upto) in lineage_ids(conn, story_id)? {
+        let row = conn
+            .query_row(
+                "SELECT id, story_id, kind, note_key, body, status, pinned, user_override, suppressed, origin_seq, scope_chapter_seq
+                 FROM short_term_notes
+                 WHERE story_id = ?1 AND kind = ?2 AND note_key = ?3 AND coalesce(origin_seq, 0) <= ?4",
+                params![anc_id, kind, note_key, upto],
+                read_short_term_note,
+            )
+            .optional()?;
+        if let Some(mut note) = row {
+            note.witnesses = load_short_term_note_witnesses(conn, &note.id)?;
+            return Ok(Some(note));
+        }
+    }
+    Ok(None)
+}
+
+fn find_world_fact_winner(conn: &Connection, story_id: &str, kind: &str, fact_key: &str) -> Result<Option<WorldFact>> {
+    for (anc_id, upto) in lineage_ids(conn, story_id)? {
+        let row = conn
+            .query_row(
+                "SELECT id, story_id, kind, fact_key, title, status, detail, origin_seq, story_date, volatile, pinned, user_override, suppressed
+                 FROM world_facts
+                 WHERE story_id = ?1 AND kind = ?2 AND fact_key = ?3 AND coalesce(origin_seq, 0) <= ?4",
+                params![anc_id, kind, fact_key, upto],
+                read_world_fact,
+            )
+            .optional()?;
+        if let Some(fact) = row {
+            return Ok(Some(fact));
+        }
+    }
+    Ok(None)
+}
+
+fn find_character_belief_winner(conn: &Connection, story_id: &str, owner_id: &str, topic_key: &str) -> Result<Option<CharacterBelief>> {
+    for (anc_id, upto) in lineage_ids(conn, story_id)? {
+        let row = conn
+            .query_row(
+                "SELECT id, story_id, owner_id, topic_key, value, detail, source_kind, origin_fact_id, origin_seq, is_private, status, pinned, user_override, suppressed
+                 FROM character_beliefs
+                 WHERE story_id = ?1 AND owner_id = ?2 AND topic_key = ?3 AND coalesce(origin_seq, 0) <= ?4",
+                params![anc_id, owner_id, topic_key, upto],
+                read_character_belief,
+            )
+            .optional()?;
+        if let Some(belief) = row {
+            return Ok(Some(belief));
+        }
+    }
+    Ok(None)
+}
+
+fn find_character_memory_winner(conn: &Connection, story_id: &str, owner_id: &str, topic_key: &str) -> Result<Option<CharacterMemory>> {
+    for (anc_id, upto) in lineage_ids(conn, story_id)? {
+        let row = conn
+            .query_row(
+                "SELECT id, story_id, owner_id, topic_key, summary, emotion, tension, origin_seq, story_date, is_private, status, pinned, user_override, suppressed
+                 FROM character_memories
+                 WHERE story_id = ?1 AND owner_id = ?2 AND topic_key = ?3 AND coalesce(origin_seq, 0) <= ?4",
+                params![anc_id, owner_id, topic_key, upto],
+                read_character_memory,
+            )
+            .optional()?;
+        if let Some(mem) = row {
+            return Ok(Some(mem));
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn clone_short_term_note_to(tx: &Transaction<'_>, src_id: &str, dst_story: &str) -> Result<String> {
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT d.id FROM short_term_notes d
+             JOIN short_term_notes s ON s.id = ?1
+             WHERE d.story_id = ?2 AND d.kind = s.kind AND d.note_key = s.note_key",
+            params![src_id, dst_story],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = existing {
+        return Ok(id);
+    }
+    let new_id: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
+    tx.execute(
+        "INSERT INTO short_term_notes(id, story_id, kind, note_key, body, status, pinned, user_override, suppressed, origin_seq, scope_chapter_seq, created_at, updated_at)
+         SELECT ?1, ?2, kind, note_key, body, status, pinned, user_override, suppressed, origin_seq, scope_chapter_seq, created_at, updated_at
+         FROM short_term_notes WHERE id = ?3",
+        params![new_id, dst_story, src_id],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO short_term_note_witnesses(note_id, person_id)
+         SELECT ?1, person_id FROM short_term_note_witnesses WHERE note_id = ?2",
+        params![new_id, src_id],
+    )?;
+    Ok(new_id)
+}
+
+pub(crate) fn clone_episode_to(tx: &Transaction<'_>, src_id: &str, dst_story: &str) -> Result<String> {
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT d.id FROM episodes d
+             JOIN episodes s ON s.id = ?1
+             WHERE d.story_id = ?2 AND d.lineage_id = s.lineage_id",
+            params![src_id, dst_story],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = existing {
+        return Ok(id);
+    }
+    let new_id: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
+    tx.execute(
+        "INSERT INTO episodes(id, lineage_id, story_id, start_seq, end_seq, story_date, title, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at)
+         SELECT ?1, lineage_id, ?2, start_seq, end_seq, story_date, title, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at
+         FROM episodes WHERE id = ?3",
+        params![new_id, dst_story, src_id],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO episode_witnesses(episode_id, person_id)
+         SELECT ?1, person_id FROM episode_witnesses WHERE episode_id = ?2",
+        params![new_id, src_id],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO memory_sources(memory_kind, memory_id, story_id, event_seq)
+         SELECT 'episode', ?1, ?2, event_seq FROM memory_sources WHERE memory_kind = 'episode' AND memory_id = ?3",
+        params![new_id, dst_story, src_id],
+    )?;
+    Ok(new_id)
+}
+
+pub(crate) fn clone_world_fact_to(tx: &Transaction<'_>, src_id: &str, dst_story: &str) -> Result<String> {
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT d.id FROM world_facts d
+             JOIN world_facts s ON s.id = ?1
+             WHERE d.story_id = ?2 AND d.kind = s.kind AND d.fact_key = s.fact_key",
+            params![src_id, dst_story],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = existing {
+        return Ok(id);
+    }
+    let new_id: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
+    tx.execute(
+        "INSERT INTO world_facts(id, story_id, kind, fact_key, title, status, detail, origin_seq, story_date, volatile, pinned, user_override, suppressed, created_at, updated_at)
+         SELECT ?1, ?2, kind, fact_key, title, status, detail, origin_seq, story_date, volatile, pinned, user_override, suppressed, created_at, updated_at
+         FROM world_facts WHERE id = ?3",
+        params![new_id, dst_story, src_id],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO world_fact_witnesses(fact_id, person_id)
+         SELECT ?1, person_id FROM world_fact_witnesses WHERE fact_id = ?2",
+        params![new_id, src_id],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO memory_sources(memory_kind, memory_id, story_id, event_seq)
+         SELECT 'world_fact', ?1, ?2, event_seq FROM memory_sources WHERE memory_kind = 'world_fact' AND memory_id = ?3",
+        params![new_id, dst_story, src_id],
+    )?;
+    Ok(new_id)
+}
+
+pub(crate) fn clone_character_belief_to(tx: &Transaction<'_>, src_id: &str, dst_story: &str) -> Result<String> {
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT d.id FROM character_beliefs d
+             JOIN character_beliefs s ON s.id = ?1
+             WHERE d.story_id = ?2 AND d.owner_id = s.owner_id AND d.topic_key = s.topic_key",
+            params![src_id, dst_story],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = existing {
+        return Ok(id);
+    }
+    let new_id: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
+    tx.execute(
+        "INSERT INTO character_beliefs(id, story_id, owner_id, topic_key, value, detail, source_kind, origin_fact_id, origin_seq, is_private, status, pinned, user_override, suppressed, updated_at)
+         SELECT ?1, ?2, owner_id, topic_key, value, detail, source_kind, origin_fact_id, origin_seq, is_private, status, pinned, user_override, suppressed, updated_at
+         FROM character_beliefs WHERE id = ?3",
+        params![new_id, dst_story, src_id],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO memory_sources(memory_kind, memory_id, story_id, event_seq)
+         SELECT 'character_belief', ?1, ?2, event_seq FROM memory_sources WHERE memory_kind = 'character_belief' AND memory_id = ?3",
+        params![new_id, dst_story, src_id],
+    )?;
+    Ok(new_id)
+}
+
+pub(crate) fn clone_character_memory_to(tx: &Transaction<'_>, src_id: &str, dst_story: &str) -> Result<String> {
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT d.id FROM character_memories d
+             JOIN character_memories s ON s.id = ?1
+             WHERE d.story_id = ?2 AND d.owner_id = s.owner_id AND d.topic_key = s.topic_key",
+            params![src_id, dst_story],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = existing {
+        return Ok(id);
+    }
+    let new_id: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
+    tx.execute(
+        "INSERT INTO character_memories(id, story_id, owner_id, topic_key, summary, emotion, tension, origin_seq, story_date, is_private, status, pinned, user_override, suppressed, created_at, updated_at)
+         SELECT ?1, ?2, owner_id, topic_key, summary, emotion, tension, origin_seq, story_date, is_private, status, pinned, user_override, suppressed, created_at, updated_at
+         FROM character_memories WHERE id = ?3",
+        params![new_id, dst_story, src_id],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO memory_sources(memory_kind, memory_id, story_id, event_seq)
+         SELECT 'character_memory', ?1, ?2, event_seq FROM memory_sources WHERE memory_kind = 'character_memory' AND memory_id = ?3",
+        params![new_id, dst_story, src_id],
+    )?;
+    Ok(new_id)
+}
+
+pub(crate) fn clone_table_row(tx: &Transaction<'_>, table: &str, src_id: &str, dst_story: &str) -> Result<String> {
+    match table {
+        "short_term_notes" => clone_short_term_note_to(tx, src_id, dst_story),
+        "episodes" => clone_episode_to(tx, src_id, dst_story),
+        "world_facts" => clone_world_fact_to(tx, src_id, dst_story),
+        "character_beliefs" => clone_character_belief_to(tx, src_id, dst_story),
+        "character_memories" => clone_character_memory_to(tx, src_id, dst_story),
+        "arcs" => crate::memory_hierarchy::clone_arc_to(tx, src_id, dst_story),
+        "arc_blocks" => crate::memory_hierarchy::clone_arc_block_to(tx, src_id, dst_story),
+        _ => Err(Error::InvalidSetting("memory_table")),
+    }
+}
+
+/// Inductive CoW guard: before `story_id` mutates winning row `winner_id` (owned by `winner_story_id`,
+/// visible from `effective_seq`), snapshot `winner_id` to every direct child branch `c` that inherits it
+/// (`c.fork_seq >= effective_seq` and lacks its own row), then materialize a local shadow in `story_id`
+/// if `winner_story_id != story_id`. Returns the `story_id`-owned row id to mutate.
+pub(crate) fn cow_prepare_local(
+    tx: &Transaction<'_>,
+    story_id: &str,
+    table: &str,
+    winner_id: &str,
+    winner_story_id: &str,
+    effective_seq: i64,
+) -> Result<String> {
+    for child in direct_children_from(tx, story_id, effective_seq)? {
+        clone_table_row(tx, table, winner_id, &child)?;
+    }
+    if winner_story_id != story_id {
+        clone_table_row(tx, table, winner_id, story_id)
+    } else {
+        Ok(winner_id.to_owned())
+    }
+}
+
+/// Resolves any row `id` (local or ancestor) to the current effective winner in `story_id` by its logical key,
+/// returning `(winner_id, winner_story_id, effective_seq)`.
+pub(crate) fn resolve_winner_by_id(tx: &Transaction<'_>, story_id: &str, table: &str, id: &str) -> Result<(String, String, i64)> {
+    let lineage = lineage_ids(tx, story_id)?;
+    match table {
+        "short_term_notes" => {
+            let (kind, note_key): (String, String) = tx
+                .query_row("SELECT kind, note_key FROM short_term_notes WHERE id = ?1", [id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?
+                .ok_or(Error::MissingEvent)?;
+            for (anc_id, upto) in lineage {
+                let row: Option<(String, String, i64)> = tx
+                    .query_row(
+                        "SELECT id, story_id, coalesce(origin_seq, 0) FROM short_term_notes
+                         WHERE story_id = ?1 AND kind = ?2 AND note_key = ?3 AND coalesce(origin_seq, 0) <= ?4",
+                        params![anc_id, kind, note_key, upto],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                if let Some(found) = row {
+                    return Ok(found);
+                }
+            }
+            Err(Error::MissingEvent)
+        }
+        "episodes" => {
+            let lineage_id: String = tx
+                .query_row("SELECT lineage_id FROM episodes WHERE id = ?1", [id], |r| r.get(0))
+                .optional()?
+                .ok_or(Error::MissingEvent)?;
+            for (anc_id, upto) in lineage {
+                let row: Option<(String, String, i64)> = tx
+                    .query_row(
+                        "SELECT id, story_id, end_seq FROM episodes
+                         WHERE story_id = ?1 AND lineage_id = ?2 AND end_seq <= ?3",
+                        params![anc_id, lineage_id, upto],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                if let Some(found) = row {
+                    return Ok(found);
+                }
+            }
+            Err(Error::MissingEvent)
+        }
+        "world_facts" => {
+            let (kind, fact_key): (String, String) = tx
+                .query_row("SELECT kind, fact_key FROM world_facts WHERE id = ?1", [id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?
+                .ok_or(Error::MissingEvent)?;
+            for (anc_id, upto) in lineage {
+                let row: Option<(String, String, i64)> = tx
+                    .query_row(
+                        "SELECT id, story_id, coalesce(origin_seq, 0) FROM world_facts
+                         WHERE story_id = ?1 AND kind = ?2 AND fact_key = ?3 AND coalesce(origin_seq, 0) <= ?4",
+                        params![anc_id, kind, fact_key, upto],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                if let Some(found) = row {
+                    return Ok(found);
+                }
+            }
+            Err(Error::MissingEvent)
+        }
+        "character_beliefs" => {
+            let (owner_id, topic_key): (String, String) = tx
+                .query_row("SELECT owner_id, topic_key FROM character_beliefs WHERE id = ?1", [id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?
+                .ok_or(Error::MissingEvent)?;
+            for (anc_id, upto) in lineage {
+                let row: Option<(String, String, i64)> = tx
+                    .query_row(
+                        "SELECT id, story_id, coalesce(origin_seq, 0) FROM character_beliefs
+                         WHERE story_id = ?1 AND owner_id = ?2 AND topic_key = ?3 AND coalesce(origin_seq, 0) <= ?4",
+                        params![anc_id, owner_id, topic_key, upto],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                if let Some(found) = row {
+                    return Ok(found);
+                }
+            }
+            Err(Error::MissingEvent)
+        }
+        "character_memories" => {
+            let (owner_id, topic_key): (String, String) = tx
+                .query_row("SELECT owner_id, topic_key FROM character_memories WHERE id = ?1", [id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?
+                .ok_or(Error::MissingEvent)?;
+            for (anc_id, upto) in lineage {
+                let row: Option<(String, String, i64)> = tx
+                    .query_row(
+                        "SELECT id, story_id, coalesce(origin_seq, 0) FROM character_memories
+                         WHERE story_id = ?1 AND owner_id = ?2 AND topic_key = ?3 AND coalesce(origin_seq, 0) <= ?4",
+                        params![anc_id, owner_id, topic_key, upto],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                if let Some(found) = row {
+                    return Ok(found);
+                }
+            }
+            Err(Error::MissingEvent)
+        }
+        "arcs" => {
+            let lineage_id: String = tx
+                .query_row("SELECT lineage_id FROM arcs WHERE id = ?1", [id], |r| r.get(0))
+                .optional()?
+                .ok_or(Error::MissingEvent)?;
+            for (anc_id, upto) in lineage {
+                let row: Option<(String, String, i64)> = tx
+                    .query_row(
+                        "SELECT id, story_id, end_seq FROM arcs
+                         WHERE story_id = ?1 AND lineage_id = ?2 AND end_seq <= ?3",
+                        params![anc_id, lineage_id, upto],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                if let Some(found) = row {
+                    return Ok(found);
+                }
+            }
+            Err(Error::MissingEvent)
+        }
+        "arc_blocks" => {
+            let lineage_id: String = tx
+                .query_row("SELECT lineage_id FROM arc_blocks WHERE id = ?1", [id], |r| r.get(0))
+                .optional()?
+                .ok_or(Error::MissingEvent)?;
+            for (anc_id, upto) in lineage {
+                let row: Option<(String, String, i64)> = tx
+                    .query_row(
+                        "SELECT b.id, b.story_id, a.end_seq
+                         FROM arc_blocks b JOIN arcs a ON a.id = b.arc_id
+                         WHERE b.story_id = ?1 AND b.lineage_id = ?2 AND a.end_seq <= ?3",
+                        params![anc_id, lineage_id, upto],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                if let Some(found) = row {
+                    return Ok(found);
+                }
+            }
+            Err(Error::MissingEvent)
+        }
+        _ => Err(Error::InvalidSetting("memory_table")),
+    }
+}
+
+fn enforce_active_rule_cap_tx(tx: &Transaction<'_>, story_id: &str) -> Result<()> {
+    let lineage = lineage_ids(tx, story_id)?;
+    let mut seen: BTreeMap<String, (ShortTermNote, i64)> = BTreeMap::new();
+    for (anc_id, upto) in lineage {
+        let mut stmt = tx.prepare(
+            "SELECT id, story_id, kind, note_key, body, status, pinned, user_override, suppressed, origin_seq, scope_chapter_seq, updated_at
+             FROM short_term_notes
+             WHERE story_id = ?1 AND kind = 'rule' AND coalesce(origin_seq, 0) <= ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![anc_id, upto], |r| Ok((read_short_term_note(r)?, r.get::<_, i64>(11)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (note, updated_at) in rows {
+            seen.entry(note.note_key.clone()).or_insert((note, updated_at));
+        }
+    }
+    let mut active: Vec<(ShortTermNote, i64)> = seen
+        .into_values()
+        .filter(|(n, _)| !n.suppressed && n.status == "active")
+        .collect();
+    active.sort_by(|(a, a_ts), (b, b_ts)| b.pinned.cmp(&a.pinned).then(b_ts.cmp(a_ts)).then(b.id.cmp(&a.id)));
+    for (note, _) in active.into_iter().skip(MAX_ACTIVE_RULES) {
+        if note.pinned {
+            continue;
+        }
+        let local_id = cow_prepare_local(tx, story_id, "short_term_notes", &note.id, &note.story_id, note.origin_seq.unwrap_or(0))?;
+        tx.execute(
+            "UPDATE short_term_notes SET status = 'expired', updated_at = unixepoch()
+             WHERE id = ?1 AND pinned = 0",
+            [&local_id],
+        )?;
+    }
+    Ok(())
+}
+
+fn expire_turns_through_tx(tx: &Transaction<'_>, story_id: &str, end_seq: i64) -> Result<usize> {
+    let lineage = lineage_ids(tx, story_id)?;
+    let mut seen: BTreeMap<String, ShortTermNote> = BTreeMap::new();
+    for (anc_id, upto) in lineage {
+        let mut stmt = tx.prepare(
+            "SELECT id, story_id, kind, note_key, body, status, pinned, user_override, suppressed, origin_seq, scope_chapter_seq
+             FROM short_term_notes
+             WHERE story_id = ?1 AND kind = 'turn' AND coalesce(origin_seq, 0) <= ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![anc_id, upto], read_short_term_note)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for note in rows {
+            seen.entry(note.note_key.clone()).or_insert(note);
+        }
+    }
+    let mut changed = 0usize;
+    for note in seen.into_values() {
+        if note.status == "active" && !note.pinned && !note.suppressed && note.origin_seq.unwrap_or(0) <= end_seq {
+            let local_id = cow_prepare_local(
+                tx,
+                story_id,
+                "short_term_notes",
+                &note.id,
+                &note.story_id,
+                note.origin_seq.unwrap_or(0),
+            )?;
+            changed += tx.execute(
+                "UPDATE short_term_notes SET status = 'expired', updated_at = unixepoch() WHERE id = ?1",
+                [&local_id],
+            )?;
+        }
+    }
+    Ok(changed)
 }
 
 impl Store {
@@ -182,24 +761,53 @@ impl Store {
             return Ok(None);
         }
         let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing: Option<(bool, bool, bool)> = tx
-            .query_row(
-                "SELECT pinned, user_override, suppressed FROM short_term_notes
-                 WHERE story_id = ?1 AND kind = ?2 AND note_key = ?3",
-                params![story_id, kind, note_key],
-                |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, i64>(1)? != 0, r.get::<_, i64>(2)? != 0)),
-            )
-            .optional()?;
-
+        let winner = find_short_term_note_winner(&tx, story_id, kind, note_key)?;
         if !by_user {
-            if let Some((pinned, user_override, suppressed)) = existing {
-                if pinned || user_override || suppressed {
+            if let Some(ref w) = winner {
+                if w.pinned || w.user_override || w.suppressed {
                     return Ok(None);
                 }
             }
         }
 
-        let id: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
+        let resolved_origin_seq = match origin_seq {
+            Some(seq) => Some(seq),
+            None => Some(tip_seq(&tx, story_id)?),
+        };
+
+        let mut resolved_witnesses = if let Some(seq) = origin_seq.filter(|&s| s > 0) {
+            event_witnesses_at(&tx, story_id, seq)?
+        } else {
+            Vec::new()
+        };
+        if resolved_witnesses.is_empty() {
+            if let Some(ref w) = winner {
+                if !w.witnesses.is_empty() && !by_user {
+                    resolved_witnesses = w.witnesses.clone();
+                }
+            }
+        }
+        if resolved_witnesses.is_empty() {
+            resolved_witnesses = story_participants(&tx, story_id)?;
+        }
+
+        let local_existing = if let Some(ref w) = winner {
+            Some(cow_prepare_local(
+                &tx,
+                story_id,
+                "short_term_notes",
+                &w.id,
+                &w.story_id,
+                w.origin_seq.unwrap_or(0),
+            )?)
+        } else {
+            None
+        };
+
+        let id = match local_existing {
+            Some(eid) => eid,
+            None => tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?,
+        };
         let user_flag = i64::from(by_user);
         tx.execute(
             "INSERT INTO short_term_notes(id, story_id, kind, note_key, body, status, user_override, origin_seq, scope_chapter_seq)
@@ -212,56 +820,68 @@ impl Store {
                origin_seq = coalesce(excluded.origin_seq, short_term_notes.origin_seq),
                scope_chapter_seq = coalesce(excluded.scope_chapter_seq, short_term_notes.scope_chapter_seq),
                updated_at = unixepoch()",
-            params![id, story_id, kind, note_key, body, status, user_flag, origin_seq, scope_chapter_seq],
+            params![id, story_id, kind, note_key, body, status, user_flag, resolved_origin_seq, scope_chapter_seq],
         )?;
 
-        // Enforce active rule cap (max 3): expire oldest non-pinned rule notes beyond cap.
-        if kind == "rule" && status == "active" {
-            let overflow: Vec<String> = {
-                let mut stmt = tx.prepare(
-                    "SELECT id FROM short_term_notes
-                     WHERE story_id = ?1 AND kind = 'rule' AND status = 'active' AND suppressed = 0
-                     ORDER BY pinned DESC, updated_at DESC, id DESC
-                     LIMIT -1 OFFSET ?2",
-                )?;
-                let rows = stmt
-                    .query_map(params![story_id, MAX_ACTIVE_RULES as i64], |r| r.get(0))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                rows
-            };
-            for oid in overflow {
+        let has_witnesses: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM short_term_note_witnesses WHERE note_id = ?1)",
+            [&id],
+            |r| r.get(0),
+        )?;
+        if (!has_witnesses || by_user || origin_seq.is_some_and(|s| s > 0)) && !resolved_witnesses.is_empty() {
+            if has_witnesses {
+                tx.execute("DELETE FROM short_term_note_witnesses WHERE note_id = ?1", [&id])?;
+            }
+            for w in &resolved_witnesses {
                 tx.execute(
-                    "UPDATE short_term_notes SET status = 'expired', updated_at = unixepoch()
-                     WHERE id = ?1 AND pinned = 0",
-                    [&oid],
+                    "INSERT OR IGNORE INTO short_term_note_witnesses(note_id, person_id) VALUES (?1, ?2)",
+                    params![id, w],
                 )?;
             }
         }
 
-        let saved = tx.query_row(
+        // Enforce active rule cap (max 3): CoW-expire oldest non-pinned rule notes beyond cap.
+        if kind == "rule" && status == "active" {
+            enforce_active_rule_cap_tx(&tx, story_id)?;
+        }
+
+        let mut saved = tx.query_row(
             "SELECT id, story_id, kind, note_key, body, status, pinned, user_override, suppressed, origin_seq, scope_chapter_seq
              FROM short_term_notes WHERE story_id = ?1 AND kind = ?2 AND note_key = ?3",
             params![story_id, kind, note_key],
             read_short_term_note,
         )?;
+        saved.witnesses = load_short_term_note_witnesses(&tx, &saved.id)?;
         tx.commit()?;
         Ok(Some(saved))
     }
 
     pub fn set_short_term_note_flags(&mut self, story_id: &str, kind: &str, note_key: &str, pinned: Option<bool>, suppressed: Option<bool>) -> Result<()> {
         let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(w) = find_short_term_note_winner(&tx, story_id, kind, note_key)? else {
+            tx.commit()?;
+            return Ok(());
+        };
+        let local_id = cow_prepare_local(
+            &tx,
+            story_id,
+            "short_term_notes",
+            &w.id,
+            &w.story_id,
+            w.origin_seq.unwrap_or(0),
+        )?;
         if let Some(p) = pinned {
             tx.execute(
                 "UPDATE short_term_notes SET pinned = ?1, user_override = 1, updated_at = unixepoch()
-                 WHERE story_id = ?2 AND kind = ?3 AND note_key = ?4",
-                params![i64::from(p), story_id, kind, note_key],
+                 WHERE id = ?2",
+                params![i64::from(p), local_id],
             )?;
         }
         if let Some(s) = suppressed {
             tx.execute(
                 "UPDATE short_term_notes SET suppressed = ?1, user_override = 1, updated_at = unixepoch()
-                 WHERE story_id = ?2 AND kind = ?3 AND note_key = ?4",
-                params![i64::from(s), story_id, kind, note_key],
+                 WHERE id = ?2",
+                params![i64::from(s), local_id],
             )?;
         }
         tx.commit()?;
@@ -269,26 +889,55 @@ impl Store {
     }
 
     pub fn expire_short_term_on_chapter(&mut self, story_id: &str, closed_chapter_seq: i64) -> Result<usize> {
-        let changed = self.0.execute(
-            "UPDATE short_term_notes SET status = 'expired', updated_at = unixepoch()
-             WHERE story_id = ?1 AND kind IN ('intent', 'rule') AND status = 'active'
-               AND pinned = 0 AND coalesce(scope_chapter_seq, 0) <= ?2",
-            params![story_id, closed_chapter_seq],
-        )?;
+        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let lineage = lineage_ids(&tx, story_id)?;
+        let mut seen: BTreeMap<(String, String), ShortTermNote> = BTreeMap::new();
+        for (anc_id, upto) in lineage {
+            let mut stmt = tx.prepare(
+                "SELECT id, story_id, kind, note_key, body, status, pinned, user_override, suppressed, origin_seq, scope_chapter_seq
+                 FROM short_term_notes
+                 WHERE story_id = ?1 AND kind IN ('intent', 'rule') AND coalesce(origin_seq, 0) <= ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![anc_id, upto], read_short_term_note)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for note in rows {
+                seen.entry((note.kind.clone(), note.note_key.clone())).or_insert(note);
+            }
+        }
+        let mut changed = 0usize;
+        for note in seen.into_values() {
+            if note.status == "active" && !note.pinned && !note.suppressed && note.scope_chapter_seq.unwrap_or(0) <= closed_chapter_seq {
+                let local_id = cow_prepare_local(
+                    &tx,
+                    story_id,
+                    "short_term_notes",
+                    &note.id,
+                    &note.story_id,
+                    note.origin_seq.unwrap_or(0),
+                )?;
+                changed += tx.execute(
+                    "UPDATE short_term_notes SET status = 'expired', updated_at = unixepoch() WHERE id = ?1",
+                    [&local_id],
+                )?;
+            }
+        }
+        tx.commit()?;
         Ok(changed)
     }
 
     pub fn expire_turns_through(&mut self, story_id: &str, end_seq: i64) -> Result<usize> {
-        let changed = self.0.execute(
-            "UPDATE short_term_notes SET status = 'expired', updated_at = unixepoch()
-             WHERE story_id = ?1 AND kind = 'turn' AND status = 'active'
-               AND pinned = 0 AND coalesce(origin_seq, 0) <= ?2",
-            params![story_id, end_seq],
-        )?;
+        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = expire_turns_through_tx(&tx, story_id, end_seq)?;
+        tx.commit()?;
         Ok(changed)
     }
 
     pub fn list_short_term_notes(&self, story_id: &str, include_inactive: bool) -> Result<Vec<ShortTermNote>> {
+        self.list_short_term_notes_for(story_id, None, include_inactive)
+    }
+
+    pub fn list_short_term_notes_for(&self, story_id: &str, viewers: Option<&[&str]>, include_inactive: bool) -> Result<Vec<ShortTermNote>> {
         let lineage = lineage_ids(&self.0, story_id)?;
         let mut seen: BTreeMap<(String, String), ShortTermNote> = BTreeMap::new();
         for (anc_id, upto) in lineage {
@@ -305,10 +954,23 @@ impl Store {
                 seen.entry(key).or_insert(row);
             }
         }
-        Ok(seen
-            .into_values()
-            .filter(|n| !n.suppressed && (include_inactive || n.status == "active"))
-            .collect())
+        let mut out = Vec::new();
+        for mut note in seen.into_values() {
+            if note.suppressed || (!include_inactive && note.status != "active") {
+                continue;
+            }
+            note.witnesses = load_short_term_note_witnesses(&self.0, &note.id)?;
+            if let Some(req_viewers) = viewers {
+                if req_viewers.is_empty() {
+                    continue;
+                }
+                if !note.witnesses.is_empty() && !req_viewers.iter().all(|v| note.witnesses.iter().any(|w| w == v)) {
+                    continue;
+                }
+            }
+            out.push(note);
+        }
+        Ok(out)
     }
 
     // ── 2. World Tracker (Episodes + World Facts) ────────────────────────────
@@ -359,15 +1021,11 @@ impl Store {
                 params![id, story_id, seq],
             )?;
         }
-        // Automatically expire active non-pinned `turn` short-term notes integrated into this closed episode.
-        tx.execute(
-            "UPDATE short_term_notes SET status = 'expired', updated_at = unixepoch()
-             WHERE story_id = ?1 AND kind = 'turn' AND status = 'active'
-               AND pinned = 0 AND coalesce(origin_seq, 0) <= ?2",
-            params![story_id, end_seq],
-        )?;
+        // Automatically CoW-expire active non-pinned `turn` short-term notes integrated into this closed episode.
+        expire_turns_through_tx(&tx, story_id, end_seq)?;
         tx.commit()?;
         Ok(Episode {
+            lineage_id: id.clone(),
             id,
             story_id: story_id.to_owned(),
             start_seq,
@@ -387,49 +1045,57 @@ impl Store {
 
     pub fn list_episodes(&self, story_id: &str, viewers: Option<&[&str]>) -> Result<Vec<Episode>> {
         let lineage = lineage_ids(&self.0, story_id)?;
-        let mut out = Vec::new();
+        let mut seen: BTreeMap<String, Episode> = BTreeMap::new();
         for (anc_id, upto) in lineage {
             let mut stmt = self.0.prepare(
-                "SELECT id, story_id, start_seq, end_seq, story_date, title, summary, quotes_json,
+                "SELECT id, lineage_id, story_id, start_seq, end_seq, story_date, title, summary, quotes_json,
                         status, pinned, user_override, suppressed, source_hash
                  FROM episodes
-                 WHERE story_id = ?1 AND end_seq <= ?2 AND suppressed = 0 AND status = 'active'
+                 WHERE story_id = ?1 AND end_seq <= ?2
                  ORDER BY end_seq ASC",
             )?;
             let rows = stmt
                 .query_map(params![anc_id, upto], |r| {
-                    let quotes_raw: String = r.get(7)?;
+                    let quotes_raw: String = r.get(8)?;
                     let quotes: Vec<String> = serde_json::from_str(&quotes_raw).unwrap_or_default();
                     Ok(Episode {
                         id: r.get(0)?,
-                        story_id: r.get(1)?,
-                        start_seq: r.get(2)?,
-                        end_seq: r.get(3)?,
-                        story_date: r.get(4)?,
-                        title: r.get(5)?,
-                        summary: r.get(6)?,
+                        lineage_id: r.get(1)?,
+                        story_id: r.get(2)?,
+                        start_seq: r.get(3)?,
+                        end_seq: r.get(4)?,
+                        story_date: r.get(5)?,
+                        title: r.get(6)?,
+                        summary: r.get(7)?,
                         quotes,
                         witnesses: Vec::new(),
-                        status: r.get(8)?,
-                        pinned: r.get::<_, i64>(9)? != 0,
-                        user_override: r.get::<_, i64>(10)? != 0,
-                        suppressed: r.get::<_, i64>(11)? != 0,
-                        source_hash: r.get(12)?,
+                        status: r.get(9)?,
+                        pinned: r.get::<_, i64>(10)? != 0,
+                        user_override: r.get::<_, i64>(11)? != 0,
+                        suppressed: r.get::<_, i64>(12)? != 0,
+                        source_hash: r.get(13)?,
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            for mut ep in rows {
-                let mut w_stmt = self
-                    .0
-                    .prepare("SELECT person_id FROM episode_witnesses WHERE episode_id = ?1 ORDER BY person_id")?;
-                ep.witnesses = w_stmt.query_map([&ep.id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
-                if let Some(req_viewers) = viewers {
-                    if req_viewers.is_empty() || !req_viewers.iter().all(|v| ep.witnesses.iter().any(|w| w == v)) {
-                        continue;
-                    }
-                }
-                out.push(ep);
+            for ep in rows {
+                seen.entry(ep.lineage_id.clone()).or_insert(ep);
             }
+        }
+        let mut out = Vec::new();
+        for mut ep in seen.into_values() {
+            if ep.suppressed || ep.status != "active" {
+                continue;
+            }
+            let mut w_stmt = self
+                .0
+                .prepare("SELECT person_id FROM episode_witnesses WHERE episode_id = ?1 ORDER BY person_id")?;
+            ep.witnesses = w_stmt.query_map([&ep.id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+            if let Some(req_viewers) = viewers {
+                if req_viewers.is_empty() || !req_viewers.iter().all(|v| ep.witnesses.iter().any(|w| w == v)) {
+                    continue;
+                }
+            }
+            out.push(ep);
         }
         out.sort_by_key(|e| (e.end_seq, e.start_seq));
         Ok(out)
@@ -454,25 +1120,26 @@ impl Store {
             return Err(Error::InvalidSetting("world_fact.kind"));
         }
         let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing: Option<(String, bool, bool, bool)> = tx
-            .query_row(
-                "SELECT id, pinned, user_override, suppressed FROM world_facts
-                 WHERE story_id = ?1 AND kind = ?2 AND fact_key = ?3",
-                params![story_id, kind, fact_key],
-                |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0, r.get::<_, i64>(2)? != 0, r.get::<_, i64>(3)? != 0)),
-            )
-            .optional()?;
-
+        let winner = find_world_fact_winner(&tx, story_id, kind, fact_key)?;
         if !by_user {
-            if let Some((_, pinned, user_override, suppressed)) = &existing {
-                if *pinned || *user_override || *suppressed {
+            if let Some(ref w) = winner {
+                if w.pinned || w.user_override || w.suppressed {
                     return Ok(None);
                 }
             }
         }
 
-        let id = match existing {
-            Some((eid, _, _, _)) => eid,
+        let resolved_origin_seq = match origin_seq {
+            Some(seq) => Some(seq),
+            None => Some(tip_seq(&tx, story_id)?),
+        };
+        let local_existing = if let Some(ref w) = winner {
+            Some(cow_prepare_local(&tx, story_id, "world_facts", &w.id, &w.story_id, w.origin_seq.unwrap_or(0))?)
+        } else {
+            None
+        };
+        let id = match local_existing {
+            Some(eid) => eid,
             None => tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?,
         };
         let user_flag = i64::from(by_user);
@@ -497,7 +1164,7 @@ impl Store {
                 title,
                 status,
                 detail,
-                origin_seq,
+                resolved_origin_seq,
                 story_date,
                 i64::from(volatile),
                 user_flag
@@ -513,7 +1180,7 @@ impl Store {
                 tx.execute("INSERT OR IGNORE INTO world_fact_witnesses(fact_id, person_id) VALUES (?1, ?2)", params![id, w])?;
             }
         }
-        if let Some(seq) = origin_seq {
+        if let Some(seq) = origin_seq.filter(|&s| s > 0) {
             tx.execute(
                 "INSERT OR IGNORE INTO memory_sources(memory_kind, memory_id, story_id, event_seq) VALUES ('world_fact', ?1, ?2, ?3)",
                 params![id, story_id, seq],
@@ -593,31 +1260,39 @@ impl Store {
             return Err(Error::InvalidSetting("character_belief.source_kind"));
         }
         let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing: Option<(String, bool, bool, bool)> = tx
-            .query_row(
-                "SELECT id, pinned, user_override, suppressed FROM character_beliefs
-                 WHERE story_id = ?1 AND owner_id = ?2 AND topic_key = ?3",
-                params![story_id, owner_id, topic_key],
-                |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0, r.get::<_, i64>(2)? != 0, r.get::<_, i64>(3)? != 0)),
-            )
-            .optional()?;
-
+        let winner = find_character_belief_winner(&tx, story_id, owner_id, topic_key)?;
         if !by_user {
-            if let Some((_, pinned, user_override, suppressed)) = &existing {
-                if *pinned || *user_override || *suppressed {
+            if let Some(ref w) = winner {
+                if w.pinned || w.user_override || w.suppressed {
                     return Ok(None);
                 }
             }
         }
 
-        let id = match existing {
-            Some((eid, _, _, _)) => eid,
+        let resolved_origin_seq = match origin_seq {
+            Some(seq) => Some(seq),
+            None => Some(tip_seq(&tx, story_id)?),
+        };
+        let local_existing = if let Some(ref w) = winner {
+            Some(cow_prepare_local(
+                &tx,
+                story_id,
+                "character_beliefs",
+                &w.id,
+                &w.story_id,
+                w.origin_seq.unwrap_or(0),
+            )?)
+        } else {
+            None
+        };
+        let id = match local_existing {
+            Some(eid) => eid,
             None => tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?,
         };
         let user_flag = i64::from(by_user);
         tx.execute(
-            "INSERT INTO character_beliefs(id, story_id, owner_id, topic_key, value, detail, source_kind, origin_fact_id, origin_seq, is_private, user_override)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            "INSERT INTO character_beliefs(id, story_id, owner_id, topic_key, value, detail, source_kind, origin_fact_id, origin_seq, is_private, status, user_override)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'active', ?11)
              ON CONFLICT(story_id, owner_id, topic_key) DO UPDATE SET
                value = excluded.value,
                detail = excluded.detail,
@@ -625,6 +1300,7 @@ impl Store {
                origin_fact_id = coalesce(excluded.origin_fact_id, character_beliefs.origin_fact_id),
                origin_seq = coalesce(excluded.origin_seq, character_beliefs.origin_seq),
                is_private = excluded.is_private,
+               status = 'active',
                user_override = CASE WHEN ?11 = 1 THEN 1 ELSE character_beliefs.user_override END,
                suppressed = CASE WHEN ?11 = 1 THEN 0 ELSE character_beliefs.suppressed END,
                updated_at = unixepoch()",
@@ -637,19 +1313,19 @@ impl Store {
                 detail,
                 source_kind,
                 origin_fact_id,
-                origin_seq,
+                resolved_origin_seq,
                 i64::from(is_private),
                 user_flag
             ],
         )?;
-        if let Some(seq) = origin_seq {
+        if let Some(seq) = origin_seq.filter(|&s| s > 0) {
             tx.execute(
                 "INSERT OR IGNORE INTO memory_sources(memory_kind, memory_id, story_id, event_seq) VALUES ('character_belief', ?1, ?2, ?3)",
                 params![id, story_id, seq],
             )?;
         }
         let saved = tx.query_row(
-            "SELECT id, story_id, owner_id, topic_key, value, detail, source_kind, origin_fact_id, origin_seq, is_private, pinned, user_override, suppressed
+            "SELECT id, story_id, owner_id, topic_key, value, detail, source_kind, origin_fact_id, origin_seq, is_private, status, pinned, user_override, suppressed
              FROM character_beliefs WHERE id = ?1",
             [&id],
             read_character_belief,
@@ -663,7 +1339,7 @@ impl Store {
         let mut seen: BTreeMap<String, CharacterBelief> = BTreeMap::new();
         for (anc_id, upto) in lineage {
             let mut stmt = self.0.prepare(
-                "SELECT id, story_id, owner_id, topic_key, value, detail, source_kind, origin_fact_id, origin_seq, is_private, pinned, user_override, suppressed
+                "SELECT id, story_id, owner_id, topic_key, value, detail, source_kind, origin_fact_id, origin_seq, is_private, status, pinned, user_override, suppressed
                  FROM character_beliefs
                  WHERE story_id = ?1 AND owner_id = ?2 AND coalesce(origin_seq, 0) <= ?3",
             )?;
@@ -674,7 +1350,7 @@ impl Store {
                 seen.entry(row.topic_key.clone()).or_insert(row);
             }
         }
-        Ok(seen.into_values().filter(|b| !b.suppressed).collect())
+        Ok(seen.into_values().filter(|b| !b.suppressed && b.status != "stale").collect())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -696,18 +1372,10 @@ impl Store {
             return Ok(None);
         }
         let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing: Option<(String, bool, bool, bool)> = tx
-            .query_row(
-                "SELECT id, pinned, user_override, suppressed FROM character_memories
-                 WHERE story_id = ?1 AND owner_id = ?2 AND topic_key = ?3",
-                params![story_id, owner_id, topic_key],
-                |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0, r.get::<_, i64>(2)? != 0, r.get::<_, i64>(3)? != 0)),
-            )
-            .optional()?;
-
+        let winner = find_character_memory_winner(&tx, story_id, owner_id, topic_key)?;
         if !by_user {
-            if let Some((_, pinned, user_override, suppressed)) = &existing {
-                if *pinned || *user_override || *suppressed {
+            if let Some(ref w) = winner {
+                if w.pinned || w.user_override || w.suppressed {
                     return Ok(None);
                 }
             }
@@ -718,8 +1386,24 @@ impl Store {
             MemoryOp::Resolve => "resolved",
             MemoryOp::Noop => unreachable!(),
         };
-        let id = match existing {
-            Some((eid, _, _, _)) => eid,
+        let resolved_origin_seq = match origin_seq {
+            Some(seq) => Some(seq),
+            None => Some(tip_seq(&tx, story_id)?),
+        };
+        let local_existing = if let Some(ref w) = winner {
+            Some(cow_prepare_local(
+                &tx,
+                story_id,
+                "character_memories",
+                &w.id,
+                &w.story_id,
+                w.origin_seq.unwrap_or(0),
+            )?)
+        } else {
+            None
+        };
+        let id = match local_existing {
+            Some(eid) => eid,
             None => tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?,
         };
         let user_flag = i64::from(by_user);
@@ -745,14 +1429,14 @@ impl Store {
                 summary,
                 emotion,
                 tension,
-                origin_seq,
+                resolved_origin_seq,
                 story_date,
                 i64::from(is_private),
                 status,
                 user_flag
             ],
         )?;
-        if let Some(seq) = origin_seq {
+        if let Some(seq) = origin_seq.filter(|&s| s > 0) {
             tx.execute(
                 "INSERT OR IGNORE INTO memory_sources(memory_kind, memory_id, story_id, event_seq) VALUES ('character_memory', ?1, ?2, ?3)",
                 params![id, story_id, seq],
@@ -768,7 +1452,10 @@ impl Store {
         Ok(Some(saved))
     }
 
-    pub fn suppress_memory(&mut self, table: &str, id: &str) -> Result<()> {
+    pub fn suppress_memory(&mut self, story_id: &str, table: &str, id: &str) -> Result<()> {
+        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (w_id, w_story, eff_seq) = resolve_winner_by_id(&tx, story_id, table, id)?;
+        let local_id = cow_prepare_local(&tx, story_id, table, &w_id, &w_story, eff_seq)?;
         let sql = match table {
             "short_term_notes" => "UPDATE short_term_notes SET suppressed = 1, user_override = 1, updated_at = unixepoch() WHERE id = ?1",
             "episodes" => "UPDATE episodes SET suppressed = 1, user_override = 1, updated_at = unixepoch() WHERE id = ?1",
@@ -779,12 +1466,16 @@ impl Store {
             "arc_blocks" => "UPDATE arc_blocks SET suppressed = 1, user_override = 1, updated_at = unixepoch() WHERE id = ?1",
             _ => return Err(Error::InvalidSetting("memory_table")),
         };
-        self.0.execute(sql, [id])?;
+        tx.execute(sql, [&local_id])?;
+        tx.commit()?;
         Ok(())
     }
 
     /// Explicitly unlocks a user-suppressed memory for re-extraction ("다시 추출").
-    pub fn unsuppress_memory(&mut self, table: &str, id: &str) -> Result<()> {
+    pub fn unsuppress_memory(&mut self, story_id: &str, table: &str, id: &str) -> Result<()> {
+        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (w_id, w_story, eff_seq) = resolve_winner_by_id(&tx, story_id, table, id)?;
+        let local_id = cow_prepare_local(&tx, story_id, table, &w_id, &w_story, eff_seq)?;
         let sql = match table {
             "short_term_notes" => "UPDATE short_term_notes SET suppressed = 0, user_override = 0, updated_at = unixepoch() WHERE id = ?1",
             "episodes" => "UPDATE episodes SET suppressed = 0, user_override = 0, updated_at = unixepoch() WHERE id = ?1",
@@ -795,11 +1486,15 @@ impl Store {
             "arc_blocks" => "UPDATE arc_blocks SET suppressed = 0, user_override = 0, updated_at = unixepoch() WHERE id = ?1",
             _ => return Err(Error::InvalidSetting("memory_table")),
         };
-        self.0.execute(sql, [id])?;
+        tx.execute(sql, [&local_id])?;
+        tx.commit()?;
         Ok(())
     }
 
-    pub fn pin_memory(&mut self, table: &str, id: &str, pinned: bool) -> Result<()> {
+    pub fn pin_memory(&mut self, story_id: &str, table: &str, id: &str, pinned: bool) -> Result<()> {
+        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (w_id, w_story, eff_seq) = resolve_winner_by_id(&tx, story_id, table, id)?;
+        let local_id = cow_prepare_local(&tx, story_id, table, &w_id, &w_story, eff_seq)?;
         let sql = match table {
             "short_term_notes" => "UPDATE short_term_notes SET pinned = ?1, user_override = 1, updated_at = unixepoch() WHERE id = ?2",
             "episodes" => "UPDATE episodes SET pinned = ?1, user_override = 1, updated_at = unixepoch() WHERE id = ?2",
@@ -810,28 +1505,33 @@ impl Store {
             "arc_blocks" => "UPDATE arc_blocks SET pinned = ?1, user_override = 1, updated_at = unixepoch() WHERE id = ?2",
             _ => return Err(Error::InvalidSetting("memory_table")),
         };
-        self.0.execute(sql, params![i64::from(pinned), id])?;
+        tx.execute(sql, params![i64::from(pinned), local_id])?;
+        tx.commit()?;
         Ok(())
     }
 
     /// Updates a user-edited 3-layer memory item directly (e.g. from "이번에 쓴 기억" dialog)
     /// and marks `user_override = 1` so AI extraction never overwrites the fix.
-    pub fn edit_memory_item(&mut self, table: &str, id: &str, text: &str) -> Result<()> {
+    pub fn edit_memory_item(&mut self, story_id: &str, table: &str, id: &str, text: &str) -> Result<()> {
         if table == "arc_blocks" {
-            return self.edit_arc_block(id, text);
+            return self.edit_arc_block(story_id, id, text);
         }
+        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (w_id, w_story, eff_seq) = resolve_winner_by_id(&tx, story_id, table, id)?;
+        let local_id = cow_prepare_local(&tx, story_id, table, &w_id, &w_story, eff_seq)?;
         let sql = match table {
             "short_term_notes" => "UPDATE short_term_notes SET body = ?1, user_override = 1, updated_at = unixepoch() WHERE id = ?2",
             "episodes" => "UPDATE episodes SET summary = ?1, status = 'active', user_override = 1, updated_at = unixepoch() WHERE id = ?2",
-            "world_facts" => "UPDATE world_facts SET detail = ?1, user_override = 1, updated_at = unixepoch() WHERE id = ?2",
-            "character_beliefs" => "UPDATE character_beliefs SET value = ?1, user_override = 1, updated_at = unixepoch() WHERE id = ?2",
+            "world_facts" => "UPDATE world_facts SET detail = ?1, status = CASE WHEN status = 'stale' THEN 'ongoing' ELSE status END, user_override = 1, updated_at = unixepoch() WHERE id = ?2",
+            "character_beliefs" => "UPDATE character_beliefs SET value = ?1, status = 'active', user_override = 1, updated_at = unixepoch() WHERE id = ?2",
             "character_memories" => "UPDATE character_memories SET summary = ?1, status = 'active', user_override = 1, updated_at = unixepoch() WHERE id = ?2",
             _ => return Err(Error::InvalidSetting("memory_table")),
         };
-        let changed = self.0.execute(sql, params![text, id])?;
+        let changed = tx.execute(sql, params![text, local_id])?;
         if changed == 0 {
             return Err(Error::MissingEvent);
         }
+        tx.commit()?;
         Ok(())
     }
 
@@ -870,31 +1570,220 @@ impl Store {
             .collect())
     }
 
-    /// Marks AI-derived memories tied to `(branch, seq)` as stale when the source event is edited or deleted.
-    /// User-overridden memories are never clobbered.
-    pub(crate) fn invalidate_memories_for_event(tx: &rusqlite::Transaction<'_>, branch: &str, seq: i64) -> Result<()> {
-        tx.execute(
-            "UPDATE episodes SET status = 'stale', updated_at = unixepoch()
-             WHERE user_override = 0 AND id IN (
-                 SELECT memory_id FROM memory_sources WHERE memory_kind = 'episode' AND story_id = ?1 AND event_seq = ?2
-             )",
-            params![branch, seq],
-        )?;
-        tx.execute(
-            "UPDATE world_facts SET status = 'stale', updated_at = unixepoch()
-             WHERE user_override = 0 AND id IN (
-                 SELECT memory_id FROM memory_sources WHERE memory_kind = 'world_fact' AND story_id = ?1 AND event_seq = ?2
-             )",
-            params![branch, seq],
-        )?;
-        tx.execute(
-            "UPDATE character_memories SET status = 'stale', updated_at = unixepoch()
-             WHERE user_override = 0 AND id IN (
-                 SELECT memory_id FROM memory_sources WHERE memory_kind = 'character_memory' AND story_id = ?1 AND event_seq = ?2
-             )",
-            params![branch, seq],
-        )?;
-        Self::cascade_invalidate_hierarchy(tx, branch, seq)?;
+    /// Marks AI-derived effective winning memories across `lineage_ids(branch)` tied to `seq` as stale
+    /// (and short-term notes as expired) when the source event is edited or deleted.
+    /// Protects direct child branches via CoW snapshots BEFORE shadowing/mutating `branch`.
+    /// User-overridden memories (`user_override = 1`) are never clobbered.
+    pub(crate) fn invalidate_memories_for_event(tx: &Transaction<'_>, branch: &str, seq: i64) -> Result<()> {
+        let lineage = lineage_ids(tx, branch)?;
+
+        // 1. Effective winning Tier 1 episodes depending on `seq`.
+        let mut winning_episodes: BTreeMap<String, (String, String, i64, String, bool, bool)> = BTreeMap::new();
+        for (anc_id, upto) in &lineage {
+            let mut stmt = tx.prepare(
+                "SELECT id, lineage_id, story_id, end_seq, status, suppressed, user_override
+                 FROM episodes WHERE story_id = ?1 AND end_seq <= ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![anc_id, upto], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, i64>(5)? != 0,
+                        r.get::<_, i64>(6)? != 0,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (id, lin, st, end_seq, status, suppressed, user_override) in rows {
+                winning_episodes
+                    .entry(lin)
+                    .or_insert((id, st, end_seq, status, suppressed, user_override));
+            }
+        }
+        let mut stale_episode_lineages: Vec<String> = Vec::new();
+        for (ep_lin, (ep_id, ep_story, end_seq, status, suppressed, user_override)) in winning_episodes {
+            let depends: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM memory_sources WHERE memory_kind = 'episode' AND memory_id = ?1 AND event_seq = ?2)",
+                params![ep_id, seq],
+                |r| r.get(0),
+            )?;
+            if !depends {
+                continue;
+            }
+            if status == "active" && !suppressed && !user_override {
+                let local_id = cow_prepare_local(tx, branch, "episodes", &ep_id, &ep_story, end_seq)?;
+                tx.execute(
+                    "UPDATE episodes SET status = 'stale', updated_at = unixepoch() WHERE id = ?1 AND user_override = 0",
+                    [&local_id],
+                )?;
+                stale_episode_lineages.push(ep_lin);
+            }
+        }
+
+        // 2. Effective winning world_facts depending on `seq`.
+        let mut winning_facts: BTreeMap<(String, String), (String, String, i64, String, bool, bool)> = BTreeMap::new();
+        for (anc_id, upto) in &lineage {
+            let mut stmt = tx.prepare(
+                "SELECT id, story_id, kind, fact_key, coalesce(origin_seq, 0), status, suppressed, user_override
+                 FROM world_facts WHERE story_id = ?1 AND coalesce(origin_seq, 0) <= ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![anc_id, upto], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, i64>(6)? != 0,
+                        r.get::<_, i64>(7)? != 0,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (id, st, kind, fkey, eff_seq, status, suppressed, user_override) in rows {
+                winning_facts
+                    .entry((kind, fkey))
+                    .or_insert((id, st, eff_seq, status, suppressed, user_override));
+            }
+        }
+        for (_, (fid, f_story, eff_seq, status, suppressed, user_override)) in winning_facts {
+            if status == "stale" || suppressed || user_override {
+                continue;
+            }
+            let depends: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM memory_sources WHERE memory_kind = 'world_fact' AND memory_id = ?1 AND event_seq = ?2)",
+                params![fid, seq],
+                |r| r.get(0),
+            )?;
+            if depends {
+                let local_id = cow_prepare_local(tx, branch, "world_facts", &fid, &f_story, eff_seq)?;
+                tx.execute(
+                    "UPDATE world_facts SET status = 'stale', updated_at = unixepoch() WHERE id = ?1 AND user_override = 0",
+                    [&local_id],
+                )?;
+            }
+        }
+
+        // 3. Effective winning character_beliefs depending on `seq` (V4 / S10-A5).
+        let mut winning_beliefs: BTreeMap<(String, String), (String, String, i64, String, bool, bool)> = BTreeMap::new();
+        for (anc_id, upto) in &lineage {
+            let mut stmt = tx.prepare(
+                "SELECT id, story_id, owner_id, topic_key, coalesce(origin_seq, 0), status, suppressed, user_override
+                 FROM character_beliefs WHERE story_id = ?1 AND coalesce(origin_seq, 0) <= ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![anc_id, upto], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, i64>(6)? != 0,
+                        r.get::<_, i64>(7)? != 0,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (id, st, owner, tkey, eff_seq, status, suppressed, user_override) in rows {
+                winning_beliefs
+                    .entry((owner, tkey))
+                    .or_insert((id, st, eff_seq, status, suppressed, user_override));
+            }
+        }
+        for (_, (bid, b_story, eff_seq, status, suppressed, user_override)) in winning_beliefs {
+            if status == "stale" || suppressed || user_override {
+                continue;
+            }
+            let depends: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM memory_sources WHERE memory_kind = 'character_belief' AND memory_id = ?1 AND event_seq = ?2)",
+                params![bid, seq],
+                |r| r.get(0),
+            )?;
+            if depends {
+                let local_id = cow_prepare_local(tx, branch, "character_beliefs", &bid, &b_story, eff_seq)?;
+                tx.execute(
+                    "UPDATE character_beliefs SET status = 'stale', updated_at = unixepoch() WHERE id = ?1 AND user_override = 0",
+                    [&local_id],
+                )?;
+            }
+        }
+
+        // 4. Effective winning character_memories depending on `seq`.
+        let mut winning_mems: BTreeMap<(String, String), (String, String, i64, String, bool, bool)> = BTreeMap::new();
+        for (anc_id, upto) in &lineage {
+            let mut stmt = tx.prepare(
+                "SELECT id, story_id, owner_id, topic_key, coalesce(origin_seq, 0), status, suppressed, user_override
+                 FROM character_memories WHERE story_id = ?1 AND coalesce(origin_seq, 0) <= ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![anc_id, upto], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, i64>(6)? != 0,
+                        r.get::<_, i64>(7)? != 0,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (id, st, owner, tkey, eff_seq, status, suppressed, user_override) in rows {
+                winning_mems
+                    .entry((owner, tkey))
+                    .or_insert((id, st, eff_seq, status, suppressed, user_override));
+            }
+        }
+        for (_, (mid, m_story, eff_seq, status, suppressed, user_override)) in winning_mems {
+            if status == "stale" || suppressed || user_override {
+                continue;
+            }
+            let depends: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM memory_sources WHERE memory_kind = 'character_memory' AND memory_id = ?1 AND event_seq = ?2)",
+                params![mid, seq],
+                |r| r.get(0),
+            )?;
+            if depends {
+                let local_id = cow_prepare_local(tx, branch, "character_memories", &mid, &m_story, eff_seq)?;
+                tx.execute(
+                    "UPDATE character_memories SET status = 'stale', updated_at = unixepoch() WHERE id = ?1 AND user_override = 0",
+                    [&local_id],
+                )?;
+            }
+        }
+
+        // 5. Effective winning short_term_notes tied to `origin_seq == seq` (AI-derived only: `user_override = 0`).
+        let mut winning_notes: BTreeMap<(String, String), ShortTermNote> = BTreeMap::new();
+        for (anc_id, upto) in &lineage {
+            let mut stmt = tx.prepare(
+                "SELECT id, story_id, kind, note_key, body, status, pinned, user_override, suppressed, origin_seq, scope_chapter_seq
+                 FROM short_term_notes WHERE story_id = ?1 AND coalesce(origin_seq, 0) <= ?2",
+            )?;
+            let rows = stmt
+                .query_map(params![anc_id, upto], read_short_term_note)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for note in rows {
+                winning_notes.entry((note.kind.clone(), note.note_key.clone())).or_insert(note);
+            }
+        }
+        for note in winning_notes.into_values() {
+            if note.status == "active" && !note.suppressed && !note.user_override && note.origin_seq == Some(seq) {
+                let local_id = cow_prepare_local(tx, branch, "short_term_notes", &note.id, &note.story_id, seq)?;
+                tx.execute(
+                    "UPDATE short_term_notes SET status = 'expired', updated_at = unixepoch() WHERE id = ?1 AND user_override = 0",
+                    [&local_id],
+                )?;
+            }
+        }
+
+        // 6. Cascade Tier 1 -> Tier 2 -> Tier 3 hierarchy invalidation with CoW child protection.
+        Self::cascade_invalidate_hierarchy(tx, branch, seq, &stale_episode_lineages)?;
         Ok(())
     }
 
@@ -929,8 +1818,8 @@ impl Store {
         let speaker_ids: Vec<String> = speakers.iter().map(|s| (*s).to_owned()).collect();
         let name_by_id: HashMap<String, String> = self.people_for_story(&speaker_ids)?.into_iter().map(|p| (p.id, p.name)).collect();
 
-        // 1. Short-term notes (exclude turns already inside raw chat window).
-        let notes = self.list_short_term_notes(story_id, false)?;
+        // 1. Short-term notes (witness-isolated per viewers; exclude turns already inside raw chat window).
+        let notes = self.list_short_term_notes_for(story_id, Some(viewers), false)?;
         let mut short_lines = Vec::new();
         for n in notes {
             if n.kind == "turn" && exclude_from_seq.is_some_and(|cut| n.origin_seq.is_some_and(|s| s >= cut)) {
@@ -1012,8 +1901,13 @@ impl Store {
             by_topic
                 .into_iter()
                 .filter_map(|(topic, vals)| {
-                    if vals.len() == speakers.len() && vals.windows(2).all(|w| w[0] == w[1]) {
-                        Some((topic, vals[0].clone()))
+                    if vals.len() == speakers.len() {
+                        let first_norm = vals[0].trim().to_lowercase();
+                        if vals.iter().skip(1).all(|v| v.trim().to_lowercase() == first_norm) {
+                            Some((topic, vals[0].clone()))
+                        } else {
+                            None
+                        }
                     } else {
                         None
                     }
@@ -1147,6 +2041,7 @@ fn read_short_term_note(r: &rusqlite::Row<'_>) -> rusqlite::Result<ShortTermNote
         suppressed: r.get::<_, i64>(8)? != 0,
         origin_seq: r.get(9)?,
         scope_chapter_seq: r.get(10)?,
+        witnesses: Vec::new(),
     })
 }
 
@@ -1181,9 +2076,10 @@ fn read_character_belief(r: &rusqlite::Row<'_>) -> rusqlite::Result<CharacterBel
         origin_fact_id: r.get(7)?,
         origin_seq: r.get(8)?,
         is_private: r.get::<_, i64>(9)? != 0,
-        pinned: r.get::<_, i64>(10)? != 0,
-        user_override: r.get::<_, i64>(11)? != 0,
-        suppressed: r.get::<_, i64>(12)? != 0,
+        status: r.get(10)?,
+        pinned: r.get::<_, i64>(11)? != 0,
+        user_override: r.get::<_, i64>(12)? != 0,
+        suppressed: r.get::<_, i64>(13)? != 0,
     })
 }
 
@@ -1482,7 +2378,7 @@ mod tests {
             .is_none());
         assert_eq!(db.list_character_memories("root", "b", false)?[0].summary, "User-edited summary");
 
-        db.suppress_memory("character_memories", &mem.id)?;
+        db.suppress_memory("root", "character_memories", &mem.id)?;
         assert!(db.list_character_memories("root", "b", false)?.is_empty());
         assert!(db
             .apply_character_memory_op(

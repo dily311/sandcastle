@@ -628,7 +628,7 @@ fn c3_c4_c6_secondhand_heard_50_turn_impression_cap_and_suppressed_reextract() -
 
     // C6: Suppressed memory cannot be resurrected by AI, ONLY unlocked by explicit unsuppress_memory ("다시 추출").
     let target = &yuna_mems[0];
-    db.suppress_memory("character_memories", &target.id)?;
+    db.suppress_memory("root", "character_memories", &target.id)?;
     assert!(db
         .apply_character_memory_op(
             "root",
@@ -646,7 +646,7 @@ fn c3_c4_c6_secondhand_heard_50_turn_impression_cap_and_suppressed_reextract() -
         .is_none());
     assert!(db.list_character_memories("root", "yuna", false)?.iter().all(|m| m.id != target.id));
 
-    db.unsuppress_memory("character_memories", &target.id)?;
+    db.unsuppress_memory("root", "character_memories", &target.id)?;
     let reextracted = db.apply_character_memory_op(
         "root",
         "yuna",

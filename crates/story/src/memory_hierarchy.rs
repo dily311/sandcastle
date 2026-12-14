@@ -1,10 +1,13 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use chrono::NaiveDate;
-use rusqlite::{params, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
-use crate::{read::LINE, Error, Result, Store};
+use crate::{
+    memory_v2::{cow_prepare_local, lineage_ids, resolve_winner_by_id},
+    Error, Result, Store,
+};
 
 pub const TIER2_MIN_EPISODES: usize = 5;
 pub const TIER2_MIN_DAYS: i64 = 7;
@@ -14,6 +17,7 @@ pub const TIER3_MIN_ARCS: usize = 4;
 #[serde(rename_all = "camelCase")]
 pub struct ArcBlock {
     pub id: String,
+    pub lineage_id: String,
     pub arc_id: String,
     pub story_id: String,
     pub tier: u8,
@@ -37,6 +41,7 @@ pub struct ArcBlock {
 #[serde(rename_all = "camelCase")]
 pub struct MemoryArc {
     pub id: String,
+    pub lineage_id: String,
     pub story_id: String,
     pub tier: u8,
     pub start_seq: i64,
@@ -82,11 +87,145 @@ pub fn witness_key_of(witnesses: &[&str]) -> String {
     sorted.join(",")
 }
 
-fn lineage_ids(conn: &rusqlite::Connection, story: &str) -> Result<Vec<(String, i64)>> {
-    let sql = format!("{LINE} SELECT id, upto FROM line ORDER BY depth ASC");
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map([story], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
+fn episode_lineage_id(conn: &Connection, ep_id: &str) -> Result<String> {
+    Ok(conn
+        .query_row("SELECT lineage_id FROM episodes WHERE id = ?1", [ep_id], |r| r.get(0))
+        .optional()?
+        .unwrap_or_else(|| ep_id.to_owned()))
+}
+
+fn arc_block_lineage_id(conn: &Connection, block_id: &str) -> Result<String> {
+    Ok(conn
+        .query_row("SELECT lineage_id FROM arc_blocks WHERE id = ?1", [block_id], |r| r.get(0))
+        .optional()?
+        .unwrap_or_else(|| block_id.to_owned()))
+}
+
+pub(crate) fn clone_arc_to(tx: &Transaction<'_>, src_arc_id: &str, dst_story: &str) -> Result<String> {
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT d.id FROM arcs d
+             JOIN arcs s ON s.id = ?1
+             WHERE d.story_id = ?2 AND d.lineage_id = s.lineage_id",
+            params![src_arc_id, dst_story],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = existing {
+        return Ok(id);
+    }
+    let new_id: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
+    tx.execute(
+        "INSERT INTO arcs(id, lineage_id, story_id, tier, start_seq, end_seq, start_date, end_date, title, status, pinned, user_override, suppressed, created_at, updated_at)
+         SELECT ?1, lineage_id, ?2, tier, start_seq, end_seq, start_date, end_date, title, status, pinned, user_override, suppressed, created_at, updated_at
+         FROM arcs WHERE id = ?3",
+        params![new_id, dst_story, src_arc_id],
+    )?;
+    Ok(new_id)
+}
+
+pub(crate) fn clone_arc_block_to(tx: &Transaction<'_>, src_block_id: &str, dst_story: &str) -> Result<String> {
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT d.id FROM arc_blocks d
+             JOIN arc_blocks s ON s.id = ?1
+             WHERE d.story_id = ?2 AND d.lineage_id = s.lineage_id",
+            params![src_block_id, dst_story],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = existing {
+        return Ok(id);
+    }
+
+    let (src_arc_id, arc_lineage_id): (String, String) = tx.query_row(
+        "SELECT b.arc_id, a.lineage_id FROM arc_blocks b JOIN arcs a ON a.id = b.arc_id WHERE b.id = ?1",
+        [src_block_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+
+    // Resolve the parent arc container in `dst_story` (preferring `dst_story`'s current effective winning arc).
+    let dst_arc_id: String = if let Some(existing_arc) = tx
+        .query_row(
+            "SELECT id FROM arcs WHERE story_id = ?1 AND lineage_id = ?2",
+            params![dst_story, arc_lineage_id],
+            |r| r.get(0),
+        )
+        .optional()?
+    {
+        existing_arc
+    } else {
+        let mut winning_arc_id = src_arc_id;
+        for (anc_id, upto) in lineage_ids(tx, dst_story)? {
+            if let Some(found) = tx
+                .query_row(
+                    "SELECT id FROM arcs WHERE story_id = ?1 AND lineage_id = ?2 AND end_seq <= ?3",
+                    params![anc_id, arc_lineage_id, upto],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+            {
+                winning_arc_id = found;
+                break;
+            }
+        }
+        clone_arc_to(tx, &winning_arc_id, dst_story)?
+    };
+
+    let new_bid: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
+    tx.execute(
+        "INSERT INTO arc_blocks(id, lineage_id, arc_id, story_id, witness_key, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at)
+         SELECT ?1, lineage_id, ?2, ?3, witness_key, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at
+         FROM arc_blocks WHERE id = ?4",
+        params![new_bid, dst_arc_id, dst_story, src_block_id],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO arc_block_witnesses(block_id, person_id)
+         SELECT ?1, person_id FROM arc_block_witnesses WHERE block_id = ?2",
+        params![new_bid, src_block_id],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO memory_sources(memory_kind, memory_id, story_id, event_seq)
+         SELECT 'arc_block', ?1, ?2, event_seq FROM memory_sources WHERE memory_kind = 'arc_block' AND memory_id = ?3",
+        params![new_bid, dst_story, src_block_id],
+    )?;
+
+    let edges: Vec<(String, String)> = {
+        let mut stmt = tx.prepare("SELECT parent_kind, parent_id FROM memory_edges WHERE child_kind = 'arc_block' AND child_id = ?1")?;
+        let rows = stmt
+            .query_map([src_block_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
+    for (p_kind, p_id) in edges {
+        let mapped_parent = if p_kind == "episode" {
+            let p_lin = episode_lineage_id(tx, &p_id)?;
+            tx.query_row(
+                "SELECT id FROM episodes WHERE story_id = ?1 AND lineage_id = ?2",
+                params![dst_story, p_lin],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .unwrap_or(p_id)
+        } else if p_kind == "arc_block" {
+            let p_lin = arc_block_lineage_id(tx, &p_id)?;
+            tx.query_row(
+                "SELECT id FROM arc_blocks WHERE story_id = ?1 AND lineage_id = ?2",
+                params![dst_story, p_lin],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .unwrap_or(p_id)
+        } else {
+            p_id
+        };
+        tx.execute(
+            "INSERT OR IGNORE INTO memory_edges(parent_kind, parent_id, child_kind, child_id, story_id)
+             VALUES (?1, ?2, 'arc_block', ?3, ?4)",
+            params![p_kind, mapped_parent, new_bid, dst_story],
+        )?;
+    }
+    Ok(new_bid)
 }
 
 impl Store {
@@ -154,6 +293,7 @@ impl Store {
                 )?;
             }
             saved_blocks.push(ArcBlock {
+                lineage_id: block_id.clone(),
                 id: block_id,
                 arc_id: arc_id.clone(),
                 story_id: story_id.to_owned(),
@@ -176,6 +316,7 @@ impl Store {
         }
         tx.commit()?;
         Ok(MemoryArc {
+            lineage_id: arc_id.clone(),
             id: arc_id,
             story_id: story_id.to_owned(),
             tier,
@@ -192,183 +333,318 @@ impl Store {
         })
     }
 
-    /// Lists arcs (Tier 2 and/or Tier 3) across the branch lineage.
+    /// Lists arcs (Tier 2 and/or Tier 3) across the branch lineage using min-depth winner resolution
+    /// by `lineage_id` BEFORE applying `suppressed` / `status` filters.
     /// When `viewers` is `Some(vs)`, only includes blocks where EVERY viewer in `vs` is a witness.
     pub fn list_arcs(&self, story_id: &str, tier: Option<u8>, viewers: Option<&[&str]>, include_stale: bool) -> Result<Vec<MemoryArc>> {
         let lineage = lineage_ids(&self.0, story_id)?;
-        let mut arcs_out = Vec::new();
+        let mut winning_arcs: BTreeMap<String, MemoryArc> = BTreeMap::new();
+        let mut winning_blocks: BTreeMap<String, (String, ArcBlock)> = BTreeMap::new();
+
         for (anc_id, upto) in lineage {
             let mut stmt = self.0.prepare(
-                "SELECT id, story_id, tier, start_seq, end_seq, start_date, end_date, title, status, pinned, user_override, suppressed
+                "SELECT id, lineage_id, story_id, tier, start_seq, end_seq, start_date, end_date, title, status, pinned, user_override, suppressed
                  FROM arcs
-                 WHERE story_id = ?1 AND end_seq <= ?2 AND suppressed = 0
+                 WHERE story_id = ?1 AND end_seq <= ?2
                    AND (?3 IS NULL OR tier = ?3)
-                   AND (?4 = 1 OR status = 'active')
                  ORDER BY tier DESC, start_seq ASC",
             )?;
             let rows = stmt
-                .query_map(params![anc_id, upto, tier.map(i64::from), i64::from(include_stale)], |r| {
+                .query_map(params![anc_id, upto, tier.map(i64::from)], |r| {
                     Ok(MemoryArc {
                         id: r.get(0)?,
-                        story_id: r.get(1)?,
-                        tier: r.get::<_, i64>(2)? as u8,
-                        start_seq: r.get(3)?,
-                        end_seq: r.get(4)?,
-                        start_date: r.get(5)?,
-                        end_date: r.get(6)?,
-                        title: r.get(7)?,
-                        status: r.get(8)?,
-                        pinned: r.get::<_, i64>(9)? != 0,
-                        user_override: r.get::<_, i64>(10)? != 0,
-                        suppressed: r.get::<_, i64>(11)? != 0,
+                        lineage_id: r.get(1)?,
+                        story_id: r.get(2)?,
+                        tier: r.get::<_, i64>(3)? as u8,
+                        start_seq: r.get(4)?,
+                        end_seq: r.get(5)?,
+                        start_date: r.get(6)?,
+                        end_date: r.get(7)?,
+                        title: r.get(8)?,
+                        status: r.get(9)?,
+                        pinned: r.get::<_, i64>(10)? != 0,
+                        user_override: r.get::<_, i64>(11)? != 0,
+                        suppressed: r.get::<_, i64>(12)? != 0,
                         blocks: Vec::new(),
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
+            for arc in rows {
+                winning_arcs.entry(arc.lineage_id.clone()).or_insert(arc);
+            }
 
-            for mut arc in rows {
-                let mut b_stmt = self.0.prepare(
-                    "SELECT id, arc_id, story_id, witness_key, summary, quotes_json, status, pinned, user_override, suppressed, source_hash
-                     FROM arc_blocks
-                     WHERE arc_id = ?1 AND suppressed = 0 AND (?2 = 1 OR status = 'active')
-                     ORDER BY witness_key ASC",
-                )?;
-                let raw_blocks = b_stmt
-                    .query_map(params![arc.id, i64::from(include_stale)], |r| {
-                        let q_raw: String = r.get(5)?;
-                        let quotes: Vec<String> = serde_json::from_str(&q_raw).unwrap_or_default();
-                        Ok(ArcBlock {
+            let mut b_stmt = self.0.prepare(
+                "SELECT b.id, b.lineage_id, b.arc_id, b.story_id, a.lineage_id, a.tier, a.start_seq, a.end_seq,
+                        a.start_date, a.end_date, a.title, b.witness_key, b.summary, b.quotes_json,
+                        b.status, b.pinned, b.user_override, b.suppressed, b.source_hash
+                 FROM arc_blocks b
+                 JOIN arcs a ON a.id = b.arc_id
+                 WHERE b.story_id = ?1 AND a.end_seq <= ?2
+                   AND (?3 IS NULL OR a.tier = ?3)
+                 ORDER BY b.witness_key ASC",
+            )?;
+            let raw_blocks = b_stmt
+                .query_map(params![anc_id, upto, tier.map(i64::from)], |r| {
+                    let q_raw: String = r.get(13)?;
+                    let quotes: Vec<String> = serde_json::from_str(&q_raw).unwrap_or_default();
+                    let arc_lin: String = r.get(4)?;
+                    Ok((
+                        arc_lin,
+                        ArcBlock {
                             id: r.get(0)?,
-                            arc_id: r.get(1)?,
-                            story_id: r.get(2)?,
-                            tier: arc.tier,
-                            start_seq: arc.start_seq,
-                            end_seq: arc.end_seq,
-                            start_date: arc.start_date.clone(),
-                            end_date: arc.end_date.clone(),
-                            arc_title: arc.title.clone(),
-                            witness_key: r.get(3)?,
+                            lineage_id: r.get(1)?,
+                            arc_id: r.get(2)?,
+                            story_id: r.get(3)?,
+                            tier: r.get::<_, i64>(5)? as u8,
+                            start_seq: r.get(6)?,
+                            end_seq: r.get(7)?,
+                            start_date: r.get(8)?,
+                            end_date: r.get(9)?,
+                            arc_title: r.get(10)?,
+                            witness_key: r.get(11)?,
                             witnesses: Vec::new(),
-                            summary: r.get(4)?,
+                            summary: r.get(12)?,
                             quotes,
-                            status: r.get(6)?,
-                            pinned: r.get::<_, i64>(7)? != 0,
-                            user_override: r.get::<_, i64>(8)? != 0,
-                            suppressed: r.get::<_, i64>(9)? != 0,
-                            source_hash: r.get(10)?,
-                        })
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                            status: r.get(14)?,
+                            pinned: r.get::<_, i64>(15)? != 0,
+                            user_override: r.get::<_, i64>(16)? != 0,
+                            suppressed: r.get::<_, i64>(17)? != 0,
+                            source_hash: r.get(18)?,
+                        },
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (arc_lin, blk) in raw_blocks {
+                winning_blocks.entry(blk.lineage_id.clone()).or_insert((arc_lin, blk));
+            }
+        }
 
-                for mut blk in raw_blocks {
-                    let mut w_stmt = self
-                        .0
-                        .prepare("SELECT person_id FROM arc_block_witnesses WHERE block_id = ?1 ORDER BY person_id")?;
-                    blk.witnesses = w_stmt.query_map([&blk.id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
-                    if let Some(req_viewers) = viewers {
-                        if req_viewers.is_empty() || !req_viewers.iter().all(|v| blk.witnesses.iter().any(|w| w == v)) {
-                            continue;
-                        }
-                    }
-                    arc.blocks.push(blk);
+        // Attach surviving winning blocks to their winning parent arc by `arc.lineage_id`.
+        let mut blocks_by_arc: HashMap<String, Vec<ArcBlock>> = HashMap::new();
+        for (arc_lin, mut blk) in winning_blocks.into_values() {
+            if blk.suppressed || (!include_stale && blk.status != "active") {
+                continue;
+            }
+            let mut w_stmt = self
+                .0
+                .prepare("SELECT person_id FROM arc_block_witnesses WHERE block_id = ?1 ORDER BY person_id")?;
+            blk.witnesses = w_stmt.query_map([&blk.id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+            if let Some(req_viewers) = viewers {
+                if req_viewers.is_empty() || !req_viewers.iter().all(|v| blk.witnesses.iter().any(|w| w == v)) {
+                    continue;
                 }
+            }
+            blocks_by_arc.entry(arc_lin).or_default().push(blk);
+        }
 
-                if viewers.is_none() || !arc.blocks.is_empty() {
-                    arcs_out.push(arc);
+        let mut arcs_out = Vec::new();
+        for mut arc in winning_arcs.into_values() {
+            if arc.suppressed || (!include_stale && arc.status != "active") {
+                continue;
+            }
+            if let Some(mut blks) = blocks_by_arc.remove(&arc.lineage_id) {
+                for blk in &mut blks {
+                    blk.tier = arc.tier;
+                    blk.start_seq = arc.start_seq;
+                    blk.end_seq = arc.end_seq;
+                    blk.start_date.clone_from(&arc.start_date);
+                    blk.end_date.clone_from(&arc.end_date);
+                    blk.arc_title.clone_from(&arc.title);
                 }
+                blks.sort_by(|a, b| a.witness_key.cmp(&b.witness_key));
+                arc.blocks = blks;
+            }
+            if viewers.is_none() || !arc.blocks.is_empty() {
+                arcs_out.push(arc);
             }
         }
         arcs_out.sort_by_key(|a| (std::cmp::Reverse(a.tier), a.start_seq, a.end_seq));
         Ok(arcs_out)
     }
 
-    /// Updates a user-edited arc block summary and sets `user_override = 1` (protecting it from stale cascade).
-    /// Also re-activates the parent `arcs` container if it had been marked `stale`.
-    pub fn edit_arc_block(&mut self, block_id: &str, summary: &str) -> Result<()> {
+    /// Updates a user-edited arc block summary in `story_id` using CoW isolation and sets `user_override = 1`
+    /// (protecting it from stale cascade). Also re-activates the parent `arcs` container in `story_id` if stale.
+    pub fn edit_arc_block(&mut self, story_id: &str, block_id: &str, summary: &str) -> Result<()> {
         let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (w_id, w_story, eff_seq) = resolve_winner_by_id(&tx, story_id, "arc_blocks", block_id)?;
+        let local_block_id = cow_prepare_local(&tx, story_id, "arc_blocks", &w_id, &w_story, eff_seq)?;
         let changed = tx.execute(
             "UPDATE arc_blocks SET summary = ?1, status = 'active', user_override = 1, updated_at = unixepoch() WHERE id = ?2",
-            params![summary, block_id],
+            params![summary, local_block_id],
         )?;
         if changed == 0 {
             return Err(Error::MissingEvent);
         }
-        tx.execute(
-            "UPDATE arcs SET status = 'active', updated_at = unixepoch()
-             WHERE id = (SELECT arc_id FROM arc_blocks WHERE id = ?1)",
-            [block_id],
-        )?;
+        let local_arc_id: String = tx.query_row("SELECT arc_id FROM arc_blocks WHERE id = ?1", [&local_block_id], |r| r.get(0))?;
+        let (arc_w_id, arc_w_story, arc_eff_seq) = resolve_winner_by_id(&tx, story_id, "arcs", &local_arc_id)?;
+        let arc_status: String = tx.query_row("SELECT status FROM arcs WHERE id = ?1", [&arc_w_id], |r| r.get(0))?;
+        if arc_status != "active" {
+            let local_arc = cow_prepare_local(&tx, story_id, "arcs", &arc_w_id, &arc_w_story, arc_eff_seq)?;
+            tx.execute(
+                "UPDATE arcs SET status = 'active', updated_at = unixepoch() WHERE id = ?1",
+                [&local_arc],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
 
-    /// S7-B: Cascade-invalidates Tier 1 -> Tier 2 -> Tier 3 blocks derived from `(branch, seq)`
-    /// inside the same write transaction. Never touches `user_override = 1` blocks and never triggers AI calls.
-    pub(crate) fn cascade_invalidate_hierarchy(tx: &rusqlite::Transaction<'_>, branch: &str, seq: i64) -> Result<()> {
-        // 1. Collect all Tier 1 episodes that depend on `(branch, seq)` via `memory_sources`.
-        let stale_episodes: Vec<String> = {
-            let mut stmt = tx.prepare(
-                "SELECT memory_id FROM memory_sources
-                 WHERE memory_kind = 'episode' AND story_id = ?1 AND event_seq = ?2",
-            )?;
-            let rows = stmt.query_map(params![branch, seq], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
+    /// S7-B + S10-A4: CoW cascade-invalidates Tier 1 -> Tier 2 -> Tier 3 blocks across `lineage_ids(branch)`
+    /// derived from `seq` inside the same write transaction. Protects direct child branches BEFORE shadowing/mutating
+    /// `branch`. Never touches `user_override = 1` blocks and never triggers AI calls.
+    pub(crate) fn cascade_invalidate_hierarchy(
+        tx: &Transaction<'_>,
+        branch: &str,
+        seq: i64,
+        stale_episode_lineages: &[String],
+    ) -> Result<()> {
+        let lineage = lineage_ids(tx, branch)?;
 
-        // 2. Collect direct `arc_block` dependents via `memory_sources` or `memory_edges` from stale episodes.
-        let mut queue: Vec<String> = {
-            let mut stmt = tx.prepare(
-                "SELECT memory_id FROM memory_sources
-                 WHERE memory_kind = 'arc_block' AND story_id = ?1 AND event_seq = ?2",
+        // 1. Collect all effective winning arcs and arc_blocks across `lineage_ids(branch)`.
+        // Arc info: (id, story_id, end_seq, status, suppressed, user_override)
+        let mut winning_arcs: BTreeMap<String, (String, String, i64, String, bool, bool)> = BTreeMap::new();
+        // Block info: (id, story_id, arc_lineage_id, end_seq, status, suppressed, user_override)
+        let mut winning_blocks: BTreeMap<String, (String, String, String, i64, String, bool, bool)> = BTreeMap::new();
+
+        for (anc_id, upto) in &lineage {
+            let mut a_stmt = tx.prepare(
+                "SELECT id, lineage_id, story_id, end_seq, status, suppressed, user_override
+                 FROM arcs WHERE story_id = ?1 AND end_seq <= ?2",
             )?;
-            let rows = stmt.query_map(params![branch, seq], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
-        for ep_id in &stale_episodes {
-            let mut stmt = tx.prepare(
-                "SELECT child_id FROM memory_edges
-                 WHERE parent_kind = 'episode' AND parent_id = ?1 AND child_kind = 'arc_block'",
+            let a_rows = a_stmt
+                .query_map(params![anc_id, upto], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, i64>(5)? != 0,
+                        r.get::<_, i64>(6)? != 0,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (id, lin, st, end_seq, status, suppressed, user_override) in a_rows {
+                winning_arcs
+                    .entry(lin)
+                    .or_insert((id, st, end_seq, status, suppressed, user_override));
+            }
+
+            let mut b_stmt = tx.prepare(
+                "SELECT b.id, b.lineage_id, b.story_id, a.lineage_id, a.end_seq, b.status, b.suppressed, b.user_override
+                 FROM arc_blocks b
+                 JOIN arcs a ON a.id = b.arc_id
+                 WHERE b.story_id = ?1 AND a.end_seq <= ?2",
             )?;
-            let children = stmt.query_map([ep_id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            queue.extend(children);
+            let b_rows = b_stmt
+                .query_map(params![anc_id, upto], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, i64>(6)? != 0,
+                        r.get::<_, i64>(7)? != 0,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (id, lin, st, arc_lin, end_seq, status, suppressed, user_override) in b_rows {
+                winning_blocks
+                    .entry(lin)
+                    .or_insert((id, st, arc_lin, end_seq, status, suppressed, user_override));
+            }
         }
 
-        // 3. BFS walk across `arc_block -> arc_block` edges (Tier 2 -> Tier 3 and beyond).
-        let mut visited: BTreeSet<String> = BTreeSet::new();
-        let mut affected_arcs: BTreeSet<String> = BTreeSet::new();
-        while let Some(block_id) = queue.pop() {
-            if !visited.insert(block_id.clone()) {
-                continue;
-            }
-            tx.execute(
-                "UPDATE arc_blocks SET status = 'stale', updated_at = unixepoch()
-                 WHERE id = ?1 AND user_override = 0",
-                [&block_id],
-            )?;
-            if let Ok(arc_id) = tx.query_row("SELECT arc_id FROM arc_blocks WHERE id = ?1", [&block_id], |r| r.get::<_, String>(0)) {
-                affected_arcs.insert(arc_id);
-            }
-            let mut stmt = tx.prepare(
-                "SELECT child_id FROM memory_edges
-                 WHERE parent_kind = 'arc_block' AND parent_id = ?1 AND child_kind = 'arc_block'",
-            )?;
-            let next_children = stmt.query_map([&block_id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            queue.extend(next_children);
-        }
+        // 2. Build lineage-indexed dependency graph: (parent_kind, parent_lineage_id) -> [child_block_lineage_id].
+        let mut dependents: HashMap<(String, String), Vec<String>> = HashMap::new();
+        let mut queue: VecDeque<String> = VecDeque::new();
 
-        // 4. If every non-suppressed block inside an affected arc is now stale, mark the arc container stale too.
-        for arc_id in affected_arcs {
-            let active_remaining: i64 = tx.query_row(
-                "SELECT count(*) FROM arc_blocks WHERE arc_id = ?1 AND suppressed = 0 AND status = 'active'",
-                [&arc_id],
+        for (blk_lin, (blk_id, _, _, _, _, _, _)) in &winning_blocks {
+            let direct_source: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM memory_sources WHERE memory_kind = 'arc_block' AND memory_id = ?1 AND event_seq = ?2)",
+                params![blk_id, seq],
                 |r| r.get(0),
             )?;
+            if direct_source {
+                queue.push_back(blk_lin.clone());
+            }
+
+            let edges: Vec<(String, String)> = {
+                let mut e_stmt = tx.prepare("SELECT parent_kind, parent_id FROM memory_edges WHERE child_kind = 'arc_block' AND child_id = ?1")?;
+                let rows = e_stmt
+                    .query_map([blk_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                rows
+            };
+            for (p_kind, p_id) in edges {
+                let p_lin = if p_kind == "episode" {
+                    episode_lineage_id(tx, &p_id)?
+                } else if p_kind == "arc_block" {
+                    arc_block_lineage_id(tx, &p_id)?
+                } else {
+                    p_id
+                };
+                dependents.entry((p_kind, p_lin)).or_default().push(blk_lin.clone());
+            }
+        }
+
+        for ep_lin in stale_episode_lineages {
+            if let Some(children) = dependents.get(&("episode".into(), ep_lin.clone())) {
+                for c in children {
+                    queue.push_back(c.clone());
+                }
+            }
+        }
+
+        // 3. BFS walk (Tier 2 -> Tier 3) with CoW child protection and branch shadowing.
+        let mut visited: BTreeSet<String> = BTreeSet::new();
+        let mut affected_arcs: BTreeSet<String> = BTreeSet::new();
+        let mut newly_stale_blocks: BTreeSet<String> = BTreeSet::new();
+
+        while let Some(blk_lin) = queue.pop_front() {
+            if !visited.insert(blk_lin.clone()) {
+                continue;
+            }
+            if let Some((blk_id, blk_story, arc_lin, end_seq, status, suppressed, user_override)) = winning_blocks.get(&blk_lin) {
+                if status == "active" && !*suppressed && !*user_override {
+                    let local_bid = cow_prepare_local(tx, branch, "arc_blocks", blk_id, blk_story, *end_seq)?;
+                    tx.execute(
+                        "UPDATE arc_blocks SET status = 'stale', updated_at = unixepoch()
+                         WHERE id = ?1 AND user_override = 0",
+                        [&local_bid],
+                    )?;
+                    newly_stale_blocks.insert(blk_lin.clone());
+                    affected_arcs.insert(arc_lin.clone());
+                }
+            }
+            if let Some(next_children) = dependents.get(&("arc_block".into(), blk_lin)) {
+                for c in next_children {
+                    queue.push_back(c.clone());
+                }
+            }
+        }
+
+        // 4. If every remaining non-suppressed winning block inside an affected arc is now stale, shadow/mark the arc stale too.
+        for arc_lin in affected_arcs {
+            let active_remaining = winning_blocks
+                .iter()
+                .filter(|(blk_lin, (_, _, b_arc_lin, _, status, suppressed, _))| {
+                    b_arc_lin == &arc_lin && !*suppressed && status == "active" && !newly_stale_blocks.contains(*blk_lin)
+                })
+                .count();
             if active_remaining == 0 {
-                tx.execute(
-                    "UPDATE arcs SET status = 'stale', updated_at = unixepoch()
-                     WHERE id = ?1 AND user_override = 0",
-                    [&arc_id],
-                )?;
+                if let Some((arc_id, arc_story, end_seq, status, suppressed, user_override)) = winning_arcs.get(&arc_lin) {
+                    if status == "active" && !*suppressed && !*user_override {
+                        let local_aid = cow_prepare_local(tx, branch, "arcs", arc_id, arc_story, *end_seq)?;
+                        tx.execute(
+                            "UPDATE arcs SET status = 'stale', updated_at = unixepoch()
+                             WHERE id = ?1 AND user_override = 0",
+                            [&local_aid],
+                        )?;
+                    }
+                }
             }
         }
         Ok(())
@@ -399,18 +675,18 @@ impl Store {
                 } else {
                     format!("{}~{}", blk.start_date, blk.end_date)
                 };
-                // Mark every Tier 2 block (and transitively its Tier 1 episodes) covered by this active Tier 3 block.
+                // Mark every Tier 2 block (and transitively its Tier 1 episodes) covered by this active Tier 3 block using `lineage_id`.
                 let t2_parents = self.edge_parents("arc_block", &blk.id)?;
                 for (p_kind, p_id) in t2_parents {
                     if p_kind == "arc_block" {
-                        covered_tier2_blocks.insert(p_id.clone());
+                        covered_tier2_blocks.insert(arc_block_lineage_id(&self.0, &p_id)?);
                         for (ep_kind, ep_id) in self.edge_parents("arc_block", &p_id)? {
                             if ep_kind == "episode" {
-                                covered_episodes.insert(ep_id);
+                                covered_episodes.insert(episode_lineage_id(&self.0, &ep_id)?);
                             }
                         }
                     } else if p_kind == "episode" {
-                        covered_episodes.insert(p_id);
+                        covered_episodes.insert(episode_lineage_id(&self.0, &p_id)?);
                     }
                 }
                 entries.push(HistoryEntry {
@@ -426,14 +702,14 @@ impl Store {
             }
         }
 
-        // 2. Active Tier 2 Arc blocks not already covered by an active Tier 3 block.
+        // 2. Active Tier 2 Arc blocks not already covered by an active Tier 3 block (matched by `lineage_id`).
         let tier2_arcs = self.list_arcs(story_id, Some(2), Some(viewers), false)?;
         for arc in tier2_arcs {
             if exclude_from_seq.is_some_and(|cut| arc.start_seq >= cut) {
                 continue;
             }
             for blk in arc.blocks {
-                if covered_tier2_blocks.contains(&blk.id) {
+                if covered_tier2_blocks.contains(&blk.lineage_id) {
                     continue;
                 }
                 let date_label = if blk.start_date == blk.end_date {
@@ -443,7 +719,7 @@ impl Store {
                 };
                 for (ep_kind, ep_id) in self.edge_parents("arc_block", &blk.id)? {
                     if ep_kind == "episode" {
-                        covered_episodes.insert(ep_id);
+                        covered_episodes.insert(episode_lineage_id(&self.0, &ep_id)?);
                     }
                 }
                 entries.push(HistoryEntry {
@@ -459,13 +735,13 @@ impl Store {
             }
         }
 
-        // 3. Active Tier 1 Episodes not covered by any active Tier 2 or Tier 3 block.
+        // 3. Active Tier 1 Episodes not covered by any active Tier 2 or Tier 3 block (matched by `lineage_id`).
         let episodes = self.list_episodes(story_id, Some(viewers))?;
         for ep in episodes {
             if exclude_from_seq.is_some_and(|cut| ep.start_seq >= cut) {
                 continue;
             }
-            if covered_episodes.contains(&ep.id) {
+            if covered_episodes.contains(&ep.lineage_id) {
                 continue;
             }
             entries.push(HistoryEntry {
@@ -541,223 +817,6 @@ impl Store {
     /// Automatic Tier 3 compression gate: requires >= 4 Tier 2 arc blocks in the same witness scope.
     pub fn tier3_scope_eligible(blocks: &[ArcBlock]) -> bool {
         blocks.len() >= TIER3_MIN_ARCS
-    }
-
-    /// CoW-snapshots active memories (episodes, world facts, character memories, Tier 2/3 arcs & blocks)
-    /// owned by `branch` that depend on `(branch, seq)` into each direct child branch BEFORE `branch`
-    /// invalidates its own rows. Guarantees parent edits never mark a forked child's arcs/episodes stale.
-    pub(crate) fn cow_snapshot_memories_for_children(tx: &rusqlite::Transaction<'_>, branch: &str, seq: i64, children: &[String]) -> Result<()> {
-        if children.is_empty() {
-            return Ok(());
-        }
-
-        // Collect active AI-derived episodes on `branch` touching `seq` (the ones about to become stale).
-        let ep_ids: Vec<String> = {
-            let mut stmt = tx.prepare(
-                "SELECT e.id FROM episodes e
-                 WHERE e.story_id = ?1 AND e.status = 'active' AND e.suppressed = 0 AND e.user_override = 0
-                   AND e.id IN (SELECT memory_id FROM memory_sources WHERE memory_kind = 'episode' AND story_id = ?1 AND event_seq = ?2)",
-            )?;
-            let rows = stmt.query_map(params![branch, seq], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
-
-        // Collect all active AI-derived arc_blocks on `branch` reachable from `(branch, seq)` via `memory_sources` or `memory_edges` (Tier 2 -> Tier 3).
-        let mut block_queue: Vec<String> = {
-            let mut stmt = tx.prepare(
-                "SELECT b.id FROM arc_blocks b
-                 WHERE b.story_id = ?1 AND b.status = 'active' AND b.suppressed = 0 AND b.user_override = 0
-                   AND b.id IN (SELECT memory_id FROM memory_sources WHERE memory_kind = 'arc_block' AND story_id = ?1 AND event_seq = ?2)",
-            )?;
-            let rows = stmt.query_map(params![branch, seq], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
-        for ep_id in &ep_ids {
-            let mut stmt = tx.prepare(
-                "SELECT child_id FROM memory_edges
-                 WHERE parent_kind = 'episode' AND parent_id = ?1 AND child_kind = 'arc_block' AND story_id = ?2",
-            )?;
-            let rows = stmt
-                .query_map(params![ep_id, branch], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            block_queue.extend(rows);
-        }
-        let mut affected_block_ids: BTreeSet<String> = BTreeSet::new();
-        while let Some(bid) = block_queue.pop() {
-            if !affected_block_ids.insert(bid.clone()) {
-                continue;
-            }
-            let mut stmt = tx.prepare(
-                "SELECT child_id FROM memory_edges
-                 WHERE parent_kind = 'arc_block' AND parent_id = ?1 AND child_kind = 'arc_block' AND story_id = ?2",
-            )?;
-            let next = stmt
-                .query_map(params![&bid, branch], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            block_queue.extend(next);
-        }
-
-        // Collect active AI-derived world_facts and character_memories on `branch` touching `seq`.
-        let fact_ids: Vec<String> = {
-            let mut stmt = tx.prepare(
-                "SELECT f.id FROM world_facts f
-                 WHERE f.story_id = ?1 AND f.status <> 'stale' AND f.suppressed = 0 AND f.user_override = 0
-                   AND f.id IN (SELECT memory_id FROM memory_sources WHERE memory_kind = 'world_fact' AND story_id = ?1 AND event_seq = ?2)",
-            )?;
-            let rows = stmt.query_map(params![branch, seq], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
-        let char_mem_ids: Vec<String> = {
-            let mut stmt = tx.prepare(
-                "SELECT m.id FROM character_memories m
-                 WHERE m.story_id = ?1 AND m.status <> 'stale' AND m.suppressed = 0 AND m.user_override = 0
-                   AND m.id IN (SELECT memory_id FROM memory_sources WHERE memory_kind = 'character_memory' AND story_id = ?1 AND event_seq = ?2)",
-            )?;
-            let rows = stmt.query_map(params![branch, seq], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
-        };
-
-        if ep_ids.is_empty() && affected_block_ids.is_empty() && fact_ids.is_empty() && char_mem_ids.is_empty() {
-            return Ok(());
-        }
-
-        for child in children {
-            // 1. Clone episodes
-            let mut ep_map: HashMap<String, String> = HashMap::new();
-            for old_ep in &ep_ids {
-                let new_ep: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
-                tx.execute(
-                    "INSERT INTO episodes(id, lineage_id, story_id, start_seq, end_seq, story_date, title, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at)
-                     SELECT ?1, lineage_id, ?2, start_seq, end_seq, story_date, title, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at
-                     FROM episodes WHERE id = ?3",
-                    params![new_ep, child, old_ep],
-                )?;
-                tx.execute(
-                    "INSERT OR IGNORE INTO episode_witnesses(episode_id, person_id)
-                     SELECT ?1, person_id FROM episode_witnesses WHERE episode_id = ?2",
-                    params![new_ep, old_ep],
-                )?;
-                tx.execute(
-                    "INSERT OR IGNORE INTO memory_sources(memory_kind, memory_id, story_id, event_seq)
-                     SELECT 'episode', ?1, ?2, event_seq FROM memory_sources WHERE memory_kind = 'episode' AND memory_id = ?3",
-                    params![new_ep, child, old_ep],
-                )?;
-                ep_map.insert(old_ep.clone(), new_ep);
-            }
-
-            // 2. Clone parent arcs containers & arc_blocks
-            let mut arc_map: HashMap<String, String> = HashMap::new();
-            let mut block_map: HashMap<String, String> = HashMap::new();
-            for old_bid in &affected_block_ids {
-                let old_arc_id: String = match tx.query_row(
-                    "SELECT arc_id FROM arc_blocks WHERE id = ?1 AND status = 'active' AND suppressed = 0 AND user_override = 0",
-                    [old_bid],
-                    |r| r.get(0),
-                ) {
-                    Ok(a) => a,
-                    Err(_) => continue,
-                };
-                let new_arc_id = if let Some(existing) = arc_map.get(&old_arc_id) {
-                    existing.clone()
-                } else {
-                    let nid: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
-                    tx.execute(
-                        "INSERT INTO arcs(id, lineage_id, story_id, tier, start_seq, end_seq, start_date, end_date, title, status, pinned, user_override, suppressed, created_at, updated_at)
-                         SELECT ?1, lineage_id, ?2, tier, start_seq, end_seq, start_date, end_date, title, status, pinned, user_override, suppressed, created_at, updated_at
-                         FROM arcs WHERE id = ?3",
-                        params![nid, child, old_arc_id],
-                    )?;
-                    arc_map.insert(old_arc_id.clone(), nid.clone());
-                    nid
-                };
-
-                let new_bid: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
-                tx.execute(
-                    "INSERT INTO arc_blocks(id, lineage_id, arc_id, story_id, witness_key, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at)
-                     SELECT ?1, lineage_id, ?2, ?3, witness_key, summary, quotes_json, status, pinned, user_override, suppressed, source_hash, created_at, updated_at
-                     FROM arc_blocks WHERE id = ?4",
-                    params![new_bid, new_arc_id, child, old_bid],
-                )?;
-                tx.execute(
-                    "INSERT OR IGNORE INTO arc_block_witnesses(block_id, person_id)
-                     SELECT ?1, person_id FROM arc_block_witnesses WHERE block_id = ?2",
-                    params![new_bid, old_bid],
-                )?;
-                tx.execute(
-                    "INSERT OR IGNORE INTO memory_sources(memory_kind, memory_id, story_id, event_seq)
-                     SELECT 'arc_block', ?1, ?2, event_seq FROM memory_sources WHERE memory_kind = 'arc_block' AND memory_id = ?3",
-                    params![new_bid, child, old_bid],
-                )?;
-                block_map.insert(old_bid.clone(), new_bid);
-            }
-
-            // Remap memory_edges for every cloned arc_block so child's hierarchy graph stays completely self-consistent.
-            for (old_bid, new_bid) in &block_map {
-                let edges: Vec<(String, String)> = {
-                    let mut stmt = tx.prepare("SELECT parent_kind, parent_id FROM memory_edges WHERE child_kind = 'arc_block' AND child_id = ?1")?;
-                    let rows = stmt
-                        .query_map([old_bid], |r| Ok((r.get(0)?, r.get(1)?)))?
-                        .collect::<rusqlite::Result<Vec<_>>>()?;
-                    rows
-                };
-                for (p_kind, p_id) in edges {
-                    let mapped_parent = if p_kind == "episode" {
-                        ep_map.get(&p_id).cloned().unwrap_or(p_id)
-                    } else if p_kind == "arc_block" {
-                        block_map.get(&p_id).cloned().unwrap_or(p_id)
-                    } else {
-                        p_id
-                    };
-                    tx.execute(
-                        "INSERT OR IGNORE INTO memory_edges(parent_kind, parent_id, child_kind, child_id, story_id)
-                         VALUES (?1, ?2, 'arc_block', ?3, ?4)",
-                        params![p_kind, mapped_parent, new_bid, child],
-                    )?;
-                }
-            }
-
-            // 3. Clone world_facts (INSERT OR IGNORE preserves any child-local override on the same (kind, fact_key))
-            for old_fid in &fact_ids {
-                let new_fid: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
-                let inserted = tx.execute(
-                    "INSERT OR IGNORE INTO world_facts(id, story_id, kind, fact_key, title, status, detail, origin_seq, story_date, volatile, pinned, user_override, suppressed, created_at, updated_at)
-                     SELECT ?1, ?2, kind, fact_key, title, status, detail, origin_seq, story_date, volatile, pinned, user_override, suppressed, created_at, updated_at
-                     FROM world_facts WHERE id = ?3",
-                    params![new_fid, child, old_fid],
-                )?;
-                if inserted > 0 {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO world_fact_witnesses(fact_id, person_id)
-                         SELECT ?1, person_id FROM world_fact_witnesses WHERE fact_id = ?2",
-                        params![new_fid, old_fid],
-                    )?;
-                    tx.execute(
-                        "INSERT OR IGNORE INTO memory_sources(memory_kind, memory_id, story_id, event_seq)
-                         SELECT 'world_fact', ?1, ?2, event_seq FROM memory_sources WHERE memory_kind = 'world_fact' AND memory_id = ?3",
-                        params![new_fid, child, old_fid],
-                    )?;
-                }
-            }
-
-            // 4. Clone character_memories (INSERT OR IGNORE preserves any child-local override on the same (owner_id, topic_key))
-            for old_mid in &char_mem_ids {
-                let new_mid: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
-                let inserted = tx.execute(
-                    "INSERT OR IGNORE INTO character_memories(id, story_id, owner_id, topic_key, summary, emotion, tension, origin_seq, story_date, is_private, status, pinned, user_override, suppressed, created_at, updated_at)
-                     SELECT ?1, ?2, owner_id, topic_key, summary, emotion, tension, origin_seq, story_date, is_private, status, pinned, user_override, suppressed, created_at, updated_at
-                     FROM character_memories WHERE id = ?3",
-                    params![new_mid, child, old_mid],
-                )?;
-                if inserted > 0 {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO memory_sources(memory_kind, memory_id, story_id, event_seq)
-                         SELECT 'character_memory', ?1, ?2, event_seq FROM memory_sources WHERE memory_kind = 'character_memory' AND memory_id = ?3",
-                        params![new_mid, child, old_mid],
-                    )?;
-                }
-            }
-        }
-        Ok(())
     }
 }
 
@@ -1018,14 +1077,14 @@ mod tests {
         assert_eq!(after[1].summary, "Arc2: Park walk.");
 
         // User-overridden block is protected from cascade invalidation!
-        db.edit_arc_block(&arc2.blocks[0].id, "User pinned park memory")?;
+        db.edit_arc_block("root", &arc2.blocks[0].id, "User pinned park memory")?;
         db.edit("root", s3, "Edited day 3")?;
         let a2_after: String =
             db.0.query_row("SELECT status FROM arc_blocks WHERE id = ?1", [&arc2.blocks[0].id], |r| r.get(0))?;
         assert_eq!(a2_after, "active", "user_override block must NOT be marked stale");
 
         // Editing a previously-stale block reactivates both the block and its parent arc container.
-        db.edit_arc_block(&arc1.blocks[0].id, "User restored Arc1 summary")?;
+        db.edit_arc_block("root", &arc1.blocks[0].id, "User restored Arc1 summary")?;
         let active_t2 = db.list_arcs("root", Some(2), Some(&["a", "b"]), false)?;
         assert!(active_t2.iter().any(|a| a.id == arc1.id), "reactivated arc1 must be visible");
 

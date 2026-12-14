@@ -289,7 +289,10 @@ impl Store {
             three_layer_used = three.used_items;
             if !three.short_term.is_empty() {
                 sections.push((
-                    format!("<short_term_notes>\n{}\n</short_term_notes>", three.short_term),
+                    format!(
+                        "<short_term_notes status=\"background_context_never_speak_for_persona\">\n{}\n</short_term_notes>",
+                        three.short_term
+                    ),
                     UsedMemory {
                         id: "short_term".into(),
                         label: "Short-term notes".into(),
