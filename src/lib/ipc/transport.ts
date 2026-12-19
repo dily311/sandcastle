@@ -1,0 +1,268 @@
+import { commands, events } from "$/lib/bindings";
+import type {
+	CancelOutcomeV1_Serialize as CancelOutcome,
+	DiagTailV1_Serialize as DiagTail,
+	FakeTaskSpecV1_Deserialize as Spec,
+	HealthSnapshotV1_Serialize as Health,
+	IpcErrorV1,
+	TaskEventV1_Serialize as TaskEvent,
+	TaskRecordV1_Serialize as Task,
+	TaskSnapshotV1_Serialize as Snapshot,
+} from "$/lib/bindings";
+import golden from "../../../plans/contracts/phase0-v1.fixtures.json?raw";
+
+export interface TaskTransport {
+	commands: typeof commands;
+	events: { taskEvent: Pick<typeof events.taskEvent, "listen"> };
+}
+
+export function createTauriTransport(): TaskTransport {
+	return { commands, events };
+}
+
+export const fixtures: {
+	healthStates: Record<"ready" | "initializationFailed" | "degraded", Health>;
+	snapshot: Snapshot;
+	cancelOutcomes: Record<"versionConflict" | "notFound", CancelOutcome>;
+	errors: Record<"idempotencyConflict" | "riskAckRequired" | "engineUnavailable", IpcErrorV1>;
+	events: TaskEvent[];
+} = JSON.parse(golden);
+
+interface MockFixtures {
+	health?: Health;
+	snapshot?: Snapshot;
+	diag?: DiagTail;
+}
+
+const now = () => Date.now().toString();
+const next = (value: string) => (BigInt(value) + 1n).toString();
+
+// JSON property order and an omitted optional dispatch index do not change the input.
+function fingerprint({ specVersion, scopeKey, behavior }: Spec) {
+	const normalized = behavior.kind === "stream"
+		? { ...behavior, dispatchBeforeChunk: behavior.dispatchBeforeChunk ?? null }
+		: behavior;
+	const fields = Object.entries(normalized).sort(([a], [b]) => a.localeCompare(b));
+	return JSON.stringify([specVersion, scopeKey, fields]);
+}
+
+export function createMockTransport(initial: MockFixtures = {}) {
+	const health = structuredClone(initial.health ?? fixtures.healthStates.ready);
+	const snapshot = structuredClone(initial.snapshot ?? fixtures.snapshot);
+	const diag: DiagTail = structuredClone(initial.diag ?? {
+		logPath: null, panicCount: 0,
+		entries: [{ timeMs: now(), source: "preview", level: "info", message: "Loaded Phase 0 fixtures" }],
+	});
+	const listeners = new Set<Parameters<typeof events.taskEvent.listen>[0]>();
+	const specs = new Map<string, Spec>();
+	const timers = new Map<string, ReturnType<typeof setTimeout>>();
+	let serial = 0;
+
+	function emit(payload: TaskEvent) {
+		for (const listener of listeners) listener({ event: "task://event", id: 1, payload });
+	}
+
+	function requireReady() {
+		if (health.lifecycleState.phase !== "ready") throw fixtures.errors.engineUnavailable;
+	}
+
+	function changed(task: Task) {
+		snapshot.revision = next(snapshot.revision);
+		task.updatedAtMs = now();
+		health.activeWorkers = snapshot.tasks.filter(t => t.status === "running").length;
+		health.pendingCount = snapshot.tasks.filter(t => t.status === "pending").length;
+		health.availablePermits = Math.max(0, 4 - health.activeWorkers);
+		emit({
+			kind: "lifecycleChanged", databaseId: snapshot.databaseId, revision: snapshot.revision,
+			taskId: task.id, attemptId: task.activeAttemptId, status: task.status, version: task.version,
+		});
+	}
+
+	function finish(task: Task, status: "completed" | "failed" | "cancelled") {
+		clearTimeout(timers.get(task.id));
+		timers.delete(task.id);
+		const attempt = task.attempts.find(a => a.id === task.activeAttemptId);
+		if (attempt) {
+			attempt.status = status;
+			attempt.finishedAtMs = now();
+			attempt.error = task.error;
+			if (status === "completed" && attempt.dispatchState === "may_have_dispatched") {
+				attempt.dispatchState = "confirmed";
+			}
+		}
+		task.hasUnresolvedEffect = task.attempts.some(a => a.dispatchState === "may_have_dispatched");
+		task.status = status;
+		task.version = next(task.version);
+		task.activeAttemptId = null;
+		snapshot.activeProgress = snapshot.activeProgress.filter(p => p.taskId !== task.id);
+		changed(task);
+		schedule();
+	}
+
+	function run(task: Task, { behavior }: Spec) {
+		const attemptId = "mock-attempt-" + ++serial;
+		task.status = "running";
+		task.version = next(task.version);
+		task.activeAttemptId = attemptId;
+		const dispatch = behavior.kind === "stream" ? behavior.dispatchBeforeChunk === 0 : behavior.dispatchFirst;
+		task.hasUnresolvedEffect ||= dispatch;
+		task.attempts.push({
+			id: attemptId, taskId: task.id, attemptNo: task.attempts.length + 1, status: "running",
+			dispatchState: dispatch ? "may_have_dispatched" : "not_dispatched",
+			checkpointSeq: "0", checkpointText: null, startedAtMs: now(), finishedAtMs: null, error: null,
+		});
+		changed(task);
+		if (behavior.kind === "hangUntilCancel") return;
+		if (behavior.kind === "stream") {
+			const attempt = task.attempts[task.attempts.length - 1];
+			let index = 0;
+			const tick = () => {
+				if (task.activeAttemptId !== attemptId) return;
+				if (index === behavior.chunks.length) {
+					task.resultText = attempt.checkpointText ?? "";
+					finish(task, "completed");
+					return;
+				}
+				if (index === behavior.dispatchBeforeChunk) {
+					task.hasUnresolvedEffect = true;
+					attempt.dispatchState = "may_have_dispatched";
+				}
+				attempt.checkpointText = (attempt.checkpointText ?? "") + behavior.chunks[index++];
+				attempt.checkpointSeq = next(attempt.checkpointSeq);
+				const progress = {
+					taskId: task.id, attemptId, progressSeq: attempt.checkpointSeq,
+					current: index, total: behavior.chunks.length, cumulativeText: attempt.checkpointText,
+				};
+				snapshot.activeProgress = snapshot.activeProgress.filter(p => p.taskId !== task.id);
+				snapshot.activeProgress.push(progress);
+				changed(task);
+				emit({ kind: "progressUpdated", databaseId: snapshot.databaseId, progress });
+				timers.set(task.id, setTimeout(tick, behavior.chunkDelayMs));
+			};
+			timers.set(task.id, setTimeout(tick, behavior.chunkDelayMs));
+			return;
+		}
+		timers.set(task.id, setTimeout(() => {
+			if (task.activeAttemptId !== attemptId) return;
+			if (behavior.kind === "succeed") {
+				task.resultText = behavior.resultText;
+				finish(task, "completed");
+			} else {
+				if (behavior.kind === "panic") {
+					diag.panicCount++;
+					diag.entries.push({ timeMs: now(), source: "worker", level: "error", message: behavior.message });
+				}
+				task.error = {
+					code: behavior.kind === "panic" ? "WORKER_PANIC" : behavior.code,
+					retryable: behavior.kind === "fail" && behavior.retryable, message: behavior.message,
+				};
+				finish(task, "failed");
+			}
+		}, behavior.delayMs));
+	}
+
+	function schedule() {
+		for (const task of snapshot.tasks) {
+			if (!health.availablePermits) break;
+			if (task.status !== "pending") continue;
+			// The golden records omit their original spec. Simulate a successful explicit retry.
+			run(task, specs.get(task.requestId) ?? {
+				specVersion: 1, scopeKey: task.scopeKey,
+				behavior: { kind: "succeed", delayMs: 800, resultText: "", dispatchFirst: false },
+			});
+		}
+	}
+
+	function recoverable(id: string, version: string) {
+		requireReady();
+		const task = snapshot.tasks.find(t => t.id === id);
+		if (!task || BigInt(version) !== BigInt(task.version) ||
+			(task.status !== "failed" && task.status !== "interrupted")) {
+			throw new Error("Task is no longer recoverable at this version");
+		}
+		return task;
+	}
+
+	const mock: typeof commands = {
+		healthV1: async () => structuredClone(health),
+		diagTailV1: async limit => structuredClone({ ...diag, entries: limit ? diag.entries.slice(-limit) : [] }),
+		diagHeartbeatV1: async mounted => {
+			if (mounted) health.frontendMountCount++;
+			health.lastHeartbeatMs = now();
+		},
+		diagReportFrontendErrorV1: async entry => {
+			diag.entries.push({ timeMs: now(), source: entry.kind, level: "error", message: entry.message });
+		},
+		taskSnapshotV1: async () => {
+			requireReady();
+			return structuredClone(snapshot);
+		},
+		taskRevisionV1: async () => {
+			requireReady();
+			return { databaseId: snapshot.databaseId, revision: snapshot.revision };
+		},
+		taskSubmitV1: async (requestId, spec) => {
+			requireReady();
+			const existing = snapshot.tasks.find(t => t.requestId === requestId);
+			if (existing) {
+				const original = specs.get(requestId);
+				if (!original || fingerprint(original) !== fingerprint(spec)) {
+					throw fixtures.errors.idempotencyConflict;
+				}
+				return { task: structuredClone(existing), deduplicated: true };
+			}
+			specs.set(requestId, structuredClone(spec));
+			const task: Task = {
+				id: "mock-task-" + ++serial, requestId, taskType: "fake", scopeKey: spec.scopeKey,
+				specVersion: spec.specVersion, status: "pending", version: "1", activeAttemptId: null,
+				hasUnresolvedEffect: false, resultText: null, error: null, attempts: [],
+				createdAtMs: now(), updatedAtMs: now(),
+			};
+			snapshot.tasks.unshift(task);
+			changed(task);
+			schedule();
+			return { task: structuredClone(task), deduplicated: false };
+		},
+		taskCancelV1: async (id, version) => {
+			requireReady();
+			const task = snapshot.tasks.find(t => t.id === id);
+			if (!task) return fixtures.cancelOutcomes.notFound;
+			if (BigInt(task.version) !== BigInt(version)) {
+				return { outcome: "versionConflict", currentVersion: task.version, currentStatus: task.status };
+			}
+			if (task.status === "cancelled" || task.status === "completed") {
+				return { outcome: "alreadyTerminal", status: task.status, task: structuredClone(task) };
+			}
+			if (task.status === "interrupted" || task.status === "failed") {
+				return { outcome: "alreadyInterrupted", task: structuredClone(task) };
+			}
+			finish(task, "cancelled");
+			return { outcome: "cancelled", task: structuredClone(task) };
+		},
+		taskResumeV1: async (id, version, acknowledgeRisk) => {
+			const task = recoverable(id, version);
+			if (task.hasUnresolvedEffect && !acknowledgeRisk) throw fixtures.errors.riskAckRequired;
+			task.status = "pending";
+			task.version = next(task.version);
+			task.error = null;
+			changed(task);
+			schedule();
+			return structuredClone(task);
+		},
+		taskDismissV1: async (id, version) => {
+			const task = recoverable(id, version);
+			finish(task, "cancelled");
+			return structuredClone(task);
+		},
+	};
+	return {
+		commands: mock,
+		events: { taskEvent: {
+			listen: async (cb: Parameters<typeof events.taskEvent.listen>[0]) => {
+				listeners.add(cb);
+				return () => { listeners.delete(cb); };
+			},
+		} },
+		emit,
+	} satisfies TaskTransport & { emit: typeof emit };
+}
