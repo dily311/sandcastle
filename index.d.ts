@@ -1,1 +1,0 @@
-declare const __IS_TAURI__: boolean;
