@@ -62,14 +62,11 @@ pub fn run() {
     panic_log::install_earliest(early_dir.as_deref());
     let early_dir_for_setup = early_dir.clone();
 
+    let specta = ipc::specta_builder();
     let builder = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![
-            ipc::health_v1,
-            ipc::diag_tail_v1,
-            ipc::diag_report_frontend_error_v1,
-            ipc::diag_heartbeat_v1,
-        ])
+        .invoke_handler(specta.invoke_handler())
         .setup(move |app| {
+            specta.mount_events(app);
             // Never return Err for recoverable initialization failures: Tauri 2.13 panics on setup Err.
             let data_dir = match resolve_runtime_data_dir(app) {
                 Ok(dir) => dir,
