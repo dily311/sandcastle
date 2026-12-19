@@ -4,9 +4,17 @@ pub mod diag;
 pub mod ipc;
 pub mod lifecycle;
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
+use task_core::{
+    ShutdownDrainOutcome, TaskEvent, TaskEventSink, TaskManager, TaskManagerConfig,
+};
 use tauri::Manager;
+use tauri_specta::Event as TauriSpectaEvent;
 
 use crate::{
     diag::{
@@ -15,12 +23,44 @@ use crate::{
         panic_log,
         session::SessionSentinel,
     },
-    lifecycle::{LifecycleController, SHUTDOWN_DEADLINE},
+    lifecycle::{LifecycleController, ResourceDrainFn, ResourceDrainOutcome, SHUTDOWN_DEADLINE},
 };
 
 pub struct AppState {
     pub lifecycle: LifecycleController,
     pub app_data_dir: PathBuf,
+    engine: Arc<Mutex<Option<Arc<TaskManager>>>>,
+}
+
+impl AppState {
+    pub fn engine(&self) -> Option<Arc<TaskManager>> {
+        self.engine
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn set_engine(&self, mgr: Arc<TaskManager>) {
+        let mut guard = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(mgr);
+    }
+}
+
+struct TauriTaskEventSink {
+    app: tauri::AppHandle,
+}
+
+impl TauriTaskEventSink {
+    fn new(app: tauri::AppHandle) -> Self {
+        Self { app }
+    }
+}
+
+impl TaskEventSink for TauriTaskEventSink {
+    fn emit(&self, event: TaskEvent) {
+        let wire = ipc::convert::from_event(event);
+        let _ = wire.emit(&self.app);
+    }
 }
 
 fn resolve_runtime_data_dir(app: &tauri::App) -> Result<PathBuf, String> {
@@ -82,7 +122,7 @@ pub fn run() {
             logger.info(
                 "app",
                 format!(
-                    "Sandcastle v3 Phase 0 shell starting (pid={}, version={}, crate={})",
+                    "Sandcastle v3 Phase 0 shell starting (pid={}, version={}, task-core={})",
                     std::process::id(),
                     env!("CARGO_PKG_VERSION"),
                     task_core::CRATE_VERSION
@@ -90,6 +130,7 @@ pub fn run() {
             );
 
             let lifecycle = LifecycleController::new(logger.clone());
+            let engine_slot: Arc<Mutex<Option<Arc<TaskManager>>>> = Arc::new(Mutex::new(None));
 
             #[cfg(target_os = "windows")]
             if let Some(window) = app.get_webview_window("main") {
@@ -104,11 +145,13 @@ pub fn run() {
             app.manage(AppState {
                 lifecycle: lifecycle.clone(),
                 app_data_dir: data_dir.clone(),
+                engine: engine_slot.clone(),
             });
 
-            // Initialize shell ownership & sentinel asynchronously outside UI event loop.
+            // Initialize OS lock, session sentinel, and TaskManager asynchronously outside UI event loop.
             let init_ctrl = lifecycle.clone();
             let init_dir = data_dir.clone();
+            let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 // Optional deterministic init delay for testing close-during-Starting.
                 if let Ok(delay_str) = std::env::var("SANDCASTLE_V3_INIT_DELAY_MS") {
@@ -119,7 +162,7 @@ pub fn run() {
                     }
                 }
 
-                // 1) Acquire exclusive OS process lock BEFORE touching session sentinel.
+                // 1) Acquire exclusive OS process lock BEFORE touching session sentinel or DB.
                 let lock = match InstanceLock::acquire(&init_dir) {
                     Ok(lock) => lock,
                     Err(InstanceLockError::AlreadyRunning { path }) => {
@@ -169,7 +212,7 @@ pub fn run() {
                     );
                 }
 
-                // Optional simulated init failure for Step 0C degraded shell tests.
+                // Optional simulated init failure for Step 0C/Step 4 degraded shell tests.
                 if std::env::var("SANDCASTLE_V3_SIMULATE_INIT_FAIL").as_deref() == Ok("1") {
                     init_ctrl.logger.error("app", "Simulated initialization failure triggered");
                     init_ctrl.complete_startup_failed(
@@ -181,7 +224,63 @@ pub fn run() {
                     return;
                 }
 
-                let res = init_ctrl.complete_startup_ready(lock, session, None, None, false, None);
+                // 3) Open pure-Rust TaskManager + single-writer SQLite DbActor.
+                let db_path = init_dir.join("tasks.db");
+                let sink = Arc::new(TauriTaskEventSink::new(app_handle.clone()));
+                let mgr = match TaskManager::open_file(db_path, sink, TaskManagerConfig::default()) {
+                    Ok(m) => m,
+                    Err(err) => {
+                        init_ctrl
+                            .logger
+                            .error("db", format!("TaskManager open_file failed: {err}"));
+                        init_ctrl.complete_startup_failed(
+                            "DB_OPEN_FAILED",
+                            err.to_string(),
+                            Some(lock),
+                            Some(session),
+                        );
+                        return;
+                    }
+                };
+
+                let db_meta = mgr.meta().clone();
+                init_ctrl.logger.info(
+                    "db",
+                    format!(
+                        "Task DB ready (databaseId={}, sqlite={}, pragmasVerified={}, recovered={})",
+                        db_meta.database_id,
+                        db_meta.sqlite_version,
+                        db_meta.pragmas_verified,
+                        db_meta.recovered_count
+                    ),
+                );
+
+                // Register live engine and its resource-driven drain hook.
+                {
+                    let mut guard = engine_slot.lock().unwrap_or_else(|e| e.into_inner());
+                    *guard = Some(Arc::clone(&mgr));
+                }
+
+                let mgr_for_drain = Arc::clone(&mgr);
+                let drain_hook: ResourceDrainFn = Box::new(move |budget| {
+                    Box::pin(async move {
+                        match mgr_for_drain.shutdown(budget).await {
+                            ShutdownDrainOutcome::ClosedCleanly => ResourceDrainOutcome::ClosedCleanly,
+                            ShutdownDrainOutcome::TimedOutOrDegraded => {
+                                ResourceDrainOutcome::TimedOutOrDegraded
+                            }
+                        }
+                    })
+                });
+
+                let res = init_ctrl.complete_startup_ready(
+                    lock,
+                    session,
+                    Some(db_meta.database_id),
+                    Some(db_meta.sqlite_version),
+                    db_meta.pragmas_verified,
+                    Some(drain_hook),
+                );
                 if res.is_ok() {
                     init_ctrl.logger.info("app", "Phase 0 shell Ready");
                 }

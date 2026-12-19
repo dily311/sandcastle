@@ -139,6 +139,7 @@ impl DbActorHandle {
         let draining = Arc::new(AtomicBool::new(false));
         let alive_thread = alive.clone();
 
+        let draining_thread = draining.clone();
         let join = thread::Builder::new()
             .name("sandcastle-db-actor".to_owned())
             .spawn(move || {
@@ -146,7 +147,7 @@ impl DbActorHandle {
                 match open_res {
                     Ok((repo, meta)) => {
                         let _ = init_tx.send(Ok(meta));
-                        actor_loop(repo, normal_rx, control_rx);
+                        actor_loop(repo, normal_rx, control_rx, draining_thread);
                     }
                     Err(err) => {
                         let _ = init_tx.send(Err(err));
@@ -180,6 +181,7 @@ impl DbActorHandle {
         let draining = Arc::new(AtomicBool::new(false));
         let alive_thread = alive.clone();
 
+        let draining_thread = draining.clone();
         let join = thread::Builder::new()
             .name("sandcastle-db-actor-mem".to_owned())
             .spawn(move || {
@@ -187,7 +189,7 @@ impl DbActorHandle {
                 match open_res {
                     Ok((repo, meta)) => {
                         let _ = init_tx.send(Ok(meta));
-                        actor_loop(repo, normal_rx, control_rx);
+                        actor_loop(repo, normal_rx, control_rx, draining_thread);
                     }
                     Err(err) => {
                         let _ = init_tx.send(Err(err));
@@ -535,6 +537,7 @@ fn actor_loop(
     mut repo: TaskRepo,
     mut normal_rx: mpsc::Receiver<NormalCmd>,
     mut control_rx: mpsc::Receiver<ControlCmd>,
+    draining: Arc<AtomicBool>,
 ) {
     let mut normal_closed = false;
     let mut control_closed = false;
@@ -634,10 +637,10 @@ fn actor_loop(
                         }
                     }
                     for other in deferred_non_cp {
-                        handle_normal(&mut repo, other);
+                        handle_normal(&mut repo, other, draining.load(Ordering::SeqCst));
                     }
                 } else {
-                    handle_normal(&mut repo, cmd);
+                    handle_normal(&mut repo, cmd, draining.load(Ordering::SeqCst));
                 }
                 continue;
             }
@@ -740,7 +743,7 @@ fn handle_control(repo: &mut TaskRepo, cmd: ControlCmd) -> ControlFlow {
     }
 }
 
-fn handle_normal(repo: &mut TaskRepo, cmd: NormalCmd) {
+fn handle_normal(repo: &mut TaskRepo, cmd: NormalCmd, is_draining: bool) {
     match cmd {
         NormalCmd::Submit {
             request_id,
@@ -752,6 +755,10 @@ fn handle_normal(repo: &mut TaskRepo, cmd: NormalCmd) {
             max_pending,
             reply,
         } => {
+            if is_draining {
+                let _ = reply.send(Err(TaskCoreError::ShuttingDown));
+                return;
+            }
             let _ = reply.send(repo.submit_task(
                 &request_id,
                 &task_type,
@@ -767,6 +774,10 @@ fn handle_normal(repo: &mut TaskRepo, cmd: NormalCmd) {
             expected_version,
             reply,
         } => {
+            if is_draining {
+                let _ = reply.send(Err(TaskCoreError::ShuttingDown));
+                return;
+            }
             let _ = reply.send(repo.start_attempt(&task_id, expected_version));
         }
         NormalCmd::AuthorizeDispatch {
@@ -775,6 +786,10 @@ fn handle_normal(repo: &mut TaskRepo, cmd: NormalCmd) {
             expected_task_version,
             reply,
         } => {
+            if is_draining {
+                let _ = reply.send(Err(TaskCoreError::ShuttingDown));
+                return;
+            }
             let _ = reply.send(repo.authorize_dispatch(&task_id, &attempt_id, expected_task_version));
         }
         NormalCmd::SaveCheckpoint {
@@ -798,6 +813,10 @@ fn handle_normal(repo: &mut TaskRepo, cmd: NormalCmd) {
             max_pending,
             reply,
         } => {
+            if is_draining {
+                let _ = reply.send(Err(TaskCoreError::ShuttingDown));
+                return;
+            }
             let _ = reply.send(repo.resume_task(
                 &task_id,
                 expected_version,
@@ -810,6 +829,10 @@ fn handle_normal(repo: &mut TaskRepo, cmd: NormalCmd) {
             expected_version,
             reply,
         } => {
+            if is_draining {
+                let _ = reply.send(Err(TaskCoreError::ShuttingDown));
+                return;
+            }
             let _ = reply.send(repo.dismiss_task(&task_id, expected_version));
         }
         NormalCmd::Snapshot { reply } => {

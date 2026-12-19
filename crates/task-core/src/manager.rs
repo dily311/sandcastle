@@ -372,6 +372,34 @@ impl TaskManager {
         self.db.verify_invariants().await
     }
 
+    pub fn health_stats_sync(&self) -> EngineHealthStats {
+        let pending_count = self
+            .pending_queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len() as u32;
+        let active_workers = self
+            .active_workers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len() as u32;
+        let degraded = self
+            .degraded_reason
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        EngineHealthStats {
+            database_id: self.db.meta().database_id.clone(),
+            sqlite_version: self.db.meta().sqlite_version.clone(),
+            pragmas_verified: self.db.meta().pragmas_verified,
+            active_workers,
+            pending_count,
+            available_permits: self.semaphore.available_permits() as u32,
+            leaked_workers: self.leaked_workers.load(Ordering::SeqCst),
+            degraded_reason: degraded,
+        }
+    }
+
     pub async fn health_stats(&self) -> EngineHealthStats {
         let pending_count = self.db.pending_count().await.unwrap_or_else(|_| {
             self.pending_queue
@@ -413,47 +441,53 @@ impl TaskManager {
             q.clear();
         }
 
-        // 2. Signal all active workers to stop and collect their completion watches.
-        let waiters: Vec<watch::Receiver<bool>> = {
-            let active = self.active_workers.lock().unwrap_or_else(|e| e.into_inner());
-            active
-                .values()
-                .map(|entry| {
-                    entry.cancel_requested.store(true, Ordering::SeqCst);
-                    entry.cancel.cancel();
-                    entry.done_rx.clone()
-                })
-                .collect()
-        };
-
-        // 3. Persist `Interrupted` for all remaining non-terminal tasks/attempts atomically
-        //    so even if a worker is slow, DB state is already durably Interrupted.
-        let interrupt_res = self.db.interrupt_all_nonterminal().await;
-        if let Ok((changed, rev)) = interrupt_res {
-            for (task_id, att_id, ver) in changed {
-                self.emit_lifecycle(rev, task_id, att_id, TaskStatus::Interrupted, ver);
-            }
-        }
-
-        // 4. Wait up to remaining budget for active worker supervisors to finish (no lost wakeup).
+        // 2 & 3. Drain active workers + persist Interrupted in a bounded convergence loop
+        //    so any worker whose `start_attempt` raced right before `shutting_down` is also cancelled.
         let mut all_workers_exited = true;
-        for mut done_rx in waiters {
-            if *done_rx.borrow() {
-                continue;
+        loop {
+            let waiters: Vec<watch::Receiver<bool>> = {
+                let active = self.active_workers.lock().unwrap_or_else(|e| e.into_inner());
+                active
+                    .values()
+                    .map(|entry| {
+                        entry.cancel_requested.store(true, Ordering::SeqCst);
+                        entry.cancel.cancel();
+                        entry.done_rx.clone()
+                    })
+                    .collect()
+            };
+
+            if let Ok((changed, rev)) = self.db.interrupt_all_nonterminal().await {
+                for (task_id, att_id, ver) in changed {
+                    self.emit_lifecycle(rev, task_id, att_id, TaskStatus::Interrupted, ver);
+                }
             }
-            let remaining = deadline.saturating_sub(started.elapsed());
-            if remaining.is_zero() {
-                all_workers_exited = false;
+
+            if waiters.is_empty() {
                 break;
             }
-            if tokio::time::timeout(remaining, done_rx.wait_for(|&done| done))
-                .await
-                .is_err()
-            {
-                all_workers_exited = false;
+
+            for mut done_rx in waiters {
+                if *done_rx.borrow() {
+                    continue;
+                }
+                let remaining = deadline.saturating_sub(started.elapsed());
+                if remaining.is_zero() {
+                    all_workers_exited = false;
+                    break;
+                }
+                if tokio::time::timeout(remaining, done_rx.wait_for(|&done| done))
+                    .await
+                    .is_err()
+                {
+                    all_workers_exited = false;
+                }
+            }
+            if !all_workers_exited {
+                break;
             }
         }
-        // Double-check active map is empty.
+        // Final check that no active worker remains.
         if !self
             .active_workers
             .lock()
@@ -538,6 +572,10 @@ impl TaskManager {
         };
 
         let (task, attempt, rev) = started;
+        if self.shutting_down.load(Ordering::SeqCst) {
+            drop(permit);
+            return;
+        }
         self.emit_lifecycle(
             rev,
             task.id.clone(),

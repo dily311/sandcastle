@@ -1,7 +1,9 @@
 pub mod contract;
+pub mod convert;
 
-use std::sync::atomic::Ordering;
+use std::sync::{atomic::Ordering, Arc};
 
+use task_core::{TaskCoreError, TaskManager};
 use tauri::State;
 use tauri_specta::{collect_commands, collect_events, Builder};
 
@@ -32,6 +34,24 @@ pub fn export_bindings(path: &str) -> Result<(), String> {
         .map_err(|err| format!("failed to export TypeScript bindings to {path}: {err}"))
 }
 
+fn require_engine(state: &AppState) -> Result<Arc<TaskManager>, IpcErrorV1> {
+    state.engine().ok_or_else(|| {
+        let phase = state.lifecycle.current_state();
+        IpcErrorV1::engine_unavailable(format!("Task engine unavailable (state={phase:?})"))
+    })
+}
+
+fn map_and_track_degraded(state: &AppState, err: TaskCoreError) -> IpcErrorV1 {
+    if let TaskCoreError::Degraded(ref reason) = err {
+        state.lifecycle.enter_degraded(reason.clone());
+        state
+            .lifecycle
+            .logger
+            .error("task", format!("Task engine entered Degraded: {reason}"));
+    }
+    convert::map_error(err)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn health_v1(state: State<'_, AppState>) -> HealthSnapshotV1 {
@@ -56,8 +76,24 @@ pub fn health_v1(state: State<'_, AppState>) -> HealthSnapshotV1 {
     #[cfg(not(target_os = "windows"))]
     let (webview_version, webview_process_failures) = (None, 0);
 
+    let (active_workers, pending_count, available_permits, leaked_workers) =
+        if let Some(engine) = state.engine() {
+            let stats = engine.health_stats_sync();
+            if let Some(reason) = stats.degraded_reason {
+                state.lifecycle.enter_degraded(reason);
+            }
+            (
+                stats.active_workers,
+                stats.pending_count,
+                stats.available_permits,
+                stats.leaked_workers,
+            )
+        } else {
+            (0, 0, 0, 0)
+        };
+
     HealthSnapshotV1 {
-        lifecycle_state: meta.lifecycle_state,
+        lifecycle_state: state.lifecycle.current_state(),
         pid: std::process::id(),
         app_version: env!("CARGO_PKG_VERSION").to_owned(),
         build_profile: build_profile.to_owned(),
@@ -68,10 +104,10 @@ pub fn health_v1(state: State<'_, AppState>) -> HealthSnapshotV1 {
         pragmas_verified: meta.pragmas_verified,
         webview_version,
         webview_process_failures,
-        active_workers: 0,
-        pending_count: 0,
-        available_permits: 4,
-        leaked_workers: 0,
+        active_workers,
+        pending_count,
+        available_permits,
+        leaked_workers,
         frontend_mount_count: state.lifecycle.frontend_mount_count.load(Ordering::SeqCst),
         last_heartbeat_ms: state.lifecycle.last_heartbeat_ms.load(Ordering::Relaxed).to_string(),
     }
@@ -80,66 +116,92 @@ pub fn health_v1(state: State<'_, AppState>) -> HealthSnapshotV1 {
 #[tauri::command]
 #[specta::specta]
 pub async fn task_submit_v1(
-    _state: State<'_, AppState>,
-    _request_id: String,
-    _spec: FakeTaskSpecV1,
+    state: State<'_, AppState>,
+    request_id: String,
+    spec: FakeTaskSpecV1,
 ) -> Result<TaskSubmitResultV1, IpcErrorV1> {
-    Err(IpcErrorV1::engine_unavailable(
-        "Task engine is not wired yet (Step 0D contract stub)",
-    ))
+    let engine = require_engine(&state)?;
+    let core_spec = convert::to_core_spec(spec);
+    let res = engine
+        .submit_fake(request_id, core_spec)
+        .await
+        .map_err(|err| map_and_track_degraded(&state, err))?;
+    Ok(TaskSubmitResultV1 {
+        task: convert::from_task(res.task),
+        deduplicated: res.deduplicated,
+    })
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn task_cancel_v1(
-    _state: State<'_, AppState>,
-    _task_id: String,
-    _expected_version: String,
+    state: State<'_, AppState>,
+    task_id: String,
+    expected_version: String,
 ) -> Result<CancelOutcomeV1, IpcErrorV1> {
-    Err(IpcErrorV1::engine_unavailable(
-        "Task engine is not wired yet (Step 0D contract stub)",
-    ))
+    let engine = require_engine(&state)?;
+    let ver = convert::parse_u64_decimal("expectedVersion", &expected_version)?;
+    let outcome = engine
+        .cancel(&task_id, ver)
+        .await
+        .map_err(|err| map_and_track_degraded(&state, err))?;
+    Ok(convert::from_cancel_outcome(outcome))
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn task_resume_v1(
-    _state: State<'_, AppState>,
-    _task_id: String,
-    _expected_version: String,
-    _acknowledge_risk: bool,
+    state: State<'_, AppState>,
+    task_id: String,
+    expected_version: String,
+    acknowledge_risk: bool,
 ) -> Result<TaskRecordV1, IpcErrorV1> {
-    Err(IpcErrorV1::engine_unavailable(
-        "Task engine is not wired yet (Step 0D contract stub)",
-    ))
+    let engine = require_engine(&state)?;
+    let ver = convert::parse_u64_decimal("expectedVersion", &expected_version)?;
+    let task = engine
+        .resume(&task_id, ver, acknowledge_risk)
+        .await
+        .map_err(|err| map_and_track_degraded(&state, err))?;
+    Ok(convert::from_task(task))
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn task_dismiss_v1(
-    _state: State<'_, AppState>,
-    _task_id: String,
-    _expected_version: String,
+    state: State<'_, AppState>,
+    task_id: String,
+    expected_version: String,
 ) -> Result<TaskRecordV1, IpcErrorV1> {
-    Err(IpcErrorV1::engine_unavailable(
-        "Task engine is not wired yet (Step 0D contract stub)",
-    ))
+    let engine = require_engine(&state)?;
+    let ver = convert::parse_u64_decimal("expectedVersion", &expected_version)?;
+    let task = engine
+        .dismiss(&task_id, ver)
+        .await
+        .map_err(|err| map_and_track_degraded(&state, err))?;
+    Ok(convert::from_task(task))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn task_snapshot_v1(_state: State<'_, AppState>) -> Result<TaskSnapshotV1, IpcErrorV1> {
-    Err(IpcErrorV1::engine_unavailable(
-        "Task engine is not wired yet (Step 0D contract stub)",
-    ))
+pub async fn task_snapshot_v1(state: State<'_, AppState>) -> Result<TaskSnapshotV1, IpcErrorV1> {
+    let engine = require_engine(&state)?;
+    let snap = engine
+        .snapshot()
+        .await
+        .map_err(|err| map_and_track_degraded(&state, err))?;
+    let session_id = state.lifecycle.snapshot_meta().session_id.unwrap_or_default();
+    Ok(convert::from_snapshot(snap, session_id))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn task_revision_v1(_state: State<'_, AppState>) -> Result<RevisionSnapshotV1, IpcErrorV1> {
-    Err(IpcErrorV1::engine_unavailable(
-        "Task engine is not wired yet (Step 0D contract stub)",
-    ))
+pub async fn task_revision_v1(state: State<'_, AppState>) -> Result<RevisionSnapshotV1, IpcErrorV1> {
+    let engine = require_engine(&state)?;
+    let rev = engine
+        .revision()
+        .await
+        .map_err(|err| map_and_track_degraded(&state, err))?;
+    Ok(convert::from_revision(rev))
 }
 
 #[tauri::command]
