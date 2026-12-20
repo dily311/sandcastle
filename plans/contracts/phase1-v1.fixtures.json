@@ -1,0 +1,302 @@
+{
+  "people": [
+    {
+      "id": "person-me",
+      "kind": "persona",
+      "name": "Me",
+      "cardJson": "{}",
+      "metaJson": "{}",
+      "deletedAtMs": null,
+      "createdAtMs": "1766188800000",
+      "updatedAtMs": "1766188800000"
+    },
+    {
+      "id": "person-yuna",
+      "kind": "character",
+      "name": "Yuna",
+      "cardJson": "{\"role\":\"friend\"}",
+      "metaJson": "{}",
+      "deletedAtMs": null,
+      "createdAtMs": "1766188800100",
+      "updatedAtMs": "1766188800100"
+    },
+    {
+      "id": "person-minji",
+      "kind": "character",
+      "name": "Minji",
+      "cardJson": "{}",
+      "metaJson": "{}",
+      "deletedAtMs": null,
+      "createdAtMs": "1766188800200",
+      "updatedAtMs": "1766188800200"
+    }
+  ],
+  "stories": [
+    {
+      "id": "story-root",
+      "title": "Bookstore Saturday",
+      "parentId": null,
+      "forkSeq": null,
+      "forkRevision": null,
+      "personaId": "person-me",
+      "clock": {
+        "storyId": "story-root",
+        "driver": "manual",
+        "storedClockAtMs": "1766210400000",
+        "effectiveClockAtMs": "1766210400000",
+        "anchorRealAtMs": null,
+        "paused": false,
+        "storyCapHours": null,
+        "capExceeded": false
+      },
+      "cacheEpoch": "1",
+      "metaJson": "{}",
+      "deletedAtMs": null,
+      "purged": false,
+      "createdAtMs": "1766188801000",
+      "updatedAtMs": "1766188801000"
+    },
+    {
+      "id": "story-fork-b",
+      "title": "Bookstore Saturday (Alt)",
+      "parentId": "story-root",
+      "forkSeq": "1",
+      "forkRevision": "4",
+      "personaId": "person-me",
+      "clock": {
+        "storyId": "story-fork-b",
+        "driver": "realtime",
+        "storedClockAtMs": "1766210400000",
+        "effectiveClockAtMs": "1766214000000",
+        "anchorRealAtMs": "1766188802000",
+        "paused": false,
+        "storyCapHours": 24,
+        "capExceeded": false
+      },
+      "cacheEpoch": "1",
+      "metaJson": "{}",
+      "deletedAtMs": null,
+      "purged": false,
+      "createdAtMs": "1766188802000",
+      "updatedAtMs": "1766188802000"
+    }
+  ],
+  "timeline": {
+    "story": {
+      "id": "story-root",
+      "title": "Bookstore Saturday",
+      "parentId": null,
+      "forkSeq": null,
+      "forkRevision": null,
+      "personaId": "person-me",
+      "clock": {
+        "storyId": "story-root",
+        "driver": "manual",
+        "storedClockAtMs": "1766210400000",
+        "effectiveClockAtMs": "1766210400000",
+        "anchorRealAtMs": null,
+        "paused": false,
+        "storyCapHours": null,
+        "capExceeded": false
+      },
+      "cacheEpoch": "1",
+      "metaJson": "{}",
+      "deletedAtMs": null,
+      "purged": false,
+      "createdAtMs": "1766188801000",
+      "updatedAtMs": "1766188801000"
+    },
+    "databaseId": "11111111-2222-4333-8444-555555555555",
+    "revision": "5",
+    "events": [
+      {
+        "storyId": "story-root",
+        "ownerStoryId": "story-root",
+        "seq": "1",
+        "uid": "evt-uid-1",
+        "originUid": null,
+        "atMs": "1766210400000",
+        "realAtMs": "1766188801100",
+        "channel": "scene",
+        "kind": "message",
+        "actorId": "person-me",
+        "actorName": "Me",
+        "place": "Cafe",
+        "body": "Let's meet at the bookstore at 3pm.",
+        "audienceIds": ["person-me", "person-yuna", "person-minji"],
+        "metaJson": "{}",
+        "deleted": false,
+        "purged": false,
+        "rev": "1"
+      },
+      {
+        "storyId": "story-root",
+        "ownerStoryId": "story-root",
+        "seq": "2",
+        "uid": "evt-uid-2",
+        "originUid": null,
+        "atMs": "1766214000000",
+        "realAtMs": "1766188801200",
+        "channel": "dm:person-yuna",
+        "kind": "message",
+        "actorId": "person-yuna",
+        "actorName": "Yuna",
+        "place": null,
+        "body": "Let's move to 5pm so we can buy Minji's surprise scarf.",
+        "audienceIds": ["person-me", "person-yuna"],
+        "metaJson": "{}",
+        "deleted": false,
+        "purged": false,
+        "rev": "1"
+      }
+    ]
+  },
+  "memorySingleSpeaker": {
+    "storyId": "story-root",
+    "revision": "5",
+    "shortTermNotes": [
+      {
+        "id": "stn-1",
+        "storyId": "story-root",
+        "kind": "goal",
+        "noteKey": "minji_gift",
+        "body": "Buy red scarf before 5pm",
+        "status": "active",
+        "pinned": false,
+        "userOverride": false,
+        "suppressed": false,
+        "originSeq": "2",
+        "createdRev": "3",
+        "witnessIds": ["person-me", "person-yuna"]
+      }
+    ],
+    "worldFacts": [
+      {
+        "id": "wf-1",
+        "storyId": "story-root",
+        "kind": "promise",
+        "factKey": "bookstore_meet",
+        "title": "Bookstore meeting",
+        "status": "ongoing",
+        "detail": "Moved to 5pm",
+        "originSeq": "2",
+        "createdRev": "4",
+        "storyDate": "2026-12-20",
+        "volatile": false,
+        "pinned": true,
+        "userOverride": false,
+        "suppressed": false,
+        "witnessIds": ["person-me", "person-yuna"]
+      }
+    ],
+    "beliefs": [
+      {
+        "id": "cb-yuna-1",
+        "storyId": "story-root",
+        "ownerId": "person-yuna",
+        "topicKey": "bookstore_time",
+        "value": "5pm",
+        "detail": "Moved for Minji's surprise red scarf",
+        "sourceKind": "witnessed",
+        "originFactId": "wf-1",
+        "originSeq": "2",
+        "createdRev": "5",
+        "isPrivate": false,
+        "status": "active",
+        "pinned": false,
+        "userOverride": false,
+        "suppressed": false
+      }
+    ],
+    "sharedBeliefs": [],
+    "characterMemories": []
+  },
+  "memoryGroupFiltered": {
+    "storyId": "story-root",
+    "revision": "6",
+    "shortTermNotes": [],
+    "worldFacts": [],
+    "beliefs": [],
+    "sharedBeliefs": [
+      {
+        "topicKey": "bookstore_time",
+        "value": "5pm",
+        "speakerIds": ["person-yuna", "person-minji"]
+      }
+    ],
+    "characterMemories": []
+  },
+  "memoryMutationResult": {
+    "storyId": "story-fork-b",
+    "kind": "world_fact",
+    "newItemId": "wf-1-v2",
+    "createdRev": "7",
+    "effectiveStatus": "ongoing",
+    "pinned": true,
+    "suppressed": false,
+    "userOverride": false
+  },
+  "providerProfiles": [
+    {
+      "id": "prof-fake-default",
+      "name": "Deterministic Fake",
+      "providerKind": "fake",
+      "baseUrl": "",
+      "defaultModel": "fake-v1",
+      "hasSecret": false,
+      "maxContextTokens": 32768,
+      "maxOutputTokens": 4096,
+      "enabled": true,
+      "createdAtMs": "1766188800000",
+      "updatedAtMs": "1766188800000"
+    }
+  ],
+  "budgetSnapshot": {
+    "policy": {
+      "autoPaidEnabled": false,
+      "dailyLimitMicrousd": "5000000",
+      "monthlyLimitMicrousd": "20000000",
+      "updatedAtMs": "1766188800000"
+    },
+    "dailySpentMicrousd": "0",
+    "monthlySpentMicrousd": "0",
+    "reservedMicrousd": "0",
+    "unresolvedCount": 0
+  },
+  "contextPlan": {
+    "availableTokens": 28672,
+    "mandatoryTokens": 1200,
+    "bucket1UsedTokens": 2000,
+    "bucket2DynamicBudget": 2500,
+    "bucket3Zone1SummaryBudget": 4000,
+    "bucket4Zone1HistoryBudget": 18972,
+    "totalAllocatedTokens": 28672
+  },
+  "errors": {
+    "storyStoreUnavailable": {
+      "code": "STORY_STORE_UNAVAILABLE",
+      "message": "Story store unavailable",
+      "retryable": true
+    },
+    "contextLimitExceeded": {
+      "code": "CONTEXT_LIMIT_EXCEEDED",
+      "message": "Mandatory + pinned tokens exceed available context window",
+      "retryable": false
+    },
+    "budgetExceeded": {
+      "code": "BUDGET_EXCEEDED",
+      "message": "Daily micro-USD budget limit exceeded",
+      "retryable": false
+    },
+    "paidCallDisabled": {
+      "code": "PAID_CALL_DISABLED",
+      "message": "Background paid calls are disabled by policy",
+      "retryable": false
+    },
+    "forkSeqOutOfRange": {
+      "code": "FORK_SEQ_OUT_OF_RANGE",
+      "message": "Fork sequence exceeds parent story tip",
+      "retryable": false
+    }
+  }
+}

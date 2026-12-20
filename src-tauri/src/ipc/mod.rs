@@ -1,5 +1,7 @@
 pub mod contract;
 pub mod convert;
+pub mod phase1_commands;
+pub mod phase1_contract;
 
 use std::sync::{atomic::Ordering, Arc};
 
@@ -9,10 +11,13 @@ use tauri_specta::{collect_commands, collect_events, Builder};
 
 use crate::{diag::panic_log, AppState};
 pub use contract::*;
+pub use phase1_commands::*;
+pub use phase1_contract::*;
 
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .commands(collect_commands![
+            // Phase 0 commands (frozen)
             health_v1,
             task_submit_v1,
             task_cancel_v1,
@@ -23,6 +28,31 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             diag_tail_v1,
             diag_report_frontend_error_v1,
             diag_heartbeat_v1,
+            // Phase 1 Story & CoW commands
+            story_create_person_v1,
+            story_list_people_v1,
+            story_create_v1,
+            story_list_v1,
+            story_append_event_v1,
+            story_mutate_event_v1,
+            story_fork_v1,
+            story_timeline_v1,
+            story_search_v1,
+            story_set_clock_v1,
+            story_soft_delete_v1,
+            // Phase 1 Memory commands
+            memory_upsert_short_term_v1,
+            memory_upsert_world_fact_v1,
+            memory_upsert_belief_v1,
+            memory_list_v1,
+            memory_mutate_item_v1,
+            // Phase 1 Provider, Secret & Budget commands
+            provider_upsert_profile_v1,
+            provider_list_profiles_v1,
+            provider_set_secret_v1,
+            provider_get_budget_v1,
+            provider_set_budget_policy_v1,
+            provider_plan_context_v1,
         ])
         .events(collect_events![TaskEventV1])
 }
@@ -291,5 +321,50 @@ mod tests {
             serde_json::from_value(root["errors"]["engineUnavailable"].clone()).unwrap();
         let _events: Vec<TaskEventV1> =
             serde_json::from_value(root["events"].clone()).unwrap();
+    }
+
+    #[test]
+    fn phase1_golden_contract_fixtures_deserialize_strictly() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../plans/contracts/phase1-v1.fixtures.json");
+        let raw = std::fs::read_to_string(&path).expect("phase1 golden fixture file missing");
+        let root: serde_json::Value = serde_json::from_str(&raw).unwrap();
+
+        let _people: Vec<PersonRecordV1> =
+            serde_json::from_value(root["people"].clone()).unwrap();
+        let _stories: Vec<StoryRecordV1> =
+            serde_json::from_value(root["stories"].clone()).unwrap();
+        let _timeline: StoryTimelineV1 =
+            serde_json::from_value(root["timeline"].clone()).unwrap();
+        let _mem_single: MemorySnapshotV1 =
+            serde_json::from_value(root["memorySingleSpeaker"].clone()).unwrap();
+        let _mem_group: MemorySnapshotV1 =
+            serde_json::from_value(root["memoryGroupFiltered"].clone()).unwrap();
+        assert!(
+            _mem_group.beliefs.is_empty(),
+            "group_secret_filter fixture must have empty raw beliefs"
+        );
+        assert!(
+            !_mem_group.shared_beliefs.is_empty(),
+            "group_secret_filter fixture must include sharedBeliefs projection"
+        );
+        let _mut_res: MemoryMutationResultV1 =
+            serde_json::from_value(root["memoryMutationResult"].clone()).unwrap();
+        let _profiles: Vec<ProviderProfileV1> =
+            serde_json::from_value(root["providerProfiles"].clone()).unwrap();
+        let _budget: BudgetSnapshotV1 =
+            serde_json::from_value(root["budgetSnapshot"].clone()).unwrap();
+        let _plan: ContextPlanResultV1 =
+            serde_json::from_value(root["contextPlan"].clone()).unwrap();
+        let _err_store: IpcErrorV1 =
+            serde_json::from_value(root["errors"]["storyStoreUnavailable"].clone()).unwrap();
+        let _err_ctx: IpcErrorV1 =
+            serde_json::from_value(root["errors"]["contextLimitExceeded"].clone()).unwrap();
+        let _err_budget: IpcErrorV1 =
+            serde_json::from_value(root["errors"]["budgetExceeded"].clone()).unwrap();
+        let _err_paid: IpcErrorV1 =
+            serde_json::from_value(root["errors"]["paidCallDisabled"].clone()).unwrap();
+        let _err_fork: IpcErrorV1 =
+            serde_json::from_value(root["errors"]["forkSeqOutOfRange"].clone()).unwrap();
     }
 }

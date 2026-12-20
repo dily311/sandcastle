@@ -16,6 +16,28 @@ export const commands = {
 	diagTailV1: (limit: number, options?: InvokeOptions) => __TAURI_INVOKE<DiagTailV1_Serialize>("diag_tail_v1", { limit }, options),
 	diagReportFrontendErrorV1: (entry: FrontendErrorV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<void>("diag_report_frontend_error_v1", { entry }, options),
 	diagHeartbeatV1: (mounted: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("diag_heartbeat_v1", { mounted }, options),
+	storyCreatePersonV1: (input: CreatePersonInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PersonRecordV1_Serialize>("story_create_person_v1", { input }, options),
+	storyListPeopleV1: (includeDeleted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<PersonRecordV1_Serialize[]>("story_list_people_v1", { includeDeleted }, options),
+	storyCreateV1: (input: CreateStoryInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryRecordV1_Serialize>("story_create_v1", { input }, options),
+	storyListV1: (includeDeleted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<StoryRecordV1_Serialize[]>("story_list_v1", { includeDeleted }, options),
+	storyAppendEventV1: (input: AppendEventInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("story_append_event_v1", { input }, options),
+	storyMutateEventV1: (input: MutateEventInputV1, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize>("story_mutate_event_v1", { input }, options),
+	storyForkV1: (input: ForkStoryInputV1, options?: InvokeOptions) => __TAURI_INVOKE<StoryRecordV1_Serialize>("story_fork_v1", { input }, options),
+	storyTimelineV1: (storyId: string, channel: string | null, viewerIds: string[] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<StoryTimelineV1_Serialize>("story_timeline_v1", { storyId, channel, viewerIds, limit }, options),
+	storySearchV1: (storyId: string, query: string, viewerIds: string[] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize[]>("story_search_v1", { storyId, query, viewerIds, limit }, options),
+	storySetClockV1: (input: SetClockInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryClockSnapshotV1_Serialize>("story_set_clock_v1", { input }, options),
+	storySoftDeleteV1: (targetKind: DeleteTargetKindV1, targetId: string, options?: InvokeOptions) => __TAURI_INVOKE<SoftDeleteResultV1>("story_soft_delete_v1", { targetKind, targetId }, options),
+	memoryUpsertShortTermV1: (input: UpsertShortTermNoteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ShortTermNoteV1>("memory_upsert_short_term_v1", { input }, options),
+	memoryUpsertWorldFactV1: (input: UpsertWorldFactInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldFactV1>("memory_upsert_world_fact_v1", { input }, options),
+	memoryUpsertBeliefV1: (input: UpsertBeliefInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CharacterBeliefV1_Serialize>("memory_upsert_belief_v1", { input }, options),
+	memoryListV1: (query: MemoryQueryV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemorySnapshotV1_Serialize>("memory_list_v1", { query }, options),
+	memoryMutateItemV1: (input: MutateMemoryItemInputV1, options?: InvokeOptions) => __TAURI_INVOKE<MemoryMutationResultV1>("memory_mutate_item_v1", { input }, options),
+	providerUpsertProfileV1: (input: UpsertProviderProfileInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProviderProfileV1>("provider_upsert_profile_v1", { input }, options),
+	providerListProfilesV1: (options?: InvokeOptions) => __TAURI_INVOKE<ProviderProfileV1[]>("provider_list_profiles_v1", undefined, options),
+	providerSetSecretV1: (profileId: string, secret: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SecretStatusV1>("provider_set_secret_v1", { profileId, secret }, options),
+	providerGetBudgetV1: (options?: InvokeOptions) => __TAURI_INVOKE<BudgetSnapshotV1_Serialize>("provider_get_budget_v1", undefined, options),
+	providerSetBudgetPolicyV1: (input: SetBudgetPolicyInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BudgetPolicyV1_Serialize>("provider_set_budget_policy_v1", { input }, options),
+	providerPlanContextV1: (input: ContextPlanInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ContextPlanResultV1>("provider_plan_context_v1", { input }, options),
 };
 
 /** Events */
@@ -25,6 +47,34 @@ export const events = {
 
 /* Types */
 export type AppLifecycleState = { phase: "starting" } | { phase: "ready" } | { phase: "initializationFailed"; code: string; message: string } | { phase: "degraded"; reason: string } | { phase: "draining" } | { phase: "exitAuthorized" };
+
+export type AppendEventInputV1 = AppendEventInputV1_Serialize | AppendEventInputV1_Deserialize;
+
+export type AppendEventInputV1_Deserialize = {
+	storyId: string,
+	uid?: string | null,
+	channel: string,
+	kind: string,
+	actorId?: string | null,
+	place?: string | null,
+	body: string,
+	audienceIds: string[],
+	atMs?: string | null,
+	metaJson?: string | null,
+};
+
+export type AppendEventInputV1_Serialize = {
+	storyId: string,
+	uid: string | null,
+	channel: string,
+	kind: string,
+	actorId: string | null,
+	place: string | null,
+	body: string,
+	audienceIds: string[],
+	atMs: string | null,
+	metaJson: string | null,
+};
 
 export type AttemptRecordV1 = AttemptRecordV1_Serialize | AttemptRecordV1_Deserialize;
 
@@ -56,11 +106,171 @@ export type AttemptRecordV1_Serialize = {
 
 export type AttemptStatusV1 = "running" | "completed" | "failed" | "cancelled" | "interrupted";
 
+export type BeliefSourceKindV1 = "witnessed" | "heard" | "inferred" | "user";
+
+export type BeliefStatusV1 = "active" | "stale";
+
+export type BudgetPolicyV1 = BudgetPolicyV1_Serialize | BudgetPolicyV1_Deserialize;
+
+export type BudgetPolicyV1_Deserialize = {
+	autoPaidEnabled: boolean,
+	dailyLimitMicrousd?: string | null,
+	monthlyLimitMicrousd?: string | null,
+	updatedAtMs: string,
+};
+
+export type BudgetPolicyV1_Serialize = {
+	autoPaidEnabled: boolean,
+	dailyLimitMicrousd: string | null,
+	monthlyLimitMicrousd: string | null,
+	updatedAtMs: string,
+};
+
+export type BudgetSnapshotV1 = BudgetSnapshotV1_Serialize | BudgetSnapshotV1_Deserialize;
+
+export type BudgetSnapshotV1_Deserialize = {
+	policy: BudgetPolicyV1_Deserialize,
+	dailySpentMicrousd: string,
+	monthlySpentMicrousd: string,
+	reservedMicrousd: string,
+	unresolvedCount: number,
+};
+
+export type BudgetSnapshotV1_Serialize = {
+	policy: BudgetPolicyV1_Serialize,
+	dailySpentMicrousd: string,
+	monthlySpentMicrousd: string,
+	reservedMicrousd: string,
+	unresolvedCount: number,
+};
+
 export type CancelOutcomeV1 = CancelOutcomeV1_Serialize | CancelOutcomeV1_Deserialize;
 
 export type CancelOutcomeV1_Deserialize = { outcome: "cancelled"; task: TaskRecordV1_Deserialize } | { outcome: "alreadyTerminal"; status: TaskStatusV1; task: TaskRecordV1_Deserialize } | { outcome: "alreadyInterrupted"; task: TaskRecordV1_Deserialize } | { outcome: "versionConflict"; currentVersion: string; currentStatus: TaskStatusV1 } | { outcome: "notFound" };
 
 export type CancelOutcomeV1_Serialize = { outcome: "cancelled"; task: TaskRecordV1_Serialize } | { outcome: "alreadyTerminal"; status: TaskStatusV1; task: TaskRecordV1_Serialize } | { outcome: "alreadyInterrupted"; task: TaskRecordV1_Serialize } | { outcome: "versionConflict"; currentVersion: string; currentStatus: TaskStatusV1 } | { outcome: "notFound" };
+
+export type CharacterBeliefV1 = CharacterBeliefV1_Serialize | CharacterBeliefV1_Deserialize;
+
+export type CharacterBeliefV1_Deserialize = {
+	id: string,
+	storyId: string,
+	ownerId: string,
+	topicKey: string,
+	value: string,
+	detail: string,
+	sourceKind: BeliefSourceKindV1,
+	originFactId?: string | null,
+	originSeq: string,
+	createdRev: string,
+	isPrivate: boolean,
+	status: BeliefStatusV1,
+	pinned: boolean,
+	userOverride: boolean,
+	suppressed: boolean,
+};
+
+export type CharacterBeliefV1_Serialize = {
+	id: string,
+	storyId: string,
+	ownerId: string,
+	topicKey: string,
+	value: string,
+	detail: string,
+	sourceKind: BeliefSourceKindV1,
+	originFactId: string | null,
+	originSeq: string,
+	createdRev: string,
+	isPrivate: boolean,
+	status: BeliefStatusV1,
+	pinned: boolean,
+	userOverride: boolean,
+	suppressed: boolean,
+};
+
+export type CharacterMemoryStatusV1 = "active" | "resolved" | "stale";
+
+export type CharacterMemoryV1 = {
+	id: string,
+	storyId: string,
+	ownerId: string,
+	topicKey: string,
+	summary: string,
+	emotion: string,
+	tension: string,
+	originSeq: string,
+	createdRev: string,
+	storyDate: string,
+	isPrivate: boolean,
+	status: CharacterMemoryStatusV1,
+	pinned: boolean,
+	userOverride: boolean,
+	suppressed: boolean,
+};
+
+export type ClockDriverV1 = "realtime" | "narrative" | "manual";
+
+export type ContextPlanInputV1 = {
+	maxContextTokens: number,
+	maxOutputTokens: number,
+	staticSystemTokens: number,
+	currentUserInputTokens: number,
+	pinnedMemoryTokens: number,
+	activeShortTermTokens: number,
+	recentKTokens: number,
+};
+
+export type ContextPlanResultV1 = {
+	availableTokens: number,
+	mandatoryTokens: number,
+	bucket1UsedTokens: number,
+	bucket2DynamicBudget: number,
+	bucket3Zone1SummaryBudget: number,
+	bucket4Zone1HistoryBudget: number,
+	totalAllocatedTokens: number,
+};
+
+export type CreatePersonInputV1 = CreatePersonInputV1_Serialize | CreatePersonInputV1_Deserialize;
+
+export type CreatePersonInputV1_Deserialize = {
+	id?: string | null,
+	kind: PersonKindV1,
+	name: string,
+	cardJson?: string | null,
+	metaJson?: string | null,
+};
+
+export type CreatePersonInputV1_Serialize = {
+	id: string | null,
+	kind: PersonKindV1,
+	name: string,
+	cardJson: string | null,
+	metaJson: string | null,
+};
+
+export type CreateStoryInputV1 = CreateStoryInputV1_Serialize | CreateStoryInputV1_Deserialize;
+
+export type CreateStoryInputV1_Deserialize = {
+	id?: string | null,
+	title: string,
+	personaId?: string | null,
+	clockDriver: ClockDriverV1,
+	initialClockAtMs: string,
+	clockCapHours?: number | null,
+	metaJson?: string | null,
+};
+
+export type CreateStoryInputV1_Serialize = {
+	id: string | null,
+	title: string,
+	personaId: string | null,
+	clockDriver: ClockDriverV1,
+	initialClockAtMs: string,
+	clockCapHours: number | null,
+	metaJson: string | null,
+};
+
+export type DeleteTargetKindV1 = "person" | "story";
 
 export type DiagLogEntry = {
 	/**  Unix epoch milliseconds as decimal string (64-bit safe over IPC). */
@@ -86,6 +296,52 @@ export type DiagTailV1_Serialize = {
 
 export type DispatchStateV1 = "not_dispatched" | "may_have_dispatched" | "confirmed";
 
+export type EventMutationOpV1 = { op: "editBody"; body: string } | { op: "softDelete" } | { op: "purge" };
+
+export type EventRecordV1 = EventRecordV1_Serialize | EventRecordV1_Deserialize;
+
+export type EventRecordV1_Deserialize = {
+	storyId: string,
+	ownerStoryId: string,
+	seq: string,
+	uid: string,
+	originUid?: string | null,
+	atMs: string,
+	realAtMs: string,
+	channel: string,
+	kind: string,
+	actorId?: string | null,
+	actorName?: string | null,
+	place?: string | null,
+	body: string,
+	audienceIds: string[],
+	metaJson: string,
+	deleted: boolean,
+	purged: boolean,
+	rev: string,
+};
+
+export type EventRecordV1_Serialize = {
+	storyId: string,
+	ownerStoryId: string,
+	seq: string,
+	uid: string,
+	originUid: string | null,
+	atMs: string,
+	realAtMs: string,
+	channel: string,
+	kind: string,
+	actorId: string | null,
+	actorName: string | null,
+	place: string | null,
+	body: string,
+	audienceIds: string[],
+	metaJson: string,
+	deleted: boolean,
+	purged: boolean,
+	rev: string,
+};
+
 export type FakeBehaviorV1 = FakeBehaviorV1_Serialize | FakeBehaviorV1_Deserialize;
 
 export type FakeBehaviorV1_Deserialize = { kind: "succeed"; delayMs: number; resultText: string; dispatchFirst: boolean } | { kind: "stream"; chunks: string[]; chunkDelayMs: number; dispatchBeforeChunk?: number | null } | { kind: "fail"; delayMs: number; code: string; message: string; retryable: boolean; dispatchFirst: boolean } | { kind: "hangUntilCancel"; dispatchFirst: boolean; cooperative: boolean } | { kind: "panic"; delayMs: number; message: string; dispatchFirst: boolean };
@@ -104,6 +360,12 @@ export type FakeTaskSpecV1_Serialize = {
 	specVersion: number,
 	scopeKey: string,
 	behavior: FakeBehaviorV1_Serialize,
+};
+
+export type ForkStoryInputV1 = {
+	parentStoryId: string,
+	forkSeq: string,
+	title: string,
 };
 
 export type FrontendErrorV1 = FrontendErrorV1_Serialize | FrontendErrorV1_Deserialize;
@@ -168,6 +430,98 @@ export type IpcErrorV1 = {
 	retryable: boolean,
 };
 
+export type MemoryItemKindV1 = "short_term_note" | "episode" | "world_fact" | "character_belief" | "character_memory" | "arc" | "arc_block";
+
+export type MemoryMutationActionV1 = { action: "pin" } | { action: "unpin" } | { action: "suppress" } | { action: "unsuppress" } | { action: "edit"; text: string };
+
+export type MemoryMutationResultV1 = {
+	storyId: string,
+	kind: MemoryItemKindV1,
+	newItemId: string,
+	createdRev: string,
+	effectiveStatus: string,
+	pinned: boolean,
+	suppressed: boolean,
+	userOverride: boolean,
+};
+
+export type MemoryQueryV1 = MemoryQueryV1_Serialize | MemoryQueryV1_Deserialize;
+
+export type MemoryQueryV1_Deserialize = {
+	storyId: string,
+	viewerIds?: string[] | null,
+	groupSecretFilter: boolean,
+	includeInactive: boolean,
+};
+
+export type MemoryQueryV1_Serialize = {
+	storyId: string,
+	viewerIds: string[] | null,
+	groupSecretFilter: boolean,
+	includeInactive: boolean,
+};
+
+export type MemorySnapshotV1 = MemorySnapshotV1_Serialize | MemorySnapshotV1_Deserialize;
+
+export type MemorySnapshotV1_Deserialize = {
+	storyId: string,
+	revision: string,
+	shortTermNotes: ShortTermNoteV1[],
+	worldFacts: WorldFactV1[],
+	beliefs: CharacterBeliefV1_Deserialize[],
+	sharedBeliefs: SharedBeliefProjectionV1[],
+	characterMemories: CharacterMemoryV1[],
+};
+
+export type MemorySnapshotV1_Serialize = {
+	storyId: string,
+	revision: string,
+	shortTermNotes: ShortTermNoteV1[],
+	worldFacts: WorldFactV1[],
+	beliefs: CharacterBeliefV1_Serialize[],
+	sharedBeliefs: SharedBeliefProjectionV1[],
+	characterMemories: CharacterMemoryV1[],
+};
+
+export type MutateEventInputV1 = {
+	storyId: string,
+	seq: string,
+	mutation: EventMutationOpV1,
+};
+
+export type MutateMemoryItemInputV1 = {
+	storyId: string,
+	kind: MemoryItemKindV1,
+	itemId: string,
+	action: MemoryMutationActionV1,
+};
+
+export type PersonKindV1 = "character" | "cast" | "persona";
+
+export type PersonRecordV1 = PersonRecordV1_Serialize | PersonRecordV1_Deserialize;
+
+export type PersonRecordV1_Deserialize = {
+	id: string,
+	kind: PersonKindV1,
+	name: string,
+	cardJson: string,
+	metaJson: string,
+	deletedAtMs?: string | null,
+	createdAtMs: string,
+	updatedAtMs: string,
+};
+
+export type PersonRecordV1_Serialize = {
+	id: string,
+	kind: PersonKindV1,
+	name: string,
+	cardJson: string,
+	metaJson: string,
+	deletedAtMs: string | null,
+	createdAtMs: string,
+	updatedAtMs: string,
+};
+
 export type ProgressSnapshotV1 = ProgressSnapshotV1_Serialize | ProgressSnapshotV1_Deserialize;
 
 export type ProgressSnapshotV1_Deserialize = {
@@ -188,9 +542,173 @@ export type ProgressSnapshotV1_Serialize = {
 	cumulativeText: string,
 };
 
+export type ProviderKindV1 = "openai" | "claude" | "gemini" | "vertex" | "novelai" | "fake";
+
+export type ProviderProfileV1 = {
+	id: string,
+	name: string,
+	providerKind: ProviderKindV1,
+	baseUrl: string,
+	defaultModel: string,
+	hasSecret: boolean,
+	maxContextTokens: number,
+	maxOutputTokens: number,
+	enabled: boolean,
+	createdAtMs: string,
+	updatedAtMs: string,
+};
+
 export type RevisionSnapshotV1 = {
 	databaseId: string,
 	revision: string,
+};
+
+export type SecretStatusV1 = {
+	profileId: string,
+	hasSecret: boolean,
+};
+
+export type SetBudgetPolicyInputV1 = SetBudgetPolicyInputV1_Serialize | SetBudgetPolicyInputV1_Deserialize;
+
+export type SetBudgetPolicyInputV1_Deserialize = {
+	autoPaidEnabled: boolean,
+	dailyLimitMicrousd?: string | null,
+	monthlyLimitMicrousd?: string | null,
+};
+
+export type SetBudgetPolicyInputV1_Serialize = {
+	autoPaidEnabled: boolean,
+	dailyLimitMicrousd: string | null,
+	monthlyLimitMicrousd: string | null,
+};
+
+export type SetClockInputV1 = SetClockInputV1_Serialize | SetClockInputV1_Deserialize;
+
+export type SetClockInputV1_Deserialize = {
+	storyId: string,
+	driver?: ClockDriverV1 | null,
+	clockAtMs?: string | null,
+	paused?: boolean | null,
+	storyCapHours?: number | null,
+	clearStoryCap?: boolean | null,
+};
+
+export type SetClockInputV1_Serialize = {
+	storyId: string,
+	driver: ClockDriverV1 | null,
+	clockAtMs: string | null,
+	paused: boolean | null,
+	storyCapHours: number | null,
+	clearStoryCap: boolean | null,
+};
+
+/**
+ *  Zero-leak projection emitted ONLY in multi-speaker `group_secret_filter = true` mode.
+ *  Physically omits `detail`, `source_kind`, `origin_fact_id`, and `origin_seq`.
+ */
+export type SharedBeliefProjectionV1 = {
+	topicKey: string,
+	value: string,
+	speakerIds: string[],
+};
+
+export type ShortTermKindV1 = "intent" | "goal" | "rule" | "turn";
+
+export type ShortTermNoteV1 = {
+	id: string,
+	storyId: string,
+	kind: ShortTermKindV1,
+	noteKey: string,
+	body: string,
+	status: ShortTermStatusV1,
+	pinned: boolean,
+	userOverride: boolean,
+	suppressed: boolean,
+	originSeq: string,
+	createdRev: string,
+	witnessIds: string[],
+};
+
+export type ShortTermStatusV1 = "active" | "done" | "expired";
+
+export type SoftDeleteResultV1 = {
+	targetKind: DeleteTargetKindV1,
+	targetId: string,
+	deletedAtMs: string,
+};
+
+export type StoryClockSnapshotV1 = StoryClockSnapshotV1_Serialize | StoryClockSnapshotV1_Deserialize;
+
+export type StoryClockSnapshotV1_Deserialize = {
+	storyId: string,
+	driver: ClockDriverV1,
+	storedClockAtMs: string,
+	effectiveClockAtMs: string,
+	anchorRealAtMs?: string | null,
+	paused: boolean,
+	storyCapHours?: number | null,
+	capExceeded: boolean,
+};
+
+export type StoryClockSnapshotV1_Serialize = {
+	storyId: string,
+	driver: ClockDriverV1,
+	storedClockAtMs: string,
+	effectiveClockAtMs: string,
+	anchorRealAtMs: string | null,
+	paused: boolean,
+	storyCapHours: number | null,
+	capExceeded: boolean,
+};
+
+export type StoryRecordV1 = StoryRecordV1_Serialize | StoryRecordV1_Deserialize;
+
+export type StoryRecordV1_Deserialize = {
+	id: string,
+	title: string,
+	parentId?: string | null,
+	forkSeq?: string | null,
+	forkRevision?: string | null,
+	personaId?: string | null,
+	clock: StoryClockSnapshotV1_Deserialize,
+	cacheEpoch: string,
+	metaJson: string,
+	deletedAtMs?: string | null,
+	purged: boolean,
+	createdAtMs: string,
+	updatedAtMs: string,
+};
+
+export type StoryRecordV1_Serialize = {
+	id: string,
+	title: string,
+	parentId: string | null,
+	forkSeq: string | null,
+	forkRevision: string | null,
+	personaId: string | null,
+	clock: StoryClockSnapshotV1_Serialize,
+	cacheEpoch: string,
+	metaJson: string,
+	deletedAtMs: string | null,
+	purged: boolean,
+	createdAtMs: string,
+	updatedAtMs: string,
+};
+
+export type StoryTimelineV1 = StoryTimelineV1_Serialize | StoryTimelineV1_Deserialize;
+
+export type StoryTimelineV1_Deserialize = {
+	story: StoryRecordV1_Deserialize,
+	databaseId: string,
+	revision: string,
+	events: EventRecordV1_Deserialize[],
+};
+
+export type StoryTimelineV1_Serialize = {
+	story: StoryRecordV1_Serialize,
+	databaseId: string,
+	revision: string,
+	events: EventRecordV1_Serialize[],
 };
 
 export type TaskErrorV1 = {
@@ -285,6 +803,128 @@ export type TaskSubmitResultV1_Deserialize = {
 export type TaskSubmitResultV1_Serialize = {
 	task: TaskRecordV1_Serialize,
 	deduplicated: boolean,
+};
+
+export type UpsertBeliefInputV1 = UpsertBeliefInputV1_Serialize | UpsertBeliefInputV1_Deserialize;
+
+export type UpsertBeliefInputV1_Deserialize = {
+	storyId: string,
+	ownerId: string,
+	topicKey: string,
+	value: string,
+	detail: string,
+	sourceKind: BeliefSourceKindV1,
+	originFactId?: string | null,
+	originSeq?: string | null,
+	isPrivate: boolean,
+};
+
+export type UpsertBeliefInputV1_Serialize = {
+	storyId: string,
+	ownerId: string,
+	topicKey: string,
+	value: string,
+	detail: string,
+	sourceKind: BeliefSourceKindV1,
+	originFactId: string | null,
+	originSeq: string | null,
+	isPrivate: boolean,
+};
+
+export type UpsertProviderProfileInputV1 = UpsertProviderProfileInputV1_Serialize | UpsertProviderProfileInputV1_Deserialize;
+
+export type UpsertProviderProfileInputV1_Deserialize = {
+	id?: string | null,
+	name: string,
+	providerKind: ProviderKindV1,
+	baseUrl?: string | null,
+	defaultModel: string,
+	maxContextTokens: number,
+	maxOutputTokens: number,
+	enabled: boolean,
+};
+
+export type UpsertProviderProfileInputV1_Serialize = {
+	id: string | null,
+	name: string,
+	providerKind: ProviderKindV1,
+	baseUrl: string | null,
+	defaultModel: string,
+	maxContextTokens: number,
+	maxOutputTokens: number,
+	enabled: boolean,
+};
+
+export type UpsertShortTermNoteInputV1 = UpsertShortTermNoteInputV1_Serialize | UpsertShortTermNoteInputV1_Deserialize;
+
+export type UpsertShortTermNoteInputV1_Deserialize = {
+	storyId: string,
+	kind: ShortTermKindV1,
+	noteKey: string,
+	body: string,
+	originSeq?: string | null,
+	witnessIds?: string[] | null,
+	pinned?: boolean | null,
+};
+
+export type UpsertShortTermNoteInputV1_Serialize = {
+	storyId: string,
+	kind: ShortTermKindV1,
+	noteKey: string,
+	body: string,
+	originSeq: string | null,
+	witnessIds: string[] | null,
+	pinned: boolean | null,
+};
+
+export type UpsertWorldFactInputV1 = UpsertWorldFactInputV1_Serialize | UpsertWorldFactInputV1_Deserialize;
+
+export type UpsertWorldFactInputV1_Deserialize = {
+	storyId: string,
+	kind: WorldFactKindV1,
+	factKey: string,
+	title: string,
+	detail: string,
+	status?: WorldFactStatusV1 | null,
+	originSeq?: string | null,
+	storyDate?: string | null,
+	volatile?: boolean | null,
+	witnessIds?: string[] | null,
+};
+
+export type UpsertWorldFactInputV1_Serialize = {
+	storyId: string,
+	kind: WorldFactKindV1,
+	factKey: string,
+	title: string,
+	detail: string,
+	status: WorldFactStatusV1 | null,
+	originSeq: string | null,
+	storyDate: string | null,
+	volatile: boolean | null,
+	witnessIds: string[] | null,
+};
+
+export type WorldFactKindV1 = "event" | "place" | "item" | "promise";
+
+export type WorldFactStatusV1 = "ongoing" | "done" | "cancelled" | "stale";
+
+export type WorldFactV1 = {
+	id: string,
+	storyId: string,
+	kind: WorldFactKindV1,
+	factKey: string,
+	title: string,
+	status: WorldFactStatusV1,
+	detail: string,
+	originSeq: string,
+	createdRev: string,
+	storyDate: string,
+	volatile: boolean,
+	pinned: boolean,
+	userOverride: boolean,
+	suppressed: boolean,
+	witnessIds: string[],
 };
 
 /* Tauri Specta runtime */
