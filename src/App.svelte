@@ -2,18 +2,40 @@
 	import { onMount, untrack } from "svelte";
 	import { SvelteSet } from "svelte/reactivity";
 	import type { FakeBehaviorV1_Deserialize as Behavior } from "$/lib/bindings";
+	import StoryTab from "$/lib/components/StoryTab.svelte";
+	import MemoryTab from "$/lib/components/MemoryTab.svelte";
+	import ProviderTab from "$/lib/components/ProviderTab.svelte";
 	import type { TaskTransport } from "$/lib/ipc/transport";
+	import { createPhase1Store } from "$/lib/phase1Store.svelte";
 	import { createTaskStore } from "$/lib/taskStore.svelte";
+
+	type TabId = "tasks" | "story" | "memory" | "provider";
 
 	let { transport, preview = false }: { transport: TaskTransport; preview?: boolean } = $props();
 	const store = createTaskStore(untrack(() => transport));
+	const phase1 = createPhase1Store(untrack(() => transport));
+	let activeTab = $state<TabId>("tasks");
 	let health = $derived(store.health);
 	let phase = $derived(health?.lifecycleState);
+	let phase1Disabled = $derived(phase !== undefined && phase.phase !== "ready");
 	let diag = $derived(store.diag);
 	let snapshot = $derived(store.snapshot);
 	let requestId = $state("");
 	let dispatchFirst = $state(false);
 	const acknowledged = new SvelteSet<string>();
+
+	function selectTab(tab: TabId) {
+		activeTab = tab;
+		if (tab === "story" && phase1.stories.length === 0) {
+			void phase1.refreshStoryState();
+		} else if (tab === "memory") {
+			void (phase1.stories.length === 0
+				? phase1.refreshStoryState().then(() => phase1.refreshMemory())
+				: phase1.refreshMemory());
+		} else if (tab === "provider" && phase1.profiles.length === 0) {
+			void phase1.refreshProviderState();
+		}
+	}
 
 	const presets = [
 		"Succeed", "Stream + Checkpoints", "Fail", "Hang (Cooperative)",
@@ -65,6 +87,14 @@
 		<small>Phase 0 · {preview ? "Mock preview" : "Tauri"} · IPC v1</small>
 	</header>
 
+	<div class="tabs" role="tablist" aria-label="Harness tabs">
+		<button role="tab" type="button" aria-selected={activeTab === "tasks"} onclick={() => selectTab("tasks")}>Tasks</button>
+		<button role="tab" type="button" aria-selected={activeTab === "story"} onclick={() => selectTab("story")}>Story & CoW</button>
+		<button role="tab" type="button" aria-selected={activeTab === "memory"} onclick={() => selectTab("memory")}>Memory</button>
+		<button role="tab" type="button" aria-selected={activeTab === "provider"} onclick={() => selectTab("provider")}>Provider & Budget</button>
+	</div>
+
+	{#if activeTab === "tasks"}
 	<div class="top">
 		<section>
 			<header>
@@ -189,6 +219,13 @@
 			{/each}
 		</ul>
 	</section>
+	{:else if activeTab === "story"}
+		<StoryTab {phase1} disabled={phase1Disabled} />
+	{:else if activeTab === "memory"}
+		<MemoryTab {phase1} disabled={phase1Disabled} />
+	{:else}
+		<ProviderTab {phase1} disabled={phase1Disabled} />
+	{/if}
 </main>
 
 <style>
@@ -216,6 +253,8 @@
 	h1, h2, dl, fieldset, ul { margin: 0; }
 	h1 { font-size: 18px; }
 	h1 span { color: #69758a; margin: 0 4px; }
+	.tabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+	.tabs button[aria-selected="true"] { border-color: var(--blue); background: #1c3556; color: var(--blue); }
 	h2 { font-size: 15px; }
 	small, dt, time, th { font-size: 12px; color: var(--muted); font-weight: 400; }
 	h2 small { margin-left: 8px; }

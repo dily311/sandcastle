@@ -10,6 +10,9 @@ import type {
 	TaskSnapshotV1_Serialize as Snapshot,
 } from "$/lib/bindings";
 import golden from "../../../plans/contracts/phase0-v1.fixtures.json?raw";
+import { createPhase1MockHandlers, phase1Fixtures } from "./phase1Mock";
+
+export { phase1Fixtures };
 
 export interface TaskTransport {
 	commands: typeof commands;
@@ -64,6 +67,10 @@ export function createMockTransport(initial: MockFixtures = {}) {
 
 	function requireReady() {
 		if (health.lifecycleState.phase !== "ready") throw fixtures.errors.engineUnavailable;
+	}
+
+	function requireStoryReady() {
+		if (health.lifecycleState.phase !== "ready") throw structuredClone(phase1Fixtures.errors.storyStoreUnavailable);
 	}
 
 	function changed(task: Task) {
@@ -254,29 +261,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 			finish(task, "cancelled");
 			return structuredClone(task);
 		},
-		// Phase 1 Stage A stubs (expanded by Phase 1 frontend harness)
-		storyCreatePersonV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		storyListPeopleV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		storyCreateV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		storyListV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		storyAppendEventV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		storyMutateEventV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		storyForkV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		storyTimelineV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		storySearchV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		storySetClockV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		storySoftDeleteV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		memoryUpsertShortTermV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		memoryUpsertWorldFactV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		memoryUpsertBeliefV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		memoryListV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		memoryMutateItemV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		providerUpsertProfileV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		providerListProfilesV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		providerSetSecretV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		providerGetBudgetV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		providerSetBudgetPolicyV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
-		providerPlanContextV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 1 stub", retryable: true }; },
+		...createPhase1MockHandlers(requireStoryReady),
 	};
 	return {
 		commands: mock,
