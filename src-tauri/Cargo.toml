@@ -24,6 +24,9 @@ phase0-fault-inject = []
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+story-core = { path = "../crates/story-core" }
+memory-core = { path = "../crates/memory-core" }
+provider-core = { path = "../crates/provider-core" }
 task-core = { path = "../crates/task-core" }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }

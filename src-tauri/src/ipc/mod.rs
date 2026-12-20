@@ -2,6 +2,7 @@ pub mod contract;
 pub mod convert;
 pub mod phase1_commands;
 pub mod phase1_contract;
+mod phase1_convert;
 
 use std::sync::{atomic::Ordering, Arc};
 

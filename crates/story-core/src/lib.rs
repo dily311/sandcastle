@@ -1,0 +1,80 @@
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
+mod actor;
+mod domain;
+pub use actor::*;
+pub use domain::*;
+use rusqlite::Transaction;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const SCHEMA_V1_SQL: &str = include_str!("../0001_story_v1.sql");
+pub type Result<T> = std::result::Result<T, StoryCoreError>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoryCoreError {
+    #[error("Database schema {found} exceeds supported version {supported}")]
+    SchemaTooNew { found: i64, supported: u32 },
+    #[error("Migration integrity check failed")]
+    MigrationIntegrityFailed,
+    #[error("Database configuration check failed")]
+    Configuration,
+    #[error("Story database queue full")]
+    QueueFull,
+    #[error("Story database actor lost")]
+    ActorLost,
+    #[error("Store unavailable")]
+    Unavailable,
+    #[error("Database operation failed")]
+    Sql(#[from] rusqlite::Error),
+    #[error("Storage operation failed")]
+    Io(#[from] std::io::Error),
+    #[error("{0}")]
+    Domain(&'static str),
+}
+
+impl StoryCoreError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::SchemaTooNew { .. } => "STORY_DB_SCHEMA_TOO_NEW",
+            Self::MigrationIntegrityFailed => "STORY_DB_MIGRATION_INTEGRITY_FAILED",
+            Self::QueueFull => "STORY_DB_QUEUE_FULL",
+            Self::ActorLost => "STORY_DB_ACTOR_LOST",
+            Self::Unavailable => "STORY_STORE_UNAVAILABLE",
+            Self::Sql(e)
+                if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) =>
+            {
+                "VALIDATION_ERROR"
+            }
+            Self::Domain(code) => code,
+            _ => "STORY_DB_ERROR",
+        }
+    }
+}
+
+pub const INVALID: StoryCoreError = StoryCoreError::Domain("VALIDATION_ERROR");
+pub const EVENT_NOT_FOUND: StoryCoreError = StoryCoreError::Domain("EVENT_NOT_FOUND");
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+pub fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+pub struct MutationContext<'a> {
+    pub branch_id: &'a str,
+    pub seq: i64,
+    pub new_rev: i64,
+    pub is_delete: bool,
+}
+
+pub trait EventMutationHook: Send + Sync {
+    fn before_event_mutated(&self, tx: &Transaction<'_>, ctx: &MutationContext<'_>) -> Result<()>;
+}
+mod model;
+pub use model::*;
+mod events;
+pub use events::*;

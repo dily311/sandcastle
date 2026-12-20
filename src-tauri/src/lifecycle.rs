@@ -12,7 +12,7 @@
 
 use std::{
     sync::{
-        atomic::{AtomicI64, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -66,6 +66,7 @@ struct LifecycleInner {
 pub struct LifecycleController {
     inner: Arc<Mutex<LifecycleInner>>,
     init_done_notify: Arc<Notify>,
+    unclean_exit_forced: Arc<AtomicBool>,
     pub logger: DiagLogger,
     pub last_heartbeat_ms: Arc<AtomicI64>,
     pub frontend_mount_count: Arc<AtomicU32>,
@@ -89,6 +90,7 @@ impl LifecycleController {
                 pragmas_verified: false,
             })),
             init_done_notify: Arc::new(Notify::new()),
+            unclean_exit_forced: Arc::new(AtomicBool::new(false)),
             logger,
             last_heartbeat_ms: Arc::new(AtomicI64::new(0)),
             frontend_mount_count: Arc::new(AtomicU32::new(0)),
@@ -206,6 +208,11 @@ impl LifecycleController {
         }
     }
 
+    pub fn force_unclean_exit(&self, reason: impl Into<String>) {
+        self.unclean_exit_forced.store(true, Ordering::Release);
+        self.logger.error("lifecycle", reason.into());
+    }
+
     pub fn enter_degraded(&self, reason: impl Into<String>) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if !matches!(
@@ -295,12 +302,17 @@ impl LifecycleController {
             (guard.session.take(), guard.instance_lock.take())
         };
 
+        let forced = self.unclean_exit_forced.load(Ordering::Acquire);
+        if forced {
+            clean_drain = false;
+            db_closed_cleanly = false;
+        }
         let exit_reason = if clean_drain && db_closed_cleanly {
             match &prior_state {
                 AppLifecycleState::InitializationFailed { code, .. } => format!("CleanDiagnosticExit:{code}"),
                 _ => "GracefulShutdown".to_owned(),
             }
-        } else if matches!(prior_state, AppLifecycleState::Degraded { .. }) {
+        } else if forced || matches!(prior_state, AppLifecycleState::Degraded { .. }) {
             "DegradedExit".to_owned()
         } else {
             "ShutdownTimedOut".to_owned()

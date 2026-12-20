@@ -1,128 +1,290 @@
-//! Phase 1 v1 IPC command entrypoints (Stage A frozen stubs; Stage B replaces with live domain stores).
-
-use tauri::State;
-
+//! Frozen v1 commands. Validate strings before admission to the story actor.
 use crate::{
     ipc::{contract::IpcErrorV1, phase1_contract::*},
+    lifecycle::AppLifecycleState,
+    story_store::StoryStore,
     AppState,
 };
+use memory_core as m;
+use provider_core as p;
+use story_core as s;
+use tauri::State;
 
-fn story_store_stub_err(cmd: &str) -> IpcErrorV1 {
+fn error(code: &str) -> IpcErrorV1 {
     IpcErrorV1 {
-        code: "STORY_STORE_UNAVAILABLE".to_owned(),
-        message: format!("Phase 1 backend store not yet wired for `{cmd}`"),
-        retryable: true,
+        code: code.into(),
+        message: code.into(),
+        retryable: matches!(code, "STORY_STORE_UNAVAILABLE" | "STORY_DB_QUEUE_FULL"),
     }
 }
-
+fn ready(state: &AppState) -> Result<&StoryStore, IpcErrorV1> {
+    state
+        .store
+        .get()
+        .filter(|_| matches!(state.lifecycle.current_state(), AppLifecycleState::Ready))
+        .ok_or_else(|| error("STORY_STORE_UNAVAILABLE"))
+}
+fn track(state: &AppState, err: s::StoryCoreError) -> IpcErrorV1 {
+    if matches!(err, s::StoryCoreError::ActorLost) {
+        state.lifecycle.enter_degraded(err.code());
+    }
+    error(err.code())
+}
+fn provider_error(e: p::ProviderError) -> s::StoryCoreError {
+    use p::ProviderError::*;
+    s::StoryCoreError::Domain(match e {
+        SecretStoreError => "SECRET_STORE_ERROR",
+        ProfileNotFound => "PROVIDER_PROFILE_NOT_FOUND",
+        PaidCallDisabled => "PAID_CALL_DISABLED",
+        BudgetExceeded => "BUDGET_EXCEEDED",
+        ContextLimitExceeded { .. } => "CONTEXT_LIMIT_EXCEEDED",
+        Validation => "VALIDATION_ERROR",
+        Sql(err) => return err.into(),
+    })
+}
+fn invalid() -> IpcErrorV1 {
+    error("VALIDATION_ERROR")
+}
+fn normalize_optional_id(id: Option<String>) -> Option<String> {
+    id.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
+}
+fn required(s: String) -> Result<String, IpcErrorV1> {
+    normalize_optional_id(Some(s)).ok_or_else(invalid)
+}
+fn content(value: String) -> Result<String, IpcErrorV1> {
+    if value.trim().is_empty() {
+        return Err(invalid());
+    }
+    Ok(value)
+}
+fn ids(values: Vec<String>) -> Result<Vec<String>, IpcErrorV1> {
+    values.into_iter().map(required).collect()
+}
+fn decimal(value: String) -> Result<i64, IpcErrorV1> {
+    if !value.strip_prefix('-').unwrap_or(&value).bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    value.parse().map_err(|_| invalid())
+}
+fn amount(value: String) -> Result<i64, IpcErrorV1> {
+    if value.starts_with('-') {
+        return Err(invalid());
+    }
+    decimal(value)
+}
+fn encode(value: impl serde::Serialize) -> Result<String, IpcErrorV1> {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(s)) => Ok(s),
+        _ => Err(invalid()),
+    }
+}
+fn convert_all<T, U: TryFrom<T, Error = IpcErrorV1>>(rows: Vec<T>) -> Result<Vec<U>, IpcErrorV1> {
+    rows.into_iter().map(TryInto::try_into).collect()
+}
 // ============================================================================
 // Story Commands
 // ============================================================================
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_create_person_v1(
-    _state: State<'_, AppState>,
-    _input: CreatePersonInputV1,
-) -> Result<PersonRecordV1, IpcErrorV1> {
-    Err(story_store_stub_err("story_create_person_v1"))
+pub async fn story_create_person_v1(state: State<'_, AppState>, input: CreatePersonInputV1) -> Result<PersonRecordV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let x = s::CreatePersonInput {
+        id: normalize_optional_id(input.id),
+        kind: encode(input.kind)?,
+        name: required(input.name)?,
+        card_json: input.card_json,
+        meta_json: input.meta_json,
+    };
+    let result = store
+        .db
+        .execute_write(move |tx| s::create_person(tx, x))
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_list_people_v1(
-    _state: State<'_, AppState>,
-    _include_deleted: bool,
-) -> Result<Vec<PersonRecordV1>, IpcErrorV1> {
-    Err(story_store_stub_err("story_list_people_v1"))
+pub async fn story_list_people_v1(state: State<'_, AppState>, include_deleted: bool) -> Result<Vec<PersonRecordV1>, IpcErrorV1> {
+    let store = ready(&state)?;
+
+    let result = store
+        .db
+        .execute_read(move |tx| s::list_people(tx, include_deleted))
+        .await
+        .map_err(|err| track(&state, err))?;
+    convert_all(result)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_create_v1(
-    _state: State<'_, AppState>,
-    _input: CreateStoryInputV1,
-) -> Result<StoryRecordV1, IpcErrorV1> {
-    Err(story_store_stub_err("story_create_v1"))
+pub async fn story_create_v1(state: State<'_, AppState>, input: CreateStoryInputV1) -> Result<StoryRecordV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let x = s::CreateStoryInput {
+        id: normalize_optional_id(input.id),
+        title: required(input.title)?,
+        persona_id: normalize_optional_id(input.persona_id),
+        clock_driver: encode(input.clock_driver)?,
+        initial_clock_at_ms: decimal(input.initial_clock_at_ms)?,
+        clock_cap_hours: input.clock_cap_hours,
+        meta_json: input.meta_json,
+    };
+    let result = store
+        .db
+        .execute_write(move |tx| s::create_story(tx, x))
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_list_v1(
-    _state: State<'_, AppState>,
-    _include_deleted: bool,
-) -> Result<Vec<StoryRecordV1>, IpcErrorV1> {
-    Err(story_store_stub_err("story_list_v1"))
+pub async fn story_list_v1(state: State<'_, AppState>, include_deleted: bool) -> Result<Vec<StoryRecordV1>, IpcErrorV1> {
+    let store = ready(&state)?;
+
+    let result = store
+        .db
+        .execute_read(move |tx| s::list_stories(tx, include_deleted))
+        .await
+        .map_err(|err| track(&state, err))?;
+    convert_all(result)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_append_event_v1(
-    _state: State<'_, AppState>,
-    _input: AppendEventInputV1,
-) -> Result<EventRecordV1, IpcErrorV1> {
-    Err(story_store_stub_err("story_append_event_v1"))
+pub async fn story_append_event_v1(state: State<'_, AppState>, input: AppendEventInputV1) -> Result<EventRecordV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let x = s::AppendEventInput {
+        story_id: required(input.story_id)?,
+        uid: normalize_optional_id(input.uid),
+        channel: required(input.channel)?,
+        kind: required(input.kind)?,
+        actor_id: normalize_optional_id(input.actor_id),
+        place: input.place,
+        body: content(input.body)?,
+        audience_ids: ids(input.audience_ids)?,
+        at_ms: input.at_ms.map(decimal).transpose()?,
+        meta_json: input.meta_json,
+    };
+    let result = store
+        .db
+        .execute_write(move |tx| s::append_event(tx, x))
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_mutate_event_v1(
-    _state: State<'_, AppState>,
-    _input: MutateEventInputV1,
-) -> Result<EventRecordV1, IpcErrorV1> {
-    Err(story_store_stub_err("story_mutate_event_v1"))
+pub async fn story_mutate_event_v1(state: State<'_, AppState>, input: MutateEventInputV1) -> Result<EventRecordV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let id = required(input.story_id)?;
+    let seq = decimal(input.seq)?;
+    let hook = store.hook.clone();
+    let op = match input.mutation {
+        EventMutationOpV1::EditBody { body } => s::EventMutation::EditBody(content(body)?),
+        EventMutationOpV1::SoftDelete => s::EventMutation::SoftDelete,
+        EventMutationOpV1::Purge => s::EventMutation::Purge,
+    };
+    let result = store
+        .db
+        .execute_write(move |tx| s::mutate_event(tx, hook.as_ref(), &id, seq, op))
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_fork_v1(
-    _state: State<'_, AppState>,
-    _input: ForkStoryInputV1,
-) -> Result<StoryRecordV1, IpcErrorV1> {
-    Err(story_store_stub_err("story_fork_v1"))
+pub async fn story_fork_v1(state: State<'_, AppState>, input: ForkStoryInputV1) -> Result<StoryRecordV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let parent = required(input.parent_story_id)?;
+    let seq = decimal(input.fork_seq)?;
+    let title = required(input.title)?;
+    let result = store
+        .db
+        .execute_write(move |tx| s::fork_story(tx, &parent, seq, &title))
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn story_timeline_v1(
-    _state: State<'_, AppState>,
-    _story_id: String,
-    _channel: Option<String>,
-    _viewer_ids: Option<Vec<String>>,
-    _limit: u32,
+    state: State<'_, AppState>,
+    story_id: String,
+    channel: Option<String>,
+    viewer_ids: Option<Vec<String>>,
+    limit: u32,
 ) -> Result<StoryTimelineV1, IpcErrorV1> {
-    Err(story_store_stub_err("story_timeline_v1"))
+    let store = ready(&state)?;
+    let id = required(story_id)?;
+    let viewers = ids(viewer_ids.unwrap_or_default())?;
+    let channel = normalize_optional_id(channel);
+    let result = store
+        .db
+        .execute_read(move |tx| s::timeline(tx, &id, channel.as_deref(), &viewers, limit))
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn story_search_v1(
-    _state: State<'_, AppState>,
-    _story_id: String,
-    _query: String,
-    _viewer_ids: Option<Vec<String>>,
-    _limit: u32,
+    state: State<'_, AppState>,
+    story_id: String,
+    query: String,
+    viewer_ids: Option<Vec<String>>,
+    limit: u32,
 ) -> Result<Vec<EventRecordV1>, IpcErrorV1> {
-    Err(story_store_stub_err("story_search_v1"))
+    let store = ready(&state)?;
+    let id = required(story_id)?;
+    let viewers = ids(viewer_ids.unwrap_or_default())?;
+    let query = required(query)?;
+    let result = store
+        .db
+        .execute_read(move |tx| s::search(tx, &id, &query, &viewers, limit))
+        .await
+        .map_err(|err| track(&state, err))?;
+    convert_all(result)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_set_clock_v1(
-    _state: State<'_, AppState>,
-    _input: SetClockInputV1,
-) -> Result<StoryClockSnapshotV1, IpcErrorV1> {
-    Err(story_store_stub_err("story_set_clock_v1"))
+pub async fn story_set_clock_v1(state: State<'_, AppState>, input: SetClockInputV1) -> Result<StoryClockSnapshotV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let x = s::SetClockInput {
+        story_id: required(input.story_id)?,
+        driver: input.driver.map(encode).transpose()?,
+        clock_at_ms: input.clock_at_ms.map(decimal).transpose()?,
+        paused: input.paused,
+        story_cap_hours: input.story_cap_hours,
+        clear_story_cap: input.clear_story_cap,
+    };
+    let result = store.db.execute_write(move |tx| s::set_clock(tx, x)).await.map_err(|err| track(&state, err))?;
+    result.try_into()
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn story_soft_delete_v1(
-    _state: State<'_, AppState>,
-    _target_kind: DeleteTargetKindV1,
-    _target_id: String,
-) -> Result<SoftDeleteResultV1, IpcErrorV1> {
-    Err(story_store_stub_err("story_soft_delete_v1"))
+pub async fn story_soft_delete_v1(state: State<'_, AppState>, target_kind: DeleteTargetKindV1, target_id: String) -> Result<SoftDeleteResultV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let target_id = required(target_id)?;
+    let id = target_id.clone();
+    let kind = encode(target_kind)?;
+    let result = store
+        .db
+        .execute_write(move |tx| s::soft_delete(tx, &kind, &id))
+        .await
+        .map_err(|err| track(&state, err))?;
+    Ok(SoftDeleteResultV1 {
+        target_id,
+        target_kind,
+        deleted_at_ms: result.to_string(),
+    })
 }
 
 // ============================================================================
@@ -131,47 +293,127 @@ pub async fn story_soft_delete_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn memory_upsert_short_term_v1(
-    _state: State<'_, AppState>,
-    _input: UpsertShortTermNoteInputV1,
-) -> Result<ShortTermNoteV1, IpcErrorV1> {
-    Err(story_store_stub_err("memory_upsert_short_term_v1"))
+pub async fn memory_upsert_short_term_v1(state: State<'_, AppState>, input: UpsertShortTermNoteInputV1) -> Result<ShortTermNoteV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let x = m::UpsertShortTermNoteInput {
+        story_id: required(input.story_id)?,
+        kind: encode(input.kind)?,
+        note_key: required(input.note_key)?,
+        body: content(input.body)?,
+        origin_seq: input.origin_seq.map(decimal).transpose()?,
+        witness_ids: input.witness_ids.map(ids).transpose()?,
+        pinned: input.pinned,
+    };
+    let result = store
+        .db
+        .execute_write(move |tx| m::upsert_short_term(tx, x))
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn memory_upsert_world_fact_v1(
-    _state: State<'_, AppState>,
-    _input: UpsertWorldFactInputV1,
-) -> Result<WorldFactV1, IpcErrorV1> {
-    Err(story_store_stub_err("memory_upsert_world_fact_v1"))
+pub async fn memory_upsert_world_fact_v1(state: State<'_, AppState>, input: UpsertWorldFactInputV1) -> Result<WorldFactV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let x = m::UpsertWorldFactInput {
+        story_id: required(input.story_id)?,
+        kind: encode(input.kind)?,
+        fact_key: required(input.fact_key)?,
+        title: required(input.title)?,
+        detail: input.detail,
+        status: input.status.map(encode).transpose()?,
+        origin_seq: input.origin_seq.map(decimal).transpose()?,
+        story_date: input.story_date,
+        volatile: input.volatile,
+        witness_ids: input.witness_ids.map(ids).transpose()?,
+    };
+    let result = store
+        .db
+        .execute_write(move |tx| m::upsert_world_fact(tx, x))
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn memory_upsert_belief_v1(
-    _state: State<'_, AppState>,
-    _input: UpsertBeliefInputV1,
-) -> Result<CharacterBeliefV1, IpcErrorV1> {
-    Err(story_store_stub_err("memory_upsert_belief_v1"))
+pub async fn memory_upsert_belief_v1(state: State<'_, AppState>, input: UpsertBeliefInputV1) -> Result<CharacterBeliefV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let x = m::UpsertBeliefInput {
+        story_id: required(input.story_id)?,
+        owner_id: required(input.owner_id)?,
+        topic_key: required(input.topic_key)?,
+        value: content(input.value)?,
+        detail: input.detail,
+        source_kind: encode(input.source_kind)?,
+        origin_fact_id: normalize_optional_id(input.origin_fact_id),
+        origin_seq: input.origin_seq.map(decimal).transpose()?,
+        is_private: input.is_private,
+    };
+    let result = store
+        .db
+        .execute_write(move |tx| m::upsert_belief(tx, x))
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn memory_list_v1(
-    _state: State<'_, AppState>,
-    _query: MemoryQueryV1,
-) -> Result<MemorySnapshotV1, IpcErrorV1> {
-    Err(story_store_stub_err("memory_list_v1"))
+pub async fn memory_list_v1(state: State<'_, AppState>, query: MemoryQueryV1) -> Result<MemorySnapshotV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let story_id = required(query.story_id)?;
+    let id = story_id.clone();
+    let viewers = ids(query.viewer_ids.unwrap_or_default())?;
+    let result = store
+        .db
+        .execute_read(move |tx| m::list_memories(tx, &id, &viewers, query.group_secret_filter, query.include_inactive))
+        .await
+        .map_err(|err| track(&state, err))?;
+    Ok(MemorySnapshotV1 {
+        story_id,
+        revision: result.revision.to_string(),
+        short_term_notes: convert_all(result.short_term_notes)?,
+        world_facts: convert_all(result.world_facts)?,
+        character_memories: convert_all(result.character_memories)?,
+        beliefs: convert_all(result.beliefs)?,
+        shared_beliefs: convert_all(result.shared_beliefs)?,
+    })
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn memory_mutate_item_v1(
-    _state: State<'_, AppState>,
-    _input: MutateMemoryItemInputV1,
-) -> Result<MemoryMutationResultV1, IpcErrorV1> {
-    Err(story_store_stub_err("memory_mutate_item_v1"))
+pub async fn memory_mutate_item_v1(state: State<'_, AppState>, input: MutateMemoryItemInputV1) -> Result<MemoryMutationResultV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let story_id = required(input.story_id)?;
+    let id = story_id.clone();
+    let item = required(input.item_id)?;
+    let kind = encode(input.kind)?;
+    use MemoryMutationActionV1::*;
+    let action = match input.action {
+        Pin => m::Mutation::Pin,
+        Unpin => m::Mutation::Unpin,
+        Suppress => m::Mutation::Suppress,
+        Unsuppress => m::Mutation::Unsuppress,
+        Edit { text } => m::Mutation::Edit(content(text)?),
+    };
+    let result = store
+        .db
+        .execute_write(move |tx| m::mutate_item(tx, &id, &kind, &item, action))
+        .await
+        .map_err(|err| track(&state, err))?;
+    let (v, rev) = result;
+    Ok(MemoryMutationResultV1 {
+        story_id,
+        kind: input.kind,
+        new_item_id: v.id,
+        created_rev: rev.to_string(),
+        effective_status: v.status,
+        pinned: v.pinned,
+        suppressed: v.suppressed,
+        user_override: v.user_override,
+    })
 }
 
 // ============================================================================
@@ -180,53 +422,151 @@ pub async fn memory_mutate_item_v1(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn provider_upsert_profile_v1(
-    _state: State<'_, AppState>,
-    _input: UpsertProviderProfileInputV1,
-) -> Result<ProviderProfileV1, IpcErrorV1> {
-    Err(story_store_stub_err("provider_upsert_profile_v1"))
+pub async fn provider_upsert_profile_v1(state: State<'_, AppState>, input: UpsertProviderProfileInputV1) -> Result<ProviderProfileV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let x = p::UpsertProviderProfileInput {
+        id: normalize_optional_id(input.id),
+        name: required(input.name)?,
+        provider_kind: encode(input.provider_kind)?,
+        base_url: input.base_url,
+        default_model: required(input.default_model)?,
+        max_context_tokens: input.max_context_tokens,
+        max_output_tokens: input.max_output_tokens,
+        enabled: input.enabled,
+    };
+    let secrets = store.secrets.clone();
+    let result = store
+        .db
+        .execute_write(move |tx| p::upsert_profile(tx, secrets.as_ref(), x).map_err(provider_error))
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn provider_list_profiles_v1(
-    _state: State<'_, AppState>,
-) -> Result<Vec<ProviderProfileV1>, IpcErrorV1> {
-    Err(story_store_stub_err("provider_list_profiles_v1"))
+pub async fn provider_list_profiles_v1(state: State<'_, AppState>) -> Result<Vec<ProviderProfileV1>, IpcErrorV1> {
+    let store = ready(&state)?;
+    let secrets = store.secrets.clone();
+    let result = store
+        .db
+        .execute_read(move |tx| p::list_profiles(tx, secrets.as_ref()).map_err(provider_error))
+        .await
+        .map_err(|err| track(&state, err))?;
+    convert_all(result)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn provider_set_secret_v1(
-    _state: State<'_, AppState>,
-    _profile_id: String,
-    _secret: Option<String>,
-) -> Result<SecretStatusV1, IpcErrorV1> {
-    Err(story_store_stub_err("provider_set_secret_v1"))
+pub async fn provider_set_secret_v1(state: State<'_, AppState>, profile_id: String, secret: Option<String>) -> Result<SecretStatusV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let profile_id = required(profile_id)?;
+    let id = profile_id.clone();
+    let secrets = store.secrets.clone();
+    let result = store
+        .db
+        .execute_read(move |tx| p::set_secret(tx, secrets.as_ref(), &id, secret.as_deref()).map_err(provider_error))
+        .await
+        .map_err(|err| track(&state, err))?;
+    Ok(SecretStatusV1 {
+        profile_id,
+        has_secret: result,
+    })
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn provider_get_budget_v1(
-    _state: State<'_, AppState>,
-) -> Result<BudgetSnapshotV1, IpcErrorV1> {
-    Err(story_store_stub_err("provider_get_budget_v1"))
+pub async fn provider_get_budget_v1(state: State<'_, AppState>) -> Result<BudgetSnapshotV1, IpcErrorV1> {
+    let store = ready(&state)?;
+
+    let result = store
+        .db
+        .execute_read(move |tx| p::BudgetLedger::snapshot(tx, chrono::Utc::now()).map_err(provider_error))
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn provider_set_budget_policy_v1(
-    _state: State<'_, AppState>,
-    _input: SetBudgetPolicyInputV1,
-) -> Result<BudgetPolicyV1, IpcErrorV1> {
-    Err(story_store_stub_err("provider_set_budget_policy_v1"))
+pub async fn provider_set_budget_policy_v1(state: State<'_, AppState>, input: SetBudgetPolicyInputV1) -> Result<BudgetPolicyV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let policy = p::BudgetPolicy {
+        auto_paid_enabled: input.auto_paid_enabled,
+        daily_limit_microusd: input.daily_limit_microusd.map(amount).transpose()?,
+        monthly_limit_microusd: input.monthly_limit_microusd.map(amount).transpose()?,
+        updated_at_ms: s::now_ms(),
+    };
+    let result = store
+        .db
+        .execute_write(move |tx| p::BudgetLedger::set_policy(tx, policy).map_err(provider_error))
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn provider_plan_context_v1(
-    _state: State<'_, AppState>,
-    _input: ContextPlanInputV1,
-) -> Result<ContextPlanResultV1, IpcErrorV1> {
-    Err(story_store_stub_err("provider_plan_context_v1"))
+pub async fn provider_plan_context_v1(state: State<'_, AppState>, input: ContextPlanInputV1) -> Result<ContextPlanResultV1, IpcErrorV1> {
+    let store = ready(&state)?;
+    let x = p::ContextPlanInput {
+        max_context_tokens: input.max_context_tokens,
+        max_output_tokens: input.max_output_tokens,
+        static_system_tokens: input.static_system_tokens,
+        current_user_input_tokens: input.current_user_input_tokens,
+        pinned_memory_tokens: input.pinned_memory_tokens,
+        active_short_term_tokens: input.active_short_term_tokens,
+        recent_k_tokens: input.recent_k_tokens,
+    };
+    let result = store
+        .db
+        .execute_read(move |_| p::plan_four_buckets(&x).map_err(provider_error))
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn strict_ids_and_decimal_strings() {
+        assert_eq!(normalize_optional_id(Some(" \t ".into())), None);
+        assert_eq!(normalize_optional_id(Some(" id ".into())).as_deref(), Some("id"));
+        assert_eq!(required(" ".into()).unwrap_err().code, "VALIDATION_ERROR");
+        for invalid in ["", "1e3", "1.0", "+1", " 1", "1 ", "-", "9223372036854775808", "--1"] {
+            assert_eq!(decimal(invalid.into()).unwrap_err().code, "VALIDATION_ERROR");
+        }
+        for n in [i64::MIN, 0, i64::MAX] {
+            assert_eq!(decimal(n.to_string()).unwrap(), n);
+        }
+        assert!(amount("-1".into()).is_err());
+    }
+    #[test]
+    fn lost_actor_degrades_only_domain_commands() {
+        let state = AppState {
+            lifecycle: crate::lifecycle::LifecycleController::new(Default::default()),
+            app_data_dir: Default::default(),
+            engine: Default::default(),
+            store: Default::default(),
+        };
+        assert_eq!(track(&state, s::StoryCoreError::ActorLost).code, "STORY_DB_ACTOR_LOST");
+        assert!(matches!(state.lifecycle.current_state(), AppLifecycleState::Degraded { .. }));
+        let err = ready(&state).err().unwrap();
+        assert!(err.retryable);
+        assert_eq!(err.code, "STORY_STORE_UNAVAILABLE");
+    }
+    #[test]
+    fn shared_projection_physically_omits_provenance() {
+        let item = SharedBeliefProjectionV1::try_from(m::SharedBeliefProjection {
+            topic_key: "time".into(),
+            value: "5pm".into(),
+            speaker_ids: vec!["y".into(), "m".into()],
+        })
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(item).unwrap(),
+            serde_json::json!({"topicKey":"time","value":"5pm","speakerIds":["y","m"]})
+        );
+    }
 }
