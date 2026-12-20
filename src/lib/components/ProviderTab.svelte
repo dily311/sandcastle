@@ -1,8 +1,9 @@
 <script lang="ts">
 	import type { ProviderKindV1 } from "$/lib/bindings";
 	import type { Phase1Store } from "$/lib/phase1Store.svelte";
+	import type { Phase2Store } from "$/lib/phase2Store.svelte";
 
-	let { phase1, disabled = false }: { phase1: Phase1Store; disabled?: boolean } = $props();
+	let { phase1, phase2, disabled = false }: { phase1: Phase1Store; phase2?: Phase2Store; disabled?: boolean } = $props();
 
 	// Profile form
 	let profileId = $state("");
@@ -31,6 +32,22 @@
 	let pinnedMemoryTokens = $state(500);
 	let activeShortTermTokens = $state(500);
 	let recentKTokens = $state(1000);
+
+	function fillVertexPreset() {
+		profileId = "prof-vertex-38flash";
+		profileName = "Vertex AI Gemini 3.8 Flash";
+		profileKind = "vertex";
+		profileBaseUrl = "global";
+		profileModel = "gemini-3.8-flash";
+		profileMaxContext = 1048576;
+		profileMaxOutput = 8192;
+		profileEnabled = true;
+	}
+
+	async function handleListModels(targetProfileId: string) {
+		if (!phase2) return;
+		await phase2.listModels(targetProfileId);
+	}
 
 	async function handleUpsertProfile(e: SubmitEvent) {
 		e.preventDefault();
@@ -90,7 +107,10 @@
 		<section>
 			<header>
 				<h2>Provider Profiles <small>{phase1.profiles.length}</small></h2>
-				<button type="button" onclick={() => phase1.refreshProviderState()}>Refresh</button>
+				<div class="row">
+					<button type="button" {disabled} onclick={fillVertexPreset}>Fill Vertex gemini-3.8-flash Preset</button>
+					<button type="button" onclick={() => phase1.refreshProviderState()}>Refresh</button>
+				</div>
 			</header>
 			<form class="stack" onsubmit={handleUpsertProfile}>
 				<div class="row">
@@ -123,14 +143,26 @@
 							<code>{profile.id}</code> · {profile.name} ({profile.providerKind})
 							<small>model={profile.defaultModel} · baseUrl={JSON.stringify(profile.baseUrl)}</small>
 						</span>
-						<span class="badge" data-has-secret={profile.hasSecret}>
-							hasSecret={String(profile.hasSecret)}
+						<span class="row">
+							{#if phase2}
+								<button type="button" disabled={disabled || phase2.modelsBusy} onclick={() => handleListModels(profile.id)}>List Models</button>
+							{/if}
+							<span class="badge" data-has-secret={profile.hasSecret}>
+								hasSecret={String(profile.hasSecret)}
+							</span>
 						</span>
 					</li>
 				{:else}
 					<li><small>No profiles loaded</small></li>
 				{/each}
 			</ul>
+			{#if phase2}
+				{#if phase2.modelsError}
+					<p role="alert" class="error">{phase2.modelsError}</p>
+				{:else if phase2.models.length > 0}
+					<small>Models for <code>{phase2.modelsProfileId}</code>: {phase2.models.join(", ")}</small>
+				{/if}
+			{/if}
 		</section>
 
 		<div class="stack-outer">

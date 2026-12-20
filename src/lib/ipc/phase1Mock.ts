@@ -183,7 +183,24 @@ export function planFourBuckets(input: ContextPlanInput): ContextPlanResult {
 	};
 }
 
-export function createPhase1MockHandlers(requireReady: () => void): Phase1Commands {
+export interface Phase1MockContext {
+	handlers: Phase1Commands;
+	getStory: (storyId: string) => StoryRecord | undefined;
+	getProfile: (profileId: string) => ProviderProfile | undefined;
+	hasSecret: (profileId: string) => boolean;
+	tipSeqOf: (storyId: string) => bigint;
+	appendInternalEvent: (input: {
+		storyId: string;
+		uid: string;
+		channel: string;
+		kind: string;
+		actorId: string | null;
+		body: string;
+		audienceIds: string[];
+	}) => EventRecord;
+}
+
+export function createPhase1MockState(requireReady: () => void): Phase1MockContext {
 	const databaseId = phase1Fixtures.timeline.databaseId;
 	let revision = BigInt(phase1Fixtures.timeline.revision);
 	let serial = 0;
@@ -365,7 +382,47 @@ export function createPhase1MockHandlers(requireReady: () => void): Phase1Comman
 		return { ...structuredClone(p), hasSecret: secrets.has(p.id) };
 	}
 
-	return {
+	function appendInternalEvent(input: {
+		storyId: string;
+		uid: string;
+		channel: string;
+		kind: string;
+		actorId: string | null;
+		body: string;
+		audienceIds: string[];
+	}): EventRecord {
+		const storyId = input.storyId;
+		getStory(storyId);
+		const seq = (tipSeqOf(storyId) + 1n).toString();
+		const actorId = normOpt(input.actorId);
+		const actorName = actorId ? people.find(p => p.id === actorId)?.name ?? null : null;
+		const ts = nowMs();
+		const ev: EventRecord = {
+			storyId,
+			ownerStoryId: storyId,
+			seq,
+			uid: input.uid,
+			originUid: null,
+			atMs: ts,
+			realAtMs: ts,
+			channel: input.channel,
+			kind: input.kind,
+			actorId,
+			actorName,
+			place: null,
+			body: input.body,
+			audienceIds: [...new Set(input.audienceIds.map(id => id.trim()).filter(Boolean))],
+			metaJson: "{}",
+			deleted: false,
+			purged: false,
+			rev: "1",
+		};
+		events.push(ev);
+		bumpRevision();
+		return structuredClone(ev);
+	}
+
+	const handlers: Phase1Commands = {
 		storyCreatePersonV1: async input => {
 			requireReady();
 			const name = requireText(input.name, "name");
@@ -998,4 +1055,23 @@ export function createPhase1MockHandlers(requireReady: () => void): Phase1Comman
 			return planFourBuckets(input);
 		},
 	};
+
+	return {
+		handlers,
+		getStory: storyId => {
+			const found = stories.find(s => s.id === storyId);
+			return found ? structuredClone({ ...found, clock: computeClock(found) }) : undefined;
+		},
+		getProfile: profileId => {
+			const found = profiles.find(p => p.id === profileId);
+			return found ? profileView(found) : undefined;
+		},
+		hasSecret: profileId => secrets.has(profileId),
+		tipSeqOf: storyId => tipSeqOf(storyId),
+		appendInternalEvent,
+	};
+}
+
+export function createPhase1MockHandlers(requireReady: () => void): Phase1Commands {
+	return createPhase1MockState(requireReady).handlers;
 }

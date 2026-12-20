@@ -10,9 +10,10 @@ import type {
 	TaskSnapshotV1_Serialize as Snapshot,
 } from "$/lib/bindings";
 import golden from "../../../plans/contracts/phase0-v1.fixtures.json?raw";
-import { createPhase1MockHandlers, phase1Fixtures } from "./phase1Mock";
+import { createPhase1MockState, phase1Fixtures } from "./phase1Mock";
+import { createPhase2MockHandlers, phase2Fixtures } from "./phase2Mock";
 
-export { phase1Fixtures };
+export { phase1Fixtures, phase2Fixtures };
 
 export interface TaskTransport {
 	commands: typeof commands;
@@ -58,6 +59,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 	});
 	const listeners = new Set<Parameters<typeof events.taskEvent.listen>[0]>();
 	const specs = new Map<string, Spec>();
+	const customRunners = new Map<string, (task: Task) => void>();
 	const timers = new Map<string, ReturnType<typeof setTimeout>>();
 	let serial = 0;
 
@@ -172,6 +174,11 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		for (const task of snapshot.tasks) {
 			if (!health.availablePermits) break;
 			if (task.status !== "pending") continue;
+			const custom = customRunners.get(task.requestId);
+			if (custom) {
+				custom(task);
+				continue;
+			}
 			// The golden records omit their original spec. Simulate a successful explicit retry.
 			run(task, specs.get(task.requestId) ?? {
 				specVersion: 1, scopeKey: task.scopeKey,
@@ -189,6 +196,19 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		}
 		return task;
 	}
+
+	const phase1State = createPhase1MockState(requireStoryReady);
+	const phase2Handlers = createPhase2MockHandlers(requireStoryReady, phase1State, {
+		snapshot,
+		timers,
+		idempotencyConflictError: fixtures.errors.idempotencyConflict,
+		nextSerial: () => ++serial,
+		registerRunner: (requestId, runner) => { customRunners.set(requestId, runner); },
+		changed,
+		finish,
+		emit,
+		schedule,
+	});
 
 	const mock: typeof commands = {
 		healthV1: async () => structuredClone(health),
@@ -261,13 +281,8 @@ export function createMockTransport(initial: MockFixtures = {}) {
 			finish(task, "cancelled");
 			return structuredClone(task);
 		},
-		...createPhase1MockHandlers(requireStoryReady),
-		// Phase 2 Stage A stubs (expanded by Phase 2 frontend harness)
-		generateStartV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 2 stub", retryable: true }; },
-		generateListHeldDraftsV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 2 stub", retryable: true }; },
-		generateResolveHeldDraftV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 2 stub", retryable: true }; },
-		generateListCacheDiagnosticsV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 2 stub", retryable: true }; },
-		providerListModelsV1: async () => { throw { code: "STORY_STORE_UNAVAILABLE", message: "Phase 2 stub", retryable: true }; },
+		...phase1State.handlers,
+		...phase2Handlers,
 	};
 	return {
 		commands: mock,
